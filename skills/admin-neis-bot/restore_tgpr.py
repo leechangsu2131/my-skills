@@ -38,7 +38,7 @@ js = """
         "cncdSn": "1",
         "dptCd": "R100006630",
         "dptNm": "화천초등학교",
-        "emgCnctTelno": "***REMOVED***",
+        "emgCnctTelno": "",
         "endHh": "18",
         "endHm": "1800",
         "endMm": "00",

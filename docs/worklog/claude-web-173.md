@@ -40,6 +40,7 @@
 - 2026-11-27 18:05 S7 PR 올림 (teacherlesson-schedule) — docs/plans/teacherlesson-schedule-write-lock.md: ISSUE-004 한계·ISSUE-005(T77)를 '데코레이터 하나(잠금+ScheduleError→JSON)'로 풀어 7개 경로에 적용하는 설계 메모(표·코드 뼈대·시험·변이·주의점). 코드는 안 고침. extend·pull·move·swap 내부는 줄 단위로 안 읽음(확인 필요)
 - 2026-11-27 19:12 T100 시작 (브랜치 task/T100-write-errors-json)
 - 2026-11-27 19:16 T98 시작 (브랜치 task/T98-overdue-lessons)
+- 2026-11-28 07:00 T98 PR 올림 — 지난 미완료 차시 알림·가져오기(ISSUE-043): supabase_schedule.overdue(읽기만) → assistant_server state()의 overdue 목록 → 화면 '⏰ 지난 미완료 N개'(web/overdue.js) + [이 교시로 가져오기](같은 과목=진도 맞춤, 다른 과목=과목·차시 바꾸기의 기존 확인 창). 자동 DB 변경 없음. 시험 파이썬 14·JS 16 추가, repro xfail 제거, 변이 10가지 모두 잡힘(처음 2개 놓쳐 가짜 DB 를 연산자까지 지키게 보강). assistant tests 409 통과. 브라우저 클릭 확인은 못 함(교사 PC 점검표 8-8~8-11)
 - 2026-11-27 19:40 T100 PR 올림 — teacherlesson-schedule server.py 에 _json_schedule_errors 데코레이터(ScheduleError→JSON 500)를 done·push·extend·pull·move·swap 에 붙임. S3 의 expectedFailure 6개를 일반 시험으로(고치기 전 실패→후 통과, 변이 3가지 잡음). 수업 비서 쪽 전달은 이미 맞아(assistant_server.py 안 고침) 시험 6개만 추가(변이 잡음). 잠금(T77)은 안 함. 전체: schedule 144개 중 오류 4개는 fitz 가짜 모듈 때문(변경 전 동일), assistant tests 402 통과, 루트 test_supabase_schedule PDF 1개는 변경 전에도 실패
 - 2026-11-28 14:48 S8 (util-notebooklm) 시작 (브랜치 task/S8-util-notebooklm-notebooklm-issues)
 - 2026-11-28 14:49 S8(util-notebooklm) PR 올림 — ISSUE-004 둘째: nlm.py verify(답의 [p.N] 인용을 쪽 원문과 대조, 지어낸 인용은 종료 코드 1) + tests/test_verify.py 24개(변이 9개 모두 잡음), 스킬 시험 전체 통과. 실제 PDF·Gemini 답 확인 필요

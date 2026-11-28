@@ -13,3 +13,12 @@
 - 2026-11-27 18:17 웹(claude-web-소연, 교사 요청) 합치는 중
 - 2026-11-27 18:34 lee21 PC·Claude Code 합치는 중 (소연 웹 세션 18:17 합치는 중에서 멈춤 — 교사 요청으로 이어받음)
 - 2026-11-27 19:01 lee21 PC·Claude Code 합치기 끝 (소연 세션 이어받음) — 29개 합침(문서·시험 22: S1×9·S2×8·S3×2·S4·S7×2 / 코드 6: fix 음수 분 parse_plan·parse_flow, prepare_status 객체 아님, 이름 더 긴 차시는 묻고 열기(ISSUE-005), CI selenium(S5), 교사 지시 남은 파일 삭제(지운 5개는 내 문서\my-skills-data\_backup\2026-11-27-remove-remaining-files) / 직접 1: guide_download .part 윈도우 PermissionError). 새 도구: claim_task --next·이어받기(검토 🔴3 반영), TASKS K(T98~T104 수업 비서 큰 일). P2 는 일지만이라 건너뜀
+- 2026-11-27 19:46 lee21 PC·Claude Code 합치는 중
+- 2026-11-27 19:48 lee21 PC·Claude Code 합치기 끝 — 5개 합침(문서·시험 3: S1 check_setup·splitter 2 / 코드 2: T100 진도 서버 쓰기 오류 JSON, T99 클로바노트용 MP3 내보내기). TASKS T99·T100 완료. 건너뜀: T98(일하는 중)·S2-review-pr145-149·P2(일지만)
+- 2026-11-27 22:47 lee21 PC·Claude Code 합치는 중
+- 2026-11-27 22:49 lee21 PC·Claude Code 합치기 끝 — P2 일지 2줄 합침(codex-1 12:21·12:32 사회 3-2 실제 확인), P2·S2-review-pr145-149(시작 일지만, 검토 대상 PR 은 19:01 에 이미 합침) 브랜치 지움. T105 는 bizcoder-1 토큰 소진으로 그만둠 — 진행분(activate_debug_tab, 시험 41 통과) task/T105-work 에 대신 올림, 다음 작업자가 이어받음
+- 2026-11-28 06:30 웹(claude-web-소연, 교사 요청) 짧게 합침 — 18:17 에 시작한 합치기는 lee21 PC 가 이어받아 끝냄. 이번엔 #173(검토 문서)와 repo-root 검사 고침만
+- 2026-11-28 15:08 T109 그만둠 — 검토 🔴(오케스트레이터 대신 적음): 중앙 .env 공용 이름(NEIS_SCHOOL_CODE 등)·좌표를 못 읽고, 같은 날 설정을 고쳐도 빈 칸 그대로 → docs/reviews/task-T109-school-info.md·task-PR181-183-school-info-schedule-panel.md 대로 고치고 main 받기. 다음 작업자가 이어받음
+- 2026-11-28 14:51 lee21 PC·Claude Code 합치는 중
+- 2026-11-28 15:08 T106 그만둠 — 검토 🔴(오케스트레이터 대신 적음): 접은 멘트 칸이 🎯 수업 진행 '다음 단계' 단추를 가림 → docs/reviews/task-T106-work.md 대로 고치고 main 받기(충돌은 양쪽 줄 남기기). 다음 작업자가 이어받음
+- 2026-11-28 15:08 lee21 PC·Claude Code 합치기 끝 — 문서·시험 10개(merge_ready) + 코드 5개: T107 일정 칸·T108 제출 확인표·T111 받아쓰기 사전 칸(#192)·T112 말로 명령(#190)·T110 어두운 화면(#189 검토 반영). T112·T110 브랜치에는 이미 main 에 있는 남의 커밋(chrome-profiles·daily-intake 등)이 섞여 있어 그 일 커밋만 cherry-pick. 충돌은 모두 '양쪽 줄 남기기'(index.html details 닫는 줄·점검표 구분선 손봄). 시험: 수업 비서 583 통과·node 7 파일·repo-root 527 통과, 카탈로그·개인정보 검사 통과, 명단 이름 0건. 돌려보냄: T106·T109(검토 🔴 → 브랜치에 '그만둠' 일지, 다음 작업자가 이어받음). 버림: T98(main 에 다른 판 완료)·S5-repo-root-requests(같은 고침이 main 에 있음). 새 일 T113~T115(검토 🟡)

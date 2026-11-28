@@ -1,6 +1,6 @@
 """지난 미완료 차시 알림(T98, ISSUE-043) 시험 — 가짜 Supabase 슬롯 조회로 돈다(네트워크·데이터 폴더 안 씀).
 
-① `supabase_schedule.overdue()` 가 오늘 앞 날짜의 planned 슬롯만, 중복 없이, 읽기만 하며 돌려주는지
+① `supabase_schedule.overdue_planned()` 가 오늘 앞 날짜의 planned 슬롯만, 중복 없이, 읽기만 하며 돌려주는지
 ② `assistant_server.state()` 의 `overdue` 목록(오늘 교시에 이미 있는 차시 제외, 오류 시 빈 목록, 다른 백엔드는 빈 목록)
 """
 import json
@@ -42,6 +42,8 @@ def fake_db(monkeypatch):
 
     def fake_get(table, **params):
         calls["get"].append(params)
+        if table == sm.LESSONS:      # 오늘 시간표의 표시 번호 계산용 — 이 시험과 무관
+            return []
         assert table == sm.SLOTS
         rows = list(slots)
         if "and" in params:
@@ -73,10 +75,10 @@ def test_returns_only_planned_slots_before_today(fake_db):
         slot("c", "2026-11-25", 1, "planned", "lesson-0411", 6),     # 오늘은 제외
         slot("d", "2026-11-26", 1, "planned", "lesson-0412", 7),     # 내일은 제외
     ]
-    rows = sm.overdue(TODAY)
-    assert [(r["record_key"], r["planned_date"], r["period"]) for r in rows] == [("lesson-0410", "2026-11-24", 3)]
-    assert rows[0] == {"period": 3, "subject": "국어", "unit": "3.5 매체", "lesson": "5", "title": "5차시",
-                       "record_key": "lesson-0410", "slot_id": "a", "planned_date": "2026-11-24"}
+    rows = sm.overdue_planned(TODAY)
+    assert [(r["record_key"], r["original_date"], r["original_period"]) for r in rows] == [("lesson-0410", "2026-11-24", 3)]
+    assert rows[0] == {"subject": "국어", "unit": "3.5 매체", "lesson": "5", "title": "5차시",
+                       "record_key": "lesson-0410", "slot_id": "a", "original_date": "2026-11-24", "original_period": 3}
 
 
 def test_window_is_limited_to_days_back(fake_db):
@@ -84,23 +86,23 @@ def test_window_is_limited_to_days_back(fake_db):
     slots += [slot("old", "2026-10-01", 1, "planned", "lesson-0001", 1),
               slot("edge", "2026-11-11", 1, "planned", "lesson-0002", 2),     # 오늘 -14일
               slot("late", "2026-11-10", 1, "planned", "lesson-0003", 3)]
-    assert [r["record_key"] for r in sm.overdue(TODAY)] == ["lesson-0002"]
-    assert {r["record_key"] for r in sm.overdue(TODAY, days_back=60)} == {"lesson-0001", "lesson-0002", "lesson-0003"}
+    assert [r["record_key"] for r in sm.overdue_planned(TODAY)] == ["lesson-0002"]
+    assert {r["record_key"] for r in sm.overdue_planned(TODAY, days_back=60)} == {"lesson-0001", "lesson-0002", "lesson-0003"}
 
 
 def test_same_lesson_in_several_slots_keeps_the_latest_one(fake_db):
     slots, _ = fake_db
     slots += [slot("s1", "2026-11-20", 2, "planned", "lesson-0410", 5),
               slot("s2", "2026-11-24", 3, "planned", "lesson-0410", 5)]
-    rows = sm.overdue(TODAY)
-    assert [(r["slot_id"], r["planned_date"]) for r in rows] == [("s2", "2026-11-24")]
+    rows = sm.overdue_planned(TODAY)
+    assert [(r["slot_id"], r["original_date"]) for r in rows] == [("s2", "2026-11-24")]
 
 
 def test_sorted_oldest_first_and_other_subjects_are_kept(fake_db):
     slots, _ = fake_db
     slots += [slot("m", "2026-11-24", 2, "planned", "math-0007", 7, subject="수학", unit="2. 곱셈"),
               slot("k", "2026-11-23", 5, "planned", "lesson-0409", 4)]
-    assert [(r["planned_date"], r["subject"]) for r in sm.overdue(TODAY)] == [("2026-11-23", "국어"), ("2026-11-24", "수학")]
+    assert [(r["original_date"], r["subject"]) for r in sm.overdue_planned(TODAY)] == [("2026-11-23", "국어"), ("2026-11-24", "수학")]
 
 
 def test_slots_without_lesson_or_key_are_skipped(fake_db):
@@ -108,20 +110,20 @@ def test_slots_without_lesson_or_key_are_skipped(fake_db):
     broken = slot("x", "2026-11-24", 1, "planned", "", 1)
     nolesson = {"id": "y", "slot_date": "2026-11-24", "slot_period": 2, "slot_order": 1, "status": "planned", "lesson": None}
     slots += [broken, nolesson, slot("ok", "2026-11-24", 3, "planned", "lesson-0410", 5)]
-    assert [r["record_key"] for r in sm.overdue(TODAY)] == ["lesson-0410"]
+    assert [r["record_key"] for r in sm.overdue_planned(TODAY)] == ["lesson-0410"]
 
 
 def test_limit_keeps_the_most_recent_items(fake_db, monkeypatch):
     slots, _ = fake_db
     monkeypatch.setattr(sm, "OVERDUE_LIMIT", 2)
     slots += [slot(f"s{n}", f"2026-11-{14 + n:02d}", 1, "planned", f"lesson-{n:04d}", n) for n in range(1, 5)]
-    assert [r["record_key"] for r in sm.overdue(TODAY)] == ["lesson-0003", "lesson-0004"]
+    assert [r["record_key"] for r in sm.overdue_planned(TODAY)] == ["lesson-0003", "lesson-0004"]
 
 
 def test_overdue_only_reads(fake_db):
     slots, calls = fake_db
     slots.append(slot("a", "2026-11-24", 3, "planned", "lesson-0410", 5))
-    sm.overdue(TODAY)
+    sm.overdue_planned(TODAY)
     assert calls["writes"] == 0 and len(calls["get"]) == 1
     assert calls["get"][0]["status"] == "eq.planned"          # 걸러내기는 DB 쪽에서도 한다(가져오는 양을 줄임)
     assert calls["get"][0]["and"] == "(slot_date.gte.2026-11-11,slot_date.lt.2026-11-25)"
@@ -144,7 +146,7 @@ def test_state_lists_yesterdays_unfinished_lesson(fake_db, isolated_state):
     slots += [slot("s-yesterday", "2026-11-24", 3, "planned", "lesson-0410", 5, title="실천하기"),
               slot("s-today", "2026-11-25", 1, "completed", "lesson-0409", 4)]
     state = app.state(TODAY)
-    assert [(o["record_key"], o["subject"], o["lesson"], o["planned_date"], o["period"]) for o in state["overdue"]] == \
+    assert [(o["record_key"], o["subject"], o["lesson"], o["original_date"], o["original_period"]) for o in state["overdue"]] == \
         [("lesson-0410", "국어", "5", "2026-11-24", 3)]
     assert "lesson-0410" not in json.dumps(state["lessons"], ensure_ascii=False)   # 오늘 교시는 그대로(자동 이월 안 함)
 
@@ -165,7 +167,7 @@ def test_state_overdue_empty_when_nothing_is_late(fake_db, isolated_state):
 def test_failure_reading_overdue_does_not_break_state(fake_db, isolated_state, monkeypatch, capsys):
     slots, _ = fake_db
     slots.append(slot("s-today", "2026-11-25", 1, "planned", "lesson-0410", 5))
-    monkeypatch.setattr(sm, "overdue", lambda day: (_ for _ in ()).throw(RuntimeError("Supabase 조회 실패 (500)")))
+    monkeypatch.setattr(sm, "overdue_planned", lambda day: (_ for _ in ()).throw(RuntimeError("Supabase 조회 실패 (500)")))
     state = app.state(TODAY)
     assert state["overdue"] == [] and len(state["lessons"]) == 1
     assert "지난 미완료 차시 조회 실패" in capsys.readouterr().err
@@ -173,6 +175,6 @@ def test_failure_reading_overdue_does_not_break_state(fake_db, isolated_state, m
 
 def test_other_backend_has_no_overdue_list(fake_db, monkeypatch):
     called = []
-    monkeypatch.setattr(sm, "overdue", lambda day: called.append(day) or [])
+    monkeypatch.setattr(sm, "overdue_planned", lambda day: called.append(day) or [])
     assert app.fetch_overdue({"schedule_backend": "legacy"}, TODAY, []) == []
     assert called == []

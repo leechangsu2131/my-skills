@@ -89,6 +89,20 @@ test('남은 시간 찾기: 휴가·근무의 남은 시간은 로그인 타이�
   assert.equal(find(['잔여 연가 2시간', '남은 시간 04:10']), 250);
 });
 
+test('남은 시간 읽기: 네 자리 초·분을 잘라 읽지 않음', () => {
+  assert.equal(parse('남은 시간 3000초'), 3000);
+  assert.equal(parse('로그아웃까지 1200초'), 1200);
+  assert.equal(parse('남은 시간 1000분'), 60000);
+  for (const s of ['남은 시간 3,000초', '남은 시간 1,000분', '남은 시간 1234567초']) assert.equal(find([s]), null, s);
+});
+
+test('남은 시간 찾기: 안내·설정·인원의 "N분"은 타이머가 아님', () => {
+  for (const s of ['로그아웃 5분 전에 알려 드립니다', '자동 로그아웃 설정: 60분', '잔여 인원 3분',
+    '30분 동안 안 쓰면 로그아웃', '5분마다 세션 확인', '10분 이상 쓰지 않으면 로그아웃']) assert.equal(find([s]), null, s);
+  assert.equal(find(['로그아웃 5분 전에 알려 드립니다', '자동 로그아웃 설정: 60분', '남은 시간 04:10']), 250);
+  assert.equal(find(['남은 시간 4분 (연장하지 않으면 로그아웃)']), 240);   // '남은 시간'이라고 쓴 글은 읽음
+});
+
 const BTN = { index: 0 };
 const T0 = 1_000_000;
 
@@ -164,6 +178,13 @@ const fakeDoc = (els) => ({ querySelectorAll: () => els });
 test('화면 도우미: 짧은 글만 모은다', () => {
   const doc = fakeDoc([el('SPAN', '남은 시간 04:10'), el('DIV', ''), el('DIV', 'x'.repeat(41))]);
   assert.deepEqual(K.shortTexts(doc), ['남은 시간 04:10']);
+});
+
+test('화면 도우미: 숨은 글은 모으지 않음', () => {
+  const hidden = el('DIV', '남은 시간 01:00');
+  hidden.offsetParent = null;
+  hidden.getClientRects = () => [];
+  assert.deepEqual(K.shortTexts(fakeDoc([hidden, el('SPAN', '남은 시간 30:00')])), ['남은 시간 30:00']);
 });
 
 test('화면 도우미: 우리 표시(div)의 글은 모으지 않음', () => {

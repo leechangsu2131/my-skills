@@ -195,27 +195,41 @@ def day_schedule(day: date) -> list[dict]:
     return sorted(selected, key=lambda x: x["period"] or 99)
 
 
-def overdue_planned(day: date) -> list[dict]:
-    """Return planned classes dated before day without changing the schedule."""
-    slots = _get(SLOTS, slot_date=f"lt.{day.isoformat()}", status="eq.planned",
-                 order="slot_date,slot_period,slot_order", select=LESSON_REL)
-    rows = []
+OVERDUE_DAYS_BACK = 14     # 오늘 앞 며칠까지 '지난 미완료 차시'를 찾을지(그보다 오래된 것은 알림에 안 뜸)
+OVERDUE_LIMIT = 30
+
+
+def overdue_planned(day: date, days_back: int = OVERDUE_DAYS_BACK) -> list[dict]:
+    """오늘(day) 앞 날짜에 미완료(planned)로 남은 슬롯을 읽는다. 읽기만 한다(DB 를 바꾸지 않음, ISSUE-043).
+
+    오늘 앞 days_back 일 안의 슬롯만 보고, 같은 차시(record_key)가 여러 슬롯에 남아 있으면 가장 최근 것 하나만 돌려준다.
+    결과: 오래된 날짜부터 최대 OVERDUE_LIMIT 개, 각 항목 {subject, unit, lesson, title, record_key, slot_id, original_date, original_period}.
+    """
+    start = day - timedelta(days=days_back)
+    slots = _get(SLOTS, **{"and": f"(slot_date.gte.{start.isoformat()},slot_date.lt.{day.isoformat()})"},
+                 status="eq.planned", order="slot_date,slot_period,slot_order", select=LESSON_REL)
+    latest: dict[str, dict] = {}
     for slot in slots:
-        slot_date = str(slot.get("slot_date") or "")
-        if slot.get("status") != "planned" or not slot_date or slot_date >= day.isoformat():
-            continue
+        slot_date = str(slot.get("slot_date") or "")[:10]
         lesson = slot.get("lesson") or {}
-        rows.append({
+        key = lesson.get("legacy_lesson_id") or ""
+        if slot.get("status") != "planned" or not slot_date or not key or slot_date >= day.isoformat():
+            continue
+        row = {
             "subject": (lesson.get("subject") or {}).get("name", ""),
             "unit": (lesson.get("unit") or {}).get("name", ""),
             "lesson": str(lesson.get("lesson_number") or ""),
             "title": lesson.get("title") or "",
-            "record_key": lesson.get("legacy_lesson_id") or "",
+            "record_key": key,
             "slot_id": slot.get("id"),
             "original_date": slot_date,
             "original_period": _period(slot.get("slot_period")),
-        })
-    return rows
+        }
+        previous = latest.get(key)
+        if previous is None or (slot_date, row["original_period"] or 0) >= (previous["original_date"], previous["original_period"] or 0):
+            latest[key] = row
+    rows = sorted(latest.values(), key=lambda r: (r["original_date"], r["original_period"] or 99))
+    return rows[-OVERDUE_LIMIT:]
 
 
 def upcoming(subject: str) -> list[dict]:

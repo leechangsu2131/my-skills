@@ -299,3 +299,56 @@ def test_notion_writers():
     assert nt2.calls[-1][:2] == ("PATCH", "pages/row1")
     assert nt.add_habit(intake.Piece("습관", "산책", {}), "2026-11-27").startswith("체크할 습관 칸을 못 찾음")
     assert RecNotion(existing={"databases/W/query"}).add_work(p, "2026-11-27") == "이미 있음"
+
+
+# ---- 북마클릿: 가짜 화면(node)으로 코드 상자에 단추 글자가 섞여도 정리본만 내려받는지 (ISSUE-005) ----
+import json as _json
+import shutil as _shutil
+import subprocess as _subprocess
+
+import pytest as _pytest
+
+_HARNESS = r"""
+const fs = require('fs');
+const code = fs.readFileSync(process.argv[2], 'utf8');
+const box = JSON.parse(process.argv[3]);
+const saved = [];
+const el = (text, kids) => ({ innerText: text, querySelector: () => null, querySelectorAll: s => (kids || []) });
+global.alert = () => {};
+global.URL = { createObjectURL: b => b, revokeObjectURL: () => {} };
+global.Blob = function (parts) { this.text = parts.join(''); };
+global.setTimeout = fn => fn();
+global.location = { href: 'https://example.invalid/x' };
+global.document = {
+  title: '하루 - Gemini', body: { appendChild: () => {} },
+  createElement: () => { const a = { click() { saved.push([a.download, a.href.text]); }, remove() {} }; return a; },
+  querySelectorAll: sel => sel === 'user-query' ? [el('오늘 한 일')] :
+    sel === 'model-response' ? [{ innerText: '답', querySelector: () => null, querySelectorAll: () => [el(box)] }] : [],
+};
+eval(code);
+console.log(JSON.stringify(saved));
+"""
+
+
+def _run_bookmarklet(code_box: str) -> list:
+    if not _shutil.which("node"):
+        _pytest.skip("node 가 없음")
+    js = Path(__file__).resolve().parent.parent / "gemini_bookmarklet.js"
+    out = _subprocess.run(["node", "-e", _HARNESS, "x", str(js), _json.dumps(code_box)],
+                          capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert out.returncode == 0, out.stderr
+    return _json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def test_bookmarklet_saves_md_even_with_button_text_before_it():
+    md = "---\ndate: 2026-11-28\n---\n- 할 일: 시험\n"
+    for box in (md, "Markdown\n복사\n" + md, "코드 복사\n\n" + md):
+        names = [n for n, _ in _run_bookmarklet(box)]
+        assert "하루기록-2026-11-28.md" in names, box
+        got = dict(_run_bookmarklet(box))["하루기록-2026-11-28.md"]
+        assert got.startswith("---\ndate: 2026-11-28") and "복사" not in got
+
+
+def test_bookmarklet_skips_md_when_code_box_is_not_a_daily_record():
+    names = [n for n, _ in _run_bookmarklet("print('hi')\n--- 그냥 줄\n")]
+    assert not any(n.startswith("하루기록-") for n in names)

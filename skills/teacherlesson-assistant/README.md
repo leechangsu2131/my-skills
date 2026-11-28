@@ -119,7 +119,7 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 - `notebooklm/<과목>/` — NotebookLM 소스(`<대단원>.md`, `_그림.pdf`), `notes/` 차시별 노트, `목록.txt`
 - `reports/week-<월요일>.md` — 주간 정리 글 (`python weekly_report.py [--date YYYY-MM-DD]`). 과목·출판사별 고칠점·좋았음, 출판사 주의점 후보, 학생별 발표 메모. **학생 이름이 있으니 밖에 보내지 않는다**
 - `school_info_cache.json` — 오늘 급식·날씨(하루 한 번 받은 값)
-- `stt_words.json` — 받아쓰기 사전(선택, 수업 비서 화면 `🎙 받아쓰기 사전` 칸에서도 고칠 수 있음). `"자주 쓰는 말"`(받아쓰기 힌트, 200자까지)·`"고쳐 쓰기"`(틀린 말→맞는 말, 낱말 경계·긴 것부터, 뒤의 조사는 그대로 둠). 파일을 못 읽거나 모양이 틀리면 받아쓸 때 ⚠ 로 알려 준다. 학생 이름이 들어갈 수 있어 저장소에는 `stt_words.example.json`(가짜 낱말)만 있다. 화면 편집 칸은 아직 없고 파일을 직접 고친다
+- `stt_words.json` — 받아쓰기 사전(선택, 수업 비서 화면 `🎙 받아쓰기 사전` 칸에서도 고칠 수 있음). `"자주 쓰는 말"`(받아쓰기 힌트, 200자까지)·`"고쳐 쓰기"`(틀린 말→맞는 말, 낱말 경계·긴 것부터, 뒤의 조사는 그대로 둠). 파일을 못 읽거나 모양이 틀리면 받아쓸 때 ⚠ 로 알려 준다. 학생 이름이 들어갈 수 있어 저장소에는 `stt_words.example.json`(가짜 낱말)만 있다.
 - `submissions/<제목>.json` — 제출 확인표(번호 → 낸 날짜). `roster.txt` — 선택, 제출 확인표 칸에 이름을 보일 때만(**학생 이름이 있으니 밖에 보내지 않는다**)
 - `publisher_notes.json` — `{"출판사|과목": [{"text","date"}], "출판사|*": [...]}`
 
@@ -152,6 +152,7 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 - 과목별 차시 자료 도우미: `sites/music_douclass/`, `sites/social_class/` (각 README). 서버의 `SITE_HELPERS` 에 등록
 - NotebookLM 소스·노트: `notebook_sources.py`, `split_notes.py` (차시 표시 규칙 `lesson_tag` 은 `assistant_server.py`)
 - 클로바노트에 올리기: 화면의 저장된 녹음에서 **🎧 클로바노트용 MP3 받기** → 받은 파일을 클로바노트에서 직접 올린다. ffmpeg 가 필요하다(`winget install Gyan.FFmpeg`, 설치 뒤 수업 비서를 다시 켬. 경로를 따로 쓰려면 config.json 의 `ffmpeg_path`). 녹음이 끝난 지 30초 안이면 잠시 뒤에 다시 누른다.
+- 하루 종일 녹음(교실 PC 마이크, 탭을 닫아도 계속): `python day_recorder.py start` 로 켜고 `stop`·`status`·`list`(마이크 목록). 30분 조각이 `day_audio/<날짜>/<시작시각>.mp3` 에 쌓이고 **PC 안에만** 저장된다. 마이크는 `config.json` 의 `day_recorder_mic`(이름 일부)로 고른다. 나누기·받아쓰기는 이어지는 일(ISSUE-055)
 - 녹음 받아쓰기·분석: `transcribe.py` (사용법은 파일 맨 위, faster-whisper 필요). 주간 정리: `weekly_report.py`
 - 영상 재생 구간 표시: `speaker_level.py start`/`stop`/`status`/`segments --date …` — PC 스피커로 나가는 소리의 **크기만** 1초마다 `day_audio/<날짜>/speaker_level.csv` 에 적어(소리는 저장 안 함) 영상 구간을 찾는다. 루프백은 `pip install soundcard`(순수 파이썬이라 설치가 쉬워 골랐고, 없으면 안내만 하고 켜지 않음). 실제 영상으로 기준(`LOUD_DB`) 확인은 교사 PC
 - 설정 항목: `config.example.json` (실사용 설정은 데이터 폴더의 `config.json`)

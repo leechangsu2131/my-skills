@@ -8,3 +8,4 @@
 - 2026-11-28 14:48 S2 (review-pr192-195) 시작 (브랜치 task/S2-review-pr192-195)
 - 2026-11-28 14:49 S2 (review-pr192-195) PR 올림 — PR #192(받아쓰기 사전 칸)·#195(Python 실행기 점검) 검토 글 docs/reviews/task-PR192-195-stt-words-ui-check-setup.md. 둘 다 합쳐도 됨. 확인: 시험 65+9 / 139 통과, bat 와 점검 규칙 대조, 저장 엣지 직접 실행(🟡 접었다 펴면 안 저장한 글 사라짐·빈 오른쪽은 지우기)
 - 2026-11-29 06:25 S2 (review-pr213-214) 시작 (브랜치 task/S2-review-pr213-214)
+- 2026-11-29 06:27 S2 (review-pr213-214) PR 올림 — PR #213(지도서 학기 걸러내기)·#214(북마클릿 단추 글자) 검토 글 docs/reviews/task-PR213-214-guide-term-bookmarklet.md. 둘 다 합쳐도 됨. 확인: mapper 시험 36 통과(실패 2는 main 에서도 동일)·intake 15 통과, 직접 입력으로 🟡(권 번호 '_2_1' 오인·CRLF/같은 줄 단추 글자 못 찾음)

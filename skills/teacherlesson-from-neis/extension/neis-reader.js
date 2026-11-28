@@ -359,7 +359,7 @@
                     const currentResult = readPayload(app, { start: originalWeek.begin, end: originalWeek.end });
                     if (currentResult.ready) post("lessons", currentResult.payload);
                 } catch (error) {
-                    post("progress", { message: `주차 자료는 가져왔지만 원래 주차 복원에 실패했습니다: ${error.message || "조회 오류"}` });
+                    post("progress", { message: `주차 자료는 가져왔지만 원래 주차 복원에 실패했습니다: ${error.message || "조회 오류"}`, important: true });
                 }
             }
             rememberInternalRequests(0, performance.now());

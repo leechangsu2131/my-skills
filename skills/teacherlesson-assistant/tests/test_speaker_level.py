@@ -6,8 +6,11 @@
 켜기·끄기는 가짜 spawn·kill·alive. 소스는 고치지 않는다.
 """
 import math
+import os
 import pathlib
 import sys
+import threading
+import time
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -291,7 +294,8 @@ def test_open_loopback_reader_uses_the_default_speakers_loopback_not_the_microph
     sc = FakeSC()
     read_block = sl.open_loopback_reader(sc)
     assert sc.mic_args == ("교실 스피커", True)               # include_loopback=True: 마이크가 아니라 스피커로 나가는 소리
-    assert sc.rec_args == (sl.SAMPLE_RATE, 1) and sc.recorder_obj.entered
+    # 한 채널만 받으면 윈도우에서 엉뚱한 값이 녹음된다(soundcard README 의 알려진 문제) → 두 채널
+    assert sc.rec_args == (sl.SAMPLE_RATE, 2) and sc.recorder_obj.entered
     block = read_block()
     assert len(block) == int(sl.SAMPLE_RATE * sl.SAMPLE_SECONDS) and sl.rms_db(block) == pytest.approx(-12.0, abs=0.1)
 
@@ -365,3 +369,250 @@ def test_status_with_a_broken_pid_file_is_not_running(tmp_path, content):
 @pytest.mark.parametrize("pid", [None, "x", 0, -3])
 def test_pid_alive_rejects_nonsense(pid):
     assert sl.pid_alive(pid) is False
+
+
+# ── 장치가 끊기거나 바뀔 때 (S8, #209 검토 반영) ──
+
+class SwitchingSC:
+    """기본 스피커를 바꿀 수 있고, 연 녹음기들을 모두 기억하는 가짜 soundcard."""
+
+    def __init__(self):
+        self.name, self.opened, self.fail_open = "교실 스피커", [], False
+
+    def default_speaker(self):
+        return type("Speaker", (), {"name": self.name})()
+
+    def get_microphone(self, id, include_loopback):
+        sc = self
+
+        class Recorder(FakeRecorder):
+            closed, broken, device = False, False, id
+
+            def __exit__(self, *_):
+                self.closed = True
+
+            def record(self, numframes):
+                if self.broken:
+                    raise RuntimeError("장치가 사라짐")
+                return super().record(numframes)
+
+        class Mic:
+            def recorder(self, samplerate, channels):
+                if sc.fail_open:
+                    raise RuntimeError("열 수 없음")
+                sc.opened.append(Recorder())
+                return sc.opened[-1]
+        return Mic()
+
+
+def test_reader_reopens_the_device_after_a_read_error():
+    sc = SwitchingSC()
+    read_block = sl.open_loopback_reader(sc)
+    sc.opened[0].broken = True
+    with pytest.raises(RuntimeError):
+        read_block()
+    assert sc.opened[0].closed
+    assert read_block() and len(sc.opened) == 2 and not sc.opened[1].closed       # 새로 열어 다시 읽음
+
+
+def test_reader_keeps_trying_while_the_device_is_gone_and_recovers():
+    sc = SwitchingSC()
+    read_block = sl.open_loopback_reader(sc)
+    sc.opened[0].broken, sc.fail_open = True, True
+    for _ in range(3):
+        with pytest.raises(RuntimeError):
+            read_block()
+    sc.fail_open = False
+    assert read_block() and len(sc.opened) == 2
+
+
+def test_reader_follows_a_changed_default_speaker_within_a_few_reads():
+    sc = SwitchingSC()
+    read_block = sl.open_loopback_reader(sc)
+    for _ in range(sl.CHECK_SPEAKER_READS * 2):
+        read_block()
+    assert len(sc.opened) == 1                                   # 그대로면 다시 열지 않음
+    sc.name = "이어폰"
+    for _ in range(sl.CHECK_SPEAKER_READS):
+        read_block()
+    assert [r.device for r in sc.opened] == ["교실 스피커", "이어폰"] and sc.opened[0].closed
+
+
+def test_reader_still_fails_at_once_when_the_first_open_fails():
+    sc = SwitchingSC()
+    sc.fail_open = True
+    with pytest.raises(RuntimeError):
+        sl.open_loopback_reader(sc)
+
+
+def test_the_loop_waits_long_enough_for_a_device_to_come_back():
+    assert sl.MAX_READ_ERRORS >= 300          # 1초 쉬며 5분 이상 — TV 를 껐다 켜거나 이어폰을 바꾸는 시간
+
+
+# ── 남은 pid 파일 ──
+
+def make_old(path, seconds=3600):
+    then = path.stat().st_mtime - seconds
+    os.utime(path, (then, then))
+
+
+def test_a_reused_pid_from_before_a_shutdown_is_neither_running_nor_killed(tmp_path):
+    pid_file = tmp_path / sl.PID_FILE
+    pid_file.write_text("4321", encoding="utf-8")
+    make_old(pid_file)                                        # 끄지 않고 PC 를 껐다 켬: 파일 시각이 옛날
+    naps, killed = [], []
+    assert sl.status(tmp_path, alive=lambda pid: True, sleep=naps.append)["running"] is False
+    assert naps == [sl.HEARTBEAT_SECONDS + 1]                 # 막 깨어난 경우를 위해 한 박자만 기다려 봄
+    assert sl.stop(tmp_path, alive=lambda pid: True, kill=killed.append, sleep=naps.append) == "켜져 있지 않아요."
+    assert killed == [] and not pid_file.exists()
+
+
+def test_start_after_a_shutdown_starts_even_if_the_old_pid_is_in_use(tmp_path):
+    pid_file = tmp_path / sl.PID_FILE
+    pid_file.write_text("4321", encoding="utf-8")
+    make_old(pid_file)
+    message = sl.start(tmp_path, spawn=lambda: 888, alive=lambda pid: True, have_package=True, sleep=lambda s: None)
+    assert "888" in message and pid_file.read_text(encoding="utf-8") == "888"
+
+
+def test_a_recorder_that_beats_again_after_sleep_counts_as_running(tmp_path):
+    pid_file = tmp_path / sl.PID_FILE
+    pid_file.write_text("777", encoding="utf-8")
+    make_old(pid_file)
+    info = sl.status(tmp_path, alive=lambda pid: True, sleep=lambda s: sl.beat(tmp_path))
+    assert info["running"] and info["pid"] == 777
+
+
+def test_a_dead_pid_does_not_wait(tmp_path):
+    (tmp_path / sl.PID_FILE).write_text("777", encoding="utf-8")
+    make_old(tmp_path / sl.PID_FILE)
+    naps = []
+    assert not sl.status(tmp_path, alive=lambda pid: False, sleep=naps.append)["running"] and naps == []
+
+
+def wait_until(check, seconds=2.0):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_heartbeat_beats_at_once(tmp_path):
+    pid_file = tmp_path / sl.PID_FILE
+    pid_file.write_text("777", encoding="utf-8")
+    make_old(pid_file)
+    done = threading.Event()
+    thread = sl.start_heartbeat(tmp_path, done, interval=60)      # 다음 박동은 한참 뒤
+    fresh = wait_until(lambda: sl.is_fresh(tmp_path))
+    done.set()
+    thread.join(timeout=2)
+    assert fresh and not thread.is_alive()
+
+
+def test_heartbeat_keeps_the_pid_file_fresh_without_any_audio(tmp_path):
+    pid_file = tmp_path / sl.PID_FILE
+    pid_file.write_text("777", encoding="utf-8")
+    done = threading.Event()
+    thread = sl.start_heartbeat(tmp_path, done, interval=0.01)
+    again = []
+    for _ in range(3):                                            # 낡게 만들어도 계속 되살아남
+        time.sleep(0.05)
+        make_old(pid_file)
+        again.append(wait_until(lambda: sl.is_fresh(tmp_path)))
+    done.set()
+    thread.join(timeout=2)
+    assert again == [True, True, True] and not thread.is_alive() and pid_file.read_text(encoding="utf-8") == "777"
+
+
+def test_beat_never_creates_a_pid_file(tmp_path):
+    sl.beat(tmp_path)
+    assert not (tmp_path / sl.PID_FILE).exists() and not sl.is_fresh(tmp_path)
+
+
+# ── 켠 뒤 확인·알림 남기기 ──
+
+def test_start_confirms_when_the_first_row_appears(tmp_path):
+    clock = Clock(T0)
+    naps = []
+
+    def sleep(seconds):
+        naps.append(seconds)
+        if len(naps) == 3:                                    # 3초 뒤 본체가 첫 줄을 적음
+            sl.run_loop(lambda: [0.1], tmp_path, now=lambda: T0 + timedelta(seconds=3), should_stop=iter([False, True]).__next__)
+
+    message = sl.start(tmp_path, spawn=lambda: 777, alive=lambda pid: True, have_package=True,
+                       wait_seconds=10, sleep=sleep, now=clock)
+    assert "적기 시작" in message and "777" in message and len(naps) == 3
+
+
+def test_start_reports_why_when_the_recorder_exits_at_once(tmp_path):
+    sl.log(tmp_path, "어제 알림")
+    alive = {"v": True}
+
+    def sleep(_):
+        sl.log(tmp_path, "스피커를 열지 못했어요: 장치 없음")
+        alive["v"] = False
+
+    message = sl.start(tmp_path, spawn=lambda: 777, alive=lambda pid: alive["v"], have_package=True,
+                       wait_seconds=10, sleep=sleep, now=Clock(T0))
+    assert message.startswith("켜지 못했어요") and "장치 없음" in message and "어제" not in message
+    assert not (tmp_path / sl.PID_FILE).exists()
+
+
+def test_start_does_not_show_an_old_note_when_the_recorder_leaves_none(tmp_path):
+    sl.log(tmp_path, "어제 알림")
+    alive = {"v": True}
+    message = sl.start(tmp_path, spawn=lambda: 777, alive=lambda pid: alive["v"], have_package=True,
+                       wait_seconds=10, sleep=lambda _: alive.update(v=False), now=Clock(T0))
+    assert message.startswith("켜지 못했어요") and "어제" not in message and "run" in message
+
+
+def test_start_notices_the_recorder_gave_up_even_if_its_number_still_answers(tmp_path):
+    def sleep(_):
+        sl.log(tmp_path, "스피커를 열지 못했어요: 장치 없음")
+        (tmp_path / sl.PID_FILE).unlink()                     # 본체가 스스로 지우고 끝남(번호는 잠깐 더 살아 보임)
+
+    message = sl.start(tmp_path, spawn=lambda: 777, alive=lambda pid: True, have_package=True,
+                       wait_seconds=10, sleep=sleep, now=Clock(T0))
+    assert message.startswith("켜지 못했어요") and "장치 없음" in message
+
+
+def test_start_says_not_yet_confirmed_when_no_row_comes(tmp_path):
+    naps = []
+    message = sl.start(tmp_path, spawn=lambda: 777, alive=lambda pid: True, have_package=True,
+                       wait_seconds=4, sleep=naps.append, now=Clock(T0))
+    assert "아직" in message and "status" in message and naps == [1, 1, 1, 1]
+    assert (tmp_path / sl.PID_FILE).exists()                  # 켜진 것으로 두고 확인만 부탁
+
+
+def test_run_logs_the_reason_when_the_speaker_cannot_be_opened(tmp_path, monkeypatch):
+    def fail():
+        raise RuntimeError("장치 없음")
+
+    monkeypatch.setattr(sl, "open_loopback_reader", fail)
+    (tmp_path / sl.PID_FILE).write_text(str(os.getpid()), encoding="utf-8")
+    assert sl.run(tmp_path) == 1
+    assert "장치 없음" in sl.last_log(tmp_path) and not (tmp_path / sl.PID_FILE).exists()
+
+
+def test_run_logs_why_it_stopped_and_cleans_up(tmp_path, monkeypatch):
+    def broken():
+        raise RuntimeError("장치가 사라짐")
+
+    monkeypatch.setattr(sl, "open_loopback_reader", lambda: broken)
+    monkeypatch.setattr(sl, "MAX_READ_ERRORS", 3)
+    naps = []
+    assert sl.run(tmp_path, sleep=naps.append) == 0
+    text = (tmp_path / sl.LOG_FILE).read_text(encoding="utf-8")
+    assert "멈췄어요" in sl.last_log(tmp_path) and text.count("장치가 사라짐") == 1   # 같은 오류는 한 번만 적음
+    assert len(naps) == 3 and not (tmp_path / sl.PID_FILE).exists()
+
+
+def test_status_report_shows_the_last_note_only_when_off(tmp_path):
+    assert sl.status_report(tmp_path, alive=lambda pid: False) == "꺼져 있어요"
+    sl.log(tmp_path, "장치를 읽지 못해 멈췄어요")
+    assert "멈췄어요" in sl.status_report(tmp_path, alive=lambda pid: False)
+    (tmp_path / sl.PID_FILE).write_text("777", encoding="utf-8")
+    assert "멈췄어요" not in sl.status_report(tmp_path, alive=lambda pid: True)

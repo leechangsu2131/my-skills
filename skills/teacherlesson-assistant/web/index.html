@@ -195,7 +195,7 @@ textarea:focus,input[type=text]:focus{outline:2px solid var(--acc-soft);border-c
 #focusToggle.on{background:#3b4da3;color:#fff}
 body.focus-mode{--bg:#f3f5fa;--card:#fff;--ink:#1d2340;--sub:#66708f;--line:#d8deed;--fill:#eaedf7;--acc:#3b4da3;--acc-soft:#e3e8fa;--warn:#805500;--warn-soft:#fff2d4}
 body.focus-mode header{padding:12px 26px 10px}
-body.focus-mode .datenav,body.focus-mode #prepMsg,body.focus-mode .prep-actions,body.focus-mode #clock,body.focus-mode #overdue,body.focus-mode #tabs{display:none}
+body.focus-mode .datenav,body.focus-mode #prepMsg,body.focus-mode .prep-actions,body.focus-mode #clock,body.focus-mode #schoolInfo,body.focus-mode #overdue,body.focus-mode #tabs{display:none}
 body.focus-mode #focusProgress{display:grid}
 body.focus-mode main>.card,body.focus-mode main>details.fold{display:none}
 body.focus-mode main{max-width:none;width:100%;height:calc(100vh - 98px);min-height:620px;margin:0;padding:16px 26px 96px;display:grid;grid-template-columns:minmax(210px,250px) minmax(430px,1fr) minmax(260px,320px);grid-template-rows:auto minmax(0,1fr);gap:16px;align-items:stretch}
@@ -289,6 +289,7 @@ body.focus-mode> #toast{z-index:12}
       <button class="ghost" id="prepTomorrowBtn" title="내일 수업 중 흐름이 없는 차시를 미리 준비">🌙 내일 준비</button>
     </div>
     <button class="ghost" id="focusToggle" title="수업 중 지금 할 단계에 집중하는 화면" disabled>🎯 수업 진행</button>
+    <span id="schoolInfo" class="muted" hidden style="max-width:42vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:inline-block;vertical-align:bottom"></span>
     <span id="clock"></span>
     <button class="ghost icon" id="phoneBtn" title="교실 내선번호">📞</button>
     <button class="ghost icon" id="layoutBtn" title="화면 설정 (어두운 화면·칸 숨기기)">⚙</button>
@@ -547,8 +548,11 @@ body.focus-mode> #toast{z-index:12}
 </div>
 <div id="voiceBubble" role="status" aria-live="polite"></div>
 <div id="toast"></div>
+<div id="mentMount"></div>
 
 <script src="/overdue.js"></script>
+<script src="/ment.js"></script>
+<script src="/school_info.js"></script>
 <script src="/stt_words.js"></script>
 <script src="/submissions.js"></script>
 <script>
@@ -612,6 +616,28 @@ async function load(){
   const first = S.lessons.find(l=>l.period===np) || S.lessons[0];
   select(first ? S.lessons.indexOf(first) : -1);
   refreshRecordings(false);
+}
+
+// ── 지난 미완료 차시 알림 (ISSUE-043): 자동으로 DB 를 바꾸지 않는다. [이 교시로 가져오기] 는 기존 확인 창을 그대로 부른다 ──
+// 지난 미완료 차시 [이 교시로 가져오기] (ISSUE-043): 같은 과목이면 '실제로 할 차시 고르기', 다른 과목이면 '과목·차시 바꾸기' 목록에서
+// 그 차시를 눌러 **기존 확인 창**을 띄운다. 확인 창에서 [확인]을 눌러야만 DB 가 바뀐다(자동 변경 없음).
+async function bringOverdue(it){
+  const mode = bringMode(it, cur);
+  if (!mode) { toast('가져오려면 먼저 아래에서 바꿀 교시(예정된 수업)를 골라 주세요.', 6000); return; }
+  if (mode === 'catch-up') {
+    await $('catchBtn').onclick();
+    const idx = catchItems.findIndex(i => i.record_key === it.record_key);
+    if (idx < 0) { toast('이 과목 목록에서 그 차시를 찾지 못했어요.', 6000); return; }
+    $('catchList').querySelector(`button[data-n="${idx}"]`)?.click();
+  } else {
+    await $('replaceBtn').onclick();
+    if (!replaceSubjects.includes(it.subject)) { toast('그 과목을 바꿀 과목 목록에서 찾지 못했어요.', 6000); return; }
+    $('replaceSubject').value = it.subject;
+    await loadReplaceItems();
+    const btn = [...$('replaceList').querySelectorAll('button[data-key]')].find(x => x.dataset.key === it.record_key);
+    if (!btn) { toast('그 차시가 미완료 목록에 없어요.', 6000); return; }
+    btn.click();
+  }
 }
 
 let savedRecordings = [];

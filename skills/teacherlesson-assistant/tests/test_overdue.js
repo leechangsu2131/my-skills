@@ -14,7 +14,7 @@ function test(name, fn) {
   catch (e) { failed++; console.log(`  ✗ ${name}\n      ${e.message}`); }
 }
 
-const item = { period: 3, subject: '국어', lesson: '5', title: '실천하기', planned_date: '2026-11-24', record_key: 'lesson-0410' };
+const item = { original_period: 3, subject: '국어', lesson: '5', title: '실천하기', original_date: '2026-11-24', record_key: 'lesson-0410' };
 
 console.log('daysBetween');
 test('하루 차이', () => assert.strictEqual(daysBetween('2026-11-24', '2026-11-25'), 1));
@@ -28,16 +28,16 @@ console.log('overdueLine');
 test('날짜·교시·과목·차시·제목·며칠 전', () => assert.strictEqual(overdueLine(item, '2026-11-25'), '11/24 3교시 · 국어 5차시 실천하기 (1일 전)'));
 test('제목이 "N차시" 와 같으면 반복하지 않는다', () => assert.strictEqual(overdueLine({ ...item, title: '5차시' }, '2026-11-25'), '11/24 3교시 · 국어 5차시 (1일 전)'));
 test('교시가 없으면 교시를 빼고, 날짜가 없으면 "날짜 없음"', () => {
-  assert.strictEqual(overdueLine({ ...item, period: null }, '2026-11-25'), '11/24 · 국어 5차시 실천하기 (1일 전)');
-  assert.strictEqual(overdueLine({ ...item, planned_date: '' }, '2026-11-25'), '날짜 없음 3교시 · 국어 5차시 실천하기');
+  assert.strictEqual(overdueLine({ ...item, original_period: null }, '2026-11-25'), '11/24 · 국어 5차시 실천하기 (1일 전)');
+  assert.strictEqual(overdueLine({ ...item, original_date: '' }, '2026-11-25'), '날짜 없음 3교시 · 국어 5차시 실천하기');
 });
-test('오늘 날짜면 "며칠 전"을 붙이지 않는다', () => assert.ok(!overdueLine({ ...item, planned_date: '2026-11-25' }, '2026-11-25').includes('전')));
+test('오늘 날짜면 "며칠 전"을 붙이지 않는다', () => assert.ok(!overdueLine({ ...item, original_date: '2026-11-25' }, '2026-11-25').includes('전')));
 test('빈 값도 죽지 않는다', () => assert.strictEqual(typeof overdueLine({}, '2026-11-25'), 'string'));
 
 console.log('overdueSummary / sortOverdue');
 test('개수 글', () => { assert.strictEqual(overdueSummary([item, item]), '지난 미완료 2개'); assert.strictEqual(overdueSummary([]), ''); assert.strictEqual(overdueSummary(null), ''); });
 test('오래된 날짜가 위, 같은 날은 교시 순, 원본은 그대로', () => {
-  const a = { ...item, planned_date: '2026-11-24', period: 4 }, b = { ...item, planned_date: '2026-11-23', period: 5 }, c = { ...item, planned_date: '2026-11-24', period: 2 };
+  const a = { ...item, original_date: '2026-11-24', original_period: 4 }, b = { ...item, original_date: '2026-11-23', original_period: 5 }, c = { ...item, original_date: '2026-11-24', original_period: 2 };
   const src = [a, b, c];
   assert.deepStrictEqual(sortOverdue(src), [b, c, a]);
   assert.deepStrictEqual(src, [a, b, c]);

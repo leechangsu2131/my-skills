@@ -22,9 +22,10 @@ OVERDUE_KEY = "lesson-0410"
 
 def slot(slot_id, day, period, status, key, number, sort_order):
     return {"id": slot_id, "slot_date": day.isoformat(), "slot_period": period, "slot_order": 1, "status": status,
-            "source": "", "lesson": {"legacy_lesson_id": key, "lesson_number": number, "title": f"{number}차시",
-                                     "sort_order": sort_order, "pdf_path": "",
-                                     "subject": {"name": "국어"}, "unit": {"name": "3.5 매체"}}}
+            "source": "", "lesson": {"id": key, "subject_id": "국어", "unit_id": "3.5 매체",
+                                      "legacy_lesson_id": key, "lesson_number": number, "title": f"{number}차시",
+                                      "sort_order": sort_order, "pdf_path": "",
+                                      "subject": {"name": "국어"}, "unit": {"name": "3.5 매체"}}}
 
 
 # ISSUE-043 실제 사례를 줄인 것: 어제 3교시 5차시가 미완료로 남고, 오늘 1교시에는 완료된 4차시가 있다.
@@ -38,6 +39,8 @@ SLOTS = [
 def fake_supabase(monkeypatch):
     """슬롯 조회를 흉내: slot_date=eq.<날짜>, and=(slot_date.gte.A,slot_date.lt.B), status=eq.<상태> 조건을 지킨다."""
     def fake_get(table, **params):
+        if table == sm.LESSONS:
+            return [dict(slot["lesson"]) for slot in SLOTS]
         assert table == sm.SLOTS
         want = params.get("slot_date", "").removeprefix("eq.")
         rows = [s for s in SLOTS if not want or s["slot_date"] == want]
@@ -77,4 +80,13 @@ def test_issue_043_control_today_shows_the_completed_lesson(fake_supabase):
 
 def test_issue_043_today_state_reveals_overdue_planned_lesson(isolated_state):
     state = app.state(TODAY)
-    assert OVERDUE_KEY in json.dumps(state, ensure_ascii=False), "어제 3교시에 미완료로 남은 5차시가 오늘 화면 정보에 없다"
+    assert state["overdue"] == [{
+        "subject": "국어", "unit": "3.5 매체", "lesson": "5", "title": "5차시",
+        "record_key": OVERDUE_KEY, "slot_id": "s-yesterday",
+        "original_date": YESTERDAY.isoformat(), "original_period": 3,
+    }]
+    assert OVERDUE_KEY in json.dumps(state, ensure_ascii=False)
+
+
+def test_issue_043_state_has_empty_overdue_list_when_none(isolated_state):
+    assert app.state(YESTERDAY)["overdue"] == []

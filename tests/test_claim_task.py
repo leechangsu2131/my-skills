@@ -183,6 +183,17 @@ def make_branch(repo: Path, branch: str, who: str, line: str, date: str | None =
     g(repo, "switch", "-q", "--detach", "origin/main")
 
 
+def make_branch_line(repo: Path, branch: str, who: str, line: str) -> None:
+    """이미 있는 작업 브랜치의 일지에 한 줄 더 올린다."""
+    g(repo, "switch", "-q", branch)
+    log = repo / "docs" / "worklog" / f"{who}.md"
+    log.write_text(log.read_text(encoding="utf-8") + f"- 2026-01-01 10:00 {line}\n", encoding="utf-8")
+    g(repo, "add", ".")
+    g(repo, "commit", "-q", "-m", f"docs: {who}")
+    g(repo, "push", "-q", "origin", branch)
+    g(repo, "switch", "-q", "--detach", "origin/main")
+
+
 def test_stale_branch_is_taken_over_on_same_branch(repos):
     make_branch(repos["a"], "task/T77-write-lock", "claude-web-1", "T77 진행 — 잠금 함수까지, 다음: 시험", OLD)
     r = claim(repos["b"], "T77", "other-name", "--name", "claude-web-2")
@@ -274,6 +285,27 @@ def test_merged_branch_does_not_block_or_get_taken_over(repos):
     r = claim(repos["b"], "T77", "work", "--name", "w2")
     assert r.returncode == 0, r.stdout
     assert "잡았어요" in r.stdout and "task/T77-work-2" in r.stdout  # 같은 이름이 있어 -2
+
+
+@pytest.mark.parametrize("line", ["T77 그만둠 — 겹침", "T77 막힘 — 교사 PC 필요", "T77 PR 올림 — 다 했음"])
+def test_next_does_not_hand_back_my_ended_task(repos, line):
+    """내가 끝낸(그만둠·막힘·PR 올림) 일을 --next 가 '내 일'로 계속 돌려주지 않고 다음 일로 간다."""
+    make_branch(repos["a"], "task/T77-write-lock", "w1", "T77 시작 (브랜치 task/T77-write-lock)", OLD)
+    make_branch_line(repos["a"], "task/T77-write-lock", "w1", line)
+    r = claim(repos["b"], "--next", "--name", "w1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "T77 는 이미" not in r.stdout and "T77 를 이어받았어요" not in r.stdout
+    assert "T98" in r.stdout
+    # 번호를 직접 적으면 예전처럼 이어서 할 수 있다
+    r = claim(repos["b"], "T77", "x", "--name", "w1")
+    assert r.returncode == 0 and "이어서" in r.stdout, r.stdout
+
+
+def test_next_returns_my_task_while_in_progress(repos):
+    make_branch(repos["a"], "task/T77-write-lock", "w1", "T77 시작 (브랜치 task/T77-write-lock)", OLD)
+    make_branch_line(repos["a"], "task/T77-write-lock", "w1", "T77 합칠 준비 — 절반, 계속")
+    r = claim(repos["b"], "--next", "--name", "w1")
+    assert r.returncode == 0 and "T77 는 이미 w1" in r.stdout, r.stdout
 
 
 def test_next_skips_failed_takeover(repos):

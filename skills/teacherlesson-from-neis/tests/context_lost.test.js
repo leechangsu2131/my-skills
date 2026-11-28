@@ -162,6 +162,23 @@ test('주차를 넘기는 중에 끊기면 이미 시작한 한 주 뒤에 멈�
   assert.deepEqual(page.calls.errors, []);
 });
 
+test('끊긴 뒤 원래 주차로 못 돌아가면 새로고침 안내와 함께 알린다', async () => {
+  const page = load({
+    onSend: (count, state) => {
+      if (count === 1) state.lost = true;
+      if (count === 3) throw new Error('조회 오류');   // 3번째 = 원래 주차 복원
+    },
+  });
+  await page.userQuery();
+  assert.equal(page.calls.sent.at(-1), WEEKS[0][0]);
+  assert.match(page.status(), GUIDE);
+  assert.match(page.status(), /원래 주차 복원에 실패/);
+  page.openViewer();                                   // 다른 오류가 또 나도 알림이 남는다
+  await sleep(30);
+  assert.match(page.status(), /원래 주차 복원에 실패/);
+  assert.deepEqual(page.calls.errors, []);
+});
+
 test('끊긴 뒤 "전체 보기"를 눌러도 오류 없이 안내가 남는다', async () => {
   const page = load({ lostAt: 0 });
   page.openViewer();

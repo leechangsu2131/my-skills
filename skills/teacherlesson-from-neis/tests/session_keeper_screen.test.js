@@ -24,7 +24,7 @@ function screen() {
     documentElement: { appendChild: el => { badge = el; } },
     // 진짜 화면처럼 우리 표시(div)도 글 목록에 함께 나온다
     querySelectorAll: selector => selector.startsWith('span')
-      ? [...page.texts.map(t => ({ textContent: t })), badge].filter(Boolean)
+      ? [...page.texts.map(t => (typeof t === 'string' ? { textContent: t } : t)), badge].filter(Boolean)
       : (page.button ? [button] : []),
   };
   const chrome = {
@@ -85,6 +85,17 @@ test('남은 시간이 팝업에서만 보여도 네 번째부터 계속 누름'
     s.after(3600, ['로그아웃까지 4분 남음']);
     s.after(15, []);                                       // 누른 뒤 팝업이 닫힘
     for (let i = 0; i < 24; i++) s.after(15, []);          // 실제처럼 15초마다 확인: 6분 동안 시간이 안 보임
+  }
+  assert.equal(s.page.clicks, 6);
+});
+
+test('팝업이 지워지지 않고 숨겨지기만 해도 다음 번에 다시 누름', () => {
+  const s = screen();
+  const popup = text => ({ textContent: text, offsetParent: {} });
+  const gone = text => ({ textContent: text, offsetParent: null, getClientRects: () => [] });
+  for (let round = 0; round < 6; round++) {
+    s.after(3600, [popup('로그아웃까지 4분 남음')]);
+    for (let i = 0; i < 24; i++) s.after(15, [gone('로그아웃까지 4분 남음')]);
   }
   assert.equal(s.page.clicks, 6);
 });

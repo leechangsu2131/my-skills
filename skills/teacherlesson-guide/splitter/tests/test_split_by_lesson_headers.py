@@ -225,6 +225,38 @@ class MainTests(unittest.TestCase):
         g = self.groups()
         self.assertEqual([(x["lesson_no"], x["lesson_span"]) for x in g], [(2, 2), (4, 1)])
 
+    def test_resplit_moves_stale_pieces_instead_of_deleting(self):
+        # ISSUE-003: 다시 분할하면 이름이 달라진 예전 조각이 pdf_splits 에 남던 문제. 지우지 않고 따로 옮긴다.
+        self.run_main({"지도서_1단원.pdf": self.UNIT1}, "--units", "분수")
+        splits = self.folder / "pdf_splits"
+        mine = splits / "내가 직접 둔 메모.pdf"                         # 이 도구가 만든 이름이 아님
+        mine.write_bytes(b"memo")
+        out = self.run_main({"지도서_1단원.pdf": self.UNIT1}, "--units", "소수")
+        names = sorted(p.name for p in splits.glob("*.pdf"))
+        self.assertEqual(names, [
+            "[수학 3-2]_subunit_01_1. 소수_단원 개관_p1-2.pdf",
+            "[수학 3-2]_subunit_02_1. 소수_분수_p3-4.pdf".replace("_분수_", "_분수_"),
+            "[수학 3-2]_subunit_03_1. 소수_크기 비교_p5-6.pdf",
+            "내가 직접 둔 메모.pdf",
+        ])
+        stale = self.folder / sp.STALE_DIR_NAME
+        self.assertNotIn("pdf_splits", sp.STALE_DIR_NAME)
+        self.assertEqual(len(list(stale.glob("*.pdf"))), 3)             # 예전 3개가 지워지지 않고 옮겨짐
+        self.assertIn("예전 분할 조각 3개", out)
+
+    def test_resplit_same_names_keeps_pieces_and_moves_nothing(self):
+        self.run_main({"지도서_1단원.pdf": self.UNIT1}, "--units", "분수")
+        out = self.run_main({"지도서_1단원.pdf": self.UNIT1}, "--units", "분수")
+        self.assertEqual(len(list((self.folder / "pdf_splits").glob("*.pdf"))), 3)
+        self.assertFalse((self.folder / sp.STALE_DIR_NAME).exists())
+        self.assertNotIn("[정리]", out)
+
+    def test_dry_run_moves_nothing(self):
+        self.run_main({"지도서_1단원.pdf": self.UNIT1}, "--units", "분수")
+        self.run_main({"지도서_1단원.pdf": self.UNIT1}, "--units", "소수", "--dry-run")
+        self.assertEqual(len(list((self.folder / "pdf_splits").glob("*.pdf"))), 3)
+        self.assertFalse((self.folder / sp.STALE_DIR_NAME).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

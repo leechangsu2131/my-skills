@@ -9,7 +9,19 @@ _없음_
 
 ## 📌 백로그
 
-_없음_
+### ISSUE-9: `schedule.py` 에 같은 이름의 함수가 8개 두 번씩 정의돼 있음 (2026-11-28, S4 확인 중 발견)
+- **상태**: 📌 백로그
+- **증상**: `get_schedule_by_date`(926·1029줄)·`get_remaining_week_lessons`(974·1057)·`print_schedule`(2545·2931)·`print_next_classes`(2573·2966)·`print_progress`(2590·2986)·`print_remaining_week_schedule`(2610·3001)·`menu`(2678·3025)·`cli_mode`(2878·3204). 파이썬은 뒤의 정의만 쓰므로 앞의 약 372줄은 실제로는 실행되지 않는다. 문서와 시험은 뒤쪽(실제 쓰이는) 동작을 따른다.
+- **원인**: 추정 — 옛 판과 새 판을 합칠 때 앞의 것을 지우지 않음.
+- **해결/조치**: 미정. 앞의 8개를 지우기 전에, 앞쪽 정의를 다른 곳에서 이름으로 붙잡고 있지 않은지(`schedule.<이름>` 참조)와 시험이 모두 통과하는지 확인 필요. 이 항목에서는 고치지 않음(문서 확인 일).
+- **관련 파일**: `schedule.py`
+
+### ISSUE-10: 서버가 쓰는 `activity_log.json` 이 저장소에 추적되고 있음 (2026-11-28, S4 확인 중 발견)
+- **상태**: 📌 백로그
+- **증상**: `skills/teacherlesson-schedule/activity_log.json`(39건, 과목·차시 키만 있고 학생·개인 정보는 없음)이 git 에 올라가 있다. `server.py` 의 `LOG_FILE = "activity_log.json"` 이 **현재 폴더 기준 상대 경로**라서 서버를 돌릴 때마다 그 파일이 바뀌어 저장소가 지저분해지고, 다른 작업과 겹치면 충돌한다. 폴더 밖에서 서버를 켜면 엉뚱한 곳에 새 파일이 생긴다.
+- **원인**: 실행 결과물을 코드 폴더에 쓰고 `.gitignore` 에 넣지 않음.
+- **해결/조치**: 미정. 교사 확인 뒤 `git rm --cached skills/teacherlesson-schedule/activity_log.json` 과 `.gitignore` 추가, 쓰는 곳을 데이터 폴더(`my-skills-data`)로 옮기기. 이 서버는 옛 방식(Google Sheets)이라 우선순위는 낮음.
+- **관련 파일**: `server.py`(`LOG_FILE`), `activity_log.json`
 
 ## 🟢 해결됨
 

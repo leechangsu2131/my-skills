@@ -78,9 +78,9 @@ metadata:
 - `이 수업 한 차시 더`
   - 지금 수업이 다음 같은 과목 시간까지 이어지도록 1차시를 더 잡습니다.
   - 뒤에 있는 같은 과목 수업들이 한 칸씩 뒤로 밀립니다.
-- `과목 전체 뒤로 밀기`
-  - 정한 날짜부터(그날 포함) 그 과목의 예정 수업을 한꺼번에 옮깁니다.
-- `교환`
+- `과목 전체 이동` (화면에서는 과목마다 `N일 뒤로` 단추)
+  - 정한 날짜부터(그날 포함) 그 과목의 예정 수업을 한꺼번에 옮깁니다. 기준 날짜를 비우면 그 과목의 예정 수업 전체를 같은 폭으로 옮깁니다.
+- `선택한 두 수업 교환`
   - 필요할 때만 두 칸의 날짜·교시를 맞바꿉니다.
 
 ### 주간 보드
@@ -127,7 +127,7 @@ npm.cmd run build
 ```
 
 - 서버 시험에는 PDF 라이브러리 PyMuPDF(`fitz`)가 필요합니다. `requirements.txt` 에 들어 있으니(T93, [ISSUES.md](ISSUES.md) ISSUE-7) `pip install -r requirements.txt` 를 먼저 합니다. 없으면 서버 시험 2개 파일이 시작도 못 합니다.
-- 이 시험들은 `SHEET_NAME` 환경값 없이도 통과합니다(기본 시트 이름 "시트1" 복구, [ISSUES.md](ISSUES.md) ISSUE-003·6). 일부 시험은 일부러 "아직 안 고쳐진 동작"을 표시해 둔 것이라 결과에 `expected failures` 가 나옵니다.
+- 이 시험들은 `SHEET_NAME` 환경값 없이도 통과합니다(기본 시트 이름 "시트1" 복구, [ISSUES.md](ISSUES.md) ISSUE-003·6). 지금은 일부러 실패하게 둔 시험(`expectedFailure`)이 없어서 결과가 `OK` 로 끝납니다. 서버 시험에는 `flask-cors` 도 필요한데 `requirements.txt` 에 있습니다. `pip install -r requirements.txt` 를 하지 않으면 서버 시험 3개 파일과 `test_korean_restore` 일부가 불러오기 오류(`No module named flask_cors`)로 멈춥니다.
 
 ## 자주 쓰는 명령
 

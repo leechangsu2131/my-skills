@@ -27,3 +27,4 @@
 - 2026-11-27 21:34 T57 (teacherlesson-assistant) 시작 (브랜치 task/T57-easy-korean-assistant)
 - 2026-11-27 21:53 S2 (teacherlesson-assistant) 시작 (브랜치 task/S2-review-pr179-181-183)
 - 2026-11-28 11:32 S4 (teacherlesson-schedule) 시작 (브랜치 task/S4-teacherlesson-schedule-docs-vs-code)
+- 2026-11-28 S4 (teacherlesson-schedule) PR 올림 — SKILL.md·README.md 를 코드와 대조해 틀린 설명 3가지 고침(없는 화면 이름 '과목 전체 뒤로 밀기'→실제 '과목 전체 이동·N일 뒤로', '당겨오기가 현재 차시를 완료 처리' 삭제, 시험 결과에 expected failures 가 나온다는 말 삭제+flask-cors 안내). 발견만 하고 안 고친 것: schedule.py 같은 이름 함수 8개 중복(앞 372줄 안 쓰임), activity_log.json 추적. 문서의 시험 명령 144개 OK, build_catalog --check·check_privacy 통과

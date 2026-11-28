@@ -115,3 +115,36 @@ def test_tree_menu_multi_select_close(qapp, tmp_path, monkeypatch):
         assert sorted(closed) == [201, 202]
     finally:
         mgr.close()
+
+
+def test_close_menu_includes_paused_option(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            301: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+            302: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        future = (datetime.now() + timedelta(hours=1)).isoformat(timespec="minutes")
+        mgr.pauses = {"acct:a@example.com": {"resume": future, "line": "일시 중지"}}
+
+        captured = []
+        closed = []
+        monkeypatch.setattr(cp, "close_window", lambda hwnd: closed.append(hwnd))
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+
+        class FakeMenu(QMenu):
+            def exec(self_menu, *_args):
+                for act in self_menu.actions():
+                    captured.append((act.text(), act.isEnabled()))
+                    if "일시 중지된 창만 닫기" in act.text():
+                        act.trigger()
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeMenu)
+        mgr.close_menu()
+
+        assert any("모든 프로필 창 닫기 (2개)" in t and en for t, en in captured)
+        assert any("일시 중지된 창만 닫기 (1개)" in t and en for t, en in captured)
+        assert closed == [301]
+    finally:
+        mgr.close()

@@ -40,3 +40,5 @@
 - 2026-11-28 20:31 T116 PR 올림 — day_split.py: 녹음 조각·'수업 시작/마침' 기록·시간표로 하루를 나눈 표(json·md, 데이터 폴더). 녹음은 읽기만 함. 확인: 새 시험 41개(가짜), 수업 비서 시험 623 통과·1 건너뜀·4 예상 실패(2개 파일 제외), ffmpeg 로 만든 가짜 소리 파일로 명령 실행. 교사 PC: T117 실제 녹음 하루치로 표 확인
 - 2026-11-28 21:16 S2 (teacherlesson-from-neis) 시작 (브랜치 task/S2-teacherlesson-from-neis-review-pr207-209)
 - 2026-11-28 21:22 S2 (pr207·208·209) PR 올림 — docs/reviews/task-T122-session-keeper.md(🔴 "남은 시간 59분 12초" 모양을 못 읽음, 이미 합쳐짐)·task-T117-day-recorder.md(🟡 남은 pid 로 다른 프로그램 종료·BOM 설정 무시)·task-T121-speaker-level.md(PR #210 에 없는 것만: 한 채널 녹음 문제). 확인: 각 브랜치 시험·가짜 값 재현. 실제 NEIS·마이크·윈도우는 확인 못 함
+- 2026-11-29 06:28 S8 (teacherlesson-assistant) 이어받음 (브랜치 task/S8-teacherlesson-assistant-2, 앞 — claude: 2026-11-28 12:42 S8 (teacherlesson-assistant) 그만둠 — 여러 개를 한꺼번에 잡았다가 풀어 줌. 고친 것 없)
+- 2026-11-29 06:34 S8 (teacherlesson-assistant) PR 올림 — speaker_level.py(#209 검토 반영): 두 채널로 받음, 남은 pid 파일을 켜짐으로 보지 않고 다른 프로그램을 끄지 않음, 장치 다시 열기·기본 스피커 따라가기, start 가 첫 기록 확인·까닭을 speaker_level.log 에. 확인: 시험 62개, 고친 곳을 깨면 모두 실패, 가짜 soundcard 로 실제 프로세스 켜기·상태·끄기, 수업 비서 시험 791 통과·1 건너뜀·4 예상 실패(2개 파일 제외). 실제 윈도우·스피커는 확인 못 함

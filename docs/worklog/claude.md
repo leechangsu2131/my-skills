@@ -1,10 +1,5 @@
 # claude 일지
 
-- 2026-11-28 S2 (teacherlesson-assistant) PR 올림 — PR #179(T106 멘트)·#181(T109 급식·날씨)·#183(T107 일정) 검토 + 합치는 순서 메모(docs/reviews/ 4개). #179·#183 🟢, #181 🟡(설정 이름 NEIS_SCHOOL_CODE 등 공용 키와 어긋남), 세 PR 은 assistant_server.py 줄이 겹쳐 충돌 → 양쪽 줄 남기면 합친 시험 555 통과. 개인정보·범위 밖 수정 없음, build_catalog --check·check_privacy 통과
-- 2026-11-28 그만둠 — S2 PR #191 닫음. 같은 PR(#179·#181·#183)을 다른 작업자가 더 자세히 검토함(#193: 실제 브라우저로 재현해 #179 의 수업 진행 화면 단추 가림·#181 의 설정 이름 앞머리 문제를 찾음). 제 검토는 코드만 읽고 #179 를 🟢 으로 본 것이 틀렸고, 같은 이름의 검토 파일을 만들어 #193 과 충돌함. 다음에 할 것: 아직 검토 안 된 PR(#189·#192)
-- 2026-11-28 그만둠 — S2(#189·#192 검토) 잡자마자 대상이 정리됨: #192 는 이미 합쳐지고 검토 글(task-PR192-195…)이 있고, #189 는 작성자가 검토를 반영해 고침(코멘트 2건). 다음에 할 것: 검토 글이 없는 새 PR(#201 T115, #199)
-- 2026-11-28 S2 PR 올림 — PR #201(T115 말로 명령 타이머 60분 상한·제출 확인표 윈도우 예약 이름) 검토: 🟢 합치기 권함. 시험 통과·일부러 깨뜨려 8곳 모두 잡힘·경계 값 확인·main 충돌 없음. 이 브랜치 이름은 앞에서 잡은 S2 를 이어 쓴 것(#189·#192 는 이미 정리됨)
-- 2026-11-28 S4 (teacherlesson-schedule) PR 올림 — SKILL.md·README.md 를 코드와 대조해 틀린 설명 3가지 고침(없는 화면 이름 '과목 전체 뒤로 밀기'→실제 '과목 전체 이동·N일 뒤로', '당겨오기가 현재 차시를 완료 처리' 삭제, 시험 결과에 expected failures 가 나온다는 말 삭제+flask-cors 안내). 발견만 하고 안 고친 것: schedule.py 같은 이름 함수 8개 중복(앞 372줄 안 쓰임), activity_log.json 추적. 문서의 시험 명령 144개 OK, build_catalog --check·check_privacy 통과
 - 2026-11-27 04:08 S7 (util-notebooklm) 시작 (브랜치 task/S7-multi-pdf-find)
 - 2026-11-27 04:14 S1 (teacherlesson-assistant) 시작 (브랜치 task/S1-url-session-tests)
 - 2026-11-27 04:30 S7 (util-notebooklm) PR 올림 — ISSUE-004 '여러 PDF 한 번에 찾기'·'[p.N] 자동 대조' 설계 메모(skills/util-notebooklm/docs/plans/multi-pdf-find.md). 코드는 안 고침. 확인: nlm.py·tests/test_nlm.py 를 읽고 함수 이름·시험 모양 정함, build_catalog --check·check_privacy 통과(시험 코드는 없음)
@@ -25,14 +20,21 @@
 - 2026-11-27 09:44 S1 (teacherlesson-assistant) 시작 (브랜치 task/S1-check-setup-helpers)
 - 2026-11-27 09:50 T57 (teacherlesson-from-neis) PR 올림 — SKILL.md 를 쉬운 한국어로 다시 씀(뜻 그대로). 확인: 옛 글·새 글의 코드 이름·링크·핵심 숫자(12시간·v1.7.0·질병결석 기본값) 비교로 빠진 것 없음, 머리말 그대로, build_catalog --check·check_privacy 통과. 남은 것: teacherlesson-assistant
 - 2026-11-27 10:20 T99 시작 (브랜치 task/T99-clova-mp3-export)
-- 2026-11-28 12:42 S8 (teacherlesson-guide) 이어받음 (브랜치 task/S8-teacherlesson-guide, 앞 — claude-web-소연: 2026-11-28 14:40 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide))
 - 2026-11-27 10:30 T57 (teacherlesson-assistant) PR 올림 — SKILL.md 를 쉬운 한국어로 다시 씀(뜻 그대로, 제목 A~F·코드 이름·JSON 예시 그대로). 확인: 인라인 코드 65개·숫자·굵은 글·링크·ISSUE 번호·머리말 모두 옛 글과 같음, build_catalog --check·check_privacy 통과. 이로써 T57 묶음 스킬 5개 모두 끝
 - 2026-11-27 21:27 T57 시작 (브랜치 task/T57-work)
 - 2026-11-27 21:34 T57 (teacherlesson-assistant) 시작 (브랜치 task/T57-easy-korean-assistant)
 - 2026-11-27 21:53 S2 (teacherlesson-assistant) 시작 (브랜치 task/S2-review-pr179-181-183)
-- 2026-11-28 12:44 S8 (teacherlesson-guide) 합칠 준비 — ISSUE-003 두 항목 처리: ①find_best_pdf 대체 매칭이 파일 이름 앞쪽 학년-학기가 다르면 건너뜀(시험 2개 추가, 새 시험 통과) ②mapper README 의 낡은 .env 문장 정정. build_catalog --check·check_privacy 통과. 기존 시험 2개는 윈도우 경로라 리눅스에서 원래 실패(변경 전후 동일). 다음: ISSUE-003 의 pdf_splits 조각 남음 항목
-- 2026-11-28 21:27 S8 (teacherlesson-guide) 진행 — ISSUE-003 '재분할 시 예전 조각 남음·groups.orig 첫 분할만' 처리(지우지 않고 교체된_분할 로 이동, 시험 5개 추가·수정 전 4개 실패 확인, splitter 시험 52개 통과). 다음: ISSUE-003 남은 것(음악 분할본 경로·아이스크림 로그인은 교사 PC 일) 정리 후 PR 에 이어붙임
 - 2026-11-28 11:05 S2 (teacherlesson-assistant) 시작 (브랜치 task/S2-teacherlesson-assistant-review-pr189-192)
 - 2026-11-28 11:32 S4 (teacherlesson-schedule) 시작 (브랜치 task/S4-teacherlesson-schedule-docs-vs-code)
 - 2026-11-28 12:32 T109 이어받음 (브랜치 task/T109-work, 앞 — claude-web-162: 2026-11-28 20:11 T109 그만둠 — 이미 PR #181 로 main 에 합쳐짐(TASKS 상태만 아직 '열림'이라 --next 가)
 - 2026-11-28 12:32 T109 그만둠 — main 에서 PR #181 병합 확인(origin/main 로그). 고칠 것 없음. TASKS 상태가 아직 '열림'이라 --next 가 계속 잡음 → 교사 PC 가 T109 를 완료로 바꿔 주세요
+- 2026-11-28 12:42 S8 (teacherlesson-guide) 이어받음 (브랜치 task/S8-teacherlesson-guide, 앞 — claude-web-소연: 2026-11-28 14:40 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide))
+- 2026-11-28 12:42 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-2)
+- 2026-11-28 12:42 S8 (teacherlesson-assistant) 그만둠 — 여러 개를 한꺼번에 잡았다가 풀어 줌. 고친 것 없음, 처음부터 하면 됨
+- 2026-11-28 12:44 S8 (teacherlesson-guide) 합칠 준비 — ISSUE-003 두 항목 처리: ①find_best_pdf 대체 매칭이 파일 이름 앞쪽 학년-학기가 다르면 건너뜀(시험 2개 추가, 새 시험 통과) ②mapper README 의 낡은 .env 문장 정정. build_catalog --check·check_privacy 통과. 기존 시험 2개는 윈도우 경로라 리눅스에서 원래 실패(변경 전후 동일). 다음: ISSUE-003 의 pdf_splits 조각 남음 항목
+- 2026-11-28 21:27 S8 (teacherlesson-guide) 진행 — ISSUE-003 '재분할 시 예전 조각 남음·groups.orig 첫 분할만' 처리(지우지 않고 교체된_분할 로 이동, 시험 5개 추가·수정 전 4개 실패 확인, splitter 시험 52개 통과). 다음: ISSUE-003 남은 것(음악 분할본 경로·아이스크림 로그인은 교사 PC 일) 정리 후 PR 에 이어붙임
+- 2026-11-28 S2 (teacherlesson-assistant) PR 올림 — PR #179(T106 멘트)·#181(T109 급식·날씨)·#183(T107 일정) 검토 + 합치는 순서 메모(docs/reviews/ 4개). #179·#183 🟢, #181 🟡(설정 이름 NEIS_SCHOOL_CODE 등 공용 키와 어긋남), 세 PR 은 assistant_server.py 줄이 겹쳐 충돌 → 양쪽 줄 남기면 합친 시험 555 통과. 개인정보·범위 밖 수정 없음, build_catalog --check·check_privacy 통과
+- 2026-11-28 S2 PR 올림 — PR #201(T115 말로 명령 타이머 60분 상한·제출 확인표 윈도우 예약 이름) 검토: 🟢 합치기 권함. 시험 통과·일부러 깨뜨려 8곳 모두 잡힘·경계 값 확인·main 충돌 없음. 이 브랜치 이름은 앞에서 잡은 S2 를 이어 쓴 것(#189·#192 는 이미 정리됨)
+- 2026-11-28 S4 (teacherlesson-schedule) PR 올림 — SKILL.md·README.md 를 코드와 대조해 틀린 설명 3가지 고침(없는 화면 이름 '과목 전체 뒤로 밀기'→실제 '과목 전체 이동·N일 뒤로', '당겨오기가 현재 차시를 완료 처리' 삭제, 시험 결과에 expected failures 가 나온다는 말 삭제+flask-cors 안내). 발견만 하고 안 고친 것: schedule.py 같은 이름 함수 8개 중복(앞 372줄 안 쓰임), activity_log.json 추적. 문서의 시험 명령 144개 OK, build_catalog --check·check_privacy 통과
+- 2026-11-28 그만둠 — S2 PR #191 닫음. 같은 PR(#179·#181·#183)을 다른 작업자가 더 자세히 검토함(#193: 실제 브라우저로 재현해 #179 의 수업 진행 화면 단추 가림·#181 의 설정 이름 앞머리 문제를 찾음). 제 검토는 코드만 읽고 #179 를 🟢 으로 본 것이 틀렸고, 같은 이름의 검토 파일을 만들어 #193 과 충돌함. 다음에 할 것: 아직 검토 안 된 PR(#189·#192)
+- 2026-11-28 그만둠 — S2(#189·#192 검토) 잡자마자 대상이 정리됨: #192 는 이미 합쳐지고 검토 글(task-PR192-195…)이 있고, #189 는 작성자가 검토를 반영해 고침(코멘트 2건). 다음에 할 것: 검토 글이 없는 새 PR(#201 T115, #199)

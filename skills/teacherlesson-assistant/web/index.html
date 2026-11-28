@@ -618,6 +618,28 @@ async function load(){
   refreshRecordings(false);
 }
 
+// ── 지난 미완료 차시 알림 (ISSUE-043): 자동으로 DB 를 바꾸지 않는다. [이 교시로 가져오기] 는 기존 확인 창을 그대로 부른다 ──
+// 지난 미완료 차시 [이 교시로 가져오기] (ISSUE-043): 같은 과목이면 '실제로 할 차시 고르기', 다른 과목이면 '과목·차시 바꾸기' 목록에서
+// 그 차시를 눌러 **기존 확인 창**을 띄운다. 확인 창에서 [확인]을 눌러야만 DB 가 바뀐다(자동 변경 없음).
+async function bringOverdue(it){
+  const mode = bringMode(it, cur);
+  if (!mode) { toast('가져오려면 먼저 아래에서 바꿀 교시(예정된 수업)를 골라 주세요.', 6000); return; }
+  if (mode === 'catch-up') {
+    await $('catchBtn').onclick();
+    const idx = catchItems.findIndex(i => i.record_key === it.record_key);
+    if (idx < 0) { toast('이 과목 목록에서 그 차시를 찾지 못했어요.', 6000); return; }
+    $('catchList').querySelector(`button[data-n="${idx}"]`)?.click();
+  } else {
+    await $('replaceBtn').onclick();
+    if (!replaceSubjects.includes(it.subject)) { toast('그 과목을 바꿀 과목 목록에서 찾지 못했어요.', 6000); return; }
+    $('replaceSubject').value = it.subject;
+    await loadReplaceItems();
+    const btn = [...$('replaceList').querySelectorAll('button[data-key]')].find(x => x.dataset.key === it.record_key);
+    if (!btn) { toast('그 차시가 미완료 목록에 없어요.', 6000); return; }
+    btn.click();
+  }
+}
+
 let savedRecordings = [];
 function recordingMarkup(items){
   if (!items.length) return '<div class="muted" style="padding:10px">이 날짜에 저장된 녹음이 없어요.</div>';

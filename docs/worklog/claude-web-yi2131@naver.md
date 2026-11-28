@@ -57,3 +57,5 @@
 - 2026-11-28 15:50 T115 PR 올림 — ① 말로 명령 타이머 상한 99분 59초→60분(`voice_cmd.js`, 60분 1초부터 안내만) ② 제출 확인표 `slug()` 가 윈도우 예약 이름(con·prn·aux·nul·com1~9·lpt1~9, `con.txt` 같은 점 뒤 이름 포함)에 `_` 를 붙임 ③ 제목 60자·두 번째 저장·저장 실패 때 옛 파일 보존 시험 ④ 점검표 S-7(명단 있는 PC 를 큰 화면에 띄우면 이름이 보임). 시험: JS 28개·submissions 55개·전체 통과, 소스 7곳 깨뜨려 모두 잡힘
 - 2026-11-28 21:42 S2 (school-todo-kakao) 시작 (브랜치 task/S2-school-todo-kakao-review-pr206-202)
 - 2026-11-29 06:50 S2 PR 올림 — #206·#202 검토 둘 다 🟢(`docs/reviews/task-PR202-206-s8-followups.md`): 시험 통과·변이 8곳 모두 잡음·main 충돌 없음. #206 은 school-todo-kakao 의 test_core 9개가 main 에서도 날짜 때문에 실패(이 PR 탓 아님)
+- 2026-11-29 08:09 S2 (teacherlesson-assistant) 시작 (브랜치 task/S2-teacherlesson-assistant-review-pr203-216)
+- 2026-11-29 08:50 S2 PR 올림 — #203(T113)·#216(S4 문서) 검토 둘 다 🟢(`docs/reviews/task-PR203-216-t113-schedule-docs.md`): #203 시험 10개·변이 2곳 잡음·진짜 브라우저 6항목, #216 문서 주장 6가지를 코드로 확인

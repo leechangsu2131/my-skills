@@ -51,6 +51,9 @@ def main() -> None:
     entries = [e for e in plan_entries(Path(args.plan)) if lo <= e["from"] <= hi]
     path = Path(args.groups)
     data = json.loads(path.read_text(encoding="utf-8"))
+    # 막 다시 분할해 아직 계획을 안 입힌 groups.json(source_title 없음)이면 보관본도 새로 만든다.
+    # 이미 입힌 것이면 처음 보관본을 그대로 둔다(ISSUE-003: 첫 분할 것만 남던 문제). 값을 바꾸기 전에 판단한다.
+    is_fresh = not any("source_title" in g for g in data.get("groups", []))
     groups = [g for g in data.get("groups", []) if str(g.get("detected_level", "")).lower() not in {"section", "plan"}]
     print(f"연간지도계획 {len(entries)}개 · 분할 묶음 {len(groups)}개")
     if len(entries) != len(groups):
@@ -70,7 +73,7 @@ def main() -> None:
         print("[미리보기] --dry-run 을 빼면 groups.json 을 고칩니다(원본은 groups.orig.json 으로 보관).")
         return
     backup = path.with_name("groups.orig.json")
-    if not backup.exists():
+    if is_fresh or not backup.exists():
         shutil.copyfile(path, backup)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"[저장] {path}")

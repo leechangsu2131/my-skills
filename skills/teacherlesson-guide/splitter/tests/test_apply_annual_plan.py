@@ -193,6 +193,26 @@ class MainTests(unittest.TestCase):
         data = json.loads(self.groups.read_text(encoding="utf-8"))
         self.assertEqual(data["groups"][0]["source_title"], "")      # 제목이 없던 묶음도 빈 글로 남김
 
+    def test_resplit_then_apply_refreshes_backup_to_the_new_split(self):
+        # ISSUE-003: 다시 분할해 groups.json 이 새로 만들어졌으면 보관본도 그 새 분할 것이어야 한다.
+        self.write_groups(self.three_groups())
+        self.run_main()
+        fresh = [dict(g, title="새로 분할한 제목" + str(i)) for i, g in enumerate(self.three_groups(), 1)]
+        self.write_groups(fresh)                                      # 분할기를 다시 돌린 결과(계획 안 입힘)
+        self.run_main()
+        orig = json.loads(self.backup.read_text(encoding="utf-8"))
+        self.assertEqual([g["title"] for g in orig["groups"]],
+                         ["새로 분할한 제목1", "새로 분할한 제목2", "새로 분할한 제목3"])
+        self.assertTrue(all("source_title" not in g for g in orig["groups"]))
+
+    def test_dry_run_does_not_touch_existing_backup_after_resplit(self):
+        self.write_groups(self.three_groups())
+        self.run_main()
+        kept = self.backup.read_text(encoding="utf-8")
+        self.write_groups(self.three_groups())
+        self.run_main(dry=True)
+        self.assertEqual(self.backup.read_text(encoding="utf-8"), kept)
+
 
 if __name__ == "__main__":
     unittest.main()

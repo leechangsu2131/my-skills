@@ -29,7 +29,7 @@
 
 ### ISSUE-003: 지도서 처리 남은 일 (수업 비서에서 옮김, 2026-11-22)
 - ~~guide-mapper 대체 매칭: 학년·학기가 다른 PDF 를 고름~~ → 🟢 해결(2026-11-28, S8): `find_best_pdf` 대체 매칭이 파일 이름 앞쪽 학년-학기가 다르면 건너뜀(`pdf_name_other_term`, 시험 2개). 3-1 PDF 가 없으면 이제 빈 칸이 나옴(3-1 PDF 를 받아야 함)
-- `split_by_lesson_headers` 재실행 시 예전 `pdf_splits` 조각이 남음 / `apply_annual_plan` 의 `groups.orig.json` 이 첫 분할 것만 보관
+- ~~`split_by_lesson_headers` 재실행 시 예전 `pdf_splits` 조각이 남음 / `apply_annual_plan` 의 `groups.orig.json` 이 첫 분할 것만 보관~~ → 🟢 해결(2026-11-28, S8): 다시 분할하면 이번에 안 만든 예전 조각(이 도구가 만든 이름만)을 지우지 않고 `<폴더>/교체된_분할/` 로 옮김. `apply_annual_plan` 은 아직 계획을 안 입힌 새 groups.json 이면 `groups.orig.json` 도 새로 만듦(이미 입힌 것이면 처음 보관본 유지). 시험 5개 추가(수정 전엔 4개 실패 확인). **교사 PC 확인 필요**: 실제 PDF 로 한 번 다시 분할해 `교체된_분할` 폴더가 생기는지, 필요 없으면 폴더를 직접 지우면 됨
 - 아이스크림 자동 로그인 불안정: 크롬 저장 비밀번호가 사람 클릭 전에는 칸에 안 채워질 때가 있음 (지도서 파일 자체는 로그인 없이 받아짐)
 - 음악 지도서 분할본(`D:\지도서\음악\pdf_splits`)이 이 PC에 없음 — 진도표 경로는 그곳을 가리킴
 - ~~mapper 의 `.env` 대체 경로가 옛 `teacher-schedule\.env` 를 가리킴~~ → 🟢 해결(2026-11-28, S8): 코드는 이미 중앙 .env(`skill_env.load_env`)만 씀, 낡은 README 문장을 고침

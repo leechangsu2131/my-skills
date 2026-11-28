@@ -15,3 +15,5 @@
 - 2026-11-28 21:43 S2 (review-pr206) PR 올림 — PR #206(InboxSheet.append) 검토 글 docs/reviews/task-PR206-inbox-append.md. 합쳐도 됨(내 #183 검토 🟡 해소). 시험 3·34 통과, RAW 를 바꿔 보면 양쪽 시험 실패 확인
 - 2026-11-29 06:25 S2 (review-pr213-214) 시작 (브랜치 task/S2-review-pr213-214)
 - 2026-11-29 06:27 S2 (review-pr213-214) PR 올림 — PR #213(지도서 학기 걸러내기)·#214(북마클릿 단추 글자) 검토 글 docs/reviews/task-PR213-214-guide-term-bookmarklet.md. 둘 다 합쳐도 됨. 확인: mapper 시험 36 통과(실패 2는 main 에서도 동일)·intake 15 통과, 직접 입력으로 🟡(권 번호 '_2_1' 오인·CRLF/같은 줄 단추 글자 못 찾음)
+- 2026-11-29 06:58 S2 (review-pr218) 시작 (브랜치 task/S2-review-pr218)
+- 2026-11-29 06:59 S2 (review-pr218) PR 올림 — PR #218(영상 구간 표시 보강) 검토 글 docs/reviews/task-PR218-speaker-level-followup.md. 합쳐도 됨(내 #209 검토 🟡 해소). 시험 62 통과, 가짜 soundcard 로 진짜 프로세스 start→status→stop 한 바퀴, 남은 pid 번호의 다른 프로그램 안 끔 확인

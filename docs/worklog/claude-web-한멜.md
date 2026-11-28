@@ -13,3 +13,5 @@
 - 2026-11-28 21:17 S2 (review-pr205-209) PR 올림 — PR #205(T116 나누기 표)·#209(T121 스피커 소리 크기) 검토 글 docs/reviews/task-PR205-209-day-split-speaker-level.md. 둘 다 합쳐도 됨. 확인: 시험 41·42 통과, #208 조각 이름으로 #205 표를 이어 돌려 경계·빈 시간 맞음, #209 는 소리 자체 저장 없음 확인(🟡 장치 오류 10초 뒤 정지·기본 스피커 고정·T117 과 같이 켜기 후속 필요)
 - 2026-11-28 21:42 S2 (review-pr206) 시작 (브랜치 task/S2-review-pr206)
 - 2026-11-28 21:43 S2 (review-pr206) PR 올림 — PR #206(InboxSheet.append) 검토 글 docs/reviews/task-PR206-inbox-append.md. 합쳐도 됨(내 #183 검토 🟡 해소). 시험 3·34 통과, RAW 를 바꿔 보면 양쪽 시험 실패 확인
+- 2026-11-29 06:25 S2 (review-pr213-214) 시작 (브랜치 task/S2-review-pr213-214)
+- 2026-11-29 06:27 S2 (review-pr213-214) PR 올림 — PR #213(지도서 학기 걸러내기)·#214(북마클릿 단추 글자) 검토 글 docs/reviews/task-PR213-214-guide-term-bookmarklet.md. 둘 다 합쳐도 됨. 확인: mapper 시험 36 통과(실패 2는 main 에서도 동일)·intake 15 통과, 직접 입력으로 🟡(권 번호 '_2_1' 오인·CRLF/같은 줄 단추 글자 못 찾음)

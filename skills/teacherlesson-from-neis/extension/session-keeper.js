@@ -17,6 +17,9 @@
   // 지난 시각·날짜가 든 글, 휴가·근무의 '남은 시간'은 로그인 타이머가 아니다
   const NOT_A_TIMER = /마지막|최근|연가|연차|휴가|병가|근무|출장|연수|수업|\d{4}\s*[-./년]\s*\d{1,2}\s*[-./월]/;
   const KEYWORDS = /남은|잔여|로그아웃|세션|로그인\s*시간|접속\s*시간/;
+  // '5분 전에 알려 드립니다', '설정: 60분', '잔여 인원 3분' 같은 안내 글. '남은 시간'이라고 쓴 글은 타이머로 본다
+  const GUIDANCE = /설정|인원|전에|알려|마다|이상|이내|동안|않으면|없으면/;
+  const TIMER_LABEL = /(남은|잔여)\s*시간/;
   const BUTTON_TEXT = /^(로그인|세션|시간|자동)?연장(하기)?$/;
 
   // "47:12" · "1:02:03" · "12분 30초" · "5분" · "45초" → 초. 못 읽으면 null.
@@ -27,7 +30,8 @@
     m = s.match(/(?<!\d)(\d{1,3}):(\d{2})(?!\d)/);
     if (m && Number(m[2]) < 60) return Number(m[1]) * 60 + Number(m[2]);
     // 시간·분·초 가운데 처음 나오는 것부터. 셋 다 '없어도 됨'으로 쓰면 글 맨 앞의 빈 글자와 맞아 "남은 시간 5분"을 못 읽는다.
-    m = s.match(/(\d{1,3})\s*시간(?:\s*(\d{1,3})\s*분)?(?:\s*(\d{1,3})\s*초)?|(\d{1,3})\s*분(?:\s*(\d{1,3})\s*초)?|(\d{1,3})\s*초/);
+    // 숫자는 처음부터 읽는다('3000초'를 '000초'로, '3,000초'를 '000초'로 읽으면 곧 끝난다고 착각해 누른다)
+    m = s.match(/(?<![\d,])(?:(\d{1,5})\s*시간(?:\s*(\d{1,5})\s*분)?(?:\s*(\d{1,5})\s*초)?|(\d{1,5})\s*분(?:\s*(\d{1,5})\s*초)?|(\d{1,5})\s*초)/);
     if (m) return Number(m[1] || 0) * 3600 + Number(m[2] || m[4] || 0) * 60 + Number(m[3] || m[5] || m[6] || 0);
     return null;
   }
@@ -39,6 +43,7 @@
     for (const raw of texts || []) {
       const t = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
       if (!t || t.length > 40 || !KEYWORDS.test(t) || NOT_A_TIMER.test(t)) continue;
+      if (GUIDANCE.test(t) && !TIMER_LABEL.test(t)) continue;
       const v = parseRemainingSeconds(t);
       if (v !== null) values.add(v);
     }
@@ -101,9 +106,9 @@
     return Boolean(el && (el.offsetParent !== null || (el.getClientRects && el.getClientRects().length)));
   }
 
-  function shortTexts(doc) {
+  function shortTexts(doc, isVisible = realVisible) {
     return Array.from(doc.querySelectorAll('span,div,strong,em,b,p,label,li,td,th,a'))
-      .filter(el => el.id !== BADGE_ID)   // 우리 표시의 '마지막 연장 12:34'를 남은 시간으로 읽지 않게
+      .filter(el => el.id !== BADGE_ID && isVisible(el))   // 우리 표시와 숨은 글(닫힌 팝업 등)은 읽지 않는다
       .map(el => el.textContent || '').filter(t => t.length > 0 && t.length <= 40);
   }
 

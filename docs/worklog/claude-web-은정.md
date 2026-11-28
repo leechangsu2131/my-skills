@@ -36,9 +36,13 @@
 - 2026-11-28 13:08 S2 (pr179·181) PR 올림 — docs/reviews/task-T106-work.md(🔴 수업 화면 단추 가림)·task-T109-school-info.md(🔴 안내대로 설정해도 날씨 안 나옴). 확인: 두 브랜치 시험·가짜 .env 재현·실제 브라우저. #181·#183 은 claude-web-lee2131@hanmail 도 검토(task/S2-review-pr181-183)
 - 2026-11-28 14:41 T107 진행 — PR #183 검토 🟡 반영 시작(합치기 전) / 다음: 서비스 계정 설정을 시트 여는 동안만 두기, 시트 응답이 없을 때 기다림 끊기, school-todo-kakao ISSUES 한 줄
 - 2026-11-28 14:44 T107 PR 올림 — PR #183 검토 🟡 반영: 시트 응답이 없으면 15초만 기다림(2분 넘은 읽기는 버림), 서비스 계정 설정은 시트를 여는 동안만 환경변수에 둠, 비공개 함수 사용은 school-todo-kakao ISSUE-008 로 기록. 확인: 일정 칸 시험 34개(가짜 시트), 수업 비서 시험 505 통과·1 건너뜀·4 예상 실패(2개 파일 제외), 고친 곳 8군데를 일부러 깨면 모두 시험 실패. 실제 시트는 열지 않음
+- 2026-11-28 14:46 S8 (teacherlesson-from-neis) 시작 (브랜치 task/S8-teacherlesson-from-neis-from-neis)
+- 2026-11-28 14:51 S8 (teacherlesson-from-neis) PR 올림 — ISSUE-004: 확장만 다시 불러온 옛 NEIS 탭에서 조회하면 저장은 안 되는데 모든 주차를 자동으로 넘기고 '완료'로 보이던 것 고침. 확인: 새 시험 5개(고치기 전 코드에서는 3개 실패, 30번 반복 통과, 고친 5곳을 깨면 모두 실패), popup 14·viewer 11 통과. 실제 NEIS 는 열지 않음. 남김: ISSUE-006 은 실제 NEIS 확인만 남음, ISSUE-009 는 교사 결정·실제 화면 확인이 필요해 만들지 않음
 - 2026-11-28 20:06 T116 시작 (브랜치 task/T116-day-split)
 - 2026-11-28 20:31 T116 PR 올림 — day_split.py: 녹음 조각·'수업 시작/마침' 기록·시간표로 하루를 나눈 표(json·md, 데이터 폴더). 녹음은 읽기만 함. 확인: 새 시험 41개(가짜), 수업 비서 시험 623 통과·1 건너뜀·4 예상 실패(2개 파일 제외), ffmpeg 로 만든 가짜 소리 파일로 명령 실행. 교사 PC: T117 실제 녹음 하루치로 표 확인
 - 2026-11-28 21:16 S2 (teacherlesson-from-neis) 시작 (브랜치 task/S2-teacherlesson-from-neis-review-pr207-209)
 - 2026-11-28 21:22 S2 (pr207·208·209) PR 올림 — docs/reviews/task-T122-session-keeper.md(🔴 "남은 시간 59분 12초" 모양을 못 읽음, 이미 합쳐짐)·task-T117-day-recorder.md(🟡 남은 pid 로 다른 프로그램 종료·BOM 설정 무시)·task-T121-speaker-level.md(PR #210 에 없는 것만: 한 채널 녹음 문제). 확인: 각 브랜치 시험·가짜 값 재현. 실제 NEIS·마이크·윈도우는 확인 못 함
+- 2026-11-29 06:25 S8 (teacherlesson-from-neis) PR 올림 — T122 검토에서 찾은 것 고침(PR #202 에 더함): "남은 시간 59분 12초" 모양을 못 읽던 것, 우리 표시·날짜·휴가의 시간을 타이머로 읽던 것, 팝업에서만 보이면 3번 뒤 멈추던 것, 다른 탭에서 멈춤이 안 먹던 것, 확장을 꺼도 옛 탭이 누르던 것. 확인: node 시험 63개(15번 반복), 고친 곳 12가지를 깨면 모두 실패, 크로미움에 가짜 화면 올려 한 번만 누름 확인. 실제 NEIS 는 확인 못 함
 - 2026-11-29 06:28 S8 (teacherlesson-assistant) 이어받음 (브랜치 task/S8-teacherlesson-assistant-2, 앞 — claude: 2026-11-28 12:42 S8 (teacherlesson-assistant) 그만둠 — 여러 개를 한꺼번에 잡았다가 풀어 줌. 고친 것 없)
 - 2026-11-29 06:34 S8 (teacherlesson-assistant) PR 올림 — speaker_level.py(#209 검토 반영): 두 채널로 받음, 남은 pid 파일을 켜짐으로 보지 않고 다른 프로그램을 끄지 않음, 장치 다시 열기·기본 스피커 따라가기, start 가 첫 기록 확인·까닭을 speaker_level.log 에. 확인: 시험 62개, 고친 곳을 깨면 모두 실패, 가짜 soundcard 로 실제 프로세스 켜기·상태·끄기, 수업 비서 시험 791 통과·1 건너뜀·4 예상 실패(2개 파일 제외). 실제 윈도우·스피커는 확인 못 함
+- 2026-11-29 06:57 S8 (teacherlesson-from-neis) 진행 — 교사 답 "괜찮다"(자동 연장 그대로 씀)를 ISSUE-009 에 적음(PR #202) / 다음: 교사 PC 에서 실제 NEIS 확인

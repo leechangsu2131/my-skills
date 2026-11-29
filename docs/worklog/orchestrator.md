@@ -35,3 +35,4 @@
 - 2026-11-29 14:12 lee21 PC·Antigravity 합치는 중
 - 2026-11-29 14:13 lee21 PC·Antigravity 합치기 끝 — 충돌 없는 합칠 준비 2건(task/S8-teacherlesson-assistant-together-start·task/S8-teacherlesson-schedule-schedule-dupes) main 에 합침. 시험: teacherlesson-assistant(test_day_split·test_transcribe) 79 통과, teacherlesson-schedule 145 통과(29 subtests), 카탈로그·개인정보 검사 통과. 합친 원격 브랜치 2개 정리
 - 2026-11-29 14:37 lee21 PC·Antigravity 원격 브랜치 정리 — main 에 이미 병합된 원격 브랜치 73개 삭제(커밋 해시는 이 커밋 메시지에 기록)
+- 2026-11-29 claude-web-한멜 합치기 끝(저녁) — #237·#239·#241·#242·#243 main 에 합침(교사 "문제없으면 합쳐도 된다"). 합친 뒤 시험 통과(assistant 924·schedule 149·claim_task 37·auto_split 83). #243 은 지우기 쪽(확인창·후보만·길이 재확인) 읽고 확인. #237·#239 는 내가 쓴 것이라 독립 검토는 아님

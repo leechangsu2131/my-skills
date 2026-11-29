@@ -2809,11 +2809,11 @@ class Manager(QMainWindow):
                 self.building = False
             self.save()
             self.monitor()
-        elif not key:  # 그룹 이름 바꾸기 → 그 그룹의 작업 시간도 새 이름으로
-            old, new = item.data(0, NAME_ROLE), item.text(0)
+        elif not key:  # 그룹 이름 바꾸기 → 그 그룹의 작업 시간·지침·프롬프트도 새 이름으로
+            old, new = item.data(0, NAME_ROLE), item.text(0).strip()
             others = [self.tree.topLevelItem(i).text(0) for i in range(self.tree.topLevelItemCount())
                       if self.tree.topLevelItem(i) is not item and self.tree.topLevelItem(i) is not self.other_group]
-            if old and new != old and (new in others or new in self.foreign["groups"] or not new.strip()):
+            if old and new != old and (new in others or new in self.foreign["groups"] or not new):
                 self.building = True
                 try:
                     item.setText(0, old)
@@ -2821,12 +2821,34 @@ class Manager(QMainWindow):
                     self.building = False
                 self.statusBar().showMessage(f"'{new}' 그룹이 이미 있거나 이름이 비어 있어 바꾸지 않았습니다.", 10000)
                 return
+            if new != item.text(0):
+                self.building = True
+                item.setText(0, new)
+                self.building = False
             if old and old != new and f"group:{old}" in self.cfg["work"]:
                 self.cfg["work"][f"group:{new}"] = self.cfg["work"].pop(f"group:{old}")
             if old and old != new and old in self.foreign["groups"]:  # 다른 PC 계정도 새 이름 그룹으로
                 self.foreign["groups"][new] = self.foreign["groups"].pop(old)
+            prompts = self.cfg.get("group_prompts", {})
+            if old and old != new and old in prompts:
+                prompts[new] = prompts.pop(old)
             item.setData(0, NAME_ROLE, new)
             self.save()
+
+    def rename_group(self, item: QTreeWidgetItem):
+        if not item or item.data(0, ROLE) or item is self.other_group:
+            return
+        old = item.text(0)
+        if old == UNGROUPED:
+            QMessageBox.information(self, "그룹 이름 바꾸기", f"'{UNGROUPED}' 그룹 이름은 바꿀 수 없습니다.")
+            return
+        new, ok = QInputDialog.getText(self, "그룹 이름 바꾸기", "새 그룹 이름:", text=old)
+        if not ok:
+            return
+        new = new.strip()
+        if not new or new == old:
+            return
+        item.setText(0, new)
 
     def selected_profiles(self) -> list[str]:
         """트리에서 고른 키 목록(그룹이면 그 안 전체). 기타 창은 '@앱ID'."""
@@ -4268,6 +4290,8 @@ class Manager(QMainWindow):
             group = item.text(0)
             hwnds = self.work_windows(f"group:{group}")
             menu.addSeparator()
+            ren_act = menu.addAction("그룹 이름 바꾸기… (F2)", lambda it=item: self.rename_group(it))
+            ren_act.setEnabled(group != UNGROUPED)
             close_act = menu.addAction(
                 f"이 그룹 창 닫기 ({len(hwnds)}개)",
                 lambda hs=hwnds, g=group: self.confirm_close(hs, f"그룹 '{g}'의 창"),

@@ -774,6 +774,18 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
         mgr.open_returned_accounts()
         assert ("Profile 1", "https://claude.ai/chat/abc-123", True) in launched
         assert mgr.open_button.text() == "열기 ▾"
+
+        # pause_done 에 최근 만료된 닫힌 계정도 returned_targets 에 포함되고, 처리 후에는 제외됨
+        mgr.cfg["pause_done"]["acct:c@example.com"] = {
+            "text": "일시 중지",
+            "until": (datetime.now() + timedelta(minutes=30)).isoformat(timespec="minutes"),
+        }
+        mgr.cfg["last_chat_urls"]["acct:c@example.com"] = "https://claude.ai/chat/ccc-333"
+        assert mgr.returned_targets() == [("acct:c@example.com", "Profile 3", "https://claude.ai/chat/ccc-333")]
+
+        mgr.open_returned_accounts()
+        assert ("Profile 3", "https://claude.ai/chat/ccc-333", True) in launched
+        assert mgr.returned_targets() == []
     finally:
         mgr.close()
 

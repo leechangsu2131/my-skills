@@ -12,9 +12,12 @@ from flask import Flask, jsonify, request, send_file
 from flask_cors import CORS
 
 import schedule
+from skill_env import data_dir  # schedule 이 _shared 를 경로에 넣어 둠
 
 
-LOG_FILE = "activity_log.json"
+# 실행 기록(최근 50건)은 데이터 폴더에 둔다 — 현재 폴더 기준 상대 경로면 켠 폴더마다 다른 파일이 생김(ISSUE-10)
+LOG_NAME = "activity_log.json"
+LEGACY_LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), LOG_NAME)
 SPLIT_PDF_FILENAME_PATTERN = re.compile(r"_p\d+(?:-\d+)?\.pdf$", re.IGNORECASE)
 DASHBOARD_CACHE_TTL_SECONDS = max(0.0, float(os.getenv("DASHBOARD_CACHE_TTL_SECONDS", "3")))
 _DASHBOARD_CACHE = {}
@@ -28,24 +31,25 @@ def log_action(action, subject, details=""):
         "subject": subject,
         "details": details,
     }
-    logs = []
-    if os.path.exists(LOG_FILE):
-        try:
-            with open(LOG_FILE, "r", encoding="utf-8") as handle:
-                logs = json.load(handle)
-        except Exception:
-            logs = []
+    logs = load_logs()
     logs.insert(0, log_entry)
     logs = logs[:50]
-    with open(LOG_FILE, "w", encoding="utf-8") as handle:
+    with open(log_path(), "w", encoding="utf-8") as handle:
         json.dump(logs, handle, ensure_ascii=False, indent=2)
 
 
+def log_path():
+    return str(data_dir("teacherlesson-schedule") / LOG_NAME)
+
+
 def load_logs():
-    if not os.path.exists(LOG_FILE):
+    path = log_path()
+    if not os.path.exists(path):
+        path = LEGACY_LOG_FILE  # 새 파일이 아직 없으면 스킬 폴더의 옛 기록을 이어 씀(옛 파일은 고치지 않음)
+    if not os.path.exists(path):
         return []
     try:
-        with open(LOG_FILE, "r", encoding="utf-8") as handle:
+        with open(path, "r", encoding="utf-8") as handle:
             return json.load(handle)
     except Exception:
         return []

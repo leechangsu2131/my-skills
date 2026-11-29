@@ -48,3 +48,4 @@
 - 2026-11-29 06:57 S8 (teacherlesson-from-neis) 진행 — 교사 답 "괜찮다"(자동 연장 그대로 씀)를 ISSUE-009 에 적음(PR #202) / 다음: 교사 PC 에서 실제 NEIS 확인
 - 2026-11-29 08:25 S8 (teacherlesson-from-neis) 합칠 준비 — 교사 요청("너가 합쳐줘")으로 합치기 전 reviewer 검토(🔴 없음), 🟡 4가지 고침(네 자리 숫자·안내 글·숨은 글·복원 실패 알림). 확인: node 시험 68개, 크로미움 가짜 화면. 실제 NEIS 는 확인 못 함
 - 2026-11-29 21:38 S8 (teacherlesson-schedule) 시작 (브랜치 task/S8-teacherlesson-schedule-log-path)
+- 2026-11-29 21:39 S8 (teacherlesson-schedule) PR 올림 — ISSUE-10: 서버 실행 기록을 데이터 폴더에 저장(어느 폴더에서 켜도 같은 파일, 옛 파일은 한 번 이어 받음). 시험(flask_cors·PyMuPDF 대신 임시 가짜) 145 통과·4 실패(PDF 시험, 고치기 전과 같음). 실제 서버는 안 켬. ISSUE-9·10 을 해결됨으로 옮김 — 이 스킬의 열린 이슈 없음

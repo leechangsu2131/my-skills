@@ -41,16 +41,6 @@
 
 ## 📌 백로그
 
-### ISSUE-019: chrome://settings/onStartup 시작 페이지 일괄 설정 + 프로필 테마·배경 연결 (2026-11-29, 교사 아이디어)
-- **상태**: 📌 백로그
-- **하고 싶은 것**:
-  - 프로필마다 `chrome://settings/onStartup`으로 들어가 '특정 페이지 또는 페이지 모음 열기'(현재 페이지 사용 또는 입력한 주소, 주로 `claude.ai`)를 일괄 설정하기.
-  - 프로필별 배경화면·테마 색 바꾸기와 묶어서 새 프로필/계정 초기 세팅을 한 번에 끝낼 수 있게 연결.
-
-### ISSUE-017: 열린 탭이 많을 때 클로드(claude.ai) 창·탭 기준으로 보기 (2026-11-29, 교사 아이디어)
-- **상태**: 📌 백로그 — 1차 반영(2026-11-29): 여러 창 중 `Claude` 창 우선 스캔·활성화(`prioritize_claude_hwnds`) 및 다른 탭을 보고 있을 때 백그라운드 `Claude` 탭 감지(`find_claude_tab`, 트리 말풍선) 붙임
-- **남은 것**: 백그라운드 클로드 탭의 상태(진행 중/대기/일시 중지)를 직접 전환 없이 읽거나 원클릭 탭 전환 메뉴 붙이기.
-
 ### ISSUE-006: 작업 시간 기록 남기기 (2026-11-28)
 - **상태**: 📌 백로그 — 기록·합계는 붙임(2026-11-28 S8): `work_log.py`(멈출 때 `work_log.csv` 한 줄, `python work_log.py [--days N]` 이름별·그룹별·날짜별 합계) + `stop_work` 에서 호출(실패해도 멈춤은 그대로), 시험 `test_work_log.py` 7개. **남은 것**: 합계 보는 창(지금은 명령 한 줄), 창이 앞에 있던 시간(활성 시간)만 세기, 그룹을 지울 때 끊기는 작업은 기록 안 됨, **실제 앱(Windows·PySide6)에서 멈춰 보고 csv 생기는지 확인 필요**(이 환경엔 PySide6·pywin32 가 없어 py_compile 만 함).
 - 지금은 '지금 재는 시간'만 있다. 멈출 때 프로필·그룹·시작·끝·걸린 시간을 `data_dir()/work_log.csv` 에 한 줄씩 남기고, 하루·주별 합계를 보는 창을 붙이면 '이번 주 투자 작업 몇 시간' 같은 걸 볼 수 있다. 창이 실제로 앞에 있던 시간(활성 시간)만 세는 방식도 고를 수 있게.
@@ -92,6 +82,19 @@
 - 백그라운드 입력: 프로필마다 별도 user-data-dir 을 쓰면 CDP 로 창 전환 없이 입력 가능. 단 Chrome 136+ 는 기본 User Data 에 원격 디버깅을 막으므로 기존 프로필 로그인은 새로 해야 한다.
 
 ## 🟢 해결됨
+
+### ISSUE-019: chrome://settings/onStartup 시작 페이지 일괄 설정 + 프로필 테마·배경 연결 (2026-11-29, 교사 아이디어)
+- **상태**: 🟢 해결됨
+- **바꾼 것**:
+  - `자동화 ▾` → `시작 페이지(onStartup)·테마 일괄 설정…`(`StartupSettingsDialog`, `open_startup_settings`) 추가.
+  - 닫혀 있는 프로필은 `Preferences` JSON(`session.restore_on_startup=4`, `session.startup_urls`)에 직접 저장(`write_startup_preferences`)하고, 열린 창에는 `chrome://settings/onStartup` 및 선택 시 `chrome://settings/manageProfile`(테마·배경) 탭을 열어 주소 클립보드 복사 안내.
+- **시험**: `test_chrome_profiles_ui.py::test_select_claude_tab_and_startup_prefs` 포함 11 passed.
+
+### ISSUE-017: 열린 탭이 많을 때 클로드(claude.ai) 창·탭 기준으로 보기 (2026-11-29, 교사 아이디어)
+- **상태**: 🟢 해결됨
+- **바꾼 것**:
+  - 1차(클로드 창 우선 스캔·활성화, 백그라운드 클로드 탭 말풍선 감지)에 이어 `select_claude_tab`과 `탭 정리 ▾` → `클로드 탭으로 전환 (열린 창)`(`switch_claude_tabs_bulk`) 추가.
+- **시험**: `test_chrome_profiles_ui.py::test_select_claude_tab_and_startup_prefs` 포함 11 passed.
 
 ### ISSUE-014: 계정(프로필)별 claude.ai 프로젝트 ID 기억·관리 (2026-11-29, 교사 아이디어)
 - **상태**: 🟢 해결됨

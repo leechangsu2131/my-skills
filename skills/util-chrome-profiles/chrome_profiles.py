@@ -312,7 +312,7 @@ def browser_tabs(hwnd: int) -> list[dict]:
             buttons = [b for b in control.GetChildren() if b.ControlTypeName == "ButtonControl"]
             close = next((b for b in buttons if (b.Name or "").strip().lower() in CLOSE_BUTTON_NAMES),
                          buttons[-1] if buttons else None)
-            tabs.append({"name": control.Name, "selected": selected, "close": close})
+            tabs.append({"name": control.Name, "selected": selected, "close": close, "control": control})
             continue
         if kind == "DocumentControl" or depth >= 14:
             continue
@@ -1286,6 +1286,40 @@ def find_claude_tab(hwnd: int) -> str | None:
     return None
 
 
+def select_claude_tab(hwnd: int) -> str | None:
+    """창 안에 Claude 탭이 있으면 그 탭으로 전환하고 탭 이름을 돌려준다."""
+    try:
+        for tab in browser_tabs(hwnd):
+            name = (tab.get("name") or "").strip()
+            if is_claude_title(name):
+                if not tab.get("selected") and tab.get("control"):
+                    tab["control"].GetSelectionItemPattern().Select()
+                return name
+    except Exception:
+        pass
+    return None
+
+
+def write_startup_preferences(pref_path: Path, urls: list[str]) -> bool:
+    """닫혀 있는 프로필의 Preferences 에 '특정 페이지 열기'(restore_on_startup=4) 를 기록한다."""
+    if not pref_path.is_file() or not urls:
+        return False
+    try:
+        data = json.loads(pref_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    session = data.setdefault("session", {})
+    if not isinstance(session, dict):
+        session = {}
+        data["session"] = session
+    session["restore_on_startup"] = 4
+    session["startup_urls"] = list(urls)
+    write_json_atomic(pref_path, data)
+    return True
+
+
 def calc_quota_resume(service: str, now_dt: datetime | None = None) -> datetime:
     """서비스별 사용량 갱신 시각(코덱스 1개월, 안티그래비티 1주일)."""
     base = now_dt or datetime.now()
@@ -1552,6 +1586,37 @@ class ProjectIdsDialog(QDialog):
             self.mgr.cfg["project_ids"] = {}
             self.mgr.save()
             self.reload()
+
+
+class StartupSettingsDialog(QDialog):
+    """chrome://settings/onStartup 시작 페이지 및 프로필 테마·배경 설정 도우미."""
+
+    def __init__(self, parent, scope: str):
+        super().__init__(parent)
+        self.setWindowTitle("시작 페이지(onStartup)·테마 일괄 설정")
+        self.resize(520, 250)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"대상: {scope}"))
+        layout.addWidget(QLabel("시작 페이지로 설정할 주소(여러 개면 쉼표로 구분):"))
+        self.urls = QLineEdit("https://claude.ai")
+        layout.addWidget(self.urls)
+        self.open_startup_tab = QCheckBox("열린 창에 chrome://settings/onStartup 열기 (주소를 클립보드에 복사해 둠)")
+        self.open_startup_tab.setChecked(True)
+        self.open_theme_tab = QCheckBox("프로필 테마·배경 설정(chrome://settings/manageProfile) 도 함께 열기")
+        self.write_closed_prefs = QCheckBox("닫혀 있는 프로필은 Preferences 파일에 시작 페이지 바로 저장")
+        self.write_closed_prefs.setChecked(True)
+        layout.addWidget(self.open_startup_tab)
+        layout.addWidget(self.open_theme_tab)
+        layout.addWidget(self.write_closed_prefs)
+        buttons = QHBoxLayout()
+        ok_btn = QPushButton("실행")
+        ok_btn.clicked.connect(self.accept)
+        cancel_btn = QPushButton("취소")
+        cancel_btn.clicked.connect(self.reject)
+        buttons.addStretch()
+        buttons.addWidget(ok_btn)
+        buttons.addWidget(cancel_btn)
+        layout.addLayout(buttons)
 
 
 class InstructionsDialog(QDialog):
@@ -3772,6 +3837,7 @@ class Manager(QMainWindow):
         menu.addSeparator()
         menu.addAction("자동으로 누를 단추 이름…", self.set_auto_click_names)
         menu.addAction("기억한 프로젝트 ID 관리…", self.manage_project_ids)
+        menu.addAction("시작 페이지(onStartup)·테마 일괄 설정…", self.open_startup_settings)
         menu.addSeparator()
         menu.addAction("이전 작업 이어서 (고른 그룹·프로필: 맨 위 프로젝트의 최근 대화)", lambda: self.run_group_mode("continue"))
         menu.addAction("새로 진행 (고른 그룹·프로필: 같은 프로젝트에 새 채팅 + 그룹 시작 프롬프트)", lambda: self.run_group_mode("new"))
@@ -3983,6 +4049,49 @@ class Manager(QMainWindow):
         self.cfg["auto_click_names"] = names or list(AUTO_CLICK_DEFAULT)
         self.click_box.setText("'" + "'·'".join(self.cfg["auto_click_names"]) + "' 자동으로 누르기")
         self.save()
+
+    def open_startup_settings(self, *_):
+        selected_keys = self.selected_profiles()
+        scope_keys = selected_keys or [k for k in self.profile_info]
+        windows, scope = self.target_windows(None)
+        dlg = StartupSettingsDialog(self, f"{scope} / 선택 프로필 {len(scope_keys)}개")
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        urls = [u.strip() for u in dlg.urls.text().split(",") if u.strip()]
+        if not urls:
+            QMessageBox.information(self, "시작 페이지 설정", "시작 페이지 주소를 입력해 주세요.")
+            return
+        open_keys = {st["key"] for st in self.windows.values()}
+        saved_closed = skipped_open = 0
+        if dlg.write_closed_prefs.isChecked():
+            for key in scope_keys:
+                info = self.profile_info.get(key)
+                if not info:
+                    continue
+                if key in open_keys:
+                    skipped_open += 1
+                    continue
+                pref_path = info["browser"]["user_data"] / info["folder"] / "Preferences"
+                if write_startup_preferences(pref_path, urls):
+                    saved_closed += 1
+        opened_tabs = 0
+        if windows and (dlg.open_startup_tab.isChecked() or dlg.open_theme_tab.isChecked()):
+            set_clipboard(urls[0])
+            for hwnd in windows:
+                if dlg.open_startup_tab.isChecked():
+                    open_url_in_window(hwnd, "chrome://settings/onStartup", new_tab=True)
+                    opened_tabs += 1
+                if dlg.open_theme_tab.isChecked():
+                    open_url_in_window(hwnd, "chrome://settings/manageProfile", new_tab=True)
+                    opened_tabs += 1
+        notes = []
+        if saved_closed:
+            notes.append(f"닫힌 프로필 {saved_closed}개 Preferences 저장 완료")
+        if skipped_open:
+            notes.append(f"열린 프로필 {skipped_open}개는 파일 저장 건너뜀")
+        if opened_tabs:
+            notes.append(f"열린 창에 설정 탭 {opened_tabs}개 열기 (주소 '{urls[0]}' 클립보드 복사됨)")
+        QMessageBox.information(self, "시작 페이지·테마 설정", "\n".join(notes) or "변경한 항목이 없습니다.")
 
     def manage_project_ids(self, *_):
         ProjectIdsDialog(self).exec()
@@ -4220,8 +4329,23 @@ class Manager(QMainWindow):
         menu = QMenu(self)
         for mode, name in TAB_MODES.items():
             menu.addAction(f"{name} 닫기", lambda m=mode: self.close_tabs_bulk(m))
+        menu.addSeparator()
+        menu.addAction("클로드 탭으로 전환 (열린 창)", lambda: self.switch_claude_tabs_bulk())
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if button else self.cursor().pos())
+
+    def switch_claude_tabs_bulk(self, targets: list[int] | None = None):
+        windows, _ = self.target_windows(targets)
+        if not windows:
+            QMessageBox.information(self, "클로드 탭 전환", "대상 창이 없습니다.")
+            return
+        switched = 0
+        for hwnd in windows:
+            if select_claude_tab(hwnd):
+                switched += 1
+        self.statusBar().showMessage(f"창 {len(windows)}개 중 {switched}개에서 클로드 탭을 선택했습니다.", 10000)
+        if switched:
+            self.start_scan()
 
     def target_windows(self, targets: list[int] | None) -> tuple[list[int], str]:
         """미리보기에서 고른 창 → 트리에서 고른 프로필의 창 → 열린 프로필 창 전체(기타 창 제외)."""

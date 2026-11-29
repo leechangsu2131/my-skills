@@ -23,3 +23,4 @@
 - 2026-11-29 14:22 합칠 준비 (브랜치 task/chrome-profiles-issue016-streaming) — ISSUE-016 답변 완료 후에도 '진행 중' 표시 오탐 수정(`_has_visible_button`, `detect_streaming`, 보내기 단추/IsOffscreen 판별). 확인: py_compile, UI pytest 8개 통과
 - 2026-11-29 14:24 합칠 준비 (브랜치 task/chrome-profiles-issue015-reply-toast) — ISSUE-015 새 답글 미니 팝업(`ReplyToast`, 클릭 시 창 활성화·고정/닫기, `새 답글 미니 팝업` 체크). 확인: py_compile, UI pytest 9개 통과
 - 2026-11-29 14:26 합칠 준비 (브랜치 task/chrome-profiles-issue014-project-ids) — ISSUE-014 프로필별 claude.ai 프로젝트 ID 자동 기억(`project_ids`), 직행(`reach_project`), 관리 창(`ProjectIdsDialog`). 확인: py_compile, UI pytest 10개 통과
+- 2026-11-29 14:28 그만둠 (브랜치 task/chrome-profiles-issue017-019-tabs-startup → main) — ISSUE-017(클로드 탭 일괄 전환 `select_claude_tab`/`switch_claude_tabs_bulk`) 및 ISSUE-019(시작 페이지 `chrome://settings/onStartup`·테마 일괄 설정 `StartupSettingsDialog`/`write_startup_preferences`) 완료 후 main 병합·푸시. 최종 확인: build_catalog --check 문제 없음, py_compile 통과, 비-GUI pytest 30개 + UI pytest 11개 통과

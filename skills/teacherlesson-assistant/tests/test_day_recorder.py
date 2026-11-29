@@ -1,8 +1,10 @@
 """day_recorder.py 시험 (T117) — 진짜 마이크·ffmpeg 없이 가짜 문자열·가짜 프로세스로."""
 import json
+import os
 import pathlib
 import sys
 import tempfile
+import time
 import unittest
 from datetime import date, datetime
 
@@ -206,9 +208,96 @@ class RecorderTests(unittest.TestCase):
         r._kill = killed.append
         r.root.mkdir(parents=True, exist_ok=True)
         r.pid_file.write_text(json.dumps({"pid": 9}), encoding="utf-8")
-        self.assertIn("강제로", r.stop(wait_seconds=2))
+        os.utime(r.pid_file, (time.time() - 3, time.time() - 3))
+        orig_sleep = r.sleep
+        def beating(s):                                         # 답은 없지만 '살아 있음'은 계속 남김
+            os.utime(r.pid_file)
+            orig_sleep(s)
+        r.sleep = beating
+        self.assertIn("강제로 껐어요", r.stop(wait_seconds=2))
         self.assertEqual(killed, [9])
         self.assertFalse(r.pid_file.exists())
+
+    # ── 남은 pid 파일 (PC 를 끄지 않고 껐다가 다른 프로그램이 같은 번호를 받음) ──
+    def leftover(self, age=3600):
+        r = self.rec(alive=lambda pid: True)
+        killed = []
+        r._kill = killed.append
+        r.root.mkdir(parents=True, exist_ok=True)
+        r.pid_file.write_text(json.dumps({"pid": 9}), encoding="utf-8")
+        os.utime(r.pid_file, (time.time() - age, time.time() - age))
+        return r, killed
+
+    def test_stop_never_kills_program_that_reused_old_pid(self):
+        r, killed = self.leftover()
+        msg = r.stop(wait_seconds=2)
+        self.assertEqual(killed, [])
+        self.assertIn("강제로 끄지 않았어요", msg)
+        self.assertFalse(r.pid_file.exists())
+
+    def test_stop_does_not_kill_when_heartbeat_stopped_just_before_reboot(self):
+        r, killed = self.leftover(age=20)                       # 아직 '새것'으로 보이지만 더 안 바뀜
+        self.assertIn("강제로 끄지 않았어요", r.stop(wait_seconds=2))
+        self.assertEqual(killed, [])
+
+    def test_leftover_pid_does_not_block_start(self):
+        self.patch_ffmpeg()
+        r, _ = self.leftover()
+        self.assertFalse(r.status()["running"])
+        self.assertIn("시작했어요", r.start())
+
+    def test_stop_still_ends_recorder_without_heartbeat(self):
+        """고치기 전 판으로 켜 둔 녹음도 stop.flag 로 끌 수 있고, status 를 먼저 눌러도 그렇다."""
+        r, killed = self.leftover()
+        r.status()
+        orig_sleep = r.sleep
+        def old_recorder(s):
+            if r.stop_flag.exists():
+                r.pid_file.unlink(missing_ok=True)
+            orig_sleep(s)
+        r.sleep = old_recorder
+        self.assertEqual(r.stop(), "녹음을 껐어요.")
+        self.assertEqual(killed, [])
+
+    def test_run_keeps_heartbeat_and_removes_pid_file_when_it_gives_up(self):
+        r, _ = self.run_with([FakeProc(codes=[1]) for _ in range(dr.MAX_RESTARTS + 1)])
+        r.root.mkdir(parents=True, exist_ok=True)
+        r.pid_file.write_text(json.dumps({"pid": 9}), encoding="utf-8")
+        self.assertEqual(r.run("USB"), 1)
+        self.assertFalse(r.pid_file.exists())
+
+    def test_heartbeat_refreshes_pid_file(self):
+        r = self.rec()
+        r.root.mkdir(parents=True, exist_ok=True)
+        r.pid_file.write_text("{}", encoding="utf-8")
+        os.utime(r.pid_file, (0, 0))
+        done = r.start_heartbeat(interval=0.01)
+        end = time.time() + 5
+        while r.pid_file.stat().st_mtime == 0 and time.time() < end:
+            time.sleep(0.01)
+        done.set()
+        self.assertTrue(r.is_fresh())
+
+    # ── config.json ──
+    def with_config(self, text: bytes):
+        (self.tmp / "config.json").write_bytes(text)
+        orig = dr.data_dir
+        dr.data_dir = lambda skill: self.tmp
+        self.addCleanup(setattr, dr, "data_dir", orig)
+        return dr.load_config()
+
+    def test_config_saved_by_notepad_with_bom(self):
+        cfg = self.with_config(b"\xef\xbb\xbf" + json.dumps({"day_recorder_mic": "b"}).encode())
+        self.assertEqual(cfg, {"day_recorder_mic": "b"})
+
+    def test_unreadable_config_is_told_to_teacher(self):
+        for bad in (b"{ broken", b"[1]", "마이크".encode("cp949")):
+            self.patch_ffmpeg(devices=("A 마이크",))
+            r = self.rec(cfg=self.with_config(bad))
+            msg = r.start()
+            self.assertTrue(msg.startswith("녹음을 시작"), msg)
+            self.assertIn("config.json 을 읽지 못해", msg)
+            r.pid_file.unlink()
 
     # ── run ──
     def run_with(self, procs, patch=True, devices=("USB 마이크",)):

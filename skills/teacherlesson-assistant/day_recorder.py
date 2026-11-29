@@ -13,7 +13,8 @@
 
 - 자정이 지나면 ffmpeg 를 새로 띄워 새 날짜 폴더에 이어 간다.
 - ffmpeg 가 중간에 끊기면 다시 켠다(10분에 5번까지, 넘으면 멈추고 로그에 남김).
-- 두 번 켜지지 않게 `day_audio/recorder.pid` 로 확인한다. 끌 때는 `stop.flag` 를 보고 ffmpeg 에 `q` 를 보내 파일을 깔끔히 닫는다.
+- 두 번 켜지지 않게 `day_audio/recorder.pid` 로 확인한다. 본체가 5초마다 이 파일 시각을 새로 고쳐, PC 를 그냥 끈 뒤
+  남은 파일(번호를 다른 프로그램이 받았을 수 있음)은 녹음 중으로 보지 않고, 시각이 계속 바뀌는 것만 강제로 끈다. 끌 때는 `stop.flag` 를 보고 ffmpeg 에 `q` 를 보내 파일을 깔끔히 닫는다.
 - 순수 함수(명령 만들기·조각 이름·장치 목록 해석)와 부수 효과(프로세스·파일)를 나눠, 시험은 가짜 문자열·가짜 프로세스로 한다.
 """
 from __future__ import annotations
@@ -25,6 +26,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import threading
 import time
 from datetime import date, datetime, timedelta
 
@@ -44,6 +46,8 @@ RESTART_WINDOW = 600               # 초 (10분)
 RESTART_WAIT = 5                   # 다시 켜기 전 쉬는 초
 STOP_GRACE = 10                    # 끌 때 ffmpeg 가 파일을 닫을 때까지 기다리는 초
 LOG_KEEP_BYTES = 200_000
+HEARTBEAT_SECONDS = 5              # 본체가 pid 파일 시각을 새로 고치는 간격
+STALE_SECONDS = 60                 # 이보다 오래 안 바뀐 pid 파일은 남은 것으로 봄
 
 SEGMENT_RE = re.compile(r"^(\d{2})(\d{2})(\d{2})\.\w+$")
 
@@ -154,9 +158,12 @@ def audio_root() -> pathlib.Path:
 def load_config() -> dict:
     path = data_dir(SKILL) / "config.json"
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        cfg = json.loads(path.read_text(encoding="utf-8-sig"))   # 메모장이 붙이는 BOM 도 읽음
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        return {"config_error": True}
+    return cfg if isinstance(cfg, dict) else {"config_error": True}
 
 
 def pid_alive(pid: int) -> bool:
@@ -221,13 +228,42 @@ class Recorder:
         except (OSError, ValueError, AttributeError):
             return 0
 
+    def _pid_time(self) -> float:
+        try:
+            return self.pid_file.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    def is_fresh(self) -> bool:
+        return abs(time.time() - self._pid_time()) <= STALE_SECONDS
+
+    def start_heartbeat(self, interval: float = HEARTBEAT_SECONDS) -> threading.Event:
+        """본체가 살아 있는 동안 pid 파일 시각을 새로 고친다. 돌려준 Event 를 set 하면 멈춤."""
+        done = threading.Event()
+
+        def loop():
+            while True:
+                try:
+                    os.utime(self.pid_file)
+                except OSError:
+                    pass
+                if done.wait(interval):
+                    return
+
+        threading.Thread(target=loop, daemon=True).start()
+        return done
+
     def is_running(self) -> bool:
         pid = self.read_pid()
-        if pid and self.alive(pid):
-            return True
-        if pid:                                   # 죽은 프로그램이 남긴 pid 파일은 치운다
+        if not pid:
+            return False
+        if not self.alive(pid):                   # 죽은 프로그램이 남긴 pid 파일은 치운다
             self.pid_file.unlink(missing_ok=True)
-        return False
+            return False
+        if self.is_fresh():
+            return True
+        self.sleep(HEARTBEAT_SECONDS + 1)         # PC 가 막 잠에서 깨어 아직 새로 고치기 전일 수 있다
+        return self.is_fresh()                    # 낡은 파일은 stop 이 쓸 수 있게 남겨 둔다
 
     # 마이크 고르기
     def choose_microphone(self, ffmpeg: str, mic: str = "", runner=subprocess.run) -> tuple[str | None, list[str]]:
@@ -261,24 +297,35 @@ class Recorder:
         self.pid_file.write_text(json.dumps({"pid": proc.pid, "started": self.now().isoformat(timespec="seconds"),
                                              "mic": device}, ensure_ascii=False), encoding="utf-8")
         self.log(f"시작 pid={proc.pid} 마이크={device}")
-        return f"녹음을 시작했어요 (마이크: {device})."
+        warn = ""
+        if self.cfg.get("config_error") and not mic:
+            warn = "\n⚠ config.json 을 읽지 못해 첫 번째 마이크로 녹음해요. 마이크가 다르면 stop 뒤 파일을 고쳐 주세요."
+        return f"녹음을 시작했어요 (마이크: {device}).{warn}"
 
     def stop(self, wait_seconds: float = STOP_GRACE + 5) -> str:
-        if not self.is_running():
-            return "켜져 있지 않아요."
         pid = self.read_pid()
+        if not pid or not self.alive(pid):
+            self.is_running()                     # 남은 pid 파일 치움
+            return "켜져 있지 않아요."
         self.root.mkdir(parents=True, exist_ok=True)
+        seen = self._pid_time()
         self.stop_flag.write_text("stop", encoding="utf-8")
         deadline = self.monotonic() + wait_seconds
-        while self.alive(pid) and self.monotonic() < deadline:
+        while self.pid_file.exists() and self.alive(pid) and self.monotonic() < deadline:
             self.sleep(0.5)
-        if self.alive(pid):
+        if not self.pid_file.exists() or not self.alive(pid):
+            self.pid_file.unlink(missing_ok=True)
+            return "녹음을 껐어요."
+        # 기다리는 동안 pid 파일이 새로 고쳐졌을 때만 우리 녹음 프로그램이다. 아니면 같은 번호의 다른 프로그램일 수 있다
+        if self._pid_time() > seen:
             self.log(f"끄기 요청에 답이 없어 pid={pid} 을 강제로 끔")
             self._kill(pid)
             self.pid_file.unlink(missing_ok=True)
             return "정상 종료 신호에 답이 없어 강제로 껐어요(마지막 조각이 짧을 수 있어요)."
+        self.log(f"pid={pid} 이 녹음 프로그램인지 확인할 수 없어 끄지 않고 남은 기록만 지움")
         self.pid_file.unlink(missing_ok=True)
-        return "녹음을 껐어요."
+        return ("녹음 프로그램을 확인할 수 없어 강제로 끄지 않았어요(남은 기록은 지웠어요). "
+                "녹음이 계속되면 작업 관리자에서 python·ffmpeg 를 끝내 주세요.")
 
     def _kill(self, pid: int) -> None:
         try:
@@ -305,6 +352,14 @@ class Recorder:
     # 상주 본체
     def run(self, mic: str = "") -> int:
         """`start` 가 띄우는 본체. ffmpeg 를 자정까지 돌리고, 끊기면 다시 켜고, 자정이 되면 새 날짜 폴더로 간다."""
+        done = self.start_heartbeat()
+        try:
+            return self._record(mic)
+        finally:
+            done.set()
+            self.pid_file.unlink(missing_ok=True)
+
+    def _record(self, mic: str) -> int:
         ffmpeg = audio_export.find_ffmpeg(self.cfg)
         if not ffmpeg:
             self.log("ffmpeg 를 못 찾아 끝냄")
@@ -336,7 +391,6 @@ class Recorder:
             restarts.append(t)
             self.sleep(RESTART_WAIT)
         self.log("끄기 요청을 받아 끝냄")
-        self.pid_file.unlink(missing_ok=True)
         self.stop_flag.unlink(missing_ok=True)
         return 0
 

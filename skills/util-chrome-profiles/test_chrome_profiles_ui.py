@@ -597,3 +597,26 @@ def test_group_instructions_dialog_and_initial_values(qapp):
     assert idlg.body.toPlainText() == "수정된 지침"
     assert idlg.project_name.text() == "깃랩"
     idlg.close()
+
+
+def test_profile_tags_display_and_select(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        from PySide6.QtWidgets import QInputDialog
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("투자, 수업", True))
+        mgr.set_profile_tags(["Profile 1", "Profile 2"])
+        p1, p2, p3 = mgr.profile_items()[:3]
+        assert p1.text(0).startswith("(투자, 수업) ")
+        assert p2.text(0).startswith("(투자, 수업) ")
+        assert not p3.text(0).startswith("(")
+
+        mgr.select_by_tag("투자")
+        selected = mgr.selected_profiles()
+        assert selected == ["Profile 1", "Profile 2"]
+
+        # 비우면 태그 해제
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("", True))
+        mgr.set_profile_tags(["Profile 1"])
+        assert p1.text(0) == "계정1"
+    finally:
+        mgr.close()

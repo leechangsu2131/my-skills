@@ -769,3 +769,56 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
         assert mgr.open_button.text() == "열기 ▾"
     finally:
         mgr.close()
+
+
+def test_broadcast_menu_and_recommend_mode_skips_paused(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        actions = []
+
+        class FakeBMenu(QMenu):
+            def exec(self_menu, *_args):
+                for act in self_menu.actions():
+                    actions.append(act.text())
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeBMenu)
+        mgr.broadcast_menu()
+        assert any("직접 입력·전송" in t for t in actions)
+        assert any("새 채팅" in t for t in actions)
+        assert any("계속 진행" in t for t in actions)
+        assert any("추천대로 진행" in t for t in actions)
+
+        # Profile 1 은 일시 중지, Profile 2 는 '내 답 필요', Profile 3 은 '끝남'
+        mgr.windows = {
+            1001: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                   "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+            1002: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(),
+                   "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+            1003: {"key": "Profile 3", "folder": "Profile 3", "browser": "chrome", "item": QListWidgetItem(),
+                   "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        future = (datetime.now() + timedelta(hours=1)).isoformat(timespec="minutes")
+        mgr.pauses = {"acct:a@example.com": {"resume": future, "text": "일시 중지", "kind": "pause"}}
+        mgr.replies = {
+            1002: {"chat": {"messages": [], "streaming": False}, "status": "내 답 필요", "seen": 0.0},
+            1003: {"chat": {"messages": [], "streaming": False}, "status": "끝남", "seen": 0.0},
+        }
+
+        sent = []
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+        monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: QMessageBox.StandardButton.Ok)
+        monkeypatch.setattr(cp, "get_clipboard", lambda: "")
+        monkeypatch.setattr(cp, "set_clipboard", lambda *_: None)
+        monkeypatch.setattr(cp, "activate", lambda *_: True)
+        monkeypatch.setattr(cp, "page_url", lambda h: "https://claude.ai/chat/111")
+        monkeypatch.setattr(cp, "dismiss_popups", lambda h: [])
+        monkeypatch.setattr(cp, "is_streaming", lambda h: False)
+        monkeypatch.setattr(cp, "find_input", lambda h: ("ctrl",))
+        monkeypatch.setattr(cp, "type_and_send", lambda h, c, txt: sent.append((h, txt)) or True)
+        monkeypatch.setattr(cp, "automation_log", lambda *a, **kw: None)
+
+        mgr.run_group_mode("recommend", targets=[1001, 1002, 1003])
+        assert sent == [(1002, "추천하는 방식으로 진행해 주세요")]
+    finally:
+        mgr.close()

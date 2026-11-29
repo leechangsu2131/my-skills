@@ -435,3 +435,37 @@ def test_scan_projects_and_rename_task_title(qapp, tmp_path, monkeypatch):
         assert renamed == [(701, "T19")]
     finally:
         mgr.close()
+
+
+def test_pause_persists_across_tab_switch_and_pause_done_expiry(qapp, tmp_path, monkeypatch):
+    now_dt = datetime(2026, 11, 29, 15, 30)
+    # 구형식 문자열 pause_done 은 더 이상 영구 차단하지 않음
+    assert cp.is_pause_done_recent("오후 5:50까지", "오후 5:50까지", now_dt) is False
+    # 2시간 이내 만료 직후는 중복 기록 방지
+    recent = {"text": "오후 5:50까지", "until": (now_dt + timedelta(minutes=30)).isoformat(timespec="minutes")}
+    assert cp.is_pause_done_recent(recent, "오후 5:50까지", now_dt) is True
+    # 2시간 지난 뒤에는 같은 문구여도 새로 기록 허용
+    old = {"text": "오후 5:50까지", "until": (now_dt - timedelta(minutes=1)).isoformat(timespec="minutes")}
+    assert cp.is_pause_done_recent(old, "오후 5:50까지", now_dt) is False
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            801: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        future = (datetime.now() + timedelta(hours=2)).isoformat(timespec="minutes")
+        mgr.pauses = {"acct:a@example.com": {"resume": future, "text": "오후 5:50까지", "kind": "pause"}}
+        mgr.save_pauses()
+
+        # 다른 탭을 열어서 일시 중지 문구가 없는 페이지가 읽혀도 기존 일시 중지 유지
+        mgr.on_texts({801: {"text": "구글 검색 화면", "chat": None, "clicked": None, "claude_tab": None}})
+        assert "acct:a@example.com" in mgr.pauses
+
+        # pauses.json 이 쓰기 중 깨져도 기존 pauses 를 빈 값으로 덮어쓰지 않음
+        mgr.pause_path.write_text("{broken", encoding="utf-8")
+        mgr.reload_pauses(force=True)
+        assert "acct:a@example.com" in mgr.pauses
+    finally:
+        mgr.close()

@@ -47,3 +47,4 @@
 - 2026-11-29 06:34 S8 (teacherlesson-assistant) PR 올림 — speaker_level.py(#209 검토 반영): 두 채널로 받음, 남은 pid 파일을 켜짐으로 보지 않고 다른 프로그램을 끄지 않음, 장치 다시 열기·기본 스피커 따라가기, start 가 첫 기록 확인·까닭을 speaker_level.log 에. 확인: 시험 62개, 고친 곳을 깨면 모두 실패, 가짜 soundcard 로 실제 프로세스 켜기·상태·끄기, 수업 비서 시험 791 통과·1 건너뜀·4 예상 실패(2개 파일 제외). 실제 윈도우·스피커는 확인 못 함
 - 2026-11-29 06:57 S8 (teacherlesson-from-neis) 진행 — 교사 답 "괜찮다"(자동 연장 그대로 씀)를 ISSUE-009 에 적음(PR #202) / 다음: 교사 PC 에서 실제 NEIS 확인
 - 2026-11-29 08:25 S8 (teacherlesson-from-neis) 합칠 준비 — 교사 요청("너가 합쳐줘")으로 합치기 전 reviewer 검토(🔴 없음), 🟡 4가지 고침(네 자리 숫자·안내 글·숨은 글·복원 실패 알림). 확인: node 시험 68개, 크로미움 가짜 화면. 실제 NEIS 는 확인 못 함
+- 2026-11-29 21:38 S8 (teacherlesson-schedule) 시작 (브랜치 task/S8-teacherlesson-schedule-log-path)

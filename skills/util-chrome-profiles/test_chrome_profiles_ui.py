@@ -733,8 +733,20 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
         mgr.save_pauses()
         mgr.check_pauses(datetime.now())
         mgr.update_pause_summary(datetime.now())
-        assert not mgr.returned_open_button.isHidden()
-        assert "돌아온 계정 열기 (1)" in mgr.returned_open_button.text()
+        assert mgr.open_button.text() == "열기 (▶1) ▾"
+
+        # 열기 ▾ 메뉴에서 돌아온 계정 일괄 열기 확인
+        menu_actions = []
+
+        class FakeOpenMenu(QMenu):
+            def exec(self_menu, *_args):
+                for act in self_menu.actions():
+                    menu_actions.append((act.text(), act.isEnabled()))
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeOpenMenu)
+        mgr.open_menu()
+        assert any("일시 중지 끝난(돌아온) 계정 일괄 열기 (1개)" in t and en for t, en in menu_actions)
 
         # 열기 클릭 시 저장된 채팅 URL 로 launch_queue 에 올라감
         launched = []
@@ -754,6 +766,6 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(cp, "QMessageBox", FakeBox)
         mgr.open_returned_accounts()
         assert ("Profile 1", "https://claude.ai/chat/abc-123", True) in launched
-        assert mgr.returned_open_button.isHidden()
+        assert mgr.open_button.text() == "열기 ▾"
     finally:
         mgr.close()

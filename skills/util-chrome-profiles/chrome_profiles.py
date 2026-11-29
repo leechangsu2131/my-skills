@@ -2440,6 +2440,7 @@ class Manager(QMainWindow):
             self.cfg["hotkeys"].setdefault(name, default)
         self.cfg.setdefault("pause_done", {})   # 이미 알린 일시 중지 줄(같은 안내가 남아 있어도 내일 시각으로 다시 적지 않게)
         self.cfg.setdefault("project_ids", {})  # {sid: {프로젝트이름: uuid}}
+        self.cfg.setdefault("tags", {})         # {sid: ["투자", ...]}
         self.cfg.setdefault("claude_excluded", [])  # 클로드 스캔·자동화에서 완전히 제외할 sid 목록
         self.cfg.setdefault("quota_pauses", {})
         for svc in QUOTA_SERVICES:
@@ -2698,8 +2699,17 @@ class Manager(QMainWindow):
         item.setExpanded(True)
         return item
 
+    def profile_tags(self, key: str) -> list[str]:
+        raw = self.cfg.get("tags", {}).get(self.sid(key), [])
+        return [str(t).strip() for t in raw if str(t).strip()]
+
+    def profile_display_name(self, folder: str) -> str:
+        base = self.profiles[folder]
+        tags = self.profile_tags(folder)
+        return f"({', '.join(tags)}) {base}" if tags else base
+
     def profile_item(self, folder: str) -> QTreeWidgetItem:
-        item = QTreeWidgetItem([self.profiles[folder], "", "", self.cfg["start_url"].get(folder, ""), "", ""])
+        item = QTreeWidgetItem([self.profile_display_name(folder), "", "", self.cfg["start_url"].get(folder, ""), "", ""])
         item.setData(0, ROLE, folder)
         item.setToolTip(0, folder)
         item.setFlags((item.flags() | DRAG) & ~DROP & ~EDIT)
@@ -3545,6 +3555,35 @@ class Manager(QMainWindow):
         self.statusBar().showMessage(f"{done}개 창에 {verb}.{note}", 20000)
 
     # ───── 페이지 글: 사용량 일시 중지 시각 · 글자 감시 · 문구 찾아 누르기 ─────
+    def set_profile_tags(self, keys: list[str]):
+        if not keys:
+            return
+        cur = ", ".join(self.profile_tags(keys[0]))
+        text, ok = QInputDialog.getText(
+            self, "프로필 태그 설정",
+            f"프로필 {len(keys)}개 이름 왼쪽에 붙일 태그(여러 개면 쉼표로, 비우면 해제)\n예: 투자, 수업",
+            text=cur,
+        )
+        if not ok:
+            return
+        tags = [t.strip() for t in text.split(",") if t.strip()]
+        store = self.cfg.setdefault("tags", {})
+        for key in keys:
+            sid = self.sid(key)
+            if tags:
+                store[sid] = list(tags)
+            else:
+                store.pop(sid, None)
+        self.save()
+        self.refresh_work(time.time())
+
+    def select_by_tag(self, tag: str):
+        self.tree.clearSelection()
+        for item in self.profile_items():
+            key = item.data(0, ROLE)
+            if key and tag in self.profile_tags(key):
+                item.setSelected(True)
+
     def is_claude_excluded(self, key: str | None) -> bool:
         if not key:
             return False
@@ -4128,6 +4167,9 @@ class Manager(QMainWindow):
                                                           pause or "") if t))
                 item.setForeground(2, QBrush(WORK_ALERT_COLOR) if w and w.get("alerted") else QBrush())
                 if item.data(0, ROLE):
+                    key = item.data(0, ROLE)
+                    if key in self.profiles:
+                        item.setText(0, self.profile_display_name(key))
                     for svc, (svc_name, col) in QUOTA_SERVICES.items():
                         qinfo = quota_pause_text(self.cfg["quota_pauses"][svc].get(wkey), now_dt) if wkey else None
                         item.setText(col, qinfo[0] if qinfo else "")
@@ -4190,6 +4232,7 @@ class Manager(QMainWindow):
                 "고른 프로필 클로드 스캔 제외" if any_incl else "고른 프로필 클로드 스캔 포함",
                 lambda ks=selected_keys, ex=any_incl: self.set_claude_excluded(ks, ex),
             )
+            menu.addAction("고른 프로필 태그 설정…", lambda ks=selected_keys: self.set_profile_tags(ks))
         elif item.data(0, ROLE):
             key = item.data(0, ROLE)
             hwnds = [h for h in sorted(self.windows, key=self.sort_key) if self.windows[h]["key"] == key]
@@ -4218,6 +4261,9 @@ class Manager(QMainWindow):
                 "클로드 스캔·자동화 다시 포함" if excluded else "클로드 안 쓰는 프로필 (스캔 제외)",
                 lambda k=key, ex=not excluded: self.set_claude_excluded([k], ex),
             )
+            menu.addAction("태그 설정…", lambda k=key: self.set_profile_tags([k]))
+            for tag in self.profile_tags(key):
+                menu.addAction(f"'{tag}' 태그 프로필 모두 고르기", lambda t=tag: self.select_by_tag(t))
         elif item is not self.other_group:   # 그룹
             group = item.text(0)
             hwnds = self.work_windows(f"group:{group}")

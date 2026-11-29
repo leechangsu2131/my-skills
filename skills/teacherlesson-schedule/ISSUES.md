@@ -17,11 +17,11 @@ _없음_
 - **관련 파일**: `schedule.py`
 
 ### ISSUE-10: 서버가 쓰는 `activity_log.json` 이 저장소에 추적되고 있음 (2026-11-28, S4 확인 중 발견)
-- **상태**: 📌 백로그
-- **증상**: `skills/teacherlesson-schedule/activity_log.json`(39건, 과목·차시 키만 있고 학생·개인 정보는 없음)이 git 에 올라가 있다. `server.py` 의 `LOG_FILE = "activity_log.json"` 이 **현재 폴더 기준 상대 경로**라서 서버를 돌릴 때마다 그 파일이 바뀌어 저장소가 지저분해지고, 다른 작업과 겹치면 충돌한다. 폴더 밖에서 서버를 켜면 엉뚱한 곳에 새 파일이 생긴다.
-- **원인**: 실행 결과물을 코드 폴더에 쓰고 `.gitignore` 에 넣지 않음.
-- **해결/조치**: 미정. 교사 확인 뒤 `git rm --cached skills/teacherlesson-schedule/activity_log.json` 과 `.gitignore` 추가, 쓰는 곳을 데이터 폴더(`my-skills-data`)로 옮기기. 이 서버는 옛 방식(Google Sheets)이라 우선순위는 낮음.
-- **관련 파일**: `server.py`(`LOG_FILE`), `activity_log.json`
+- **상태**: 🔵 일부 해결 — 추적은 뺌(2026-11-28, 교사 "지우는 게 맞다"), 쓰는 위치는 아직 그대로
+- **증상**: `skills/teacherlesson-schedule/activity_log.json`(39건, 과목·차시 키만 있고 학생·개인 정보는 없음)이 git 에 올라가 있었다. `server.py` 의 `LOG_FILE = "activity_log.json"` 이 **현재 폴더 기준 상대 경로**라서 서버를 돌릴 때마다 바뀌고, 폴더 밖에서 서버를 켜면 엉뚱한 곳에 새 파일이 생긴다.
+- **한 일**: `git rm --cached` 로 추적에서 뺌(교사 PC 의 파일 자체는 `git pull` 때 지워질 수 있음 — 기록 39건뿐이라 상관없음), 스킬 `.gitignore` 에 `activity_log.json` 추가.
+- **남은 것**: `LOG_FILE` 을 데이터 폴더(`my-skills-data`)로 옮기기(상대 경로 문제). 이 서버는 옛 방식(Google Sheets)이라 우선순위 낮음.
+- **관련 파일**: `server.py`(`LOG_FILE`), `.gitignore`
 
 ## 🟢 해결됨
 

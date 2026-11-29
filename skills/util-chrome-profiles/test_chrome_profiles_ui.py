@@ -848,3 +848,48 @@ def test_broadcast_menu_and_recommend_mode_skips_paused(qapp, tmp_path, monkeypa
         assert len(sent) == 1 and sent[0][0] == 1002 and "10번" in sent[0][1]
     finally:
         mgr.close()
+
+
+def test_project_ids_bulk_start_url_open_and_edge_title_cleanup(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        # Edge/다중탭 접미사가 포함된 창 제목도 프로젝트명만 깔끔히 저장
+        mgr.windows = {
+            501: {"key": "Profile 1", "folder": "Profile 1", "browser": "edge", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        pid1 = "11111111-1111-1111-1111-111111111111"
+        pid2 = "22222222-2222-2222-2222-222222222222"
+        monkeypatch.setattr(cp, "page_url", lambda h: f"https://claude.ai/project/{pid1}")
+        monkeypatch.setattr(cp, "win_title", lambda h: "학습 웹페이지 관리 - Claude - 개인")
+        mgr.remember_claude(501)
+        assert mgr.cfg["project_ids"]["acct:a@example.com"] == {"학습 웹페이지 관리": pid1}
+
+        # 두 번째 계정도 추가 (창 닫힌 상태)
+        mgr.cfg["project_ids"]["acct:b@example.com"] = {"투자 관리": pid2}
+        mgr.save()
+
+        monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: QMessageBox.StandardButton.Ok)
+        dlg = cp.ProjectIdsDialog(mgr)
+        assert dlg.table.rowCount() == 2
+
+        # 1) 선택 없이 '시작 URL로 지정' -> 전체 행의 프로필 start_url 일괄 지정 + 트리 3열 반영
+        dlg.apply_to_start_url()
+        assert mgr.cfg["start_url"]["Profile 1"] == f"https://claude.ai/project/{pid1}"
+        assert mgr.cfg["start_url"]["Profile 2"] == f"https://claude.ai/project/{pid2}"
+        tree_urls = {it.data(0, cp.ROLE): it.text(3) for it in mgr.profile_items()}
+        assert tree_urls["Profile 1"] == f"https://claude.ai/project/{pid1}"
+        assert tree_urls["Profile 2"] == f"https://claude.ai/project/{pid2}"
+
+        # 2) '일괄 열기' -> 열린 Profile 1 은 launch_queue 에 담아 새 탭 열기, 닫힌 Profile 2 도 launch_queue 추가
+        launched = []
+        monkeypatch.setattr(cp.win32gui, "IsWindow", lambda h: h == 501)
+        monkeypatch.setattr(cp, "activate", lambda h: True)
+        monkeypatch.setattr(mgr, "launch_next", lambda: launched.extend(mgr.launch_queue))
+
+        dlg.open_projects()
+        # 열린 Profile 1 은 launch_queue -> launch_next 로 처리, 닫힌 Profile 2 도 같은 흐름
+        assert any(key == "Profile 1" and url == f"https://claude.ai/project/{pid1}" for key, url, _ in launched)
+        assert any(key == "Profile 2" and url == f"https://claude.ai/project/{pid2}" for key, url, _ in launched)
+    finally:
+        mgr.close()

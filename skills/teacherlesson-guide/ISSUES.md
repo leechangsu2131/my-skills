@@ -20,13 +20,20 @@
 
 ## 📌 백로그
 
+### ISSUE-34: `download/guide_download.py` 의 이름 만들기·ZIP 꺼내기에 시험이 없었음 (2026-11-27, S1 로 시험 추가)
+- **상태**: 📌 백로그 (시험은 추가됨, 고칠 것은 없음)
+- **내용**: 크롬·사이트 없이 도는 부분(`safe`·`nice_name`·`_zip_name`·미래엔 주소 기억·ZIP 안 PDF 꺼내기 `download`)을 `tests/test_guide_download.py` 25개로 고정. 소스를 일부러 틀리게 한 변이 6가지를 모두 시험이 잡음. 사이트·크롬을 쓰는 함수(`*_guides`, `connect` 등)는 시험하지 않음
+- **참고**: 시험은 selenium 이 없으면 가짜 모듈로 불러옴. 맨 위 `tests/` 는 CI 가 안 돌림(어제 건강 점검 참고)
+- **관련 파일**: `download/guide_download.py`, `tests/test_guide_download.py`
+
 
 ### ISSUE-003: 지도서 처리 남은 일 (수업 비서에서 옮김, 2026-11-22)
-- guide-mapper 대체 매칭: 3-1 국어를 다시 만들면 독서·매체 행이 3-2 PDF를 가리킴(이 PC에 3-1 PDF 없음). 학년·학기가 다르면 대체 매칭에서 빼기
-- `split_by_lesson_headers` 재실행 시 예전 `pdf_splits` 조각이 남음 / `apply_annual_plan` 의 `groups.orig.json` 이 첫 분할 것만 보관
+- ~~guide-mapper 대체 매칭: 학년·학기가 다른 PDF 를 고름~~ → 🟢 해결(2026-11-28, S8): `find_best_pdf` 대체 매칭이 파일 이름 앞쪽 학년-학기가 다르면 건너뜀(`pdf_name_other_term`, 시험 2개). 3-1 PDF 가 없으면 이제 빈 칸이 나옴(3-1 PDF 를 받아야 함)
+- ~~`split_by_lesson_headers` 재실행 시 예전 `pdf_splits` 조각이 남음 / `apply_annual_plan` 의 `groups.orig.json` 이 첫 분할 것만 보관~~ → 🟢 해결(2026-11-28, S8): 다시 분할하면 이번에 안 만든 예전 조각(이 도구가 만든 이름만)을 지우지 않고 `<폴더>/교체된_분할/` 로 옮김. `apply_annual_plan` 은 아직 계획을 안 입힌 새 groups.json 이면 `groups.orig.json` 도 새로 만듦(이미 입힌 것이면 처음 보관본 유지). 시험 5개 추가(수정 전엔 4개 실패 확인). **교사 PC 확인 필요**: 실제 PDF 로 한 번 다시 분할해 `교체된_분할` 폴더가 생기는지, 필요 없으면 폴더를 직접 지우면 됨
 - 아이스크림 자동 로그인 불안정: 크롬 저장 비밀번호가 사람 클릭 전에는 칸에 안 채워질 때가 있음 (지도서 파일 자체는 로그인 없이 받아짐)
 - 음악 지도서 분할본(`D:\지도서\음악\pdf_splits`)이 이 PC에 없음 — 진도표 경로는 그곳을 가리킴
-- mapper 의 `.env` 대체 경로가 옛 `teacher-schedule\.env` 를 가리킴 → 중앙 .env 만 쓰도록 정리
+- ~~mapper 의 `.env` 대체 경로가 옛 `teacher-schedule\.env` 를 가리킴~~ → 🟢 해결(2026-11-28, S8): 코드는 이미 중앙 .env(`skill_env.load_env`)만 씀, 낡은 README 문장을 고침
+- ~~참고(2026-11-28): `find_best_pdf_uses_exact_*` 2개가 윈도우 경로라 리눅스에서 실패~~ → 🟢 해결(2026-11-29, S8): 가짜 경로를 `Path("/fake") / 이름` 으로 바꿔 어디서나 통과(소스는 안 고침). mapper 시험 42개를 깨끗한 가상환경(요구 파일만)에서 확인하고 CI(`teacherlesson-guide-mapper`)에 추가함 — 그전엔 mapper 시험을 CI 가 안 돌렸음
 
 ### ISSUE-001: 분할 자동화 — "쪽 머리 글 → Gemini → 쪽 범위" (2026-11-22, 교사 요청: 만들 때만 토큰, 쓸 때는 0) ← 다음에 할 큰 일
 - **시험 결과 (2026-11-22)**: 국어 3-2 4단원(52쪽)
@@ -47,6 +54,7 @@
   3. 검사(쪽 순서, 제목 낱말이 그 쪽 글에 있는지, 진도표 차시 수와 맞는지). 틀리면 기존 규칙(splitter `LESSON_START`, notebook_sources 의 `KOREAN_LESSON`/`STAGE`)으로 대신
   4. **물리 분할 안 함**: 진도표 `pdf파일`(원본) + `시작페이지`/`끝페이지` 만 채움 → 진도 서버 `/api/pdf` 가 이미 쪽 범위로 잘라 보여 줌
   5. 같은 표로 차시별 글 md(NotebookLM 소스·🌙 수업 준비 입력)를 만들어 OneDrive 에 둠 → 학교 PC 는 PDF 없이 준비 가능
+- **진행(2026-11-29, S8 claude-web-한멜)**: 만들 것 4번의 앞부분 — 검증을 통과하면 `auto_split.py` 가 `page_ranges.json`(차시별 `pdf파일`·`시작페이지`·`끝페이지`, 끝 쪽 = 다음 차시 시작 − 1·마지막은 분석 끝 쪽)을 같이 만든다. PDF 가 `GUIDE_ROOT` 아래면 `%GUIDE_ROOT%\\…` 로 적음. 시험 4개 추가(83개 통과). **남음**: 이 값을 진도표 행에 실제로 채우는 단계(진도표 쪽 도구, 교사 PC 에서 진도표 시트로 확인)와 검증 실패 때 기존 규칙(splitter `LESSON_START`)으로 대신하기.
 - **경로**: 진도표 PDF 경로를 PC 마다 다른 지도서 위치에서도 맞게 (`%GUIDE_ROOT%\수학 3-2\…` 처럼 적고 PC 마다 기본값 `D:\지도서`) — 서버는 이미 `os.path.expandvars` 로 읽음
 - 무료 Gemini 붐빔 대비: 학기 초 한 번 뒤에서 돌리면 되므로 시간은 중요하지 않음. `gemini_ask` 에 모델별 대기 시간 인자 추가
 
@@ -66,7 +74,7 @@
 - **원인**: `confirm_upload_action` 의 기본값이 올리기·교체.
 - **해결**: 첫 질문을 `[y/N]`(Enter=올리지 않기, 방식 질문까지 가지 않음)으로, 방식 질문의 Enter 를 1번 "그대로 추가"(지우지 않음)로 바꿈. 2·3번(지우고 올리기)은 번호를 직접 쳐야 하고 안내 문구에 지난 행이 지워질 수 있다고 적음. 중복 삭제 질문은 원래 `[y/N]`. SKILL.md 경고·mapper/README.md 도 새 기본값으로 고침
 - **시험**: `mapper/tests/test_map_general_guides_to_sheet.py` — 가짜 input 으로 Enter 만(여러 번 포함)·n 계열 답이 아무것도 안 올림, y 뒤 Enter 는 그대로 추가, 2·3 은 명시해야 교체, 잘못된 입력은 다시 물음. 소스를 일부러 틀리게 한 변이 3가지(첫 Enter=올리기, 방식 Enter=2, 방식 Enter 거부) 모두 시험이 잡음. mapper 시험 전체에서 남는 실패 2개(`test_map_guides_to_sheet` 의 find_best_pdf 두 개)는 내 변경 전에도 똑같이 실패(Windows 경로 때문으로 추정, 확인 필요)
-- **남은 것**: `upload_rows_to_sheet` 가 먼저 지우고 나서 붙여서, 붙이기가 실패하면 지운 채로 남을 수 있음(추정) — 아직 안 고침. 실제 시트에서는 실행하지 않음
+- **남은 것 → 해결(2026-11-29, S8)**: `upload_rows_to_sheet` 가 지우기 전에 지울 행을 기억해 두고, 붙이기가 실패하면 그 행을 시트 맨 아래에 다시 넣음(과목 바꾸기는 순서가 바뀔 수 있음, 전체 바꾸기는 원래대로). 되돌리기도 실패하면 개수와 '시트 버전 기록에서 복원' 안내를 띄움. 시험 4개(`mapper/tests/test_sheet_uploader_core.py`), 변이 3가지 모두 잡음. 실제 시트에서는 실행하지 않음 — 확인 필요
 - **관련 파일**: `mapper/map_general_guides_to_sheet.py`(`confirm_upload_action`), `mapper/sheet_uploader/core.py`(`upload_rows_to_sheet`)
 
 ### ISSUE-005: `auto_split.json_object` 가 설명 글의 중괄호에 걸림 (2026-11-25 시험으로 발견, 2026-11-26 해결)

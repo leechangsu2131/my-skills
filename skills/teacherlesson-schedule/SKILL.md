@@ -35,6 +35,8 @@ metadata:
 - `tests/test_auto_planner.py`
 - `tests/test_bridge_sheet.py`
 - `tests/test_semester_rollover.py`
+- `tests/test_korean_restore.py`
+- `tests/test_server_write_routes_schedule_error.py`
 
 제외:
 
@@ -76,9 +78,9 @@ metadata:
 - `이 수업 한 차시 더`
   - 지금 수업이 다음 같은 과목 시간까지 이어지도록 1차시를 더 잡습니다.
   - 뒤에 있는 같은 과목 수업들이 한 칸씩 뒤로 밀립니다.
-- `과목 전체 뒤로 밀기`
-  - 정한 날짜부터(그날 포함) 그 과목의 예정 수업을 한꺼번에 옮깁니다.
-- `교환`
+- `과목 전체 이동` (화면에서는 과목마다 `N일 뒤로` 단추)
+  - 정한 날짜부터(그날 포함) 그 과목의 예정 수업을 한꺼번에 옮깁니다. 기준 날짜를 비우면 그 과목의 예정 수업 전체를 같은 폭으로 옮깁니다.
+- `선택한 두 수업 교환`
   - 필요할 때만 두 칸의 날짜·교시를 맞바꿉니다.
 
 ### 주간 보드
@@ -119,13 +121,13 @@ metadata:
 이 폴더에서 실행합니다.
 
 ```powershell
-python -m unittest tests.test_schedule tests.test_server tests.test_server_lessons_catchup tests.test_auto_planner tests.test_bridge_sheet tests.test_semester_rollover
+python -m unittest tests.test_schedule tests.test_server tests.test_server_lessons_catchup tests.test_auto_planner tests.test_bridge_sheet tests.test_semester_rollover tests.test_korean_restore tests.test_server_write_routes_schedule_error
 python -m py_compile schedule.py auto_planner.py bridge_sheet.py server.py
 npm.cmd run build
 ```
 
 - 서버 시험에는 PDF 라이브러리 PyMuPDF(`fitz`)가 필요합니다. `requirements.txt` 에 들어 있으니(T93, [ISSUES.md](ISSUES.md) ISSUE-7) `pip install -r requirements.txt` 를 먼저 합니다. 없으면 서버 시험 2개 파일이 시작도 못 합니다.
-- `test_auto_planner` 시험 1개는 알려진 실패입니다([ISSUES.md](ISSUES.md) ISSUE-003).
+- 이 시험들은 `SHEET_NAME` 환경값 없이도 통과합니다(기본 시트 이름 "시트1" 복구, [ISSUES.md](ISSUES.md) ISSUE-003·6). 지금은 일부러 실패하게 둔 시험(`expectedFailure`)이 없어서 결과가 `OK` 로 끝납니다. 서버 시험에는 `flask-cors` 도 필요한데 `requirements.txt` 에 있습니다. `pip install -r requirements.txt` 를 하지 않으면 서버 시험 3개 파일과 `test_korean_restore` 일부가 불러오기 오류(`No module named flask_cors`)로 멈춥니다.
 
 ## 자주 쓰는 명령
 
@@ -134,6 +136,8 @@ npm.cmd run build
 ```powershell
 python schedule.py            # 메뉴 열기
 python schedule.py today      # 오늘 수업
+python schedule.py tomorrow   # 내일 수업
+python schedule.py thisweek   # 이번 주 수업
 python schedule.py nextweek   # 다음 주 수업
 python schedule.py next       # 과목별 다음 수업
 python schedule.py progress   # 진도 현황

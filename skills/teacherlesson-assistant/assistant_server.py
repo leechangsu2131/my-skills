@@ -36,6 +36,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 SKILL_DIR = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(next(p / "_shared" for p in SKILL_DIR.parents if (p / "_shared" / "skill_env.py").is_file())))
 from skill_env import data_dir, env_values  # noqa: E402
+sys.path.insert(0, str(SKILL_DIR))
+import audio_export  # noqa: E402  (녹음 → 클로바노트용 MP3, T99)
+import day_cleanup  # noqa: E402  (쉬는 시간 녹음 지울 후보, T118)
+import ment  # noqa: E402  (학생 대응 멘트 도우미, T106)
+import school_info  # noqa: E402  (급식·날씨 한 줄, T109)
+import schedule_panel  # noqa: E402  (일정·할 일 칸, T107)
+import transcribe  # noqa: E402  (받아쓰기 사전 파일 이름·읽기, T111)
+import submissions  # noqa: E402  (제출 확인표, T108)
 
 SKILL = "teacherlesson-assistant"
 DATA = data_dir(SKILL)
@@ -45,7 +53,14 @@ FLOWS = DATA / "flows"
 UNITS = DATA / "units"
 SESSIONS = DATA / "sessions"
 CAUTIONS_PATH = DATA / "publisher_notes.json"
+MENT_JSON = WEB / "ment.json"  # 문장(저장소, 교사 검토)
+MENT_CUSTOM = DATA / "ment_custom.json"  # 교사가 덧붙인 대답(저장소 아님)
+MENT_COUNTS = DATA / "ment_counts.json"  # 상황별 누른 횟수(이름 없음)
 NOTEBOOKLM = DATA / "notebooklm"
+STT_WORDS_PATH = DATA / transcribe.WORDS_FILE  # 학생 이름이 들어갈 수 있어 데이터 폴더에만 둠
+STT_MAX_WORDS, STT_MAX_FIXES, STT_MAX_LEN = 200, 300, 40
+SUBMISSIONS = DATA / "submissions"
+ROSTER_PATH = DATA / "roster.txt"  # 선택: 줄 순서 = 번호. 이름은 이 PC 화면에만 보냄
 DEFAULT_AI_SITES = [
     {"name": "Claude", "url": "https://claude.ai/new"},
     {"name": "Gemini", "url": "https://gemini.google.com/app"},
@@ -343,6 +358,23 @@ def saved_mismatch_info(saved: dict) -> dict:
     }
 
 
+def fetch_overdue(cfg: dict, day: date, lessons: list[dict]) -> list[dict]:
+    """오늘 앞 날짜에 미완료로 남은 차시 목록(알림용, ISSUE-043). 읽기만 하고 DB 를 바꾸지 않는다.
+
+    Supabase 진도표에서만 읽는다. 읽기에 실패해도 수업 화면은 그대로 뜨도록 빈 목록을 돌려준다.
+    오늘 교시에 이미 올라와 있는 차시는 뺀다.
+    """
+    if cfg.get("schedule_backend", "supabase") != "supabase":
+        return []
+    try:
+        import supabase_schedule
+        today_keys = {str(l.get("record_key") or "") for l in lessons}
+        return [item for item in supabase_schedule.overdue_planned(day) if item["record_key"] not in today_keys]
+    except Exception as exc:
+        print(f"[schedule] 지난 미완료 차시 조회 실패: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return []
+
+
 def state(day: date) -> dict:
     cfg = load_config()
     lessons, source = fetch_schedule(cfg, day)
@@ -386,6 +418,7 @@ def state(day: date) -> dict:
         "ai_sites": ai_sites(cfg),
         "schedule_api": cfg.get("schedule_api", ""),
         "lessons": lessons,
+        "overdue": fetch_overdue(cfg, day, lessons),
     }
 
 
@@ -543,11 +576,29 @@ def raise_window(user32, hwnd, rect: tuple[int, int, int, int] | None = None,
     user32.SetForegroundWindow(hwnd)
 
 
+def activate_debug_tab(url: str, port: int) -> bool:
+    """Activate the Chrome tab for url through the local debugging endpoint."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=2) as response:
+            targets = json.load(response)
+        target = next((item for item in targets if item.get("type") == "page" and item.get("url") == url), None)
+        if not target or not target.get("id"):
+            return False
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/json/activate/{urllib.parse.quote(str(target['id']))}", timeout=2
+        ):
+            return True
+    except (OSError, ValueError, urllib.error.URLError):
+        return False
+
+
 def _raise_new_window(before: set[int], rect: tuple[int, int, int, int] | None = None,
-                      maximize: bool = False) -> None:
+                      maximize: bool = False, url: str = "", debug_port: int | None = None) -> None:
     try:
         api = _win_api()
         hwnd = wait_for_new_window(lambda: chrome_windows(api), before)
+        if not hwnd and url and debug_port:
+            activate_debug_tab(url, debug_port)
         if hwnd:
             import time as _time
             if rect:
@@ -647,7 +698,9 @@ def open_window(url: str, side: str, cfg: dict) -> str:
             before = None
     subprocess.Popen(args, close_fds=True)
     if before is not None:
-        threading.Thread(target=_raise_new_window, args=(before, rect, maximize), daemon=True).start()
+        threading.Thread(target=_raise_new_window,
+                         args=(before, rect, maximize, url, int(cfg["debug_port"]) if cfg.get("debug_port") else None),
+                         daemon=True).start()
     return "창을 열었어요."
 
 
@@ -655,6 +708,8 @@ def prepare_status() -> dict:
     """수업 준비(prepare_lessons.py) 진행 상황. 프로세스가 죽었으면 진행 중이 아님."""
     import prepare_lessons  # 기본 파이썬만 씀
     status = read_json(prepare_lessons.STATUS, {})
+    if not isinstance(status, dict):   # 파일이 올바른 JSON 이지만 객체가 아니면(예: []) 없는 것으로 본다
+        status = {}
     status["running"] = prepare_lessons.is_running(status)
     return status
 
@@ -831,6 +886,45 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
                 remaining -= len(chunk)
 
+    def _send_download(self, path: pathlib.Path, content_type: str, filename: str) -> None:
+        """파일을 내려받기로 보낸다(한글 파일 이름은 filename* 로)."""
+        size = path.stat().st_size
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Disposition",
+                         f"attachment; filename=\"recording{path.suffix}\"; filename*=UTF-8''{urllib.parse.quote(filename)}")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with path.open("rb") as handle:
+            while True:
+                chunk = handle.read(64 * 1024)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+
+    def _recording_export(self, url, q) -> None:
+        """GET /api/recording-export/<날짜>/<파일>?format=mp3 — 클로바노트에 올릴 수 있게 바꿔 내려준다(원본은 그대로)."""
+        parts = [urllib.parse.unquote(part) for part in url.path.split("/") if part]
+        if len(parts) != 4 or parts[1] != "recording-export":
+            return self._json({"status": "error", "message": "녹음 파일 주소가 올바르지 않아요."}, 404)
+        fmt = (q.get("format", ["mp3"])[0] or "mp3").lower()
+        if fmt not in audio_export.FORMATS:
+            return self._json({"status": "error", "message": "형식은 mp3 또는 m4a 만 쓸 수 있어요."}, 400)
+        try:
+            path = recording_file(parts[2], parts[3])
+        except RecordingLookupError as exc:
+            return self._json({"status": "error", "message": exc.message}, exc.code)
+        if audio_export.is_still_recording(path):
+            return self._json({"status": "error", "message": "아직 녹음 중이거나 방금 끝난 녹음이에요. 30초쯤 뒤에 다시 눌러 주세요."}, 409)
+        try:
+            out = audio_export.convert(path, fmt, audio_export.find_ffmpeg(load_config()))
+        except audio_export.FfmpegMissing as exc:
+            return self._json({"status": "error", "message": str(exc)}, 501)
+        except audio_export.ExportError as exc:
+            return self._json({"status": "error", "message": str(exc)}, 500)
+        return self._send_download(out, audio_export.FORMATS[fmt]["mime"], f"{path.stem}.{fmt}")
+
     def _trusted(self) -> bool:
         """DNS 리바인딩·다른 사이트 요청 막기: Host 는 127.0.0.1/localhost 만, Origin 은 없거나 그 둘만."""
         port = self.server.server_port
@@ -851,8 +945,44 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (WEB / "index.html").read_bytes(), "text/html; charset=utf-8")
         if url.path == "/tools.js":
             return self._send(200, (WEB / "tools.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/recording_export.js":
+            return self._send(200, (WEB / "recording_export.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/voice_cmd.js":
+            return self._send(200, (WEB / "voice_cmd.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/overdue.js":
+            return self._send(200, (WEB / "overdue.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/day_cleanup.js":
+            return self._send(200, (WEB / "day_cleanup.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/api/day-cleanup":
+            return self._json(day_cleanup_list())
+        if url.path == "/school_info.js":
+            return self._send(200, (WEB / "school_info.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/api/school-info":
+            env = {**env_values(SKILL), **os.environ}
+            return self._json(school_info.get_school_info(env, DATA / "school_info_cache.json"))
+        if url.path == "/agenda.js":
+            return self._send(200, (WEB / "agenda.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/stt_words.js":
+            return self._send(200, (WEB / "stt_words.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/api/stt-words":
+            return self._json(stt_words_get())
+        if url.path == "/submissions.js":
+            return self._send(200, (WEB / "submissions.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/api/submissions":
+            try:
+                return self._json(submissions_get(q.get("title", [""])[0]))
+            except ValueError as exc:
+                return self._json({"status": "error", "message": str(exc)}, 400)
+        if url.path == "/layout.js":
+            return self._send(200, (WEB / "layout.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/theme.css":
+            return self._send(200, (WEB / "theme.css").read_bytes(), "text/css; charset=utf-8")
         if url.path == "/mobile.css":
             return self._send(200, (WEB / "mobile.css").read_bytes(), "text/css; charset=utf-8")
+        if url.path == "/ment.js":
+            return self._send(200, (WEB / "ment.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/api/ment":
+            return self._json({"status": "success", "situations": ment_situations()})
         if url.path == "/api/state":
             try:
                 day = date.fromisoformat(q.get("date", [date.today().isoformat()])[0])
@@ -874,21 +1004,16 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 return self._json({"status": "error", "message": "날짜 형식이 잘못됐어요."}, 400)
             return self._json({"status": "success", "items": recordings_for_day(day)})
+        if url.path.startswith("/api/recording-export/"):
+            return self._recording_export(url, q)
         if url.path.startswith("/api/recording/"):
             parts = [urllib.parse.unquote(part) for part in url.path.split("/") if part]
             if len(parts) != 4 or parts[1] != "recording":
                 return self._json({"status": "error", "message": "녹음 파일 주소가 올바르지 않아요."}, 404)
             try:
-                day = date.fromisoformat(parts[2]).isoformat()
-            except ValueError:
-                return self._json({"status": "error", "message": "날짜 형식이 잘못됐어요."}, 400)
-            name = parts[3]
-            stem, suffix = os.path.splitext(name)
-            if safe_name(stem) != stem or pathlib.Path(name).name != name or suffix.lower() not in {".webm", ".mp4"}:
-                return self._json({"status": "error", "message": "녹음 파일 이름이 올바르지 않아요."}, 404)
-            path = (SESSIONS / day / name).resolve()
-            if not path.is_relative_to(SESSIONS.resolve()) or not path.is_file():
-                return self._json({"status": "error", "message": "녹음 파일을 찾지 못했어요."}, 404)
+                path = recording_file(parts[2], parts[3])
+            except RecordingLookupError as exc:
+                return self._json({"status": "error", "message": exc.message}, exc.code)
             return self._send_audio(path)
         if url.path == "/api/subjects":
             try:
@@ -898,6 +1023,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"status": "success", "items": supabase_schedule.subject_names()})
             except (ValueError, RuntimeError, urllib.error.URLError, OSError) as exc:
                 return self._json({"status": "error", "message": str(exc) or "과목 목록을 불러오지 못했어요."}, 502)
+        if url.path == "/api/agenda":
+            return self._json(schedule_panel.PANEL.agenda(date.today(), refresh=q.get("refresh") == ["1"]))
         if url.path == "/api/prepare-status":
             return self._json(prepare_status())
         if url.path.startswith("/api/unit-pdf/"):
@@ -947,15 +1074,117 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(ask_prepare(body))
             if url.path == "/api/session":
                 return self._json(save_session(body))
+            if url.path == "/api/agenda/add":  # confirm: true 일 때만 시트에 쓴다
+                return self._json(schedule_panel.PANEL.quick(body, date.today()))
             if url.path == "/api/flow":
                 return self._json(save_flow(body))
+            if url.path == "/api/stt-words":
+                return self._json(stt_words_save(body))
+            if url.path.startswith("/api/day-cleanup/"):
+                return self._json(day_cleanup_post(url.path.rsplit("/", 1)[-1], body))
+            if url.path == "/api/submissions":
+                return self._json(submissions_post(body))
             if url.path == "/api/caution":
                 return self._json(add_caution(body))
+            if url.path == "/api/ment-custom":
+                return self._json(ment_custom(body))
+            if url.path == "/api/ment-count":
+                return self._json(ment_count(body))
             if url.path.startswith("/api/progress/"):
                 return self._json(progress(url.path.rsplit("/", 1)[-1], body))
         except (ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as exc:
             return self._json({"status": "error", "message": str(exc)}, 400)
         return self._json({"status": "error", "message": "없는 주소"}, 404)
+
+
+def day_cleanup_list() -> dict:
+    """7일 넘은 쉬는 시간·점심 구간 = 지울 후보(T118). 보기만 한다."""
+    try:
+        return {"status": "success", "candidates": day_cleanup.candidates(DATA)}
+    except day_cleanup.CleanupError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
+def day_cleanup_post(action: str, body: dict) -> dict:
+    """keep·unkeep: 보관 표시. delete: 화면의 확인창을 거친 뒤에만 오는 요청 — 지금 후보인 구간만 지운다."""
+    try:
+        if action in ("keep", "unkeep"):
+            key = body.get("key")
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError("구간 키가 없어요.")
+            (day_cleanup.add_keep if action == "keep" else day_cleanup.remove_keep)(DATA, key.strip())
+            return {"status": "success", "message": "보관했어요." if action == "keep" else "보관을 풀었어요."}
+        if action == "delete":
+            keys = body.get("keys")
+            if not isinstance(keys, list) or body.get("confirm") is not True:
+                raise ValueError("지울 구간 목록과 확인(confirm)이 필요해요.")
+            result = day_cleanup.delete_candidates(DATA, keys)
+            return {"status": "success", **result,
+                    "message": f"파일 {len(result['지운파일'])}개를 지웠고 구간 {len(result['표시한구간'])}개를 정리했어요."
+                               + (f" (소리가 더 있거나 못 지운 파일 {len(result['남긴파일']) + len(result['건너뜀'])}개는 그대로 뒀어요.)" if result["남긴파일"] or result["건너뜀"] else "")}
+    except day_cleanup.CleanupError as exc:
+        raise RuntimeError(str(exc)) from exc
+    raise ValueError("없는 동작이에요.")
+
+
+def stt_words_get() -> dict:
+    """받아쓰기 사전(데이터 폴더 stt_words.json). 파일이 없으면 빈 사전. 못 읽는 부분은 빼고 notes 로 알림."""
+    notes: list[str] = []
+    words, fixes = transcribe.load_words(STT_WORDS_PATH, warn=notes.append)
+    return {"status": "success", "words": words, "fixes": fixes, "notes": notes}
+
+
+def stt_words_save(body: dict) -> dict:
+    """화면에서 고친 사전을 저장한다. 모양·길이를 검사하고, 통과하면 통째로 바꿔 쓴다(임시 파일 → 바꿔치기)."""
+    words, fixes = body.get("words"), body.get("fixes")
+    if not isinstance(words, list) or not isinstance(fixes, dict):
+        raise ValueError("사전 모양이 잘못됐어요.")
+    clean_words, seen = [], set()
+    for w in words:
+        w = str(w).strip() if isinstance(w, str) else ""
+        if w and w not in seen:
+            seen.add(w)
+            clean_words.append(w)
+    clean_fixes = {}
+    for k, v in fixes.items():
+        k, v = (k.strip() if isinstance(k, str) else ""), (v.strip() if isinstance(v, str) else None)
+        if not k or v is None:
+            continue
+        if k == v:
+            continue
+        clean_fixes[k] = v
+    if len(clean_words) > STT_MAX_WORDS or len(clean_fixes) > STT_MAX_FIXES:
+        raise ValueError(f"자주 쓰는 말은 {STT_MAX_WORDS}개, 고쳐 쓰기는 {STT_MAX_FIXES}개까지만 쓸 수 있어요.")
+    if any(len(x) > STT_MAX_LEN for x in clean_words) or any(len(k) > STT_MAX_LEN or len(v) > STT_MAX_LEN for k, v in clean_fixes.items()):
+        raise ValueError(f"낱말 하나는 {STT_MAX_LEN}글자 안으로 적어 주세요.")
+    write_json(STT_WORDS_PATH, {"자주 쓰는 말": clean_words, "고쳐 쓰기": clean_fixes})
+    hint = transcribe.build_hint(clean_words)
+    return {"status": "success", "message": f"저장했어요. 자주 쓰는 말 {len(clean_words)}개, 고쳐 쓰기 {len(clean_fixes)}개."
+            + (" (자주 쓰는 말이 많아 앞쪽만 받아쓰기 힌트로 쓰여요)" if len(hint) < len(", ".join(clean_words)) else ""),
+            "words": clean_words, "fixes": clean_fixes}
+def submissions_get(title: str = "") -> dict:
+    """제출 확인표 목록, 또는 title 하나의 표(+이 PC 명단이 있으면 번호→이름)."""
+    if not title:
+        total = load_config().get("class_size", submissions.DEFAULT_TOTAL)
+        return {"status": "success", "items": submissions.list_all(SUBMISSIONS), "class_size": total}
+    rec = submissions.load(SUBMISSIONS, title)
+    if rec is None:
+        raise ValueError("그 확인표를 찾을 수 없어요.")
+    return {"status": "success", "record": rec, "missing": submissions.missing(rec),
+            "missing_text": submissions.missing_text(rec),
+            "roster": {str(k): v for k, v in submissions.load_roster(ROSTER_PATH).items()}}
+
+
+def submissions_post(body: dict) -> dict:
+    action = body.get("action")
+    if action == "create":
+        total = body.get("total") or load_config().get("class_size", submissions.DEFAULT_TOTAL)
+        submissions.create(SUBMISSIONS, body.get("title", ""), total)
+    elif action == "mark":
+        submissions.mark(SUBMISSIONS, body.get("title", ""), body.get("no"), bool(body.get("done", True)))
+    else:
+        raise ValueError("알 수 없는 동작이에요.")
+    return submissions_get(str(body.get("title", "")))
 
 
 ASK_ITEMS = ["1. 40분 수업 흐름(도입–전개–정리)과 시간 배분",
@@ -1153,6 +1382,27 @@ def save_audio(q: dict, raw: bytes) -> dict:
         return ok()
 
 
+class RecordingLookupError(Exception):
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+def recording_file(day_text: str, name: str) -> pathlib.Path:
+    """주소로 온 날짜·파일 이름을 검사해 저장된 녹음 파일 경로를 돌려준다(재생·내보내기가 같이 씀)."""
+    try:
+        day = date.fromisoformat(day_text).isoformat()
+    except ValueError:
+        raise RecordingLookupError(400, "날짜 형식이 잘못됐어요.") from None
+    stem, suffix = os.path.splitext(name)
+    if safe_name(stem) != stem or pathlib.Path(name).name != name or suffix.lower() not in {".webm", ".mp4"}:
+        raise RecordingLookupError(404, "녹음 파일 이름이 올바르지 않아요.")
+    path = (SESSIONS / day / name).resolve()
+    if not path.is_relative_to(SESSIONS.resolve()) or not path.is_file():
+        raise RecordingLookupError(404, "녹음 파일을 찾지 못했어요.")
+    return path
+
+
 def recordings_for_day(day: str) -> list[dict]:
     """수업 기록 JSON에 연결된 그날의 실제 음성 파일 목록."""
     date.fromisoformat(day)
@@ -1203,6 +1453,27 @@ def add_caution(body: dict) -> dict:
         notes.setdefault(key, []).append({"text": text, "date": date.today().isoformat()})
         write_json(CAUTIONS_PATH, notes)
     return {"status": "success", "message": "다음 수업 주의점에 추가했어요."}
+
+
+def ment_situations() -> list[dict]:
+    """💬 상황 목록 + 교사가 덧붙인 대답(문장 파일을 못 읽으면 빈 목록)."""
+    return ment.with_custom(ment.load_situations(MENT_JSON), ment.read_custom(MENT_CUSTOM))
+
+
+def ment_custom(body: dict) -> dict:
+    """교사가 자기 대답을 덧붙이거나(`text`) 지운다(`delete`: 번호)."""
+    situations = ment.load_situations(MENT_JSON)
+    if "delete" in body:
+        items = ment.remove_custom(MENT_CUSTOM, situations, str(body.get("situation", "")), body["delete"])
+    else:
+        items = ment.add_custom(MENT_CUSTOM, situations, str(body.get("situation", "")), body.get("text"))
+    return {"status": "success", "custom": items}
+
+
+def ment_count(body: dict) -> dict:
+    """상황 단추를 누른 횟수만 센다(이름·글 없음)."""
+    n = ment.press(MENT_COUNTS, ment.load_situations(MENT_JSON), str(body.get("situation", "")))
+    return {"status": "success", "count": n}
 
 
 def main() -> None:

@@ -353,3 +353,31 @@ def test_select_claude_tab_and_startup_prefs(qapp, tmp_path, monkeypatch):
     assert dlg.urls.text() == "https://claude.ai"
     assert dlg.open_startup_tab.isChecked() is True
     dlg.close()
+
+
+def test_sleeping_tab_retains_previous_status(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            601: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        monkeypatch.setattr(cp, "win_title", lambda h: "Claude - Chrome")
+
+        # 먼저 정상 대화 상태('끝남')를 읽음
+        mgr.update_reply(601, {"messages": [{"who": "Claude", "text": "완료", "when": ""}], "streaming": False})
+        item = mgr.profile_items()[0]
+        assert mgr.column_state(item, "Profile 1")[0] == "✅ 대기"
+
+        # 절전 탭이 되어 chat=None 이 들어와도 제목이 Claude 이면 이전 상태 유지 + 💤 표시
+        mgr.update_reply(601, None, has_text=False)
+        state, tip = mgr.column_state(item, "Profile 1")
+        assert state == "💤 ✅ 대기"
+        assert "절전 탭" in tip
+
+        # 다시 깨어나 정상 응답을 읽으면 💤 해제
+        mgr.update_reply(601, {"messages": [{"who": "Claude", "text": "완료", "when": ""}], "streaming": False})
+        assert mgr.column_state(item, "Profile 1")[0] == "✅ 대기"
+    finally:
+        mgr.close()

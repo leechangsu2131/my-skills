@@ -63,5 +63,10 @@ def test_recommend_actions(tmp_path, monkeypatch):
         monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
         mgr.run_recommended(targets=[101, 102, 103])
         assert called == [("continue", [102]), ("new", [101, 103])]
+
+        # only_actions=("continue",) 로 부르면 '이어서' 창(102)만 실행하고 '새로' 창(101, 103)은 건드리지 않음
+        called.clear()
+        mgr.run_recommended(targets=[101, 102, 103], only_actions=("continue",))
+        assert called == [("continue", [102])]
     finally:
         mgr.close()

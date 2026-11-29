@@ -2877,6 +2877,14 @@ class Manager(QMainWindow):
             self.pauses = {k: v for k, v in loaded.items() if isinstance(v, dict)}
             self.pause_mtime = mtime
 
+    def pause_entry(self, key: str) -> dict | None:
+        entry = self.pauses.get(self.sid(key))
+        return entry if isinstance(entry, dict) else None
+
+    def is_hard_pause(self, key: str) -> bool:
+        entry = self.pause_entry(key)
+        return bool(entry) and not usage_pause.is_warn_entry(entry)
+
     def pause_of(self, key: str) -> datetime | None:
         try:
             return datetime.fromisoformat(self.pauses[self.sid(key)]["resume"])
@@ -2888,9 +2896,17 @@ class Manager(QMainWindow):
         self.reload_pauses(force=True)
         if resume and announce:
             label = self.work_label(key)
-            message = f"{resume:%H:%M} 부터 다시 쓸 수 있습니다 — 그때 알려 드릴게요."
-            self.tray.showMessage(f"⏸ {label}", message)
-            self.popup.show_text(f"⏸ {label}\n{message}", 8)
+            entry = self.pause_entry(key)
+            if usage_pause.is_warn_entry(entry):
+                pct = entry.get("pct") if entry else None
+                pct_txt = f"{pct}% " if pct else ""
+                message = f"사용량 {pct_txt}도달 — {resume:%H:%M} 초기화 예정입니다."
+                self.tray.showMessage(f"⚠ {label}", message)
+                self.popup.show_text(f"⚠ {label}\n{message}", 8)
+            else:
+                message = f"{resume:%H:%M} 부터 다시 쓸 수 있습니다 — 그때 알려 드릴게요."
+                self.tray.showMessage(f"⏸ {label}", message)
+                self.popup.show_text(f"⏸ {label}\n{message}", 8)
         return resume
 
     def on_texts(self, results: dict):
@@ -2929,7 +2945,7 @@ class Manager(QMainWindow):
             self.replies.pop(hwnd, None)
             return
         st = self.windows[hwnd]
-        status = reply_status(chat, paused=self.sid(st["key"]) in self.pauses)
+        status = reply_status(chat, paused=self.is_hard_pause(st["key"]))
         before = self.replies.get(hwnd, {}).get("status")
         self.replies[hwnd] = {"chat": chat, "status": status, "seen": time.time()}
         self.remember_claude(hwnd)
@@ -3003,12 +3019,13 @@ class Manager(QMainWindow):
         return prefix + name
 
     def paused_windows(self, now_dt: datetime | None = None) -> list[int]:
-        """사용량 일시 중지 중인 프로필의 열린 창 목록(트리 순서)."""
+        """완전 사용량 일시 중지 중인 프로필의 열린 창 목록(90% 등 경고 제외, 트리 순서)."""
         now_dt = now_dt or datetime.now()
         result = []
         for hwnd in sorted(self.windows, key=self.sort_key):
-            resume = self.pause_of(self.windows[hwnd]["key"])
-            if resume and resume > now_dt:
+            key = self.windows[hwnd]["key"]
+            resume = self.pause_of(key)
+            if resume and resume > now_dt and self.is_hard_pause(key):
                 result.append(hwnd)
         return result
 
@@ -3033,22 +3050,46 @@ class Manager(QMainWindow):
             self.tray.setToolTip("Chrome·Edge 프로필 매니저")
             return
         by_time: dict[datetime, list[str]] = {}
+        has_hard = False
         for name, resume in rows:
-            by_time.setdefault(resume, []).append(self.short_name(name))
+            entry = self.pauses.get(name)
+            is_warn = usage_pause.is_warn_entry(entry)
+            if not is_warn:
+                has_hard = True
+            tag = f"{self.short_name(name)}(⚠{entry.get('pct')}%)" if (is_warn and entry.get("pct")) else (
+                f"{self.short_name(name)}(⚠)" if is_warn else self.short_name(name))
+            by_time.setdefault(resume, []).append(tag)
         parts = []
         for resume, names in sorted(by_time.items()):
             shown = "·".join(names[:4]) + (f" 외 {len(names) - 4}" if len(names) > 4 else "")
             parts.append(f"{resume:%H:%M} ({fmt_long((resume - now_dt).total_seconds())}): {shown}")
-        text = "⏸ 다시 쓸 시각 — " + "  │  ".join(parts)
+        prefix = "⏸ 다시 쓸 시각 — " if has_hard else "⚠ 사용량 초기화 — "
+        text = prefix + "  │  ".join(parts)
         self.pause_summary.setText(text)
         self.pause_summary.show()
         self.tray.setToolTip(text[:120])
+
+    def pause_short(self, key: str, now_dt: datetime) -> str | None:
+        resume = self.pause_of(key)
+        if not resume:
+            return None
+        entry = self.pause_entry(key)
+        if usage_pause.is_warn_entry(entry):
+            pct = entry.get("pct") if entry else None
+            return f"⚠{pct}% {resume:%H:%M}" if pct else f"⚠{resume:%H:%M}"
+        return f"⏸{resume:%H:%M}"
 
     def pause_text(self, key: str, now_dt: datetime) -> str | None:
         resume = self.pause_of(key)
         if not resume:
             return None
-        return f"⏸ {resume:%H:%M}까지 ({fmt_long((resume - now_dt).total_seconds())})"
+        entry = self.pause_entry(key)
+        remain = fmt_long((resume - now_dt).total_seconds())
+        if usage_pause.is_warn_entry(entry):
+            pct = entry.get("pct") if entry else None
+            pct_txt = f"{pct}% 사용 · " if pct else ""
+            return f"⚠ {pct_txt}{resume:%H:%M} 초기화 ({remain})"
+        return f"⏸ {resume:%H:%M}까지 ({remain})"
 
     def set_pause_by_hand(self, key: str):
         text, ok = QInputDialog.getText(self, "다시 쓸 시각 적기",
@@ -3243,7 +3284,7 @@ class Manager(QMainWindow):
                 if states:
                     top = min(states, key=STATE_ORDER.index)
                     counts[top] = counts.get(top, 0) + 1
-                if self.pause_of(key):
+                if self.pause_of(key) and self.is_hard_pause(key):
                     paused += 1
             parts = [f"{STATE_SHORT[s][0]}{counts[s]}" for s in STATE_ORDER if counts.get(s)]
             if paused:
@@ -3306,9 +3347,10 @@ class Manager(QMainWindow):
                 wkey = self.work_key(item)
                 w = work.get(wkey) if wkey else None
                 pause = self.pause_text(wkey, now_dt) if wkey and not wkey.startswith("group:") else None
+                pause_badge = self.pause_short(wkey, now_dt) if pause else None
                 state, state_tip = self.column_state(item, wkey)
                 item.setText(2, " ".join(t for t in (fmt_hm(now - w["start"]) if w else "", state,
-                                                     f"⏸{self.pause_of(wkey):%H:%M}" if pause else "") if t))
+                                                     pause_badge or "") if t))
                 item.setToolTip(2, "\n".join(t for t in (self.work_text(wkey, now) if w else "", state_tip,
                                                           pause or "") if t))
                 item.setForeground(2, QBrush(WORK_ALERT_COLOR) if w and w.get("alerted") else QBrush())

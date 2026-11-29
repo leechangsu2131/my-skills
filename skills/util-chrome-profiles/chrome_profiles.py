@@ -2198,6 +2198,33 @@ class ReplyWindow(QDialog):
         QMessageBox.information(self, "답글 저장", f"저장했습니다:\n{path}" if path else "모아 둔 답이 없습니다.")
 
 
+DEFAULT_NEW_PRESETS = {
+    "new_auto": (
+        "지시 없이 주욱 일하기 (10번 규칙)",
+        "너는 프로젝트 지침 첫 줄의 이름을 쓰는 작업자야. GitLab main 의 docs/WORKER_GUIDE.md 와 CLAUDE.md 를 읽고 "
+        "10번 「지시가 없을 때」 방식으로 일해줘. 멈춘 일 이어받기 → 합칠 수 있는 MR → 「대기」 일을 번호가 작은 것부터 하되, "
+        "하나 끝나면 묻지 말고 다음 일로 이어서 사용량 한도나 할 일이 없을 때까지 계속해. 내 확인이 필요한 일은 기다리지 말고 "
+        "준비만 하고 「선생님 결정 대기」에 적고 넘어가. 마지막에 한 번만 보고하고, 보고 시각과 「사용자가 결정하거나 해줄 일:」을 꼭 적어줘.",
+    ),
+    "new_takeover": (
+        "멈춘 일 이어받기 (1시간 넘은 일)",
+        "프로젝트 지침 첫 줄의 이름으로, docs/WORKER_GUIDE.md 의 이어받기 규칙(4번)대로 1시간 넘게 멈춘 「진행」 일이 있으면 "
+        "일지와 가지를 읽고 바로 이어받아 끝까지 진행해줘. 서버·DB 는 무엇이 적용됐는지 나한테 먼저 확인해줘. "
+        "마지막에 「사용자가 결정하거나 해줄 일:」을 적어줘.",
+    ),
+    "new_merge": (
+        "검토 MR 합치기",
+        "프로젝트 지침 첫 줄의 이름으로, docs/WORKER_GUIDE.md 9번을 읽고 상태가 「검토」인 MR 중 합칠 수 있는 것을 확인해 합쳐줘. "
+        "서버·DB·안내서 변경이 들어 있으면 합치지 말고 알려줘. 마지막에 「사용자가 결정하거나 해줄 일:」을 적어줘.",
+    ),
+    "new_inspect": (
+        "읽기·상황 점검만 (수정 없음)",
+        "프로젝트 지침 첫 줄의 이름으로, docs/WORKER_GUIDE.md 와 docs/TASKS.md 를 읽고 지금 누가 무슨 일을 하고 있는지, "
+        "1시간 넘게 멈춘 「진행」 일이 있는지 알려줘. 파일은 하나도 고치지 마. 보고 시각과 「사용자가 결정하거나 해줄 일:」을 적어줘.",
+    ),
+}
+
+
 class GroupPromptDialog(QDialog):
     """그룹마다 '이어서 보낼 말', '새 채팅 시작 프롬프트', '프로젝트 이름·지침' 을 저장·관리한다."""
 
@@ -2230,7 +2257,13 @@ class GroupPromptDialog(QDialog):
         box.addLayout(row)
         box.addWidget(QLabel("이어서 모드 — 가장 최근 대화에 보낼 말('계속'·'다시 시도' 단추가 있으면 그걸 먼저 누름):"))
         box.addWidget(self.cont)
-        box.addWidget(QLabel("새로 진행 모드 — 같은 프로젝트에 새 채팅을 열며 보낼 시작 프롬프트:"))
+        start_hdr = QHBoxLayout()
+        start_hdr.addWidget(QLabel("새로 진행 모드 — 같은 프로젝트에 새 채팅을 열며 보낼 시작 프롬프트:"))
+        preset_btn = QPushButton("프리셋 불러오기 ▾")
+        preset_btn.clicked.connect(lambda: self._pick_preset(preset_btn))
+        start_hdr.addStretch()
+        start_hdr.addWidget(preset_btn)
+        box.addLayout(start_hdr)
         box.addWidget(self.start)
         box.addWidget(QLabel("추천대로 진행 모드 — 선택지를 맡겼을 때 보낼 말:"))
         box.addWidget(self.recommend)
@@ -2242,6 +2275,12 @@ class GroupPromptDialog(QDialog):
         if current in groups:
             self.group.setCurrentText(current)
         self.switch(self.group.currentText())
+
+    def _pick_preset(self, btn: QPushButton):
+        menu = QMenu(self)
+        for _, (label, prompt) in DEFAULT_NEW_PRESETS.items():
+            menu.addAction(label, lambda p=prompt: self.start.setPlainText(p))
+        menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
 
     def keep(self):
         if self.shown is not None:
@@ -3794,6 +3833,9 @@ class Manager(QMainWindow):
         menu.addAction("직접 입력·전송…", self.broadcast)
         menu.addSeparator()
         menu.addAction("① 새 채팅 — 그룹 프롬프트 (일시 중지 제외)", lambda: self.run_group_mode("new"))
+        sub = menu.addMenu("① 새 채팅 프리셋 — 일시 중지 제외")
+        for key, (label, _) in DEFAULT_NEW_PRESETS.items():
+            sub.addAction(label, lambda m=key: self.run_group_mode(m))
         menu.addAction("② 계속 진행 — 최근 대화 (일시 중지 제외)", lambda: self.run_group_mode("continue"))
         menu.addAction("③ 추천대로 진행 — 선택지 맡긴 창 (일시 중지 제외)", lambda: self.run_group_mode("recommend"))
         button = self.sender()
@@ -5006,6 +5048,8 @@ class Manager(QMainWindow):
                 text_of[h] = values.get("continue") or "다음"
             elif mode == "recommend":
                 text_of[h] = values.get("recommend") or "추천하는 방식으로 진행해 주세요"
+            elif mode in DEFAULT_NEW_PRESETS:
+                text_of[h] = DEFAULT_NEW_PRESETS[mode][1]
             else:
                 text_of[h] = values.get("new", "")
         missing = sorted({group_of[h] for h in windows if not text_of[h]})
@@ -5019,11 +5063,14 @@ class Manager(QMainWindow):
             counts[group_of[h]] = counts.get(group_of[h], 0) + 1
         lines = [f"{g} — 창 {n}개: " + text_of[next(h for h in windows if group_of[h] == g)].replace("\n", " ")[:60]
                  for g, n in counts.items()]
-        titles = {"new": "① 새 채팅 일괄 진행", "continue": "② 계속 일괄 진행", "recommend": "③ 추천대로 일괄 진행"}
+        is_new_mode = mode == "new" or mode in DEFAULT_NEW_PRESETS
+        titles = {"new": "① 새 채팅 일괄 진행", "continue": "② 계속 일괄 진행", "recommend": "③ 추천대로 일괄 진행",
+                  **{k: f"① {lbl}" for k, (lbl, _) in DEFAULT_NEW_PRESETS.items()}}
         whats = {
             "new": "그룹 설정 프로젝트에서 새 채팅을 열며 시작 프롬프트를 보냅니다.",
             "continue": "기존 프로젝트의 가장 최근 대화로 들어가 '" + "'·'".join(self.cfg["auto_click_names"]) + "' 단추가 있으면 누르고, 없으면 아래 말을 보냅니다.",
             "recommend": "선택지를 맡긴 대화에 추천대로 진행하도록 아래 말을 보냅니다.",
+            **{k: f"그룹 설정 프로젝트에서 '{lbl}' 프롬프트로 새 채팅을 엽니다." for k, (lbl, _) in DEFAULT_NEW_PRESETS.items()},
         }
         if QMessageBox.question(self, titles.get(mode, "일괄 진행"),
                                 f"{scope} (일시 중지 제외 {len(windows)}개)\n{whats[mode]}\n\n" + "\n".join(lines) +
@@ -5055,7 +5102,7 @@ class Manager(QMainWindow):
                     if not url:
                         failed.append(f"{label} — {why}")
                         continue
-                    if mode == "new":
+                    if is_new_mode:
                         hit = find_input(hwnd)
                         if not hit or not type_and_send(hwnd, hit[0], text_of[hwnd]):
                             failed.append(f"{label} — 프로젝트 입력칸에 못 넣음")

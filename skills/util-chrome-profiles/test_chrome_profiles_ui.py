@@ -820,5 +820,12 @@ def test_broadcast_menu_and_recommend_mode_skips_paused(qapp, tmp_path, monkeypa
 
         mgr.run_group_mode("recommend", targets=[1001, 1002, 1003])
         assert sent == [(1002, "추천하는 방식으로 진행해 주세요")]
+
+        # 새 채팅 프리셋 모드(new_auto) 도 그룹 프롬프트 미설정 상태에서도 바로 동작
+        sent.clear()
+        monkeypatch.setattr(mgr, "reach_project", lambda *a, **kw: ("https://claude.ai/project/p1", ""))
+        monkeypatch.setattr(cp, "page_url", lambda h: "https://claude.ai/chat/new-999")
+        mgr.run_group_mode("new_auto", targets=[1002])
+        assert len(sent) == 1 and sent[0][0] == 1002 and "10번" in sent[0][1]
     finally:
         mgr.close()

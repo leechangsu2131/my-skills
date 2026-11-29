@@ -31,3 +31,4 @@
 - 2026-11-29 12:58 claude-web-은정 (교사 요청 '너가 합쳐줘')·Claude Code 웹 합치는 중
 - 2026-11-29 13:00 claude-web-은정 합치기 끝 — task/claim-task-local-chrome-profiles(util-chrome-profiles 는 --grade P 교사 PC 작업자만) 합침(8df6c64). 확인: tests/test_claim_task.py 34 통과, 카탈로그 점검 통과, R 등급 거부·P 등급 허용 직접 실행, main 자동 검사 16개 성공. 그 사이 올라온 PR #228·#229·#230 은 이번에 합치지 않음
 - 2026-11-29 14:00 claude-web-은정 (교사 요청 '합쳐')·Claude Code 웹 합치는 중
+- 2026-11-29 14:02 claude-web-은정 합치기 끝 — #228~#230(13:14~13:24)·#234·#235(14:00)는 보는 사이 다른 쪽에서 합쳐져 있었음. 내가 합친 것은 #235 후속 수정(c8bc9c47: day_recorder status 에 스피커 기록 줄이 안 나오던 것, 점검표 R-9 겹침 → R-10). 합친 main 확인: 수업 비서 887 통과·1 건너뜀·3 예상 실패(2개 파일 제외), node 시험 실패 0, 자동 검사 17개 성공. task/chrome-profiles-claude-priority-codex-ag(13:58 합칠 준비)는 PC 전용 스킬이라 교사 PC 에 남김

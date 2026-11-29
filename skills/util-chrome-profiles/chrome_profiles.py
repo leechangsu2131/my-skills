@@ -4504,7 +4504,7 @@ class Manager(QMainWindow):
 
         for sid, info in list(self.cfg.get("returned_pauses", {}).items()):
             _add(sid, info.get("url", "") if isinstance(info, dict) else "")
-        cutoff = now_dt - timedelta(hours=4)
+        cutoff = now_dt - timedelta(hours=24)  # 하루 안에 돌아온 계정은 열기 전까지 목록에 유지
         for sid, info in list(self.cfg.get("pause_done", {}).items()):
             if sid in handled or not isinstance(info, dict):
                 continue

@@ -76,6 +76,7 @@ python chrome_profiles.py --check
 - 다른 user-data-dir 로 띄운 Chrome(자동화용 등)·프로필 선택 창·앱 창은 "기타 브라우저 창"으로 보인다. 새로 띄우기는 못 하고(어느 폴더인지 몰라서) 앞으로·닫기·입력만 된다.
 
 ## 이 스킬을 고칠 때 (다른 AI 작업자용)
+- **로컬 PC 작업자 전용**: 이 스킬의 일은 클로드 웹(`R`)이 아니라 **교사 PC 로컬 IDE/CLI(Claude Code·Antigravity·Codex·bizcoder, `--grade P`)**에서만 고친다(`tools/claim_task.py`의 `LOCAL_ONLY_SKILLS`).
 - **코드 한 파일**: `chrome_profiles.py`(약 3천 줄) — 위쪽은 Windows·UIA 도우미 함수, 아래 `Manager` 클래스가 화면. 시각 읽기는 `usage_pause.py`(시험 `test_usage_pause.py`, `python -m pytest -q`).
 - **교사가 매니저를 켜 둔 채 쓰고 있다.** 켜진 매니저는 20초마다 모든 Chrome·Edge 창을 읽으므로, 시험 페이지에 '…오후 12:10 이후 다시 제공' 같은 글을 띄우면
   교사의 실제 `pauses.json` 에 기록된다 → 시험 문구는 피하거나 끝나고 지운다.

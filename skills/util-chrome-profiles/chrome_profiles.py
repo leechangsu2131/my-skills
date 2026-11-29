@@ -1716,6 +1716,7 @@ class TextScanner(QObject):
         self.busy = False
         self.read_replies = True
         self.peek_bg_claude = False
+        self.skip_peek: set[int] = set()        # 이미 일시 중지 시각이 잡혀 백그라운드 탭 전환이 불필요한 창
         self.auto_click: list[str] = []          # 비어 있으면 끔
         self.last_click: dict[int, float] = {}   # hwnd → 마지막으로 누른 때
 
@@ -1745,7 +1746,7 @@ class TextScanner(QObject):
                         chat = None
                     claude_tab = None
                     if chat is None:
-                        if self.peek_bg_claude:
+                        if self.peek_bg_claude and hwnd not in self.skip_peek:
                             bg_text, bg_chat, claude_tab = read_bg_claude_tab(hwnd, read_replies=self.read_replies)
                             if bg_text is not None:
                                 text = bg_text
@@ -2424,6 +2425,7 @@ class Manager(QMainWindow):
             self.cfg["hotkeys"].setdefault(name, default)
         self.cfg.setdefault("pause_done", {})   # 이미 알린 일시 중지 줄(같은 안내가 남아 있어도 내일 시각으로 다시 적지 않게)
         self.cfg.setdefault("project_ids", {})  # {sid: {프로젝트이름: uuid}}
+        self.cfg.setdefault("claude_excluded", [])  # 클로드 스캔·자동화에서 완전히 제외할 sid 목록
         self.cfg.setdefault("quota_pauses", {})
         for svc in QUOTA_SERVICES:
             self.cfg["quota_pauses"].setdefault(svc, {})
@@ -3528,14 +3530,35 @@ class Manager(QMainWindow):
         self.statusBar().showMessage(f"{done}개 창에 {verb}.{note}", 20000)
 
     # ───── 페이지 글: 사용량 일시 중지 시각 · 글자 감시 · 문구 찾아 누르기 ─────
+    def is_claude_excluded(self, key: str | None) -> bool:
+        if not key:
+            return False
+        return self.sid(key) in self.cfg.get("claude_excluded", [])
+
+    def set_claude_excluded(self, keys: list[str], excluded: bool):
+        lst = self.cfg.setdefault("claude_excluded", [])
+        for key in keys:
+            sid = self.sid(key)
+            if excluded and sid not in lst:
+                lst.append(sid)
+            elif not excluded and sid in lst:
+                lst.remove(sid)
+        self.save()
+        self.refresh_work(time.time())
+
     def start_scan(self):
         self.scanner.read_replies = self.reply_box.isChecked()
         self.scanner.peek_bg_claude = self.peek_bg_box.isChecked()
         self.scanner.auto_click = list(self.cfg["auto_click_names"]) if self.click_box.isChecked() else []
         if self.pause_box.isChecked() or self.reply_box.isChecked() or self.click_box.isChecked():
-            hwnds = list(self.windows)
+            hwnds = [h for h, st in self.windows.items() if not self.is_claude_excluded(st["key"])]
         else:
-            hwnds = [h for h, st in self.windows.items() if st["text_watch"]]
+            hwnds = [h for h, st in self.windows.items() if st["text_watch"] and not self.is_claude_excluded(st["key"])]
+        now_dt = datetime.now()
+        self.scanner.skip_peek = {
+            h for h in hwnds
+            if (p := self.pause_of(self.windows[h]["key"])) and p > now_dt
+        }
         hwnds = prioritize_claude_hwnds(hwnds)
         self.scanner.start(hwnds)
 
@@ -4001,6 +4024,8 @@ class Manager(QMainWindow):
         """'작업' 칸에 붙일 상태 글과 말풍선. 프로필: 가장 급한 상태 하나, 그룹: 상태별 개수."""
         if not wkey:
             return "", ""
+        if not wkey.startswith("group:") and self.is_claude_excluded(wkey):
+            return "🚫 제외", "클로드 스캔·자동화 제외 프로필"
         if wkey.startswith("group:"):
             counts: dict[str, int] = {}
             paused = 0
@@ -4144,6 +4169,12 @@ class Manager(QMainWindow):
                 if any(self.cfg["quota_pauses"][svc].get(k) for k in selected_keys):
                     menu.addAction(f"고른 프로필 {svc_name} 표시 해제",
                                    lambda s=svc, ks=selected_keys: self.set_quota_pause(ks, s, False))
+            menu.addSeparator()
+            any_incl = any(not self.is_claude_excluded(k) for k in selected_keys)
+            menu.addAction(
+                "고른 프로필 클로드 스캔 제외" if any_incl else "고른 프로필 클로드 스캔 포함",
+                lambda ks=selected_keys, ex=any_incl: self.set_claude_excluded(ks, ex),
+            )
         elif item.data(0, ROLE):
             key = item.data(0, ROLE)
             hwnds = [h for h in sorted(self.windows, key=self.sort_key) if self.windows[h]["key"] == key]
@@ -4166,6 +4197,12 @@ class Manager(QMainWindow):
                     f"{svc_name} 갱신 일시 수정…",
                     lambda s=svc, k=key: self.edit_quota_pause([k], s),
                 )
+            excluded = self.is_claude_excluded(key)
+            menu.addSeparator()
+            menu.addAction(
+                "클로드 스캔·자동화 다시 포함" if excluded else "클로드 안 쓰는 프로필 (스캔 제외)",
+                lambda k=key, ex=not excluded: self.set_claude_excluded([k], ex),
+            )
         elif item is not self.other_group:   # 그룹
             group = item.text(0)
             hwnds = self.work_windows(f"group:{group}")

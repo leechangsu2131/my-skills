@@ -636,6 +636,128 @@ def pick_project_chat(hwnd: int, which: str = "bottom", wait: float = 10.0):
     return None
 
 
+def collect_project_links(hwnd: int) -> list[tuple[str, str]]:
+    """열려 있는 claude.ai 창에서 보이는 프로젝트 링크들의 (프로젝트 이름, uuid) 목록을 모은다."""
+    auto, client = _uia()
+    doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
+    if not doc:
+        return []
+    found = doc.FindAll(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.HyperlinkControl))
+    out, seen = [], set()
+    for i in range(found.Length if found else 0):
+        control = auto.Control.CreateControlFromElement(found.GetElement(i))
+        try:
+            value = control.GetValuePattern().Value or ""
+        except Exception:
+            continue
+        pid = extract_project_id(value)
+        title = " ".join((control.Name or "").split())
+        if pid and title and pid not in seen:
+            seen.add(pid)
+            out.append((title, pid))
+    return out
+
+
+_TASK_BRANCH_RE = re.compile(r"task/(T\d{1,4}(?:-[A-Za-z0-9_]+)*)", re.I)
+_TASK_ID_RE = re.compile(r"\b(T\d{1,4})\b", re.I)
+
+
+def extract_task_title(messages: list[dict], prefix: str = "") -> str | None:
+    """대화 메시지에서 현재 작업 ID/브랜치(예: T19, T19-...) 를 뽑아 새 대화 제목을 만든다."""
+    if not messages:
+        return None
+    found = None
+    for msg in reversed(messages):
+        text = msg.get("text") or ""
+        m = _TASK_BRANCH_RE.search(text)
+        if m:
+            raw = m.group(1)
+            head, sep, tail = raw.partition("-")
+            found = head.upper() + (sep + tail if tail else "")
+            break
+        m = _TASK_ID_RE.search(text)
+        if m:
+            found = m.group(1).upper()
+            break
+    if not found:
+        return None
+    return f"{prefix.strip()} {found}".strip() if prefix.strip() else found
+
+
+RENAME_MENU_NAMES = ("이름 바꾸기", "Rename")
+MORE_BTN_NAMES = ("옵션 더보기", "더보기", "More options", "Chat controls", "...")
+
+
+def rename_claude_chat(hwnd: int, new_title: str) -> tuple[bool, str]:
+    """claude.ai/chat 창에서 옵션(...) -> 이름 바꾸기 -> 새 제목 입력 후 Enter."""
+    if not new_title or not activate(hwnd):
+        return False, "창을 앞으로 가져오지 못함"
+    url = page_url(hwnd) or ""
+    if "claude.ai/chat/" not in url:
+        return False, "claude.ai 대화(/chat/) 창이 아님"
+    auto, client = _uia()
+    doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
+    if not doc:
+        return False, "웹 문서를 찾지 못함"
+
+    def _find_rename_item():
+        for name in RENAME_MENU_NAMES:
+            el = doc.FindFirst(4, client.CreatePropertyCondition(auto.PropertyId.NameProperty, name))
+            if el:
+                return auto.Control.CreateControlFromElement(el)
+        return None
+
+    item = _find_rename_item()
+    if not item:
+        btn_cond = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
+        buttons = doc.FindAll(4, btn_cond)
+        more_btn = None
+        for i in range(buttons.Length if buttons else 0):
+            el = buttons.GetElement(i)
+            nm = (el.CurrentName or "").strip()
+            if nm in MORE_BTN_NAMES:
+                more_btn = auto.Control.CreateControlFromElement(el)
+                break
+        if not more_btn:
+            return False, "옵션(...) 단추를 찾지 못함"
+        try:
+            more_btn.GetInvokePattern().Invoke()
+        except Exception:
+            more_btn.Click()
+        time.sleep(0.4)
+        item = _find_rename_item()
+    if not item:
+        return False, "'이름 바꾸기' 메뉴를 찾지 못함"
+    try:
+        item.GetInvokePattern().Invoke()
+    except Exception:
+        item.Click()
+    time.sleep(0.4)
+
+    edit = doc.FindFirst(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.EditControl))
+    if not edit:
+        return False, "이름 입력칸을 찾지 못함"
+    ctrl = auto.Control.CreateControlFromElement(edit)
+    if not focus_input(hwnd, ctrl):
+        return False, "이름 입력칸에 초점을 못 줌"
+    old_clip = get_clipboard()
+    try:
+        set_clipboard(new_title)
+        press_keys([win32con.VK_CONTROL], ord("A"))
+        time.sleep(0.1)
+        press_keys([win32con.VK_CONTROL], ord("V"))
+        time.sleep(0.15)
+        press_keys([], win32con.VK_RETURN)
+        time.sleep(0.3)
+    finally:
+        set_clipboard(old_clip)
+    return True, ""
+
+
 def auto_click_once(hwnd: int, names: list[str]) -> str | None:
     """창의 웹 페이지에 이름이 정확히 names 중 하나인 단추가 보이고 답을 쓰는 중이 아니면 누른다. 누른 이름 또는 None."""
     auto, client = _uia()
@@ -938,6 +1060,128 @@ def pick_project(hwnd: int, name: str = "", wait: float = 15.0):
         dismiss_popups(hwnd)
         time.sleep(0.5)
     return None
+
+
+def collect_project_links(hwnd: int) -> list[tuple[str, str]]:
+    """열려 있는 claude.ai 창에서 보이는 프로젝트 링크들의 (프로젝트 이름, uuid) 목록을 모은다."""
+    auto, client = _uia()
+    doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
+    if not doc:
+        return []
+    found = doc.FindAll(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.HyperlinkControl))
+    out, seen = [], set()
+    for i in range(found.Length if found else 0):
+        control = auto.Control.CreateControlFromElement(found.GetElement(i))
+        try:
+            value = control.GetValuePattern().Value or ""
+        except Exception:
+            continue
+        pid = extract_project_id(value)
+        title = " ".join((control.Name or "").split())
+        if pid and title and pid not in seen:
+            seen.add(pid)
+            out.append((title, pid))
+    return out
+
+
+_TASK_BRANCH_RE = re.compile(r"task/(T\d{1,4}(?:-[A-Za-z0-9_]+)*)", re.I)
+_TASK_ID_RE = re.compile(r"\b(T\d{1,4})\b", re.I)
+
+
+def extract_task_title(messages: list[dict], prefix: str = "") -> str | None:
+    """대화 메시지에서 현재 작업 ID/브랜치(예: T19, T19-...) 를 뽑아 새 대화 제목을 만든다."""
+    if not messages:
+        return None
+    found = None
+    for msg in reversed(messages):
+        text = msg.get("text") or ""
+        m = _TASK_BRANCH_RE.search(text)
+        if m:
+            raw = m.group(1)
+            head, sep, tail = raw.partition("-")
+            found = head.upper() + (sep + tail if tail else "")
+            break
+        m = _TASK_ID_RE.search(text)
+        if m:
+            found = m.group(1).upper()
+            break
+    if not found:
+        return None
+    return f"{prefix.strip()} {found}".strip() if prefix.strip() else found
+
+
+RENAME_MENU_NAMES = ("이름 바꾸기", "Rename")
+MORE_BTN_NAMES = ("옵션 더보기", "더보기", "More options", "Chat controls", "...")
+
+
+def rename_claude_chat(hwnd: int, new_title: str) -> tuple[bool, str]:
+    """claude.ai/chat 창에서 옵션(...) -> 이름 바꾸기 -> 새 제목 입력 후 Enter."""
+    if not new_title or not activate(hwnd):
+        return False, "창을 앞으로 가져오지 못함"
+    url = page_url(hwnd) or ""
+    if "claude.ai/chat/" not in url:
+        return False, "claude.ai 대화(/chat/) 창이 아님"
+    auto, client = _uia()
+    doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
+    if not doc:
+        return False, "웹 문서를 찾지 못함"
+
+    def _find_rename_item():
+        for name in RENAME_MENU_NAMES:
+            el = doc.FindFirst(4, client.CreatePropertyCondition(auto.PropertyId.NameProperty, name))
+            if el:
+                return auto.Control.CreateControlFromElement(el)
+        return None
+
+    item = _find_rename_item()
+    if not item:
+        btn_cond = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
+        buttons = doc.FindAll(4, btn_cond)
+        more_btn = None
+        for i in range(buttons.Length if buttons else 0):
+            el = buttons.GetElement(i)
+            nm = (el.CurrentName or "").strip()
+            if nm in MORE_BTN_NAMES:
+                more_btn = auto.Control.CreateControlFromElement(el)
+                break
+        if not more_btn:
+            return False, "옵션(...) 단추를 찾지 못함"
+        try:
+            more_btn.GetInvokePattern().Invoke()
+        except Exception:
+            more_btn.Click()
+        time.sleep(0.4)
+        item = _find_rename_item()
+    if not item:
+        return False, "'이름 바꾸기' 메뉴를 찾지 못함"
+    try:
+        item.GetInvokePattern().Invoke()
+    except Exception:
+        item.Click()
+    time.sleep(0.4)
+
+    edit = doc.FindFirst(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.EditControl))
+    if not edit:
+        return False, "이름 입력칸을 찾지 못함"
+    ctrl = auto.Control.CreateControlFromElement(edit)
+    if not focus_input(hwnd, ctrl):
+        return False, "이름 입력칸에 초점을 못 줌"
+    old_clip = get_clipboard()
+    try:
+        set_clipboard(new_title)
+        press_keys([win32con.VK_CONTROL], ord("A"))
+        time.sleep(0.1)
+        press_keys([win32con.VK_CONTROL], ord("V"))
+        time.sleep(0.15)
+        press_keys([], win32con.VK_RETURN)
+        time.sleep(0.3)
+    finally:
+        set_clipboard(old_clip)
+    return True, ""
 
 
 def go_back(hwnd: int, original: str, count: int) -> bool:
@@ -1583,18 +1827,29 @@ class ProjectIdsDialog(QDialog):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         layout.addWidget(self.table)
         buttons = QHBoxLayout()
+        scan_btn = QPushButton("열린 창에서 불러오기")
+        scan_btn.setToolTip("지금 열려 있는 claude.ai 창(프로젝트 목록·사이드바·프로젝트 페이지)에서 프로젝트 이름과 ID 를 한꺼번에 읽어 저장합니다.")
+        scan_btn.clicked.connect(self.scan_from_windows)
         del_btn = QPushButton("고른 항목 지우기")
         del_btn.clicked.connect(self.delete_selected)
         clear_btn = QPushButton("모두 지우기")
         clear_btn.clicked.connect(self.clear_all)
         close_btn = QPushButton("닫기")
         close_btn.clicked.connect(self.accept)
+        buttons.addWidget(scan_btn)
         buttons.addWidget(del_btn)
         buttons.addWidget(clear_btn)
         buttons.addStretch()
         buttons.addWidget(close_btn)
         layout.addLayout(buttons)
         self.reload()
+
+    def scan_from_windows(self):
+        added = self.mgr.scan_projects_from_windows()
+        self.reload()
+        QMessageBox.information(self, "프로젝트 불러오기",
+                                f"열린 창에서 프로젝트 {added}개를 새로 기억했습니다." if added
+                                else "새로 추가된 프로젝트가 없습니다. (claude.ai/projects 목록을 연 창에서 다시 눌러 보세요)")
 
     def reload(self):
         self.rows_meta: list[tuple[str, str]] = []
@@ -3933,6 +4188,7 @@ class Manager(QMainWindow):
         menu.addSeparator()
         menu.addAction("자동으로 누를 단추 이름…", self.set_auto_click_names)
         menu.addAction("기억한 프로젝트 ID 관리…", self.manage_project_ids)
+        menu.addAction("현재 작업 이름(T19 등)으로 대화 제목 바꾸기…", self.rename_chats_by_task)
         menu.addAction("시작 페이지(onStartup)·테마 일괄 설정…", self.open_startup_settings)
         menu.addSeparator()
         menu.addAction("이전 작업 이어서 (고른 그룹·프로필: 맨 위 프로젝트의 최근 대화)", lambda: self.run_group_mode("continue"))
@@ -4191,6 +4447,63 @@ class Manager(QMainWindow):
 
     def manage_project_ids(self, *_):
         ProjectIdsDialog(self).exec()
+
+    def scan_projects_from_windows(self) -> int:
+        """열려 있는 claude.ai 창들에서 프로젝트 이름·ID 를 한꺼번에 읽어 기억한다."""
+        added = 0
+        for hwnd, st in list(self.windows.items()):
+            if not st.get("folder"):
+                continue
+            sid = self.sid(st["key"])
+            before = dict(self.cfg.get("project_ids", {}).get(sid, {}))
+            self.remember_claude(hwnd)
+            for title, pid in collect_project_links(hwnd):
+                self.save_project_id(st["key"], title, pid)
+            after = self.cfg.get("project_ids", {}).get(sid, {})
+            added += sum(1 for k, v in after.items() if before.get(k) != v)
+        return added
+
+    def rename_chats_by_task(self, *_, targets: list[int] | None = None):
+        """열린 claude.ai/chat 창 본문에서 작업 ID(T19 등)를 찾아 대화 제목을 바꾼다."""
+        windows, scope = self.target_windows(targets)
+        if not windows:
+            QMessageBox.information(self, "대화 제목 바꾸기", "대상 창이 없습니다.")
+            return
+        prefix, ok = QInputDialog.getText(
+            self, "작업 이름으로 대화 제목 바꾸기",
+            f"대상: {scope}\n제목 앞에 붙일 말(선택, 비우면 본문에서 찾은 T19 등만 사용):",
+        )
+        if not ok:
+            return
+        plan: list[tuple[int, str]] = []
+        skipped: list[str] = []
+        for hwnd in windows:
+            label = self.label(hwnd)
+            chat = self.replies.get(hwnd, {}).get("chat") or read_messages(hwnd)
+            new_title = extract_task_title((chat or {}).get("messages", []), prefix=prefix)
+            if not new_title:
+                skipped.append(f"{label} (작업 ID 없음)")
+                continue
+            plan.append((hwnd, new_title))
+        if not plan:
+            QMessageBox.information(self, "대화 제목 바꾸기", "작업 이름(T19 등)을 찾은 창이 없습니다.\n" + "\n".join(skipped[:8]))
+            return
+        preview = "\n".join(f"• {self.label(h)} → '{t}'" for h, t in plan[:12])
+        if len(plan) > 12:
+            preview += f"\n… 외 {len(plan) - 12}개"
+        if QMessageBox.question(self, "대화 제목 바꾸기 확인", f"아래 {len(plan)}개 창의 대화 제목을 바꿀까요?\n\n{preview}") != QMessageBox.StandardButton.Yes:
+            return
+        done, failed = 0, list(skipped)
+        for hwnd, title in plan:
+            ok_ren, err = rename_claude_chat(hwnd, title)
+            if ok_ren:
+                done += 1
+            else:
+                failed.append(f"{self.label(hwnd)} ({err})")
+        QMessageBox.information(
+            self, "대화 제목 바꾸기 완료",
+            f"{done}개 창의 대화 제목을 바꿨습니다." + (f"\n\n건너뛴 창:\n" + "\n".join(failed[:10]) if failed else ""),
+        )
 
     def save_project_id(self, key: str, title: str, url_or_id: str) -> None:
         pid = extract_project_id(url_or_id) or (url_or_id if re.fullmatch(r"[A-Za-z0-9-]+", url_or_id or "") else None)

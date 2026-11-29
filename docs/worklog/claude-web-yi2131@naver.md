@@ -67,3 +67,4 @@
 - 2026-11-29 22:42 S8 (school-todo-kakao) 시작 (브랜치 task/S8-school-todo-kakao-todo-kakao-tests)
 - claude-web-yi2131@naver: 2026-11-29 22:43 S8(school-todo-kakao) PR 올림 — ISSUE-004: 옛 사본 schooltodo/test_core.py·루트 message.py 삭제, tests/ 64개 통과
 - 2026-11-30 07:28 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide)
+- claude-web-yi2131@naver: 2026-11-30 07:29 S8(teacherlesson-guide) 그만둠 — 어제 mapper 시험·CI 를 이미 합쳤고, 남은 것은 교사 PC 확인(ISSUE-003)·Tk 화면(app.py)뿐이라 코드로 할 일 없음

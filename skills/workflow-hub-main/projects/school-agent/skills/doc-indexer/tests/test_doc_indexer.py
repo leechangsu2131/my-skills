@@ -503,11 +503,6 @@ def test_index_file_empty_text_returns_false(idx, monkeypatch, tmp_path):
     assert idx.col.count() == 0
 
 
-@pytest.mark.xfail(
-    reason="내용이 바뀐 같은 파일을 다시 넣으면 해시가 달라 새로 저장만 하고, 이전 버전 조각은 DB 에 그대로 남아 "
-    "검색 결과에 옛 내용과 새 내용이 같이 나온다(추정: 실제 공문 폴더에서 파일이 고쳐지는 일이 있는지는 확인 필요).",
-    strict=False,
-)
 def test_index_file_replaces_old_chunks_when_same_path_changes(idx, monkeypatch, tmp_path):
     f = tmp_path / "계획.odt"
     texts = {"v": "옛 내용"}
@@ -518,6 +513,30 @@ def test_index_file_replaces_old_chunks_when_same_path_changes(idx, monkeypatch,
     f.write_bytes(b"v2")
     idx.index_file(f)
     assert [d for d, _ in idx.col.rows.values()] == ["새 내용"]
+
+
+def test_index_file_keeps_old_chunks_when_new_parse_is_empty(idx, monkeypatch, tmp_path):
+    f = tmp_path / "계획.odt"
+    texts = {"v": [("옛 내용", {"chunk_type": "paragraph"})]}
+    monkeypatch.setattr(idx, "chunk_for_file", lambda p, s: texts["v"])
+    f.write_bytes(b"v1")
+    idx.index_file(f)
+    texts["v"] = []                      # 고친 파일을 못 읽음
+    f.write_bytes(b"v2")
+    assert idx.index_file(f) is False
+    assert [d for d, _ in idx.col.rows.values()] == ["옛 내용"]
+
+
+def test_index_file_replace_does_not_touch_other_files(idx, monkeypatch, tmp_path):
+    a, b = tmp_path / "a.odt", tmp_path / "b.odt"
+    monkeypatch.setattr(idx, "chunk_for_file", lambda p, s: [(p.read_bytes().decode(), {"chunk_type": "paragraph"})])
+    a.write_bytes(b"A1")
+    b.write_bytes(b"B1")
+    idx.index_file(a)
+    idx.index_file(b)
+    a.write_bytes(b"A2")
+    idx.index_file(a)
+    assert sorted(d for d, _ in idx.col.rows.values()) == ["A2", "B1"]
 
 
 def test_index_folder_scans_recursively_and_reports(idx, monkeypatch, tmp_path, capsys):

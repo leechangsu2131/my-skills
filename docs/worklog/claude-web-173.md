@@ -61,3 +61,4 @@
 - 2026-11-29 21:58 S8(teacherlesson-guide) PR 올림 — ISSUE-33 남은 것: 시트 행 지운 뒤 붙이기가 실패하면 지운 행을 다시 넣음. 시험 4개·변이 3개 잡음. 다음: 교사 PC 에서 가짜 시트 아닌 실제 시트 확인
 - 2026-11-29 14:00 S8 (teacherlesson-schedule) 시작 (브랜치 task/S8-teacherlesson-schedule-schedule-dupes)
 - 2026-11-29 14:00 S8(teacherlesson-schedule) PR 올림 — ISSUE-9: schedule.py 의 겹친 함수 8개 앞쪽 정의(실행 안 되던 388줄) 삭제, 겹침 막는 시험 1개. 시험 전/후 같음. 다음: 교사 PC 에서 일정 화면·CLI 한 번 열어 보기
+- 2026-11-29 21:34 T118 시작 — 교사가 '추천대로 진행'으로 보류 해제 승인(TASKS 가 아직 '보류'라 도구가 안 내줘 직접 잡음). 쉬는 시간 녹음 지울 후보: day_cleanup.py, 화면 칸, 서버 경로, 시험

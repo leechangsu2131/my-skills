@@ -62,3 +62,4 @@
 - 2026-11-29 08:09 S2 (teacherlesson-assistant) 시작 (브랜치 task/S2-teacherlesson-assistant-review-pr203-216)
 - 2026-11-29 08:50 S2 PR 올림 — #203(T113)·#216(S4 문서) 검토 둘 다 🟢(`docs/reviews/task-PR203-216-t113-schedule-docs.md`): #203 시험 10개·변이 2곳 잡음·진짜 브라우저 6항목, #216 문서 주장 6가지를 코드로 확인
 - 2026-11-29 21:36 S8 (teacherlesson-from-neis) 이어받음 (브랜치 task/S8-teacherlesson-from-neis, 앞 — claude-web-173: 2026-11-29 14:00 S8 (teacherlesson-from-neis) 그만둠 — 이어받아 확인: 열린 이슈가 모두 교사 PC 확인·)
+- claude-web-yi2131@naver: 2026-11-29 21:36 S8(teacherlesson-from-neis) PR 올림 — 코드로 할 일은 없고(앞 작업자 말대로), CI 가 Node 시험을 안 돌리던 것을 고침: node-tests 칸 추가(수업 비서 10개·from-neis 5개 파일). 일부러 틀리게 하면 exit 1 확인

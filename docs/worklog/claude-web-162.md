@@ -65,3 +65,4 @@
 - 2026-11-28 20:31 S8 (school-todo-kakao) PR 올림 — ISSUE-008 절반: InboxSheet.append(공개 함수)·schedule_panel 이 _ws 대신 사용·tests/test_inbox_append.py 3개(변형 확인). school-todo-kakao 시험 63 통과(gspread 없는 환경에서 원래 실패하는 1개 제외), schedule_panel 시험 34 통과. 남은 것: 설정 사전을 받는 SheetsDb 열기
 - 2026-11-29 06:24 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake-issues)
 - 2026-11-29 06:24 S8 (personal-daily-intake) PR 올림 — ISSUE-005 보강: 북마클릿이 코드 상자 앞 단추 글자('복사' 등)를 버리고 --- date: 부터 정리본으로 씀. 가짜 화면(node) 시험 2개, 옛 코드면 실패(변형 확인), personal-daily-intake 시험 15 통과. 실제 gemini 화면은 확인 필요
+- 2026-11-29 09:37 T114 이어받음 (브랜치 task/T114-sa-env, 앞 — claude-web-173: 2026-11-29 18:25 T114 그만둠 — 일은 이미 main 에 있음(a51d659: sheet_settings 가 여는 동안만 환경 )

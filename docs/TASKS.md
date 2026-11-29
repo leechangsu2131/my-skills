@@ -149,7 +149,7 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 | T54 | 학생 발표 메모를 누가기록으로 모을 때의 **기록 문장 원칙**(사실 위주, 평가어 피하기, 개인정보) 초안 | classmanage-student-eval-generator `SKILL.md` | 보류(묶음 밖) |
 | T55 | 저장소 전체 **용어 사전**: 진도표·수업배치·차시·흐름·단원 개관·슬롯·record_key/lesson_id 등 쉬운 설명 한 줄씩 | `README.md`, teacherlesson-* SKILL.md | 완료(2026-11-26 합침) |
 | T56 | `docs/SECURITY_LESSONS_LEARNED.md` 를 읽고 **작업자용 개인정보 체크리스트** 1쪽 | 그 파일, `docs/WORKER_GUIDE.md` | 완료(2026-11-26 합침) |
-| T57 | 스킬 하나를 골라 SKILL.md 를 **쉬운 한국어로 다시 쓴 안**(뜻은 그대로) — 스킬마다 따로 | 고른 스킬 `SKILL.md` | 열림 · ★ 묶음 스킬만, 고친 SKILL.md 를 그대로 PR · 합침(2026-11-26, 은정): teacherlesson-schedule·teacherlesson-guide·util-notebooklm → 남은 것 teacherlesson-assistant·teacherlesson-from-neis |
+| T57 | 스킬 하나를 골라 SKILL.md 를 **쉬운 한국어로 다시 쓴 안**(뜻은 그대로) — 스킬마다 따로 | 고른 스킬 `SKILL.md` | 완료 · ★ 묶음 스킬 모두 합침: teacherlesson-schedule·teacherlesson-guide·util-notebooklm(2026-11-26, 은정), teacherlesson-assistant·teacherlesson-from-neis(2026-11-27, claude-web-162, PR #97·#99) |
 
 ## F. 2026-11-26 채움 — 시험이 찾은 버그 고치기 (R) · 각 스킬 ISSUES 에 증상이 있고, 시험은 xfail 로 표시돼 있음
 

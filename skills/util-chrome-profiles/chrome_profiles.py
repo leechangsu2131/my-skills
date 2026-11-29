@@ -1348,7 +1348,7 @@ def calc_quota_resume(service: str, now_dt: datetime | None = None) -> datetime:
 
 
 def quota_pause_text(resume_iso: str | None, now_dt: datetime | None = None) -> tuple[str, str] | None:
-    """갱신 시각 문자열을 (셀 표시 '⏸ MM/DD', 툴팁) 로 변환. 만료되었으면 None."""
+    """갱신 시각 문자열을 (셀 표시 '⏸ MM/DD HH시', 툴팁) 로 변환. 만료되었으면 None."""
     if not resume_iso:
         return None
     try:
@@ -1362,7 +1362,41 @@ def quota_pause_text(resume_iso: str | None, now_dt: datetime | None = None) -> 
     days, rem = divmod(int(secs), 86400)
     hours = rem // 3600
     remain = f"{days}일 {hours}시간 남음" if days >= 1 else f"{fmt_long(secs)} 남음"
-    return f"⏸ {resume:%m/%d}", f"{resume:%Y-%m-%d %H:%M} 갱신 예정 ({remain})"
+    return f"⏸ {resume:%m/%d %H시}", f"{resume:%Y-%m-%d %H:%M} 갱신 예정 ({remain})"
+
+
+def parse_quota_resume(text: str, now_dt: datetime | None = None) -> datetime | None:
+    """'2026-12-06 14:00', '12/06 14시', '12/06', '3일 후', '5시간 후' 등을 datetime 으로 해석."""
+    s = (text or "").strip()
+    if not s:
+        return None
+    base = (now_dt or datetime.now()).replace(second=0, microsecond=0)
+    m = re.fullmatch(r"(\d+)\s*일\s*(?:후|뒤)?", s)
+    if m:
+        return base + timedelta(days=int(m.group(1)))
+    m = re.fullmatch(r"(\d+)\s*시간\s*(?:후|뒤)?", s)
+    if m:
+        return base + timedelta(hours=int(m.group(1)))
+    m = re.fullmatch(r"(?:(\d{4})[./-])?(\d{1,2})[./-](\d{1,2})(?:\s+(\d{1,2})(?::(\d{1,2})|시(?:\s*(\d{1,2})분?)?)?)?", s)
+    if not m:
+        return None
+    yr = int(m.group(1)) if m.group(1) else base.year
+    mo, dy = int(m.group(2)), int(m.group(3))
+    hr = int(m.group(4)) if m.group(4) is not None else base.hour
+    if m.group(4) is not None:
+        mi = int(m.group(5) or m.group(6) or 0)
+    else:
+        mi = base.minute
+    try:
+        dt = datetime(yr, mo, dy, hr, mi)
+    except ValueError:
+        return None
+    if not m.group(1) and dt <= base:
+        try:
+            dt = dt.replace(year=yr + 1)
+        except ValueError:
+            return None
+    return dt
 
 
 class TextScanner(QObject):
@@ -2013,9 +2047,9 @@ class Tree(QTreeWidget):
         self.setColumnWidth(0, 240)
         self.setColumnWidth(1, 34)
         self.setColumnWidth(2, 180)
-        self.setColumnWidth(3, 115)
-        self.setColumnWidth(4, 85)
-        self.setColumnWidth(5, 85)
+        self.setColumnWidth(3, 110)
+        self.setColumnWidth(4, 105)
+        self.setColumnWidth(5, 105)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setEditTriggers(QAbstractItemView.EditTrigger.EditKeyPressed)  # 이름 바꾸기는 F2 로만
@@ -2579,10 +2613,11 @@ class Manager(QMainWindow):
                 self.cfg["start_url"].pop(folder, None)
         self.save()
 
-    def set_quota_pause(self, keys: list[str], service: str, active: bool):
+    def set_quota_pause(self, keys: list[str], service: str, active: bool, resume_dt: datetime | None = None):
         store = self.cfg["quota_pauses"][service]
         now_dt = datetime.now()
-        resume_iso = calc_quota_resume(service, now_dt).isoformat(timespec="minutes") if active else None
+        target_dt = resume_dt or calc_quota_resume(service, now_dt)
+        resume_iso = target_dt.isoformat(timespec="minutes") if active else None
         for key in keys:
             if active and resume_iso:
                 store[key] = resume_iso
@@ -2590,6 +2625,29 @@ class Manager(QMainWindow):
                 store.pop(key, None)
         self.save()
         self.refresh_work(time.time())
+
+    def edit_quota_pause(self, keys: list[str], service: str):
+        svc_name, _ = QUOTA_SERVICES[service]
+        store = self.cfg["quota_pauses"][service]
+        now_dt = datetime.now()
+        cur_iso = next((store.get(k) for k in keys if quota_pause_text(store.get(k), now_dt)), None)
+        default_dt = datetime.fromisoformat(cur_iso) if cur_iso else calc_quota_resume(service, now_dt)
+        text, ok = QInputDialog.getText(
+            self, f"{svc_name} 갱신 일시 수정",
+            f"갱신 날짜·시간을 입력하세요 (비우고 확인하면 해제)\n"
+            f"예: {default_dt:%Y-%m-%d %H:%M}, 12/06 14시, 12/06, 3일 후, 5시간 후",
+            text=f"{default_dt:%Y-%m-%d %H:%M}",
+        )
+        if not ok:
+            return
+        if not text.strip():
+            self.set_quota_pause(keys, service, False)
+            return
+        parsed = parse_quota_resume(text, now_dt)
+        if not parsed or parsed <= now_dt:
+            QMessageBox.information(self, f"{svc_name} 갱신 일시", "날짜·시간을 못 읽었거나 이미 지난 시각입니다.")
+            return
+        self.set_quota_pause(keys, service, True, resume_dt=parsed)
 
     def toggle_quota_pause(self, keys: list[str], service: str):
         store = self.cfg["quota_pauses"][service]
@@ -3714,6 +3772,8 @@ class Manager(QMainWindow):
                 period = "1달" if svc == "codex" else "1주"
                 menu.addAction(f"고른 프로필 {svc_name} 다 씀 ({period})",
                                lambda s=svc, ks=selected_keys: self.set_quota_pause(ks, s, True))
+                menu.addAction(f"고른 프로필 {svc_name} 갱신 일시 수정…",
+                               lambda s=svc, ks=selected_keys: self.edit_quota_pause(ks, s))
                 if any(self.cfg["quota_pauses"][svc].get(k) for k in selected_keys):
                     menu.addAction(f"고른 프로필 {svc_name} 표시 해제",
                                    lambda s=svc, ks=selected_keys: self.set_quota_pause(ks, s, False))
@@ -3734,6 +3794,10 @@ class Manager(QMainWindow):
                 menu.addAction(
                     f"{svc_name} 표시 해제" if active else f"{svc_name} 다 씀 ({period})",
                     lambda s=svc, k=key, act=active: self.set_quota_pause([k], s, not act),
+                )
+                menu.addAction(
+                    f"{svc_name} 갱신 일시 수정…",
+                    lambda s=svc, k=key: self.edit_quota_pause([k], s),
                 )
         elif item is not self.other_group:   # 그룹
             group = item.text(0)

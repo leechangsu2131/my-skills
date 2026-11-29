@@ -381,3 +381,27 @@ def test_sleeping_tab_retains_previous_status(qapp, tmp_path, monkeypatch):
         assert mgr.column_state(item, "Profile 1")[0] == "✅ 대기"
     finally:
         mgr.close()
+
+
+def test_quota_hour_display_and_edit(qapp, tmp_path, monkeypatch):
+    base = datetime(2026, 11, 29, 14, 30)
+    assert cp.parse_quota_resume("2026-12-06 18:00", base) == datetime(2026, 12, 6, 18, 0)
+    assert cp.parse_quota_resume("12/06 9시", base) == datetime(2026, 12, 6, 9, 0)
+    assert cp.parse_quota_resume("12/06", base) == datetime(2026, 12, 6, 14, 30)
+    assert cp.parse_quota_resume("3일 후", base) == datetime(2026, 12, 2, 14, 30)
+    assert cp.parse_quota_resume("5시간 후", base) == datetime(2026, 11, 29, 19, 30)
+
+    txt, tip = cp.quota_pause_text("2026-12-06T18:00", base)
+    assert txt == "⏸ 12/06 18시"
+    assert "2026-12-06 18:00" in tip
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        from PySide6.QtWidgets import QInputDialog
+        future_str = (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%d 18:00")
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: (future_str, True))
+        mgr.edit_quota_pause(["Profile 1"], "codex")
+        p1 = mgr.profile_items()[0]
+        assert p1.text(4).endswith(" 18시")
+    finally:
+        mgr.close()

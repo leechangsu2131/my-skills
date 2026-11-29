@@ -7,7 +7,8 @@
 ## 🔵 진행 중
 
 ### ISSUE-013: 오케스트레이션 1단계 — 작업자 이름표·저장소 현황 (2026-11-29, 교사 요청)
-- **상태**: 🔵 진행 중 — 1단계 됨. 다음: ② 그룹별 '추천 행동'(이어서/새로/답 필요)을 화면 상태+일지로 띄우고 한 번에 실행, ③ 답 필요·막힘 모아 답하기.
+- **상태**: 🔵 진행 중 — 1·2단계 됨. 다음: ③ 답 필요·막힘 모아 한 화면에서 읽고 답 보내기.
+- **2단계(2026-11-30)**: recommend_action(창) = 화면 상태 + 작업자 일지(DONE_WORDS·12시간) → continue/new/look/wait. 트리 작업자 칸 끝 화살표, 그룹은 개수. run_recommended = 계획 한 번 확인 → run_group_mode(quiet=True) 로 continue·new 묶음 실행(다른 세션이 만든 일괄 진행을 그대로 씀, quiet 만 더함). 시험 test_worker_tags.py::test_recommend_actions.
 - **원칙**: 매니저는 교사가 보고 누르는 관제판. 사람 없이 타이머로 메시지를 계속 보내는 무인 반복은 넣지 않는다(claude.ai 이용 약관의 자동 접속 금지·계정 정지 위험) — 무인 반복은 Claude Code·API 쪽.
 - **한 것**: 칸은 논리 번호 6(WORKER_COL, 코덱스·안티그래비티 칸 번호 안 바꿈)·화면 위치만 '창' 뒤(header.moveSection). 이름 = 지침 첫 줄 [이름]: 프로젝트 페이지 글의 '지침' 줄 다음 줄(20초 읽기), 지침 바꾸기 1단계, '작업자 이름 읽어 오기'(reach_project→지침 열어 첫 줄→취소→go_back), 직접 입력. config 의 worker_names{sid: 이름}. 저장소 = RepoStatusReader 스레드가 work_status.py --md(약 40초) → '작업자 일지 마지막 줄' 파싱, 10분마다. 시험 test_worker_tags.py.
 

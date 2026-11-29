@@ -81,6 +81,32 @@ def safe(text: str) -> str:
     return re.sub(r'[\\/:*?"<>|]+', "_", text).strip()[:50]
 
 
+STALE_DIR_NAME = "교체된_분할"  # 'pdf_splits' 글자를 넣지 않는다(mapper 가 이 이름 든 경로를 조각으로 봄)
+
+
+def move_stale_splits(out_dir: Path, folder: Path, keep: set[str]) -> list[str]:
+    """다시 분할했을 때 이번에 안 만든 예전 조각을 지우지 않고 <폴더>/교체된_분할/ 로 옮긴다(ISSUE-003).
+
+    이 도구가 만든 이름('[<폴더>]_subunit_NN_…pdf')만 옮기고, 다른 파일은 건드리지 않는다.
+    """
+    if not out_dir.is_dir():
+        return []
+    prefix = f"[{safe(folder.name)}]_subunit_"
+    moved = []
+    for old in sorted(out_dir.glob("*.pdf")):
+        if old.name in keep or not old.name.startswith(prefix):
+            continue
+        dest_dir = folder / STALE_DIR_NAME
+        dest_dir.mkdir(exist_ok=True)
+        dest, n = dest_dir / old.name, 1
+        while dest.exists():
+            dest = dest_dir / f"{old.stem}_{n}{old.suffix}"
+            n += 1
+        old.replace(dest)
+        moved.append(old.name)
+    return moved
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True, help="단원별 지도서 PDF 가 있는 폴더 (결과도 여기에)")
@@ -94,6 +120,7 @@ def main() -> None:
     unit_names = [u.strip() for u in args.units.split(",") if u.strip()]
     out_dir = folder / "pdf_splits"
     groups, index = [], 0
+    written: set[str] = set()
 
     for unit_no, pdf in enumerate(pdfs, 1):
         doc = fitz.open(pdf)
@@ -133,9 +160,13 @@ def main() -> None:
                 part.insert_pdf(doc, from_page=s, to_page=e)
                 part.save(out_dir / name)
                 part.close()
+                written.add(name)
         doc.close()
 
     if not args.dry_run:
+        moved = move_stale_splits(out_dir, folder, written)
+        if moved:
+            print(f"[정리] 예전 분할 조각 {len(moved)}개를 {folder / STALE_DIR_NAME} 로 옮김(지우지 않음)")
         (folder / "groups.json").write_text(json.dumps({
             "pdf": f"{folder.name} 지도서", "strategy": "lesson_header", "split_level": "detail",
             "groups": groups,

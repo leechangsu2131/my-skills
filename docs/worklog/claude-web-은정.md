@@ -9,11 +9,45 @@
 - 2026-11-26 21:00 S2 (T82) 시작 (브랜치 task/S2-review-t82-sites-title-match)
 - 2026-11-26 21:01 S2 (T82) PR 올림 — docs/reviews/task-T82-sites-title-match.md. 🔴 PR #87 그대로 합치면 앞의 비슷한 차시가 정확한 차시보다 먼저 골라짐(가짜 목록 사례 A·B·C 를 합치기 전/후 코드로 비교해 재현). 확인: sites 49 통과·3 건너뜀, 도우미 시험 12개(가짜 selenium) 통과, 개인정보 검사 0. 대상 브랜치는 고치지 않음 (브랜치 task/S2-review-t82-sites-title-match)
 - 2026-11-27 06:34 S2 PR #87 고친 커밋(6b75290) 다시 검토 — 첫 재현 3건 해결, 남은 것 2개를 docs/reviews/…-recheck.md 에. 확인: PR 시험 44 통과(가짜 selenium)·pytest sites 63 통과 3 건너뜀·추가 사례 재현. 파일 이름은 main 의 같은 이름과 겹치지 않게 바꿈
+- 2026-11-27 06:35 T94 시작 (브랜치 task/T94-ci-sites-tests)
+- 2026-11-27 06:36 T94 PR 올림 — check.yml 의 teacherlesson-assistant 시험 대상에 sites 추가. 확인: 이 환경에서 pytest sites 30 통과·2 건너뜀(selenium 없음), 전체 묶음은 fitz 가 없어 여기서 못 돌림 → PR 자동 검사 결과로 확인 (브랜치 task/T94-ci-sites-tests)
+- 2026-11-27 06:37 T94 확인 — PR #102 자동 점검 teacherlesson-assistant 초록불, main 326 통과 → 358 통과·1 건너뜀
 - 2026-11-27 06:38 S2 (t91) 시작 (브랜치 task/S2-review-t91-enter-default)
 - 2026-11-27 06:39 S2 (T91) PR 올림 — docs/reviews/task-T91-enter-default.md, 🟢 합치기 권함(🟡 2개). 확인: mapper 시험 main 26 통과 2 실패 → PR 34 통과 2 실패(가짜 모듈), 가짜 시트로 올리기 한 번, 개인정보 검사 (브랜치 task/S2-review-t91-enter-default)
 - 2026-11-27 06:44 S2 (T82) 교사 결정 기록 — 못 찾을 때는 띄어쓰기·기호만 다른 것만 자동, 나머지 확인(나). 검토 파일에 반영, PR #87 에 댓글. 참고(T92 용): 교사 계정의 진도표 파일 휴업일 탭 첫 열 제목은 '날짜'(첫 몇 줄 읽기만), 날짜 모양 '2026. 3. 2' 는 fetch_holidays 가 main 에서 읽음(가짜 시트). 코드가 쓰는 파일과 같은지는 추정
 - 2026-11-27 06:45 S2 (batch) 시작 (브랜치 task/S2-review-batch-1127)
 - 2026-11-27 06:47 S2 (batch) PR 올림 — #94·#95·#96·#97·#99·#100·#101 검토 7개, 모두 🟢(작은 의견 포함). 확인: 차례로 합쳐 일지 충돌만 확인, sites+ISSUE-043 시험 45 통과·2 건너뜀·1 xfail, #95 는 삭제 경로 차단·연락처 처리·남은 번호 모양·그림 일부 (브랜치 task/S2-review-batch-1127)
-- 2026-11-27 06:35 T94 시작 (브랜치 task/T94-ci-sites-tests)
-- 2026-11-27 06:36 T94 PR 올림 — check.yml 의 teacherlesson-assistant 시험 대상에 sites 추가. 확인: 이 환경에서 pytest sites 30 통과·2 건너뜀(selenium 없음), 전체 묶음은 fitz 가 없어 여기서 못 돌림 → PR 자동 검사 결과로 확인 (브랜치 task/T94-ci-sites-tests)
-- 2026-11-27 06:37 T94 확인 — PR #102 자동 점검 teacherlesson-assistant 초록불, main 326 통과 → 358 통과·1 건너뜀
+- 2026-11-27 17:38 S3 (sites) 시작 (브랜치 task/S3-sites-longer-lesson-name)
+- 2026-11-27 17:39 S3 (sites) PR 올림 — 차시 고르기: 띄어쓰기만 다른 차시가 있어도 더 긴 이름의 다른 차시가 열리는 문제 재현 시험 8개(그중 expectedFailure 4개)와 ISSUE-005 기록, T82 때 깨진 줄(글자 '\n') 고침. 확인: 가짜 selenium 으로 8개 실행(통과 4·예상 실패 4, 이유 모두 AssertionError 0 != 1), pytest sites 94 통과·4 건너뜀, 개인정보 검사·카탈로그 점검 통과
+- 2026-11-27 17:41 S3 (sites) 고침 — 자동 검사에는 selenium 이 없어 새 시험 파일이 통째로 건너뛰어졌음 → 음악 시험만 건너뛰게 바꿔 사회 4개는 실제로 돌게 함. 확인: selenium 없이 pytest sites 96 통과·7 건너뜀·2 xfail
+- 2026-11-27 17:43 S5 (ci-sites-selenium) 시작 (브랜치 task/S5-ci-sites-selenium)
+- 2026-11-27 17:44 S5 (ci) PR 올림 — check.yml 의 teacherlesson-assistant 설치에 selenium 추가(음악 도우미 시험이 건너뛰지 않게). 확인: yaml 읽기·개인정보 검사·카탈로그 점검 통과, 시험 결과는 PR 자동 검사에서 확인
+- 2026-11-27 17:45 S5 (ci) 확인 — PR #145 자동 검사 모두 초록불, teacherlesson-assistant 524 통과·0 건너뜀·1 xfail (#143 전 504 통과·3 건너뜀·1 xfail)
+- 2026-11-27 17:48 S2 (pr142) 시작 (브랜치 task/S2-review-pr142-144-146)
+- 2026-11-27 17:50 S2 (pr142·144·146) PR 올림 — 검토 3개: #144 🔴(requests 없는 자동 검사에서 시험 6개 실패, 가짜 모듈 고침 후보 47 통과 확인), #146 🟢, #142 🟢(낡은 문장 1개). 확인: 합친 상태에서 시험·소스 깨뜨리기(#144 12/12, #146 7/7)·자동 검사 기록·개인정보 검사
+- 2026-11-27 18:10 교사 지시(차시 자료 도우미) 시작 (브랜치 fix/lesson-pick-ask-longer, #143 위에 쌓음) — 결정: 더 긴 이름만 있으면 물어보고 열기
+- 2026-11-27 18:11 교사 지시(차시 자료 도우미) PR 올림 — 교사 결정 반영: 이름이 더 긴 차시·단원은 띄어쓰기만 다른 것이 있으면 그것을 열고, 없으면 물어보고 열기(번호·쪽 표시만 덧붙은 것은 바로 열기). sites/title_match.py adds_only_marks 추가, 음악·사회 unit_matches·lesson_matches 가 사용. 예전 시험 1개의 기대를 결정에 맞게 바꿈(앞에 글자가 더 붙은 이름은 확인). 확인: 가짜 selenium 으로 sites 137 통과·1 건너뜀, selenium 없이 105 통과·15 건너뜀, 새 검사 5곳을 하나씩 빼면 시험 실패, 전·후 비교에서 바뀐 것은 '더 긴 이름' 짝 5개뿐
+- 2026-11-28 06:30 T107 시작 (브랜치 task/T107-schedule-panel)
+- 2026-11-28 06:35 T107 진행 — ① 일정DB 행 → 오늘 행사·이번 주·할 일 D-n 정리 함수, ② 서버에서 쓸 읽기(10분 캐시)·빠른입력 함수와 가짜 시트 시험 27개 / 다음: 서버 경로·화면(agenda.js)·쉬는 시간 한 줄
+- 2026-11-28 06:40 S5 (repo-root-requests) 그만둠 — #175 는 같은 내용이 #177 로 먼저 합쳐져 필요 없음(main 자동 검사 초록 확인). 합치지 말고 닫아도 됨
+- 2026-11-28 06:40 T107 PR 올림 — 📅 일정·할 일 칸 ①~⑥: schedule_panel.py·web/agenda.js·서버 경로 3개·index.html 1줄. 확인: 가짜 시트 시험 31개(+node 화면 시험 8개), 핵심 규칙 13곳을 일부러 깨면 모두 시험 실패, main 합친 상태에서 수업 비서 시험 502 통과·1 건너뜀(이 환경에 PyMuPDF 없어 2개 파일 제외), 실제 브라우저(가짜 일정)에서 넓은 화면·휴대폰 크기·실패 화면. 실제 시트는 열지 않음. T57 은 다른 작업자가 끝내 TASKS 에 완료 표시만 남은 것으로 보임(확인 필요)
+- 2026-11-28 06:42 S2 (pr179·181) 시작 (브랜치 task/S2-review-pr179-181)
+- 2026-11-28 13:08 S2 (pr179·181) 진행 — 아침에 시험·재현 확인, #181 새 커밋 a23780b 반영해 다시 확인 중 / 다음: #181 다시 재현, #179 화면 가림·지우기 확인, 검토 글
+- 2026-11-28 13:08 S2 (pr179·181) PR 올림 — docs/reviews/task-T106-work.md(🔴 수업 화면 단추 가림)·task-T109-school-info.md(🔴 안내대로 설정해도 날씨 안 나옴). 확인: 두 브랜치 시험·가짜 .env 재현·실제 브라우저. #181·#183 은 claude-web-lee2131@hanmail 도 검토(task/S2-review-pr181-183)
+- 2026-11-28 14:41 T107 진행 — PR #183 검토 🟡 반영 시작(합치기 전) / 다음: 서비스 계정 설정을 시트 여는 동안만 두기, 시트 응답이 없을 때 기다림 끊기, school-todo-kakao ISSUES 한 줄
+- 2026-11-28 14:44 T107 PR 올림 — PR #183 검토 🟡 반영: 시트 응답이 없으면 15초만 기다림(2분 넘은 읽기는 버림), 서비스 계정 설정은 시트를 여는 동안만 환경변수에 둠, 비공개 함수 사용은 school-todo-kakao ISSUE-008 로 기록. 확인: 일정 칸 시험 34개(가짜 시트), 수업 비서 시험 505 통과·1 건너뜀·4 예상 실패(2개 파일 제외), 고친 곳 8군데를 일부러 깨면 모두 시험 실패. 실제 시트는 열지 않음
+- 2026-11-28 14:46 S8 (teacherlesson-from-neis) 시작 (브랜치 task/S8-teacherlesson-from-neis-from-neis)
+- 2026-11-28 14:51 S8 (teacherlesson-from-neis) PR 올림 — ISSUE-004: 확장만 다시 불러온 옛 NEIS 탭에서 조회하면 저장은 안 되는데 모든 주차를 자동으로 넘기고 '완료'로 보이던 것 고침. 확인: 새 시험 5개(고치기 전 코드에서는 3개 실패, 30번 반복 통과, 고친 5곳을 깨면 모두 실패), popup 14·viewer 11 통과. 실제 NEIS 는 열지 않음. 남김: ISSUE-006 은 실제 NEIS 확인만 남음, ISSUE-009 는 교사 결정·실제 화면 확인이 필요해 만들지 않음
+- 2026-11-28 20:06 T116 시작 (브랜치 task/T116-day-split)
+- 2026-11-28 20:31 T116 PR 올림 — day_split.py: 녹음 조각·'수업 시작/마침' 기록·시간표로 하루를 나눈 표(json·md, 데이터 폴더). 녹음은 읽기만 함. 확인: 새 시험 41개(가짜), 수업 비서 시험 623 통과·1 건너뜀·4 예상 실패(2개 파일 제외), ffmpeg 로 만든 가짜 소리 파일로 명령 실행. 교사 PC: T117 실제 녹음 하루치로 표 확인
+- 2026-11-28 21:16 S2 (teacherlesson-from-neis) 시작 (브랜치 task/S2-teacherlesson-from-neis-review-pr207-209)
+- 2026-11-28 21:22 S2 (pr207·208·209) PR 올림 — docs/reviews/task-T122-session-keeper.md(🔴 "남은 시간 59분 12초" 모양을 못 읽음, 이미 합쳐짐)·task-T117-day-recorder.md(🟡 남은 pid 로 다른 프로그램 종료·BOM 설정 무시)·task-T121-speaker-level.md(PR #210 에 없는 것만: 한 채널 녹음 문제). 확인: 각 브랜치 시험·가짜 값 재현. 실제 NEIS·마이크·윈도우는 확인 못 함
+- 2026-11-29 06:25 S8 (teacherlesson-from-neis) PR 올림 — T122 검토에서 찾은 것 고침(PR #202 에 더함): "남은 시간 59분 12초" 모양을 못 읽던 것, 우리 표시·날짜·휴가의 시간을 타이머로 읽던 것, 팝업에서만 보이면 3번 뒤 멈추던 것, 다른 탭에서 멈춤이 안 먹던 것, 확장을 꺼도 옛 탭이 누르던 것. 확인: node 시험 63개(15번 반복), 고친 곳 12가지를 깨면 모두 실패, 크로미움에 가짜 화면 올려 한 번만 누름 확인. 실제 NEIS 는 확인 못 함
+- 2026-11-29 06:28 S8 (teacherlesson-assistant) 이어받음 (브랜치 task/S8-teacherlesson-assistant-2, 앞 — claude: 2026-11-28 12:42 S8 (teacherlesson-assistant) 그만둠 — 여러 개를 한꺼번에 잡았다가 풀어 줌. 고친 것 없)
+- 2026-11-29 06:34 S8 (teacherlesson-assistant) PR 올림 — speaker_level.py(#209 검토 반영): 두 채널로 받음, 남은 pid 파일을 켜짐으로 보지 않고 다른 프로그램을 끄지 않음, 장치 다시 열기·기본 스피커 따라가기, start 가 첫 기록 확인·까닭을 speaker_level.log 에. 확인: 시험 62개, 고친 곳을 깨면 모두 실패, 가짜 soundcard 로 실제 프로세스 켜기·상태·끄기, 수업 비서 시험 791 통과·1 건너뜀·4 예상 실패(2개 파일 제외). 실제 윈도우·스피커는 확인 못 함
+- 2026-11-29 06:57 S8 (teacherlesson-from-neis) 진행 — 교사 답 "괜찮다"(자동 연장 그대로 씀)를 ISSUE-009 에 적음(PR #202) / 다음: 교사 PC 에서 실제 NEIS 확인
+- 2026-11-29 08:25 S8 (teacherlesson-from-neis) 합칠 준비 — 교사 요청("너가 합쳐줘")으로 합치기 전 reviewer 검토(🔴 없음), 🟡 4가지 고침(네 자리 숫자·안내 글·숨은 글·복원 실패 알림). 확인: node 시험 68개, 크로미움 가짜 화면. 실제 NEIS 는 확인 못 함
+- 2026-11-29 21:35 S5 (claim-task) 시작 (브랜치 task/S5-claim-task-mine-fix)
+- 2026-11-29 21:38 S5 (claim-task) PR 올림 — claim_task 가 남의 브랜치·끝난 내 로컬 브랜치를 '이미 잡은 일'로 보던 것 고침. 시험 test_claim_task 37 통과(새 3개 중 2개는 고치기 전 실패), 저장소 공용 시험 397 통과·1 건너뜀(test_auto_split 은 이 환경에서 불러오기 실패라 제외). 못 한 것: '코드로 할 일 없음' 그만둠 브랜치를 --next 가 계속 이어받기로 주는 것
+- 2026-11-29 21:38 S8 (teacherlesson-schedule) 시작 (브랜치 task/S8-teacherlesson-schedule-log-path)
+- 2026-11-29 21:39 S8 (teacherlesson-schedule) PR 올림 — ISSUE-10: 서버 실행 기록을 데이터 폴더에 저장(어느 폴더에서 켜도 같은 파일, 옛 파일은 한 번 이어 받음). 시험(flask_cors·PyMuPDF 대신 임시 가짜) 145 통과·4 실패(PDF 시험, 고치기 전과 같음). 실제 서버는 안 켬. ISSUE-9·10 을 해결됨으로 옮김 — 이 스킬의 열린 이슈 없음

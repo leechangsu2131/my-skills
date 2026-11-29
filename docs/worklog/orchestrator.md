@@ -10,3 +10,32 @@
 - 2026-11-27 10:24 학교PC(user)·Claude Code 합치기 끝 — task/hitalk-local-roster-student-flag 교사 요청으로 합침(시험 3 통과). 검토 🔴 2 남음(Antigravity 가 고치는 중): ① 명단 파일에 필터 열이 없으면 필터가 조용히 꺼져 전체 발송 ② --student 이름 일부로 다른 학부모 대화창 선택. 고치기 전엔 --roster-file 실발송 금지. 교사 결정: 로컬 IDE 동시 사용 안 함
 - 2026-11-27 13:31 학교PC(user)·Claude Code 합치는 중 (PC 옮기기 전 총정리)
 - 2026-11-27 13:38 학교PC(user)·Claude Code 합치기 끝 (PC 옮기기 전 총정리) — 17개 합침(문서·시험 15: S1×4·S2×3·S3 쓰기 경로(#124)·S4×3·S5×2·S7·T57 / 코드 2: T92(S2 검토 🟢)·S3 학기 넘김 규칙(검토 🟢, 🟡 3은 schedule ISSUE-8 남은 것)). 같은 일 다른 판 닫음: task/S3-schedule-write-errors(c9d0957, #123), task/S4-check-notebooklm-docs(c2aacb5, #118). TASKS T82·T85·T92 완료
+- 2026-11-27 18:17 웹(claude-web-소연, 교사 요청) 합치는 중
+- 2026-11-27 18:34 lee21 PC·Claude Code 합치는 중 (소연 웹 세션 18:17 합치는 중에서 멈춤 — 교사 요청으로 이어받음)
+- 2026-11-27 19:01 lee21 PC·Claude Code 합치기 끝 (소연 세션 이어받음) — 29개 합침(문서·시험 22: S1×9·S2×8·S3×2·S4·S7×2 / 코드 6: fix 음수 분 parse_plan·parse_flow, prepare_status 객체 아님, 이름 더 긴 차시는 묻고 열기(ISSUE-005), CI selenium(S5), 교사 지시 남은 파일 삭제(지운 5개는 내 문서\my-skills-data\_backup\2026-11-27-remove-remaining-files) / 직접 1: guide_download .part 윈도우 PermissionError). 새 도구: claim_task --next·이어받기(검토 🔴3 반영), TASKS K(T98~T104 수업 비서 큰 일). P2 는 일지만이라 건너뜀
+- 2026-11-27 19:46 lee21 PC·Claude Code 합치는 중
+- 2026-11-27 19:48 lee21 PC·Claude Code 합치기 끝 — 5개 합침(문서·시험 3: S1 check_setup·splitter 2 / 코드 2: T100 진도 서버 쓰기 오류 JSON, T99 클로바노트용 MP3 내보내기). TASKS T99·T100 완료. 건너뜀: T98(일하는 중)·S2-review-pr145-149·P2(일지만)
+- 2026-11-27 22:47 lee21 PC·Claude Code 합치는 중
+- 2026-11-27 22:49 lee21 PC·Claude Code 합치기 끝 — P2 일지 2줄 합침(codex-1 12:21·12:32 사회 3-2 실제 확인), P2·S2-review-pr145-149(시작 일지만, 검토 대상 PR 은 19:01 에 이미 합침) 브랜치 지움. T105 는 bizcoder-1 토큰 소진으로 그만둠 — 진행분(activate_debug_tab, 시험 41 통과) task/T105-work 에 대신 올림, 다음 작업자가 이어받음
+- 2026-11-28 06:30 웹(claude-web-소연, 교사 요청) 짧게 합침 — 18:17 에 시작한 합치기는 lee21 PC 가 이어받아 끝냄. 이번엔 #173(검토 문서)와 repo-root 검사 고침만
+- 2026-11-28 15:08 T109 그만둠 — 검토 🔴(오케스트레이터 대신 적음): 중앙 .env 공용 이름(NEIS_SCHOOL_CODE 등)·좌표를 못 읽고, 같은 날 설정을 고쳐도 빈 칸 그대로 → docs/reviews/task-T109-school-info.md·task-PR181-183-school-info-schedule-panel.md 대로 고치고 main 받기. 다음 작업자가 이어받음
+- 2026-11-28 14:51 lee21 PC·Claude Code 합치는 중
+- 2026-11-28 15:08 T106 그만둠 — 검토 🔴(오케스트레이터 대신 적음): 접은 멘트 칸이 🎯 수업 진행 '다음 단계' 단추를 가림 → docs/reviews/task-T106-work.md 대로 고치고 main 받기(충돌은 양쪽 줄 남기기). 다음 작업자가 이어받음
+- 2026-11-28 15:08 lee21 PC·Claude Code 합치기 끝 — 문서·시험 10개(merge_ready) + 코드 5개: T107 일정 칸·T108 제출 확인표·T111 받아쓰기 사전 칸(#192)·T112 말로 명령(#190)·T110 어두운 화면(#189 검토 반영). T112·T110 브랜치에는 이미 main 에 있는 남의 커밋(chrome-profiles·daily-intake 등)이 섞여 있어 그 일 커밋만 cherry-pick. 충돌은 모두 '양쪽 줄 남기기'(index.html details 닫는 줄·점검표 구분선 손봄). 시험: 수업 비서 583 통과·node 7 파일·repo-root 527 통과, 카탈로그·개인정보 검사 통과, 명단 이름 0건. 돌려보냄: T106·T109(검토 🔴 → 브랜치에 '그만둠' 일지, 다음 작업자가 이어받음). 버림: T98(main 에 다른 판 완료)·S5-repo-root-requests(같은 고침이 main 에 있음). 새 일 T113~T115(검토 🟡)
+- 2026-11-29 08:19 claude-web-한멜 (교사 요청 '합쳐볼래?')·Claude Code 웹 합치는 중
+- 2026-11-29 claude-web-한멜 합치기 끝 — T113·T117·S8 4건(guide·daily-intake·assistant-2·from-neis) main 에 합침, 시험 872 통과. 보류: S5-repo-root-requests(시험 파일 충돌). 안 합침: T105-work·backup/T110·S5-tools-next-skips-ended
+- 2026-11-29 08:27 claude-web-은정 (교사 요청 '너가 합쳐줘')·Claude Code 웹 합치는 중
+- 2026-11-29 08:27 claude-web-은정 합치기 끝 — 내 PR #222(#202 후속: 자동 연장이 타이머가 아닌 글로 누르지 않게)만 합침. #202·#211·#218 은 앞 합치기(한멜)에서 이미 합쳐져 있었음. 합친 main 확인: 수업 비서 870 통과·1 건너뜀·4 예상 실패(2개 파일 제외)·node 10개 파일, from-neis 68, 카탈로그 통과. 남음: #208 검토(docs/reviews/task-T117-day-recorder.md) 🟡 1~5 는 고치지 않은 채 합쳐짐
+- 2026-11-29 09:37 lee21 PC·Antigravity 합치는 중
+- 2026-11-29 09:38 lee21 PC·Antigravity 합치기 끝 — 충돌 없는 브랜치 4건(docs/personal-daily-intake-backlog·task/S8-util-notebooklm·task/T105-work·task/T106-work-2) + 일지 경미한 충돌 1건(task/T114-sa-env, resolve_conflicts.py) main 에 합침. 시험: util-notebooklm + test_assistant_server 119 통과(3 subtests), 카탈로그·개인정보 검사 통과. 미병합 유지: S5-repo-root-requests·T110·T112(이미 main 반영됨), T117-recorder-pid-fix(진행 중), S8-admin-edufine/neis-bot·T120(그만둠)
+- 2026-11-29 12:58 claude-web-은정 (교사 요청 '너가 합쳐줘')·Claude Code 웹 합치는 중
+- 2026-11-29 13:00 claude-web-은정 합치기 끝 — task/claim-task-local-chrome-profiles(util-chrome-profiles 는 --grade P 교사 PC 작업자만) 합침(8df6c64). 확인: tests/test_claim_task.py 34 통과, 카탈로그 점검 통과, R 등급 거부·P 등급 허용 직접 실행, main 자동 검사 16개 성공. 그 사이 올라온 PR #228·#229·#230 은 이번에 합치지 않음
+- 2026-11-29 14:00 claude-web-은정 (교사 요청 '합쳐')·Claude Code 웹 합치는 중
+- 2026-11-29 14:02 claude-web-은정 합치기 끝 — #228~#230(13:14~13:24)·#234·#235(14:00)는 보는 사이 다른 쪽에서 합쳐져 있었음. 내가 합친 것은 #235 후속 수정(c8bc9c47: day_recorder status 에 스피커 기록 줄이 안 나오던 것, 점검표 R-9 겹침 → R-10). 합친 main 확인: 수업 비서 887 통과·1 건너뜀·3 예상 실패(2개 파일 제외), node 시험 실패 0, 자동 검사 17개 성공. task/chrome-profiles-claude-priority-codex-ag(13:58 합칠 준비)는 PC 전용 스킬이라 교사 PC 에 남김
+- 2026-11-29 14:12 lee21 PC·Antigravity 합치는 중
+- 2026-11-29 14:13 lee21 PC·Antigravity 합치기 끝 — 충돌 없는 합칠 준비 2건(task/S8-teacherlesson-assistant-together-start·task/S8-teacherlesson-schedule-schedule-dupes) main 에 합침. 시험: teacherlesson-assistant(test_day_split·test_transcribe) 79 통과, teacherlesson-schedule 145 통과(29 subtests), 카탈로그·개인정보 검사 통과. 합친 원격 브랜치 2개 정리
+- 2026-11-29 14:37 lee21 PC·Antigravity 원격 브랜치 정리 — main 에 이미 병합된 원격 브랜치 73개 삭제(커밋 해시는 이 커밋 메시지에 기록)
+- 2026-11-29 claude-web-한멜 합치기 끝(저녁) — #237·#239·#241·#242·#243 main 에 합침(교사 "문제없으면 합쳐도 된다"). 합친 뒤 시험 통과(assistant 924·schedule 149·claim_task 37·auto_split 83). #243 은 지우기 쪽(확인창·후보만·길이 재확인) 읽고 확인. #237·#239 는 내가 쓴 것이라 독립 검토는 아님
+- 2026-11-29 claude-web-한멜 TASKS 정리 — T118 완료·T119 진행 중 표시, '마지막 정리' 날짜를 고침. 나머지(T57·T104·T106~T117·T121)는 이미 완료로 되어 있었음
+- 2026-11-30 07:12 claude-web-은정 (교사 요청 '합쳐')·Claude Code 웹 합치는 중
+- 2026-11-30 07:14 claude-web-은정 합치기 끝 — #245(school-todo-kakao 옛 사본 삭제)·task/S8-teacherlesson-assistant-together-start(일지 1줄, 충돌은 resolve_conflicts 뒤 겹친 두 줄 정리) 합침(2a965964). 확인: 자동 검사 19개 성공, 카탈로그·개인정보 점검 통과, claim_task 시험 37 통과. #237·#239·#241·#242·#243 은 claude-web-한멜이 먼저 합침. 닫힌 #240 브랜치와 진행 중인 S4 guide·T119 는 두었음

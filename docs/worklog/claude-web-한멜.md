@@ -1,0 +1,29 @@
+# claude-web-한멜 일지
+
+- 2026-11-28 13:05 T112 이어받음 (브랜치 task/T112-voice-cmd, 앞 — claude-web-yi2131@naver: 2026-11-28 06:52 T112 시작 (브랜치 task/T112-voice-cmd))
+- 2026-11-28 13:09 S2 (review-pr190) 시작 (브랜치 task/S2-review-pr190)
+- 2026-11-28 13:09 S2 (review-pr190) PR 올림 — PR #190(T112 말로 명령) 검토 글 docs/reviews/task-PR190-voice-cmd.md. 합쳐도 됨. 시험 28 통과, 같은 일을 따로 만들어 비교·입력 직접 확인(🟡 타이머 상한 없음). 메모: T112 를 이어받았으나 앞 작업자가 먼저 끝내 PR #190 이 있어 내 구현은 접음
+- 2026-11-28 14:40 T110 이어받음 (브랜치 task/T110-theme-layout, 앞 — claude-web-소연: 2026-11-28 13:10 T110 그만둠 — claude-web-173 이 같은 때 만들어 PR #189 를 올려서 내 구현은 올리지 않음)
+- 2026-11-28 14:42 claude-web-한멜 T110 PR 올림(#189 고침) — 검토 의견 3가지 반영: ①숨김·접힘을 class 대신 data-layout-* 속성으로(새로 고침·단계 이동에도 유지, 🔴) ②어두운 화면 교시 탭 색 ③좁은 화면 ⚙ 를 📞 옆 4번째 칸으로. 확인: Node 13·파일 시험 10 통과, Playwright 로 새로 고침 후 숨김 유지·390폭 ⚙ 같은 줄·🎯 화면에서 지금 할 일 보임·오류 0, 옛 코드로는 둘 다 재현됨. 교사 PC: 실제 휴대폰 머리글 모양
+- 2026-11-28 14:48 S2 (review-pr192-195) 시작 (브랜치 task/S2-review-pr192-195)
+- 2026-11-28 14:49 S2 (review-pr192-195) PR 올림 — PR #192(받아쓰기 사전 칸)·#195(Python 실행기 점검) 검토 글 docs/reviews/task-PR192-195-stt-words-ui-check-setup.md. 둘 다 합쳐도 됨. 확인: 시험 65+9 / 139 통과, bat 와 점검 규칙 대조, 저장 엣지 직접 실행(🟡 접었다 펴면 안 저장한 글 사라짐·빈 오른쪽은 지우기)
+- 2026-11-28 15:29 T106 이어받음 (브랜치 task/T106-work, 앞 — orchestrator: 2026-11-28 15:08 T106 그만둠 — 검토 🔴(오케스트레이터 대신 적음): 접은 멘트 칸이 🎯 수업 진행 '다음 단계' 단추를 가림)
+- 2026-11-28 15:31 claude-web-한멜 T106 이어받음·PR 올림(#179 고침) — main 합침(충돌은 양쪽 줄 남김), 검토 🔴 접은 멘트 칸이 수업 진행 단추 가림(수업 진행 화면에서 칸을 84px 위로·일반 화면 아래 여백 84px), 🟡 지우기 더블클릭 두 개 지워짐(보내는 중 잠금)·입력 칸 Enter 추가·쓰던 글 보존. 확인: ment 시험 py 43·js 13 통과, Playwright 로 1366·640·375폭 모두 수업 진행 단추 가림 0%·일반 화면 하단 가림 0·더블클릭 지우기 1개만·오류 0. 교사 PC: 문장 내용(PR 표) 확인
+- 2026-11-28 20:05 T113 시작 (브랜치 task/T113-stt-words-polish)
+- 2026-11-28 20:06 claude-web-한멜 T113 PR 올림 — ①접었다 펴도 저장 안 한 글 유지(sttCanRefill: 안 고쳤을 때만 서버 값으로 다시 채움) ②고쳐 쓰기 안내에 '오른쪽을 비우면 그 말을 지워요' ③README 낡은 문구 삭제. 확인: Node 10 통과(새 시험 1), Python 사전 API 시험 통과, Playwright 로 접었다 펴도 글 유지·저장 뒤 다시 펴도 값 유지·오류 0, 옛 동작은 글이 사라지는 것 재현됨
+- 2026-11-28 20:31 T117 시작 (브랜치 task/T117-day-recorder)
+- 2026-11-28 20:33 claude-web-한멜 T117 PR 올림 — day_recorder.py(start·stop·status·list, 30분 조각 mp3, 자정 새 폴더, 끊기면 다시 켬 10분 5번, pid 로 중복 방지, stop 은 q 로 깔끔히). 확인: 시험 26 통과(변이 7개 모두 잡음), 가짜 ffmpeg 로 start→status→중복 start 거절→stop 한 바퀴 실행. 교사 PC: 진짜 마이크 녹음(checklist R-1~R-8), 로그인 때 자동 켜기는 안 함
+- 2026-11-28 21:16 S2 (review-pr205-209) 시작 (브랜치 task/S2-review-pr205-209)
+- 2026-11-28 21:17 S2 (review-pr205-209) PR 올림 — PR #205(T116 나누기 표)·#209(T121 스피커 소리 크기) 검토 글 docs/reviews/task-PR205-209-day-split-speaker-level.md. 둘 다 합쳐도 됨. 확인: 시험 41·42 통과, #208 조각 이름으로 #205 표를 이어 돌려 경계·빈 시간 맞음, #209 는 소리 자체 저장 없음 확인(🟡 장치 오류 10초 뒤 정지·기본 스피커 고정·T117 과 같이 켜기 후속 필요)
+- 2026-11-28 21:42 S2 (review-pr206) 시작 (브랜치 task/S2-review-pr206)
+- 2026-11-28 21:43 S2 (review-pr206) PR 올림 — PR #206(InboxSheet.append) 검토 글 docs/reviews/task-PR206-inbox-append.md. 합쳐도 됨(내 #183 검토 🟡 해소). 시험 3·34 통과, RAW 를 바꿔 보면 양쪽 시험 실패 확인
+- 2026-11-29 06:25 S2 (review-pr213-214) 시작 (브랜치 task/S2-review-pr213-214)
+- 2026-11-29 06:27 S2 (review-pr213-214) PR 올림 — PR #213(지도서 학기 걸러내기)·#214(북마클릿 단추 글자) 검토 글 docs/reviews/task-PR213-214-guide-term-bookmarklet.md. 둘 다 합쳐도 됨. 확인: mapper 시험 36 통과(실패 2는 main 에서도 동일)·intake 15 통과, 직접 입력으로 🟡(권 번호 '_2_1' 오인·CRLF/같은 줄 단추 글자 못 찾음)
+- 2026-11-29 06:58 S2 (review-pr218) 시작 (브랜치 task/S2-review-pr218)
+- 2026-11-29 06:59 S2 (review-pr218) PR 올림 — PR #218(영상 구간 표시 보강) 검토 글 docs/reviews/task-PR218-speaker-level-followup.md. 합쳐도 됨(내 #209 검토 🟡 해소). 시험 62 통과, 가짜 soundcard 로 진짜 프로세스 start→status→stop 한 바퀴, 남은 pid 번호의 다른 프로그램 안 끔 확인
+- 2026-11-29 13:24 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-together-start)
+- claude-web-한멜: 2026-11-29 13:25 PR 올림 — day_recorder start/stop/status 가 speaker_level 도 같이 처리(--no-speaker), 시험 99 통과·변이 확인
+- claude-web-한멜: 2026-11-29 14:01 합칠 준비 — ③ 영상 구간: day_split 표에 표시, transcribe --skip-video(분석에서만 뺌·원본 유지). 시험 895 통과·변이 확인. 다음: 없음(교사 PC V-10)
+- 2026-11-29 16:22 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-guide-open-issues)
+- claude-web-한멜: 2026-11-29 16:23 PR 올림 — S8 guide: auto_split 이 page_ranges.json(진도표용 쪽 범위) 도 만듦, 시험 83 통과. 남음: 진도표에 채우는 단계(교사 PC)
+- claude-web-한멜: 2026-11-29 16:22 PR 올림 — #235 가 main 에 합쳐짐(① 같이 켜기 ② 영상 구간 빼기). 다음: 하루 통녹음(day_audio) 받아쓰기는 아직 번호 없음

@@ -32,5 +32,38 @@
 - 2026-11-27 12:05 S4 (util-notebooklm) 시작 (브랜치 task/S4-s4-notebooklm)
 - 2026-11-27 12:05 S5 PR 올림 — docs/reviews/health-2026-11-27.md(가벼운 판): 패키지 설치가 막혀 어제 점검 대비 달라진 것만 정리. 카탈로그 경고 38→1, assistant 시험 130→245. 가짜 모듈 때문에 나는 실패는 코드 문제로 세지 않음. 못 한 것 명시
 - 2026-11-27 12:06 S3 (teacherlesson-schedule) 시작 (브랜치 task/S3-s3-write-paths)
+- 2026-11-27 12:07 S1 (teacherlesson-guide) 시작 (브랜치 task/S1-s1-guide-download)
 - 2026-11-27 12:40 S4 PR 올림 (util-notebooklm) — SKILL.md 를 nlm.py 와 대조해 빠진/틀린 설명만 고침: prep --title·그림 옵션 뜻·파일 이름, nb add --note, --out 이 find·pages 는 파일/prep·split 은 폴더, pages --from 이 읽는 표시, split --pattern 동작. 코드는 안 고침. gemini 실행은 안 함(키·네트워크 없음)
 - 2026-11-27 13:00 S3 PR 올림 (teacherlesson-schedule ISSUE-005 재현) — tests/test_server_write_routes_schedule_error.py: 쓰기 경로 6개(done·push·extend·pull·move·swap)가 ScheduleError 를 JSON 오류로 안 바꾸는 것을 expectedFailure 6개로 고정 + ValueError 400·catch-up 500 회귀 시험 2개. 고치면 '예상 밖 성공'으로 알려줌(push 에 except 를 임시로 넣어 확인 후 되돌림). 소스는 안 고침(T77 과 함께)
+- 2026-11-27 13:40 S1 PR 올림 (teacherlesson-guide) — tests/test_guide_download.py 25개: safe·nice_name·_zip_name·미래엔 주소 기억·ZIP 안 PDF 꺼내기(가짜 ZIP, 이미 있음/PDF 아님/.part 정리). 변이 6가지 모두 잡힘(ZIP UTF-8 표시는 처음엔 못 잡아 시험 보강). 소스 안 고침. 참고: teacherlesson-schedule/organize.py 는 import 만 해도 폴더를 만드는 일회용 스크립트라 시험 대상에서 뺌
+- 2026-11-27 17:38 S7 (teacherlesson-schedule) 시작 (브랜치 task/S7-s7-write-lock)
+- 2026-11-27 18:05 S7 PR 올림 (teacherlesson-schedule) — docs/plans/teacherlesson-schedule-write-lock.md: ISSUE-004 한계·ISSUE-005(T77)를 '데코레이터 하나(잠금+ScheduleError→JSON)'로 풀어 7개 경로에 적용하는 설계 메모(표·코드 뼈대·시험·변이·주의점). 코드는 안 고침. extend·pull·move·swap 내부는 줄 단위로 안 읽음(확인 필요)
+- 2026-11-27 19:12 T100 시작 (브랜치 task/T100-write-errors-json)
+- 2026-11-27 19:16 T98 시작 (브랜치 task/T98-overdue-lessons)
+- 2026-11-28 07:00 T98 PR 올림 — 지난 미완료 차시 알림·가져오기(ISSUE-043): supabase_schedule.overdue(읽기만) → assistant_server state()의 overdue 목록 → 화면 '⏰ 지난 미완료 N개'(web/overdue.js) + [이 교시로 가져오기](같은 과목=진도 맞춤, 다른 과목=과목·차시 바꾸기의 기존 확인 창). 자동 DB 변경 없음. 시험 파이썬 14·JS 16 추가, repro xfail 제거, 변이 10가지 모두 잡힘(처음 2개 놓쳐 가짜 DB 를 연산자까지 지키게 보강). assistant tests 409 통과. 브라우저 클릭 확인은 못 함(교사 PC 점검표 8-8~8-11)
+- 2026-11-27 19:40 T100 PR 올림 — teacherlesson-schedule server.py 에 _json_schedule_errors 데코레이터(ScheduleError→JSON 500)를 done·push·extend·pull·move·swap 에 붙임. S3 의 expectedFailure 6개를 일반 시험으로(고치기 전 실패→후 통과, 변이 3가지 잡음). 수업 비서 쪽 전달은 이미 맞아(assistant_server.py 안 고침) 시험 6개만 추가(변이 잡음). 잠금(T77)은 안 함. 전체: schedule 144개 중 오류 4개는 fitz 가짜 모듈 때문(변경 전 동일), assistant tests 402 통과, 루트 test_supabase_schedule PDF 1개는 변경 전에도 실패
+- 2026-11-28 14:48 S8 (util-notebooklm) 시작 (브랜치 task/S8-util-notebooklm-notebooklm-issues)
+- 2026-11-28 14:49 S8(util-notebooklm) PR 올림 — ISSUE-004 둘째: nlm.py verify(답의 [p.N] 인용을 쪽 원문과 대조, 지어낸 인용은 종료 코드 1) + tests/test_verify.py 24개(변이 9개 모두 잡음), 스킬 시험 전체 통과. 실제 PDF·Gemini 답 확인 필요
+- 2026-11-28 15:29 T109 이어받음 (브랜치 task/T109-school-info, 앞 — orchestrator: 2026-11-28 15:08 T109 그만둠 — 검토 🔴(오케스트레이터 대신 적음): 중앙 .env 공용 이름(NEIS_SCHOOL_CODE )
+- 2026-11-28 06:29 T108 시작 (브랜치 task/T108-submissions-check)
+- 2026-11-28 06:31 T108 PR 올림 — 제출 확인표: submissions.py(만들기·체크·안 낸 번호·명단 읽기)·/api/submissions·web/submissions.js·index.html 칸. 시험 Python 32·Node 11, 소스 변이 10개 모두 잡음, assistant tests 505 통과(+4 xfail)
+- 2026-11-28 06:34 T110 시작 (브랜치 task/T110-theme-layout)
+- 2026-11-28 06:36 T110 PR 올림 — 화면 설정: web/theme.css·web/layout.js(어두운 화면·칸 숨기기·접기, localStorage)·index.html 몇 줄·서버 서빙. Node 13·정적 점검 7·소스 변이 8개 모두 잡음, 실제 브라우저(Playwright) 점검 통과, assistant tests 통과
+- 2026-11-28 13:05 T111 시작 (브랜치 task/T111-stt-words-2)
+- 2026-11-28 13:07 T111 PR 올림 — #185(claude-web-162)가 이미 합쳐 남아 있던 ③ 화면 칸만: 수업 비서 '🎙 받아쓰기 사전' 칸(web/stt_words.js)·GET/POST /api/stt-words(모양·길이·개수 검사). 시험 Python 15·Node 9, 변이 9개 모두 잡음, 실제 크롬 점검(API 가짜) 통과, assistant tests 508 통과
+- 2026-11-28 20:06 T106 이어받음 (브랜치 task/T106-work, 앞 — claude-web-한멜: 2026-11-28 15:31 claude-web-한멜 T106 이어받음·PR 올림(#179 고침) — main 합침(충돌은 양쪽 줄 남김), )
+- 2026-11-28 20:06 T109 진행 — 검토(docs/reviews/task-T109-school-info.md) 🔴 설정 이름(앞머리 뗀 모양·옛 이름)·🟡 설정 바뀌면 캐시 다시 받기·ERROR 응답 저장 안 함·🟢 '비타500'·한 줄 줄임표 반영, main 받기(충돌은 양쪽 줄 남김). school_info 시험 21개(서버와 같은 env_values 거치는 시험 포함, 변이 7개 모두 잡음), assistant tests 605 통과. 실제 NEIS·날씨 호출은 교사 PC
+- 2026-11-28 20:31 T122 시작 (브랜치 task/T122-session-keeper)
+- 2026-11-28 20:33 T122 PR 올림 — extension/session-keeper.js(남은 시간 5분 이하 → '연장' 단추 하나만 누름, 둘 이상·없음·시간 못 읽음은 표시만, 1분 간격·3번 제한)·manifest content_scripts 한 줄·tests/session_keeper.test.js 20개. 변이 12개 모두 잡음, 실제 크롬(가짜 시간표 페이지) 11개 확인. 실제 나이스 글자 모양·단추는 교사 PC 확인 필요
+- 2026-11-29 09:25 T114 시작 (브랜치 task/T114-sa-env)
+- 2026-11-29 18:25 T114 그만둠 — 일은 이미 main 에 있음(a51d659: sheet_settings 가 여는 동안만 환경 변수에 두고 마지막 블록이 끝나면 지움, tests/test_schedule_panel.py 34개 통과 확인). 고칠 것 없어 PR 안 냄. 다음: --next 로 다른 일(TASKS 의 T114 는 '합침' 으로 바꿔도 됨)
+- 2026-11-29 12:56 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-guide-issues)
+- 2026-11-29 21:58 S8(teacherlesson-guide) PR 올림 — ISSUE-33 남은 것: 시트 행 지운 뒤 붙이기가 실패하면 지운 행을 다시 넣음. 시험 4개·변이 3개 잡음. 다음: 교사 PC 에서 가짜 시트 아닌 실제 시트 확인
+- 2026-11-29 14:00 S8 (teacherlesson-schedule) 시작 (브랜치 task/S8-teacherlesson-schedule-schedule-dupes)
+- 2026-11-29 14:00 S8(teacherlesson-schedule) PR 올림 — ISSUE-9: schedule.py 의 겹친 함수 8개 앞쪽 정의(실행 안 되던 388줄) 삭제, 겹침 막는 시험 1개. 시험 전/후 같음. 다음: 교사 PC 에서 일정 화면·CLI 한 번 열어 보기
+- 2026-11-29 22:21 T119 시작 — 교사가 '추천대로 진행·진행'으로 보류 해제 승인(TASKS 가 아직 '보류'라 직접 잡음). 방과 후 녹음 → personal-daily-intake inbox: day_to_intake.py
+- 2026-11-30 07:13 T119 PR 올림 — 방과 후 녹음 → inbox: day_to_intake.py(줄 단위 중복 방지, done 인식, 이어쓰기 안전). 시험 25·변이 12 잡음·독립 검토 🔴2·🟡6 반영. 다음: 교사 PC 에서 실제 녹음으로 한 번 돌려 inbox 파일 확인, 볼트 daily 백업 경로 확인
+- 2026-11-29 21:34 T118 시작 — 교사가 '추천대로 진행'으로 보류 해제 승인(TASKS 가 아직 '보류'라 도구가 안 내줘 직접 잡음). 쉬는 시간 녹음 지울 후보: day_cleanup.py, 화면 칸, 서버 경로, 시험
+- 2026-11-29 21:41 T118 PR 올림 — 쉬는 시간·점심 지울 후보: day_cleanup.py(후보·보관·지우기, 지우기 직전 길이 재측정), 화면 칸 web/day_cleanup.js, 서버 /api/day-cleanup. Python 29·Node 5, 변이 8개 잡음, 독립 검토 🔴 없음(🟡 6개 반영), 실제 크롬 점검 통과. 다음: 교사 PC 에서 python day_cleanup.py 로 후보 목록 확인(실제 지우기는 교사 확인 뒤)
+- 2026-11-30 07:28 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-assistant-next2)
+- 2026-11-30 07:28 S8 (teacherlesson-assistant) 그만둠 — 열린 이슈를 다시 훑음: 남은 것은 모두 교사 결정(ISSUE-038 이름 가리기 규칙 등)·교사 PC 확인·P 등급(T79 등)뿐이라 R 이 코드로 할 일 없음

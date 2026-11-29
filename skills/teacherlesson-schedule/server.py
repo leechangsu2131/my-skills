@@ -2,6 +2,7 @@ import json
 import os
 import re
 import time
+import functools
 import threading
 from datetime import date, datetime, timedelta
 from io import BytesIO
@@ -11,9 +12,12 @@ from flask import Flask, jsonify, request, send_file
 from flask_cors import CORS
 
 import schedule
+from skill_env import data_dir  # schedule 이 _shared 를 경로에 넣어 둠
 
 
-LOG_FILE = "activity_log.json"
+# 실행 기록(최근 50건)은 데이터 폴더에 둔다 — 현재 폴더 기준 상대 경로면 켠 폴더마다 다른 파일이 생김(ISSUE-10)
+LOG_NAME = "activity_log.json"
+LEGACY_LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), LOG_NAME)
 SPLIT_PDF_FILENAME_PATTERN = re.compile(r"_p\d+(?:-\d+)?\.pdf$", re.IGNORECASE)
 DASHBOARD_CACHE_TTL_SECONDS = max(0.0, float(os.getenv("DASHBOARD_CACHE_TTL_SECONDS", "3")))
 _DASHBOARD_CACHE = {}
@@ -27,24 +31,25 @@ def log_action(action, subject, details=""):
         "subject": subject,
         "details": details,
     }
-    logs = []
-    if os.path.exists(LOG_FILE):
-        try:
-            with open(LOG_FILE, "r", encoding="utf-8") as handle:
-                logs = json.load(handle)
-        except Exception:
-            logs = []
+    logs = load_logs()
     logs.insert(0, log_entry)
     logs = logs[:50]
-    with open(LOG_FILE, "w", encoding="utf-8") as handle:
+    with open(log_path(), "w", encoding="utf-8") as handle:
         json.dump(logs, handle, ensure_ascii=False, indent=2)
 
 
+def log_path():
+    return str(data_dir("teacherlesson-schedule") / LOG_NAME)
+
+
 def load_logs():
-    if not os.path.exists(LOG_FILE):
+    path = log_path()
+    if not os.path.exists(path):
+        path = LEGACY_LOG_FILE  # 새 파일이 아직 없으면 스킬 폴더의 옛 기록을 이어 씀(옛 파일은 고치지 않음)
+    if not os.path.exists(path):
         return []
     try:
-        with open(LOG_FILE, "r", encoding="utf-8") as handle:
+        with open(path, "r", encoding="utf-8") as handle:
             return json.load(handle)
     except Exception:
         return []
@@ -390,6 +395,22 @@ def _action_error(message, status_code=400):
     return jsonify({"status": "error", "message": message}), status_code
 
 
+def _json_schedule_errors(view):
+    """시트 읽기·머리글 문제(`schedule.ScheduleError`, ValueError 의 하위가 아님)를 JSON 오류(500)로 바꾼다.
+
+    수업 비서가 "알 수 없는 오류" 대신 문장을 그대로 보여 줄 수 있게 한다(ISSUE-005). 잠금(T77)은 하지 않는다.
+    `@app.route` 바로 아래에 붙인다.
+    """
+    @functools.wraps(view)
+    def wrapper(*args, **kwargs):
+        try:
+            return view(*args, **kwargs)
+        except schedule.ScheduleError as exc:
+            return _action_error(str(exc), 500)
+
+    return wrapper
+
+
 app = Flask(__name__)
 CORS(app)
 
@@ -458,6 +479,7 @@ def dashboard():
 
 
 @app.route("/api/done", methods=["POST"])
+@_json_schedule_errors
 def done():
     data = request.json or {}
     subject = data.get("subject")
@@ -490,6 +512,7 @@ def done():
 
 
 @app.route("/api/push", methods=["POST"])
+@_json_schedule_errors
 def push():
     data = request.json or {}
     subject = data.get("subject")
@@ -514,6 +537,7 @@ def push():
 
 
 @app.route("/api/extend", methods=["POST"])
+@_json_schedule_errors
 def extend():
     data = request.json or {}
     subject = data.get("subject")
@@ -551,6 +575,7 @@ def extend():
 
 
 @app.route("/api/pull", methods=["POST"])
+@_json_schedule_errors
 def pull():
     data = request.json or {}
     bridge_row = data.get("bridge_row")
@@ -599,6 +624,7 @@ def catch_up():
 
 
 @app.route("/api/move", methods=["POST"])
+@_json_schedule_errors
 def move():
     data = request.json or {}
     bridge_row = data.get("bridge_row")
@@ -618,6 +644,7 @@ def move():
 
 
 @app.route("/api/swap", methods=["POST"])
+@_json_schedule_errors
 def swap():
     data = request.json or {}
     first_bridge_row = data.get("first_bridge_row")

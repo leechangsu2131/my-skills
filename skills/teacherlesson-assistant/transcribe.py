@@ -10,6 +10,7 @@
 - 받아쓰기는 내 PC 에서 도는 faster-whisper 로 한다. 설치돼 있지 않으면 설치 방법만 안내하고 멈춘다
   (이미 받아쓴 글이 있으면 --no-transcribe 로 맞추기·분석은 할 수 있다).
   처음 한 번 모델 파일을 내려받는다(그 뒤로는 인터넷 없이 된다).
+- 사전(선택): 데이터 폴더 stt_words.json — "자주 쓰는 말"(받아쓰기 힌트)·"고쳐 쓰기"(틀린 말→맞는 말). 모양은 stt_words.example.json.
 - 결과(녹음 파일 옆): <녹음>.transcript.json(받아쓴 조각), <녹음>.transcript.md(메모를 끼워 넣은 글 + 분석)
 - 메모 시각은 세션의 '수업 시작' 메모(`at`)를 0초로 잡는다. 메모의 `t` 는 녹음 중이 아니면 시계 시각(HH:MM)이라
   mm:ss 와 헷갈릴 수 있어 쓰지 않는다.
@@ -20,7 +21,7 @@ import json
 import pathlib
 import re
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 SKILL_DIR = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(next(p / "_shared" for p in SKILL_DIR.parents if (p / "_shared" / "skill_env.py").is_file())))
@@ -33,8 +34,80 @@ INSTALL_HELP = ("받아쓰기 도구(faster-whisper)가 없어요. 설치: pip i
                 "(처음 한 번 모델 파일을 내려받아요). 이미 받아쓴 글이 있으면 --no-transcribe 로 맞추기·분석만 할 수 있어요.")
 
 
+WORDS_FILE = "stt_words.json"   # 데이터 폴더. 학생 이름이 들어갈 수 있어 저장소에는 stt_words.example.json 만 둔다
+HINT_LIMIT = 200                # whisper initial_prompt 는 토큰 224개까지라 글자 수로 넉넉히 줄인다
+PARTICLES = ("에서", "에게", "한테", "으로", "은", "는", "이", "가", "을", "를", "의", "에", "도", "와", "과", "로",
+             "만", "까지", "부터", "에게서", "한테서", "하고", "처럼", "보다")
+# 받침 있는 이름 뒤에만 붙는 꼴(지민이가·지민아)과 받침 없는 말 뒤에만 붙는 꼴(민수랑·민수야). 아무 데나 허용하면 다른 이름(민수아)을 바꾼다
+AFTER_BATCHIM = ("이가", "이는", "이를", "이랑", "이도", "이만", "이의", "이한테", "이에게", "아")
+AFTER_VOWEL = ("랑", "야")
+# 뒤에 는·은·도·만 이 한 번 더 붙을 수 있는 조사(에게는·랑은)
+CHAINABLE = ("에서", "에게", "한테", "으로", "로", "까지", "부터", "에게서", "한테서", "이한테", "이에게", "랑", "이랑", "하고", "처럼", "보다")
+
+
 class Unavailable(RuntimeError):
     """받아쓰기 도구가 없을 때."""
+
+
+def load_words(path=None, warn=print):
+    """사전 파일 → (자주 쓰는 말 목록, {틀린 말: 맞는 말}). 파일이 없으면 빈 값.
+    파일이 있는데 못 읽거나 모양이 틀리면 그 부분은 빼고 warn 으로 알린다(받아쓰기는 계속)."""
+    path = pathlib.Path(path) if path else data_dir(SKILL) / WORDS_FILE
+    if not path.is_file():
+        return [], {}
+    data = read_json(path)
+    if not isinstance(data, dict):
+        warn(f"⚠ 받아쓰기 사전({path.name})을 읽지 못해 쓰지 않았어요. 쉼표·따옴표·괄호가 맞는지, UTF-8 로 저장했는지 확인해 주세요.")
+        return [], {}
+    words, raw = data.get("자주 쓰는 말"), data.get("고쳐 쓰기")
+    if words is not None and not isinstance(words, list):
+        warn(f'⚠ 받아쓰기 사전의 "자주 쓰는 말"은 ["낱말", "낱말"] 모양이어야 해요. 이 부분은 쓰지 않았어요.')
+        words = None
+    if raw is not None and not isinstance(raw, dict):
+        warn(f'⚠ 받아쓰기 사전의 "고쳐 쓰기"는 {{"틀린 말": "맞는 말"}} 모양이어야 해요. 이 부분은 쓰지 않았어요.')
+        raw = None
+    hints = [w.strip() for w in words or [] if isinstance(w, str) and w.strip()]
+    fixes = {k.strip(): v.strip() for k, v in (raw or {}).items()
+             if isinstance(k, str) and isinstance(v, str) and k.strip()}
+    return hints, fixes
+
+
+def build_hint(words, limit=HINT_LIMIT):
+    """자주 쓰는 말 → whisper 힌트 글. 같은 말은 한 번만, 낱말 단위로 limit 글자 안에서 자른다."""
+    out, seen = "", set()
+    for w in words:
+        if w in seen:
+            continue
+        seen.add(w)
+        nxt = f"{out}, {w}" if out else w
+        if len(nxt) > limit:
+            break
+        out = nxt
+    return out
+
+
+def _suffix_pattern(key: str) -> str:
+    """key 뒤에 와도 되는 것(조사 또는 낱말 끝)을 보는 lookahead. 한글로 끝나면 받침에 맞는 조사만."""
+    last = key[-1]
+    batchim = (ord(last) - 0xAC00) % 28 != 0 if "가" <= last <= "힣" else None   # None: 영문·숫자 등은 둘 다 허용
+    parts = list(PARTICLES)
+    if batchim is not False:
+        parts += AFTER_BATCHIM
+    if batchim is not True:
+        parts += AFTER_VOWEL
+    chain = "|".join(map(re.escape, sorted((x for x in parts if x in CHAINABLE), key=len, reverse=True)))
+    plain = "|".join(map(re.escape, sorted(parts, key=len, reverse=True)))
+    return rf"(?=(?:(?:{chain})(?:는|은|도|만)|(?:{plain}))?(?!\w))"
+
+
+def apply_fixes(text: str, fixes: dict) -> str:
+    """틀린 말 → 맞는 말. 낱말 경계에서만(앞뒤가 글자·숫자로 이어지면 건드리지 않음, 뒤에 조사는 허용),
+    긴 것부터, 한 번에 훑어 바꾼 결과가 다시 바뀌지 않는다. 조사는 그대로 두며 받침에 맞춰 바꾸지는 않는다."""
+    keys = sorted((k for k in fixes if k), key=len, reverse=True)
+    if not keys or not text:
+        return text
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(k) + _suffix_pattern(k) for k in keys) + ")")
+    return pattern.sub(lambda m: fixes[m.group(0)], text)
 
 
 def fmt_time(sec) -> str:
@@ -170,7 +243,7 @@ def merged_lines(segments, entries):
     return [f"[{fmt_time(t)}] {text}" for t, _, text in sorted(rows, key=lambda r: (r[0], r[1]))]
 
 
-def build_markdown(recording_name, segments, entries, result, notes):
+def build_markdown(recording_name, segments, entries, result, notes, skipped=()):
     out = [f"# 수업 녹음 받아쓰기 — {recording_name}", ""]
     if notes:
         out += ["## 확인 필요", *(f"- {n}" for n in notes), ""]
@@ -186,24 +259,61 @@ def build_markdown(recording_name, segments, entries, result, notes):
         out += ["", "### 단계별 시간", "| 단계 | 시작 | 걸린 시간(분) | 말 줄 수 | 물음표 문장 |", "|---|---|---|---|---|"]
         out += [f"| {s['name']} | {fmt_time(s['start'])} | {s['minutes']} | {s['lines']} | {s['questions']} |" for s in result["steps"]]
     out += ["", "## 받아쓴 글 (메모 포함)", "", *merged_lines(segments, entries), ""]
+    if skipped:
+        out += ["## 영상 재생 구간 글 (분석에서 뺌)", "", *(f"[{fmt_time(s.get('start'))}] {str(s.get('text') or '').strip()}" for s in skipped
+                                                          if str(s.get("text") or "").strip()), ""]
     return "\n".join(out)
 
 
-def load_transcriber(model_name="small"):
-    """faster-whisper 로 받아쓰는 함수(경로 → 조각 목록)를 돌려준다. 없으면 Unavailable."""
+def load_transcriber(model_name="small", words=None):
+    """faster-whisper 로 받아쓰는 함수(경로 → 조각 목록)를 돌려준다. 없으면 Unavailable.
+    words = (자주 쓰는 말, 고쳐 쓰기) — 없으면 데이터 폴더의 stt_words.json 을 읽는다."""
     try:
         from faster_whisper import WhisperModel
     except ImportError as exc:
         raise Unavailable(INSTALL_HELP) from exc
     model = WhisperModel(model_name, device="cpu", compute_type="int8")
+    hints, fixes = words if words is not None else load_words()
+    hint = build_hint(hints)
 
     def run(path):
-        segments, _info = model.transcribe(str(path), language="ko", vad_filter=True)
-        return [{"start": float(s.start), "end": float(s.end), "text": s.text.strip()} for s in segments]
+        kwargs = {"initial_prompt": hint} if hint else {}
+        segments, _info = model.transcribe(str(path), language="ko", vad_filter=True, **kwargs)
+        return [{"start": float(s.start), "end": float(s.end), "text": apply_fixes(s.text.strip(), fixes)} for s in segments]
     return run
 
 
-def process_recording(recording: pathlib.Path, transcriber=None, redo=False, teacher_label=None):
+VIDEO_MARGIN_SECONDS = 2.0  # 스피커 크기 기록이 1초쯤 늦게 적혀서 영상 구간 앞뒤로 이만큼 더 뺌
+
+
+def _naive_local(moment):
+    """시간대가 붙은 시각은 이 PC 시각으로 바꿔 시간대 없는 값으로(스피커 기록은 이 PC 시각)."""
+    if moment is not None and moment.tzinfo is not None:
+        return moment.astimezone().replace(tzinfo=None)
+    return moment
+
+
+def mark_video(segments, window_start, ranges, margin=VIDEO_MARGIN_SECONDS):
+    """받아쓴 조각 가운데 PC 영상이 재생된 때와 겹치는 것에 "video": True 를 붙인 새 목록.
+
+    window_start = 녹음 0초에 해당하는 시각('수업 시작' 메모), ranges = [(시작, 끝)] 시각 쌍.
+    원래 조각은 고치지도 지우지도 않는다(교사가 되살릴 수 있게 글은 그대로 둔다).
+    """
+    start = _naive_local(window_start)
+    out = []
+    for seg in segments:
+        if not isinstance(seg, dict) or start is None or not ranges:
+            out.append(seg)
+            continue
+        a = start + timedelta(seconds=float(seg.get("start") or 0))
+        b = start + timedelta(seconds=float(seg.get("end") or seg.get("start") or 0))
+        hit = any(a < _naive_local(r_end) + timedelta(seconds=margin) and b > _naive_local(r_start) - timedelta(seconds=margin)
+                  for r_start, r_end in ranges)
+        out.append({**seg, "video": True} if hit else seg)
+    return out
+
+
+def process_recording(recording: pathlib.Path, transcriber=None, redo=False, teacher_label=None, video_ranges=None):
     """녹음 하나 처리. transcriber 가 None 이면 이미 있는 .transcript.json 만 쓴다.
     돌려주는 값: {"status": "ok|skip|missing", "lines": 조각 수, "notes": [...]}"""
     json_path = recording.with_name(recording.stem + ".transcript.json")
@@ -219,7 +329,7 @@ def process_recording(recording: pathlib.Path, transcriber=None, redo=False, tea
         segments = transcriber(recording)
         json_path.write_text(json.dumps({"recording": recording.name, "segments": segments}, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    notes, entries, total = [], [], None
+    notes, entries, total, window = [], [], None, None
     session = find_session(recording.parent, recording.name)
     if session is None:
         notes.append("이 녹음이 들어 있는 수업 기록(rec_files)을 못 찾아 메모를 맞추지 못했어요.")
@@ -234,16 +344,31 @@ def process_recording(recording: pathlib.Path, transcriber=None, redo=False, tea
                 notes.append("마이크 없이 시작한 수업이 섞여 녹음과 '수업 시작' 메모를 뒤에서부터 맞췄어요(추정).")
     if not any(k == "step" for _, k, _ in entries):
         notes.append("단계 이동 메모가 없어 단계별 시간을 못 냈어요.")
+    skipped = []
+    if video_ranges:
+        if session is None or window is None:
+            notes.append("영상 재생 구간을 빼려면 '수업 시작' 시각이 필요한데 못 찾아 빼지 못했어요.")
+        else:
+            marked = mark_video(segments, window["start"], video_ranges)
+            skipped = [s for s in marked if isinstance(s, dict) and s.get("video")]
+            segments = [s for s in marked if not (isinstance(s, dict) and s.get("video"))]
+            if skipped:
+                notes.append(f"PC 영상이 재생된 때와 겹치는 {len(skipped)}줄은 분석에서 뺐어요(아래 '영상 재생 구간 글'에 남김). 음악·타이머 소리도 영상으로 잡힐 수 있어요.")
     result = analyze(segments, entries, total, teacher_label)
-    md_path.write_text(build_markdown(recording.name, segments, entries, result, notes), encoding="utf-8")
+    md_path.write_text(build_markdown(recording.name, segments, entries, result, notes, skipped), encoding="utf-8")
     return {"status": "ok", "lines": result["lines"], "notes": notes}
 
 
 def run(day: str, sessions_root: pathlib.Path, period=None, redo=False, no_transcribe=False,
-        model="small", teacher_label=None, transcriber=None):
+        model="small", teacher_label=None, transcriber=None, skip_video=False, video_ranges=None):
     """그날 녹음 전부 처리. 돌려주는 값: (처리 결과 목록, 받아쓰기 도구 없음 안내 또는 None)."""
     date.fromisoformat(day)
     recordings = find_recordings(sessions_root / day, period)
+    if skip_video and video_ranges is None:
+        import speaker_level  # 스피커 크기 기록(T121)이 만든 '영상 재생' 구간
+        video_ranges = speaker_level.segments_for_day(sessions_root.parent / "day_audio", day)
+    if not skip_video:
+        video_ranges = None
     results, unavailable = [], None
     for rec in recordings:
         tr = transcriber
@@ -257,7 +382,7 @@ def run(day: str, sessions_root: pathlib.Path, period=None, redo=False, no_trans
         if unavailable and not rec.with_name(rec.stem + ".transcript.json").is_file():
             results.append((rec.name, {"status": "missing", "lines": 0, "notes": [unavailable]}))
             continue
-        results.append((rec.name, process_recording(rec, None if no_transcribe else tr, redo, teacher_label)))
+        results.append((rec.name, process_recording(rec, None if no_transcribe else tr, redo, teacher_label, video_ranges)))
     return results, unavailable
 
 
@@ -269,10 +394,11 @@ def main():
     ap.add_argument("--redo", action="store_true", help="이미 받아쓴 것도 다시")
     ap.add_argument("--no-transcribe", action="store_true", help="받아쓰기 없이 있는 글로 맞추기·분석만")
     ap.add_argument("--teacher-label", help="받아쓰기 결과의 speaker 값 중 교사 표시(화자 구분이 있을 때만)")
+    ap.add_argument("--skip-video", action="store_true", help="PC 에서 영상이 재생된 구간(speaker_level 기록)은 분석에서 빼고 따로 보여 줌")
     args = ap.parse_args()
     try:
         results, unavailable = run(args.date, data_dir(SKILL) / "sessions", args.period, args.redo,
-                                   args.no_transcribe, args.model, args.teacher_label)
+                                   args.no_transcribe, args.model, args.teacher_label, skip_video=args.skip_video)
     except ValueError:
         print("날짜는 YYYY-MM-DD 모양으로 적어 주세요.")
         return 2

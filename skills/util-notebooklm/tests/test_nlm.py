@@ -317,5 +317,81 @@ class GeminiAskTests(unittest.TestCase):
         self.assertEqual(ask.call_args.kwargs["model_timeout"], 30)
 
 
+class FindManyTests(unittest.TestCase):
+    """find <pdf> [<pdf> ...] "찾을 내용" (ISSUE-004). Gemini 는 가짜로 바꾼다."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="nlm_find_"))
+        self.answers = self.tmp / "answers"
+        p = patch.object(nlm, "ANSWERS", self.answers)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def args(self, *items, out=None, model="m"):
+        return type("A", (), {"items": list(items), "out": out, "model": model})()
+
+    def run_find(self, a, side_effect):
+        import contextlib
+        import io
+        out, err = io.StringIO(), io.StringIO()
+        code = None
+        with patch.object(nlm, "gemini_find", side_effect=side_effect) as gf, \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                nlm.cmd_find(a)
+            except SystemExit as e:
+                code = e.code
+        return gf, out.getvalue(), err.getvalue(), code
+
+    def test_single_pdf_works_as_before(self):
+        gf, out, _, code = self.run_find(self.args("a.pdf", "분수 활동"), [("답A [p.3]", "m1")])
+        self.assertIsNone(code)
+        self.assertEqual(gf.call_count, 1)
+        self.assertEqual(gf.call_args[0][1], "분수 활동")
+        self.assertEqual(len(list(self.answers.glob("*.md"))), 1)
+        self.assertIn("관련 쪽: [3]", out)
+        self.assertNotIn("요약", out)
+
+    def test_many_pdfs_each_searched_and_saved_separately(self):
+        gf, out, _, code = self.run_find(self.args("가.pdf", "나.pdf", "다.pdf", "분수"),
+                                         [("가 [p.1]", "m"), ("나 [p.2]", "m"), ("다 [p.3]", "m")])
+        self.assertIsNone(code)
+        self.assertEqual([c[0][0].name for c in gf.call_args_list], ["가.pdf", "나.pdf", "다.pdf"])
+        self.assertTrue(all(c[0][1] == "분수" for c in gf.call_args_list))
+        self.assertEqual(len(list(self.answers.glob("*.md"))), 3)
+        self.assertIn("성공 3개 · 실패 0개", out)
+
+    def test_one_failure_does_not_stop_the_others_and_exits_1(self):
+        gf, out, err, code = self.run_find(self.args("가.pdf", "나.pdf", "다.pdf", "분수"),
+                                           [("가 [p.1]", "m"), RuntimeError("Gemini 실패 — 한도"), ("다 [p.3]", "m")])
+        self.assertEqual(code, 1)
+        self.assertEqual(gf.call_count, 3)
+        self.assertEqual(len(list(self.answers.glob("*.md"))), 2)
+        self.assertIn("성공 2개 · 실패 1개", out)
+        self.assertIn("실패 — 나.pdf", out)
+        self.assertIn("[실패] 나.pdf", err)
+
+    def test_same_name_pdfs_do_not_overwrite_each_other(self):
+        self.run_find(self.args("1학기/지도서.pdf", "2학기/지도서.pdf", "분수"), [("첫째", "m"), ("둘째", "m")])
+        texts = sorted(f.read_text(encoding="utf-8") for f in self.answers.glob("*.md"))
+        self.assertEqual(len(texts), 2)
+        self.assertTrue(any("첫째" in t for t in texts) and any("둘째" in t for t in texts))
+
+    def test_out_with_many_pdfs_is_refused_without_calling_gemini(self):
+        gf, _, _, code = self.run_find(self.args("가.pdf", "나.pdf", "분수", out=str(self.tmp / "x.md")), [])
+        self.assertIn("하나일 때만", str(code))
+        self.assertEqual(gf.call_count, 0)
+
+    def test_query_only_is_refused(self):
+        gf, _, _, code = self.run_find(self.args("분수"), [])
+        self.assertIn("둘 다", str(code))
+        self.assertEqual(gf.call_count, 0)
+
+    def test_out_with_single_pdf_is_used(self):
+        target = self.tmp / "내답.md"
+        self.run_find(self.args("a.pdf", "분수", out=str(target)), [("답 [p.1]", "m")])
+        self.assertTrue(target.is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

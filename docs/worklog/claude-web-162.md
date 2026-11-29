@@ -42,3 +42,36 @@
 - 2026-11-27 11:21 S4 (teacherlesson-guide) PR 올림 — SKILL.md 를 파일·옵션·mapper 업로드 확인 동작과 대조: .gitignore 설명만 낡아서 고침(output/·pdf_splits/·groups.json 은 이제 막음, T90). 나머지는 코드와 맞음. mapper 시험은 이 환경에 fitz 가 없어 못 돌림(확인 필요)
 - 2026-11-27 12:06 S1 (util-notebooklm) 시작 (브랜치 task/S1-tests-util-notebooklm)
 - 2026-11-27 12:07 S1 (util-notebooklm) PR 올림 — tests/test_nlm.py 41개(page_refs·parse_pages·compact·split_text·is_low_text·page_text·노트북 목록·gemini_command·gemini_ask 대체 모델 순서·제한시간·키 처리). nlm.py 는 안 고침. 확인: 통과 41/41, 소스를 일부러 망가뜨린 5곳을 모두 잡음(되돌림). fitz 를 쓰는 pages·prep 은 시험 못 함(이 환경에 없음)
+- 2026-11-27 13:30 S1 (teacherlesson-from-neis) 시작 (브랜치 task/S1-tests-neis-viewer)
+- 2026-11-27 18:12 S1 (teacherlesson-from-neis) PR 올림 — tests/viewer.test.js 11개(viewer.js 날짜 계산 weekDays·weekBounds·monthBounds·monthCells·shiftPeriod, colorForSubject, groupedByDate). viewer.js 는 안 고침. 확인: popup 14 + viewer 11 = 25개 통과, 소스를 일부러 망가뜨린 5곳을 모두 잡음(되돌림). render* 와 실제 크롬 화면은 확인 필요
+- 2026-11-27 18:13 S1 (teacherlesson-guide) 시작 (브랜치 task/S1-tests-guide-download)
+- 2026-11-27 18:14 S1 (teacherlesson-guide) PR 올림 — download/tests/test_guide_download.py 29개(safe·nice_name·_zip_name cp949 복구·HttpRangeFile 부분 받기·미래엔 주소 캐시·download 크기 비교/PDF 확인). guide_download.py 는 안 고침. 확인: 29개 통과, 소스를 망가뜨린 7곳을 모두 잡음(되돌림). selenium·실제 출판사 사이트·크롬은 확인 필요
+- 2026-11-27 18:44 S1 (teacherlesson-guide) 시작 (브랜치 task/S1-tests-apply-annual-plan)
+- 2026-11-27 18:45 S1 (teacherlesson-guide) PR 올림 — splitter/tests/test_apply_annual_plan.py 19개(plan_entries 계획 글 읽기 11 + main 흐름 8: 짝짓기·미리보기·백업 한 번만·개수 다르면 중단·개관/계획 묶음 제외·차시 범위). apply_annual_plan.py 는 안 고침. 확인: 19개 통과(splitter 전체 pytest 29), 소스를 망가뜨린 9곳을 모두 잡음(되돌림). 참고: 다시 돌리면 source_title 이 첫 실행 제목으로 덮임(백업엔 원본 있음). 진짜 fitz·실제 지도서 PDF 는 확인 필요
+- 2026-11-27 18:45 S1 (teacherlesson-guide) 시작 (브랜치 task/S1-tests-split-lesson-headers)
+- 2026-11-27 18:46 S1 (teacherlesson-guide) PR 올림 — splitter/tests/test_split_by_lesson_headers.py 23개(lesson_starts 차시 머리 4형식·겹침·최빈 총 차시, plan_titles·clean_title·safe, main 저장 흐름·미리보기·단원 개관·파일 순서·건너뜀). split_by_lesson_headers.py 는 안 고침. 확인: 23개 통과, 소스를 망가뜨린 9곳을 모두 잡음(되돌림). 진짜 fitz·실제 지도서 PDF 는 확인 필요
+- 2026-11-28 06:34 T109 시작 (브랜치 task/T109-school-info)
+- 2026-11-28 06:36 T109 PR 올림 — school_info.py(NEIS 급식·open-meteo 날씨, 하루 한 번 캐시, 알레르기 번호 지움, 실패 시 조용히 빈칸)·GET /api/school-info·web/school_info.js·위쪽 한 줄. 가짜 응답 시험 python 11 + js 6, 수업 비서 전체 390 통과(fitz 없는 2개 파일 제외). 진짜 NEIS·open-meteo 호출은 확인 필요
+- 2026-11-28 06:52 T111 시작 (브랜치 task/T111-stt-words)
+- 2026-11-28 06:53 T111 PR 올림 — transcribe.py 받아쓰기 사전(load_words·build_hint·apply_fixes, 힌트 initial_prompt 200자, 낱말 경계·긴 것부터·조사 허용)·stt_words.example.json·tests/test_stt_words.py 15개(변형 확인), 수업 비서 전체 394 통과(fitz 없는 2개 파일 제외). ③ 화면 칸은 파일 직접 편집으로 두고 못 함, 진짜 faster-whisper 실행은 확인 필요
+- 2026-11-28 14:48 S8 (teacherlesson-schedule) 시작 (브랜치 task/S8-teacherlesson-schedule-issues)
+- 2026-11-28 14:48 S8 (teacherlesson-schedule) PR 올림 — 열린 이슈로 잡혀 있던 ISSUE-7(이미 🟢 해결·T93)을 ISSUES.md 백로그에서 해결됨 절로 옮김. 남은 열린 이슈 없음(ISSUE-004 잠금은 T77·P). 카탈로그 점검 통과
+- 2026-11-28 15:29 S8 (util-chrome-profiles) 시작 (브랜치 task/S8-util-chrome-profiles-issues)
+- 2026-11-28 15:30 S8 (util-chrome-profiles) PR 올림 — ISSUE-006 작업 시간 기록: work_log.py(CSV 한 줄·합계 CLI)·stop_work 연결·test_work_log.py 7개(변형 확인). 앱 실제 실행(Windows·PySide6)은 확인 필요
+- 2026-11-28 20:10 T109 시작 (브랜치 task/T109-work)
+- 2026-11-28 20:11 T109 그만둠 — 이미 PR #181 로 main 에 합쳐짐(TASKS 상태만 아직 '열림'이라 --next 가 또 잡음). 할 일 없음, 이 브랜치는 교사 PC 가 정리
+- 2026-11-28 20:15 T109 진행 — 교사 요청으로 #181 합치기 준비: main 받아 충돌 해결. 검토 🔴🟡🟢 는 claude-web-173 의 같은 수정(7678f25)이 먼저 올라와 그 버전을 채택(내 중복 수정은 버림). 합친 시험 수업 비서 전체 통과
+- 2026-11-28 20:31 S8 (school-todo-kakao) 시작 (브랜치 task/S8-school-todo-kakao-issues)
+- 2026-11-28 20:31 S8 (school-todo-kakao) PR 올림 — ISSUE-008 절반: InboxSheet.append(공개 함수)·schedule_panel 이 _ws 대신 사용·tests/test_inbox_append.py 3개(변형 확인). school-todo-kakao 시험 63 통과(gspread 없는 환경에서 원래 실패하는 1개 제외), schedule_panel 시험 34 통과. 남은 것: 설정 사전을 받는 SheetsDb 열기
+- 2026-11-29 06:24 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake-issues)
+- 2026-11-29 06:24 S8 (personal-daily-intake) PR 올림 — ISSUE-005 보강: 북마클릿이 코드 상자 앞 단추 글자('복사' 등)를 버리고 --- date: 부터 정리본으로 씀. 가짜 화면(node) 시험 2개, 옛 코드면 실패(변형 확인), personal-daily-intake 시험 15 통과. 실제 gemini 화면은 확인 필요
+- 2026-11-29 09:25 T106 시작 (브랜치 task/T106-work-2)
+- 2026-11-29 09:25 T106 그만둠 — 이미 PR #179 로 main 에 합쳐짐(claude-web-한멜 15:31 이어받아 🔴 고침). TASKS 상태만 '열림'이라 --next 가 또 잡음. 할 일 없음, 이 브랜치(task/T106-work-2)는 교사 PC 가 정리
+- 2026-11-29 09:37 T114 이어받음 (브랜치 task/T114-sa-env, 앞 — claude-web-173: 2026-11-29 18:25 T114 그만둠 — 일은 이미 main 에 있음(a51d659: sheet_settings 가 여는 동안만 환경 )
+- 2026-11-29 09:39 T113 시작 (브랜치 task/T113-work)
+- 2026-11-29 09:37 T114 그만둠 — 일은 이미 main 에 있음(a51d659, 앞 작업자 173 확인과 같음): 시험 34 통과 재확인. TASKS T114 를 완료로 고침(교사 지시)
+- 2026-11-29 09:41 T113 그만둠 — 이미 main 에 있음(19835dd: sttCanRefill·안내 글·README 고침, 시험 있음). 할 일 없음. TASKS T113 을 완료로 고침(교사 지시)
+- 2026-11-29 09:45 T116 시작 (브랜치 task/T116-work)
+- 2026-11-29 09:46 T116 그만둠 — 이미 main 에 있음(#205 day_split.py, 시험 41 통과 재확인). T117(day_recorder)·T121(#209)도 main 에 있어 TASKS 세 줄을 완료로 고침(교사 지시)
+- 2026-11-29 13:23 S8 (workflow-hub-main) 시작 (브랜치 task/S8-workflow-hub-main-issues)
+- 2026-11-29 13:23 S8 (workflow-hub-main) PR 올림 — ISSUE-005 앞부분: index_file 이 같은 경로의 옛 조각을 지우고 새로 저장(파싱 실패하면 옛 것 유지). xfail 였던 시험을 통과 시험으로 바꾸고 2개 추가, 82 통과(변형 확인). 진짜 ChromaDB 는 확인 필요

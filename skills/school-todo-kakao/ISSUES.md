@@ -5,6 +5,12 @@
 
 ## 🔵 진행 중
 
+### ISSUE-007: 챗봇으로 할 일 추가 (2026-11-28)
+- **상태**: 🔵 진행 중
+- **조치**: `추가 …`/`추가취소`(관리자만)를 챗봇에 추가. 날짜 규칙은 빠른입력과 같고 `tests/test_parse_parity.py`로 python과 63가지 표현이 같은지 확인. 실제 채널 경로로 추가→할일 표시→추가취소 확인, 날짜 칸이 텍스트로 저장됨 확인. 챗봇 v8.
+- **남은 확인**: 쉬다 깨는 첫 요청이 6.2초로 카카오 5초 제한을 넘음(배포 직후 측정). 실제 사용에서 시간 초과가 자주 나면 깨워 두기(cron-job.org GET) 적용.
+- **관련 파일**: `chatbot/kakao_chatbot.gs`, `chatbot/harness2.js`, `tests/test_parse_parity.py`
+
 ### ISSUE-006: 가족·친한 동료 '친구에게 보내기' 등록 간소화 (2026-11-20)
 - **상태**: 🔵 진행 중
 - **증상**: 받는 사람마다 앱 멤버 등록·카카오 로그인 동의·uuid 복사·GitHub Secret 수정이 필요해 번거로움.
@@ -25,6 +31,9 @@
 
 ## 📌 백로그
 
+### ISSUE-008: 수업 비서가 일정 시트를 쓰는 곳에 공개 함수가 필요함 (2026-11-28)
+- **상태**: 📌 백로그 — `teacherlesson-assistant/schedule_panel.py`(PR #183)가 `inbox._ws.append_row` 를 직접 부르고, `SheetsDb.from_env` 에 설정을 주려고 환경변수를 잠깐 바꾼다. `InboxSheet` 에 한 줄 덧붙이기 함수와, 설정 값 사전을 받는 열기 함수를 두면 둘 다 없앨 수 있다. **절반 됨(2026-11-28 S8)**: `InboxSheet.append(line)` 추가(시험 `tests/test_inbox_append.py` 3개), `schedule_panel.py` 는 이제 `_ws` 를 안 건드림. **남은 것**: 설정 사전을 받는 `SheetsDb` 열기 함수(`from_env` 가 환경변수를 읽어서 수업 비서 쪽이 환경변수를 잠깐 바꿈).
+
 ### ISSUE-003: 할 일을 안 한 사람에게만 이메일 알림 (2026-11-20)
 - **상태**: 📌 백로그
 - **증상**: 담당자가 일을 안 해도 알려 줄 방법이 없음. 챗봇이 먼저 말을 거는 Event API 는 건당 15원이라 쓰지 않기로 했음(`AGENTS.md` 2절 1번).
@@ -33,8 +42,8 @@
 - **관련 파일**: `chatbot/kakao_chatbot.gs`(메일 발송을 넣을 곳으로 추정), `schooltodo/message.py`(현황 요약을 넣을 곳으로 추정)
 
 ### ISSUE-004: 남아 있는 중복 파일 정리 (2026-11-20)
-- **상태**: 📌 백로그
-- **증상**: 루트의 `message.py`와 `schooltodo/test_core.py`가 남아 있음. 실제 코드는 `schooltodo/message.py`, 시험은 `tests/test_core.py`. 직접 비교해 보니(2026-11-26) 두 쌍 모두 내용이 다르고(`message.py` 는 169줄 대 213줄), 루트 `message.py` 를 불러오는 코드는 없음(`cli.py` 는 `.message` 를 부름).
+- **상태**: 🟢 해결 (2026-11-29, S8) — 두 파일을 지움. `schooltodo/test_core.py` 는 `tests/test_core.py` 보다 옛 사본(고정 자료 폴더도 없고 날짜에 걸려 `.` 로 돌리면 9개 실패, 시험 이름도 하나만 빼고 모두 새 쪽에 있으며 그 하나(금요일 다음 주 일정)는 `test_week_section_on_friday_shows_weekend_and_next_week` 로 바뀜). 루트 `message.py` 는 불러오는 곳이 없고 `schooltodo/message.py` 의 옛 판. 지운 뒤 `tests/` 64개 통과, 되살리려면 git 기록(`git show bf3258b:<경로>`)
+- **증상**: 루트의 `message.py`와 `schooltodo/test_core.py`가 남아 있었음. 실제 코드는 `schooltodo/message.py`, 시험은 `tests/test_core.py`. 직접 비교해 보니(2026-11-26) 두 쌍 모두 내용이 다르고(`message.py` 는 169줄 대 213줄), 루트 `message.py` 를 불러오는 코드는 없음(`cli.py` 는 `.message` 를 부름).
 - **원인**: 옛 구조에서 남은 사본으로 추정(확인 필요).
 - **해결/조치**: 하지 않음. 확인 후 삭제한다.
 - **관련 파일**: `skills/school-todo-kakao/message.py`, `skills/school-todo-kakao/schooltodo/test_core.py`

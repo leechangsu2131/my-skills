@@ -1,0 +1,909 @@
+from datetime import datetime, timedelta
+import sys
+
+import pytest
+
+pytest.importorskip("PySide6")
+pytest.importorskip("win32gui")
+
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtWidgets import QApplication, QListWidgetItem, QMenu, QMessageBox
+
+import chrome_profiles as cp
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    app = QApplication.instance() or QApplication(sys.argv)
+    yield app
+
+
+def _make_manager(tmp_path, monkeypatch):
+    monkeypatch.setattr(cp, "CONFIG", tmp_path / "config.json")
+    monkeypatch.setattr(cp.usage_pause, "store_path", lambda: tmp_path / "pauses.json")
+    browser = cp.BROWSERS[0]
+    monkeypatch.setattr(cp, "load_profiles", lambda: {
+        "Profile 1": {"name": "계정1", "folder": "Profile 1", "browser": browser, "sid": "acct:a@example.com"},
+        "Profile 2": {"name": "계정2", "folder": "Profile 2", "browser": browser, "sid": "acct:b@example.com"},
+        "Profile 3": {"name": "계정3", "folder": "Profile 3", "browser": browser, "sid": "acct:c@example.com"},
+    })
+    monkeypatch.setattr(cp, "chrome_windows", lambda: [])
+    monkeypatch.setattr(cp, "browser_render_status", lambda: {})
+    monkeypatch.setattr(cp.Manager, "register_hotkeys", lambda self: None)
+    monkeypatch.setattr(cp.Manager, "start_scan", lambda self: None)
+    mgr = cp.Manager()
+    mgr.scan_timer.stop()
+    mgr.monitor_timer.stop()
+    return mgr
+
+
+def test_goto_dialog_default_url(qapp):
+    dlg_empty = cp.GotoDialog(None, "전체", [], "tab", True, True)
+    assert dlg_empty.url.currentText() == cp.DEFAULT_GOTO_URL
+    assert dlg_empty.url.findText(cp.DEFAULT_GOTO_URL) >= 0
+
+    dlg_recent = cp.GotoDialog(None, "전체", ["https://naver.com"], "tab", True, True)
+    assert dlg_recent.url.currentText() == "https://naver.com"
+    assert dlg_recent.url.findText(cp.DEFAULT_GOTO_URL) >= 0
+
+
+def test_pause_close_button_and_action(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            101: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+            102: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+            103: {"key": "Profile 3", "folder": "Profile 3", "browser": "chrome", "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        now_dt = datetime.now()
+        future = (now_dt + timedelta(hours=1)).isoformat(timespec="minutes")
+        past = (now_dt - timedelta(minutes=10)).isoformat(timespec="minutes")
+        mgr.pauses = {
+            "acct:a@example.com": {"resume": future, "line": "일시 중지"},
+            "acct:b@example.com": {"resume": future, "line": "일시 중지"},
+            "acct:c@example.com": {"resume": past, "line": "지난 시각"},
+        }
+        mgr.update_pause_summary(now_dt)
+        assert not mgr.pause_close_button.isHidden()
+        assert "일시 중지 일괄 닫기 (2)" in mgr.pause_close_button.text()
+        assert mgr.paused_windows(now_dt) == [101, 102]
+
+        closed = []
+        monkeypatch.setattr(cp, "close_window", lambda hwnd: closed.append(hwnd))
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+        mgr.close_paused_windows()
+        assert closed == [101, 102]
+
+        mgr.pauses = {}
+        mgr.update_pause_summary(now_dt)
+        assert mgr.pause_close_button.isHidden()
+    finally:
+        mgr.close()
+
+
+def test_tree_menu_multi_select_close(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            201: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+            202: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        items = mgr.profile_items()
+        assert len(items) >= 2
+        items[0].setSelected(True)
+        items[1].setSelected(True)
+
+        captured_actions = []
+        closed = []
+        monkeypatch.setattr(cp, "close_window", lambda hwnd: closed.append(hwnd))
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+
+        class FakeMenu(QMenu):
+            def exec(self_menu, *_args):
+                for act in self_menu.actions():
+                    captured_actions.append(act.text())
+                    if "고른 프로필 창 닫기" in act.text():
+                        act.trigger()
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeMenu)
+        rect = mgr.tree.visualItemRect(items[0])
+        mgr.tree_menu(rect.center())
+
+        assert any("고른 프로필 2개 열기" in t for t in captured_actions)
+        assert any("고른 프로필 창 닫기 (2개)" in t for t in captured_actions)
+        assert sorted(closed) == [201, 202]
+    finally:
+        mgr.close()
+
+
+def test_close_menu_includes_paused_option(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            301: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+            302: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        future = (datetime.now() + timedelta(hours=1)).isoformat(timespec="minutes")
+        mgr.pauses = {"acct:a@example.com": {"resume": future, "line": "일시 중지"}}
+
+        captured = []
+        closed = []
+        monkeypatch.setattr(cp, "close_window", lambda hwnd: closed.append(hwnd))
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+
+        class FakeMenu(QMenu):
+            def exec(self_menu, *_args):
+                for act in self_menu.actions():
+                    captured.append((act.text(), act.isEnabled()))
+                    if "일시 중지된 창만 닫기" in act.text():
+                        act.trigger()
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeMenu)
+        mgr.close_menu()
+
+        assert any("모든 프로필 창 닫기 (2개)" in t and en for t, en in captured)
+        assert any("일시 중지된 창만 닫기 (1개)" in t and en for t, en in captured)
+        assert closed == [301]
+    finally:
+        mgr.close()
+
+
+def test_prioritize_claude_hwnds_and_bg_tab(qapp, tmp_path, monkeypatch):
+    titles = {10: "Google - Chrome", 20: "Claude - Chrome", 30: "YouTube - Chrome"}
+    assert cp.prioritize_claude_hwnds([10, 20, 30], title_fn=titles.get) == [20, 10, 30]
+
+    monkeypatch.setattr(cp, "browser_tabs", lambda hwnd: [
+        {"name": "Google", "selected": True, "close": None},
+        {"name": "Claude - 프로젝트", "selected": False, "close": None},
+    ])
+    assert cp.find_claude_tab(10) == "Claude - 프로젝트"
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            10: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                 "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
+        mgr.on_texts({10: {"text": "", "chat": None, "clicked": None, "claude_tab": "Claude - 프로젝트"}})
+        assert mgr.windows[10]["claude_tab"] == "Claude - 프로젝트"
+        item = mgr.profile_items()[0]
+        monkeypatch.setattr(cp, "win_title", lambda h: "Google - Chrome")
+        state, tip = mgr.column_state(item, "Profile 1")
+        assert state == "💬 클로드(탭)"
+        assert "백그라운드 클로드 탭: Claude - 프로젝트" in tip
+
+        # 제목은 Claude 인데 아직 본문을 못 읽었거나 메시지 없음이어도 빈칸 대신 '💬 클로드' 표시
+        monkeypatch.setattr(cp, "win_title", lambda h: "Claude - Chrome")
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        mgr.windows[10]["claude_tab"] = None
+        state2, _ = mgr.column_state(item, "Profile 1")
+        assert state2 == "💬 클로드"
+
+        mgr.update_reply(10, {"messages": [], "streaming": False})
+        assert mgr.column_state(item, "Profile 1")[0] == "💬 클로드"
+    finally:
+        mgr.close()
+
+
+def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
+    jan31 = datetime(2026, 1, 31, 10, 30)
+    assert cp.calc_quota_resume("codex", jan31) == datetime(2026, 2, 28, 10, 30)
+    assert cp.calc_quota_resume("antigravity", datetime(2026, 11, 29, 14, 0)) == datetime(2026, 12, 6, 14, 0)
+    assert cp.quota_pause_text("2026-01-01T00:00", datetime(2026, 1, 2, 0, 0)) is None
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        headers = [mgr.tree.headerItem().text(i) for i in range(mgr.tree.columnCount())]
+        assert headers == ["그룹 / 프로필", "창", "작업·상태", "시작 URL", "코덱스", "안티그래비티", "작업자 · 저장소"]
+        # 작업자 칸은 맨 끝 번호(다른 칸 번호 그대로)지만 화면에서는 '창' 바로 뒤에 보인다
+        assert mgr.tree.header().visualIndex(cp.WORKER_COL) == 2
+
+        items = mgr.profile_items()
+        assert len(items) >= 2
+        p1, p2 = items[0], items[1]
+
+        # 더블클릭으로 코덱스 / 안티그래비티 토글
+        mgr.on_double_click(p1, 4)
+        mgr.on_double_click(p1, 5)
+        assert p1.text(4).startswith("⏸ ")
+        assert p1.text(5).startswith("⏸ ")
+        assert "갱신 예정" in p1.toolTip(4)
+
+        # 다시 더블클릭하면 해제
+        mgr.on_double_click(p1, 4)
+        assert p1.text(4) == ""
+
+        # Alt+클릭으로 다중 선택 일괄 토글
+        p1.setSelected(True)
+        p2.setSelected(True)
+        monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.KeyboardModifier.AltModifier))
+        mgr.on_tree_click(p1, 4)
+        assert p1.text(4).startswith("⏸ ")
+        assert p2.text(4).startswith("⏸ ")
+
+        # 만료된 시각은 자동 제거
+        mgr.cfg["quota_pauses"]["codex"]["Profile 1"] = (datetime.now() - timedelta(minutes=1)).isoformat(timespec="minutes")
+        mgr.refresh_work(0.0)
+        assert p1.text(4) == ""
+        assert p2.text(4).startswith("⏸ ")
+    finally:
+        mgr.close()
+
+
+def test_90_percent_warning_excluded_from_paused_close(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            401: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+            402: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        now_dt = datetime.now()
+        future = (now_dt + timedelta(hours=1)).isoformat(timespec="minutes")
+        mgr.pauses = {
+            "acct:a@example.com": {"resume": future, "text": "90% 사용 · 초기화", "kind": "warn", "pct": 90},
+            "acct:b@example.com": {"resume": future, "text": "일시 중지됨", "kind": "pause"},
+        }
+        assert mgr.is_hard_pause("Profile 1") is False
+        assert mgr.is_hard_pause("Profile 2") is True
+        assert mgr.paused_windows(now_dt) == [402]
+        assert mgr.pause_short("Profile 1", now_dt).startswith("⚠90% ")
+        assert mgr.pause_short("Profile 2", now_dt).startswith("⏸")
+        mgr.update_pause_summary(now_dt)
+        assert "일시 중지 일괄 닫기 (1)" in mgr.pause_close_button.text()
+    finally:
+        mgr.close()
+
+
+def test_detect_streaming_logic():
+    # 응답 중지 단추가 보이면 진행 중
+    assert cp.detect_streaming(False, True, False) is True
+    assert cp.detect_streaming(True, True, True) is True
+    # 답변 완료 후 보내기 단추가 보이면 스트리밍 잔존 요소가 남아 있어도 완료 처리
+    assert cp.detect_streaming(True, False, True) is False
+    assert cp.detect_streaming(False, False, True) is False
+    # 버튼이 모두 안 보일 때만 보이는 streaming article 여부 사용
+    assert cp.detect_streaming(True, False, False) is True
+    assert cp.detect_streaming(False, False, False) is False
+
+
+def test_reply_toast_popup_and_click(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            501: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        activated = []
+        monkeypatch.setattr(cp, "activate", lambda hwnd: activated.append(hwnd))
+
+        # 처음 스트리밍 중 → 끝남으로 전환되면 ReplyToast 표시
+        mgr.update_reply(501, {"messages": [{"who": "나", "text": "안녕", "when": ""}], "streaming": True})
+        assert not mgr.reply_toast.isVisible()
+
+        mgr.update_reply(501, {"messages": [{"who": "Claude", "text": "구현을 마쳤습니다. 확인할까요?", "when": ""}], "streaming": False})
+        assert mgr.reply_toast.isVisible()
+        assert mgr.reply_toast.hwnd == 501
+        assert "내 답 필요" in mgr.reply_toast.title_label.text()
+        assert "구현을 마쳤습니다" in mgr.reply_toast.body_label.text()
+
+        # 팝업 클릭 시 해당 창 활성화 후 숨김
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtCore import QEvent
+        ev = QMouseEvent(QEvent.Type.MouseButtonPress, QPoint(5, 5), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        mgr.reply_toast.mousePressEvent(ev)
+        assert activated == [501]
+        assert not mgr.reply_toast.isVisible()
+    finally:
+        mgr.reply_toast.close()
+        mgr.close()
+
+
+def test_project_id_memory_and_dialog(qapp, tmp_path, monkeypatch):
+    assert cp.extract_project_id("https://claude.ai/project/019a-bcde-1234") == "019a-bcde-1234"
+    assert cp.extract_project_id("https://claude.ai/new") is None
+    saved = {"깃랩 관리": "uuid-1", "수업 도우미": "uuid-2"}
+    assert cp.find_saved_project_id(saved, "깃랩관리") == ("깃랩 관리", "uuid-1")
+    assert cp.find_saved_project_id(saved, "") == ("깃랩 관리", "uuid-1")
+    assert cp.find_saved_project_id(saved, "없는이름") is None
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save_project_id("Profile 1", "깃랩 관리", "https://claude.ai/project/uuid-1")
+        mgr.save_project_id("Profile 2", "깃랩 관리", "https://claude.ai/project/uuid-2")
+        assert mgr.cfg["project_ids"]["acct:a@example.com"]["깃랩 관리"] == "uuid-1"
+        assert mgr.cfg["project_ids"]["acct:b@example.com"]["깃랩 관리"] == "uuid-2"
+
+        dlg = cp.ProjectIdsDialog(mgr)
+        assert dlg.table.rowCount() == 2
+        dlg.table.selectRow(0)
+        dlg.delete_selected()
+        assert dlg.table.rowCount() == 1
+        dlg.close()
+    finally:
+        mgr.close()
+
+
+def test_select_claude_tab_and_startup_prefs(qapp, tmp_path, monkeypatch):
+    selected = []
+
+    class FakePat:
+        def Select(self):
+            selected.append("ok")
+
+    class FakeCtrl:
+        def GetSelectionItemPattern(self):
+            return FakePat()
+
+    monkeypatch.setattr(cp, "browser_tabs", lambda hwnd: [
+        {"name": "Google", "selected": True, "close": None, "control": None},
+        {"name": "Claude - 대화", "selected": False, "close": None, "control": FakeCtrl()},
+    ])
+    assert cp.select_claude_tab(101) == "Claude - 대화"
+    assert selected == ["ok"]
+
+    pref = tmp_path / "Preferences"
+    pref.write_text('{"profile": {"name": "Test"}}', encoding="utf-8")
+    assert cp.write_startup_preferences(pref, ["https://claude.ai"]) is True
+    import json
+    saved = json.loads(pref.read_text(encoding="utf-8"))
+    assert saved["session"]["restore_on_startup"] == 4
+    assert saved["session"]["startup_urls"] == ["https://claude.ai"]
+
+    dlg = cp.StartupSettingsDialog(None, "테스트 1개")
+    assert dlg.urls.text() == "https://claude.ai"
+    assert dlg.open_startup_tab.isChecked() is True
+    dlg.close()
+
+
+def test_sleeping_tab_retains_previous_status(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            601: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        monkeypatch.setattr(cp, "win_title", lambda h: "Claude - Chrome")
+
+        # 먼저 정상 대화 상태('끝남')를 읽음
+        mgr.update_reply(601, {"messages": [{"who": "Claude", "text": "완료", "when": ""}], "streaming": False})
+        item = mgr.profile_items()[0]
+        assert mgr.column_state(item, "Profile 1")[0] == "✅ 대기"
+
+        # 절전 탭이 되어 chat=None 이 들어와도 제목이 Claude 이면 이전 상태 유지 + 💤 표시
+        mgr.update_reply(601, None, has_text=False)
+        state, tip = mgr.column_state(item, "Profile 1")
+        assert state == "💤 ✅ 대기"
+        assert "절전 탭" in tip
+
+        # 다시 깨어나 정상 응답을 읽으면 💤 해제
+        mgr.update_reply(601, {"messages": [{"who": "Claude", "text": "완료", "when": ""}], "streaming": False})
+        assert mgr.column_state(item, "Profile 1")[0] == "✅ 대기"
+    finally:
+        mgr.close()
+
+
+def test_quota_hour_display_and_edit(qapp, tmp_path, monkeypatch):
+    base = datetime(2026, 11, 29, 14, 30)
+    assert cp.parse_quota_resume("2026-12-06 18:00", base) == datetime(2026, 12, 6, 18, 0)
+    assert cp.parse_quota_resume("12/06 9시", base) == datetime(2026, 12, 6, 9, 0)
+    assert cp.parse_quota_resume("12/06", base) == datetime(2026, 12, 6, 14, 30)
+    assert cp.parse_quota_resume("3일 후", base) == datetime(2026, 12, 2, 14, 30)
+    assert cp.parse_quota_resume("5시간 후", base) == datetime(2026, 11, 29, 19, 30)
+
+    txt, tip = cp.quota_pause_text("2026-12-06T18:00", base)
+    assert txt == "⏸ 12/06 18시"
+    assert "2026-12-06 18:00" in tip
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        from PySide6.QtWidgets import QInputDialog
+        future_str = (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%d 18:00")
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: (future_str, True))
+        mgr.edit_quota_pause(["Profile 1"], "codex")
+        p1 = mgr.profile_items()[0]
+        assert p1.text(4).endswith(" 18시")
+    finally:
+        mgr.close()
+
+
+def test_scan_projects_and_rename_task_title(qapp, tmp_path, monkeypatch):
+    assert cp.extract_task_title([{"who": "나", "text": "t19 시작하자"}]) == "T19"
+    assert cp.extract_task_title([{"who": "Claude", "text": "브랜치 task/T110-theme-layout 에서 진행"}]) == "T110-theme-layout"
+    assert cp.extract_task_title([{"who": "나", "text": "t19"}], prefix="깃랩") == "깃랩 T19"
+    assert cp.extract_task_title([{"who": "나", "text": "아무 말"}]) is None
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            701: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        monkeypatch.setattr(cp, "collect_project_links", lambda hwnd: [("깃랩", "pid-git"), ("수업", "pid-cls")])
+        assert mgr.scan_projects_from_windows() == 2
+        assert mgr.cfg["project_ids"]["acct:a@example.com"] == {"깃랩": "pid-git", "수업": "pid-cls"}
+
+        mgr.replies[701] = {"chat": {"messages": [{"who": "Claude", "text": "T19 작업 진행합니다."}], "streaming": False}, "status": "끝남", "seen": 0.0}
+        renamed = []
+        from PySide6.QtWidgets import QInputDialog
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("", True))
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+        monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: QMessageBox.StandardButton.Ok)
+        monkeypatch.setattr(cp, "rename_claude_chat", lambda h, t: (renamed.append((h, t)) or True, ""))
+        mgr.rename_chats_by_task(targets=[701])
+        assert renamed == [(701, "T19")]
+    finally:
+        mgr.close()
+
+
+def test_pause_persists_across_tab_switch_and_pause_done_expiry(qapp, tmp_path, monkeypatch):
+    now_dt = datetime(2026, 11, 29, 15, 30)
+    # 구형식 문자열 pause_done 은 더 이상 영구 차단하지 않음
+    assert cp.is_pause_done_recent("오후 5:50까지", "오후 5:50까지", now_dt) is False
+    # 2시간 이내 만료 직후는 중복 기록 방지
+    recent = {"text": "오후 5:50까지", "until": (now_dt + timedelta(minutes=30)).isoformat(timespec="minutes")}
+    assert cp.is_pause_done_recent(recent, "오후 5:50까지", now_dt) is True
+    # 2시간 지난 뒤에는 같은 문구여도 새로 기록 허용
+    old = {"text": "오후 5:50까지", "until": (now_dt - timedelta(minutes=1)).isoformat(timespec="minutes")}
+    assert cp.is_pause_done_recent(old, "오후 5:50까지", now_dt) is False
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            801: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        future = (datetime.now() + timedelta(hours=2)).isoformat(timespec="minutes")
+        mgr.pauses = {"acct:a@example.com": {"resume": future, "text": "오후 5:50까지", "kind": "pause"}}
+        mgr.save_pauses()
+
+        # 다른 탭을 열어서 일시 중지 문구가 없는 페이지가 읽혀도 기존 일시 중지 유지
+        mgr.on_texts({801: {"text": "구글 검색 화면", "chat": None, "clicked": None, "claude_tab": None}})
+        assert "acct:a@example.com" in mgr.pauses
+
+        # pauses.json 이 쓰기 중 깨져도 기존 pauses 를 빈 값으로 덮어쓰지 않음
+        mgr.pause_path.write_text("{broken", encoding="utf-8")
+        mgr.reload_pauses(force=True)
+        assert "acct:a@example.com" in mgr.pauses
+    finally:
+        mgr.close()
+
+
+def test_read_bg_claude_tab_peek_and_restore(monkeypatch):
+    events = []
+
+    class FakePat:
+        def __init__(self, name):
+            self.name = name
+
+        def Select(self):
+            events.append(("select", self.name))
+
+    class FakeCtrl:
+        def __init__(self, name):
+            self.name = name
+
+        def GetSelectionItemPattern(self):
+            return FakePat(self.name)
+
+    monkeypatch.setattr(cp, "browser_tabs", lambda hwnd: [
+        {"name": "Google", "selected": True, "close": None, "control": FakeCtrl("Google")},
+        {"name": "Claude - 대화", "selected": False, "close": None, "control": FakeCtrl("Claude")},
+    ])
+    monkeypatch.setattr(cp, "page_text", lambda hwnd: events.append(("text", hwnd)) or "오후 5:50까지 무료 메시지를 모두 사용했습니다.")
+    monkeypatch.setattr(cp, "read_messages", lambda hwnd: events.append(("chat", hwnd)) or {"messages": [], "streaming": False})
+    monkeypatch.setattr(cp, "activate", lambda hwnd: events.append(("activate", hwnd)))
+    monkeypatch.setattr(cp._user32, "LockSetForegroundWindow", lambda flag: events.append(("lock", flag)))
+    monkeypatch.setattr(cp.win32gui, "IsWindow", lambda hwnd: True)
+    monkeypatch.setattr(cp.time, "sleep", lambda *_: None)
+
+    # 현재 포그라운드 창이면 탭 전환하지 않고 탭 이름만 반환
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 901)
+    text, chat, name = cp.read_bg_claude_tab(901)
+    assert (text, chat, name) == (None, None, "Claude - 대화")
+    assert events == []
+
+    # 백그라운드 창: 포그라운드 잠금 → 탭 선택 → 읽기 → 잠금 해제 → 원래 창(999) 복원
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 999)
+    text, chat, name = cp.read_bg_claude_tab(901)
+    assert "오후 5:50" in text
+    assert chat == {"messages": [], "streaming": False}
+    assert name == "Claude - 대화"
+    assert events == [
+        ("lock", 1),           # LockSetForegroundWindow(LOCK)
+        ("select", "Claude"),
+        ("text", 901),
+        ("chat", 901),
+        ("lock", 2),           # LockSetForegroundWindow(UNLOCK)
+        ("activate", 999),     # 원래 창(999)으로 복원
+    ]
+
+
+def test_antigravity_auth_url_records_once_when_not_paused(qapp, tmp_path, monkeypatch):
+    assert cp.is_antigravity_auth_url("https://antigravity.google/auth-success?app=antigravity") is True
+    assert cp.is_antigravity_auth_url("https://claude.ai/projects") is False
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            951: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        auth_url = "https://antigravity.google/auth-success?app=antigravity"
+
+        # 1) 안티그래비티 일시 중지 기록이 없으면 1주일 후 갱신 자동 기록
+        mgr.on_texts({951: {"text": "Success", "chat": None, "clicked": None, "claude_tab": None, "url": auth_url}})
+        p1 = mgr.profile_items()[0]
+        assert p1.text(5).startswith("⏸ ")
+        recorded_iso = mgr.cfg["quota_pauses"]["antigravity"]["Profile 1"]
+
+        # 2) 이미 더 빠른/유효한 기록이 있으면 덮어쓰지 않음
+        earlier = (datetime.now() + timedelta(days=2)).isoformat(timespec="minutes")
+        mgr.cfg["quota_pauses"]["antigravity"]["Profile 1"] = earlier
+        mgr.on_texts({951: {"text": "Success", "chat": None, "clicked": None, "claude_tab": None, "url": auth_url}})
+        assert mgr.cfg["quota_pauses"]["antigravity"]["Profile 1"] == earlier
+        assert recorded_iso != earlier
+    finally:
+        mgr.close()
+
+
+def test_find_pause_line_behind_long_artifact():
+    artifact = "\n".join([f"소설 문장 {i}번째 줄입니다." for i in range(120)])
+    page = f"대화 내용\n오후 5:50까지 무료 메시지를 모두 사용했습니다.\n업그레이드\n{artifact}"
+    assert cp.find_pause_line(page) == "오후 5:50까지 무료 메시지를 모두 사용했습니다."
+    # 인용문은 무시
+    quoted = f'"오후 5:50까지 무료 메시지를 모두 사용했습니다."\n{artifact}'
+    assert cp.find_pause_line(quoted) is None
+
+
+def test_claude_excluded_and_skip_peek_when_paused(qapp, tmp_path, monkeypatch):
+    orig_start_scan = cp.Manager.start_scan
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            961: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+            962: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
+        mgr.set_claude_excluded(["Profile 1"], True)
+        p1, p2 = mgr.profile_items()[0], mgr.profile_items()[1]
+        assert mgr.is_claude_excluded("Profile 1") is True
+        assert mgr.column_state(p1, "Profile 1")[0] == "🚫 제외"
+
+        # Profile 2 는 이미 일시 중지 시각이 잡혀 있음
+        future = (datetime.now() + timedelta(hours=1)).isoformat(timespec="minutes")
+        mgr.pauses = {"acct:b@example.com": {"resume": future, "text": "일시 중지", "kind": "pause"}}
+
+        started = []
+        monkeypatch.setattr(mgr.scanner, "start", lambda hwnds: started.append(list(hwnds)))
+        orig_start_scan(mgr)
+        assert started == [[962]]
+        assert 962 in mgr.scanner.skip_peek
+    finally:
+        mgr.close()
+
+
+def test_group_instructions_dialog_and_initial_values(qapp):
+    dlg = cp.GroupPromptDialog(None, ["A그룹", "B그룹"], {
+        "A그룹": {"continue": "계속", "new": "시작", "project_name": "깃랩", "instructions": "공통 지침"}
+    }, current="A그룹")
+    assert dlg.project_name.text() == "깃랩"
+    assert dlg.instructions.toPlainText() == "공통 지침"
+    dlg.instructions.setPlainText("수정된 지침")
+    dlg.switch("B그룹")
+    assert dlg.prompts["A그룹"]["instructions"] == "수정된 지침"
+    dlg.close()
+
+    idlg = cp.InstructionsDialog(None, "A그룹 2개", initial_body="수정된 지침", initial_project="깃랩")
+    assert idlg.body.toPlainText() == "수정된 지침"
+    assert idlg.project_name.text() == "깃랩"
+    idlg.close()
+
+
+def test_profile_tags_display_and_select(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        from PySide6.QtWidgets import QInputDialog
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("투자, 수업", True))
+        mgr.set_profile_tags(["Profile 1", "Profile 2"])
+        p1, p2, p3 = mgr.profile_items()[:3]
+        assert p1.data(0, cp.TAG_ROLE) == "투자, 수업"
+        assert p2.data(0, cp.TAG_ROLE) == "투자, 수업"
+        assert p3.data(0, cp.TAG_ROLE) == ""
+        assert p1.text(0) == "계정1"
+
+        mgr.select_by_tag("투자")
+        selected = mgr.selected_profiles()
+        assert selected == ["Profile 1", "Profile 2"]
+
+        # 비우면 태그 해제
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("", True))
+        mgr.set_profile_tags(["Profile 1"])
+        assert p1.text(0) == "계정1"
+    finally:
+        mgr.close()
+
+
+def test_rename_group_migrates_work_and_prompts(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        from PySide6.QtWidgets import QInputDialog
+        grp = mgr.group_item("원래그룹")
+        mgr.cfg["work"]["group:원래그룹"] = {"start": 100.0, "alert_min": 60, "alerted": False}
+        mgr.cfg["group_prompts"] = {"원래그룹": {"continue": "다음", "instructions": "지침"}}
+
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("새그룹", True))
+        mgr.rename_group(grp)
+        assert grp.text(0) == "새그룹"
+        assert "group:새그룹" in mgr.cfg["work"] and "group:원래그룹" not in mgr.cfg["work"]
+        assert mgr.cfg["group_prompts"]["새그룹"]["instructions"] == "지침"
+        assert "원래그룹" not in mgr.cfg["group_prompts"]
+    finally:
+        mgr.close()
+
+
+def test_inline_quota_edit_and_drag_fill(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        items = mgr.profile_items()
+        assert len(items) >= 3
+        p1, p2, p3 = items[0], items[1], items[2]
+
+        # 1) 인라인 편집기로 날짜·시간 입력 후 Enter -> 저장
+        mgr.open_inline_quota_edit(p1, 4)
+        ed = mgr._inline_editor
+        assert ed is not None
+        future_str = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d 16:00")
+        ed.setText(future_str)
+        ed.returnPressed.emit()
+        assert p1.text(4).endswith(" 16시")
+
+        # 2) 구글 시트식 드래그 일괄 채우기(p1 -> p3)
+        between = mgr.tree._items_between(p1, p3)
+        assert between == [p1, p2, p3]
+        mgr.apply_quota_fill(p1, between, 4)
+        assert p2.text(4) == p1.text(4)
+        assert p3.text(4) == p1.text(4)
+
+        # 3) 빈칸을 인라인 편집으로 해제 후 드래그 -> 일괄 해제
+        mgr.open_inline_quota_edit(p1, 4)
+        mgr._inline_editor.setText("")
+        mgr._inline_editor.returnPressed.emit()
+        assert p1.text(4) == ""
+        mgr.apply_quota_fill(p1, between, 4)
+        assert p2.text(4) == ""
+        assert p3.text(4) == ""
+    finally:
+        mgr.close()
+
+
+def test_memo_accounts_and_codex_quota(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        from PySide6.QtWidgets import QInputDialog
+        grp = mgr.group_item("ChatGPT(메모)")
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("gpt1@example.com, gpt2@example.com", True))
+        mgr.add_memo_account(group="ChatGPT(메모)")
+
+        memos = [it for it in mgr.profile_items() if mgr.is_memo(it.data(0, cp.ROLE))]
+        assert len(memos) == 2
+        m1 = memos[0]
+        mkey = m1.data(0, cp.ROLE)
+        assert m1.text(0) == "📝 gpt1@example.com"
+        assert m1.text(1) == "-"
+        assert mgr.column_state(m1, mkey)[0] == "📝 메모"
+        assert mgr.local_key(mkey) == mkey
+
+        # 메모 계정도 코덱스 갱신일 토글·표시 가능
+        mgr.on_double_click(m1, 4)
+        assert m1.text(4).startswith("⏸ ")
+
+        # 이름 수정 및 삭제
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("gpt1-수정@example.com", True))
+        mgr.edit_memo_account(mkey)
+        assert m1.text(0) == "📝 gpt1-수정@example.com"
+
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+        mgr.remove_memo_accounts([mkey])
+        assert mkey not in mgr.cfg["memo_accounts"]
+        assert grp.childCount() == 1
+    finally:
+        mgr.close()
+
+
+def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
+    assert cp.format_profile_name("sc.gyo6.net", "262a168@sc.gyo6.net") == "168 (262a168@sc.gyo6.net)"
+    assert cp.format_profile_name("sc.gyo6.net", "262a1427@sc.gyo6.net") == "1427 (262a1427@sc.gyo6.net)"
+    assert cp.format_profile_name("소연", "hansoyeon080@gmail.com") == "소연 (hansoyeon080@gmail.com)"
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            991: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        mgr.on_texts({991: {"text": "대화", "chat": None, "clicked": None, "claude_tab": None,
+                            "url": "https://claude.ai/chat/abc-123"}})
+        assert mgr.cfg["last_chat_urls"]["acct:a@example.com"] == "https://claude.ai/chat/abc-123"
+
+        # 창을 닫은 상태에서 일시 중지가 만료된 Profile 1 + 일시 중지가 없는 Profile 3 모두 대상
+        # (이미 열려 있는 Profile 2 는 대상에서 제외)
+        mgr.windows = {
+            992: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
+        past = (datetime.now() - timedelta(minutes=1)).isoformat(timespec="minutes")
+        mgr.pauses = {
+            "acct:a@example.com": {"resume": past, "text": "일시 중지", "kind": "pause"},
+            "acct:b@example.com": {"resume": past, "text": "일시 중지", "kind": "pause"},
+        }
+        mgr.save_pauses()
+        mgr.check_pauses(datetime.now())
+        mgr.update_pause_summary(datetime.now())
+        assert mgr.open_button.text() == "열기 (▶2) ▾"
+
+        # 열기 ▾ 메뉴에서 대기 없는 계정 일괄 열기 확인
+        menu_actions = []
+
+        class FakeOpenMenu(QMenu):
+            def exec(self_menu, *_args):
+                for act in self_menu.actions():
+                    menu_actions.append((act.text(), act.isEnabled()))
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeOpenMenu)
+        mgr.open_menu()
+        assert any("대기 없는 계정 일괄 열기 (2개)" in t and en for t, en in menu_actions)
+
+        # 열기 클릭 시 저장된 채팅 URL 로 launch_queue 에 올라감
+        launched = []
+        monkeypatch.setattr(mgr, "launch_next", lambda: launched.extend(mgr.launch_queue))
+
+        class FakeBox:
+            ButtonRole = QMessageBox.ButtonRole
+            def __init__(self, *_):
+                self._open = object()
+            def setWindowTitle(self, *_): pass
+            def setText(self, *_): pass
+            def addButton(self, text, role):
+                return self._open if text == "열기" else object()
+            def exec(self): pass
+            def clickedButton(self): return self._open
+
+        monkeypatch.setattr(cp, "QMessageBox", FakeBox)
+        mgr.cfg["last_chat_urls"]["acct:c@example.com"] = "https://claude.ai/chat/ccc-333"
+        mgr.open_returned_accounts()
+        assert ("Profile 1", "https://claude.ai/chat/abc-123", True) in launched
+        assert ("Profile 3", "https://claude.ai/chat/ccc-333", True) in launched
+        # launch_queue 에 올라가 있는 동안은 중복 대상에서 제외됨
+        assert mgr.returned_targets() == []
+        assert mgr.open_button.text() == "열기 ▾"
+
+        # 아직 일시 중지 대기가 남은 계정은 대상에서 제외됨
+        mgr.launch_queue.clear()
+        future = (datetime.now() + timedelta(minutes=30)).isoformat(timespec="minutes")
+        mgr.pauses = {"acct:c@example.com": {"resume": future, "text": "일시 중지", "kind": "pause"}}
+        assert [t[1] for t in mgr.returned_targets()] == ["Profile 1"]
+    finally:
+        mgr.close()
+
+
+def test_broadcast_menu_and_recommend_mode_skips_paused(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        actions = []
+
+        class FakeBMenu(QMenu):
+            def exec(self_menu, *_args):
+                for act in self_menu.actions():
+                    actions.append(act.text())
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeBMenu)
+        mgr.broadcast_menu()
+        assert any("직접 입력·전송" in t for t in actions)
+        assert any("새 채팅" in t for t in actions)
+        assert any("계속 진행" in t for t in actions)
+        assert any("추천대로 진행" in t for t in actions)
+
+        # Profile 1 은 일시 중지, Profile 2 는 '내 답 필요', Profile 3 은 '끝남'
+        mgr.windows = {
+            1001: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                   "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+            1002: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(),
+                   "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+            1003: {"key": "Profile 3", "folder": "Profile 3", "browser": "chrome", "item": QListWidgetItem(),
+                   "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        future = (datetime.now() + timedelta(hours=1)).isoformat(timespec="minutes")
+        mgr.pauses = {"acct:a@example.com": {"resume": future, "text": "일시 중지", "kind": "pause"}}
+        mgr.replies = {
+            1002: {"chat": {"messages": [], "streaming": False}, "status": "내 답 필요", "seen": 0.0},
+            1003: {"chat": {"messages": [], "streaming": False}, "status": "끝남", "seen": 0.0},
+        }
+
+        sent = []
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+        monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: QMessageBox.StandardButton.Ok)
+        monkeypatch.setattr(cp, "get_clipboard", lambda: "")
+        monkeypatch.setattr(cp, "set_clipboard", lambda *_: None)
+        monkeypatch.setattr(cp, "activate", lambda *_: True)
+        monkeypatch.setattr(cp, "page_url", lambda h: "https://claude.ai/chat/111")
+        monkeypatch.setattr(cp, "dismiss_popups", lambda h: [])
+        monkeypatch.setattr(cp, "is_streaming", lambda h: False)
+        monkeypatch.setattr(cp, "find_input", lambda h: ("ctrl",))
+        monkeypatch.setattr(cp, "type_and_send", lambda h, c, txt: sent.append((h, txt)) or True)
+        monkeypatch.setattr(cp, "automation_log", lambda *a, **kw: None)
+
+        mgr.run_group_mode("recommend", targets=[1001, 1002, 1003])
+        assert sent == [(1002, "추천하는 방식으로 진행해 주세요")]
+
+        # 새 채팅 프리셋 모드(new_auto) 도 그룹 프롬프트 미설정 상태에서도 바로 동작
+        sent.clear()
+        monkeypatch.setattr(mgr, "reach_project", lambda *a, **kw: ("https://claude.ai/project/p1", ""))
+        monkeypatch.setattr(cp, "page_url", lambda h: "https://claude.ai/chat/new-999")
+        mgr.run_group_mode("new_auto", targets=[1002])
+        assert len(sent) == 1 and sent[0][0] == 1002 and "10번" in sent[0][1]
+    finally:
+        mgr.close()
+
+
+def test_project_ids_bulk_start_url_open_and_edge_title_cleanup(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        # Edge/다중탭 접미사가 포함된 창 제목도 프로젝트명만 깔끔히 저장
+        mgr.windows = {
+            501: {"key": "Profile 1", "folder": "Profile 1", "browser": "edge", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        pid1 = "11111111-1111-1111-1111-111111111111"
+        pid2 = "22222222-2222-2222-2222-222222222222"
+        monkeypatch.setattr(cp, "page_url", lambda h: f"https://claude.ai/project/{pid1}")
+        monkeypatch.setattr(cp, "win_title", lambda h: "학습 웹페이지 관리 - Claude - 개인")
+        mgr.remember_claude(501)
+        assert mgr.cfg["project_ids"]["acct:a@example.com"] == {"학습 웹페이지 관리": pid1}
+
+        # 두 번째 계정도 추가 (창 닫힌 상태)
+        mgr.cfg["project_ids"]["acct:b@example.com"] = {"투자 관리": pid2}
+        mgr.save()
+
+        monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: QMessageBox.StandardButton.Ok)
+        dlg = cp.ProjectIdsDialog(mgr)
+        assert dlg.table.rowCount() == 2
+
+        # 1) 선택 없이 '시작 URL로 지정' -> 전체 행의 프로필 start_url 일괄 지정 + 트리 3열 반영
+        dlg.apply_to_start_url()
+        assert mgr.cfg["start_url"]["Profile 1"] == f"https://claude.ai/project/{pid1}"
+        assert mgr.cfg["start_url"]["Profile 2"] == f"https://claude.ai/project/{pid2}"
+        tree_urls = {it.data(0, cp.ROLE): it.text(3) for it in mgr.profile_items()}
+        assert tree_urls["Profile 1"] == f"https://claude.ai/project/{pid1}"
+        assert tree_urls["Profile 2"] == f"https://claude.ai/project/{pid2}"
+
+        # 2) '일괄 열기' -> 이미 해당 프로젝트(pid1)를 보고 있는 Profile 1 은 activate 만 하고 새 탭/새 창 안 엶,
+        # 닫힌 Profile 2 는 새 창(True)으로 launch_queue 추가
+        launched = []
+        activated = []
+        monkeypatch.setattr(cp.win32gui, "IsWindow", lambda h: h == 501)
+        monkeypatch.setattr(cp, "activate", lambda h: activated.append(h) or True)
+        monkeypatch.setattr(mgr, "launch_next", lambda: launched.extend(mgr.launch_queue))
+
+        dlg.open_projects()
+        assert 501 in activated
+        assert not any(key == "Profile 1" for key, _, _ in launched)
+        assert ("Profile 2", f"https://claude.ai/project/{pid2}", True) in launched
+
+        # 3) Profile 1 이 다른 페이지에 있을 때는 새 창(True)이 아니라 기존 창에 새 탭(False)으로 엶
+        launched.clear()
+        mgr.launch_queue.clear()
+        monkeypatch.setattr(cp, "page_url", lambda h: "https://claude.ai/chats")
+        dlg.open_projects()
+        assert ("Profile 1", f"https://claude.ai/project/{pid1}", False) in launched
+    finally:
+        mgr.close()

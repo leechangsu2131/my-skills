@@ -360,16 +360,52 @@ def gemini_ask(pdf: pathlib.Path, prompt: str, model: str = DEFAULT_MODEL, timeo
 
 # ──────────────────────────── 명령 ────────────────────────────
 
-def cmd_find(a) -> None:
-    pdf = pathlib.Path(a.pdf)
+def find_in_pdf(pdf: pathlib.Path, query: str, model: str, out: pathlib.Path | None) -> pathlib.Path:
+    """PDF 한 개에서 찾아 답을 저장하고 출력한다. 저장한 파일 경로를 돌려준다."""
     t0 = time.time()
-    answer, used_model = gemini_find(pdf, a.query, a.model)
+    answer, used_model = gemini_find(pdf, query, model)
     ANSWERS.mkdir(parents=True, exist_ok=True)
-    out = pathlib.Path(a.out) if a.out else ANSWERS / f"{time.strftime('%Y%m%d_%H%M%S')}_{pdf.stem[:40]}.md"
-    out.write_text(f"<!-- 원본: {pdf} | 찾을 내용: {a.query} | 사용 모델: {used_model} -->\n{answer}\n", encoding="utf-8")
+    if out is None:   # 같은 초에 같은 이름 PDF 를 연달아 찾아도 서로 덮어쓰지 않게 번호를 붙인다
+        base = f"{time.strftime('%Y%m%d_%H%M%S')}_{pdf.stem[:40]}"
+        out, n = ANSWERS / f"{base}.md", 2
+        while out.exists():
+            out, n = ANSWERS / f"{base}_{n}.md", n + 1
+    out.write_text(f"<!-- 원본: {pdf} | 찾을 내용: {query} | 사용 모델: {used_model} -->\n{answer}\n", encoding="utf-8")
     print(answer)
     print(f"\n[{time.time() - t0:.0f}초] 저장: {out} · 사용 모델: {used_model}\n관련 쪽: {page_refs(answer) or '없음'}"
           f"  → 잘라내기: python nlm.py pages \"{pdf}\" --from \"{out}\"")
+    return out
+
+
+def cmd_find(a) -> None:
+    """find <pdf> [<pdf> ...] "찾을 내용" — 마지막 글이 찾을 내용, 앞은 모두 PDF(ISSUE-004).
+
+    PDF 가 여럿이면 하나씩(차례로) 찾고, 한 파일이 실패해도 나머지는 계속한 뒤 마지막에 요약한다.
+    실패가 하나라도 있으면 종료 코드 1. --out 은 PDF 가 하나일 때만 쓴다(파일 경로).
+    """
+    *names, query = a.items
+    if not names:
+        raise SystemExit("찾을 PDF 와 찾을 내용을 둘 다 적어 주세요: find <pdf> [<pdf> ...] \"찾을 내용\"")
+    if len(names) > 1 and a.out:
+        raise SystemExit("--out 은 PDF 가 하나일 때만 쓸 수 있어요(여러 개면 answers 폴더에 따로 저장됩니다).")
+    pdfs = [pathlib.Path(n) for n in names]
+    if len(pdfs) == 1:
+        find_in_pdf(pdfs[0], query, a.model, pathlib.Path(a.out) if a.out else None)
+        return
+    done, failed = [], []
+    for i, pdf in enumerate(pdfs, 1):
+        print(f"\n===== [{i}/{len(pdfs)}] {pdf.name} =====")
+        try:
+            find_in_pdf(pdf, query, a.model, None)
+            done.append(pdf.name)
+        except (Exception, SystemExit) as e:   # 한 파일이 막혀도 나머지는 계속
+            failed.append((pdf.name, str(e)))
+            print(f"[실패] {pdf.name}: {e}", file=sys.stderr)
+    print(f"\n===== 요약: 성공 {len(done)}개 · 실패 {len(failed)}개 =====")
+    for n, why in failed:
+        print(f"  실패 — {n}: {why[:150]}")
+    if failed:
+        raise SystemExit(1)
 
 
 def cmd_pages(a) -> None:
@@ -458,7 +494,7 @@ def cmd_nb(a) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("find"); p.add_argument("pdf"); p.add_argument("query")
+    p = sub.add_parser("find"); p.add_argument("items", nargs="+", metavar="pdf... 찾을내용")
     p.add_argument("--model", default=DEFAULT_MODEL); p.add_argument("--out"); p.set_defaults(fn=cmd_find)
     p = sub.add_parser("pages"); p.add_argument("pdf"); p.add_argument("spec", nargs="?")
     p.add_argument("--from", dest="from_md"); p.add_argument("--out"); p.set_defaults(fn=cmd_pages)

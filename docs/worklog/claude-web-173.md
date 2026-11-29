@@ -57,3 +57,4 @@
 - 2026-11-28 20:33 T122 PR 올림 — extension/session-keeper.js(남은 시간 5분 이하 → '연장' 단추 하나만 누름, 둘 이상·없음·시간 못 읽음은 표시만, 1분 간격·3번 제한)·manifest content_scripts 한 줄·tests/session_keeper.test.js 20개. 변이 12개 모두 잡음, 실제 크롬(가짜 시간표 페이지) 11개 확인. 실제 나이스 글자 모양·단추는 교사 PC 확인 필요
 - 2026-11-29 09:25 T114 시작 (브랜치 task/T114-sa-env)
 - 2026-11-29 18:25 T114 그만둠 — 일은 이미 main 에 있음(a51d659: sheet_settings 가 여는 동안만 환경 변수에 두고 마지막 블록이 끝나면 지움, tests/test_schedule_panel.py 34개 통과 확인). 고칠 것 없어 PR 안 냄. 다음: --next 로 다른 일(TASKS 의 T114 는 '합침' 으로 바꿔도 됨)
+- 2026-11-29 12:56 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-guide-issues)

@@ -1391,6 +1391,71 @@ class Popup(QLabel):
         self.hide_timer.start(int(seconds * 1000))
 
 
+class ReplyToast(QWidget):
+    """화면 오른쪽 아래에 새 claude.ai 답변 요약을 살짝 띄우는 미니 팝업(클릭하면 해당 창 앞으로)."""
+
+    def __init__(self):
+        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setStyleSheet("ReplyToast { background: #1e2430; border: 1px solid #5a6a80; border-radius: 6px; }"
+                           " QLabel { color: #f0f2f5; }"
+                           " QPushButton { background: transparent; color: #b8c2d0; border: none; padding: 2px 6px; }"
+                           " QPushButton:checked { color: #ffd166; }")
+        self.hwnd: int | None = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 8, 10, 10)
+        layout.setSpacing(6)
+        top = QHBoxLayout()
+        self.title_label = QLabel()
+        self.title_label.setStyleSheet("font-weight: bold; font-size: 12px; color: #9ecbff;")
+        self.pin_btn = QPushButton("📌")
+        self.pin_btn.setCheckable(True)
+        self.pin_btn.setToolTip("고정(자동 숨김 끄기)")
+        self.pin_btn.toggled.connect(self._on_pin)
+        close_btn = QPushButton("✕")
+        close_btn.setToolTip("닫기")
+        close_btn.clicked.connect(self.hide)
+        top.addWidget(self.title_label, 1)
+        top.addWidget(self.pin_btn)
+        top.addWidget(close_btn)
+        layout.addLayout(top)
+        self.body_label = QLabel()
+        self.body_label.setWordWrap(True)
+        self.body_label.setMaximumWidth(340)
+        self.body_label.setStyleSheet("font-size: 12px;")
+        layout.addWidget(self.body_label)
+        self.hide_timer = QTimer(self)
+        self.hide_timer.setSingleShot(True)
+        self.hide_timer.timeout.connect(self.hide)
+
+    def _on_pin(self, pinned: bool):
+        if pinned:
+            self.hide_timer.stop()
+        elif self.isVisible():
+            self.hide_timer.start(8000)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.hwnd:
+            activate(self.hwnd)
+            if not self.pin_btn.isChecked():
+                self.hide()
+
+    def show_reply(self, hwnd: int, title: str, body: str, seconds: float = 8):
+        self.hwnd = hwnd
+        self.title_label.setText(title)
+        self.body_label.setText(body or "(내용 없음)")
+        self.adjustSize()
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        if screen:
+            area = screen.availableGeometry()
+            self.move(area.right() - self.width() - 16, area.bottom() - self.height() - 16)
+        self.show()
+        self.raise_()
+        if not self.pin_btn.isChecked():
+            self.hide_timer.start(int(seconds * 1000))
+
+
 class InstructionsDialog(QDialog):
     """프로젝트 지침 일괄 바꾸기: 새 글 + 남길 줄 수 + 안전 설정."""
 
@@ -1826,6 +1891,7 @@ class Manager(QMainWindow):
                         "quota_pauses": {svc: {} for svc in QUOTA_SERVICES}}   # 이 PC 에 없는 계정 설정(지우지 않고 그대로 저장)
         self.cfg_from_file()
         self.popup = Popup()
+        self.reply_toast = ReplyToast()
         self.pause_path = usage_pause.store_path()
         self.pauses = usage_pause.load(self.pause_path)   # {sid(또는 손으로 적은 이름): {resume, seen, text}}
         self.migrate_pause_names()
@@ -1888,6 +1954,10 @@ class Manager(QMainWindow):
         self.reply_box.setToolTip("claude.ai 창의 최근 메시지를 20초마다 읽어 '답글 모아보기'에 모으고, 답이 끝나면 알린다")
         self.reply_box.setChecked(self.cfg.get("reply_scan", True))
         self.reply_box.toggled.connect(self.save)
+        self.reply_toast_box = QCheckBox("새 답글 미니 팝업")
+        self.reply_toast_box.setToolTip("답이 새로 끝나면 매니저 창을 열지 않아도 화면 오른쪽 아래에 요약을 살짝 띄운다(클릭하면 해당 창 앞으로)")
+        self.reply_toast_box.setChecked(self.cfg.get("reply_toast", True))
+        self.reply_toast_box.toggled.connect(self.save)
         self.max_box = QCheckBox("작은 창은 최대화")
         self.max_box.setToolTip(f"프로필을 최대화로 열고, 자동화(일괄 입력·지침 바꾸기·대화 들어가기) 전에 폭 {SMALL_WINDOW_WIDTH} 미만인 창만 최대화한다 "
                                 "— 아주 작은 창은 페이지 모양이 달라 틀리기 쉬움. 바둑판으로 나눈 창은 그대로 둔다")
@@ -1944,6 +2014,7 @@ class Manager(QMainWindow):
         checks.addWidget(self.filter_box)
         checks.addWidget(self.pause_box)
         checks.addWidget(self.reply_box)
+        checks.addWidget(self.reply_toast_box)
         checks2 = QHBoxLayout()
         checks2.addWidget(self.max_box)
         checks2.addWidget(self.click_box)
@@ -2288,7 +2359,8 @@ class Manager(QMainWindow):
         self.cfg.update(groups=groups, idle_sec=self.idle_spin.value(),
                         timer_min=self.timer_spin.value(), filter=self.filter_box.isChecked(),
                         work_alert_hours=self.work_spin.value(), pause_scan=self.pause_box.isChecked(),
-                        reply_scan=self.reply_box.isChecked(), maximize=self.max_box.isChecked(),
+                        reply_scan=self.reply_box.isChecked(), reply_toast=self.reply_toast_box.isChecked(),
+                        maximize=self.max_box.isChecked(),
                         auto_click=self.click_box.isChecked(), auto_unminimize=self.unminimize_box.isChecked(),
                         keep_rendering=self.render_box.isChecked())
         write_json_atomic(CONFIG, self.cfg_to_file())
@@ -2977,15 +3049,24 @@ class Manager(QMainWindow):
             return
         st = self.windows[hwnd]
         status = reply_status(chat, paused=self.is_hard_pause(st["key"]))
-        before = self.replies.get(hwnd, {}).get("status")
-        self.replies[hwnd] = {"chat": chat, "status": status, "seen": time.time()}
+        prev = self.replies.get(hwnd) or {}
+        before = prev.get("status")
+        before_text = prev.get("last_text", "")
+        last = chat["messages"][-1]["text"] if chat["messages"] else ""
+        self.replies[hwnd] = {"chat": chat, "status": status, "last_text": last, "seen": time.time()}
         self.remember_claude(hwnd)
-        if before == "답하는 중" and status in ("끝남", "내 답 필요"):   # 답이 막 끝남
+        finished_now = before == "답하는 중" and status in ("끝남", "내 답 필요")
+        new_answer = (before is not None and last and last != before_text
+                      and status in ("끝남", "내 답 필요")
+                      and chat["messages"][-1].get("who") == "Claude")
+        if finished_now or new_answer:   # 답이 막 끝나거나 새 답글이 올라옴
             label = self.label(hwnd)
-            last = chat["messages"][-1]["text"] if chat["messages"] else ""
             message = ("질문으로 끝났어요 — 답이 필요해요." if status == "내 답 필요" else "답이 끝났어요.") + \
                       (f"\n{last[-80:]}" if last else "")
             self.tray.showMessage(f"💬 {label}", message)
+            if self.reply_toast_box.isChecked():
+                snippet = last[-180:] if len(last) > 180 else last
+                self.reply_toast.show_reply(hwnd, f"💬 {label} · {status}", snippet)
         if self.reply_window and self.reply_window.isVisible():
             self.reply_window.refresh()
 

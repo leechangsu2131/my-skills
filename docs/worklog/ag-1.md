@@ -21,3 +21,4 @@
 - 2026-11-29 14:06 그만둠 — main에 task/chrome-profiles-claude-priority-codex-ag 합침. build_catalog --check, py_compile, 비-GUI pytest 29개 + UI pytest 6개 통과 확인 후 푸시·브랜치 정리 완료
 - 2026-11-29 14:20 합칠 준비 (브랜치 task/chrome-profiles-issue018-90pct-warning) — ISSUE-018 90% 사용 경고와 완전 일시 중지 구분(`usage_pause.classify_usage`, `⚠90% HH:MM` 표시, 일시 중지 일괄 닫기 대상 제외). 확인: py_compile, 비-GUI pytest 30개 + UI pytest 7개 통과
 - 2026-11-29 14:22 합칠 준비 (브랜치 task/chrome-profiles-issue016-streaming) — ISSUE-016 답변 완료 후에도 '진행 중' 표시 오탐 수정(`_has_visible_button`, `detect_streaming`, 보내기 단추/IsOffscreen 판별). 확인: py_compile, UI pytest 8개 통과
+- 2026-11-29 14:24 합칠 준비 (브랜치 task/chrome-profiles-issue015-reply-toast) — ISSUE-015 새 답글 미니 팝업(`ReplyToast`, 클릭 시 창 활성화·고정/닫기, `새 답글 미니 팝업` 체크). 확인: py_compile, UI pytest 9개 통과

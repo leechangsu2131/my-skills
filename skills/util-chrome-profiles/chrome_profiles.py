@@ -2615,7 +2615,7 @@ class Manager(QMainWindow):
 
         buttons = QVBoxLayout()
         for row in (
-            (("열기", self.open_selected, "고른 프로필(그룹이면 그룹 전체)을 연다. 이미 열려 있으면 앞으로 가져온다. Shift 를 누르고 누르면 늘 새 창."),
+            (("열기 ▾", self.open_menu, "고른 프로필·그룹 열기, 또는 일시 중지가 끝난(돌아온) 계정 일괄 열기"),
              ("사이트 이동", self.go_to_site, "고른 프로필(안 고르면 열린 프로필 창 전체)을 같은 주소로 보낸다. 지금 탭을 바꾸거나 새 탭으로 연다."),
              ("일괄 입력", self.broadcast, "열린 창(고른 프로필이 있으면 그 창들)의 커서 위치에 같은 글·특수 키를 넣는다."),
              ("일괄 닫기 ▾", self.close_menu, "고른 프로필·전체 창 닫기, 일시 중지된 창만 닫기, 시간 다 된 창 닫기를 고른다."),
@@ -2632,6 +2632,8 @@ class Manager(QMainWindow):
                 button = QPushButton(label)
                 button.setToolTip(tip)
                 button.clicked.connect(slot)
+                if slot == self.open_menu:
+                    self.open_button = button
                 line.addWidget(button)
             buttons.addLayout(line)
 
@@ -2770,12 +2772,6 @@ class Manager(QMainWindow):
         self.pause_close_button.clicked.connect(self.close_paused_windows)
         self.pause_close_button.hide()
         thumb_bar.addWidget(self.pause_close_button)
-        self.returned_open_button = QPushButton()
-        self.returned_open_button.setToolTip("일시 중지가 끝나서 돌아온 계정을 저장된 마지막 채팅 주소로 한꺼번에 연다")
-        self.returned_open_button.setStyleSheet("QPushButton { color: #90f0a0; }")
-        self.returned_open_button.clicked.connect(self.open_returned_accounts)
-        self.returned_open_button.hide()
-        thumb_bar.addWidget(self.returned_open_button)
         self.restore_button = QPushButton()
         self.restore_button.setToolTip("최소화된 창은 그림이 멈춘다. 앞으로 가져오지 않고 지금 하던 작업 뒤쪽에 펼쳐 두면 미리보기가 계속 바뀐다")
         self.restore_button.clicked.connect(self.restore_minimized)
@@ -3381,11 +3377,35 @@ class Manager(QMainWindow):
             return
         self.open_profiles([key])
 
+    def open_menu(self, *_):
+        selected = [k for k in self.selected_profiles() if not self.is_memo(k)]
+        returned = self.returned_targets()
+        menu = QMenu(self)
+        act_open = menu.addAction(
+            f"고른 프로필 열기 ({len(selected)}개)" if selected else "고른 프로필 열기",
+            lambda ks=selected: self.open_profiles(ks, force_new=False),
+        )
+        act_open.setEnabled(bool(selected))
+        act_new = menu.addAction(
+            f"고른 프로필 새 창으로 열기 ({len(selected)}개)" if selected else "고른 프로필 새 창으로 열기",
+            lambda ks=selected: self.open_profiles(ks, force_new=True),
+        )
+        act_new.setEnabled(bool(selected))
+        menu.addSeparator()
+        act_ret = menu.addAction(
+            f"▶ 일시 중지 끝난(돌아온) 계정 일괄 열기 ({len(returned)}개)",
+            self.open_returned_accounts,
+        )
+        act_ret.setEnabled(bool(returned))
+        button = self.sender()
+        menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if isinstance(button, QPushButton) else QCursor.pos())
+
     def open_selected(self, *_):
         self.open_profiles(self.selected_profiles())
 
-    def open_profiles(self, folders):
-        force_new = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
+    def open_profiles(self, folders, force_new: bool | None = None):
+        if force_new is None:
+            force_new = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
         for folder in folders:
             if self.is_memo(folder):
                 continue
@@ -4247,11 +4267,7 @@ class Manager(QMainWindow):
         else:
             self.pause_close_button.hide()
         returned = self.returned_targets()
-        if returned:
-            self.returned_open_button.setText(f"▶ 돌아온 계정 열기 ({len(returned)})")
-            self.returned_open_button.show()
-        else:
-            self.returned_open_button.hide()
+        self.open_button.setText(f"열기 (▶{len(returned)}) ▾" if returned else "열기 ▾")
         rows = [(name, resume) for name, resume, ok in usage_pause.due(self.pauses, now_dt) if not ok]
         if not rows:
             self.pause_summary.hide()

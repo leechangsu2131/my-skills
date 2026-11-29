@@ -31,3 +31,37 @@ def test_parse_worklog_and_short():
     today = time.strftime("%Y-%m-%d")
     assert cp.short_repo(f"{today} 09:05 T1 PR 올림") == "PR 올림 09:05"
     assert cp.short_repo("메모만") == "일지"
+
+
+def test_recommend_actions(tmp_path, monkeypatch):
+    """화면 상태 + 일지로 추천: 기다림·판단·새로·이어서. 실행 쪽은 run_group_mode 를 대역으로."""
+    import pytest
+    from datetime import datetime
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from test_chrome_profiles_ui import _make_manager
+    app = QApplication.instance() or QApplication([])
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        for i, key in enumerate(("Profile 1", "Profile 2", "Profile 3"), start=1):
+            mgr.windows[100 + i] = {"folder": key, "key": key, "aumid": "", "item": None}
+            mgr.set_worker_name(key, f"web-{i}")
+        now = datetime.now().strftime("%Y-%m-%d %H:%M")
+        mgr.repo_status = {"web-1": f"{now} T1 PR 올림 — 끝", "web-2": "2026-01-01 09:00 T0 PR 올림 — 옛날", "web-3": f"{now} 시작"}
+        chat = lambda status: {"chat": {"messages": [], "streaming": False}, "status": status, "seen": 0}
+        mgr.replies = {101: chat("끝남"), 102: chat("끝남"), 103: chat("답하는 중")}
+        assert mgr.recommend_action(101)[0] == "new"        # 오늘 PR 올림 + 대기 → 새 채팅으로 다음 일
+        assert mgr.recommend_action(102)[0] == "continue"   # 옛 일지 + 대기 → 이어서
+        assert mgr.recommend_action(103)[0] == "wait"       # 답하는 중
+        mgr.replies[103] = chat("내 답 필요")
+        assert mgr.recommend_action(103)[0] == "look"
+        mgr.replies[103] = chat("메시지 없음")
+        assert mgr.recommend_action(103)[0] == "new"
+
+        called = []
+        monkeypatch.setattr(mgr, "run_group_mode", lambda mode, hwnds, quiet=False: (called.append((mode, sorted(hwnds))), (["ok"], []))[1])
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+        monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+        mgr.run_recommended(targets=[101, 102, 103])
+        assert called == [("continue", [102]), ("new", [101, 103])]
+    finally:
+        mgr.close()

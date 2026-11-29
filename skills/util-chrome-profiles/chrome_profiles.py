@@ -69,6 +69,18 @@ def find_exe(browser: dict) -> str | None:
     return None
 
 
+def format_profile_name(name: str, email: str) -> str:
+    """sc.gyo6.net 처럼 도메인만 프로필 이름인 경우 이메일 앞 숫자(예: 262a168 -> 168)를 앞으로 세운다."""
+    name = (name or "").strip()
+    email = (email or "").strip()
+    if email and (not name or "." in name):
+        local = email.split("@")[0]
+        m = re.match(r"^[0-9]*[a-zA-Z]+(\d+)$", local)
+        short = m.group(1) if m else local
+        return f"{short} ({email})"
+    return f"{name} ({email})" if email else name
+
+
 def load_profiles() -> dict[str, dict]:
     """설치된 브라우저마다 Local State 에서 프로필을 읽는다.
     {키: {"name": 표시 이름, "folder": 폴더명, "exe": 실행 파일, "browser": 브라우저 정보, "sid": 저장용 이름}}
@@ -82,9 +94,8 @@ def load_profiles() -> dict[str, dict]:
         cache = json.loads(state.read_text(encoding="utf-8"))["profile"]["info_cache"]
         for folder in sorted(cache, key=_natural):
             info = cache[folder]
-            name = info.get("name") or folder
+            name = format_profile_name(info.get("name") or folder, (info.get("user_name") or "").strip())
             email = (info.get("user_name") or "").strip()
-            name = f"{name} ({email})" if email else name
             if browser["prefix"]:
                 name = f"{browser['label']} · {name}"
             key = browser["prefix"] + folder
@@ -876,6 +887,15 @@ def _by_name(hwnd: int, name: str, control_type: str | None = None):
 
 
 _PROJECT_ID_RE = re.compile(r"claude\.ai/project/([A-Za-z0-9-]+)")
+_CHAT_URL_RE = re.compile(r"claude\.ai/chat/([A-Za-z0-9-]+)")
+
+
+def extract_chat_url(url: str | None) -> str | None:
+    """claude.ai/chat/<uuid> 에서 정규 채팅 주소를 꺼낸다."""
+    if not url:
+        return None
+    m = _CHAT_URL_RE.search(url)
+    return f"https://claude.ai/chat/{m.group(1)}" if m else None
 
 
 def extract_project_id(url: str | None) -> str | None:
@@ -1533,6 +1553,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QLineEdit, QTableWidget, QTableWidgetItem,
     QHBoxLayout, QInputDialog, QLabel, QListView, QListWidget, QListWidgetItem, QMainWindow, QMenu,
     QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton, QRadioButton, QSpinBox, QSplitter, QStyle,
+    QStyleOptionViewItem, QStyledItemDelegate,
     QSystemTrayIcon, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -2359,6 +2380,7 @@ class BroadcastDialog(QDialog):
 
 ROLE = Qt.ItemDataRole.UserRole
 NAME_ROLE = Qt.ItemDataRole.UserRole + 1
+TAG_ROLE = Qt.ItemDataRole.UserRole + 2
 DEFAULT_HOTKEYS = {"show": "Ctrl+Alt+T", "toggle": "Ctrl+Alt+S"}
 HOTKEY_IDS = {"show": 0xB001, "toggle": 0xB002}
 WORK_ALERT_COLOR = QColor("#ff6b6b")
@@ -2386,11 +2408,56 @@ def difference(a: bytes, b: bytes) -> float:
     return sum(abs(x - y) for x, y in zip(a, b)) / max(len(a), 1)
 
 
+class ProfileNameDelegate(QStyledItemDelegate):
+    """0열 왼쪽 고정 폭에 (태그) 를 그리고 프로필 이름은 같은 세로선에서 시작하도록 정렬한다."""
+
+    TAG_WIDTH = 56
+
+    def __init__(self, tree: QTreeWidget):
+        super().__init__(tree)
+        self.tree = tree
+
+    def _has_any_tag(self) -> bool:
+        for i in range(self.tree.topLevelItemCount()):
+            grp = self.tree.topLevelItem(i)
+            for j in range(grp.childCount()):
+                if grp.child(j).data(0, TAG_ROLE):
+                    return True
+        return False
+
+    def paint(self, painter, option, index):
+        if not index.data(ROLE) or not self._has_any_tag():
+            super().paint(painter, option, index)
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        text = opt.text
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+
+        painter.save()
+        rect = opt.rect
+        tag = str(index.data(TAG_ROLE) or "").strip()
+        if tag:
+            tag_rect = rect.adjusted(2, 0, -(rect.width() - self.TAG_WIDTH), 0)
+            painter.setPen(QColor("#8ab4f8"))
+            tag_txt = opt.fontMetrics.elidedText(f"({tag})", Qt.TextElideMode.ElideRight, tag_rect.width() - 2)
+            painter.drawText(tag_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, tag_txt)
+        name_rect = rect.adjusted(self.TAG_WIDTH + 2, 0, -4, 0)
+        color = opt.palette.highlightedText().color() if (opt.state & QStyle.StateFlag.State_Selected) else opt.palette.text().color()
+        painter.setPen(color)
+        name_txt = opt.fontMetrics.elidedText(text, Qt.TextElideMode.ElideRight, max(name_rect.width(), 10))
+        painter.drawText(name_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, name_txt)
+        painter.restore()
+
+
 class Tree(QTreeWidget):
     def __init__(self, on_drop):
         super().__init__()
         self.on_drop = on_drop
         self.setHeaderLabels(["그룹 / 프로필", "창", "작업·상태", "시작 URL", "코덱스", "안티그래비티"])
+        self.setItemDelegateForColumn(0, ProfileNameDelegate(self))
         self.setColumnWidth(0, 240)
         self.setColumnWidth(1, 34)
         self.setColumnWidth(2, 180)
@@ -2508,6 +2575,8 @@ class Manager(QMainWindow):
             self.cfg["hotkeys"].setdefault(name, default)
         self.cfg.setdefault("pause_done", {})   # 이미 알린 일시 중지 줄(같은 안내가 남아 있어도 내일 시각으로 다시 적지 않게)
         self.cfg.setdefault("project_ids", {})  # {sid: {프로젝트이름: uuid}}
+        self.cfg.setdefault("last_chat_urls", {})   # {sid: "https://claude.ai/chat/..."}
+        self.cfg.setdefault("returned_pauses", {})  # {sid: {"url": str, "at": iso}}
         self.cfg.setdefault("tags", {})         # {sid: ["투자", ...]}
         self.cfg.setdefault("memo_accounts", {})  # {"memo:1": "이메일/메모"} (크롬 프로필 없는 계정)
         self.cfg.setdefault("claude_excluded", [])  # 클로드 스캔·자동화에서 완전히 제외할 sid 목록
@@ -2701,6 +2770,12 @@ class Manager(QMainWindow):
         self.pause_close_button.clicked.connect(self.close_paused_windows)
         self.pause_close_button.hide()
         thumb_bar.addWidget(self.pause_close_button)
+        self.returned_open_button = QPushButton()
+        self.returned_open_button.setToolTip("일시 중지가 끝나서 돌아온 계정을 저장된 마지막 채팅 주소로 한꺼번에 연다")
+        self.returned_open_button.setStyleSheet("QPushButton { color: #90f0a0; }")
+        self.returned_open_button.clicked.connect(self.open_returned_accounts)
+        self.returned_open_button.hide()
+        thumb_bar.addWidget(self.returned_open_button)
         self.restore_button = QPushButton()
         self.restore_button.setToolTip("최소화된 창은 그림이 멈춘다. 앞으로 가져오지 않고 지금 하던 작업 뒤쪽에 펼쳐 두면 미리보기가 계속 바뀐다")
         self.restore_button.clicked.connect(self.restore_minimized)
@@ -2781,14 +2856,12 @@ class Manager(QMainWindow):
 
     def profile_display_name(self, folder: str) -> str:
         if self.is_memo(folder):
-            base = f"📝 {self.cfg.get('memo_accounts', {}).get(folder, folder)}"
-        else:
-            base = self.profiles.get(folder, folder)
-        tags = self.profile_tags(folder)
-        return f"({', '.join(tags)}) {base}" if tags else base
+            return f"📝 {self.cfg.get('memo_accounts', {}).get(folder, folder)}"
+        return self.profiles.get(folder, folder)
 
     def profile_item(self, folder: str) -> QTreeWidgetItem:
         memo = self.is_memo(folder)
+        tags = self.profile_tags(folder)
         item = QTreeWidgetItem([
             self.profile_display_name(folder),
             "-" if memo else "",
@@ -2798,7 +2871,8 @@ class Manager(QMainWindow):
             "",
         ])
         item.setData(0, ROLE, folder)
-        item.setToolTip(0, "크롬 프로필 없는 메모 계정" if memo else folder)
+        item.setData(0, TAG_ROLE, ", ".join(tags) if tags else "")
+        item.setToolTip(0, ("크롬 프로필 없는 메모 계정" if memo else folder) + (f"\n태그: {', '.join(tags)}" if tags else ""))
         item.setFlags((item.flags() | DRAG) & ~DROP & ~EDIT)
         return item
 
@@ -3957,6 +4031,12 @@ class Manager(QMainWindow):
             if self.reply_box.isChecked():
                 self.update_reply(hwnd, result.get("chat"), has_text=bool((text or "").strip()))
             key = st["key"]
+            chat_url = extract_chat_url(result.get("url"))
+            if chat_url and key:
+                sid = self.sid(key)
+                if self.cfg["last_chat_urls"].get(sid) != chat_url:
+                    self.cfg["last_chat_urls"][sid] = chat_url
+                    self.save()
             if is_antigravity_auth_url(result.get("url")) and key:
                 now_dt = datetime.now()
                 cur_ag = self.cfg["quota_pauses"]["antigravity"].get(key)
@@ -4066,13 +4146,64 @@ class Manager(QMainWindow):
             for st in self.windows.values():
                 if self.sid(st["key"]) == name:
                     st["item"].setBackground(ALERT_BG)
+            entry = self.pauses[name]
+            if not usage_pause.is_warn_entry(entry):
+                self.cfg["returned_pauses"][name] = {
+                    "url": self.cfg["last_chat_urls"].get(name, ""),
+                    "at": now_dt.isoformat(timespec="minutes"),
+                }
             self.cfg["pause_done"][name] = {
-                "text": self.pauses[name].get("text", ""),
+                "text": entry.get("text", ""),
                 "until": (now_dt + timedelta(hours=2)).isoformat(timespec="minutes"),
             }
             del self.pauses[name]
             self.save_pauses()
             self.save()
+
+    def returned_targets(self) -> list[tuple[str, str, str]]:
+        """일시 중지가 끝나 돌아온 로컬 프로필 목록 [(sid, key, target_url)]."""
+        out = []
+        for sid, info in list(self.cfg.get("returned_pauses", {}).items()):
+            key = self.local_key(sid)
+            if not key or self.is_memo(key) or key not in self.profile_info:
+                continue
+            if sid in self.pauses:
+                continue
+            url = (info.get("url") if isinstance(info, dict) else "") or self.cfg["start_url"].get(key, "") or DEFAULT_GOTO_URL
+            out.append((sid, key, url))
+        return out
+
+    def open_returned_accounts(self, *_):
+        """일시 중지가 끝나 돌아온 계정들을 저장된 마지막 채팅 URL 로 한꺼번에 연다."""
+        targets = self.returned_targets()
+        if not targets:
+            self.update_pause_summary(datetime.now())
+            return
+        lines = [f"• {self.short_name(sid)} → {url}" for sid, _, url in targets[:12]]
+        if len(targets) > 12:
+            lines.append(f"… 외 {len(targets) - 12}개")
+        box = QMessageBox(self)
+        box.setWindowTitle("돌아온 계정 일괄 열기")
+        box.setText(f"일시 중지가 끝난 계정 {len(targets)}개를 저장된 채팅으로 열까요?\n\n" + "\n".join(lines))
+        open_btn = box.addButton("열기", QMessageBox.ButtonRole.AcceptRole)
+        clear_btn = box.addButton("목록만 비우기", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked not in (open_btn, clear_btn):
+            return
+        if clicked is open_btn:
+            for _, key, url in targets:
+                existing = [h for h, st in self.windows.items() if st["key"] == key]
+                if existing:
+                    activate(prioritize_claude_hwnds(existing)[0])
+                else:
+                    self.launch_queue.append((key, url, True))
+            self.launch_next()
+        for sid, _, _ in targets:
+            self.cfg["returned_pauses"].pop(sid, None)
+        self.save()
+        self.update_pause_summary(datetime.now())
 
     def short_name(self, sid: str) -> str:
         """요약 줄에 쓸 짧은 이름: '소연', '262a173', 'Edge 개인' 처럼."""
@@ -4115,6 +4246,12 @@ class Manager(QMainWindow):
             self.pause_close_button.show()
         else:
             self.pause_close_button.hide()
+        returned = self.returned_targets()
+        if returned:
+            self.returned_open_button.setText(f"▶ 돌아온 계정 열기 ({len(returned)})")
+            self.returned_open_button.show()
+        else:
+            self.returned_open_button.hide()
         rows = [(name, resume) for name, resume, ok in usage_pause.due(self.pauses, now_dt) if not ok]
         if not rows:
             self.pause_summary.hide()
@@ -4444,7 +4581,9 @@ class Manager(QMainWindow):
                 if item.data(0, ROLE):
                     key = item.data(0, ROLE)
                     if key in self.profiles or self.is_memo(key):
+                        tags = self.profile_tags(key)
                         item.setText(0, self.profile_display_name(key))
+                        item.setData(0, TAG_ROLE, ", ".join(tags) if tags else "")
                     for svc, (svc_name, col) in QUOTA_SERVICES.items():
                         qinfo = quota_pause_text(self.cfg["quota_pauses"][svc].get(wkey), now_dt) if wkey else None
                         item.setText(col, qinfo[0] if qinfo else "")

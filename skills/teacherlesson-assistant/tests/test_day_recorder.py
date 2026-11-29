@@ -414,11 +414,13 @@ class WithSpeakerTests(unittest.TestCase):
              mock.patch.object(dr, "audio_root", return_value=pathlib.Path(d)), \
              mock.patch.object(dr, "with_speaker", side_effect=lambda a, b, m=None: calls.append(a) or "스피커 기록: ok"), \
              mock.patch.object(dr.Recorder, "start", return_value="녹음을 시작했어요"), \
-             mock.patch.object(dr.Recorder, "stop", return_value="껐어요"):
-            for argv in (["start"], ["stop"], ["start", "--no-speaker"], ["stop", "--no-speaker"]):
+             mock.patch.object(dr.Recorder, "stop", return_value="껐어요"), \
+             mock.patch.object(dr.Recorder, "status", return_value={"running": False, "today": {"count": 0, "bytes": 0}}):
+            for argv in (["start"], ["stop"], ["status"],
+                         ["start", "--no-speaker"], ["stop", "--no-speaker"], ["status", "--no-speaker"]):
                 with redirect_stdout(io.StringIO()) as o:
                     dr.main(argv)
-            self.assertEqual(calls, ["start", "stop"])   # --no-speaker 는 건드리지 않음
+            self.assertEqual(calls, ["start", "stop", "status"])   # --no-speaker 는 건드리지 않음
 
 
 if __name__ == "__main__":

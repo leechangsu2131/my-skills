@@ -73,3 +73,4 @@
 - 2026-11-29 09:41 T113 그만둠 — 이미 main 에 있음(19835dd: sttCanRefill·안내 글·README 고침, 시험 있음). 할 일 없음. TASKS T113 을 완료로 고침(교사 지시)
 - 2026-11-29 09:45 T116 시작 (브랜치 task/T116-work)
 - 2026-11-29 09:46 T116 그만둠 — 이미 main 에 있음(#205 day_split.py, 시험 41 통과 재확인). T117(day_recorder)·T121(#209)도 main 에 있어 TASKS 세 줄을 완료로 고침(교사 지시)
+- 2026-11-29 13:02 S8 (util-notebooklm) 이어받음 (브랜치 task/S8-util-notebooklm-2, 앞 — claude-web-한멜: claude-web-한멜: 2026-11-29 12:57 S8(util-notebooklm) 그만둠 — 시험 78개 통과, 남은 것은 교사 PC)

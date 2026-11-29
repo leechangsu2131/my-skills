@@ -1637,10 +1637,14 @@ def select_claude_tab(hwnd: int) -> str | None:
 
 
 
+_LSFW_LOCK = 1
+_LSFW_UNLOCK = 2
+
+
 def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None, dict | None, str | None]:
     """백그라운드 창에서 Claude 탭을 선택해 글·답글을 읽는다.
-    창이 뒤에 있으면 activate() 로 맨 앞으로 올린 뒤 탭을 선택하고 거기서 멈춘다.
-    원래 탭·창으로 되돌리지 않는다."""
+    LockSetForegroundWindow 로 포그라운드를 잠근 뒤 탭을 선택·읽고,
+    잠금을 풀면서 원래 포그라운드 창을 복원한다 — 사용자 창이 바뀌지 않는다."""
     try:
         tabs = browser_tabs(hwnd)
     except Exception:
@@ -1650,10 +1654,11 @@ def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None
         return None, None, None
     tab_name = (claude.get("name") or "").strip()
     if win32gui.GetForegroundWindow() == hwnd:
-        # 이미 맨 앞 — 탭만 아직 비어 있음을 알림, 탭 선택은 안 함
+        # 이미 맨 앞 — 현재 창이 Claude 창이므로 탭 전환 불필요, 이름만 반환
         return None, None, tab_name
-    # 뒤에 있는 창 → 맨 앞으로 올리고 Claude 탭 선택
-    activate(hwnd)
+    # 포그라운드를 잠근 뒤 탭 선택 → Chrome 이 창을 가져오지 못하게 함
+    prev_fg = win32gui.GetForegroundWindow()
+    _user32.LockSetForegroundWindow(_LSFW_LOCK)
     text, chat = None, None
     try:
         claude["control"].GetSelectionItemPattern().Select()
@@ -1669,7 +1674,11 @@ def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None
                 chat = None
     except Exception:
         pass
-    # 창·탭을 맨 위에 그대로 남긴다
+    finally:
+        _user32.LockSetForegroundWindow(_LSFW_UNLOCK)
+        # 원래 사용자 창으로 복원
+        if prev_fg and prev_fg != hwnd and win32gui.IsWindow(prev_fg):
+            activate(prev_fg)
     return text, chat, tab_name
 
 
@@ -1901,7 +1910,7 @@ class TextScanner(QObject):
                     claude_tab = None
                     if chat is None:
                         if self.peek_bg_claude and hwnd not in self.skip_peek:
-                            # 뒤에 있어도 허용 — read_bg_claude_tab 내부에서 activate() 로 창을 올린다
+                            # 잠금 방식으로 조용히 탭 선택 — read_bg_claude_tab 내부에서 처리
                             bg_text, bg_chat, claude_tab = read_bg_claude_tab(hwnd, read_replies=self.read_replies)
                             if bg_text is not None:
                                 text = bg_text
@@ -1911,12 +1920,17 @@ class TextScanner(QObject):
                             claude_tab = find_claude_tab(hwnd)
                     clicked = None
                     if self.auto_click and time.time() - self.last_click.get(hwnd, 0) > AUTO_CLICK_COOLDOWN:
-                        # 클릭 전 창을 맨 앞으로 올리고 거기서 멈춤 (이전 창 복원 없음)
-                        activate(hwnd)
+                        # 포그라운드 잠금 후 클릭 → Chrome 이 창을 가져오지 못하게 하고, 끝나면 원래 창 복원
+                        prev_fg = win32gui.GetForegroundWindow()
+                        _user32.LockSetForegroundWindow(_LSFW_LOCK)
                         try:
                             clicked = auto_click_once(hwnd, self.auto_click)
                         except Exception:
                             clicked = None
+                        finally:
+                            _user32.LockSetForegroundWindow(_LSFW_UNLOCK)
+                            if prev_fg and prev_fg != hwnd and win32gui.IsWindow(prev_fg):
+                                activate(prev_fg)
                         if clicked:
                             self.last_click[hwnd] = time.time()
                     out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url}
@@ -2923,7 +2937,7 @@ class Manager(QMainWindow):
         self.reply_toast_box.toggled.connect(self.save)
         self.peek_bg_box = QCheckBox("백그라운드 클로드 탭도 읽기")
         self.peek_bg_box.setToolTip("다른 탭을 보고 있는 백그라운드 창에서, 비어 있는 Claude 탭을 맨 위로 올려 일시 중지·답글 상태를 읽는다. "
-                                    "창이 뒤에 있으면 맨 앞으로 올리고 거기서 멈춘다(이전 창으로 되돌리지 않음)")
+                                    "포그라운드를 잠가 Chrome 창이 앞으로 오지 않게 하고, 읽은 뒤 사용자 창을 복원한다")
         self.peek_bg_box.setChecked(self.cfg.get("peek_bg_claude", False))
         self.peek_bg_box.toggled.connect(self.save)
         self.max_box = QCheckBox("작은 창은 최대화")
@@ -2934,7 +2948,8 @@ class Manager(QMainWindow):
         self.cfg.setdefault("auto_click_names", list(AUTO_CLICK_DEFAULT))
         self.click_box = QCheckBox("'" + "'·'".join(self.cfg["auto_click_names"]) + "' 자동으로 누르기")
         self.click_box.setToolTip("20초마다 창을 볼 때 이 이름과 정확히 같은 단추가 보이면 누른다(답을 쓰는 중이면 안 누름, 같은 창은 2분에 한 번). "
-                                  "창이 뒤에 있으면 맨 앞으로 올리고 클릭 후 거기서 멈춘다. 단추 이름은 자동화 ▾ → '자동으로 누를 단추 이름'에서 바꾼다")
+                                  "포그라운드를 잠가 Chrome 창이 앞으로 오지 않게 하고, 클릭 뒤 사용자 창을 복원한다. "
+                                  "단추 이름은 자동화 ▾ → '자동으로 누를 단추 이름'에서 바꾼다")
         self.click_box.setChecked(self.cfg.get("auto_click", False))
         self.click_box.toggled.connect(self.save)
         self.unminimize_box = QCheckBox("최소화된 창 자동으로 뒤에 펼쳐 두기")

@@ -580,3 +580,20 @@ def test_claude_excluded_and_skip_peek_when_paused(qapp, tmp_path, monkeypatch):
         assert 962 in mgr.scanner.skip_peek
     finally:
         mgr.close()
+
+
+def test_group_instructions_dialog_and_initial_values(qapp):
+    dlg = cp.GroupPromptDialog(None, ["A그룹", "B그룹"], {
+        "A그룹": {"continue": "계속", "new": "시작", "project_name": "깃랩", "instructions": "공통 지침"}
+    }, current="A그룹")
+    assert dlg.project_name.text() == "깃랩"
+    assert dlg.instructions.toPlainText() == "공통 지침"
+    dlg.instructions.setPlainText("수정된 지침")
+    dlg.switch("B그룹")
+    assert dlg.prompts["A그룹"]["instructions"] == "수정된 지침"
+    dlg.close()
+
+    idlg = cp.InstructionsDialog(None, "A그룹 2개", initial_body="수정된 지침", initial_project="깃랩")
+    assert idlg.body.toPlainText() == "수정된 지침"
+    assert idlg.project_name.text() == "깃랩"
+    idlg.close()

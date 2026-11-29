@@ -141,6 +141,40 @@ jobs:
           TARGET: ${{ matrix.target || 'tests' }}
         run: python -m pytest $TARGET -q
 
+  # Node 로 도는 시험(브라우저·크롬 없이 순수 함수·가짜 화면만 씀). 한 파일이라도 실패하면 이 칸이 실패한다.
+  node-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: teacherlesson-assistant
+            dir: skills/teacherlesson-assistant
+            files: tests/test_*.js
+          - name: teacherlesson-from-neis
+            dir: skills/teacherlesson-from-neis
+            files: tests/*.test.js
+    name: node-tests (${{ matrix.name }})
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: 시험
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          set -e
+          for f in $FILES; do
+            echo "::group::$f"
+            node "$f"
+            echo "::endgroup::"
+          done
+
   known:
     runs-on: ubuntu-latest
     timeout-minutes: 15

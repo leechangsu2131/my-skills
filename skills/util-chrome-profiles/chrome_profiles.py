@@ -363,7 +363,20 @@ PAUSE_LINE = re.compile(
     r"|usage\s*limit|limit.{0,40}(reset|again)|resets?\s+(at|in)|try\s+again\s+(after|at|in)"
     r"|까지\s*무료\s*메시지|무료\s*메시지.{0,20}(다시|사용|제공)|메시지를?\s*(모두\s*)?(사용|소진)(했|하였)"
     r"|다시\s*사용할\s*수\s*없|out\s+of\s+(free\s+)?messages", re.I)
-PAUSE_TAIL_LINES = 30   # 일시 중지 안내는 보통 페이지 맨 아래(입력칸 근처)에 뜬다. 대화 속 인용은 무시하려고 끝부분만 본다.
+PAUSE_TAIL_LINES = 60   # 일시 중지 안내는 보통 페이지 맨 아래(입력칸 근처)에 뜬다. 대화 속 인용은 무시하려고 끝부분만 본다.
+
+
+def is_pause_done_recent(done_entry, norm: str | None, now_dt: datetime | None = None) -> bool:
+    """방금 끝난 일시 중지 배너(2시간 이내)만 재기록을 막고, 날짜·시간이 새로 도래한 일시 중지는 다시 기록한다."""
+    if not norm or not isinstance(done_entry, dict):
+        return False
+    if done_entry.get("text") != norm:
+        return False
+    try:
+        until = datetime.fromisoformat(done_entry.get("until", ""))
+    except ValueError:
+        return False
+    return (now_dt or datetime.now()) < until
 
 
 def _uia():
@@ -3467,9 +3480,17 @@ class Manager(QMainWindow):
         except OSError:
             mtime = None
         if force or mtime != getattr(self, "pause_mtime", None):
-            loaded = usage_pause.load(self.pause_path)
-            self.pauses = {k: v for k, v in loaded.items() if isinstance(v, dict)}
-            self.pause_mtime = mtime
+            if mtime is None:
+                self.pauses = {}
+                self.pause_mtime = None
+                return
+            try:
+                loaded = json.loads(self.pause_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return   # 쓰기 중 충돌 등으로 일시 읽기 실패 시 기존 pauses 유지
+            if isinstance(loaded, dict):
+                self.pauses = {k: v for k, v in loaded.items() if isinstance(v, dict)}
+                self.pause_mtime = mtime
 
     def pause_entry(self, key: str) -> dict | None:
         entry = self.pauses.get(self.sid(key))
@@ -3523,9 +3544,14 @@ class Manager(QMainWindow):
             if self.pause_box.isChecked():
                 line = find_pause_line(text)
                 norm = " ".join(line.split())[:120] if line else None
-                already = self.pauses.get(self.sid(key), {}).get("text")
-                if line and norm != already and norm != self.cfg["pause_done"].get(self.sid(key)):
-                    self.record_pause(key, line)
+                sid = self.sid(key)
+                cur_entry = self.pauses.get(sid) or {}
+                already = cur_entry.get("text")
+                if line and norm != already and not is_pause_done_recent(self.cfg["pause_done"].get(sid), norm):
+                    new_kind, _ = usage_pause.classify_usage(line)
+                    # 이미 완전 일시 중지가 기록되어 있으면 90% 경고 문구로 덮어쓰지 않음
+                    if not (cur_entry and not usage_pause.is_warn_entry(cur_entry) and new_kind == "warn"):
+                        self.record_pause(key, line)
             if st["text_watch"]:
                 lowered = text.lower()
                 now_seen = {p for p in st["text_watch"] if p.lower() in lowered}
@@ -3612,7 +3638,10 @@ class Manager(QMainWindow):
             for st in self.windows.values():
                 if self.sid(st["key"]) == name:
                     st["item"].setBackground(ALERT_BG)
-            self.cfg["pause_done"][name] = self.pauses[name].get("text", "")
+            self.cfg["pause_done"][name] = {
+                "text": self.pauses[name].get("text", ""),
+                "until": (now_dt + timedelta(hours=2)).isoformat(timespec="minutes"),
+            }
             del self.pauses[name]
             self.save_pauses()
             self.save()
@@ -3718,7 +3747,10 @@ class Manager(QMainWindow):
         self.reload_pauses(force=True)
         name = self.sid(key)
         if name in self.pauses:
-            self.cfg["pause_done"][name] = self.pauses[name].get("text", "")
+            self.cfg["pause_done"][name] = {
+                "text": self.pauses[name].get("text", ""),
+                "until": (now_dt + timedelta(hours=2)).isoformat(timespec="minutes"),
+            }
             del self.pauses[name]
             self.save_pauses()
             self.save()

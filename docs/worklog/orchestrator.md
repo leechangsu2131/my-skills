@@ -20,4 +20,9 @@
 - 2026-11-28 06:30 웹(claude-web-소연, 교사 요청) 짧게 합침 — 18:17 에 시작한 합치기는 lee21 PC 가 이어받아 끝냄. 이번엔 #173(검토 문서)와 repo-root 검사 고침만
 - 2026-11-28 15:08 T109 그만둠 — 검토 🔴(오케스트레이터 대신 적음): 중앙 .env 공용 이름(NEIS_SCHOOL_CODE 등)·좌표를 못 읽고, 같은 날 설정을 고쳐도 빈 칸 그대로 → docs/reviews/task-T109-school-info.md·task-PR181-183-school-info-schedule-panel.md 대로 고치고 main 받기. 다음 작업자가 이어받음
 - 2026-11-28 14:51 lee21 PC·Claude Code 합치는 중
+- 2026-11-28 15:08 T106 그만둠 — 검토 🔴(오케스트레이터 대신 적음): 접은 멘트 칸이 🎯 수업 진행 '다음 단계' 단추를 가림 → docs/reviews/task-T106-work.md 대로 고치고 main 받기(충돌은 양쪽 줄 남기기). 다음 작업자가 이어받음
 - 2026-11-28 15:08 lee21 PC·Claude Code 합치기 끝 — 문서·시험 10개(merge_ready) + 코드 5개: T107 일정 칸·T108 제출 확인표·T111 받아쓰기 사전 칸(#192)·T112 말로 명령(#190)·T110 어두운 화면(#189 검토 반영). T112·T110 브랜치에는 이미 main 에 있는 남의 커밋(chrome-profiles·daily-intake 등)이 섞여 있어 그 일 커밋만 cherry-pick. 충돌은 모두 '양쪽 줄 남기기'(index.html details 닫는 줄·점검표 구분선 손봄). 시험: 수업 비서 583 통과·node 7 파일·repo-root 527 통과, 카탈로그·개인정보 검사 통과, 명단 이름 0건. 돌려보냄: T106·T109(검토 🔴 → 브랜치에 '그만둠' 일지, 다음 작업자가 이어받음). 버림: T98(main 에 다른 판 완료)·S5-repo-root-requests(같은 고침이 main 에 있음). 새 일 T113~T115(검토 🟡)
+- 2026-11-29 08:19 claude-web-한멜 (교사 요청 '합쳐볼래?')·Claude Code 웹 합치는 중
+- 2026-11-29 claude-web-한멜 합치기 끝 — T113·T117·S8 4건(guide·daily-intake·assistant-2·from-neis) main 에 합침, 시험 872 통과. 보류: S5-repo-root-requests(시험 파일 충돌). 안 합침: T105-work·backup/T110·S5-tools-next-skips-ended
+- 2026-11-29 08:27 claude-web-은정 (교사 요청 '너가 합쳐줘')·Claude Code 웹 합치는 중
+- 2026-11-29 08:27 claude-web-은정 합치기 끝 — 내 PR #222(#202 후속: 자동 연장이 타이머가 아닌 글로 누르지 않게)만 합침. #202·#211·#218 은 앞 합치기(한멜)에서 이미 합쳐져 있었음. 합친 main 확인: 수업 비서 870 통과·1 건너뜀·4 예상 실패(2개 파일 제외)·node 10개 파일, from-neis 68, 카탈로그 통과. 남음: #208 검토(docs/reviews/task-T117-day-recorder.md) 🟡 1~5 는 고치지 않은 채 합쳐짐

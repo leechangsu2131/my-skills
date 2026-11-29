@@ -1,7 +1,7 @@
 /* Gemini 대화 내보내기 북마클릿 (personal-daily-intake)
    gemini.google.com 대화 화면에서 누르면 '다운로드' 폴더에
    1) gemini-YYYY-MM-DD-제목.json — 내가 쓴 말과 답을 차례대로 전부
-   2) 하루기록-YYYY-MM-DD.md   — 마지막 답의 코드 상자가 하루 기록 정리본(--- date: …)이면 그것만
+   2) 하루기록-YYYY-MM-DD.md   — 마지막 답의 코드 상자가 하루 기록 정리본(--- date: …)이면 그것만(앞에 '복사' 같은 단추 글자가 섞여도 --- 앞은 버림)
    을 받는다. intake.py 가 2)를 다운로드 폴더에서 찾아 inbox 로 옮긴다.
    긴 대화는 위쪽이 아직 안 불러와졌을 수 있으니 맨 위까지 올린 뒤 누른다.
    이 파일은 줄을 합쳐 javascript: 주소로 쓴다(python intake.py bookmarklet) — 그래서 // 주석은 쓰지 않는다. */
@@ -49,7 +49,8 @@
     var codes = last.querySelectorAll("pre code, code-block code");
     for (var j = codes.length - 1; j >= 0 && !md; j--) {
       var t = codes[j].innerText.trim();
-      if (/^---\s*\n\s*date:/.test(t)) { md = t + "\n"; }
+      var at = t.search(/(^|\n)---[ \t]*\n\s*date:/);
+      if (at !== -1) { md = t.slice(at).trim() + "\n"; }
     }
   }
   if (md) {

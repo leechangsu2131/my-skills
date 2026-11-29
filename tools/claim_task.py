@@ -8,7 +8,7 @@
     python tools/claim_task.py T31 korean --name gemini-1 --skill admin-s2b-buyer   # 여러 스킬에 걸친 일·상시 일(S)
     python tools/claim_task.py --skills                                       # S8 후보 스킬 순위 보기
 
---next 순서: 내 일 → 멈춘 일 이어받기 → TASKS '열림' 일(K I G H J E) → 그것도 없으면 **S8**(열린 이슈가 있는 스킬 하나를
+--next 순서: 내 일(내 마지막 줄이 `그만둠`·`막힘`·`PR 올림` 인 것은 빼고) → 멈춘 일 이어받기 → TASKS '열림' 일(K I G H J E) → 그것도 없으면 **S8**(열린 이슈가 있는 스킬 하나를
 맡아 ISSUES 를 고치기) — 수업 비서 묶음 스킬 먼저, 그다음 열린 이슈·최근 커밋이 많은 스킬(교사 요청 2026-11-28: 일이 금방 떨어짐).
 
 종료값: 0 잡음·이어받음(--check 면 잡을 수 있음, 이미 내가 잡은 일이면 이어서) / 1 이미 누가 함·완료·교사 결정 대기·고를 일 없음 / 2 사용법·git 오류
@@ -45,6 +45,7 @@ from pathlib import Path
 STALE_HOURS = float(os.environ.get("CLAIM_STALE_HOURS", "2"))
 # 일지 줄의 종류(worklog/README.md). 줄 앞쪽(" — " 앞)에서 가장 먼저 나오는 것으로 정한다.
 KINDS = ("이어받음", "PR 올림", "합칠 준비", "그만둠", "막힘", "진행", "시작")
+ENDED = ("그만둠", "막힘", "PR 올림")
 NO_TAKEOVER = {"PR 올림": "끝남 — 합치기를 기다림", "막힘": "막힘 — 교사가 풂"}
 DEFAULT_ORDER = ["K", "I", "G", "H", "J", "E"]
 # S8: TASKS 에 고를 일이 없을 때 스킬 하나의 열린 이슈를 고치는 일 — 브랜치 task/S8-<스킬>
@@ -136,6 +137,15 @@ def owner_is_me(branch: str, name: str, number: str) -> bool:
     return bool(re.search(re.escape(number) + r"\b[^\n]*(시작|이어받음)", log))
 
 
+def ended_by_me(branch: str, name: str, number: str) -> bool:
+    """내가 그 브랜치에 남긴 이 일의 마지막 줄이 `그만둠`·`막힘`·`PR 올림` — --next 가 다시 돌려주지 않는다
+    (돌려주면 끝낸 일만 계속 나와 다음 일로 못 감, 2026-11-28~29)."""
+    kinds = [log_kind(line) for who, line in worklog_lines(branch)
+             if who == name and re.search(re.escape(number) + r"(?!\d)", line)]
+    kinds = [k for k in kinds if k]
+    return bool(kinds) and kinds[-1] in ENDED
+
+
 def worktree_of(branch: str) -> str | None:
     """로컬 브랜치를 쓰고 있는 작업 폴더."""
     cur = None
@@ -209,8 +219,9 @@ def takeover_reason(state: dict, limit: float = STALE_HOURS) -> str | None:
     return None
 
 
-def evaluate(number: str, skill: str | None, name: str | None, limit: float) -> dict:
-    """잡을 수 있는지 본다(아무것도 바꾸지 않음). action: blocked · busy · mine · takeover · free."""
+def evaluate(number: str, skill: str | None, name: str | None, limit: float, for_next: bool = False) -> dict:
+    """잡을 수 있는지 본다(아무것도 바꾸지 않음). action: blocked · busy · mine · ended · takeover · free.
+    for_next: --next 로 고를 때 — 내가 끝낸 일은 'ended'(건너뜀). 번호를 직접 적으면 이어서 할 수 있게 'mine'."""
     why = blocked_reason(task_status(number))
     if why:
         return {"action": "blocked", "why": why}
@@ -220,6 +231,10 @@ def evaluate(number: str, skill: str | None, name: str | None, limit: float) -> 
     mine = [b for b in found if name and owner_is_me(b, name, number)]
     others = [b for b in found if b not in mine]
     if mine:
+        if for_next:
+            mine = [b for b in mine if not ended_by_me(b, name, number)]
+            if not mine:
+                return {"action": "ended"}
         return {"action": "mine", "branches": mine}
     if not others:
         return {"action": "free"}
@@ -452,11 +467,12 @@ def my_issue_branches(name: str | None) -> list[str]:
     if not name:
         return []
     return [b for b in same_task_branches(ISSUE_TASK, None)
-            if not (b.startswith("origin/") and is_merged(b)) and owner_is_me(b, name, ISSUE_TASK)]
+            if not (b.startswith("origin/") and is_merged(b)) and owner_is_me(b, name, ISSUE_TASK)
+            and not ended_by_me(b, name, ISSUE_TASK)]
 
 
 def run_next(a) -> int:
-    t_plans = [((n, None), evaluate(n, None, a.name, a.stale_hours)) for n in next_candidates(a.grade)]
+    t_plans = [((n, None), evaluate(n, None, a.name, a.stale_hours, for_next=True)) for n in next_candidates(a.grade)]
     # 1) 내 일 — T 든 S8 이든 먼저(내 S8 을 두고 새 T 일을 잡지 않게, 검토 2026-11-28)
     r = _pick(a, t_plans, ("mine",))
     if r is not None:
@@ -475,7 +491,7 @@ def run_next(a) -> int:
         print(f"TASKS 에 고를 '열림' 일이 없어요 → {ISSUE_TASK}: 열린 이슈가 있는 스킬 하나를 맡아요"
               "(수업 비서 묶음 먼저, 그다음 열린 이슈·최근 커밋이 많은 스킬).")
         for x in ranked:
-            plan = [((ISSUE_TASK, x["skill"]), evaluate(ISSUE_TASK, x["skill"], a.name, a.stale_hours))]
+            plan = [((ISSUE_TASK, x["skill"]), evaluate(ISSUE_TASK, x["skill"], a.name, a.stale_hours, for_next=True))]
             r = _pick(a, plan, ("takeover", "free"))
             if r is not None:
                 return r

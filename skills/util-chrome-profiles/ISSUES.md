@@ -96,6 +96,11 @@
 
 ## 🟢 해결됨
 
+### ISSUE-014: 손대지 않았는데 다른 창이 앞으로 넘어옴 (2026-11-30, 교사 보고)
+- **원인**: 20초마다 도는 두 자동 동작이 Chrome 창을 앞으로 가져옴(시험으로 확인). ① '백그라운드 클로드 탭도 읽기'(켜져 있었음) — UIA 로 탭을 Select 하면 Chrome 이 그 창을 활성화. ② ''계속'·'다시 시도' 자동으로 누르기'(켜져 있었음) — 단추 Invoke 도 그 창을 활성화. 치는 중이면 글이 엉뚱한 창으로 갈 수 있어 위험.
+- **해결**: 엿보기는 키보드·마우스를 60초(PEEK_IDLE) 넘게 안 쓸 때만, 자동 누르기는 10초(CLICK_IDLE) 넘게 안 쓸 때만(GetLastInputInfo), 둘 다 끝나면 쓰던 창을 다시 앞으로(keep_foreground). 시험: 시험 창 뒤에서 엿보기·누르기 뒤에도 앞 창 그대로.
+- **관련 파일**: `chrome_profiles.py` (`user_idle_seconds`, `keep_foreground`, `read_bg_claude_tab`, `TextScanner._run`)
+
 ### ISSUE-019: chrome://settings/onStartup 시작 페이지 일괄 설정 + 프로필 테마·배경 연결 (2026-11-29, 교사 아이디어)
 - **상태**: 🟢 해결됨
 - **바꾼 것**:

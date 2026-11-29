@@ -1636,6 +1636,32 @@ def select_claude_tab(hwnd: int) -> str | None:
     return None
 
 
+PEEK_IDLE = 60    # 백그라운드 탭 엿보기는 키보드·마우스를 이만큼(초) 안 쓸 때만 — 탭을 고르면 Chrome 이 그 창을 앞으로 가져온다
+CLICK_IDLE = 10   # 자동 누르기도 단추를 누르면 그 창이 앞으로 온다 → 잠깐이라도 손을 뗐을 때만
+
+
+class _LastInput(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+
+def user_idle_seconds() -> float:
+    """마지막 키보드·마우스 입력 뒤 지난 초."""
+    info = _LastInput()
+    info.cbSize = ctypes.sizeof(info)
+    if not _user32.GetLastInputInfo(ctypes.byref(info)):
+        return 0.0
+    return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
+
+
+def keep_foreground(previous: int) -> None:
+    """자동 동작 때문에 다른 창이 앞으로 왔으면, 쓰던 창을 다시 앞으로."""
+    try:
+        if previous and win32gui.IsWindow(previous) and win32gui.GetForegroundWindow() != previous:
+            activate(previous)
+    except Exception:
+        pass
+
+
 def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None, dict | None, str | None]:
     """현재 창이 활성 창이 아닐 때, 백그라운드 Claude 탭을 잠깐 선택해 글·답글을 읽고 원래 탭으로 복원한다."""
     try:
@@ -1647,7 +1673,8 @@ def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None
     if not claude:
         return None, None, None
     tab_name = (claude.get("name") or "").strip()
-    if win32gui.GetForegroundWindow() == hwnd:
+    previous = win32gui.GetForegroundWindow()
+    if previous == hwnd:
         return None, None, tab_name
     text, chat = None, None
     try:
@@ -1670,6 +1697,7 @@ def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None
                 orig["control"].GetSelectionItemPattern().Select()
             except Exception:
                 pass
+        keep_foreground(previous)   # 탭을 고르면 Chrome 이 그 창을 앞으로 가져오므로 쓰던 창을 되돌린다
     return text, chat, tab_name
 
 
@@ -1900,7 +1928,7 @@ class TextScanner(QObject):
                         chat = None
                     claude_tab = None
                     if chat is None:
-                        if self.peek_bg_claude and hwnd not in self.skip_peek:
+                        if self.peek_bg_claude and hwnd not in self.skip_peek and user_idle_seconds() >= PEEK_IDLE:
                             bg_text, bg_chat, claude_tab = read_bg_claude_tab(hwnd, read_replies=self.read_replies)
                             if bg_text is not None:
                                 text = bg_text
@@ -1909,13 +1937,17 @@ class TextScanner(QObject):
                         elif self.read_replies:
                             claude_tab = find_claude_tab(hwnd)
                     clicked = None
-                    if self.auto_click and time.time() - self.last_click.get(hwnd, 0) > AUTO_CLICK_COOLDOWN:
+                    if (self.auto_click and time.time() - self.last_click.get(hwnd, 0) > AUTO_CLICK_COOLDOWN
+                            and user_idle_seconds() >= CLICK_IDLE):   # 치는 중이면 다음 차례로(누르면 그 창이 앞으로 옴)
+                        previous = win32gui.GetForegroundWindow()
                         try:
                             clicked = auto_click_once(hwnd, self.auto_click)
                         except Exception:
                             clicked = None
                         if clicked:
                             self.last_click[hwnd] = time.time()
+                            time.sleep(0.3)
+                            keep_foreground(previous)
                     out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url}
         except Exception:
             pass
@@ -2919,7 +2951,8 @@ class Manager(QMainWindow):
         self.reply_toast_box.setChecked(self.cfg.get("reply_toast", True))
         self.reply_toast_box.toggled.connect(self.save)
         self.peek_bg_box = QCheckBox("백그라운드 클로드 탭도 읽기")
-        self.peek_bg_box.setToolTip("다른 탭을 보고 있는 백그라운드 창에서도 Claude 탭을 잠깐 읽어 일시 중지·답글 상태를 확인한 뒤 원래 탭으로 되돌린다(현재 작업 중인 창 제외, 탭이 잠깐 바뀔 수 있음)")
+        self.peek_bg_box.setToolTip("다른 탭을 보고 있는 백그라운드 창에서도 Claude 탭을 잠깐 읽어 일시 중지·답글 상태를 확인한 뒤 원래 탭으로 되돌린다. "
+                                    "탭을 고르면 Chrome 이 그 창을 앞으로 가져오므로, 키보드·마우스를 1분 넘게 안 쓸 때만 하고 쓰던 창을 바로 되돌린다")
         self.peek_bg_box.setChecked(self.cfg.get("peek_bg_claude", False))
         self.peek_bg_box.toggled.connect(self.save)
         self.max_box = QCheckBox("작은 창은 최대화")

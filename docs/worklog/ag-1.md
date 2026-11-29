@@ -17,3 +17,4 @@
 - 2026-11-29 12:53 합칠 준비 — util-chrome-profiles 를 교사 PC 로컬 작업자(--grade P) 전용으로 제한(tools/claim_task.py LOCAL_ONLY_SKILLS, SKILL.md·ISSUES.md, tests/test_claim_task.py 시험 추가)
 - 2026-11-29 13:00 진행 — ISSUES.md 백로그에 ISSUE-019(chrome://settings/onStartup 시작 페이지 일괄 설정 + 배경·테마 연결) 추가
 - 2026-11-29 13:46 그만둠 — main에 task/claim-task-local-chrome-profiles(util-chrome-profiles 로컬 전용 제한·ISSUE-019) 합침. build_catalog --check, py_compile, pytest 34개 + UI 테스트 4개 통과 확인 후 푸시·브랜치 정리 완료. 다음에는 ISSUE-016/018/019/014 중 교사 선택 항목 진행 가능
+- 2026-11-29 13:58 합칠 준비 (브랜치 task/chrome-profiles-claude-priority-codex-ag) — 클로드 창·탭 우선 읽기(ISSUE-017 1차) + 트리 코덱스·안티그래비티 열 추가(시작 URL 폭 축소, Alt+클릭·더블클릭·우클릭 토글, 1달/1주 갱신일 `⏸ MM/DD` 표시·자동 해제, ISSUE-020). 확인: build_catalog --check 문제 없음, py_compile 통과, 비-GUI pytest 29개 + UI pytest 6개 통과

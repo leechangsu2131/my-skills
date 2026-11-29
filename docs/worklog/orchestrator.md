@@ -26,3 +26,4 @@
 - 2026-11-29 claude-web-한멜 합치기 끝 — T113·T117·S8 4건(guide·daily-intake·assistant-2·from-neis) main 에 합침, 시험 872 통과. 보류: S5-repo-root-requests(시험 파일 충돌). 안 합침: T105-work·backup/T110·S5-tools-next-skips-ended
 - 2026-11-29 08:27 claude-web-은정 (교사 요청 '너가 합쳐줘')·Claude Code 웹 합치는 중
 - 2026-11-29 08:27 claude-web-은정 합치기 끝 — 내 PR #222(#202 후속: 자동 연장이 타이머가 아닌 글로 누르지 않게)만 합침. #202·#211·#218 은 앞 합치기(한멜)에서 이미 합쳐져 있었음. 합친 main 확인: 수업 비서 870 통과·1 건너뜀·4 예상 실패(2개 파일 제외)·node 10개 파일, from-neis 68, 카탈로그 통과. 남음: #208 검토(docs/reviews/task-T117-day-recorder.md) 🟡 1~5 는 고치지 않은 채 합쳐짐
+- 2026-11-29 09:37 lee21 PC·Antigravity 합치는 중

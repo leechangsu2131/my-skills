@@ -273,6 +273,7 @@
 | R-5 | 마이크 선을 뺐다 꽂음 | 로그(`day_audio\recorder.log`)에 다시 켠 기록이 남고 녹음이 이어진다. 계속 끊기면 10분에 5번까지만 다시 켜고 멈춘다 | [ ] |
 | R-6 | 밤 12시를 넘김(다음 날 아침에 확인) | 새 날짜 폴더에 조각이 이어진다 | [ ] |
 | R-7 | `python day_recorder.py stop` | "녹음을 껐어요", 마지막 조각이 정상으로 재생된다 | [ ] |
+| R-9 | `python day_recorder.py start` → `status` → `stop` (`pip install soundcard` 한 PC) | 녹음 줄 아래에 "스피커 기록: …" 줄이 같이 나오고, `start` 로 `speaker_level.csv` 가 쌓이고 `stop` 으로 같이 꺼진다. `--no-speaker` 를 붙이면 스피커 줄이 없다 | [ ] |
 | R-8 | PC 가 잠들었다 깨어난 뒤 | 녹음이 이어졌는지(안 되면 전원 설정에서 절전을 끄는 안내를 ISSUES 에 적는다) | [ ] |
 | R-9 | 녹음 중에 PC 를 그냥 끄고 다시 켠 뒤 `status` → `start` → `status` → `stop` | 처음은 "○ 꺼져 있음", 그다음 새로 녹음되고 정상으로 꺼진다. 다른 프로그램이 닫히지 않는다 | [ ] |
 

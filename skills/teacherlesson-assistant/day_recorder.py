@@ -415,9 +415,28 @@ class Recorder:
             self.sleep(1)
 
 
+def with_speaker(action: str, base: pathlib.Path, module=None) -> str:
+    """녹음과 같이 스피커 소리 크기 기록(speaker_level, T121)도 켜고·끄고·보여 준다.
+
+    speaker_level 이 없거나 실패해도 녹음에는 영향이 없다(한 줄 안내만 돌려줌).
+    """
+    try:
+        sp = module
+        if sp is None:
+            import speaker_level as sp
+        if action == "start":
+            return "스피커 기록: " + sp.start(base, wait_seconds=sp.START_WAIT_SECONDS)
+        if action == "stop":
+            return "스피커 기록: " + sp.stop(base)
+        return "스피커 기록: " + sp.status_report(base)
+    except Exception as e:  # noqa: BLE001 — 부가 기능이라 녹음을 막지 않는다
+        return f"스피커 기록: 건너뜀({type(e).__name__}: {e})"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="하루 녹음 상주 프로그램")
     ap.add_argument("action", choices=["list", "start", "stop", "status", "run"])
+    ap.add_argument("--no-speaker", action="store_true", help="스피커 소리 크기 기록(speaker_level)은 같이 켜고 끄지 않음")
     ap.add_argument("--mic", default="", help="마이크 이름(일부). 없으면 config.json 의 day_recorder_mic, 그것도 없으면 첫 번째")
     args = ap.parse_args(argv)
     rec = Recorder()
@@ -432,9 +451,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "start":
         msg = rec.start(args.mic)
         print(msg)
+        if not args.no_speaker:
+            print(with_speaker("start", rec.root))
         return 0 if msg.startswith(("녹음을 시작", "이미")) else 1
     if args.action == "stop":
         print(rec.stop())
+        if not args.no_speaker:
+            print(with_speaker("stop", rec.root))
         return 0
     if args.action == "status":
         s = rec.status()

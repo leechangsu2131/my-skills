@@ -28,3 +28,4 @@
 - 2026-11-29 08:27 claude-web-은정 합치기 끝 — 내 PR #222(#202 후속: 자동 연장이 타이머가 아닌 글로 누르지 않게)만 합침. #202·#211·#218 은 앞 합치기(한멜)에서 이미 합쳐져 있었음. 합친 main 확인: 수업 비서 870 통과·1 건너뜀·4 예상 실패(2개 파일 제외)·node 10개 파일, from-neis 68, 카탈로그 통과. 남음: #208 검토(docs/reviews/task-T117-day-recorder.md) 🟡 1~5 는 고치지 않은 채 합쳐짐
 - 2026-11-29 09:37 lee21 PC·Antigravity 합치는 중
 - 2026-11-29 09:38 lee21 PC·Antigravity 합치기 끝 — 충돌 없는 브랜치 4건(docs/personal-daily-intake-backlog·task/S8-util-notebooklm·task/T105-work·task/T106-work-2) + 일지 경미한 충돌 1건(task/T114-sa-env, resolve_conflicts.py) main 에 합침. 시험: util-notebooklm + test_assistant_server 119 통과(3 subtests), 카탈로그·개인정보 검사 통과. 미병합 유지: S5-repo-root-requests·T110·T112(이미 main 반영됨), T117-recorder-pid-fix(진행 중), S8-admin-edufine/neis-bot·T120(그만둠)
+- 2026-11-29 12:58 claude-web-은정 (교사 요청 '너가 합쳐줘')·Claude Code 웹 합치는 중

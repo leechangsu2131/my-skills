@@ -2212,6 +2212,8 @@ class GroupPromptDialog(QDialog):
         self.cont.setPlaceholderText("비우면 '다음'")
         self.start = QPlainTextEdit()
         self.start.setPlaceholderText("새 채팅을 열 때 처음 보낼 글(이 그룹 창 모두 같은 글)")
+        self.recommend = QLineEdit()
+        self.recommend.setPlaceholderText("비우면 '추천하는 방식으로 진행해 주세요'")
         self.project_name = QLineEdit()
         self.project_name.setPlaceholderText("비우면: 지금 보는 프로젝트 또는 목록 맨 위 (예: 깃랩)")
         self.instructions = QPlainTextEdit()
@@ -2230,6 +2232,8 @@ class GroupPromptDialog(QDialog):
         box.addWidget(self.cont)
         box.addWidget(QLabel("새로 진행 모드 — 같은 프로젝트에 새 채팅을 열며 보낼 시작 프롬프트:"))
         box.addWidget(self.start)
+        box.addWidget(QLabel("추천대로 진행 모드 — 선택지를 맡겼을 때 보낼 말:"))
+        box.addWidget(self.recommend)
         box.addWidget(QLabel("대상 프로젝트 이름(선택):"))
         box.addWidget(self.project_name)
         box.addWidget(QLabel("저장해 둘 프로젝트 지침 (그룹 우클릭 '저장된 프로젝트 지침 적용' 에서 바로 사용):"))
@@ -2244,6 +2248,7 @@ class GroupPromptDialog(QDialog):
             self.prompts[self.shown] = {
                 "continue": self.cont.text().strip(),
                 "new": self.start.toPlainText().strip(),
+                "recommend": self.recommend.text().strip(),
                 "project_name": self.project_name.text().strip(),
                 "instructions": self.instructions.toPlainText().strip(),
             }
@@ -2254,6 +2259,7 @@ class GroupPromptDialog(QDialog):
         values = self.prompts.get(group, {})
         self.cont.setText(values.get("continue", ""))
         self.start.setPlainText(values.get("new", ""))
+        self.recommend.setText(values.get("recommend", ""))
         self.project_name.setText(values.get("project_name", ""))
         self.instructions.setPlainText(values.get("instructions", ""))
 
@@ -2619,7 +2625,7 @@ class Manager(QMainWindow):
         for row in (
             (("열기 ▾", self.open_menu, "고른 프로필·그룹 열기, 또는 일시 중지가 끝난(돌아온) 계정 일괄 열기"),
              ("사이트 이동", self.go_to_site, "고른 프로필(안 고르면 열린 프로필 창 전체)을 같은 주소로 보낸다. 지금 탭을 바꾸거나 새 탭으로 연다."),
-             ("일괄 입력", self.broadcast, "열린 창(고른 프로필이 있으면 그 창들)의 커서 위치에 같은 글·특수 키를 넣는다."),
+             ("일괄 입력 ▾", self.broadcast_menu, "직접 입력·전송 또는 일시 중지 제외 3가지 일괄 진행(새 채팅 / 계속 / 추천대로)을 고른다."),
              ("일괄 닫기 ▾", self.close_menu, "고른 프로필·전체 창 닫기, 일시 중지된 창만 닫기, 시간 다 된 창 닫기를 고른다."),
              ("탭 정리 ▾", self.tab_menu, "다른 탭 닫기 / 오른쪽 탭 닫기 / 왼쪽 탭 닫기를 여러 창에 한꺼번에. 창 전환 없음.")),
             (("그룹 추가", self.add_group, "새 그룹. 이름은 그룹을 고르고 F2 로 바꾼다."),
@@ -3783,6 +3789,16 @@ class Manager(QMainWindow):
             self.close_now(targets)
 
     # ───── 일괄 입력 ─────
+    def broadcast_menu(self, *_):
+        menu = QMenu(self)
+        menu.addAction("직접 입력·전송…", self.broadcast)
+        menu.addSeparator()
+        menu.addAction("① 새 채팅 — 그룹 프롬프트 (일시 중지 제외)", lambda: self.run_group_mode("new"))
+        menu.addAction("② 계속 진행 — 최근 대화 (일시 중지 제외)", lambda: self.run_group_mode("continue"))
+        menu.addAction("③ 추천대로 진행 — 선택지 맡긴 창 (일시 중지 제외)", lambda: self.run_group_mode("recommend"))
+        button = self.sender()
+        menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if isinstance(button, QPushButton) else QCursor.pos())
+
     def broadcast(self, *_, targets: list[int] | None = None):
         if targets is None:
             chosen = set(self.selected_profiles())
@@ -4713,10 +4729,12 @@ class Manager(QMainWindow):
             )
             close_act.setEnabled(bool(hwnds))
             menu.addSeparator()
-            menu.addAction("이 그룹: 이전 작업 이어서",
-                           lambda: self.run_group_mode("continue", targets=self.work_windows(f"group:{group}")))
-            menu.addAction("이 그룹: 새로 진행(새 채팅 + 시작 프롬프트)",
-                           lambda: self.run_group_mode("new", targets=self.work_windows(f"group:{group}")))
+            menu.addAction("이 그룹: ① 새 채팅 (프롬프트)",
+                           lambda g=group: self.run_group_mode("new", targets=self.work_windows(f"group:{g}")))
+            menu.addAction("이 그룹: ② 계속 진행 (최근 대화)",
+                           lambda g=group: self.run_group_mode("continue", targets=self.work_windows(f"group:{g}")))
+            menu.addAction("이 그룹: ③ 추천대로 진행",
+                           lambda g=group: self.run_group_mode("recommend", targets=self.work_windows(f"group:{g}")))
             menu.addAction("이 그룹 지침·프롬프트 설정…", lambda g=group: self.edit_group_prompts(current=g))
             menu.addAction("이 그룹에 저장된 프로젝트 지침 적용…", lambda g=group: self.apply_group_instructions(g))
             menu.addSeparator()
@@ -4841,8 +4859,9 @@ class Manager(QMainWindow):
         menu.addAction("현재 작업 이름(T19 등)으로 대화 제목 바꾸기…", self.rename_chats_by_task)
         menu.addAction("시작 페이지(onStartup)·테마 일괄 설정…", self.open_startup_settings)
         menu.addSeparator()
-        menu.addAction("이전 작업 이어서 (고른 그룹·프로필: 맨 위 프로젝트의 최근 대화)", lambda: self.run_group_mode("continue"))
-        menu.addAction("새로 진행 (고른 그룹·프로필: 같은 프로젝트에 새 채팅 + 그룹 시작 프롬프트)", lambda: self.run_group_mode("new"))
+        menu.addAction("① 새 채팅 — 그룹 프롬프트 (일시 중지 제외)", lambda: self.run_group_mode("new"))
+        menu.addAction("② 계속 진행 — 최근 대화 (일시 중지 제외)", lambda: self.run_group_mode("continue"))
+        menu.addAction("③ 추천대로 진행 — 선택지 맡긴 창 (일시 중지 제외)", lambda: self.run_group_mode("recommend"))
         menu.addAction("그룹별 지침·프롬프트 설정…", self.edit_group_prompts)
         menu.addAction("메모 계정 추가… (크롬 프로필 없는 ChatGPT 등)", self.add_memo_account)
         button = self.sender()
@@ -4960,19 +4979,35 @@ class Manager(QMainWindow):
                                   initial_body=body, initial_project=values.get("project_name", ""))
 
     def run_group_mode(self, mode: str, targets: list[int] | None = None):
-        """mode='continue': 맨 위 프로젝트의 가장 최근 대화에서 '계속'·'다시 시도'를 누르거나 그룹의 이어서 보낼 말 + Enter.
-        mode='new': 맨 위 프로젝트 페이지 입력칸에 그룹 시작 프롬프트 + Enter(새 채팅)."""
+        """일시 중지·제외 프로필을 건너뛰고 3가지 일괄 진행:
+        mode='new': 그룹 설정 프로젝트에서 새 채팅을 열어 시작 프롬프트 붙여넣기+전송
+        mode='continue': 기존 프로젝트의 가장 최근 대화에서 '계속'·'다시 시도' 또는 이어서 보낼 말
+        mode='recommend': 선택지를 맡긴('내 답 필요' 또는 대기) 대화에 추천대로 진행."""
         windows, scope = self.target_windows(targets)
-        windows = [h for h in windows if self.windows[h]["folder"]]
+        windows = [h for h in windows if self.windows[h]["folder"]
+                   and not self.is_hard_pause(self.windows[h]["key"])
+                   and not self.is_claude_excluded(self.windows[h]["key"])]
+        if mode == "recommend":
+            need_reply = [h for h in windows if self.replies.get(h, {}).get("status") == "내 답 필요"]
+            if need_reply:
+                windows = need_reply
+            else:
+                windows = [h for h in windows if self.replies.get(h, {}).get("status") != "답하는 중"]
         if not windows:
-            QMessageBox.information(self, "그룹 진행", "대상 창이 없습니다(트리에서 그룹을 고르세요).")
+            QMessageBox.information(self, "일괄 진행", "진행할 대상 창이 없습니다(일시 중지·제외 창은 건너뜁니다).")
             return
         prompts = self.cfg.get("group_prompts", {})
         group_of = {h: self.group_of(self.windows[h]["key"]) or UNGROUPED for h in windows}
-        text_of = {}
+        text_of, project_of = {}, {}
         for h in windows:
             values = prompts.get(group_of[h], {})
-            text_of[h] = (values.get("continue") or "다음") if mode == "continue" else values.get("new", "")
+            project_of[h] = values.get("project_name", "")
+            if mode == "continue":
+                text_of[h] = values.get("continue") or "다음"
+            elif mode == "recommend":
+                text_of[h] = values.get("recommend") or "추천하는 방식으로 진행해 주세요"
+            else:
+                text_of[h] = values.get("new", "")
         missing = sorted({group_of[h] for h in windows if not text_of[h]})
         if missing:
             QMessageBox.information(self, "새로 진행", f"시작 프롬프트가 없는 그룹: {', '.join(missing)}\n먼저 적어 주세요.")
@@ -4984,11 +5019,14 @@ class Manager(QMainWindow):
             counts[group_of[h]] = counts.get(group_of[h], 0) + 1
         lines = [f"{g} — 창 {n}개: " + text_of[next(h for h in windows if group_of[h] == g)].replace("\n", " ")[:60]
                  for g, n in counts.items()]
-        what = ("맨 위 프로젝트의 가장 최근 대화로 들어가 '" + "'·'".join(self.cfg["auto_click_names"]) +
-                "' 단추가 있으면 누르고, 없으면 아래 말을 보냅니다(답하는 중인 창은 그대로 둠)."
-                if mode == "continue" else "맨 위 프로젝트에서 새 채팅을 열며 아래 시작 프롬프트를 보냅니다.")
-        if QMessageBox.question(self, "이전 작업 이어서" if mode == "continue" else "새로 진행",
-                                f"{scope}\n{what}\n\n" + "\n".join(lines) +
+        titles = {"new": "① 새 채팅 일괄 진행", "continue": "② 계속 일괄 진행", "recommend": "③ 추천대로 일괄 진행"}
+        whats = {
+            "new": "그룹 설정 프로젝트에서 새 채팅을 열며 시작 프롬프트를 보냅니다.",
+            "continue": "기존 프로젝트의 가장 최근 대화로 들어가 '" + "'·'".join(self.cfg["auto_click_names"]) + "' 단추가 있으면 누르고, 없으면 아래 말을 보냅니다.",
+            "recommend": "선택지를 맡긴 대화에 추천대로 진행하도록 아래 말을 보냅니다.",
+        }
+        if QMessageBox.question(self, titles.get(mode, "일괄 진행"),
+                                f"{scope} (일시 중지 제외 {len(windows)}개)\n{whats[mode]}\n\n" + "\n".join(lines) +
                                 "\n\n메시지가 실제로 보내집니다. 창이 하나씩 앞으로 오니 그동안 마우스·키보드를 쓰지 마세요.") \
                 != QMessageBox.StandardButton.Yes:
             return
@@ -5001,7 +5039,19 @@ class Manager(QMainWindow):
                     break
                 label = self.label(hwnd)
                 try:
-                    url, why = self.reach_project(hwnd, "", {}, force_list=True)
+                    if mode == "recommend" and "claude.ai/chat/" in (page_url(hwnd) or ""):
+                        dismiss_popups(hwnd)
+                        if is_streaming(hwnd):
+                            done.append(f"{label} — 답하는 중이라 그대로 둠")
+                            continue
+                        hit = find_input(hwnd)
+                        if hit and type_and_send(hwnd, hit[0], text_of[hwnd]):
+                            done.append(f"{label} — 추천대로 보냄")
+                        else:
+                            failed.append(f"{label} — 입력칸에 못 넣음")
+                        continue
+                    pname = project_of[hwnd]
+                    url, why = self.reach_project(hwnd, pname, {}, force_list=not bool(pname))
                     if not url:
                         failed.append(f"{label} — {why}")
                         continue
@@ -5028,10 +5078,11 @@ class Manager(QMainWindow):
                     if is_streaming(hwnd):
                         done.append(f"{label} — 답하는 중이라 그대로 둠")
                         continue
-                    clicked = auto_click_once(hwnd, self.cfg["auto_click_names"])
-                    if clicked:
-                        done.append(f"{label} — '{clicked}' 누름")
-                        continue
+                    if mode == "continue":
+                        clicked = auto_click_once(hwnd, self.cfg["auto_click_names"])
+                        if clicked:
+                            done.append(f"{label} — '{clicked}' 누름")
+                            continue
                     hit = find_input(hwnd)
                     if hit and type_and_send(hwnd, hit[0], text_of[hwnd]):
                         done.append(f"{label} — '{text_of[hwnd][:20]}' 보냄 ({chat[1][:20]})")
@@ -5045,7 +5096,7 @@ class Manager(QMainWindow):
             if old_clip is not None:
                 set_clipboard(old_clip)
             activate(int(self.winId()))
-        automation_log("이전 작업 이어서" if mode == "continue" else "새로 진행",
+        automation_log(titles.get(mode, mode),
                        [f"성공 {x}" for x in done] + [f"실패 {x}" for x in failed])
         QMessageBox.information(self, "그룹 진행", f"{len(done)}개 창 처리.\n\n" + "\n".join(done[:15]) +
                                 (f"\n\n안 된 곳:\n" + "\n".join(failed) if failed else ""))

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import sys
@@ -219,6 +220,32 @@ def validate(data: dict, pages: list[str], expected: int | None, page_offset: in
     return issues
 
 
+def guide_root_path(pdf: pathlib.Path, root: pathlib.Path | None) -> str:
+    """진도표에 적을 PDF 경로. 지도서 폴더(GUIDE_ROOT) 아래면 `%GUIDE_ROOT%\\…` 로 적어 PC 마다 위치가 달라도 맞게 한다."""
+    try:
+        if root is not None:
+            rel = pathlib.Path(pdf).resolve().relative_to(pathlib.Path(root).resolve())
+            return "%GUIDE_ROOT%\\" + "\\".join(rel.parts)
+    except ValueError:
+        pass
+    return str(pdf)
+
+
+def page_ranges(data: dict, last_page: int, pdf_path: str) -> list[dict]:
+    """차시마다 원본 PDF 의 시작·끝 쪽 — 진도표 `pdf파일`·`시작페이지`·`끝페이지` 에 그대로 넣는 값(PDF 는 자르지 않는다).
+
+    끝 쪽 = 다음 차시 시작 쪽 - 1, 마지막 차시는 분석한 마지막 쪽. validate() 를 통과한 결과에만 쓴다.
+    """
+    lessons = data["lessons"]
+    rows = []
+    for i, lesson in enumerate(lessons):
+        first = int(lesson["from"])
+        end = int(lessons[i + 1]["start_page"]) - 1 if i + 1 < len(lessons) else last_page
+        rows.append({"from": first, "to": int(lesson.get("to", first)), "title": str(lesson.get("title", "")),
+                     "pdf파일": pdf_path, "시작페이지": int(lesson["start_page"]), "끝페이지": end})
+    return rows
+
+
 def make_markdown(subject: str, unit: str, data: dict, pages: list[str], page_offset: int = 0) -> str:
     rows: list[str] = [f"# [{subject} {unit}] 지도서 소스", ""]
     overview = data.get("overview") or {}
@@ -322,6 +349,11 @@ def main() -> int:
     source = out / f"{assistant.safe_name(a.unit)}.md"
     source.write_text(make_markdown(a.subject, a.unit, data, pages, page_offset), encoding="utf-8")
     print(f"차시 소스 {len(data['lessons'])}개 생성: {source}")
+    ranges_path = out / "page_ranges.json"
+    guide_root = os.environ.get("GUIDE_ROOT")
+    ranges_path.write_text(json.dumps(page_ranges(data, end_page, guide_root_path(pdf, pathlib.Path(guide_root) if guide_root else None)),
+                                      ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"진도표에 넣을 쪽 범위: {ranges_path}")
     if a.publish_to_assistant:
         target_dir = assistant.NOTEBOOKLM / assistant.safe_name(a.subject)
         target_dir.mkdir(parents=True, exist_ok=True)

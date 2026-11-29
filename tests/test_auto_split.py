@@ -501,12 +501,15 @@ def test_main_reuse_analysis_writes_markdown_and_publishes(cli, capsys):
     report = json.loads((cli.out / "analysis.json").read_text(encoding="utf-8"))
     assert report["validation_issues"] == [] and report["page_count"] == 6 and report["analysis"]["lessons"][1]["from"] == 2
     assert "차시 소스 3개 생성" in capsys.readouterr().out
+    rows = json.loads((cli.out / "page_ranges.json").read_text(encoding="utf-8"))
+    assert [(r["시작페이지"], r["끝페이지"]) for r in rows] == [(2, 3), (4, 5), (6, 6)]
 
 
 def test_main_reuse_analysis_failing_validation_returns_2_and_writes_no_source(cli, capsys):
     save_analysis(cli.out, detected(starts=(2, 3, 6)))               # 2~3차시가 3쪽에서 시작한다고 잘못 감지
     assert cli("--reuse-analysis", "--publish-to-assistant") == 2
     assert not (cli.out / "1._곱셈.md").exists() and not (cli.tmp / "notebooklm").exists()
+    assert not (cli.out / "page_ranges.json").exists()                # 검증에 걸리면 쪽 범위도 안 만듦
     report = json.loads((cli.out / "analysis.json").read_text(encoding="utf-8"))
     assert any("곱셈구구 익히기" in i for i in report["validation_issues"])
     assert "검토 필요" in capsys.readouterr().out
@@ -516,3 +519,25 @@ def test_main_reuse_analysis_without_saved_file_is_a_usage_error(cli):
     with pytest.raises(SystemExit) as exc:
         cli("--reuse-analysis")
     assert exc.value.code == 2
+
+
+def lessons_data():
+    return {"lessons": [{"from": 1, "to": 1, "title": "곱셈의 뜻", "start_page": 2},
+                        {"from": 2, "to": 3, "title": "곱셈구구 익히기", "start_page": 4},
+                        {"from": 4, "to": 4, "title": "문제 풀이", "start_page": 6}]}
+
+
+def test_page_ranges_end_before_next_lesson_and_last_uses_final_page():
+    rows = az.page_ranges(lessons_data(), 9, "x.pdf")
+    assert [(r["시작페이지"], r["끝페이지"]) for r in rows] == [(2, 3), (4, 5), (6, 9)]
+    assert [(r["from"], r["to"]) for r in rows] == [(1, 1), (2, 3), (4, 4)]
+    assert rows[0]["pdf파일"] == "x.pdf" and rows[1]["title"] == "곱셈구구 익히기"
+
+
+def test_guide_root_path_uses_variable_under_root_and_plain_path_otherwise(tmp_path):
+    pdf = tmp_path / "수학 3-2" / "지도서.pdf"
+    pdf.parent.mkdir()
+    pdf.write_bytes(b"x")
+    assert az.guide_root_path(pdf, tmp_path) == "%GUIDE_ROOT%\\수학 3-2\\지도서.pdf"
+    assert az.guide_root_path(pdf, tmp_path / "other") == str(pdf)
+    assert az.guide_root_path(pdf, None) == str(pdf)

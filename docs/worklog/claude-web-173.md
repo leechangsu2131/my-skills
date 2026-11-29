@@ -61,6 +61,8 @@
 - 2026-11-29 21:58 S8(teacherlesson-guide) PR 올림 — ISSUE-33 남은 것: 시트 행 지운 뒤 붙이기가 실패하면 지운 행을 다시 넣음. 시험 4개·변이 3개 잡음. 다음: 교사 PC 에서 가짜 시트 아닌 실제 시트 확인
 - 2026-11-29 14:00 S8 (teacherlesson-schedule) 시작 (브랜치 task/S8-teacherlesson-schedule-schedule-dupes)
 - 2026-11-29 14:00 S8(teacherlesson-schedule) PR 올림 — ISSUE-9: schedule.py 의 겹친 함수 8개 앞쪽 정의(실행 안 되던 388줄) 삭제, 겹침 막는 시험 1개. 시험 전/후 같음. 다음: 교사 PC 에서 일정 화면·CLI 한 번 열어 보기
+- 2026-11-29 22:21 T119 시작 — 교사가 '추천대로 진행·진행'으로 보류 해제 승인(TASKS 가 아직 '보류'라 직접 잡음). 방과 후 녹음 → personal-daily-intake inbox: day_to_intake.py
+- 2026-11-30 07:13 T119 PR 올림 — 방과 후 녹음 → inbox: day_to_intake.py(줄 단위 중복 방지, done 인식, 이어쓰기 안전). 시험 25·변이 12 잡음·독립 검토 🔴2·🟡6 반영. 다음: 교사 PC 에서 실제 녹음으로 한 번 돌려 inbox 파일 확인, 볼트 daily 백업 경로 확인
 - 2026-11-29 21:34 T118 시작 — 교사가 '추천대로 진행'으로 보류 해제 승인(TASKS 가 아직 '보류'라 도구가 안 내줘 직접 잡음). 쉬는 시간 녹음 지울 후보: day_cleanup.py, 화면 칸, 서버 경로, 시험
 - 2026-11-29 21:41 T118 PR 올림 — 쉬는 시간·점심 지울 후보: day_cleanup.py(후보·보관·지우기, 지우기 직전 길이 재측정), 화면 칸 web/day_cleanup.js, 서버 /api/day-cleanup. Python 29·Node 5, 변이 8개 잡음, 독립 검토 🔴 없음(🟡 6개 반영), 실제 크롬 점검 통과. 다음: 교사 PC 에서 python day_cleanup.py 로 후보 목록 확인(실제 지우기는 교사 확인 뒤)
 - 2026-11-30 07:41 T79 시작 (브랜치 task/T79-push-later)

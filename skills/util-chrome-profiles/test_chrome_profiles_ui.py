@@ -886,15 +886,24 @@ def test_project_ids_bulk_start_url_open_and_edge_title_cleanup(qapp, tmp_path, 
         assert tree_urls["Profile 1"] == f"https://claude.ai/project/{pid1}"
         assert tree_urls["Profile 2"] == f"https://claude.ai/project/{pid2}"
 
-        # 2) '일괄 열기' -> 열린 Profile 1 은 launch_queue 에 담아 새 탭 열기, 닫힌 Profile 2 도 launch_queue 추가
+        # 2) '일괄 열기' -> 이미 해당 프로젝트(pid1)를 보고 있는 Profile 1 은 activate 만 하고 새 탭/새 창 안 엶,
+        # 닫힌 Profile 2 는 새 창(True)으로 launch_queue 추가
         launched = []
+        activated = []
         monkeypatch.setattr(cp.win32gui, "IsWindow", lambda h: h == 501)
-        monkeypatch.setattr(cp, "activate", lambda h: True)
+        monkeypatch.setattr(cp, "activate", lambda h: activated.append(h) or True)
         monkeypatch.setattr(mgr, "launch_next", lambda: launched.extend(mgr.launch_queue))
 
         dlg.open_projects()
-        # 열린 Profile 1 은 launch_queue -> launch_next 로 처리, 닫힌 Profile 2 도 같은 흐름
-        assert any(key == "Profile 1" and url == f"https://claude.ai/project/{pid1}" for key, url, _ in launched)
-        assert any(key == "Profile 2" and url == f"https://claude.ai/project/{pid2}" for key, url, _ in launched)
+        assert 501 in activated
+        assert not any(key == "Profile 1" for key, _, _ in launched)
+        assert ("Profile 2", f"https://claude.ai/project/{pid2}", True) in launched
+
+        # 3) Profile 1 이 다른 페이지에 있을 때는 새 창(True)이 아니라 기존 창에 새 탭(False)으로 엶
+        launched.clear()
+        mgr.launch_queue.clear()
+        monkeypatch.setattr(cp, "page_url", lambda h: "https://claude.ai/chats")
+        dlg.open_projects()
+        assert ("Profile 1", f"https://claude.ai/project/{pid1}", False) in launched
     finally:
         mgr.close()

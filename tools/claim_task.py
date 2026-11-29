@@ -53,6 +53,7 @@ ISSUE_TASK = "S8"
 PUSH_FAILED = 3  # claim_new 안에서만: 못 올려 원래 자리로 돌아감 → --next 는 다음 후보로(밖으로는 1)
 BUNDLE = ("teacherlesson-assistant", "util-notebooklm", "teacherlesson-guide", "teacherlesson-schedule",
           "teacherlesson-from-neis")  # TASKS.md 맨 위 ★ 수업 비서 묶음
+LOCAL_ONLY_SKILLS = {"util-chrome-profiles"}  # 교사 PC 로컬 작업자(--grade P: Claude Code·Antigravity·Codex·bizcoder) 전용
 RECENT_DAYS = 14
 
 
@@ -485,8 +486,8 @@ def run_next(a) -> int:
     r = _pick(a, t_plans, ("takeover", "free"))
     if r is not None:
         return r
-    # 3) S8 — 순위대로 하나씩 평가(첫 후보가 비면 바로 잡음)
-    ranked = rank_skills()[:12]
+    # 3) S8 — 순위대로 하나씩 평가(첫 후보가 비면 바로 잡음). R 등급은 교사 PC 전용 스킬을 건너뜀
+    ranked = [x for x in rank_skills() if a.grade == "P" or x["skill"] not in LOCAL_ONLY_SKILLS][:12]
     if ranked:
         print(f"TASKS 에 고를 '열림' 일이 없어요 → {ISSUE_TASK}: 열린 이슈가 있는 스킬 하나를 맡아요"
               "(수업 비서 묶음 먼저, 그다음 열린 이슈·최근 커밋이 많은 스킬).")
@@ -504,7 +505,8 @@ def show_skills() -> int:
     ranked = rank_skills()
     print(f"S8 후보 스킬(열린 이슈 · 최근 {RECENT_DAYS}일 커밋) — 위에서부터 고름")
     for i, x in enumerate(ranked, 1):
-        print(f"{i:>2}. {'★ ' if x['bundle'] else '  '}{x['skill']}  이슈 {x['issues']} · 커밋 {x['recent']}")
+        pc = "  [PC 전용]" if x["skill"] in LOCAL_ONLY_SKILLS else ""
+        print(f"{i:>2}. {'★ ' if x['bundle'] else '  '}{x['skill']}  이슈 {x['issues']} · 커밋 {x['recent']}{pc}")
     return 0
 
 
@@ -551,6 +553,9 @@ def main(argv: list[str] | None = None) -> int:
     if number.startswith("S") and not a.skill:
         print("상시 일(S)은 --skill <스킬 이름> 으로 무엇을 하는지 정해야 해요(겹침 확인용).")
         return 2
+    if a.skill in LOCAL_ONLY_SKILLS and a.grade == "R":
+        print(f"❌ {a.skill} 는 교사 PC 로컬 작업자(--grade P: Claude Code·Antigravity·Codex·bizcoder) 전용 스킬이에요. 클로드 웹 등 R 등급에서는 잡지 마세요.")
+        return 1
     if not a.check and not (a.desc and a.name):
         print("잡으려면 브랜치 설명과 --name 이 필요해요. 확인만 하려면 --check.")
         return 2

@@ -409,3 +409,17 @@ def test_mine_s8_comes_before_new_t_task_and_works_from_subfolder(issue_repos):
     assert "S8 는 이미 w1 가 잡은 일" in out, out
     out = claim(b / "docs", "--skills").stdout
     assert "teacherlesson-assistant" in out and "이슈 1 " in out, out  # 옮김 제목은 세지 않음
+
+
+def test_local_only_skill_skipped_for_r_grade_and_allowed_for_p(tmp_path):
+    """util-chrome-profiles 는 --grade R(클로드 웹 등)에서 건너뛰고, --grade P(교사 PC 로컬 IDE/CLI)만 잡는다."""
+    r = make_issue_repo(tmp_path, [("util-chrome-profiles", 5, "개발"), ("admin-a", 1, "운영")])
+    # R 등급 --next 는 util-chrome-profiles 를 건너뛰고 admin-a 를 고른다
+    res_r = claim(r["a"], "--next", "--name", "claude-web-1")
+    assert res_r.returncode == 0 and "S8 (admin-a)" in res_r.stdout, res_r.stdout
+    # R 등급에서 --skill util-chrome-profiles 직접 지정도 막는다
+    res_direct = claim(r["b"], "S8", "fix", "--skill", "util-chrome-profiles", "--name", "claude-web-1")
+    assert res_direct.returncode == 1 and "로컬 작업자" in res_direct.stdout, res_direct.stdout
+    # P 등급 --next 는 util-chrome-profiles 를 잡을 수 있다
+    res_p = claim(r["b"], "--next", "--grade", "P", "--name", "ag-1")
+    assert res_p.returncode == 0 and "S8 (util-chrome-profiles)" in res_p.stdout, res_p.stdout

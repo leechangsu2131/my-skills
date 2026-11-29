@@ -63,3 +63,4 @@
 - 2026-11-29 08:50 S2 PR 올림 — #203(T113)·#216(S4 문서) 검토 둘 다 🟢(`docs/reviews/task-PR203-216-t113-schedule-docs.md`): #203 시험 10개·변이 2곳 잡음·진짜 브라우저 6항목, #216 문서 주장 6가지를 코드로 확인
 - 2026-11-29 13:26 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-2)
 - claude-web-yi2131@naver: 2026-11-29 13:26 S8(teacherlesson-guide) PR 올림 — mapper 시험 윈도우 경로 2개 고침 + CI 에 mapper 추가, 깨끗한 가상환경 42 통과
+- claude-web-yi2131@naver: 2026-11-29 22:22 S8(teacherlesson-from-neis) PR 올림(새 브랜치 task/S8-ci-node-tests, 앞 브랜치는 남의 일지가 섞여 충돌) — CI 에 node-tests 칸 추가

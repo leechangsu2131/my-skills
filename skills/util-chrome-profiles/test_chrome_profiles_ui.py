@@ -169,8 +169,20 @@ def test_prioritize_claude_hwnds_and_bg_tab(qapp, tmp_path, monkeypatch):
         mgr.on_texts({10: {"text": "", "chat": None, "clicked": None, "claude_tab": "Claude - 프로젝트"}})
         assert mgr.windows[10]["claude_tab"] == "Claude - 프로젝트"
         item = mgr.profile_items()[0]
-        _, tip = mgr.column_state(item, "Profile 1")
+        monkeypatch.setattr(cp, "win_title", lambda h: "Google - Chrome")
+        state, tip = mgr.column_state(item, "Profile 1")
+        assert state == "💬 클로드(탭)"
         assert "백그라운드 클로드 탭: Claude - 프로젝트" in tip
+
+        # 제목은 Claude 인데 아직 본문을 못 읽었거나 메시지 없음이어도 빈칸 대신 '💬 클로드' 표시
+        monkeypatch.setattr(cp, "win_title", lambda h: "Claude - Chrome")
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        mgr.windows[10]["claude_tab"] = None
+        state2, _ = mgr.column_state(item, "Profile 1")
+        assert state2 == "💬 클로드"
+
+        mgr.update_reply(10, {"messages": [], "streaming": False})
+        assert mgr.column_state(item, "Profile 1")[0] == "💬 클로드"
     finally:
         mgr.close()
 

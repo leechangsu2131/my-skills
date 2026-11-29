@@ -2509,6 +2509,7 @@ class Manager(QMainWindow):
         self.cfg.setdefault("pause_done", {})   # 이미 알린 일시 중지 줄(같은 안내가 남아 있어도 내일 시각으로 다시 적지 않게)
         self.cfg.setdefault("project_ids", {})  # {sid: {프로젝트이름: uuid}}
         self.cfg.setdefault("tags", {})         # {sid: ["투자", ...]}
+        self.cfg.setdefault("memo_accounts", {})  # {"memo:1": "이메일/메모"} (크롬 프로필 없는 계정)
         self.cfg.setdefault("claude_excluded", [])  # 클로드 스캔·자동화에서 완전히 제외할 sid 목록
         self.cfg.setdefault("quota_pauses", {})
         for svc in QUOTA_SERVICES:
@@ -2775,15 +2776,29 @@ class Manager(QMainWindow):
         raw = self.cfg.get("tags", {}).get(self.sid(key), [])
         return [str(t).strip() for t in raw if str(t).strip()]
 
+    def is_memo(self, key: str | None) -> bool:
+        return bool(key and key.startswith("memo:"))
+
     def profile_display_name(self, folder: str) -> str:
-        base = self.profiles[folder]
+        if self.is_memo(folder):
+            base = f"📝 {self.cfg.get('memo_accounts', {}).get(folder, folder)}"
+        else:
+            base = self.profiles.get(folder, folder)
         tags = self.profile_tags(folder)
         return f"({', '.join(tags)}) {base}" if tags else base
 
     def profile_item(self, folder: str) -> QTreeWidgetItem:
-        item = QTreeWidgetItem([self.profile_display_name(folder), "", "", self.cfg["start_url"].get(folder, ""), "", ""])
+        memo = self.is_memo(folder)
+        item = QTreeWidgetItem([
+            self.profile_display_name(folder),
+            "-" if memo else "",
+            "",
+            "" if memo else self.cfg["start_url"].get(folder, ""),
+            "",
+            "",
+        ])
         item.setData(0, ROLE, folder)
-        item.setToolTip(0, folder)
+        item.setToolTip(0, "크롬 프로필 없는 메모 계정" if memo else folder)
         item.setFlags((item.flags() | DRAG) & ~DROP & ~EDIT)
         return item
 
@@ -2791,13 +2806,18 @@ class Manager(QMainWindow):
         self.building = True
         try:
             seen = set()
+            memos = self.cfg.get("memo_accounts", {})
             for group in self.cfg.get("groups", []):
                 parent = self.group_item(group["name"])
                 for folder in group["profiles"]:
-                    if folder in self.profiles and folder not in seen:
+                    if (folder in self.profiles or folder in memos) and folder not in seen:
                         parent.addChild(self.profile_item(folder))
                         seen.add(folder)
             for folder in self.profiles:  # 새로 생긴 프로필은 미분류로
+                if folder not in seen:
+                    self.group_item(UNGROUPED).addChild(self.profile_item(folder))
+                    seen.add(folder)
+            for folder in memos:
                 if folder not in seen:
                     self.group_item(UNGROUPED).addChild(self.profile_item(folder))
         finally:
@@ -2942,7 +2962,7 @@ class Manager(QMainWindow):
             return self.key_of_sid[sid]
         if sid in self.profile_info and (self.cfg_version < 2 or self.profile_info[sid]["sid"] == sid):
             return sid   # 예전(폴더 이름) 설정을 이 PC 에서 처음 옮길 때, 또는 로그인 안 한 프로필
-        if sid.startswith(("group:", "@")):
+        if sid.startswith(("group:", "@", "memo:")):
             return sid
         return None
 
@@ -3207,6 +3227,72 @@ class Manager(QMainWindow):
             self._inline_timer.timeout.connect(lambda it=item, c=column: self.open_inline_quota_edit(it, c))
             self._inline_timer.start(220)
 
+    def add_memo_account(self, *_, group: str | None = None):
+        """크롬 프로필 없이 이메일·메모만으로 코덱스/안티그래비티 사용기간을 관리할 항목을 추가한다."""
+        text, ok = QInputDialog.getText(
+            self, "메모 계정 추가",
+            "크롬 프로필 없는 계정(이메일 또는 이름)을 입력하세요\n(여러 개를 한꺼번에 넣으려면 쉼표로 구분):",
+        )
+        if not ok or not text.strip():
+            return
+        names = [n.strip() for n in text.split(",") if n.strip()]
+        if not names:
+            return
+        target_group = group
+        if not target_group:
+            sel = self.tree.selectedItems()
+            if sel:
+                it = sel[0]
+                target_group = it.parent().text(0) if it.data(0, ROLE) and it.parent() else (
+                    it.text(0) if not it.data(0, ROLE) and it is not self.other_group else None)
+        parent = self.group_item(target_group or UNGROUPED)
+        memos = self.cfg.setdefault("memo_accounts", {})
+        self.building = True
+        try:
+            for nm in names:
+                idx = 1
+                while f"memo:{idx}" in memos:
+                    idx += 1
+                mkey = f"memo:{idx}"
+                memos[mkey] = nm
+                parent.addChild(self.profile_item(mkey))
+        finally:
+            self.building = False
+        self.save()
+        self.refresh_work(time.time())
+
+    def edit_memo_account(self, key: str):
+        if not self.is_memo(key):
+            return
+        cur = self.cfg.get("memo_accounts", {}).get(key, "")
+        text, ok = QInputDialog.getText(self, "메모 계정 이름 수정", "이메일 또는 메모 이름:", text=cur)
+        if not ok or not text.strip():
+            return
+        self.cfg["memo_accounts"][key] = text.strip()
+        self.save()
+        self.refresh_work(time.time())
+
+    def remove_memo_accounts(self, keys: list[str]):
+        mkeys = [k for k in keys if self.is_memo(k)]
+        if not mkeys:
+            return
+        if QMessageBox.question(self, "메모 계정 삭제", f"고른 메모 계정 {len(mkeys)}개를 지울까요?") != QMessageBox.StandardButton.Yes:
+            return
+        memos = self.cfg.get("memo_accounts", {})
+        for k in mkeys:
+            memos.pop(k, None)
+            for svc in QUOTA_SERVICES:
+                self.cfg["quota_pauses"][svc].pop(k, None)
+            self.cfg.get("tags", {}).pop(k, None)
+        self.building = True
+        try:
+            for it in self.profile_items():
+                if it.data(0, ROLE) in mkeys and it.parent():
+                    it.parent().removeChild(it)
+        finally:
+            self.building = False
+        self.save()
+
     # ───── 창 열기 ─────
     def on_double_click(self, item, column):
         self._inline_timer.stop()
@@ -3216,6 +3302,9 @@ class Manager(QMainWindow):
         if column in QUOTA_COLS:
             self.toggle_quota_pause([key], QUOTA_COLS[column])
             return
+        if self.is_memo(key):
+            self.edit_memo_account(key)
+            return
         self.open_profiles([key])
 
     def open_selected(self, *_):
@@ -3224,6 +3313,8 @@ class Manager(QMainWindow):
     def open_profiles(self, folders):
         force_new = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
         for folder in folders:
+            if self.is_memo(folder):
+                continue
             existing = [h for h, st in self.windows.items() if st["key"] == folder]
             if folder.startswith("@"):  # 기타 창은 새로 띄울 수 없어 앞으로만
                 if existing:
@@ -4086,7 +4177,7 @@ class Manager(QMainWindow):
         if name in self.pauses:
             self.cfg["pause_done"][name] = {
                 "text": self.pauses[name].get("text", ""),
-                "until": (now_dt + timedelta(hours=2)).isoformat(timespec="minutes"),
+                "until": (datetime.now() + timedelta(hours=2)).isoformat(timespec="minutes"),
             }
             del self.pauses[name]
             self.save_pauses()
@@ -4153,6 +4244,8 @@ class Manager(QMainWindow):
     def work_label(self, wkey: str) -> str:
         if wkey.startswith("group:"):
             return f"그룹 {wkey[6:]}"
+        if self.is_memo(wkey):
+            return self.cfg.get("memo_accounts", {}).get(wkey, wkey)
         if wkey.startswith("@"):
             return f"기타 · {self.other_name(wkey[1:])}"
         if "acct:" in wkey and wkey not in self.profiles:   # 이 PC 에 없는 계정
@@ -4258,6 +4351,8 @@ class Manager(QMainWindow):
         """'작업' 칸에 붙일 상태 글과 말풍선. 프로필: 가장 급한 상태 하나, 그룹: 상태별 개수."""
         if not wkey:
             return "", ""
+        if self.is_memo(wkey):
+            return "📝 메모", "크롬 프로필 없는 메모 계정 (코덱스·안티그래비티 사용기간 기록용)"
         if not wkey.startswith("group:") and self.is_claude_excluded(wkey):
             return "🚫 제외", "클로드 스캔·자동화 제외 프로필"
         if wkey.startswith("group:"):
@@ -4348,7 +4443,7 @@ class Manager(QMainWindow):
                 item.setForeground(2, QBrush(WORK_ALERT_COLOR) if w and w.get("alerted") else QBrush())
                 if item.data(0, ROLE):
                     key = item.data(0, ROLE)
-                    if key in self.profiles:
+                    if key in self.profiles or self.is_memo(key):
                         item.setText(0, self.profile_display_name(key))
                     for svc, (svc_name, col) in QUOTA_SERVICES.items():
                         qinfo = quota_pause_text(self.cfg["quota_pauses"][svc].get(wkey), now_dt) if wkey else None
@@ -4417,12 +4512,16 @@ class Manager(QMainWindow):
             key = item.data(0, ROLE)
             hwnds = [h for h in sorted(self.windows, key=self.sort_key) if self.windows[h]["key"] == key]
             menu.addSeparator()
-            menu.addAction("열기", lambda k=key: self.open_profiles([k]))
-            close_act = menu.addAction(
-                f"이 프로필 창 닫기 ({len(hwnds)}개)",
-                lambda hs=hwnds: self.confirm_close(hs, "이 프로필의 창"),
-            )
-            close_act.setEnabled(bool(hwnds))
+            if self.is_memo(key):
+                menu.addAction("메모 이름·이메일 수정…", lambda k=key: self.edit_memo_account(k))
+                menu.addAction("메모 계정 삭제", lambda k=key: self.remove_memo_accounts([k]))
+            else:
+                menu.addAction("열기", lambda k=key: self.open_profiles([k]))
+                close_act = menu.addAction(
+                    f"이 프로필 창 닫기 ({len(hwnds)}개)",
+                    lambda hs=hwnds: self.confirm_close(hs, "이 프로필의 창"),
+                )
+                close_act.setEnabled(bool(hwnds))
             menu.addSeparator()
             for svc, (svc_name, _) in QUOTA_SERVICES.items():
                 period = "1달" if svc == "codex" else "1주"
@@ -4450,6 +4549,7 @@ class Manager(QMainWindow):
             menu.addSeparator()
             ren_act = menu.addAction("그룹 이름 바꾸기… (F2)", lambda it=item: self.rename_group(it))
             ren_act.setEnabled(group != UNGROUPED)
+            menu.addAction("이 그룹에 메모 계정 추가… (크롬 없는 ChatGPT 등)", lambda g=group: self.add_memo_account(group=g))
             close_act = menu.addAction(
                 f"이 그룹 창 닫기 ({len(hwnds)}개)",
                 lambda hs=hwnds, g=group: self.confirm_close(hs, f"그룹 '{g}'의 창"),
@@ -4587,6 +4687,7 @@ class Manager(QMainWindow):
         menu.addAction("이전 작업 이어서 (고른 그룹·프로필: 맨 위 프로젝트의 최근 대화)", lambda: self.run_group_mode("continue"))
         menu.addAction("새로 진행 (고른 그룹·프로필: 같은 프로젝트에 새 채팅 + 그룹 시작 프롬프트)", lambda: self.run_group_mode("new"))
         menu.addAction("그룹별 지침·프롬프트 설정…", self.edit_group_prompts)
+        menu.addAction("메모 계정 추가… (크롬 프로필 없는 ChatGPT 등)", self.add_memo_account)
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if button else QCursor.pos())
 

@@ -673,3 +673,37 @@ def test_inline_quota_edit_and_drag_fill(qapp, tmp_path, monkeypatch):
         assert p3.text(4) == ""
     finally:
         mgr.close()
+
+
+def test_memo_accounts_and_codex_quota(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        from PySide6.QtWidgets import QInputDialog
+        grp = mgr.group_item("ChatGPT(메모)")
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("gpt1@example.com, gpt2@example.com", True))
+        mgr.add_memo_account(group="ChatGPT(메모)")
+
+        memos = [it for it in mgr.profile_items() if mgr.is_memo(it.data(0, cp.ROLE))]
+        assert len(memos) == 2
+        m1 = memos[0]
+        mkey = m1.data(0, cp.ROLE)
+        assert m1.text(0) == "📝 gpt1@example.com"
+        assert m1.text(1) == "-"
+        assert mgr.column_state(m1, mkey)[0] == "📝 메모"
+        assert mgr.local_key(mkey) == mkey
+
+        # 메모 계정도 코덱스 갱신일 토글·표시 가능
+        mgr.on_double_click(m1, 4)
+        assert m1.text(4).startswith("⏸ ")
+
+        # 이름 수정 및 삭제
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("gpt1-수정@example.com", True))
+        mgr.edit_memo_account(mkey)
+        assert m1.text(0) == "📝 gpt1-수정@example.com"
+
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+        mgr.remove_memo_accounts([mkey])
+        assert mkey not in mgr.cfg["memo_accounts"]
+        assert grp.childCount() == 1
+    finally:
+        mgr.close()

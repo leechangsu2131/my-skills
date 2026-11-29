@@ -45,3 +45,4 @@
 - 2026-11-29 00:32 S8 (util-notebooklm) 합칠 준비 — ISSUE-004 '여러 PDF 한 번에 find' 완료: 차례로 찾고 따로 저장, 실패해도 계속 후 요약(실패 시 종료 코드 1), 같은 이름 덮어쓰기 방지, 시험 7개 추가(소스 되돌리면 7개 실패 확인, 전체 78개 통과), build_catalog·check_privacy 통과. 못 한 것: 실제 Gemini 시험(교사 PC), ISSUE-003(실제 노트북) 
 - 2026-11-29 03:56 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-3)
 - 2026-11-29 03:59 S8 (teacherlesson-assistant) 합칠 준비 — ISSUE-038 ③ 처리: 학생별 절에서 '학생A가'·'학생A' 를 한 사람으로(정확히 같은 이름이 따로 있을 때만 합쳐 '하은'·'지은' 안 자름). 시험 3개 추가·xfail 1개 제거, 수정 전·변이 소스는 시험이 잡음, 이 스킬 전체 1020 통과·3 xfail, build_catalog·check_privacy 통과. 못 한 것: ①반 명단(위치 확인 필요)·②④메모 규칙은 교사 결정
+- 2026-11-29 11:02 S4 (util-notebooklm) 시작 (브랜치 task/S4-util-notebooklm-docs-vs-code)

@@ -15,3 +15,5 @@
 - 2026-11-29 09:34 진행 — ISSUES.md 백로그에 ISSUE-018(90% 사용 경고와 완전 일시 중지 구분) 추가
 - 2026-11-29 09:36 그만둠 — main에 task/chrome-profiles-backlog-ideas(일괄 닫기 ▾ 드롭다운, ISSUE-014~018 백로그) 합침. py_compile·build_catalog --check·pytest 33개 통과 후 푸시·브랜치 정리 완료
 - 2026-11-29 12:53 합칠 준비 — util-chrome-profiles 를 교사 PC 로컬 작업자(--grade P) 전용으로 제한(tools/claim_task.py LOCAL_ONLY_SKILLS, SKILL.md·ISSUES.md, tests/test_claim_task.py 시험 추가)
+- 2026-11-29 13:00 진행 — ISSUES.md 백로그에 ISSUE-019(chrome://settings/onStartup 시작 페이지 일괄 설정 + 배경·테마 연결) 추가
+- 2026-11-29 13:46 그만둠 — main에 task/claim-task-local-chrome-profiles(util-chrome-profiles 로컬 전용 제한·ISSUE-019) 합침. build_catalog --check, py_compile, pytest 34개 + UI 테스트 4개 통과 확인 후 푸시·브랜치 정리 완료. 다음에는 ISSUE-016/018/019/014 중 교사 선택 항목 진행 가능

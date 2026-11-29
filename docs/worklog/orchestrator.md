@@ -33,3 +33,4 @@
 - 2026-11-29 14:00 claude-web-은정 (교사 요청 '합쳐')·Claude Code 웹 합치는 중
 - 2026-11-29 14:02 claude-web-은정 합치기 끝 — #228~#230(13:14~13:24)·#234·#235(14:00)는 보는 사이 다른 쪽에서 합쳐져 있었음. 내가 합친 것은 #235 후속 수정(c8bc9c47: day_recorder status 에 스피커 기록 줄이 안 나오던 것, 점검표 R-9 겹침 → R-10). 합친 main 확인: 수업 비서 887 통과·1 건너뜀·3 예상 실패(2개 파일 제외), node 시험 실패 0, 자동 검사 17개 성공. task/chrome-profiles-claude-priority-codex-ag(13:58 합칠 준비)는 PC 전용 스킬이라 교사 PC 에 남김
 - 2026-11-29 14:12 lee21 PC·Antigravity 합치는 중
+- 2026-11-29 14:13 lee21 PC·Antigravity 합치기 끝 — 충돌 없는 합칠 준비 2건(task/S8-teacherlesson-assistant-together-start·task/S8-teacherlesson-schedule-schedule-dupes) main 에 합침. 시험: teacherlesson-assistant(test_day_split·test_transcribe) 79 통과, teacherlesson-schedule 145 통과(29 subtests), 카탈로그·개인정보 검사 통과. 합친 원격 브랜치 2개 정리

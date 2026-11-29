@@ -638,3 +638,38 @@ def test_rename_group_migrates_work_and_prompts(qapp, tmp_path, monkeypatch):
         assert "원래그룹" not in mgr.cfg["group_prompts"]
     finally:
         mgr.close()
+
+
+def test_inline_quota_edit_and_drag_fill(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        items = mgr.profile_items()
+        assert len(items) >= 3
+        p1, p2, p3 = items[0], items[1], items[2]
+
+        # 1) 인라인 편집기로 날짜·시간 입력 후 Enter -> 저장
+        mgr.open_inline_quota_edit(p1, 4)
+        ed = mgr._inline_editor
+        assert ed is not None
+        future_str = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d 16:00")
+        ed.setText(future_str)
+        ed.returnPressed.emit()
+        assert p1.text(4).endswith(" 16시")
+
+        # 2) 구글 시트식 드래그 일괄 채우기(p1 -> p3)
+        between = mgr.tree._items_between(p1, p3)
+        assert between == [p1, p2, p3]
+        mgr.apply_quota_fill(p1, between, 4)
+        assert p2.text(4) == p1.text(4)
+        assert p3.text(4) == p1.text(4)
+
+        # 3) 빈칸을 인라인 편집으로 해제 후 드래그 -> 일괄 해제
+        mgr.open_inline_quota_edit(p1, 4)
+        mgr._inline_editor.setText("")
+        mgr._inline_editor.returnPressed.emit()
+        assert p1.text(4) == ""
+        mgr.apply_quota_fill(p1, between, 4)
+        assert p2.text(4) == ""
+        assert p3.text(4) == ""
+    finally:
+        mgr.close()

@@ -620,3 +620,21 @@ def test_profile_tags_display_and_select(qapp, tmp_path, monkeypatch):
         assert p1.text(0) == "계정1"
     finally:
         mgr.close()
+
+
+def test_rename_group_migrates_work_and_prompts(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        from PySide6.QtWidgets import QInputDialog
+        grp = mgr.group_item("원래그룹")
+        mgr.cfg["work"]["group:원래그룹"] = {"start": 100.0, "alert_min": 60, "alerted": False}
+        mgr.cfg["group_prompts"] = {"원래그룹": {"continue": "다음", "instructions": "지침"}}
+
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("새그룹", True))
+        mgr.rename_group(grp)
+        assert grp.text(0) == "새그룹"
+        assert "group:새그룹" in mgr.cfg["work"] and "group:원래그룹" not in mgr.cfg["work"]
+        assert mgr.cfg["group_prompts"]["새그룹"]["instructions"] == "지침"
+        assert "원래그룹" not in mgr.cfg["group_prompts"]
+    finally:
+        mgr.close()

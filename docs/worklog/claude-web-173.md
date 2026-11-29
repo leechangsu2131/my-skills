@@ -65,3 +65,5 @@
 - 2026-11-30 07:13 T119 PR 올림 — 방과 후 녹음 → inbox: day_to_intake.py(줄 단위 중복 방지, done 인식, 이어쓰기 안전). 시험 25·변이 12 잡음·독립 검토 🔴2·🟡6 반영. 다음: 교사 PC 에서 실제 녹음으로 한 번 돌려 inbox 파일 확인, 볼트 daily 백업 경로 확인
 - 2026-11-29 21:34 T118 시작 — 교사가 '추천대로 진행'으로 보류 해제 승인(TASKS 가 아직 '보류'라 도구가 안 내줘 직접 잡음). 쉬는 시간 녹음 지울 후보: day_cleanup.py, 화면 칸, 서버 경로, 시험
 - 2026-11-29 21:41 T118 PR 올림 — 쉬는 시간·점심 지울 후보: day_cleanup.py(후보·보관·지우기, 지우기 직전 길이 재측정), 화면 칸 web/day_cleanup.js, 서버 /api/day-cleanup. Python 29·Node 5, 변이 8개 잡음, 독립 검토 🔴 없음(🟡 6개 반영), 실제 크롬 점검 통과. 다음: 교사 PC 에서 python day_cleanup.py 로 후보 목록 확인(실제 지우기는 교사 확인 뒤)
+- 2026-11-30 07:28 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-assistant-next2)
+- 2026-11-30 07:28 S8 (teacherlesson-assistant) 그만둠 — 열린 이슈를 다시 훑음: 남은 것은 모두 교사 결정(ISSUE-038 이름 가리기 규칙 등)·교사 PC 확인·P 등급(T79 등)뿐이라 R 이 코드로 할 일 없음

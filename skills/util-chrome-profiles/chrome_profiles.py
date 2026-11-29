@@ -4462,6 +4462,10 @@ class Manager(QMainWindow):
                 "text": entry.get("text", ""),
                 "until": (now_dt + timedelta(hours=2)).isoformat(timespec="minutes"),
             }
+            # 다시 돌아온 계정은 returned_handled 에서 제거해 다음 일괄 열기에 포함되게 함
+            handled = self.cfg.setdefault("returned_handled", [])
+            if name in handled:
+                handled.remove(name)
             del self.pauses[name]
             self.save_pauses()
             self.save()
@@ -4814,6 +4818,10 @@ class Manager(QMainWindow):
                 "text": self.pauses[name].get("text", ""),
                 "until": (datetime.now() + timedelta(hours=2)).isoformat(timespec="minutes"),
             }
+            # 수동으로 일시중지를 지워도 returned_handled 에서 제거해 일괄 열기에 포함되게 함
+            handled = self.cfg.setdefault("returned_handled", [])
+            if name in handled:
+                handled.remove(name)
             del self.pauses[name]
             self.save_pauses()
             self.save()

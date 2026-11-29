@@ -83,6 +83,9 @@ jobs:
           - name: teacherlesson-guide-splitter
             dir: skills/teacherlesson-guide/splitter
             requirements: requirements-dev.txt
+          - name: teacherlesson-guide-mapper
+            dir: skills/teacherlesson-guide/mapper
+            requirements: requirements.txt
           - name: personal-carrot
             dir: skills/personal-carrot
             requirements: requirements.txt

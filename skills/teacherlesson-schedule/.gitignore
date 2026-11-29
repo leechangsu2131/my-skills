@@ -2,3 +2,6 @@ generated_rows/
 tmp*/
 _test_*/
 __pycache__/
+
+# 서버가 돌 때마다 쓰는 실행 기록(ISSUE-10) — 저장소에 올리지 않는다
+activity_log.json

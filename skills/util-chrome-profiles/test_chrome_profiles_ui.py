@@ -196,7 +196,9 @@ def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
         headers = [mgr.tree.headerItem().text(i) for i in range(mgr.tree.columnCount())]
-        assert headers == ["그룹 / 프로필", "창", "작업·상태", "시작 URL", "코덱스", "안티그래비티"]
+        assert headers == ["그룹 / 프로필", "창", "작업·상태", "시작 URL", "코덱스", "안티그래비티", "작업자 · 저장소"]
+        # 작업자 칸은 맨 끝 번호(다른 칸 번호 그대로)지만 화면에서는 '창' 바로 뒤에 보인다
+        assert mgr.tree.header().visualIndex(cp.WORKER_COL) == 2
 
         items = mgr.profile_items()
         assert len(items) >= 2

@@ -1765,6 +1765,89 @@ def is_antigravity_auth_url(url: str | None) -> bool:
     return bool(url and "antigravity.google/auth-success" in url.lower())
 
 
+WORKER_COL = 6   # 트리 '작업자 · 저장소' 칸(논리 번호. 화면에서는 '창' 바로 뒤)
+WORKER_NAME = re.compile(r"^\s*\[([^\]\s]{2,60})\]")   # 프로젝트 지침 첫 줄 '[claude-web-163] ← …'
+REPO_KEYWORDS = ["막힘", "PR 올림", "합칠 준비", "합쳐짐", "그만둠", "이어서", "시작"]
+WORK_STATUS = Path(__file__).resolve().parents[2] / "tools" / "work_status.py"
+
+
+def worker_name_in(text: str) -> str | None:
+    m = WORKER_NAME.match(text or "")
+    return m.group(1) if m else None
+
+
+def worker_name_from_page(text: str) -> str | None:
+    """프로젝트 페이지 글에서 오른쪽 '지침' 카드 미리보기 첫 줄의 [이름]."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    for i, line in enumerate(lines[:-1]):
+        if line == "지침":
+            return worker_name_in(lines[i + 1])
+    return None
+
+
+def parse_worklog(md: str) -> dict[str, str]:
+    """work_status.py --md 의 '작업자 일지 마지막 줄' → {작업자 이름: 마지막 줄}."""
+    out: dict[str, str] = {}
+    parts = md.split("**작업자 일지 마지막 줄", 1)
+    if len(parts) < 2:
+        return out
+    for line in parts[1].splitlines()[1:]:
+        line = line.strip()
+        if line.startswith("**"):
+            break
+        m = re.match(r"^- (.+?):\s+(.*)$", line)
+        if m:
+            name, text = m.group(1).strip(), m.group(2).strip()
+            if text.startswith(name + ":"):
+                text = text[len(name) + 1:].strip()
+            out[name] = text
+    return out
+
+
+def short_repo(text: str) -> str:
+    """'2026-11-29 21:41 T118 PR 올림 — …' → 'PR 올림 21:41'(오늘이 아니면 날짜도)."""
+    keyword = next((k for k in REPO_KEYWORDS if k in text), "")
+    m = re.search(r"(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}):(\d{2}))?", text)
+    when = ""
+    if m:
+        day = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+        clock = f"{m.group(4)}:{m.group(5)}" if m.group(4) else ""
+        when = clock if day == time.strftime("%Y-%m-%d") and clock else f"{m.group(2)}-{m.group(3)} {clock}".strip()
+    return " ".join(t for t in (keyword or "일지", when) if t)
+
+
+class RepoStatusReader(QObject):
+    """work_status.py 를 다른 스레드에서 돌려 작업자별 마지막 일지를 알려 준다(인터넷으로 받지는 않음 — 지금 폴더 기준)."""
+    done = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.busy = False
+
+    def start(self) -> None:
+        if self.busy or not WORK_STATUS.is_file():
+            return
+        self.busy = True
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        result: dict[str, str] = {}
+        try:
+            env = dict(os.environ, PYTHONIOENCODING="utf-8")
+            exe = Path(sys.executable)
+            if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").exists():
+                exe = exe.with_name("python.exe")
+            out = subprocess.run([str(exe), str(WORK_STATUS), "--md"], capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", timeout=120, cwd=str(WORK_STATUS.parents[1]), env=env,
+                                 creationflags=0x08000000)   # CREATE_NO_WINDOW
+            result = parse_worklog(out.stdout or "")
+        except Exception:
+            pass
+        finally:
+            self.busy = False
+            self.done.emit(result)
+
+
 class TextScanner(QObject):
     """창들의 페이지 글을 다른 스레드에서 읽어 {hwnd: 글} 로 알려 준다(화면이 멈추지 않게)."""
     done = Signal(object)
@@ -2610,7 +2693,7 @@ class Tree(QTreeWidget):
         super().__init__()
         self.on_drop = on_drop
         self.setIndentation(14)
-        self.setHeaderLabels(["그룹 / 프로필", "창", "작업·상태", "시작 URL", "코덱스", "안티그래비티"])
+        self.setHeaderLabels(["그룹 / 프로필", "창", "작업·상태", "시작 URL", "코덱스", "안티그래비티", "작업자 · 저장소"])
         self.setItemDelegateForColumn(0, ProfileNameDelegate(self))
         self.setColumnWidth(0, 240)
         self.setColumnWidth(1, 34)
@@ -2618,6 +2701,8 @@ class Tree(QTreeWidget):
         self.setColumnWidth(3, 110)
         self.setColumnWidth(4, 105)
         self.setColumnWidth(5, 105)
+        self.setColumnWidth(WORKER_COL, 170)
+        self.header().moveSection(self.header().visualIndex(WORKER_COL), 2)   # 보이는 자리만 '창' 뒤로
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setEditTriggers(QAbstractItemView.EditTrigger.EditKeyPressed)  # 이름 바꾸기는 F2 로만
@@ -2733,6 +2818,10 @@ class Manager(QMainWindow):
         self.cfg.setdefault("returned_pauses", {})  # {sid: {"url": str, "at": iso}}
         self.cfg.setdefault("returned_handled", []) # 이미 열었거나 비운 sid 목록
         self.cfg.setdefault("tags", {})         # {sid: ["투자", ...]}
+        self.cfg.setdefault("worker_names", {})  # {sid: "claude-web-163"} — 프로젝트 지침 첫 줄의 [이름]
+        self.repo_status: dict[str, str] = {}    # 작업자 이름 → 마지막 일지 줄(work_status.py)
+        self.repo_reader = RepoStatusReader()
+        self.repo_reader.done.connect(self.on_repo_status)
         self.cfg.setdefault("memo_accounts", {})  # {"memo:1": "이메일/메모"} (크롬 프로필 없는 계정)
         self.cfg.setdefault("claude_excluded", [])  # 클로드 스캔·자동화에서 완전히 제외할 sid 목록
         self.cfg.setdefault("quota_pauses", {})
@@ -2979,6 +3068,10 @@ class Manager(QMainWindow):
         self.scan_timer = QTimer(self)
         self.scan_timer.timeout.connect(self.start_scan)
         self.scan_timer.start(20_000)
+        self.repo_timer = QTimer(self)
+        self.repo_timer.timeout.connect(self.repo_reader.start)
+        self.repo_timer.start(10 * 60_000)   # 저장소 현황은 10분마다
+        QTimer.singleShot(5000, self.repo_reader.start)
         QTimer.singleShot(3000, self.start_scan)
         self.monitor_timer = QTimer(self)
         self.monitor_timer.timeout.connect(self.monitor)
@@ -4221,6 +4314,9 @@ class Manager(QMainWindow):
                 self.statusBar().showMessage(f"{self.label(hwnd)}: {message}", 15000)
             st["claude_tab"] = result.get("claude_tab")
             text = result.get("text")
+            found_name = worker_name_from_page(text or "")
+            if found_name and st["folder"]:
+                self.set_worker_name(st["key"], found_name)
             if self.reply_box.isChecked():
                 self.update_reply(hwnd, result.get("chat"), has_text=bool((text or "").strip()))
             key = st["key"]
@@ -4415,8 +4511,103 @@ class Manager(QMainWindow):
         self.save()
         self.update_pause_summary(datetime.now())
 
+    # ───── 작업자 이름표 · 저장소 현황 ─────
+    def set_worker_name(self, key: str, name: str | None) -> None:
+        names = self.cfg.setdefault("worker_names", {})
+        sid = self.sid(key)
+        if name and names.get(sid) != name:
+            names[sid] = name
+            self.save()
+        elif not name and sid in names:
+            names.pop(sid)
+            self.save()
+
+    def worker_name(self, key: str | None) -> str | None:
+        return self.cfg.get("worker_names", {}).get(self.sid(key)) if key else None
+
+    def on_repo_status(self, result: dict):
+        if result:
+            self.repo_status = result
+
+    def worker_column(self, item: QTreeWidgetItem) -> tuple[str, str, bool]:
+        """'작업자 · 저장소' 칸: 프로필은 '이름 · PR 올림 21:41', 그룹은 '작업자 n명'. (글, 말풍선, 막힘?)"""
+        key = item.data(0, ROLE)
+        if not key:
+            if item is self.other_group:
+                return "", "", False
+            names = [self.worker_name(item.child(i).data(0, ROLE)) for i in range(item.childCount())]
+            names = [n for n in names if n]
+            blocked = [n for n in names if "막힘" in self.repo_status.get(n, "")]
+            text = f"작업자 {len(names)}명" + (f" · 막힘 {len(blocked)}" if blocked else "") if names else ""
+            return text, ", ".join(names), bool(blocked)
+        name = self.worker_name(key)
+        if not name:
+            return "", "작업자 이름 모름 — 프로젝트 페이지를 열거나 자동화 ▾ → '작업자 이름 읽어 오기', 또는 오른쪽 클릭 → '작업자 이름…'", False
+        line = self.repo_status.get(name, "")
+        short = short_repo(line) if line else ""
+        return " · ".join(t for t in (name, short) if t), (line or f"{name} — 일지 없음(아직 저장소 일 안 함)"), "막힘" in line
+
+    def ask_worker_name(self, key: str):
+        name, ok = QInputDialog.getText(self, "작업자 이름", "이 프로필의 작업자 이름(프로젝트 지침 첫 줄 [ ] 안, 비우면 지움):",
+                                        text=self.worker_name(key) or "")
+        if ok:
+            self.set_worker_name(key, name.strip() or None)
+
+    def read_worker_names(self, *_, targets: list[int] | None = None):
+        """고른 claude.ai 창마다 프로젝트 지침 첫 줄의 [이름]을 읽어 기억(읽기만 — 바꾸지 않음). 끝나면 원래 페이지로."""
+        windows, _scope = self.target_windows(targets)
+        windows = [h for h in windows if self.windows[h]["folder"]]
+        if not windows:
+            QMessageBox.information(self, "작업자 이름", "대상 창이 없습니다.")
+            return
+        moved: dict[int, list] = {}
+        old_clip = get_clipboard()
+        found, failed = [], []
+        progress = self.progress(f"창 {len(windows)}개의 작업자 이름을 읽는 중… (멈추려면 '멈추기')", len(windows))
+        try:
+            for index, hwnd in enumerate(windows):
+                if not self.pump(progress, index):
+                    break
+                label = self.label(hwnd)
+                try:
+                    url, why = self.reach_project(hwnd, "", moved)
+                    if not url:
+                        failed.append(f"{label} — {why}")
+                        continue
+                    field = open_instructions(hwnd)
+                    if not field:
+                        failed.append(f"{label} — '지침 편집'을 못 엶")
+                        continue
+                    first = read_field(field).split("\n", 1)[0]
+                    close_instructions(hwnd, save=False)
+                    name = worker_name_in(first)
+                    if name:
+                        self.set_worker_name(self.windows[hwnd]["key"], name)
+                        found.append(f"{label} → {name}")
+                    else:
+                        failed.append(f"{label} — 지침 첫 줄에 [이름]이 없음")
+                except Exception as e:
+                    failed.append(f"{label} — 오류 {e.__class__.__name__}")
+        finally:
+            progress.close()
+            for hwnd, (original, count) in moved.items():
+                try:
+                    if win32gui.IsWindow(hwnd):
+                        go_back(hwnd, original, count)
+                except Exception:
+                    pass
+            time.sleep(0.2)
+            if old_clip is not None:
+                set_clipboard(old_clip)
+            activate(int(self.winId()))
+        automation_log("작업자 이름 읽어 오기", [f"성공 {x}" for x in found] + [f"실패 {x}" for x in failed])
+        QMessageBox.information(self, "작업자 이름", f"{len(found)}개 창의 이름을 읽었습니다.\n\n" + "\n".join(found[:20]) +
+                                (f"\n\n안 된 곳:\n" + "\n".join(failed) if failed else ""))
+
     def short_name(self, sid: str) -> str:
-        """요약 줄에 쓸 짧은 이름: '소연', '262a173', 'Edge 개인' 처럼."""
+        """요약 줄에 쓸 짧은 이름: 작업자 이름(claude-web-163)을 알면 그것, 아니면 '소연', '262a173', 'Edge 개인' 처럼."""
+        if self.cfg.get("worker_names", {}).get(sid):
+            return self.cfg["worker_names"][sid]
         key = self.local_key(sid)
         info = self.profile_info.get(key) if key else None
         if not info:
@@ -4784,6 +4975,11 @@ class Manager(QMainWindow):
                 item.setToolTip(2, "\n".join(t for t in (self.work_text(wkey, now) if w else "", state_tip,
                                                           pause or "") if t))
                 item.setForeground(2, QBrush(WORK_ALERT_COLOR) if w and w.get("alerted") else QBrush())
+                worker_text, worker_tip, blocked = self.worker_column(item)
+                if item.text(WORKER_COL) != worker_text:
+                    item.setText(WORKER_COL, worker_text)
+                    item.setToolTip(WORKER_COL, worker_tip)
+                    item.setForeground(WORKER_COL, QBrush(WORK_ALERT_COLOR) if blocked else QBrush())
                 if item.data(0, ROLE):
                     key = item.data(0, ROLE)
                     if key in self.profiles or self.is_memo(key):
@@ -4862,6 +5058,8 @@ class Manager(QMainWindow):
                 menu.addAction("메모 계정 삭제", lambda k=key: self.remove_memo_accounts([k]))
             else:
                 menu.addAction("열기", lambda k=key: self.open_profiles([k]))
+                menu.addAction("작업자 이름…" + (f" ({self.worker_name(key)})" if self.worker_name(key) else ""),
+                               lambda k=key: self.ask_worker_name(k))
                 close_act = menu.addAction(
                     f"이 프로필 창 닫기 ({len(hwnds)}개)",
                     lambda hs=hwnds: self.confirm_close(hs, "이 프로필의 창"),
@@ -5027,6 +5225,9 @@ class Manager(QMainWindow):
         menu.addAction("프로젝트 대화 목록의 맨 위 대화로 들어가기", lambda: self.enter_project_chat("top"))
         menu.addSeparator()
         menu.addAction("자동으로 누를 단추 이름…", self.set_auto_click_names)
+        menu.addSeparator()
+        menu.addAction("작업자 이름 읽어 오기 (고른 창의 프로젝트 지침 첫 줄 [이름])", self.read_worker_names)
+        menu.addAction("작업자 저장소 현황 지금 다시 읽기", self.repo_reader.start)
         menu.addAction("기억한 프로젝트 ID 관리…", self.manage_project_ids)
         menu.addAction("현재 작업 이름(T19 등)으로 대화 제목 바꾸기…", self.rename_chats_by_task)
         menu.addAction("시작 페이지(onStartup)·테마 일괄 설정…", self.open_startup_settings)
@@ -5532,6 +5733,8 @@ class Manager(QMainWindow):
                     skipped.append(f"{label} — 읽기 오류 {e.__class__.__name__}")
                     continue
                 first = current.split("\n", 1)[0].strip()
+                if worker_name_in(first) and self.windows.get(hwnd, {}).get("folder"):
+                    self.set_worker_name(self.windows[hwnd]["key"], worker_name_in(first))
                 if only_bracket and not first.startswith("["):
                     skipped.append(f"{label} — 첫 줄이 [ 로 시작하지 않음: {first[:30]}")
                     continue

@@ -4070,7 +4070,10 @@ class Manager(QMainWindow):
         for key, (label, _) in DEFAULT_NEW_PRESETS.items():
             sub.addAction(label, lambda m=key: self.run_group_mode(m))
         menu.addAction("② 계속 진행 — 최근 대화 (일시 중지 제외)", lambda: self.run_group_mode("continue"))
+        menu.addAction("⚡ 이어서 할 창만 골라 계속 진행 (이어서 추천만)", lambda: self.run_recommended(only_actions=("continue",)))
         menu.addAction("③ 추천대로 진행 — 선택지 맡긴 창 (일시 중지 제외)", lambda: self.run_group_mode("recommend"))
+        menu.addSeparator()
+        menu.addAction("✨ 추천 행동 실행 (이어서·새로만)", self.run_recommended)
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if isinstance(button, QPushButton) else QCursor.pos())
 
@@ -4596,26 +4599,30 @@ class Manager(QMainWindow):
                     best = rec
         return best
 
-    def run_recommended(self, *_, targets: list[int] | None = None):
+    def run_recommended(self, *_, targets: list[int] | None = None, only_actions: tuple[str, ...] = ("continue", "new")):
         """추천 행동 실행: '이어서' 창은 ② 계속, '새로' 창은 ① 새 채팅으로 한 번에. '판단'·'기다림'은 건드리지 않음."""
         windows, scope = self.target_windows(targets)
         windows = [h for h in windows if self.windows[h]["folder"]]
         plan = {h: self.recommend_action(h) for h in windows}
-        cont = [h for h in windows if plan[h][0] == "continue"]
-        new = [h for h in windows if plan[h][0] == "new"]
+        cont = [h for h in windows if plan[h][0] == "continue" and "continue" in only_actions]
+        new = [h for h in windows if plan[h][0] == "new" and "new" in only_actions]
+        skipped_new = [h for h in windows if plan[h][0] == "new" and "new" not in only_actions]
         look = [h for h in windows if plan[h][0] == "look"]
         wait = [h for h in windows if plan[h][0] == "wait"]
         unknown = [h for h in windows if not plan[h][0]]
         who = lambda h: self.worker_name(self.windows[h]["key"]) or self.label(h)
-        skipped = (f"판단 {len(look)}(직접 보거나 ③ 추천대로)" if look else "",
+        skipped = (f"새로 {len(skipped_new)}" if skipped_new else "",
+                   f"판단 {len(look)}(직접 보거나 ③ 추천대로)" if look else "",
                    f"기다림 {len(wait)}" if wait else "", f"아직 모름 {len(unknown)}" if unknown else "")
         skipped_text = " · ".join(t for t in skipped if t)
+        title = "이어서 할 창만 계속 진행" if only_actions == ("continue",) else "추천 행동 실행"
         if not cont and not new:
-            QMessageBox.information(self, "추천 행동 실행", f"{scope}: 지금 보낼 창이 없습니다.\n{skipped_text}")
+            QMessageBox.information(self, title, f"{scope}: 지금 보낼 창이 없습니다.\n{skipped_text}")
             return
         lines = [f"{who(h)} → {REC_LABEL[plan[h][0]]} ({plan[h][1]})" for h in cont + new]
-        if QMessageBox.question(self, "추천 행동 실행",
-                                f"{scope}\n이어서 {len(cont)}개 · 새로 {len(new)}개를 진행합니다.\n\n" + "\n".join(lines[:20]) +
+        summary_parts = ([f"이어서 {len(cont)}개"] if cont else []) + ([f"새로 {len(new)}개"] if new else [])
+        if QMessageBox.question(self, title,
+                                f"{scope}\n{' · '.join(summary_parts)}를 진행합니다.\n\n" + "\n".join(lines[:20]) +
                                 (f"\n… 외 {len(lines) - 20}개" if len(lines) > 20 else "") +
                                 (f"\n\n건드리지 않음: {skipped_text}" if skipped_text else "") +
                                 "\n\n메시지가 실제로 보내집니다. 그동안 마우스·키보드를 쓰지 마세요.") != QMessageBox.StandardButton.Yes:
@@ -4626,7 +4633,7 @@ class Manager(QMainWindow):
                 d, f = self.run_group_mode(mode, hwnds, quiet=True) or ([], [])
                 done += [f"[{REC_LABEL[mode]}] {x}" for x in d]
                 failed += [f"[{REC_LABEL[mode]}] {x}" for x in f]
-        QMessageBox.information(self, "추천 행동 실행", f"{len(done)}개 창 처리.\n\n" + "\n".join(done[:20]) +
+        QMessageBox.information(self, title, f"{len(done)}개 창 처리.\n\n" + "\n".join(done[:20]) +
                                 (f"\n\n안 된 곳:\n" + "\n".join(failed) if failed else "") +
                                 (f"\n\n건드리지 않음: {skipped_text}" if skipped_text else ""))
 
@@ -5355,7 +5362,10 @@ class Manager(QMainWindow):
         menu.addSeparator()
         menu.addAction("① 새 채팅 — 그룹 프롬프트 (일시 중지 제외)", lambda: self.run_group_mode("new"))
         menu.addAction("② 계속 진행 — 최근 대화 (일시 중지 제외)", lambda: self.run_group_mode("continue"))
+        menu.addAction("⚡ 이어서 할 창만 골라 계속 진행 (이어서 추천만)", lambda: self.run_recommended(only_actions=("continue",)))
         menu.addAction("③ 추천대로 진행 — 선택지 맡긴 창 (일시 중지 제외)", lambda: self.run_group_mode("recommend"))
+        menu.addSeparator()
+        menu.addAction("✨ 추천 행동 실행 (이어서·새로만)", self.run_recommended)
         menu.addAction("그룹별 지침·프롬프트 설정…", self.edit_group_prompts)
         menu.addAction("메모 계정 추가… (크롬 프로필 없는 ChatGPT 등)", self.add_memo_account)
         button = self.sender()

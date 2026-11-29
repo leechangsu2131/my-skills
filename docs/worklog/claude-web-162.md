@@ -66,3 +66,4 @@
 - 2026-11-29 06:24 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake-issues)
 - 2026-11-29 06:24 S8 (personal-daily-intake) PR 올림 — ISSUE-005 보강: 북마클릿이 코드 상자 앞 단추 글자('복사' 등)를 버리고 --- date: 부터 정리본으로 씀. 가짜 화면(node) 시험 2개, 옛 코드면 실패(변형 확인), personal-daily-intake 시험 15 통과. 실제 gemini 화면은 확인 필요
 - 2026-11-29 09:37 T114 이어받음 (브랜치 task/T114-sa-env, 앞 — claude-web-173: 2026-11-29 18:25 T114 그만둠 — 일은 이미 main 에 있음(a51d659: sheet_settings 가 여는 동안만 환경 )
+- 2026-11-29 09:37 T114 그만둠 — 일은 이미 main 에 있음(a51d659, 앞 작업자 173 확인과 같음): 시험 34 통과 재확인. TASKS T114 를 완료로 고침(교사 지시)

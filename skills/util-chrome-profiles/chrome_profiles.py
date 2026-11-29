@@ -2624,6 +2624,7 @@ class Manager(QMainWindow):
         self.cfg.setdefault("project_ids", {})  # {sid: {프로젝트이름: uuid}}
         self.cfg.setdefault("last_chat_urls", {})   # {sid: "https://claude.ai/chat/..."}
         self.cfg.setdefault("returned_pauses", {})  # {sid: {"url": str, "at": iso}}
+        self.cfg.setdefault("returned_handled", []) # 이미 열었거나 비운 sid 목록
         self.cfg.setdefault("tags", {})         # {sid: ["투자", ...]}
         self.cfg.setdefault("memo_accounts", {})  # {"memo:1": "이메일/메모"} (크롬 프로필 없는 계정)
         self.cfg.setdefault("claude_excluded", [])  # 클로드 스캔·자동화에서 완전히 제외할 sid 목록
@@ -4079,8 +4080,13 @@ class Manager(QMainWindow):
             return None
 
     def record_pause(self, key: str, line: str, announce: bool = True) -> datetime | None:
-        resume = usage_pause.record(self.pause_path, self.sid(key), line)
+        sid = self.sid(key)
+        resume = usage_pause.record(self.pause_path, sid, line)
         self.reload_pauses(force=True)
+        handled = self.cfg.setdefault("returned_handled", [])
+        if resume and sid in handled:
+            handled.remove(sid)
+            self.save()
         if resume and announce:
             label = self.work_label(key)
             entry = self.pause_entry(key)
@@ -4240,18 +4246,35 @@ class Manager(QMainWindow):
             self.save_pauses()
             self.save()
 
-    def returned_targets(self) -> list[tuple[str, str, str]]:
+    def returned_targets(self, now_dt: datetime | None = None) -> list[tuple[str, str, str]]:
         """일시 중지가 끝나 돌아온 계정 중 지금 창이 닫혀 있는 로컬 프로필 목록 [(sid, key, target_url)]."""
+        now_dt = now_dt or datetime.now()
         open_keys = {st["key"] for st in self.windows.values()}
-        out = []
-        for sid, info in list(self.cfg.get("returned_pauses", {}).items()):
+        handled = set(self.cfg.get("returned_handled", []))
+        out, seen = [], set()
+
+        def _add(sid: str, url_hint: str = ""):
+            if sid in seen or sid in self.pauses:
+                return
             key = self.local_key(sid)
-            if not key or self.is_memo(key) or key not in self.profile_info:
-                continue
-            if sid in self.pauses or key in open_keys:
-                continue
-            url = (info.get("url") if isinstance(info, dict) else "") or self.cfg["start_url"].get(key, "") or DEFAULT_GOTO_URL
+            if not key or self.is_memo(key) or key not in self.profile_info or key in open_keys:
+                return
+            url = url_hint or self.cfg["last_chat_urls"].get(sid, "") or self.cfg["start_url"].get(key, "") or DEFAULT_GOTO_URL
+            seen.add(sid)
             out.append((sid, key, url))
+
+        for sid, info in list(self.cfg.get("returned_pauses", {}).items()):
+            _add(sid, info.get("url", "") if isinstance(info, dict) else "")
+        cutoff = now_dt - timedelta(hours=4)
+        for sid, info in list(self.cfg.get("pause_done", {}).items()):
+            if sid in handled or not isinstance(info, dict):
+                continue
+            try:
+                until = datetime.fromisoformat(info.get("until", ""))
+            except ValueError:
+                continue
+            if until >= cutoff:
+                _add(sid)
         return out
 
     def open_returned_accounts(self, *_):
@@ -4277,8 +4300,11 @@ class Manager(QMainWindow):
             for _, key, url in targets:
                 self.launch_queue.append((key, url, True))
             self.launch_next()
+        handled = self.cfg.setdefault("returned_handled", [])
         for sid, _, _ in targets:
             self.cfg["returned_pauses"].pop(sid, None)
+            if sid not in handled:
+                handled.append(sid)
         self.save()
         self.update_pause_summary(datetime.now())
 

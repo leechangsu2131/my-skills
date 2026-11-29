@@ -352,3 +352,25 @@ def test_main_uses_the_data_folder_and_prints_only_counts(tmp_path, monkeypatch,
     (tmp_path / "config.json").write_text("{틀린", encoding="utf-8")
     assert ds.main(["--date", DAY.isoformat(), "--last", "4"]) == 1
     assert "config.json" in capsys.readouterr().err
+
+
+def test_attach_video_marks_overlap_clipped_to_each_segment():
+    result = {"날짜": "2026-11-30", "알림": [], "시간표": "x", "구간": [
+        {"종류": "교시1", "시작": "09:00:00", "끝": "09:40:00", "근거": "추정", "길이초": 2400, "빈초": 0, "조각": []},
+        {"종류": "교시2", "시작": "09:50:00", "끝": "10:30:00", "근거": "추정", "길이초": 2400, "빈초": 0, "조각": []}]}
+    ds.attach_video(result, DAY, [(ds.clock(DAY, "09:30"), ds.clock(DAY, "09:55"))])
+    assert result["구간"][0]["영상"] == [["09:30:00", "09:40:00"]]
+    assert result["구간"][1]["영상"] == [["09:50:00", "09:55:00"]]
+    assert "영상" not in ds.attach_video({"구간": [{"종류": "x", "시작": "09:00:00", "끝": "09:10:00"}]}, DAY, [])["구간"][0]
+
+
+def test_run_adds_video_column_only_when_speaker_level_exists(tmp_path):
+    make_data(tmp_path)
+    _, target = ds.run(DAY, tmp_path, {"periods": PERIODS}, length=lambda path: 1800.0, tz=KST)
+    assert "PC 영상 재생" not in target.with_suffix(".md").read_text(encoding="utf-8")
+    level = tmp_path / "day_audio" / DAY.isoformat() / "speaker_level.csv"
+    level.write_text("\n".join(f"{datetime(2026, 11, 30, 9, 10) + timedelta(seconds=i):%Y-%m-%d %H:%M:%S},-20.0" for i in range(60)), encoding="utf-8")
+    result, target = ds.run(DAY, tmp_path, {"periods": PERIODS}, length=lambda path: 1800.0, tz=KST)
+    first = next(seg for seg in result["구간"] if seg["종류"] == "교시1")
+    assert first["영상"] == [["09:10:00", "09:11:00"]]
+    assert "PC 영상 재생" in target.with_suffix(".md").read_text(encoding="utf-8") and "09:10:00~09:11:00" in target.with_suffix(".md").read_text(encoding="utf-8")

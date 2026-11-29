@@ -21,7 +21,7 @@ import json
 import pathlib
 import re
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 SKILL_DIR = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(next(p / "_shared" for p in SKILL_DIR.parents if (p / "_shared" / "skill_env.py").is_file())))
@@ -243,7 +243,7 @@ def merged_lines(segments, entries):
     return [f"[{fmt_time(t)}] {text}" for t, _, text in sorted(rows, key=lambda r: (r[0], r[1]))]
 
 
-def build_markdown(recording_name, segments, entries, result, notes):
+def build_markdown(recording_name, segments, entries, result, notes, skipped=()):
     out = [f"# 수업 녹음 받아쓰기 — {recording_name}", ""]
     if notes:
         out += ["## 확인 필요", *(f"- {n}" for n in notes), ""]
@@ -259,6 +259,9 @@ def build_markdown(recording_name, segments, entries, result, notes):
         out += ["", "### 단계별 시간", "| 단계 | 시작 | 걸린 시간(분) | 말 줄 수 | 물음표 문장 |", "|---|---|---|---|---|"]
         out += [f"| {s['name']} | {fmt_time(s['start'])} | {s['minutes']} | {s['lines']} | {s['questions']} |" for s in result["steps"]]
     out += ["", "## 받아쓴 글 (메모 포함)", "", *merged_lines(segments, entries), ""]
+    if skipped:
+        out += ["## 영상 재생 구간 글 (분석에서 뺌)", "", *(f"[{fmt_time(s.get('start'))}] {str(s.get('text') or '').strip()}" for s in skipped
+                                                          if str(s.get("text") or "").strip()), ""]
     return "\n".join(out)
 
 
@@ -280,7 +283,37 @@ def load_transcriber(model_name="small", words=None):
     return run
 
 
-def process_recording(recording: pathlib.Path, transcriber=None, redo=False, teacher_label=None):
+VIDEO_MARGIN_SECONDS = 2.0  # 스피커 크기 기록이 1초쯤 늦게 적혀서 영상 구간 앞뒤로 이만큼 더 뺌
+
+
+def _naive_local(moment):
+    """시간대가 붙은 시각은 이 PC 시각으로 바꿔 시간대 없는 값으로(스피커 기록은 이 PC 시각)."""
+    if moment is not None and moment.tzinfo is not None:
+        return moment.astimezone().replace(tzinfo=None)
+    return moment
+
+
+def mark_video(segments, window_start, ranges, margin=VIDEO_MARGIN_SECONDS):
+    """받아쓴 조각 가운데 PC 영상이 재생된 때와 겹치는 것에 "video": True 를 붙인 새 목록.
+
+    window_start = 녹음 0초에 해당하는 시각('수업 시작' 메모), ranges = [(시작, 끝)] 시각 쌍.
+    원래 조각은 고치지도 지우지도 않는다(교사가 되살릴 수 있게 글은 그대로 둔다).
+    """
+    start = _naive_local(window_start)
+    out = []
+    for seg in segments:
+        if not isinstance(seg, dict) or start is None or not ranges:
+            out.append(seg)
+            continue
+        a = start + timedelta(seconds=float(seg.get("start") or 0))
+        b = start + timedelta(seconds=float(seg.get("end") or seg.get("start") or 0))
+        hit = any(a < _naive_local(r_end) + timedelta(seconds=margin) and b > _naive_local(r_start) - timedelta(seconds=margin)
+                  for r_start, r_end in ranges)
+        out.append({**seg, "video": True} if hit else seg)
+    return out
+
+
+def process_recording(recording: pathlib.Path, transcriber=None, redo=False, teacher_label=None, video_ranges=None):
     """녹음 하나 처리. transcriber 가 None 이면 이미 있는 .transcript.json 만 쓴다.
     돌려주는 값: {"status": "ok|skip|missing", "lines": 조각 수, "notes": [...]}"""
     json_path = recording.with_name(recording.stem + ".transcript.json")
@@ -296,7 +329,7 @@ def process_recording(recording: pathlib.Path, transcriber=None, redo=False, tea
         segments = transcriber(recording)
         json_path.write_text(json.dumps({"recording": recording.name, "segments": segments}, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    notes, entries, total = [], [], None
+    notes, entries, total, window = [], [], None, None
     session = find_session(recording.parent, recording.name)
     if session is None:
         notes.append("이 녹음이 들어 있는 수업 기록(rec_files)을 못 찾아 메모를 맞추지 못했어요.")
@@ -311,16 +344,31 @@ def process_recording(recording: pathlib.Path, transcriber=None, redo=False, tea
                 notes.append("마이크 없이 시작한 수업이 섞여 녹음과 '수업 시작' 메모를 뒤에서부터 맞췄어요(추정).")
     if not any(k == "step" for _, k, _ in entries):
         notes.append("단계 이동 메모가 없어 단계별 시간을 못 냈어요.")
+    skipped = []
+    if video_ranges:
+        if session is None or window is None:
+            notes.append("영상 재생 구간을 빼려면 '수업 시작' 시각이 필요한데 못 찾아 빼지 못했어요.")
+        else:
+            marked = mark_video(segments, window["start"], video_ranges)
+            skipped = [s for s in marked if isinstance(s, dict) and s.get("video")]
+            segments = [s for s in marked if not (isinstance(s, dict) and s.get("video"))]
+            if skipped:
+                notes.append(f"PC 영상이 재생된 때와 겹치는 {len(skipped)}줄은 분석에서 뺐어요(아래 '영상 재생 구간 글'에 남김). 음악·타이머 소리도 영상으로 잡힐 수 있어요.")
     result = analyze(segments, entries, total, teacher_label)
-    md_path.write_text(build_markdown(recording.name, segments, entries, result, notes), encoding="utf-8")
+    md_path.write_text(build_markdown(recording.name, segments, entries, result, notes, skipped), encoding="utf-8")
     return {"status": "ok", "lines": result["lines"], "notes": notes}
 
 
 def run(day: str, sessions_root: pathlib.Path, period=None, redo=False, no_transcribe=False,
-        model="small", teacher_label=None, transcriber=None):
+        model="small", teacher_label=None, transcriber=None, skip_video=False, video_ranges=None):
     """그날 녹음 전부 처리. 돌려주는 값: (처리 결과 목록, 받아쓰기 도구 없음 안내 또는 None)."""
     date.fromisoformat(day)
     recordings = find_recordings(sessions_root / day, period)
+    if skip_video and video_ranges is None:
+        import speaker_level  # 스피커 크기 기록(T121)이 만든 '영상 재생' 구간
+        video_ranges = speaker_level.segments_for_day(sessions_root.parent / "day_audio", day)
+    if not skip_video:
+        video_ranges = None
     results, unavailable = [], None
     for rec in recordings:
         tr = transcriber
@@ -334,7 +382,7 @@ def run(day: str, sessions_root: pathlib.Path, period=None, redo=False, no_trans
         if unavailable and not rec.with_name(rec.stem + ".transcript.json").is_file():
             results.append((rec.name, {"status": "missing", "lines": 0, "notes": [unavailable]}))
             continue
-        results.append((rec.name, process_recording(rec, None if no_transcribe else tr, redo, teacher_label)))
+        results.append((rec.name, process_recording(rec, None if no_transcribe else tr, redo, teacher_label, video_ranges)))
     return results, unavailable
 
 
@@ -346,10 +394,11 @@ def main():
     ap.add_argument("--redo", action="store_true", help="이미 받아쓴 것도 다시")
     ap.add_argument("--no-transcribe", action="store_true", help="받아쓰기 없이 있는 글로 맞추기·분석만")
     ap.add_argument("--teacher-label", help="받아쓰기 결과의 speaker 값 중 교사 표시(화자 구분이 있을 때만)")
+    ap.add_argument("--skip-video", action="store_true", help="PC 에서 영상이 재생된 구간(speaker_level 기록)은 분석에서 빼고 따로 보여 줌")
     args = ap.parse_args()
     try:
         results, unavailable = run(args.date, data_dir(SKILL) / "sessions", args.period, args.redo,
-                                   args.no_transcribe, args.model, args.teacher_label)
+                                   args.no_transcribe, args.model, args.teacher_label, skip_video=args.skip_video)
     except ValueError:
         print("날짜는 YYYY-MM-DD 모양으로 적어 주세요.")
         return 2

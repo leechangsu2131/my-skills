@@ -2402,6 +2402,74 @@ class Tree(QTreeWidget):
         self.setEditTriggers(QAbstractItemView.EditTrigger.EditKeyPressed)  # 이름 바꾸기는 F2 로만
         root = self.invisibleRootItem()
         root.setFlags(root.flags() & ~DROP)  # 프로필은 그룹 안으로만 떨어진다.
+        self.on_quota_fill = None
+        self._fill_drag = None
+        self._fill_highlighted: list[tuple[QTreeWidgetItem, int]] = []
+        self.was_selected_on_press = False
+
+    def _visible_profile_items(self) -> list[QTreeWidgetItem]:
+        out = []
+        for i in range(self.topLevelItemCount()):
+            grp = self.topLevelItem(i)
+            for j in range(grp.childCount()):
+                ch = grp.child(j)
+                if ch.data(0, ROLE):
+                    out.append(ch)
+        return out
+
+    def _items_between(self, start_item: QTreeWidgetItem, end_item: QTreeWidgetItem) -> list[QTreeWidgetItem]:
+        items = self._visible_profile_items()
+        if start_item not in items or end_item not in items:
+            return [start_item] if start_item.data(0, ROLE) else []
+        i0, i1 = items.index(start_item), items.index(end_item)
+        lo, hi = min(i0, i1), max(i0, i1)
+        return items[lo:hi + 1]
+
+    def _clear_fill_highlight(self):
+        for it, col in self._fill_highlighted:
+            it.setBackground(col, QBrush())
+        self._fill_highlighted.clear()
+
+    def _highlight_fill(self, start_item: QTreeWidgetItem, end_item: QTreeWidgetItem, col: int):
+        self._clear_fill_highlight()
+        brush = QBrush(QColor("#2b4a70"))
+        for it in self._items_between(start_item, end_item):
+            it.setBackground(col, brush)
+            self._fill_highlighted.append((it, col))
+
+    def mousePressEvent(self, event):
+        self.was_selected_on_press = False
+        if event.button() == Qt.MouseButton.LeftButton:
+            idx = self.indexAt(event.pos())
+            item = self.itemFromIndex(idx)
+            col = idx.column()
+            if event.modifiers() == Qt.KeyboardModifier.NoModifier and item and item.data(0, ROLE):
+                self.was_selected_on_press = bool(item.isSelected() and len(self.selectedItems()) == 1)
+                if col in QUOTA_COLS:
+                    self._fill_drag = (item, col, item)
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._fill_drag:
+            start_item, col, _ = self._fill_drag
+            cur = self.itemAt(event.pos())
+            if cur and cur.data(0, ROLE):
+                self._fill_drag = (start_item, col, cur)
+                self._highlight_fill(start_item, cur, col)
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._fill_drag:
+            start_item, col, end_item = self._fill_drag
+            self._fill_drag = None
+            self._clear_fill_highlight()
+            if end_item is not start_item and self.on_quota_fill:
+                targets = self._items_between(start_item, end_item)
+                self.on_quota_fill(start_item, targets, col)
+                super().mouseReleaseEvent(event)
+                return
+        super().mouseReleaseEvent(event)
 
     def dropEvent(self, event):
         super().dropEvent(event)
@@ -2466,6 +2534,10 @@ class Manager(QMainWindow):
 
         # 왼쪽: 그룹 트리
         self.tree = Tree(self.after_drop)
+        self.tree.on_quota_fill = self.apply_quota_fill
+        self._inline_editor: QLineEdit | None = None
+        self._inline_timer = QTimer(self)
+        self._inline_timer.setSingleShot(True)
         self.tree.itemClicked.connect(self.on_tree_click)
         self.tree.itemDoubleClicked.connect(self.on_double_click)
         self.tree.itemChanged.connect(self.on_item_changed)
@@ -3041,17 +3113,103 @@ class Manager(QMainWindow):
         any_active = any(quota_pause_text(store.get(k), now_dt) for k in keys)
         self.set_quota_pause(keys, service, not any_active)
 
+    def apply_quota_fill(self, start_item: QTreeWidgetItem, targets: list[QTreeWidgetItem], col: int):
+        """구글 시트처럼 드래그한 프로필들의 코덱스/안티그래비티 칸에 시작 칸의 값(또는 해제)을 일괄 복사한다."""
+        service = QUOTA_COLS.get(col)
+        start_key = start_item.data(0, ROLE) if start_item else None
+        if not service or not start_key:
+            return
+        keys = [it.data(0, ROLE) for it in targets if it.data(0, ROLE)]
+        if not keys:
+            return
+        now_dt = datetime.now()
+        cur_iso = self.cfg["quota_pauses"][service].get(start_key)
+        if cur_iso and quota_pause_text(cur_iso, now_dt):
+            self.set_quota_pause(keys, service, True, resume_dt=datetime.fromisoformat(cur_iso))
+            msg = f"{QUOTA_SERVICES[service][0]} 일시({datetime.fromisoformat(cur_iso):%m/%d %H시})를 {len(keys)}개 프로필에 일괄 적용했습니다."
+        else:
+            self.set_quota_pause(keys, service, False)
+            msg = f"{QUOTA_SERVICES[service][0]} 표시를 {len(keys)}개 프로필에서 일괄 해제했습니다."
+        self.statusBar().showMessage(msg, 8000)
+
+    def _close_inline_editor(self):
+        ed = getattr(self, "_inline_editor", None)
+        if ed is not None:
+            self._inline_editor = None
+            ed.deleteLater()
+
+    def open_inline_quota_edit(self, item: QTreeWidgetItem, column: int):
+        """탐색기 이름 바꾸기처럼 칸 위에서 바로 날짜·시간을 입력해 수정한다."""
+        key = item.data(0, ROLE)
+        service = QUOTA_COLS.get(column)
+        if not key or not service:
+            return
+        self._close_inline_editor()
+        now_dt = datetime.now()
+        cur_iso = self.cfg["quota_pauses"][service].get(key)
+        if cur_iso and quota_pause_text(cur_iso, now_dt):
+            default_dt = datetime.fromisoformat(cur_iso)
+        else:
+            default_dt = calc_quota_resume(service, now_dt)
+        rect = self.tree.visualItemRect(item)
+        x = self.tree.columnViewportPosition(column)
+        w = max(self.tree.columnWidth(column), 110)
+        ed = QLineEdit(self.tree.viewport())
+        ed.setGeometry(x, rect.y(), w, rect.height())
+        ed.setText(f"{default_dt:%m/%d %H시}")
+        ed.setToolTip("예: 12/06 14시, 2026-12-06 14:00, 3일 후, 5시간 후 (비우고 Enter = 해제, Esc = 취소)")
+        ed.selectAll()
+        ed.show()
+        ed.setFocus()
+        self._inline_editor = ed
+
+        def _commit():
+            if self._inline_editor is not ed:
+                return
+            txt = ed.text().strip()
+            self._close_inline_editor()
+            if not txt:
+                self.set_quota_pause([key], service, False)
+                return
+            parsed = parse_quota_resume(txt, datetime.now())
+            if not parsed or parsed <= datetime.now():
+                self.statusBar().showMessage("날짜·시간을 못 읽었거나 이미 지난 시각입니다.", 6000)
+                return
+            self.set_quota_pause([key], service, True, resume_dt=parsed)
+
+        orig_key_press = ed.keyPressEvent
+
+        def _key_press(ev):
+            if ev.key() == Qt.Key.Key_Escape:
+                self._close_inline_editor()
+                return
+            orig_key_press(ev)
+
+        ed.keyPressEvent = _key_press
+        ed.returnPressed.connect(_commit)
+        ed.editingFinished.connect(self._close_inline_editor)
+
     def on_tree_click(self, item, column):
         key = item.data(0, ROLE)
         if not key or column not in QUOTA_COLS:
             return
-        if QApplication.keyboardModifiers() & Qt.KeyboardModifier.AltModifier:
+        mods = QApplication.keyboardModifiers()
+        if mods & Qt.KeyboardModifier.AltModifier:
             selected = self.selected_profiles()
             targets = selected if (item.isSelected() and len(selected) > 1) else [key]
             self.toggle_quota_pause(targets, QUOTA_COLS[column])
+            return
+        if mods == Qt.KeyboardModifier.NoModifier and self.tree.was_selected_on_press:
+            try:
+                self._inline_timer.timeout.disconnect()
+            except Exception:
+                pass
+            self._inline_timer.timeout.connect(lambda it=item, c=column: self.open_inline_quota_edit(it, c))
+            self._inline_timer.start(220)
 
     # ───── 창 열기 ─────
     def on_double_click(self, item, column):
+        self._inline_timer.stop()
         key = item.data(0, ROLE)
         if not key:
             return

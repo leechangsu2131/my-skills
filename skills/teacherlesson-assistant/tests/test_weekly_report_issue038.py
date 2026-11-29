@@ -1,4 +1,4 @@
-"""ISSUE-038(주간 정리 글의 학생 이름 가리기 한계) 재현 시험(S3). 고치지 않았고, 아직 안 고쳐진 증상은 xfail 로 표시한다.
+"""ISSUE-038(주간 정리 글의 학생 이름 가리기 한계) 재현 시험(S3). ③ 은 2026-11-28 에 고쳤고(S8), 아직 안 고쳐진 증상은 xfail 로 표시한다.
 
     python -m pytest tests/test_weekly_report_issue038.py -v      (teacherlesson-assistant 폴더에서)
 
@@ -54,7 +54,6 @@ def test_first_word_that_is_not_a_name_is_not_masked(tmp_path):
     assert "발표를 준비할 시간이 모자랐음" in outside_students(text)
 
 
-@pytest.mark.xfail(strict=True, reason="ISSUE-038 ③: '학생A가'·'학생A' 가 학생별 절에서 다른 사람으로 따로 묶인다.")
 def test_same_student_with_josa_is_one_section(tmp_path):
     text = make(tmp_path, [("student", "학생A 발표를 잘함")], [("student", "학생A가 질문을 함")])
     sections = text.split("## 🙋 학생별 발표 메모")[1].count("\n### ")
@@ -65,3 +64,24 @@ def test_same_student_with_josa_is_one_section(tmp_path):
 def test_spaced_name_is_not_cut_to_first_piece(tmp_path):
     text = make(tmp_path, [("student", "홍 길동 발표를 잘함")])
     assert "\n### 홍\n" not in text
+
+
+def test_josa_not_stripped_when_plain_name_never_appears(tmp_path):
+    """'학생A가' 만 있고 '학생A' 가 따로 없으면 그대로 둔다(조사처럼 보이는 글자로 끝나는 실제 이름을 자르지 않으려고)."""
+    text = make(tmp_path, [("student", "학생A가 질문을 함")], [("student", "학생B 발표를 잘함")])
+    students = text.split("## 🙋 학생별 발표 메모")[1]
+    assert "\n### 학생A가\n" in students and students.count("\n### ") == 2
+
+
+def test_name_ending_like_josa_is_not_merged_into_shorter_name(tmp_path):
+    """'지은'(끝이 '은')과 '지' 는 다른 사람. 짧은 이름이 따로 있어도 한 글자로는 합치지 않는다."""
+    text = make(tmp_path, [("student", "지은 발표를 잘함")], [("student", "지 질문을 함")])
+    students = text.split("## 🙋 학생별 발표 메모")[1]
+    assert students.count("\n### ") == 2
+
+
+def test_josa_variants_merge_and_all_masked_elsewhere(tmp_path):
+    text = make(tmp_path, [("student", "학생A 발표를 잘함"), ("fix", "학생A가 자리를 옮김")], [("student", "학생A는 도움을 줌")])
+    assert text.split("## 🙋 학생별 발표 메모")[1].count("\n### ") == 1
+    assert "학생A" not in outside_students(text)
+

@@ -370,7 +370,7 @@ def close_tabs(targets: list[dict]) -> tuple[int, int]:
 CLICKABLE_TYPES = ("ButtonControl", "HyperlinkControl", "MenuItemControl", "TabItemControl",
                    "ListItemControl", "CheckBoxControl", "RadioButtonControl", "SplitButtonControl")
 PAUSE_LINE = re.compile(
-    r"일시\s*중지|다시\s*제공|이후\s*다시|사용량.{0,30}(한도|제한|초과|다시)|한도.{0,20}(도달|초과)"
+    r"일시\s*중지|일시\s*멈춤|다시\s*제공|이후\s*다시|사용량.{0,30}(한도|제한|초과|다시)|한도.{0,20}(도달|초과)"
     r"|usage\s*limit|limit.{0,40}(reset|again)|resets?\s+(at|in)|try\s+again\s+(after|at|in)"
     r"|까지\s*무료\s*메시지|무료\s*메시지.{0,20}(다시|사용|제공)|메시지를?\s*(모두\s*)?(사용|소진)(했|하였)"
     r"|다시\s*사용할\s*수\s*없|out\s+of\s+(free\s+)?messages", re.I)
@@ -410,8 +410,36 @@ def page_text(hwnd: int) -> str | None:
         return None
 
 
-def find_pause_line(text: str) -> str | None:
-    """페이지 끝부분(또는 아티팩트가 열려 밀린 경우 앞쪽 배너)에서 '사용량 일시 중지' 줄을 찾는다."""
+def dialog_pause_text(hwnd: int) -> str | None:
+    """사용량 제한 팝업 다이얼로그(모달)에서 일시 중지 안내 문구를 읽는다.
+    page_text() 는 DocumentControl 만 보므로 모달 팝업 텍스트를 놓칠 때를 보완한다.
+    짧은 텍스트만 반환해 성능 영향을 최소화한다."""
+    try:
+        auto, client = _uia()
+        cond = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.WindowControl)
+        root = auto.ControlFromHandle(hwnd)
+        dialog = root.Element.FindFirst(4, cond)
+        if not dialog:
+            return None
+        ctrl = auto.Control.CreateControlFromElement(dialog)
+        try:
+            text = ctrl.GetTextPattern().DocumentRange.GetText(2000)
+        except Exception:
+            # TextPattern 없으면 모든 Static/Text 자식의 Name 으로 조합
+            parts = []
+            for child in ctrl.GetChildren():
+                name = child.Name or ""
+                if name and len(name) < 500:
+                    parts.append(name)
+            text = " ".join(parts)
+        return text or None
+    except Exception:
+        return None
+
+
+def find_pause_line(text: str, hwnd: int | None = None) -> str | None:
+    """페이지 끝부분(또는 아티팩트가 열려 밀린 경우 앞쪽 배너)에서 '사용량 일시 중지' 줄을 찾는다.
+    hwnd 를 넘기면 모달 팝업 다이얼로그 텍스트도 fallback 으로 탐색한다."""
     from usage_pause import find_resume
     all_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     tail = all_lines[-PAUSE_TAIL_LINES:]
@@ -427,6 +455,15 @@ def find_pause_line(text: str) -> str | None:
             continue
         if PAUSE_LINE.search(ln) and find_resume(ln):
             return ln
+    # 모달 팝업 다이얼로그 fallback: page_text 가 DocumentControl 밖의 팝업을 놓칠 때
+    if hwnd:
+        dlg_text = dialog_pause_text(hwnd)
+        if dlg_text:
+            dlg_lines = [ln.strip() for ln in dlg_text.splitlines() if ln.strip()]
+            for i in range(len(dlg_lines) - 1, -1, -1):
+                for candidate in (dlg_lines[i], " ".join(dlg_lines[i:i + 2])):
+                    if len(candidate) < 300 and PAUSE_LINE.search(candidate) and find_resume(candidate):
+                        return candidate
     return None
 
 
@@ -1932,9 +1969,15 @@ class ProjectIdsDialog(QDialog):
         del_btn.clicked.connect(self.delete_selected)
         clear_btn = QPushButton("모두 지우기")
         clear_btn.clicked.connect(self.clear_all)
+        start_url_btn = QPushButton("시작 URL로 지정")
+        start_url_btn.clicked.connect(self.apply_to_start_url)
+        open_btn = QPushButton("일괄 열기")
+        open_btn.clicked.connect(self.open_projects)
         close_btn = QPushButton("닫기")
         close_btn.clicked.connect(self.accept)
         buttons.addWidget(scan_btn)
+        buttons.addWidget(start_url_btn)
+        buttons.addWidget(open_btn)
         buttons.addWidget(del_btn)
         buttons.addWidget(clear_btn)
         buttons.addStretch()
@@ -1963,6 +2006,70 @@ class ProjectIdsDialog(QDialog):
                 self.table.setItem(r, 1, QTableWidgetItem(title))
                 self.table.setItem(r, 2, QTableWidgetItem(pid))
                 self.rows_meta.append((sid, title))
+
+    def _target_rows(self) -> list[tuple[str, str, str]]:
+        rows = sorted({idx.row() for idx in self.table.selectedIndexes()})
+        if not rows:
+            rows = list(range(len(self.rows_meta)))
+        out = []
+        pids = self.mgr.cfg.get("project_ids", {})
+        for r in rows:
+            sid, title = self.rows_meta[r]
+            pid = (pids.get(sid) or {}).get(title, "")
+            if pid:
+                out.append((sid, title, pid))
+        return out
+
+    def apply_to_start_url(self):
+        targets = self._target_rows()
+        if not targets:
+            return
+        start_urls = self.mgr.cfg.setdefault("start_url", {})
+        updated_keys: dict[str, str] = {}
+        for sid, _title, pid in targets:
+            key = self.mgr.local_key(sid)
+            if not key or self.mgr.is_memo(key):
+                continue
+            url = f"https://claude.ai/project/{pid}"
+            start_urls[key] = url
+            updated_keys[key] = url
+        if not updated_keys:
+            QMessageBox.information(self, "시작 URL로 지정", "매칭되는 로컬 프로필을 찾지 못했습니다.")
+            return
+        for item in self.mgr.profile_items():
+            key = item.data(0, ROLE)
+            if key in updated_keys:
+                item.setText(3, updated_keys[key])
+        self.mgr.save()
+        QMessageBox.information(self, "시작 URL로 지정", f"프로필 {len(updated_keys)}개의 시작 URL 을 지정했습니다.")
+
+    def open_projects(self):
+        targets = self._target_rows()
+        if not targets:
+            return
+        seen_keys: set[str] = set()
+        opened = 0
+        queued = 0
+        for sid, _title, pid in targets:
+            key = self.mgr.local_key(sid)
+            if not key or self.mgr.is_memo(key) or key in seen_keys:
+                continue
+            seen_keys.add(key)
+            url = f"https://claude.ai/project/{pid}"
+            hwnds = [h for h, st in self.mgr.windows.items() if st["key"] == key and win32gui.IsWindow(h)]
+            if hwnds:
+                hwnd = prioritize_claude_hwnds(hwnds)[0]
+                activate(hwnd)
+                self.mgr.launch_queue.append((key, url, True))  # 새 탭으로 열기
+                self.mgr.launch_next()
+                opened += 1
+            else:
+                self.mgr.launch_queue.append((key, url, True))
+                queued += 1
+        if queued:
+            self.mgr.launch_next()
+        if opened + queued == 0:
+            QMessageBox.information(self, "일괄 열기", "매칭되는 로컬 프로필을 찾지 못했습니다.")
 
     def delete_selected(self):
         rows = sorted({idx.row() for idx in self.table.selectedIndexes()}, reverse=True)
@@ -4136,7 +4243,7 @@ class Manager(QMainWindow):
             if text is None:
                 continue
             if self.pause_box.isChecked():
-                line = find_pause_line(text)
+                line = find_pause_line(text, hwnd)
                 norm = " ".join(line.split())[:120] if line else None
                 sid = self.sid(key)
                 cur_entry = self.pauses.get(sid) or {}
@@ -5317,8 +5424,8 @@ class Manager(QMainWindow):
         url = page_url(hwnd) or ""
         pid = extract_project_id(url)
         if pid:
-            title = win_title(hwnd)
-            for suffix in (" - Claude", " — Claude", " - Chrome", " - Microsoft​ Edge", " - Microsoft Edge"):
+            title = re.sub(r"\s*[-—]\s*Claude.*$", "", win_title(hwnd)).strip()
+            for suffix in (" - Chrome", " - Microsoft​ Edge", " - Microsoft Edge"):
                 if title.endswith(suffix):
                     title = title[:-len(suffix)].strip()
             if title and title.lower() != "claude":

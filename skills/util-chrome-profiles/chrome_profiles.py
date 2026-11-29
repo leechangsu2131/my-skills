@@ -1693,6 +1693,11 @@ def parse_quota_resume(text: str, now_dt: datetime | None = None) -> datetime | 
     return dt
 
 
+def is_antigravity_auth_url(url: str | None) -> bool:
+    """안티그래비티 로그인 완료 페이지 주소인지 여부."""
+    return bool(url and "antigravity.google/auth-success" in url.lower())
+
+
 class TextScanner(QObject):
     """창들의 페이지 글을 다른 스레드에서 읽어 {hwnd: 글} 로 알려 준다(화면이 멈추지 않게)."""
     done = Signal(object)
@@ -1717,6 +1722,10 @@ class TextScanner(QObject):
             import uiautomation as auto
             with auto.UIAutomationInitializerInThread():
                 for hwnd in hwnds:
+                    try:
+                        url = page_url(hwnd) or ""
+                    except Exception:
+                        url = ""
                     try:
                         text = page_text(hwnd)
                     except Exception:
@@ -1743,7 +1752,7 @@ class TextScanner(QObject):
                             clicked = None
                         if clicked:
                             self.last_click[hwnd] = time.time()
-                    out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab}
+                    out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url}
         except Exception:
             pass
         finally:
@@ -3590,9 +3599,19 @@ class Manager(QMainWindow):
             text = result.get("text")
             if self.reply_box.isChecked():
                 self.update_reply(hwnd, result.get("chat"), has_text=bool((text or "").strip()))
+            key = st["key"]
+            if is_antigravity_auth_url(result.get("url")) and key:
+                now_dt = datetime.now()
+                cur_ag = self.cfg["quota_pauses"]["antigravity"].get(key)
+                if not quota_pause_text(cur_ag, now_dt):
+                    self.set_quota_pause([key], "antigravity", True)
+                    resume_dt = calc_quota_resume("antigravity", now_dt)
+                    self.tray.showMessage(f"🔐 {self.work_label(key)}",
+                                          f"안티그래비티 로그인 감지 — {resume_dt:%m/%d %H시} 갱신으로 기록했습니다.")
+                    self.statusBar().showMessage(
+                        f"{self.work_label(key)}: 안티그래비티 로그인 감지 → {resume_dt:%m/%d %H시} 갱신 기록", 10000)
             if text is None:
                 continue
-            key = st["key"]
             if self.pause_box.isChecked():
                 line = find_pause_line(text)
                 norm = " ".join(line.split())[:120] if line else None

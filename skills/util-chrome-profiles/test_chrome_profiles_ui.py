@@ -514,3 +514,32 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch):
         ("chat", 901),
         ("select", "Google"),
     ]
+
+
+def test_antigravity_auth_url_records_once_when_not_paused(qapp, tmp_path, monkeypatch):
+    assert cp.is_antigravity_auth_url("https://antigravity.google/auth-success?app=antigravity") is True
+    assert cp.is_antigravity_auth_url("https://claude.ai/projects") is False
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            951: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        auth_url = "https://antigravity.google/auth-success?app=antigravity"
+
+        # 1) 안티그래비티 일시 중지 기록이 없으면 1주일 후 갱신 자동 기록
+        mgr.on_texts({951: {"text": "Success", "chat": None, "clicked": None, "claude_tab": None, "url": auth_url}})
+        p1 = mgr.profile_items()[0]
+        assert p1.text(5).startswith("⏸ ")
+        recorded_iso = mgr.cfg["quota_pauses"]["antigravity"]["Profile 1"]
+
+        # 2) 이미 더 빠른/유효한 기록이 있으면 덮어쓰지 않음
+        earlier = (datetime.now() + timedelta(days=2)).isoformat(timespec="minutes")
+        mgr.cfg["quota_pauses"]["antigravity"]["Profile 1"] = earlier
+        mgr.on_texts({951: {"text": "Success", "chat": None, "clicked": None, "claude_tab": None, "url": auth_url}})
+        assert mgr.cfg["quota_pauses"]["antigravity"]["Profile 1"] == earlier
+        assert recorded_iso != earlier
+    finally:
+        mgr.close()

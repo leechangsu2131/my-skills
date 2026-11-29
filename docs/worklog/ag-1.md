@@ -13,3 +13,4 @@
 - 2026-11-29 08:47 합칠 준비 — 왼쪽 위 '일괄 닫기 ▾' 드롭다운 메뉴(고른 프로필·전체 닫기 / ⏸ 일시 중지된 창만 닫기 / ⏱ 시간 다 된 창 닫기) 추가 및 SKILL.md·test_chrome_profiles_ui.py 반영. 확인: py_compile, build_catalog --check, pytest 33개 통과
 - 2026-11-29 09:24 진행 — ISSUES.md 백로그에 ISSUE-016(답변 완료 후에도 '진행 중' 표시 문제), ISSUE-017(열린 탭 많을 때 클로드 기준 보기) 추가
 - 2026-11-29 09:34 진행 — ISSUES.md 백로그에 ISSUE-018(90% 사용 경고와 완전 일시 중지 구분) 추가
+- 2026-11-29 09:36 그만둠 — main에 task/chrome-profiles-backlog-ideas(일괄 닫기 ▾ 드롭다운, ISSUE-014~018 백로그) 합침. py_compile·build_catalog --check·pytest 33개 통과 후 푸시·브랜치 정리 완료

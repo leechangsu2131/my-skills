@@ -1546,7 +1546,7 @@ import threading  # noqa: E402
 
 import usage_pause  # noqa: E402  같은 폴더: 일시 중지 문구 → 다시 쓸 시각 (pauses.json)
 import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.csv 에 한 줄 (ISSUE-006)
-from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal  # noqa: E402
+from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal  # noqa: E402
 from PySide6.QtGui import QBrush, QColor, QCursor, QIcon, QImage, QKeySequence, QPixmap, QShortcut  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGridLayout,
@@ -2409,9 +2409,9 @@ def difference(a: bytes, b: bytes) -> float:
 
 
 class ProfileNameDelegate(QStyledItemDelegate):
-    """0열 왼쪽 고정 폭에 (태그) 를 그리고 프로필 이름은 같은 세로선에서 시작하도록 정렬한다."""
+    """0열 왼쪽 벽에 (태그) 를 바짝 붙여 그리고, 프로필 이름은 그룹명 바로 아래 가까이 일직선으로 정렬한다."""
 
-    TAG_WIDTH = 56
+    NAME_START_X = 46
 
     def __init__(self, tree: QTreeWidget):
         super().__init__(tree)
@@ -2440,14 +2440,15 @@ class ProfileNameDelegate(QStyledItemDelegate):
         rect = opt.rect
         tag = str(index.data(TAG_ROLE) or "").strip()
         if tag:
-            tag_rect = rect.adjusted(2, 0, -(rect.width() - self.TAG_WIDTH), 0)
+            tag_rect = QRect(2, rect.y(), self.NAME_START_X - 4, rect.height())
             painter.setPen(QColor("#8ab4f8"))
-            tag_txt = opt.fontMetrics.elidedText(f"({tag})", Qt.TextElideMode.ElideRight, tag_rect.width() - 2)
+            tag_txt = opt.fontMetrics.elidedText(f"({tag})", Qt.TextElideMode.ElideRight, tag_rect.width())
             painter.drawText(tag_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, tag_txt)
-        name_rect = rect.adjusted(self.TAG_WIDTH + 2, 0, -4, 0)
+        name_x = max(self.NAME_START_X, 20)
+        name_rect = QRect(name_x, rect.y(), max(rect.right() - name_x - 4, 10), rect.height())
         color = opt.palette.highlightedText().color() if (opt.state & QStyle.StateFlag.State_Selected) else opt.palette.text().color()
         painter.setPen(color)
-        name_txt = opt.fontMetrics.elidedText(text, Qt.TextElideMode.ElideRight, max(name_rect.width(), 10))
+        name_txt = opt.fontMetrics.elidedText(text, Qt.TextElideMode.ElideRight, name_rect.width())
         painter.drawText(name_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, name_txt)
         painter.restore()
 
@@ -2456,6 +2457,7 @@ class Tree(QTreeWidget):
     def __init__(self, on_drop):
         super().__init__()
         self.on_drop = on_drop
+        self.setIndentation(14)
         self.setHeaderLabels(["그룹 / 프로필", "창", "작업·상태", "시작 URL", "코덱스", "안티그래비티"])
         self.setItemDelegateForColumn(0, ProfileNameDelegate(self))
         self.setColumnWidth(0, 240)

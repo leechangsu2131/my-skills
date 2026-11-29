@@ -543,3 +543,12 @@ def test_antigravity_auth_url_records_once_when_not_paused(qapp, tmp_path, monke
         assert recorded_iso != earlier
     finally:
         mgr.close()
+
+
+def test_find_pause_line_behind_long_artifact():
+    artifact = "\n".join([f"소설 문장 {i}번째 줄입니다." for i in range(120)])
+    page = f"대화 내용\n오후 5:50까지 무료 메시지를 모두 사용했습니다.\n업그레이드\n{artifact}"
+    assert cp.find_pause_line(page) == "오후 5:50까지 무료 메시지를 모두 사용했습니다."
+    # 인용문은 무시
+    quoted = f'"오후 5:50까지 무료 메시지를 모두 사용했습니다."\n{artifact}'
+    assert cp.find_pause_line(quoted) is None

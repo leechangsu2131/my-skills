@@ -400,13 +400,22 @@ def page_text(hwnd: int) -> str | None:
 
 
 def find_pause_line(text: str) -> str | None:
-    """페이지 끝부분에서 '사용량 일시 중지' 줄(시각이 들어 있는)을 찾는다."""
+    """페이지 끝부분(또는 아티팩트가 열려 밀린 경우 앞쪽 배너)에서 '사용량 일시 중지' 줄을 찾는다."""
     from usage_pause import find_resume
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()][-PAUSE_TAIL_LINES:]
-    for i in range(len(lines) - 1, -1, -1):
-        for candidate in (lines[i], " ".join(lines[i:i + 2])):  # 시각이 다음 줄로 넘어간 경우
+    all_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    tail = all_lines[-PAUSE_TAIL_LINES:]
+    for i in range(len(tail) - 1, -1, -1):
+        for candidate in (tail[i], " ".join(tail[i:i + 2])):  # 시각이 다음 줄로 넘어간 경우
             if len(candidate) < 300 and PAUSE_LINE.search(candidate) and find_resume(candidate):
                 return candidate
+    # 오른쪽 아티팩트 패널 등이 길게 열려 배너가 끝 60줄 밖으로 밀린 경우 짧은 독립 배너만 추가 탐색
+    rest = all_lines[:-PAUSE_TAIL_LINES]
+    for i in range(len(rest) - 1, -1, -1):
+        ln = rest[i]
+        if len(ln) >= 150 or ln.startswith(('"', "'", "예:", "예시")):
+            continue
+        if PAUSE_LINE.search(ln) and find_resume(ln):
+            return ln
     return None
 
 
@@ -1706,7 +1715,7 @@ class TextScanner(QObject):
         super().__init__()
         self.busy = False
         self.read_replies = True
-        self.peek_bg_claude = True
+        self.peek_bg_claude = False
         self.auto_click: list[str] = []          # 비어 있으면 끔
         self.last_click: dict[int, float] = {}   # hwnd → 마지막으로 누른 때
 
@@ -2491,8 +2500,8 @@ class Manager(QMainWindow):
         self.reply_toast_box.setChecked(self.cfg.get("reply_toast", True))
         self.reply_toast_box.toggled.connect(self.save)
         self.peek_bg_box = QCheckBox("백그라운드 클로드 탭도 읽기")
-        self.peek_bg_box.setToolTip("다른 탭을 보고 있는 백그라운드 창에서도 Claude 탭을 잠깐 읽어 일시 중지·답글 상태를 확인한 뒤 원래 탭으로 되돌린다(현재 작업 중인 창 제외)")
-        self.peek_bg_box.setChecked(self.cfg.get("peek_bg_claude", True))
+        self.peek_bg_box.setToolTip("다른 탭을 보고 있는 백그라운드 창에서도 Claude 탭을 잠깐 읽어 일시 중지·답글 상태를 확인한 뒤 원래 탭으로 되돌린다(현재 작업 중인 창 제외, 탭이 잠깐 바뀔 수 있음)")
+        self.peek_bg_box.setChecked(self.cfg.get("peek_bg_claude", False))
         self.peek_bg_box.toggled.connect(self.save)
         self.max_box = QCheckBox("작은 창은 최대화")
         self.max_box.setToolTip(f"프로필을 최대화로 열고, 자동화(일괄 입력·지침 바꾸기·대화 들어가기) 전에 폭 {SMALL_WINDOW_WIDTH} 미만인 창만 최대화한다 "

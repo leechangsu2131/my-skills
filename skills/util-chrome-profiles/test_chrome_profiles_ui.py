@@ -606,9 +606,10 @@ def test_profile_tags_display_and_select(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("투자, 수업", True))
         mgr.set_profile_tags(["Profile 1", "Profile 2"])
         p1, p2, p3 = mgr.profile_items()[:3]
-        assert p1.text(0).startswith("(투자, 수업) ")
-        assert p2.text(0).startswith("(투자, 수업) ")
-        assert not p3.text(0).startswith("(")
+        assert p1.data(0, cp.TAG_ROLE) == "투자, 수업"
+        assert p2.data(0, cp.TAG_ROLE) == "투자, 수업"
+        assert p3.data(0, cp.TAG_ROLE) == ""
+        assert p1.text(0) == "계정1"
 
         mgr.select_by_tag("투자")
         selected = mgr.selected_profiles()
@@ -705,5 +706,54 @@ def test_memo_accounts_and_codex_quota(qapp, tmp_path, monkeypatch):
         mgr.remove_memo_accounts([mkey])
         assert mkey not in mgr.cfg["memo_accounts"]
         assert grp.childCount() == 1
+    finally:
+        mgr.close()
+
+
+def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
+    assert cp.format_profile_name("sc.gyo6.net", "262a168@sc.gyo6.net") == "168 (262a168@sc.gyo6.net)"
+    assert cp.format_profile_name("sc.gyo6.net", "262a1427@sc.gyo6.net") == "1427 (262a1427@sc.gyo6.net)"
+    assert cp.format_profile_name("소연", "hansoyeon080@gmail.com") == "소연 (hansoyeon080@gmail.com)"
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            991: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        mgr.on_texts({991: {"text": "대화", "chat": None, "clicked": None, "claude_tab": None,
+                            "url": "https://claude.ai/chat/abc-123"}})
+        assert mgr.cfg["last_chat_urls"]["acct:a@example.com"] == "https://claude.ai/chat/abc-123"
+
+        # 창을 닫은 상태에서 일시 중지 만료 -> returned_pauses 기록 및 버튼 표시
+        mgr.windows = {}
+        past = (datetime.now() - timedelta(minutes=1)).isoformat(timespec="minutes")
+        mgr.pauses = {"acct:a@example.com": {"resume": past, "text": "일시 중지", "kind": "pause"}}
+        mgr.save_pauses()
+        mgr.check_pauses(datetime.now())
+        mgr.update_pause_summary(datetime.now())
+        assert not mgr.returned_open_button.isHidden()
+        assert "돌아온 계정 열기 (1)" in mgr.returned_open_button.text()
+
+        # 열기 클릭 시 저장된 채팅 URL 로 launch_queue 에 올라감
+        launched = []
+        monkeypatch.setattr(mgr, "launch_next", lambda: launched.extend(mgr.launch_queue))
+
+        class FakeBox:
+            ButtonRole = QMessageBox.ButtonRole
+            def __init__(self, *_):
+                self._open = object()
+            def setWindowTitle(self, *_): pass
+            def setText(self, *_): pass
+            def addButton(self, text, role):
+                return self._open if text == "열기" else object()
+            def exec(self): pass
+            def clickedButton(self): return self._open
+
+        monkeypatch.setattr(cp, "QMessageBox", FakeBox)
+        mgr.open_returned_accounts()
+        assert ("Profile 1", "https://claude.ai/chat/abc-123", True) in launched
+        assert mgr.returned_open_button.isHidden()
     finally:
         mgr.close()

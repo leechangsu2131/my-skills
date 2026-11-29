@@ -727,9 +727,16 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
         assert mgr.cfg["last_chat_urls"]["acct:a@example.com"] == "https://claude.ai/chat/abc-123"
 
         # 창을 닫은 상태에서 일시 중지 만료 -> returned_pauses 기록 및 버튼 표시
-        mgr.windows = {}
+        # (이미 열려 있는 Profile 2 는 돌아온 계정 열기 대상에서 제외)
+        mgr.windows = {
+            992: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
         past = (datetime.now() - timedelta(minutes=1)).isoformat(timespec="minutes")
-        mgr.pauses = {"acct:a@example.com": {"resume": past, "text": "일시 중지", "kind": "pause"}}
+        mgr.pauses = {
+            "acct:a@example.com": {"resume": past, "text": "일시 중지", "kind": "pause"},
+            "acct:b@example.com": {"resume": past, "text": "일시 중지", "kind": "pause"},
+        }
         mgr.save_pauses()
         mgr.check_pauses(datetime.now())
         mgr.update_pause_summary(datetime.now())

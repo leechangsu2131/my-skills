@@ -469,3 +469,48 @@ def test_pause_persists_across_tab_switch_and_pause_done_expiry(qapp, tmp_path, 
         assert "acct:a@example.com" in mgr.pauses
     finally:
         mgr.close()
+
+
+def test_read_bg_claude_tab_peek_and_restore(monkeypatch):
+    events = []
+
+    class FakePat:
+        def __init__(self, name):
+            self.name = name
+
+        def Select(self):
+            events.append(("select", self.name))
+
+    class FakeCtrl:
+        def __init__(self, name):
+            self.name = name
+
+        def GetSelectionItemPattern(self):
+            return FakePat(self.name)
+
+    monkeypatch.setattr(cp, "browser_tabs", lambda hwnd: [
+        {"name": "Google", "selected": True, "close": None, "control": FakeCtrl("Google")},
+        {"name": "Claude - 대화", "selected": False, "close": None, "control": FakeCtrl("Claude")},
+    ])
+    monkeypatch.setattr(cp, "page_text", lambda hwnd: events.append(("text", hwnd)) or "오후 5:50까지 무료 메시지를 모두 사용했습니다.")
+    monkeypatch.setattr(cp, "read_messages", lambda hwnd: events.append(("chat", hwnd)) or {"messages": [], "streaming": False})
+    monkeypatch.setattr(cp.time, "sleep", lambda *_: None)
+
+    # 현재 포그라운드 창이면 탭 전환하지 않고 탭 이름만 반환
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 901)
+    text, chat, name = cp.read_bg_claude_tab(901)
+    assert (text, chat, name) == (None, None, "Claude - 대화")
+    assert events == []
+
+    # 백그라운드 창이면 Claude 탭 선택 -> 읽기 -> 원래 탭(Google) 복원
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 999)
+    text, chat, name = cp.read_bg_claude_tab(901)
+    assert "오후 5:50" in text
+    assert chat == {"messages": [], "streaming": False}
+    assert name == "Claude - 대화"
+    assert events == [
+        ("select", "Claude"),
+        ("text", 901),
+        ("chat", 901),
+        ("select", "Google"),
+    ]

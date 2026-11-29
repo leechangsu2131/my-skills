@@ -24,3 +24,4 @@
 - 2026-11-29 13:24 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-together-start)
 - claude-web-한멜: 2026-11-29 13:25 PR 올림 — day_recorder start/stop/status 가 speaker_level 도 같이 처리(--no-speaker), 시험 99 통과·변이 확인
 - claude-web-한멜: 2026-11-29 14:01 합칠 준비 — ③ 영상 구간: day_split 표에 표시, transcribe --skip-video(분석에서만 뺌·원본 유지). 시험 895 통과·변이 확인. 다음: 없음(교사 PC V-10)
+- 2026-11-29 16:22 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-guide-open-issues)

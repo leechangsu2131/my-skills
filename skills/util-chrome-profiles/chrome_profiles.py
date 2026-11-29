@@ -4486,38 +4486,41 @@ class Manager(QMainWindow):
             self.save()
 
     def returned_targets(self, now_dt: datetime | None = None) -> list[tuple[str, str, str]]:
-        """일시 중지가 끝나 돌아온 계정 중 지금 창이 닫혀 있는 로컬 프로필 목록 [(sid, key, target_url)]."""
+        """일시 중지 대기가 끝났거나 없는 로컬 프로필 중 지금 창이 닫혀 있는 목록 [(sid, key, target_url)].
+
+        단순 기준: 로컬 프로필 전체를 보고,
+          - pauses 에 없거나
+          - pauses 에 있더라도 resume 이 이미 지났으면
+        열기 대상으로 잡는다.
+        """
         now_dt = now_dt or datetime.now()
         open_keys = {st["key"] for st in self.windows.values()}
-        handled = set(self.cfg.get("returned_handled", []))
         out, seen = [], set()
 
-        def _add(sid: str, url_hint: str = ""):
-            if sid in seen or sid in self.pauses:
-                return
-            key = self.local_key(sid)
-            if not key or self.is_memo(key) or key not in self.profile_info or key in open_keys:
-                return
-            url = url_hint or self.cfg["last_chat_urls"].get(sid, "") or self.cfg["start_url"].get(key, "") or DEFAULT_GOTO_URL
+        for key in self.profile_info:
+            if self.is_memo(key) or key in open_keys:
+                continue
+            sid = self.sid(key)
+            if sid in seen:
+                continue
+            # 일시중지 중이고 아직 시간이 남아 있으면 제외
+            entry = self.pauses.get(sid)
+            if entry:
+                try:
+                    resume = datetime.fromisoformat(entry.get("resume", ""))
+                    if resume > now_dt:
+                        continue          # 아직 대기 중
+                except (ValueError, TypeError):
+                    pass                  # resume 파싱 실패 → 열기 허용
+            url = (self.cfg["last_chat_urls"].get(sid, "")
+                   or self.cfg["start_url"].get(key, "")
+                   or DEFAULT_GOTO_URL)
             seen.add(sid)
             out.append((sid, key, url))
-
-        for sid, info in list(self.cfg.get("returned_pauses", {}).items()):
-            _add(sid, info.get("url", "") if isinstance(info, dict) else "")
-        cutoff = now_dt - timedelta(hours=24)  # 하루 안에 돌아온 계정은 열기 전까지 목록에 유지
-        for sid, info in list(self.cfg.get("pause_done", {}).items()):
-            if sid in handled or not isinstance(info, dict):
-                continue
-            try:
-                until = datetime.fromisoformat(info.get("until", ""))
-            except ValueError:
-                continue
-            if until >= cutoff:
-                _add(sid)
         return out
 
     def open_returned_accounts(self, *_):
-        """일시 중지가 끝나 돌아온 계정들을 저장된 마지막 채팅 URL 로 한꺼번에 연다."""
+        """일시 중지 대기가 없거나 끝난 계정들을 저장된 마지막 채팅 URL 로 한꺼번에 연다."""
         targets = self.returned_targets()
         if not targets:
             self.update_pause_summary(datetime.now())
@@ -4526,25 +4529,16 @@ class Manager(QMainWindow):
         if len(targets) > 12:
             lines.append(f"… 외 {len(targets) - 12}개")
         box = QMessageBox(self)
-        box.setWindowTitle("돌아온 계정 일괄 열기")
-        box.setText(f"일시 중지가 끝난 계정 {len(targets)}개를 저장된 채팅으로 열까요?\n\n" + "\n".join(lines))
+        box.setWindowTitle("일괄 열기")
+        box.setText(f"일시 중지가 없거나 끝난 계정 {len(targets)}개를 저장된 채팅으로 열까요?\n\n" + "\n".join(lines))
         open_btn = box.addButton("열기", QMessageBox.ButtonRole.AcceptRole)
-        clear_btn = box.addButton("목록만 비우기", QMessageBox.ButtonRole.DestructiveRole)
         box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
         box.exec()
-        clicked = box.clickedButton()
-        if clicked not in (open_btn, clear_btn):
+        if box.clickedButton() is not open_btn:
             return
-        if clicked is open_btn:
-            for _, key, url in targets:
-                self.launch_queue.append((key, url, True))
-            self.launch_next()
-        handled = self.cfg.setdefault("returned_handled", [])
-        for sid, _, _ in targets:
-            self.cfg["returned_pauses"].pop(sid, None)
-            if sid not in handled:
-                handled.append(sid)
-        self.save()
+        for _, key, url in targets:
+            self.launch_queue.append((key, url, True))
+        self.launch_next()
         self.update_pause_summary(datetime.now())
 
     # ───── 작업자 이름표 · 저장소 현황 ─────

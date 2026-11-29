@@ -719,6 +719,34 @@ def _by_name(hwnd: int, name: str, control_type: str | None = None):
     return auto.Control.CreateControlFromElement(element) if element else None
 
 
+_PROJECT_ID_RE = re.compile(r"claude\.ai/project/([A-Za-z0-9-]+)")
+
+
+def extract_project_id(url: str | None) -> str | None:
+    """claude.ai/project/<uuid> 에서 프로젝트 ID 를 꺼낸다."""
+    if not url:
+        return None
+    m = _PROJECT_ID_RE.search(url)
+    return m.group(1) if m else None
+
+
+def find_saved_project_id(saved_map: dict[str, str] | None, name: str = "") -> tuple[str, str] | None:
+    """저장된 {프로젝트 이름: uuid} 에서 name 에 맞는 (이름, uuid) 를 찾는다."""
+    if not saved_map:
+        return None
+    want = name.strip()
+    if want:
+        if want in saved_map:
+            return want, saved_map[want]
+        compact = "".join(want.split()).lower()
+        for title, pid in saved_map.items():
+            if compact in "".join(title.split()).lower():
+                return title, pid
+        return None
+    title, pid = next(iter(saved_map.items()))
+    return title, pid
+
+
 def page_url(hwnd: int) -> str | None:
     """주소창 글(예: claude.ai/project/…)."""
     auto, client = _uia()
@@ -1456,6 +1484,76 @@ class ReplyToast(QWidget):
             self.hide_timer.start(int(seconds * 1000))
 
 
+class ProjectIdsDialog(QDialog):
+    """프로필(계정)별로 기억해 둔 claude.ai 프로젝트 ID 를 보고 지우거나 바로 여는 창."""
+
+    def __init__(self, mgr: "Manager"):
+        super().__init__(mgr)
+        self.mgr = mgr
+        self.setWindowTitle("기억한 claude.ai 프로젝트 ID")
+        self.resize(720, 420)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("목록이나 프로젝트 페이지를 한 번 열면 프로필별로 프로젝트 ID 를 기억해 다음부터 바로 이동합니다."))
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["프로필", "프로젝트 이름", "프로젝트 ID"])
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setColumnWidth(0, 210)
+        self.table.setColumnWidth(1, 220)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.table)
+        buttons = QHBoxLayout()
+        del_btn = QPushButton("고른 항목 지우기")
+        del_btn.clicked.connect(self.delete_selected)
+        clear_btn = QPushButton("모두 지우기")
+        clear_btn.clicked.connect(self.clear_all)
+        close_btn = QPushButton("닫기")
+        close_btn.clicked.connect(self.accept)
+        buttons.addWidget(del_btn)
+        buttons.addWidget(clear_btn)
+        buttons.addStretch()
+        buttons.addWidget(close_btn)
+        layout.addLayout(buttons)
+        self.reload()
+
+    def reload(self):
+        self.rows_meta: list[tuple[str, str]] = []
+        self.table.setRowCount(0)
+        for sid, projects in self.mgr.cfg.get("project_ids", {}).items():
+            if not isinstance(projects, dict):
+                continue
+            label = self.mgr.work_label(self.mgr.local_key(sid) or sid)
+            for title, pid in projects.items():
+                r = self.table.rowCount()
+                self.table.insertRow(r)
+                self.table.setItem(r, 0, QTableWidgetItem(label))
+                self.table.setItem(r, 1, QTableWidgetItem(title))
+                self.table.setItem(r, 2, QTableWidgetItem(pid))
+                self.rows_meta.append((sid, title))
+
+    def delete_selected(self):
+        rows = sorted({idx.row() for idx in self.table.selectedIndexes()}, reverse=True)
+        if not rows:
+            return
+        pids = self.mgr.cfg.setdefault("project_ids", {})
+        for r in rows:
+            sid, title = self.rows_meta[r]
+            if sid in pids:
+                pids[sid].pop(title, None)
+                if not pids[sid]:
+                    del pids[sid]
+        self.mgr.save()
+        self.reload()
+
+    def clear_all(self):
+        if not self.rows_meta:
+            return
+        if QMessageBox.question(self, "프로젝트 ID 초기화", "기억한 프로젝트 ID 를 모두 지울까요?") == QMessageBox.StandardButton.Yes:
+            self.mgr.cfg["project_ids"] = {}
+            self.mgr.save()
+            self.reload()
+
+
 class InstructionsDialog(QDialog):
     """프로젝트 지침 일괄 바꾸기: 새 글 + 남길 줄 수 + 안전 설정."""
 
@@ -1883,6 +1981,7 @@ class Manager(QMainWindow):
         for name, default in DEFAULT_HOTKEYS.items():
             self.cfg["hotkeys"].setdefault(name, default)
         self.cfg.setdefault("pause_done", {})   # 이미 알린 일시 중지 줄(같은 안내가 남아 있어도 내일 시각으로 다시 적지 않게)
+        self.cfg.setdefault("project_ids", {})  # {sid: {프로젝트이름: uuid}}
         self.cfg.setdefault("quota_pauses", {})
         for svc in QUOTA_SERVICES:
             self.cfg["quota_pauses"].setdefault(svc, {})
@@ -3672,6 +3771,7 @@ class Manager(QMainWindow):
         menu.addAction("프로젝트 대화 목록의 맨 위 대화로 들어가기", lambda: self.enter_project_chat("top"))
         menu.addSeparator()
         menu.addAction("자동으로 누를 단추 이름…", self.set_auto_click_names)
+        menu.addAction("기억한 프로젝트 ID 관리…", self.manage_project_ids)
         menu.addSeparator()
         menu.addAction("이전 작업 이어서 (고른 그룹·프로필: 맨 위 프로젝트의 최근 대화)", lambda: self.run_group_mode("continue"))
         menu.addAction("새로 진행 (고른 그룹·프로필: 같은 프로젝트에 새 채팅 + 그룹 시작 프롬프트)", lambda: self.run_group_mode("new"))
@@ -3884,6 +3984,20 @@ class Manager(QMainWindow):
         self.click_box.setText("'" + "'·'".join(self.cfg["auto_click_names"]) + "' 자동으로 누르기")
         self.save()
 
+    def manage_project_ids(self, *_):
+        ProjectIdsDialog(self).exec()
+
+    def save_project_id(self, key: str, title: str, url_or_id: str) -> None:
+        pid = extract_project_id(url_or_id) or (url_or_id if re.fullmatch(r"[A-Za-z0-9-]+", url_or_id or "") else None)
+        title = (title or "").strip()
+        if not pid or not title:
+            return
+        sid = self.sid(key)
+        store = self.cfg.setdefault("project_ids", {}).setdefault(sid, {})
+        if store.get(title) != pid:
+            store[title] = pid
+            self.save()
+
     def remember_claude(self, hwnd: int):
         """이 창 프로필이 claude.ai 를 쓰는 프로필임을 기억(다른 사이트에 있어도 자동화 때 claude.ai 를 열어 줄지 판단)."""
         st = self.windows.get(hwnd)
@@ -3891,12 +4005,27 @@ class Manager(QMainWindow):
             return
         sids = self.cfg.setdefault("claude_sids", [])
         sid = self.sid(st["key"])
+        changed = False
         if sid not in sids:
             sids.append(sid)
+            changed = True
+        url = page_url(hwnd) or ""
+        pid = extract_project_id(url)
+        if pid:
+            title = win_title(hwnd)
+            for suffix in (" - Claude", " — Claude", " - Chrome", " - Microsoft​ Edge", " - Microsoft Edge"):
+                if title.endswith(suffix):
+                    title = title[:-len(suffix)].strip()
+            if title and title.lower() != "claude":
+                store = self.cfg.setdefault("project_ids", {}).setdefault(sid, {})
+                if store.get(title) != pid:
+                    store[title] = pid
+                    changed = True
+        if changed:
             self.save()
 
     def reach_project(self, hwnd: int, name: str, moved: dict, force_list: bool = False) -> tuple[str | None, str]:
-        """창이 claude.ai 프로젝트 페이지에 있게 한다(아니면 목록에서 골라 들어감). (프로젝트 주소, 못 간 까닭)."""
+        """창이 claude.ai 프로젝트 페이지에 있게 한다(기억한 프로젝트 ID 가 있으면 직행, 아니면 목록에서 골라 들어감)."""
         url = page_url(hwnd) or ""
         if "claude.ai" not in url and not is_blank_page(url):
             for _ in range(10):   # 아직 페이지가 뜨는 중일 수 있어 5초까지 기다려 본다
@@ -3928,6 +4057,23 @@ class Manager(QMainWindow):
             return None, f"팝업이 떠 있어 못 함: {', '.join(left)[:40]}"
         if "claude.ai/project/" in url and not name and not force_list:
             return url, ""
+        st = self.windows.get(hwnd)
+        sid = self.sid(st["key"]) if st else ""
+        saved_map = self.cfg.get("project_ids", {}).get(sid, {}) if sid else {}
+        if saved_map and (name or not force_list):
+            saved = find_saved_project_id(saved_map, name)
+            if saved:
+                saved_title, saved_pid = saved
+                direct_url = f"https://claude.ai/project/{saved_pid}"
+                record = moved.setdefault(hwnd, [url, 0])
+                sent: list = []
+                ok = navigate(hwnd, direct_url, sent=sent,
+                              ready=lambda: _by_name(hwnd, INSTR_EDIT_BUTTON, "ButtonControl"))
+                record[1] += len(sent)
+                if ok and not dismiss_popups(hwnd):
+                    return page_url(hwnd) or direct_url, ""
+                saved_map.pop(saved_title, None)  # 직행 실패 시 무효 ID 정리 후 목록으로 폴백
+                self.save()
         record = moved.setdefault(hwnd, [url, 0])
         sent: list = []
         ok = navigate(hwnd, PROJECTS_URL, sent=sent)
@@ -3938,6 +4084,8 @@ class Manager(QMainWindow):
         if not target:
             return None, f"목록에서 프로젝트를 못 찾음{f' (이름: {name})' if name else ''}"
         project_url, title = target
+        if st:
+            self.save_project_id(st["key"], title, project_url)
         sent = []
         ok = navigate(hwnd, project_url, sent=sent,
                       ready=lambda: _by_name(hwnd, INSTR_EDIT_BUTTON, "ButtonControl"))

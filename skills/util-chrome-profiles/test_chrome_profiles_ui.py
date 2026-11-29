@@ -284,3 +284,28 @@ def test_reply_toast_popup_and_click(qapp, tmp_path, monkeypatch):
     finally:
         mgr.reply_toast.close()
         mgr.close()
+
+
+def test_project_id_memory_and_dialog(qapp, tmp_path, monkeypatch):
+    assert cp.extract_project_id("https://claude.ai/project/019a-bcde-1234") == "019a-bcde-1234"
+    assert cp.extract_project_id("https://claude.ai/new") is None
+    saved = {"깃랩 관리": "uuid-1", "수업 도우미": "uuid-2"}
+    assert cp.find_saved_project_id(saved, "깃랩관리") == ("깃랩 관리", "uuid-1")
+    assert cp.find_saved_project_id(saved, "") == ("깃랩 관리", "uuid-1")
+    assert cp.find_saved_project_id(saved, "없는이름") is None
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save_project_id("Profile 1", "깃랩 관리", "https://claude.ai/project/uuid-1")
+        mgr.save_project_id("Profile 2", "깃랩 관리", "https://claude.ai/project/uuid-2")
+        assert mgr.cfg["project_ids"]["acct:a@example.com"]["깃랩 관리"] == "uuid-1"
+        assert mgr.cfg["project_ids"]["acct:b@example.com"]["깃랩 관리"] == "uuid-2"
+
+        dlg = cp.ProjectIdsDialog(mgr)
+        assert dlg.table.rowCount() == 2
+        dlg.table.selectRow(0)
+        dlg.delete_selected()
+        assert dlg.table.rowCount() == 1
+        dlg.close()
+    finally:
+        mgr.close()

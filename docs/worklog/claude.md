@@ -47,3 +47,5 @@
 - 2026-11-29 03:59 S8 (teacherlesson-assistant) 합칠 준비 — ISSUE-038 ③ 처리: 학생별 절에서 '학생A가'·'학생A' 를 한 사람으로(정확히 같은 이름이 따로 있을 때만 합쳐 '하은'·'지은' 안 자름). 시험 3개 추가·xfail 1개 제거, 수정 전·변이 소스는 시험이 잡음, 이 스킬 전체 1020 통과·3 xfail, build_catalog·check_privacy 통과. 못 한 것: ①반 명단(위치 확인 필요)·②④메모 규칙은 교사 결정
 - 2026-11-29 11:02 S4 (util-notebooklm) 시작 (브랜치 task/S4-util-notebooklm-docs-vs-code)
 - 2026-11-28 S4 (util-notebooklm) PR 올림 — SKILL.md 를 코드와 대조: 명령 6개·옵션 8개·함수 8개·환경변수 3개와 순서·종료 코드·--out 규칙·폴더 이름·키 위치 모두 맞아 고칠 곳 없음(시험 78개 통과). 고친 것은 내가 S7 에서 쓴 설계 메모(docs/plans/multi-pdf-find.md)에 '구현됨 — findall→find 여러 파일, check→verify, --jobs·--min-score 없음' 표를 맨 위에 추가한 것뿐
+- 2026-11-29 20:56 S4 (teacherlesson-from-neis) 시작 (브랜치 task/S4-teacherlesson-from-neis-docs-vs-code)
+- 2026-11-28 S4 (teacherlesson-from-neis) PR 올림 — SKILL.md·README.md 를 확장 코드와 대조: 화면 글자 11개·NEIS 식별자 12개·12시간·질병결석 기본값·파일 이름 모두 맞음. 빠진 것 하나: 로그인 자동 연장(session-keeper.js, T122·ISSUE-009)이 SKILL·README 에 없고 '확장이 스스로 NEIS 를 바꾸는 일은 없다'처럼 읽히던 것 → 항목·파일 지도·안전 규칙 추가. 내가 README 에 처음 쓴 'node --test tests/' 가 Node 22 에서 실패해서 'node --test' 로 바로잡음(5개 파일 68개 통과)

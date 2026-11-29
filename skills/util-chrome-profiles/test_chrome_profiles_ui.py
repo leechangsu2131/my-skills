@@ -504,7 +504,7 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch):
     assert (text, chat, name) == (None, None, "Claude - 대화")
     assert events == []
 
-    # 백그라운드 창이면 Claude 탭 선택 -> 읽기 -> 원래 탭(Google) 복원
+    # 백그라운드 창이면 Claude 탭 선택 -> 읽기 -> 원래 탭으로 복원하지 않고 Claude 탭을 맨 위에 유지
     monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 999)
     text, chat, name = cp.read_bg_claude_tab(901)
     assert "오후 5:50" in text
@@ -514,7 +514,7 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch):
         ("select", "Claude"),
         ("text", 901),
         ("chat", 901),
-        ("select", "Google"),
+        # 원래 탭(Google)으로 복원하지 않음 — Claude 탭을 맨 위에 유지
     ]
 
 

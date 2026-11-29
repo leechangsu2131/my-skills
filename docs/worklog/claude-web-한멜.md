@@ -26,3 +26,4 @@
 - claude-web-한멜: 2026-11-29 14:01 합칠 준비 — ③ 영상 구간: day_split 표에 표시, transcribe --skip-video(분석에서만 뺌·원본 유지). 시험 895 통과·변이 확인. 다음: 없음(교사 PC V-10)
 - 2026-11-29 16:22 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-guide-open-issues)
 - claude-web-한멜: 2026-11-29 16:23 PR 올림 — S8 guide: auto_split 이 page_ranges.json(진도표용 쪽 범위) 도 만듦, 시험 83 통과. 남음: 진도표에 채우는 단계(교사 PC)
+- claude-web-한멜: 2026-11-29 16:22 PR 올림 — #235 가 main 에 합쳐짐(① 같이 켜기 ② 영상 구간 빼기). 다음: 하루 통녹음(day_audio) 받아쓰기는 아직 번호 없음

@@ -2813,9 +2813,11 @@ class Manager(QMainWindow):
                 status.append(f"작업 {fmt_hm(now - work['start'])}")
             if win32gui.IsIconic(hwnd):
                 status.append("🗕 최소화 — 그림 멈춤")
-            reply = self.replies.get(hwnd, {}).get("status")
+            reply_info = self.replies.get(hwnd, {})
+            reply = reply_info.get("status")
             if reply in REPLY_MARK:
-                status.append(f"{REPLY_MARK[reply]} {reply}")
+                mark = f"{REPLY_MARK[reply]} {reply}"
+                status.append(f"💤 {mark}" if reply_info.get("sleeping") else mark)
             pause = self.pause_text(st["key"], datetime.now())
             if pause:
                 status.append(pause)
@@ -3199,9 +3201,9 @@ class Manager(QMainWindow):
                 self.tray.showMessage(f"🖱 {self.label(hwnd)}", message)
                 self.statusBar().showMessage(f"{self.label(hwnd)}: {message}", 15000)
             st["claude_tab"] = result.get("claude_tab")
-            if self.reply_box.isChecked():
-                self.update_reply(hwnd, result.get("chat"))
             text = result.get("text")
+            if self.reply_box.isChecked():
+                self.update_reply(hwnd, result.get("chat"), has_text=bool((text or "").strip()))
             if text is None:
                 continue
             key = st["key"]
@@ -3219,17 +3221,28 @@ class Manager(QMainWindow):
                 st["text_seen"] = now_seen
 
     # ───── 답글 모으기 ─────
-    def update_reply(self, hwnd: int, chat: dict | None):
+    def update_reply(self, hwnd: int, chat: dict | None, has_text: bool = True):
+        prev = self.replies.get(hwnd)
         if chat is None:
+            if prev and is_claude_title(win_title(hwnd)):
+                prev["sleeping"] = True
+                if self.reply_window and self.reply_window.isVisible():
+                    self.reply_window.refresh()
+                return
             self.replies.pop(hwnd, None)
+            return
+        if not chat["messages"] and not chat["streaming"] and not has_text and prev and prev.get("status") in STATE_ORDER[:4]:
+            prev["sleeping"] = True
+            if self.reply_window and self.reply_window.isVisible():
+                self.reply_window.refresh()
             return
         st = self.windows[hwnd]
         status = reply_status(chat, paused=self.is_hard_pause(st["key"]))
-        prev = self.replies.get(hwnd) or {}
-        before = prev.get("status")
-        before_text = prev.get("last_text", "")
+        prev_dict = prev or {}
+        before = prev_dict.get("status")
+        before_text = prev_dict.get("last_text", "")
         last = chat["messages"][-1]["text"] if chat["messages"] else ""
-        self.replies[hwnd] = {"chat": chat, "status": status, "last_text": last, "seen": time.time()}
+        self.replies[hwnd] = {"chat": chat, "status": status, "last_text": last, "seen": time.time(), "sleeping": False}
         self.remember_claude(hwnd)
         finished_now = before == "답하는 중" and status in ("끝남", "내 답 필요")
         new_answer = (before is not None and last and last != before_text
@@ -3589,10 +3602,15 @@ class Manager(QMainWindow):
                 return "💬 클로드(탭)", f"백그라운드 클로드 탭: {bg_tabs[0]}"
             return "", ""
         top = min(states, key=STATE_ORDER.index)
+        hwnds = prioritize_claude_hwnds([h for h, st in self.windows.items() if st["key"] == wkey])
+        sleeping = any(self.replies.get(h, {}).get("sleeping") and self.replies.get(h, {}).get("status") == top for h in hwnds)
+        short = f"💤 {STATE_SHORT[top]}" if sleeping else STATE_SHORT[top]
         tip = f"창 {len(states)}개: " + ", ".join(STATE_SHORT[s] for s in states) if len(states) > 1 else STATE_SHORT[top]
+        if sleeping:
+            tip += "\n💤 절전 탭 — 이전 상태 유지"
         if bg_tabs:
             tip += f"\n백그라운드 클로드 탭: {bg_tabs[0]}"
-        return STATE_SHORT[top], tip
+        return short, tip
 
     def check_quota_pauses(self, now_dt: datetime) -> None:
         """코덱스·안티그래비티 갱신 시각이 지난 표시를 지우고 알린다."""

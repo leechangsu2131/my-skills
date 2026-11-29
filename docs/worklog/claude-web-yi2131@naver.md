@@ -64,3 +64,7 @@
 - 2026-11-29 13:26 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-2)
 - claude-web-yi2131@naver: 2026-11-29 13:26 S8(teacherlesson-guide) PR 올림 — mapper 시험 윈도우 경로 2개 고침 + CI 에 mapper 추가, 깨끗한 가상환경 42 통과
 - claude-web-yi2131@naver: 2026-11-29 22:22 S8(teacherlesson-from-neis) PR 올림(새 브랜치 task/S8-ci-node-tests, 앞 브랜치는 남의 일지가 섞여 충돌) — CI 에 node-tests 칸 추가
+- 2026-11-29 22:42 S8 (school-todo-kakao) 시작 (브랜치 task/S8-school-todo-kakao-todo-kakao-tests)
+- claude-web-yi2131@naver: 2026-11-29 22:43 S8(school-todo-kakao) PR 올림 — ISSUE-004: 옛 사본 schooltodo/test_core.py·루트 message.py 삭제, tests/ 64개 통과
+- 2026-11-30 07:29 S8 (classmanage-exam-graderV2) 시작 (브랜치 task/S8-classmanage-exam-graderv2-exam-grader)
+- claude-web-yi2131@naver: 2026-11-30 07:30 S8(classmanage-exam-graderV2) PR 올림 — aligner.py 시험 14개 추가, 변이 7중 5 잡음

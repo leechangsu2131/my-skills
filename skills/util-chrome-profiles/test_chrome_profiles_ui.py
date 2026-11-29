@@ -496,6 +496,7 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch):
     ])
     monkeypatch.setattr(cp, "page_text", lambda hwnd: events.append(("text", hwnd)) or "오후 5:50까지 무료 메시지를 모두 사용했습니다.")
     monkeypatch.setattr(cp, "read_messages", lambda hwnd: events.append(("chat", hwnd)) or {"messages": [], "streaming": False})
+    monkeypatch.setattr(cp, "activate", lambda hwnd: events.append(("activate", hwnd)))
     monkeypatch.setattr(cp.time, "sleep", lambda *_: None)
 
     # 현재 포그라운드 창이면 탭 전환하지 않고 탭 이름만 반환
@@ -504,17 +505,18 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch):
     assert (text, chat, name) == (None, None, "Claude - 대화")
     assert events == []
 
-    # 백그라운드 창이면 Claude 탭 선택 -> 읽기 -> 원래 탭으로 복원하지 않고 Claude 탭을 맨 위에 유지
+    # 백그라운드 창이면 activate → Claude 탭 선택 → 읽기 → 그대로 맨 위 유지
     monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 999)
     text, chat, name = cp.read_bg_claude_tab(901)
     assert "오후 5:50" in text
     assert chat == {"messages": [], "streaming": False}
     assert name == "Claude - 대화"
     assert events == [
+        ("activate", 901),       # 창을 맨 앞으로 올림
         ("select", "Claude"),
         ("text", 901),
         ("chat", 901),
-        # 원래 탭(Google)으로 복원하지 않음 — Claude 탭을 맨 위에 유지
+        # 원래 탭(Google)으로 복원하지 않음 — Chrome 창이 맨 앞에 그대로 남음
     ]
 
 

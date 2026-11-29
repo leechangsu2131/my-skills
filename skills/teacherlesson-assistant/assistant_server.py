@@ -38,6 +38,7 @@ sys.path.insert(0, str(next(p / "_shared" for p in SKILL_DIR.parents if (p / "_s
 from skill_env import data_dir, env_values  # noqa: E402
 sys.path.insert(0, str(SKILL_DIR))
 import audio_export  # noqa: E402  (녹음 → 클로바노트용 MP3, T99)
+import day_cleanup  # noqa: E402  (쉬는 시간 녹음 지울 후보, T118)
 import ment  # noqa: E402  (학생 대응 멘트 도우미, T106)
 import school_info  # noqa: E402  (급식·날씨 한 줄, T109)
 import schedule_panel  # noqa: E402  (일정·할 일 칸, T107)
@@ -950,6 +951,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (WEB / "voice_cmd.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/overdue.js":
             return self._send(200, (WEB / "overdue.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/day_cleanup.js":
+            return self._send(200, (WEB / "day_cleanup.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/api/day-cleanup":
+            return self._json(day_cleanup_list())
         if url.path == "/school_info.js":
             return self._send(200, (WEB / "school_info.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/api/school-info":
@@ -1075,6 +1080,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(save_flow(body))
             if url.path == "/api/stt-words":
                 return self._json(stt_words_save(body))
+            if url.path.startswith("/api/day-cleanup/"):
+                return self._json(day_cleanup_post(url.path.rsplit("/", 1)[-1], body))
             if url.path == "/api/submissions":
                 return self._json(submissions_post(body))
             if url.path == "/api/caution":
@@ -1088,6 +1095,36 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as exc:
             return self._json({"status": "error", "message": str(exc)}, 400)
         return self._json({"status": "error", "message": "없는 주소"}, 404)
+
+
+def day_cleanup_list() -> dict:
+    """7일 넘은 쉬는 시간·점심 구간 = 지울 후보(T118). 보기만 한다."""
+    try:
+        return {"status": "success", "candidates": day_cleanup.candidates(DATA)}
+    except day_cleanup.CleanupError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
+def day_cleanup_post(action: str, body: dict) -> dict:
+    """keep·unkeep: 보관 표시. delete: 화면의 확인창을 거친 뒤에만 오는 요청 — 지금 후보인 구간만 지운다."""
+    try:
+        if action in ("keep", "unkeep"):
+            key = body.get("key")
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError("구간 키가 없어요.")
+            (day_cleanup.add_keep if action == "keep" else day_cleanup.remove_keep)(DATA, key.strip())
+            return {"status": "success", "message": "보관했어요." if action == "keep" else "보관을 풀었어요."}
+        if action == "delete":
+            keys = body.get("keys")
+            if not isinstance(keys, list) or body.get("confirm") is not True:
+                raise ValueError("지울 구간 목록과 확인(confirm)이 필요해요.")
+            result = day_cleanup.delete_candidates(DATA, keys)
+            return {"status": "success", **result,
+                    "message": f"파일 {len(result['지운파일'])}개를 지웠고 구간 {len(result['표시한구간'])}개를 정리했어요."
+                               + (f" (소리가 더 있거나 못 지운 파일 {len(result['남긴파일']) + len(result['건너뜀'])}개는 그대로 뒀어요.)" if result["남긴파일"] or result["건너뜀"] else "")}
+    except day_cleanup.CleanupError as exc:
+        raise RuntimeError(str(exc)) from exc
+    raise ValueError("없는 동작이에요.")
 
 
 def stt_words_get() -> dict:

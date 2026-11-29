@@ -280,5 +280,70 @@ class RunTests(unittest.TestCase):
                     self.assertEqual(tr.main(), want)
 
 
+class SkipVideoTests(unittest.TestCase):
+    """PC 영상이 재생된 구간(speaker_level)과 겹치는 받아쓴 줄은 분석에서 빼고 따로 남긴다."""
+
+    def local(self, sec):
+        return tr._naive_local(tr.parse_iso(at(sec)))
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.day = pathlib.Path(tmp.name) / "sessions" / DAY   # 데이터 폴더/sessions/<날짜>
+        self.day.mkdir(parents=True)
+        (self.day / REC).write_bytes(b"fake")
+        session = {"subject": "국어", "rec_files": [REC], "memos": MEMOS}
+        (self.day / "3교시_국어.json").write_text(json.dumps(session, ensure_ascii=False), encoding="utf-8")
+
+    def fake(self, path):
+        return [dict(s) for s in SEGMENTS]
+
+    def test_mark_video_flags_only_overlapping_lines_and_keeps_text(self):
+        marked = tr.mark_video(SEGMENTS, tr.parse_iso(at(0)), [(self.local(60), self.local(100))])
+        self.assertEqual([bool(s.get("video")) for s in marked], [False, True, False])
+        self.assertEqual([s["text"] for s in marked], [s["text"] for s in SEGMENTS])
+        self.assertNotIn("video", SEGMENTS[1])          # 원래 목록은 고치지 않음
+
+    def test_margin_covers_the_one_second_lag(self):
+        near = (self.local(81), self.local(120))         # 80초에 끝난 줄 바로 뒤 1초
+        self.assertTrue(tr.mark_video(SEGMENTS, tr.parse_iso(at(0)), [near])[1]["video"])
+        far = (self.local(90), self.local(120))
+        self.assertFalse(tr.mark_video(SEGMENTS, tr.parse_iso(at(0)), [far])[1].get("video"))
+
+    def test_process_excludes_from_analysis_but_keeps_in_md_and_json(self):
+        res = tr.process_recording(self.day / REC, self.fake, video_ranges=[(self.local(60), self.local(100))])
+        self.assertEqual(res["lines"], 2)
+        self.assertTrue(any("분석에서 뺐어요" in n for n in res["notes"]))
+        md = (self.day / (REC[:-5] + ".transcript.md")).read_text(encoding="utf-8")
+        self.assertIn("## 영상 재생 구간 글 (분석에서 뺌)", md)
+        self.assertIn("[01:10] 주인공은 왜 그랬을까요?", md.split("## 영상 재생 구간 글")[1])
+        self.assertNotIn("주인공은", md.split("## 영상 재생 구간 글")[0].split("## 받아쓴 글")[1])
+        saved = json.loads((self.day / (REC[:-5] + ".transcript.json")).read_text(encoding="utf-8"))
+        self.assertEqual(len(saved["segments"]), 3)        # 원본 받아쓰기는 그대로
+        self.assertFalse(any("video" in s for s in saved["segments"]))
+
+    def test_without_ranges_nothing_changes(self):
+        res = tr.process_recording(self.day / REC, self.fake)
+        self.assertEqual(res["lines"], 3)
+
+    def test_no_session_window_says_it_could_not_skip(self):
+        (self.day / "3교시_국어.json").unlink()
+        res = tr.process_recording(self.day / REC, self.fake, video_ranges=[(self.local(0), self.local(200))])
+        self.assertEqual(res["lines"], 3)
+        self.assertTrue(any("빼지 못했어요" in n for n in res["notes"]))
+
+    def test_run_reads_speaker_level_only_with_skip_video(self):
+        sessions = self.day.parent
+        base = sessions.parent / "day_audio" / DAY
+        base.mkdir(parents=True)
+        first = self.local(60).replace(microsecond=0)
+        rows = [f"{first + __import__('datetime').timedelta(seconds=i):%Y-%m-%d %H:%M:%S},-20.0" for i in range(40)]
+        (base / "speaker_level.csv").write_text("\n".join(rows), encoding="utf-8")
+        results, _ = tr.run(DAY, sessions, transcriber=self.fake, skip_video=True)
+        self.assertEqual(results[0][1]["lines"], 2)
+        results, _ = tr.run(DAY, sessions, transcriber=self.fake, redo=True)
+        self.assertEqual(results[0][1]["lines"], 3)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -552,3 +552,31 @@ def test_find_pause_line_behind_long_artifact():
     # 인용문은 무시
     quoted = f'"오후 5:50까지 무료 메시지를 모두 사용했습니다."\n{artifact}'
     assert cp.find_pause_line(quoted) is None
+
+
+def test_claude_excluded_and_skip_peek_when_paused(qapp, tmp_path, monkeypatch):
+    orig_start_scan = cp.Manager.start_scan
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            961: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+            962: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
+        mgr.set_claude_excluded(["Profile 1"], True)
+        p1, p2 = mgr.profile_items()[0], mgr.profile_items()[1]
+        assert mgr.is_claude_excluded("Profile 1") is True
+        assert mgr.column_state(p1, "Profile 1")[0] == "🚫 제외"
+
+        # Profile 2 는 이미 일시 중지 시각이 잡혀 있음
+        future = (datetime.now() + timedelta(hours=1)).isoformat(timespec="minutes")
+        mgr.pauses = {"acct:b@example.com": {"resume": future, "text": "일시 중지", "kind": "pause"}}
+
+        started = []
+        monkeypatch.setattr(mgr.scanner, "start", lambda hwnds: started.append(list(hwnds)))
+        orig_start_scan(mgr)
+        assert started == [[962]]
+        assert 962 in mgr.scanner.skip_peek
+    finally:
+        mgr.close()

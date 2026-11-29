@@ -49,3 +49,4 @@
 - 2026-11-28 S4 (util-notebooklm) PR 올림 — SKILL.md 를 코드와 대조: 명령 6개·옵션 8개·함수 8개·환경변수 3개와 순서·종료 코드·--out 규칙·폴더 이름·키 위치 모두 맞아 고칠 곳 없음(시험 78개 통과). 고친 것은 내가 S7 에서 쓴 설계 메모(docs/plans/multi-pdf-find.md)에 '구현됨 — findall→find 여러 파일, check→verify, --jobs·--min-score 없음' 표를 맨 위에 추가한 것뿐
 - 2026-11-29 20:56 S4 (teacherlesson-from-neis) 시작 (브랜치 task/S4-teacherlesson-from-neis-docs-vs-code)
 - 2026-11-28 S4 (teacherlesson-from-neis) PR 올림 — SKILL.md·README.md 를 확장 코드와 대조: 화면 글자 11개·NEIS 식별자 12개·12시간·질병결석 기본값·파일 이름 모두 맞음. 빠진 것 하나: 로그인 자동 연장(session-keeper.js, T122·ISSUE-009)이 SKILL·README 에 없고 '확장이 스스로 NEIS 를 바꾸는 일은 없다'처럼 읽히던 것 → 항목·파일 지도·안전 규칙 추가. 내가 README 에 처음 쓴 'node --test tests/' 가 Node 22 에서 실패해서 'node --test' 로 바로잡음(5개 파일 68개 통과)
+- 2026-11-29 22:28 S8 (teacherlesson-assistant) 이어받음 (브랜치 task/S8-teacherlesson-assistant-assistant-next2, 앞 — claude-web-173: 2026-11-30 07:28 S8 (teacherlesson-assistant) 그만둠 — 열린 이슈를 다시 훑음: 남은 것은 모두 교사 결정)

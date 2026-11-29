@@ -464,6 +464,8 @@ def main(argv: list[str] | None = None) -> int:
         t = s["today"]
         print(f"{'● 녹음 중' if s['running'] else '○ 꺼져 있음'}" + (f" (pid {s['pid']}, 마이크 {s['mic']})" if s["running"] else ""))
         print(f"오늘 조각 {t['count']}개, {t['bytes'] / 1_000_000:.1f} MB" + (f", {t['first']} ~ {t['last']} 시작" if t["count"] else ""))
+        if not args.no_speaker:
+            print(with_speaker("status", rec.root))
         return 0
     return rec.run(args.mic)
 

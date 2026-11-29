@@ -58,3 +58,4 @@
 - 2026-11-29 09:25 T114 시작 (브랜치 task/T114-sa-env)
 - 2026-11-29 18:25 T114 그만둠 — 일은 이미 main 에 있음(a51d659: sheet_settings 가 여는 동안만 환경 변수에 두고 마지막 블록이 끝나면 지움, tests/test_schedule_panel.py 34개 통과 확인). 고칠 것 없어 PR 안 냄. 다음: --next 로 다른 일(TASKS 의 T114 는 '합침' 으로 바꿔도 됨)
 - 2026-11-29 13:59 S8 (teacherlesson-from-neis) 이어받음 (브랜치 task/S8-teacherlesson-from-neis, 앞 — claude-web-162: 2026-11-29 13:02 S8 (teacherlesson-from-neis) 그만둠 — 이어받아 확인: 열린 이슈(006·004·009)는)
+- 2026-11-29 14:00 S8 (teacherlesson-from-neis) 그만둠 — 이어받아 확인: 열린 이슈가 모두 교사 PC 확인·묶음 밖 일뿐, 코드 변경 없음(앞 작업자 판단과 같음)

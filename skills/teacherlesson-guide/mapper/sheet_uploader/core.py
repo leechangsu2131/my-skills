@@ -169,6 +169,23 @@ def delete_all_data_rows(ws, *, print_fn=print):
     return end_row - start_row + 1
 
 
+def _rows_to_remove(ws, row_indices):
+    """지울 행(시트 행 번호 → 값)을 지우기 전에 읽어 둔다."""
+    if not row_indices:
+        return []
+    values = ws.get_all_values()
+    return [list(values[i - 1]) for i in sorted(set(row_indices)) if i - 1 < len(values)]
+
+
+def _restore_rows(ws, removed_rows, print_fn):
+    """붙이기가 실패했을 때 방금 지운 행을 맨 아래에 다시 붙인다(순서는 바뀔 수 있음)."""
+    try:
+        ws.append_rows(removed_rows, value_input_option="USER_ENTERED")
+        print_fn(f"  [되돌림] 붙이기가 실패해 지웠던 {len(removed_rows)}행을 시트 맨 아래에 다시 넣었습니다(순서는 바뀔 수 있음).")
+    except Exception as exc:  # 되돌리기도 실패: 내용은 학교 업무 표라 개수만 알린다
+        print_fn(f"  [경고] 되돌리기도 실패했습니다({type(exc).__name__}). 지운 {len(removed_rows)}행을 시트 '버전 기록'에서 복원하세요.")
+
+
 def upload_rows_to_sheet(rows, *, cleanup=False, replace_mode=REPLACE_APPEND, print_fn=print):
     if replace_mode not in VALID_REPLACE_MODES:
         raise ValueError(f"unsupported replace mode: {replace_mode}")
@@ -182,12 +199,15 @@ def upload_rows_to_sheet(rows, *, cleanup=False, replace_mode=REPLACE_APPEND, pr
         print_fn("\n[\uc54c\ub9bc] \uc5c5\ub85c\ub4dc\ud560 \ud589\uc774 \uc5c6\uc2b5\ub2c8\ub2e4.")
         return 0
 
+    removed_rows = []  # 지우기 전에 기억해 두었다가, 붙이기가 실패하면 되돌린다(ISSUE-33 남은 것)
     if replace_mode == REPLACE_SUBJECTS:
         subject_names = collect_subject_names(rows)
+        removed_rows = _rows_to_remove(ws, find_rows_by_subjects(ws, subject_names))
         print_fn(f"\n  [과목별 기존 행 삭제 중..] {', '.join(subject_names)}")
         deleted = delete_subject_rows(ws, subject_names, print_fn=print_fn)
         print_fn(f"  {deleted}개 기존 행 삭제 완료")
     elif replace_mode == REPLACE_ALL:
+        removed_rows = ws.get_all_values()[1:]
         print_fn("\n  [전체 기존 행 삭제 중..]")
         deleted = delete_all_data_rows(ws, print_fn=print_fn)
         print_fn(f"  {deleted}개 기존 행 삭제 완료")
@@ -197,6 +217,11 @@ def upload_rows_to_sheet(rows, *, cleanup=False, replace_mode=REPLACE_APPEND, pr
         deleted = delete_duplicate_rows(ws)
         print_fn(f"  {deleted}\uac1c \uc911\ubcf5 \ud589 \uc0ad\uc81c \uc644\ub8cc")
 
-    ws.append_rows(new_rows, value_input_option="USER_ENTERED")
+    try:
+        ws.append_rows(new_rows, value_input_option="USER_ENTERED")
+    except Exception:
+        if removed_rows:
+            _restore_rows(ws, removed_rows, print_fn)
+        raise
     print_fn(f"\n  -> {len(new_rows)}\ud589 \uc5c5\ub85c\ub4dc \uc644\ub8cc")
     return len(new_rows)

@@ -2000,11 +2000,11 @@ class StartupSettingsDialog(QDialog):
 class InstructionsDialog(QDialog):
     """프로젝트 지침 일괄 바꾸기: 새 글 + 남길 줄 수 + 안전 설정."""
 
-    def __init__(self, parent, scope: str):
+    def __init__(self, parent, scope: str, initial_body: str = "", initial_project: str = ""):
         super().__init__(parent)
         self.setWindowTitle("프로젝트 지침 일괄 바꾸기 (claude.ai)")
         self.resize(640, 560)
-        self.body = QPlainTextEdit()
+        self.body = QPlainTextEdit(initial_body)
         self.body.setPlaceholderText("새 지침 전체를 여기에 한 번 붙여 넣으세요(Ctrl+V).\n"
                                      "첫 줄이 [이름] 줄이어도 괜찮습니다 — 그 줄은 빼고, 창마다 원래 이름 줄을 남깁니다.")
         self.drop_first = QCheckBox("붙여 넣은 글의 첫 줄이 [ 로 시작하면 그 줄은 빼기")
@@ -2019,7 +2019,7 @@ class InstructionsDialog(QDialog):
         self.only_bracket = QCheckBox("첫 줄이 [ 로 시작하는 창만 (작업자 이름 줄이 있는 프로젝트만)")
         self.only_bracket.setChecked(True)
         self.preview_only = QCheckBox("미리보기만 — 글칸에 넣어 확인하고 저장하지 않고 취소")
-        self.project_name = QLineEdit()
+        self.project_name = QLineEdit(initial_project)
         self.project_name.setPlaceholderText("비우면: 지금 보는 프로젝트, 아니면 프로젝트 목록 맨 위")
         self.go_back = QCheckBox("끝나면 원래 보던 페이지로 돌아가기")
         self.go_back.setChecked(True)
@@ -2178,12 +2178,12 @@ class ReplyWindow(QDialog):
 
 
 class GroupPromptDialog(QDialog):
-    """그룹마다 '이어서 보낼 말'과 '새 채팅 시작 프롬프트'. 같은 그룹 창들은 같은 글을 쓴다."""
+    """그룹마다 '이어서 보낼 말', '새 채팅 시작 프롬프트', '프로젝트 이름·지침' 을 저장·관리한다."""
 
     def __init__(self, parent, groups: list[str], prompts: dict, current: str | None = None):
         super().__init__(parent)
-        self.setWindowTitle("그룹별 프롬프트")
-        self.resize(620, 480)
+        self.setWindowTitle("그룹별 프로젝트 지침·프롬프트")
+        self.resize(660, 620)
         self.prompts = {g: dict(prompts.get(g, {})) for g in groups}
         self.group = QComboBox()
         self.group.addItems(groups)
@@ -2191,6 +2191,10 @@ class GroupPromptDialog(QDialog):
         self.cont.setPlaceholderText("비우면 '다음'")
         self.start = QPlainTextEdit()
         self.start.setPlaceholderText("새 채팅을 열 때 처음 보낼 글(이 그룹 창 모두 같은 글)")
+        self.project_name = QLineEdit()
+        self.project_name.setPlaceholderText("비우면: 지금 보는 프로젝트 또는 목록 맨 위 (예: 깃랩)")
+        self.instructions = QPlainTextEdit()
+        self.instructions.setPlaceholderText("이 그룹의 claude.ai 프로젝트에 적용할 지침을 저장해 둡니다.")
         self.shown = None
         self.group.currentTextChanged.connect(self.switch)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -2205,6 +2209,10 @@ class GroupPromptDialog(QDialog):
         box.addWidget(self.cont)
         box.addWidget(QLabel("새로 진행 모드 — 같은 프로젝트에 새 채팅을 열며 보낼 시작 프롬프트:"))
         box.addWidget(self.start)
+        box.addWidget(QLabel("대상 프로젝트 이름(선택):"))
+        box.addWidget(self.project_name)
+        box.addWidget(QLabel("저장해 둘 프로젝트 지침 (그룹 우클릭 '저장된 프로젝트 지침 적용' 에서 바로 사용):"))
+        box.addWidget(self.instructions)
         box.addWidget(buttons)
         if current in groups:
             self.group.setCurrentText(current)
@@ -2212,7 +2220,12 @@ class GroupPromptDialog(QDialog):
 
     def keep(self):
         if self.shown is not None:
-            self.prompts[self.shown] = {"continue": self.cont.text().strip(), "new": self.start.toPlainText().strip()}
+            self.prompts[self.shown] = {
+                "continue": self.cont.text().strip(),
+                "new": self.start.toPlainText().strip(),
+                "project_name": self.project_name.text().strip(),
+                "instructions": self.instructions.toPlainText().strip(),
+            }
 
     def switch(self, group: str):
         self.keep()
@@ -2220,6 +2233,8 @@ class GroupPromptDialog(QDialog):
         values = self.prompts.get(group, {})
         self.cont.setText(values.get("continue", ""))
         self.start.setPlainText(values.get("new", ""))
+        self.project_name.setText(values.get("project_name", ""))
+        self.instructions.setPlainText(values.get("instructions", ""))
 
     def accept(self):
         self.keep()
@@ -4217,7 +4232,8 @@ class Manager(QMainWindow):
                            lambda: self.run_group_mode("continue", targets=self.work_windows(f"group:{group}")))
             menu.addAction("이 그룹: 새로 진행(새 채팅 + 시작 프롬프트)",
                            lambda: self.run_group_mode("new", targets=self.work_windows(f"group:{group}")))
-            menu.addAction("이 그룹 프롬프트 설정…", lambda: self.edit_group_prompts(current=group))
+            menu.addAction("이 그룹 지침·프롬프트 설정…", lambda g=group: self.edit_group_prompts(current=g))
+            menu.addAction("이 그룹에 저장된 프로젝트 지침 적용…", lambda g=group: self.apply_group_instructions(g))
             menu.addSeparator()
             menu.addAction("이 그룹 창 바둑판 배열", lambda: self.arrange("tile", self.work_windows(f"group:{group}")))
             menu.addAction("이 그룹 창 최대화", lambda: self.arrange("max", self.work_windows(f"group:{group}")))
@@ -4342,16 +4358,17 @@ class Manager(QMainWindow):
         menu.addSeparator()
         menu.addAction("이전 작업 이어서 (고른 그룹·프로필: 맨 위 프로젝트의 최근 대화)", lambda: self.run_group_mode("continue"))
         menu.addAction("새로 진행 (고른 그룹·프로필: 같은 프로젝트에 새 채팅 + 그룹 시작 프롬프트)", lambda: self.run_group_mode("new"))
-        menu.addAction("그룹별 프롬프트 설정…", self.edit_group_prompts)
+        menu.addAction("그룹별 지침·프롬프트 설정…", self.edit_group_prompts)
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if button else QCursor.pos())
 
-    def replace_instructions(self, *_, targets: list[int] | None = None):
+    def replace_instructions(self, *_, targets: list[int] | None = None,
+                             initial_body: str = "", initial_project: str = ""):
         windows, scope = self.target_windows(targets)
         if not windows:
             QMessageBox.information(self, "프로젝트 지침", "대상 창이 없습니다.")
             return
-        dialog = InstructionsDialog(self, scope)
+        dialog = InstructionsDialog(self, scope, initial_body=initial_body, initial_project=initial_project)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         body, keep = dialog.final_body(), dialog.keep.value()
@@ -4438,9 +4455,23 @@ class Manager(QMainWindow):
         dialog = GroupPromptDialog(self, self.group_names(), self.cfg.get("group_prompts", {}), current)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return False
-        self.cfg["group_prompts"] = {g: v for g, v in dialog.prompts.items() if v.get("continue") or v.get("new")}
+        self.cfg["group_prompts"] = {g: v for g, v in dialog.prompts.items() if any(v.values())}
         self.save()
         return True
+
+    def apply_group_instructions(self, group: str):
+        values = self.cfg.get("group_prompts", {}).get(group, {})
+        body = (values.get("instructions") or "").strip()
+        if not body:
+            QMessageBox.information(self, "그룹 프로젝트 지침", f"그룹 '{group}'에 저장된 프로젝트 지침이 없습니다.\n먼저 지침을 적어 주세요.")
+            if not self.edit_group_prompts(current=group):
+                return
+            values = self.cfg.get("group_prompts", {}).get(group, {})
+            body = (values.get("instructions") or "").strip()
+            if not body:
+                return
+        self.replace_instructions(targets=self.work_windows(f"group:{group}"),
+                                  initial_body=body, initial_project=values.get("project_name", ""))
 
     def run_group_mode(self, mode: str, targets: list[int] | None = None):
         """mode='continue': 맨 위 프로젝트의 가장 최근 대화에서 '계속'·'다시 시도'를 누르거나 그룹의 이어서 보낼 말 + Enter.

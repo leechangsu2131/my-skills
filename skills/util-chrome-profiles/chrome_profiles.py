@@ -161,6 +161,13 @@ def chrome_windows() -> list[int]:
     return found
 
 
+def win_title(hwnd: int) -> str:
+    try:
+        return win32gui.GetWindowText(hwnd) or ""
+    except Exception:
+        return ""
+
+
 _user32 = ctypes.windll.user32
 
 
@@ -460,12 +467,17 @@ def read_messages(hwnd: int) -> dict | None:
         half = len(text) // 2   # 그래도 글 전체가 두 번 이어져 있으면 하나만
         if half > 10 and text[:half].strip() == text[half:].strip():
             text = text[:half].strip()
-        if text.startswith("입력 내용:"):
-            who, text = "나", text[len("입력 내용:"):]
-        elif text.startswith("Claude 응답:"):
-            who, text = "Claude", text[len("Claude 응답:"):]
+        for prefix in ("입력 내용:", "You said:", "User:"):
+            if text.startswith(prefix):
+                who, text = "나", text[len(prefix):]
+                break
         else:
-            continue
+            for prefix in ("Claude 응답:", "Claude said:", "Claude:"):
+                if text.startswith(prefix):
+                    who, text = "Claude", text[len(prefix):]
+                    break
+            else:
+                continue
         text = text.strip()
         m = _WHEN.search(text)
         when = m.group(1) if m else ""
@@ -1699,8 +1711,8 @@ class InstructionsDialog(QDialog):
         super().accept()
 
 
-STATE_ORDER = ["답하는 중", "내 답 필요", "보낸 뒤 대기", "끝남"]   # 트리 '작업' 칸: 여러 창이면 앞쪽(급한) 것
-STATE_SHORT = {"답하는 중": "✍ 진행 중", "내 답 필요": "❓ 답 필요", "보낸 뒤 대기": "⌛ 보냄", "끝남": "✅ 대기"}
+STATE_ORDER = ["답하는 중", "내 답 필요", "보낸 뒤 대기", "끝남", "메시지 없음"]   # 트리 '작업' 칸: 여러 창이면 앞쪽(급한) 것
+STATE_SHORT = {"답하는 중": "✍ 진행 중", "내 답 필요": "❓ 답 필요", "보낸 뒤 대기": "⌛ 보냄", "끝남": "✅ 대기", "메시지 없음": "💬 클로드"}
 REPLY_MARK = {"답하는 중": "✍", "내 답 필요": "❓", "끝남": "✅", "보낸 뒤 대기": "⌛"}
 REPLY_COLOR = {"답하는 중": "#6aa0ff", "내 답 필요": "#ffb347", "끝남": "#7bd67b", "보낸 뒤 대기": "#bbbbbb",
                "일시 중지": "#999999"}
@@ -3571,8 +3583,10 @@ class Manager(QMainWindow):
         bg_tabs = [st["claude_tab"] for st in self.windows.values()
                    if st["key"] == wkey and st.get("claude_tab")]
         if not states:
+            if any(is_claude_title(win_title(h)) for h, st in self.windows.items() if st["key"] == wkey):
+                return "💬 클로드", "클로드 창 열림 (메시지 없음 또는 본문 읽기 대기)"
             if bg_tabs:
-                return "", f"백그라운드 클로드 탭: {bg_tabs[0]}"
+                return "💬 클로드(탭)", f"백그라운드 클로드 탭: {bg_tabs[0]}"
             return "", ""
         top = min(states, key=STATE_ORDER.index)
         tip = f"창 {len(states)}개: " + ", ".join(STATE_SHORT[s] for s in states) if len(states) > 1 else STATE_SHORT[top]

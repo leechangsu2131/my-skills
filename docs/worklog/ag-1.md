@@ -20,3 +20,4 @@
 - 2026-11-29 13:58 합칠 준비 (브랜치 task/chrome-profiles-claude-priority-codex-ag) — 클로드 창·탭 우선 읽기(ISSUE-017 1차) + 트리 코덱스·안티그래비티 열 추가(시작 URL 폭 축소, Alt+클릭·더블클릭·우클릭 토글, 1달/1주 갱신일 `⏸ MM/DD` 표시·자동 해제, ISSUE-020). 확인: build_catalog --check 문제 없음, py_compile 통과, 비-GUI pytest 29개 + UI pytest 6개 통과
 - 2026-11-29 14:06 그만둠 — main에 task/chrome-profiles-claude-priority-codex-ag 합침. build_catalog --check, py_compile, 비-GUI pytest 29개 + UI pytest 6개 통과 확인 후 푸시·브랜치 정리 완료
 - 2026-11-29 14:20 합칠 준비 (브랜치 task/chrome-profiles-issue018-90pct-warning) — ISSUE-018 90% 사용 경고와 완전 일시 중지 구분(`usage_pause.classify_usage`, `⚠90% HH:MM` 표시, 일시 중지 일괄 닫기 대상 제외). 확인: py_compile, 비-GUI pytest 30개 + UI pytest 7개 통과
+- 2026-11-29 14:22 합칠 준비 (브랜치 task/chrome-profiles-issue016-streaming) — ISSUE-016 답변 완료 후에도 '진행 중' 표시 오탐 수정(`_has_visible_button`, `detect_streaming`, 보내기 단추/IsOffscreen 판별). 확인: py_compile, UI pytest 8개 통과

@@ -240,3 +240,15 @@ def test_90_percent_warning_excluded_from_paused_close(qapp, tmp_path, monkeypat
         assert "일시 중지 일괄 닫기 (1)" in mgr.pause_close_button.text()
     finally:
         mgr.close()
+
+
+def test_detect_streaming_logic():
+    # 응답 중지 단추가 보이면 진행 중
+    assert cp.detect_streaming(False, True, False) is True
+    assert cp.detect_streaming(True, True, True) is True
+    # 답변 완료 후 보내기 단추가 보이면 스트리밍 잔존 요소가 남아 있어도 완료 처리
+    assert cp.detect_streaming(True, False, True) is False
+    assert cp.detect_streaming(False, False, True) is False
+    # 버튼이 모두 안 보일 때만 보이는 streaming article 여부 사용
+    assert cp.detect_streaming(True, False, False) is True
+    assert cp.detect_streaming(False, False, False) is False

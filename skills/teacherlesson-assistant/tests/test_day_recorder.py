@@ -381,5 +381,45 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(s["today"]["count"], 0)
 
 
+class WithSpeakerTests(unittest.TestCase):
+    """녹음과 스피커 소리 크기 기록을 같이 켜고 끈다 (speaker_level 은 가짜로)."""
+
+    class Fake:
+        START_WAIT_SECONDS = 15
+        def __init__(self): self.calls = []
+        def start(self, base, wait_seconds=0): self.calls.append(("start", base, wait_seconds)); return "켰어요"
+        def stop(self, base): self.calls.append(("stop", base)); return "껐어요."
+        def status_report(self, base): self.calls.append(("status", base)); return "켜짐"
+
+    def test_each_action_calls_speaker_level(self):
+        f = self.Fake(); base = pathlib.Path("x")
+        self.assertEqual(dr.with_speaker("start", base, f), "스피커 기록: 켰어요")
+        self.assertEqual(dr.with_speaker("stop", base, f), "스피커 기록: 껐어요.")
+        self.assertEqual(dr.with_speaker("status", base, f), "스피커 기록: 켜짐")
+        self.assertEqual([c[0] for c in f.calls], ["start", "stop", "status"])
+        self.assertEqual(f.calls[0][2], 15)
+
+    def test_failure_does_not_raise(self):
+        class Boom(self.Fake):
+            def start(self, base, wait_seconds=0): raise RuntimeError("장치 없음")
+        out = dr.with_speaker("start", pathlib.Path("x"), Boom())
+        self.assertIn("건너뜀", out); self.assertIn("장치 없음", out)
+
+    def test_cli_start_stop_status_and_opt_out(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+        calls = []
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch.object(dr, "audio_root", return_value=pathlib.Path(d)), \
+             mock.patch.object(dr, "with_speaker", side_effect=lambda a, b, m=None: calls.append(a) or "스피커 기록: ok"), \
+             mock.patch.object(dr.Recorder, "start", return_value="녹음을 시작했어요"), \
+             mock.patch.object(dr.Recorder, "stop", return_value="껐어요"):
+            for argv in (["start"], ["stop"], ["start", "--no-speaker"], ["stop", "--no-speaker"]):
+                with redirect_stdout(io.StringIO()) as o:
+                    dr.main(argv)
+            self.assertEqual(calls, ["start", "stop"])   # --no-speaker 는 건드리지 않음
+
+
 if __name__ == "__main__":
     unittest.main()

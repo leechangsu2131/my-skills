@@ -59,3 +59,5 @@
 - 2026-11-29 18:25 T114 그만둠 — 일은 이미 main 에 있음(a51d659: sheet_settings 가 여는 동안만 환경 변수에 두고 마지막 블록이 끝나면 지움, tests/test_schedule_panel.py 34개 통과 확인). 고칠 것 없어 PR 안 냄. 다음: --next 로 다른 일(TASKS 의 T114 는 '합침' 으로 바꿔도 됨)
 - 2026-11-29 12:56 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-guide-issues)
 - 2026-11-29 21:58 S8(teacherlesson-guide) PR 올림 — ISSUE-33 남은 것: 시트 행 지운 뒤 붙이기가 실패하면 지운 행을 다시 넣음. 시험 4개·변이 3개 잡음. 다음: 교사 PC 에서 가짜 시트 아닌 실제 시트 확인
+- 2026-11-29 14:00 S8 (teacherlesson-schedule) 시작 (브랜치 task/S8-teacherlesson-schedule-schedule-dupes)
+- 2026-11-29 14:00 S8(teacherlesson-schedule) PR 올림 — ISSUE-9: schedule.py 의 겹친 함수 8개 앞쪽 정의(실행 안 되던 388줄) 삭제, 겹침 막는 시험 1개. 시험 전/후 같음. 다음: 교사 PC 에서 일정 화면·CLI 한 번 열어 보기

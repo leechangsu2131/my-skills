@@ -62,3 +62,4 @@
 - 2026-11-29 14:00 S8 (teacherlesson-schedule) 시작 (브랜치 task/S8-teacherlesson-schedule-schedule-dupes)
 - 2026-11-29 14:00 S8(teacherlesson-schedule) PR 올림 — ISSUE-9: schedule.py 의 겹친 함수 8개 앞쪽 정의(실행 안 되던 388줄) 삭제, 겹침 막는 시험 1개. 시험 전/후 같음. 다음: 교사 PC 에서 일정 화면·CLI 한 번 열어 보기
 - 2026-11-29 22:21 T119 시작 — 교사가 '추천대로 진행·진행'으로 보류 해제 승인(TASKS 가 아직 '보류'라 직접 잡음). 방과 후 녹음 → personal-daily-intake inbox: day_to_intake.py
+- 2026-11-30 07:13 T119 PR 올림 — 방과 후 녹음 → inbox: day_to_intake.py(줄 단위 중복 방지, done 인식, 이어쓰기 안전). 시험 25·변이 12 잡음·독립 검토 🔴2·🟡6 반영. 다음: 교사 PC 에서 실제 녹음으로 한 번 돌려 inbox 파일 확인, 볼트 daily 백업 경로 확인

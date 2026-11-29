@@ -252,3 +252,35 @@ def test_detect_streaming_logic():
     # 버튼이 모두 안 보일 때만 보이는 streaming article 여부 사용
     assert cp.detect_streaming(True, False, False) is True
     assert cp.detect_streaming(False, False, False) is False
+
+
+def test_reply_toast_popup_and_click(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            501: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        activated = []
+        monkeypatch.setattr(cp, "activate", lambda hwnd: activated.append(hwnd))
+
+        # 처음 스트리밍 중 → 끝남으로 전환되면 ReplyToast 표시
+        mgr.update_reply(501, {"messages": [{"who": "나", "text": "안녕", "when": ""}], "streaming": True})
+        assert not mgr.reply_toast.isVisible()
+
+        mgr.update_reply(501, {"messages": [{"who": "Claude", "text": "구현을 마쳤습니다. 확인할까요?", "when": ""}], "streaming": False})
+        assert mgr.reply_toast.isVisible()
+        assert mgr.reply_toast.hwnd == 501
+        assert "내 답 필요" in mgr.reply_toast.title_label.text()
+        assert "구현을 마쳤습니다" in mgr.reply_toast.body_label.text()
+
+        # 팝업 클릭 시 해당 창 활성화 후 숨김
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtCore import QEvent
+        ev = QMouseEvent(QEvent.Type.MouseButtonPress, QPoint(5, 5), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        mgr.reply_toast.mousePressEvent(ev)
+        assert activated == [501]
+        assert not mgr.reply_toast.isVisible()
+    finally:
+        mgr.reply_toast.close()
+        mgr.close()

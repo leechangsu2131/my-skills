@@ -51,3 +51,4 @@
 - 2026-11-29 09:25 T117 시작 (브랜치 task/T117-recorder-pid-fix)
 - 2026-11-29 12:56 T117 PR 올림 — 합쳐진 뒤 검토 두 건 고침(교사 지시): 남은 pid 파일 때문에 다른 프로그램을 강제 종료, BOM config 를 못 읽음. 시험 34개(새 8개는 고치기 전 실패), 가짜 ffmpeg 로 켜기·끄기·남은 기록 확인. 교실 PC 확인 필요
 - 2026-11-30 08:15 S8 (teacher-todo-add) 시작 (브랜치 task/S8-teacher-todo-add-todo-add-two)
+- 2026-11-30 08:16 S8(teacher-todo-add) PR 올림 — TEACHER_TODO.md 에 T119(day_to_intake)·명단 표 찾기(supabase_schema_peek) 확인 두 줄 추가. build_catalog --check·개인정보 점검 통과. 다음: 교사 PC 확인

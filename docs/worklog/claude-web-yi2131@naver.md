@@ -62,3 +62,4 @@
 - 2026-11-29 08:09 S2 (teacherlesson-assistant) 시작 (브랜치 task/S2-teacherlesson-assistant-review-pr203-216)
 - 2026-11-29 08:50 S2 PR 올림 — #203(T113)·#216(S4 문서) 검토 둘 다 🟢(`docs/reviews/task-PR203-216-t113-schedule-docs.md`): #203 시험 10개·변이 2곳 잡음·진짜 브라우저 6항목, #216 문서 주장 6가지를 코드로 확인
 - 2026-11-29 22:42 S8 (util-notebooklm) 이어받음 (브랜치 task/S8-util-notebooklm-2, 앞 — claude-web-173: 2026-11-29 14:00 S8 (util-notebooklm) 그만둠 — 이어받아 확인: 열린 이슈가 모두 교사 PC 확인·묶음 밖 일뿐,)
+- claude-web-yi2131@naver: 2026-11-29 22:42 S8(util-notebooklm) 그만둠 — 시험 78개 통과 확인, 앞 작업자 둘과 같은 결론(남은 건 교사 PC 에서 실제 NotebookLM·Gemini 확인뿐). PR 없음

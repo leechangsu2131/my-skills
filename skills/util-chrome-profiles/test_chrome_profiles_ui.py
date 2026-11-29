@@ -733,8 +733,8 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
                             "url": "https://claude.ai/chat/abc-123"}})
         assert mgr.cfg["last_chat_urls"]["acct:a@example.com"] == "https://claude.ai/chat/abc-123"
 
-        # 창을 닫은 상태에서 일시 중지 만료 -> returned_pauses 기록 및 버튼 표시
-        # (이미 열려 있는 Profile 2 는 돌아온 계정 열기 대상에서 제외)
+        # 창을 닫은 상태에서 일시 중지가 만료된 Profile 1 + 일시 중지가 없는 Profile 3 모두 대상
+        # (이미 열려 있는 Profile 2 는 대상에서 제외)
         mgr.windows = {
             992: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(),
                   "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
@@ -747,9 +747,9 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
         mgr.save_pauses()
         mgr.check_pauses(datetime.now())
         mgr.update_pause_summary(datetime.now())
-        assert mgr.open_button.text() == "열기 (▶1) ▾"
+        assert mgr.open_button.text() == "열기 (▶2) ▾"
 
-        # 열기 ▾ 메뉴에서 돌아온 계정 일괄 열기 확인
+        # 열기 ▾ 메뉴에서 대기 없는 계정 일괄 열기 확인
         menu_actions = []
 
         class FakeOpenMenu(QMenu):
@@ -760,7 +760,7 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
 
         monkeypatch.setattr(cp, "QMenu", FakeOpenMenu)
         mgr.open_menu()
-        assert any("일시 중지 끝난(돌아온) 계정 일괄 열기 (1개)" in t and en for t, en in menu_actions)
+        assert any("대기 없는 계정 일괄 열기 (2개)" in t and en for t, en in menu_actions)
 
         # 열기 클릭 시 저장된 채팅 URL 로 launch_queue 에 올라감
         launched = []
@@ -778,21 +778,19 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
             def clickedButton(self): return self._open
 
         monkeypatch.setattr(cp, "QMessageBox", FakeBox)
+        mgr.cfg["last_chat_urls"]["acct:c@example.com"] = "https://claude.ai/chat/ccc-333"
         mgr.open_returned_accounts()
         assert ("Profile 1", "https://claude.ai/chat/abc-123", True) in launched
+        assert ("Profile 3", "https://claude.ai/chat/ccc-333", True) in launched
+        # launch_queue 에 올라가 있는 동안은 중복 대상에서 제외됨
+        assert mgr.returned_targets() == []
         assert mgr.open_button.text() == "열기 ▾"
 
-        # pause_done 에 최근 만료된 닫힌 계정도 returned_targets 에 포함되고, 처리 후에는 제외됨
-        mgr.cfg["pause_done"]["acct:c@example.com"] = {
-            "text": "일시 중지",
-            "until": (datetime.now() + timedelta(minutes=30)).isoformat(timespec="minutes"),
-        }
-        mgr.cfg["last_chat_urls"]["acct:c@example.com"] = "https://claude.ai/chat/ccc-333"
-        assert mgr.returned_targets() == [("acct:c@example.com", "Profile 3", "https://claude.ai/chat/ccc-333")]
-
-        mgr.open_returned_accounts()
-        assert ("Profile 3", "https://claude.ai/chat/ccc-333", True) in launched
-        assert mgr.returned_targets() == []
+        # 아직 일시 중지 대기가 남은 계정은 대상에서 제외됨
+        mgr.launch_queue.clear()
+        future = (datetime.now() + timedelta(minutes=30)).isoformat(timespec="minutes")
+        mgr.pauses = {"acct:c@example.com": {"resume": future, "text": "일시 중지", "kind": "pause"}}
+        assert [t[1] for t in mgr.returned_targets()] == ["Profile 1"]
     finally:
         mgr.close()
 

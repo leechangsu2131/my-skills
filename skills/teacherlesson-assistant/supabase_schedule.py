@@ -315,6 +315,42 @@ def progress(action: str, body: dict) -> dict:
         return _progress_unlocked(action, body)
 
 
+def _truthy(value) -> bool:
+    return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _push_plan(planned: list[dict], dest: tuple, vacancy: dict | None) -> list[tuple[dict, dict]]:
+    """따라잡기로 한 칸에 차시가 들어갈 때 그 칸의 뒤 차시들을 다음 칸으로 미는 계획 (T79, ISSUE-033).
+
+    planned = 그 과목의 예정 슬롯(고른 차시·방금 완료 처리할 앞 차시는 뺀 것), dest = (날짜, 교시).
+    그 칸에 예정 차시가 없으면 밀 것이 없다. 있으면 그 칸부터의 예정 슬롯이 차례로 다음 슬롯의 자리(날짜·교시·순서)를 받는다.
+    고른 차시가 원래 더 뒤 칸에 있었다면(vacancy) 그 자리까지만 밀고, 아니면 맨 끝 슬롯이 마지막 날짜 + 간격의 새 자리로 간다
+    ('연장'과 같은 방식). 돌려주는 값: [(슬롯, 새 자리)].
+    """
+    ordered = sorted(planned, key=_slot_key)
+    chain = [s for s in ordered if (s.get("slot_date", ""), _period(s.get("slot_period")) or 0) >= (dest[0], dest[1] or 0)]
+    if not chain or (chain[0].get("slot_date"), _period(chain[0].get("slot_period")) or 0) != (dest[0], dest[1] or 0):
+        return []  # 그 칸에 밀려날 예정 차시가 없음
+    spot = lambda s: {"slot_date": s["slot_date"], "slot_period": s.get("slot_period"), "slot_order": s.get("slot_order") or 1}
+    if vacancy is not None:
+        end_key = _slot_key(vacancy)
+        chain = [s for s in chain if _slot_key(s) < end_key]
+        tail = spot(vacancy)
+    else:
+        dates = [s.get("slot_date") for s in ordered if s.get("slot_date")]
+        gap = 7
+        for prev, current in zip(dates, dates[1:]):
+            diff = (date.fromisoformat(current) - date.fromisoformat(prev)).days
+            if diff > 0:
+                gap = diff
+        last = chain[-1]
+        tail = {"slot_date": (date.fromisoformat(last["slot_date"]) + timedelta(days=gap)).isoformat(),
+                "slot_period": last.get("slot_period"), "slot_order": last.get("slot_order") or 1}
+    spots = [spot(s) for s in chain] + [tail]
+    return [(s, spots[i + 1]) for i, s in enumerate(chain)
+            if any(s.get(k) != spots[i + 1][k] for k in ("slot_date", "slot_period", "slot_order"))]
+
+
 def _progress_unlocked(action: str, body: dict) -> dict:
     subject = str(body.get("subject") or "")
     key = str(body.get("record_key") or "")
@@ -442,11 +478,28 @@ def _progress_unlocked(action: str, body: dict) -> dict:
         # not all rows whose calendar dates happen to precede an old target slot.
         earlier = [s for s in slots if subject_of(s) == subject and s.get("status") == "planned"
                    and int((s.get("lesson") or {}).get("sort_order") or 0) < int(lesson.get("sort_order") or 0)]
+        push_rest = _truthy(body.get("push_rest"))
+        pushes: list[tuple[dict, dict]] = []
+
+        def plan_push(dest_date, dest_period):
+            """'뒤 차시 밀기'를 골랐을 때만: 그 칸에 있던 뒤 차시들을 다음 칸으로(T79)."""
+            if not push_rest:
+                return []
+            gone = {s["id"] for s in earlier} | ({target["id"]} if target else set())
+            planned = [s for s in slots if subject_of(s) == subject and s.get("status") == "planned" and s["id"] not in gone]
+            vacancy = target if target and target.get("status") == "planned" and target.get("slot_date") else None
+            if vacancy is not None and _slot_key(vacancy) < (dest_date, _period(dest_period) or 0, 0):
+                vacancy = None  # 고른 차시가 원래 더 앞 칸에 있었으면 비는 자리가 없다 → 맨 끝으로 민다
+            return _push_plan(planned, (dest_date, _period(dest_period)), vacancy)
+
         if target:
             dest_date = from_day.isoformat() if today_slots else destination.get("slot_date")
             dest_period = (today_slots[0] if today_slots else destination).get("slot_period")
-            same_period = [s for s in slots if s.get("slot_date") == dest_date and s.get("slot_period") == dest_period]
+            pushes = plan_push(dest_date, dest_period)
+            moving = {row["id"] for row, _ in pushes}
+            same_period = [s for s in slots if s.get("slot_date") == dest_date and s.get("slot_period") == dest_period and s["id"] not in moving]
             dest_order = max((_period(s.get("slot_order")) or 0 for s in same_period if s.get("id") != target.get("id")), default=0) + 1
+            _parallel(lambda job: _patch(SLOTS, job[0]["id"], job[1]), pushes)
             _parallel(lambda row: _patch(SLOTS, row["id"], {"status": "done"}), earlier)
             _patch(SLOTS, target["id"], {
                 "slot_date": dest_date, "slot_period": dest_period, "slot_order": dest_order,
@@ -455,16 +508,20 @@ def _progress_unlocked(action: str, body: dict) -> dict:
         else:
             dest_date = from_day.isoformat() if today_slots else destination.get("slot_date")
             dest_period = (today_slots[0] if today_slots else destination).get("slot_period")
-            same_period = [s for s in slots if s.get("slot_date") == dest_date and s.get("slot_period") == dest_period]
+            pushes = plan_push(dest_date, dest_period)
+            moving = {row["id"] for row, _ in pushes}
+            same_period = [s for s in slots if s.get("slot_date") == dest_date and s.get("slot_period") == dest_period and s["id"] not in moving]
             dest_order = max((_period(s.get("slot_order")) or 0 for s in same_period), default=0) + 1
+            _parallel(lambda job: _patch(SLOTS, job[0]["id"], job[1]), pushes)
             _parallel(lambda row: _patch(SLOTS, row["id"], {"status": "done"}), earlier)
             _post(SLOTS, [{
                 "lesson_id": lesson["id"], "slot_date": dest_date,
                 "slot_period": dest_period, "slot_order": dest_order,
                 "status": "planned", "source": "manual_catch_up", "memo": "",
             }])
-        return {"status": "success", "updated": len(earlier), "completed": len(earlier),
-                "message": f"선택한 차시를 {dest_date}에 배치하고 앞의 예정 차시 {len(earlier)}개를 완료 처리했어요."}
+        pushed_text = f" 그 칸의 뒤 차시 {len(pushes)}개는 다음 칸으로 밀었어요." if pushes else ""
+        return {"status": "success", "updated": len(earlier), "completed": len(earlier), "pushed": len(pushes),
+                "message": f"선택한 차시를 {dest_date}에 배치하고 앞의 예정 차시 {len(earlier)}개를 완료 처리했어요.{pushed_text}"}
     return {"status": "error", "message": "지원하지 않는 진도 작업이에요."}
 
 

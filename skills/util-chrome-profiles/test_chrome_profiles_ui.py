@@ -405,3 +405,33 @@ def test_quota_hour_display_and_edit(qapp, tmp_path, monkeypatch):
         assert p1.text(4).endswith(" 18시")
     finally:
         mgr.close()
+
+
+def test_scan_projects_and_rename_task_title(qapp, tmp_path, monkeypatch):
+    assert cp.extract_task_title([{"who": "나", "text": "t19 시작하자"}]) == "T19"
+    assert cp.extract_task_title([{"who": "Claude", "text": "브랜치 task/T110-theme-layout 에서 진행"}]) == "T110-theme-layout"
+    assert cp.extract_task_title([{"who": "나", "text": "t19"}], prefix="깃랩") == "깃랩 T19"
+    assert cp.extract_task_title([{"who": "나", "text": "아무 말"}]) is None
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            701: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        monkeypatch.setattr(cp, "collect_project_links", lambda hwnd: [("깃랩", "pid-git"), ("수업", "pid-cls")])
+        assert mgr.scan_projects_from_windows() == 2
+        assert mgr.cfg["project_ids"]["acct:a@example.com"] == {"깃랩": "pid-git", "수업": "pid-cls"}
+
+        mgr.replies[701] = {"chat": {"messages": [{"who": "Claude", "text": "T19 작업 진행합니다."}], "streaming": False}, "status": "끝남", "seen": 0.0}
+        renamed = []
+        from PySide6.QtWidgets import QInputDialog
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("", True))
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+        monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: QMessageBox.StandardButton.Ok)
+        monkeypatch.setattr(cp, "rename_claude_chat", lambda h, t: (renamed.append((h, t)) or True, ""))
+        mgr.rename_chats_by_task(targets=[701])
+        assert renamed == [(701, "T19")]
+    finally:
+        mgr.close()

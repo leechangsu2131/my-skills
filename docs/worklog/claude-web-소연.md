@@ -48,3 +48,4 @@
 - 2026-11-29 07:00 T114 이어받음 (브랜치 task/T114-sheet-env, 앞 — claude-web-yi2131@naver: 2026-11-28 20:20 T114 끝남(코드 변경 없음) — 검토 뒤 커밋 a51d659 에서 이미 고쳐져 있음: `sheet_settin)
 - 2026-11-29 07:00 T114 막힘 — 할 일 없음(앞 작업자 확인 그대로: a51d659 가 main 에 있고 tests/test_schedule_panel.py 34개 통과). 필요한 것: 교사 PC 가 TASKS T114 를 완료로 표시
 - 2026-11-29 07:00 S5 PR 올림 — claim_task --next 가 내가 끝낸 일(그만둠·막힘·PR 올림)을 계속 돌려주던 것 고침(번호를 직접 적으면 예전처럼 이어서). tests/test_claim_task.py 33개 통과(새 4개는 고치기 전 실패 확인)
+- 2026-11-29 09:25 T117 시작 (브랜치 task/T117-recorder-pid-fix)

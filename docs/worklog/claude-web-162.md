@@ -65,3 +65,11 @@
 - 2026-11-28 20:31 S8 (school-todo-kakao) PR 올림 — ISSUE-008 절반: InboxSheet.append(공개 함수)·schedule_panel 이 _ws 대신 사용·tests/test_inbox_append.py 3개(변형 확인). school-todo-kakao 시험 63 통과(gspread 없는 환경에서 원래 실패하는 1개 제외), schedule_panel 시험 34 통과. 남은 것: 설정 사전을 받는 SheetsDb 열기
 - 2026-11-29 06:24 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake-issues)
 - 2026-11-29 06:24 S8 (personal-daily-intake) PR 올림 — ISSUE-005 보강: 북마클릿이 코드 상자 앞 단추 글자('복사' 등)를 버리고 --- date: 부터 정리본으로 씀. 가짜 화면(node) 시험 2개, 옛 코드면 실패(변형 확인), personal-daily-intake 시험 15 통과. 실제 gemini 화면은 확인 필요
+- 2026-11-29 09:25 T106 시작 (브랜치 task/T106-work-2)
+- 2026-11-29 09:25 T106 그만둠 — 이미 PR #179 로 main 에 합쳐짐(claude-web-한멜 15:31 이어받아 🔴 고침). TASKS 상태만 '열림'이라 --next 가 또 잡음. 할 일 없음, 이 브랜치(task/T106-work-2)는 교사 PC 가 정리
+- 2026-11-29 09:37 T114 이어받음 (브랜치 task/T114-sa-env, 앞 — claude-web-173: 2026-11-29 18:25 T114 그만둠 — 일은 이미 main 에 있음(a51d659: sheet_settings 가 여는 동안만 환경 )
+- 2026-11-29 09:39 T113 시작 (브랜치 task/T113-work)
+- 2026-11-29 09:37 T114 그만둠 — 일은 이미 main 에 있음(a51d659, 앞 작업자 173 확인과 같음): 시험 34 통과 재확인. TASKS T114 를 완료로 고침(교사 지시)
+- 2026-11-29 09:41 T113 그만둠 — 이미 main 에 있음(19835dd: sttCanRefill·안내 글·README 고침, 시험 있음). 할 일 없음. TASKS T113 을 완료로 고침(교사 지시)
+- 2026-11-29 09:45 T116 시작 (브랜치 task/T116-work)
+- 2026-11-29 09:46 T116 그만둠 — 이미 main 에 있음(#205 day_split.py, 시험 41 통과 재확인). T117(day_recorder)·T121(#209)도 main 에 있어 TASKS 세 줄을 완료로 고침(교사 지시)

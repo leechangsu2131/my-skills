@@ -1748,7 +1748,7 @@ class Manager(QMainWindow):
             (("열기", self.open_selected, "고른 프로필(그룹이면 그룹 전체)을 연다. 이미 열려 있으면 앞으로 가져온다. Shift 를 누르고 누르면 늘 새 창."),
              ("사이트 이동", self.go_to_site, "고른 프로필(안 고르면 열린 프로필 창 전체)을 같은 주소로 보낸다. 지금 탭을 바꾸거나 새 탭으로 연다."),
              ("일괄 입력", self.broadcast, "열린 창(고른 프로필이 있으면 그 창들)의 커서 위치에 같은 글·특수 키를 넣는다."),
-             ("일괄 닫기", self.close_windows, "트리에서 고른 프로필(그룹이면 그룹 전체)의 창을 모두 닫는다. 아무것도 안 고르면 프로필 창 전체(기타 창은 직접 고를 때만)."),
+             ("일괄 닫기 ▾", self.close_menu, "고른 프로필·전체 창 닫기, 일시 중지된 창만 닫기, 시간 다 된 창 닫기를 고른다."),
              ("탭 정리 ▾", self.tab_menu, "다른 탭 닫기 / 오른쪽 탭 닫기 / 왼쪽 탭 닫기를 여러 창에 한꺼번에. 창 전환 없음.")),
             (("그룹 추가", self.add_group, "새 그룹. 이름은 그룹을 고르고 F2 로 바꾼다."),
              ("그룹 삭제", self.remove_group, "고른 그룹을 지우고 안의 프로필은 미분류로 옮긴다."),
@@ -2551,6 +2551,27 @@ class Manager(QMainWindow):
         for hwnd in targets:
             close_window(hwnd)
         self.statusBar().showMessage(f"창 {len(targets)}개에 닫기를 보냈습니다.", 10000)
+
+    def close_menu(self, *_):
+        """왼쪽 '일괄 닫기 ▾': 일반 일괄 닫기 / 일시 중지 창만 닫기 / 시간 다 된 창 닫기."""
+        menu = QMenu(self)
+        chosen = set(self.selected_profiles())
+        if chosen:
+            normal_count = sum(1 for st in self.windows.values() if st["key"] in chosen)
+            normal_label = f"고른 프로필 창 닫기 ({normal_count}개)"
+        else:
+            normal_count = sum(1 for st in self.windows.values() if st["folder"])
+            normal_label = f"모든 프로필 창 닫기 ({normal_count}개)"
+        menu.addAction(normal_label, self.close_windows)
+        paused = self.paused_windows()
+        pause_act = menu.addAction(f"⏸ 일시 중지된 창만 닫기 ({len(paused)}개)", self.close_paused_windows)
+        pause_act.setEnabled(bool(paused))
+        overdue = self.overdue_keys()
+        if overdue:
+            overdue_count = sum(len(self.work_windows(k)) for k in overdue)
+            menu.addAction(f"⏱ 시간 다 된 창 닫기 ({overdue_count}개)", lambda: self.close_work_windows(overdue))
+        button = self.sender()
+        menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if hasattr(button, "mapToGlobal") else self.cursor().pos())
 
     def close_windows(self, *_):
         """왼쪽 '일괄 닫기': 트리에서 고른 프로필·그룹 기준."""

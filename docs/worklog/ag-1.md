@@ -9,3 +9,7 @@
 - 2026-11-28 21:34 chrome-profiles 시작 (브랜치 task/chrome-profiles-pause-close-url) — 일시 중지 일괄 닫기, 트리 우클릭 닫기, 사이트 이동 기본값
 - 2026-11-28 21:40 chrome-profiles 합칠 준비 — 일시 중지 일괄 닫기 버튼(pause_close_button), 트리 다중/단일 우클릭 창 닫기 메뉴, 사이트 이동 기본값(https://claude.ai/projects) 구현 및 SKILL.md·ISSUES.md 반영. 확인: py_compile 통과, pytest 32개 통과(사본 config/pauses + close_window·QMenu 대역)
 - 2026-11-29 06:20 그만둠 — 교사(오케스트레이터) 지시로 main에 task/chrome-profiles-pause-close-url 합침(T110·T112는 이미 main에 반영 완료 확인), py_compile·build_catalog --check·pytest 32개 통과 후 푸시 완료. 다음에는 새 일 진행 가능
+- 2026-11-29 08:44 시작 (브랜치 task/chrome-profiles-backlog-ideas) — 교사 아이디어 2건(ISSUE-014 계정별 프로젝트 ID 기억, ISSUE-015 답변 살짝 띄워 주기) ISSUES.md 백로그 기록 및 일시 정지 일괄 닫기 증상 확인 중
+- 2026-11-29 08:47 합칠 준비 — 왼쪽 위 '일괄 닫기 ▾' 드롭다운 메뉴(고른 프로필·전체 닫기 / ⏸ 일시 중지된 창만 닫기 / ⏱ 시간 다 된 창 닫기) 추가 및 SKILL.md·test_chrome_profiles_ui.py 반영. 확인: py_compile, build_catalog --check, pytest 33개 통과
+- 2026-11-29 09:24 진행 — ISSUES.md 백로그에 ISSUE-016(답변 완료 후에도 '진행 중' 표시 문제), ISSUE-017(열린 탭 많을 때 클로드 기준 보기) 추가
+- 2026-11-29 09:34 진행 — ISSUES.md 백로그에 ISSUE-018(90% 사용 경고와 완전 일시 중지 구분) 추가

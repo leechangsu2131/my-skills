@@ -3673,7 +3673,7 @@ class Manager(QMainWindow):
         act_new.setEnabled(bool(selected))
         menu.addSeparator()
         act_ret = menu.addAction(
-            f"▶ 일시 중지 끝난(돌아온) 계정 일괄 열기 ({len(returned)}개)",
+            f"▶ 대기 없는 계정 일괄 열기 ({len(returned)}개)",
             self.open_returned_accounts,
         )
         act_ret.setEnabled(bool(returned))
@@ -4494,7 +4494,7 @@ class Manager(QMainWindow):
         열기 대상으로 잡는다.
         """
         now_dt = now_dt or datetime.now()
-        open_keys = {st["key"] for st in self.windows.values()}
+        open_keys = {st["key"] for st in self.windows.values()} | {q[0] for q in self.launch_queue}
         out, seen = [], set()
 
         for key in self.profile_info:

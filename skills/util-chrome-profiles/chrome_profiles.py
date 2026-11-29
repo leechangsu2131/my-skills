@@ -4241,13 +4241,14 @@ class Manager(QMainWindow):
             self.save()
 
     def returned_targets(self) -> list[tuple[str, str, str]]:
-        """일시 중지가 끝나 돌아온 로컬 프로필 목록 [(sid, key, target_url)]."""
+        """일시 중지가 끝나 돌아온 계정 중 지금 창이 닫혀 있는 로컬 프로필 목록 [(sid, key, target_url)]."""
+        open_keys = {st["key"] for st in self.windows.values()}
         out = []
         for sid, info in list(self.cfg.get("returned_pauses", {}).items()):
             key = self.local_key(sid)
             if not key or self.is_memo(key) or key not in self.profile_info:
                 continue
-            if sid in self.pauses:
+            if sid in self.pauses or key in open_keys:
                 continue
             url = (info.get("url") if isinstance(info, dict) else "") or self.cfg["start_url"].get(key, "") or DEFAULT_GOTO_URL
             out.append((sid, key, url))
@@ -4274,11 +4275,7 @@ class Manager(QMainWindow):
             return
         if clicked is open_btn:
             for _, key, url in targets:
-                existing = [h for h, st in self.windows.items() if st["key"] == key]
-                if existing:
-                    activate(prioritize_claude_hwnds(existing)[0])
-                else:
-                    self.launch_queue.append((key, url, True))
+                self.launch_queue.append((key, url, True))
             self.launch_next()
         for sid, _, _ in targets:
             self.cfg["returned_pauses"].pop(sid, None)

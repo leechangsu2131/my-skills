@@ -284,6 +284,13 @@ def index_file(path: Path) -> bool:
         for i in range(len(chunks))
     ]
 
+    # 같은 경로의 파일이 고쳐져 해시가 달라졌으면 옛 버전 조각을 먼저 지운다(옛 내용·새 내용이 같이 검색되지 않게).
+    # 새로 읽는 데 성공한 뒤에만 지우므로, 파싱이 실패하면 옛 조각이 그대로 남는다.
+    old = col.get(where={"file_path": str(path.resolve())})
+    if old["ids"]:
+        col.delete(ids=old["ids"])
+        print(f"  [교체] 내용이 바뀐 파일 — 옛 조각 {len(old['ids'])}개 삭제: {path.name}")
+
     col.add(ids=ids, documents=chunks, metadatas=metadatas)
     print(f"  ✅ {path.name} — {len(chunks)}개 청크 저장 완료")
     return True

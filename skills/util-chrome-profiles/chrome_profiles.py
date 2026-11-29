@@ -390,13 +390,40 @@ def find_pause_line(text: str) -> str | None:
     return None
 
 
-STREAMING_NAME = "현재 스트리밍 중인 메시지"   # claude.ai 가 답을 쓰는 동안 붙이는 메시지 이름
-STOP_NAME = "응답 중지"                         # 답을 쓰는 동안 보이는 단추
+STREAMING_NAMES = ("현재 스트리밍 중인 메시지", "Streaming message")   # claude.ai 가 답을 쓰는 동안 붙이는 메시지 이름
+STOP_NAMES = ("응답 중지", "Stop response", "Stop generating")       # 답을 쓰는 동안 보이는 단추
+SEND_NAMES = ("메시지 보내기", "Send message")                       # 답이 끝나고 입력 가능한 상태일 때 보이는 단추
 AUTO_CLICK_DEFAULT = ["계속", "다시 시도"]       # 자동으로 누를 단추 이름(정확히 같은 이름만 — 답마다 있는 '재시도'와 섞이지 않게)
 AUTO_CLICK_COOLDOWN = 120                        # 같은 창은 2분에 한 번까지
 _WHEN = re.compile(r"(방금|\d+\s*(초|분|시간|일)\s*전|어제)\s*$")
 _ASKS = re.compile(r"\?\s*$|\?\s|할까요|하시겠|괜찮을까요|좋을까요|원하시면|알려\s*주세요|골라\s*주세요|확인해\s*주세요"
                    r"|어느\s*쪽|어떻게\s*할|승인|답해\s*주시면|정해\s*주세요|결정해\s*주", re.M)
+
+
+def detect_streaming(has_streaming_article: bool, has_stop_button: bool, has_send_button: bool = False) -> bool:
+    """claude.ai 답변 중 여부 판별. 보이는 중지 단추가 있으면 진행 중, 보내기 단추가 보이면 완료."""
+    if has_stop_button:
+        return True
+    if has_send_button:
+        return False
+    return has_streaming_article
+
+
+def _has_visible_button(doc, auto, client, names: tuple[str, ...]) -> bool:
+    """Document 안에서 화면에 보이고 활성화된 ButtonControl 이 있는지 확인한다."""
+    btn_cond = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
+    for name in names:
+        cond = client.CreateAndCondition(
+            btn_cond, client.CreatePropertyCondition(auto.PropertyId.NameProperty, name))
+        found = doc.FindAll(4, cond)
+        for i in range(found.Length if found else 0):
+            el = found.GetElement(i)
+            try:
+                if not el.CurrentIsOffscreen and el.CurrentIsEnabled:
+                    return True
+            except Exception:
+                return True
+    return False
 
 
 def read_messages(hwnd: int) -> dict | None:
@@ -411,11 +438,15 @@ def read_messages(hwnd: int) -> dict | None:
         return None
     found = doc.FindAll(4, client.CreatePropertyCondition(auto.PropertyId.AriaRoleProperty, "article"))
     text_cond = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.TextControl)
-    messages, streaming = [], False
+    messages, has_streaming_article = [], False
     for i in range(found.Length if found else 0):
         article = found.GetElement(i)
-        if (article.CurrentName or "") == STREAMING_NAME:
-            streaming = True
+        if (article.CurrentName or "") in STREAMING_NAMES:
+            try:
+                if not article.CurrentIsOffscreen:
+                    has_streaming_article = True
+            except Exception:
+                has_streaming_article = True
             continue
         pieces = article.FindAll(4, text_cond)
         raw: list[str] = []
@@ -441,9 +472,9 @@ def read_messages(hwnd: int) -> dict | None:
         if m:
             text = text[:m.start()].rstrip()
         messages.append({"who": who, "text": text, "when": when})
-    if not streaming:   # '응답 중지' 단추가 있으면 답을 쓰는 중
-        stop = doc.FindFirst(4, client.CreatePropertyCondition(auto.PropertyId.NameProperty, STOP_NAME))
-        streaming = bool(stop)
+    has_stop_button = _has_visible_button(doc, auto, client, STOP_NAMES)
+    has_send_button = False if has_stop_button else _has_visible_button(doc, auto, client, SEND_NAMES)
+    streaming = detect_streaming(has_streaming_article, has_stop_button, has_send_button)
     return {"messages": messages, "streaming": streaming}
 
 
@@ -598,7 +629,7 @@ def auto_click_once(hwnd: int, names: list[str]) -> str | None:
     auto, client = _uia()
     doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
         auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
-    if not doc or doc.FindFirst(4, client.CreatePropertyCondition(auto.PropertyId.NameProperty, STOP_NAME)):
+    if not doc or _has_visible_button(doc, auto, client, STOP_NAMES):
         return None
     button_type = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
     for name in names:
@@ -1020,7 +1051,7 @@ def is_streaming(hwnd: int) -> bool:
     auto, client = _uia()
     doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
         auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
-    return bool(doc and doc.FindFirst(4, client.CreatePropertyCondition(auto.PropertyId.NameProperty, STOP_NAME)))
+    return bool(doc and _has_visible_button(doc, auto, client, STOP_NAMES))
 
 
 def type_and_send(hwnd: int, control, text: str) -> bool:

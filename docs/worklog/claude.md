@@ -43,3 +43,4 @@
 - 2026-11-29 00:30 S8 (util-notebooklm) 진행 — 다시 이어서 시작(앞의 그만둠은 철회). ISSUES 부터 읽는 중. 다음: 열린 ISSUE 중 시험으로 확인 가능한 것 고르기
 - 2026-11-29 00:32 S8 (util-notebooklm) 합칠 준비 — ISSUE-004 '여러 PDF 한 번에 find' 완료: 차례로 찾고 따로 저장, 실패해도 계속 후 요약(실패 시 종료 코드 1), 같은 이름 덮어쓰기 방지, 시험 7개 추가(소스 되돌리면 7개 실패 확인, 전체 78개 통과), build_catalog·check_privacy 통과. 못 한 것: 실제 Gemini 시험(교사 PC), ISSUE-003(실제 노트북) 
 - 2026-11-29 03:55 T57 시작 (브랜치 task/T57-work-2)
+- 2026-11-29 03:56 T57 그만둠 — ★ 묶음 5개(teacherlesson-schedule·guide·from-neis·assistant, util-notebooklm) SKILL.md 쉬운 한국어 안이 모두 main 에 합쳐짐(f46bbd5·6fd79d6 등). 고칠 것 없음. TASKS 상태만 '열림' → 교사 PC 가 T57 을 완료로 바꿔 주세요(T109 와 같은 경우)

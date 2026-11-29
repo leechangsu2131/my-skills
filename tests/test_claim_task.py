@@ -423,3 +423,47 @@ def test_local_only_skill_skipped_for_r_grade_and_allowed_for_p(tmp_path):
     # P 등급 --next 는 util-chrome-profiles 를 잡을 수 있다
     res_p = claim(r["b"], "--next", "--grade", "P", "--name", "ag-1")
     assert res_p.returncode == 0 and "S8 (util-chrome-profiles)" in res_p.stdout, res_p.stdout
+
+
+def merge_to_main(repo: Path, branch: str) -> None:
+    """그 브랜치를 main 에 그대로 합침(ff)."""
+    g(repo, "push", "-q", "origin", f"{branch}:refs/heads/main")
+    g(repo, "fetch", "-q", "origin")
+
+
+def test_others_branch_without_claim_line_is_not_mine(issue_repos):
+    """내 옛 '시작' 줄이 main 에 있어도, 시작 줄 없이 남은 남의 브랜치(합친 뒤 일지만 더 올림)를 내 일로 보지 않는다."""
+    a, b = issue_repos["a"], issue_repos["b"]
+    make_branch(a, "task/S8-admin-a", "w1", "S8 (admin-a) 시작 (브랜치 task/S8-admin-a)")
+    merge_to_main(a, "origin/task/S8-admin-a")
+    make_branch(a, "task/S8-teacherlesson-assistant-together", "w2", "S8 (teacherlesson-assistant) PR 올림 — 합쳐짐")
+    r = claim(b, "--next", "--name", "w1")
+    assert r.returncode == 0 and "이미 w1" not in r.stdout, r.stdout
+    assert "S8 (admin-a)" in r.stdout, r.stdout  # 남의 PR 대기 브랜치는 건너뛰고 다음 스킬
+
+
+def test_my_merged_local_branch_left_behind_is_not_mine(issue_repos):
+    """다 합쳐지고 원격에서 지운 내 로컬 브랜치가 남아 있어도 '이미 잡은 일'이 아니라 새로 잡는다."""
+    a = issue_repos["a"]
+    assert claim(a, "--next", "--name", "w1").returncode == 0
+    merge_to_main(a, "task/S8-teacherlesson-assistant")
+    g(a, "push", "-q", "origin", "--delete", "task/S8-teacherlesson-assistant")
+    g(a, "switch", "-q", "--detach", "origin/main")
+    r = claim(a, "--next", "--name", "w1")
+    assert r.returncode == 0 and "이미 w1" not in r.stdout, r.stdout
+    assert g(a, "branch", "--show-current") == "task/S8-teacherlesson-assistant-2", r.stdout
+
+
+def test_my_branch_continued_after_partial_merge_is_still_mine(issue_repos):
+    """'합칠 준비'로 한 번 합쳐진 뒤 같은 브랜치에 일지 없이 더 올려도 내 일이다."""
+    a, b = issue_repos["a"], issue_repos["b"]
+    assert claim(a, "--next", "--name", "w1").returncode == 0
+    merge_to_main(a, "task/S8-teacherlesson-assistant")
+    (a / "more.txt").write_text("더\n", encoding="utf-8")
+    g(a, "add", "more.txt")
+    g(a, "commit", "-q", "-m", "more")
+    g(a, "push", "-q", "origin", "task/S8-teacherlesson-assistant")
+    r = claim(b, "--next", "--check", "--name", "w1")
+    assert "이미 w1 가 잡은 일" in r.stdout, r.stdout
+    r = claim(b, "--next", "--check", "--name", "w2")
+    assert "S8 (teacherlesson-assistant)" not in r.stdout, r.stdout

@@ -387,6 +387,16 @@ body.focus-mode> #toast{z-index:12}
     </div>
   </details>
 
+  <!-- 쉬는 시간 녹음 지울 후보 (T118) -->
+  <details class="fold" id="cleanBox">
+    <summary>🗑 지울 녹음 후보</summary>
+    <div class="fold-body">
+      <p class="muted">7일 넘은 쉬는 시간·점심 녹음이에요. 스스로 지우지 않아요 — 남길 것은 <b>보관</b>을 누르고, 아래 <b>지우기</b>를 눌러 확인창에서 한 번 더 확인해야 지워요. 수업 소리와 같은 파일이면 파일은 두고 그 구간만 정리 표시해요.</p>
+      <div id="cleanList"></div>
+      <div class="row"><button type="button" id="cleanDelete">목록 지우기…</button><span id="cleanMsg" class="muted"></span></div>
+    </div>
+  </details>
+
   <!-- 제출 확인표 (T108) -->
   <details class="fold" id="subBox">
     <summary>✅ 제출 확인표</summary>
@@ -554,6 +564,7 @@ body.focus-mode> #toast{z-index:12}
 <script src="/ment.js"></script>
 <script src="/school_info.js"></script>
 <script src="/stt_words.js"></script>
+<script src="/day_cleanup.js"></script>
 <script src="/submissions.js"></script>
 <script>
 const $ = id => document.getElementById(id);

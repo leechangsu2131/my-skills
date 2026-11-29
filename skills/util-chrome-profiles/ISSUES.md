@@ -6,6 +6,12 @@
 
 ## 🔵 진행 중
 
+### ISSUE-013: 오케스트레이션 1단계 — 작업자 이름표·저장소 현황 (2026-11-29, 교사 요청)
+- **상태**: 🔵 진행 중 — 1·2단계 됨. 다음: ③ 답 필요·막힘 모아 한 화면에서 읽고 답 보내기.
+- **2단계(2026-11-30)**: recommend_action(창) = 화면 상태 + 작업자 일지(DONE_WORDS·12시간) → continue/new/look/wait. 트리 작업자 칸 끝 화살표, 그룹은 개수. run_recommended = 계획 한 번 확인 → run_group_mode(quiet=True) 로 continue·new 묶음 실행(다른 세션이 만든 일괄 진행을 그대로 씀, quiet 만 더함). 시험 test_worker_tags.py::test_recommend_actions.
+- **원칙**: 매니저는 교사가 보고 누르는 관제판. 사람 없이 타이머로 메시지를 계속 보내는 무인 반복은 넣지 않는다(claude.ai 이용 약관의 자동 접속 금지·계정 정지 위험) — 무인 반복은 Claude Code·API 쪽.
+- **한 것**: 칸은 논리 번호 6(WORKER_COL, 코덱스·안티그래비티 칸 번호 안 바꿈)·화면 위치만 '창' 뒤(header.moveSection). 이름 = 지침 첫 줄 [이름]: 프로젝트 페이지 글의 '지침' 줄 다음 줄(20초 읽기), 지침 바꾸기 1단계, '작업자 이름 읽어 오기'(reach_project→지침 열어 첫 줄→취소→go_back), 직접 입력. config 의 worker_names{sid: 이름}. 저장소 = RepoStatusReader 스레드가 work_status.py --md(약 40초) → '작업자 일지 마지막 줄' 파싱, 10분마다. 시험 test_worker_tags.py.
+
 ### ISSUE-021: claude.ai 대화 제목을 현재 작업 이름(예: T19)으로 자동·일괄 바꾸기 (2026-11-29, 교사 아이디어)
 - **상태**: 🔵 진행 중 — 1차 구현·단위/UI 시험 완료(`extract_task_title`, `rename_claude_chat`, `rename_chats_by_task`, `ProjectIdsDialog` '열린 창에서 불러오기'). **실제 `claude.ai/chat/` 창에서 옵션(`...`)→`이름 바꾸기` UIA 이름 확인 남음**
 - **바꾼 것**:
@@ -89,6 +95,11 @@
 - 백그라운드 입력: 프로필마다 별도 user-data-dir 을 쓰면 CDP 로 창 전환 없이 입력 가능. 단 Chrome 136+ 는 기본 User Data 에 원격 디버깅을 막으므로 기존 프로필 로그인은 새로 해야 한다.
 
 ## 🟢 해결됨
+
+### ISSUE-014: 손대지 않았는데 다른 창이 앞으로 넘어옴 (2026-11-30, 교사 보고)
+- **원인**: 20초마다 도는 두 자동 동작이 Chrome 창을 앞으로 가져옴(시험으로 확인). ① '백그라운드 클로드 탭도 읽기'(켜져 있었음) — UIA 로 탭을 Select 하면 Chrome 이 그 창을 활성화. ② ''계속'·'다시 시도' 자동으로 누르기'(켜져 있었음) — 단추 Invoke 도 그 창을 활성화. 치는 중이면 글이 엉뚱한 창으로 갈 수 있어 위험.
+- **해결**: 엿보기는 키보드·마우스를 60초(PEEK_IDLE) 넘게 안 쓸 때만, 자동 누르기는 10초(CLICK_IDLE) 넘게 안 쓸 때만(GetLastInputInfo), 둘 다 끝나면 쓰던 창을 다시 앞으로(keep_foreground). 시험: 시험 창 뒤에서 엿보기·누르기 뒤에도 앞 창 그대로.
+- **관련 파일**: `chrome_profiles.py` (`user_idle_seconds`, `keep_foreground`, `read_bg_claude_tab`, `TextScanner._run`)
 
 ### ISSUE-019: chrome://settings/onStartup 시작 페이지 일괄 설정 + 프로필 테마·배경 연결 (2026-11-29, 교사 아이디어)
 - **상태**: 🟢 해결됨

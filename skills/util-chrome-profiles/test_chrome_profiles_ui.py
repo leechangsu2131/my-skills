@@ -148,3 +148,71 @@ def test_close_menu_includes_paused_option(qapp, tmp_path, monkeypatch):
         assert closed == [301]
     finally:
         mgr.close()
+
+
+def test_prioritize_claude_hwnds_and_bg_tab(qapp, tmp_path, monkeypatch):
+    titles = {10: "Google - Chrome", 20: "Claude - Chrome", 30: "YouTube - Chrome"}
+    assert cp.prioritize_claude_hwnds([10, 20, 30], title_fn=titles.get) == [20, 10, 30]
+
+    monkeypatch.setattr(cp, "browser_tabs", lambda hwnd: [
+        {"name": "Google", "selected": True, "close": None},
+        {"name": "Claude - 프로젝트", "selected": False, "close": None},
+    ])
+    assert cp.find_claude_tab(10) == "Claude - 프로젝트"
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            10: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                 "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
+        }
+        mgr.on_texts({10: {"text": "", "chat": None, "clicked": None, "claude_tab": "Claude - 프로젝트"}})
+        assert mgr.windows[10]["claude_tab"] == "Claude - 프로젝트"
+        item = mgr.profile_items()[0]
+        _, tip = mgr.column_state(item, "Profile 1")
+        assert "백그라운드 클로드 탭: Claude - 프로젝트" in tip
+    finally:
+        mgr.close()
+
+
+def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
+    jan31 = datetime(2026, 1, 31, 10, 30)
+    assert cp.calc_quota_resume("codex", jan31) == datetime(2026, 2, 28, 10, 30)
+    assert cp.calc_quota_resume("antigravity", datetime(2026, 11, 29, 14, 0)) == datetime(2026, 12, 6, 14, 0)
+    assert cp.quota_pause_text("2026-01-01T00:00", datetime(2026, 1, 2, 0, 0)) is None
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        headers = [mgr.tree.headerItem().text(i) for i in range(mgr.tree.columnCount())]
+        assert headers == ["그룹 / 프로필", "창", "작업·상태", "시작 URL", "코덱스", "안티그래비티"]
+
+        items = mgr.profile_items()
+        assert len(items) >= 2
+        p1, p2 = items[0], items[1]
+
+        # 더블클릭으로 코덱스 / 안티그래비티 토글
+        mgr.on_double_click(p1, 4)
+        mgr.on_double_click(p1, 5)
+        assert p1.text(4).startswith("⏸ ")
+        assert p1.text(5).startswith("⏸ ")
+        assert "갱신 예정" in p1.toolTip(4)
+
+        # 다시 더블클릭하면 해제
+        mgr.on_double_click(p1, 4)
+        assert p1.text(4) == ""
+
+        # Alt+클릭으로 다중 선택 일괄 토글
+        p1.setSelected(True)
+        p2.setSelected(True)
+        monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.KeyboardModifier.AltModifier))
+        mgr.on_tree_click(p1, 4)
+        assert p1.text(4).startswith("⏸ ")
+        assert p2.text(4).startswith("⏸ ")
+
+        # 만료된 시각은 자동 제거
+        mgr.cfg["quota_pauses"]["codex"]["Profile 1"] = (datetime.now() - timedelta(minutes=1)).isoformat(timespec="minutes")
+        mgr.refresh_work(0.0)
+        assert p1.text(4) == ""
+        assert p2.text(4).startswith("⏸ ")
+    finally:
+        mgr.close()

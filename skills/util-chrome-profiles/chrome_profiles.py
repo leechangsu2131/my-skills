@@ -13,6 +13,7 @@ Chrome·Edge 를 평소처럼 실행하고(로그인 상태 유지) Windows API 
 """
 from __future__ import annotations
 
+import calendar
 import ctypes
 import ctypes.wintypes
 import json
@@ -22,7 +23,7 @@ import re
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(next(p / "_shared" for p in pathlib.Path(__file__).resolve().parents
@@ -1199,6 +1200,66 @@ from PySide6.QtWidgets import (  # noqa: E402
 )
 
 
+QUOTA_SERVICES = {"codex": ("코덱스", 4), "antigravity": ("안티그래비티", 5)}
+QUOTA_COLS = {col: svc for svc, (_, col) in QUOTA_SERVICES.items()}
+
+
+def is_claude_title(title: str | None) -> bool:
+    """창·탭 제목이 Claude 인지 여부."""
+    return bool(title and "claude" in title.lower())
+
+
+def prioritize_claude_hwnds(hwnds: list[int], title_fn=None) -> list[int]:
+    """여러 창이 떠 있을 때 Claude 창이 먼저 스캔되도록 정렬한다."""
+    fn = title_fn or (lambda h: win32gui.GetWindowText(h))
+    return sorted(hwnds, key=lambda h: 0 if is_claude_title(fn(h)) else 1)
+
+
+def find_claude_tab(hwnd: int) -> str | None:
+    """창 안에 열려 있는 탭 중 Claude 탭 이름을 찾는다(현재 탭 전환 없음)."""
+    try:
+        for tab in browser_tabs(hwnd):
+            name = (tab.get("name") or "").strip()
+            if is_claude_title(name):
+                return name
+    except Exception:
+        pass
+    return None
+
+
+def calc_quota_resume(service: str, now_dt: datetime | None = None) -> datetime:
+    """서비스별 사용량 갱신 시각(코덱스 1개월, 안티그래비티 1주일)."""
+    base = now_dt or datetime.now()
+    if service == "codex":
+        year, month = base.year, base.month + 1
+        if month > 12:
+            year += 1
+            month = 1
+        day = min(base.day, calendar.monthrange(year, month)[1])
+        return base.replace(year=year, month=month, day=day)
+    if service == "antigravity":
+        return base + timedelta(days=7)
+    raise ValueError(service)
+
+
+def quota_pause_text(resume_iso: str | None, now_dt: datetime | None = None) -> tuple[str, str] | None:
+    """갱신 시각 문자열을 (셀 표시 '⏸ MM/DD', 툴팁) 로 변환. 만료되었으면 None."""
+    if not resume_iso:
+        return None
+    try:
+        resume = datetime.fromisoformat(resume_iso)
+    except ValueError:
+        return None
+    base = now_dt or datetime.now()
+    secs = (resume - base).total_seconds()
+    if secs <= 0:
+        return None
+    days, rem = divmod(int(secs), 86400)
+    hours = rem // 3600
+    remain = f"{days}일 {hours}시간 남음" if days >= 1 else f"{fmt_long(secs)} 남음"
+    return f"⏸ {resume:%m/%d}", f"{resume:%Y-%m-%d %H:%M} 갱신 예정 ({remain})"
+
+
 class TextScanner(QObject):
     """창들의 페이지 글을 다른 스레드에서 읽어 {hwnd: 글} 로 알려 준다(화면이 멈추지 않게)."""
     done = Signal(object)
@@ -1230,6 +1291,9 @@ class TextScanner(QObject):
                         chat = read_messages(hwnd) if self.read_replies else None
                     except Exception:
                         chat = None
+                    claude_tab = None
+                    if chat is None and self.read_replies:
+                        claude_tab = find_claude_tab(hwnd)
                     clicked = None
                     if self.auto_click and time.time() - self.last_click.get(hwnd, 0) > AUTO_CLICK_COOLDOWN:
                         try:
@@ -1238,7 +1302,7 @@ class TextScanner(QObject):
                             clicked = None
                         if clicked:
                             self.last_click[hwnd] = time.time()
-                    out[hwnd] = {"text": text, "chat": chat, "clicked": clicked}
+                    out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab}
         except Exception:
             pass
         finally:
@@ -1674,10 +1738,13 @@ class Tree(QTreeWidget):
     def __init__(self, on_drop):
         super().__init__()
         self.on_drop = on_drop
-        self.setHeaderLabels(["그룹 / 프로필", "창", "작업·상태", "시작 URL"])
-        self.setColumnWidth(0, 260)
+        self.setHeaderLabels(["그룹 / 프로필", "창", "작업·상태", "시작 URL", "코덱스", "안티그래비티"])
+        self.setColumnWidth(0, 240)
         self.setColumnWidth(1, 34)
-        self.setColumnWidth(2, 190)
+        self.setColumnWidth(2, 180)
+        self.setColumnWidth(3, 115)
+        self.setColumnWidth(4, 85)
+        self.setColumnWidth(5, 85)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setEditTriggers(QAbstractItemView.EditTrigger.EditKeyPressed)  # 이름 바꾸기는 F2 로만
@@ -1720,8 +1787,12 @@ class Manager(QMainWindow):
         for name, default in DEFAULT_HOTKEYS.items():
             self.cfg["hotkeys"].setdefault(name, default)
         self.cfg.setdefault("pause_done", {})   # 이미 알린 일시 중지 줄(같은 안내가 남아 있어도 내일 시각으로 다시 적지 않게)
+        self.cfg.setdefault("quota_pauses", {})
+        for svc in QUOTA_SERVICES:
+            self.cfg["quota_pauses"].setdefault(svc, {})
         self.key_of_sid = {info["sid"]: key for key, info in self.profile_info.items()}
-        self.foreign = {"groups": {}, "start_url": {}, "work": {}}   # 이 PC 에 없는 계정 설정(지우지 않고 그대로 저장)
+        self.foreign = {"groups": {}, "start_url": {}, "work": {},
+                        "quota_pauses": {svc: {} for svc in QUOTA_SERVICES}}   # 이 PC 에 없는 계정 설정(지우지 않고 그대로 저장)
         self.cfg_from_file()
         self.popup = Popup()
         self.pause_path = usage_pause.store_path()
@@ -1739,6 +1810,7 @@ class Manager(QMainWindow):
 
         # 왼쪽: 그룹 트리
         self.tree = Tree(self.after_drop)
+        self.tree.itemClicked.connect(self.on_tree_click)
         self.tree.itemDoubleClicked.connect(self.on_double_click)
         self.tree.itemChanged.connect(self.on_item_changed)
         self.tree.itemSelectionChanged.connect(self.apply_filter)
@@ -1962,7 +2034,7 @@ class Manager(QMainWindow):
         return item
 
     def profile_item(self, folder: str) -> QTreeWidgetItem:
-        item = QTreeWidgetItem([self.profiles[folder], "", "", self.cfg["start_url"].get(folder, "")])
+        item = QTreeWidgetItem([self.profiles[folder], "", "", self.cfg["start_url"].get(folder, ""), "", ""])
         item.setData(0, ROLE, folder)
         item.setToolTip(0, folder)
         item.setFlags((item.flags() | DRAG) & ~DROP & ~EDIT)
@@ -2116,6 +2188,20 @@ class Manager(QMainWindow):
                 else:
                     self.foreign[name][sid] = value
             self.cfg[name] = local
+        quota = self.cfg.get("quota_pauses", {})
+        if not isinstance(quota, dict):
+            quota = {}
+        local_quota = {}
+        for svc in QUOTA_SERVICES:
+            svc_local = {}
+            for sid, value in (quota.get(svc) or {}).items():
+                key = self.local_key(sid)
+                if key:
+                    svc_local[key] = value
+                else:
+                    self.foreign["quota_pauses"][svc][sid] = value
+            local_quota[svc] = svc_local
+        self.cfg["quota_pauses"] = local_quota
         groups = []
         for group in self.cfg.get("groups", []):
             mine, others = [], []
@@ -2136,6 +2222,10 @@ class Manager(QMainWindow):
         out["groups"] += [{"name": n, "profiles": sids} for n, sids in self.foreign["groups"].items() if n not in names]
         for name in ("start_url", "work"):
             out[name] = {**self.foreign[name], **{self.sid(k): v for k, v in self.cfg[name].items()}}
+        out["quota_pauses"] = {
+            svc: {**self.foreign["quota_pauses"][svc], **{self.sid(k): v for k, v in self.cfg["quota_pauses"][svc].items()}}
+            for svc in QUOTA_SERVICES
+        }
         out["id_version"] = 2   # 2 = 계정(이메일) 기준
         return out
 
@@ -2210,10 +2300,42 @@ class Manager(QMainWindow):
                 self.cfg["start_url"].pop(folder, None)
         self.save()
 
+    def set_quota_pause(self, keys: list[str], service: str, active: bool):
+        store = self.cfg["quota_pauses"][service]
+        now_dt = datetime.now()
+        resume_iso = calc_quota_resume(service, now_dt).isoformat(timespec="minutes") if active else None
+        for key in keys:
+            if active and resume_iso:
+                store[key] = resume_iso
+            else:
+                store.pop(key, None)
+        self.save()
+        self.refresh_work(time.time())
+
+    def toggle_quota_pause(self, keys: list[str], service: str):
+        store = self.cfg["quota_pauses"][service]
+        now_dt = datetime.now()
+        any_active = any(quota_pause_text(store.get(k), now_dt) for k in keys)
+        self.set_quota_pause(keys, service, not any_active)
+
+    def on_tree_click(self, item, column):
+        key = item.data(0, ROLE)
+        if not key or column not in QUOTA_COLS:
+            return
+        if QApplication.keyboardModifiers() & Qt.KeyboardModifier.AltModifier:
+            selected = self.selected_profiles()
+            targets = selected if (item.isSelected() and len(selected) > 1) else [key]
+            self.toggle_quota_pause(targets, QUOTA_COLS[column])
+
     # ───── 창 열기 ─────
-    def on_double_click(self, item, _column):
-        if item.data(0, ROLE):
-            self.open_profiles([item.data(0, ROLE)])
+    def on_double_click(self, item, column):
+        key = item.data(0, ROLE)
+        if not key:
+            return
+        if column in QUOTA_COLS:
+            self.toggle_quota_pause([key], QUOTA_COLS[column])
+            return
+        self.open_profiles([key])
 
     def open_selected(self, *_):
         self.open_profiles(self.selected_profiles())
@@ -2224,9 +2346,9 @@ class Manager(QMainWindow):
             existing = [h for h, st in self.windows.items() if st["key"] == folder]
             if folder.startswith("@"):  # 기타 창은 새로 띄울 수 없어 앞으로만
                 if existing:
-                    activate(existing[-1])
+                    activate(prioritize_claude_hwnds(existing)[0])
             elif existing and not force_new:
-                activate(existing[-1])
+                activate(prioritize_claude_hwnds(existing)[0])
             else:
                 self.launch_queue.append((folder, self.cfg["start_url"].get(folder, ""), True))
         self.launch_next()
@@ -2737,6 +2859,7 @@ class Manager(QMainWindow):
             hwnds = list(self.windows)
         else:
             hwnds = [h for h, st in self.windows.items() if st["text_watch"]]
+        hwnds = prioritize_claude_hwnds(hwnds)
         self.scanner.start(hwnds)
 
     def save_pauses(self):
@@ -2780,6 +2903,7 @@ class Manager(QMainWindow):
                 message = f"'{result['clicked']}' 단추를 자동으로 눌렀습니다."
                 self.tray.showMessage(f"🖱 {self.label(hwnd)}", message)
                 self.statusBar().showMessage(f"{self.label(hwnd)}: {message}", 15000)
+            st["claude_tab"] = result.get("claude_tab")
             if self.reply_box.isChecked():
                 self.update_reply(hwnd, result.get("chat"))
             text = result.get("text")
@@ -3101,9 +3225,10 @@ class Manager(QMainWindow):
         self.statusBar().showMessage(f"작업 {len(wkeys)}개를 멈추고 창 {len(targets)}개에 닫기를 보냈습니다.", 15000)
 
     def key_states(self, key: str) -> list[str]:
-        """프로필(또는 기타 창) 키의 열린 창들 답글 상태(일시 중지는 빼고 — ⏸ 시각으로 따로 보임)."""
-        return [self.replies[h]["status"] for h, st in self.windows.items()
-                if st["key"] == key and h in self.replies and self.replies[h]["status"] in STATE_SHORT]
+        """프로필(또는 기타 창) 키의 열린 창들 답글 상태(클로드 창 우선, 일시 중지는 ⏸ 시각으로 따로 보임)."""
+        hwnds = prioritize_claude_hwnds([h for h, st in self.windows.items() if st["key"] == key])
+        return [self.replies[h]["status"] for h in hwnds
+                if h in self.replies and self.replies[h]["status"] in STATE_SHORT]
 
     def column_state(self, item: QTreeWidgetItem, wkey: str | None) -> tuple[str, str]:
         """'작업' 칸에 붙일 상태 글과 말풍선. 프로필: 가장 급한 상태 하나, 그룹: 상태별 개수."""
@@ -3126,14 +3251,36 @@ class Manager(QMainWindow):
             tip = ", ".join(f"{STATE_SHORT[s]} {counts[s]}" for s in STATE_ORDER if counts.get(s))
             return " ".join(parts), (tip + (f", ⏸ 못 씀 {paused}" if paused else "")).strip(", ")
         states = self.key_states(wkey)
+        bg_tabs = [st["claude_tab"] for st in self.windows.values()
+                   if st["key"] == wkey and st.get("claude_tab")]
         if not states:
+            if bg_tabs:
+                return "", f"백그라운드 클로드 탭: {bg_tabs[0]}"
             return "", ""
         top = min(states, key=STATE_ORDER.index)
         tip = f"창 {len(states)}개: " + ", ".join(STATE_SHORT[s] for s in states) if len(states) > 1 else STATE_SHORT[top]
+        if bg_tabs:
+            tip += f"\n백그라운드 클로드 탭: {bg_tabs[0]}"
         return STATE_SHORT[top], tip
 
+    def check_quota_pauses(self, now_dt: datetime) -> None:
+        """코덱스·안티그래비티 갱신 시각이 지난 표시를 지우고 알린다."""
+        changed = False
+        for svc, (label, _) in QUOTA_SERVICES.items():
+            store = self.cfg["quota_pauses"][svc]
+            for key in list(store):
+                if quota_pause_text(store.get(key), now_dt) is None:
+                    del store[key]
+                    changed = True
+                    who = self.work_label(key)
+                    message = f"{label} 사용량 갱신 시각이 되었습니다."
+                    self.tray.showMessage(f"▶ {who}", message)
+                    self.popup.show_text(f"▶ {who}\n{message}", 10)
+        if changed:
+            self.save()
+
     def refresh_work(self, now: float):
-        """트리 '작업' 칸을 고치고, 정한 시간이 지난 작업은 한 번 알린다."""
+        """트리 '작업' 칸과 코덱스·안티그래비티 칸을 고치고, 정한 시간이 지난 작업은 한 번 알린다."""
         work = self.cfg["work"]
         for wkey, w in work.items():
             if w.get("alert_min") and not w.get("alerted") and now - w["start"] >= w["alert_min"] * 60:
@@ -3143,6 +3290,8 @@ class Manager(QMainWindow):
                 self.tray.showMessage(f"⏱ {self.work_label(wkey)}", message)
                 self.popup.show_text(f"⏱ {self.work_label(wkey)}\n{message}", 15)
                 QApplication.beep()
+        now_dt = datetime.now()
+        self.check_quota_pauses(now_dt)
         overdue = self.overdue_keys(now)
         if overdue:
             count = sum(len(self.work_windows(k)) for k in overdue)
@@ -3156,13 +3305,18 @@ class Manager(QMainWindow):
             for item in items + self.profile_items():
                 wkey = self.work_key(item)
                 w = work.get(wkey) if wkey else None
-                pause = self.pause_text(wkey, datetime.now()) if wkey and not wkey.startswith("group:") else None
+                pause = self.pause_text(wkey, now_dt) if wkey and not wkey.startswith("group:") else None
                 state, state_tip = self.column_state(item, wkey)
                 item.setText(2, " ".join(t for t in (fmt_hm(now - w["start"]) if w else "", state,
                                                      f"⏸{self.pause_of(wkey):%H:%M}" if pause else "") if t))
                 item.setToolTip(2, "\n".join(t for t in (self.work_text(wkey, now) if w else "", state_tip,
                                                           pause or "") if t))
                 item.setForeground(2, QBrush(WORK_ALERT_COLOR) if w and w.get("alerted") else QBrush())
+                if item.data(0, ROLE):
+                    for svc, (svc_name, col) in QUOTA_SERVICES.items():
+                        qinfo = quota_pause_text(self.cfg["quota_pauses"][svc].get(wkey), now_dt) if wkey else None
+                        item.setText(col, qinfo[0] if qinfo else "")
+                        item.setToolTip(col, qinfo[1] if qinfo else f"{svc_name}: Alt+클릭 또는 더블클릭으로 다 씀 표시")
         finally:
             self.building = False
 
@@ -3205,6 +3359,14 @@ class Manager(QMainWindow):
                 lambda hwnds=open_hwnds, n=len(selected_keys): self.confirm_close(hwnds, f"고른 프로필 {n}개의 창"),
             )
             close_act.setEnabled(bool(open_hwnds))
+            menu.addSeparator()
+            for svc, (svc_name, _) in QUOTA_SERVICES.items():
+                period = "1달" if svc == "codex" else "1주"
+                menu.addAction(f"고른 프로필 {svc_name} 다 씀 ({period})",
+                               lambda s=svc, ks=selected_keys: self.set_quota_pause(ks, s, True))
+                if any(self.cfg["quota_pauses"][svc].get(k) for k in selected_keys):
+                    menu.addAction(f"고른 프로필 {svc_name} 표시 해제",
+                                   lambda s=svc, ks=selected_keys: self.set_quota_pause(ks, s, False))
         elif item.data(0, ROLE):
             key = item.data(0, ROLE)
             hwnds = [h for h in sorted(self.windows, key=self.sort_key) if self.windows[h]["key"] == key]
@@ -3215,6 +3377,14 @@ class Manager(QMainWindow):
                 lambda hs=hwnds: self.confirm_close(hs, "이 프로필의 창"),
             )
             close_act.setEnabled(bool(hwnds))
+            menu.addSeparator()
+            for svc, (svc_name, _) in QUOTA_SERVICES.items():
+                period = "1달" if svc == "codex" else "1주"
+                active = bool(quota_pause_text(self.cfg["quota_pauses"][svc].get(key), datetime.now()))
+                menu.addAction(
+                    f"{svc_name} 표시 해제" if active else f"{svc_name} 다 씀 ({period})",
+                    lambda s=svc, k=key, act=active: self.set_quota_pause([k], s, not act),
+                )
         elif item is not self.other_group:   # 그룹
             group = item.text(0)
             hwnds = self.work_windows(f"group:{group}")

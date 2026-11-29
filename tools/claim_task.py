@@ -122,20 +122,40 @@ def same_task_branches(number: str, skill: str | None) -> list[str]:
     # 로컬 브랜치: 같은 저장소의 다른 작업 폴더(git worktree)가 아직 안 올린 것도 여기 보인다
     for ref in git("for-each-ref", "--format=%(refname)", "refs/heads/task/").splitlines():
         short = ref[len("refs/heads/"):]
-        if wanted(short) and "origin/" + short not in out:
+        if wanted(short) and "origin/" + short not in out and not left_behind(short):
             out.append(short)
     return out
 
 
-def owner_is_me(branch: str, name: str, number: str) -> bool:
+def left_behind(branch: str) -> bool:
+    """다 합쳐졌고 원격에서는 지워진 로컬 브랜치 — 끝난 일(2026-11-29).
+    방금 만들어 아직 커밋이 없는 브랜치도 'main 에 들어 있음'이라, 잡기 줄이 main 일지까지 올라간 것만."""
+    if not is_merged(branch):
+        return False
+    return bool(git("grep", "-F", "-e", f"(브랜치 {branch})", "-e", f"(브랜치 {branch},",
+                    "origin/main", "--", "docs/worklog", check=False))
+
+
+def owner_is_me(branch: str, name: str) -> bool:
     """그 브랜치를 마지막으로 잡은(`시작`·`이어받음`) 작업자가 나면 내 일.
     내 `시작` 줄이 있어도 그 뒤에 남이 `이어받음` 을 올렸으면 이제 남의 일이다(검토 2026-11-27 — 토큰이 다시 차서
     돌아온 앞 작업자와 이어받은 작업자가 둘 다 '내 일'로 믿고 같은 브랜치를 고치던 문제)."""
     claims = [who for who, line in worklog_lines(branch) if log_kind(line) in ("시작", "이어받음")]
     if claims:
         return claims[-1] == name
+    # 브랜치가 스스로 올린 잡기 줄이 없음(다 합쳐졌거나, 합친 뒤 더 올림) → 내 일지가 바로 이 브랜치를 잡았다고 적었을 때만.
+    # 번호만 보면 main 에서 물려받은 내 옛 S8 줄 때문에 남의 S8 브랜치까지 모두 내 일이 됨(2026-11-29)
+    short = branch.removeprefix("origin/")
     log = git("show", f"{branch}:docs/worklog/{name}.md", check=False)
-    return bool(re.search(re.escape(number) + r"\b[^\n]*(시작|이어받음)", log))
+    return any(claimed_branch(line) == short for line in log.splitlines())
+
+
+def claimed_branch(line: str) -> str:
+    """`시작`·`이어받음` 줄이 잡았다고 적은 브랜치 이름(첫 '(브랜치 …'), 아니면 ''."""
+    if log_kind(line) not in ("시작", "이어받음"):
+        return ""
+    m = re.search(r"\(브랜치 ([^\s,()]+)", line)
+    return m.group(1) if m else ""
 
 
 def ended_by_me(branch: str, name: str, number: str) -> bool:
@@ -229,7 +249,7 @@ def evaluate(number: str, skill: str | None, name: str | None, limit: float, for
     found = same_task_branches(number, skill)
     # 이미 main 에 다 합쳐진 원격 브랜치는 끝난 일 — 겹침으로 보지 않는다(이어 할 것이 있으면 새 브랜치로)
     found = [b for b in found if not (b.startswith("origin/") and is_merged(b))]
-    mine = [b for b in found if name and owner_is_me(b, name, number)]
+    mine = [b for b in found if name and owner_is_me(b, name)]
     others = [b for b in found if b not in mine]
     if mine:
         if for_next:
@@ -468,7 +488,7 @@ def my_issue_branches(name: str | None) -> list[str]:
     if not name:
         return []
     return [b for b in same_task_branches(ISSUE_TASK, None)
-            if not (b.startswith("origin/") and is_merged(b)) and owner_is_me(b, name, ISSUE_TASK)
+            if not (b.startswith("origin/") and is_merged(b)) and owner_is_me(b, name)
             and not ended_by_me(b, name, ISSUE_TASK)]
 
 

@@ -40,6 +40,7 @@ NEIS의 `주간학습안내작성` 화면에서 조회한 수업 내용을 날�
 ## 운영 특성
 
 - Chrome 확장 프로그램은 NEIS 화면의 정상 주간 조회가 끝날 때 자동으로 동작합니다. 그 뒤의 주차별 읽기 요청은 같은 로그인 세션 안에서 수행합니다.
+- **로그인 자동 연장**: NEIS 화면의 로그인 남은 시간이 5분 이하가 되면 `연장` 단추(딱 하나일 때만)를 자동으로 누릅니다. 화면 왼쪽 아래 작은 표시를 누르면 끄고 켤 수 있습니다. 읽는 것은 남은 시간 글자뿐이고 아이디·비밀번호·쿠키는 읽지 않습니다. 자세한 규칙은 `SKILL.md`의 "로그인 자동 연장"과 `ISSUES.md` ISSUE-009에 있습니다.
 - 수업·학생 현황은 Chrome 확장 프로그램의 `storage.local`에 저장하며, 플로팅 패널과 전체 뷰어가 이 자료를 직접 읽습니다. 별도 서버나 외부 전송은 사용하지 않습니다.
 - 학생 현황은 이름·학급·날짜/기간·종류·처리/결재 상태만 저장합니다. 신청 사유는 결석신고 처리 대상을 검토할 때 팝업에만 임시로 표시하고 저장하지 않습니다. 상세 내용, 체험 장소, 보호자 연락처와 학생 식별번호는 가져오지 않습니다. 결석신고 접수·승인요청은 사용자가 선택한 건에서 실행 버튼을 눌러야 시작되며 최종 결재는 하지 않습니다. 데이터 구조는 [docs/student-status.md](docs/student-status.md)에 기록합니다.
 - 자동 갱신과 캐시 조건은 `docs/auto-sync.md`, 정규 레코드 필드와 원본 NEIS 컬럼은 `docs/data-contract.md`를 참고하세요.
@@ -53,7 +54,9 @@ NEIS의 `주간학습안내작성` 화면에서 조회한 수업 내용을 날�
 `extension/popup.js` 의 결재선 정리·결재 묶음 만들기·선택 요약 같은 함수는 가짜 화면과 가짜 `chrome` 으로 시험한다. 실제 NEIS·크롬·학생 정보는 쓰지 않는다. 이 폴더에서:
 
 ```
-node --test tests/popup.test.js
+node --test
 ```
+
+`tests/` 안의 `*.test.js` 5개 파일(68개)이 모두 돌아갑니다: `popup.test.js` 결재선·결재 묶음, `session_keeper.test.js`·`session_keeper_screen.test.js` 로그인 자동 연장, `viewer.test.js` 뷰어, `context_lost.test.js` 확장이 끊긴 탭. 한 파일만 돌리려면 `node --test tests/popup.test.js` 처럼 파일 이름을 줍니다.
 
 NEIS 페이지에 주입되는 함수(`collectOnNeisPage`·`collectStudentStatusOnNeis`·`scanAbsenceWorkQueueOnNeis`, `absence-workflow.js`)는 크롬 주입 구조상 따로 불러올 수 없어 시험 대상이 아니다. 실제 NEIS 에서 접수·상신이 되는지는 교사 PC 에서 직접 확인한다.

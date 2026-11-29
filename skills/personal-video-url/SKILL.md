@@ -1,13 +1,15 @@
 ---
 name: personal-video-url
 description: >-
-  Collects media URLs exposed as frame URLs by the native player on krcls.kr,
-  using the user's already-authenticated Chrome session. Use when the user asks
-  to save lesson media addresses locally; does not download video files.
+  Collects media URLs exposed as frame URLs by the native player on krcls.kr
+  using the user's already-authenticated Chrome session, or extracts video
+  titles, URLs, and metadata from a specific YouTube channel via YouTube Data
+  API v3. Use when the user asks to save lesson media addresses locally or
+  collect video URLs/titles from a YouTube channel; does not download video files.
 metadata:
   category: 개인·생활
   status: 운영
-  summary: '`krcls.kr`의 기존 로그인 Chrome(CDP 9222)에서 플레이어 프레임에 노출된 미디어 URL을 확인해 CSV/Markdown으로 저장하고, 차시별 진도를 전후 비교한다. 영상은 다운로드하지 않는다.'
+  summary: '`krcls.kr` 강의 미디어 URL 수집과 YouTube Data API v3 기반 특정 유튜브 채널 영상 제목·URL·메타데이터 추출(CSV/Markdown/JSON)을 지원한다. 영상은 다운로드하지 않는다.'
 ---
 
 # 강의 미디어 URL 수집
@@ -52,3 +54,38 @@ py -3 .\personal-video-url\scripts\collect_lesson_media_urls.py `
 - 실행이 진도 변화를 감지하면 자동으로 후속 차시를 열지 않는다. 사용자가 변화를 확인하고 계속 요청한 경우에만 재개한다.
 
 URL을 모았다는 사실만으로 다운로드 권한이 추가되지는 않는다. 영상은 사이트가 공식적으로 제공하는 다운로드 기능으로만 저장하고, 로컬 영상이 있으면 `personal-video-note` 스킬을 사용한다.
+
+---
+
+# 유튜브 채널 영상 URL·제목 수집 (YouTube Data API v3)
+
+특정 유튜브 채널의 영상 제목, URL, 업로드일, 재생시간, 조회수 등 메타데이터를 YouTube Data API v3로 조회해 CSV·Markdown·JSON으로 저장한다.
+
+## 사전 준비
+
+- 중앙 `.env`(`%OneDriveCommercial%\96. 인증\.env`)에 `YOUTUBE_API_KEY=<발급받은 키>`(또는 `PERSONAL_VIDEO_URL__YOUTUBE_API_KEY=...`)를 등록한다.
+- 추가 파이썬 패키지 설치 없이 표준 라이브러리(`urllib`)만으로 동작한다.
+
+## 실행 방법
+
+```powershell
+py -3 .\personal-video-url\scripts\collect_youtube_channel_urls.py `
+  --channel "https://www.youtube.com/@채널핸들" `
+  --limit 50 `
+  --format csv,md,json
+```
+
+### 주요 옵션
+
+| 옵션 | 설명 | 기본값 |
+|---|---|---|
+| `--channel` | 채널 URL(`@핸들`, `/channel/UC...`, `/user/...`, `/c/...`), `@핸들`, 또는 `UC...` 채널 ID | 필수 |
+| `--format` | 저장 형식 (`csv`, `md`, `json` 중 쉼표 구분) | `csv,md,json` |
+| `--output-dir` | 저장 폴더 | `내 문서\my-skills-data\personal-video-url\youtube` |
+| `--prefix` | 출력 파일명 접두어 | `youtube_channel_videos` |
+| `--limit` | 조건에 맞는 최신 N개만 추출 | 전체 |
+| `--since` / `--until` | 업로드일 범위 (`YYYY-MM-DD`, 양끝 포함) | 제한 없음 |
+| `--keyword` | 제목 키워드 필터 (여러 번 지정 가능, 대소문자 무시) | 제한 없음 |
+| `--include-shorts` | Shorts 포함 (기본은 60초 이하 또는 `#shorts` 제외) | 제외 |
+| `--include-live` | 라이브/예정/라이브 다시보기 포함 | 제외 |
+| `--short-max-seconds` | Shorts 판별 최대 길이(초) | `60` |

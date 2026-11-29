@@ -9,21 +9,23 @@ _없음_
 
 ## 📌 백로그
 
+_없음_
+
+## 🟢 해결됨
+
+### ISSUE-10: 서버가 쓰는 `activity_log.json` 이 저장소에 추적되고 있음 (2026-11-28, S4 확인 중 발견)
+- **상태**: 🟢 해결(2026-11-29, S8) — 기록 파일을 데이터 폴더로 옮김(추적 해제는 2026-11-28, 교사 "지우는 게 맞다")
+- **증상**: `skills/teacherlesson-schedule/activity_log.json`(39건, 과목·차시 키만 있고 학생·개인 정보는 없음)이 git 에 올라가 있었다. `server.py` 의 `LOG_FILE = "activity_log.json"` 이 **현재 폴더 기준 상대 경로**라서 서버를 돌릴 때마다 바뀌고, 폴더 밖에서 서버를 켜면 엉뚱한 곳에 새 파일이 생긴다.
+- **한 일**: `git rm --cached` 로 추적에서 뺌(교사 PC 의 파일 자체는 `git pull` 때 지워질 수 있음 — 기록 39건뿐이라 상관없음), 스킬 `.gitignore` 에 `activity_log.json` 추가.
+- **해결/조치(2026-11-29)**: `server.py` 가 `my-skills-data/teacherlesson-schedule/activity_log.json` 에 읽고 씀(어느 폴더에서 켜도 같은 파일). 새 파일이 아직 없으면 스킬 폴더의 옛 파일을 한 번 이어 받음(옛 파일은 고치지 않음). 시험 `tests/test_activity_log.py` 4개, `tests/conftest.py` 가 시험 때 데이터 폴더를 임시 폴더로 바꿈. 실제 서버는 이 환경에서 켜지 않음
+- **관련 파일**: `server.py`(`log_path`·`load_logs`), `.gitignore`, `tests/test_activity_log.py`
+
 ### ISSUE-9: `schedule.py` 에 같은 이름의 함수가 8개 두 번씩 정의돼 있음 (2026-11-28, S4 확인 중 발견)
 - **상태**: 🟢 해결(2026-11-29, S8) — 앞쪽 정의 8개를 지움(388줄). 아래는 발견 당시 기록
 - **증상**: `get_schedule_by_date`(926·1029줄)·`get_remaining_week_lessons`(974·1057)·`print_schedule`(2545·2931)·`print_next_classes`(2573·2966)·`print_progress`(2590·2986)·`print_remaining_week_schedule`(2610·3001)·`menu`(2678·3025)·`cli_mode`(2878·3204). 파이썬은 뒤의 정의만 쓰므로 앞의 약 372줄은 실제로는 실행되지 않는다. 문서와 시험은 뒤쪽(실제 쓰이는) 동작을 따른다.
 - **원인**: 추정 — 옛 판과 새 판을 합칠 때 앞의 것을 지우지 않음.
 - **해결/조치(2026-11-29)**: 앞쪽 8개를 지움. 밖에서 부르는 곳(`server.py`·시험)은 모두 `schedule.<이름>` 으로 부르므로 뒤쪽 정의를 쓰던 그대로이고, 모듈 맨 위 줄에서 이 이름을 잡는 곳은 없음. 시험 결과 전/후 같음(140 통과, 실패 4개는 PyMuPDF 가짜 때문에 원래부터). `tests/test_no_duplicate_definitions.py` 가 같은 이름이 다시 겹치는 것을 막음(옛 파일로 되돌리면 실패 확인). 옛 문장: 앞의 8개를 지우기 전에, 앞쪽 정의를 다른 곳에서 이름으로 붙잡고 있지 않은지(`schedule.<이름>` 참조)와 시험이 모두 통과하는지 확인 필요. 이 항목에서는 고치지 않음(문서 확인 일).
 - **관련 파일**: `schedule.py`
-
-### ISSUE-10: 서버가 쓰는 `activity_log.json` 이 저장소에 추적되고 있음 (2026-11-28, S4 확인 중 발견)
-- **상태**: 🔵 일부 해결 — 추적은 뺌(2026-11-28, 교사 "지우는 게 맞다"), 쓰는 위치는 아직 그대로
-- **증상**: `skills/teacherlesson-schedule/activity_log.json`(39건, 과목·차시 키만 있고 학생·개인 정보는 없음)이 git 에 올라가 있었다. `server.py` 의 `LOG_FILE = "activity_log.json"` 이 **현재 폴더 기준 상대 경로**라서 서버를 돌릴 때마다 바뀌고, 폴더 밖에서 서버를 켜면 엉뚱한 곳에 새 파일이 생긴다.
-- **한 일**: `git rm --cached` 로 추적에서 뺌(교사 PC 의 파일 자체는 `git pull` 때 지워질 수 있음 — 기록 39건뿐이라 상관없음), 스킬 `.gitignore` 에 `activity_log.json` 추가.
-- **남은 것**: `LOG_FILE` 을 데이터 폴더(`my-skills-data`)로 옮기기(상대 경로 문제). 이 서버는 옛 방식(Google Sheets)이라 우선순위 낮음.
-- **관련 파일**: `server.py`(`LOG_FILE`), `.gitignore`
-
-## 🟢 해결됨
 
 ### ISSUE-7: `requirements.txt` 에 PyMuPDF 가 없음 (2026-11-26)
 - **상태**: 🟢 해결(T93, 2026-11-27)

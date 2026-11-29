@@ -42,8 +42,8 @@
 - **관련 파일**: `chatbot/kakao_chatbot.gs`(메일 발송을 넣을 곳으로 추정), `schooltodo/message.py`(현황 요약을 넣을 곳으로 추정)
 
 ### ISSUE-004: 남아 있는 중복 파일 정리 (2026-11-20)
-- **상태**: 📌 백로그
-- **증상**: 루트의 `message.py`와 `schooltodo/test_core.py`가 남아 있음. 실제 코드는 `schooltodo/message.py`, 시험은 `tests/test_core.py`. 직접 비교해 보니(2026-11-26) 두 쌍 모두 내용이 다르고(`message.py` 는 169줄 대 213줄), 루트 `message.py` 를 불러오는 코드는 없음(`cli.py` 는 `.message` 를 부름).
+- **상태**: 🟢 해결 (2026-11-29, S8) — 두 파일을 지움. `schooltodo/test_core.py` 는 `tests/test_core.py` 보다 옛 사본(고정 자료 폴더도 없고 날짜에 걸려 `.` 로 돌리면 9개 실패, 시험 이름도 하나만 빼고 모두 새 쪽에 있으며 그 하나(금요일 다음 주 일정)는 `test_week_section_on_friday_shows_weekend_and_next_week` 로 바뀜). 루트 `message.py` 는 불러오는 곳이 없고 `schooltodo/message.py` 의 옛 판. 지운 뒤 `tests/` 64개 통과, 되살리려면 git 기록(`git show bf3258b:<경로>`)
+- **증상**: 루트의 `message.py`와 `schooltodo/test_core.py`가 남아 있었음. 실제 코드는 `schooltodo/message.py`, 시험은 `tests/test_core.py`. 직접 비교해 보니(2026-11-26) 두 쌍 모두 내용이 다르고(`message.py` 는 169줄 대 213줄), 루트 `message.py` 를 불러오는 코드는 없음(`cli.py` 는 `.message` 를 부름).
 - **원인**: 옛 구조에서 남은 사본으로 추정(확인 필요).
 - **해결/조치**: 하지 않음. 확인 후 삭제한다.
 - **관련 파일**: `skills/school-todo-kakao/message.py`, `skills/school-todo-kakao/schooltodo/test_core.py`

@@ -283,18 +283,42 @@ def split_day(day: date, pieces: list[dict], periods, records: list[dict], fix: 
             "구간": [_with_pieces(*segment, ordered) for segment in segments]}
 
 
+def attach_video(result: dict, day: date, ranges) -> dict:
+    """구간마다 PC 영상이 재생된 때(speaker_level 기록)를 "영상": [["시작","끝"], ...] 로 붙인다(구간 안으로 자름).
+
+    녹음 파일도 받아쓴 글도 건드리지 않는다. 그냥 표시만 한다 — 어떻게 뺄지는 transcribe.py --skip-video.
+    """
+    if not ranges:
+        return result
+    midnight = datetime(day.year, day.month, day.day)
+
+    def at(text: str) -> datetime:  # "HH:MM:SS"
+        h, m, sec = (int(x) for x in text.split(":"))
+        return midnight + timedelta(hours=h, minutes=m, seconds=sec)
+
+    for seg in result["구간"]:
+        a, b = at(seg["시작"]), at(seg["끝"])
+        hits = [(max(a, r0), min(b, r1)) for r0, r1 in ranges if min(b, r1) > max(a, r0)]
+        if hits:
+            seg["영상"] = [[f"{x:%H:%M:%S}", f"{y:%H:%M:%S}"] for x, y in hits]
+    return result
+
+
 def _mmss(seconds) -> str:
     return f"{int(seconds) // 60:02d}:{int(seconds) % 60:02d}"
 
 
 def to_markdown(result: dict) -> str:
+    has_video = any(seg.get("영상") for seg in result["구간"])
     lines = [f"# 하루 녹음 나누기 표 {result['날짜']}", "", f"시간표: {result['시간표']} · 녹음 파일은 자르지 않았어요.", "",
-             "| 구간 | 시작 | 끝 | 근거 | 녹음 조각 (조각 안 분:초) | 녹음이 빈 시간 |", "|---|---|---|---|---|---|"]
+             "| 구간 | 시작 | 끝 | 근거 | 녹음 조각 (조각 안 분:초) | 녹음이 빈 시간 |" + (" PC 영상 재생 |" if has_video else ""),
+             "|---|---|---|---|---|---|" + ("---|" if has_video else "")]
     for seg in result["구간"]:
         name = re.sub(r"^교시(\d+)$", r"\1교시", seg["종류"])
         used = "<br>".join(f"{p['파일']} {_mmss(p['시작초'])}~{_mmss(p['끝초'])}" for p in seg["조각"]) or "-"
         empty = _mmss(seg["빈초"]) if seg["빈초"] else "-"
-        lines.append(f"| {name} | {seg['시작'][:5]} | {seg['끝'][:5]} | {seg['근거']} | {used} | {empty} |")
+        video = "<br>".join(f"{a}~{b}" for a, b in seg.get("영상", [])) or "-"
+        lines.append(f"| {name} | {seg['시작'][:5]} | {seg['끝'][:5]} | {seg['근거']} | {used} | {empty} |" + (f" {video} |" if has_video else ""))
     if result["알림"]:
         lines += ["", "## 알림", *(f"- {note}" for note in result["알림"])]
     return "\n".join(lines) + "\n"
@@ -386,6 +410,11 @@ def run(day: date, data: pathlib.Path, cfg: dict, last_period=None, length=None,
     records = load_records(day, data / "sessions" / day.isoformat(), tz)
     result = split_day(day, pieces, cfg.get("periods", []), records, fix, last_period)
     result["알림"] = notes + result["알림"]
+    try:
+        import speaker_level  # 스피커 크기 기록이 없으면 영상 표시만 빠진다
+        attach_video(result, day, speaker_level.segments_for_day(data / "day_audio", day))
+    except ImportError:
+        pass
     out.mkdir(parents=True, exist_ok=True)
     target = out / f"{day.isoformat()}.json"
     target.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

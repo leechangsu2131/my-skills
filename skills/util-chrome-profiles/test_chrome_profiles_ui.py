@@ -216,3 +216,27 @@ def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
         assert p2.text(4).startswith("⏸ ")
     finally:
         mgr.close()
+
+
+def test_90_percent_warning_excluded_from_paused_close(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            401: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+            402: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        now_dt = datetime.now()
+        future = (now_dt + timedelta(hours=1)).isoformat(timespec="minutes")
+        mgr.pauses = {
+            "acct:a@example.com": {"resume": future, "text": "90% 사용 · 초기화", "kind": "warn", "pct": 90},
+            "acct:b@example.com": {"resume": future, "text": "일시 중지됨", "kind": "pause"},
+        }
+        assert mgr.is_hard_pause("Profile 1") is False
+        assert mgr.is_hard_pause("Profile 2") is True
+        assert mgr.paused_windows(now_dt) == [402]
+        assert mgr.pause_short("Profile 1", now_dt).startswith("⚠90% ")
+        assert mgr.pause_short("Profile 2", now_dt).startswith("⏸")
+        mgr.update_pause_summary(now_dt)
+        assert "일시 중지 일괄 닫기 (1)" in mgr.pause_close_button.text()
+    finally:
+        mgr.close()

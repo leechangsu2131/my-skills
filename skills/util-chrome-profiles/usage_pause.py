@@ -18,8 +18,12 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-PAUSE_WORDS = re.compile(r"일시\s*중지|사용량|한도|limit|usage|try again|다시 (제공|사용|시도)|resets?"
+PAUSE_WORDS = re.compile(r"일시\s*중지|사용량|한도|초기화|limit|usage|try again|다시 (제공|사용|시도)|resets?"
                          r"|무료\s*메시지|메시지를?\s*(모두\s*)?(사용|소진)|사용할\s*수\s*없|out of (free )?messages", re.I)
+
+_PCT = re.compile(r"(?<!\d)(\d{1,2})\s*%")
+_HARD_PAUSE = re.compile(r"일시\s*중지|모두\s*(사용|소진)|한도(에)?\s*도달|사용할\s*수\s*없"
+                         r"|out of (free )?messages|limit reached|exceeded", re.I)
 
 _KO = re.compile(r"(오전|오후)\s*(\d{1,2})(?:\s*[:시]\s*(\d{1,2}))?\s*분?")
 _KO24 = re.compile(r"(?<![\d:])(\d{1,2})\s*시(?!간)(?:\s*(\d{1,2})\s*분)?\s*(?:까지|에|이후|부터)")  # '18시까지', '6시 30분에'
@@ -83,6 +87,25 @@ def load(path: Path) -> dict:
         return {}
 
 
+def classify_usage(text: str) -> tuple[str, int | None]:
+    """90% 등 100% 미만 경고인지('warn', pct) 완전 일시 중지인지('pause', None) 나눈다."""
+    if text and not _HARD_PAUSE.search(text):
+        m = _PCT.search(text)
+        if m:
+            pct = int(m.group(1))
+            if 1 <= pct < 100:
+                return "warn", pct
+    return "pause", None
+
+
+def is_warn_entry(entry: dict | None) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    if "kind" in entry:
+        return entry["kind"] == "warn"
+    return classify_usage(entry.get("text", ""))[0] == "warn"
+
+
 def record(path: Path, name: str, text: str, now: datetime | None = None) -> datetime | None:
     """문구에서 시각을 찾으면 적고 그 시각을 돌려준다. 못 찾으면 아무것도 안 적음."""
     now = now or datetime.now()
@@ -90,8 +113,12 @@ def record(path: Path, name: str, text: str, now: datetime | None = None) -> dat
     if resume is None:
         return None
     data = load(path)
-    data[name] = {"resume": resume.isoformat(timespec="minutes"), "seen": now.isoformat(timespec="minutes"),
-                  "text": " ".join(text.split())[:120]}
+    kind, pct = classify_usage(text)
+    entry = {"resume": resume.isoformat(timespec="minutes"), "seen": now.isoformat(timespec="minutes"),
+             "text": " ".join(text.split())[:120], "kind": kind}
+    if pct is not None:
+        entry["pct"] = pct
+    data[name] = entry
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     return resume

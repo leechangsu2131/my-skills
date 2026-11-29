@@ -42,3 +42,17 @@ def test_record_list_and_due(tmp_path):
     assert up.record(path, "x", "아무 말", NOW) is None
     rows = up.due(up.load(path), datetime(2026, 11, 28, 11, 0))
     assert [(n, ok) for n, _, ok in rows] == [("gpt-1", True), ("claude-web-3", False)]
+
+
+def test_classify_90_percent_warning(tmp_path):
+    assert up.classify_usage("세션 한도의 90%를 사용했습니다. 오후 12:10에 초기화됩니다.") == ("warn", 90)
+    assert up.classify_usage("You've used 85% of your limit. Resets at 3:00 PM") == ("warn", 85)
+    assert up.classify_usage("일시 중지됨: 무료 사용량은 오후 12:10 이후 다시 제공됩니다.") == ("pause", None)
+    assert up.classify_usage("100% 사용 · 한도에 도달했습니다. 14:00 이후 다시 사용") == ("pause", None)
+
+    path = tmp_path / "pauses.json"
+    assert up.record(path, "warn-acct", "사용량 90% 도달 · 오후 12:10 초기화", NOW) == datetime(2026, 11, 28, 12, 10)
+    saved = up.load(path)["warn-acct"]
+    assert saved["kind"] == "warn"
+    assert saved["pct"] == 90
+    assert up.is_warn_entry(saved) is True

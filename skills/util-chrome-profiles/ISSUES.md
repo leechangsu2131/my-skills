@@ -96,10 +96,43 @@
 
 ## 🟢 해결됨
 
+### ISSUE-025: 선택지 창에 이어서 실행·이미 열린 창 주소 재입력·새 창 열기 방지 (2026-11-30, 교사 보고)
+- **증상**: ① `이어서 할 창만 골라 계속 진행`이 선택지를 고르라는 창에도 실행됨 ② 이미 `claude.ai/chat/` 또는 목표 프로젝트에 들어가 있는데도 주소창에 URL 을 다시 입력해 탭이 새로고침됨 ③ `ProjectIdsDialog.open_projects`에서 이미 열린 창에도 새 창(`--new-window`)을 띄움 ④ `소연 (hansoyeon080@gmail.com)` 처럼 `project_ids`가 수집되지 않았거나 그룹 미분류인 창은 `reach_project`가 목록 맨 위 프로젝트로 들어가 진행이 막힘.
+- **원인**:
+  - `reply_status`가 마지막 400자만 보고 `_ASKS`에 `'선택해 주세요'`, `'말씀해 주세요'`, `'번호로'`, `'사용자가 결정하거나 해줄 일:'` 패턴이 빠져 `'끝남'`으로 오인함.
+  - `run_group_mode`에서 `mode='continue'`는 `mode='recommend'`와 달리 이미 `claude.ai/chat/`에 있어도 무조건 `reach_project` → `pick_project_chat` → `navigate`를 호출했고, `reach_project`도 이미 목표 `/project/<id>`에 있을 때 재이동을 건너뛰지 않았음.
+  - `ProjectIdsDialog.open_projects`가 이미 열린 창 branch에서도 `launch_queue.append((key, url, True))`로 `new_window=True`를 넘김.
+- **해결**:
+  - `is_asking_reply()` 도입: 마지막 800자 검사, 선택지·결정 요청 패턴 확장 및 `사용자가 결정하거나 해줄 일:`(없음 제외) 감지.
+  - `run_group_mode('continue')`: 이미 `claude.ai/chat/`에 있으면 프로젝트로 나갔다가 오지 않고 현재 채팅에서 바로 `auto_click_once` 또는 이어서 보낼 말 실행. `chat[0]`이 현재 URL과 같으면 `navigate` 생략.
+  - `reach_project`: 이미 목표 `/project/<saved_pid>`에 있고 지침 편집 단추가 보이면 `navigate` 생략.
+  - `ProjectIdsDialog.open_projects`: 이미 열린 창에는 현재 URL에 `pid`가 없을 때만 `new_window=False`(새 탭)로 열기.
+- **관련 파일**: `chrome_profiles.py` (`is_asking_reply`, `reply_status`, `ProjectIdsDialog.open_projects`, `run_group_mode`, `reach_project`), `test_worker_tags.py`
+
+### ISSUE-024: 일괄 입력 메뉴에 '이어서 할 창만 골라 계속 진행' 추가 (2026-11-30, 교사 요청)
+- **해결**: `broadcast_menu()`에 `⚡ 이어서 할 창만 골라 계속 진행 (이어서 추천만)` 및 `✨ 추천 행동 실행 (이어서·새로만)` 추가. `run_recommended(..., only_actions=("continue",))` 로 `'continue'` 추천 창만 골라 실행.
+- **관련 파일**: `chrome_profiles.py` (`broadcast_menu`, `run_recommended`), `test_worker_tags.py`
+
+### ISSUE-023: 일괄 열기를 '일시정지 대기 없는 닫힌 계정 전체'로 단순화 (2026-11-30, 교사 보고)
+- **증상**: `Edge - 네이버 공문서` (`edge:Profile 2`, Codex `12/25 16시` 할당량만 있고 Claude 일시정지는 없는 프로필) 나 `returned_handled` / `cutoff`에 걸린 계정(`167`, `170` 등)이 일괄 열기에서 누락됨.
+- **원인**: 기존 `returned_targets()`가 `returned_pauses` / `pause_done` / `returned_handled` 추적 목록에만 의존해, 원래 Claude 일시정지 기록이 없었거나 이미 한 번 열었던 뒤 다시 사용 가능해진 계정을 걸러냄.
+- **해결**: `returned_targets()`를 단순화해 로컬 프로필 전체 중 지금 닫혀 있고(`launch_queue` 포함 제외) Claude `pauses.json` 대기가 없거나 만료된 계정을 모두 대상으로 잡도록 변경. 메뉴 이름도 `▶ 대기 없는 계정 일괄 열기`로 정리.
+- **관련 파일**: `chrome_profiles.py` (`returned_targets`, `open_menu`, `open_returned_accounts`), `test_chrome_profiles_ui.py`
+
+### ISSUE-022: 프로젝트 ID 시작 URL 지정·일괄 열기 + Edge 제목 정리 + 모달 팝업 일시정지 감지 (2026-11-30, 교사 요청)
+- **해결**:
+  - `ProjectIdsDialog`에 `시작 URL로 지정` (`apply_to_start_url`)과 `일괄 열기` (`open_projects`) 버튼 추가.
+  - `remember_claude` 제목 정리 정규식을 `re.sub(r'\s*[-—]\s*Claude.*$', ...)`로 개선해 Edge 접미사(`- Claude - 개인` 등) 깔끔하게 제거.
+  - 모달 팝업('Claude Pro로 계속 채팅하기' 등)에도 초기화 시각이 적혀 있어 `dialog_pause_text(hwnd)` + `PAUSE_LINE` (`일시\s*멈춤`)로 UIA `WindowControl`에서 직접 읽어 자동 반영.
+- **관련 파일**: `chrome_profiles.py`, `test_chrome_profiles_ui.py`
+
 ### ISSUE-014: 손대지 않았는데 다른 창이 앞으로 넘어옴 (2026-11-30, 교사 보고)
-- **원인**: 20초마다 도는 두 자동 동작이 Chrome 창을 앞으로 가져옴(시험으로 확인). ① '백그라운드 클로드 탭도 읽기'(켜져 있었음) — UIA 로 탭을 Select 하면 Chrome 이 그 창을 활성화. ② ''계속'·'다시 시도' 자동으로 누르기'(켜져 있었음) — 단추 Invoke 도 그 창을 활성화. 치는 중이면 글이 엉뚱한 창으로 갈 수 있어 위험.
-- **해결**: 엿보기는 키보드·마우스를 60초(PEEK_IDLE) 넘게 안 쓸 때만, 자동 누르기는 10초(CLICK_IDLE) 넘게 안 쓸 때만(GetLastInputInfo), 둘 다 끝나면 쓰던 창을 다시 앞으로(keep_foreground). 시험: 시험 창 뒤에서 엿보기·누르기 뒤에도 앞 창 그대로.
-- **관련 파일**: `chrome_profiles.py` (`user_idle_seconds`, `keep_foreground`, `read_bg_claude_tab`, `TextScanner._run`)
+- **원인**: 20초마다 도는 두 자동 동작('백그라운드 클로드 탭도 읽기', ''계속'·'다시 시도' 자동으로 누르기')이 UIA `Select` / `Invoke` 시 Chrome 창을 앞으로 가져옴.
+- **해결 과정**:
+  1. 1차(96f72ef): 유휴 시간(`PEEK_IDLE=60s`, `CLICK_IDLE=10s`) 체크 후 복원 → 사용자가 멈춘 뒤에도 깜빡임 발생.
+  2. 2차(006d87d → 7d39e5e): foreground 조건 체크 / 작업 후 맨 앞 유지 시도 → 사용자가 작업 중인 창을 바꿔버리는 문제 발생.
+  3. 최종(ba4fe5a): `LockSetForegroundWindow(_LSFW_LOCK)`으로 포그라운드를 잠근 뒤 백그라운드 탭 선택·읽기·클릭을 수행하고, `Unlock` 후 `activate(prev_fg)`로 원래 작업 창을 복원(원래 탭으로 되돌리지는 않고 Claude 탭은 맨 위 유지).
+- **관련 파일**: `chrome_profiles.py` (`read_bg_claude_tab`, `TextScanner._run`), `test_chrome_profiles_ui.py`
 
 ### ISSUE-019: chrome://settings/onStartup 시작 페이지 일괄 설정 + 프로필 테마·배경 연결 (2026-11-29, 교사 아이디어)
 - **상태**: 🟢 해결됨

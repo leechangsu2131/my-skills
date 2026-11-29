@@ -474,7 +474,22 @@ AUTO_CLICK_DEFAULT = ["계속", "다시 시도"]       # 자동으로 누를 단
 AUTO_CLICK_COOLDOWN = 120                        # 같은 창은 2분에 한 번까지
 _WHEN = re.compile(r"(방금|\d+\s*(초|분|시간|일)\s*전|어제)\s*$")
 _ASKS = re.compile(r"\?\s*$|\?\s|할까요|하시겠|괜찮을까요|좋을까요|원하시면|알려\s*주세요|골라\s*주세요|확인해\s*주세요"
-                   r"|어느\s*쪽|어떻게\s*할|승인|답해\s*주시면|정해\s*주세요|결정해\s*주", re.M)
+                   r"|어느\s*쪽|어떻게\s*할|승인|답해\s*주시면|정해\s*주세요|결정해\s*주"
+                   r"|선택해\s*주|말씀해\s*주|고르시|골라\s*주|번호로|어떨까요|어떤\s*것|바랍니다|답변해\s*주", re.M)
+_USER_TODO_RE = re.compile(r"사용자가\s*결정하거나\s*해줄\s*일\s*:\s*(.+)")
+
+
+def is_asking_reply(text: str) -> bool:
+    """마지막 답글이 선택지 제시나 사용자 답변/결정을 요구하는지 판별."""
+    tail = (text or "")[-800:]
+    if _ASKS.search(tail):
+        return True
+    m = _USER_TODO_RE.search(tail)
+    if m:
+        body = m.group(1).strip().strip("*`")
+        if body and not body.startswith("없음"):
+            return True
+    return False
 
 
 def detect_streaming(has_streaming_article: bool, has_stop_button: bool, has_send_button: bool = False) -> bool:
@@ -573,7 +588,7 @@ def reply_status(info: dict | None, paused: bool = False) -> str:
     last = msgs[-1]
     if last["who"] == "나":
         return "보낸 뒤 대기"
-    return "내 답 필요" if _ASKS.search(last["text"][-400:]) else "끝남"
+    return "내 답 필요" if is_asking_reply(last["text"]) else "끝남"
 
 
 SMALL_WINDOW_WIDTH = 1000   # 이보다 좁은 창은 페이지 모양이 달라져(사이드바·지침 카드가 숨음) 자동화가 틀리기 쉽다
@@ -2173,8 +2188,10 @@ class ProjectIdsDialog(QDialog):
             if hwnds:
                 hwnd = prioritize_claude_hwnds(hwnds)[0]
                 activate(hwnd)
-                self.mgr.launch_queue.append((key, url, True))  # 새 탭으로 열기
-                self.mgr.launch_next()
+                cur = page_url(hwnd) or ""
+                if pid not in cur:
+                    self.mgr.launch_queue.append((key, url, False))  # 이미 열린 창에 새 탭으로 열기(새 창 금지)
+                    self.mgr.launch_next()
                 opened += 1
             else:
                 self.mgr.launch_queue.append((key, url, True))
@@ -5557,7 +5574,8 @@ class Manager(QMainWindow):
                     break
                 label = self.label(hwnd)
                 try:
-                    if mode == "recommend" and "claude.ai/chat/" in (page_url(hwnd) or ""):
+                    cur_url = page_url(hwnd) or ""
+                    if mode == "recommend" and "claude.ai/chat/" in cur_url:
                         dismiss_popups(hwnd)
                         if is_streaming(hwnd):
                             done.append(f"{label} — 답하는 중이라 그대로 둠")
@@ -5565,6 +5583,22 @@ class Manager(QMainWindow):
                         hit = find_input(hwnd)
                         if hit and type_and_send(hwnd, hit[0], text_of[hwnd]):
                             done.append(f"{label} — 추천대로 보냄")
+                        else:
+                            failed.append(f"{label} — 입력칸에 못 넣음")
+                        continue
+                    if mode == "continue" and "claude.ai/chat/" in cur_url:
+                        # 이미 claude.ai/chat/ 에 들어가 있으면 프로젝트로 나갔다 오지 않고 바로 진행
+                        dismiss_popups(hwnd)
+                        if is_streaming(hwnd):
+                            done.append(f"{label} — 답하는 중이라 그대로 둠")
+                            continue
+                        clicked = auto_click_once(hwnd, self.cfg["auto_click_names"])
+                        if clicked:
+                            done.append(f"{label} — '{clicked}' 누름")
+                            continue
+                        hit = find_input(hwnd)
+                        if hit and type_and_send(hwnd, hit[0], text_of[hwnd]):
+                            done.append(f"{label} — '{text_of[hwnd][:20]}' 보냄")
                         else:
                             failed.append(f"{label} — 입력칸에 못 넣음")
                         continue
@@ -5588,10 +5622,11 @@ class Manager(QMainWindow):
                     if not chat:
                         failed.append(f"{label} — 프로젝트에 대화가 없음(새로 진행 모드를 쓰세요)")
                         continue
-                    if not navigate(hwnd, chat[0], ready=lambda h=hwnd: find_input(h) is not None):
-                        failed.append(f"{label} — '{chat[1][:20]}' 대화로 못 감")
-                        continue
-                    time.sleep(1.5)   # 메시지·단추가 다 뜨도록
+                    if chat[0].rstrip("/") != (page_url(hwnd) or "").rstrip("/"):
+                        if not navigate(hwnd, chat[0], ready=lambda h=hwnd: find_input(h) is not None):
+                            failed.append(f"{label} — '{chat[1][:20]}' 대화로 못 감")
+                            continue
+                        time.sleep(1.5)   # 메시지·단추가 다 뜨도록
                     dismiss_popups(hwnd)
                     if is_streaming(hwnd):
                         done.append(f"{label} — 답하는 중이라 그대로 둠")
@@ -5821,6 +5856,8 @@ class Manager(QMainWindow):
             if saved:
                 saved_title, saved_pid = saved
                 direct_url = f"https://claude.ai/project/{saved_pid}"
+                if f"/project/{saved_pid}" in url and _by_name(hwnd, INSTR_EDIT_BUTTON, "ButtonControl"):
+                    return url, ""   # 이미 목표 프로젝트 페이지에 있으면 주소 입력·새로고침 생략
                 record = moved.setdefault(hwnd, [url, 0])
                 sent: list = []
                 ok = navigate(hwnd, direct_url, sent=sent,

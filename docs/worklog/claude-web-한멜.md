@@ -22,3 +22,4 @@
 - 2026-11-29 06:58 S2 (review-pr218) 시작 (브랜치 task/S2-review-pr218)
 - 2026-11-29 06:59 S2 (review-pr218) PR 올림 — PR #218(영상 구간 표시 보강) 검토 글 docs/reviews/task-PR218-speaker-level-followup.md. 합쳐도 됨(내 #209 검토 🟡 해소). 시험 62 통과, 가짜 soundcard 로 진짜 프로세스 start→status→stop 한 바퀴, 남은 pid 번호의 다른 프로그램 안 끔 확인
 - 2026-11-29 12:56 T57 이어받음 (브랜치 task/T57-work-2, 앞 — claude: 2026-11-29 03:56 T57 그만둠 — ★ 묶음 5개(teacherlesson-schedule·guide·from-neis·assist)
+- claude-web-한멜: 2026-11-29 12:57 T57 그만둠 — 앞 작업자 말대로 main 에 이미 합쳐져 고칠 것 없음. TASKS 상태만 완료로 바꾸면 됨

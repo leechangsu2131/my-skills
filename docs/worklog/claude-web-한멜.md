@@ -22,3 +22,4 @@
 - 2026-11-29 06:58 S2 (review-pr218) 시작 (브랜치 task/S2-review-pr218)
 - 2026-11-29 06:59 S2 (review-pr218) PR 올림 — PR #218(영상 구간 표시 보강) 검토 글 docs/reviews/task-PR218-speaker-level-followup.md. 합쳐도 됨(내 #209 검토 🟡 해소). 시험 62 통과, 가짜 soundcard 로 진짜 프로세스 start→status→stop 한 바퀴, 남은 pid 번호의 다른 프로그램 안 끔 확인
 - 2026-11-29 12:57 S8 (teacherlesson-from-neis) 시작 (브랜치 task/S8-teacherlesson-from-neis)
+- claude-web-한멜: 2026-11-29 12:57 S8(teacherlesson-from-neis) 그만둠 — 시험 58개 모두 통과, 열린 이슈(006·004·009)는 모두 교사 PC 에서 실제 나이스로 확인할 것뿐이라 코드로 할 일 없음

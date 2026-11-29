@@ -73,7 +73,7 @@
 - **원인**: `confirm_upload_action` 의 기본값이 올리기·교체.
 - **해결**: 첫 질문을 `[y/N]`(Enter=올리지 않기, 방식 질문까지 가지 않음)으로, 방식 질문의 Enter 를 1번 "그대로 추가"(지우지 않음)로 바꿈. 2·3번(지우고 올리기)은 번호를 직접 쳐야 하고 안내 문구에 지난 행이 지워질 수 있다고 적음. 중복 삭제 질문은 원래 `[y/N]`. SKILL.md 경고·mapper/README.md 도 새 기본값으로 고침
 - **시험**: `mapper/tests/test_map_general_guides_to_sheet.py` — 가짜 input 으로 Enter 만(여러 번 포함)·n 계열 답이 아무것도 안 올림, y 뒤 Enter 는 그대로 추가, 2·3 은 명시해야 교체, 잘못된 입력은 다시 물음. 소스를 일부러 틀리게 한 변이 3가지(첫 Enter=올리기, 방식 Enter=2, 방식 Enter 거부) 모두 시험이 잡음. mapper 시험 전체에서 남는 실패 2개(`test_map_guides_to_sheet` 의 find_best_pdf 두 개)는 내 변경 전에도 똑같이 실패(Windows 경로 때문으로 추정, 확인 필요)
-- **남은 것**: `upload_rows_to_sheet` 가 먼저 지우고 나서 붙여서, 붙이기가 실패하면 지운 채로 남을 수 있음(추정) — 아직 안 고침. 실제 시트에서는 실행하지 않음
+- **남은 것 → 해결(2026-11-29, S8)**: `upload_rows_to_sheet` 가 지우기 전에 지울 행을 기억해 두고, 붙이기가 실패하면 그 행을 시트 맨 아래에 다시 넣음(과목 바꾸기는 순서가 바뀔 수 있음, 전체 바꾸기는 원래대로). 되돌리기도 실패하면 개수와 '시트 버전 기록에서 복원' 안내를 띄움. 시험 4개(`mapper/tests/test_sheet_uploader_core.py`), 변이 3가지 모두 잡음. 실제 시트에서는 실행하지 않음 — 확인 필요
 - **관련 파일**: `mapper/map_general_guides_to_sheet.py`(`confirm_upload_action`), `mapper/sheet_uploader/core.py`(`upload_rows_to_sheet`)
 
 ### ISSUE-005: `auto_split.json_object` 가 설명 글의 중괄호에 걸림 (2026-11-25 시험으로 발견, 2026-11-26 해결)

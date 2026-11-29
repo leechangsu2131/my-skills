@@ -8,9 +8,9 @@ import map_guides_to_sheet
 class MapGuidesToSheetTests(unittest.TestCase):
     def test_find_best_pdf_uses_exact_moral_filename_mapping(self):
         fake_pdfs = [
-            Path(r"C:\fake\도덕3_1_1_지도서.pdf"),
-            Path(r"C:\fake\도덕3_2_3_지도서.pdf"),
-            Path(r"C:\fake\도덕3_2_4_지도서.pdf"),
+            Path("/fake") / "도덕3_1_1_지도서.pdf",
+            Path("/fake") / "도덕3_2_3_지도서.pdf",
+            Path("/fake") / "도덕3_2_4_지도서.pdf",
         ]
 
         with patch.object(map_guides_to_sheet, "iter_search_pdfs", return_value=fake_pdfs):
@@ -20,9 +20,9 @@ class MapGuidesToSheetTests(unittest.TestCase):
 
     def test_find_best_pdf_uses_exact_korean_unit_pdf(self):
         fake_pdfs = [
-            Path(r"C:\fake\국어3-1지도서_1.pdf"),
-            Path(r"C:\fake\국어3-1지도서_2_1.pdf"),
-            Path(r"C:\fake\국어3-1지도서_2_독서.pdf"),
+            Path("/fake") / "국어3-1지도서_1.pdf",
+            Path("/fake") / "국어3-1지도서_2_1.pdf",
+            Path("/fake") / "국어3-1지도서_2_독서.pdf",
         ]
 
         with patch.object(map_guides_to_sheet, "iter_search_pdfs", return_value=fake_pdfs):
@@ -41,7 +41,7 @@ class MapGuidesToSheetTests(unittest.TestCase):
 
     def test_find_best_pdf_fallback_skips_other_term(self):
         fake_pdfs = [
-            Path(r"C:\fake\사회3-2지도서_독서.pdf"),
+            Path("/fake") / "사회3-2지도서_독서.pdf",
         ]
         with patch.object(map_guides_to_sheet, "iter_search_pdfs", return_value=fake_pdfs):
             pdf_path = map_guides_to_sheet.find_best_pdf("사회", 9, 1, grade_str="3-1")

@@ -79,6 +79,17 @@ def known_names(records) -> list[str]:
     return sorted(names, key=len, reverse=True)
 
 
+def student_key(name: str, exact_names) -> str:
+    """학생별 절의 묶음 이름. '학생A가' 는 다른 메모에 '학생A' 가 첫 낱말로 따로 있을 때만 '학생A' 로 합친다.
+
+    '하은'·'지은' 처럼 조사 글자로 끝나는 실제 이름을 잘못 자르지 않으려고, 무조건 떼지 않는다(ISSUE-038 ③).
+    """
+    stripped = JOSA.sub("", name)
+    if stripped != name and len(stripped) >= 2 and stripped in exact_names:
+        return stripped
+    return name
+
+
 def mask(text: str, names) -> str:
     for name in names:
         text = text.replace(name, "(학생)")
@@ -92,13 +103,14 @@ def build_report(records, monday: date, names, cautions: dict, ment_week=None) -
              "> 학생 이름이 들어 있을 수 있는 파일입니다. 데이터 폴더 밖으로 옮기거나 보내지 마세요.", ""]
 
     groups, students, candidates = {}, {}, {}
+    exact_names = {student_name(text) for rec in records for kind, text in rec["memos"] if kind == "student"} - {""}
     for rec in week:
         key = (rec["subject"], rec["publisher"])
         where = f"{rec['day']:%m-%d} {rec['period']}"
         title = mask(rec["title"], names)
         for kind, text in rec["memos"]:
             if kind == "student":
-                students.setdefault(student_name(text) or "이름 확인 필요", []).append(f"- {where} {rec['subject']}: {text}")
+                students.setdefault(student_key(student_name(text), exact_names) or "이름 확인 필요", []).append(f"- {where} {rec['subject']}: {text}")
                 continue
             if kind not in dict(SECTIONS):
                 continue  # 단계 이동·시간 조정 기록

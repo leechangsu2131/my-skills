@@ -642,20 +642,23 @@ def test_text_scanner_logs_single_active_claude_tab_without_page_content(monkeyp
     assert active["reply_state"] == "has_messages"
     assert active["message_count"] == 1
     skipped = next(row for row in rows if row["event"] == "background_tab_check")
-    assert skipped["reason"] == "background_ui_actions_disabled"
+    assert skipped["reason"] == "active_page_read_available"
     assert "private" not in log_text
     assert "/chat/" not in log_text
 
 
-def test_text_scanner_never_selects_or_clicks_background_ui(monkeypatch, tmp_path):
+def test_text_scanner_skips_foreground_and_reads_background_when_enabled(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "uiautomation", SimpleNamespace(UIAutomationInitializerInThread=nullcontext))
     monkeypatch.setattr(cp, "page_url", lambda _hwnd: "https://example.test/")
     monkeypatch.setattr(cp, "page_text", lambda _hwnd: "page text")
     monkeypatch.setattr(cp, "read_messages", lambda _hwnd: None)
     monkeypatch.setattr(cp, "find_claude_tab", lambda _hwnd: "Claude - inactive")
     calls = []
-    monkeypatch.setattr(cp, "read_bg_claude_tab", lambda *a, **kw: calls.append("select"))
+    monkeypatch.setattr(cp, "_read_bg_claude_tab", lambda *a, **kw: calls.append("bg") or ("bg text", {"messages": [], "streaming": False}, "Claude - inactive", None))
     monkeypatch.setattr(cp, "auto_click_once", lambda *a, **kw: calls.append("click"))
+
+    # 1) 대상 창이 맨 앞(foreground)이면 백그라운드 탭 선택·자동 클릭 모두 건너뜀
+    monkeypatch.setattr(cp, "is_foreground_window", lambda _hwnd: True)
     scanner = cp.TextScanner()
     scanner.peek_bg_claude = True
     scanner.auto_click = ["계속"]
@@ -668,8 +671,15 @@ def test_text_scanner_never_selects_or_clicks_background_ui(monkeypatch, tmp_pat
     assert results[0][902]["claude_tab"] == "Claude - inactive"
     log_text = (tmp_path / "diagnostics" / "events.jsonl").read_text(encoding="utf-8")
     rows = [json.loads(line) for line in log_text.splitlines()]
-    skipped = [row for row in rows if row.get("reason") == "background_ui_actions_disabled"]
-    assert len(skipped) == 2
+    fg_skipped = [row for row in rows if row.get("reason") == "target_window_foreground"]
+    assert len(fg_skipped) == 2
+
+    # 2) 뒤쪽 창이고 옵션을 켜면 _read_bg_claude_tab 으로 백그라운드 Claude 탭을 읽음
+    monkeypatch.setattr(cp, "is_foreground_window", lambda _hwnd: False)
+    results.clear()
+    scanner._run([902])
+    assert calls == ["bg"]
+    assert results[0][902]["text"] == "bg text"
 
 
 def test_antigravity_auth_url_records_once_when_not_paused(qapp, tmp_path, monkeypatch):

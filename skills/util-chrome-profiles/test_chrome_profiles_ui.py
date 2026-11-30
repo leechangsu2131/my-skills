@@ -1066,3 +1066,54 @@ def test_project_ids_bulk_start_url_open_and_edge_title_cleanup(qapp, tmp_path, 
         assert ("Profile 1", f"https://claude.ai/project/{pid1}", False) in launched
     finally:
         mgr.close()
+
+
+def test_pending_body_windows_reply_window_and_bulk_check(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            601: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0,
+                  "text_watch": [], "text_seen": set(), "claude_tab": "Claude - 작업"},
+            602: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0,
+                  "text_watch": [], "text_seen": set()},
+        }
+        mgr.replies = {
+            602: {"chat": {"messages": [{"who": "Claude", "text": "완료했습니다.", "when": "방금"}], "streaming": False},
+                  "status": "끝남", "seen": 0.0},
+        }
+        monkeypatch.setattr(cp, "win_title", lambda h: "Google" if h == 601 else "Claude")
+
+        assert mgr.pending_body_windows() == [601]
+
+        rw = cp.ReplyWindow(mgr)
+        rw.refresh()
+        assert rw.rows == [602, 601]
+        assert "읽기 대기" in rw.table.item(1, 1).text()
+        assert "백그라운드 클로드 탭" in rw.table.item(1, 3).text()
+
+        rw.only_pending.setChecked(True)
+        assert rw.rows == [601]
+
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+        monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: QMessageBox.StandardButton.Ok)
+        monkeypatch.setattr(cp.win32gui, "IsWindow", lambda h: True)
+        monkeypatch.setattr(cp, "page_url", lambda h: "https://google.com")
+        monkeypatch.setattr(cp, "page_text", lambda h: "")
+        monkeypatch.setattr(cp, "read_messages", lambda h: None)
+        monkeypatch.setattr(cp, "find_claude_tab", lambda h: "Claude - 작업")
+        monkeypatch.setattr(cp, "is_foreground_window", lambda h: False)
+        monkeypatch.setattr(cp, "_read_bg_claude_tab", lambda h, **kw: (
+            "작업 끝났습니다.",
+            {"messages": [{"who": "Claude", "text": "확인 완료", "when": "방금"}], "streaming": False},
+            "Claude - 작업",
+            None,
+        ))
+        monkeypatch.setattr(mgr, "remember_claude", lambda h: None)
+
+        mgr.check_pending_windows()
+        assert mgr.replies[601]["status"] == "끝남"
+        assert mgr.pending_body_windows() == []
+    finally:
+        mgr.close()

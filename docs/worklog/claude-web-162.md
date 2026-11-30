@@ -79,6 +79,8 @@
 - 2026-11-29 09:46 T116 그만둠 — 이미 main 에 있음(#205 day_split.py, 시험 41 통과 재확인). T117(day_recorder)·T121(#209)도 main 에 있어 TASKS 세 줄을 완료로 고침(교사 지시)
 - 2026-11-29 13:02 S8 (util-notebooklm) 이어받음 (브랜치 task/S8-util-notebooklm-2, 앞 — claude-web-한멜: claude-web-한멜: 2026-11-29 12:57 S8(util-notebooklm) 그만둠 — 시험 78개 통과, 남은 것은 교사 PC)
 - 2026-11-29 13:02 S8 (util-notebooklm) 그만둠 — 이어받아 확인: 열린 이슈(003 실제 NotebookLM·Gemini, 004 묶음 밖 연결, 005 한도)는 교사 PC 확인·묶음 밖 일뿐, 시험 통과 그대로. 코드 변경 없음
+- 2026-11-29 13:02 S8 (teacherlesson-from-neis) 이어받음 (브랜치 task/S8-teacherlesson-from-neis, 앞 — claude-web-한멜: claude-web-한멜: 2026-11-29 12:57 S8(teacherlesson-from-neis) 그만둠 — 시험 58개 모두 통과, )
+- 2026-11-29 13:02 S8 (teacherlesson-from-neis) 그만둠 — 이어받아 확인: 열린 이슈(006·004·009)는 모두 교사 PC 에서 실제 나이스로 확인할 것뿐(ISSUE-009 문서는 T122 합친 내용까지 최신). 코드 변경 없음
 - 2026-11-29 13:23 S8 (workflow-hub-main) 시작 (브랜치 task/S8-workflow-hub-main-issues)
 - 2026-11-29 13:23 S8 (workflow-hub-main) PR 올림 — ISSUE-005 앞부분: index_file 이 같은 경로의 옛 조각을 지우고 새로 저장(파싱 실패하면 옛 것 유지). xfail 였던 시험을 통과 시험으로 바꾸고 2개 추가, 82 통과(변형 확인). 진짜 ChromaDB 는 확인 필요
 - 2026-11-30 10:50 T119 시작 (브랜치 task/T119-work)

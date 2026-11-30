@@ -39,6 +39,7 @@ from skill_env import data_dir, env_values  # noqa: E402
 sys.path.insert(0, str(SKILL_DIR))
 import audio_export  # noqa: E402  (녹음 → 클로바노트용 MP3, T99)
 import day_cleanup  # noqa: E402  (쉬는 시간 녹음 지울 후보, T118)
+import lesson_analysis_api  # noqa: E402  (교사 복기 음성 + 차시 지도서 분석)
 import ment  # noqa: E402  (학생 대응 멘트 도우미, T106)
 import school_info  # noqa: E402  (급식·날씨 한 줄, T109)
 import schedule_panel  # noqa: E402  (일정·할 일 칸, T107)
@@ -836,7 +837,8 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "LessonAssistant/1"
 
     def log_message(self, fmt, *args):  # 녹음 조각 요청이 많아 조용히
-        if "/api/rec" not in str(args[0] if args else ""):
+        request_path = str(args[0] if args else "")
+        if "/api/rec" not in request_path and "/api/lesson-analysis" not in request_path:
             sys.stderr.write("[%s] %s\n" % (datetime.now().strftime("%H:%M:%S"), fmt % args))
 
     def _send(self, code: int, body: bytes, ctype: str) -> None:
@@ -959,6 +961,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (WEB / "overdue.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/day_cleanup.js":
             return self._send(200, (WEB / "day_cleanup.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/workspace_lesson_analysis.js":
+            return self._send(200, (WEB / "workspace_lesson_analysis.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/workspace_lesson_analysis.css":
+            return self._send(200, (WEB / "workspace_lesson_analysis.css").read_bytes(), "text/css; charset=utf-8")
         if url.path == "/api/day-cleanup":
             return self._json(day_cleanup_list())
         if url.path == "/school_info.js":
@@ -1112,12 +1118,16 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(url.query)
         length = int(self.headers.get("Content-Length") or 0)
+        if url.path == "/api/lesson-analysis" and length > lesson_analysis_api.MAX_INBOUND_BYTES:
+            return self._json({"status": "error", "message": "복기 음성이 너무 커요. 3분 이내로 다시 녹음해 주세요."}, 413)
         raw = self.rfile.read(length) if length else b""
         try:
             if url.path == "/api/rec":
                 result = save_audio(q, raw)
                 return self._json(result, 409 if result.get("code") == "gap" else 200)
             body = json.loads(raw.decode("utf-8") or "{}")
+            if url.path == "/api/lesson-analysis":
+                return self._json(lesson_analysis_api.analyze(body))
             if url.path == "/api/recording-session":
                 return self._json(attach_recording(body))
             if url.path == "/api/open-site":

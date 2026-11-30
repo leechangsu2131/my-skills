@@ -1696,29 +1696,29 @@ _LSFW_LOCK = 1
 _LSFW_UNLOCK = 2
 
 
-def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None, dict | None, str | None]:
-    """명시적 시험·도구용으로 백그라운드 Claude 탭을 선택해 읽는다.
-    주기 감시에서는 호출하지 않는다. UIA 탭 선택은 포커스나 선택 탭을 바꿀 수 있다."""
+def _read_bg_claude_tab(hwnd: int, read_replies: bool = True,
+                        auto_click_names: list[str] | None = None) -> tuple[str | None, dict | None, str | None, str | None]:
+    """현재 앞 창은 건드리지 않고, 뒤쪽 창의 Claude 탭을 잠깐 골라 읽고 원래 탭으로 돌아온다."""
     try:
         tabs = browser_tabs(hwnd)
     except Exception as exc:
         diag_log.record_event("background_tab_check", component="text_scanner", result="failed",
                               phase="list_tabs", error_type=type(exc).__name__)
-        return None, None, None
+        return None, None, None, None
     selected = next((t for t in tabs if t.get("selected") and t.get("control")), None)
     claude = next((t for t in tabs if is_claude_title(t.get("name")) and not t.get("selected") and t.get("control")), None)
     claude_count = sum(1 for tab in tabs if is_claude_title(tab.get("name")))
     if not claude:
         diag_log.record_event("background_tab_check", component="text_scanner", result="skipped",
                               reason="no_inactive_claude_tab", tab_count=len(tabs), claude_tab_count=claude_count)
-        return None, None, None
+        return None, None, None, None
     tab_name = (claude.get("name") or "").strip()
     if is_foreground_window(hwnd):
         # 사용자가 만지는 창은 탭 선택을 바꾸지 않는다.
         diag_log.record_event("background_tab_check", component="text_scanner", result="skipped",
                               reason="target_window_foreground", tab_count=len(tabs), claude_tab_count=claude_count)
-        return None, None, tab_name
-    # 포그라운드를 잠근 뒤 탭 선택 → Chrome 이 창을 가져오지 못하게 함
+        return None, None, tab_name, None
+    # 잠금은 현재 포그라운드 프로세스에만 효과가 있을 수 있다. 아래 전후 확인도 함께 둔다.
     _user32.LockSetForegroundWindow(_LSFW_LOCK)
     text, chat = None, None
     phase = "select_tab"
@@ -1727,10 +1727,14 @@ def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None
         if is_foreground_window(hwnd):
             diag_log.record_event("background_tab_check", component="text_scanner", result="skipped",
                                   reason="target_window_became_foreground")
-            return None, None, tab_name
+            return None, None, tab_name, None
         claude["control"].GetSelectionItemPattern().Select()
         time.sleep(0.25)
         phase = "page_text"
+        if is_foreground_window(hwnd):
+            diag_log.record_event("background_tab_check", component="text_scanner", result="skipped",
+                                  reason="target_window_became_foreground")
+            return None, None, tab_name, None
         try:
             text = page_text(hwnd)
         except Exception as exc:
@@ -1745,6 +1749,17 @@ def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None
                 diag_log.record_event("background_tab_read_error", component="text_scanner",
                                       phase="replies", error_type=type(exc).__name__)
                 chat = None
+        clicked = None
+        if auto_click_names:
+            if is_foreground_window(hwnd):
+                diag_log.record_event("auto_click_skipped", component="text_scanner",
+                                      reason="target_window_became_foreground")
+            else:
+                try:
+                    clicked = auto_click_once(hwnd, auto_click_names)
+                except Exception as exc:
+                    diag_log.record_event("auto_click_error", component="text_scanner",
+                                          error_type=type(exc).__name__)
     except Exception as exc:
         diag_log.record_event("background_tab_read_error", component="text_scanner",
                               phase=phase, error_type=type(exc).__name__)
@@ -1768,6 +1783,12 @@ def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None
         streaming=bool(chat.get("streaming")) if chat else False,
         elapsed_ms=max(0, int((time.perf_counter() - started) * 1000)),
     )
+    return text, chat, tab_name, clicked
+
+
+def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None, dict | None, str | None]:
+    """기존 도구·호출자 호환용: 뒤쪽 Claude 탭을 읽고 글·대화·탭 이름을 돌려준다."""
+    text, chat, tab_name, _clicked = _read_bg_claude_tab(hwnd, read_replies)
     return text, chat, tab_name
 
 
@@ -2006,13 +2027,32 @@ class TextScanner(QObject):
                         chat = None
                         diag_log.record_event("active_page_read_error", component="text_scanner",
                                               phase="replies", error_type=type(exc).__name__)
-                    # 자동 감시는 선택된 탭만 읽는다. UIA Select/Invoke 는 Chrome 이
-                    # 백그라운드 창을 앞으로 가져올 수 있으므로 스캔 스레드에서 호출하지 않는다.
                     claude_tab = find_claude_tab(hwnd) if self.read_replies else None
-                    if self.peek_bg_claude:
+                    clicked = None
+                    foreground = is_foreground_window(hwnd)
+                    if self.peek_bg_claude and hwnd not in self.skip_peek:
+                        if foreground:
+                            diag_log.record_event("background_tab_check", component="text_scanner",
+                                                  result="skipped", reason="target_window_foreground",
+                                                  page_kind=page_kind)
+                        elif page_kind == "claude":
+                            diag_log.record_event("background_tab_check", component="text_scanner",
+                                                  result="skipped", reason="active_page_read_available",
+                                                  page_kind=page_kind)
+                        else:
+                            bg_text, bg_chat, bg_name, bg_clicked = _read_bg_claude_tab(
+                                hwnd, read_replies=self.read_replies, auto_click_names=self.auto_click)
+                            if bg_name:
+                                claude_tab = bg_name
+                            if bg_text is not None:
+                                text = bg_text
+                                page_kind = "claude_background"
+                            if bg_chat is not None:
+                                chat = bg_chat
+                            clicked = bg_clicked
+                    elif self.peek_bg_claude and hwnd in self.skip_peek:
                         diag_log.record_event("background_tab_check", component="text_scanner",
-                                              result="skipped", reason="background_ui_actions_disabled",
-                                              page_kind=page_kind)
+                                              result="skipped", reason="pause_wait", page_kind=page_kind)
                     reply_state = "unavailable" if chat is None else (
                         "streaming" if chat.get("streaming") else
                         "has_messages" if chat.get("messages") else "no_messages"
@@ -2022,10 +2062,19 @@ class TextScanner(QObject):
                                           message_count=len(chat.get("messages", [])) if chat else 0,
                                           streaming=bool(chat.get("streaming")) if chat else False,
                                           text_chars=len(text or ""), reply_enabled=self.read_replies)
-                    clicked = None
-                    if self.auto_click:
-                        diag_log.record_event("auto_click_skipped", component="text_scanner",
-                                              reason="background_ui_actions_disabled")
+                    if self.auto_click and clicked is None:
+                        if is_foreground_window(hwnd):
+                            diag_log.record_event("auto_click_skipped", component="text_scanner",
+                                                  reason="target_window_foreground")
+                        elif hwnd in self.skip_peek:
+                            diag_log.record_event("auto_click_skipped", component="text_scanner",
+                                                  reason="pause_wait")
+                        elif page_kind == "claude":
+                            try:
+                                clicked = auto_click_once(hwnd, self.auto_click)
+                            except Exception as exc:
+                                diag_log.record_event("auto_click_error", component="text_scanner",
+                                                      error_type=type(exc).__name__)
                     out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url}
         except Exception as exc:
             diag_log.record_event("scan_error", component="text_scanner", error_type=type(exc).__name__)
@@ -2993,7 +3042,7 @@ class Manager(QMainWindow):
              ("사이트 이동", self.go_to_site, "고른 프로필(안 고르면 열린 프로필 창 전체)을 같은 주소로 보낸다. 지금 탭을 바꾸거나 새 탭으로 연다."),
              ("일괄 입력 ▾", self.broadcast_menu, "직접 입력·전송 또는 일시 중지 제외 3가지 일괄 진행(새 채팅 / 계속 / 추천대로)을 고른다."),
              ("일괄 닫기 ▾", self.close_menu, "고른 프로필·전체 창 닫기, 일시 중지된 창만 닫기, 시간 다 된 창 닫기를 고른다."),
-             ("탭 정리 ▾", self.tab_menu, "다른 탭 닫기 / 오른쪽 탭 닫기 / 왼쪽 탭 닫기를 여러 창에 한꺼번에. 창 전환 없음.")),
+             ("탭 정리 ▾", self.tab_menu, "모든 열린 프로필 창에 탭 정리를 한꺼번에 적용합니다. 앞에 있는 창과 '모든 탭 보존' 프로필은 건너뜁니다.")),
             (("그룹 추가", self.add_group, "새 그룹. 이름은 그룹을 고르고 F2 로 바꾼다."),
              ("그룹 삭제", self.remove_group, "고른 그룹을 지우고 안의 프로필은 미분류로 옮긴다."),
              ("시작 URL", self.set_start_url, "고른 프로필들의 시작 URL 을 한 번에 바꾼다(비우면 해제)."),
@@ -3035,11 +3084,11 @@ class Manager(QMainWindow):
         self.reply_toast_box.setToolTip("답이 새로 끝나면 매니저 창을 열지 않아도 화면 오른쪽 아래에 요약을 살짝 띄운다(클릭하면 해당 창 앞으로)")
         self.reply_toast_box.setChecked(self.cfg.get("reply_toast", True))
         self.reply_toast_box.toggled.connect(self.save)
-        self.peek_bg_box = QCheckBox("백그라운드 클로드 탭 읽기 (자동 감시 중지)")
-        self.peek_bg_box.setToolTip("자동 감시에서 다른 탭을 선택하면 Chrome 탭·창이 바뀔 수 있어 중지했습니다. "
-                                    "필요한 경우 '클로드 탭으로 전환'을 직접 실행한 뒤 현재 탭을 읽으세요.")
-        self.peek_bg_box.setChecked(False)
-        self.peek_bg_box.setEnabled(False)
+        self.peek_bg_box = QCheckBox("백그라운드 Claude 탭 읽기")
+        self.peek_bg_box.setToolTip("앞에 있는 Chrome 창은 건드리지 않습니다. 뒤쪽 창에서 비활성 Claude 탭을 잠깐 선택해 읽은 뒤 원래 탭으로 돌아옵니다. "
+                                    "Chrome이 대상 창을 앞으로 가져오면 추가 동작을 멈춥니다.")
+        self.peek_bg_box.setChecked(self.cfg.get("peek_bg_claude", False))
+        self.peek_bg_box.setEnabled(True)
         self.peek_bg_box.toggled.connect(self.save)
         self.max_box = QCheckBox("작은 창은 최대화")
         self.max_box.setToolTip(f"프로필을 최대화로 열고, 자동화(일괄 입력·지침 바꾸기·대화 들어가기) 전에 폭 {SMALL_WINDOW_WIDTH} 미만인 창만 최대화한다 "
@@ -3047,12 +3096,12 @@ class Manager(QMainWindow):
         self.max_box.setChecked(self.cfg.get("maximize", True))
         self.max_box.toggled.connect(self.save)
         self.cfg.setdefault("auto_click_names", list(AUTO_CLICK_DEFAULT))
-        self.click_box = QCheckBox("'" + "'·'".join(self.cfg["auto_click_names"]) + "' 백그라운드 자동 클릭 (중지)")
-        self.click_box.setToolTip("백그라운드 UIA 클릭은 Chrome 창을 앞으로 가져올 수 있어 20초 자동 감시에서 중지했습니다. "
-                                  "그룹 진행에서 요청한 클릭 동작은 계속 사용할 수 있습니다. "
+        self.click_box = QCheckBox("'" + "'·'".join(self.cfg["auto_click_names"]) + "' 백그라운드 자동 클릭")
+        self.click_box.setToolTip("20초 감시에서 Claude의 정확히 일치하는 '계속'·'다시 시도' 단추를 누릅니다. "
+                                  "앞에 있는 Chrome 창과 사용량 대기 중 프로필은 건너뜁니다. "
                                   "단추 이름은 자동화 ▾ → '자동으로 누를 단추 이름'에서 바꿉니다.")
-        self.click_box.setChecked(False)
-        self.click_box.setEnabled(False)
+        self.click_box.setChecked(self.cfg.get("auto_click", False))
+        self.click_box.setEnabled(True)
         self.click_box.toggled.connect(self.save)
         self.unminimize_box = QCheckBox("최소화된 창 자동으로 뒤에 펼쳐 두기")
         self.unminimize_box.setToolTip("최소화한 창도 10초 안에 지금 하던 작업 뒤쪽으로 다시 펼쳐, 미리보기가 늘 바뀌게 한다(앞을 가리지 않음)")
@@ -4545,11 +4594,10 @@ class Manager(QMainWindow):
 
     def start_scan(self):
         self.scanner.read_replies = self.reply_box.isChecked()
-        # 주기 감시는 UIA 선택/클릭을 하지 않는다. LockSetForegroundWindow 는
-        # 포그라운드 프로세스만 잠글 수 있어 백그라운드에서 안전장치로 쓸 수 없다.
-        self.scanner.peek_bg_claude = False
-        self.scanner.auto_click = []
-        if self.pause_box.isChecked() or self.reply_box.isChecked() or self.click_box.isChecked():
+        self.scanner.peek_bg_claude = self.peek_bg_box.isChecked()
+        self.scanner.auto_click = list(self.cfg["auto_click_names"]) if self.click_box.isChecked() else []
+        if (self.pause_box.isChecked() or self.reply_box.isChecked() or self.click_box.isChecked()
+                or self.peek_bg_box.isChecked()):
             hwnds = [h for h, st in self.windows.items() if not self.is_claude_excluded(st["key"])]
         else:
             hwnds = [h for h, st in self.windows.items() if st["text_watch"] and not self.is_claude_excluded(st["key"])]
@@ -4561,7 +4609,7 @@ class Manager(QMainWindow):
         hwnds = prioritize_claude_hwnds(hwnds)
         diag_log.record_event("scan_requested", component="manager", target_count=len(hwnds),
                               reply_enabled=self.reply_box.isChecked(), pause_enabled=self.pause_box.isChecked(),
-                              peek_enabled=False, background_ui_actions=False)
+                              peek_enabled=self.peek_bg_box.isChecked(), auto_click=bool(self.scanner.auto_click))
         self.scanner.start(hwnds)
 
     def save_pauses(self):
@@ -6396,7 +6444,8 @@ class Manager(QMainWindow):
     def tab_menu(self, *_):
         menu = QMenu(self)
         for mode, name in TAB_MODES.items():
-            menu.addAction(f"{name} 닫기", lambda m=mode: self.close_tabs_bulk(m))
+            menu.addAction(f"모든 열린 프로필 창에서 {name} 닫기",
+                           lambda m=mode: self.close_tabs_bulk(m, all_profiles=True))
         menu.addSeparator()
         menu.addAction("클로드 탭으로 전환 (열린 창)", lambda: self.switch_claude_tabs_bulk())
         menu.addAction("프로젝트 최근 대화로 이동 후 다른 탭 닫기",
@@ -6433,8 +6482,12 @@ class Manager(QMainWindow):
         windows = [h for h in ordered if self.windows[h]["folder"]]
         return windows, f"열린 프로필 창 전체 {len(windows)}개"
 
-    def close_tabs_bulk(self, mode: str, targets: list[int] | None = None):
-        windows, scope = self.target_windows(targets)
+    def close_tabs_bulk(self, mode: str, targets: list[int] | None = None, all_profiles: bool = False):
+        if all_profiles:
+            windows = [h for h in sorted(self.windows, key=self.sort_key) if self.windows[h]["folder"]]
+            scope = f"열린 프로필 창 전체 {len(windows)}개"
+        else:
+            windows, scope = self.target_windows(targets)
         if not windows:
             QMessageBox.information(self, "탭 정리", "대상 창이 없습니다.")
             return

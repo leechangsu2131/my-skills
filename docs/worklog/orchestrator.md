@@ -44,3 +44,4 @@
 - 2026-11-30 11:18 Codex P2 코드 검토·합치는 중
 - 2026-11-30 11:19 Codex P2 코드 검토·합치기 끝 — proj/P2-phone-ui 병합. 독립 검토 지적 없음. 확인: assistant_server·overdue 시험 53개, overdue.js 로직 16개, 개인정보·카탈로그 통과.
 - 2026-11-30 11:22 Codex S8 코드 변경 검토·합치는 중
+- 2026-11-30 11:25 Codex S8 코드 검토·합치기 끝 — task/S8-personal-daily-intake 통합, 교사 북마클릿 갱신 항목을 TEACHER_TODO 에 추가. test_intake 17 통과, 개인정보·카탈로그 통과. task/S8-teacherlesson-from-neis 는 같은 Node CI 가 main 에 있어 중복 제외; teacherlesson-schedule activity_log 삭제 건은 PC 백업 전 보류.

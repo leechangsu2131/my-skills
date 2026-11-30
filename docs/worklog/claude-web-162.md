@@ -77,3 +77,5 @@
 - 2026-11-29 13:23 S8 (workflow-hub-main) PR 올림 — ISSUE-005 앞부분: index_file 이 같은 경로의 옛 조각을 지우고 새로 저장(파싱 실패하면 옛 것 유지). xfail 였던 시험을 통과 시험으로 바꾸고 2개 추가, 82 통과(변형 확인). 진짜 ChromaDB 는 확인 필요
 - 2026-11-30 10:50 T119 시작 (브랜치 task/T119-work)
 - 2026-11-30 10:50 T119 그만둠 — 이미 main 에 있음(#247 day_to_intake.py, 시험 통과 재확인). TASKS T119 를 완료로 고침(교사 지시)
+- 2026-11-30 10:52 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant)
+- 2026-11-30 10:53 S8 (teacherlesson-assistant) PR 올림 — ISSUE-010 의 '새 스크립트 자동 테스트 없음' 항목이 이미 채워진 것(semester_rollover·splitter 시험 있음, 통과 재확인)을 ✔ 로 고침. 나머지 열린 이슈는 교사 PC 확인·교사 결정이라 코드 할 일 없음(다른 S8 작업자도 진행 중)

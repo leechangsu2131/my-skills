@@ -327,9 +327,9 @@ def _push_plan(planned: list[dict], dest: tuple, vacancy: dict | None) -> list[t
     고른 차시가 원래 더 뒤 칸에 있었다면(vacancy) 그 자리까지만 밀고, 아니면 맨 끝 슬롯이 마지막 날짜 + 간격의 새 자리로 간다
     ('연장'과 같은 방식). 돌려주는 값: [(슬롯, 새 자리)].
     """
-    ordered = sorted(planned, key=_slot_key)
-    chain = [s for s in ordered if (s.get("slot_date", ""), _period(s.get("slot_period")) or 0) >= (dest[0], dest[1] or 0)]
-    if not chain or (chain[0].get("slot_date"), _period(chain[0].get("slot_period")) or 0) != (dest[0], dest[1] or 0):
+    ordered = sorted([s for s in planned if s.get("slot_date")], key=_slot_key)  # 날짜 없는 슬롯(과목 바꾸기 등)은 밀지 않는다
+    chain = [s for s in ordered if (s["slot_date"], _period(s.get("slot_period")) or 0) >= (dest[0], dest[1] or 0)]
+    if not chain or (chain[0]["slot_date"], _period(chain[0].get("slot_period")) or 0) != (dest[0], dest[1] or 0):
         return []  # 그 칸에 밀려날 예정 차시가 없음
     spot = lambda s: {"slot_date": s["slot_date"], "slot_period": s.get("slot_period"), "slot_order": s.get("slot_order") or 1}
     if vacancy is not None:
@@ -349,6 +349,23 @@ def _push_plan(planned: list[dict], dest: tuple, vacancy: dict | None) -> list[t
     spots = [spot(s) for s in chain] + [tail]
     return [(s, spots[i + 1]) for i, s in enumerate(chain)
             if any(s.get(k) != spots[i + 1][k] for k in ("slot_date", "slot_period", "slot_order"))]
+
+
+def _push_then(pushes: list[tuple[dict, dict]], rest) -> None:
+    """밀기를 적용하고 이어서 rest() 를 한다. 하나라도 실패하면 밀었던 슬롯을 원래 자리로 되돌리고 오류를 다시 올린다
+    (일부만 밀린 채 남으면 같은 자리에 두 슬롯이 겹치므로 — 검토 지적)."""
+    try:
+        _parallel(lambda job: _patch(SLOTS, job[0]["id"], job[1]), pushes)
+        rest()
+    except Exception as exc:
+        if pushes:
+            original = lambda row: {"slot_date": row["slot_date"], "slot_period": row.get("slot_period"), "slot_order": row.get("slot_order") or 1}
+            try:
+                _parallel(lambda job: _patch(SLOTS, job[0]["id"], original(job[0])), pushes)
+            except Exception as back:
+                raise RuntimeError("차시를 밀다가 실패했고 되돌리기도 실패했어요. 시간표를 열어 같은 칸에 차시가 겹쳤는지 확인해 주세요.") from back
+            raise RuntimeError(f"차시를 밀다가 실패해 밀었던 {len(pushes)}개를 원래 자리로 되돌렸어요. 잠시 뒤 다시 해 주세요. ({exc})") from exc
+        raise
 
 
 def _progress_unlocked(action: str, body: dict) -> dict:
@@ -499,12 +516,13 @@ def _progress_unlocked(action: str, body: dict) -> dict:
             moving = {row["id"] for row, _ in pushes}
             same_period = [s for s in slots if s.get("slot_date") == dest_date and s.get("slot_period") == dest_period and s["id"] not in moving]
             dest_order = max((_period(s.get("slot_order")) or 0 for s in same_period if s.get("id") != target.get("id")), default=0) + 1
-            _parallel(lambda job: _patch(SLOTS, job[0]["id"], job[1]), pushes)
-            _parallel(lambda row: _patch(SLOTS, row["id"], {"status": "done"}), earlier)
-            _patch(SLOTS, target["id"], {
-                "slot_date": dest_date, "slot_period": dest_period, "slot_order": dest_order,
-                "status": "planned", "source": "manual_catch_up",
-            })
+            def finish_target():
+                _parallel(lambda row: _patch(SLOTS, row["id"], {"status": "done"}), earlier)
+                _patch(SLOTS, target["id"], {
+                    "slot_date": dest_date, "slot_period": dest_period, "slot_order": dest_order,
+                    "status": "planned", "source": "manual_catch_up",
+                })
+            _push_then(pushes, finish_target)
         else:
             dest_date = from_day.isoformat() if today_slots else destination.get("slot_date")
             dest_period = (today_slots[0] if today_slots else destination).get("slot_period")
@@ -512,14 +530,15 @@ def _progress_unlocked(action: str, body: dict) -> dict:
             moving = {row["id"] for row, _ in pushes}
             same_period = [s for s in slots if s.get("slot_date") == dest_date and s.get("slot_period") == dest_period and s["id"] not in moving]
             dest_order = max((_period(s.get("slot_order")) or 0 for s in same_period), default=0) + 1
-            _parallel(lambda job: _patch(SLOTS, job[0]["id"], job[1]), pushes)
-            _parallel(lambda row: _patch(SLOTS, row["id"], {"status": "done"}), earlier)
-            _post(SLOTS, [{
-                "lesson_id": lesson["id"], "slot_date": dest_date,
-                "slot_period": dest_period, "slot_order": dest_order,
-                "status": "planned", "source": "manual_catch_up", "memo": "",
-            }])
-        pushed_text = f" 그 칸의 뒤 차시 {len(pushes)}개는 다음 칸으로 밀었어요." if pushes else ""
+            def finish_new():
+                _parallel(lambda row: _patch(SLOTS, row["id"], {"status": "done"}), earlier)
+                _post(SLOTS, [{
+                    "lesson_id": lesson["id"], "slot_date": dest_date,
+                    "slot_period": dest_period, "slot_order": dest_order,
+                    "status": "planned", "source": "manual_catch_up", "memo": "",
+                }])
+            _push_then(pushes, finish_new)
+        pushed_text = f" 그 칸 이후 같은 과목 차시 {len(pushes)}개는 한 칸씩 밀었어요." if pushes else ""
         return {"status": "success", "updated": len(earlier), "completed": len(earlier), "pushed": len(pushes),
                 "message": f"선택한 차시를 {dest_date}에 배치하고 앞의 예정 차시 {len(earlier)}개를 완료 처리했어요.{pushed_text}"}
     return {"status": "error", "message": "지원하지 않는 진도 작업이에요."}

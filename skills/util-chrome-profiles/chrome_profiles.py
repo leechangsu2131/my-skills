@@ -1697,9 +1697,8 @@ _LSFW_UNLOCK = 2
 
 
 def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None, dict | None, str | None]:
-    """백그라운드 창에서 Claude 탭을 선택해 글·답글을 읽는다.
-    LockSetForegroundWindow 로 포그라운드를 잠근 뒤 탭을 선택·읽고,
-    잠금을 풀면서 원래 포그라운드 창을 복원한다 — 사용자 창이 바뀌지 않는다."""
+    """명시적 시험·도구용으로 백그라운드 Claude 탭을 선택해 읽는다.
+    주기 감시에서는 호출하지 않는다. UIA 탭 선택은 포커스나 선택 탭을 바꿀 수 있다."""
     try:
         tabs = browser_tabs(hwnd)
     except Exception as exc:
@@ -2007,24 +2006,13 @@ class TextScanner(QObject):
                         chat = None
                         diag_log.record_event("active_page_read_error", component="text_scanner",
                                               phase="replies", error_type=type(exc).__name__)
-                    claude_tab = None
-                    if chat is None:
-                        if self.peek_bg_claude and hwnd not in self.skip_peek:
-                            # 잠금 방식으로 조용히 탭 선택 — read_bg_claude_tab 내부에서 처리
-                            bg_text, bg_chat, claude_tab = read_bg_claude_tab(hwnd, read_replies=self.read_replies)
-                            if bg_text is not None:
-                                text = bg_text
-                            if bg_chat is not None:
-                                chat = bg_chat
-                        elif self.peek_bg_claude and hwnd in self.skip_peek:
-                            diag_log.record_event("background_tab_check", component="text_scanner",
-                                                  result="skipped", reason="pause_wait")
-                        elif self.read_replies:
-                            claude_tab = find_claude_tab(hwnd)
-                    elif self.peek_bg_claude:
+                    # 자동 감시는 선택된 탭만 읽는다. UIA Select/Invoke 는 Chrome 이
+                    # 백그라운드 창을 앞으로 가져올 수 있으므로 스캔 스레드에서 호출하지 않는다.
+                    claude_tab = find_claude_tab(hwnd) if self.read_replies else None
+                    if self.peek_bg_claude:
                         diag_log.record_event("background_tab_check", component="text_scanner",
-                                              result="skipped", reason="active_page_read_available",
-                                              page_kind=page_kind, message_count=len(chat.get("messages", [])))
+                                              result="skipped", reason="background_ui_actions_disabled",
+                                              page_kind=page_kind)
                     reply_state = "unavailable" if chat is None else (
                         "streaming" if chat.get("streaming") else
                         "has_messages" if chat.get("messages") else "no_messages"
@@ -2035,25 +2023,9 @@ class TextScanner(QObject):
                                           streaming=bool(chat.get("streaming")) if chat else False,
                                           text_chars=len(text or ""), reply_enabled=self.read_replies)
                     clicked = None
-                    if self.auto_click and is_foreground_window(hwnd):
+                    if self.auto_click:
                         diag_log.record_event("auto_click_skipped", component="text_scanner",
-                                              reason="target_window_foreground")
-                    elif self.auto_click and time.time() - self.last_click.get(hwnd, 0) > AUTO_CLICK_COOLDOWN:
-                        # 포그라운드 잠금 후 클릭 → Chrome 이 창을 가져오지 못하게 하고, 끝나면 원래 창 복원
-                        prev_fg = win32gui.GetForegroundWindow()
-                        _user32.LockSetForegroundWindow(_LSFW_LOCK)
-                        try:
-                            clicked = auto_click_once(hwnd, self.auto_click)
-                        except Exception as exc:
-                            clicked = None
-                            diag_log.record_event("auto_click_error", component="text_scanner",
-                                                  error_type=type(exc).__name__)
-                        finally:
-                            _user32.LockSetForegroundWindow(_LSFW_UNLOCK)
-                            if prev_fg and prev_fg != hwnd and win32gui.IsWindow(prev_fg):
-                                activate(prev_fg)
-                        if clicked:
-                            self.last_click[hwnd] = time.time()
+                                              reason="background_ui_actions_disabled")
                     out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url}
         except Exception as exc:
             diag_log.record_event("scan_error", component="text_scanner", error_type=type(exc).__name__)
@@ -3063,10 +3035,11 @@ class Manager(QMainWindow):
         self.reply_toast_box.setToolTip("답이 새로 끝나면 매니저 창을 열지 않아도 화면 오른쪽 아래에 요약을 살짝 띄운다(클릭하면 해당 창 앞으로)")
         self.reply_toast_box.setChecked(self.cfg.get("reply_toast", True))
         self.reply_toast_box.toggled.connect(self.save)
-        self.peek_bg_box = QCheckBox("백그라운드 클로드 탭도 읽기")
-        self.peek_bg_box.setToolTip("다른 탭을 보고 있는 백그라운드 창에서, 비어 있는 Claude 탭을 맨 위로 올려 일시 중지·답글 상태를 읽는다. "
-                                    "포그라운드를 잠가 Chrome 창이 앞으로 오지 않게 하고, 읽은 뒤 사용자 창을 복원한다")
-        self.peek_bg_box.setChecked(self.cfg.get("peek_bg_claude", False))
+        self.peek_bg_box = QCheckBox("백그라운드 클로드 탭 읽기 (자동 감시 중지)")
+        self.peek_bg_box.setToolTip("자동 감시에서 다른 탭을 선택하면 Chrome 탭·창이 바뀔 수 있어 중지했습니다. "
+                                    "필요한 경우 '클로드 탭으로 전환'을 직접 실행한 뒤 현재 탭을 읽으세요.")
+        self.peek_bg_box.setChecked(False)
+        self.peek_bg_box.setEnabled(False)
         self.peek_bg_box.toggled.connect(self.save)
         self.max_box = QCheckBox("작은 창은 최대화")
         self.max_box.setToolTip(f"프로필을 최대화로 열고, 자동화(일괄 입력·지침 바꾸기·대화 들어가기) 전에 폭 {SMALL_WINDOW_WIDTH} 미만인 창만 최대화한다 "
@@ -3074,11 +3047,12 @@ class Manager(QMainWindow):
         self.max_box.setChecked(self.cfg.get("maximize", True))
         self.max_box.toggled.connect(self.save)
         self.cfg.setdefault("auto_click_names", list(AUTO_CLICK_DEFAULT))
-        self.click_box = QCheckBox("'" + "'·'".join(self.cfg["auto_click_names"]) + "' 자동으로 누르기")
-        self.click_box.setToolTip("20초마다 창을 볼 때 이 이름과 정확히 같은 단추가 보이면 누른다(답을 쓰는 중이면 안 누름, 같은 창은 2분에 한 번). "
-                                  "포그라운드를 잠가 Chrome 창이 앞으로 오지 않게 하고, 클릭 뒤 사용자 창을 복원한다. "
-                                  "단추 이름은 자동화 ▾ → '자동으로 누를 단추 이름'에서 바꾼다")
-        self.click_box.setChecked(self.cfg.get("auto_click", False))
+        self.click_box = QCheckBox("'" + "'·'".join(self.cfg["auto_click_names"]) + "' 백그라운드 자동 클릭 (중지)")
+        self.click_box.setToolTip("백그라운드 UIA 클릭은 Chrome 창을 앞으로 가져올 수 있어 20초 자동 감시에서 중지했습니다. "
+                                  "그룹 진행에서 요청한 클릭 동작은 계속 사용할 수 있습니다. "
+                                  "단추 이름은 자동화 ▾ → '자동으로 누를 단추 이름'에서 바꿉니다.")
+        self.click_box.setChecked(False)
+        self.click_box.setEnabled(False)
         self.click_box.toggled.connect(self.save)
         self.unminimize_box = QCheckBox("최소화된 창 자동으로 뒤에 펼쳐 두기")
         self.unminimize_box.setToolTip("최소화한 창도 10초 안에 지금 하던 작업 뒤쪽으로 다시 펼쳐, 미리보기가 늘 바뀌게 한다(앞을 가리지 않음)")
@@ -4525,8 +4499,10 @@ class Manager(QMainWindow):
 
     def start_scan(self):
         self.scanner.read_replies = self.reply_box.isChecked()
-        self.scanner.peek_bg_claude = self.peek_bg_box.isChecked()
-        self.scanner.auto_click = list(self.cfg["auto_click_names"]) if self.click_box.isChecked() else []
+        # 주기 감시는 UIA 선택/클릭을 하지 않는다. LockSetForegroundWindow 는
+        # 포그라운드 프로세스만 잠글 수 있어 백그라운드에서 안전장치로 쓸 수 없다.
+        self.scanner.peek_bg_claude = False
+        self.scanner.auto_click = []
         if self.pause_box.isChecked() or self.reply_box.isChecked() or self.click_box.isChecked():
             hwnds = [h for h, st in self.windows.items() if not self.is_claude_excluded(st["key"])]
         else:
@@ -4539,7 +4515,7 @@ class Manager(QMainWindow):
         hwnds = prioritize_claude_hwnds(hwnds)
         diag_log.record_event("scan_requested", component="manager", target_count=len(hwnds),
                               reply_enabled=self.reply_box.isChecked(), pause_enabled=self.pause_box.isChecked(),
-                              peek_enabled=self.peek_bg_box.isChecked())
+                              peek_enabled=False, background_ui_actions=False)
         self.scanner.start(hwnds)
 
     def save_pauses(self):

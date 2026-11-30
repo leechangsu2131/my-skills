@@ -8,7 +8,8 @@
     python tools/claim_task.py T31 korean --name gemini-1 --skill admin-s2b-buyer   # 여러 스킬에 걸친 일·상시 일(S)
     python tools/claim_task.py --skills                                       # S8 후보 스킬 순위 보기
 
---next 순서: 내 일(내 마지막 줄이 `그만둠`·`막힘`·`PR 올림` 인 것은 빼고) → 멈춘 일 이어받기 → TASKS '열림' 일(K I G H J E) → 그것도 없으면 **S8**(열린 이슈가 있는 스킬 하나를
+--next 순서: 내 일(내 마지막 줄이 `그만둠`·`막힘`·`PR 올림` 인 것은 빼고) → **서로 검토·합치기**(내 PR 에 고칠 것 → 합칠 수 있는 PR → 검토할 PR,
+tools/pr_queue.py, gh 가 없거나 --no-peer 면 건너뜀) → 멈춘 일 이어받기 → TASKS '열림' 일(K I G H J E) → 그것도 없으면 **S8**(열린 이슈가 있는 스킬 하나를
 맡아 ISSUES 를 고치기) — 수업 비서 묶음 스킬 먼저, 그다음 열린 이슈·최근 커밋이 많은 스킬(교사 요청 2026-11-28: 일이 금방 떨어짐).
 
 종료값: 0 잡음·이어받음(--check 면 잡을 수 있음, 이미 내가 잡은 일이면 이어서) / 1 이미 누가 함·완료·교사 결정 대기·고를 일 없음 / 2 사용법·git 오류
@@ -38,7 +39,7 @@ import re
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -492,6 +493,37 @@ def my_issue_branches(name: str | None) -> list[str]:
             and not ended_by_me(b, name, ISSUE_TASK)]
 
 
+def peer_step(a) -> int | None:
+    """내 일이 없을 때: 작업자끼리 서로 검토·합치기(tools/pr_queue.py). 내 PR 고치기 → 합치기 → 남의 PR 검토 순서로 하나를 알려 준다.
+    PR 목록을 못 보면(gh 없음·인터넷 없음·github.com 저장소가 아님) 조용히 건너뛴다. 알려 줄 게 있으면 0, 없으면 None."""
+    if getattr(a, "no_peer", False) or not a.name:
+        return None
+    try:
+        import pr_queue
+        repo = pr_queue.detect_repo()
+        if not repo:
+            return None
+        prs = pr_queue.load_open(pr_queue.GhApi(repo))
+        pick = pr_queue.peer_next(prs, a.name, tasks_text(), datetime.now(timezone.utc))
+    except Exception as e:  # noqa: BLE001 — 검토 단계가 일 잡기를 막으면 안 됨
+        print(f"ℹ 열린 PR 을 못 봐서 검토·합치기 단계는 건너뛰어요({str(e).strip()[:80]}).")
+        return None
+    if not pick:
+        return None
+    kind, pr = pick
+    if kind == "fix":
+        print(f"✅ 다음 일: 내 PR #{pr.number} 고치기 — {pr_queue.next_step(pr, tasks_text(), datetime.now(timezone.utc))}")
+        print("   (고친 뒤 같은 브랜치에 푸시하면 검토가 다시 열려요. 다른 작업자가 남긴 댓글: PR 페이지)")
+    elif kind == "merge":
+        print(f"✅ 다음 일: PR #{pr.number} 합치기 — 검토 통과·CI 통과·충돌 없음. 합쳐도 되는지 도구가 다시 확인해요:")
+        print(f"   python tools/pr_queue.py --merge {pr.number} --name {a.name}")
+    else:
+        print(f"✅ 다음 일: 남의 PR #{pr.number} 검토하기 — 쓴 사람 {', '.join(sorted(pr.authors)) or '?'}, {pr.branch}")
+        print(f"   python tools/pr_queue.py --review {pr.number} --name {a.name}")
+    print("   (끝나면 다시 --next. 검토·합치기를 건너뛰려면 --no-peer)")
+    return 0
+
+
 def run_next(a) -> int:
     t_plans = [((n, None), evaluate(n, None, a.name, a.stale_hours, for_next=True)) for n in next_candidates(a.grade)]
     # 1) 내 일 — T 든 S8 이든 먼저(내 S8 을 두고 새 T 일을 잡지 않게, 검토 2026-11-28)
@@ -502,11 +534,15 @@ def run_next(a) -> int:
     if mine8:
         print(f"✅ {ISSUE_TASK} 는 이미 {a.name} 가 잡은 일이에요(이어서 하세요): {', '.join(mine8)}")
         return 0
-    # 2) TASKS 일: 멈춘 일 이어받기 → 새로 잡기
+    # 2) 서로 검토·합치기: 끝난 일을 먼저 마무리(내 PR 고치기 → 합치기 → 남의 PR 검토). 쓴 사람 ≠ 검토한 사람 ≠ 합치는 사람
+    r = peer_step(a)
+    if r is not None:
+        return r
+    # 3) TASKS 일: 멈춘 일 이어받기 → 새로 잡기
     r = _pick(a, t_plans, ("takeover", "free"))
     if r is not None:
         return r
-    # 3) S8 — 순위대로 하나씩 평가(첫 후보가 비면 바로 잡음). R 등급은 교사 PC 전용 스킬을 건너뜀
+    # 4) S8 — 순위대로 하나씩 평가(첫 후보가 비면 바로 잡음). R 등급은 교사 PC 전용 스킬을 건너뜀
     ranked = [x for x in rank_skills() if a.grade == "P" or x["skill"] not in LOCAL_ONLY_SKILLS][:12]
     if ranked:
         print(f"TASKS 에 고를 '열림' 일이 없어요 → {ISSUE_TASK}: 열린 이슈가 있는 스킬 하나를 맡아요"
@@ -537,10 +573,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--name", help="작업자 이름(일지 파일 이름) — 잡을 때 필요")
     ap.add_argument("--skill", help="스킬마다 따로 잡는 일이면 스킬 이름")
     ap.add_argument("--check", action="store_true", help="확인만")
-    ap.add_argument("--next", action="store_true", help="다음 일을 골라 잡기: 내 일 → 멈춘 일 이어받기 → 열림 일")
+    ap.add_argument("--next", action="store_true", help="다음 일을 골라 잡기: 내 일 → PR 검토·합치기 → 멈춘 일 이어받기 → 열림 일 → S8")
     ap.add_argument("--grade", choices=["R", "P"], default="R", help="내 등급(P: 교사 PC 작업자 — P 일도 고름)")
     ap.add_argument("--stale-hours", type=float, default=STALE_HOURS, help="몇 시간 새 커밋이 없으면 이어받을지")
     ap.add_argument("--skills", action="store_true", help="S8 후보 스킬 순위만 보기")
+    ap.add_argument("--no-peer", action="store_true", help="--next 에서 PR 검토·합치기 단계를 건너뜀")
     a = ap.parse_args(argv)
     try:  # tools/·docs/ 에서 돌려도 pathspec(skills/*, docs/worklog/)이 맞게 저장소 맨 위로(검토 2026-11-28)
         os.chdir(git("rev-parse", "--show-toplevel"))

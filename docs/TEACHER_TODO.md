@@ -12,6 +12,7 @@
 - [ ] **V-10** 영상을 3분 틀고 수업 녹음·메모를 남긴 날 `python day_split.py --date <그날>` → `python transcribe.py --date <그날> --skip-video`: 나누기 표에 "PC 영상 재생" 시각이 뜨고, 영상 대사가 분석(말 줄 수·물음표)에서 빠지는지. 교사 말은 남는지도 본다.
 - [ ] 쉬는 시간·점심 녹음 지울 후보(T118, PR #243): 수업 비서 화면의 지울 후보 칸에 7일 넘은 쉬는 시간이 뜨는지, '보관'이 되는지, 지우기 확인창에서 **확인한 구간만** 지워지고 수업·방과 후 녹음은 그대로인지(먼저 하루 녹음이 7일 이상 쌓여야 함).
 - [ ] 하루 녹음한 날 `day_split.py` 표가 실제 시간표와 맞는지(PR #205).
+- [ ] 방과 후 녹음 → 하루 기록(T119): 수업 비서 폴더에서 `python day_split.py --date <그날>` 다음 `python day_to_intake.py --date <그날>` → `내 문서\my-skills-data\personal-daily-intake\inbox\` 의 그날 파일에 `## 방과 후 녹음` 절이 생기고, 두 번 돌려도 같은 말이 두 번 안 들어가면 정상. **`python intake.py apply` 전에 파일을 열어 학생 말·이름이 있는지 확인**(apply 하면 글 전체가 볼트 daily 로 감 — 볼트가 어디로 백업되는지도 확인). (PR #247)
 
 ## 2. 수업 비서 — 화면·음성
 - [ ] 💬 학생 대응 멘트(T106): 문장 모음을 읽어 보고 **교사 말투에 맞는지** 고르기(교사만 할 수 있는 일). 상황 단추→대답→Enter 로 추가되는지.
@@ -20,6 +21,7 @@
 - [ ] 학교 PC 에서 bat 로 켜서 세 창이 뜨는지(PR #195, ISSUE-034 ①).
 - [ ] `.env` 에 학교·교육청 코드·좌표를 적고 켜서 **진짜 급식·날씨**가 나오는지(PR #181).
 - [ ] 일정DB 시트 연결 + '빠른입력' 탭이 있을 때 한 줄이 실제로 들어가고, 다음 sync 뒤 일정에 나오는지, 화면을 가리지 않는지(PR #183·#206).
+- [ ] 명단 표 찾기(ISSUE-038 ①): 수업 비서 폴더에서 `python supabase_schema_peek.py`(명단 표가 안 보이면 `--all`) → 표·열 **이름만** 나오면 정상. 그 이름만 작업자에게 알려 주기(행 데이터는 붙이지 않기). (PR #249)
 
 ## 3. 지도서
 - [ ] 실제 지도서 한 단원으로 `python auto_split.py <PDF> --subject … --unit … ` 를 돌려 새로 생기는 `page_ranges.json` 의 시작·끝 쪽이 맞는지(Gemini 필요, PR #237).
@@ -35,3 +37,7 @@
 - [ ] `docs/TASKS.md` 의 완료된 일(T57·T113·T117 등)을 '완료'로 바꾸기(오케스트레이터 일).
 - [ ] 공개 저장소 기록에 남은 출판사 지도서 분할 PDF 를 지울지(기록 다시 쓰기+강제 푸시, teacherlesson-guide ISSUE-002).
 - [ ] 보류 중인 `S5-repo-root-requests` 브랜치(시험 파일 충돌) 처리 방법.
+- [ ] teacherlesson-schedule S4 병합 전 백업: 교사 PC 저장소의 `skills/teacherlesson-schedule/activity_log.json` 을 별도 위치에 복사. 병합하면 추적 중인 이 파일이 삭제됨.
+
+## 6. 개인 하루 기록
+- [ ] personal-daily-intake ISSUE-006: `python intake.py bookmarklet` 로 새 북마클릿을 만들고 즐겨찾기 URL 을 갱신한 뒤, Gemini 화면에서 눌러 정리본 날짜가 JSON·하루기록 파일명에 반영되는지 확인.

@@ -74,6 +74,8 @@ python auto_split.py "D:\지도서\지도서.pdf" --subject 수학 --unit "6단�
 - `--publish-to-assistant` 를 붙이면 이 PC 의 `my-skills-data/teacherlesson-assistant` 아래 `notebooklm/<과목>/<단원>.md` 에도 저장한다. 이 위치가 OneDrive 공유 폴더가 아니면 다른 PC 와 맞춰지지 않는다.
 - 이미지뿐이거나 뽑힌 글자가 적은 쪽은 글자 인식(OCR)을 하지 않고 '확인 필요' 표시를 붙인다.
 - `--inspect-only` 로 색인만 먼저 만들 수 있다. 이 명령은 PDF 를 나누거나 시트에 올리지 않는다.
+- 검증에 걸려 Markdown 을 만들지 못하면 `검토 필요: …` 를 출력하고 **종료 코드 2** 로 끝난다(성공은 0).
+- 그 밖의 옵션: `--reuse-analysis`(이미 있는 `analysis.json` 을 다시 검증만 하고 Gemini 를 다시 부르지 않음), `--expected-lessons N`(예상 차시 구간 수, 진도표 목록이 있으면 그 행 수와 같아야 함), `--model`, `--timeout`(Gemini 제한 시간, 기본 300초), `--model-timeout`(모델 하나를 기다리는 시간, 기본 45초), `--out-dir`.
 
 ## 3. 진도표 행 만들기 — `mapper/` ([README](mapper/README.md))
 
@@ -84,7 +86,8 @@ python mapper\map_general_guides_to_sheet.py --subject 국어 --grade 3-2   # �
 
 > ⚠ **구글 시트를 바꿀 수 있다.** `map_general_guides_to_sheet.py`(`mapper\실행.bat` 도 이것)는 `--upload` 없이 실행해도 터미널에서 미리보기 뒤에 "업로드할까요?"를 묻는다.
 > **Enter 만 치면 아무것도 올리지 않는다**(기본값 [y/N], T91). 올리려면 `y` 를 입력하고, 다음 질문의 Enter 는 "그대로 추가"(기존 행을 지우지 않음)다. 기존 행을 지우고 올리는 방식(2·3번)은 번호를 직접 쳐야 하며 완료 표시한 지난 행도 지워질 수 있다.
-> 두 mapper 스크립트 모두 `--cleanup` 을 붙이면 `--upload` 가 없어도 시트에 올린다.
+> 두 mapper 스크립트 모두 `--cleanup` 을 붙이면 `--upload` 가 없어도 시트에 올린다. `--cleanup` 은 올리기 전에 시트의 **중복 행을 지운다**.
+> **질문 없이 바로 기존 행을 지우는 옵션도 있다**(`--upload` 와 함께): `--replace-subjects` 는 이번에 만든 과목의 기존 행을, `--replace-all` 은 진도표의 기존 행 전체를 지우고 올린다(완료 표시한 지난 행도 지워질 수 있음). 지운 뒤 올리기에 실패하면 지운 행을 되돌린다. `mapper\sheet_uploader\upload_generated_rows.py` 도 같은 옵션을 받고, 질문 없이 바로 실행한다.
 
 - 만든 결과는 `mapper/generated_rows/<시각>/` 에 남는다.
 - `--grade` 는 `--subject` 나 `--all-presets` 와 함께 써야 적용된다. 정하지 않으면 도구에 적힌 기본값(국어·수학·사회·과학은 3-1)을 쓴다.

@@ -1642,6 +1642,23 @@ def is_claude_title(title: str | None) -> bool:
     return bool(title and "claude" in title.lower())
 
 
+def foreground_root_window() -> int:
+    """포그라운드가 브라우저 자식 컨트롤이어도 최상위 창 핸들을 돌려준다."""
+    foreground = win32gui.GetForegroundWindow()
+    try:
+        return win32gui.GetAncestor(foreground, win32con.GA_ROOT) or foreground
+    except Exception:
+        return foreground
+
+
+def is_foreground_window(hwnd: int) -> bool:
+    try:
+        root = win32gui.GetAncestor(hwnd, win32con.GA_ROOT) or hwnd
+    except Exception:
+        root = hwnd
+    return root == foreground_root_window()
+
+
 def prioritize_claude_hwnds(hwnds: list[int], title_fn=None) -> list[int]:
     """여러 창이 떠 있을 때 Claude 창이 먼저 스캔되도록 정렬한다."""
     fn = title_fn or (lambda h: win32gui.GetWindowText(h))
@@ -1661,12 +1678,12 @@ def find_claude_tab(hwnd: int) -> str | None:
 
 
 def select_claude_tab(hwnd: int) -> str | None:
-    """창 안에 Claude 탭이 있으면 그 탭으로 전환하고 탭 이름을 돌려준다."""
+    """Claude 탭 이름을 찾는다. 사용 중인 포그라운드 창은 탭 전환하지 않는다."""
     try:
         for tab in browser_tabs(hwnd):
             name = (tab.get("name") or "").strip()
             if is_claude_title(name):
-                if not tab.get("selected") and tab.get("control"):
+                if not tab.get("selected") and tab.get("control") and not is_foreground_window(hwnd):
                     tab["control"].GetSelectionItemPattern().Select()
                 return name
     except Exception:
@@ -1689,6 +1706,7 @@ def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None
         diag_log.record_event("background_tab_check", component="text_scanner", result="failed",
                               phase="list_tabs", error_type=type(exc).__name__)
         return None, None, None
+    selected = next((t for t in tabs if t.get("selected") and t.get("control")), None)
     claude = next((t for t in tabs if is_claude_title(t.get("name")) and not t.get("selected") and t.get("control")), None)
     claude_count = sum(1 for tab in tabs if is_claude_title(tab.get("name")))
     if not claude:
@@ -1696,18 +1714,21 @@ def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None
                               reason="no_inactive_claude_tab", tab_count=len(tabs), claude_tab_count=claude_count)
         return None, None, None
     tab_name = (claude.get("name") or "").strip()
-    if win32gui.GetForegroundWindow() == hwnd:
-        # 이미 맨 앞 — 현재 창이 Claude 창이므로 탭 전환 불필요, 이름만 반환
+    if is_foreground_window(hwnd):
+        # 사용자가 만지는 창은 탭 선택을 바꾸지 않는다.
         diag_log.record_event("background_tab_check", component="text_scanner", result="skipped",
                               reason="target_window_foreground", tab_count=len(tabs), claude_tab_count=claude_count)
         return None, None, tab_name
     # 포그라운드를 잠근 뒤 탭 선택 → Chrome 이 창을 가져오지 못하게 함
-    prev_fg = win32gui.GetForegroundWindow()
     _user32.LockSetForegroundWindow(_LSFW_LOCK)
     text, chat = None, None
     phase = "select_tab"
     started = time.perf_counter()
     try:
+        if is_foreground_window(hwnd):
+            diag_log.record_event("background_tab_check", component="text_scanner", result="skipped",
+                                  reason="target_window_became_foreground")
+            return None, None, tab_name
         claude["control"].GetSelectionItemPattern().Select()
         time.sleep(0.25)
         phase = "page_text"
@@ -1729,10 +1750,18 @@ def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None
         diag_log.record_event("background_tab_read_error", component="text_scanner",
                               phase=phase, error_type=type(exc).__name__)
     finally:
+        # 백그라운드에서 읽은 뒤 원래 탭으로 복귀한다. 읽는 사이 사용자가 이 창을
+        # 앞으로 가져왔다면 현재 탭을 건드리지 않고 그대로 둔다.
+        if selected and not is_foreground_window(hwnd):
+            try:
+                selected["control"].GetSelectionItemPattern().Select()
+            except Exception as exc:
+                diag_log.record_event("background_tab_restore_error", component="text_scanner",
+                                      error_type=type(exc).__name__)
+        elif selected:
+            diag_log.record_event("background_tab_restore_skipped", component="text_scanner",
+                                  reason="target_window_became_foreground")
         _user32.LockSetForegroundWindow(_LSFW_UNLOCK)
-        # 원래 사용자 창으로 복원
-        if prev_fg and prev_fg != hwnd and win32gui.IsWindow(prev_fg):
-            activate(prev_fg)
     diag_log.record_event(
         "background_tab_read", component="text_scanner",
         result="read" if text is not None or chat is not None else "empty",
@@ -2006,7 +2035,10 @@ class TextScanner(QObject):
                                           streaming=bool(chat.get("streaming")) if chat else False,
                                           text_chars=len(text or ""), reply_enabled=self.read_replies)
                     clicked = None
-                    if self.auto_click and time.time() - self.last_click.get(hwnd, 0) > AUTO_CLICK_COOLDOWN:
+                    if self.auto_click and is_foreground_window(hwnd):
+                        diag_log.record_event("auto_click_skipped", component="text_scanner",
+                                              reason="target_window_foreground")
+                    elif self.auto_click and time.time() - self.last_click.get(hwnd, 0) > AUTO_CLICK_COOLDOWN:
                         # 포그라운드 잠금 후 클릭 → Chrome 이 창을 가져오지 못하게 하고, 끝나면 원래 창 복원
                         prev_fg = win32gui.GetForegroundWindow()
                         _user32.LockSetForegroundWindow(_LSFW_LOCK)
@@ -2950,9 +2982,10 @@ class Manager(QMainWindow):
         self.cfg.setdefault("quota_pauses", {})
         for svc in QUOTA_SERVICES:
             self.cfg["quota_pauses"].setdefault(svc, {})
+        self.cfg.setdefault("profile_options", {})  # 계정별 미지원 서비스·모든 탭 보존 설정
         self.key_of_sid = {info["sid"]: key for key, info in self.profile_info.items()}
         self.foreign = {"groups": {}, "start_url": {}, "work": {},
-                        "quota_pauses": {svc: {} for svc in QUOTA_SERVICES}}   # 이 PC 에 없는 계정 설정(지우지 않고 그대로 저장)
+                        "quota_pauses": {svc: {} for svc in QUOTA_SERVICES}, "profile_options": {}}   # 이 PC 에 없는 계정 설정(지우지 않고 그대로 저장)
         self.cfg_from_file()
         self.popup = Popup()
         self.reply_toast = ReplyToast()
@@ -2968,6 +3001,7 @@ class Manager(QMainWindow):
         self.capture_order: list[int] = []
         self.launch_queue: list[tuple[str, str, bool]] = []   # (프로필 키, 주소, 새 창?)
         self.project_start_keys: list[str] | None = None
+        self.project_start_existing_hwnds: set[int] = set()
         self.building = False
 
         # 왼쪽: 그룹 트리
@@ -3435,6 +3469,17 @@ class Manager(QMainWindow):
                     self.foreign["quota_pauses"][svc][sid] = value
             local_quota[svc] = svc_local
         self.cfg["quota_pauses"] = local_quota
+        local_options = {}
+        saved_options = self.cfg.get("profile_options")
+        if not isinstance(saved_options, dict):
+            saved_options = {}
+        for sid, value in saved_options.items():
+            key = self.local_key(sid)
+            if key:
+                local_options[key] = value if isinstance(value, dict) else {}
+            else:
+                self.foreign["profile_options"][sid] = value
+        self.cfg["profile_options"] = local_options
         groups = []
         for group in self.cfg.get("groups", []):
             mine, others = [], []
@@ -3458,6 +3503,10 @@ class Manager(QMainWindow):
         out["quota_pauses"] = {
             svc: {**self.foreign["quota_pauses"][svc], **{self.sid(k): v for k, v in self.cfg["quota_pauses"][svc].items()}}
             for svc in QUOTA_SERVICES
+        }
+        out["profile_options"] = {
+            **self.foreign["profile_options"],
+            **{self.sid(k): v for k, v in self.cfg.get("profile_options", {}).items()},
         }
         out["id_version"] = 2   # 2 = 계정(이메일) 기준
         return out
@@ -3535,7 +3584,49 @@ class Manager(QMainWindow):
                 self.cfg["start_url"].pop(folder, None)
         self.save()
 
+    def profile_option(self, key: str, name: str, default=False):
+        return self.cfg.get("profile_options", {}).get(key, {}).get(name, default)
+
+    def service_unavailable(self, key: str, service: str) -> bool:
+        services = self.profile_option(key, "unavailable_services", [])
+        return isinstance(services, (list, tuple, set)) and service in services
+
+    def keep_all_tabs(self, key: str) -> bool:
+        return bool(self.profile_option(key, "keep_all_tabs", False))
+
+    def set_profile_option(self, keys: list[str], name: str, value):
+        options = self.cfg.setdefault("profile_options", {})
+        for key in keys:
+            current = options.setdefault(key, {})
+            if name == "unavailable_services":
+                service, unavailable = value
+                services = set(current.get(name, []))
+                services.add(service) if unavailable else services.discard(service)
+                current[name] = sorted(s for s in services if s in QUOTA_SERVICES)
+                if not current[name]:
+                    current.pop(name, None)
+            else:
+                if value:
+                    current[name] = bool(value)
+                else:
+                    current.pop(name, None)
+            if not current:
+                options.pop(key, None)
+        self.save()
+        self.refresh_work(time.time())
+
+    def set_service_unavailable(self, keys: list[str], service: str, unavailable: bool):
+        if service not in QUOTA_SERVICES:
+            return
+        self.set_profile_option(keys, "unavailable_services", (service, unavailable))
+
+    def set_keep_all_tabs(self, keys: list[str], keep: bool):
+        self.set_profile_option(keys, "keep_all_tabs", keep)
+
     def set_quota_pause(self, keys: list[str], service: str, active: bool, resume_dt: datetime | None = None):
+        keys = [key for key in keys if not self.service_unavailable(key, service)]
+        if not keys:
+            return
         store = self.cfg["quota_pauses"][service]
         now_dt = datetime.now()
         target_dt = resume_dt or calc_quota_resume(service, now_dt)
@@ -3582,6 +3673,9 @@ class Manager(QMainWindow):
         service = QUOTA_COLS.get(col)
         start_key = start_item.data(0, ROLE) if start_item else None
         if not service or not start_key:
+            return
+        if self.service_unavailable(start_key, service):
+            self.statusBar().showMessage("사용 불가로 표시된 서비스는 갱신 시각을 복사하지 않습니다.", 8000)
             return
         keys = [it.data(0, ROLE) for it in targets if it.data(0, ROLE)]
         if not keys:
@@ -3818,7 +3912,9 @@ class Manager(QMainWindow):
             QMessageBox.information(self, "프로젝트 시작 모드",
                                     "저장된 프로젝트가 있는 프로필이 없습니다.\n" + "\n".join(skipped[:10]))
             return
-        lines = [f"• {self.profiles.get(key, key)} → {title} (최근 대화)" for key, title, _pid in plans[:12]]
+        lines = [f"• {self.profiles.get(key, key)} → {title} (최근 대화)" +
+                 (" · 모든 탭 보존" if self.keep_all_tabs(key) else "")
+                 for key, title, _pid in plans[:12]]
         if len(plans) > 12:
             lines.append(f"… 외 {len(plans) - 12}개")
         if skipped:
@@ -3828,11 +3924,12 @@ class Manager(QMainWindow):
             f"저장 프로젝트가 있는 프로필 {len(plans)}개를 각각 새 창으로 열고,\n"
             "프로젝트의 최근 대화로 들어간 뒤 각 창의 다른 탭을 닫을까요?\n\n" + "\n".join(lines) +
             "\n\n창이 차례로 앞으로 올 수 있습니다. 작업 중 마우스·키보드를 쓰지 마세요.\n"
-            "탭 닫기는 대화로 이동한 뒤 창별 탭 수를 다시 확인합니다.")
+            "탭 닫기는 대화로 이동한 뒤 창별 탭 수를 다시 확인합니다. '모든 탭 보존' 프로필은 탭을 닫지 않습니다.")
         if answer != QMessageBox.StandardButton.Yes:
             return
         keys = [key for key, _title, _pid in plans]
         self.project_start_keys = keys
+        self.project_start_existing_hwnds = set(self.windows)
         for key, _title, pid in plans:
             self.launch_queue.append((key, f"https://claude.ai/project/{pid}", True))
         self.launch_next()
@@ -3844,7 +3941,8 @@ class Manager(QMainWindow):
         waiting = []
         for key in keys:
             candidates = [h for h, st in self.windows.items()
-                          if st.get("key") == key and "claude.ai/project/" in (page_url(h) or "")]
+                          if h not in self.project_start_existing_hwnds and st.get("key") == key
+                          and "claude.ai/project/" in (page_url(h) or "")]
             if candidates:
                 targets.append(prioritize_claude_hwnds(candidates)[0])
             else:
@@ -3853,7 +3951,8 @@ class Manager(QMainWindow):
             QTimer.singleShot(2000, lambda ks=keys, n=attempt + 1: self.finish_project_start_mode(ks, n))
             return
         if targets:
-            self.enter_project_chat("top", targets=targets, close_other_tabs=True, project_name="")
+            self.enter_project_chat("top", targets=targets, close_other_tabs=True, project_name="",
+                                    allow_foreground_targets=True)
         if waiting:
             labels = [self.profiles.get(key, key) for key in waiting]
             QMessageBox.information(self, "프로젝트 시작 모드",
@@ -5226,6 +5325,8 @@ class Manager(QMainWindow):
         for svc, (label, _) in QUOTA_SERVICES.items():
             store = self.cfg["quota_pauses"][svc]
             for key in list(store):
+                if self.service_unavailable(key, svc):
+                    continue
                 if quota_pause_text(store.get(key), now_dt) is None:
                     del store[key]
                     changed = True
@@ -5282,9 +5383,12 @@ class Manager(QMainWindow):
                         item.setText(0, self.profile_display_name(key))
                         item.setData(0, TAG_ROLE, ", ".join(tags) if tags else "")
                     for svc, (svc_name, col) in QUOTA_SERVICES.items():
-                        qinfo = quota_pause_text(self.cfg["quota_pauses"][svc].get(wkey), now_dt) if wkey else None
-                        item.setText(col, qinfo[0] if qinfo else "")
-                        item.setToolTip(col, qinfo[1] if qinfo else f"{svc_name}: Alt+클릭 또는 더블클릭으로 다 씀 표시")
+                        unavailable = bool(wkey and self.service_unavailable(wkey, svc))
+                        qinfo = quota_pause_text(self.cfg["quota_pauses"][svc].get(wkey), now_dt) if wkey and not unavailable else None
+                        item.setText(col, "×" if unavailable else qinfo[0] if qinfo else "")
+                        item.setToolTip(col, f"{svc_name} 계정 사용 불가 (프로필 메뉴에서 변경)" if unavailable else
+                                        qinfo[1] if qinfo else f"{svc_name}: Alt+클릭 또는 더블클릭으로 다 씀 표시")
+                        item.setForeground(col, QBrush(QColor("#9099a3")) if unavailable else QBrush())
         finally:
             self.building = False
 
@@ -5334,6 +5438,13 @@ class Manager(QMainWindow):
                                lambda s=svc, ks=selected_keys: self.set_quota_pause(ks, s, True))
                 menu.addAction(f"고른 프로필 {svc_name} 갱신 일시 수정…",
                                lambda s=svc, ks=selected_keys: self.edit_quota_pause(ks, s))
+                all_unavailable = all(self.service_unavailable(k, svc) for k in selected_keys)
+                menu.addAction(
+                    f"고른 프로필 {svc_name} 사용 가능 표시" if all_unavailable
+                    else f"고른 프로필 {svc_name} 사용 불가 표시 (×)",
+                    lambda s=svc, ks=selected_keys, off=all_unavailable:
+                        self.set_service_unavailable(ks, s, not off),
+                )
                 if any(self.cfg["quota_pauses"][svc].get(k) for k in selected_keys):
                     menu.addAction(f"고른 프로필 {svc_name} 표시 해제",
                                    lambda s=svc, ks=selected_keys: self.set_quota_pause(ks, s, False))
@@ -5342,6 +5453,11 @@ class Manager(QMainWindow):
             menu.addAction(
                 "고른 프로필 클로드 스캔 제외" if any_incl else "고른 프로필 클로드 스캔 포함",
                 lambda ks=selected_keys, ex=any_incl: self.set_claude_excluded(ks, ex),
+            )
+            all_keep_tabs = all(self.keep_all_tabs(k) for k in selected_keys)
+            menu.addAction(
+                "고른 프로필 모든 탭 보존 해제" if all_keep_tabs else "고른 프로필 모든 탭 보존",
+                lambda ks=selected_keys, off=all_keep_tabs: self.set_keep_all_tabs(ks, not off),
             )
             menu.addAction("고른 프로필 태그 설정…", lambda ks=selected_keys: self.set_profile_tags(ks))
         elif item.data(0, ROLE):
@@ -5362,16 +5478,25 @@ class Manager(QMainWindow):
                 close_act.setEnabled(bool(hwnds))
             menu.addSeparator()
             for svc, (svc_name, _) in QUOTA_SERVICES.items():
-                period = "1달" if svc == "codex" else "1주"
-                active = bool(quota_pause_text(self.cfg["quota_pauses"][svc].get(key), datetime.now()))
+                unavailable = self.service_unavailable(key, svc)
+                if not unavailable:
+                    period = "1달" if svc == "codex" else "1주"
+                    active = bool(quota_pause_text(self.cfg["quota_pauses"][svc].get(key), datetime.now()))
+                    menu.addAction(
+                        f"{svc_name} 표시 해제" if active else f"{svc_name} 다 씀 ({period})",
+                        lambda s=svc, k=key, act=active: self.set_quota_pause([k], s, not act),
+                    )
+                    menu.addAction(
+                        f"{svc_name} 갱신 일시 수정…",
+                        lambda s=svc, k=key: self.edit_quota_pause([k], s),
+                    )
                 menu.addAction(
-                    f"{svc_name} 표시 해제" if active else f"{svc_name} 다 씀 ({period})",
-                    lambda s=svc, k=key, act=active: self.set_quota_pause([k], s, not act),
+                    f"{svc_name} 사용 가능 표시" if unavailable else f"{svc_name} 사용 불가 표시 (×)",
+                    lambda s=svc, k=key, un=not unavailable: self.set_service_unavailable([k], s, un),
                 )
-                menu.addAction(
-                    f"{svc_name} 갱신 일시 수정…",
-                    lambda s=svc, k=key: self.edit_quota_pause([k], s),
-                )
+            keep_tabs = self.keep_all_tabs(key)
+            menu.addAction("모든 탭 보존 해제" if keep_tabs else "모든 탭 보존 (탭 정리에서 제외)",
+                           lambda k=key, keep=not keep_tabs: self.set_keep_all_tabs([k], keep))
             excluded = self.is_claude_excluded(key)
             menu.addSeparator()
             menu.addAction(
@@ -5585,7 +5710,8 @@ class Manager(QMainWindow):
                 self.statusBar().showMessage(f"원래 페이지로 못 돌아간 창: {', '.join(back_failed)}", 20000)
 
     def enter_project_chat(self, which: str = "bottom", targets: list[int] | None = None,
-                           close_other_tabs: bool = False, project_name: str | None = None):
+                           close_other_tabs: bool = False, project_name: str | None = None,
+                           allow_foreground_targets: bool = False):
         """프로젝트 대화 목록 맨 위/아래로 들어간다. 요청하면 현재 대화 탭 외에는 확인 뒤 닫는다."""
         windows, scope = self.target_windows(targets)
         windows = [h for h in windows if "claude.ai" in (page_url(h) or "") or is_blank_page(page_url(h) or "")
@@ -5602,28 +5728,38 @@ class Manager(QMainWindow):
             except ImportError:
                 QMessageBox.warning(self, "대화 들어가기", "uiautomation 패키지가 없어 탭을 정리할 수 없습니다.")
                 return
-            readable = []
+            safe_windows = []
             for hwnd in windows:
+                if is_foreground_window(hwnd) and not allow_foreground_targets:
+                    preflight_skipped.append(f"{self.label(hwnd)} — 사용 중인 맨 앞 창이라 건너뜀")
+                    continue
                 try:
                     tabs = browser_tabs(hwnd)
                 except Exception:
                     preflight_skipped.append(f"{self.label(hwnd)} — 탭을 읽지 못해 건너뜀")
                     continue
                 active = active_claude_tab(tabs)
-                if active:
+                if self.keep_all_tabs(self.windows[hwnd]["key"]):
+                    preflight_skipped.append(f"{self.label(hwnd)} — 모든 탭 보존 설정")
+                    safe_windows.append(hwnd)
+                elif active:
                     index, _tab = active
                     close_plan[hwnd] = (index, [t["name"] for i, t in enumerate(tabs) if i != index])
-                    readable.append(hwnd)
+                    safe_windows.append(hwnd)
                 else:
                     preflight_skipped.append(f"{self.label(hwnd)} — 선택된 Claude 탭을 확인하지 못해 건너뜀")
-            windows = readable
+            windows = safe_windows
             if not windows:
                 QMessageBox.information(self, "대화 들어가기",
                                         "선택된 Claude 탭을 확인할 수 있는 창이 없습니다.\n" +
                                         "\n".join(preflight_skipped[:10]))
                 return
             count = sum(len(names) for _index, names in close_plan.values())
-            preview = "\n".join(f"• {self.label(h)} — {len(close_plan[h][1])}개 탭 닫기" for h in windows[:12])
+            preview = "\n".join(
+                f"• {self.label(h)} — " +
+                (f"{len(close_plan[h][1])}개 탭 닫기" if h in close_plan else "모든 탭 보존")
+                for h in windows[:12]
+            )
             answer = QMessageBox.question(
                 self, "최근 대화로 이동하고 탭 정리",
                 f"창 {len(windows)}개에서 각 Claude 탭을 프로젝트 최근 대화로 옮기고,\n"
@@ -6251,11 +6387,14 @@ class Manager(QMainWindow):
         if not windows:
             QMessageBox.information(self, "클로드 탭 전환", "대상 창이 없습니다.")
             return
+        protected = [h for h in windows if is_foreground_window(h)]
+        windows = [h for h in windows if h not in protected]
         switched = 0
         for hwnd in windows:
             if select_claude_tab(hwnd):
                 switched += 1
-        self.statusBar().showMessage(f"창 {len(windows)}개 중 {switched}개에서 클로드 탭을 선택했습니다.", 10000)
+        skipped = f" / 사용 중인 맨 앞 창 {len(protected)}개는 건너뜀" if protected else ""
+        self.statusBar().showMessage(f"창 {len(windows)}개 중 {switched}개에서 클로드 탭을 선택했습니다.{skipped}", 10000)
         if switched:
             self.start_scan()
 
@@ -6276,6 +6415,13 @@ class Manager(QMainWindow):
         windows, scope = self.target_windows(targets)
         if not windows:
             QMessageBox.information(self, "탭 정리", "대상 창이 없습니다.")
+            return
+        foreground = [h for h in windows if is_foreground_window(h)]
+        protected = [h for h in windows if self.keep_all_tabs(self.windows[h]["key"])]
+        protected += [h for h in foreground if h not in protected]
+        windows = [h for h in windows if h not in protected]
+        if not windows:
+            QMessageBox.information(self, "탭 정리", "선택한 창이 사용 중이거나 '모든 탭 보존' 설정이라 탭을 닫지 않았습니다.")
             return
         try:
             import uiautomation  # noqa: F401
@@ -6302,10 +6448,13 @@ class Manager(QMainWindow):
             QMessageBox.information(self, "탭 정리", f"{scope}에서 닫을 {name}이 없습니다.{note}")
             return
         lines = [f"{self.label(h)} — {len(found)}개" for h, found in plan]
+        if protected:
+            lines.append(f"건너뜀(사용 중 또는 모든 탭 보존): {', '.join(self.label(h) for h in protected[:8])}")
         shown = "\n".join(lines[:12]) + (f"\n… 외 {len(lines) - 12}개 창" if len(lines) > 12 else "")
         answer = QMessageBox.question(
             self, "탭 정리",
             f"{scope}에서 지금 보는 탭 기준 {name} {total}개를 닫을까요?\n\n{shown}\n\n"
+            "사용 중인 맨 앞 창과 '모든 탭 보존' 프로필은 닫지 않습니다.\n"
             "(닫은 탭은 그 창에서 Ctrl+Shift+T 로 되살릴 수 있습니다)")
         if answer != QMessageBox.StandardButton.Yes:
             return

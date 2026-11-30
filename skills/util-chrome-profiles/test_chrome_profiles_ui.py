@@ -36,6 +36,54 @@ def test_active_claude_tab_requires_single_selected_claude_tab():
     assert cp.active_claude_tab([{"name": "Google", "selected": True}]) is None
 
 
+def test_profile_service_and_tab_preferences_persist_by_account(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.set_service_unavailable(["Profile 1"], "codex", True)
+        mgr.set_service_unavailable(["Profile 1"], "antigravity", True)
+        mgr.set_keep_all_tabs(["Profile 1"], True)
+
+        item = next(it for it in mgr.profile_items() if it.data(0, cp.ROLE) == "Profile 1")
+        assert item.text(4) == "×"
+        assert item.text(5) == "×"
+        assert "사용 불가" in item.toolTip(4)
+        assert mgr.keep_all_tabs("Profile 1")
+        saved = mgr.cfg_to_file()["profile_options"]["acct:a@example.com"]
+        assert saved == {"unavailable_services": ["antigravity", "codex"], "keep_all_tabs": True}
+
+        mgr.set_service_unavailable(["Profile 1"], "codex", False)
+        assert item.text(4) == ""
+        assert item.text(5) == "×"
+    finally:
+        mgr.close()
+
+
+def test_tab_cleanup_skips_foreground_and_keep_all_tabs(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            811: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        seen = []
+        monkeypatch.setattr(cp, "is_foreground_window", lambda _hwnd: True)
+        monkeypatch.setattr(cp, "browser_tabs", lambda hwnd: seen.append(hwnd) or [])
+        notices = []
+        monkeypatch.setattr(QMessageBox, "information", lambda *_a, **_kw: notices.append(True))
+        mgr.close_tabs_bulk("non_claude")
+        assert seen == []
+        assert notices
+
+        notices.clear()
+        monkeypatch.setattr(cp, "is_foreground_window", lambda _hwnd: False)
+        mgr.set_keep_all_tabs(["Profile 1"], True)
+        mgr.close_tabs_bulk("non_claude")
+        assert seen == []
+        assert notices
+    finally:
+        mgr.close()
+
+
 @pytest.fixture(scope="module")
 def qapp():
     app = QApplication.instance() or QApplication(sys.argv)
@@ -535,7 +583,6 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch, tmp_path):
     ])
     monkeypatch.setattr(cp, "page_text", lambda hwnd: events.append(("text", hwnd)) or "오후 5:50까지 무료 메시지를 모두 사용했습니다.")
     monkeypatch.setattr(cp, "read_messages", lambda hwnd: events.append(("chat", hwnd)) or {"messages": [], "streaming": False})
-    monkeypatch.setattr(cp, "activate", lambda hwnd: events.append(("activate", hwnd)))
     monkeypatch.setattr(cp._user32, "LockSetForegroundWindow", lambda flag: events.append(("lock", flag)))
     monkeypatch.setattr(cp.win32gui, "IsWindow", lambda hwnd: True)
     monkeypatch.setattr(cp.time, "sleep", lambda *_: None)
@@ -548,7 +595,7 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch, tmp_path):
     log_rows = [json.loads(line) for line in (tmp_path / "diagnostics" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     assert log_rows[-1]["reason"] == "target_window_foreground"
 
-    # 백그라운드 창: 포그라운드 잠금 → 탭 선택 → 읽기 → 잠금 해제 → 원래 창(999) 복원
+    # 백그라운드 창: 포그라운드 잠금 → Claude 읽기 → 원래 Google 탭 복귀 → 잠금 해제
     monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 999)
     text, chat, name = cp.read_bg_claude_tab(901)
     assert "오후 5:50" in text
@@ -559,13 +606,20 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch, tmp_path):
         ("select", "Claude"),
         ("text", 901),
         ("chat", 901),
+        ("select", "Google"), # 읽기 후 원래 선택 탭 복귀
         ("lock", 2),           # LockSetForegroundWindow(UNLOCK)
-        ("activate", 999),     # 원래 창(999)으로 복원
     ]
     log_rows = [json.loads(line) for line in (tmp_path / "diagnostics" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     assert log_rows[-1]["event"] == "background_tab_read"
     assert log_rows[-1]["result"] == "read"
     assert "Claude - 대화" not in json.dumps(log_rows, ensure_ascii=False)
+
+
+def test_foreground_child_window_is_protected(monkeypatch):
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 1001)
+    monkeypatch.setattr(cp.win32gui, "GetAncestor", lambda hwnd, _flag: 901 if hwnd in (901, 1001) else hwnd)
+    assert cp.is_foreground_window(901)
+    assert not cp.is_foreground_window(902)
 
 
 def test_text_scanner_logs_single_active_claude_tab_without_page_content(monkeypatch, tmp_path):

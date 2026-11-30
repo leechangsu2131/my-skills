@@ -3081,6 +3081,12 @@ class Manager(QMainWindow):
         self.tree.itemDoubleClicked.connect(self.on_double_click)
         self.tree.itemChanged.connect(self.on_item_changed)
         self.tree.itemSelectionChanged.connect(self.apply_filter)
+        self.restore_tree_columns()
+        self._header_save_timer = QTimer(self)
+        self._header_save_timer.setSingleShot(True)
+        self._header_save_timer.timeout.connect(self.save)
+        self.tree.header().sectionMoved.connect(self.on_tree_header_changed)
+        self.tree.header().sectionResized.connect(self.on_tree_header_changed)
 
         buttons = QVBoxLayout()
         for row in (
@@ -3625,6 +3631,47 @@ class Manager(QMainWindow):
         if changed:
             self.save_pauses()
 
+    def tree_columns_state(self) -> dict:
+        """현재 트리 열 순서(시각 순서의 논리 인덱스)와 너비를 반환한다."""
+        header = self.tree.header()
+        count = header.count()
+        return {
+            "order": [header.logicalIndex(v) for v in range(count)],
+            "widths": [self.tree.columnWidth(c) for c in range(count)],
+        }
+
+    def restore_tree_columns(self):
+        """저장된 트리 열 순서와 너비를 복원한다."""
+        state = self.cfg.get("tree_columns")
+        if not isinstance(state, dict):
+            return
+        header = self.tree.header()
+        count = header.count()
+        order = state.get("order")
+        if isinstance(order, list):
+            seen: set[int] = set()
+            desired: list[int] = []
+            for idx in order:
+                if isinstance(idx, int) and 0 <= idx < count and idx not in seen:
+                    seen.add(idx)
+                    desired.append(idx)
+            for idx in range(count):
+                if idx not in seen:
+                    desired.append(idx)
+            for visual_pos, logical_idx in enumerate(desired):
+                cur_visual = header.visualIndex(logical_idx)
+                if cur_visual != visual_pos:
+                    header.moveSection(cur_visual, visual_pos)
+        widths = state.get("widths")
+        if isinstance(widths, list):
+            for col, w in enumerate(widths[:count]):
+                if isinstance(w, int) and w > 0:
+                    self.tree.setColumnWidth(col, w)
+
+    def on_tree_header_changed(self, *_):
+        if not self.building:
+            self._header_save_timer.start(300)
+
     def save(self, *_):
         if self.building:
             return
@@ -3643,7 +3690,8 @@ class Manager(QMainWindow):
                         maximize=self.max_box.isChecked(),
                         auto_click=self.click_box.isChecked(), auto_unminimize=self.unminimize_box.isChecked(),
                         keep_rendering=self.render_box.isChecked(),
-                        startup_open_claude=self.startup_claude_box.isChecked())
+                        startup_open_claude=self.startup_claude_box.isChecked(),
+                        tree_columns=self.tree_columns_state())
         write_json_atomic(CONFIG, self.cfg_to_file())
 
     def add_group(self, *_):

@@ -477,6 +477,7 @@ body.focus-mode> #toast{z-index:12}
       <div class="row" style="margin-top:8px"><button id="catchBtn" class="pri">📍 실제로 할 차시 고르기</button><span class="muted">계획과 실제 진도가 다를 때 눌러요</span></div>
       <div id="catchBox" style="display:none;margin-top:8px">
         <div class="muted" style="margin-bottom:4px">👇 <b>오늘 실제로 할 차시</b>를 누르세요. 앞 차시는 '이미 함'이 되고, 누른 차시부터 다시 배치돼요.</div>
+        <label class="muted" style="display:block;margin:4px 0"><input id="catchPush" type="checkbox" checked> 이 칸에 있던 뒤 차시는 <b>다음 칸으로 밀기</b> (끄면 같은 칸에 남아 마친 뒤 다시 나와요)</label>
         <input id="catchSearch" type="search" placeholder="단원·차시·제목 검색 (예: 그림그래프)" style="width:100%;margin:6px 0">
         <div id="catchList" class="pick"></div>
         <div class="row" style="margin-top:8px"><button id="catchCancel">닫기</button><span class="muted">회색 '✓ 함' 차시를 누르면 거기로 되돌려요</span></div>
@@ -1534,7 +1535,8 @@ $('catchList').onclick = async e => {
     before.length ? `• 그 앞의 ${before.length}개 차시는 '이미 함'으로 표시돼요:\n   ${list(before)}` : '',
     reopen.length ? `• ${reopen.length}개 차시를 '아직 안 함'으로 되돌려요:\n   ${list(reopen)}\n• 계획된 마지막 날짜를 넘지 않도록 맨 끝 차시 몇 개는 '날짜 없음'이 될 수 있어요.` : '',
     !before.length && !reopen.length ? '• 건너뛰거나 되돌리는 차시는 없어요.' : '',
-    `• 이 차시부터 오늘 이후 ${cur.subject} 시간에 차례로 다시 배치돼요.`].filter(Boolean).join('\n');
+    `• 이 차시부터 오늘 이후 ${cur.subject} 시간에 차례로 다시 배치돼요.`,
+    $('catchPush').checked ? '• 이 칸에 있던 뒤 차시는 다음 칸으로 한 칸씩 밀려요.' : '• 이 칸에 있던 뒤 차시는 그대로 남아요(고른 차시를 마친 뒤 다시 나와요).'].filter(Boolean).join('\n');
   if (catchBusy || !confirm(msg)) return;
   catchBusy = true;   // 반영 중에는 마우스·키보드 모두 다시 못 보냄
   const btns = [...$('catchList').querySelectorAll('button')];
@@ -1542,7 +1544,7 @@ $('catchList').onclick = async e => {
   toast('진도표에 반영하는 중…', 15000);
   let j = {};
   try {
-    j = await post('/api/progress/catch-up', {subject: cur.subject, record_key: it.record_key, slot_id: it.slot_id, target_date: S.date, target_period: cur.period});
+    j = await post('/api/progress/catch-up', {subject: cur.subject, record_key: it.record_key, slot_id: it.slot_id, target_date: S.date, target_period: cur.period, push_rest: $('catchPush').checked});
   } catch (err) {
     toast('수업 비서 서버에 연결하지 못했어요. 잠시 뒤 다시 해 주세요.', 8000);
   } finally {

@@ -29,6 +29,8 @@
 - 2026-11-29 06:27 S2 (review-pr213-214) PR 올림 — PR #213(지도서 학기 걸러내기)·#214(북마클릿 단추 글자) 검토 글 docs/reviews/task-PR213-214-guide-term-bookmarklet.md. 둘 다 합쳐도 됨. 확인: mapper 시험 36 통과(실패 2는 main 에서도 동일)·intake 15 통과, 직접 입력으로 🟡(권 번호 '_2_1' 오인·CRLF/같은 줄 단추 글자 못 찾음)
 - 2026-11-29 06:58 S2 (review-pr218) 시작 (브랜치 task/S2-review-pr218)
 - 2026-11-29 06:59 S2 (review-pr218) PR 올림 — PR #218(영상 구간 표시 보강) 검토 글 docs/reviews/task-PR218-speaker-level-followup.md. 합쳐도 됨(내 #209 검토 🟡 해소). 시험 62 통과, 가짜 soundcard 로 진짜 프로세스 start→status→stop 한 바퀴, 남은 pid 번호의 다른 프로그램 안 끔 확인
+- 2026-11-29 12:56 T57 이어받음 (브랜치 task/T57-work-2, 앞 — claude: 2026-11-29 03:56 T57 그만둠 — ★ 묶음 5개(teacherlesson-schedule·guide·from-neis·assist)
+- claude-web-한멜: 2026-11-29 12:57 T57 그만둠 — 앞 작업자 말대로 main 에 이미 합쳐져 고칠 것 없음. TASKS 상태만 완료로 바꾸면 됨
 - 2026-11-29 12:57 S8 (util-notebooklm) 시작 (브랜치 task/S8-util-notebooklm-2)
 - 2026-11-29 13:24 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-together-start)
 - 2026-11-29 16:22 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-guide-open-issues)

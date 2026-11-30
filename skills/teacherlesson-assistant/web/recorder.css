@@ -1,0 +1,23 @@
+:root{font:16px/1.45 system-ui,"Segoe UI",sans-serif;color:#1f2937;background:#f4f6f8}
+*{box-sizing:border-box}
+body{margin:0;min-width:300px}
+main{max-width:520px;margin:0 auto;padding:24px 22px}
+header{display:flex;align-items:center;gap:14px}
+h1{font-size:21px;margin:0}
+.muted{color:#667085;font-size:13px}
+.dot{width:13px;height:13px;border-radius:50%;background:#98a2b3;flex:0 0 auto}
+.dot.on{background:#e5484d;box-shadow:0 0 0 5px #e5484d22;animation:pulse 1.2s infinite}
+.clock{font-size:54px;font-variant-numeric:tabular-nums;text-align:center;font-weight:700;margin:32px 0 16px}
+.meter{height:8px;border-radius:8px;background:#e3e7ed;overflow:hidden}
+.meter i{display:block;width:0;height:100%;background:#e5484d;transition:width .1s}
+.actions{display:flex;gap:10px;margin-top:28px}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:14px 18px;min-height:52px;font-weight:700}
+button:disabled{opacity:.5;cursor:default}
+.actions button{flex:1}
+.start{background:#1769aa;color:white}
+.stop{background:#b4232c;color:white}
+.status{min-height:48px;margin-top:18px;padding:12px;border-radius:9px;background:#e9eef5;font-size:14px}
+.status.warn{background:#fff0d6;color:#713f12}
+.retry{margin-top:12px;background:#fff;border:1px solid #cbd3df;width:100%}
+.note{margin-top:22px}
+@keyframes pulse{50%{opacity:.55}}

@@ -3985,9 +3985,6 @@ class Manager(QMainWindow):
         key = item.data(0, ROLE)
         if not key:
             return
-        if column in QUOTA_COLS:
-            self.toggle_quota_pause([key], QUOTA_COLS[column])
-            return
         if self.is_memo(key):
             self.edit_memo_account(key)
             return
@@ -5637,7 +5634,7 @@ class Manager(QMainWindow):
                         qinfo = quota_pause_text(self.cfg["quota_pauses"][svc].get(wkey), now_dt) if wkey and not unavailable else None
                         item.setText(col, "×" if unavailable else qinfo[0] if qinfo else "")
                         item.setToolTip(col, f"{svc_name} 계정 사용 불가 (프로필 메뉴에서 변경)" if unavailable else
-                                        qinfo[1] if qinfo else f"{svc_name}: Alt+클릭 또는 더블클릭으로 다 씀 표시")
+                                        qinfo[1] if qinfo else f"{svc_name}: Alt+클릭으로 다 씀 표시")
                         item.setForeground(col, QBrush(QColor("#9099a3")) if unavailable else QBrush())
         finally:
             self.building = False

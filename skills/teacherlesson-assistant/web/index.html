@@ -619,7 +619,8 @@ async function load(){
   history.replaceState(null, '', iso(day) === iso(new Date()) ? location.pathname : '?date=' + iso(day));  // F5 해도 보던 날짜 유지
   S = await (await fetch('/api/state?date='+iso(day))).json();
   $('source').textContent = '출처: ' + S.source;
-  renderOverdue(S.overdue || []);
+  // 화면 파일만 먼저 바뀐 채 서버가 이전 코드로 떠 있어도 수업 목록은 계속 불러온다.
+  if (typeof renderOverdue === 'function') renderOverdue(S.overdue || []);
   renderPhones();
   $('links').innerHTML = S.links.map((l,i)=>`<button data-l="${i}">${esc(l.name)}</button>`).join('');
   $('aiBtns').innerHTML = (S.ai_sites||[]).map((a,i)=>`<button data-ai="${i}">${esc(a.name)}</button>`).join('');

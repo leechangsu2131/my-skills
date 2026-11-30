@@ -220,6 +220,11 @@
 
 ## 📌 백로그
 
+### ISSUE-056: 녹음 재생(구간 요청)·내보내기 주소에 시험이 없었음 (2026-11-30, S8 로 시험 추가)
+- **상태**: 📌 백로그 (시험은 추가됨, 고칠 것은 없음)
+- **내용**: `tests/test_server_recordings.py` 15개 — 진짜 로컬 서버를 임시 폴더로 띄워 `GET /api/recording/<날짜>/<파일>`(전체·`bytes=a-b`·`a-`·`-n`·끝 넘김 줄이기·잘못된 구간 416·webm/mp4 형식·잘못된 날짜 400·없는 파일/폴더 벗어나기 404·다른 사이트 Origin 403)와 `/api/recording-export/…`(형식 400·녹음 중 409·ffmpeg 없음 501·변환 실패 500·성공 내려받기, 원본 그대로, ffmpeg 는 가짜). 소스를 일부러 틀리게 한 8가지 중 4가지를 시험이 잡았고, 나머지 4가지는 다른 검사가 같은 일을 해서 겉으로 달라지지 않는 변이(동등)였음
+- **관련 파일**: `assistant_server.py`(`_send_audio`·`_recording_export`·`recording_file`), `tests/test_server_recordings.py`
+
 ### ISSUE-055: 하루 종일 녹음 → 시간대로 교시·쉬는 시간·방과 후 나누기 (2026-11-28 아이디어)
 - **상태**: 📌 백로그 — 큰 방향은 교사가 정함(아래 '교사 결정'), 영상 재생 처리도 ①로 정함(2026-11-28) · 일: TASKS T116(나누기 표)·T117(상주 녹음)·T118(쉬는 시간 지울 후보)·T119(방과 후 → 하루 기록)·T121(영상 재생 구간 표시) (2026-11-28)
 - **② 나누기 표 (T116, 2026-11-28)**: `python day_split.py --date YYYY-MM-DD [--last 마지막교시]` → 데이터 폴더 `day_split/<날짜>.json`·`.md`. 녹음은 읽기만 한다. 그날 몇 교시까지인지는 진도표에서 확인하고, 시간표와 1시간 넘게 다른 기록·1분 안 되는 기록은 쓰지 않고 알림에 적는다. 확인 필요(교사 PC): T117 로 녹음한 실제 하루치로 표 맞는지, 전담 시간처럼 진도표에 없는 마지막 교시
@@ -289,7 +294,7 @@
 - **상태**: 📌 백로그
 - **증상**: `weekly_report.py` 는 🙋 메모의 첫 낱말을 이름으로 봄. ① 🙋 에 한 번도 안 적힌 이름은 다른 절·후보에 남음. ② 첫 낱말이 이름이 아니면 그 낱말이 가려짐. ③ '학생A가'·'학생A는' 은 학생별 절에서 따로 묶임. ④ 띄어 쓴 이름은 첫 토막만 이름으로 봄.
 - **원인**: 메모가 자유 글이고 반 명단을 읽지 않음.
-- **해결/조치**: ③ 🟢 고침(2026-11-28, S8): `weekly_report.student_key` — '학생A가'·'학생A는' 은 다른 메모에 '학생A' 가 첫 낱말로 따로 있을 때만 '학생A' 절로 합침(조사 글자로 끝나는 실제 이름 '하은'·'지은' 을 무조건 떼면 잘못 잘려서, 정확히 같은 이름이 따로 있을 때만). 시험 3개 추가·xfail 하나 지움(수정 전 소스·'무조건 떼기' 변이 모두 시험이 잡음). **①②④ 는 교사 결정 필요**: ① 반 명단을 읽으려면 명단 위치·형식을 알아야 함(**확인 필요**), ②④ 는 메모 쓰는 규칙(예: '학생A: 발표 …' 처럼 이름 뒤에 `:`)을 정하면 풀림 — 지금은 첫 낱말만 이름으로 봄
+- **해결/조치**: ③ 🟢 고침(2026-11-28, S8): `weekly_report.student_key` — '학생A가'·'학생A는' 은 다른 메모에 '학생A' 가 첫 낱말로 따로 있을 때만 '학생A' 절로 합침(조사 글자로 끝나는 실제 이름 '하은'·'지은' 을 무조건 떼면 잘못 잘려서, 정확히 같은 이름이 따로 있을 때만). 시험 3개 추가·xfail 하나 지움(수정 전 소스·'무조건 떼기' 변이 모두 시험이 잡음). **①②④ 는 교사 결정 필요**: ① 교사 말로 반·번호·이름은 Supabase 에 있음(표·열 이름은 저장소에 없어 **확인 필요**) → 표·열 **이름만** 보는 도구 `supabase_schema_peek.py` 추가(2026-11-30, S8, 행 데이터는 읽지 않음, 시험 8개). 교사 PC 에서 `python supabase_schema_peek.py` 를 돌려 나온 표·열 이름을 알려 주면 명단 읽기를 만들 수 있음(그때도 이름은 메모리에서 가리기에만 쓰고 저장·출력 안 함), ②④ 는 메모 쓰는 규칙(예: '학생A: 발표 …' 처럼 이름 뒤에 `:`)을 정하면 풀림 — 지금은 첫 낱말만 이름으로 봄
 - **재현 시험**(2026-11-27 S3): `tests/test_weekly_report_issue038.py` — ①~④ 를 가짜 이름으로 재현하는 xfail 4개(고치면 XPASS 로 실패해 알려 줌) + 지금 되는 동작 1개
 - **관련 파일**: `weekly_report.py`, `tests/test_weekly_report.py`, `tests/test_weekly_report_issue038.py`
 
@@ -322,7 +327,7 @@
 - **상태**: 📌 백로그
 - [x] 녹음 조각 하나가 저장 실패하면 그 뒤 webm 이 재생 안 될 수 있음(추정) → 순번 확인·재전송 — **고침(2026-11-26, T73)**: 서버(`save_audio`)는 순번이 건너뛰면 받지 않고 409 `code:"gap"` 과 `expected` 를 돌려주고, 같은 조각이 다시 오면 쓰지 않고 성공(`duplicate`)으로 답하며, 쓰다 실패하면 반쯤 쓴 조각을 되돌린다. 웹(`sendRecChunks`)은 서버가 받았다고 답할 때까지 조각을 들고 있다가 순번 순서로 다시 보내고, 수업을 마칠 때 못 보낸 조각이 있으면 알린다. 시험 `tests/test_save_audio.py`. 한계: 서버를 껐다 켜면 순번 기록이 사라져 이어 오는 조각을 그대로 붙이고(이전과 같음), 실제 크롬에서 끊겼다 이어지는 녹음은 확인하지 못함(확인 필요)
 - [ ] semester_rollover 백업은 표시값(get_all_values)이라 수식·체크박스 설정은 복원 불가
-- [ ] 새 스크립트(비서 서버, semester_rollover, splitter 추가분)에 자동 테스트 없음 — 2026-11-24 비서 서버·`supabase_schedule.py` 는 시험 추가(`test_assistant_server.py`, `test_supabase_schedule.py`), semester_rollover·splitter 는 아직
+- [x] 새 스크립트(비서 서버, semester_rollover, splitter 추가분)에 자동 테스트 없음 — **고침(2026-11-30, S8 확인)**: 비서 서버·`supabase_schedule.py` 는 `test_assistant_server.py`·`test_supabase_schedule.py`, semester_rollover 는 `teacherlesson-schedule/tests/test_semester_rollover.py`, splitter 는 `teacherlesson-guide/splitter/tests/`(`test_apply_annual_plan.py`·`test_split_by_lesson_headers.py`)·`download/tests/`. 실제 구글 시트·실제 PDF 로는 못 돌려 봄(확인 필요)
 - [ ] (옛 Google Sheets 진도 서버 기준) 진도 서버 `/api/catch-up` 에 잠금 없음 — 다른 요청이 겹치면 수업배치 전체 다시 쓰기가 덮일 수 있음(원래 있던 문제)
 - [ ] (옛 Google Sheets 기준) 완료로 바뀐 칸이 옛 계획 날짜를 그대로 가져 새로 배치된 칸과 같은 날·교시에 겹쳐 보일 수 있음(원래 있던 동작)
 - **관련 파일**: `assistant_server.py`, `teacherlesson-schedule/`

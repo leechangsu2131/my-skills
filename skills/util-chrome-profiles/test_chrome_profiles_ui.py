@@ -496,6 +496,9 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch):
     ])
     monkeypatch.setattr(cp, "page_text", lambda hwnd: events.append(("text", hwnd)) or "오후 5:50까지 무료 메시지를 모두 사용했습니다.")
     monkeypatch.setattr(cp, "read_messages", lambda hwnd: events.append(("chat", hwnd)) or {"messages": [], "streaming": False})
+    monkeypatch.setattr(cp, "activate", lambda hwnd: events.append(("activate", hwnd)))
+    monkeypatch.setattr(cp._user32, "LockSetForegroundWindow", lambda flag: events.append(("lock", flag)))
+    monkeypatch.setattr(cp.win32gui, "IsWindow", lambda hwnd: True)
     monkeypatch.setattr(cp.time, "sleep", lambda *_: None)
 
     # 현재 포그라운드 창이면 탭 전환하지 않고 탭 이름만 반환
@@ -504,17 +507,19 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch):
     assert (text, chat, name) == (None, None, "Claude - 대화")
     assert events == []
 
-    # 백그라운드 창이면 Claude 탭 선택 -> 읽기 -> 원래 탭으로 복원하지 않고 Claude 탭을 맨 위에 유지
+    # 백그라운드 창: 포그라운드 잠금 → 탭 선택 → 읽기 → 잠금 해제 → 원래 창(999) 복원
     monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 999)
     text, chat, name = cp.read_bg_claude_tab(901)
     assert "오후 5:50" in text
     assert chat == {"messages": [], "streaming": False}
     assert name == "Claude - 대화"
     assert events == [
+        ("lock", 1),           # LockSetForegroundWindow(LOCK)
         ("select", "Claude"),
         ("text", 901),
         ("chat", 901),
-        # 원래 탭(Google)으로 복원하지 않음 — Claude 탭을 맨 위에 유지
+        ("lock", 2),           # LockSetForegroundWindow(UNLOCK)
+        ("activate", 999),     # 원래 창(999)으로 복원
     ]
 
 
@@ -728,8 +733,8 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
                             "url": "https://claude.ai/chat/abc-123"}})
         assert mgr.cfg["last_chat_urls"]["acct:a@example.com"] == "https://claude.ai/chat/abc-123"
 
-        # 창을 닫은 상태에서 일시 중지 만료 -> returned_pauses 기록 및 버튼 표시
-        # (이미 열려 있는 Profile 2 는 돌아온 계정 열기 대상에서 제외)
+        # 창을 닫은 상태에서 일시 중지가 만료된 Profile 1 + 일시 중지가 없는 Profile 3 모두 대상
+        # (이미 열려 있는 Profile 2 는 대상에서 제외)
         mgr.windows = {
             992: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(),
                   "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0, "text_watch": [], "text_seen": set()},
@@ -742,9 +747,9 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
         mgr.save_pauses()
         mgr.check_pauses(datetime.now())
         mgr.update_pause_summary(datetime.now())
-        assert mgr.open_button.text() == "열기 (▶1) ▾"
+        assert mgr.open_button.text() == "열기 (▶2) ▾"
 
-        # 열기 ▾ 메뉴에서 돌아온 계정 일괄 열기 확인
+        # 열기 ▾ 메뉴에서 대기 없는 계정 일괄 열기 확인
         menu_actions = []
 
         class FakeOpenMenu(QMenu):
@@ -755,7 +760,7 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
 
         monkeypatch.setattr(cp, "QMenu", FakeOpenMenu)
         mgr.open_menu()
-        assert any("일시 중지 끝난(돌아온) 계정 일괄 열기 (1개)" in t and en for t, en in menu_actions)
+        assert any("대기 없는 계정 일괄 열기 (2개)" in t and en for t, en in menu_actions)
 
         # 열기 클릭 시 저장된 채팅 URL 로 launch_queue 에 올라감
         launched = []
@@ -773,21 +778,19 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
             def clickedButton(self): return self._open
 
         monkeypatch.setattr(cp, "QMessageBox", FakeBox)
+        mgr.cfg["last_chat_urls"]["acct:c@example.com"] = "https://claude.ai/chat/ccc-333"
         mgr.open_returned_accounts()
         assert ("Profile 1", "https://claude.ai/chat/abc-123", True) in launched
+        assert ("Profile 3", "https://claude.ai/chat/ccc-333", True) in launched
+        # launch_queue 에 올라가 있는 동안은 중복 대상에서 제외됨
+        assert mgr.returned_targets() == []
         assert mgr.open_button.text() == "열기 ▾"
 
-        # pause_done 에 최근 만료된 닫힌 계정도 returned_targets 에 포함되고, 처리 후에는 제외됨
-        mgr.cfg["pause_done"]["acct:c@example.com"] = {
-            "text": "일시 중지",
-            "until": (datetime.now() + timedelta(minutes=30)).isoformat(timespec="minutes"),
-        }
-        mgr.cfg["last_chat_urls"]["acct:c@example.com"] = "https://claude.ai/chat/ccc-333"
-        assert mgr.returned_targets() == [("acct:c@example.com", "Profile 3", "https://claude.ai/chat/ccc-333")]
-
-        mgr.open_returned_accounts()
-        assert ("Profile 3", "https://claude.ai/chat/ccc-333", True) in launched
-        assert mgr.returned_targets() == []
+        # 아직 일시 중지 대기가 남은 계정은 대상에서 제외됨
+        mgr.launch_queue.clear()
+        future = (datetime.now() + timedelta(minutes=30)).isoformat(timespec="minutes")
+        mgr.pauses = {"acct:c@example.com": {"resume": future, "text": "일시 중지", "kind": "pause"}}
+        assert [t[1] for t in mgr.returned_targets()] == ["Profile 1"]
     finally:
         mgr.close()
 
@@ -883,15 +886,24 @@ def test_project_ids_bulk_start_url_open_and_edge_title_cleanup(qapp, tmp_path, 
         assert tree_urls["Profile 1"] == f"https://claude.ai/project/{pid1}"
         assert tree_urls["Profile 2"] == f"https://claude.ai/project/{pid2}"
 
-        # 2) '일괄 열기' -> 열린 Profile 1 은 launch_queue 에 담아 새 탭 열기, 닫힌 Profile 2 도 launch_queue 추가
+        # 2) '일괄 열기' -> 이미 해당 프로젝트(pid1)를 보고 있는 Profile 1 은 activate 만 하고 새 탭/새 창 안 엶,
+        # 닫힌 Profile 2 는 새 창(True)으로 launch_queue 추가
         launched = []
+        activated = []
         monkeypatch.setattr(cp.win32gui, "IsWindow", lambda h: h == 501)
-        monkeypatch.setattr(cp, "activate", lambda h: True)
+        monkeypatch.setattr(cp, "activate", lambda h: activated.append(h) or True)
         monkeypatch.setattr(mgr, "launch_next", lambda: launched.extend(mgr.launch_queue))
 
         dlg.open_projects()
-        # 열린 Profile 1 은 launch_queue -> launch_next 로 처리, 닫힌 Profile 2 도 같은 흐름
-        assert any(key == "Profile 1" and url == f"https://claude.ai/project/{pid1}" for key, url, _ in launched)
-        assert any(key == "Profile 2" and url == f"https://claude.ai/project/{pid2}" for key, url, _ in launched)
+        assert 501 in activated
+        assert not any(key == "Profile 1" for key, _, _ in launched)
+        assert ("Profile 2", f"https://claude.ai/project/{pid2}", True) in launched
+
+        # 3) Profile 1 이 다른 페이지에 있을 때는 새 창(True)이 아니라 기존 창에 새 탭(False)으로 엶
+        launched.clear()
+        mgr.launch_queue.clear()
+        monkeypatch.setattr(cp, "page_url", lambda h: "https://claude.ai/chats")
+        dlg.open_projects()
+        assert ("Profile 1", f"https://claude.ai/project/{pid1}", False) in launched
     finally:
         mgr.close()

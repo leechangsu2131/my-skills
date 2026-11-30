@@ -20,6 +20,7 @@ metadata:
     - 원본 녹음은 그대로 둔다.
     - PC에 ffmpeg가 있어야 한다. 없으면 화면에 설치 안내가 뜬다.
     - 클로바노트에 올리는 일은 교사가 직접 한다(녹음에 학생 목소리가 들어 있기 때문이다).
+  - **수업 분석** 탭은 학생이 없는 때 교사가 혼자 남긴 복기 음성을 새로 녹음해 해당 차시의 지도서 쪽과 Gemini에 보낸다. 기존 `sessions/` 수업 녹음은 읽거나 보내지 않는다. 전송 전 학생 목소리·이름·개인정보가 없음을 확인하며 녹음·결과는 PC에 저장하지 않는다. 자세한 내용은 [docs/LESSON_ANALYSIS.md](docs/LESSON_ANALYSIS.md).
   - 수업 기록은 차시 ID별로 내 컴퓨터의 데이터 폴더에 저장한다.
   - **📅 일정·할 일 칸**(`schedule_panel.py` + `web/agenda.js`): `school-todo-kakao` 의 일정DB 시트(카톡 아침 알림과 같은 시트)를 10분마다 읽어, 위쪽 한 줄(개수만) → 누르면 오늘 행사·할 일 D-day·이번 주 일정. 쉬는 시간에는 '지금 할 일' 아래에 다음 교시 과목과 오늘까지 할 일 수가 보인다. '빠른 할 일'은 **확인 창을 거친 한 줄만** 시트의 `빠른입력` 탭에 적고, 일정에는 다음 sync 뒤에 나타난다. 🎯 수업 진행 화면에서는 숨긴다. 필요한 것: 중앙 `.env` 의 `school-todo-kakao` 설정(`DB_SHEET_ID`, `GOOGLE_SERVICE_ACCOUNT_FILE` 또는 `…_JSON`, 필요하면 `DB_TAB`·`INBOX_TAB`)과 `python -m pip install gspread`. 없으면 칸을 눌렀을 때 이유가 보이고 다른 기능은 그대로다. 시트가 15초 안에 응답하지 않으면 '아직 응답하지 않아요'가 보이고, 뒤에서 읽기가 끝난 다음 ↻ 새로 읽기를 누르면 나타난다. 시트 설정(서비스 계정 키 포함)은 시트를 여는 동안에만 환경변수에 둔다.
   - Supabase에 연결하려면 중앙 `.env`에 `SUPABASE_URL`(또는 `NEXT_PUBLIC_SUPABASE_URL`)과 `SUPABASE_SERVICE_ROLE_KEY`가 있어야 한다.

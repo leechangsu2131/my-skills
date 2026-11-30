@@ -3,6 +3,7 @@ import http.client
 import json
 import pathlib
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
@@ -15,22 +16,34 @@ import assistant_server as app  # noqa: E402
 
 class WorkspaceHttpTest(unittest.TestCase):
     def setUp(self):
-        self._saved = (app.load_config, app.fetch_schedule)
+        self._tmp = tempfile.TemporaryDirectory()
+        self._saved = (app.load_config, app.fetch_schedule, app.DATA, app.ROSTER_PATH)
         app.load_config = lambda: {"schedule_backend": "legacy", "periods": [{"no": 1, "start": "09:00", "end": "09:40"}]}
         app.fetch_schedule = lambda _cfg, day: ([{"period": 1, "subject": "국어", "title": day.isoformat()}], "fake")
+        app.DATA = pathlib.Path(self._tmp.name)
+        app.ROSTER_PATH = app.DATA / "roster.txt"
+        app.ROSTER_PATH.write_text("학생A\n", encoding="utf-8")
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def tearDown(self):
         self.server.shutdown()
         self.server.server_close()
-        app.load_config, app.fetch_schedule = self._saved
+        app.load_config, app.fetch_schedule, app.DATA, app.ROSTER_PATH = self._saved
+        self._tmp.cleanup()
 
     def get(self, path):
         conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
         conn.request("GET", path)
         response = conn.getresponse()
         return response.status, response.getheader("Content-Type"), response.read()
+
+    def post(self, path, body, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+        conn.request("POST", path, json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                     {"Content-Type": "application/json", **(headers or {})})
+        response = conn.getresponse()
+        return response.status, response.read()
 
     def test_range_returns_only_requested_days_and_lesson_fields(self):
         status, content_type, payload = self.get("/api/workspace-schedule?start=2026-11-30&end=2026-12-01")
@@ -47,6 +60,7 @@ class WorkspaceHttpTest(unittest.TestCase):
 
     def test_new_workspace_assets_are_served(self):
         for path, content_type, marker in (("/workspace.js", "javascript", "workspaceMonthGrid"),
+                                           ("/workspace_features.js", "javascript", "attendanceForm"),
                                            ("/workspace.css", "text/css", "workspace-home-grid")):
             status, actual_type, payload = self.get(path)
             self.assertEqual(status, 200)
@@ -59,7 +73,26 @@ class WorkspaceHttpTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("text/html", content_type)
         self.assertIn('href="/workspace.css"', html)
+        self.assertIn('src="/workspace_features.js"', html)
         self.assertIn('src="/workspace.js"', html)
+
+    def test_attendance_api_saves_only_to_local_data_directory(self):
+        body = {"date": "2026-11-30", "period": "2", "student_no": "1", "kind": "지각", "note": "버스 지연"}
+        status, payload = self.post("/api/attendance", body)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(payload.decode("utf-8"))["entry"]["student_name"], "학생A")
+        status, _, payload = self.get("/api/attendance?date=2026-11-30")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(payload.decode("utf-8"))["entries"][0]["kind"], "지각")
+        self.assertTrue((app.DATA / "attendance" / "2026-11-30.json").is_file())
+
+    def test_attendance_api_rejects_foreign_host_and_bad_date(self):
+        status, payload = self.post("/api/attendance", {"date": "2026-11-30", "kind": "출석", "student_name": "학생A"},
+                                    {"Host": "example.com"})
+        self.assertEqual(status, 403)
+        status, payload = self.post("/api/attendance", {"date": "bad", "kind": "출석", "student_name": "학생A"})
+        self.assertEqual(status, 400)
+        self.assertIn("날짜", json.loads(payload.decode("utf-8"))["message"])
 
     def test_main_app_window_uses_the_full_primary_display(self):
         with mock.patch.object(app, "chrome_path", return_value="chrome.exe"), \

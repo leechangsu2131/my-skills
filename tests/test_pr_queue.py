@@ -304,7 +304,7 @@ def test_teacher_mark_in_title_or_first_body_lines():
 def test_comment_posts_marker_line_and_refuses_self_or_empty():
     api = FakeApi()
     assert q.comment(api, pr(), "rev", "통과", "시험 12개 통과, diff 읽음") == 0
-    assert api.posts == [("issues/5/comments", {"body": "[검토:rev] 통과 — 시험 12개 통과, diff 읽음"})]
+    assert api.posts == [("issues/5/comments", {"body": "[검토:rev] 통과 — 시험 12개 통과, diff 읽음 (커밋 abc)"})]
     # 쓴 댓글은 다시 읽힌다
     body = api.posts[0][1]["body"]
     assert q.REVIEW_RE.search(body).group(2) == "통과"
@@ -499,3 +499,32 @@ def test_main_needs_name_for_actions(monkeypatch, capsys):
     monkeypatch.setenv("PR_QUEUE_REPO", "o/r")
     assert q.main(["--next"]) == 2
     assert "--name" in capsys.readouterr().out
+
+
+# ───────── 검토한 커밋 번호 ─────────
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+def test_comment_records_reviewed_commit_and_it_reads_back():
+    api = FakeApi()
+    assert q.comment(api, pr(head_sha=SHA), "rev", "통과", "시험 통과, diff 읽음") == 0
+    body = api.posts[0][1]["body"]
+    assert body.endswith("(커밋 0123456)")
+    reviews, _ = q.parse_reviews([comment(body, when="2026-11-30T08:00:00Z")])
+    assert reviews[0].commit == "0123456" and reviews[0].verdict == "통과"
+
+
+def test_review_of_another_commit_is_stale_even_if_posted_after_head_time():
+    ok = q.Review("rev", "통과", "ok", NOW - timedelta(hours=1), "0123456")
+    same = pr(head_sha=SHA, reviews=[ok])
+    assert q.review_state(same)[0] == "approved"
+    moved = pr(head_sha="fedcba9876543210fedcba9876543210fedcba98", reviews=[ok])     # 시각은 맞지만 다른 커밋을 본 검토
+    state, info = q.review_state(moved)
+    assert state == "need_review" and "다시 검토" in info
+    assert q.approvals(moved) == []
+    assert any("통과 검토가 없음" in w for w in blockers(moved))
+
+
+def test_review_without_commit_text_still_counts_by_time():
+    assert q.review_state(pr())[0] == "approved"                  # 사람이 손으로 쓴 옛 모양 댓글

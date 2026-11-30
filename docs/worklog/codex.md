@@ -11,3 +11,7 @@
 - 2026-11-26 13:30 독립 검토 후속 반영 — 개인 경험 예시를 정리할 때 교통수단 맥락을 강제로 넣지 않고 교과와 무관한 중립 문장으로 바꿈. ISSUE-041 확인 기록도 함께 명확히 함.
 - 2026-11-26 16:00 내일 준비의 Gemini 실패 확인 — 국어 1교시는 재시도로 7단계 생성, 2교시는 반복 CLI 오류. NotebookLM에서 국어 지도서 소스 하나를 지정해 5단계·40분 흐름을 만들고 로컬 `lesson-0414.json`에 저장한 뒤 준비 실패 0건을 확인. 다음 대체 절차를 SKILL·ISSUES에 기록.
 - 2026-11-26 16:10 내선 안내가 사라진 것처럼 보인 원인 확인 — 로컬 내선 49건과 `/api/state` 응답은 정상. `🎯 수업 진행` 집중 모드가 📞 단추를 숨겨 접근할 수 없던 CSS를 고치고 ISSUE-042에 기록.
+- 2026-11-30 09:53 S8 (util-chrome-profiles) 시작 (브랜치 task/S8-util-chrome-profiles-quota-sync)
+- 2026-11-30 S8 진행 — `config.json`이 PC별 문서 폴더에 저장되어 다른 PC에 갱신 시각이 안 보이는 원인을 확인. OneDrive 공유 경로 선택과 기존 로컬 설정 최초 복사, 설정 문서·시험 추가. 경로 시험 3개와 관련 UI 시험 2개 통과. 전체 UI 실행은 종료 정리 중 Windows access violation, 카탈로그 검사는 기존 다른 스킬 SKILL.md 누락 4건으로 실패. 다음: 교사 PC에서 다른 PC와 값이 오가는지 확인.
+- 2026-11-30 S8 진행 — 현재 PC의 `문서`는 OneDrive 리디렉션이 아니고 기존 데이터는 로컬 문서 폴더의 `my-skills-data\util-chrome-profiles`에 있음을 확인. `pauses.json`도 같은 계정별 OneDrive 경로로 옮기고 기존 로컬 파일 최초 복사 적용. `test_config_path.py`·`test_usage_pause.py` 27개와 py_compile 통과. Windows UI 시험은 28개 통과 후 기존 Qt 창 정리 access violation으로 프로세스가 비정상 종료. 다음: 다른 PC에서 OneDrive 동기화와 표시 확인.
+- 2026-11-30 S8 진행 — 다른 PC의 기존 설정이 공유 설정 파일에 흡수되지 않고 무시될 수 있는 위험을 확인해, PC별 기존 파일을 남긴 채 로컬 전용 항목을 한 번 병합하고 같은 키 충돌은 공유본 우선으로 하는 안전 장치 추가. 한 번 병합한 뒤 공유본에서 지운 값이 다시 생기지 않는 시험 포함. `test_config_path.py`·`test_usage_pause.py` 28개와 구문 검사를 통과. 다음: PR 순서 조율 및 두 PC 실사용 확인.

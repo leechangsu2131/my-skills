@@ -17,11 +17,12 @@ import assistant_server as app  # noqa: E402
 class WorkspaceHttpTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self._saved = (app.load_config, app.fetch_schedule, app.DATA, app.ROSTER_PATH)
+        self._saved = (app.load_config, app.fetch_schedule, app.DATA, app.ROSTER_PATH, app._PHONE_SHARE)
         app.load_config = lambda: {"schedule_backend": "legacy", "periods": [{"no": 1, "start": "09:00", "end": "09:40"}]}
         app.fetch_schedule = lambda _cfg, day: ([{"period": 1, "subject": "국어", "title": day.isoformat()}], "fake")
         app.DATA = pathlib.Path(self._tmp.name)
         app.ROSTER_PATH = app.DATA / "roster.txt"
+        app._PHONE_SHARE = None
         app.ROSTER_PATH.write_text("학생A\n", encoding="utf-8")
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -29,7 +30,7 @@ class WorkspaceHttpTest(unittest.TestCase):
     def tearDown(self):
         self.server.shutdown()
         self.server.server_close()
-        app.load_config, app.fetch_schedule, app.DATA, app.ROSTER_PATH = self._saved
+        app.load_config, app.fetch_schedule, app.DATA, app.ROSTER_PATH, app._PHONE_SHARE = self._saved
         self._tmp.cleanup()
 
     def get(self, path):
@@ -93,6 +94,34 @@ class WorkspaceHttpTest(unittest.TestCase):
         status, payload = self.post("/api/attendance", {"date": "bad", "kind": "출석", "student_name": "학생A"})
         self.assertEqual(status, 400)
         self.assertIn("날짜", json.loads(payload.decode("utf-8"))["message"])
+
+    def test_phone_share_api_is_local_and_lists_received_photos(self):
+        class FakeShare:
+            def status(self):
+                return {"status": "success", "active": False}
+
+            def start(self):
+                return {"status": "success", "active": True, "url": "http://192.168.1.5:43210/phone", "code": "12345678"}
+
+            def stop(self):
+                return {"status": "success", "active": False, "stopped": True}
+
+        app._PHONE_SHARE = FakeShare()
+        status, payload = self.post("/api/phone-share/start", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(payload.decode("utf-8"))["code"], "12345678")
+
+        photo_root = app.DATA / "phone_photos" / "2026-11-30"
+        photo_root.mkdir(parents=True)
+        (photo_root / "120000_abcd123456.jpg").write_bytes(b"\xff\xd8\xfffake")
+        status, _, payload = self.get("/api/phone-photos?date=2026-11-30")
+        self.assertEqual(status, 200)
+        photo = json.loads(payload.decode("utf-8"))["items"][0]
+        self.assertNotIn("학생", photo["name"])
+        status, content_type, payload = self.get("/api/phone-photo?date=2026-11-30&name=" + photo["name"])
+        self.assertEqual(status, 200)
+        self.assertIn("image/jpeg", content_type)
+        self.assertEqual(payload, b"\xff\xd8\xfffake")
 
     def test_main_app_window_uses_the_full_primary_display(self):
         with mock.patch.object(app, "chrome_path", return_value="chrome.exe"), \

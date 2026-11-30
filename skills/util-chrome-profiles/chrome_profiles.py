@@ -3064,6 +3064,12 @@ class Manager(QMainWindow):
         self.render_box.setChecked(self.cfg.get("keep_rendering", True))
         self.render_box.toggled.connect(self.save)
         self.render_box.toggled.connect(lambda *_: self.update_render_hint(force=True))
+        self.startup_claude_box = QCheckBox("앱 시작 때 Claude 프로필 창 열기")
+        self.startup_claude_box.setToolTip(
+            "다음 실행부터 이미 열려 있는 프로필은 건드리지 않고, Claude를 쓰는 것으로 기억한 닫힌 프로필을 차례로 엽니다. "
+            "사용량 대기 중·스캔 제외 프로필은 건너뜁니다. 새 Chrome 창이 앞으로 올 수 있습니다. 기본은 끔.")
+        self.startup_claude_box.setChecked(self.cfg.get("startup_open_claude", False))
+        self.startup_claude_box.toggled.connect(self.save)
 
         self.work_spin = QDoubleSpinBox()
         self.work_spin.setRange(0, 24)
@@ -3107,9 +3113,13 @@ class Manager(QMainWindow):
         checks2.addWidget(self.unminimize_box)
         checks2.addWidget(self.render_box)
         checks2.addStretch()
+        checks3 = QHBoxLayout()
+        checks3.addWidget(self.startup_claude_box)
+        checks3.addStretch()
         checks.addStretch()
         box.addLayout(checks)
         box.addLayout(checks2)
+        box.addLayout(checks3)
         box.addWidget(help_text)
 
         # 오른쪽: 미리보기
@@ -3210,6 +3220,8 @@ class Manager(QMainWindow):
         self.monitor_timer = QTimer(self)
         self.monitor_timer.timeout.connect(self.monitor)
         self.monitor_timer.start(1000)
+        if self.startup_claude_box.isChecked():
+            QTimer.singleShot(3500, self.open_startup_claude_profiles)
 
     # ───── 그룹 / 프로필 트리 ─────
     def group_item(self, name: str) -> QTreeWidgetItem:
@@ -3517,7 +3529,8 @@ class Manager(QMainWindow):
                         peek_bg_claude=self.peek_bg_box.isChecked(),
                         maximize=self.max_box.isChecked(),
                         auto_click=self.click_box.isChecked(), auto_unminimize=self.unminimize_box.isChecked(),
-                        keep_rendering=self.render_box.isChecked())
+                        keep_rendering=self.render_box.isChecked(),
+                        startup_open_claude=self.startup_claude_box.isChecked())
         write_json_atomic(CONFIG, self.cfg_to_file())
 
     def add_group(self, *_):
@@ -3865,6 +3878,39 @@ class Manager(QMainWindow):
                 activate(prioritize_claude_hwnds(existing)[0])
             else:
                 self.launch_queue.append((folder, self.cfg["start_url"].get(folder, ""), True))
+        self.launch_next()
+
+    def startup_claude_targets(self, now_dt: datetime | None = None) -> list[tuple[str, str]]:
+        """앱 시작 때 열 Claude 프로필과 주소를 고른다. 기존 창·대기·제외 프로필은 빼고 계산만 한다."""
+        now_dt = now_dt or datetime.now()
+        open_keys = {st.get("key") for st in self.windows.values()} | {key for key, _url, _new in self.launch_queue}
+        claude_sids = set(self.cfg.get("claude_sids", []))
+        project_ids = self.cfg.get("project_ids", {})
+        last_urls = self.cfg.get("last_chat_urls", {})
+        excluded = set(self.cfg.get("claude_excluded", []))
+        targets = []
+        for key in self.profile_info:
+            if self.is_memo(key) or key in open_keys:
+                continue
+            sid = self.sid(key)
+            known_claude = sid in claude_sids or bool(project_ids.get(sid)) or bool(last_urls.get(sid))
+            if not known_claude or sid in excluded or self.is_hard_pause(key):
+                continue
+            resume = self.pause_of(key)
+            if resume and resume > now_dt:
+                continue
+            url = extract_chat_url(last_urls.get(sid)) or DEFAULT_GOTO_URL
+            targets.append((key, url))
+        return targets
+
+    def open_startup_claude_profiles(self):
+        """선택 설정을 켠 경우 Claude 계정의 닫힌 프로필 창을 순서대로 연다."""
+        targets = self.startup_claude_targets()
+        if not targets:
+            self.statusBar().showMessage("시작할 Claude 프로필 창이 없습니다 (열려 있음·대기 중·Claude 미사용 계정 제외).", 10000)
+            return
+        self.launch_queue.extend((key, url, True) for key, url in targets)
+        self.statusBar().showMessage(f"Claude 프로필 창 {len(targets)}개를 차례로 여는 중입니다…", 10000)
         self.launch_next()
 
     def open_project_start_mode(self, folders):

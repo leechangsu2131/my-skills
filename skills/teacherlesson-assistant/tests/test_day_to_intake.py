@@ -352,3 +352,26 @@ def test_cli_warns_about_daily_note_privacy(env, capsys):
     audio(data, "160000.webm")
     di.main(["--date", STAMP], transcriber=Fake({"160000.webm": [{"start": 1, "end": 2, "text": "말"}]}), data=data, intake_data=intake)
     assert "daily 노트" in capsys.readouterr().out
+
+
+def test_cli_does_not_say_already_added_when_there_is_nothing_to_add(env, capsys):
+    data, intake = env
+    split(data, AFTER)
+    audio(data, "160000.webm")
+    args = ["--date", STAMP, "--no-transcribe"]  # 받아쓴 글이 아직 없음
+    assert di.main(args, data=data, intake_data=intake) == 0
+    out = capsys.readouterr().out
+    assert "덧붙일 말이 없어요" in out and "이미 넣은" not in out
+    assert not (intake / "inbox" / f"{STAMP}.md").exists()
+
+
+def test_cli_says_already_added_on_the_second_run(env, capsys):
+    data, intake = env
+    split(data, AFTER)
+    audio(data, "160000.webm")
+    fake = Fake({"160000.webm": [{"start": 1, "end": 2, "text": "회의 정리"}]})
+    args = ["--date", STAMP]
+    di.main(args, transcriber=fake, data=data, intake_data=intake)
+    capsys.readouterr()
+    di.main(args, transcriber=fake, data=data, intake_data=intake)
+    assert "이미 넣은 구간" in capsys.readouterr().out

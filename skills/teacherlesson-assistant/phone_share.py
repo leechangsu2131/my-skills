@@ -300,7 +300,8 @@ def read_photo(photo_root, day: str, name: str) -> tuple[bytes, str]:
         day = date.fromisoformat(str(day)).isoformat()
     except (TypeError, ValueError) as exc:
         raise ValueError("날짜 형식이 잘못됐어요.") from exc
-    if not isinstance(name, str) or Path(name).name != name or Path(name).suffix.lower() not in {".jpg", ".png", ".webp", ".heic"}:
+    if (not isinstance(name, str) or "\\" in name or "/" in name or Path(name).name != name
+            or Path(name).suffix.lower() not in {".jpg", ".png", ".webp", ".heic"}):  # 역슬래시는 리눅스에서 경로 구분이 아니라서 따로 막음
         raise ValueError("사진 주소가 올바르지 않아요.")
     root = Path(photo_root).resolve()
     path = (root / day / name).resolve()

@@ -5,6 +5,7 @@
 - claude-web-yi2131@naver: 2026-11-29 22:43 S8(school-todo-kakao) PR 올림 — ISSUE-004: 옛 사본 schooltodo/test_core.py·루트 message.py 삭제, tests/ 64개 통과
 - claude-web-yi2131@naver: 2026-11-30 07:30 S8(classmanage-exam-graderV2) PR 올림 — aligner.py 시험 14개 추가, 변이 7중 5 잡음
 - claude-web-yi2131@naver: 2026-11-30 07:29 S8(teacherlesson-guide) 그만둠 — 어제 mapper 시험·CI 를 이미 합쳤고, 남은 것은 교사 PC 확인(ISSUE-003)·Tk 화면(app.py)뿐이라 코드로 할 일 없음
+- claude-web-yi2131@naver: 2026-11-29 22:42 S8(util-notebooklm) 그만둠 — 시험 78개 통과 확인, 앞 작업자 둘과 같은 결론(남은 건 교사 PC 에서 실제 NotebookLM·Gemini 확인뿐). PR 없음
 - 2026-11-25 19:29 T07 시작 (브랜치 task/T07-tests-storagemap)
 - 2026-11-25 19:31 T07 PR 올림 — skills/util-storagemap/tests/server_helpers.test.js (시험 51개: 통과 49·todo 2·실패 0, server.js 를 잠깐 바꿔 시험이 잡아내는지 확인 후 되돌림), 확인 필요 3건 ISSUES 기록
 - 2026-11-25 19:33 T08 시작 (브랜치 task/T08-tests-pdf-translator)
@@ -68,5 +69,6 @@
 - 2026-11-29 08:50 S2 PR 올림 — #203(T113)·#216(S4 문서) 검토 둘 다 🟢(`docs/reviews/task-PR203-216-t113-schedule-docs.md`): #203 시험 10개·변이 2곳 잡음·진짜 브라우저 6항목, #216 문서 주장 6가지를 코드로 확인
 - 2026-11-29 13:26 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-2)
 - 2026-11-29 22:42 S8 (school-todo-kakao) 시작 (브랜치 task/S8-school-todo-kakao-todo-kakao-tests)
+- 2026-11-29 22:42 S8 (util-notebooklm) 이어받음 (브랜치 task/S8-util-notebooklm-2, 앞 — claude-web-173: 2026-11-29 14:00 S8 (util-notebooklm) 그만둠 — 이어받아 확인: 열린 이슈가 모두 교사 PC 확인·묶음 밖 일뿐,)
 - 2026-11-30 07:28 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide)
 - 2026-11-30 07:29 S8 (classmanage-exam-graderV2) 시작 (브랜치 task/S8-classmanage-exam-graderv2-exam-grader)

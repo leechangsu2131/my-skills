@@ -47,3 +47,5 @@
 - 2026-11-30 11:25 Codex S8 코드 검토·합치기 끝 — task/S8-personal-daily-intake 통합, 교사 북마클릿 갱신 항목을 TEACHER_TODO 에 추가. test_intake 17 통과, 개인정보·카탈로그 통과. task/S8-teacherlesson-from-neis 는 같은 Node CI 가 main 에 있어 중복 제외; teacherlesson-schedule activity_log 삭제 건은 PC 백업 전 보류.
 - 2026-11-30 11:27 Codex 후속 검토 — teacherlesson-from-neis Node CI 는 main 에 이미 있어 중복 제외. teacherlesson-schedule S4 는 activity_log.json 삭제 전 교사 PC 백업 필요(TEACHER_TODO 에 추가).
 - 2026-11-30 claude-web-한멜 합치기 끝 — #257(수업 비서 녹음 재생·내보내기 시험 15개, 시험만) main 에 합침, 수업 비서 시험 972 통과. #251(util-chrome-profiles, 묶음 밖)은 안 합침
+- 2026-11-30 13:13 Codex T79 검토·완료 반영 및 T110·T112 원격 브랜치 정리 중
+- 2026-11-30 Codex T79·T110·T112 정리 끝 — T79 및 독립 검토 기록 main 병합(b921bb1 포함), TASKS 에 T79 완료·마지막 정리 날짜 반영. T79 시험 69 통과, build_catalog --check·개인정보 검사 통과. T110·T112 구현은 main 에 이미 반영되어 있었고, 예전 task/backup 브랜치 3개 끝은 archive 태그(T110 2개·T112 1개)로 보존한 뒤 task 브랜치 5개 삭제. 교사 PC Supabase 동작 확인은 TEACHER_TODO 에 남김.

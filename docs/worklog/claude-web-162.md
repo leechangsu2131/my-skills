@@ -76,3 +76,4 @@
 - 2026-11-29 13:23 S8 (workflow-hub-main) 시작 (브랜치 task/S8-workflow-hub-main-issues)
 - 2026-11-29 13:23 S8 (workflow-hub-main) PR 올림 — ISSUE-005 앞부분: index_file 이 같은 경로의 옛 조각을 지우고 새로 저장(파싱 실패하면 옛 것 유지). xfail 였던 시험을 통과 시험으로 바꾸고 2개 추가, 82 통과(변형 확인). 진짜 ChromaDB 는 확인 필요
 - 2026-11-30 11:00 S8 (teacherlesson-guide) 이어받음 (브랜치 task/S8-teacherlesson-guide, 앞 — claude-web-yi2131@naver: claude-web-yi2131@naver: 2026-11-30 07:29 S8(teacherlesson-guide) 그만둠 — 어제 mappe)
+- 2026-11-30 11:00 S8 (teacherlesson-guide) PR 올림 — 이미 🟢/시험 추가로 끝난 ISSUE-004·ISSUE-34 가 진행 중·백로그 절에 남아 있어 해결됨 절로 옮김(내용 그대로). 남은 ISSUE-002(저장소 기록의 지도서 PDF)는 사람 결정 필요, ISSUE-001·003 은 실제 PDF·Gemini 확인

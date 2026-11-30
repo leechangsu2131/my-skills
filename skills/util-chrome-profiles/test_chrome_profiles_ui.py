@@ -45,6 +45,16 @@ def _make_manager(tmp_path, monkeypatch):
     return mgr
 
 
+def test_write_json_atomic_creates_missing_shared_parent(tmp_path):
+    path = tmp_path / "OneDrive" / "95. 개인" / "my-skills-data" / "util-chrome-profiles" / "config.json"
+
+    cp.write_json_atomic(path, {"groups": [], "quota_pauses": {"codex": {}, "antigravity": {}}})
+
+    assert path.is_file()
+    assert cp.json.loads(path.read_text(encoding="utf-8"))["groups"] == []
+    assert not path.with_suffix(".json.tmp").exists()
+
+
 def test_goto_dialog_default_url(qapp):
     dlg_empty = cp.GotoDialog(None, "전체", [], "tab", True, True)
     assert dlg_empty.url.currentText() == cp.DEFAULT_GOTO_URL

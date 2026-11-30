@@ -322,7 +322,7 @@
 - **상태**: 📌 백로그
 - [x] 녹음 조각 하나가 저장 실패하면 그 뒤 webm 이 재생 안 될 수 있음(추정) → 순번 확인·재전송 — **고침(2026-11-26, T73)**: 서버(`save_audio`)는 순번이 건너뛰면 받지 않고 409 `code:"gap"` 과 `expected` 를 돌려주고, 같은 조각이 다시 오면 쓰지 않고 성공(`duplicate`)으로 답하며, 쓰다 실패하면 반쯤 쓴 조각을 되돌린다. 웹(`sendRecChunks`)은 서버가 받았다고 답할 때까지 조각을 들고 있다가 순번 순서로 다시 보내고, 수업을 마칠 때 못 보낸 조각이 있으면 알린다. 시험 `tests/test_save_audio.py`. **P2 보강(2026-11-30)**: `🎙 별도 녹음 창`으로 메인 비서 화면과 마이크 녹음을 분리했다. 메인 창 새로고침은 녹음 창을 건드리지 않는다. 전송 대기 조각은 브라우저 IndexedDB에 먼저 저장하고 서버 확인 뒤에만 임시 조각을 지운다. 서버는 조각 순번·해시도 세션 폴더에 저장해 재시작 뒤 중복 연결을 막는다. 기존 메모를 보존하며 녹음 파일을 수업 기록에 연결한다. 실제 마이크·서버 재시작 중 Chrome 동작은 교사 PC 확인 필요.
 - [ ] semester_rollover 백업은 표시값(get_all_values)이라 수식·체크박스 설정은 복원 불가
-- [ ] 새 스크립트(비서 서버, semester_rollover, splitter 추가분)에 자동 테스트 없음 — 2026-11-24 비서 서버·`supabase_schedule.py` 는 시험 추가(`test_assistant_server.py`, `test_supabase_schedule.py`), semester_rollover·splitter 는 아직
+- [x] 새 스크립트(비서 서버, semester_rollover, splitter 추가분)에 자동 테스트 없음 — **고침(2026-11-30, S8 확인)**: 비서 서버·`supabase_schedule.py` 는 `test_assistant_server.py`·`test_supabase_schedule.py`, semester_rollover 는 `teacherlesson-schedule/tests/test_semester_rollover.py`, splitter 는 `teacherlesson-guide/splitter/tests/`(`test_apply_annual_plan.py`·`test_split_by_lesson_headers.py`)·`download/tests/`. 실제 구글 시트·실제 PDF 로는 못 돌려 봄(확인 필요)
 - [ ] (옛 Google Sheets 진도 서버 기준) 진도 서버 `/api/catch-up` 에 잠금 없음 — 다른 요청이 겹치면 수업배치 전체 다시 쓰기가 덮일 수 있음(원래 있던 문제)
 - [ ] (옛 Google Sheets 기준) 완료로 바뀐 칸이 옛 계획 날짜를 그대로 가져 새로 배치된 칸과 같은 날·교시에 겹쳐 보일 수 있음(원래 있던 동작)
 - **관련 파일**: `assistant_server.py`, `teacherlesson-schedule/`

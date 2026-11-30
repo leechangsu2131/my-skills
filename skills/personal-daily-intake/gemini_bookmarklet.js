@@ -32,17 +32,6 @@
   var ymd = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate());
   var title = document.title.replace(/\s*[-|]\s*Gemini.*$/i, "").trim() || "gemini";
   var safe = title.replace(/[\\/:*?"<>|#\s]+/g, "_").slice(0, 40);
-  var save = function (name, text, type) {
-    var a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type: type }));
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-  };
-  save("gemini-" + ymd + "-" + safe + ".json", JSON.stringify({
-    source: "gemini", url: location.href, title: title, exported: now.toISOString(), turns: turns
-  }, null, 1), "application/json");
   var md = "";
   var last = rs[rs.length - 1];
   if (last) {
@@ -53,9 +42,22 @@
       if (at !== -1) { md = t.slice(at).trim() + "\n"; }
     }
   }
+  // 파일 이름의 날짜: 정리본의 date: 가 있으면 그 날짜(대화한 날), 없으면 내려받는 오늘
+  var dm = md.match(/date:\s*(\d{4}-\d{2}-\d{2})/);
+  var fileYmd = dm ? dm[1] : ymd;
+  var save = function (name, text, type) {
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: type }));
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  };
+  save("gemini-" + fileYmd + "-" + safe + ".json", JSON.stringify({
+    source: "gemini", url: location.href, title: title, exported: now.toISOString(), turns: turns
+  }, null, 1), "application/json");
   if (md) {
-    var d = (md.match(/date:\s*(\d{4}-\d{2}-\d{2})/) || [0, ymd])[1];
-    setTimeout(function () { save("하루기록-" + d + ".md", md, "text/markdown"); }, 400);
+    setTimeout(function () { save("하루기록-" + fileYmd + ".md", md, "text/markdown"); }, 400);
   }
   alert("내보냄: 대화 " + turns.length + "개" + (md ? " + 하루 기록 정리본" : " (하루 기록 정리본은 없음)"));
 })();

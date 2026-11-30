@@ -72,6 +72,7 @@ PROGRESS_ACTIONS = {"done", "extend", "push", "catch-up", "replace-subject"}
 _lock = threading.Lock()
 # 녹음 조각 순번 기록: 파일 경로 → {"next": 다음에 받을 순번, "hashes": 조각마다 sha1(재전송 구분용)}.
 _REC_STATE: dict[str, dict] = {}
+_PHONE_SHARE = None
 
 
 # ──────────────────────────── 설정 ────────────────────────────
@@ -1010,6 +1011,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(attendance.get(DATA / "attendance", ROSTER_PATH, day))
             except ValueError as exc:
                 return self._json({"status": "error", "message": str(exc)}, 400)
+        if url.path == "/api/phone-share":
+            return self._json(phone_share_status())
+        if url.path == "/api/phone-photos":
+            try:
+                import phone_share
+                day = date.fromisoformat(q.get("date", [date.today().isoformat()])[0]).isoformat()
+                return self._json({"status": "success", "date": day,
+                                   "items": phone_share.list_photos(DATA / "phone_photos", day)})
+            except ValueError as exc:
+                return self._json({"status": "error", "message": str(exc)}, 400)
+        if url.path == "/api/phone-photo":
+            try:
+                import phone_share
+                raw, mime = phone_share.read_photo(DATA / "phone_photos", q.get("date", [""])[0], q.get("name", [""])[0])
+                return self._send(200, raw, mime)
+            except FileNotFoundError as exc:
+                return self._json({"status": "error", "message": str(exc)}, 404)
+            except ValueError as exc:
+                return self._json({"status": "error", "message": str(exc)}, 400)
         if url.path == "/api/state":
             try:
                 day = date.fromisoformat(q.get("date", [date.today().isoformat()])[0])
@@ -1106,6 +1126,15 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/attendance":
                 import attendance
                 return self._json(attendance.add(DATA / "attendance", ROSTER_PATH, body))
+            if url.path == "/api/phone-share/start":
+                try:
+                    return self._json(phone_share_service().start())
+                except (ValueError, RuntimeError) as exc:
+                    return self._json({"status": "error", "message": str(exc)}, 400)
+                except OSError:
+                    return self._json({"status": "error", "message": "사진 받기 서버를 열지 못했어요. 포트나 네트워크 설정을 확인해 주세요."}, 503)
+            if url.path == "/api/phone-share/stop":
+                return self._json(phone_share_stop())
             if url.path == "/api/agenda/add":  # confirm: true 일 때만 시트에 쓴다
                 return self._json(schedule_panel.PANEL.quick(body, date.today()))
             if url.path == "/api/flow":
@@ -1135,6 +1164,23 @@ def day_cleanup_list() -> dict:
         return {"status": "success", "candidates": day_cleanup.candidates(DATA)}
     except day_cleanup.CleanupError as exc:
         raise RuntimeError(str(exc)) from exc
+
+
+def phone_share_service():
+    """Create the isolated LAN listener only after the teacher presses the start button."""
+    global _PHONE_SHARE
+    if _PHONE_SHARE is None:
+        import phone_share
+        _PHONE_SHARE = phone_share.PhotoShareService(DATA / "phone_photos")
+    return _PHONE_SHARE
+
+
+def phone_share_status() -> dict:
+    return _PHONE_SHARE.status() if _PHONE_SHARE is not None else {"status": "success", "active": False}
+
+
+def phone_share_stop() -> dict:
+    return _PHONE_SHARE.stop() if _PHONE_SHARE is not None else {"status": "success", "active": False, "stopped": False}
 
 
 def day_cleanup_post(action: str, body: dict) -> dict:
@@ -1583,6 +1629,8 @@ def main() -> None:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        phone_share_stop()
 
 
 if __name__ == "__main__":

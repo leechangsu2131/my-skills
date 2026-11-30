@@ -198,6 +198,21 @@ body:not(.focus-mode) main.workspace-mode #workspacePanel { display: block; widt
 .attendance-row span { margin-top: 3px; color: #879089; font-size: 11px; }
 .attendance-row p { grid-column: 1 / -1; margin: 2px 0 0; color: #66736a; font-size: 13px; }
 .attendance-kind { padding: 5px 9px; border-radius: 999px; background: var(--workspace-green-soft); color: var(--workspace-green-dark); font-size: 11px; white-space: nowrap; }
+.photo-share-card { margin-bottom: 14px; }
+.photo-share-active { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; }
+.photo-code-block { display: grid; gap: 5px; min-width: 0; padding: 12px; border: 1px solid #e7ece8; border-radius: 10px; background: #f8faf8; }
+.photo-code-block span { color: #78827b; font-size: 11px; }
+.photo-code-block strong { overflow-wrap: anywhere; color: #28352d; font-size: 14px; }
+.photo-share-code { color: var(--workspace-green-dark) !important; font-size: 24px !important; letter-spacing: .14em; }
+.photo-share-actions { display: flex; grid-column: 1 / -1; gap: 8px; }
+.photo-share-actions button { min-height: 40px; }
+.photo-stop { border-color: #ead1cd; color: #a1493d; }
+.photo-help { grid-column: 1 / -1; margin: 2px 0 0; color: #78827b; font-size: 12px; line-height: 1.6; }
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+.photo-item { min-width: 0; overflow: hidden; border: 1px solid #e8ece8; border-radius: 11px; color: inherit; text-decoration: none; }
+.photo-preview { display: grid; height: 150px; place-items: center; background: #f3f5f3; color: #69766e; font-size: 13px; }
+.photo-preview img { width: 100%; height: 100%; object-fit: cover; }
+.photo-meta { display: block; padding: 8px; overflow: hidden; color: #778078; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 
 body.focus-mode #workspaceNav { display: none; }
 html:fullscreen body { min-height: 100vh; overflow: auto; }
@@ -224,6 +239,11 @@ html:fullscreen body { min-height: 100vh; overflow: auto; }
   .attendance-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .attendance-note-field { grid-column: 1 / -1; }
   .attendance-submit { grid-column: 1 / -1; }
+  .photo-share-active { grid-template-columns: minmax(0, 1fr); }
+  .photo-share-actions { flex-wrap: wrap; }
+  .photo-share-actions button { flex: 1; }
+  .photo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .photo-preview { height: 130px; }
   .workspace-month-layout { grid-template-columns: minmax(0, 1fr); }
   .workspace-day-detail { position: static; }
   .workspace-calendar-grid { gap: 3px; }

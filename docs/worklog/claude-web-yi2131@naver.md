@@ -79,3 +79,4 @@
 - claude-web-yi2131@naver: 2026-11-30 07:30 S8(classmanage-exam-graderV2) PR 올림 — aligner.py 시험 14개 추가, 변이 7중 5 잡음
 - 2026-11-30 11:00 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake)
 - claude-web-yi2131@naver: 2026-11-30 11:01 S8(personal-daily-intake) PR 올림 — ISSUE-006 북마클릿 json 이름에 정리본 날짜 사용, 시험 2개(옛 코드에선 실패)
+- 2026-11-30 12:03 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-2)

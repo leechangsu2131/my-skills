@@ -63,5 +63,39 @@ def test_recommend_actions(tmp_path, monkeypatch):
         monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
         mgr.run_recommended(targets=[101, 102, 103])
         assert called == [("continue", [102]), ("new", [101, 103])]
+
+        # only_actions=("continue",) 로 부르면 '이어서' 창(102)만 실행하고 '새로' 창(101, 103)은 건드리지 않음
+        called.clear()
+        mgr.run_recommended(targets=[101, 102, 103], only_actions=("continue",))
+        assert called == [("continue", [102])]
+    finally:
+        mgr.close()
+
+
+def test_is_asking_reply_and_continue_in_chat(tmp_path, monkeypatch):
+    """선택지 문구/'사용자가 결정하거나 해줄 일:' 감지 + 이미 /chat/ 창이면 프로젝트 이동 없이 바로 이어서 진행."""
+    import chrome_profiles as cp
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from test_chrome_profiles_ui import _make_manager
+    assert cp.is_asking_reply("아래 중 하나를 선택해 주세요.\n1. A안\n2. B안") is True
+    assert cp.is_asking_reply("진행 완료.\n사용자가 결정하거나 해줄 일: 1. 설정 확인") is True
+    assert cp.is_asking_reply("진행 완료.\n사용자가 결정하거나 해줄 일: 없음") is False
+
+    app = QApplication.instance() or QApplication([])
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows[201] = {"folder": "Profile 1", "key": "Profile 1", "aumid": "", "item": None}
+        monkeypatch.setattr(cp, "page_url", lambda h: "https://claude.ai/chat/existing-chat")
+        monkeypatch.setattr(cp, "dismiss_popups", lambda h: [])
+        monkeypatch.setattr(cp, "is_streaming", lambda h: False)
+        monkeypatch.setattr(cp, "auto_click_once", lambda h, names: None)
+        monkeypatch.setattr(cp, "find_input", lambda h: ("dummy_ctrl",))
+        sent = []
+        monkeypatch.setattr(cp, "type_and_send", lambda h, ctrl, txt: sent.append((h, txt)) or True)
+        monkeypatch.setattr(mgr, "reach_project", lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not navigate")))
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+        monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+        mgr.run_group_mode("continue", targets=[201], quiet=True)
+        assert sent == [(201, "다음")]
     finally:
         mgr.close()

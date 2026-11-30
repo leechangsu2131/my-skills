@@ -30,15 +30,17 @@ python app.py
    - **단원 단위만 분할**: 단원별로 나눕니다.
    - **차시/세부 제재까지 분할**: 차시나 세부 제재까지 더 작게 나눕니다.
 4. 같은 이름의 결과 폴더가 이미 있을 때 처리 방법을 고릅니다.
-   - 기존 폴더를 지우고 새로 만들기
+   - 기존 폴더를 지우고 새로 만들기 (**화면의 기본 선택**)
    - (1)처럼 번호를 붙인 새 폴더 만들기
+
+   > ⚠ 기본 선택대로 **분할 저장**을 누르면, 같은 이름의 결과 폴더가 이미 있을 때 그 폴더 **전체가 지워집니다**(이전 `groups.json`·`pdf_splits/` 포함). 남겨 두려면 두 번째 항목을 고르세요. **미리보기**는 폴더를 지우지 않습니다.
 5. 이전 분석 결과를 다시 쓸지 정합니다. 기본값은 매번 PDF를 새로 분석하는 것입니다.
 6. **미리보기**를 눌러 분할 범위와 제목을 확인합니다.
 7. 확인이 끝나면 **분할 저장**을 누릅니다.
 
 ## 명령어로 나누기
 
-먼저 결과만 살펴보려면 --dry-run을 사용합니다. 이때 분할 PDF는 저장하지 않습니다.
+먼저 결과만 살펴보려면 --dry-run을 사용합니다. 이때 분할 PDF는 저장하지 않고 `groups.json`만 씁니다. `--dry-run`과 `--save`를 둘 다 쓰지 않으면 `--dry-run`처럼 동작합니다. `--out-dir`을 정하지 않으면 `output` 폴더를 씁니다.
 
 ```bash
 python scripts/split_subunits_from_plan_table.py --pdf "teacher-guide.pdf" --out-dir "output" --dry-run
@@ -87,7 +89,7 @@ python scripts/split_subunits_from_plan_table.py --pdf "teacher-guide.pdf" --out
 | --scan-pages | 목차나 차시 계획표를 찾기 위해 앞쪽에서 살펴볼 쪽 수입니다. |
 | --page-offset | 자동으로 맞춘 쪽 번호에 더하거나 뺄 값을 지정합니다. |
 | --z-col | 지도 계획표에서 지도서 쪽 번호가 있는 열을 직접 지정합니다. |
-| --existing-run-dir | 같은 이름의 결과 폴더 처리 방법: reuse, replace, suffix |
+| --existing-run-dir | 같은 이름의 결과 폴더 처리 방법. **명령줄 기본값은 reuse**(그 폴더를 그대로 두고 그 안에 씀). replace는 기존 결과 폴더 **전체를 지우고** 새로 만들고, suffix는 (1), (2)를 붙인 새 폴더를 만듭니다. 화면(`app.py`)의 기본 선택은 replace입니다. |
 | --use-cache | output/.cache에 저장된 이전 구조 분석 결과를 다시 씁니다. |
 
 PDF가 단원 페이지부터 바로 시작하고 '단원 개관', '제재 개관' 같은 제목으로 단원이 구분되어 있으면 --strategy overview가 도움이 됩니다.

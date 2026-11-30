@@ -517,6 +517,168 @@ class CatchUpTest(FakeServerCase):
         self.assertEqual([self.slot(s)["slot_date"] for s in ("sB", "sC", "sD")],
                          ["2026-11-25", "2026-11-30", "2026-12-02"])
 
+    # ---- 뒤 차시 밀기 (T79, ISSUE-033 남은 점, 교사 결정 2026-11-26) ----
+    def where(self, *ids):
+        return [(self.slot(i)["slot_date"], self.slot(i)["slot_period"], self.slot(i)["slot_order"], self.slot(i)["status"]) for i in ids]
+
+    def test_push_rest_moves_the_displaced_lessons_to_the_next_cells(self):
+        """L1 이 11/23(지난 칸)에 예정인데 11/25 로 따라잡으면, 11/25 의 L2 부터 뒤 차시가 한 칸씩 밀리고 맨 끝은 새 날짜로 간다."""
+        res = self.catch_up("lesson-0001", "2026-11-25", push_rest=True)
+        self.assertEqual((res["status"], res["completed"], res["pushed"]), ("success", 0, 3))
+        self.assertEqual(self.where("sA"), [("2026-11-25", 4, 1, "planned")])
+        self.assertEqual(self.slot("sA")["source"], "manual_catch_up")
+        self.assertEqual(self.where("sB", "sC", "sD"),
+                         [("2026-11-30", 4, 1, "planned"), ("2026-12-02", 4, 1, "planned"), ("2026-12-04", 4, 1, "planned")])
+        self.assertIn("한 칸씩 밀었어요", res["message"])
+        self.assertEqual(self.slot("sK")["slot_date"], "2026-11-24")   # 다른 과목은 그대로
+
+    def test_push_rest_keeps_the_last_positive_gap_when_slots_share_a_day(self):
+        """마지막 두 슬롯 날짜가 같아도 0일 간격이 새 날짜 계산을 덮지 않는다."""
+        self.db.tables["lesson_slots"].append({
+            "id": "sE", "lesson_id": "L5", "slot_date": "2026-12-02", "slot_period": 5,
+            "slot_order": 1, "status": "planned", "source": "progress_sync", "memo": None,
+        })
+        res = self.catch_up("lesson-0001", "2026-11-25", push_rest=True)
+        self.assertEqual((res["status"], res["pushed"]), ("success", 4))
+        self.assertEqual(
+            (self.slot("sE")["slot_date"], self.slot("sE")["slot_period"]),
+            ("2026-12-04", 5),
+        )
+    def test_push_rest_uses_the_vacated_cell_of_the_chosen_lesson(self):
+        """고른 L1 이 원래 더 뒤 칸(12/04)에 있었다면 그 빈 자리까지만 밀고 새 날짜는 만들지 않는다."""
+        self.slot("sA")["slot_date"] = "2026-12-04"
+        self.db.tables["lesson_slots"].append({"id": "sE", "lesson_id": "L5", "slot_date": "2026-12-09", "slot_period": 4,
+                                                "slot_order": 1, "status": "planned", "source": "progress_sync", "memo": None})
+        res = self.catch_up("lesson-0001", "2026-11-25", push_rest=True)
+        self.assertEqual((res["status"], res["pushed"]), ("success", 3))
+        self.assertEqual(self.where("sE"), [("2026-12-09", 4, 1, "planned")])   # 빈 자리 뒤의 차시는 건드리지 않음
+        self.assertEqual(self.where("sA", "sB", "sC", "sD"),
+                         [("2026-11-25", 4, 1, "planned"), ("2026-11-30", 4, 1, "planned"),
+                          ("2026-12-02", 4, 1, "planned"), ("2026-12-04", 4, 1, "planned")])
+        self.assertEqual(len([x for x in self.db.tables["lesson_slots"] if x["lesson_id"] != "L9"]), 5)
+
+    def test_default_keeps_the_old_behaviour_and_push_rest_false_strings_do_too(self):
+        for extra in ({}, {"push_rest": False}, {"push_rest": "false"}, {"push_rest": 0}):
+            self.setUp()
+            res = self.catch_up("lesson-0001", "2026-11-25", **extra)
+            self.assertEqual(res["pushed"], 0, extra)
+            self.assertEqual(self.where("sB", "sC", "sD"),
+                             [("2026-11-25", 4, 1, "planned"), ("2026-11-30", 4, 1, "planned"), ("2026-12-02", 4, 1, "planned")], extra)
+            self.assertNotIn("한 칸씩 밀었어요", res["message"])
+
+    def test_push_rest_when_the_day_has_no_cell_uses_the_next_planned_cell(self):
+        """12/01 에 수학 칸이 없으면 12/02 의 첫 예정 칸으로 가고, 거기 있던 L4 가 밀려 맨 끝 새 날짜(12/04)로 간다."""
+        res = self.catch_up("lesson-0001", "2026-12-01", push_rest=True)
+        self.assertEqual((res["status"], res["pushed"]), ("success", 1))
+        self.assertEqual(self.where("sA", "sD"), [("2026-12-02", 4, 1, "planned"), ("2026-12-04", 4, 1, "planned")])
+        self.assertEqual(self.where("sB", "sC"), [("2026-11-25", 4, 1, "planned"), ("2026-11-30", 4, 1, "planned")])
+
+    def test_push_rest_leaves_completed_lessons_and_completes_earlier_ones_first(self):
+        """L3 를 11/25 로 따라잡으면 앞 L1·L2 는 완료되고, 그 칸에서 밀려날 예정 차시가 없다."""
+        res = self.catch_up("lesson-0003", "2026-11-25", push_rest=True)
+        self.assertEqual((res["status"], res["completed"], res["pushed"]), ("success", 2, 0))
+        self.assertEqual(self.where("sA", "sB"), [("2026-11-23", 4, 1, "done"), ("2026-11-25", 4, 1, "done")])
+        self.assertEqual(self.where("sC", "sD"), [("2026-11-25", 4, 2, "planned"), ("2026-12-02", 4, 1, "planned")])
+
+    def test_push_rest_with_a_done_lesson_in_the_cell_does_not_shift_later_days(self):
+        """오늘 칸에 완료된 차시만 있으면 밀려날 차시가 없으니 뒤 차시들은 그대로다."""
+        self.slot("sB")["status"] = "done"
+        res = self.catch_up("lesson-0001", "2026-11-25", push_rest=True)
+        self.assertEqual(res["pushed"], 0)
+        self.assertEqual(self.where("sC", "sD"), [("2026-11-30", 4, 1, "planned"), ("2026-12-02", 4, 1, "planned")])
+        self.assertEqual(self.where("sB"), [("2026-11-25", 4, 1, "done")])
+
+    def test_push_rest_for_an_unscheduled_lesson_has_nothing_to_push(self):
+        res = self.catch_up("lesson-0005", "2026-11-23", push_rest=True)
+        self.assertEqual((res["status"], res["pushed"]), ("success", 0))
+
+    def test_push_then_completing_the_chosen_lesson_shows_the_next_lesson_the_next_day(self):
+        """원래 문제(ISSUE-033 남은 점): L1 을 마친 뒤 L2 가 지난 날에 '예정'으로 남지 않고 다음 수업일에 나온다."""
+        self.catch_up("lesson-0001", "2026-11-25", push_rest=True)
+        sm.progress("done", {"subject": "수학", "record_key": "lesson-0001", "target_date": "2026-11-25"})
+        self.assertEqual([r["record_key"] for r in sm.day_schedule(date(2026, 11, 25)) if r["subject"] == "수학"], ["lesson-0001"])
+        self.assertEqual([r["record_key"] for r in sm.day_schedule(date(2026, 11, 30)) if r["subject"] == "수학"], ["lesson-0002"])
+        self.assertEqual([x["id"] for x in self.db.tables["lesson_slots"] if x["status"] == "planned" and x["slot_date"] < "2026-11-30"
+                          and x["lesson_id"] != "L9"], [])
+
+    def test_push_failure_stops_before_completing_anything(self):
+        self.db.fail[("PATCH", "lesson_slots")] = 500
+        with self.assertRaises(RuntimeError):
+            self.catch_up("lesson-0001", "2026-11-25", push_rest=True)
+
+    def test_partial_push_failure_is_rolled_back_so_retry_is_safe(self):
+        """밀다가 한 슬롯만 실패해도(검토 지적) 밀었던 슬롯은 원래 자리로 돌아가고, 다시 눌러도 같은 결과가 나온다."""
+        before = self.where("sA", "sB", "sC", "sD")
+        real = sm._patch
+        calls = {"n": 0}
+
+        def flaky(table, row_id, payload):
+            if row_id == "sC" and payload.get("slot_date") == "2026-12-02":   # 밀기 중 sC 만 실패(되돌리기는 통과)
+                calls["n"] += 1
+                raise RuntimeError("일시 실패")
+            return real(table, row_id, payload)
+        with mock.patch.object(sm, "_patch", flaky):
+            with self.assertRaises(RuntimeError) as ctx:
+                self.catch_up("lesson-0001", "2026-11-25", push_rest=True)
+        self.assertIn("되돌렸어요", str(ctx.exception))
+        self.assertEqual(self.where("sA", "sB", "sC", "sD"), before)      # 겹침·빈 칸 없이 그대로
+        again = self.catch_up("lesson-0001", "2026-11-25", push_rest=True)   # 재시도
+        self.assertEqual((again["status"], again["pushed"]), ("success", 3))
+        self.assertEqual(self.where("sA", "sB", "sC", "sD"),
+                         [("2026-11-25", 4, 1, "planned"), ("2026-11-30", 4, 1, "planned"),
+                          ("2026-12-02", 4, 1, "planned"), ("2026-12-04", 4, 1, "planned")])
+
+    def test_failure_after_the_push_also_rolls_the_push_back(self):
+        before = self.where("sB", "sC", "sD")
+        real = sm._patch
+
+        def flaky(table, row_id, payload):
+            if row_id == "sA" and payload.get("source") == "manual_catch_up":   # 고른 차시 이동에서 실패
+                raise RuntimeError("대상 이동 실패")
+            return real(table, row_id, payload)
+        with mock.patch.object(sm, "_patch", flaky):
+            with self.assertRaises(RuntimeError):
+                self.catch_up("lesson-0001", "2026-11-25", push_rest=True)
+        self.assertEqual(self.where("sB", "sC", "sD"), before)
+
+    def test_failure_after_earlier_completion_warns_that_it_may_remain(self):
+        real = sm._patch
+
+        def fail_target_after_earlier_is_done(table, row_id, payload):
+            if row_id == "sB" and payload.get("source") == "manual_catch_up":
+                raise RuntimeError("대상 이동 실패")
+            return real(table, row_id, payload)
+
+        with mock.patch.object(sm, "_patch", fail_target_after_earlier_is_done):
+            with self.assertRaises(RuntimeError) as ctx:
+                self.catch_up("lesson-0002", "2026-11-30", push_rest=True)
+
+        self.assertIn("앞 차시 완료 표시는 일부 반영됐을 수 있어요", str(ctx.exception))
+        self.assertEqual(self.slot("sA")["status"], "done")
+        self.assertEqual(
+            self.where("sC", "sD"),
+            [("2026-11-30", 4, 1, "planned"), ("2026-12-02", 4, 1, "planned")],
+        )
+    def test_failed_rollback_is_reported_with_a_check_message(self):
+        real = sm._patch
+
+        def broken(table, row_id, payload):
+            if row_id in ("sC", "sD") and payload.get("slot_date") in ("2026-12-02", "2026-12-04", "2026-11-30") and row_id == "sC":
+                raise RuntimeError("계속 실패")    # sC 는 밀기도 되돌리기도 실패
+            return real(table, row_id, payload)
+        with mock.patch.object(sm, "_patch", broken):
+            with self.assertRaises(RuntimeError) as ctx:
+                self.catch_up("lesson-0001", "2026-11-25", push_rest=True)
+        self.assertIn("되돌리기도 실패", str(ctx.exception))
+
+    def test_slot_without_a_date_does_not_break_pushing(self):
+        """과목 바꾸기가 만드는 '날짜 없는 예정 슬롯'이 있어도 밀기는 그것을 건드리지 않고 동작한다."""
+        self.db.tables["lesson_slots"].append({"id": "sN", "lesson_id": "L5", "slot_date": None, "slot_period": None,
+                                                "slot_order": 1, "status": "planned", "source": "replace_subject", "memo": None})
+        res = self.catch_up("lesson-0001", "2026-11-25", push_rest=True)
+        self.assertEqual((res["status"], res["pushed"]), ("success", 3))
+        self.assertEqual((self.slot("sN")["slot_date"], self.slot("sN")["status"]), (None, "planned"))
+
     def test_catch_up_unscheduled_lesson_gets_a_new_slot_on_the_requested_day(self):
         res = self.catch_up("lesson-0005", "2026-11-23")
         self.assertEqual((res["status"], res["completed"]), ("success", 4))     # L1~L4 가 모두 앞 차시

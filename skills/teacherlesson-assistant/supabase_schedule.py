@@ -195,6 +195,55 @@ def day_schedule(day: date) -> list[dict]:
     return sorted(selected, key=lambda x: x["period"] or 99)
 
 
+def schedule_range(start: date, end: date) -> dict[str, list[dict]]:
+    """Read only lesson slots in a bounded date range, grouped by date."""
+    if end < start or (end - start).days > 41:
+        raise ValueError("시간표 조회 범위는 42일 안이어야 합니다.")
+    slots = _get(SLOTS, **{
+        "and": f"(slot_date.gte.{start.isoformat()},slot_date.lte.{end.isoformat()})",
+        "order": "slot_date,slot_period,slot_order", "select": LESSON_REL,
+    })
+    lessons = _get(LESSONS, order="sort_order", select="id,subject_id,unit_id,lesson_number,title,sort_order")
+    display_labels = lesson_display_labels(lessons)
+    by_day: dict[str, dict[object, dict]] = {}
+    for slot in slots:
+        day_key = str(slot.get("slot_date") or "")
+        lesson = slot.get("lesson") or {}
+        if not day_key or not lesson:
+            continue
+        subject = lesson.get("subject") or {}
+        unit = lesson.get("unit") or {}
+        label = display_labels.get(lesson.get("id"), {})
+        row = {
+            "period": _period(slot.get("slot_period")), "subject": subject.get("name", ""),
+            "unit": unit.get("name", ""), "lesson": label.get("lesson", str(lesson.get("lesson_number") or "")),
+            "lesson_part": label.get("lesson_part", ""), "title": lesson.get("title") or "",
+            "record_key": lesson.get("legacy_lesson_id") or "", "slot_id": slot.get("id"),
+            "status": slot.get("status", "planned"), "_lesson_sort": int(lesson.get("sort_order") or 0),
+            "_slot_order": slot.get("slot_order") or 0,
+            "_manual_catch_up": slot.get("source") == "manual_catch_up" and slot.get("status", "planned") == "planned",
+        }
+        key = row["period"] if row["period"] is not None else row["slot_id"]
+        previous = by_day.setdefault(day_key, {}).get(key)
+        def rank(item):
+            manual = item["_manual_catch_up"]
+            return (item["status"] != "planned", not manual,
+                    -item["_slot_order"] if manual else 0, -item["_lesson_sort"], -item["_slot_order"])
+        if previous is None or rank(row) < rank(previous):
+            by_day[day_key][key] = row
+
+    out: dict[str, list[dict]] = {}
+    for offset in range((end - start).days + 1):
+        day_key = (start + timedelta(days=offset)).isoformat()
+        rows = list(by_day.get(day_key, {}).values())
+        for row in rows:
+            row.pop("_lesson_sort", None)
+            row.pop("_slot_order", None)
+            row.pop("_manual_catch_up", None)
+        out[day_key] = sorted(rows, key=lambda item: item["period"] or 99)
+    return out
+
+
 OVERDUE_DAYS_BACK = 14     # 오늘 앞 며칠까지 '지난 미완료 차시'를 찾을지(그보다 오래된 것은 알림에 안 뜸)
 OVERDUE_LIMIT = 30
 

@@ -1,0 +1,33 @@
+#workspacePanel .lounge-login,
+#workspacePanel .lounge-setup { max-width: 760px; margin: 36px auto; text-align: center; }
+#workspacePanel .lounge-login h2,
+#workspacePanel .lounge-setup h2 { margin: 0 0 10px; }
+#workspacePanel .lounge-login > p,
+#workspacePanel .lounge-setup > p { color: #6f7b72; line-height: 1.65; }
+#workspacePanel .lounge-login-icon { display: grid; width: 62px; height: 62px; margin: 0 auto 14px; place-items: center; border-radius: 50%; background: var(--workspace-green-soft); font-size: 30px; }
+#workspacePanel .lounge-login .workspace-primary { min-width: 240px; margin: 10px auto 0; }
+#workspacePanel .lounge-heading-actions { display: flex; align-items: center; gap: 8px; }
+#workspacePanel .lounge-chat-card { max-width: 1040px; margin: 0 auto; }
+#workspacePanel .lounge-retention { display: block; margin-top: 5px; color: #78827b; font-size: 12px; }
+#workspacePanel .lounge-messages { display: flex; min-height: 320px; max-height: min(62vh, 680px); flex-direction: column; gap: 10px; overflow-y: auto; padding: 16px; border: 1px solid #e5ebe6; border-radius: 14px; background: #f7f9f7; }
+#workspacePanel .lounge-empty { align-self: center; margin: auto; color: #839087; }
+#workspacePanel .lounge-message { max-width: min(78%, 680px); align-self: flex-start; padding: 10px 13px; border: 1px solid #e3e9e4; border-radius: 13px 13px 13px 3px; background: #fff; box-shadow: 0 1px 3px rgba(25, 50, 33, .05); }
+#workspacePanel .lounge-message.own { align-self: flex-end; border-color: #c8e3d2; border-radius: 13px 13px 3px 13px; background: #eaf5ee; }
+#workspacePanel .lounge-message-head { display: flex; align-items: baseline; gap: 10px; }
+#workspacePanel .lounge-message-head b { color: var(--workspace-green-dark); font-size: 12px; }
+#workspacePanel .lounge-message-head time { color: #929b94; font-size: 10px; }
+#workspacePanel .lounge-message p { margin: 5px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.55; }
+#workspacePanel .lounge-compose { display: grid; gap: 8px; margin-top: 12px; }
+#workspacePanel .lounge-compose textarea { width: 100%; min-height: 72px; resize: vertical; padding: 12px; border: 1px solid #d9e1db; border-radius: 11px; background: #fff; color: #26332a; font: inherit; line-height: 1.5; }
+#workspacePanel .lounge-compose textarea:focus { outline: 2px solid #8fc6a4; outline-offset: 1px; }
+#workspacePanel .lounge-compose-footer { display: flex; align-items: center; gap: 10px; color: #87928a; font-size: 12px; }
+#workspacePanel .lounge-compose-footer .lounge-status { flex: 1; }
+#workspacePanel .lounge-status.is-error { color: #a1493d; }
+#workspacePanel .lounge-error-actions { display: flex; justify-content: center; gap: 8px; margin: 14px 0; }
+#workspacePanel .lounge-setup-link { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; color: var(--workspace-green-dark); }
+@media (max-width: 650px) {
+  #workspacePanel .lounge-heading-actions { align-items: flex-end; flex-direction: column; }
+  #workspacePanel .lounge-message { max-width: 92%; }
+  #workspacePanel .lounge-messages { min-height: 260px; max-height: 58vh; padding: 10px; }
+  #workspacePanel .lounge-compose-footer { flex-wrap: wrap; }
+}

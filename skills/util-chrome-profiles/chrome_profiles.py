@@ -30,6 +30,7 @@ sys.path.insert(0, str(next(p / "_shared" for p in pathlib.Path(__file__).resolv
                             if (p / "_shared" / "skill_env.py").is_file())))
 from skill_env import data_dir, load_env  # noqa: E402
 from config_path import config_path  # noqa: E402
+import diagnostic_log as diag_log  # noqa: E402
 
 import win32api  # noqa: E402
 import win32clipboard  # noqa: E402
@@ -590,6 +591,13 @@ def reply_status(info: dict | None, paused: bool = False) -> str:
     if last["who"] == "나":
         return "보낸 뒤 대기"
     return "내 답 필요" if is_asking_reply(last["text"]) else "끝남"
+
+
+def reply_state_code(status: str | None) -> str:
+    return {
+        "답하는 중": "streaming", "끝남": "completed", "내 답 필요": "awaiting_user",
+        "보낸 뒤 대기": "waiting", "일시 중지": "paused", "메시지 없음": "empty",
+    }.get(status or "", "unknown")
 
 
 SMALL_WINDOW_WIDTH = 1000   # 이보다 좁은 창은 페이지 모양이 달라져(사이드바·지침 카드가 숨음) 자동화가 틀리기 쉽다
@@ -1663,38 +1671,61 @@ def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None
     잠금을 풀면서 원래 포그라운드 창을 복원한다 — 사용자 창이 바뀌지 않는다."""
     try:
         tabs = browser_tabs(hwnd)
-    except Exception:
+    except Exception as exc:
+        diag_log.record_event("background_tab_check", component="text_scanner", result="failed",
+                              phase="list_tabs", error_type=type(exc).__name__)
         return None, None, None
     claude = next((t for t in tabs if is_claude_title(t.get("name")) and not t.get("selected") and t.get("control")), None)
+    claude_count = sum(1 for tab in tabs if is_claude_title(tab.get("name")))
     if not claude:
+        diag_log.record_event("background_tab_check", component="text_scanner", result="skipped",
+                              reason="no_inactive_claude_tab", tab_count=len(tabs), claude_tab_count=claude_count)
         return None, None, None
     tab_name = (claude.get("name") or "").strip()
     if win32gui.GetForegroundWindow() == hwnd:
         # 이미 맨 앞 — 현재 창이 Claude 창이므로 탭 전환 불필요, 이름만 반환
+        diag_log.record_event("background_tab_check", component="text_scanner", result="skipped",
+                              reason="target_window_foreground", tab_count=len(tabs), claude_tab_count=claude_count)
         return None, None, tab_name
     # 포그라운드를 잠근 뒤 탭 선택 → Chrome 이 창을 가져오지 못하게 함
     prev_fg = win32gui.GetForegroundWindow()
     _user32.LockSetForegroundWindow(_LSFW_LOCK)
     text, chat = None, None
+    phase = "select_tab"
+    started = time.perf_counter()
     try:
         claude["control"].GetSelectionItemPattern().Select()
         time.sleep(0.25)
+        phase = "page_text"
         try:
             text = page_text(hwnd)
-        except Exception:
+        except Exception as exc:
+            diag_log.record_event("background_tab_read_error", component="text_scanner",
+                                  phase="page_text", error_type=type(exc).__name__)
             text = None
         if read_replies:
+            phase = "replies"
             try:
                 chat = read_messages(hwnd)
-            except Exception:
+            except Exception as exc:
+                diag_log.record_event("background_tab_read_error", component="text_scanner",
+                                      phase="replies", error_type=type(exc).__name__)
                 chat = None
-    except Exception:
-        pass
+    except Exception as exc:
+        diag_log.record_event("background_tab_read_error", component="text_scanner",
+                              phase=phase, error_type=type(exc).__name__)
     finally:
         _user32.LockSetForegroundWindow(_LSFW_UNLOCK)
         # 원래 사용자 창으로 복원
         if prev_fg and prev_fg != hwnd and win32gui.IsWindow(prev_fg):
             activate(prev_fg)
+    diag_log.record_event(
+        "background_tab_read", component="text_scanner",
+        result="read" if text is not None or chat is not None else "empty",
+        text_chars=len(text or ""), message_count=len(chat.get("messages", [])) if chat else 0,
+        streaming=bool(chat.get("streaming")) if chat else False,
+        elapsed_ms=max(0, int((time.perf_counter() - started) * 1000)),
+    )
     return text, chat, tab_name
 
 
@@ -1907,22 +1938,32 @@ class TextScanner(QObject):
 
     def _run(self, hwnds: list[int]) -> None:
         out = {}
+        started = time.perf_counter()
+        diag_log.record_event("scan_started", component="text_scanner", target_count=len(hwnds),
+                              reply_enabled=self.read_replies, peek_enabled=self.peek_bg_claude)
         try:
             import uiautomation as auto
             with auto.UIAutomationInitializerInThread():
                 for hwnd in hwnds:
                     try:
                         url = page_url(hwnd) or ""
-                    except Exception:
+                    except Exception as exc:
                         url = ""
+                        diag_log.record_event("active_page_read_error", component="text_scanner",
+                                              phase="page_url", error_type=type(exc).__name__)
+                    page_kind = "claude" if "claude.ai" in url.lower() else "other" if url else "unknown"
                     try:
                         text = page_text(hwnd)
-                    except Exception:
+                    except Exception as exc:
                         text = None
+                        diag_log.record_event("active_page_read_error", component="text_scanner",
+                                              phase="page_text", error_type=type(exc).__name__)
                     try:
                         chat = read_messages(hwnd) if self.read_replies else None
-                    except Exception:
+                    except Exception as exc:
                         chat = None
+                        diag_log.record_event("active_page_read_error", component="text_scanner",
+                                              phase="replies", error_type=type(exc).__name__)
                     claude_tab = None
                     if chat is None:
                         if self.peek_bg_claude and hwnd not in self.skip_peek:
@@ -1932,8 +1973,24 @@ class TextScanner(QObject):
                                 text = bg_text
                             if bg_chat is not None:
                                 chat = bg_chat
+                        elif self.peek_bg_claude and hwnd in self.skip_peek:
+                            diag_log.record_event("background_tab_check", component="text_scanner",
+                                                  result="skipped", reason="pause_wait")
                         elif self.read_replies:
                             claude_tab = find_claude_tab(hwnd)
+                    elif self.peek_bg_claude:
+                        diag_log.record_event("background_tab_check", component="text_scanner",
+                                              result="skipped", reason="active_page_read_available",
+                                              page_kind=page_kind, message_count=len(chat.get("messages", [])))
+                    reply_state = "unavailable" if chat is None else (
+                        "streaming" if chat.get("streaming") else
+                        "has_messages" if chat.get("messages") else "no_messages"
+                    )
+                    diag_log.record_event("active_page_scan", component="text_scanner", page_kind=page_kind,
+                                          reply_state=reply_state,
+                                          message_count=len(chat.get("messages", [])) if chat else 0,
+                                          streaming=bool(chat.get("streaming")) if chat else False,
+                                          text_chars=len(text or ""), reply_enabled=self.read_replies)
                     clicked = None
                     if self.auto_click and time.time() - self.last_click.get(hwnd, 0) > AUTO_CLICK_COOLDOWN:
                         # 포그라운드 잠금 후 클릭 → Chrome 이 창을 가져오지 못하게 하고, 끝나면 원래 창 복원
@@ -1941,8 +1998,10 @@ class TextScanner(QObject):
                         _user32.LockSetForegroundWindow(_LSFW_LOCK)
                         try:
                             clicked = auto_click_once(hwnd, self.auto_click)
-                        except Exception:
+                        except Exception as exc:
                             clicked = None
+                            diag_log.record_event("auto_click_error", component="text_scanner",
+                                                  error_type=type(exc).__name__)
                         finally:
                             _user32.LockSetForegroundWindow(_LSFW_UNLOCK)
                             if prev_fg and prev_fg != hwnd and win32gui.IsWindow(prev_fg):
@@ -1950,9 +2009,11 @@ class TextScanner(QObject):
                         if clicked:
                             self.last_click[hwnd] = time.time()
                     out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url}
-        except Exception:
-            pass
+        except Exception as exc:
+            diag_log.record_event("scan_error", component="text_scanner", error_type=type(exc).__name__)
         finally:
+            diag_log.record_event("scan_finished", component="text_scanner", target_count=len(out),
+                                  elapsed_ms=max(0, int((time.perf_counter() - started) * 1000)))
             self.busy = False
             self.done.emit(out)
 
@@ -4293,6 +4354,9 @@ class Manager(QMainWindow):
             if (p := self.pause_of(self.windows[h]["key"])) and p > now_dt
         }
         hwnds = prioritize_claude_hwnds(hwnds)
+        diag_log.record_event("scan_requested", component="manager", target_count=len(hwnds),
+                              reply_enabled=self.reply_box.isChecked(), pause_enabled=self.pause_box.isChecked(),
+                              peek_enabled=self.peek_bg_box.isChecked())
         self.scanner.start(hwnds)
 
     def save_pauses(self):
@@ -4431,6 +4495,10 @@ class Manager(QMainWindow):
         before = prev_dict.get("status")
         before_text = prev_dict.get("last_text", "")
         last = chat["messages"][-1]["text"] if chat["messages"] else ""
+        if before != status:
+            diag_log.record_event("reply_status_change", component="reply_monitor",
+                                  previous_state=reply_state_code(before), reply_state=reply_state_code(status),
+                                  message_count=len(chat["messages"]), streaming=bool(chat["streaming"]))
         self.replies[hwnd] = {"chat": chat, "status": status, "last_text": last, "seen": time.time(), "sleeping": False}
         self.remember_claude(hwnd)
         finished_now = before == "답하는 중" and status in ("끝남", "내 답 필요")
@@ -5386,8 +5454,19 @@ class Manager(QMainWindow):
         menu.addAction("✨ 추천 행동 실행 (이어서·새로만)", self.run_recommended)
         menu.addAction("그룹별 지침·프롬프트 설정…", self.edit_group_prompts)
         menu.addAction("메모 계정 추가… (크롬 프로필 없는 ChatGPT 등)", self.add_memo_account)
+        menu.addSeparator()
+        menu.addAction("진단 로그 폴더 열기", self.open_diagnostic_folder)
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if button else QCursor.pos())
+
+    def open_diagnostic_folder(self):
+        folder = diag_log.log_path().parent
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            os.startfile(str(folder))
+        except OSError as exc:
+            diag_log.record_event("open_log_folder_error", component="manager", error_type=type(exc).__name__)
+            self.statusBar().showMessage("진단 로그 폴더를 열지 못했습니다.", 10000)
 
     def replace_instructions(self, *_, targets: list[int] | None = None,
                              initial_body: str = "", initial_project: str = ""):
@@ -6161,6 +6240,7 @@ def main():
     def log_exception(kind, value, tb):  # pythonw 는 콘솔이 없어 오류가 안 보이므로 파일과 상태 표시줄에 남긴다
         import traceback
         text = "".join(traceback.format_exception(kind, value, tb))
+        diag_log.record_event("uncaught_exception", component="app", error_type=kind.__name__)
         try:
             with open(data_dir(SKILL) / "error.log", "a", encoding="utf-8") as f:
                 f.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}]\n{text}")
@@ -6181,6 +6261,7 @@ if __name__ == "__main__":
         main()
     except Exception:  # pythonw 는 콘솔이 없어 오류가 안 보이므로 창과 파일로 남긴다
         import traceback
+        diag_log.record_event("startup_exception", component="app", error_type=sys.exc_info()[0].__name__)
         log = data_dir(SKILL) / "error.log"
         log.write_text(traceback.format_exc(), encoding="utf-8")
         _user32.MessageBoxW(0, f"시작하지 못했습니다.\n\n{traceback.format_exc()[-800:]}\n\n기록: {log}",

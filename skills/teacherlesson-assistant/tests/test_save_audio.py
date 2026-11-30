@@ -114,6 +114,8 @@ class SaveAudioTest(unittest.TestCase):
         app.save_audio(q(0), b"AAA")
         app.save_audio(q(1), b"BB")
         app._REC_STATE.clear()                   # 서버를 껐다 켠 것과 같음
+        self.assertTrue(app.save_audio(q(1), b"BB")["duplicate"])
+        self.assertEqual(self.file.read_bytes(), b"AAABB")
         res = app.save_audio(q(2), b"C")
         self.assertEqual(res["status"], "success")
         self.assertEqual(self.file.read_bytes(), b"AAABBC")
@@ -212,6 +214,35 @@ class RecEndpointTest(unittest.TestCase):
         self.assertEqual((status, j.get("duplicate")), (200, True))
         status, j = self.post(2, b"CC")
         self.assertEqual((status, j["bytes"]), (200, 7))
+
+    def test_recorder_page_and_script_are_served(self):
+        for path, marker in (("/recorder", "<title>수업 녹음</title>"),
+                             ("/recorder.js", "teacherlesson-recorder-v1"),
+                             ("/recorder.css", "#e5484d")):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("GET", path)
+            response = conn.getresponse()
+            body = response.read().decode("utf-8")
+            conn.close()
+            self.assertEqual(response.status, 200)
+            self.assertIn(marker, body)
+
+    def test_recording_session_endpoint_preserves_existing_memos(self):
+        session_file = app.SESSIONS / DAY / "3교시_사회_lesson-0554.json"
+        session_file.parent.mkdir(parents=True, exist_ok=True)
+        session_file.write_text(json.dumps({"date":DAY, "period":3, "subject":"사회", "record_key":"lesson-0554",
+                                            "memos":[{"kind":"note", "text":"기존 메모"}]}), encoding="utf-8")
+        body = json.dumps({"date":DAY, "period":3, "subject":"사회", "record_key":"lesson-0554",
+                           "title":"수업 제목", "file":"3교시_사회_110000.webm", "action":"start"})
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("POST", "/api/recording-session", body=body, headers={"Content-Type":"application/json"})
+        response = conn.getresponse()
+        result = json.loads(response.read().decode("utf-8"))
+        conn.close()
+        self.assertEqual((response.status, result["status"]), (200, "success"))
+        saved = json.loads(session_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved["memos"][0]["text"], "기존 메모")
+        self.assertEqual(saved["rec_files"], ["3교시_사회_110000.webm"])
 
 
 if __name__ == "__main__":

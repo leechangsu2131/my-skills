@@ -360,6 +360,7 @@ body.focus-mode> #toast{z-index:12}
     <div class="focus-panel-title">준비물 · 자료</div>
     <div class="focus-card" id="focusMaterials"></div>
     <button id="focusRecord">● 수업 시작</button>
+    <button id="focusOpenRecorder">🎙 별도 녹음 창 열기</button>
     <button id="focusLoadRecordings">🎧 오늘 저장된 녹음 보기</button>
     <div id="focusSavedRecordings" hidden></div>
     <div class="focus-memos" id="focusMemoKinds">
@@ -408,6 +409,7 @@ body.focus-mode> #toast{z-index:12}
     <h2>🎙 수업 기록</h2>
     <div id="recbar"><span id="rdot"></span><span id="rtime">녹음 대기</span><span id="meter"><i id="mlev"></i></span>
       <button id="recBtn" class="pri">● 수업 시작</button></div>
+    <div class="row" style="margin-top:8px"><button type="button" id="openRecorder">🎙 별도 녹음 창</button><span class="muted" id="recWindowMsg"></span></div>
     <div class="muted" id="recMsg" style="margin-top:6px">녹음은 이 PC의 내 문서\my-skills-data 에만 저장됩니다. 학생 목소리가 담기니 학교 지침을 따르세요.</div>
     <div class="row" style="margin-top:8px"><button id="loadRecordings">🎧 저장된 녹음 불러오기</button><span class="muted" id="recordingCount"></span></div>
     <div id="savedRecordings" hidden></div>
@@ -571,6 +573,8 @@ const $ = id => document.getElementById(id);
 const qDate = new URLSearchParams(location.search).get('date');
 let S = null, day = qDate ? new Date(qDate+'T09:00:00') : new Date(), cur = null, stepIdx = -1, stepAt = 0, stepEnded = false;
 let sess = null, rec = null, saveTimer = null;
+let recorderActive = false, recorderBusy = false, recorderBus = null;
+try { if ('BroadcastChannel' in window) recorderBus = new BroadcastChannel('teacherlesson-recorder-v1'); } catch(e) {}
 let focusMemoKind = 'note';
 let stepAdj = {};   // 이번 수업에서 단계별로 늘리거나 줄인 분(흐름 파일은 안 바꿈). 기록(adj)으로 남겨 새로고침해도 이어짐
 
@@ -580,6 +584,23 @@ const mmss = ms => { const s = Math.max(0, Math.floor(ms/1000)); return String(M
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const lessonText = item => `${item.lesson || ''}차시${item.lesson_part ? ` (${item.lesson_part})` : ''}`;
 function toast(msg, ms=2600){ const t=$('toast'); t.textContent=msg; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none', ms); }
+function sendRecorderContext(){
+  if (!recorderBus || !S || !cur) return;
+  recorderBus.postMessage({type:'context', context:{date:S.date, period:cur.period, subject:cur.subject, publisher:cur.publisher,
+    title:cur.title, unit:cur.unit, lesson:cur.lesson, record_key:cur.record_key}});
+}
+if (recorderBus) recorderBus.onmessage = event => {
+  const msg=event.data||{};
+  if (msg.type==='hello') { sendRecorderContext(); recorderBus.postMessage({type:'status-request'}); }
+  if (msg.type==='context-rejected') $('recWindowMsg').textContent=msg.message||'녹음 중에는 교시를 바꿀 수 없어요.';
+  if (msg.type==='status' || msg.type==='started' || msg.type==='stopped' || msg.type==='finished') {
+    recorderActive=!!msg.active; recorderBusy=!!msg.busy;
+    $('recBtn').disabled=recorderActive||recorderBusy;
+    $('recBtn').title=recorderActive||recorderBusy?'별도 녹음 창에서 녹음이 진행 중이거나 저장 대기 중이에요.':'';
+    $('recWindowMsg').textContent=recorderActive?'별도 창에서 녹음 중이에요.':recorderBusy?'녹음 조각을 저장하는 중이에요.':(msg.type==='finished'?'별도 창 녹음을 저장했어요.':'');
+    if(msg.type==='started'&&msg.file&&sess){sess.rec_files=[...new Set([...(sess.rec_files||[]),msg.file])];scheduleSave(false);}
+  }
+};
 async function post(url, body){
   const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
   const j = await r.json().catch(()=>({status:'error', message:'응답을 읽지 못했어요'}));
@@ -627,6 +648,7 @@ async function load(){
   const np = nowPeriod();
   const first = S.lessons.find(l=>l.period===np) || S.lessons[0];
   select(first ? S.lessons.indexOf(first) : -1);
+  if (recorderBus) recorderBus.postMessage({type:'status-request'});
   refreshRecordings(false);
 }
 
@@ -699,6 +721,7 @@ function select(i){
   if (!cur){ $('flowEditBtn').hidden = true; $('lTitle').textContent='수업 없음'; $('lMeta').textContent=''; $('siteBtns').innerHTML=''; $('cautions').innerHTML=''; $('steps').innerHTML=''; $('goal').innerHTML=''; sess=null; renderMemos(); renderHero(); renderFocusRail(); renderFocusSupport(); return; }
   const saved = cur.saved;
   sess = sessionMatchesLesson(saved, S.date, cur) ? saved : {date:S.date, period:cur.period, subject:cur.subject, publisher:cur.publisher, title:cur.title, unit:cur.unit, lesson:cur.lesson, record_key:cur.record_key, memos:[], notice:''};
+  sendRecorderContext();
   $('lTitle').textContent = `${cur.subject} · ${cur.title || cur.lesson || '차시 정보 없음'}`;
   $('lMeta').innerHTML = [cur.publisher && `<span class="tag">${esc(cur.publisher)}</span>`, cur.unit && esc(cur.unit), cur.lesson && esc(lessonText(cur)),
     cur.status === 'done' ? '<span class="tag" style="background:#e6f4ea;color:var(--ok)">✅ 완료됨</span>' : (cur.status && `상태: ${esc({planned:'예정', pending:'예정'}[cur.status] || cur.status)}`)].filter(Boolean).join(' · ');
@@ -1387,6 +1410,18 @@ $('adjMinus').onclick = () => adjStep(-1);
 $('adjPlus').onclick = () => adjStep(1);
 $('heroCompress').onclick = compressRest;
 $('recBtn').onclick = () => rec ? stopRec() : startRec();
+$('openRecorder').onclick = () => {
+  if (!cur) { toast('먼저 수업 교시를 골라 주세요.'); return; }
+  if (rec) { toast('이 화면에서 녹음 중이에요. 먼저 이 녹음을 마쳐 주세요.'); return; }
+  sendRecorderContext();
+  const win=window.open('','teacherlesson-recorder','popup,width=460,height=580,resizable=yes');
+  if (!win) $('recWindowMsg').textContent='새 창이 막혔어요. 브라우저에서 팝업을 허용해 주세요.';
+  else {
+    try { if (win.location.pathname !== '/recorder') win.location.replace('/recorder'); } catch(e) {}
+    win.focus(); $('recWindowMsg').textContent='별도 녹음 창을 열었어요.';
+  }
+};
+$('focusOpenRecorder').onclick = $('openRecorder').onclick;
 $('voiceBtn').onclick = voiceMemo;
 $('stepLogBtn').onclick = () => { showStepLog = !showStepLog; renderMemos(); };
 /* 메모: 단추를 누르면 입력칸이 그 종류로 바뀌고(팝업 없음), Enter 로 기록한다.

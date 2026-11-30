@@ -3398,6 +3398,24 @@ class Manager(QMainWindow):
         self.save()
         self.reorder_thumbs()
 
+    def move_profiles_to_group(self, keys: list[str], group_name: str):
+        """고른 프로필·메모 항목들을 지정한 그룹으로 옮긴다."""
+        targets = set(keys)
+        if not targets or not group_name:
+            return
+        dest = self.group_item(group_name)
+        self.building = True
+        try:
+            for it in self.profile_items():
+                if it.data(0, ROLE) in targets and it.parent() is not None and it.parent() is not dest:
+                    it.parent().removeChild(it)
+                    dest.addChild(it)
+        finally:
+            self.building = False
+        dest.setExpanded(True)
+        self.save()
+        self.reorder_thumbs()
+
     # ───── 기타 Chrome 창(다른 데이터 폴더로 띄운 Chrome, 앱 창 등) ─────
     def other_name(self, aumid: str) -> str:
         if self.cfg["aliases"].get(aumid):
@@ -5644,6 +5662,12 @@ class Manager(QMainWindow):
                 lambda ks=selected_keys, off=all_keep_tabs: self.set_keep_all_tabs(ks, not off),
             )
             menu.addAction("고른 프로필 태그 설정…", lambda ks=selected_keys: self.set_profile_tags(ks))
+            move_sub = menu.addMenu("그룹으로 옮기기")
+            for i in range(self.tree.topLevelItemCount()):
+                grp = self.tree.topLevelItem(i)
+                if grp is not self.other_group and not grp.data(0, ROLE):
+                    gname = grp.text(0)
+                    move_sub.addAction(gname, lambda ks=selected_keys, gn=gname: self.move_profiles_to_group(ks, gn))
         elif item.data(0, ROLE):
             key = item.data(0, ROLE)
             hwnds = [h for h in sorted(self.windows, key=self.sort_key) if self.windows[h]["key"] == key]
@@ -5660,6 +5684,14 @@ class Manager(QMainWindow):
                     lambda hs=hwnds: self.confirm_close(hs, "이 프로필의 창"),
                 )
                 close_act.setEnabled(bool(hwnds))
+            move_sub = menu.addMenu("그룹으로 옮기기")
+            cur_grp = item.parent().text(0) if item.parent() else ""
+            for i in range(self.tree.topLevelItemCount()):
+                grp = self.tree.topLevelItem(i)
+                if grp is not self.other_group and not grp.data(0, ROLE):
+                    gname = grp.text(0)
+                    act = move_sub.addAction(gname, lambda k=key, gn=gname: self.move_profiles_to_group([k], gn))
+                    act.setEnabled(gname != cur_grp)
             menu.addSeparator()
             for svc, (svc_name, _) in QUOTA_SERVICES.items():
                 unavailable = self.service_unavailable(key, svc)

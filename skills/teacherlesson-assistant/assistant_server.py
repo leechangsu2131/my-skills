@@ -985,8 +985,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (WEB / "workspace.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/workspace_features.js":
             return self._send(200, (WEB / "workspace_features.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/workspace_lounge.js":
+            return self._send(200, (WEB / "workspace_lounge.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/workspace.css":
             return self._send(200, (WEB / "workspace.css").read_bytes(), "text/css; charset=utf-8")
+        if url.path == "/workspace_lounge.css":
+            return self._send(200, (WEB / "workspace_lounge.css").read_bytes(), "text/css; charset=utf-8")
+        if url.path == "/lounge-setup":
+            return self._send(200, (SKILL_DIR / "docs" / "LOUNGE_SETUP.md").read_bytes(), "text/plain; charset=utf-8")
         if url.path == "/theme.css":
             return self._send(200, (WEB / "theme.css").read_bytes(), "text/css; charset=utf-8")
         if url.path == "/mobile.css":
@@ -1004,6 +1010,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"status": "error", "message": str(exc)}, 400)
             except (RuntimeError, urllib.error.URLError, OSError) as exc:
                 return self._json({"status": "error", "message": str(exc) or "시간표를 불러오지 못했어요."}, 502)
+        if url.path == "/api/lounge-config":
+            import lounge
+            env = {**env_values(SKILL), **os.environ}
+            return self._json(lounge.public_config(env))
         if url.path == "/api/attendance":
             try:
                 import attendance

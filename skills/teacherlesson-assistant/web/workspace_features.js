@@ -69,8 +69,10 @@
     async render(tab, panel, day) {
       if (tab === 'attendance') return renderAttendance(panel, day);
       if (tab === 'photos') return renderPhotos(panel, day);
+      if (tab === 'lounge' && window.WorkspaceLounge) return window.WorkspaceLounge.render(panel);
     },
     async handleClick(event, panel, day) {
+      if (window.WorkspaceLounge && await window.WorkspaceLounge.handleClick(event, panel)) return true;
       if (event.target.closest('[data-photo-start]')) {
         event.target.closest('[data-photo-start]').disabled = true;
         try { await postPhotoAction('start'); await renderPhotos(panel, day); }

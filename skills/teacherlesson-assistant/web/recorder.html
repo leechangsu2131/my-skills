@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>수업 녹음</title>
+  <link rel="stylesheet" href="/recorder.css">
+</head>
+<body>
+  <main>
+    <header>
+      <span class="dot" id="dot"></span>
+      <div><h1>수업 녹음</h1><div class="muted" id="lesson">수업 비서에서 녹음 창을 열어 주세요.</div></div>
+    </header>
+    <div class="clock" id="clock">00:00</div>
+    <div class="meter"><i id="meterFill"></i></div>
+    <div class="actions">
+      <button id="start" class="start" disabled>● 녹음 시작</button>
+      <button id="stop" class="stop" disabled>■ 수업 마침</button>
+    </div>
+    <div class="status" id="status" role="status">수업 비서에서 현재 교시를 선택하고 녹음 창을 열어 주세요.</div>
+    <button id="retry" class="retry" hidden>전송 대기 조각 다시 보내기</button>
+    <p class="muted note">녹음은 이 PC의 수업 데이터 폴더에 저장됩니다. 이 창을 닫거나 새로고침하면 마이크 녹음은 멈춰요. 전송 대기 조각은 이 브라우저에 임시 보관했다가 서버가 다시 켜지면 보냅니다.</p>
+  </main>
+  <script src="/recorder.js"></script>
+</body>
+</html>

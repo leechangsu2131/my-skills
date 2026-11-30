@@ -6,6 +6,7 @@ const WORKSPACE_TABS = [
   { id: 'week', label: '주간 시간표' },
   { id: 'attendance', label: '출결' },
   { id: 'photos', label: '휴대폰 사진' },
+  { id: 'lounge', label: '라운지' },
   { id: 'lesson', label: '수업' },
 ];
 
@@ -91,6 +92,7 @@ if (typeof document !== 'undefined') {
 
     function setTab(tab) {
       if (!WORKSPACE_TABS.some(item => item.id === tab)) return;
+      if (activeTab === 'lounge' && tab !== 'lounge') window.WorkspaceLounge?.stop();
       if (activeTab === 'lesson' && tab !== 'lesson') cachedRange = null;
       activeTab = tab;
       saveTab();
@@ -202,9 +204,9 @@ if (typeof document !== 'undefined') {
         if (activeTab === 'today') await renderToday(serial);
         else if (activeTab === 'month') await renderMonth(serial);
         else if (activeTab === 'week') await renderWeek(serial);
-        else if ((activeTab === 'attendance' || activeTab === 'photos') && window.WorkspaceFeatures) await window.WorkspaceFeatures.render(activeTab, panel, selectedDate);
+        else if ((activeTab === 'attendance' || activeTab === 'photos' || activeTab === 'lounge') && window.WorkspaceFeatures) await window.WorkspaceFeatures.render(activeTab, panel, selectedDate);
       } catch (error) {
-        if (serial === renderSerial) renderError(error, activeTab === 'month' ? '월별 보기' : activeTab === 'week' ? '주간 시간표' : '오늘의 수업');
+        if (serial === renderSerial) renderError(error, activeTab === 'month' ? '월별 보기' : activeTab === 'week' ? '주간 시간표' : activeTab === 'lounge' ? '라운지' : '오늘의 수업');
       }
     }
 

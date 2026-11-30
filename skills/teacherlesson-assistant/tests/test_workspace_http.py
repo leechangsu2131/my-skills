@@ -76,6 +76,30 @@ class WorkspaceHttpTest(unittest.TestCase):
         self.assertIn('href="/workspace.css"', html)
         self.assertIn('src="/workspace_features.js"', html)
         self.assertIn('src="/workspace.js"', html)
+        self.assertIn('src="/workspace_lounge.js"', html)
+        self.assertIn('href="/workspace_lounge.css"', html)
+
+    def test_lounge_config_exposes_only_public_supabase_values(self):
+        with mock.patch.object(app, "env_values", return_value={}), mock.patch.dict(app.os.environ, {
+            "SUPABASE_URL": "https://project.supabase.co",
+            "SUPABASE_ANON_KEY": "public-anon-test",
+            "SUPABASE_SERVICE_ROLE_KEY": "server-secret-test",
+        }):
+            status, _, payload = self.get("/api/lounge-config")
+        text = payload.decode("utf-8")
+        data = json.loads(text)
+        self.assertEqual(status, 200)
+        self.assertTrue(data["configured"])
+        self.assertEqual(data["anon_key"], "public-anon-test")
+        self.assertNotIn("server-secret-test", text)
+
+    def test_lounge_static_assets_and_setup_guide_are_served(self):
+        for path, marker in (("/workspace_lounge.js", "join_teacher_lounge"),
+                             ("/workspace_lounge.css", "lounge-chat-card"),
+                             ("/lounge-setup", "Supabase Auth")):
+            status, _, payload = self.get(path)
+            self.assertEqual(status, 200)
+            self.assertIn(marker.encode("utf-8"), payload)
 
     def test_attendance_api_saves_only_to_local_data_directory(self):
         body = {"date": "2026-11-30", "period": "2", "student_no": "1", "kind": "지각", "note": "버스 지연"}

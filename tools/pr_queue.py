@@ -461,6 +461,20 @@ def weakened_tests(diff: str) -> tuple[int, int]:
     return removed, added
 
 
+def run_changed_test_files(files: list[str], d: str) -> tuple[bool, str] | None:
+    """폴더 전체 시험이 이 PC 에서 main 도 못 돌 때(패키지 없음 등) 바뀐 파이썬 시험 파일만 따로 돌린다. 현재 폴더는 검토용 임시 폴더."""
+    prefix = "" if d == "tests" else d + "/"
+    rel = [f for f in files if re.search(r"(^|/)test_[^/]*\.py$", f) and (d == "tests" and f.startswith("tests/") or d != "tests" and f.startswith(prefix))
+           and Path(f).is_file()]
+    if not rel:
+        return None
+    cwd = "." if d == "tests" else d
+    args = [str(Path(f).relative_to(d)) if d != "tests" else f for f in rel]
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args], cwd=cwd, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
+    return r.returncode in (0, 5), (r.stdout.strip().splitlines() or ["(출력 없음)"])[-1]
+
+
 def review(api, pr: Pr, me: str, tasks: str, now: datetime, repo_dir: Path = ROOT, claim: bool = True,
            force: bool = False) -> int:
     if me in pr.authors:
@@ -523,9 +537,15 @@ def review(api, pr: Pr, me: str, tasks: str, now: datetime, repo_dir: Path = ROO
                 fixed_by_main = {d: ok_ for d, _, ok_ in merge_ready.run_tests(failed)}
                 os.chdir(wt)
             for d, msg, ok_ in tests:
-                if ok_ or (not ok_ and fixed_by_main.get(d) is False):
-                    note = msg + ("" if ok_ else " — main 에서도 실패(이 PR 탓 아님, 이 PC 패키지 문제일 수 있음)")
-                    results.append((f"시험 {d}", True if ok_ else None, note))
+                if ok_:
+                    results.append((f"시험 {d}", True, msg))
+                elif fixed_by_main.get(d) is False:      # main 에서도 실패 = 이 PC 환경 문제일 수 있으니 바뀐 시험 파일만 따로 돌려 본다
+                    results.append((f"시험 {d} 전체", None, msg + " — main 에서도 실패(이 PR 탓 아님, 이 PC 패키지 문제일 수 있음)"))
+                    extra = run_changed_test_files(files, d)
+                    if extra is None:
+                        results.append((f"시험 {d}", None, "바뀐 파이썬 시험 파일이 없어 따로 돌리지 못함 — 시험이 돌았다고 믿지 마세요"))
+                    else:
+                        results.append((f"시험 {d} (바뀐 시험 파일만)", extra[0], extra[1]))
                 else:
                     results.append((f"시험 {d}", False, msg + " — main 에서는 통과하는데 이 PR 에서 실패"))
             if not tests:

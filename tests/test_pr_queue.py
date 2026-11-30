@@ -477,7 +477,12 @@ def test_review_runs_changed_tests_and_tells_pr_failure_from_main_failure(world,
     advance({"tests/test_old_broken.py": "def test_old():\n    assert False\n"})
     other = make_pr(13, {"docs/worklog/auth.md": "- 시작\n", "tests/test_new.py": "def test_new():\n    assert True\n"}, base="origin/main")
     assert q.review(FakeApi(), pr(number=13, files=other, reviews=[]), "rev", TASKS, NOW, repo_dir=repo, claim=False) == 0
-    assert "main 에서도 실패" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "main 에서도 실패" in out and "✅ 시험 tests (바뀐 시험 파일만)" in out      # 전체는 못 믿어도 바뀐 파일은 돌려 봄
+    # 그런 환경에서 이 PR 이 새로 깨뜨린 시험은 못 숨긴다
+    broke = make_pr(14, {"docs/worklog/auth.md": "- 시작\n", "tests/test_new2.py": "def test_new2():\n    assert 1 == 2\n"}, base="origin/main")
+    assert q.review(FakeApi(), pr(number=14, files=broke, reviews=[]), "rev", TASKS, NOW, repo_dir=repo, claim=False) == 1
+    assert "❌ 시험 tests (바뀐 시험 파일만)" in capsys.readouterr().out
     assert worktrees(repo) == 1
 
 

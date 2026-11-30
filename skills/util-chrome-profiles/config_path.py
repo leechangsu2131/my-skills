@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import socket
+import json
 from pathlib import Path
 
 SKILL = "util-chrome-profiles"
@@ -28,16 +30,74 @@ def shared_data_dir(local_data_dir: Path, env: dict[str, str] | None = None) -> 
 
 
 def shared_file_path(filename: str, local_data_dir: Path, env: dict[str, str] | None = None) -> Path:
-    """공유 폴더의 파일 경로를 돌려주고, 로컬 기존 파일은 첫 실행에 한 번 복사한다."""
+    """공유 파일 경로를 돌려주고, 이 PC의 기존 파일은 한 번 병합한다.
+
+    로컬 원본은 수정·삭제하지 않는다. 같은 항목의 값이 다르면 공유본을 유지하고
+    다른 PC만 가진 항목은 공유본에 더한다. PC별 완료 표시는 OneDrive가 아닌
+    로컬 데이터 폴더에 두어 각 PC가 따로 한 번씩 가져오게 한다.
+    """
     shared_dir = shared_data_dir(local_data_dir, env)
     target = shared_dir / filename
     legacy = local_data_dir / filename
+    if target.resolve() == legacy.resolve():
+        return target
+    identity = "-".join((os.environ.get("COMPUTERNAME", socket.gethostname()), os.environ.get("USERNAME", "user")))
+    identity = re.sub(r"[^A-Za-z0-9._-]+", "_", identity).strip("._-") or "device"
+    marker = local_data_dir / f".{filename}.shared-v1-{identity}"
     if not target.exists() and legacy.is_file():
         shared_dir.mkdir(parents=True, exist_ok=True)
         temporary = target.with_suffix(".migrating")
         shutil.copy2(legacy, temporary)
         os.replace(temporary, target)
+        marker.write_text("copied\n", encoding="utf-8")
+    elif target.is_file() and legacy.is_file() and not marker.exists():
+        try:
+            local_data = json.loads(legacy.read_text(encoding="utf-8"))
+            shared_data = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return target  # 손상된 파일은 덮어쓰지 않는다. 다음 실행에서 다시 시도한다.
+        if not isinstance(local_data, dict) or not isinstance(shared_data, dict):
+            return target
+        merged = _merge_config(local_data, shared_data)
+        if merged != shared_data:
+            temporary = target.with_suffix(".migrating")
+            temporary.write_text(json.dumps(merged, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(temporary, target)
+        marker.write_text("merged\n", encoding="utf-8")
     return target
+
+
+def _merge_values(local, shared):
+    """공유 값 우선, 로컬에만 있는 dict/list 항목은 보존한다."""
+    if isinstance(local, dict) and isinstance(shared, dict):
+        merged = dict(shared)
+        for key, value in local.items():
+            merged[key] = _merge_values(value, shared[key]) if key in shared else value
+        return merged
+    if isinstance(local, list) and isinstance(shared, list):
+        return shared + [value for value in local if value not in shared]
+    return shared
+
+
+def _merge_config(local: dict, shared: dict) -> dict:
+    merged = _merge_values(local, shared)
+    local_groups, shared_groups = local.get("groups"), shared.get("groups")
+    if isinstance(local_groups, list) and isinstance(shared_groups, list):
+        groups = [dict(group) if isinstance(group, dict) else group for group in shared_groups]
+        by_name = {group.get("name"): group for group in groups if isinstance(group, dict)}
+        for group in local_groups:
+            if not isinstance(group, dict) or group.get("name") not in by_name:
+                groups.append(dict(group) if isinstance(group, dict) else group)
+                if isinstance(group, dict):
+                    by_name[group.get("name")] = groups[-1]
+                continue
+            existing = by_name[group.get("name")]
+            local_profiles = group.get("profiles", [])
+            shared_profiles = existing.get("profiles", [])
+            if isinstance(local_profiles, list) and isinstance(shared_profiles, list):
+                existing["profiles"] = shared_profiles + [key for key in local_profiles if key not in shared_profiles]
+        merged["groups"] = groups
+    return merged
 
 
 def config_path(local_data_dir: Path, env: dict[str, str] | None = None) -> Path:

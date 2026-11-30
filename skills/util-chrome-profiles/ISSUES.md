@@ -8,8 +8,8 @@
 
 ### ISSUE-새: 그룹·갱신 시각·다시 쓸 시각이 다른 PC에 보이지 않음 (2026-11-30, 교사 보고)
 - **원인**: 그룹·작업 시간·코덱스/안티그래비티 갱신은 `config.json`, 다시 쓸 시각은 `pauses.json`에 따로 저장됐다. 전자는 공유 경로로 바뀌었지만 후자는 PC별 데이터 폴더에 남아 있었음.
-- **해결**: 두 파일 모두 현재 Windows 계정의 OneDrive 환경 변수 아래 `95. 개인\my-skills-data\util-chrome-profiles`를 기본으로 사용. 사용자 폴더명은 고정하지 않으며, 첫 실행에 기존 로컬 파일을 각각 한 번 복사. 중앙 `.env`의 `MY_SKILLS_DATA_DIR` 설정과 OneDrive 미설치 PC의 로컬 경로는 유지.
-- **확인**: `test_config_path.py`에서 기존 로컬 설정·일시정지 파일의 최초 복사, 기존 공유 설정 보존, 사용자 지정 경로와 로컬 대체 경로를 확인.
+- **해결**: 두 파일 모두 현재 Windows 계정의 OneDrive 환경 변수 아래 `95. 개인\my-skills-data\util-chrome-profiles`를 기본으로 사용. 사용자 폴더명은 고정하지 않는다. 각 PC의 로컬 원본을 그대로 보존하고, 해당 PC에서 한 번만 공유 파일에 없는 항목을 합친다. 같은 항목이 다르면 공유 값 우선. 중앙 `.env`의 `MY_SKILLS_DATA_DIR` 설정과 OneDrive 미설치 PC의 로컬 경로는 유지.
+- **확인**: `test_config_path.py`에서 최초 복사, 다른 PC 로컬 전용 항목 병합, 같은 그룹의 프로필 합치기, 충돌 시 공유 값 유지, 로컬 원본 보존, 한 번 병합 후 삭제한 항목이 되살아나지 않음, 사용자 지정·대체 경로를 확인.
 - **관련 파일**: `config_path.py`, `chrome_profiles.py`, `usage_pause.py`, `SKILL.md`, `test_config_path.py`
 
 ### ISSUE-013: 오케스트레이션 1단계 — 작업자 이름표·저장소 현황 (2026-11-29, 교사 요청)

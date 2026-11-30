@@ -37,6 +37,7 @@
 - [ ] `docs/TASKS.md` 의 완료된 일(T57·T113·T117 등)을 '완료'로 바꾸기(오케스트레이터 일).
 - [ ] 공개 저장소 기록에 남은 출판사 지도서 분할 PDF 를 지울지(기록 다시 쓰기+강제 푸시, teacherlesson-guide ISSUE-002).
 - [ ] 보류 중인 `S5-repo-root-requests` 브랜치(시험 파일 충돌) 처리 방법.
+- [ ] teacherlesson-schedule S4 병합 전 백업: 교사 PC 저장소의 `skills/teacherlesson-schedule/activity_log.json` 을 별도 위치에 복사. 병합하면 추적 중인 이 파일이 삭제됨.
 
 ## 6. 개인 하루 기록
 - [ ] personal-daily-intake ISSUE-006: `python intake.py bookmarklet` 로 새 북마클릿을 만들고 즐겨찾기 URL 을 갱신한 뒤, Gemini 화면에서 눌러 정리본 날짜가 JSON·하루기록 파일명에 반영되는지 확인.

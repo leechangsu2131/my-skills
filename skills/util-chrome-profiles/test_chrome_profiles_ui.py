@@ -1,5 +1,8 @@
 from datetime import datetime, timedelta
+from contextlib import nullcontext
+import json
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +19,11 @@ import chrome_profiles as cp
 def qapp():
     app = QApplication.instance() or QApplication(sys.argv)
     yield app
+
+
+@pytest.fixture(autouse=True)
+def keep_diagnostic_logs_in_test_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(cp.diag_log, "log_path", lambda: tmp_path / "diagnostics" / "events.jsonl")
 
 
 def _make_manager(tmp_path, monkeypatch):
@@ -35,6 +43,16 @@ def _make_manager(tmp_path, monkeypatch):
     mgr.scan_timer.stop()
     mgr.monitor_timer.stop()
     return mgr
+
+
+def test_write_json_atomic_creates_missing_shared_parent(tmp_path):
+    path = tmp_path / "OneDrive" / "95. 개인" / "my-skills-data" / "util-chrome-profiles" / "config.json"
+
+    cp.write_json_atomic(path, {"groups": [], "quota_pauses": {"codex": {}, "antigravity": {}}})
+
+    assert path.is_file()
+    assert cp.json.loads(path.read_text(encoding="utf-8"))["groups"] == []
+    assert not path.with_suffix(".json.tmp").exists()
 
 
 def test_goto_dialog_default_url(qapp):
@@ -473,7 +491,7 @@ def test_pause_persists_across_tab_switch_and_pause_done_expiry(qapp, tmp_path, 
         mgr.close()
 
 
-def test_read_bg_claude_tab_peek_and_restore(monkeypatch):
+def test_read_bg_claude_tab_peek_and_restore(monkeypatch, tmp_path):
     events = []
 
     class FakePat:
@@ -506,6 +524,8 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch):
     text, chat, name = cp.read_bg_claude_tab(901)
     assert (text, chat, name) == (None, None, "Claude - 대화")
     assert events == []
+    log_rows = [json.loads(line) for line in (tmp_path / "diagnostics" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert log_rows[-1]["reason"] == "target_window_foreground"
 
     # 백그라운드 창: 포그라운드 잠금 → 탭 선택 → 읽기 → 잠금 해제 → 원래 창(999) 복원
     monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 999)
@@ -521,6 +541,34 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch):
         ("lock", 2),           # LockSetForegroundWindow(UNLOCK)
         ("activate", 999),     # 원래 창(999)으로 복원
     ]
+    log_rows = [json.loads(line) for line in (tmp_path / "diagnostics" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert log_rows[-1]["event"] == "background_tab_read"
+    assert log_rows[-1]["result"] == "read"
+    assert "Claude - 대화" not in json.dumps(log_rows, ensure_ascii=False)
+
+
+def test_text_scanner_logs_single_active_claude_tab_without_page_content(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "uiautomation", SimpleNamespace(UIAutomationInitializerInThread=nullcontext))
+    monkeypatch.setattr(cp, "page_url", lambda _hwnd: "https://claude.ai/chat/private-id")
+    monkeypatch.setattr(cp, "page_text", lambda _hwnd: "private page contents")
+    monkeypatch.setattr(cp, "read_messages", lambda _hwnd: {
+        "messages": [{"who": "Claude", "text": "private answer"}], "streaming": False,
+    })
+    scanner = cp.TextScanner()
+    scanner.peek_bg_claude = True
+    scanner.read_replies = True
+    scanner._run([901])
+
+    log_text = (tmp_path / "diagnostics" / "events.jsonl").read_text(encoding="utf-8")
+    rows = [json.loads(line) for line in log_text.splitlines()]
+    active = next(row for row in rows if row["event"] == "active_page_scan")
+    assert active["page_kind"] == "claude"
+    assert active["reply_state"] == "has_messages"
+    assert active["message_count"] == 1
+    skipped = next(row for row in rows if row["event"] == "background_tab_check")
+    assert skipped["reason"] == "active_page_read_available"
+    assert "private" not in log_text
+    assert "/chat/" not in log_text
 
 
 def test_antigravity_auth_url_records_once_when_not_paused(qapp, tmp_path, monkeypatch):

@@ -1122,3 +1122,27 @@ def test_pending_body_windows_reply_window_and_bulk_check(qapp, tmp_path, monkey
         assert mgr.group_of("Profile 1") == "크롬프로필 미배정"
     finally:
         mgr.close()
+
+
+def test_tree_columns_order_and_widths_persist(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        header = mgr.tree.header()
+        last = header.count() - 1
+        # '시작 URL'(논리 인덱스 3)을 맨 오른쪽으로 이동하고 너비 변경
+        header.moveSection(header.visualIndex(3), last)
+        mgr.tree.setColumnWidth(3, 195)
+        expected_order = [header.logicalIndex(v) for v in range(header.count())]
+        assert expected_order[-1] == 3
+        mgr.save()
+    finally:
+        mgr.close()
+
+    mgr2 = _make_manager(tmp_path, monkeypatch)
+    try:
+        header2 = mgr2.tree.header()
+        restored_order = [header2.logicalIndex(v) for v in range(header2.count())]
+        assert restored_order == expected_order
+        assert mgr2.tree.columnWidth(3) == 195
+    finally:
+        mgr2.close()

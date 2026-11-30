@@ -23,3 +23,4 @@
 - 2026-11-29 06:59 S2 (review-pr218) PR 올림 — PR #218(영상 구간 표시 보강) 검토 글 docs/reviews/task-PR218-speaker-level-followup.md. 합쳐도 됨(내 #209 검토 🟡 해소). 시험 62 통과, 가짜 soundcard 로 진짜 프로세스 start→status→stop 한 바퀴, 남은 pid 번호의 다른 프로그램 안 끔 확인
 - 2026-11-29 12:57 S8 (util-notebooklm) 시작 (브랜치 task/S8-util-notebooklm-2)
 - claude-web-한멜: 2026-11-29 12:57 S8(util-notebooklm) 그만둠 — 시험 78개 통과, 남은 것은 교사 PC 에서 실제 NotebookLM·Gemini 로 확인(ISSUE-003)과 묶음 밖 스킬 문서 연결(ISSUE-004)뿐
+- 2026-11-30 11:01 S8 (util-notebooklm) 이어받음 (브랜치 task/S8-util-notebooklm-2, 앞 — claude-web-yi2131@naver: claude-web-yi2131@naver: 2026-11-29 22:42 S8(util-notebooklm) 그만둠 — 시험 78개 통과 확인)

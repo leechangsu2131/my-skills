@@ -54,3 +54,5 @@
 - 2026-11-29 22:28 S8 (teacherlesson-assistant) 이어받음 (브랜치 task/S8-teacherlesson-assistant-assistant-next2, 앞 — claude-web-173: 2026-11-30 07:28 S8 (teacherlesson-assistant) 그만둠 — 열린 이슈를 다시 훑음: 남은 것은 모두 교사 결정)
 - 2026-11-29 22:28 S8 (teacherlesson-assistant) 그만둠 — 이어받아 확인: 남은 것은 교사 결정(ISSUE-038 ①②④: 명단 표·열 이름, 메모 규칙)·교사 PC 확인뿐. ③은 PR #230 에 올림. R 이 코드로 더 할 일 없음
 - 2026-11-29 22:41 S8 (teacherlesson-assistant) 진행 — 앞의 그만둠 철회. PR #230(③)은 합쳐짐. 교사가 '반·번호·이름은 Supabase 에 있다'고 알려 줌 → 표·열 이름만 보는 supabase_schema_peek.py 추가(시험 8개, 행 데이터 안 읽음, 이 환경엔 접속 정보 없어 실행 못 함). 합칠 준비. 다음: 교사 PC 에서 도구 실행 결과(표·열 이름) 받으면 ISSUE-038 ① 명단 읽기 구현(교사 'ㅎ' 확인 후)
+- 2026-11-30 21:11 S4 (teacherlesson-guide) 시작 (브랜치 task/S4-teacherlesson-guide-sub-readmes)
+- 2026-11-28 S4 (teacherlesson-guide 하위 README 3개) PR 올림 — mapper/README: 없는 스킬 이름 teacher-schedule→teacherlesson-schedule, 질문 없이 바로 올리고 지우는 옵션 경고·준비된 과목 목록 추가. splitter/README: 기본값이 화면(기존 폴더 삭제)과 명령줄(reuse)이 다르다는 것·--dry-run/--save 둘 다 없으면 dry-run·--out-dir 기본 output 추가. download/README 는 코드와 모두 맞아 그대로. 시험 splitter 57·mapper 42 통과

@@ -251,3 +251,25 @@ def test_state_saved_round_trip_through_save_session(sessions, state_env):
     got = only_lesson(state_env)
     assert got["saved"]["title"] == "저장했다 읽기"
     assert got["saved"]["memos"][0]["text"] == "ok"
+
+
+def test_attach_recording_keeps_existing_memos_and_lists_audio(sessions):
+    app.save_session({"date":"2026-11-25", "period":3, "subject":"사회", "record_key":"lesson-0554",
+                      "memos":[{"kind":"note", "text":"기존 메모"}]})
+    common = {"date":"2026-11-25", "period":3, "subject":"사회", "record_key":"lesson-0554",
+              "title":"오늘 수업", "file":"3교시_사회_110000.webm", "at":"2026-11-25T11:00:00"}
+    app.attach_recording({**common, "action":"start"})
+    path = app.session_path("2026-11-25", 3, "사회", "lesson-0554")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["memos"][0]["text"] == "기존 메모"
+    assert record["rec_files"] == ["3교시_사회_110000.webm"]
+    app.save_session({**record, "memos":[{"kind":"note", "text":"새 메모"}], "rec_files":[]})
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["memos"][0]["text"] == "새 메모"
+    assert record["rec_files"] == ["3교시_사회_110000.webm"]
+
+
+def test_attach_recording_rejects_path_in_filename(sessions):
+    with pytest.raises(ValueError):
+        app.attach_recording({"date":"2026-11-25", "period":3, "subject":"사회", "action":"start",
+                              "file":"../outside.webm"})

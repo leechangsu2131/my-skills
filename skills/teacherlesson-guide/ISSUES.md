@@ -6,12 +6,6 @@
 
 ## 🔵 진행 중
 
-### ISSUE-004: 옛 폴더 이름으로 mapper 결과 100개가 다시 커밋됨 (2026-11-25 발견)
-- **상태**: 🟢 해결됨 (2026-11-25, 교사 요청으로 정리)
-- **조치**: 100개(2026-04 3-1 시절 스냅샷)를 저장소에서 지우고 루트 `.gitignore`에 옛 폴더 이름을 넣어 다시 안 올라가게 함. 저장소 안에는 이 경로를 쓰는 코드·문서가 없었음. 지운 파일은 커밋 737f279에 남아 있어 `git show 737f279:<경로>`로 되살릴 수 있음. **학교 PC는 다음에 받을 때 이 옛 폴더가 지워짐** — 이관 프로그램(`semester_rollover`)이 이 경로를 쓰고 있었다면 새 지도서 처리(`teacherlesson-guide/mapper/generated_rows/`)로 다시 만들면 됨
-- **증상**: 커밋 737f279("1123", 학교 PC)에서 `skills/teacherlesson-guide-mapper/generated_rows/`(3.6MB, json 100개)가 저장소에 들어감 → 지운 스킬 이름의 폴더가 되살아나 `python tools/build_catalog.py --check` 가 "SKILL.md 없음"으로 실패
-- **원인**: 2026-11-22 합칠 때 `git mv` 는 추적 파일만 옮겨, 학교 PC 에는 추적 안 되던 옛 결과 폴더가 남음 → 전체 추가(add -A)로 다시 올라감
-
 ### ISSUE-002: 저장소 기록에 출판사 지도서 분할 PDF 가 남아 있음 (2026-11-22)
 - **상태**: 🔵 진행 중 (사람 결정 필요)
 - **증상**: 옛 splitter 의 `tmp_output_save/art/pdf_splits/*.pdf`(미술 지도서 분할본 15개, 약 72MB)와 `tmp_*` 시험 결과가 2026-04-14 부터 공개 저장소에 커밋돼 있었음
@@ -19,13 +13,6 @@
 - **남은 일**: 지난 커밋 기록에서도 지우려면 기록 다시 쓰기(filter-repo)와 강제 푸시가 필요 → 저장소 주인 결정
 
 ## 📌 백로그
-
-### ISSUE-34: `download/guide_download.py` 의 이름 만들기·ZIP 꺼내기에 시험이 없었음 (2026-11-27, S1 로 시험 추가)
-- **상태**: 📌 백로그 (시험은 추가됨, 고칠 것은 없음)
-- **내용**: 크롬·사이트 없이 도는 부분(`safe`·`nice_name`·`_zip_name`·미래엔 주소 기억·ZIP 안 PDF 꺼내기 `download`)을 `tests/test_guide_download.py` 25개로 고정. 소스를 일부러 틀리게 한 변이 6가지를 모두 시험이 잡음. 사이트·크롬을 쓰는 함수(`*_guides`, `connect` 등)는 시험하지 않음
-- **참고**: 시험은 selenium 이 없으면 가짜 모듈로 불러옴. 맨 위 `tests/` 는 CI 가 안 돌림(어제 건강 점검 참고)
-- **관련 파일**: `download/guide_download.py`, `tests/test_guide_download.py`
-
 
 ### ISSUE-003: 지도서 처리 남은 일 (수업 비서에서 옮김, 2026-11-22)
 - ~~guide-mapper 대체 매칭: 학년·학기가 다른 PDF 를 고름~~ → 🟢 해결(2026-11-28, S8): `find_best_pdf` 대체 매칭이 파일 이름 앞쪽 학년-학기가 다르면 건너뜀(`pdf_name_other_term`, 시험 2개). 3-1 PDF 가 없으면 이제 빈 칸이 나옴(3-1 PDF 를 받아야 함)
@@ -59,6 +46,18 @@
 - 무료 Gemini 붐빔 대비: 학기 초 한 번 뒤에서 돌리면 되므로 시간은 중요하지 않음. `gemini_ask` 에 모델별 대기 시간 인자 추가
 
 ## 🟢 해결됨
+
+### ISSUE-004: 옛 폴더 이름으로 mapper 결과 100개가 다시 커밋됨 (2026-11-25 발견)
+- **상태**: 🟢 해결됨 (2026-11-25, 교사 요청으로 정리)
+- **조치**: 100개(2026-04 3-1 시절 스냅샷)를 저장소에서 지우고 루트 `.gitignore`에 옛 폴더 이름을 넣어 다시 안 올라가게 함. 저장소 안에는 이 경로를 쓰는 코드·문서가 없었음. 지운 파일은 커밋 737f279에 남아 있어 `git show 737f279:<경로>`로 되살릴 수 있음. **학교 PC는 다음에 받을 때 이 옛 폴더가 지워짐** — 이관 프로그램(`semester_rollover`)이 이 경로를 쓰고 있었다면 새 지도서 처리(`teacherlesson-guide/mapper/generated_rows/`)로 다시 만들면 됨
+- **증상**: 커밋 737f279("1123", 학교 PC)에서 `skills/teacherlesson-guide-mapper/generated_rows/`(3.6MB, json 100개)가 저장소에 들어감 → 지운 스킬 이름의 폴더가 되살아나 `python tools/build_catalog.py --check` 가 "SKILL.md 없음"으로 실패
+- **원인**: 2026-11-22 합칠 때 `git mv` 는 추적 파일만 옮겨, 학교 PC 에는 추적 안 되던 옛 결과 폴더가 남음 → 전체 추가(add -A)로 다시 올라감
+
+### ISSUE-34: `download/guide_download.py` 의 이름 만들기·ZIP 꺼내기에 시험이 없었음 (2026-11-27, S1 로 시험 추가)
+- **상태**: 📌 백로그 (시험은 추가됨, 고칠 것은 없음)
+- **내용**: 크롬·사이트 없이 도는 부분(`safe`·`nice_name`·`_zip_name`·미래엔 주소 기억·ZIP 안 PDF 꺼내기 `download`)을 `tests/test_guide_download.py` 25개로 고정. 소스를 일부러 틀리게 한 변이 6가지를 모두 시험이 잡음. 사이트·크롬을 쓰는 함수(`*_guides`, `connect` 등)는 시험하지 않음
+- **참고**: 시험은 selenium 이 없으면 가짜 모듈로 불러옴. 맨 위 `tests/` 는 CI 가 안 돌림(어제 건강 점검 참고)
+- **관련 파일**: `download/guide_download.py`, `tests/test_guide_download.py`
 
 ### ISSUE-32: `.gitignore` 가 분할기 기본 결과 폴더(`output/`)의 지도서 PDF 를 막지 않음 (2026-11-26, 2026-11-27 해결)
 - **상태**: 🟢 해결됨 (T90)

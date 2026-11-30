@@ -68,8 +68,8 @@
 - 2026-11-29 09:25 T106 시작 (브랜치 task/T106-work-2)
 - 2026-11-29 09:25 T106 그만둠 — 이미 PR #179 로 main 에 합쳐짐(claude-web-한멜 15:31 이어받아 🔴 고침). TASKS 상태만 '열림'이라 --next 가 또 잡음. 할 일 없음, 이 브랜치(task/T106-work-2)는 교사 PC 가 정리
 - 2026-11-29 09:37 T114 이어받음 (브랜치 task/T114-sa-env, 앞 — claude-web-173: 2026-11-29 18:25 T114 그만둠 — 일은 이미 main 에 있음(a51d659: sheet_settings 가 여는 동안만 환경 )
-- 2026-11-29 09:39 T113 시작 (브랜치 task/T113-work)
 - 2026-11-29 09:37 T114 그만둠 — 일은 이미 main 에 있음(a51d659, 앞 작업자 173 확인과 같음): 시험 34 통과 재확인. TASKS T114 를 완료로 고침(교사 지시)
+- 2026-11-29 09:39 T113 시작 (브랜치 task/T113-work)
 - 2026-11-29 09:41 T113 그만둠 — 이미 main 에 있음(19835dd: sttCanRefill·안내 글·README 고침, 시험 있음). 할 일 없음. TASKS T113 을 완료로 고침(교사 지시)
 - 2026-11-29 09:45 T116 시작 (브랜치 task/T116-work)
 - 2026-11-29 09:46 T116 그만둠 — 이미 main 에 있음(#205 day_split.py, 시험 41 통과 재확인). T117(day_recorder)·T121(#209)도 main 에 있어 TASKS 세 줄을 완료로 고침(교사 지시)
@@ -79,3 +79,5 @@
 - 2026-11-30 10:50 T119 그만둠 — 이미 main 에 있음(#247 day_to_intake.py, 시험 통과 재확인). TASKS T119 를 완료로 고침(교사 지시)
 - 2026-11-30 10:52 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant)
 - 2026-11-30 10:53 S8 (teacherlesson-assistant) PR 올림 — ISSUE-010 의 '새 스크립트 자동 테스트 없음' 항목이 이미 채워진 것(semester_rollover·splitter 시험 있음, 통과 재확인)을 ✔ 로 고침. 나머지 열린 이슈는 교사 PC 확인·교사 결정이라 코드 할 일 없음(다른 S8 작업자도 진행 중)
+- 2026-11-30 11:00 S8 (teacherlesson-guide) 이어받음 (브랜치 task/S8-teacherlesson-guide, 앞 — claude-web-yi2131@naver: claude-web-yi2131@naver: 2026-11-30 07:29 S8(teacherlesson-guide) 그만둠 — 어제 mappe)
+- 2026-11-30 11:00 S8 (teacherlesson-guide) PR 올림 — 이미 🟢/시험 추가로 끝난 ISSUE-004·ISSUE-34 가 진행 중·백로그 절에 남아 있어 해결됨 절로 옮김(내용 그대로). 남은 ISSUE-002(저장소 기록의 지도서 PDF)는 사람 결정 필요, ISSUE-001·003 은 실제 PDF·Gemini 확인

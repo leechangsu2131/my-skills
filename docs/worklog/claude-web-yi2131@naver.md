@@ -68,3 +68,4 @@
 - claude-web-yi2131@naver: 2026-11-29 22:43 S8(school-todo-kakao) PR 올림 — ISSUE-004: 옛 사본 schooltodo/test_core.py·루트 message.py 삭제, tests/ 64개 통과
 - 2026-11-30 07:29 S8 (classmanage-exam-graderV2) 시작 (브랜치 task/S8-classmanage-exam-graderv2-exam-grader)
 - claude-web-yi2131@naver: 2026-11-30 07:30 S8(classmanage-exam-graderV2) PR 올림 — aligner.py 시험 14개 추가, 변이 7중 5 잡음
+- 2026-11-30 11:00 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake)

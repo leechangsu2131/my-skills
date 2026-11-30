@@ -25,7 +25,7 @@ Edge 프로필은 트리에 `Edge · 이름` 으로 보이고 Chrome 프로필�
 - Windows, Python 3.10+, `pip install -r requirements.txt` (PySide6-Essentials, pywin32, uiautomation)
 - 설정 키(선택): 중앙 `.env` 의 `CHROME_USER_DATA_DIR`·`EDGE_USER_DATA_DIR` — 기본 `%LOCALAPPDATA%\Google\Chrome\User Data`, `%LOCALAPPDATA%\Microsoft\Edge\User Data`. 설치 안 된 브라우저는 건너뛴다.
 - **다른 PC에서 써도 됨**: 설정은 프로필 폴더 이름(Profile 4)이 아니라 **계정 이메일 기준**(`acct:이메일`, Edge 는 `edge:acct:이메일`)으로 저장한다. PC 마다 폴더 순서가 달라도 같은 계정이면 같은 그룹·시작 URL·작업 시간, 그 PC 에 없는 계정 설정은 지우지 않고 남겨 둔다. 로그인 안 한 프로필만 폴더 이름 기준(PC 가 다르면 다른 프로필일 수 있음). 설정 파일을 다른 PC 로 복사하거나 OneDrive 로 함께 써도 된다(단 두 PC 를 동시에 켜 두면 마지막에 저장한 쪽이 이김). `python chrome_profiles.py --check` 로 '설정 저장 이름' 확인.
-- 그룹·시작 URL·감시 시간·작업 시간·코덱스/안티그래비티 갱신 시각은 기본적으로 OneDrive `95. 개인\my-skills-data\util-chrome-profiles\config.json` 에 저장되어 다른 PC와 맞춰진다. 중앙 `.env` 에 `MY_SKILLS_DATA_DIR` 을 지정하면 그 경로를 쓴다. OneDrive를 찾지 못하면 `내 문서\my-skills-data\util-chrome-profiles\config.json` 을 쓴다. 처음 공유 설정을 만들 때 기존 로컬 `config.json` 을 한 번 복사한다. 두 PC에서 동시에 설정을 바꾸면 OneDrive의 마지막 저장이 이긴다. 다시 쓸 시각은 `pauses.json` 에 저장된다. 페이지 글 자체는 저장하지 않는다(일시 중지 안내 줄 앞 120자만).
+- 그룹·시작 URL·감시 시간·작업 시간·코덱스/안티그래비티 갱신 시각과 다시 쓸 시각은 기본적으로 현재 Windows 계정의 OneDrive 환경 변수(`OneDriveCommercial` 등)를 기준으로 `95. 개인\my-skills-data\util-chrome-profiles` 아래 `config.json`·`pauses.json`에 저장되어 다른 PC와 맞춰진다. 사용자 폴더명(예: `C:\Users\lee21`)을 코드에 고정하지 않는다. 중앙 `.env` 에 `MY_SKILLS_DATA_DIR` 을 지정하면 그 경로를 쓴다. OneDrive를 찾지 못하면 `내 문서\my-skills-data\util-chrome-profiles` 을 쓴다. 처음 공유 파일을 만들 때 기존 로컬 파일을 한 번 복사한다. 두 PC에서 동시에 설정을 바꾸면 OneDrive의 마지막 저장이 이긴다. 페이지 글 자체는 저장하지 않는다(일시 중지 안내 줄 앞 120자만).
 
 ## 사용법
 ```powershell

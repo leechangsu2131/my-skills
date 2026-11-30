@@ -347,6 +347,14 @@
 
 ## 🟢 해결됨
 
+### ISSUE-새: 휴대폰 사진 이름의 역슬래시가 리눅스에서 안 걸러져 main CI 가 빨간불 (2026-11-30)
+- **상태**: 🟢 해결됨 (2026-11-30)
+- **증상**: `tests/test_phone_share.py::test_photo_paths_reject_traversal` 이 CI(리눅스)에서만 `FileNotFoundError` 로 실패 — 윈도우 교사 PC 에서는 통과해서 못 봄. 그 시험이 main 에 들어온 뒤 모든 PR 의 `tests (teacherlesson-assistant)` 가 빨간불이었다.
+- **원인**: `read_photo` 가 이름의 경로 조각을 `Path(name).name != name` 으로만 걸렀는데, 리눅스에서는 역슬래시(`..\\outside.jpg`)가 경로 구분이 아니라 그냥 글자라 통과했다(그 뒤 파일이 없어 `FileNotFoundError`). 폴더 밖으로 나가지는 않았지만 거부 방식(ValueError)이 달랐다.
+- **해결**: 이름에 `\\`·`/` 가 있으면 먼저 `ValueError`. 같은 폴더의 시험 5개·수업 비서 시험 929개 통과.
+- **남은 점**: P2(Codex, 휴대폰 화면) 영역 파일을 고친 것 — 같은 줄을 P2 가 따로 고쳤다면 합칠 때 그쪽 판을 따르면 됨. `assistant_server.py` 의 녹음 파일 이름 검사(1426·1547줄 근처)도 같은 `Path(name).name` 방식이지만 `safe_name(stem)` 이 먼저 걸러 문제 없음(확인함).
+- **관련 파일**: `phone_share.py`, `tests/test_phone_share.py`
+
 ### ISSUE-054: 받아쓰기 사전이 일부 모양에서 멈추거나 조용히 무시됨 (2026-11-28)
 - **증상**: "자주 쓰는 말"이 숫자면 `TypeError` 로 받아쓰기가 멈춤, 글자 하나면 한 글자씩 힌트가 됨. 파일에 쉼표가 남거나 cp949 면 알림 없이 무시. `지민이가`·`민수랑`·`민수야` 등은 고쳐지지 않음.
 - **원인**: 목록인지 확인하지 않음, 알리는 곳이 없음, 조사 목록이 좁음.

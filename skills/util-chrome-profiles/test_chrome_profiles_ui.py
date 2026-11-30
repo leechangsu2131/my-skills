@@ -291,21 +291,28 @@ def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
         assert len(items) >= 2
         p1, p2 = items[0], items[1]
 
-        # 더블클릭으로 코덱스 / 안티그래비티 토글
-        mgr.on_double_click(p1, 4)
-        mgr.on_double_click(p1, 5)
+        # Alt+클릭으로 코덱스 / 안티그래비티 토글
+        monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.KeyboardModifier.AltModifier))
+        mgr.on_tree_click(p1, 4)
+        mgr.on_tree_click(p1, 5)
         assert p1.text(4).startswith("⏸ ")
         assert p1.text(5).startswith("⏸ ")
         assert "갱신 예정" in p1.toolTip(4)
 
-        # 다시 더블클릭하면 해제
+        # 다시 Alt+클릭하면 해제
+        mgr.on_tree_click(p1, 4)
+        assert p1.text(4) == ""
+
+        # 코덱스/안티그래비티 칸을 더블클릭해도 표시 토글이 아니라 프로필 창 열기 실행
+        opened = []
+        monkeypatch.setattr(mgr, "open_profiles", lambda ks, **kw: opened.append(list(ks)))
         mgr.on_double_click(p1, 4)
+        assert opened == [[p1.data(0, cp.ROLE)]]
         assert p1.text(4) == ""
 
         # Alt+클릭으로 다중 선택 일괄 토글
         p1.setSelected(True)
         p2.setSelected(True)
-        monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.KeyboardModifier.AltModifier))
         mgr.on_tree_click(p1, 4)
         assert p1.text(4).startswith("⏸ ")
         assert p2.text(4).startswith("⏸ ")
@@ -642,20 +649,23 @@ def test_text_scanner_logs_single_active_claude_tab_without_page_content(monkeyp
     assert active["reply_state"] == "has_messages"
     assert active["message_count"] == 1
     skipped = next(row for row in rows if row["event"] == "background_tab_check")
-    assert skipped["reason"] == "background_ui_actions_disabled"
+    assert skipped["reason"] == "active_page_read_available"
     assert "private" not in log_text
     assert "/chat/" not in log_text
 
 
-def test_text_scanner_never_selects_or_clicks_background_ui(monkeypatch, tmp_path):
+def test_text_scanner_skips_foreground_and_reads_background_when_enabled(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "uiautomation", SimpleNamespace(UIAutomationInitializerInThread=nullcontext))
     monkeypatch.setattr(cp, "page_url", lambda _hwnd: "https://example.test/")
     monkeypatch.setattr(cp, "page_text", lambda _hwnd: "page text")
     monkeypatch.setattr(cp, "read_messages", lambda _hwnd: None)
     monkeypatch.setattr(cp, "find_claude_tab", lambda _hwnd: "Claude - inactive")
     calls = []
-    monkeypatch.setattr(cp, "read_bg_claude_tab", lambda *a, **kw: calls.append("select"))
+    monkeypatch.setattr(cp, "_read_bg_claude_tab", lambda *a, **kw: calls.append("bg") or ("bg text", {"messages": [], "streaming": False}, "Claude - inactive", None))
     monkeypatch.setattr(cp, "auto_click_once", lambda *a, **kw: calls.append("click"))
+
+    # 1) 대상 창이 맨 앞(foreground)이면 백그라운드 탭 선택·자동 클릭 모두 건너뜀
+    monkeypatch.setattr(cp, "is_foreground_window", lambda _hwnd: True)
     scanner = cp.TextScanner()
     scanner.peek_bg_claude = True
     scanner.auto_click = ["계속"]
@@ -668,8 +678,15 @@ def test_text_scanner_never_selects_or_clicks_background_ui(monkeypatch, tmp_pat
     assert results[0][902]["claude_tab"] == "Claude - inactive"
     log_text = (tmp_path / "diagnostics" / "events.jsonl").read_text(encoding="utf-8")
     rows = [json.loads(line) for line in log_text.splitlines()]
-    skipped = [row for row in rows if row.get("reason") == "background_ui_actions_disabled"]
-    assert len(skipped) == 2
+    fg_skipped = [row for row in rows if row.get("reason") == "target_window_foreground"]
+    assert len(fg_skipped) == 2
+
+    # 2) 뒤쪽 창이고 옵션을 켜면 _read_bg_claude_tab 으로 백그라운드 Claude 탭을 읽음
+    monkeypatch.setattr(cp, "is_foreground_window", lambda _hwnd: False)
+    results.clear()
+    scanner._run([902])
+    assert calls == ["bg"]
+    assert results[0][902]["text"] == "bg text"
 
 
 def test_antigravity_auth_url_records_once_when_not_paused(qapp, tmp_path, monkeypatch):
@@ -849,8 +866,9 @@ def test_memo_accounts_and_codex_quota(qapp, tmp_path, monkeypatch):
         assert mgr.column_state(m1, mkey)[0] == "📝 메모"
         assert mgr.local_key(mkey) == mkey
 
-        # 메모 계정도 코덱스 갱신일 토글·표시 가능
-        mgr.on_double_click(m1, 4)
+        # 메모 계정도 Alt+클릭으로 코덱스 갱신일 토글·표시 가능
+        monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.KeyboardModifier.AltModifier))
+        mgr.on_tree_click(m1, 4)
         assert m1.text(4).startswith("⏸ ")
 
         # 이름 수정 및 삭제
@@ -1054,5 +1072,116 @@ def test_project_ids_bulk_start_url_open_and_edge_title_cleanup(qapp, tmp_path, 
         monkeypatch.setattr(cp, "page_url", lambda h: "https://claude.ai/chats")
         dlg.open_projects()
         assert ("Profile 1", f"https://claude.ai/project/{pid1}", False) in launched
+    finally:
+        mgr.close()
+
+
+def test_pending_body_windows_reply_window_and_bulk_check(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            601: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0,
+                  "text_watch": [], "text_seen": set(), "claude_tab": "Claude - 작업"},
+            602: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0,
+                  "text_watch": [], "text_seen": set()},
+        }
+        mgr.replies = {
+            602: {"chat": {"messages": [{"who": "Claude", "text": "완료했습니다.", "when": "방금"}], "streaming": False},
+                  "status": "끝남", "seen": 0.0},
+        }
+        monkeypatch.setattr(cp, "win_title", lambda h: "Google" if h == 601 else "Claude")
+
+        assert mgr.pending_body_windows() == [601]
+
+        rw = cp.ReplyWindow(mgr)
+        rw.refresh()
+        assert rw.rows == [602, 601]
+        assert "읽기 대기" in rw.table.item(1, 1).text()
+        assert "백그라운드 클로드 탭" in rw.table.item(1, 3).text()
+
+        rw.only_pending.setChecked(True)
+        assert rw.rows == [601]
+
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+        monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: QMessageBox.StandardButton.Ok)
+        monkeypatch.setattr(cp.win32gui, "IsWindow", lambda h: True)
+        monkeypatch.setattr(cp, "page_url", lambda h: "https://google.com")
+        monkeypatch.setattr(cp, "page_text", lambda h: "")
+        monkeypatch.setattr(cp, "read_messages", lambda h: None)
+        monkeypatch.setattr(cp, "find_claude_tab", lambda h: "Claude - 작업")
+        monkeypatch.setattr(cp, "is_foreground_window", lambda h: False)
+        monkeypatch.setattr(cp, "_read_bg_claude_tab", lambda h, **kw: (
+            "작업 끝났습니다.",
+            {"messages": [{"who": "Claude", "text": "확인 완료", "when": "방금"}], "streaming": False},
+            "Claude - 작업",
+            None,
+        ))
+        monkeypatch.setattr(mgr, "remember_claude", lambda h: None)
+
+        mgr.check_pending_windows()
+        assert mgr.replies[601]["status"] == "끝남"
+        assert mgr.pending_body_windows() == []
+
+        # 우클릭 '그룹으로 옮기기' (move_profiles_to_group) 로 프로필을 다른 그룹으로 이동
+        mgr.group_item("크롬프로필 미배정")
+        mgr.move_profiles_to_group(["Profile 1"], "크롬프로필 미배정")
+        assert mgr.group_of("Profile 1") == "크롬프로필 미배정"
+    finally:
+        mgr.close()
+
+
+def test_tree_columns_order_and_widths_persist(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        header = mgr.tree.header()
+        last = header.count() - 1
+        # '시작 URL'(논리 인덱스 3)을 맨 오른쪽으로 이동하고 너비 변경
+        header.moveSection(header.visualIndex(3), last)
+        mgr.tree.setColumnWidth(3, 195)
+        expected_order = [header.logicalIndex(v) for v in range(header.count())]
+        assert expected_order[-1] == 3
+        mgr.save()
+    finally:
+        mgr.close()
+
+    mgr2 = _make_manager(tmp_path, monkeypatch)
+    try:
+        header2 = mgr2.tree.header()
+        restored_order = [header2.logicalIndex(v) for v in range(header2.count())]
+        assert restored_order == expected_order
+        assert mgr2.tree.columnWidth(3) == 195
+    finally:
+        mgr2.close()
+
+
+def test_on_scan_ignores_stale_past_pause_banner(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            701: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0,
+                  "text_watch": set(), "text_seen": set()},
+        }
+        mgr.pause_box.setChecked(True)
+        fake_now = datetime(2026, 11, 30, 18, 52)
+
+        class FakeDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fake_now
+
+        monkeypatch.setattr(cp, "datetime", FakeDateTime)
+        recorded = []
+        monkeypatch.setattr(mgr, "record_pause", lambda key, line: recorded.append((key, line)))
+
+        # 18:52 에 이미 지난 "오후 5:50까지" 배너가 남아 있으면 내일 17:50으로 기록하지 않고 무시
+        mgr.on_texts({701: {"text": "오후 5:50까지 무료 메시지를 모두 사용했습니다.", "url": "https://claude.ai/chat/1"}})
+        assert recorded == []
+
+        # 18:52 에 앞으로 5시간 뒤인 "오후 11:50까지" 배너는 정상 기록
+        mgr.on_texts({701: {"text": "오후 11:50까지 무료 메시지를 모두 사용했습니다.", "url": "https://claude.ai/chat/1"}})
+        assert recorded == [("Profile 1", "오후 5:50까지 무료 메시지를 모두 사용했습니다.".replace("5:50", "11:50"))]
     finally:
         mgr.close()

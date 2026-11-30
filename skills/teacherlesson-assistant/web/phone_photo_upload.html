@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>수업 비서 · 사진 보내기</title>
+  <style>
+    :root{font-family:system-ui,"Malgun Gothic",sans-serif;color:#233128;background:#f1f4f1;font-synthesis:none}
+    *{box-sizing:border-box}body{margin:0;padding:20px 14px 40px}.card{max-width:540px;margin:5vh auto 0;padding:22px;border:1px solid #dce6df;border-radius:20px;background:#fff;box-shadow:0 8px 28px #1f3c2912}
+    h1{margin:0 0 8px;font-size:24px;letter-spacing:-.04em}.lead{margin:0 0 20px;color:#718077;font-size:14px;line-height:1.6}
+    label{display:block;margin:14px 0 6px;font-size:13px;font-weight:700}input{width:100%;min-height:50px;padding:12px;border:1px solid #d3ded6;border-radius:11px;background:#fff;color:#233128;font:inherit;font-size:16px}
+    input[type=file]{padding:10px;background:#f8faf8}.hint{margin:6px 0 0;color:#87928b;font-size:12px;line-height:1.5}button{width:100%;min-height:50px;margin-top:18px;border:0;border-radius:11px;background:#168353;color:#fff;font:inherit;font-weight:750}
+    button:disabled{opacity:.55}#message{min-height:24px;margin:12px 0 0;color:#42624e;font-size:14px;line-height:1.5}.privacy{margin-top:22px;padding:12px;border-radius:10px;background:#f1f6f2;color:#67756b;font-size:12px;line-height:1.55}
+    @media(max-width:420px){body{padding:12px}.card{margin-top:2vh;padding:18px;border-radius:16px}}
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>사진 보내기</h1>
+    <p class="lead">PC 화면에 표시된 8자리 코드를 입력하고 사진을 고르세요. 사진은 인터넷을 거치지 않고 같은 Wi-Fi의 PC로 전송돼요.</p>
+    <form id="sendForm">
+      <label for="code">PC에 보이는 8자리 코드</label>
+      <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required>
+      <label for="photos">보낼 사진</label>
+      <input id="photos" name="photos" type="file" accept="image/*" capture="environment" multiple required>
+      <p class="hint">한 장에 25MB까지, 한 번에 최대 20장. 사진 파일 이름은 PC에 저장하지 않아요.</p>
+      <button id="send" type="submit">PC로 보내기</button>
+      <p id="message" role="status" aria-live="polite"></p>
+    </form>
+    <p class="privacy">사진과 학생 이름은 이 PC에만 저장됩니다. 전송이 끝나면 PC에서 사진 받기를 꺼 주세요.</p>
+  </main>
+  <script>
+    const form=document.getElementById('sendForm'), button=document.getElementById('send'), message=document.getElementById('message');
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const code=document.getElementById('code').value.replace(/\D/g,'').slice(0,8);
+      const files=[...document.getElementById('photos').files];
+      if(code.length!==8||!files.length){message.textContent='코드 8자리와 사진을 골라 주세요.';return;}
+      button.disabled=true;let sent=0;
+      try{
+        for(const file of files){
+          if(!file.type.startsWith('image/'))throw new Error('사진 파일만 보낼 수 있어요.');
+          message.textContent=`사진을 보내고 있어요… ${sent+1}/${files.length}`;
+          const response=await fetch('/upload',{method:'POST',headers:{'X-Share-Code':code,'Content-Type':file.type},body:file,cache:'no-store'});
+          const result=await response.json();
+          if(!response.ok||result.status==='error')throw new Error(result.message||'전송하지 못했어요.');
+          sent++;
+        }
+        message.textContent=`사진 ${sent}장을 PC로 보냈어요. PC 화면에서 확인해 주세요.`;
+        document.getElementById('photos').value='';
+      }catch(error){message.textContent=sent?`사진 ${sent}장은 도착했어요. ${error.message}`:error.message||'전송하지 못했어요.';}
+      finally{button.disabled=false;}
+    });
+  </script>
+</body>
+</html>

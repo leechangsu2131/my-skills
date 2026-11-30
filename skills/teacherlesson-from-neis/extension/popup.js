@@ -481,6 +481,14 @@ async function collectStudentStatusOnNeis({ today, monthStart, monthEnd }) {
         try { control.dispatchEvent(new cpr.events.CUIEvent("value-change")); } catch (_) { }
         return true;
     }
+    function setControlChecked(instance, controlId) {
+        const control = instance.lookup(controlId);
+        if (!control) return false;
+        control.value = "Y";
+        control.checked = true;
+        try { control.dispatchEvent(new cpr.events.CUIEvent("value-change")); } catch (_) { }
+        return control.value === "Y" && control.checked === true;
+    }
     async function searchWithButton(instance, endpoint) {
         const button = instance.lookup("btnSearch");
         if (!button?.click) throw new Error("조회 버튼을 찾지 못했습니다.");
@@ -532,6 +540,11 @@ async function collectStudentStatusOnNeis({ today, monthStart, monthEnd }) {
         if (!setControlValue(attendanceApp, "dtiBgngDd", today.replace(/-/g, ""))
             || !setControlValue(attendanceApp, "dtiEndDd", today.replace(/-/g, ""))) {
             throw new Error("출결 조회 날짜를 설정하지 못했습니다.");
+        }
+        for (const controlId of ["cbxGyulsukGb", "cbxLateGb", "cbxChotoeGb", "cbxGyulgwaGb"]) {
+            if (!setControlChecked(attendanceApp, controlId)) {
+                throw new Error("결석·지각·조퇴·결과 조회 조건을 설정하지 못했습니다.");
+            }
         }
         const query = attendanceApp.lookup("subListAbeYmdAbeStu");
         if (typeof query?.send !== "function") throw new Error("일일 출결 조회를 찾지 못했습니다.");

@@ -19,6 +19,8 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from config_path import shared_file_path
+
 PAUSE_WORDS = re.compile(r"일시\s*중지|사용량|한도|초기화|limit|usage|try again|다시 (제공|사용|시도)|resets?"
                          r"|무료\s*메시지|메시지를?\s*(모두\s*)?(사용|소진)|사용할\s*수\s*없|out of (free )?messages", re.I)
 
@@ -77,8 +79,9 @@ def find_resume(text: str, now: datetime | None = None) -> datetime | None:
 def store_path() -> Path:
     sys.path.insert(0, str(next(p / "_shared" for p in Path(__file__).resolve().parents
                                 if (p / "_shared" / "skill_env.py").is_file())))
-    from skill_env import data_dir
-    return data_dir("util-chrome-profiles") / "pauses.json"
+    from skill_env import data_dir, load_env
+    load_env(skill="util-chrome-profiles")
+    return shared_file_path("pauses.json", data_dir("util-chrome-profiles"))
 
 
 def load(path: Path) -> dict:

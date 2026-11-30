@@ -82,3 +82,11 @@
 - 2026-11-30 12:03 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-2)
 - claude-web-yi2131@naver: 2026-11-30 12:06 S8(teacherlesson-assistant) PR 올림 — 녹음 재생·내보내기 서버 시험 15개 추가(소스 안 고침)
 - 2026-11-30 12:58 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-3)
+- claude-web-yi2131@naver: 2026-11-29 13:26 S8(teacherlesson-guide) PR 올림 — mapper 시험 윈도우 경로 2개 고침 + CI 에 mapper 추가, 깨끗한 가상환경 42 통과
+- claude-web-yi2131@naver: 2026-11-29 22:22 S8(teacherlesson-from-neis) PR 올림(새 브랜치 task/S8-ci-node-tests, 앞 브랜치는 남의 일지가 섞여 충돌) — CI 에 node-tests 칸 추가
+- claude-web-yi2131@naver: 2026-11-29 22:43 S8(school-todo-kakao) PR 올림 — ISSUE-004: 옛 사본 schooltodo/test_core.py·루트 message.py 삭제, tests/ 64개 통과
+- claude-web-yi2131@naver: 2026-11-30 07:30 S8(classmanage-exam-graderV2) PR 올림 — aligner.py 시험 14개 추가, 변이 7중 5 잡음
+- claude-web-yi2131@naver: 2026-11-30 11:01 S8(personal-daily-intake) PR 올림 — ISSUE-006 북마클릿 json 이름에 정리본 날짜 사용, 시험 2개(옛 코드에선 실패)
+- claude-web-yi2131@naver: 2026-11-30 12:06 S8(teacherlesson-assistant) PR 올림 — 녹음 재생·내보내기 서버 시험 15개 추가(소스 안 고침)
+- 2026-11-30 12:59 S2 (teacherlesson-schedule) 시작 (브랜치 task/S2-teacherlesson-schedule-review-pr258)
+- claude-web-yi2131@naver: 2026-11-30 13:00 S2 PR 올림 — #258(T79) 검토 🟡(막는 결함 없음, 시험 못 잡는 곳 2개·되돌리기 문구)

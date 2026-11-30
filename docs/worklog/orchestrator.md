@@ -43,3 +43,4 @@
 - 2026-11-30 11:14 Codex 작업 세션 합치기 끝 — 문서·시험 4개(task/S8-teacher-todo-add-todo-add-two, task/S8-teacherlesson-assistant, task/S8-teacherlesson-guide, task/S8-util-notebooklm-2) 통합. task/S5-repo-root-requests 는 같은 시험 수정이 PR #177 로 이미 들어가 있어 제외. ISSUE-34 상태 표기 정리. 확인: 개인정보 검사·카탈로그 통과; 코드 변경이 없어 시험은 실행하지 않음.
 - 2026-11-30 11:18 Codex P2 코드 검토·합치는 중
 - 2026-11-30 11:19 Codex P2 코드 검토·합치기 끝 — proj/P2-phone-ui 병합. 독립 검토 지적 없음. 확인: assistant_server·overdue 시험 53개, overdue.js 로직 16개, 개인정보·카탈로그 통과.
+- 2026-11-30 11:22 Codex S8 코드 변경 검토·합치는 중

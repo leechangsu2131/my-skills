@@ -1696,6 +1696,31 @@ _LSFW_LOCK = 1
 _LSFW_UNLOCK = 2
 
 
+TYPING_IDLE = 3   # 최근 이 초 안에 키보드·마우스 입력이 있으면(치는 중) 탭 엿보기·자동 누르기를 다음 차례로 미룬다
+
+
+class _LastInput(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+
+def user_idle_seconds() -> float:
+    """마지막 키보드·마우스 입력 뒤 지난 초."""
+    info = _LastInput()
+    info.cbSize = ctypes.sizeof(info)
+    if not _user32.GetLastInputInfo(ctypes.byref(info)):
+        return 0.0
+    return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
+
+
+def keep_foreground(previous: int) -> None:
+    """탭 Select·단추 Invoke 는 Chrome 이 그 창을 앞으로 가져온다(시험으로 확인) → 쓰던 창을 다시 앞으로."""
+    try:
+        if previous and win32gui.IsWindow(previous) and win32gui.GetForegroundWindow() != previous:
+            activate(previous)
+    except Exception:
+        pass
+
+
 def _read_bg_claude_tab(hwnd: int, read_replies: bool = True,
                         auto_click_names: list[str] | None = None) -> tuple[str | None, dict | None, str | None, str | None]:
     """현재 앞 창은 건드리지 않고, 뒤쪽 창의 Claude 탭을 잠깐 골라 읽고 원래 탭으로 돌아온다."""
@@ -1713,6 +1738,11 @@ def _read_bg_claude_tab(hwnd: int, read_replies: bool = True,
                               reason="no_inactive_claude_tab", tab_count=len(tabs), claude_tab_count=claude_count)
         return None, None, None, None
     tab_name = (claude.get("name") or "").strip()
+    if user_idle_seconds() < TYPING_IDLE:
+        diag_log.record_event("background_tab_check", component="text_scanner", result="skipped",
+                              reason="user_typing", tab_count=len(tabs), claude_tab_count=claude_count)
+        return None, None, tab_name, None
+    previous = win32gui.GetForegroundWindow()   # 끝나면 이 창을 다시 앞으로
     if is_foreground_window(hwnd):
         # 사용자가 만지는 창은 탭 선택을 바꾸지 않는다.
         diag_log.record_event("background_tab_check", component="text_scanner", result="skipped",
@@ -1730,10 +1760,13 @@ def _read_bg_claude_tab(hwnd: int, read_replies: bool = True,
             return None, None, tab_name, None
         claude["control"].GetSelectionItemPattern().Select()
         time.sleep(0.25)
+        # 탭을 고르면 Chrome 이 이 창을 앞으로 가져온다(우리 때문) → 쓰던 창을 바로 되돌린다.
+        # 사용자가 이 창을 쓰기 시작했는지는 '앞에 있나'가 아니라 그사이 입력이 있었나로 본다.
+        keep_foreground(previous)
         phase = "page_text"
-        if is_foreground_window(hwnd):
+        if user_idle_seconds() < 0.6:
             diag_log.record_event("background_tab_check", component="text_scanner", result="skipped",
-                                  reason="target_window_became_foreground")
+                                  reason="user_input_during_peek")
             return None, None, tab_name, None
         try:
             text = page_text(hwnd)
@@ -1751,12 +1784,14 @@ def _read_bg_claude_tab(hwnd: int, read_replies: bool = True,
                 chat = None
         clicked = None
         if auto_click_names:
-            if is_foreground_window(hwnd):
-                diag_log.record_event("auto_click_skipped", component="text_scanner",
-                                      reason="target_window_became_foreground")
+            if user_idle_seconds() < TYPING_IDLE:
+                diag_log.record_event("auto_click_skipped", component="text_scanner", reason="user_typing")
             else:
                 try:
                     clicked = auto_click_once(hwnd, auto_click_names)
+                    if clicked:   # 누르면 그 창이 앞으로 온다 → 쓰던 창을 되돌린다
+                        time.sleep(0.3)
+                        keep_foreground(previous)
                 except Exception as exc:
                     diag_log.record_event("auto_click_error", component="text_scanner",
                                           error_type=type(exc).__name__)
@@ -1764,11 +1799,14 @@ def _read_bg_claude_tab(hwnd: int, read_replies: bool = True,
         diag_log.record_event("background_tab_read_error", component="text_scanner",
                               phase=phase, error_type=type(exc).__name__)
     finally:
-        # 백그라운드에서 읽은 뒤 원래 탭으로 복귀한다. 읽는 사이 사용자가 이 창을
-        # 앞으로 가져왔다면 현재 탭을 건드리지 않고 그대로 둔다.
+        # 탭을 고르면 Chrome 이 이 창을 앞으로 가져오므로, 먼저 쓰던 창을 앞으로 되돌린 뒤 원래 탭으로 복귀한다.
+        # (되돌리기 전에 '이 창이 앞에 있다'로 보면 사용자가 만지는 줄 알고 탭 복귀를 건너뛰게 됨 — 2026-11-30 확인)
+        keep_foreground(previous)
         if selected and not is_foreground_window(hwnd):
             try:
                 selected["control"].GetSelectionItemPattern().Select()
+                time.sleep(0.15)
+                keep_foreground(previous)
             except Exception as exc:
                 diag_log.record_event("background_tab_restore_error", component="text_scanner",
                                       error_type=type(exc).__name__)
@@ -2069,12 +2107,18 @@ class TextScanner(QObject):
                         elif hwnd in self.skip_peek:
                             diag_log.record_event("auto_click_skipped", component="text_scanner",
                                                   reason="pause_wait")
+                        elif page_kind == "claude" and user_idle_seconds() < TYPING_IDLE:
+                            diag_log.record_event("auto_click_skipped", component="text_scanner", reason="user_typing")
                         elif page_kind == "claude":
+                            previous = win32gui.GetForegroundWindow()
                             try:
                                 clicked = auto_click_once(hwnd, self.auto_click)
                             except Exception as exc:
                                 diag_log.record_event("auto_click_error", component="text_scanner",
                                                       error_type=type(exc).__name__)
+                            if clicked:   # 단추를 누르면 그 창이 앞으로 오므로 쓰던 창을 되돌린다
+                                time.sleep(0.3)
+                                keep_foreground(previous)
                     out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url}
         except Exception as exc:
             diag_log.record_event("scan_error", component="text_scanner", error_type=type(exc).__name__)
@@ -2387,10 +2431,17 @@ class StartupSettingsDialog(QDialog):
 class InstructionsDialog(QDialog):
     """프로젝트 지침 일괄 바꾸기: 새 글 + 남길 줄 수 + 안전 설정."""
 
-    def __init__(self, parent, scope: str, initial_body: str = "", initial_project: str = ""):
+    def __init__(self, parent, scope: str, initial_body: str = "", initial_project: str = "",
+                 saved: dict[str, str] | None = None, missing_groups: list[str] | None = None):
         super().__init__(parent)
         self.setWindowTitle("프로젝트 지침 일괄 바꾸기 (claude.ai)")
-        self.resize(640, 560)
+        self.resize(640, 600)
+        self.saved = saved or {}
+        self.missing_groups = missing_groups or []
+        self.use_saved = QCheckBox("그룹마다 저장된 프로젝트 지침 쓰기 — " + ", ".join(self.saved) +
+                                   (f"\n(저장 안 된 그룹 {', '.join(self.missing_groups)} 의 창은 아래 칸의 글)" if self.missing_groups else ""))
+        self.use_saved.setChecked(bool(self.saved))
+        self.use_saved.setVisible(bool(self.saved))
         self.body = QPlainTextEdit(initial_body)
         self.body.setPlaceholderText("새 지침 전체를 여기에 한 번 붙여 넣으세요(Ctrl+V).\n"
                                      "첫 줄이 [이름] 줄이어도 괜찮습니다 — 그 줄은 빼고, 창마다 원래 이름 줄을 남깁니다.")
@@ -2400,6 +2451,7 @@ class InstructionsDialog(QDialog):
         self.note.setStyleSheet("color: gray")
         self.body.textChanged.connect(self.update_note)
         self.drop_first.toggled.connect(self.update_note)
+        self.use_saved.toggled.connect(self.update_note)
         self.keep = QSpinBox()
         self.keep.setRange(1, 20)
         self.keep.setValue(1)
@@ -2429,6 +2481,7 @@ class InstructionsDialog(QDialog):
         box = QVBoxLayout(self)
         box.addWidget(guide)
         box.addLayout(keep_row)
+        box.addWidget(self.use_saved)
         box.addWidget(self.body)
         box.addWidget(self.note)
         box.addWidget(self.drop_first)
@@ -2449,6 +2502,9 @@ class InstructionsDialog(QDialog):
 
     def update_note(self):
         text = self.body.toPlainText().strip()
+        if self.use_saved.isChecked() and not self.missing_groups and not text:
+            self.note.setText("그룹마다 저장된 지침을 씁니다 — 아래 칸은 비워 둬도 됩니다.")
+            return
         if not text:
             self.note.setText("")
             return
@@ -2458,10 +2514,19 @@ class InstructionsDialog(QDialog):
                           f"{len(self.final_body())}자를 넣습니다.")
 
     def accept(self):
-        if not self.final_body().strip():
-            QMessageBox.warning(self, "프로젝트 지침", "새 지침 글이 비어 있습니다.")
+        covered = self.use_saved.isChecked() and not self.missing_groups
+        if not covered and not self.final_body().strip():
+            QMessageBox.warning(self, "프로젝트 지침", "새 지침 글이 비어 있습니다." +
+                                (f"\n저장된 지침이 없는 그룹: {', '.join(self.missing_groups)}" if self.missing_groups else ""))
             return
         super().accept()
+
+    def strip_name_line(self, text: str) -> str:
+        """저장된 지침에도 붙여 넣은 글과 같은 규칙(첫 줄 [이름] 빼기)."""
+        lines = (text or "").replace("\r\n", "\n").strip("\n").split("\n")
+        if self.drop_first.isChecked() and lines and lines[0].lstrip().startswith("["):
+            lines = lines[1:]
+        return "\n".join(lines).strip("\n")
 
 
 STATE_ORDER = ["답하는 중", "내 답 필요", "보낸 뒤 대기", "끝남", "메시지 없음"]   # 트리 '작업' 칸: 여러 창이면 앞쪽(급한) 것
@@ -5949,12 +6014,30 @@ class Manager(QMainWindow):
         if not windows:
             QMessageBox.information(self, "프로젝트 지침", "대상 창이 없습니다.")
             return
-        dialog = InstructionsDialog(self, scope, initial_body=initial_body, initial_project=initial_project)
+        prompts = self.cfg.get("group_prompts", {})
+        group_of = {h: self.group_of(self.windows[h]["key"]) or UNGROUPED for h in windows if h in self.windows}
+        saved = {g: (prompts.get(g, {}).get("instructions") or "").strip() for g in dict.fromkeys(group_of.values())}
+        missing = [g for g, text in saved.items() if not text]
+        saved = {g: text for g, text in saved.items() if text}
+        dialog = InstructionsDialog(self, scope, initial_body=initial_body, initial_project=initial_project,
+                                    saved=saved, missing_groups=missing if saved else [])
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        body, keep = dialog.final_body(), dialog.keep.value()
+        typed, keep = dialog.final_body(), dialog.keep.value()
         only_bracket, preview_only = dialog.only_bracket.isChecked(), dialog.preview_only.isChecked()
-        project_name, want_back = dialog.project_name.text().strip(), dialog.go_back.isChecked()
+        typed_project, want_back = dialog.project_name.text().strip(), dialog.go_back.isChecked()
+        if dialog.use_saved.isChecked() and saved:   # 창마다 자기 그룹의 저장된 지침·프로젝트 이름
+            body, project_name = {}, {}
+            for h in windows:
+                g = group_of.get(h, UNGROUPED)
+                if g in saved:
+                    body[h] = dialog.strip_name_line(saved[g])
+                    project_name[h] = typed_project or (prompts.get(g, {}).get("project_name") or "").strip()
+                elif typed:
+                    body[h], project_name[h] = typed, typed_project
+            windows = [h for h in windows if h in body]
+        else:
+            body, project_name = typed, typed_project
         moved: dict[int, list] = {}   # hwnd → [원래 주소, 옮겨 간 횟수]
         old_clip = get_clipboard()
         try:
@@ -6516,6 +6599,9 @@ class Manager(QMainWindow):
         return page_url(hwnd) or "", ""
 
     def run_replace_instructions(self, windows, body, keep, only_bracket, preview_only, project_name, moved):
+        """body·project_name 은 모든 창 같은 글(str) 또는 창마다 다른 글({hwnd: 글}, 그룹별 저장된 지침)."""
+        body_for = (lambda h: body[h]) if isinstance(body, dict) else (lambda h: body)
+        project_for = (lambda h: project_name.get(h, "")) if isinstance(project_name, dict) else (lambda h: project_name)
         # 1) 읽기: 창마다 프로젝트로 가서 편집 창을 열어 지금 지침을 읽고 취소로 닫는다(바꾸지 않음)
         plans, skipped = [], []
         progress = self.progress(f"창 {len(windows)}개의 프로젝트 지침을 읽는 중… (멈추려면 '멈추기')", len(windows))
@@ -6525,7 +6611,7 @@ class Manager(QMainWindow):
                     return
                 label = self.label(hwnd)
                 try:
-                    url, why = self.reach_project(hwnd, project_name, moved)
+                    url, why = self.reach_project(hwnd, project_for(hwnd), moved)
                     if not url:
                         skipped.append(f"{label} — {why}")
                         continue
@@ -6544,7 +6630,7 @@ class Manager(QMainWindow):
                 if only_bracket and not first.startswith("["):
                     skipped.append(f"{label} — 첫 줄이 [ 로 시작하지 않음: {first[:30]}")
                     continue
-                new = compose_instructions(current, body, keep)
+                new = compose_instructions(current, body_for(hwnd), keep)
                 if same_text(new, current):
                     skipped.append(f"{label} — 이미 같은 지침")
                     continue

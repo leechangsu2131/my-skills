@@ -4,6 +4,7 @@ const WORKSPACE_TABS = [
   { id: 'today', label: '오늘' },
   { id: 'month', label: '월별 보기' },
   { id: 'week', label: '주간 시간표' },
+  { id: 'attendance', label: '출결' },
   { id: 'lesson', label: '수업' },
 ];
 
@@ -200,6 +201,7 @@ if (typeof document !== 'undefined') {
         if (activeTab === 'today') await renderToday(serial);
         else if (activeTab === 'month') await renderMonth(serial);
         else if (activeTab === 'week') await renderWeek(serial);
+        else if (activeTab === 'attendance' && window.WorkspaceFeatures) await window.WorkspaceFeatures.render(activeTab, panel, selectedDate);
       } catch (error) {
         if (serial === renderSerial) renderError(error, activeTab === 'month' ? '월별 보기' : activeTab === 'week' ? '주간 시간표' : '오늘의 수업');
       }
@@ -241,6 +243,7 @@ if (typeof document !== 'undefined') {
     });
 
     panel.addEventListener('click', async event => {
+      if (window.WorkspaceFeatures && await window.WorkspaceFeatures.handleClick(event, panel, selectedDate)) return;
       const tabButton = event.target.closest('[data-workspace-tab]');
       if (tabButton) return setTab(tabButton.dataset.workspaceTab);
       const action = event.target.closest('[data-action]')?.dataset.action;
@@ -262,6 +265,9 @@ if (typeof document !== 'undefined') {
       }
       const lesson = event.target.closest('[data-pick-date]');
       if (lesson) return openLesson(lesson.dataset.pickDate, lesson.dataset.pickPeriod);
+    });
+    panel.addEventListener('submit', async event => {
+      if (window.WorkspaceFeatures && await window.WorkspaceFeatures.handleSubmit(event, panel, selectedDate)) return;
     });
 
     datePick.addEventListener('change', () => {

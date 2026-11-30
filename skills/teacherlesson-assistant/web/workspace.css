@@ -182,6 +182,23 @@ body:not(.focus-mode) main.workspace-mode #workspacePanel { display: block; widt
 .workspace-week-cell span { margin-top: 3px; color: #78827b; font-size: 10px; }
 .workspace-week-empty { display: block; color: #c0c5c1; text-align: center; }
 
+.attendance-card { margin-bottom: 14px; }
+.attendance-note { display: block; margin-top: 5px; color: #7c867f; font-size: 12px; }
+.attendance-form { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); align-items: end; gap: 10px; }
+.attendance-field { display: grid; gap: 5px; min-width: 0; color: #647169; font-size: 12px; font-weight: 650; }
+.attendance-field input,.attendance-field select { width: 100%; min-height: 42px; padding: 8px 10px; border: 1px solid #dfe6e0; border-radius: 9px; background: #fff; color: #26332b; font: inherit; font-weight: 450; }
+.attendance-note-field { grid-column: span 2; }
+.attendance-submit { min-height: 42px; }
+.attendance-message { grid-column: 1 / -1; min-height: 18px; color: #78827b; font-size: 12px; }
+.attendance-records { margin-bottom: 16px; }
+.attendance-list { display: grid; gap: 0; }
+.attendance-row { display: grid; grid-template-columns: minmax(160px, 1fr) auto; align-items: center; gap: 6px 12px; padding: 12px 2px; border-top: 1px solid #edf0ed; }
+.attendance-row b,.attendance-row span { display: block; }
+.attendance-row b { color: #29362e; font-size: 14px; }
+.attendance-row span { margin-top: 3px; color: #879089; font-size: 11px; }
+.attendance-row p { grid-column: 1 / -1; margin: 2px 0 0; color: #66736a; font-size: 13px; }
+.attendance-kind { padding: 5px 9px; border-radius: 999px; background: var(--workspace-green-soft); color: var(--workspace-green-dark); font-size: 11px; white-space: nowrap; }
+
 body.focus-mode #workspaceNav { display: none; }
 html:fullscreen body { min-height: 100vh; overflow: auto; }
 
@@ -204,6 +221,9 @@ html:fullscreen body { min-height: 100vh; overflow: auto; }
   .workspace-home-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .workspace-schedule-card { grid-column: auto; }
   .workspace-feature-card { min-height: 190px; }
+  .attendance-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .attendance-note-field { grid-column: 1 / -1; }
+  .attendance-submit { grid-column: 1 / -1; }
   .workspace-month-layout { grid-template-columns: minmax(0, 1fr); }
   .workspace-day-detail { position: static; }
   .workspace-calendar-grid { gap: 3px; }

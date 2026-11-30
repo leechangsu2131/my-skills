@@ -982,6 +982,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (WEB / "layout.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/workspace.js":
             return self._send(200, (WEB / "workspace.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/workspace_features.js":
+            return self._send(200, (WEB / "workspace_features.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/workspace.css":
             return self._send(200, (WEB / "workspace.css").read_bytes(), "text/css; charset=utf-8")
         if url.path == "/theme.css":
@@ -1001,6 +1003,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"status": "error", "message": str(exc)}, 400)
             except (RuntimeError, urllib.error.URLError, OSError) as exc:
                 return self._json({"status": "error", "message": str(exc) or "시간표를 불러오지 못했어요."}, 502)
+        if url.path == "/api/attendance":
+            try:
+                import attendance
+                day = date.fromisoformat(q.get("date", [date.today().isoformat()])[0]).isoformat()
+                return self._json(attendance.get(DATA / "attendance", ROSTER_PATH, day))
+            except ValueError as exc:
+                return self._json({"status": "error", "message": str(exc)}, 400)
         if url.path == "/api/state":
             try:
                 day = date.fromisoformat(q.get("date", [date.today().isoformat()])[0])
@@ -1094,6 +1103,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(ask_prepare(body))
             if url.path == "/api/session":
                 return self._json(save_session(body))
+            if url.path == "/api/attendance":
+                import attendance
+                return self._json(attendance.add(DATA / "attendance", ROSTER_PATH, body))
             if url.path == "/api/agenda/add":  # confirm: true 일 때만 시트에 쓴다
                 return self._json(schedule_panel.PANEL.quick(body, date.today()))
             if url.path == "/api/flow":

@@ -13,7 +13,8 @@
 - 검토는 PR 댓글 한 줄로 남긴다: `[검토:<이름>] 통과|고칠 것|교사 결정 — 내용`. 남의 브랜치에는 커밋하지 않는다.
 - 검토 뒤 새 커밋이 올라오면 그 검토는 낡은 것 → 다시 검토.
 - 이 도구가 합치기를 거절하는 경우(교사 PC·교사 결정으로 넘김): CI 가 아직이거나 실패, main 과 충돌, 검토 없음,
-  규칙·도구·CI 설정을 바꾸는 PR, 비밀값·바이너리·큰 PR, 교사 PC 에서만 하는 일(P), '교사 결정 대기' 일, 🛑 표시,
+  규칙·도구·CI 설정을 바꾸는 PR, 비밀값·바이너리·큰 PR, task/·fix/·docs/·feature/·refactor/ 가 아닌 브랜치(proj/ 등),
+  교사 PC 에서만 하는 일(P), '교사 결정 대기' 일, 🛑 표시,
   개인정보 점검 걸림, 외부 사람이 올린 PR(댓글·PR 모두 저장소 소유자·협업자 것만 센다).
 - 하지 않는 것: 강제 푸시, 브랜치 지우기, 남의 브랜치 고치기, 실제 NEIS·발송·결제.
 """
@@ -47,6 +48,8 @@ TEACHER_MARK = "🛑"
 CLAIM_HOURS = 2      # '검토중' 표시가 이 시간 안이면 다른 작업자는 그 PR 을 건너뜀
 RELIEF_HOURS = 3     # 검토만 하고 합칠 사람이 이 시간 넘게 없으면 검토한 사람이 합쳐도 됨
 MAX_FILES = 40       # 이보다 큰 PR 은 교사 PC 가 합침
+# 작업자끼리 합칠 수 있는 브랜치 이름(WORKER_GUIDE 4: 목록에 없는 일은 feature/·fix/·docs/). proj/(큰 프로젝트)·help/ 등은 교사 PC 가 합침
+PEER_BRANCHES = ("task/", "fix/", "docs/", "feature/", "refactor/")
 
 # 합치는 규칙·도구·CI 를 바꾸는 PR 은 작업자끼리 합치지 않는다(스스로 규칙을 바꾸지 못하게)
 RULE_FILES = (".github/", ".claude/", "CLAUDE.md", "CONTRIBUTING.md", ".gitignore",
@@ -309,8 +312,8 @@ def merge_blockers(pr: Pr, me: str | None, tasks: str, now: datetime) -> list[st
         why.append("외부 사람이 올린 PR(또는 다른 저장소 브랜치) — 교사 PC 가 봐요")
     if pr.draft:
         why.append("초안(draft) PR")
-    if not pr.branch.startswith("task/"):
-        why.append(f"브랜치 {pr.branch} 는 task/… 가 아님 — 교사 PC 가 합쳐요")
+    if not pr.branch.startswith(PEER_BRANCHES):
+        why.append(f"브랜치 {pr.branch} 는 {'·'.join(PEER_BRANCHES)} 로 시작하지 않음(큰 프로젝트 등) — 교사 PC 가 합쳐요")
     num = task_number(pr.branch)
     status = task_status(tasks, num) if num else None
     if status and re.match(r"\s*P\s*·", status):

@@ -2,7 +2,7 @@
 
 여러 AI 작업자(Codex, Antigravity, 웹 Claude, bizcoder 등)가 [TASKS.md](TASKS.md) 의 일을 브랜치·PR 로 올리면,
 **교사 PC 의 Claude Code 가 검토하고 합치고 다음 일을 나눠 준다.** 집 PC·학교 PC 어디서든 이 문서대로 하면 같게 돈다.
-(2026-11-30부터 `task/…` 브랜치의 검토·합치기는 **작업자끼리** 한다 — 0-0 의 ⑥. 교사 PC 는 도구가 거절한 것과 감사만 맡는다.)
+(2026-11-30부터 작업자 브랜치(`task/`·`fix/`·`docs/`·`feature/`)의 검토·합치기는 **작업자끼리** 한다 — 0-0 의 '작업자끼리 서로 검토·합치기'. 교사 PC 는 도구가 거절한 것과 감사만 맡는다.)
 필요한 것은 모두 저장소에 있다: 할 일 [TASKS.md](TASKS.md), 작업자 규칙 [WORKER_GUIDE.md](WORKER_GUIDE.md), 검토 에이전트 [`.claude/agents/reviewer.md`](../.claude/agents/reviewer.md).
 
 ## 0-0. 지금 방침 (교사 결정 2026-11-26)

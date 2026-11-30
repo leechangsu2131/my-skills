@@ -126,7 +126,8 @@ def test_clean_pr_can_be_merged_by_a_third_worker():
     ({"reviews": []}, "통과 검토가 없음"),
     ({"authors": set(), "files": [FILE]}, "작성자를 알 수 없음"),
     ({"trusted": False}, "외부 사람"),
-    ({"branch": "proj/P1-big"}, "task/… 가 아님"),
+    ({"branch": "proj/P1-big"}, "로 시작하지 않음"),
+    ({"branch": "help/P3-x"}, "로 시작하지 않음"),
     ({"branch": "task/T2-pc"}, "교사 PC 에서만"),
     ({"branch": "task/T3-wait"}, "결정 대기"),
     ({"teacher_flag": True}, "교사 결정"),
@@ -137,9 +138,9 @@ def test_blockers(change, text):
     assert any(text in w for w in why), why
 
 
-def test_ordinary_task_branch_numbers_pass():
-    assert blockers(pr(branch="task/T1-ok")) == []
-    assert blockers(pr(branch="task/S8-anything")) == []
+def test_ordinary_worker_branches_pass():
+    for b in ("task/T1-ok", "task/S8-anything", "fix/phone-share", "docs/notes", "feature/peer-review", "refactor/x"):
+        assert blockers(pr(branch=b)) == [], b
 
 
 def test_author_can_never_merge_own_pr():

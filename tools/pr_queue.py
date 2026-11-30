@@ -38,6 +38,7 @@ ROOT = TOOLS.parent
 
 VERDICTS = ("통과", "고칠 것", "교사 결정")
 REVIEW_RE = re.compile(r"^[ \t]*\[검토:[ \t]*([^\]\s]+)[ \t]*\][ \t]*(통과|고칠 것|교사 결정)[ \t]*(?:[—\-:]+[ \t]*(.*))?$", re.M)
+COMMIT_RE = re.compile(r"\(커밋 ([0-9a-f]{7,40})\)")
 CLAIM_RE = re.compile(r"^[ \t]*\[검토중:[ \t]*([^\]\s]+)[ \t]*\]", re.M)
 AUTHOR_RE = re.compile(r"^[ \t]*(?:작업자|작성자)[ \t]*[:：][ \t]*([^\s,]+)", re.M)
 WORKLOG_RE = re.compile(r"^docs/worklog/(.+)\.md$")
@@ -138,6 +139,7 @@ class Review:
     verdict: str
     text: str
     time: datetime
+    commit: str | None = None    # 검토 댓글 끝의 "(커밋 abc1234)" — 그 커밋을 검토했다는 뜻
 
 
 @dataclass
@@ -177,7 +179,9 @@ def parse_reviews(comments: list[dict]) -> tuple[list[Review], list[tuple[str, d
         when = parse_time(c["created_at"])
         body = c.get("body") or ""
         for m in REVIEW_RE.finditer(body):
-            reviews.append(Review(m.group(1), m.group(2), (m.group(3) or "").strip(), when))
+            text = (m.group(3) or "").strip()
+            cm = COMMIT_RE.search(text)
+            reviews.append(Review(m.group(1), m.group(2), text, when, cm.group(1) if cm else None))
         for m in CLAIM_RE.finditer(body):
             claims.append((m.group(1), when))
     return reviews, claims
@@ -236,12 +240,17 @@ def load_open(api, sleep=time.sleep) -> list[Pr]:
 
 # ───────────────────────── 판단 (순수 함수 — 시험하기 쉽게) ─────────────────────────
 
+def is_fresh(pr: Pr, r: Review) -> bool:
+    """검토가 지금 마지막 커밋에 대한 것인가: 마지막 커밋 뒤에 남겼고, 커밋 번호가 적혀 있으면 그것이 마지막 커밋이어야 한다."""
+    return r.time >= pr.head_time and (r.commit is None or pr.head_sha.startswith(r.commit))
+
+
 def review_state(pr: Pr) -> tuple[str, str]:
     """('teacher'|'changes'|'approved'|'need_review', 설명). 작성자 본인 검토는 세지 않는다."""
     valid = [r for r in pr.reviews if r.reviewer not in pr.authors]
     if pr.teacher_flag or any(r.verdict == "교사 결정" for r in valid):
         return "teacher", "교사 결정 표시"
-    fresh = [r for r in valid if r.time >= pr.head_time]
+    fresh = [r for r in valid if is_fresh(pr, r)]
     latest: dict[str, Review] = {}
     for r in sorted(fresh, key=lambda r: r.time):
         latest[r.reviewer] = r
@@ -251,14 +260,14 @@ def review_state(pr: Pr) -> tuple[str, str]:
     ok = [r for r in latest.values() if r.verdict == "통과"]
     if ok:
         return "approved", ", ".join(sorted(r.reviewer for r in ok))
-    older = [r for r in valid if r.time < pr.head_time]
+    older = [r for r in valid if not is_fresh(pr, r)]
     if older:
         return "need_review", "검토 뒤 새 커밋이 올라왔어요 — 다시 검토"
     return "need_review", "검토 없음"
 
 
 def approvals(pr: Pr) -> list[Review]:
-    return [r for r in pr.reviews if r.verdict == "통과" and r.reviewer not in pr.authors and r.time >= pr.head_time]
+    return [r for r in pr.reviews if r.verdict == "통과" and r.reviewer not in pr.authors and is_fresh(pr, r)]
 
 
 def review_claimed_by(pr: Pr, me: str | None, now: datetime) -> str | None:
@@ -558,8 +567,8 @@ def comment(api, pr: Pr, me: str, verdict: str, text: str) -> int:
     if len(text.strip()) < 5:
         print("❌ --text 에 무엇을 확인했는지(또는 무엇을 고칠지) 적어 주세요.")
         return 2
-    api.post(f"issues/{pr.number}/comments", body=f"[검토:{me}] {verdict} — {text.strip()}")
-    print(f"✅ #{pr.number} 에 검토 댓글을 남겼어요: [검토:{me}] {verdict}")
+    api.post(f"issues/{pr.number}/comments", body=f"[검토:{me}] {verdict} — {text.strip()} (커밋 {pr.head_sha[:7]})")
+    print(f"✅ #{pr.number} 에 검토 댓글을 남겼어요: [검토:{me}] {verdict} (커밋 {pr.head_sha[:7]} 에 대한 검토)")
     return 0
 
 

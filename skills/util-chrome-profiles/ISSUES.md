@@ -6,6 +6,12 @@
 
 ## 🔵 진행 중
 
+### ISSUE-새: 코덱스·안티그래비티 갱신 시각이 다른 PC에 보이지 않음 (2026-11-30, 교사 보고)
+- **원인**: `config.json`이 기본으로 PC별 `내 문서\my-skills-data`에 저장되어, 계정별 SID 보존 코드가 있어도 파일 자체가 PC 사이에서 동기화되지 않음.
+- **해결**: OneDrive `95. 개인\my-skills-data\util-chrome-profiles`를 기본 설정 경로로 사용하고, 첫 실행에 기존 로컬 설정 파일을 공유 폴더로 복사. 중앙 `.env`의 `MY_SKILLS_DATA_DIR` 설정과 OneDrive 미설치 PC의 로컬 경로는 유지.
+- **확인**: `test_config_path.py`에서 기존 로컬 설정의 최초 복사, 기존 공유 파일 보존, 사용자 지정 경로와 로컬 대체 경로를 확인.
+- **관련 파일**: `config_path.py`, `chrome_profiles.py`, `SKILL.md`, `test_config_path.py`
+
 ### ISSUE-013: 오케스트레이션 1단계 — 작업자 이름표·저장소 현황 (2026-11-29, 교사 요청)
 - **상태**: 🔵 진행 중 — 1·2단계 됨. 다음: ③ 답 필요·막힘 모아 한 화면에서 읽고 답 보내기.
 - **2단계(2026-11-30)**: recommend_action(창) = 화면 상태 + 작업자 일지(DONE_WORDS·12시간) → continue/new/look/wait. 트리 작업자 칸 끝 화살표, 그룹은 개수. run_recommended = 계획 한 번 확인 → run_group_mode(quiet=True) 로 continue·new 묶음 실행(다른 세션이 만든 일괄 진행을 그대로 씀, quiet 만 더함). 시험 test_worker_tags.py::test_recommend_actions.

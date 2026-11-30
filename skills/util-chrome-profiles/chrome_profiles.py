@@ -29,6 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(next(p / "_shared" for p in pathlib.Path(__file__).resolve().parents
                             if (p / "_shared" / "skill_env.py").is_file())))
 from skill_env import data_dir, load_env  # noqa: E402
+from config_path import config_path  # noqa: E402
 
 import win32api  # noqa: E402
 import win32clipboard  # noqa: E402
@@ -52,7 +53,7 @@ BROWSERS = [
 for _b in BROWSERS:
     _b["user_data"] = Path(os.path.expandvars(os.environ.get(_b["env"], "")) or LOCAL / _b["install"] / "User Data")
 BROWSER_EXES = tuple(os.sep + b["exe"] for b in BROWSERS)
-CONFIG = data_dir(SKILL) / "config.json"
+CONFIG = config_path(data_dir(SKILL))
 UNGROUPED = "미분류"
 OTHER = "기타 브라우저 창"
 CHANGE_THRESHOLD = 2.0   # 32x32 흑백 축소본의 평균 밝기 차이. 클수록 둔감하다.

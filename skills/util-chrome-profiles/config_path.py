@@ -11,19 +11,33 @@ from pathlib import Path
 SKILL = "util-chrome-profiles"
 
 
+def _env_map(env: dict[str, str] | None) -> dict[str, str]:
+    """Windows 의 dict(os.environ) 은 키가 대문자(ONEDRIVE 등)로 바뀌므로 대소문자 없이 찾게 맞춘다."""
+    raw = os.environ if env is None else env
+    out = dict(raw)
+    for k, v in raw.items():
+        out.setdefault(k.upper(), v)
+    return out
+
+
+def _env_get(env: dict[str, str], name: str, default: str | None = None) -> str | None:
+    return env.get(name) if name in env else env.get(name.upper(), default)
+
+
 def _expand(value: str, env: dict[str, str]) -> str:
-    value = re.sub(r"%([A-Za-z_][A-Za-z0-9_]*)%", lambda m: env.get(m.group(1), m.group(0)), value)
+    value = re.sub(r"%([A-Za-z_][A-Za-z0-9_]*)%",
+                   lambda m: _env_get(env, m.group(1), m.group(0)) or m.group(0), value)
     return os.path.expanduser(value)
 
 
 def shared_data_dir(local_data_dir: Path, env: dict[str, str] | None = None) -> Path:
     """OneDrive 공유 데이터 폴더를 고른다. 사용자 지정 또는 로컬 대체 경로를 존중한다."""
-    env = dict(os.environ if env is None else env)
-    configured = env.get("MY_SKILLS_DATA_DIR")
+    env = _env_map(env)
+    configured = _env_get(env, "MY_SKILLS_DATA_DIR")
     if configured:
         return Path(_expand(configured, env)) / SKILL
-    onedrive = next((env.get(name) for name in ("OneDriveCommercial", "OneDrive", "OneDriveConsumer")
-                     if env.get(name)), None)
+    onedrive = next((_env_get(env, name) for name in ("OneDriveCommercial", "OneDrive", "OneDriveConsumer")
+                     if _env_get(env, name)), None)
     if not onedrive:
         return local_data_dir
     return Path(_expand(onedrive, env)) / "95. 개인" / "my-skills-data" / SKILL

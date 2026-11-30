@@ -84,3 +84,4 @@
 - 2026-11-30 12:59 S2 (teacherlesson-schedule) 시작 (브랜치 task/S2-teacherlesson-schedule-review-pr258)
 - claude-web-yi2131@naver: 2026-11-30 13:00 S2 PR 올림 — #258(T79) 검토 🟡(막는 결함 없음, 시험 못 잡는 곳 2개·되돌리기 문구)
 - 2026-11-30 20:50 S2 (tools-pr-queue) 시작 (브랜치 task/S2-tools-pr-queue-review-pr262)
+- claude-web-yi2131@naver: 2026-11-30 20:51 S2 PR 올림 — #262(pr_queue) 검토 🟡(CI 빨강은 옛 main 때문, 검토자 이름 위조 가능한 한계)

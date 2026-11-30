@@ -13,6 +13,13 @@
 - **확인**: `test_config_path.py`에서 최초 복사, 다른 PC 로컬 전용 항목 병합, 같은 그룹의 프로필 합치기, 충돌 시 공유 값 유지, 로컬 원본 보존, 한 번 병합 후 삭제한 항목이 되살아나지 않음, 사용자 지정·대체 경로를 확인.
 - **관련 파일**: `config_path.py`, `chrome_profiles.py`, `usage_pause.py`, `SKILL.md`, `test_config_path.py`
 
+### ISSUE-026: Claude 답글 완료 감지 누락 원인 확인이 어려움 (2026-11-30, 교사 보고)
+- **상태**: 🔵 범용 진단 로그 연결. 교사가 실제 탭에서 실험한 뒤 결과를 반영할 예정.
+- **관찰**: `백그라운드 클로드 탭도 읽기`를 켰는데도 작업 완료 상태가 매니저에 늦게 반영되는 경우가 있음. 현재 선택된 Claude 탭은 직접 읽고, 비활성 Claude 탭 읽기는 `read_messages()` 결과가 없을 때만 시도한다. 대상 Chrome 창이 앞에 있으면 비활성 탭 읽기를 건너뛴다.
+- **추가**: `diagnostic_log.py`와 20초 스캔에 안전한 구조화 로그를 연결했다. 스캔 설정, 페이지 유형, 읽은 글자 수·메시지 수, 스트리밍 여부, 백그라운드 읽기 건너뜀·예외 이유, 상태 전환을 기록하며 페이지 내용·제목·URL·계정 정보는 저장하지 않는다. `자동화 ▾ → 진단 로그 폴더 열기`, 순환 512KB×4 파일.
+- **실험**: Claude 작업 탭 하나를 열고 답글 모으기를 켠 채 다른 작업 창을 사용한다. 1~2분 뒤 `active_page_scan`과 `reply_status_change`를 확인해 페이지가 완료 상태를 내보냈는지, 매니저가 읽었는지 구분한다. 로그 전문을 저장소에 올리지 않는다.
+- **관련 파일**: `diagnostic_log.py`, `chrome_profiles.py`, `test_diagnostic_log.py`
+
 ### ISSUE-013: 오케스트레이션 1단계 — 작업자 이름표·저장소 현황 (2026-11-29, 교사 요청)
 - **상태**: 🔵 진행 중 — 1·2단계 됨. 다음: ③ 답 필요·막힘 모아 한 화면에서 읽고 답 보내기.
 - **2단계(2026-11-30)**: recommend_action(창) = 화면 상태 + 작업자 일지(DONE_WORDS·12시간) → continue/new/look/wait. 트리 작업자 칸 끝 화살표, 그룹은 개수. run_recommended = 계획 한 번 확인 → run_group_mode(quiet=True) 로 continue·new 묶음 실행(다른 세션이 만든 일괄 진행을 그대로 씀, quiet 만 더함). 시험 test_worker_tags.py::test_recommend_actions.

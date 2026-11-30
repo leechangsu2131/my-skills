@@ -2466,9 +2466,9 @@ class InstructionsDialog(QDialog):
 
 STATE_ORDER = ["답하는 중", "내 답 필요", "보낸 뒤 대기", "끝남", "메시지 없음"]   # 트리 '작업' 칸: 여러 창이면 앞쪽(급한) 것
 STATE_SHORT = {"답하는 중": "✍ 진행 중", "내 답 필요": "❓ 답 필요", "보낸 뒤 대기": "⌛ 보냄", "끝남": "✅ 대기", "메시지 없음": "💬 클로드"}
-REPLY_MARK = {"답하는 중": "✍", "내 답 필요": "❓", "끝남": "✅", "보낸 뒤 대기": "⌛"}
+REPLY_MARK = {"답하는 중": "✍", "내 답 필요": "❓", "끝남": "✅", "보낸 뒤 대기": "⌛", "읽기 대기": "⏳"}
 REPLY_COLOR = {"답하는 중": "#6aa0ff", "내 답 필요": "#ffb347", "끝남": "#7bd67b", "보낸 뒤 대기": "#bbbbbb",
-               "일시 중지": "#999999"}
+               "일시 중지": "#999999", "읽기 대기": "#d4a656"}
 
 
 class ReplyWindow(QDialog):
@@ -2493,9 +2493,14 @@ class ReplyWindow(QDialog):
         self.detail = QPlainTextEdit()
         self.detail.setReadOnly(True)
         self.only_needs = QCheckBox("내 답 필요·끝남만 보기")
-        self.only_needs.toggled.connect(self.refresh)
+        self.only_needs.toggled.connect(self._toggle_needs)
+        self.only_pending = QCheckBox("읽기 대기만 보기")
+        self.only_pending.toggled.connect(self._toggle_pending)
         refresh = QPushButton("지금 다시 읽기")
         refresh.clicked.connect(manager.start_scan)
+        check_pending = QPushButton("대기 창 상태 확인")
+        check_pending.setToolTip("본문 읽기 대기중인 창들의 Claude 탭을 확인해 상태를 즉시 읽어옵니다.")
+        check_pending.clicked.connect(manager.check_pending_windows)
         bring = QPushButton("그 창 앞으로")
         bring.clicked.connect(lambda: self.bring(self.table.currentRow()))
         save = QPushButton("모아 둔 답 저장(.md)")
@@ -2503,8 +2508,9 @@ class ReplyWindow(QDialog):
         save.clicked.connect(self.save)
         top = QHBoxLayout()
         top.addWidget(self.only_needs)
+        top.addWidget(self.only_pending)
         top.addStretch()
-        for b in (refresh, bring, save):
+        for b in (refresh, check_pending, bring, save):
             top.addWidget(b)
         note = QLabel("20초마다 claude.ai 창의 화면 근처 메시지(맨 아래 몇 개)를 읽습니다. 글은 저장 단추를 누를 때만 파일로 남습니다.")
         note.setStyleSheet("color: gray")
@@ -2518,38 +2524,78 @@ class ReplyWindow(QDialog):
         box.addWidget(note)
         self.rows: list[int] = []
 
+    def _toggle_needs(self, checked: bool):
+        if checked and self.only_pending.isChecked():
+            self.only_pending.blockSignals(True)
+            self.only_pending.setChecked(False)
+            self.only_pending.blockSignals(False)
+        self.refresh()
+
+    def _toggle_pending(self, checked: bool):
+        if checked and self.only_needs.isChecked():
+            self.only_needs.blockSignals(True)
+            self.only_needs.setChecked(False)
+            self.only_needs.blockSignals(False)
+        self.refresh()
+
     def refresh(self):
         m = self.manager
         keep = self.rows[self.table.currentRow()] if 0 <= self.table.currentRow() < len(self.rows) else None
-        order = {"내 답 필요": 0, "끝남": 1, "답하는 중": 2, "보낸 뒤 대기": 3, "일시 중지": 4}
-        rows = [h for h in m.replies if h in m.windows]
+        order = {"내 답 필요": 0, "끝남": 1, "읽기 대기": 2, "답하는 중": 3, "보낸 뒤 대기": 4, "일시 중지": 5}
+        pending_set = set(m.pending_body_windows())
+        rows = [h for h in m.windows if h in m.replies or h in pending_set]
         if self.only_needs.isChecked():
-            rows = [h for h in rows if m.replies[h]["status"] in ("내 답 필요", "끝남")]
-        rows.sort(key=lambda h: (order.get(m.replies[h]["status"], 9), m.sort_key(h)))
+            rows = [h for h in rows if h in m.replies and m.replies[h]["status"] in ("내 답 필요", "끝남")]
+        elif self.only_pending.isChecked():
+            rows = [h for h in rows if h in pending_set]
+        rows.sort(key=lambda h: (order.get("읽기 대기" if h not in m.replies else m.replies[h]["status"], 9), m.sort_key(h)))
         self.rows = rows
         self.table.setRowCount(len(rows))
         for row, hwnd in enumerate(rows):
-            r = m.replies[hwnd]
-            msgs = r["chat"]["messages"]
-            last = next((x for x in reversed(msgs) if x["who"] == "Claude"), None)
-            cells = [m.label(hwnd), f"{REPLY_MARK.get(r['status'], '')} {r['status']}".strip(),
-                     last["when"] if last else "", (last["text"] if last else "").replace("\n", " ")[:200]]
+            if hwnd in m.replies and not (m.replies[hwnd].get("sleeping") and hwnd in pending_set):
+                r = m.replies[hwnd]
+                status = r["status"]
+                msgs = r["chat"]["messages"]
+                last = next((x for x in reversed(msgs) if x["who"] == "Claude"), None)
+                when = last["when"] if last else ""
+                preview = (last["text"] if last else "").replace("\n", " ")[:200]
+            else:
+                status = "읽기 대기"
+                st = m.windows.get(hwnd, {})
+                bg_tab = st.get("claude_tab") or ""
+                when = ""
+                if m.replies.get(hwnd, {}).get("sleeping"):
+                    preview = f"💤 절전 탭 — 이전: {m.replies[hwnd]['status']}" + (f" ({bg_tab})" if bg_tab else "")
+                elif bg_tab:
+                    preview = f"백그라운드 클로드 탭: {bg_tab}"
+                else:
+                    preview = "본문 읽기 대기 (창 열림)"
+            cells = [m.label(hwnd), f"{REPLY_MARK.get(status, '')} {status}".strip(), when, preview]
             for col, value in enumerate(cells):
                 item = QTableWidgetItem(value)
-                if col == 1 and r["status"] in REPLY_COLOR:
-                    item.setForeground(QBrush(QColor(REPLY_COLOR[r["status"]])))
+                if col == 1 and status in REPLY_COLOR:
+                    item.setForeground(QBrush(QColor(REPLY_COLOR[status])))
                 self.table.setItem(row, col, item)
         if keep in rows:
             self.table.selectRow(rows.index(keep))
-        self.setWindowTitle(f"답글 모아보기 (claude.ai) — 창 {len(rows)}개")
+        self.setWindowTitle(f"답글 모아보기 (claude.ai) — 창 {len(rows)}개 (대기 {len(pending_set)}개)")
 
     def show_detail(self):
         row = self.table.currentRow()
         if not (0 <= row < len(self.rows)):
             self.detail.clear()
             return
-        r = self.manager.replies.get(self.rows[row])
+        hwnd = self.rows[row]
+        r = self.manager.replies.get(hwnd)
         if not r:
+            st = self.manager.windows.get(hwnd, {})
+            title = win_title(hwnd) or ""
+            bg_tab = st.get("claude_tab") or ""
+            lines = [f"창 제목: {title}" if title else "창 열림"]
+            if bg_tab:
+                lines.append(f"백그라운드 클로드 탭: {bg_tab}")
+            lines.append("아직 본문을 읽지 못했습니다. 위 '대기 창 상태 확인'을 누르면 상태를 즉시 읽어옵니다.")
+            self.detail.setPlainText("\n".join(lines))
             return
         parts = [f"[{x['who']}] {x['when']}\n{x['text']}" for x in r["chat"]["messages"]]
         self.detail.setPlainText("\n\n".join(parts) or "(화면에 보이는 메시지가 없음)")
@@ -4769,6 +4815,74 @@ class Manager(QMainWindow):
         if self.reply_window and self.reply_window.isVisible():
             self.reply_window.refresh()
 
+    def pending_body_windows(self) -> list[int]:
+        """본문 읽기 대기중이거나 절전 탭이라 새 상태 확인이 필요한 열린 Claude 관련 창 목록."""
+        claude_sids = set(self.cfg.get("claude_sids", []))
+        out = []
+        for hwnd, st in self.windows.items():
+            if not st.get("folder") or self.is_claude_excluded(st["key"]):
+                continue
+            r = self.replies.get(hwnd)
+            if r and not r.get("sleeping"):
+                continue
+            if r and r.get("sleeping"):
+                out.append(hwnd)
+                continue
+            if is_claude_title(win_title(hwnd)) or st.get("claude_tab") or self.sid(st["key"]) in claude_sids:
+                out.append(hwnd)
+        return sorted(out, key=self.sort_key)
+
+    def check_pending_windows(self, *_):
+        """본문 읽기 대기중인 창들의 Claude 탭을 확인해 본문·답글·일시 중지 상태를 한 번에 읽어온다."""
+        pending = self.pending_body_windows()
+        if not pending:
+            QMessageBox.information(self, "대기 창 상태 확인", "본문 읽기 대기중인 창이 없습니다.")
+            return
+        names = [f"• {self.label(h)}" + (f" (탭: {self.windows[h]['claude_tab']})" if self.windows[h].get("claude_tab") else "")
+                 for h in pending[:15]]
+        if len(pending) > 15:
+            names.append(f"… 외 {len(pending) - 15}개")
+        if QMessageBox.question(
+                self, "대기 창 상태 확인",
+                f"본문 읽기 대기중인 창 {len(pending)}개의 Claude 탭 상태를 지금 확인할까요?\n\n" +
+                "\n".join(names) +
+                "\n\n백그라운드 Claude 탭이 있는 창은 잠깐 탭을 읽어 상태를 갱신합니다.") != QMessageBox.StandardButton.Yes:
+            return
+        if not self.reply_box.isChecked():
+            self.reply_box.setChecked(True)
+        out = {}
+        progress = self.progress(f"대기 창 {len(pending)}개 상태 확인 중…", len(pending))
+        try:
+            for idx, hwnd in enumerate(pending):
+                if not self.pump(progress, idx):
+                    break
+                if not win32gui.IsWindow(hwnd):
+                    continue
+                url = page_url(hwnd) or ""
+                text = page_text(hwnd)
+                chat = read_messages(hwnd)
+                claude_tab = find_claude_tab(hwnd)
+                if chat is None and not is_foreground_window(hwnd):
+                    bg_text, bg_chat, bg_name, _ = _read_bg_claude_tab(hwnd, read_replies=True, auto_click_names=[])
+                    if bg_name:
+                        claude_tab = bg_name
+                    if bg_text is not None:
+                        text = bg_text
+                    if bg_chat is not None:
+                        chat = bg_chat
+                out[hwnd] = {"text": text, "chat": chat, "clicked": None, "claude_tab": claude_tab, "url": url}
+        finally:
+            progress.close()
+        if out:
+            self.on_texts(out)
+        read_ok = sum(1 for v in out.values() if v.get("chat") is not None)
+        still_pending = len(out) - read_ok
+        if self.reply_window and self.reply_window.isVisible():
+            self.reply_window.refresh()
+        QMessageBox.information(
+            self, "대기 창 상태 확인",
+            f"확인 완료: {read_ok}개 읽음" + (f", {still_pending}개는 아직 본문 없음/대기" if still_pending else "") + ".")
+
     def show_replies(self, *_):
         if not self.reply_box.isChecked():
             self.reply_box.setChecked(True)
@@ -5721,6 +5835,7 @@ class Manager(QMainWindow):
         menu.addAction("작업자 이름 읽어 오기 (고른 창의 프로젝트 지침 첫 줄 [이름])", self.read_worker_names)
         menu.addAction("추천 행동 실행 (고른 그룹·프로필: 이어서·새로만, 판단·기다림은 그대로)", self.run_recommended)
         menu.addAction("작업자 저장소 현황 지금 다시 읽기", self.repo_reader.start)
+        menu.addAction("⏳ 본문 읽기 대기 창 상태 확인…", self.check_pending_windows)
         menu.addAction("기억한 프로젝트 ID 관리…", self.manage_project_ids)
         menu.addAction("현재 작업 이름(T19 등)으로 대화 제목 바꾸기…", self.rename_chats_by_task)
         menu.addAction("시작 페이지(onStartup)·테마 일괄 설정…", self.open_startup_settings)

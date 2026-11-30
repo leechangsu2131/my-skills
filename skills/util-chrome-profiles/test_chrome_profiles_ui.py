@@ -1115,5 +1115,10 @@ def test_pending_body_windows_reply_window_and_bulk_check(qapp, tmp_path, monkey
         mgr.check_pending_windows()
         assert mgr.replies[601]["status"] == "끝남"
         assert mgr.pending_body_windows() == []
+
+        # 우클릭 '그룹으로 옮기기' (move_profiles_to_group) 로 프로필을 다른 그룹으로 이동
+        mgr.group_item("크롬프로필 미배정")
+        mgr.move_profiles_to_group(["Profile 1"], "크롬프로필 미배정")
+        assert mgr.group_of("Profile 1") == "크롬프로필 미배정"
     finally:
         mgr.close()

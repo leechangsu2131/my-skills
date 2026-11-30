@@ -32,6 +32,8 @@
 - 2026-11-29 12:56 T57 이어받음 (브랜치 task/T57-work-2, 앞 — claude: 2026-11-29 03:56 T57 그만둠 — ★ 묶음 5개(teacherlesson-schedule·guide·from-neis·assist)
 - claude-web-한멜: 2026-11-29 12:57 T57 그만둠 — 앞 작업자 말대로 main 에 이미 합쳐져 고칠 것 없음. TASKS 상태만 완료로 바꾸면 됨
 - 2026-11-29 12:57 S8 (util-notebooklm) 시작 (브랜치 task/S8-util-notebooklm-2)
+- 2026-11-29 12:57 S8 (teacherlesson-from-neis) 시작 (브랜치 task/S8-teacherlesson-from-neis)
+- claude-web-한멜: 2026-11-29 12:57 S8(teacherlesson-from-neis) 그만둠 — 시험 58개 모두 통과, 열린 이슈(006·004·009)는 모두 교사 PC 에서 실제 나이스로 확인할 것뿐이라 코드로 할 일 없음
 - 2026-11-29 13:24 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-together-start)
 - 2026-11-29 16:22 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-guide-open-issues)
 - 2026-11-30 11:01 S8 (util-notebooklm) 이어받음 (브랜치 task/S8-util-notebooklm-2, 앞 — claude-web-yi2131@naver: claude-web-yi2131@naver: 2026-11-29 22:42 S8(util-notebooklm) 그만둠 — 시험 78개 통과 확인)

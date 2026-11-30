@@ -4827,7 +4827,11 @@ class Manager(QMainWindow):
                     new_kind, _ = usage_pause.classify_usage(line)
                     # 이미 완전 일시 중지가 기록되어 있으면 90% 경고 문구로 덮어쓰지 않음
                     if not (cur_entry and not usage_pause.is_warn_entry(cur_entry) and new_kind == "warn"):
-                        self.record_pause(key, line)
+                        now_dt = datetime.now()
+                        cand = usage_pause.find_resume(line, now_dt)
+                        # 5시간 한도 등 이미 지난 시각("오후 5:50까지"를 18:52에 읽음)이 내일로 넘어가 12시간 초과로 잡히면 지난 배너로 무시
+                        if cand and cand - now_dt <= timedelta(hours=12):
+                            self.record_pause(key, line)
             if st["text_watch"]:
                 lowered = text.lower()
                 now_seen = {p for p in st["text_watch"] if p.lower() in lowered}

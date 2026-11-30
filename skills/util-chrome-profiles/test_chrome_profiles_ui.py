@@ -1154,3 +1154,34 @@ def test_tree_columns_order_and_widths_persist(qapp, tmp_path, monkeypatch):
         assert mgr2.tree.columnWidth(3) == 195
     finally:
         mgr2.close()
+
+
+def test_on_scan_ignores_stale_past_pause_banner(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            701: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": QListWidgetItem(),
+                  "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0,
+                  "text_watch": set(), "text_seen": set()},
+        }
+        mgr.pause_box.setChecked(True)
+        fake_now = datetime(2026, 11, 30, 18, 52)
+
+        class FakeDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fake_now
+
+        monkeypatch.setattr(cp, "datetime", FakeDateTime)
+        recorded = []
+        monkeypatch.setattr(mgr, "record_pause", lambda key, line: recorded.append((key, line)))
+
+        # 18:52 에 이미 지난 "오후 5:50까지" 배너가 남아 있으면 내일 17:50으로 기록하지 않고 무시
+        mgr.on_texts({701: {"text": "오후 5:50까지 무료 메시지를 모두 사용했습니다.", "url": "https://claude.ai/chat/1"}})
+        assert recorded == []
+
+        # 18:52 에 앞으로 5시간 뒤인 "오후 11:50까지" 배너는 정상 기록
+        mgr.on_texts({701: {"text": "오후 11:50까지 무료 메시지를 모두 사용했습니다.", "url": "https://claude.ai/chat/1"}})
+        assert recorded == [("Profile 1", "오후 5:50까지 무료 메시지를 모두 사용했습니다.".replace("5:50", "11:50"))]
+    finally:
+        mgr.close()

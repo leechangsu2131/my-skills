@@ -40,3 +40,4 @@
 - 2026-11-30 07:12 claude-web-은정 (교사 요청 '합쳐')·Claude Code 웹 합치는 중
 - 2026-11-30 07:14 claude-web-은정 합치기 끝 — #245(school-todo-kakao 옛 사본 삭제)·task/S8-teacherlesson-assistant-together-start(일지 1줄, 충돌은 resolve_conflicts 뒤 겹친 두 줄 정리) 합침(2a965964). 확인: 자동 검사 19개 성공, 카탈로그·개인정보 점검 통과, claim_task 시험 37 통과. #237·#239·#241·#242·#243 은 claude-web-한멜이 먼저 합침. 닫힌 #240 브랜치와 진행 중인 S4 guide·T119 는 두었음
 - 2026-11-30 11:10 Codex 작업 세션 합치는 중
+- 2026-11-30 11:14 Codex 작업 세션 합치기 끝 — 문서·시험 4개(task/S8-teacher-todo-add-todo-add-two, task/S8-teacherlesson-assistant, task/S8-teacherlesson-guide, task/S8-util-notebooklm-2) 통합. task/S5-repo-root-requests 는 같은 시험 수정이 PR #177 로 이미 들어가 있어 제외. ISSUE-34 상태 표기 정리. 확인: 개인정보 검사·카탈로그 통과; 코드 변경이 없어 시험은 실행하지 않음.

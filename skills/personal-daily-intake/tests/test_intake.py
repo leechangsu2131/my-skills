@@ -352,3 +352,20 @@ def test_bookmarklet_saves_md_even_with_button_text_before_it():
 def test_bookmarklet_skips_md_when_code_box_is_not_a_daily_record():
     names = [n for n, _ in _run_bookmarklet("print('hi')\n--- 그냥 줄\n")]
     assert not any(n.startswith("하루기록-") for n in names)
+
+
+def test_bookmarklet_json_name_uses_daily_record_date_not_download_day():
+    # ISSUE-006: 정리본 date: 가 있으면 대화 json 이름에도 그 날짜(내려받는 오늘이 아님)
+    md = "---\ndate: 2026-01-02\n---\n- 할 일: 시험\n"
+    names = [n for n, _ in _run_bookmarklet(md)]
+    json_names = [n for n in names if n.endswith(".json")]
+    assert len(json_names) == 1 and json_names[0].startswith("gemini-2026-01-02-"), names
+    assert "하루기록-2026-01-02.md" in names
+
+
+def test_bookmarklet_json_name_falls_back_to_today_without_daily_record():
+    import re
+    names = [n for n, _ in _run_bookmarklet("print('hi')\n")]
+    json_names = [n for n in names if n.endswith(".json")]
+    assert len(json_names) == 1 and re.match(r"gemini-\d{4}-\d{2}-\d{2}-", json_names[0]), names
+    assert json_names[0] != "gemini-2026-01-02-"

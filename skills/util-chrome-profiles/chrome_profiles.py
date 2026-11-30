@@ -474,7 +474,22 @@ AUTO_CLICK_DEFAULT = ["계속", "다시 시도"]       # 자동으로 누를 단
 AUTO_CLICK_COOLDOWN = 120                        # 같은 창은 2분에 한 번까지
 _WHEN = re.compile(r"(방금|\d+\s*(초|분|시간|일)\s*전|어제)\s*$")
 _ASKS = re.compile(r"\?\s*$|\?\s|할까요|하시겠|괜찮을까요|좋을까요|원하시면|알려\s*주세요|골라\s*주세요|확인해\s*주세요"
-                   r"|어느\s*쪽|어떻게\s*할|승인|답해\s*주시면|정해\s*주세요|결정해\s*주", re.M)
+                   r"|어느\s*쪽|어떻게\s*할|승인|답해\s*주시면|정해\s*주세요|결정해\s*주"
+                   r"|선택해\s*주|말씀해\s*주|고르시|골라\s*주|번호로|어떨까요|어떤\s*것|바랍니다|답변해\s*주", re.M)
+_USER_TODO_RE = re.compile(r"사용자가\s*결정하거나\s*해줄\s*일\s*:\s*(.+)")
+
+
+def is_asking_reply(text: str) -> bool:
+    """마지막 답글이 선택지 제시나 사용자 답변/결정을 요구하는지 판별."""
+    tail = (text or "")[-800:]
+    if _ASKS.search(tail):
+        return True
+    m = _USER_TODO_RE.search(tail)
+    if m:
+        body = m.group(1).strip().strip("*`")
+        if body and not body.startswith("없음"):
+            return True
+    return False
 
 
 def detect_streaming(has_streaming_article: bool, has_stop_button: bool, has_send_button: bool = False) -> bool:
@@ -573,7 +588,7 @@ def reply_status(info: dict | None, paused: bool = False) -> str:
     last = msgs[-1]
     if last["who"] == "나":
         return "보낸 뒤 대기"
-    return "내 답 필요" if _ASKS.search(last["text"][-400:]) else "끝남"
+    return "내 답 필요" if is_asking_reply(last["text"]) else "끝남"
 
 
 SMALL_WINDOW_WIDTH = 1000   # 이보다 좁은 창은 페이지 모양이 달라져(사이드바·지침 카드가 숨음) 자동화가 틀리기 쉽다
@@ -1636,28 +1651,29 @@ def select_claude_tab(hwnd: int) -> str | None:
     return None
 
 
-def foreground_is_managed(hwnds_set: set[int]) -> bool:
-    """현재 맨 앞에 떠 있는 창이 매니저가 관리하는 Chrome/Edge 창이면 True.
-    이 창들에서 탭을 선택하거나 단추를 눌러도 사용자 작업을 방해하지 않는다."""
-    fg = win32gui.GetForegroundWindow()
-    return bool(fg and fg in hwnds_set)
+
+_LSFW_LOCK = 1
+_LSFW_UNLOCK = 2
 
 
 def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None, dict | None, str | None]:
     """백그라운드 창에서 Claude 탭을 선택해 글·답글을 읽는다.
-    탭을 선택하면 Chrome 이 그 창을 앞으로 가져오므로, 호출 전에 foreground 가 관리 창임을 확인해야 한다.
-    원래 탭으로 되돌리지 않고 Claude 탭을 맨 위에 남긴다."""
+    LockSetForegroundWindow 로 포그라운드를 잠근 뒤 탭을 선택·읽고,
+    잠금을 풀면서 원래 포그라운드 창을 복원한다 — 사용자 창이 바뀌지 않는다."""
     try:
         tabs = browser_tabs(hwnd)
     except Exception:
         return None, None, None
-    orig = next((t for t in tabs if t.get("selected") and t.get("control")), None)
     claude = next((t for t in tabs if is_claude_title(t.get("name")) and not t.get("selected") and t.get("control")), None)
     if not claude:
         return None, None, None
     tab_name = (claude.get("name") or "").strip()
     if win32gui.GetForegroundWindow() == hwnd:
+        # 이미 맨 앞 — 현재 창이 Claude 창이므로 탭 전환 불필요, 이름만 반환
         return None, None, tab_name
+    # 포그라운드를 잠근 뒤 탭 선택 → Chrome 이 창을 가져오지 못하게 함
+    prev_fg = win32gui.GetForegroundWindow()
+    _user32.LockSetForegroundWindow(_LSFW_LOCK)
     text, chat = None, None
     try:
         claude["control"].GetSelectionItemPattern().Select()
@@ -1673,7 +1689,11 @@ def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None
                 chat = None
     except Exception:
         pass
-    # 원래 탭으로 되돌리지 않음 — Claude 탭을 맨 위에 유지한다
+    finally:
+        _user32.LockSetForegroundWindow(_LSFW_UNLOCK)
+        # 원래 사용자 창으로 복원
+        if prev_fg and prev_fg != hwnd and win32gui.IsWindow(prev_fg):
+            activate(prev_fg)
     return text, chat, tab_name
 
 
@@ -1886,7 +1906,6 @@ class TextScanner(QObject):
 
     def _run(self, hwnds: list[int]) -> None:
         out = {}
-        hwnds_set = set(hwnds)
         try:
             import uiautomation as auto
             with auto.UIAutomationInitializerInThread():
@@ -1905,7 +1924,8 @@ class TextScanner(QObject):
                         chat = None
                     claude_tab = None
                     if chat is None:
-                        if self.peek_bg_claude and hwnd not in self.skip_peek and foreground_is_managed(hwnds_set):
+                        if self.peek_bg_claude and hwnd not in self.skip_peek:
+                            # 잠금 방식으로 조용히 탭 선택 — read_bg_claude_tab 내부에서 처리
                             bg_text, bg_chat, claude_tab = read_bg_claude_tab(hwnd, read_replies=self.read_replies)
                             if bg_text is not None:
                                 text = bg_text
@@ -1914,12 +1934,18 @@ class TextScanner(QObject):
                         elif self.read_replies:
                             claude_tab = find_claude_tab(hwnd)
                     clicked = None
-                    if (self.auto_click and time.time() - self.last_click.get(hwnd, 0) > AUTO_CLICK_COOLDOWN
-                            and foreground_is_managed(hwnds_set)):  # 다른 앱 작업 중엔 Chrome 창이 앞으로 오면 안 됨
+                    if self.auto_click and time.time() - self.last_click.get(hwnd, 0) > AUTO_CLICK_COOLDOWN:
+                        # 포그라운드 잠금 후 클릭 → Chrome 이 창을 가져오지 못하게 하고, 끝나면 원래 창 복원
+                        prev_fg = win32gui.GetForegroundWindow()
+                        _user32.LockSetForegroundWindow(_LSFW_LOCK)
                         try:
                             clicked = auto_click_once(hwnd, self.auto_click)
                         except Exception:
                             clicked = None
+                        finally:
+                            _user32.LockSetForegroundWindow(_LSFW_UNLOCK)
+                            if prev_fg and prev_fg != hwnd and win32gui.IsWindow(prev_fg):
+                                activate(prev_fg)
                         if clicked:
                             self.last_click[hwnd] = time.time()
                     out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url}
@@ -2162,8 +2188,10 @@ class ProjectIdsDialog(QDialog):
             if hwnds:
                 hwnd = prioritize_claude_hwnds(hwnds)[0]
                 activate(hwnd)
-                self.mgr.launch_queue.append((key, url, True))  # 새 탭으로 열기
-                self.mgr.launch_next()
+                cur = page_url(hwnd) or ""
+                if pid not in cur:
+                    self.mgr.launch_queue.append((key, url, False))  # 이미 열린 창에 새 탭으로 열기(새 창 금지)
+                    self.mgr.launch_next()
                 opened += 1
             else:
                 self.mgr.launch_queue.append((key, url, True))
@@ -2926,7 +2954,7 @@ class Manager(QMainWindow):
         self.reply_toast_box.toggled.connect(self.save)
         self.peek_bg_box = QCheckBox("백그라운드 클로드 탭도 읽기")
         self.peek_bg_box.setToolTip("다른 탭을 보고 있는 백그라운드 창에서, 비어 있는 Claude 탭을 맨 위로 올려 일시 중지·답글 상태를 읽는다. "
-                                    "Chrome 창이 맨 앞에 있을 때만 동작한다(다른 앱 작업 중에는 Chrome 창이 앞으로 오지 않음)")
+                                    "포그라운드를 잠가 Chrome 창이 앞으로 오지 않게 하고, 읽은 뒤 사용자 창을 복원한다")
         self.peek_bg_box.setChecked(self.cfg.get("peek_bg_claude", False))
         self.peek_bg_box.toggled.connect(self.save)
         self.max_box = QCheckBox("작은 창은 최대화")
@@ -2937,7 +2965,8 @@ class Manager(QMainWindow):
         self.cfg.setdefault("auto_click_names", list(AUTO_CLICK_DEFAULT))
         self.click_box = QCheckBox("'" + "'·'".join(self.cfg["auto_click_names"]) + "' 자동으로 누르기")
         self.click_box.setToolTip("20초마다 창을 볼 때 이 이름과 정확히 같은 단추가 보이면 누른다(답을 쓰는 중이면 안 누름, 같은 창은 2분에 한 번). "
-                                  "Chrome 창이 맨 앞에 있을 때만 동작한다. 단추 이름은 자동화 ▾ → '자동으로 누를 단추 이름'에서 바꾼다")
+                                  "포그라운드를 잠가 Chrome 창이 앞으로 오지 않게 하고, 클릭 뒤 사용자 창을 복원한다. "
+                                  "단추 이름은 자동화 ▾ → '자동으로 누를 단추 이름'에서 바꾼다")
         self.click_box.setChecked(self.cfg.get("auto_click", False))
         self.click_box.toggled.connect(self.save)
         self.unminimize_box = QCheckBox("최소화된 창 자동으로 뒤에 펼쳐 두기")
@@ -3661,7 +3690,7 @@ class Manager(QMainWindow):
         act_new.setEnabled(bool(selected))
         menu.addSeparator()
         act_ret = menu.addAction(
-            f"▶ 일시 중지 끝난(돌아온) 계정 일괄 열기 ({len(returned)}개)",
+            f"▶ 대기 없는 계정 일괄 열기 ({len(returned)}개)",
             self.open_returned_accounts,
         )
         act_ret.setEnabled(bool(returned))
@@ -4058,7 +4087,10 @@ class Manager(QMainWindow):
         for key, (label, _) in DEFAULT_NEW_PRESETS.items():
             sub.addAction(label, lambda m=key: self.run_group_mode(m))
         menu.addAction("② 계속 진행 — 최근 대화 (일시 중지 제외)", lambda: self.run_group_mode("continue"))
+        menu.addAction("⚡ 이어서 할 창만 골라 계속 진행 (이어서 추천만)", lambda: self.run_recommended(only_actions=("continue",)))
         menu.addAction("③ 추천대로 진행 — 선택지 맡긴 창 (일시 중지 제외)", lambda: self.run_group_mode("recommend"))
+        menu.addSeparator()
+        menu.addAction("✨ 추천 행동 실행 (이어서·새로만)", self.run_recommended)
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if isinstance(button, QPushButton) else QCursor.pos())
 
@@ -4465,43 +4497,50 @@ class Manager(QMainWindow):
                 "text": entry.get("text", ""),
                 "until": (now_dt + timedelta(hours=2)).isoformat(timespec="minutes"),
             }
+            # 다시 돌아온 계정은 returned_handled 에서 제거해 다음 일괄 열기에 포함되게 함
+            handled = self.cfg.setdefault("returned_handled", [])
+            if name in handled:
+                handled.remove(name)
             del self.pauses[name]
             self.save_pauses()
             self.save()
 
     def returned_targets(self, now_dt: datetime | None = None) -> list[tuple[str, str, str]]:
-        """일시 중지가 끝나 돌아온 계정 중 지금 창이 닫혀 있는 로컬 프로필 목록 [(sid, key, target_url)]."""
+        """일시 중지 대기가 끝났거나 없는 로컬 프로필 중 지금 창이 닫혀 있는 목록 [(sid, key, target_url)].
+
+        단순 기준: 로컬 프로필 전체를 보고,
+          - pauses 에 없거나
+          - pauses 에 있더라도 resume 이 이미 지났으면
+        열기 대상으로 잡는다.
+        """
         now_dt = now_dt or datetime.now()
-        open_keys = {st["key"] for st in self.windows.values()}
-        handled = set(self.cfg.get("returned_handled", []))
+        open_keys = {st["key"] for st in self.windows.values()} | {q[0] for q in self.launch_queue}
         out, seen = [], set()
 
-        def _add(sid: str, url_hint: str = ""):
-            if sid in seen or sid in self.pauses:
-                return
-            key = self.local_key(sid)
-            if not key or self.is_memo(key) or key not in self.profile_info or key in open_keys:
-                return
-            url = url_hint or self.cfg["last_chat_urls"].get(sid, "") or self.cfg["start_url"].get(key, "") or DEFAULT_GOTO_URL
+        for key in self.profile_info:
+            if self.is_memo(key) or key in open_keys:
+                continue
+            sid = self.sid(key)
+            if sid in seen:
+                continue
+            # 일시중지 중이고 아직 시간이 남아 있으면 제외
+            entry = self.pauses.get(sid)
+            if entry:
+                try:
+                    resume = datetime.fromisoformat(entry.get("resume", ""))
+                    if resume > now_dt:
+                        continue          # 아직 대기 중
+                except (ValueError, TypeError):
+                    pass                  # resume 파싱 실패 → 열기 허용
+            url = (self.cfg["last_chat_urls"].get(sid, "")
+                   or self.cfg["start_url"].get(key, "")
+                   or DEFAULT_GOTO_URL)
             seen.add(sid)
             out.append((sid, key, url))
-
-        for sid, info in list(self.cfg.get("returned_pauses", {}).items()):
-            _add(sid, info.get("url", "") if isinstance(info, dict) else "")
-        cutoff = now_dt - timedelta(hours=4)
-        for sid, info in list(self.cfg.get("pause_done", {}).items()):
-            if sid in handled or not isinstance(info, dict):
-                continue
-            try:
-                until = datetime.fromisoformat(info.get("until", ""))
-            except ValueError:
-                continue
-            if until >= cutoff:
-                _add(sid)
         return out
 
     def open_returned_accounts(self, *_):
-        """일시 중지가 끝나 돌아온 계정들을 저장된 마지막 채팅 URL 로 한꺼번에 연다."""
+        """일시 중지 대기가 없거나 끝난 계정들을 저장된 마지막 채팅 URL 로 한꺼번에 연다."""
         targets = self.returned_targets()
         if not targets:
             self.update_pause_summary(datetime.now())
@@ -4510,25 +4549,16 @@ class Manager(QMainWindow):
         if len(targets) > 12:
             lines.append(f"… 외 {len(targets) - 12}개")
         box = QMessageBox(self)
-        box.setWindowTitle("돌아온 계정 일괄 열기")
-        box.setText(f"일시 중지가 끝난 계정 {len(targets)}개를 저장된 채팅으로 열까요?\n\n" + "\n".join(lines))
+        box.setWindowTitle("일괄 열기")
+        box.setText(f"일시 중지가 없거나 끝난 계정 {len(targets)}개를 저장된 채팅으로 열까요?\n\n" + "\n".join(lines))
         open_btn = box.addButton("열기", QMessageBox.ButtonRole.AcceptRole)
-        clear_btn = box.addButton("목록만 비우기", QMessageBox.ButtonRole.DestructiveRole)
         box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
         box.exec()
-        clicked = box.clickedButton()
-        if clicked not in (open_btn, clear_btn):
+        if box.clickedButton() is not open_btn:
             return
-        if clicked is open_btn:
-            for _, key, url in targets:
-                self.launch_queue.append((key, url, True))
-            self.launch_next()
-        handled = self.cfg.setdefault("returned_handled", [])
-        for sid, _, _ in targets:
-            self.cfg["returned_pauses"].pop(sid, None)
-            if sid not in handled:
-                handled.append(sid)
-        self.save()
+        for _, key, url in targets:
+            self.launch_queue.append((key, url, True))
+        self.launch_next()
         self.update_pause_summary(datetime.now())
 
     # ───── 작업자 이름표 · 저장소 현황 ─────
@@ -4586,26 +4616,30 @@ class Manager(QMainWindow):
                     best = rec
         return best
 
-    def run_recommended(self, *_, targets: list[int] | None = None):
+    def run_recommended(self, *_, targets: list[int] | None = None, only_actions: tuple[str, ...] = ("continue", "new")):
         """추천 행동 실행: '이어서' 창은 ② 계속, '새로' 창은 ① 새 채팅으로 한 번에. '판단'·'기다림'은 건드리지 않음."""
         windows, scope = self.target_windows(targets)
         windows = [h for h in windows if self.windows[h]["folder"]]
         plan = {h: self.recommend_action(h) for h in windows}
-        cont = [h for h in windows if plan[h][0] == "continue"]
-        new = [h for h in windows if plan[h][0] == "new"]
+        cont = [h for h in windows if plan[h][0] == "continue" and "continue" in only_actions]
+        new = [h for h in windows if plan[h][0] == "new" and "new" in only_actions]
+        skipped_new = [h for h in windows if plan[h][0] == "new" and "new" not in only_actions]
         look = [h for h in windows if plan[h][0] == "look"]
         wait = [h for h in windows if plan[h][0] == "wait"]
         unknown = [h for h in windows if not plan[h][0]]
         who = lambda h: self.worker_name(self.windows[h]["key"]) or self.label(h)
-        skipped = (f"판단 {len(look)}(직접 보거나 ③ 추천대로)" if look else "",
+        skipped = (f"새로 {len(skipped_new)}" if skipped_new else "",
+                   f"판단 {len(look)}(직접 보거나 ③ 추천대로)" if look else "",
                    f"기다림 {len(wait)}" if wait else "", f"아직 모름 {len(unknown)}" if unknown else "")
         skipped_text = " · ".join(t for t in skipped if t)
+        title = "이어서 할 창만 계속 진행" if only_actions == ("continue",) else "추천 행동 실행"
         if not cont and not new:
-            QMessageBox.information(self, "추천 행동 실행", f"{scope}: 지금 보낼 창이 없습니다.\n{skipped_text}")
+            QMessageBox.information(self, title, f"{scope}: 지금 보낼 창이 없습니다.\n{skipped_text}")
             return
         lines = [f"{who(h)} → {REC_LABEL[plan[h][0]]} ({plan[h][1]})" for h in cont + new]
-        if QMessageBox.question(self, "추천 행동 실행",
-                                f"{scope}\n이어서 {len(cont)}개 · 새로 {len(new)}개를 진행합니다.\n\n" + "\n".join(lines[:20]) +
+        summary_parts = ([f"이어서 {len(cont)}개"] if cont else []) + ([f"새로 {len(new)}개"] if new else [])
+        if QMessageBox.question(self, title,
+                                f"{scope}\n{' · '.join(summary_parts)}를 진행합니다.\n\n" + "\n".join(lines[:20]) +
                                 (f"\n… 외 {len(lines) - 20}개" if len(lines) > 20 else "") +
                                 (f"\n\n건드리지 않음: {skipped_text}" if skipped_text else "") +
                                 "\n\n메시지가 실제로 보내집니다. 그동안 마우스·키보드를 쓰지 마세요.") != QMessageBox.StandardButton.Yes:
@@ -4616,7 +4650,7 @@ class Manager(QMainWindow):
                 d, f = self.run_group_mode(mode, hwnds, quiet=True) or ([], [])
                 done += [f"[{REC_LABEL[mode]}] {x}" for x in d]
                 failed += [f"[{REC_LABEL[mode]}] {x}" for x in f]
-        QMessageBox.information(self, "추천 행동 실행", f"{len(done)}개 창 처리.\n\n" + "\n".join(done[:20]) +
+        QMessageBox.information(self, title, f"{len(done)}개 창 처리.\n\n" + "\n".join(done[:20]) +
                                 (f"\n\n안 된 곳:\n" + "\n".join(failed) if failed else "") +
                                 (f"\n\n건드리지 않음: {skipped_text}" if skipped_text else ""))
 
@@ -4817,6 +4851,10 @@ class Manager(QMainWindow):
                 "text": self.pauses[name].get("text", ""),
                 "until": (datetime.now() + timedelta(hours=2)).isoformat(timespec="minutes"),
             }
+            # 수동으로 일시중지를 지워도 returned_handled 에서 제거해 일괄 열기에 포함되게 함
+            handled = self.cfg.setdefault("returned_handled", [])
+            if name in handled:
+                handled.remove(name)
             del self.pauses[name]
             self.save_pauses()
             self.save()
@@ -5341,7 +5379,10 @@ class Manager(QMainWindow):
         menu.addSeparator()
         menu.addAction("① 새 채팅 — 그룹 프롬프트 (일시 중지 제외)", lambda: self.run_group_mode("new"))
         menu.addAction("② 계속 진행 — 최근 대화 (일시 중지 제외)", lambda: self.run_group_mode("continue"))
+        menu.addAction("⚡ 이어서 할 창만 골라 계속 진행 (이어서 추천만)", lambda: self.run_recommended(only_actions=("continue",)))
         menu.addAction("③ 추천대로 진행 — 선택지 맡긴 창 (일시 중지 제외)", lambda: self.run_group_mode("recommend"))
+        menu.addSeparator()
+        menu.addAction("✨ 추천 행동 실행 (이어서·새로만)", self.run_recommended)
         menu.addAction("그룹별 지침·프롬프트 설정…", self.edit_group_prompts)
         menu.addAction("메모 계정 추가… (크롬 프로필 없는 ChatGPT 등)", self.add_memo_account)
         button = self.sender()
@@ -5533,7 +5574,8 @@ class Manager(QMainWindow):
                     break
                 label = self.label(hwnd)
                 try:
-                    if mode == "recommend" and "claude.ai/chat/" in (page_url(hwnd) or ""):
+                    cur_url = page_url(hwnd) or ""
+                    if mode == "recommend" and "claude.ai/chat/" in cur_url:
                         dismiss_popups(hwnd)
                         if is_streaming(hwnd):
                             done.append(f"{label} — 답하는 중이라 그대로 둠")
@@ -5541,6 +5583,22 @@ class Manager(QMainWindow):
                         hit = find_input(hwnd)
                         if hit and type_and_send(hwnd, hit[0], text_of[hwnd]):
                             done.append(f"{label} — 추천대로 보냄")
+                        else:
+                            failed.append(f"{label} — 입력칸에 못 넣음")
+                        continue
+                    if mode == "continue" and "claude.ai/chat/" in cur_url:
+                        # 이미 claude.ai/chat/ 에 들어가 있으면 프로젝트로 나갔다 오지 않고 바로 진행
+                        dismiss_popups(hwnd)
+                        if is_streaming(hwnd):
+                            done.append(f"{label} — 답하는 중이라 그대로 둠")
+                            continue
+                        clicked = auto_click_once(hwnd, self.cfg["auto_click_names"])
+                        if clicked:
+                            done.append(f"{label} — '{clicked}' 누름")
+                            continue
+                        hit = find_input(hwnd)
+                        if hit and type_and_send(hwnd, hit[0], text_of[hwnd]):
+                            done.append(f"{label} — '{text_of[hwnd][:20]}' 보냄")
                         else:
                             failed.append(f"{label} — 입력칸에 못 넣음")
                         continue
@@ -5564,10 +5622,11 @@ class Manager(QMainWindow):
                     if not chat:
                         failed.append(f"{label} — 프로젝트에 대화가 없음(새로 진행 모드를 쓰세요)")
                         continue
-                    if not navigate(hwnd, chat[0], ready=lambda h=hwnd: find_input(h) is not None):
-                        failed.append(f"{label} — '{chat[1][:20]}' 대화로 못 감")
-                        continue
-                    time.sleep(1.5)   # 메시지·단추가 다 뜨도록
+                    if chat[0].rstrip("/") != (page_url(hwnd) or "").rstrip("/"):
+                        if not navigate(hwnd, chat[0], ready=lambda h=hwnd: find_input(h) is not None):
+                            failed.append(f"{label} — '{chat[1][:20]}' 대화로 못 감")
+                            continue
+                        time.sleep(1.5)   # 메시지·단추가 다 뜨도록
                     dismiss_popups(hwnd)
                     if is_streaming(hwnd):
                         done.append(f"{label} — 답하는 중이라 그대로 둠")
@@ -5797,6 +5856,8 @@ class Manager(QMainWindow):
             if saved:
                 saved_title, saved_pid = saved
                 direct_url = f"https://claude.ai/project/{saved_pid}"
+                if f"/project/{saved_pid}" in url and _by_name(hwnd, INSTR_EDIT_BUTTON, "ButtonControl"):
+                    return url, ""   # 이미 목표 프로젝트 페이지에 있으면 주소 입력·새로고침 생략
                 record = moved.setdefault(hwnd, [url, 0])
                 sent: list = []
                 ok = navigate(hwnd, direct_url, sent=sent,

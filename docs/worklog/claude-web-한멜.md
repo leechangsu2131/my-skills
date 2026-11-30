@@ -1,5 +1,10 @@
 # claude-web-한멜 일지
 
+- claude-web-한멜: 2026-11-29 13:25 PR 올림 — day_recorder start/stop/status 가 speaker_level 도 같이 처리(--no-speaker), 시험 99 통과·변이 확인
+- claude-web-한멜: 2026-11-29 14:01 합칠 준비 — ③ 영상 구간: day_split 표에 표시, transcribe --skip-video(분석에서만 뺌·원본 유지). 시험 895 통과·변이 확인. 다음: 없음(교사 PC V-10)
+- claude-web-한멜: 2026-11-29 16:23 PR 올림 — S8 guide: auto_split 이 page_ranges.json(진도표용 쪽 범위) 도 만듦, 시험 83 통과. 남음: 진도표에 채우는 단계(교사 PC)
+- claude-web-한멜: 2026-11-29 16:22 PR 올림 — #235 가 main 에 합쳐짐(① 같이 켜기 ② 영상 구간 빼기). 다음: 하루 통녹음(day_audio) 받아쓰기는 아직 번호 없음
+- claude-web-한멜: 2026-11-29 12:57 S8(util-notebooklm) 그만둠 — 시험 78개 통과, 남은 것은 교사 PC 에서 실제 NotebookLM·Gemini 로 확인(ISSUE-003)과 묶음 밖 스킬 문서 연결(ISSUE-004)뿐
 - 2026-11-28 13:05 T112 이어받음 (브랜치 task/T112-voice-cmd, 앞 — claude-web-yi2131@naver: 2026-11-28 06:52 T112 시작 (브랜치 task/T112-voice-cmd))
 - 2026-11-28 13:09 S2 (review-pr190) 시작 (브랜치 task/S2-review-pr190)
 - 2026-11-28 13:09 S2 (review-pr190) PR 올림 — PR #190(T112 말로 명령) 검토 글 docs/reviews/task-PR190-voice-cmd.md. 합쳐도 됨. 시험 28 통과, 같은 일을 따로 만들어 비교·입력 직접 확인(🟡 타이머 상한 없음). 메모: T112 를 이어받았으나 앞 작업자가 먼저 끝내 PR #190 이 있어 내 구현은 접음
@@ -21,9 +26,7 @@
 - 2026-11-29 06:27 S2 (review-pr213-214) PR 올림 — PR #213(지도서 학기 걸러내기)·#214(북마클릿 단추 글자) 검토 글 docs/reviews/task-PR213-214-guide-term-bookmarklet.md. 둘 다 합쳐도 됨. 확인: mapper 시험 36 통과(실패 2는 main 에서도 동일)·intake 15 통과, 직접 입력으로 🟡(권 번호 '_2_1' 오인·CRLF/같은 줄 단추 글자 못 찾음)
 - 2026-11-29 06:58 S2 (review-pr218) 시작 (브랜치 task/S2-review-pr218)
 - 2026-11-29 06:59 S2 (review-pr218) PR 올림 — PR #218(영상 구간 표시 보강) 검토 글 docs/reviews/task-PR218-speaker-level-followup.md. 합쳐도 됨(내 #209 검토 🟡 해소). 시험 62 통과, 가짜 soundcard 로 진짜 프로세스 start→status→stop 한 바퀴, 남은 pid 번호의 다른 프로그램 안 끔 확인
+- 2026-11-29 12:57 S8 (util-notebooklm) 시작 (브랜치 task/S8-util-notebooklm-2)
 - 2026-11-29 13:24 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-together-start)
-- claude-web-한멜: 2026-11-29 13:25 PR 올림 — day_recorder start/stop/status 가 speaker_level 도 같이 처리(--no-speaker), 시험 99 통과·변이 확인
-- claude-web-한멜: 2026-11-29 14:01 합칠 준비 — ③ 영상 구간: day_split 표에 표시, transcribe --skip-video(분석에서만 뺌·원본 유지). 시험 895 통과·변이 확인. 다음: 없음(교사 PC V-10)
 - 2026-11-29 16:22 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-guide-open-issues)
-- claude-web-한멜: 2026-11-29 16:23 PR 올림 — S8 guide: auto_split 이 page_ranges.json(진도표용 쪽 범위) 도 만듦, 시험 83 통과. 남음: 진도표에 채우는 단계(교사 PC)
-- claude-web-한멜: 2026-11-29 16:22 PR 올림 — #235 가 main 에 합쳐짐(① 같이 켜기 ② 영상 구간 빼기). 다음: 하루 통녹음(day_audio) 받아쓰기는 아직 번호 없음
+- 2026-11-30 11:01 S8 (util-notebooklm) 이어받음 (브랜치 task/S8-util-notebooklm-2, 앞 — claude-web-yi2131@naver: claude-web-yi2131@naver: 2026-11-29 22:42 S8(util-notebooklm) 그만둠 — 시험 78개 통과 확인)

@@ -291,21 +291,28 @@ def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
         assert len(items) >= 2
         p1, p2 = items[0], items[1]
 
-        # 더블클릭으로 코덱스 / 안티그래비티 토글
-        mgr.on_double_click(p1, 4)
-        mgr.on_double_click(p1, 5)
+        # Alt+클릭으로 코덱스 / 안티그래비티 토글
+        monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.KeyboardModifier.AltModifier))
+        mgr.on_tree_click(p1, 4)
+        mgr.on_tree_click(p1, 5)
         assert p1.text(4).startswith("⏸ ")
         assert p1.text(5).startswith("⏸ ")
         assert "갱신 예정" in p1.toolTip(4)
 
-        # 다시 더블클릭하면 해제
+        # 다시 Alt+클릭하면 해제
+        mgr.on_tree_click(p1, 4)
+        assert p1.text(4) == ""
+
+        # 코덱스/안티그래비티 칸을 더블클릭해도 표시 토글이 아니라 프로필 창 열기 실행
+        opened = []
+        monkeypatch.setattr(mgr, "open_profiles", lambda ks, **kw: opened.append(list(ks)))
         mgr.on_double_click(p1, 4)
+        assert opened == [[p1.data(0, cp.ROLE)]]
         assert p1.text(4) == ""
 
         # Alt+클릭으로 다중 선택 일괄 토글
         p1.setSelected(True)
         p2.setSelected(True)
-        monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.KeyboardModifier.AltModifier))
         mgr.on_tree_click(p1, 4)
         assert p1.text(4).startswith("⏸ ")
         assert p2.text(4).startswith("⏸ ")
@@ -859,8 +866,9 @@ def test_memo_accounts_and_codex_quota(qapp, tmp_path, monkeypatch):
         assert mgr.column_state(m1, mkey)[0] == "📝 메모"
         assert mgr.local_key(mkey) == mkey
 
-        # 메모 계정도 코덱스 갱신일 토글·표시 가능
-        mgr.on_double_click(m1, 4)
+        # 메모 계정도 Alt+클릭으로 코덱스 갱신일 토글·표시 가능
+        monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.KeyboardModifier.AltModifier))
+        mgr.on_tree_click(m1, 4)
         assert m1.text(4).startswith("⏸ ")
 
         # 이름 수정 및 삭제

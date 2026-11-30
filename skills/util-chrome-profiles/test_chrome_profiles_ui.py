@@ -631,6 +631,7 @@ def test_text_scanner_logs_single_active_claude_tab_without_page_content(monkeyp
     })
     scanner = cp.TextScanner()
     scanner.peek_bg_claude = True
+    scanner.auto_click = ["계속"]
     scanner.read_replies = True
     scanner._run([901])
 
@@ -641,9 +642,34 @@ def test_text_scanner_logs_single_active_claude_tab_without_page_content(monkeyp
     assert active["reply_state"] == "has_messages"
     assert active["message_count"] == 1
     skipped = next(row for row in rows if row["event"] == "background_tab_check")
-    assert skipped["reason"] == "active_page_read_available"
+    assert skipped["reason"] == "background_ui_actions_disabled"
     assert "private" not in log_text
     assert "/chat/" not in log_text
+
+
+def test_text_scanner_never_selects_or_clicks_background_ui(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "uiautomation", SimpleNamespace(UIAutomationInitializerInThread=nullcontext))
+    monkeypatch.setattr(cp, "page_url", lambda _hwnd: "https://example.test/")
+    monkeypatch.setattr(cp, "page_text", lambda _hwnd: "page text")
+    monkeypatch.setattr(cp, "read_messages", lambda _hwnd: None)
+    monkeypatch.setattr(cp, "find_claude_tab", lambda _hwnd: "Claude - inactive")
+    calls = []
+    monkeypatch.setattr(cp, "read_bg_claude_tab", lambda *a, **kw: calls.append("select"))
+    monkeypatch.setattr(cp, "auto_click_once", lambda *a, **kw: calls.append("click"))
+    scanner = cp.TextScanner()
+    scanner.peek_bg_claude = True
+    scanner.auto_click = ["계속"]
+    scanner.read_replies = True
+    results = []
+    scanner.done.connect(results.append)
+    scanner._run([902])
+
+    assert calls == []
+    assert results[0][902]["claude_tab"] == "Claude - inactive"
+    log_text = (tmp_path / "diagnostics" / "events.jsonl").read_text(encoding="utf-8")
+    rows = [json.loads(line) for line in log_text.splitlines()]
+    skipped = [row for row in rows if row.get("reason") == "background_ui_actions_disabled"]
+    assert len(skipped) == 2
 
 
 def test_antigravity_auth_url_records_once_when_not_paused(qapp, tmp_path, monkeypatch):

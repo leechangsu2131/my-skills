@@ -311,7 +311,8 @@ def parse_macro(text: str) -> list[tuple]:
 
 # ───── 탭 정리: UI 자동화(UIA)로 탭 줄을 읽어 지울 탭의 X 단추만 누른다(창 전환·마우스 없음) ─────
 CLOSE_BUTTON_NAMES = {"닫기", "close", "탭 닫기", "close tab"}
-TAB_MODES = {"others": "다른 탭", "right": "오른쪽 탭", "left": "왼쪽 탭"}
+TAB_MODES = {"others": "다른 탭", "right": "오른쪽 탭", "left": "왼쪽 탭",
+             "non_claude": "Claude 탭 외 모두"}
 
 
 def browser_tabs(hwnd: int) -> list[dict]:
@@ -343,6 +344,10 @@ def browser_tabs(hwnd: int) -> list[dict]:
 
 def tabs_to_close(tabs: list[dict], mode: str) -> list[dict]:
     """지금 보는 탭(여러 개 골라 둔 경우 그 탭들)을 기준으로 닫을 탭. 보는 탭을 못 찾으면 아무것도 안 닫는다."""
+    if mode == "non_claude":
+        if not any("claude" in (t.get("name") or "").lower() for t in tabs):
+            return []
+        return [t for t in tabs if "claude" not in (t.get("name") or "").lower()]
     picked = [i for i, t in enumerate(tabs) if t["selected"]]
     if not picked:
         return []
@@ -353,6 +358,14 @@ def tabs_to_close(tabs: list[dict], mode: str) -> list[dict]:
     if mode == "left":
         return tabs[:picked[0]]
     raise ValueError(mode)
+
+
+def active_claude_tab(tabs: list[dict]) -> tuple[int, dict] | None:
+    """선택된 탭이 정확히 하나이고 Claude 탭일 때 (위치, 탭)을 돌려준다."""
+    picked = [(i, tab) for i, tab in enumerate(tabs) if tab.get("selected")]
+    if len(picked) != 1 or "claude" not in (picked[0][1].get("name") or "").lower():
+        return None
+    return picked[0]
 
 
 def close_tabs(targets: list[dict]) -> tuple[int, int]:
@@ -2954,6 +2967,7 @@ class Manager(QMainWindow):
         self.windows: dict[int, dict] = {}   # hwnd → 창 상태. key = 프로필 폴더명 또는 "@앱ID"
         self.capture_order: list[int] = []
         self.launch_queue: list[tuple[str, str, bool]] = []   # (프로필 키, 주소, 새 창?)
+        self.project_start_keys: list[str] | None = None
         self.building = False
 
         # 왼쪽: 그룹 트리
@@ -3751,6 +3765,12 @@ class Manager(QMainWindow):
             lambda ks=selected: self.open_profiles(ks, force_new=True),
         )
         act_new.setEnabled(bool(selected))
+        act_project = menu.addAction(
+            f"저장 프로젝트 최근 대화로 열기 + 탭 정리 ({len(selected)}개)" if selected
+            else "저장 프로젝트 최근 대화로 열기 + 탭 정리",
+            lambda ks=selected: self.open_project_start_mode(ks),
+        )
+        act_project.setEnabled(bool(selected))
         menu.addSeparator()
         act_ret = menu.addAction(
             f"▶ 대기 없는 계정 일괄 열기 ({len(returned)}개)",
@@ -3779,10 +3799,73 @@ class Manager(QMainWindow):
                 self.launch_queue.append((folder, self.cfg["start_url"].get(folder, ""), True))
         self.launch_next()
 
+    def open_project_start_mode(self, folders):
+        """각 프로필의 첫 저장 프로젝트를 새 창으로 열고 최근 대화만 남긴다."""
+        if self.project_start_keys:
+            QMessageBox.information(self, "프로젝트 시작 모드", "앞서 연 프로젝트 창이 준비 중입니다.")
+            return
+        plans, skipped = [], []
+        for key in folders:
+            if self.is_memo(key) or key not in self.profile_info:
+                continue
+            saved = find_saved_project_id(self.cfg.get("project_ids", {}).get(self.sid(key), {}))
+            if not saved:
+                skipped.append(f"{self.profiles.get(key, key)} (저장 프로젝트 없음)")
+                continue
+            title, pid = saved
+            plans.append((key, title, pid))
+        if not plans:
+            QMessageBox.information(self, "프로젝트 시작 모드",
+                                    "저장된 프로젝트가 있는 프로필이 없습니다.\n" + "\n".join(skipped[:10]))
+            return
+        lines = [f"• {self.profiles.get(key, key)} → {title} (최근 대화)" for key, title, _pid in plans[:12]]
+        if len(plans) > 12:
+            lines.append(f"… 외 {len(plans) - 12}개")
+        if skipped:
+            lines.extend(["", "건너뜀:", *skipped[:8]])
+        answer = QMessageBox.question(
+            self, "프로젝트 시작 모드",
+            f"저장 프로젝트가 있는 프로필 {len(plans)}개를 각각 새 창으로 열고,\n"
+            "프로젝트의 최근 대화로 들어간 뒤 각 창의 다른 탭을 닫을까요?\n\n" + "\n".join(lines) +
+            "\n\n창이 차례로 앞으로 올 수 있습니다. 작업 중 마우스·키보드를 쓰지 마세요.\n"
+            "탭 닫기는 대화로 이동한 뒤 창별 탭 수를 다시 확인합니다.")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        keys = [key for key, _title, _pid in plans]
+        self.project_start_keys = keys
+        for key, _title, pid in plans:
+            self.launch_queue.append((key, f"https://claude.ai/project/{pid}", True))
+        self.launch_next()
+
+    def finish_project_start_mode(self, keys, attempt=0):
+        """새 Chrome 창이 준비되면 각 최근 대화로 이동해 다른 탭을 정리한다."""
+        self.sync_windows(time.time())
+        targets = []
+        waiting = []
+        for key in keys:
+            candidates = [h for h, st in self.windows.items()
+                          if st.get("key") == key and "claude.ai/project/" in (page_url(h) or "")]
+            if candidates:
+                targets.append(prioritize_claude_hwnds(candidates)[0])
+            else:
+                waiting.append(key)
+        if waiting and attempt < 15:
+            QTimer.singleShot(2000, lambda ks=keys, n=attempt + 1: self.finish_project_start_mode(ks, n))
+            return
+        if targets:
+            self.enter_project_chat("top", targets=targets, close_other_tabs=True, project_name="")
+        if waiting:
+            labels = [self.profiles.get(key, key) for key in waiting]
+            QMessageBox.information(self, "프로젝트 시작 모드",
+                                    "아래 프로필은 프로젝트 창이 준비되지 않아 건너뛰었습니다:\n" + "\n".join(labels[:12]))
+
     def launch_next(self):
         """대기열 (프로필 키, 주소, 새 창?) 을 0.4초 간격으로 하나씩 띄운다(한꺼번에 띄우면 버벅임).
         새 창이 아니면 그 프로필의 마지막 창에 새 탭으로 열린다(창이 없으면 새 창)."""
         if not self.launch_queue:
+            if self.project_start_keys:
+                keys, self.project_start_keys = self.project_start_keys, None
+                QTimer.singleShot(12000, lambda ks=keys: self.finish_project_start_mode(ks))
             return
         key, url, new_window = self.launch_queue.pop(0)
         info = self.profile_info[key]
@@ -5501,8 +5584,9 @@ class Manager(QMainWindow):
             if back_failed:
                 self.statusBar().showMessage(f"원래 페이지로 못 돌아간 창: {', '.join(back_failed)}", 20000)
 
-    def enter_project_chat(self, which: str = "bottom", targets: list[int] | None = None):
-        """창마다 프로젝트 페이지로 가서(이미 있으면 그대로) 가운데 대화 목록의 맨 아래(또는 맨 위) 대화로 들어간다."""
+    def enter_project_chat(self, which: str = "bottom", targets: list[int] | None = None,
+                           close_other_tabs: bool = False, project_name: str | None = None):
+        """프로젝트 대화 목록 맨 위/아래로 들어간다. 요청하면 현재 대화 탭 외에는 확인 뒤 닫는다."""
         windows, scope = self.target_windows(targets)
         windows = [h for h in windows if "claude.ai" in (page_url(h) or "") or is_blank_page(page_url(h) or "")
                    or self.sid(self.windows[h]["key"]) in self.cfg.get("claude_sids", [])]
@@ -5510,18 +5594,61 @@ class Manager(QMainWindow):
             QMessageBox.information(self, "대화 들어가기", "claude.ai 창(또는 빈 새 탭)이 없습니다.")
             return
         where = "맨 아래" if which == "bottom" else "맨 위"
-        name, ok = QInputDialog.getText(
-            self, "대화 들어가기",
-            f"claude.ai 창 {len(windows)}개를 각자 프로젝트의 대화 목록 {where} 대화로 옮깁니다.\n"
-            "프로젝트 페이지가 아닌 창은 프로젝트 목록에서 고릅니다 — 프로젝트 이름에 든 낱말(비우면 지금 프로젝트 또는 목록 맨 위):",
-            text=self.cfg.get("chat_project_name", ""))
-        if not ok:
-            return
-        name = name.strip()
-        self.cfg["chat_project_name"] = name
-        self.save()
+        close_plan = {}
+        preflight_skipped = []
+        if close_other_tabs:
+            try:
+                import uiautomation  # noqa: F401
+            except ImportError:
+                QMessageBox.warning(self, "대화 들어가기", "uiautomation 패키지가 없어 탭을 정리할 수 없습니다.")
+                return
+            readable = []
+            for hwnd in windows:
+                try:
+                    tabs = browser_tabs(hwnd)
+                except Exception:
+                    preflight_skipped.append(f"{self.label(hwnd)} — 탭을 읽지 못해 건너뜀")
+                    continue
+                active = active_claude_tab(tabs)
+                if active:
+                    index, _tab = active
+                    close_plan[hwnd] = (index, [t["name"] for i, t in enumerate(tabs) if i != index])
+                    readable.append(hwnd)
+                else:
+                    preflight_skipped.append(f"{self.label(hwnd)} — 선택된 Claude 탭을 확인하지 못해 건너뜀")
+            windows = readable
+            if not windows:
+                QMessageBox.information(self, "대화 들어가기",
+                                        "선택된 Claude 탭을 확인할 수 있는 창이 없습니다.\n" +
+                                        "\n".join(preflight_skipped[:10]))
+                return
+            count = sum(len(names) for _index, names in close_plan.values())
+            preview = "\n".join(f"• {self.label(h)} — {len(close_plan[h][1])}개 탭 닫기" for h in windows[:12])
+            answer = QMessageBox.question(
+                self, "최근 대화로 이동하고 탭 정리",
+                f"창 {len(windows)}개에서 각 Claude 탭을 프로젝트 최근 대화로 옮기고,\n"
+                f"다른 탭 {count}개를 닫을까요?\n\n{preview}\n\n"
+                "창이 차례로 앞으로 올 수 있습니다. 작업 중 마우스·키보드를 쓰지 마세요.\n"
+                "대화 이동 후 탭 구성이 달라졌거나 선택된 탭이 Claude가 아니면 그 창의 탭은 닫지 않습니다.")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        if project_name is None:
+            name, ok = QInputDialog.getText(
+                self, "대화 들어가기",
+                f"claude.ai 창 {len(windows)}개를 각자 프로젝트의 대화 목록 {where} 대화로 옮깁니다.\n"
+                "프로젝트 페이지가 아닌 창은 프로젝트 목록에서 고릅니다 — 프로젝트 이름에 든 낱말(비우면 지금 프로젝트 또는 목록 맨 위):",
+                text=self.cfg.get("chat_project_name", ""))
+            if not ok:
+                return
+            name = name.strip()
+            self.cfg["chat_project_name"] = name
+            self.save()
+        else:
+            name = project_name.strip()
         old_clip = get_clipboard()
-        done, failed = [], []
+        done, failed = [], list(preflight_skipped)
+        closed_tabs = 0
+        failed_tabs = 0
         progress = self.progress(f"창 {len(windows)}개를 대화로 옮기는 중… (멈추려면 '멈추기')", len(windows))
         try:
             for index, hwnd in enumerate(windows):
@@ -5540,6 +5667,20 @@ class Manager(QMainWindow):
                     chat_url, title = target
                     if navigate(hwnd, chat_url):
                         done.append(f"{label} → {title[:30]}")
+                        if close_other_tabs and hwnd in close_plan:
+                            try:
+                                fresh = browser_tabs(hwnd)
+                                active = active_claude_tab(fresh)
+                                expected_index, expected_others = close_plan[hwnd]
+                                current_others = [t["name"] for i, t in enumerate(fresh) if i != expected_index]
+                                if (active and active[0] == expected_index and current_others == expected_others):
+                                    closed, could_not_close = close_tabs([t for i, t in enumerate(fresh) if i != active[0]])
+                                    closed_tabs += closed
+                                    failed_tabs += could_not_close
+                                else:
+                                    failed.append(f"{label} — 탭 구성이 달라 탭 정리는 건너뜀")
+                            except Exception:
+                                failed.append(f"{label} — 탭을 다시 읽지 못해 정리는 건너뜀")
                     else:
                         failed.append(f"{label} — '{title[:20]}' 대화로 못 감")
                 except Exception as e:
@@ -5551,7 +5692,9 @@ class Manager(QMainWindow):
                 set_clipboard(old_clip)
             activate(int(self.winId()))
         automation_log(f"대화 들어가기({which})", [f"성공 {x}" for x in done] + [f"실패 {x}" for x in failed])
-        QMessageBox.information(self, "대화 들어가기", f"{len(done)}개 창을 옮겼습니다.\n\n" + "\n".join(done[:15]) +
+        suffix = (f"\n닫은 다른 탭: {closed_tabs}개" +
+                  (f" / 닫지 못함: {failed_tabs}개" if failed_tabs else "")) if close_other_tabs else ""
+        QMessageBox.information(self, "대화 들어가기", f"{len(done)}개 창을 옮겼습니다.{suffix}\n\n" + "\n".join(done[:15]) +
                                 (f"\n\n안 된 곳:\n" + "\n".join(failed) if failed else ""))
 
     def group_names(self) -> list[str]:
@@ -6098,6 +6241,8 @@ class Manager(QMainWindow):
             menu.addAction(f"{name} 닫기", lambda m=mode: self.close_tabs_bulk(m))
         menu.addSeparator()
         menu.addAction("클로드 탭으로 전환 (열린 창)", lambda: self.switch_claude_tabs_bulk())
+        menu.addAction("프로젝트 최근 대화로 이동 후 다른 탭 닫기",
+                       lambda: self.enter_project_chat("top", close_other_tabs=True))
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if button else self.cursor().pos())
 

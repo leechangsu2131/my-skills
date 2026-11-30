@@ -15,6 +15,27 @@ from PySide6.QtWidgets import QApplication, QListWidgetItem, QMenu, QMessageBox
 import chrome_profiles as cp
 
 
+def test_claude_tab_cleanup_preserves_claude_tabs():
+    tabs = [
+        {"name": "Google", "selected": False},
+        {"name": "프로젝트 - Claude", "selected": True},
+        {"name": "Claude - 작업", "selected": False},
+        {"name": "YouTube", "selected": False},
+    ]
+    assert [tab["name"] for tab in cp.tabs_to_close(tabs, "non_claude")] == ["Google", "YouTube"]
+    assert cp.tabs_to_close([{"name": "Google", "selected": True}], "non_claude") == []
+
+
+def test_active_claude_tab_requires_single_selected_claude_tab():
+    tabs = [
+        {"name": "Google", "selected": False},
+        {"name": "Claude - 대화", "selected": True},
+    ]
+    assert cp.active_claude_tab(tabs) == (1, tabs[1])
+    assert cp.active_claude_tab([{**tabs[0], "selected": True}, tabs[1]]) is None
+    assert cp.active_claude_tab([{"name": "Google", "selected": True}]) is None
+
+
 @pytest.fixture(scope="module")
 def qapp():
     app = QApplication.instance() or QApplication(sys.argv)

@@ -39,6 +39,7 @@ from skill_env import data_dir, env_values  # noqa: E402
 sys.path.insert(0, str(SKILL_DIR))
 import audio_export  # noqa: E402  (녹음 → 클로바노트용 MP3, T99)
 import day_cleanup  # noqa: E402  (쉬는 시간 녹음 지울 후보, T118)
+import lesson_analysis_api  # noqa: E402  (교사 복기 음성 + 차시 지도서 분석)
 import ment  # noqa: E402  (학생 대응 멘트 도우미, T106)
 import school_info  # noqa: E402  (급식·날씨 한 줄, T109)
 import schedule_panel  # noqa: E402  (일정·할 일 칸, T107)
@@ -70,8 +71,9 @@ DEFAULT_AI_SITES = [
 ]
 PROGRESS_ACTIONS = {"done", "extend", "push", "catch-up", "replace-subject"}
 _lock = threading.Lock()
-# 녹음 조각 순번 기록: 파일 경로 → {"next": 다음에 받을 순번, "hashes": 조각마다 sha1(재전송 구분용)}. 서버를 끄면 사라진다.
+# 녹음 조각 순번 기록: 파일 경로 → {"next": 다음에 받을 순번, "hashes": 조각마다 sha1(재전송 구분용)}.
 _REC_STATE: dict[str, dict] = {}
+_PHONE_SHARE = None
 
 
 # ──────────────────────────── 설정 ────────────────────────────
@@ -653,7 +655,7 @@ def check_site_url(url: str, cfg: dict) -> str:
 
 
 def open_window(url: str, side: str, cfg: dict) -> str:
-    """수업 비서는 왼쪽 화면 1/3, 수업 사이트는 오른쪽 화면 전체에 연다."""
+    """수업 비서는 기본 화면 전체에, 수업 사이트는 오른쪽 화면 전체에 연다."""
     exe = chrome_path()
     if not exe:
         import webbrowser
@@ -663,11 +665,10 @@ def open_window(url: str, side: str, cfg: dict) -> str:
     primary = next((r for r in monitors if r[4]), monitors[0])
     px, py, pr, pb, _ = primary
     w, h = pr - px, pb - py
-    left_w = max(280, min(w - 360, int(w * float(cfg.get("left_ratio", 0.32)))))
     if side == "left":
-        rect = (px, py, left_w, h)
+        rect = (px, py, w, h)
         app_args = [f"--app={url}"]
-        maximize = False
+        maximize = True
     elif side == "right":
         right_monitor = min((r for r in monitors if r[0] >= pr),
                             key=lambda r: r[0], default=None)
@@ -676,8 +677,8 @@ def open_window(url: str, side: str, cfg: dict) -> str:
             rect = (rx, ry, rr - rx, rb - ry)
             maximize = True
         else:
-            rect = (px + left_w, py, w - left_w, h)
-            maximize = False
+            rect = (px, py, w, h)
+            maximize = True
         app_args = ["--new-window", "--", url]
     else:
         raise ValueError("창 위치 설정이 올바르지 않아요.")
@@ -836,7 +837,8 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "LessonAssistant/1"
 
     def log_message(self, fmt, *args):  # 녹음 조각 요청이 많아 조용히
-        if "/api/rec" not in str(args[0] if args else ""):
+        request_path = str(args[0] if args else "")
+        if "/api/rec" not in request_path and "/api/lesson-analysis" not in request_path:
             sys.stderr.write("[%s] %s\n" % (datetime.now().strftime("%H:%M:%S"), fmt % args))
 
     def _send(self, code: int, body: bytes, ctype: str) -> None:
@@ -947,12 +949,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (WEB / "tools.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/recording_export.js":
             return self._send(200, (WEB / "recording_export.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/recorder":
+            return self._send(200, (WEB / "recorder.html").read_bytes(), "text/html; charset=utf-8")
+        if url.path == "/recorder.js":
+            return self._send(200, (WEB / "recorder.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/recorder.css":
+            return self._send(200, (WEB / "recorder.css").read_bytes(), "text/css; charset=utf-8")
         if url.path == "/voice_cmd.js":
             return self._send(200, (WEB / "voice_cmd.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/overdue.js":
             return self._send(200, (WEB / "overdue.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/day_cleanup.js":
             return self._send(200, (WEB / "day_cleanup.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/workspace_lesson_analysis.js":
+            return self._send(200, (WEB / "workspace_lesson_analysis.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/workspace_lesson_analysis.css":
+            return self._send(200, (WEB / "workspace_lesson_analysis.css").read_bytes(), "text/css; charset=utf-8")
         if url.path == "/api/day-cleanup":
             return self._json(day_cleanup_list())
         if url.path == "/school_info.js":
@@ -975,6 +987,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"status": "error", "message": str(exc)}, 400)
         if url.path == "/layout.js":
             return self._send(200, (WEB / "layout.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/workspace.js":
+            return self._send(200, (WEB / "workspace.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/workspace_features.js":
+            return self._send(200, (WEB / "workspace_features.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/workspace_lounge.js":
+            return self._send(200, (WEB / "workspace_lounge.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/workspace.css":
+            return self._send(200, (WEB / "workspace.css").read_bytes(), "text/css; charset=utf-8")
+        if url.path == "/workspace_lounge.css":
+            return self._send(200, (WEB / "workspace_lounge.css").read_bytes(), "text/css; charset=utf-8")
+        if url.path == "/lounge-setup":
+            return self._send(200, (SKILL_DIR / "docs" / "LOUNGE_SETUP.md").read_bytes(), "text/plain; charset=utf-8")
         if url.path == "/theme.css":
             return self._send(200, (WEB / "theme.css").read_bytes(), "text/css; charset=utf-8")
         if url.path == "/mobile.css":
@@ -983,6 +1007,45 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (WEB / "ment.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/api/ment":
             return self._json({"status": "success", "situations": ment_situations()})
+        if url.path == "/api/workspace-schedule":
+            try:
+                import workspace_schedule
+                return self._json(workspace_schedule.schedule_range(
+                    q.get("start", [""])[0], q.get("end", [""])[0], load_config(), fetch_schedule))
+            except ValueError as exc:
+                return self._json({"status": "error", "message": str(exc)}, 400)
+            except (RuntimeError, urllib.error.URLError, OSError) as exc:
+                return self._json({"status": "error", "message": str(exc) or "시간표를 불러오지 못했어요."}, 502)
+        if url.path == "/api/lounge-config":
+            import lounge
+            env = {**env_values(SKILL), **os.environ}
+            return self._json(lounge.public_config(env))
+        if url.path == "/api/attendance":
+            try:
+                import attendance
+                day = date.fromisoformat(q.get("date", [date.today().isoformat()])[0]).isoformat()
+                return self._json(attendance.get(DATA / "attendance", ROSTER_PATH, day))
+            except ValueError as exc:
+                return self._json({"status": "error", "message": str(exc)}, 400)
+        if url.path == "/api/phone-share":
+            return self._json(phone_share_status())
+        if url.path == "/api/phone-photos":
+            try:
+                import phone_share
+                day = date.fromisoformat(q.get("date", [date.today().isoformat()])[0]).isoformat()
+                return self._json({"status": "success", "date": day,
+                                   "items": phone_share.list_photos(DATA / "phone_photos", day)})
+            except ValueError as exc:
+                return self._json({"status": "error", "message": str(exc)}, 400)
+        if url.path == "/api/phone-photo":
+            try:
+                import phone_share
+                raw, mime = phone_share.read_photo(DATA / "phone_photos", q.get("date", [""])[0], q.get("name", [""])[0])
+                return self._send(200, raw, mime)
+            except FileNotFoundError as exc:
+                return self._json({"status": "error", "message": str(exc)}, 404)
+            except ValueError as exc:
+                return self._json({"status": "error", "message": str(exc)}, 400)
         if url.path == "/api/state":
             try:
                 day = date.fromisoformat(q.get("date", [date.today().isoformat()])[0])
@@ -1055,12 +1118,18 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(url.query)
         length = int(self.headers.get("Content-Length") or 0)
+        if url.path == "/api/lesson-analysis" and length > lesson_analysis_api.MAX_INBOUND_BYTES:
+            return self._json({"status": "error", "message": "복기 음성이 너무 커요. 3분 이내로 다시 녹음해 주세요."}, 413)
         raw = self.rfile.read(length) if length else b""
         try:
             if url.path == "/api/rec":
                 result = save_audio(q, raw)
                 return self._json(result, 409 if result.get("code") == "gap" else 200)
             body = json.loads(raw.decode("utf-8") or "{}")
+            if url.path == "/api/lesson-analysis":
+                return self._json(lesson_analysis_api.analyze(body))
+            if url.path == "/api/recording-session":
+                return self._json(attach_recording(body))
             if url.path == "/api/open-site":
                 cfg = load_config()
                 return self._json({"status": "success", "message": open_window(check_site_url(body.get("url", ""), cfg), "right", cfg)})
@@ -1074,6 +1143,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(ask_prepare(body))
             if url.path == "/api/session":
                 return self._json(save_session(body))
+            if url.path == "/api/attendance":
+                import attendance
+                return self._json(attendance.add(DATA / "attendance", ROSTER_PATH, body))
+            if url.path == "/api/phone-share/start":
+                try:
+                    return self._json(phone_share_service().start())
+                except (ValueError, RuntimeError) as exc:
+                    return self._json({"status": "error", "message": str(exc)}, 400)
+                except OSError:
+                    return self._json({"status": "error", "message": "사진 받기 서버를 열지 못했어요. 포트나 네트워크 설정을 확인해 주세요."}, 503)
+            if url.path == "/api/phone-share/stop":
+                return self._json(phone_share_stop())
             if url.path == "/api/agenda/add":  # confirm: true 일 때만 시트에 쓴다
                 return self._json(schedule_panel.PANEL.quick(body, date.today()))
             if url.path == "/api/flow":
@@ -1103,6 +1184,23 @@ def day_cleanup_list() -> dict:
         return {"status": "success", "candidates": day_cleanup.candidates(DATA)}
     except day_cleanup.CleanupError as exc:
         raise RuntimeError(str(exc)) from exc
+
+
+def phone_share_service():
+    """Create the isolated LAN listener only after the teacher presses the start button."""
+    global _PHONE_SHARE
+    if _PHONE_SHARE is None:
+        import phone_share
+        _PHONE_SHARE = phone_share.PhotoShareService(DATA / "phone_photos")
+    return _PHONE_SHARE
+
+
+def phone_share_status() -> dict:
+    return _PHONE_SHARE.status() if _PHONE_SHARE is not None else {"status": "success", "active": False}
+
+
+def phone_share_stop() -> dict:
+    return _PHONE_SHARE.stop() if _PHONE_SHARE is not None else {"status": "success", "active": False, "stopped": False}
 
 
 def day_cleanup_post(action: str, body: dict) -> dict:
@@ -1313,6 +1411,46 @@ def _rec_gap(path: pathlib.Path, expected: int, got: int) -> dict:
             "message": f"앞 조각이 빠졌어요. {expected}번 조각부터 다시 보내 주세요."}
 
 
+def _recording_state_path(path: pathlib.Path) -> pathlib.Path:
+    return path.with_name(path.name + ".state.json")
+
+
+def attach_recording(body: dict) -> dict:
+    """별도 녹음 창의 파일을 수업 기록에 연결하되 기존 메모를 보존한다."""
+    day = date.fromisoformat(str(body.get("date") or "")).isoformat()
+    subject = str(body.get("subject") or "").strip()[:80]
+    if not subject:
+        raise ValueError("과목 정보가 없어요.")
+    filename = str(body.get("file") or "")
+    stem, suffix = os.path.splitext(filename)
+    if safe_name(stem) != stem or pathlib.Path(filename).name != filename or suffix.lower() not in {".webm", ".mp4"}:
+        raise ValueError("녹음 파일 이름이 올바르지 않아요.")
+    action = str(body.get("action") or "")
+    if action not in {"start", "stop"}:
+        raise ValueError("녹음 상태가 올바르지 않아요.")
+    path = session_path(day, body.get("period"), subject, str(body.get("record_key") or ""))
+    with _lock:
+        saved = read_json(path, {})
+        if not isinstance(saved, dict):
+            saved = {}
+        for key in ("date", "period", "subject", "publisher", "title", "unit", "lesson", "record_key"):
+            value = body.get(key)
+            if value not in (None, ""):
+                saved[key] = value
+        files = saved.get("rec_files")
+        if not isinstance(files, list):
+            files = []
+        if filename not in files:
+            files.append(filename)
+        saved["rec_files"] = files
+        saved["recording_started_at"] = saved.get("recording_started_at") or str(body.get("at") or datetime.now().isoformat())
+        if action == "stop":
+            saved["recording_ended_at"] = str(body.get("at") or datetime.now().isoformat())
+        saved["saved_at"] = datetime.now().isoformat(timespec="seconds")
+        write_json(path, saved)
+    return {"status": "success", "message": "녹음 정보를 수업 기록에 연결했어요."}
+
+
 def save_audio(q: dict, raw: bytes) -> dict:
     """녹음 조각(seq 0, 1, 2, …)을 순서대로 이어 붙인다(ISSUE-010).
 
@@ -1333,6 +1471,14 @@ def save_audio(q: dict, raw: bytes) -> dict:
     digest = hashlib.sha1(raw).hexdigest()
     with _lock:
         state = _REC_STATE.get(key)
+        if state is None:
+            stored = read_json(_recording_state_path(path), None)
+            if (isinstance(stored, dict) and path.is_file()
+                    and stored.get("file_size") == path.stat().st_size
+                    and isinstance(stored.get("hashes"), list)
+                    and isinstance(stored.get("next"), int)):
+                state = {"next": stored["next"], "hashes": stored["hashes"]}
+                _REC_STATE[key] = state
 
         def ok(**extra) -> dict:
             size = path.stat().st_size if path.exists() else 0
@@ -1368,6 +1514,9 @@ def save_audio(q: dict, raw: bytes) -> dict:
         try:
             with open(path, "wb" if seq == 0 else "ab") as fh:
                 fh.write(raw)
+            write_json(_recording_state_path(path), {
+                "next": new_state["next"], "hashes": new_state["hashes"], "file_size": path.stat().st_size,
+            })
         except OSError:
             try:  # 반쯤 쓴 조각이 남아 다음에 이어 붙을 때 깨지지 않게 되돌린다
                 if seq == 0:
@@ -1439,6 +1588,14 @@ def save_session(body: dict) -> dict:
     path = session_path(day, body.get("period"), body.get("subject", ""), body.get("record_key", ""))
     body["saved_at"] = datetime.now().isoformat(timespec="seconds")
     with _lock:
+        prior = read_json(path, {})
+        if isinstance(prior, dict):
+            prior_files = prior.get("rec_files") if isinstance(prior.get("rec_files"), list) else []
+            current_files = body.get("rec_files") if isinstance(body.get("rec_files"), list) else []
+            body["rec_files"] = list(dict.fromkeys([*prior_files, *current_files]))
+            for key in ("recording_started_at", "recording_ended_at"):
+                if key not in body and key in prior:
+                    body[key] = prior[key]
         write_json(path, body)
     return {"status": "success", "message": f"저장했어요: {path.relative_to(DATA)}"}
 
@@ -1492,6 +1649,8 @@ def main() -> None:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        phone_share_stop()
 
 
 if __name__ == "__main__":

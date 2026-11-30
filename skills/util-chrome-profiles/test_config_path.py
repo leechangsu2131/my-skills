@@ -73,3 +73,10 @@ def test_shares_and_migrates_pause_file(tmp_path):
 
     assert path == shared_data_dir(local, {"OneDriveCommercial": str(onedrive)}) / "pauses.json"
     assert path.read_text(encoding="utf-8") == (local / "pauses.json").read_text(encoding="utf-8")
+
+
+def test_windows_uppercase_env_keys_resolve_onedrive(tmp_path):
+    local = tmp_path / "local"
+    onedrive = tmp_path / "OneDrive - gyo6.net"
+    assert shared_data_dir(local, {"ONEDRIVECOMMERCIAL": str(onedrive)}) == onedrive / "95. 개인" / "my-skills-data" / "util-chrome-profiles"
+    assert shared_data_dir(local, {"ONEDRIVE": str(onedrive)}) == onedrive / "95. 개인" / "my-skills-data" / "util-chrome-profiles"

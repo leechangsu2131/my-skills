@@ -653,7 +653,7 @@ def check_site_url(url: str, cfg: dict) -> str:
 
 
 def open_window(url: str, side: str, cfg: dict) -> str:
-    """수업 비서는 왼쪽 화면 1/3, 수업 사이트는 오른쪽 화면 전체에 연다."""
+    """수업 비서는 기본 화면 전체에, 수업 사이트는 오른쪽 화면 전체에 연다."""
     exe = chrome_path()
     if not exe:
         import webbrowser
@@ -663,11 +663,10 @@ def open_window(url: str, side: str, cfg: dict) -> str:
     primary = next((r for r in monitors if r[4]), monitors[0])
     px, py, pr, pb, _ = primary
     w, h = pr - px, pb - py
-    left_w = max(280, min(w - 360, int(w * float(cfg.get("left_ratio", 0.32)))))
     if side == "left":
-        rect = (px, py, left_w, h)
+        rect = (px, py, w, h)
         app_args = [f"--app={url}"]
-        maximize = False
+        maximize = True
     elif side == "right":
         right_monitor = min((r for r in monitors if r[0] >= pr),
                             key=lambda r: r[0], default=None)
@@ -676,8 +675,8 @@ def open_window(url: str, side: str, cfg: dict) -> str:
             rect = (rx, ry, rr - rx, rb - ry)
             maximize = True
         else:
-            rect = (px + left_w, py, w - left_w, h)
-            maximize = False
+            rect = (px, py, w, h)
+            maximize = True
         app_args = ["--new-window", "--", url]
     else:
         raise ValueError("창 위치 설정이 올바르지 않아요.")
@@ -981,6 +980,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"status": "error", "message": str(exc)}, 400)
         if url.path == "/layout.js":
             return self._send(200, (WEB / "layout.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/workspace.js":
+            return self._send(200, (WEB / "workspace.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/workspace.css":
+            return self._send(200, (WEB / "workspace.css").read_bytes(), "text/css; charset=utf-8")
         if url.path == "/theme.css":
             return self._send(200, (WEB / "theme.css").read_bytes(), "text/css; charset=utf-8")
         if url.path == "/mobile.css":
@@ -989,6 +992,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (WEB / "ment.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/api/ment":
             return self._json({"status": "success", "situations": ment_situations()})
+        if url.path == "/api/workspace-schedule":
+            try:
+                import workspace_schedule
+                return self._json(workspace_schedule.schedule_range(
+                    q.get("start", [""])[0], q.get("end", [""])[0], load_config(), fetch_schedule))
+            except ValueError as exc:
+                return self._json({"status": "error", "message": str(exc)}, 400)
+            except (RuntimeError, urllib.error.URLError, OSError) as exc:
+                return self._json({"status": "error", "message": str(exc) or "시간표를 불러오지 못했어요."}, 502)
         if url.path == "/api/state":
             try:
                 day = date.fromisoformat(q.get("date", [date.today().isoformat()])[0])

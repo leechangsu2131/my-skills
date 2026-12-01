@@ -166,7 +166,7 @@ def test_risky_files_go_to_teacher_pc(name):
 
 def test_env_example_and_normal_tools_are_fine():
     ok = [FILE, WORKLOG, {"filename": "skills/a/.env.example", "status": "added", "patch": "@@\n+KEY=", "changes": 1},
-          {"filename": "tools/build_catalog.py", "status": "modified", "patch": "@@\n+x", "changes": 1}]
+          {"filename": "tools/work_status.py", "status": "modified", "patch": "@@\n+x", "changes": 1}]
     assert blockers(pr(files=ok)) == []
 
 
@@ -187,6 +187,60 @@ def test_tasks_md_allowed_only_for_status_rows():
     assert any("TASKS.md" in w for w in blockers(pr(files=[prose, WORKLOG])))
     header = {**rows, "patch": "@@\n-> 고르는 순서(claim_task.py --next): K I\n+> 고르는 순서(claim_task.py --next): I K"}
     assert any("TASKS.md" in w for w in blockers(pr(files=[header, WORKLOG])))
+
+
+# ───────── 2026-12-01 교사 PC 검토 🔴 1·2·4: 차단 우회 막기 ─────────
+
+@pytest.mark.parametrize("name", [
+    "AGENTS.md", "GEMINI.md", "tools/build_catalog.py", "conftest.py", "tests/conftest.py",
+    "skills/a/tests/conftest.py", ".GitHub/workflows/check.yml", "claude.md", "Tools/Pr_Queue.py"])
+def test_more_rule_files_and_case_insensitive(name):
+    why = blockers(pr(files=[FILE, WORKLOG, {"filename": name, "status": "modified", "patch": "@@\n+x", "changes": 1}]))
+    assert any("규칙" in w for w in why), name
+
+
+@pytest.mark.parametrize("old,new", [
+    ("tools/check_privacy.py", "tools/old/check_privacy.py"),
+    ("CLAUDE.md", "docs/old_claude.md"),
+    ("docs/TASKS.md", "docs/TASKS_old.md")])
+def test_renaming_a_rule_file_away_is_blocked(old, new):
+    f = {"filename": new, "previous_filename": old, "status": "renamed", "changes": 0}
+    why = blockers(pr(files=[f, WORKLOG]))
+    assert any("규칙" in w or "TASKS" in w for w in why), why
+
+
+@pytest.mark.parametrize("name", ["skills/a/student.heic", "skills/a/x.exe", "skills/a/model.pkl", "skills/a/scan.tif"])
+def test_binary_without_patch_is_blocked_even_when_changes_is_zero(name):
+    f = {"filename": name, "status": "added", "changes": 0}
+    assert any("내용을 못 봄" in w for w in blockers(pr(files=[f, WORKLOG])))
+
+
+def test_pure_rename_of_ordinary_file_is_fine():
+    f = {"filename": "skills/a/new_name.md", "previous_filename": "skills/a/old_name.md", "status": "renamed", "changes": 0}
+    assert blockers(pr(files=[f, WORKLOG])) == []
+
+
+def _tasks(patch):
+    return {"filename": "docs/TASKS.md", "status": "modified", "changes": 2, "patch": "@@ -5 +5 @@\n" + patch}
+
+
+@pytest.mark.parametrize("patch", [
+    "-| T2 | 교사 PC | P · 열림 |\n+| T2 | 교사 PC | R · 열림 |",              # P 일을 R 로
+    "-| T2 | 교사 PC | P · 열림 |\n+| T2 | 교사 PC | 완료(2026-12-01 합침) |",  # P 일 완료 표시도 교사 PC
+    "-| T3 | 결정 | 교사 결정 대기 |\n+| T3 | 결정 | R · 열림 |",                # 결정 대기를 풀기
+    "-| T1 | 일반 | R · 열림 |\n+| T1 | 일반 | P · 열림 |",                   # 등급 바꾸기
+    "-| T1 | 일반 | R · 열림 |\n+| T1 | 다른 파일 칸 | R · 열림 |",            # 상태 말고 다른 칸
+    "+| T9 | 새 일 | R · 열림 |",                                               # 줄 더하기
+    "-| T1 | 일반 | R · 열림 |",                                                # 줄 지우기
+    "-| T1 | 일반 | R · 열림 |\n+| T4 | 일반 | 완료(2026-12-01 합침) |"])       # 다른 번호로 바꿔치기
+def test_tasks_md_rejects_anything_but_a_status_cell(patch):
+    assert any("TASKS.md" in w for w in blockers(pr(files=[_tasks(patch), WORKLOG]))), patch
+
+
+def test_tasks_md_status_cell_changes_that_are_fine():
+    for patch in ("-| T1 | 일반 | R · 열림 |\n+| T1 | 일반 | R · 완료(2026-12-01 합침) |",
+                  "-| T1 | 일반 | R · 열림 |\n+| T1 | 일반 | 완료(2026-12-01 합침) |"):
+        assert blockers(pr(files=[_tasks(patch), WORKLOG])) == [], patch
 
 
 # ───────── 내가 할 일 ─────────
@@ -463,6 +517,16 @@ def test_review_refuses_author_and_fresh_claim(world, capsys):
     assert q.review(api, claimed, "rev", TASKS, NOW, repo_dir=repo, force=True, claim=False) == 0
     assert api.posts == []
     assert worktrees(repo) == 1
+
+
+def test_review_refuses_untrusted_pr_even_with_force(world, capsys):
+    repo, make_pr, _ = world
+    files = make_pr(11, {"docs/worklog/auth.md": "- 시작\n", "tests/conftest.py": "import os\n"})
+    api = FakeApi()
+    assert q.review(api, pr(number=11, files=files, reviews=[], trusted=False), "rev", TASKS, NOW,
+                    repo_dir=repo, force=True) == 2
+    assert "외부 사람" in capsys.readouterr().out
+    assert api.posts == [] and worktrees(repo) == 1               # 받지도, 댓글도, 임시 폴더도 없음
 
 
 def test_review_runs_changed_tests_and_tells_pr_failure_from_main_failure(world, capsys):

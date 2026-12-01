@@ -53,10 +53,12 @@ MAX_FILES = 40       # 이보다 큰 PR 은 교사 PC 가 합침
 PEER_BRANCHES = ("task/", "fix/", "docs/", "feature/", "refactor/")
 
 # 합치는 규칙·도구·CI 를 바꾸는 PR 은 작업자끼리 합치지 않는다(스스로 규칙을 바꾸지 못하게)
-RULE_FILES = (".github/", ".claude/", "CLAUDE.md", "CONTRIBUTING.md", ".gitignore",
+RULE_FILES = (".github/", ".claude/", "CLAUDE.md", "AGENTS.md", "GEMINI.md", "CONTRIBUTING.md", ".gitignore",
               "docs/WORKER_GUIDE.md", "docs/ORCHESTRATION.md", "docs/WORKER_INSTRUCTIONS.md",
               "tools/claim_task.py", "tools/pr_queue.py", "tools/merge_ready.py", "tools/check_privacy.py",
-              "tools/sync_work.py", "tools/start_worker.ps1", "tools/resolve_conflicts.py")
+              "tools/sync_work.py", "tools/start_worker.ps1", "tools/resolve_conflicts.py",
+              "tools/build_catalog.py")  # build_catalog 는 CI 와 --review 가 실행함
+RULE_NAMES = ("conftest.py", "pytest.ini")  # 어느 폴더에 있든 시험 전체를 건너뛰게 만들 수 있음
 RISKY_EXT = (".pdf", ".hwp", ".hwpx", ".xlsx", ".xls", ".xlsm", ".docx", ".doc", ".pptx", ".zip", ".7z", ".sqlite", ".db",
              ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".mp3", ".wav", ".m4a", ".mp4", ".mov")
 ENV_FILE = re.compile(r"(^|/)\.env($|\.(?!example$))")
@@ -288,9 +290,41 @@ def task_status(tasks: str, number: str) -> str | None:
     return m.group(1) if m else None
 
 
+def _row_cells(line: str) -> list[str]:
+    return [c.strip() for c in line[1:].strip().strip("|").split("|")]
+
+
+def _grade(status: str) -> str:
+    """'P · 열림' → 'P', '완료(…)' → '' (등급 글자가 없으면 빈 글자)."""
+    m = re.match(r"\s*([A-Z])\s*·", status)
+    return m.group(1) if m else ""
+
+
 def tasks_patch_only_status_rows(patch: str) -> bool:
+    """TASKS.md 바뀐 줄이 '같은 일의 표 줄에서 마지막 상태 칸만' 바꾼 것인지.
+    줄 더하기·지우기, 다른 칸 바꾸기, 등급(P·R) 바꾸기, '결정' 이 걸린 상태 바꾸기는 모두 거절(교사 PC 몫)."""
     changed = [l for l in patch.splitlines() if l[:1] in "+-" and not l.startswith(("+++", "---"))]
-    return 0 < len(changed) <= 24 and all(TASKS_ROW.match(l) for l in changed)
+    if not (0 < len(changed) <= 24) or not all(TASKS_ROW.match(l) for l in changed):
+        return False
+    old = [_row_cells(l) for l in changed if l[0] == "-"]
+    new = [_row_cells(l) for l in changed if l[0] == "+"]
+    if len(old) != len(new):
+        return False
+    for a, b in zip(old, new):
+        if len(a) != len(b) or a[:-1] != b[:-1]:
+            return False
+        if _grade(a[-1]) == "P" or _grade(b[-1]) not in ("", _grade(a[-1])):
+            return False  # P 일은 손대지 않고, 등급은 그대로이거나('R · …') 완료로 빠지는 것만
+        if "결정" in a[-1] or "결정" in b[-1]:
+            return False
+    return True
+
+
+def is_rule_file(name: str) -> bool:
+    low = name.lower()
+    if low.rsplit("/", 1)[-1] in RULE_NAMES:
+        return True
+    return any(low == p.lower() or (p.endswith("/") and low.startswith(p.lower())) for p in RULE_FILES)
 
 
 def path_blockers(files: list[dict]) -> list[str]:
@@ -298,19 +332,23 @@ def path_blockers(files: list[dict]) -> list[str]:
     if len(files) > MAX_FILES:
         out.append(f"파일 {len(files)}개 — 큰 PR 은 교사 PC 가 합쳐요")
     for f in files:
-        name = f["filename"]
+        name = f["filename"].replace("\\", "/")
+        names = [name] + ([f["previous_filename"].replace("\\", "/")] if f.get("previous_filename") else [])
         low = name.lower()
-        if name == "docs/TASKS.md":
-            if not tasks_patch_only_status_rows(f.get("patch") or ""):
-                out.append("docs/TASKS.md 에서 표 줄 말고 다른 곳을 바꿈 — 교사 PC 가 합쳐요")
-        elif any(name == p or (p.endswith("/") and name.startswith(p)) for p in RULE_FILES):
-            out.append(f"규칙·도구·CI 파일({name}) 을 바꿈 — 교사 PC 가 합쳐요")
-        if ENV_FILE.search(name):
-            out.append(f"비밀값 파일({name})")
+        for n in names:
+            if n.lower() == "docs/tasks.md":
+                if n != name or f.get("status") != "modified" or not tasks_patch_only_status_rows(f.get("patch") or ""):
+                    out.append("docs/TASKS.md 에서 상태 칸 말고 다른 곳을 바꿈 — 교사 PC 가 합쳐요")
+            elif is_rule_file(n):
+                out.append(f"규칙·도구·CI 파일({n}) 을 바꿈 — 교사 PC 가 합쳐요")
+            if ENV_FILE.search(n):
+                out.append(f"비밀값 파일({n})")
         if low.endswith(RISKY_EXT):
             out.append(f"바이너리·문서·이미지 파일({name}) — 눈으로 확인할 사람이 필요해요")
-        elif f.get("status") != "removed" and f.get("patch") is None and f.get("changes", 1):
-            out.append(f"변경이 커서 내용을 못 봄({name})")
+        elif f.get("status") != "removed" and f.get("patch") is None and not (
+                f.get("status") == "renamed" and f.get("changes", 0) == 0):
+            # 글자 변경(patch)이 없는 것 = 너무 크거나 바이너리. 내용 그대로인 이름 바꾸기만 예외
+            out.append(f"내용을 못 봄(큰 변경·바이너리 — {name})")
     return list(dict.fromkeys(out))
 
 
@@ -477,6 +515,9 @@ def run_changed_test_files(files: list[str], d: str) -> tuple[bool, str] | None:
 
 def review(api, pr: Pr, me: str, tasks: str, now: datetime, repo_dir: Path = ROOT, claim: bool = True,
            force: bool = False) -> int:
+    if not pr.trusted:  # --force 로도 넘지 않음: 남의 저장소 코드를 비밀값이 있는 이 PC 에서 돌리지 않는다
+        print(f"❌ #{pr.number} 은 외부 사람(또는 다른 저장소 브랜치)이 올린 PR 이라 이 PC 에서 받아 돌리지 않아요 — 교사 PC 가 봐요.")
+        return 2
     if me in pr.authors:
         print(f"❌ #{pr.number} 은 {me} 가 쓴 PR 이라 검토할 수 없어요(쓴 사람 ≠ 검토한 사람).")
         return 2

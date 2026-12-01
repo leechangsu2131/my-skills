@@ -1257,6 +1257,41 @@ def test_open_chat_by_name_uses_saved_or_open_window_chats(qapp, tmp_path, monke
         mgr.close()
 
 
+def test_rename_current_chat_to_my_title(qapp, tmp_path, monkeypatch):
+    """지금 대화 이름을 내가 적은 이름으로 바꾸고, 저장한 대화 목록 이름도 맞춘다(ISSUE-035)."""
+    assert cp.chat_title_from_window("과제 정리 - Claude - Chrome") == "과제 정리"
+    assert cp.chat_title_from_window("Claude - Microsoft Edge") == ""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        chat1 = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        mgr.cfg["account_chat_lists"] = {"acct:a@example.com": [{"id": "1", "name": "수업", "items": [
+            {"title": "옛 이름", "url": chat1, "project": "p"}]}]}
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1"},
+                       702: {"key": "Profile 2", "folder": "Profile 2"},
+                       703: {"key": "Profile 3", "folder": "Profile 3"}}
+        urls = {701: chat1, 702: "https://claude.ai/chat/22222222-2222-2222-2222-222222222222",
+                703: "https://claude.ai/new"}
+        monkeypatch.setattr(mgr, "target_windows", lambda targets: ([701, 702, 703], "전체"))
+        monkeypatch.setattr(cp, "page_url", lambda hwnd: urls[hwnd])
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: f"옛 이름 {hwnd} - Claude - Chrome")
+        asked = []
+        answers = iter([("2학기 과제 정리", True), ("", False)])   # 두 번째 창은 취소(건너뜀)
+
+        def fake_get_text(parent, title, label, text=""):
+            asked.append(text)
+            return next(answers)
+        monkeypatch.setattr(cp.QInputDialog, "getText", staticmethod(fake_get_text))
+        renamed = []
+        monkeypatch.setattr(cp, "rename_claude_chat", lambda hwnd, title: (renamed.append((hwnd, title)) or (True, "")))
+
+        mgr.rename_current_chats()
+        assert asked == ["옛 이름 701", "옛 이름 702"]   # 대화가 아닌 창(703)은 묻지 않음, 지금 이름을 미리 넣어 둠
+        assert renamed == [(701, "2학기 과제 정리")]
+        assert mgr.cfg["account_chat_lists"]["acct:a@example.com"][0]["items"][0]["title"] == "2학기 과제 정리"
+    finally:
+        mgr.close()
+
+
 def _group_of(mgr, key):
     for it in mgr.profile_items():
         if it.data(0, cp.ROLE) == key:

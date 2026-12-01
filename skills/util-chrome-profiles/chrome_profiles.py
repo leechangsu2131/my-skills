@@ -185,6 +185,13 @@ def win_title(hwnd: int) -> str:
         return ""
 
 
+def chat_title_from_window(title: str) -> str:
+    """'대화 이름 - Claude - Chrome' 같은 창 제목에서 대화 이름만. claude.ai 기본 제목이면 ''."""
+    if re.fullmatch(r"\s*Claude(\s*[-—–].*)?", title or "", flags=re.IGNORECASE):
+        return ""   # 'Claude - Chrome': 대화 이름이 없는 기본 제목
+    return re.sub(r"\s*[-—–]\s*Claude.*$", "", title or "").strip()
+
+
 _user32 = ctypes.windll.user32
 
 
@@ -5044,6 +5051,7 @@ class Manager(QMainWindow):
             menu.addAction("문구 찾아 누르기…", lambda: self.click_phrase(hwnds))
             menu.addAction("프로젝트 지침 바꾸기(claude.ai)…", lambda: self.replace_instructions(targets=hwnds))
             menu.addAction("프로젝트 맨 아래 대화로 들어가기", lambda: self.enter_project_chat("bottom", targets=hwnds))
+            menu.addAction("지금 대화 이름 바꾸기…", lambda: self.rename_current_chats(targets=hwnds))
             menu.addAction("창 최대화", lambda: [maximize(h) for h in hwnds])
             tab_sub = menu.addMenu("탭 정리")
             for mode, name in TAB_MODES.items():
@@ -5062,6 +5070,7 @@ class Manager(QMainWindow):
                            lambda: self.replace_instructions(targets=hwnds))
             menu.addAction(f"고른 창 {n}개 프로젝트 맨 아래 대화로 들어가기",
                            lambda: self.enter_project_chat("bottom", targets=hwnds))
+            menu.addAction(f"고른 창 {n}개 대화 이름 하나씩 바꾸기…", lambda: self.rename_current_chats(targets=hwnds))
             menu.addAction(f"고른 창 {n}개 최대화", lambda: [maximize(h) for h in hwnds])
             menu.addAction(f"고른 창 {n}개 바둑판 배열", lambda: self.arrange("tile", hwnds))
             tab_sub = menu.addMenu(f"고른 창 {n}개 탭 정리")
@@ -6578,6 +6587,7 @@ class Manager(QMainWindow):
         menu.addAction("작업자 저장소 현황 지금 다시 읽기", self.repo_reader.start)
         menu.addAction("⏳ 본문 읽기 대기 창 상태 확인…", self.check_pending_windows)
         menu.addAction("기억한 프로젝트 ID 관리…", self.manage_project_ids)
+        menu.addAction("지금 대화 이름 바꾸기(직접 적기)…", self.rename_current_chats)
         menu.addAction("현재 작업 이름(T19 등)으로 대화 제목 바꾸기…", self.rename_chats_by_task)
         menu.addAction("시작 페이지(onStartup)·테마 일괄 설정…", self.open_startup_settings)
         menu.addSeparator()
@@ -7048,8 +7058,8 @@ class Manager(QMainWindow):
                 continue
             current = extract_chat_url(url)
             if current and current not in seen:   # 지금 보고 있는 대화: 창 제목이 곧 대화 이름
-                title = re.sub(r"\s*[-—–]\s*Claude.*$", "", win_title(hwnd)).strip()   # 뒤의 '- Claude - Chrome' 등
-                if title and title.lower() != "claude":
+                title = chat_title_from_window(win_title(hwnd))
+                if title:
                     seen.add(current)
                     out.append((title, current))
             try:
@@ -7187,6 +7197,59 @@ class Manager(QMainWindow):
             self, "대화 제목 바꾸기 완료",
             f"{done}개 창의 대화 제목을 바꿨습니다." + (f"\n\n건너뛴 창:\n" + "\n".join(failed[:10]) if failed else ""),
         )
+
+    # ───── 지금 대화 이름을 내가 정한 이름으로 바꾸기 (ISSUE-035) ─────
+    def suggest_chat_title(self, hwnd: int) -> str:
+        """새 이름 칸에 미리 넣어 둘 말. 지금은 현재 대화 이름.
+        나중에 대화를 읽고 요약한 이름 등을 넣으려면 여기만 바꾸면 된다(ISSUE-035 남은 것)."""
+        return chat_title_from_window(win_title(hwnd))
+
+    def rename_current_chats(self, *_, targets: list[int] | None = None):
+        """고른 창(없으면 열린 창)의 지금 대화 이름을 하나씩 물어 바꾼다."""
+        windows, scope = self.target_windows(targets)
+        chats = [h for h in windows if extract_chat_url(page_url(h))]
+        if not chats:
+            QMessageBox.information(self, "대화 이름 바꾸기",
+                                    f"대상({scope})에 claude.ai 대화(/chat/) 창이 없습니다.\n대화를 연 창을 고르고 다시 해 보세요.")
+            return
+        plan: list[tuple[int, str]] = []
+        for i, hwnd in enumerate(chats, 1):
+            current = chat_title_from_window(win_title(hwnd))
+            count = f" ({i}/{len(chats)})" if len(chats) > 1 else ""
+            text, ok = QInputDialog.getText(
+                self, "대화 이름 바꾸기",
+                f"{self.label(hwnd)}{count}\n지금 이름: {current or '(모름)'}\n\n새 이름"
+                + ("(취소하면 이 창은 건너뜀)" if len(chats) > 1 else "") + ":",
+                text=self.suggest_chat_title(hwnd))
+            new_title = " ".join(text.split())
+            if ok and new_title and new_title != current:
+                plan.append((hwnd, new_title))
+        done, failed = 0, []
+        for hwnd, title in plan:
+            ok_ren, err = rename_claude_chat(hwnd, title)
+            if ok_ren:
+                done += 1
+                self.rename_saved_chat(self.windows.get(hwnd, {}).get("key"), page_url(hwnd), title)
+            else:
+                failed.append(f"{self.label(hwnd)} ({err})")
+        if failed:
+            QMessageBox.warning(self, "대화 이름 바꾸기",
+                                f"{done}개를 바꿨습니다.\n\n바꾸지 못한 창:\n" + "\n".join(failed[:10]))
+        elif done:
+            self.statusBar().showMessage(f"대화 {done}개의 이름을 바꿨습니다.", 10000)
+
+    def rename_saved_chat(self, key: str | None, url: str | None, title: str) -> None:
+        """계정별 대화 목록에 같은 대화가 있으면 이름도 맞춘다(대화로 들어가기에서 새 이름으로 보이게)."""
+        chat = extract_chat_url(url)
+        if not key or not chat:
+            return
+        changed = False
+        for _, item in self.saved_chats(key):
+            if extract_chat_url(item.get("url")) == chat and item.get("title") != title:
+                item["title"] = title
+                changed = True
+        if changed:
+            self.save()
 
     def save_project_id(self, key: str, title: str, url_or_id: str) -> None:
         pid = extract_project_id(url_or_id) or (url_or_id if re.fullmatch(r"[A-Za-z0-9-]+", url_or_id or "") else None)

@@ -5,6 +5,7 @@
 - claude-web-한멜: 2026-11-29 16:23 PR 올림 — S8 guide: auto_split 이 page_ranges.json(진도표용 쪽 범위) 도 만듦, 시험 83 통과. 남음: 진도표에 채우는 단계(교사 PC)
 - claude-web-한멜: 2026-11-29 16:22 PR 올림 — #235 가 main 에 합쳐짐(① 같이 켜기 ② 영상 구간 빼기). 다음: 하루 통녹음(day_audio) 받아쓰기는 아직 번호 없음
 - claude-web-한멜: 2026-11-29 12:57 S8(util-notebooklm) 그만둠 — 시험 78개 통과, 남은 것은 교사 PC 에서 실제 NotebookLM·Gemini 로 확인(ISSUE-003)과 묶음 밖 스킬 문서 연결(ISSUE-004)뿐
+
 - 2026-11-28 13:05 T112 이어받음 (브랜치 task/T112-voice-cmd, 앞 — claude-web-yi2131@naver: 2026-11-28 06:52 T112 시작 (브랜치 task/T112-voice-cmd))
 - 2026-11-28 13:09 S2 (review-pr190) 시작 (브랜치 task/S2-review-pr190)
 - 2026-11-28 13:09 S2 (review-pr190) PR 올림 — PR #190(T112 말로 명령) 검토 글 docs/reviews/task-PR190-voice-cmd.md. 합쳐도 됨. 시험 28 통과, 같은 일을 따로 만들어 비교·입력 직접 확인(🟡 타이머 상한 없음). 메모: T112 를 이어받았으나 앞 작업자가 먼저 끝내 PR #190 이 있어 내 구현은 접음
@@ -19,6 +20,8 @@
 - 2026-11-28 20:31 T117 시작 (브랜치 task/T117-day-recorder)
 - 2026-11-28 20:33 claude-web-한멜 T117 PR 올림 — day_recorder.py(start·stop·status·list, 30분 조각 mp3, 자정 새 폴더, 끊기면 다시 켬 10분 5번, pid 로 중복 방지, stop 은 q 로 깔끔히). 확인: 시험 26 통과(변이 7개 모두 잡음), 가짜 ffmpeg 로 start→status→중복 start 거절→stop 한 바퀴 실행. 교사 PC: 진짜 마이크 녹음(checklist R-1~R-8), 로그인 때 자동 켜기는 안 함
 - 2026-11-28 21:16 S2 (review-pr205-209) 시작 (브랜치 task/S2-review-pr205-209)
+- 2026-11-28 21:16 T120 시작 (브랜치 task/T120-hiclass-notice)
+- 2026-11-28 21:16 claude-web-한멜 T120 그만둠 — 잘못 잡음: TASKS 에 'P · 열림'(교사 PC 전용: 하이클래스 실제 화면 확인·Chrome 9222)이라 웹 작업자는 하지 않는 일. 아무것도 고치지 않음. 다음에 할 것: 교사 PC 작업자가 이어받기
 - 2026-11-28 21:17 S2 (review-pr205-209) PR 올림 — PR #205(T116 나누기 표)·#209(T121 스피커 소리 크기) 검토 글 docs/reviews/task-PR205-209-day-split-speaker-level.md. 둘 다 합쳐도 됨. 확인: 시험 41·42 통과, #208 조각 이름으로 #205 표를 이어 돌려 경계·빈 시간 맞음, #209 는 소리 자체 저장 없음 확인(🟡 장치 오류 10초 뒤 정지·기본 스피커 고정·T117 과 같이 켜기 후속 필요)
 - 2026-11-28 21:42 S2 (review-pr206) 시작 (브랜치 task/S2-review-pr206)
 - 2026-11-28 21:43 S2 (review-pr206) PR 올림 — PR #206(InboxSheet.append) 검토 글 docs/reviews/task-PR206-inbox-append.md. 합쳐도 됨(내 #183 검토 🟡 해소). 시험 3·34 통과, RAW 를 바꿔 보면 양쪽 시험 실패 확인
@@ -26,7 +29,11 @@
 - 2026-11-29 06:27 S2 (review-pr213-214) PR 올림 — PR #213(지도서 학기 걸러내기)·#214(북마클릿 단추 글자) 검토 글 docs/reviews/task-PR213-214-guide-term-bookmarklet.md. 둘 다 합쳐도 됨. 확인: mapper 시험 36 통과(실패 2는 main 에서도 동일)·intake 15 통과, 직접 입력으로 🟡(권 번호 '_2_1' 오인·CRLF/같은 줄 단추 글자 못 찾음)
 - 2026-11-29 06:58 S2 (review-pr218) 시작 (브랜치 task/S2-review-pr218)
 - 2026-11-29 06:59 S2 (review-pr218) PR 올림 — PR #218(영상 구간 표시 보강) 검토 글 docs/reviews/task-PR218-speaker-level-followup.md. 합쳐도 됨(내 #209 검토 🟡 해소). 시험 62 통과, 가짜 soundcard 로 진짜 프로세스 start→status→stop 한 바퀴, 남은 pid 번호의 다른 프로그램 안 끔 확인
+- 2026-11-29 12:56 T57 이어받음 (브랜치 task/T57-work-2, 앞 — claude: 2026-11-29 03:56 T57 그만둠 — ★ 묶음 5개(teacherlesson-schedule·guide·from-neis·assist)
+- claude-web-한멜: 2026-11-29 12:57 T57 그만둠 — 앞 작업자 말대로 main 에 이미 합쳐져 고칠 것 없음. TASKS 상태만 완료로 바꾸면 됨
 - 2026-11-29 12:57 S8 (util-notebooklm) 시작 (브랜치 task/S8-util-notebooklm-2)
+- 2026-11-29 12:57 S8 (teacherlesson-from-neis) 시작 (브랜치 task/S8-teacherlesson-from-neis)
+- claude-web-한멜: 2026-11-29 12:57 S8(teacherlesson-from-neis) 그만둠 — 시험 58개 모두 통과, 열린 이슈(006·004·009)는 모두 교사 PC 에서 실제 나이스로 확인할 것뿐이라 코드로 할 일 없음
 - 2026-11-29 13:24 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-together-start)
 - 2026-11-29 16:22 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-guide-open-issues)
 - 2026-11-30 11:01 S8 (util-notebooklm) 이어받음 (브랜치 task/S8-util-notebooklm-2, 앞 — claude-web-yi2131@naver: claude-web-yi2131@naver: 2026-11-29 22:42 S8(util-notebooklm) 그만둠 — 시험 78개 통과 확인)

@@ -63,6 +63,10 @@
 - 2026-11-28 20:15 T109 진행 — 교사 요청으로 #181 합치기 준비: main 받아 충돌 해결. 검토 🔴🟡🟢 는 claude-web-173 의 같은 수정(7678f25)이 먼저 올라와 그 버전을 채택(내 중복 수정은 버림). 합친 시험 수업 비서 전체 통과
 - 2026-11-28 20:31 S8 (school-todo-kakao) 시작 (브랜치 task/S8-school-todo-kakao-issues)
 - 2026-11-28 20:31 S8 (school-todo-kakao) PR 올림 — ISSUE-008 절반: InboxSheet.append(공개 함수)·schedule_panel 이 _ws 대신 사용·tests/test_inbox_append.py 3개(변형 확인). school-todo-kakao 시험 63 통과(gspread 없는 환경에서 원래 실패하는 1개 제외), schedule_panel 시험 34 통과. 남은 것: 설정 사전을 받는 SheetsDb 열기
+- 2026-11-28 21:15 S8 (admin-edufine) 시작 (브랜치 task/S8-admin-edufine-issues)
+- 2026-11-28 21:15 S8 (admin-edufine) 그만둠 — 열린 이슈(ISSUE-010·011·013)가 실제 K-에듀파인 화면 조작·내려받기 확인이 필요해 이 환경에서 할 수 없음. 코드 변경 없음
+- 2026-11-28 21:15 S8 (admin-neis-bot) 시작 (브랜치 task/S8-admin-neis-bot-issues)
+- 2026-11-28 21:15 S8 (admin-neis-bot) 그만둠 — 열린 이슈(ISSUE-006·011 등)가 전부 실제 NEIS 승인·제출 확인이 필요해 이 환경에서 할 수 없음(규칙: 실제 실행 금지). 코드 변경 없음
 - 2026-11-29 06:24 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake-issues)
 - 2026-11-29 06:24 S8 (personal-daily-intake) PR 올림 — ISSUE-005 보강: 북마클릿이 코드 상자 앞 단추 글자('복사' 등)를 버리고 --- date: 부터 정리본으로 씀. 가짜 화면(node) 시험 2개, 옛 코드면 실패(변형 확인), personal-daily-intake 시험 15 통과. 실제 gemini 화면은 확인 필요
 - 2026-11-29 09:25 T106 시작 (브랜치 task/T106-work-2)
@@ -75,6 +79,8 @@
 - 2026-11-29 09:46 T116 그만둠 — 이미 main 에 있음(#205 day_split.py, 시험 41 통과 재확인). T117(day_recorder)·T121(#209)도 main 에 있어 TASKS 세 줄을 완료로 고침(교사 지시)
 - 2026-11-29 13:02 S8 (util-notebooklm) 이어받음 (브랜치 task/S8-util-notebooklm-2, 앞 — claude-web-한멜: claude-web-한멜: 2026-11-29 12:57 S8(util-notebooklm) 그만둠 — 시험 78개 통과, 남은 것은 교사 PC)
 - 2026-11-29 13:02 S8 (util-notebooklm) 그만둠 — 이어받아 확인: 열린 이슈(003 실제 NotebookLM·Gemini, 004 묶음 밖 연결, 005 한도)는 교사 PC 확인·묶음 밖 일뿐, 시험 통과 그대로. 코드 변경 없음
+- 2026-11-29 13:02 S8 (teacherlesson-from-neis) 이어받음 (브랜치 task/S8-teacherlesson-from-neis, 앞 — claude-web-한멜: claude-web-한멜: 2026-11-29 12:57 S8(teacherlesson-from-neis) 그만둠 — 시험 58개 모두 통과, )
+- 2026-11-29 13:02 S8 (teacherlesson-from-neis) 그만둠 — 이어받아 확인: 열린 이슈(006·004·009)는 모두 교사 PC 에서 실제 나이스로 확인할 것뿐(ISSUE-009 문서는 T122 합친 내용까지 최신). 코드 변경 없음
 - 2026-11-29 13:23 S8 (workflow-hub-main) 시작 (브랜치 task/S8-workflow-hub-main-issues)
 - 2026-11-29 13:23 S8 (workflow-hub-main) PR 올림 — ISSUE-005 앞부분: index_file 이 같은 경로의 옛 조각을 지우고 새로 저장(파싱 실패하면 옛 것 유지). xfail 였던 시험을 통과 시험으로 바꾸고 2개 추가, 82 통과(변형 확인). 진짜 ChromaDB 는 확인 필요
 - 2026-11-30 10:50 T119 시작 (브랜치 task/T119-work)

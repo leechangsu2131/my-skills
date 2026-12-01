@@ -2,10 +2,10 @@
 
 `D:\지도서`에 있는 지도서 원본/분할 결과를 읽어 진도표 행을 생성하고, 필요하면 구글 시트에 업로드하는 전용 폴더입니다.
 
-`teacher-schedule`과 역할을 나눕니다.
+`teacherlesson-schedule`과 역할을 나눕니다.
 
 - `teacherlesson-guide/mapper`(이 폴더): 지도서에서 진도표 데이터를 만든다
-- `teacher-schedule`: 이미 입력된 진도표 데이터를 조회/운영/계획 관리한다
+- `teacherlesson-schedule`: 이미 입력된 진도표 데이터를 조회/운영/계획 관리한다
 
 ## 주요 파일
 
@@ -58,6 +58,10 @@ python map_general_guides_to_sheet.py --upload
 python .\sheet_uploader\upload_generated_rows.py --cleanup
 ```
 
+> ⚠ **구글 시트를 바꿉니다.** `upload_generated_rows.py` 는 **질문 없이 바로** 올립니다. `--cleanup` 은 올리기 전에 시트의 중복 행을 **지웁니다**.
+> `--replace-subjects`(이번 과목의 기존 행)·`--replace-all`(진도표의 기존 행 전체)을 붙이면 기존 행을 지우고 올립니다. 완료 표시한 지난 행도 지워질 수 있고, 올리기에 실패하면 지운 행을 되돌립니다.
+> `map_general_guides_to_sheet.py`·`map_guides_to_sheet.py` 도 `--upload` 와 함께 같은 옵션을 받습니다(질문 없이 바로 실행).
+
 ## 현재 확인된 자동 감지 대상 예시
 
 - 국어
@@ -68,3 +72,5 @@ python .\sheet_uploader\upload_generated_rows.py --cleanup
 - 미술
 
 자동 감지는 `D:\지도서` 안의 원본 PDF와 `groups.json` + `pdf_splits` 구조를 함께 사용합니다.
+
+위는 확인된 예시이고, 코드에 준비된 과목은 수학·사회·과학·음악·미술·체육·영어·실과·국어·도덕입니다. `python map_general_guides_to_sheet.py --list-presets` 로 볼 수 있습니다.

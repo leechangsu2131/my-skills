@@ -382,6 +382,8 @@ def test_reply_toast_popup_and_click(qapp, tmp_path, monkeypatch):
         assert not mgr.reply_toast.isVisible()
 
         mgr.update_reply(501, {"messages": [{"who": "Claude", "text": "구현을 마쳤습니다. 확인할까요?", "when": ""}], "streaming": False})
+        assert not mgr.reply_toast.isVisible()   # 잠깐 모았다가(ISSUE-034)
+        mgr.flush_notices()
         assert mgr.reply_toast.isVisible()
         assert mgr.reply_toast.hwnd == 501
         assert "내 답 필요" in mgr.reply_toast.title_label.text()
@@ -1188,6 +1190,69 @@ def test_on_scan_ignores_stale_past_pause_banner(qapp, tmp_path, monkeypatch):
         # 18:52 에 앞으로 5시간 뒤인 "오후 11:50까지" 배너는 정상 기록
         mgr.on_texts({701: {"text": "오후 11:50까지 무료 메시지를 모두 사용했습니다.", "url": "https://claude.ai/chat/1"}})
         assert recorded == [("Profile 1", "오후 5:50까지 무료 메시지를 모두 사용했습니다.".replace("5:50", "11:50"))]
+    finally:
+        mgr.close()
+
+
+def test_many_notices_are_shown_once(qapp, tmp_path, monkeypatch):
+    """짧은 사이 알림이 여러 개면 트레이·팝업·소리·답변 팝업을 한 번씩만(ISSUE-034)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        tray, popup, toast, beeps = [], [], [], []
+        monkeypatch.setattr(mgr.tray, "showMessage", lambda title, msg: tray.append((title, msg)))
+        monkeypatch.setattr(mgr.popup, "show_text", lambda text, seconds=6: popup.append(text))
+        monkeypatch.setattr(mgr.reply_toast, "show_reply", lambda hwnd, title, body, seconds=8: toast.append((hwnd, title, body)))
+        monkeypatch.setattr(cp.QApplication, "beep", staticmethod(lambda: beeps.append(1)))
+
+        mgr.notify("⏸ 계정1", "17:00 부터 다시 쓸 수 있습니다.", 8)
+        mgr.notify("▶ 계정2", "이제 다시 쓸 수 있어요.", 15, beep=True)
+        mgr.notify("⏱ 계정3", "작업 2시간 지났습니다.", 15, beep=True)
+        mgr.notify_reply(11, "💬 계정1 · 끝남", "답 1")
+        mgr.notify_reply(12, "💬 계정2 · 끝남", "답 2")
+        assert tray == [] and toast == []   # 바로 띄우지 않고 모은다
+        mgr.flush_notices()
+        assert len(tray) == 1 and tray[0][0] == "🔔 알림 3개"
+        assert "⏸ 계정1" in tray[0][1] and "⏱ 계정3" in tray[0][1]
+        assert len(popup) == 1 and len(beeps) == 1
+        assert toast == [(12, "💬 답변 2개", "• 계정1 · 끝남\n• 계정2 · 끝남")]
+
+        tray.clear(); popup.clear(); toast.clear(); beeps.clear()
+        mgr.notify("🖱 계정1", "'계속' 단추를 자동으로 눌렀습니다.")
+        mgr.flush_notices()
+        assert tray == [("🖱 계정1", "'계속' 단추를 자동으로 눌렀습니다.")]
+        assert popup == [] and beeps == [] and toast == []
+    finally:
+        mgr.close()
+
+
+def test_open_chat_by_name_uses_saved_or_open_window_chats(qapp, tmp_path, monkeypatch):
+    """대화 이름으로 들어가기: 저장된 주소가 없으면 열린 창의 대화 목록에서 이름으로 찾고, 찾은 주소를 기억한다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.cfg["account_chat_lists"] = {"acct:a@example.com": [{"id": "1", "name": "수업", "items": [
+            {"title": "과제 정리", "url": "", "project": "직접 입력"},
+            {"title": "단원 계획", "url": "https://claude.ai/chat/11111111-1111-1111-1111-111111111111", "project": "p"},
+        ]}]}
+        opened = []
+        monkeypatch.setattr(mgr, "open_chat_url", lambda key, url: opened.append((key, url)))
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1"}}
+        monkeypatch.setattr(cp.win32gui, "IsWindow", lambda hwnd: True)
+        monkeypatch.setattr(cp, "page_url", lambda hwnd: "https://claude.ai/chat/22222222-2222-2222-2222-222222222222")
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: "지금 대화 - Claude - Chrome")
+        monkeypatch.setattr(cp, "collect_project_chat_links", lambda hwnd, include_navigation=False: [
+            ("과제 정리하기 (2학기)", "https://claude.ai/chat/33333333-3333-3333-3333-333333333333")])
+
+        assert mgr.read_open_chats("Profile 1") == [
+            ("지금 대화", "https://claude.ai/chat/22222222-2222-2222-2222-222222222222"),
+            ("과제 정리하기 (2학기)", "https://claude.ai/chat/33333333-3333-3333-3333-333333333333")]
+        assert mgr.open_chat_by_title("Profile 1", "단원 계획")
+        assert mgr.open_chat_by_title("Profile 1", "과제 정리")   # 이름 일부가 맞는 열린 대화
+        assert opened == [("Profile 1", "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"),
+                          ("Profile 1", "https://claude.ai/chat/33333333-3333-3333-3333-333333333333")]
+        item = mgr.cfg["account_chat_lists"]["acct:a@example.com"][0]["items"][0]
+        assert item["url"] == "https://claude.ai/chat/33333333-3333-3333-3333-333333333333"
+        assert cp.Manager.match_chat("지금 대화", [("지금 대화 2", "u2"), ("지금 대화", "u1")]) == "u1"
+        assert cp.Manager.match_chat("없는 대화", [("지금 대화", "u1")]) is None
     finally:
         mgr.close()
 

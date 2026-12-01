@@ -747,8 +747,9 @@ def pick_project_chat(hwnd: int, which: str = "bottom", wait: float = 10.0):
     return None
 
 
-def collect_project_chat_links(hwnd: int) -> list[tuple[str, str]]:
-    """프로젝트 페이지에서 화면에 보이는 대화의 (제목, URL) 목록을 읽는다."""
+def collect_project_chat_links(hwnd: int, include_navigation: bool = False) -> list[tuple[str, str]]:
+    """프로젝트 페이지에서 화면에 보이는 대화의 (제목, URL) 목록을 읽는다.
+    include_navigation=True 면 왼쪽 '최근 항목' 목록의 대화도 읽는다(어느 claude.ai 페이지에서나)."""
     auto, client = _uia()
     doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
         auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
@@ -763,7 +764,8 @@ def collect_project_chat_links(hwnd: int) -> list[tuple[str, str]]:
             value = control.GetValuePattern().Value or ""
         except Exception:
             continue
-        if "/chat/" not in value or control.BoundingRectangle.height() <= 0 or _in_navigation(control):
+        if ("/chat/" not in value or control.BoundingRectangle.height() <= 0
+                or (not include_navigation and _in_navigation(control))):
             continue
         url = value if "://" in value else "https://" + value.lstrip("/")
         title = " ".join((control.Name or "").split())
@@ -2470,16 +2472,22 @@ class AccountChatListsDialog(QDialog):
         self.table.setColumnWidth(0, 400)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.cellDoubleClicked.connect(lambda row, _col: self.open_item(row))
         layout.addWidget(self.table, 1)
 
         item_row = QHBoxLayout()
+        open_item = QPushButton("고른 대화 열기")
+        open_item.setToolTip("이 계정 창에서 그 대화로 들어갑니다(더블클릭도 됨). 이름만 적은 대화는 열린 창의 대화 목록에서 이름으로 찾습니다.")
+        open_item.clicked.connect(lambda: self.open_item(self.table.currentRow()))
         add_item = QPushButton("대화 이름 직접 추가")
         add_item.clicked.connect(self.add_manual_item)
-        import_items = QPushButton("열린 프로젝트에서 대화 가져오기")
-        import_items.setToolTip("이 계정에서 현재 열려 있는 Claude 프로젝트 페이지의 대화 이름과 주소를 읽습니다. 탭·창을 전환하지 않습니다.")
+        import_items = QPushButton("열린 창에서 대화 가져오기")
+        import_items.setToolTip("이 계정의 열린 claude.ai 창에서 보이는 대화 이름과 주소를 읽습니다"
+                                "(프로젝트 대화 목록, 왼쪽 최근 항목, 지금 보는 대화). 탭·창을 전환하지 않습니다.")
         import_items.clicked.connect(self.import_project_chats)
         remove_items = QPushButton("고른 대화 삭제")
         remove_items.clicked.connect(self.remove_selected_items)
+        item_row.addWidget(open_item)
         item_row.addWidget(add_item)
         item_row.addWidget(import_items)
         item_row.addWidget(remove_items)
@@ -2567,29 +2575,42 @@ class AccountChatListsDialog(QDialog):
         project_ids = self.mgr.cfg.get("project_ids", {}).get(self.sid, {})
         project_by_id = {pid: name for name, pid in project_ids.items()}
         existing_urls = {item.get("url") for item in entry["items"] if item.get("url")}
-        added = 0
-        project_windows = 0
+        found: list[tuple[str, str, str]] = []   # (제목, 주소, 프로젝트)
         for hwnd, state in list(self.mgr.windows.items()):
             if state.get("key") != self.key:
                 continue
             url = page_url(hwnd) or ""
             pid = extract_project_id(url) if "/project/" in url else None
-            if not pid:
+            if pid:
+                project_name = project_by_id.get(pid, "") or "열린 프로젝트"
+                found += [(title, chat_url, project_name) for title, chat_url in collect_project_chat_links(hwnd)]
+        found += [(title, chat_url, "최근 항목") for title, chat_url in self.mgr.read_open_chats(self.key)]
+        added = 0
+        for title, chat_url, project in found:
+            if chat_url in existing_urls:
                 continue
-            project_windows += 1
-            project_name = project_by_id.get(pid, "")
-            for title, chat_url in collect_project_chat_links(hwnd):
-                if chat_url in existing_urls:
-                    continue
-                entry["items"].append({"title": title, "url": chat_url, "project": project_name or "열린 프로젝트"})
-                existing_urls.add(chat_url)
-                added += 1
+            entry["items"].append({"title": title, "url": chat_url, "project": project})
+            existing_urls.add(chat_url)
+            added += 1
         self.reload_items()
         if added:
-            QMessageBox.information(self, "대화 가져오기", f"열린 프로젝트 {project_windows}개에서 대화 {added}개를 가져왔습니다.")
+            QMessageBox.information(self, "대화 가져오기", f"열린 창에서 대화 {added}개를 가져왔습니다.")
         else:
-            note = "이 계정의 열린 프로젝트 페이지에서 보이는 대화를 찾지 못했습니다." if project_windows else "이 계정에 열린 Claude 프로젝트 페이지가 없습니다. 프로젝트의 대화 목록을 열고 다시 눌러 보세요."
-            QMessageBox.information(self, "대화 가져오기", note)
+            QMessageBox.information(self, "대화 가져오기",
+                                    "새로 가져올 대화가 없습니다. 이 계정의 claude.ai 창을 열고 왼쪽 최근 대화 목록이나 "
+                                    "프로젝트 대화 목록이 보이게 한 뒤 다시 눌러 보세요.")
+
+    def open_item(self, row: int):
+        entry = self.current_list()
+        if not entry or not 0 <= row < len(entry["items"]):
+            return
+        item = entry["items"][row]
+        title = str(item.get("title") or "")
+        url = item.get("url") or self.mgr.find_chat_url(self.key, title)
+        if url and not item.get("url"):
+            item["url"] = url   # 찾은 주소를 붙여 둔다(저장을 누르면 남음)
+            self.reload_items()
+        self.mgr.open_chat_by_title(self.key, title, url)
 
     def remove_selected_items(self):
         entry = self.current_list()
@@ -3321,6 +3342,11 @@ class Manager(QMainWindow):
         self.cfg_from_file()
         self.popup = Popup()
         self.reply_toast = ReplyToast()
+        self._notices: list[tuple[str, str, float | None, bool]] = []   # 모아 띄울 알림
+        self._reply_notices: list[tuple[int, str, str]] = []
+        self._notice_timer = QTimer(self)
+        self._notice_timer.setSingleShot(True)
+        self._notice_timer.timeout.connect(self.flush_notices)
         self.pause_path = usage_pause.store_path()
         self.pauses = usage_pause.load(self.pause_path)   # {sid(또는 손으로 적은 이름): {resume, seen, text}}
         self.migrate_pause_names()
@@ -4898,8 +4924,53 @@ class Manager(QMainWindow):
     def alert(self, hwnd: int, message: str):
         st = self.windows[hwnd]
         st["item"].setBackground(ALERT_BG)
-        self.tray.showMessage(self.label(hwnd), message)
-        QApplication.beep()
+        self.notify(self.label(hwnd), message, beep=True)
+
+    # ───── 알림 모아 띄우기: 짧은 사이에 여러 개 오면 한 번만 (ISSUE-034) ─────
+    NOTICE_GATHER_MS = 1500
+    NOTICE_MAX_LINES = 8
+
+    def notify(self, title: str, message: str, popup_seconds: float | None = None, beep: bool = False) -> None:
+        """트레이 알림(+선택: 마우스 옆 팝업, 삐 소리)을 잠깐 모았다가 한 번에 띄운다."""
+        self._notices.append((title, message, popup_seconds, beep))
+        self._start_notice_timer()
+
+    def notify_reply(self, hwnd: int, title: str, body: str) -> None:
+        """답변 미니 팝업도 모았다가 한 번에(여러 개면 목록으로)."""
+        self._reply_notices.append((hwnd, title, body))
+        self._start_notice_timer()
+
+    def _start_notice_timer(self) -> None:
+        if not self._notice_timer.isActive():   # 첫 알림부터 잰다(계속 미뤄지지 않게)
+            self._notice_timer.start(self.NOTICE_GATHER_MS)
+
+    def flush_notices(self) -> None:
+        notices, self._notices = self._notices, []
+        replies, self._reply_notices = self._reply_notices, []
+        if len(notices) == 1:
+            title, message, seconds, beep = notices[0]
+            self.tray.showMessage(title, message)
+            if seconds:
+                self.popup.show_text(f"{title}\n{message}", seconds)
+        elif notices:
+            lines = [f"{title} — {message.splitlines()[0] if message else ''}" for title, message, _, _ in notices]
+            if len(lines) > self.NOTICE_MAX_LINES:
+                lines = lines[:self.NOTICE_MAX_LINES] + [f"… 외 {len(lines) - self.NOTICE_MAX_LINES}개"]
+            head = f"🔔 알림 {len(notices)}개"
+            self.tray.showMessage(head, "\n".join(lines))
+            seconds = max((s for _, _, s, _ in notices if s), default=0)
+            if seconds:
+                self.popup.show_text(head + "\n" + "\n".join(lines), max(seconds, 10))
+        if any(beep for *_, beep in notices):
+            QApplication.beep()   # 여러 개여도 한 번만
+        if len(replies) == 1:
+            self.reply_toast.show_reply(*replies[0])
+        elif replies:
+            lines = [f"• {title.removeprefix('💬 ')}" for _, title, _ in replies]
+            if len(lines) > self.NOTICE_MAX_LINES:
+                lines = lines[:self.NOTICE_MAX_LINES] + [f"… 외 {len(lines) - self.NOTICE_MAX_LINES}개"]
+            hwnd = replies[-1][0]   # 누르면 가장 최근 답변 창으로
+            self.reply_toast.show_reply(hwnd, f"💬 답변 {len(replies)}개", "\n".join(lines), seconds=12)
 
     def on_thumb_click(self, item):
         hwnd = item.data(ROLE)
@@ -5334,12 +5405,10 @@ class Manager(QMainWindow):
                 pct = entry.get("pct") if entry else None
                 pct_txt = f"{pct}% " if pct else ""
                 message = f"사용량 {pct_txt}도달 — {resume:%H:%M} 초기화 예정입니다."
-                self.tray.showMessage(f"⚠ {label}", message)
-                self.popup.show_text(f"⚠ {label}\n{message}", 8)
+                self.notify(f"⚠ {label}", message, 8)
             else:
                 message = f"{resume:%H:%M} 부터 다시 쓸 수 있습니다 — 그때 알려 드릴게요."
-                self.tray.showMessage(f"⏸ {label}", message)
-                self.popup.show_text(f"⏸ {label}\n{message}", 8)
+                self.notify(f"⏸ {label}", message, 8)
         return resume
 
     def on_texts(self, results: dict):
@@ -5350,7 +5419,7 @@ class Manager(QMainWindow):
                 continue
             if result.get("clicked"):
                 message = f"'{result['clicked']}' 단추를 자동으로 눌렀습니다."
-                self.tray.showMessage(f"🖱 {self.label(hwnd)}", message)
+                self.notify(f"🖱 {self.label(hwnd)}", message)
                 self.statusBar().showMessage(f"{self.label(hwnd)}: {message}", 15000)
             st["claude_tab"] = result.get("claude_tab")
             text = result.get("text")
@@ -5372,8 +5441,8 @@ class Manager(QMainWindow):
                 if not quota_pause_text(cur_ag, now_dt):
                     self.set_quota_pause([key], "antigravity", True)
                     resume_dt = calc_quota_resume("antigravity", now_dt)
-                    self.tray.showMessage(f"🔐 {self.work_label(key)}",
-                                          f"안티그래비티 로그인 감지 — {resume_dt:%m/%d %H시} 갱신으로 기록했습니다.")
+                    self.notify(f"🔐 {self.work_label(key)}",
+                                f"안티그래비티 로그인 감지 — {resume_dt:%m/%d %H시} 갱신으로 기록했습니다.")
                     self.statusBar().showMessage(
                         f"{self.work_label(key)}: 안티그래비티 로그인 감지 → {resume_dt:%m/%d %H시} 갱신 기록", 10000)
             if text is None:
@@ -5436,10 +5505,10 @@ class Manager(QMainWindow):
             label = self.label(hwnd)
             message = ("질문으로 끝났어요 — 답이 필요해요." if status == "내 답 필요" else "답이 끝났어요.") + \
                       (f"\n{last[-80:]}" if last else "")
-            self.tray.showMessage(f"💬 {label}", message)
+            self.notify(f"💬 {label}", message)
             if self.reply_toast_box.isChecked():
                 snippet = last[-180:] if len(last) > 180 else last
-                self.reply_toast.show_reply(hwnd, f"💬 {label} · {status}", snippet)
+                self.notify_reply(hwnd, f"💬 {label} · {status}", snippet)
         if self.reply_window and self.reply_window.isVisible():
             self.reply_window.refresh()
 
@@ -5545,9 +5614,7 @@ class Manager(QMainWindow):
                 continue
             label = self.work_label(self.local_key(name) or name)
             message = f"{resume:%H:%M} 이 됐습니다. 이제 다시 쓸 수 있어요."
-            self.tray.showMessage(f"▶ {label}", message)
-            self.popup.show_text(f"▶ {label}\n{message}", 15)
-            QApplication.beep()
+            self.notify(f"▶ {label}", message, 15, beep=True)
             for st in self.windows.values():
                 if self.sid(st["key"]) == name:
                     st["item"].setBackground(ALERT_BG)
@@ -6144,8 +6211,7 @@ class Manager(QMainWindow):
                     changed = True
                     who = self.work_label(key)
                     message = f"{label} 사용량 갱신 시각이 되었습니다."
-                    self.tray.showMessage(f"▶ {who}", message)
-                    self.popup.show_text(f"▶ {who}\n{message}", 10)
+                    self.notify(f"▶ {who}", message, 10)
         if changed:
             self.save()
 
@@ -6157,9 +6223,7 @@ class Manager(QMainWindow):
                 w["alerted"] = True
                 self.save()
                 message = f"작업 시작한 지 {fmt_long(now - w['start'])} 지났습니다."
-                self.tray.showMessage(f"⏱ {self.work_label(wkey)}", message)
-                self.popup.show_text(f"⏱ {self.work_label(wkey)}\n{message}", 15)
-                QApplication.beep()
+                self.notify(f"⏱ {self.work_label(wkey)}", message, 15, beep=True)
         now_dt = datetime.now()
         self.check_quota_pauses(now_dt)
         overdue = self.overdue_keys(now)
@@ -6325,6 +6389,18 @@ class Manager(QMainWindow):
             menu.addAction("코덱스 수치 입력…", lambda k=key: self.set_codex_score([k]))
             if isinstance(score, int):
                 menu.addAction("코덱스 수치 지우기", lambda k=key: self.clear_codex_score([k]))
+            if not self.is_memo(key):
+                chat_sub = menu.addMenu("대화로 들어가기")
+                chats = self.saved_chats(key)
+                for list_name, chat in chats[:30]:
+                    title = str(chat.get("title") or "")
+                    if title:
+                        label = f"{title}  · {list_name}" if list_name else title
+                        chat_sub.addAction(label, lambda k=key, t=title, u=chat.get("url") or None:
+                                           self.open_chat_by_title(k, t, u))
+                if chats:
+                    chat_sub.addSeparator()
+                chat_sub.addAction("대화 이름으로 찾아 들어가기…", lambda k=key: self.ask_open_chat(k))
             menu.addAction("계정별 대화 목록 관리…", lambda k=key: self.manage_account_chat_lists(k))
             for svc, (svc_name, _) in QUOTA_SERVICES.items():
                 unavailable = self.service_unavailable(key, svc)
@@ -6951,6 +7027,109 @@ class Manager(QMainWindow):
 
     def manage_account_chat_lists(self, key: str):
         AccountChatListsDialog(self, key).exec()
+
+    # ───── 대화 이름으로 들어가기 (ISSUE-034) ─────
+    def saved_chats(self, key: str) -> list[tuple[str, dict]]:
+        """이 계정의 대화 목록에 담긴 (목록 이름, 대화 항목) 들."""
+        out = []
+        for entry in self.cfg.get("account_chat_lists", {}).get(self.sid(key), []):
+            if isinstance(entry, dict):
+                out += [(str(entry.get("name") or ""), item) for item in entry.get("items", []) if isinstance(item, dict)]
+        return out
+
+    def read_open_chats(self, key: str) -> list[tuple[str, str]]:
+        """이 계정의 열린 claude.ai 창에서 보이는 대화 (제목, 주소). 왼쪽 최근 항목·프로젝트 목록·지금 대화 포함."""
+        out, seen = [], set()
+        for hwnd, st in list(self.windows.items()):
+            if st.get("key") != key or not win32gui.IsWindow(hwnd):
+                continue
+            url = page_url(hwnd) or ""
+            if "claude.ai" not in url:
+                continue
+            current = extract_chat_url(url)
+            if current and current not in seen:   # 지금 보고 있는 대화: 창 제목이 곧 대화 이름
+                title = re.sub(r"\s*[-—–]\s*Claude.*$", "", win_title(hwnd)).strip()   # 뒤의 '- Claude - Chrome' 등
+                if title and title.lower() != "claude":
+                    seen.add(current)
+                    out.append((title, current))
+            try:
+                links = collect_project_chat_links(hwnd, include_navigation=True)
+            except Exception:
+                links = []
+            for title, chat_url in links:
+                if chat_url not in seen:
+                    seen.add(chat_url)
+                    out.append((title, chat_url))
+        return out
+
+    @staticmethod
+    def match_chat(title: str, chats: list[tuple[str, str]]) -> str | None:
+        """대화 이름으로 주소를 찾는다. 똑같은 이름 우선, 없으면 이름이 들어 있는 것 하나."""
+        want = " ".join(title.split()).casefold()
+        if not want:
+            return None
+        names = [(" ".join(t.split()).casefold(), u) for t, u in chats]
+        exact = [u for t, u in names if t == want]
+        if exact:
+            return exact[0]
+        partial = [u for t, u in names if want in t]
+        return partial[0] if partial else None
+
+    def find_chat_url(self, key: str, title: str) -> str | None:
+        saved = [(str(item.get("title") or ""), item.get("url")) for _, item in self.saved_chats(key) if item.get("url")]
+        return self.match_chat(title, saved) or self.match_chat(title, self.read_open_chats(key))
+
+    def remember_chat_url(self, key: str, title: str, url: str) -> None:
+        """이름만 적어 둔 대화에 찾은 주소를 붙여 둔다(다음엔 바로 열리게)."""
+        changed = False
+        for _, item in self.saved_chats(key):
+            if not item.get("url") and " ".join(str(item.get("title") or "").split()).casefold() == " ".join(title.split()).casefold():
+                item["url"] = url
+                changed = True
+        if changed:
+            self.save()
+
+    def open_chat_url(self, key: str, url: str) -> None:
+        """그 계정 창에서 대화를 연다(이미 열린 창이 있으면 새 탭, 없으면 새 창)."""
+        hwnds = [h for h, st in self.windows.items() if st["key"] == key and win32gui.IsWindow(h)]
+        if hwnds:
+            hwnd = prioritize_claude_hwnds(hwnds)[0]
+            if extract_chat_url(page_url(hwnd)) == extract_chat_url(url):
+                activate(hwnd)
+                return
+            self.launch_queue.append((key, url, False))
+        else:
+            self.launch_queue.append((key, url, True))
+        self.launch_next()
+
+    def open_chat_by_title(self, key: str, title: str, url: str | None = None) -> bool:
+        url = url or self.find_chat_url(key, title)
+        if url:
+            self.remember_chat_url(key, title, url)
+            self.open_chat_url(key, url)
+            self.statusBar().showMessage(f"{self.work_label(key)}: '{title}' 대화로 들어갑니다.", 8000)
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle("대화 찾기")
+        box.setText(f"'{title}' 대화를 찾지 못했습니다.\n\n이 계정의 claude.ai 창을 열고 왼쪽 최근 대화 목록이 "
+                    "보이게 한 뒤 다시 해 보세요. 오래된 대화는 '모든 채팅'(최근 항목) 화면에서 보입니다.")
+        recents = box.addButton("이 계정으로 최근 항목 열기", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("닫기", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is recents:
+            self.open_chat_url(key, "https://claude.ai/recents")
+        return False
+
+    def ask_open_chat(self, key: str) -> None:
+        """대화 이름을 고르거나 적어서 들어간다(저장한 목록 + 열린 창에서 읽은 대화)."""
+        names = [str(item.get("title") or "") for _, item in self.saved_chats(key)]
+        names += [t for t, _ in self.read_open_chats(key)]
+        names = [n for i, n in enumerate(names) if n and n not in names[:i]]
+        title, ok = QInputDialog.getItem(self, "대화 이름으로 들어가기",
+                                         f"{self.work_label(key)}\n대화 이름을 고르거나 적으세요(일부만 적어도 됨):",
+                                         names, 0, True)
+        if ok and title.strip():
+            self.open_chat_by_title(key, title.strip())
 
     def scan_projects_from_windows(self) -> int:
         """열려 있는 claude.ai 창들에서 프로젝트 이름·ID 를 한꺼번에 읽어 기억한다."""

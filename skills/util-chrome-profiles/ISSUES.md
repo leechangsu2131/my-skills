@@ -13,6 +13,11 @@
 
 ## 🔵 진행 중
 
+### ISSUE-038: 현황판 카드를 누르면 최근 대화 전체 펼치기 (2026-12-01, 교사 요청)
+- **해결**: 열린 창 카드를 누르면 카드 안에 대화 칸이 펼쳐져 읽어 둔 최근 메시지 전체(나/Claude, 줄바꿈 그대로)를 보여 줌, 다시 누르면 접힘. 매니저는 2초마다 `dashboard_chats()`(20초 읽기로 이미 읽은 `replies`, 메모리에만)를 `DashboardServer.set_chats` 로 넘기고, 페이지는 펼친 카드만 `/api/chat?hwnd=` 로 받아 감(모든 카드 전문을 3초마다 보내지 않게). 3초마다 다시 그려도 펼침·읽던 위치 유지, 처음 펼치면 맨 아래(가장 최근), 맨 아래를 보고 있으면 새 답이 와도 따라감.
+- **한계**: 매니저가 읽는 건 claude.ai 화면 아래쪽 메시지 몇 개라 대화 처음부터는 아님. 아주 긴 답이 다 읽히는지는 실제 화면 확인 필요.
+- **확인**: `test_chat_endpoint_returns_one_window_conversation`, `test_dashboard_state_cards_todo_and_actions`(dashboard_chats), 페이지 스크립트 `node --check`.
+
 ### ISSUE-037: 대화를 읽고 요약한 제목 제안 — Google AI Studio 무료 키(Gemini flash) (2026-12-01, 교사 선택)
 - **결정**: NotebookLM(공식 API 없음)·Gemini CLI(느림) 대신 Gemini REST API 를 표준 라이브러리로 직접 호출(`chat_summary.py`). 키·모델 순서는 util-notebooklm 과 같게(`UTIL_CHROME_PROFILES__GEMINI_API_KEY` → `GEMINI_API_KEY` → `GEMINI_API_KEY_FROM_VAULT_NOTE`, flash 계열, 404·429·5xx 면 다음 모델).
 - **개인정보**: 무료 등급은 보낸 글을 구글이 서비스 개선에 쓸 수 있음 → 그룹 우클릭 `대화 요약 제목 허용 (Gemini로 보냄)` 을 켠 그룹만(기본 꺼짐, 켤 때 경고 확인, 공유 설정 `summary_groups`, 그룹 이름 바꾸면 따라감). 보내기 전 이메일·전화번호·주민번호 꼴 가림, 최근 메시지 6개·2000자까지만. 받은 제목은 제안만 — 사람이 확인하고 바꿈.

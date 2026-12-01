@@ -1310,6 +1310,10 @@ def test_dashboard_state_cards_todo_and_actions(qapp, tmp_path, monkeypatch):
         assert card2["key"] == "Profile 2" and not card2["open"]
         assert state["todo"][0]["text"].startswith("❓ claude-web-163")
         json.dumps(state)   # 그대로 JSON 으로 보낼 수 있어야 함
+        chats = mgr.dashboard_chats()   # 카드를 펼치면 보여 줄 최근 대화 전체
+        assert [m["text"] for m in chats[701]["messages"]] == ["해 줘", "A 와 B 중 어느 쪽으로 할까요?"]
+        assert chats[701]["status"] == "내 답 필요"
+        json.dumps(chats)
 
         mgr.dashboard = cp.dashboard.DashboardServer(port=0)   # 서버는 띄우지 않고 대기열만 씀
         focused, opened = [], []

@@ -65,5 +65,15 @@ def test_rename_action_carries_cleaned_title(server):
     assert status == 400 and server.actions.empty()
 
 
+def test_chat_endpoint_returns_one_window_conversation(server):
+    server.set_chats({701: {"messages": [{"who": "Claude", "text": "긴 답변\n두 줄째", "when": ""}]}})
+    assert _request(server, "GET", "/api/chat?hwnd=701")[0] == 403   # 열쇠 없으면 거절
+    status, body = _request(server, "GET", f"/api/chat?t={server.token}&hwnd=701")
+    assert status == 200 and json.loads(body)["messages"][0]["text"] == "긴 답변\n두 줄째"
+    status, body = _request(server, "GET", f"/api/chat?t={server.token}&hwnd=999")
+    assert status == 200 and json.loads(body) == {"messages": []}
+    assert _request(server, "GET", f"/api/chat?t={server.token}&hwnd=abc")[0] == 200
+
+
 def test_url_contains_token(server):
     assert server.url == f"http://127.0.0.1:{server.port}/?t={server.token}"

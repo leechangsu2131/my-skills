@@ -4906,6 +4906,7 @@ class Manager(QMainWindow):
             if now - self._dashboard_at >= 2:
                 self._dashboard_at = now
                 self.dashboard.set_state(self.dashboard_state())
+                self.dashboard.set_chats(self.dashboard_chats())
         idle_limit = self.idle_spin.value()
         for hwnd, st in self.windows.items():
             lines = [self.label(hwnd), win32gui.GetWindowText(hwnd)[:34]]
@@ -5781,6 +5782,7 @@ class Manager(QMainWindow):
             self.dashboard = dashboard.DashboardServer(port)
             self.dashboard.start()
         self.dashboard.set_state(self.dashboard_state())
+        self.dashboard.set_chats(self.dashboard_chats())
         self._dashboard_at = time.time()
         import webbrowser
         webbrowser.open(self.dashboard.url)
@@ -5804,6 +5806,18 @@ class Manager(QMainWindow):
                 cards.append(self.dashboard_card(key, now_dt, todo))
             groups.append({"name": group.text(0), "cards": cards})
         return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo}
+
+    def dashboard_chats(self) -> dict[int, dict]:
+        """현황판에서 카드를 펼칠 때 보여 줄 창별 최근 대화(20초 읽기로 이미 읽어 둔 것, 메모리에만)."""
+        out = {}
+        for hwnd, reply in self.replies.items():
+            if hwnd not in self.windows:
+                continue
+            messages = ((reply or {}).get("chat") or {}).get("messages") or []
+            out[hwnd] = {"status": reply.get("status", ""),
+                         "messages": [{"who": m.get("who", ""), "text": str(m.get("text") or ""),
+                                       "when": m.get("when", "")} for m in messages]}
+        return out
 
     def dashboard_card(self, key: str, now_dt: datetime, todo: list[dict]) -> dict:
         order = {"new": 0, "continue": 0, "look": 1, "wait": 2, "": 3}

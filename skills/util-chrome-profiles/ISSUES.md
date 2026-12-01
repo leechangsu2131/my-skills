@@ -13,6 +13,10 @@
 
 ## 🔵 진행 중
 
+### ISSUE-036: 현황판 카드에 대화 제목 + 거기서 고치면 claude.ai 에도 (2026-12-01, 교사 요청)
+- **해결**: 카드에 '💬 대화 제목'(대화 창일 때만) + ✎ 단추. 대화 창인지는 20초 읽기(TextScanner)가 읽은 주소를 창 상태 `chat_url` 에 남겨 판단(현황판 갱신 때 주소창을 다시 읽지 않음), 제목은 창 제목에서(`chat_title_from_window`). ✎ → 새 이름 입력 → 서버 대기열 `rename`(빈칸 정리·120자까지) → 매니저가 `rename_chat_from_dashboard` = `rename_claude_chat`(그 창이 앞으로 나옴) + 계정별 대화 목록 이름 맞춤 + 결과 알림.
+- **확인**: `test_rename_action_carries_cleaned_title`, `test_dashboard_state_cards_todo_and_actions`. 실제 화면 확인 필요.
+
 ### ISSUE-035: 지금 대화 이름을 내가 정한 이름으로 바꾸기 (2026-12-01, 교사 요청)
 - **요청**: 대화 중인 채팅창 이름을 내가 지정한 것으로 바꾸기. 나중에는 대화를 읽고 요약한 내용 등으로.
 - **해결**: 미리보기 우클릭 `지금 대화 이름 바꾸기…`(여러 창이면 `대화 이름 하나씩 바꾸기…`), 자동화 ▾ `지금 대화 이름 바꾸기(직접 적기)…`. claude.ai 대화(/chat/) 창마다 지금 이름을 미리 채운 입력 칸을 띄우고(취소 = 그 창 건너뜀), 기존 `rename_claude_chat`(옵션 … → 이름 바꾸기)으로 바꾼다. 계정별 대화 목록에 같은 대화가 있으면 그 이름도 맞춘다(`rename_saved_chat`). 창 제목에서 대화 이름 떼기는 `chat_title_from_window` 하나로.

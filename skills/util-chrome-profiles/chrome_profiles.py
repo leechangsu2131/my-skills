@@ -5448,6 +5448,7 @@ class Manager(QMainWindow):
                 self.update_reply(hwnd, result.get("chat"), has_text=bool((text or "").strip()))
             key = st["key"]
             chat_url = extract_chat_url(result.get("url"))
+            st["chat_url"] = chat_url   # 현황판에서 이 창이 대화 창인지 보려고(주소창을 다시 읽지 않게)
             if chat_url and key:
                 sid = self.sid(key)
                 if self.cfg["last_chat_urls"].get(sid) != chat_url:
@@ -5814,6 +5815,10 @@ class Manager(QMainWindow):
         line = self.repo_status.get(worker, "") if worker else ""
         name = self.profiles.get(key, key).partition(" (")[0]
         who = worker or name
+        chat_title = ""
+        if hwnd and self.windows[hwnd].get("chat_url"):
+            title = win_title(hwnd)
+            chat_title = chat_title_from_window(title) if is_claude_title(title) else ""
         if status == "내 답 필요":
             todo.append({"text": f"❓ {who}: 질문으로 끝남 — 답이 필요해요", "key": key, "hwnd": hwnd})
         resume = self.pause_of(key)
@@ -5824,6 +5829,7 @@ class Manager(QMainWindow):
             todo.append({"text": f"▶ {who}: 다시 쓸 수 있어요(일괄 열기로 이어서)", "key": key, "hwnd": hwnd})
         return {
             "key": key, "hwnd": hwnd, "open": bool(hwnds), "name": name, "worker": worker,
+            "chat_title": chat_title, "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
             "status": status, "last": last, "pause": self.pause_text(key, now_dt) or "",
             "repo": short_repo(line) if line else "", "rec": rec[0],
             "rec_label": REC_LABEL.get(rec[0], ""), "rec_reason": rec[1],
@@ -5841,11 +5847,24 @@ class Manager(QMainWindow):
                 activate(hwnd)
             elif action == "open" and key in self.profile_info and not self.is_memo(key):
                 self.open_profiles([key])
+            elif action == "rename" and hwnd in self.windows and req.get("title"):
+                QTimer.singleShot(0, lambda h=hwnd, t=req["title"]: self.rename_chat_from_dashboard(h, t))
             elif action == "recommend" and hwnd in self.windows:
                 self.showNormal()
                 self.raise_()
                 self.activateWindow()   # 메시지를 실제로 보내므로 매니저 창에서 한 번 더 확인
                 QTimer.singleShot(0, lambda h=hwnd: self.run_recommended(targets=[h]))
+
+    def rename_chat_from_dashboard(self, hwnd: int, title: str) -> None:
+        """현황판에서 고친 대화 이름을 claude.ai 에도 적용하고, 계정별 대화 목록 이름도 맞춘다(ISSUE-036)."""
+        ok, err = rename_claude_chat(hwnd, title)
+        if ok:
+            self.rename_saved_chat(self.windows.get(hwnd, {}).get("key"), page_url(hwnd), title)
+            self.notify(f"✎ {self.label(hwnd)}", f"대화 이름을 '{title}'(으)로 바꿨습니다.")
+        else:
+            self.notify(f"✎ {self.label(hwnd)}", f"대화 이름을 바꾸지 못했습니다: {err}")
+        if self.dashboard and self.dashboard.running:
+            self._dashboard_at = 0.0   # 다음 감시 때 바로 새 이름으로
 
     def run_recommended(self, *_, targets: list[int] | None = None, only_actions: tuple[str, ...] = ("continue", "new")):
         """추천 행동 실행: '이어서' 창은 ② 계속, '새로' 창은 ① 새 채팅으로 한 번에. '판단'·'기다림'은 건드리지 않음."""

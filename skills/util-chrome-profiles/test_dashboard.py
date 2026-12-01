@@ -52,5 +52,18 @@ def test_action_is_queued_only_from_same_origin(server):
     assert server.actions.get_nowait() == {"action": "focus", "key": "Profile 1", "hwnd": 701}
 
 
+def test_rename_action_carries_cleaned_title(server):
+    path = f"/api/action?t={server.token}"
+    headers = {"Content-Type": "application/json"}
+    status, _ = _request(server, "POST", path, json.dumps({"action": "rename", "key": "Profile 1", "hwnd": 701,
+                                                          "title": "  2학기   과제 정리 " + "가" * 300}), headers)
+    assert status == 200
+    req = server.actions.get_nowait()
+    assert req["action"] == "rename" and req["title"].startswith("2학기 과제 정리 가")
+    assert len(req["title"]) == dashboard.MAX_TITLE
+    status, _ = _request(server, "POST", path, json.dumps({"action": "rename", "hwnd": 701, "title": "  "}), headers)
+    assert status == 400 and server.actions.empty()
+
+
 def test_url_contains_token(server):
     assert server.url == f"http://127.0.0.1:{server.port}/?t={server.token}"

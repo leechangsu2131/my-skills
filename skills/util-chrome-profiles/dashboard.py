@@ -16,8 +16,9 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ACTIONS = ("focus", "open", "recommend")
+ACTIONS = ("focus", "open", "recommend", "rename")
 MAX_BODY = 4096
+MAX_TITLE = 120
 
 
 class DashboardServer:
@@ -109,8 +110,17 @@ def _make_handler(server: DashboardServer):
                 return self._send(400, b'{"ok":false}', "application/json")
             if not isinstance(data, dict) or data.get("action") not in ACTIONS:
                 return self._send(400, b'{"ok":false}', "application/json")
-            server.actions.put({"action": data["action"], "key": str(data.get("key") or ""),
-                                "hwnd": int(data.get("hwnd") or 0)})
+            try:
+                hwnd = int(data.get("hwnd") or 0)
+            except (TypeError, ValueError):
+                return self._send(400, b'{"ok":false}', "application/json")
+            req = {"action": data["action"], "key": str(data.get("key") or ""), "hwnd": hwnd}
+            if data["action"] == "rename":
+                title = " ".join(str(data.get("title") or "").split())[:MAX_TITLE]
+                if not title:
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req["title"] = title
+            server.actions.put(req)
             return self._send(200, b'{"ok":true}', "application/json")
 
     return Handler
@@ -134,6 +144,8 @@ main{padding:14px 20px}
 .card.wait{border-left-color:var(--wait)}.card.closed{opacity:.55}
 .top{display:flex;justify-content:space-between;gap:8px}.name{font-weight:700}.worker{color:var(--run);font-size:12px}
 .badge{font-size:12px;padding:1px 6px;border-radius:9px;background:#2c3444;white-space:nowrap}
+.chat{display:flex;align-items:center;gap:6px;margin-top:4px}.chat-title{font-size:13px;color:#f0f2f5;word-break:break-all}
+button.edit{padding:0 6px;font-size:12px}
 .line{color:var(--dim);font-size:12px;margin-top:3px;word-break:break-all}
 .last{font-size:12px;margin-top:4px;color:#c9d1dc;max-height:3.2em;overflow:hidden}
 .btns{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}
@@ -147,10 +159,10 @@ button:hover{background:#3a4559}button.go{border-color:var(--run);color:var(--ru
 <script>
 const token = new URLSearchParams(location.search).get("t") || "";
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-async function act(action, key, hwnd) {
+async function act(action, key, hwnd, title) {
   try {
     const r = await fetch("/api/action?t=" + encodeURIComponent(token), {method: "POST",
-      headers: {"Content-Type": "application/json"}, body: JSON.stringify({action, key, hwnd})});
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({action, key, hwnd, title})});
     if (!r.ok) throw new Error(r.status);
     setTimeout(load, 800);
   } catch (e) { document.getElementById("err").textContent = "단추를 보내지 못했습니다: " + e.message; }
@@ -170,6 +182,16 @@ function card(c) {
   top.append(left);
   top.append(el("span", "badge", c.open ? (c.status || "열림") : "닫힘"));
   d.append(top);
+  if (c.is_chat) {
+    const t = el("div", "chat");
+    t.append(el("span", "chat-title", "💬 " + (c.chat_title || "(제목 없음)")));
+    const e = el("button", "edit", "✎"); e.title = "대화 이름 고치기 — claude.ai 에도 바로 적용";
+    e.onclick = () => {
+      const v = prompt("새 대화 이름 (claude.ai 대화 제목도 바뀝니다)", c.chat_title || "");
+      if (v && v.trim() && v.trim() !== c.chat_title) act("rename", c.key, c.hwnd, v.trim());
+    };
+    t.append(e); d.append(t);
+  }
   if (c.pause) d.append(el("div", "line", "⏸ " + c.pause));
   if (c.repo) d.append(el("div", "line", "📒 " + c.repo));
   if (c.rec_label) d.append(el("div", "line", "→ " + c.rec_label + (c.rec_reason ? " (" + c.rec_reason + ")" : "")));

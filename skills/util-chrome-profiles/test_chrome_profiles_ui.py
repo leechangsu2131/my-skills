@@ -947,7 +947,7 @@ def test_format_profile_name_and_returned_reopen(qapp, tmp_path, monkeypatch):
             def setWindowTitle(self, *_): pass
             def setText(self, *_): pass
             def addButton(self, text, role):
-                return self._open if text == "열기" else object()
+                return self._open if text == "열기만" else object()   # ISSUE-039: '열기만' / '열고 … 이어서'
             def exec(self): pass
             def clickedButton(self): return self._open
 
@@ -1387,6 +1387,66 @@ def test_summary_title_only_for_allowed_groups(qapp, tmp_path, monkeypatch):
         assert 701 not in mgr.title_suggestions
     finally:
         mgr.dashboard = None
+        mgr.close()
+
+
+def test_close_state_classification():
+    assert cp.close_state(None) == "unknown"
+    assert cp.close_state({"streaming": True, "messages": [{"who": "Claude", "text": "쓰는 중"}]}) == "interrupted"
+    assert cp.close_state({"streaming": False, "messages": [{"who": "나", "text": "해 줘"}]}) == "interrupted"
+    assert cp.close_state({"streaming": False, "messages": [{"who": "Claude", "text": "A 로 할까요, B 로 할까요?"}]}) == "asking"
+    assert cp.close_state({"streaming": False, "messages": [{"who": "Claude", "text": "다 했습니다."}]}) == "done"
+
+
+def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, monkeypatch):
+    """일시 중지 일괄 닫기 때 상태를 적어 두고, 풀린 뒤 중단된 것만 '② 계속'을 한 번 보낸다(ISSUE-039)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        chat1 = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        chat2 = "https://claude.ai/chat/22222222-2222-2222-2222-222222222222"
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat1},
+                       702: {"key": "Profile 1", "folder": "Profile 1", "chat_url": None},
+                       703: {"key": "Profile 2", "folder": "Profile 2", "chat_url": chat2}}
+        mgr.replies = {701: {"status": "일시 중지", "chat": {"streaming": False, "messages": [{"who": "나", "text": "구현해 줘"}]}},
+                       703: {"status": "일시 중지", "chat": {"streaming": False, "messages": [{"who": "Claude", "text": "다 했습니다."}]}}}
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: f"대화 {hwnd} - Claude - Chrome")
+        monkeypatch.setattr(mgr, "paused_windows", lambda now_dt=None: [701, 702, 703])
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+        closed = []
+        monkeypatch.setattr(mgr, "close_now", lambda targets: closed.extend(targets))
+
+        mgr.close_paused_windows()
+        assert closed == [701, 702, 703]
+        states = mgr.cfg["closed_states"]
+        assert states["acct:a@example.com"]["state"] == "interrupted"   # 창 둘 중 '중단됨'을 남김
+        assert states["acct:a@example.com"]["url"] == chat1 and states["acct:a@example.com"]["title"] == "대화 701"
+        assert states["acct:b@example.com"]["state"] == "done"
+
+        mgr.windows = {}   # 닫힌 뒤 현황판: 중단된 계정만 '열고 이어서'
+        cards = {c["key"]: c for g in mgr.dashboard_state()["groups"] for c in g["cards"]}
+        assert cards["Profile 1"]["can_resume"] and cards["Profile 1"]["closed"]["label"] == "중단됨"
+        assert not cards["Profile 2"]["can_resume"] and cards["Profile 2"]["closed"]["label"] == "답 받음"
+
+        launched = []
+        monkeypatch.setattr(mgr, "launch_next", lambda: launched.extend(mgr.launch_queue) or mgr.launch_queue.clear())
+        mgr.resume_accounts([("Profile 1", "https://claude.ai/new"), ("Profile 2", chat2)], continue_interrupted=True)
+        assert launched == [("Profile 1", chat1, True), ("Profile 2", chat2, True)]   # 닫을 때 대화로
+        assert set(mgr.pending_continue) == {"Profile 1"}
+        assert mgr.cfg["closed_states"] == {}
+
+        continued = []
+        monkeypatch.setattr(mgr, "run_group_mode", lambda mode, targets=None, quiet=False:
+                            continued.append((mode, targets, quiet)) or (["계속 누름"], []))
+        mgr.windows = {801: {"key": "Profile 1", "folder": "Profile 1", "chat_url": None}}
+        mgr.replies = {}
+        mgr.check_pending_continue(801)   # 아직 대화를 못 읽음 → 기다림
+        assert "Profile 1" in mgr.pending_continue
+        mgr.windows[801]["chat_url"] = chat1
+        mgr.replies = {801: {"status": "보낸 뒤 대기", "chat": {"messages": [{"who": "나", "text": "구현해 줘"}]}}}
+        mgr.check_pending_continue(801)
+        qapp.processEvents()
+        assert continued == [("continue", [801], True)] and not mgr.pending_continue
+    finally:
         mgr.close()
 
 

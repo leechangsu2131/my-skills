@@ -16,7 +16,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss")
+ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume")
 MAX_BODY = 4096
 MAX_TITLE = 120
 
@@ -233,6 +233,8 @@ function card(c) {
       row.append(ok, no); d.append(row);
     }
   }
+  if (c.closed) d.append(el("div", "line", "⏹ " + c.closed.at + " 닫을 때 " + c.closed.label +
+                                          (c.closed.title ? " · " + c.closed.title : "")));
   if (c.pause) d.append(el("div", "line", "⏸ " + c.pause));
   if (c.repo) d.append(el("div", "line", "📒 " + c.repo));
   if (c.rec_label) d.append(el("div", "line", "→ " + c.rec_label + (c.rec_reason ? " (" + c.rec_reason + ")" : "")));
@@ -240,6 +242,10 @@ function card(c) {
   const b = el("div", "btns");
   if (c.open) { const x = el("button", "", "창 앞으로"); x.onclick = () => act("focus", c.key, c.hwnd); b.append(x); }
   else { const x = el("button", "", "열기"); x.onclick = () => act("open", c.key, 0); b.append(x); }
+  if (c.can_resume) {
+    const x = el("button", "go", "열고 이어서"); x.title = "중단됐던 대화를 열고, 뜨면 '계속'을 한 번 보냅니다";
+    x.onclick = () => act("resume", c.key, 0); b.append(x);
+  }
   if (c.open && (c.rec === "continue" || c.rec === "new")) {
     const x = el("button", "go", "추천 실행: " + c.rec_label); x.title = "매니저 창에서 한 번 더 확인한 뒤 보냅니다";
     x.onclick = () => act("recommend", c.key, c.hwnd); b.append(x);
@@ -308,6 +314,7 @@ function renderInner(s) {
   for (const t of s.todo || []) {
     const li = el("li", "", t.text + " ");
     if (t.hwnd) { const x = el("button", "", "창 앞으로"); x.onclick = () => act("focus", t.key, t.hwnd); li.append(x); }
+    if (t.resume) { const x = el("button", "go", "열고 이어서"); x.onclick = () => act("resume", t.key, 0); li.append(x); }
     ul.append(li);
   }
   const g = document.getElementById("groups"); g.replaceChildren();

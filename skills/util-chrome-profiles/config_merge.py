@@ -1,0 +1,166 @@
+"""여러 PC 가 함께 쓰는 config.json 을 저장할 때 '이 PC 가 바꾼 것만' 반영한다(ISSUE-033).
+
+매니저는 켤 때 읽은 설정을 메모리에 들고 있다가 저장한다. 예전에는 메모리 값으로 파일 전체를 덮어써서,
+오래 켜 둔 다른 PC 가 저장하면 이 PC 에서 바꾼 그룹 배치가 사라졌다.
+
+이제 세 가지를 비교한다(3-way merge).
+- base: 이 PC 가 마지막으로 읽었거나 쓴 파일 내용
+- ours: 지금 이 PC 메모리 값(cfg_to_file 결과)
+- disk: 저장 직전에 다시 읽은 파일 내용
+ours 가 base 와 같으면 이 PC 는 그 값을 바꾸지 않았으므로 disk 를 따른다. 다르면 이 PC 값을 쓴다.
+그룹은 '계정(sid) → 그룹 이름' 배치로 바꿔 계정마다 비교한다.
+
+로그인 안 한 프로필의 '이 PC 폴더 → 계정 아이디' 연결(profile_links.json)도 여기서 다룬다.
+연결은 PC 마다 다르므로 OneDrive 가 아니라 이 PC 데이터 폴더에 둔다.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+UNGROUPED = "미분류"
+_MISSING = object()
+
+
+# ───────────────────────── 3-way 병합 ─────────────────────────
+def merge_values(base, ours, disk):
+    """dict 는 키마다, 그 밖의 값은 통째로 비교한다. _MISSING 은 '없음'."""
+    if ours == base:
+        return disk
+    if isinstance(ours, dict) and isinstance(disk, dict):
+        base_d = base if isinstance(base, dict) else {}
+        out = {}
+        for key in list(ours) + [k for k in disk if k not in ours] + [k for k in base_d if k not in ours and k not in disk]:
+            value = merge_values(base_d.get(key, _MISSING), ours.get(key, _MISSING), disk.get(key, _MISSING))
+            if value is not _MISSING:
+                out[key] = value
+        return out
+    if base is _MISSING and ours is not _MISSING and disk is not _MISSING and disk != ours:
+        return ours   # 두 PC 가 같은 항목을 새로 만듦: 지금 저장하는 쪽이 이긴다
+    if ours is _MISSING and disk is not _MISSING and disk != base:
+        return disk   # 이 PC 는 지웠지만 다른 PC 가 그 사이 바꿈: 바뀐 값을 살린다
+    return ours
+
+
+def _assignments(groups) -> tuple[list[str], dict[str, str]]:
+    names, where = [], {}
+    for group in groups if isinstance(groups, list) else []:
+        if not isinstance(group, dict) or not isinstance(group.get("name"), str):
+            continue
+        if group["name"] not in names:
+            names.append(group["name"])
+        for sid in group.get("profiles") or []:
+            if isinstance(sid, str):
+                where.setdefault(sid, group["name"])
+    return names, where
+
+
+def merge_groups(base, ours, disk) -> list[dict]:
+    """그룹 목록과 계정 배치를 따로 병합한다."""
+    base_names, base_at = _assignments(base)
+    our_names, our_at = _assignments(ours)
+    disk_names, disk_at = _assignments(disk)
+    if our_names == base_names:
+        names = list(disk_names)
+    else:   # 이 PC 가 그룹을 만들거나 지우거나 이름·순서를 바꿈. 다른 PC 가 지운 그룹은 빼고, 새로 만든 그룹은 붙인다
+        names = [n for n in our_names if n in disk_names or n not in base_names]
+        names += [n for n in disk_names if n not in base_names and n not in names]
+    if not names:
+        names = [UNGROUPED]
+    chosen: dict[str, str] = {}
+    order = list(our_at) + list(disk_at) + list(base_at)   # 그룹 안 순서: 이 PC 순서 먼저
+    for sid in order:
+        if sid in chosen:
+            continue
+        b, o, d = base_at.get(sid), our_at.get(sid), disk_at.get(sid)
+        if o == b:
+            pick = d
+        elif b is None and o == UNGROUPED and d is not None:
+            pick = d   # 이 PC 에 새로 보인 계정을 미분류에 넣었을 뿐: 다른 PC 가 정한 그룹을 따른다
+        elif o is None and d != b:
+            pick = d   # 이 PC 는 뺐지만 다른 PC 가 그 사이 다른 그룹으로 옮김
+        else:
+            pick = o
+        if pick is None:
+            continue
+        if pick not in names:   # 그룹이 지워졌거나 이름이 바뀜
+            pick = UNGROUPED
+            if UNGROUPED not in names:
+                names.insert(0, UNGROUPED)
+        chosen[sid] = pick
+    lists = [{g["name"]: g.get("profiles") or [] for g in src if isinstance(g, dict) and "name" in g}
+             for src in (ours, disk, base) if isinstance(src, list)]
+    members = {name: [] for name in names}
+    for name in names:   # 그룹 안 순서: 이 PC 목록 → 공유본 목록 → 예전 목록
+        for src in lists:
+            for sid in src.get(name, []):
+                if chosen.get(sid) == name and sid not in members[name]:
+                    members[name].append(sid)
+    for sid in order:   # 지워지거나 이름이 바뀐 그룹에서 옮겨 온 계정
+        if sid in chosen and sid not in members[chosen[sid]]:
+            members[chosen[sid]].append(sid)
+    return [{"name": name, "profiles": members[name]} for name in names]
+
+
+def merge_config(base: dict | None, ours: dict, disk: dict | None) -> dict:
+    """파일에 쓸 최종 설정. disk 를 읽지 못했으면 ours 를 그대로 쓴다."""
+    if not isinstance(disk, dict):
+        return ours
+    base = base if isinstance(base, dict) else {}
+    merged = merge_values(base, ours, disk)
+    if not isinstance(merged, dict):
+        merged = dict(ours)
+    merged["groups"] = merge_groups(base.get("groups"), ours.get("groups"), disk.get("groups"))
+    for key in ("id_version",):
+        if key in ours:
+            merged[key] = ours[key]
+    return merged
+
+
+def read_json(path: Path):
+    """읽지 못하면(없음·쓰는 중·깨짐) None."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+# ───────────────────────── 로그인 안 한 프로필 ↔ 계정 아이디 ─────────────────────────
+def link_sid(key: str, account: str) -> str | None:
+    """사용자가 적은 아이디 → 설정에 쓸 sid. Edge 프로필이면 'edge:' 를 붙인다."""
+    account = (account or "").strip().lower()
+    for head in ("edge:", "acct:"):
+        if account.startswith(head):
+            account = account[len(head):].strip()
+    if not account or any(ch.isspace() for ch in account):
+        return None
+    return f"{'edge:' if key.startswith('edge:') else ''}acct:{account}"
+
+
+def load_links(path: Path) -> dict[str, str]:
+    data = read_json(path)
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str) and v}
+
+
+def save_links(path: Path, links: dict[str, str]) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(links, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def apply_links(profiles: dict[str, dict], links: dict[str, str]) -> None:
+    """로그인 정보가 없는 프로필(sid == 폴더 키)에 사용자가 연결한 계정 sid 를 붙인다.
+    이미 이 PC 의 다른 프로필이 쓰는 sid 면 헷갈리지 않게 붙이지 않는다."""
+    used = {info["sid"] for info in profiles.values()}
+    for key, info in profiles.items():
+        account = links.get(key)
+        if not account or info["sid"] != key:
+            continue
+        sid = link_sid(key, account)
+        if sid and sid not in used:
+            info["sid"] = sid
+            used.add(sid)

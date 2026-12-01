@@ -95,14 +95,18 @@ def keep_diagnostic_logs_in_test_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(cp.diag_log, "log_path", lambda: tmp_path / "diagnostics" / "events.jsonl")
 
 
-def _make_manager(tmp_path, monkeypatch):
+def _make_manager(tmp_path, monkeypatch, with_unlinked=False):
     monkeypatch.setattr(cp, "CONFIG", tmp_path / "config.json")
+    monkeypatch.setattr(cp, "PROFILE_LINKS", tmp_path / "profile_links.json")
     monkeypatch.setattr(cp.usage_pause, "store_path", lambda: tmp_path / "pauses.json")
     browser = cp.BROWSERS[0]
+    edge = cp.BROWSERS[1]
     monkeypatch.setattr(cp, "load_profiles", lambda: {
         "Profile 1": {"name": "계정1", "folder": "Profile 1", "browser": browser, "sid": "acct:a@example.com"},
         "Profile 2": {"name": "계정2", "folder": "Profile 2", "browser": browser, "sid": "acct:b@example.com"},
         "Profile 3": {"name": "계정3", "folder": "Profile 3", "browser": browser, "sid": "acct:c@example.com"},
+        **({"edge:Profile 9": {"name": "Edge · 로그인 안 함", "folder": "Profile 9", "browser": edge,
+                               "sid": "edge:Profile 9"}} if with_unlinked else {}),
     })
     monkeypatch.setattr(cp, "chrome_windows", lambda: [])
     monkeypatch.setattr(cp, "browser_render_status", lambda: {})
@@ -111,6 +115,7 @@ def _make_manager(tmp_path, monkeypatch):
     mgr = cp.Manager()
     mgr.scan_timer.stop()
     mgr.monitor_timer.stop()
+    mgr.config_timer.stop()
     return mgr
 
 
@@ -1185,3 +1190,100 @@ def test_on_scan_ignores_stale_past_pause_banner(qapp, tmp_path, monkeypatch):
         assert recorded == [("Profile 1", "오후 5:50까지 무료 메시지를 모두 사용했습니다.".replace("5:50", "11:50"))]
     finally:
         mgr.close()
+
+
+def _group_of(mgr, key):
+    for it in mgr.profile_items():
+        if it.data(0, cp.ROLE) == key:
+            return it.parent().text(0)
+    return None
+
+
+def test_stale_manager_save_keeps_other_pc_group_moves(qapp, tmp_path, monkeypatch):
+    """오래 켜 둔 PC 가 저장해도 다른 PC 가 그 사이 옮긴 그룹 배치를 지우지 않는다(ISSUE-033)."""
+    config = tmp_path / "config.json"
+    cp.write_json_atomic(config, {"id_version": 2, "groups": [
+        {"name": "미분류", "profiles": ["acct:a@example.com", "acct:b@example.com", "acct:c@example.com"]},
+        {"name": "깃허브", "profiles": []}]})
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        other = json.loads(config.read_text(encoding="utf-8"))   # 다른 PC: b 를 깃허브로
+        other["groups"][0]["profiles"].remove("acct:b@example.com")
+        other["groups"][1]["profiles"].append("acct:b@example.com")
+        other["tags"] = {"acct:c@example.com": ["다른PC"]}
+        cp.write_json_atomic(config, other)
+
+        mgr.move_profiles_to_group(["Profile 1"], "깃허브")   # 이 PC: a 를 깃허브로(옛 화면 상태에서 저장)
+        saved = json.loads(config.read_text(encoding="utf-8"))
+        groups = {g["name"]: g["profiles"] for g in saved["groups"]}
+        assert groups["깃허브"] == ["acct:a@example.com", "acct:b@example.com"]
+        assert groups["미분류"] == ["acct:c@example.com"]
+        assert saved["tags"] == {"acct:c@example.com": ["다른PC"]}
+
+        qapp.processEvents()   # 다른 PC 변경을 화면에도 들인다
+        assert _group_of(mgr, "Profile 2") == "깃허브"
+        assert mgr.cfg["tags"] == {"acct:c@example.com": ["다른PC"]}
+        mgr.save()   # 받아들인 뒤 저장해도 그대로
+        assert json.loads(config.read_text(encoding="utf-8"))["groups"] == saved["groups"]
+    finally:
+        mgr.close()
+
+
+def test_sync_from_disk_adopts_other_pc_changes_without_writing(qapp, tmp_path, monkeypatch):
+    config = tmp_path / "config.json"
+    cp.write_json_atomic(config, {"id_version": 2, "groups": [
+        {"name": "미분류", "profiles": ["acct:a@example.com", "acct:b@example.com", "acct:c@example.com"]},
+        {"name": "투자", "profiles": []}]})
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save()
+        other = json.loads(config.read_text(encoding="utf-8"))
+        other["groups"] = [{"name": "미분류", "profiles": ["acct:a@example.com", "acct:b@example.com"]},
+                           {"name": "투자", "profiles": ["acct:c@example.com"]}]
+        cp.write_json_atomic(config, other)
+        mgr.cfg_mtime = -1   # 파일이 바뀐 것처럼
+        mgr.sync_config_from_disk()
+        qapp.processEvents()
+        assert _group_of(mgr, "Profile 3") == "투자"
+        assert json.loads(config.read_text(encoding="utf-8")) == other
+    finally:
+        mgr.close()
+
+
+def test_link_unsigned_profile_to_account_moves_it_to_shared_group(qapp, tmp_path, monkeypatch):
+    """로그인 안 한 Edge 프로필에 아이디를 알려 주면 공유본에서 그 아이디가 있던 그룹으로 간다(ISSUE-033)."""
+    config = tmp_path / "config.json"
+    cp.write_json_atomic(config, {"id_version": 2, "groups": [
+        {"name": "미분류", "profiles": ["acct:a@example.com", "acct:b@example.com", "acct:c@example.com",
+                                     "edge:Profile 9"]},
+        {"name": "투자", "profiles": ["edge:acct:x@example.com"]}],
+        "profile_options": {"edge:acct:x@example.com": {"keep_all_tabs": True}},
+        "tags": {"edge:Profile 9": ["옛태그"]}})
+    mgr = _make_manager(tmp_path, monkeypatch, with_unlinked=True)
+    try:
+        key = "edge:Profile 9"
+        assert mgr.needs_link(key)
+        item = next(it for it in mgr.profile_items() if it.data(0, cp.ROLE) == key)
+        assert "계정 연결" in item.toolTip(0)
+
+        mgr.relink_profile(key, "X@Example.com")
+        assert json.loads((tmp_path / "profile_links.json").read_text(encoding="utf-8")) == {key: "x@example.com"}
+        assert not mgr.needs_link(key)
+        assert _group_of(mgr, key) == "투자"
+        assert mgr.keep_all_tabs(key)
+        saved = json.loads(config.read_text(encoding="utf-8"))
+        groups = {g["name"]: g["profiles"] for g in saved["groups"]}
+        assert groups["투자"] == ["edge:acct:x@example.com"]
+        assert key not in groups["미분류"]
+        assert saved["tags"] == {"edge:acct:x@example.com": ["옛태그"]}
+    finally:
+        mgr.close()
+
+    again = _make_manager(tmp_path, monkeypatch, with_unlinked=True)   # 다시 켜도 연결 유지
+    try:
+        assert _group_of(again, "edge:Profile 9") == "투자"
+        again.relink_profile("edge:Profile 9", None)
+        assert again.needs_link("edge:Profile 9")
+        assert json.loads((tmp_path / "profile_links.json").read_text(encoding="utf-8")) == {}
+    finally:
+        again.close()

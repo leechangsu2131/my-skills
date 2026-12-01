@@ -12,8 +12,18 @@
   const CHECK_INTERVAL_MS = 15000;    // 15초마다 본다
   const RETRY_GAP_MS = 60000;         // 눌렀는데도 시간이 안 늘면 1분 뒤에 다시
   const MAX_ATTEMPTS = 3;             // 한 번 낮아진 동안 최대 3번까지만
-  const NEIS_CONFIG = { storageKey: 'sessionKeeperEnabled', badgeId: 'neis-session-keeper', labelPrefix: '' };
-  const BUSINESS_PORTAL_CONFIG = { storageKey: 'businessPortalSessionKeeperEnabled', badgeId: 'business-portal-session-keeper', labelPrefix: '업무포털 ' };
+  const NEIS_CONFIG = {
+    storageKey: 'sessionKeeperEnabled', badgeId: 'neis-session-keeper', labelPrefix: '',
+    timerSelector: '[aria-label="세션 종료 시간"]', buttonSelector: '[aria-label="세션시간"]', buttonText: '세션시간',
+  };
+  const BUSINESS_PORTAL_CONFIG = {
+    storageKey: 'businessPortalSessionKeeperEnabled', badgeId: 'business-portal-session-keeper', labelPrefix: '업무포털 ',
+    timerSelector: '.session-info', buttonSelector: '.session-info button.btn-refresh', buttonText: '세션 시간 초기화',
+  };
+  const K_EDUFINE_CONFIG = {
+    storageKey: 'kEdufineSessionKeeperEnabled', badgeId: 'k-edufine-session-keeper', labelPrefix: 'K-에듀파인 ',
+    timerSelector: '.sta_TF_TimeCount', buttonSelector: '.btn_TF_Continue', buttonText: '연장',
+  };
   // 지난 시각·날짜가 든 글, 휴가·근무의 '남은 시간'은 로그인 타이머가 아니다
   const NOT_A_TIMER = /마지막|최근|연가|연차|휴가|병가|근무|출장|연수|수업|\d{4}\s*[-./년]\s*\d{1,2}\s*[-./월]/;
   const KEYWORDS = /남은|잔여|로그아웃|세션|로그인\s*시간|접속\s*시간/;
@@ -56,6 +66,17 @@
     (candidates || []).forEach((c, i) => {
       if (!c || c.disabled || c.visible === false) return;
       if (BUTTON_TEXT.test(String(c.text || '').replace(/\s+/g, ''))) hits.push(i);
+    });
+    if (hits.length === 1) return { index: hits[0] };
+    return { index: -1, reason: hits.length ? 'many' : 'none' };
+  }
+
+  function pickConfiguredButton(candidates, exactText) {
+    const target = String(exactText || '').replace(/\s+/g, '');
+    const hits = [];
+    (candidates || []).forEach((candidate, index) => {
+      if (!candidate || candidate.disabled || candidate.visible === false) return;
+      if (String(candidate.text || '').replace(/\s+/g, '') === target) hits.push(index);
     });
     if (hits.length === 1) return { index: hits[0] };
     return { index: -1, reason: hits.length ? 'many' : 'none' };
@@ -104,6 +125,7 @@
   function hostConfig(hostname) {
     const host = String(hostname || '').toLowerCase();
     if (host === 'gbe.eduptl.kr') return BUSINESS_PORTAL_CONFIG;
+    if (host === 'klef.gbe.kr') return K_EDUFINE_CONFIG;
     if (host.endsWith('.neis.go.kr')) return NEIS_CONFIG;
     return null;
   }
@@ -119,16 +141,23 @@
       .map(el => el.textContent || '').filter(t => t.length > 0 && t.length <= 40);
   }
 
-  function buttonCandidates(doc, isVisible = realVisible) {
-    const els = Array.from(doc.querySelectorAll('button,a,input[type=button],input[type=submit],[role=button]'));
+  function buttonCandidates(doc, isVisible = realVisible, selector = '') {
+    const els = Array.from(doc.querySelectorAll(selector || 'button,a,input[type=button],input[type=submit],[role=button]'));
     return {
       els,
       list: els.map(el => ({
-        text: el.tagName === 'INPUT' ? (el.value || '') : (el.textContent || ''),
-        disabled: Boolean(el.disabled) || (el.getAttribute && el.getAttribute('aria-disabled') === 'true'),
+        text: el.tagName === 'INPUT' ? (el.value || '') : ((el.textContent || '').trim() || el.getAttribute?.('aria-label') || el.title || ''),
+        disabled: Boolean(el.disabled) || (el.getAttribute && el.getAttribute('aria-disabled') === 'true')
+          || /(^|\s)(disabled|cl-disabled|btn_disabled)(\s|$)/i.test(String(el.className || '')),
         visible: isVisible(el),
       })),
     };
+  }
+
+  function scopedRemainingSeconds(doc, config, isVisible = realVisible) {
+    const elements = Array.from(doc.querySelectorAll(config.timerSelector || '')).filter(isVisible);
+    if (elements.length !== 1) return null;
+    return parseRemainingSeconds(elements[0].textContent || '');
   }
 
   function start(config) {
@@ -151,9 +180,11 @@
         return;
       }
       if (!enabled) { status = 'off'; paint(); return; }
-      const remaining = findRemainingSeconds(shortTexts(document));
-      const { els, list } = buttonCandidates(document);
-      const pick = remaining !== null && remaining <= THRESHOLD_SECONDS ? pickExtendButton(list) : null;
+      const remaining = scopedRemainingSeconds(document, config);
+      const { els, list } = buttonCandidates(document, realVisible, config.buttonSelector);
+      const pick = remaining !== null && remaining <= THRESHOLD_SECONDS
+        ? pickConfiguredButton(list, config.buttonText)
+        : null;
       const step = nextStep(state, Date.now(), remaining, pick);
       state = step.state;
       status = step.status;
@@ -182,7 +213,7 @@
     timer = setInterval(tick, CHECK_INTERVAL_MS);
   }
 
-  const api = { parseRemainingSeconds, findRemainingSeconds, pickExtendButton, nextStep, badgeText, hostConfig, shortTexts, buttonCandidates, THRESHOLD_SECONDS, RETRY_GAP_MS, MAX_ATTEMPTS };
+  const api = { parseRemainingSeconds, findRemainingSeconds, pickExtendButton, pickConfiguredButton, nextStep, badgeText, hostConfig, shortTexts, buttonCandidates, scopedRemainingSeconds, THRESHOLD_SECONDS, RETRY_GAP_MS, MAX_ATTEMPTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else if (typeof document !== 'undefined' && window.top === window) {
     const config = hostConfig(location.hostname);

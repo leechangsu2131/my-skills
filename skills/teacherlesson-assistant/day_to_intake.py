@@ -205,7 +205,8 @@ def run(day: date, data: pathlib.Path, intake_data: pathlib.Path, transcriber, n
         target, added, total = append_blocks(intake_data / "inbox", day, blocks)
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise IntakeError(f"나누기 표의 방과 후 구간 모양이 달라요({type(exc).__name__}).") from exc
-    return {"파일": target, "구간": len(segs), "새로넣은구간": added, "줄수": total, "알림": notes}
+    return {"파일": target, "구간": len(segs), "새로넣은구간": added, "줄수": total, "알림": notes,
+            "받아쓴줄": sum(len(b["lines"]) for b in blocks)}  # 영상 빼고 넣을 수 있었던 줄(이미 넣은 줄 포함)
 
 
 def main(argv=None, transcriber=None, data: pathlib.Path | None = None, intake_data: pathlib.Path | None = None) -> int:
@@ -230,8 +231,10 @@ def main(argv=None, transcriber=None, data: pathlib.Path | None = None, intake_d
     if result["새로넣은구간"]:
         print(f"{args.date}: 방과 후 {result['새로넣은구간']}구간·{result['줄수']}줄을 {result['파일'].name} 에 덧붙였어요. 다음: python intake.py plan")
         print("⚠ 이 글은 apply 하면 볼트 daily 노트로 들어가요 — 학생 말·이름이 있으면 apply 전에 파일을 열어 확인하세요.")
-    else:
+    elif result["받아쓴줄"]:
         print(f"{args.date}: 이미 넣은 구간이에요. 새로 덧붙이지 않았어요 ({result['파일'].name}).")
+    else:
+        print(f"{args.date}: 덧붙일 말이 없어요(받아쓴 글이 없거나, 말이 없거나, 영상 때의 말뿐). 아무것도 넣지 않았어요.")
     return 0
 
 

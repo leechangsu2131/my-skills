@@ -58,16 +58,18 @@
 - 2026-11-29 09:25 T114 시작 (브랜치 task/T114-sa-env)
 - 2026-11-29 12:56 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-guide-issues)
 - 2026-11-29 13:59 S8 (util-notebooklm) 이어받음 (브랜치 task/S8-util-notebooklm-2, 앞 — claude-web-162: 2026-11-29 13:02 S8 (util-notebooklm) 그만둠 — 이어받아 확인: 열린 이슈(003 실제 NotebookLM·Gem)
+- 2026-11-29 13:59 S8 (teacherlesson-from-neis) 이어받음 (브랜치 task/S8-teacherlesson-from-neis, 앞 — claude-web-162: 2026-11-29 13:02 S8 (teacherlesson-from-neis) 그만둠 — 이어받아 확인: 열린 이슈(006·004·009)는)
 - 2026-11-29 14:00 S8 (teacherlesson-schedule) 시작 (브랜치 task/S8-teacherlesson-schedule-schedule-dupes)
 - 2026-11-29 14:00 S8(teacherlesson-schedule) PR 올림 — ISSUE-9: schedule.py 의 겹친 함수 8개 앞쪽 정의(실행 안 되던 388줄) 삭제, 겹침 막는 시험 1개. 시험 전/후 같음. 다음: 교사 PC 에서 일정 화면·CLI 한 번 열어 보기
 - 2026-11-29 14:00 S8 (util-notebooklm) 그만둠 — 이어받아 확인: 열린 이슈가 모두 교사 PC 확인·묶음 밖 일뿐, 코드 변경 없음(앞 작업자 판단과 같음)
+- 2026-11-29 14:00 S8 (teacherlesson-from-neis) 그만둠 — 이어받아 확인: 열린 이슈가 모두 교사 PC 확인·묶음 밖 일뿐, 코드 변경 없음(앞 작업자 판단과 같음)
 - 2026-11-29 18:25 T114 그만둠 — 일은 이미 main 에 있음(a51d659: sheet_settings 가 여는 동안만 환경 변수에 두고 마지막 블록이 끝나면 지움, tests/test_schedule_panel.py 34개 통과 확인). 고칠 것 없어 PR 안 냄. 다음: --next 로 다른 일(TASKS 의 T114 는 '합침' 으로 바꿔도 됨)
 - 2026-11-29 21:34 T118 시작 — 교사가 '추천대로 진행'으로 보류 해제 승인(TASKS 가 아직 '보류'라 도구가 안 내줘 직접 잡음). 쉬는 시간 녹음 지울 후보: day_cleanup.py, 화면 칸, 서버 경로, 시험
 - 2026-11-29 21:41 T118 PR 올림 — 쉬는 시간·점심 지울 후보: day_cleanup.py(후보·보관·지우기, 지우기 직전 길이 재측정), 화면 칸 web/day_cleanup.js, 서버 /api/day-cleanup. Python 29·Node 5, 변이 8개 잡음, 독립 검토 🔴 없음(🟡 6개 반영), 실제 크롬 점검 통과. 다음: 교사 PC 에서 python day_cleanup.py 로 후보 목록 확인(실제 지우기는 교사 확인 뒤)
-- 2026-11-30 07:41 T79 시작 (브랜치 task/T79-push-later)
-- 2026-11-30 07:46 T79 PR 올림 — 따라잡기 '뒤 차시 밀기'(push_rest, 화면 체크 기본 켜짐). CatchUpTest +9·변이 10 잡음·크롬 점검. 다음: 교사 PC 에서 실제 진도표로 따라잡기 한 번 해 보고 시간표 확인
 - 2026-11-29 21:58 S8(teacherlesson-guide) PR 올림 — ISSUE-33 남은 것: 시트 행 지운 뒤 붙이기가 실패하면 지운 행을 다시 넣음. 시험 4개·변이 3개 잡음. 다음: 교사 PC 에서 가짜 시트 아닌 실제 시트 확인
 - 2026-11-29 22:21 T119 시작 — 교사가 '추천대로 진행·진행'으로 보류 해제 승인(TASKS 가 아직 '보류'라 직접 잡음). 방과 후 녹음 → personal-daily-intake inbox: day_to_intake.py
 - 2026-11-30 07:13 T119 PR 올림 — 방과 후 녹음 → inbox: day_to_intake.py(줄 단위 중복 방지, done 인식, 이어쓰기 안전). 시험 25·변이 12 잡음·독립 검토 🔴2·🟡6 반영. 다음: 교사 PC 에서 실제 녹음으로 한 번 돌려 inbox 파일 확인, 볼트 daily 백업 경로 확인
 - 2026-11-30 07:28 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-assistant-next2)
 - 2026-11-30 07:28 S8 (teacherlesson-assistant) 그만둠 — 열린 이슈를 다시 훑음: 남은 것은 모두 교사 결정(ISSUE-038 이름 가리기 규칙 등)·교사 PC 확인·P 등급(T79 등)뿐이라 R 이 코드로 할 일 없음
+- 2026-11-30 07:41 T79 시작 (브랜치 task/T79-push-later)
+- 2026-11-30 07:46 T79 PR 올림 — 따라잡기 '뒤 차시 밀기'(push_rest, 화면 체크 기본 켜짐). CatchUpTest +9·변이 10 잡음·크롬 점검. 다음: 교사 PC 에서 실제 진도표로 따라잡기 한 번 해 보고 시간표 확인

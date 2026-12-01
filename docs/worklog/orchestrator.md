@@ -49,3 +49,5 @@
 - 2026-11-30 claude-web-한멜 합치기 끝 — #257(수업 비서 녹음 재생·내보내기 시험 15개, 시험만) main 에 합침, 수업 비서 시험 972 통과. #251(util-chrome-profiles, 묶음 밖)은 안 합침
 - 2026-11-30 13:13 Codex T79 검토·완료 반영 및 T110·T112 원격 브랜치 정리 중
 - 2026-11-30 Codex T79·T110·T112 정리 끝 — T79 및 독립 검토 기록 main 병합(b921bb1 포함), TASKS 에 T79 완료·마지막 정리 날짜 반영. T79 시험 69 통과, build_catalog --check·개인정보 검사 통과. T110·T112 구현은 main 에 이미 반영되어 있었고, 예전 task/backup 브랜치 3개 끝은 archive 태그(T110 2개·T112 1개)로 보존한 뒤 task 브랜치 5개 삭제. 교사 PC Supabase 동작 확인은 TEACHER_TODO 에 남김.
+- 2026-12-01 08:51 학교PC(user)·Claude Code 합치는 중
+- 2026-12-01 08:59 학교PC(user)·Claude Code 합치기 끝 — 8개 합침(S2 PR#262 검토, 일지·그만둠 기록: S8×4·T120·T57-work-2; S8 from-neis 의 CI Node 칸은 main 에 이미 있음). 다른 판으로 이미 들어가 닫음: task/S5-repo-root-requests(b1dce3c, main 269c88c), task/S4-teacherlesson-schedule-docs-vs-code(edd2009, main 11-29 추적 해제). 보류: feature/peer-review-merge — 검토 🔴 4(rename·바이너리 차단 우회, TASKS 줄 전체 변경 허용, --review 가 외부 fork PR 코드를 실행, RULE_FILES 빠짐·대소문자) — 교사 결정 대기

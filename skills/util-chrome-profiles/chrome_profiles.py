@@ -20,6 +20,7 @@ import ctypes.wintypes
 import json
 import os
 import pathlib
+import queue
 import re
 import subprocess
 import sys
@@ -33,6 +34,7 @@ sys.path.insert(0, str(next(p / "_shared" for p in pathlib.Path(__file__).resolv
 from skill_env import data_dir, load_env  # noqa: E402
 from config_path import config_path  # noqa: E402
 import config_merge  # noqa: E402
+import dashboard  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
 
 import win32api  # noqa: E402
@@ -3354,6 +3356,8 @@ class Manager(QMainWindow):
         self._notice_timer = QTimer(self)
         self._notice_timer.setSingleShot(True)
         self._notice_timer.timeout.connect(self.flush_notices)
+        self.dashboard: dashboard.DashboardServer | None = None   # 현황판(켤 때 만든다)
+        self._dashboard_at = 0.0
         self.pause_path = usage_pause.store_path()
         self.pauses = usage_pause.load(self.pause_path)   # {sid(또는 손으로 적은 이름): {resume, seen, text}}
         self.migrate_pause_names()
@@ -4892,6 +4896,11 @@ class Manager(QMainWindow):
         self.update_pause_summary(datetime.now())
         self.update_minimized()
         self.update_render_hint()
+        if self.dashboard and self.dashboard.running:
+            self.handle_dashboard_actions()
+            if now - self._dashboard_at >= 2:
+                self._dashboard_at = now
+                self.dashboard.set_state(self.dashboard_state())
         idle_limit = self.idle_spin.value()
         for hwnd, st in self.windows.items():
             lines = [self.label(hwnd), win32gui.GetWindowText(hwnd)[:34]]
@@ -5756,6 +5765,88 @@ class Manager(QMainWindow):
                     best = rec
         return best
 
+    # ───── 현황판 (ISSUE-030 ①): 이 PC 안에서만 열리는 웹 페이지 ─────
+    def open_dashboard(self, *_):
+        if not (self.dashboard and self.dashboard.running):
+            try:
+                port = int(os.environ.get("UTIL_CHROME_PROFILES__DASHBOARD_PORT") or 8765)
+            except ValueError:
+                port = 8765
+            self.dashboard = dashboard.DashboardServer(port)
+            self.dashboard.start()
+        self.dashboard.set_state(self.dashboard_state())
+        self._dashboard_at = time.time()
+        import webbrowser
+        webbrowser.open(self.dashboard.url)
+        self.statusBar().showMessage(f"현황판을 열었습니다: {self.dashboard.url.split('?')[0]} (F11 = 전체 화면)", 10000)
+
+    def dashboard_state(self) -> dict:
+        """현황판에 보낼 내용: 그룹별 카드 + 맨 위 '내가 할 일'. 매니저가 이미 가진 정보만 쓴다."""
+        now_dt = datetime.now()
+        groups, todo = [], []
+        for i in range(self.tree.topLevelItemCount()):
+            group = self.tree.topLevelItem(i)
+            if group is self.other_group:
+                continue
+            cards = []
+            for j in range(group.childCount()):
+                item = group.child(j)
+                key = item.data(0, ROLE)
+                if (not key or item.data(0, FOREIGN_ROLE) is not None or self.is_memo(key)
+                        or key not in self.profile_info or self.is_claude_excluded(key)):
+                    continue
+                cards.append(self.dashboard_card(key, now_dt, todo))
+            groups.append({"name": group.text(0), "cards": cards})
+        return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo}
+
+    def dashboard_card(self, key: str, now_dt: datetime, todo: list[dict]) -> dict:
+        order = {"new": 0, "continue": 0, "look": 1, "wait": 2, "": 3}
+        hwnds = [h for h, st in self.windows.items() if st["key"] == key]
+        hwnd, rec = 0, ("", "")
+        if hwnds:   # 할 일이 가장 분명한 창, 같으면 답글을 읽은 창
+            hwnd = min(hwnds, key=lambda h: (order[self.recommend_action(h)[0]], h not in self.replies))
+            rec = self.recommend_action(hwnd)
+        reply = self.replies.get(hwnd) if hwnd else None
+        status = (reply or {}).get("status", "")
+        claude_says = [m for m in ((reply or {}).get("chat") or {}).get("messages", []) if m.get("who") == "Claude"]
+        last = " ".join(str(claude_says[-1].get("text", "")).split())[-200:] if claude_says else ""
+        worker = self.worker_name(key) or ""
+        line = self.repo_status.get(worker, "") if worker else ""
+        name = self.profiles.get(key, key).partition(" (")[0]
+        who = worker or name
+        if status == "내 답 필요":
+            todo.append({"text": f"❓ {who}: 질문으로 끝남 — 답이 필요해요", "key": key, "hwnd": hwnd})
+        resume = self.pause_of(key)
+        if resume and self.is_hard_pause(key) and 0 <= (resume - now_dt).total_seconds() <= 30 * 60:
+            todo.append({"text": f"⏸ {who}: {resume:%H:%M} 에 풀림 → 그때 이어서", "key": key, "hwnd": hwnd})
+        sid = self.sid(key)
+        if sid in self.cfg.get("returned_pauses", {}) and sid not in self.cfg.get("returned_handled", []):
+            todo.append({"text": f"▶ {who}: 다시 쓸 수 있어요(일괄 열기로 이어서)", "key": key, "hwnd": hwnd})
+        return {
+            "key": key, "hwnd": hwnd, "open": bool(hwnds), "name": name, "worker": worker,
+            "status": status, "last": last, "pause": self.pause_text(key, now_dt) or "",
+            "repo": short_repo(line) if line else "", "rec": rec[0],
+            "rec_label": REC_LABEL.get(rec[0], ""), "rec_reason": rec[1],
+        }
+
+    def handle_dashboard_actions(self) -> None:
+        """현황판 단추(서버 스레드가 대기열에 넣은 것)를 화면 스레드에서 처리."""
+        while True:
+            try:
+                req = self.dashboard.actions.get_nowait()
+            except queue.Empty:
+                return
+            action, key, hwnd = req["action"], req["key"], req["hwnd"]
+            if action == "focus" and hwnd in self.windows:
+                activate(hwnd)
+            elif action == "open" and key in self.profile_info and not self.is_memo(key):
+                self.open_profiles([key])
+            elif action == "recommend" and hwnd in self.windows:
+                self.showNormal()
+                self.raise_()
+                self.activateWindow()   # 메시지를 실제로 보내므로 매니저 창에서 한 번 더 확인
+                QTimer.singleShot(0, lambda h=hwnd: self.run_recommended(targets=[h]))
+
     def run_recommended(self, *_, targets: list[int] | None = None, only_actions: tuple[str, ...] = ("continue", "new")):
         """추천 행동 실행: '이어서' 창은 ② 계속, '새로' 창은 ① 새 채팅으로 한 번에. '판단'·'기다림'은 건드리지 않음."""
         windows, scope = self.target_windows(targets)
@@ -6587,6 +6678,8 @@ class Manager(QMainWindow):
         menu.addAction("작업자 저장소 현황 지금 다시 읽기", self.repo_reader.start)
         menu.addAction("⏳ 본문 읽기 대기 창 상태 확인…", self.check_pending_windows)
         menu.addAction("기억한 프로젝트 ID 관리…", self.manage_project_ids)
+        menu.addAction("현황판 열기 (브라우저, 이 PC 안에서만)", self.open_dashboard)
+        menu.addSeparator()
         menu.addAction("지금 대화 이름 바꾸기(직접 적기)…", self.rename_current_chats)
         menu.addAction("현재 작업 이름(T19 등)으로 대화 제목 바꾸기…", self.rename_chats_by_task)
         menu.addAction("시작 페이지(onStartup)·테마 일괄 설정…", self.open_startup_settings)
@@ -7643,6 +7736,8 @@ class Manager(QMainWindow):
 
     def closeEvent(self, event):
         self.save()
+        if self.dashboard:
+            self.dashboard.stop()
         for hid in HOTKEY_IDS.values():
             _user32.UnregisterHotKey(int(self.winId()), hid)
         self.popup.hide()

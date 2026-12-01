@@ -1,0 +1,215 @@
+"""현황판: 매니저가 이 PC 안에서만 여는 작은 웹 페이지 (ISSUE-030 ①).
+
+- 주소: http://127.0.0.1:<포트>/?t=<열쇠>. 127.0.0.1 에만 열려 밖(다른 PC)에서는 못 들어온다.
+- 열쇠(token)는 매니저를 켤 때마다 새로 만든다. 열쇠 없는 요청, Host·Origin 이 이 주소가 아닌 요청은 거절
+  (다른 웹사이트가 몰래 단추를 누르게 하는 것 막기).
+- 화면 데이터는 매니저(화면 스레드)가 몇 초마다 set_state 로 넣어 두고, 서버 스레드는 그것만 내준다.
+- 단추는 서버가 직접 하지 않고 actions 대기열에 넣는다. 매니저가 화면 스레드에서 꺼내 처리한다.
+  메시지를 실제로 보내는 일(추천 실행)은 매니저 창에서 한 번 더 확인을 받는다.
+"""
+from __future__ import annotations
+
+import json
+import queue
+import secrets
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+ACTIONS = ("focus", "open", "recommend")
+MAX_BODY = 4096
+
+
+class DashboardServer:
+    def __init__(self, port: int = 8765):
+        self.token = secrets.token_urlsafe(16)
+        self.actions: queue.Queue[dict] = queue.Queue()
+        self._state = b"{}"
+        self._lock = threading.Lock()
+        self._httpd: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self.port = port
+
+    # ───── 매니저 쪽에서 부르는 것 ─────
+    def start(self) -> None:
+        handler = _make_handler(self)
+        try:
+            self._httpd = ThreadingHTTPServer(("127.0.0.1", self.port), handler)
+        except OSError:   # 포트를 다른 프로그램이 쓰면 빈 포트로
+            self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.port = self._httpd.server_address[1]
+        self._thread = threading.Thread(target=self._httpd.serve_forever, name="dashboard", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        if self._httpd:
+            self._httpd.shutdown()
+            self._httpd.server_close()
+            self._httpd = None
+
+    @property
+    def running(self) -> bool:
+        return self._httpd is not None
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/?t={self.token}"
+
+    def set_state(self, state: dict) -> None:
+        data = json.dumps(state, ensure_ascii=False).encode("utf-8")
+        with self._lock:
+            self._state = data
+
+    def state_bytes(self) -> bytes:
+        with self._lock:
+            return self._state
+
+
+def _make_handler(server: DashboardServer):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):   # pythonw 에서는 콘솔이 없으니 조용히
+            pass
+
+        def _allowed(self) -> bool:
+            host_ok = self.headers.get("Host", "") in (f"127.0.0.1:{server.port}", f"localhost:{server.port}")
+            token = parse_qs(urlparse(self.path).query).get("t", [""])[0]
+            return host_ok and secrets.compare_digest(token, server.token)
+
+        def _send(self, code: int, body: bytes, kind: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if not self._allowed():
+                return self._send(403, "열쇠가 맞지 않습니다. 매니저에서 '현황판 열기'로 다시 여세요.".encode("utf-8"),
+                                  "text/plain; charset=utf-8")
+            path = urlparse(self.path).path
+            if path == "/":
+                return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
+            if path == "/api/state":
+                return self._send(200, server.state_bytes(), "application/json; charset=utf-8")
+            return self._send(404, b"not found", "text/plain")
+
+        def do_POST(self):
+            origin = self.headers.get("Origin")
+            if (not self._allowed() or urlparse(self.path).path != "/api/action"
+                    or (origin and origin not in (f"http://127.0.0.1:{server.port}", f"http://localhost:{server.port}"))):
+                return self._send(403, b'{"ok":false}', "application/json")
+            try:
+                length = min(int(self.headers.get("Content-Length", "0")), MAX_BODY)
+                data = json.loads(self.rfile.read(length) or b"{}")
+            except (ValueError, OSError):
+                return self._send(400, b'{"ok":false}', "application/json")
+            if not isinstance(data, dict) or data.get("action") not in ACTIONS:
+                return self._send(400, b'{"ok":false}', "application/json")
+            server.actions.put({"action": data["action"], "key": str(data.get("key") or ""),
+                                "hwnd": int(data.get("hwnd") or 0)})
+            return self._send(200, b'{"ok":true}', "application/json")
+
+    return Handler
+
+
+PAGE = r"""<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>현황판</title>
+<style>
+:root{--bg:#14181f;--card:#1e2430;--line:#323b4b;--text:#e8ecf2;--dim:#8a95a8;--ask:#ffd166;--run:#7cc4ff;--ok:#8be28b;--wait:#b8a3ff;--bad:#ff8a8a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Malgun Gothic",system-ui,sans-serif}
+header{display:flex;align-items:baseline;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line)}
+header h1{font-size:18px;margin:0}header .dim{color:var(--dim);font-size:12px}
+main{padding:14px 20px}
+#todo{background:#262013;border:1px solid #5c4a1c;border-radius:8px;padding:10px 14px;margin-bottom:16px}
+#todo h2{font-size:15px;margin:0 0 6px;color:var(--ask)}#todo ul{margin:0;padding-left:18px}#todo li{margin:3px 0}
+#todo .none{color:var(--dim)}
+.groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.group h2{font-size:15px;margin:0 0 8px;color:var(--dim);font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--line);border-radius:6px;padding:8px 10px;margin-bottom:8px}
+.card.ask{border-left-color:var(--ask)}.card.run{border-left-color:var(--run)}.card.done{border-left-color:var(--ok)}
+.card.wait{border-left-color:var(--wait)}.card.closed{opacity:.55}
+.top{display:flex;justify-content:space-between;gap:8px}.name{font-weight:700}.worker{color:var(--run);font-size:12px}
+.badge{font-size:12px;padding:1px 6px;border-radius:9px;background:#2c3444;white-space:nowrap}
+.line{color:var(--dim);font-size:12px;margin-top:3px;word-break:break-all}
+.last{font-size:12px;margin-top:4px;color:#c9d1dc;max-height:3.2em;overflow:hidden}
+.btns{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}
+button{background:#2c3444;color:var(--text);border:1px solid #46526a;border-radius:4px;padding:2px 8px;font:inherit;font-size:12px;cursor:pointer}
+button:hover{background:#3a4559}button.go{border-color:var(--run);color:var(--run)}
+#err{color:var(--bad);font-size:12px}
+</style></head><body>
+<header><h1>현황판</h1><span class="dim" id="updated"></span><span id="err"></span>
+<span class="dim" style="margin-left:auto">F11 = 전체 화면 · 이 PC 안에서만 열림</span></header>
+<main><section id="todo"><h2>내가 할 일</h2><ul id="todolist"></ul></section><section class="groups" id="groups"></section></main>
+<script>
+const token = new URLSearchParams(location.search).get("t") || "";
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+async function act(action, key, hwnd) {
+  try {
+    const r = await fetch("/api/action?t=" + encodeURIComponent(token), {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({action, key, hwnd})});
+    if (!r.ok) throw new Error(r.status);
+    setTimeout(load, 800);
+  } catch (e) { document.getElementById("err").textContent = "단추를 보내지 못했습니다: " + e.message; }
+}
+function cls(c) {
+  if (!c.open) return "closed";
+  if (c.status === "내 답 필요" || c.rec === "look") return "ask";
+  if (c.status === "답하는 중" || c.status === "보낸 뒤 대기") return "run";
+  if (c.rec === "wait" || c.pause) return "wait";
+  return "done";
+}
+function card(c) {
+  const d = el("div", "card " + cls(c));
+  const top = el("div", "top"); const left = el("div");
+  left.append(el("span", "name", c.name));
+  if (c.worker) left.append(el("span", "worker", "  " + c.worker));
+  top.append(left);
+  top.append(el("span", "badge", c.open ? (c.status || "열림") : "닫힘"));
+  d.append(top);
+  if (c.pause) d.append(el("div", "line", "⏸ " + c.pause));
+  if (c.repo) d.append(el("div", "line", "📒 " + c.repo));
+  if (c.rec_label) d.append(el("div", "line", "→ " + c.rec_label + (c.rec_reason ? " (" + c.rec_reason + ")" : "")));
+  if (c.last) d.append(el("div", "last", c.last));
+  const b = el("div", "btns");
+  if (c.open) { const x = el("button", "", "창 앞으로"); x.onclick = () => act("focus", c.key, c.hwnd); b.append(x); }
+  else { const x = el("button", "", "열기"); x.onclick = () => act("open", c.key, 0); b.append(x); }
+  if (c.open && (c.rec === "continue" || c.rec === "new")) {
+    const x = el("button", "go", "추천 실행: " + c.rec_label); x.title = "매니저 창에서 한 번 더 확인한 뒤 보냅니다";
+    x.onclick = () => act("recommend", c.key, c.hwnd); b.append(x);
+  }
+  d.append(b);
+  return d;
+}
+function render(s) {
+  document.getElementById("updated").textContent = "갱신 " + (s.updated || "");
+  document.getElementById("err").textContent = "";
+  const ul = document.getElementById("todolist"); ul.replaceChildren();
+  if (!s.todo || !s.todo.length) ul.append(el("li", "none", "지금은 없습니다."));
+  for (const t of s.todo || []) {
+    const li = el("li", "", t.text + " ");
+    if (t.hwnd) { const x = el("button", "", "창 앞으로"); x.onclick = () => act("focus", t.key, t.hwnd); li.append(x); }
+    ul.append(li);
+  }
+  const g = document.getElementById("groups"); g.replaceChildren();
+  for (const grp of s.groups || []) {
+    if (!grp.cards.length) continue;
+    const sec = el("div", "group"); sec.append(el("h2", "", grp.name + " · " + grp.cards.length));
+    for (const c of grp.cards) sec.append(card(c));
+    g.append(sec);
+  }
+}
+async function load() {
+  if (document.hidden) return;
+  try {
+    const r = await fetch("/api/state?t=" + encodeURIComponent(token), {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    render(await r.json());
+  } catch (e) { document.getElementById("err").textContent = "매니저와 연결이 끊겼습니다(매니저가 꺼졌나요?)"; }
+}
+load(); setInterval(load, 3000); document.addEventListener("visibilitychange", load);
+</script></body></html>
+"""

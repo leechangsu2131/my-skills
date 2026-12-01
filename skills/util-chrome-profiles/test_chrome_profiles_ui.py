@@ -1292,6 +1292,40 @@ def test_rename_current_chat_to_my_title(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_dashboard_state_cards_todo_and_actions(qapp, tmp_path, monkeypatch):
+    """현황판: 그룹별 카드·내가 할 일, 단추는 매니저가 화면 스레드에서 처리(ISSUE-030 ①)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.move_profiles_to_group(["Profile 1", "Profile 2"], "깃허브")
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1"}}
+        mgr.replies = {701: {"status": "내 답 필요", "chat": {"messages": [
+            {"who": "나", "text": "해 줘"}, {"who": "Claude", "text": "A 와 B 중 어느 쪽으로 할까요?"}]}}}
+        mgr.cfg["worker_names"] = {"acct:a@example.com": "claude-web-163"}
+        state = mgr.dashboard_state()
+        groups = {g["name"]: g["cards"] for g in state["groups"]}
+        card1, card2 = groups["깃허브"]
+        assert card1["worker"] == "claude-web-163" and card1["open"] and card1["hwnd"] == 701
+        assert card1["status"] == "내 답 필요" and card1["rec"] == "look"
+        assert "어느 쪽으로" in card1["last"]
+        assert card2["key"] == "Profile 2" and not card2["open"]
+        assert state["todo"][0]["text"].startswith("❓ claude-web-163")
+        json.dumps(state)   # 그대로 JSON 으로 보낼 수 있어야 함
+
+        mgr.dashboard = cp.dashboard.DashboardServer(port=0)   # 서버는 띄우지 않고 대기열만 씀
+        focused, opened = [], []
+        monkeypatch.setattr(cp, "activate", lambda hwnd: focused.append(hwnd))
+        monkeypatch.setattr(mgr, "open_profiles", lambda keys: opened.append(keys))
+        mgr.dashboard.actions.put({"action": "focus", "key": "Profile 1", "hwnd": 701})
+        mgr.dashboard.actions.put({"action": "focus", "key": "Profile 1", "hwnd": 999})   # 없는 창은 무시
+        mgr.dashboard.actions.put({"action": "open", "key": "Profile 2", "hwnd": 0})
+        mgr.dashboard.actions.put({"action": "open", "key": "없는 프로필", "hwnd": 0})
+        mgr.handle_dashboard_actions()
+        assert focused == [701] and opened == [["Profile 2"]]
+    finally:
+        mgr.dashboard = None
+        mgr.close()
+
+
 def _group_of(mgr, key):
     for it in mgr.profile_items():
         if it.data(0, cp.ROLE) == key:

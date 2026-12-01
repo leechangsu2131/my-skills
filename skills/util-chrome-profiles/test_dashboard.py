@@ -1,0 +1,56 @@
+import http.client
+import json
+
+import pytest
+
+import dashboard
+
+
+@pytest.fixture
+def server():
+    srv = dashboard.DashboardServer(port=0)   # 빈 포트
+    srv.start()
+    yield srv
+    srv.stop()
+
+
+def _request(srv, method, path, body=None, headers=None):
+    conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+    conn.request(method, path, body=body, headers=headers or {})
+    resp = conn.getresponse()
+    data = resp.read()
+    conn.close()
+    return resp.status, data
+
+
+def test_page_and_state_need_token(server):
+    server.set_state({"updated": "10:00:00", "groups": [], "todo": []})
+    assert _request(server, "GET", "/")[0] == 403
+    assert _request(server, "GET", "/api/state?t=wrong")[0] == 403
+    status, body = _request(server, "GET", f"/?t={server.token}")
+    assert status == 200 and "현황판".encode("utf-8") in body
+    status, body = _request(server, "GET", f"/api/state?t={server.token}")
+    assert status == 200 and json.loads(body)["updated"] == "10:00:00"
+
+
+def test_other_host_is_refused(server):
+    # DNS rebinding 처럼 다른 이름으로 들어오는 요청은 열쇠가 맞아도 거절
+    assert _request(server, "GET", f"/api/state?t={server.token}", headers={"Host": "evil.example"})[0] == 403
+
+
+def test_action_is_queued_only_from_same_origin(server):
+    path = f"/api/action?t={server.token}"
+    body = json.dumps({"action": "focus", "key": "Profile 1", "hwnd": 701})
+    status, _ = _request(server, "POST", path, body, {"Content-Type": "application/json",
+                                                      "Origin": "https://evil.example"})
+    assert status == 403 and server.actions.empty()
+    status, _ = _request(server, "POST", path, json.dumps({"action": "rm -rf"}), {"Content-Type": "application/json"})
+    assert status == 400 and server.actions.empty()
+    status, _ = _request(server, "POST", path, body, {"Content-Type": "application/json",
+                                                      "Origin": f"http://127.0.0.1:{server.port}"})
+    assert status == 200
+    assert server.actions.get_nowait() == {"action": "focus", "key": "Profile 1", "hwnd": 701}
+
+
+def test_url_contains_token(server):
+    assert server.url == f"http://127.0.0.1:{server.port}/?t={server.token}"

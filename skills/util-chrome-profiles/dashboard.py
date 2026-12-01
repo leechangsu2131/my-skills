@@ -26,6 +26,7 @@ class DashboardServer:
         self.token = secrets.token_urlsafe(16)
         self.actions: queue.Queue[dict] = queue.Queue()
         self._state = b"{}"
+        self._chats: dict[int, bytes] = {}   # hwnd → 그 창에서 읽은 최근 대화(카드를 펼칠 때만 받아 감)
         self._lock = threading.Lock()
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -65,6 +66,15 @@ class DashboardServer:
         with self._lock:
             return self._state
 
+    def set_chats(self, chats: dict[int, dict]) -> None:
+        data = {int(h): json.dumps(c, ensure_ascii=False).encode("utf-8") for h, c in chats.items()}
+        with self._lock:
+            self._chats = data
+
+    def chat_bytes(self, hwnd: int) -> bytes | None:
+        with self._lock:
+            return self._chats.get(hwnd)
+
 
 def _make_handler(server: DashboardServer):
     class Handler(BaseHTTPRequestHandler):
@@ -96,6 +106,13 @@ def _make_handler(server: DashboardServer):
                 return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
             if path == "/api/state":
                 return self._send(200, server.state_bytes(), "application/json; charset=utf-8")
+            if path == "/api/chat":
+                try:
+                    hwnd = int(parse_qs(urlparse(self.path).query).get("hwnd", ["0"])[0])
+                except ValueError:
+                    hwnd = 0
+                body = server.chat_bytes(hwnd) or b'{"messages":[]}'
+                return self._send(200, body, "application/json; charset=utf-8")
             return self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
@@ -146,6 +163,12 @@ main{padding:14px 20px}
 .badge{font-size:12px;padding:1px 6px;border-radius:9px;background:#2c3444;white-space:nowrap}
 .chat{display:flex;align-items:center;gap:6px;margin-top:4px}.chat-title{font-size:13px;color:#f0f2f5;word-break:break-all}
 button.edit{padding:0 6px;font-size:12px}
+.card.clickable{cursor:pointer}.card.clickable:hover{border-color:#4a5870}
+.card.expanded{border-color:#6b7d99;box-shadow:0 0 0 1px #6b7d99}
+.convo{margin-top:8px;max-height:60vh;overflow:auto;border-top:1px solid var(--line);padding-top:6px;cursor:auto}
+.msg{border-radius:6px;padding:6px 8px;margin:6px 0}.msg.me{background:#232b3a;margin-left:24px}.msg.ai{background:#1a2a24}
+.msg .who{font-size:11px;color:var(--dim);margin-bottom:2px}.msg .text{white-space:pre-wrap;word-break:break-word;font-size:13px}
+.hint{color:var(--dim);font-size:11px;margin-top:4px}
 .line{color:var(--dim);font-size:12px;margin-top:3px;word-break:break-all}
 .last{font-size:12px;margin-top:4px;color:#c9d1dc;max-height:3.2em;overflow:hidden}
 .btns{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}
@@ -158,6 +181,9 @@ button:hover{background:#3a4559}button.go{border-color:var(--run);color:var(--ru
 <main><section id="todo"><h2>내가 할 일</h2><ul id="todolist"></ul></section><section class="groups" id="groups"></section></main>
 <script>
 const token = new URLSearchParams(location.search).get("t") || "";
+const expanded = new Set();   // 펼친 카드(창 번호)
+const chatCache = {};         // 창 번호 → 받아 온 대화(JSON 글)
+let lastState = null;
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 async function act(action, key, hwnd, title) {
   try {
@@ -219,9 +245,62 @@ function card(c) {
     x.onclick = () => act("recommend", c.key, c.hwnd); b.append(x);
   }
   d.append(b);
+  if (c.open && c.hwnd) {   // 카드를 누르면 최근 대화 전체를 펼친다
+    d.classList.add("clickable");
+    d.onclick = (ev) => { if (!ev.target.closest("button") && !ev.target.closest(".convo")) toggle(c.hwnd); };
+    if (expanded.has(c.hwnd)) {
+      d.classList.add("expanded");
+      const p = el("div", "convo"); p.dataset.hwnd = c.hwnd;
+      fillConvo(p, chatCache[c.hwnd]);
+      d.append(p);
+    } else {
+      d.append(el("div", "hint", "▾ 눌러서 최근 대화 펼치기"));
+    }
+  }
   return d;
 }
+function toggle(hwnd) {
+  if (expanded.has(hwnd)) expanded.delete(hwnd); else expanded.add(hwnd);
+  if (lastState) render(lastState);
+  if (expanded.has(hwnd)) {
+    const p = document.querySelector('.convo[data-hwnd="' + hwnd + '"]');
+    if (p) p.scrollTop = p.scrollHeight;   // 펼치면 가장 최근 메시지부터
+    loadChat(hwnd);
+  }
+}
+function fillConvo(p, text, scroll) {
+  p.replaceChildren();
+  if (!text) { p.append(el("div", "hint", "불러오는 중…")); return; }
+  const msgs = (JSON.parse(text).messages) || [];
+  if (!msgs.length) p.append(el("div", "hint", "아직 읽은 대화가 없습니다(매니저가 20초마다 읽어요)."));
+  for (const m of msgs) {
+    const me = m.who === "나";
+    const b = el("div", "msg " + (me ? "me" : "ai"));
+    b.append(el("div", "who", (me ? "나" : "Claude") + (m.when ? " · " + m.when : "")));
+    b.append(el("div", "text", m.text || ""));
+    p.append(b);
+  }
+  p.scrollTop = scroll == null ? p.scrollHeight : scroll;   // 처음 펼치면 맨 아래(가장 최근)
+}
+async function loadChat(hwnd) {
+  try {
+    const r = await fetch("/api/chat?t=" + encodeURIComponent(token) + "&hwnd=" + hwnd, {cache: "no-store"});
+    const text = await r.text();
+    if (chatCache[hwnd] === text) return;   // 바뀐 게 없으면 그대로(읽던 위치 유지)
+    const p = document.querySelector('.convo[data-hwnd="' + hwnd + '"]');
+    const atBottom = p && p.scrollHeight - p.scrollTop - p.clientHeight < 30;
+    chatCache[hwnd] = text;
+    if (p) fillConvo(p, text, atBottom || !p.childElementCount ? null : p.scrollTop);
+  } catch (e) { /* 다음 갱신 때 다시 */ }
+}
 function render(s) {
+  lastState = s;
+  const scrolls = {};   // 다시 그려도 펼친 대화의 읽던 위치 유지
+  document.querySelectorAll(".convo").forEach(p => { scrolls[p.dataset.hwnd] = p.scrollTop; });
+  renderInner(s);
+  document.querySelectorAll(".convo").forEach(p => { if (p.dataset.hwnd in scrolls) p.scrollTop = scrolls[p.dataset.hwnd]; });
+}
+function renderInner(s) {
   document.getElementById("updated").textContent = "갱신 " + (s.updated || "");
   document.getElementById("err").textContent = "";
   const ul = document.getElementById("todolist"); ul.replaceChildren();
@@ -245,6 +324,7 @@ async function load() {
     const r = await fetch("/api/state?t=" + encodeURIComponent(token), {cache: "no-store"});
     if (!r.ok) throw new Error(r.status);
     render(await r.json());
+    for (const h of expanded) loadChat(h);
   } catch (e) { document.getElementById("err").textContent = "매니저와 연결이 끊겼습니다(매니저가 꺼졌나요?)"; }
 }
 load(); setInterval(load, 3000); document.addEventListener("visibilitychange", load);

@@ -12,8 +12,8 @@
   const CHECK_INTERVAL_MS = 15000;    // 15초마다 본다
   const RETRY_GAP_MS = 60000;         // 눌렀는데도 시간이 안 늘면 1분 뒤에 다시
   const MAX_ATTEMPTS = 3;             // 한 번 낮아진 동안 최대 3번까지만
-  const STORAGE_KEY = 'sessionKeeperEnabled';
-  const BADGE_ID = 'neis-session-keeper';
+  const NEIS_CONFIG = { storageKey: 'sessionKeeperEnabled', badgeId: 'neis-session-keeper', labelPrefix: '' };
+  const BUSINESS_PORTAL_CONFIG = { storageKey: 'businessPortalSessionKeeperEnabled', badgeId: 'business-portal-session-keeper', labelPrefix: '업무포털 ' };
   // 지난 시각·날짜가 든 글, 휴가·근무의 '남은 시간'은 로그인 타이머가 아니다
   const NOT_A_TIMER = /마지막|최근|연가|연차|휴가|병가|근무|출장|연수|수업|\d{4}\s*[-./년]\s*\d{1,2}\s*[-./월]/;
   const KEYWORDS = /남은|잔여|로그아웃|세션|로그인\s*시간|접속\s*시간/;
@@ -95,10 +95,17 @@
 
   function pad(n) { return String(n).padStart(2, '0'); }
   function clock(ms) { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
-  function badgeText(enabled, status, lastExtendedAt) {
-    if (!enabled) return '🔒 ' + STATUS_TEXT.off;
-    const base = (status === 'waiting' ? '🟢 ' : '🟡 ') + (STATUS_TEXT[status] || STATUS_TEXT.waiting);
+  function badgeText(enabled, status, lastExtendedAt, config = NEIS_CONFIG) {
+    if (!enabled) return '🔒 ' + config.labelPrefix + STATUS_TEXT.off;
+    const base = (status === 'waiting' ? '🟢 ' : '🟡 ') + config.labelPrefix + (STATUS_TEXT[status] || STATUS_TEXT.waiting);
     return lastExtendedAt ? `${base} · 마지막 연장 ${clock(lastExtendedAt)}` : base;
+  }
+
+  function hostConfig(hostname) {
+    const host = String(hostname || '').toLowerCase();
+    if (host === 'gbe.eduptl.kr') return BUSINESS_PORTAL_CONFIG;
+    if (host.endsWith('.neis.go.kr')) return NEIS_CONFIG;
+    return null;
   }
 
   // ──────── 화면(브라우저에서만) ────────
@@ -108,7 +115,7 @@
 
   function shortTexts(doc, isVisible = realVisible) {
     return Array.from(doc.querySelectorAll('span,div,strong,em,b,p,label,li,td,th,a'))
-      .filter(el => el.id !== BADGE_ID && isVisible(el))   // 우리 표시와 숨은 글(닫힌 팝업 등)은 읽지 않는다
+      .filter(el => el.id !== NEIS_CONFIG.badgeId && el.id !== BUSINESS_PORTAL_CONFIG.badgeId && isVisible(el))   // 우리 표시와 숨은 글(닫힌 팝업 등)은 읽지 않는다
       .map(el => el.textContent || '').filter(t => t.length > 0 && t.length <= 40);
   }
 
@@ -124,15 +131,15 @@
     };
   }
 
-  function start() {
+  function start(config) {
     let enabled = true;
     let state = { attempts: 0, lastClickAt: 0, lastExtendedAt: 0 };
     let status = 'waiting';
     const badge = document.createElement('div');
-    badge.id = BADGE_ID;
+    badge.id = config.badgeId;
     badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483000;padding:3px 8px;border-radius:10px;background:rgba(0,0,0,.65);color:#fff;font:12px/1.4 sans-serif;cursor:pointer;user-select:none';
     badge.title = '누르면 자동 연장을 끄고 켭니다';
-    const paint = () => { badge.textContent = badgeText(enabled, status, state.lastExtendedAt); };
+    const paint = () => { badge.textContent = badgeText(enabled, status, state.lastExtendedAt, config); };
     let timer = null;
     const attached = () => {   // 확장을 끄거나 다시 불러오면 옛 탭에서는 chrome.runtime.id 가 없어진다
       try { return Boolean(chrome.runtime && chrome.runtime.id); } catch (e) { return false; }
@@ -155,16 +162,16 @@
     };
     badge.addEventListener('click', () => {
       enabled = !enabled;
-      try { chrome.storage.local.set({ [STORAGE_KEY]: enabled }); } catch (e) { /* 저장 못 해도 이번 화면은 바뀜 */ }
+      try { chrome.storage.local.set({ [config.storageKey]: enabled }); } catch (e) { /* 저장 못 해도 이번 화면은 바뀜 */ }
       tick();
     });
     try {
-      chrome.storage.local.get(STORAGE_KEY, v => { if (v && v[STORAGE_KEY] === false) enabled = false; tick(); });
+      chrome.storage.local.get(config.storageKey, v => { if (v && v[config.storageKey] === false) enabled = false; tick(); });
     } catch (e) { /* 저장소가 없으면 기본(켜짐) */ }
     try {
       chrome.storage.onChanged.addListener((changes, area) => {
-        if (area !== 'local' || !changes[STORAGE_KEY]) return;
-        const next = changes[STORAGE_KEY].newValue !== false;
+        if (area !== 'local' || !changes[config.storageKey]) return;
+        const next = changes[config.storageKey].newValue !== false;
         if (next === enabled) return;   // 이 탭에서 누른 것은 이미 반영함
         enabled = next;
         tick();
@@ -175,7 +182,10 @@
     timer = setInterval(tick, CHECK_INTERVAL_MS);
   }
 
-  const api = { parseRemainingSeconds, findRemainingSeconds, pickExtendButton, nextStep, badgeText, shortTexts, buttonCandidates, THRESHOLD_SECONDS, RETRY_GAP_MS, MAX_ATTEMPTS };
+  const api = { parseRemainingSeconds, findRemainingSeconds, pickExtendButton, nextStep, badgeText, hostConfig, shortTexts, buttonCandidates, THRESHOLD_SECONDS, RETRY_GAP_MS, MAX_ATTEMPTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else if (typeof document !== 'undefined' && window.top === window) start();   // 맨 위 화면에서만(안쪽 틀은 확인 필요)
+  else if (typeof document !== 'undefined' && window.top === window) {
+    const config = hostConfig(location.hostname);
+    if (config) start(config);   // 허용한 NEIS·업무포털의 맨 위 화면에서만(안쪽 틀은 확인 필요)
+  }
 })();

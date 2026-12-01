@@ -10,7 +10,7 @@
     "128": "icons/icon128.png"
   },
   "permissions": ["activeTab", "scripting", "storage"],
-  "host_permissions": ["https://*.neis.go.kr/*"],
+  "host_permissions": ["https://*.neis.go.kr/*", "https://gbe.eduptl.kr/*", "https://klef.gbe.kr/*"],
   "background": {
     "service_worker": "background.js"
   },
@@ -33,6 +33,11 @@
     },
     {
       "matches": ["https://gbe.eduptl.kr/*"],
+      "js": ["session-keeper.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://klef.gbe.kr/*"],
       "js": ["session-keeper.js"],
       "run_at": "document_idle"
     }

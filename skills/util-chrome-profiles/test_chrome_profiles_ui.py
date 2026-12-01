@@ -1321,6 +1321,23 @@ def test_dashboard_state_cards_todo_and_actions(qapp, tmp_path, monkeypatch):
         mgr.dashboard.actions.put({"action": "open", "key": "없는 프로필", "hwnd": 0})
         mgr.handle_dashboard_actions()
         assert focused == [701] and opened == [["Profile 2"]]
+
+        # 대화 제목: 대화 창이면 카드에 보이고, 현황판에서 고치면 claude.ai·대화 목록에도 적용(ISSUE-036)
+        chat = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        mgr.windows[701]["chat_url"] = chat
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: "옛 대화 이름 - Claude - Chrome")
+        monkeypatch.setattr(cp, "page_url", lambda hwnd: chat)
+        mgr.cfg["account_chat_lists"] = {"acct:a@example.com": [{"id": "1", "name": "수업", "items": [
+            {"title": "옛 대화 이름", "url": chat, "project": "p"}]}]}
+        card = {g["name"]: g["cards"] for g in mgr.dashboard_state()["groups"]}["깃허브"][0]
+        assert card["is_chat"] and card["chat_title"] == "옛 대화 이름"
+        renamed = []
+        monkeypatch.setattr(cp, "rename_claude_chat", lambda hwnd, title: (renamed.append((hwnd, title)) or (True, "")))
+        mgr.dashboard.actions.put({"action": "rename", "key": "Profile 1", "hwnd": 701, "title": "새 대화 이름"})
+        mgr.handle_dashboard_actions()
+        qapp.processEvents()
+        assert renamed == [(701, "새 대화 이름")]
+        assert mgr.cfg["account_chat_lists"]["acct:a@example.com"][0]["items"][0]["title"] == "새 대화 이름"
     finally:
         mgr.dashboard = None
         mgr.close()

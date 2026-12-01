@@ -1,9 +1,11 @@
 """tools/claim_task.py 시험 — 임시 폴더에 가짜 원격 저장소와 작업 폴더를 만들어 git 으로 실제로 돌린다(네트워크 없음)."""
 from __future__ import annotations
 
+import argparse
 import os
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -467,3 +469,104 @@ def test_my_branch_continued_after_partial_merge_is_still_mine(issue_repos):
     assert "이미 w1 가 잡은 일" in r.stdout, r.stdout
     r = claim(b, "--next", "--check", "--name", "w2")
     assert "S8 (teacherlesson-assistant)" not in r.stdout, r.stdout
+
+
+# ───────── --next 의 '서로 검토·합치기' 단계 (tools/pr_queue.py, GitHub 는 가짜) ─────────
+
+sys.path.insert(0, str(TOOL.parent))
+import claim_task as ct  # noqa: E402
+import pr_queue as pq  # noqa: E402
+
+
+def _fake_pr(number, authors, reviewed, now):
+    head = now - timedelta(hours=5)
+    reviews = [pq.Review("rev", "통과", "ok", now - timedelta(hours=4))] if reviewed else []
+    files = [{"filename": "skills/x/ISSUES.md", "status": "modified", "patch": "@@\n+a", "changes": 1}]
+    return pq.Pr(number=number, title="t", branch=f"task/S8-x{number}", draft=False, head_sha="abc", body="", files=files,
+                 authors=set(authors), mergeable=True, ci="success", ci_note="1개 통과", head_time=head, reviews=reviews)
+
+
+@pytest.fixture()
+def peer(monkeypatch):
+    state = {"prs": []}
+    monkeypatch.setattr(pq, "detect_repo", lambda *a, **k: "o/r")
+    monkeypatch.setattr(pq, "GhApi", lambda repo: object())
+    monkeypatch.setattr(pq, "load_open", lambda api, *a, **k: state["prs"])
+    monkeypatch.setattr(ct, "tasks_text", lambda: TASKS)
+    now = datetime.now(timezone.utc)
+
+    def call(name="me", **kw):
+        return ct.peer_step(argparse.Namespace(name=name, no_peer=kw.get("no_peer", False)))
+    return state, call, now
+
+
+def test_peer_step_suggests_review_merge_fix_in_that_order(peer, capsys):
+    state, call, now = peer
+    assert call() is None
+    state["prs"] = [_fake_pr(3, ["bob"], False, now)]
+    assert call() == 0
+    out = capsys.readouterr().out
+    assert "남의 PR #3 검토하기" in out and "--review 3 --name me" in out
+    state["prs"] = [_fake_pr(3, ["bob"], False, now), _fake_pr(4, ["bob"], True, now)]
+    assert call() == 0
+    out = capsys.readouterr().out
+    assert "PR #4 합치기" in out and "--merge 4 --name me" in out        # 합칠 수 있는 것이 검토보다 먼저
+    mine = _fake_pr(5, ["me"], False, now)
+    mine.mergeable = False
+    state["prs"].append(mine)
+    call()
+    assert "내 PR #5 고치기" in capsys.readouterr().out
+
+
+def test_peer_step_never_suggests_my_own_pr_for_review_or_merge(peer):
+    state, call, now = peer
+    state["prs"] = [_fake_pr(3, ["me"], False, now), _fake_pr(4, ["me"], True, now)]
+    assert call() is None
+
+
+def test_peer_step_skipped_by_flag_missing_name_or_github_error(peer, monkeypatch, capsys):
+    state, call, now = peer
+    state["prs"] = [_fake_pr(3, ["bob"], False, now)]
+    assert call(no_peer=True) is None
+    assert call(name=None) is None
+
+    def boom(api, *a, **k):
+        raise pq.ApiError("gh 를 못 찾았어요")
+    monkeypatch.setattr(pq, "load_open", boom)
+    assert call() is None
+    assert "건너뛰어요" in capsys.readouterr().out
+
+
+def test_peer_step_skipped_when_origin_is_not_github(peer, monkeypatch):
+    state, call, now = peer
+    state["prs"] = [_fake_pr(3, ["bob"], False, now)]
+    monkeypatch.setattr(pq, "detect_repo", lambda *a, **k: None)
+    assert call() is None
+
+
+def _ns(name):
+    return argparse.Namespace(name=name, grade="R", stale_hours=2.0, check=False, desc=None, no_peer=False, number=None, skill=None)
+
+
+def test_next_does_peer_work_before_new_task_but_after_my_own(repos, peer, monkeypatch, capsys):
+    state, call, now = peer
+    monkeypatch.chdir(repos["a"])
+    ct.remote_task_heads.cache_clear()
+    state["prs"] = [_fake_pr(3, ["bob"], False, now)]
+    ct.git("fetch", "--quiet", "--prune", "origin")
+    # 내 일이 없으면 검토가 먼저 — 새 일(T98 등)을 잡지 않는다
+    assert ct.run_next(_ns("bizcoder-1")) == 0
+    assert "검토하기" in capsys.readouterr().out
+    assert "task/" not in g(repos["a"], "ls-remote", "--heads", "origin")
+    # 내가 하던 일이 있으면 그것이 먼저 — 검토 단계를 부르지 않는다
+    assert claim(repos["a"], "T77", "write-lock", "--name", "bizcoder-1").returncode == 0
+    ct.remote_task_heads.cache_clear()
+    monkeypatch.setattr(ct, "peer_step", lambda a: (_ for _ in ()).throw(AssertionError("내 일이 먼저")))
+    assert ct.run_next(_ns("bizcoder-1")) == 0
+    assert "이미 bizcoder-1 가 잡은 일" in capsys.readouterr().out
+
+
+def test_next_accepts_no_peer_flag_and_goes_on(repos):
+    r = claim(repos["a"], "--next", "--check", "--no-peer", "--name", "bizcoder-1")
+    assert r.returncode == 0, r.stdout
+    assert "다음 일" in r.stdout

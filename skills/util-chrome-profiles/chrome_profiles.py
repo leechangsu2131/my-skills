@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -741,6 +742,32 @@ def pick_project_chat(hwnd: int, which: str = "bottom", wait: float = 10.0):
         dismiss_popups(hwnd)
         time.sleep(0.5)
     return None
+
+
+def collect_project_chat_links(hwnd: int) -> list[tuple[str, str]]:
+    """프로젝트 페이지에서 화면에 보이는 대화의 (제목, URL) 목록을 읽는다."""
+    auto, client = _uia()
+    doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
+    if not doc:
+        return []
+    found = doc.FindAll(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.HyperlinkControl))
+    out, seen = [], set()
+    for i in range(found.Length if found else 0):
+        control = auto.Control.CreateControlFromElement(found.GetElement(i))
+        try:
+            value = control.GetValuePattern().Value or ""
+        except Exception:
+            continue
+        if "/chat/" not in value or control.BoundingRectangle.height() <= 0 or _in_navigation(control):
+            continue
+        url = value if "://" in value else "https://" + value.lstrip("/")
+        title = " ".join((control.Name or "").split())
+        if title and url not in seen:
+            seen.add(url)
+            out.append((title, url))
+    return out
 
 
 def collect_project_links(hwnd: int) -> list[tuple[str, str]]:
@@ -2397,6 +2424,190 @@ class ProjectIdsDialog(QDialog):
             self.reload()
 
 
+class AccountChatListsDialog(QDialog):
+    """계정마다 주제 목록을 만들고, 직접 적거나 열린 Claude 프로젝트 대화를 담는다."""
+
+    def __init__(self, mgr: "Manager", key: str):
+        super().__init__(mgr)
+        self.mgr = mgr
+        self.key = key
+        self.sid = mgr.sid(key)
+        self.setWindowTitle("계정별 대화 목록")
+        self.resize(700, 440)
+        self.lists = []
+        for entry in mgr.cfg.get("account_chat_lists", {}).get(self.sid, []):
+            if not isinstance(entry, dict):
+                continue
+            self.lists.append({
+                "id": str(entry.get("id") or uuid.uuid4().hex),
+                "name": str(entry.get("name") or "새 목록"),
+                "items": [dict(item) for item in entry.get("items", []) if isinstance(item, dict)],
+            })
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"계정: {mgr.work_label(key)}\n목록을 여러 개 만들고, 대화 제목을 직접 적거나 열린 프로젝트에서 가져옵니다."))
+        list_row = QHBoxLayout()
+        self.list_combo = QComboBox()
+        self.list_combo.currentIndexChanged.connect(self.reload_items)
+        add_list = QPushButton("목록 추가")
+        add_list.clicked.connect(self.add_list)
+        rename_list = QPushButton("목록 이름 바꾸기")
+        rename_list.clicked.connect(self.rename_list)
+        remove_list = QPushButton("목록 삭제")
+        remove_list.clicked.connect(self.remove_list)
+        list_row.addWidget(self.list_combo, 1)
+        list_row.addWidget(add_list)
+        list_row.addWidget(rename_list)
+        list_row.addWidget(remove_list)
+        layout.addLayout(list_row)
+
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["대화 이름", "프로젝트"])
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setColumnWidth(0, 400)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.table, 1)
+
+        item_row = QHBoxLayout()
+        add_item = QPushButton("대화 이름 직접 추가")
+        add_item.clicked.connect(self.add_manual_item)
+        import_items = QPushButton("열린 프로젝트에서 대화 가져오기")
+        import_items.setToolTip("이 계정에서 현재 열려 있는 Claude 프로젝트 페이지의 대화 이름과 주소를 읽습니다. 탭·창을 전환하지 않습니다.")
+        import_items.clicked.connect(self.import_project_chats)
+        remove_items = QPushButton("고른 대화 삭제")
+        remove_items.clicked.connect(self.remove_selected_items)
+        item_row.addWidget(add_item)
+        item_row.addWidget(import_items)
+        item_row.addWidget(remove_items)
+        item_row.addStretch()
+        layout.addLayout(item_row)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("저장")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("취소")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.reload_lists()
+
+    def current_list(self) -> dict | None:
+        list_id = self.list_combo.currentData()
+        return next((entry for entry in self.lists if entry["id"] == list_id), None)
+
+    def reload_lists(self, select_id: str | None = None):
+        self.list_combo.blockSignals(True)
+        self.list_combo.clear()
+        for entry in self.lists:
+            self.list_combo.addItem(entry["name"], entry["id"])
+        if select_id:
+            index = self.list_combo.findData(select_id)
+            if index >= 0:
+                self.list_combo.setCurrentIndex(index)
+        self.list_combo.blockSignals(False)
+        self.reload_items()
+
+    def reload_items(self, *_):
+        entry = self.current_list()
+        items = entry["items"] if entry else []
+        self.table.setRowCount(0)
+        for data in items:
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            title_item = QTableWidgetItem(str(data.get("title") or "이름 없음"))
+            title_item.setToolTip(str(data.get("url") or "직접 입력한 대화 이름"))
+            self.table.setItem(row, 0, title_item)
+            self.table.setItem(row, 1, QTableWidgetItem(str(data.get("project") or "직접 입력")))
+
+    def add_list(self):
+        name, ok = QInputDialog.getText(self, "대화 목록 추가", "목록 이름:")
+        name = name.strip()
+        if not ok or not name:
+            return
+        entry = {"id": uuid.uuid4().hex, "name": name, "items": []}
+        self.lists.append(entry)
+        self.reload_lists(entry["id"])
+
+    def rename_list(self):
+        entry = self.current_list()
+        if not entry:
+            return
+        name, ok = QInputDialog.getText(self, "목록 이름 바꾸기", "새 목록 이름:", text=entry["name"])
+        name = name.strip()
+        if ok and name:
+            entry["name"] = name
+            self.reload_lists(entry["id"])
+
+    def remove_list(self):
+        entry = self.current_list()
+        if not entry:
+            return
+        self.lists.remove(entry)
+        self.reload_lists()
+
+    def add_manual_item(self):
+        entry = self.current_list()
+        if not entry:
+            QMessageBox.information(self, "대화 이름 추가", "먼저 대화 목록을 추가하세요.")
+            return
+        title, ok = QInputDialog.getText(self, "대화 이름 직접 추가", "대화 이름 또는 주제:")
+        title = title.strip()
+        if ok and title:
+            entry["items"].append({"title": title, "url": "", "project": "직접 입력"})
+            self.reload_items()
+
+    def import_project_chats(self):
+        entry = self.current_list()
+        if not entry:
+            QMessageBox.information(self, "대화 가져오기", "먼저 대화 목록을 추가하세요.")
+            return
+        project_ids = self.mgr.cfg.get("project_ids", {}).get(self.sid, {})
+        project_by_id = {pid: name for name, pid in project_ids.items()}
+        existing_urls = {item.get("url") for item in entry["items"] if item.get("url")}
+        added = 0
+        project_windows = 0
+        for hwnd, state in list(self.mgr.windows.items()):
+            if state.get("key") != self.key:
+                continue
+            url = page_url(hwnd) or ""
+            pid = extract_project_id(url) if "/project/" in url else None
+            if not pid:
+                continue
+            project_windows += 1
+            project_name = project_by_id.get(pid, "")
+            for title, chat_url in collect_project_chat_links(hwnd):
+                if chat_url in existing_urls:
+                    continue
+                entry["items"].append({"title": title, "url": chat_url, "project": project_name or "열린 프로젝트"})
+                existing_urls.add(chat_url)
+                added += 1
+        self.reload_items()
+        if added:
+            QMessageBox.information(self, "대화 가져오기", f"열린 프로젝트 {project_windows}개에서 대화 {added}개를 가져왔습니다.")
+        else:
+            note = "이 계정의 열린 프로젝트 페이지에서 보이는 대화를 찾지 못했습니다." if project_windows else "이 계정에 열린 Claude 프로젝트 페이지가 없습니다. 프로젝트의 대화 목록을 열고 다시 눌러 보세요."
+            QMessageBox.information(self, "대화 가져오기", note)
+
+    def remove_selected_items(self):
+        entry = self.current_list()
+        if not entry:
+            return
+        rows = sorted({index.row() for index in self.table.selectedIndexes()}, reverse=True)
+        for row in rows:
+            if 0 <= row < len(entry["items"]):
+                del entry["items"][row]
+        self.reload_items()
+
+    def accept(self):
+        store = self.mgr.cfg.setdefault("account_chat_lists", {})
+        if self.lists:
+            store[self.sid] = self.lists
+        else:
+            store.pop(self.sid, None)
+        self.mgr.save()
+        super().accept()
+
+
 class StartupSettingsDialog(QDialog):
     """chrome://settings/onStartup 시작 페이지 및 프로필 테마·배경 설정 도우미."""
 
@@ -2903,6 +3114,7 @@ class BroadcastDialog(QDialog):
 ROLE = Qt.ItemDataRole.UserRole
 NAME_ROLE = Qt.ItemDataRole.UserRole + 1
 TAG_ROLE = Qt.ItemDataRole.UserRole + 2
+FOREIGN_ROLE = Qt.ItemDataRole.UserRole + 3
 DEFAULT_HOTKEYS = {"show": "Ctrl+Alt+T", "toggle": "Ctrl+Alt+S"}
 HOTKEY_IDS = {"show": 0xB001, "toggle": 0xB002}
 WORK_ALERT_COLOR = QColor("#ff6b6b")
@@ -2986,7 +3198,7 @@ class Tree(QTreeWidget):
         self.setColumnWidth(1, 34)
         self.setColumnWidth(2, 180)
         self.setColumnWidth(3, 110)
-        self.setColumnWidth(4, 105)
+        self.setColumnWidth(4, 130)
         self.setColumnWidth(5, 105)
         self.setColumnWidth(WORKER_COL, 170)
         self.header().moveSection(self.header().visualIndex(WORKER_COL), 2)   # 보이는 자리만 '창' 뒤로
@@ -3114,10 +3326,13 @@ class Manager(QMainWindow):
         self.cfg.setdefault("quota_pauses", {})
         for svc in QUOTA_SERVICES:
             self.cfg["quota_pauses"].setdefault(svc, {})
+        self.cfg.setdefault("quota_scores", {})  # 계정별 코덱스 수치(0~100)
+        self.cfg.setdefault("account_chat_lists", {})  # {sid: [{id, name, items: [{title, url, project}]}]}
         self.cfg.setdefault("profile_options", {})  # 계정별 미지원 서비스·모든 탭 보존 설정
         self.key_of_sid = {info["sid"]: key for key, info in self.profile_info.items()}
         self.foreign = {"groups": {}, "start_url": {}, "work": {},
-                        "quota_pauses": {svc: {} for svc in QUOTA_SERVICES}, "profile_options": {}}   # 이 PC 에 없는 계정 설정(지우지 않고 그대로 저장)
+                        "quota_pauses": {svc: {} for svc in QUOTA_SERVICES}, "quota_scores": {},
+                        "profile_options": {}}   # 이 PC 에 없는 계정 설정(지우지 않고 그대로 저장)
         self.cfg_from_file()
         self.popup = Popup()
         self.reply_toast = ReplyToast()
@@ -3443,6 +3658,8 @@ class Manager(QMainWindow):
                     if (folder in self.profiles or folder in memos) and folder not in seen:
                         parent.addChild(self.profile_item(folder))
                         seen.add(folder)
+                for sid in self.foreign["groups"].get(group["name"], []):
+                    parent.addChild(self.foreign_profile_item(sid))
             for folder in self.profiles:  # 새로 생긴 프로필은 미분류로
                 if folder not in seen:
                     self.group_item(UNGROUPED).addChild(self.profile_item(folder))
@@ -3457,8 +3674,26 @@ class Manager(QMainWindow):
         out = []
         for i in range(self.tree.topLevelItemCount()):
             group = self.tree.topLevelItem(i)
-            out += [group.child(j) for j in range(group.childCount())]
+            out += [group.child(j) for j in range(group.childCount())
+                    if group.child(j).data(0, FOREIGN_ROLE) is None]
         return out
+
+    def foreign_profile_item(self, sid: str) -> QTreeWidgetItem:
+        """다른 PC에만 있는 계정의 그룹 소속을 보여 주는 읽기 전용 행."""
+        if sid.startswith("edge:acct:"):
+            account = f"Edge · {sid[len('edge:'):]}"
+        elif sid.startswith("edge:"):
+            account = f"Edge · {sid[len('edge:')]} (계정 확인 필요)"
+        elif sid.startswith("acct:"):
+            account = sid[len("acct:"):]
+        else:
+            account = sid
+        item = QTreeWidgetItem([f"↗ {account} (이 PC에 없음)"])
+        item.setData(0, FOREIGN_ROLE, sid)
+        item.setToolTip(0, "공유 설정에 저장된 다른 PC의 계정입니다. 이 PC에 해당 브라우저 프로필이 없어 열기·자동화할 수 없습니다.")
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        item.setForeground(0, QBrush(QColor("gray")))
+        return item
 
     def after_drop(self):
         for i in reversed(range(self.tree.topLevelItemCount())):
@@ -3595,7 +3830,8 @@ class Manager(QMainWindow):
         result = []
         for item in self.tree.selectedItems():
             children = [item] if item.data(0, ROLE) else [item.child(i) for i in range(item.childCount())]
-            result += [c.data(0, ROLE) for c in children if c.data(0, ROLE) not in result]
+            result += [c.data(0, ROLE) for c in children
+                       if c.data(0, FOREIGN_ROLE) is None and c.data(0, ROLE) not in result]
         return result
 
     # ───── 설정 파일 ↔ 이 PC 키 (다른 PC 와 함께 써도 계정 기준으로 맞게) ─────
@@ -3639,6 +3875,14 @@ class Manager(QMainWindow):
                     self.foreign["quota_pauses"][svc][sid] = value
             local_quota[svc] = svc_local
         self.cfg["quota_pauses"] = local_quota
+        local_scores = {}
+        for sid, value in (self.cfg.get("quota_scores") or {}).items():
+            key = self.local_key(sid)
+            if key:
+                local_scores[key] = value
+            else:
+                self.foreign["quota_scores"][sid] = value
+        self.cfg["quota_scores"] = local_scores
         local_options = {}
         saved_options = self.cfg.get("profile_options")
         if not isinstance(saved_options, dict):
@@ -3673,6 +3917,10 @@ class Manager(QMainWindow):
         out["quota_pauses"] = {
             svc: {**self.foreign["quota_pauses"][svc], **{self.sid(k): v for k, v in self.cfg["quota_pauses"][svc].items()}}
             for svc in QUOTA_SERVICES
+        }
+        out["quota_scores"] = {
+            **self.foreign["quota_scores"],
+            **{self.sid(k): v for k, v in self.cfg.get("quota_scores", {}).items()},
         }
         out["profile_options"] = {
             **self.foreign["profile_options"],
@@ -3745,7 +3993,8 @@ class Manager(QMainWindow):
             group = self.tree.topLevelItem(i)
             if group is self.other_group:
                 continue
-            folders = [group.child(j).data(0, ROLE) for j in range(group.childCount())]
+            folders = [group.child(j).data(0, ROLE) for j in range(group.childCount())
+                       if group.child(j).data(0, FOREIGN_ROLE) is None]
             groups.append({"name": group.text(0), "profiles": folders})
         self.cfg.update(groups=groups, idle_sec=self.idle_spin.value(),
                         timer_min=self.timer_spin.value(), filter=self.filter_box.isChecked(),
@@ -3852,6 +4101,31 @@ class Manager(QMainWindow):
         self.save()
         self.refresh_work(time.time())
 
+    def set_codex_score(self, keys: list[str], value: int | None = None):
+        """계정별 코덱스 수치를 0~100으로 적거나 지운다."""
+        keys = list(dict.fromkeys(key for key in keys if key and (key in self.profile_info or self.is_memo(key))))
+        if not keys:
+            return
+        store = self.cfg.setdefault("quota_scores", {})
+        if value is None:
+            current = next((store.get(key) for key in keys if isinstance(store.get(key), int)), 0)
+            value, ok = QInputDialog.getInt(self, "코덱스 수치", f"계정 {len(keys)}개의 코덱스 수치 (0~100):",
+                                            int(current), 0, 100, 1)
+            if not ok:
+                return
+        value = max(0, min(100, int(value)))
+        for key in keys:
+            store[key] = value
+        self.save()
+        self.refresh_work(time.time())
+
+    def clear_codex_score(self, keys: list[str]):
+        store = self.cfg.setdefault("quota_scores", {})
+        for key in keys:
+            store.pop(key, None)
+        self.save()
+        self.refresh_work(time.time())
+
     def edit_quota_pause(self, keys: list[str], service: str):
         svc_name, _ = QUOTA_SERVICES[service]
         store = self.cfg["quota_pauses"][service]
@@ -3901,6 +4175,17 @@ class Manager(QMainWindow):
         else:
             self.set_quota_pause(keys, service, False)
             msg = f"{QUOTA_SERVICES[service][0]} 표시를 {len(keys)}개 프로필에서 일괄 해제했습니다."
+        if service == "codex":
+            scores = self.cfg.setdefault("quota_scores", {})
+            score = scores.get(start_key)
+            for key in keys:
+                if isinstance(score, int):
+                    scores[key] = score
+                else:
+                    scores.pop(key, None)
+            self.save()
+            if isinstance(score, int):
+                msg += f" 코덱스 수치 {score}도 함께 복사했습니다."
         self.statusBar().showMessage(msg, 8000)
 
     def _close_inline_editor(self):
@@ -4034,6 +4319,8 @@ class Manager(QMainWindow):
             memos.pop(k, None)
             for svc in QUOTA_SERVICES:
                 self.cfg["quota_pauses"][svc].pop(k, None)
+            self.cfg.get("quota_scores", {}).pop(k, None)
+            self.cfg.get("account_chat_lists", {}).pop(k, None)
             self.cfg.get("tags", {}).pop(k, None)
         self.building = True
         try:
@@ -5701,9 +5988,21 @@ class Manager(QMainWindow):
                     for svc, (svc_name, col) in QUOTA_SERVICES.items():
                         unavailable = bool(wkey and self.service_unavailable(wkey, svc))
                         qinfo = quota_pause_text(self.cfg["quota_pauses"][svc].get(wkey), now_dt) if wkey and not unavailable else None
-                        item.setText(col, "×" if unavailable else qinfo[0] if qinfo else "")
-                        item.setToolTip(col, f"{svc_name} 계정 사용 불가 (프로필 메뉴에서 변경)" if unavailable else
-                                        qinfo[1] if qinfo else f"{svc_name}: Alt+클릭으로 다 씀 표시")
+                        if svc == "codex" and not unavailable:
+                            score = self.cfg.get("quota_scores", {}).get(wkey)
+                            date_text = qinfo[0].removeprefix("⏸ ") if qinfo else ""
+                            shown = " · ".join(str(part) for part in (score, date_text) if part != "" and part is not None)
+                            tips = [f"코덱스 수치: {score}/100"] if isinstance(score, int) else []
+                            if qinfo:
+                                tips.append(qinfo[1])
+                            if not tips:
+                                tips.append("우클릭 메뉴에서 0~100 수치를 입력할 수 있습니다. Alt+클릭은 갱신 일시를 표시합니다.")
+                            item.setText(col, shown)
+                            item.setToolTip(col, "\n".join(tips))
+                        else:
+                            item.setText(col, "×" if unavailable else qinfo[0] if qinfo else "")
+                            item.setToolTip(col, f"{svc_name} 계정 사용 불가 (프로필 메뉴에서 변경)" if unavailable else
+                                            qinfo[1] if qinfo else f"{svc_name}: Alt+클릭으로 다 씀 표시")
                         item.setForeground(col, QBrush(QColor("#9099a3")) if unavailable else QBrush())
         finally:
             self.building = False
@@ -5764,6 +6063,7 @@ class Manager(QMainWindow):
                 if any(self.cfg["quota_pauses"][svc].get(k) for k in selected_keys):
                     menu.addAction(f"고른 프로필 {svc_name} 표시 해제",
                                    lambda s=svc, ks=selected_keys: self.set_quota_pause(ks, s, False))
+            menu.addAction("고른 프로필 코덱스 수치 입력…", lambda ks=selected_keys: self.set_codex_score(ks))
             menu.addSeparator()
             any_incl = any(not self.is_claude_excluded(k) for k in selected_keys)
             menu.addAction(
@@ -5807,6 +6107,11 @@ class Manager(QMainWindow):
                     act = move_sub.addAction(gname, lambda k=key, gn=gname: self.move_profiles_to_group([k], gn))
                     act.setEnabled(gname != cur_grp)
             menu.addSeparator()
+            score = self.cfg.get("quota_scores", {}).get(key)
+            menu.addAction("코덱스 수치 입력…", lambda k=key: self.set_codex_score([k]))
+            if isinstance(score, int):
+                menu.addAction("코덱스 수치 지우기", lambda k=key: self.clear_codex_score([k]))
+            menu.addAction("계정별 대화 목록 관리…", lambda k=key: self.manage_account_chat_lists(k))
             for svc, (svc_name, _) in QUOTA_SERVICES.items():
                 unavailable = self.service_unavailable(key, svc)
                 if not unavailable:
@@ -6429,6 +6734,9 @@ class Manager(QMainWindow):
 
     def manage_project_ids(self, *_):
         ProjectIdsDialog(self).exec()
+
+    def manage_account_chat_lists(self, key: str):
+        AccountChatListsDialog(self, key).exec()
 
     def scan_projects_from_windows(self) -> int:
         """열려 있는 claude.ai 창들에서 프로젝트 이름·ID 를 한꺼번에 읽어 기억한다."""

@@ -43,12 +43,14 @@ def shared_data_dir(local_data_dir: Path, env: dict[str, str] | None = None) -> 
     return Path(_expand(onedrive, env)) / "95. 개인" / "my-skills-data" / SKILL
 
 
-def shared_file_path(filename: str, local_data_dir: Path, env: dict[str, str] | None = None) -> Path:
+def shared_file_path(filename: str, local_data_dir: Path, env: dict[str, str] | None = None,
+                     *, merge_legacy_if_shared_exists: bool = True) -> Path:
     """공유 파일 경로를 돌려주고, 이 PC의 기존 파일은 한 번 병합한다.
 
     로컬 원본은 수정·삭제하지 않는다. 같은 항목의 값이 다르면 공유본을 유지하고
     다른 PC만 가진 항목은 공유본에 더한다. PC별 완료 표시는 OneDrive가 아닌
-    로컬 데이터 폴더에 두어 각 PC가 따로 한 번씩 가져오게 한다.
+    로컬 데이터 폴더에 둔다. merge_legacy_if_shared_exists=False 이면 공유 파일이
+    이미 있을 때 오래된 로컬 파일을 섞지 않고 공유본을 기준으로 쓴다.
     """
     shared_dir = shared_data_dir(local_data_dir, env)
     target = shared_dir / filename
@@ -64,6 +66,8 @@ def shared_file_path(filename: str, local_data_dir: Path, env: dict[str, str] | 
         shutil.copy2(legacy, temporary)
         os.replace(temporary, target)
         marker.write_text("copied\n", encoding="utf-8")
+    elif target.is_file() and legacy.is_file() and not marker.exists() and not merge_legacy_if_shared_exists:
+        marker.write_text("shared-authoritative\n", encoding="utf-8")
     elif target.is_file() and legacy.is_file() and not marker.exists():
         try:
             local_data = json.loads(legacy.read_text(encoding="utf-8"))
@@ -115,5 +119,5 @@ def _merge_config(local: dict, shared: dict) -> dict:
 
 
 def config_path(local_data_dir: Path, env: dict[str, str] | None = None) -> Path:
-    """설정 파일도 공유 경로를 쓰고, 기존 로컬 설정은 최초 1회 옮긴다."""
-    return shared_file_path("config.json", local_data_dir, env)
+    """그룹·계정 설정은 공유본을 기준으로 한다. 공유본이 이미 있으면 로컬 설정을 섞지 않는다."""
+    return shared_file_path("config.json", local_data_dir, env, merge_legacy_if_shared_exists=False)

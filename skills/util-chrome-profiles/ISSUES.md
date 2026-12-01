@@ -13,6 +13,13 @@
 
 ## 🔵 진행 중
 
+### ISSUE-037: 대화를 읽고 요약한 제목 제안 — Google AI Studio 무료 키(Gemini flash) (2026-12-01, 교사 선택)
+- **결정**: NotebookLM(공식 API 없음)·Gemini CLI(느림) 대신 Gemini REST API 를 표준 라이브러리로 직접 호출(`chat_summary.py`). 키·모델 순서는 util-notebooklm 과 같게(`UTIL_CHROME_PROFILES__GEMINI_API_KEY` → `GEMINI_API_KEY` → `GEMINI_API_KEY_FROM_VAULT_NOTE`, flash 계열, 404·429·5xx 면 다음 모델).
+- **개인정보**: 무료 등급은 보낸 글을 구글이 서비스 개선에 쓸 수 있음 → 그룹 우클릭 `대화 요약 제목 허용 (Gemini로 보냄)` 을 켠 그룹만(기본 꺼짐, 켤 때 경고 확인, 공유 설정 `summary_groups`, 그룹 이름 바꾸면 따라감). 보내기 전 이메일·전화번호·주민번호 꼴 가림, 최근 메시지 6개·2000자까지만. 받은 제목은 제안만 — 사람이 확인하고 바꿈.
+- **쓰는 곳**: 이름 바꾸기 입력 칸의 미리 채움(`suggest_chat_title`, 허용 안 됐거나 실패하면 지금 이름), 현황판 카드 🪄 → 뒤 스레드에서 받아 '🪄 제안: …' [적용]/[버리기](`request_title_suggestion`, `title_suggestions` 메모리에만).
+- **확인**: `test_chat_summary.py`(가리기·줄이기·모델 넘기기·까닭), `test_summary_title_only_for_allowed_groups`. 개인정보 없는 가짜 대화로 실제 호출 1회 성공(2026-12-01, 첫 모델).
+- **한계**: 매니저가 읽는 글은 화면 아래 최근 메시지 몇 개라 '최근 흐름' 기준 제목.
+
 ### ISSUE-036: 현황판 카드에 대화 제목 + 거기서 고치면 claude.ai 에도 (2026-12-01, 교사 요청)
 - **해결**: 카드에 '💬 대화 제목'(대화 창일 때만) + ✎ 단추. 대화 창인지는 20초 읽기(TextScanner)가 읽은 주소를 창 상태 `chat_url` 에 남겨 판단(현황판 갱신 때 주소창을 다시 읽지 않음), 제목은 창 제목에서(`chat_title_from_window`). ✎ → 새 이름 입력 → 서버 대기열 `rename`(빈칸 정리·120자까지) → 매니저가 `rename_chat_from_dashboard` = `rename_claude_chat`(그 창이 앞으로 나옴) + 계정별 대화 목록 이름 맞춤 + 결과 알림.
 - **확인**: `test_rename_action_carries_cleaned_title`, `test_dashboard_state_cards_todo_and_actions`. 실제 화면 확인 필요.

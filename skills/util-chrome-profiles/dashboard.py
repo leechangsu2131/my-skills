@@ -16,7 +16,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ACTIONS = ("focus", "open", "recommend", "rename")
+ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss")
 MAX_BODY = 4096
 MAX_TITLE = 120
 
@@ -190,7 +190,22 @@ function card(c) {
       const v = prompt("새 대화 이름 (claude.ai 대화 제목도 바뀝니다)", c.chat_title || "");
       if (v && v.trim() && v.trim() !== c.chat_title) act("rename", c.key, c.hwnd, v.trim());
     };
-    t.append(e); d.append(t);
+    t.append(e);
+    if (c.can_suggest) {
+      const s = el("button", "edit", "🪄"); s.title = "대화를 읽고 요약한 제목 제안받기(Gemini) — 바로 바꾸지는 않음";
+      s.onclick = () => act("suggest", c.key, c.hwnd); t.append(s);
+    }
+    d.append(t);
+    const sg = c.suggestion || {};
+    if (sg.busy) d.append(el("div", "line", "🪄 요약 제목 만드는 중…"));
+    if (sg.error) d.append(el("div", "line", "🪄 제안 못 받음: " + sg.error));
+    if (sg.title) {
+      const row = el("div", "chat"); row.append(el("span", "line", "🪄 제안: " + sg.title));
+      const ok = el("button", "go", "적용"); ok.title = "claude.ai 대화 제목을 이 이름으로 바꿉니다";
+      ok.onclick = () => act("rename", c.key, c.hwnd, sg.title);
+      const no = el("button", "", "버리기"); no.onclick = () => act("dismiss", c.key, c.hwnd);
+      row.append(ok, no); d.append(row);
+    }
   }
   if (c.pause) d.append(el("div", "line", "⏸ " + c.pause));
   if (c.repo) d.append(el("div", "line", "📒 " + c.repo));

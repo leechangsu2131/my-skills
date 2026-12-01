@@ -1343,6 +1343,49 @@ def test_dashboard_state_cards_todo_and_actions(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_summary_title_only_for_allowed_groups(qapp, tmp_path, monkeypatch):
+    """요약 제목은 '요약 허용' 그룹에서만 Gemini 로 보내고, 제안만 한다(ISSUE-037)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.move_profiles_to_group(["Profile 1"], "깃허브")
+        chat = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat},
+                       702: {"key": "Profile 2", "folder": "Profile 2", "chat_url": chat}}
+        mgr.replies = {701: {"status": "끝남", "chat": {"messages": [{"who": "나", "text": "현황판 만들자"}]}},
+                       702: {"status": "끝남", "chat": {"messages": [{"who": "나", "text": "학생 상담"}]}}}
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: f"지금 이름 {hwnd} - Claude - Chrome")
+        sent = []
+        monkeypatch.setattr(cp.chat_summary, "suggest_title",
+                            lambda messages, **kw: (sent.append(messages) or ("T19 현황판 만들기", "")))
+
+        assert not mgr.summary_allowed("Profile 1")   # 기본 꺼짐
+        assert mgr.suggest_chat_title(701) == "지금 이름 701" and sent == []
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+        mgr.set_summary_group("깃허브", True)
+        assert mgr.cfg["summary_groups"] == ["깃허브"]
+        assert mgr.suggest_chat_title(701) == "T19 현황판 만들기"
+        assert mgr.suggest_chat_title(702) == "지금 이름 702"   # 미분류 그룹은 보내지 않음
+        assert len(sent) == 1
+
+        mgr.request_title_suggestion(701)   # 현황판: 뒤에서 만들고 카드에 제안
+        for t in cp.threading.enumerate():
+            if t.name == "chat-title-summary":
+                t.join(5)
+        mgr.request_title_suggestion(702)
+        cards = {c["key"]: c for g in mgr.dashboard_state()["groups"] for c in g["cards"]}
+        assert cards["Profile 1"]["can_suggest"] and cards["Profile 1"]["suggestion"] == {"title": "T19 현황판 만들기"}
+        assert not cards["Profile 2"]["can_suggest"] and "꺼져" in cards["Profile 2"]["suggestion"]["error"]
+        assert len(sent) == 2
+
+        mgr.dashboard = cp.dashboard.DashboardServer(port=0)
+        mgr.dashboard.actions.put({"action": "dismiss", "key": "Profile 1", "hwnd": 701})
+        mgr.handle_dashboard_actions()
+        assert 701 not in mgr.title_suggestions
+    finally:
+        mgr.dashboard = None
+        mgr.close()
+
+
 def _group_of(mgr, key):
     for it in mgr.profile_items():
         if it.data(0, cp.ROLE) == key:

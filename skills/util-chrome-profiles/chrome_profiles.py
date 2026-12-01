@@ -33,6 +33,7 @@ sys.path.insert(0, str(next(p / "_shared" for p in pathlib.Path(__file__).resolv
                             if (p / "_shared" / "skill_env.py").is_file())))
 from skill_env import data_dir, load_env  # noqa: E402
 from config_path import config_path  # noqa: E402
+import chat_summary  # noqa: E402
 import config_merge  # noqa: E402
 import dashboard  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
@@ -3358,6 +3359,7 @@ class Manager(QMainWindow):
         self._notice_timer.timeout.connect(self.flush_notices)
         self.dashboard: dashboard.DashboardServer | None = None   # 현황판(켤 때 만든다)
         self._dashboard_at = 0.0
+        self.title_suggestions: dict[int, dict] = {}   # hwnd → {"title"|"error"|"busy"} (Gemini 요약 제목 제안, 메모리에만)
         self.pause_path = usage_pause.store_path()
         self.pauses = usage_pause.load(self.pause_path)   # {sid(또는 손으로 적은 이름): {resume, seen, text}}
         self.migrate_pause_names()
@@ -3838,6 +3840,9 @@ class Manager(QMainWindow):
             prompts = self.cfg.get("group_prompts", {})
             if old and old != new and old in prompts:
                 prompts[new] = prompts.pop(old)
+            summary_groups = self.cfg.get("summary_groups", [])
+            if old and old != new and old in summary_groups:   # 요약 허용도 새 이름 그룹으로
+                self.cfg["summary_groups"] = [new if g == old else g for g in summary_groups]
             item.setData(0, NAME_ROLE, new)
             self.save()
 
@@ -4108,7 +4113,7 @@ class Manager(QMainWindow):
             # account_chat_lists: {sid: [...]} / profile_options: 계정별 미지원 서비스·모든 탭 보존
             if not isinstance(self.cfg.get(name), dict):
                 self.cfg[name] = {}
-        for name in ("returned_handled", "claude_excluded"):   # 이미 열었거나 비운 sid / 클로드 스캔 제외 sid
+        for name in ("returned_handled", "claude_excluded", "summary_groups"):   # 이미 열었거나 비운 sid / 클로드 스캔 제외 sid / 요약 허용 그룹
             if not isinstance(self.cfg.get(name), list):
                 self.cfg[name] = []
         for name, default in DEFAULT_HOTKEYS.items():
@@ -5830,6 +5835,8 @@ class Manager(QMainWindow):
         return {
             "key": key, "hwnd": hwnd, "open": bool(hwnds), "name": name, "worker": worker,
             "chat_title": chat_title, "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
+            "can_suggest": bool(hwnd and self.windows[hwnd].get("chat_url")) and self.summary_allowed(key),
+            "suggestion": dict(self.title_suggestions.get(hwnd) or {}),
             "status": status, "last": last, "pause": self.pause_text(key, now_dt) or "",
             "repo": short_repo(line) if line else "", "rec": rec[0],
             "rec_label": REC_LABEL.get(rec[0], ""), "rec_reason": rec[1],
@@ -5849,6 +5856,12 @@ class Manager(QMainWindow):
                 self.open_profiles([key])
             elif action == "rename" and hwnd in self.windows and req.get("title"):
                 QTimer.singleShot(0, lambda h=hwnd, t=req["title"]: self.rename_chat_from_dashboard(h, t))
+            elif action == "suggest" and hwnd in self.windows:
+                self.request_title_suggestion(hwnd)
+                self._dashboard_at = 0.0
+            elif action == "dismiss":
+                self.title_suggestions.pop(hwnd, None)
+                self._dashboard_at = 0.0
             elif action == "recommend" and hwnd in self.windows:
                 self.showNormal()
                 self.raise_()
@@ -5860,6 +5873,7 @@ class Manager(QMainWindow):
         ok, err = rename_claude_chat(hwnd, title)
         if ok:
             self.rename_saved_chat(self.windows.get(hwnd, {}).get("key"), page_url(hwnd), title)
+            self.title_suggestions.pop(hwnd, None)
             self.notify(f"✎ {self.label(hwnd)}", f"대화 이름을 '{title}'(으)로 바꿨습니다.")
         else:
             self.notify(f"✎ {self.label(hwnd)}", f"대화 이름을 바꾸지 못했습니다: {err}")
@@ -6572,6 +6586,11 @@ class Manager(QMainWindow):
             menu.addAction("이 그룹: 추천 행동 실행 (이어서·새로만)",
                            lambda g=group: self.run_recommended(targets=self.work_windows(f"group:{g}")))
             menu.addAction("이 그룹 지침·프롬프트 설정…", lambda g=group: self.edit_group_prompts(current=g))
+            summary_on = group in self.cfg.get("summary_groups", [])
+            summary_act = menu.addAction("대화 요약 제목 허용 (Gemini로 보냄)",
+                                         lambda g=group, on=summary_on: self.set_summary_group(g, not on))
+            summary_act.setCheckable(True)
+            summary_act.setChecked(summary_on)
             menu.addAction("이 그룹에 저장된 프로젝트 지침 적용…", lambda g=group: self.apply_group_instructions(g))
             menu.addSeparator()
             menu.addAction("이 그룹 창 바둑판 배열", lambda: self.arrange("tile", self.work_windows(f"group:{group}")))
@@ -7312,9 +7331,71 @@ class Manager(QMainWindow):
 
     # ───── 지금 대화 이름을 내가 정한 이름으로 바꾸기 (ISSUE-035) ─────
     def suggest_chat_title(self, hwnd: int) -> str:
-        """새 이름 칸에 미리 넣어 둘 말. 지금은 현재 대화 이름.
-        나중에 대화를 읽고 요약한 이름 등을 넣으려면 여기만 바꾸면 된다(ISSUE-035 남은 것)."""
-        return chat_title_from_window(win_title(hwnd))
+        """새 이름 칸에 미리 넣어 둘 말. '요약 허용' 그룹이면 Gemini 요약 제목, 아니면(또는 실패하면) 지금 대화 이름."""
+        current = chat_title_from_window(win_title(hwnd))
+        key = self.windows.get(hwnd, {}).get("key")
+        if not self.summary_allowed(key):
+            return current
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            title, reason = chat_summary.suggest_title(self.chat_messages(hwnd), timeout=8)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not title:
+            self.statusBar().showMessage(f"요약 제목을 못 받아 지금 이름을 넣었습니다: {reason}", 10000)
+        return title or current
+
+    # ───── 대화 요약 제목 (Gemini 무료 키, ISSUE-037) ─────
+    def group_of_key(self, key: str | None) -> str | None:
+        for item in self.profile_items():
+            if item.data(0, ROLE) == key and item.parent() is not None:
+                return item.parent().text(0)
+        return None
+
+    def summary_allowed(self, key: str | None) -> bool:
+        """대화 글을 Gemini(구글 서버)로 보내도 되는지: 그 프로필 그룹에 '요약 허용'을 켰을 때만."""
+        if not key or self.is_memo(key) or key not in self.profile_info:
+            return False
+        return self.group_of_key(key) in self.cfg.get("summary_groups", [])
+
+    def set_summary_group(self, group: str, allowed: bool) -> None:
+        groups = [g for g in self.cfg.get("summary_groups", []) if g != group]
+        if allowed:
+            if QMessageBox.question(
+                    self, "대화 요약 허용",
+                    f"'{group}' 그룹 대화의 최근 몇 개 메시지를 Google Gemini(무료 키)로 보내 제목을 제안받습니다.\n"
+                    "무료 등급은 보낸 글을 구글이 서비스 개선에 쓸 수 있습니다. 이메일·전화번호는 가린 뒤 보냅니다.\n\n"
+                    "학생·학부모 정보가 나오는 대화가 있는 그룹이면 켜지 마세요. 켤까요?") != QMessageBox.StandardButton.Yes:
+                return
+            groups.append(group)
+        self.cfg["summary_groups"] = groups
+        self.save()
+
+    def chat_messages(self, hwnd: int) -> list[dict]:
+        chat = (self.replies.get(hwnd) or {}).get("chat")
+        if not chat:
+            try:
+                chat = read_messages(hwnd)
+            except Exception:
+                chat = None
+        return list((chat or {}).get("messages") or [])
+
+    def request_title_suggestion(self, hwnd: int) -> None:
+        """현황판 '요약 제안': 글은 지금 읽고, Gemini 호출은 뒤에서(매니저가 멈추지 않게). 결과는 다음 갱신 때 카드에."""
+        key = self.windows.get(hwnd, {}).get("key")
+        if not self.summary_allowed(key):
+            self.title_suggestions[hwnd] = {"error": "이 그룹은 요약 허용이 꺼져 있음(그룹 우클릭에서 켬)"}
+            return
+        if self.title_suggestions.get(hwnd, {}).get("busy"):
+            return
+        messages = self.chat_messages(hwnd)
+        self.title_suggestions[hwnd] = {"busy": True}
+
+        def work():
+            title, reason = chat_summary.suggest_title(messages)
+            self.title_suggestions[hwnd] = {"title": title} if title else {"error": reason}
+            self._dashboard_at = 0.0
+        threading.Thread(target=work, name="chat-title-summary", daemon=True).start()
 
     def rename_current_chats(self, *_, targets: list[int] | None = None):
         """고른 창(없으면 열린 창)의 지금 대화 이름을 하나씩 물어 바꾼다."""

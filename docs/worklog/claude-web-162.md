@@ -89,4 +89,6 @@
 - 2026-11-30 10:53 S8 (teacherlesson-assistant) PR 올림 — ISSUE-010 의 '새 스크립트 자동 테스트 없음' 항목이 이미 채워진 것(semester_rollover·splitter 시험 있음, 통과 재확인)을 ✔ 로 고침. 나머지 열린 이슈는 교사 PC 확인·교사 결정이라 코드 할 일 없음(다른 S8 작업자도 진행 중)
 - 2026-11-30 11:00 S8 (teacherlesson-guide) 이어받음 (브랜치 task/S8-teacherlesson-guide, 앞 — claude-web-yi2131@naver: claude-web-yi2131@naver: 2026-11-30 07:29 S8(teacherlesson-guide) 그만둠 — 어제 mappe)
 - 2026-11-30 11:00 S8 (teacherlesson-guide) PR 올림 — 이미 🟢/시험 추가로 끝난 ISSUE-004·ISSUE-34 가 진행 중·백로그 절에 남아 있어 해결됨 절로 옮김(내용 그대로). 남은 ISSUE-002(저장소 기록의 지도서 PDF)는 사람 결정 필요, ISSUE-001·003 은 실제 PDF·Gemini 확인
+- 2026-11-30 16:55 작업자끼리 검토·합치기 PR 올림 — tools/pr_queue.py(표·--review·--comment·--merge) + claim_task --next 단계 + WORKER_GUIDE 4-1 (교사 승인 "좋다", 시험 pr_queue 59·claim_task 43 통과, 변이 확인)
 - 2026-11-30 17:20 CI 고치기 PR 올림 — main 의 tests (teacherlesson-assistant) 가 phone_share.read_photo 역슬래시 이름 때문에 빨간불(리눅스만) → 한 줄 고침, 시험 5개·수업 비서 929개 통과. P2(Codex) 영역 파일이라 ISSUES 에 적음
+- 2026-12-01 06:30 진행 — PR #262 에 S2 검토(#264) 반영: 검토 댓글에 커밋 번호 기록·낡은 검토 판정 강화, 가이드에 같은 계정 한계 한 줄, main 합침(일지 충돌 풀기) / 다음: CI 확인 뒤 교사 합치기 요청, #264 검토(--review) 실제 써 보기

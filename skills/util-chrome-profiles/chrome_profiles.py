@@ -14,6 +14,7 @@ Chrome·Edge 를 평소처럼 실행하고(로그인 상태 유지) Windows API 
 from __future__ import annotations
 
 import calendar
+import copy
 import ctypes
 import ctypes.wintypes
 import json
@@ -31,6 +32,7 @@ sys.path.insert(0, str(next(p / "_shared" for p in pathlib.Path(__file__).resolv
                             if (p / "_shared" / "skill_env.py").is_file())))
 from skill_env import data_dir, load_env  # noqa: E402
 from config_path import config_path  # noqa: E402
+import config_merge  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
 
 import win32api  # noqa: E402
@@ -56,7 +58,8 @@ for _b in BROWSERS:
     _b["user_data"] = Path(os.path.expandvars(os.environ.get(_b["env"], "")) or LOCAL / _b["install"] / "User Data")
 BROWSER_EXES = tuple(os.sep + b["exe"] for b in BROWSERS)
 CONFIG = config_path(data_dir(SKILL))
-UNGROUPED = "미분류"
+PROFILE_LINKS = data_dir(SKILL) / "profile_links.json"   # 이 PC 전용: 로그인 안 한 프로필 폴더 → 계정 아이디
+UNGROUPED = config_merge.UNGROUPED
 OTHER = "기타 브라우저 창"
 CHANGE_THRESHOLD = 2.0   # 32x32 흑백 축소본의 평균 밝기 차이. 클수록 둔감하다.
 CAPTURE_BUDGET = 0.15    # 1초마다 캡처에 쓰는 최대 시간(초). 창이 많으면 돌아가며 찍는다.
@@ -3287,6 +3290,8 @@ class Manager(QMainWindow):
         self.setWindowTitle("Chrome·Edge 프로필 매니저")
         self.resize(1200, 720)
         self.profile_info = load_profiles()
+        self.profile_links = config_merge.load_links(PROFILE_LINKS)   # 로그인 안 한 프로필 → 사용자가 알려 준 계정
+        config_merge.apply_links(self.profile_info, self.profile_links)
         self.profiles = {key: info["name"] for key, info in self.profile_info.items()}  # 키 → 표시 이름
         self.aumids = aumid_table(self.profile_info)
         self.config_warning = ""
@@ -3302,37 +3307,17 @@ class Manager(QMainWindow):
                 pass
             self.cfg = {}
             self.config_warning = f"설정 파일이 깨져 있어 빈 설정으로 시작했습니다. 원래 파일: {broken.name}"
-        self.cfg.pop("last_broadcast", None)   # 예전 판: 일괄 입력 글 전체를 저장하던 것 지움(이제 메모리에만)
+        self.cfg_base = copy.deepcopy(self.cfg)   # 마지막으로 읽거나 쓴 파일 내용(저장 때 '이 PC 가 바꾼 것'만 가리려고)
+        self.cfg_mtime = self.config_mtime()
+        self._adopt_pending = False
+        self._tree_columns_dirty = False
         self.last_broadcast = ""
-        self.cfg_version = int(self.cfg.get("id_version", 1) or 1)
-        self.cfg.setdefault("start_url", {})
-        self.cfg.setdefault("aliases", {})   # 기타 Chrome 창 앱 ID → 사용자가 붙인 이름
-        self.cfg.setdefault("work", {})      # 작업 시간: {프로필 키 또는 "group:이름": {start, alert_min, alerted}}
-        self.cfg.setdefault("hotkeys", {})
-        for name, default in DEFAULT_HOTKEYS.items():
-            self.cfg["hotkeys"].setdefault(name, default)
-        self.cfg.setdefault("pause_done", {})   # 이미 알린 일시 중지 줄(같은 안내가 남아 있어도 내일 시각으로 다시 적지 않게)
-        self.cfg.setdefault("project_ids", {})  # {sid: {프로젝트이름: uuid}}
-        self.cfg.setdefault("last_chat_urls", {})   # {sid: "https://claude.ai/chat/..."}
-        self.cfg.setdefault("returned_pauses", {})  # {sid: {"url": str, "at": iso}}
-        self.cfg.setdefault("returned_handled", []) # 이미 열었거나 비운 sid 목록
-        self.cfg.setdefault("tags", {})         # {sid: ["투자", ...]}
-        self.cfg.setdefault("worker_names", {})  # {sid: "claude-web-163"} — 프로젝트 지침 첫 줄의 [이름]
+        self.apply_cfg_defaults()
         self.repo_status: dict[str, str] = {}    # 작업자 이름 → 마지막 일지 줄(work_status.py)
         self.repo_reader = RepoStatusReader()
         self.repo_reader.done.connect(self.on_repo_status)
-        self.cfg.setdefault("memo_accounts", {})  # {"memo:1": "이메일/메모"} (크롬 프로필 없는 계정)
-        self.cfg.setdefault("claude_excluded", [])  # 클로드 스캔·자동화에서 완전히 제외할 sid 목록
-        self.cfg.setdefault("quota_pauses", {})
-        for svc in QUOTA_SERVICES:
-            self.cfg["quota_pauses"].setdefault(svc, {})
-        self.cfg.setdefault("quota_scores", {})  # 계정별 코덱스 수치(0~100)
-        self.cfg.setdefault("account_chat_lists", {})  # {sid: [{id, name, items: [{title, url, project}]}]}
-        self.cfg.setdefault("profile_options", {})  # 계정별 미지원 서비스·모든 탭 보존 설정
         self.key_of_sid = {info["sid"]: key for key, info in self.profile_info.items()}
-        self.foreign = {"groups": {}, "start_url": {}, "work": {},
-                        "quota_pauses": {svc: {} for svc in QUOTA_SERVICES}, "quota_scores": {},
-                        "profile_options": {}}   # 이 PC 에 없는 계정 설정(지우지 않고 그대로 저장)
+        self.reset_foreign()
         self.cfg_from_file()
         self.popup = Popup()
         self.reply_toast = ReplyToast()
@@ -3601,6 +3586,9 @@ class Manager(QMainWindow):
         self.monitor_timer = QTimer(self)
         self.monitor_timer.timeout.connect(self.monitor)
         self.monitor_timer.start(1000)
+        self.config_timer = QTimer(self)   # 다른 PC 가 OneDrive 설정을 바꿨는지 5초마다 본다
+        self.config_timer.timeout.connect(self.sync_config_from_disk)
+        self.config_timer.start(5000)
         if self.startup_claude_box.isChecked():
             QTimer.singleShot(3500, self.open_startup_claude_profiles)
 
@@ -3643,7 +3631,13 @@ class Manager(QMainWindow):
         ])
         item.setData(0, ROLE, folder)
         item.setData(0, TAG_ROLE, ", ".join(tags) if tags else "")
-        item.setToolTip(0, ("크롬 프로필 없는 메모 계정" if memo else folder) + (f"\n태그: {', '.join(tags)}" if tags else ""))
+        tip = "크롬 프로필 없는 메모 계정" if memo else folder
+        if self.needs_link(folder):
+            item.setIcon(0, self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxQuestion))
+            tip += "\n로그인 정보가 없어 다른 PC와 맞출 수 없습니다. 우클릭 → '계정 연결…'로 아이디를 알려 주세요."
+        elif folder in self.profile_links and folder in self.profile_info:
+            tip += f"\n연결한 계정: {self.profile_info[folder]['sid']}"
+        item.setToolTip(0, tip + (f"\n태그: {', '.join(tags)}" if tags else ""))
         item.setFlags((item.flags() | DRAG) & ~DROP & ~EDIT)
         return item
 
@@ -3683,7 +3677,7 @@ class Manager(QMainWindow):
         if sid.startswith("edge:acct:"):
             account = f"Edge · {sid[len('edge:'):]}"
         elif sid.startswith("edge:"):
-            account = f"Edge · {sid[len('edge:')]} (계정 확인 필요)"
+            account = f"Edge · {sid[len('edge:'):]} (계정 확인 필요)"
         elif sid.startswith("acct:"):
             account = sid[len("acct:"):]
         else:
@@ -3850,6 +3844,83 @@ class Manager(QMainWindow):
             return sid
         return None
 
+    # ───── 로그인 안 한 프로필 ↔ 계정 아이디 연결 (ISSUE-033) ─────
+    def needs_link(self, key: str | None) -> bool:
+        """이메일을 몰라 폴더 이름으로 저장되는 프로필(PC 가 바뀌면 다른 프로필과 섞일 수 있음)."""
+        info = self.profile_info.get(key or "")
+        return bool(info) and info["sid"] == key
+
+    def ask_profile_link(self, key: str) -> None:
+        current = self.profile_links.get(key, "")
+        text, ok = QInputDialog.getText(
+            self, "계정 연결",
+            f"{self.profiles.get(key, key)}\n\n이 프로필의 아이디를 적어 주세요(로그인 이메일, Claude 아이디 등).\n"
+            "다른 PC에서 같은 아이디로 정한 그룹·설정이 이 프로필에 붙습니다.", text=current)
+        if ok:
+            self.relink_profile(key, text.strip() or None)
+
+    def relink_profile(self, key: str, account: str | None) -> None:
+        """프로필을 계정 아이디에 잇거나(account) 연결을 푼다(None). 공유본에 그 아이디의 그룹이 있으면 그리로 옮긴다."""
+        info = self.profile_info.get(key)
+        if not info:
+            return
+        new_sid = config_merge.link_sid(key, account) if account else key
+        if new_sid is None:
+            QMessageBox.warning(self, "계정 연결", "아이디에는 빈칸 없이 이메일이나 아이디를 적어 주세요.")
+            return
+        other = self.key_of_sid.get(new_sid)
+        if other and other != key:
+            QMessageBox.warning(self, "계정 연결", f"이 PC의 다른 프로필({self.profiles.get(other, other)})이 이미 그 계정입니다.")
+            return
+        old_sid = info["sid"]
+        if new_sid == old_sid:
+            return
+        self.save()   # 지금 화면 상태를 먼저 공유본과 맞춘다(cfg_base = 최신 공유본)
+        if account:
+            self.profile_links[key] = new_sid.split("acct:", 1)[1]
+        else:
+            self.profile_links.pop(key, None)
+        config_merge.save_links(PROFILE_LINKS, self.profile_links)
+        info["sid"] = new_sid
+        self.key_of_sid = {i["sid"]: k for k, i in self.profile_info.items()}
+        base = self.cfg_base
+        for name in ("start_url", "work", "quota_scores", "profile_options"):   # 공유본에 있던 그 계정 설정을 가져온다
+            value = (base.get(name) or {}).get(new_sid) if isinstance(base.get(name), dict) else None
+            if value is not None:
+                self.cfg[name][key] = value
+                self.foreign[name].pop(new_sid, None)
+        for svc in QUOTA_SERVICES:
+            value = ((base.get("quota_pauses") or {}).get(svc) or {}).get(new_sid)
+            if value is not None:
+                self.cfg["quota_pauses"][svc][key] = value
+                self.foreign["quota_pauses"][svc].pop(new_sid, None)
+        for name in ("pause_done", "project_ids", "last_chat_urls", "returned_pauses", "tags", "worker_names",
+                     "account_chat_lists"):   # sid 로 적는 칸: 옛 이름 → 새 이름(새 이름 값이 있으면 그쪽 우선)
+            store = self.cfg.get(name)
+            if isinstance(store, dict) and old_sid in store:
+                store.setdefault(new_sid, store.pop(old_sid))
+        for name in ("returned_handled", "claude_sids", "claude_excluded"):
+            items = self.cfg.get(name)
+            if isinstance(items, list) and old_sid in items:
+                renamed = [new_sid if s == old_sid else s for s in items]
+                items[:] = [s for i, s in enumerate(renamed) if s not in renamed[:i]]
+        if old_sid in self.pauses:
+            self.pauses.setdefault(new_sid, self.pauses.pop(old_sid))
+            self.save_pauses()
+        dest = next((g.get("name") for g in base.get("groups") or []
+                     if isinstance(g, dict) and new_sid in (g.get("profiles") or [])), None)
+        for sids in self.foreign["groups"].values():
+            if new_sid in sids:
+                sids.remove(new_sid)
+        self.rebuild_tree()
+        if dest and dest != UNGROUPED:
+            self.move_profiles_to_group([key], dest)
+            self.statusBar().showMessage(f"{new_sid} 계정으로 연결해 '{dest}' 그룹으로 옮겼습니다.", 10000)
+        else:
+            self.save()
+            self.statusBar().showMessage(
+                f"{new_sid} 계정으로 연결했습니다." if account else "계정 연결을 풀었습니다.", 10000)
+
     def cfg_from_file(self):
         """파일의 sid 를 이 PC 키로 바꿔 self.cfg 에 두고, 이 PC 에 없는 계정 설정은 self.foreign 에 떼어 둔다."""
         for name in ("start_url", "work"):
@@ -3983,7 +4054,143 @@ class Manager(QMainWindow):
 
     def on_tree_header_changed(self, *_):
         if not self.building:
+            self._tree_columns_dirty = True
             self._header_save_timer.start(300)
+
+    # ───── 공유 설정 저장: 이 PC 가 바꾼 것만 반영 (ISSUE-033) ─────
+    def apply_cfg_defaults(self):
+        """설정에 없을 수 있는 칸을 채운다(시작할 때와 다른 PC 설정을 받아들일 때)."""
+        self.cfg.pop("last_broadcast", None)   # 예전 판: 일괄 입력 글 전체를 저장하던 것 지움(이제 메모리에만)
+        self.cfg_version = int(self.cfg.get("id_version", 1) or 1)
+        for name in ("start_url", "aliases", "work", "hotkeys", "pause_done", "project_ids", "last_chat_urls",
+                     "returned_pauses", "tags", "worker_names", "memo_accounts", "quota_pauses", "quota_scores",
+                     "account_chat_lists", "profile_options"):
+            # start_url·aliases: 시작 주소·기타 창 이름 / work: 작업 시간 {프로필 키 또는 "group:이름": {...}}
+            # pause_done: 이미 알린 일시 중지 줄 / project_ids: {sid: {프로젝트이름: uuid}} / tags: {sid: [태그]}
+            # worker_names: {sid: "claude-web-163"} / memo_accounts: {"memo:1": "이메일/메모"}
+            # account_chat_lists: {sid: [...]} / profile_options: 계정별 미지원 서비스·모든 탭 보존
+            if not isinstance(self.cfg.get(name), dict):
+                self.cfg[name] = {}
+        for name in ("returned_handled", "claude_excluded"):   # 이미 열었거나 비운 sid / 클로드 스캔 제외 sid
+            if not isinstance(self.cfg.get(name), list):
+                self.cfg[name] = []
+        for name, default in DEFAULT_HOTKEYS.items():
+            self.cfg["hotkeys"].setdefault(name, default)
+        for svc in QUOTA_SERVICES:
+            if not isinstance(self.cfg["quota_pauses"].get(svc), dict):
+                self.cfg["quota_pauses"][svc] = {}
+        self.cfg.setdefault("auto_click_names", list(AUTO_CLICK_DEFAULT))
+
+    def reset_foreign(self):
+        self.foreign = {"groups": {}, "start_url": {}, "work": {},
+                        "quota_pauses": {svc: {} for svc in QUOTA_SERVICES}, "quota_scores": {},
+                        "profile_options": {}}   # 이 PC 에 없는 계정 설정(지우지 않고 그대로 저장)
+
+    def config_mtime(self) -> float | None:
+        try:
+            return CONFIG.stat().st_mtime
+        except OSError:
+            return None
+
+    def write_config(self, ours: dict) -> None:
+        """저장 직전 파일을 다시 읽어, 이 PC 가 바꾼 것만 얹어 쓴다. 다른 PC 변경이 섞이면 화면에도 받아들인다."""
+        disk = config_merge.read_json(CONFIG) if CONFIG.exists() else {}
+        if disk is None:   # OneDrive 가 쓰는 중일 수 있어 한 번 더
+            time.sleep(0.2)
+            disk = config_merge.read_json(CONFIG) if CONFIG.exists() else {}
+        merged = config_merge.merge_config(self.cfg_base, ours, disk)
+        if merged != disk:
+            write_json_atomic(CONFIG, merged)
+        self.cfg_base = copy.deepcopy(merged)
+        self.cfg_mtime = self.config_mtime()
+        if merged != ours and not self._adopt_pending:
+            self._adopt_pending = True
+            QTimer.singleShot(0, self.adopt_config)   # 지금 하던 일(메뉴 처리 등)이 끝난 뒤 바꾼다
+
+    def sync_config_from_disk(self) -> None:
+        """다른 PC(OneDrive)가 설정 파일을 바꿨으면 합쳐서 받아들인다."""
+        if self.building or self._adopt_pending:
+            return
+        mtime = self.config_mtime()
+        if mtime is None or mtime == self.cfg_mtime:
+            return
+        self.save()
+
+    def adopt_config(self) -> None:
+        """병합된 설정(self.cfg_base)을 메모리·화면에 들인다."""
+        busy = (self._inline_editor is not None or QApplication.mouseButtons() != Qt.MouseButton.NoButton
+                or QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None)
+        if busy:   # 끌어 옮기는 중·메뉴·대화상자가 열려 있으면 조금 뒤에
+            QTimer.singleShot(2000, self.adopt_config)
+            return
+        self._adopt_pending = False
+        before = self.cfg_to_file()
+        self.cfg = copy.deepcopy(self.cfg_base)
+        self.apply_cfg_defaults()
+        self.cfg_version = 2
+        self.reset_foreign()
+        self.cfg_from_file()
+        self.apply_widget_settings()
+        after = self.cfg_to_file()
+        tree_keys = ("groups", "tags", "memo_accounts", "start_url", "profile_options", "quota_pauses", "quota_scores")
+        if any(before.get(k) != after.get(k) for k in tree_keys):
+            self.rebuild_tree()
+        self.statusBar().showMessage("다른 PC에서 바꾼 공유 설정을 받아들였습니다.", 8000)
+
+    def apply_widget_settings(self) -> None:
+        """설정 값을 화면의 선택 상자·숫자 칸에 맞춘다(저장할 때 옛 화면 값으로 되돌리지 않게)."""
+        spins = {"idle_sec": self.idle_spin, "timer_min": self.timer_spin, "work_alert_hours": self.work_spin}
+        boxes = {"filter": self.filter_box, "pause_scan": self.pause_box, "reply_scan": self.reply_box,
+                 "reply_toast": self.reply_toast_box, "peek_bg_claude": self.peek_bg_box, "maximize": self.max_box,
+                 "auto_click": self.click_box, "auto_unminimize": self.unminimize_box,
+                 "keep_rendering": self.render_box, "startup_open_claude": self.startup_claude_box}
+        self.building = True
+        try:
+            for name, spin in spins.items():
+                value = self.cfg.get(name)
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and spin.value() != value:
+                    spin.setValue(value)
+            for name, box in boxes.items():
+                value = self.cfg.get(name)
+                if isinstance(value, bool) and box.isChecked() != value:
+                    box.setChecked(value)
+            if isinstance(self.cfg.get("tree_columns"), dict):
+                self.restore_tree_columns()
+        finally:
+            self.building = False
+        self._tree_columns_dirty = False
+
+    def rebuild_tree(self) -> None:
+        """그룹 트리를 설정대로 다시 그린다. 펼침·선택·스크롤 위치는 유지."""
+        expanded = {}
+        for i in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(i)
+            expanded[item.text(0)] = item.isExpanded()
+        selected = {it.data(0, ROLE) or ("group", it.text(0)) for it in self.tree.selectedItems()}
+        scroll = self.tree.verticalScrollBar().value()
+        self.building = True
+        try:
+            self.tree.clear()
+            self.other_group = None
+        finally:
+            self.building = False
+        self.build_tree()
+        self.building = True
+        try:
+            for i in range(self.tree.topLevelItemCount()):
+                group = self.tree.topLevelItem(i)
+                group.setExpanded(expanded.get(group.text(0), True))
+                if ("group", group.text(0)) in selected:
+                    group.setSelected(True)
+                for j in range(group.childCount()):
+                    child = group.child(j)
+                    if child.data(0, ROLE) in selected:
+                        child.setSelected(True)
+        finally:
+            self.building = False
+        self.tree.verticalScrollBar().setValue(scroll)
+        self.monitor()
+        self.reorder_thumbs()
 
     def save(self, *_):
         if self.building:
@@ -4004,9 +4211,11 @@ class Manager(QMainWindow):
                         maximize=self.max_box.isChecked(),
                         auto_click=self.click_box.isChecked(), auto_unminimize=self.unminimize_box.isChecked(),
                         keep_rendering=self.render_box.isChecked(),
-                        startup_open_claude=self.startup_claude_box.isChecked(),
-                        tree_columns=self.tree_columns_state())
-        write_json_atomic(CONFIG, self.cfg_to_file())
+                        startup_open_claude=self.startup_claude_box.isChecked())
+        if self._tree_columns_dirty:   # 열 너비는 PC 마다 다를 수 있어 사용자가 바꿨을 때만 적는다
+            self.cfg["tree_columns"] = self.tree_columns_state()
+            self._tree_columns_dirty = False
+        self.write_config(self.cfg_to_file())
 
     def add_group(self, *_):
         name, ok = QInputDialog.getText(self, "그룹 추가", "그룹 이름:")
@@ -6098,6 +6307,11 @@ class Manager(QMainWindow):
                     lambda hs=hwnds: self.confirm_close(hs, "이 프로필의 창"),
                 )
                 close_act.setEnabled(bool(hwnds))
+                if self.needs_link(key):
+                    menu.addAction("❓ 계정 연결… (다른 PC와 같은 그룹으로)", lambda k=key: self.ask_profile_link(k))
+                elif key in self.profile_links:
+                    menu.addAction(f"계정 연결 바꾸기… ({self.profile_links[key]})", lambda k=key: self.ask_profile_link(k))
+                    menu.addAction("계정 연결 해제", lambda k=key: self.relink_profile(k, None))
             move_sub = menu.addMenu("그룹으로 옮기기")
             cur_grp = item.parent().text(0) if item.parent() else ""
             for i in range(self.tree.topLevelItemCount()):

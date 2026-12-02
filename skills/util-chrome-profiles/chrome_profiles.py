@@ -3346,8 +3346,7 @@ class Manager(QMainWindow):
         self.setWindowTitle("Chrome·Edge 프로필 매니저")
         self.resize(1200, 720)
         self.profile_info = load_profiles()
-        self.profile_links = config_merge.load_links(PROFILE_LINKS)   # 로그인 안 한 프로필 → 사용자가 알려 준 계정
-        config_merge.apply_links(self.profile_info, self.profile_links)
+        self.profile_links = config_merge.load_links(PROFILE_LINKS)   # 로그인 안 한 프로필 → 사용자가 알려 준 계정(이 PC 만)
         self.profiles = {key: info["name"] for key, info in self.profile_info.items()}  # 키 → 표시 이름
         self.aumids = aumid_table(self.profile_info)
         self.config_warning = ""
@@ -3369,6 +3368,7 @@ class Manager(QMainWindow):
         self._tree_columns_dirty = False
         self.last_broadcast = ""
         self.apply_cfg_defaults()
+        config_merge.apply_links(self.profile_info, self.profile_links, self.cfg["account_links"])
         self.repo_status: dict[str, str] = {}    # 작업자 이름 → 마지막 일지 줄(work_status.py)
         self.repo_reader = RepoStatusReader()
         self.repo_reader.done.connect(self.on_repo_status)
@@ -3684,9 +3684,9 @@ class Manager(QMainWindow):
         if self.is_memo(folder):
             return f"📝 {self.cfg.get('memo_accounts', {}).get(folder, folder)}"
         name = self.profiles.get(folder, folder)
-        link = self.profile_links.get(folder)
-        if link and folder in self.profile_info and self.profile_info[folder]["sid"] != self.profile_info[folder].get("own_sid"):
-            own = self.own_account(folder)   # 브라우저 로그인 이메일 대신 연결한 계정을 보여 준다
+        link = self.linked_account(folder)
+        if link:
+            own = self.own_account(folder)   # 브라우저 로그인 이메일 대신 연결한 Claude 계정을 보여 준다
             if own and own in name.lower():
                 return re.sub(re.escape(own), lambda _m: f"🔗 {link}", name, count=1, flags=re.IGNORECASE)
             return f"{name} 🔗 {link}"
@@ -3709,10 +3709,10 @@ class Manager(QMainWindow):
         if self.needs_link(folder):
             item.setIcon(0, self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxQuestion))
             tip += "\n로그인 정보가 없어 다른 PC와 맞출 수 없습니다. 우클릭 → '계정 연결…'로 아이디를 알려 주세요."
-        elif folder in self.profile_links and folder in self.profile_info:
-            tip += f"\n연결한 계정: {self.profile_info[folder]['sid']}"
-            if self.own_account(folder):
-                tip += f" (브라우저 로그인 이메일: {self.own_account(folder)})"
+        elif self.linked_account(folder):
+            own = self.own_account(folder)
+            tip += f"\n연결한 계정: {self.linked_account(folder)}"
+            tip += f"\n브라우저 로그인 이메일: {own} (공유 설정 — 모든 PC 공통)" if own else " (이 PC 에만 저장)"
         item.setToolTip(0, tip + (f"\n태그: {', '.join(tags)}" if tags else ""))
         item.setFlags((item.flags() | DRAG) & ~DROP & ~EDIT)
         return item
@@ -3934,22 +3934,33 @@ class Manager(QMainWindow):
         own = (self.profile_info.get(key) or {}).get("own_sid") or ""
         return own.split("acct:", 1)[1] if "acct:" in own else ""
 
+    def linked_account(self, key: str) -> str:
+        """연결해 바꾼 계정 이메일(바꾸지 않았으면 빈 글)."""
+        info = self.profile_info.get(key) or {}
+        sid = info.get("sid", "")
+        return sid.split("acct:", 1)[1] if sid != info.get("own_sid", sid) and "acct:" in sid else ""
+
     def ask_profile_link(self, key: str) -> None:
         info = self.profile_info.get(key) or {}
         sid = info.get("sid", "")
-        current = self.profile_links.get(key) or (sid.split("acct:", 1)[1] if "acct:" in sid else "")
+        current = sid.split("acct:", 1)[1] if "acct:" in sid else ""
         own = self.own_account(key)
-        note = (f"브라우저 로그인 이메일: {own}\n실제 쓰는 계정이 다르면 그 이메일로 바꿔 적으세요. "
-                "빈칸으로 두면 로그인 이메일로 돌아갑니다.\n" if own else "")
-        text, ok = QInputDialog.getText(
-            self, "계정(이메일) 연결",
-            f"{self.profiles.get(key, key)}\n\n이 프로필의 아이디를 적어 주세요(로그인 이메일, Claude 아이디 등).\n"
-            f"{note}다른 PC에서 같은 아이디로 정한 그룹·설정이 이 프로필에 붙습니다.", text=current)
+        if own:
+            prompt = (f"{self.profiles.get(key, key)}\n\n브라우저 로그인 이메일: {own}\n"
+                      "이 프로필에서 쓰는 Claude 계정 이메일을 적어 주세요.\n"
+                      "공유 설정에 '로그인 이메일 → Claude 계정'으로 저장되어 모든 PC가 같은 계정으로 맞춰집니다.\n"
+                      "빈칸이나 로그인 이메일을 적으면 로그인 이메일로 돌아갑니다.")
+        else:
+            prompt = (f"{self.profiles.get(key, key)}\n\n이 프로필의 아이디를 적어 주세요(Claude 계정 이메일 등).\n"
+                      "로그인 안 한 프로필은 PC마다 폴더가 달라 이 PC에만 저장됩니다.\n"
+                      "(모든 PC에서 맞추려면 브라우저에 로그인한 뒤 '계정(이메일) 바꾸기'를 쓰세요.)")
+        text, ok = QInputDialog.getText(self, "Claude 계정(이메일) 연결", prompt, text=current)
         if ok:
             self.relink_profile(key, text.strip() or None)
 
     def relink_profile(self, key: str, account: str | None) -> None:
         """프로필을 계정 아이디에 잇거나(account) 연결을 푼다(None → 브라우저 로그인 이메일, 없으면 폴더 키).
+        로그인한 프로필은 공유 설정 account_links(모든 PC), 로그인 안 한 프로필은 이 PC profile_links.json 에 적는다.
         공유본에 그 아이디의 그룹이 있으면 그리로 옮긴다."""
         info = self.profile_info.get(key)
         if not info:
@@ -3967,11 +3978,18 @@ class Manager(QMainWindow):
         if new_sid == old_sid:
             return
         self.save()   # 지금 화면 상태를 먼저 공유본과 맞춘다(cfg_base = 최신 공유본)
-        if new_sid != own_sid:
-            self.profile_links[key] = new_sid.split("acct:", 1)[1]
+        email = new_sid.split("acct:", 1)[1] if new_sid != own_sid else None
+        if own_sid != key:   # 로그인한 프로필: 로그인 이메일이 어느 PC 에서나 같으니 공유 설정에
+            if email:
+                self.cfg["account_links"][own_sid] = email
+            else:
+                self.cfg["account_links"].pop(own_sid, None)
         else:
-            self.profile_links.pop(key, None)
-        config_merge.save_links(PROFILE_LINKS, self.profile_links)
+            if email:
+                self.profile_links[key] = email
+            else:
+                self.profile_links.pop(key, None)
+            config_merge.save_links(PROFILE_LINKS, self.profile_links)
         info["sid"] = new_sid
         self.key_of_sid = {i["sid"]: k for k, i in self.profile_info.items()}
         base = self.cfg_base
@@ -4155,7 +4173,8 @@ class Manager(QMainWindow):
         self.cfg_version = int(self.cfg.get("id_version", 1) or 1)
         for name in ("start_url", "aliases", "work", "hotkeys", "pause_done", "project_ids", "last_chat_urls",
                      "returned_pauses", "tags", "worker_names", "memo_accounts", "quota_pauses", "quota_scores",
-                     "account_chat_lists", "profile_options", "closed_states"):
+                     "account_chat_lists", "profile_options", "closed_states", "account_links"):
+            # account_links: {브라우저 로그인 sid: Claude 계정 이메일} — 모든 PC 공통(ISSUE-043)
             # closed_states: {sid: 일시 중지로 닫을 때 상태(ISSUE-039)} / start_url·aliases: 시작 주소·기타 창 이름 / work: 작업 시간 {프로필 키 또는 "group:이름": {...}}
             # pause_done: 이미 알린 일시 중지 줄 / project_ids: {sid: {프로젝트이름: uuid}} / tags: {sid: [태그]}
             # worker_names: {sid: "claude-web-163"} / memo_accounts: {"memo:1": "이메일/메모"}
@@ -4219,12 +4238,22 @@ class Manager(QMainWindow):
         self.cfg = copy.deepcopy(self.cfg_base)
         self.apply_cfg_defaults()
         self.cfg_version = 2
+        relinked = config_merge.apply_links(self.profile_info, self.profile_links, self.cfg["account_links"])
+        if relinked:   # 다른 PC 가 '로그인 이메일 → Claude 계정'을 바꿈(ISSUE-043)
+            self.key_of_sid = {i["sid"]: k for k, i in self.profile_info.items()}
+            renamed = False
+            for old_sid, new_sid in relinked.values():
+                if old_sid in self.pauses:
+                    self.pauses.setdefault(new_sid, self.pauses.pop(old_sid))
+                    renamed = True
+            if renamed:
+                self.save_pauses()
         self.reset_foreign()
         self.cfg_from_file()
         self.apply_widget_settings()
         after = self.cfg_to_file()
         tree_keys = ("groups", "tags", "memo_accounts", "start_url", "profile_options", "quota_pauses", "quota_scores")
-        if any(before.get(k) != after.get(k) for k in tree_keys):
+        if relinked or any(before.get(k) != after.get(k) for k in tree_keys):
             self.rebuild_tree()
         self.statusBar().showMessage("다른 PC에서 바꾼 공유 설정을 받아들였습니다.", 8000)
 
@@ -6736,14 +6765,13 @@ class Manager(QMainWindow):
                 close_act.setEnabled(bool(hwnds))
                 if self.needs_link(key):
                     menu.addAction("❓ 계정 연결… (다른 PC와 같은 그룹으로)", lambda k=key: self.ask_profile_link(k))
-                elif key in self.profile_links:
-                    menu.addAction(f"계정 연결 바꾸기… ({self.profile_links[key]})", lambda k=key: self.ask_profile_link(k))
-                    own = self.own_account(key)
-                    menu.addAction(f"계정 연결 해제 (로그인 이메일 {own}로)" if own else "계정 연결 해제",
-                                   lambda k=key: self.relink_profile(k, None))
-                else:   # 브라우저 로그인 이메일이 실제 쓰는 계정과 다를 때(예: Edge 에 다른 계정으로 로그인)
-                    menu.addAction(f"계정(이메일) 바꾸기… ({self.own_account(key) or key})",
+                else:   # 로그인 이메일이 Claude 계정과 다르면 바꾼다 — 공유 설정에 저장돼 모든 PC 공통(ISSUE-043)
+                    link, own = self.linked_account(key), self.own_account(key)
+                    menu.addAction(f"Claude 계정(이메일) 바꾸기… ({link or own or key})",
                                    lambda k=key: self.ask_profile_link(k))
+                    if link:
+                        menu.addAction(f"계정 연결 해제 (로그인 이메일 {own}로)" if own else "계정 연결 해제",
+                                       lambda k=key: self.relink_profile(k, None))
             move_sub = menu.addMenu("그룹으로 옮기기")
             cur_grp = item.parent().text(0) if item.parent() else ""
             for i in range(self.tree.topLevelItemCount()):

@@ -73,12 +73,20 @@ def test_link_sid_and_apply_links():
     assert profiles["edge:Profile 1"]["own_sid"] == "edge:Profile 1"
 
 
-def test_apply_links_overrides_signed_in_email():
-    """브라우저 로그인 이메일이 실제 계정과 다르면 연결한 계정으로 바꾸고, 원래 것은 own_sid 에 남긴다."""
-    profiles = {"edge:Profile 2": {"sid": "edge:acct:ms@outlook.com"}}
-    cm.apply_links(profiles, {"edge:Profile 2": "real@x.kr"})
-    assert profiles["edge:Profile 2"]["sid"] == "edge:acct:real@x.kr"
-    assert profiles["edge:Profile 2"]["own_sid"] == "edge:acct:ms@outlook.com"
+def test_apply_links_shared_account_links_for_signed_in():
+    """로그인한 프로필은 공유 account_links {로그인 sid: Claude 이메일} 를 따르고, 이 PC 연결(폴더 키)은 무시한다."""
+    profiles = {"edge:Default": {"sid": "edge:acct:ms@outlook.com"},
+                "edge:Profile 5": {"sid": "edge:acct:other@x.kr"}}
+    changed = cm.apply_links(profiles, {"edge:Profile 5": "local@x.kr"},
+                             {"edge:acct:ms@outlook.com": "real@x.kr"})
+    assert profiles["edge:Default"]["sid"] == "edge:acct:real@x.kr"
+    assert profiles["edge:Default"]["own_sid"] == "edge:acct:ms@outlook.com"
+    assert profiles["edge:Profile 5"]["sid"] == "edge:acct:other@x.kr"
+    assert changed == {"edge:Default": ("edge:acct:ms@outlook.com", "edge:acct:real@x.kr")}
+    # 다른 PC 가 연결을 지우면 로그인 이메일로 돌아간다
+    assert cm.apply_links(profiles, {}, {}) == {"edge:Default": ("edge:acct:real@x.kr", "edge:acct:ms@outlook.com")}
+    # 이 PC 다른 프로필이 이미 쓰는 계정이면 붙이지 않는다
+    assert cm.apply_links(profiles, {}, {"edge:acct:ms@outlook.com": "other@x.kr"}) == {}
 
 
 def test_links_file_roundtrip(tmp_path):

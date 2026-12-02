@@ -1545,3 +1545,11 @@ def test_link_unsigned_profile_to_account_moves_it_to_shared_group(qapp, tmp_pat
         assert json.loads((tmp_path / "profile_links.json").read_text(encoding="utf-8")) == {}
     finally:
         again.close()
+
+
+def test_pick_rename_buttons_new_claude_labels():
+    names = ["사이드바 숨기기", "작업 A에 대한 더 많은 옵션", "작업 B에 대한 더 많은 옵션",
+             "작업 B, 세션 이름 바꾸기", "작업 B에 대한 더 많은 옵션", "보내기"]
+    assert cp.pick_rename_buttons(names) == (3, 4, "작업 B")
+    assert cp.pick_rename_buttons(["x", "More options", "보내기"]) == (None, 1, "")
+    assert cp.pick_rename_buttons(["보내기"]) == (None, None, "")

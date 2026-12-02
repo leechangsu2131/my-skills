@@ -77,3 +77,27 @@ def test_chat_endpoint_returns_one_window_conversation(server):
 
 def test_url_contains_token(server):
     assert server.url == f"http://127.0.0.1:{server.port}/?t={server.token}"
+
+
+def test_info_file_written_on_start_and_removed_on_stop(tmp_path):
+    info = tmp_path / "sub" / "dashboard.json"
+    srv = dashboard.DashboardServer(port=0, info_path=info)
+    srv.start()
+    try:
+        data = json.loads(info.read_text(encoding="utf-8"))
+        assert data["port"] == srv.port and data["token"] == srv.token and data["url"] == srv.url
+        srv.set_state({"updated": "1", "groups": [], "todo": []})
+        assert dashboard._call(data, "GET", "/api/state")["updated"] == "1"
+    finally:
+        srv.stop()
+    assert not info.exists()
+
+
+def test_stop_keeps_info_file_of_another_manager(tmp_path):
+    info = tmp_path / "dashboard.json"
+    srv = dashboard.DashboardServer(port=0, info_path=info)
+    srv.start()
+    info.write_text(json.dumps({"token": "other"}), encoding="utf-8")   # 다른 매니저가 새로 적음
+    srv.stop()
+    assert info.exists()
+

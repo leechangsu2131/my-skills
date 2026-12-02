@@ -6,23 +6,30 @@
 - 화면 데이터는 매니저(화면 스레드)가 몇 초마다 set_state 로 넣어 두고, 서버 스레드는 그것만 내준다.
 - 단추는 서버가 직접 하지 않고 actions 대기열에 넣는다. 매니저가 화면 스레드에서 꺼내 처리한다.
   메시지를 실제로 보내는 일(추천 실행)은 매니저 창에서 한 번 더 확인을 받는다.
+- 켜져 있는 동안 주소·열쇠를 이 PC 로컬 파일(INFO_PATH, OneDrive 아님)에 적어 둔다 → 같은 PC 의 Claude Code 가
+  `python dashboard.py state` 처럼 읽어 쓸 수 있다(ISSUE-040). 끌 때 지운다. 열쇠는 매번 바뀌므로 파일도 그때뿐.
 """
 from __future__ import annotations
 
 import json
+import os
 import queue
 import secrets
+import sys
 import threading
+import time
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume")
 MAX_BODY = 4096
 MAX_TITLE = 120
+INFO_PATH = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "my-skills" / "util-chrome-profiles" / "dashboard.json"
 
 
 class DashboardServer:
-    def __init__(self, port: int = 8765):
+    def __init__(self, port: int = 8765, info_path: Path | None = None):
         self.token = secrets.token_urlsafe(16)
         self.actions: queue.Queue[dict] = queue.Queue()
         self._state = b"{}"
@@ -31,6 +38,7 @@ class DashboardServer:
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.port = port
+        self.info_path = info_path   # 주소·열쇠를 적어 둘 로컬 파일(None 이면 안 적음 — 시험용)
 
     # ───── 매니저 쪽에서 부르는 것 ─────
     def start(self) -> None:
@@ -42,12 +50,34 @@ class DashboardServer:
         self.port = self._httpd.server_address[1]
         self._thread = threading.Thread(target=self._httpd.serve_forever, name="dashboard", daemon=True)
         self._thread.start()
+        self._write_info()
 
     def stop(self) -> None:
         if self._httpd:
             self._httpd.shutdown()
             self._httpd.server_close()
             self._httpd = None
+        self._remove_info()
+
+    def _write_info(self) -> None:
+        if not self.info_path:
+            return
+        try:
+            self.info_path.parent.mkdir(parents=True, exist_ok=True)
+            info = {"url": self.url, "port": self.port, "token": self.token, "pid": os.getpid(),
+                    "started": time.strftime("%Y-%m-%d %H:%M:%S")}
+            self.info_path.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass   # 못 적어도 현황판은 그대로 쓴다
+
+    def _remove_info(self) -> None:
+        if not self.info_path:
+            return
+        try:   # 다른 매니저가 새로 적은 것은 지우지 않는다
+            if json.loads(self.info_path.read_text(encoding="utf-8")).get("token") == self.token:
+                self.info_path.unlink()
+        except (OSError, ValueError):
+            pass
 
     @property
     def running(self) -> bool:
@@ -337,3 +367,67 @@ async function load() {
 load(); setInterval(load, 3000); document.addEventListener("visibilitychange", load);
 </script></body></html>
 """
+
+
+# ───── Claude Code 등 같은 PC 의 도구가 쓰는 작은 명령 ─────
+#   python dashboard.py state            카드 목록(그룹·이름·작업자·대화 제목·상태·key·hwnd)
+#   python dashboard.py state --json     현황판 데이터 그대로
+#   python dashboard.py chat <hwnd>      그 창에서 읽어 둔 최근 대화
+#   python dashboard.py rename <key> <hwnd> <제목>   대화 제목 바꾸기(현황판 ✎ 와 같음)
+def read_info(path: Path = INFO_PATH) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit("현황판 주소 파일이 없습니다. 매니저에서 '현황판 열기'를 한 번 누르세요"
+                         f"(매니저를 이 기능 이전 판으로 켰다면 다시 켜기): {path}")
+
+
+def _call(info: dict, method: str, path: str, body: dict | None = None):
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", int(info["port"]), timeout=10)
+    sep = "&" if "?" in path else "?"
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+    conn.request(method, f"{path}{sep}t={info['token']}", body=data,
+                 headers={"Content-Type": "application/json"} if data else {})
+    resp = conn.getresponse()
+    raw = resp.read()
+    conn.close()
+    if resp.status != 200:
+        raise SystemExit(f"현황판이 거절했습니다({resp.status}) — 매니저를 다시 켰다면 '현황판 열기'를 다시 누르세요.")
+    return json.loads(raw or b"{}")
+
+
+def main(argv: list[str]) -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+    if not argv or argv[0] not in ("state", "chat", "rename"):
+        print(__doc__)
+        print("명령: state [--json] | chat <hwnd> | rename <key> <hwnd> <제목>")
+        return
+    info = read_info()
+    if argv[0] == "state":
+        st = _call(info, "GET", "/api/state")
+        if "--json" in argv:
+            print(json.dumps(st, ensure_ascii=False, indent=1))
+            return
+        print(f"갱신 {st.get('updated', '')}")
+        for t in st.get("todo", []):
+            print("  할 일:", t.get("text", ""))
+        for g in st.get("groups", []):
+            print(f"[{g.get('name', '')}]")
+            for c in g.get("cards", []):
+                print(f"  {c.get('name', '')} | {c.get('worker') or '-'} | {c.get('chat_title') or '-'} | "
+                      f"{c.get('status') or ('열림' if c.get('open') else '닫힘')} | key={c.get('key')} hwnd={c.get('hwnd')}")
+    elif argv[0] == "chat":
+        chat = _call(info, "GET", f"/api/chat?hwnd={int(argv[1])}")
+        for m in chat.get("messages", []):
+            print(f"--- {m.get('who', '')} {m.get('when', '')}")
+            print(m.get("text", ""))
+    else:
+        key, hwnd, title = argv[1], int(argv[2]), " ".join(argv[3:])
+        print(_call(info, "POST", "/api/action", {"action": "rename", "key": key, "hwnd": hwnd, "title": title}))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

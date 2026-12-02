@@ -32,7 +32,7 @@ from pathlib import Path
 from common import read_json, resolve_term, setting, term_label, work_dir, write_json
 
 ASSESS_KINDS = ("수행평가", "과정중심평가", "서술형평가", "채점기준", "평가활동지", "평가자료", "단원평가", "협력학습평가")
-EDITABLE = ("materials", "evidence", "manual", "keywords", "note", "skip")
+EDITABLE = ("materials", "evidence", "manual", "keywords", "note", "skip", "html_test")
 DEFAULT_LEVELS = ["매우잘함", "잘함", "노력요함"]
 
 
@@ -274,6 +274,8 @@ def write_plan_md(term: str, items: list[dict]):
                 L.append(f"- 교사가 정한 단계: {len(i['manual'])}명")
             if i["keywords"]:
                 L.append(f"- 관찰 기록 낱말: {', '.join(i['keywords'])}")
+            if i.get("html_test"):
+                L.append(f"- HTML 평가: `{i['html_test']}`" + ("" if i["html_test"] in ev.get("tests", {}) else " (아직 없음 — `assess_pack.py` 꾸러미로 만들기)"))
             if i.get("note"):
                 L.append(f"- 메모: {i['note']}")
             L.append("")
@@ -295,6 +297,20 @@ def decide(item: dict, name: str, ev: dict) -> dict:
     levels = item["levels"] or DEFAULT_LEVELS
     if name in (item.get("manual") or {}):
         return {"level": norm(item["manual"][name]), "kind": "교사", "basis": "교사가 정함"}
+    # 채점자가 평가 요소별 단계를 적어 둔 경우(unit_test_topic_results.level·level_override)는 그 단계를 쓴다
+    named = []
+    for e in item.get("evidence") or []:
+        res = ev["test_results"].get(name, {}).get(e["test"])
+        if res and res.get("graded"):
+            for t in (e.get("topics") or list(res["topics"])):
+                v = res["topics"].get(t) or {}
+                if v.get("from_results") and norm(v.get("level", "")) in levels:
+                    named.append((norm(v["level"]), e["test"], v.get("teacher_set")))
+    if named:
+        order = {lv: k for k, lv in enumerate(levels)}
+        pick = sorted(named, key=lambda x: order[x[0]])[len(named) // 2]  # 여러 요소면 가운데(같으면 낮은 쪽)
+        return {"level": pick[0], "kind": "교사" if any(x[2] for x in named) else "측정",
+                "basis": f"{pick[1]} 평가 요소별 단계({'교사 수정' if any(x[2] for x in named) else '채점'})"}
     sc = pt = 0.0
     used = []
     for e in item.get("evidence") or []:

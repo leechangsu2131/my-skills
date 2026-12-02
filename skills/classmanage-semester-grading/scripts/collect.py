@@ -48,11 +48,12 @@ def rate_level(rate: float | None) -> str | None:
 
 def parse_test_id(test_id: str) -> dict:
     """math-3-2-2-basic1 → {subject:수학, grade:3, semester:2, unit:2, kind:basic1}"""
-    m = re.match(r"([a-z]+)-(\d)-(\d)-(\d+)(?:-(.+))?$", test_id or "")
+    m = re.match(r"([a-z]+)-(\d)-(\d)-([0-9a-z]+)(?:-(.+))?$", test_id or "")
     if not m:
         return {"subject": "", "grade": None, "semester": None, "unit": None, "kind": test_id}
+    unit = m.group(4)
     return {"subject": TEST_SUBJECT.get(m.group(1), m.group(1)), "grade": int(m.group(2)),
-            "semester": int(m.group(3)), "unit": int(m.group(4)), "kind": m.group(5) or ""}
+            "semester": int(m.group(3)), "unit": int(unit) if unit.isdigit() else unit, "kind": m.group(5) or ""}
 
 
 # ─────────────────────────── 관찰 기록 ───────────────────────────
@@ -148,6 +149,7 @@ def collect_tests(sb: Supa, roster: list[str]):
                 lvl = t.get("level_override") or t.get("level")
                 if lvl and t.get("topic") in res["topics"]:
                     res["topics"][t["topic"]]["level"] = lvl
+                    res["topics"][t["topic"]]["from_results"] = True
                     res["topics"][t["topic"]]["teacher_set"] = bool(t.get("level_override"))
             res["level"] = rate_level(res["rate"])
         per_student[name][tid] = res

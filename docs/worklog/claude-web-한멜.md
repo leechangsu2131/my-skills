@@ -38,3 +38,4 @@
 - 2026-11-29 16:22 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-guide-open-issues)
 - 2026-11-30 11:01 S8 (util-notebooklm) 이어받음 (브랜치 task/S8-util-notebooklm-2, 앞 — claude-web-yi2131@naver: claude-web-yi2131@naver: 2026-11-29 22:42 S8(util-notebooklm) 그만둠 — 시험 78개 통과 확인)
 - 2026-12-03 04:37 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant)
+- claude-web-한멜: 2026-12-03 04:38 S8(teacherlesson-assistant) 그만둠 — 시험 1025 통과, 열린 이슈를 모두 훑어봄: 남은 것은 교사 PC 확인·교사 결정·명단 표 이름(supabase_schema_peek 결과) 대기뿐이라 코드로 할 일 없음

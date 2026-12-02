@@ -53,8 +53,10 @@ metadata:
 | `LIMIT_BYTES` (`LIMIT_COMMENTS`·`LIMIT_BEHAVIOR`·`LIMIT_CREATIVE`) | `1500` | 나이스 글 한도(한글 3바이트). **그해 기재요령으로 확인해 맞춘다** |
 | `NEIS_TAB`, `CDP_PORT` | 없음, `9222` | 특정 나이스 탭만 쓰기 |
 
-## 작업 폴더 (`내 문서\my-skills-data\classmanage-semester-grading\<학기>\`)
+## 작업 폴더 (`OneDrive\95. 개인\my-skills-data\classmanage-semester-grading\<학기>\`)
 학생 이름이 들어간 것은 모두 여기에만 둔다(저장소·기억·홈페이지·공유 문서에 옮기지 않는다).
+- 교사 결정(2026-12-02): 학생 명단과 같은 **OneDrive 개인 폴더**에 둬서 다른 PC·다른 Windows 계정에서도 같은 OneDrive 면 그대로 이어서 한다. 경로는 `%OneDriveCommercial%`(없으면 `%OneDrive%`)로 찾고, OneDrive 에 `95. 개인` 이 없으면 `내 문서\my-skills-data\…` 를 쓴다. 다른 곳을 쓰려면 설정 `WORK_DIR`.
+- 그 PC 에만 맞는 것(CD 목록 `cd_index.json`·평가지 글 캐시·나이스 전용 탭 번호)은 `내 문서\my-skills-data\classmanage-semester-grading\` 에 둔다.
 
 | 파일 | 만드는 것 | 내용 |
 |---|---|---|
@@ -68,7 +70,7 @@ metadata:
 | `점검.md` | `check.py` | 진행 현황과 점검 결과 |
 | `나이스_백업/*.json/.md` | `neis_grading.py` | 저장 전 나이스 값, `read` 로 내려받은 값 |
 
-공통 캐시(학기와 무관): `cd_index.json`(CD 평가 파일 목록), `cd_text_cache.json`(평가지 앞부분 글).
+이 PC 캐시(학기와 무관, `내 문서\my-skills-data\classmanage-semester-grading\`): `cd_index.json`(CD 평가 파일 목록), `cd_text_cache.json`(평가지 앞부분 글), `neis_tab.txt`(전용 나이스 탭).
 
 ## 절차 (Claude 가 따라 하는 순서)
 
@@ -158,7 +160,7 @@ python neis_grading.py comments --in … --apply --confirm APPLY_NEIS
 작업한 날마다 Claude 가 남긴다. 학생 이름·평어 내용은 빼고, 선생님 코멘트·결정과 시행착오는 자세히.
 - `docs/<학기>_진행기록.md` — 그날의 선생님 요청·코멘트(가능하면 말 그대로), 한 일, 시행착오(무엇이·왜·어떻게), 남은 일. 맨 위 '한눈에' 교훈은 계속 다듬는다. 다음 학기를 시작할 때 **지난 학기 진행기록부터 읽는다**.
 - 관련 기능의 `ISSUES.md` 에도 그 기능에 해당하는 노하우를 옮겨 적는다: 나이스 화면·메뉴·탭 다루기 → `admin-neis-bot`, 성적 화면 입력 → `classmanage-evaluate-to-neis`(예전 평가 입력 시도), 문장 기준 → `classmanage-student-eval-generator`, 단원평가 자료 → HomePage `unit-test-html-builder-light`, 진도·평가 차시 → `teacherlesson-assistant`(코드는 고치지 않음).
-- 학생별 세부 메모·교사 판단은 작업 폴더(`내 문서\my-skills-data\classmanage-semester-grading\<학기>\`)에만.
+- 학생별 세부 메모·교사 판단은 작업 폴더(OneDrive `95. 개인\my-skills-data\classmanage-semester-grading\<학기>\`)에만.
 
 ## Claude 행동 규칙
 - 학생 이름·평어·관찰 내용은 대화에 길게 옮기지 않는다. 보고는 번호·건수·과목 단위로 한다. 파일은 작업 폴더에만 쓴다.

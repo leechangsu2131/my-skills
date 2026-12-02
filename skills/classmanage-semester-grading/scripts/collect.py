@@ -17,7 +17,7 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from common import (SKILL, Supa, data_dir, load_roster, names_in, parse_blocks, resolve_term, setting,
+from common import (SKILL, Supa, data_dir, shared_dirs, work_root, load_roster, names_in, parse_blocks, resolve_term, setting,
                     term_label, term_range, work_dir, write_json)
 
 NAME_COL = "\U0001F9D1‍\U0001F393 이름"  # class-manage 의 '🧑‍🎓 이름'
@@ -81,10 +81,9 @@ def collect_records(sb: Supa, roster: list[str], start: str, end: str, year_star
 def collect_observations(roster: list[str], start: str, end: str):
     """수업 비서 🙋 학생 발표 메모(observations/*.csv: 날짜, 과목, 차시, 학생, 내용)."""
     out = defaultdict(list)
-    folder = data_dir("teacherlesson-assistant", "observations", create=False)
-    if not folder.is_dir():
-        return out
-    for f in sorted(folder.glob("*.csv")):
+    files = [f for d in shared_dirs("teacherlesson-assistant") if (d / "observations").is_dir()
+             for f in sorted((d / "observations").glob("*.csv"))]
+    for f in files:
         for r in csv.DictReader(f.read_text(encoding="utf-8-sig").splitlines()):
             day = (r.get("날짜") or "")[:10]
             for name in names_in(r.get("학생"), roster):
@@ -208,8 +207,7 @@ def collect_previous(term: str, roster: list[str]) -> dict:
     year, sem = term.split("-")
     if sem != "2":
         return {}
-    folders = [data_dir("classmanage-evaluate-to-neis", create=False), data_dir("classmanage-iscream-evaluate", create=False),
-               data_dir(SKILL, f"{year}-1", create=False)]
+    folders = shared_dirs("classmanage-evaluate-to-neis") + shared_dirs("classmanage-iscream-evaluate") + [work_root() / f"{year}-1"]
     files = []
     for folder in folders:
         if folder.is_dir():

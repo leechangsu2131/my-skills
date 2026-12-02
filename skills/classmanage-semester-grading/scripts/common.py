@@ -64,9 +64,37 @@ def resolve_term(arg: str | None) -> str:
     return arg or setting("TERM") or current_term()
 
 
+def onedrive_data_root() -> Path | None:
+    """OneDrive '95. 개인\\my-skills-data' — 학생 명단과 같은 곳. PC·Windows 계정이 달라도 같은 OneDrive 면 같은 폴더."""
+    for var in ("OneDriveCommercial", "OneDrive"):
+        base = os.environ.get(var)
+        if base and (Path(base) / "95. 개인").is_dir():
+            return Path(base) / "95. 개인" / "my-skills-data"
+    return None
+
+
+def work_root() -> Path:
+    """학기 작업 폴더의 뿌리. 설정 WORK_DIR > OneDrive 95. 개인\\my-skills-data\\<스킬> > 내 문서\\my-skills-data\\<스킬>.
+    (교사 결정 2026-12-02: 성적처리 자료는 OneDrive 에 — 다른 PC·계정에서도 이어서 하도록.)
+    CD 목록 캐시·나이스 탭 번호처럼 그 PC 에만 맞는 것은 data_dir() 에 둔다."""
+    custom = setting("WORK_DIR")
+    if custom:
+        return Path(os.path.expandvars(custom))
+    od = onedrive_data_root()
+    return od / SKILL if od else data_dir(SKILL, create=False)
+
+
+def shared_dirs(skill: str) -> list[Path]:
+    """다른 스킬의 데이터 폴더 후보(OneDrive 쪽 먼저, 그다음 이 PC)."""
+    od = onedrive_data_root()
+    return ([od / skill] if od else []) + [data_dir(skill, create=False)]
+
+
 def work_dir(term: str, *sub: str) -> Path:
-    """<내 문서>/my-skills-data/classmanage-semester-grading/<학기>/..."""
-    return data_dir(SKILL, term, *sub)
+    """<work_root>/<학기>/... (없으면 만든다)"""
+    path = work_root().joinpath(term, *sub)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 # ─────────────────────────── 학생 명단 ───────────────────────────

@@ -3683,7 +3683,14 @@ class Manager(QMainWindow):
     def profile_display_name(self, folder: str) -> str:
         if self.is_memo(folder):
             return f"📝 {self.cfg.get('memo_accounts', {}).get(folder, folder)}"
-        return self.profiles.get(folder, folder)
+        name = self.profiles.get(folder, folder)
+        link = self.profile_links.get(folder)
+        if link and folder in self.profile_info and self.profile_info[folder]["sid"] != self.profile_info[folder].get("own_sid"):
+            own = self.own_account(folder)   # 브라우저 로그인 이메일 대신 연결한 계정을 보여 준다
+            if own and own in name.lower():
+                return re.sub(re.escape(own), lambda _m: f"🔗 {link}", name, count=1, flags=re.IGNORECASE)
+            return f"{name} 🔗 {link}"
+        return name
 
     def profile_item(self, folder: str) -> QTreeWidgetItem:
         memo = self.is_memo(folder)
@@ -3704,6 +3711,8 @@ class Manager(QMainWindow):
             tip += "\n로그인 정보가 없어 다른 PC와 맞출 수 없습니다. 우클릭 → '계정 연결…'로 아이디를 알려 주세요."
         elif folder in self.profile_links and folder in self.profile_info:
             tip += f"\n연결한 계정: {self.profile_info[folder]['sid']}"
+            if self.own_account(folder):
+                tip += f" (브라우저 로그인 이메일: {self.own_account(folder)})"
         item.setToolTip(0, tip + (f"\n태그: {', '.join(tags)}" if tags else ""))
         item.setFlags((item.flags() | DRAG) & ~DROP & ~EDIT)
         return item
@@ -3920,21 +3929,33 @@ class Manager(QMainWindow):
         info = self.profile_info.get(key or "")
         return bool(info) and info["sid"] == key
 
+    def own_account(self, key: str) -> str:
+        """브라우저에 로그인된 원래 이메일(없으면 빈 글)."""
+        own = (self.profile_info.get(key) or {}).get("own_sid") or ""
+        return own.split("acct:", 1)[1] if "acct:" in own else ""
+
     def ask_profile_link(self, key: str) -> None:
-        current = self.profile_links.get(key, "")
+        info = self.profile_info.get(key) or {}
+        sid = info.get("sid", "")
+        current = self.profile_links.get(key) or (sid.split("acct:", 1)[1] if "acct:" in sid else "")
+        own = self.own_account(key)
+        note = (f"브라우저 로그인 이메일: {own}\n실제 쓰는 계정이 다르면 그 이메일로 바꿔 적으세요. "
+                "빈칸으로 두면 로그인 이메일로 돌아갑니다.\n" if own else "")
         text, ok = QInputDialog.getText(
-            self, "계정 연결",
+            self, "계정(이메일) 연결",
             f"{self.profiles.get(key, key)}\n\n이 프로필의 아이디를 적어 주세요(로그인 이메일, Claude 아이디 등).\n"
-            "다른 PC에서 같은 아이디로 정한 그룹·설정이 이 프로필에 붙습니다.", text=current)
+            f"{note}다른 PC에서 같은 아이디로 정한 그룹·설정이 이 프로필에 붙습니다.", text=current)
         if ok:
             self.relink_profile(key, text.strip() or None)
 
     def relink_profile(self, key: str, account: str | None) -> None:
-        """프로필을 계정 아이디에 잇거나(account) 연결을 푼다(None). 공유본에 그 아이디의 그룹이 있으면 그리로 옮긴다."""
+        """프로필을 계정 아이디에 잇거나(account) 연결을 푼다(None → 브라우저 로그인 이메일, 없으면 폴더 키).
+        공유본에 그 아이디의 그룹이 있으면 그리로 옮긴다."""
         info = self.profile_info.get(key)
         if not info:
             return
-        new_sid = config_merge.link_sid(key, account) if account else key
+        own_sid = info.get("own_sid") or key
+        new_sid = config_merge.link_sid(key, account) if account else own_sid
         if new_sid is None:
             QMessageBox.warning(self, "계정 연결", "아이디에는 빈칸 없이 이메일이나 아이디를 적어 주세요.")
             return
@@ -3946,7 +3967,7 @@ class Manager(QMainWindow):
         if new_sid == old_sid:
             return
         self.save()   # 지금 화면 상태를 먼저 공유본과 맞춘다(cfg_base = 최신 공유본)
-        if account:
+        if new_sid != own_sid:
             self.profile_links[key] = new_sid.split("acct:", 1)[1]
         else:
             self.profile_links.pop(key, None)
@@ -3989,7 +4010,7 @@ class Manager(QMainWindow):
         else:
             self.save()
             self.statusBar().showMessage(
-                f"{new_sid} 계정으로 연결했습니다." if account else "계정 연결을 풀었습니다.", 10000)
+                f"{new_sid} 계정으로 연결했습니다." if new_sid != own_sid else "계정 연결을 풀었습니다.", 10000)
 
     def cfg_from_file(self):
         """파일의 sid 를 이 PC 키로 바꿔 self.cfg 에 두고, 이 PC 에 없는 계정 설정은 self.foreign 에 떼어 둔다."""
@@ -6717,7 +6738,12 @@ class Manager(QMainWindow):
                     menu.addAction("❓ 계정 연결… (다른 PC와 같은 그룹으로)", lambda k=key: self.ask_profile_link(k))
                 elif key in self.profile_links:
                     menu.addAction(f"계정 연결 바꾸기… ({self.profile_links[key]})", lambda k=key: self.ask_profile_link(k))
-                    menu.addAction("계정 연결 해제", lambda k=key: self.relink_profile(k, None))
+                    own = self.own_account(key)
+                    menu.addAction(f"계정 연결 해제 (로그인 이메일 {own}로)" if own else "계정 연결 해제",
+                                   lambda k=key: self.relink_profile(k, None))
+                else:   # 브라우저 로그인 이메일이 실제 쓰는 계정과 다를 때(예: Edge 에 다른 계정으로 로그인)
+                    menu.addAction(f"계정(이메일) 바꾸기… ({self.own_account(key) or key})",
+                                   lambda k=key: self.ask_profile_link(k))
             move_sub = menu.addMenu("그룹으로 옮기기")
             cur_grp = item.parent().text(0) if item.parent() else ""
             for i in range(self.tree.topLevelItemCount()):

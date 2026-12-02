@@ -70,6 +70,15 @@ def test_link_sid_and_apply_links():
     cm.apply_links(profiles, {"edge:Profile 1": "new@x.kr", "edge:Profile 3": "taken@x.kr"})
     assert profiles["edge:Profile 1"]["sid"] == "edge:acct:new@x.kr"
     assert profiles["edge:Profile 3"]["sid"] == "edge:Profile 3"   # 이미 쓰는 계정이면 붙이지 않음
+    assert profiles["edge:Profile 1"]["own_sid"] == "edge:Profile 1"
+
+
+def test_apply_links_overrides_signed_in_email():
+    """브라우저 로그인 이메일이 실제 계정과 다르면 연결한 계정으로 바꾸고, 원래 것은 own_sid 에 남긴다."""
+    profiles = {"edge:Profile 2": {"sid": "edge:acct:ms@outlook.com"}}
+    cm.apply_links(profiles, {"edge:Profile 2": "real@x.kr"})
+    assert profiles["edge:Profile 2"]["sid"] == "edge:acct:real@x.kr"
+    assert profiles["edge:Profile 2"]["own_sid"] == "edge:acct:ms@outlook.com"
 
 
 def test_links_file_roundtrip(tmp_path):

@@ -153,14 +153,17 @@ def save_links(path: Path, links: dict[str, str]) -> None:
 
 
 def apply_links(profiles: dict[str, dict], links: dict[str, str]) -> None:
-    """로그인 정보가 없는 프로필(sid == 폴더 키)에 사용자가 연결한 계정 sid 를 붙인다.
+    """사용자가 연결한 계정 sid 를 프로필에 붙인다. 로그인 안 한 프로필(sid == 폴더 키)뿐 아니라
+    브라우저 로그인 이메일이 실제 쓰는 계정과 다른 프로필(예: Edge 에 MS 계정, Claude 는 다른 이메일)도 바꿀 수 있다.
+    원래 sid 는 own_sid 에 남겨 연결을 풀 때 돌아간다.
     이미 이 PC 의 다른 프로필이 쓰는 sid 면 헷갈리지 않게 붙이지 않는다."""
     used = {info["sid"] for info in profiles.values()}
     for key, info in profiles.items():
+        info.setdefault("own_sid", info["sid"])
         account = links.get(key)
-        if not account or info["sid"] != key:
+        if not account:
             continue
         sid = link_sid(key, account)
-        if sid and sid not in used:
+        if sid and sid != info["sid"] and sid not in used:
             info["sid"] = sid
             used.add(sid)

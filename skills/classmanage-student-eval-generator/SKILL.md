@@ -48,6 +48,8 @@ metadata:
 
 ### 1단계: 학생 기록 수집
 
+> 학기말 전체 성적처리(학교 평가계획·나이스 항목 기준의 성취수준, 교과 평어·행발·창체, 나이스 입력)는 [`classmanage-semester-grading`](../classmanage-semester-grading/SKILL.md) 이 이 스킬의 문장 원칙을 이어받아 한다. 그 스킬의 `collect.py` 가 만든 `학생별/*.md`, `plan.py brief` 가 만든 `평어자료/<과목>.md` 를 이 단계의 입력으로 쓸 수 있다.
+
 해당 학생의 전체 기록을 수집합니다:
 
 - **노션 DB 조회**: 학생 기록 DB에서 해당 학생 이름으로 필터링

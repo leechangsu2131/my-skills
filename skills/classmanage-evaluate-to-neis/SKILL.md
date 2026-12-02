@@ -9,6 +9,8 @@ metadata:
 
 # Classmanage Evaluate To NEIS
 
+> **2026-12 부터 학기말 성적처리는 [`classmanage-semester-grading`](../classmanage-semester-grading/SKILL.md) 을 쓴다.** 학교 평가계획·나이스 평가 항목 읽기, 근거 모으기, 성취수준·평어 초안, 점검, 나이스 입력(이 문서의 화면 정보를 CDP 로 옮기고 백업·미리보기·저장 확인을 더함)까지 한 흐름이다. 이 문서는 1학기(2026-06) 기록과 화면 노하우로 남긴다.
+
 ## Purpose
 
 Use this skill to move 성취기준별 단계 배정표 data from `classmanage-iscream-evaluate` into NEIS (`https://gbe.neis.go.kr/`) with a guarded workflow: parse first, inspect the NEIS screen, dry-run, then enter only after explicit confirmation.
@@ -26,10 +28,8 @@ Use this skill to move 성취기준별 단계 배정표 data from `classmanage-i
 ```powershell
 python skills/classmanage-evaluate-to-neis/scripts/parse_achievement_levels.py `
   --input skills/classmanage-iscream-evaluate/data/2026_1학기_성취기준별_단계배정표.md `
-  --json $env:USERPROFILE\Documents\my-skills-datadmin-neis-bot
-eis-achievement-levels.json `
-  --csv $env:USERPROFILE\Documents\my-skills-datadmin-neis-bot
-eis-achievement-levels.csv `
+  --json $env:USERPROFILE\Documents\my-skills-data\admin-neis-bot\neis-achievement-levels.json `
+  --csv $env:USERPROFILE\Documents\my-skills-data\admin-neis-bot\neis-achievement-levels.csv `
   --summary
 ```
 
@@ -39,8 +39,7 @@ eis-achievement-levels.csv `
 
 ```powershell
 python skills/classmanage-evaluate-to-neis/scripts/neis_achievement_entry.py `
-  --records $env:USERPROFILE\Documents\my-skills-datadmin-neis-bot
-eis-achievement-levels.json `
+  --records $env:USERPROFILE\Documents\my-skills-data\admin-neis-bot\neis-achievement-levels.json `
   --diagnose `
   --dump scratch/neis-fields.json
 ```
@@ -51,8 +50,7 @@ eis-achievement-levels.json `
 
 ```powershell
 python skills/classmanage-evaluate-to-neis/scripts/neis_achievement_entry.py `
-  --records $env:USERPROFILE\Documents\my-skills-datadmin-neis-bot
-eis-achievement-levels.json `
+  --records $env:USERPROFILE\Documents\my-skills-data\admin-neis-bot\neis-achievement-levels.json `
   --selector-config scratch/neis-selector-config.json `
   --dry-run
 ```
@@ -61,8 +59,7 @@ eis-achievement-levels.json `
 
 ```powershell
 python skills/classmanage-evaluate-to-neis/scripts/neis_achievement_entry.py `
-  --records $env:USERPROFILE\Documents\my-skills-datadmin-neis-bot
-eis-achievement-levels.json `
+  --records $env:USERPROFILE\Documents\my-skills-data\admin-neis-bot\neis-achievement-levels.json `
   --selector-config scratch/neis-selector-config.json `
   --apply `
   --confirm APPLY_NEIS
@@ -208,7 +205,7 @@ eis-achievement-levels.json `
 > 따라서 반드시 사용자가 화면상에서 직접 로그인하고 조작할 수 있도록 바탕화면에 복사된 배치 파일(`나이스크롬_EVPN.bat`)을 **직접 더블 클릭**해서 실행해야 합니다.
 
 ### 🛠️ 드라이버 선점 캐싱 및 접속 표준 절차
-1. **일반 인터넷 상태**에서 바탕화면(한글 윈도우의 경우 `C:\Users\lee21\바탕 화면`)의 **`나이스크롬_EVPN.bat`**를 더블 클릭하여 크롬을 띄웁니다.
+1. **일반 인터넷 상태**에서 바탕화면(한글 윈도우의 경우 `%USERPROFILE%\바탕 화면`)의 **`나이스크롬_EVPN.bat`**를 더블 클릭하여 크롬을 띄웁니다.
 2. 에이전트 터미널에서 자동화 스크립트를 구동하여 크롬 버전에 매칭되는 **ChromeDriver의 자동 다운로드 및 로컬 캐싱**을 완료합니다.
    * `python scratch/neis_cumulative_record_writer.py --diagnose` 등의 명령을 실행하면, 아직 로그인 전이라 `App not found` 오류가 발생하지만 ChromeDriver 다운로드 및 캐싱은 성공적으로 수행됩니다.
 3. 드라이버 캐싱이 완료된 것을 확인한 후, 브라우저에서 **EVPN 로그인**을 진행하고 이어서 **나이스 로그인**을 완료합니다.
@@ -240,7 +237,7 @@ Read `references/selector-config.example.json` before creating a real selector c
 
 ## Debug Notes
 
-Read `ing.md` when continuing NEIS automation work. It records the live-screen path, CPR/eXBuilder control IDs, dataset fields, errors encountered, and the working approach for filling `dsMain` rows.
+Read `ing.md` (now outside the repo: `내 문서\my-skills-data\classmanage-evaluate-to-neis\from-repo\ing.md`) when continuing NEIS automation work. It records the live-screen path, CPR/eXBuilder control IDs, dataset fields, errors encountered, and the working approach for filling `dsMain` rows.
 
 ## Advanced Tips & Troubleshooting
 

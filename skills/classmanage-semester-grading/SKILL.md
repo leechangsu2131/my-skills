@@ -1,0 +1,189 @@
+---
+name: classmanage-semester-grading
+description: "학기말 성적처리 종합 도우미. 학교 과정중심 평가계획·나이스 성취기준별 평가 항목(무엇을 평가하나) → 수행평가지(출판사 CD·사이트)·홈페이지 단원평가 채점(Supabase)·class-manage 관찰 기록·수업 비서 진도·1학기 입력 글을 학생별로 모아 → 성취수준 단계 초안, 교과 평어·행동특성·창체 초안 → 점검 → 나이스(성취기준별 평가·학기말종합의견·행동특성및종합의견·창의적체험활동) 입력까지. '학기말 성적처리', '성적 입력', '수행평가 결과 나이스', '성취수준 입력', '평어 써줘', '행발 써줘', '창체 써줘', '나이스에 성적 넣어줘', '평가계획 확인' 같은 요청에 사용한다."
+metadata:
+  category: 학생 기록·평가
+  status: 개발
+  version: v0.1.0
+  summary: 학기말 성적처리 종합 흐름 — 학교 평가계획·나이스 평가 항목을 기준으로 수행평가지·단원평가·관찰 기록·1학기 글을 학생별로 모아 성취수준·평어·행발·창체 초안을 만들고, 점검한 뒤 나이스에 넣는다.
+---
+
+# 학기말 성적처리 도우미 (classmanage-semester-grading)
+
+학기말에 담임이 하는 성적처리를 한 흐름으로 묶는다. **무엇을 평가해야 하는지는 학교 평가계획과 나이스가 정하고**, 이 스킬은 그 항목마다 근거(수행평가지·단원평가 점수·관찰 기록)를 찾아 붙여 성취수준과 글 초안을 만든 다음, 교사 확인을 거쳐 나이스에 넣는다. 날마다 쓰는 계산·정리는 스크립트가 하고, Claude 는 연결 확인·글쓰기·검토를 맡는다.
+
+```
+ 학교 평가계획(hwpx/docx) ─┐                         ┌─ 출판사 CD 수행평가지·채점 기준 (find_materials)
+ 나이스 성취기준별 평가 ───┴→ 평가 항목 ─→ 평가계획 ─┼─ 홈페이지 단원평가 채점(Supabase unit_test_*)
+     (eval_plan / neis items)            (plan init) └─ class-manage 관찰 기록·수업 비서 진도·1학기 글 (collect)
+                                               │
+                       단계배정표.md(성취수준) ┤ (plan draft)        ← 교사가 고친 칸은 다시 만들어도 지켜짐
+              평어자료/<과목>.md · 학생별/*.md ┤ (plan brief, collect) → Claude 가 초안/교과평어·행동특성·창체.md 작성
+                                     점검.md ┤ (check)
+                                       나이스 ┘ (neis_grading: 읽기·백업 → 미리보기 → 교사 확인 → 저장 → 다시 읽어 확인)
+```
+
+## 언제 쓰나 / 다른 스킬과 나눔
+- 학기말(7월·12월) 성적처리 전체, 또는 그 일부(성취수준만, 평어만, 나이스 입력만).
+- 다른 스킬과의 관계
+  - `teacherlesson-assistant`(수업 비서) — 진도(`lesson_*` 표)로 이번 학기에 실제 배운 단원·평가 차시를 알고, 🙋 발표 메모(`observations/*.csv`)를 근거로 쓴다. 미술(아트앤컬쳐)·음악(Douclass)처럼 CD 가 없는 과목의 수행평가지는 수업 비서의 사이트 도우미(`sites/`)로 그 차시 화면을 열어 교사가 받는다. 수업 비서 코드는 고치지 않는다.
+  - HomePage 저장소 단원평가(`tests/`, `unit-test-html-builder-light`) — 학생이 낸 답(`unit_test_submissions`)과 채점(`unit_test_item_results`, 평가 요소별 `unit_test_topic_results`)을 읽는다. 채점은 그쪽 절차로 먼저 끝낸다.
+  - `classmanage-student-eval-generator` — 평어 문체 원칙. 이 스킬의 `references/writing-guide.md` 가 학기말용으로 구체화한 것.
+  - `classmanage-evaluate-to-neis` — 1학기(2026-06)에 쓴 옛 절차·노하우. 나이스 입력은 이제 이 스킬의 `neis_grading.py` 를 쓴다(같은 방식을 CDP 로 옮기고 백업·미리보기·저장 확인을 더함).
+  - `admin-neis-bot` — 9222 Chrome 띄우기(`launch_chrome.bat`), 나이스 로그인·EVPN 주의.
+  - i-Scream 과목별 평가 사이트 입력은 `classmanage-iscream-evaluate`.
+
+## 준비
+- Python 3.10+. 근거 모으기·계획·점검은 표준 라이브러리만 쓴다.
+  - 나이스 연결: `python -m pip install websocket-client`
+  - hwp 수행평가지 글 읽기: `python -m pip install olefile` (없으면 hwp 를 건너뛰고 파일 이름으로만 찾음), pdf 는 `pymupdf`
+- 중앙 `.env`: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`(읽기만 함).
+- 학생 명단: 수업 비서와 같은 `OneDrive\95. 개인\my-skills-data\teacherlesson-assistant\학생명단.csv`(열 `번호,이름`). 다른 곳이면 `--roster` 나 설정 `ROSTER`.
+- 이 스킬 설정(모두 선택, 중앙 `.env` 에 `CLASSMANAGE_SEMESTER_GRADING__키`):
+
+| 키 | 기본 | 뜻 |
+|---|---|---|
+| `TERM` | 오늘 날짜로 정함 | `2026-2` 처럼 학기 |
+| `TERM_2_START`·`TERM_2_END` (1학기는 `TERM_1_…`) | 08-01~다음 해 02-28 | 학기 날짜 범위 |
+| `CD_ROOT` | 바탕 화면 `cd` | 출판사 CD(지도서 자료) 폴더 |
+| `SPECIALIST_SUBJECTS` | `영어,과학,체육` | 전담 과목(평가계획에서 건너뜀 — 1학기에 그렇게 함). 항목별로는 평가계획.json 의 `skip` |
+| `LEVEL_CUTS` / `LEVEL_CUTS_4` | `90,70` / `90,80,60` | 단원평가 득점률 → 3단계 / 4단계 경계 |
+| `MIN_RECORDS` | `2` | 관찰 기록으로 `(추정)` 하려면 필요한 최소 건수 |
+| `FEW_RECORDS` | `5` | 이보다 기록이 적은 학생을 '근거 부족'으로 알림 |
+| `LIMIT_BYTES` (`LIMIT_COMMENTS`·`LIMIT_BEHAVIOR`·`LIMIT_CREATIVE`) | `1500` | 나이스 글 한도(한글 3바이트). **그해 기재요령으로 확인해 맞춘다** |
+| `NEIS_TAB`, `CDP_PORT` | 없음, `9222` | 특정 나이스 탭만 쓰기 |
+
+## 작업 폴더 (`내 문서\my-skills-data\classmanage-semester-grading\<학기>\`)
+학생 이름이 들어간 것은 모두 여기에만 둔다(저장소·기억·홈페이지·공유 문서에 옮기지 않는다).
+
+| 파일 | 만드는 것 | 내용 |
+|---|---|---|
+| `evidence.json`, `수집_요약.md`, `학생별/NN_이름.md` | `collect.py` | 근거 묶음, 학생×과목 기록 수·근거 부족 학생·단원평가 채점 상태·배운 단원, 학생 한 명의 모든 근거 |
+| `학교_평가계획.json/.md` | `eval_plan.py` | 학교 평가계획의 시기·성취기준·단원·평가 요소·방법·단계별 기준 |
+| `나이스_평가항목.json/.md` | `neis_grading.py items` | 나이스 성취기준별 평가 화면의 과목·영역·성취기준·단계 문장·입력 현황 |
+| `평가계획.json/.md` | `plan.py init` (✎ 교사·Claude 가 고침) | 항목마다 붙인 수행평가지·단원평가·교사 단계·관찰 낱말·건너뛰기 |
+| `단계배정표.md`, `levels.json` | `plan.py draft` (✎ 교사가 고침) | 성취기준별 학생 단계 — 나이스에 넣는 파일. 아래에 칸마다 근거 |
+| `평어자료/<과목>.md` | `plan.py brief` | 과목별 평어 쓰기 자료 |
+| `초안/교과평어.md`·`행동특성.md`·`창체.md` | Claude (✎ 교사) | 나이스에 넣는 글 |
+| `점검.md` | `check.py` | 진행 현황과 점검 결과 |
+| `나이스_백업/*.json/.md` | `neis_grading.py` | 저장 전 나이스 값, `read` 로 내려받은 값 |
+
+공통 캐시(학기와 무관): `cd_index.json`(CD 평가 파일 목록), `cd_text_cache.json`(평가지 앞부분 글).
+
+## 절차 (Claude 가 따라 하는 순서)
+
+모든 명령은 `skills/classmanage-semester-grading/scripts` 에서 실행한다. 처음이거나 이어서 할 때는 먼저 `python check.py` 로 진행 현황을 본다. 학교의 성적처리 연수물(일정·기재 규칙)이 있으면 읽어 작업 폴더 `학교_일정.md` 에 요약해 두면 `roadmap` 이 진행계획 뒤에 붙인다. 바탕 화면용으로는 `실행_성적처리_점검.bat`.
+
+**한 번에 끝내지 않는다**(교사 결정 2026-12-02: 평가계획 항목을 하나씩, 날짜를 정하지 않고 준비되는 대로). 1~3단계를 한 번 돌린 뒤 `python plan.py roadmap --deadline <입력 마감>` 으로 `진행계획.md`(준비 → 과목별 성취수준 → 과목별 평어 → 행발 → 창체 → 마무리 순서표, 마감은 참고)를 만들고, 할 수 있는 것부터 한다. 평가 시기가 아직 안 온 항목은 평가가 끝나는 대로 넣는다. 다시 시작할 때는 `진행계획.md` 의 체크와 `python check.py` 로 어디까지 했는지 본다.
+
+### 1. 근거 모으기
+```powershell
+python collect.py            # --term 2026-2, --roster <csv>
+```
+- Supabase `class-manage`(이번 학기 + 같은 해 1학기 생활·행동 기록), 단원평가 제출·채점, 수업 비서 진도(완료 차시), 발표 메모, 1학기에 쓴 평어·행발·창체 파일(`classmanage-evaluate-to-neis`·`classmanage-iscream-evaluate` 데이터 폴더의 `<해>_1학기_*.md`)을 학생별로 묶는다.
+- 보고는 화면에 나온 숫자만(학생 번호·건수). `수집_요약.md` 의 '근거 부족 학생'과 '미채점 단원평가'를 교사에게 알린다. 채점이 안 된 단원평가는 HomePage 쪽 채점 절차를 먼저 하자고 한다.
+
+### 2. 무엇을 평가하나 — 학교 평가계획 + 나이스
+```powershell
+python eval_plan.py "<바탕 화면>\3학년 2반\2026학년도 3학년 2학기 과정중심 평가 계획 (제출).hwpx"
+python neis_grading.py items     # 나이스 '교과평가 > 성취기준별 평가' 화면을 열어 둔 상태에서(읽기만)
+```
+- 학교 평가계획은 hwpx·docx 를 읽는다(hwp 는 한글에서 hwpx 로 저장, pdf 는 줄이 끊겨 안 됨). 같은 내용을 나이스에도 옮겨 두었으므로, 나이스 항목이 있으면 **단계 이름은 나이스를 기준**으로 하고 학교 평가계획에서 시기·단원·평가 요소·기준 문장을 가져온다. 계획에는 있는데 나이스에 없는 성취기준은 `plan.py init` 이 알려 준다.
+- `items` 는 과목·영역·성취기준 콤보를 차례로 바꿔 [조회]만 누른다(저장 안 함). 화면에 저장 안 한 고침이 있으면 멈춘다.
+
+### 3. 평가 계획 — 항목마다 근거 붙이기
+```powershell
+python plan.py init        # 이미 있으면 고친 칸은 두고 새 항목만 더함(--force: 다시 추천)
+python find_materials.py find --subject 수학 --sem 2 --unit 5 --kind 수행
+python find_materials.py text "<평가지 경로>"     # 평가 과제·관점·채점 기준 읽기
+```
+- `평가계획.md` 를 읽고 **추천 연결을 확인**한다: 수행평가지가 그 성취기준·평가 요소와 맞는지(`find_materials.py text` 로 '평가 과제·평가 기준' 확인), 단원평가가 같은 단원인지. 틀린 연결은 `평가계획.json` 의 `materials`·`evidence` 를 고치고 `python plan.py show`.
+- 학교 평가계획의 단원 번호와 교과서(CD) 단원 번호가 다를 수 있다(2026-2 수학: 계획 '4. 들이와 무게' = CD 3-2-5). 추천은 평가지 첫 줄의 단원 이름을 먼저 본다.
+- CD 에 없는 과목(2학기 사회·미술·음악 등)은 수업 비서 사이트 도우미로 그 차시를 열어 교사가 평가지를 받게 안내하고, 받은 파일 경로를 `materials` 에 적는다.
+- **종이·관찰로 한 수행평가 결과**는 교사에게 받아 `manual` 에 `{"학생 이름": "잘함"}` 으로 적거나, 다음 단계의 `단계배정표.md` 를 교사가 직접 고치게 한다.
+- 관찰 기록이 그 과목 전체가 아니라 특정 활동에만 관련되면 `keywords` 에 낱말을 적는다.
+
+### 4. 성취수준 초안
+```powershell
+python plan.py draft
+python check.py levels "<작업 폴더>\단계배정표.md"
+```
+- 정하는 순서: 교사(`manual`·단계배정표에서 고친 칸) → 단원평가 득점률(`LEVEL_CUTS`) → 관찰 기록 긍정/관찰필요 비율 `(추정)` → `확인필요`.
+- `확인필요`·`(추정)` 칸 수를 과목별로 교사에게 보이고 정해 달라고 한다. **`(추정)` 칸은 나이스 입력에서 기본으로 건너뛴다** — 교사가 확인한 칸은 `(추정)` 표시를 지우고, 추정 그대로 넣기로 하면 `neis_grading.py levels … --include-inferred`.
+- 미응시 학생은 `미응시` 라고 적으면 나이스 칸을 비워 둔다.
+
+### 5. 글 초안 — 교과 평어 · 행동특성 · 창체
+
+> **AI 가 만든 글을 확인 없이 그대로 입력하는 것은 금지**(근거: 2026 학교생활기록부 자체 점검표 2-② '…AI를 활용하여 생성한 자료를 서술형 항목에 그대로 입력하는 행위'). 그래서 글은 반드시 **확인 절차**를 거친다: Claude 초안 → `python check.py review <초안>` 확인표(글 + 근거 + 점검) → 교사가 근거·직접 관찰과 대조해 고치고 그 학생 머리 줄에 `[확인]` 표시 → `[확인]` 이 붙은 글만 `neis_grading.py` 가 입력한다(없으면 건너뜀). Claude 는 `[확인]` 을 스스로 붙이지 않고, 고친 글에서는 떼어 다시 확인받는다.
+```powershell
+python plan.py brief            # 평어자료/<과목>.md
+```
+- Claude 가 `references/writing-guide.md` 를 지켜 쓴다. **한 번에 과목 하나**(평어자료 한 파일)만 읽고 `초안/교과평어.md` 의 `## 과목` 아래 `**번호. 이름**` 묶음으로 쓴다. 학생마다 단계에 맞는 기준 문장을 실제 관찰·점수로 구체화하고, 1학기 평어와 같은 말을 되풀이하지 않는다.
+- 행동특성: `학생별/NN_이름.md`(이번 학기 기록 + 1학기 생활·행동 기록 + 1학기 행발)와 `neis_grading.py read behavior` 로 받은 지금 나이스 글을 읽고 `초안/행동특성.md` 의 `## 행동특성 및 종합의견` 아래에 쓴다. **나이스 칸 전체를 바꾸므로 1학기 글을 수정·보완·추가한 학년 전체 글**이어야 한다. 창체도 같다(1학기 글 + 2학기 내용).
+- 창체: `초안/창체.md` 에 `### 가. 자율·자치활동 및 동아리활동` / `### 나. 진로활동` 으로 나눠 쓴다(나이스 영역 코드 20 / 14).
+- 교사에게만 보일 메모는 `## 교사 참고` 제목 아래에 둔다 — 이 제목 아래는 나이스로 가지 않는다(`작성 기준`, `메모`, `요약` 제목도 같음).
+- 기록이 적은 학생은 지어내지 말고 교사에게 물어볼 거리를 남긴다(`○○` 표시 → 점검에서 걸림).
+
+### 6. 점검·확인
+```powershell
+python check.py                 # 진행 현황 + 단계배정표 + 초안 3개 점검([확인] 수 포함) → 점검.md
+python check.py review "<작업 폴더>\초안\교과평어.md"   # 확인표_교과평어.md: 학생마다 초안 + 근거 + 점검 결과
+```
+- 확인표를 보며 교사가 초안 파일을 고치고 `**번호. 이름** [확인]` 으로 표시한다. 확인할 것: 근거에 없는 내용, 단계와 문장 수준, 학생 바뀜·같은 글, 기재 금지.
+- 글자 수(바이트) 한도, 글 안의 학생 이름, 사교육·교외 수상·가정 형편·진단명 같은 낱말, 명사형 종결(~함/~임/~음), 학생끼리 거의 같은 글, 빠진 학생, `(추정)`·`○○` 남은 표시. 걸린 것을 고치고 다시 점검한다. 낱말 목록은 기재요령을 대신하지 않는다.
+
+### 7. 나이스 입력 (교사 확인 필수)
+교사가 9222 Chrome(`skills/admin-neis-bot/launch_chrome.bat`)에서 나이스에 로그인하고 해당 화면을 열어 학년도·학기·반을 맞춰 [조회]해 둔다.
+```powershell
+python neis_grading.py status                                  # 어느 탭에 어떤 성적 화면이 열렸는지, 조회 조건
+python neis_grading.py read comments                           # 지금 나이스 값을 받아 둠(백업·대조, md 로도 저장)
+python neis_grading.py levels   --in "<작업 폴더>\단계배정표.md"        # 미리보기: 바뀔 칸만 번호로
+python neis_grading.py comments --in "<작업 폴더>\초안\교과평어.md" --show
+python neis_grading.py behavior --in "<작업 폴더>\초안\행동특성.md"
+python neis_grading.py creative --in "<작업 폴더>\초안\창체.md"
+# 교사가 미리보기를 보고 "넣어"라고 한 뒤에만:
+python neis_grading.py comments --in … --apply --confirm APPLY_NEIS
+```
+- 저장할 때마다 그 화면의 지금 값을 `나이스_백업/` 에 먼저 저장하고, 저장 뒤 데이터셋을 다시 읽어 넣은 값과 같은지 확인한다(✅/❌).
+- 과목을 나눠 넣을 때는 `--subjects 국어 수학`.
+- 글 화면(comments·behavior·creative)은 `[확인]` 표시가 붙은 글만 넣고, 나머지는 번호와 함께 '건너뜀'으로 알린다.
+- 다른 탭·다른 업무 창(출장·결석 등 병렬 작업)은 건드리지 않는다 — 스크립트는 그 성적 화면이 떠 있는 탭에만 붙는다. 창이 가려져도 되도록 focus emulation 을 켠다.
+- 학기말종합의견을 다 넣은 뒤에는 나이스 [교과학습발달상황] 조회 → {일괄저장}(1, 2학기)을 해야 학생부에 반영된다(고칠 때도 학기말종합의견에서 고친 뒤 다시 일괄저장). 이 단계는 아직 교사가 화면에서 한다.
+- 입력이 끝나면 `read` 로 한 번 더 내려받아 초안과 같은지 교사와 확인하고, [학생부] 자료반영 → 자료검증 → 맞춤법 검사, 반마감은 교사가 화면에서 한다.
+
+### 8. 마무리
+- `python check.py` 로 현황을 남기고, 새로 알게 된 나이스 화면 특성·실패는 `ISSUES.md` 에 적는다(학생 정보 없이).
+
+## 기록 남기기 — 내년의 재산 (교사 요청 2026-12-02)
+작업한 날마다 Claude 가 남긴다. 학생 이름·평어 내용은 빼고, 선생님 코멘트·결정과 시행착오는 자세히.
+- `docs/<학기>_진행기록.md` — 그날의 선생님 요청·코멘트(가능하면 말 그대로), 한 일, 시행착오(무엇이·왜·어떻게), 남은 일. 맨 위 '한눈에' 교훈은 계속 다듬는다. 다음 학기를 시작할 때 **지난 학기 진행기록부터 읽는다**.
+- 관련 기능의 `ISSUES.md` 에도 그 기능에 해당하는 노하우를 옮겨 적는다: 나이스 화면·메뉴·탭 다루기 → `admin-neis-bot`, 성적 화면 입력 → `classmanage-evaluate-to-neis`(예전 평가 입력 시도), 문장 기준 → `classmanage-student-eval-generator`, 단원평가 자료 → HomePage `unit-test-html-builder-light`, 진도·평가 차시 → `teacherlesson-assistant`(코드는 고치지 않음).
+- 학생별 세부 메모·교사 판단은 작업 폴더(`내 문서\my-skills-data\classmanage-semester-grading\<학기>\`)에만.
+
+## Claude 행동 규칙
+- 학생 이름·평어·관찰 내용은 대화에 길게 옮기지 않는다. 보고는 번호·건수·과목 단위로 한다. 파일은 작업 폴더에만 쓴다.
+- 나이스 저장(`--apply`)은 **그 실행마다** 교사의 명시적 허락을 받는다. 미리보기 결과(바뀔 칸 수·추정 칸 수)를 먼저 보여 준다.
+- Supabase 는 읽기만 한다. class-manage 에 쓰거나 단원평가 채점을 바꾸는 일은 이 스킬이 하지 않는다.
+- 근거가 없는 칸을 그럴듯하게 채우지 않는다. `확인필요`·`○○` 로 남겨 교사에게 묻는다.
+- 학생 개인 자료를 외부 AI 사이트에 붙여 넣으라고 권하지 않는다.
+
+## 나이스 화면 정보 (2026-06 1학기 실측 + 이번 정리)
+| 화면 | 앱 ID | 데이터셋 · 칸 | 저장 |
+|---|---|---|---|
+| 교과평가 > 성취기준별 평가 | `edu/sw/els/scr/es/els_scres00_m00` | 과목 `udcSbjt`(안의 `cmbUdcAuth`·`dsAuth`), 영역 `cmbRelm01`, 성취기준 `cmbSccesCtr`, 학생 `dsMain`(`stuFlnm`, `clsNo`, `evlCtrCd`/`evlCtrNm`/`evlCtrCn`), 단계 `dsEvlCn`(코드 `1 `·`2 `·`3 `, `99`=임의입력) | 성취기준마다 `btnSave` |
+| 학기말종합의견(교과 평어) | `edu/sw/els/scr/es/els_scres10_m00` | 과목 `udcSbjt`, `dsMain.gnrlzOpiCn` | 과목마다 |
+| 행동특성및종합의견 | `edu/sw/els/sdl/bg/els_sdlbg00_m00` | `dsScrgRec.gnrlzOpiCn` | 한 번 |
+| 창의적체험활동(학생부자료기록) | `edu/sw/els/sdl/ce/els_sdlce06_m00` | `dsScrgRec.speclActSpablMteCn`, 영역 `actScCd` 20=자율·자치+동아리, 14=진로 | 한 번 |
+| (교과학습발달상황 학생별) | `els_scres20_m00` | `dsGnrlzOpinListByYear` — 같은 글을 학생별로 보는 화면, 이 스킬은 scres10 으로 넣음 | |
+| (행동특성 누가기록) | `els_sdlbg00_m01` | `dsGicRecStu` — 아직 이 스킬에 없음(ISSUES) | 학생마다 `btnSaveStu` |
+
+- 콤보는 `selectItemByValue(값, true)` — 두 번째 인자 `true` 가 있어야 아래 콤보가 갱신된다. 콤보 값 확인은 `getSelectionFirst().label`.
+- 데이터셋에 `setValue` → `grdMain.redraw()` → `btnSave.click()` → 공통 확인창(`app/cmn/confirm`·`app/cmn/alert`, 숨은 옛 인스턴스가 쌓일 수 있어 모두 훑음) '확인' → `ds.isModified() === false` 면 저장 끝. 저장 직후 재조회하지 않는다(1학기에 재조회+revert 로 값이 날아간 적 있음).
+- 이름 칸은 `홍길동(전입학)` 처럼 붙어 나오므로 괄호를 떼고 맞춘다. 특수학급 학생은 화면에서 한 번 눌러야 상세가 뜨는 경우가 있다.
+- 미응시는 나이스에 따로 코드가 없어 빈칸으로 둔다.
+- 가정에서 EVPN 으로 접속하면 바깥 인터넷이 끊긴다 — `pip install` 은 EVPN 전에. 이 스크립트는 Selenium 드라이버를 받지 않으므로 1학기의 드라이버 미리 받기는 필요 없다.
+
+## 문서
+- [docs/2026-2_진행기록.md](docs/2026-2_진행기록.md) — 2026-2 진행 과정·선생님 코멘트·시행착오(다음 학기에 먼저 읽기)
+- [references/writing-guide.md](references/writing-guide.md) — 교과 평어·행동특성·창체 쓰는 법
+- [ISSUES.md](ISSUES.md) — 문제·해결 기록, 진행 중인 일

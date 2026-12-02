@@ -72,6 +72,15 @@
 
 ## 🟢 해결됨
 
+### ISSUE-013: 성적 화면을 메뉴 ID 로 열기 + 전용 탭 만들기 (2026-12-02, classmanage-semester-grading 에서 확인)
+- **상태**: 🟢 해결 (2026-12-02)
+- **내용**: 성적처리 스킬이 9222 Chrome 에 나이스 탭이 없을 때 다른 세션 탭을 건드리지 않고 화면을 띄우는 방법.
+  1. 업무포털 탭에서 `a.menuBtn[id*="gbe.neis.go.kr/cmc_fcm"]` 의 `id` 가 나이스 SSO 주소 → 브라우저 CDP `Target.createTarget({url, background: true})` 로 **뒤에서** 새 탭(창을 가리지 않음). 탭 id 는 스킬 데이터 폴더에 저장해 다음에도 그 탭만 씀.
+  2. Index 앱의 `callAppMethod("doOpenMenuToMdi", [메뉴ID])` 로 화면 열기(메뉴 클릭 좌표 불필요). `all_neis_menus.json` 에서 찾은 성적 메뉴 ID: 교과평가 `AMELS40108`(els_scres00_m00), 학기말종합의견 `AMELS40109`(scres10), 교과학습발달상황 `AMELS40110`(scres20), 행동특성및종합의견 `AMELS40101`(sdlbg00_m00), 창체 학생부자료기록 `AMELS40093`(sdlce06_m00).
+  3. 연결마다 `Emulation.setFocusEmulationEnabled` — 창이 가려져도 화면이 그려짐.
+  4. 조회 조건은 화면의 `dmSearch` 데이터맵에서 읽음(`ayr`·`sem`·`grd`·`clsCd` 등) — 학년도·학기·반을 입력 전에 확인할 수 있음.
+- **관련 파일**: `skills/classmanage-semester-grading/scripts/neis_grading.py`(`open_own_tab`, `cmd_open`), `all_neis_menus.json`
+
 ### ISSUE-PRIVACY: 개인정보가 보이는 화면 캡처·답안지·연락처가 저장소에 있었음 (2026-11-27)
 - **증상**: 공개 저장소의 화면 캡처·답안지 사진·코드에 학생·학부모 정보와 휴대전화 번호가 들어 있었음(이 스킬과 admin-hitalk-sender, classmanage-iscream-evaluate, classmanage-exam-graderV2, admin-gbetalk).
 - **해결**: 파일 삭제, 이름은 학생A 식으로 바꿈, 번호 제거, `.gitignore` 에 같은 위치 추가. 교사 연락처(출장신청·연가 비상연락처)는 `.env` 에 두지 않고 구글 드라이브 개인 공간 `my-skills-개인자료/연락처.txt`(`휴대전화: 010-…`)에서 `contact_info.py` 로 읽음(교사 결정 2026-11-27: `.env` 에는 비밀값만). 파일이 없는 PC 는 예전 `.env` 키(`NEIS_EMERGENCY_CONTACT`)를 봄.

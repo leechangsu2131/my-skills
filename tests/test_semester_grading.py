@@ -1,0 +1,222 @@
+"""classmanage-semester-grading 순수 함수 시험(네트워크·나이스·실제 학생 자료 없음). 이름은 모두 가짜."""
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "skills" / "classmanage-semester-grading" / "scripts"))
+
+import check  # noqa: E402
+import common  # noqa: E402
+import find_materials  # noqa: E402
+import neis_grading  # noqa: E402
+import plan  # noqa: E402
+
+ROSTER = ["가나다", "라마바", "사아"]
+
+
+def test_names_in_matches_only_whole_roster_names():
+    assert common.names_in("가나다, 라마바", ROSTER) == ["가나다", "라마바"]
+    assert common.names_in('["사아", "없는이"]', ROSTER) == ["사아"]
+    assert common.names_in("3번 가나다 학생", ROSTER) == ["가나다"]
+    assert common.names_in("나다", ROSTER) == []          # 세 글자 이름 일부만으로 잡지 않음
+    assert common.names_in(None, ROSTER) == []
+
+
+def test_term_range_and_current_term():
+    from datetime import date
+    assert common.term_range("2026-2") == ("2026-08-01", "2027-02-28")
+    assert common.term_range("2026-1") == ("2026-03-01", "2026-07-31")
+    assert common.current_term(date(2026, 12, 2)) == "2026-2"
+    assert common.current_term(date(2027, 1, 5)) == "2026-2"
+    assert common.current_term(date(2027, 4, 1)) == "2027-1"
+
+
+def test_parse_blocks_formats_and_skips_teacher_notes():
+    md = """# 제목
+## 작성 기준
+- 이 줄은 무시
+---
+## 행동특성 및 종합의견 ✅ 입력 완료
+**1. 가나다**
+성실하게 생활함.
+과제를 끝까지 해냄.
+
+**2. 라마바(전입학)** 바로 옆에 쓴 글임.
+
+## 교사 참고 (공식 기록 외)
+**1. 가나다**
+나이스로 가면 안 되는 메모
+"""
+    b = common.parse_blocks(md)
+    assert [(x["no"], x["name"], x["text"]) for x in b] == [
+        (1, "가나다", "성실하게 생활함. 과제를 끝까지 해냄."), (2, "라마바", "바로 옆에 쓴 글임.")]
+    assert b[0]["section"] == "행동특성 및 종합의견"
+
+
+def test_parse_blocks_tables_and_keep_rows():
+    md = """# 1학기 교과학습발달상황 — 음악
+## 작성 기준
+- 무시
+---
+| 번호 | 성명 | 평어 |
+| --- | --- | --- |
+| 1 | 가나다 | 노래를 바른 자세로 부름. |
+## 국어
+| 번호 | 성명 | 수정 여부 | 수정 평어 |
+| --- | --- | --- | --- |
+| 1 | 가나다 | 유지 | |
+| 2 | 라마바 | **수정** | 고친 글임. |
+"""
+    b = common.parse_blocks(md)
+    assert common.subject_in(b[0]["section"], b[0]["path"]) == "음악"
+    assert b[1]["keep"] and b[1]["name"] == "가나다"
+    assert b[2]["text"] == "고친 글임." and b[2]["section"] == "국어"
+
+
+def test_subject_in_ignores_gwahak_inside_gyogwahakseup():
+    assert common.subject_in("2026 교과학습발달상황 — 미술") == "미술"
+    assert common.subject_in("국어·수학 평어") is None
+    assert common.subject_in("수학") == "수학"
+
+
+def test_neis_size_counts_hangul_as_three_bytes():
+    assert common.neis_size("가a 1.") == (5, 7)
+
+
+def test_parse_level_tables_new_and_old_format():
+    md = """## 수학
+| 번호 | 학생 | [4수01-06] 나눗셈 | [4수03-14] 들이 |
+|---|---|---|---|
+| 1 | 가나다 | 잘함 | 매우잘함(추정) |
+| 2 | 라마바 | 확인필요 | 노력 요함 |
+
+## 도덕
+| 학생 | 2단원: 성실 [4도01-03] | 비고 |
+| --- | --- | --- |
+| 사아 | 매우 잘함 | 메모 |
+"""
+    rows = plan.parse_level_tables(md)
+    got = {(r["subject"], r["code"], r["student"]): (r["level"], r["inferred"]) for r in rows}
+    assert got == {("수학", "4수01-06", "가나다"): ("잘함", False), ("수학", "4수03-14", "가나다"): ("매우잘함", True),
+                   ("수학", "4수01-06", "라마바"): ("확인필요", False), ("수학", "4수03-14", "라마바"): ("노력요함", False),
+                   ("도덕", "4도01-03", "사아"): ("매우잘함", False)}
+
+
+def test_level_from_rate_uses_cuts():
+    lv = ["매우잘함", "잘함", "노력요함"]
+    assert plan.level_from_rate(95, lv) == "매우잘함"
+    assert plan.level_from_rate(70, lv) == "잘함"
+    assert plan.level_from_rate(69.9, lv) == "노력요함"
+
+
+def test_decide_priority_manual_then_test_then_estimate():
+    ev = {"test_results": {"가나다": {"t1": {"graded": True, "topics": {"A": {"score": 9, "points": 10}, "B": {"score": 0, "points": 10}}}}},
+          "records": {"라마바": [{"subject": "수학", "tone": "긍정✅", "text": "나눗셈 잘함", "title": ""}] * 3}}
+    item = {"subject": "수학", "levels": ["매우잘함", "잘함", "노력요함"], "evidence": [{"test": "t1", "topics": ["A"]}],
+            "manual": {"사아": "잘함"}, "keywords": []}
+    assert plan.decide(item, "사아", ev)["kind"] == "교사"
+    d = plan.decide(item, "가나다", ev)
+    assert (d["level"], d["kind"]) == ("매우잘함", "측정")
+    d = plan.decide(item, "라마바", ev)
+    assert (d["level"], d["kind"]) == ("매우잘함", "추정")
+    assert plan.decide({**item, "manual": {}}, "없는이", {"test_results": {}, "records": {}})["level"] == "확인필요"
+
+
+def test_classify_cd_file_names():
+    c = find_materials.classify
+    assert c(r"수학 2학기\…\3-2-5\평가 자료\3-2-5_9차시_수행 평가.hwp") | {} == {
+        "subject": "수학", "grade": 3, "semester": 2, "unit": 5, "lesson": 9, "kind": "수행평가", "variant": ""}
+    s = c(r"사회\ebook\…\[사회]3-1-2-1주제_과정중심평가.hwp")
+    assert (s["subject"], s["semester"], s["unit"], s["lesson"], s["kind"]) == ("사회", 1, 2, 1, "과정중심평가")
+    k = c(r"국어 2학기\…\평가자료_지3-2-4_294쪽.hwp")
+    assert (k["subject"], k["semester"], k["unit"], k["kind"]) == ("국어", 2, 4, "평가자료")
+    d = c(r"초등학교 도덕 3\contents\ch4\data\평가 기준안\도덕3_4_평가 기준안.pdf")
+    assert (d["subject"], d["unit"], d["kind"]) == ("도덕", 4, "채점기준")
+    u = c(r"수학 2학기\…\3-2-5_12차시_단원 평가(심화).hwp")
+    assert (u["kind"], u["variant"]) == ("단원평가", "심화")
+
+
+def test_hwp_para_text_skips_controls():
+    import struct
+    raw = struct.pack("<3H", ord("가"), 13, ord("나")) + struct.pack("<8H", 11, 0, 0, 0, 0, 0, 0, 11) + struct.pack("<H", ord("다"))
+    assert find_materials._para_text(raw) == "가 나다"
+
+
+def test_check_text_flags(tmp_path):
+    p = tmp_path / "행동특성.md"
+    p.write_text("""## 행동특성 및 종합의견
+**1. 가나다**
+라마바와 함께 학원 숙제를 하였다.
+
+**2. 라마바**
+배려심이 깊음(추정).
+""", encoding="utf-8")
+    roster = [{"no": 1, "name": "가나다"}, {"no": 2, "name": "라마바"}, {"no": 3, "name": "사아"}]
+    out = "\n".join(check.check_text(p, "behavior", roster))
+    assert "3번" in out and "학생 이름" in out and "사교육" in out and "명사형" in out and "남은 표시" in out
+
+
+def test_check_school_rules(tmp_path):
+    p = tmp_path / "교과평어.md"
+    p.write_text("""## 수학
+**1. 가나다**
+(몇십)÷(몇)을 계산하였음. 문제를 해결함. 설명을 잘함. 친구를 도움
+
+**2. 라마바**
+나눗셈의 몫과 나머지를 구하고 TV 속 자료를 그림그래프로 나타냄.
+""", encoding="utf-8")
+    roster = [{"no": 1, "name": "가나다"}, {"no": 2, "name": "라마바"}]
+    out = check.check_text(p, "comments", roster)
+    one = [x for x in out if "1번" in x]
+    assert any("과거형" in x for x in one) and any("특수문자" in x for x in one)
+    assert any("4문장" in x for x in one) and any("마침표" in x for x in one)
+    assert not [x for x in out if "2번" in x]          # TV 는 허용, 2번은 문제 없음
+
+
+def test_ends_nominal():
+    assert check.ends_nominal("성실하게 참여함.")
+    assert check.ends_nominal("우수한 모습을 보임")
+    assert not check.ends_nominal("성실하게 참여하였다.")
+
+
+def test_text_targets_and_diff_for_creative(tmp_path):
+    p = tmp_path / "창체.md"
+    p.write_text("""## 창의적 체험활동
+### 가. 자율·자치활동 및 동아리활동
+**1. 가나다** [확인]
+자율 글임.
+
+**2. 라마바**
+확인 안 한 글임.
+### 나. 진로활동
+**1. 가나다** [확인]
+진로 글임.
+""", encoding="utf-8")
+    pending = []
+    t = neis_grading.text_targets("creative", p, pending)
+    assert t == {("20", "가나다"): "자율 글임.", ("14", "가나다"): "진로 글임."}
+    assert [n for _s, n in pending] == [2]          # [확인] 없는 글은 입력 대상에서 빠짐
+    rows = [{"_i": 0, "stuFlnm": "가나다(전입학)", "clsNo": 1, "actScCd": "20", "speclActSpablMteCn": "자율 글임."},
+            {"_i": 1, "stuFlnm": "가나다", "clsNo": 1, "actScCd": "14", "speclActSpablMteCn": "옛 글"}]
+    changes, too_long = neis_grading.diff_grid("creative", rows, t, None)
+    assert [(c["i"], c["text"]) for c in changes] == [(1, "진로 글임.")] and not too_long
+
+
+def test_diff_refuses_too_long_text():
+    rows = [{"_i": 0, "stuFlnm": "가나다", "clsNo": 1, "gnrlzOpiCn": ""}]
+    changes, too_long = neis_grading.diff_grid("behavior", rows, {("", "가나다"): "가" * 501}, "")
+    assert not changes and too_long
+
+
+def test_when_date_reads_plan_timing():
+    from datetime import date
+    assert plan.when_date("10월 4주", "2026-2") == date(2026, 10, 22)
+    assert plan.when_date("10월1주", "2026-2") == date(2026, 10, 1)
+    assert plan.when_date("11월", "2026-2") == date(2026, 11, 1)
+    assert plan.when_date("2월 1주", "2026-2") == date(2027, 2, 1)
+    assert plan.when_date("", "2026-2") is None
+
+
+def test_confirm_mark_parsing():
+    b = common.parse_blocks("## 국어\n**1. 가나다** [확인]\n글임.\n\n**2. 라마바 [확인]** 옆 글임.\n\n**3. 사아**\n확인 전 글임.\n")
+    assert [(x["no"], x["name"], x["confirmed"], x["text"]) for x in b] == [
+        (1, "가나다", True, "글임."), (2, "라마바", True, "옆 글임."), (3, "사아", False, "확인 전 글임.")]

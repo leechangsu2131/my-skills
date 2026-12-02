@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from contextlib import nullcontext
+import copy
 import json
 import sys
 from types import SimpleNamespace
@@ -95,13 +96,13 @@ def keep_diagnostic_logs_in_test_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(cp.diag_log, "log_path", lambda: tmp_path / "diagnostics" / "events.jsonl")
 
 
-def _make_manager(tmp_path, monkeypatch, with_unlinked=False):
+def _make_manager(tmp_path, monkeypatch, with_unlinked=False, profiles=None, links_file="profile_links.json"):
     monkeypatch.setattr(cp, "CONFIG", tmp_path / "config.json")
-    monkeypatch.setattr(cp, "PROFILE_LINKS", tmp_path / "profile_links.json")
+    monkeypatch.setattr(cp, "PROFILE_LINKS", tmp_path / links_file)
     monkeypatch.setattr(cp.usage_pause, "store_path", lambda: tmp_path / "pauses.json")
     browser = cp.BROWSERS[0]
     edge = cp.BROWSERS[1]
-    monkeypatch.setattr(cp, "load_profiles", lambda: {
+    monkeypatch.setattr(cp, "load_profiles", (lambda: copy.deepcopy(profiles(browser, edge))) if profiles else lambda: {
         "Profile 1": {"name": "계정1", "folder": "Profile 1", "browser": browser, "sid": "acct:a@example.com"},
         "Profile 2": {"name": "계정2", "folder": "Profile 2", "browser": browser, "sid": "acct:b@example.com"},
         "Profile 3": {"name": "계정3", "folder": "Profile 3", "browser": browser, "sid": "acct:c@example.com"},
@@ -1547,36 +1548,71 @@ def test_link_unsigned_profile_to_account_moves_it_to_shared_group(qapp, tmp_pat
         again.close()
 
 
-def test_change_email_of_signed_in_profile(qapp, tmp_path, monkeypatch):
-    """브라우저에 로그인된 이메일이 맞지 않는 프로필도 계정(이메일)을 바꾸고 되돌릴 수 있다."""
+def test_change_claude_email_of_signed_in_profile_is_shared(qapp, tmp_path, monkeypatch):
+    """로그인 이메일이 Claude 계정과 다른 프로필은 공유 설정에 '로그인 이메일 → Claude 계정'으로 저장해
+    폴더 이름이 다른 PC 에서도 같은 계정으로 맞춰진다(ISSUE-043)."""
+    config = tmp_path / "config.json"
+    cp.write_json_atomic(config, {"id_version": 2, "groups": [
+        {"name": "미분류", "profiles": ["acct:a@example.com", "acct:b@example.com", "acct:c@example.com"]},
+        {"name": "투자", "profiles": ["edge:acct:real@example.com"]}],
+        "tags": {"edge:acct:ms@outlook.com": ["옛태그"]}})
+
+    def pc_a(browser, edge):
+        return {"Profile 1": {"name": "계정1", "folder": "Profile 1", "browser": browser, "sid": "acct:a@example.com"},
+                "edge:Default": {"name": "Edge · 업무 (ms@outlook.com)", "folder": "Default", "browser": edge,
+                                 "sid": "edge:acct:ms@outlook.com"}}
+
+    def pc_b(browser, edge):   # 다른 PC: 같은 로그인 이메일이 다른 폴더에
+        return {"Profile 3": {"name": "계정1", "folder": "Profile 3", "browser": browser, "sid": "acct:a@example.com"},
+                "edge:Profile 4": {"name": "Edge · 업무 (ms@outlook.com)", "folder": "Profile 4", "browser": edge,
+                                   "sid": "edge:acct:ms@outlook.com"}}
+
+    mgr = _make_manager(tmp_path, monkeypatch, profiles=pc_a)
+    try:
+        mgr.relink_profile("edge:Default", "Real@Example.com")
+        assert mgr.sid("edge:Default") == "edge:acct:real@example.com"
+        assert _group_of(mgr, "edge:Default") == "투자"
+        assert "🔗 real@example.com" in mgr.profile_display_name("edge:Default")
+        saved = json.loads(config.read_text(encoding="utf-8"))
+        assert saved["account_links"] == {"edge:acct:ms@outlook.com": "real@example.com"}
+        assert saved["tags"] == {"edge:acct:real@example.com": ["옛태그"]}
+        assert not (tmp_path / "profile_links.json").exists()   # 이 PC 파일에는 적지 않음
+    finally:
+        mgr.close()
+
+    other = _make_manager(tmp_path, monkeypatch, profiles=pc_b, links_file="b_links.json")
+    try:
+        assert other.sid("edge:Profile 4") == "edge:acct:real@example.com"
+        assert _group_of(other, "edge:Profile 4") == "투자"
+        other.relink_profile("edge:Profile 4", None)   # 다른 PC 에서 해제해도 공유 설정에서 지워짐
+        assert other.sid("edge:Profile 4") == "edge:acct:ms@outlook.com"
+        assert json.loads(config.read_text(encoding="utf-8"))["account_links"] == {}
+        monkeypatch.setattr(QMessageBox, "warning", lambda *_a, **_kw: None)
+        other.relink_profile("edge:Profile 4", "a@example.com")   # Edge 이므로 edge:acct:a — 겹치지 않아 허용
+        assert other.sid("edge:Profile 4") == "edge:acct:a@example.com"
+    finally:
+        other.close()
+
+
+def test_other_pc_account_link_is_adopted(qapp, tmp_path, monkeypatch):
+    """켜 둔 매니저도 다른 PC 가 공유 설정에 적은 계정 연결을 받아들인다."""
     config = tmp_path / "config.json"
     cp.write_json_atomic(config, {"id_version": 2, "groups": [
         {"name": "미분류", "profiles": ["acct:a@example.com", "acct:b@example.com", "acct:c@example.com"]},
         {"name": "투자", "profiles": ["acct:real@example.com"]}]})
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
-        assert not mgr.needs_link("Profile 2")
-        mgr.relink_profile("Profile 2", "Real@Example.com")
+        disk = json.loads(config.read_text(encoding="utf-8"))
+        disk["account_links"] = {"acct:b@example.com": "real@example.com"}
+        disk["groups"][0]["profiles"].remove("acct:b@example.com")
+        cp.write_json_atomic(config, disk)
+        mgr.cfg_mtime = None
+        mgr.sync_config_from_disk()
+        mgr.adopt_config()
         assert mgr.sid("Profile 2") == "acct:real@example.com"
         assert _group_of(mgr, "Profile 2") == "투자"
-        assert json.loads((tmp_path / "profile_links.json").read_text(encoding="utf-8")) == {"Profile 2": "real@example.com"}
-        assert "real@example.com" in mgr.profile_display_name("Profile 2")
-        groups = {g["name"]: g["profiles"] for g in json.loads(config.read_text(encoding="utf-8"))["groups"]}
-        assert "acct:b@example.com" not in sum(groups.values(), [])
     finally:
         mgr.close()
-
-    again = _make_manager(tmp_path, monkeypatch)   # 다시 켜도 바뀐 이메일 유지 → 해제하면 로그인 이메일로
-    try:
-        assert again.sid("Profile 2") == "acct:real@example.com"
-        again.relink_profile("Profile 2", None)
-        assert again.sid("Profile 2") == "acct:b@example.com"
-        assert json.loads((tmp_path / "profile_links.json").read_text(encoding="utf-8")) == {}
-        monkeypatch.setattr(QMessageBox, "warning", lambda *_a, **_kw: None)
-        again.relink_profile("Profile 2", "a@example.com")   # 이 PC 다른 프로필의 계정이면 막음
-        assert again.sid("Profile 2") == "acct:b@example.com"
-    finally:
-        again.close()
 
 
 def test_pick_rename_buttons_new_claude_labels():

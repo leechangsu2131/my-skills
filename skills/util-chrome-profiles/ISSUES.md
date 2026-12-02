@@ -16,9 +16,11 @@
 ### ISSUE-043: 로그인 이메일이 맞지 않는 Edge 프로필의 계정(이메일)을 바꿀 수 없음 (2026-12-03, 교사 보고)
 - **증상**: Edge 프로필 중 브라우저에 로그인된 이메일이 실제 쓰는 계정(Claude 등)과 다른 것이 있어 이메일을 바꾸려 했으나 메뉴가 없었다.
 - **원인**: ISSUE-033 의 '계정 연결'은 로그인 안 한 프로필(sid == 폴더 키)에만 메뉴가 뜨고, `apply_links` 도 그런 프로필에만 연결을 붙였다. 로그인 이메일이 있으면 `Local State` 의 이메일이 그대로 sid 가 됐다.
-- **해결**: 로그인된 프로필도 우클릭 → **계정(이메일) 바꾸기…**. 원래 로그인 sid 는 `own_sid` 에 남기고 연결은 같은 `profile_links.json` 에 둔다. 해제하면(또는 빈칸·로그인 이메일 그대로 적으면) 로그인 이메일로 돌아간다. 트리 이름의 이메일 자리에 `🔗 연결한 이메일`, 툴팁에 브라우저 로그인 이메일. 이 PC 다른 프로필이 이미 쓰는 계정이면 막는다.
-- **확인**: `test_apply_links_overrides_signed_in_email`, `test_change_email_of_signed_in_profile` 통과. UI 시험의 다른 실패 4개(쿼터 2·엿보기·현황판 카드)는 변경 전에도 같음. 실제 앱에서 Edge 프로필로 바꿔 보기는 교사 확인 필요(매니저 다시 켜야 적용).
-- **관련 파일**: `config_merge.py`(`apply_links`), `chrome_profiles.py`(`own_account`, `ask_profile_link`, `relink_profile`, `profile_display_name`, 우클릭 메뉴)
+- **1차(잘못 이해)**: 이 PC `profile_links.json` 에 적게 했더니 교사: "로컬마다 새로 설정하면 혼선. 이메일(Claude 계정) 기준 하나로 맞춰야" → 공유 설정으로 바꿈.
+- **해결**: 계정 기준은 **Claude 계정 이메일 하나**. 로그인된 프로필 우클릭 → **Claude 계정(이메일) 바꾸기…** 는 OneDrive 공유 `config.json` 의 `account_links` `{브라우저 로그인 sid: Claude 이메일}` 에 적는다. 로그인 이메일은 어느 PC 에서나 같으므로 폴더 이름이 달라도 모든 PC 가 같은 계정으로 맞춰지고, 켜 둔 다른 PC 도 5초 안에 받아들인다(`adopt_config` 에서 다시 적용). 원래 로그인 sid 는 `own_sid` 에 남아 해제(또는 빈칸)하면 돌아간다. 트리 이름의 이메일 자리에 `🔗 Claude 이메일`, 툴팁에 로그인 이메일. 이 PC 다른 프로필이 이미 쓰는 계정이면 막는다.
+- **로그인 안 한 프로필**은 PC 마다 폴더가 달라 공유할 기준이 없어 예전처럼 이 PC `profile_links.json` 에만(ISSUE-033). 모든 PC 에서 맞추려면 브라우저에 로그인하는 것을 권함.
+- **확인**: `test_apply_links_shared_account_links_for_signed_in`, `test_change_claude_email_of_signed_in_profile_is_shared`(다른 폴더 이름 PC 에서 같은 계정·그룹), `test_other_pc_account_link_is_adopted` 통과. UI 시험 쿼터 2개 실패는 변경 전에도 같음. 실제 앱 확인은 교사(매니저 다시 켜야 적용, 다른 PC 도 pull 후 다시 켜야 함).
+- **관련 파일**: `config_merge.py`(`apply_links`), `chrome_profiles.py`(`linked_account`, `ask_profile_link`, `relink_profile`, `adopt_config`, `profile_display_name`, 우클릭 메뉴)
 
 ### ISSUE-042: 다른 탭이 보이는 창도 — 손 안 대면(3초) 탭 바꿔 실행하고 되돌리기 + 이름 바꾸기 안전장치 (2026-12-02, 교사 요청)
 - **증상**: 168 창에 현황판을 띄워 두어 그 창의 보이는 탭이 현황판 → 대화 이름 바꾸기·최근 대화로 들어가기가 '대화(/chat/) 창이 아님'으로 못 함. 교사: "다른 탭 열었을 때 내가 조작 없다면(3초 이상) 탭 바꿔서 실행하고 다시 돌려놓는 것도 기능으로".

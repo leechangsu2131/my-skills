@@ -152,18 +152,25 @@ def save_links(path: Path, links: dict[str, str]) -> None:
     tmp.replace(path)
 
 
-def apply_links(profiles: dict[str, dict], links: dict[str, str]) -> None:
-    """사용자가 연결한 계정 sid 를 프로필에 붙인다. 로그인 안 한 프로필(sid == 폴더 키)뿐 아니라
-    브라우저 로그인 이메일이 실제 쓰는 계정과 다른 프로필(예: Edge 에 MS 계정, Claude 는 다른 이메일)도 바꿀 수 있다.
-    원래 sid 는 own_sid 에 남겨 연결을 풀 때 돌아간다.
-    이미 이 PC 의 다른 프로필이 쓰는 sid 면 헷갈리지 않게 붙이지 않는다."""
-    used = {info["sid"] for info in profiles.values()}
+def apply_links(profiles: dict[str, dict], links: dict[str, str],
+                account_links: dict[str, str] | None = None) -> dict[str, tuple[str, str]]:
+    """프로필마다 설정에 쓸 sid 를 정한다. 원래 sid(브라우저 로그인 이메일, 없으면 폴더 키)는 own_sid 에 남긴다.
+    - 로그인한 프로필: 공유 설정 account_links {로그인 sid: Claude 계정 이메일} — 모든 PC 가 같은 값을 따른다(ISSUE-043).
+    - 로그인 안 한 프로필: 폴더 이름은 PC 마다 달라 이 PC 의 links {폴더 키: 아이디} 만 쓴다(ISSUE-033).
+    이 PC 의 다른 프로필이 이미 쓰는 sid 면 헷갈리지 않게 원래 sid 로 둔다. 바뀐 것 {키: (전, 후)} 를 돌려준다."""
+    account_links = account_links if isinstance(account_links, dict) else {}
+    want = {}
     for key, info in profiles.items():
-        info.setdefault("own_sid", info["sid"])
-        account = links.get(key)
-        if not account:
-            continue
-        sid = link_sid(key, account)
-        if sid and sid != info["sid"] and sid not in used:
-            info["sid"] = sid
-            used.add(sid)
+        own = info.setdefault("own_sid", info["sid"])
+        account = links.get(key) if own == key else account_links.get(own)
+        want[key] = (link_sid(key, account) if isinstance(account, str) and account else None) or own
+    assigned = {key: info["own_sid"] for key, info in profiles.items()}
+    for key in profiles:
+        if want[key] != assigned[key] and want[key] not in {s for k, s in assigned.items() if k != key}:
+            assigned[key] = want[key]
+    changed = {}
+    for key, info in profiles.items():
+        if info["sid"] != assigned[key]:
+            changed[key] = (info["sid"], assigned[key])
+            info["sid"] = assigned[key]
+    return changed

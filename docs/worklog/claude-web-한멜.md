@@ -37,3 +37,4 @@
 - 2026-11-29 13:24 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant-together-start)
 - 2026-11-29 16:22 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-guide-open-issues)
 - 2026-11-30 11:01 S8 (util-notebooklm) 이어받음 (브랜치 task/S8-util-notebooklm-2, 앞 — claude-web-yi2131@naver: claude-web-yi2131@naver: 2026-11-29 22:42 S8(util-notebooklm) 그만둠 — 시험 78개 통과 확인)
+- 2026-12-03 04:37 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assistant)

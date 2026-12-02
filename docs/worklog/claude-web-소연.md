@@ -55,3 +55,5 @@
 - 2026-12-01 06:09 S8 (teacherlesson-assistant) 이어받음 (브랜치 task/S8-teacherlesson-assistant-3, 앞 — claude-web-yi2131@naver: 2026-11-30 12:58 S8 (teacherlesson-assistant) 시작 (브랜치 task/S8-teacherlesson-assi)
 - 2026-12-01 06:10 S8 (teacherlesson-assistant) PR 올림 — day_to_intake 가 넣을 말이 없을 때 "이미 넣은 구간"이라 하던 것 고침. 시험 2개 추가, 수업 비서 1323 통과(xfail 3), build_catalog --check·개인정보 점검. 다음: 없음(남은 열린 이슈는 대부분 교사 PC·결정 필요)
 - 2026-12-01 10:14 docs(일지 중복) PR 올림 — 교사 지시: 265 합칠 때(4193ff9) 내가 잘못 더 넣은 claude-web-yi2131 일지의 중복 6줄만 지움. 다른 줄은 그대로
+- 2026-12-03 04:38 S8 (teacherlesson-from-neis) 시작 (브랜치 task/S8-teacherlesson-from-neis)
+- 2026-12-03 04:39 S8 (teacherlesson-from-neis) PR 올림 — 세션 연장 화면 시험 10개(가짜 화면이 옛 방식이라 실패) 고침, 소스 안 고침. Node 시험 전부 통과. 나머지 이슈는 교사 PC 확인 필요

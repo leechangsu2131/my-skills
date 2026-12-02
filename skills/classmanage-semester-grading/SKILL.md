@@ -126,6 +126,15 @@ python plan.py brief            # 평어자료/<과목>.md
 - 교사에게만 보일 메모는 `## 교사 참고` 제목 아래에 둔다 — 이 제목 아래는 나이스로 가지 않는다(`작성 기준`, `메모`, `요약` 제목도 같음).
 - 기록이 적은 학생은 지어내지 말고 교사에게 물어볼 거리를 남긴다(`○○` 표시 → 점검에서 걸림).
 
+### 5-1. 수행평가가 없는 항목 → HTML 평가 꾸러미
+```powershell
+python assess_pack.py           # 수행평가_HTML/: 00_현황.md, 01_에이전트_프롬프트.md, <시험id>/ (항목.md, 원본, 글, hwpx)
+```
+- 대상: 건너뛰지 않은 항목 중 단원평가·교사 결과가 모자란 것. 평가계획.json 의 `materials`(확인한 평가지)와 `html_test`(시험 id)를 따른다 — 먼저 평가지를 `find_materials.py text` 로 확인해 맞는 것만 남긴다.
+- 갈래: **새로 만들기**(프롬프트와 폴더를 HomePage `unit-test-html-builder-light` 에이전트에게) / **이미 있는 HTML**(학생 응시만) / **실기**(음악·미술 등 — 관찰 결과를 단계배정표에, 감상 부분만 HTML 가능).
+- 시험 id 규칙 `<과목>-<학년>-<학기>-<단원>-perf`(예: `math-3-2-5-perf`, 매체 단원은 `kor-3-2-media-perf`), 모든 문항 `topic` = 평가 요소 문장. 채점자가 `unit_test_topic_results.level` 에 단계를 적으면 `plan.py draft` 가 그 단계를 쓴다(교사가 `level_override` 로 고치면 그것).
+- **한글 변환**: hwp→hwpx 는 한글(COM)로 하는데, 자동화 보안 모듈이 등록돼 있지 않으면 한글이 파일마다 '접근 허용' 창을 띄운다. 그래서 등록이 없으면 변환을 건너뛴다(hwp+글만). 창 없이 변환하려면 교사가 직접 한 번 등록한다(한컴 공식 `FilePathCheckerModuleExample.dll` — 교사 OneDrive `25. 프로그램\hwp2pdf_v2.11\` 에 있음): 레지스트리 `HKCU\Software\HNC\HwpAutomation\Modules` 에 문자열 값 `FilePathCheckerModule` = dll 경로. Claude 는 이 등록을 대신 하지 않는다(보안 확인을 끄는 설정이라 2026-12-02 권한 검사에서 막힘). hwp 를 **읽는 것**(`find_materials.py text`)은 한글 없이 olefile 로 하므로 창이 뜨지 않는다.
+
 ### 6. 점검·확인
 ```powershell
 python check.py                 # 진행 현황 + 단계배정표 + 초안 3개 점검([확인] 수 포함) → 점검.md

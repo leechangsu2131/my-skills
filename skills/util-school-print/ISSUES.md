@@ -14,6 +14,12 @@ _없음_
 
 ## 🟢 해결됨
 
+### 한글 자동화 '접근 허용' 확인 창 — 보안 모듈 등록 (2026-12-02, classmanage-semester-grading 에서 확인)
+- **상태**: 🟢 해결 (2026-12-02, 원인 확인)
+- **증상**: 한글 COM(`HWPFrame.HwpObject`)으로 파일을 열거나 저장할 때마다 '접근 허용' 창이 뜸. `RegisterModule("FilePathCheckDLL", "FilePathCheckerModule")` 을 불러도 그대로.
+- **원인**: 이 PC 레지스트리 `HKCU\Software\HNC\HwpAutomation\Modules` 에 `FilePathCheckerModule` 값(dll 경로)이 없었음. `RegisterModule` 은 등록된 값을 찾아 쓰는 것이라 값이 없으면 효과가 없다.
+- **해결/조치**: 한컴 공식 예제 `FilePathCheckerModuleExample.dll`(교사 OneDrive `25. 프로그램\hwp2pdf_v2.11\` 에 있음)을 그 키의 문자열 값 `FilePathCheckerModule` 로 교사가 직접 한 번 등록. 보안 확인을 끄는 설정이라 Claude 는 대신 등록하지 않는다. 등록 여부는 파이썬 `winreg` 로 읽어 확인할 수 있다(`classmanage-semester-grading/scripts/assess_pack.py` `hwp_security_module`).
+
 ### 📄 기존 `TROUBLESHOOTING.md` 내용
 
 ### 트러블슈팅 및 개발 기록 (Troubleshooting & History)

@@ -220,3 +220,20 @@ def test_confirm_mark_parsing():
     b = common.parse_blocks("## 국어\n**1. 가나다** [확인]\n글임.\n\n**2. 라마바 [확인]** 옆 글임.\n\n**3. 사아**\n확인 전 글임.\n")
     assert [(x["no"], x["name"], x["confirmed"], x["text"]) for x in b] == [
         (1, "가나다", True, "글임."), (2, "라마바", True, "옆 글임."), (3, "사아", False, "확인 전 글임.")]
+
+
+def test_parse_test_id_allows_named_unit():
+    import collect
+    assert collect.parse_test_id("kor-3-2-media-perf")["unit"] == "media"
+    assert collect.parse_test_id("math-3-2-5-perf")["unit"] == 5
+    assert collect.parse_test_id("test-ping")["grade"] is None
+
+
+def test_decide_uses_grader_topic_levels():
+    lv = ["매우잘함", "잘함", "노력요함"]
+    item = {"subject": "국어", "levels": lv, "evidence": [{"test": "kor-3-2-5-perf", "topics": []}], "manual": {}, "keywords": []}
+    res = {"graded": True, "topics": {"낱말 분류": {"score": 3, "points": 10, "level": "잘함", "from_results": True}}}
+    d = plan.decide(item, "가나다", {"test_results": {"가나다": {"kor-3-2-5-perf": res}}, "records": {}})
+    assert (d["level"], d["kind"]) == ("잘함", "측정")           # 점수(30%)보다 채점자가 적은 단계가 우선
+    res["topics"]["낱말 분류"]["teacher_set"] = True
+    assert plan.decide(item, "가나다", {"test_results": {"가나다": {"kor-3-2-5-perf": res}}, "records": {}})["kind"] == "교사"

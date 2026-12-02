@@ -3378,6 +3378,8 @@ class Manager(QMainWindow):
         self._notice_timer.timeout.connect(self.flush_notices)
         self.dashboard: dashboard.DashboardServer | None = None   # 현황판(켤 때 만든다)
         self._dashboard_at = 0.0
+        self.dashboard_log: list[dict] = []   # 현황판 단추를 처리한 결과(메모리에만) — 현황판·Claude Code 가 확인
+        self._dashboard_seq = 0
         self.title_suggestions: dict[int, dict] = {}   # hwnd → {"title"|"error"|"busy"} (Gemini 요약 제목 제안, 메모리에만)
         self.pending_continue: dict[str, float] = {}   # 다시 열면 '② 계속'을 보낼 프로필 키 → 기한(ISSUE-039)
         self.pause_path = usage_pause.store_path()
@@ -3416,13 +3418,13 @@ class Manager(QMainWindow):
         for row in (
             (("열기 ▾", self.open_menu, "고른 프로필·그룹 열기, 또는 일시 중지가 끝난(돌아온) 계정 일괄 열기"),
              ("사이트 이동", self.go_to_site, "고른 프로필(안 고르면 열린 프로필 창 전체)을 같은 주소로 보낸다. 지금 탭을 바꾸거나 새 탭으로 연다."),
-             ("일괄 입력 ▾", self.broadcast_menu, "직접 입력·전송 또는 일시 중지 제외 3가지 일괄 진행(새 채팅 / 계속 / 추천대로)을 고른다."),
+             ("💬 보내기 ▾", self.broadcast_menu, "창들에 글을 보내는 일만 모음: 직접 입력·전송, ① 새 채팅 / ② 계속 / ③ 추천대로, ✨ 추천 행동 실행 (일시 중지 창은 빼고)"),
              ("일괄 닫기 ▾", self.close_menu, "고른 프로필·전체 창 닫기, 일시 중지된 창만 닫기, 시간 다 된 창 닫기를 고른다."),
              ("탭 정리 ▾", self.tab_menu, "모든 열린 프로필 창에 탭 정리를 한꺼번에 적용합니다. 앞에 있는 창과 '모든 탭 보존' 프로필은 건너뜁니다.")),
             (("그룹 추가", self.add_group, "새 그룹. 이름은 그룹을 고르고 F2 로 바꾼다."),
              ("그룹 삭제", self.remove_group, "고른 그룹을 지우고 안의 프로필은 미분류로 옮긴다."),
              ("시작 URL", self.set_start_url, "고른 프로필들의 시작 URL 을 한 번에 바꾼다(비우면 해제)."),
-             ("자동화 ▾", self.automation_menu, "여러 창에 같은 웹 작업을 차례로: claude.ai 프로젝트 지침 일괄 바꾸기 등"),
+             ("🛠 도구 ▾", self.automation_menu, "글을 보내지 않는 일: 현황판, 대화 들어가기·이름 바꾸기, 프로젝트 지침, 작업자 현황, 설정"),
              ("답글 모아보기", self.show_replies, "claude.ai 창마다 상태(답하는 중·끝남·내 답 필요…)와 마지막 답을 한눈에"),
              ("창 배치 ▾", self.layout_menu, "고른 창(없으면 트리에서 고른 그룹·프로필, 그것도 없으면 프로필 창 전체)을 최대화·이전 크기·최소화·바둑판 배열")),
         ):
@@ -3475,7 +3477,7 @@ class Manager(QMainWindow):
         self.click_box = QCheckBox("'" + "'·'".join(self.cfg["auto_click_names"]) + "' 백그라운드 자동 클릭")
         self.click_box.setToolTip("20초 감시에서 Claude의 정확히 일치하는 '계속'·'다시 시도' 단추를 누릅니다. "
                                   "앞에 있는 Chrome 창과 사용량 대기 중 프로필은 건너뜁니다. "
-                                  "단추 이름은 자동화 ▾ → '자동으로 누를 단추 이름'에서 바꿉니다.")
+                                  "단추 이름은 🛠 도구 ▾ → '자동으로 누를 단추 이름'에서 바꿉니다.")
         self.click_box.setChecked(self.cfg.get("auto_click", False))
         self.click_box.setEnabled(True)
         self.click_box.toggled.connect(self.save)
@@ -5847,7 +5849,7 @@ class Manager(QMainWindow):
                     continue
                 cards.append(self.dashboard_card(key, now_dt, todo))
             groups.append({"name": group.text(0), "cards": cards})
-        return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo}
+        return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log)}
 
     def dashboard_chats(self) -> dict[int, dict]:
         """현황판에서 카드를 펼칠 때 보여 줄 창별 최근 대화(20초 읽기로 이미 읽어 둔 것, 메모리에만)."""
@@ -5920,7 +5922,13 @@ class Manager(QMainWindow):
             elif action == "open" and key in self.profile_info and not self.is_memo(key):
                 self.open_profiles([key])
             elif action == "rename" and hwnd in self.windows and req.get("title"):
+                self.dashboard_note(hwnd, f"✎ {self.label(hwnd)}: 이름 바꾸는 중…", done=False)
                 QTimer.singleShot(0, lambda h=hwnd, t=req["title"]: self.rename_chat_from_dashboard(h, t))
+            elif action == "enter" and hwnd in self.windows:
+                self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: 프로젝트 최근 대화로 들어가는 중…", done=False)
+                QTimer.singleShot(0, lambda h=hwnd: self.enter_chat_from_dashboard(h))
+            elif action in ("rename", "enter"):
+                self.dashboard_note(hwnd, f"{action}: 그 창이 지금 목록에 없습니다(닫혔거나 번호가 바뀜)")
             elif action == "resume" and key in self.profile_info and not self.is_memo(key):
                 if self.pause_of(key) and self.pause_of(key) > datetime.now():
                     self.notify(f"⏸ {self.work_label(key)}", "아직 일시 중지가 안 풀려 열지 않았습니다.")
@@ -5940,6 +5948,24 @@ class Manager(QMainWindow):
                 self.activateWindow()   # 메시지를 실제로 보내므로 매니저 창에서 한 번 더 확인
                 QTimer.singleShot(0, lambda h=hwnd: self.run_recommended(targets=[h]))
 
+    def dashboard_note(self, hwnd: int, text: str, done: bool = True) -> None:
+        """현황판 단추 처리 결과를 남긴다(최근 20개, 메모리에만). 트레이 알림을 못 보는 Claude Code 도 state 로 확인."""
+        self._dashboard_seq += 1
+        self.dashboard_log = (self.dashboard_log + [{"seq": self._dashboard_seq, "at": datetime.now().strftime("%H:%M:%S"),
+                                                      "hwnd": hwnd, "text": text, "done": done}])[-20:]
+        self._dashboard_at = 0.0
+
+    def enter_chat_from_dashboard(self, hwnd: int) -> None:
+        """현황판 [최근 대화로]: 그 창 하나를 프로젝트 대화 목록 맨 위(가장 최근) 대화로. 다른 탭은 닫지 않는다."""
+        try:
+            self.enter_project_chat("top", targets=[hwnd], project_name="", allow_foreground_targets=True)
+        except Exception as exc:   # 화면 자동화 실패는 결과 줄로만
+            self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: 들어가지 못했습니다({type(exc).__name__})")
+            return
+        url = page_url(hwnd) or ""
+        self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: " + ("대화로 들어갔습니다" if "/chat/" in url
+                                                               else "대화 화면이 아닙니다 — 창을 직접 확인해 주세요"))
+
     def rename_chat_from_dashboard(self, hwnd: int, title: str) -> None:
         """현황판에서 고친 대화 이름을 claude.ai 에도 적용하고, 계정별 대화 목록 이름도 맞춘다(ISSUE-036)."""
         ok, err = rename_claude_chat(hwnd, title)
@@ -5947,8 +5973,10 @@ class Manager(QMainWindow):
             self.rename_saved_chat(self.windows.get(hwnd, {}).get("key"), page_url(hwnd), title)
             self.title_suggestions.pop(hwnd, None)
             self.notify(f"✎ {self.label(hwnd)}", f"대화 이름을 '{title}'(으)로 바꿨습니다.")
+            self.dashboard_note(hwnd, f"✎ {self.label(hwnd)}: '{title}'(으)로 바꿨습니다")
         else:
             self.notify(f"✎ {self.label(hwnd)}", f"대화 이름을 바꾸지 못했습니다: {err}")
+            self.dashboard_note(hwnd, f"✎ {self.label(hwnd)}: 바꾸지 못했습니다 — {err}")
         if self.dashboard and self.dashboard.running:
             self._dashboard_at = 0.0   # 다음 감시 때 바로 새 이름으로
 
@@ -6014,7 +6042,7 @@ class Manager(QMainWindow):
         arrow = f"→ {REC_LABEL[action]}" if action in ("new", "continue", "look") else ""
         rec_tip = f"\n추천: {REC_LABEL[action]} — {why}" if action else ""
         if not name:
-            return arrow, ("작업자 이름 모름 — 프로젝트 페이지를 열거나 자동화 ▾ → '작업자 이름 읽어 오기', 또는 오른쪽 클릭 → '작업자 이름…'"
+            return arrow, ("작업자 이름 모름 — 프로젝트 페이지를 열거나 🛠 도구 ▾ → '작업자 이름 읽어 오기', 또는 오른쪽 클릭 → '작업자 이름…'"
                            + rec_tip), False
         line = self.repo_status.get(name, "")
         short = short_repo(line) if line else ""
@@ -6851,35 +6879,31 @@ class Manager(QMainWindow):
         self.statusBar().showMessage(f"{scope}: {note}", 10000)
 
     def automation_menu(self, *_):
+        """🛠 도구 ▾ — 글을 보내지 않는 일. 글을 보내는 일(① 새 채팅·② 계속·③ 추천대로·✨)은 💬 보내기 ▾ 에만 둔다."""
         menu = QMenu(self)
-        menu.addAction("프로젝트 지침 일괄 바꾸기 (claude.ai, 맨 위 이름 줄은 두고)…", self.replace_instructions)
+        menu.addAction("📊 현황판 열기 (브라우저, 이 PC 안에서만)", self.open_dashboard)
+        menu.addAction("답글 모아보기", self.show_replies)
         menu.addSeparator()
-        menu.addAction("프로젝트 대화 목록의 맨 아래 대화로 들어가기", lambda: self.enter_project_chat("bottom"))
-        menu.addAction("프로젝트 대화 목록의 맨 위 대화로 들어가기", lambda: self.enter_project_chat("top"))
+        sub = menu.addMenu("↪ 대화로 들어가기")
+        sub.addAction("프로젝트 대화 목록 맨 위(가장 최근) 대화로", lambda: self.enter_project_chat("top"))
+        sub.addAction("프로젝트 대화 목록 맨 아래 대화로", lambda: self.enter_project_chat("bottom"))
+        sub = menu.addMenu("✎ 대화 이름")
+        sub.addAction("지금 대화 이름 바꾸기(직접 적기)…", self.rename_current_chats)
+        sub.addAction("현재 작업 이름(T19 등)으로 대화 제목 바꾸기…", self.rename_chats_by_task)
+        sub = menu.addMenu("📄 프로젝트 지침")
+        sub.addAction("프로젝트 지침 일괄 바꾸기 (claude.ai, 맨 위 이름 줄은 두고)…", self.replace_instructions)
+        sub.addAction("그룹별 지침·프롬프트 설정…", self.edit_group_prompts)
+        sub.addAction("기억한 프로젝트 ID 관리…", self.manage_project_ids)
+        sub = menu.addMenu("👷 작업자 현황")
+        sub.addAction("작업자 이름 읽어 오기 (고른 창의 프로젝트 지침 첫 줄 [이름])", self.read_worker_names)
+        sub.addAction("작업자 저장소 현황 지금 다시 읽기", self.repo_reader.start)
+        sub.addAction("⏳ 본문 읽기 대기 창 상태 확인…", self.check_pending_windows)
         menu.addSeparator()
-        menu.addAction("자동으로 누를 단추 이름…", self.set_auto_click_names)
-        menu.addSeparator()
-        menu.addAction("작업자 이름 읽어 오기 (고른 창의 프로젝트 지침 첫 줄 [이름])", self.read_worker_names)
-        menu.addAction("추천 행동 실행 (고른 그룹·프로필: 이어서·새로만, 판단·기다림은 그대로)", self.run_recommended)
-        menu.addAction("작업자 저장소 현황 지금 다시 읽기", self.repo_reader.start)
-        menu.addAction("⏳ 본문 읽기 대기 창 상태 확인…", self.check_pending_windows)
-        menu.addAction("기억한 프로젝트 ID 관리…", self.manage_project_ids)
-        menu.addAction("현황판 열기 (브라우저, 이 PC 안에서만)", self.open_dashboard)
-        menu.addSeparator()
-        menu.addAction("지금 대화 이름 바꾸기(직접 적기)…", self.rename_current_chats)
-        menu.addAction("현재 작업 이름(T19 등)으로 대화 제목 바꾸기…", self.rename_chats_by_task)
-        menu.addAction("시작 페이지(onStartup)·테마 일괄 설정…", self.open_startup_settings)
-        menu.addSeparator()
-        menu.addAction("① 새 채팅 — 그룹 프롬프트 (일시 중지 제외)", lambda: self.run_group_mode("new"))
-        menu.addAction("② 계속 진행 — 최근 대화 (일시 중지 제외)", lambda: self.run_group_mode("continue"))
-        menu.addAction("⚡ 이어서 할 창만 골라 계속 진행 (이어서 추천만)", lambda: self.run_recommended(only_actions=("continue",)))
-        menu.addAction("③ 추천대로 진행 — 선택지 맡긴 창 (일시 중지 제외)", lambda: self.run_group_mode("recommend"))
-        menu.addSeparator()
-        menu.addAction("✨ 추천 행동 실행 (이어서·새로만)", self.run_recommended)
-        menu.addAction("그룹별 지침·프롬프트 설정…", self.edit_group_prompts)
-        menu.addAction("메모 계정 추가… (크롬 프로필 없는 ChatGPT 등)", self.add_memo_account)
-        menu.addSeparator()
-        menu.addAction("진단 로그 폴더 열기", self.open_diagnostic_folder)
+        sub = menu.addMenu("⚙ 설정")
+        sub.addAction("자동으로 누를 단추 이름…", self.set_auto_click_names)
+        sub.addAction("시작 페이지(onStartup)·테마 일괄 설정…", self.open_startup_settings)
+        sub.addAction("메모 계정 추가… (크롬 프로필 없는 ChatGPT 등)", self.add_memo_account)
+        sub.addAction("진단 로그 폴더 열기", self.open_diagnostic_folder)
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if button else QCursor.pos())
 

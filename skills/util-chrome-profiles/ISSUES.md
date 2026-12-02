@@ -13,6 +13,12 @@
 
 ## 🔵 진행 중
 
+### ISSUE-041: 자동화·일괄 입력 메뉴가 헷갈림 + 현황판 단추 결과가 안 보임 + 최근 대화로 들어가기 (2026-12-02, 교사 요청)
+- **증상**: ① 교사 "자동화와 일괄 입력 메뉴가 헷갈린다" — '자동화 ▾' 에도 ① 새 채팅·② 계속·③ 추천대로·✨ 가 그대로 겹쳐 있었고 설정·지침·현황판이 한 줄로 섞여 있었음. ② Claude Code 가 `dashboard.py rename` 으로 대화 이름을 보냈으나(ok) 제목이 그대로 — 결과가 트레이 알림으로만 나가 확인할 길이 없었음. ③ 교사 "작업 프로젝트의 최신 대화로 들어가서 읽어 오면 좋겠다" — 일시 중지·새 창은 대화가 아니라 읽을 게 없음.
+- **해결**: ① 툴바 '일괄 입력 ▾' → **💬 보내기 ▾**(글을 보내는 일만), '자동화 ▾' → **🛠 도구 ▾**(글을 안 보내는 일, 하위 메뉴 📊·↪·✎·📄·👷·⚙). 겹친 진행 항목은 💬 에만. ② 매니저 `dashboard_note()` 가 현황판 단추(rename·enter) 처리 결과를 메모리에 20개까지 남겨 state `log` 로 보냄 → 현황판 '내가 할 일' 아래 회색 줄, `dashboard.py state` 의 '처리:' 줄, `rename`/`enter` 명령은 결과를 20초까지 기다려 출력. ③ 현황판 액션 `enter`(카드 **[최근 대화로]**, `dashboard.py enter <key> <hwnd>`) → 그 창 하나만 `enter_project_chat("top", project_name="")`(다른 탭은 안 닫음). 들어가면 20초 읽기가 대화를 읽어 카드·`chat` 에 나온다.
+- **원칙**: 사람이(또는 사람이 시킨 Claude Code 가) 누른 단추일 때만 창을 앞으로 가져옴 — 무인 자동 이동은 하지 않음(창 전환 원칙). 메시지 보내기는 여전히 매니저 창 확인.
+- **확인**: `test_enter_action_is_queued`, 페이지 스크립트 `node --check`. 실제 화면에서 이름 바꾸기 실패 원인은 다음 시도 때 결과 줄로 확인.
+
 ### ISSUE-040: 현황판을 같은 PC 의 Claude Code 도 쓰기 — 주소 파일 + 작은 명령 (2026-12-02, 교사 요청)
 - **증상**: 교사가 "현황판도 클로드 코드로 만든 건데 포트를 읽으면 되지 않나" — Claude Code 가 맡긴 대화(예: 수행평가 HTML 제작) 진행을 보고 대화 제목을 붙이려 했으나, 열쇠(`?t=`)가 매니저 메모리에만 있어 `/api/state` 가 403.
 - **해결**: `DashboardServer(port, info_path=INFO_PATH)` 가 켤 때 `{url, port, token, pid, started}` 를 `%LOCALAPPDATA%\my-skills\util-chrome-profiles\dashboard.json`(이 PC 로컬, OneDrive 아님 — 열쇠가 다른 PC 로 퍼지지 않게)에 적고, 끌 때 자기 열쇠일 때만 지움. `python dashboard.py state`(카드: 이름·작업자·대화 제목·상태·key·hwnd) / `state --json` / `chat <hwnd>` / `rename <key> <hwnd> <제목>`(현황판 ✎ 와 같은 대기열 → 매니저가 claude.ai 제목까지 바꿈).

@@ -854,78 +854,6 @@ def extract_task_title(messages: list[dict], prefix: str = "") -> str | None:
     return f"{prefix.strip()} {found}".strip() if prefix.strip() else found
 
 
-RENAME_MENU_NAMES = ("이름 바꾸기", "Rename")
-MORE_BTN_NAMES = ("옵션 더보기", "더보기", "More options", "Chat controls", "...")
-
-
-def rename_claude_chat(hwnd: int, new_title: str) -> tuple[bool, str]:
-    """claude.ai/chat 창에서 옵션(...) -> 이름 바꾸기 -> 새 제목 입력 후 Enter."""
-    if not new_title or not activate(hwnd):
-        return False, "창을 앞으로 가져오지 못함"
-    url = page_url(hwnd) or ""
-    if "claude.ai/chat/" not in url:
-        return False, "claude.ai 대화(/chat/) 창이 아님"
-    auto, client = _uia()
-    doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
-        auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
-    if not doc:
-        return False, "웹 문서를 찾지 못함"
-
-    def _find_rename_item():
-        for name in RENAME_MENU_NAMES:
-            el = doc.FindFirst(4, client.CreatePropertyCondition(auto.PropertyId.NameProperty, name))
-            if el:
-                return auto.Control.CreateControlFromElement(el)
-        return None
-
-    item = _find_rename_item()
-    if not item:
-        btn_cond = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
-        buttons = doc.FindAll(4, btn_cond)
-        more_btn = None
-        for i in range(buttons.Length if buttons else 0):
-            el = buttons.GetElement(i)
-            nm = (el.CurrentName or "").strip()
-            if nm in MORE_BTN_NAMES:
-                more_btn = auto.Control.CreateControlFromElement(el)
-                break
-        if not more_btn:
-            return False, "옵션(...) 단추를 찾지 못함"
-        try:
-            more_btn.GetInvokePattern().Invoke()
-        except Exception:
-            more_btn.Click()
-        time.sleep(0.4)
-        item = _find_rename_item()
-    if not item:
-        return False, "'이름 바꾸기' 메뉴를 찾지 못함"
-    try:
-        item.GetInvokePattern().Invoke()
-    except Exception:
-        item.Click()
-    time.sleep(0.4)
-
-    edit = doc.FindFirst(4, client.CreatePropertyCondition(
-        auto.PropertyId.ControlTypeProperty, auto.ControlType.EditControl))
-    if not edit:
-        return False, "이름 입력칸을 찾지 못함"
-    ctrl = auto.Control.CreateControlFromElement(edit)
-    if not focus_input(hwnd, ctrl):
-        return False, "이름 입력칸에 초점을 못 줌"
-    old_clip = get_clipboard()
-    try:
-        set_clipboard(new_title)
-        press_keys([win32con.VK_CONTROL], ord("A"))
-        time.sleep(0.1)
-        press_keys([win32con.VK_CONTROL], ord("V"))
-        time.sleep(0.15)
-        press_keys([], win32con.VK_RETURN)
-        time.sleep(0.3)
-    finally:
-        set_clipboard(old_clip)
-    return True, ""
-
-
 def auto_click_once(hwnd: int, names: list[str]) -> str | None:
     """창의 웹 페이지에 이름이 정확히 names 중 하나인 단추가 보이고 답을 쓰는 중이 아니면 누른다. 누른 이름 또는 None."""
     auto, client = _uia()
@@ -1291,10 +1219,42 @@ def extract_task_title(messages: list[dict], prefix: str = "") -> str | None:
 
 RENAME_MENU_NAMES = ("이름 바꾸기", "Rename")
 MORE_BTN_NAMES = ("옵션 더보기", "더보기", "More options", "Chat controls", "...")
+# 2026-12 claude.ai: 머리글에 "<제목>, 세션 이름 바꾸기" 단추, 옵션은 "<제목>에 대한 더 많은 옵션"(사이드바에도 같은 이름이 있음)
+RENAME_BTN_SUFFIXES = (", 세션 이름 바꾸기", ", 대화 이름 바꾸기", ", 이름 바꾸기", ", Rename session", ", Rename chat", ", Rename")
+MORE_BTN_SUFFIXES = ("에 대한 더 많은 옵션",)
+MORE_BTN_PREFIXES = ("More options for ",)
+
+
+def pick_rename_buttons(names: list[str]) -> tuple[int | None, int | None, str]:
+    """대화 창 단추 이름들에서 (머리글 '이름 바꾸기' 단추 번호, 그 대화 '옵션' 단추 번호, 지금 제목)을 고른다.
+    옵션 단추는 사이드바에도 같은 이름이 있어 지금 제목과 맞는 것 중 마지막(머리글)을 쓴다."""
+    rename_i, title = None, ""
+    for i, nm in enumerate(names):
+        nm = (nm or "").strip()
+        for suf in RENAME_BTN_SUFFIXES:
+            if nm.endswith(suf) and len(nm) > len(suf):
+                rename_i, title = i, nm[:-len(suf)].strip()
+                break
+        if rename_i is not None:
+            break
+    more_i = None
+    for i, nm in enumerate(names):
+        nm = (nm or "").strip()
+        t = next((nm[:-len(x)] for x in MORE_BTN_SUFFIXES if nm.endswith(x)), None)
+        if t is None:
+            t = next((nm[len(x):] for x in MORE_BTN_PREFIXES if nm.startswith(x)), None)
+        if t is not None and (not title or t.strip() == title):
+            more_i = i
+            title = title or t.strip()
+        elif t is None and nm in MORE_BTN_NAMES and more_i is None:
+            more_i = i
+    return rename_i, more_i, title
 
 
 def rename_claude_chat(hwnd: int, new_title: str) -> tuple[bool, str]:
-    """claude.ai/chat 창에서 옵션(...) -> 이름 바꾸기 -> 새 제목 입력 후 Enter."""
+    """claude.ai/chat 창 대화 이름 바꾸기: 머리글 '<제목>, 세션 이름 바꾸기' 단추(없으면 옵션 → 이름 바꾸기)
+    → 지금 제목이 든 입력칸에 새 제목 → Enter → 단추 이름으로 바뀐 것까지 확인.
+    지금 제목이 든 칸을 못 찾으면 쓰지 않는다(채팅 입력칸에 넣고 Enter 로 보내 버리는 사고 방지)."""
     if not new_title or not activate(hwnd):
         return False, "창을 앞으로 가져오지 못함"
     url = page_url(hwnd) or ""
@@ -1305,47 +1265,56 @@ def rename_claude_chat(hwnd: int, new_title: str) -> tuple[bool, str]:
         auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
     if not doc:
         return False, "웹 문서를 찾지 못함"
+    btn_cond = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
 
-    def _find_rename_item():
+    def _buttons():
+        found = doc.FindAll(4, btn_cond)
+        els = [found.GetElement(i) for i in range(found.Length if found else 0)]
+        return els, [(el.CurrentName or "") for el in els]
+
+    def _press(el):
+        ctl = auto.Control.CreateControlFromElement(el)
+        try:
+            ctl.GetInvokePattern().Invoke()
+        except Exception:
+            ctl.Click()
+        time.sleep(0.5)
+
+    els, names = _buttons()
+    rename_i, more_i, old_title = pick_rename_buttons(names)
+    if rename_i is not None:
+        _press(els[rename_i])
+    else:
+        item = None
+        if more_i is None:
+            return False, "이름 바꾸기·옵션(...) 단추를 찾지 못함(claude.ai 화면이 바뀌었나?)"
+        _press(els[more_i])
         for name in RENAME_MENU_NAMES:
             el = doc.FindFirst(4, client.CreatePropertyCondition(auto.PropertyId.NameProperty, name))
             if el:
-                return auto.Control.CreateControlFromElement(el)
-        return None
-
-    item = _find_rename_item()
-    if not item:
-        btn_cond = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
-        buttons = doc.FindAll(4, btn_cond)
-        more_btn = None
-        for i in range(buttons.Length if buttons else 0):
-            el = buttons.GetElement(i)
-            nm = (el.CurrentName or "").strip()
-            if nm in MORE_BTN_NAMES:
-                more_btn = auto.Control.CreateControlFromElement(el)
+                item = el
                 break
-        if not more_btn:
-            return False, "옵션(...) 단추를 찾지 못함"
-        try:
-            more_btn.GetInvokePattern().Invoke()
-        except Exception:
-            more_btn.Click()
-        time.sleep(0.4)
-        item = _find_rename_item()
-    if not item:
-        return False, "'이름 바꾸기' 메뉴를 찾지 못함"
-    try:
-        item.GetInvokePattern().Invoke()
-    except Exception:
-        item.Click()
-    time.sleep(0.4)
+        if item is None:
+            return False, "'이름 바꾸기' 메뉴를 찾지 못함"
+        _press(item)
 
-    edit = doc.FindFirst(4, client.CreatePropertyCondition(
+    edits = doc.FindAll(4, client.CreatePropertyCondition(
         auto.PropertyId.ControlTypeProperty, auto.ControlType.EditControl))
-    if not edit:
-        return False, "이름 입력칸을 찾지 못함"
-    ctrl = auto.Control.CreateControlFromElement(edit)
-    if not focus_input(hwnd, ctrl):
+    target = None
+    for i in range(edits.Length if edits else 0):
+        ctl = auto.Control.CreateControlFromElement(edits.GetElement(i))
+        try:
+            value = (ctl.GetValuePattern().Value or "").strip()
+        except Exception:
+            value = ""
+        if value and (value == old_title or (not old_title and "\n" not in value)):
+            target = ctl
+            break
+    if target is None:
+        press_keys([], win32con.VK_ESCAPE)
+        return False, "지금 제목이 든 이름 칸을 찾지 못해 쓰지 않음"
+    if not focus_input(hwnd, target):
+        press_keys([], win32con.VK_ESCAPE)
         return False, "이름 입력칸에 초점을 못 줌"
     old_clip = get_clipboard()
     try:
@@ -1355,9 +1324,13 @@ def rename_claude_chat(hwnd: int, new_title: str) -> tuple[bool, str]:
         press_keys([win32con.VK_CONTROL], ord("V"))
         time.sleep(0.15)
         press_keys([], win32con.VK_RETURN)
-        time.sleep(0.3)
+        time.sleep(0.8)
     finally:
         set_clipboard(old_clip)
+    _els, after = _buttons()
+    _r, _m, now_title = pick_rename_buttons(after)
+    if now_title and now_title != new_title.strip():
+        return False, f"입력은 했지만 제목이 '{now_title}' 그대로임"
     return True, ""
 
 

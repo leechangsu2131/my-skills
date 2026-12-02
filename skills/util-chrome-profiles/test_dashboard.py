@@ -108,4 +108,3 @@ def test_enter_action_is_queued(server):
                          headers={"Content-Type": "application/json"})
     assert status == 200
     assert server.actions.get_nowait() == {"action": "enter", "key": "Profile 1", "hwnd": 7}
-

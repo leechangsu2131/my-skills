@@ -5821,7 +5821,7 @@ class Manager(QMainWindow):
                 port = int(os.environ.get("UTIL_CHROME_PROFILES__DASHBOARD_PORT") or 8765)
             except ValueError:
                 port = 8765
-            self.dashboard = dashboard.DashboardServer(port)
+            self.dashboard = dashboard.DashboardServer(port, info_path=dashboard.INFO_PATH)
             self.dashboard.start()
         self.dashboard.set_state(self.dashboard_state())
         self.dashboard.set_chats(self.dashboard_chats())

@@ -91,3 +91,4 @@
 - 2026-11-30 20:50 S2 (tools-pr-queue) 시작 (브랜치 task/S2-tools-pr-queue-review-pr262)
 - claude-web-yi2131@naver: 2026-11-30 20:51 S2 PR 올림 — #262(pr_queue) 검토 🟡(CI 빨강은 옛 main 때문, 검토자 이름 위조 가능한 한계)
 - 2026-12-03 04:38 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-3)
+- claude-web-yi2131@naver: 2026-12-03 04:38 S8(teacherlesson-guide) 그만둠 — 시험 99개 통과, 최근 S4·S8 로 문서·이슈 모두 정리됨, 남은 🔵 2개는 교사 PC 확인. PR 없음

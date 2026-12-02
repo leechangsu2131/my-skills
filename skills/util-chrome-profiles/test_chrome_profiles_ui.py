@@ -1553,3 +1553,46 @@ def test_pick_rename_buttons_new_claude_labels():
     assert cp.pick_rename_buttons(names) == (3, 4, "작업 B")
     assert cp.pick_rename_buttons(["x", "More options", "보내기"]) == (None, 1, "")
     assert cp.pick_rename_buttons(["보내기"]) == (None, None, "")
+    # 계정에 따라 '채팅 이름 바꾸기'
+    assert cp.pick_rename_buttons(["홈페이지에 대한 더 많은 옵션", "작업 C, 채팅 이름 바꾸기",
+                                   "작업 C에 대한 더 많은 옵션"]) == (1, 2, "작업 C")
+    # 제목을 모르면 프로젝트·다른 대화의 '…에 대한 더 많은 옵션' 은 절대 고르지 않는다
+    assert cp.pick_rename_buttons(["홈페이지에 대한 더 많은 옵션", "작업 C에 대한 더 많은 옵션"]) == (None, None, "")
+    # 창 제목으로 안 제목과 맞는 옵션만
+    assert cp.pick_rename_buttons(["홈페이지에 대한 더 많은 옵션", "작업 C에 대한 더 많은 옵션"], "작업 C") == (None, 1, "작업 C")
+
+
+def test_run_in_claude_tab_switches_and_restores(monkeypatch):
+    state = {"url": "127.0.0.1:8765/?t=x", "fg": 5}
+    picks = []
+
+    class Tab:
+        def __init__(self, url):
+            self.url = url
+
+        def GetSelectionItemPattern(self):
+            return SimpleNamespace(Select=lambda: (picks.append(self.url), state.update(url=self.url)))
+
+    tabs = [{"name": "현황판", "selected": True, "control": Tab("127.0.0.1:8765/?t=x")},
+            {"name": "새 탭 - Claude", "selected": False, "control": Tab("claude.ai/new")},
+            {"name": "작업 B - Claude", "selected": False, "control": Tab("claude.ai/chat/abc")}]
+    monkeypatch.setattr(cp, "page_url", lambda h: state["url"])
+    monkeypatch.setattr(cp, "browser_tabs", lambda h: tabs)
+    monkeypatch.setattr(cp, "is_claude_title", lambda n: "Claude" in (n or ""))
+    monkeypatch.setattr(cp.time, "sleep", lambda s: None)
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: state["fg"])
+    restored = []
+    monkeypatch.setattr(cp, "keep_foreground", lambda prev: restored.append(prev))
+    seen = []
+    ok = cp.run_in_claude_tab(9, lambda: (seen.append(state["url"]) or (True, "")))
+    assert ok == (True, "") and seen == ["claude.ai/chat/abc"]
+    assert picks == ["claude.ai/new", "claude.ai/chat/abc", "127.0.0.1:8765/?t=x"]   # 원래 탭으로 되돌림
+    assert restored == [5]
+    # 이미 대화 탭이면 바꾸지 않는다
+    picks.clear(); state["url"] = "claude.ai/chat/abc"
+    assert cp.run_in_claude_tab(9, lambda: (True, "")) == (True, "") and picks == []
+    # Claude 탭이 없으면 하지 않는다
+    state["url"] = "naver.com"
+    monkeypatch.setattr(cp, "browser_tabs", lambda h: [tabs[0]])
+    assert cp.run_in_claude_tab(9, lambda: (True, ""))[0] is False
+

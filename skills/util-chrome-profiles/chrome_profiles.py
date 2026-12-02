@@ -1219,23 +1219,22 @@ def extract_task_title(messages: list[dict], prefix: str = "") -> str | None:
 
 RENAME_MENU_NAMES = ("이름 바꾸기", "Rename")
 MORE_BTN_NAMES = ("옵션 더보기", "더보기", "More options", "Chat controls", "...")
-# 2026-12 claude.ai: 머리글에 "<제목>, 세션 이름 바꾸기" 단추, 옵션은 "<제목>에 대한 더 많은 옵션"(사이드바에도 같은 이름이 있음)
-RENAME_BTN_SUFFIXES = (", 세션 이름 바꾸기", ", 대화 이름 바꾸기", ", 이름 바꾸기", ", Rename session", ", Rename chat", ", Rename")
+# 2026-12 claude.ai: 머리글에 "<제목>, 세션 이름 바꾸기"·"<제목>, 채팅 이름 바꾸기" 단추(계정마다 낱말이 다름),
+# 옵션은 "<제목>에 대한 더 많은 옵션" — 사이드바의 다른 대화·**프로젝트**에도 같은 꼴이 있어 제목이 맞을 때만 쓴다.
+RENAME_BTN_RE = re.compile(r"^(?P<t>.+),\s*(?:\S+\s+)?(?:이름 바꾸기|Rename(?:\s+\w+)?)$")
 MORE_BTN_SUFFIXES = ("에 대한 더 많은 옵션",)
 MORE_BTN_PREFIXES = ("More options for ",)
 
 
-def pick_rename_buttons(names: list[str]) -> tuple[int | None, int | None, str]:
+def pick_rename_buttons(names: list[str], known_title: str = "") -> tuple[int | None, int | None, str]:
     """대화 창 단추 이름들에서 (머리글 '이름 바꾸기' 단추 번호, 그 대화 '옵션' 단추 번호, 지금 제목)을 고른다.
-    옵션 단추는 사이드바에도 같은 이름이 있어 지금 제목과 맞는 것 중 마지막(머리글)을 쓴다."""
-    rename_i, title = None, ""
+    옵션 단추는 제목(이름 바꾸기 단추나 창 제목에서 안 것)과 맞는 것 중 마지막(머리글)만 — 제목을 모르면
+    이름이 정확히 '옵션 더보기' 같은 것만. 다른 대화·프로젝트 메뉴(삭제가 든)를 여는 사고 방지(2026-12-02)."""
+    rename_i, title = None, (known_title or "").strip()
     for i, nm in enumerate(names):
-        nm = (nm or "").strip()
-        for suf in RENAME_BTN_SUFFIXES:
-            if nm.endswith(suf) and len(nm) > len(suf):
-                rename_i, title = i, nm[:-len(suf)].strip()
-                break
-        if rename_i is not None:
+        m = RENAME_BTN_RE.match((nm or "").strip())
+        if m and (not known_title or m.group("t").strip() == title):
+            rename_i, title = i, m.group("t").strip()
             break
     more_i = None
     for i, nm in enumerate(names):
@@ -1243,10 +1242,10 @@ def pick_rename_buttons(names: list[str]) -> tuple[int | None, int | None, str]:
         t = next((nm[:-len(x)] for x in MORE_BTN_SUFFIXES if nm.endswith(x)), None)
         if t is None:
             t = next((nm[len(x):] for x in MORE_BTN_PREFIXES if nm.startswith(x)), None)
-        if t is not None and (not title or t.strip() == title):
-            more_i = i
-            title = title or t.strip()
-        elif t is None and nm in MORE_BTN_NAMES and more_i is None:
+        if t is not None:
+            if title and t.strip() == title:
+                more_i = i
+        elif nm in MORE_BTN_NAMES and more_i is None:
             more_i = i
     return rename_i, more_i, title
 
@@ -1281,7 +1280,8 @@ def rename_claude_chat(hwnd: int, new_title: str) -> tuple[bool, str]:
         time.sleep(0.5)
 
     els, names = _buttons()
-    rename_i, more_i, old_title = pick_rename_buttons(names)
+    win = win_title(hwnd)
+    rename_i, more_i, old_title = pick_rename_buttons(names, chat_title_from_window(win) if is_claude_title(win) else "")
     if rename_i is not None:
         _press(els[rename_i])
     else:
@@ -1295,6 +1295,7 @@ def rename_claude_chat(hwnd: int, new_title: str) -> tuple[bool, str]:
                 item = el
                 break
         if item is None:
+            press_keys([], win32con.VK_ESCAPE)   # 열어 둔 메뉴 닫기
             return False, "'이름 바꾸기' 메뉴를 찾지 못함"
         _press(item)
 
@@ -1328,7 +1329,7 @@ def rename_claude_chat(hwnd: int, new_title: str) -> tuple[bool, str]:
     finally:
         set_clipboard(old_clip)
     _els, after = _buttons()
-    _r, _m, now_title = pick_rename_buttons(after)
+    _r, _m, now_title = pick_rename_buttons(after, "")
     if now_title and now_title != new_title.strip():
         return False, f"입력은 했지만 제목이 '{now_title}' 그대로임"
     return True, ""
@@ -1753,6 +1754,38 @@ def keep_foreground(previous: int) -> None:
             activate(previous)
     except Exception:
         pass
+
+
+def run_in_claude_tab(hwnd: int, fn, need: tuple[str, ...] = ("claude.ai/chat/",)) -> tuple[bool, str]:
+    """지금 보이는 탭이 need 주소가 아니면 그 창의 Claude 탭으로 잠깐 바꿔 fn() 을 하고 원래 탭·쓰던 창으로 되돌린다
+    (교사 요청 2026-12-02 — 현황판을 그 창에 띄워 두었을 때 등). 사용자가 쉬고 있는지는 부르는 쪽이 먼저 본다.
+    fn 은 (성공, 오류) 를 돌려준다."""
+    if any(n in (page_url(hwnd) or "") for n in need):
+        return fn()
+    try:
+        tabs = browser_tabs(hwnd)
+    except Exception as exc:
+        return False, f"탭을 읽지 못함({type(exc).__name__})"
+    selected = next((t for t in tabs if t.get("selected") and t.get("control")), None)
+    cands = [t for t in tabs if is_claude_title(t.get("name")) and not t.get("selected") and t.get("control")]
+    if not cands:
+        return False, "이 창에 Claude 대화 탭이 없음"
+    previous = win32gui.GetForegroundWindow()
+    try:
+        for tab in cands:
+            tab["control"].GetSelectionItemPattern().Select()
+            time.sleep(0.6)
+            if any(n in (page_url(hwnd) or "") for n in need):
+                return fn()
+        return False, "Claude 탭은 있지만 대화 화면인 탭이 없음"
+    finally:
+        if selected:   # 원래 보던 탭으로
+            try:
+                selected["control"].GetSelectionItemPattern().Select()
+                time.sleep(0.2)
+            except Exception:
+                pass
+        keep_foreground(previous)
 
 
 def _read_bg_claude_tab(hwnd: int, read_replies: bool = True,
@@ -5895,11 +5928,11 @@ class Manager(QMainWindow):
             elif action == "open" and key in self.profile_info and not self.is_memo(key):
                 self.open_profiles([key])
             elif action == "rename" and hwnd in self.windows and req.get("title"):
-                self.dashboard_note(hwnd, f"✎ {self.label(hwnd)}: 이름 바꾸는 중…", done=False)
-                QTimer.singleShot(0, lambda h=hwnd, t=req["title"]: self.rename_chat_from_dashboard(h, t))
+                self.dashboard_note(hwnd, f"✎ {self.label(hwnd)}: 이름 바꾸기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작", done=False)
+                self.when_idle(hwnd, lambda h=hwnd, t=req["title"]: self.rename_chat_from_dashboard(h, t))
             elif action == "enter" and hwnd in self.windows:
-                self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: 프로젝트 최근 대화로 들어가는 중…", done=False)
-                QTimer.singleShot(0, lambda h=hwnd: self.enter_chat_from_dashboard(h))
+                self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: 최근 대화로 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작", done=False)
+                self.when_idle(hwnd, lambda h=hwnd: self.enter_chat_from_dashboard(h))
             elif action in ("rename", "enter"):
                 self.dashboard_note(hwnd, f"{action}: 그 창이 지금 목록에 없습니다(닫혔거나 번호가 바뀜)")
             elif action == "resume" and key in self.profile_info and not self.is_memo(key):
@@ -5928,22 +5961,49 @@ class Manager(QMainWindow):
                                                       "hwnd": hwnd, "text": text, "done": done}])[-20:]
         self._dashboard_at = 0.0
 
+    def when_idle(self, hwnd: int, fn, tries: int = 0) -> None:
+        """사용자가 키보드·마우스를 TYPING_IDLE 초 안 쓰면 fn() (화면 스레드에서 1초마다 확인, 최대 60초)."""
+        if hwnd not in self.windows:
+            self.dashboard_note(hwnd, "그 창이 닫혀 하지 않았습니다")
+        elif user_idle_seconds() >= TYPING_IDLE:
+            fn()
+        elif tries < 60:
+            QTimer.singleShot(1000, lambda: self.when_idle(hwnd, fn, tries + 1))
+        else:
+            self.dashboard_note(hwnd, f"{self.label(hwnd)}: 1분 동안 계속 사용 중이라 하지 않았습니다 — 다시 눌러 주세요")
+
     def enter_chat_from_dashboard(self, hwnd: int) -> None:
-        """현황판 [최근 대화로]: 그 창 하나를 프로젝트 대화 목록 맨 위(가장 최근) 대화로. 다른 탭은 닫지 않는다."""
-        try:
+        """현황판 [최근 대화로]: 그 창 하나를 프로젝트 대화 목록 맨 위(가장 최근) 대화로. 다른 탭은 닫지 않는다.
+        지금 탭이 claude.ai 가 아니면(현황판을 그 창에 띄운 경우 등) Claude 탭으로 바꿔 하고 원래 탭으로 되돌린다."""
+        result = {}
+
+        def go():
             self.enter_project_chat("top", targets=[hwnd], project_name="", allow_foreground_targets=True)
+            result["url"] = page_url(hwnd) or ""
+            return True, ""
+        try:
+            ok, err = run_in_claude_tab(hwnd, go, need=("claude.ai",))
         except Exception as exc:   # 화면 자동화 실패는 결과 줄로만
-            self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: 들어가지 못했습니다({type(exc).__name__})")
+            ok, err = False, type(exc).__name__
+        if not ok:
+            self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: 들어가지 못했습니다 — {err}")
             return
-        url = page_url(hwnd) or ""
-        self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: " + ("대화로 들어갔습니다" if "/chat/" in url
+        self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: " + ("대화로 들어갔습니다" if "/chat/" in result.get("url", "")
                                                                else "대화 화면이 아닙니다 — 창을 직접 확인해 주세요"))
 
     def rename_chat_from_dashboard(self, hwnd: int, title: str) -> None:
         """현황판에서 고친 대화 이름을 claude.ai 에도 적용하고, 계정별 대화 목록 이름도 맞춘다(ISSUE-036)."""
-        ok, err = rename_claude_chat(hwnd, title)
+        chat_url = {}
+
+        def do():
+            chat_url["u"] = page_url(hwnd)
+            return rename_claude_chat(hwnd, title)
+        try:   # 지금 탭이 대화가 아니면 Claude 대화 탭으로 잠깐 바꿔서(ISSUE-042)
+            ok, err = run_in_claude_tab(hwnd, do)
+        except Exception as exc:
+            ok, err = False, type(exc).__name__
         if ok:
-            self.rename_saved_chat(self.windows.get(hwnd, {}).get("key"), page_url(hwnd), title)
+            self.rename_saved_chat(self.windows.get(hwnd, {}).get("key"), chat_url.get("u"), title)
             self.title_suggestions.pop(hwnd, None)
             self.notify(f"✎ {self.label(hwnd)}", f"대화 이름을 '{title}'(으)로 바꿨습니다.")
             self.dashboard_note(hwnd, f"✎ {self.label(hwnd)}: '{title}'(으)로 바꿨습니다")

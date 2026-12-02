@@ -194,8 +194,15 @@ def prompt(term: str, items: list[dict]) -> str:
     return f"""# 수행평가 HTML 만들기 — 에이전트에게 주는 지시 ({term_label(term)})
 
 당신은 화천초 3학년 2반 담임교사를 돕는다. 학기말 성적(나이스 교과평가, 3단계: 매우잘함/잘함/노력요함) 입력에 필요한데 아직 결과가 없는 수행평가를,
-학급 홈페이지의 **HTML 단원평가**로 만들어 학생이 태블릿으로 풀게 하려 한다. 도구와 절차는 프로젝트의 스킬 `unit-test-html-builder-light`
+학급 홈페이지의 **HTML 단원평가**로 만들어 학생이 태블릿으로 풀게 하려 한다. 도구와 절차는 스킬 `unit-test-html-builder-light`
 (학생용 HTML + 오답노트 + Supabase 문항 기준표)를 그대로 따른다 — 특히 "시험지 HTML 먼저 → 교사 OK → Supabase" 순서를 지킨다.
+
+## 0. 도구부터 (이 대화는 claude.ai 프로젝트 "깃랩"(예전 이름 "학습 앱 개발") 안이어야 한다)
+- 빌더 도구는 **이 프로젝트의 문서 `unit-test-light/...`** 에 있다: `build.py`, `render_hwpx.py`, `e2e_check.py`, `templates/student.html`·`notebook.html`·`score.html`,
+  `config.example.json`, `supabase_setup.sql`, `tests/*.json`(예시), `README.md`, `LLM_GUIDE.md`, `KNOWHOW.md`(처음 보는 모델용 — 먼저 읽기), `variants/`, `tutor/`.
+  프로젝트 문서를 읽어(project_read) 작업 폴더에 같은 구조로 복원한다.
+- `unit-test/...`(교사용 채점 페이지가 있는 옛 판)와 섞지 않는다.
+- **프로젝트 문서에서 `unit-test-light/build.py` 를 찾지 못하면 아무것도 새로 만들지 말고 바로 멈춰** "'깃랩' 프로젝트에서 연 대화인지" 교사에게 묻는다(배포된 HTML 을 흉내 내 만들지 않는다 — Supabase 저장 형식·오답노트와 어긋난다).
 
 ## 만들 시험
 | 시험 id | 과목 | 성취기준 | 평가 요소 | 평가 시기 | 첨부 자료 |

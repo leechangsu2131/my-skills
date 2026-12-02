@@ -1547,6 +1547,38 @@ def test_link_unsigned_profile_to_account_moves_it_to_shared_group(qapp, tmp_pat
         again.close()
 
 
+def test_change_email_of_signed_in_profile(qapp, tmp_path, monkeypatch):
+    """브라우저에 로그인된 이메일이 맞지 않는 프로필도 계정(이메일)을 바꾸고 되돌릴 수 있다."""
+    config = tmp_path / "config.json"
+    cp.write_json_atomic(config, {"id_version": 2, "groups": [
+        {"name": "미분류", "profiles": ["acct:a@example.com", "acct:b@example.com", "acct:c@example.com"]},
+        {"name": "투자", "profiles": ["acct:real@example.com"]}]})
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert not mgr.needs_link("Profile 2")
+        mgr.relink_profile("Profile 2", "Real@Example.com")
+        assert mgr.sid("Profile 2") == "acct:real@example.com"
+        assert _group_of(mgr, "Profile 2") == "투자"
+        assert json.loads((tmp_path / "profile_links.json").read_text(encoding="utf-8")) == {"Profile 2": "real@example.com"}
+        assert "real@example.com" in mgr.profile_display_name("Profile 2")
+        groups = {g["name"]: g["profiles"] for g in json.loads(config.read_text(encoding="utf-8"))["groups"]}
+        assert "acct:b@example.com" not in sum(groups.values(), [])
+    finally:
+        mgr.close()
+
+    again = _make_manager(tmp_path, monkeypatch)   # 다시 켜도 바뀐 이메일 유지 → 해제하면 로그인 이메일로
+    try:
+        assert again.sid("Profile 2") == "acct:real@example.com"
+        again.relink_profile("Profile 2", None)
+        assert again.sid("Profile 2") == "acct:b@example.com"
+        assert json.loads((tmp_path / "profile_links.json").read_text(encoding="utf-8")) == {}
+        monkeypatch.setattr(QMessageBox, "warning", lambda *_a, **_kw: None)
+        again.relink_profile("Profile 2", "a@example.com")   # 이 PC 다른 프로필의 계정이면 막음
+        assert again.sid("Profile 2") == "acct:b@example.com"
+    finally:
+        again.close()
+
+
 def test_pick_rename_buttons_new_claude_labels():
     names = ["사이드바 숨기기", "작업 A에 대한 더 많은 옵션", "작업 B에 대한 더 많은 옵션",
              "작업 B, 세션 이름 바꾸기", "작업 B에 대한 더 많은 옵션", "보내기"]

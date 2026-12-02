@@ -1,0 +1,622 @@
+"""나이스 성적 화면 읽기·입력(9222 Chrome, CDP). 기본은 읽기와 미리보기이고 저장은 --apply --confirm APPLY_NEIS 일 때만.
+
+  python neis_grading.py status                         나이스 탭·열린 성적 화면·조회 조건
+  python neis_grading.py open levels|comments|behavior|creative|report   전용 나이스 탭(업무포털 링크로 뒤에서 열림)에 화면 열기
+  python neis_grading.py items [--subjects 국어 수학]    ★ 무엇을 평가해야 하는지: 과목·영역·성취기준·단계별 문장·입력 현황
+  python neis_grading.py read levels|comments|behavior|creative [--subjects …]   지금 나이스 값 내려받기(백업·확인)
+  python neis_grading.py levels   --in 단계배정표.md [--subjects …] [--apply --confirm APPLY_NEIS]
+  python neis_grading.py comments --in 교과평어.md   [--subjects …] [--apply --confirm APPLY_NEIS]
+  python neis_grading.py behavior --in 행동특성.md   [--apply --confirm APPLY_NEIS]
+  python neis_grading.py creative --in 창체.md       [--apply --confirm APPLY_NEIS]
+
+먼저 교사가 9222 Chrome(admin-neis-bot/launch_chrome.bat)에서 나이스에 로그인하고 해당 화면을 연다(메뉴 경로는 status 가 알려 줌).
+스크립트는 그 화면이 떠 있는 탭에만 붙고, 다른 탭·다른 업무 창은 건드리지 않는다(같은 Chrome 에서 다른 나이스 일이 돌 수 있음).
+입력 방식: 1학기(2026-06)에 성공한 eXBuilder 데이터셋 직접 입력(ds.setValue → grid.redraw → btnSave → 공통 확인창).
+저장 전에는 반드시 지금 값을 <작업 폴더>/나이스_백업/ 에 받아 둔다.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+from common import (subject_in, clean_name, load_roster, neis_size, parse_blocks, resolve_term, setting, term_label, work_dir,
+                    write_json)
+
+PORT = int(setting("CDP_PORT", "9222"))
+CDP = f"http://127.0.0.1:{PORT}"
+CONFIRM = "APPLY_NEIS"
+
+SCREENS = {
+    "levels": {"app": "edu/sw/els/scr/es/els_scres00_m00", "title": "교과평가(성취기준별 평가)", "menu_id": "AMELS40108",
+               "menu": "학급담임 > 성적 > 학생평가 > 교과평가 > [성취기준별 평가] 탭", "ds": "dsMain"},
+    "comments": {"app": "edu/sw/els/scr/es/els_scres10_m00", "title": "학기말종합의견(교과 평어)", "menu_id": "AMELS40109",
+                 "menu": "학급담임 > 성적 > 학생평가 > 학기말종합의견", "ds": "dsMain", "col": "gnrlzOpiCn"},
+    "behavior": {"app": "edu/sw/els/sdl/bg/els_sdlbg00_m00", "title": "행동특성및종합의견", "menu_id": "AMELS40101",
+                 "menu": "학급담임 > 학생생활 > 행동특성및종합의견 > 행동특성및종합의견", "ds": "dsScrgRec", "col": "gnrlzOpiCn"},
+    "creative": {"app": "edu/sw/els/sdl/ce/els_sdlce06_m00", "title": "창의적체험활동(학생부자료기록)", "menu_id": "AMELS40093",
+                 "menu": "학급담임 > 학생생활 > 창의적체험활동 > 학생부자료기록", "ds": "dsScrgRec", "col": "speclActSpablMteCn"},
+}
+MENU_SUBJECT_REPORT = "AMELS40110"  # 교과학습발달상황(els_scres20_m00) — 학기말종합의견 뒤 {일괄저장} 하는 화면
+CREATIVE_CODES = {"20": "자율·자치활동 및 동아리활동", "14": "진로활동"}
+NAME_COLS = ("stuFlnm", "stdntNm", "flnm")
+NO_COLS = ("clsNo", "stuNo", "atnlcNo", "no")
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def norm_level(s: str) -> str:
+    return re.sub(r"\s+", "", str(s or ""))
+
+
+# ─────────────────────────── CDP ───────────────────────────
+class Tab:
+    def __init__(self, target: dict):
+        import websocket  # websocket-client
+        self.id = target["id"]
+        self.title = target.get("title", "")
+        self.ws = websocket.create_connection(target["webSocketDebuggerUrl"], timeout=120, suppress_origin=True)
+        self.n = 0
+        self.cmd("Emulation.setFocusEmulationEnabled", {"enabled": True})  # 창이 가려져도 나이스가 그리도록
+
+    def cmd(self, method, params=None):
+        self.n += 1
+        self.ws.send(json.dumps({"id": self.n, "method": method, "params": params or {}}))
+        while True:
+            m = json.loads(self.ws.recv())
+            if m.get("id") == self.n:
+                if "error" in m:
+                    raise RuntimeError(f"CDP {method}: {m['error']}")
+                return m.get("result", {})
+
+    def js(self, body: str, timeout_ms=120000):
+        expr = "(async()=>{" + HELPERS + body + "})()"
+        r = self.cmd("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True,
+                                          "timeout": timeout_ms})
+        if "exceptionDetails" in r:
+            d = r["exceptionDetails"]
+            raise RuntimeError(str(d.get("exception", {}).get("description") or d.get("text"))[:400])
+        return r.get("result", {}).get("value")
+
+    def close(self):
+        try:
+            self.ws.close()
+        except Exception:
+            pass
+
+
+HELPERS = r"""
+const P = () => cpr.core.Platform.INSTANCE;
+const apps = () => P().getAllRunningAppInstances();
+const appOf = id => apps().filter(a => a.app && a.app.id === id).pop();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const colsOf = ds => { let c = ds.getColumnNames ? ds.getColumnNames() : []; if (!c.length && ds.getColCount) { for (let i = 0; i < ds.getColCount(); i++) c.push(ds.getColID(i)); } return c; };
+const rowsOf = (ds, cols) => { const o = []; cols = cols || colsOf(ds); for (let i = 0; i < ds.getRowCount(); i++) { const r = {_i: i}; cols.forEach(c => r[c] = ds.getValue(i, c)); o.push(r); } return o; };
+const kids = c => { try { return c.getAllRecursiveChildren ? c.getAllRecursiveChildren() : []; } catch (e) { return []; } };
+// 공통 알림·확인창(app/cmn/alert|confirm): 글을 읽고 '확인/예' 를 누른다. 숨은 옛 인스턴스가 쌓여 있을 수 있어 모두 훑는다.
+const dialogs = (click) => { const out = []; apps().forEach(a => { if (!a.app || !/app\/cmn\/(alert|confirm)/.test(a.app.id)) return;
+  let msg = ''; const ks = kids(a.getContainer()); ks.forEach(c => { const v = (c.value ?? c.text ?? ''); if ((c.type === 'output' || c.type === 'textarea') && v) msg += String(v) + ' '; });
+  out.push(a.app.id.split('/').pop() + ': ' + msg.trim().slice(0, 200));
+  if (click) ks.some(c => { const v = String(c.value || c.text || '').trim(); if (c.type === 'button' && (['확인','예','OK'].includes(v) || ['btnOk','btnConfirm','btnYes'].includes(c.id))) { c.click(); return true; } }); });
+  return out; };
+const subjUdc = inst => { const u = inst.lookup('udcSbjt'); if (!u) return null; const e = u.getEmbeddedAppInstance(); return {u, e, cmb: e.lookup('cmbUdcAuth'), ds: e.lookup('dsAuth')}; };
+"""
+
+
+def targets():
+    try:
+        return json.loads(urllib.request.urlopen(f"{CDP}/json", timeout=5).read())
+    except Exception:
+        raise SystemExit(f"9222 Chrome 에 붙지 못했습니다({CDP}). admin-neis-bot/launch_chrome.bat 로 Chrome 을 열고 나이스에 로그인해 주세요.")
+
+
+def neis_pages():
+    return [t for t in targets() if t.get("type") == "page" and "neis.go.kr" in t.get("url", "")]
+
+
+def running_apps(tab: Tab) -> list[str]:
+    try:
+        return tab.js("return (window.cpr && cpr.core && cpr.core.Platform) ? apps().map(a => a.app && a.app.id).filter(Boolean) : [];") or []
+    except Exception:
+        return []
+
+
+TAB_FILE = "neis_tab.txt"  # 이 스킬 전용 나이스 탭 id(데이터 폴더) — 다른 세션의 나이스 탭은 쓰지 않는다
+
+
+def own_tab_id() -> str | None:
+    from common import SKILL, data_dir
+    f = data_dir(SKILL) / TAB_FILE
+    tid = f.read_text().strip() if f.exists() else ""
+    return tid if tid and any(t["id"] == tid for t in targets()) else None
+
+
+def browser_cmd(method, params):
+    import websocket
+    ver = json.loads(urllib.request.urlopen(f"{CDP}/json/version", timeout=5).read())
+    ws = websocket.create_connection(ver["webSocketDebuggerUrl"], timeout=30, suppress_origin=True)
+    try:
+        ws.send(json.dumps({"id": 1, "method": method, "params": params}))
+        while True:
+            m = json.loads(ws.recv())
+            if m.get("id") == 1:
+                return m.get("result", m)
+    finally:
+        ws.close()
+
+
+def open_own_tab() -> Tab:
+    """전용 나이스 탭: 있으면 그대로, 없으면 업무포털의 나이스 링크로 뒤에서 새 탭을 연다(다른 탭을 가리지 않게 background)."""
+    from common import SKILL, data_dir
+    tid = own_tab_id()
+    if not tid:
+        portal = next((t for t in targets() if t.get("type") == "page" and "eduptl.kr" in t.get("url", "")), None)
+        if not portal:
+            raise SystemExit("업무포털 탭이 없습니다. 9222 Chrome 에서 업무포털에 로그인해 주세요.")
+        p = Tab(portal)
+        url = p.js("return (document.querySelector('a.menuBtn[id*=\"gbe.neis.go.kr/cmc_fcm\"]')||{}).id||null;")
+        p.close()
+        if not url:
+            raise SystemExit("업무포털에서 나이스 링크를 찾지 못했습니다(업무포털 첫 화면인지 확인).")
+        tid = browser_cmd("Target.createTarget", {"url": url, "background": True})["targetId"]
+        (data_dir(SKILL) / TAB_FILE).write_text(tid)
+        log(f"[tab] 전용 나이스 탭을 뒤에서 열었습니다({tid[:8]})")
+    tab = Tab(next(t for t in targets() if t["id"] == tid))
+    for _ in range(40):
+        try:
+            if tab.js("return Boolean(window.cpr && document.title !== '로그인' && apps().some(a => a.app && /Index/.test(a.app.id)));"):
+                return tab
+        except Exception:
+            pass
+        time.sleep(1.5)
+    raise SystemExit("나이스가 열리지 않았습니다(로그인·인증서 확인).")
+
+
+def cmd_open(args, term):
+    kind = args.kind
+    tab = open_own_tab()
+    app = SCREENS[kind]["app"] if kind != "report" else "edu/sw/els/scr/es/els_scres20_m00"
+    menu = SCREENS[kind]["menu_id"] if kind != "report" else MENU_SUBJECT_REPORT
+    if app not in running_apps(tab):
+        tab.js(f"const idx = apps().find(a => a.app && /Index/.test(a.app.id)); idx.callAppMethod('doOpenMenuToMdi', [{json.dumps(menu)}]); return 1;")
+        for _ in range(30):
+            time.sleep(1)
+            if app in running_apps(tab):
+                break
+        else:
+            raise SystemExit(f"화면이 열리지 않았습니다 — 나이스에서 직접 여세요: {SCREENS.get(kind, {}).get('menu', '교과학습발달상황')}")
+        time.sleep(2)
+        tab.js("dialogs(true); return 1;")
+    log(f"[열림] 전용 탭 {tab.id[:8]} — {SCREENS[kind]['title'] if kind != 'report' else '교과학습발달상황'}")
+    if kind != "report":
+        log(f"  조회 조건: {search_conditions(tab, kind)}")
+
+
+def attach(kind: str) -> Tab:
+    """그 화면이 떠 있는 나이스 탭에 붙는다. 전용 탭을 먼저 보고, NEIS_TAB 이 있으면 그 탭만 본다."""
+    app = SCREENS[kind]["app"]
+    pages = neis_pages()
+    mine = own_tab_id()
+    if mine:
+        pages = sorted(pages, key=lambda t: t["id"] != mine)
+    pinned = os.environ.get("NEIS_TAB") or setting("NEIS_TAB")
+    if pinned:
+        pages = [t for t in pages if t["id"] == pinned]
+    for t in pages:
+        tab = Tab(t)
+        if app in running_apps(tab):
+            return tab
+        tab.close()
+    raise SystemExit(f"'{SCREENS[kind]['title']}' 화면이 열린 나이스 탭이 없습니다.\n"
+                     f"  python neis_grading.py open {kind}   (전용 탭에 열기)  또는 나이스에서 직접: {SCREENS[kind]['menu']}")
+
+
+def ensure_clean(tab: Tab, kind: str):
+    ds = SCREENS[kind]["ds"]
+    mod = tab.js(f"const i = appOf({json.dumps(SCREENS[kind]['app'])}); const d = i && i.lookup({json.dumps(ds)}); return d ? d.isModified() : false;")
+    if mod:
+        raise SystemExit("나이스 화면에 아직 저장하지 않은 고침이 있습니다. 화면에서 저장하거나 다시 [조회]한 뒤 실행해 주세요"
+                         "(스크립트는 남의 고침을 지우지 않습니다).")
+
+
+def search_conditions(tab: Tab, kind: str) -> dict:
+    """조회 조건(학년도·학기·학년·반 등) — dm* 데이터맵 값을 그대로 보여 준다."""
+    return tab.js(f"""const i = appOf({json.dumps(SCREENS[kind]['app'])}); const out = {{}};
+      ['dmSearch','dmSrch','dmCond'].forEach(id => {{ const d = i.lookup(id); if (!d) return; try {{ (d.getColumnNames ? d.getColumnNames() : []).forEach(c => {{ const v = d.getValue(c); if (v !== '' && v != null) out[c] = v; }}); }} catch (e) {{}} }});
+      const s = subjUdc(i); if (s) out['과목'] = s.u.getText();
+      return out;""") or {}
+
+
+def save(tab: Tab, kind: str, button="btnSave", wait=25) -> list[str]:
+    """저장 단추 → 확인창 '확인' → 완료 알림 '확인'. 데이터셋이 '고침 없음'이 되면 끝. 받은 메시지 목록을 돌려준다."""
+    app = json.dumps(SCREENS[kind]["app"])
+    ds = json.dumps(SCREENS[kind]["ds"])
+    tab.js(f"dialogs(true); appOf({app}).lookup({json.dumps(button)}).click(); return 1;")
+    msgs, quiet = [], 0
+    for _ in range(wait):
+        time.sleep(1)
+        got = tab.js("return dialogs(true);") or []
+        msgs += got
+        modified = tab.js(f"const d = appOf({app}).lookup({ds}); return d.isModified();")
+        quiet = quiet + 1 if (not got and not modified) else 0
+        if quiet >= 2:
+            break
+    return msgs
+
+
+def backup(term: str, kind: str, data) -> Path:
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return write_json(work_dir(term, "나이스_백업") / f"{stamp}_{kind}.json", data)
+
+
+def limit_bytes(kind: str) -> int:
+    return int(setting(f"LIMIT_{kind.upper()}", setting("LIMIT_BYTES", "1500")))
+
+
+# ─────────────────────────── 과목 바꾸기 ───────────────────────────
+def subjects_of(tab: Tab, kind: str) -> list[dict]:
+    return tab.js(f"""const s = subjUdc(appOf({json.dumps(SCREENS[kind]['app'])})); if (!s) return [];
+      return rowsOf(s.ds, ['nm','cd','osuCd']).map(r => ({{nm: r.nm, cd: r.cd, osu: r.osuCd}}));""") or []
+
+
+def switch_subject(tab: Tab, kind: str, subj: dict) -> bool:
+    app = json.dumps(SCREENS[kind]["app"])
+    tab.js(f"const s = subjUdc(appOf({app})); s.cmb.selectItemByValue({json.dumps(subj['osu'])}, true); await sleep(2500); return 1;")
+    now = tab.js(f"return subjUdc(appOf({app})).u.getText();")
+    return str(now).strip() == str(subj["nm"]).strip()
+
+
+def click_search(tab: Tab, kind: str, wait=3.0):
+    tab.js(f"appOf({json.dumps(SCREENS[kind]['app'])}).lookup('btnSearch').click(); return 1;")
+    time.sleep(wait)
+    tab.js("dialogs(true); return 1;")
+
+
+# ─────────────────────────── 성취기준별 평가 ───────────────────────────
+LV = SCREENS["levels"]["app"]
+
+
+def combo_items(tab: Tab, cid: str) -> list[dict]:
+    return tab.js(f"const c = appOf({json.dumps(LV)}).lookup({json.dumps(cid)}); return c ? c.getItems().map(it => ({{label: it.label, value: it.value}})) : [];") or []
+
+
+def select_combo(tab: Tab, cid: str, value: str, wait=1.8):
+    tab.js(f"appOf({json.dumps(LV)}).lookup({json.dumps(cid)}).selectItemByValue({json.dumps(value)}, true); return 1;")
+    time.sleep(wait)
+
+
+def code_of(label: str) -> str:
+    m = re.search(r"\[([^\]]+)\]", label or "")
+    return m.group(1).strip() if m else ""
+
+
+def read_standard(tab: Tab) -> dict:
+    return tab.js(f"""const i = appOf({json.dumps(LV)});
+      const ev = i.lookup('dsEvlCn'), m = i.lookup('dsMain'), sc = i.lookup('dsSccesCtr');
+      const levels = ev ? rowsOf(ev, ['evlCtrCd','evlCtrNm','evlCtrCn']) : [];
+      const rows = m ? rowsOf(m, colsOf(m).filter(c => /Flnm|Nm$|No$|evlCtr/.test(c))) : [];
+      return {{levels, rows, std: sc ? rowsOf(sc) : []}};""") or {}
+
+
+def walk_standards(tab: Tab, want_subjects=None):
+    """과목 → 영역 → 성취기준을 차례로 골라 조회하고, 하나씩 (과목, 영역, 기준, 읽은 값) 을 내준다."""
+    for subj in subjects_of(tab, "levels"):
+        if want_subjects and subj["nm"] not in want_subjects:
+            continue
+        if not switch_subject(tab, "levels", subj):
+            log(f"  [건너뜀] 과목 '{subj['nm']}' 로 바꾸지 못함")
+            continue
+        for realm in combo_items(tab, "cmbRelm01"):
+            if not realm["value"]:
+                continue
+            select_combo(tab, "cmbRelm01", realm["value"])
+            for std in combo_items(tab, "cmbSccesCtr"):
+                if not std["value"]:
+                    continue
+                select_combo(tab, "cmbSccesCtr", std["value"], 1.2)
+                click_search(tab, "levels")
+                yield subj, realm, std, read_standard(tab)
+
+
+def cmd_items(args, term):
+    tab = attach("levels")
+    ensure_clean(tab, "levels")
+    cond = search_conditions(tab, "levels")
+    log(f"[평가 항목] 조회 조건: {cond}")
+    items = []
+    for subj, realm, std, got in walk_standards(tab, args.subjects):
+        rows = got.get("rows", [])
+        filled = sum(1 for r in rows if str(r.get("evlCtrCd") or "").strip())
+        levels = [{"code": str(l["evlCtrCd"]).strip(), "name": l["evlCtrNm"], "text": l["evlCtrCn"]}
+                  for l in got.get("levels", []) if str(l.get("evlCtrCd")).strip() != "99"]
+        items.append({"subject": subj["nm"], "area": realm["label"], "code": code_of(std["label"]), "standard": std["label"],
+                      "levels": levels, "students": len(rows), "filled": filled, "std_rows": got.get("std", [])})
+        log(f"  {subj['nm']} | {realm['label']} | {code_of(std['label']) or std['label'][:30]} — 단계 {len(levels)}개, 입력 {filled}/{len(rows)}")
+    out = work_dir(term)
+    write_json(out / "나이스_평가항목.json", {"term": term, "conditions": cond, "items": items})
+    L = [f"# {term_label(term)} 나이스 평가 항목(성취기준별 평가 화면에서 읽음)", "", f"- 조회 조건: {cond}", ""]
+    for subj in dict.fromkeys(i["subject"] for i in items):
+        L += [f"## {subj}", ""]
+        for i in (x for x in items if x["subject"] == subj):
+            L += [f"### {i['standard']}", f"- 영역: {i['area']} · 입력 {i['filled']}/{i['students']}명"]
+            L += [f"- **{l['name']}**: {l['text']}" for l in i["levels"]] + [""]
+    (out / "나이스_평가항목.md").write_text("\n".join(L), encoding="utf-8")
+    log(f"[완료] 항목 {len(items)}개 → {out / '나이스_평가항목.md'}")
+
+
+def read_levels(tab, subjects=None) -> list[dict]:
+    out = []
+    for subj, realm, std, got in walk_standards(tab, subjects):
+        for r in got.get("rows", []):
+            name = clean_name(next((r[c] for c in NAME_COLS if r.get(c)), ""))
+            out.append({"subject": subj["nm"], "area": realm["label"], "code": code_of(std["label"]),
+                        "student": name, "level": norm_level(r.get("evlCtrNm"))})
+    return out
+
+
+def cmd_levels(args, term):
+    from plan import parse_level_tables  # 단계배정표.md 읽기
+    want = parse_level_tables(Path(args.input).read_text(encoding="utf-8"))
+    if args.subjects:
+        want = [w for w in want if w["subject"] in args.subjects]
+    skipped = [w for w in want if w["level"] in ("", "확인필요", "미응시")]
+    inferred = [w for w in want if w["inferred"] and w not in skipped]
+    if not args.include_inferred:
+        skipped += inferred  # (추정) 칸은 교사가 확인해 표시를 지우거나 --include-inferred 를 줄 때만
+    want = [w for w in want if w not in skipped]
+    by_key = {(w["subject"], w["code"], w["student"]): w for w in want}
+    log(f"[성취수준] 입력할 칸 {len(want)}개, 건너뛸 칸 {len(skipped)}개(미응시·확인필요"
+        + (f"·추정 {len(inferred)}개 — 넣으려면 --include-inferred" if inferred and not args.include_inferred else
+           f", 추정 {len(inferred)}개는 넣음" if inferred else "") + ")")
+    tab = attach("levels")
+    ensure_clean(tab, "levels")
+    log(f"  조회 조건: {search_conditions(tab, 'levels')}")
+    subjects = sorted({w["subject"] for w in want})
+    done, plan_rows, seen = [], [], set()
+    for subj, realm, std, got in walk_standards(tab, subjects):
+        code = code_of(std["label"])
+        names = {norm_level(l["evlCtrNm"]): l for l in got.get("levels", [])}
+        changes = []
+        for r in got.get("rows", []):
+            name = clean_name(next((r[c] for c in NAME_COLS if r.get(c)), ""))
+            w = by_key.get((subj["nm"], code, name))
+            if not w:
+                continue
+            seen.add((subj["nm"], code, name))
+            lv = names.get(norm_level(w["level"]))
+            if not lv:
+                log(f"    ⚠ {code} {r.get('clsNo', '')}번: '{w['level']}' 단계가 이 성취기준에 없음({', '.join(names)})")
+                continue
+            if str(r.get("evlCtrCd") or "").strip() != str(lv["evlCtrCd"]).strip():
+                changes.append({"i": r["_i"], "cd": lv["evlCtrCd"], "nm": lv["evlCtrNm"], "cn": lv["evlCtrCn"],
+                                "no": r.get("clsNo"), "from": norm_level(r.get("evlCtrNm")), "to": norm_level(lv["evlCtrNm"])})
+        plan_rows.append((subj["nm"], code, len(changes)))
+        if not changes:
+            continue
+        log(f"  {subj['nm']} {code}: 바꿀 학생 {len(changes)}명 — " + ", ".join(f"{c['no']}번 {c['from'] or '빈칸'}→{c['to']}" for c in changes))
+        if not args.apply:
+            continue
+        backup(term, f"levels_{subj['nm']}_{code}", got)
+        tab.js(f"""const i = appOf({json.dumps(LV)}), d = i.lookup('dsMain');
+          {json.dumps(changes)}.forEach(c => {{ d.setValue(c.i, 'evlCtrCd', c.cd); d.setValue(c.i, 'evlCtrNm', c.nm); d.setValue(c.i, 'evlCtrCn', c.cn); }});
+          i.lookup('grdMain').redraw(); return 1;""")
+        msgs = save(tab, "levels")
+        after = read_standard(tab)
+        ok = all(str(after["rows"][c["i"]].get("evlCtrCd") or "").strip() == str(c["cd"]).strip() for c in changes)
+        log(f"    저장 {'✅' if ok else '❌ 확인 필요'} {' / '.join(msgs)[:200]}")
+        done.append((subj["nm"], code, len(changes), ok))
+    missing = sorted({(w["subject"], w["code"]) for w in want if (w["subject"], w["code"], w["student"]) not in seen})
+    if missing:
+        log(f"[주의] 나이스에서 찾지 못한 항목(성취기준 코드·이름 확인): {missing}")
+    total = sum(n for *_x, n in plan_rows)
+    log(f"[{'입력' if args.apply else '미리보기'}] 바꿀 칸 {total}개" + ("" if args.apply else " — 저장하려면 --apply --confirm APPLY_NEIS"))
+
+
+# ─────────────────────────── 글 화면(교과 평어·행발·창체) ───────────────────────────
+def read_grid(tab: Tab, kind: str) -> list[dict]:
+    sc = SCREENS[kind]
+    return tab.js(f"""const d = appOf({json.dumps(sc['app'])}).lookup({json.dumps(sc['ds'])});
+      return d ? rowsOf(d, colsOf(d).filter(c => /Flnm|Nm$|No$|actScCd|{sc['col']}/.test(c))) : [];""") or []
+
+
+def row_name(r: dict) -> str:
+    return clean_name(next((r[c] for c in NAME_COLS if r.get(c)), ""))
+
+
+def row_no(r: dict):
+    return next((r[c] for c in NO_COLS if r.get(c) not in (None, "")), "")
+
+
+def text_targets(kind: str, path: Path, unconfirmed: list | None = None) -> dict:
+    """md → {(과목 또는 영역코드, 이름): 글}. [확인] 표시가 없는 글은 빼고 unconfirmed 에 (key, 번호)를 모은다."""
+    blocks = parse_blocks(path.read_text(encoding="utf-8"))
+    out = {}
+    for b in blocks:
+        if b.get("keep"):
+            continue
+        if not b.get("confirmed"):
+            if unconfirmed is not None:
+                unconfirmed.append((b["section"], b["no"]))
+            continue
+        where = b["path"] + " " + b["section"]
+        if kind == "comments":
+            key = subject_in(b["section"], b["path"], path.name)
+        elif kind == "creative":
+            key = "14" if "진로" in where else "20" if ("자율" in where or "동아리" in where) else None
+        else:
+            key = "" if ("행동" in where or "종합" in where or not where.strip()) else None
+        if key is not None:
+            out[(key, b["name"])] = b["text"]
+    return out
+
+
+def diff_grid(kind: str, rows: list[dict], targets: dict, key: str | None) -> tuple[list[dict], list[str]]:
+    col = SCREENS[kind]["col"]
+    changes, too_long = [], []
+    for r in rows:
+        name = row_name(r)
+        k = r.get("actScCd") if kind == "creative" else key
+        new = targets.get((str(k).strip() if k is not None else "", name))
+        if new is None:
+            continue
+        if neis_size(new)[1] > limit_bytes(kind):
+            too_long.append(f"{row_no(r)}번({neis_size(new)[0]}자/{neis_size(new)[1]}바이트)")
+            continue
+        if (r.get(col) or "").strip() != new.strip():
+            changes.append({"i": r["_i"], "text": new, "no": row_no(r), "name": name, "old_len": len(r.get(col) or ""),
+                            "new_len": len(new), "code": k})
+    return changes, too_long
+
+
+def apply_grid(tab: Tab, kind: str, changes: list[dict]) -> bool:
+    sc = SCREENS[kind]
+    tab.js(f"""const i = appOf({json.dumps(sc['app'])}), d = i.lookup({json.dumps(sc['ds'])});
+      {json.dumps([{'i': c['i'], 't': c['text']} for c in changes], ensure_ascii=False)}.forEach(c => d.setValue(c.i, {json.dumps(sc['col'])}, c.t));
+      const g = i.lookup('grdMain'); if (g) g.redraw(); return 1;""")
+    msgs = save(tab, kind)
+    after = read_grid(tab, kind)
+    ok = all((after[c["i"]].get(sc["col"]) or "").strip() == c["text"].strip() for c in changes)
+    bad = [m for m in msgs if re.search(r"오류|실패|초과|없습니다|불가", m)]
+    log(f"    저장 {'✅' if ok and not bad else '❌ 확인 필요'} {' / '.join(msgs)[:300]}")
+    return ok and not bad
+
+
+def cmd_text(kind: str, args, term):
+    pending: list = []
+    targets = text_targets(kind, Path(args.input), pending)
+    roster = {s["name"]: s["no"] for s in load_roster()}
+    log(f"[{SCREENS[kind]['title']}] 확인한 글 {len(targets)}개 입력 대상"
+        + (f", [확인] 표시가 없어 건너뛰는 글 {len(pending)}개(번호 {', '.join(str(n) for _s, n in pending[:20])}"
+           f"{' …' if len(pending) > 20 else ''}) — `python check.py review` 로 확인표를 보고 [확인] 표시" if pending else ""))
+    unknown = sorted({n for (_k, n) in targets if roster and n not in roster})
+    if unknown:
+        log(f"  ⚠ 명단에 없는 이름 {len(unknown)}개 — 파일의 이름을 확인해 주세요")
+    tab = attach(kind)
+    ensure_clean(tab, kind)
+    log(f"  조회 조건: {search_conditions(tab, kind)}")
+    groups = [(None, None)]
+    if kind == "comments":
+        subs = {k for (k, _n) in targets}
+        groups = [(s, s["nm"]) for s in subjects_of(tab, kind) if s["nm"] in subs and (not args.subjects or s["nm"] in args.subjects)]
+    total, all_ok = 0, True
+    for subj, key in groups:
+        if subj:
+            if not switch_subject(tab, kind, subj):
+                log(f"  [건너뜀] 과목 '{subj['nm']}' 로 바꾸지 못함")
+                continue
+            click_search(tab, kind)
+        rows = read_grid(tab, kind)
+        if not rows:
+            click_search(tab, kind)
+            rows = read_grid(tab, kind)
+        changes, too_long = diff_grid(kind, rows, targets, key if kind == "comments" else "")
+        label = key or SCREENS[kind]["title"]
+        matched = {row_name(r) for r in rows}
+        missing = sorted({n for (k, n) in targets if (kind != "comments" or k == key) and n not in matched})
+        log(f"  {label}: 학생 {len(rows)}행, 바꿀 칸 {len(changes)}개" + (f", 너무 긴 글 {too_long}" if too_long else "")
+            + (f", 나이스 명단에 없는 이름 {len(missing)}명" if missing else ""))
+        for c in changes:
+            code = f" [{CREATIVE_CODES.get(str(c['code']), c['code'])}]" if kind == "creative" else ""
+            log(f"    {c['no']}번{code}: {c['old_len']}자 → {c['new_len']}자" + (f"  | {c['text'][:60]}…" if args.show else ""))
+        total += len(changes)
+        if args.apply and changes:
+            backup(term, f"{kind}_{label}", rows)
+            all_ok &= apply_grid(tab, kind, changes)
+    log(f"[{'입력' if args.apply else '미리보기'}] 바꿀 칸 {total}개" + ("" if args.apply else " — 저장하려면 --apply --confirm APPLY_NEIS")
+        + ("" if all_ok else " — ❌ 일부 저장 확인 실패: 나이스 화면을 확인해 주세요"))
+
+
+def cmd_read(args, term):
+    kind = args.kind
+    tab = attach(kind)
+    log(f"[읽기] {SCREENS[kind]['title']} — 조회 조건: {search_conditions(tab, kind)}")
+    if kind == "levels":
+        ensure_clean(tab, kind)
+        data = read_levels(tab, args.subjects)
+        p = backup(term, "read_levels", data)
+        log(f"[완료] {len(data)}칸 → {p}")
+        return
+    col = SCREENS[kind]["col"]
+    L = [f"# 나이스에서 읽은 {SCREENS[kind]['title']} ({datetime.now():%Y-%m-%d %H:%M})", ""]
+    data = {}
+    if kind == "comments":
+        ensure_clean(tab, kind)
+        for s in subjects_of(tab, kind):
+            if args.subjects and s["nm"] not in args.subjects:
+                continue
+            if switch_subject(tab, kind, s):
+                click_search(tab, kind)
+                data[s["nm"]] = read_grid(tab, kind)
+    else:
+        data[""] = read_grid(tab, kind)
+    for key, rows in data.items():
+        if kind == "creative":
+            for code, title in CREATIVE_CODES.items():
+                L += [f"## {title}", ""] + [f"**{row_no(r)}. {row_name(r)}**\n{(r.get(col) or '').strip()}\n" for r in rows if str(r.get('actScCd')) == code]
+        else:
+            L += [f"## {key or SCREENS[kind]['title']}", ""] + [f"**{row_no(r)}. {row_name(r)}**\n{(r.get(col) or '').strip()}\n" for r in rows]
+    p = backup(term, f"read_{kind}", data)
+    md = p.with_suffix(".md")
+    md.write_text("\n".join(L), encoding="utf-8")
+    log(f"[완료] {sum(map(len, data.values()))}행 → {md}  (이 md 를 고쳐 그대로 --in 으로 다시 넣을 수 있음)")
+
+
+def cmd_status(args, term):
+    pages = neis_pages()
+    log(f"[나이스 탭] {len(pages)}개")
+    for t in pages:
+        tab = Tab(t)
+        ids = running_apps(tab)
+        open_ = [k for k, v in SCREENS.items() if v["app"] in ids]
+        log(f"  탭 {t['id'][:8]} — 성적 화면: {', '.join(SCREENS[k]['title'] for k in open_) or '없음'}")
+        for k in open_:
+            log(f"     · {SCREENS[k]['title']} 조회 조건: {search_conditions(tab, k)}")
+        tab.close()
+    log("\n[메뉴 경로]")
+    for v in SCREENS.values():
+        log(f"  {v['title']}: {v['menu']}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--term")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status")
+    o = sub.add_parser("open", help="전용 나이스 탭에 성적 화면 열기(읽기·저장 없음)")
+    o.add_argument("kind", choices=list(SCREENS) + ["report"])
+    p = sub.add_parser("items")
+    p.add_argument("--subjects", nargs="*")
+    p = sub.add_parser("read")
+    p.add_argument("kind", choices=list(SCREENS))
+    p.add_argument("--subjects", nargs="*")
+    for name in ("levels", "comments", "behavior", "creative"):
+        p = sub.add_parser(name)
+        p.add_argument("--in", dest="input", required=True, type=Path)
+        p.add_argument("--subjects", nargs="*")
+        p.add_argument("--show", action="store_true", help="미리보기에 글 앞부분도 보이기")
+        if name == "levels":
+            p.add_argument("--include-inferred", action="store_true", help="(추정) 칸도 넣기(기본은 건너뜀)")
+        p.add_argument("--apply", action="store_true", help="실제로 저장")
+        p.add_argument("--confirm", default="")
+    args = ap.parse_args()
+    if getattr(args, "apply", False) and args.confirm != CONFIRM:
+        raise SystemExit(f"실제 저장은 --apply --confirm {CONFIRM} 를 함께 적어야 합니다(교사 확인 뒤).")
+    term = resolve_term(args.term)
+    try:
+        import websocket  # noqa: F401
+    except ImportError:
+        raise SystemExit("먼저: python -m pip install websocket-client")
+    {"status": cmd_status, "open": cmd_open, "items": cmd_items, "read": cmd_read, "levels": cmd_levels}.get(
+        args.cmd, lambda a, t: cmd_text(a.cmd, a, t))(args, term)
+
+
+if __name__ == "__main__":
+    main()

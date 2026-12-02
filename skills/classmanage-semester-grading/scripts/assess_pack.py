@@ -1,6 +1,6 @@
 """수행평가 결과가 없는 항목을 HTML 평가(HomePage 단원평가)로 만들기 위한 작업 꾸러미.
 
-  python assess_pack.py [--term 2026-2] [--no-convert]
+  python assess_pack.py [--term 2026-2] [--no-convert] [--no-zip]
 
 평가계획.json 에서 건너뛰지 않은 항목 중 단원평가·교사 결과가 모자란 항목을 골라
   <작업 폴더>/수행평가_HTML/
@@ -8,8 +8,11 @@
     01_에이전트_프롬프트.md      HomePage `unit-test-html-builder-light` 를 쓰는 에이전트에게 그대로 주는 지시
     <시험id>/항목.md             성취기준·평가 요소·방법·학교 단계 기준·시기
     <시험id>/원본/               CD 에서 복사한 평가지(hwp·pdf)
-    <시험id>/hwpx/               한글로 바꾼 hwpx(빌더 입력 형식, --no-convert 면 생략)
-    <시험id>/글/                 평가지에서 뽑은 글(.txt) — 에이전트가 hwp 를 못 열 때
+    <시험id>/pdf/                한글로 만든 PDF(문항 모양·그림을 보는 기준 — 한글 직접 변환이 품질이 가장 좋음)
+    <시험id>/hwpx/               한글로 바꾼 hwpx(빌더 입력 형식 — 그림 꺼내기·글)
+    <시험id>/글/                 평가지에서 뽑은 글(.txt)
+    수행평가_HTML_<날짜>.zip      위 전부를 묶은 것 — claude.ai "깃랩" 프로젝트 새 대화에 첨부
+한글 변환(pdf·hwpx)은 한글 자동화 보안 모듈이 등록된 PC 에서만 한다(아니면 파일마다 '접근 허용' 창). 한글을 한 번 띄워 전부 바꾼다.
 를 만든다. 항목별 평가지·시험 id 는 평가계획.json 의 `materials`·`html_test` 를 따른다(고친 것이 그대로 반영).
 """
 from __future__ import annotations
@@ -36,19 +39,50 @@ def hwp_security_module() -> str | None:
         return None
 
 
-def convert_hwpx(src: Path, dst: Path) -> bool:
-    """한글(HWPFrame.HwpObject)로 hwp → hwpx. 보안 모듈을 등록해 확인 창 없이, 창은 숨긴다."""
-    ps = (
-        "$h = New-Object -ComObject HWPFrame.HwpObject; "
-        "try { $null = $h.RegisterModule('FilePathCheckDLL','FilePathCheckerModule'); $h.XHwpWindows.Item(0).Visible = $false; "
-        f"if ($h.Open('{src}', 'HWP', 'forceopen:true')) {{ $null = $h.SaveAs('{dst}', 'HWPX', '') }} }} "
-        "finally { $h.Clear(1); $h.Quit() }"
-    )
-    try:
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=120)
-    except Exception:
-        return False
-    return dst.exists() and dst.stat().st_size > 0
+HANGUL_PS = r"""
+$jobs = Get-Content -Raw -Encoding UTF8 $args[0] | ConvertFrom-Json
+$h = New-Object -ComObject HWPFrame.HwpObject
+try {
+  $null = $h.RegisterModule('FilePathCheckDLL', 'FilePathCheckerModule')
+  $h.XHwpWindows.Item(0).Visible = $false
+  foreach ($j in $jobs) {
+    if ($h.Open($j.src, '', 'forceopen:true')) {
+      foreach ($o in $j.outs) { $null = $h.SaveAs($o.dst, $o.fmt, '') }
+      $null = $h.Clear(1)
+    }
+  }
+} finally { $null = $h.Clear(1); $h.Quit() }
+"""
+
+
+def hangul_convert(jobs: list[tuple[Path, list[tuple[Path, str]]]]) -> None:
+    """한글을 한 번 띄워 [(원본, [(대상, 'HWPX'|'PDF'), …]), …] 을 모두 바꾼다. 창은 숨긴다."""
+    import json
+    import tempfile
+    if not jobs:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        js = Path(tmp) / "jobs.json"
+        js.write_text(json.dumps([{"src": str(s), "outs": [{"dst": str(d), "fmt": f} for d, f in outs]} for s, outs in jobs],
+                                 ensure_ascii=False), encoding="utf-8")
+        ps1 = Path(tmp) / "convert.ps1"
+        ps1.write_text(HANGUL_PS, encoding="utf-8-sig")  # PowerShell 5.1 은 BOM 이 있어야 UTF-8 로 읽음
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1), str(js)],
+                       capture_output=True, timeout=60 + 30 * len(jobs))
+
+
+def make_zip(out: Path, names: list[str]) -> Path:
+    import zipfile
+    from datetime import date
+    z = out / f"수행평가_HTML_{date.today():%Y%m%d}.zip"
+    with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
+        for f in ("00_현황.md", "01_에이전트_프롬프트.md"):
+            zf.write(out / f, f)
+        for name in names:
+            for f in sorted((out / name).rglob("*")):
+                if f.is_file():
+                    zf.write(f, f.relative_to(out).as_posix())
+    return z
 
 
 def needs_html(item: dict, levels: list[dict], n: int) -> bool:
@@ -59,11 +93,12 @@ def needs_html(item: dict, levels: list[dict], n: int) -> bool:
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--term")
-    ap.add_argument("--no-convert", action="store_true", help="hwpx 변환 생략")
+    ap.add_argument("--no-convert", action="store_true", help="한글 변환(pdf·hwpx) 생략")
+    ap.add_argument("--no-zip", action="store_true", help="zip 으로 묶지 않음")
     args = ap.parse_args()
     term = resolve_term(args.term)
     if not args.no_convert and not hwp_security_module():
-        print("[변환 생략] 한글 보안 모듈이 등록되지 않아 hwpx 로 바꾸지 않습니다(바꾸면 파일마다 '접근 허용' 창이 뜸).\n"
+        print("[변환 생략] 한글 보안 모듈이 등록되지 않아 pdf·hwpx 로 바꾸지 않습니다(바꾸면 파일마다 '접근 허용' 창이 뜸).\n"
               "  hwp 원본과 뽑은 글만 넣습니다 — 에이전트는 LibreOffice+H2Orestart 로 hwp 도 엽니다. 등록 방법은 SKILL.md '한글 변환'.")
         args.no_convert = True
     w = work_dir(term)
@@ -95,12 +130,14 @@ def main():
             kind = "평가지 찾기 필요(materials·html_test 를 평가계획.json 에)"
         rows.append((it, test, kind))
 
+    jobs = []
     for it in new:
         d = out / it["html_test"]
         (d / "원본").mkdir(parents=True, exist_ok=True)
         (d / "글").mkdir(exist_ok=True)
         if not args.no_convert:
             (d / "hwpx").mkdir(exist_ok=True)
+            (d / "pdf").mkdir(exist_ok=True)
         for rel in it.get("materials") or []:
             src = root / rel
             if not src.exists():
@@ -111,17 +148,34 @@ def main():
                 (d / "글" / (src.stem + ".txt")).write_text(extract_text(src), encoding="utf-8")
             except SystemExit as e:
                 print(f"  ⚠ 글 뽑기 못 함({src.name}): {e}")
-            if src.suffix.lower() == ".hwp" and not args.no_convert:
-                ok = convert_hwpx(src, d / "hwpx" / (src.stem + ".hwpx"))
-                print(f"  {'✓' if ok else '✗'} hwpx {src.name}")
+            if args.no_convert:
+                continue
+            if src.suffix.lower() in (".hwp", ".hwpx"):
+                outs = [(d / "pdf" / (src.stem + ".pdf"), "PDF")]
+                if src.suffix.lower() == ".hwp":
+                    outs.append((d / "hwpx" / (src.stem + ".hwpx"), "HWPX"))
+                jobs.append((src, outs))
+            elif src.suffix.lower() == ".pdf":
+                shutil.copy2(src, d / "pdf" / src.name)
         L = [f"# {it['standard']}", "", f"- 과목: {it['subject']} · 영역: {it.get('area', '')} · 시기: {it.get('when', '')} · 단원: {it.get('unit', '')}",
              f"- 시험 id: `{it['html_test']}`", f"- 평가 요소(문항 topic 으로 그대로 씀): **{it.get('element', '')}**",
              f"- 수업·평가 방법: {it.get('method', '')}", "", "## 학교 평가계획의 단계 기준(나이스와 같음)", ""]
         L += [f"- **{k}**: {v}" for k, v in (it.get("level_texts") or {}).items()]
+        if it.get("note"):
+            L += ["", "## 교사·Claude 메모(꼭 읽기)", "", it["note"].strip()]
         L += ["", "## 자료", ""] + [f"- {Path(m).name}" for m in it.get("materials") or []]
         (d / "항목.md").write_text("\n".join(L) + "\n", encoding="utf-8")
 
+    if jobs:
+        print(f"[한글 변환] 파일 {len(jobs)}개 → pdf·hwpx (한글을 한 번 띄워 숨긴 채로)")
+        hangul_convert(jobs)
+        for src, outs in jobs:
+            for dst, fmt in outs:
+                ok = dst.exists() and dst.stat().st_size > 0
+                print(f"  {'✓' if ok else '✗'} {fmt.lower():<4} {src.name}")
     S = [f"# {term_label(term)} 수행평가 HTML 현황", "",
+         "> **에이전트에게 맡기는 법**: claude.ai 프로젝트 \"깃랩\"(단원평가 도구가 있는 곳)에서 새 대화 → `수행평가_HTML_<날짜>.zip` 첨부 → "
+         "\"zip 안 01_에이전트_프롬프트.md 대로, 시험은 한 번에 하나씩\". 대화 하나에 시험 한두 개.", "",
          "> 단원평가·교사 결과가 아직 없는 항목. '새로 만들기' 는 `01_에이전트_프롬프트.md` 와 그 폴더를 에이전트에게 준다.", "",
          "| 과목 | 성취기준 | 평가 요소 | 시기 | 할 일 | 시험 id |", "|---|---|---|---|---|---|"]
     for it, test, kind in rows:
@@ -129,6 +183,9 @@ def main():
     (out / "00_현황.md").write_text("\n".join(S) + "\n", encoding="utf-8")
     (out / "01_에이전트_프롬프트.md").write_text(prompt(term, new), encoding="utf-8")
     print(f"[완료] {out} — 새로 만들기 {len(new)}개, 전체 {len(rows)}개")
+    if new and not args.no_zip:
+        z = make_zip(out, [i["html_test"] for i in new])
+        print(f"[zip] {z.name} ({z.stat().st_size / 1024 / 1024:.1f}MB)")
 
 
 def prompt(term: str, items: list[dict]) -> str:
@@ -145,8 +202,12 @@ def prompt(term: str, items: list[dict]) -> str:
 |---|---|---|---|---|---|
 {lst}
 
-각 시험 폴더에 `항목.md`(성취기준·평가 요소·방법·**학교 단계 기준**), `원본/`(hwp·pdf), `글/`(뽑은 글), 있으면 `hwpx/`(한글로 바꾼 것)이 있다.
-hwpx 가 없는 평가지는 hwp 원본을 LibreOffice+H2Orestart 로 렌더링해 보고(스킬의 `render_hwpx.py` 와 같은 방식, H2Orestart 는 hwp 도 연다), 글은 `글/*.txt` 를 쓴다.
+이 지시문은 zip 에 함께 들어 있다. zip 을 풀면 시험 id 마다 폴더가 있다:
+- `항목.md` — 성취기준·평가 요소·방법·**학교 단계 기준**
+- `pdf/` — **한글 프로그램으로 직접 만든 PDF**. 문항 배치·그림·표는 이것을 눈으로 보는 것이 기준이다(LibreOffice 렌더링보다 정확하므로 렌더링은 하지 않아도 된다).
+- `hwpx/` — 같은 평가지의 hwpx. 문항 그림은 `BinData/` 에서 꺼내고, 글은 `Contents/section*.xml` 에서 읽는다.
+- `글/` — 뽑은 글(.txt), `원본/` — CD 원본(hwp·pdf)
+hwpx 가 없는 평가지(원본이 pdf)는 pdf 를 보고, 그림이 필요하면 pdf 쪽을 잘라 쓴다.
 
 ## 이번 시험만의 규칙(스킬 규칙에 더해)
 1. 이것은 **수행평가**다. 첨부 평가지가 학생용 시험지가 아니라 지도서의 '평가 내용·도달 기대 수준·평가 기준' 쪽인 경우(국어 평가자료, 도덕 평가 기준안)가 있다. 그때는 그 평가 내용과 교과서 활동에 맞춰 **문항을 새로 짓되**, 지은 문항은 확인용 빌드에서 교사에게 분명히 표시한다.

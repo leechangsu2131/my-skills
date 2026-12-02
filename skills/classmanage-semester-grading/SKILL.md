@@ -128,12 +128,14 @@ python plan.py brief            # 평어자료/<과목>.md
 
 ### 5-1. 수행평가가 없는 항목 → HTML 평가 꾸러미
 ```powershell
-python assess_pack.py           # 수행평가_HTML/: 00_현황.md, 01_에이전트_프롬프트.md, <시험id>/ (항목.md, 원본, 글, hwpx)
+python assess_pack.py           # 수행평가_HTML/: 00_현황.md, 01_에이전트_프롬프트.md, <시험id>/(항목.md·pdf·hwpx·글·원본), 수행평가_HTML_<날짜>.zip
 ```
+- **맡기는 법(교사 결정 2026-12-02)**: claude.ai 프로젝트 "깃랩"(단원평가 도구 `build.py`·템플릿이 있는 곳 — 구글드라이브의 `.skill` 에는 SKILL.md 만 있음)에서 새 대화 → zip 첨부 → "zip 안 01_에이전트_프롬프트.md 대로, 시험은 하나씩". 구글드라이브 커넥터는 파일을 작업 공간에 넣어 주지 않고, hwpx 스킬은 만들기용이라 필요 없다. 문항 모양은 **한글로 만든 PDF**(품질 가장 좋음)로 보게 한다.
+- 평가지를 고를 때 **PDF 를 눈으로 본다** — hwp 에서 뽑은 글에는 단위·수식(kg, t, ÷ 등)이 빠져 내용을 잘못 볼 수 있다(2026-2: 't·kg' 수행평가지를 'kg·g' 기준 항목에 붙일 뻔함). 꾸러미를 만든 뒤 `pdf/` 를 한 번씩 연다.
 - 대상: 건너뛰지 않은 항목 중 단원평가·교사 결과가 모자란 것. 평가계획.json 의 `materials`(확인한 평가지)와 `html_test`(시험 id)를 따른다 — 먼저 평가지를 `find_materials.py text` 로 확인해 맞는 것만 남긴다.
 - 갈래: **새로 만들기**(프롬프트와 폴더를 HomePage `unit-test-html-builder-light` 에이전트에게) / **이미 있는 HTML**(학생 응시만) / **실기**(음악·미술 등 — 관찰 결과를 단계배정표에, 감상 부분만 HTML 가능).
 - 시험 id 규칙 `<과목>-<학년>-<학기>-<단원>-perf`(예: `math-3-2-5-perf`, 매체 단원은 `kor-3-2-media-perf`), 모든 문항 `topic` = 평가 요소 문장. 채점자가 `unit_test_topic_results.level` 에 단계를 적으면 `plan.py draft` 가 그 단계를 쓴다(교사가 `level_override` 로 고치면 그것).
-- **한글 변환**: hwp→hwpx 는 한글(COM)로 하는데, 자동화 보안 모듈이 등록돼 있지 않으면 한글이 파일마다 '접근 허용' 창을 띄운다. 그래서 등록이 없으면 변환을 건너뛴다(hwp+글만). 창 없이 변환하려면 교사가 직접 한 번 등록한다(한컴 공식 `FilePathCheckerModuleExample.dll` — 교사 OneDrive `25. 프로그램\hwp2pdf_v2.11\` 에 있음): 레지스트리 `HKCU\Software\HNC\HwpAutomation\Modules` 에 문자열 값 `FilePathCheckerModule` = dll 경로. Claude 는 이 등록을 대신 하지 않는다(보안 확인을 끄는 설정이라 2026-12-02 권한 검사에서 막힘). hwp 를 **읽는 것**(`find_materials.py text`)은 한글 없이 olefile 로 하므로 창이 뜨지 않는다.
+- **한글 변환**: hwp→hwpx 는 한글(COM)로 하는데, 자동화 보안 모듈이 등록돼 있지 않으면 한글이 파일마다 '접근 허용' 창을 띄운다. 그래서 등록이 없으면 변환을 건너뛴다(hwp+글만). 등록돼 있으면 한글을 한 번만 숨겨 띄워 pdf·hwpx 를 모두 만든다(2026-12-02 교사가 이 PC 에 등록함 — 11개 파일 창 없이 성공). 창 없이 변환하려면 교사가 직접 한 번 등록한다(한컴 공식 `FilePathCheckerModuleExample.dll` — 교사 OneDrive `25. 프로그램\hwp2pdf_v2.11\` 에 있음): 레지스트리 `HKCU\Software\HNC\HwpAutomation\Modules` 에 문자열 값 `FilePathCheckerModule` = dll 경로. Claude 는 이 등록을 대신 하지 않는다(보안 확인을 끄는 설정이라 2026-12-02 권한 검사에서 막힘). hwp 를 **읽는 것**(`find_materials.py text`)은 한글 없이 olefile 로 하므로 창이 뜨지 않는다.
 
 ### 6. 점검·확인
 ```powershell

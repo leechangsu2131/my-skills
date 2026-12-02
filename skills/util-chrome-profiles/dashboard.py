@@ -22,7 +22,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume")
+ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter")
 MAX_BODY = 4096
 MAX_TITLE = 120
 INFO_PATH = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "my-skills" / "util-chrome-profiles" / "dashboard.json"
@@ -208,7 +208,7 @@ button:hover{background:#3a4559}button.go{border-color:var(--run);color:var(--ru
 </style></head><body>
 <header><h1>현황판</h1><span class="dim" id="updated"></span><span id="err"></span>
 <span class="dim" style="margin-left:auto">F11 = 전체 화면 · 이 PC 안에서만 열림</span></header>
-<main><section id="todo"><h2>내가 할 일</h2><ul id="todolist"></ul></section><section class="groups" id="groups"></section></main>
+<main><section id="todo"><h2>내가 할 일</h2><ul id="todolist"></ul><div id="log" class="hint"></div></section><section class="groups" id="groups"></section></main>
 <script>
 const token = new URLSearchParams(location.search).get("t") || "";
 const expanded = new Set();   // 펼친 카드(창 번호)
@@ -272,6 +272,10 @@ function card(c) {
   const b = el("div", "btns");
   if (c.open) { const x = el("button", "", "창 앞으로"); x.onclick = () => act("focus", c.key, c.hwnd); b.append(x); }
   else { const x = el("button", "", "열기"); x.onclick = () => act("open", c.key, 0); b.append(x); }
+  if (c.open && c.hwnd && !c.is_chat) {
+    const x = el("button", "", "최근 대화로"); x.title = "이 창을 프로젝트 대화 목록 맨 위(가장 최근) 대화로 옮깁니다 — 창이 잠깐 앞으로 옵니다";
+    x.onclick = () => act("enter", c.key, c.hwnd); b.append(x);
+  }
   if (c.can_resume) {
     const x = el("button", "go", "열고 이어서"); x.title = "중단됐던 대화를 열고, 뜨면 '계속'을 한 번 보냅니다";
     x.onclick = () => act("resume", c.key, 0); b.append(x);
@@ -339,6 +343,8 @@ function render(s) {
 function renderInner(s) {
   document.getElementById("updated").textContent = "갱신 " + (s.updated || "");
   document.getElementById("err").textContent = "";
+  const lg = document.getElementById("log"); lg.replaceChildren();
+  for (const n of (s.log || []).slice(-4)) lg.append(el("div", "", n.at + " " + n.text));
   const ul = document.getElementById("todolist"); ul.replaceChildren();
   if (!s.todo || !s.todo.length) ul.append(el("li", "none", "지금은 없습니다."));
   for (const t of s.todo || []) {
@@ -374,6 +380,8 @@ load(); setInterval(load, 3000); document.addEventListener("visibilitychange", l
 #   python dashboard.py state --json     현황판 데이터 그대로
 #   python dashboard.py chat <hwnd>      그 창에서 읽어 둔 최근 대화
 #   python dashboard.py rename <key> <hwnd> <제목>   대화 제목 바꾸기(현황판 ✎ 와 같음)
+#   python dashboard.py enter <key> <hwnd>          프로젝트 최근 대화로 들어가기(카드 [최근 대화로] 와 같음)
+#   rename·enter 는 매니저가 처리한 결과(현황판 state 의 log)를 20초까지 기다려 보여 준다.
 def read_info(path: Path = INFO_PATH) -> dict:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -401,9 +409,9 @@ def main(argv: list[str]) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
-    if not argv or argv[0] not in ("state", "chat", "rename"):
+    if not argv or argv[0] not in ("state", "chat", "rename", "enter"):
         print(__doc__)
-        print("명령: state [--json] | chat <hwnd> | rename <key> <hwnd> <제목>")
+        print("명령: state [--json] | chat <hwnd> | rename <key> <hwnd> <제목> | enter <key> <hwnd>")
         return
     info = read_info()
     if argv[0] == "state":
@@ -414,6 +422,8 @@ def main(argv: list[str]) -> None:
         print(f"갱신 {st.get('updated', '')}")
         for t in st.get("todo", []):
             print("  할 일:", t.get("text", ""))
+        for n in st.get("log", [])[-6:]:
+            print("  처리:", n.get("at", ""), n.get("text", ""))
         for g in st.get("groups", []):
             print(f"[{g.get('name', '')}]")
             for c in g.get("cards", []):
@@ -425,8 +435,20 @@ def main(argv: list[str]) -> None:
             print(f"--- {m.get('who', '')} {m.get('when', '')}")
             print(m.get("text", ""))
     else:
-        key, hwnd, title = argv[1], int(argv[2]), " ".join(argv[3:])
-        print(_call(info, "POST", "/api/action", {"action": "rename", "key": key, "hwnd": hwnd, "title": title}))
+        key, hwnd = argv[1], int(argv[2])
+        body = {"action": argv[0], "key": key, "hwnd": hwnd}
+        if argv[0] == "rename":
+            body["title"] = " ".join(argv[3:])
+        seq0 = max([n.get("seq", 0) for n in _call(info, "GET", "/api/state").get("log", [])] or [0])
+        print("보냄:", _call(info, "POST", "/api/action", body))
+        for _ in range(20):   # 매니저가 처리한 결과 기다리기
+            time.sleep(1)
+            new = [n for n in _call(info, "GET", "/api/state").get("log", [])
+                   if n.get("seq", 0) > seq0 and n.get("hwnd") == hwnd]
+            if new and new[-1].get("done"):
+                print("결과:", new[-1].get("text", ""))
+                return
+        print("20초 안에 결과가 없습니다 — 매니저 창·알림을 확인하세요(이 기능 이전 판 매니저면 결과 줄이 없음).")
 
 
 if __name__ == "__main__":

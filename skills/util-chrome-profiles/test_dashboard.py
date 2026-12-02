@@ -101,3 +101,11 @@ def test_stop_keeps_info_file_of_another_manager(tmp_path):
     srv.stop()
     assert info.exists()
 
+
+def test_enter_action_is_queued(server):
+    status, _ = _request(server, "POST", f"/api/action?t={server.token}",
+                         body=json.dumps({"action": "enter", "key": "Profile 1", "hwnd": 7}),
+                         headers={"Content-Type": "application/json"})
+    assert status == 200
+    assert server.actions.get_nowait() == {"action": "enter", "key": "Profile 1", "hwnd": 7}
+

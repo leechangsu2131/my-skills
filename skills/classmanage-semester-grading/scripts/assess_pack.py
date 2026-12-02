@@ -22,7 +22,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from common import read_json, resolve_term, term_label, work_dir
+from common import read_json, resolve_term, setting, term_label, work_dir
 
 KIND_REAL = ("실기",)
 
@@ -71,13 +71,27 @@ def hangul_convert(jobs: list[tuple[Path, list[tuple[Path, str]]]]) -> None:
                        capture_output=True, timeout=60 + 30 * len(jobs))
 
 
+def tools_dir() -> Path | None:
+    """단원평가 빌더 도구(unit-test-light) 사본 위치. 설정 UNIT_TEST_TOOLS, 없으면 구글드라이브 Skill 폴더."""
+    import os
+    env = setting("UNIT_TEST_TOOLS")
+    cands = [Path(os.path.expandvars(env))] if env else []
+    cands += [Path(r"G:\내 드라이브\Skill\unit-test-light")]
+    return next((c for c in cands if (c / "build.py").exists() and (c / "templates" / "student.html").exists()), None)
+
+
 def make_zip(out: Path, names: list[str]) -> Path:
     import zipfile
     from datetime import date
     z = out / f"수행평가_HTML_{date.today():%Y%m%d}.zip"
+    tools = tools_dir()
     with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in ("00_현황.md", "01_에이전트_프롬프트.md"):
             zf.write(out / f, f)
+        if tools:  # 빌더 도구도 함께 — 어느 claude.ai 대화에서나 쓸 수 있게
+            for f in sorted(tools.rglob("*")):
+                if f.is_file() and f.name != "config.json":
+                    zf.write(f, "unit-test-light/" + f.relative_to(tools).as_posix())
         for name in names:
             for f in sorted((out / name).rglob("*")):
                 if f.is_file():
@@ -185,7 +199,7 @@ def main():
     print(f"[완료] {out} — 새로 만들기 {len(new)}개, 전체 {len(rows)}개")
     if new and not args.no_zip:
         z = make_zip(out, [i["html_test"] for i in new])
-        print(f"[zip] {z.name} ({z.stat().st_size / 1024 / 1024:.1f}MB)")
+        print(f"[zip] {z.name} ({z.stat().st_size / 1024 / 1024:.1f}MB)" + ("" if tools_dir() else " — 빌더 도구 사본을 찾지 못해 도구는 빠짐(설정 UNIT_TEST_TOOLS)"))
 
 
 def prompt(term: str, items: list[dict]) -> str:
@@ -197,12 +211,11 @@ def prompt(term: str, items: list[dict]) -> str:
 학급 홈페이지의 **HTML 단원평가**로 만들어 학생이 태블릿으로 풀게 하려 한다. 도구와 절차는 스킬 `unit-test-html-builder-light`
 (학생용 HTML + 오답노트 + Supabase 문항 기준표)를 그대로 따른다 — 특히 "시험지 HTML 먼저 → 교사 OK → Supabase" 순서를 지킨다.
 
-## 0. 도구부터 (이 대화는 claude.ai 프로젝트 "깃랩"(예전 이름 "학습 앱 개발") 안이어야 한다)
-- 빌더 도구는 **이 프로젝트의 문서 `unit-test-light/...`** 에 있다: `build.py`, `render_hwpx.py`, `e2e_check.py`, `templates/student.html`·`notebook.html`·`score.html`,
-  `config.example.json`, `supabase_setup.sql`, `tests/*.json`(예시), `README.md`, `LLM_GUIDE.md`, `KNOWHOW.md`(처음 보는 모델용 — 먼저 읽기), `variants/`, `tutor/`.
-  프로젝트 문서를 읽어(project_read) 작업 폴더에 같은 구조로 복원한다.
-- `unit-test/...`(교사용 채점 페이지가 있는 옛 판)와 섞지 않는다.
-- **프로젝트 문서에서 `unit-test-light/build.py` 를 찾지 못하면 아무것도 새로 만들지 말고 바로 멈춰** "'깃랩' 프로젝트에서 연 대화인지" 교사에게 묻는다(배포된 HTML 을 흉내 내 만들지 않는다 — Supabase 저장 형식·오답노트와 어긋난다).
+## 0. 도구
+- **빌더 도구는 이 zip 의 `unit-test-light/` 폴더에 들어 있다**(claude.ai 프로젝트 "깃랩 웹페이지 관리" 문서의 사본 + 배포본의 서술형 칸 제목 `labels`·글자 칸 `kb:"text"` 기능을 합친 판, `README_사본.md` 참고). 작업 폴더에 풀어 그대로 쓴다: `KNOWHOW.md` 를 먼저 읽고 `tests/<시험id>.json` 을 만든 뒤 `python3 build.py --review --time 40`.
+- `config.json` 은 들어 있지 않다(공개 키도 대화에 적지 않으려고). Supabase 단계에서 `config.example.json` 을 복사해 채우거나 교사에게 받는다. 확인용(`--review`) 빌드는 config 없이 된다.
+- 그림이 든 기존 예시 시험(math-3-2-4-basic4 등)은 `assets/` 가 없어 다시 빌드되지 않는다 — 새 시험만 `tests/` 에 두고 빌드한다.
+- 배포(홈페이지 `tests/`)할 때의 후처리(공개 스위치 `release-gate.js`, 파비콘, 로그인 정보 채우기, 교실 연결 로더)는 `README_사본.md` 대로 배포본을 보고 붙인다.
 
 ## 만들 시험
 | 시험 id | 과목 | 성취기준 | 평가 요소 | 평가 시기 | 첨부 자료 |

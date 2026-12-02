@@ -18,13 +18,13 @@ function screen() {
   let tick = null;
   let stopped = false;
   const listeners = [];
-  const button = { tagName: 'BUTTON', textContent: '로그인 연장', offsetParent: {}, getAttribute: () => null, click: () => { page.clicks++; } };
+  const button = { tagName: 'BUTTON', textContent: '세션시간', offsetParent: {}, getAttribute: () => null, click: () => { page.clicks++; } };
   const document = {
     createElement: () => ({ style: {}, textContent: '', getAttribute: () => null, addEventListener(_, fn) { this.press = fn; } }),
     documentElement: { appendChild: el => { badge = el; } },
-    // 진짜 화면처럼 우리 표시(div)도 글 목록에 함께 나온다
-    querySelectorAll: selector => selector.startsWith('span')
-      ? [...page.texts.map(t => (typeof t === 'string' ? { textContent: t } : t)), badge].filter(Boolean)
+    // 나이스 설정(NEIS_CONFIG): 타이머는 [aria-label="세션 종료 시간"] 요소(보이는 것이 딱 하나일 때만 읽음), 단추는 [aria-label="세션시간"]
+    querySelectorAll: selector => selector.includes('세션 종료 시간')
+      ? page.texts.map(t => (typeof t === 'string' ? { textContent: t, offsetParent: {} } : t))
       : (page.button ? [button] : []),
   };
   const chrome = {
@@ -41,6 +41,7 @@ function screen() {
   }
   vm.runInNewContext(SOURCE, {
     document, chrome, window, Date: FakeDate,
+    location: { hostname: 'gbe.neis.go.kr' },
     setInterval: fn => { tick = fn; return 1; },
     clearInterval: () => { stopped = true; },
   });

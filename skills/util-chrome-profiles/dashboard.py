@@ -224,10 +224,16 @@ button:hover{background:#3a4559}button.go{border-color:var(--run);color:var(--ru
 .ck-key{min-width:9em;font-family:Consolas,monospace;word-break:break-all}.ck-tasks{display:flex;flex-direction:column;gap:1px}
 .ck-none .ck-key{color:var(--bad)}.ck-dup .ck-key{color:var(--ask)}.ck-done .ck-key,.ck-task.ck-done{color:var(--dim)}
 .ck-link{cursor:pointer;text-decoration:underline dotted}.dim{color:var(--dim)}
+.kinds{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}
+.kind{background:var(--card);border:1px solid var(--line);border-top:3px solid var(--line);border-radius:6px;padding:8px 10px;max-height:32vh;overflow:auto}
+.kind h3{font-size:14px;margin:0 0 4px}.kind.stopped{border-top-color:var(--wait)}.kind.ask{border-top-color:var(--ask)}
+.kind.done{border-top-color:var(--ok)}.kind .row{font-size:12px;margin:4px 0;word-break:break-all}.kind .row button{margin-left:4px}
+.kinds .running{grid-column:1/-1;color:var(--dim);font-size:12px}
+@media (max-width:800px){.kinds{grid-template-columns:1fr}}
 </style></head><body>
 <header><h1>현황판</h1><span class="dim" id="updated"></span><span id="err"></span>
 <span class="dim" style="margin-left:auto">F11 = 전체 화면 · 이 PC 안에서만 열림</span></header>
-<main><section id="todo"><h2>내가 할 일</h2><ul id="todolist"></ul><div id="log" class="hint"></div></section><section class="groups" id="groups"></section></main>
+<main><section id="todo"><h2>내가 할 일</h2><ul id="todolist"></ul><div id="log" class="hint"></div></section><section class="kinds" id="kinds"></section><section class="groups" id="groups"></section></main>
 <script>
 const token = new URLSearchParams(location.search).get("t") || "";
 const expanded = new Set();   // 펼친 카드(창 번호)
@@ -414,6 +420,27 @@ function render(s) {
   renderInner(s);
   document.querySelectorAll(".convo").forEach(p => { if (p.dataset.hwnd in scrolls) p.scrollTop = scrolls[p.dataset.hwnd]; });
 }
+const KINDS = [["stopped", "⏸ 토큰 끝나 멈춤"], ["ask", "❓ 내 답 필요"], ["done", "✅ 끝남"]];
+function kinds(s) {   // 작업 상태 세 칸(ISSUE-050): 매니저가 카드마다 정한 kind 로 나눠 모음
+  const all = (s.groups || []).flatMap(g => g.cards || []);
+  const ks = document.getElementById("kinds"); ks.replaceChildren();
+  for (const [k, label] of KINDS) {
+    const list = all.filter(c => c.kind === k);
+    const box = el("div", "kind " + k); box.append(el("h3", "", label + " · " + list.length));
+    if (!list.length) box.append(el("div", "dim", "없음"));
+    for (const c of list) {
+      const row = el("div", "row"); row.append(el("b", "", c.name));
+      const title = c.chat_title || (c.closed && c.closed.title) || "";
+      row.append(document.createTextNode((c.worker ? " " + c.worker : "") + (title ? " · " + title : "") + " — " + (c.kind_note || "")));
+      if (c.open && c.hwnd) { const x = el("button", "", "창 앞으로"); x.onclick = () => act("focus", c.key, c.hwnd); row.append(x); }
+      if (c.can_resume) { const x = el("button", "go", "열고 이어서"); x.onclick = () => act("resume", c.key, 0); row.append(x); }
+      box.append(row);
+    }
+    ks.append(box);
+  }
+  const running = all.filter(c => c.kind === "run");
+  if (running.length) ks.append(el("div", "running", "✍ 진행 중 · " + running.length + ": " + running.map(c => c.name).join(", ")));
+}
 function renderInner(s) {
   document.getElementById("updated").textContent = "갱신 " + (s.updated || "");
   document.getElementById("err").textContent = "";
@@ -428,6 +455,7 @@ function renderInner(s) {
     if (t.assign) li.append(assignBtn(t.assign.group, t.assign.item));
     ul.append(li);
   }
+  kinds(s);
   const g = document.getElementById("groups"); g.replaceChildren();
   for (const grp of s.groups || []) {
     if (!grp.cards.length) continue;
@@ -505,6 +533,10 @@ def main(argv: list[str]) -> None:
             print("  할 일:", t.get("text", ""))
         for n in st.get("log", [])[-6:]:
             print("  처리:", n.get("at", ""), n.get("text", ""))
+        cards = [c for g in st.get("groups", []) for c in g.get("cards", [])]
+        for kind, label in (("stopped", "⏸ 토큰 끝나 멈춤"), ("ask", "❓ 내 답 필요"), ("done", "✅ 끝남"), ("run", "✍ 진행 중")):
+            rows = [c for c in cards if c.get("kind") == kind]   # 작업 상태 칸(ISSUE-050)
+            print(f"  {label} {len(rows)}: " + " / ".join(f"{c.get('name', '')} {c.get('kind_note', '')}".strip() for c in rows))
         for g in st.get("groups", []):
             print(f"[{g.get('name', '')}]")
             if g.get("board_error"):

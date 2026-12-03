@@ -26,6 +26,7 @@
 
 ## 3. 지도서
 - [ ] 실제 지도서 한 단원으로 `python auto_split.py <PDF> --subject … --unit … ` 를 돌려 새로 생기는 `page_ranges.json` 의 시작·끝 쪽이 맞는지(Gemini 필요, PR #237).
+- [ ] 쪽 머리에 차시 표시가 있는 지도서(아이스크림 수학)로 `auto_split.py` 를 돌려 "규칙으로 대신했습니다"가 뜨면 차시 경계가 맞는지 확인 → 시작 쪽이 지도서와 같으면 정상 (S8 teacherlesson-guide, claude-web-176)
 - [ ] 3-1 국어 독서·매체 PDF 받아 두기, 실제 PDF 이름으로 이름 읽는 규칙 확인(PR #213).
 - [ ] gemini 화면에서 북마클릿을 눌러 정리본이 내려받아지는지, 단추 글자가 어떻게 섞이는지(PR #214).
 - [ ] 다시 분할할 때 예전 조각이 `교체된_분할/` 로 옮겨지는지, 3-1 지도서 PDF 가 없으면 빈 칸이 나오는지(teacherlesson-guide ISSUE-003).

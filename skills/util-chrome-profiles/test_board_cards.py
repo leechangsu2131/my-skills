@@ -147,10 +147,10 @@ B = "https://claude.ai/chat/bbbbbbbb-0000-0000-0000-000000000002"
 
 def test_recent_chat_list_unread_and_dedupe():
     links = [("수행평가 math-3-2-5-perf 수학 읽지 않은 응답", "claude.ai/chat/aaaaaaaa-0000-0000-0000-000000000001?from=row"),
-             ("같은 대화", A), ("프로젝트", "https://claude.ai/project/x"), ("다른 대화", B)]
+             ("같은 대화", A), ("프로젝트", "https://claude.ai/project/x"), ("다른 대화 실행 중", B)]
     got = cp.recent_chat_list(links)
-    assert got == [{"title": "수행평가 math-3-2-5-perf 수학", "url": A, "unread": True},
-                   {"title": "다른 대화", "url": B, "unread": False}]
+    assert got == [{"title": "수행평가 math-3-2-5-perf 수학", "url": A, "unread": True, "running": False},
+                   {"title": "다른 대화", "url": B, "unread": False, "running": True}]
     assert len(cp.recent_chat_list([(f"t{i}", f"https://claude.ai/chat/{i:08d}-0000-0000-0000-000000000000") for i in range(9)])) == 5
 
 

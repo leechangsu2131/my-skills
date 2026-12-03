@@ -257,3 +257,12 @@ def test_neis_previous_prefers_first_nonempty_read(tmp_path, monkeypatch):
     assert prev["가나다"]["행동특성"] == "나이스 글"                 # 파일보다 나이스, 가장 먼저 읽은 것(빈 것 빼고)
     assert prev["라마바"] == {"창체_자율동아리": "자율"}             # 모르는 영역(15)은 넣지 않음
     assert "남의반" not in prev and len(used) == 2
+
+def test_prep_marks_from_files(tmp_path):
+    assert plan.prep_marks(tmp_path) == {"hours": " ", "items": " ", "read": " "}
+    (tmp_path / "나이스_평가항목.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "나이스_백업").mkdir()
+    for k in ("comments", "behavior", "creative"):
+        (tmp_path / "나이스_백업" / f"20261203_1_read_{k}.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "학교_일정.md").write_text("- [ ] 무엇\n- [x] 2학기 학급시간표 시수 편차 0 — 확인\n", encoding="utf-8")
+    assert plan.prep_marks(tmp_path) == {"hours": "x", "items": "x", "read": "x"}

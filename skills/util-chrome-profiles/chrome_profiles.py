@@ -682,6 +682,32 @@ def close_state(chat: dict | None) -> str:
     return "asking" if is_asking_reply(str(last.get("text") or "")) else "done"
 
 
+KIND_ORDER = ("stopped", "ask", "done")   # 현황판 '작업 상태' 세 칸(ISSUE-050): 토큰 끝나 멈춤 · 내 답 필요 · 끝남
+
+
+def work_kind(open_: bool, status: str, chat: dict | None, pause_until: datetime | None,
+              closed: str | None, now_dt: datetime, returned: bool = False) -> tuple[str, str]:
+    """카드 하나를 현황판 칸으로: ('stopped'|'ask'|'done'|'run'|'idle', 짧은 설명).
+    pause_until 은 진짜 일시 중지(⚠ 경고 아님)의 풀리는 시각, closed 는 닫을 때 상태(close_state 값, 열려 있으면 None),
+    returned 는 일시 중지가 풀렸는데 아직 이어서 시키지 않은 계정."""
+    interrupted = close_state(chat) == "interrupted" if open_ else closed == "interrupted"
+    if pause_until:
+        left = "풀림 시각 지남" if pause_until <= now_dt else f"{pause_until:%H:%M} 풀림"
+        return "stopped", f"{left} · " + ("작업 중 멈춤" if interrupted else "멈추기 전 일은 끝남")
+    if open_ and returned and interrupted and status != "답하는 중":   # 풀린 뒤에도 내 메시지에 답이 없음 → 아직 멈춘 일
+        return "stopped", "풀림 — 내 메시지에 답이 없어요, 이어서 시킬 수 있어요"
+    if not open_:
+        return {"interrupted": ("stopped", "풀림 — 이어서 시킬 수 있어요"), "asking": ("ask", "닫을 때 질문으로 끝남"),
+                "done": ("done", "닫을 때 끝남")}.get(closed or "", ("idle", ""))
+    if status == "내 답 필요":
+        return "ask", "질문으로 끝남"
+    if status == "끝남":
+        return "done", "답이 끝남"
+    if status in ("답하는 중", "보낸 뒤 대기"):
+        return "run", status
+    return "idle", status
+
+
 def reply_state_code(status: str | None) -> str:
     return {
         "답하는 중": "streaming", "끝남": "completed", "내 답 필요": "awaiting_user",
@@ -6597,7 +6623,12 @@ class Manager(QMainWindow):
                          "key": key, "hwnd": 0, "resume": True})
         elif sid in self.cfg.get("returned_pauses", {}) and sid not in self.cfg.get("returned_handled", []):
             todo.append({"text": f"▶ {who}: 다시 쓸 수 있어요(일괄 열기로 이어서)", "key": key, "hwnd": hwnd})
+        hard = resume if (resume and self.is_hard_pause(key)) else None
+        returned = sid in self.cfg.get("returned_pauses", {}) and sid not in self.cfg.get("returned_handled", [])
+        kind, kind_note = work_kind(bool(hwnds), status, (reply or {}).get("chat"), hard,
+                                    closed["state"] if closed else None, now_dt, returned)
         return {
+            "kind": kind, "kind_note": kind_note,
             "key": key, "hwnd": hwnd, "open": bool(hwnds), "name": name, "worker": worker,
             "chat_title": chat_title, "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
             "recents": [{**r, "current": bool(hwnd) and r["url"] == self.windows[hwnd].get("chat_url")}

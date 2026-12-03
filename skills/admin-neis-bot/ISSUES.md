@@ -31,6 +31,11 @@
 
 ## 📌 백로그
 
+### ISSUE-014: 시수 편차 확인만 할 때 — 전용 탭에서 시수표 '편차' 줄만 읽기 (2026-12-03)
+- **배경**: 학기말 성적처리 전 '시수 편차 0' 확인. `neis_collect_semester_timetable.py` 는 Selenium 으로 **처음 찾은 cpr 창**에 붙고 학기·학년·반 콤보를 바꿔 [조회]하며 27주를 모두 돈다 → 같은 Chrome 에서 다른 세션이 나이스 작업 중이면 그 탭을 건드릴 수 있고, 확인만 하기엔 무겁다.
+- **한 것**: 성적처리 스킬의 전용 탭(`classmanage-semester-grading/scripts/neis_grading.py` 의 `open_own_tab`)에서 메뉴 `AMELS40022`(학급시간표관리, `edu/sw/els/edc/tm/els_edctm00_m00`)를 `doOpenMenuToMdi` 로 열고 `btnSearch` 한 번 → `dsHcntList` 4행(`cn` = 기준시수 / **편차** / 입력시수…, 과목 열 `sbjtCd<orgaCd>_<sbjtCd>`)에서 '편차' 줄이 모두 0 인지 본다. 저장 없음, 몇 초.
+- **할 일**: 수집 스크립트에 `--hours-only`(편차 줄만) + 특정 탭 지정(CDP 대상 id)을 넣거나, 위 방법을 작은 스크립트로.
+
 ### ISSUE-012: RamNeis 에서 배울 것 — 열어 둔 탭 그대로, 한 번에 끝나는 일, 출결 대조 (2026-11-28)
 - **상태**: 📌 백로그
 - 참고: 예람쌤 RamBot·RamNeis 사용 가이드(교사 개인 드라이브 `my-skills-개인자료\resource\guide-rambot.pdf`·`guide-ramneis.pdf`, 2026-11-28 읽음). 기능 생각만 가져오고 글·그림·코드는 베끼지 않는다.

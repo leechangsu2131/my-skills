@@ -182,14 +182,14 @@ def test_work_kind_splits_stopped_ask_done():
     wk = cp.work_kind
     assert wk(True, "일시 중지", mine, later, None, now) == ("stopped", "18:30 풀림 · 작업 중 멈춤")
     assert wk(True, "일시 중지", done, later, None, now) == ("stopped", "18:30 풀림 · 멈추기 전 일은 끝남")
-    assert wk(False, "", None, later, "interrupted", now)[0] == "stopped"
-    assert wk(False, "", None, None, "interrupted", now) == ("stopped", "풀림 — 이어서 시킬 수 있어요")
+    assert wk(False, "", None, later, "interrupted", now) == ("stopped", "18:30 풀림 · 닫을 때 작업 중 멈춤")
+    assert wk(False, "", None, None, "interrupted", now) == ("stopped", "풀림 — 열고 이어서 · 닫을 때 작업 중 멈춤")
     assert wk(True, "보낸 뒤 대기", mine, None, None, now, returned=True)[0] == "stopped"
     assert wk(True, "보낸 뒤 대기", mine, None, None, now) == ("run", "보낸 뒤 대기")   # 방금 보낸 것은 진행 중
     assert wk(True, "내 답 필요", asked, None, None, now) == ("ask", "질문으로 끝남")
-    assert wk(False, "", None, None, "asking", now)[0] == "ask"
+    assert wk(False, "", None, None, "asking", now) == ("stopped", "풀림 — 열고 이어서 · 닫을 때 질문으로 끝남")   # 소진(ISSUE-052)
     assert wk(True, "끝남", done, None, None, now, returned=True) == ("done", "답이 끝남")
-    assert wk(False, "", None, None, "done", now)[0] == "done"
+    assert wk(False, "", None, later, "done", now) == ("stopped", "18:30 풀림 · 닫을 때 일은 끝남")
     assert wk(True, "답하는 중", {"messages": [], "streaming": True}, None, None, now)[0] == "run"
     assert wk(True, "메시지 없음", {"messages": [], "streaming": False}, None, None, now)[0] == "idle"
     assert wk(False, "", None, None, None, now) == ("idle", "")

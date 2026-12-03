@@ -1481,17 +1481,27 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         assert logged and logged[-1][0] == "일시 중지 일괄 닫기" and len(logged[-1][1]) == 3   # 닫은 창마다 한 줄
         assert any("중단됨" in x and "20초 읽기" in x for x in logged[-1][1])
 
-        mgr.windows = {}   # 닫힌 뒤 현황판: 중단된 계정만 '열고 이어서'
-        cards = {c["key"]: c for g in mgr.dashboard_state()["groups"] for c in g["cards"]}
+        assert set(states["acct:a@example.com"]) >= {"resume", "group", "how"}   # 소진 기록(ISSUE-052)
+
+        mgr.windows = {}   # 닫힌 뒤 현황판: 소진으로 닫은 계정은 모두 ⏸ 칸, 풀렸으면 '열고 이어서'
+        state = mgr.dashboard_state()
+        cards = {c["key"]: c for g in state["groups"] for c in g["cards"]}
         assert cards["Profile 1"]["can_resume"] and cards["Profile 1"]["closed"]["label"] == "중단됨"
-        assert not cards["Profile 2"]["can_resume"] and cards["Profile 2"]["closed"]["label"] == "답 받음"
+        assert cards["Profile 2"]["can_resume"] and cards["Profile 2"]["closed"]["label"] == "답 받음"
+        assert cards["Profile 1"]["kind"] == cards["Profile 2"]["kind"] == "stopped"
+        assert state["spent"] == 2 and state["todo"][0].get("resume_all") == 2
+        assert [k for k, _u, _r in mgr.spent_targets()] == ["Profile 1", "Profile 2"]   # 중단됨 먼저
 
         launched = []
         monkeypatch.setattr(mgr, "launch_next", lambda: launched.extend(mgr.launch_queue) or mgr.launch_queue.clear())
-        mgr.resume_accounts([("Profile 1", "https://claude.ai/new"), ("Profile 2", chat2)], continue_interrupted=True)
+        mgr.dashboard = cp.dashboard.DashboardServer(port=0)   # 현황판 '한꺼번에 열고 이어서'
+        mgr.dashboard.actions.put({"action": "resume_all", "key": "", "hwnd": 0})
+        mgr.handle_dashboard_actions()
+        mgr.dashboard = None
         assert launched == [("Profile 1", chat1, True), ("Profile 2", chat2, True)]   # 닫을 때 대화로
-        assert set(mgr.pending_continue) == {"Profile 1"}
-        assert mgr.cfg["closed_states"] == {}
+        assert set(mgr.pending_continue) == {"Profile 1"}   # '계속'은 중단됐던 것만
+        assert mgr.cfg["closed_states"] == {} and mgr.spent_targets() == []
+        assert logged[-1][0] == "소진으로 닫은 것 열고 이어서"
 
         continued = []
         monkeypatch.setattr(mgr, "run_group_mode", lambda mode, targets=None, quiet=False:
@@ -1870,3 +1880,25 @@ def test_run_in_claude_tab_switches_and_restores(monkeypatch):
     monkeypatch.setattr(cp, "browser_tabs", lambda h: [tabs[0]])
     assert cp.run_in_claude_tab(9, lambda: (True, ""))[0] is False
 
+
+
+def test_stale_close_record_dropped_when_account_reopened_another_way(qapp, tmp_path, monkeypatch):
+    """소진 기록(ISSUE-052): 이어서 열기가 아닌 다른 방법으로 다시 열어 대화를 읽으면 지난 기록은 지움 — 방금 닫은 것은 3분 둠."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        from datetime import datetime, timedelta
+        old = (datetime.now() - timedelta(minutes=10)).isoformat(timespec="minutes")
+        mgr.cfg["closed_states"] = {"acct:a@example.com": {"state": "interrupted", "url": "", "title": "", "at": old}}
+        mgr.windows = {}
+        assert [k for k, _u, _r in mgr.spent_targets()] == ["Profile 1"]
+        mgr.pauses = {"acct:a@example.com": {"resume": (datetime.now() + timedelta(hours=1)).isoformat()}}
+        assert mgr.spent_targets() == []   # 아직 일시 중지 중이면 안 엶
+        mgr.pauses = {}
+        mgr.cfg["closed_states"]["acct:a@example.com"]["at"] = datetime.now().isoformat(timespec="minutes")
+        mgr.drop_stale_close_record("Profile 1")
+        assert mgr.closed_state("Profile 1")   # 방금 닫음 — 그대로
+        mgr.cfg["closed_states"]["acct:a@example.com"]["at"] = old
+        mgr.drop_stale_close_record("Profile 1")
+        assert mgr.closed_state("Profile 1") is None
+    finally:
+        mgr.close()

@@ -282,11 +282,11 @@ function card(c) {
       row.append(ok, no); d.append(row);
     }
   }
-  if ((c.recents || []).length) {   // 대화 목록 위 3개(ISSUE-049): 지금 대화 ▶, 읽지 않은 답 ●, [가기]·✎
+  if ((c.recents || []).length) {   // 대화 목록 위 3개(ISSUE-049): 지금 대화 ▶, 답하는 중 ⏳, 읽지 않은 답 ●, [가기]·✎
     const box = el("div", "recents");
     for (const r of c.recents) {
       const row = el("div", "chat");
-      row.append(el("span", r.current ? "chat-title" : "line", (r.current ? "▶ " : (r.unread ? "● " : "· ")) + r.title));
+      row.append(el("span", r.current ? "chat-title" : "line", (r.current ? "▶ " : (r.running ? "⏳ " : (r.unread ? "● " : "· "))) + r.title));
       if (c.open && c.hwnd && !r.current) {   // 지금 대화는 위 💬 줄의 ✎ 로
         const g = el("button", "edit", "가기"); g.title = "이 창을 이 대화로 옮깁니다 — 창이 잠깐 앞으로 옵니다";
         g.onclick = () => act("goto", c.key, c.hwnd, undefined, {url: r.url}); row.append(g);
@@ -519,7 +519,7 @@ def main(argv: list[str]) -> None:
                 print(f"  {c.get('name', '')} | {c.get('worker') or '-'} | {c.get('chat_title') or '-'} | "
                       f"{c.get('status') or ('열림' if c.get('open') else '닫힘')} | key={c.get('key')} hwnd={c.get('hwnd')}"
                       + "".join(f"\n      📋 {t}" for t in c.get("tasks") or [])
-                      + "".join(f"\n      {'▶' if r.get('current') else '●' if r.get('unread') else '·'} "
+                      + "".join(f"\n      {'▶' if r.get('current') else '⏳' if r.get('running') else '●' if r.get('unread') else '·'} "
                                 f"{r.get('title', '')}  {r.get('url', '')}" for r in c.get("recents") or []))
     elif argv[0] == "assign":
         print("보냄:", _call(info, "POST", "/api/action", {"action": "assign", "group": argv[1], "item": " ".join(argv[2:])}))

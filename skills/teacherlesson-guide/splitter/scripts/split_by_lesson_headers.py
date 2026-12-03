@@ -37,9 +37,13 @@ def page_text(doc, i: int) -> str:
 
 def lesson_starts(doc) -> tuple[int, dict[int, tuple[int, int]]]:
     """{첫 차시: (시작 쪽 0-based, 차시 수)} 와 전체 차시 수."""
+    return starts_from_texts([page_text(doc, i) for i in range(doc.page_count)])
+
+
+def starts_from_texts(texts: list[str]) -> tuple[int, dict[int, tuple[int, int]]]:
+    """lesson_starts 의 판단 부분 — 쪽마다 한 줄로 이은 글 목록을 받는다(auto_split 대체 규칙도 씀)."""
     starts, totals, covered = {}, {}, set()
-    for i in range(doc.page_count):
-        text = page_text(doc, i)
+    for i, text in enumerate(texts):
         for rx, width in HEADER_RES:
             m = rx.search(text[:width]) if width > 30 else rx.match(text[:width])
             if not m:

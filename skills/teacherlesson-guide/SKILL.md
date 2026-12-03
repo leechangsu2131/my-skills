@@ -69,6 +69,7 @@ python auto_split.py "D:\지도서\지도서.pdf" --subject 수학 --unit "6단�
   - 없으면 먼저 `python ..\teacherlesson-assistant\build_units.py --all` 을 실행하거나,
   - `--lesson-list-json lessons.json` 으로 `{"lessons":[{"from":1,"to":1,"title":"차시 제목"}]}` 모양의 목록을 준다.
 - 차시 번호·제목·시작 쪽을 대조해 하나라도 어긋나면 Markdown 을 만들지 않고, 수업 비서 폴더에도 쓰지 않는다. 같은 폴더의 `page_heads.md`·`analysis.json` 을 확인한다.
+- Gemini 결과가 검증에 걸리면 쪽 머리의 차시 표시(`12차시 3` 모양, `split_by_lesson_headers.py` 와 같은 규칙)로 다시 읽어 보고, 그것이 **같은 검증을 통과할 때만** 대신 쓴다. 이때 `analysis.json` 에 `method: header_rule` 과 버린 Gemini 결과(`rejected_gemini`)가 남는다.
 - 결과는 기본으로 원본 PDF 옆 `auto_split/<파일명>/` 에 생긴다.
 - 검증을 통과하면 `page_ranges.json` 도 함께 생긴다 — 차시별 `pdf파일`·`시작페이지`·`끝페이지`(진도표에 넣을 값, PDF 는 자르지 않음). `GUIDE_ROOT` 아래 PDF 는 `%GUIDE_ROOT%\…` 로 적힌다.
 - `--publish-to-assistant` 를 붙이면 이 PC 의 `my-skills-data/teacherlesson-assistant` 아래 `notebooklm/<과목>/<단원>.md` 에도 저장한다. 이 위치가 OneDrive 공유 폴더가 아니면 다른 PC 와 맞춰지지 않는다.

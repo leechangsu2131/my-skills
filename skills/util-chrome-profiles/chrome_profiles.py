@@ -682,6 +682,7 @@ def close_state(chat: dict | None) -> str:
     return "asking" if is_asking_reply(str(last.get("text") or "")) else "done"
 
 
+SPENT_NOTE = {"interrupted": "작업 중 멈춤", "asking": "질문으로 끝남", "done": "일은 끝남", "unknown": "상태 모름"}
 KIND_ORDER = ("stopped", "ask", "done")   # 현황판 '작업 상태' 세 칸(ISSUE-050): 토큰 끝나 멈춤 · 내 답 필요 · 끝남
 
 
@@ -691,14 +692,16 @@ def work_kind(open_: bool, status: str, chat: dict | None, pause_until: datetime
     pause_until 은 진짜 일시 중지(⚠ 경고 아님)의 풀리는 시각, closed 는 닫을 때 상태(close_state 값, 열려 있으면 None),
     returned 는 일시 중지가 풀렸는데 아직 이어서 시키지 않은 계정."""
     interrupted = close_state(chat) == "interrupted" if open_ else closed == "interrupted"
+    if not open_ and closed:   # 일시 중지 일괄 닫기로 닫은 계정 = 소진(ISSUE-052): 풀리기 전·후 모두 이 칸
+        when = (f"{pause_until:%H:%M} 풀림" if pause_until and pause_until > now_dt else "풀림 — 열고 이어서")
+        return "stopped", f"{when} · 닫을 때 {SPENT_NOTE.get(closed, '상태 모름')}"
     if pause_until:
         left = "풀림 시각 지남" if pause_until <= now_dt else f"{pause_until:%H:%M} 풀림"
         return "stopped", f"{left} · " + ("작업 중 멈춤" if interrupted else "멈추기 전 일은 끝남")
     if open_ and returned and interrupted and status != "답하는 중":   # 풀린 뒤에도 내 메시지에 답이 없음 → 아직 멈춘 일
         return "stopped", "풀림 — 내 메시지에 답이 없어요, 이어서 시킬 수 있어요"
     if not open_:
-        return {"interrupted": ("stopped", "풀림 — 이어서 시킬 수 있어요"), "asking": ("ask", "닫을 때 질문으로 끝남"),
-                "done": ("done", "닫을 때 끝남")}.get(closed or "", ("idle", ""))
+        return "idle", ""
     if status == "내 답 필요":
         return "ask", "질문으로 끝남"
     if status == "끝남":
@@ -5164,6 +5167,10 @@ class Manager(QMainWindow):
             self.open_returned_accounts,
         )
         act_ret.setEnabled(bool(returned))
+        spent = self.spent_targets()
+        act_spent = menu.addAction(f"▶ 소진으로 닫은 것만 열고 이어서 ({len(spent)}개)", self.resume_spent)
+        act_spent.setToolTip("'일시 중지 일괄 닫기'로 닫았다가 풀린 계정만, 닫을 때 대화로 엽니다. 중단됐던 것은 뜨면 '계속'을 한 번.")
+        act_spent.setEnabled(bool(spent))
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if isinstance(button, QPushButton) else QCursor.pos())
 
@@ -6117,6 +6124,8 @@ class Manager(QMainWindow):
             if self.reply_box.isChecked():
                 self.update_reply(hwnd, result.get("chat"), has_text=bool((text or "").strip()))
             key = st["key"]
+            if st["folder"] and ((result.get("chat") or {}).get("messages")):
+                self.drop_stale_close_record(key)
             chat_url = extract_chat_url(result.get("url"))
             st["chat_url"] = chat_url   # 현황판에서 이 창이 대화 창인지 보려고(주소창을 다시 읽지 않게)
             if self.pending_continue:
@@ -6310,6 +6319,10 @@ class Manager(QMainWindow):
                 continue
             label = self.work_label(self.local_key(name) or name)
             message = f"{resume:%H:%M} 이 됐습니다. 이제 다시 쓸 수 있어요."
+            closed = self.cfg.get("closed_states", {}).get(name)
+            if isinstance(closed, dict) and closed.get("state") in CLOSE_STATE_LABEL:   # 소진으로 닫아 둔 계정(ISSUE-052)
+                message += (f" 닫아 둔 대화{' ' + repr(closed['title']) if closed.get('title') else ''} — "
+                            "현황판 맨 위나 '열기 ▾ → 소진으로 닫은 것만 열고 이어서'로 한꺼번에.")
             self.notify(f"▶ {label}", message, 15, beep=True)
             for st in self.windows.values():
                 if self.sid(st["key"]) == name:
@@ -6640,7 +6653,14 @@ class Manager(QMainWindow):
                     continue
                 cards.append(self.dashboard_card(key, now_dt, todo))
             groups.append({"name": group.text(0), "cards": cards, **self.board_card_extras(group.text(0), cards, todo)})
-        return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log)}
+        spent = self.spent_targets(now_dt)
+        if spent:   # 소진으로 닫았다가 풀린 계정(ISSUE-052) — 한꺼번에 열고 이어서
+            n_int = sum(1 for _k, _u, r in spent if r["state"] == "interrupted")
+            todo.insert(0, {"text": f"▶ 소진으로 닫은 {len(spent)}개가 풀렸어요"
+                                    + (f"(작업 중 멈춘 것 {n_int}개)" if n_int else "") + " — 한꺼번에 열고 이어서",
+                            "key": "", "hwnd": 0, "resume_all": len(spent)})
+        return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log),
+                "spent": len(spent)}
 
     def dashboard_chats(self) -> dict[int, dict]:
         """현황판에서 카드를 펼칠 때 보여 줄 창별 최근 대화(20초 읽기로 이미 읽어 둔 것, 메모리에만)."""
@@ -6681,10 +6701,9 @@ class Manager(QMainWindow):
         sid = self.sid(key)
         closed = self.closed_state(key) if not hwnds else None
         still_paused = bool(resume and resume > now_dt)
-        can_resume = bool(closed and closed["state"] == "interrupted" and not still_paused)
+        can_resume = bool(closed and not still_paused)   # 소진으로 닫았다가 풀림(ISSUE-052) — 할 일은 모아서 한 줄
         if can_resume:
-            todo.append({"text": f"▶ {who}: 일시 중지로 중단됐던 작업 — 이제 이어서 시킬 수 있어요",
-                         "key": key, "hwnd": 0, "resume": True})
+            pass
         elif sid in self.cfg.get("returned_pauses", {}) and sid not in self.cfg.get("returned_handled", []):
             todo.append({"text": f"▶ {who}: 다시 쓸 수 있어요(일괄 열기로 이어서)", "key": key, "hwnd": hwnd})
         hard = resume if (resume and self.is_hard_pause(key)) else None
@@ -6736,6 +6755,10 @@ class Manager(QMainWindow):
                 else:
                     url = (self.closed_state(key) or {}).get("url") or self.cfg["last_chat_urls"].get(self.sid(key), "")
                     self.resume_accounts([(key, url or DEFAULT_GOTO_URL)], continue_interrupted=True)
+                self._dashboard_at = 0.0
+            elif action == "resume_all":
+                n = self.resume_spent(confirm=False)
+                self.dashboard_note(0, f"▶ 소진으로 닫은 {n}개를 열고 이어서 — 창이 차례로 뜹니다" if n else "▶ 풀린 소진 계정이 없습니다")
                 self._dashboard_at = 0.0
             elif action == "suggest" and hwnd in self.windows:
                 self.request_title_suggestion(hwnd)
@@ -7193,7 +7216,68 @@ class Manager(QMainWindow):
             "last": " ".join(str(last[-1].get("text") or "").split())[-120:] if last else "",
             "at": datetime.now().isoformat(timespec="minutes"),
             "how": how,
+            "resume": (lambda r: r.isoformat(timespec="minutes") if r else "")(self.pause_of(st.get("key", ""))),
+            "group": self.group_of_key(st.get("key")) or "",
         }
+
+    # ───── 소진으로 닫은 계정 → 풀리면 한꺼번에 열고 이어서 (ISSUE-052) ─────
+    def spent_targets(self, now_dt: datetime | None = None) -> list[tuple[str, str, dict]]:
+        """일시 중지 일괄 닫기로 닫았고(closed_states) 지금 이 PC 에서 닫혀 있으며 일시 중지가 풀린 계정 [(key, 주소, 기록)].
+        중단됨 → 질문 → 끝남 → 모름 순."""
+        now_dt = now_dt or datetime.now()
+        open_keys = {st["key"] for st in self.windows.values()} | {q[0] for q in self.launch_queue}
+        out, seen = [], set()
+        for key in self.profile_info:
+            sid = self.sid(key)
+            record = self.closed_state(key)
+            if not record or sid in seen or self.is_memo(key) or key in open_keys:
+                continue
+            resume = self.pause_of(key)
+            if resume and resume > now_dt:
+                continue
+            seen.add(sid)
+            url = record.get("url") or self.cfg["last_chat_urls"].get(sid, "") or DEFAULT_GOTO_URL
+            out.append((key, url, record))
+        out.sort(key=lambda t: CLOSE_STATE_ORDER.index(t[2]["state"]))
+        return out
+
+    def resume_spent(self, confirm: bool = True) -> int:
+        """소진으로 닫았다가 풀린 계정을 한꺼번에 연다 — 중단됐던 것은 뜨면 '계속'을 한 번(그 외는 그 대화만 열기)."""
+        targets = self.spent_targets()
+        if not targets:
+            self.statusBar().showMessage("풀린 소진 계정이 없습니다(아직 일시 중지 중이거나 이미 열었음).", 8000)
+            return 0
+        if confirm:
+            lines = [f"• {self.short_name(self.sid(k))} — 닫을 때 {CLOSE_STATE_LABEL[r['state']]}"
+                     + (f" '{r['title']}'" if r.get("title") else "") for k, _u, r in targets[:12]]
+            if len(targets) > 12:
+                lines.append(f"… 외 {len(targets) - 12}개")
+            n_int = sum(1 for _k, _u, r in targets if r["state"] == "interrupted")
+            answer = QMessageBox.question(
+                self, "소진으로 닫은 것 열고 이어서",
+                f"일시 중지로 닫았다가 풀린 계정 {len(targets)}개를 닫을 때 대화로 열까요?\n\n" + "\n".join(lines)
+                + (f"\n\n중단됨 {n_int}개는 창이 뜨면 '계속'(그룹 설정, 없으면 '다음')을 한 번 보냅니다." if n_int else ""))
+            if answer != QMessageBox.StandardButton.Yes:
+                return 0
+        automation_log("소진으로 닫은 것 열고 이어서", [f"{self.short_name(self.sid(k))} — {CLOSE_STATE_LABEL[r['state']]}"
+                                                   + (f" · {r['title']}" if r.get("title") else "") for k, _u, r in targets])
+        self.resume_accounts([(k, u) for k, u, _r in targets], continue_interrupted=True)
+        self.update_pause_summary(datetime.now())
+        return len(targets)
+
+    def drop_stale_close_record(self, key: str) -> None:
+        """그 계정 창을 (이어서 열기가 아닌 다른 방법으로) 다시 열어 대화를 읽었으면 닫을 때 기록은 지난 것 — 지운다.
+        닫은 직후 도착한 읽기 결과로 방금 기록을 지우지 않게 3분은 둔다."""
+        record = self.closed_state(key)
+        if not record:
+            return
+        try:
+            age = (datetime.now() - datetime.fromisoformat(str(record.get("at")))).total_seconds()
+        except ValueError:
+            age = 1e9
+        if age > 180:
+            self.cfg.get("closed_states", {}).pop(self.sid(key), None)
+            self.save()
 
     def remember_close_states(self, states: dict[int, dict]) -> None:
         best: dict[str, dict] = {}   # 같은 계정 창이 여럿이면 '중단됨' 쪽을 남김

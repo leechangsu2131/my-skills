@@ -4,7 +4,7 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 
 ## 실행
 
-- 바탕화면 `수업 준비 비서` → `실행_수업비서.bat`을 켠다. 수업 비서는 왼쪽 모니터의 약 1/3, 교과 사이트는 오른쪽 모니터 전체에 열린다. 오른쪽 모니터가 없으면 왼쪽 화면의 나머지 영역을 쓴다. 12시간에 한 번 `build_units.py`(단원 개관)도 돌린다.
+- 바탕화면 `수업 준비 비서` → `실행_수업비서.bat`을 켠다. 수업 비서는 기본 화면 전체, 교과 사이트는 오른쪽 모니터 전체에 열린다. 오른쪽 모니터가 없으면 교과 사이트도 기본 화면 전체에 열린다. 12시간에 한 번 `build_units.py`(단원 개관)도 돌린다.
 - 시간표·완료·연장·미루기·따라잡기는 Supabase를 읽고 쓴다. 중앙 `.env`에 `SUPABASE_URL`(또는 `NEXT_PUBLIC_SUPABASE_URL`)과 `SUPABASE_SERVICE_ROLE_KEY`가 있어야 한다. 진도 서버(5000번)는 이전 Google Sheets 기능을 사용할 때만 필요하다.
 - "수업 사이트 열기"는 수업 도우미 공용 Chrome 프로필(config `chrome_profile`, 기본 `%LOCALAPPDATA%\MusicClassHelper\chrome_profile`, 원격 디버깅 포트 `debug_port` 9233)로 오른쪽 모니터 전체에 창을 연다. Chrome 이 이미 실행 중이어도 새 창을 다시 배치한다. 열 수 있는 주소는 config 의 과목 사이트·바로가기·하이클래스·AI 사이트·NotebookLM 노트북 주소뿐이다. 한 번 로그인하면 그 프로필에 로그인이 유지된다.
 - 9222 포트는 다른 자동화(에듀파인)가 쓰고 있을 수 있어 9233을 쓴다.
@@ -69,6 +69,18 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 
 **막히면**: 화면이 비었으면 `점검_PC.bat` 결과를 보고, 진도가 안 바뀌면 중앙 `.env` 의 Supabase 설정부터 확인해요.
 
+## 전체 화면 작업공간과 최근 기능
+
+화면 위쪽의 **⛶ 전체 화면으로 보기**를 누르면 전체 화면 작업공간이 열리고, **⛶ 창으로 돌아가기**로 되돌아온다(`web/workspace*.js`). 위쪽 탭은 오늘 · 월별 보기 · 주간 시간표 · 출결 · 휴대폰 사진 · 라운지 · 수업 분석 · 수업(기존 수업 화면)이다. 시간표는 읽기만 한다(`/api/workspace-schedule`).
+
+- **학생 출결 메모** (`attendance.py`): 임시 기록이며 이 PC 의 데이터 폴더 `attendance/<날짜>.json` 에만 저장한다. NEIS 등 공식 출결 시스템에는 보내지 않는다. 종류는 출석·질병결석·미인정결석·출석인정·지각·조퇴·결과, 하루 300건·메모 500자까지. 이름은 `roster.txt`(줄 순서 = 번호)가 있으면 번호로 찾아 이 PC 화면에만 보인다.
+- **휴대폰 사진 받기** (`phone_share.py`): **기본으로 꺼져 있다.** 켜면 15분 동안만 별도 사진 수신 주소가 열린다(같은 Wi-Fi 의 사설 주소, 임시 코드 필요, 코드를 여러 번 틀리면 잠시 막음). 사진은 20장까지, 한 장 25MB·합계 100MB 까지이고 `phone_photos/<날짜>/` 에 저장한다. 수업·학생 기록 API 는 계속 이 PC 안에서만 열려 있다. Windows 방화벽 창이 뜨면 교실의 개인 네트워크에서만 허용한다.
+- **라운지** (`lounge.py`, `web/workspace_lounge.js`): Supabase 의 Google 로그인으로 쓰는 교사 채팅이다. 먼저 들어온 30개 계정, 글만(첨부 없음), 7일 뒤 지워지고 15초마다 새로 읽는다. 설정은 [docs/LOUNGE_SETUP.md](docs/LOUNGE_SETUP.md). **학생 이름·성적·전화번호·주소는 쓰지 않는다.**
+- **📅 일정·할 일 칸** (`schedule_panel.py`, `web/agenda.js`): 일정DB 시트를 읽어 오늘 행사·할 일·D-day 를 보여 준다. 위쪽 한 줄은 개수만 보인다. 자세한 규칙은 [SKILL.md](SKILL.md).
+- **💬 학생 대응 멘트** (`ment.py`, `web/ment.json`, `web/ment.js`): AI 를 부르지 않는다. 상황 단추 → 대답 3개와 바탕 원리. 저장하는 것은 상황별로 누른 횟수(`ment_counts.json`, 이름 없음)와 교사가 덧붙인 대답(`ment_custom.json`, 상황당 10개·200자)뿐이다.
+- **🎙 말로 명령** (`web/voice_cmd.js`): 🎯 수업 진행 화면에서 "다음 단계"·"이전 단계"·"타이머 5분"·"좋았음"·"고칠점"·"별표"·"녹음 시작"·"녹음 멈춰"처럼 **정해진 말만** 알아듣는다. 크롬 음성 인식을 쓰므로 **소리가 구글 서버로 간다**(켤 때 안내가 뜬다). 명령이 아닌 말은 버리고 저장하지 않는다. 학생 이름이나 개인 이야기가 많이 오갈 때는 끈다.
+- **🗑 지울 녹음 후보** (`day_cleanup.py`, `web/day_cleanup.js`): 하루 종일 녹음 중 7일 넘은 쉬는 시간·점심 구간을 지울 후보로 보여 준다. 스스로 지우지 않고, 확인 창에서 확인해야 지운다(명령줄은 `python day_cleanup.py`, 후보만 보여 주고 `--delete` 에서 '지우기'를 쳐야 지움).
+
 ## 수업 메모 동기화 (`memo_sync.py`)
 
 수업 메모를 Supabase(`lesson_memos` 표)에 올리고, 다른 PC 에서 받아 `sessions/` 파일에 합치는 부품이다. **아직 수업 비서 서버·아침 bat 에는 연결하지 않았다**(연결은 교사 PC 에서, TASKS T49). 필요한 표는 `sql/lesson_memos.sql`(Supabase 에서 실행), 키는 진도와 같은 중앙 `.env`(`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`)에서 읽고 화면·출력에는 내보내지 않는다.
@@ -111,7 +123,7 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 
 `내 문서\my-skills-data\teacherlesson-assistant\`
 
-- `config.json` — 교시 시각, 내선번호, 바로가기, 과목별 출판사·사이트·`secret_prefix`, `schedule_backend`, `ai_sites`. 처음 실행 때 `config.example.json`을 복사해 만든다. 그 밖에 `left_ratio`(수업 비서 창 너비 비율, 기본 0.32), `helper_python`(📂 차시 자료 도우미를 돌릴 Python, 안 적으면 `C:\Python313\python.exe`, 없으면 서버와 같은 것), `google_account_hint`(지도서 받기에서 고를 구글 계정)를 쓴다. 연락처는 비공개 데이터 폴더의 `phones`에 역할 이름과 내선만 입력한다. 외부 전화번호·개인 휴대전화는 저장소 예시나 코드에 넣지 않는다.
+- `config.json` — 교시 시각, 내선번호, 바로가기, 과목별 출판사·사이트·`secret_prefix`, `schedule_backend`, `ai_sites`. 처음 실행 때 `config.example.json`을 복사해 만든다. 그 밖에 `helper_python`(📂 차시 자료 도우미를 돌릴 Python, 안 적으면 `C:\Python313\python.exe`, 없으면 서버와 같은 것), `google_account_hint`(지도서 받기에서 고를 구글 계정)를 쓴다. 연락처는 비공개 데이터 폴더의 `phones`에 역할 이름과 내선만 입력한다. 외부 전화번호·개인 휴대전화는 저장소 예시나 코드에 넣지 않는다.
 - `units/<과목>__<대단원>.json`·`.pdf` — 단원 개관 (`build_units.py`가 만든다)
 - `flows/<record_key>.json` 또는 `flows/<과목>__<차시제목>.json` — 수업 흐름 (선택). Supabase 차시의 record_key 는 `lesson-0075` 같은 차시 번호(`lesson_lessons.legacy_lesson_id`)
 - `sessions/<날짜>/<교시>교시_<과목>_<차시ID>.json` — 차시별 메모·알림장·시작/마침 시각. 예전 ID 없는 파일도 읽고, 다른 차시 기록은 현재 차시에 잘못 붙이지 않는다.
@@ -122,6 +134,7 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 - `reports/week-<월요일>.md` — 주간 정리 글 (`python weekly_report.py [--date YYYY-MM-DD]`). 과목·출판사별 고칠점·좋았음, 출판사 주의점 후보, 학생별 발표 메모. **학생 이름이 있으니 밖에 보내지 않는다**
 - `school_info_cache.json` — 오늘 급식·날씨(하루 한 번 받은 값)
 - `stt_words.json` — 받아쓰기 사전(선택, 수업 비서 화면 `🎙 받아쓰기 사전` 칸에서도 고칠 수 있음). `"자주 쓰는 말"`(받아쓰기 힌트, 200자까지)·`"고쳐 쓰기"`(틀린 말→맞는 말, 낱말 경계·긴 것부터, 뒤의 조사는 그대로 둠). 파일을 못 읽거나 모양이 틀리면 받아쓸 때 ⚠ 로 알려 준다. 학생 이름이 들어갈 수 있어 저장소에는 `stt_words.example.json`(가짜 낱말)만 있다.
+- `attendance/<날짜>.json` — 학생 출결 메모(**학생 이름이 있으니 밖에 보내지 않는다**), `phone_photos/<날짜>/` — 휴대폰으로 받은 사진, `ment_counts.json`·`ment_custom.json` — 멘트 누른 횟수·덧붙인 대답
 - `submissions/<제목>.json` — 제출 확인표(번호 → 낸 날짜). `roster.txt` — 선택, 제출 확인표 칸에 이름을 보일 때만(**학생 이름이 있으니 밖에 보내지 않는다**)
 - `publisher_notes.json` — `{"출판사|과목": [{"text","date"}], "출판사|*": [...]}`
 

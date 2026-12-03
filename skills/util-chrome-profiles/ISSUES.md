@@ -21,6 +21,7 @@
   - 뒤따라 보기 `check_pending_assign`(20초 읽기마다): 그 창에 대화 주소가 생기면 그 대화를 `chat_items` 에 `how=맡기기` 로 그 항목에 묶고(글에서 못 찾아도 유지), **첫 답이 끝난 뒤(또는 90초 뒤)** 손 안 쓸 때 `rename_chat_from_dashboard` 로 이름 바꿈 — claude.ai 가 첫 답 뒤 제목을 스스로 짓기 때문에 먼저 바꾸면 덮일 수 있어서. 이름이 다르면 3번까지 다시, 바뀐 이름이 3분 그대로면 끝. 기다림: 넣어 두기 1시간·보냄 15분 안에 대화가 안 생기면 그만, 창이 다른 대화로 가면 그만.
   - 맡기는 중(주소 생기기 전)엔 맡김표 그 줄에 `⏳ 💬 창 '대화 이름' 첨부·보내기 기다림`, ❗ 는 사라짐. 같은 항목을 또 맡기려 하면 한 번 묻는다.
   - Claude Code 용 `python dashboard.py assign <그룹> <항목>` — 확인 창만 띄움(창 고르기·보내기는 사람이).
+- **12-03 13시 교사 "현황판 맡김표? 없는데"**: 맡김표는 그룹에 항목이 있어야만 나오는데 공유 설정에 아무 그룹도 항목이 없었음(ISSUE-046 때 기능만 만들고 항목은 안 넣음). → 홈페이지 그룹에 수행평가 7개(`00_현황.md` 의 새로 만들기 시험 id + 과목 단원 별칭)와 저장소 `HomePage` 를 공유 설정에 넣음(바꾸기 전 `config.json.before-checklist.json`). 항목이 없는 그룹엔 현황판에 "맡김표 없음 — 그룹 오른쪽 클릭 → '맡김표 항목…'" 안내 줄. 넣은 직후 결과: ❗ math-3-2-5-perf(수학 무게) 하나, ⚠ mor-3-2-6-perf(T53·T58 둘 다 164).
 - **안 한 것·한계**: 대화 이름 바꾸기 확인은 창 제목으로만(사이드바 이름은 안 봄). '맡기는 중' 기억은 메모리에만(매니저를 다시 켜면 잊음 — 대화가 이미 시작됐으면 첫 메시지의 항목 글자로 맡김표에 잡힘). 실제 claude.ai 화면에서 넣어 두기·보내기·자동 이름 바꾸기는 아직 안 해 봄(교사 확인, 매니저 다시 켜야 적용).
 - **시험**: `test_item_links.py`(틀 채우기·창 고르기 순서), `test_board_cards.py`(⏳ 표시·❗ 의 맡기기 정보, 주소 생기면 묶고 이름 바꾸기, 답하는 중엔 기다림·3번 넘으면 그만, 맡기기로 묶은 대화 유지), `test_dashboard.py`(assign 액션은 그룹·항목이 있어야), 페이지 스크립트 `node --check`. 전체 146 통과, 실패 5개는 이전부터(ISSUE-046 참고).
 - **관련 파일**: `chrome_profiles.py`(AssignDialog·assign_windows·assign_item·run_assign·check_pending_assign·save_chat_items, type_and_send 의 send), `item_links.py`(fill·assign_candidates·ASSIGN_NAME/MESSAGE), `dashboard.py`(assign 액션·[맡기기] 단추·CLI).

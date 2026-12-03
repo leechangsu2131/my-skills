@@ -407,6 +407,7 @@ function renderInner(s) {
     const sec = el("div", "group"); sec.append(el("h2", "", grp.name + " · " + grp.cards.length));
     if (grp.board_error) sec.append(el("div", "line", "📋 저장소 작업표: " + grp.board_error));
     if (grp.checklist && grp.checklist.length) sec.append(checklist(grp.checklist, grp.name));
+    else sec.append(el("div", "hint", "맡김표 없음 — 매니저에서 이 그룹 오른쪽 클릭 → '맡김표 항목…'에 맡길 일을 한 줄에 하나씩"));
     for (const c of grp.cards) sec.append(card(c));
     g.append(sec);
   }

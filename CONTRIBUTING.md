@@ -43,6 +43,8 @@ CATALOG.md           → 자동 생성 목록 (직접 수정 금지)
 **현재 (임시, 2026-11-20~): 교사 PC 의 Claude Code 만 `main`에 바로 커밋·푸시**
 - 교사 PC 의 Claude Code(오케스트레이터)는 브랜치·PR 없이 `main`에 바로 올린다.
 - **다른 AI 작업자(웹 Claude, Gemini CLI, bizcoder, Codex 등)는 이 예외가 없다.** 반드시 `task/…` 브랜치 + PR 로 올린다([docs/WORKER_GUIDE.md](docs/WORKER_GUIDE.md)).
+  - 예외(교사 결정 2026-12-03): 교사 PC 의 로컬 IDE(Codex 등)가 **교사와 직접 스킬 하위 폴더 하나를 고칠 때**는 원래 `my-skills` 폴더 main 에서 그 폴더만 `git add` → `git pull --rebase` → 푸시.
+  - **원래 `my-skills` 폴더는 늘 main 으로 둔다.** 브랜치는 폴더 전체에 걸려서, 원래 폴더 브랜치를 바꾸면 같은 폴더의 다른 세션이 모르고 그 브랜치에 커밋한다. 브랜치·PR 이 필요한 일은 따로 폴더(`git worktree add`, `start_worker.ps1 -Separate`)에서 한다. 자세히: [docs/WORKER_INSTRUCTIONS.md](docs/WORKER_INSTRUCTIONS.md) '원래 my-skills 폴더는 늘 main'.
 - 대신 커밋 전에 반드시
   1. `git diff --staged`로 학생·학부모 개인정보, 전화번호·집 주소, 비밀값이 없는지 확인한다. 저장소는 공개다(교사·교직원 이름, 이메일 주소, 학교 업무 정보는 막지 않음 — 2026-11-25 교사 결정).
   2. 내가 고친 파일만 `git add <파일>`로 고른다. 다른 도구·세션이 작업 중인 파일은 섞지 않는다(`git add -A` 금지).

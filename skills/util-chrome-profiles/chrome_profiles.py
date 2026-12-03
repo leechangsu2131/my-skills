@@ -7100,14 +7100,25 @@ class Manager(QMainWindow):
             return
         states = {h: self.window_close_record(h) for h in targets}   # 닫기 전에 읽어 둠
         notes = {h: CLOSE_STATE_LABEL[r["state"]] for h, r in states.items()}
+        lines = [f"{self.label(h)} — {notes[h]}" + (f" · {r['title']}" if r["title"] else "") + f" ({r['how']})"
+                 for h, r in states.items()]   # 창이 닫히기 전에 이름을 적어 둠
         if self.confirm_close(targets, "사용량 일시 중지된 창", notes):
             self.remember_close_states(states)
+            automation_log("일시 중지 일괄 닫기", lines)
 
     # ───── 일시 중지로 닫을 때 상태 기억 → 풀리면 중단된 것만 바로 이어서 (ISSUE-039) ─────
     def window_close_record(self, hwnd: int) -> dict:
         st = self.windows.get(hwnd, {})
         reply = self.replies.get(hwnd) or {}
-        chat = reply.get("chat")
+        chat, how = reply.get("chat"), "20초 읽기"
+        if not (chat or {}).get("messages") and not (chat or {}).get("streaming"):
+            # 아직 못 읽은 창(켠 직후·읽기 꺼짐 등)이면 지금 한 번 읽는다 — 보이는 탭만, 탭은 안 바꿈(ISSUE-050 뒤)
+            try:
+                fresh = read_messages(hwnd)
+            except Exception:
+                fresh = None
+            chat, how = (fresh, "닫기 직전 읽기") if fresh and (fresh["messages"] or fresh["streaming"]) else (
+                chat, "읽은 대화 없음" if fresh is None else "대화 비어 있음")
         sid = self.sid(st.get("key", ""))
         title = win_title(hwnd)
         last = [m for m in (chat or {}).get("messages", []) if m.get("who") == "Claude"]
@@ -7117,6 +7128,7 @@ class Manager(QMainWindow):
             "title": chat_title_from_window(title) if is_claude_title(title) else "",
             "last": " ".join(str(last[-1].get("text") or "").split())[-120:] if last else "",
             "at": datetime.now().isoformat(timespec="minutes"),
+            "how": how,
         }
 
     def remember_close_states(self, states: dict[int, dict]) -> None:

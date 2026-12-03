@@ -37,6 +37,7 @@ import chat_summary  # noqa: E402
 import config_merge  # noqa: E402
 import dashboard  # noqa: E402
 import task_board  # noqa: E402
+import item_links  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
 
 import win32api  # noqa: E402
@@ -62,6 +63,7 @@ for _b in BROWSERS:
     _b["user_data"] = Path(os.path.expandvars(os.environ.get(_b["env"], "")) or LOCAL / _b["install"] / "User Data")
 BROWSER_EXES = tuple(os.sep + b["exe"] for b in BROWSERS)
 CONFIG = config_path(data_dir(SKILL))
+CHAT_ITEMS = data_dir(SKILL) / "chat_items.json"   # 이 PC 전용: 대화 주소 → 맡김표 항목(ISSUE-046, 대화 글은 저장 안 함)
 PROFILE_LINKS = data_dir(SKILL) / "profile_links.json"   # 이 PC 전용: 로그인 안 한 프로필 폴더 → 계정 아이디
 UNGROUPED = config_merge.UNGROUPED
 OTHER = "기타 브라우저 창"
@@ -3453,6 +3455,7 @@ class Manager(QMainWindow):
         self.repo_reader = RepoStatusReader()
         self.repo_reader.done.connect(self.on_repo_status)
         self.task_boards: dict[str, dict] = {}   # 그룹 → 저장소 작업표(ISSUE-046)
+        self.chat_items: dict[str, dict] = self.load_chat_items()   # 대화 주소 → 맡김표 항목
         self.board_reader = TaskBoardReader()
         self.board_reader.done.connect(self.on_task_boards)
         self.key_of_sid = {info["sid"]: key for key, info in self.profile_info.items()}
@@ -5797,6 +5800,7 @@ class Manager(QMainWindow):
             st["chat_url"] = chat_url   # 현황판에서 이 창이 대화 창인지 보려고(주소창을 다시 읽지 않게)
             if self.pending_continue:
                 self.check_pending_continue(hwnd)
+            self.note_chat_items(hwnd, chat_url)
             if chat_url and key:
                 sid = self.sid(key)
                 if self.cfg["last_chat_urls"].get(sid) != chat_url:
@@ -6125,45 +6129,89 @@ class Manager(QMainWindow):
         lists = self.cfg.setdefault("group_checklists", {})
         text, ok = QInputDialog.getMultiLineText(
             self, f"{group}: 맡김표 항목",
-            "맡길 일의 이름을 한 줄에 하나씩(예: 시험 id math-3-2-5-perf).\n"
-            "현황판이 저장소 작업표에서 그 이름이 나오는 일을 찾아 '맡은 일 없음 ❗ / 두 번 맡음 ⚠' 을 알려 줍니다.",
+            "맡길 일의 이름을 한 줄에 하나씩 — 무엇이든(시험 id, T 번호, 기능 이름…). 별칭은 '키 = 별칭, 별칭'.\n"
+            "예: math-3-2-5-perf = 수학 무게\n"
+            "현황판이 대화(제목 > 내 메시지 > Claude 답)와 저장소 작업표에서 그 이름을 찾아\n"
+            "❗ 아무도 안 맡음 / ⚠ 두 곳에서 맡음 / 📝 대화엔 있는데 작업표엔 없음 을 알려 줍니다(요약 없이 글자만 찾음).",
             "\n".join(lists.get(group, [])))
         if not ok:
             return
-        keys = []
-        for line in text.splitlines():
-            line = line.strip().strip("`")
-            if line and line not in keys:
-                keys.append(line[:80])
-        if keys:
-            lists[group] = keys
+        items = item_links.parse_items([ln[:200] for ln in text.splitlines()])
+        if items:
+            lists[group] = [it["key"] + (" = " + ", ".join(it["aliases"]) if it["aliases"] else "") for it in items]
         else:
             lists.pop(group, None)
         self.save()
         self._dashboard_at = 0.0
 
     def board_card_extras(self, group: str, cards: list[dict], todo: list[dict]) -> dict:
-        """카드마다 맡은 번호, 그룹 맡김표(항목 → 번호·상태·맡은 창·그 창의 대화 제목), 이상한 줄은 '내가 할 일'에."""
+        """카드마다 맡은 번호, 그룹 맡김표(항목 → 📝 대화들 + 📋 저장소 일), 이상한 줄은 '내가 할 일'에.
+        저장소가 없는 그룹도 맡김표가 있으면 대화만으로 돈다(item_links)."""
         board = self.task_boards.get(group)
-        if not board:
-            return {}
-        if board.get("error"):
-            return {"board_error": board["error"]}
-        for c in cards:
-            c["tasks"] = [task_board.task_label(t) for t in task_board.worker_tasks(board, c["worker"], c["name"])]
-        rows = task_board.checklist(board, self.cfg.get("group_checklists", {}).get(group, []))
+        items = item_links.parse_items(self.cfg.get("group_checklists", {}).get(group, []))
+        out: dict = {}
+        if board and board.get("error"):
+            out["board_error"] = board["error"]
+            board = None
+        if board:
+            for c in cards:
+                c["tasks"] = [task_board.task_label(t) for t in task_board.worker_tasks(board, c["worker"], c["name"])]
+        if not items:
+            return out
+        board_rows = task_board.checklist(board, [i["key"] for i in items]) if board else None
+        open_by_url = {st.get("chat_url"): (h, st["key"]) for h, st in self.windows.items() if st.get("chat_url")}
+        rows = item_links.rows(items, getattr(self, "chat_items", {}), group, board_rows)
         for row in rows:
             for t in row["tasks"]:
                 card = next((c for c in cards if t["owner"] and task_board.same_worker(t["owner"], c["worker"], c["name"])), None)
                 t["who"] = card["name"] if card else task_board.short_owner(t["owner"])
                 t["chat_title"] = card["chat_title"] if card else ""
                 t["key"], t["hwnd"] = (card["key"], card["hwnd"]) if card else ("", 0)
+            for ch in row["chats"]:
+                ch["hwnd"], ch["pkey"] = open_by_url.get(ch["url"], (0, ""))
+            where = lambda: "·".join(dict.fromkeys(  # noqa: E731
+                [f"{t['id']}({t['who']})" for t in row["tasks"] if not t["done"]] + [f"💬{c['name']}" for c in row["chats"]]))
             if row["flag"] == "none":
-                todo.append({"text": f"❗ {group}: {row['key']} — 저장소 작업표에 맡은 일이 없어요", "key": "", "hwnd": 0})
+                todo.append({"text": f"❗ {group}: {row['key']} — 아무도 안 맡았어요(대화·작업표 모두 없음)", "key": "", "hwnd": 0})
             elif row["flag"] == "dup":
-                ids = "·".join(f"{t['id']}({t['who']})" for t in row["tasks"] if not t["done"])
-                todo.append({"text": f"⚠ {group}: {row['key']} — 안 끝난 일이 둘 이상 {ids} → 하나로 정리", "key": "", "hwnd": 0})
-        return {"checklist": rows}
+                todo.append({"text": f"⚠ {group}: {row['key']} — 두 곳에서 맡음 {where()} → 하나로 정리", "key": "", "hwnd": 0})
+            elif row["flag"] == "no_task":
+                todo.append({"text": f"📝 {group}: {row['key']} — 대화({where()})엔 있는데 저장소 작업표엔 없어요", "key": "", "hwnd": 0})
+        out["checklist"] = rows
+        return out
+
+    # ───── 대화가 맡은 항목 기억 (ISSUE-046 2단계): 이 PC 데이터 폴더 chat_items.json ─────
+    def load_chat_items(self) -> dict:
+        try:
+            data = json.loads(CHAT_ITEMS.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def note_chat_items(self, hwnd: int, chat_url: str | None) -> None:
+        """대화 창 하나에서 맡김표 항목을 찾아 주소별로 기억(글자 찾기만, 대화 글은 저장 안 함)."""
+        st = self.windows.get(hwnd)
+        reply = self.replies.get(hwnd)
+        if not (st and chat_url and reply and st.get("key")):
+            return
+        group = self.group_of_key(st["key"])
+        items = item_links.parse_items(self.cfg.get("group_checklists", {}).get(group, [])) if group else []
+        if not items:
+            return
+        title = win_title(hwnd)
+        title = chat_title_from_window(title) if is_claude_title(title) else ""
+        keys, how = item_links.chat_items(title, (reply.get("chat") or {}).get("messages") or [], items)
+        if not keys and chat_url not in self.chat_items:
+            return
+        entry = {"keys": keys, "how": how, "status": reply.get("status", ""), "title": title[:80], "group": group,
+                 "name": self.profiles.get(st["key"], st["key"]).partition(" (")[0]}
+        if item_links.remember(self.chat_items, chat_url, entry):
+            try:
+                CHAT_ITEMS.parent.mkdir(parents=True, exist_ok=True)
+                CHAT_ITEMS.write_text(json.dumps(self.chat_items, ensure_ascii=False, indent=1), encoding="utf-8")
+            except OSError:
+                pass
+            self._dashboard_at = 0.0
 
     def recommend_action(self, hwnd: int) -> tuple[str, str]:
         """창 하나의 추천 행동과 까닭. ('continue'|'new'|'look'|'wait'|'', 까닭). ''는 아직 모름(claude 창이 아니거나 못 읽음)."""

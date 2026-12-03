@@ -306,17 +306,26 @@ function card(c) {
   }
   return d;
 }
-const FLAG = {none: ["❗", "맡은 일 없음"], dup: ["⚠", "두 번 맡음"], done: ["✅", "완료"], "": ["", ""]};
-function checklist(rows) {   // 맡김표: 항목 → 저장소 작업표의 번호·상태·맡은 창·그 창의 대화 제목 (ISSUE-046)
-  const box = el("div", "checklist"); box.append(el("div", "ck-head", "맡김표"));
+const FLAG = {none: ["❗", "아무도 안 맡음"], dup: ["⚠", "두 곳"], done: ["✅", "완료"], no_task: ["📝", "작업표에 없음"], "": ["", ""]};
+function checklist(rows) {   // 맡김표: 항목 → 💬 그 항목을 맡은 대화들 + 📋 저장소 작업표 일 (ISSUE-046)
+  const box = el("div", "checklist"); box.append(el("div", "ck-head", "맡김표 — 💬 대화(제목·내 메시지·Claude 답에서 찾음) · 📋 저장소 작업표"));
   for (const r of rows) {
     const row = el("div", "ck-row ck-" + (r.flag || "ok"));
     const [icon, word] = FLAG[r.flag] || ["", ""];
-    row.append(el("span", "ck-key", (icon ? icon + " " : "") + r.key));
+    const k = el("span", "ck-key", (icon ? icon + " " : "") + r.key);
+    if (r.aliases && r.aliases.length) k.title = "별칭: " + r.aliases.join(", ");
+    row.append(k);
     const right = el("span", "ck-tasks");
-    if (!r.tasks.length) right.append(el("span", "dim", word));
+    if (!r.tasks.length && !(r.chats || []).length) right.append(el("span", "dim", word));
+    for (const c of r.chats || []) {
+      const s = el("span", "ck-task", "💬 " + c.name + (c.title ? " '" + c.title + "'" : "") + " · " +
+                   (c.at || "").slice(5) + (c.status ? " " + c.status : "") + (c.hwnd ? "" : " (닫힘)"));
+      s.title = "근거: " + (c.how || "?");
+      if (c.hwnd) { s.classList.add("ck-link"); s.onclick = () => act("focus", c.pkey, c.hwnd); }
+      right.append(s);
+    }
     for (const t of r.tasks) {
-      const s = el("span", "ck-task" + (t.done ? " ck-done" : ""), t.id + " " + t.status + (t.who ? " · " + t.who : "") +
+      const s = el("span", "ck-task" + (t.done ? " ck-done" : ""), "📋 " + t.id + " " + t.status + (t.who ? " · " + t.who : "") +
                    (t.chat_title ? " 💬 " + t.chat_title : ""));
       if (t.hwnd) { s.classList.add("ck-link"); s.title = "그 창 앞으로"; s.onclick = () => act("focus", t.key, t.hwnd); }
       right.append(s);
@@ -457,10 +466,11 @@ def main(argv: list[str]) -> None:
             if g.get("board_error"):
                 print("  작업표:", g["board_error"])
             for r in g.get("checklist") or []:   # 맡김표(ISSUE-046)
-                mark = {"none": "❗", "dup": "⚠", "done": "✅"}.get(r.get("flag"), " ")
-                tasks = ", ".join(f"{t['id']} {t['status']} {t.get('who', '')}" + (f" 💬{t['chat_title']}" if t.get("chat_title") else "")
-                                  for t in r.get("tasks", [])) or "맡은 일 없음"
-                print(f"  맡김 {mark} {r.get('key')}: {tasks}")
+                mark = {"none": "❗", "dup": "⚠", "done": "✅", "no_task": "📝"}.get(r.get("flag"), " ")
+                parts = [f"💬{c.get('name', '')} '{c.get('title', '')}' {str(c.get('at', ''))[5:]} {c.get('status', '')}"
+                         + ("" if c.get("hwnd") else "(닫힘)") for c in r.get("chats") or []]
+                parts += [f"📋{t['id']} {t['status']} {t.get('who', '')}" for t in r.get("tasks", [])]
+                print(f"  맡김 {mark} {r.get('key')}: {' | '.join(parts) or '아무도 안 맡음'}")
             for c in g.get("cards", []):
                 print(f"  {c.get('name', '')} | {c.get('worker') or '-'} | {c.get('chat_title') or '-'} | "
                       f"{c.get('status') or ('열림' if c.get('open') else '닫힘')} | key={c.get('key')} hwnd={c.get('hwnd')}"

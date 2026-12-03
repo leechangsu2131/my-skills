@@ -1646,6 +1646,50 @@ def test_foreign_row_merges_into_local_profile(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_open_and_enter_recent_uses_open_windows_and_launches_rest(qapp, tmp_path, monkeypatch):
+    """열고 최근 대화로: claude 창이 열린 프로필은 그 창, 없으면 새 창(저장 프로젝트 또는 프로젝트 목록) →
+    창이 준비되면 모두 대화 목록 맨 위로, 탭은 닫지 않는다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.cfg["project_ids"] = {"acct:b@example.com": {"홈페이지": "pid-b"}}
+        for info in mgr.profile_info.values():
+            info["exe"] = "chrome.exe"
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "item": QListWidgetItem()}}
+        urls = {701: "https://claude.ai/chat/x", 702: "https://claude.ai/project/pid-b", 703: "https://claude.ai/projects"}
+        monkeypatch.setattr(cp, "page_url", lambda h: urls.get(h, ""))
+        monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_kw: QMessageBox.StandardButton.Yes)
+        launched = []
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args: launched.append(args[-1]))
+        calls = []
+        monkeypatch.setattr(mgr, "enter_project_chat", lambda which, **kw: calls.append((which, kw)))
+        monkeypatch.setattr(mgr, "sync_windows", lambda now: False)
+
+        mgr.open_and_enter_recent(["Profile 1", "Profile 2", "Profile 3"])
+        for _ in range(5):
+            qapp.processEvents()
+            if not mgr.launch_queue:
+                break
+            mgr.launch_next()
+        assert launched == ["https://claude.ai/project/pid-b", cp.DEFAULT_GOTO_URL]
+        assert mgr.project_start_opts["close"] is False and mgr.project_start_opts["extra"] == [701]
+
+        # 새 창이 뜬 뒤 마무리
+        mgr.windows[702] = {"key": "Profile 2", "folder": "Profile 2", "item": QListWidgetItem()}
+        mgr.windows[703] = {"key": "Profile 3", "folder": "Profile 3", "item": QListWidgetItem()}
+        opts = {k: v for k, v in mgr.project_start_opts.items() if k != "delay"}
+        mgr.finish_project_start_mode(["Profile 2", "Profile 3"], **opts)
+        assert calls == [("top", {"targets": [701, 702, 703], "close_other_tabs": False, "project_name": "",
+                                  "allow_foreground_targets": True})]
+
+        calls.clear()   # 모두 열려 있으면 바로 들어간다
+        mgr.project_start_keys = None
+        mgr.open_and_enter_recent(["Profile 1"])
+        assert calls and calls[0][1]["targets"] == [701]
+    finally:
+        mgr.windows = {}
+        mgr.close()
+
+
 def test_report_unclosed_windows(qapp, tmp_path, monkeypatch):
     mgr = _make_manager(tmp_path, monkeypatch)
     try:

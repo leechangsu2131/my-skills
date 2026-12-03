@@ -1,0 +1,57 @@
+"""task_board 시험(저장소 없이 글만으로)."""
+import task_board as tb
+
+MD = """
+| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 상태 |
+|---|---|---|---|---|
+| T53 | 수행평가 시험지·목록 페이지 올리기(요청): 도덕 `mor-3-2-6-perf` | `tests/student_mor-3-2-6-perf.html` | 기준 | 선생님 |
+| T54 | 수행평가 시험지 올리기: 국어 `kor-3-2-media-perf` | `tests/x.html` | 기준 | 막힘(배포는 12-02 끝남, 목록은 T53 뒤) |
+| T58 | 도덕 수행평가 서술형: `mor-3-2-6-perf` `mor-3-2-7-perf` | `tests/performance.html` | 기준 | 선생님 |
+| T59 | 수행평가 시험지 올리기: 수학 `math-3-2-6-perf` | `tests/y.html` | 기준 | 진행(claude-web-163 12-03 05:08) |
+| T40 | 옛 일 `mor-3-2-6-perf-old` | `a.html` | 기준 | 완료 |
+"""
+SUBJECTS = [   # 최근 것부터
+    "[claude-web-164] T58 상태 갱신",
+    "[claude-web-167] T54 목록 연결은 T53 합친 뒤라 막힘",   # 뒤쪽 T53 은 소유 아님
+    "[claude-web-164] T53 시작",
+    "[claude-web-168] T55·T56 등록",
+]
+LOGS = ["docs/worklog/claude-web-167-T54.md", "docs/worklog/claude-web-167.md"]
+
+
+def board():
+    tasks = tb.parse_tasks(MD)
+    return {"tasks": tasks, "owners": tb.owners_from(tasks, SUBJECTS, LOGS)}
+
+
+def test_parse_and_status():
+    t = tb.parse_tasks(MD)
+    assert set(t) == {"T53", "T54", "T58", "T59", "T40"}
+    assert tb.status_head(t["T54"]["status"]) == "막힘"
+    assert not tb.is_done(t["T54"]["status"])   # 괄호 안 '끝남' 으로 끝났다고 보지 않음
+    assert tb.is_done(t["T40"]["status"])
+
+
+def test_owners():
+    o = board()["owners"]
+    assert o["T53"] == ["claude-web-164"]
+    assert o["T54"] == ["claude-web-167"]
+    assert o["T59"] == ["claude-web-163"]   # 상태 칸 '진행(…)' — 커밋에 없어도
+    assert tb.lead_ids("T55·T56 등록") == ["T55", "T56"]
+
+
+def test_checklist_flags():
+    rows = {r["key"]: r for r in tb.checklist(board(), ["mor-3-2-6-perf", "mor-3-2-7-perf", "math-3-2-5-perf"])}
+    assert rows["mor-3-2-6-perf"]["flag"] == "dup"   # T53·T58, 끝난 T40(-old)은 다른 이름
+    assert [t["id"] for t in rows["mor-3-2-6-perf"]["tasks"]] == ["T53", "T58"]
+    assert rows["mor-3-2-7-perf"]["flag"] == ""
+    assert rows["math-3-2-5-perf"]["flag"] == "none"
+
+
+def test_worker_tasks_and_label():
+    b = board()
+    assert [t["id"] for t in tb.worker_tasks(b, "", "164")] == ["T58", "T53"]
+    assert [t["id"] for t in tb.worker_tasks(b, "claude-web-163", "아무")] == ["T59"]
+    assert tb.worker_tasks(b, "", "16") == []   # '-16' 으로 끝나는 작업자 없음
+    assert tb.task_label(b["tasks"]["T59"]) == "T59 수행평가 시험지 올리기 math-3-2-6-perf · 진행"
+    assert tb.short_owner("claude-web-163") == "163"

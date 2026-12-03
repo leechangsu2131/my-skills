@@ -189,17 +189,36 @@ def main():
                 print(f"  {'✓' if ok else '✗'} {fmt.lower():<4} {src.name}")
     S = [f"# {term_label(term)} 수행평가 HTML 현황", "",
          "> **에이전트에게 맡기는 법**: claude.ai 프로젝트 \"깃랩\"(단원평가 도구가 있는 곳)에서 새 대화 → `수행평가_HTML_<날짜>.zip` 첨부 → "
-         "\"zip 안 01_에이전트_프롬프트.md 대로, 시험은 한 번에 하나씩\". 대화 하나에 시험 한두 개.", "",
+         "아래 '맡기기' 표의 첫 메시지를 그대로 보낸다. **대화 하나 = 시험 하나**(교사 결정 2026-12-03).", "",
          "> 단원평가·교사 결과가 아직 없는 항목. '새로 만들기' 는 `01_에이전트_프롬프트.md` 와 그 폴더를 에이전트에게 준다.", "",
          "| 과목 | 성취기준 | 평가 요소 | 시기 | 할 일 | 시험 id |", "|---|---|---|---|---|---|"]
     for it, test, kind in rows:
         S.append(f"| {it['subject']} | {it['code']} | {it.get('element', '')} | {it.get('when', '')} | {kind} | {test} |")
+    if new:   # 맡길 때 대화 이름을 정해 두면 현황판 카드·맡김표에서 어느 일인지 바로 보인다(util-chrome-profiles ISSUE-046)
+        S += ["", "## 맡기기 — 대화 하나 = 시험 하나", "",
+              "1. 현황판 그룹(예: 홈페이지) 오른쪽 클릭 → `맡김표 항목…` 에 아래 '맡김표 항목' 줄을 붙여 넣는다(한 번만). "
+              "저장소 작업표에 맡은 일이 없으면 ❗, 두 번 맡으면 ⚠ 로 '내가 할 일'에 뜬다.",
+              "2. ❗ 인 시험만, 빈 창에서 새 대화 → zip 첨부 → 첫 메시지 → 현황판 카드 ✎ 로 대화 이름을 아래대로.", "",
+              "| 시험 id | 대화 이름 | 첫 메시지 |", "|---|---|---|"]
+        for it in new:
+            S.append(f"| {it['html_test']} | {chat_name(it)} | {first_message(it)} |")
+        S += ["", "맡김표 항목:", "", "```"] + [it["html_test"] for it in new] + ["```"]
     (out / "00_현황.md").write_text("\n".join(S) + "\n", encoding="utf-8")
     (out / "01_에이전트_프롬프트.md").write_text(prompt(term, new), encoding="utf-8")
     print(f"[완료] {out} — 새로 만들기 {len(new)}개, 전체 {len(rows)}개")
     if new and not args.no_zip:
         z = make_zip(out, [i["html_test"] for i in new])
         print(f"[zip] {z.name} ({z.stat().st_size / 1024 / 1024:.1f}MB)" + ("" if tools_dir() else " — 빌더 도구 사본을 찾지 못해 도구는 빠짐(설정 UNIT_TEST_TOOLS)"))
+
+
+def chat_name(it: dict) -> str:
+    """맡긴 대화 이름: 시험 id 를 넣어 현황판 맡김표·저장소 작업표와 한눈에 맞춰 보게."""
+    return f"수행평가 {it['html_test']} {it['subject']}"
+
+
+def first_message(it: dict) -> str:
+    return (f"zip 안 01_에이전트_프롬프트.md 대로, 이 대화는 `{it['html_test']}` 하나만. "
+            "시작 전에 저장소 docs/TASKS.md 에서 이 시험 id 를 찾아 이미 맡은 일이 있으면 만들지 말고 알려 줘.")
 
 
 def prompt(term: str, items: list[dict]) -> str:
@@ -228,6 +247,11 @@ def prompt(term: str, items: list[dict]) -> str:
 - `hwpx/` — 같은 평가지의 hwpx. 문항 그림은 `BinData/` 에서 꺼내고, 글은 `Contents/section*.xml` 에서 읽는다.
 - `글/` — 뽑은 글(.txt), `원본/` — CD 원본(hwp·pdf)
 hwpx 가 없는 평가지(원본이 pdf)는 pdf 를 보고, 그림이 필요하면 pdf 쪽을 잘라 쓴다.
+
+## 일 나누기 — 대화 하나 = 시험 하나 (교사 결정 2026-12-03)
+- 이 대화에서 만드는 시험은 **교사가 첫 메시지에 적은 시험 id 하나뿐**이다. 아래 표의 다른 시험은 다른 대화가 맡는다.
+- 시작하기 전에 저장소 `docs/TASKS.md` 에서 그 시험 id 를 찾는다. 이미 안 끝난 일(완료가 아닌 번호)이 있으면 새로 만들지 말고 그 번호·상태를 교사에게 알린다. 없으면 작업표 규칙대로 번호를 만들어 잡는다(할 일 칸에 시험 id 를 백틱으로 — 교사의 현황판이 그것으로 맡은 사람을 찾는다).
+- 다 끝나면 **다음 시험을 제안하지 않는다**. 인계 메모(시험 id·작업 번호·배포 주소·남은 일)만 남긴다. 멈춰 있는 다른 번호를 이어받는 것은 교사가 시킬 때만.
 
 ## 이번 시험만의 규칙(스킬 규칙에 더해)
 1. 이것은 **수행평가**다. 첨부 평가지가 학생용 시험지가 아니라 지도서의 '평가 내용·도달 기대 수준·평가 기준' 쪽인 경우(국어 평가자료, 도덕 평가 기준안)가 있다. 그때는 그 평가 내용과 교과서 활동에 맞춰 **문항을 새로 짓되**, 지은 문항은 확인용 빌드에서 교사에게 분명히 표시한다.

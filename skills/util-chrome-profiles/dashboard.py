@@ -205,6 +205,12 @@ button.edit{padding:0 6px;font-size:12px}
 button{background:#2c3444;color:var(--text);border:1px solid #46526a;border-radius:4px;padding:2px 8px;font:inherit;font-size:12px;cursor:pointer}
 button:hover{background:#3a4559}button.go{border-color:var(--run);color:var(--run)}
 #err{color:var(--bad);font-size:12px}
+.task{font-size:12px;margin-top:3px;color:#ffe3a3;word-break:break-all}
+.checklist{background:#1a1f29;border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-bottom:8px;font-size:12px}
+.ck-head{color:var(--dim);margin-bottom:3px}.ck-row{display:flex;gap:8px;padding:2px 0;border-top:1px solid #262d3a}
+.ck-key{min-width:9em;font-family:Consolas,monospace;word-break:break-all}.ck-tasks{display:flex;flex-direction:column;gap:1px}
+.ck-none .ck-key{color:var(--bad)}.ck-dup .ck-key{color:var(--ask)}.ck-done .ck-key,.ck-task.ck-done{color:var(--dim)}
+.ck-link{cursor:pointer;text-decoration:underline dotted}.dim{color:var(--dim)}
 </style></head><body>
 <header><h1>현황판</h1><span class="dim" id="updated"></span><span id="err"></span>
 <span class="dim" style="margin-left:auto">F11 = 전체 화면 · 이 PC 안에서만 열림</span></header>
@@ -266,6 +272,7 @@ function card(c) {
   if (c.closed) d.append(el("div", "line", "⏹ " + c.closed.at + " 닫을 때 " + c.closed.label +
                                           (c.closed.title ? " · " + c.closed.title : "")));
   if (c.pause) d.append(el("div", "line", "⏸ " + c.pause));
+  for (const t of c.tasks || []) d.append(el("div", "task", "📋 " + t));
   if (c.repo) d.append(el("div", "line", "📒 " + c.repo));
   if (c.rec_label) d.append(el("div", "line", "→ " + c.rec_label + (c.rec_reason ? " (" + c.rec_reason + ")" : "")));
   if (c.last) d.append(el("div", "last", c.last));
@@ -298,6 +305,25 @@ function card(c) {
     }
   }
   return d;
+}
+const FLAG = {none: ["❗", "맡은 일 없음"], dup: ["⚠", "두 번 맡음"], done: ["✅", "완료"], "": ["", ""]};
+function checklist(rows) {   // 맡김표: 항목 → 저장소 작업표의 번호·상태·맡은 창·그 창의 대화 제목 (ISSUE-046)
+  const box = el("div", "checklist"); box.append(el("div", "ck-head", "맡김표"));
+  for (const r of rows) {
+    const row = el("div", "ck-row ck-" + (r.flag || "ok"));
+    const [icon, word] = FLAG[r.flag] || ["", ""];
+    row.append(el("span", "ck-key", (icon ? icon + " " : "") + r.key));
+    const right = el("span", "ck-tasks");
+    if (!r.tasks.length) right.append(el("span", "dim", word));
+    for (const t of r.tasks) {
+      const s = el("span", "ck-task" + (t.done ? " ck-done" : ""), t.id + " " + t.status + (t.who ? " · " + t.who : "") +
+                   (t.chat_title ? " 💬 " + t.chat_title : ""));
+      if (t.hwnd) { s.classList.add("ck-link"); s.title = "그 창 앞으로"; s.onclick = () => act("focus", t.key, t.hwnd); }
+      right.append(s);
+    }
+    row.append(right); box.append(row);
+  }
+  return box;
 }
 function toggle(hwnd) {
   if (expanded.has(hwnd)) expanded.delete(hwnd); else expanded.add(hwnd);
@@ -357,6 +383,8 @@ function renderInner(s) {
   for (const grp of s.groups || []) {
     if (!grp.cards.length) continue;
     const sec = el("div", "group"); sec.append(el("h2", "", grp.name + " · " + grp.cards.length));
+    if (grp.board_error) sec.append(el("div", "line", "📋 저장소 작업표: " + grp.board_error));
+    if (grp.checklist && grp.checklist.length) sec.append(checklist(grp.checklist));
     for (const c of grp.cards) sec.append(card(c));
     g.append(sec);
   }
@@ -426,9 +454,17 @@ def main(argv: list[str]) -> None:
             print("  처리:", n.get("at", ""), n.get("text", ""))
         for g in st.get("groups", []):
             print(f"[{g.get('name', '')}]")
+            if g.get("board_error"):
+                print("  작업표:", g["board_error"])
+            for r in g.get("checklist") or []:   # 맡김표(ISSUE-046)
+                mark = {"none": "❗", "dup": "⚠", "done": "✅"}.get(r.get("flag"), " ")
+                tasks = ", ".join(f"{t['id']} {t['status']} {t.get('who', '')}" + (f" 💬{t['chat_title']}" if t.get("chat_title") else "")
+                                  for t in r.get("tasks", [])) or "맡은 일 없음"
+                print(f"  맡김 {mark} {r.get('key')}: {tasks}")
             for c in g.get("cards", []):
                 print(f"  {c.get('name', '')} | {c.get('worker') or '-'} | {c.get('chat_title') or '-'} | "
-                      f"{c.get('status') or ('열림' if c.get('open') else '닫힘')} | key={c.get('key')} hwnd={c.get('hwnd')}")
+                      f"{c.get('status') or ('열림' if c.get('open') else '닫힘')} | key={c.get('key')} hwnd={c.get('hwnd')}"
+                      + "".join(f"\n      📋 {t}" for t in c.get("tasks") or []))
     elif argv[0] == "chat":
         chat = _call(info, "GET", f"/api/chat?hwnd={int(argv[1])}")
         for m in chat.get("messages", []):

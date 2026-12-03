@@ -1,0 +1,171 @@
+"""저장소 작업표 읽기 (ISSUE-046): 그룹에 연결한 git 저장소의 TASKS.md·커밋 제목·일지 파일로
+'어느 작업자가 어떤 번호(T59)를 맡았는지'와 '맡김표(시험 id 등) 항목마다 누가 맡았는지'를 알아낸다.
+
+- 읽기만 한다(git fetch 말고는 저장소를 바꾸지 않음). 대화 내용은 읽지 않는다 — 요약하지 않고 저장소 기록만 비춘다.
+- 작업표 모양(HomePage `docs/TASKS.md`): `| T59 | 할 일 | 고칠 파일 | 끝난 기준 | 상태 |`, 상태는 `진행(이름 …)`·`선생님`·`완료` 등.
+- 맡은 사람: 상태 칸 `진행(claude-web-163 …)` > 커밋 제목 맨 앞 `[claude-web-163] T59 …` (제목 뒤쪽에 나오는 다른 번호는
+  소유로 치지 않음 — 'T54 … 목록 연결은 T53 합친 뒤') > 일지 파일 `docs/worklog/claude-web-163-T59.md`.
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
+
+TASK_FILES = ("docs/TASKS.md", "TASKS.md", "collab/TASKS.md")
+WORKLOG_DIRS = ("docs/worklog/", "collab/logs/")
+DONE_HEADS = ("완료", "합쳐짐", "그만둠", "취소", "끝")   # 상태 칸 첫 낱말이 이것이면 끝난 일
+ROW = re.compile(r"^\|\s*([A-Z]{1,2}\d+)\s*\|(.*)\|\s*$")
+TAG = re.compile(r"^\[([^\]\s]{2,60})\]\s*(.*)$")
+LEAD_IDS = re.compile(r"[A-Z]{1,2}\d+(?:\s*[·,/]\s*[A-Z]{1,2}\d+)*")
+CODE = re.compile(r"`([^`]{2,80})`")
+LOGFILE = re.compile(r"^(.+?)-([A-Z]{1,2}\d+)\.md$")
+
+
+def git(repo: Path, *args: str, timeout: int = 60) -> tuple[int, str]:
+    try:
+        p = subprocess.run(["git", "-c", "core.quotepath=false", "-C", str(repo), *args], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return p.returncode, p.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+
+
+def status_head(status: str) -> str:
+    """'막힘(시험지 … 끝남)' → '막힘'. 괄호 안 낱말로 끝났다고 오해하지 않게 첫 낱말만."""
+    return re.split(r"[(\s(]", status.strip(), maxsplit=1)[0]
+
+
+def is_done(status: str) -> bool:
+    return status_head(status).startswith(DONE_HEADS)
+
+
+def parse_tasks(md: str) -> dict[str, dict]:
+    """TASKS.md 표 → {번호: {id, text, files, status}}. 칸이 모자란 줄은 할 일만 채운다."""
+    out: dict[str, dict] = {}
+    for line in md.splitlines():
+        m = ROW.match(line.strip())
+        if not m:
+            continue
+        cells = [c.strip() for c in m.group(2).split("|")]
+        out[m.group(1)] = {"id": m.group(1), "text": cells[0] if cells else "",
+                           "files": cells[1] if len(cells) > 2 else "",
+                           "status": cells[-1] if len(cells) > 1 else ""}
+    return out
+
+
+def lead_ids(subject: str) -> list[str]:
+    """커밋 제목(태그 뒤)에서 맨 앞에 나오는 번호 묶음만: 'T55·T56 등록' → [T55, T56], 'T54 … T53' → [T54]."""
+    m = LEAD_IDS.search(subject)
+    return re.findall(r"[A-Z]{1,2}\d+", m.group(0)) if m else []
+
+
+def owners_from(tasks: dict, subjects: list[str], logfiles: list[str]) -> dict[str, list[str]]:
+    """번호 → 맡은 작업자들(앞일수록 확실·최근). subjects 는 최근 것부터."""
+    owners: dict[str, list[str]] = {}
+
+    def add(tid: str, who: str) -> None:
+        if tid in tasks and who and who not in owners.setdefault(tid, []):
+            owners[tid].append(who)
+
+    for tid, t in tasks.items():   # 상태 칸 '진행(claude-web-163 12-03 05:08)' — 괄호 안 첫 낱말
+        m = re.match(r"^진행\s*[((]\s*([^\s))]{2,60})", t["status"].strip())
+        if m:
+            add(tid, m.group(1))
+    for s in subjects:
+        m = TAG.match(s.strip())
+        if m:
+            for tid in lead_ids(m.group(2)):
+                add(tid, m.group(1))
+    for f in logfiles:
+        m = LOGFILE.match(Path(f).name)
+        if m:
+            add(m.group(2), m.group(1))
+    return owners
+
+
+def read_board(repo: Path, fetch: bool = True, days: int = 30) -> dict:
+    """저장소 하나의 작업표. {"tasks", "owners", "base", "error"}. 실패해도 예외 없이 error 에 까닭."""
+    repo = Path(repo)
+    if not (repo / ".git").exists():
+        return {"tasks": {}, "owners": {}, "base": "", "error": f"git 저장소가 아님: {repo}"}
+    if fetch:
+        git(repo, "fetch", "--quiet", "origin", timeout=90)
+    base = "origin/main" if git(repo, "rev-parse", "--verify", "--quiet", "origin/main")[0] == 0 else "HEAD"
+    md = ""
+    for name in TASK_FILES:
+        code, text = git(repo, "show", f"{base}:{name}")
+        if code == 0 and text:
+            md = text
+            break
+    if not md:
+        return {"tasks": {}, "owners": {}, "base": base, "error": "TASKS.md 를 찾지 못함"}
+    tasks = parse_tasks(md)
+    subjects = git(repo, "log", base, f"--since={days} days ago", "--format=%s")[1].splitlines()
+    logfiles: list[str] = []
+    for d in WORKLOG_DIRS:
+        logfiles += git(repo, "ls-tree", "--name-only", base, d)[1].splitlines()
+    return {"tasks": tasks, "owners": owners_from(tasks, subjects, logfiles), "base": base, "error": ""}
+
+
+def task_label(task: dict) -> str:
+    """카드에 쓸 짧은 이름: 'T59 수행평가 시험지 올리기 math-3-2-6-perf · 진행'.
+    할 일 앞부분(괄호·쌍점 앞, 18자) + 시험 id 처럼 생긴 백틱 이름(낱말-숫자, 파일·경로 아님)."""
+    text = task.get("text", "")
+    head = re.split(r"[(:(]", text, maxsplit=1)[0].strip()
+    head = head if len(head) <= 18 else head[:17] + "…"
+    code = next((c for c in CODE.findall(text)
+                 if "/" not in c and "." not in c and re.search(r"[a-z]-\d", c)), "")
+    return " ".join(p for p in (task["id"], head, code) if p) + f" · {status_head(task.get('status', '')) or '?'}"
+
+
+def same_worker(owner: str, worker: str, profile_name: str) -> bool:
+    """작업자 이름이 같거나(claude-web-163), 이름을 모르면 프로필 이름으로 끝나는 작업자(…-163)."""
+    if worker:
+        return owner == worker
+    return bool(profile_name) and owner.endswith("-" + profile_name)
+
+
+def worker_tasks(board: dict, worker: str, profile_name: str, limit: int = 2) -> list[dict]:
+    """그 작업자가 맨 앞 주인인, 아직 안 끝난 일(번호 큰 것 = 최근 먼저)."""
+    rows = []
+    for tid, owners in (board.get("owners") or {}).items():
+        t = board["tasks"].get(tid)
+        if t and owners and same_worker(owners[0], worker, profile_name) and not is_done(t["status"]):
+            rows.append(t)
+    rows.sort(key=lambda t: int(re.sub(r"\D", "", t["id"]) or 0), reverse=True)
+    return rows[:limit]
+
+
+def checklist(board: dict, keys: list[str]) -> list[dict]:
+    """맡김표: 항목(시험 id 등)마다 그 이름이 할 일·고칠 파일 칸에 나오는 일.
+    flag: 'none' = 맡은 일 없음, 'dup' = 안 끝난 일이 둘 이상, 'done' = 모두 완료, '' = 하나가 진행 중."""
+    out = []
+    tasks = board.get("tasks") or {}
+    for key in keys:
+        pat = re.compile(r"(?<![\w-])" + re.escape(key) + r"(?![\w-])")
+        hits = [t for t in tasks.values() if pat.search(t["text"]) or pat.search(t["files"])]
+        rows = [{"id": t["id"], "status": status_head(t["status"]), "done": is_done(t["status"]),
+                 "owner": ((board.get("owners") or {}).get(t["id"]) or [""])[0]} for t in hits]
+        open_rows = [r for r in rows if not r["done"]]
+        flag = "none" if not rows else "dup" if len(open_rows) > 1 else "done" if not open_rows else ""
+        out.append({"key": key, "tasks": rows, "flag": flag})
+    return out
+
+
+def short_owner(owner: str) -> str:
+    """'claude-web-163' → '163'(현황판 카드 이름과 맞춤)."""
+    m = re.match(r"^claude-web-(.+)$", owner)
+    return m.group(1) if m else owner
+
+
+if __name__ == "__main__":   # 손으로 확인: python task_board.py <저장소> [항목 …]
+    import json
+    import sys
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    b = read_board(Path(sys.argv[1]))
+    print(b["error"] or f"{len(b['tasks'])}개 일 ({b['base']})")
+    for row in checklist(b, sys.argv[2:]):
+        print(json.dumps(row, ensure_ascii=False))

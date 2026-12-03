@@ -101,3 +101,40 @@ def rows(items: list[dict], chats: dict, group: str, board_rows: list[dict] | No
             flag = ""
         out.append({"key": key, "aliases": it["aliases"], "chats": convs[:3], "tasks": tasks, "flag": flag})
     return out
+
+
+# ───── 맡기기 (ISSUE-048): ❗ 아무도 안 맡은 항목을 빈 창의 새 대화로 ─────
+ASSIGN_NAME = "{항목} {별칭}"
+ASSIGN_MESSAGE = ("이 대화는 `{항목}`{별칭괄호} 하나만 맡습니다. 시작 전에 저장소 작업표(TASKS.md 등)에서 `{항목}` 을 찾아 "
+                  "이미 누가 맡았으면 시작하지 말고 알려 주세요. 끝나면 다른 일을 제안하지 말고 기다려 주세요.")
+
+
+def fill(template: str, item: dict) -> str:
+    """틀의 {항목}·{별칭}(첫 별칭)·{별칭들}·{별칭괄호}(' (별칭)' 또는 빈칸)를 채운다. 다른 중괄호는 그대로."""
+    aliases = item.get("aliases") or []
+    first = aliases[0] if aliases else ""
+    text = (template.replace("{별칭괄호}", f" ({first})" if first else "").replace("{별칭들}", ", ".join(aliases))
+            .replace("{별칭}", first).replace("{항목}", item["key"]))
+    return "\n".join(" ".join(line.split()) for line in text.strip().splitlines())
+
+
+def assign_candidates(wins: list[dict]) -> list[dict]:
+    """맡길 창 고르기. wins = [{hwnd, name, status, rec, items, paused}] → 고를 만한 순서로 [{…, why, order}].
+    답하는 중·보낸 뒤 대기·일시 중지(⏸) 창은 뺀다. 이미 다른 항목을 맡은 창은 뒤로(이유에 그 항목)."""
+    out = []
+    for w in wins:
+        status, items = w.get("status", ""), w.get("items") or []
+        if w.get("paused") or status in ("답하는 중", "보낸 뒤 대기", "일시 중지"):
+            continue
+        if items:
+            order, why = 2, "이미 " + ", ".join(items[:2]) + " 맡음"
+        elif status in ("", "메시지 없음"):
+            order, why = 0, "빈 창(대화 없음)"
+        elif w.get("rec") == "new":
+            order, why = 0, "일 하나 끝남"
+        elif status == "내 답 필요":
+            order, why = 3, "질문으로 끝남 — 답부터"
+        else:
+            order, why = 1, "끝나고 기다리는 중"
+        out.append({**w, "why": why, "order": order})
+    return sorted(out, key=lambda w: (w["order"], str(w.get("name", ""))))

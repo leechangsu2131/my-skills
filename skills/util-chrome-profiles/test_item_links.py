@@ -58,3 +58,24 @@ def test_rows_flags_with_and_without_board():
     # 저장소 없는 그룹: 대화만으로, '작업표에 없음' 은 안 띄움
     r2 = {x["key"]: x for x in il.rows(ITEMS, chats, "홈", None, NOW)}
     assert r2["라운지 걷기"]["flag"] == "" and r2["T58"]["flag"] == "none"
+
+
+def test_fill_template():
+    item = ITEMS[0]
+    assert il.fill(il.ASSIGN_NAME, item) == "math-3-2-5-perf 수학 무게"
+    assert il.fill(il.ASSIGN_NAME, ITEMS[2]) == "T58"   # 별칭 없으면 빈칸이 남지 않게
+    assert il.fill("`{항목}`{별칭괄호} {{json}}", item) == "`math-3-2-5-perf` (수학 무게) {{json}}"
+    assert il.fill("{별칭들}", item) == "수학 무게, 무게"
+
+
+def test_assign_candidates_order():
+    wins = [{"hwnd": 1, "name": "a", "status": "끝남", "rec": "continue"},
+            {"hwnd": 2, "name": "b", "status": "답하는 중"},
+            {"hwnd": 3, "name": "c", "status": "끝남", "rec": "new"},
+            {"hwnd": 4, "name": "d", "status": "끝남", "items": ["T58"]},
+            {"hwnd": 5, "name": "e", "status": "", "paused": True},
+            {"hwnd": 6, "name": "f", "status": "메시지 없음"},
+            {"hwnd": 7, "name": "g", "status": "내 답 필요"}]
+    got = il.assign_candidates(wins)
+    assert [w["hwnd"] for w in got] == [3, 6, 1, 4, 7]
+    assert got[3]["why"] == "이미 T58 맡음"

@@ -437,7 +437,7 @@ def row_no(r: dict):
 
 def text_targets(kind: str, path: Path, unconfirmed: list | None = None) -> dict:
     """md → {(과목 또는 영역코드, 이름): 글}. [확인] 표시가 없는 글은 빼고 unconfirmed 에 (key, 번호)를 모은다."""
-    blocks = parse_blocks(path.read_text(encoding="utf-8"))
+    blocks = parse_blocks(path.read_text(encoding="utf-8"), keep_lines=(kind == "creative"))
     out = {}
     for b in blocks:
         if b.get("keep"):

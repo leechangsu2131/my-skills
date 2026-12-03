@@ -23,7 +23,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto")
+ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto", "resume_all")
 CHAT_URL = re.compile(r"^https://claude\.ai/chat/[0-9a-f-]{36}$")   # 카드 대화 목록의 대화 주소만 받는다(ISSUE-049)
 MAX_BODY = 4096
 MAX_TITLE = 120
@@ -322,7 +322,7 @@ function card(c) {
     x.onclick = () => act("enter", c.key, c.hwnd); b.append(x);
   }
   if (c.can_resume) {
-    const x = el("button", "go", "열고 이어서"); x.title = "중단됐던 대화를 열고, 뜨면 '계속'을 한 번 보냅니다";
+    const x = el("button", "go", "열고 이어서"); x.title = "닫을 때 대화를 엽니다 — 작업 중 멈췄던 것이면 뜬 뒤 '계속'을 한 번 보냅니다";
     x.onclick = () => act("resume", c.key, 0); b.append(x);
   }
   if (c.open && (c.rec === "continue" || c.rec === "new")) {
@@ -426,7 +426,10 @@ function kinds(s) {   // 작업 상태 세 칸(ISSUE-050): 매니저가 카드�
   const ks = document.getElementById("kinds"); ks.replaceChildren();
   for (const [k, label] of KINDS) {
     const list = all.filter(c => c.kind === k);
-    const box = el("div", "kind " + k); box.append(el("h3", "", label + " · " + list.length));
+    const box = el("div", "kind " + k); const h = el("h3", "", label + " · " + list.length + " "); box.append(h);
+    if (k === "stopped" && s.spent) {   // 소진으로 닫았다가 풀린 계정(ISSUE-052)
+      const x = el("button", "go", "풀린 " + s.spent + "개 한꺼번에 열고 이어서"); x.onclick = () => act("resume_all", "", 0); h.append(x);
+    }
     if (!list.length) box.append(el("div", "dim", "없음"));
     for (const c of list) {
       const row = el("div", "row"); row.append(el("b", "", c.name));
@@ -452,6 +455,7 @@ function renderInner(s) {
     const li = el("li", "", t.text + " ");
     if (t.hwnd) { const x = el("button", "", "창 앞으로"); x.onclick = () => act("focus", t.key, t.hwnd); li.append(x); }
     if (t.resume) { const x = el("button", "go", "열고 이어서"); x.onclick = () => act("resume", t.key, 0); li.append(x); }
+    if (t.resume_all) { const x = el("button", "go", "한꺼번에 열고 이어서 (" + t.resume_all + ")"); x.onclick = () => act("resume_all", "", 0); li.append(x); }
     if (t.assign) li.append(assignBtn(t.assign.group, t.assign.item));
     ul.append(li);
   }

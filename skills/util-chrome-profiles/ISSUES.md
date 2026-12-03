@@ -13,6 +13,42 @@
 
 ## 🔵 진행 중
 
+### ISSUE-057: 소진 일괄 이어서는 대기시간이 돌아온 것만 (2026-12-04, 교사 요청)
+- **요청(말 그대로)**: "그 소진된것 일괄이어서할 때 당연히 대기시간이 돌아온것만 열어야 맞을듯"
+- **확인**: 05:09 에 연 9개는 모두 풀린 계정이었음(그때 pauses.json 에는 162 07:00 하나뿐, 162 는 안 열림). 다만 `spent_targets` 는 지금 일시 중지 기록(`pause_of`)만 봐서, 그 기록이 지워지거나 다른 PC 와 엇갈리면 닫을 때 적어 둔 풀리는 시각(`closed_states.resume`)이 남아 있어도 열 수 있었음.
+- **해결**: `spent_waiting(key)` = 두 시각 중 늦은 것이 지금보다 뒤면 대기 중. `spent_targets`(현황판 [한꺼번에 열고 이어서]·⏸ 칸 단추·`열기 ▾ → 소진으로 닫은 것만`), 카드 [열고 이어서](`resume` — '아직 대기시간이 안 돌아와 HH:MM 풀림' 알림), `can_resume`, ⏸ 칸 풀리는 시각 글에 모두 씀.
+- **덤**: 시험이 실제 데이터 폴더 `automation.log` 에 `계정1·계정2` 줄을 남기던 것(12-03 18:28·18:41, 12-04 05:14·05:19 줄) — 시험 공통 fixture 에서 `automation_log` 를 막음.
+- **시험**: `test_spent_resume_waits_for_close_record_resume_time`.
+- **관련 파일**: `chrome_profiles.py`(spent_waiting·spent_targets·dashboard_card·handle_dashboard_actions), `test_chrome_profiles_ui.py`.
+
+### ISSUE-056: 소진으로 다시 연 창 대부분이 이어서 안 됨 — 가려진 새 창은 글을 못 읽음 (2026-12-04, 교사 보고)
+- **증상(말 그대로)**: "소진으로 닫은 것 열고 이어서가 작동안한 듯" — 05:09:03 9개(창수·160·171·164·168 중단됨, 163 답 받음, 161·165·173 모름)를 열었는데 `automation.log` 에는 창수 '계속' 누름, 173 '단추 없음' 둘뿐.
+- **원인(읽기만 해서 확인)**: 9개 창은 모두 떴고 대화 주소도 잡혔는데(`chat_url`), 160·171 등은 UIA 에 웹 페이지(Document)가 아예 없음 → `read_messages`·`page_text` 가 None → 상태가 비어 `check_pending_continue` 가 '아직 읽기 전'으로 계속 기다리다 3분 기한에 조용히 취소(알림만, 로그 없음). Chrome·Edge 가 RENDER_FLAGS(`가려진 창도 그리기`) 없이 켜져 있어(`browser_render_status` = False) 다른 창에 가려진 새 창은 페이지를 안 그림. 화면에 보이던 173·창수만 됨.
+- **해결**: `check_pending_continue` — 주소는 잡혔는데 글을 못 읽은 창은 계정마다 한 번 `when_idle` → `wake_and_continue`: 그 창을 잠깐 앞으로(`activate`) → 그려질 때까지 최대 8초 읽기 → `update_reply` → 앞에 있는 동안 바로 이어 가기(단추 누름·중단된 것은 '계속') → 쓰던 창 `keep_foreground`. 기한 3분 → 5분. 기한 지나 못 한 것·깨워 읽기 결과도 `automation.log` 에(`소진으로 연 창 깨워 읽기`, `소진으로 연 창 이어서 못 함`).
+- **근본 대책(교사 할 일)**: Chrome 창을 모두 닫고 매니저에서 다시 열면 RENDER_FLAGS 가 먹어 가려진 창도 읽힘(매니저 상단 ⓘ 안내와 같음) — 그러면 깨우기가 필요 없음.
+- **같이 본 것**: 이 PC 에 매니저가 두 개 떠 있었음(PID 21492 = 12-02 05:14 옛 판, PID 47320 = 12-03 19:03 현황판 판). 둘이 같은 창을 읽고 누르고 같은 설정 파일을 씀 → 옛 판은 닫기를 교사에게 권함.
+- **시험**: `test_chrome_profiles_ui.py::test_reopened_window_hidden_behind_is_woken_then_continued`(깨워 읽고 이어 감·쓰던 창으로 돌아옴, 못 읽으면 한 번만). 실제 창은 매니저 다시 켠 뒤 교사.
+- **관련 파일**: `chrome_profiles.py`(pending_woken·resume_accounts 기한·check_pending_continue·wake_and_continue·기한 지남 로그).
+
+### ISSUE-055: 오래 '답하는 중'인 먹통 창을 ⏸ 칸으로 (2026-12-03, 교사 보고)
+- **증상(말 그대로)**: "어떤건 끝났는지 꽤 되었는데 소진으로 안바뀌네" — 18:38 현황판에서 167·162 가 '✍ 진행 중'.
+- **원인(읽기만 해서 확인)**: 토큰 소진이 아님. 두 창 모두 마지막이 내 메시지이고, 화면이 실제로 '응답 중'(스트리밍 메시지·`응답 중지` 단추 보임, 사용량 한도 문구 없음) — 167 은 '명령어 1개 실행하는 중' 19분째, 162 는 '이 세션을 재개하는 중' 9분째에서 멈춤(Claude 쪽 실행 먹통). 매니저는 화면대로 '답하는 중'으로만 봐서 끝없이 진행 중 칸에 있었음.
+- **해결**: `read_messages` 가 쓰는 중인 메시지의 글 길이·끝(`stream_sig`)도 읽고, `update_reply` 가 (메시지 수·마지막 글·stream_sig·상태)가 그대로인 때부터 `still_since` 를 셈. `work_kind(still_min=)`: 답하는 중·보낸 뒤 대기인데 `STALL_MIN`=10분 그대로면 ⏸ 칸 `n분째 그대로 — 토큰 아님, 응답이 멈춘 듯('응답 중지' 뒤 다시 보내기)`. 정상으로 길게 쓰는 답은 글이 늘어 다시 셈. ⏸ 칸 이름을 `⏸ 멈춤 — 토큰 끝남·먹통` 으로.
+- **망설인 것**: '응답 중지'를 자동으로 누르고 '계속'을 보내기 — 실제로 오래 도는 명령일 수 있어 사람이 보고 누르게 둠(무인 반복 없음 원칙).
+- **시험**: `test_board_cards.py::test_work_kind_stalled_streaming_goes_to_stopped`, `test_chrome_profiles_ui.py::test_stalled_streaming_window_moves_to_stopped`. 실제 창은 매니저 다시 켠 뒤 10분 지나 확인.
+- **관련 파일**: `chrome_profiles.py`(read_messages·update_reply·STALL_MIN·work_kind·dashboard_card), `dashboard.py`(칸 이름).
+
+### ISSUE-054: 현황판 다음 판 — 제외 계정으로 열기 · 카드에서 답 보내기 · 일지 막힘 · 명령 대기함 (2026-12-03, 교사 요청)
+- **요청(말 그대로)**: "저것도 다해주면 좋고 현황판을 작업상태중 항상 제외를 하는 계정우선으로 열면 좋겠다." — '저것' = ISSUE-030 ① 다음 판(카드에서 바로 답 보내기·막힘 표시)·ISSUE-013 ③·ISSUE-030 ② 명령 대기함. '항상 제외' 계정 = 트리 작업 상태 칸이 `🚫 제외`(`claude_excluded`, 클로드 안 쓰는 프로필).
+- **해결**:
+  - **여는 곳**: `dashboard_profile()` — 🚫 제외 계정 중 창이 열린 것 먼저, 없으면 트리 순서. `launch_queue` 로 그 프로필 창에 새 탭(창이 없으면 새 창). 없으면 예전처럼 기본 브라우저. 상태 표시줄에 어느 프로필로 열었는지.
+  - **답 보내기**: 카드(대화 창, 답하는 중 아님)에 글칸 + [보내기]·Ctrl+Enter. 서버는 `reply`(글 4000자, claude.ai 대화 주소 필수)를 대기열에만 → 매니저가 손 안 쓸 때(`when_idle`) `reply_from_dashboard`: `run_in_claude_tab` 으로 그 대화 탭에서, **지금 주소가 쓸 때 보던 대화와 같을 때만**, 팝업 닫고, 답하는 중이면 안 보냄, `find_input`→`type_and_send`, 클립보드 되돌림, 쓰던 창(현황판)으로 `keep_foreground`. 결과는 현황판 결과 줄·`automation.log`(글 길이만). 3초마다 다시 그려도 쓰던 글·커서 유지(drafts, 초점 되살림), 글칸을 눌러도 카드가 접히지 않음. CLI `dashboard.py reply`.
+  - **막힘**: `repo_blocked(줄)` — 작업자 마지막 일지에 `막힘`(WORKER_GUIDE 낱말, `막힘 풀림`·`막힘 해결` 은 아님) → 카드 `🚧 일지 막힘 — 까닭`(빨강), '내가 할 일' `🚧 …`, 끝남·빈 창이면 ❓ 칸으로, `recommend_action` 은 'look'(계속을 보내도 못 풂 — 추천 실행에서 빠짐).
+  - **명령 대기함**(`command_queue.py`): 마지막 Claude 답에서 `python|py <파일>.py 인자…` (화면 글이 줄바꿈 없이 이어 읽혀 낱말 단위 — 인자는 `[A-Za-z0-9_./\:@,+=-]` 만, 한글·`Copy` 등에서 끝, 최대 5개). 허용 = **그 그룹 `group_repos` 저장소(이 PC 의 git 폴더) 안의 .py**(상대 경로, `..`·절대 경로·숨은 폴더 안 됨). [실행…] → 매니저가 지금 답에 아직 있는 명령인지·허용인지 다시 보고 확인 창(스크립트에 `--dry-run` 글이 있으면 '붙여 먼저'가 기본) → 셸 없이 매니저 파이썬으로 저장소 폴더에서 5분 제한(스레드, 화면 안 멈춤) → 결과 창 [대화에 붙여 보내기](출력 끝 3000자, 답 보내기와 같은 길). `automation.log` 에 명령·종료 코드·출력 길이만.
+- **망설인 것**: ① 명령 허용 목록을 invest-sheet `scripts/*.py` 로 못 박을지 → 그룹마다 이미 연결하는 저장소를 기준으로(투자 그룹에 invest-sheet 를 연결하면 그대로 됨, 다른 그룹도 씀). ② 따옴표 인자(`"삼성전자"`)는 못 잡음 — 화면 글에서 따옴표 끝을 믿을 수 없어 안 받음. ③ 무인 반복 없음 원칙(ISSUE-013) 그대로 — 답·명령 모두 사람이 누를 때만.
+- **시험**: `test_command_queue.py`(이어 붙은 글에서 고르기·셸 기호·저장소 밖·숨은 폴더·실제 실행·결과 글), `test_dashboard.py::test_reply_and_run_cmd_actions_are_checked`, `test_chrome_profiles_ui.py::test_dashboard_reply_blocked_commands_and_excluded_profile`(막힘 카드·할 일·추천, 명령 ok/안 됨, 답 보냄·다른 대화면 안 보냄, 없는 명령은 확인 창도 안 띄움, 제외 계정 고르기), 페이지 `node --check`. 기존 `test_dashboard_state_cards_todo_and_actions` 가 실제 키보드 입력에 따라 실패하던 것 고정(`user_idle_seconds`). 원래부터 실패하던 4개(날짜·입력·설정 경로 의존 — 원래 판에서도 실패)는 그대로. **실제 창 확인은 매니저 다시 켠 뒤 교사**: 제외 계정 창에 현황판 탭이 뜨는지, 카드 답이 그 대화에 들어가는지, 명령 줄이 실제 답에서 잡히는지.
+- **관련 파일**: `chrome_profiles.py`(open_dashboard·dashboard_profile·repo_blocked·recommend_action·dashboard_card·group_repo·card_commands·reply_from_dashboard·run_command_from_dashboard·handle_dashboard_actions), `dashboard.py`(reply·run_cmd 액션·답 칸·명령 줄·막힘 줄·CLI reply), `command_queue.py`.
+
 ### ISSUE-053: 소진으로 다시 연 창은 모두 '계속'·'다시 시도' 단추 누르기 (2026-12-03, 교사 요청)
 - **요청(말 그대로)**: "소진으로 연것 이어서하면 계속이나 다시시도 같은 것을 눌러주면 좋겠네"
 - **전에는(ISSUE-039·052)**: 다시 열고 이어 가기는 닫을 때 `중단됨` 인 계정만 — `run_group_mode("continue")`(단추, 없으면 '계속' 말). 질문·끝남·모름으로 닫힌 것은 대화만 열고 그대로 둬서, 토큰이 끝나며 남은 '다시 시도' 단추가 있어도 안 눌렀음.
@@ -253,7 +289,7 @@
 - **관련 파일**: `chrome_profiles.py`, `SKILL.md`
 
 ### ISSUE-013: 오케스트레이션 1단계 — 작업자 이름표·저장소 현황 (2026-11-29, 교사 요청)
-- **상태**: 🔵 진행 중 — 1·2단계 됨. 다음: ③ 답 필요·막힘 모아 한 화면에서 읽고 답 보내기.
+- **상태**: 🔵 진행 중 — 1·2·3단계 됨(③ 현황판에서 답 필요·막힘을 보고 카드에서 답 보내기 — ISSUE-054). 남은 것: 실제 창 확인.
 - **2단계(2026-11-30)**: recommend_action(창) = 화면 상태 + 작업자 일지(DONE_WORDS·12시간) → continue/new/look/wait. 트리 작업자 칸 끝 화살표, 그룹은 개수. run_recommended = 계획 한 번 확인 → run_group_mode(quiet=True) 로 continue·new 묶음 실행(다른 세션이 만든 일괄 진행을 그대로 씀, quiet 만 더함). 시험 test_worker_tags.py::test_recommend_actions.
 - **원칙**: 매니저는 교사가 보고 누르는 관제판. 사람 없이 타이머로 메시지를 계속 보내는 무인 반복은 넣지 않는다(claude.ai 이용 약관의 자동 접속 금지·계정 정지 위험) — 무인 반복은 Claude Code·API 쪽.
 - **한 것**: 칸은 논리 번호 6(WORKER_COL, 코덱스·안티그래비티 칸 번호 안 바꿈)·화면 위치만 '창' 뒤(header.moveSection). 이름 = 지침 첫 줄 [이름]: 프로젝트 페이지 글의 '지침' 줄 다음 줄(20초 읽기), 지침 바꾸기 1단계, '작업자 이름 읽어 오기'(reach_project→지침 열어 첫 줄→취소→go_back), 직접 입력. config 의 worker_names{sid: 이름}. 저장소 = RepoStatusReader 스레드가 work_status.py --md(약 40초) → '작업자 일지 마지막 줄' 파싱, 10분마다. 시험 test_worker_tags.py.
@@ -303,7 +339,8 @@
 ### ISSUE-030: 오케스트레이션 다음 단계 — 현황판·명령 대기함·디스코드 (2026-12-01, 교사와 정한 계획)
 - **상태**: 📌 백로그 — 순서: ① 현황판 → ② 명령 대기함 → ③ 디스코드. 원칙은 ISSUE-013(사람이 보고 누르는 관제판, 무인 반복 없음).
 - **① 첫 판 됨(2026-12-01, 교사 선택: 보기 + 간단 단추)**: 자동화 ▾ `현황판 열기` → `dashboard.py` 가 127.0.0.1 에만 작은 서버를 띄우고 기본 브라우저로 연다(포트 8765, 중앙 .env `UTIL_CHROME_PROFILES__DASHBOARD_PORT` 로 바꿈, 쓰는 중이면 빈 포트). 켤 때마다 새 열쇠(token)가 주소에 붙고, 열쇠·Host·Origin 이 맞지 않으면 거절. 매니저가 2초마다 `dashboard_state()`(그룹별 카드: 상태·마지막 답 200자·⏸·저장소 일지·추천 행동 / 맨 위 내가 할 일: ❓ 질문, 30분 안에 풀리는 ⏸, 다시 쓸 수 있게 된 계정)를 넘기고, 페이지는 3초마다 받아 그림. 단추: [창 앞으로]·[열기]·[추천 실행](매니저 창에서 한 번 더 확인 — `run_recommended`). 서버는 단추를 대기열에만 넣고 매니저가 화면 스레드에서 처리(`handle_dashboard_actions`). 시험 `test_dashboard.py`, `test_dashboard_state_cards_todo_and_actions`.
-- **① 다음 판**: 카드에서 바로 답 보내기, '막힘' 표시(일지 기준), 실제 Chrome 화면에서 보기 다듬기.
+- **① 다음 판(2026-12-03 됨 — ISSUE-054)**: 카드에서 바로 답 보내기, '막힘' 표시(일지 기준), 🚫 제외 계정 창으로 열기. 남은 것: 실제 Chrome 화면에서 보기 다듬기.
+- **② 명령 대기함 첫 판(2026-12-03 — ISSUE-054)**: 그룹 저장소 안 .py 만, 확인 뒤 실행, 결과 붙여 보내기. 남은 것: 실사용(투자시트 그룹에 invest-sheet 연결) 뒤 다듬기.
 - **① 현황판(새 탭 전체 화면)**: 매니저가 이 PC 안에서만 열리는 작은 웹 페이지(http://localhost:포트, 밖으로 안 나감)를 띄워 Chrome 탭 하나에 전체 화면. 그룹별 칸에 작업자 카드(상태·마지막 답 요약·저장소 일지·⏸ 시각), 맨 위 '내가 할 일'(❓ 질문 → 카드에서 바로 답 보내기, 막힘, 실행 대기 명령, 곧 풀리는 ⏸ → 이어서), 추천 행동 실행 단추. 데이터는 매니저가 이미 가진 것(replies·repo_status·pauses·worker_names)을 JSON 으로 내주고 페이지가 몇 초마다 받아 그림.
 - **② 명령 대기함(투자시트 그룹부터)**: 답글에서 코드 블록·'실행해 주세요' 명령을 골라 대기함 → 교사가 확인하고 [실행] → PC 에서 돌리고 출력(앞부분·오류)을 그 대화에 붙여 보냄. 자동 바로 실행은 안 함(웹 글을 그대로 실행하면 끼어든 명령 위험): 허용 목록(예: invest-sheet 저장소 scripts/*.py), 실행 전 클릭, dry-run 이 있으면 먼저. 허용 목록은 invest-sheet 저장소(`Documents\GitHub\invest-sheet`) 스크립트를 보고 정한다. 다른 길: PC 명령이 필요한 일은 웹 작업자 대신 Claude Code 에 맡기기.
 - **③ 디스코드**: 알림은 웹후크(답 끝남·질문·승인 대기·⏸ 풀림), 명령 받기는 PC 의 봇이 교사 계정 메시지만(`!이어서 투자`, `!새로 홈페이지`, `!답 163 …`, `!실행 3`) — 정해 둔 매니저 동작만, 채팅 글을 PC 명령으로 실행하지 않음. util-discord-memo 스킬의 봇 연결 재사용. 비밀값(봇 토큰·웹후크)은 중앙 .env.

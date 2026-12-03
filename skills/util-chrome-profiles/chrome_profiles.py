@@ -38,6 +38,7 @@ import config_merge  # noqa: E402
 import dashboard  # noqa: E402
 import task_board  # noqa: E402
 import item_links  # noqa: E402
+import command_queue  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
 
 import win32api  # noqa: E402
@@ -602,7 +603,7 @@ def read_messages(hwnd: int) -> dict | None:
         return None
     found = doc.FindAll(4, client.CreatePropertyCondition(auto.PropertyId.AriaRoleProperty, "article"))
     text_cond = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.TextControl)
-    messages, has_streaming_article = [], False
+    messages, has_streaming_article, stream_sig = [], False, ""
     for i in range(found.Length if found else 0):
         article = found.GetElement(i)
         if (article.CurrentName or "") in STREAMING_NAMES:
@@ -611,6 +612,14 @@ def read_messages(hwnd: int) -> dict | None:
                     has_streaming_article = True
             except Exception:
                 has_streaming_article = True
+            try:   # 쓰는 중인 답의 글 길이·끝 — 오래 그대로면 먹통(ISSUE-055)
+                pieces = article.FindAll(4, client.CreatePropertyCondition(
+                    auto.PropertyId.ControlTypeProperty, auto.ControlType.TextControl))
+                body = " ".join(" ".join((pieces.GetElement(j).CurrentName or "").split())
+                                for j in range(pieces.Length if pieces else 0))
+                stream_sig = f"{len(body)}:{body[-60:]}"
+            except Exception:
+                pass
             continue
         pieces = article.FindAll(4, text_cond)
         raw: list[str] = []
@@ -644,7 +653,7 @@ def read_messages(hwnd: int) -> dict | None:
     has_stop_button = _has_visible_button(doc, auto, client, STOP_NAMES)
     has_send_button = False if has_stop_button else _has_visible_button(doc, auto, client, SEND_NAMES)
     streaming = detect_streaming(has_streaming_article, has_stop_button, has_send_button)
-    return {"messages": messages, "streaming": streaming}
+    return {"messages": messages, "streaming": streaming, "stream_sig": stream_sig}
 
 
 def reply_status(info: dict | None, paused: bool = False) -> str:
@@ -686,11 +695,14 @@ SPENT_NOTE = {"interrupted": "작업 중 멈춤", "asking": "질문으로 끝남
 KIND_ORDER = ("stopped", "ask", "done")   # 현황판 '작업 상태' 세 칸(ISSUE-050): 토큰 끝나 멈춤 · 내 답 필요 · 끝남
 
 
+STALL_MIN = 10   # 답하는 중·보낸 뒤 대기인데 화면이 이만큼(분) 그대로면 먹통으로 봄(ISSUE-055)
+
+
 def work_kind(open_: bool, status: str, chat: dict | None, pause_until: datetime | None,
-              closed: str | None, now_dt: datetime, returned: bool = False) -> tuple[str, str]:
+              closed: str | None, now_dt: datetime, returned: bool = False, still_min: int = 0) -> tuple[str, str]:
     """카드 하나를 현황판 칸으로: ('stopped'|'ask'|'done'|'run'|'idle', 짧은 설명).
     pause_until 은 진짜 일시 중지(⚠ 경고 아님)의 풀리는 시각, closed 는 닫을 때 상태(close_state 값, 열려 있으면 None),
-    returned 는 일시 중지가 풀렸는데 아직 이어서 시키지 않은 계정."""
+    returned 는 일시 중지가 풀렸는데 아직 이어서 시키지 않은 계정, still_min 은 화면이 그대로인 분."""
     interrupted = close_state(chat) == "interrupted" if open_ else closed == "interrupted"
     if not open_ and closed:   # 일시 중지 일괄 닫기로 닫은 계정 = 소진(ISSUE-052): 풀리기 전·후 모두 이 칸
         when = (f"{pause_until:%H:%M} 풀림" if pause_until and pause_until > now_dt else "풀림 — 열고 이어서")
@@ -702,6 +714,8 @@ def work_kind(open_: bool, status: str, chat: dict | None, pause_until: datetime
         return "stopped", "풀림 — 내 메시지에 답이 없어요, 이어서 시킬 수 있어요"
     if not open_:
         return "idle", ""
+    if status in ("답하는 중", "보낸 뒤 대기") and still_min >= STALL_MIN:   # 토큰 아님 — 명령 실행·세션 재개에서 멈춤 등
+        return "stopped", f"{still_min}분째 그대로 — 토큰 아님, 응답이 멈춘 듯('응답 중지' 뒤 다시 보내기)"
     if status == "내 답 필요":
         return "ask", "질문으로 끝남"
     if status == "끝남":
@@ -2299,6 +2313,16 @@ REC_LABEL = {"continue": "이어서", "new": "새로", "look": "판단", "wait":
 DONE_WORDS = ("PR 올림", "그만둠", "합쳐짐")   # 일 하나가 끝났다는 일지 → 새 채팅으로 다음 일
 
 
+def repo_blocked(line: str) -> str:
+    """작업자 마지막 일지 줄이 '막힘'(WORKER_GUIDE: 막히면 일지에 `막힘 — 무엇이, 해 본 것, 필요한 것`)이면
+    그 까닭(앞 날짜·번호 뗀 120자), 아니면 ''. '막힘 풀림'처럼 푼 줄은 아님. 막힘은 이어받지 않으니 시각 제한 없음."""
+    m = re.search(r"막힘(?!\s*(?:풀|해결))", line or "")
+    if not m:
+        return ""
+    why = line[m.end():].lstrip(" —-:·")
+    return " ".join(why.split())[:120] or "까닭 안 적음"
+
+
 class RepoStatusReader(QObject):
     """work_status.py 를 다른 스레드에서 돌려 작업자별 마지막 일지를 알려 준다(인터넷으로 받지는 않음 — 지금 폴더 기준)."""
     done = Signal(object)
@@ -3745,6 +3769,7 @@ class Manager(QMainWindow):
         self.title_suggestions: dict[int, dict] = {}   # hwnd → {"title"|"error"|"busy"} (Gemini 요약 제목 제안, 메모리에만)
         self.pending_continue: dict[str, float] = {}   # 다시 열면 '계속'·'다시 시도'를 누를 프로필 키 → 기한(ISSUE-039·053)
         self.pending_send: set[str] = set()   # 그중 중단됐던 것 — 단추가 없으면 '② 계속' 말까지 보냄
+        self.pending_woken: set[str] = set()   # 못 읽어 앞으로 가져와 깨운 계정(ISSUE-056, 한 번만)
         self.recent_chats: dict[str, list[dict]] = {}   # 프로필 키 → 대화 목록 위쪽 [{title,url,unread}] (ISSUE-049, 메모리에만)
         self.pending_assign: dict[int, dict] = {}   # 맡기기(ISSUE-048): hwnd → {item, group, title, until, url, renamed, tries}
         self.pause_path = usage_pause.store_path()
@@ -5539,6 +5564,8 @@ class Manager(QMainWindow):
             if now > deadline:
                 self.pending_continue.pop(key, None)
                 self.pending_send.discard(key)
+                self.pending_woken.discard(key)
+                automation_log("소진으로 연 창 이어서 못 함", [f"{self.work_label(key)} — 기한 지남(창이 안 뜨거나 대화를 못 읽음)"])
                 self.notify(f"▶ {self.work_label(key)}", "다시 연 창이 안 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
         self.check_restore_bubbles(now)
         if self.dashboard and self.dashboard.running:
@@ -6202,7 +6229,11 @@ class Manager(QMainWindow):
             diag_log.record_event("reply_status_change", component="reply_monitor",
                                   previous_state=reply_state_code(before), reply_state=reply_state_code(status),
                                   message_count=len(chat["messages"]), streaming=bool(chat["streaming"]))
-        self.replies[hwnd] = {"chat": chat, "status": status, "last_text": last, "seen": time.time(), "sleeping": False}
+        now = time.time()
+        sig = (len(chat["messages"]), last, chat.get("stream_sig", ""), status)
+        still_since = prev_dict.get("still_since", now) if prev_dict.get("sig") == sig else now   # 화면이 그대로인 때부터
+        self.replies[hwnd] = {"chat": chat, "status": status, "last_text": last, "seen": now, "sleeping": False,
+                              "sig": sig, "still_since": still_since}
         self.remember_claude(hwnd)
         finished_now = before == "답하는 중" and status in ("끝남", "내 답 필요")
         new_answer = (before is not None and last and last != before_text
@@ -6604,10 +6635,12 @@ class Manager(QMainWindow):
             return "wait", status
         if status == "내 답 필요":
             return "look", "질문으로 끝남 — 직접 보거나 '③ 추천대로'"
-        if status == "메시지 없음":
-            return "new", "열린 대화가 없음"
         name = self.worker_name(key)
         line = self.repo_status.get(name, "") if name else ""
+        if repo_blocked(line):   # 일지에 막힘 — '계속'을 보내도 못 풂, 교사가 볼 일
+            return "look", f"일지 막힘 — {repo_blocked(line)[:40]}"
+        if status == "메시지 없음":
+            return "new", "열린 대화가 없음"
         if line and any(w in line for w in DONE_WORDS) and repo_recent(line):
             return "new", f"일지 '{short_repo(line)}' — 일 하나 끝남, 새 채팅으로 다음 일"
         return "continue", "끝나고 기다리는 중"
@@ -6635,9 +6668,26 @@ class Manager(QMainWindow):
         self.dashboard.set_state(self.dashboard_state())
         self.dashboard.set_chats(self.dashboard_chats())
         self._dashboard_at = time.time()
-        import webbrowser
-        webbrowser.open(self.dashboard.url)
-        self.statusBar().showMessage(f"현황판을 열었습니다: {self.dashboard.url.split('?')[0]} (F11 = 전체 화면)", 10000)
+        key = self.dashboard_profile()
+        if key:   # '🚫 제외' 계정 창에 새 탭으로(창이 없으면 새 창) — Claude 창 읽기·탭 앞에 두기와 안 엉킴
+            self.launch_queue.append((key, self.dashboard.url, False))
+            if len(self.launch_queue) == 1:
+                self.launch_next()
+            where = f" — {self.profiles.get(key, key).partition(' (')[0]} 프로필"
+        else:
+            import webbrowser
+            webbrowser.open(self.dashboard.url)
+            where = " — 기본 브라우저(🚫 제외 계정이 없음)"
+        self.statusBar().showMessage(f"현황판을 열었습니다: {self.dashboard.url.split('?')[0]}{where} (F11 = 전체 화면)", 10000)
+
+    def dashboard_profile(self) -> str | None:
+        """현황판을 띄울 프로필: 작업 상태가 '🚫 제외'(클로드 스캔·자동화 제외)인 계정 — 창이 열린 것 먼저, 그다음 트리 순서.
+        Claude 일 창에 띄우면 탭 앞에 두기·20초 읽기와 엉키므로 Claude 를 안 쓰는 계정을 쓴다(교사 요청 2026-12-03)."""
+        keys = [item.data(0, ROLE) for item in self.profile_items()]
+        keys = [k for k in keys if k and k in self.profile_info and not self.is_memo(k) and self.is_claude_excluded(k)
+                and self.profile_info[k].get("exe")]
+        open_keys = {st["key"] for st in self.windows.values()}
+        return next((k for k in keys if k in open_keys), keys[0] if keys else None)
 
     def dashboard_state(self) -> dict:
         """현황판에 보낼 내용: 그룹별 카드 + 맨 위 '내가 할 일'. 매니저가 이미 가진 정보만 쓴다."""
@@ -6697,24 +6747,35 @@ class Manager(QMainWindow):
             title = win_title(hwnd)
             chat_title = chat_title_from_window(title) if is_claude_title(title) else ""
         if status == "내 답 필요":
-            todo.append({"text": f"❓ {who}: 질문으로 끝남 — 답이 필요해요", "key": key, "hwnd": hwnd})
+            todo.append({"text": f"❓ {who}: 질문으로 끝남 — 답이 필요해요(카드에서 바로 답 보내기)", "key": key, "hwnd": hwnd})
+        blocked = repo_blocked(line)
+        if blocked:
+            todo.append({"text": f"🚧 {who}: 일지 막힘 — {blocked[:80]}", "key": key, "hwnd": hwnd})
         resume = self.pause_of(key)
         if resume and self.is_hard_pause(key) and 0 <= (resume - now_dt).total_seconds() <= 30 * 60:
             todo.append({"text": f"⏸ {who}: {resume:%H:%M} 에 풀림 → 그때 이어서", "key": key, "hwnd": hwnd})
         sid = self.sid(key)
         closed = self.closed_state(key) if not hwnds else None
-        still_paused = bool(resume and resume > now_dt)
+        still_paused = bool(resume and resume > now_dt) or bool(closed and self.spent_waiting(key, now_dt))
         can_resume = bool(closed and not still_paused)   # 소진으로 닫았다가 풀림(ISSUE-052) — 할 일은 모아서 한 줄
         if can_resume:
             pass
         elif sid in self.cfg.get("returned_pauses", {}) and sid not in self.cfg.get("returned_handled", []):
             todo.append({"text": f"▶ {who}: 다시 쓸 수 있어요(일괄 열기로 이어서)", "key": key, "hwnd": hwnd})
         hard = resume if (resume and self.is_hard_pause(key)) else None
+        if closed and not hard:   # 일시 중지 기록이 없어도 닫을 때 적어 둔 풀리는 시각이 남았으면 그 시각(ISSUE-057)
+            hard = self.spent_waiting(key, now_dt)
         returned = sid in self.cfg.get("returned_pauses", {}) and sid not in self.cfg.get("returned_handled", [])
         kind, kind_note = work_kind(bool(hwnds), status, (reply or {}).get("chat"), hard,
-                                    closed["state"] if closed else None, now_dt, returned)
+                                    closed["state"] if closed else None, now_dt, returned,
+                                    int((time.time() - (reply or {}).get("still_since", time.time())) // 60))
+        if blocked and kind in ("done", "idle"):   # 막힘은 교사가 풀 일 → ❓ 칸
+            kind, kind_note = "ask", "🚧 일지 막힘"
+        chat_url = self.windows[hwnd].get("chat_url") or "" if hwnd else ""
         return {
-            "kind": kind, "kind_note": kind_note,
+            "kind": kind, "kind_note": kind_note, "blocked": blocked,
+            "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중",
+            "commands": self.card_commands(hwnd, reply) if hwnd else [],
             "key": key, "hwnd": hwnd, "open": bool(hwnds), "name": name, "worker": worker,
             "chat_title": chat_title, "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
             "recents": [{**r, "current": bool(hwnd) and r["url"] == self.windows[hwnd].get("chat_url")}
@@ -6728,6 +6789,108 @@ class Manager(QMainWindow):
             "repo": short_repo(line) if line else "", "rec": rec[0],
             "rec_label": REC_LABEL.get(rec[0], ""), "rec_reason": rec[1],
         }
+
+    def group_repo(self, key: str) -> Path | None:
+        """프로필 그룹에 연결한 저장소(이 PC 의 폴더). 구글 문서 작업표·연결 없음이면 None."""
+        text = self.cfg.get("group_repos", {}).get(self.group_of_key(key) or "", "")
+        if not text or task_board.gdoc_id(text):
+            return None
+        return group_repo_path(text)
+
+    def card_commands(self, hwnd: int, reply: dict | None) -> list[dict]:
+        """명령 대기함(ISSUE-030 ②): 그 창 마지막 Claude 답의 `python x.py …` 와 실행 가능 여부."""
+        says = [m for m in ((reply or {}).get("chat") or {}).get("messages", []) if m.get("who") == "Claude"]
+        cmds = command_queue.extract_commands(str(says[-1].get("text", ""))) if says else []
+        if not cmds:
+            return []
+        repo = self.group_repo(self.windows[hwnd]["key"]) if hwnd in self.windows else None
+        out = []
+        for cmd in cmds:
+            argv, why = command_queue.check_command(cmd, repo)
+            out.append({"cmd": cmd, "ok": bool(argv), "why": why})
+        return out
+
+    def reply_from_dashboard(self, hwnd: int, text: str, url: str) -> None:
+        """현황판 카드에서 쓴 답을 그 대화에 보낸다(ISSUE-030 ①·ISSUE-013 ③). 쓸 때 보던 대화(url)와 지금 대화가
+        다르거나 답하는 중이면 보내지 않는다. 창이 잠깐 앞으로 왔다가 쓰던 창(현황판)으로 돌아간다."""
+        label = self.label(hwnd)
+
+        def go():
+            if extract_chat_url(page_url(hwnd) or "") != url:
+                return False, "그 창이 다른 대화로 바뀜 — 현황판을 새로 보고 다시"
+            dismiss_popups(hwnd)
+            if is_streaming(hwnd):
+                return False, "답하는 중"
+            if win32gui.GetForegroundWindow() != hwnd and not activate(hwnd):
+                return False, "창을 앞으로 가져오지 못함"
+            hit = find_input(hwnd)
+            if not hit or not type_and_send(hwnd, hit[0], text):
+                return False, "입력칸에 못 넣음"
+            return True, ""
+        previous = win32gui.GetForegroundWindow()
+        old_clip = get_clipboard()
+        try:
+            ok, err = run_in_claude_tab(hwnd, go)
+        except Exception as exc:   # 화면 자동화 실패는 결과 줄로만
+            ok, err = False, type(exc).__name__
+        finally:
+            time.sleep(0.2)
+            if old_clip is not None:
+                set_clipboard(old_clip)
+            keep_foreground(previous)
+        automation_log("현황판 답 보내기", [f"{'성공' if ok else '실패'} {label} — {len(text)}자" + (f" ({err})" if err else "")])
+        self.dashboard_note(hwnd, f"✉ {label}: " + ("답을 보냈습니다" if ok else f"보내지 못했습니다 — {err}"))
+
+    def run_command_from_dashboard(self, hwnd: int, cmd: str) -> None:
+        """명령 대기함 [실행]: 그 창 지금 답에 아직 있는 명령인지·허용 목록인지 다시 보고, 매니저 창에서 확인 → 실행 →
+        결과를 보여 주고 '대화에 붙여 보내기'를 고르면 그 대화로 보낸다. 자동 실행 없음."""
+        st = self.windows.get(hwnd)
+        if not st:
+            return self.dashboard_note(hwnd, "🧰 그 창이 지금 목록에 없습니다")
+        label = self.label(hwnd)
+        if cmd not in [c["cmd"] for c in self.card_commands(hwnd, self.replies.get(hwnd))]:
+            return self.dashboard_note(hwnd, f"🧰 {label}: 그 명령이 지금 답에 없습니다(답이 바뀜)")
+        repo = self.group_repo(st["key"])
+        argv, why = command_queue.check_command(cmd, repo)
+        if not argv:
+            return self.dashboard_note(hwnd, f"🧰 {label}: 실행 안 함 — {why}")
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        box = QMessageBox(self)
+        box.setWindowTitle("명령 대기함 — 실행할까요?")
+        box.setText(f"{label} 의 Claude 답에 있던 명령입니다.\n\n저장소: {repo}\n$ {cmd}\n\n"
+                    "PC 에서 실제로 실행됩니다(셸 없이, 5분 제한). 내용을 확인하고 누르세요.")
+        dry = box.addButton("--dry-run 붙여 먼저", QMessageBox.ButtonRole.AcceptRole) if command_queue.has_dry_run(argv) else None
+        run = box.addButton("그대로 실행", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(dry or run)
+        box.exec()
+        if box.clickedButton() not in (dry, run) or box.clickedButton() is None:
+            return self.dashboard_note(hwnd, f"🧰 {label}: 실행 취소")
+        if box.clickedButton() is dry:
+            argv, cmd = argv + ["--dry-run"], cmd + " --dry-run"
+        progress = self.progress(f"🧰 실행 중: {cmd[:80]}", 1)
+        result: dict = {}
+        worker = threading.Thread(target=lambda: result.update(zip(("code", "out"), command_queue.run_command(argv, repo))),
+                                  daemon=True)
+        worker.start()
+        while worker.is_alive():   # 화면이 멈추지 않게(멈추기는 못 함 — 5분이면 끝남)
+            QApplication.processEvents()
+            worker.join(0.1)
+        progress.close()
+        code, out = result.get("code"), result.get("out", "")
+        automation_log("명령 대기함", [f"{label} $ {cmd} → {'시간 초과' if code is None else code} ({len(out)}자)"])
+        msg = command_queue.result_message(cmd, code, out)
+        show = QMessageBox(self)
+        show.setWindowTitle("명령 대기함 — 결과")
+        show.setText(f"$ {cmd}\n{'시간 초과' if code is None else f'종료 코드 {code}'}\n\n" + out.strip()[-1500:])
+        send = show.addButton("대화에 붙여 보내기", QMessageBox.ButtonRole.AcceptRole) if st.get("chat_url") else None
+        show.addButton("닫기", QMessageBox.ButtonRole.RejectRole)
+        show.exec()
+        self.dashboard_note(hwnd, f"🧰 {label}: {cmd[:60]} → {'시간 초과' if code is None else f'종료 {code}'}")
+        if send and show.clickedButton() is send:
+            self.reply_from_dashboard(hwnd, msg, st["chat_url"])
 
     def handle_dashboard_actions(self) -> None:
         """현황판 단추(서버 스레드가 대기열에 넣은 것)를 화면 스레드에서 처리."""
@@ -6753,8 +6916,8 @@ class Manager(QMainWindow):
             elif action in ("rename", "enter", "goto"):
                 self.dashboard_note(hwnd, f"{action}: 그 창이 지금 목록에 없습니다(닫혔거나 번호가 바뀜)")
             elif action == "resume" and key in self.profile_info and not self.is_memo(key):
-                if self.pause_of(key) and self.pause_of(key) > datetime.now():
-                    self.notify(f"⏸ {self.work_label(key)}", "아직 일시 중지가 안 풀려 열지 않았습니다.")
+                if self.spent_waiting(key):
+                    self.notify(f"⏸ {self.work_label(key)}", f"아직 대기시간이 안 돌아와({self.spent_waiting(key):%H:%M} 풀림) 열지 않았습니다.")
                 else:
                     url = (self.closed_state(key) or {}).get("url") or self.cfg["last_chat_urls"].get(self.sid(key), "")
                     self.resume_accounts([(key, url or DEFAULT_GOTO_URL)], continue_interrupted=True)
@@ -6763,6 +6926,13 @@ class Manager(QMainWindow):
                 n = self.resume_spent(confirm=False)
                 self.dashboard_note(0, f"▶ 소진으로 닫은 {n}개를 열고 이어서 — 창이 차례로 뜹니다" if n else "▶ 풀린 소진 계정이 없습니다")
                 self._dashboard_at = 0.0
+            elif action == "reply" and hwnd in self.windows and req.get("text") and req.get("url"):
+                self.dashboard_note(hwnd, f"✉ {self.label(hwnd)}: 답 보내기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작", done=False)
+                self.when_idle(hwnd, lambda h=hwnd, t=req["text"], u=req["url"]: self.reply_from_dashboard(h, t, u))
+            elif action == "run_cmd" and req.get("cmd"):
+                QTimer.singleShot(0, lambda h=hwnd, c=req["cmd"]: self.run_command_from_dashboard(h, c))
+            elif action in ("reply", "run_cmd"):
+                self.dashboard_note(hwnd, f"{action}: 그 창이 지금 목록에 없습니다(닫혔거나 번호가 바뀜)")
             elif action == "suggest" and hwnd in self.windows:
                 self.request_title_suggestion(hwnd)
                 self._dashboard_at = 0.0
@@ -7235,14 +7405,25 @@ class Manager(QMainWindow):
             record = self.closed_state(key)
             if not record or sid in seen or self.is_memo(key) or key in open_keys:
                 continue
-            resume = self.pause_of(key)
-            if resume and resume > now_dt:
+            if self.spent_waiting(key, now_dt):   # 대기시간이 돌아온 것만(교사 2026-12-04)
                 continue
             seen.add(sid)
             url = record.get("url") or self.cfg["last_chat_urls"].get(sid, "") or DEFAULT_GOTO_URL
             out.append((key, url, record))
         out.sort(key=lambda t: CLOSE_STATE_ORDER.index(t[2]["state"]))
         return out
+
+    def spent_waiting(self, key: str, now_dt: datetime | None = None) -> datetime | None:
+        """소진 계정이 아직 기다리는 중이면 풀리는 시각. 지금 일시 중지 기록(pauses.json)과 닫을 때 적어 둔 풀리는 시각
+        (closed_states.resume) 중 늦은 것 — 한쪽 기록이 지워지거나 다른 PC 와 엇갈려도 대기 중인 계정을 열지 않게."""
+        now_dt = now_dt or datetime.now()
+        times = [self.pause_of(key)]
+        try:
+            times.append(datetime.fromisoformat(str((self.closed_state(key) or {}).get("resume") or "")))
+        except ValueError:
+            pass
+        later = max((t for t in times if t), default=None)
+        return later if later and later > now_dt else None
 
     def resume_spent(self, confirm: bool = True) -> int:
         """소진으로 닫았다가 풀린 계정을 한꺼번에 연다 — 뜨면 '계속'·'다시 시도' 단추를 누르고, 중단됐던 것은 단추가 없으면 '계속' 말을 한 번."""
@@ -7309,15 +7490,18 @@ class Manager(QMainWindow):
             record = self.closed_state(key)
             self.launch_queue.append((key, (record or {}).get("url") or url, True))
             if continue_interrupted and record:
-                self.pending_continue[key] = time.time() + 180   # 3분 안에 창이 안 뜨면 포기
+                self.pending_continue[key] = time.time() + 300   # 5분 안에 창이 안 뜨면 포기(가려진 창 깨우기 시간 포함)
+                self.pending_woken.discard(key)
                 if record["state"] == "interrupted":
                     self.pending_send.add(key)
             self.cfg.get("closed_states", {}).pop(self.sid(key), None)
         self.save()
         self.launch_next()
 
-    def check_pending_continue(self, hwnd: int) -> None:
-        """다시 연 창에서 대화를 읽었으면(20초 읽기) 중단됐던 작업을 이어 시킨다 — 계정마다 한 번만."""
+    def check_pending_continue(self, hwnd: int, now: bool = False) -> None:
+        """다시 연 창에서 대화를 읽었으면(20초 읽기) 중단됐던 작업을 이어 시킨다 — 계정마다 한 번만.
+        대화 주소는 잡혔는데 글을 못 읽으면(가려진 새 창은 Chrome 이 페이지를 안 그려 UIA 에 안 보임 — ISSUE-056)
+        손 안 쓸 때 그 창을 잠깐 앞으로 가져와 읽고 이어 간다(wake_and_continue)."""
         st = self.windows.get(hwnd) or {}
         key = st.get("key")
         deadline = self.pending_continue.get(key)
@@ -7326,15 +7510,52 @@ class Manager(QMainWindow):
         if time.time() > deadline:
             self.pending_continue.pop(key, None)
             self.pending_send.discard(key)
+            automation_log("소진으로 연 창 이어서 못 함", [f"{self.label(hwnd)} — 기한 지남(대화를 못 읽음)"])
             self.notify(f"▶ {self.work_label(key)}", "다시 연 창이 늦게 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
             return
         reply = self.replies.get(hwnd) or {}
+        if st.get("chat_url") and not reply.get("status") and key not in self.pending_woken:
+            self.pending_woken.add(key)   # 계정마다 한 번만 깨움
+            self.when_idle(hwnd, lambda h=hwnd: self.wake_and_continue(h))
+            return
         if not st.get("chat_url") or reply.get("status") in (None, "", "답하는 중"):
             return   # 아직 대화가 안 떴거나 읽기 전
         self.pending_continue.pop(key, None)
+        self.pending_woken.discard(key)
         send = key in self.pending_send or close_state(reply.get("chat")) == "interrupted"
         self.pending_send.discard(key)
-        QTimer.singleShot(0, lambda h=hwnd, s=send: self.continue_interrupted(h, send=s))
+        if now:   # 깨운 창이 앞에 있는 동안 바로(단추는 그려진 페이지에서만 보임)
+            self.continue_interrupted(hwnd, send=send)
+        else:
+            QTimer.singleShot(0, lambda h=hwnd, s=send: self.continue_interrupted(h, send=s))
+
+    def wake_and_continue(self, hwnd: int) -> None:
+        """가려져 못 읽는 다시 연 창: 잠깐 앞으로 → 페이지가 그려지면 읽기 → 이어 가기 → 쓰던 창을 다시 앞으로(ISSUE-056)."""
+        st = self.windows.get(hwnd)
+        if not st or st.get("key") not in self.pending_continue:
+            return
+        label = self.label(hwnd)
+        previous = win32gui.GetForegroundWindow()
+        chat, err = None, ""
+        try:
+            if activate(hwnd):
+                for _ in range(16):   # 그려지고 접근성 트리가 생기기까지 최대 8초
+                    time.sleep(0.5)
+                    QApplication.processEvents()
+                    chat = read_messages(hwnd)
+                    if chat is not None and (chat["messages"] or chat["streaming"]):
+                        break
+            else:
+                err = "창을 앞으로 못 가져옴"
+            if chat is not None:
+                self.update_reply(hwnd, chat)
+                self.check_pending_continue(hwnd, now=True)
+        except Exception as exc:   # 화면 자동화 실패는 로그로만
+            err = f"오류 {type(exc).__name__}"
+        finally:
+            keep_foreground(previous)
+        automation_log("소진으로 연 창 깨워 읽기", [f"{label} — " + (err or ("읽고 이어 감" if chat is not None
+                                                                            else "앞으로 가져와도 못 읽음"))])
 
     def continue_interrupted(self, hwnd: int, send: bool = True) -> None:
         """다시 연 창 이어 가기. send=False(질문·끝남으로 닫았던 것)면 말은 안 보내고 '계속'·'다시 시도' 단추만

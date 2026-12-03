@@ -1959,6 +1959,37 @@ def has_claude_tab(hwnd: int) -> bool:
         return False
 
 
+FRONT_AFTER = 60   # 초: 일 그룹 창에서 Claude 아닌 탭이 이만큼(창을 안 쓰는 동안) 앞에 있으면 Claude 탭을 앞으로(ISSUE-051)
+LOCAL_PAGE = re.compile(r"^(https?://)?(127\.0\.0\.1|localhost)(:\d+)?(/|$)", re.I)   # 현황판 등 이 PC 페이지는 안 바꿈(주소창은 http:// 를 뗌)
+
+
+def bring_claude_tab_front(hwnd: int) -> str | None:
+    """보이는 탭이 claude.ai 가 아니면 그 창의 첫 Claude 탭을 골라 **앞에 둔다(되돌리지 않음)**, 쓰던 창은 되돌린다.
+    골라서 claude.ai 가 보이면 그 탭 이름, 아니면 None."""
+    tabs = browser_tabs(hwnd)
+    tab = next((t for t in tabs if is_claude_title(t.get("name")) and not t.get("selected") and t.get("control")), None)
+    if not tab:
+        return None
+    previous = win32gui.GetForegroundWindow()
+    try:
+        tab["control"].GetSelectionItemPattern().Select()
+        time.sleep(0.4)
+    finally:
+        keep_foreground(previous)
+    return (tab.get("name") or "").strip() if "claude.ai" in (page_url(hwnd) or "") else None
+
+
+def front_due(since: dict[int, float], hwnd: int, url: str, page_kind: str, foreground: bool, now: float) -> bool:
+    """Claude 탭을 앞으로 할 때인지. since 는 '앞 탭이 Claude 가 아니고 창을 안 쓰기 시작한 때'를 창마다 기억(고침)."""
+    if page_kind != "other" or LOCAL_PAGE.match(url or ""):
+        since.pop(hwnd, None)
+        return False
+    if foreground:   # 쓰는 창은 그대로 — 손을 뗀 때부터 센다
+        since[hwnd] = now
+        return False
+    return now - since.setdefault(hwnd, now) >= FRONT_AFTER
+
+
 def keep_foreground(previous: int) -> None:
     """탭 Select·단추 Invoke 는 Chrome 이 그 창을 앞으로 가져온다(시험으로 확인) → 쓰던 창을 다시 앞으로."""
     try:
@@ -2349,6 +2380,8 @@ class TextScanner(QObject):
         self.skip_peek: set[int] = set()        # 이미 일시 중지 시각이 잡혀 백그라운드 탭 전환이 불필요한 창
         self.auto_click: list[str] = []          # 비어 있으면 끔
         self.last_click: dict[int, float] = {}   # hwnd → 마지막으로 누른 때
+        self.front_hwnds: set[int] = set()       # Claude 탭을 앞에 둘 창(일 그룹, ISSUE-051)
+        self.other_since: dict[int, float] = {}  # 창 → Claude 아닌 탭이 앞에 있고 창을 안 쓰기 시작한 때
 
     def start(self, hwnds: list[int]) -> None:
         if self.busy or not hwnds:
@@ -2372,6 +2405,21 @@ class TextScanner(QObject):
                         diag_log.record_event("active_page_read_error", component="text_scanner",
                                               phase="page_url", error_type=type(exc).__name__)
                     page_kind = "claude" if "claude.ai" in url.lower() else "other" if url else "unknown"
+                    fronted = None
+                    if (hwnd in self.front_hwnds and front_due(self.other_since, hwnd, url, page_kind,
+                                                               is_foreground_window(hwnd), time.time())
+                            and user_idle_seconds() >= TYPING_IDLE):
+                        try:
+                            fronted = bring_claude_tab_front(hwnd)
+                        except Exception as exc:
+                            diag_log.record_event("claude_tab_front_error", component="text_scanner",
+                                                  error_type=type(exc).__name__)
+                        diag_log.record_event("claude_tab_front", component="text_scanner",
+                                              result="moved" if fronted else "no_claude_tab")
+                        self.other_since.pop(hwnd, None)
+                        if fronted:
+                            url = page_url(hwnd) or ""
+                            page_kind = "claude"
                     try:
                         text = page_text(hwnd)
                     except Exception as exc:
@@ -2446,7 +2494,7 @@ class TextScanner(QObject):
                             diag_log.record_event("active_page_read_error", component="text_scanner",
                                                   phase="recents", error_type=type(exc).__name__)
                     out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url,
-                                 "recents": recents}
+                                 "recents": recents, "fronted": fronted}
         except Exception as exc:
             diag_log.record_event("scan_error", component="text_scanner", error_type=type(exc).__name__)
         finally:
@@ -3782,6 +3830,11 @@ class Manager(QMainWindow):
         self.peek_bg_box.setChecked(self.cfg.get("peek_bg_claude", False))
         self.peek_bg_box.setEnabled(True)
         self.peek_bg_box.toggled.connect(self.save)
+        self.front_box = QCheckBox("Claude 탭 앞에 두기")
+        self.front_box.setToolTip(f"일 그룹(미분류 아님) 창에서 Claude 아닌 탭이 {FRONT_AFTER}초 넘게 앞에 있고 그 창을 안 쓰면 "
+                                  "Claude 탭을 골라 앞에 둔다(되돌리지 않음) — 대화를 늘 읽을 수 있게. 현황판 탭·쓰는 창·치는 중엔 안 함")
+        self.front_box.setChecked(self.cfg.get("claude_tab_front", True))
+        self.front_box.toggled.connect(self.save)
         self.max_box = QCheckBox("작은 창은 최대화")
         self.max_box.setToolTip(f"프로필을 최대화로 열고, 자동화(일괄 입력·지침 바꾸기·대화 들어가기) 전에 폭 {SMALL_WINDOW_WIDTH} 미만인 창만 최대화한다 "
                                 "— 아주 작은 창은 페이지 모양이 달라 틀리기 쉬움. 바둑판으로 나눈 창은 그대로 둔다")
@@ -3848,6 +3901,7 @@ class Manager(QMainWindow):
         checks.addWidget(self.reply_box)
         checks.addWidget(self.reply_toast_box)
         checks.addWidget(self.peek_bg_box)
+        checks.addWidget(self.front_box)
         checks2 = QHBoxLayout()
         checks2.addWidget(self.max_box)
         checks2.addWidget(self.click_box)
@@ -4668,6 +4722,7 @@ class Manager(QMainWindow):
         spins = {"idle_sec": self.idle_spin, "timer_min": self.timer_spin, "work_alert_hours": self.work_spin}
         boxes = {"filter": self.filter_box, "pause_scan": self.pause_box, "reply_scan": self.reply_box,
                  "reply_toast": self.reply_toast_box, "peek_bg_claude": self.peek_bg_box, "maximize": self.max_box,
+                 "claude_tab_front": self.front_box,
                  "auto_click": self.click_box, "auto_unminimize": self.unminimize_box,
                  "keep_rendering": self.render_box, "startup_open_claude": self.startup_claude_box}
         self.building = True
@@ -4733,7 +4788,7 @@ class Manager(QMainWindow):
                         timer_min=self.timer_spin.value(), filter=self.filter_box.isChecked(),
                         work_alert_hours=self.work_spin.value(), pause_scan=self.pause_box.isChecked(),
                         reply_scan=self.reply_box.isChecked(), reply_toast=self.reply_toast_box.isChecked(),
-                        peek_bg_claude=self.peek_bg_box.isChecked(),
+                        peek_bg_claude=self.peek_bg_box.isChecked(), claude_tab_front=self.front_box.isChecked(),
                         maximize=self.max_box.isChecked(),
                         auto_click=self.click_box.isChecked(), auto_unminimize=self.unminimize_box.isChecked(),
                         keep_rendering=self.render_box.isChecked(),
@@ -5941,6 +5996,12 @@ class Manager(QMainWindow):
             if key and tag in self.profile_tags(key):
                 item.setSelected(True)
 
+    def front_target(self, key: str | None) -> bool:
+        """Claude 탭을 앞에 둘 프로필: 일 그룹(미분류·기타 아님)에 있고 메모·Claude 제외가 아닌 것(ISSUE-051)."""
+        if not key or self.is_memo(key) or self.is_claude_excluded(key):
+            return False
+        return self.group_of(key) not in (None, UNGROUPED)
+
     def is_claude_excluded(self, key: str | None) -> bool:
         if not key:
             return False
@@ -5971,6 +6032,7 @@ class Manager(QMainWindow):
             h for h in hwnds
             if (p := self.pause_of(self.windows[h]["key"])) and p > now_dt
         }
+        self.scanner.front_hwnds = {h for h in hwnds if self.front_box.isChecked() and self.front_target(self.windows[h]["key"])}
         hwnds = prioritize_claude_hwnds(hwnds)
         diag_log.record_event("scan_requested", component="manager", target_count=len(hwnds),
                               reply_enabled=self.reply_box.isChecked(), pause_enabled=self.pause_box.isChecked(),
@@ -6046,6 +6108,8 @@ class Manager(QMainWindow):
                 self.notify(f"🖱 {self.label(hwnd)}", message)
                 self.statusBar().showMessage(f"{self.label(hwnd)}: {message}", 15000)
             st["claude_tab"] = result.get("claude_tab")
+            if result.get("fronted"):
+                self.dashboard_note(hwnd, f"⇥ {self.label(hwnd)}: Claude 탭을 앞으로 — '{result['fronted'][:40]}'")
             text = result.get("text")
             found_name = worker_name_from_page(text or "")
             if found_name and st["folder"]:

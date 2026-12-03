@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -233,7 +234,51 @@ def collect_previous(term: str, roster: list[str]) -> dict:
             n += 1
         if n:
             used.append(f"{f.name} ({n}개)")
+    used += neis_previous(term, roster, prev)
     return {"files": used, "students": dict(prev)}
+
+
+# 행발·창체는 학년 전체 글 한 칸이라 2학기 첫 읽기 = 1학기 최종 글. 학기말종합의견(comments)은 학기별 칸이라
+# 2학기 화면을 읽어도 1학기 평어가 아니다 → 넣지 않는다.
+NEIS_READ = {"behavior": ("gnrlzOpiCn", None),
+             "creative": ("speclActSpablMteCn", {"20": "창체_자율동아리", "14": "창체_진로"})}
+
+
+def neis_previous(term: str, roster: list[str], prev: dict) -> list[str]:
+    """`neis_grading.py read <화면>` 으로 받은 나이스 글이 있으면 파일보다 우선한다.
+
+    2026-12-03: 7/30 '수정본' 파일이 나이스 1학기 최종 글과 2명분 달랐다 — 나이스에 실제로 들어간 글이 기준.
+    학기마다 **가장 먼저 읽은** 백업을 쓴다(그 뒤에는 이번 학기 글이 섞일 수 있음).
+    """
+    folder = work_dir(term, "나이스_백업")
+    used = []
+    for kind, (col, areas) in NEIS_READ.items():
+        files = sorted(folder.glob(f"*_read_{kind}.json"))
+        data = None
+        for f in files:  # 빈 화면(조회 전)에서 읽은 것은 건너뛴다
+            try:
+                d = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if any(rows for rows in d.values()):
+                data, src = d, f
+                break
+        if not data:
+            continue
+        n = 0
+        for key, rows in data.items():
+            for r in rows:
+                name = re.sub(r"\(.*?\)", "", str(r.get("stuFlnm") or "")).strip()
+                text = str(r.get(col) or "").strip()
+                if not name or not text or (roster and name not in roster):
+                    continue
+                k = areas.get(str(r.get("actScCd"))) if areas else "행동특성"
+                if k:
+                    prev[name][k] = text
+                    n += 1
+        if n:
+            used.append(f"나이스 {src.name} ({n}개 — 파일보다 우선)")
+    return used
 
 
 # ─────────────────────────── 쓰기 ───────────────────────────

@@ -557,6 +557,10 @@ def cmd_read(args, term):
                 data[s["nm"]] = read_grid(tab, kind)
     else:
         data[""] = read_grid(tab, kind)
+        if not data[""]:  # 메뉴로 막 연 화면은 [조회] 전이라 비어 있다(2026-12-03 행발) — 조회는 읽기만
+            ensure_clean(tab, kind)
+            click_search(tab, kind)
+            data[""] = read_grid(tab, kind)
     for key, rows in data.items():
         if kind == "creative":
             for code, title in CREATIVE_CODES.items():

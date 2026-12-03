@@ -848,18 +848,22 @@ def collect_project_chat_links(hwnd: int, include_navigation: bool = False) -> l
 
 
 UNREAD_MARK = re.compile(r"\s*읽지 않은 응답\s*$")
+RUNNING_MARK = re.compile(r"\s*실행 중\s*$")   # 사이드바 제목 끝 상태 글자(답하는 중), 12-03 실화면
 
 
 def recent_chat_list(links: list[tuple[str, str]], limit: int = 5) -> list[dict]:
     """(제목, 주소) 목록 → [{title, url, unread}] (주소는 정규 대화 주소, 같은 대화는 한 번). 사이드바 제목 끝
-    '읽지 않은 응답' 은 떼고 unread 로(ISSUE-049)."""
+    '읽지 않은 응답'·'실행 중' 은 떼고 unread·running 으로(ISSUE-049)."""
     out, seen = [], set()
     for title, url in links:
         chat = extract_chat_url(url)
         if not chat or chat in seen:
             continue
         seen.add(chat)
-        out.append({"title": UNREAD_MARK.sub("", title).strip()[:100], "url": chat, "unread": bool(UNREAD_MARK.search(title))})
+        unread = bool(UNREAD_MARK.search(title))
+        title = UNREAD_MARK.sub("", title)
+        running = bool(RUNNING_MARK.search(title))
+        out.append({"title": RUNNING_MARK.sub("", title).strip()[:100], "url": chat, "unread": unread, "running": running})
         if len(out) >= limit:
             break
     return out

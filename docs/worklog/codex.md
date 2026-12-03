@@ -21,3 +21,4 @@
 - 2026-11-30 S8 진행 — 현재 PC의 `문서`는 OneDrive 리디렉션이 아니고 기존 데이터는 로컬 문서 폴더의 `my-skills-data\util-chrome-profiles`에 있음을 확인. `pauses.json`도 같은 계정별 OneDrive 경로로 옮기고 기존 로컬 파일 최초 복사 적용. `test_config_path.py`·`test_usage_pause.py` 27개와 py_compile 통과. Windows UI 시험은 28개 통과 후 기존 Qt 창 정리 access violation으로 프로세스가 비정상 종료. 다음: 다른 PC에서 OneDrive 동기화와 표시 확인.
 - 2026-11-30 S8 진행 — 다른 PC의 기존 설정이 공유 설정 파일에 흡수되지 않고 무시될 수 있는 위험을 확인해, PC별 기존 파일을 남긴 채 로컬 전용 항목을 한 번 병합하고 같은 키 충돌은 공유본 우선으로 하는 안전 장치 추가. 한 번 병합한 뒤 공유본에서 지운 값이 다시 생기지 않는 시험 포함. `test_config_path.py`·`test_usage_pause.py` 28개와 구문 검사를 통과. 다음: PR 순서 조율 및 두 PC 실사용 확인.
 - 2026-11-30 S8 PR 올림 — 로컬 Chrome 앱에서 확인한 시작 시 Claude 창 열기, 백그라운드 Claude 읽기·계속/다시 시도 클릭 복구, 메인 탭 정리 전체 창 일괄 적용을 PR #260에 합침. `py_compile`, 카탈로그 검사, diff 검사를 통과. 다음: PR #260 메인 병합.
+- 2026-12-03 15:47 S8 (teacherlesson-from-neis) 시작 (브랜치 task/S8-teacherlesson-from-neis-2)

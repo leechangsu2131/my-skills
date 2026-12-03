@@ -99,6 +99,7 @@ git push origin --delete <브랜치>     # 합친 작업자 브랜치 정리(선
 
 **일하는 곳**
 - 합치기는 원래 `my-skills` 폴더가 아니라 **임시 작업 폴더**에서: `git worktree add --detach <임시경로>\orch origin/main`, 합칠 때마다 `git switch -C orch-<이름> origin/main`. 원래 폴더는 로컬 IDE(Codex·Antigravity)가 쓰는 중일 때가 많다. 끝나면 `git worktree remove`.
+- **원래 폴더는 늘 main (교사 결정 2026-12-03)**: 12-03 15:47 Codex 가 원래 폴더에서 `task/S8-teacherlesson-from-neis-2` 로 바꾼 뒤, 같은 폴더의 Claude Code 세션 커밋(크롬 프로필 6개·성적처리 1개)이 모르고 그 브랜치에 쌓였고 "main 에 올렸다"는 잘못된 보고가 나감. 고친 방법: 빠진 커밋만 임시 폴더에서 main 위로 cherry-pick → 푸시 → 원래 폴더 `git switch main` + `merge --ff-only`(커밋 안 한 변경이 없을 때). 그 사이 같은 내용이 다른 PR 로 main 에 들어가 있으면 브랜치 통째 합치기는 충돌만 나니 빠진 것만 옮긴다. 막는 법: 커밋 직전 `git branch --show-current` 확인, 원래 폴더가 main 이 아니면 거기서 커밋하지 않음. 규칙은 `WORKER_INSTRUCTIONS.md` 같은 이름 항목.
 - 로컬 IDE 의 작업은 원격에 없을 수 있다 → `git worktree list`·`git -C <폴더> status`·`git stash list` 로 어디 있는지부터. 커밋 안 한 변경이면 그 IDE 에서 커밋·`sync_work.py save` 부터.
 
 **합치기 전에 볼 것**

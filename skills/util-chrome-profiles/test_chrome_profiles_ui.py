@@ -1702,6 +1702,46 @@ def test_report_unclosed_windows(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_two_pcs_different_edge_logins_same_claude_account(qapp, tmp_path, monkeypatch):
+    """PC A 는 Edge 에 ms-a, PC B 는 ms-b 로 로그인했지만 같은 Claude 계정을 쓴다.
+    PC A 에서 내 프로필과 회색 행(PC B 의 ms-b)을 각각 같은 Claude 이메일로 정하면 두 PC 모두 그 계정 하나로 맞춰진다."""
+    config = tmp_path / "config.json"
+    cp.write_json_atomic(config, {"id_version": 2, "groups": [
+        {"name": "미분류", "profiles": ["acct:a@example.com", "edge:acct:ms-b@outlook.com"]},
+        {"name": "홈페이지", "profiles": []}]})
+
+    def pc_a(browser, edge):
+        return {"Profile 1": {"name": "계정1", "folder": "Profile 1", "browser": browser, "sid": "acct:a@example.com"},
+                "edge:Default": {"name": "Edge · A (ms-a@outlook.com)", "folder": "Default", "browser": edge,
+                                 "sid": "edge:acct:ms-a@outlook.com"}}
+
+    def pc_b(browser, edge):
+        return {"Profile 1": {"name": "계정1", "folder": "Profile 1", "browser": browser, "sid": "acct:a@example.com"},
+                "edge:Profile 2": {"name": "Edge · B (ms-b@outlook.com)", "folder": "Profile 2", "browser": edge,
+                                   "sid": "edge:acct:ms-b@outlook.com"}}
+
+    mgr = _make_manager(tmp_path, monkeypatch, profiles=pc_a)
+    try:
+        mgr.relink_profile("edge:Default", "claude@example.com")      # 이 PC 의 Edge
+        mgr.move_profiles_to_group(["edge:Default"], "홈페이지")
+        mgr.relink_foreign("edge:acct:ms-b@outlook.com", "claude@example.com")   # 저 PC 의 Edge(회색 행)
+        saved = json.loads(config.read_text(encoding="utf-8"))
+        assert saved["account_links"] == {"edge:acct:ms-a@outlook.com": "claude@example.com",
+                                          "edge:acct:ms-b@outlook.com": "claude@example.com"}
+        all_sids = sum((g["profiles"] for g in saved["groups"]), [])
+        assert all_sids.count("edge:acct:claude@example.com") == 1 and "edge:acct:ms-b@outlook.com" not in all_sids
+        assert _group_of(mgr, "edge:Default") == "홈페이지"
+    finally:
+        mgr.close()
+
+    other = _make_manager(tmp_path, monkeypatch, profiles=pc_b, links_file="b_links.json")
+    try:
+        assert other.sid("edge:Profile 2") == "edge:acct:claude@example.com"
+        assert _group_of(other, "edge:Profile 2") == "홈페이지"
+    finally:
+        other.close()
+
+
 def test_other_pc_account_link_is_adopted(qapp, tmp_path, monkeypatch):
     """켜 둔 매니저도 다른 PC 가 공유 설정에 적은 계정 연결을 받아들인다."""
     config = tmp_path / "config.json"

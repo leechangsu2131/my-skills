@@ -13,6 +13,23 @@
 
 ## 🔵 진행 중
 
+### ISSUE-059: claude.ai '이 페이지는 최신 버전이 아닙니다' 안내 → 새로고침 자동으로 (2026-12-04, 교사 요청)
+- **요청(말 그대로)**: "이런 게 떠있으면 새로고침해야함" — 화면: `이 페이지는 최신 버전이 아닙니다. 계속하려면 페이지를 새로고침하세요. [새로고침]`. 안 누르면 그 창은 보내기·이어서가 막힘.
+- **해결**: 20초 읽기(TextScanner)에서 Claude 창 페이지 글에 그 문구(`STALE_PAGE_TEXTS`, 영어 'This page is out of date' 포함)가 있으면 — 키보드·마우스를 3초 안 쓸 때, 창마다 2분에 한 번 — `click_reload_banner`: 웹 페이지(Document) 안의 이름이 정확히 `새로고침`(Refresh·Reload)인 단추를 Invoke, 쓰던 창은 `keep_foreground`. 문구가 있을 때만 찾으므로 다른 새로고침 단추와 안 섞임. '계속·다시 시도 자동 클릭' 설정과 따로 늘 켬(안 누르면 아무 일도 못 함). 결과: 현황판 결과 줄 `🔄 …`, `automation.log` `최신 버전 아님 → 새로고침`, diag `stale_page_reload`.
+- **망설인 것**: 새로고침하면 입력칸에 쓰던 글이 없어질 수 있음 → 손 안 쓸 때만. 가려져 못 읽는 창(ISSUE-056·058)은 문구도 못 봐서 안 눌림 — Chrome 을 매니저에서 다시 열면 해결.
+- **시험**: `test_board_cards.py::test_stale_page_banner_detected`. 실제 단추 이름은 다음에 그 안내가 뜰 때 결과 줄로 확인.
+- **관련 파일**: `chrome_profiles.py`(STALE_PAGE_TEXTS·is_stale_page·click_reload_banner·TextScanner.last_reload·on_texts).
+
+### ISSUE-058: 소진으로 멈춘 직장·161 이 표시가 안 돼 다시 열게 됨 (2026-12-04, 교사 보고)
+- **증상(말 그대로)**: "직장과 161은 소진되어서 멈춘것인데 표시가 안되서 다시 열게 되었다."
+- **원인(읽기만 해서 확인, 05:38)**: ① **직장** — 어제 18:38쯤 보낸 '계속'의 답이 11시간째 'Get merge request 실행 중'에서 멈춤(응답 중지 단추 보임, 한도 문구 없음). 매니저는 '답하는 중'으로만 봄 — ISSUE-055 먹통 감지는 매니저를 켠 뒤 10분을 직접 세야 해서, 다시 켠 직후엔 안 보임. ② **161** — 05:09 다시 연 창이 가려져 Chrome 이 페이지를 안 그려 글을 못 읽음(ISSUE-056) → '오전 10:20까지 다 씀' 문구를 교사가 창을 앞으로 가져온 뒤(05:37)에야 잡음. 그동안 현황판엔 아무 칸에도 안 나옴. Chrome·Edge 가 `가려진 창도 그리기`(RENDER_FLAGS) 없이 켜져 있음.
+- **해결**:
+  - `ago_minutes`·`chat_still_minutes`: 화면에 적힌 마지막 메시지 시각('11시간 전'·'어제')도 먹통 판단에 씀 — 매니저가 5분 지켜봐 글이 안 바뀐 뒤에만(그 전엔 오래 도는 명령일 수 있음). 켠 지 5분이면 직장 같은 창이 ⏸ `660분째 그대로 — 토큰 아님…`.
+  - 👁 **못 읽음**: Claude 창인데(대화 주소·제목) 글을 못 읽은 창은 카드 kind `unread` → 현황판 진행 중 줄 아래 `👁 못 읽음 · n (다른 창에 가려져 상태를 모름)` + 이름 단추(창 앞으로). `dashboard.py state` 에도.
+  - 현황판 맨 위 빨간 안내: Chrome·Edge 가 '가려진 창도 그리기' 없이 켜졌으면(`update_render_hint` 가 10분마다 보는 값) '창을 모두 닫고 매니저에서 다시 열면 됩니다'.
+- **시험**: `test_board_cards.py::test_message_age_counts_for_stall_after_two_minutes`, `test_stalled_streaming_window_moves_to_stopped` 에 unread·render_note.
+- **관련 파일**: `chrome_profiles.py`(ago_minutes·chat_still_minutes·is_claude_window·dashboard_card·dashboard_state render_note·update_render_hint), `dashboard.py`(못 읽음 줄·안내·CLI).
+
 ### ISSUE-057: 소진 일괄 이어서는 대기시간이 돌아온 것만 (2026-12-04, 교사 요청)
 - **요청(말 그대로)**: "그 소진된것 일괄이어서할 때 당연히 대기시간이 돌아온것만 열어야 맞을듯"
 - **확인**: 05:09 에 연 9개는 모두 풀린 계정이었음(그때 pauses.json 에는 162 07:00 하나뿐, 162 는 안 열림). 다만 `spent_targets` 는 지금 일시 중지 기록(`pause_of`)만 봐서, 그 기록이 지워지거나 다른 PC 와 엇갈리면 닫을 때 적어 둔 풀리는 시각(`closed_states.resume`)이 남아 있어도 열 수 있었음.

@@ -249,10 +249,11 @@ background:#141a24;color:var(--text);border:1px solid #46526a;border-radius:4px;
 .cmds{margin-top:6px;border-top:1px dashed var(--line);padding-top:4px}.cmd{display:flex;gap:6px;align-items:center;font-size:12px;margin:2px 0}
 .cmd code{font-family:Consolas,monospace;background:#141a24;padding:1px 4px;border-radius:3px;word-break:break-all;flex:1}
 .cmd.no code{color:var(--dim)}
+.render{background:#2a1a1a;border:1px solid #6b2f2f;color:#ffb4b4;border-radius:6px;padding:6px 10px;margin-bottom:12px;font-size:13px}
 </style></head><body>
 <header><h1>현황판</h1><span class="dim" id="updated"></span><span id="err"></span>
 <span class="dim" style="margin-left:auto">F11 = 전체 화면 · 이 PC 안에서만 열림</span></header>
-<main><section id="todo"><h2>내가 할 일</h2><ul id="todolist"></ul><div id="log" class="hint"></div></section><section class="kinds" id="kinds"></section><section class="groups" id="groups"></section></main>
+<main><div id="render" class="render" hidden></div><section id="todo"><h2>내가 할 일</h2><ul id="todolist"></ul><div id="log" class="hint"></div></section><section class="kinds" id="kinds"></section><section class="groups" id="groups"></section></main>
 <script>
 const token = new URLSearchParams(location.search).get("t") || "";
 const expanded = new Set();   // 펼친 카드(창 번호)
@@ -497,10 +498,17 @@ function kinds(s) {   // 작업 상태 세 칸(ISSUE-050): 매니저가 카드�
   }
   const running = all.filter(c => c.kind === "run");
   if (running.length) ks.append(el("div", "running", "✍ 진행 중 · " + running.length + ": " + running.map(c => c.name).join(", ")));
+  const unread = all.filter(c => c.kind === "unread");   // 가려져 못 읽는 창(ISSUE-058) — 소진·끝남을 못 봄
+  if (unread.length) {
+    const row = el("div", "running", "👁 못 읽음 · " + unread.length + " (다른 창에 가려져 상태를 모름): ");
+    for (const c of unread) { const x = el("button", "", c.name); x.title = "창 앞으로 — 보이면 매니저가 읽습니다"; x.onclick = () => act("focus", c.key, c.hwnd); row.append(x); }
+    ks.append(row);
+  }
 }
 function renderInner(s) {
   document.getElementById("updated").textContent = "갱신 " + (s.updated || "");
   document.getElementById("err").textContent = "";
+  const rn = document.getElementById("render"); rn.textContent = s.render_note || ""; rn.hidden = !s.render_note;
   const lg = document.getElementById("log"); lg.replaceChildren();
   for (const n of (s.log || []).slice(-4)) lg.append(el("div", "", n.at + " " + n.text));
   const ul = document.getElementById("todolist"); ul.replaceChildren();
@@ -588,12 +596,15 @@ def main(argv: list[str]) -> None:
             print(json.dumps(st, ensure_ascii=False, indent=1))
             return
         print(f"갱신 {st.get('updated', '')}")
+        if st.get("render_note"):
+            print(" ", st["render_note"])
         for t in st.get("todo", []):
             print("  할 일:", t.get("text", ""))
         for n in st.get("log", [])[-6:]:
             print("  처리:", n.get("at", ""), n.get("text", ""))
         cards = [c for g in st.get("groups", []) for c in g.get("cards", [])]
-        for kind, label in (("stopped", "⏸ 멈춤(토큰·먹통)"), ("ask", "❓ 내 답 필요"), ("done", "✅ 끝남"), ("run", "✍ 진행 중")):
+        for kind, label in (("stopped", "⏸ 멈춤(토큰·먹통)"), ("ask", "❓ 내 답 필요"), ("done", "✅ 끝남"), ("run", "✍ 진행 중"),
+                            ("unread", "👁 못 읽음")):
             rows = [c for c in cards if c.get("kind") == kind]   # 작업 상태 칸(ISSUE-050)
             print(f"  {label} {len(rows)}: " + " / ".join(f"{c.get('name', '')} {c.get('kind_note', '')}".strip() for c in rows))
         for g in st.get("groups", []):

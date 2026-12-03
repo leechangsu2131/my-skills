@@ -159,13 +159,19 @@ def open_own_tab() -> Tab:
     tid = own_tab_id()
     if not tid:
         portal = next((t for t in targets() if t.get("type") == "page" and "eduptl.kr" in t.get("url", "")), None)
-        if not portal:
-            raise SystemExit("업무포털 탭이 없습니다. 9222 Chrome 에서 업무포털에 로그인해 주세요.")
-        p = Tab(portal)
-        url = p.js("return (document.querySelector('a.menuBtn[id*=\"gbe.neis.go.kr/cmc_fcm\"]')||{}).id||null;")
-        p.close()
+        url = None
+        if portal:
+            p = Tab(portal)
+            url = p.js("return (document.querySelector('a.menuBtn[id*=\"gbe.neis.go.kr/cmc_fcm\"]')||{}).id||null;")
+            p.close()
         if not url:
-            raise SystemExit("업무포털에서 나이스 링크를 찾지 못했습니다(업무포털 첫 화면인지 확인).")
+            # 업무포털이 첫 화면이 아니면 링크가 없다(2026-12-03) — 이미 로그인된 나이스 탭의 주소로 '새 탭'을 연다.
+            # 그 탭은 다른 세션 것일 수 있으므로 주소만 빌리고 조작하지 않는다.
+            other = next((t for t in neis_pages() if "/jsp/main.jsp" in t.get("url", "")), None)
+            if not other:
+                raise SystemExit("업무포털 첫 화면의 나이스 링크도, 로그인된 나이스 탭도 없습니다. 9222 Chrome 에서 업무포털 첫 화면을 열어 주세요.")
+            url = other["url"]
+            log("[tab] 업무포털 링크가 없어 로그인된 나이스 주소로 새 탭을 엽니다")
         tid = browser_cmd("Target.createTarget", {"url": url, "background": True})["targetId"]
         (data_dir(SKILL) / TAB_FILE).write_text(tid)
         log(f"[tab] 전용 나이스 탭을 뒤에서 열었습니다({tid[:8]})")

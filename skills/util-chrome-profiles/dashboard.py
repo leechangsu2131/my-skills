@@ -23,10 +23,12 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto", "resume_all")
+ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto", "resume_all", "reply", "run_cmd")
 CHAT_URL = re.compile(r"^https://claude\.ai/chat/[0-9a-f-]{36}$")   # 카드 대화 목록의 대화 주소만 받는다(ISSUE-049)
-MAX_BODY = 4096
+MAX_BODY = 16384
 MAX_TITLE = 120
+MAX_REPLY = 4000   # 카드에서 보내는 답(ISSUE-030 ①)
+MAX_CMD = 400
 INFO_PATH = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "my-skills" / "util-chrome-profiles" / "dashboard.json"
 
 
@@ -175,6 +177,17 @@ def _make_handler(server: DashboardServer):
                     return self._send(400, b'{"ok":false}', "application/json")
                 if url:
                     req["url"] = url
+            if data["action"] == "reply":   # 카드에서 답 보내기 — 쓸 때 보던 대화 주소와 함께(다른 대화면 매니저가 안 보냄)
+                text = str(data.get("text") or "").strip()[:MAX_REPLY]
+                url = str(data.get("url") or "")
+                if not text or not CHAT_URL.match(url):
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req.update(text=text, url=url)
+            if data["action"] == "run_cmd":   # 명령 대기함 — 매니저가 지금 답에 있는 명령인지·허용 목록인지 다시 보고 확인 창
+                cmd = " ".join(str(data.get("cmd") or "").split())[:MAX_CMD]
+                if not cmd:
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req["cmd"] = cmd
             if data["action"] == "assign":   # 맡김표 [맡기기](ISSUE-048) — 매니저 창에서 창·메시지를 확인받는다
                 group, item = (" ".join(str(data.get(k) or "").split())[:MAX_TITLE] for k in ("group", "item"))
                 if not (group and item):
@@ -230,6 +243,12 @@ button:hover{background:#3a4559}button.go{border-color:var(--run);color:var(--ru
 .kind.done{border-top-color:var(--ok)}.kind .row{font-size:12px;margin:4px 0;word-break:break-all}.kind .row button{margin-left:4px}
 .kinds .running{grid-column:1/-1;color:var(--dim);font-size:12px}
 @media (max-width:800px){.kinds{grid-template-columns:1fr}}
+.blocked{font-size:12px;margin-top:3px;color:var(--bad);word-break:break-all}.card.blocked-card{border-left-color:var(--bad)}
+.reply{margin-top:6px;display:flex;gap:6px;align-items:flex-end}.reply textarea{flex:1;min-height:2.4em;max-height:30vh;resize:vertical;
+background:#141a24;color:var(--text);border:1px solid #46526a;border-radius:4px;padding:4px 6px;font:inherit;font-size:13px}
+.cmds{margin-top:6px;border-top:1px dashed var(--line);padding-top:4px}.cmd{display:flex;gap:6px;align-items:center;font-size:12px;margin:2px 0}
+.cmd code{font-family:Consolas,monospace;background:#141a24;padding:1px 4px;border-radius:3px;word-break:break-all;flex:1}
+.cmd.no code{color:var(--dim)}
 </style></head><body>
 <header><h1>현황판</h1><span class="dim" id="updated"></span><span id="err"></span>
 <span class="dim" style="margin-left:auto">F11 = 전체 화면 · 이 PC 안에서만 열림</span></header>
@@ -312,6 +331,7 @@ function card(c) {
   if (c.pause) d.append(el("div", "line", "⏸ " + c.pause));
   for (const t of c.tasks || []) d.append(el("div", "task", "📋 " + t));
   if (c.repo) d.append(el("div", "line", "📒 " + c.repo));
+  if (c.blocked) { d.classList.add("blocked-card"); d.append(el("div", "blocked", "🚧 일지 막힘 — " + c.blocked)); }
   if (c.rec_label) d.append(el("div", "line", "→ " + c.rec_label + (c.rec_reason ? " (" + c.rec_reason + ")" : "")));
   if (c.last) d.append(el("div", "last", c.last));
   const b = el("div", "btns");
@@ -330,9 +350,11 @@ function card(c) {
     x.onclick = () => act("recommend", c.key, c.hwnd); b.append(x);
   }
   d.append(b);
+  if ((c.commands || []).length) d.append(commands(c));
+  if (c.open && c.hwnd && c.can_reply) d.append(replyBox(c));
   if (c.open && c.hwnd) {   // 카드를 누르면 최근 대화 전체를 펼친다
     d.classList.add("clickable");
-    d.onclick = (ev) => { if (!ev.target.closest("button") && !ev.target.closest(".convo")) toggle(c.hwnd); };
+    d.onclick = (ev) => { if (!ev.target.closest("button, .convo, .reply, .cmds")) toggle(c.hwnd); };
     if (expanded.has(c.hwnd)) {
       d.classList.add("expanded");
       const p = el("div", "convo"); p.dataset.hwnd = c.hwnd;
@@ -343,6 +365,32 @@ function card(c) {
     }
   }
   return d;
+}
+const drafts = {};   // 창 번호 → 쓰던 답(3초마다 다시 그려도 남게)
+function replyBox(c) {   // 카드에서 바로 답 보내기(ISSUE-030 ①): 쓸 때 보던 대화 주소를 같이 보내 다른 대화로 안 가게
+  const box = el("div", "reply");
+  const t = el("textarea"); t.placeholder = c.status === "내 답 필요" ? "질문에 답하기… (Ctrl+Enter 보내기)" : "이 대화에 보낼 말… (Ctrl+Enter 보내기)";
+  t.value = drafts[c.hwnd] || ""; t.dataset.hwnd = c.hwnd;
+  t.oninput = () => { drafts[c.hwnd] = t.value; };
+  const send = () => {
+    const v = t.value.trim(); if (!v) return;
+    act("reply", c.key, c.hwnd, undefined, {text: v, url: c.chat_url});
+    delete drafts[c.hwnd]; t.value = "";
+  };
+  t.onkeydown = (ev) => { if (ev.key === "Enter" && ev.ctrlKey) { ev.preventDefault(); send(); } };
+  const x = el("button", "go", "보내기"); x.title = "그 창이 잠깐 앞으로 와서 입력칸에 넣고 보낸 뒤 이 화면으로 돌아옵니다(손 안 쓸 때 시작)";
+  x.onclick = send;
+  box.append(t, x); return box;
+}
+function commands(c) {   // 명령 대기함(ISSUE-030 ②): 마지막 답의 python 명령 — [실행]은 매니저 창에서 확인
+  const box = el("div", "cmds"); box.append(el("div", "hint", "🧰 답에 있는 명령 — 그룹 저장소 안 스크립트만, 매니저 창에서 확인 뒤 실행"));
+  for (const m of c.commands) {
+    const row = el("div", "cmd" + (m.ok ? "" : " no")); row.append(el("code", "", m.cmd));
+    if (m.ok) { const x = el("button", "go", "실행…"); x.onclick = () => act("run_cmd", c.key, c.hwnd, undefined, {cmd: m.cmd}); row.append(x); }
+    else row.append(el("span", "dim", m.why));
+    box.append(row);
+  }
+  return box;
 }
 const FLAG = {none: ["❗", "아무도 안 맡음"], dup: ["⚠", "두 곳"], done: ["✅", "완료"], no_task: ["📝", "작업표에 없음"], "": ["", ""]};
 function assignBtn(group, item) {   // 맡기기(ISSUE-048): 매니저 창에서 창·대화 이름·첫 메시지를 확인한 뒤 넣는다
@@ -417,10 +465,16 @@ function render(s) {
   lastState = s;
   const scrolls = {};   // 다시 그려도 펼친 대화의 읽던 위치 유지
   document.querySelectorAll(".convo").forEach(p => { scrolls[p.dataset.hwnd] = p.scrollTop; });
+  const a = document.activeElement;   // 답을 쓰는 중이면 다시 그린 뒤 같은 칸·커서로
+  const typing = a && a.tagName === "TEXTAREA" && a.dataset.hwnd ? {hwnd: a.dataset.hwnd, s: a.selectionStart, e: a.selectionEnd} : null;
   renderInner(s);
   document.querySelectorAll(".convo").forEach(p => { if (p.dataset.hwnd in scrolls) p.scrollTop = scrolls[p.dataset.hwnd]; });
+  if (typing) {
+    const t = document.querySelector('.reply textarea[data-hwnd="' + typing.hwnd + '"]');
+    if (t) { t.focus({preventScroll: true}); t.setSelectionRange(typing.s, typing.e); }
+  }
 }
-const KINDS = [["stopped", "⏸ 토큰 끝나 멈춤"], ["ask", "❓ 내 답 필요"], ["done", "✅ 끝남"]];
+const KINDS = [["stopped", "⏸ 멈춤 — 토큰 끝남·먹통"], ["ask", "❓ 내 답 필요"], ["done", "✅ 끝남"]];
 function kinds(s) {   // 작업 상태 세 칸(ISSUE-050): 매니저가 카드마다 정한 kind 로 나눠 모음
   const all = (s.groups || []).flatMap(g => g.cards || []);
   const ks = document.getElementById("kinds"); ks.replaceChildren();
@@ -493,6 +547,7 @@ load(); setInterval(load, 3000); document.addEventListener("visibilitychange", l
 #   python dashboard.py enter <key> <hwnd>          프로젝트 최근 대화로 들어가기(카드 [최근 대화로] 와 같음)
 #   python dashboard.py goto <key> <hwnd> <대화주소>  카드 대화 목록 [가기]와 같음(state 의 ▶·●·· 줄 주소)
 #   python dashboard.py assign <그룹> <항목>        맡김표 [맡기기]와 같음 — 매니저 창에 확인 창이 뜬다(사람이 고르고 누름)
+#   python dashboard.py reply <key> <hwnd> <대화주소> <글>  카드 답 보내기와 같음(state 의 chat_url — 다른 대화면 안 보냄)
 #   rename·enter 는 매니저가 처리한 결과(현황판 state 의 log)를 20초까지 기다려 보여 준다.
 def read_info(path: Path = INFO_PATH) -> dict:
     try:
@@ -521,10 +576,10 @@ def main(argv: list[str]) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
-    if not argv or argv[0] not in ("state", "chat", "rename", "enter", "assign", "goto"):
+    if not argv or argv[0] not in ("state", "chat", "rename", "enter", "assign", "goto", "reply"):
         print(__doc__)
         print("명령: state [--json] | chat <hwnd> | rename <key> <hwnd> [대화주소] <제목> | enter <key> <hwnd> | "
-              "goto <key> <hwnd> <대화주소> | assign <그룹> <항목>")
+              "goto <key> <hwnd> <대화주소> | assign <그룹> <항목> | reply <key> <hwnd> <대화주소> <글>")
         return
     info = read_info()
     if argv[0] == "state":
@@ -538,7 +593,7 @@ def main(argv: list[str]) -> None:
         for n in st.get("log", [])[-6:]:
             print("  처리:", n.get("at", ""), n.get("text", ""))
         cards = [c for g in st.get("groups", []) for c in g.get("cards", [])]
-        for kind, label in (("stopped", "⏸ 토큰 끝나 멈춤"), ("ask", "❓ 내 답 필요"), ("done", "✅ 끝남"), ("run", "✍ 진행 중")):
+        for kind, label in (("stopped", "⏸ 멈춤(토큰·먹통)"), ("ask", "❓ 내 답 필요"), ("done", "✅ 끝남"), ("run", "✍ 진행 중")):
             rows = [c for c in cards if c.get("kind") == kind]   # 작업 상태 칸(ISSUE-050)
             print(f"  {label} {len(rows)}: " + " / ".join(f"{c.get('name', '')} {c.get('kind_note', '')}".strip() for c in rows))
         for g in st.get("groups", []):
@@ -554,6 +609,10 @@ def main(argv: list[str]) -> None:
             for c in g.get("cards", []):
                 print(f"  {c.get('name', '')} | {c.get('worker') or '-'} | {c.get('chat_title') or '-'} | "
                       f"{c.get('status') or ('열림' if c.get('open') else '닫힘')} | key={c.get('key')} hwnd={c.get('hwnd')}"
+                      + (f" chat={c['chat_url']}" if c.get("chat_url") else "")
+                      + (f"\n      🚧 막힘 {c['blocked']}" if c.get("blocked") else "")
+                      + "".join(f"\n      🧰 {m['cmd']}" + ("" if m.get("ok") else f" (안 됨: {m.get('why', '')})")
+                                for m in c.get("commands") or [])
                       + "".join(f"\n      📋 {t}" for t in c.get("tasks") or [])
                       + "".join(f"\n      {'▶' if r.get('current') else '⏳' if r.get('running') else '●' if r.get('unread') else '·'} "
                                 f"{r.get('title', '')}  {r.get('url', '')}" for r in c.get("recents") or []))
@@ -575,6 +634,8 @@ def main(argv: list[str]) -> None:
             body["title"] = " ".join(rest)
         if argv[0] == "goto":
             body["url"] = argv[3]
+        if argv[0] == "reply":
+            body["url"], body["text"] = argv[3], " ".join(argv[4:])
         seq0 = max([n.get("seq", 0) for n in _call(info, "GET", "/api/state").get("log", [])] or [0])
         print("보냄:", _call(info, "POST", "/api/action", body))
         for _ in range(20):   # 매니저가 처리한 결과 기다리기

@@ -193,3 +193,16 @@ def test_work_kind_splits_stopped_ask_done():
     assert wk(True, "답하는 중", {"messages": [], "streaming": True}, None, None, now)[0] == "run"
     assert wk(True, "메시지 없음", {"messages": [], "streaming": False}, None, None, now)[0] == "idle"
     assert wk(False, "", None, None, None, now) == ("idle", "")
+
+
+def test_work_kind_stalled_streaming_goes_to_stopped():
+    """답하는 중·보낸 뒤 대기인데 화면이 10분 넘게 그대로면 ⏸ 칸(토큰 아님 — 먹통, ISSUE-055)."""
+    from datetime import datetime
+    now = datetime(2026, 12, 3, 18, 40)
+    mine = {"messages": [{"who": "나", "text": "dㅡㅇ"}], "streaming": True}
+    assert cp.work_kind(True, "답하는 중", mine, None, None, now, still_min=9) == ("run", "답하는 중")
+    kind, note = cp.work_kind(True, "답하는 중", mine, None, None, now, still_min=19)
+    assert kind == "stopped" and note.startswith("19분째 그대로 — 토큰 아님")
+    assert cp.work_kind(True, "보낸 뒤 대기", {**mine, "streaming": False}, None, None, now, still_min=12)[0] == "stopped"
+    assert cp.work_kind(True, "끝남", {"messages": [{"who": "Claude", "text": "다 했습니다."}], "streaming": False},
+                        None, None, now, still_min=60) == ("done", "답이 끝남")   # 끝난 창은 오래 그대로여도 그대로

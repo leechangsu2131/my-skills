@@ -95,6 +95,7 @@ def qapp():
 @pytest.fixture(autouse=True)
 def keep_diagnostic_logs_in_test_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(cp.diag_log, "log_path", lambda: tmp_path / "diagnostics" / "events.jsonl")
+    monkeypatch.setattr(cp, "automation_log", lambda *a, **kw: None)   # 실제 데이터 폴더 automation.log 에 안 씀
 
 
 def _make_manager(tmp_path, monkeypatch, with_unlinked=False, profiles=None, links_file="profile_links.json"):
@@ -1385,12 +1386,172 @@ def test_dashboard_state_cards_todo_and_actions(qapp, tmp_path, monkeypatch):
         card = {g["name"]: g["cards"] for g in mgr.dashboard_state()["groups"]}["깃허브"][0]
         assert card["is_chat"] and card["chat_title"] == "옛 대화 이름"
         renamed = []
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: 99)   # 실제 키보드·마우스 사용과 상관없이
         monkeypatch.setattr(cp, "rename_claude_chat", lambda hwnd, title: (renamed.append((hwnd, title)) or (True, "")))
         mgr.dashboard.actions.put({"action": "rename", "key": "Profile 1", "hwnd": 701, "title": "새 대화 이름"})
         mgr.handle_dashboard_actions()
         qapp.processEvents()
         assert renamed == [(701, "새 대화 이름")]
         assert mgr.cfg["account_chat_lists"]["acct:a@example.com"][0]["items"][0]["title"] == "새 대화 이름"
+    finally:
+        mgr.dashboard = None
+        mgr.close()
+
+
+def test_dashboard_reply_blocked_commands_and_excluded_profile(qapp, tmp_path, monkeypatch):
+    """현황판 다음 판(ISSUE-054): 카드에서 답 보내기 · 일지 막힘 · 명령 대기함 · 🚫 제외 계정으로 현황판 열기."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    logs = []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
+    try:
+        mgr.move_profiles_to_group(["Profile 1", "Profile 2"], "깃허브")
+        repo = tmp_path / "repo"
+        (repo / ".git").mkdir(parents=True)
+        (repo / "scripts").mkdir()
+        (repo / "scripts" / "collect.py").write_text("print('ok')", encoding="utf-8")
+        mgr.cfg["group_repos"] = {"깃허브": str(repo)}
+        chat = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat}}
+        mgr.replies = {701: {"status": "끝남", "chat": {"messages": [
+            {"who": "Claude", "text": "다음을 실행해 주세요 python scripts/collect.py --sheet 2026-12 Copy 그리고 python scripts/none.py"}]}}}
+        mgr.cfg["worker_names"] = {"acct:a@example.com": "claude-web-163"}
+        mgr.repo_status = {"claude-web-163": "2026-12-03 10:00 T5 막힘 — 시트 권한이 필요함"}
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: "대화 - Claude - Chrome")
+
+        state = mgr.dashboard_state()
+        card = {c["key"]: c for g in state["groups"] for c in g["cards"]}["Profile 1"]
+        assert card["blocked"] == "시트 권한이 필요함" and card["kind"] == "ask" and card["rec"] == "look"
+        assert any(t["text"].startswith("🚧 claude-web-163") for t in state["todo"])
+        assert card["chat_url"] == chat and card["can_reply"]
+        assert card["commands"] == [{"cmd": "python scripts/collect.py --sheet 2026-12", "ok": True, "why": ""},
+                                    {"cmd": "python scripts/none.py", "ok": False, "why": "저장소에 없는 파일: scripts/none.py"}]
+        assert cp.repo_blocked("2026-12-03 T5 막힘 풀림 — 이어서") == "" and cp.repo_blocked("T5 막힘") == "까닭 안 적음"
+
+        # 답 보내기: 손 안 쓸 때, 보던 대화가 그대로일 때만
+        mgr.dashboard = cp.dashboard.DashboardServer(port=0)
+        sent, now_url = [], [chat]
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: 99)
+        monkeypatch.setattr(cp, "page_url", lambda hwnd: now_url[0])
+        monkeypatch.setattr(cp, "dismiss_popups", lambda hwnd: [])
+        monkeypatch.setattr(cp, "is_streaming", lambda hwnd: False)
+        monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 701)
+        monkeypatch.setattr(cp, "find_input", lambda hwnd, hint="": (object(), "입력칸"))
+        monkeypatch.setattr(cp, "type_and_send", lambda hwnd, control, text, send=True: sent.append((hwnd, text)) or True)
+        monkeypatch.setattr(cp, "get_clipboard", lambda: None)
+        monkeypatch.setattr(cp, "keep_foreground", lambda previous: None)
+        mgr.dashboard.actions.put({"action": "reply", "key": "Profile 1", "hwnd": 701, "text": "2번으로", "url": chat})
+        mgr.handle_dashboard_actions()
+        assert sent == [(701, "2번으로")] and "답을 보냈습니다" in mgr.dashboard_log[-1]["text"]
+        now_url[0] = "https://claude.ai/chat/22222222-2222-2222-2222-222222222222"   # 그사이 다른 대화로
+        mgr.dashboard.actions.put({"action": "reply", "key": "Profile 1", "hwnd": 701, "text": "또", "url": chat})
+        mgr.handle_dashboard_actions()
+        assert len(sent) == 1 and "다른 대화" in mgr.dashboard_log[-1]["text"]
+
+        # 명령 대기함: 지금 답에 없는 명령·허용 안 된 명령은 확인 창도 안 띄움
+        asked = []
+        monkeypatch.setattr(cp.QMessageBox, "exec", lambda self: asked.append(self.text()) or 0)
+        mgr.run_command_from_dashboard(701, "python scripts/other.py")
+        mgr.run_command_from_dashboard(701, "python scripts/none.py")
+        assert asked == [] and "실행 안 함" in mgr.dashboard_log[-1]["text"]
+        mgr.run_command_from_dashboard(701, "python scripts/collect.py --sheet 2026-12")   # 확인 창 → 누르지 않음 = 취소
+        assert len(asked) == 1 and "$ python scripts/collect.py --sheet 2026-12" in asked[0]
+        assert "실행 취소" in mgr.dashboard_log[-1]["text"]
+
+        # 🚫 제외 계정: 창이 열린 것 먼저, 없으면 트리 순서. 없으면 None(기본 브라우저)
+        assert mgr.dashboard_profile() is None
+        for k in ("Profile 2", "Profile 3"):
+            mgr.profile_info[k]["exe"] = "chrome.exe"
+        mgr.set_claude_excluded(["Profile 2", "Profile 3"], True)
+        assert mgr.dashboard_profile() in ("Profile 2", "Profile 3")
+        mgr.windows[702] = {"key": "Profile 3", "folder": "Profile 3"}
+        assert mgr.dashboard_profile() == "Profile 3"
+    finally:
+        mgr.dashboard = None
+        mgr.close()
+
+
+def test_stalled_streaming_window_moves_to_stopped(qapp, tmp_path, monkeypatch):
+    """'명령어 실행하는 중'에서 멈춘 창: 답하는 중인데 쓰는 글이 10분 그대로면 ⏸ 칸(ISSUE-055)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.move_profiles_to_group(["Profile 1"], "깃허브")
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1"}}
+        clock = [1000.0]
+        monkeypatch.setattr(cp.time, "time", lambda: clock[0])
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        chat = {"messages": [{"who": "나", "text": "dㅡㅇ"}], "streaming": True, "stream_sig": "20:명령어 1개 실행하는 중"}
+        mgr.update_reply(701, chat)
+        clock[0] += 5 * 60
+        mgr.update_reply(701, dict(chat))
+        assert mgr.replies[701]["still_since"] == 1000.0
+        clock[0] += 6 * 60
+        card = {c["key"]: c for g in mgr.dashboard_state()["groups"] for c in g["cards"]}["Profile 1"]
+        assert card["kind"] == "stopped" and card["kind_note"].startswith("11분째 그대로")
+        mgr.update_reply(701, {**chat, "stream_sig": "35:명령어 1개 실행함 결과 …"})   # 글이 늘면 다시 셈
+        assert mgr.replies[701]["still_since"] == clock[0]
+        card = {c["key"]: c for g in mgr.dashboard_state()["groups"] for c in g["cards"]}["Profile 1"]
+        assert card["kind"] == "run"
+    finally:
+        mgr.close()
+
+
+def test_reopened_window_hidden_behind_is_woken_then_continued(qapp, tmp_path, monkeypatch):
+    """소진으로 다시 연 창이 다른 창에 가려져 글을 못 읽으면(주소만 잡힘) 손 안 쓸 때 잠깐 앞으로 가져와
+    읽고 이어 간다 — 계정마다 한 번만(ISSUE-056, 12-04 05:09 9개 중 7개가 3분 기한을 넘겨 그냥 취소됨)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    logs, done, fronts = [], [], []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
+    try:
+        chat_url = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat_url}}
+        mgr.pending_continue["Profile 1"] = cp.time.time() + 300
+        mgr.pending_send.add("Profile 1")
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: 99)
+        monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 555)
+        monkeypatch.setattr(cp, "activate", lambda hwnd: fronts.append(hwnd) or True)
+        monkeypatch.setattr(cp, "keep_foreground", lambda previous: fronts.append(("back", previous)))
+        monkeypatch.setattr(cp.time, "sleep", lambda s: None)
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        reads = iter([None, {"messages": [{"who": "나", "text": "해 줘"}], "streaming": False}])
+        monkeypatch.setattr(cp, "read_messages", lambda hwnd: next(reads))
+        monkeypatch.setattr(mgr, "continue_interrupted", lambda hwnd, send=True: done.append((hwnd, send)))
+
+        mgr.check_pending_continue(701)   # 20초 읽기: 주소는 잡혔는데 글을 못 읽음 → 깨우기
+        assert fronts == [701, ("back", 555)]
+        assert done == [(701, True)] and "Profile 1" not in mgr.pending_continue
+        assert mgr.replies[701]["status"] == "보낸 뒤 대기"
+        assert logs[-1][0] == "소진으로 연 창 깨워 읽기" and "읽고 이어 감" in logs[-1][1][0]
+
+        # 앞으로 가져와도 못 읽으면 한 번만 시도하고 기한까지 기다림(되풀이해 창을 뺏지 않음)
+        mgr.pending_continue["Profile 1"] = cp.time.time() + 300
+        mgr.replies.pop(701, None)
+        monkeypatch.setattr(cp, "read_messages", lambda hwnd: None)
+        fronts.clear()
+        mgr.check_pending_continue(701)
+        mgr.check_pending_continue(701)
+        assert fronts.count(701) == 1 and "못 읽음" in logs[-1][1][0]
+    finally:
+        mgr.close()
+
+
+def test_spent_resume_waits_for_close_record_resume_time(qapp, tmp_path, monkeypatch):
+    """소진 일괄 이어서는 대기시간이 돌아온 것만: pauses.json 기록이 없어도 닫을 때 적은 풀리는 시각이 남았으면 안 엶(ISSUE-057)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        now = cp.datetime.now()
+        later = (now + cp.timedelta(hours=1)).isoformat(timespec="minutes")
+        mgr.cfg["closed_states"] = {
+            "acct:a@example.com": {"state": "interrupted", "at": now.isoformat(), "resume": later, "url": ""},
+            "acct:b@example.com": {"state": "done", "at": now.isoformat(), "resume": "", "url": ""}}
+        assert [k for k, _u, _r in mgr.spent_targets()] == ["Profile 2"]
+        assert mgr.spent_waiting("Profile 1") and not mgr.spent_waiting("Profile 2")
+        opened = []
+        monkeypatch.setattr(mgr, "resume_accounts", lambda items, continue_interrupted: opened.append(items))
+        mgr.dashboard = cp.dashboard.DashboardServer(port=0)
+        mgr.dashboard.actions.put({"action": "resume", "key": "Profile 1", "hwnd": 0})
+        mgr.handle_dashboard_actions()
+        assert opened == []   # 카드 [열고 이어서]도 아직 대기 중이면 안 엶
+        assert [k for k, _u, _r in mgr.spent_targets(now + cp.timedelta(hours=2))] == ["Profile 1", "Profile 2"]
     finally:
         mgr.dashboard = None
         mgr.close()

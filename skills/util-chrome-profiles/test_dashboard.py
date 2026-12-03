@@ -131,3 +131,21 @@ def test_goto_and_rename_url_only_claude_chats(server):
     assert server.actions.get_nowait() == {"action": "goto", "key": "P", "hwnd": 3, "url": good}
     assert post({"action": "rename", "key": "P", "hwnd": 3, "title": "새 이름", "url": good}) == 200
     assert server.actions.get_nowait() == {"action": "rename", "key": "P", "hwnd": 3, "title": "새 이름", "url": good}
+
+
+def test_reply_and_run_cmd_actions_are_checked(server):
+    path = f"/api/action?t={server.token}"
+    headers = {"Content-Type": "application/json"}
+    url = "https://claude.ai/chat/" + "a" * 8 + "-" + "b" * 4 + "-" + "c" * 4 + "-" + "d" * 4 + "-" + "e" * 12
+    # 대화 주소가 없거나 claude.ai 대화가 아니면, 글이 비면 거절
+    for bad in ({"text": "네", "url": ""}, {"text": "네", "url": "https://evil.example/chat/x"}, {"text": "  ", "url": url}):
+        assert _request(server, "POST", path, json.dumps({"action": "reply", "key": "P", "hwnd": 7, **bad}), headers)[0] == 400
+    assert server.actions.empty()
+    status, _ = _request(server, "POST", path, json.dumps({"action": "reply", "key": "P", "hwnd": 7,
+                                                          "text": " 2번으로 해 주세요 ", "url": url}, ensure_ascii=False).encode(), headers)
+    assert status == 200
+    assert server.actions.get_nowait() == {"action": "reply", "key": "P", "hwnd": 7, "text": "2번으로 해 주세요", "url": url}
+    assert _request(server, "POST", path, json.dumps({"action": "run_cmd", "key": "P", "hwnd": 7, "cmd": " "}), headers)[0] == 400
+    status, _ = _request(server, "POST", path, json.dumps({"action": "run_cmd", "key": "P", "hwnd": 7,
+                                                          "cmd": "python  scripts/a.py   --x"}), headers)
+    assert status == 200 and server.actions.get_nowait()["cmd"] == "python scripts/a.py --x"

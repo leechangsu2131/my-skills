@@ -662,6 +662,51 @@ def test_text_scanner_logs_single_active_claude_tab_without_page_content(monkeyp
     assert "/chat/" not in log_text
 
 
+def test_front_due_waits_a_minute_of_not_using_and_skips_dashboard():
+    """Claude 탭 앞에 두기(ISSUE-051): Claude 아닌 탭이 창을 안 쓰는 동안 1분 넘게 앞에 있을 때만, 현황판은 빼고."""
+    since = {}
+    url = "github.com/x/y"
+    assert not cp.front_due(since, 1, url, "other", False, 100.0)            # 처음 본 때부터 센다
+    assert not cp.front_due(since, 1, url, "other", True, 150.0)             # 쓰는 창 — 다시 센다
+    assert not cp.front_due(since, 1, url, "other", False, 200.0)
+    assert cp.front_due(since, 1, url, "other", False, 150.0 + cp.FRONT_AFTER)
+    assert not cp.front_due(since, 1, "https://claude.ai/chat/x", "claude", False, 999.0) and 1 not in since
+    for local in ("127.0.0.1:8765/?t=abc", "http://127.0.0.1:8765/", "localhost:3000"):
+        assert not cp.front_due(since, 2, local, "other", False, 0.0)
+        assert not cp.front_due(since, 2, local, "other", False, 9999.0)
+    assert not cp.front_due(since, 3, "", "unknown", False, 9999.0)   # 주소를 못 읽은 탭(새 탭 등)은 안 바꿈
+
+
+def test_text_scanner_brings_claude_tab_front_only_for_listed_windows(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "uiautomation", SimpleNamespace(UIAutomationInitializerInThread=nullcontext))
+    state = {"url": "https://github.com/x"}
+    monkeypatch.setattr(cp, "page_url", lambda _hwnd: state["url"])
+    monkeypatch.setattr(cp, "page_text", lambda _hwnd: "page text")
+    monkeypatch.setattr(cp, "read_messages", lambda _hwnd: None)
+    monkeypatch.setattr(cp, "find_claude_tab", lambda _hwnd: "대화 - Claude")
+    monkeypatch.setattr(cp, "recent_chats", lambda _hwnd: [])
+    monkeypatch.setattr(cp, "is_foreground_window", lambda _hwnd: False)
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 60.0)
+    moved = []
+    def bring(hwnd):
+        moved.append(hwnd)
+        state["url"] = "https://claude.ai/chat/abc"
+        return "대화 - Claude"
+    monkeypatch.setattr(cp, "bring_claude_tab_front", bring)
+    scanner = cp.TextScanner()
+    scanner.read_replies = True
+    results = []
+    scanner.done.connect(results.append)
+    scanner.other_since = {903: 0.0, 904: 0.0}   # 둘 다 오래전부터 다른 탭
+    scanner.front_hwnds = {903}                   # 904 는 미분류 등 — 안 바꿈
+    scanner._run([904])
+    assert moved == [] and results[-1][904]["fronted"] is None
+    scanner._run([903])
+    assert moved == [903] and results[-1][903]["fronted"] == "대화 - Claude"
+    assert results[-1][903]["url"].startswith("https://claude.ai/")   # 바꾼 뒤 그 탭을 바로 읽음
+    assert 903 not in scanner.other_since
+
+
 def test_text_scanner_skips_foreground_and_reads_background_when_enabled(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "uiautomation", SimpleNamespace(UIAutomationInitializerInThread=nullcontext))
     monkeypatch.setattr(cp, "page_url", lambda _hwnd: "https://example.test/")
@@ -1308,6 +1353,7 @@ def test_dashboard_state_cards_todo_and_actions(qapp, tmp_path, monkeypatch):
         assert card1["worker"] == "claude-web-163" and card1["open"] and card1["hwnd"] == 701
         assert card1["status"] == "내 답 필요" and card1["rec"] == "look"
         assert card1["kind"] == "ask" and card2["kind"] == "idle"   # 작업 상태 칸(ISSUE-050)
+        assert mgr.front_target("Profile 1") and not mgr.front_target(None)   # 일 그룹 창만 Claude 탭 앞에 두기(ISSUE-051)
         assert "어느 쪽으로" in card1["last"]
         assert card2["key"] == "Profile 2" and not card2["open"]
         assert state["todo"][0]["text"].startswith("❓ claude-web-163")

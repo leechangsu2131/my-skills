@@ -60,3 +60,5 @@
 - 2026-11-29 22:29 S8 (teacherlesson-schedule) 그만둠 — 확인: 열린 이슈 없음, 시험 149개 통과(이 환경에 flask-cors 만 없어서 설치함, requirements.txt 에는 이미 있음). 고칠 것 없음
 - 2026-11-29 22:41 S8 (teacherlesson-assistant) 진행 — 앞의 그만둠 철회. PR #230(③)은 합쳐짐. 교사가 '반·번호·이름은 Supabase 에 있다'고 알려 줌 → 표·열 이름만 보는 supabase_schema_peek.py 추가(시험 8개, 행 데이터 안 읽음, 이 환경엔 접속 정보 없어 실행 못 함). 합칠 준비. 다음: 교사 PC 에서 도구 실행 결과(표·열 이름) 받으면 ISSUE-038 ① 명단 읽기 구현(교사 'ㅎ' 확인 후)
 - 2026-11-30 21:11 S4 (teacherlesson-guide) 시작 (브랜치 task/S4-teacherlesson-guide-sub-readmes)
+- 2026-12-02 19:38 S4 (teacherlesson-assistant) 시작 (브랜치 task/S4-teacherlesson-assistant-docs-vs-code)
+- 2026-11-28 S4 (teacherlesson-assistant) PR 올림 — README·SKILL.md 를 코드와 대조: 링크 9개·화면 단추 글자 33개·파일 모두 맞음. 틀린 것: 수업 비서 창이 '왼쪽 모니터 1/3'(left_ratio 0.32)이라고 했으나 코드(open_window)는 기본 화면 전체이고 left_ratio 는 읽지 않음 → 고침. 빠진 것: 전체 화면 작업공간(탭 8개)·학생 출결 메모·휴대폰 사진 받기·라운지·학생 대응 멘트·말로 명령·지울 녹음 후보를 README 에 추가(코드·UI 글자로 확인한 사실만)

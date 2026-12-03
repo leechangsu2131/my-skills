@@ -1491,6 +1491,15 @@ def test_stalled_streaming_window_moves_to_stopped(qapp, tmp_path, monkeypatch):
         assert mgr.replies[701]["still_since"] == clock[0]
         card = {c["key"]: c for g in mgr.dashboard_state()["groups"] for c in g["cards"]}["Profile 1"]
         assert card["kind"] == "run"
+
+        # 가려져 글을 못 읽는 Claude 창은 👁 못 읽음(ISSUE-058), Chrome 이 '가려진 창도 그리기' 없이 켜졌으면 맨 위 안내
+        mgr.replies.pop(701)
+        mgr.windows[701]["chat_url"] = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        mgr.render_missing = ["Chrome"]
+        mgr.render_box.setChecked(True)
+        state = mgr.dashboard_state()
+        card = {c["key"]: c for g in state["groups"] for c in g["cards"]}["Profile 1"]
+        assert card["kind"] == "unread" and "가려진 창도 그리기" in state["render_note"]
     finally:
         mgr.close()
 

@@ -698,6 +698,28 @@ KIND_ORDER = ("stopped", "ask", "done")   # 현황판 '작업 상태' 세 칸(IS
 STALL_MIN = 10   # 답하는 중·보낸 뒤 대기인데 화면이 이만큼(분) 그대로면 먹통으로 봄(ISSUE-055)
 
 
+def ago_minutes(when: str | None) -> int | None:
+    """메시지 끝 시각 글('방금'·'5분 전'·'11시간 전'·'어제'·'3일 전') → 몇 분 전. 모르면 None."""
+    m = re.fullmatch(r"\s*(?:(방금)|(어제)|(\d+)\s*(초|분|시간|일)\s*전)\s*", when or "")
+    if not m:
+        return None
+    if m.group(1):
+        return 0
+    if m.group(2):
+        return 1440
+    return int(m.group(3)) * {"초": 0, "분": 1, "시간": 60, "일": 1440}[m.group(4)]
+
+
+def chat_still_minutes(chat: dict | None, observed_min: int) -> int:
+    """화면이 그대로인 분. 매니저가 본 시간(observed)이 5분 넘으면 화면에 적힌 마지막 메시지 시각('11시간 전')도 써서
+    켠 지 5분이면 오래 멈춘 창을 알아봄(ISSUE-058). 그 전에는 오래 도는 명령일 수 있어 observed 만."""
+    if observed_min < 5:
+        return observed_min
+    whens = [ago_minutes(m.get("when")) for m in (chat or {}).get("messages") or []]
+    whens = [w for w in whens if w is not None]
+    return max(observed_min, whens[-1] if whens else 0)
+
+
 def work_kind(open_: bool, status: str, chat: dict | None, pause_until: datetime | None,
               closed: str | None, now_dt: datetime, returned: bool = False, still_min: int = 0) -> tuple[str, str]:
     """카드 하나를 현황판 칸으로: ('stopped'|'ask'|'done'|'run'|'idle', 짧은 설명).
@@ -1037,6 +1059,42 @@ def auto_click_once(hwnd: int, names: list[str]) -> str | None:
         except Exception:
             continue
     return None
+
+
+STALE_PAGE_TEXTS = ("이 페이지는 최신 버전이 아닙니다", "This page is out of date")   # claude.ai 새 판 안내(ISSUE-059)
+RELOAD_NAMES = ("새로고침", "Refresh", "Reload")
+RELOAD_COOLDOWN = 120
+
+
+def is_stale_page(text: str | None) -> bool:
+    flat = " ".join((text or "").split())
+    return any(p in flat for p in STALE_PAGE_TEXTS)
+
+
+def click_reload_banner(hwnd: int) -> bool:
+    """claude.ai '이 페이지는 최신 버전이 아닙니다 … [새로고침]' 안내의 단추를 누른다(Invoke). 안내 문구가 페이지에 있을 때만
+    부른다 — 다른 '새로고침' 단추와 섞이지 않게 웹 페이지(Document) 안에서 정확히 같은 이름만."""
+    auto, client = _uia()
+    doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
+    if not doc:
+        return False
+    button_type = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
+    for name in RELOAD_NAMES:
+        element = doc.FindFirst(4, client.CreateAndCondition(
+            button_type, client.CreatePropertyCondition(auto.PropertyId.NameProperty, name)))
+        if not element:
+            continue
+        control = auto.Control.CreateControlFromElement(element)
+        rect = control.BoundingRectangle
+        if not control.IsEnabled or rect.width() <= 0 or rect.height() <= 0:
+            continue
+        try:
+            control.GetInvokePattern().Invoke()
+            return True
+        except Exception:
+            continue
+    return False
 
 
 def find_clickable(hwnd: int, phrase: str):
@@ -2407,6 +2465,7 @@ class TextScanner(QObject):
         self.skip_peek: set[int] = set()        # 이미 일시 중지 시각이 잡혀 백그라운드 탭 전환이 불필요한 창
         self.auto_click: list[str] = []          # 비어 있으면 끔
         self.last_click: dict[int, float] = {}   # hwnd → 마지막으로 누른 때
+        self.last_reload: dict[int, float] = {}  # hwnd → '최신 버전 아님' 새로고침을 누른 때(ISSUE-059)
         self.front_hwnds: set[int] = set()       # Claude 탭을 앞에 둘 창(일 그룹, ISSUE-051)
         self.other_since: dict[int, float] = {}  # 창 → Claude 아닌 탭이 앞에 있고 창을 안 쓰기 시작한 때
 
@@ -2513,6 +2572,21 @@ class TextScanner(QObject):
                             if clicked:   # 단추를 누르면 그 창이 앞으로 오므로 쓰던 창을 되돌린다
                                 time.sleep(0.3)
                                 keep_foreground(previous)
+                    reloaded = False
+                    if (page_kind == "claude" and is_stale_page(text) and user_idle_seconds() >= TYPING_IDLE
+                            and time.time() - self.last_reload.get(hwnd, 0) >= RELOAD_COOLDOWN):
+                        # '이 페이지는 최신 버전이 아닙니다' — 새로고침 안 하면 보내기·읽기가 막힘(교사 요청 2026-12-04)
+                        self.last_reload[hwnd] = time.time()
+                        previous = win32gui.GetForegroundWindow()
+                        try:
+                            reloaded = click_reload_banner(hwnd)
+                        except Exception as exc:
+                            diag_log.record_event("auto_click_error", component="text_scanner",
+                                                  error_type=type(exc).__name__)
+                        diag_log.record_event("stale_page_reload", component="text_scanner", result=bool(reloaded))
+                        if reloaded and previous != hwnd:
+                            time.sleep(0.3)
+                            keep_foreground(previous)
                     recents = None
                     if page_kind == "claude":   # 대화 목록 위 몇 개(ISSUE-049) — 읽기만
                         try:
@@ -2521,7 +2595,7 @@ class TextScanner(QObject):
                             diag_log.record_event("active_page_read_error", component="text_scanner",
                                                   phase="recents", error_type=type(exc).__name__)
                     out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url,
-                                 "recents": recents, "fronted": fronted}
+                                 "recents": recents, "fronted": fronted, "reloaded": reloaded}
         except Exception as exc:
             diag_log.record_event("scan_error", component="text_scanner", error_type=type(exc).__name__)
         finally:
@@ -5524,6 +5598,7 @@ class Manager(QMainWindow):
             self.render_hint.hide()
             return
         missing = [name for name, ok in browser_render_status().items() if not ok]
+        self.render_missing = missing   # 현황판 맨 위 안내(ISSUE-058)
         if missing:
             self.render_hint.setText(
                 f"ⓘ 지금 켜진 {'·'.join(missing)} 는 '가려진 창도 그리기'가 꺼진 채로 켜져 있어, 다른 프로그램에 가려진 창은 미리보기가 멈춥니다. "
@@ -6143,6 +6218,9 @@ class Manager(QMainWindow):
                 message = f"'{result['clicked']}' 단추를 자동으로 눌렀습니다."
                 self.notify(f"🖱 {self.label(hwnd)}", message)
                 self.statusBar().showMessage(f"{self.label(hwnd)}: {message}", 15000)
+            if result.get("reloaded"):
+                automation_log("최신 버전 아님 → 새로고침", [self.label(hwnd)])
+                self.dashboard_note(hwnd, f"🔄 {self.label(hwnd)}: '최신 버전이 아닙니다' 안내 → 새로고침 눌렀습니다")
             st["claude_tab"] = result.get("claude_tab")
             if result.get("fronted"):
                 self.dashboard_note(hwnd, f"⇥ {self.label(hwnd)}: Claude 탭을 앞으로 — '{result['fronted'][:40]}'")
@@ -6712,8 +6790,12 @@ class Manager(QMainWindow):
             todo.insert(0, {"text": f"▶ 소진으로 닫은 {len(spent)}개가 풀렸어요"
                                     + (f"(작업 중 멈춘 것 {n_int}개)" if n_int else "") + " — 한꺼번에 열고 이어서",
                             "key": "", "hwnd": 0, "resume_all": len(spent)})
+        missing = getattr(self, "render_missing", []) if self.render_box.isChecked() else []
         return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log),
-                "spent": len(spent)}
+                "spent": len(spent),
+                "render_note": (f"ⓘ 지금 {'·'.join(missing)} 는 '가려진 창도 그리기' 없이 켜져 있어, 다른 창에 가려진 Claude 창은 "
+                                f"글을 못 읽습니다(토큰 소진·답 끝남을 못 봄). {'·'.join(missing)} 창을 모두 닫고 매니저에서 다시 열면 됩니다."
+                                if missing else "")}
 
     def dashboard_chats(self) -> dict[int, dict]:
         """현황판에서 카드를 펼칠 때 보여 줄 창별 최근 대화(20초 읽기로 이미 읽어 둔 것, 메모리에만)."""
@@ -6726,6 +6808,11 @@ class Manager(QMainWindow):
                          "messages": [{"who": m.get("who", ""), "text": str(m.get("text") or ""),
                                        "when": m.get("when", "")} for m in messages]}
         return out
+
+    def is_claude_window(self, hwnd: int) -> bool:
+        """Claude 를 쓰는 창인지(대화 주소를 읽었거나 제목이 Claude) — 글을 못 읽어도 알 수 있는 것만."""
+        st = self.windows.get(hwnd) or {}
+        return bool(st.get("chat_url") or st.get("claude_tab") or is_claude_title(win_title(hwnd)))
 
     def dashboard_card(self, key: str, now_dt: datetime, todo: list[dict]) -> dict:
         order = {"new": 0, "continue": 0, "look": 1, "wait": 2, "": 3}
@@ -6768,7 +6855,10 @@ class Manager(QMainWindow):
         returned = sid in self.cfg.get("returned_pauses", {}) and sid not in self.cfg.get("returned_handled", [])
         kind, kind_note = work_kind(bool(hwnds), status, (reply or {}).get("chat"), hard,
                                     closed["state"] if closed else None, now_dt, returned,
-                                    int((time.time() - (reply or {}).get("still_since", time.time())) // 60))
+                                    chat_still_minutes((reply or {}).get("chat"),
+                                                       int((time.time() - (reply or {}).get("still_since", time.time())) // 60)))
+        if (not kind or kind == "idle") and hwnds and not reply and self.is_claude_window(hwnd):   # 가려져 못 읽는 Claude 창
+            kind, kind_note = "unread", "못 읽음 — 다른 창에 가려져 Chrome 이 페이지를 안 그림, [창 앞으로]로 확인"
         if blocked and kind in ("done", "idle"):   # 막힘은 교사가 풀 일 → ❓ 칸
             kind, kind_note = "ask", "🚧 일지 막힘"
         chat_url = self.windows[hwnd].get("chat_url") or "" if hwnd else ""

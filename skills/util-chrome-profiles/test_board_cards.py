@@ -206,3 +206,20 @@ def test_work_kind_stalled_streaming_goes_to_stopped():
     assert cp.work_kind(True, "보낸 뒤 대기", {**mine, "streaming": False}, None, None, now, still_min=12)[0] == "stopped"
     assert cp.work_kind(True, "끝남", {"messages": [{"who": "Claude", "text": "다 했습니다."}], "streaming": False},
                         None, None, now, still_min=60) == ("done", "답이 끝남")   # 끝난 창은 오래 그대로여도 그대로
+
+
+def test_message_age_counts_for_stall_after_two_minutes():
+    """켠 직후에도 화면의 마지막 메시지 시각('11시간 전')으로 오래 멈춘 창을 알아봄 — 5분은 직접 지켜본 뒤(ISSUE-058)."""
+    assert [cp.ago_minutes(w) for w in ("방금", "30초 전", "5분 전", "11시간 전", "어제", "3일 전", "", None)] == \
+           [0, 0, 5, 660, 1440, 4320, None, None]
+    chat = {"messages": [{"who": "Claude", "text": "…", "when": "11시간 전"}, {"who": "나", "text": "계속", "when": ""}]}
+    assert cp.chat_still_minutes(chat, 4) == 4      # 아직 오래 도는 명령일 수 있음
+    assert cp.chat_still_minutes(chat, 5) == 660
+    assert cp.chat_still_minutes({"messages": [{"who": "나", "text": "x", "when": "방금"}]}, 3) == 3
+
+
+def test_stale_page_banner_detected():
+    """claude.ai '이 페이지는 최신 버전이 아닙니다 … [새로고침]' 안내(ISSUE-059) — 문구가 있을 때만 새로고침을 누른다."""
+    assert cp.is_stale_page("…  이 페이지는 최신 버전이\n아닙니다. 계속하려면 페이지를 새로고침하세요. 새로고침")
+    assert cp.is_stale_page("This page is out of date. Refresh")
+    assert not cp.is_stale_page("새로고침 해 보세요") and not cp.is_stale_page(None)

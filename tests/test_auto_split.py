@@ -541,3 +541,42 @@ def test_guide_root_path_uses_variable_under_root_and_plain_path_otherwise(tmp_p
     assert az.guide_root_path(pdf, tmp_path) == "%GUIDE_ROOT%\\수학 3-2\\지도서.pdf"
     assert az.guide_root_path(pdf, tmp_path / "other") == str(pdf)
     assert az.guide_root_path(pdf, None) == str(pdf)
+
+
+# ──────────────────────────── 검증 실패 → 쪽 머리 차시 표시 규칙으로 대신 ────────────────────────────
+
+RULE_HEADS = ["단원 개관 곱셈 단원을 시작합니다", "4차시 1 곱셈의 뜻 알아보기", "활동 책 풀어 보기",
+              "2~3 4차시 곱셈구구 익히기", "곱셈구구표 만들기", "4차시 4 문제 풀이"]
+
+
+def rule_pages(heads=RULE_HEADS) -> list[str]:
+    return [f"{head}\n{BODY}" for head in heads]
+
+
+def test_rule_analysis_reads_header_marks_and_passes_validation():
+    data = az.rule_analysis(rule_pages(), 10, MAP)
+    assert [(x["start_page"], x["from"], x["to"]) for x in data["lessons"]] == [(12, 1, 1), (14, 2, 3), (16, 4, 4)]
+    assert data["overview"] == {"start_page": 11, "end_page": 11}
+    assert problems(data, rule_pages(), offset=10) == []
+
+
+def test_rule_analysis_without_header_marks_is_none():
+    assert az.rule_analysis(long_pages(), 0, MAP) is None
+
+
+def test_rule_analysis_does_not_overwrite_numbers_that_differ_from_schedule():
+    heads = [*RULE_HEADS[:3], "2 4차시 곱셈구구 익히기", "3 4차시 곱셈구구표", RULE_HEADS[5]]
+    data = az.rule_analysis(rule_pages(heads), 0, MAP)
+    assert problems(data, rule_pages(heads)) != []
+
+
+def test_main_falls_back_to_header_rule_when_gemini_result_fails(cli, capsys):
+    make_pdf(cli.pdf, rule_pages())
+    save_analysis(cli.out, detected(starts=(2, 3, 6)))
+    assert cli("--reuse-analysis") == 0
+    report = json.loads((cli.out / "analysis.json").read_text(encoding="utf-8"))
+    assert report["method"] == "header_rule" and report["validation_issues"] == []
+    assert report["rejected_gemini"]["validation_issues"]
+    rows = json.loads((cli.out / "page_ranges.json").read_text(encoding="utf-8"))
+    assert [(r["시작페이지"], r["끝페이지"]) for r in rows] == [(2, 3), (4, 5), (6, 6)]
+    assert "대신했습니다" in capsys.readouterr().out

@@ -24,8 +24,10 @@ HERE = pathlib.Path(__file__).resolve().parent
 ASSISTANT_DIR = HERE.parent / "teacherlesson-assistant"
 sys.path.insert(0, str(ASSISTANT_DIR))
 sys.path.insert(0, str(HERE.parent / "util-notebooklm"))
+sys.path.insert(0, str(HERE / "splitter" / "scripts"))
 import assistant_server as assistant  # noqa: E402
 import nlm  # noqa: E402
+from split_by_lesson_headers import starts_from_texts  # noqa: E402
 
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\u200b-\u200d\ufeff]")
 TITLE_WORD = re.compile(r"[가-힣]{2,}|[A-Za-z0-9]{2,}")
@@ -220,6 +222,28 @@ def validate(data: dict, pages: list[str], expected: int | None, page_offset: in
     return issues
 
 
+def rule_analysis(pages: list[str], page_offset: int, lesson_map: list[dict]) -> dict | None:
+    """Gemini 결과가 검증에 걸릴 때 대신 써 볼 분석 — splitter 의 '쪽 머리 차시 표시' 규칙(토큰 0).
+
+    차시 번호는 쪽 머리에서 읽은 값을 그대로 둔다(진도표 번호로 덮어쓰지 않음 → validate 가 어긋남을 잡음).
+    제목만 번호가 같은 진도표 행에서 가져온다. 머리 표시가 없으면 None.
+    """
+    _, starts = starts_from_texts([" ".join(text.split()) for text in pages])
+    if not starts:
+        return None
+    titles = {(int(row["from"]), int(row.get("to", row["from"]))): str(row.get("title", "")) for row in lesson_map}
+    lessons = []
+    for first, (index, span) in sorted(starts.items(), key=lambda item: item[1][0]):
+        last = first + span - 1
+        lessons.append({"start_page": index + page_offset + 1, "from": first, "to": last,
+                        "title": titles.get((first, last), "").strip(), "source_title": ""})
+    first_index = min(index for index, _ in starts.values())
+    overview = {"start_page": None, "end_page": None}
+    if first_index > 0 and not any("단원 도입" in row["title"] for row in lesson_map):
+        overview = {"start_page": page_offset + 1, "end_page": page_offset + first_index}
+    return {"overview": overview, "lessons": lessons}
+
+
 def guide_root_path(pdf: pathlib.Path, root: pathlib.Path | None) -> str:
     """진도표에 적을 PDF 경로. 지도서 폴더(GUIDE_ROOT) 아래면 `%GUIDE_ROOT%\\…` 로 적어 PC 마다 위치가 달라도 맞게 한다."""
     try:
@@ -335,10 +359,22 @@ def main() -> int:
     merge_lesson_map(data, lesson_map)
     expected_count = len(lesson_map) if lesson_map is not None else a.expected_lessons
     issues = validate(data, pages, expected_count, page_offset, lesson_map)
+    rejected = None
+    if issues and lesson_map is not None:
+        fallback = rule_analysis(pages, page_offset, lesson_map)
+        if fallback is not None and not validate(fallback, pages, expected_count, page_offset, lesson_map):
+            print("Gemini 결과가 검증에 걸려, 쪽 머리 차시 표시 규칙으로 대신했습니다(검증 통과).")
+            for issue in issues:
+                print(f"  (Gemini 결과의 문제) {issue}")
+            rejected = {"analysis": data, "validation_issues": issues}
+            data, issues = fallback, []
     report = {"source_pdf": str(pdf), "subject": a.subject, "unit": a.unit,
               "page_range": [a.from_page, end_page],
               "page_count": len(pages), "text_page_count": text_pages,
               "analysis": data, "validation_issues": issues, "gemini_model": gemini_model}
+    if rejected:
+        report["method"] = "header_rule"
+        report["rejected_gemini"] = rejected
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"분석 결과: {report_path}")
     if issues:

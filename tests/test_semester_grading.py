@@ -237,3 +237,23 @@ def test_decide_uses_grader_topic_levels():
     assert (d["level"], d["kind"]) == ("잘함", "측정")           # 점수(30%)보다 채점자가 적은 단계가 우선
     res["topics"]["낱말 분류"]["teacher_set"] = True
     assert plan.decide(item, "가나다", {"test_results": {"가나다": {"kor-3-2-5-perf": res}}, "records": {}})["kind"] == "교사"
+
+
+def test_neis_previous_prefers_first_nonempty_read(tmp_path, monkeypatch):
+    import json
+    from collections import defaultdict
+    import collect
+    monkeypatch.setattr(collect, "work_dir", lambda term, sub: tmp_path)
+    (tmp_path / "20261203_100000_read_behavior.json").write_text(json.dumps({"": []}), encoding="utf-8")  # 조회 전 빈 화면
+    (tmp_path / "20261203_100100_read_behavior.json").write_text(json.dumps(
+        {"": [{"stuFlnm": "가나다(전입학)", "gnrlzOpiCn": "나이스 글"}, {"stuFlnm": "남의반", "gnrlzOpiCn": "x"}]}), encoding="utf-8")
+    (tmp_path / "20261220_100000_read_behavior.json").write_text(json.dumps(
+        {"": [{"stuFlnm": "가나다", "gnrlzOpiCn": "2학기 넣은 뒤"}]}), encoding="utf-8")
+    (tmp_path / "20261203_100200_read_creative.json").write_text(json.dumps(
+        {"": [{"stuFlnm": "라마바", "actScCd": "20", "speclActSpablMteCn": "자율"}, {"stuFlnm": "라마바", "actScCd": "15", "speclActSpablMteCn": "방과후"}]}),
+        encoding="utf-8")
+    prev = defaultdict(dict, {"가나다": {"행동특성": "파일 글"}})
+    used = collect.neis_previous("2026-2", ROSTER, prev)
+    assert prev["가나다"]["행동특성"] == "나이스 글"                 # 파일보다 나이스, 가장 먼저 읽은 것(빈 것 빼고)
+    assert prev["라마바"] == {"창체_자율동아리": "자율"}             # 모르는 영역(15)은 넣지 않음
+    assert "남의반" not in prev and len(used) == 2

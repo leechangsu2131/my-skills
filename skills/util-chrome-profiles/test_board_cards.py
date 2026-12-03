@@ -139,3 +139,33 @@ def test_note_chat_items_keeps_assigned_item(tmp_path, monkeypatch):
     fake.save_chat_items = lambda: cp.Manager.save_chat_items(fake)
     cp.Manager.note_chat_items(fake, 5, url)
     assert fake.chat_items[url]["keys"] == ["기능 B"] and fake.chat_items[url]["how"] == "맡기기"
+
+
+A = "https://claude.ai/chat/aaaaaaaa-0000-0000-0000-000000000001"
+B = "https://claude.ai/chat/bbbbbbbb-0000-0000-0000-000000000002"
+
+
+def test_recent_chat_list_unread_and_dedupe():
+    links = [("수행평가 math-3-2-5-perf 수학 읽지 않은 응답", "claude.ai/chat/aaaaaaaa-0000-0000-0000-000000000001?from=row"),
+             ("같은 대화", A), ("프로젝트", "https://claude.ai/project/x"), ("다른 대화", B)]
+    got = cp.recent_chat_list(links)
+    assert got == [{"title": "수행평가 math-3-2-5-perf 수학", "url": A, "unread": True},
+                   {"title": "다른 대화", "url": B, "unread": False}]
+    assert len(cp.recent_chat_list([(f"t{i}", f"https://claude.ai/chat/{i:08d}-0000-0000-0000-000000000000") for i in range(9)])) == 5
+
+
+def test_note_recent_chats_links_items_by_title(tmp_path, monkeypatch):
+    """대화 이름 기준(ISSUE-049): 목록 제목에 맡김표 항목이 있으면 열어 보지 않은 대화도 맡김표에. 직접 읽은 기록은 안 덮음."""
+    monkeypatch.setattr(cp, "CHAT_ITEMS", tmp_path / "chat_items.json")
+    fake = SimpleNamespace(recent_chats={}, _dashboard_at=9.0, profiles={"Profile 9": "168 (a@b)"},
+                           chat_items={B: {"keys": ["기능 A"], "how": "내 메시지", "at": "2026-12-03 12:00"}},
+                           cfg={"group_checklists": {"g": ["math-3-2-5-perf = 수학 무게", "기능 A"]}},
+                           group_of_key=lambda key: "g")
+    fake.save_chat_items = lambda: cp.Manager.save_chat_items(fake)
+    recents = [{"title": "math-3-2-5-perf 수학 무게", "url": A, "unread": False},
+               {"title": "기능 A 말고 다른 것", "url": B, "unread": False}]
+    cp.Manager.note_recent_chats(fake, "Profile 9", recents)
+    assert fake.recent_chats["Profile 9"] == recents and fake._dashboard_at == 0.0
+    e = fake.chat_items[A]
+    assert (e["keys"], e["how"], e["name"], e["group"]) == (["math-3-2-5-perf"], "목록 제목", "168", "g")
+    assert fake.chat_items[B]["how"] == "내 메시지"   # 직접 읽은 기록이 우선

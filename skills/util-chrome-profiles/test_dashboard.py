@@ -117,3 +117,17 @@ def test_assign_action_needs_group_and_item(server):
     assert post({"action": "assign", "group": " 홈페이지 ", "item": "math-3-2-5-perf"}) == 200
     assert server.actions.get_nowait() == {"action": "assign", "key": "", "hwnd": 0,
                                            "group": "홈페이지", "item": "math-3-2-5-perf"}
+
+
+def test_goto_and_rename_url_only_claude_chats(server):
+    """카드 대화 목록(ISSUE-049): goto 는 claude.ai 대화 주소가 꼭 있어야, rename 의 주소도 claude.ai 대화만."""
+    post = lambda body: _request(server, "POST", f"/api/action?t={server.token}", body=json.dumps(body),  # noqa: E731
+                                 headers={"Content-Type": "application/json"})[0]
+    good = "https://claude.ai/chat/0123abcd-0123-4567-89ab-0123456789ab"
+    assert post({"action": "goto", "key": "P", "hwnd": 3}) == 400
+    assert post({"action": "goto", "key": "P", "hwnd": 3, "url": "https://evil.example/chat/x"}) == 400
+    assert post({"action": "rename", "key": "P", "hwnd": 3, "title": "새 이름", "url": "javascript:alert(1)"}) == 400
+    assert post({"action": "goto", "key": "P", "hwnd": 3, "url": good}) == 200
+    assert server.actions.get_nowait() == {"action": "goto", "key": "P", "hwnd": 3, "url": good}
+    assert post({"action": "rename", "key": "P", "hwnd": 3, "title": "새 이름", "url": good}) == 200
+    assert server.actions.get_nowait() == {"action": "rename", "key": "P", "hwnd": 3, "title": "새 이름", "url": good}

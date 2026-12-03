@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import secrets
 import sys
 import threading
@@ -22,7 +23,8 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign")
+ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto")
+CHAT_URL = re.compile(r"^https://claude\.ai/chat/[0-9a-f-]{36}$")   # 카드 대화 목록의 대화 주소만 받는다(ISSUE-049)
 MAX_BODY = 4096
 MAX_TITLE = 120
 INFO_PATH = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "my-skills" / "util-chrome-profiles" / "dashboard.json"
@@ -167,6 +169,12 @@ def _make_handler(server: DashboardServer):
                 if not title:
                     return self._send(400, b'{"ok":false}', "application/json")
                 req["title"] = title
+            if data["action"] in ("rename", "goto"):   # 카드 대화 목록의 다른 대화(ISSUE-049) — claude.ai 대화 주소만
+                url = str(data.get("url") or "")
+                if url and not CHAT_URL.match(url) or data["action"] == "goto" and not url:
+                    return self._send(400, b'{"ok":false}', "application/json")
+                if url:
+                    req["url"] = url
             if data["action"] == "assign":   # 맡김표 [맡기기](ISSUE-048) — 매니저 창에서 창·메시지를 확인받는다
                 group, item = (" ".join(str(data.get(k) or "").split())[:MAX_TITLE] for k in ("group", "item"))
                 if not (group and item):
@@ -273,6 +281,25 @@ function card(c) {
       const no = el("button", "", "버리기"); no.onclick = () => act("dismiss", c.key, c.hwnd);
       row.append(ok, no); d.append(row);
     }
+  }
+  if ((c.recents || []).length) {   // 대화 목록 위 3개(ISSUE-049): 지금 대화 ▶, 읽지 않은 답 ●, [가기]·✎
+    const box = el("div", "recents");
+    for (const r of c.recents) {
+      const row = el("div", "chat");
+      row.append(el("span", r.current ? "chat-title" : "line", (r.current ? "▶ " : (r.unread ? "● " : "· ")) + r.title));
+      if (c.open && c.hwnd && !r.current) {   // 지금 대화는 위 💬 줄의 ✎ 로
+        const g = el("button", "edit", "가기"); g.title = "이 창을 이 대화로 옮깁니다 — 창이 잠깐 앞으로 옵니다";
+        g.onclick = () => act("goto", c.key, c.hwnd, undefined, {url: r.url}); row.append(g);
+        const e = el("button", "edit", "✎"); e.title = "이 대화로 가서 이름 고치기(창은 그 대화에 남음)";
+        e.onclick = () => {
+          const v = prompt("새 대화 이름 (claude.ai 대화 제목도 바뀝니다 — 창이 이 대화로 옮겨 갑니다)", r.title);
+          if (v && v.trim() && v.trim() !== r.title) act("rename", c.key, c.hwnd, v.trim(), {url: r.url});
+        };
+        row.append(e);
+      }
+      box.append(row);
+    }
+    d.append(box);
   }
   if (c.closed) d.append(el("div", "line", "⏹ " + c.closed.at + " 닫을 때 " + c.closed.label +
                                           (c.closed.title ? " · " + c.closed.title : "")));
@@ -432,6 +459,7 @@ load(); setInterval(load, 3000); document.addEventListener("visibilitychange", l
 #   python dashboard.py chat <hwnd>      그 창에서 읽어 둔 최근 대화
 #   python dashboard.py rename <key> <hwnd> <제목>   대화 제목 바꾸기(현황판 ✎ 와 같음)
 #   python dashboard.py enter <key> <hwnd>          프로젝트 최근 대화로 들어가기(카드 [최근 대화로] 와 같음)
+#   python dashboard.py goto <key> <hwnd> <대화주소>  카드 대화 목록 [가기]와 같음(state 의 ▶·●·· 줄 주소)
 #   python dashboard.py assign <그룹> <항목>        맡김표 [맡기기]와 같음 — 매니저 창에 확인 창이 뜬다(사람이 고르고 누름)
 #   rename·enter 는 매니저가 처리한 결과(현황판 state 의 log)를 20초까지 기다려 보여 준다.
 def read_info(path: Path = INFO_PATH) -> dict:
@@ -461,9 +489,10 @@ def main(argv: list[str]) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
-    if not argv or argv[0] not in ("state", "chat", "rename", "enter", "assign"):
+    if not argv or argv[0] not in ("state", "chat", "rename", "enter", "assign", "goto"):
         print(__doc__)
-        print("명령: state [--json] | chat <hwnd> | rename <key> <hwnd> <제목> | enter <key> <hwnd> | assign <그룹> <항목>")
+        print("명령: state [--json] | chat <hwnd> | rename <key> <hwnd> [대화주소] <제목> | enter <key> <hwnd> | "
+              "goto <key> <hwnd> <대화주소> | assign <그룹> <항목>")
         return
     info = read_info()
     if argv[0] == "state":
@@ -489,7 +518,9 @@ def main(argv: list[str]) -> None:
             for c in g.get("cards", []):
                 print(f"  {c.get('name', '')} | {c.get('worker') or '-'} | {c.get('chat_title') or '-'} | "
                       f"{c.get('status') or ('열림' if c.get('open') else '닫힘')} | key={c.get('key')} hwnd={c.get('hwnd')}"
-                      + "".join(f"\n      📋 {t}" for t in c.get("tasks") or []))
+                      + "".join(f"\n      📋 {t}" for t in c.get("tasks") or [])
+                      + "".join(f"\n      {'▶' if r.get('current') else '●' if r.get('unread') else '·'} "
+                                f"{r.get('title', '')}  {r.get('url', '')}" for r in c.get("recents") or []))
     elif argv[0] == "assign":
         print("보냄:", _call(info, "POST", "/api/action", {"action": "assign", "group": argv[1], "item": " ".join(argv[2:])}))
         print("매니저 창에 '맡기기' 확인 창이 떴습니다 — 창·이름·메시지를 골라 누르면 진행합니다.")
@@ -501,8 +532,13 @@ def main(argv: list[str]) -> None:
     else:
         key, hwnd = argv[1], int(argv[2])
         body = {"action": argv[0], "key": key, "hwnd": hwnd}
-        if argv[0] == "rename":
-            body["title"] = " ".join(argv[3:])
+        if argv[0] == "rename":   # rename <key> <hwnd> [대화주소] <제목> — 주소를 주면 그 대화로 가서 바꿈(ISSUE-049)
+            rest = argv[3:]
+            if rest and rest[0].startswith("https://claude.ai/chat/"):
+                body["url"], rest = rest[0], rest[1:]
+            body["title"] = " ".join(rest)
+        if argv[0] == "goto":
+            body["url"] = argv[3]
         seq0 = max([n.get("seq", 0) for n in _call(info, "GET", "/api/state").get("log", [])] or [0])
         print("보냄:", _call(info, "POST", "/api/action", body))
         for _ in range(20):   # 매니저가 처리한 결과 기다리기

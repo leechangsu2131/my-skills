@@ -3743,7 +3743,8 @@ class Manager(QMainWindow):
         self.dashboard_log: list[dict] = []   # 현황판 단추를 처리한 결과(메모리에만) — 현황판·Claude Code 가 확인
         self._dashboard_seq = 0
         self.title_suggestions: dict[int, dict] = {}   # hwnd → {"title"|"error"|"busy"} (Gemini 요약 제목 제안, 메모리에만)
-        self.pending_continue: dict[str, float] = {}   # 다시 열면 '② 계속'을 보낼 프로필 키 → 기한(ISSUE-039)
+        self.pending_continue: dict[str, float] = {}   # 다시 열면 '계속'·'다시 시도'를 누를 프로필 키 → 기한(ISSUE-039·053)
+        self.pending_send: set[str] = set()   # 그중 중단됐던 것 — 단추가 없으면 '② 계속' 말까지 보냄
         self.recent_chats: dict[str, list[dict]] = {}   # 프로필 키 → 대화 목록 위쪽 [{title,url,unread}] (ISSUE-049, 메모리에만)
         self.pending_assign: dict[int, dict] = {}   # 맡기기(ISSUE-048): hwnd → {item, group, title, until, url, renamed, tries}
         self.pause_path = usage_pause.store_path()
@@ -5169,7 +5170,7 @@ class Manager(QMainWindow):
         act_ret.setEnabled(bool(returned))
         spent = self.spent_targets()
         act_spent = menu.addAction(f"▶ 소진으로 닫은 것만 열고 이어서 ({len(spent)}개)", self.resume_spent)
-        act_spent.setToolTip("'일시 중지 일괄 닫기'로 닫았다가 풀린 계정만, 닫을 때 대화로 엽니다. 중단됐던 것은 뜨면 '계속'을 한 번.")
+        act_spent.setToolTip("'일시 중지 일괄 닫기'로 닫았다가 풀린 계정만, 닫을 때 대화로 엽니다. 뜨면 '계속'·'다시 시도' 단추를 누르고, 중단됐던 것은 단추가 없으면 '계속' 말을 한 번.")
         act_spent.setEnabled(bool(spent))
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if isinstance(button, QPushButton) else QCursor.pos())
@@ -5537,7 +5538,8 @@ class Manager(QMainWindow):
         for key, deadline in list(self.pending_continue.items()):   # 창이 끝내 안 뜬 '이어서'는 알리고 치움
             if now > deadline:
                 self.pending_continue.pop(key, None)
-                self.notify(f"▶ {self.work_label(key)}", "중단됐던 작업을 이어서 시키지 못했습니다(창이 안 떴음). 직접 '계속'을 눌러 주세요.")
+                self.pending_send.discard(key)
+                self.notify(f"▶ {self.work_label(key)}", "다시 연 창이 안 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
         self.check_restore_bubbles(now)
         if self.dashboard and self.dashboard.running:
             self.handle_dashboard_actions()
@@ -6401,7 +6403,8 @@ class Manager(QMainWindow):
         box.setWindowTitle("일괄 열기")
         box.setText(f"일시 중지가 없거나 끝난 계정 {len(targets)}개를 저장된 채팅으로 열까요?\n\n" + "\n".join(lines) +
                     (f"\n\n중단됨 {len(interrupted)}개: '열고 이어서'를 누르면 창이 뜬 뒤 그 대화에서 "
-                     "'계속' 단추를 누르거나 이어서 할 말(그룹 설정, 없으면 '다음')을 한 번 보냅니다." if interrupted else ""))
+                     "'계속' 단추를 누르거나 이어서 할 말(그룹 설정, 없으면 '다음')을 한 번 보냅니다. 소진으로 닫았던 다른 창도 "
+                     "'계속'·'다시 시도' 단추가 보이면 누릅니다." if interrupted else ""))
         resume_btn = box.addButton(f"열고 중단된 {len(interrupted)}개는 이어서", QMessageBox.ButtonRole.AcceptRole) \
             if interrupted else None
         open_btn = box.addButton("열기만", QMessageBox.ButtonRole.AcceptRole)
@@ -7242,7 +7245,7 @@ class Manager(QMainWindow):
         return out
 
     def resume_spent(self, confirm: bool = True) -> int:
-        """소진으로 닫았다가 풀린 계정을 한꺼번에 연다 — 중단됐던 것은 뜨면 '계속'을 한 번(그 외는 그 대화만 열기)."""
+        """소진으로 닫았다가 풀린 계정을 한꺼번에 연다 — 뜨면 '계속'·'다시 시도' 단추를 누르고, 중단됐던 것은 단추가 없으면 '계속' 말을 한 번."""
         targets = self.spent_targets()
         if not targets:
             self.statusBar().showMessage("풀린 소진 계정이 없습니다(아직 일시 중지 중이거나 이미 열었음).", 8000)
@@ -7256,7 +7259,8 @@ class Manager(QMainWindow):
             answer = QMessageBox.question(
                 self, "소진으로 닫은 것 열고 이어서",
                 f"일시 중지로 닫았다가 풀린 계정 {len(targets)}개를 닫을 때 대화로 열까요?\n\n" + "\n".join(lines)
-                + (f"\n\n중단됨 {n_int}개는 창이 뜨면 '계속'(그룹 설정, 없으면 '다음')을 한 번 보냅니다." if n_int else ""))
+                + "\n\n창이 뜨면 그 대화의 '계속'·'다시 시도' 단추를 누릅니다."
+                + (f" 단추가 없으면 중단됨 {n_int}개에만 '계속'(그룹 설정, 없으면 '다음')을 한 번 보냅니다." if n_int else ""))
             if answer != QMessageBox.StandardButton.Yes:
                 return 0
         automation_log("소진으로 닫은 것 열고 이어서", [f"{self.short_name(self.sid(k))} — {CLOSE_STATE_LABEL[r['state']]}"
@@ -7299,12 +7303,15 @@ class Manager(QMainWindow):
         return record if isinstance(record, dict) and record.get("state") in CLOSE_STATE_LABEL else None
 
     def resume_accounts(self, items: list[tuple[str, str]], continue_interrupted: bool) -> None:
-        """[(key, url)] 를 열고, 중단됐던 계정은 창이 뜨고 대화를 읽으면 '② 계속'을 한 번 보낸다."""
+        """[(key, url)] 를 열고, 창이 뜨고 대화를 읽으면 '계속'·'다시 시도' 단추를 한 번 누른다(ISSUE-053).
+        중단됐던 계정은 단추가 없으면 '② 계속' 말을 보낸다(ISSUE-039)."""
         for key, url in items:
             record = self.closed_state(key)
             self.launch_queue.append((key, (record or {}).get("url") or url, True))
-            if continue_interrupted and record and record["state"] == "interrupted":
+            if continue_interrupted and record:
                 self.pending_continue[key] = time.time() + 180   # 3분 안에 창이 안 뜨면 포기
+                if record["state"] == "interrupted":
+                    self.pending_send.add(key)
             self.cfg.get("closed_states", {}).pop(self.sid(key), None)
         self.save()
         self.launch_next()
@@ -7318,19 +7325,33 @@ class Manager(QMainWindow):
             return
         if time.time() > deadline:
             self.pending_continue.pop(key, None)
-            self.notify(f"▶ {self.work_label(key)}", "중단됐던 작업을 이어서 시키지 못했습니다(창이 늦게 떴음). 직접 '계속'을 눌러 주세요.")
+            self.pending_send.discard(key)
+            self.notify(f"▶ {self.work_label(key)}", "다시 연 창이 늦게 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
             return
         reply = self.replies.get(hwnd) or {}
         if not st.get("chat_url") or reply.get("status") in (None, "", "답하는 중"):
             return   # 아직 대화가 안 떴거나 읽기 전
         self.pending_continue.pop(key, None)
-        QTimer.singleShot(0, lambda h=hwnd: self.continue_interrupted(h))
+        send = key in self.pending_send or close_state(reply.get("chat")) == "interrupted"
+        self.pending_send.discard(key)
+        QTimer.singleShot(0, lambda h=hwnd, s=send: self.continue_interrupted(h, send=s))
 
-    def continue_interrupted(self, hwnd: int) -> None:
+    def continue_interrupted(self, hwnd: int, send: bool = True) -> None:
+        """다시 연 창 이어 가기. send=False(질문·끝남으로 닫았던 것)면 말은 안 보내고 '계속'·'다시 시도' 단추만
+        있으면 누른다 — 토큰이 끝나며 남은 단추(교사 요청 2026-12-03, ISSUE-053). 단추는 Invoke 라 창을 앞으로 안 가져옴."""
         if hwnd not in self.windows:
             return
-        done, failed = self.run_group_mode("continue", [hwnd], quiet=True) or ([], [])
         label = self.label(hwnd)
+        if not send:
+            try:
+                clicked = auto_click_once(hwnd, self.cfg["auto_click_names"])
+            except Exception:
+                clicked = None
+            if clicked:
+                self.notify(f"▶ {label}", f"다시 연 대화에서 '{clicked}' 눌렀습니다.")
+            automation_log("소진으로 연 창 단추", [f"{label} — " + (f"'{clicked}' 누름" if clicked else "누를 단추 없음(그대로 둠)")])
+            return
+        done, failed = self.run_group_mode("continue", [hwnd], quiet=True) or ([], [])
         if done:
             self.notify(f"▶ {label}", f"중단됐던 작업을 이어서 시켰습니다: {done[0]}")
         else:

@@ -322,7 +322,7 @@ function card(c) {
     x.onclick = () => act("enter", c.key, c.hwnd); b.append(x);
   }
   if (c.can_resume) {
-    const x = el("button", "go", "열고 이어서"); x.title = "닫을 때 대화를 엽니다 — 작업 중 멈췄던 것이면 뜬 뒤 '계속'을 한 번 보냅니다";
+    const x = el("button", "go", "열고 이어서"); x.title = "닫을 때 대화를 엽니다 — 뜬 뒤 '계속'·'다시 시도' 단추를 누르고, 작업 중 멈췄던 것은 단추가 없으면 '계속'을 한 번 보냅니다";
     x.onclick = () => act("resume", c.key, 0); b.append(x);
   }
   if (c.open && (c.rec === "continue" || c.rec === "new")) {

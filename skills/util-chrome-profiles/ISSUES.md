@@ -13,6 +13,15 @@
 
 ## 🔵 진행 중
 
+### ISSUE-051: Claude 탭을 자동으로 앞에 두기(기본 켬) (2026-12-03, 교사 요청)
+- **요청(말 그대로)**: "탭을 맨 앞으로 옮길수 있으면 좋은데 자동으로 기본으로" — ISSUE-050 에서 앞 탭이 Claude 가 아닌 창(165, 앞 탭 현황판)은 대화를 못 읽어 닫을 때 `모름` 이 된다고 보고한 뒤. '맨 앞' 은 그 창에서 **보이는 탭**으로 읽음(탭 줄 왼쪽 끝으로 자리 옮기기는 읽기에 도움이 안 되고 UIA 로 못 함).
+- **해결**: 20초 읽기(TextScanner)에서 창마다 — 앞 탭이 Claude 가 아니고(주소를 읽은 다른 사이트) 그 창을 안 쓰는 동안 `FRONT_AFTER`=60초가 지나고, 최근 3초 입력이 없으면 → `bring_claude_tab_front`: 그 창의 첫 Claude 탭을 골라 **되돌리지 않음**(peek 와 다름), 쓰던 창은 `keep_foreground` 로 다시 앞으로. 바꾼 뒤 그 탭을 바로 읽음. 현황판 결과 줄 `⇥ 165: Claude 탭을 앞으로 — '…'`, diag `claude_tab_front`.
+  - 빼는 것: 쓰는 창(앞 창 — 손 뗀 때부터 다시 셈), 현황판 등 이 PC 페이지(`127.0.0.1`·`localhost`, 주소창이 `http://` 를 떼도), 주소를 못 읽은 탭(새 탭 등), **미분류·기타 그룹 프로필**(창수처럼 평소 웹을 같이 쓰는 프로필 — 교사 개인 브라우징을 뺏지 않게), 메모·Claude 제외 프로필.
+  - 설정 `Claude 탭 앞에 두기`(체크, 기본 켬, 공유 설정 `claude_tab_front`).
+- **망설인 것**: 시간 문턱 — 바로 바꾸면 잠깐 다른 창으로 간 사이에 보던 탭(GitHub 등)이 사라짐 → 그 창을 안 쓰는 1분 뒤로. 실제 탭 바꾸기는 교사 창을 건드리므로 시험 때 실제로 돌리지 않음(가짜 시험만) — 매니저 다시 켠 뒤 교사 확인.
+- **시험**: `test_front_due_waits_a_minute_of_not_using_and_skips_dashboard`, `test_text_scanner_brings_claude_tab_front_only_for_listed_windows`, 현황판 시험의 `front_target`.
+- **관련 파일**: `chrome_profiles.py`(FRONT_AFTER·LOCAL_PAGE·bring_claude_tab_front·front_due·TextScanner front_hwnds/other_since·front_target·front_box·on_texts 결과 줄).
+
 ### ISSUE-050: 현황판 '작업 상태' 세 칸 — 토큰 끝나 멈춤 · 내 답 필요 · 끝남 (2026-12-03, 교사 요청)
 - **요청(말 그대로)**: "토큰이 끝나 중지된 작업과 작업이 끝나고 나의 답변을 요청하거나 완료된 작업을 구분해서 볼수 있으면 좋겠네"
 - **전에는**: 상태가 카드 배지(`일시 중지`·`내 답 필요`·`끝남`)와 '내가 할 일' 한 줄 목록에 섞여 있었음. 12-03 15:52 '내가 할 일'은 ❓ 질문 7줄 사이에 `▶ 다시 쓸 수 있어요(일괄 열기로 이어서)` 가 20줄 가까이 끼어 있어 한눈에 안 갈림.

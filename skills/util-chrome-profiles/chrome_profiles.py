@@ -847,6 +847,76 @@ def collect_project_chat_links(hwnd: int, include_navigation: bool = False) -> l
     return out
 
 
+UNREAD_MARK = re.compile(r"\s*읽지 않은 응답\s*$")
+
+
+def recent_chat_list(links: list[tuple[str, str]], limit: int = 5) -> list[dict]:
+    """(제목, 주소) 목록 → [{title, url, unread}] (주소는 정규 대화 주소, 같은 대화는 한 번). 사이드바 제목 끝
+    '읽지 않은 응답' 은 떼고 unread 로(ISSUE-049)."""
+    out, seen = [], set()
+    for title, url in links:
+        chat = extract_chat_url(url)
+        if not chat or chat in seen:
+            continue
+        seen.add(chat)
+        out.append({"title": UNREAD_MARK.sub("", title).strip()[:100], "url": chat, "unread": bool(UNREAD_MARK.search(title))})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def project_sidebar_chats(hwnd: int) -> list[tuple[str, str]]:
+    """대화 화면에서 '지금 프로젝트'의 사이드바 대화들 (제목, 주소). 지금 프로젝트는 머리글(페이지 도구)의 프로젝트 링크,
+    사이드바에서 그 프로젝트 항목(ListItem) 안에 펼쳐진 대화 링크만 — 다른 프로젝트·프로젝트 밖 대화는 뺀다.
+    그 프로젝트가 사이드바에서 접혀 있으면 [] (펼치지 않음). 12-03 실화면: ListItem(프로젝트) > List > ListItem(대화)."""
+    auto, client = _uia()
+    doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
+    if not doc:
+        return []
+    link_cond = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.HyperlinkControl)
+    found = doc.FindAll(4, link_cond)
+    links = []
+    for i in range(found.Length if found else 0):
+        control = auto.Control.CreateControlFromElement(found.GetElement(i))
+        try:
+            links.append((control, control.GetValuePattern().Value or ""))
+        except Exception:
+            continue
+    pid = next((m.group(1) for c, v in links if (m := re.search(r"/project/([0-9a-f-]{36})", v)) and not _in_navigation(c)), "")
+    if not pid:
+        return []
+    for control, value in links:
+        if f"/project/{pid}" not in value or not _in_navigation(control):
+            continue
+        node = control
+        for _ in range(6):
+            node = node.GetParentControl()
+            if not node or node.ControlTypeName == "ListItemControl":
+                break
+        if not node or node.ControlTypeName != "ListItemControl":
+            continue
+        inner = node.Element.FindAll(4, link_cond)
+        out = []
+        for j in range(inner.Length if inner else 0):
+            c = auto.Control.CreateControlFromElement(inner.GetElement(j))
+            try:
+                v = c.GetValuePattern().Value or ""
+            except Exception:
+                continue
+            if "/chat/" in v and c.BoundingRectangle.height() > 0:
+                out.append((" ".join((c.Name or "").split()), v if "://" in v else "https://" + v.lstrip("/")))
+        return out
+    return []
+
+
+def recent_chats(hwnd: int) -> list[dict]:
+    """창이 있는 프로젝트의 대화 목록 위쪽(최근). 프로젝트 페이지면 가운데 대화 목록, 대화 화면이면 사이드바에서
+    그 프로젝트 아래 펼쳐진 대화들. 못 찾으면 [](부르는 쪽은 전에 읽은 목록을 그대로 둔다).
+    읽기만(UIA, 0.2초 안팎) — 탭을 바꾸거나 누르지 않는다(ISSUE-049)."""
+    return recent_chat_list(collect_project_chat_links(hwnd) or project_sidebar_chats(hwnd))
+
+
 def collect_project_links(hwnd: int) -> list[tuple[str, str]]:
     """열려 있는 claude.ai 창에서 보이는 프로젝트 링크들의 (프로젝트 이름, uuid) 목록을 모은다."""
     auto, client = _uia()
@@ -2338,7 +2408,15 @@ class TextScanner(QObject):
                             if clicked:   # 단추를 누르면 그 창이 앞으로 오므로 쓰던 창을 되돌린다
                                 time.sleep(0.3)
                                 keep_foreground(previous)
-                    out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url}
+                    recents = None
+                    if page_kind == "claude":   # 대화 목록 위 몇 개(ISSUE-049) — 읽기만
+                        try:
+                            recents = recent_chats(hwnd)
+                        except Exception as exc:
+                            diag_log.record_event("active_page_read_error", component="text_scanner",
+                                                  phase="recents", error_type=type(exc).__name__)
+                    out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url,
+                                 "recents": recents}
         except Exception as exc:
             diag_log.record_event("scan_error", component="text_scanner", error_type=type(exc).__name__)
         finally:
@@ -3585,6 +3663,7 @@ class Manager(QMainWindow):
         self._dashboard_seq = 0
         self.title_suggestions: dict[int, dict] = {}   # hwnd → {"title"|"error"|"busy"} (Gemini 요약 제목 제안, 메모리에만)
         self.pending_continue: dict[str, float] = {}   # 다시 열면 '② 계속'을 보낼 프로필 키 → 기한(ISSUE-039)
+        self.recent_chats: dict[str, list[dict]] = {}   # 프로필 키 → 대화 목록 위쪽 [{title,url,unread}] (ISSUE-049, 메모리에만)
         self.pending_assign: dict[int, dict] = {}   # 맡기기(ISSUE-048): hwnd → {item, group, title, until, url, renamed, tries}
         self.pause_path = usage_pause.store_path()
         self.pauses = usage_pause.load(self.pause_path)   # {sid(또는 손으로 적은 이름): {resume, seen, text}}
@@ -5949,6 +6028,8 @@ class Manager(QMainWindow):
             if self.pending_continue:
                 self.check_pending_continue(hwnd)
             self.note_chat_items(hwnd, chat_url)
+            if result.get("recents") and key:
+                self.note_recent_chats(key, result["recents"])
             if self.pending_assign:
                 self.check_pending_assign(hwnd)
             if chat_url and key:
@@ -6372,6 +6453,29 @@ class Manager(QMainWindow):
         if item_links.remember(self.chat_items, chat_url, entry):
             self.save_chat_items()
 
+    def note_recent_chats(self, key: str, recents: list[dict]) -> None:
+        """창 대화 목록 위쪽을 프로필별로 기억하고(창을 닫아도 매니저를 끄기 전까지 카드에 남음), 대화 이름에
+        맡김표 항목이 있으면 열어 보지 않은 대화도 맡김표에 묶는다(대화 이름 기준 관리, ISSUE-049)."""
+        if self.recent_chats.get(key) != recents:
+            self.recent_chats[key] = recents
+            self._dashboard_at = 0.0
+        group = self.group_of_key(key)
+        items = item_links.parse_items(self.cfg.get("group_checklists", {}).get(group, [])) if group else []
+        if not items:
+            return
+        name = self.profiles.get(key, key).partition(" (")[0]
+        changed = False
+        for r in recents:
+            keys, _ = item_links.chat_items(r["title"], [], items)
+            old = self.chat_items.get(r["url"])
+            if not keys or (old and old.get("how") != "목록 제목"):   # 대화를 직접 읽은 기록이 있으면 그쪽이 우선
+                continue
+            entry = {"keys": keys, "how": "목록 제목", "status": (old or {}).get("status", ""), "title": r["title"][:80],
+                     "group": group, "name": name}
+            changed |= item_links.remember(self.chat_items, r["url"], entry)
+        if changed:
+            self.save_chat_items()
+
     def recommend_action(self, hwnd: int) -> tuple[str, str]:
         """창 하나의 추천 행동과 까닭. ('continue'|'new'|'look'|'wait'|'', 까닭). ''는 아직 모름(claude 창이 아니거나 못 읽음)."""
         st = self.windows.get(hwnd)
@@ -6492,6 +6596,8 @@ class Manager(QMainWindow):
         return {
             "key": key, "hwnd": hwnd, "open": bool(hwnds), "name": name, "worker": worker,
             "chat_title": chat_title, "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
+            "recents": [{**r, "current": bool(hwnd) and r["url"] == self.windows[hwnd].get("chat_url")}
+                        for r in getattr(self, "recent_chats", {}).get(key, [])[:3]],
             "can_suggest": bool(hwnd and self.windows[hwnd].get("chat_url")) and self.summary_allowed(key),
             "suggestion": dict(self.title_suggestions.get(hwnd) or {}),
             "closed": ({"state": closed["state"], "label": CLOSE_STATE_LABEL[closed["state"]],
@@ -6516,11 +6622,14 @@ class Manager(QMainWindow):
                 self.open_profiles([key])
             elif action == "rename" and hwnd in self.windows and req.get("title"):
                 self.dashboard_note(hwnd, f"✎ {self.label(hwnd)}: 이름 바꾸기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작", done=False)
-                self.when_idle(hwnd, lambda h=hwnd, t=req["title"]: self.rename_chat_from_dashboard(h, t))
+                self.when_idle(hwnd, lambda h=hwnd, t=req["title"], u=req.get("url", ""): self.rename_chat_from_dashboard(h, t, u))
             elif action == "enter" and hwnd in self.windows:
                 self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: 최근 대화로 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작", done=False)
                 self.when_idle(hwnd, lambda h=hwnd: self.enter_chat_from_dashboard(h))
-            elif action in ("rename", "enter"):
+            elif action == "goto" and hwnd in self.windows and req.get("url"):
+                self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: 그 대화로 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작", done=False)
+                self.when_idle(hwnd, lambda h=hwnd, u=req["url"]: self.goto_chat_from_dashboard(h, u))
+            elif action in ("rename", "enter", "goto"):
                 self.dashboard_note(hwnd, f"{action}: 그 창이 지금 목록에 없습니다(닫혔거나 번호가 바뀜)")
             elif action == "resume" and key in self.profile_info and not self.is_memo(key):
                 if self.pause_of(key) and self.pause_of(key) > datetime.now():
@@ -6743,15 +6852,44 @@ class Manager(QMainWindow):
             pass
         self._dashboard_at = 0.0
 
-    def rename_chat_from_dashboard(self, hwnd: int, title: str) -> None:
-        """현황판에서 고친 대화 이름을 claude.ai 에도 적용하고, 계정별 대화 목록 이름도 맞춘다(ISSUE-036)."""
+    @staticmethod
+    def open_chat_in_tab(hwnd: int, url: str) -> tuple[bool, str]:
+        """지금 탭을 그 대화로(이미 그 대화면 그대로). 주소창에 붙여넣기라 클립보드는 되돌린다."""
+        if extract_chat_url(page_url(hwnd)) == url:
+            return True, ""
+        old_clip = get_clipboard()
+        try:
+            ok = navigate(hwnd, url, ready=lambda: extract_chat_url(page_url(hwnd)) == url and find_input(hwnd) is not None)
+        finally:
+            if old_clip is not None:
+                set_clipboard(old_clip)
+        if not ok:
+            return False, "그 대화로 가지 못함"
+        time.sleep(1.5)   # 머리글 단추가 다 뜨도록
+        return True, ""
+
+    def goto_chat_from_dashboard(self, hwnd: int, url: str) -> None:
+        """현황판 카드 대화 목록 [가기](ISSUE-049): 그 창을 그 대화로. 지금 탭이 Claude 가 아니면 Claude 탭에서."""
+        try:
+            ok, err = run_in_claude_tab(hwnd, lambda: self.open_chat_in_tab(hwnd, url), need=("claude.ai",))
+        except Exception as exc:
+            ok, err = False, type(exc).__name__
+        self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: " + ("그 대화로 갔습니다" if ok else f"가지 못했습니다 — {err}"))
+
+    def rename_chat_from_dashboard(self, hwnd: int, title: str, url: str = "") -> None:
+        """현황판에서 고친 대화 이름을 claude.ai 에도 적용하고, 계정별 대화 목록 이름도 맞춘다(ISSUE-036).
+        url 이 있으면(카드 대화 목록의 다른 대화, ISSUE-049) 먼저 그 대화로 가서 바꾼다 — 창은 그 대화에 남는다."""
         chat_url = {}
 
         def do():
+            if url:
+                moved, why = self.open_chat_in_tab(hwnd, url)
+                if not moved:
+                    return False, why
             chat_url["u"] = page_url(hwnd)
             return rename_claude_chat(hwnd, title)
         try:   # 지금 탭이 대화가 아니면 Claude 대화 탭으로 잠깐 바꿔서(ISSUE-042)
-            ok, err = run_in_claude_tab(hwnd, do)
+            ok, err = run_in_claude_tab(hwnd, do, need=("claude.ai",) if url else ("claude.ai/chat/",))
         except Exception as exc:
             ok, err = False, type(exc).__name__
         if ok:

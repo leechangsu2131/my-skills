@@ -57,6 +57,6 @@ NEIS의 `주간학습안내작성` 화면에서 조회한 수업 내용을 날�
 node --test
 ```
 
-`tests/` 안의 `*.test.js` 5개 파일(68개)이 모두 돌아갑니다: `popup.test.js` 결재선·결재 묶음, `session_keeper.test.js`·`session_keeper_screen.test.js` 로그인 자동 연장, `viewer.test.js` 뷰어, `context_lost.test.js` 확장이 끊긴 탭. 한 파일만 돌리려면 `node --test tests/popup.test.js` 처럼 파일 이름을 줍니다.
+`tests/` 안의 `*.test.js` 5개 파일(69개)이 모두 돌아갑니다: `popup.test.js` 결재선·결재 묶음, `session_keeper.test.js`·`session_keeper_screen.test.js` 로그인 자동 연장, `viewer.test.js` 뷰어, `context_lost.test.js` 확장이 끊긴 탭. 한 파일만 돌리려면 `node --test tests/popup.test.js` 처럼 파일 이름을 줍니다.
 
 NEIS 페이지에 주입되는 함수(`collectOnNeisPage`·`collectStudentStatusOnNeis`·`scanAbsenceWorkQueueOnNeis`, `absence-workflow.js`)는 크롬 주입 구조상 따로 불러올 수 없어 시험 대상이 아니다. 실제 NEIS 에서 접수·상신이 되는지는 교사 PC 에서 직접 확인한다.

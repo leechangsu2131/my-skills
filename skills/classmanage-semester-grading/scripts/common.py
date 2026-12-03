@@ -205,7 +205,7 @@ def _row_cells(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
-def parse_blocks(text: str, default_section: str = "") -> list[dict]:
+def parse_blocks(text: str, default_section: str = "", keep_lines: bool = False) -> list[dict]:
     """학생별 글이 든 마크다운을 읽는다.
 
     알아듣는 모양
@@ -224,7 +224,10 @@ def parse_blocks(text: str, default_section: str = "") -> list[dict]:
     def close():
         nonlocal cur
         if cur is not None:
-            cur["text"] = re.sub(r"\s+", " ", " ".join(cur.pop("_lines"))).strip()
+            # keep_lines: 줄바꿈을 지킨다 — 나이스 창체 글은 자율 문장과 '(동아리명) …' 줄을 줄바꿈으로 나눈다
+            # (2026-12-03). 공백으로 합치면 read 로 받은 md 를 고쳐 다시 넣을 때 줄바꿈이 사라진다.
+            lines = [re.sub(r"\s+", " ", x).strip() for x in cur.pop("_lines")]
+            cur["text"] = ("\n" if keep_lines else " ").join(x for x in lines if x)
             if cur["text"]:
                 out.append(cur)
             cur = None

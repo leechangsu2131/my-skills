@@ -28,7 +28,8 @@ BANNED = {
     "해외·특정 기관": r"해외\s*(연수|여행|체류)|어학\s*연수|유학",
     "남은 표시": r"\(추정\)|확인필요|○○|OO|학생[A-Z]|TODO|\?\?|\[\s*\]",
 }
-_SENT = re.compile(r"[^.!?\n]+[.!?]?")
+# 문장 끝 = 마침표 뒤에 빈칸·줄 끝. '2026.08.25.-2027.02.28.)' 같은 날짜 속 점은 끝이 아니다(창체 임원 재임기간, 2026-12-03).
+_SENT = re.compile(r"[^\n]+?(?:[.!?](?=\s|$)|$)", re.M)
 SPECIAL = re.compile(r"[×÷+±=<>○●△▲□■◇◆☆★①-⑳◦•▶▷√∞Ω¥§※→←↑↓~^#*@&|\\/\[\]{}]")
 ENGLISH_OK = {"CEO", "PD", "UCC", "IT", "POP", "CF", "TV", "PAPS", "SNS", "PPT", "AI", "UN", "kg", "g", "L", "mL", "km", "m", "cm", "mm"}
 PAST = re.compile(r"(였|었|았|했)(음|다)")
@@ -68,7 +69,9 @@ def check_text(path: Path, kind: str, roster: list[dict]) -> list[str]:
         if names:
             miss = [f"{s['no']}번" for s in roster if s["name"] not in got]
             extra = sorted(got - set(names))
-            if miss:
+            if miss and len(got) * 2 < len(names):  # 몇 명만 고치는 파일(예: 2학기 임원 2명만 창체) — 나머지는 나이스 글 그대로
+                issues.append(f"[{g}] 일부 학생만 있음({len(got)}명) — 없는 학생은 나이스 글이 바뀌지 않음")
+            elif miss:
                 issues.append(f"[{g}] 글이 없는 학생: {', '.join(miss)}")
             if extra:
                 issues.append(f"[{g}] 명단에 없는 이름 {len(extra)}개(오타?) — 줄 {', '.join(str(b['line']) for b in bs if b['name'] in extra)}")

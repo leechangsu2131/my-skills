@@ -15,7 +15,9 @@ from pathlib import Path
 TASK_FILES = ("docs/TASKS.md", "TASKS.md", "collab/TASKS.md", "reports/작업관리/TASKS.md")   # 마지막: 옵시디언 보관함
 WORKLOG_DIRS = ("docs/worklog/", "collab/logs/", "reports/작업관리/worklog/")
 DONE_HEADS = ("완료", "합쳐짐", "병합", "그만둠", "취소", "끝")   # 상태 칸 첫 낱말이 이것이면 끝난 일
-ROW = re.compile(r"^\|\s*([A-Z]{1,2}\d+)\s*\|(.*)\|\s*$")
+ROW = re.compile(r"^\|\s*([A-Z]{1,2}\d+(?:-\d+)?)\s*\|(.*)\|\s*$")   # T59, P3, U1203-1(투자 작업판)
+GDOC = re.compile(r"(?:^gdoc:|docs\.google\.com/document/d/)([\w-]{20,})")
+MD_ESCAPE = re.compile(r"\\([\\_\[\]!~&*#`>+=.(){}-])")
 TAG = re.compile(r"^\[([^\]\s]{2,60})\]\s*(.*)$")
 LEAD_IDS = re.compile(r"[A-Z]{1,2}\d+(?:\s*[·,/]\s*[A-Z]{1,2}\d+)*")
 CODE = re.compile(r"`([^`]{2,80})`")
@@ -49,15 +51,17 @@ def parse_tasks(md: str) -> dict[str, dict]:
     머리줄('| 번호 | 할 일 | … | 상태 | 작업자 |')이 있으면 '상태'·'작업자' 칸을 그 자리에서 읽는다(옵시디언 표는 상태 뒤에 작업자 칸)."""
     out: dict[str, dict] = {}
     status_at = worker_at = None
+    no_status = False   # 머리줄에 '상태' 칸이 없는 표(투자 '잠긴 일 | 번호 | 이유 |')는 할 일이 아님
     for line in md.splitlines():
         line = line.strip()
         head = [c.strip() for c in line.strip("|").split("|")] if line.startswith("|") else []
         if head and head[0] in ("번호", "#", "ID", "id"):
             status_at = next((i - 1 for i, c in enumerate(head) if "상태" in c), None)
             worker_at = next((i - 1 for i, c in enumerate(head) if "작업자" in c or "맡은" in c), None)
+            no_status = status_at is None
             continue
         m = ROW.match(line)
-        if not m:
+        if not m or no_status:
             continue
         cells = [c.strip() for c in m.group(2).split("|")]
         status = cells[status_at] if status_at is not None and 0 < status_at < len(cells) else (cells[-1] if len(cells) > 1 else "")
@@ -123,6 +127,57 @@ def read_board(repo: Path, fetch: bool = True, days: int = 30) -> dict:
     for d in WORKLOG_DIRS:
         logfiles += git(repo, "ls-tree", "--name-only", base, d)[1].splitlines()
     return {"tasks": tasks, "owners": owners_from(tasks, subjects, logfiles), "base": base, "error": ""}
+
+
+def gdoc_id(text: str) -> str:
+    """그룹 저장소 칸이 구글 문서면 문서 ID: 'gdoc:<ID>' 또는 docs.google.com/document/d/<ID>/… 주소. 아니면 ''."""
+    m = GDOC.search((text or "").strip())
+    return m.group(1) if m else ""
+
+
+def _service_account_session():
+    """중앙 .env 의 서비스 계정(GOOGLE_SERVICE_ACCOUNT_FILE 또는 GOOGLE_CREDENTIALS_JSON)으로 Drive 읽기 전용 세션."""
+    import json
+    import os
+    from google.oauth2 import service_account
+    from google.auth.transport.requests import AuthorizedSession
+    scopes = ["https://www.googleapis.com/auth/drive.readonly"]
+    path = os.path.expandvars(os.environ.get("GOOGLE_SERVICE_ACCOUNT_FILE", "").strip().strip('"'))
+    if path and Path(path).is_file():
+        creds = service_account.Credentials.from_service_account_file(path, scopes=scopes)
+    elif os.environ.get("GOOGLE_CREDENTIALS_JSON", "").strip().startswith("{"):
+        creds = service_account.Credentials.from_service_account_info(json.loads(os.environ["GOOGLE_CREDENTIALS_JSON"]), scopes=scopes)
+    else:
+        raise RuntimeError("중앙 .env 에 서비스 계정(GOOGLE_SERVICE_ACCOUNT_FILE)이 없음")
+    return AuthorizedSession(creds), creds.service_account_email
+
+
+def gdoc_markdown(text: str) -> str:
+    """Drive 마크다운 내보내기의 역슬래시 이스케이프를 푼다(칸 안의 \| 는 ¦ 로 바꿔 표가 안 깨지게)."""
+    return MD_ESCAPE.sub(r"\1", text.replace("\\|", "¦"))
+
+
+def read_gdoc_board(doc_id: str, export=None) -> dict:
+    """구글 문서 작업표(예: 투자 TASKS_작업판)를 서비스 계정으로 읽는다. 문서를 그 계정에 '뷰어'로 공유해야 한다.
+    읽은 글은 메모리에만(저장 안 함). 커밋·일지가 없으니 주인은 상태 칸 '진행(이름)'·'작업자' 칸으로만."""
+    try:
+        if export is None:
+            session, email = _service_account_session()
+            r = session.get(f"https://www.googleapis.com/drive/v3/files/{doc_id}/export",
+                            params={"mimeType": "text/markdown"}, timeout=30)
+            if r.status_code == 404:
+                return {"tasks": {}, "owners": {}, "base": "gdoc",
+                        "error": f"구글 문서를 못 읽음 — 문서 공유에 {email} 을 '뷰어'로 넣어 주세요"}
+            r.raise_for_status()
+            md = r.content.decode("utf-8", "replace")
+        else:
+            md = export(doc_id)
+    except Exception as e:   # 라이브러리·네트워크·권한 — 매니저는 멈추지 않고 까닭만 보인다
+        return {"tasks": {}, "owners": {}, "base": "gdoc", "error": f"구글 문서 읽기 실패: {type(e).__name__} {str(e)[:80]}"}
+    tasks = parse_tasks(gdoc_markdown(md))
+    if not tasks:
+        return {"tasks": {}, "owners": {}, "base": "gdoc", "error": "구글 문서에서 '| 번호 | … |' 작업표를 찾지 못함"}
+    return {"tasks": tasks, "owners": owners_from(tasks, [], []), "base": "gdoc", "error": ""}
 
 
 def task_label(task: dict) -> str:

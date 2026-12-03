@@ -74,3 +74,25 @@ def test_header_columns_obsidian_and_grade():
     owners = tb.owners_from(tasks, [], [])
     assert owners["T21"] == ["claude-web-162"] and owners["T105"] == ["claude-code"] and owners["T18"] == ["claude-162"]
     assert "T120" not in owners
+
+
+def test_gdoc_board_from_markdown_export():
+    """구글 문서 작업표(투자 TASKS_작업판 모양): 빈 머리줄 뒤 '| 번호 |' 줄, U1203-1 같은 번호, 역슬래시 이스케이프."""
+    md = "\n".join([
+        "## **잡을 수 있는 일**", "",
+        "|  |  |  |  |  |  |  |  |", "| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |",
+        "| 번호 | 할 일 | 건드리는 것 | 유형 | 실행 | 끝난 기준 | 상태 | 작업자 |",
+        r"| T2 | 구글 문서(.gdoc) 읽기 | SKILL.md | 환경 | PC | 적힌다 | 대기 |   |",
+        r"| P3 | margin\_history 고치기 | scripts/fetch\_margin\_history.py | 스크립트 | PC | 끝 | 대기 |   |",
+        r"| U1203-2 | 소수점 거래 소급 \[토스\] | 시트 | 매매 반영 | 웹 가능 | 확인 | 진행 | claude-web-170 |",
+        r"| T1 | 문구 통일 \\\[완료\\\] | 총괄 | 문서 | 웹 가능 | 확인 | 완료 |   |",
+        "", "## 잠긴 일", "|  |  |", "| :-: | :-: |", "| 번호 | 이유 |", "| S3 | 사람이 정리 |", "| P4 | 규칙 먼저 |"])
+    b = tb.read_gdoc_board("x" * 30, export=lambda doc_id: md)
+    assert b["error"] == "" and set(b["tasks"]) == {"T2", "P3", "U1203-2", "T1"}
+    assert b["tasks"]["P3"]["files"] == "scripts/fetch_margin_history.py"
+    assert b["owners"] == {"U1203-2": ["claude-web-170"]} and tb.is_done(b["tasks"]["T1"]["status"])
+    assert tb.read_gdoc_board("x" * 30, export=lambda d: "글만")["error"].startswith("구글 문서에서")
+    assert tb.read_gdoc_board("x" * 30, export=lambda d: 1 / 0)["error"].startswith("구글 문서 읽기 실패")
+    url = "https://docs.google.com/document/d/1uSoI1XOZGX37kZr7Dn_sa4eGL0qhGFKW7_8bG7szf7A/edit?usp=drivesdk"
+    assert tb.gdoc_id(url) == "1uSoI1XOZGX37kZr7Dn_sa4eGL0qhGFKW7_8bG7szf7A" == tb.gdoc_id("gdoc:" + tb.gdoc_id(url))
+    assert tb.gdoc_id("HomePage") == "" and tb.gdoc_id(r"%USERPROFILE%\Documents\obsidian-vault") == ""

@@ -102,10 +102,11 @@ const colsOf = ds => { let c = ds.getColumnNames ? ds.getColumnNames() : []; if 
 const rowsOf = (ds, cols) => { const o = []; cols = cols || colsOf(ds); for (let i = 0; i < ds.getRowCount(); i++) { const r = {_i: i}; cols.forEach(c => r[c] = ds.getValue(i, c)); o.push(r); } return o; };
 const kids = c => { try { return c.getAllRecursiveChildren ? c.getAllRecursiveChildren() : []; } catch (e) { return []; } };
 // 공통 알림·확인창(app/cmn/alert|confirm): 글을 읽고 '확인/예' 를 누른다. 숨은 옛 인스턴스가 쌓여 있을 수 있어 모두 훑는다.
-const dialogs = (click) => { const out = []; apps().forEach(a => { if (!a.app || !/app\/cmn\/(alert|confirm)/.test(a.app.id)) return;
+// 2026-12-03: 확인창은 뜬 뒤 1초쯤 글이 비어 있다 — 그때 '확인'을 누르면 저장되지 않는다. 그래서 글이 있을 때만 누른다(force 는 예외).
+const dialogs = (click, force) => { const out = []; apps().forEach(a => { if (!a.app || !/app\/cmn\/(alert|confirm)/.test(a.app.id)) return;
   let msg = ''; const ks = kids(a.getContainer()); ks.forEach(c => { const v = (c.value ?? c.text ?? ''); if ((c.type === 'output' || c.type === 'textarea') && v) msg += String(v) + ' '; });
   out.push(a.app.id.split('/').pop() + ': ' + msg.trim().slice(0, 200));
-  if (click) ks.some(c => { const v = String(c.value || c.text || '').trim(); if (c.type === 'button' && (['확인','예','OK'].includes(v) || ['btnOk','btnConfirm','btnYes'].includes(c.id))) { c.click(); return true; } }); });
+  if (click && (msg.trim() || force)) ks.some(c => { const v = String(c.value || c.text || '').trim(); if (c.type === 'button' && (['확인','예','OK'].includes(v) || ['btnOk','btnConfirm','btnYes'].includes(c.id))) { c.click(); return true; } }); });
   return out; };
 const subjUdc = inst => { const u = inst.lookup('udcSbjt'); if (!u) return null; const e = u.getEmbeddedAppInstance(); return {u, e, cmb: e.lookup('cmbUdcAuth'), ds: e.lookup('dsAuth')}; };
 """
@@ -246,15 +247,29 @@ def save(tab: Tab, kind: str, button="btnSave", wait=25) -> list[str]:
     app = json.dumps(SCREENS[kind]["app"])
     ds = json.dumps(SCREENS[kind]["ds"])
     tab.js(f"dialogs(true); appOf({app}).lookup({json.dumps(button)}).click(); return 1;")
-    msgs, quiet = [], 0
+    msgs, quiet, confirmed, empty_for = [], 0, False, 0
     for _ in range(wait):
         time.sleep(1)
-        got = tab.js("return dialogs(true);") or []
-        msgs += got
+        seen = tab.js("return dialogs(false);") or []
+        texty = [m for m in seen if m.split(":", 1)[-1].strip()]
+        if texty:  # 글이 채워진 창만 누른다(빈 확인창을 누르면 저장 안 됨 — 2026-12-03)
+            tab.js("dialogs(true); return 1;")
+            msgs += texty
+            confirmed = confirmed or any(m.startswith("confirm") for m in texty)
+            empty_for = 0
+        elif seen and confirmed:  # 확인 뒤의 완료 알림 글이 끝내 비어 있으면 3초 뒤 닫는다
+            empty_for += 1
+            if empty_for >= 3:
+                tab.js("dialogs(true, true); return 1;")
+                msgs.append("alert: (글 없는 알림 닫음)")
+                empty_for = 0
         modified = tab.js(f"const d = appOf({app}).lookup({ds}); return d.isModified();")
-        quiet = quiet + 1 if (not got and not modified) else 0
+        quiet = quiet + 1 if (confirmed and not texty and not modified) else 0
         if quiet >= 2:
             break
+    if not confirmed:
+        msgs.append("(저장 확인창을 못 봄)")
+    time.sleep(3)  # 서버 반영 여유 — 저장 직후 곧바로 다른 조회를 하지 않는다(1학기 교훈)
     return msgs
 
 
@@ -402,7 +417,7 @@ def cmd_levels(args, term):
                 log(f"    ⚠ {code} {r.get('clsNo', '')}번: '{w['level']}' 단계가 이 성취기준에 없음({', '.join(names)})")
                 continue
             if str(r.get("evlCtrCd") or "").strip() != str(lv["evlCtrCd"]).strip():
-                changes.append({"i": r["_i"], "cd": lv["evlCtrCd"], "nm": lv["evlCtrNm"], "cn": lv["evlCtrCn"],
+                changes.append({"i": r["_i"], "name": name, "cd": lv["evlCtrCd"], "nm": lv["evlCtrNm"], "cn": lv["evlCtrCn"],
                                 "no": r.get("clsNo"), "from": norm_level(r.get("evlCtrNm")), "to": norm_level(lv["evlCtrNm"])})
         plan_rows.append((subj["nm"], code, len(changes)))
         if not changes:
@@ -415,8 +430,11 @@ def cmd_levels(args, term):
           {json.dumps(changes)}.forEach(c => {{ d.setValue(c.i, 'evlCtrCd', c.cd); d.setValue(c.i, 'evlCtrNm', c.nm); d.setValue(c.i, 'evlCtrCn', c.cn); }});
           i.lookup('grdMain').redraw(); return 1;""")
         msgs = save(tab, "levels")
-        after = read_standard(tab)
-        ok = all(str(after["rows"][c["i"]].get("evlCtrCd") or "").strip() == str(c["cd"]).strip() for c in changes)
+        # 확인은 서버 값으로: 다시 [조회]해서 읽는다(화면 데이터셋만 보면 저장 안 돼도 ✅ 였음 — 2026-12-03)
+        click_search(tab, "levels")
+        after = {clean_name(next((r[c] for c in NAME_COLS if r.get(c)), "")): str(r.get("evlCtrCd") or "").strip()
+                 for r in read_standard(tab).get("rows", [])}
+        ok = all(after.get(c["name"]) == str(c["cd"]).strip() for c in changes)
         log(f"    저장 {'✅' if ok else '❌ 확인 필요'} {' / '.join(msgs)[:200]}")
         done.append((subj["nm"], code, len(changes), ok))
     missing = sorted({(w["subject"], w["code"]) for w in want if (w["subject"], w["code"], w["student"]) not in seen})
@@ -488,8 +506,13 @@ def apply_grid(tab: Tab, kind: str, changes: list[dict]) -> bool:
       {json.dumps([{'i': c['i'], 't': c['text']} for c in changes], ensure_ascii=False)}.forEach(c => d.setValue(c.i, {json.dumps(sc['col'])}, c.t));
       const g = i.lookup('grdMain'); if (g) g.redraw(); return 1;""")
     msgs = save(tab, kind)
-    after = read_grid(tab, kind)
-    ok = all((after[c["i"]].get(sc["col"]) or "").strip() == c["text"].strip() for c in changes)
+    # 확인은 서버 값으로(다시 [조회]) — 이름(+창체 영역)으로 맞춘다
+    if tab.js(f"return Boolean(appOf({json.dumps(sc['app'])}).lookup('btnSearch'));"):
+        click_search(tab, kind)
+    same = lambda s: (s or "").replace("\r\n", "\n").strip()  # 나이스가 줄바꿈을 CRLF 로 돌려줄 수 있음
+    after = {(row_name(r), str(r.get("actScCd") if kind == "creative" else "")): same(r.get(sc["col"]))
+             for r in read_grid(tab, kind)}
+    ok = all(after.get((c["name"], str(c["code"] if kind == "creative" else ""))) == same(c["text"]) for c in changes)
     bad = [m for m in msgs if re.search(r"오류|실패|초과|없습니다|불가", m)]
     log(f"    저장 {'✅' if ok and not bad else '❌ 확인 필요'} {' / '.join(msgs)[:300]}")
     return ok and not bad

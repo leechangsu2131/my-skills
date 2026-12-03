@@ -1414,8 +1414,17 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         monkeypatch.setattr(cp, "win_title", lambda hwnd: f"대화 {hwnd} - Claude - Chrome")
         monkeypatch.setattr(mgr, "paused_windows", lambda now_dt=None: [701, 702, 703])
         monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
-        closed = []
+        closed, logged, read = [], [], []
         monkeypatch.setattr(mgr, "close_now", lambda targets: closed.extend(targets))
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logged.append((title, lines)))
+        # 20초 읽기로 못 읽은 창(702)은 닫기 직전에 한 번 읽는다
+        monkeypatch.setattr(cp, "read_messages", lambda hwnd: read.append(hwnd) or {
+            "streaming": False, "messages": [{"who": "Claude", "text": "A 로 할까요, B 로 할까요?"}]})
+        records = {h: mgr.window_close_record(h) for h in (701, 702)}
+        assert read == [702] and records[702]["state"] == "asking" and records[702]["how"] == "닫기 직전 읽기"
+        assert records[701]["how"] == "20초 읽기"
+        monkeypatch.setattr(cp, "read_messages", lambda hwnd: None)   # claude.ai 탭이 아니면 그대로 모름
+        assert mgr.window_close_record(702)["state"] == "unknown" and mgr.window_close_record(702)["how"] == "읽은 대화 없음"
 
         mgr.close_paused_windows()
         assert closed == [701, 702, 703]
@@ -1423,6 +1432,8 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         assert states["acct:a@example.com"]["state"] == "interrupted"   # 창 둘 중 '중단됨'을 남김
         assert states["acct:a@example.com"]["url"] == chat1 and states["acct:a@example.com"]["title"] == "대화 701"
         assert states["acct:b@example.com"]["state"] == "done"
+        assert logged and logged[-1][0] == "일시 중지 일괄 닫기" and len(logged[-1][1]) == 3   # 닫은 창마다 한 줄
+        assert any("중단됨" in x and "20초 읽기" in x for x in logged[-1][1])
 
         mgr.windows = {}   # 닫힌 뒤 현황판: 중단된 계정만 '열고 이어서'
         cards = {c["key"]: c for g in mgr.dashboard_state()["groups"] for c in g["cards"]}

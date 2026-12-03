@@ -225,6 +225,46 @@ def close_window(hwnd: int) -> None:
         win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
 
 
+CLOSE_CHECK_MS = 4000   # 일괄 닫기 뒤 남은 창을 확인하기까지
+
+
+def window_alive(hwnd: int) -> bool:
+    try:
+        return bool(win32gui.IsWindow(hwnd) and win32gui.IsWindowVisible(hwnd))
+    except Exception:
+        return False
+
+
+def monitor_of(hwnd: int) -> int | None:
+    """창이 있는 모니터 번호(0부터, 모니터 목록 순서). 모르면 None."""
+    try:
+        target = int(win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST))
+        return next((i for i, m in enumerate(win32api.EnumDisplayMonitors()) if int(m[0]) == target), None)
+    except Exception:
+        return None
+
+
+def owned_popup_titles(hwnd: int) -> list[str]:
+    """창에 딸려 떠 있는 확인 창 제목(예: '사이트에서 나가시겠습니까?', '페이지를 복원하시겠습니까?')."""
+    titles = []
+
+    def callback(child, _):
+        try:
+            if win32gui.GetWindow(child, win32con.GW_OWNER) == hwnd and win32gui.IsWindowVisible(child):
+                text = win32gui.GetWindowText(child)
+                if text:
+                    titles.append(text)
+        except Exception:
+            pass
+        return True
+
+    try:
+        win32gui.EnumWindows(callback, None)
+    except Exception:
+        pass
+    return titles
+
+
 def get_clipboard() -> str | None:
     try:
         win32clipboard.OpenClipboard()
@@ -3760,7 +3800,8 @@ class Manager(QMainWindow):
             account = sid
         item = QTreeWidgetItem([f"↗ {account} (이 PC에 없음)"])
         item.setData(0, FOREIGN_ROLE, sid)
-        item.setToolTip(0, "공유 설정에 저장된 다른 PC의 계정입니다. 이 PC에 해당 브라우저 프로필이 없어 열기·자동화할 수 없습니다.")
+        item.setToolTip(0, "공유 설정에 저장된 다른 PC의 계정입니다. 이 PC에 해당 브라우저 프로필이 없어 열기·자동화할 수 없습니다.\n"
+                           "우클릭 → 'Claude 계정(이메일) 정하기'로 이메일을 맞추거나, 남은 옛 항목이면 지울 수 있습니다.")
         item.setFlags(Qt.ItemFlag.ItemIsEnabled)
         item.setForeground(0, QBrush(QColor("gray")))
         return item
@@ -4003,12 +4044,11 @@ class Manager(QMainWindow):
             if value is not None:
                 self.cfg["quota_pauses"][svc][key] = value
                 self.foreign["quota_pauses"][svc].pop(new_sid, None)
-        for name in ("pause_done", "project_ids", "last_chat_urls", "returned_pauses", "tags", "worker_names",
-                     "account_chat_lists", "closed_states"):   # sid 로 적는 칸: 옛 이름 → 새 이름(새 이름 값이 있으면 그쪽 우선)
+        for name in self.SID_STORES:   # sid 로 적는 칸: 옛 이름 → 새 이름(새 이름 값이 있으면 그쪽 우선)
             store = self.cfg.get(name)
             if isinstance(store, dict) and old_sid in store:
                 store.setdefault(new_sid, store.pop(old_sid))
-        for name in ("returned_handled", "claude_sids", "claude_excluded"):
+        for name in self.SID_LISTS:
             items = self.cfg.get(name)
             if isinstance(items, list) and old_sid in items:
                 renamed = [new_sid if s == old_sid else s for s in items]
@@ -4029,6 +4069,93 @@ class Manager(QMainWindow):
             self.save()
             self.statusBar().showMessage(
                 f"{new_sid} 계정으로 연결했습니다." if new_sid != own_sid else "계정 연결을 풀었습니다.", 10000)
+
+    # ───── 다른 PC 계정 행(이 PC에 없음)의 Claude 이메일 정하기·지우기 (ISSUE-043) ─────
+    SID_STORES = ("pause_done", "project_ids", "last_chat_urls", "returned_pauses", "tags", "worker_names",
+                  "account_chat_lists", "closed_states")
+    SID_LISTS = ("returned_handled", "claude_sids", "claude_excluded")
+
+    def rename_foreign_sid(self, old: str, new: str | None) -> None:
+        """공유 설정에서 다른 PC 계정 이름(sid)을 new 로 바꾸거나(None 이면 지운다).
+        new 가 이 PC 프로필 계정이면 그 프로필 설정을 우선하고 다른 PC 행은 없앤다."""
+        local = self.key_of_sid.get(new) if new else None
+        for name in ("start_url", "work", "quota_scores", "profile_options"):
+            value = self.foreign[name].pop(old, None)
+            if value is not None and new:
+                (self.cfg[name] if local else self.foreign[name]).setdefault(local or new, value)
+        for svc in QUOTA_SERVICES:
+            value = self.foreign["quota_pauses"][svc].pop(old, None)
+            if value is not None and new:
+                (self.cfg["quota_pauses"][svc] if local else self.foreign["quota_pauses"][svc]).setdefault(local or new, value)
+        placed = local is not None
+        for sids in self.foreign["groups"].values():
+            if old in sids:
+                at = sids.index(old)
+                sids.remove(old)
+                if new and not placed and new not in sids:
+                    sids.insert(at, new)
+                placed = True
+        for name in self.SID_STORES:
+            store = self.cfg.get(name)
+            if isinstance(store, dict) and old in store:
+                value = store.pop(old)
+                if new:
+                    store.setdefault(new, value)
+        for name in self.SID_LISTS:
+            items = self.cfg.get(name)
+            if isinstance(items, list) and old in items:
+                items[:] = list(dict.fromkeys(new if s == old else s for s in items if new or s != old))
+        if old in self.pauses:
+            value = self.pauses.pop(old)
+            if new:
+                self.pauses.setdefault(new, value)
+            self.save_pauses()
+
+    def ask_foreign_link(self, sid: str) -> None:
+        current = sid.split("acct:", 1)[1] if "acct:" in sid else ""
+        if "acct:" in sid:
+            prompt = (f"{sid}\n\n다른 PC의 이 프로필에서 쓰는 Claude 계정 이메일을 적어 주세요.\n"
+                      "공유 설정에 '로그인 이메일 → Claude 계정'으로 저장되어 그 PC도 다시 켜면 같은 계정이 됩니다.")
+        else:
+            prompt = (f"{sid}\n\n로그인 정보 없이 폴더 이름으로만 남은 다른 PC 항목입니다.\n"
+                      "이 항목(그룹·설정)을 어느 Claude 계정 이메일로 바꿀지 적어 주세요.\n"
+                      "이 PC 프로필의 계정이면 그 프로필로 합쳐집니다.")
+        text, ok = QInputDialog.getText(self, "Claude 계정(이메일) 정하기", prompt, text=current)
+        if ok and text.strip():
+            self.relink_foreign(sid, text.strip())
+
+    def relink_foreign(self, sid: str, account: str) -> None:
+        """이 PC에 없는 계정 행의 Claude 이메일을 정한다. 로그인 이메일 행이면 공유 account_links 에도 적는다."""
+        new_sid = config_merge.link_sid(sid, account)
+        if new_sid is None:
+            QMessageBox.warning(self, "계정 연결", "아이디에는 빈칸 없이 이메일이나 아이디를 적어 주세요.")
+            return
+        if new_sid == sid:
+            return
+        self.save()   # 지금 화면 상태를 먼저 공유본과 맞춘다
+        links = self.cfg["account_links"]
+        if "acct:" in sid:   # 브라우저 로그인 이메일(또는 이미 바꾼 계정) 행: 원래 로그인 sid 를 찾아 공유 연결에 적는다
+            own = next((k for k, v in links.items() if config_merge.link_sid(k, v) == sid), sid)
+            if new_sid == own:
+                links.pop(own, None)
+            else:
+                links[own] = new_sid.split("acct:", 1)[1]
+        self.rename_foreign_sid(sid, new_sid)
+        self.rebuild_tree()
+        self.save()
+        self.statusBar().showMessage(f"{sid} → {new_sid} (공유 설정에 저장)", 10000)
+
+    def forget_foreign(self, sid: str) -> None:
+        answer = QMessageBox.question(
+            self, "공유 설정에서 지우기",
+            f"{sid}\n\n다른 PC 계정 항목을 공유 설정(그룹·시작 주소·작업 시간 등)에서 지울까요?\n"
+            "그 PC에 실제 프로필이 있으면 그 PC에서 다시 켤 때 미분류로 나타납니다.")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.save()
+        self.rename_foreign_sid(sid, None)
+        self.rebuild_tree()
+        self.save()
 
     def cfg_from_file(self):
         """파일의 sid 를 이 PC 키로 바꿔 self.cfg 에 두고, 이 PC 에 없는 계정 설정은 self.foreign 에 떼어 둔다."""
@@ -5200,9 +5327,29 @@ class Manager(QMainWindow):
         return False
 
     def close_now(self, targets: list[int]) -> None:
+        labels = {hwnd: self.label(hwnd) for hwnd in targets}
+        mons = {hwnd: monitor_of(hwnd) for hwnd in targets}   # 닫히기 전에 어느 모니터였는지
         for hwnd in targets:
             close_window(hwnd)
         self.statusBar().showMessage(f"창 {len(targets)}개에 닫기를 보냈습니다.", 10000)
+        QTimer.singleShot(CLOSE_CHECK_MS, lambda: self.report_unclosed(labels, mons))
+
+    def report_unclosed(self, labels: dict[int, str], mons: dict[int, int | None]) -> None:
+        """닫기를 보낸 뒤에도 남은 창을 알린다(어느 모니터인지·떠 있는 확인 창 제목 포함) — 원인 찾기용."""
+        left = [h for h in labels if window_alive(h)]
+        diag_log.record_event("bulk_close_check", component="manager", sent=len(labels), left=len(left),
+                              sent_monitors=[mons.get(h) for h in labels], left_monitors=[mons.get(h) for h in left],
+                              dialogs=[t for h in left for t in owned_popup_titles(h)])
+        if not left:
+            return
+        lines = []
+        for h in left:
+            popups = owned_popup_titles(h)
+            mon = mons.get(h)
+            lines.append(labels[h] + (f" [모니터 {mon + 1}]" if mon is not None else "")
+                         + (f" — '{popups[0]}' 창이 떠 있음" if popups else ""))
+        self.statusBar().showMessage(f"창 {len(left)}개가 아직 안 닫혔습니다: " + "; ".join(lines[:4])
+                                     + (f" 외 {len(lines) - 4}개" if len(lines) > 4 else ""), 30000)
 
     def close_menu(self, *_):
         """왼쪽 '일괄 닫기 ▾': 일반 일괄 닫기 / 일시 중지 창만 닫기 / 시간 다 된 창 닫기."""
@@ -6674,6 +6821,13 @@ class Manager(QMainWindow):
 
     def tree_menu(self, pos):
         item = self.tree.itemAt(pos)
+        if item is not None and item.data(0, FOREIGN_ROLE) is not None:   # 다른 PC 계정 행(이 PC에 없음)
+            sid = item.data(0, FOREIGN_ROLE)
+            menu = QMenu(self)
+            menu.addAction("Claude 계정(이메일) 정하기… (공유 설정 — 모든 PC)", lambda: self.ask_foreign_link(sid))
+            menu.addAction("공유 설정에서 이 항목 지우기…", lambda: self.forget_foreign(sid))
+            menu.exec(self.tree.viewport().mapToGlobal(pos))
+            return
         wkey = self.work_key(item)
         if not wkey:
             return

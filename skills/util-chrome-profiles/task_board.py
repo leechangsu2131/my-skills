@@ -12,9 +12,9 @@ import re
 import subprocess
 from pathlib import Path
 
-TASK_FILES = ("docs/TASKS.md", "TASKS.md", "collab/TASKS.md")
-WORKLOG_DIRS = ("docs/worklog/", "collab/logs/")
-DONE_HEADS = ("완료", "합쳐짐", "그만둠", "취소", "끝")   # 상태 칸 첫 낱말이 이것이면 끝난 일
+TASK_FILES = ("docs/TASKS.md", "TASKS.md", "collab/TASKS.md", "reports/작업관리/TASKS.md")   # 마지막: 옵시디언 보관함
+WORKLOG_DIRS = ("docs/worklog/", "collab/logs/", "reports/작업관리/worklog/")
+DONE_HEADS = ("완료", "합쳐짐", "병합", "그만둠", "취소", "끝")   # 상태 칸 첫 낱말이 이것이면 끝난 일
 ROW = re.compile(r"^\|\s*([A-Z]{1,2}\d+)\s*\|(.*)\|\s*$")
 TAG = re.compile(r"^\[([^\]\s]{2,60})\]\s*(.*)$")
 LEAD_IDS = re.compile(r"[A-Z]{1,2}\d+(?:\s*[·,/]\s*[A-Z]{1,2}\d+)*")
@@ -32,9 +32,12 @@ def git(repo: Path, *args: str, timeout: int = 60) -> tuple[int, str]:
         return 1, ""
 
 
+GRADE = re.compile(r"^[A-Z]{1,2}\s*·\s*")   # my-skills '등급·상태' 칸: 'P · 열림' → '열림'
+
+
 def status_head(status: str) -> str:
     """'막힘(시험지 … 끝남)' → '막힘'. 괄호 안 낱말로 끝났다고 오해하지 않게 첫 낱말만."""
-    return re.split(r"[(\s(]", status.strip(), maxsplit=1)[0]
+    return re.split(r"[(\s(]", GRADE.sub("", status.strip()), maxsplit=1)[0]
 
 
 def is_done(status: str) -> bool:
@@ -42,16 +45,26 @@ def is_done(status: str) -> bool:
 
 
 def parse_tasks(md: str) -> dict[str, dict]:
-    """TASKS.md 표 → {번호: {id, text, files, status}}. 칸이 모자란 줄은 할 일만 채운다."""
+    """TASKS.md 표 → {번호: {id, text, files, status, worker}}. 칸이 모자란 줄은 할 일만 채운다.
+    머리줄('| 번호 | 할 일 | … | 상태 | 작업자 |')이 있으면 '상태'·'작업자' 칸을 그 자리에서 읽는다(옵시디언 표는 상태 뒤에 작업자 칸)."""
     out: dict[str, dict] = {}
+    status_at = worker_at = None
     for line in md.splitlines():
-        m = ROW.match(line.strip())
+        line = line.strip()
+        head = [c.strip() for c in line.strip("|").split("|")] if line.startswith("|") else []
+        if head and head[0] in ("번호", "#", "ID", "id"):
+            status_at = next((i - 1 for i, c in enumerate(head) if "상태" in c), None)
+            worker_at = next((i - 1 for i, c in enumerate(head) if "작업자" in c or "맡은" in c), None)
+            continue
+        m = ROW.match(line)
         if not m:
             continue
         cells = [c.strip() for c in m.group(2).split("|")]
+        status = cells[status_at] if status_at is not None and 0 < status_at < len(cells) else (cells[-1] if len(cells) > 1 else "")
+        worker = cells[worker_at] if worker_at is not None and 0 < worker_at < len(cells) else ""
         out[m.group(1)] = {"id": m.group(1), "text": cells[0] if cells else "",
-                           "files": cells[1] if len(cells) > 2 else "",
-                           "status": cells[-1] if len(cells) > 1 else ""}
+                           "files": cells[1] if len(cells) > 2 else "", "status": status,
+                           "worker": worker.strip("` ").split(" ")[0] if worker else ""}
     return out
 
 
@@ -70,9 +83,12 @@ def owners_from(tasks: dict, subjects: list[str], logfiles: list[str]) -> dict[s
             owners[tid].append(who)
 
     for tid, t in tasks.items():   # 상태 칸 '진행(claude-web-163 12-03 05:08)' — 괄호 안 첫 낱말
-        m = re.match(r"^진행\s*[((]\s*([^\s))]{2,60})", t["status"].strip())
+        m = re.match(r"^진행\s*[((]\s*([A-Za-z][\w.-]{1,59})(?=[\s))])", GRADE.sub("", t["status"].strip()))   # '진행 (1차: …)' 은 이름 아님
         if m:
             add(tid, m.group(1))
+    for tid, t in tasks.items():   # '작업자' 칸(옵시디언 표)
+        if re.fullmatch(r"[^\s|]{2,60}", t.get("worker") or ""):
+            add(tid, t["worker"])
     for s in subjects:
         m = TAG.match(s.strip())
         if m:

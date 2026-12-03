@@ -55,3 +55,22 @@ def test_worker_tasks_and_label():
     assert tb.worker_tasks(b, "", "16") == []   # '-16' 으로 끝나는 작업자 없음
     assert tb.task_label(b["tasks"]["T59"]) == "T59 수행평가 시험지 올리기 math-3-2-6-perf · 진행"
     assert tb.short_owner("claude-web-163") == "163"
+
+
+def test_header_columns_obsidian_and_grade():
+    """머리줄로 '상태'·'작업자' 칸 찾기(옵시디언: 상태 뒤 작업자 칸), my-skills '등급·상태' 칸의 'P · '."""
+    md = "\n".join([
+        "| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 상태 | 작업자 |", "|---|---|---|---|---|---|",
+        "| T1 | 체크리스트 | a.md | 병합 | 병합 (MR !7) | claude-161 |",
+        "| T21 | 일기 되돌림 | daily/ | 확인 | 진행 | claude-web-162 |",
+        "| T18 | 일기 옮기기 | daily/ | 확인 | 진행 (1차: 25편) | claude-162 |",
+        "", "| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |", "|---|---|---|---|---|",
+        "| T105 | 창 고치기 | x.py | 됨 | P · 진행(claude-code 12-03) |",
+        "| T120 | 알림장 | y.py | 됨 | P · 열림 |"])
+    tasks = tb.parse_tasks(md)
+    assert tasks["T1"]["status"] == "병합 (MR !7)" and tb.is_done(tasks["T1"]["status"])
+    assert tasks["T21"]["worker"] == "claude-web-162" and not tb.is_done(tasks["T21"]["status"])
+    assert tb.status_head(tasks["T120"]["status"]) == "열림"
+    owners = tb.owners_from(tasks, [], [])
+    assert owners["T21"] == ["claude-web-162"] and owners["T105"] == ["claude-code"] and owners["T18"] == ["claude-162"]
+    assert "T120" not in owners

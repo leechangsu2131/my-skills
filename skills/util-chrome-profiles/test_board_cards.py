@@ -169,3 +169,27 @@ def test_note_recent_chats_links_items_by_title(tmp_path, monkeypatch):
     e = fake.chat_items[A]
     assert (e["keys"], e["how"], e["name"], e["group"]) == (["math-3-2-5-perf"], "목록 제목", "168", "g")
     assert fake.chat_items[B]["how"] == "내 메시지"   # 직접 읽은 기록이 우선
+
+
+def test_work_kind_splits_stopped_ask_done():
+    """현황판 작업 상태 세 칸(ISSUE-050): 토큰 끝나 멈춤 · 내 답 필요 · 끝남."""
+    from datetime import datetime
+    now = datetime(2026, 12, 3, 16, 0)
+    later = datetime(2026, 12, 3, 18, 30)
+    mine = {"messages": [{"who": "나", "text": "이어서 해 줘"}], "streaming": False}
+    asked = {"messages": [{"who": "Claude", "text": "A 와 B 중 어느 쪽으로 할까요?"}], "streaming": False}
+    done = {"messages": [{"who": "Claude", "text": "다 했습니다."}], "streaming": False}
+    wk = cp.work_kind
+    assert wk(True, "일시 중지", mine, later, None, now) == ("stopped", "18:30 풀림 · 작업 중 멈춤")
+    assert wk(True, "일시 중지", done, later, None, now) == ("stopped", "18:30 풀림 · 멈추기 전 일은 끝남")
+    assert wk(False, "", None, later, "interrupted", now)[0] == "stopped"
+    assert wk(False, "", None, None, "interrupted", now) == ("stopped", "풀림 — 이어서 시킬 수 있어요")
+    assert wk(True, "보낸 뒤 대기", mine, None, None, now, returned=True)[0] == "stopped"
+    assert wk(True, "보낸 뒤 대기", mine, None, None, now) == ("run", "보낸 뒤 대기")   # 방금 보낸 것은 진행 중
+    assert wk(True, "내 답 필요", asked, None, None, now) == ("ask", "질문으로 끝남")
+    assert wk(False, "", None, None, "asking", now)[0] == "ask"
+    assert wk(True, "끝남", done, None, None, now, returned=True) == ("done", "답이 끝남")
+    assert wk(False, "", None, None, "done", now)[0] == "done"
+    assert wk(True, "답하는 중", {"messages": [], "streaming": True}, None, None, now)[0] == "run"
+    assert wk(True, "메시지 없음", {"messages": [], "streaming": False}, None, None, now)[0] == "idle"
+    assert wk(False, "", None, None, None, now) == ("idle", "")

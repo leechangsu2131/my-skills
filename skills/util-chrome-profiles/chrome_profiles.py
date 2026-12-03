@@ -3440,6 +3440,7 @@ class Manager(QMainWindow):
         self.capture_order: list[int] = []
         self.launch_queue: list[tuple[str, str, bool]] = []   # (프로필 키, 주소, 새 창?)
         self.project_start_keys: list[str] | None = None
+        self.project_start_opts: dict = {}   # 창이 준비된 뒤 finish_project_start_mode 에 넘길 것
         self.project_start_existing_hwnds: set[int] = set()
         self.building = False
 
@@ -4812,6 +4813,12 @@ class Manager(QMainWindow):
             lambda ks=selected: self.open_profiles(ks, force_new=True),
         )
         act_new.setEnabled(bool(selected))
+        act_recent = menu.addAction(
+            f"열고 최근 대화로 ({len(selected)}개)" if selected else "열고 최근 대화로",
+            lambda ks=selected: self.open_and_enter_recent(ks),
+        )
+        act_recent.setToolTip("고른 프로필을 열고 각자 Claude 프로젝트의 가장 최근 대화로 들어갑니다(탭은 닫지 않음).")
+        act_recent.setEnabled(bool(selected))
         act_project = menu.addAction(
             f"저장 프로젝트 최근 대화로 열기 + 탭 정리 ({len(selected)}개)" if selected
             else "저장 프로젝트 최근 대화로 열기 + 탭 정리",
@@ -4915,34 +4922,79 @@ class Manager(QMainWindow):
             return
         keys = [key for key, _title, _pid in plans]
         self.project_start_keys = keys
+        self.project_start_opts = {}
         self.project_start_existing_hwnds = set(self.windows)
         for key, _title, pid in plans:
             self.launch_queue.append((key, f"https://claude.ai/project/{pid}", True))
         self.launch_next()
 
-    def finish_project_start_mode(self, keys, attempt=0):
-        """새 Chrome 창이 준비되면 각 최근 대화로 이동해 다른 탭을 정리한다."""
+    def open_and_enter_recent(self, folders) -> None:
+        """고른 프로필을 열고 각 창을 Claude 프로젝트의 가장 최근 대화(대화 목록 맨 위)로 옮긴다 — 한 번에.
+        이미 claude.ai 창이 열린 프로필은 그 창을 쓰고, 없으면 새 창(저장 프로젝트가 있으면 그 프로젝트,
+        없으면 프로젝트 목록 → 맨 위 프로젝트)으로 연다. 다른 탭은 닫지 않는다."""
+        if self.project_start_keys:
+            QMessageBox.information(self, "열고 최근 대화로", "앞서 연 창이 준비 중입니다. 잠시 뒤 다시 해 주세요.")
+            return
+        keys = [k for k in folders if not self.is_memo(k) and k in self.profile_info]
+        if not keys:
+            QMessageBox.information(self, "열고 최근 대화로", "열 프로필을 트리에서 골라 주세요.")
+            return
+        ready, launch = [], []
+        for key in keys:
+            claude = [h for h, st in self.windows.items()
+                      if st["key"] == key and "claude.ai" in (page_url(h) or "")]
+            if claude:
+                ready.append(prioritize_claude_hwnds(claude)[0])
+            else:
+                launch.append(key)
+        lines = ([f"• {self.profiles.get(k, k)} — 열린 창 사용" for k in keys if k not in launch] +
+                 [f"• {self.profiles.get(k, k)} — 새 창" for k in launch])
+        answer = QMessageBox.question(
+            self, "열고 최근 대화로",
+            f"프로필 {len(keys)}개를 열고 각자 Claude 프로젝트의 가장 최근 대화(대화 목록 맨 위)로 들어갈까요?\n"
+            "저장 프로젝트가 있으면 그 프로젝트, 없으면 프로젝트 목록 맨 위(최근에 쓴) 프로젝트입니다. 다른 탭은 닫지 않습니다.\n\n" +
+            "\n".join(lines[:14]) + (f"\n… 외 {len(lines) - 14}개" if len(lines) > 14 else "") +
+            "\n\n창이 차례로 앞으로 올 수 있습니다. 끝날 때까지 마우스·키보드를 쓰지 마세요.")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if not launch:
+            self.enter_project_chat("top", targets=ready, project_name="", allow_foreground_targets=True)
+            return
+        self.project_start_keys = launch
+        self.project_start_opts = {"close": False, "need": "claude.ai", "extra": ready, "delay": 6000,
+                                   "title": "열고 최근 대화로"}
+        self.project_start_existing_hwnds = set(self.windows)
+        for key in launch:
+            saved = find_saved_project_id(self.cfg.get("project_ids", {}).get(self.sid(key), {}))
+            self.launch_queue.append((key, f"https://claude.ai/project/{saved[1]}" if saved else DEFAULT_GOTO_URL, True))
+        self.statusBar().showMessage(f"프로필 {len(launch)}개를 여는 중… 준비되면 최근 대화로 들어갑니다.", 15000)
+        self.launch_next()
+
+    def finish_project_start_mode(self, keys, attempt=0, close: bool = True, need: str = "claude.ai/project/",
+                                  extra: list[int] | tuple = (), title: str = "프로젝트 시작 모드"):
+        """새 Chrome 창이 준비되면 각 최근 대화로 이동한다(close 면 다른 탭도 정리). extra = 이미 열려 있던 대상 창."""
         self.sync_windows(time.time())
-        targets = []
+        targets = [h for h in extra if h in self.windows]
         waiting = []
         for key in keys:
             candidates = [h for h, st in self.windows.items()
                           if h not in self.project_start_existing_hwnds and st.get("key") == key
-                          and "claude.ai/project/" in (page_url(h) or "")]
+                          and need in (page_url(h) or "")]
             if candidates:
                 targets.append(prioritize_claude_hwnds(candidates)[0])
             else:
                 waiting.append(key)
         if waiting and attempt < 15:
-            QTimer.singleShot(2000, lambda ks=keys, n=attempt + 1: self.finish_project_start_mode(ks, n))
+            QTimer.singleShot(2000, lambda: self.finish_project_start_mode(
+                keys, attempt + 1, close=close, need=need, extra=extra, title=title))
             return
         if targets:
-            self.enter_project_chat("top", targets=targets, close_other_tabs=True, project_name="",
+            self.enter_project_chat("top", targets=targets, close_other_tabs=close, project_name="",
                                     allow_foreground_targets=True)
         if waiting:
             labels = [self.profiles.get(key, key) for key in waiting]
-            QMessageBox.information(self, "프로젝트 시작 모드",
-                                    "아래 프로필은 프로젝트 창이 준비되지 않아 건너뛰었습니다:\n" + "\n".join(labels[:12]))
+            QMessageBox.information(self, title,
+                                    "아래 프로필은 Claude 창이 준비되지 않아 건너뛰었습니다:\n" + "\n".join(labels[:12]))
 
     def launch_next(self):
         """대기열 (프로필 키, 주소, 새 창?) 을 0.4초 간격으로 하나씩 띄운다(한꺼번에 띄우면 버벅임).
@@ -4950,7 +5002,9 @@ class Manager(QMainWindow):
         if not self.launch_queue:
             if self.project_start_keys:
                 keys, self.project_start_keys = self.project_start_keys, None
-                QTimer.singleShot(12000, lambda ks=keys: self.finish_project_start_mode(ks))
+                opts = dict(self.project_start_opts)
+                delay = opts.pop("delay", 12000)
+                QTimer.singleShot(delay, lambda ks=keys, o=opts: self.finish_project_start_mode(ks, **o))
             return
         key, url, new_window = self.launch_queue.pop(0)
         info = self.profile_info[key]
@@ -6860,6 +6914,8 @@ class Manager(QMainWindow):
             if launchable:
                 menu.addAction(f"고른 프로필 {len(launchable)}개 열기",
                                lambda keys=launchable: self.open_profiles(keys))
+                menu.addAction(f"고른 프로필 {len(launchable)}개 열고 최근 대화로",
+                               lambda keys=launchable: self.open_and_enter_recent(keys))
             close_act = menu.addAction(
                 f"고른 프로필 창 닫기 ({len(open_hwnds)}개)",
                 lambda hwnds=open_hwnds, n=len(selected_keys): self.confirm_close(hwnds, f"고른 프로필 {n}개의 창"),
@@ -6910,6 +6966,7 @@ class Manager(QMainWindow):
                 menu.addAction("메모 계정 삭제", lambda k=key: self.remove_memo_accounts([k]))
             else:
                 menu.addAction("열기", lambda k=key: self.open_profiles([k]))
+                menu.addAction("열고 최근 대화로", lambda k=key: self.open_and_enter_recent([k]))
                 menu.addAction("작업자 이름…" + (f" ({self.worker_name(key)})" if self.worker_name(key) else ""),
                                lambda k=key: self.ask_worker_name(k))
                 close_act = menu.addAction(
@@ -6993,6 +7050,11 @@ class Manager(QMainWindow):
                 lambda hs=hwnds, g=group: self.confirm_close(hs, f"그룹 '{g}'의 창"),
             )
             close_act.setEnabled(bool(hwnds))
+            group_keys = [item.child(i).data(0, ROLE) for i in range(item.childCount())
+                          if item.child(i).data(0, FOREIGN_ROLE) is None and not self.is_memo(item.child(i).data(0, ROLE))]
+            open_recent = menu.addAction(f"이 그룹 열고 최근 대화로 ({len(group_keys)}개)",
+                                         lambda ks=group_keys: self.open_and_enter_recent(ks))
+            open_recent.setEnabled(bool(group_keys))
             menu.addSeparator()
             menu.addAction("이 그룹: ① 새 채팅 (프롬프트)",
                            lambda g=group: self.run_group_mode("new", targets=self.work_windows(f"group:{g}")))

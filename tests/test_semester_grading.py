@@ -266,3 +266,26 @@ def test_prep_marks_from_files(tmp_path):
         (tmp_path / "나이스_백업" / f"20261203_1_read_{k}.json").write_text("{}", encoding="utf-8")
     (tmp_path / "학교_일정.md").write_text("- [ ] 무엇\n- [x] 2학기 학급시간표 시수 편차 0 — 확인\n", encoding="utf-8")
     assert plan.prep_marks(tmp_path) == {"hours": "x", "items": "x", "read": "x"}
+
+def test_creative_targets_keep_line_breaks(tmp_path):
+    p = tmp_path / "창체.md"
+    p.write_text("### 가. 자율·자치활동 및 동아리활동\n**1. 가나다** [확인]\n자율 글임.\n(독서동아리(3-2)) 동아리 글임.\n", encoding="utf-8")
+    assert neis_grading.text_targets("creative", p) == {("20", "가나다"): "자율 글임.\n(독서동아리(3-2)) 동아리 글임."}
+    q = tmp_path / "행동특성.md"
+    q.write_text("## 행동특성 및 종합의견\n**1. 가나다** [확인]\n줄을 나눠\n쓴 글임.\n", encoding="utf-8")
+    assert neis_grading.text_targets("behavior", q) == {("", "가나다"): "줄을 나눠 쓴 글임."}   # 행발·평어는 그대로 합침
+
+def test_sentences_ignore_dots_inside_dates():
+    t = "2학기 학급 학생회 회장(2026.08.25.-2027.02.28.)으로서 안내함. 둘째 문장임.\n(동아리) 셋째임."
+    sents = [s.strip() for s in check._SENT.findall(t) if s.strip()]
+    assert len(sents) == 3 and all(check.ends_nominal(s) for s in sents)
+
+def test_item_cuts_override_default():
+    lv = ["매우잘함", "잘함", "노력요함"]
+    res = {"graded": True, "topics": {"t": {"score": 62, "points": 100}}}
+    ev = {"test_results": {"가나다": {"math-3-2-2-basic1": res}}, "records": {}}
+    item = {"subject": "수학", "levels": lv, "evidence": [{"test": "math-3-2-2-basic1", "topics": []}], "manual": {}, "keywords": []}
+    assert plan.decide(item, "가나다", ev)["level"] == "노력요함"        # 기본 90·70
+    item["cuts"] = [85, 60]
+    d = plan.decide(item, "가나다", ev)
+    assert d["level"] == "잘함" and "경계 [85, 60]" in d["basis"]

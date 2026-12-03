@@ -24,7 +24,12 @@
   - 줄마다 [창 앞으로], 멈춘 닫힌 계정은 [열고 이어서]. `dashboard.py state` 맨 위에도 네 줄.
 - **망설인 것**: '내가 할 일'의 `▶ 다시 쓸 수 있어요` 줄을 이미 다시 일하는 창(끝남·답하는 중)이면 빼려다 되돌림 — 토큰이 끝나며 답이 중간에 끊긴 창은 풀린 뒤 '끝남'으로 읽힐 수 있어 진짜 이어서 할 일을 숨길 수 있음. 같은 까닭으로 '풀린 뒤 멈춤'은 내 메시지에 답이 없는 경우만 잡음(답이 중간에 끊겨 Claude 글로 끝난 창은 ✅ 끝남으로 보일 수 있음 — 한계). 방금 보낸 메시지(보낸 뒤 대기)는 풀린 계정일 때만 멈춤으로.
 - **시험**: `test_board_cards.py::test_work_kind_splits_stopped_ask_done`(13가지), `test_chrome_profiles_ui.py` 현황판 카드 kind, 페이지 `node --check`. 실제 화면 확인은 매니저를 다시 켠 뒤 교사.
-- **관련 파일**: `chrome_profiles.py`(KIND_ORDER·work_kind·dashboard_card kind), `dashboard.py`(kinds 칸·CSS·CLI state).
+- **12-03 16시 교사 "닫을 때 저장된 기록이 원드라이브에 있는 거 맞나?" → "응"(모름 줄이기)**: 닫을 때 상태(`closed_states`)는 공유 `config.json`, 일시 중지 시각은 같은 폴더 `pauses.json`(OneDrive `95. 개인\my-skills-data\util-chrome-profiles`) — 맞음. 그런데 15계정 중 12개가 `모름`(08:47 한꺼번에 닫은 6개는 제목도 없음) → 세 칸 어디에도 안 들어감. 까닭: 기록은 '일시 중지 일괄 닫기'에서만, 매니저가 20초마다 읽어 둔 대화(`replies`)만 썼음 — 켠 직후·읽기 전·보이는 탭이 claude 가 아니면 비어 있음. automation.log 엔 닫기를 안 적어 어느 PC·어떤 창이었는지 못 봄.
+  - 고침: `window_close_record` 가 읽어 둔 대화가 없으면 **닫기 직전에 `read_messages` 로 한 번 읽음**(보이는 탭만, 탭은 안 바꿈). 기록에 `how`(20초 읽기 / 닫기 직전 읽기 / 읽은 대화 없음 / 대화 비어 있음). 닫을 때 `automation.log` 에 `일시 중지 일괄 닫기` — 창마다 상태·제목·how 한 줄.
+  - 실제 창 17개 읽기만 확인: 대화 화면 창은 0.1~0.4초(긴 대화 1.1초)에 상태가 나옴. 프로젝트 페이지 창(소연·175, 메시지 0)·앞 탭이 claude 가 아닌 창(165, 앞 탭 현황판)은 여전히 `모름` — 뒤 탭 읽기(탭 바꾸기)는 안 함.
+  - 시험: `test_paused_close_remembers_state_and_resumes_interrupted` 에 닫기 직전 읽기·모름·로그 줄.
+  - 시행착오(또): Bash heredoc 파이썬에 `\u…` 가 든 경로를 넣었다가 유니코드 이스케이프 오류 — 역슬래시가 든 글은 Edit 도구로(ISSUE-048 과 같은 함정).
+- **관련 파일**: `chrome_profiles.py`(KIND_ORDER·work_kind·dashboard_card kind·window_close_record how·닫기 로그), `dashboard.py`(kinds 칸·CSS·CLI state).
 
 ### ISSUE-049: 대화 이름 기준 관리 — 카드마다 프로젝트 대화 목록 위 3개 + [가기]·✎ (2026-12-03, 교사 요청)
 - **요청(말 그대로)**: "대화명을 기준으로 관리하는 것도 좋을 것 같다. 대화이름을 다 고칠수 있게 되었으니. 프로젝트 내의 대화목록을 세개정도만 띄워두고 보여주고 관리하면 좋을 듯" (ISSUE-046 남은 일 ② 프로젝트 안 여러 대화 목록 관리).

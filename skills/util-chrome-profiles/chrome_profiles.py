@@ -1790,6 +1790,73 @@ def user_idle_seconds() -> float:
     return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
 
 
+RESTORE_TITLES = ("페이지를 복원하시겠습니까?", "Restore pages?")   # Chrome·Edge 비정상 종료 뒤 뜨는 작은 창(ISSUE-047)
+RESTORE_BUTTONS = ("복구", "복원", "Restore")
+
+
+def restore_bubbles() -> dict[int, int]:
+    """'페이지를 복원하시겠습니까?' 창들 → {딸린 브라우저 창: 그 작은 창}. 창 제목만 보므로 가볍다."""
+    found: dict[int, int] = {}
+
+    def cb(h, _):
+        try:
+            if win32gui.IsWindowVisible(h) and win32gui.GetWindowText(h).strip() in RESTORE_TITLES:
+                owner = win32gui.GetWindow(h, win32con.GW_OWNER)
+                if owner:
+                    found[owner] = h
+        except Exception:
+            pass
+        return True
+    win32gui.EnumWindows(cb, None)
+    return found
+
+
+def click_restore(bubble: int) -> bool:
+    """작은 창의 '복구' 단추를 누른다(UIA Invoke). 누르면 Chrome 이 그 창을 앞으로 가져오므로 쓰던 창을 되돌린다."""
+    auto, _ = _uia()
+    previous = win32gui.GetForegroundWindow()
+    try:
+        root = auto.ControlFromHandle(bubble)
+        for name in RESTORE_BUTTONS:
+            button = root.ButtonControl(Name=name, searchDepth=10)
+            if button.Exists(0, 0):
+                button.GetInvokePattern().Invoke()
+                return True
+        return False
+    finally:
+        keep_foreground(previous)
+
+
+def switch_to_claude_tab(hwnd: int) -> bool:
+    """보이는 탭이 claude.ai 가 아니면 그 창의 첫 Claude 탭을 고른다(되돌리지 않음 — 복원 뒤 최근 대화로 갈 때)."""
+    if "claude.ai" in (page_url(hwnd) or ""):
+        return True
+    try:
+        tab = next((t for t in browser_tabs(hwnd) if is_claude_title(t.get("name")) and t.get("control")), None)
+    except Exception:
+        return False
+    if not tab:
+        return False
+    previous = win32gui.GetForegroundWindow()
+    try:
+        tab["control"].GetSelectionItemPattern().Select()
+        time.sleep(0.6)
+    except Exception:
+        return False
+    finally:
+        keep_foreground(previous)
+    return "claude.ai" in (page_url(hwnd) or "")
+
+
+def has_claude_tab(hwnd: int) -> bool:
+    if "claude.ai" in (page_url(hwnd) or ""):
+        return True
+    try:
+        return any(is_claude_title(t.get("name")) for t in browser_tabs(hwnd))
+    except Exception:
+        return False
+
+
 def keep_foreground(previous: int) -> None:
     """탭 Select·단추 Invoke 는 Chrome 이 그 창을 앞으로 가져온다(시험으로 확인) → 쓰던 창을 다시 앞으로."""
     try:
@@ -5026,21 +5093,55 @@ class Manager(QMainWindow):
         self.statusBar().showMessage(f"프로필 {len(launch)}개를 여는 중… 준비되면 최근 대화로 들어갑니다.", 15000)
         self.launch_next()
 
+    # ───── Chrome 비정상 종료 뒤 '페이지를 복원하시겠습니까?' → 복구 자동 누르기 (ISSUE-047) ─────
+    def check_restore_bubbles(self, now: float) -> None:
+        """프로필 창에 복원 작은 창이 있으면, 사용자가 TYPING_IDLE 초 쉬고 있을 때 '복구'를 누른다(작은 창마다 3번까지)."""
+        if now - getattr(self, "_restore_at", 0.0) < 2 or not self.cfg.get("auto_restore", True):
+            return
+        self._restore_at = now
+        tried = self.__dict__.setdefault("_restore_tried", {})
+        bubbles = {o: b for o, b in restore_bubbles().items() if o in self.windows and self.windows[o].get("folder")}
+        for owner, bubble in bubbles.items():
+            if tried.get(bubble, 0) >= 3 or user_idle_seconds() < TYPING_IDLE:
+                continue
+            tried[bubble] = tried.get(bubble, 0) + 1
+            try:
+                ok = click_restore(bubble)
+            except Exception as exc:
+                ok = False
+                diag_log.record_event("restore_click", component="restore", result="failed", error_type=type(exc).__name__)
+            if ok:
+                self.windows[owner]["restored_at"] = now
+                self.notify(f"↺ {self.label(owner)}", "Chrome 이 제대로 종료되지 않아 '복구'를 눌러 이전 탭을 되살렸습니다.")
+                self.statusBar().showMessage(f"{self.label(owner)}: 페이지 복구를 눌렀습니다", 10000)
+
     def finish_project_start_mode(self, keys, attempt=0, close: bool = True, need: str = "claude.ai/project/",
                                   extra: list[int] | tuple = (), title: str = "프로젝트 시작 모드"):
-        """새 Chrome 창이 준비되면 각 최근 대화로 이동한다(close 면 다른 탭도 정리). extra = 이미 열려 있던 대상 창."""
+        """새 Chrome 창이 준비되면 각 최근 대화로 이동한다(close 면 다른 탭도 정리). extra = 이미 열려 있던 대상 창.
+        비정상 종료로 '새 탭 + 복원 작은 창'이 뜬 창은: 복구(check_restore_bubbles) 뒤 되살아난 Claude 탭으로 바꿔 들어가고,
+        Claude 탭이 없으면 그 프로필에 프로젝트 주소를 새 탭으로 한 번 더 연다(ISSUE-047)."""
         self.sync_windows(time.time())
         targets = [h for h in extra if h in self.windows]
         waiting = []
+        bubbles = restore_bubbles()
+        reopened = self.__dict__.setdefault("_start_reopened", set())
         for key in keys:
-            candidates = [h for h, st in self.windows.items()
-                          if h not in self.project_start_existing_hwnds and st.get("key") == key
-                          and need in (page_url(h) or "")]
+            new = [h for h, st in self.windows.items()
+                   if h not in self.project_start_existing_hwnds and st.get("key") == key]
+            candidates = [h for h in new if need in (page_url(h) or "")]
+            if not candidates and need == "claude.ai":   # 복원된 창: 보이는 탭이 '새 탭'이어도 Claude 탭이 있으면 그 탭으로
+                candidates = [h for h in new if h not in bubbles and has_claude_tab(h) and switch_to_claude_tab(h)]
             if candidates:
                 targets.append(prioritize_claude_hwnds(candidates)[0])
-            else:
-                waiting.append(key)
-        if waiting and attempt < 15:
+                continue
+            waiting.append(key)
+            restored = [h for h in new if h not in bubbles and self.windows[h].get("restored_at")]
+            if restored and key not in reopened and attempt >= 3:   # 복구했는데 Claude 탭이 없음 → 주소를 새 탭으로
+                reopened.add(key)
+                saved = find_saved_project_id(self.cfg.get("project_ids", {}).get(self.sid(key), {}))
+                self.launch_queue.append((key, f"https://claude.ai/project/{saved[1]}" if saved else DEFAULT_GOTO_URL, False))
+                self.launch_next()
+        if waiting and attempt < (25 if any(self.windows.get(h, {}).get("key") in waiting for h in bubbles) or reopened else 15):
             QTimer.singleShot(2000, lambda: self.finish_project_start_mode(
                 keys, attempt + 1, close=close, need=need, extra=extra, title=title))
             return
@@ -5220,6 +5321,7 @@ class Manager(QMainWindow):
             if now > deadline:
                 self.pending_continue.pop(key, None)
                 self.notify(f"▶ {self.work_label(key)}", "중단됐던 작업을 이어서 시키지 못했습니다(창이 안 떴음). 직접 '계속'을 눌러 주세요.")
+        self.check_restore_bubbles(now)
         if self.dashboard and self.dashboard.running:
             self.handle_dashboard_actions()
             if now - self._dashboard_at >= 2:

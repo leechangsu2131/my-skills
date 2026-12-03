@@ -56,8 +56,9 @@ def cuts_for(n_levels: int) -> list[float]:
     return [float(x) for x in setting("LEVEL_CUTS_4", "90,80,60").split(",")][: n_levels - 1]
 
 
-def level_from_rate(rate: float, levels: list[str]) -> str:
-    for cut, name in zip(cuts_for(len(levels)), levels):
+def level_from_rate(rate: float, levels: list[str], cuts: list[float] | None = None) -> str:
+    """득점률 → 단계. cuts 는 항목별 경계(평가계획.json 항목의 "cuts": [85, 60]) — 없으면 설정 LEVEL_CUTS."""
+    for cut, name in zip(cuts or cuts_for(len(levels)), levels):
         if rate >= cut:
             return name
     return levels[-1]
@@ -325,7 +326,9 @@ def decide(item: dict, name: str, ev: dict) -> dict:
         used.append(e["test"])
     if pt:
         rate = sc / pt * 100
-        return {"level": level_from_rate(rate, levels), "kind": "측정", "basis": f"{', '.join(used)} {sc:g}/{pt:g}({rate:.0f}%)"}
+        cuts = item.get("cuts")
+        return {"level": level_from_rate(rate, levels, cuts), "kind": "측정",
+                "basis": f"{', '.join(used)} {sc:g}/{pt:g}({rate:.0f}%)" + (f" · 경계 {cuts}" if cuts else "")}
     recs = [r for r in ev["records"].get(name, []) if r["subject"] == item["subject"]]
     kws = item.get("keywords") or []
     if kws:

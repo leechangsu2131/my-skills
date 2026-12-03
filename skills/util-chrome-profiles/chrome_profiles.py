@@ -36,6 +36,7 @@ from config_path import config_path  # noqa: E402
 import chat_summary  # noqa: E402
 import config_merge  # noqa: E402
 import dashboard  # noqa: E402
+import task_board  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
 
 import win32api  # noqa: E402
@@ -2125,6 +2126,45 @@ class RepoStatusReader(QObject):
             self.done.emit(result)
 
 
+REPOS_ROOT = Path(__file__).resolve().parents[3]   # my-skills 가 놓인 폴더 — 그룹 저장소의 상대 경로 기준
+
+
+def group_repo_path(text: str) -> Path:
+    """그룹에 연결한 저장소 경로: 'HomePage' 처럼 이름만 적으면 my-skills 옆 폴더(PC 마다 위치가 달라도 같은 값)."""
+    p = Path(os.path.expandvars(text.strip().strip('"')))
+    return p if p.is_absolute() else REPOS_ROOT / p
+
+
+class TaskBoardReader(QObject):
+    """그룹에 연결한 저장소의 작업표(TASKS.md)를 다른 스레드에서 읽는다(ISSUE-046). {그룹: board}."""
+    done = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.busy = False
+
+    def start(self, repos: dict[str, str]) -> None:
+        if self.busy or not repos:
+            return
+        self.busy = True
+        threading.Thread(target=self._run, args=(dict(repos),), daemon=True).start()
+
+    def _run(self, repos: dict[str, str]) -> None:
+        result: dict[str, dict] = {}
+        boards: dict[Path, dict] = {}
+        try:
+            for group, text in repos.items():
+                path = group_repo_path(text)
+                if path not in boards:   # 같은 저장소를 쓰는 그룹은 한 번만 읽기
+                    boards[path] = task_board.read_board(path)
+                result[group] = boards[path]
+        except Exception as e:   # 읽기 실패로 매니저가 멈추지 않게
+            result = {g: {"tasks": {}, "owners": {}, "error": f"읽기 실패: {e}"} for g in repos}
+        finally:
+            self.busy = False
+            self.done.emit(result)
+
+
 class TextScanner(QObject):
     """창들의 페이지 글을 다른 스레드에서 읽어 {hwnd: 글} 로 알려 준다(화면이 멈추지 않게)."""
     done = Signal(object)
@@ -3412,6 +3452,9 @@ class Manager(QMainWindow):
         self.repo_status: dict[str, str] = {}    # 작업자 이름 → 마지막 일지 줄(work_status.py)
         self.repo_reader = RepoStatusReader()
         self.repo_reader.done.connect(self.on_repo_status)
+        self.task_boards: dict[str, dict] = {}   # 그룹 → 저장소 작업표(ISSUE-046)
+        self.board_reader = TaskBoardReader()
+        self.board_reader.done.connect(self.on_task_boards)
         self.key_of_sid = {info["sid"]: key for key, info in self.profile_info.items()}
         self.reset_foreign()
         self.cfg_from_file()
@@ -3690,6 +3733,10 @@ class Manager(QMainWindow):
         self.repo_timer.timeout.connect(self.repo_reader.start)
         self.repo_timer.start(10 * 60_000)   # 저장소 현황은 10분마다
         QTimer.singleShot(5000, self.repo_reader.start)
+        self.board_timer = QTimer(self)
+        self.board_timer.timeout.connect(self.read_task_boards)
+        self.board_timer.start(3 * 60_000)   # 그룹 저장소 작업표는 3분마다(git fetch)
+        QTimer.singleShot(6000, self.read_task_boards)
         QTimer.singleShot(3000, self.start_scan)
         self.monitor_timer = QTimer(self)
         self.monitor_timer.timeout.connect(self.monitor)
@@ -3919,6 +3966,10 @@ class Manager(QMainWindow):
             prompts = self.cfg.get("group_prompts", {})
             if old and old != new and old in prompts:
                 prompts[new] = prompts.pop(old)
+            for name in ("group_repos", "group_checklists"):   # 저장소 작업표·맡김표도 새 이름 그룹으로
+                store = self.cfg.get(name, {})
+                if old and old != new and old in store:
+                    store[new] = store.pop(old)
             summary_groups = self.cfg.get("summary_groups", [])
             if old and old != new and old in summary_groups:   # 요약 허용도 새 이름 그룹으로
                 self.cfg["summary_groups"] = [new if g == old else g for g in summary_groups]
@@ -4301,7 +4352,9 @@ class Manager(QMainWindow):
         self.cfg_version = int(self.cfg.get("id_version", 1) or 1)
         for name in ("start_url", "aliases", "work", "hotkeys", "pause_done", "project_ids", "last_chat_urls",
                      "returned_pauses", "tags", "worker_names", "memo_accounts", "quota_pauses", "quota_scores",
-                     "account_chat_lists", "profile_options", "closed_states", "account_links"):
+                     "account_chat_lists", "profile_options", "closed_states", "account_links",
+                     "group_repos", "group_checklists"):
+            # group_repos: {그룹: 저장소 경로(이름만 적으면 my-skills 옆 폴더)} / group_checklists: {그룹: [맡김표 항목]} (ISSUE-046)
             # account_links: {브라우저 로그인 sid: Claude 계정 이메일} — 모든 PC 공통(ISSUE-043)
             # closed_states: {sid: 일시 중지로 닫을 때 상태(ISSUE-039)} / start_url·aliases: 시작 주소·기타 창 이름 / work: 작업 시간 {프로필 키 또는 "group:이름": {...}}
             # pause_done: 이미 알린 일시 중지 줄 / project_ids: {sid: {프로젝트이름: uuid}} / tags: {sid: [태그]}
@@ -6036,6 +6089,82 @@ class Manager(QMainWindow):
         if result:
             self.repo_status = result
 
+    # ───── 그룹 저장소 작업표 · 맡김표 (ISSUE-046): 대화를 요약하지 않고 저장소 기록만 비춘다 ─────
+    def read_task_boards(self, *_):
+        repos = {g: r for g, r in self.cfg.get("group_repos", {}).items() if r and g in self.group_names()}
+        if repos:
+            self.board_reader.start(repos)
+
+    def on_task_boards(self, result: dict):
+        self.task_boards = result or {}
+        self._dashboard_at = 0.0
+
+    def edit_group_repo(self, group: str) -> None:
+        repos = self.cfg.setdefault("group_repos", {})
+        text, ok = QInputDialog.getText(
+            self, f"{group}: 저장소 작업표 연결",
+            "이 그룹 작업자들이 함께 쓰는 git 저장소 폴더.\n"
+            "my-skills 옆 폴더면 이름만(예: HomePage) — 모든 PC 가 같은 값을 씁니다. 비우면 연결 끊기.\n"
+            "현황판 카드에 작업자가 맡은 번호(T59 …)와 맡김표가 나옵니다(3분마다 git fetch, 읽기만).",
+            text=repos.get(group, ""))
+        if not ok:
+            return
+        text = text.strip()
+        if text and not (group_repo_path(text) / ".git").exists():
+            QMessageBox.warning(self, "저장소 작업표", f"이 PC 에서 git 저장소를 찾지 못했습니다:\n{group_repo_path(text)}\n"
+                                "그래도 저장합니다(다른 PC 에만 있을 수 있음).")
+        if text:
+            repos[group] = text
+        else:
+            repos.pop(group, None)
+            self.task_boards.pop(group, None)
+        self.save()
+        self.read_task_boards()
+
+    def edit_group_checklist(self, group: str) -> None:
+        lists = self.cfg.setdefault("group_checklists", {})
+        text, ok = QInputDialog.getMultiLineText(
+            self, f"{group}: 맡김표 항목",
+            "맡길 일의 이름을 한 줄에 하나씩(예: 시험 id math-3-2-5-perf).\n"
+            "현황판이 저장소 작업표에서 그 이름이 나오는 일을 찾아 '맡은 일 없음 ❗ / 두 번 맡음 ⚠' 을 알려 줍니다.",
+            "\n".join(lists.get(group, [])))
+        if not ok:
+            return
+        keys = []
+        for line in text.splitlines():
+            line = line.strip().strip("`")
+            if line and line not in keys:
+                keys.append(line[:80])
+        if keys:
+            lists[group] = keys
+        else:
+            lists.pop(group, None)
+        self.save()
+        self._dashboard_at = 0.0
+
+    def board_card_extras(self, group: str, cards: list[dict], todo: list[dict]) -> dict:
+        """카드마다 맡은 번호, 그룹 맡김표(항목 → 번호·상태·맡은 창·그 창의 대화 제목), 이상한 줄은 '내가 할 일'에."""
+        board = self.task_boards.get(group)
+        if not board:
+            return {}
+        if board.get("error"):
+            return {"board_error": board["error"]}
+        for c in cards:
+            c["tasks"] = [task_board.task_label(t) for t in task_board.worker_tasks(board, c["worker"], c["name"])]
+        rows = task_board.checklist(board, self.cfg.get("group_checklists", {}).get(group, []))
+        for row in rows:
+            for t in row["tasks"]:
+                card = next((c for c in cards if t["owner"] and task_board.same_worker(t["owner"], c["worker"], c["name"])), None)
+                t["who"] = card["name"] if card else task_board.short_owner(t["owner"])
+                t["chat_title"] = card["chat_title"] if card else ""
+                t["key"], t["hwnd"] = (card["key"], card["hwnd"]) if card else ("", 0)
+            if row["flag"] == "none":
+                todo.append({"text": f"❗ {group}: {row['key']} — 저장소 작업표에 맡은 일이 없어요", "key": "", "hwnd": 0})
+            elif row["flag"] == "dup":
+                ids = "·".join(f"{t['id']}({t['who']})" for t in row["tasks"] if not t["done"])
+                todo.append({"text": f"⚠ {group}: {row['key']} — 안 끝난 일이 둘 이상 {ids} → 하나로 정리", "key": "", "hwnd": 0})
+        return {"checklist": rows}
+
     def recommend_action(self, hwnd: int) -> tuple[str, str]:
         """창 하나의 추천 행동과 까닭. ('continue'|'new'|'look'|'wait'|'', 까닭). ''는 아직 모름(claude 창이 아니거나 못 읽음)."""
         st = self.windows.get(hwnd)
@@ -6105,7 +6234,7 @@ class Manager(QMainWindow):
                         or key not in self.profile_info or self.is_claude_excluded(key)):
                     continue
                 cards.append(self.dashboard_card(key, now_dt, todo))
-            groups.append({"name": group.text(0), "cards": cards})
+            groups.append({"name": group.text(0), "cards": cards, **self.board_card_extras(group.text(0), cards, todo)})
         return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log)}
 
     def dashboard_chats(self) -> dict[int, dict]:
@@ -7071,6 +7200,10 @@ class Manager(QMainWindow):
             summary_act.setCheckable(True)
             summary_act.setChecked(summary_on)
             menu.addAction("이 그룹에 저장된 프로젝트 지침 적용…", lambda g=group: self.apply_group_instructions(g))
+            repo_text = self.cfg.get("group_repos", {}).get(group, "")
+            menu.addAction(f"저장소 작업표 연결… ({repo_text or '없음'})", lambda g=group: self.edit_group_repo(g))
+            n_check = len(self.cfg.get("group_checklists", {}).get(group, []))
+            menu.addAction(f"맡김표 항목… ({n_check}개)", lambda g=group: self.edit_group_checklist(g))
             menu.addSeparator()
             menu.addAction("이 그룹 창 바둑판 배열", lambda: self.arrange("tile", self.work_windows(f"group:{group}")))
             menu.addAction("이 그룹 창 최대화", lambda: self.arrange("max", self.work_windows(f"group:{group}")))

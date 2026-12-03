@@ -454,6 +454,16 @@ def when_date(when: str, term: str):
     return date(year, month, min(1 + (week - 1) * 7, 28))
 
 
+def prep_marks(out: Path) -> dict:
+    """'0. 준비' 칸 체크: 파일로 알 수 있는 것은 스스로 표시(다시 만들어도 체크가 남게)."""
+    backups = out / "나이스_백업"
+    read_all = all(any(backups.glob(f"*_read_{k}.json")) for k in ("comments", "behavior", "creative")) if backups.is_dir() else False
+    sched = out / "학교_일정.md"
+    hours = sched.is_file() and bool(re.search(r"^- \[x\].*편차 ?0", sched.read_text(encoding="utf-8"), re.M))
+    mark = lambda b: "x" if b else " "
+    return {"hours": mark(hours), "items": mark((out / "나이스_평가항목.json").is_file()), "read": mark(read_all)}
+
+
 def cmd_roadmap(args, term):
     """진행 순서표: 날짜를 정하지 않고 '지금 할 수 있는 것부터' 단계별로 늘어놓는다. 마감은 참고로만 적는다."""
     from datetime import date
@@ -478,6 +488,7 @@ def cmd_roadmap(args, term):
         rows.append({**i, "_date": dd, "_done": done, "_state": state, "_c": c})
     ready = lambda s: -sum(r["_c"]["측정"] + r["_c"]["교사"] for r in rows if r["subject"] == s)
     order = sorted({r["subject"] for r in rows}, key=lambda s: (ready(s), s))
+    prep = prep_marks(out)
 
     L = [f"# {term_label(term)} 학기말 성적처리 진행 순서표", "",
          "> 날짜를 정하지 않는다 — **준비되는 대로 바로** 한다. 위에서부터, 막히면(결과지가 아직 없음 등) 다음 것을 먼저.",
@@ -485,9 +496,9 @@ def cmd_roadmap(args, term):
          "> 글(평어·행발·창체)은 **확인 절차**를 거친다: Claude 초안 → `python check.py review` 확인표 → 선생님이 근거와 대조해 고치고 `[확인]` 표시 → [확인] 글만 나이스 입력. AI 글을 확인 없이 그대로 넣지 않는다.",
          (f"> 입력 마감: **{args.deadline}** (참고). " if args.deadline else "> ") + f"상태는 {today.isoformat()} 기준 — 다시 만들기: `python plan.py roadmap`.", "",
          "## 0. 준비 (지금 바로)", "",
-         "- [ ] 나이스 [교육과정]-[시간표관리]-[학급시간표관리] 2학기 **시수 편차 0** 확인(성적 처리 전 먼저 — admin-neis-bot 시간표 기능)",
-         "- [ ] 나이스 교과평가(성취기준별 평가) 화면 열고 `python neis_grading.py items` → `python plan.py init`(학교 평가계획과 나이스 항목 대조)",
-         "- [ ] `python neis_grading.py read comments` · `read behavior` · `read creative` — 지금 나이스 글(1학기분) 받아 두기",
+         f"- [{prep['hours']}] 나이스 [교육과정]-[시간표관리]-[학급시간표관리] 2학기 **시수 편차 0** 확인(성적 처리 전 먼저 — 시수표 `dsHcntList` 의 '편차' 줄; 확인하면 `학교_일정.md` 에 `- [x] … 편차 0` 으로 적기)",
+         f"- [{prep['items']}] 나이스 교과평가(성취기준별 평가) 화면 열고 `python neis_grading.py items` → `python plan.py init`(학교 평가계획과 나이스 항목 대조)",
+         f"- [{prep['read']}] `python neis_grading.py read comments` · `read behavior` · `read creative` — 지금 나이스 글(1학기분) 받아 두기",
          "- [ ] 전담 과목·전입생 확인(전입일 이전 평가는 '전입으로 인한 미실시', 이전 학교 자료 가져오기)",
          "- [ ] 채점 안 된 홈페이지 단원평가 정리 → `python collect.py`, 종이 수행평가 결과지 과목별로 모으기", "",
          "## 1. 교과평가(성취수준) — 과목 하나씩, 근거가 많은 과목부터", "",

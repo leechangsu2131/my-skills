@@ -1307,6 +1307,7 @@ def test_dashboard_state_cards_todo_and_actions(qapp, tmp_path, monkeypatch):
         card1, card2 = groups["깃허브"]
         assert card1["worker"] == "claude-web-163" and card1["open"] and card1["hwnd"] == 701
         assert card1["status"] == "내 답 필요" and card1["rec"] == "look"
+        assert card1["kind"] == "ask" and card2["kind"] == "idle"   # 작업 상태 칸(ISSUE-050)
         assert "어느 쪽으로" in card1["last"]
         assert card2["key"] == "Profile 2" and not card2["open"]
         assert state["todo"][0]["text"].startswith("❓ claude-web-163")

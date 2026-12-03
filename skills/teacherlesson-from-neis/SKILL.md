@@ -4,7 +4,7 @@ description: "NEIS 수업·출결·신청 현황을 로컬 뷰어에 표시하�
 metadata:
   category: 수업·교사 도구
   status: 운영
-  version: Chrome 확장 v1.7.3
+  version: Chrome 확장 v1.7.4
   summary: NEIS 수업내용과 학생 출결·신청 현황을 조회해 뷰어에 표시하고, 신청 내용을 확인해 선택한 결석신고서만 결석 구분과 Chrome에 저장한 유형별 결재선을 적용해 접수·승인요청한다. 최종 결재는 하지 않는다.
 ---
 

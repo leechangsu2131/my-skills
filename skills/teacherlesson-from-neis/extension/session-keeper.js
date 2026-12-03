@@ -132,7 +132,11 @@
 
   // ──────── 화면(브라우저에서만) ────────
   function realVisible(el) {
-    return Boolean(el && (el.offsetParent !== null || (el.getClientRects && el.getClientRects().length)));
+    if (!el) return false;
+    let style = null;
+    try { if (typeof getComputedStyle === 'function') style = getComputedStyle(el); } catch (e) { return false; }
+    if (style && (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || Number(style.opacity) === 0)) return false;
+    return Boolean(el.offsetParent !== null || (el.getClientRects && el.getClientRects().length));
   }
 
   function shortTexts(doc, isVisible = realVisible) {

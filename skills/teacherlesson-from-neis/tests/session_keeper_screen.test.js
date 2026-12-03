@@ -12,20 +12,24 @@ const vm = require('node:vm');
 
 const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'extension', 'session-keeper.js'), 'utf8');
 
-function screen() {
-  const page = { texts: [], clicks: 0, now: new Date(2026, 10, 28, 4, 0).getTime(), button: true };
+function screen(hostname = 'gbe.neis.go.kr') {
+  const page = { texts: [], timers: [], clicks: 0, now: new Date(2026, 10, 28, 4, 0).getTime(), button: true };
   let badge = null;
   let tick = null;
   let stopped = false;
   const listeners = [];
-  const button = { tagName: 'BUTTON', textContent: '세션시간', offsetParent: {}, getAttribute: () => null, click: () => { page.clicks++; } };
+  const button = { tagName: 'BUTTON', textContent: hostname === 'klef.gbe.kr' ? '연장' : '세션시간', offsetParent: {}, getAttribute: () => null, click: () => { page.clicks++; } };
   const document = {
     createElement: () => ({ style: {}, textContent: '', getAttribute: () => null, addEventListener(_, fn) { this.press = fn; } }),
     documentElement: { appendChild: el => { badge = el; } },
-    // 나이스 설정(NEIS_CONFIG): 타이머는 [aria-label="세션 종료 시간"] 요소(보이는 것이 딱 하나일 때만 읽음), 단추는 [aria-label="세션시간"]
-    querySelectorAll: selector => selector.includes('세션 종료 시간')
-      ? page.texts.map(t => (typeof t === 'string' ? { textContent: t, offsetParent: {} } : t))
-      : (page.button ? [button] : []),
+    // 나이스는 aria-label, K-에듀파인은 .sta_TF_TimeCount / .btn_TF_Continue 설정을 사용한다.
+    querySelectorAll: selector => {
+      if (selector.includes('세션 종료 시간')) return page.texts.map(t => (typeof t === 'string' ? { textContent: t, offsetParent: {} } : t));
+      if (selector === '.sta_TF_TimeCount') return page.timers;
+      if (selector === '.btn_TF_Continue') return page.button ? [button] : [];
+      if (selector.includes('세션시간')) return page.button ? [button] : [];
+      return [];
+    },
   };
   const chrome = {
     runtime: { id: 'fake' },
@@ -41,7 +45,8 @@ function screen() {
   }
   vm.runInNewContext(SOURCE, {
     document, chrome, window, Date: FakeDate,
-    location: { hostname: 'gbe.neis.go.kr' },
+    location: { hostname },
+    getComputedStyle: element => element.computedStyle || { display: 'block', visibility: 'visible', opacity: '1' },
     setInterval: fn => { tick = fn; return 1; },
     clearInterval: () => { stopped = true; },
   });
@@ -150,4 +155,15 @@ test('확장이 사라져 chrome.runtime 을 읽다 오류가 나도 누르지 �
   s.after(15, ['남은 시간 4분']);
   assert.equal(s.page.clicks, 0);
   assert.equal(s.stopped(), true);
+});
+
+test('K-에듀파인 숨은 빈 타이머 요소를 제외하고 보이는 남은 시간을 읽음', () => {
+  const s = screen('klef.gbe.kr');
+  s.page.timers = [
+    { textContent: '38:32', offsetParent: {}, getClientRects: () => [{}] },
+    { textContent: '', offsetParent: {}, getClientRects: () => [{}], computedStyle: { display: 'block', visibility: 'hidden', opacity: '1' } },
+  ];
+  s.after(15, []);
+  assert.match(s.badge(), /^🟢 K-에듀파인 지켜보는 중/);
+  assert.equal(s.page.clicks, 0);
 });

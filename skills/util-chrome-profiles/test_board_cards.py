@@ -61,7 +61,7 @@ def test_note_chat_items_remembers_by_url(tmp_path, monkeypatch):
         windows={5: {"key": "Profile 166"}}, profiles={"Profile 166": "166 (a@b)"}, chat_items={}, _dashboard_at=9.0,
         replies={5: {"status": "끝남", "chat": {"messages": [{"who": "Claude", "text": "mor-3-2-6-perf 도 할까요?"}]}}},
         cfg={"group_checklists": {"홈페이지": ["math-3-2-5-perf = 수학 무게", "mor-3-2-6-perf"]}},
-        group_of_key=lambda key: "홈페이지")
+        group_of_key=lambda key: "홈페이지", save_chat_items=lambda: cp.Manager.save_chat_items(fake))
     cp.Manager.note_chat_items(fake, 5, "https://claude.ai/chat/x")
     e = fake.chat_items["https://claude.ai/chat/x"]
     assert (e["keys"], e["how"], e["name"], e["group"]) == (["math-3-2-5-perf"], "제목", "166", "홈페이지")
@@ -69,3 +69,73 @@ def test_note_chat_items_remembers_by_url(tmp_path, monkeypatch):
     assert "mor-3-2-6-perf 도 할까요" not in (tmp_path / "chat_items.json").read_text(encoding="utf-8")   # 대화 글은 저장 안 함
     cp.Manager.note_chat_items(fake, 5, None)   # 대화 창이 아니면 아무것도 안 함
     assert len(fake.chat_items) == 1
+
+
+def test_pending_assign_shows_waiting_and_offers_assign():
+    """맡기기(ISSUE-048): ❗ 줄은 '내가 할 일'에 [맡기기] 정보, 맡기는 중인 창은 ⏳ 로 보이고 ❗ 가 사라진다."""
+    fake = SimpleNamespace(task_boards={}, cfg={"group_checklists": {"g": ["기능 A", "기능 B = 비"]}},
+                           windows={7: {"key": "Profile 9"}}, chat_items={}, profiles={"Profile 9": "9 (a@b)"},
+                           pending_assign={7: {"item": "기능 B", "group": "g", "title": "기능 B 비", "url": "", "sent": False}})
+    todo = []
+    rows = {r["key"]: r for r in cp.Manager.board_card_extras(fake, "g", [], todo)["checklist"]}
+    assert rows["기능 A"]["flag"] == "none" and todo[0]["assign"] == {"group": "g", "item": "기능 A"}
+    b = rows["기능 B"]
+    assert b["flag"] == "" and b["chats"][0]["hwnd"] == 7 and b["chats"][0]["status"] == "첨부·보내기 기다림"
+    assert len(todo) == 1
+
+
+def _assign_fake(tmp_path, monkeypatch, title):
+    monkeypatch.setattr(cp, "CHAT_ITEMS", tmp_path / "chat_items.json")
+    monkeypatch.setattr(cp, "win_title", lambda hwnd: title + " - Claude - Chrome")
+    calls = []
+    fake = SimpleNamespace(
+        windows={5: {"key": "Profile 9", "chat_url": "https://claude.ai/chat/new"}}, profiles={"Profile 9": "9 (a@b)"},
+        chat_items={}, _dashboard_at=9.0, replies={5: {"status": "끝남"}}, notes=[],
+        pending_assign={5: {"item": "기능 B", "group": "g", "title": "기능 B 비", "sent": True, "until": 9e12,
+                            "url": "", "seen": 0.0, "tries": 0, "busy": 0.0}},
+        label=lambda h: "9", dashboard_note=lambda h, t, done=True: fake.notes.append(t),
+        when_idle=lambda h, fn: (calls.append(h), fn()),
+        rename_chat_from_dashboard=lambda h, t: calls.append(t))
+    fake.save_chat_items = lambda: cp.Manager.save_chat_items(fake)
+    return fake, calls
+
+
+def test_check_pending_assign_links_chat_and_renames(tmp_path, monkeypatch):
+    fake, calls = _assign_fake(tmp_path, monkeypatch, "새 대화")
+    fake.pending_assign[5]["before"] = "https://claude.ai/chat/new"   # 맡기기 전에 보던 대화면 아직 아님
+    cp.Manager.check_pending_assign(fake, 5)
+    assert not fake.chat_items and not calls
+    fake.pending_assign[5]["before"] = "https://claude.ai/chat/old"
+    cp.Manager.check_pending_assign(fake, 5)
+    e = fake.chat_items["https://claude.ai/chat/new"]
+    assert (e["keys"], e["how"], e["group"], e["name"]) == (["기능 B"], "맡기기", "g", "9")
+    assert calls == [5, "기능 B 비"] and fake.pending_assign[5]["tries"] == 1 and fake.pending_assign[5]["busy"] == 0.0
+    # claude.ai 가 제목을 다시 지어 덮었으면 한 번 더, 3번 넘으면 그만두고 알림
+    fake.pending_assign[5]["tries"] = 3
+    cp.Manager.check_pending_assign(fake, 5)
+    assert 5 not in fake.pending_assign and "맞추지 못함" in fake.notes[-1]
+
+
+def test_check_pending_assign_waits_while_answering_and_stops_when_named(tmp_path, monkeypatch):
+    fake, calls = _assign_fake(tmp_path, monkeypatch, "기능 B 비")
+    fake.replies[5]["status"] = "답하는 중"
+    import time as _t
+    cp.Manager.check_pending_assign(fake, 5)
+    assert calls == [] and fake.pending_assign[5]["url"]   # 첫 답이 나오는 중엔 이름을 안 바꿈
+    fake.pending_assign[5].update(tries=1, seen=_t.time() - 400)
+    cp.Manager.check_pending_assign(fake, 5)
+    assert 5 not in fake.pending_assign   # 바꾼 이름이 3분 넘게 그대로 → 끝
+
+
+def test_note_chat_items_keeps_assigned_item(tmp_path, monkeypatch):
+    monkeypatch.setattr(cp, "CHAT_ITEMS", tmp_path / "chat_items.json")
+    monkeypatch.setattr(cp, "win_title", lambda hwnd: "다른 제목 - Claude - Chrome")
+    url = "https://claude.ai/chat/y"
+    fake = SimpleNamespace(
+        windows={5: {"key": "Profile 9"}}, profiles={}, _dashboard_at=0.0,
+        chat_items={url: {"keys": ["기능 B"], "how": "맡기기", "at": "2026-12-03 12:00"}},
+        replies={5: {"status": "끝남", "chat": {"messages": [{"who": "나", "text": "첨부 봐 줘"}]}}},
+        cfg={"group_checklists": {"g": ["기능 B"]}}, group_of_key=lambda key: "g")
+    fake.save_chat_items = lambda: cp.Manager.save_chat_items(fake)
+    cp.Manager.note_chat_items(fake, 5, url)
+    assert fake.chat_items[url]["keys"] == ["기능 B"] and fake.chat_items[url]["how"] == "맡기기"

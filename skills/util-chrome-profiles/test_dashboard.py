@@ -108,3 +108,12 @@ def test_enter_action_is_queued(server):
                          headers={"Content-Type": "application/json"})
     assert status == 200
     assert server.actions.get_nowait() == {"action": "enter", "key": "Profile 1", "hwnd": 7}
+
+
+def test_assign_action_needs_group_and_item(server):
+    post = lambda body: _request(server, "POST", f"/api/action?t={server.token}", body=json.dumps(body),  # noqa: E731
+                                 headers={"Content-Type": "application/json"})[0]
+    assert post({"action": "assign", "group": "홈페이지"}) == 400
+    assert post({"action": "assign", "group": " 홈페이지 ", "item": "math-3-2-5-perf"}) == 200
+    assert server.actions.get_nowait() == {"action": "assign", "key": "", "hwnd": 0,
+                                           "group": "홈페이지", "item": "math-3-2-5-perf"}

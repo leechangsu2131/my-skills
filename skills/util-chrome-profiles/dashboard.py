@@ -22,7 +22,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter")
+ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign")
 MAX_BODY = 4096
 MAX_TITLE = 120
 INFO_PATH = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "my-skills" / "util-chrome-profiles" / "dashboard.json"
@@ -167,6 +167,11 @@ def _make_handler(server: DashboardServer):
                 if not title:
                     return self._send(400, b'{"ok":false}', "application/json")
                 req["title"] = title
+            if data["action"] == "assign":   # 맡김표 [맡기기](ISSUE-048) — 매니저 창에서 창·메시지를 확인받는다
+                group, item = (" ".join(str(data.get(k) or "").split())[:MAX_TITLE] for k in ("group", "item"))
+                if not (group and item):
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req.update(group=group, item=item)
             server.actions.put(req)
             return self._send(200, b'{"ok":true}', "application/json")
 
@@ -221,10 +226,10 @@ const expanded = new Set();   // 펼친 카드(창 번호)
 const chatCache = {};         // 창 번호 → 받아 온 대화(JSON 글)
 let lastState = null;
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-async function act(action, key, hwnd, title) {
+async function act(action, key, hwnd, title, extra) {
   try {
     const r = await fetch("/api/action?t=" + encodeURIComponent(token), {method: "POST",
-      headers: {"Content-Type": "application/json"}, body: JSON.stringify({action, key, hwnd, title})});
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({action, key, hwnd, title, ...(extra || {})})});
     if (!r.ok) throw new Error(r.status);
     setTimeout(load, 800);
   } catch (e) { document.getElementById("err").textContent = "단추를 보내지 못했습니다: " + e.message; }
@@ -307,7 +312,12 @@ function card(c) {
   return d;
 }
 const FLAG = {none: ["❗", "아무도 안 맡음"], dup: ["⚠", "두 곳"], done: ["✅", "완료"], no_task: ["📝", "작업표에 없음"], "": ["", ""]};
-function checklist(rows) {   // 맡김표: 항목 → 💬 그 항목을 맡은 대화들 + 📋 저장소 작업표 일 (ISSUE-046)
+function assignBtn(group, item) {   // 맡기기(ISSUE-048): 매니저 창에서 창·대화 이름·첫 메시지를 확인한 뒤 넣는다
+  const x = el("button", "go", "맡기기");
+  x.title = "빈 창에서 프로젝트 새 대화를 열고 첫 메시지를 넣습니다 — 매니저 창에서 창·이름·메시지를 확인";
+  x.onclick = () => act("assign", "", 0, undefined, {group, item}); return x;
+}
+function checklist(rows, group) {   // 맡김표: 항목 → 💬 그 항목을 맡은 대화들 + 📋 저장소 작업표 일 (ISSUE-046)
   const box = el("div", "checklist"); box.append(el("div", "ck-head", "맡김표 — 💬 대화(제목·내 메시지·Claude 답에서 찾음) · 📋 저장소 작업표"));
   for (const r of rows) {
     const row = el("div", "ck-row ck-" + (r.flag || "ok"));
@@ -317,9 +327,11 @@ function checklist(rows) {   // 맡김표: 항목 → 💬 그 항목을 맡은 
     row.append(k);
     const right = el("span", "ck-tasks");
     if (!r.tasks.length && !(r.chats || []).length) right.append(el("span", "dim", word));
+    if (r.flag === "none") right.append(assignBtn(group, r.key));
     for (const c of r.chats || []) {
       const s = el("span", "ck-task", "💬 " + c.name + (c.title ? " '" + c.title + "'" : "") + " · " +
                    (c.at || "").slice(5) + (c.status ? " " + c.status : "") + (c.hwnd ? "" : " (닫힘)"));
+      if (c.how === "맡기기" && !c.url) s.textContent = "⏳ " + s.textContent;
       s.title = "근거: " + (c.how || "?");
       if (c.hwnd) { s.classList.add("ck-link"); s.onclick = () => act("focus", c.pkey, c.hwnd); }
       right.append(s);
@@ -386,6 +398,7 @@ function renderInner(s) {
     const li = el("li", "", t.text + " ");
     if (t.hwnd) { const x = el("button", "", "창 앞으로"); x.onclick = () => act("focus", t.key, t.hwnd); li.append(x); }
     if (t.resume) { const x = el("button", "go", "열고 이어서"); x.onclick = () => act("resume", t.key, 0); li.append(x); }
+    if (t.assign) li.append(assignBtn(t.assign.group, t.assign.item));
     ul.append(li);
   }
   const g = document.getElementById("groups"); g.replaceChildren();
@@ -393,7 +406,7 @@ function renderInner(s) {
     if (!grp.cards.length) continue;
     const sec = el("div", "group"); sec.append(el("h2", "", grp.name + " · " + grp.cards.length));
     if (grp.board_error) sec.append(el("div", "line", "📋 저장소 작업표: " + grp.board_error));
-    if (grp.checklist && grp.checklist.length) sec.append(checklist(grp.checklist));
+    if (grp.checklist && grp.checklist.length) sec.append(checklist(grp.checklist, grp.name));
     for (const c of grp.cards) sec.append(card(c));
     g.append(sec);
   }
@@ -418,6 +431,7 @@ load(); setInterval(load, 3000); document.addEventListener("visibilitychange", l
 #   python dashboard.py chat <hwnd>      그 창에서 읽어 둔 최근 대화
 #   python dashboard.py rename <key> <hwnd> <제목>   대화 제목 바꾸기(현황판 ✎ 와 같음)
 #   python dashboard.py enter <key> <hwnd>          프로젝트 최근 대화로 들어가기(카드 [최근 대화로] 와 같음)
+#   python dashboard.py assign <그룹> <항목>        맡김표 [맡기기]와 같음 — 매니저 창에 확인 창이 뜬다(사람이 고르고 누름)
 #   rename·enter 는 매니저가 처리한 결과(현황판 state 의 log)를 20초까지 기다려 보여 준다.
 def read_info(path: Path = INFO_PATH) -> dict:
     try:
@@ -446,9 +460,9 @@ def main(argv: list[str]) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
-    if not argv or argv[0] not in ("state", "chat", "rename", "enter"):
+    if not argv or argv[0] not in ("state", "chat", "rename", "enter", "assign"):
         print(__doc__)
-        print("명령: state [--json] | chat <hwnd> | rename <key> <hwnd> <제목> | enter <key> <hwnd>")
+        print("명령: state [--json] | chat <hwnd> | rename <key> <hwnd> <제목> | enter <key> <hwnd> | assign <그룹> <항목>")
         return
     info = read_info()
     if argv[0] == "state":
@@ -475,6 +489,9 @@ def main(argv: list[str]) -> None:
                 print(f"  {c.get('name', '')} | {c.get('worker') or '-'} | {c.get('chat_title') or '-'} | "
                       f"{c.get('status') or ('열림' if c.get('open') else '닫힘')} | key={c.get('key')} hwnd={c.get('hwnd')}"
                       + "".join(f"\n      📋 {t}" for t in c.get("tasks") or []))
+    elif argv[0] == "assign":
+        print("보냄:", _call(info, "POST", "/api/action", {"action": "assign", "group": argv[1], "item": " ".join(argv[2:])}))
+        print("매니저 창에 '맡기기' 확인 창이 떴습니다 — 창·이름·메시지를 골라 누르면 진행합니다.")
     elif argv[0] == "chat":
         chat = _call(info, "GET", f"/api/chat?hwnd={int(argv[1])}")
         for m in chat.get("messages", []):

@@ -1532,8 +1532,9 @@ def is_streaming(hwnd: int) -> bool:
     return bool(doc and _has_visible_button(doc, auto, client, STOP_NAMES))
 
 
-def type_and_send(hwnd: int, control, text: str) -> bool:
-    """입력칸에 초점 → 칸 안 글을 모두 바꿔(남은 초안 지움) text 붙여넣기 → Enter. 키마다 맨 앞 창 확인."""
+def type_and_send(hwnd: int, control, text: str, send: bool = True) -> bool:
+    """입력칸에 초점 → 칸 안 글을 모두 바꿔(남은 초안 지움) text 붙여넣기 → Enter. 키마다 맨 앞 창 확인.
+    send=False 면 붙여넣기까지만(파일 첨부 뒤 사람이 보냄 — 맡기기 ISSUE-048)."""
     if not focus_input(hwnd, control):
         return False
     set_clipboard(text)
@@ -1547,7 +1548,8 @@ def type_and_send(hwnd: int, control, text: str) -> bool:
     time.sleep(0.6)
     if win32gui.GetForegroundWindow() != hwnd:
         return False
-    press_keys([], win32con.VK_RETURN)
+    if send:
+        press_keys([], win32con.VK_RETURN)
     return True
 
 
@@ -2847,6 +2849,47 @@ class StartupSettingsDialog(QDialog):
         layout.addLayout(buttons)
 
 
+class AssignDialog(QDialog):
+    """맡김표 [맡기기](ISSUE-048): 창 고르기 · 대화 이름 · 첫 메시지 · 넣어 두기/바로 보내기."""
+
+    def __init__(self, parent, group: str, item: dict, cands: list[dict], name_tpl: str, msg_tpl: str, send: bool):
+        super().__init__(parent)
+        self.item = item
+        self.setWindowTitle(f"맡기기 — {item['key']}")
+        self.resize(560, 420)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"'{group}' 그룹의 창 하나에서 프로젝트 새 대화를 열고 첫 메시지를 넣습니다.\n"
+                                "대화 주소가 생기면 아래 이름으로 대화 제목도 바꿉니다(키보드·마우스를 3초 안 쓸 때)."))
+        layout.addWidget(QLabel("맡길 창(위가 추천):"))
+        self.windows = QComboBox()
+        for c in cands:
+            self.windows.addItem(f"{c['name']} — {c['why']}" + (f" · 💬 {c['title'][:30]}" if c.get("title") else ""), c["hwnd"])
+        layout.addWidget(self.windows)
+        layout.addWidget(QLabel("대화 이름(틀에서 {항목}·{별칭} 을 바꿔 넣었음 — 고쳐도 됨):"))
+        self.name = QLineEdit(item_links.fill(name_tpl, item))
+        layout.addWidget(self.name)
+        layout.addWidget(QLabel("첫 메시지:"))
+        self.message = QPlainTextEdit(item_links.fill(msg_tpl, item))
+        layout.addWidget(self.message, 1)
+        self.send = QCheckBox("바로 보내기 (끄면 입력칸에 넣어 두기만 — 파일을 첨부하고 직접 보내세요)")
+        self.send.setChecked(send)
+        layout.addWidget(self.send)
+        self.keep = QCheckBox("이 이름·메시지를 그룹 틀로 저장 ({항목}·{별칭} 자리로 되돌려 저장)")
+        layout.addWidget(self.keep)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("맡기기")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def template(self, text: str) -> str:
+        """적은 글의 항목·첫 별칭을 다시 {항목}·{별칭} 자리로(다음 항목에도 쓰게)."""
+        aliases = self.item.get("aliases") or []
+        if aliases:
+            text = text.replace(f" ({aliases[0]})", "{별칭괄호}").replace(aliases[0], "{별칭}")
+        return text.replace(self.item["key"], "{항목}")
+
+
 class InstructionsDialog(QDialog):
     """프로젝트 지침 일괄 바꾸기: 새 글 + 남길 줄 수 + 안전 설정."""
 
@@ -3541,6 +3584,7 @@ class Manager(QMainWindow):
         self._dashboard_seq = 0
         self.title_suggestions: dict[int, dict] = {}   # hwnd → {"title"|"error"|"busy"} (Gemini 요약 제목 제안, 메모리에만)
         self.pending_continue: dict[str, float] = {}   # 다시 열면 '② 계속'을 보낼 프로필 키 → 기한(ISSUE-039)
+        self.pending_assign: dict[int, dict] = {}   # 맡기기(ISSUE-048): hwnd → {item, group, title, until, url, renamed, tries}
         self.pause_path = usage_pause.store_path()
         self.pauses = usage_pause.load(self.pause_path)   # {sid(또는 손으로 적은 이름): {resume, seen, text}}
         self.migrate_pause_names()
@@ -4036,7 +4080,7 @@ class Manager(QMainWindow):
             prompts = self.cfg.get("group_prompts", {})
             if old and old != new and old in prompts:
                 prompts[new] = prompts.pop(old)
-            for name in ("group_repos", "group_checklists"):   # 저장소 작업표·맡김표도 새 이름 그룹으로
+            for name in ("group_repos", "group_checklists", "group_assign"):   # 저장소 작업표·맡김표·맡기기 틀도 새 이름 그룹으로
                 store = self.cfg.get(name, {})
                 if old and old != new and old in store:
                     store[new] = store.pop(old)
@@ -4423,7 +4467,8 @@ class Manager(QMainWindow):
         for name in ("start_url", "aliases", "work", "hotkeys", "pause_done", "project_ids", "last_chat_urls",
                      "returned_pauses", "tags", "worker_names", "memo_accounts", "quota_pauses", "quota_scores",
                      "account_chat_lists", "profile_options", "closed_states", "account_links",
-                     "group_repos", "group_checklists"):
+                     "group_repos", "group_checklists", "group_assign"):
+            # group_assign: {그룹: {name, message, send}} 맡기기 틀(ISSUE-048)
             # group_repos: {그룹: 저장소 경로(이름만 적으면 my-skills 옆 폴더)} / group_checklists: {그룹: [맡김표 항목]} (ISSUE-046)
             # account_links: {브라우저 로그인 sid: Claude 계정 이메일} — 모든 PC 공통(ISSUE-043)
             # closed_states: {sid: 일시 중지로 닫을 때 상태(ISSUE-039)} / start_url·aliases: 시작 주소·기타 창 이름 / work: 작업 시간 {프로필 키 또는 "group:이름": {...}}
@@ -5903,6 +5948,8 @@ class Manager(QMainWindow):
             if self.pending_continue:
                 self.check_pending_continue(hwnd)
             self.note_chat_items(hwnd, chat_url)
+            if self.pending_assign:
+                self.check_pending_assign(hwnd)
             if chat_url and key:
                 sid = self.sid(key)
                 if self.cfg["last_chat_urls"].get(sid) != chat_url:
@@ -6271,10 +6318,20 @@ class Manager(QMainWindow):
                 t["key"], t["hwnd"] = (card["key"], card["hwnd"]) if card else ("", 0)
             for ch in row["chats"]:
                 ch["hwnd"], ch["pkey"] = open_by_url.get(ch["url"], (0, ""))
+            waiting = [(h, p) for h, p in getattr(self, "pending_assign", {}).items()
+                       if p["item"] == row["key"] and p["group"] == group and not p["url"] and h in self.windows]
+            for h, p in waiting:   # 맡기기(ISSUE-048): 대화 주소가 생기기 전에도 맡긴 창을 보여 준다
+                row["chats"].insert(0, {"url": "", "name": self.profiles.get(self.windows[h]["key"], "").partition(" (")[0],
+                                        "title": p["title"], "at": "", "how": "맡기기", "hwnd": h,
+                                        "pkey": self.windows[h]["key"],
+                                        "status": "보냄 — 대화 여는 중" if p["sent"] else "첨부·보내기 기다림"})
+            if waiting and row["flag"] == "none":
+                row["flag"] = ""
             where = lambda: "·".join(dict.fromkeys(  # noqa: E731
                 [f"{t['id']}({t['who']})" for t in row["tasks"] if not t["done"]] + [f"💬{c['name']}" for c in row["chats"]]))
             if row["flag"] == "none":
-                todo.append({"text": f"❗ {group}: {row['key']} — 아무도 안 맡았어요(대화·작업표 모두 없음)", "key": "", "hwnd": 0})
+                todo.append({"text": f"❗ {group}: {row['key']} — 아무도 안 맡았어요(대화·작업표 모두 없음)", "key": "", "hwnd": 0,
+                             "assign": {"group": group, "item": row["key"]}})
             elif row["flag"] == "dup":
                 todo.append({"text": f"⚠ {group}: {row['key']} — 두 곳에서 맡음 {where()} → 하나로 정리", "key": "", "hwnd": 0})
             elif row["flag"] == "no_task":
@@ -6305,15 +6362,13 @@ class Manager(QMainWindow):
         keys, how = item_links.chat_items(title, (reply.get("chat") or {}).get("messages") or [], items)
         if not keys and chat_url not in self.chat_items:
             return
+        old = self.chat_items.get(chat_url) or {}
+        if not keys and old.get("how") == "맡기기":   # 맡기기로 묶은 대화는 글에서 못 찾아도 그 항목 그대로
+            keys, how = list(old.get("keys") or []), "맡기기"
         entry = {"keys": keys, "how": how, "status": reply.get("status", ""), "title": title[:80], "group": group,
                  "name": self.profiles.get(st["key"], st["key"]).partition(" (")[0]}
         if item_links.remember(self.chat_items, chat_url, entry):
-            try:
-                CHAT_ITEMS.parent.mkdir(parents=True, exist_ok=True)
-                CHAT_ITEMS.write_text(json.dumps(self.chat_items, ensure_ascii=False, indent=1), encoding="utf-8")
-            except OSError:
-                pass
-            self._dashboard_at = 0.0
+            self.save_chat_items()
 
     def recommend_action(self, hwnd: int) -> tuple[str, str]:
         """창 하나의 추천 행동과 까닭. ('continue'|'new'|'look'|'wait'|'', 까닭). ''는 아직 모름(claude 창이 아니거나 못 읽음)."""
@@ -6478,6 +6533,11 @@ class Manager(QMainWindow):
             elif action == "dismiss":
                 self.title_suggestions.pop(hwnd, None)
                 self._dashboard_at = 0.0
+            elif action == "assign" and req.get("group") and req.get("item"):
+                self.showNormal()
+                self.raise_()
+                self.activateWindow()   # 창을 고르고 메시지를 넣으므로 매니저 창에서 확인
+                QTimer.singleShot(0, lambda g=req["group"], i=req["item"]: self.assign_item(g, i))
             elif action == "recommend" and hwnd in self.windows:
                 self.showNormal()
                 self.raise_()
@@ -6520,6 +6580,166 @@ class Manager(QMainWindow):
             return
         self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: " + ("대화로 들어갔습니다" if "/chat/" in result.get("url", "")
                                                                else "대화 화면이 아닙니다 — 창을 직접 확인해 주세요"))
+
+    # ───── 맡기기 (ISSUE-048): 맡김표 ❗ 항목 → 빈 창의 프로젝트 새 대화 → 첫 메시지 → 대화 이름 ─────
+    def assign_windows(self, group: str) -> list[dict]:
+        """그룹의 열린 claude 창들을 맡길 만한 순서로(item_links.assign_candidates)."""
+        wins = []
+        for hwnd, st in self.windows.items():
+            key = st.get("key")
+            if not (st.get("folder") and key and self.group_of_key(key) == group) or self.is_claude_excluded(key):
+                continue
+            reply = self.replies.get(hwnd) or {}
+            entry = self.chat_items.get(st.get("chat_url") or "") or {}
+            title = win_title(hwnd)
+            wins.append({"hwnd": hwnd, "key": key, "name": self.label(hwnd), "status": reply.get("status", ""),
+                         "rec": self.recommend_action(hwnd)[0], "items": list(entry.get("keys") or []),
+                         "title": chat_title_from_window(title) if st.get("chat_url") and is_claude_title(title) else "",
+                         "paused": bool(self.is_hard_pause(key) or (self.pause_of(key) and self.pause_of(key) > datetime.now()))})
+        return item_links.assign_candidates(wins)
+
+    def pick_and_assign(self, group: str) -> None:
+        """그룹 우클릭 '맡김표 항목 맡기기…': 항목을 고르면 assign_item(현황판 없이도). ❗ 항목이 위."""
+        items = item_links.parse_items(self.cfg.get("group_checklists", {}).get(group, []))
+        state = {r["key"]: r["flag"] for r in item_links.rows(items, self.chat_items, group, None)}
+        keys = sorted((i["key"] for i in items), key=lambda k: state.get(k) != "none")
+        labels = [("❗ " if state.get(k) == "none" else "   ") + k for k in keys]
+        choice, ok = QInputDialog.getItem(self, "맡기기", "맡길 항목(❗ = 아직 아무 대화도 안 맡음, 저장소 작업표는 현황판에서):",
+                                          labels, 0, False)
+        if ok and choice:
+            self.assign_item(group, keys[labels.index(choice)])
+
+    def assign_item(self, group: str, item_key: str) -> None:
+        items = {i["key"]: i for i in item_links.parse_items(self.cfg.get("group_checklists", {}).get(group, []))}
+        item = items.get(item_key)
+        if not item:
+            QMessageBox.information(self, "맡기기", f"'{group}' 맡김표에 '{item_key}' 항목이 없습니다.")
+            return
+        busy = [h for h, p in self.pending_assign.items() if p["item"] == item_key and p["group"] == group]
+        if busy and QMessageBox.question(self, "맡기기", f"'{item_key}' 은(는) 방금 {self.label(busy[0])} 에 맡기는 중입니다. 또 맡길까요?") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        cands = self.assign_windows(group)
+        if not cands:
+            QMessageBox.information(self, "맡기기", f"'{group}' 그룹에 맡길 수 있는 열린 창이 없습니다\n"
+                                    "(답하는 중·일시 중지 창은 뺍니다). 그룹 창을 먼저 열어 주세요.")
+            return
+        tpl = self.cfg.setdefault("group_assign", {}).get(group, {})
+        dlg = AssignDialog(self, group, item, cands, tpl.get("name") or item_links.ASSIGN_NAME,
+                           tpl.get("message") or item_links.ASSIGN_MESSAGE, bool(tpl.get("send")))
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        hwnd = dlg.windows.currentData()
+        title = " ".join(dlg.name.text().split())[:100]
+        message = dlg.message.toPlainText().strip()
+        send = dlg.send.isChecked()
+        if not message or hwnd not in self.windows:
+            QMessageBox.information(self, "맡기기", "첫 메시지가 비었거나 그 창이 닫혔습니다.")
+            return
+        saved = {**tpl, "send": send}
+        if dlg.keep.isChecked():
+            saved.update(name=dlg.template(title), message=dlg.template(message))
+        if saved != tpl:
+            self.cfg["group_assign"][group] = saved
+            self.save()
+        self.run_assign(hwnd, group, item_key, title, message, send)
+
+    def run_assign(self, hwnd: int, group: str, item_key: str, title: str, message: str, send: bool) -> None:
+        """그 창을 그룹 프로젝트 페이지로 → 입력칸에 첫 메시지(send 면 보냄). 대화 주소가 생기면 check_pending_assign 이 이름을 바꾼다."""
+        label = self.label(hwnd)
+        pname = self.cfg.get("group_prompts", {}).get(group, {}).get("project_name", "")
+        before = self.windows[hwnd].get("chat_url") or ""   # 맡기기 전에 보던 대화 — 새 대화로 잘못 잡지 않게
+        old_clip = get_clipboard()
+        progress = self.progress(f"{label}: 새 대화 열고 첫 메시지 넣는 중…", 1)
+        why = ""
+        try:
+            self.pump(progress, 0)
+            url, why = self.reach_project(hwnd, pname, {}, force_list=not bool(pname))
+            if url:
+                hit = find_input(hwnd)
+                if not hit or not type_and_send(hwnd, hit[0], message, send=send):
+                    why = "프로젝트 입력칸에 못 넣음"
+        except Exception as exc:   # 화면 자동화 실패는 알림으로만
+            why = f"오류 {type(exc).__name__}"
+        finally:
+            progress.close()
+            time.sleep(0.2)
+            if old_clip is not None:
+                set_clipboard(old_clip)
+        automation_log("맡기기", [f"{'실패' if why else '성공'} {label} — {item_key}" + (f" ({why})" if why else "")])
+        if why:
+            self.notify(f"📌 {label}", f"'{item_key}' 을(를) 맡기지 못했습니다: {why}")
+            self.dashboard_note(hwnd, f"📌 {label}: '{item_key}' 맡기지 못함 — {why}")
+            return
+        self.pending_assign[hwnd] = {"item": item_key, "group": group, "title": title, "sent": send,
+                                     "until": time.time() + (15 if send else 60) * 60, "url": "", "seen": 0.0,
+                                     "tries": 0, "busy": 0.0, "before": before}
+        if send:
+            note = f"'{item_key}' 첫 메시지를 보냈습니다 — 답이 시작되면 대화 이름을 '{title}'(으)로 바꿉니다."
+        else:
+            activate(hwnd)   # 첨부하고 보낼 수 있게 그 창을 앞에 둔다
+            note = f"'{item_key}' 첫 메시지를 넣어 두었습니다 — 파일을 첨부하고 직접 보내 주세요(1시간 안에 보내면 이름 '{title}')."
+        self.notify(f"📌 {label}", note)
+        self.dashboard_note(hwnd, f"📌 {label}: {note}")
+
+    def check_pending_assign(self, hwnd: int) -> None:
+        """맡긴 창에 대화 주소가 생기면 그 대화를 항목에 묶고(chat_items), 답이 시작된 뒤 이름을 바꾼다.
+        claude.ai 가 첫 답 뒤 제목을 스스로 지어 덮을 수 있어, 이름이 다르면 3번까지 다시 바꾼다."""
+        p = self.pending_assign.get(hwnd)
+        st = self.windows.get(hwnd)
+        now = time.time()
+        if not p or not st or now - p["busy"] < 90:   # 이름 바꾸기를 기다리는 중(손 안 쓸 때까지 최대 1분)
+            if p and not st:
+                self.pending_assign.pop(hwnd, None)
+            return
+        url = st.get("chat_url") or ""
+        if not p["url"]:
+            if now > p["until"]:
+                self.pending_assign.pop(hwnd, None)
+                self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: '{p['item']}' 대화가 시작되지 않아 기다리기를 그만둠")
+                return
+            if not url or url == p.get("before"):   # 아직 새 대화가 아님(읽기가 옮기기 전 화면일 수 있음)
+                return
+            p.update(url=url, seen=now, until=now + 10 * 60)
+            entry = {"keys": [p["item"]], "how": "맡기기", "status": "", "title": p["title"], "group": p["group"],
+                     "name": self.profiles.get(st["key"], st["key"]).partition(" (")[0]}
+            if item_links.remember(self.chat_items, url, entry):
+                self.save_chat_items()
+        elif url and url != p["url"]:   # 다른 대화로 옮겨 갔으면 그만
+            self.pending_assign.pop(hwnd, None)
+            return
+        title = win_title(hwnd)
+        current = chat_title_from_window(title) if is_claude_title(title) else ""
+        if p["tries"] and current == p["title"]:
+            if now - p["seen"] > 3 * 60:   # 바꾼 이름이 3분 넘게 그대로면 끝
+                self.pending_assign.pop(hwnd, None)
+            return
+        status = (self.replies.get(hwnd) or {}).get("status", "")
+        if p["tries"] >= 3 or now > p["until"]:
+            self.pending_assign.pop(hwnd, None)
+            if current != p["title"]:
+                self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 대화 이름을 '{p['title']}'(으)로 맞추지 못함 — 카드 ✎ 로 바꿔 주세요")
+            return
+        if status in ("답하는 중", "보낸 뒤 대기") and now - p["seen"] < 90:
+            return   # 첫 답이 나오는 중 — claude.ai 가 제목을 지은 뒤에 바꿔야 덮이지 않는다
+        p["busy"] = now
+        p["tries"] += 1
+
+        def go(h=hwnd, t=p["title"]):
+            try:
+                self.rename_chat_from_dashboard(h, t)
+            finally:
+                if h in self.pending_assign:
+                    self.pending_assign[h].update(busy=0.0, seen=time.time())
+        self.when_idle(hwnd, go)
+
+    def save_chat_items(self) -> None:
+        try:
+            CHAT_ITEMS.parent.mkdir(parents=True, exist_ok=True)
+            CHAT_ITEMS.write_text(json.dumps(self.chat_items, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+        self._dashboard_at = 0.0
 
     def rename_chat_from_dashboard(self, hwnd: int, title: str) -> None:
         """현황판에서 고친 대화 이름을 claude.ai 에도 적용하고, 계정별 대화 목록 이름도 맞춘다(ISSUE-036)."""
@@ -7354,6 +7574,8 @@ class Manager(QMainWindow):
             menu.addAction(f"저장소 작업표 연결… ({repo_text or '없음'})", lambda g=group: self.edit_group_repo(g))
             n_check = len(self.cfg.get("group_checklists", {}).get(group, []))
             menu.addAction(f"맡김표 항목… ({n_check}개)", lambda g=group: self.edit_group_checklist(g))
+            if n_check:
+                menu.addAction("맡김표 항목 맡기기…", lambda g=group: self.pick_and_assign(g))
             menu.addSeparator()
             menu.addAction("이 그룹 창 바둑판 배열", lambda: self.arrange("tile", self.work_windows(f"group:{group}")))
             menu.addAction("이 그룹 창 최대화", lambda: self.arrange("max", self.work_windows(f"group:{group}")))

@@ -13,11 +13,18 @@
 
 ## 🔵 진행 중
 
+### ISSUE-044: 모니터 2개에서 일괄 닫기가 한쪽 모니터 창만 닫는 것 같음 (2026-12-03, 교사 보고)
+- **증상**: 이 PC 는 모니터 2개, Windows 설정 '작업 표시줄 앱 표시 = 창이 열려 있는 작업 표시줄'. 일괄 닫기 때 한쪽 모니터 쪽만 닫히는 것 같다고 함.
+- **조사**: 닫기는 작업 표시줄과 무관 — `chrome_windows()`(EnumWindows) 로 찾은 창에 `WM_CLOSE` 를 보낸다. 모니터로 거르는 코드 없음. 그때 이 PC 창 9개 모두 프로필로 제대로 인식됨(오른쪽 모니터 8개는 모두 '새 탭' + '페이지를 복원하시겠습니까?' 풍선 = 비정상 종료 뒤 다시 열린 창). 시험용 Chrome(별도 user-data-dir)을 오른쪽 모니터에 띄워 닫기 → 닫힘, 복원 풍선을 강제로 띄운 상태에서도 닫힘. **재현 못 함.** 남은 의심: 트리에서 그룹·프로필을 고른 상태라 '고른 프로필 창 닫기'만 됐거나, 작성 중 글 때문에 '사이트에서 나가시겠습니까?'가 떠 멈춘 창.
+- **조치**: 일괄 닫기 4초 뒤 남은 창을 확인해 상태 표시줄에 `이름 [모니터 N] — '확인 창 제목'` 으로 알리고, 진단 기록(`diagnostics/events.jsonl`)에 `bulk_close_check`(보낸 창·남은 창의 모니터, 떠 있는 확인 창 제목)를 남긴다(`report_unclosed`, `monitor_of`, `owned_popup_titles`). 다시 일어나면 이 기록으로 원인을 가린다.
+- **확인**: `test_report_unclosed_windows`. 실제 재발 기록 대기.
+
 ### ISSUE-043: 로그인 이메일이 맞지 않는 Edge 프로필의 계정(이메일)을 바꿀 수 없음 (2026-12-03, 교사 보고)
 - **증상**: Edge 프로필 중 브라우저에 로그인된 이메일이 실제 쓰는 계정(Claude 등)과 다른 것이 있어 이메일을 바꾸려 했으나 메뉴가 없었다.
 - **원인**: ISSUE-033 의 '계정 연결'은 로그인 안 한 프로필(sid == 폴더 키)에만 메뉴가 뜨고, `apply_links` 도 그런 프로필에만 연결을 붙였다. 로그인 이메일이 있으면 `Local State` 의 이메일이 그대로 sid 가 됐다.
 - **1차(잘못 이해)**: 이 PC `profile_links.json` 에 적게 했더니 교사: "로컬마다 새로 설정하면 혼선. 이메일(Claude 계정) 기준 하나로 맞춰야" → 공유 설정으로 바꿈.
 - **해결**: 계정 기준은 **Claude 계정 이메일 하나**. 로그인된 프로필 우클릭 → **Claude 계정(이메일) 바꾸기…** 는 OneDrive 공유 `config.json` 의 `account_links` `{브라우저 로그인 sid: Claude 이메일}` 에 적는다. 로그인 이메일은 어느 PC 에서나 같으므로 폴더 이름이 달라도 모든 PC 가 같은 계정으로 맞춰지고, 켜 둔 다른 PC 도 5초 안에 받아들인다(`adopt_config` 에서 다시 적용). 원래 로그인 sid 는 `own_sid` 에 남아 해제(또는 빈칸)하면 돌아간다. 트리 이름의 이메일 자리에 `🔗 Claude 이메일`, 툴팁에 로그인 이메일. 이 PC 다른 프로필이 이미 쓰는 계정이면 막는다.
+- **'이 PC에 없음' 회색 행(같은 날 교사 보고)**: 다른 PC 계정 행은 우클릭해도 그룹 메뉴만 떠 이메일을 못 바꿨다. → 회색 행 우클릭 = **Claude 계정(이메일) 정하기…** / **공유 설정에서 이 항목 지우기…**. 로그인 이메일 행(`edge:acct:…`)은 공유 `account_links` 에 적고(이미 바꾼 행이면 원래 로그인 sid 를 찾아 고침) 공유본의 그 sid 를 새 sid 로 바꾼다(`rename_foreign_sid` — 그룹·시작 주소·작업·쿼터·태그 등). 폴더 이름만 남은 행(`계정 확인 필요`)은 연결 표 없이 sid 만 바꾼다. 새 sid 가 이 PC 프로필 계정이면 회색 행은 없어지고 이 PC 프로필 설정이 우선(예: 옛 `edge:애플` 행 → 이 PC 네이버 프로필로 합치기).
 - **로그인 안 한 프로필**은 PC 마다 폴더가 달라 공유할 기준이 없어 예전처럼 이 PC `profile_links.json` 에만(ISSUE-033). 모든 PC 에서 맞추려면 브라우저에 로그인하는 것을 권함.
 - **확인**: `test_apply_links_shared_account_links_for_signed_in`, `test_change_claude_email_of_signed_in_profile_is_shared`(다른 폴더 이름 PC 에서 같은 계정·그룹), `test_other_pc_account_link_is_adopted` 통과. UI 시험 쿼터 2개 실패는 변경 전에도 같음. 실제 앱 확인은 교사(매니저 다시 켜야 적용, 다른 PC 도 pull 후 다시 켜야 함).
 - **관련 파일**: `config_merge.py`(`apply_links`), `chrome_profiles.py`(`linked_account`, `ask_profile_link`, `relink_profile`, `adopt_config`, `profile_display_name`, 우클릭 메뉴)

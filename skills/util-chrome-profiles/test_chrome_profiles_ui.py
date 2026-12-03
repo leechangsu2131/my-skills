@@ -1594,6 +1594,70 @@ def test_change_claude_email_of_signed_in_profile_is_shared(qapp, tmp_path, monk
         other.close()
 
 
+def test_set_claude_email_on_other_pc_row(qapp, tmp_path, monkeypatch):
+    """'이 PC에 없음' 행도 Claude 이메일을 정하거나 지울 수 있다 — 로그인 이메일 행은 공유 account_links 에도."""
+    config = tmp_path / "config.json"
+    cp.write_json_atomic(config, {"id_version": 2, "groups": [
+        {"name": "미분류", "profiles": ["acct:a@example.com", "acct:b@example.com", "acct:c@example.com"]},
+        {"name": "깃허브", "profiles": ["edge:acct:x@icloud.com", "edge:애플", "edge:Profile 8"]}],
+        "tags": {"edge:acct:x@icloud.com": ["t"]}, "start_url": {"edge:애플": "https://claude.ai"}})
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.relink_foreign("edge:acct:x@icloud.com", "Real@Example.com")
+        saved = json.loads(config.read_text(encoding="utf-8"))
+        assert saved["account_links"] == {"edge:acct:x@icloud.com": "real@example.com"}
+        groups = {g["name"]: g["profiles"] for g in saved["groups"]}
+        assert groups["깃허브"][0] == "edge:acct:real@example.com"
+        assert saved["tags"] == {"edge:acct:real@example.com": ["t"]}
+        # 다시 바꾸면 원래 로그인 sid 기준으로 연결만 바뀐다
+        mgr.relink_foreign("edge:acct:real@example.com", "other@example.com")
+        assert json.loads(config.read_text(encoding="utf-8"))["account_links"] == {"edge:acct:x@icloud.com": "other@example.com"}
+
+        mgr.relink_foreign("edge:애플", "b@example.com")   # 폴더 이름만 남은 행 → 이메일 sid 로(연결 표 없이)
+        saved = json.loads(config.read_text(encoding="utf-8"))
+        groups = {g["name"]: g["profiles"] for g in saved["groups"]}
+        assert "edge:acct:b@example.com" in groups["깃허브"] and "edge:애플" not in groups["깃허브"]
+        assert saved["start_url"]["edge:acct:b@example.com"] == "https://claude.ai"
+
+        monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_kw: QMessageBox.StandardButton.Yes)
+        mgr.forget_foreign("edge:Profile 8")
+        groups = {g["name"]: g["profiles"] for g in json.loads(config.read_text(encoding="utf-8"))["groups"]}
+        assert "edge:Profile 8" not in groups["깃허브"]
+    finally:
+        mgr.close()
+
+
+def test_foreign_row_merges_into_local_profile(qapp, tmp_path, monkeypatch):
+    """옛 폴더 이름 행을 이 PC 프로필 계정으로 정하면 다른 PC 행은 없어지고 이 PC 프로필 설정이 남는다."""
+    config = tmp_path / "config.json"
+    cp.write_json_atomic(config, {"id_version": 2, "groups": [
+        {"name": "미분류", "profiles": ["acct:a@example.com", "acct:c@example.com"]},
+        {"name": "깃허브", "profiles": ["acct:b@example.com", "애플"]}],
+        "start_url": {"acct:b@example.com": "https://mine", "애플": "https://old"}})
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.relink_foreign("애플", "b@example.com")
+        saved = json.loads(config.read_text(encoding="utf-8"))
+        groups = {g["name"]: g["profiles"] for g in saved["groups"]}
+        assert groups["깃허브"] == ["acct:b@example.com"]
+        assert saved["start_url"]["acct:b@example.com"] == "https://mine"
+        assert "애플" not in saved["start_url"]
+    finally:
+        mgr.close()
+
+
+def test_report_unclosed_windows(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(cp, "window_alive", lambda h: h == 2)
+        monkeypatch.setattr(cp, "owned_popup_titles", lambda h: ["사이트에서 나가시겠습니까?"] if h == 2 else [])
+        mgr.report_unclosed({1: "계정1", 2: "계정2"}, {1: 0, 2: 1})
+        msg = mgr.statusBar().currentMessage()
+        assert "1개가 아직 안 닫혔습니다" in msg and "계정2 [모니터 2]" in msg and "나가시겠습니까" in msg
+    finally:
+        mgr.close()
+
+
 def test_other_pc_account_link_is_adopted(qapp, tmp_path, monkeypatch):
     """켜 둔 매니저도 다른 PC 가 공유 설정에 적은 계정 연결을 받아들인다."""
     config = tmp_path / "config.json"

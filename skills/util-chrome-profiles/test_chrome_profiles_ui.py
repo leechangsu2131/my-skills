@@ -3,6 +3,7 @@ from contextlib import nullcontext
 import copy
 import json
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -1499,7 +1500,8 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         mgr.handle_dashboard_actions()
         mgr.dashboard = None
         assert launched == [("Profile 1", chat1, True), ("Profile 2", chat2, True)]   # 닫을 때 대화로
-        assert set(mgr.pending_continue) == {"Profile 1"}   # '계속'은 중단됐던 것만
+        assert set(mgr.pending_continue) == {"Profile 1", "Profile 2"}   # 단추는 모두(ISSUE-053)
+        assert mgr.pending_send == {"Profile 1"}   # '계속' 말은 중단됐던 것만
         assert mgr.cfg["closed_states"] == {} and mgr.spent_targets() == []
         assert logged[-1][0] == "소진으로 닫은 것 열고 이어서"
 
@@ -1514,7 +1516,27 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         mgr.replies = {801: {"status": "보낸 뒤 대기", "chat": {"messages": [{"who": "나", "text": "구현해 줘"}]}}}
         mgr.check_pending_continue(801)
         qapp.processEvents()
-        assert continued == [("continue", [801], True)] and not mgr.pending_continue
+        assert continued == [("continue", [801], True)] and set(mgr.pending_continue) == {"Profile 2"}
+        assert not mgr.pending_send
+
+        # 끝남으로 닫았던 창(Profile 2): 말은 안 보내고 '계속'·'다시 시도' 단추만 있으면 누름(ISSUE-053)
+        clicks, notes = [], []
+        monkeypatch.setattr(cp, "auto_click_once", lambda h, names: clicks.append((h, tuple(names))) or "다시 시도")
+        monkeypatch.setattr(mgr, "notify", lambda title, text: notes.append(text))
+        mgr.windows[802] = {"key": "Profile 2", "folder": "Profile 2", "chat_url": chat2}
+        mgr.replies[802] = {"status": "답 받음", "chat": {"messages": [{"who": "Claude", "text": "다 했습니다."}]}}
+        mgr.check_pending_continue(802)
+        qapp.processEvents()
+        assert continued == [("continue", [801], True)]   # run_group_mode 는 안 부름
+        assert [h for h, _n in clicks] == [802] and "'다시 시도'" in notes[-1] and not mgr.pending_continue
+        assert logged[-1][0] == "소진으로 연 창 단추" and "'다시 시도' 누름" in logged[-1][1][0]
+
+        # 끝남으로 기록됐어도 다시 열어 읽은 대화가 내 메시지로 끝나면(답 못 받음) '계속' 말까지
+        mgr.pending_continue["Profile 2"] = time.time() + 180
+        mgr.replies[802] = {"status": "보낸 뒤 대기", "chat": {"messages": [{"who": "나", "text": "해 줘"}]}}
+        mgr.check_pending_continue(802)
+        qapp.processEvents()
+        assert continued[-1] == ("continue", [802], True)
     finally:
         mgr.close()
 

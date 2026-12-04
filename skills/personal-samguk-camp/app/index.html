@@ -9,7 +9,8 @@ html,body{margin:0;height:100%;background:#1b140c;overflow:hidden;font-family:'G
 #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
 canvas{display:block;box-shadow:0 0 40px #000;image-rendering:auto}
 #hud{position:fixed;top:8px;left:8px;right:8px;display:flex;gap:8px;flex-wrap:wrap;z-index:5;pointer-events:none}
-.hb{background:rgba(43,29,14,.88);color:var(--paper);border:1px solid #a8864a;padding:6px 12px;border-radius:4px;font-size:15px;pointer-events:auto;user-select:none}
+.hb{background:rgba(43,29,14,.88);color:var(--paper);border:1px solid #a8864a;padding:5px 9px;border-radius:4px;font-size:14px;pointer-events:auto;user-select:none;white-space:nowrap}
+#hud{gap:6px !important}
 .btn{cursor:pointer}.btn:hover{background:#6b4a1f}
 #dialog{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);width:min(920px,95vw);display:none;z-index:10;background:linear-gradient(#f7ecd2,#e8d3a3);border:3px solid var(--edge);border-radius:6px;box-shadow:0 6px 30px #000c;padding:14px;gap:16px}
 #dialog.on{display:flex}
@@ -55,6 +56,22 @@ table.st td{padding:3px 8px}
 .pbtn{display:inline-block;cursor:pointer;background:var(--edge);color:var(--paper);padding:6px 14px;border-radius:4px;margin:4px 6px 4px 0}
 .pbtn:hover{background:#8b6a2f}
 .muted{color:#7a5a2a;font-size:14px}
+#toast{position:fixed;right:16px;bottom:16px;z-index:30;background:rgba(43,29,14,.94);color:var(--paper);border:1px solid #a8864a;border-radius:5px;padding:10px 16px;font-size:16px;display:none;max-width:480px}
+.mis{border:2px solid var(--edge);border-radius:6px;background:#fffaf0;padding:10px 12px;margin:10px 0}
+.mis h4{margin:0 0 6px;font-size:19px}
+.mis .body{font-size:16px;line-height:1.5}
+.mis .ch{display:flex;flex-direction:column;gap:5px;margin-top:8px}
+.mis .ch .pbtn{margin:0}
+.mis .ch .note{font-size:13px;color:#7a5a2a;margin:-2px 0 4px 8px}
+.rec{display:inline-block;font-size:12px;background:#c0392b;color:#fff;border-radius:3px;padding:0 5px;margin-left:6px}
+details.raw summary{cursor:pointer;color:#7a5a2a;font-size:14px}
+details.raw pre{white-space:pre-wrap;font-size:13px;background:#0001;padding:8px;border-radius:4px;font-family:Consolas,monospace}
+.posts{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.post{width:150px;border-radius:6px;padding:8px;background:#fff6;border:2px solid #0002;font-size:14px}
+.post .pi{font-size:26px}.post .pn{font-weight:bold;font-size:16px}
+.post.taken{border-color:#27ae60;background:#eafaf0}.post.attack{border-color:#c0392b;background:#fdecea;animation:pulse 1.2s infinite}
+@keyframes pulse{50%{box-shadow:0 0 10px #c0392b88}}
+.badge{display:inline-block;padding:1px 8px;border-radius:3px;color:#fff;font-size:14px;margin-left:6px}
 </style>
 </head>
 <body>
@@ -64,6 +81,7 @@ table.st td{padding:3px 8px}
   <div class="hb" id="hGold">군자금 -</div>
   <div class="hb" id="hCount">장수 -</div>
   <div class="hb" id="hPity">보장 -</div>
+  <div class="hb btn" id="bWorld">🗺 천하 지도 (M)</div>
   <div class="hb btn" id="bPetition">📨 상소</div>
   <div class="hb btn" id="bOwned">👥 보유 장수</div>
   <div class="hb btn" id="bReward">🏆 논공행상</div>
@@ -72,6 +90,7 @@ table.st td{padding:3px 8px}
   <div class="hb btn" id="bReset" title="저장된 진행을 지웁니다">처음부터</div>
 </div>
 <div id="dialog"><div id="dportrait"></div><div id="dbody"><div id="dname"></div><div id="dtext"></div><div id="dopts"></div></div></div>
+<div id="toast"></div>
 <div id="panel"><div id="phead"><div id="ptitle"></div><div id="pclose">닫기 (Esc)</div></div><div id="pbody"></div></div>
 
 <script>
@@ -325,8 +344,11 @@ function thank(r) {
 }
 function showPetitions() {
   closeDlg();
-  const ps = state.petitions, now = Date.now();
-  openPanel(`상소함 — 주공이 처리할 일 ${ps.length}건`,
+  const ps = state.petitions, now = Date.now(), ms = CAMP && CAMP.missions ? CAMP.missions : [];
+  openPanel(`상소함 — 주공이 처리할 일 ${ps.length + ms.length}건`,
+    (ms.length ? `<h3>전장의 미션 (저장소 실제 상황 · ${esc((CAMP.generated || '').slice(11, 16))} 정찰)</h3>
+      <p class="muted">고를 것을 누르면 Claude Code 에 줄 명령서가 복사됩니다. 실제로 풀리면 다음 정찰 때 미션이 사라지며 모집령이 내려옵니다(30분 안이면 1장 더).</p>`
+      + ms.map(m => missionHTML(m, true)).join('') + '<h3>그 밖의 상소</h3>' : '') +
     `<p class="muted">그 일을 실제로 처리한 뒤 [처리함]을 누르십시오. 처리하면 모집령 1장, 30분 안이면 1장 더, 올린 장수의 충성이 오릅니다.
      오늘 3건 이상 처리하고 상소함을 비우면 천하태평 보너스 3장. (지금은 가짜 상소입니다. 나중에 매니저의 '내가 할 일'과 이어집니다)</p>` +
     (ps.length ? '<ul class="list">' + ps.map(p => {
@@ -335,6 +357,7 @@ function showPetitions() {
         ${p.kind === 'hard' ? `<span class="pbtn" data-go="${esc(p.seat)}">가서 명령하기</span>` : `<span class="pbtn" data-done="${p.id}">처리함</span>`}</li>`;
     }).join('') + '</ul>' : '<p class="big">상소함이 비었사옵니다. 천하가 태평하옵니다.</p>') +
     `<p>오늘 처리 ${state.resolvedToday}건${state.peaceDone ? ' · 천하태평 보너스 받음' : ''}</p>`);
+  if (ms.length) bindMissionButtons();
   for (const b of $('pbody').querySelectorAll('[data-done]')) b.onclick = () => { const r = resolvePetition(+b.dataset.done); closePanel(); thank(r); };
   for (const b of $('pbody').querySelectorAll('[data-go]')) b.onclick = () => {
     const s = SEATS.find(x => x.id === b.dataset.go); closePanel();
@@ -476,7 +499,7 @@ function tick() {
   if (stale.length) { state.petitions = state.petitions.filter(p => !stale.includes(p)); changed = true; }
   // 가짜 상소: 1~2분마다 하나(쌓인 것이 5건 미만일 때)
   if (!state.nextPetition) { state.nextPetition = now + 20000; changed = true; }
-  if (now >= state.nextPetition) {
+  if (now >= state.nextPetition && !(CAMP && CAMP.live)) {  // 실제 전장 소식이 오면 가짜 상소는 멈춤
     state.nextPetition = now + 60000 + Math.random() * 60000;
     if (state.petitions.filter(p => p.kind === 'todo').length < 5) {
       const assigned = SEATS.map(s => state.seats[s.id].card).filter(Boolean);
@@ -605,10 +628,19 @@ function drawNight(t) {
   }
   cx.globalCompositeOperation = 'source-over';
 }
+function drawFloats(dt) {
+  for (let i = floats.length - 1; i >= 0; i--) {
+    const f = floats[i]; f.life -= dt; f.y -= 22 * dt;
+    if (f.life <= 0) { floats.splice(i, 1); continue; }
+    if (view === 'world') continue;
+    cx.globalAlpha = Math.min(1, f.life); cx.fillStyle = f.col; cx.font = `bold 18px ${FONT}`; cx.textAlign = 'center'; cx.fillText(f.t, f.x, f.y); cx.globalAlpha = 1;
+  }
+}
 let last = performance.now(), tickAcc = 0;
 function frame(t) {
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
   tickAcc += dt; if (tickAcc > 0.5) { tickAcc = 0; tick(); }
+  if (view === 'world') { drawWorld(t); drawFloats(dt); requestAnimationFrame(frame); return; }
   if (!dlg && !$('panel').classList.contains('on')) {
     let dx = 0, dy = 0;
     if (keys.ArrowLeft || keys.a) dx--; if (keys.ArrowRight || keys.d) dx++;
@@ -618,11 +650,7 @@ function frame(t) {
   drawGround(t); drawZones(); drawPlaces(t);
   [...SEATS].sort((a, b) => a.y - b.y).forEach(s => drawSeat(s, t));
   drawPlayer(t);
-  for (let i = floats.length - 1; i >= 0; i--) {
-    const f = floats[i]; f.life -= dt; f.y -= 22 * dt;
-    if (f.life <= 0) { floats.splice(i, 1); continue; }
-    cx.globalAlpha = Math.min(1, f.life); cx.fillStyle = f.col; cx.font = `bold 18px ${FONT}`; cx.textAlign = 'center'; cx.fillText(f.t, f.x, f.y); cx.globalAlpha = 1;
-  }
+  drawFloats(dt);
   drawNight(t);
   const n = nearest();
   if (n && !dlg && !$('panel').classList.contains('on')) {
@@ -634,28 +662,234 @@ function frame(t) {
   requestAnimationFrame(frame);
 }
 
+// ───────── 천하 지도: 저장소 작업 현황 = 전장 (scripts/camp_state.py) ─────────
+let view = 'camp', CAMP = null, campBusy = false, hoverC = null, mouse = { x: -1, y: -1 };
+const ST = {
+  open: { label: '아직 아무도 치지 않은 성', col: '#555' },
+  doing: { label: '공략 중', col: '#b03a2e' },
+  review: { label: '항복 권유 중 (주공의 결재 대기)', col: '#d4a017' },
+  done: { label: '우리 성 (최근 함락)', col: '#27ae60' },
+  other: { label: '대기', col: '#8a7f6a' },
+};
+const REGION_COL = ['#e3cfa0', '#d6dcb0', '#e0c4b0', '#c9d3d8', '#dccbe0', '#d0e0c8', '#e6d6b8', '#cfd8e6', '#e8c8c0', '#d8d0b0'];
+function toast(msg, ms = 3500) {
+  const el = $('toast'); el.textContent = msg; el.style.display = 'block';
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = 'none', ms);
+}
+async function copyCmd(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+  toast('명령서를 복사했습니다. Claude Code 창에 붙여 넣으십시오.\n' + text, 6000);
+}
+async function loadCamp(fetchRemote) {
+  if (campBusy) return; campBusy = true;
+  if (fetchRemote) toast('정찰병을 보냈습니다… (git fetch, 10~20초)', 20000);
+  try {
+    const d = await fetch('/api/camp' + (fetchRemote ? '?fetch=1' : '')).then(r => r.json());
+    if (d.live) { CAMP = d; layoutWorld(); syncCamp(); if (fetchRemote) toast('정찰을 마쳤습니다.'); }
+    else { CAMP = CAMP || { error: d.error || '알 수 없는 오류' }; }
+  } catch (e) { CAMP = CAMP || { error: String(e) }; }
+  campBusy = false; hud();
+}
+function layoutWorld() {
+  // 성이 많은 주일수록 넓게: 주들을 줄에 나눠 담고(무게 = 성 수 + 1), 줄 안에서는 무게만큼 너비를 준다
+  const R = CAMP.regions, n = R.length, nrows = n <= 3 ? 1 : n <= 8 ? 2 : 3;
+  const X0 = 20, Y0 = 60, AW = 1080, AH = 680, gh = AH / nrows;
+  const rowsArr = Array.from({ length: nrows }, () => ({ list: [], wt: 0 }));
+  for (const r of R) { const row = rowsArr.reduce((a, b) => b.wt < a.wt ? b : a); row.list.push(r); row.wt += r.count + 1; }
+  let idx = 0;
+  rowsArr.forEach((row, ri) => {
+    let x = X0;
+    for (const r of row.list) {
+      const w = AW * (r.count + 1) / row.wt;
+      Object.assign(r, { x: x + 6, y: Y0 + ri * gh + 6, w: w - 12, h: gh - 12, col: REGION_COL[idx++ % REGION_COL.length] });
+      x += w;
+    }
+  });
+  R.forEach(r => {
+    const cs = CAMP.castles.filter(k => k.skill === r.skill);
+    const cc = Math.max(1, Math.ceil(Math.sqrt(cs.length * r.w / r.h))), cr = Math.ceil(cs.length / cc);
+    cs.forEach((k, j) => {
+      const a = j % cc, b = Math.floor(j / cc);
+      k._x = r.x + (a + 0.5) * r.w / cc; k._y = r.y + 46 + (b + 0.5) * (r.h - 56) / cr;
+      k._region = r;
+    });
+  });
+}
+// 미션이 사라지면(실제로 풀리면) 보상, 성이 끝나면(완료·합쳐짐) 함락 보상
+function syncCamp() {
+  state.seenM = state.seenM || {}; state.seenC = state.seenC || {};
+  const now = Date.now(), first = !state.campInit;
+  const ids = new Set(CAMP.missions.map(m => m.id)), news = [];
+  let tickets = 0, gold = 0;
+  for (const [id, at] of Object.entries(state.seenM)) {
+    if (ids.has(id)) continue;
+    const t = 1 + (now - at <= FAST_MS ? 1 : 0); tickets += t;
+    news.push(`미션 해결: ${id.split(':')[0] === 'review' ? '항복을 받아들임' : id.split(':')[0] === 'conflict' ? '공략로를 다시 냄' : id.split(':')[0] === 'blocked' ? '계략을 깨뜨림' : '부대를 다시 움직임'} (모집령 +${t})`);
+    delete state.seenM[id];
+  }
+  for (const m of CAMP.missions) if (!state.seenM[m.id]) { state.seenM[m.id] = now; if (!first) news.push(`새 미션: ${m.title}`); }
+  const cur = new Set(CAMP.castles.map(c => c.id));
+  for (const c of CAMP.castles) {
+    const prev = state.seenC[c.id];
+    if (!first && prev && prev !== 'done' && c.status === 'done') { gold += 300; news.push(`${c.city}성 함락! (군자금 +300)`); }
+    state.seenC[c.id] = c.status;
+  }
+  for (const [id, prev] of Object.entries(state.seenC)) {
+    if (cur.has(id)) continue;
+    if (!first && (prev === 'doing' || prev === 'review') && id.startsWith('task/')) { gold += 300; news.push(`${id} 부대가 임무를 마치고 돌아옴 (군자금 +300)`); }
+    delete state.seenC[id];
+  }
+  if (first) { state.campInit = true; state.petitions = state.petitions.filter(p => p.kind !== 'todo'); }
+  state.tickets += tickets; state.gold += gold;
+  if (tickets || gold) { state.resolvedToday += tickets ? 1 : 0; news.forEach(n => state.log.push(n)); }
+  save();
+  if (news.length && !first && (tickets || gold)) say({ name: '전령', icon: '令', text: '승전보이옵니다!\n' + news.slice(0, 5).join('\n'), opts: [{ t: '좋다', fn: closeDlg }, { t: '천하 지도 보기', fn: () => { closeDlg(); setView('world'); } }] });
+  else if (news.length && !first) toast(news.slice(0, 3).join('\n'));
+}
+function setView(v) { view = v; $('bWorld').textContent = v === 'world' ? '⛺ 본진 (M)' : '🗺 천하 지도 (M)'; if (v === 'world' && !CAMP) loadCamp(false); }
+function drawCastle(c, t) {
+  const x = c._x, y = c._y, s = ST[c.status] || ST.other, hov = hoverC === c;
+  cx.save();
+  if (hov) { cx.shadowColor = '#000'; cx.shadowBlur = 12; }
+  // 성벽
+  cx.fillStyle = c.status === 'open' ? '#6b6b6b' : c.status === 'done' ? '#7a9a6a' : '#9a7a5a';
+  cx.fillRect(x - 18, y - 10, 36, 20);
+  for (let i = 0; i < 4; i++) cx.fillRect(x - 18 + i * 10, y - 15, 6, 6);
+  cx.fillStyle = '#3b2a1a'; cx.fillRect(x - 4, y, 8, 10);
+  cx.restore();
+  // 깃발
+  const wv = Math.sin(t / 250 + x) * 3;
+  cx.strokeStyle = '#3b2a1a'; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(x + 12, y - 15); cx.lineTo(x + 12, y - 36); cx.stroke();
+  cx.fillStyle = c.status === 'review' ? '#fff' : c.status === 'open' ? '#222' : c.status === 'done' || c.status === 'doing' ? '#c0392b' : '#8a7f6a';
+  cx.beginPath(); cx.moveTo(x + 12, y - 36); cx.lineTo(x + 30, y - 31 + wv); cx.lineTo(x + 12, y - 25); cx.fill();
+  if (c.status === 'review') { cx.strokeStyle = '#999'; cx.lineWidth = 1; cx.stroke(); }
+  // 공략 중이면 칼 부딪힘
+  if (c.status === 'doing') { cx.font = '16px sans-serif'; cx.textAlign = 'center'; cx.globalAlpha = 0.6 + 0.4 * Math.sin(t / 150 + x); cx.fillText('⚔', x - 26, y - 4 + Math.sin(t / 120) * 2); cx.globalAlpha = 1; }
+  // 미션
+  if (c.missions.length && Math.floor(t / 450) % 2) { cx.font = '18px sans-serif'; cx.textAlign = 'center'; cx.fillText('❗', x - 6, y - 30); }
+  // 이름과 진행
+  cx.fillStyle = '#2b1d0e'; cx.font = `bold 14px ${FONT}`; cx.textAlign = 'center'; cx.fillText(c.city + '성', x, y + 26);
+  cx.font = `11px ${FONT}`; cx.fillStyle = '#5a3d1a'; cx.fillText(c.num, x, y + 39);
+  if (c.posts.length) {
+    const tk = c.posts.filter(p => p.state === 'taken').length, w = 34;
+    cx.fillStyle = '#0003'; cx.fillRect(x - w / 2, y + 43, w, 4);
+    cx.fillStyle = '#27ae60'; cx.fillRect(x - w / 2, y + 43, w * tk / c.posts.length, 4);
+  }
+}
+function drawWorld(t) {
+  cx.fillStyle = '#d9c79c'; cx.fillRect(0, 0, W, H);
+  // 강 두 줄(장식)
+  cx.strokeStyle = '#8fb3c9'; cx.lineWidth = 10; cx.lineCap = 'round';
+  cx.beginPath(); cx.moveTo(0, 250); cx.bezierCurveTo(300, 180, 700, 330, 1200, 230); cx.stroke();
+  cx.beginPath(); cx.moveTo(0, 520); cx.bezierCurveTo(350, 600, 750, 460, 1200, 560); cx.stroke();
+  cx.textAlign = 'left';
+  if (!CAMP || !CAMP.regions) {
+    cx.fillStyle = '#2b1d0e'; cx.font = `24px ${FONT}`; cx.textAlign = 'center';
+    cx.fillText(CAMP && CAMP.error ? '전장 소식을 읽지 못했습니다: ' + CAMP.error.slice(0, 60) : '정찰병이 전장을 살피는 중… (10~20초)', W / 2, H / 2);
+    return;
+  }
+  for (const r of CAMP.regions) {
+    cx.fillStyle = r.col + 'dd'; rr(r.x, r.y, r.w, r.h, 16); cx.fill();
+    cx.strokeStyle = '#6b4a1f66'; cx.lineWidth = 2; cx.setLineDash([10, 6]); cx.stroke(); cx.setLineDash([]);
+    cx.fillStyle = '#2b1d0e'; cx.font = `bold 20px ${FONT}`; cx.textAlign = 'left'; cx.fillText(r.name, r.x + 12, r.y + 26);
+    cx.font = `13px ${FONT}`; cx.fillStyle = '#5a3d1a';
+    let lab = r.skill + ` · 성 ${r.count}`;
+    while (lab.length > 4 && cx.measureText(lab).width > r.w - 20) lab = lab.slice(0, -2) + '…';
+    cx.fillText(lab, r.x + 12, r.y + 43);
+  }
+  for (const c of CAMP.castles) if (c._x) drawCastle(c, t);
+  // 범례
+  const s = CAMP.summary;
+  cx.fillStyle = 'rgba(43,29,14,.85)'; rr(1112, 70, 82, 230, 6); cx.fill();
+  cx.fillStyle = '#f3e6c4'; cx.font = `13px ${FONT}`; cx.textAlign = 'left';
+  [['⚫ 빈 성', s.open], ['🔴 공략', s.doing], ['⚪ 결재', s.review], ['🟢 함락', s.done_recent], ['❗ 미션', s.missions]].forEach(([k, v], i) => { cx.fillText(k, 1118, 95 + i * 22); cx.fillText(v, 1176, 95 + i * 22); });
+  cx.fillText('정찰:', 1118, 215); cx.font = `11px ${FONT}`; cx.fillText((CAMP.generated || '').slice(11, 16), 1118, 232);
+  cx.fillText('🔭 R 키', 1118, 252); cx.fillText('= 다시 정찰', 1118, 268);
+  // 마우스를 올린 성
+  if (hoverC) {
+    const c = hoverC, text = `${c.city}성 · ${c.num} · ${(ST[c.status] || ST.other).label}`, sub = c.title.slice(0, 44);
+    cx.font = `14px ${FONT}`; const w = Math.max(cx.measureText(text).width, cx.measureText(sub).width) + 20;
+    const bx = Math.min(W - w - 6, c._x + 20), by = c._y - 70;
+    cx.fillStyle = 'rgba(43,29,14,.92)'; rr(bx, by, w, 46, 5); cx.fill();
+    cx.fillStyle = '#f3e6c4'; cx.textAlign = 'left'; cx.fillText(text, bx + 10, by + 19); cx.fillStyle = '#d8c39a'; cx.fillText(sub, bx + 10, by + 37);
+  }
+}
+function castleAt(x, y) {
+  if (!CAMP || !CAMP.castles) return null;
+  let best = null, bd = 30;
+  for (const c of CAMP.castles) { if (!c._x) continue; const d = Math.hypot(c._x - x, c._y + 5 - y); if (d < bd) { bd = d; best = c; } }
+  return best;
+}
+function genericPosts(c) {
+  const b = !!c.branch, st = c.status;
+  return [
+    { name: '성문', icon: '🚪', step: '일을 맡아 출진 (작업 브랜치 생김)', state: b || st === 'review' || st === 'done' ? 'taken' : 'none' },
+    { name: '성벽', icon: '🧱', step: '실제로 고치기 (커밋)' + (b ? ` — ${c.branch.ahead}개` : ''), state: st === 'review' || st === 'done' ? 'taken' : b ? 'attack' : 'none' },
+    { name: '성주', icon: '👑', step: '주공의 결재 (검토하고 합치기)', state: st === 'done' ? 'taken' : st === 'review' || (b && ['PR 올림', '합칠 준비'].includes(c.branch.kind)) ? 'attack' : 'none' },
+  ];
+}
+function missionHTML(m, withCastle) {
+  const c = CAMP.castles.find(k => k.id === m.castle);
+  return `<div class="mis"><h4>${esc(m.icon)} ${esc(m.title)}</h4><div class="body">${esc(m.body)}</div>
+    <div class="ch">${m.choices.map((ch, i) => `<div class="pbtn" data-cmd="${esc(ch.command)}">${esc(ch.label)}${ch.recommend ? '<span class="rec">추천</span>' : ''}</div><div class="note">${esc(ch.note)} · 누르면 Claude Code 에 줄 명령서가 복사됩니다</div>`).join('')}</div>
+    ${withCastle && c ? `<span class="pbtn" data-castle="${esc(c.id)}">🏯 ${esc(c.city)}성 보기</span>` : ''}
+    <details class="raw"><summary>원문 보기</summary><pre>${esc(m.raw)}</pre></details></div>`;
+}
+function bindMissionButtons() {
+  for (const b of $('pbody').querySelectorAll('[data-cmd]')) b.onclick = () => copyCmd(b.dataset.cmd);
+  for (const b of $('pbody').querySelectorAll('[data-castle]')) b.onclick = () => showCastle(CAMP.castles.find(k => k.id === b.dataset.castle));
+}
+function showCastle(c) {
+  if (!c) return;
+  const s = ST[c.status] || ST.other, posts = c.posts.length ? c.posts : genericPosts(c), b = c.branch;
+  const stateLabel = { taken: '✔ 점령', attack: '⚔ 공격 중', none: '◯ 아직' };
+  const cmdOpen = `${c.num} 맡길 작업자 프롬프트 만들어 줘 (${c.city}성: ${c.title.slice(0, 40)})`;
+  openPanel(`${c.city}성 — ${c.num}`,
+    `<div style="font-size:20px">${esc(c.title)} <span class="badge" style="background:${s.col}">${esc(c.status === 'other' ? '대기: ' + c.status_raw : s.label)}</span></div>
+     <div class="muted">${esc(c._region ? c._region.name : '')} · ${esc(c.skill)} · ${esc(c.section || '')}</div>
+     <h3>진지 ${c.posts.length ? '(할 일의 단계 ①②③…)' : '(일의 흐름)'}</h3>
+     <div class="posts">${posts.map(p => `<div class="post ${p.state}"><div class="pi">${p.icon}</div><div class="pn">${esc(p.name)} <span class="muted">${stateLabel[p.state]}</span></div><div>${esc(p.step)}</div></div>`).join('')}</div>
+     ${b ? `<h3>출진 부대</h3><div>${esc(b.worker || b.who || '?')} · 마지막 소식 ${esc(b.when)}${b.age ? ` (${b.age}일 전)` : ''} · 고친 파일 ${b.files}개 · 본진보다 ${b.ahead}걸음 앞섬 / ${b.behind}걸음 뒤처짐 ${b.clean ? '' : '· <b style="color:#c0392b">길이 겹침</b>'}</div><div class="muted">일지: ${esc(b.last || b.log || b.subject || '')}</div>`
+        : c.status === 'open' ? `<h3>출진</h3><div class="pbtn" data-cmd="${esc(cmdOpen)}">이 성을 칠 장수를 보낸다</div><div class="muted">누르면 Claude Code 에 줄 명령서가 복사됩니다</div>` : ''}
+     ${c.missions.length ? '<h3>주공의 판단이 필요한 일</h3>' + c.missions.map(m => missionHTML(m, false)).join('') : ''}
+     <details class="raw"><summary>원문 보기 (TASKS.md 줄)</summary><pre>${esc(c.raw || '(번호 없는 상시 일)')}</pre></details>`);
+  bindMissionButtons();
+}
+setInterval(() => { if (!document.hidden) loadCamp(false); }, 120000);
+
 // ───────── 입력 ─────────
 addEventListener('keydown', e => {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) e.preventDefault();
   if ($('panel').classList.contains('on')) { if (k === 'Escape') closePanel(); return; }
   if (dlg) { dlgKey(k); return; }
+  if (k === 'm') return setView(view === 'world' ? 'camp' : 'world');
+  if (view === 'world') { if (k === 'r') loadCamp(true); return; }
   keys[k] = true;
   if (k === ' ' || k === 'Enter') interact(nearest());
+});
+cv.addEventListener('mousemove', e => {
+  const r = cv.getBoundingClientRect();
+  mouse.x = (e.clientX - r.left) * W / r.width; mouse.y = (e.clientY - r.top) * H / r.height;
+  hoverC = view === 'world' ? castleAt(mouse.x, mouse.y) : null;
+  cv.style.cursor = hoverC ? 'pointer' : '';
 });
 addEventListener('keyup', e => { const k = e.key.length === 1 ? e.key.toLowerCase() : e.key; keys[k] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 cv.addEventListener('click', e => {
   if (dlg || $('panel').classList.contains('on')) return;
   const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  if (view === 'world') { showCastle(castleAt(x, y)); return; }
   let best = null, bd = 32;
   for (const o of [...SEATS, ...PLACES]) { const d = Math.hypot(o.x - x, o.y - y); if (d < bd) { bd = d; best = o; } }
   if (best) { player.x = best.x; player.y = best.y + 40; interact(best); }
 });
 function hud() {
   $('hTicket').textContent = `🎫 모집령 ${state.tickets}`;
-  $('bPetition').textContent = `📨 상소 ${state.petitions.length}`;
-  $('bPetition').style.background = state.petitions.length ? 'rgba(123,36,28,.92)' : '';
+  const pend = state.petitions.length + (CAMP && CAMP.missions ? CAMP.missions.length : 0);
+  $('bPetition').textContent = `📨 상소 ${pend}`;
+  $('bPetition').style.background = pend ? 'rgba(123,36,28,.92)' : '';
   $('hGold').textContent = `💰 군자금 ${state.gold.toLocaleString()}`;
   $('hCount').textContent = `👥 장수 ${Object.keys(state.owned).length} / ${ROSTER.length || 994}`;
   $('hPity').textContent = `보장까지 A ${Math.max(1, 3 - state.sinceA)} · S ${Math.max(1, 27 - state.sinceS)}`;
@@ -665,14 +899,15 @@ $('bReward').onclick = () => { closeDlg(); showReward(); };
 $('bHelp').onclick = () => { closeDlg(); showHelp(); };
 $('bTest').onclick = () => { state.tickets += 10; save(); };
 $('bPetition').onclick = showPetitions;
+$('bWorld').onclick = () => { closeDlg(); closePanel(); setView(view === 'world' ? 'camp' : 'world'); };
 $('bReset').onclick = () => { if (confirm('보유 장수와 진행을 모두 지우고 처음부터 시작할까요?')) { localStorage.removeItem(SAVE_KEY); location.reload(); } };
 
 // ───────── 시작 ─────────
 (async () => {
   load();
   try { await loadRoster(); }
-  catch (e) { say({ name: '오류', text: '장수 명부(generals.json)를 읽지 못했습니다.\n"실행.bat"으로 열었는지, 명부를 만들었는지(scripts\build_roster.py) 확인해 주세요.' }); return; }
-  hud(); tick();
+  catch (e) { say({ name: '오류', text: '장수 명부(generals.json)를 읽지 못했습니다.\n"실행.bat"으로 열었는지, 명부를 만들었는지(scripts\\build_roster.py) 확인해 주세요.' }); return; }
+  hud(); tick(); loadCamp(false);
   requestAnimationFrame(frame);
   if (!state.tut) {
     state.tut = true; save();

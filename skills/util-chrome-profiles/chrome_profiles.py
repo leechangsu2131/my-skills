@@ -39,6 +39,7 @@ import dashboard  # noqa: E402
 import task_board  # noqa: E402
 import item_links  # noqa: E402
 import command_queue  # noqa: E402
+import state_log  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
 
 import win32api  # noqa: E402
@@ -312,9 +313,14 @@ EXTENDED_KEYS = {_VK.VK_INSERT, _VK.VK_DELETE, _VK.VK_HOME, _VK.VK_END, _VK.VK_P
 MAX_WAIT = 10.0
 
 
+_INJECT = {"tick": None, "user_tick": None}   # 매니저가 마지막으로 누른 키 시각 / 그 전 사람의 마지막 입력 시각(ISSUE-063)
+
+
 def _key_event(vk: int, up: bool) -> None:
+    _note_user_input()   # 누르기 전에 사람의 마지막 입력을 적어 둠 — 우리 키가 '사람이 쓰는 중'으로 잡히지 않게
     flags = (win32con.KEYEVENTF_KEYUP if up else 0) | (win32con.KEYEVENTF_EXTENDEDKEY if vk in EXTENDED_KEYS else 0)
     win32api.keybd_event(vk, win32api.MapVirtualKey(vk, 0), flags, 0)
+    _INJECT["tick"] = _now_tick()
 
 
 def press_keys(mods: list[int], vk: int) -> None:
@@ -817,6 +823,45 @@ def tile_windows(hwnds: list[int], slots: int | None = None) -> int:
 RENDER_FLAGS = ["--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows"]
 
 
+def browser_main_info() -> dict[str, dict]:
+    """켜진 Chrome·Edge 본 프로세스: {'Chrome': {'flags': bool, 'since': 'MM-DD HH:MM', 'how': '작업 표시줄'|'창 없이 뒤에서'|''}}.
+    창을 다 닫아도 본 프로세스가 남아 있으면(백그라운드 앱·시작 부스트) 매니저가 붙이는 설정이 안 먹으므로 알려 주려고(ISSUE-064)."""
+    out: dict[str, dict] = {}
+    try:
+        import win32com.client
+        wmi = win32com.client.GetObject("winmgmts:")
+        for browser in BROWSERS:
+            rows = wmi.ExecQuery(f"SELECT CommandLine, CreationDate FROM Win32_Process WHERE Name = '{browser['exe']}'")
+            for row in rows:
+                line = row.CommandLine or ""
+                if "--type=" in line:
+                    continue
+                c = str(row.CreationDate or "")
+                since = f"{c[4:6]}-{c[6:8]} {c[8:10]}:{c[10:12]}" if len(c) >= 12 else ""
+                how = ("작업 표시줄" if "source-shortcut-location=taskbar" in line else
+                       "창 없이 뒤에서" if "no-startup-window" in line else "")
+                out[browser["label"]] = {"flags": "CalculateNativeWinOcclusion" in line, "since": since, "how": how}
+                break
+    except Exception:
+        pass
+    return out
+
+
+def render_note(info: dict[str, dict]) -> str:
+    """'가려진 창도 그리기'가 안 먹은 브라우저 안내. 창을 다 닫아도 본체가 뒤에서 남는 경우를 짚는다(12-04: 창을 다 닫고
+    다시 켰는데도 안내가 그대로 — Chrome 본체가 12-01 17:35 작업 표시줄로 켠 그대로, Edge 는 '창 없이 뒤에서')."""
+    rows = [(name, i) for name, i in info.items() if not i.get("flags")]
+    if not rows:
+        return ""
+    names = "·".join(name for name, _ in rows)
+    since = ", ".join(f"{name} {i['since']}부터" + (f"({i['how']})" if i.get("how") else "") for name, i in rows if i.get("since"))
+    return (f"ⓘ {names} 가 '가려진 창도 그리기' 없이 켜져 있어 다른 창에 가려진 창은 미리보기·글 읽기가 멈춥니다"
+            f"(토큰 소진·답 끝남을 못 봄). 본체가 {since} 계속 떠 있어 창을 다 닫아도 안 바뀝니다 — "
+            "Chrome 은 메뉴 ⋮ → 종료(Ctrl+Shift+Q), Edge 는 메뉴 … → 닫기 로 완전히 끈 뒤 이 매니저에서 여세요(작업 표시줄로 먼저 켜면 또 안 먹음). "
+            "다시 안 그러려면 Chrome 설정 → 시스템 → '…닫혀도 백그라운드 앱 계속 실행' 끄기, Edge 설정 → 시스템 → '시작 부스트' 끄기. "
+            "탭을 되살리려면 먼저 설정 → 시작 시 → '중단한 위치에서 계속하기'.")
+
+
 def browser_render_status() -> dict[str, bool]:
     """지금 켜진 Chrome·Edge 본 프로세스가 RENDER_FLAGS 로 켜졌는지. {'Chrome': True/False} (안 켜진 브라우저는 빠짐)."""
     out: dict[str, bool] = {}
@@ -1254,6 +1299,21 @@ def _bare(url: str) -> str:
     return url.split("://", 1)[-1].rstrip("/")
 
 
+def _addr(text: str) -> str:
+    """주소창 글 비교용: 앞의 'https://' 같은 것 하나만 떼고 끝 '/' 뗌(가운데 '://' 는 그대로 — 덧붙은 주소를 같다고 보지 않게)."""
+    return re.sub(r"^[a-z]+://", "", (text or "").strip(), flags=re.I).rstrip("/")
+
+
+def address_text() -> str | None:
+    """지금 키보드 초점이 있는 글칸(주소창)의 글. 못 읽으면 None(그때는 확인 없이 진행 — 예전과 같음)."""
+    try:
+        auto, _ = _uia()
+        control = auto.GetFocusedControl()
+        return control.GetValuePattern().Value if control else None
+    except Exception:
+        return None
+
+
 def navigate(hwnd: int, url: str, ready=None, timeout: float = 20.0, sent: list | None = None) -> bool:
     """이 창 지금 탭을 url 로(Ctrl+L → 주소창인지 확인 → 붙여넣기 → Enter). ready() 가 참이 될 때까지 기다린다.
     Enter 를 눌렀으면(페이지가 바뀌기 시작했으면) sent 에 True 를 넣는다 — '뒤로' 횟수를 맞추려고.
@@ -1270,11 +1330,22 @@ def navigate(hwnd: int, url: str, ready=None, timeout: float = 20.0, sent: list 
     else:
         return False
     set_clipboard(url)
-    if win32gui.GetForegroundWindow() != hwnd:
+    for _ in range(2):   # 주소창 글을 다 고르고(Ctrl+A) 붙여 넣은 뒤 정말 그 주소만 들어갔는지 본다 — 막 뜬 창은
+        if win32gui.GetForegroundWindow() != hwnd:   # Ctrl+L 의 '모두 고르기'가 풀려 원래 주소 뒤에 덧붙곤 함
+            return False                             # ('claude.ai/projectshttps://claude.ai/project/…', ISSUE-063)
+        press_keys([win32con.VK_CONTROL], ord("A"))
+        time.sleep(0.1)
+        if win32gui.GetForegroundWindow() != hwnd:
+            return False
+        press_ctrl_v()
+        time.sleep(0.25)
+        typed = address_text()
+        if typed is None or _addr(typed) == _addr(url):
+            break
+    else:
+        press_keys([], win32con.VK_ESCAPE)   # 잘못 들어간 글은 지우고 그만(엉뚱한 곳으로 가거나 검색하지 않게)
         return False
-    press_ctrl_v()
-    time.sleep(0.1)
-    if win32gui.GetForegroundWindow() != hwnd:
+    if win32gui.GetForegroundWindow() != hwnd or not focus_in_browser_ui(hwnd):
         return False
     press_keys([], win32con.VK_RETURN)
     if sent is not None:
@@ -1877,7 +1948,7 @@ import threading  # noqa: E402
 import usage_pause  # noqa: E402  같은 폴더: 일시 중지 문구 → 다시 쓸 시각 (pauses.json)
 import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.csv 에 한 줄 (ISSUE-006)
 from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal  # noqa: E402
-from PySide6.QtGui import QBrush, QColor, QCursor, QIcon, QImage, QKeySequence, QPixmap, QShortcut  # noqa: E402
+from PySide6.QtGui import QBrush, QColor, QCursor, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGridLayout,
     QLineEdit, QTableWidget, QTableWidgetItem,
@@ -1958,13 +2029,44 @@ class _LastInput(ctypes.Structure):
     _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
 
 
-def user_idle_seconds() -> float:
-    """마지막 키보드·마우스 입력 뒤 지난 초."""
+def _now_tick() -> int:
+    return ctypes.windll.kernel32.GetTickCount()
+
+
+def _last_input_tick() -> int | None:
     info = _LastInput()
     info.cbSize = ctypes.sizeof(info)
-    if not _user32.GetLastInputInfo(ctypes.byref(info)):
+    return info.dwTime if _user32.GetLastInputInfo(ctypes.byref(info)) else None
+
+
+def _ms_between(a: int, b: int) -> int:
+    """GetTickCount 두 값 사이(b - a, 49일 넘김 고려)."""
+    return (b - a) & 0xFFFFFFFF
+
+
+def _is_ours(tick: int) -> bool:
+    """그 입력이 매니저가 막 누른 키인지(마지막으로 누른 때부터 0.5초 안)."""
+    t = _INJECT["tick"]   # 키 입력 시각은 우리가 적은 때보다 조금 앞서거나(0.2초) 뒤일(0.5초) 수 있음
+    return t is not None and (_ms_between(t, tick) <= 500 or _ms_between(tick, t) <= 200)
+
+
+def _note_user_input() -> None:
+    tick = _last_input_tick()
+    if tick is not None and not _is_ours(tick):
+        _INJECT["user_tick"] = tick
+
+
+def user_idle_seconds() -> float:
+    """사람이 마지막으로 키보드·마우스를 쓴 뒤 지난 초. 매니저가 스스로 누른 키(일괄 입력·주소 넣기)는 빼고 센다 —
+    전에는 우리 키 때문에 '쓰는 중'으로 잡혀 자동 누르기를 건너뛰거나, 반대로 판단이 흐려졌음(ISSUE-063)."""
+    now = _now_tick()
+    tick = _last_input_tick()
+    if tick is None:
         return 0.0
-    return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
+    if not _is_ours(tick):
+        return _ms_between(tick, now) / 1000.0
+    user = _INJECT["user_tick"]
+    return _ms_between(user, now) / 1000.0 if user is not None else 3600.0
 
 
 RESTORE_TITLES = ("페이지를 복원하시겠습니까?", "Restore pages?")   # Chrome·Edge 비정상 종료 뒤 뜨는 작은 창(ISSUE-047)
@@ -3844,6 +3946,9 @@ class Manager(QMainWindow):
         self.pending_continue: dict[str, float] = {}   # 다시 열면 '계속'·'다시 시도'를 누를 프로필 키 → 기한(ISSUE-039·053)
         self.pending_send: set[str] = set()   # 그중 중단됐던 것 — 단추가 없으면 '② 계속' 말까지 보냄
         self.pending_woken: set[str] = set()   # 못 읽어 앞으로 가져와 깨운 계정(ISSUE-056, 한 번만)
+        self.state_log = state_log.StateLog()   # 1분마다 창별 상태, 10분마다 미리보기 모음(ISSUE-064)
+        self._state_log_at = 0.0
+        self._preview_at = 0.0
         self.recent_chats: dict[str, list[dict]] = {}   # 프로필 키 → 대화 목록 위쪽 [{title,url,unread}] (ISSUE-049, 메모리에만)
         self.pending_assign: dict[int, dict] = {}   # 맡기기(ISSUE-048): hwnd → {item, group, title, until, url, renamed, tries}
         self.pause_path = usage_pause.store_path()
@@ -5421,6 +5526,8 @@ class Manager(QMainWindow):
         for owner, bubble in bubbles.items():
             if tried.get(bubble, 0) >= 3 or user_idle_seconds() < TYPING_IDLE:
                 continue
+            if now - self.windows[owner].get("restored_at", float("-inf")) < 60:   # 방금 복구한 창 — 작은 창이 늦게 닫혀도 다시 안 누름
+                continue   # (두 번 누르면 이전 탭이 한 벌 더 되살아나 같은 대화 탭이 둘씩 쌓임 — ISSUE-060)
             tried[bubble] = tried.get(bubble, 0) + 1
             try:
                 ok = click_restore(bubble)
@@ -5428,6 +5535,8 @@ class Manager(QMainWindow):
                 ok = False
                 diag_log.record_event("restore_click", component="restore", result="failed", error_type=type(exc).__name__)
             if ok:
+                tried[bubble] = 3
+                automation_log("페이지 복원 작은 창 → 복구", [self.label(owner)])
                 self.windows[owner]["restored_at"] = now
                 self.notify(f"↺ {self.label(owner)}", "Chrome 이 제대로 종료되지 않아 '복구'를 눌러 이전 탭을 되살렸습니다.")
                 self.statusBar().showMessage(f"{self.label(owner)}: 페이지 복구를 눌렀습니다", 10000)
@@ -5474,11 +5583,7 @@ class Manager(QMainWindow):
         """대기열 (프로필 키, 주소, 새 창?) 을 0.4초 간격으로 하나씩 띄운다(한꺼번에 띄우면 버벅임).
         새 창이 아니면 그 프로필의 마지막 창에 새 탭으로 열린다(창이 없으면 새 창)."""
         if not self.launch_queue:
-            if self.project_start_keys:
-                keys, self.project_start_keys = self.project_start_keys, None
-                opts = dict(self.project_start_opts)
-                delay = opts.pop("delay", 12000)
-                QTimer.singleShot(delay, lambda ks=keys, o=opts: self.finish_project_start_mode(ks, **o))
+            self.schedule_project_start()
             return
         key, url, new_window = self.launch_queue.pop(0)
         info = self.profile_info[key]
@@ -5495,6 +5600,15 @@ class Manager(QMainWindow):
         QTimer.singleShot(5000, lambda: self.update_render_hint(force=True))   # 새로 켜졌으면 안내를 다시 본다
         if self.launch_queue:
             QTimer.singleShot(400, self.launch_next)
+        else:   # 마지막 창을 띄웠으면 '열고 최근 대화로'·프로젝트 시작 마무리를 예약(전에는 다음 열기 때까지 안 돼
+            self.schedule_project_start()   # '앞선 창이 준비 중'으로 막힘 — 교사 보고 2026-12-04, ISSUE-060)
+
+    def schedule_project_start(self) -> None:
+        if self.project_start_keys:
+            keys, self.project_start_keys = self.project_start_keys, None
+            opts = dict(self.project_start_opts)
+            delay = opts.pop("delay", 12000)
+            QTimer.singleShot(delay, lambda ks=keys, o=opts: self.finish_project_start_mode(ks, **o))
 
     # ───── 미리보기 / 감시 / 알림 ─────
     def label(self, hwnd: int) -> str:
@@ -5597,12 +5711,12 @@ class Manager(QMainWindow):
         if not self.render_box.isChecked():
             self.render_hint.hide()
             return
-        missing = [name for name, ok in browser_render_status().items() if not ok]
+        info = browser_main_info()
+        self.browser_info = info
+        missing = [name for name, i in info.items() if not i["flags"]]
         self.render_missing = missing   # 현황판 맨 위 안내(ISSUE-058)
         if missing:
-            self.render_hint.setText(
-                f"ⓘ 지금 켜진 {'·'.join(missing)} 는 '가려진 창도 그리기'가 꺼진 채로 켜져 있어, 다른 프로그램에 가려진 창은 미리보기가 멈춥니다. "
-                f"{'·'.join(missing)} 창을 모두 닫았다가 이 매니저로 다시 열면 적용됩니다.")
+            self.render_hint.setText(render_note(info))
             self.render_hint.show()
         else:
             self.render_hint.hide()
@@ -5643,6 +5757,7 @@ class Manager(QMainWindow):
                 automation_log("소진으로 연 창 이어서 못 함", [f"{self.work_label(key)} — 기한 지남(창이 안 뜨거나 대화를 못 읽음)"])
                 self.notify(f"▶ {self.work_label(key)}", "다시 연 창이 안 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
         self.check_restore_bubbles(now)
+        self.log_state(now)
         if self.dashboard and self.dashboard.running:
             self.handle_dashboard_actions()
             if now - self._dashboard_at >= 2:
@@ -5982,9 +6097,17 @@ class Manager(QMainWindow):
 
     @staticmethod
     def pump(dialog: QProgressDialog, value: int | None = None) -> bool:
-        """화면을 살려 두고(응답 없음 방지) '멈추기'를 눌렀는지 본다. 계속해도 되면 True."""
+        """화면을 살려 두고(응답 없음 방지) '멈추기'를 눌렀는지 본다. 계속해도 되면 True.
+        value 가 있으면(다음 창으로 넘어가기 전) 사람이 키보드·마우스를 쓰는 중이면 손 뗄 때까지(TYPING_IDLE 초) 기다린다 —
+        치는 중에 창을 넘기지 않게(교사 요청 2026-12-04, ISSUE-063). 기다리는 동안에도 '멈추기'로 그만둘 수 있다."""
         if value is not None:
             dialog.setValue(value)
+            label = dialog.labelText()
+            while user_idle_seconds() < TYPING_IDLE and not dialog.wasCanceled():
+                dialog.setLabelText("키보드·마우스를 쓰는 중이라 기다립니다 — 손을 떼면 이어서 합니다 (그만두려면 '멈추기')")
+                QApplication.processEvents()
+                time.sleep(0.2)
+            dialog.setLabelText(label)
         QApplication.processEvents()
         return not dialog.wasCanceled()
 
@@ -6230,6 +6353,7 @@ class Manager(QMainWindow):
                 self.set_worker_name(st["key"], found_name)
             if self.reply_box.isChecked():
                 self.update_reply(hwnd, result.get("chat"), has_text=bool((text or "").strip()))
+                self.check_stalled_wake(hwnd)
             key = st["key"]
             if st["folder"] and ((result.get("chat") or {}).get("messages")):
                 self.drop_stale_close_record(key)
@@ -6282,6 +6406,52 @@ class Manager(QMainWindow):
                 st["text_seen"] = now_seen
 
     # ───── 답글 모으기 ─────
+    def check_stalled_wake(self, hwnd: int) -> None:
+        """'답하는 중'인데 화면이 STALL_MIN 분 넘게 그대로면 손 안 쓸 때 그 창을 잠깐 앞으로 가져와 다시 읽는다 — 가려진
+        창은 답이 끝나도 화면이 안 바뀌다가 보이면 그려짐(교사 보고 2026-12-04, ISSUE-061). 창마다 15분에 한 번.
+        보여도 그대로면 ⏸ 칸 '먹통'으로 남는다(ISSUE-055)."""
+        st = self.windows.get(hwnd) or {}
+        reply = self.replies.get(hwnd) or {}
+        if (reply.get("status") != "답하는 중" or not st.get("chat_url")
+                or time.time() - st.get("stall_wake_at", 0) < 15 * 60):
+            return
+        still = chat_still_minutes(reply.get("chat"), int((time.time() - reply.get("still_since", time.time())) // 60))
+        if still < STALL_MIN:
+            return
+        st["stall_wake_at"] = time.time()
+        self.when_idle(hwnd, lambda h=hwnd, m=still: self.wake_stalled(h, m))
+
+    def wake_stalled(self, hwnd: int, still_min: int) -> None:
+        """잠깐 앞으로 가져와 보이게 해서 다시 읽는다 — 가려진 창은 Chrome 이 화면을 안 고쳐 끝난 답도 '응답 중'으로
+        남아 있다가 보이면 그려짐(교사 확인 2026-12-04: "새로고침이 아니라 내가 화면을 보면 나온다"). 새로고침은 안 함 —
+        보여도 '답하는 중'이면 정말 도는 중이므로 그대로(오래되면 ⏸ '먹통', ISSUE-055)."""
+        label = self.label(hwnd)
+        if "claude.ai/chat/" not in (page_url(hwnd) or ""):   # 그사이 다른 탭·페이지로 바뀜
+            return
+        previous = win32gui.GetForegroundWindow()
+        how = ""
+        try:
+            before = (self.replies.get(hwnd) or {}).get("sig")
+            if activate(hwnd):
+                for _ in range(8):   # 보이고 나서 그려지기까지 최대 4초
+                    time.sleep(0.5)
+                    QApplication.processEvents()
+                    chat = read_messages(hwnd)
+                    if chat is not None and not chat["streaming"]:
+                        break
+                if chat is not None:
+                    self.update_reply(hwnd, chat)
+                    if not chat["streaming"] or (self.replies.get(hwnd) or {}).get("sig") != before:
+                        how = "앞으로 가져와 다시 읽음"
+            if not how:
+                how = "보여도 그대로 — 정말 도는 중"
+        except Exception as exc:
+            how = f"오류 {type(exc).__name__}"
+        finally:
+            keep_foreground(previous)
+        automation_log("오래 '답하는 중' → 앞으로 가져와 다시 읽기", [f"{label} — {still_min}분째 그대로 · {how}"])
+        self.dashboard_note(hwnd, f"👁 {label}: {still_min}분째 '답하는 중' 그대로 → {how}")
+
     def update_reply(self, hwnd: int, chat: dict | None, has_text: bool = True):
         prev = self.replies.get(hwnd)
         if chat is None:
@@ -6793,9 +6963,50 @@ class Manager(QMainWindow):
         missing = getattr(self, "render_missing", []) if self.render_box.isChecked() else []
         return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log),
                 "spent": len(spent),
-                "render_note": (f"ⓘ 지금 {'·'.join(missing)} 는 '가려진 창도 그리기' 없이 켜져 있어, 다른 창에 가려진 Claude 창은 "
-                                f"글을 못 읽습니다(토큰 소진·답 끝남을 못 봄). {'·'.join(missing)} 창을 모두 닫고 매니저에서 다시 열면 됩니다."
-                                if missing else "")}
+                "render_note": render_note(getattr(self, "browser_info", {})) if missing else ""}
+
+    def log_state(self, now: float) -> None:
+        """상태 기록(ISSUE-064): 1분마다 창별 상태(바뀐 것만, 10분마다 전부), 10분마다 미리보기 모음 그림. 실패해도 매니저는 그대로."""
+        if now - self._state_log_at < 60:
+            return
+        self._state_log_at = now
+        try:
+            extra = {h: {"min": bool(win32gui.IsIconic(h)), "front": is_foreground_window(h)} for h in self.windows}
+            top = {"idle": int(min(user_idle_seconds(), 99999)),
+                   "browsers": {n: ("그리기 켬" if i["flags"] else f"그리기 꺼짐 · {i['since']} {i['how']}".strip())
+                                for n, i in getattr(self, "browser_info", {}).items()}}
+            self.state_log.write(state_log.rows_from_state(self.dashboard_state(), extra), top, now)
+            if now - self._preview_at >= 600:
+                self._preview_at = now
+                self.save_preview_grid()
+        except Exception as exc:
+            diag_log.record_event("state_log_error", component="state_log", error_type=type(exc).__name__)
+
+    def save_preview_grid(self) -> None:
+        """지금 미리보기들을 한 장(JPEG)으로 — 창 이름·상태 글과 함께. 24시간 지난 것은 StateLog.prune 이 지움."""
+        items = [(h, st) for h, st in self.windows.items() if st.get("folder") and not st["item"].isHidden()]
+        if not items:
+            return
+        tw, th, lh, cols = 320, 180, 34, 5
+        rows = (len(items) + cols - 1) // cols
+        canvas = QImage(cols * tw, rows * (th + lh), QImage.Format.Format_RGB32)
+        canvas.fill(QColor("#202020"))
+        painter = QPainter(canvas)
+        try:
+            painter.setPen(QColor("#e0e0e0"))
+            for i, (h, st) in enumerate(sorted(items, key=lambda x: self.sort_key(x[0]))):
+                x, y = (i % cols) * tw, (i // cols) * (th + lh)
+                pix = st["item"].icon().pixmap(tw, th)
+                if not pix.isNull():
+                    painter.drawPixmap(x + (tw - pix.width()) // 2, y, pix)
+                status = (self.replies.get(h) or {}).get("status", "")
+                text = self.label(h)[:30] + "\n" + f"{(win_title(h) or '')[:34]} {status}"
+                painter.drawText(QRect(x + 4, y + th, tw - 8, lh), int(Qt.AlignmentFlag.AlignLeft), text)
+        finally:
+            painter.end()
+        d = self.state_log.dir() / "previews"
+        d.mkdir(parents=True, exist_ok=True)
+        canvas.save(str(d / f"{datetime.now():%Y%m%d-%H%M}.jpg"), "JPG", 60)
 
     def dashboard_chats(self) -> dict[int, dict]:
         """현황판에서 카드를 펼칠 때 보여 줄 창별 최근 대화(20초 읽기로 이미 읽어 둔 것, 메모리에만)."""

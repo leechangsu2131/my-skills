@@ -1,0 +1,30 @@
+"""이 폴더 시험 공통.
+- Qt 를 화면 없는 모드(offscreen)로 — 시험용 매니저의 알림('계정1 — 06:05 이 됐습니다'·'계정1 · 끝남')·팝업·트레이가
+  교사 화면에 뜨지 않게(2026-12-04 교사: "알림이 계정1, 계정2 이렇게 떠서 뭘 말하는지 모르겠다", ISSUE-062).
+  QApplication 을 만들기 전에 정해야 해서 이 파일을 읽을 때 바로 정한다.
+- 시험이 실제 데이터 폴더의 automation.log 에 쓰지 않게 한다(ISSUE-057·060).
+"""
+import os
+
+import pytest
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
+
+@pytest.fixture(autouse=True)
+def _no_real_automation_log(monkeypatch, tmp_path):
+    import state_log
+    monkeypatch.setattr(state_log, "state_dir", lambda: tmp_path / "state")   # 상태 기록도 시험 폴더에(ISSUE-064)
+    try:
+        import chrome_profiles as cp
+    except Exception:   # PySide6·pywin32 가 없는 환경 — 그 시험들은 어차피 건너뜀
+        return
+    monkeypatch.setattr(cp, "automation_log", lambda *a, **kw: None)
+    monkeypatch.setattr(cp, "browser_main_info", lambda: {})   # 시험마다 실제 브라우저 프로세스를 조회하지 않게
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    """시험 파일마다 따로 두지 않아도 쓰는 QApplication(파일 안에 같은 이름이 있으면 그쪽이 먼저)."""
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])

@@ -66,3 +66,18 @@ def test_start_mode_uses_restored_claude_tab_or_reopens(monkeypatch):
     cp.Manager.finish_project_start_mode(m, ["A", "B"], attempt=25, need="claude.ai", title="t")
     assert entered == [[1]]                    # A: 되살아난 Claude 탭으로 바꿔 들어감
     assert len(launched) == 1 and shown        # 다시 열기는 한 번만, 끝내 안 된 B 는 알림
+
+
+def test_restore_clicked_once_even_if_bubble_lingers(monkeypatch):
+    """복구를 누른 뒤 작은 창이 늦게 닫혀도 다시 안 누름 — 두 번 누르면 이전 탭이 한 벌 더 되살아나
+    같은 대화 탭이 둘씩 쌓임(12-04 은정·1427, ISSUE-060). 누른 것은 automation.log 에 남김."""
+    clicked, logs = [], []
+    monkeypatch.setattr(cp, "restore_bubbles", lambda: {10: 100})
+    monkeypatch.setattr(cp, "click_restore", lambda b: clicked.append(b) or True)
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 10)
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
+    m = fake_mgr()
+    m.windows = {10: {"folder": "Profile 8"}}
+    for t in range(0, 30, 3):
+        cp.Manager.check_restore_bubbles(m, 1000.0 + t)
+    assert clicked == [100] and logs == [("페이지 복원 작은 창 → 복구", ["창10"])]

@@ -162,6 +162,7 @@ mock = """
   var DAYMS = 86400000;
   function isoOff(n) { var d = new Date(Date.now() + n * DAYMS); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
   DB.pins = {}; (DB.people || []).forEach(function (n) { DB.pins[n] = '1111'; });
+  try { if (!localStorage.getItem('fname') && DB.people[0]) localStorage.setItem('fname', DB.people[0]); } catch (e) {}
   DB.loans = [];
   (function () {
     var ls = DB.items.filter(function (i) { return i[4] === '양호' && (!DB.lendable.length || DB.lendable.indexOf(i[5]) >= 0); });
@@ -234,6 +235,20 @@ mock = """
         var pm = pinProblem(who, pin); if (pm) return { ok: false, msg: pm }; var u = DB.usage[row - 2];
         if (!u || u[3] !== who) return { ok: false, msg: '내 신청이 아니에요.' }; if (u[0] < isoOff(0)) return { ok: false, msg: '지난 신청은 취소할 수 없어요.' };
         u[5] = '취소'; return { ok: true }; }); },
+      dueSoon: function (code, who) { later(function () {
+        var t = isoOff(0), tm = isoOff(1);
+        return { today: t, loans: DB.loans.filter(function (l) { return l.who === who && l.status === '승인' && l.due <= tm; }).map(function (l) { return { id: l.id, name: l.name, qty: l.qty, due: l.due, overdue: l.due < t, isToday: l.due === t }; }) }; }); },
+      adminStats: function (code) { later(function () {
+        if (String(code) !== '0000') throw new Error('관리자 코드가 올바르지 않습니다.');
+        var t = isoOff(0), since = isoOff(-30), ls = DB.loans.filter(function (l) { return l.status !== '취소' && l.status !== '반려'; }), rc = ls.filter(function (l) { return l.start >= since; });
+        var top = function (arr, key) { var mm = {}; arr.forEach(function (l) { mm[l[key]] = (mm[l[key]] || 0) + 1; }); return Object.keys(mm).map(function (k) { return { name: k, n: mm[k] }; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 5); };
+        var months = [], now = new Date();
+        for (var i = 5; i >= 0; i--) { var d0 = new Date(now.getFullYear(), now.getMonth() - i, 1), key = d0.getFullYear() + '-' + pad(d0.getMonth() + 1); months.push({ m: key, n: ls.filter(function (l) { return l.start.slice(0, 7) === key; }).length + (i === 3 ? 4 : (i === 2 ? 7 : (i === 1 ? 5 : 0))) }); }
+        var days = 0; ls.forEach(function (l) { days += Math.max(1, Math.round((new Date(l.due) - new Date(l.start)) / DAYMS) + 1); });
+        var sc = {}, sp = { total: 0, pending: 0, rejected: 0, cancelled: 0 };
+        DB.usage.forEach(function (u) { if (u[0] < since || u[0] > t) return; if (u[5] === '반려') { sp.rejected++; return; } if (u[5] === '취소') { sp.cancelled++; return; } sp.total++; if (u[5] === '승인대기') sp.pending++; sc[u[2]] = (sc[u[2]] || 0) + 1; });
+        return { ok: true, loans30: rc.length, qty30: rc.reduce(function (a, l) { return a + l.qty; }, 0), overdueNow: ls.filter(function (l) { return l.status === '승인' && l.due < t; }).length, avgDays: ls.length ? Math.round(days / ls.length * 10) / 10 : 0,
+          topItems: top(rc, 'name'), topWho: top(rc, 'who'), months: months, spaces: { total: sp.total, pending: sp.pending, rejected: sp.rejected, cancelled: sp.cancelled, top: Object.keys(sc).map(function (k) { return { name: k, n: sc[k] }; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 5) } }; }); },
       adminSummary: function (code) { later(function () {
         if (String(code) !== '0000') throw new Error('관리자 코드가 올바르지 않습니다.'); var t = isoOff(0), pend = [];
         DB.usage.forEach(function (u, i) { if (u[5] === '승인대기') pend.push({ row: i + 2, date: u[0], period: u[1], space: u[2], who: u[3], purpose: u[4] }); });

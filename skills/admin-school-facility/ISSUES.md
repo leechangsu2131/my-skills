@@ -5,6 +5,14 @@
 
 ## 🔵 진행 중
 
+### ISSUE-002: 반납 알림 · 대여 통계 추가 (2026-11-28)
+- **상태**: 🔵 진행 중 — 코드·가짜 시트 시험 완료, 실제 배포·메일 트리거 확인 남음
+- **하고 싶은 것**: 대여 기능에 ① 반납 예정일 전날 알림 ② 관리자용 대여 통계를 붙인다(claude.ai 세션 요청 "그것도 좋네").
+- **한 일**: `Code.gs`에 `dueSoon`(웹앱 배너), `sendDueReminders`(설정 L열 이메일 + 매일 트리거), `adminStats`; `Index.html`에 알림 배너·관리자 '📊 통계'; `build_sheet.py`에 설정 L열 이메일·`대여통계` 시트; `make_preview.py` 모의 서버. 시험 test_server 65·test_chatbot 68·test_router 36 통과, `대여통계` 수식은 샘플 대여 기록으로 확인.
+- **남은 일**: 실제 Apps Script에서 배너·통계 화면 확인, `sendDueReminders` 트리거를 사용자가 직접 걸고 메일 1통 시험 발송(발송은 사용자 확인 후), 카톡 챗봇에도 '반납 알림' 말머리가 필요한지 결정.
+- **주의**: 이메일은 개인정보라 시트에만 둔다(설정 JSON·저장소 금지). 반납 알림 배너는 PIN 없이 이름만으로 조회한다는 점을 사용자에게 알렸다.
+- **관련 파일**: `assets/apps_script/Code.gs`, `assets/apps_script/Index.html`, `scripts/build_sheet.py`, `scripts/make_preview.py`, `scripts/test_server.js`
+
 ### ISSUE-001: 카카오톡 챗봇으로 기물 대여·반납·공간 예약 (2026-11-20)
 - **상태**: 🔵 진행 중 — 코드·가짜 시트 시험 완료, 실제 설치·카카오 연결 확인 남음
 - **하고 싶은 것**: school-todo-kakao 챗봇에서 `대여 빔프로젝터`, `반납 빔프로젝터`, `내 대여`, `강당 내일 3교시` 같은 말로 이 스킬의 시트(기물대장·대여·사용신청)를 다룬다.

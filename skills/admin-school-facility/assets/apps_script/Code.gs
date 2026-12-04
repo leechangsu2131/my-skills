@@ -635,3 +635,71 @@ function adminResetPin(code, who) {
   if (!rec) return { ok: false, msg: '그 이름의 PIN 기록이 없어요.' };
   pinSheet_(ss).getRange(rec.row, 1, 1, 4).clearContent(); return { ok: true };
 }
+
+// ===================== 반납 알림 · 대여 통계 =====================
+// 반납 알림: ① 웹앱을 열면 내 이름 기준으로 '내일까지 반납'(또는 연체) 배너를 보여 준다(dueSoon).
+//           ② (선택) 설정 시트 L열에 교직원 이메일을 적어 두고 Apps Script 트리거에 sendDueReminders 를 매일 아침으로 걸면 메일로도 알려 준다.
+
+function dueSoon(code, who) {
+  auth_(code);
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), tz = ss.getSpreadsheetTimeZone(), n = norm_(who);
+  var today = dayStr_(new Date(), tz), tomorrow = dayStr_(new Date(new Date().getTime() + 86400000), tz);
+  if (!n) return { today: today, loans: [] };
+  return { today: today, loans: loanRows_(ss, tz).filter(function (l) { return norm_(l.who) === n && l.status === '승인' && l.due <= tomorrow; })
+    .map(function (l) { return { id: l.id, name: l.name, qty: l.qty, due: l.due, overdue: l.due < today, isToday: l.due === today }; }) };
+}
+
+// 설정 시트: H열 = 이름, L열 = 이메일(같은 줄)
+function emailOf_(ss, who) {
+  var sh = ss.getSheetByName('설정'); if (!sh || sh.getLastRow() < 2) return '';
+  var rows = sh.getRange(2, 8, Math.min(sh.getLastRow() - 1, 200), 5).getValues(), n = norm_(who);
+  for (var i = 0; i < rows.length; i++) if (norm_(rows[i][0]) === n) return String(rows[i][4] || '').trim();
+  return '';
+}
+
+// 트리거용: 내일까지 반납해야 하거나 기한이 지난 대여를 사람별로 묶어 메일 한 통씩 보낸다. 이메일이 없는 사람은 건너뛴다.
+function sendDueReminders() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), tz = ss.getSpreadsheetTimeZone();
+  var today = dayStr_(new Date(), tz), tomorrow = dayStr_(new Date(new Date().getTime() + 86400000), tz), by = {}, sent = 0;
+  loanRows_(ss, tz).forEach(function (l) { if (l.status === '승인' && l.due <= tomorrow) (by[l.who] = by[l.who] || []).push(l); });
+  Object.keys(by).forEach(function (w) {
+    var to = emailOf_(ss, w); if (!to) return;
+    var lines = by[w].map(function (l) { return '- ' + l.name + ' ×' + l.qty + ' (반납 예정 ' + l.due + (l.due < today ? ' · 기한이 지났어요' : (l.due === today ? ' · 오늘' : ' · 내일')) + ')'; });
+    MailApp.sendEmail(to, '[기물 반납 알림] 반납할 물건이 있어요', w + ' 선생님,\n\n반납해야 할 물건이 있어요.\n' + lines.join('\n') + '\n\n웹앱의 "내 신청"에서 반납 처리를 해 주세요.');
+    sent++;
+  });
+  return sent;
+}
+
+// 관리자 통계: 최근 30일 대여·공간 신청, 월별 추이(6개월), 많이 빌린 물품·교사 TOP5
+function adminStats(code) {
+  adminAuth_(code);
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), tz = ss.getSpreadsheetTimeZone();
+  var now = new Date(), today = dayStr_(now, tz), since = dayStr_(new Date(now.getTime() - 30 * 86400000), tz);
+  var loans = loanRows_(ss, tz).filter(function (l) { return l.status !== '취소' && l.status !== '반려'; });
+  var recent = loans.filter(function (l) { return l.start >= since; });
+  var top = function (arr, key) {
+    var m = {}; arr.forEach(function (l) { m[l[key]] = (m[l[key]] || 0) + 1; });
+    return Object.keys(m).map(function (k) { return { name: k, n: m[k] }; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 5);
+  };
+  var months = [], y = Number(today.slice(0, 4)), mo = Number(today.slice(5, 7));
+  for (var i = 5; i >= 0; i--) {
+    var yy = y, mm = mo - i; while (mm < 1) { mm += 12; yy--; }
+    var key = yy + '-' + ('0' + mm).slice(-2);
+    months.push({ m: key, n: loans.filter(function (l) { return l.start.slice(0, 7) === key; }).length });
+  }
+  var days = 0; loans.forEach(function (l) { days += Math.max(1, daysBetween_(l.start, l.due) + 1); });
+  var sp = { total: 0, pending: 0, rejected: 0, cancelled: 0 }, spaceCount = {};
+  var sh = ss.getSheetByName('사용신청');
+  if (sh && sh.getLastRow() >= 2) rows_(sh, 11, 500).forEach(function (r) {
+    if (!(r[1] instanceof Date)) return;
+    var d = dayStr_(r[1], tz); if (d < since || d > today) return;
+    if (r[10] === '반려') { sp.rejected++; return; } if (r[10] === '취소') { sp.cancelled++; return; }
+    sp.total++; if (r[10] === '승인대기') sp.pending++; spaceCount[String(r[4])] = (spaceCount[String(r[4])] || 0) + 1;
+  });
+  return { ok: true, loans30: recent.length, qty30: recent.reduce(function (t, l) { return t + l.qty; }, 0),
+    overdueNow: loans.filter(function (l) { return l.status === '승인' && l.due < today; }).length,
+    avgDays: loans.length ? Math.round(days / loans.length * 10) / 10 : 0,
+    topItems: top(recent, 'name'), topWho: top(recent, 'who'), months: months,
+    spaces: { total: sp.total, pending: sp.pending, rejected: sp.rejected, cancelled: sp.cancelled, top: Object.keys(spaceCount).map(function (k) { return { name: k, n: spaceCount[k] }; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 5) } };
+}

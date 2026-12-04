@@ -59,13 +59,21 @@ def norm_level(s: str) -> str:
 
 # ─────────────────────────── CDP ───────────────────────────
 class Tab:
-    def __init__(self, target: dict):
+    def __init__(self, target: dict, probe: float | None = None):
+        """probe 초 안에 답이 없으면 TimeoutError — 다른 세션 탭이 알림창(alert)에 막혀 있으면 CDP 가 답하지 않는다(2026-12-04)."""
         import websocket  # websocket-client
         self.id = target["id"]
         self.title = target.get("title", "")
-        self.ws = websocket.create_connection(target["webSocketDebuggerUrl"], timeout=120, suppress_origin=True)
+        self.ws = websocket.create_connection(target["webSocketDebuggerUrl"], timeout=probe or 120, suppress_origin=True)
         self.n = 0
-        self.cmd("Emulation.setFocusEmulationEnabled", {"enabled": True})  # 창이 가려져도 나이스가 그리도록
+        try:
+            self.cmd("Emulation.setFocusEmulationEnabled", {"enabled": True})  # 창이 가려져도 나이스가 그리도록
+            if probe:
+                self.cmd("Runtime.evaluate", {"expression": "1", "returnByValue": True})
+        except Exception:
+            self.close()
+            raise
+        self.ws.settimeout(120)
 
     def cmd(self, method, params=None):
         self.n += 1
@@ -162,9 +170,12 @@ def open_own_tab() -> Tab:
         portal = next((t for t in targets() if t.get("type") == "page" and "eduptl.kr" in t.get("url", "")), None)
         url = None
         if portal:
-            p = Tab(portal)
-            url = p.js("return (document.querySelector('a.menuBtn[id*=\"gbe.neis.go.kr/cmc_fcm\"]')||{}).id||null;")
-            p.close()
+            try:
+                p = Tab(portal, probe=8)
+                url = p.js("return (document.querySelector('a.menuBtn[id*=\"gbe.neis.go.kr/cmc_fcm\"]')||{}).id||null;")
+                p.close()
+            except Exception:
+                log("[tab] 업무포털 탭이 응답하지 않음(알림창 등) — 건드리지 않고 다른 길로")
         if not url:
             # 업무포털이 첫 화면이 아니면 링크가 없다(2026-12-03) — 이미 로그인된 나이스 탭의 주소로 '새 탭'을 연다.
             # 그 탭은 다른 세션 것일 수 있으므로 주소만 빌리고 조작하지 않는다.
@@ -218,7 +229,11 @@ def attach(kind: str) -> Tab:
     if pinned:
         pages = [t for t in pages if t["id"] == pinned]
     for t in pages:
-        tab = Tab(t)
+        try:
+            tab = Tab(t, probe=8)
+        except Exception:
+            log(f"[tab] {t['id'][:8]} 응답 없음(알림창에 막힌 다른 세션 탭일 수 있음) — 건너뜀")
+            continue
         if app in running_apps(tab):
             return tab
         tab.close()
@@ -242,10 +257,11 @@ def search_conditions(tab: Tab, kind: str) -> dict:
       return out;""") or {}
 
 
-def save(tab: Tab, kind: str, button="btnSave", wait=25) -> list[str]:
-    """저장 단추 → 확인창 '확인' → 완료 알림 '확인'. 데이터셋이 '고침 없음'이 되면 끝. 받은 메시지 목록을 돌려준다."""
-    app = json.dumps(SCREENS[kind]["app"])
-    ds = json.dumps(SCREENS[kind]["ds"])
+def save(tab: Tab, kind: str, button="btnSave", wait=25, app_id=None, ds_id=None) -> list[str]:
+    """저장 단추 → 확인창 '확인' → 완료 알림 '확인'. 데이터셋이 '고침 없음'이 되면 끝. 받은 메시지 목록을 돌려준다.
+    SCREENS 에 없는 화면(교과학습발달상황 등)은 app_id·ds_id 로."""
+    app = json.dumps(app_id or SCREENS[kind]["app"])
+    ds = json.dumps(ds_id or SCREENS[kind]["ds"])
     tab.js(f"dialogs(true); appOf({app}).lookup({json.dumps(button)}).click(); return 1;")
     msgs, quiet, confirmed, empty_for = [], 0, False, 0
     for _ in range(wait):
@@ -563,6 +579,157 @@ def cmd_text(kind: str, args, term):
         + ("" if all_ok else " — ❌ 일부 저장 확인 실패: 나이스 화면을 확인해 주세요"))
 
 
+# ─────────────────────────── 전입생 이전 학교 학기말종합의견 가져오기 ───────────────────────────
+def set_sem(tab: Tab, kind: str, sem: str):
+    """조회 조건 학기 바꾸기(udcSem 안 콤보). 과목 콤보 값(osuCd)이 학기마다 다르므로 바꾼 뒤 subjects_of 를 다시 읽는다."""
+    tab.js(f"""const i = appOf({json.dumps(SCREENS[kind]['app'])});
+      i.lookup('udcSem').getEmbeddedAppInstance().lookup('cmbUdcAuth').selectItemByValue({json.dumps(sem)}, true); await sleep(2500); return 1;""")
+
+
+def cmd_prev(args, term):
+    """학기말종합의견 화면에서 전입생 이름 칸 클릭 → 팝업 els_scres10_p03(이전학교 성적조회)의 학기말종합의견을 과목마다 가져와 저장.
+    2026-12-04 실측: 팝업 [가져오기]는 (학교 선택형 관리 플래그 mvinShlSlctlHrMngYn 이 비어 있으면) 체크한 줄의 글을
+    '지금 조회한 과목' 칸 뒤에 붙이기만 하고 저장은 본 화면 [저장]. 그래서 과목마다 그 과목 줄 하나만 체크한다.
+    이미 글이 있는 칸은 건너뜀(두 번 붙지 않게). 확인은 다시 [조회]한 서버 값으로."""
+    kind = "comments"
+    app = SCREENS[kind]["app"]
+    tab = attach(kind)
+    ensure_clean(tab, kind)
+    set_sem(tab, kind, args.sem)
+    no = str(args.no)
+    done, skipped, failed = [], [], []
+    for subj in subjects_of(tab, kind):
+        if args.subjects and subj["nm"] not in args.subjects:
+            continue
+        if not switch_subject(tab, kind, subj):
+            failed.append(f"{subj['nm']}(과목 못 바꿈)")
+            continue
+        click_search(tab, kind)
+        st = tab.js(f"""const i = appOf({json.dumps(app)}), d = i.lookup('dsMain');
+          for (let r = 0; r < d.getRowCount(); r++) if (String(d.getValue(r, 'stdntInfo')) === {json.dumps(no)})
+            return {{r, sc: d.getValue(r, 'schorFlctnScCd'), len: String(d.getValue(r, 'gnrlzOpiCn') || '').trim().length,
+                     sbjtCd: i.lookup('dmSearch').getValue('sbjtCd')}};
+          return null;""")
+        if not st:
+            failed.append(f"{subj['nm']}({no}번 줄 없음)")
+            continue
+        if st["len"]:
+            skipped.append(f"{subj['nm']}(이미 {st['len']}자)")
+            continue
+        if st["sc"] not in ("04", "05"):
+            failed.append(f"{subj['nm']}(전입 표시 아님 {st['sc']})")
+            continue
+        # 팝업 열기 — 그리드 cell-click 처리기(이름 칸 cellIndex 2)를 그대로 부른다
+        got = tab.js(f"""const i = appOf({json.dumps(app)}), g = i.lookup('grdMain');
+          g.selectRows([{st['r']}]); await sleep(400);
+          const L = g._eventListenerList['cell-click']; const f = (Array.isArray(L) ? L : [L]).map(x => (x && (x.listener || x.handler || x.callback || x.fn)) || x)[0];
+          f({{control: g, cellIndex: 2, rowIndex: {st['r']}}});
+          let p = null; for (let k = 0; k < 20 && !(p = appOf('edu/sw/els/scr/es/els_scres10_p03')); k++) await sleep(500);
+          if (!p) return {{err: '팝업 안 뜸'}};
+          const o = p.lookup('dsMvinGnrlzOpin'); for (let k = 0; k < 20 && o.getRowCount() === 0; k++) await sleep(500);
+          if (p.lookup('dmSearch').getValue('mvinShlSlctlHrMngYn') === 'Y') {{ p.lookup('btnCancel').click(); return {{err: '서버 저장형 가져오기(플래그 Y) — 이 스크립트는 아직 모름'}}; }}
+          let hit = -1, text = '';
+          for (let k = 0; k < o.getRowCount(); k++) {{
+            const mine = o.getValue(k, 'sbjtCd') === {json.dumps(st['sbjtCd'])} && String(o.getValue(k, 'sem')) === {json.dumps(args.sem)} && String(o.getValue(k, 'ayr')) === i.lookup('dmSearch').getValue('ayr');
+            o.setValue(k, 'chk', mine ? '1' : '0'); if (mine) {{ hit = k; text = String(o.getValue(k, 'gnrlzOpiCn') || ''); }} }}
+          if (hit < 0) {{ p.lookup('btnCancel').click(); return {{err: '이전 학교 자료에 이 과목 없음', n: o.getRowCount()}}; }}
+          p.lookup('btnCall').click(); await sleep(1500); dialogs(true);
+          const d = i.lookup('dsMain'); const v = String(d.getValue({st['r']}, 'gnrlzOpiCn') || '');
+          d.setValue({st['r']}, 'gnrlzOpiCn', v.trim()); g.redraw();  // 가져오기가 붙이는 끝 빈칸 정리
+          return {{text: text.trim(), now: v.trim()}};""")
+        if not got or got.get("err"):
+            failed.append(f"{subj['nm']}({(got or {}).get('err', '실패')})")
+            tab.js("dialogs(true); return 1;")
+            continue
+        if got["now"] != got["text"]:
+            failed.append(f"{subj['nm']}(가져온 글이 다름 — 저장 안 함)")
+            click_search(tab, kind)  # 저장 안 한 고침 버림(우리가 만든 것)
+            continue
+        if not args.apply:
+            log(f"  {subj['nm']}: {no}번 빈칸 ← 이전 학교 글 {len(got['text'])}자 (미리보기 — 저장 안 함)")
+            click_search(tab, kind)
+            done.append(subj["nm"])
+            continue
+        backup(term, f"prev_{subj['nm']}_{no}", {"subject": subj["nm"], "no": no, "before": "", "len": len(got["text"])})
+        msgs = save(tab, kind)
+        click_search(tab, kind)
+        after = tab.js(f"""const d = appOf({json.dumps(app)}).lookup('dsMain');
+          for (let r = 0; r < d.getRowCount(); r++) if (String(d.getValue(r, 'stdntInfo')) === {json.dumps(no)}) return String(d.getValue(r, 'gnrlzOpiCn') || '');
+          return null;""")
+        ok = (after or "").replace("\r\n", "\n").strip() == got["text"]
+        log(f"  {subj['nm']}: {len(got['text'])}자 저장 {'✅' if ok else '❌'} {' / '.join(msgs)[:160]}")
+        (done if ok else failed).append(subj["nm"])
+    set_sem(tab, kind, args.back_sem)  # 화면을 원래 학기로
+    log(f"[{'가져오기' if args.apply else '미리보기'}] {no}번 {args.sem}학기 — 됨 {len(done)} {done}"
+        + (f", 건너뜀 {skipped}" if skipped else "") + (f", 실패 {failed}" if failed else "")
+        + ("" if args.apply else " — 저장하려면 --apply --confirm APPLY_NEIS"))
+
+
+REPORT_APP = "edu/sw/els/scr/es/els_scres20_m00"
+
+
+def report_student(tab: Tab, no: str) -> list[dict]:
+    """교과학습발달상황: [조회] → 학생 목록에서 번호 칸(cellIndex 1) 클릭 처리기 → 그 학생의 학년별 과목 글(dsGnrlzOpinListByYear)."""
+    return tab.js(f"""const i = appOf({json.dumps(REPORT_APP)}); const s = i.lookup('dsStdnt');
+      if (s.getRowCount() === 0) {{ i.lookup('btnSearch').click(); await sleep(3500); dialogs(true); }}
+      let r = -1; for (let k = 0; k < s.getRowCount(); k++) if (String(s.getValue(k, 'stdntCn')) === {json.dumps(no)}) r = k;
+      if (r < 0) return null;
+      const g = i.lookup('grdStdnt'); g.selectRows([r]); await sleep(300);
+      const L = g._eventListenerList['cell-click']; const f = (Array.isArray(L) ? L : [L]).map(x => (x && (x.listener || x.handler || x.callback || x.fn)) || x)[0];
+      f({{control: g, cellIndex: 1, rowIndex: r}}); await sleep(3500); dialogs(true);
+      if (String(i.lookup('dmSearch').getValue('stdntCn')) !== {json.dumps(no)}) return null;
+      return rowsOf(i.lookup('dsGnrlzOpinListByYear'), ['ayr','sem','grd','sbjtCd','sbjtNm','unyCurrRelmSn','gnrlzOpiCn']);""")
+
+
+def cmd_prev_report(args, term):
+    """교과학습발달상황 화면 → 학생 클릭 → [이전학교성적](팝업 els_scres20_p07) → 올해 학년 과목 줄만 체크 → [가져오기] → [저장].
+    2026-12-04 실측: 가져오기는 체크한 과목 글을 같은 과목(sbjtCd·unyCurrRelmSn) 줄 뒤에 붙이기만 함('교과별기록' 탭에서만).
+    빈 줄에만 넣는다. 학기말종합의견을 모두 넣은 뒤 {일괄저장}을 하면 이 화면이 1·2학기 글로 다시 만들어진다."""
+    no = str(args.no)
+    tab = open_own_tab()
+    if REPORT_APP not in running_apps(tab):
+        raise SystemExit("교과학습발달상황 화면이 없습니다 — python neis_grading.py open report")
+    before = report_student(tab, no)
+    if before is None:
+        raise SystemExit(f"{no}번 학생을 찾지 못했습니다")
+    filled = [r["sbjtNm"] for r in before if (r.get("gnrlzOpiCn") or "").strip()]
+    if filled:
+        raise SystemExit(f"{no}번에 이미 글이 있는 과목이 있어 멈춥니다(두 번 붙지 않게): {filled}")
+    got = tab.js(f"""const i = appOf({json.dumps(REPORT_APP)});
+      if (i.lookup('tab1').getSelectedTabItem().id !== 1) i.lookup('tab1').setSelectedTabItem(i.lookup('tab1').getTabItems()[0]);
+      i.lookup('btnBfrScr').click();
+      let p = null; for (let k = 0; k < 20 && !(p = appOf('edu/sw/els/scr/es/els_scres20_p07')); k++) await sleep(500);
+      if (!p) return {{err: '팝업 안 뜸'}};
+      const o = p.lookup('dsMvinGnrlzOpin'); for (let k = 0; k < 20 && o.getRowCount() === 0; k++) await sleep(500);
+      if (p.lookup('dmSearch').getValue('mvinShlSlctlHrMngYn') === 'Y') {{ p.lookup('btnCancel').click(); return {{err: '서버 저장형 가져오기(플래그 Y) — 아직 모름'}}; }}
+      const ayr = i.lookup('dmSearch').getValue('ayr'), g = p.lookup('grdMvinGnrlzOpinByYear'), want = {{}};
+      for (let k = 0; k < o.getRowCount(); k++) {{
+        const mine = String(o.getValue(k, 'ayr')) === String(ayr) && o.getValue(k, 'mvinSbjtCode') !== 'NONE';
+        g.setCheckRowIndex(k, mine); if (mine) want[o.getValue(k, 'sbjtCd')] = String(o.getValue(k, 'gnrlzOpiCn') || ''); }}
+      if (!Object.keys(want).length) {{ p.lookup('btnCancel').click(); return {{err: '올해 이전 학교 자료 없음'}}; }}
+      p.lookup('btnCall').click(); await sleep(1500); const msgs = dialogs(false);
+      const R = i.lookup('dsGnrlzOpinListByYear'), now = {{}};
+      for (let k = 0; k < R.getRowCount(); k++) if (String(R.getValue(k, 'ayr')) === String(ayr)) now[R.getValue(k, 'sbjtCd')] = {{nm: R.getValue(k, 'sbjtNm'), t: String(R.getValue(k, 'gnrlzOpiCn') || '')}};
+      return {{want, now, msgs, still: Boolean(appOf('edu/sw/els/scr/es/els_scres20_p07'))}};""")
+    if not got or got.get("err"):
+        raise SystemExit(f"가져오기 실패: {(got or {}).get('err')} {got}")
+    ok, bad = [], []
+    for cd, text in got["want"].items():
+        n = got["now"].get(cd)
+        (ok if n and n["t"].strip() == text.strip() else bad).append(n["nm"] if n else cd)
+    log(f"  가져온 과목 {len(ok)}개 {ok}" + (f", 안 맞음 {bad}" if bad else "") + (f", 알림 {got['msgs']}" if got["msgs"] else ""))
+    if bad or got.get("still") or not args.apply:
+        report_student(tab, no)  # 저장 안 한 고침 버리기(다시 불러옴)
+        log("[미리보기] 저장 안 함" + (" — 저장하려면 --apply --confirm APPLY_NEIS" if not bad else " — 안 맞는 과목이 있어 멈춤"))
+        return
+    backup(term, f"prev_report_{no}", before)
+    msgs = save(tab, "report", app_id=REPORT_APP, ds_id="dsGnrlzOpinListByYear")
+    after = report_student(tab, no) or []
+    same = {r["sbjtCd"]: (r.get("gnrlzOpiCn") or "").replace("\r\n", "\n").strip() for r in after}
+    good = all(same.get(cd) == t.strip() for cd, t in got["want"].items())
+    log(f"  저장 {'✅' if good else '❌ 확인 필요'} {' / '.join(msgs)[:200]}")
+
+
 def cmd_read(args, term):
     kind = args.kind
     tab = attach(kind)
@@ -605,11 +772,16 @@ def cmd_read(args, term):
 def cmd_status(args, term):
     pages = neis_pages()
     log(f"[나이스 탭] {len(pages)}개")
+    mine = own_tab_id()
     for t in pages:
-        tab = Tab(t)
+        try:
+            tab = Tab(t, probe=8)
+        except Exception:
+            log(f"  탭 {t['id'][:8]} — 응답 없음(알림창에 막혔거나 바쁨, 건드리지 않음)")
+            continue
         ids = running_apps(tab)
         open_ = [k for k, v in SCREENS.items() if v["app"] in ids]
-        log(f"  탭 {t['id'][:8]} — 성적 화면: {', '.join(SCREENS[k]['title'] for k in open_) or '없음'}")
+        log(f"  탭 {t['id'][:8]}{' (전용)' if t['id'] == mine else ''} — 성적 화면: {', '.join(SCREENS[k]['title'] for k in open_) or '없음'}")
         for k in open_:
             log(f"     · {SCREENS[k]['title']} 조회 조건: {search_conditions(tab, k)}")
         tab.close()
@@ -639,6 +811,17 @@ def main():
             p.add_argument("--include-inferred", action="store_true", help="(추정) 칸도 넣기(기본은 건너뜀)")
         p.add_argument("--apply", action="store_true", help="실제로 저장")
         p.add_argument("--confirm", default="")
+    p = sub.add_parser("prev", help="전입생 이전 학교 학기말종합의견 가져오기(학기말종합의견 화면, 빈 칸만)")
+    p.add_argument("--no", required=True, help="학생 번호(반 번호)")
+    p.add_argument("--sem", default="1", help="가져올 학기(기본 1)")
+    p.add_argument("--back-sem", default="2", help="끝나고 화면을 돌려 둘 학기")
+    p.add_argument("--subjects", nargs="*")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--confirm", default="")
+    p = sub.add_parser("prev-report", help="전입생 교과학습발달상황 [이전학교성적] 가져오기(올해 학년, 빈 줄만)")
+    p.add_argument("--no", required=True)
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--confirm", default="")
     args = ap.parse_args()
     if getattr(args, "apply", False) and args.confirm != CONFIRM:
         raise SystemExit(f"실제 저장은 --apply --confirm {CONFIRM} 를 함께 적어야 합니다(교사 확인 뒤).")
@@ -647,7 +830,8 @@ def main():
         import websocket  # noqa: F401
     except ImportError:
         raise SystemExit("먼저: python -m pip install websocket-client")
-    {"status": cmd_status, "open": cmd_open, "items": cmd_items, "read": cmd_read, "levels": cmd_levels}.get(
+    {"status": cmd_status, "open": cmd_open, "items": cmd_items, "read": cmd_read, "levels": cmd_levels, "prev": cmd_prev,
+     "prev-report": cmd_prev_report}.get(
         args.cmd, lambda a, t: cmd_text(a.cmd, a, t))(args, term)
 
 

@@ -13,6 +13,18 @@
 
 ## 🔵 진행 중
 
+### ISSUE-065: 소진으로 닫은 게 훨씬 많은데 '풀린 2개'만 — OneDrive 충돌로 소진 기록이 사라짐 (2026-12-04, 교사 보고)
+- **보고(말 그대로)**: "소진되어서 중지한게 2개보다 훨씬 많을텐데 2개만 그게 가능하네?"
+- **원인(확인)**: 12-04 '일시 중지 일괄 닫기'로 닫은 계정은 12개인데 공유 config.json 의 `closed_states` 에는 4개만 남음. 공유 폴더에 OneDrive 충돌 사본 25개(`config-pc-N.json`, `config-DESKTOP-75CHOPF-N.json`)와 `pauses-pc-4.json` — 두 PC 매니저가 같은 파일에 쓰다 부딪히면 OneDrive 가 **새 내용을 사본으로 빼고 옛 내용을 config.json 에 되돌림**. 3-way 병합은 되돌려진 파일에 없는 키를 '다른 PC 가 지움'으로 받아들여 소진 기록이 지워졌다(06:42 사본에만 1427·171·172 가 남아 있었음). 18:10 일시 중지 기록도 `pauses-pc-4.json` 으로 밀려나고 `pauses.json` 은 빈 채 — 닫을 때 적어 둔 풀리는 시각(closed_states.resume)으로 대기 표시는 맞았음.
+- **복구**: automation.log·06:42 사본으로 8개 계정(166·직장·1427·172·171·174·167·173) 기록을 되살림(백업 `config.json.before-restore-closed-20261204.bak`). 기존 충돌 사본은 `충돌사본-보관-20261204/` 로 옮김(05:09 '열고 이어서'로 이미 연 계정의 옛 기록이 들어 있어 그대로 두면 되살아남).
+- **해결(OneDrive 중심 유지 — 교사 결정: PC 를 번갈아 쓰므로 PC별 파일로 나누지 않음)**:
+  - 소진 기록은 지우지 않고 다시 열면 `opened` 시각을 적는다(`mark_close_record_opened`, `live_close_record`). '열고 이어서'·다른 방법으로 다시 열어 읽음 둘 다.
+  - 병합에서 `closed_states` 만 base 를 보지 않고 ours·disk 를 모아 계정마다 시각(at·opened 중 늦은 것)이 늦은 쪽을 고름(`config_merge.merge_closed_states`). 키가 빠진 쪽은 '모름' — 되돌려진 파일이 와도 켜진 매니저가 다시 채움. `opened` 표시는 14일 뒤 지움.
+  - 5초 점검 때 충돌 사본 목록이 바뀌었으면 사본을 읽어 3일 안의 기록·표시를 합침(`absorb_conflict_copies`, `config_merge.absorb_conflict_closed`). 되살리면 automation.log '충돌 사본에서 소진 기록 되살림'.
+- **남은 일**: 다른 PC(DESKTOP-75CHOPF)도 이 판으로 받아야 함 — 옛 판 매니저는 여전히 기록을 지우고, 새 판은 그걸 다시 채워 넣어 엇갈림. `pauses.json` 충돌은 아직 그대로(열린 창은 20초 읽기로 다시 찾고, 닫은 창은 closed_states.resume 로 버팀). 충돌 자체를 줄이려면 저장 횟수(대화 주소 바뀔 때마다 저장 등)를 줄이는 게 다음 일.
+- **시험**: `test_config_merge.py::test_closed_states_survive_onedrive_revert`·`test_old_opened_marks_dropped_and_old_copies_ignored`, `test_chrome_profiles_ui.py::test_conflict_copy_close_records_absorbed`, 이어서 열기 시험은 '다시 열림 표시'로 바꿈.
+- **관련 파일**: `config_merge.py`, `chrome_profiles.py`(closed_state·mark_close_record_opened·drop_stale_close_record·resume_accounts·absorb_conflict_copies·sync_config_from_disk).
+
 ### ISSUE-064: 상태 기록(말만 해도 기록 보고 파악) · 다 껐다 켜도 '가려진 창도 그리기'가 안 먹음 (2026-12-04, 교사 요청·보고)
 - **요청(말 그대로)**: "매번 내가 너에게 설명해서 캡쳐하고 하기보다 로그를 프로그램 실행에 무리안가게 잘 기록하게 해두어서 미리보기라던지...적어도 12시간이상? ...내가 말만해도 니가 로그나 저장된 것 보고 바로 파악할수 있는 그런 다양한 기록이 있으면 좋지 않을까" / "현재 창을 닫고 다시 띄우라길래 띄웠는데 변화가 없다 미리보기에서 안읽어온다. 그리고 … 다 껐다가 다시켰는데도 저런 게 또 나온다"
 - **원인(확인)**: Chrome 본 프로세스가 **12-01 17:35 작업 표시줄로 켠 그대로** 계속 떠 있음(창을 다 닫아도 '백그라운드 앱 계속 실행'으로 남음), Edge 는 12-04 05:44 `--no-startup-window`(시작 부스트). 그래서 매니저가 새 창에 붙이는 RENDER_FLAGS 가 무시되고, 가려진 창(169·174·은정)은 미리보기·글 읽기가 멈춤.

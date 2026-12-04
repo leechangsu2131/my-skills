@@ -16,6 +16,7 @@ ours 가 base 와 같으면 이 PC 는 그 값을 바꾸지 않았으므로 disk
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 
 UNGROUPED = "미분류"
@@ -102,6 +103,61 @@ def merge_groups(base, ours, disk) -> list[dict]:
     return [{"name": name, "profiles": members[name]} for name in names]
 
 
+# ───────────────────────── 소진으로 닫은 기록: 늦은 쪽이 이긴다 (ISSUE-065) ─────────────────────────
+# OneDrive 는 두 PC(또는 한 PC 의 잦은 저장)가 부딪히면 새 내용을 config-<PC>-N.json 사본으로 빼고 옛 내용을 되돌려 놓는다.
+# 3-way 병합은 그걸 '다른 PC 가 지웠다'로 받아들여 소진 기록이 사라졌다. 그래서 closed_states 는
+# - 지우지 않고 다시 열었을 때 'opened' 시각을 적어 두고(closed_state 는 이걸 '기록 없음'으로 본다)
+# - 합칠 때 base 를 보지 않고 ours·disk·사본을 모두 모아 계정마다 시각(at·opened 중 늦은 것)이 늦은 쪽을 고른다.
+# 키가 빠진 쪽은 '지움'이 아니라 '모름'이라, 되돌려진 파일이 와도 켜진 매니저가 다시 채워 넣는다.
+CLOSED_KEEP_DAYS = 14       # 'opened' 표시를 이만큼 지나면 지운다
+CONFLICT_ABSORB_DAYS = 3    # 충돌 사본에서는 이만큼 안의 기록만 주워 온다(표시를 지운 뒤 옛 기록이 되살아나지 않게)
+
+
+def closed_stamp(record) -> str:
+    """기록의 마지막 시각(ISO 분 단위 글자라 글자 비교로 순서가 맞다)."""
+    if not isinstance(record, dict):
+        return ""
+    return max(str(record.get("at") or ""), str(record.get("opened") or ""))
+
+
+def merge_closed_states(*sources, now: datetime | None = None) -> dict:
+    """계정마다 시각이 늦은 기록을 고른다. 같으면 앞쪽 source. 오래된 'opened' 표시는 버린다."""
+    out: dict = {}
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        for sid, record in src.items():
+            if isinstance(record, dict) and (sid not in out or closed_stamp(record) > closed_stamp(out[sid])):
+                out[sid] = record
+    cutoff = ((now or datetime.now()) - timedelta(days=CLOSED_KEEP_DAYS)).isoformat(timespec="minutes")
+    return {sid: r for sid, r in out.items() if not (r.get("opened") and closed_stamp(r) < cutoff)}
+
+
+def conflict_copies(path: Path) -> list[Path]:
+    """OneDrive 충돌 사본: config.json 옆의 config-<PC 이름>[-번호].json."""
+    path = Path(path)
+    try:
+        return sorted(p for p in path.parent.glob(f"{path.stem}-*{path.suffix}") if p.is_file())
+    except OSError:
+        return []
+
+
+def absorb_conflict_closed(closed: dict | None, copies, now: datetime | None = None) -> tuple[dict, list[str]]:
+    """충돌 사본에만 남은 최근 소진 기록·'opened' 표시를 합친다. (합친 closed_states, 바뀐 sid 목록)."""
+    now = now or datetime.now()
+    cutoff = (now - timedelta(days=CONFLICT_ABSORB_DAYS)).isoformat(timespec="minutes")
+    closed = closed if isinstance(closed, dict) else {}
+    found: dict = {}
+    for copy_path in copies:
+        data = read_json(copy_path)
+        records = data.get("closed_states") if isinstance(data, dict) else None
+        if isinstance(records, dict):
+            found = merge_closed_states(found, {s: r for s, r in records.items()
+                                                if isinstance(r, dict) and closed_stamp(r) >= cutoff}, now=now)
+    merged = merge_closed_states(closed, found, now=now)
+    return merged, [sid for sid in merged if merged[sid] != closed.get(sid)]
+
+
 def merge_config(base: dict | None, ours: dict, disk: dict | None) -> dict:
     """파일에 쓸 최종 설정. disk 를 읽지 못했으면 ours 를 그대로 쓴다."""
     if not isinstance(disk, dict):
@@ -111,6 +167,8 @@ def merge_config(base: dict | None, ours: dict, disk: dict | None) -> dict:
     if not isinstance(merged, dict):
         merged = dict(ours)
     merged["groups"] = merge_groups(base.get("groups"), ours.get("groups"), disk.get("groups"))
+    if isinstance(ours.get("closed_states"), dict) or isinstance(disk.get("closed_states"), dict):
+        merged["closed_states"] = merge_closed_states(ours.get("closed_states"), disk.get("closed_states"))
     for key in ("id_version",):
         if key in ours:
             merged[key] = ours[key]

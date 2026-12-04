@@ -1,3 +1,4 @@
+import json
 import config_merge as cm
 
 
@@ -94,3 +95,34 @@ def test_links_file_roundtrip(tmp_path):
     assert cm.load_links(path) == {}
     cm.save_links(path, {"edge:Profile 1": "a@b.c"})
     assert cm.load_links(path) == {"edge:Profile 1": "a@b.c"}
+
+
+def test_closed_states_survive_onedrive_revert():
+    """ISSUE-065: OneDrive 가 옛 파일을 되돌려도(disk 에 키가 없음) 소진 기록은 지워지지 않는다. 늦은 쪽이 이긴다."""
+    rec = {"state": "interrupted", "at": "2026-12-04T06:39"}
+    base = {"closed_states": {"acct:a": rec}}
+    ours = {"closed_states": {"acct:a": rec}}           # 이 PC 는 그대로
+    disk = {"closed_states": {}}                         # 되돌려진 옛 파일
+    assert cm.merge_config(base, ours, disk)["closed_states"] == {"acct:a": rec}
+    opened = dict(rec, opened="2026-12-04T07:00")       # 다른 PC 가 다시 열었음 → 늦은 표시가 이김
+    assert cm.merge_config(base, ours, {"closed_states": {"acct:a": opened}})["closed_states"]["acct:a"] == opened
+    again = {"state": "done", "at": "2026-12-04T08:00"}  # 그 뒤 다시 소진으로 닫음 → 새 기록이 이김
+    assert cm.merge_closed_states({"acct:a": opened}, {"acct:a": again})["acct:a"] == again
+
+
+def test_old_opened_marks_dropped_and_old_copies_ignored(tmp_path):
+    from datetime import datetime
+    now = datetime(2026, 12, 20, 12, 0)
+    old = {"state": "done", "at": "2026-12-01T05:00", "opened": "2026-12-01T06:00"}
+    live_old = {"state": "done", "at": "2026-12-01T05:00"}
+    assert cm.merge_closed_states({"a": old, "b": live_old}, now=now) == {"b": live_old}   # 오래된 '다시 열림'만 버림
+    cfg = tmp_path / "config.json"
+    cfg.write_text("{}", encoding="utf-8")
+    (tmp_path / "config-pc-2.json").write_text(json.dumps({"closed_states": {
+        "x": {"state": "done", "at": "2026-12-01T05:00"},          # 3일 넘은 사본 기록은 안 주움
+        "y": {"state": "asking", "at": "2026-12-19T05:00"}}}), encoding="utf-8")
+    (tmp_path / "config.json.before-x.bak").write_text("{}", encoding="utf-8")
+    copies = cm.conflict_copies(cfg)
+    assert [p.name for p in copies] == ["config-pc-2.json"]
+    merged, changed = cm.absorb_conflict_closed({}, copies, now=now)
+    assert set(merged) == {"y"} and changed == ["y"]

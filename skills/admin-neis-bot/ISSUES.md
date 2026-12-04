@@ -77,6 +77,13 @@
 
 ## 🟢 해결됨
 
+### ISSUE-016: 다른 세션 탭이 알림창에 막히면 CDP 가 답하지 않음 + eXBuilder 버튼 처리기 읽기 (2026-12-04, classmanage-semester-grading 에서 확인)
+- **상태**: 🟢 해결 (2026-12-04)
+- **증상**: 같은 9222 Chrome 의 다른 세션 나이스 탭과 업무포털 탭에 붙으면 `Emulation.setFocusEmulationEnabled` 부터 답이 없다(120초 타임아웃). 알림창(alert)에 막힌 것으로 보인다. 탭 목록을 돌며 붙는 스크립트(`status`·`attach`)가 통째로 멈췄다.
+- **해결**: 탭에 붙을 때 8초 시험(`Tab(target, probe=8)`)을 하고, 답이 없으면 건너뛴다(남의 탭이라 알림창도 닫지 않음). 업무포털 탭이 막혔으면 로그인된 나이스 탭의 주소만 빌려 `Target.createTarget(background)` 로 전용 탭을 연다(ISSUE-013 의 보완).
+- **노하우 — 누르지 않고 화면 동작 알아내기**: eXBuilder 컨트롤의 `_eventListenerList.click`(그리드는 `['cell-click']`)에 처리기 함수가 들어 있다. `String(fn)` 으로 소스를 읽으면 어떤 팝업(`edu/.../..._p03` 등)을 여는지, 저장을 서버에서 하는지 화면 데이터셋에 붙이기만 하는지 알 수 있다. 그리드 셀 클릭은 그 처리기를 `{control: grid, cellIndex, rowIndex}` 로 직접 부르면 된다(좌표 클릭 불필요). 팝업의 opener 데이터셋도 그대로 바뀐다.
+- **관련 파일**: `skills/classmanage-semester-grading/scripts/neis_grading.py`(`Tab`, `open_own_tab`, `cmd_prev`)
+
 ### ISSUE-013: 성적 화면을 메뉴 ID 로 열기 + 전용 탭 만들기 (2026-12-02, classmanage-semester-grading 에서 확인)
 - **상태**: 🟢 해결 (2026-12-02)
 - **내용**: 성적처리 스킬이 9222 Chrome 에 나이스 탭이 없을 때 다른 세션 탭을 건드리지 않고 화면을 띄우는 방법.

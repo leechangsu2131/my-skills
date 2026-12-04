@@ -32,6 +32,7 @@
 - [ ] 다시 분할할 때 예전 조각이 `교체된_분할/` 로 옮겨지는지, 3-1 지도서 PDF 가 없으면 빈 칸이 나오는지(teacherlesson-guide ISSUE-003).
 
 ## 4. 나이스·NotebookLM
+- [ ] admin-neis-bot: 학급시간표관리를 열고 `python neis_collect_semester_timetable.py --hours-only` → 화면의 편차 줄과 같게 나오면 정상(ISSUE-014). 다음 출장 때 `--apply` 로 승인요청 단추가 눌리고 기안창이 뜨는지, 상신 전 결재선·부재 확인(ISSUE-009 ②) (S8, claude-web-176)
 - [ ] 나이스(teacherlesson-from-neis): 확장 프로그램을 다시 불러온 뒤 로그인 **자동 연장 표시**, 옛 나이스 탭에서 조회할 때 **새로고침 안내**, 결재선 검증(ISSUE-006·004·009).
 - [ ] 자동 연장(teacherlesson-from-neis ISSUE-009): 확장 새로고침 후 NEIS·업무포털·K-에듀파인 각각에서 왼쪽 아래 표시가 뜨고 해당 시스템만 멈추고 켜는지 확인. 로그인 타이머가 5분보다 많이 남을 때는 버튼을 누르지 않는지, 5분 이하일 때 해당 시스템의 단추 하나만 누르는지 확인.
 - [ ] teacherlesson-from-neis ISSUE-011·012 (PR #272): 확장을 다시 불러와 팝업 스크롤바가 하나인지, K-에듀파인 표시가 `지켜보는 중`으로 바뀌는지 확인.

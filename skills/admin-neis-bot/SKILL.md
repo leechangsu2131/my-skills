@@ -169,7 +169,7 @@ metadata:
 - **[neis_club_opinion_writer.py](file:///C:/Users/user/.gemini/antigravity/scratch/repos/my-skills/skills/admin-neis-bot/neis_club_opinion_writer.py)**: 동아리활동 종합 특기사항 대입 및 서버 저장 스크립트.
 - **[neis_sports_club_writer.py](file:///C:/Users/user/.gemini/antigravity/scratch/repos/my-skills/skills/admin-neis-bot/neis_sports_club_writer.py)**: 학교스포츠클럽(줄넘기) 18세션 일괄 등록 자동화.
 - **[neis_jayul_record_writer.py](file:///C:/Users/user/.gemini/antigravity/scratch/repos/my-skills/skills/admin-neis-bot/neis_jayul_record_writer.py)**: 자율활동 누가기록 일괄 등록 스크립트.
-- **[neis_collect_semester_timetable.py](file:///C:/Users/user/.gemini/antigravity/scratch/repos/my-skills/skills/admin-neis-bot/neis_collect_semester_timetable.py)**: `cell-click` 이벤트 직접 호출을 통해 1~27주차 전체 시간표 및 과목별 시수표(`dsHcntList`), 개설과목을 전수 수집하는 도구.
+- **[neis_collect_semester_timetable.py](file:///C:/Users/user/.gemini/antigravity/scratch/repos/my-skills/skills/admin-neis-bot/neis_collect_semester_timetable.py)**: `cell-click` 이벤트 직접 호출을 통해 1~27주차 전체 시간표 및 과목별 시수표(`dsHcntList`), 개설과목을 전수 수집하는 도구. 편차만 확인할 때는 `--hours-only`(탭을 정하려면 `--tab-id <CDP 대상 id>`).
 - **[neis_execute_save_final.py](file:///C:/Users/user/.gemini/antigravity/scratch/repos/my-skills/skills/admin-neis-bot/neis_execute_save_final.py)**: 플로팅 메뉴 핸들러를 통한 `mbIsModified = true` 활성화 및 타겟 주차별 시간표 저장/모달 자동 처리 마스터 실행기.
 - **[export_student_roster.py](file:///C:/Users/user/.gemini/antigravity/scratch/repos/my-skills/skills/admin-neis-bot/export_student_roster.py)**: [명렬표출력] 화면에서 엑셀 다운로드(개인정보 사유 팝업 자동 처리) 및 [학부모서비스승인관리] 화면 순회를 통한 학급 전원 생년월일/보호자명/연락처 CSV 자동 추출 도구.
 

@@ -251,6 +251,17 @@ return (function() {
     return { success: false, error: "승인요청(btnAply) 버튼을 찾을 수 없습니다." };
   }
 
+  // 선택된 행이 없으면 승인요청 단추가 아무 말 없이 끝난다(ISSUE-009 ②) → 첫 행을 고르고, 안 되면 누르지 않는다.
+  var grid = popup.lookup("grdMain");
+  if (!grid || typeof grid.selectRows !== "function" || typeof grid.getSelectedRowIndex !== "function") {
+    return { success: false, error: "출장 목록(grdMain)을 찾을 수 없어 승인요청을 누르지 않았습니다." };
+  }
+  grid.selectRows([0]);
+  var selected = grid.getSelectedRowIndex();
+  if (selected !== 0) {
+    return { success: false, error: "출장 목록의 첫 행이 선택되지 않아 승인요청을 누르지 않았습니다." };
+  }
+
   btnAply.click();
   return { success: true, message: "승인요청 버튼을 클릭했습니다." };
 })();
@@ -398,6 +409,8 @@ def main():
         print("[3단계] 승인요청 버튼 클릭 진행 중...")
         save_res = driver.execute_script(JS_CLICK_APPLY_SAVE)
         print(f"[3단계 결과] {save_res}")
+        if not save_res or not save_res.get("success"):
+            sys.exit(1)
         time.sleep(2)
     else:
         print("[완료] 폼 입력이 완료되었습니다 (--fill-only 모드). 나이스 화면에서 검토 후 [승인요청]을 진행하세요.")

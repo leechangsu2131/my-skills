@@ -21,9 +21,6 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from selenium import webdriver
-from selenium.webdriver.common.action_chains import ActionChains
-from selenium.webdriver.chrome.options import Options
 
 
 APP_ID = "edu/sw/els/edc/tm/els_edctm00_m00"
@@ -168,13 +165,20 @@ def attach_chrome(port: int):
     except (OSError, urllib.error.URLError) as exc:
         raise RuntimeError(f"CDP endpoint is not responding: {exc}") from exc
 
+    from selenium import webdriver
+    from selenium.webdriver.chrome.options import Options
+
     opts = Options()
     opts.add_experimental_option("debuggerAddress", f"127.0.0.1:{port}")
     return webdriver.Chrome(options=opts)
 
 
-def switch_to_neis_cpr_window(driver) -> bool:
-    for handle in driver.window_handles:
+def switch_to_neis_cpr_window(driver, tab_id: str = "") -> bool:
+    """tab_id(CDP 대상 id)를 주면 그 탭만 쓴다. 없으면 다른 탭으로 대신하지 않는다."""
+    handles = driver.window_handles
+    if tab_id:
+        handles = [h for h in handles if h == tab_id or h == f"CDwindow-{tab_id}"]
+    for handle in handles:
         driver.switch_to.window(handle)
         driver.switch_to.default_content()
         try:
@@ -199,6 +203,39 @@ def loaded_week_matches(timetable: dict, week: dict) -> bool:
     return str(rows[0].get("monYmd") or "") == str(week.get("weekBgngYmd") or "")
 
 
+def hours_deviation(hcnt_rows: list[dict]) -> dict:
+    """시수표(dsHcntList)의 '편차' 줄에서 0 이 아닌 과목과 못 읽은 과목을 고른다.
+
+    '편차' 줄이 하나가 아니거나 과목 열이 없으면 ValueError — '편차 0'으로 잘못 알리지 않는다.
+    """
+    rows = [r for r in hcnt_rows if str(r.get("cn") or "").strip() == "편차"]
+    if len(rows) != 1:
+        raise ValueError(f"'편차' 줄이 {len(rows)}개입니다(1개여야 함).")
+    columns = [c for c in rows[0] if c.startswith("sbjtCd") and "_" in c]
+    if not columns:
+        raise ValueError("'편차' 줄에 과목 열이 없습니다.")
+    nonzero, unreadable = {}, []
+    for column in columns:
+        try:
+            value = float(str(rows[0][column]).strip())
+        except ValueError:
+            unreadable.append(column)
+            continue
+        if value != 0:
+            nonzero[column] = value
+    return {"subjects": len(columns), "nonzero": nonzero, "unreadable": unreadable}
+
+
+def print_hours(report: dict) -> int:
+    """종료 코드: 모두 0 이면 0, 편차가 있거나 못 읽은 칸이 있으면 2."""
+    for column, value in report["nonzero"].items():
+        print(f"  편차 {value:+g}: {column}")
+    for column in report["unreadable"]:
+        print(f"  확인 필요(값을 못 읽음): {column}")
+    print(f"[hours] 과목 {report['subjects']}개 · 편차 있음 {len(report['nonzero'])} · 못 읽음 {len(report['unreadable'])}")
+    return 2 if report["nonzero"] or report["unreadable"] else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Collect 2학기 weekly timetable snapshots")
     parser.add_argument("--port", type=int, default=9222)
@@ -209,6 +246,9 @@ def main() -> int:
     parser.add_argument("--wait-week", type=float, default=2.0)
     parser.add_argument("--start-week", type=int, default=1, help="1-based week index to start collecting")
     parser.add_argument("--end-week", type=int, default=0, help="1-based week index to stop collecting; 0 means all")
+    parser.add_argument("--hours-only", action="store_true",
+                        help="[조회] 한 번 뒤 시수표의 '편차' 줄만 확인 (주를 돌지 않고 파일도 안 만듦)")
+    parser.add_argument("--tab-id", default="", help="사용할 나이스 탭의 CDP 대상 id (http://127.0.0.1:9222/json/list)")
     args = parser.parse_args()
 
     try:
@@ -217,7 +257,7 @@ def main() -> int:
         print(f"[connect:error] {exc}")
         return 3
 
-    if not switch_to_neis_cpr_window(driver):
+    if not switch_to_neis_cpr_window(driver, args.tab_id):
         print("[connect:error] cpr Platform이 있는 나이스 화면을 찾지 못했습니다.")
         return 4
 
@@ -232,6 +272,13 @@ def main() -> int:
     if not base.get("ok"):
         print("[snapshot:error]", json.dumps(base, ensure_ascii=False))
         return 1
+
+    if args.hours_only:
+        try:
+            return print_hours(hours_deviation(base.get("hcntList") or []))
+        except ValueError as exc:
+            print(f"[hours:error] {exc}")
+            return 1
 
     weeks = base.get("weekList") or []
     start = max(args.start_week, 1)

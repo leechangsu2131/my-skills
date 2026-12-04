@@ -4249,6 +4249,7 @@ class Manager(QMainWindow):
         self.config_timer.start(5000)
         self.watch_timer = QTimer(self)   # 자동감시: 풀린 계정을 30초마다 본다(ISSUE-067)
         self.watch_timer.timeout.connect(self.run_watches)
+        self.watch_timer.timeout.connect(self.run_spent_schedule)   # 시각 예약 열고 이어서(ISSUE-068)
         self.watch_timer.start(30000)
         if self.startup_claude_box.isChecked():
             QTimer.singleShot(3500, self.open_startup_claude_profiles)
@@ -5487,6 +5488,9 @@ class Manager(QMainWindow):
         act_spent = menu.addAction(f"▶ 소진으로 닫은 것만 열고 이어서 ({len(spent)}개)", self.resume_spent)
         act_spent.setToolTip("'일시 중지 일괄 닫기'로 닫았다가 풀린 계정만, 닫을 때 대화로 엽니다. 뜨면 '계속'·'다시 시도' 단추를 누르고, 중단됐던 것은 단추가 없으면 '계속' 말을 한 번.")
         act_spent.setEnabled(bool(spent))
+        sched = self.spent_schedule()
+        menu.addAction(f"⏰ 예약 취소 ({sched['date'][5:]} {sched['time']}부터 자동)" if sched else "⏰ 소진 풀린 것 시각 예약…",
+                       (lambda: self.set_spent_schedule("")) if sched else self.ask_spent_schedule)
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if isinstance(button, QPushButton) else QCursor.pos())
 
@@ -7079,6 +7083,7 @@ class Manager(QMainWindow):
         return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log),
                 "watches": watch_rows,
                 "spent": len(spent),
+                "spent_schedule": (lambda sc: f"{sc['date'][5:]} {sc['time']}" if sc else "")(self.spent_schedule(now_dt)),
                 "render_note": render_note(getattr(self, "browser_info", {})) if missing else ""}
 
     def log_state(self, now: float) -> None:
@@ -7370,6 +7375,8 @@ class Manager(QMainWindow):
                 n = self.refresh_chat_lists(key)
                 self.dashboard_note(0, f"↻ {self.work_label(key)}: 대화 목록 다시 읽음 ({n}개)")
                 self._dashboard_at = 0.0
+            elif action == "spent_schedule":
+                self.dashboard_note(0, self.set_spent_schedule(req.get("time", "")))
             elif action == "resume_all":
                 n = self.resume_spent(confirm=False)
                 self.dashboard_note(0, f"▶ 소진으로 닫은 {n}개를 열고 이어서 — 창이 차례로 뜹니다" if n else "▶ 풀린 소진 계정이 없습니다")
@@ -8039,6 +8046,56 @@ class Manager(QMainWindow):
         self.resume_accounts([(k, u) for k, u, _r in targets], continue_interrupted=True)
         self.update_pause_summary(datetime.now())
         return len(targets)
+
+    # ───── 시각 예약: 그 시각부터 그날 풀리는 소진 계정을 저절로 열고 이어서 (ISSUE-068) ─────
+    def spent_schedule(self, now_dt: datetime | None = None) -> dict | None:
+        """살아 있는 예약 {date, time} — 날짜가 지났으면 None."""
+        s = self.cfg.get("spent_schedule")
+        today = (now_dt or datetime.now()).date().isoformat()
+        if (isinstance(s, dict) and str(s.get("date") or "") >= today
+                and re.fullmatch(r"\d\d:\d\d", str(s.get("time") or ""))):
+            return s
+        return None
+
+    def set_spent_schedule(self, hhmm: str, now_dt: datetime | None = None) -> str:
+        """hhmm='14:00' 이면 예약(이미 지난 시각이면 내일), '' 이면 취소. 공유 설정이라 어느 PC 에서 걸어도 같다."""
+        now_dt = now_dt or datetime.now()
+        if not hhmm:
+            self.cfg.pop("spent_schedule", None)
+            note = "⏰ 예약 취소"
+        else:
+            day = now_dt.date() if hhmm >= now_dt.strftime("%H:%M") else now_dt.date() + timedelta(days=1)
+            self.cfg["spent_schedule"] = {"date": day.isoformat(), "time": hhmm}
+            note = f"⏰ {day:%m-%d} {hhmm}부터 그날 풀리는 소진 계정을 저절로 열고 이어서"
+        automation_log("소진 풀린 것 시각 예약", [note])
+        self.save()
+        self._dashboard_at = 0.0
+        return note
+
+    def ask_spent_schedule(self) -> None:
+        text, ok = QInputDialog.getText(self, "소진 풀린 것 시각 예약",
+                                        "몇 시부터 저절로 열고 이어서 할까요? (예: 14:00)\n"
+                                        "그 시각부터 그날 안에 풀리는 것을, 키보드·마우스를 1분 안 쓸 때 엽니다.", text="14:00")
+        m = re.fullmatch(r"(\d{1,2}):?(\d{2})", text.strip()) if ok else None
+        if m and int(m[1]) < 24 and int(m[2]) < 60:
+            self.statusBar().showMessage(self.set_spent_schedule(f"{int(m[1]):02d}:{m[2]}"), 10000)
+        elif ok:
+            self.statusBar().showMessage("14:00 처럼 적어 주세요.", 8000)
+
+    def run_spent_schedule(self) -> None:
+        """예약 시각이 지났으면 풀린 소진 계정을 연다 — 저장 담당 PC(지금 사람이 쓰는 PC)만, 사람이 1분 손 뗐을 때.
+        연 계정은 닫을 때 기록이 '다시 열림'이 되어 다시 안 연다. 그날 안에 늦게 풀리는 것도 풀리는 대로."""
+        now_dt = datetime.now()
+        s = self.spent_schedule(now_dt)
+        if (not s or s["date"] != now_dt.date().isoformat() or now_dt.strftime("%H:%M") < s["time"]
+                or not self.writer_role or user_idle_seconds() < writer_lock.TAKEOVER_INPUT_SEC
+                or not self.spent_targets(now_dt)):
+            return
+        n = self.resume_spent(confirm=False)
+        if n:
+            automation_log("시각 예약 실행", [f"⏰ {s['time']} 예약 — 소진으로 닫은 {n}개 열고 이어서"])
+            self.dashboard_note(0, f"⏰ {s['time']} 예약: 소진으로 닫은 {n}개를 열고 이어서 — 창이 차례로 뜹니다")
+            self._dashboard_at = 0.0
 
     def drop_stale_close_record(self, key: str) -> None:
         """그 계정 창을 (이어서 열기가 아닌 다른 방법으로) 다시 열어 대화를 읽었으면 닫을 때 기록은 지난 것 — 지운다.

@@ -1496,6 +1496,7 @@ def test_stalled_streaming_window_moves_to_stopped(qapp, tmp_path, monkeypatch):
         mgr.replies.pop(701)
         mgr.windows[701]["chat_url"] = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
         mgr.render_missing = ["Chrome"]
+        mgr.browser_info = {"Chrome": {"flags": False, "since": "12-01 17:35", "how": "작업 표시줄"}}
         mgr.render_box.setChecked(True)
         state = mgr.dashboard_state()
         card = {c["key"]: c for g in state["groups"] for c in g["cards"]}["Profile 1"]
@@ -1563,6 +1564,79 @@ def test_spent_resume_waits_for_close_record_resume_time(qapp, tmp_path, monkeyp
         assert [k for k, _u, _r in mgr.spent_targets(now + cp.timedelta(hours=2))] == ["Profile 1", "Profile 2"]
     finally:
         mgr.dashboard = None
+        mgr.close()
+
+
+def test_stalled_answer_window_is_woken_and_reread(qapp, tmp_path, monkeypatch):
+    """'답하는 중'으로 10분 넘게 그대로인 창은 손 안 쓸 때 잠깐 앞으로 가져와 다시 읽는다 — 가려진 창은 답이 끝나도
+    화면이 안 바뀌다가 보이면 그려짐(12-04 교사: "새로고침이 아니라 내가 화면을 보면 나온다", ISSUE-061). 새로고침은 안 함.
+    창마다 15분에 한 번, 쓰던 창으로 돌아옴."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        chat_url = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat_url}}
+        clock = [10_000.0]
+        monkeypatch.setattr(cp.time, "time", lambda: clock[0])
+        monkeypatch.setattr(cp.time, "sleep", lambda s: None)
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: 99)
+        monkeypatch.setattr(cp, "page_url", lambda hwnd: chat_url)
+        monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 555)
+        backs, fronts = [], []
+        monkeypatch.setattr(cp, "keep_foreground", lambda previous: backs.append(previous))
+        monkeypatch.setattr(cp, "activate", lambda hwnd: fronts.append(hwnd) or True)
+        chat = {"messages": [{"who": "Claude", "text": "…", "when": "12분 전"}, {"who": "나", "text": "동의 시작", "when": ""}],
+                "streaming": True, "stream_sig": "0:"}
+        done = {"messages": chat["messages"] + [{"who": "Claude", "text": "다 했습니다.", "when": "방금"}], "streaming": False}
+        shown = [chat]   # 앞으로 가져왔을 때 보이는 화면
+        monkeypatch.setattr(cp, "read_messages", lambda hwnd: shown[0])
+
+        mgr.update_reply(701, chat)
+        mgr.check_stalled_wake(701)
+        assert fronts == []                       # 아직 지켜본 시간이 짧음(오래 도는 명령일 수 있음)
+        clock[0] += 5 * 60
+        mgr.update_reply(701, dict(chat))
+        mgr.check_stalled_wake(701)               # 보여도 그대로 → 정말 도는 중, 새로고침 안 함
+        assert fronts == [701] and backs == [555] and "정말 도는 중" in mgr.dashboard_log[-1]["text"]
+        clock[0] += 10 * 60
+        mgr.update_reply(701, dict(chat))
+        mgr.check_stalled_wake(701)
+        assert fronts == [701]                    # 15분 안에는 다시 안 함
+        clock[0] += 6 * 60
+        shown[0] = done                           # 가려져 안 그려졌던 끝난 답 — 보이면 나옴
+        mgr.check_stalled_wake(701)
+        assert fronts == [701, 701] and mgr.replies[701]["status"] == "끝남"
+        assert "앞으로 가져와 다시 읽음" in mgr.dashboard_log[-1]["text"]
+        clock[0] += 60 * 60
+        mgr.check_stalled_wake(701)
+        assert fronts == [701, 701]               # 끝난 창은 안 함
+    finally:
+        mgr.close()
+
+
+def test_state_log_and_preview_grid(qapp, tmp_path, monkeypatch):
+    """1분마다 창별 상태 기록, 10분마다 미리보기 모음 그림(ISSUE-064) — 시험에선 tmp 폴더."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.move_profiles_to_group(["Profile 1"], "깃허브")
+        item = QListWidgetItem()
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "item": item}}
+        mgr.replies = {701: {"status": "끝남", "chat": {"messages": [{"who": "Claude", "text": "다 했습니다."}]}}}
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: "대화 - Claude - Chrome")
+        monkeypatch.setattr(cp.win32gui, "IsIconic", lambda hwnd: False)
+        mgr.browser_info = {"Chrome": {"flags": False, "since": "12-01 17:35", "how": "작업 표시줄"}}
+        root = tmp_path / "state2"   # 매니저를 만들 때 이미 한 번 적으므로 새 기록 폴더로
+        mgr.state_log = cp.state_log.StateLog(root)
+        mgr._state_log_at = mgr._preview_at = 0.0
+        t = cp.time.time()
+        mgr.log_state(t)
+        rec = json.loads(next(root.glob("*.jsonl")).read_text(encoding="utf-8").splitlines()[0])
+        assert rec["w"]["Profile 1"]["status"] == "끝남" and rec["browsers"]["Chrome"].startswith("그리기 꺼짐 · 12-01 17:35")
+        assert len(list((root / "previews").glob("*.jpg"))) == 1
+        mgr.log_state(t + 30)   # 1분 안에는 다시 안 함
+        assert len(next(root.glob("*.jsonl")).read_text(encoding="utf-8").splitlines()) == 1
+        assert "Ctrl+Shift+Q" in cp.render_note(mgr.browser_info) and cp.render_note({"Chrome": {"flags": True}}) == ""
+    finally:
         mgr.close()
 
 
@@ -1932,6 +2006,7 @@ def test_open_and_enter_recent_uses_open_windows_and_launches_rest(qapp, tmp_pat
             mgr.launch_next()
         assert launched == ["https://claude.ai/project/pid-b", cp.DEFAULT_GOTO_URL]
         assert mgr.project_start_opts["close"] is False and mgr.project_start_opts["extra"] == [701]
+        assert mgr.project_start_keys is None   # 마지막 창을 띄우면 마무리가 예약됨 — 다음 '열고 최근 대화로'가 막히지 않음(ISSUE-060)
 
         # 새 창이 뜬 뒤 마무리
         mgr.windows[702] = {"key": "Profile 2", "folder": "Profile 2", "item": QListWidgetItem()}
@@ -1942,7 +2017,6 @@ def test_open_and_enter_recent_uses_open_windows_and_launches_rest(qapp, tmp_pat
                                   "allow_foreground_targets": True})]
 
         calls.clear()   # 모두 열려 있으면 바로 들어간다
-        mgr.project_start_keys = None
         mgr.open_and_enter_recent(["Profile 1"])
         assert calls and calls[0][1]["targets"] == [701]
     finally:

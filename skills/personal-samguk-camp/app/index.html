@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>삼국지 군영 (시제품)</title>
+<style>
+:root{--S:#d4a017;--A:#9b59b6;--B:#2e86c1;--C:#27ae60;--D:#7f8c8d;--ink:#2b1d0e;--paper:#f3e6c4;--edge:#6b4a1f}
+html,body{margin:0;height:100%;background:#1b140c;overflow:hidden;font-family:'Gungsuh','궁서','GungSeo','Batang','바탕',serif;color:var(--ink)}
+#wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+canvas{display:block;box-shadow:0 0 40px #000;image-rendering:auto}
+#hud{position:fixed;top:8px;left:8px;right:8px;display:flex;gap:8px;flex-wrap:wrap;z-index:5;pointer-events:none}
+.hb{background:rgba(43,29,14,.88);color:var(--paper);border:1px solid #a8864a;padding:6px 12px;border-radius:4px;font-size:15px;pointer-events:auto;user-select:none}
+.btn{cursor:pointer}.btn:hover{background:#6b4a1f}
+#dialog{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);width:min(920px,95vw);display:none;z-index:10;background:linear-gradient(#f7ecd2,#e8d3a3);border:3px solid var(--edge);border-radius:6px;box-shadow:0 6px 30px #000c;padding:14px;gap:16px}
+#dialog.on{display:flex}
+#dbody{flex:1;min-width:0}
+#dname{display:inline-block;background:var(--edge);color:var(--paper);padding:3px 14px;border-radius:3px;font-size:18px;margin-bottom:8px}
+#dtext{font-size:21px;line-height:1.55;min-height:66px;white-space:pre-wrap}
+#dopts{margin-top:8px;display:flex;flex-direction:column;gap:3px}
+.opt{font-size:18px;padding:3px 10px;cursor:pointer;border-radius:3px}
+.opt.sel,.opt:hover{background:var(--edge);color:var(--paper)}
+.opt.sel::before{content:'▶ '}
+.pt{position:relative;width:120px;height:160px;flex:none;border:3px solid var(--g,#555);border-radius:4px;overflow:hidden;background:radial-gradient(circle at 50% 35%,#fff8 0,transparent 60%),linear-gradient(160deg,var(--g,#555),#1b140c);display:flex;align-items:center;justify-content:center}
+.pt span{font-size:72px;color:#fff;text-shadow:0 2px 8px #000}
+.pt img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pt.sm{width:84px;height:112px}.pt.sm span{font-size:48px}
+.g-S{--g:var(--S)}.g-A{--g:var(--A)}.g-B{--g:var(--B)}.g-C{--g:var(--C)}.g-D{--g:var(--D)}
+#panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(980px,95vw);max-height:86vh;display:none;flex-direction:column;z-index:20;background:var(--paper);border:3px solid var(--edge);border-radius:6px;box-shadow:0 8px 40px #000d}
+#panel.on{display:flex}
+#phead{display:flex;align-items:center;background:var(--edge);color:var(--paper);padding:8px 14px;font-size:20px}
+#ptitle{flex:1}
+#pclose{cursor:pointer;font-size:15px;border:1px solid var(--paper);padding:2px 10px;border-radius:3px}
+#pbody{overflow:auto;padding:14px}
+.grid{display:flex;flex-wrap:wrap;gap:10px}
+.card{width:96px;text-align:center;cursor:pointer;padding:5px;border-radius:5px;background:#fff6;transition:transform .15s}
+.card:hover{transform:translateY(-3px);background:#fffa}
+.card .pt{margin:0 auto}
+.cn{font-size:15px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cg{font-size:13px;color:#7a5a2a}
+.tag{display:inline-block;font-size:12px;padding:0 5px;border-radius:3px;background:#c0392b;color:#fff}
+.tag.up{background:#2e86c1}
+.reveal .card{opacity:0;transform:rotateY(90deg)}
+.reveal .card.show{opacity:1;transform:none;transition:all .35s}
+.card.show.g-S{box-shadow:0 0 18px 6px var(--S);background:#fff3c4}
+.card.show.g-A{box-shadow:0 0 10px 2px var(--A)}
+.big{font-size:22px;text-align:center;margin:6px 0 14px}
+.flash{animation:fl 1.2s}
+@keyframes fl{0%{background:#fff3a0}100%{background:var(--paper)}}
+table.st{border-collapse:collapse;font-size:16px}
+table.st td{padding:3px 8px}
+.bar{height:12px;background:#0002;border-radius:6px;width:220px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--edge)}
+.row{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}
+.list li{margin:3px 0;font-size:16px}
+.pbtn{display:inline-block;cursor:pointer;background:var(--edge);color:var(--paper);padding:6px 14px;border-radius:4px;margin:4px 6px 4px 0}
+.pbtn:hover{background:#8b6a2f}
+.muted{color:#7a5a2a;font-size:14px}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv"></canvas></div>
+<div id="hud">
+  <div class="hb" id="hGold">군자금 -</div>
+  <div class="hb" id="hCount">장수 -</div>
+  <div class="hb" id="hPity">보장 -</div>
+  <div class="hb btn" id="bOwned">📜 보유 장수</div>
+  <div class="hb btn" id="bReward">🏆 논공행상</div>
+  <div class="hb btn" id="bHelp">❓ 조작법</div>
+  <div class="hb btn" id="bTest" title="시제품 시험용">＋군자금(시험)</div>
+  <div class="hb btn" id="bReset" title="저장된 진행을 지웁니다">처음부터</div>
+</div>
+<div id="dialog"><div id="dportrait"></div><div id="dbody"><div id="dname"></div><div id="dtext"></div><div id="dopts"></div></div></div>
+<div id="panel"><div id="phead"><div id="ptitle"></div><div id="pclose">닫기 (Esc)</div></div><div id="pbody"></div></div>
+
+<script>
+'use strict';
+// ───────── 기본 설정 ─────────
+const W = 1200, H = 750;
+const SAVE_KEY = 'samguk-camp-v1';
+const STAT_KEYS = ['통솔', '무력', '지력', '정치', '매력'];
+const ZONES = [
+  { id: 'obs', name: '초당·서고', sub: '옵시디언 · 기록과 지식', x: 50, y: 70, w: 340, h: 200, col: '#c7d5a0', group: '옵시디언', n: 4, stat: '정치' },
+  { id: 'inv', name: '계략실', sub: '투자 · 계산과 판단', x: 790, y: 70, w: 300, h: 200, col: '#dcc39c', group: '투자', n: 8, stat: '지력' },
+  { id: 'hq', name: '중앙 막사', sub: '미분류 · 군주', x: 470, y: 190, w: 260, h: 150, col: '#e5b8a0', group: '미분류', n: 2, stat: '통솔' },
+  { id: 'git', name: '연무장', sub: '깃허브 · 돌격대', x: 50, y: 480, w: 380, h: 200, col: '#d8c098', group: '깃허브', n: 7, stat: '무력' },
+  { id: 'web', name: '나루·수채', sub: '홈페이지 · 대외', x: 770, y: 480, w: 320, h: 200, col: '#b8cad6', group: '홈페이지', n: 6, stat: '매력' },
+];
+const PLACES = [
+  { id: 'inn', name: '객잔 (인재 모집)', x: 150, y: 375, icon: '酒' },
+  { id: 'board', name: '방문 게시판', x: 600, y: 420, icon: '榜' },
+  { id: 'granary', name: '병량고', x: 600, y: 690, icon: '糧' },
+];
+// 시제품용 가짜 과제(성)
+const CASTLES = [
+  ['낙양', '현황판 버그 고치기'], ['허창', '투자시트 갱신'], ['성도', '홈페이지 메뉴 정리'], ['건업', '옵시디언 노트 정리'],
+  ['장안', '스킬 문서 다듬기'], ['양양', '테스트 추가'], ['강릉', '매매일지 반영'], ['업', '작업자 일지 점검'],
+  ['한중', '배포 점검'], ['완', '그림 파일 정리'], ['하비', '설정 파일 정리'], ['장사', '수업 자료 손보기'],
+];
+const PULL_COST = 100;
+
+// ───────── 자리(작업자) 만들기 ─────────
+const SEATS = [];
+for (const z of ZONES) {
+  const cols = Math.min(z.n, 4), rows = Math.ceil(z.n / cols);
+  for (let i = 0; i < z.n; i++) {
+    const c = i % cols, r = Math.floor(i / cols);
+    SEATS.push({
+      id: z.id + '-' + i, zone: z, label: z.group + ' ' + (i + 1),
+      x: z.x + (c + 0.5) * z.w / cols, y: z.y + 85 + r * 62 + (rows === 1 ? 20 : 0),
+    });
+  }
+}
+
+// ───────── 저장 ─────────
+let state;
+function fresh() {
+  return { gold: 3000, sinceA: 0, sinceS: 0, pulls: 0, owned: {}, seats: {}, log: [], day: '', today: {}, rewarded: false, tut: false };
+}
+function load() {
+  try { state = Object.assign(fresh(), JSON.parse(localStorage.getItem(SAVE_KEY) || '{}')); }
+  catch (e) { state = fresh(); }
+  for (const s of SEATS) state.seats[s.id] = Object.assign({ card: null, st: '대기', task: null, end: 0 }, state.seats[s.id] || {});
+  rollDay();
+}
+function save() { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); hud(); }
+function dayKey() { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+function rollDay() { if (state.day !== dayKey()) { state.day = dayKey(); state.today = {}; state.rewarded = false; } }
+
+// ───────── 장수 명부 ─────────
+let ROSTER = [], BY = {}, POOL = { S: [], A: [], BCD: [] }, SW = [];
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function loadRoster() {
+  ROSTER = await fetch('/data/generals.json').then(r => r.json());
+  for (const g of ROSTER) BY[g.name_ja] = g;
+  POOL.S = ROSTER.filter(g => g.등급 === 'S');
+  POOL.A = ROSTER.filter(g => g.등급 === 'A');
+  POOL.BCD = ROSTER.filter(g => 'BCD'.includes(g.등급));
+  const top10 = new Set([...POOL.S].sort((a, b) => b.점수 - a.점수).slice(0, 10).map(g => g.name_ja));
+  SW = POOL.S.map(g => top10.has(g.name_ja) ? 0.5 : 1); // 명장 가중치(공식 표처럼 최고 명장은 절반 확률)
+}
+function topStat(g) { return STAT_KEYS.reduce((a, k) => g[k] > g[a] ? k : a, STAT_KEYS[0]); }
+function lv(exp) { return 1 + Math.floor(Math.sqrt(exp / 30)); }
+function expFor(l) { return 30 * (l - 1) * (l - 1); }
+
+// ───────── 뽑기 (gacha_rules.json 과 같은 규칙) ─────────
+const pick = a => a[Math.floor(Math.random() * a.length)];
+function pickW(a, w) { let s = w.reduce((x, y) => x + y, 0), r = Math.random() * s; for (let i = 0; i < a.length; i++) { r -= w[i]; if (r < 0) return a[i]; } return a[a.length - 1]; }
+function pullOne() {
+  state.sinceA++; state.sinceS++; state.pulls++;
+  let tier;
+  if (state.sinceS >= 27) tier = 'S';            // 26번 동안 S가 없으면 27번째 S 확정
+  else if (state.sinceA >= 3) tier = 'A';        // 2번 연속 B 이하면 3번째 A 확정
+  else { const r = Math.random(); tier = r < 0.045 ? 'S' : r < 0.245 ? 'A' : 'BCD'; }
+  if (tier === 'S') { state.sinceS = 0; state.sinceA = 0; } else if (tier === 'A') state.sinceA = 0;
+  const g = tier === 'S' ? pickW(POOL.S, SW) : pick(POOL[tier]);
+  const o = state.owned[g.name_ja];
+  let dup = false, refund = 0;
+  if (o) { dup = true; if (o.stars < 5) o.stars++; else { refund = 30; state.gold += refund; } }
+  else state.owned[g.name_ja] = { stars: 1, exp: 0, wins: 0, got: Date.now() };
+  return { g, dup, refund };
+}
+function doPull(n) {
+  const cost = PULL_COST * n;
+  if (state.gold < cost) { say({ name: '객잔 주인', text: '군자금이 모자라오, 주공. 성을 함락해 군자금을 모아 오시오.', opts: [{ t: '알겠다', fn: closeDlg }] }); return; }
+  state.gold -= cost;
+  const res = []; for (let i = 0; i < n; i++) res.push(pullOne());
+  save(); closeDlg(); showPull(res);
+}
+
+// ───────── 화면 조각 ─────────
+function portrait(g, sm) {
+  return `<div class="pt ${sm ? 'sm' : ''} g-${g.등급}"><span>${esc(g.name_ja.slice(0, 1))}</span><img src="/data/portraits/${encodeURIComponent(g.표시명)}.png" onerror="this.remove()" alt=""></div>`;
+}
+function cardHTML(g, extra = '') {
+  const o = state.owned[g.name_ja];
+  return `<div class="card g-${g.등급}" data-ja="${esc(g.name_ja)}">${portrait(g, true)}<div class="cn">${esc(g.표시명)}</div><div class="cg">${g.등급}급 ${o ? '★'.repeat(o.stars) : ''}${o && o.exp ? ' Lv' + lv(o.exp) : ''}</div>${extra}</div>`;
+}
+function seatOf(ja) { return SEATS.find(s => state.seats[s.id].card === ja); }
+
+// ───────── 패널 ─────────
+const $ = id => document.getElementById(id);
+function openPanel(title, html, cls = '') {
+  $('ptitle').textContent = title; $('pbody').innerHTML = html; $('pbody').className = cls;
+  $('panel').classList.add('on'); $('panel').classList.remove('flash');
+}
+function closePanel() { $('panel').classList.remove('on'); }
+$('pclose').onclick = closePanel;
+function bindCards(fn) { for (const el of $('pbody').querySelectorAll('.card')) el.onclick = () => fn(BY[el.dataset.ja]); }
+
+function showPull(res) {
+  const hasS = res.some(r => r.g.등급 === 'S');
+  openPanel(res.length > 1 ? '10연 모집 결과' : '모집 결과',
+    `<div class="big">${hasS ? '천하의 명장이 군영에 나타났도다!' : res.some(r => r.g.등급 === 'A') ? '뛰어난 인재가 찾아왔사옵니다.' : '새 인재가 합류했사옵니다.'}</div>` +
+    `<div class="grid reveal" style="justify-content:center">${res.map(r => cardHTML(r.g, r.dup ? `<span class="tag up">${r.refund ? '★최대 +' + r.refund : '★승급'}</span>` : '<span class="tag">신규</span>')).join('')}</div>` +
+    `<p class="muted" style="text-align:center">카드를 누르면 열전을 봅니다. 장수는 빈자리에 가서 '장수 임명'으로 붙입니다.</p>`);
+  const cards = [...$('pbody').querySelectorAll('.card')];
+  cards.forEach((c, i) => setTimeout(() => c.classList.add('show'), 180 * i + 150));
+  if (hasS) setTimeout(() => $('panel').classList.add('flash'), 180 * cards.length);
+  bindCards(showBio);
+}
+function showBio(g) {
+  const o = state.owned[g.name_ja] || { stars: 0, exp: 0, wins: 0 };
+  const l = lv(o.exp), seat = seatOf(g.name_ja);
+  openPanel('열전 — ' + g.표시명,
+    `<div class="row">${portrait(g)}<div>
+      <div style="font-size:26px">${esc(g.표시명)} <span class="muted">${esc(g.name_ja)}</span></div>
+      <div style="margin:4px 0 10px">${g.등급}급 ${'★'.repeat(o.stars)} · Lv ${l} (경험치 ${Math.round(o.exp)} / 다음 ${expFor(l + 1)}) · 함락 ${o.wins}회</div>
+      <table class="st">${STAT_KEYS.map(k => `<tr><td>${k}</td><td><div class="bar"><i style="width:${g[k]}%"></i></div></td><td>${g[k]}</td></tr>`).join('')}</table>
+      <div style="margin-top:8px">생몰 ${esc(g.born)}~${esc(g.died)} · 점수 ${g.점수}</div>
+      <div class="muted">개성(원문): ${esc(g.개성_원문 || '-')}</div>
+      <div style="margin-top:6px">${seat ? '지금 자리: ' + esc(seat.label) + ' (' + esc(seat.zone.name) + ')' : '자리 없음 — 빈자리에서 임명하십시오'}</div>
+    </div></div>`);
+}
+function showOwned() {
+  const list = Object.keys(state.owned).map(k => BY[k]).filter(Boolean)
+    .sort((a, b) => 'SABCD'.indexOf(a.등급) - 'SABCD'.indexOf(b.등급) || b.점수 - a.점수);
+  openPanel(`보유 장수 ${list.length}명`, list.length ? `<div class="grid">${list.map(g => cardHTML(g, seatOf(g.name_ja) ? '<span class="tag up">임명됨</span>' : '')).join('')}</div>` : '<p>아직 장수가 없습니다. 왼쪽 객잔에서 모집하십시오.</p>');
+  bindCards(showBio);
+}
+function showAssign(seat) {
+  const z = seat.zone;
+  const list = Object.keys(state.owned).map(k => BY[k]).filter(Boolean).sort((a, b) => b[z.stat] - a[z.stat]);
+  closeDlg();
+  openPanel(`${seat.label} 자리에 장수 임명`,
+    `<p>${esc(z.name)}은(는) <b>${z.stat}</b>이 높은 장수가 경험치를 더 받습니다. (${z.stat} 높은 순)</p>` +
+    (list.length ? `<div class="grid">${list.map(g => { const s = seatOf(g.name_ja); return cardHTML(g, `<div class="cg">${z.stat} ${g[z.stat]}</div>${s ? `<span class="tag up">${esc(s.label)}</span>` : ''}`); }).join('')}</div>` : '<p>보유 장수가 없습니다. 객잔에서 먼저 모집하십시오.</p>'));
+  bindCards(g => {
+    const prev = seatOf(g.name_ja);
+    if (prev) Object.assign(state.seats[prev.id], { card: null, st: '대기', task: null });
+    Object.assign(state.seats[seat.id], { card: g.name_ja, st: '대기', task: null });
+    save(); closePanel();
+    say({ g, name: g.표시명, text: `${seat.label} 자리를 맡겠사옵니다. 주공의 명만 기다리겠나이다.`, opts: [{ t: '좋다', fn: closeDlg }] });
+  });
+}
+function showBoard() {
+  const fighting = SEATS.filter(s => ['교전', '고전'].includes(state.seats[s.id].st));
+  openPanel('방문 게시판 — 전황',
+    `<h3>공략 중인 성</h3>${fighting.length ? '<ul class="list">' + fighting.map(s => { const ss = state.seats[s.id], g = BY[ss.card]; return `<li>${esc(ss.task)} — ${esc(g.표시명)} (${esc(s.label)}) ${ss.st === '고전' ? '<b style="color:#c0392b">고전! 주공의 판단을 기다림</b>' : '남은 ' + Math.max(0, Math.ceil((ss.end - Date.now()) / 1000)) + '초'}</li>`; }).join('') + '</ul>' : '<p class="muted">출진한 장수가 없습니다.</p>'}
+     <h3>최근 전과</h3>${state.log.length ? '<ul class="list">' + state.log.slice(-12).reverse().map(l => `<li>${esc(l)}</li>`).join('') + '</ul>' : '<p class="muted">아직 없습니다.</p>'}
+     <p class="muted">시제품이라 성(과제)은 가짜입니다. 나중에 크롬 프로필 매니저의 맡김표 항목으로 바뀝니다.</p>`);
+}
+function showReward() {
+  rollDay();
+  const rows = Object.entries(state.today).map(([k, v]) => [BY[k], v]).filter(r => r[0]).sort((a, b) => b[1] - a[1]);
+  const mvp = rows[0];
+  openPanel('논공행상 — 오늘의 전공',
+    rows.length ? `<div class="row">${portrait(mvp[0])}<div><div style="font-size:24px">오늘의 으뜸 공신: ${esc(mvp[0].표시명)}</div><div>함락 ${mvp[1]}회</div>
+      ${state.rewarded ? '<p class="muted">오늘 포상은 이미 받았습니다.</p>' : '<div class="pbtn" id="rwd">포상 내리기 (군자금 +300, 경험치 +100)</div>'}</div></div>
+      <h3>전공 순위</h3><ol class="list">${rows.map(r => `<li>${esc(r[0].표시명)} — 함락 ${r[1]}회</li>`).join('')}</ol>`
+      : '<p>오늘은 아직 함락한 성이 없습니다.</p>');
+  const b = $('rwd');
+  if (b) b.onclick = () => { state.gold += 300; state.owned[mvp[0].name_ja].exp += 100; state.rewarded = true; save(); showReward(); };
+}
+async function showRules() {
+  closeDlg();
+  let r = {}; try { r = await fetch('gacha_rules.json').then(x => x.json()); } catch (e) { }
+  openPanel('모집 규칙',
+    `<ul class="list"><li>S급 30명 · A급 120명 · B·C·D급 844명 (삼국지14 능력치로 등급을 매김)</li>
+     <li>기본 확률: S 4.5% · A 20% · B·C·D 75.5% (삼국지 전략판 한국 공식 공시의 5성·4성·3성)</li>
+     <li>보장: 2번 연속 B 이하면 3번째는 A 확정 · 26번 동안 S가 없으면 27번째는 S 확정 → 실제 S 약 5.6%</li>
+     <li>S급 상위 10명(최고 명장)은 다른 S급의 절반 확률</li>
+     <li>같은 장수가 또 나오면 ★ 승급(최대 5성, 그다음은 군자금 30 돌려받음)</li>
+     <li>군자금은 성을 함락하거나 논공행상 포상으로 얻습니다</li></ul>
+     <p>지금 보장까지: A급 ${Math.max(1, 3 - state.sinceA)}번 · S급 ${Math.max(1, 27 - state.sinceS)}번 · 지금까지 ${state.pulls}번 모집</p>
+     <p class="muted">${esc(r['출처'] || '')}</p>`);
+}
+function showHelp() {
+  openPanel('조작법',
+    `<ul class="list"><li>방향키 또는 WASD: 주공 이동</li><li>Space / Enter: 가까운 장수·장소에 말 걸기, 대화 넘기기, 고르기</li>
+     <li>↑↓: 대화에서 고르기 · Esc: 대화나 창 닫기</li><li>장수·장소를 마우스로 눌러도 바로 말을 겁니다</li>
+     <li>객잔에서 모집 → 빈자리에서 장수 임명 → 출진 → 함락하면 군자금과 경험치</li>
+     <li>그림 넣기: <code>내 문서\\my-skills-data\\personal-samguk-camp\\portraits\\관우.png</code>(초상화), <code>…\\sd\\관우.png</code>(지도용 꼬마 그림, 배경 투명). 이름은 명부의 '표시명'</li></ul>`);
+}
+
+// ───────── 대화 ─────────
+let dlg = null, typeTimer = null;
+function say(o) {
+  dlg = Object.assign({ sel: 0, shown: 0, opts: [] }, o);
+  $('dportrait').innerHTML = o.g ? portrait(o.g) : `<div class="pt"><span>${esc(o.icon || '令')}</span></div>`;
+  $('dname').textContent = o.name || '';
+  $('dtext').textContent = ''; $('dopts').innerHTML = '';
+  $('dialog').classList.add('on');
+  clearInterval(typeTimer);
+  typeTimer = setInterval(() => {
+    dlg.shown++; $('dtext').textContent = dlg.text.slice(0, dlg.shown);
+    if (dlg.shown >= dlg.text.length) { clearInterval(typeTimer); drawOpts(); }
+  }, 28);
+}
+function drawOpts() {
+  $('dopts').innerHTML = dlg.opts.map((o, i) => `<div class="opt ${i === dlg.sel ? 'sel' : ''}" data-i="${i}">${esc(o.t)}</div>`).join('');
+  for (const el of $('dopts').children) el.onclick = () => choose(+el.dataset.i);
+}
+function choose(i) { const o = dlg && dlg.opts[i]; if (o) o.fn(); }
+function closeDlg() { clearInterval(typeTimer); dlg = null; $('dialog').classList.remove('on'); }
+function dlgKey(k) {
+  if (k === 'Escape') return closeDlg();
+  if (dlg.shown < dlg.text.length) { if (k === ' ' || k === 'Enter') { dlg.shown = dlg.text.length; $('dtext').textContent = dlg.text; clearInterval(typeTimer); drawOpts(); } return; }
+  if (k === 'ArrowUp' || k === 'w') { dlg.sel = (dlg.sel + dlg.opts.length - 1) % dlg.opts.length; drawOpts(); }
+  else if (k === 'ArrowDown' || k === 's') { dlg.sel = (dlg.sel + 1) % dlg.opts.length; drawOpts(); }
+  else if (k === ' ' || k === 'Enter') { if (dlg.opts.length) choose(dlg.sel); else closeDlg(); }
+}
+
+// ───────── 장수 말투 ─────────
+const VOICE = {
+  무력: { hi: '주공, 싸울 곳을 정해 주시오! 몸이 근질거리오.', go: '이 몸이 단숨에 베어 버리겠소!', hard: '주공! 적이 생각보다 단단하오. 밀어붙일까, 물러설까?' },
+  지력: { hi: '주공, 계책은 이미 서 있사옵니다.', go: '적의 허를 찌르겠나이다.', hard: '주공, 예상치 못한 변수가 생겼사옵니다. 판단을 내려 주소서.' },
+  통솔: { hi: '군을 정비해 두었사옵니다. 언제든 나설 수 있나이다.', go: '전군, 진격하라!', hard: '주공, 진형이 흔들리고 있사옵니다. 어찌하오리까?' },
+  정치: { hi: '창고와 문서는 가지런하옵니다, 주공.', go: '일을 조리 있게 처리하겠나이다.', hard: '주공, 일이 얽혀 풀리지 않사옵니다. 하명하소서.' },
+  매력: { hi: '주공을 뵈니 마음이 든든하옵니다.', go: '명을 받들겠나이다!', hard: '주공, 사람들의 마음이 흔들리옵니다. 어찌할까요?' },
+};
+
+// ───────── 상호작용 ─────────
+function talkSeat(seat) {
+  const ss = state.seats[seat.id];
+  if (!ss.card) {
+    return say({ name: '빈자리 · ' + seat.label, icon: '空', text: `${seat.zone.name}의 이 자리를 맡을 장수가 없사옵니다.\n(이 구역은 ${seat.zone.stat}이 높은 장수가 경험치를 더 받습니다)`, opts: [{ t: '장수 임명', fn: () => showAssign(seat) }, { t: '물러가라', fn: closeDlg }] });
+  }
+  const g = BY[ss.card], v = VOICE[topStat(g)];
+  const base = [{ t: '열전 보기', fn: () => { closeDlg(); showBio(g); } }];
+  if (ss.st === '대기') {
+    say({ g, name: `${g.표시명} · ${seat.label}`, text: v.hi, opts: [
+      { t: '출진하라', fn: () => chooseCastle(seat) }, ...base,
+      { t: '장수 교체', fn: () => showAssign(seat) },
+      { t: '해임 (자리 비우기)', fn: () => { Object.assign(ss, { card: null, st: '대기', task: null }); save(); closeDlg(); } },
+      { t: '물러가라', fn: closeDlg }] });
+  } else if (ss.st === '교전') {
+    say({ g, name: `${g.표시명} · 교전 중`, text: `${ss.task} 공략 중이옵니다. 함락까지 약 ${Math.max(1, Math.ceil((ss.end - Date.now()) / 1000))}초.`, opts: [...base, { t: '물러가라', fn: closeDlg }] });
+  } else if (ss.st === '고전') {
+    say({ g, name: `${g.표시명} · 고전`, text: v.hard, opts: [
+      { t: '계속 진격하라', fn: () => { Object.assign(ss, { st: '교전', end: Date.now() + 8000 + Math.random() * 10000 }); save(); say({ g, name: g.표시명, text: '명을 받들겠나이다! 다시 밀어붙이겠소.', opts: [{ t: '좋다', fn: closeDlg }] }); } },
+      { t: '철수하라', fn: () => { Object.assign(ss, { st: '대기', task: null }); state.log.push(`${g.표시명}, ${ss.task || '성'}에서 철수`); save(); closeDlg(); } },
+      ...base] });
+  } else if (ss.st === '병량고갈') {
+    say({ g, name: `${g.표시명} · 병량 고갈`, text: `병량이 다하여 보급을 기다리고 있사옵니다…\n(약 ${Math.max(1, Math.ceil((ss.end - Date.now()) / 1000))}초 뒤 회복. 나중에는 실제 사용량 소진·풀리는 시각과 이어집니다)`, opts: [...base, { t: '푹 쉬어라', fn: closeDlg }] });
+  }
+}
+function chooseCastle(seat) {
+  const busy = new Set(SEATS.map(s => state.seats[s.id].task).filter(Boolean));
+  const free = CASTLES.filter(c => !busy.has(c[0] + '성 (' + c[1] + ')'));
+  const opts = [...free].sort(() => Math.random() - 0.5).slice(0, 4).map(c => ({ t: `${c[0]}성 — ${c[1]}`, fn: () => sortie(seat, c[0] + '성 (' + c[1] + ')') }));
+  const g = BY[state.seats[seat.id].card];
+  say({ g, name: g.표시명, text: '어느 성을 치리이까?', opts: [...opts, { t: '그만두라', fn: closeDlg }] });
+}
+function sortie(seat, task) {
+  const ss = state.seats[seat.id], g = BY[ss.card];
+  Object.assign(ss, { st: '교전', task, end: Date.now() + 15000 + Math.random() * 20000, hard: false });
+  save();
+  say({ g, name: g.표시명, text: VOICE[topStat(g)].go, opts: [{ t: '무운을 비노라', fn: closeDlg }] });
+}
+function talkPlace(p) {
+  if (p.id === 'inn') say({ name: '객잔 주인', icon: '酒', text: '어서 오시오, 주공. 천하의 인재가 이 객잔에 모여 있소.\n누구를 불러 드릴까?', opts: [
+    { t: `1회 모집 (군자금 ${PULL_COST})`, fn: () => doPull(1) }, { t: `10연 모집 (군자금 ${PULL_COST * 10})`, fn: () => doPull(10) },
+    { t: '모집 규칙 보기', fn: showRules }, { t: '물러가라', fn: closeDlg }] });
+  else if (p.id === 'board') { closeDlg(); showBoard(); }
+  else if (p.id === 'granary') {
+    const tired = SEATS.filter(s => state.seats[s.id].st === '병량고갈').length;
+    say({ name: '병량고 관리인', icon: '糧', text: `지금 병량이 떨어진 부대는 ${tired}곳이옵니다.\n(시제품이라 가짜 수치입니다. 나중에 Claude 사용량과 풀리는 시각을 보여 드립니다)`, opts: [{ t: '알겠다', fn: closeDlg }] });
+  }
+}
+function interact(t) { if (!t) return; if (t.zone) talkSeat(t); else talkPlace(t); }
+
+// ───────── 시간 흐름 ─────────
+const floats = [];
+function tick() {
+  const now = Date.now(); let changed = false;
+  rollDay();
+  for (const s of SEATS) {
+    const ss = state.seats[s.id];
+    if (ss.st === '교전' && now >= ss.end) {
+      if (!ss.hard && Math.random() < 0.15) { ss.st = '고전'; ss.hard = true; floats.push({ x: s.x, y: s.y - 40, t: '주공!', life: 2, col: '#c0392b' }); }
+      else conquer(s);
+      changed = true;
+    } else if (ss.st === '병량고갈' && now >= ss.end) { ss.st = '대기'; changed = true; }
+  }
+  if (changed) save();
+}
+function conquer(s) {
+  const ss = state.seats[s.id], g = BY[ss.card], o = state.owned[ss.card];
+  const gain = Math.round(40 + g[s.zone.stat] * 0.6), gold = 150;
+  const before = lv(o.exp);
+  o.exp += gain; o.wins++; state.gold += gold;
+  state.today[ss.card] = (state.today[ss.card] || 0) + 1;
+  state.log.push(`${g.표시명}, ${ss.task} 함락 (경험치 +${gain}, 군자금 +${gold})`);
+  if (state.log.length > 100) state.log.shift();
+  floats.push({ x: s.x, y: s.y - 40, t: `함락! +${gold}`, life: 2.2, col: '#b8860b' });
+  if (lv(o.exp) > before) floats.push({ x: s.x, y: s.y - 62, t: `Lv ${lv(o.exp)}!`, life: 2.6, col: '#2e86c1' });
+  Object.assign(ss, { st: '대기', task: null });
+  if (Math.random() < 0.08) Object.assign(ss, { st: '병량고갈', end: Date.now() + 60000 });
+}
+
+// ───────── 그리기 ─────────
+const cv = $('cv'), cx = cv.getContext('2d');
+cv.width = W; cv.height = H;
+function fit() { const s = Math.min(innerWidth / W, innerHeight / H); cv.style.width = W * s + 'px'; cv.style.height = H * s + 'px'; }
+addEventListener('resize', fit); fit();
+const player = { x: 520, y: 400 };
+const keys = {};
+const sdCache = {};
+function sd(g) {
+  let c = sdCache[g.표시명];
+  if (!c) { c = sdCache[g.표시명] = { ok: false, img: new Image() }; c.img.onload = () => c.ok = true; c.img.src = '/data/sd/' + encodeURIComponent(g.표시명) + '.png'; }
+  return c.ok ? c.img : null;
+}
+const FONT = "'Gungsuh','궁서','Batang',serif";
+const GC = { S: '#d4a017', A: '#9b59b6', B: '#2e86c1', C: '#27ae60', D: '#7f8c8d' };
+function rr(x, y, w, h, r) { cx.beginPath(); cx.roundRect(x, y, w, h, r); }
+function drawGround(t) {
+  cx.fillStyle = '#e6d3a8'; cx.fillRect(0, 0, W, H);
+  cx.globalAlpha = 0.08; cx.fillStyle = '#6b4a1f';
+  for (let i = 0; i < 160; i++) { const x = (i * 97) % W, y = (i * 53) % H; cx.fillRect(x, y, 2, 2); }
+  cx.globalAlpha = 1;
+  // 길
+  cx.strokeStyle = '#cdb27e'; cx.lineWidth = 34; cx.lineCap = 'round';
+  cx.beginPath();
+  cx.moveTo(600, 340); cx.lineTo(600, 700); cx.moveTo(220, 170); cx.lineTo(600, 400); cx.lineTo(940, 170);
+  cx.moveTo(240, 580); cx.lineTo(600, 420); cx.lineTo(930, 580); cx.moveTo(150, 375); cx.lineTo(600, 410);
+  cx.stroke();
+  // 강
+  cx.fillStyle = '#7fa7c2'; cx.fillRect(1110, 0, 90, H);
+  cx.strokeStyle = '#bfd7e6'; cx.lineWidth = 2;
+  for (let y = 20; y < H; y += 40) { cx.beginPath(); const o = Math.sin(t / 600 + y) * 6; cx.moveTo(1125 + o, y); cx.quadraticCurveTo(1150 + o, y - 8, 1175 + o, y); cx.stroke(); }
+  // 깃발
+  for (const [x, y, c] of [[470, 180, '#c0392b'], [730, 180, '#c0392b'], [60, 60, '#3d7a3d'], [1080, 60, '#2c3e70'], [60, 470, '#a04020'], [1080, 470, '#2471a3']]) {
+    cx.strokeStyle = '#5a3d1a'; cx.lineWidth = 3; cx.beginPath(); cx.moveTo(x, y); cx.lineTo(x, y - 46); cx.stroke();
+    cx.fillStyle = c; cx.beginPath(); const w = Math.sin(t / 300 + x) * 4; cx.moveTo(x, y - 46); cx.lineTo(x + 26, y - 40 + w); cx.lineTo(x, y - 30); cx.fill();
+  }
+}
+function drawZones() {
+  for (const z of ZONES) {
+    cx.fillStyle = z.col + 'cc'; rr(z.x, z.y, z.w, z.h, 14); cx.fill();
+    cx.setLineDash([8, 6]); cx.strokeStyle = '#6b4a1f88'; cx.lineWidth = 2; cx.stroke(); cx.setLineDash([]);
+    cx.fillStyle = '#2b1d0e'; cx.font = `bold 22px ${FONT}`; cx.textAlign = 'left'; cx.fillText(z.name, z.x + 14, z.y + 30);
+    cx.font = `14px ${FONT}`; cx.fillStyle = '#5a3d1a'; cx.fillText(z.sub + ` · ${z.stat} 우대`, z.x + 14, z.y + 50);
+  }
+  // 중앙 막사 천막
+  cx.fillStyle = '#b03a2e'; cx.beginPath(); cx.moveTo(600, 205); cx.lineTo(660, 255); cx.lineTo(540, 255); cx.fill();
+  cx.fillStyle = '#7b241c'; cx.fillRect(588, 235, 24, 20);
+}
+function drawPlaces(t) {
+  for (const p of PLACES) {
+    cx.fillStyle = '#5a3d1a'; rr(p.x - 26, p.y - 26, 52, 52, 6); cx.fill();
+    cx.fillStyle = '#f3e6c4'; rr(p.x - 21, p.y - 21, 42, 42, 4); cx.fill();
+    cx.fillStyle = '#7b241c'; cx.font = `bold 30px ${FONT}`; cx.textAlign = 'center'; cx.fillText(p.icon, p.x, p.y + 11);
+    cx.fillStyle = '#2b1d0e'; cx.font = `15px ${FONT}`; cx.fillText(p.name, p.x, p.y + 46);
+  }
+}
+function drawSeat(s, t) {
+  const ss = state.seats[s.id];
+  const bob = ss.st === '교전' ? Math.sin(t / 120 + s.x) * 3 : ss.st === '병량고갈' ? 0 : Math.sin(t / 500 + s.x) * 1.5;
+  const y = s.y + bob;
+  cx.textAlign = 'center';
+  if (!ss.card) {
+    cx.strokeStyle = '#6b4a1f88'; cx.setLineDash([4, 4]); cx.lineWidth = 2; cx.beginPath(); cx.arc(s.x, y, 18, 0, 7); cx.stroke(); cx.setLineDash([]);
+    cx.fillStyle = '#6b4a1f99'; cx.font = `16px ${FONT}`; cx.fillText('空', s.x, y + 6);
+    cx.font = `12px ${FONT}`; cx.fillText(s.label, s.x, y + 34);
+    return;
+  }
+  const g = BY[ss.card]; if (!g) return;
+  const img = sd(g);
+  cx.fillStyle = '#0003'; cx.beginPath(); cx.ellipse(s.x, s.y + 20, 16, 5, 0, 0, 7); cx.fill();
+  if (img) cx.drawImage(img, s.x - 24, y - 44, 48, 64);
+  else {
+    cx.fillStyle = GC[g.등급]; cx.beginPath(); cx.arc(s.x, y, 20, 0, 7); cx.fill();
+    cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(s.x, y, 16, 0, 7); cx.fill();
+    cx.fillStyle = '#2b1d0e'; cx.font = `bold 18px ${FONT}`; cx.fillText(g.name_ja.slice(0, 1), s.x, y + 6);
+  }
+  cx.font = `13px ${FONT}`; cx.fillStyle = '#2b1d0e';
+  cx.fillText(`${g.표시명} Lv${lv(state.owned[ss.card]?.exp || 0)}`, s.x, s.y + 36);
+  const icon = { 교전: '⚔', 고전: '❗', 병량고갈: '💤' }[ss.st];
+  if (icon && (ss.st !== '고전' || Math.floor(t / 400) % 2)) { cx.font = '20px sans-serif'; cx.fillText(icon, s.x, y - 28); }
+}
+function drawPlayer(t) {
+  const { x, y } = player;
+  cx.fillStyle = '#0004'; cx.beginPath(); cx.ellipse(x, y + 18, 15, 5, 0, 0, 7); cx.fill();
+  cx.fillStyle = '#7b241c'; cx.beginPath(); cx.arc(x, y, 18, 0, 7); cx.fill();
+  cx.strokeStyle = '#f1c40f'; cx.lineWidth = 3; cx.stroke();
+  cx.fillStyle = '#f3e6c4'; cx.font = `bold 20px ${FONT}`; cx.textAlign = 'center'; cx.fillText('主', x, y + 7);
+}
+function nearest() {
+  let best = null, bd = 52;
+  for (const o of [...SEATS, ...PLACES]) { const d = Math.hypot(o.x - player.x, o.y - player.y); if (d < bd) { bd = d; best = o; } }
+  return best;
+}
+function drawNight(t) {
+  const h = new Date().getHours();
+  if (h >= 7 && h < 20) return;
+  cx.fillStyle = 'rgba(12,16,45,.5)'; cx.fillRect(0, 0, W, H);
+  cx.globalCompositeOperation = 'lighter';
+  for (const p of [...PLACES, { x: 600, y: 260 }]) {
+    const r = 70 + Math.sin(t / 150 + p.x) * 5;
+    const gr = cx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+    gr.addColorStop(0, 'rgba(255,170,60,.45)'); gr.addColorStop(1, 'rgba(255,170,60,0)');
+    cx.fillStyle = gr; cx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+  }
+  cx.globalCompositeOperation = 'source-over';
+}
+let last = performance.now(), tickAcc = 0;
+function frame(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  tickAcc += dt; if (tickAcc > 0.5) { tickAcc = 0; tick(); }
+  if (!dlg && !$('panel').classList.contains('on')) {
+    let dx = 0, dy = 0;
+    if (keys.ArrowLeft || keys.a) dx--; if (keys.ArrowRight || keys.d) dx++;
+    if (keys.ArrowUp || keys.w) dy--; if (keys.ArrowDown || keys.s) dy++;
+    if (dx || dy) { const m = 220 * dt / Math.hypot(dx, dy); player.x = Math.max(20, Math.min(1090, player.x + dx * m)); player.y = Math.max(20, Math.min(H - 20, player.y + dy * m)); }
+  }
+  drawGround(t); drawZones(); drawPlaces(t);
+  [...SEATS].sort((a, b) => a.y - b.y).forEach(s => drawSeat(s, t));
+  drawPlayer(t);
+  for (let i = floats.length - 1; i >= 0; i--) {
+    const f = floats[i]; f.life -= dt; f.y -= 22 * dt;
+    if (f.life <= 0) { floats.splice(i, 1); continue; }
+    cx.globalAlpha = Math.min(1, f.life); cx.fillStyle = f.col; cx.font = `bold 18px ${FONT}`; cx.textAlign = 'center'; cx.fillText(f.t, f.x, f.y); cx.globalAlpha = 1;
+  }
+  drawNight(t);
+  const n = nearest();
+  if (n && !dlg && !$('panel').classList.contains('on')) {
+    const label = 'Space: ' + (n.zone ? (state.seats[n.id].card ? '말 걸기' : '빈자리') : n.name);
+    cx.font = `15px ${FONT}`; const w = cx.measureText(label).width + 16;
+    cx.fillStyle = 'rgba(43,29,14,.85)'; rr(player.x - w / 2, player.y - 58, w, 24, 4); cx.fill();
+    cx.fillStyle = '#f3e6c4'; cx.textAlign = 'center'; cx.fillText(label, player.x, player.y - 41);
+  }
+  requestAnimationFrame(frame);
+}
+
+// ───────── 입력 ─────────
+addEventListener('keydown', e => {
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) e.preventDefault();
+  if ($('panel').classList.contains('on')) { if (k === 'Escape') closePanel(); return; }
+  if (dlg) { dlgKey(k); return; }
+  keys[k] = true;
+  if (k === ' ' || k === 'Enter') interact(nearest());
+});
+addEventListener('keyup', e => { const k = e.key.length === 1 ? e.key.toLowerCase() : e.key; keys[k] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+cv.addEventListener('click', e => {
+  if (dlg || $('panel').classList.contains('on')) return;
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  let best = null, bd = 32;
+  for (const o of [...SEATS, ...PLACES]) { const d = Math.hypot(o.x - x, o.y - y); if (d < bd) { bd = d; best = o; } }
+  if (best) { player.x = best.x; player.y = best.y + 40; interact(best); }
+});
+function hud() {
+  $('hGold').textContent = `💰 군자금 ${state.gold.toLocaleString()}`;
+  $('hCount').textContent = `👥 장수 ${Object.keys(state.owned).length} / ${ROSTER.length || 994}`;
+  $('hPity').textContent = `보장까지 A ${Math.max(1, 3 - state.sinceA)} · S ${Math.max(1, 27 - state.sinceS)}`;
+}
+$('bOwned').onclick = () => { closeDlg(); showOwned(); };
+$('bReward').onclick = () => { closeDlg(); showReward(); };
+$('bHelp').onclick = () => { closeDlg(); showHelp(); };
+$('bTest').onclick = () => { state.gold += 1000; save(); };
+$('bReset').onclick = () => { if (confirm('보유 장수와 진행을 모두 지우고 처음부터 시작할까요?')) { localStorage.removeItem(SAVE_KEY); location.reload(); } };
+
+// ───────── 시작 ─────────
+(async () => {
+  load();
+  try { await loadRoster(); }
+  catch (e) { say({ name: '오류', text: '장수 명부(generals.json)를 읽지 못했습니다.\n"실행.bat"으로 열었는지, 명부를 만들었는지(scripts\build_roster.py) 확인해 주세요.' }); return; }
+  hud(); tick();
+  requestAnimationFrame(frame);
+  if (!state.tut) {
+    state.tut = true; save();
+    say({ name: '전령', icon: '令', text: '주공, 군영에 오신 것을 환영하옵니다!\n방향키로 움직이시고 Space로 말을 거시옵소서.\n먼저 왼쪽 객잔(酒)에서 인재를 모집하소서. 군자금 3,000이 있사옵니다.', opts: [{ t: '알겠다', fn: closeDlg }] });
+  }
+})();
+</script>
+</body>
+</html>

@@ -13,6 +13,17 @@
 
 ## 🔵 진행 중
 
+### ISSUE-066: 공유 설정은 한 번에 한 PC 만 저장 — '쓰는 PC' 가 저장 담당 (2026-12-04, 교사 결정)
+- **배경**: ISSUE-065 의 근본 원인은 두 PC 매니저가 같은 config.json 을 동시에 저장한 것(12-04 06:23·06:35 두 PC 이름의 충돌 사본이 같은 시각). 교사: "애초에 원드라이브라는 하나의 기준만 쓰면 안 생길 문제는 아닌지" → OneDrive 는 PC 마다 복사본을 두고 나중에 맞추는 도구라 '저장하는 PC 가 하나'여야 하나의 기준이 된다. 교사 확인: **사람은 한 번에 한 PC 만 쓴다**.
+- **해결**(`writer_lock.py`): 공유 폴더 `writer.json` = {저장 담당 PC, 맡은 시각, 담당이 마지막으로 저장한 config.json 지문}.
+  - 담당이 아닌 PC 매니저는 config.json 을 읽기만 하고(다른 PC 변경은 계속 받아들임) 이 PC 에서 바꾼 것은 메모리에 둔다. 창 제목에 '설정 읽기만(저장 담당: …)'.
+  - 이 PC 에서 1분 안에 사람 입력이 있으면 담당을 넘겨받는다. 단 앞 담당의 마지막 저장(지문)이 이 PC 에 내려온 뒤에 — 안 내려오면 최대 3분 기다리고 그래도 안 오면 넘겨받음(그 경우는 ISSUE-065 안전망이 받침). 넘겨받으면 들고 있던 변경을 합쳐 바로 저장.
+  - writer.json 이 없으면(처음 켬·PC 한 대) 켜자마자 담당. 저장 직전마다 담당인지 다시 보고, 매니저를 끌 때도 넘겨받아 저장.
+  - automation.log: '설정 저장 담당 넘겨받음'(A → B), '설정 저장 담당 넘김'.
+- **남은 일**: 다른 PC(DESKTOP-75CHOPF)도 이 판을 받아야 효과 — 옛 판은 writer.json 을 모르고 계속 저장. `pauses.json`(usage_pause)은 아직 담당 구분 없이 저장.
+- **시험**: `test_writer_lock.py`, `test_chrome_profiles_ui.py::test_only_writer_pc_saves_shared_config`.
+- **관련 파일**: `writer_lock.py`, `chrome_profiles.py`(check_writer·write_config·adopt_config·sync_config_from_disk·closeEvent).
+
 ### ISSUE-065: 소진으로 닫은 게 훨씬 많은데 '풀린 2개'만 — OneDrive 충돌로 소진 기록이 사라짐 (2026-12-04, 교사 보고)
 - **보고(말 그대로)**: "소진되어서 중지한게 2개보다 훨씬 많을텐데 2개만 그게 가능하네?"
 - **원인(확인)**: 12-04 '일시 중지 일괄 닫기'로 닫은 계정은 12개인데 공유 config.json 의 `closed_states` 에는 4개만 남음. 공유 폴더에 OneDrive 충돌 사본 25개(`config-pc-N.json`, `config-DESKTOP-75CHOPF-N.json`)와 `pauses-pc-4.json` — 두 PC 매니저가 같은 파일에 쓰다 부딪히면 OneDrive 가 **새 내용을 사본으로 빼고 옛 내용을 config.json 에 되돌림**. 3-way 병합은 되돌려진 파일에 없는 키를 '다른 PC 가 지움'으로 받아들여 소진 기록이 지워졌다(06:42 사본에만 1427·171·172 가 남아 있었음). 18:10 일시 중지 기록도 `pauses-pc-4.json` 으로 밀려나고 `pauses.json` 은 빈 채 — 닫을 때 적어 둔 풀리는 시각(closed_states.resume)으로 대기 표시는 맞았음.
@@ -21,7 +32,7 @@
   - 소진 기록은 지우지 않고 다시 열면 `opened` 시각을 적는다(`mark_close_record_opened`, `live_close_record`). '열고 이어서'·다른 방법으로 다시 열어 읽음 둘 다.
   - 병합에서 `closed_states` 만 base 를 보지 않고 ours·disk 를 모아 계정마다 시각(at·opened 중 늦은 것)이 늦은 쪽을 고름(`config_merge.merge_closed_states`). 키가 빠진 쪽은 '모름' — 되돌려진 파일이 와도 켜진 매니저가 다시 채움. `opened` 표시는 14일 뒤 지움.
   - 5초 점검 때 충돌 사본 목록이 바뀌었으면 사본을 읽어 3일 안의 기록·표시를 합침(`absorb_conflict_copies`, `config_merge.absorb_conflict_closed`). 되살리면 automation.log '충돌 사본에서 소진 기록 되살림'.
-- **남은 일**: 다른 PC(DESKTOP-75CHOPF)도 이 판으로 받아야 함 — 옛 판 매니저는 여전히 기록을 지우고, 새 판은 그걸 다시 채워 넣어 엇갈림. `pauses.json` 충돌은 아직 그대로(열린 창은 20초 읽기로 다시 찾고, 닫은 창은 closed_states.resume 로 버팀). 충돌 자체를 줄이려면 저장 횟수(대화 주소 바뀔 때마다 저장 등)를 줄이는 게 다음 일.
+- **남은 일**: 다른 PC(DESKTOP-75CHOPF)도 이 판으로 받아야 함. 충돌 자체는 ISSUE-066(저장은 한 PC 만)으로 막고, 이 항목은 넘겨받는 순간의 안전망으로 남김. `pauses.json` 충돌은 아직 그대로(열린 창은 20초 읽기로 다시 찾고, 닫은 창은 closed_states.resume 로 버팀).
 - **시험**: `test_config_merge.py::test_closed_states_survive_onedrive_revert`·`test_old_opened_marks_dropped_and_old_copies_ignored`, `test_chrome_profiles_ui.py::test_conflict_copy_close_records_absorbed`, 이어서 열기 시험은 '다시 열림 표시'로 바꿈.
 - **관련 파일**: `config_merge.py`, `chrome_profiles.py`(closed_state·mark_close_record_opened·drop_stale_close_record·resume_accounts·absorb_conflict_copies·sync_config_from_disk).
 

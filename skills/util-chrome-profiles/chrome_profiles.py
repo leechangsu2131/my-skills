@@ -1950,6 +1950,7 @@ if __name__ == "__main__" and "--check" in sys.argv:
 # ───────────────────────── 화면 ─────────────────────────
 import threading  # noqa: E402
 
+import writer_lock  # noqa: E402  같은 폴더: 공유 설정 저장은 한 PC 만(ISSUE-066)
 import usage_pause  # noqa: E402  같은 폴더: 일시 중지 문구 → 다시 쓸 시각 (pauses.json)
 import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.csv 에 한 줄 (ISSUE-006)
 from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal  # noqa: E402
@@ -3897,10 +3898,13 @@ class Tree(QTreeWidget):
         self.on_drop()
 
 
+WINDOW_TITLE = "Chrome·Edge 프로필 매니저"
+
+
 class Manager(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Chrome·Edge 프로필 매니저")
+        self.setWindowTitle(WINDOW_TITLE)
         self.resize(1200, 720)
         self.profile_info = load_profiles()
         self.profile_links = config_merge.load_links(PROFILE_LINKS)   # 로그인 안 한 프로필 → 사용자가 알려 준 계정(이 PC 만)
@@ -3922,6 +3926,11 @@ class Manager(QMainWindow):
         self.cfg_base = copy.deepcopy(self.cfg)   # 마지막으로 읽거나 쓴 파일 내용(저장 때 '이 PC 가 바꾼 것'만 가리려고)
         self.cfg_mtime = self.config_mtime()
         self._conflict_seen: tuple = ()   # 이미 훑은 OneDrive 충돌 사본 (이름, 수정 시각)(ISSUE-065)
+        self.writer_role = False          # 이 PC 가 공유 설정 저장 담당인지(ISSUE-066)
+        self._takeover_since: float | None = None
+        self._writer_since: str | None = None
+        self._adopt_source: dict | None = None   # 담당이 아닐 때 받아들일 병합 결과(파일에는 안 씀)
+        self.check_writer(flush=False)
         self._adopt_pending = False
         self._tree_columns_dirty = False
         self.last_broadcast = ""
@@ -4883,8 +4892,23 @@ class Manager(QMainWindow):
             time.sleep(0.2)
             disk = config_merge.read_json(CONFIG) if CONFIG.exists() else {}
         merged = config_merge.merge_config(self.cfg_base, ours, disk)
+        self.check_writer(flush=False)   # 그 사이 다른 PC 가 넘겨받았으면 쓰지 않게
+        if not self.writer_role:   # 저장 담당이 아니면 읽기만 — 이 PC 가 바꾼 것은 메모리에 두었다가 담당이 되면 저장(ISSUE-066)
+            if isinstance(disk, dict):
+                self.cfg_base = copy.deepcopy(disk)
+            self.cfg_mtime = self.config_mtime()
+            if merged != ours and not self._adopt_pending:
+                self._adopt_source = copy.deepcopy(merged)
+                self._adopt_pending = True
+                QTimer.singleShot(0, self.adopt_config)
+            return
         if merged != disk:
             write_json_atomic(CONFIG, merged)
+            try:   # 다음 담당이 '내 마지막 저장이 내려왔는지' 알아보게 지문을 적는다
+                writer_lock.write_writer(writer_lock.writer_path(CONFIG), writer_lock.this_pc(),
+                                         writer_lock.file_hash(CONFIG), since=self._writer_since)
+            except OSError:
+                pass
         self.cfg_base = copy.deepcopy(merged)
         self.cfg_mtime = self.config_mtime()
         if merged != ours and not self._adopt_pending:
@@ -4915,10 +4939,58 @@ class Manager(QMainWindow):
         self.save()
         return True
 
+    # ───── 공유 설정 저장 담당은 한 PC 만 (ISSUE-066) ─────
+    def check_writer(self, flush: bool = True) -> None:
+        """writer.json 을 보고 이 PC 가 저장 담당인지 정한다. 사람이 이 PC 를 쓰기 시작하면 넘겨받고,
+        flush 면 읽기만 하던 동안 바뀐 것을 바로 합쳐 저장한다."""
+        path = writer_lock.writer_path(CONFIG)
+        writer = writer_lock.read_writer(path)
+        if writer is None and path.exists():   # OneDrive 가 쓰는 중 — 이번 차례는 그대로
+            return
+        me = writer_lock.this_pc()
+        waited = time.time() - self._takeover_since if self._takeover_since else 0.0
+        verdict = writer_lock.decide(writer, path.exists(), me, user_idle_seconds(),
+                                     writer_lock.file_hash(CONFIG), waited)
+        was = self.writer_role
+        if verdict == "wait":   # 앞 담당의 마지막 저장이 아직 안 내려옴
+            if self._takeover_since is None:
+                self._takeover_since = time.time()
+                self.statusBar().showMessage(f"이 PC 로 설정 저장을 넘겨받는 중 — {writer['pc']} 의 마지막 저장이 "
+                                             "OneDrive 로 내려오기를 기다립니다(최대 3분).", 15000)
+            self.writer_role = False
+            return
+        self._takeover_since = None
+        if verdict == "take":
+            self._writer_since = datetime.now().isoformat(timespec="seconds")
+            try:
+                writer_lock.write_writer(path, me, writer_lock.file_hash(CONFIG), since=self._writer_since)
+            except OSError:
+                return
+            self.writer_role = True
+            automation_log("설정 저장 담당 넘겨받음", [f"{(writer or {}).get('pc') or '(처음)'} → {me}"
+                                                + (" — 앞 PC 마지막 저장이 3분 넘게 안 내려와 그냥 넘겨받음"
+                                                   if waited >= writer_lock.SYNC_WAIT_SEC else "")])
+        else:
+            self.writer_role = verdict == "writer"
+            if self.writer_role and not self._writer_since:
+                self._writer_since = (writer or {}).get("since")
+        if was and not self.writer_role:
+            automation_log("설정 저장 담당 넘김", [f"{me} → {(writer or {}).get('pc', '')} — 이 PC 는 읽기만"])
+        if was != self.writer_role or not self.windowTitle().startswith(WINDOW_TITLE):
+            self.setWindowTitle(WINDOW_TITLE if self.writer_role else
+                                f"{WINDOW_TITLE} — 설정 읽기만(저장 담당: {(writer or {}).get('pc', '다른 PC')})")
+        if flush and was != self.writer_role:
+            self.statusBar().showMessage("이 PC 가 공유 설정 저장을 맡았습니다." if self.writer_role else
+                                         f"공유 설정 저장은 {(writer or {}).get('pc', '다른 PC')} 가 맡고 있어 이 PC 는 읽기만 합니다.",
+                                         10000)
+            if self.writer_role:
+                self.save()
+
     def sync_config_from_disk(self) -> None:
         """다른 PC(OneDrive)가 설정 파일을 바꿨으면 합쳐서 받아들인다."""
         if self.building or self._adopt_pending:
             return
+        self.check_writer()
         if self.absorb_conflict_copies():
             return
         mtime = self.config_mtime()
@@ -4935,7 +5007,8 @@ class Manager(QMainWindow):
             return
         self._adopt_pending = False
         before = self.cfg_to_file()
-        self.cfg = copy.deepcopy(self.cfg_base)
+        source, self._adopt_source = (self._adopt_source if self._adopt_source is not None else self.cfg_base), None
+        self.cfg = copy.deepcopy(source)
         self.apply_cfg_defaults()
         self.cfg_version = 2
         relinked = config_merge.apply_links(self.profile_info, self.profile_links, self.cfg["account_links"])
@@ -9731,6 +9804,7 @@ class Manager(QMainWindow):
             self.run_steps(windows, steps, "주소를 넣었습니다")
 
     def closeEvent(self, event):
+        self.check_writer()   # 끄는 사람이 이 PC 앞에 있으니 담당을 넘겨받아 저장(ISSUE-066)
         self.save()
         if self.dashboard:
             self.dashboard.stop()

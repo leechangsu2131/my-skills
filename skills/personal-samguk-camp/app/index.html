@@ -60,13 +60,15 @@ table.st td{padding:3px 8px}
 <body>
 <div id="wrap"><canvas id="cv"></canvas></div>
 <div id="hud">
+  <div class="hb" id="hTicket">모집령 -</div>
   <div class="hb" id="hGold">군자금 -</div>
   <div class="hb" id="hCount">장수 -</div>
   <div class="hb" id="hPity">보장 -</div>
-  <div class="hb btn" id="bOwned">📜 보유 장수</div>
+  <div class="hb btn" id="bPetition">📨 상소</div>
+  <div class="hb btn" id="bOwned">👥 보유 장수</div>
   <div class="hb btn" id="bReward">🏆 논공행상</div>
   <div class="hb btn" id="bHelp">❓ 조작법</div>
-  <div class="hb btn" id="bTest" title="시제품 시험용">＋군자금(시험)</div>
+  <div class="hb btn" id="bTest" title="시제품 시험용">＋모집령(시험)</div>
   <div class="hb btn" id="bReset" title="저장된 진행을 지웁니다">처음부터</div>
 </div>
 <div id="dialog"><div id="dportrait"></div><div id="dbody"><div id="dname"></div><div id="dtext"></div><div id="dopts"></div></div></div>
@@ -88,6 +90,7 @@ const ZONES = [
 const PLACES = [
   { id: 'inn', name: '객잔 (인재 모집)', x: 150, y: 375, icon: '酒' },
   { id: 'board', name: '방문 게시판', x: 600, y: 420, icon: '榜' },
+  { id: 'desk', name: '상소함', x: 600, y: 300, icon: '疏' },
   { id: 'granary', name: '병량고', x: 600, y: 690, icon: '糧' },
 ];
 // 시제품용 가짜 과제(성)
@@ -96,7 +99,13 @@ const CASTLES = [
   ['장안', '스킬 문서 다듬기'], ['양양', '테스트 추가'], ['강릉', '매매일지 반영'], ['업', '작업자 일지 점검'],
   ['한중', '배포 점검'], ['완', '그림 파일 정리'], ['하비', '설정 파일 정리'], ['장사', '수업 자료 손보기'],
 ];
-const PULL_COST = 100;
+// 시제품용 가짜 '주공이 할 일'(상소). 나중에 매니저의 '내가 할 일'로 바뀐다
+const FAKE_TODOS = ['PR 검토해 주기', '투자시트 매매 확인', '홈페이지 공지 글 승인', '작업 결과 확인하고 합치기', '공문 첨부 파일 확인',
+  '프로젝트 지침을 고칠지 결정', '새 스킬 이름 정하기', '막힌 설치 문제 판단', '그림 시안 고르기'];
+const TICKET_PER_PULL = 1;        // 모집 1회 = 모집령 1장
+const GOLD_PER_TICKET = 500;      // 군자금 500 → 모집령 1장(객잔)
+const TRAIN_COST = 200, TRAIN_EXP = 60;
+const FAST_MS = 30 * 60 * 1000;   // 30분 안에 처리하면 '신속한 결단'
 
 // ───────── 자리(작업자) 만들기 ─────────
 const SEATS = [];
@@ -114,7 +123,8 @@ for (const z of ZONES) {
 // ───────── 저장 ─────────
 let state;
 function fresh() {
-  return { gold: 3000, sinceA: 0, sinceS: 0, pulls: 0, owned: {}, seats: {}, log: [], day: '', today: {}, rewarded: false, tut: false };
+  return { tickets: 30, gold: 500, sinceA: 0, sinceS: 0, pulls: 0, owned: {}, seats: {}, log: [], day: '', today: {}, rewarded: false, tut: false,
+    petitions: [], petSeq: 0, nextPetition: 0, resolvedToday: 0, peaceDone: false };
 }
 function load() {
   try { state = Object.assign(fresh(), JSON.parse(localStorage.getItem(SAVE_KEY) || '{}')); }
@@ -124,7 +134,7 @@ function load() {
 }
 function save() { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); hud(); }
 function dayKey() { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
-function rollDay() { if (state.day !== dayKey()) { state.day = dayKey(); state.today = {}; state.rewarded = false; } }
+function rollDay() { if (state.day !== dayKey()) { state.day = dayKey(); state.today = {}; state.rewarded = false; state.resolvedToday = 0; state.peaceDone = false; } }
 
 // ───────── 장수 명부 ─────────
 let ROSTER = [], BY = {}, POOL = { S: [], A: [], BCD: [] }, SW = [];
@@ -156,13 +166,13 @@ function pullOne() {
   const o = state.owned[g.name_ja];
   let dup = false, refund = 0;
   if (o) { dup = true; if (o.stars < 5) o.stars++; else { refund = 30; state.gold += refund; } }
-  else state.owned[g.name_ja] = { stars: 1, exp: 0, wins: 0, got: Date.now() };
+  else state.owned[g.name_ja] = { stars: 1, exp: 0, wins: 0, loyalty: 0, got: Date.now() };
   return { g, dup, refund };
 }
 function doPull(n) {
-  const cost = PULL_COST * n;
-  if (state.gold < cost) { say({ name: '객잔 주인', text: '군자금이 모자라오, 주공. 성을 함락해 군자금을 모아 오시오.', opts: [{ t: '알겠다', fn: closeDlg }] }); return; }
-  state.gold -= cost;
+  const cost = TICKET_PER_PULL * n;
+  if (state.tickets < cost) { say({ name: '객잔 주인', icon: '酒', text: `모집령이 모자라오, 주공. (지금 ${state.tickets}장)\n상소함의 일을 처리하시면 모집령이 내려오고, 군자금 ${GOLD_PER_TICKET}으로 한 장을 살 수도 있소.`, opts: [{ t: '알겠다', fn: closeDlg }] }); return; }
+  state.tickets -= cost;
   const res = []; for (let i = 0; i < n; i++) res.push(pullOne());
   save(); closeDlg(); showPull(res);
 }
@@ -199,15 +209,17 @@ function showPull(res) {
   bindCards(showBio);
 }
 function showBio(g) {
-  const o = state.owned[g.name_ja] || { stars: 0, exp: 0, wins: 0 };
-  const l = lv(o.exp), seat = seatOf(g.name_ja);
+  const o = state.owned[g.name_ja] || { stars: 0, exp: 0, wins: 0, loyalty: 0 };
+  const l = lv(o.exp), seat = seatOf(g.name_ja), loy = o.loyalty || 0;
   openPanel('열전 — ' + g.표시명,
     `<div class="row">${portrait(g)}<div>
       <div style="font-size:26px">${esc(g.표시명)} <span class="muted">${esc(g.name_ja)}</span></div>
       <div style="margin:4px 0 10px">${g.등급}급 ${'★'.repeat(o.stars)} · Lv ${l} (경험치 ${Math.round(o.exp)} / 다음 ${expFor(l + 1)}) · 함락 ${o.wins}회</div>
       <table class="st">${STAT_KEYS.map(k => `<tr><td>${k}</td><td><div class="bar"><i style="width:${g[k]}%"></i></div></td><td>${g[k]}</td></tr>`).join('')}</table>
       <div style="margin-top:8px">생몰 ${esc(g.born)}~${esc(g.died)} · 점수 ${g.점수}</div>
-      <div class="muted">개성(원문): ${esc(g.개성_원문 || '-')}</div>
+      <div style="margin-top:6px">충성 ${loy} / 100 <div class="bar" style="display:inline-block;vertical-align:middle"><i style="width:${loy}%;background:#c0392b"></i></div></div>
+      <div>${loy >= 100 ? '개방된 숨은 특기: <b>' + esc(firstTrait(g)) + '</b>' : '<span class="muted">충성이 100이 되면 숨은 특기가 열립니다 (이 장수의 상소를 처리하면 오름)</span>'}</div>
+      <div class="muted">개성(원문, 번역 예정): ${esc(g.개성_원문 || '-')}</div>
       <div style="margin-top:6px">${seat ? '지금 자리: ' + esc(seat.label) + ' (' + esc(seat.zone.name) + ')' : '자리 없음 — 빈자리에서 임명하십시오'}</div>
     </div></div>`);
 }
@@ -260,7 +272,8 @@ async function showRules() {
      <li>보장: 2번 연속 B 이하면 3번째는 A 확정 · 26번 동안 S가 없으면 27번째는 S 확정 → 실제 S 약 5.6%</li>
      <li>S급 상위 10명(최고 명장)은 다른 S급의 절반 확률</li>
      <li>같은 장수가 또 나오면 ★ 승급(최대 5성, 그다음은 군자금 30 돌려받음)</li>
-     <li>군자금은 성을 함락하거나 논공행상 포상으로 얻습니다</li></ul>
+     <li><b>모집령</b>(모집 1회 = 1장): 주공이 상소(할 일)를 처리하면 1장, 30분 안이면 1장 더. 오늘 3건 이상 처리하고 상소함을 비우면 천하태평 보너스 3장</li>
+     <li><b>군자금</b>: 장수가 성을 함락하면 얻음 → 훈련(${TRAIN_COST} → 경험치 +${TRAIN_EXP}), 객잔에서 ${GOLD_PER_TICKET}으로 모집령 1장</li></ul>
      <p>지금 보장까지: A급 ${Math.max(1, 3 - state.sinceA)}번 · S급 ${Math.max(1, 27 - state.sinceS)}번 · 지금까지 ${state.pulls}번 모집</p>
      <p class="muted">${esc(r['출처'] || '')}</p>`);
 }
@@ -269,7 +282,64 @@ function showHelp() {
     `<ul class="list"><li>방향키 또는 WASD: 주공 이동</li><li>Space / Enter: 가까운 장수·장소에 말 걸기, 대화 넘기기, 고르기</li>
      <li>↑↓: 대화에서 고르기 · Esc: 대화나 창 닫기</li><li>장수·장소를 마우스로 눌러도 바로 말을 겁니다</li>
      <li>객잔에서 모집 → 빈자리에서 장수 임명 → 출진 → 함락하면 군자금과 경험치</li>
+     <li>상소함(疏)이나 위쪽 📨 상소: 주공이 처리할 일. 처리하면 모집령, 올린 장수의 충성이 오름. 고전(❗) 장수는 가서 명령하면 처리됨</li>
      <li>그림 넣기: <code>내 문서\\my-skills-data\\personal-samguk-camp\\portraits\\관우.png</code>(초상화), <code>…\\sd\\관우.png</code>(지도용 꼬마 그림, 배경 투명). 이름은 명부의 '표시명'</li></ul>`);
+}
+
+// ───────── 상소(주공이 할 일)와 보상 ─────────
+function firstTrait(g) { return (g.개성_원문 || '').split(' ')[0] || '없음'; }
+function addPetition(p) {
+  state.petSeq = (state.petSeq || 0) + 1;
+  state.petitions.push(Object.assign({ id: state.petSeq, at: Date.now() }, p));
+  const desk = PLACES.find(x => x.id === 'desk');
+  floats.push({ x: desk.x, y: desk.y - 34, t: '상소 도착', life: 2.2, col: '#7b241c' });
+}
+function resolvePetition(id) {
+  const i = state.petitions.findIndex(p => p.id === id); if (i < 0) return null;
+  const p = state.petitions.splice(i, 1)[0];
+  const fast = Date.now() - p.at <= FAST_MS, t = 1 + (fast ? 1 : 0);
+  state.tickets += t; state.resolvedToday++;
+  let msg = `모집령 +${t}${fast ? ' (신속한 결단)' : ''}`, unlocked = false, gain = 0;
+  const o = p.card && state.owned[p.card];
+  if (o) { const before = o.loyalty || 0; gain = fast ? 15 : 10; o.loyalty = Math.min(100, before + gain); unlocked = before < 100 && o.loyalty >= 100; }
+  if (!state.petitions.length && state.resolvedToday >= 3 && !state.peaceDone) { state.peaceDone = true; state.tickets += 3; msg += ' · 천하태평! 모집령 +3'; }
+  state.log.push(`상소 처리 — ${p.title} (${msg})`); if (state.log.length > 100) state.log.shift();
+  floats.push({ x: player.x, y: player.y - 40, t: `모집령 +${t}`, life: 2.2, col: '#7b241c' });
+  save();
+  return { p, msg, unlocked, gain };
+}
+function resolveSeatPetition(seatId) {
+  const p = state.petitions.find(x => x.kind === 'hard' && x.seat === seatId);
+  return p ? resolvePetition(p.id) : null;
+}
+function rewardLine(r) {
+  if (!r) return '';
+  const g = r.p.card && BY[r.p.card];
+  return `\n(${r.msg}${r.gain ? ` · 충성 +${r.gain}` : ''})` + (r.unlocked ? `\n숨은 특기가 열렸사옵니다: ${firstTrait(g)}` : '');
+}
+function thank(r) {
+  if (!r) return;
+  const g = r.p.card && BY[r.p.card];
+  if (g) say({ g, name: g.표시명, text: '주공의 결단에 감복하였사옵니다!' + rewardLine(r), opts: [{ t: '좋다', fn: closeDlg }] });
+  else say({ name: '전령', icon: '令', text: '상소를 처리하셨사옵니다.' + rewardLine(r), opts: [{ t: '좋다', fn: closeDlg }] });
+}
+function showPetitions() {
+  closeDlg();
+  const ps = state.petitions, now = Date.now();
+  openPanel(`상소함 — 주공이 처리할 일 ${ps.length}건`,
+    `<p class="muted">그 일을 실제로 처리한 뒤 [처리함]을 누르십시오. 처리하면 모집령 1장, 30분 안이면 1장 더, 올린 장수의 충성이 오릅니다.
+     오늘 3건 이상 처리하고 상소함을 비우면 천하태평 보너스 3장. (지금은 가짜 상소입니다. 나중에 매니저의 '내가 할 일'과 이어집니다)</p>` +
+    (ps.length ? '<ul class="list">' + ps.map(p => {
+      const age = Math.floor((now - p.at) / 60000), fast = now - p.at <= FAST_MS;
+      return `<li>${esc(p.title)} <span class="muted">${age}분 전</span> ${fast ? '<span class="tag up">⚡ 30분 안</span>' : ''}
+        ${p.kind === 'hard' ? `<span class="pbtn" data-go="${esc(p.seat)}">가서 명령하기</span>` : `<span class="pbtn" data-done="${p.id}">처리함</span>`}</li>`;
+    }).join('') + '</ul>' : '<p class="big">상소함이 비었사옵니다. 천하가 태평하옵니다.</p>') +
+    `<p>오늘 처리 ${state.resolvedToday}건${state.peaceDone ? ' · 천하태평 보너스 받음' : ''}</p>`);
+  for (const b of $('pbody').querySelectorAll('[data-done]')) b.onclick = () => { const r = resolvePetition(+b.dataset.done); closePanel(); thank(r); };
+  for (const b of $('pbody').querySelectorAll('[data-go]')) b.onclick = () => {
+    const s = SEATS.find(x => x.id === b.dataset.go); closePanel();
+    if (s) { player.x = s.x; player.y = s.y + 40; talkSeat(s); }
+  };
 }
 
 // ───────── 대화 ─────────
@@ -320,6 +390,7 @@ function talkSeat(seat) {
   if (ss.st === '대기') {
     say({ g, name: `${g.표시명} · ${seat.label}`, text: v.hi, opts: [
       { t: '출진하라', fn: () => chooseCastle(seat) }, ...base,
+      { t: `훈련 (군자금 ${TRAIN_COST} → 경험치 +${TRAIN_EXP})`, fn: () => train(seat) },
       { t: '장수 교체', fn: () => showAssign(seat) },
       { t: '해임 (자리 비우기)', fn: () => { Object.assign(ss, { card: null, st: '대기', task: null }); save(); closeDlg(); } },
       { t: '물러가라', fn: closeDlg }] });
@@ -327,12 +398,29 @@ function talkSeat(seat) {
     say({ g, name: `${g.표시명} · 교전 중`, text: `${ss.task} 공략 중이옵니다. 함락까지 약 ${Math.max(1, Math.ceil((ss.end - Date.now()) / 1000))}초.`, opts: [...base, { t: '물러가라', fn: closeDlg }] });
   } else if (ss.st === '고전') {
     say({ g, name: `${g.표시명} · 고전`, text: v.hard, opts: [
-      { t: '계속 진격하라', fn: () => { Object.assign(ss, { st: '교전', end: Date.now() + 8000 + Math.random() * 10000 }); save(); say({ g, name: g.표시명, text: '명을 받들겠나이다! 다시 밀어붙이겠소.', opts: [{ t: '좋다', fn: closeDlg }] }); } },
-      { t: '철수하라', fn: () => { Object.assign(ss, { st: '대기', task: null }); state.log.push(`${g.표시명}, ${ss.task || '성'}에서 철수`); save(); closeDlg(); } },
+      { t: '계속 진격하라', fn: () => {
+        Object.assign(ss, { st: '교전', end: Date.now() + 8000 + Math.random() * 10000 });
+        const r = resolveSeatPetition(seat.id); save();
+        say({ g, name: g.표시명, text: '명을 받들겠나이다! 다시 밀어붙이겠소.' + rewardLine(r), opts: [{ t: '좋다', fn: closeDlg }] });
+      } },
+      { t: '철수하라', fn: () => {
+        state.log.push(`${g.표시명}, ${ss.task || '성'}에서 철수`);
+        Object.assign(ss, { st: '대기', task: null });
+        const r = resolveSeatPetition(seat.id); save();
+        say({ g, name: g.표시명, text: '현명한 판단이옵니다. 군을 물려 다음을 기약하겠나이다.' + rewardLine(r), opts: [{ t: '좋다', fn: closeDlg }] });
+      } },
       ...base] });
   } else if (ss.st === '병량고갈') {
     say({ g, name: `${g.표시명} · 병량 고갈`, text: `병량이 다하여 보급을 기다리고 있사옵니다…\n(약 ${Math.max(1, Math.ceil((ss.end - Date.now()) / 1000))}초 뒤 회복. 나중에는 실제 사용량 소진·풀리는 시각과 이어집니다)`, opts: [...base, { t: '푹 쉬어라', fn: closeDlg }] });
   }
+}
+function train(seat) {
+  const g = BY[state.seats[seat.id].card], o = state.owned[g.name_ja];
+  if (state.gold < TRAIN_COST) return say({ g, name: g.표시명, text: `군자금이 모자라옵니다. (지금 ${state.gold})\n성을 함락하면 군자금이 들어오옵니다.`, opts: [{ t: '알겠다', fn: closeDlg }] });
+  const before = lv(o.exp);
+  state.gold -= TRAIN_COST; o.exp += TRAIN_EXP; save();
+  floats.push({ x: seat.x, y: seat.y - 40, t: `경험치 +${TRAIN_EXP}`, life: 2, col: '#2e86c1' });
+  say({ g, name: g.표시명, text: '땀 흘린 만큼 강해지는 법이옵니다!' + (lv(o.exp) > before ? `\n레벨이 ${lv(o.exp)}(으)로 올랐사옵니다!` : ''), opts: [{ t: '좋다', fn: closeDlg }] });
 }
 function chooseCastle(seat) {
   const busy = new Set(SEATS.map(s => state.seats[s.id].task).filter(Boolean));
@@ -349,13 +437,20 @@ function sortie(seat, task) {
 }
 function talkPlace(p) {
   if (p.id === 'inn') say({ name: '객잔 주인', icon: '酒', text: '어서 오시오, 주공. 천하의 인재가 이 객잔에 모여 있소.\n누구를 불러 드릴까?', opts: [
-    { t: `1회 모집 (군자금 ${PULL_COST})`, fn: () => doPull(1) }, { t: `10연 모집 (군자금 ${PULL_COST * 10})`, fn: () => doPull(10) },
+    { t: `1회 모집 (모집령 ${TICKET_PER_PULL}장)`, fn: () => doPull(1) }, { t: `10연 모집 (모집령 ${TICKET_PER_PULL * 10}장)`, fn: () => doPull(10) },
+    { t: `모집령 사기 (군자금 ${GOLD_PER_TICKET} → 1장)`, fn: buyTicket },
     { t: '모집 규칙 보기', fn: showRules }, { t: '물러가라', fn: closeDlg }] });
+  else if (p.id === 'desk') showPetitions();
   else if (p.id === 'board') { closeDlg(); showBoard(); }
   else if (p.id === 'granary') {
     const tired = SEATS.filter(s => state.seats[s.id].st === '병량고갈').length;
     say({ name: '병량고 관리인', icon: '糧', text: `지금 병량이 떨어진 부대는 ${tired}곳이옵니다.\n(시제품이라 가짜 수치입니다. 나중에 Claude 사용량과 풀리는 시각을 보여 드립니다)`, opts: [{ t: '알겠다', fn: closeDlg }] });
   }
+}
+function buyTicket() {
+  if (state.gold < GOLD_PER_TICKET) return say({ name: '객잔 주인', icon: '酒', text: `군자금이 모자라오. (지금 ${state.gold})`, opts: [{ t: '알겠다', fn: closeDlg }] });
+  state.gold -= GOLD_PER_TICKET; state.tickets++; save();
+  say({ name: '객잔 주인', icon: '酒', text: `모집령 한 장 여기 있소. (지금 ${state.tickets}장)`, opts: [{ t: '하나 더', fn: buyTicket }, { t: '1회 모집', fn: () => doPull(1) }, { t: '물러가라', fn: closeDlg }] });
 }
 function interact(t) { if (!t) return; if (t.zone) talkSeat(t); else talkPlace(t); }
 
@@ -367,10 +462,28 @@ function tick() {
   for (const s of SEATS) {
     const ss = state.seats[s.id];
     if (ss.st === '교전' && now >= ss.end) {
-      if (!ss.hard && Math.random() < 0.15) { ss.st = '고전'; ss.hard = true; floats.push({ x: s.x, y: s.y - 40, t: '주공!', life: 2, col: '#c0392b' }); }
+      if (!ss.hard && Math.random() < 0.15) {
+        ss.st = '고전'; ss.hard = true;
+        floats.push({ x: s.x, y: s.y - 40, t: '주공!', life: 2, col: '#c0392b' });
+        addPetition({ kind: 'hard', seat: s.id, card: ss.card, title: `${BY[ss.card].표시명}: ${ss.task} 고전 — 판단을 청함` });
+      }
       else conquer(s);
       changed = true;
     } else if (ss.st === '병량고갈' && now >= ss.end) { ss.st = '대기'; changed = true; }
+  }
+  // 장수를 바꾸거나 해임해 고전이 끝난 자리의 상소는 거둔다(보상 없음)
+  const stale = state.petitions.filter(p => p.kind === 'hard' && state.seats[p.seat]?.st !== '고전');
+  if (stale.length) { state.petitions = state.petitions.filter(p => !stale.includes(p)); changed = true; }
+  // 가짜 상소: 1~2분마다 하나(쌓인 것이 5건 미만일 때)
+  if (!state.nextPetition) { state.nextPetition = now + 20000; changed = true; }
+  if (now >= state.nextPetition) {
+    state.nextPetition = now + 60000 + Math.random() * 60000;
+    if (state.petitions.filter(p => p.kind === 'todo').length < 5) {
+      const assigned = SEATS.map(s => state.seats[s.id].card).filter(Boolean);
+      const card = assigned.length && Math.random() < 0.8 ? pick(assigned) : null;
+      addPetition({ kind: 'todo', card, title: `${card ? BY[card].표시명 : '전령'}: ${pick(FAKE_TODOS)}` });
+    }
+    changed = true;
   }
   if (changed) save();
 }
@@ -432,9 +545,6 @@ function drawZones() {
     cx.fillStyle = '#2b1d0e'; cx.font = `bold 22px ${FONT}`; cx.textAlign = 'left'; cx.fillText(z.name, z.x + 14, z.y + 30);
     cx.font = `14px ${FONT}`; cx.fillStyle = '#5a3d1a'; cx.fillText(z.sub + ` · ${z.stat} 우대`, z.x + 14, z.y + 50);
   }
-  // 중앙 막사 천막
-  cx.fillStyle = '#b03a2e'; cx.beginPath(); cx.moveTo(600, 205); cx.lineTo(660, 255); cx.lineTo(540, 255); cx.fill();
-  cx.fillStyle = '#7b241c'; cx.fillRect(588, 235, 24, 20);
 }
 function drawPlaces(t) {
   for (const p of PLACES) {
@@ -466,7 +576,8 @@ function drawSeat(s, t) {
   }
   cx.font = `13px ${FONT}`; cx.fillStyle = '#2b1d0e';
   cx.fillText(`${g.표시명} Lv${lv(state.owned[ss.card]?.exp || 0)}`, s.x, s.y + 36);
-  const icon = { 교전: '⚔', 고전: '❗', 병량고갈: '💤' }[ss.st];
+  const petition = ss.st !== '고전' && state.petitions.some(p => p.card === ss.card);
+  const icon = { 교전: '⚔', 고전: '❗', 병량고갈: '💤' }[ss.st] || (petition ? '📨' : '');
   if (icon && (ss.st !== '고전' || Math.floor(t / 400) % 2)) { cx.font = '20px sans-serif'; cx.fillText(icon, s.x, y - 28); }
 }
 function drawPlayer(t) {
@@ -542,6 +653,9 @@ cv.addEventListener('click', e => {
   if (best) { player.x = best.x; player.y = best.y + 40; interact(best); }
 });
 function hud() {
+  $('hTicket').textContent = `🎫 모집령 ${state.tickets}`;
+  $('bPetition').textContent = `📨 상소 ${state.petitions.length}`;
+  $('bPetition').style.background = state.petitions.length ? 'rgba(123,36,28,.92)' : '';
   $('hGold').textContent = `💰 군자금 ${state.gold.toLocaleString()}`;
   $('hCount').textContent = `👥 장수 ${Object.keys(state.owned).length} / ${ROSTER.length || 994}`;
   $('hPity').textContent = `보장까지 A ${Math.max(1, 3 - state.sinceA)} · S ${Math.max(1, 27 - state.sinceS)}`;
@@ -549,7 +663,8 @@ function hud() {
 $('bOwned').onclick = () => { closeDlg(); showOwned(); };
 $('bReward').onclick = () => { closeDlg(); showReward(); };
 $('bHelp').onclick = () => { closeDlg(); showHelp(); };
-$('bTest').onclick = () => { state.gold += 1000; save(); };
+$('bTest').onclick = () => { state.tickets += 10; save(); };
+$('bPetition').onclick = showPetitions;
 $('bReset').onclick = () => { if (confirm('보유 장수와 진행을 모두 지우고 처음부터 시작할까요?')) { localStorage.removeItem(SAVE_KEY); location.reload(); } };
 
 // ───────── 시작 ─────────
@@ -561,7 +676,7 @@ $('bReset').onclick = () => { if (confirm('보유 장수와 진행을 모두 지
   requestAnimationFrame(frame);
   if (!state.tut) {
     state.tut = true; save();
-    say({ name: '전령', icon: '令', text: '주공, 군영에 오신 것을 환영하옵니다!\n방향키로 움직이시고 Space로 말을 거시옵소서.\n먼저 왼쪽 객잔(酒)에서 인재를 모집하소서. 군자금 3,000이 있사옵니다.', opts: [{ t: '알겠다', fn: closeDlg }] });
+    say({ name: '전령', icon: '令', text: '주공, 군영에 오신 것을 환영하옵니다!\n방향키로 움직이시고 Space로 말을 거시옵소서.\n먼저 왼쪽 객잔(酒)에서 인재를 모집하소서. 모집령 30장이 있사옵니다.\n막사의 상소함(疏)에 주공이 처리할 일이 쌓이면, 처리할 때마다 모집령이 내려오옵니다.', opts: [{ t: '알겠다', fn: closeDlg }] });
   }
 })();
 </script>

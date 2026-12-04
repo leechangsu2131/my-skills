@@ -119,6 +119,7 @@ def _make_manager(tmp_path, monkeypatch, with_unlinked=False, profiles=None, lin
     mgr.scan_timer.stop()
     mgr.monitor_timer.stop()
     mgr.config_timer.stop()
+    mgr.watch_timer.stop()
     return mgr
 
 
@@ -2226,5 +2227,80 @@ def test_only_writer_pc_saves_shared_config(qapp, tmp_path, monkeypatch):
         on_disk = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
         assert on_disk["tags"]["acct:a@example.com"] == ["읽기만 동안 바꿈"]   # 들고 있던 변경을 저장
         assert not mgr.windowTitle().endswith(")")
+    finally:
+        mgr.close()
+
+
+def test_watch_runs_after_lift_and_menu_state(qapp, tmp_path, monkeypatch):
+    """ISSUE-067: 자동감시 — 닫아 둔 계정은 풀린 2분 뒤 감시 대화로 열고(닫은 PC 만, 사람이 안 쓸 때), 열린 창은 그 대화로 가서
+    이어서. 같은 풀림에 두 번 안 함. 현황판 카드에 메뉴(프로젝트·대화)·감시 줄, 맨 위 감시 목록."""
+    from datetime import datetime, timedelta
+    import writer_lock as wl
+    url = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+    idle = {"sec": 999.0}
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: idle["sec"])
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {}
+        mgr.pauses = {}
+        opened = []
+        monkeypatch.setattr(mgr, "launch_next", lambda: opened.extend(mgr.launch_queue) or mgr.launch_queue.clear())
+        mgr.cfg["project_ids"]["acct:a@example.com"] = {"투자": "p1"}
+        mgr.cfg["chat_history"]["acct:a@example.com"] = {url: {"title": "매매일지", "project": "투자", "seen": "2026-12-04T10:00"}}
+        mgr.set_watch("Profile 1", url, "")
+        assert mgr.cfg["watches"]["acct:a@example.com"]["title"] == "매매일지"   # 기록에서 제목
+
+        lift = datetime.now() - timedelta(minutes=5)
+        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "interrupted", "url": "https://claude.ai/chat/old",
+                                                           "at": (lift - timedelta(hours=5)).isoformat(timespec="minutes"),
+                                                           "resume": lift.isoformat(timespec="minutes"), "pc": "다른PC"}
+        mgr.run_watches()
+        assert opened == []                     # 다른 PC 가 닫은 계정은 안 엶
+        mgr.cfg["closed_states"]["acct:a@example.com"]["pc"] = wl.this_pc()
+        idle["sec"] = 5.0
+        mgr.run_watches()
+        assert opened == []                     # 사람이 이 PC 를 쓰는 중
+        idle["sec"] = 999.0
+        mgr.run_watches()
+        assert opened == [("Profile 1", url, True)]   # 닫을 때 대화가 아니라 감시 대화로
+        assert mgr.pending_send == {"Profile 1"} and "Profile 1" in mgr.pending_continue
+        assert mgr.cfg["watches"]["acct:a@example.com"]["fired"] == lift.isoformat(timespec="minutes")
+        mgr.pending_continue.clear()
+        mgr.run_watches()
+        assert opened == [("Profile 1", url, True)]   # 같은 풀림엔 다시 안 함
+
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": "https://claude.ai/chat/other"}}
+        gone = []
+        monkeypatch.setattr(mgr, "when_idle", lambda h, fn: gone.append(h))
+        lift2 = datetime.now() - timedelta(minutes=3)
+        mgr.cfg["returned_pauses"]["acct:a@example.com"] = {"url": "", "at": lift2.isoformat(timespec="minutes")}
+        mgr.run_watches()
+        assert gone == [701] and "Profile 1" in mgr.pending_continue      # 열린 창: 감시 대화로 가서 이어서
+        assert "acct:a@example.com" in mgr.cfg["returned_handled"]
+
+        card = {c["key"]: c for g in mgr.dashboard_state()["groups"] for c in g["cards"]}["Profile 1"]
+        assert card["watch"]["title"] == "매매일지" and card["watch"]["note"].startswith("▶")
+        assert card["menu"]["projects"][0]["name"] == "투자" and card["menu"]["projects"][0]["chats"][0]["watched"]
+        assert mgr.dashboard_state()["watches"][0]["name"] == card["name"]
+    finally:
+        mgr.close()
+
+
+def test_dashboard_bookmark_and_unwatch(qapp, tmp_path, monkeypatch):
+    url = "https://claude.ai/chat/22222222-2222-2222-2222-222222222222"
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.dashboard = cp.dashboard.DashboardServer(port=0)
+        for req in ({"action": "bookmark", "key": "Profile 1", "hwnd": 0, "url": url, "title": "가"},
+                    {"action": "watch", "key": "Profile 1", "hwnd": 0, "url": url, "title": "가"}):
+            mgr.dashboard.actions.put(req)
+        mgr.handle_dashboard_actions()
+        lists = mgr.cfg["account_chat_lists"]["acct:a@example.com"]
+        assert lists[0]["name"] == "⭐ 북마크" and lists[0]["items"][0]["url"] == url
+        assert mgr.cfg["watches"]["acct:a@example.com"]["url"] == url
+        mgr.dashboard.actions.put({"action": "unwatch", "key": "Profile 1", "hwnd": 0})
+        mgr.handle_dashboard_actions()
+        assert "acct:a@example.com" not in mgr.cfg["watches"]
+        mgr.dashboard = None
     finally:
         mgr.close()

@@ -23,7 +23,8 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto", "resume_all", "reply", "run_cmd")
+ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto", "resume_all", "reply", "run_cmd",
+           "watch", "unwatch", "bookmark", "open_chat", "refresh_chats")   # 우클릭 메뉴(ISSUE-067)
 CHAT_URL = re.compile(r"^https://claude\.ai/chat/[0-9a-f-]{36}$")   # 카드 대화 목록의 대화 주소만 받는다(ISSUE-049)
 MAX_BODY = 16384
 MAX_TITLE = 120
@@ -177,6 +178,11 @@ def _make_handler(server: DashboardServer):
                     return self._send(400, b'{"ok":false}', "application/json")
                 if url:
                     req["url"] = url
+            if data["action"] in ("watch", "bookmark", "open_chat"):   # 우클릭 메뉴(ISSUE-067) — claude.ai 대화 주소만
+                url = str(data.get("url") or "")
+                if not CHAT_URL.match(url) or not req["key"]:
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req.update(url=url, title=" ".join(str(data.get("title") or "").split())[:MAX_TITLE])
             if data["action"] == "reply":   # 카드에서 답 보내기 — 쓸 때 보던 대화 주소와 함께(다른 대화면 매니저가 안 보냄)
                 text = str(data.get("text") or "").strip()[:MAX_REPLY]
                 url = str(data.get("url") or "")
@@ -249,11 +255,19 @@ background:#141a24;color:var(--text);border:1px solid #46526a;border-radius:4px;
 .cmds{margin-top:6px;border-top:1px dashed var(--line);padding-top:4px}.cmd{display:flex;gap:6px;align-items:center;font-size:12px;margin:2px 0}
 .cmd code{font-family:Consolas,monospace;background:#141a24;padding:1px 4px;border-radius:3px;word-break:break-all;flex:1}
 .cmd.no code{color:var(--dim)}
+.cm,.cm ul{position:fixed;list-style:none;margin:0;padding:4px 0;background:#232a37;border:1px solid #4a5870;border-radius:6px;
+min-width:220px;max-width:420px;max-height:70vh;overflow:auto;box-shadow:0 6px 18px #0008;z-index:50;font-size:13px}
+.cm li{padding:4px 12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cm li:hover,.cm li.on{background:#34405a}
+.cm li.sub::after{content:" ▸";float:right;color:var(--dim)}.cm li.off{color:var(--dim);cursor:default}.cm li.sep{border-top:1px solid #3a4559;padding:0;margin:3px 0}
+.cm .seen{color:var(--dim);font-size:11px;margin-left:8px}
+#watches{background:#17222b;border:1px solid #2f5068;border-radius:8px;padding:8px 14px;margin-bottom:16px}
+#watches h2{font-size:15px;margin:0 0 4px;color:var(--run)}#watches .row{font-size:12px;margin:3px 0}#watches .row button{margin-left:6px}
+.watchline{font-size:12px;margin-top:3px;color:var(--run);word-break:break-all}
 .render{background:#2a1a1a;border:1px solid #6b2f2f;color:#ffb4b4;border-radius:6px;padding:6px 10px;margin-bottom:12px;font-size:13px}
 </style></head><body>
 <header><h1>현황판</h1><span class="dim" id="updated"></span><span id="err"></span>
 <span class="dim" style="margin-left:auto">F11 = 전체 화면 · 이 PC 안에서만 열림</span></header>
-<main><div id="render" class="render" hidden></div><section id="todo"><h2>내가 할 일</h2><ul id="todolist"></ul><div id="log" class="hint"></div></section><section class="kinds" id="kinds"></section><section class="groups" id="groups"></section></main>
+<main><div id="render" class="render" hidden></div><section id="todo"><h2>내가 할 일</h2><ul id="todolist"></ul><div id="log" class="hint"></div></section><section id="watches" hidden></section><section class="kinds" id="kinds"></section><section class="groups" id="groups"></section></main>
 <script>
 const token = new URLSearchParams(location.search).get("t") || "";
 const expanded = new Set();   // 펼친 카드(창 번호)
@@ -330,6 +344,8 @@ function card(c) {
   if (c.closed) d.append(el("div", "line", "⏹ " + c.closed.at + " 닫을 때 " + c.closed.label +
                                           (c.closed.title ? " · " + c.closed.title : "")));
   if (c.pause) d.append(el("div", "line", "⏸ " + c.pause));
+  if (c.watch) d.append(el("div", "watchline", "👁 자동감시: " + (c.watch.title || "") + " — " + (c.watch.note || "")));
+  d.oncontextmenu = (ev) => { ev.preventDefault(); showMenu(ev.clientX, ev.clientY, cardMenu(c)); };
   for (const t of c.tasks || []) d.append(el("div", "task", "📋 " + t));
   if (c.repo) d.append(el("div", "line", "📒 " + c.repo));
   if (c.blocked) { d.classList.add("blocked-card"); d.append(el("div", "blocked", "🚧 일지 막힘 — " + c.blocked)); }
@@ -366,6 +382,70 @@ function card(c) {
     }
   }
   return d;
+}
+// ───── 카드 우클릭 메뉴(ISSUE-067): 윈도우 메뉴처럼 ▸ 에 올리면 다음 칸이 열림 ─────
+let menuOpen = false;
+function closeMenu() { document.querySelectorAll(".cm").forEach(m => m.remove()); menuOpen = false; }
+document.addEventListener("click", (ev) => { if (!ev.target.closest(".cm")) closeMenu(); });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeMenu(); });
+window.addEventListener("blur", closeMenu);
+function showMenu(x, y, items, level, parentLeft) {
+  level = level || 0;
+  document.querySelectorAll(".cm").forEach(m => { if (+m.dataset.level >= level) m.remove(); });
+  const ul = el("ul", "cm"); ul.dataset.level = level;
+  for (const it of items) {
+    if (it.sep) { ul.append(el("li", "sep")); continue; }
+    const li = el("li", it.sub ? "sub" : (it.off ? "off" : ""), it.label);
+    if (it.seen) li.append(el("span", "seen", it.seen));
+    if (it.tip) li.title = it.tip;
+    li.onmouseenter = () => {
+      ul.querySelectorAll("li.on").forEach(o => o.classList.remove("on"));
+      document.querySelectorAll(".cm").forEach(m => { if (+m.dataset.level > level) m.remove(); });
+      if (it.sub) { li.classList.add("on"); const r = li.getBoundingClientRect(); showMenu(r.right - 2, r.top - 4, it.sub.length ? it.sub : [{label: "(없음)", off: true}], level + 1, ul.getBoundingClientRect().left); }
+    };
+    if (it.action) li.onclick = (ev) => { ev.stopPropagation(); closeMenu(); it.action(); };
+    ul.append(li);
+  }
+  document.body.append(ul); menuOpen = true;
+  const r = ul.getBoundingClientRect();   // 화면 밖으로 나가면 안쪽으로
+  ul.style.left = Math.max(4, x + r.width <= innerWidth ? x : (level ? parentLeft - r.width + 2 : innerWidth - r.width - 4)) + "px";
+  ul.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + "px";
+}
+function chatItems(list, fn) {
+  return (list || []).map(x => ({label: (x.watched ? "👁 " : "") + (x.marked ? "⭐ " : "") + x.title, seen: x.seen,
+                                 tip: (x.project ? "📁 " + x.project + " · " : "") + (x.status ? x.status + " · " : "") + "본 때 " + x.seen,
+                                 action: () => fn(x)}));
+}
+function chatTree(c, fn) {
+  const m = c.menu || {};
+  const out = [];
+  if (c.chat_url) out.push({label: "▶ 지금 창의 대화" + (c.chat_title ? ": " + c.chat_title : ""), action: () => fn({url: c.chat_url, title: c.chat_title})});
+  if ((m.bookmarks || []).length) out.push({label: "⭐ 북마크", sub: chatItems(m.bookmarks, fn)});
+  for (const p of m.projects || []) out.push({label: "📁 " + p.name, sub: chatItems(p.chats, fn)});
+  out.push({label: "💬 프로젝트 없음·모름", sub: chatItems(m.other, fn)});
+  return out;
+}
+function cardMenu(c) {
+  const items = [
+    {label: "👁 자동감시 — 풀리면 이 대화 이어서", sub: [...chatTree(c, x => act("watch", c.key, c.hwnd, x.title, {url: x.url})),
+      ...(c.watch ? [{sep: true}, {label: "✖ 자동감시 끄기", action: () => act("unwatch", c.key, 0)}] : [])]},
+    {label: "⭐ 북마크 넣기·빼기", sub: chatTree(c, x => act("bookmark", c.key, c.hwnd, x.title, {url: x.url}))},
+    {label: "📒 작업 기록 — 최근 본 대화", sub: chatItems((c.menu || {}).history, x => act("open_chat", c.key, c.hwnd, x.title, {url: x.url}))},
+  ];
+  if (c.open) items.push({sep: true}, {label: "↻ 대화 목록 다시 읽기", tip: "이 계정 창의 사이드바·프로젝트 목록을 다시 읽어 메뉴에 더합니다", action: () => act("refresh_chats", c.key, c.hwnd)});
+  return items;
+}
+function watches(s) {
+  const box = document.getElementById("watches"); const list = s.watches || [];
+  box.hidden = !list.length; box.replaceChildren();
+  if (!list.length) return;
+  box.append(el("h2", "", "👁 자동감시 · " + list.length));
+  for (const w of list) {
+    const row = el("div", "row"); row.append(el("b", "", w.name));
+    row.append(document.createTextNode(" · " + (w.title || "") + " — " + (w.note || "")));
+    const x = el("button", "", "끄기"); x.onclick = () => act("unwatch", w.key, 0); row.append(x);
+    box.append(row);
+  }
 }
 const drafts = {};   // 창 번호 → 쓰던 답(3초마다 다시 그려도 남게)
 function replyBox(c) {   // 카드에서 바로 답 보내기(ISSUE-030 ①): 쓸 때 보던 대화 주소를 같이 보내 다른 대화로 안 가게
@@ -521,6 +601,7 @@ function renderInner(s) {
     if (t.assign) li.append(assignBtn(t.assign.group, t.assign.item));
     ul.append(li);
   }
+  watches(s);
   kinds(s);
   const g = document.getElementById("groups"); g.replaceChildren();
   for (const grp of s.groups || []) {

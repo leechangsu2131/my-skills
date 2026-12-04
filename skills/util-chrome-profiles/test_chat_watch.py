@@ -1,0 +1,44 @@
+"""ISSUE-067: 계정별 대화 기록·북마크·자동감시."""
+from datetime import datetime, timedelta
+
+import chat_watch as cw
+
+U1 = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+U2 = "https://claude.ai/chat/22222222-2222-2222-2222-222222222222"
+
+
+def test_note_chats_refreshes_seen_every_30_minutes_and_keeps_project():
+    h, t0 = {}, datetime(2026, 12, 4, 10, 0)
+    assert cw.note_chats(h, "s", [{"url": U1, "title": "가"}], "투자", now=t0)
+    rec = h["s"][U1]
+    assert rec["project"] == "투자" and rec["first"] == rec["seen"] == "2026-12-04T10:00"
+    assert not cw.note_chats(h, "s", [{"url": U1, "title": "가"}], now=t0 + timedelta(minutes=10))   # 30분 안 — 그대로
+    assert cw.note_chats(h, "s", [{"url": U1, "title": "가", "status": "끝남"}], now=t0 + timedelta(minutes=40))
+    assert h["s"][U1]["seen"] == "2026-12-04T10:40" and h["s"][U1]["project"] == "투자" and h["s"][U1]["status"] == "끝남"
+
+
+def test_history_capped():
+    h, t0 = {}, datetime(2026, 12, 4, 10, 0)
+    for i in range(cw.HISTORY_MAX + 5):
+        cw.note_chats(h, "s", [{"url": f"https://claude.ai/chat/{i:08d}", "title": str(i)}], now=t0 + timedelta(minutes=i))
+    assert len(h["s"]) == cw.HISTORY_MAX and "https://claude.ai/chat/00000000" not in h["s"]
+
+
+def test_bookmark_toggle_and_menu_tree():
+    lists = []
+    assert cw.toggle_bookmark(lists, U1, "가", "투자") and lists[0]["name"] == cw.BOOKMARK_LIST
+    assert cw.bookmarks(lists) == [{"title": "가", "url": U1, "project": "투자"}]
+    h = {U1: {"title": "가", "project": "투자", "seen": "2026-12-04T10:00"}, U2: {"title": "나", "project": "", "seen": "2026-12-04T11:00"}}
+    m = cw.menu_tree(h, ["깃허브", "투자"], cw.bookmarks(lists), watched_url=U2)
+    assert [p["name"] for p in m["projects"]] == ["깃허브", "투자"] and m["projects"][1]["chats"][0]["marked"]
+    assert m["other"][0]["title"] == "나" and m["other"][0]["watched"] and m["history"][0]["url"] == U2
+    assert not cw.toggle_bookmark(lists, U1, "가") and cw.bookmarks(lists) == []
+
+
+def test_watch_due():
+    lift, now = datetime(2026, 12, 4, 23, 0), datetime(2026, 12, 4, 23, 1)
+    assert not cw.watch_due(None, "", now)
+    assert not cw.watch_due(lift, "", now)                           # 2분 안 됨
+    assert cw.watch_due(lift, "", now + timedelta(minutes=1))
+    assert not cw.watch_due(lift, "2026-12-04T23:00", now + timedelta(minutes=5))   # 이 풀림엔 이미 함
+    assert "23:02 이어서 예정" in cw.watch_wait_note(lift)

@@ -1950,7 +1950,8 @@ if __name__ == "__main__" and "--check" in sys.argv:
 # ───────────────────────── 화면 ─────────────────────────
 import threading  # noqa: E402
 
-import writer_lock  # noqa: E402  같은 폴더: 공유 설정 저장은 한 PC 만(ISSUE-066)
+import writer_lock  # noqa: E402
+import chat_watch  # noqa: E402  같은 폴더: 계정별 대화 기록·자동감시(ISSUE-067)  같은 폴더: 공유 설정 저장은 한 PC 만(ISSUE-066)
 import usage_pause  # noqa: E402  같은 폴더: 일시 중지 문구 → 다시 쓸 시각 (pauses.json)
 import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.csv 에 한 줄 (ISSUE-006)
 from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal  # noqa: E402
@@ -3965,6 +3966,7 @@ class Manager(QMainWindow):
         self._state_log_at = 0.0
         self._preview_at = 0.0
         self.recent_chats: dict[str, list[dict]] = {}   # 프로필 키 → 대화 목록 위쪽 [{title,url,unread}] (ISSUE-049, 메모리에만)
+        self.watch_results: dict[str, str] = {}         # sid → 자동감시 마지막 결과(ISSUE-067, 메모리)
         self.pending_assign: dict[int, dict] = {}   # 맡기기(ISSUE-048): hwnd → {item, group, title, until, url, renamed, tries}
         self.pause_path = usage_pause.store_path()
         self.pauses = usage_pause.load(self.pause_path)   # {sid(또는 손으로 적은 이름): {resume, seen, text}}
@@ -4245,6 +4247,9 @@ class Manager(QMainWindow):
         self.config_timer = QTimer(self)   # 다른 PC 가 OneDrive 설정을 바꿨는지 5초마다 본다
         self.config_timer.timeout.connect(self.sync_config_from_disk)
         self.config_timer.start(5000)
+        self.watch_timer = QTimer(self)   # 자동감시: 풀린 계정을 30초마다 본다(ISSUE-067)
+        self.watch_timer.timeout.connect(self.run_watches)
+        self.watch_timer.start(30000)
         if self.startup_claude_box.isChecked():
             QTimer.singleShot(3500, self.open_startup_claude_profiles)
 
@@ -4625,7 +4630,7 @@ class Manager(QMainWindow):
 
     # ───── 다른 PC 계정 행(이 PC에 없음)의 Claude 이메일 정하기·지우기 (ISSUE-043) ─────
     SID_STORES = ("pause_done", "project_ids", "last_chat_urls", "returned_pauses", "tags", "worker_names",
-                  "account_chat_lists", "closed_states")
+                  "account_chat_lists", "closed_states", "chat_history", "watches")
     SID_LISTS = ("returned_handled", "claude_sids", "claude_excluded")
 
     def rename_foreign_sid(self, old: str, new: str | None) -> None:
@@ -4854,7 +4859,8 @@ class Manager(QMainWindow):
         for name in ("start_url", "aliases", "work", "hotkeys", "pause_done", "project_ids", "last_chat_urls",
                      "returned_pauses", "tags", "worker_names", "memo_accounts", "quota_pauses", "quota_scores",
                      "account_chat_lists", "profile_options", "closed_states", "account_links",
-                     "group_repos", "group_checklists", "group_assign"):
+                     "group_repos", "group_checklists", "group_assign", "chat_history", "watches"):
+            # chat_history: {sid: {대화 주소: {title, project, first, seen, status}}} / watches: {sid: {url, title, since, fired, last}} (ISSUE-067)
             # group_assign: {그룹: {name, message, send}} 맡기기 틀(ISSUE-048)
             # group_repos: {그룹: 저장소 경로(이름만 적으면 my-skills 옆 폴더)} / group_checklists: {그룹: [맡김표 항목]} (ISSUE-046)
             # account_links: {브라우저 로그인 sid: Claude 계정 이메일} — 모든 PC 공통(ISSUE-043)
@@ -6469,6 +6475,8 @@ class Manager(QMainWindow):
             self.note_chat_items(hwnd, chat_url)
             if result.get("recents") and key:
                 self.note_recent_chats(key, result["recents"])
+            if key and st["folder"]:
+                self.note_history(hwnd, key, result.get("url"), chat_url, result.get("recents") or [])
             if self.pending_assign:
                 self.check_pending_assign(hwnd)
             if chat_url and key:
@@ -7066,7 +7074,10 @@ class Manager(QMainWindow):
                                     + (f"(작업 중 멈춘 것 {n_int}개)" if n_int else "") + " — 한꺼번에 열고 이어서",
                             "key": "", "hwnd": 0, "resume_all": len(spent)})
         missing = getattr(self, "render_missing", []) if self.render_box.isChecked() else []
+        watch_rows = [{"key": c["key"], "name": c["name"], "title": c["watch"]["title"], "note": c["watch"]["note"]}
+                      for g in groups for c in g["cards"] if c.get("watch")]
         return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log),
+                "watches": watch_rows,
                 "spent": len(spent),
                 "render_note": render_note(getattr(self, "browser_info", {})) if missing else ""}
 
@@ -7191,6 +7202,9 @@ class Manager(QMainWindow):
             "closed": ({"state": closed["state"], "label": CLOSE_STATE_LABEL[closed["state"]],
                         "title": closed.get("title", ""), "at": str(closed.get("at", ""))[11:16]} if closed else None),
             "can_resume": can_resume,
+            "watch": ({"title": self.cfg["watches"][sid].get("title", ""), "url": self.cfg["watches"][sid].get("url", ""),
+                       "note": self.watch_note(key, now_dt)} if isinstance(self.cfg.get("watches", {}).get(sid), dict) else None),
+            "menu": self.card_menu(key),
             "status": status, "last": last, "pause": self.pause_text(key, now_dt) or "",
             "repo": short_repo(line) if line else "", "rec": rec[0],
             "rec_label": REC_LABEL.get(rec[0], ""), "rec_reason": rec[1],
@@ -7327,6 +7341,34 @@ class Manager(QMainWindow):
                 else:
                     url = (self.closed_state(key) or {}).get("url") or self.cfg["last_chat_urls"].get(self.sid(key), "")
                     self.resume_accounts([(key, url or DEFAULT_GOTO_URL)], continue_interrupted=True)
+                self._dashboard_at = 0.0
+            elif action == "watch" and key in self.profile_info and req.get("url"):
+                self.set_watch(key, req["url"], req.get("title", ""))
+                self.dashboard_note(0, f"👁 {self.work_label(key)}: 자동감시 — {req.get('title') or req['url']}")
+                self._dashboard_at = 0.0
+            elif action == "unwatch" and key in self.profile_info:
+                if self.cfg.get("watches", {}).pop(self.sid(key), None):
+                    automation_log("자동감시 끔", [self.work_label(key)])
+                    self.watch_results.pop(self.sid(key), None)
+                    self.save()
+                self._dashboard_at = 0.0
+            elif action == "bookmark" and key in self.profile_info and req.get("url"):
+                lists = self.cfg.setdefault("account_chat_lists", {}).setdefault(self.sid(key), [])
+                rec = (self.cfg.get("chat_history", {}).get(self.sid(key)) or {}).get(req["url"]) or {}
+                added = chat_watch.toggle_bookmark(lists, req["url"], req.get("title") or rec.get("title", ""), rec.get("project", ""))
+                self.save()
+                self.dashboard_note(0, f"⭐ {self.work_label(key)}: 북마크 " + ("넣음" if added else "뺌") + f" — {req.get('title') or ''}")
+                self._dashboard_at = 0.0
+            elif action == "open_chat" and key in self.profile_info and req.get("url"):
+                open_hwnds = [h for h, st in self.windows.items() if st["key"] == key]
+                if open_hwnds:
+                    h = prioritize_claude_hwnds(open_hwnds)[0]
+                    self.when_idle(h, lambda h=h, u=req["url"]: self.goto_chat_from_dashboard(h, u))
+                else:
+                    self.open_chat_url(key, req["url"])
+            elif action == "refresh_chats" and key in self.profile_info:
+                n = self.refresh_chat_lists(key)
+                self.dashboard_note(0, f"↻ {self.work_label(key)}: 대화 목록 다시 읽음 ({n}개)")
                 self._dashboard_at = 0.0
             elif action == "resume_all":
                 n = self.resume_spent(confirm=False)
@@ -7797,7 +7839,149 @@ class Manager(QMainWindow):
             "how": how,
             "resume": (lambda r: r.isoformat(timespec="minutes") if r else "")(self.pause_of(st.get("key", ""))),
             "group": self.group_of_key(st.get("key")) or "",
+            "pc": writer_lock.this_pc(),   # 자동감시는 닫은 PC 만 다시 연다(ISSUE-067)
         }
+
+    # ───── 계정별 대화 기록·북마크·자동감시 (ISSUE-067) ─────
+    def project_name_of(self, key: str, page: str | None) -> str:
+        pid = extract_project_id(page) if page and "/project/" in page else None
+        if not pid:
+            return ""
+        names = {v: n for n, v in self.cfg.get("project_ids", {}).get(self.sid(key), {}).items()}
+        return names.get(pid, "")
+
+    def note_history(self, hwnd: int, key: str, page: str | None, chat_url: str | None, recents: list[dict]) -> None:
+        """창에서 읽은 대화(지금 대화 + 목록 위쪽)를 계정 작업 기록에 쌓는다. 바뀐 게 있으면 저장(같은 대화는 30분에 한 번)."""
+        chats = [{"url": r["url"], "title": r.get("title", "")} for r in recents if r.get("url")]
+        if chat_url:
+            title = win_title(hwnd)
+            chats.append({"url": chat_url, "title": chat_title_from_window(title) if is_claude_title(title) else "",
+                          "status": (self.replies.get(hwnd) or {}).get("status", "")})
+        project = self.project_name_of(key, page)
+        history = self.cfg.setdefault("chat_history", {})
+        sid = self.sid(key)
+        if project or not chat_url:   # 프로젝트 화면이면 목록 대화는 그 프로젝트
+            changed = chat_watch.note_chats(history, sid, chats, project)
+        else:   # 대화 화면: 사이드바 목록이 어느 프로젝트인지 모름 — 아는 값은 그대로 둔다
+            changed = chat_watch.note_chats(history, sid, chats)
+        if changed:
+            self.save()
+
+    def watch_lift(self, key: str, now_dt: datetime) -> datetime | None:
+        """그 계정이 일시 중지·소진에서 풀린 시각(아직 안 풀렸거나 멈춘 적 없으면 None)."""
+        open_ = any(st["key"] == key for st in self.windows.values())
+        closed = self.closed_state(key) if not open_ else None
+        if closed:
+            if self.spent_waiting(key, now_dt):
+                return None
+            for field in ("resume", "at"):
+                try:
+                    return datetime.fromisoformat(str(closed.get(field) or ""))
+                except ValueError:
+                    continue
+            return None
+        resume = self.pause_of(key)
+        if resume:
+            return resume if resume <= now_dt else None
+        sid = self.sid(key)
+        returned = self.cfg.get("returned_pauses", {}).get(sid)
+        if isinstance(returned, dict) and sid not in self.cfg.get("returned_handled", []):
+            try:
+                return datetime.fromisoformat(str(returned.get("at") or ""))
+            except ValueError:
+                return None
+        return None
+
+    def run_watches(self) -> None:
+        """자동감시: 감시하는 대화의 계정이 풀렸으면 2분 뒤 그 대화로 가서 이어서. 창이 없으면 닫은 PC 만,
+        사람이 그 PC 를 1분 안에 썼으면 다음 차례로."""
+        now_dt = datetime.now()
+        changed = False
+        for sid, w in list(self.cfg.get("watches", {}).items()):
+            key = self.local_key(sid)
+            if not key or not isinstance(w, dict) or not w.get("url") or key in self.pending_continue:
+                continue
+            lift = self.watch_lift(key, now_dt)
+            if not chat_watch.watch_due(lift, str(w.get("fired") or ""), now_dt):
+                continue
+            hwnds = [h for h, st in self.windows.items() if st["key"] == key]
+            label = self.work_label(key)
+            if hwnds:
+                hwnd = prioritize_claude_hwnds(hwnds)[0]
+                self.pending_continue[key] = time.time() + 300
+                self.pending_woken.discard(key)
+                if self.windows[hwnd].get("chat_url") != w["url"]:
+                    self.when_idle(hwnd, lambda h=hwnd, u=w["url"]: self.goto_chat_from_dashboard(h, u))
+                handled = self.cfg.setdefault("returned_handled", [])
+                if sid not in handled:
+                    handled.append(sid)
+                note = "그 창에서 이어서"
+            else:
+                closed = self.closed_state(key)
+                if closed and closed.get("pc") and closed["pc"] != writer_lock.this_pc():
+                    continue   # 다른 PC 가 닫은 계정 — 그 PC 가 연다
+                if user_idle_seconds() < writer_lock.TAKEOVER_INPUT_SEC:
+                    continue   # 사람이 이 PC 를 쓰는 중 — 창이 튀어나오지 않게 다음 차례로
+                self.resume_accounts([(key, w["url"])], continue_interrupted=True, url_first=True)
+                note = "창을 열고 이어서"
+            w["fired"] = lift.isoformat(timespec="minutes")
+            w["last"] = f"{now_dt:%H:%M} {note}"
+            self.watch_results[sid] = f"{now_dt:%H:%M} {note}…"
+            automation_log("자동감시 실행", [f"{label} — {w.get('title') or w['url']} · {lift:%H:%M} 풀림 → {note}"])
+            changed = True
+        if changed:
+            self.save()
+            self._dashboard_at = 0.0
+
+    def note_watch_result(self, hwnd: int, text: str) -> None:
+        key = (self.windows.get(hwnd) or {}).get("key")
+        sid = self.sid(key) if key else ""
+        if sid and sid in self.cfg.get("watches", {}):
+            self.watch_results[sid] = f"{datetime.now():%H:%M} {text}"
+            self._dashboard_at = 0.0
+
+    def watch_note(self, key: str, now_dt: datetime) -> str:
+        sid = self.sid(key)
+        if key in self.pending_continue:
+            return "▶ 이어서 하는 중"
+        future = self.spent_waiting(key, now_dt) or (lambda r: r if r and r > now_dt else None)(self.pause_of(key))
+        if future:
+            return chat_watch.watch_wait_note(future)
+        return self.watch_results.get(sid) or (self.cfg["watches"][sid].get("last") or "") or chat_watch.watch_wait_note(None)
+
+    def card_menu(self, key: str) -> dict:
+        sid = self.sid(key)
+        watch = self.cfg.get("watches", {}).get(sid) or {}
+        return chat_watch.menu_tree(self.cfg.get("chat_history", {}).get(sid),
+                                    list(self.cfg.get("project_ids", {}).get(sid, {})),
+                                    chat_watch.bookmarks(self.cfg.get("account_chat_lists", {}).get(sid)),
+                                    watch.get("url", ""))
+
+    def set_watch(self, key: str, url: str, title: str) -> None:
+        sid = self.sid(key)
+        old = self.cfg.setdefault("watches", {}).get(sid) or {}
+        record = (self.cfg.get("chat_history", {}).get(sid) or {}).get(url) or {}
+        self.cfg["watches"][sid] = {"url": url, "title": title or record.get("title", ""),
+                                    "since": datetime.now().isoformat(timespec="minutes"),
+                                    "fired": old.get("fired", "") if old.get("url") == url else ""}
+        self.watch_results.pop(sid, None)
+        automation_log("자동감시 켬", [f"{self.work_label(key)} — {title or url}"])
+        self.save()
+
+    def refresh_chat_lists(self, key: str) -> int:
+        """그 계정 열린 창의 대화 목록(사이드바·프로젝트 목록·지금 대화)을 다시 읽어 기록에 더한다."""
+        found = self.read_open_chats(key)
+        for hwnd, st in list(self.windows.items()):
+            if st.get("key") == key:
+                page = page_url(hwnd) or ""
+                project = self.project_name_of(key, page)
+                if project:
+                    chat_watch.note_chats(self.cfg.setdefault("chat_history", {}), self.sid(key),
+                                          [{"url": u, "title": t} for t, u in collect_project_chat_links(hwnd)], project)
+        chat_watch.note_chats(self.cfg.setdefault("chat_history", {}), self.sid(key),
+                              [{"url": u, "title": t} for t, u in found])
+        self.save()
+        return len(found)
 
     # ───── 소진으로 닫은 계정 → 풀리면 한꺼번에 열고 이어서 (ISSUE-052) ─────
     def spent_targets(self, now_dt: datetime | None = None) -> list[tuple[str, str, dict]]:
@@ -7895,12 +8079,12 @@ class Manager(QMainWindow):
         if isinstance(record, dict) and not record.get("opened"):
             record["opened"] = datetime.now().isoformat(timespec="minutes")
 
-    def resume_accounts(self, items: list[tuple[str, str]], continue_interrupted: bool) -> None:
+    def resume_accounts(self, items: list[tuple[str, str]], continue_interrupted: bool, url_first: bool = False) -> None:
         """[(key, url)] 를 열고, 창이 뜨고 대화를 읽으면 '계속'·'다시 시도' 단추를 한 번 누른다(ISSUE-053).
         중단됐던 계정은 단추가 없으면 '② 계속' 말을 보낸다(ISSUE-039)."""
         for key, url in items:
             record = self.closed_state(key)
-            self.launch_queue.append((key, (record or {}).get("url") or url, True))
+            self.launch_queue.append((key, url if url_first and url else (record or {}).get("url") or url, True))
             if continue_interrupted and record:
                 self.pending_continue[key] = time.time() + 300   # 5분 안에 창이 안 뜨면 포기(가려진 창 깨우기 시간 포함)
                 self.pending_woken.discard(key)
@@ -7983,8 +8167,10 @@ class Manager(QMainWindow):
             if clicked:
                 self.notify(f"▶ {label}", f"다시 연 대화에서 '{clicked}' 눌렀습니다.")
             automation_log("소진으로 연 창 단추", [f"{label} — " + (f"'{clicked}' 누름" if clicked else "누를 단추 없음(그대로 둠)")])
+            self.note_watch_result(hwnd, f"'{clicked}' 누름" if clicked else "누를 단추 없음")
             return
         done, failed = self.run_group_mode("continue", [hwnd], quiet=True) or ([], [])
+        self.note_watch_result(hwnd, "'계속' 보냄" if done else f"이어서 못 함 — {failed[0] if failed else '대상 아님'}")
         if done:
             self.notify(f"▶ {label}", f"중단됐던 작업을 이어서 시켰습니다: {done[0]}")
         else:

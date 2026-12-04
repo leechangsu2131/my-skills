@@ -66,7 +66,7 @@ ws.column_dimensions["A"].width = 120
 
 # ---------- 설정 ----------
 st = wb.create_sheet("설정")
-header(st, 1, ["공간(사용 신청 대상)", "교시", "시간", "분류", "상태", "이동구분", "보관 장소", "신청자 명단(교사)", "학생 개방 공간(빈 교실)", "대여 가능 분류", "승인 필요 공간"])
+header(st, 1, ["공간(사용 신청 대상)", "교시", "시간", "분류", "상태", "이동구분", "보관 장소", "신청자 명단(교사)", "학생 개방 공간(빈 교실)", "대여 가능 분류", "승인 필요 공간", "이메일(선택)"])
 spaces = CFG.get("spaces") or ["운동장","강당","체육관","도서실","컴퓨터실","과학실","음악실","빈교실 1","빈교실 2","빈교실 3"]
 periods = [tuple(p) for p in (CFG.get("periods") or [["1교시","09:00-09:40"],["2교시","09:50-10:30"],["3교시","10:40-11:20"],["4교시","11:30-12:10"],["점심","12:10-13:00"],["5교시","13:00-13:40"],["6교시","13:50-14:30"],["7교시","14:40-15:20"],["방과후","15:30-17:00"]])]
 NP = len(periods)
@@ -103,6 +103,9 @@ for i,v in enumerate(places,2): st.cell(row=i,column=7,value=v)
 PEOPLE = [str(x).strip() for x in (CFG.get("people") or []) if str(x).strip()]
 assert len(PEOPLE) <= 200, "신청자 명단은 200명까지"
 for i,v in enumerate(PEOPLE,2): st.cell(row=i,column=8,value=v)
+_EM = CFG.get("people_emails") or {}          # {이름: 이메일} (선택). 개인정보라 저장소의 예시 설정에는 비워 둔다
+for i,v in enumerate(PEOPLE,2):
+    if _EM.get(v): st.cell(row=i,column=12,value=_EM[v])
 STUDENT_ROOMS = [r for r in (CFG.get("student_rooms") or []) if r]
 assert len(STUDENT_ROOMS) <= 100, "학생 개방 공간은 100개까지"
 for i,v in enumerate(STUDENT_ROOMS,2): st.cell(row=i,column=9,value=v)
@@ -110,9 +113,9 @@ LEND_CATS = [str(x) for x in (CFG.get("lendable_categories") if CFG.get("lendabl
 APPROVAL = [str(x) for x in (CFG.get("approval_spaces") or []) if x]
 for i,v in enumerate(LEND_CATS,2): st.cell(row=i,column=10,value=v)
 for i,v in enumerate(APPROVAL,2): st.cell(row=i,column=11,value=v)
-for r in st.iter_rows(min_row=2,max_row=MAXP+1,max_col=11):
+for r in st.iter_rows(min_row=2,max_row=MAXP+1,max_col=12):
     for c in r: c.font = inp; c.border = box
-for col,w in zip("ABCDEFGHIJK",[20,10,14,12,12,12,14,18,22,16,22]): st.column_dimensions[col].width = w
+for col,w in zip("ABCDEFGHIJKL",[20,10,14,12,12,12,14,18,22,16,22,26]): st.column_dimensions[col].width = w
 st["M1"] = "※ 대여 가능 분류(J열)에 적은 분류의 물품만 웹앱에서 대여 신청을 받습니다(비우면 모든 분류). 승인 필요 공간(K열)에 적은 공간은 신청하면 '승인대기'가 되고, 관리자가 사용신청 시트의 상태를 '확정'으로 바꾸거나 웹앱 관리자 화면에서 승인해야 확정됩니다.  ※ 학생 개방 공간(I열)에 적은 방은 학생 화면(QR)에서 빈 교실로 보이고 학생이 사용을 시작할 수 있습니다. 이름은 배치 시트의 공간 이름과 똑같이 적습니다.  ※ 신청자 명단(H열)을 채우면 웹앱 신청 화면에서 이름을 목록에서 고르게 되어, 같은 사람이 같은 시간에 두 곳을 신청하는 것을 정확히 막을 수 있습니다. 비워 두면 이름을 직접 입력합니다.  ※ 시간표는 예시값입니다. 학교 시정에 맞게 고쳐 주세요. 신청 대상 공간은 최대 50개, 보관 장소(모든 방 포함)는 최대 240개까지 현황표에 나옵니다. 공간 칸에는 사용 신청을 받을 곳만 적습니다."; st["M1"].font = grayf
 SP = f"=설정!$A$2:$A${MAXS+1}"; PD = "=설정!$B$2:$B$30"; CT = "=설정!$D$2:$D$30"; SS = "=설정!$E$2:$E$30"; MV = "=설정!$F$2:$F$30"; PL = f"=설정!$G$2:$G${MAXP+1}"
 
@@ -226,6 +229,37 @@ ln.conditional_formatting.add("A2:L400", FormulaRule(formula=['OR($J2="반납완
 ln["N1"] = "※ 웹앱에서 교사가 대여를 신청하면 이 시트에 한 줄씩 자동으로 기록됩니다(직접 입력하지 마세요). 대여 가능 수량과 기간 겹침은 서버가 확인하고, 수량이 남아 있으면 바로 '승인'됩니다."
 ln["N2"] = "※ 관리자는 상태 칸을 바꿔 처리합니다: 반납했으면 '반납완료', 거절하면 '반려'. 반납예정일이 지났는데 '승인' 그대로면 빨갛게(연체) 표시됩니다."
 for a in ("N1", "N2"): ln[a].font = grayf
+
+# ---------- 대여통계 (보기 전용) ----------
+ls_ = wb.create_sheet("대여통계")
+ls_["A1"] = "기물 대여 통계"; ls_["A1"].font = Font(name=F, size=12, bold=True)
+ls_["A2"] = "(대여신청 시트 기준 · 보기 전용 · 오늘 날짜로 자동 계산)"; ls_["A2"].font = grayf
+header(ls_, 4, ["상태","건수"])
+for i, stt in enumerate(["승인대기","승인","반납완료","반려","취소"]):
+    r = 5 + i
+    ls_.cell(row=r, column=1, value=stt); ls_.cell(row=r, column=2, value=f'=COUNTIF(대여신청!$J$2:$J$1000,A{r})')
+J, H, G, E = "대여신청!$J$2:$J$1000", "대여신청!$H$2:$H$1000", "대여신청!$G$2:$G$1000", "대여신청!$E$2:$E$1000"
+cur = [("연체 중 (반납예정일이 지났는데 '승인')", f'=COUNTIFS({J},"승인",{H},"<"&TODAY(),{H},"<>")'),
+       ("오늘 반납 예정", f'=COUNTIFS({J},"승인",{H},TODAY())'),
+       ("지금 대여 중 (건)", f'=COUNTIFS({J},"승인",{G},"<="&TODAY(),{H},">="&TODAY())'),
+       ("지금 대여 중 (수량 합)", f'=SUMIFS({E},{J},"승인",{G},"<="&TODAY(),{H},">="&TODAY())')]
+for i, (lab, fm) in enumerate(cur):
+    r = 11 + i; ls_.cell(row=r, column=1, value=lab); ls_.cell(row=r, column=2, value=fm)
+header(ls_, 16, ["월","대여 건수","대여 수량","(월 시작일·자동)"])
+for i in range(6):
+    r = 17 + i
+    ls_.cell(row=r, column=4, value=f'=EDATE(DATE(YEAR(TODAY()),MONTH(TODAY()),1),{i-5})').number_format = "yyyy-mm-dd"
+    ls_.cell(row=r, column=1, value=f'=TEXT(D{r},"yyyy-mm")')
+    ls_.cell(row=r, column=2, value=f'=COUNTIFS({G},">="&D{r},{G},"<"&EDATE(D{r},1),{J},"<>취소",{J},"<>반려",{J},"<>")')
+    ls_.cell(row=r, column=3, value=f'=SUMIFS({E},{G},">="&D{r},{G},"<"&EDATE(D{r},1),{J},"<>취소",{J},"<>반려",{J},"<>")')
+for r in list(range(4, 10)) + list(range(11, 15)) + list(range(16, 23)):
+    for c in range(1, 5 if r >= 16 else 3):
+        x = ls_.cell(row=r, column=c); x.border = box
+        if x.font is None or not x.font.bold: x.font = grayf if c == 4 and r > 16 else base
+        if c > 1 and r not in (4, 16): x.alignment = Alignment(horizontal="center")
+ls_.conditional_formatting.add("B11", FormulaRule(formula=['B11>0'], fill=PatternFill("solid", bgColor="FFC7CE")))
+for col, w in zip("ABCD", [38, 12, 12, 16]): ls_.column_dimensions[col].width = w
+ls_["F4"] = "※ 물품별·교사별 TOP 목록은 웹앱 관리자 화면의 '통계'에서 볼 수 있어요."; ls_["F4"].font = grayf
 
 # ---------- 교직원PIN (숨김) ----------
 pn = wb.create_sheet("교직원PIN")
@@ -432,5 +466,5 @@ lo["J4"] = "※ 높이는 비워 두면 층수에 맞춰 자동 계산됩니다.
 for a in ("J1","J2","J3","J4"): lo[a].font = grayf
 lo.freeze_panes = "A2"
 
-wb._sheets = [wb[n] for n in ["안내","전체현황","주간표","기물위치","기물요약","사용신청","대여신청","고정시간표","학생사용","기물대장","이동수리이력","설정","배치","교직원PIN"]]
+wb._sheets = [wb[n] for n in ["안내","전체현황","주간표","기물위치","기물요약","사용신청","대여신청","대여통계","고정시간표","학생사용","기물대장","이동수리이력","설정","배치","교직원PIN"]]
 wb.save(args.out)

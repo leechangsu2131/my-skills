@@ -57,6 +57,7 @@
   #sr .sr-h{padding:5px 10px;font-size:11px;color:var(--muted,#777);background:rgba(127,127,127,.12)}
   #sr .sr-i{padding:7px 10px;cursor:pointer;border-bottom:1px solid rgba(127,127,127,.15);line-height:1.5}
   #sr .sr-i.on,#sr .sr-i:hover{background:rgba(47,85,151,.22)}
+  #dueBar{display:none;background:rgba(255,193,7,.22);border-bottom:1px solid rgba(255,193,7,.6);padding:6px 10px;font-size:13px;cursor:pointer}
   #dlg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:14}
   #dlg .box{background:var(--surface,#fff);color:var(--text,#222);border-radius:12px;padding:16px 18px;max-width:470px;width:94%;max-height:88vh;overflow:auto;font-size:13px;line-height:1.6}
   #dlg input,#dlg select{width:100%;margin:4px 0}
@@ -109,6 +110,7 @@
   </span>
   <span id="msg"></span>
 </div>
+<div id="dueBar" title="눌러서 내 신청 보기"></div>
 <div id="main">
   <div id="stage">
     <div id="canvas"></div>
@@ -176,6 +178,7 @@ function onData(d) {
   if (!built) build();
   fillRoomList();
   if (!STUDENT) fillItemFilters();
+  if (!STUDENT && !dueDone) { dueDone = true; loadDue(); }
   refresh();
   if (STUDENT) deepLink();
 }
@@ -859,6 +862,15 @@ function pinForm(next) {
 }
 function authFail(msg, next) { ME.pin = ''; showDlg('<div style="color:#d9822b">' + esc(msg) + '</div>'); setTimeout(function () { authFlow('본인 확인', next); }, 1100); }
 
+var dueDone = false;
+function loadDue() {
+  if (STUDENT || !ME.name) return;
+  google.script.run.withSuccessHandler(function (r) {
+    var bar = $('dueBar'); if (!r.loans.length) { bar.style.display = 'none'; return; }
+    var parts = r.loans.map(function (l) { return esc(l.name) + ' ×' + l.qty + ' (' + (l.overdue ? '기한 지남 ' + l.due.slice(5) : (l.isToday ? '오늘 반납' : '내일 반납')) + ')'; });
+    bar.innerHTML = '⏰ <b>' + esc(ME.name) + '</b> 님, 반납 알림: ' + parts.join(' · ') + ' <u>내 신청에서 반납하기</u>'; bar.style.display = 'block';
+  }).withFailureHandler(function () {}).dueSoon(CODE, ME.name);
+}
 function openMine() { authFlow('내 신청 보기', loadMine); }
 function loadMine() {
   showDlg('불러오는 중…');
@@ -875,7 +887,7 @@ function loadMine() {
     h += '<div class="grp">공간 신청 (앞으로)</div>' + (r.spaces.length ? r.spaces.map(function (p) {
       return '<div style="padding:5px 0;border-bottom:1px solid rgba(127,127,127,.2)"><b>' + esc(p.space) + '</b> · ' + p.date + ' ' + esc(p.period) + ' <span class="pill">' + (p.status === '승인대기' ? '⏳ 승인대기' : '확정') + '</span><br><span class="small">' + esc(p.purpose) + '</span> <button onclick="spaceCancel(' + p.row + ')">취소</button></div>';
     }).join('') : '<div class="small">앞으로의 공간 신청이 없어요.</div>');
-    showDlg(h);
+    showDlg(h); loadDue();
   }).withFailureHandler(onFail).myRequests(CODE, ME.name, ME.pin);
 }
 function loanAct(kind, id) {
@@ -949,7 +961,20 @@ function adminRender(r) {
     sec('⚠ 반납 기한 지남', r.overdue, function (l) { return lrow(l, btn('반납 처리', 'loan', l.id, '반납완료', 'on')); }) +
     sec('대여 중', r.active, function (l) { return lrow(l, btn('반납 처리', 'loan', l.id, '반납완료')); }) +
     sec('대여 예정', r.upcoming, function (l) { return lrow(l, btn('취소 처리', 'loan', l.id, '취소')); }) +
+    '<div class="grp">📊 통계 (최근 30일)</div><div id="adStats" class="small">불러오는 중…</div>' +
     '<div class="grp">PIN 초기화 (PIN을 잊은 분)</div>' + nameField('adName') + '<button onclick="adminPin()">초기화</button>');
+  loadStats();
+}
+function loadStats() {
+  google.script.run.withSuccessHandler(function (s) {
+    var el = $('adStats'); if (!el) return;
+    var max = Math.max.apply(null, s.months.map(function (m) { return m.n; }).concat([1]));
+    var top = function (arr, unit) { return arr.length ? arr.map(function (x) { return esc(x.name) + ' ' + x.n + unit; }).join(' · ') : '없음'; };
+    el.innerHTML = '대여 <b>' + s.loans30 + '건</b> (' + s.qty30 + '개) · 연체 중 <b' + (s.overdueNow ? ' style="color:#d64545"' : '') + '>' + s.overdueNow + '건</b> · 평균 대여 ' + s.avgDays + '일' +
+      '<div style="margin:6px 0">' + s.months.map(function (m) { return '<div style="display:flex;align-items:center;gap:6px"><span style="width:56px">' + esc(m.m) + '</span><div style="height:10px;background:#5b9bd5;width:' + Math.round(m.n / max * 60) + '%;min-width:2px"></div><span>' + m.n + '</span></div>'; }).join('') + '</div>' +
+      '<b>많이 빌린 물품</b> ' + top(s.topItems, '회') + '<br><b>많이 빌린 분</b> ' + top(s.topWho, '회') +
+      '<br><b>공간 신청</b> ' + s.spaces.total + '건' + (s.spaces.pending ? ' (승인대기 ' + s.spaces.pending + ')' : '') + ' · 반려 ' + s.spaces.rejected + ' · 취소 ' + s.spaces.cancelled + '<br>' + top(s.spaces.top, '건');
+  }).withFailureHandler(function () { var el = $('adStats'); if (el) el.textContent = '통계를 불러오지 못했어요.'; }).adminStats(ADM);
 }
 function adminAct(kind, key, st) {
   google.script.run.withSuccessHandler(function (r) { if (!r.ok) { alert(r.msg); return; } ttCache = {}; load(); loadAdmin(); }).withFailureHandler(onFail).adminSetStatus(ADM, kind, key, st);
@@ -1147,7 +1172,7 @@ $('q').addEventListener('keydown', function (e) {
 });
 $('sr').addEventListener('pointerdown', function (e) { var el = e.target.closest ? e.target.closest('.sr-i') : null; if (el) { e.preventDefault(); pickSr(Number(el.getAttribute('data-i'))); } });
 document.addEventListener('pointerdown', function (e) { if (!$('srwrap').contains(e.target)) $('sr').style.display = 'none'; });
-$('bMine').onclick = openMine; $('bAdmin').onclick = openAdmin;
+$('bMine').onclick = openMine; $('dueBar').onclick = openMine; $('bAdmin').onclick = openAdmin;
 $('bPanel').onclick = function () { var m = $('main'); m.classList.toggle('nopanel'); this.textContent = m.classList.contains('nopanel') ? '패널 펴기' : '패널 접기'; setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 30); };
 if (IS_TOUCH) { $('nTouch').style.display = 'block'; $('nTouch').onclick = function () { applyTouchMode(!(controls.touches.ONE === THREE.TOUCH.ROTATE)); showHint(controls.touches.ONE === THREE.TOUCH.ROTATE ? '한 손가락: 회전 · 두 손가락: 확대·이동' : '한 손가락: 이동 · 두 손가락: 확대·회전', 3500); }; }
 $('nZin').onclick = function () { zoomBy(0.8); }; $('nZout').onclick = function () { zoomBy(1.25); };

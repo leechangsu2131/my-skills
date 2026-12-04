@@ -2195,3 +2195,36 @@ def test_conflict_copy_close_records_absorbed(qapp, tmp_path, monkeypatch):
         assert on_disk["acct:a@example.com"]["state"] == "interrupted"
     finally:
         mgr.close()
+
+
+def test_only_writer_pc_saves_shared_config(qapp, tmp_path, monkeypatch):
+    """ISSUE-066: 저장 담당이 다른 PC 면 읽기만 하고, 사람이 이 PC 를 쓰기 시작하면 앞 담당 저장이 내려온 뒤 넘겨받아 저장."""
+    import json
+    import writer_lock as wl
+    idle = {"sec": 999.0}
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: idle["sec"])
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr.writer_role   # writer.json 이 없으면 처음 켠 PC 가 맡음
+        mgr.save()
+        wpath = wl.writer_path(cp.CONFIG)
+        assert wl.read_writer(wpath)["config_hash"] == wl.file_hash(cp.CONFIG)
+
+        wl.write_writer(wpath, "OTHER", "다른-지문")   # 다른 PC 가 넘겨받음
+        before = cp.CONFIG.read_text(encoding="utf-8")
+        mgr.cfg["tags"]["acct:a@example.com"] = ["읽기만 동안 바꿈"]
+        mgr.save()
+        assert not mgr.writer_role and cp.CONFIG.read_text(encoding="utf-8") == before   # 파일은 그대로
+        assert "읽기만" in mgr.windowTitle()
+
+        idle["sec"] = 2.0   # 사람이 이 PC 를 씀 — 그런데 OTHER 의 마지막 저장이 아직 안 내려옴
+        mgr.check_writer()
+        assert not mgr.writer_role and mgr._takeover_since is not None
+        wl.write_writer(wpath, "OTHER", wl.file_hash(cp.CONFIG))   # 내려옴
+        mgr.check_writer()
+        assert mgr.writer_role and wl.read_writer(wpath)["pc"] == wl.this_pc()
+        on_disk = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        assert on_disk["tags"]["acct:a@example.com"] == ["읽기만 동안 바꿈"]   # 들고 있던 변경을 저장
+        assert not mgr.windowTitle().endswith(")")
+    finally:
+        mgr.close()

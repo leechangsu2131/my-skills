@@ -13,6 +13,17 @@
 
 ## 🔵 진행 중
 
+### ISSUE-067: 현황판 우클릭 자동감시 · 계정별 작업 기록 · 북마크 (2026-12-04, 교사 요청)
+- **요청(말 그대로)**: "현황판에서 우클릭하고 자동감시 명령 누르면 프로젝트 목록과 프로젝트 없는 채팅 목록 주욱 나열되고 약간 윈도우 우클릭하면 눌러눌러 메뉴 더 열리고 실행하듯 … 특정 프로젝트의 대화 그렇게 고르면 자동감시 현황판에 감시해서 실행시키는 게 보이기도 하고" / "계정마다 북마크? 우선? 선호? 저장? 작업 같은 걸 넣어서 나중에 어떤 계정이 뭘 해왔는지 좀 더 잘 알면 좋긴 하겠네". 감시는 **끌 때까지 계속**(교사 결정).
+- **해결**(`chat_watch.py` + 매니저 + 현황판):
+  - **작업 기록**: 창을 읽을 때 본 대화(지금 대화 + 프로젝트 대화 목록 위쪽)를 공유 설정 `chat_history` {sid: {주소: {title, project, first, seen, status}}} 에 쌓음. 같은 대화는 30분에 한 번만 '본 시각' 고침, 계정마다 80개. 프로젝트 화면에서 본 목록만 프로젝트를 앎(대화 화면 사이드바는 어느 프로젝트인지 몰라 '프로젝트 없음·모름').
+  - **현황판 카드 우클릭**(윈도우식 ▸ 펼침 메뉴): 👁 자동감시(▶ 지금 창의 대화 · ⭐ 북마크 · 📁 프로젝트별 · 💬 프로젝트 없음·모름 · ✖ 끄기) / ⭐ 북마크 넣기·빼기 / 📒 작업 기록(최근 본 대화 — 누르면 그 대화로 감) / ↻ 대화 목록 다시 읽기(열린 창).
+  - **북마크**: 기존 '계정별 대화 목록'(account_chat_lists)의 '⭐ 북마크' 목록 — 매니저 '계정별 대화 목록 관리…'에서도 보임.
+  - **자동감시**: 공유 설정 `watches` {sid: {url, title, since, fired, last}} 계정마다 대화 하나. 30초마다 풀린 계정을 봄(일시 중지 → returned_pauses, 소진으로 닫음 → closed_states.resume). 풀린 2분 뒤 한 번: 창이 열려 있으면 그 대화로 가서(아니면 그대로) '계속'·'다시 시도', 작업 중 멈췄으면 '계속' 말(기존 pending_continue). 창이 없으면 **닫은 PC 만**(closed_states 에 `pc` 를 적음), **사람이 1분 안에 그 PC 를 썼으면 다음 차례**로 미루고 감시 대화로 염. 결과는 현황판 맨 위 '👁 자동감시' 칸·카드 줄·automation.log('자동감시 켬·끔·실행').
+- **남은 일**: Claude 전체 대화 목록을 서버에서 다 가져오지는 않음(매니저가 본 것만). 실제 창에서 펼침 메뉴·감시 실행 확인은 교사 PC 에서.
+- **시험**: `test_chat_watch.py`, `test_dashboard.py::test_watch_actions_need_claude_chat_url`, `test_chrome_profiles_ui.py::test_watch_runs_after_lift_and_menu_state`·`test_dashboard_bookmark_and_unwatch`.
+- **관련 파일**: `chat_watch.py`, `chrome_profiles.py`(note_history·watch_lift·run_watches·card_menu·set_watch·refresh_chat_lists·handle_dashboard_actions), `dashboard.py`(우클릭 메뉴·자동감시 칸).
+
 ### ISSUE-066: 공유 설정은 한 번에 한 PC 만 저장 — '쓰는 PC' 가 저장 담당 (2026-12-04, 교사 결정)
 - **배경**: ISSUE-065 의 근본 원인은 두 PC 매니저가 같은 config.json 을 동시에 저장한 것(12-04 06:23·06:35 두 PC 이름의 충돌 사본이 같은 시각). 교사: "애초에 원드라이브라는 하나의 기준만 쓰면 안 생길 문제는 아닌지" → OneDrive 는 PC 마다 복사본을 두고 나중에 맞추는 도구라 '저장하는 PC 가 하나'여야 하나의 기준이 된다. 교사 확인: **사람은 한 번에 한 PC 만 쓴다**.
 - **해결**(`writer_lock.py`): 공유 폴더 `writer.json` = {저장 담당 PC, 맡은 시각, 담당이 마지막으로 저장한 config.json 지문}.

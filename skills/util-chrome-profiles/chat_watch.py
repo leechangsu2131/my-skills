@@ -1,0 +1,114 @@
+"""계정별 대화 작업 기록 · 자동감시 (ISSUE-067).
+
+- 작업 기록(공유 설정 chat_history): {sid: {대화 주소: {title, project, first, seen, status}}}.
+  매니저가 창을 읽을 때 본 대화(지금 대화 + 프로젝트 대화 목록 위쪽)를 쌓는다. 어떤 계정이 무슨 대화를
+  언제부터 언제까지 했는지 남기려고. 같은 대화는 30분에 한 번만 '본 시각'을 고쳐 저장 횟수를 줄인다.
+- 북마크: 기존 '계정별 대화 목록'(account_chat_lists)의 '⭐ 북마크' 목록 — 매니저 관리 창에서도 보인다.
+- 자동감시(공유 설정 watches): {sid: {url, title, since, fired, last}} — 계정마다 대화 하나.
+  그 계정이 일시 중지·소진되었다가 풀리면 2분 뒤 그 대화로 가서 '계속'·'다시 시도'(작업 중 멈췄으면 '계속' 말).
+  끌 때까지 풀릴 때마다 한다. fired = 마지막으로 이어서 한 '풀린 시각'(같은 풀림에 두 번 안 하게).
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+HISTORY_MAX = 80          # 계정마다 남길 대화 수(최근 본 순)
+SEEN_REFRESH_MIN = 30     # 같은 대화의 '본 시각'을 고치는 간격
+WATCH_DELAY_MIN = 2       # 풀린 뒤 이만큼 기다렸다가 이어서(서버 시계 차이)
+BOOKMARK_LIST = "⭐ 북마크"
+MENU_CHATS = 25           # 메뉴 한 칸에 보일 대화 수
+
+
+def _iso(dt: datetime) -> str:
+    return dt.isoformat(timespec="minutes")
+
+
+def note_chats(history: dict, sid: str, chats: list[dict], project: str = "", now: datetime | None = None) -> bool:
+    """chats = [{url, title, status?}] 를 그 계정 기록에 더한다. 바뀌었으면 True."""
+    now_s = _iso(now or datetime.now())
+    refresh = _iso((now or datetime.now()) - timedelta(minutes=SEEN_REFRESH_MIN))
+    account = history.setdefault(sid, {})
+    changed = False
+    for chat in chats:
+        url = chat.get("url")
+        if not url:
+            continue
+        old = account.get(url) if isinstance(account.get(url), dict) else None
+        rec = dict(old or {})
+        if chat.get("title"):
+            rec["title"] = str(chat["title"])[:100]
+        rec.setdefault("title", "")
+        if project:
+            rec["project"] = project
+        rec.setdefault("project", "")
+        if chat.get("status"):
+            rec["status"] = chat["status"]
+        rec.setdefault("first", now_s)
+        if not old or str(old.get("seen") or "") < refresh:
+            rec["seen"] = now_s
+        if rec != old:
+            account[url] = rec
+            changed = True
+    if len(account) > HISTORY_MAX:
+        keep = sorted(account, key=lambda u: str(account[u].get("seen") or ""), reverse=True)[:HISTORY_MAX]
+        for url in [u for u in account if u not in keep]:
+            del account[url]
+        changed = True
+    return changed
+
+
+def bookmarks(chat_lists: list | None) -> list[dict]:
+    """account_chat_lists 의 '⭐ 북마크' 목록 항목들 [{title, url}]."""
+    for entry in chat_lists or []:
+        if isinstance(entry, dict) and entry.get("name") == BOOKMARK_LIST:
+            return [i for i in entry.get("items") or [] if isinstance(i, dict) and i.get("url")]
+    return []
+
+
+def toggle_bookmark(chat_lists: list, url: str, title: str, project: str = "") -> bool:
+    """북마크에 넣거나 뺀다. 넣었으면 True."""
+    entry = next((e for e in chat_lists if isinstance(e, dict) and e.get("name") == BOOKMARK_LIST), None)
+    if entry is None:
+        import uuid
+        entry = {"id": uuid.uuid4().hex, "name": BOOKMARK_LIST, "items": []}
+        chat_lists.insert(0, entry)
+    items = entry.setdefault("items", [])
+    for i, item in enumerate(items):
+        if isinstance(item, dict) and item.get("url") == url:
+            del items[i]
+            return False
+    items.append({"title": title, "url": url, "project": project})
+    return True
+
+
+def menu_tree(account_history: dict | None, project_names: list[str], marks: list[dict],
+              watched_url: str = "") -> dict:
+    """현황판 우클릭 메뉴용: {bookmarks, projects: [{name, chats}], other, history}. 대화는 최근 본 순."""
+    account_history = account_history if isinstance(account_history, dict) else {}
+    marked = {m["url"] for m in marks}
+
+    def item(url: str, rec: dict) -> dict:
+        return {"url": url, "title": rec.get("title") or "(제목 없음)", "seen": str(rec.get("seen") or "")[5:16].replace("T", " "),
+                "status": rec.get("status", ""), "project": rec.get("project", ""),
+                "watched": url == watched_url, "marked": url in marked}
+
+    chats = sorted(((u, r) for u, r in account_history.items() if isinstance(r, dict)),
+                   key=lambda t: str(t[1].get("seen") or ""), reverse=True)
+    names = list(dict.fromkeys(list(project_names) + [r.get("project") for _u, r in chats if r.get("project")]))
+    projects = [{"name": n, "chats": [item(u, r) for u, r in chats if r.get("project") == n][:MENU_CHATS]} for n in names]
+    other = [item(u, r) for u, r in chats if not r.get("project")][:MENU_CHATS]
+    marks_out = [item(m["url"], {**(account_history.get(m["url"]) or {}), "title": m.get("title") or
+                                 (account_history.get(m["url"]) or {}).get("title")}) for m in marks]
+    return {"bookmarks": marks_out, "projects": projects, "other": other,
+            "history": [item(u, r) for u, r in chats][:MENU_CHATS]}
+
+
+def watch_due(lift: datetime | None, fired: str, now: datetime) -> bool:
+    """풀린 시각 lift 에서 2분 지났고, 그 풀림에 아직 안 했으면 True."""
+    return bool(lift) and now >= lift + timedelta(minutes=WATCH_DELAY_MIN) and _iso(lift) != fired
+
+
+def watch_wait_note(lift_future: datetime | None) -> str:
+    if lift_future:
+        return f"⏸ {lift_future:%H:%M} 풀림 → {lift_future + timedelta(minutes=WATCH_DELAY_MIN):%H:%M} 이어서 예정"
+    return "감시 중 — 멈추면 풀린 뒤 이어서"

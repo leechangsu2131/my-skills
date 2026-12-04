@@ -149,3 +149,16 @@ def test_reply_and_run_cmd_actions_are_checked(server):
     status, _ = _request(server, "POST", path, json.dumps({"action": "run_cmd", "key": "P", "hwnd": 7,
                                                           "cmd": "python  scripts/a.py   --x"}), headers)
     assert status == 200 and server.actions.get_nowait()["cmd"] == "python scripts/a.py --x"
+
+
+def test_watch_actions_need_claude_chat_url(server):
+    """ISSUE-067: 우클릭 메뉴 — 자동감시·북마크·대화 열기는 claude.ai 대화 주소만."""
+    post = lambda body: _request(server, "POST", f"/api/action?t={server.token}", body=json.dumps(body),  # noqa: E731
+                                 headers={"Content-Type": "application/json"})[0]
+    url = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+    assert post({"action": "watch", "key": "Profile 1", "hwnd": 0, "url": "https://evil.example/x"}) == 400
+    assert post({"action": "watch", "key": "", "hwnd": 0, "url": url}) == 400
+    assert post({"action": "watch", "key": "Profile 1", "hwnd": 0, "url": url, "title": "  가   나 "}) == 200
+    assert server.actions.get_nowait() == {"action": "watch", "key": "Profile 1", "hwnd": 0, "url": url, "title": "가 나"}
+    assert post({"action": "unwatch", "key": "Profile 1", "hwnd": 0}) == 200
+    assert post({"action": "refresh_chats", "key": "Profile 1", "hwnd": 7}) == 200

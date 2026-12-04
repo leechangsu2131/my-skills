@@ -682,6 +682,11 @@ CLOSE_STATE_LABEL = {"interrupted": "중단됨", "asking": "질문으로 끝남"
 CLOSE_STATE_ORDER = ("interrupted", "asking", "done", "unknown")   # 한 계정에 창이 여럿이면 앞쪽 것을 남김
 
 
+def live_close_record(record) -> bool:
+    """소진으로 닫은 기록이 살아 있는지 — 다시 열었으면 'opened' 가 적혀 있다(ISSUE-065)."""
+    return isinstance(record, dict) and record.get("state") in CLOSE_STATE_LABEL and not record.get("opened")
+
+
 def close_state(chat: dict | None) -> str:
     """닫을 때 대화 상태(ISSUE-039). 답하는 중이었거나 내가 보낸 뒤 답이 없으면 '중단됨'(풀리면 이어서 시킬 것)."""
     if not chat:
@@ -3916,6 +3921,7 @@ class Manager(QMainWindow):
             self.config_warning = f"설정 파일이 깨져 있어 빈 설정으로 시작했습니다. 원래 파일: {broken.name}"
         self.cfg_base = copy.deepcopy(self.cfg)   # 마지막으로 읽거나 쓴 파일 내용(저장 때 '이 PC 가 바꾼 것'만 가리려고)
         self.cfg_mtime = self.config_mtime()
+        self._conflict_seen: tuple = ()   # 이미 훑은 OneDrive 충돌 사본 (이름, 수정 시각)(ISSUE-065)
         self._adopt_pending = False
         self._tree_columns_dirty = False
         self.last_broadcast = ""
@@ -4885,9 +4891,35 @@ class Manager(QMainWindow):
             self._adopt_pending = True
             QTimer.singleShot(0, self.adopt_config)   # 지금 하던 일(메뉴 처리 등)이 끝난 뒤 바꾼다
 
+    def absorb_conflict_copies(self) -> bool:
+        """OneDrive 충돌 사본(config-<PC>-N.json)에만 남은 소진 기록을 주워 온다(ISSUE-065). 사본 목록이 바뀌었을 때만 읽는다.
+        주워 왔으면 저장하고 True."""
+        copies = config_merge.conflict_copies(CONFIG)
+        seen = []
+        for path in copies:
+            try:
+                seen.append((path.name, path.stat().st_mtime))
+            except OSError:
+                pass
+        if tuple(seen) == self._conflict_seen:
+            return False
+        self._conflict_seen = tuple(seen)
+        merged, changed = config_merge.absorb_conflict_closed(self.cfg.get("closed_states"), copies)
+        if not changed:
+            return False
+        self.cfg["closed_states"] = merged
+        revived = [f"{self.short_name(sid)} — {CLOSE_STATE_LABEL[merged[sid]['state']]} · 닫은 시각 {merged[sid].get('at', '')}"
+                   for sid in changed if live_close_record(merged[sid])]
+        if revived:   # '다시 열림' 표시만 맞춘 것은 적지 않는다
+            automation_log("충돌 사본에서 소진 기록 되살림", revived)
+        self.save()
+        return True
+
     def sync_config_from_disk(self) -> None:
         """다른 PC(OneDrive)가 설정 파일을 바꿨으면 합쳐서 받아들인다."""
         if self.building or self._adopt_pending:
+            return
+        if self.absorb_conflict_copies():
             return
         mtime = self.config_mtime()
         if mtime is None or mtime == self.cfg_mtime:
@@ -6601,7 +6633,7 @@ class Manager(QMainWindow):
             label = self.work_label(self.local_key(name) or name)
             message = f"{resume:%H:%M} 이 됐습니다. 이제 다시 쓸 수 있어요."
             closed = self.cfg.get("closed_states", {}).get(name)
-            if isinstance(closed, dict) and closed.get("state") in CLOSE_STATE_LABEL:   # 소진으로 닫아 둔 계정(ISSUE-052)
+            if live_close_record(closed):   # 소진으로 닫아 둔 계정(ISSUE-052)
                 message += (f" 닫아 둔 대화{' ' + repr(closed['title']) if closed.get('title') else ''} — "
                             "현황판 맨 위나 '열기 ▾ → 소진으로 닫은 것만 열고 이어서'로 한꺼번에.")
             self.notify(f"▶ {label}", message, 15, beep=True)
@@ -7762,7 +7794,7 @@ class Manager(QMainWindow):
         except ValueError:
             age = 1e9
         if age > 180:
-            self.cfg.get("closed_states", {}).pop(self.sid(key), None)
+            self.mark_close_record_opened(key)
             self.save()
 
     def remember_close_states(self, states: dict[int, dict]) -> None:
@@ -7782,7 +7814,13 @@ class Manager(QMainWindow):
 
     def closed_state(self, key: str) -> dict | None:
         record = self.cfg.get("closed_states", {}).get(self.sid(key))
-        return record if isinstance(record, dict) and record.get("state") in CLOSE_STATE_LABEL else None
+        return record if live_close_record(record) else None
+
+    def mark_close_record_opened(self, key: str) -> None:
+        """소진 기록을 지우지 않고 '다시 열림' 시각을 적는다 — OneDrive 가 옛 파일을 되돌려도 늦은 쪽이 이기게(ISSUE-065)."""
+        record = self.cfg.get("closed_states", {}).get(self.sid(key))
+        if isinstance(record, dict) and not record.get("opened"):
+            record["opened"] = datetime.now().isoformat(timespec="minutes")
 
     def resume_accounts(self, items: list[tuple[str, str]], continue_interrupted: bool) -> None:
         """[(key, url)] 를 열고, 창이 뜨고 대화를 읽으면 '계속'·'다시 시도' 단추를 한 번 누른다(ISSUE-053).
@@ -7795,7 +7833,7 @@ class Manager(QMainWindow):
                 self.pending_woken.discard(key)
                 if record["state"] == "interrupted":
                     self.pending_send.add(key)
-            self.cfg.get("closed_states", {}).pop(self.sid(key), None)
+            self.mark_close_record_opened(key)
         self.save()
         self.launch_next()
 

@@ -1746,7 +1746,8 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         assert launched == [("Profile 1", chat1, True), ("Profile 2", chat2, True)]   # 닫을 때 대화로
         assert set(mgr.pending_continue) == {"Profile 1", "Profile 2"}   # 단추는 모두(ISSUE-053)
         assert mgr.pending_send == {"Profile 1"}   # '계속' 말은 중단됐던 것만
-        assert mgr.cfg["closed_states"] == {} and mgr.spent_targets() == []
+        assert all(r.get("opened") for r in mgr.cfg["closed_states"].values())   # 지우지 않고 다시 열림 표시(ISSUE-065)
+        assert mgr.spent_targets() == [] and mgr.closed_state("Profile 1") is None
         assert logged[-1][0] == "소진으로 닫은 것 열고 이어서"
 
         continued = []
@@ -2166,5 +2167,31 @@ def test_stale_close_record_dropped_when_account_reopened_another_way(qapp, tmp_
         mgr.cfg["closed_states"]["acct:a@example.com"]["at"] = old
         mgr.drop_stale_close_record("Profile 1")
         assert mgr.closed_state("Profile 1") is None
+    finally:
+        mgr.close()
+
+
+def test_conflict_copy_close_records_absorbed(qapp, tmp_path, monkeypatch):
+    """ISSUE-065: OneDrive 충돌 사본(config-pc-N.json)에만 남은 소진 기록을 주워 오고, 다시 연 표시가 늦으면 되살리지 않는다."""
+    import json
+    from datetime import datetime, timedelta
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        now = datetime.now()
+        at = (now - timedelta(hours=2)).isoformat(timespec="minutes")
+        copy_path = cp.CONFIG.with_name(cp.CONFIG.stem + "-pc-3.json")
+        copy_path.write_text(json.dumps({"closed_states": {
+            "acct:a@example.com": {"state": "interrupted", "url": "", "title": "t", "at": at},
+            "acct:b@example.com": {"state": "done", "url": "", "title": "", "at": at},
+        }}), encoding="utf-8")
+        mgr.cfg["closed_states"] = {"acct:b@example.com": {"state": "done", "url": "", "title": "", "at": at,
+                                                         "opened": (now - timedelta(hours=1)).isoformat(timespec="minutes")}}
+        mgr.windows = {}
+        assert mgr.absorb_conflict_copies() is True
+        assert mgr.closed_state("Profile 1")["state"] == "interrupted"   # 사본에만 있던 기록 되살림
+        assert mgr.closed_state("Profile 2") is None                      # 그 뒤 다시 열었으면 그대로
+        assert mgr.absorb_conflict_copies() is False                      # 사본이 그대로면 다시 안 읽음
+        on_disk = json.loads(cp.CONFIG.read_text(encoding="utf-8"))["closed_states"]
+        assert on_disk["acct:a@example.com"]["state"] == "interrupted"
     finally:
         mgr.close()

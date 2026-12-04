@@ -492,6 +492,16 @@ def cmd_roadmap(args, term):
     ready = lambda s: -sum(r["_c"]["측정"] + r["_c"]["교사"] for r in rows if r["subject"] == s)
     order = sorted({r["subject"] for r in rows}, key=lambda s: (ready(s), s))
     prep = prep_marks(out)
+    # 나이스에 저장한 성취기준: --apply 가 저장 직전 남기는 백업 `*_levels_<과목>_<코드>[_retry].json` 기준
+    # (neis_grading 은 저장 뒤 재조회로 확인하고 실패면 ❌ 로 알리므로, 백업이 있으면 저장한 것으로 본다)
+    bk = out / "나이스_백업"
+    saved = set()
+    if bk.is_dir():
+        for f in bk.glob("*_levels_*.json"):
+            m = re.match(r"\d{8}_\d{6}_levels_(.+?)_([^_]+?)(?:_retry)?\.json$", f.name)
+            if m:
+                saved.add((m.group(1), m.group(2).replace("[", "").replace("]", "")))
+    is_saved = lambda r: (r["subject"], r["code"].replace("[", "").replace("]", "")) in saved
 
     L = [f"# {term_label(term)} 학기말 성적처리 진행 순서표", "",
          "> 날짜를 정하지 않는다 — **준비되는 대로 바로** 한다. 위에서부터, 막히면(결과지가 아직 없음 등) 다음 것을 먼저.",
@@ -511,9 +521,12 @@ def cmd_roadmap(args, term):
         its = [r for r in rows if r["subject"] == subj]
         now = [r for r in its if r["_done"]]
         later = [r for r in its if not r["_done"]]
-        L.append(f"- [ ] **{subj}**")
+        L.append(f"- [{'x' if its and all(is_saved(r) for r in its) else ' '}] **{subj}**")
         for r in now:
             c = r["_c"]
+            if is_saved(r):
+                L.append(f"  - [x] [{r['code']}] {r.get('element') or short(r['standard'])} — **나이스 저장함**(백업 기준, 측정·교사 {c['측정'] + c['교사']})")
+                continue
             L.append(f"  - [ ] [{r['code']}] {r.get('element') or short(r['standard'])} — {r['_state']} "
                      f"(측정·교사 {c['측정'] + c['교사']} · 추정 {c['추정']} · 확인필요 {c['없음']}) · 평가지 {'있음' if r.get('materials') else '찾아야 함'}")
         for r in later:

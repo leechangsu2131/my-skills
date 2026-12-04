@@ -24,7 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto", "resume_all", "reply", "run_cmd",
-           "watch", "unwatch", "bookmark", "open_chat", "refresh_chats")   # 우클릭 메뉴(ISSUE-067)
+           "watch", "unwatch", "bookmark", "open_chat", "refresh_chats",   # 우클릭 메뉴(ISSUE-067)
+           "spent_schedule")   # 소진 풀린 것 시각 예약(ISSUE-068)
 CHAT_URL = re.compile(r"^https://claude\.ai/chat/[0-9a-f-]{36}$")   # 카드 대화 목록의 대화 주소만 받는다(ISSUE-049)
 MAX_BODY = 16384
 MAX_TITLE = 120
@@ -183,6 +184,11 @@ def _make_handler(server: DashboardServer):
                 if not CHAT_URL.match(url) or not req["key"]:
                     return self._send(400, b'{"ok":false}', "application/json")
                 req.update(url=url, title=" ".join(str(data.get("title") or "").split())[:MAX_TITLE])
+            if data["action"] == "spent_schedule":   # 'HH:MM' 예약, '' 취소(ISSUE-068)
+                hhmm = str(data.get("time") or "")
+                if hhmm and not (re.fullmatch(r"\d\d:\d\d", hhmm) and hhmm[:2] < "24" and hhmm[3:] < "60"):
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req["time"] = hhmm
             if data["action"] == "reply":   # 카드에서 답 보내기 — 쓸 때 보던 대화 주소와 함께(다른 대화면 매니저가 안 보냄)
                 text = str(data.get("text") or "").strip()[:MAX_REPLY]
                 url = str(data.get("url") or "")
@@ -564,6 +570,20 @@ function kinds(s) {   // 작업 상태 세 칸(ISSUE-050): 매니저가 카드�
     const box = el("div", "kind " + k); const h = el("h3", "", label + " · " + list.length + " "); box.append(h);
     if (k === "stopped" && s.spent) {   // 소진으로 닫았다가 풀린 계정(ISSUE-052)
       const x = el("button", "go", "풀린 " + s.spent + "개 한꺼번에 열고 이어서"); x.onclick = () => act("resume_all", "", 0); h.append(x);
+    }
+    if (k === "stopped") {   // 시각 예약(ISSUE-068): 그 시각부터 그날 풀리는 것을 저절로 열고 이어서
+      const sc = s.spent_schedule || "";
+      const y = el("button", "", sc ? "⏰ " + sc + "부터 자동 · 취소" : "⏰ 시각 예약");
+      y.title = "그 시각부터 그날 안에 풀리는 소진 계정을, 키보드·마우스를 1분 안 쓸 때 저절로 열고 이어서";
+      y.onclick = () => {
+        if (sc) { act("spent_schedule", "", 0, "", {time: ""}); return; }
+        const t = prompt("몇 시부터 저절로 열고 이어서 할까요? (예: 14:00)", "14:00");
+        if (t === null) return;
+        const m = t.trim().match(/^(\d{1,2}):?(\d{2})$/);
+        if (!m || +m[1] > 23 || +m[2] > 59) { alert("14:00 처럼 적어 주세요"); return; }
+        act("spent_schedule", "", 0, "", {time: m[1].padStart(2, "0") + ":" + m[2]});
+      };
+      h.append(y);
     }
     if (!list.length) box.append(el("div", "dim", "없음"));
     for (const c of list) {

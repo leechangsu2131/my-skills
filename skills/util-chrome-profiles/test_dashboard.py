@@ -162,3 +162,15 @@ def test_watch_actions_need_claude_chat_url(server):
     assert server.actions.get_nowait() == {"action": "watch", "key": "Profile 1", "hwnd": 0, "url": url, "title": "가 나"}
     assert post({"action": "unwatch", "key": "Profile 1", "hwnd": 0}) == 200
     assert post({"action": "refresh_chats", "key": "Profile 1", "hwnd": 7}) == 200
+
+
+def test_spent_schedule_action_takes_hhmm_or_blank(server):
+    """ISSUE-068: 시각 예약은 'HH:MM' 또는 ''(취소)만."""
+    post = lambda body: _request(server, "POST", f"/api/action?t={server.token}", body=json.dumps(body),  # noqa: E731
+                                 headers={"Content-Type": "application/json"})[0]
+    for bad in ("2pm", "25:00", "14:60", "1400"):
+        assert post({"action": "spent_schedule", "hwnd": 0, "time": bad}) == 400
+    assert post({"action": "spent_schedule", "hwnd": 0, "time": "14:00"}) == 200
+    assert server.actions.get_nowait() == {"action": "spent_schedule", "key": "", "hwnd": 0, "time": "14:00"}
+    assert post({"action": "spent_schedule", "hwnd": 0, "time": ""}) == 200
+    assert server.actions.get_nowait()["time"] == ""

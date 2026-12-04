@@ -2304,3 +2304,50 @@ def test_dashboard_bookmark_and_unwatch(qapp, tmp_path, monkeypatch):
         mgr.dashboard = None
     finally:
         mgr.close()
+
+
+def test_spent_schedule_opens_after_time_on_writer_pc(qapp, tmp_path, monkeypatch):
+    """ISSUE-068: 시각 예약 — 예약 시각부터 그날 풀린 소진 계정을 저절로 열고 이어서. 저장 담당 PC 만, 사람이 1분 손 뗐을 때,
+    지난 시각을 적으면 내일, 날짜가 지나면 없어짐, 취소."""
+    from datetime import datetime, timedelta
+    idle = {"sec": 999.0}
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: idle["sec"])
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        calls = []
+        monkeypatch.setattr(mgr, "resume_spent", lambda confirm=True: calls.append(confirm) or 2)
+        targets = {"list": [("Profile 1", "u", {"state": "unknown"})]}
+        monkeypatch.setattr(mgr, "spent_targets", lambda now_dt=None: targets["list"])
+        now = datetime.now()
+        later = (now + timedelta(minutes=30)).strftime("%H:%M")
+        if later > now.strftime("%H:%M"):   # 자정 근처가 아니면: 아직 안 된 예약은 안 엶
+            mgr.set_spent_schedule(later)
+            assert mgr.cfg["spent_schedule"] == {"date": now.date().isoformat(), "time": later}
+            mgr.run_spent_schedule()
+            assert calls == []
+        earlier = now - timedelta(minutes=1)
+        mgr.cfg["spent_schedule"] = {"date": now.date().isoformat(), "time": earlier.strftime("%H:%M")}
+        mgr.writer_role = False
+        mgr.run_spent_schedule()
+        assert calls == []                      # 저장 담당이 아닌 PC
+        mgr.writer_role = True
+        idle["sec"] = 5.0
+        mgr.run_spent_schedule()
+        assert calls == []                      # 사람이 쓰는 중
+        idle["sec"] = 999.0
+        targets["list"] = []
+        mgr.run_spent_schedule()
+        assert calls == []                      # 아직 풀린 게 없음
+        targets["list"] = [("Profile 1", "u", {"state": "unknown"})]
+        mgr.run_spent_schedule()
+        assert calls == [False]                 # 확인 창 없이 열고 이어서
+        assert mgr.dashboard_state()["spent_schedule"].endswith(earlier.strftime("%H:%M"))
+
+        fixed = datetime(2026, 12, 5, 15, 0)
+        mgr.set_spent_schedule("14:00", now_dt=fixed)
+        assert mgr.cfg["spent_schedule"]["date"] == "2026-12-06"   # 지난 시각 → 내일
+        assert mgr.spent_schedule(datetime(2026, 12, 7, 9, 0)) is None   # 날짜 지나면 없음
+        mgr.set_spent_schedule("")
+        assert "spent_schedule" not in mgr.cfg
+    finally:
+        mgr.close()

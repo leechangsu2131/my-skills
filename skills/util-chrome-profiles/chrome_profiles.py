@@ -6510,7 +6510,7 @@ class Manager(QMainWindow):
                 self.check_stalled_wake(hwnd)
             key = st["key"]
             if st["folder"] and ((result.get("chat") or {}).get("messages")):
-                self.drop_stale_close_record(key)
+                self.drop_stale_close_record(key, result.get("chat"), st.get("chat_url") or "")
             chat_url = extract_chat_url(result.get("url"))
             st["chat_url"] = chat_url   # 현황판에서 이 창이 대화 창인지 보려고(주소창을 다시 읽지 않게)
             if self.pending_continue:
@@ -8242,17 +8242,24 @@ class Manager(QMainWindow):
             self.dashboard_note(0, f"⏰ {s['time']} 예약: 소진으로 닫은 {n}개를 열고 이어서 — 창이 차례로 뜹니다")
             self._dashboard_at = 0.0
 
-    def drop_stale_close_record(self, key: str) -> None:
-        """그 계정 창을 (이어서 열기가 아닌 다른 방법으로) 다시 열어 대화를 읽었으면 닫을 때 기록은 지난 것 — 지운다.
+    def drop_stale_close_record(self, key: str, chat: dict | None = None, chat_url: str = "") -> None:
+        """그 계정 창을 (이어서 열기가 아닌 다른 방법으로) 다시 열어 **일을 이어 갔으면** 닫을 때 기록은 지난 것 — '다시 열림'.
+        일을 이어 간 표시: Claude 가 답하는 중이거나, 닫을 때 그 대화의 마지막 답이 바뀜. 다른 일로 잠깐 켜서 보기만 하고
+        끄면 기록을 남겨 둔다(교사 2026-12-06 "다른 할 거 있어서 다시 켰다가 내가 끄니 까먹는 것 같다").
         닫은 직후 도착한 읽기 결과로 방금 기록을 지우지 않게 3분은 둔다."""
         record = self.closed_state(key)
-        if not record:
+        if not record or not chat:
             return
         try:
             age = (datetime.now() - datetime.fromisoformat(str(record.get("at")))).total_seconds()
         except ValueError:
             age = 1e9
-        if age > 180:
+        says = [m for m in chat.get("messages", []) if m.get("who") == "Claude"]
+        last = " ".join(str(says[-1].get("text") or "").split())[-120:] if says else ""
+        here = extract_chat_url(chat_url)
+        same_chat = bool(here) and here == extract_chat_url(str(record.get("url") or ""))
+        worked = bool(chat.get("streaming")) or bool(same_chat and record.get("last") and last and last != record["last"])
+        if age > 180 and worked:
             self.mark_close_record_opened(key)
             self.save()
 
@@ -8265,6 +8272,12 @@ class Manager(QMainWindow):
             sid = self.sid(key)
             if sid not in best or CLOSE_STATE_ORDER.index(record["state"]) < CLOSE_STATE_ORDER.index(best[sid]["state"]):
                 best[sid] = record
+        for sid, record in best.items():   # 다시 닫았는데 이번엔 대화를 못 읽었으면 앞 기록의 대화·상태를 이어받음(12-05 171)
+            old = self.cfg.get("closed_states", {}).get(sid)
+            if live_close_record(old) and record["state"] == "unknown" and not record.get("last"):
+                best[sid] = {**record, "state": old.get("state", "unknown"), "url": old.get("url") or record["url"],
+                             "title": old.get("title") or record["title"], "last": old.get("last", ""),
+                             "how": f"{record['how']} → 앞 기록 이어받음"}
         self.cfg.setdefault("closed_states", {}).update(best)
         n = sum(1 for r in states.values() if r["state"] == "interrupted")
         self.save()

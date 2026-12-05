@@ -2166,8 +2166,28 @@ def test_stale_close_record_dropped_when_account_reopened_another_way(qapp, tmp_
         mgr.drop_stale_close_record("Profile 1")
         assert mgr.closed_state("Profile 1")   # 방금 닫음 — 그대로
         mgr.cfg["closed_states"]["acct:a@example.com"]["at"] = old
-        mgr.drop_stale_close_record("Profile 1")
-        assert mgr.closed_state("Profile 1") is None
+        url = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        mgr.cfg["closed_states"]["acct:a@example.com"].update(url=url, last="옛 답")
+        seen = {"messages": [{"who": "Claude", "text": "옛 답"}], "streaming": False}
+        mgr.drop_stale_close_record("Profile 1", seen, url)
+        assert mgr.closed_state("Profile 1")   # 다른 일로 켜서 보기만 함 — 기록 남김(교사 2026-12-06)
+        other = {"messages": [{"who": "Claude", "text": "다른 대화 답"}], "streaming": False}
+        mgr.drop_stale_close_record("Profile 1", other, "https://claude.ai/chat/22222222-2222-2222-2222-222222222222")
+        assert mgr.closed_state("Profile 1")   # 다른 대화를 봄 — 그대로
+        mgr.drop_stale_close_record("Profile 1", {"messages": [{"who": "Claude", "text": "새 답"}], "streaming": False}, url)
+        assert mgr.closed_state("Profile 1") is None   # 그 대화에 새 답 — 이어서 함
+        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "unknown", "url": "", "title": "", "last": "", "at": old}
+        mgr.drop_stale_close_record("Profile 1", {"messages": [{"who": "Claude", "text": "x"}], "streaming": True}, "")
+        assert mgr.closed_state("Profile 1") is None   # 답하는 중 — 이어서 함
+
+        # 다시 닫을 때 대화를 못 읽었으면 앞 기록의 대화·상태를 이어받음
+        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "interrupted", "url": url, "title": "매매일지 정리",
+                                                           "last": "옛 답", "at": old, "how": "20초 읽기"}
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": ""}}
+        mgr.remember_close_states({701: {"state": "unknown", "url": "", "title": "", "last": "", "at": old,
+                                         "how": "읽은 대화 없음", "resume": "", "group": "", "pc": "PC"}})
+        kept = mgr.cfg["closed_states"]["acct:a@example.com"]
+        assert (kept["state"], kept["url"], kept["title"]) == ("interrupted", url, "매매일지 정리")
     finally:
         mgr.close()
 

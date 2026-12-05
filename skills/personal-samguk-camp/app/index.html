@@ -227,7 +227,7 @@ for (const z of ZONES) {
     const c = i % cols, r = Math.floor(i / cols);
     SEATS.push({
       id: z.id + '-' + i, zone: z, label: z.group + ' ' + (i + 1),
-      x: z.x + (c + 0.5) * z.w / cols, y: z.y + 85 + r * 62 + (rows === 1 ? 20 : 0),
+      x: z.x + (c + 0.5) * z.w / cols, y: z.y + 92 + r * 68 + (rows === 1 ? 24 : 0),
     });
   }
 }
@@ -709,7 +709,16 @@ function drawGround(t) {
 function drawZones() {
   const painted = !!art('camp');
   for (const z of ZONES) {
-    if (!painted) {  // 먹이 번진 듯한 구역: 부드러운 바탕 + 붓 테두리 세 번
+    const zimg = art('z_' + z.id);
+    if (zimg) {  // 구역 배경 그림: 둥근 틀 안에 꽉 차게(가운데 기준으로 잘라 냄) + 금테
+      cx.save(); rr(z.x, z.y, z.w, z.h, 18); cx.clip();
+      const k = Math.max(z.w / zimg.width, z.h / zimg.height), iw = zimg.width * k, ih = zimg.height * k;
+      cx.drawImage(zimg, z.x + (z.w - iw) / 2, z.y + (z.h - ih) / 2, iw, ih);
+      const sh = cx.createLinearGradient(0, z.y, 0, z.y + 70); sh.addColorStop(0, 'rgba(20,10,4,.55)'); sh.addColorStop(1, 'rgba(20,10,4,0)');
+      cx.fillStyle = sh; cx.fillRect(z.x, z.y, z.w, 70);
+      cx.restore();
+      cx.strokeStyle = '#b8913a'; cx.lineWidth = 3; rr(z.x, z.y, z.w, z.h, 18); cx.stroke();
+    } else if (!painted) {  // 먹이 번진 듯한 구역: 부드러운 바탕 + 붓 테두리 세 번
       cx.save(); cx.shadowColor = z.col; cx.shadowBlur = 24; cx.fillStyle = z.col + '99'; rr(z.x, z.y, z.w, z.h, 22); cx.fill(); cx.restore();
       cx.strokeStyle = 'rgba(70,45,20,.22)'; cx.lineWidth = 2.5;
       for (let k = 0; k < 3; k++) { rr(z.x + k * 1.5 - 1, z.y - k + 1, z.w - k * 2, z.h + k, 22 + k * 2); cx.stroke(); }
@@ -719,7 +728,15 @@ function drawZones() {
     cx.fillStyle = 'rgba(58,18,11,.88)'; rr(z.x + 8, z.y + 8, tw + 22, 30, 4); cx.fill();
     cx.strokeStyle = '#b8913a'; cx.lineWidth = 1.5; cx.stroke();
     cx.fillStyle = '#f6e7c1'; cx.textAlign = 'left'; cx.fillText(z.name, z.x + 19, z.y + 31);
-    cx.font = `14px ${FONT}`; cx.fillStyle = painted ? '#fff' : '#4a2e14'; cx.fillText(z.sub + ` · ${z.stat} 우대`, z.x + 14, z.y + 56);
+    let sx = z.x + tw + 38;
+    if (artMissing('z_' + z.id)) {  // 구역 배경 그림 보강 ? 표시(현판 오른쪽)
+      const qx = z.x + tw + 42, qy = z.y + 23; z._q = [qx, qy]; sx = qx + 16;
+      cx.fillStyle = 'rgba(30,90,160,.8)'; cx.beginPath(); cx.arc(qx, qy, 10, 0, 7); cx.fill();
+      cx.fillStyle = '#fff'; cx.font = 'bold 14px sans-serif'; cx.textAlign = 'center'; cx.fillText('?', qx, qy + 5);
+    } else z._q = null;
+    // 설명은 현판 옆 같은 줄에 짧게(입간판과 겹치지 않게)
+    cx.font = `13px ${FONT}`; cx.textAlign = 'left'; cx.fillStyle = painted || zimg ? '#fff' : '#4a2e14';
+    cx.fillText(`${z.group} · ${z.stat} 우대`, sx, z.y + 28);
   }
 }
 function drawPlaces(t) {
@@ -760,27 +777,52 @@ function drawSeat(s, t) {
     return;
   }
   const g = BY[ss.card]; if (!g) return;
-  const img = sd(g);
-  cx.fillStyle = '#0003'; cx.beginPath(); cx.ellipse(s.x, s.y + 20, 16, 5, 0, 0, 7); cx.fill();
+  const img = sd(g), o = state.owned[ss.card] || {};
+  cx.fillStyle = '#0003'; cx.beginPath(); cx.ellipse(s.x, s.y + 22, 20, 5, 0, 0, 7); cx.fill();
   if (g.등급 === 'S' || g.등급 === 'A') {  // S급 금빛·A급 보라빛 기운, S급은 반짝이도 둘러 날림
     const pulse = 0.5 + 0.5 * Math.sin(t / 300 + s.x), col = g.등급 === 'S' ? '255,200,60' : '170,100,220';
     const au = cx.createRadialGradient(s.x, y, 8, s.x, y, 36 + pulse * 6); au.addColorStop(0, `rgba(${col},.55)`); au.addColorStop(1, `rgba(${col},0)`);
     cx.fillStyle = au; cx.beginPath(); cx.arc(s.x, y, 44, 0, 7); cx.fill();
     if (g.등급 === 'S') for (let k = 0; k < 5; k++) { const a = t / 600 + k * 1.26, rr0 = 24 + Math.sin(t / 200 + k) * 4; cx.fillStyle = `rgba(255,235,150,${0.5 + 0.5 * Math.sin(t / 150 + k)})`; cx.fillRect(s.x + Math.cos(a) * rr0 - 1.5, y + Math.sin(a) * rr0 - 1.5, 3, 3); }
   }
-  if (img) cx.drawImage(img, s.x - 24, y - 44, 48, 64);
-  else {
-    cx.fillStyle = GC[g.등급]; cx.beginPath(); cx.arc(s.x, y, 20, 0, 7); cx.fill();
-    cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(s.x, y, 16, 0, 7); cx.fill();
-    cx.fillStyle = '#2b1d0e'; cx.font = `bold 18px ${FONT}`; cx.fillText(g.name_ja.slice(0, 1), s.x, y + 6);
+  const SW = 42, SH = 54, top = y - 36, L = s.x - SW / 2;
+  if (img) cx.drawImage(img, s.x - 28, y - 54, 56, 76);   // 꼬마 그림이 있으면 그것
+  else {  // 초상화 입간판: 등급색 테두리 + 초상화(위쪽 얼굴 기준으로 잘라 냄) + 아래 이름판
+    const pi = pimg(g);
+    cx.fillStyle = GC[g.등급]; rr(L - 3, top - 3, SW + 6, SH + 6, 5); cx.fill();
+    cx.save(); rr(L, top, SW, SH, 3); cx.clip();
+    if (pi) cx.drawImage(pi, L, top, SW, SW * pi.height / pi.width);
+    else {
+      const bg = cx.createLinearGradient(0, top, 0, top + SH); bg.addColorStop(0, GC[g.등급]); bg.addColorStop(1, '#1b140c');
+      cx.fillStyle = bg; cx.fillRect(L, top, SW, SH);
+      cx.fillStyle = '#fff'; cx.font = `bold 26px ${FONT}`; cx.fillText(g.name_ja.slice(0, 1), s.x, top + 32);
+    }
+    cx.fillStyle = 'rgba(25,12,4,.85)'; cx.fillRect(L, top + SH - 15, SW, 15);
+    cx.fillStyle = '#fff4d6'; cx.font = `bold 11px ${FONT}`; cx.fillText(g.표시명.slice(0, 4), s.x, top + SH - 4);
+    cx.restore();
+    if (!pi && portraitMissing(g)) {  // 초상화 의뢰 ? 표시(입간판 오른쪽 위)
+      cx.fillStyle = 'rgba(30,90,160,.85)'; cx.beginPath(); cx.arc(L + SW + 2, top, 9, 0, 7); cx.fill();
+      cx.fillStyle = '#fff'; cx.font = 'bold 13px sans-serif'; cx.fillText('?', L + SW + 2, top + 5);
+    }
   }
-  cx.font = `13px ${FONT}`; cx.fillStyle = '#2b1d0e';
-  cx.fillText(`${g.표시명} Lv${lv(state.owned[ss.card]?.exp || 0)}`, s.x, s.y + 36);
-  if (ss.live) { cx.font = `11px ${FONT}`; cx.fillStyle = '#7b241c'; cx.fillText(lbl, s.x, s.y + 49); }
+  // 레벨 표지(왼쪽 위) · 의형제 표시
+  cx.fillStyle = 'rgba(58,18,11,.9)'; rr(L - 6, top - 7, 26, 14, 3); cx.fill();
+  cx.fillStyle = '#ffd76a'; cx.font = `bold 10px ${FONT}`; cx.fillText(`Lv${lv(o.exp || 0)}`, L + 7, top + 3);
+  if (o.sworn || o.trusted) { cx.font = '12px sans-serif'; cx.fillText(o.sworn ? '🍑' : '🛡', L + SW + 2, top + SH); }
+  // 아래: 자리 이름(작업자·크롬 프로필)
+  cx.font = `11px ${FONT}`; cx.fillStyle = ss.live ? '#7b241c' : '#3a2410'; cx.fillText(lbl, s.x, s.y + 32);
   const petition = ss.st !== '고전' && state.petitions.some(p => p.card === ss.card);
   const icon = stIcon || (petition ? '📨' : '');
-  if (icon && (ss.st !== '고전' || Math.floor(t / 400) % 2)) { cx.font = '20px sans-serif'; cx.fillText(icon, s.x, y - 28); }
+  if (icon && (ss.st !== '고전' || Math.floor(t / 400) % 2)) { cx.font = '18px sans-serif'; cx.fillText(icon, s.x, top - 8); }
 }
+// 지도 입간판용 초상화(없으면 fail 표시 → ? 로 의뢰 안내)
+const pCache = {};
+function pimg(g) {
+  let c = pCache[g.표시명];
+  if (!c) { c = pCache[g.표시명] = { ok: false, fail: false, img: new Image() }; c.img.onload = () => c.ok = true; c.img.onerror = () => c.fail = true; c.img.src = '/data/portraits/' + encodeURIComponent(g.표시명) + '.png?v=' + (state.artVer || 0); }
+  return c.ok ? c.img : null;
+}
+function portraitMissing(g) { const c = pCache[g.표시명]; return !!(c && c.fail && !sd(g)); }
 const lordImg = { key: '', a: null };
 function lordPortrait() {  // 고른 장수의 초상화가 있으면 그 그림
   const L = state.lord, g = L && L.ja && BY[L.ja];
@@ -829,7 +871,7 @@ function art(name) {
   if (!a) { a = ART[name] = { ok: false, fail: false, img: new Image() }; a.img.onload = () => { a.ok = true; bgCache = {}; }; a.img.onerror = () => a.fail = true; a.img.src = '/data/art/' + name + '.png?v=' + Date.now(); }
   return a.ok ? a.img : null;
 }
-['title', 'camp', 'world', 'b_armory', 'b_library', 'b_tower', 'b_drill', 'b_depot', 'p_inn', 'p_board', 'p_desk', 'p_granary'].forEach(art);
+['title', 'camp', 'world', 'b_armory', 'b_library', 'b_tower', 'b_drill', 'b_depot', 'p_inn', 'p_board', 'p_desk', 'p_granary', 'z_obs', 'z_inv', 'z_hq', 'z_git', 'z_web'].forEach(art);
 function rnd(seed) { let s = seed % 2147483647 || 1; return () => (s = s * 16807 % 2147483647) / 2147483647; }
 // 먹으로 그린 산줄기 한 겹: 위는 짙고 아래로 갈수록 안개처럼 흐려짐
 function inkRidge(g, w, h, baseY, amp, rgb, alpha, seed, blur = 0) {
@@ -1292,6 +1334,11 @@ cv.addEventListener('click', e => {
   const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
   if (view === 'world') { if (x > 1110 && y > 276 && y < 310 && artMissing('world')) return artQuest('world'); showCastle(castleAt(x, y)); return; }
   for (const p of PLACES) { const nm = p.bld ? 'b_' + p.bld : 'p_' + p.id; if (ART_META[nm] && artMissing(nm) && Math.hypot(p.x + 27 - x, p.y - 27 - y) < 13) return artQuest(nm); }
+  for (const z of ZONES) if (z._q && Math.hypot(z._q[0] - x, z._q[1] - y) < 13) return artQuest('z_' + z.id);
+  for (const s of SEATS) {  // 입간판 오른쪽 위 ? → 그 장수 초상화 의뢰
+    const ja = state.seats[s.id].card, g = ja && BY[ja];
+    if (g && portraitMissing(g) && Math.hypot(s.x + 23 - x, s.y - 36 - y) < 12) return artQuest('portrait:' + g.표시명);
+  }
   let best = null, bd = 32;
   for (const o of [...SEATS, ...PLACES]) { const d = Math.hypot(o.x - x, o.y - y); if (d < bd) { bd = d; best = o; } }
   if (best) { player.x = best.x; player.y = best.y + 40; interact(best); }
@@ -1424,6 +1471,11 @@ const ART_META = {
   p_inn: { label: '객잔', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game building icon, single structure centered, transparent background: lively roadside inn with paper lanterns and a wine flag' },
   p_board: { label: '방문 게시판', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game object icon, centered, transparent background: wooden notice board covered with paper notices under a small roof' },
   p_desk: { label: '상소함', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game object icon, centered, transparent background: lord\'s writing desk with brush, ink stone and a stack of memorials' },
+  z_obs: { label: '초당·서고 배경', size: '가로 1536×1024', p: 'background scene, no people, wide 3:2: a quiet bamboo grove with a scholar\'s thatched study hut, scroll shelves, ink stones and a small stream, viewed from slightly above' },
+  z_inv: { label: '계략실 배경', size: '가로 1536×1024', p: 'background scene, no people, wide 3:2: an open strategy pavilion with a large map table, an abacus, stacks of ledgers and coins, warm lantern light, viewed from slightly above' },
+  z_hq: { label: '중앙 막사 배경', size: '가로 1536×1024', p: 'background scene, no people, wide 3:2: the lord\'s grand command tent with red banners, a raised seat and halberds on racks, viewed from slightly above' },
+  z_git: { label: '연무장 배경', size: '가로 1536×1024', p: 'background scene, no people, wide 3:2: a military training ground with weapon racks, straw dummies, a sparring circle and dust in the air, viewed from slightly above' },
+  z_web: { label: '나루·수채 배경', size: '가로 1536×1024', p: 'background scene, no people, wide 3:2: a riverside dock with small wooden warships, sails, ropes and flags over misty water, viewed from slightly above' },
   p_granary: { label: '병량고', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game building icon, single structure centered, transparent background: round granary storehouse with thatched roof' },
 };
 const LOOK = {
@@ -1486,7 +1538,7 @@ async function uploadArt(slot, file, info) {
   state.art = state.art || {}; const first = !state.art[slot]; state.art[slot] = Date.now(); state.artVer = (state.artVer || 0) + 1;
   // 화면에 바로 반영
   if (ART_META[slot]) { ART[slot] = null; delete ART[slot]; art(slot); bgCache = {}; titleBg = null; if (slot === 'title') $('title').style.backgroundImage = ''; }
-  if (info.g) { sdCache[info.g.표시명] = null; delete sdCache[info.g.표시명]; }
+  if (info.g) { delete sdCache[info.g.표시명]; delete pCache[info.g.표시명]; }
   const pet = state.petitions.find(p => p.kind === 'art' && p.slot === slot);
   let msg = '';
   if (pet) { const rr2 = resolvePetition(pet.id); msg = rr2 ? rr2.msg : ''; }

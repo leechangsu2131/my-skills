@@ -4,7 +4,7 @@ description: 귀찮은 작업자 관리와 내 할 일을 관리형 게임처럼
 metadata:
   category: 개인·생활
   status: 개발
-  version: v0.6.0
+  version: v0.7.0
   summary: 작업자 관리와 내 할 일을 삼국지 관리형 게임처럼 — 장수 뽑기·군영, 저장소 할 일을 성으로 보여 주는 천하 지도와 쉬운 말 미션(읽기만).
 ---
 
@@ -22,7 +22,7 @@ metadata:
   - wikiwiki.jp 의 삼국지14 사실 무장 표를 내려받아 `내 문서\my-skills-data\personal-samguk-camp\generals.json`·`.csv` 를 만든다
   - 남이 정리한 표에서 온 자료라 **저장소에 올리지 않는다**
 - 글꼴(자동): 처음 실행 때 송명체·나눔손글씨 붓(OFL)을 데이터 폴더 `fonts\` 로 받는다(`scripts\get_assets.py`). 못 받으면 궁서로 보인다
-- 그림(선택): 같은 데이터 폴더의 `art\`(title·camp·world·건물·장소), `portraits\표시명.png`(초상화, 군주 모습에도 쓰임), `sd\표시명.png`(지도용 꼬마 그림). 프롬프트: [references/art_prompts.md](references/art_prompts.md). 없으면 먹그림으로 그린다
+- 그림(선택): 같은 데이터 폴더의 `art\`(title·camp·world·구역 배경·건물·장소), `portraits\표시명.png`(초상화, 군주 모습에도 쓰임), `sd\표시명.png`(지도용 꼬마 그림). 프롬프트: [references/art_prompts.md](references/art_prompts.md). 없으면 먹그림으로 그린다
 
 ## 사용법
 ```powershell
@@ -41,6 +41,7 @@ python scripts\serve.py --no-browser  # 시험용: 브라우저를 열지 않음
 - **친밀도·결의형제**: 대화·명령·상소·전공·초상화 봉납으로 오르고, 100이면 결의형제(최대 3명, 경험치 1.2배) 또는 심복
 - **🎨 그림 보강**: ? 표시·그림 목록·열전에서 떠돌이 모사(ChatGPT)에게 프롬프트를 받아 그림을 받아 오면, 끌어다 놓는 것만으로 제자리(`art/`·`portraits/`·`sd/`)에 저장되고 의뢰가 처리된다
 - **크롬 프로필로 바로 열기**: 자리마다 크롬 프로필을 잇고(매니저 그룹 순서가 기본), 대화에서 Claude(마지막 대화)·ChatGPT 를 그 프로필로 바로 연다. 열 수 있는 주소는 claude.ai·chatgpt.com·gemini 만
+- **입간판·구역 배경**: 자리에 배정한 장수는 지도에 초상화 입간판으로 선다(그림이 없으면 ? → 초상화 의뢰). 구역마다 배경 그림 자리(`art/z_*.png`)
 - **S급 연출**: 뽑을 때 전면 등장, 명령할 때 컷인(A급은 보라빛), 지도 위 금빛 기운
 - `python scripts\camp_state.py` 로 전장 JSON 만 볼 수 있다(시험용)
 

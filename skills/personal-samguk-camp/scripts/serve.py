@@ -15,6 +15,7 @@ import webbrowser
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import camp_state  # noqa: E402
+import chrome_link  # noqa: E402
 
 sys.path.insert(0, str(next(p / "_shared" for p in pathlib.Path(__file__).resolve().parents if (p / "_shared" / "skill_env.py").is_file())))
 from skill_env import data_dir  # noqa: E402
@@ -157,6 +158,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json(p.read_bytes() if p.is_file() else b"{}")
         if url.path == "/api/chronicle":
             return self._json(read_chronicle())
+        if url.path == "/api/profiles":
+            try:
+                return self._json(chrome_link.info())
+            except Exception as e:
+                return self._json({"profiles": [], "groups": {}, "lastClaude": {}, "error": str(e)})
         super().do_GET()
 
     def do_POST(self):
@@ -171,7 +177,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return self.send_error(400)
-        if url.path in ("/api/save", "/api/chronicle"):
+        if url.path in ("/api/save", "/api/chronicle", "/api/open"):
             if not ctype.startswith("application/json") or size > 2_000_000:
                 return self.send_error(415 if size <= 2_000_000 else 413)
             try:
@@ -180,6 +186,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_error(400)
             if url.path == "/api/save":
                 return self._json(write_save(data))
+            if url.path == "/api/open":  # 장수의 크롬 프로필로 열기(claude.ai·chatgpt.com·gemini 만)
+                ok, msg = chrome_link.open_url(str(data.get("sid", "")), str(data.get("url", ""))) if isinstance(data, dict) else (False, "잘못된 요청")
+                return self._json({"ok": ok, "msg": msg}, 200 if ok else 400)
             return self._json(add_chronicle(data))
         if url.path == "/api/art":
             if not ctype.startswith("application/octet-stream") or size > 25_000_000:

@@ -544,7 +544,7 @@ function talkSeat(seat) {
   const ss = state.seats[seat.id];
   if (ss.live || (state.seatWorker && state.seatWorker[seat.id])) return talkLiveSeat(seat);
   if (!ss.card) {
-    return say({ name: '빈자리 · ' + seat.label, icon: '空', text: `${seat.zone.name}의 이 자리를 맡을 장수가 없사옵니다.\n(이 구역은 ${seat.zone.stat}이 높은 장수가 경험치를 더 받습니다)`, opts: [{ t: '장수 임명', fn: () => showAssign(seat) }, { t: '물러가라', fn: closeDlg }] });
+    return say({ name: '빈자리 · ' + seat.label, icon: '空', text: `${seat.zone.name}의 이 자리를 맡을 장수가 없사옵니다.\n(이 구역은 ${seat.zone.stat}이 높은 장수가 경험치를 더 받습니다)`, opts: [{ t: '장수 임명', fn: () => showAssign(seat) }, ...openOpts(seat), { t: '물러가라', fn: closeDlg }] });
   }
   const g = BY[ss.card], v = VOICE[topStat(g)];
   talkBond(ss.card);
@@ -555,6 +555,7 @@ function talkSeat(seat) {
       { t: `훈련 (군자금 ${TRAIN_COST} → 경험치 +${TRAIN_EXP})`, fn: () => train(seat) },
       { t: '장수 교체', fn: () => showAssign(seat) },
       { t: '해임 (자리 비우기)', fn: () => { Object.assign(ss, { card: null, st: '대기', task: null }); save(); closeDlg(); } },
+      ...openOpts(seat),
       { t: '물러가라', fn: closeDlg }] });
   } else if (ss.st === '교전') {
     say({ g, name: `${g.표시명} · 교전 중`, text: `${ss.task} 공략 중이옵니다. 함락까지 약 ${Math.max(1, Math.ceil((ss.end - Date.now()) / 1000))}초.`, opts: [...base, { t: '물러가라', fn: closeDlg }] });
@@ -1074,7 +1075,9 @@ function assignWorkerSeats() {
 function workerOfSeat(seat) { return CAMP && CAMP.workers && state.seatWorker ? CAMP.workers.find(w => w.id === state.seatWorker[seat.id]) : null; }
 function seatLabel(seat) {
   const w = state.seatWorker && state.seatWorker[seat.id];
-  return w ? w.replace(/^claude-web-/, '웹-').slice(0, 12) : seat.label;
+  if (w) return w.replace(/^claude-web-/, '웹-').slice(0, 12);
+  const sid = seatProfile(seat);
+  return sid ? `${seat.zone.group} ${profName(sid)}` : seat.label;
 }
 function talkLiveSeat(seat) {
   const ss = state.seats[seat.id], w = workerOfSeat(seat), g = ss.card && BY[ss.card];
@@ -1087,6 +1090,7 @@ function talkLiveSeat(seat) {
   opts.push({ t: '출진 명령서 (빈 성 고르기)', fn: () => chooseRealCastle(seat) });
   opts.push({ t: g ? '장수 교체' : '장수 임명', fn: () => showAssign(seat) });
   if (g) opts.push({ t: `전법 장착${state.owned[ss.card].skill ? ' (지금: ' + state.owned[ss.card].skill + ')' : ''}`, fn: () => { closeDlg(); showEquip(g); } }, { t: '열전 보기', fn: () => { closeDlg(); showBio(g); } });
+  opts.push(...openOpts(seat));
   opts.push({ t: '물러가라', fn: closeDlg });
   say({ g: g || undefined, icon: '空', name: `${w ? w.id : seat.label}${g ? ' · ' + g.표시명 : ' · 장수 없음'}`,
     text: `${head}지금: ${now}\n최근 일지: ${w ? (w.last || '').slice(0, 90) : '-'}` + (g ? '' : '\n(장수를 임명하면 이 작업자가 성을 함락할 때 그 장수가 전공을 얻습니다)'), opts });
@@ -1320,6 +1324,46 @@ $('bArt').onclick = showArtList;
 $('bChron').onclick = showChronicle;
 function resetAll() { if (confirm('보유 장수와 진행을 모두 지우고 처음부터 시작할까요?')) { localStorage.removeItem(SAVE_KEY); location.reload(); } }
 
+// ───────── 크롬 프로필 잇기 · 바로 열기 (ISSUE-016) ─────────
+// 자리마다 크롬 프로필 하나. 기본은 매니저 그룹 순서(초당=옵시디언, 계략실=투자, 나루=홈페이지, 막사=미분류), 연무장은 직접 정함
+let PROF = { profiles: [], groups: {}, lastClaude: {} };
+async function loadProfiles() { try { PROF = await fetch('/api/profiles').then(r => r.json()); } catch (e) { } }
+function seatProfile(seat) {
+  const own = state.seatProfile && state.seatProfile[seat.id];
+  if (own) return own;
+  if (seat.zone.id === LIVE_ZONE) return null;
+  const i = +seat.id.split('-').pop(), g = PROF.groups[seat.zone.group] || [];
+  return g[i] || null;
+}
+function profName(sid) { const p = (PROF.profiles || []).find(x => x.sid === sid); return p ? p.name : ''; }
+async function openIn(sid, url) {
+  let r;
+  try { r = await fetch('/api/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sid, url }) }).then(x => x.json()); }
+  catch (e) { r = { ok: false, msg: String(e) }; }
+  toast(r && r.ok ? `${r.msg} 크롬에서 열었습니다` : `열지 못했습니다: ${(r && r.msg) || ''}`);
+  return r && r.ok;
+}
+function openOpts(seat) {  // 대화창에 붙는 '바로 열기' 고를 것들
+  const sid = seatProfile(seat), out = [];
+  if (sid) {
+    const last = PROF.lastClaude[sid];
+    out.push({ t: `🌐 Claude 열기 — ${profName(sid)} 크롬${last ? ' (마지막 대화 이어서)' : ''}`, fn: () => { closeDlg(); openIn(sid, last || 'https://claude.ai/'); const ja = state.seats[seat.id].card; if (ja) talkBond(ja); } });
+    out.push({ t: `🌐 ChatGPT 열기 (떠돌이 모사) — ${profName(sid)} 크롬`, fn: () => { closeDlg(); openIn(sid, 'https://chatgpt.com/'); } });
+  }
+  out.push({ t: sid ? '🔗 크롬 프로필 바꾸기' : '🔗 크롬 프로필 잇기', fn: () => chooseProfile(sid => { state.seatProfile = state.seatProfile || {}; state.seatProfile[seat.id] = sid; save(); toast(`${seatLabel(seat)} 자리에 ${profName(sid)} 크롬을 이었습니다`); }, seat.zone.group) });
+  return out;
+}
+function chooseProfile(done, group) {
+  closeDlg();
+  const list = PROF.profiles || [];
+  if (!list.length) return openPanel('크롬 프로필', '<p>크롬·엣지 프로필을 찾지 못했습니다.</p>');
+  const first = (PROF.groups[group] || []), rest = list.map(p => p.sid).filter(s => !first.includes(s));
+  const btn = s => `<span class="pbtn" data-sid="${esc(s)}">${esc(profName(s))}</span>`;
+  openPanel('크롬 프로필 고르기',
+    (first.length ? `<h3>${esc(group)} 그룹</h3><div>${first.map(btn).join('')}</div>` : '') + `<h3>그 밖의 프로필</h3><div>${rest.map(btn).join('')}</div>`);
+  for (const b of $('pbody').querySelectorAll('[data-sid]')) b.onclick = () => { closePanel(); done(b.dataset.sid); };
+}
+
 // ───────── 친밀도 · 결의형제 (ISSUE-012) ─────────
 const MAX_SWORN = 3;
 function gainExp(o, n) { const k = o.sworn ? 1.2 : 1; o.exp += Math.round(n * k); return Math.round(n * k); }
@@ -1412,7 +1456,7 @@ function artQuest(slot) {
       <div style="flex:1"><b>떠돌이 모사 (ChatGPT)</b><div>"주공, 이 그림은 소인이 그려 드리겠사옵니다. 아래 글을 저에게 주시고, 받은 그림을 여기 놓아 주소서."</div>
       <div class="muted">${esc(info.size)} · ${done ? '이미 봉납됨 — 다시 올리면 바뀝니다(옛 그림은 old 폴더에 남음)' : asked ? '의뢰 중 — 상소함에 올라 있습니다' : '아직 그림 없음'}</div></div></div>
      <h3>① 모사에게 줄 글 (프롬프트)</h3><textarea id="artPrompt" style="width:100%;height:110px;font-family:Consolas,monospace;font-size:13px">${esc(info.prompt)}</textarea>
-     <div><span class="pbtn" id="artCopy">프롬프트 복사 (의뢰하기)</span><span class="pbtn" id="artGpt">ChatGPT 열기</span></div>
+     <div><span class="pbtn" id="artCopy">프롬프트 복사 (의뢰하기)</span><span class="pbtn" id="artGpt">ChatGPT 열기 (이 브라우저)</span><span class="pbtn" id="artGptP"></span><span class="muted" id="artMosa" style="cursor:pointer;text-decoration:underline">모사 프로필 정하기</span></div>
      <h3>② 받아 온 그림 올리기</h3>
      <div id="artDrop" style="border:2px dashed #b8913a;border-radius:8px;padding:22px;text-align:center;background:#fff6">그림 파일을 여기에 끌어다 놓거나 <label class="pbtn" style="display:inline-block">파일 고르기<input type="file" id="artFile" accept="image/png,image/jpeg,image/webp" style="display:none"></label></div>
      <div id="artMsg" class="muted"></div>`);
@@ -1421,6 +1465,11 @@ function artQuest(slot) {
     if (!state.petitions.some(p => p.kind === 'art' && p.slot === slot)) { addPetition({ kind: 'art', slot, card: info.g ? info.g.name_ja : null, title: `그림 의뢰: ${info.label}` }); save(); }
   };
   $('artGpt').onclick = () => window.open('https://chatgpt.com/', '_blank', 'noopener');
+  // 그 장수가 앉은 자리의 크롬, 없으면 정해 둔 모사 프로필
+  const seatOfG = info.g && seatOf(info.g.name_ja), mosaSid = (seatOfG && seatProfile(seatOfG)) || state.mosaProfile;
+  const gp = $('artGptP');
+  if (mosaSid) { gp.textContent = `ChatGPT 열기 (${profName(mosaSid)} 크롬)`; gp.onclick = () => { copyCmd($('artPrompt').value); openIn(mosaSid, 'https://chatgpt.com/'); }; } else gp.style.display = 'none';
+  $('artMosa').onclick = () => chooseProfile(sid => { state.mosaProfile = sid; save(); artQuest(slot); });
   const send = f => uploadArt(slot, f, info);
   $('artFile').onchange = e => e.target.files[0] && send(e.target.files[0]);
   const dz = $('artDrop');
@@ -1525,7 +1574,7 @@ function enterGame() {
   await loadServerSave();  // 브라우저 저장이 없거나 오래됐으면 데이터 폴더 save.json 으로
   try { await loadRoster(); }
   catch (e) { hideTitle(); say({ name: '오류', text: '장수 명부(generals.json)를 읽지 못했습니다.\n"실행.bat"으로 열었는지, 명부를 만들었는지(scripts\\build_roster.py) 확인해 주세요.' }); return; }
-  hud(); tick(); loadCamp(false);
+  hud(); tick(); loadCamp(false); loadProfiles();
   requestAnimationFrame(frame);
   showTitle();
 })();

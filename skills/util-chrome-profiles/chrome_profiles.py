@@ -2063,6 +2063,14 @@ def _note_user_input() -> None:
         _INJECT["user_tick"] = tick
 
 
+def keep_system_awake(on: bool) -> None:
+    """Windows 가 '입력 없음'으로 절전·최대 절전에 들어가지 않게(화면 끄기는 그대로). 끄면 원래대로(ISSUE-068)."""
+    try:
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (0x00000001 if on else 0))   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    except (AttributeError, OSError):
+        pass
+
+
 def user_idle_seconds() -> float:
     """사람이 마지막으로 키보드·마우스를 쓴 뒤 지난 초. 매니저가 스스로 누른 키(일괄 입력·주소 넣기)는 빼고 센다 —
     전에는 우리 키 때문에 '쓰는 중'으로 잡혀 자동 누르기를 건너뛰거나, 반대로 판단이 흐려졌음(ISSUE-063)."""
@@ -3928,6 +3936,7 @@ class Manager(QMainWindow):
         self.cfg_mtime = self.config_mtime()
         self._conflict_seen: tuple = ()   # 이미 훑은 OneDrive 충돌 사본 (이름, 수정 시각)(ISSUE-065)
         self.writer_role = False          # 이 PC 가 공유 설정 저장 담당인지(ISSUE-066)
+        self._awake = False               # 시각 예약 때문에 절전을 막는 중인지(ISSUE-068)
         self._takeover_since: float | None = None
         self._writer_since: str | None = None
         self._adopt_source: dict | None = None   # 담당이 아닐 때 받아들일 병합 결과(파일에는 안 씀)
@@ -7083,7 +7092,8 @@ class Manager(QMainWindow):
         return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log),
                 "watches": watch_rows,
                 "spent": len(spent),
-                "spent_schedule": (lambda sc: f"{sc['date'][5:]} {sc['time']}" if sc else "")(self.spent_schedule(now_dt)),
+                "spent_schedule": (lambda sc: f"{sc['date'][5:]} {sc['time']}" + (" · PC 안 잠듦" if self._awake else "")
+                                   if sc else "")(self.spent_schedule(now_dt)),
                 "render_note": render_note(getattr(self, "browser_info", {})) if missing else ""}
 
     def log_state(self, now: float) -> None:
@@ -8087,6 +8097,13 @@ class Manager(QMainWindow):
         연 계정은 닫을 때 기록이 '다시 열림'이 되어 다시 안 연다. 그날 안에 늦게 풀리는 것도 풀리는 대로."""
         now_dt = datetime.now()
         s = self.spent_schedule(now_dt)
+        # 예약이 있고 닫아 둔 소진 계정이 남아 있는 동안은 PC 가 잠들지 않게 — 12-05 14:00 예약이 09:22 절전으로 안 된 일
+        awake = bool(s) and self.writer_role and any(self.closed_state(k) for k in self.profile_info if not self.is_memo(k))
+        if awake != self._awake:
+            self._awake = awake
+            keep_system_awake(awake)
+            automation_log("시각 예약 절전 막기", ["⏰ 예약을 기다리는 동안 PC 가 잠들지 않게 함(화면은 꺼짐)" if awake
+                                               else "⏰ 기다릴 것이 없어 절전 막기 풂"])
         if (not s or s["date"] != now_dt.date().isoformat() or now_dt.strftime("%H:%M") < s["time"]
                 or not self.writer_role or user_idle_seconds() < writer_lock.TAKEOVER_INPUT_SEC
                 or not self.spent_targets(now_dt)):

@@ -36,15 +36,33 @@ def camp_json(fetch: bool) -> bytes:
                 data = camp_state.build(fetch=fetch)
             except Exception as e:  # 화면이 멈추지 않게 오류도 JSON 으로
                 data = {"live": False, "error": f"{type(e).__name__}: {e}"}
-            _cache.update(at=time.time(), data=json.dumps(data, ensure_ascii=False).encode("utf-8"))
+            # 오류는 오래 붙잡지 않는다(15초 뒤 다시 시도)
+            at = time.time() if data.get("live") else time.time() - CACHE_SEC + 15
+            _cache.update(at=at, data=json.dumps(data, ensure_ascii=False).encode("utf-8"))
         return _cache["data"]
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def _host_ok(self) -> bool:
+        """다른 웹사이트가 이 서버를 부르지 못하게(DNS 리바인딩·몰래 fetch) Host 를 확인한다."""
+        port = self.server.server_address[1]
+        return self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    def list_directory(self, path):  # 폴더 목록은 보여 주지 않는다
+        self.send_error(404)
+        return None
+
+    def do_HEAD(self):
+        if not self._host_ok():
+            return self.send_error(403)
+        super().do_HEAD()
+
     def do_GET(self):
+        if not self._host_ok():
+            return self.send_error(403)
         url = urllib.parse.urlsplit(self.path)
         if url.path == "/api/camp":
-            body = camp_json(fetch="fetch=1" in url.query)
+            body = camp_json(fetch=urllib.parse.parse_qs(url.query).get("fetch") == ["1"])
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))

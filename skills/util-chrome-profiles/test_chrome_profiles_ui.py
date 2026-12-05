@@ -2312,6 +2312,8 @@ def test_spent_schedule_opens_after_time_on_writer_pc(qapp, tmp_path, monkeypatc
     from datetime import datetime, timedelta
     idle = {"sec": 999.0}
     monkeypatch.setattr(cp, "user_idle_seconds", lambda: idle["sec"])
+    awake = []
+    monkeypatch.setattr(cp, "keep_system_awake", awake.append)
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
         calls = []
@@ -2349,5 +2351,19 @@ def test_spent_schedule_opens_after_time_on_writer_pc(qapp, tmp_path, monkeypatc
         assert mgr.spent_schedule(datetime(2026, 12, 7, 9, 0)) is None   # 날짜 지나면 없음
         mgr.set_spent_schedule("")
         assert "spent_schedule" not in mgr.cfg
+
+        # 절전 막기: 예약이 있고 닫아 둔 계정이 남은 동안만(12-05 14:00 예약이 PC 절전으로 안 된 일)
+        awake.clear()
+        mgr.writer_role = True
+        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "unknown", "url": "", "at": "2026-12-05T08:52",
+                                                           "resume": "2026-12-05T13:40"}
+        mgr.cfg["spent_schedule"] = {"date": now.date().isoformat(), "time": "23:59"}
+        mgr.run_spent_schedule()
+        assert awake == [True] and mgr.dashboard_state()["spent_schedule"].endswith("PC 안 잠듦")
+        mgr.run_spent_schedule()
+        assert awake == [True]                  # 바뀔 때만 부름
+        mgr.cfg["closed_states"]["acct:a@example.com"]["opened"] = "2026-12-05T14:00"
+        mgr.run_spent_schedule()
+        assert awake == [True, False]           # 다 열었으면 풂
     finally:
         mgr.close()

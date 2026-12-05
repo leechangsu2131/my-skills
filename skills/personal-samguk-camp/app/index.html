@@ -111,6 +111,13 @@ canvas#cv{border:6px solid #3a2410;outline:2px solid #b8913a;box-shadow:0 0 0 10
 .lcand .card.sel{outline:3px solid #c0392b;transform:translateY(-3px)}
 .sw{display:inline-block;width:34px;height:34px;border-radius:50%;margin-right:8px;cursor:pointer;border:3px solid #fff8}
 .sw.sel{border-color:#2b1d0e;transform:scale(1.15)}
+/* 장수 위에 마우스를 올리면 뜨는 큰 초상화 카드 */
+#hcard{position:fixed;z-index:35;display:none;pointer-events:none;width:210px;padding:10px;font-size:14px;line-height:1.5;color:#2b1d0e;
+  background:linear-gradient(#fbf3dcf5,#efdcaef5);border:2px solid #b8913a;outline:3px solid #3a2410;box-shadow:0 8px 24px #000a;border-radius:4px}
+#hcard .pt{width:190px;height:253px;margin:0 auto 6px}
+#hcard .pt span{font-size:110px}
+.hc-name{font-family:'BrushKR',serif;font-size:30px;line-height:1.1}
+.hc-g{font-family:'SongMyung',serif;font-size:14px;color:#fff;padding:0 6px;border-radius:3px;background:var(--g)}
 /* S급 등장: 빛살이 도는 전면 연출 */
 #scut{position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;background:radial-gradient(circle,#3a2508ee 0,#0b0703f5 70%);cursor:pointer;overflow:hidden}
 #scut .rays{position:absolute;width:200vmax;height:200vmax;background:repeating-conic-gradient(from 0deg,#ffd76a33 0 6deg,#0000 6deg 18deg);animation:spin 14s linear infinite}
@@ -177,6 +184,7 @@ canvas#cv{border:6px solid #3a2410;outline:2px solid #b8913a;box-shadow:0 0 0 10
 <div id="dialog"><div id="dportrait"></div><div id="dbody"><div id="dname"></div><div id="dtext"></div><div id="dopts"></div></div></div>
 <div id="toast"></div>
 <div id="scut"></div>
+<div id="hcard"></div>
 <div id="cutin"></div>
 <div id="panel"><div id="phead"><div id="ptitle"></div><div id="pclose">닫기 (Esc)</div></div><div id="pbody"></div></div>
 
@@ -227,7 +235,7 @@ for (const z of ZONES) {
     const c = i % cols, r = Math.floor(i / cols);
     SEATS.push({
       id: z.id + '-' + i, zone: z, label: z.group + ' ' + (i + 1),
-      x: z.x + (c + 0.5) * z.w / cols, y: z.y + 92 + r * 68 + (rows === 1 ? 24 : 0),
+      x: z.x + (c + 0.5) * z.w / cols, y: z.y + 96 + r * 70 + (rows === 1 ? 24 : 0),
     });
   }
 }
@@ -430,6 +438,7 @@ function showHelp() {
      <li>상소함(疏)이나 위쪽 📨 상소: 주공이 처리할 일. 처리하면 모집령, 올린 장수의 충성이 오름. 고전(❗) 장수는 가서 명령하면 처리됨</li>
      <li>그림 넣기: <code>내 문서\\my-skills-data\\personal-samguk-camp\\portraits\\관우.png</code>(초상화), <code>…\\sd\\관우.png</code>(지도용 꼬마 그림, 배경 투명). 이름은 명부의 '표시명'</li>
      <li>M: 천하 지도(저장소 할 일 = 성) · R(지도에서): 다시 정찰</li>
+     <li>휠 또는 Z: 군영 확대(1·1.4·1.8·2.3배, 확대하면 군주를 따라감) · 장수 위에 마우스를 올리면 큰 초상화 카드</li>
      <li>연무장 자리 = 실제 작업자(작업 일지 이름). 장수를 임명하면 그 작업자가 성을 함락할 때 그 장수가 전공을 얻음</li>
      <li>📜 전법 = 스킬. 장수에게 장착하면 그 스킬의 성에서 경험치 1.5배. 손상(진행 중 이슈)은 수리 명령서로</li>
      <li>건물(兵 書 望 練 倉) = 저장소 공용 기반. 고칠수록 레벨업, 증축 명령서로 손볼 것 찾기</li></ul>
@@ -670,9 +679,28 @@ function conquer(s) {
 
 // ───────── 그리기 ─────────
 const cv = $('cv'), cx = cv.getContext('2d');
-cv.width = W; cv.height = H;
-function fit() { const s = Math.min(innerWidth / W, innerHeight / H); cv.style.width = W * s + 'px'; cv.style.height = H * s + 'px'; }
+// 화질: 화면에 보이는 실제 화소 수만큼 그린다(RES = 논리 1px 당 화소). 논리 좌표는 늘 1200×750
+let RES = 1;
+const CAM = { zoom: 1, x: 0, y: 0 };            // 군영 카메라(확대하면 군주를 따라감)
+const ZOOMS = [1, 1.4, 1.8, 2.3];
+function fit() {
+  const s = Math.min((innerWidth - 24) / W, (innerHeight - 24) / H);
+  cv.style.width = W * s + 'px'; cv.style.height = H * s + 'px';
+  RES = Math.min(4, s * (window.devicePixelRatio || 1));
+  cv.width = Math.round(W * RES); cv.height = Math.round(H * RES);
+  bgCache = {};
+}
 addEventListener('resize', fit); fit();
+// 마우스 → 논리 좌표(테두리 두께와 군영 확대를 뺌)
+function toWorld(e) {
+  const r = cv.getBoundingClientRect();
+  const sx = (e.clientX - r.left - cv.clientLeft) * W / cv.clientWidth, sy = (e.clientY - r.top - cv.clientTop) * H / cv.clientHeight;
+  return view === 'camp' ? { x: CAM.x + sx / CAM.zoom, y: CAM.y + sy / CAM.zoom } : { x: sx, y: sy };
+}
+function setZoom(i) {
+  state.zoomIdx = Math.max(0, Math.min(ZOOMS.length - 1, i)); CAM.zoom = ZOOMS[state.zoomIdx]; bgCache = {}; save();
+  toast(CAM.zoom === 1 ? '군영 전체 보기' : `군영 ${CAM.zoom}배 확대 — 군주를 따라갑니다 (휠·Z 로 조절)`, 1800);
+}
 const player = { x: 520, y: 400 };
 const keys = {};
 const sdCache = {};
@@ -684,8 +712,9 @@ function sd(g) {
 const FONT = "'SongMyung','Gungsuh','궁서','Batang',serif";
 const GC = { S: '#d4a017', A: '#9b59b6', B: '#2e86c1', C: '#27ae60', D: '#7f8c8d' };
 function rr(x, y, w, h, r) { cx.beginPath(); cx.roundRect(x, y, w, h, r); }
+function rrc(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
 function drawGround(t) {
-  cx.drawImage(bgCamp(), 0, 0);
+  cx.drawImage(bgCamp(), 0, 0, W, H);
   if (!art('camp')) {
     // 길: 흙길 두 겹(가장자리 짙게)
     const road = () => { cx.beginPath(); cx.moveTo(600, 340); cx.lineTo(600, 700); cx.moveTo(220, 170); cx.lineTo(600, 400); cx.lineTo(940, 170);
@@ -706,38 +735,42 @@ function drawGround(t) {
     cx.fillStyle = c; cx.beginPath(); const w = Math.sin(t / 300 + x) * 4; cx.moveTo(x, y - 46); cx.lineTo(x + 26, y - 40 + w); cx.lineTo(x, y - 30); cx.fill();
   }
 }
-function drawZones() {
+function drawZonesTo(c) {  // 구역은 움직이지 않아 한 번 그려 캐시(흐림 효과가 매 프레임 돌면 느림)
   const painted = !!art('camp');
   for (const z of ZONES) {
     const zimg = art('z_' + z.id);
     if (zimg) {  // 구역 배경 그림: 둥근 틀 안에 꽉 차게(가운데 기준으로 잘라 냄) + 금테
-      cx.save(); rr(z.x, z.y, z.w, z.h, 18); cx.clip();
+      c.save(); rrc(c, z.x, z.y, z.w, z.h, 18); c.clip();
       const k = Math.max(z.w / zimg.width, z.h / zimg.height), iw = zimg.width * k, ih = zimg.height * k;
-      cx.drawImage(zimg, z.x + (z.w - iw) / 2, z.y + (z.h - ih) / 2, iw, ih);
-      const sh = cx.createLinearGradient(0, z.y, 0, z.y + 70); sh.addColorStop(0, 'rgba(20,10,4,.55)'); sh.addColorStop(1, 'rgba(20,10,4,0)');
-      cx.fillStyle = sh; cx.fillRect(z.x, z.y, z.w, 70);
-      cx.restore();
-      cx.strokeStyle = '#b8913a'; cx.lineWidth = 3; rr(z.x, z.y, z.w, z.h, 18); cx.stroke();
+      c.drawImage(zimg, z.x + (z.w - iw) / 2, z.y + (z.h - ih) / 2, iw, ih);
+      const sh = c.createLinearGradient(0, z.y, 0, z.y + 70); sh.addColorStop(0, 'rgba(20,10,4,.55)'); sh.addColorStop(1, 'rgba(20,10,4,0)');
+      c.fillStyle = sh; c.fillRect(z.x, z.y, z.w, 70);
+      c.restore();
+      c.strokeStyle = '#b8913a'; c.lineWidth = 3; rrc(c, z.x, z.y, z.w, z.h, 18); c.stroke();
     } else if (!painted) {  // 먹이 번진 듯한 구역: 부드러운 바탕 + 붓 테두리 세 번
-      cx.save(); cx.shadowColor = z.col; cx.shadowBlur = 24; cx.fillStyle = z.col + '99'; rr(z.x, z.y, z.w, z.h, 22); cx.fill(); cx.restore();
-      cx.strokeStyle = 'rgba(70,45,20,.22)'; cx.lineWidth = 2.5;
-      for (let k = 0; k < 3; k++) { rr(z.x + k * 1.5 - 1, z.y - k + 1, z.w - k * 2, z.h + k, 22 + k * 2); cx.stroke(); }
+      c.save(); c.shadowColor = z.col; c.shadowBlur = 24; c.fillStyle = z.col + '99'; rrc(c, z.x, z.y, z.w, z.h, 22); c.fill(); c.restore();
+      c.strokeStyle = 'rgba(70,45,20,.22)'; c.lineWidth = 2.5;
+      for (let k = 0; k < 3; k++) { rrc(c, z.x + k * 1.5 - 1, z.y - k + 1, z.w - k * 2, z.h + k, 22 + k * 2); c.stroke(); }
     }
     // 이름 현판
-    cx.font = `bold 22px ${FONT}`; const tw = cx.measureText(z.name).width;
-    cx.fillStyle = 'rgba(58,18,11,.88)'; rr(z.x + 8, z.y + 8, tw + 22, 30, 4); cx.fill();
-    cx.strokeStyle = '#b8913a'; cx.lineWidth = 1.5; cx.stroke();
-    cx.fillStyle = '#f6e7c1'; cx.textAlign = 'left'; cx.fillText(z.name, z.x + 19, z.y + 31);
+    c.font = `bold 22px ${FONT}`; const tw = c.measureText(z.name).width;
+    c.fillStyle = 'rgba(58,18,11,.88)'; rrc(c, z.x + 8, z.y + 8, tw + 22, 30, 4); c.fill();
+    c.strokeStyle = '#b8913a'; c.lineWidth = 1.5; c.stroke();
+    c.fillStyle = '#f6e7c1'; c.textAlign = 'left'; c.fillText(z.name, z.x + 19, z.y + 31);
     let sx = z.x + tw + 38;
     if (artMissing('z_' + z.id)) {  // 구역 배경 그림 보강 ? 표시(현판 오른쪽)
       const qx = z.x + tw + 42, qy = z.y + 23; z._q = [qx, qy]; sx = qx + 16;
-      cx.fillStyle = 'rgba(30,90,160,.8)'; cx.beginPath(); cx.arc(qx, qy, 10, 0, 7); cx.fill();
-      cx.fillStyle = '#fff'; cx.font = 'bold 14px sans-serif'; cx.textAlign = 'center'; cx.fillText('?', qx, qy + 5);
+      c.fillStyle = 'rgba(30,90,160,.8)'; c.beginPath(); c.arc(qx, qy, 10, 0, 7); c.fill();
+      c.fillStyle = '#fff'; c.font = 'bold 14px sans-serif'; c.textAlign = 'center'; c.fillText('?', qx, qy + 5);
     } else z._q = null;
     // 설명은 현판 옆 같은 줄에 짧게(입간판과 겹치지 않게)
-    cx.font = `13px ${FONT}`; cx.textAlign = 'left'; cx.fillStyle = painted || zimg ? '#fff' : '#4a2e14';
-    cx.fillText(`${z.group} · ${z.stat} 우대`, sx, z.y + 28);
+    c.font = `13px ${FONT}`; c.textAlign = 'left'; c.fillStyle = painted || zimg ? '#fff' : '#4a2e14';
+    c.fillText(`${z.group} · ${z.stat} 우대`, sx, z.y + 28);
   }
+}
+function drawZones() {
+  if (!bgCache.zones) { const [zc, g] = hiCanvas(); drawZonesTo(g); bgCache.zones = zc; }
+  cx.drawImage(bgCache.zones, 0, 0, W, H);
 }
 function drawPlaces(t) {
   for (const p of PLACES) {
@@ -787,12 +820,12 @@ function drawSeat(s, t) {
   cx.fillStyle = '#0003'; cx.beginPath(); cx.ellipse(s.x, s.y + 22, 20, 5, 0, 0, 7); cx.fill();
   if (g.등급 === 'S' || g.등급 === 'A') {  // S급 금빛·A급 보라빛 기운, S급은 반짝이도 둘러 날림
     const pulse = 0.5 + 0.5 * Math.sin(t / 300 + s.x), col = g.등급 === 'S' ? '255,200,60' : '170,100,220';
-    const au = cx.createRadialGradient(s.x, y, 8, s.x, y, 36 + pulse * 6); au.addColorStop(0, `rgba(${col},.55)`); au.addColorStop(1, `rgba(${col},0)`);
-    cx.fillStyle = au; cx.beginPath(); cx.arc(s.x, y, 44, 0, 7); cx.fill();
-    if (g.등급 === 'S') for (let k = 0; k < 5; k++) { const a = t / 600 + k * 1.26, rr0 = 24 + Math.sin(t / 200 + k) * 4; cx.fillStyle = `rgba(255,235,150,${0.5 + 0.5 * Math.sin(t / 150 + k)})`; cx.fillRect(s.x + Math.cos(a) * rr0 - 1.5, y + Math.sin(a) * rr0 - 1.5, 3, 3); }
+    const au = cx.createRadialGradient(s.x, y - 12, 10, s.x, y - 12, 46 + pulse * 6); au.addColorStop(0, `rgba(${col},.55)`); au.addColorStop(1, `rgba(${col},0)`);
+    cx.fillStyle = au; cx.beginPath(); cx.arc(s.x, y - 12, 56, 0, 7); cx.fill();
+    if (g.등급 === 'S') for (let k = 0; k < 5; k++) { const a = t / 600 + k * 1.26, rr0 = 34 + Math.sin(t / 200 + k) * 4; cx.fillStyle = `rgba(255,235,150,${0.5 + 0.5 * Math.sin(t / 150 + k)})`; cx.fillRect(s.x + Math.cos(a) * rr0 - 1.5, y - 12 + Math.sin(a) * rr0 - 1.5, 3, 3); }
   }
-  const SW = 42, SH = 54, top = y - 36, L = s.x - SW / 2;
-  if (img) cx.drawImage(img, s.x - 28, y - 54, 56, 76);   // 꼬마 그림이 있으면 그것
+  const SW = 52, SH = 68, top = y - 46, L = s.x - SW / 2;
+  if (img) cx.drawImage(img, s.x - 34, y - 70, 68, 94);   // 꼬마 그림이 있으면 그것
   else {  // 초상화 입간판: 등급색 테두리 + 초상화(위쪽 얼굴 기준으로 잘라 냄) + 아래 이름판
     const pi = pimg(g);
     cx.fillStyle = GC[g.등급]; rr(L - 3, top - 3, SW + 6, SH + 6, 5); cx.fill();
@@ -801,10 +834,13 @@ function drawSeat(s, t) {
     else {
       const bg = cx.createLinearGradient(0, top, 0, top + SH); bg.addColorStop(0, GC[g.등급]); bg.addColorStop(1, '#1b140c');
       cx.fillStyle = bg; cx.fillRect(L, top, SW, SH);
-      cx.fillStyle = '#fff'; cx.font = `bold 26px ${FONT}`; cx.fillText(g.name_ja.slice(0, 1), s.x, top + 32);
+      cx.fillStyle = '#fff'; cx.font = `bold 32px ${FONT}`; cx.fillText(g.name_ja.slice(0, 1), s.x, top + 38);
     }
-    cx.fillStyle = 'rgba(25,12,4,.85)'; cx.fillRect(L, top + SH - 15, SW, 15);
-    cx.fillStyle = '#fff4d6'; cx.font = `bold 11px ${FONT}`; cx.fillText(g.표시명.slice(0, 4), s.x, top + SH - 4);
+    // 이름판(실제 작업자 자리면 작업자 이름도 한 줄 더)
+    const ph = ss.live ? 26 : 16;
+    cx.fillStyle = 'rgba(25,12,4,.85)'; cx.fillRect(L, top + SH - ph, SW, ph);
+    cx.fillStyle = '#fff4d6'; cx.font = `bold 12px ${FONT}`; cx.fillText(g.표시명.slice(0, 5), s.x, top + SH - ph + 12);
+    if (ss.live) { cx.fillStyle = '#f0b090'; cx.font = `10px ${FONT}`; cx.fillText(lbl.slice(0, 9), s.x, top + SH - 3); }
     cx.restore();
     if (!pi && portraitMissing(g)) {  // 초상화 의뢰 ? 표시(입간판 오른쪽 위)
       cx.fillStyle = 'rgba(30,90,160,.85)'; cx.beginPath(); cx.arc(L + SW + 2, top, 9, 0, 7); cx.fill();
@@ -815,12 +851,43 @@ function drawSeat(s, t) {
   cx.fillStyle = 'rgba(58,18,11,.9)'; rr(L - 6, top - 7, 26, 14, 3); cx.fill();
   cx.fillStyle = '#ffd76a'; cx.font = `bold 10px ${FONT}`; cx.fillText(`Lv${lv(o.exp || 0)}`, L + 7, top + 3);
   if (o.sworn || o.trusted) { cx.font = '12px sans-serif'; cx.fillText(o.sworn ? '🍑' : '🛡', L + SW + 2, top + SH); }
-  // 아래: 자리 이름(작업자·크롬 프로필)
-  cx.font = `11px ${FONT}`; cx.fillStyle = ss.live ? '#7b241c' : '#3a2410'; cx.fillText(lbl, s.x, s.y + 32);
+  if (img && ss.live) { cx.font = `11px ${FONT}`; cx.fillStyle = '#7b241c'; cx.fillText(lbl, s.x, s.y + 32); }  // 꼬마 그림일 때만 아래에 작업자 이름
   const petition = ss.st !== '고전' && state.petitions.some(p => p.card === ss.card);
   const icon = stIcon || (petition ? '📨' : '');
   if (icon && (ss.st !== '고전' || Math.floor(t / 400) % 2)) { cx.font = '18px sans-serif'; cx.fillText(icon, s.x, top - 8); }
 }
+// 마우스 아래 자리(입간판은 자리 점보다 위로 솟아 있어 중심을 조금 올려 잰다)
+function seatAt(x, y) {
+  let best = null, bd = 38;
+  for (const s of SEATS) { const d = Math.hypot(s.x - x, (state.seats[s.id].card ? s.y - 14 : s.y) - y); if (d < bd) { bd = d; best = s; } }
+  return best;
+}
+// 장수 위에 마우스를 올리면 큰 초상화 카드
+function showHoverCard(seat, e) {
+  const el = $('hcard'), ja = seat && state.seats[seat.id].card, g = ja && BY[ja];
+  if (!g || !e) { el.style.display = 'none'; el._ja = null; return; }
+  const o = state.owned[ja] || {}, ss = state.seats[seat.id];
+  if (el._ja !== ja) {
+    el._ja = ja;
+    const stTxt = { 교전: `⚔ ${ss.task || ''} 공략 중`, 고전: `❗ ${ss.task || ''}에서 막힘`, 결재: `🏳 ${ss.task || ''} 결재 대기`, 병량고갈: '💤 병량 고갈', 대기: '대기 중' }[ss.st] || ss.st;
+    el.innerHTML = `${portrait(g)}<div class="hc-name">${esc(g.표시명)} <span class="hc-g g-${g.등급}">${g.등급}</span> ${'★'.repeat(o.stars || 1)}</div>
+      <div>Lv ${lv(o.exp || 0)} · 친밀도 ${o.loyalty || 0} ${bondTitle(o)}</div>
+      <div>통 ${g.통솔} · 무 ${g.무력} · 지 ${g.지력} · 정 ${g.정치} · 매 ${g.매력}</div>
+      <div>전법: ${esc(o.skill || '없음')}</div>
+      <div class="muted">${esc(seatLabel(seat))} · ${esc(stTxt)}</div>`;
+  }
+  el.style.display = 'block';
+  const w = el.offsetWidth, h = el.offsetHeight;
+  el.style.left = Math.min(innerWidth - w - 8, e.clientX + 22) + 'px';
+  el.style.top = Math.max(8, Math.min(innerHeight - h - 8, e.clientY - h / 2)) + 'px';
+}
+cv.addEventListener('mouseleave', () => showHoverCard(null));
+cv.addEventListener('wheel', e => {  // 휠로 군영 확대·축소
+  if (view !== 'camp' || titleOn || dlg || $('panel').classList.contains('on')) return;
+  e.preventDefault();
+  const i = (state.zoomIdx || 0) + (e.deltaY < 0 ? 1 : -1);
+  if (i >= 0 && i < ZOOMS.length && i !== (state.zoomIdx || 0)) setZoom(i);
+}, { passive: false });
 // 지도 입간판용 초상화(없으면 fail 표시 → ? 로 의뢰 안내)
 const pCache = {};
 function pimg(g) {
@@ -874,7 +941,7 @@ function drawNight(t) {
 const ART = {};
 function art(name) {
   let a = ART[name];
-  if (!a) { a = ART[name] = { ok: false, fail: false, img: new Image() }; a.img.onload = () => { a.ok = true; bgCache = {}; }; a.img.onerror = () => a.fail = true; a.img.src = '/data/art/' + name + '.png?v=' + Date.now(); }
+  if (!a) { a = ART[name] = { ok: false, fail: false, img: new Image() }; a.img.onload = () => { a.ok = true; bgCache = {}; }; a.img.onerror = () => { a.fail = true; bgCache = {}; }; a.img.src = '/data/art/' + name + '.png?v=' + Date.now(); }
   return a.ok ? a.img : null;
 }
 ['title', 'camp', 'world', 'b_armory', 'b_library', 'b_tower', 'b_drill', 'b_depot', 'p_inn', 'p_board', 'p_desk', 'p_granary', 'z_obs', 'z_inv', 'z_hq', 'z_git', 'z_web'].forEach(art);
@@ -909,10 +976,16 @@ function pines(g, x, y, n, seed, scale = 1) {
     g.fillStyle = 'rgba(60,40,20,.6)'; g.fillRect(px - 1, py - 4, 2, 6);
   }
 }
-let bgCache = {};
+var bgCache = {};  // var: fit() 가 먼저 불려도 쓸 수 있게
+function hiCanvas() {  // 바탕 그림용 캔버스: 지금 화면 화질(확대 포함)에 맞춘 해상도, 그리기는 논리 좌표로
+  const k = Math.min(3, RES * (view === 'camp' ? CAM.zoom : 1));
+  const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k);
+  const g = c.getContext('2d'); g.scale(k, k); g.imageSmoothingQuality = 'high';
+  return [c, g];
+}
 function bgCamp() {
   if (bgCache.camp) return bgCache.camp;
-  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  const [c, g] = hiCanvas();
   const a = art('camp');
   if (a) g.drawImage(a, 0, 0, W, H);
   else {
@@ -926,7 +999,7 @@ function bgCamp() {
 }
 function bgWorld() {
   if (bgCache.world) return bgCache.world;
-  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  const [c, g] = hiCanvas();
   const a = art('world');
   if (a) g.drawImage(a, 0, 0, W, H);
   else {
@@ -977,12 +1050,20 @@ let last = performance.now(), tickAcc = 0;
 function frame(t) {
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
   tickAcc += dt; if (tickAcc > 0.5) { tickAcc = 0; tick(); }
-  if (view === 'world') { drawWorld(t); drawFloats(dt); requestAnimationFrame(frame); return; }
+  cx.imageSmoothingQuality = 'high';
+  if (view === 'world') { cx.setTransform(RES, 0, 0, RES, 0, 0); drawWorld(t); drawFloats(dt); requestAnimationFrame(frame); return; }
   if (!dlg && !$('panel').classList.contains('on')) {
     let dx = 0, dy = 0;
     if (keys.ArrowLeft || keys.a) dx--; if (keys.ArrowRight || keys.d) dx++;
     if (keys.ArrowUp || keys.w) dy--; if (keys.ArrowDown || keys.s) dy++;
     if (dx || dy) { const m = 220 * dt / Math.hypot(dx, dy); player.x = Math.max(20, Math.min(1090, player.x + dx * m)); player.y = Math.max(20, Math.min(H - 20, player.y + dy * m)); }
+  }
+  {  // 카메라: 확대하면 군주를 부드럽게 따라감(맵 밖은 안 보이게)
+    const z = CAM.zoom, vw = W / z, vh = H / z, k = Math.min(1, dt * 8);
+    const tx = Math.max(0, Math.min(W - vw, player.x - vw / 2)), ty = Math.max(0, Math.min(H - vh, player.y - vh / 2));
+    CAM.x += (tx - CAM.x) * k; CAM.y += (ty - CAM.y) * k;
+    if (z === 1) CAM.x = CAM.y = 0;
+    cx.setTransform(RES * z, 0, 0, RES * z, -CAM.x * RES * z, -CAM.y * RES * z);
   }
   drawGround(t); drawZones(); drawPlaces(t); drawCampArtHint(t);
   [...SEATS].sort((a, b) => a.y - b.y).forEach(s => drawSeat(s, t));
@@ -1230,7 +1311,7 @@ function drawCastle(c, t) {
   }
 }
 function drawWorld(t) {
-  cx.drawImage(bgWorld(), 0, 0);
+  cx.drawImage(bgWorld(), 0, 0, W, H);
   if (!art('world')) {  // 황하·장강 느낌의 두 물줄기(굵기가 바뀌는 붓선)
     for (const [y0, c1, c2, c3] of [[250, 180, 330, 230], [520, 600, 460, 560]]) {
       for (const [lw, col] of [[16, 'rgba(95,138,163,.35)'], [9, 'rgba(95,138,163,.85)'], [3, 'rgba(220,235,240,.6)']]) {
@@ -1324,30 +1405,32 @@ addEventListener('keydown', e => {
   if (dlg) { dlgKey(k); return; }
   if (k === 'm') return setView(view === 'world' ? 'camp' : 'world');
   if (view === 'world') { if (k === 'r') loadCamp(true); return; }
+  if (k === 'z') return setZoom(((state.zoomIdx || 0) + 1) % ZOOMS.length);
   keys[k] = true;
   if (k === ' ' || k === 'Enter') interact(nearest());
 });
 cv.addEventListener('mousemove', e => {
-  const r = cv.getBoundingClientRect();
-  mouse.x = (e.clientX - r.left) * W / r.width; mouse.y = (e.clientY - r.top) * H / r.height;
+  const m = toWorld(e); mouse.x = m.x; mouse.y = m.y;
   hoverC = view === 'world' ? castleAt(mouse.x, mouse.y) : null;
-  cv.style.cursor = hoverC ? 'pointer' : '';
+  const hs = view === 'camp' && !dlg && !$('panel').classList.contains('on') ? seatAt(mouse.x, mouse.y) : null;
+  showHoverCard(hs, e);
+  cv.style.cursor = hoverC || hs ? 'pointer' : '';
 });
 addEventListener('keyup', e => { const k = e.key.length === 1 ? e.key.toLowerCase() : e.key; keys[k] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 cv.addEventListener('click', e => {
   if (dlg || $('panel').classList.contains('on')) return;
-  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  const { x, y } = toWorld(e); showHoverCard(null);
   if (view === 'world') { if (x > 1110 && y > 276 && y < 310 && artMissing('world')) return artQuest('world'); showCastle(castleAt(x, y)); return; }
   for (const p of PLACES) { const nm = p.bld ? 'b_' + p.bld : 'p_' + p.id; if (ART_META[nm] && artMissing(nm) && Math.hypot(p.x + 27 - x, p.y - 27 - y) < 13) return artQuest(nm); }
   for (const z of ZONES) if (z._q && Math.hypot(z._q[0] - x, z._q[1] - y) < 13) return artQuest('z_' + z.id);
   if (artMissing('camp') && x < 190 && y > 720) return artQuest('camp');
   for (const s of SEATS) {  // 입간판 오른쪽 위 ? → 그 장수 초상화 의뢰
     const ja = state.seats[s.id].card, g = ja && BY[ja];
-    if (g && portraitMissing(g) && Math.hypot(s.x + 23 - x, s.y - 36 - y) < 12) return artQuest('portrait:' + g.표시명);
+    if (g && portraitMissing(g) && Math.hypot(s.x + 28 - x, s.y - 46 - y) < 12) return artQuest('portrait:' + g.표시명);
   }
-  let best = null, bd = 32;
-  for (const o of [...SEATS, ...PLACES]) { const d = Math.hypot(o.x - x, o.y - y); if (d < bd) { bd = d; best = o; } }
+  let best = seatAt(x, y), bd = 32;
+  if (!best) for (const o of PLACES) { const d = Math.hypot(o.x - x, o.y - y); if (d < bd) { bd = d; best = o; } }
   if (best) { player.x = best.x; player.y = best.y + 40; interact(best); }
 });
 function hud() {
@@ -1669,6 +1752,7 @@ function enterGame() {
 (async () => {
   load();
   await loadServerSave();  // 브라우저 저장이 없거나 오래됐으면 데이터 폴더 save.json 으로
+  CAM.zoom = ZOOMS[state.zoomIdx || 0] || 1;
   try { await loadRoster(); }
   catch (e) { hideTitle(); say({ name: '오류', text: '장수 명부(generals.json)를 읽지 못했습니다.\n"실행.bat"으로 열었는지, 명부를 만들었는지(scripts\\build_roster.py) 확인해 주세요.' }); return; }
   hud(); tick(); loadCamp(false); loadProfiles();

@@ -152,6 +152,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not self._host_ok():
             return self.send_error(403)
         url = urllib.parse.urlsplit(self.path)
+        # 다른 사이트가 <img src=…/api/camp?fetch=1> 로 git fetch 를 일으키지 못하게(브라우저가 붙이는 Sec-Fetch-Site 확인)
+        if url.path.startswith("/api/") and self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+            return self.send_error(403)
         if url.path == "/api/camp":
             return self._json(camp_json(fetch=urllib.parse.parse_qs(url.query).get("fetch") == ["1"]))
         if url.path == "/api/save":

@@ -19,6 +19,7 @@
   - 두 PC 가 함께 열지 않게 **저장 담당 PC(지금 사람이 쓰는 PC, ISSUE-066)만** 연다. 사람이 키보드·마우스를 **1분 안에 썼으면** 손 뗄 때까지 미룸(창이 튀어나와 치던 글이 엉뚱한 창에 들어가지 않게 — 12-05 08:48 '이어서'가 입력 중이라 2분 늦게 시작한 것과 같은 이유).
   - 연 계정은 닫을 때 기록이 '다시 열림'이 되어 다시 안 엶. 실행은 automation.log '시각 예약 실행'.
   - **12-05 첫 예약이 안 됨 → 절전 막기**: 14:00 예약을 09:02 에 걸었는데 PC 가 09:22 '입력 없음' 절전(Kernel-Power 42 Reason 7) → 10:23 최대 절전 → 16:45 깨어남. 매니저도 같이 멈춰 14:00 에 아무것도 못 함. 이제 **예약이 있고 닫아 둔 소진 계정이 남아 있는 동안** 저장 담당 PC 는 `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)` 로 절전을 막음(화면은 꺼짐). 다 열었거나 예약을 취소·날짜가 지나면 풂. 현황판 단추에 '· PC 안 잠듦', 로그 '시각 예약 절전 막기'. 사람이 직접 절전·덮개 닫기·전원 끄기를 하면 못 막음.
+  - **깨우기**(교사 요청 '절전을 깨우는 건 어렵지?' → '응'): 예약이 있으면 매니저가 켜진 PC 마다 Windows 작업 스케줄러에 `my-skills-chrome-profiles-wake` 작업(예약 **2분 전**, WakeToRun, 창 없는 `conhost --headless cmd /c exit`)을 등록하고, 예약을 취소·시각이 지나면 지움. 관리자 권한 필요 없음. 이 PC 는 '절전 모드 해제 타이머 허용'이 켜져 있고 S3·최대 절전 지원(최대 절전에서 깨는지는 메인보드 따라 — 실제 확인 필요). 타이머로 깬 PC 는 원래 2분쯤 뒤 다시 자는데 매니저 절전 막기가 붙잡음. 로그 '시각 예약 깨우기'. 사람이 직접 전원을 끈 경우는 못 깨움.
 - **시험**: `test_chrome_profiles_ui.py::test_spent_schedule_opens_after_time_on_writer_pc`, `test_dashboard.py::test_spent_schedule_action_takes_hhmm_or_blank`.
 - **관련 파일**: `chrome_profiles.py`(spent_schedule·set_spent_schedule·ask_spent_schedule·run_spent_schedule), `dashboard.py`(⏰ 단추·spent_schedule 동작).
 

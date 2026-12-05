@@ -2312,8 +2312,10 @@ def test_spent_schedule_opens_after_time_on_writer_pc(qapp, tmp_path, monkeypatc
     from datetime import datetime, timedelta
     idle = {"sec": 999.0}
     monkeypatch.setattr(cp, "user_idle_seconds", lambda: idle["sec"])
-    awake = []
+    awake, wakes = [], []
     monkeypatch.setattr(cp, "keep_system_awake", awake.append)
+    monkeypatch.setattr(cp, "set_wake_task", lambda w: wakes.append(w) or True)
+    monkeypatch.setattr(cp, "run_in_background", lambda fn: fn())
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
         calls = []
@@ -2365,5 +2367,17 @@ def test_spent_schedule_opens_after_time_on_writer_pc(qapp, tmp_path, monkeypatc
         mgr.cfg["closed_states"]["acct:a@example.com"]["opened"] = "2026-12-05T14:00"
         mgr.run_spent_schedule()
         assert awake == [True, False]           # 다 열었으면 풂
+
+        # 깨우기 작업: 예약 2분 전으로 등록, 같은 예약이면 다시 안 부름, 예약이 지났거나 없으면 지움
+        wakes.clear()
+        mgr._wake_at = None
+        future = datetime.now() + timedelta(days=1)
+        mgr.cfg["spent_schedule"] = {"date": future.date().isoformat(), "time": "14:00"}
+        mgr.run_spent_schedule()
+        mgr.run_spent_schedule()
+        assert wakes == [datetime.fromisoformat(f"{future.date().isoformat()}T13:58")]
+        mgr.cfg.pop("spent_schedule")
+        mgr.run_spent_schedule()
+        assert wakes[-1] is None and len(wakes) == 2
     finally:
         mgr.close()

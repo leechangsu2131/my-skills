@@ -2071,6 +2071,32 @@ def keep_system_awake(on: bool) -> None:
         pass
 
 
+WAKE_TASK = "my-skills-chrome-profiles-wake"   # 시각 예약 2분 전에 PC 를 깨우는 Windows 작업(ISSUE-068)
+
+
+def set_wake_task(when: datetime | None) -> bool:
+    """작업 스케줄러에 'when 에 절전·최대 절전에서 깨우기' 작업을 등록(None 이면 지움). 관리자 권한 필요 없음.
+    깨어나면 하는 일은 없음(창 없는 cmd 종료) — 매니저의 절전 막기가 그다음을 붙잡는다."""
+    if when:
+        ps = ("$a=New-ScheduledTaskAction -Execute 'conhost.exe' -Argument '--headless cmd.exe /c exit';"
+              f"$t=New-ScheduledTaskTrigger -Once -At '{when:%Y-%m-%dT%H:%M:%S}';"
+              "$s=New-ScheduledTaskSettingsSet -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries;"
+              f"Register-ScheduledTask -TaskName '{WAKE_TASK}' -Description 'my-skills util-chrome-profiles: wake PC for scheduled resume'"
+              " -Action $a -Trigger $t -Settings $s -Force | Out-Null")
+    else:
+        ps = f"Unregister-ScheduledTask -TaskName '{WAKE_TASK}' -Confirm:$false -ErrorAction SilentlyContinue"
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                           timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def run_in_background(fn) -> None:
+    threading.Thread(target=fn, daemon=True).start()
+
+
 def user_idle_seconds() -> float:
     """사람이 마지막으로 키보드·마우스를 쓴 뒤 지난 초. 매니저가 스스로 누른 키(일괄 입력·주소 넣기)는 빼고 센다 —
     전에는 우리 키 때문에 '쓰는 중'으로 잡혀 자동 누르기를 건너뛰거나, 반대로 판단이 흐려졌음(ISSUE-063)."""
@@ -3937,6 +3963,7 @@ class Manager(QMainWindow):
         self._conflict_seen: tuple = ()   # 이미 훑은 OneDrive 충돌 사본 (이름, 수정 시각)(ISSUE-065)
         self.writer_role = False          # 이 PC 가 공유 설정 저장 담당인지(ISSUE-066)
         self._awake = False               # 시각 예약 때문에 절전을 막는 중인지(ISSUE-068)
+        self._wake_at: str | None = None  # 등록한 깨우기 작업 시각('' 없음, None 아직 모름)
         self._takeover_since: float | None = None
         self._writer_since: str | None = None
         self._adopt_source: dict | None = None   # 담당이 아닐 때 받아들일 병합 결과(파일에는 안 씀)
@@ -8092,12 +8119,32 @@ class Manager(QMainWindow):
         elif ok:
             self.statusBar().showMessage("14:00 처럼 적어 주세요.", 8000)
 
+    def sync_wake_task(self, s: dict | None, now_dt: datetime) -> None:
+        """예약 2분 전에 이 PC 를 깨우는 작업을 맞춘다 — 예약이 있으면 등록, 없거나 지났으면 지움.
+        어느 PC 가 그때 저장 담당일지 몰라 매니저가 켜진 PC 마다 등록(담당이 아닌 PC 는 깨었다가 다시 잠든다)."""
+        want = None
+        if s:
+            when = datetime.fromisoformat(f"{s['date']}T{s['time']}") - timedelta(minutes=2)
+            want = when if when > now_dt else None
+        key = want.isoformat(timespec="minutes") if want else ""
+        if key == self._wake_at:
+            return
+        before, self._wake_at = self._wake_at, key
+
+        def work(w=want):
+            ok = set_wake_task(w)
+            if w or before:
+                automation_log("시각 예약 깨우기", [(f"⏰ {w:%m-%d %H:%M} 에 PC 깨우기 등록" if w else "⏰ PC 깨우기 작업 지움")
+                                                + ("" if ok else " — 실패(작업 스케줄러)")])
+        run_in_background(work)
+
     def run_spent_schedule(self) -> None:
         """예약 시각이 지났으면 풀린 소진 계정을 연다 — 저장 담당 PC(지금 사람이 쓰는 PC)만, 사람이 1분 손 뗐을 때.
         연 계정은 닫을 때 기록이 '다시 열림'이 되어 다시 안 연다. 그날 안에 늦게 풀리는 것도 풀리는 대로."""
         now_dt = datetime.now()
         s = self.spent_schedule(now_dt)
         # 예약이 있고 닫아 둔 소진 계정이 남아 있는 동안은 PC 가 잠들지 않게 — 12-05 14:00 예약이 09:22 절전으로 안 된 일
+        self.sync_wake_task(s, now_dt)
         awake = bool(s) and self.writer_role and any(self.closed_state(k) for k in self.profile_info if not self.is_memo(k))
         if awake != self._awake:
             self._awake = awake

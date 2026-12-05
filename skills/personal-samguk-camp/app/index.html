@@ -737,7 +737,8 @@ function syncCamp() {
   }
   for (const [id, prev] of Object.entries(state.seenC)) {
     if (cur.has(id)) continue;
-    if (!first && (prev === 'doing' || prev === 'review') && id.startsWith('task/')) { gold += 300; news.push(`${id} 부대가 임무를 마치고 돌아옴 (군자금 +300)`); }
+    // 결재를 청하던(review) 성이 사라짐 = 합쳐짐. 그만두고 지운 브랜치(doing)는 보상 없음
+    if (!first && prev === 'review') { gold += 300; news.push(`${id} 부대가 임무를 마치고 돌아옴 (군자금 +300)`); }
     delete state.seenC[id];
   }
   if (first) { state.campInit = true; state.petitions = state.petitions.filter(p => p.kind !== 'todo'); }
@@ -844,13 +845,13 @@ function showCastle(c) {
   if (!c) return;
   const s = ST[c.status] || ST.other, posts = c.posts.length ? c.posts : genericPosts(c), b = c.branch;
   const stateLabel = { taken: '✔ 점령', attack: '⚔ 공격 중', none: '◯ 아직' };
-  const cmdOpen = `${c.num} 맡길 작업자 프롬프트 만들어 줘 (${c.city}성: ${c.title.slice(0, 40)})`;
+  const cmdOpen = `${c.num} 맡길 작업자 프롬프트 만들어 줘 (${c.city}성)`;  // 남이 쓴 제목은 명령서에 넣지 않음
   openPanel(`${c.city}성 — ${c.num}`,
     `<div style="font-size:20px">${esc(c.title)} <span class="badge" style="background:${s.col}">${esc(c.status === 'other' ? '대기: ' + c.status_raw : s.label)}</span></div>
      <div class="muted">${esc(c._region ? c._region.name : '')} · ${esc(c.skill)} · ${esc(c.section || '')}</div>
      <h3>진지 ${c.posts.length ? '(할 일의 단계 ①②③…)' : '(일의 흐름)'}</h3>
      <div class="posts">${posts.map(p => `<div class="post ${p.state}"><div class="pi">${p.icon}</div><div class="pn">${esc(p.name)} <span class="muted">${stateLabel[p.state]}</span></div><div>${esc(p.step)}</div></div>`).join('')}</div>
-     ${b ? `<h3>출진 부대</h3><div>${esc(b.worker || b.who || '?')} · 마지막 소식 ${esc(b.when)}${b.age ? ` (${b.age}일 전)` : ''} · 고친 파일 ${b.files}개 · 본진보다 ${b.ahead}걸음 앞섬 / ${b.behind}걸음 뒤처짐 ${b.clean ? '' : '· <b style="color:#c0392b">길이 겹침</b>'}</div><div class="muted">일지: ${esc(b.last || b.log || b.subject || '')}</div>`
+     ${b ? `<h3>출진 부대 ${(c.branches || [b]).length > 1 ? (c.branches.length + '개') : ''}</h3>` + (c.branches || [b]).map(x => `<div style="margin-bottom:6px">${esc(x.worker || x.who || '?')} · 마지막 소식 ${esc(x.when)}${x.age ? ` (${x.age}일 전)` : ''} · 고친 파일 ${x.files}개 · 본진보다 ${x.ahead}걸음 앞섬 / ${x.behind}걸음 뒤처짐 ${x.clean ? '' : '· <b style="color:#c0392b">길이 겹침</b>'}<div class="muted">${esc(x.branch)} · 일지: ${esc(x.last || x.log || x.subject || '')}</div></div>`).join('')
         : c.status === 'open' ? `<h3>출진</h3><div class="pbtn" data-cmd="${esc(cmdOpen)}">이 성을 칠 장수를 보낸다</div><div class="muted">누르면 Claude Code 에 줄 명령서가 복사됩니다</div>` : ''}
      ${c.missions.length ? '<h3>주공의 판단이 필요한 일</h3>' + c.missions.map(m => missionHTML(m, false)).join('') : ''}
      <details class="raw"><summary>원문 보기 (TASKS.md 줄)</summary><pre>${esc(c.raw || '(번호 없는 상시 일)')}</pre></details>`);
@@ -899,6 +900,8 @@ $('bReward').onclick = () => { closeDlg(); showReward(); };
 $('bHelp').onclick = () => { closeDlg(); showHelp(); };
 $('bTest').onclick = () => { state.tickets += 10; save(); };
 $('bPetition').onclick = showPetitions;
+// 탭을 두 개 열어도 진행을 잃지 않게: 다른 탭이 저장하면 다시 읽는다
+addEventListener('storage', e => { if (e.key === SAVE_KEY && e.newValue) { load(); hud(); } });
 $('bWorld').onclick = () => { closeDlg(); closePanel(); setView(view === 'world' ? 'camp' : 'world'); };
 $('bReset').onclick = () => { if (confirm('보유 장수와 진행을 모두 지우고 처음부터 시작할까요?')) { localStorage.removeItem(SAVE_KEY); location.reload(); } };
 

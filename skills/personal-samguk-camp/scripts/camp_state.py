@@ -32,8 +32,13 @@ CITIES = ["낙양", "허창", "업", "장안", "성도", "건업", "양양", "�
           "유수", "적벽", "관도", "백제성", "면죽", "부릉", "오장원", "기산", "가정", "위흥", "신성", "여양", "역경", "거록", "계교"]
 
 
-def git(*args: str) -> str:
-    res = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, encoding="utf-8", errors="replace")
+def git(*args: str, timeout: float = 60) -> str:
+    # 네트워크가 멈춰도 서버 락이 풀리게 시간 제한, 인증 창이 뜨지 않게 GIT_TERMINAL_PROMPT=0
+    try:
+        res = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except subprocess.TimeoutExpired:
+        return ""
     return res.stdout.strip()
 
 
@@ -84,15 +89,22 @@ def split_steps(desc: str) -> tuple[str, list[str]]:
     return title, [s[:90] for s in steps if s]
 
 
+RANGE = "~\\-～∼"
+DONE_RE = re.compile(f"((?:[{CIRCLED}]\\s*(?:[{RANGE}·,]\\s*)?)+)끝(?![나내])")
+
+
 def done_steps(log: str) -> list[int]:
-    """'①② 끝', '①~③ 끝' → [1,2,3]"""
+    """'①② 끝' → [1,2], '①, ③~⑤ 끝' → [1,3,4,5]. '③ 끝나면' 은 아직 안 끝난 것이라 뺀다."""
     out: set[int] = set()
-    for m in re.finditer(f"([{CIRCLED}~·,\\s]+)끝", log or ""):
-        seq = m.group(1)
-        nums = [CIRCLED.index(c) + 1 for c in seq if c in CIRCLED]
-        if "~" in seq and len(nums) >= 2:
-            out.update(range(nums[0], nums[-1] + 1))
-        out.update(nums)
+    for m in DONE_RE.finditer(log or ""):
+        prev, ranging = 0, False
+        for ch in m.group(1):
+            if ch in CIRCLED:
+                n = CIRCLED.index(ch) + 1
+                out.update(range(prev + 1, n + 1) if ranging and prev else [n])
+                prev, ranging = n, False
+            elif ch in RANGE.replace("\\", ""):
+                ranging = True
     return sorted(out)
 
 
@@ -130,14 +142,12 @@ def city_for(key: str, used: set[str]) -> str:
     return key
 
 
-def missions_for(c: dict) -> list[dict]:
-    """사람이 알아야 하거나 판단할 것을 쉬운 말 미션으로."""
-    b = c.get("branch")
-    if not b:
-        return []
+def missions_for(c: dict, b: dict) -> list[dict]:
+    """브랜치(부대) 하나에서 사람이 알아야 하거나 판단할 것을 쉬운 말 미션으로.
+    명령서(command)에는 번호·브랜치 이름만 넣는다. 일지·제목 같은 남이 쓴 글은 넣지 않는다(붙여 넣을 지시가 섞이지 않게)."""
     city, who, br = c["city"], b.get("worker") or b.get("who") or "어느 장수", b["branch"]
-    raw = f"브랜치 {br} · 작업자 {who} · 마지막 커밋 {b['when']} · main 보다 {b['ahead']}앞섬/{b['behind']}뒤처짐 · 충돌 {'없음' if b['clean'] else '있음'}\n일지: {b.get('log') or b.get('subject')}"
-    label = f"{city}성 ({c['num']} {c['title'][:30]})"
+    raw = f"브랜치 {br} · 작업자 {who} · 마지막 커밋 {b['when']} · main 보다 {b['ahead']}앞섬/{b['behind']}뒤처짐 · 충돌 {'없음' if b['clean'] else '있음'}\n일지: {b.get('last') or b.get('log') or b.get('subject')}"
+    label = f"{city}성, {c['num']}"
     out = []
     if not b["clean"]:
         out.append({"id": f"conflict:{br}", "kind": "conflict", "icon": "🔀", "castle": c["id"],
@@ -147,7 +157,7 @@ def missions_for(c: dict) -> list[dict]:
                         {"label": "길을 다시 낸다", "recommend": True, "note": "충돌을 풀고 본진에 맞춥니다",
                          "command": f"{br} 브랜치를 main 에 맞춰 충돌을 풀어 줘 ({label})"},
                         {"label": "다른 장수에게 처음부터 다시", "note": "지금까지 한 것을 참고만 하고 새로 시작합니다",
-                         "command": f"{c['num']} 를 새 브랜치로 다시 맡길 프롬프트 만들어 줘 ({br} 는 참고만)"},
+                         "command": f"{c['num'] if c['num'] != '브랜치' else br} 일을 새 브랜치로 다시 맡길 프롬프트 만들어 줘 ({br} 는 참고만)"},
                     ], "raw": raw})
     kind = b.get("kind", "")
     if kind == "막힘":
@@ -159,7 +169,7 @@ def missions_for(c: dict) -> list[dict]:
                         {"label": "책사에게 해법을 묻는다", "recommend": True, "note": "막힌 까닭을 읽고 풀 방법을 정리합니다",
                          "command": f"{br} 가 막혔대. 일지 까닭 읽고 풀 방법 정리해 줘 ({label})"},
                         {"label": "이 성은 잠시 두고 철수", "note": "TASKS 에 보류로 적습니다",
-                         "command": f"{c['num']} 는 잠시 보류로 돌려 줘. 까닭: {reason[:60]}"},
+                         "command": f"{c['num']} 는 잠시 보류로 돌려 줘. 까닭은 {br} 일지에 있어"},
                     ], "raw": raw})
     if kind in ("PR 올림", "합칠 준비") or c["status"] == "review":
         out.append({"id": f"review:{br}", "kind": "review", "icon": "🏳", "castle": c["id"],
@@ -187,7 +197,7 @@ def build(fetch: bool = False) -> dict:
     os.chdir(REPO)
     try:
         if fetch:
-            git("fetch", "--all", "--prune")
+            git("fetch", "--all", "--prune", timeout=90)
         import claim_task
         import work_status
         skills = skill_names()
@@ -197,8 +207,9 @@ def build(fetch: bool = False) -> dict:
             try:
                 st = claim_task.branch_state("origin/" + b["branch"])
                 b["worker"], b["kind"], b["last"] = st["who"], st["kind"], st["last"]
+                b["loglines"] = [ln[1] if isinstance(ln, (tuple, list)) else str(ln) for ln in st.get("lines", [])]
             except Exception:
-                b["worker"], b["kind"], b["last"] = "", "", ""
+                b["worker"], b["kind"], b["last"], b["loglines"] = "", "", "", []
     finally:
         os.chdir(prev)
 
@@ -209,15 +220,14 @@ def build(fetch: bool = False) -> dict:
             continue
         if t["num"].startswith("S"):
             continue  # 상시 일은 브랜치마다 성 하나
-        castles[t["num"]] = dict(t, id=t["num"], branch=None)
-    for b in brs:
+        castles[t["num"]] = dict(t, id=t["num"], branches=[])
+    for b in brs:  # brs 는 최근 커밋 순 — 성의 첫 부대가 가장 최근 부대
         nums = [n for n in b["tasks"] if n in castles]
         if nums:
             c = castles[nums[0]]
-            if c["branch"] is None:
-                c["branch"] = b
-                if c["status"] in ("open", "other"):
-                    c["status"] = "doing"
+            c["branches"].append(b)  # 같은 번호의 부대가 여럿이어도 모두 붙인다(이어받은 부대·예전 부대)
+            if c["status"] in ("open", "other"):
+                c["status"] = "doing"
             continue
         s_num = next((n for n in b["tasks"] if n.startswith("S")), "")
         base = tasks.get(s_num, {})
@@ -225,24 +235,28 @@ def build(fetch: bool = False) -> dict:
             "id": b["branch"], "num": s_num or "브랜치", "title": f"{find_skill(b['branch'], skills)} {base.get('title', b['subject'])}"[:70],
             "steps": [], "status": "doing", "status_raw": "진행 중(브랜치)", "done_date": "",
             "skill": find_skill(b["branch"] + " " + b["subject"], skills), "section": base.get("section", "상시"),
-            "raw": base.get("raw", ""), "branch": b}
+            "raw": base.get("raw", ""), "branches": [b]}
 
     used: set[str] = set()
     for c in sorted(castles.values(), key=lambda x: x["id"]):
         c["city"] = city_for(c["id"], used)
-        b = c["branch"]
-        if b and (b.get("kind") in ("PR 올림", "합칠 준비") or c["status"] == "review"):
+        brl = c["branches"]
+        b = brl[0] if brl else None
+        if c["status"] == "doing" and any(x.get("kind") in ("PR 올림", "합칠 준비") for x in brl):
+            c["status"] = "review"  # 부대가 결재를 청함 — 사라지면(합쳐지면) 함락으로 본다
+        if c["status"] in ("done", "review"):
             c["done_steps"] = list(range(1, len(c["steps"]) + 1))
-        else:
-            c["done_steps"] = done_steps(b.get("last", "") if b else "")
+        else:  # 모든 부대의 일지 줄 전체에서 "①② 끝" 을 모은다
+            c["done_steps"] = sorted({n for x in brl for line in (x.get("loglines") or [x.get("last", "")]) for n in done_steps(line)})
         posts = [{"name": POSTS[i % len(POSTS)][0], "icon": POSTS[i % len(POSTS)][1], "step": s,
                   "state": "taken" if (i + 1) in c["done_steps"] else "none"} for i, s in enumerate(c["steps"])]
-        if b and c["status"] != "done":
+        if b and c["status"] not in ("done", "review"):
             nxt = next((p for p in posts if p["state"] == "none"), None)
             if nxt:
                 nxt["state"] = "attack"
         c["posts"] = posts
-        c["missions"] = missions_for(c)
+        c["missions"] = [m for x in brl for m in missions_for(c, x)]
+        c["branch"] = b
 
     counts: dict[str, int] = {}
     for c in castles.values():
@@ -251,8 +265,9 @@ def build(fetch: bool = False) -> dict:
     regions = [{"id": s, "name": PROVINCES[i] if i < len(PROVINCES) else f"변방{i}", "skill": s, "count": counts[s]} for i, s in enumerate(order)]
 
     for c in castles.values():
-        if c["branch"]:
-            c["branch"] = {k: c["branch"].get(k) for k in ("branch", "who", "worker", "when", "age", "ahead", "behind", "clean", "files", "subject", "log", "kind", "last", "takeover")}
+        keep = ("branch", "who", "worker", "when", "age", "ahead", "behind", "clean", "files", "subject", "log", "kind", "last", "takeover")
+        c["branches"] = [{k: x.get(k) for k in keep} for x in c["branches"]]
+        c["branch"] = c["branches"][0] if c["branches"] else None
     missions = [m for c in castles.values() for m in c["missions"]]
     return {"generated": datetime.now().isoformat(timespec="seconds"), "live": True,
             "regions": regions, "castles": sorted(castles.values(), key=lambda c: (order.index(c["skill"]), c["id"])),

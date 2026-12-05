@@ -26,7 +26,7 @@ canvas{display:block;box-shadow:0 0 40px #000;image-rendering:auto}
 .pt img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .pt.sm{width:84px;height:112px}.pt.sm span{font-size:48px}
 .g-S{--g:var(--S)}.g-A{--g:var(--A)}.g-B{--g:var(--B)}.g-C{--g:var(--C)}.g-D{--g:var(--D)}
-#panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(980px,95vw);max-height:86vh;display:none;flex-direction:column;z-index:20;background:var(--paper);border:3px solid var(--edge);border-radius:6px;box-shadow:0 8px 40px #000d}
+#panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(980px,95vw);max-height:86vh;display:none;flex-direction:column;z-index:60;background:var(--paper);border:3px solid var(--edge);border-radius:6px;box-shadow:0 8px 40px #000d}
 #panel.on{display:flex}
 #phead{display:flex;align-items:center;background:var(--edge);color:var(--paper);padding:8px 14px;font-size:20px}
 #ptitle{flex:1}
@@ -72,21 +72,84 @@ details.raw pre{white-space:pre-wrap;font-size:13px;background:#0001;padding:8px
 .post.taken{border-color:#27ae60;background:#eafaf0}.post.attack{border-color:#c0392b;background:#fdecea;animation:pulse 1.2s infinite}
 @keyframes pulse{50%{box-shadow:0 0 10px #c0392b88}}
 .badge{display:inline-block;padding:1px 8px;border-radius:3px;color:#fff;font-size:14px;margin-left:6px}
+/* ───── 화면 다듬기: 글꼴(OFL, 데이터 폴더) · 옻칠 나무 틀 · 금테 · 낙관 ───── */
+@font-face{font-family:'SongMyung';src:url('/data/fonts/SongMyung-Regular.ttf') format('truetype');font-display:swap}
+@font-face{font-family:'BrushKR';src:url('/data/fonts/NanumBrushScript-Regular.ttf') format('truetype');font-display:swap}
+html,body{font-family:'SongMyung','Gungsuh','궁서','Batang',serif}
+body{background:radial-gradient(ellipse at center,#2a1d10 0,#0d0905 75%)}
+canvas#cv{border:6px solid #3a2410;outline:2px solid #b8913a;box-shadow:0 0 0 10px #1a110a,0 0 60px #000}
+.hb{background:linear-gradient(#4a2e14,#2b1a0b);border:1px solid #b8913a;box-shadow:inset 0 1px 0 #ffffff22,0 2px 6px #0008;color:#f6e7c1;border-radius:3px;font-size:14px}
+.btn:hover{background:linear-gradient(#7a4a1c,#4a2e14);color:#fff3cf}
+#lordBadge{display:flex;align-items:center;gap:6px;font-size:15px;padding:3px 10px 3px 4px}
+#lordBadge .lp{width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:bold;border:2px solid #e8c766;overflow:hidden}
+#lordBadge .lp img{width:100%;height:100%;object-fit:cover}
+#dialog,#panel{border:3px solid #b8913a;outline:4px solid #3a2410;box-shadow:0 0 0 7px #1a110a,0 12px 40px #000c;
+  background:linear-gradient(#fbf3dc,#efdcae);background-image:linear-gradient(#fbf3dcf0,#efdcaef0),repeating-linear-gradient(0deg,#0000 0 3px,#6b4a1f08 3px 4px)}
+#phead{background:linear-gradient(#5a1f14,#3a120b);border-bottom:2px solid #b8913a;font-family:'BrushKR','SongMyung',serif;font-size:30px;letter-spacing:2px}
+#dname{background:linear-gradient(#5a1f14,#3a120b);border:1px solid #b8913a;font-size:19px}
+.pbtn,.opt.sel,.opt:hover{background:linear-gradient(#5a1f14,#3a120b)}
+.pbtn{border:1px solid #b8913a}
+.card{background:linear-gradient(#fffaf0,#f2e2bb);box-shadow:0 2px 6px #0003;border:1px solid #c9a76a}
+.pt{box-shadow:inset 0 0 0 2px #ffffff55,0 0 0 1px #0006}
+.g-S .pt,.pt.g-S{box-shadow:inset 0 0 0 2px #fff6cc,0 0 10px 2px #d4a01799}
+/* 첫 화면 */
+#title{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:#120c06 center/cover no-repeat}
+#title canvas{position:absolute;inset:0;width:100%;height:100%}
+#title .tmain{position:relative;text-align:center;color:#f6e7c1;text-shadow:0 2px 12px #000}
+.tlogo{font-family:'BrushKR','Gungsuh',serif;font-size:min(16vw,170px);line-height:1;color:#fff4d6;letter-spacing:6px;text-shadow:0 0 30px #000,0 4px 0 #3a120b}
+.tsub{font-size:22px;margin:10px 0 34px;color:#e8d29a}
+.tmenu{display:flex;flex-direction:column;gap:12px;align-items:center}
+.tbtn{min-width:260px;padding:10px 26px;font-size:22px;cursor:pointer;color:#f6e7c1;background:linear-gradient(#5a1f14e6,#2a0d08e6);border:1px solid #b8913a;outline:3px solid #1a110a88;transition:transform .15s}
+.tbtn:hover{transform:scale(1.05);background:linear-gradient(#8a2f1e,#4a160d)}
+.tbtn.off{opacity:.4;pointer-events:none}
+.seal{position:absolute;right:6vw;bottom:8vh;width:92px;height:92px;background:#a3221a;color:#fbe9d0;font-family:'BrushKR',serif;font-size:40px;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;border-radius:6px;box-shadow:0 0 0 3px #a3221a55,inset 0 0 10px #0005;transform:rotate(-6deg)}
+#lordForm{display:none;text-align:left;background:linear-gradient(#fbf3dcf2,#efdcaef2);color:#2b1d0e;text-shadow:none;padding:20px 26px;border:3px solid #b8913a;outline:4px solid #3a2410;min-width:min(760px,92vw)}
+#lordForm h2{font-family:'BrushKR',serif;font-size:40px;margin:0 0 8px;color:#5a1f14}
+#lordForm input{font:inherit;font-size:20px;padding:4px 8px;border:1px solid #b8913a;background:#fffaf0;width:260px}
+#lordForm .row{margin:10px 0}
+.lcand{display:flex;flex-wrap:wrap;gap:8px}
+.lcand .card.sel{outline:3px solid #c0392b;transform:translateY(-3px)}
+.sw{display:inline-block;width:34px;height:34px;border-radius:50%;margin-right:8px;cursor:pointer;border:3px solid #fff8}
+.sw.sel{border-color:#2b1d0e;transform:scale(1.15)}
 </style>
 </head>
 <body>
 <div id="wrap"><canvas id="cv"></canvas></div>
+<div id="title">
+  <canvas id="tcv"></canvas>
+  <div class="tmain">
+    <div id="tMenuBox">
+      <div class="tlogo">삼국지 군영</div>
+      <div class="tsub">미루던 일을 천하통일로</div>
+      <div class="tmenu">
+        <div class="tbtn" id="tContinue">이어하기</div>
+        <div class="tbtn" id="tNew">새 군주로 시작</div>
+        <div class="tbtn" id="tArt">그림 넣는 법</div>
+      </div>
+    </div>
+    <div id="lordForm">
+      <h2>군주 즉위</h2>
+      <div class="row">군주의 이름 <input id="lName" maxlength="12" value="주공"></div>
+      <div class="row">본진의 이름 <input id="lBase" maxlength="16" value="my-skills"></div>
+      <div class="row">세력의 빛깔 <span id="lColors"></span></div>
+      <div class="row">군주의 모습 <span class="muted">(초상화 그림을 넣으면 그 그림으로 보입니다)</span><div class="lcand" id="lCands"></div></div>
+      <div class="row" style="text-align:center"><span class="tbtn" id="lGo" style="display:inline-block">천하로 나아가다</span></div>
+    </div>
+  </div>
+  <div class="seal">軍營</div>
+</div>
 <div id="hud">
+  <div class="hb" id="lordBadge"><span class="lp" id="lordPic">主</span><span id="lordName">주공</span></div>
   <div class="hb" id="hTicket">모집령 -</div>
   <div class="hb" id="hGold">군자금 -</div>
   <div class="hb" id="hCount">장수 -</div>
   <div class="hb" id="hPity">보장 -</div>
-  <div class="hb btn" id="bWorld">🗺 천하 지도 (M)</div>
+  <div class="hb btn" id="bWorld">🗺 지도 (M)</div>
   <div class="hb btn" id="bPetition">📨 상소</div>
-  <div class="hb btn" id="bOwned">👥 보유 장수</div>
+  <div class="hb btn" id="bOwned">👥 장수</div>
   <div class="hb btn" id="bReward">🏆 논공행상</div>
   <div class="hb btn" id="bHelp">❓ 조작법</div>
-  <div class="hb btn" id="bTest" title="시제품 시험용">＋모집령(시험)</div>
+  <div class="hb btn" id="bTest" title="시제품 시험용: 모집령 +10">＋시험</div>
   <div class="hb btn" id="bSkills">📜 전법</div>
 </div>
 <div id="dialog"><div id="dportrait"></div><div id="dbody"><div id="dname"></div><div id="dtext"></div><div id="dopts"></div></div></div>
@@ -555,24 +618,25 @@ function sd(g) {
   if (!c) { c = sdCache[g.표시명] = { ok: false, img: new Image() }; c.img.onload = () => c.ok = true; c.img.src = '/data/sd/' + encodeURIComponent(g.표시명) + '.png'; }
   return c.ok ? c.img : null;
 }
-const FONT = "'Gungsuh','궁서','Batang',serif";
+const FONT = "'SongMyung','Gungsuh','궁서','Batang',serif";
 const GC = { S: '#d4a017', A: '#9b59b6', B: '#2e86c1', C: '#27ae60', D: '#7f8c8d' };
 function rr(x, y, w, h, r) { cx.beginPath(); cx.roundRect(x, y, w, h, r); }
 function drawGround(t) {
-  cx.fillStyle = '#e6d3a8'; cx.fillRect(0, 0, W, H);
-  cx.globalAlpha = 0.08; cx.fillStyle = '#6b4a1f';
-  for (let i = 0; i < 160; i++) { const x = (i * 97) % W, y = (i * 53) % H; cx.fillRect(x, y, 2, 2); }
-  cx.globalAlpha = 1;
-  // 길
-  cx.strokeStyle = '#cdb27e'; cx.lineWidth = 34; cx.lineCap = 'round';
-  cx.beginPath();
-  cx.moveTo(600, 340); cx.lineTo(600, 700); cx.moveTo(220, 170); cx.lineTo(600, 400); cx.lineTo(940, 170);
-  cx.moveTo(240, 580); cx.lineTo(600, 420); cx.lineTo(930, 580); cx.moveTo(150, 375); cx.lineTo(600, 410);
-  cx.stroke();
-  // 강
-  cx.fillStyle = '#7fa7c2'; cx.fillRect(1110, 0, 90, H);
-  cx.strokeStyle = '#bfd7e6'; cx.lineWidth = 2;
-  for (let y = 20; y < H; y += 40) { cx.beginPath(); const o = Math.sin(t / 600 + y) * 6; cx.moveTo(1125 + o, y); cx.quadraticCurveTo(1150 + o, y - 8, 1175 + o, y); cx.stroke(); }
+  cx.drawImage(bgCamp(), 0, 0);
+  if (!art('camp')) {
+    // 길: 흙길 두 겹(가장자리 짙게)
+    const road = () => { cx.beginPath(); cx.moveTo(600, 340); cx.lineTo(600, 700); cx.moveTo(220, 170); cx.lineTo(600, 400); cx.lineTo(940, 170);
+      cx.moveTo(240, 580); cx.lineTo(600, 420); cx.lineTo(930, 580); cx.moveTo(150, 375); cx.lineTo(600, 410); cx.stroke(); };
+    cx.lineCap = 'round'; cx.strokeStyle = 'rgba(120,90,50,.35)'; cx.lineWidth = 40; road();
+    cx.strokeStyle = 'rgba(214,190,140,.9)'; cx.lineWidth = 30; road();
+    // 강: 깊이에 따라 짙어지는 물빛 + 물결
+    const rv = cx.createLinearGradient(1100, 0, 1200, 0); rv.addColorStop(0, '#9dbbc9'); rv.addColorStop(0.5, '#5f8aa3'); rv.addColorStop(1, '#4a7590');
+    cx.fillStyle = rv; cx.beginPath(); cx.moveTo(1112, 0);
+    for (let y = 0; y <= H; y += 25) cx.lineTo(1108 + Math.sin(y / 70) * 8, y);
+    cx.lineTo(W, H); cx.lineTo(W, 0); cx.fill();
+    cx.strokeStyle = 'rgba(230,240,245,.55)'; cx.lineWidth = 1.5;
+    for (let y = 20; y < H; y += 34) { cx.beginPath(); const o = Math.sin(t / 600 + y) * 6; cx.moveTo(1128 + o, y); cx.quadraticCurveTo(1152 + o, y - 7, 1176 + o, y); cx.stroke(); }
+  }
   // 깃발
   for (const [x, y, c] of [[470, 180, '#c0392b'], [730, 180, '#c0392b'], [60, 60, '#3d7a3d'], [1080, 60, '#2c3e70'], [60, 470, '#a04020'], [1080, 470, '#2471a3']]) {
     cx.strokeStyle = '#5a3d1a'; cx.lineWidth = 3; cx.beginPath(); cx.moveTo(x, y); cx.lineTo(x, y - 46); cx.stroke();
@@ -580,20 +644,38 @@ function drawGround(t) {
   }
 }
 function drawZones() {
+  const painted = !!art('camp');
   for (const z of ZONES) {
-    cx.fillStyle = z.col + 'cc'; rr(z.x, z.y, z.w, z.h, 14); cx.fill();
-    cx.setLineDash([8, 6]); cx.strokeStyle = '#6b4a1f88'; cx.lineWidth = 2; cx.stroke(); cx.setLineDash([]);
-    cx.fillStyle = '#2b1d0e'; cx.font = `bold 22px ${FONT}`; cx.textAlign = 'left'; cx.fillText(z.name, z.x + 14, z.y + 30);
-    cx.font = `14px ${FONT}`; cx.fillStyle = '#5a3d1a'; cx.fillText(z.sub + ` · ${z.stat} 우대`, z.x + 14, z.y + 50);
+    if (!painted) {  // 먹이 번진 듯한 구역: 부드러운 바탕 + 붓 테두리 세 번
+      cx.save(); cx.shadowColor = z.col; cx.shadowBlur = 24; cx.fillStyle = z.col + '99'; rr(z.x, z.y, z.w, z.h, 22); cx.fill(); cx.restore();
+      cx.strokeStyle = 'rgba(70,45,20,.22)'; cx.lineWidth = 2.5;
+      for (let k = 0; k < 3; k++) { rr(z.x + k * 1.5 - 1, z.y - k + 1, z.w - k * 2, z.h + k, 22 + k * 2); cx.stroke(); }
+    }
+    // 이름 현판
+    cx.font = `bold 22px ${FONT}`; const tw = cx.measureText(z.name).width;
+    cx.fillStyle = 'rgba(58,18,11,.88)'; rr(z.x + 8, z.y + 8, tw + 22, 30, 4); cx.fill();
+    cx.strokeStyle = '#b8913a'; cx.lineWidth = 1.5; cx.stroke();
+    cx.fillStyle = '#f6e7c1'; cx.textAlign = 'left'; cx.fillText(z.name, z.x + 19, z.y + 31);
+    cx.font = `14px ${FONT}`; cx.fillStyle = painted ? '#fff' : '#4a2e14'; cx.fillText(z.sub + ` · ${z.stat} 우대`, z.x + 14, z.y + 56);
   }
 }
 function drawPlaces(t) {
   for (const p of PLACES) {
-    cx.fillStyle = '#5a3d1a'; rr(p.x - 26, p.y - 26, 52, 52, 6); cx.fill();
-    cx.fillStyle = '#f3e6c4'; rr(p.x - 21, p.y - 21, 42, 42, 4); cx.fill();
-    cx.fillStyle = '#7b241c'; cx.font = `bold 30px ${FONT}`; cx.textAlign = 'center'; cx.fillText(p.icon, p.x, p.y + 11);
+    const img = art((p.bld ? 'b_' + p.bld : 'p_' + p.id));
+    cx.fillStyle = 'rgba(0,0,0,.25)'; cx.beginPath(); cx.ellipse(p.x, p.y + 26, 30, 7, 0, 0, 7); cx.fill();
+    if (img) cx.drawImage(img, p.x - 40, p.y - 52, 80, 80);
+    else {  // 옻칠한 나무 현판 + 금테 + 붉은 글자
+      const g1 = cx.createLinearGradient(0, p.y - 27, 0, p.y + 27); g1.addColorStop(0, '#6b3a1a'); g1.addColorStop(1, '#3a1d0b');
+      cx.fillStyle = g1; rr(p.x - 27, p.y - 27, 54, 54, 6); cx.fill();
+      cx.strokeStyle = '#d4af5a'; cx.lineWidth = 2; rr(p.x - 23, p.y - 23, 46, 46, 4); cx.stroke();
+      cx.fillStyle = '#f6e7c1'; rr(p.x - 20, p.y - 20, 40, 40, 3); cx.fill();
+      cx.fillStyle = '#8a1f14'; cx.font = `bold 30px ${FONT}`; cx.textAlign = 'center'; cx.fillText(p.icon, p.x, p.y + 11);
+    }
     const b = p.bld && CAMP && CAMP.buildings && CAMP.buildings.find(x => x.id === p.bld);
-    cx.fillStyle = '#2b1d0e'; cx.font = `15px ${FONT}`; cx.fillText(p.name + (b ? ` Lv${b.level}` : ''), p.x, p.y + 46);
+    const label = p.name + (b ? ` Lv${b.level}` : '');
+    cx.font = `15px ${FONT}`; cx.textAlign = 'center'; const tw = cx.measureText(label).width;
+    cx.fillStyle = 'rgba(250,240,215,.85)'; rr(p.x - tw / 2 - 6, p.y + 33, tw + 12, 20, 3); cx.fill();
+    cx.fillStyle = '#2b1d0e'; cx.fillText(label, p.x, p.y + 48);
   }
 }
 function drawSeat(s, t) {
@@ -625,12 +707,27 @@ function drawSeat(s, t) {
   const icon = stIcon || (petition ? '📨' : '');
   if (icon && (ss.st !== '고전' || Math.floor(t / 400) % 2)) { cx.font = '20px sans-serif'; cx.fillText(icon, s.x, y - 28); }
 }
+const lordImg = { key: '', a: null };
+function lordPortrait() {  // 고른 장수의 초상화가 있으면 그 그림
+  const L = state.lord, g = L && L.ja && BY[L.ja];
+  if (!g) return null;
+  if (lordImg.key !== g.표시명) { lordImg.key = g.표시명; lordImg.a = { ok: false, img: new Image() }; const a = lordImg.a; a.img.onload = () => a.ok = true; a.img.src = '/data/portraits/' + encodeURIComponent(g.표시명) + '.png'; }
+  return lordImg.a.ok ? lordImg.a.img : null;
+}
 function drawPlayer(t) {
-  const { x, y } = player;
-  cx.fillStyle = '#0004'; cx.beginPath(); cx.ellipse(x, y + 18, 15, 5, 0, 0, 7); cx.fill();
-  cx.fillStyle = '#7b241c'; cx.beginPath(); cx.arc(x, y, 18, 0, 7); cx.fill();
-  cx.strokeStyle = '#f1c40f'; cx.lineWidth = 3; cx.stroke();
-  cx.fillStyle = '#f3e6c4'; cx.font = `bold 20px ${FONT}`; cx.textAlign = 'center'; cx.fillText('主', x, y + 7);
+  const { x, y } = player, L = state.lord || { name: '주공', color: '#b03a2e' }, col = L.color || '#b03a2e';
+  const wv = Math.sin(t / 220) * 3;
+  // 군주기(깃발): 세력 빛깔 + 이름 첫 글자
+  cx.strokeStyle = '#3a2410'; cx.lineWidth = 3; cx.beginPath(); cx.moveTo(x + 14, y + 6); cx.lineTo(x + 14, y - 56); cx.stroke();
+  cx.fillStyle = col; cx.beginPath(); cx.moveTo(x + 14, y - 56); cx.lineTo(x + 46, y - 50 + wv); cx.lineTo(x + 44, y - 30 + wv); cx.lineTo(x + 14, y - 34); cx.fill();
+  cx.fillStyle = '#fff4d6'; cx.font = `bold 15px ${FONT}`; cx.textAlign = 'center'; cx.fillText((L.name || '主').slice(0, 1), x + 29, y - 38 + wv / 2);
+  cx.fillStyle = '#0005'; cx.beginPath(); cx.ellipse(x, y + 20, 17, 5, 0, 0, 7); cx.fill();
+  cx.save(); cx.beginPath(); cx.arc(x, y, 20, 0, 7); cx.fillStyle = col; cx.fill(); cx.clip();
+  const img = lordPortrait();
+  if (img) cx.drawImage(img, x - 20, y - 22, 40, 52);
+  else { cx.fillStyle = '#fff4d6'; cx.font = `bold 20px ${FONT}`; cx.fillText((L.name || '主').slice(0, 1), x, y + 7); }
+  cx.restore();
+  cx.strokeStyle = '#e8c766'; cx.lineWidth = 3; cx.beginPath(); cx.arc(x, y, 20, 0, 7); cx.stroke();
 }
 function nearest() {
   let best = null, bd = 52;
@@ -649,6 +746,102 @@ function drawNight(t) {
     cx.fillStyle = gr; cx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
   }
   cx.globalCompositeOperation = 'source-over';
+}
+// ───────── 그림(있으면 쓰고, 없으면 먹그림으로 직접 그림) ─────────
+// 내 문서\my-skills-data\personal-samguk-camp\art\ 에 넣으면 자동으로 쓴다(references/art_prompts.md)
+const ART = {};
+function art(name) {
+  let a = ART[name];
+  if (!a) { a = ART[name] = { ok: false, img: new Image() }; a.img.onload = () => { a.ok = true; bgCache = {}; }; a.img.src = '/data/art/' + name + '.png'; }
+  return a.ok ? a.img : null;
+}
+['title', 'camp', 'world', 'b_armory', 'b_library', 'b_tower', 'b_drill', 'b_depot', 'p_inn', 'p_board', 'p_desk', 'p_granary'].forEach(art);
+function rnd(seed) { let s = seed % 2147483647 || 1; return () => (s = s * 16807 % 2147483647) / 2147483647; }
+// 먹으로 그린 산줄기 한 겹: 위는 짙고 아래로 갈수록 안개처럼 흐려짐
+function inkRidge(g, w, h, baseY, amp, rgb, alpha, seed, blur = 0) {
+  const r = rnd(seed), ph = r() * 10, N = 90;
+  g.save(); if (blur) g.filter = `blur(${blur}px)`;
+  const gr = g.createLinearGradient(0, baseY - amp, 0, baseY + amp * 1.6);
+  gr.addColorStop(0, `rgba(${rgb},${alpha})`); gr.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = gr; g.beginPath(); g.moveTo(0, h);
+  for (let i = 0; i <= N; i++) {
+    const x = i / N * w, k = i / N * 12;
+    const y = baseY - amp * (0.55 * Math.abs(Math.sin(k * 0.55 + ph)) + 0.3 * Math.abs(Math.sin(k * 1.7 + ph * 2)) + 0.15 * r());
+    g.lineTo(x, y);
+  }
+  g.lineTo(w, h); g.closePath(); g.fill(); g.restore();
+}
+function paper(g, w, h, seed, c1 = '#efe0b8', c2 = '#cdb27e') {
+  const gr = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.2, w / 2, h / 2, Math.max(w, h) * 0.75);
+  gr.addColorStop(0, c1); gr.addColorStop(1, c2); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  const r = rnd(seed); g.strokeStyle = '#6b4a1f'; g.lineWidth = 0.6;
+  for (let i = 0; i < w * h / 900; i++) { g.globalAlpha = 0.04 + r() * 0.05; const x = r() * w, y = r() * h, a = r() * 6.3, l = 3 + r() * 10; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke(); }
+  g.globalAlpha = 1;
+}
+function pines(g, x, y, n, seed, scale = 1) {
+  const r = rnd(seed);
+  for (let i = 0; i < n; i++) {
+    const px = x + (r() - 0.5) * 70 * scale, py = y + (r() - 0.5) * 40 * scale, s = (10 + r() * 10) * scale;
+    g.fillStyle = `rgba(${40 + r() * 20},${60 + r() * 25},${40},${0.55 + r() * 0.3})`;
+    for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(px, py - s * (1.3 - k * 0.35) - 4); g.lineTo(px - s * (0.5 + k * 0.18), py - s * (0.55 - k * 0.3)); g.lineTo(px + s * (0.5 + k * 0.18), py - s * (0.55 - k * 0.3)); g.fill(); }
+    g.fillStyle = 'rgba(60,40,20,.6)'; g.fillRect(px - 1, py - 4, 2, 6);
+  }
+}
+let bgCache = {};
+function bgCamp() {
+  if (bgCache.camp) return bgCache.camp;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  const a = art('camp');
+  if (a) g.drawImage(a, 0, 0, W, H);
+  else {
+    paper(g, W, H, 7, '#eadab0', '#c9ad78');
+    inkRidge(g, W, 120, 40, 30, '90,80,60', 0.25, 3, 2);
+    [[30, 330, 5], [440, 470, 4], [1040, 340, 4], [420, 720, 5], [760, 720, 4], [300, 300, 3], [880, 380, 3]].forEach(([x, y, n], i) => pines(g, x, y, n, 11 + i));
+    const v = g.createRadialGradient(W / 2, H / 2, H * 0.45, W / 2, H / 2, W * 0.7);
+    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(40,25,10,.35)'); g.fillStyle = v; g.fillRect(0, 0, W, H);
+  }
+  return bgCache.camp = c;
+}
+function bgWorld() {
+  if (bgCache.world) return bgCache.world;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  const a = art('world');
+  if (a) g.drawImage(a, 0, 0, W, H);
+  else {
+    paper(g, W, H, 21, '#e6d4a6', '#bfa06a');
+    for (let i = 0; i < 4; i++) inkRidge(g, W, H, 140 + i * 170, 26 + i * 4, i % 2 ? '70,80,70' : '60,55,45', 0.18, 31 + i, 1.5);
+    const r = rnd(5);
+    for (let i = 0; i < 26; i++) pines(g, r() * W, 80 + r() * (H - 100), 2 + Math.floor(r() * 3), 50 + i, 0.8);
+  }
+  return bgCache.world = c;
+}
+// 첫 화면: 새벽 하늘 · 붉은 해 · 먹 산줄기 · 흐르는 안개
+let titleOn = true, titleBg = null;
+function drawTitle(t) {
+  if (!titleOn) return;
+  const tc = $('tcv'), w = tc.clientWidth, h = tc.clientHeight;
+  if (art('title')) { if (!$('title').style.backgroundImage) { $('title').style.backgroundImage = "url('/data/art/title.png')"; tc.style.display = 'none'; } return; }
+  if (tc.width !== w || tc.height !== h || !titleBg) {
+    tc.width = w; tc.height = h; titleBg = document.createElement('canvas'); titleBg.width = w; titleBg.height = h;
+    const g = titleBg.getContext('2d'), sky = g.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, '#2b2a3a'); sky.addColorStop(0.45, '#b9876a'); sky.addColorStop(0.75, '#e9c99a'); sky.addColorStop(1, '#efe0b8');
+    g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    const sun = g.createRadialGradient(w * 0.68, h * 0.42, 0, w * 0.68, h * 0.42, h * 0.12);
+    sun.addColorStop(0, 'rgba(200,40,30,.95)'); sun.addColorStop(0.8, 'rgba(190,40,30,.85)'); sun.addColorStop(1, 'rgba(190,40,30,0)');
+    g.fillStyle = sun; g.fillRect(0, 0, w, h);
+    inkRidge(g, w, h, h * 0.62, h * 0.22, '80,85,100', 0.55, 1, 3);
+    inkRidge(g, w, h, h * 0.74, h * 0.2, '45,45,50', 0.75, 2, 1.5);
+    inkRidge(g, w, h, h * 0.9, h * 0.16, '20,18,16', 0.95, 4, 0);
+    pines(g, w * 0.12, h * 0.86, 6, 9, 2.2); pines(g, w * 0.88, h * 0.9, 5, 12, 2);
+  }
+  const g = tc.getContext('2d'); g.drawImage(titleBg, 0, 0);
+  for (let i = 0; i < 5; i++) {  // 안개
+    const y = h * (0.6 + i * 0.07), x = ((t / (60 + i * 25)) % (w * 1.6)) - w * 0.3;
+    const m = g.createRadialGradient(x, y, 0, x, y, w * 0.35); m.addColorStop(0, 'rgba(255,250,240,.22)'); m.addColorStop(1, 'rgba(255,250,240,0)');
+    g.fillStyle = m; g.fillRect(0, 0, w, h);
+  }
+  g.fillStyle = 'rgba(20,15,10,.8)';  // 기러기
+  for (let i = 0; i < 6; i++) { const bx = (w * 0.2 + t / 30 + i * 22) % (w + 100) - 50, by = h * 0.25 + Math.abs(i - 2.5) * 10 + Math.sin(t / 300 + i) * 3; g.font = '18px serif'; g.fillText('︶', bx, by); }
 }
 function drawFloats(dt) {
   for (let i = floats.length - 1; i >= 0; i--) {
@@ -880,7 +1073,7 @@ function talkBuilding(p) {
     text: `${b.desc}\n고친 횟수 ${b.commits}번 · 마지막으로 손본 날 ${b.last || '-'}\n최근: ${b.recent.slice(0, 2).join(' / ') || '-'}`,
     opts: [{ t: '증축 명령서 (손볼 것 찾기)', fn: () => { closeDlg(); copyCmd(`${b.path}/ 에서 손볼 만한 것 찾아서 TASKS 후보로 정리해 줘 (${b.name})`); } }, { t: '물러가라', fn: closeDlg }] });
 }
-function setView(v) { view = v; $('bWorld').textContent = v === 'world' ? '⛺ 본진 (M)' : '🗺 천하 지도 (M)'; if (v === 'world' && !CAMP) loadCamp(false); }
+function setView(v) { view = v; $('bWorld').textContent = v === 'world' ? '⛺ 본진 (M)' : '🗺 지도 (M)'; if (v === 'world' && !CAMP) loadCamp(false); }
 function drawCastle(c, t) {
   const x = c._x, y = c._y, s = ST[c.status] || ST.other, hov = hoverC === c;
   cx.save();
@@ -911,11 +1104,15 @@ function drawCastle(c, t) {
   }
 }
 function drawWorld(t) {
-  cx.fillStyle = '#d9c79c'; cx.fillRect(0, 0, W, H);
-  // 강 두 줄(장식)
-  cx.strokeStyle = '#8fb3c9'; cx.lineWidth = 10; cx.lineCap = 'round';
-  cx.beginPath(); cx.moveTo(0, 250); cx.bezierCurveTo(300, 180, 700, 330, 1200, 230); cx.stroke();
-  cx.beginPath(); cx.moveTo(0, 520); cx.bezierCurveTo(350, 600, 750, 460, 1200, 560); cx.stroke();
+  cx.drawImage(bgWorld(), 0, 0);
+  if (!art('world')) {  // 황하·장강 느낌의 두 물줄기(굵기가 바뀌는 붓선)
+    for (const [y0, c1, c2, c3] of [[250, 180, 330, 230], [520, 600, 460, 560]]) {
+      for (const [lw, col] of [[16, 'rgba(95,138,163,.35)'], [9, 'rgba(95,138,163,.85)'], [3, 'rgba(220,235,240,.6)']]) {
+        cx.strokeStyle = col; cx.lineWidth = lw; cx.lineCap = 'round';
+        cx.beginPath(); cx.moveTo(0, y0); cx.bezierCurveTo(300, c1, 700, c2, 1200, c3); cx.stroke();
+      }
+    }
+  }
   cx.textAlign = 'left';
   if (!CAMP || !CAMP.regions) {
     cx.fillStyle = '#2b1d0e'; cx.font = `24px ${FONT}`; cx.textAlign = 'center';
@@ -923,7 +1120,7 @@ function drawWorld(t) {
     return;
   }
   for (const r of CAMP.regions) {
-    cx.fillStyle = r.col + 'dd'; rr(r.x, r.y, r.w, r.h, 16); cx.fill();
+    cx.save(); cx.shadowColor = r.col; cx.shadowBlur = 20; cx.fillStyle = r.col + (art('world') ? '55' : '99'); rr(r.x, r.y, r.w, r.h, 16); cx.fill(); cx.restore();
     cx.strokeStyle = '#6b4a1f66'; cx.lineWidth = 2; cx.setLineDash([10, 6]); cx.stroke(); cx.setLineDash([]);
     cx.fillStyle = '#2b1d0e'; cx.font = `bold 20px ${FONT}`; cx.textAlign = 'left'; cx.fillText(r.name, r.x + 12, r.y + 26);
     cx.font = `13px ${FONT}`; cx.fillStyle = '#5a3d1a';
@@ -994,8 +1191,9 @@ setInterval(() => { if (!document.hidden) loadCamp(false); }, 120000);
 // ───────── 입력 ─────────
 addEventListener('keydown', e => {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) e.preventDefault();
   if ($('panel').classList.contains('on')) { if (k === 'Escape') closePanel(); return; }
+  if (titleOn) return;  // 첫 화면에서는 글자 입력을 막지 않는다
+  if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) e.preventDefault();
   if (dlg) { dlgKey(k); return; }
   if (k === 'm') return setView(view === 'world' ? 'camp' : 'world');
   if (view === 'world') { if (k === 'r') loadCamp(true); return; }
@@ -1019,13 +1217,19 @@ cv.addEventListener('click', e => {
   if (best) { player.x = best.x; player.y = best.y + 40; interact(best); }
 });
 function hud() {
+  const L = state.lord;
+  $('lordName').textContent = L ? `${L.name} · ${L.base}` : '주공';
+  const lp = $('lordPic'); lp.style.background = (L && L.color) || '#b03a2e';
+  const lg = L && L.ja && BY[L.ja];
+  lp.innerHTML = `<span>${esc(((L && L.name) || '主').slice(0, 1))}</span>` + (lg ? `<img style="position:absolute;inset:0" src="/data/portraits/${encodeURIComponent(lg.표시명)}.png" onerror="this.remove()" alt="">` : '');
+  lp.style.position = 'relative';
   $('hTicket').textContent = `🎫 모집령 ${state.tickets}`;
   const pend = state.petitions.length + (CAMP && CAMP.missions ? CAMP.missions.length : 0);
   $('bPetition').textContent = `📨 상소 ${pend}`;
   $('bPetition').style.background = pend ? 'rgba(123,36,28,.92)' : '';
   $('hGold').textContent = `💰 군자금 ${state.gold.toLocaleString()}`;
-  $('hCount').textContent = `👥 장수 ${Object.keys(state.owned).length} / ${ROSTER.length || 994}`;
-  $('hPity').textContent = `보장까지 A ${Math.max(1, 3 - state.sinceA)} · S ${Math.max(1, 27 - state.sinceS)}`;
+  $('hCount').textContent = `👥 ${Object.keys(state.owned).length}/${ROSTER.length || 994}`;
+  $('hPity').textContent = `보장 A${Math.max(1, 3 - state.sinceA)}·S${Math.max(1, 27 - state.sinceS)}`;
 }
 $('bOwned').onclick = () => { closeDlg(); showOwned(); };
 $('bReward').onclick = () => { closeDlg(); showReward(); };
@@ -1038,17 +1242,65 @@ $('bWorld').onclick = () => { closeDlg(); closePanel(); setView(view === 'world'
 $('bSkills').onclick = showSkills;
 function resetAll() { if (confirm('보유 장수와 진행을 모두 지우고 처음부터 시작할까요?')) { localStorage.removeItem(SAVE_KEY); location.reload(); } }
 
+// ───────── 첫 화면 · 군주 즉위 ─────────
+const LORD_CANDS = ['조조', '유비', '손권', '손책', '원소', '동탁', '유표', '마등', '공손찬', '여포'];
+const LORD_COLORS = ['#b03a2e', '#2e5fa3', '#2e7d4f', '#7d3c98', '#b8860b', '#3a3a3a'];
+let lordPick = { ja: '', color: LORD_COLORS[0] };
+function titleLoop(t) { if (titleOn) { drawTitle(t); requestAnimationFrame(titleLoop); } }
+function showTitle() {
+  titleOn = true; $('title').style.display = 'flex'; $('tMenuBox').style.display = ''; $('lordForm').style.display = 'none';
+  $('tContinue').classList.toggle('off', !(state.lord || state.tut || Object.keys(state.owned).length));
+  requestAnimationFrame(titleLoop);
+}
+function hideTitle() { titleOn = false; $('title').style.display = 'none'; }
+function showLordForm() {
+  $('tMenuBox').style.display = 'none'; $('lordForm').style.display = 'block';
+  const L = state.lord || {};
+  $('lName').value = L.name || '주공'; $('lBase').value = L.base || 'my-skills';
+  lordPick = { ja: L.ja || '', color: L.color || LORD_COLORS[0] };
+  $('lColors').innerHTML = LORD_COLORS.map(c => `<span class="sw ${c === lordPick.color ? 'sel' : ''}" data-c="${c}" style="background:${c}"></span>`).join('');
+  for (const el of $('lColors').children) el.onclick = () => { lordPick.color = el.dataset.c; showLordForm2(); };
+  showLordForm2();
+}
+function showLordForm2() {
+  for (const el of $('lColors').children) el.classList.toggle('sel', el.dataset.c === lordPick.color);
+  const cands = LORD_CANDS.map(n => ROSTER.find(g => g.표시명 === n)).filter(Boolean);
+  $('lCands').innerHTML = `<div class="card ${lordPick.ja ? '' : 'sel'}" data-ja=""><div class="pt sm" style="--g:${lordPick.color}"><span>${esc(($('lName').value || '主').slice(0, 1))}</span></div><div class="cn">나만의 모습</div></div>` +
+    cands.map(g => `<div class="card g-${g.등급} ${lordPick.ja === g.name_ja ? 'sel' : ''}" data-ja="${esc(g.name_ja)}">${portrait(g, true)}<div class="cn">${esc(g.표시명)}</div></div>`).join('');
+  for (const el of $('lCands').querySelectorAll('.card')) el.onclick = () => { lordPick.ja = el.dataset.ja; showLordForm2(); };
+}
+$('lName').oninput = () => showLordForm2();
+$('tContinue').onclick = () => { if (state.lord) enterGame(); else showLordForm(); };
+$('tNew').onclick = () => {
+  if (Object.keys(state.owned).length && !confirm('지금까지의 장수와 진행을 지우고 새 군주로 시작할까요?')) return;
+  localStorage.removeItem(SAVE_KEY); load(); showLordForm();
+};
+$('tArt').onclick = () => openPanel('그림 넣는 법',
+  `<p>그림은 AI(ChatGPT·Gemini 등)로 직접 만들어 아래 폴더에 이름을 맞춰 넣으면 다음에 열 때부터 쓰입니다. 프롬프트는 저장소의 <code>skills/personal-samguk-camp/references/art_prompts.md</code> 에 있습니다.</p>
+   <ul class="list"><li><code>내 문서\\my-skills-data\\personal-samguk-camp\\art\\</code> — title.png(첫 화면), camp.png(군영 땅), world.png(천하 지도), b_armory·b_library·b_tower·b_drill·b_depot.png(건물), p_inn·p_board·p_desk·p_granary.png(장소)</li>
+   <li><code>…\\portraits\\관우.png</code> — 장수 초상화(군주 모습에도 쓰임), <code>…\\sd\\관우.png</code> — 지도용 꼬마 그림</li></ul>
+   <p class="muted">그림이 없으면 지금처럼 먹그림으로 그립니다. 다른 게임의 그림을 가져오지 말고 직접 만든 그림을 쓰십시오.</p>`);
+$('lGo').onclick = () => {
+  state.lord = { name: ($('lName').value || '주공').trim().slice(0, 12), base: ($('lBase').value || 'my-skills').trim().slice(0, 16), color: lordPick.color, ja: lordPick.ja };
+  save(); enterGame();
+};
+function enterGame() {
+  hideTitle(); hud();
+  if (!state.tut) {
+    state.tut = true; save();
+    const n = state.lord ? state.lord.name : '주공';
+    say({ name: '전령', icon: '令', text: `${n} 주공, ${state.lord ? state.lord.base : ''} 본진에 오신 것을 환영하옵니다!\n방향키로 움직이시고 Space로 말을 거시옵소서. M을 누르시면 천하 지도이옵니다.\n먼저 왼쪽 객잔(酒)에서 인재를 모집하소서. 모집령 30장이 있사옵니다.\n상소함(疏)과 천하 지도의 ❗는 주공의 판단을 기다리는 일이옵니다.`, opts: [{ t: '알겠다', fn: closeDlg }] });
+  }
+}
+
 // ───────── 시작 ─────────
 (async () => {
   load();
   try { await loadRoster(); }
-  catch (e) { say({ name: '오류', text: '장수 명부(generals.json)를 읽지 못했습니다.\n"실행.bat"으로 열었는지, 명부를 만들었는지(scripts\\build_roster.py) 확인해 주세요.' }); return; }
+  catch (e) { hideTitle(); say({ name: '오류', text: '장수 명부(generals.json)를 읽지 못했습니다.\n"실행.bat"으로 열었는지, 명부를 만들었는지(scripts\\build_roster.py) 확인해 주세요.' }); return; }
   hud(); tick(); loadCamp(false);
   requestAnimationFrame(frame);
-  if (!state.tut) {
-    state.tut = true; save();
-    say({ name: '전령', icon: '令', text: '주공, 군영에 오신 것을 환영하옵니다!\n방향키로 움직이시고 Space로 말을 거시옵소서.\n먼저 왼쪽 객잔(酒)에서 인재를 모집하소서. 모집령 30장이 있사옵니다.\n막사의 상소함(疏)에 주공이 처리할 일이 쌓이면, 처리할 때마다 모집령이 내려오옵니다.', opts: [{ t: '알겠다', fn: closeDlg }] });
-  }
+  showTitle();
 })();
 </script>
 </body>

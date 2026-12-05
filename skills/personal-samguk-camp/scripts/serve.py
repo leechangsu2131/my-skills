@@ -101,6 +101,10 @@ def main():
     no_browser = "--no-browser" in sys.argv
     if not (DATA / "generals.json").is_file():
         print("장수 명부가 없습니다. 먼저 실행하세요: python scripts\\build_roster.py", flush=True)
+    import get_assets
+    if get_assets.missing():  # 글꼴이 없으면 뒤에서 받는다(못 받아도 기본 글꼴로 뜸)
+        print("글꼴을 내려받는 중… (처음 한 번, 약 5MB)", flush=True)
+        threading.Thread(target=get_assets.fetch, kwargs={"quiet": True}, daemon=True).start()
     server = None
     for port in PORTS:
         try:

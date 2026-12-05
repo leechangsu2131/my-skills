@@ -4,7 +4,7 @@ description: 귀찮은 작업자 관리와 내 할 일을 관리형 게임처럼
 metadata:
   category: 개인·생활
   status: 개발
-  version: v0.3.0
+  version: v0.4.0
   summary: 작업자 관리와 내 할 일을 삼국지 관리형 게임처럼 — 장수 뽑기·군영, 저장소 할 일을 성으로 보여 주는 천하 지도와 쉬운 말 미션(읽기만).
 ---
 
@@ -21,7 +21,8 @@ metadata:
 - 장수 명부(처음 한 번): `pip install --no-deps hanja` 후 `python scripts\build_roster.py`
   - wikiwiki.jp 의 삼국지14 사실 무장 표를 내려받아 `내 문서\my-skills-data\personal-samguk-camp\generals.json`·`.csv` 를 만든다
   - 남이 정리한 표에서 온 자료라 **저장소에 올리지 않는다**
-- 그림(선택): 같은 데이터 폴더의 `portraits\표시명.png`(초상화), `sd\표시명.png`(지도용 꼬마 그림, 배경 투명). 없으면 한자 한 글자 카드로 보인다
+- 글꼴(자동): 처음 실행 때 송명체·나눔손글씨 붓(OFL)을 데이터 폴더 `fonts\` 로 받는다(`scripts\get_assets.py`). 못 받으면 궁서로 보인다
+- 그림(선택): 같은 데이터 폴더의 `art\`(title·camp·world·건물·장소), `portraits\표시명.png`(초상화, 군주 모습에도 쓰임), `sd\표시명.png`(지도용 꼬마 그림). 프롬프트: [references/art_prompts.md](references/art_prompts.md). 없으면 먹그림으로 그린다
 
 ## 사용법
 ```powershell

@@ -174,3 +174,21 @@ def test_spent_schedule_action_takes_hhmm_or_blank(server):
     assert server.actions.get_nowait() == {"action": "spent_schedule", "key": "", "hwnd": 0, "time": "14:00"}
     assert post({"action": "spent_schedule", "hwnd": 0, "time": ""}) == 200
     assert server.actions.get_nowait()["time"] == ""
+
+
+def test_todo_actions_validated(server):
+    """ISSUE-069: 할 일 — 글은 다듬고, id 는 12자리, 상태·맡기기 방식은 정해진 것만, 맡기기는 창 번호 필요."""
+    post = lambda body: _request(server, "POST", f"/api/action?t={server.token}", body=json.dumps(body),  # noqa: E731
+                                 headers={"Content-Type": "application/json"})[0]
+    assert post({"action": "todo_add", "hwnd": 0, "text": "   "}) == 400
+    assert post({"action": "todo_add", "hwnd": 0, "text": " 12월  매매일지 ", "group": "투자"}) == 200
+    assert server.actions.get_nowait() == {"action": "todo_add", "key": "", "hwnd": 0, "text": "12월 매매일지", "group": "투자"}
+    tid = "0123456789ab"
+    assert post({"action": "todo_set", "hwnd": 0, "id": "../x", "state": "done"}) == 400
+    assert post({"action": "todo_set", "hwnd": 0, "id": tid, "state": "boom"}) == 400
+    assert post({"action": "todo_set", "hwnd": 0, "id": tid, "state": "done"}) == 200
+    assert server.actions.get_nowait()["state"] == "done"
+    assert post({"action": "todo_assign", "hwnd": 0, "id": tid}) == 400
+    assert post({"action": "todo_assign", "hwnd": 5, "id": tid, "mode": "evil"}) == 400
+    assert post({"action": "todo_assign", "hwnd": 5, "id": tid, "mode": "here"}) == 200
+    assert server.actions.get_nowait() == {"action": "todo_assign", "key": "", "hwnd": 5, "id": tid, "mode": "here"}

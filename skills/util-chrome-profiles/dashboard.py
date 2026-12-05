@@ -25,7 +25,10 @@ from urllib.parse import parse_qs, urlparse
 
 ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto", "resume_all", "reply", "run_cmd",
            "watch", "unwatch", "bookmark", "open_chat", "refresh_chats",   # 우클릭 메뉴(ISSUE-067)
-           "spent_schedule")   # 소진 풀린 것 시각 예약(ISSUE-068)
+           "spent_schedule",   # 소진 풀린 것 시각 예약(ISSUE-068)
+           "todo_add", "todo_set", "todo_assign")   # 할 일 목록(ISSUE-069)
+TODO_ID = re.compile(r"^[0-9a-f]{12}$")
+MAX_TODO = 300
 CHAT_URL = re.compile(r"^https://claude\.ai/chat/[0-9a-f-]{36}$")   # 카드 대화 목록의 대화 주소만 받는다(ISSUE-049)
 MAX_BODY = 16384
 MAX_TITLE = 120
@@ -189,6 +192,19 @@ def _make_handler(server: DashboardServer):
                 if hhmm and not (re.fullmatch(r"\d\d:\d\d", hhmm) and hhmm[:2] < "24" and hhmm[3:] < "60"):
                     return self._send(400, b'{"ok":false}', "application/json")
                 req["time"] = hhmm
+            if data["action"] == "todo_add":   # 할 일 목록(ISSUE-069)
+                text = " ".join(str(data.get("text") or "").split())[:MAX_TODO]
+                if not text:
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req.update(text=text, group=" ".join(str(data.get("group") or "").split())[:MAX_TITLE])
+            if data["action"] in ("todo_set", "todo_assign"):
+                tid = str(data.get("id") or "")
+                state = str(data.get("state") or "")
+                mode = str(data.get("mode") or "new")
+                if (not TODO_ID.match(tid) or data["action"] == "todo_set" and state not in ("todo", "doing", "done", "del")
+                        or data["action"] == "todo_assign" and (not hwnd or mode not in ("new", "here"))):
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req.update(id=tid, **({"state": state} if data["action"] == "todo_set" else {"mode": mode}))
             if data["action"] == "reply":   # 카드에서 답 보내기 — 쓸 때 보던 대화 주소와 함께(다른 대화면 매니저가 안 보냄)
                 text = str(data.get("text") or "").strip()[:MAX_REPLY]
                 url = str(data.get("url") or "")
@@ -268,12 +284,29 @@ min-width:220px;max-width:420px;max-height:70vh;overflow:auto;box-shadow:0 6px 1
 .cm .seen{color:var(--dim);font-size:11px;margin-left:8px}
 #watches{background:#17222b;border:1px solid #2f5068;border-radius:8px;padding:8px 14px;margin-bottom:16px}
 #watches h2{font-size:15px;margin:0 0 4px;color:var(--run)}#watches .row{font-size:12px;margin:3px 0}#watches .row button{margin-left:6px}
+#board{background:#182029;border:1px solid #33465c;border-radius:8px;padding:8px 14px;margin-bottom:16px}
+#board h2{font-size:15px;margin:4px 0 6px;color:var(--run)}#board h2 small{color:var(--dim);font-weight:400;font-size:12px}
+#boardtbl{border-collapse:collapse;width:100%;font-size:12.5px}
+#boardtbl th{text-align:left;color:var(--dim);font-weight:600;border-bottom:1px solid var(--line);padding:3px 6px}
+#boardtbl td{border-bottom:1px solid #262e3b;padding:3px 6px;vertical-align:top}
+#boardtbl td.who{white-space:nowrap;cursor:pointer}#boardtbl td.guess,#boardtbl .guess{color:var(--dim);font-style:italic}
+#boardtbl td.blk{color:var(--bad)}#boardtbl td.at{color:var(--dim);white-space:nowrap}
+#todos .t{font-size:13px;margin:3px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#todos .t.done span.x{text-decoration:line-through;color:var(--dim)}#todos .t .g{color:var(--dim);font-size:11px}
+#todos .t .who{color:var(--run)}#todos select{max-width:260px}
+.todoadd{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.todoadd input{flex:1;min-width:220px}
 .watchline{font-size:12px;margin-top:3px;color:var(--run);word-break:break-all}
 .render{background:#2a1a1a;border:1px solid #6b2f2f;color:#ffb4b4;border-radius:6px;padding:6px 10px;margin-bottom:12px;font-size:13px}
 </style></head><body>
 <header><h1>현황판</h1><span class="dim" id="updated"></span><span id="err"></span>
 <span class="dim" style="margin-left:auto">F11 = 전체 화면 · 이 PC 안에서만 열림</span></header>
-<main><div id="render" class="render" hidden></div><section id="todo"><h2>내가 할 일</h2><ul id="todolist"></ul><div id="log" class="hint"></div></section><section id="watches" hidden></section><section class="kinds" id="kinds"></section><section class="groups" id="groups"></section></main>
+<main><div id="render" class="render" hidden></div><section id="todo"><h2>내가 할 일</h2><ul id="todolist"></ul><div id="log" class="hint"></div></section><section id="board"><h2>🗂 작업판 <small>— 작업자가 답 끝에 붙인 [상태] 줄(없으면 대화 제목·마지막 답 첫 문장, 흐린 글씨)</small></h2>
+<table id="boardtbl"></table>
+<h2>📋 할 일 <small>— 적어 두고 골라서 맡기기. 맡긴 일은 글 끝에 상태 줄 부탁이 붙고, 그 작업자 '끝낸 것'에 보이면 저절로 ✔</small></h2>
+<div id="todos"></div>
+<div class="todoadd"><select id="todogroup"></select><input id="todotext" placeholder="할 일 적기 (Enter 더하기)" maxlength="300">
+<button id="todoaddbtn">더하기</button><button id="hintcopy" title="프로젝트 지침에 붙여 넣을 문장">상태 줄 지침 복사</button></div>
+</section><section id="watches" hidden></section><section class="kinds" id="kinds"></section><section class="groups" id="groups"></section></main>
 <script>
 const token = new URLSearchParams(location.search).get("t") || "";
 const expanded = new Set();   // 펼친 카드(창 번호)
@@ -441,6 +474,90 @@ function cardMenu(c) {
   if (c.open) items.push({sep: true}, {label: "↻ 대화 목록 다시 읽기", tip: "이 계정 창의 사이드바·프로젝트 목록을 다시 읽어 메뉴에 더합니다", action: () => act("refresh_chats", c.key, c.hwnd)});
   return items;
 }
+const KIND_ICON = {stopped: "⏸", ask: "❓", done: "✅", run: "▶", idle: "·", unread: "👁"};
+let boardHint = "";
+function board(s) {   // 작업판(ISSUE-069): 작업자마다 한 줄
+  boardHint = s.status_hint || "";
+  const tbl = document.getElementById("boardtbl"); tbl.replaceChildren();
+  const head = el("tr"); for (const h of ["작업자", "", "하는 일", "끝낸 것", "다음", "막힘", "언제", ""]) head.append(el("th", "", h));
+  tbl.append(head);
+  const cards = (s.groups || []).flatMap(g => (g.cards || []).map(c => ({...c, group: g.name})))
+    .filter(c => c.open || c.closed || (c.work && c.work.own));
+  if (!cards.length) { const r = el("tr"); const d = el("td", "guess", "열린 작업자가 없습니다"); d.colSpan = 8; r.append(d); tbl.append(r); return; }
+  for (const c of cards) {
+    const w = c.work || {}; const r = el("tr");
+    const who = el("td", "who", c.name + (c.worker ? " " + c.worker : "")); who.title = c.group + " — 누르면 창 앞으로";
+    if (c.open && c.hwnd) who.onclick = () => act("focus", c.key, c.hwnd);
+    r.append(who); const k = el("td", "", KIND_ICON[c.kind] || ""); k.title = c.kind_note || ""; r.append(k);
+    r.append(el("td", w.own ? "" : "guess", w.doing || "—"));
+    r.append(el("td", w.own ? "" : "guess", w.own ? (w.done || "") : (w.guess || "")));
+    r.append(el("td", "", w.next || "")); r.append(el("td", "blk", w.blocked || ""));
+    r.append(el("td", "at", w.at || "")); const b = el("td");
+    if (c.can_reply && c.chat_url && s.ask_status) {
+      const x = el("button", "", w.own ? "↻" : "상태 묻기"); x.title = "이 대화에 '[상태] 줄로 알려 달라'를 보냄(앞으로도 붙이게)";
+      x.onclick = () => act("reply", c.key, c.hwnd, "", {text: s.ask_status, url: c.chat_url}); b.append(x);
+    }
+    r.append(b); tbl.append(r);
+  }
+}
+let todoSig = "";
+function todos(s) {   // 할 일 목록(ISSUE-069) — 바뀌었을 때만, 고르는 중이면 다시 안 그림
+  const box = document.getElementById("todos");
+  const gsel = document.getElementById("todogroup"); const names = ["", ...(s.group_names || [])];
+  if (gsel.dataset.sig !== names.join("|")) {
+    const keep = gsel.value; gsel.replaceChildren();
+    for (const n of names) { const o = el("option", "", n || "(그룹 없음)"); o.value = n; gsel.append(o); }
+    gsel.value = names.includes(keep) ? keep : ""; gsel.dataset.sig = names.join("|");
+  }
+  const sig = JSON.stringify([s.todos, s.todo_cands]);
+  if (sig === todoSig || box.contains(document.activeElement)) return;
+  todoSig = sig; box.replaceChildren();
+  const rows = s.todos || [];
+  if (!rows.length) { box.append(el("div", "guess", "할 일이 없습니다 — 아래에 적어 두세요")); return; }
+  for (const t of rows) {
+    const row = el("div", "t " + t.state);
+    row.append(el("span", "", {todo: "☐", doing: "▶", done: "✔"}[t.state]));
+    row.append(el("span", "x", t.text));
+    if (t.group) row.append(el("span", "g", t.group));
+    if (t.who) row.append(el("span", "who", "— " + t.who));
+    if (t.when) row.append(el("span", "g", t.when));
+    if (t.state === "todo") {
+      const cands = (s.todo_cands || {})[t.group] || [];
+      if (cands.length) {
+        const sel = el("select");
+        for (const c of cands) { const o = el("option", "", c.name + (c.why ? " · " + c.why : "")); o.value = c.hwnd; o.dataset.url = c.url; sel.append(o); }
+        const go = el("button", "go", "새 대화로 맡기기");
+        go.onclick = () => act("todo_assign", "", +sel.value, "", {id: t.id, mode: "new"});
+        const here = el("button", "", "지금 대화에");
+        here.onclick = () => act("todo_assign", "", +sel.value, "", {id: t.id, mode: "here"});
+        row.append(sel, go, here);
+      } else row.append(el("span", "g", "맡길 빈 창 없음"));
+      const me = el("button", "", "✔"); me.title = "끝(직접 함)"; me.onclick = () => act("todo_set", "", 0, "", {id: t.id, state: "done"}); row.append(me);
+    } else if (t.state === "doing") {
+      const ok = el("button", "go", "✔ 끝"); ok.onclick = () => act("todo_set", "", 0, "", {id: t.id, state: "done"});
+      const back = el("button", "", "↩ 안 맡음"); back.onclick = () => act("todo_set", "", 0, "", {id: t.id, state: "todo"});
+      row.append(ok, back);
+    } else {
+      const back = el("button", "", "↩ 다시"); back.onclick = () => act("todo_set", "", 0, "", {id: t.id, state: "todo"}); row.append(back);
+    }
+    const del = el("button", "", "✕"); del.title = "지우기";
+    del.onclick = () => { if (confirm("이 할 일을 지울까요?\n" + t.text)) act("todo_set", "", 0, "", {id: t.id, state: "del"}); };
+    row.append(del); box.append(row);
+  }
+}
+function todoAdd() {
+  const t = document.getElementById("todotext"); const text = t.value.trim(); if (!text) return;
+  act("todo_add", "", 0, "", {text, group: document.getElementById("todogroup").value}); t.value = ""; todoSig = "";
+}
+document.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("todoaddbtn").onclick = todoAdd;
+  document.getElementById("todotext").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) todoAdd(); });
+  document.getElementById("hintcopy").onclick = async () => {
+    try { await navigator.clipboard.writeText(boardHint); document.getElementById("hintcopy").textContent = "복사됨 ✓"; }
+    catch (e) { prompt("아래 글을 복사해 프로젝트 지침에 붙여 넣으세요", boardHint); }
+    setTimeout(() => { document.getElementById("hintcopy").textContent = "상태 줄 지침 복사"; }, 2000);
+  };
+});
 function watches(s) {
   const box = document.getElementById("watches"); const list = s.watches || [];
   box.hidden = !list.length; box.replaceChildren();
@@ -621,6 +738,8 @@ function renderInner(s) {
     if (t.assign) li.append(assignBtn(t.assign.group, t.assign.item));
     ul.append(li);
   }
+  board(s);
+  todos(s);
   watches(s);
   kinds(s);
   const g = document.getElementById("groups"); g.replaceChildren();

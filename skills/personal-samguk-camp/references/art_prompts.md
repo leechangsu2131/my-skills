@@ -34,6 +34,18 @@ flowing west to east (one in the upper third, one in the lower third), forests a
 faded borders, no labels, no city names, + 공통 화풍
 ```
 
+## 구역 배경 (가로 1536×1024 = 3:2, 사람 없이)
+구역(초당·계략실·막사·연무장·나루) 틀 안에 꽉 차게 들어간다. 장수 입간판이 위에 서므로 가운데가 너무 복잡하지 않게.
+공통: `background scene, no people, wide 3:2, viewed from slightly above, + 공통 화풍`
+
+| 파일 | 구역 | 프롬프트 앞부분 |
+|---|---|---|
+| `z_obs.png` | 초당·서고(옵시디언) | a quiet bamboo grove with a scholar's thatched study hut, scroll shelves, ink stones and a small stream |
+| `z_inv.png` | 계략실(투자) | an open strategy pavilion with a large map table, an abacus, stacks of ledgers and coins, warm lantern light |
+| `z_hq.png` | 중앙 막사(미분류·군주) | the lord's grand command tent with red banners, a raised seat and halberds on racks |
+| `z_git.png` | 연무장(깃허브) | a military training ground with weapon racks, straw dummies, a sparring circle and dust in the air |
+| `z_web.png` | 나루·수채(홈페이지) | a riverside dock with small wooden warships, sails, ropes and flags over misty water |
+
 ## 건물·장소 (정사각 512×512, **배경 투명** PNG, 같은 시점·같은 크기로)
 공통: `isometric 3/4 view game building icon, single structure centered, transparent background, + 공통 화풍`
 

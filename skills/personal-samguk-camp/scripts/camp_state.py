@@ -192,6 +192,120 @@ def missions_for(c: dict, b: dict) -> list[dict]:
     return out
 
 
+# ───────── 전법(스킬)·건물(공용 기반)·작업자 ─────────
+BUILDINGS = [  # id, 이름, 글자, 경로, 설명
+    ("armory", "병기창", "兵", "tools", "작업 도구(tools/) — 일 나누기·현황표·카탈로그"),
+    ("library", "서고", "書", "docs", "문서(docs/) — 할 일 목록·작업자 안내·일지"),
+    ("tower", "망루", "望", ".github", "자동 검사(.github/) — 올리면 시험이 도는 곳"),
+    ("depot", "병참", "倉", "skills/_shared", "공통 부품(_shared/) — 비밀값·데이터 폴더 로더"),
+    ("drill", "수련장", "練", "tests", "저장소 공용 시험(tests/)"),
+]
+CATEGORY_ICON = {"학교 행정": "🏛", "학생 기록·평가": "📝", "수업·교사 도구": "📚", "홈페이지": "🌐", "개인·생활": "🏠", "공통 유틸": "🔧"}
+
+
+def path_key(f: str) -> str:
+    parts = f.split("/")
+    if parts[0] == "skills" and len(parts) > 2:
+        return "skills/" + parts[1]
+    return parts[0]
+
+
+def history() -> dict[str, dict]:
+    """원격 main 의 모든 커밋에서 경로(스킬 폴더·tools·docs …)별 커밋 수·마지막 날짜·최근 제목."""
+    out: dict[str, dict] = {}
+    text = git("log", "origin/main", "--format=\x01%cI\x02%s", "--name-only", timeout=120)
+    for chunk in text.split("\x01")[1:]:
+        head, _, files = chunk.partition("\n")
+        when, _, subject = head.partition("\x02")
+        for key in {path_key(f.strip()) for f in files.splitlines() if f.strip()}:
+            h = out.setdefault(key, {"commits": 0, "last": when[:10], "recent": []})
+            h["commits"] += 1
+            if len(h["recent"]) < 3:
+                h["recent"].append(subject[:80])
+    return out
+
+
+def count_issues(path: Path) -> dict[str, int]:
+    n = {"open": 0, "backlog": 0, "resolved": 0}
+    if not path.is_file():
+        return n
+    sec = None
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("## "):
+            sec = "open" if "🔵" in line else "backlog" if "📌" in line else "resolved" if "🟢" in line else None
+        elif line.startswith("### ") and sec:
+            n[sec] += 1
+    return n
+
+
+def count_tests(folder: Path) -> int:
+    k = 0
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if d not in ("node_modules", ".venv", "venv", "__pycache__", ".git")]
+        k += sum(1 for f in files if (f.startswith("test_") and f.endswith(".py")) or f.endswith(("_test.py", ".test.js", ".test.ts")))
+    return k
+
+
+def front(skill_md: Path) -> dict[str, str]:
+    out = {}
+    if skill_md.is_file():
+        text = skill_md.read_text(encoding="utf-8", errors="replace")[:3000]
+        for k in ("category", "status", "summary"):
+            m = re.search(rf"^\s*{k}:\s*(.+?)\s*(?:#.*)?$", text, re.M)
+            if m:
+                out[k] = m.group(1).strip()
+    return out
+
+
+def level_of(exp: float) -> int:
+    return 1 + int((exp / 3) ** 0.5)
+
+
+def skills_info(hist: dict) -> list[dict]:
+    """전법 = 스킬. 경험 = 해결한 이슈×3 + 시험 파일×2 + 커밋 수 → 레벨. 손상 = 진행 중 이슈(📌 백로그는 가벼운 손상)."""
+    out = []
+    for name in sorted(skill_names()):
+        d = REPO / "skills" / name
+        fm, iss, h = front(d / "SKILL.md"), count_issues(d / "ISSUES.md"), hist.get("skills/" + name, {})
+        tests = count_tests(d)
+        exp = iss["resolved"] * 3 + tests * 2 + h.get("commits", 0)
+        cat = fm.get("category", "")
+        out.append({"name": name, "category": cat, "icon": CATEGORY_ICON.get(cat, "📜"), "status": fm.get("status", ""),
+                    "summary": fm.get("summary", "")[:120], "open": iss["open"], "backlog": iss["backlog"], "resolved": iss["resolved"],
+                    "tests": tests, "commits": h.get("commits", 0), "last": h.get("last", ""), "exp": exp, "level": level_of(exp)})
+    return sorted(out, key=lambda s: (-s["level"], s["name"]))
+
+
+def buildings_info(hist: dict) -> list[dict]:
+    out = []
+    for bid, name, ch, path, desc in BUILDINGS:
+        h = hist.get(path, {})
+        c = h.get("commits", 0)
+        out.append({"id": bid, "name": name, "icon": ch, "path": path, "desc": desc, "commits": c,
+                    "last": h.get("last", ""), "recent": h.get("recent", []), "level": 1 + int(c ** 0.5 / 2) if c else 0})
+    return out
+
+
+def workers_info(work_status, claim_task, brs: list[dict]) -> list[dict]:
+    """장수 자리 = 작업 일지(docs/worklog/<이름>.md)의 작업자 + 브랜치 일지의 작업자. 최근 소식 순."""
+    seen: dict[str, dict] = {}
+
+    def add(name: str, line: str, branch: str = ""):
+        if not name:
+            return
+        m = re.match(r"(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?", line or "")
+        when = (m.group(1) + " " + (m.group(2) or "00:00")) if m else ""
+        cur = seen.get(name)
+        if cur is None or when > cur["when"]:
+            seen[name] = {"id": name, "when": when, "last": (line or "")[:160], "kind": claim_task.log_kind(line or ""), "branch": branch}
+
+    for name, line in work_status.main_worklogs():
+        add(name, line)
+    for b in brs:
+        add(b.get("worker", ""), b.get("last", ""), b["branch"])
+    return sorted(seen.values(), key=lambda w: w["when"], reverse=True)
+
+
 def build(fetch: bool = False) -> dict:
     prev = os.getcwd()
     os.chdir(REPO)
@@ -210,8 +324,13 @@ def build(fetch: bool = False) -> dict:
                 b["loglines"] = [ln[1] if isinstance(ln, (tuple, list)) else str(ln) for ln in st.get("lines", [])]
             except Exception:
                 b["worker"], b["kind"], b["last"], b["loglines"] = "", "", "", []
+        try:
+            workers = workers_info(work_status, claim_task, brs)
+        except Exception:
+            workers = []
     finally:
         os.chdir(prev)
+    hist = history()
 
     castles: dict[str, dict] = {}
     recent = (date.today() - timedelta(days=7)).isoformat()
@@ -272,6 +391,7 @@ def build(fetch: bool = False) -> dict:
     return {"generated": datetime.now().isoformat(timespec="seconds"), "live": True,
             "regions": regions, "castles": sorted(castles.values(), key=lambda c: (order.index(c["skill"]), c["id"])),
             "missions": missions,
+            "skills": skills_info(hist), "buildings": buildings_info(hist), "workers": workers,
             "summary": {"castles": len(castles), "open": sum(c["status"] == "open" for c in castles.values()),
                         "doing": sum(c["status"] == "doing" for c in castles.values()),
                         "review": sum(c["status"] == "review" for c in castles.values()),

@@ -87,7 +87,7 @@ details.raw pre{white-space:pre-wrap;font-size:13px;background:#0001;padding:8px
   <div class="hb btn" id="bReward">🏆 논공행상</div>
   <div class="hb btn" id="bHelp">❓ 조작법</div>
   <div class="hb btn" id="bTest" title="시제품 시험용">＋모집령(시험)</div>
-  <div class="hb btn" id="bReset" title="저장된 진행을 지웁니다">처음부터</div>
+  <div class="hb btn" id="bSkills">📜 전법</div>
 </div>
 <div id="dialog"><div id="dportrait"></div><div id="dbody"><div id="dname"></div><div id="dtext"></div><div id="dopts"></div></div></div>
 <div id="toast"></div>
@@ -110,6 +110,12 @@ const PLACES = [
   { id: 'inn', name: '객잔 (인재 모집)', x: 150, y: 375, icon: '酒' },
   { id: 'board', name: '방문 게시판', x: 600, y: 420, icon: '榜' },
   { id: 'desk', name: '상소함', x: 600, y: 300, icon: '疏' },
+  // 건물 = 저장소 공용 기반(camp_state.py BUILDINGS). 고칠수록(커밋) 레벨이 오른다
+  { id: 'b-armory', bld: 'armory', name: '병기창', x: 520, y: 115, icon: '兵' },
+  { id: 'b-library', bld: 'library', name: '서고', x: 680, y: 115, icon: '書' },
+  { id: 'b-tower', bld: 'tower', name: '망루', x: 495, y: 560, icon: '望' },
+  { id: 'b-drill', bld: 'drill', name: '수련장', x: 600, y: 560, icon: '練' },
+  { id: 'b-depot', bld: 'depot', name: '병참', x: 705, y: 560, icon: '倉' },
   { id: 'granary', name: '병량고', x: 600, y: 690, icon: '糧' },
 ];
 // 시제품용 가짜 과제(성)
@@ -238,9 +244,12 @@ function showBio(g) {
       <div style="margin-top:8px">생몰 ${esc(g.born)}~${esc(g.died)} · 점수 ${g.점수}</div>
       <div style="margin-top:6px">충성 ${loy} / 100 <div class="bar" style="display:inline-block;vertical-align:middle"><i style="width:${loy}%;background:#c0392b"></i></div></div>
       <div>${loy >= 100 ? '개방된 숨은 특기: <b>' + esc(firstTrait(g)) + '</b>' : '<span class="muted">충성이 100이 되면 숨은 특기가 열립니다 (이 장수의 상소를 처리하면 오름)</span>'}</div>
+      <div style="margin-top:6px">전법: <b>${esc(o.skill || '없음')}</b> ${state.owned[g.name_ja] ? '<span class="pbtn" id="eqBtn" style="padding:2px 10px">전법 장착</span>' : ''}</div>
+      ${o.prof && Object.keys(o.prof).length ? `<div class="muted">전법 숙련: ${Object.entries(o.prof).map(([k, v]) => esc(k) + ' ' + v).join(' · ')}</div>` : ''}
       <div class="muted">개성(원문, 번역 예정): ${esc(g.개성_원문 || '-')}</div>
-      <div style="margin-top:6px">${seat ? '지금 자리: ' + esc(seat.label) + ' (' + esc(seat.zone.name) + ')' : '자리 없음 — 빈자리에서 임명하십시오'}</div>
+      <div style="margin-top:6px">${seat ? '지금 자리: ' + esc(seatLabel(seat)) + ' (' + esc(seat.zone.name) + ')' : '자리 없음 — 빈자리에서 임명하십시오'}</div>
     </div></div>`);
+  const eb = $('eqBtn'); if (eb) eb.onclick = () => showEquip(g);
 }
 function showOwned() {
   const list = Object.keys(state.owned).map(k => BY[k]).filter(Boolean)
@@ -302,7 +311,13 @@ function showHelp() {
      <li>↑↓: 대화에서 고르기 · Esc: 대화나 창 닫기</li><li>장수·장소를 마우스로 눌러도 바로 말을 겁니다</li>
      <li>객잔에서 모집 → 빈자리에서 장수 임명 → 출진 → 함락하면 군자금과 경험치</li>
      <li>상소함(疏)이나 위쪽 📨 상소: 주공이 처리할 일. 처리하면 모집령, 올린 장수의 충성이 오름. 고전(❗) 장수는 가서 명령하면 처리됨</li>
-     <li>그림 넣기: <code>내 문서\\my-skills-data\\personal-samguk-camp\\portraits\\관우.png</code>(초상화), <code>…\\sd\\관우.png</code>(지도용 꼬마 그림, 배경 투명). 이름은 명부의 '표시명'</li></ul>`);
+     <li>그림 넣기: <code>내 문서\\my-skills-data\\personal-samguk-camp\\portraits\\관우.png</code>(초상화), <code>…\\sd\\관우.png</code>(지도용 꼬마 그림, 배경 투명). 이름은 명부의 '표시명'</li>
+     <li>M: 천하 지도(저장소 할 일 = 성) · R(지도에서): 다시 정찰</li>
+     <li>연무장 자리 = 실제 작업자(작업 일지 이름). 장수를 임명하면 그 작업자가 성을 함락할 때 그 장수가 전공을 얻음</li>
+     <li>📜 전법 = 스킬. 장수에게 장착하면 그 스킬의 성에서 경험치 1.5배. 손상(진행 중 이슈)은 수리 명령서로</li>
+     <li>건물(兵 書 望 練 倉) = 저장소 공용 기반. 고칠수록 레벨업, 증축 명령서로 손볼 것 찾기</li></ul>
+     <p><span class="pbtn" id="resetBtn">처음부터 (진행 모두 지우기)</span></p>`);
+  $('resetBtn').onclick = resetAll;
 }
 
 // ───────── 상소(주공이 할 일)와 보상 ─────────
@@ -405,6 +420,7 @@ const VOICE = {
 // ───────── 상호작용 ─────────
 function talkSeat(seat) {
   const ss = state.seats[seat.id];
+  if (ss.live || (state.seatWorker && state.seatWorker[seat.id])) return talkLiveSeat(seat);
   if (!ss.card) {
     return say({ name: '빈자리 · ' + seat.label, icon: '空', text: `${seat.zone.name}의 이 자리를 맡을 장수가 없사옵니다.\n(이 구역은 ${seat.zone.stat}이 높은 장수가 경험치를 더 받습니다)`, opts: [{ t: '장수 임명', fn: () => showAssign(seat) }, { t: '물러가라', fn: closeDlg }] });
   }
@@ -459,6 +475,7 @@ function sortie(seat, task) {
   say({ g, name: g.표시명, text: VOICE[topStat(g)].go, opts: [{ t: '무운을 비노라', fn: closeDlg }] });
 }
 function talkPlace(p) {
+  if (p.bld) return talkBuilding(p);
   if (p.id === 'inn') say({ name: '객잔 주인', icon: '酒', text: '어서 오시오, 주공. 천하의 인재가 이 객잔에 모여 있소.\n누구를 불러 드릴까?', opts: [
     { t: `1회 모집 (모집령 ${TICKET_PER_PULL}장)`, fn: () => doPull(1) }, { t: `10연 모집 (모집령 ${TICKET_PER_PULL * 10}장)`, fn: () => doPull(10) },
     { t: `모집령 사기 (군자금 ${GOLD_PER_TICKET} → 1장)`, fn: buyTicket },
@@ -484,6 +501,7 @@ function tick() {
   rollDay();
   for (const s of SEATS) {
     const ss = state.seats[s.id];
+    if (ss.live) continue;  // 실제 작업자 자리는 정찰 소식으로만 바뀐다(가짜 타이머 없음)
     if (ss.st === '교전' && now >= ss.end) {
       if (!ss.hard && Math.random() < 0.15) {
         ss.st = '고전'; ss.hard = true;
@@ -574,7 +592,8 @@ function drawPlaces(t) {
     cx.fillStyle = '#5a3d1a'; rr(p.x - 26, p.y - 26, 52, 52, 6); cx.fill();
     cx.fillStyle = '#f3e6c4'; rr(p.x - 21, p.y - 21, 42, 42, 4); cx.fill();
     cx.fillStyle = '#7b241c'; cx.font = `bold 30px ${FONT}`; cx.textAlign = 'center'; cx.fillText(p.icon, p.x, p.y + 11);
-    cx.fillStyle = '#2b1d0e'; cx.font = `15px ${FONT}`; cx.fillText(p.name, p.x, p.y + 46);
+    const b = p.bld && CAMP && CAMP.buildings && CAMP.buildings.find(x => x.id === p.bld);
+    cx.fillStyle = '#2b1d0e'; cx.font = `15px ${FONT}`; cx.fillText(p.name + (b ? ` Lv${b.level}` : ''), p.x, p.y + 46);
   }
 }
 function drawSeat(s, t) {
@@ -582,10 +601,12 @@ function drawSeat(s, t) {
   const bob = ss.st === '교전' ? Math.sin(t / 120 + s.x) * 3 : ss.st === '병량고갈' ? 0 : Math.sin(t / 500 + s.x) * 1.5;
   const y = s.y + bob;
   cx.textAlign = 'center';
+  const lbl = seatLabel(s), stIcon = { 교전: '⚔', 고전: '❗', 병량고갈: '💤', 결재: '🏳' }[ss.st];
   if (!ss.card) {
-    cx.strokeStyle = '#6b4a1f88'; cx.setLineDash([4, 4]); cx.lineWidth = 2; cx.beginPath(); cx.arc(s.x, y, 18, 0, 7); cx.stroke(); cx.setLineDash([]);
+    cx.strokeStyle = ss.live ? '#b03a2ecc' : '#6b4a1f88'; cx.setLineDash([4, 4]); cx.lineWidth = 2; cx.beginPath(); cx.arc(s.x, y, 18, 0, 7); cx.stroke(); cx.setLineDash([]);
     cx.fillStyle = '#6b4a1f99'; cx.font = `16px ${FONT}`; cx.fillText('空', s.x, y + 6);
-    cx.font = `12px ${FONT}`; cx.fillText(s.label, s.x, y + 34);
+    cx.font = `12px ${FONT}`; cx.fillStyle = ss.live ? '#7b241c' : '#6b4a1f99'; cx.fillText(lbl, s.x, y + 34);
+    if (ss.live && stIcon && (ss.st !== '고전' || Math.floor(t / 400) % 2)) { cx.font = '18px sans-serif'; cx.fillText(stIcon, s.x, y - 26); }
     return;
   }
   const g = BY[ss.card]; if (!g) return;
@@ -599,8 +620,9 @@ function drawSeat(s, t) {
   }
   cx.font = `13px ${FONT}`; cx.fillStyle = '#2b1d0e';
   cx.fillText(`${g.표시명} Lv${lv(state.owned[ss.card]?.exp || 0)}`, s.x, s.y + 36);
+  if (ss.live) { cx.font = `11px ${FONT}`; cx.fillStyle = '#7b241c'; cx.fillText(lbl, s.x, s.y + 49); }
   const petition = ss.st !== '고전' && state.petitions.some(p => p.card === ss.card);
-  const icon = { 교전: '⚔', 고전: '❗', 병량고갈: '💤' }[ss.st] || (petition ? '📨' : '');
+  const icon = stIcon || (petition ? '📨' : '');
   if (icon && (ss.st !== '고전' || Math.floor(t / 400) % 2)) { cx.font = '20px sans-serif'; cx.fillText(icon, s.x, y - 28); }
 }
 function drawPlayer(t) {
@@ -730,23 +752,133 @@ function syncCamp() {
   }
   for (const m of CAMP.missions) if (!state.seenM[m.id]) { state.seenM[m.id] = now; if (!first) news.push(`새 미션: ${m.title}`); }
   const cur = new Set(CAMP.castles.map(c => c.id));
+  const seenOf = v => typeof v === 'string' ? { s: v, w: [], k: '' } : (v || {});  // 예전 저장 형식(문자열)도 읽음
   for (const c of CAMP.castles) {
-    const prev = state.seenC[c.id];
-    if (!first && prev && prev !== 'done' && c.status === 'done') { gold += 300; news.push(`${c.city}성 함락! (군자금 +300)`); }
-    state.seenC[c.id] = c.status;
+    const prev = state.seenC[c.id] && seenOf(state.seenC[c.id]);
+    if (!first && prev && prev.s !== 'done' && c.status === 'done') { gold += 300; news.push(`${c.city}성 함락! (군자금 +300)`); news.push(...rewardWorkers(prev.w.length ? prev.w : workersOf(c), c.skill)); }
+    state.seenC[c.id] = { s: c.status, w: workersOf(c), k: c.skill };
   }
-  for (const [id, prev] of Object.entries(state.seenC)) {
+  for (const [id, v] of Object.entries(state.seenC)) {
     if (cur.has(id)) continue;
+    const prev = seenOf(v);
     // 결재를 청하던(review) 성이 사라짐 = 합쳐짐. 그만두고 지운 브랜치(doing)는 보상 없음
-    if (!first && prev === 'review') { gold += 300; news.push(`${id} 부대가 임무를 마치고 돌아옴 (군자금 +300)`); }
+    if (!first && prev.s === 'review') { gold += 300; news.push(`${id} 부대가 임무를 마치고 돌아옴 (군자금 +300)`); news.push(...rewardWorkers(prev.w || [], prev.k)); }
     delete state.seenC[id];
   }
+  assignWorkerSeats();
   if (first) { state.campInit = true; state.petitions = state.petitions.filter(p => p.kind !== 'todo'); }
   state.tickets += tickets; state.gold += gold;
   if (tickets || gold) { state.resolvedToday += tickets ? 1 : 0; news.forEach(n => state.log.push(n)); }
   save();
   if (news.length && !first && (tickets || gold)) say({ name: '전령', icon: '令', text: '승전보이옵니다!\n' + news.slice(0, 5).join('\n'), opts: [{ t: '좋다', fn: closeDlg }, { t: '천하 지도 보기', fn: () => { closeDlg(); setView('world'); } }] });
   else if (news.length && !first) toast(news.slice(0, 3).join('\n'));
+}
+// ───────── 실제 작업자 자리(연무장) · 전법 · 건물 ─────────
+const LIVE_ZONE = 'git';
+function workersOf(c) { return [...new Set((c.branches || []).map(b => b.worker).filter(Boolean))]; }
+function seatOfWorker(w) { return SEATS.find(s => state.seatWorker && state.seatWorker[s.id] === w); }
+// 성을 함락한 작업자의 자리에 임명된 장수가 전공을 얻는다. 장착한 전법(스킬)과 같은 주의 성이면 1.5배, 전법 숙련 +1
+function rewardWorkers(workers, skill) {
+  const out = [];
+  for (const w of workers) {
+    const seat = seatOfWorker(w), ja = seat && state.seats[seat.id].card, o = ja && state.owned[ja];
+    if (!o) continue;
+    const match = o.skill && o.skill === skill, gain = Math.round(80 * (match ? 1.5 : 1));
+    o.exp += gain; o.wins++; state.today[ja] = (state.today[ja] || 0) + 1;
+    if (skill) { o.prof = o.prof || {}; o.prof[skill] = (o.prof[skill] || 0) + 1; }
+    out.push(`${BY[ja].표시명}(${w}) 전공! 경험치 +${gain}${match ? ' (전법 일치)' : ''}`);
+  }
+  return out;
+}
+// 연무장 자리를 최근 소식이 있는 작업자에게 준다. 이미 받은 자리는 그대로 둔다(임명된 장수가 따라 움직이지 않게)
+function assignWorkerSeats() {
+  if (!CAMP || !CAMP.workers) return;
+  state.seatWorker = state.seatWorker || {};
+  const seats = SEATS.filter(s => s.zone.id === LIVE_ZONE), top = CAMP.workers.slice(0, seats.length).map(w => w.id), taken = new Set();
+  for (const s of seats) { const w = state.seatWorker[s.id]; if (w && top.includes(w)) taken.add(w); else delete state.seatWorker[s.id]; }
+  for (const s of seats) if (!state.seatWorker[s.id]) { const w = top.find(x => !taken.has(x)); if (w) { state.seatWorker[s.id] = w; taken.add(w); } }
+  for (const s of seats) {
+    const ss = state.seats[s.id], w = CAMP.workers.find(x => x.id === state.seatWorker[s.id]);
+    if (!w) { if (ss.live) Object.assign(ss, { live: false, st: '대기', task: null }); continue; }
+    const c = w.branch && CAMP.castles.find(k => (k.branches || []).some(b => b.branch === w.branch));
+    const st = !w.branch ? '대기' : w.kind === '막힘' ? '고전' : ['PR 올림', '합칠 준비'].includes(w.kind) ? '결재' : w.kind === '그만둠' ? '대기' : '교전';
+    Object.assign(ss, { live: true, st, task: c ? `${c.city}성` : (w.branch || null), castle: c ? c.id : null });
+  }
+}
+function workerOfSeat(seat) { return CAMP && CAMP.workers && state.seatWorker ? CAMP.workers.find(w => w.id === state.seatWorker[seat.id]) : null; }
+function seatLabel(seat) {
+  const w = state.seatWorker && state.seatWorker[seat.id];
+  return w ? w.replace(/^claude-web-/, '웹-').slice(0, 12) : seat.label;
+}
+function talkLiveSeat(seat) {
+  const ss = state.seats[seat.id], w = workerOfSeat(seat), g = ss.card && BY[ss.card];
+  const now = { 교전: `${ss.task || ''} 공략 중`, 고전: `${ss.task || ''}에서 막힘 — 주공의 판단을 기다림`, 결재: `${ss.task || ''} 결재를 청함`, 대기: '쉬는 중' }[ss.st] || ss.st;
+  const head = g ? VOICE[topStat(g)][ss.st === '고전' ? 'hard' : 'hi'] + '\n' : '';
+  const c = ss.castle && CAMP.castles.find(k => k.id === ss.castle);
+  const opts = [];
+  if (c) opts.push({ t: `${c.city}성 보기`, fn: () => { closeDlg(); showCastle(c); } });
+  opts.push({ t: '출진 명령서 (빈 성 고르기)', fn: () => chooseRealCastle(seat) });
+  opts.push({ t: g ? '장수 교체' : '장수 임명', fn: () => showAssign(seat) });
+  if (g) opts.push({ t: `전법 장착${state.owned[ss.card].skill ? ' (지금: ' + state.owned[ss.card].skill + ')' : ''}`, fn: () => { closeDlg(); showEquip(g); } }, { t: '열전 보기', fn: () => { closeDlg(); showBio(g); } });
+  opts.push({ t: '물러가라', fn: closeDlg });
+  say({ g: g || undefined, icon: '空', name: `${w ? w.id : seat.label}${g ? ' · ' + g.표시명 : ' · 장수 없음'}`,
+    text: `${head}지금: ${now}\n최근 일지: ${w ? (w.last || '').slice(0, 90) : '-'}` + (g ? '' : '\n(장수를 임명하면 이 작업자가 성을 함락할 때 그 장수가 전공을 얻습니다)'), opts });
+}
+function chooseRealCastle(seat) {
+  const w = workerOfSeat(seat), ja = state.seats[seat.id].card, sk = ja && state.owned[ja].skill;
+  const open = CAMP.castles.filter(c => c.status === 'open').sort((a, b) => (b.skill === sk) - (a.skill === sk));
+  if (!open.length) return say({ name: '전령', icon: '令', text: '지금 아무도 치지 않은 성이 없사옵니다.', opts: [{ t: '알겠다', fn: closeDlg }] });
+  say({ name: '군사', icon: '令', text: `어느 성으로 보내시겠사옵니까?${sk ? `\n(장착한 전법 ${sk} 의 성이 위에 있습니다)` : ''}`,
+    opts: [...open.slice(0, 5).map(c => ({ t: `${c.city}성 — ${c.num} (${c.skill})`, fn: () => { closeDlg(); copyCmd(`${c.num} 를 ${w ? w.id : '빈 작업자'} 에게 맡길 프롬프트 만들어 줘 (${c.city}성)`); } })), { t: '그만두라', fn: closeDlg }] });
+}
+function skillCard(s) {
+  const dmg = s.open + s.backlog * 0.3, eq = Object.entries(state.owned).filter(([, o]) => o.skill === s.name).map(([k]) => BY[k] && BY[k].표시명).filter(Boolean);
+  return `<div class="card" data-sk="${esc(s.name)}" style="width:150px;text-align:left">
+    <div style="font-size:24px">${esc(s.icon)} <b style="font-size:16px">Lv ${s.level}</b></div>
+    <div class="cn" title="${esc(s.name)}">${esc(s.name)}</div>
+    <div class="cg">${esc(s.category)} · ${esc(s.status)}</div>
+    <div class="bar" style="width:130px;margin-top:3px" title="손상 = 진행 중 이슈"><i style="width:${Math.min(100, dmg * 5)}%;background:#c0392b"></i></div>
+    <div class="cg">손상 ${s.open}${s.backlog ? ' (+백로그 ' + s.backlog + ')' : ''}${eq.length ? ' · 장착: ' + esc(eq.join(', ')) : ''}</div></div>`;
+}
+function showSkills() {
+  closeDlg();
+  if (!CAMP || !CAMP.skills) return openPanel('전법 도감', '<p>정찰 소식이 아직 없습니다. 잠시 뒤 다시 여십시오.</p>');
+  openPanel(`전법 도감 — 스킬 ${CAMP.skills.length}개`,
+    `<p class="muted">전법 = 스킬. 레벨은 해결한 이슈·시험 파일·커밋이 쌓일수록 오르고, 손상(빨간 막대)은 진행 중 이슈입니다. 장수에게 장착하면 그 전법의 주(州)에 있는 성을 함락할 때 경험치 1.5배.</p>
+     <div class="grid">${CAMP.skills.map(skillCard).join('')}</div>`);
+  for (const el of $('pbody').querySelectorAll('[data-sk]')) el.onclick = () => showSkill(el.dataset.sk);
+}
+function showSkill(name) {
+  const s = CAMP.skills.find(x => x.name === name); if (!s) return;
+  const region = CAMP.regions.find(r => r.skill === name), owners = Object.entries(state.owned).filter(([, o]) => o.skill === name);
+  const cmd = `S8 로 ${name} 열린 이슈 고칠 작업자 프롬프트 만들어 줘`;
+  openPanel(`전법 — ${name}`,
+    `<div style="font-size:22px">${esc(s.icon)} ${esc(name)} <span class="badge" style="background:#6b4a1f">Lv ${s.level}</span></div>
+     <div class="muted">${esc(s.category)} · ${esc(s.status)} · ${region ? esc(region.name) + '에 성 ' + region.count + '곳' : '지금 열린 성 없음'}</div>
+     <p>${esc(s.summary)}</p>
+     <ul class="list"><li>해결한 이슈 ${s.resolved} · 시험 파일 ${s.tests} · 커밋 ${s.commits} (마지막 ${esc(s.last)}) → 경험 ${s.exp}</li>
+       <li>손상: 진행 중 이슈 ${s.open}, 백로그 ${s.backlog}</li>
+       <li>장착한 장수: ${owners.length ? owners.map(([k]) => esc(BY[k].표시명)).join(', ') : '없음'}</li></ul>
+     ${s.open + s.backlog ? `<div class="pbtn" data-cmd="${esc(cmd)}">🔧 수리 명령서 — 열린 이슈 고칠 작업자 보내기</div><div class="muted">누르면 Claude Code 에 줄 명령서가 복사됩니다</div>` : ''}
+     <h3>장수에게 장착</h3>
+     <div class="grid">${Object.keys(state.owned).map(k => BY[k]).filter(Boolean).sort((a, b) => b.점수 - a.점수).map(g => cardHTML(g, state.owned[g.name_ja].skill === name ? '<span class="tag up">장착 중</span>' : '')).join('') || '<p>보유 장수가 없습니다.</p>'}</div>`);
+  bindMissionButtons();
+  bindCards(g => { state.owned[g.name_ja].skill = name; save(); toast(`${g.표시명}에게 전법 ${name} 을(를) 장착했습니다.`); showSkill(name); });
+}
+function showEquip(g) {
+  if (!CAMP || !CAMP.skills) return toast('정찰 소식이 아직 없습니다.');
+  const o = state.owned[g.name_ja];
+  openPanel(`${g.표시명} — 전법 장착`,
+    `<p>지금 장착: <b>${esc(o.skill || '없음')}</b>. 장착한 전법의 주에 있는 성을 함락하면 경험치 1.5배, 그 전법 숙련 +1.</p>
+     <div class="grid">${CAMP.skills.map(skillCard).join('')}</div>`);
+  for (const el of $('pbody').querySelectorAll('[data-sk]')) el.onclick = () => { o.skill = el.dataset.sk; save(); toast(`${g.표시명}에게 전법 ${o.skill} 을(를) 장착했습니다.`); showBio(g); };
+}
+function talkBuilding(p) {
+  const b = CAMP && CAMP.buildings && CAMP.buildings.find(x => x.id === p.bld);
+  if (!b) return say({ name: p.name, icon: p.icon, text: '정찰 소식이 아직 없어 이 건물의 형편을 모르옵니다.', opts: [{ t: '알겠다', fn: closeDlg }] });
+  say({ name: `${b.name} Lv ${b.level}`, icon: b.icon,
+    text: `${b.desc}\n고친 횟수 ${b.commits}번 · 마지막으로 손본 날 ${b.last || '-'}\n최근: ${b.recent.slice(0, 2).join(' / ') || '-'}`,
+    opts: [{ t: '증축 명령서 (손볼 것 찾기)', fn: () => { closeDlg(); copyCmd(`${b.path}/ 에서 손볼 만한 것 찾아서 TASKS 후보로 정리해 줘 (${b.name})`); } }, { t: '물러가라', fn: closeDlg }] });
 }
 function setView(v) { view = v; $('bWorld').textContent = v === 'world' ? '⛺ 본진 (M)' : '🗺 천하 지도 (M)'; if (v === 'world' && !CAMP) loadCamp(false); }
 function drawCastle(c, t) {
@@ -903,7 +1035,8 @@ $('bPetition').onclick = showPetitions;
 // 탭을 두 개 열어도 진행을 잃지 않게: 다른 탭이 저장하면 다시 읽는다
 addEventListener('storage', e => { if (e.key === SAVE_KEY && e.newValue) { load(); hud(); } });
 $('bWorld').onclick = () => { closeDlg(); closePanel(); setView(view === 'world' ? 'camp' : 'world'); };
-$('bReset').onclick = () => { if (confirm('보유 장수와 진행을 모두 지우고 처음부터 시작할까요?')) { localStorage.removeItem(SAVE_KEY); location.reload(); } };
+$('bSkills').onclick = showSkills;
+function resetAll() { if (confirm('보유 장수와 진행을 모두 지우고 처음부터 시작할까요?')) { localStorage.removeItem(SAVE_KEY); location.reload(); } }
 
 // ───────── 시작 ─────────
 (async () => {

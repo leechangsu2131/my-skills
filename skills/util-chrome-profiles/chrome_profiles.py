@@ -6639,7 +6639,7 @@ class Manager(QMainWindow):
         self.replies[hwnd] = {"chat": chat, "status": status, "last_text": last, "seen": now, "sleeping": False,
                               "sig": sig, "still_since": still_since}
         if not chat.get("streaming"):
-            self.note_work_status(st["key"], chat)
+            self.note_work_status(st["key"], chat, st.get("chat_url") or "")
         self.remember_claude(hwnd)
         finished_now = before == "답하는 중" and status in ("끝남", "내 답 필요")
         new_answer = (before is not None and last and last != before_text
@@ -6656,7 +6656,7 @@ class Manager(QMainWindow):
         if self.reply_window and self.reply_window.isVisible():
             self.reply_window.refresh()
 
-    def note_work_status(self, key: str, chat: dict) -> None:
+    def note_work_status(self, key: str, chat: dict, url: str = "") -> None:
         """마지막 Claude 답의 [상태] 줄을 작업판 기록에(바뀐 것만). 맡긴 일이 '끝낸 것'에 보이면 할 일을 끝으로(ISSUE-069)."""
         says = [m for m in chat.get("messages", []) if m.get("who") == "Claude"]
         status = work_board.parse_status(str(says[-1].get("text", ""))) if says else None
@@ -6665,9 +6665,9 @@ class Manager(QMainWindow):
         sid = self.sid(key)
         store = self.cfg.setdefault("work_status", {})
         old = store.get(sid) if isinstance(store.get(sid), dict) else {}
-        if all(old.get(f, "") == status[f] for f in work_board.FIELDS):
+        if all(old.get(f, "") == status[f] for f in work_board.FIELDS) and old.get("url", "") == url:
             return
-        store[sid] = {**status, "at": datetime.now().isoformat(timespec="minutes")}
+        store[sid] = {**status, "url": url, "at": datetime.now().isoformat(timespec="minutes")}
         done = work_board.auto_done(self.cfg.setdefault("todo_items", {}), sid, status)
         if done:
             automation_log("할 일 끝(상태 줄)", [f"{self.short_name(sid)} — {self.cfg['todo_items'][t]['text'][:60]}" for t in done])
@@ -7143,8 +7143,8 @@ class Manager(QMainWindow):
         if work_board.prune(todos, now_dt):
             self.save()
         names = {self.sid(c["key"]): (c.get("worker") or c["name"]) for g in groups for c in g["cards"]}
-        todo_rows = work_board.todo_view(todos, names, now_dt)
-        cand_groups = {r["group"] for r in todo_rows if r["state"] == "todo"}
+        todo_rows = self.task_rows(work_board.todo_view(todos, names, now_dt), groups, todos)
+        cand_groups = {r["group"] for r in todo_rows if r["state"] in ("todo", "doing")}
         cands = {}
         for gname in cand_groups:
             pool = [self.assign_windows(gname)] if gname else [self.assign_windows(g["name"]) for g in groups]
@@ -7153,7 +7153,7 @@ class Manager(QMainWindow):
                             for ws in pool for w in ws if w["hwnd"] in self.windows]
         return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log),
                 "watches": watch_rows,
-                "todos": todo_rows, "todo_cands": cands, "group_names": [g["name"] for g in groups],
+                "todos": todo_rows, "todo_cands": cands, "unlinked": self.unlinked_chats(groups, todos), "group_names": [g["name"] for g in groups],
                 "status_hint": work_board.STATUS_HINT, "ask_status": work_board.ASK_STATUS,
                 "spent": len(spent),
                 "spent_schedule": (lambda sc: f"{sc['date'][5:]} {sc['time']}" + (" · PC 안 잠듦" if self._awake else "")
@@ -7467,6 +7467,15 @@ class Manager(QMainWindow):
             elif action == "todo_set" and req.get("id"):
                 if work_board.set_state(self.cfg.setdefault("todo_items", {}), req["id"], req.get("state", "")):
                     self.save()
+            elif action == "todo_adopt" and key in self.profile_info and req.get("url"):   # 등록 안 된 대화 → 작업(ISSUE-071)
+                items = self.cfg.setdefault("todo_items", {})
+                if not work_board.task_of_url(items, req["url"]):
+                    work_board.add_todo(items, req.get("title") or "(제목 없음)", self.group_of_key(key) or "")
+                    tid = list(items)[-1]
+                    work_board.set_state(items, tid, "doing", sid=self.sid(key))
+                    work_board.link_chat(items, tid, self.sid(key), req["url"])
+                    self.save()
+                    self.dashboard_note(0, f"🗂 작업으로 등록 — {req.get('title') or req['url']}")
             elif action == "todo_assign" and req.get("id"):
                 self.assign_todo(req["id"], hwnd, req.get("mode", "new"))
             elif action == "spent_schedule":
@@ -7537,6 +7546,38 @@ class Manager(QMainWindow):
                                                                else "대화 화면이 아닙니다 — 창을 직접 확인해 주세요"))
 
     # ───── 맡기기 (ISSUE-048): 맡김표 ❗ 항목 → 빈 창의 프로젝트 새 대화 → 첫 메시지 → 대화 이름 ─────
+    def task_rows(self, rows: list[dict], groups: list[dict], items: dict) -> list[dict]:
+        """작업 기준 현황(ISSUE-071): 할 일 줄마다 지금 맡은 작업자 카드의 상태·상태 줄(그 작업 대화일 때)을 붙인다."""
+        by_sid = {self.sid(c["key"]): c for g in groups for c in g["cards"]}
+        status = self.cfg.get("work_status", {})
+        for r in rows:
+            item = items.get(r["id"]) or {}
+            urls = {c.get("url") for c in item.get("chats") or [] if isinstance(c, dict)}
+            card = by_sid.get(item.get("sid", "")) if r["state"] == "doing" else None
+            ws = status.get(item.get("sid", "")) if card else None
+            mine = isinstance(ws, dict) and (not ws.get("url") or ws.get("url") in urls)
+            on_task = bool(card and card.get("chat_url") and card["chat_url"] in urls)
+            r.update(kind=(card or {}).get("kind", ""), kind_note=(card or {}).get("kind_note", ""),
+                     key=(card or {}).get("key", ""), hwnd=(card or {}).get("hwnd", 0), open=bool((card or {}).get("open")),
+                     news=(ws.get("done", "") if mine else ((card or {}).get("work") or {}).get("guess", "") if on_task else ""),
+                     next=ws.get("next", "") if mine else "", blocked=ws.get("blocked", "") if mine else "",
+                     doing=ws.get("doing", "") if mine else "", own=bool(mine),
+                     at=str(ws.get("at", ""))[5:16].replace("T", " ") if mine else "",
+                     elsewhere=bool(card and card.get("open") and card.get("chat_url") and urls and not on_task),
+                     chat_url=card["chat_url"] if on_task else "", can_reply=bool(on_task and card.get("can_reply")))
+        return rows
+
+    def unlinked_chats(self, groups: list[dict], items: dict) -> list[dict]:
+        """열린 대화 중 어느 작업에도 안 묶인 것(ISSUE-071) — [작업으로 등록]."""
+        out = []
+        for g in groups:
+            for c in g["cards"]:
+                url = extract_chat_url(c.get("chat_url") or "")
+                if url and not work_board.task_of_url(items, url):
+                    out.append({"key": c["key"], "hwnd": c["hwnd"], "name": c.get("worker") or c["name"], "group": g["name"],
+                                "title": c.get("chat_title") or "", "url": url, "kind": c.get("kind", "")})
+        return out
+
     def assign_todo(self, tid: str, hwnd: int, mode: str) -> None:
         """할 일을 그 창에 맡긴다(ISSUE-069): mode new = 그룹 프로젝트에 새 대화(맡기기와 같은 길), here = 지금 대화에 보냄.
         글 끝에 상태 줄 부탁을 붙인다. 사람이 키보드·마우스를 안 쓸 때 시작."""
@@ -7545,12 +7586,22 @@ class Manager(QMainWindow):
             self.dashboard_note(0, "📋 맡기지 못함 — 그 할 일이나 창이 없습니다(닫혔거나 번호가 바뀜)")
             return
         key = self.windows[hwnd]["key"]
-        message = f"{item['text']}\n\n{work_board.STATUS_HINT}"
+        handoff = ""
+        if item.get("state") == "doing" and item.get("sid") and item["sid"] != self.sid(key):   # 다른 계정이 이어받음(소진 등)
+            ws = self.cfg.get("work_status", {}).get(item["sid"]) or {}
+            handoff = (f"\n\n(다른 작업자가 하던 일을 이어받습니다 — 앞 작업자 상태: 끝낸 것 {ws.get('done') or '모름'}"
+                       f" / 다음 {ws.get('next') or '모름'}" + (f" / 앞 대화 {item['chats'][-1]['url']}" if item.get("chats") else "")
+                       + ". 저장소·작업표가 있으면 거기서 이어서.)")
+        message = f"{item['text']}{handoff}\n\n{work_board.STATUS_HINT}"
         url = self.windows[hwnd].get("chat_url") or ""
         if mode == "here" and not url:
             self.dashboard_note(hwnd, f"📋 {self.label(hwnd)}: 지금 대화가 없어 새 대화로 맡깁니다")
             mode = "new"
         work_board.set_state(self.cfg["todo_items"], tid, "doing", sid=self.sid(key))
+        if mode == "here":
+            work_board.link_chat(self.cfg["todo_items"], tid, self.sid(key), extract_chat_url(url) or url)
+        else:
+            item["await"] = {"hwnd": hwnd, "before": extract_chat_url(url) or ""}   # 새 대화 주소가 생기면 묶음
         self.save()
         automation_log("할 일 맡김", [f"{self.label(hwnd)} — {item['text'][:80]} ({'지금 대화' if mode == 'here' else '새 대화'})"])
         self.dashboard_note(hwnd, f"📋 {self.label(hwnd)}: '{item['text'][:40]}' 맡김 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작",
@@ -7975,8 +8026,26 @@ class Manager(QMainWindow):
         names = {v: n for n, v in self.cfg.get("project_ids", {}).get(self.sid(key), {}).items()}
         return names.get(pid, "")
 
+    def link_todo_chats(self, hwnd: int, key: str, chat_url: str | None) -> None:
+        """새 대화로 맡긴 창의 대화 주소가 바뀌면 그 대화를 작업에 묶는다(ISSUE-071)."""
+        items = self.cfg.get("todo_items", {})
+        url = extract_chat_url(chat_url or "")
+        if not url:
+            return
+        changed = False
+        for tid, item in items.items():
+            wait = item.get("await") if isinstance(item, dict) else None
+            if isinstance(wait, dict) and wait.get("hwnd") == hwnd and url != wait.get("before"):
+                changed |= work_board.link_chat(items, tid, self.sid(key), url)
+                item.pop("await", None)
+                changed = True
+        if changed:
+            self.save()
+            self._dashboard_at = 0.0
+
     def note_history(self, hwnd: int, key: str, page: str | None, chat_url: str | None, recents: list[dict]) -> None:
         """창에서 읽은 대화(지금 대화 + 목록 위쪽)를 계정 작업 기록에 쌓는다. 바뀐 게 있으면 저장(같은 대화는 30분에 한 번)."""
+        self.link_todo_chats(hwnd, key, chat_url)
         chats = [{"url": r["url"], "title": r.get("title", "")} for r in recents if r.get("url")]
         if chat_url:
             title = win_title(hwnd)

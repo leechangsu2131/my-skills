@@ -192,3 +192,14 @@ def test_todo_actions_validated(server):
     assert post({"action": "todo_assign", "hwnd": 5, "id": tid, "mode": "evil"}) == 400
     assert post({"action": "todo_assign", "hwnd": 5, "id": tid, "mode": "here"}) == 200
     assert server.actions.get_nowait() == {"action": "todo_assign", "key": "", "hwnd": 5, "id": tid, "mode": "here"}
+
+
+def test_todo_adopt_needs_claude_chat_url(server):
+    """ISSUE-071: 열린 대화를 작업으로 등록 — claude.ai 대화 주소와 계정이 있어야."""
+    post = lambda body: _request(server, "POST", f"/api/action?t={server.token}", body=json.dumps(body),  # noqa: E731
+                                 headers={"Content-Type": "application/json"})[0]
+    url = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+    assert post({"action": "todo_adopt", "key": "Profile 1", "hwnd": 3, "url": "https://x.example/"}) == 400
+    assert post({"action": "todo_adopt", "key": "", "hwnd": 3, "url": url}) == 400
+    assert post({"action": "todo_adopt", "key": "Profile 1", "hwnd": 3, "url": url, "title": " 학교  기물 "}) == 200
+    assert server.actions.get_nowait()["title"] == "학교 기물"

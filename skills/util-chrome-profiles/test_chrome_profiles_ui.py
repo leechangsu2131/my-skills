@@ -2437,3 +2437,56 @@ def test_work_board_status_line_and_todo_assign(qapp, tmp_path, monkeypatch):
         assert rows and rows[0]["state"] == "done" and "status_hint" in mgr.dashboard_state()
     finally:
         mgr.close()
+
+
+def test_task_board_links_chats_handoff_and_adopt(qapp, tmp_path, monkeypatch):
+    """ISSUE-071: 작업 기준 현황 — 새 대화로 맡기면 그 창의 새 대화 주소를 작업에 묶고, 다른 계정이 이어받으면 '지나온 계정'에
+    쌓이며 이어받는 글에 앞 작업자 상태가 붙음. 작업 줄은 지금 작업자의 상태 줄(그 작업 대화일 때만). 안 묶인 대화는 등록."""
+    import work_board as wb
+    u1 = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+    u2 = "https://claude.ai/chat/22222222-2222-2222-2222-222222222222"
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        items = mgr.cfg["todo_items"]
+        wb.add_todo(items, "12월 매매일지 입력", "")
+        tid = list(items)[-1]
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": u2}}
+        later = []
+        monkeypatch.setattr(mgr, "when_idle", lambda h, fn: later.append(fn))
+        mgr.assign_todo(tid, 701, "new")
+        assert items[tid]["await"] == {"hwnd": 701, "before": u2} and not items[tid].get("chats")
+        mgr.link_todo_chats(701, "Profile 1", u2)
+        assert "await" in items[tid]                          # 아직 예전 대화
+        mgr.link_todo_chats(701, "Profile 1", u1)
+        assert "await" not in items[tid] and [c["url"] for c in items[tid]["chats"]] == [u1]
+        assert wb.task_of_url(items, u1) == tid
+
+        mgr.windows[701]["chat_url"] = u1
+        mgr.cfg["work_status"]["acct:a@example.com"] = {"doing": "매매일지", "done": "11월분", "next": "12월분", "blocked": "",
+                                                        "url": u1, "at": "2026-12-06T09:00"}
+        state = mgr.dashboard_state()
+        row = [r for r in state["todos"] if r["id"] == tid][0]
+        assert row["own"] and row["news"] == "11월분" and row["next"] == "12월분" and row["chat_url"] == u1
+        assert state["unlinked"] == []                       # 지금 대화는 작업에 묶임
+
+        # 다른 계정이 이어받음 — 이어받는 글에 앞 작업자 상태, 지나온 계정에 쌓임
+        sent = []
+        monkeypatch.setattr(mgr, "reply_from_dashboard", lambda h, t, u: sent.append(t))
+        other = [k for k in mgr.profile_info if k != "Profile 1"][0]
+        mgr.windows = {702: {"key": other, "folder": other, "chat_url": u2}}
+        mgr.assign_todo(tid, 702, "here")
+        later[-1]()
+        assert "이어받습니다" in sent[0] and "11월분" in sent[0] and "12월분" in sent[0]
+        assert len(wb.trail(items[tid])) == 2
+
+        # 안 묶인 대화 → 작업으로 등록
+        mgr.windows = {703: {"key": "Profile 1", "folder": "Profile 1", "chat_url": "https://claude.ai/chat/33333333-3333-3333-3333-333333333333"}}
+        assert [u["url"][-4:] for u in mgr.dashboard_state()["unlinked"]] == ["3333"]
+        mgr.dashboard = cp.dashboard.DashboardServer(port=0)
+        mgr.dashboard.actions.put({"action": "todo_adopt", "key": "Profile 1", "hwnd": 703,
+                                   "url": "https://claude.ai/chat/33333333-3333-3333-3333-333333333333", "title": "학교 기물 관리"})
+        mgr.handle_dashboard_actions()
+        assert any(i["text"] == "학교 기물 관리" and i["state"] == "doing" for i in items.values())
+        assert mgr.dashboard_state()["unlinked"] == []
+    finally:
+        mgr.close()

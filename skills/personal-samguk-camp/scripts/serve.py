@@ -3,6 +3,7 @@
 /app/...     → 저장소의 app 폴더 (화면, 뽑기 규칙)
 /data/...    → 내 문서\\my-skills-data\\personal-samguk-camp (장수 명부, 그림)
 /api/camp    → 저장소 작업 현황을 전장으로(camp_state.py, 읽기만). ?fetch=1 이면 먼저 git fetch
+/api/mgr     → 크롬 프로필 매니저의 창별 상태·내가 할 일(mgr_state.py, 읽기만)
 """
 import http.server
 import json
@@ -16,6 +17,7 @@ import webbrowser
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import camp_state  # noqa: E402
 import chrome_link  # noqa: E402
+import mgr_state  # noqa: E402
 
 sys.path.insert(0, str(next(p / "_shared" for p in pathlib.Path(__file__).resolve().parents if (p / "_shared" / "skill_env.py").is_file())))
 from skill_env import data_dir  # noqa: E402
@@ -41,6 +43,22 @@ def camp_json(fetch: bool) -> bytes:
             at = time.time() if data.get("live") else time.time() - CACHE_SEC + 15
             _cache.update(at=at, data=json.dumps(data, ensure_ascii=False).encode("utf-8"))
         return _cache["data"]
+
+
+_mgr = {"at": 0.0, "data": b""}
+_mgr_lock = threading.Lock()
+
+
+def mgr_json() -> bytes:
+    """크롬 프로필 매니저의 창별 상태·내가 할 일(읽기만, 20초 저장)."""
+    with _mgr_lock:
+        if not _mgr["data"] or time.time() - _mgr["at"] > 20:
+            try:
+                data = mgr_state.build()
+            except Exception as e:
+                data = {"ok": False, "fresh": False, "windows": {}, "todo": [], "error": f"{type(e).__name__}: {e}"}
+            _mgr.update(at=time.time(), data=json.dumps(data, ensure_ascii=False).encode("utf-8"))
+        return _mgr["data"]
 
 
 # ───────── 저장 · 연대기 · 그림 받기 (모두 데이터 폴더 안에만 씀) ─────────
@@ -157,6 +175,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_error(403)
         if url.path == "/api/camp":
             return self._json(camp_json(fetch=urllib.parse.parse_qs(url.query).get("fetch") == ["1"]))
+        if url.path == "/api/mgr":
+            return self._json(mgr_json())
         if url.path == "/api/save":
             p = DATA / "save.json"
             return self._json(p.read_bytes() if p.is_file() else b"{}")

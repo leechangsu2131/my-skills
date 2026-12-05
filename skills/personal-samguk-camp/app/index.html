@@ -395,6 +395,7 @@ function showAssign(seat) {
     const prev = seatOf(g.name_ja);
     if (prev) Object.assign(state.seats[prev.id], { card: null, st: '대기', task: null });
     Object.assign(state.seats[seat.id], { card: g.name_ja, st: '대기', task: null });
+    if (typeof applyMgr === 'function') applyMgr();  // 크롬 창 자리면 실제 상태를 바로 다시 씌움
     save(); closePanel();
     say({ g, name: g.표시명, text: `${seat.label} 자리를 맡겠사옵니다. 주공의 명만 기다리겠나이다.`, opts: [{ t: '좋다', fn: closeDlg }] });
   });
@@ -491,17 +492,19 @@ function showPetitions() {
     (ms.length ? `<h3>전장의 미션 (저장소 실제 상황 · ${esc((CAMP.generated || '').slice(11, 16))} 정찰)</h3>
       <p class="muted">고를 것을 누르면 Claude Code 에 줄 명령서가 복사됩니다. 실제로 풀리면 다음 정찰 때 미션이 사라지며 모집령이 내려옵니다(30분 안이면 1장 더).</p>`
       + ms.map(m => missionHTML(m, true)).join('') + '<h3>그 밖의 상소</h3>' : '') +
-    `<p class="muted">그 일을 실제로 처리한 뒤 [처리함]을 누르십시오. 처리하면 모집령 1장, 30분 안이면 1장 더, 올린 장수의 충성이 오릅니다.
-     오늘 3건 이상 처리하고 상소함을 비우면 천하태평 보너스 3장. (지금은 가짜 상소입니다. 나중에 매니저의 '내가 할 일'과 이어집니다)</p>` +
+    `<p class="muted">${mgrLine()}<br>크롬 매니저의 '내가 할 일'이 상소로 올라옵니다. 크롬에서 처리하면(답을 보냄·막힘 풀림) 1분쯤 뒤 저절로 처리되어 모집령 1장, 30분 안이면 1장 더, 그 자리 장수의 충성이 오릅니다.
+     오늘 3건 이상 처리하고 상소함을 비우면 천하태평 보너스 3장.</p>` +
     (ps.length ? '<ul class="list">' + ps.map(p => {
       const age = Math.floor((now - p.at) / 60000), fast = now - p.at <= FAST_MS;
       return `<li>${esc(p.title)} <span class="muted">${age}분 전</span> ${fast ? '<span class="tag up">⚡ 30분 안</span>' : ''}
-        ${p.kind === 'hard' ? `<span class="pbtn" data-go="${esc(p.seat)}">가서 명령하기</span>` : p.kind === 'art' ? `<span class="pbtn" data-art="${esc(p.slot)}">🎨 그림 올리기</span>` : `<span class="pbtn" data-done="${p.id}">처리함</span>`}</li>`;
+        ${p.kind === 'hard' ? `<span class="pbtn" data-go="${esc(p.seat)}">가서 명령하기</span>` : p.kind === 'art' ? `<span class="pbtn" data-art="${esc(p.slot)}">🎨 그림 올리기</span>`
+          : p.kind === 'mgr' ? (p.sid ? `<span class="pbtn" data-open="${esc(p.sid)}">🌐 그 창 열기</span>` : '<span class="muted">매니저에서 처리</span>') : `<span class="pbtn" data-done="${p.id}">처리함</span>`}</li>`;
     }).join('') + '</ul>' : '<p class="big">상소함이 비었사옵니다. 천하가 태평하옵니다.</p>') +
     `<p>오늘 처리 ${state.resolvedToday}건${state.peaceDone ? ' · 천하태평 보너스 받음' : ''}</p>`);
   if (ms.length) bindMissionButtons();
   for (const b of $('pbody').querySelectorAll('[data-done]')) b.onclick = () => { const r = resolvePetition(+b.dataset.done); closePanel(); thank(r); };
   for (const b of $('pbody').querySelectorAll('[data-art]')) b.onclick = () => artQuest(b.dataset.art);
+  for (const b of $('pbody').querySelectorAll('[data-open]')) b.onclick = () => { const sid = b.dataset.open; openIn(sid, PROF.lastClaude[sid] || 'https://claude.ai/'); };
   for (const b of $('pbody').querySelectorAll('[data-go]')) b.onclick = () => {
     const s = SEATS.find(x => x.id === b.dataset.go); closePanel();
     if (s) { player.x = s.x; player.y = s.y + 40; talkSeat(s); }
@@ -555,6 +558,7 @@ const VOICE = {
 function talkSeat(seat) {
   const ss = state.seats[seat.id];
   if (ss.live || (state.seatWorker && state.seatWorker[seat.id])) return talkLiveSeat(seat);
+  if (ss.mgr) return talkMgrSeat(seat);
   if (!ss.card) {
     return say({ name: '빈자리 · ' + seat.label, icon: '空', text: `${seat.zone.name}의 이 자리를 맡을 장수가 없사옵니다.\n(이 구역은 ${seat.zone.stat}이 높은 장수가 경험치를 더 받습니다)`, opts: [{ t: '장수 임명', fn: () => showAssign(seat) }, ...openOpts(seat), { t: '물러가라', fn: closeDlg }] });
   }
@@ -621,8 +625,14 @@ function talkPlace(p) {
   else if (p.id === 'desk') showPetitions();
   else if (p.id === 'board') { closeDlg(); showBoard(); }
   else if (p.id === 'granary') {
-    const tired = SEATS.filter(s => state.seats[s.id].st === '병량고갈').length;
-    say({ name: '병량고 관리인', icon: '糧', text: `지금 병량이 떨어진 부대는 ${tired}곳이옵니다.\n(시제품이라 가짜 수치입니다. 나중에 Claude 사용량과 풀리는 시각을 보여 드립니다)`, opts: [{ t: '알겠다', fn: closeDlg }] });
+    // 실제: 매니저가 본 사용량 소진 창과 풀리는 시각
+    const out = MGR && MGR.ok ? Object.values(MGR.windows).filter(w => w.kind === 'stopped') : [];
+    const by = {};  // 풀리는 시각별로 묶음
+    for (const w of out) { const m = String(w.pause || w.kind_note || '').match(/\d{1,2}:\d\d/); (by[m ? m[0] : '시각 모름'] = by[m ? m[0] : '시각 모름'] || []).push(w.name); }
+    const lines = Object.keys(by).sort().map(k => `· ${k} 풀림 — ${by[k].join(', ')}`);
+    const text = !MGR || !MGR.ok ? '크롬 매니저 기록을 찾지 못해 병량을 셀 수 없사옵니다.'
+      : out.length ? `병량(사용량)이 다한 부대 ${out.length}곳이옵니다.\n${lines.join('\n')}` : '모든 부대의 병량이 넉넉하옵니다.';
+    say({ name: '병량고 관리인', icon: '糧', text: text + (MGR && MGR.ok && !MGR.fresh ? `\n(${mgrAge()}분 전 기록)` : ''), opts: [{ t: '알겠다', fn: closeDlg }] });
   }
 }
 function buyTicket() {
@@ -639,7 +649,7 @@ function tick() {
   rollDay();
   for (const s of SEATS) {
     const ss = state.seats[s.id];
-    if (ss.live) continue;  // 실제 작업자 자리는 정찰 소식으로만 바뀐다(가짜 타이머 없음)
+    if (ss.live || ss.mgr) continue;  // 실제 작업자·크롬 창 자리는 실제 소식으로만 바뀐다(가짜 타이머 없음)
     if (ss.st === '교전' && now >= ss.end) {
       if (!ss.hard && Math.random() < 0.15) {
         ss.st = '고전'; ss.hard = true;
@@ -655,7 +665,7 @@ function tick() {
   if (stale.length) { state.petitions = state.petitions.filter(p => !stale.includes(p)); changed = true; }
   // 가짜 상소: 1~2분마다 하나(쌓인 것이 5건 미만일 때)
   if (!state.nextPetition) { state.nextPetition = now + 20000; changed = true; }
-  if (now >= state.nextPetition && !(CAMP && CAMP.live)) {  // 실제 전장 소식이 오면 가짜 상소는 멈춤
+  if (now >= state.nextPetition && !(CAMP && CAMP.live) && !(MGR && MGR.fresh)) {  // 실제 소식이 오면 가짜 상소는 멈춤
     state.nextPetition = now + 60000 + Math.random() * 60000;
     if (state.petitions.filter(p => p.kind === 'todo').length < 5) {
       const assigned = SEATS.map(s => state.seats[s.id].card).filter(Boolean);
@@ -878,7 +888,7 @@ function showHoverCard(seat, e) {
   const key = [ja, ss.st, ss.task, Math.round(o.exp || 0), o.loyalty, o.stars, o.skill, state.artVer, seat.id].join('|');
   if (el._ja !== key) {  // 상태·Lv·친밀도·그림이 바뀌면 다시 그림
     el._ja = key;
-    const stTxt = { 교전: `⚔ ${ss.task || ''} 공략 중`, 고전: `❗ ${ss.task || ''}에서 막힘`, 결재: `🏳 ${ss.task || ''} 결재 대기`, 병량고갈: '💤 병량 고갈', 대기: '대기 중' }[ss.st] || ss.st;
+    const stTxt = { 교전: `⚔ ${ss.task || ''} 공략 중`, 고전: `❗ ${ss.task || ''}에서 막힘`, 결재: `🏳 ${ss.task || ''} 결재 대기`, 병량고갈: '💤 병량 고갈 ' + (ss.pause || ''), 대기: ss.mgr && ss.note ? `대기 — ${ss.note}` : '대기 중' }[ss.st] || ss.st;
     el.innerHTML = `${portrait(g)}<div class="hc-name">${esc(g.표시명)} <span class="hc-g g-${g.등급}">${g.등급}</span> ${stars(o.stars || 1)}</div>
       <div>Lv ${lv(o.exp || 0)} · 친밀도 ${o.loyalty || 0} ${bondTitle(o)}</div>
       <div>통 ${g.통솔} · 무 ${g.무력} · 지 ${g.지력} · 정 ${g.정치} · 매 ${g.매력}</div>
@@ -1505,7 +1515,7 @@ function openOpts(seat) {  // 대화창에 붙는 '바로 열기' 고를 것들
     out.push({ t: `🌐 Claude 열기 — ${profName(sid)} 크롬${last ? ' (마지막 대화 이어서)' : ''}`, fn: () => { closeDlg(); openIn(sid, last || 'https://claude.ai/'); const ja = state.seats[seat.id].card; if (ja) talkBond(ja); } });
     out.push({ t: `🌐 ChatGPT 열기 (떠돌이 모사) — ${profName(sid)} 크롬`, fn: () => { closeDlg(); openIn(sid, 'https://chatgpt.com/'); } });
   }
-  out.push({ t: sid ? '🔗 크롬 프로필 바꾸기' : '🔗 크롬 프로필 잇기', fn: () => chooseProfile(sid => { state.seatProfile = state.seatProfile || {}; state.seatProfile[seat.id] = sid; save(); toast(`${seatLabel(seat)} 자리에 ${profName(sid)} 크롬을 이었습니다`); }, seat.zone.group) });
+  out.push({ t: sid ? '🔗 크롬 프로필 바꾸기' : '🔗 크롬 프로필 잇기', fn: () => chooseProfile(sid => { state.seatProfile = state.seatProfile || {}; state.seatProfile[seat.id] = sid; applyMgr(); save(); toast(`${seatLabel(seat)} 자리에 ${profName(sid)} 크롬을 이었습니다`); }, seat.zone.group) });
   return out;
 }
 function chooseProfile(done, group) {
@@ -1517,6 +1527,83 @@ function chooseProfile(done, group) {
   openPanel('크롬 프로필 고르기',
     (first.length ? `<h3>${esc(group)} 그룹</h3><div>${first.map(btn).join('')}</div>` : '') + `<h3>그 밖의 프로필</h3><div>${rest.map(btn).join('')}</div>`);
   for (const b of $('pbody').querySelectorAll('[data-sid]')) b.onclick = () => { closePanel(); done(b.dataset.sid); };
+}
+
+// ───────── 크롬 매니저의 실제 상태 (ISSUE-003 · 009) ─────────
+// 연무장 밖 자리는 그 자리의 크롬 프로필 창 상태를 그대로 보인다: 답하는 중=교전, 내 답 필요=결재, 일지 막힘=고전, 사용량 소진=병량 고갈
+// 상소함은 매니저의 '내가 할 일'. 매니저에서 풀리면(답을 보냄·막힘 풀림) 다음 정찰 때 상소가 저절로 처리되고 모집령이 내려온다
+let MGR = null;
+const KIND_ST = { run: '교전', ask: '결재', unread: '결재', stopped: '병량고갈', done: '대기', idle: '대기' };
+async function loadMgr() {
+  try { MGR = await fetch('/api/mgr').then(r => r.json()); } catch (e) { return; }
+  applyMgr();
+}
+function mgrWin(seat) { const sid = seat.zone.id !== LIVE_ZONE && seatProfile(seat); return sid && MGR && MGR.windows ? MGR.windows[sid] || null : null; }
+function applyMgr() {
+  if (!MGR || !MGR.ok || !ROSTER.length) return;
+  state.mgrSeen = state.mgrSeen || {};
+  const news = [];
+  for (const s of SEATS) {
+    if (s.zone.id === LIVE_ZONE) continue;
+    const ss = state.seats[s.id], sid = seatProfile(s), w = mgrWin(s);
+    if (!w) { if (ss.mgr) Object.assign(ss, { mgr: false, st: '대기', task: null, note: '', pause: '', blocked: '' }); continue; }
+    if (!ss.mgr && (ss.st === '교전' || ss.st === '고전')) state.petitions = state.petitions.filter(p => !(p.kind === 'hard' && p.seat === s.id));  // 가짜 전투는 거둠
+    Object.assign(ss, { mgr: true, st: w.blocked ? '고전' : KIND_ST[w.kind] || '대기', task: w.chat_title || null, note: w.kind_note || '',
+      pause: w.pause || '', blocked: w.blocked || '', open: !!w.open, hard: false });
+    // 답하던 창이 끝남·내 답 필요로 바뀜 → 보고 도착 알림만. 답 한 번마다 재화를 주면 사용량을 낭비하게 되므로 보상은 없다
+    // (보상은 일이 실제로 풀릴 때: 상소 처리·미션 해결·성 함락)
+    if (MGR.fresh && state.mgrSeen[sid] === 'run' && (w.kind === 'done' || w.kind === 'ask')) news.push(reportSeat(s, w));
+    state.mgrSeen[sid] = w.kind;
+  }
+  if (MGR.fresh) {
+    state.petitions = state.petitions.filter(p => p.kind !== 'todo');  // 가짜 상소는 거둠
+    syncMgrTodo(news);
+  }
+  save();
+  if (news.length) toast(news.slice(0, 4).join('\n'), 4000);
+}
+function reportSeat(s, w) {
+  const ss = state.seats[s.id], g = ss.card && BY[ss.card];
+  const line = `${g ? g.표시명 + '(' + w.name + ')' : w.name}: '${(w.chat_title || '맡은 일').slice(0, 24)}' ${w.kind === 'ask' ? '주공의 답을 청함' : '보고 올림'}`;
+  floats.push({ x: s.x, y: s.y - 40, t: w.kind === 'ask' ? '주공!' : '보고 도착', life: 2.2, col: w.kind === 'ask' ? '#c0392b' : '#1f6f8b' });
+  return line;
+}
+function syncMgrTodo(news) {
+  const items = (MGR.todo || []).filter(t => t.kind !== 'pause');  // ⏸ 풀리기를 기다리는 것은 병량고에서 본다
+  const ids = new Set(items.map(t => t.id));
+  for (const p of state.petitions.filter(p => p.kind === 'mgr' && !ids.has(p.mid))) {
+    const r = resolvePetition(p.id);
+    if (r) news.push(`상소 처리됨: ${p.title.slice(2, 30)} (${r.msg})`);
+  }
+  for (const t of items) {
+    if (state.petitions.some(p => p.kind === 'mgr' && p.mid === t.id)) continue;
+    const seat = SEATS.find(s => s.zone.id !== LIVE_ZONE && seatProfile(s) === t.sid);
+    addPetition({ kind: 'mgr', mid: t.id, sid: t.sid || '', card: seat ? state.seats[seat.id].card : null, title: t.text });
+  }
+}
+function mgrAge() { return MGR && MGR.at ? Math.round((Date.now() - new Date(MGR.at.replace(' ', 'T')).getTime()) / 60000) : null; }
+function mgrLine() {
+  if (!MGR || !MGR.ok) return '크롬 프로필 매니저 기록을 찾지 못했습니다(매니저를 켜 두면 1분마다 기록합니다).';
+  return MGR.fresh ? `크롬 매니저 ${esc(MGR.at.slice(11, 16))} 기록 (${esc(MGR.source)})` : `⚠ 크롬 매니저 기록이 ${mgrAge()}분 전 것입니다 — 매니저가 꺼져 있나요?`;
+}
+function talkMgrSeat(seat) {
+  const ss = state.seats[seat.id], g = ss.card && BY[ss.card];
+  if (g) talkBond(ss.card);
+  const who = profName(seatProfile(seat)) || seat.label, title = ss.task ? `'${ss.task}'` : '';
+  const now = {
+    교전: `${who} 창에서 ${title} 답하는 중이옵니다. 끝나면 보고를 올리겠나이다.`,
+    결재: `${who} 창이 ${title}에서 주공의 답을 기다리옵니다.\n크롬에서 답을 보내시면 상소가 저절로 처리되옵니다.`,
+    고전: `${who} 창이 ${title}에서 막혔사옵니다.\n막힌 까닭: ${ss.blocked}`,
+    병량고갈: `${who} 창은 병량(사용량)이 다했사옵니다. ${ss.pause || ''}\n${ss.note || ''}`,
+    대기: `${who} 창 — ${ss.open ? (ss.note || '쉬는 중') : '닫혀 있음'}${title ? `\n마지막 일: ${title}` : ''}`,
+  }[ss.st] || ss.st;
+  const head = g ? VOICE[topStat(g)][ss.st === '고전' ? 'hard' : 'hi'] + '\n' : '';
+  const opts = [...openOpts(seat)];
+  if (g) opts.push({ t: '열전 보기', fn: () => { closeDlg(); showBio(g); } }, { t: `훈련 (군자금 ${TRAIN_COST} → 경험치 +${TRAIN_EXP})`, fn: () => train(seat) });
+  opts.push({ t: g ? '장수 교체' : '장수 임명', fn: () => showAssign(seat) });
+  if (g) opts.push({ t: '해임 (자리 비우기)', fn: () => { Object.assign(ss, { card: null }); save(); closeDlg(); } });
+  opts.push({ t: '물러가라', fn: closeDlg });
+  say({ g: g || null, icon: g ? undefined : '空', name: `${g ? g.표시명 + ' · ' : ''}${seatLabel(seat)}`, text: head + now, opts });
 }
 
 // ───────── 친밀도 · 결의형제 (ISSUE-012) ─────────
@@ -1773,7 +1860,8 @@ function enterGame() {
   CAM.zoom = ZOOMS[state.zoomIdx || 0] || 1;
   try { await loadRoster(); }
   catch (e) { hideTitle(); say({ name: '오류', text: '장수 명부(generals.json)를 읽지 못했습니다.\n"실행.bat"으로 열었는지, 명부를 만들었는지(scripts\\build_roster.py) 확인해 주세요.' }); return; }
-  hud(); tick(); loadCamp(false); loadProfiles();
+  hud(); tick(); loadCamp(false); loadProfiles().then(loadMgr);
+  setInterval(() => { if (!document.hidden) loadMgr(); }, 30000);  // 크롬 매니저는 1분마다 기록한다
   requestAnimationFrame(frame);
   showTitle();
 })();

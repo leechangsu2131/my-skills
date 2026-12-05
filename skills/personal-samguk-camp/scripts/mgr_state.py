@@ -1,0 +1,144 @@
+"""크롬 프로필 매니저의 실제 상태를 읽는다(읽기만). ISSUE-003
+
+재료: 매니저가 1분마다 남기는 상태 기록 `my-skills-data/util-chrome-profiles/state/날짜.jsonl`
+(util-chrome-profiles/state_log.py — 바뀐 창만 적고 10분마다 전부). 마지막 '전부' 기록부터 앞으로 다시 맞춰 지금 상태를 만든다.
+매니저 현황판이 켜져 있으면(dashboard.json) 매니저가 만든 '내가 할 일' 목록도 함께 받는다(GET 만).
+
+창 key(`Profile 28`, `edge:Profile 1`)는 chrome_link 의 sid(`acct:이메일`)로 바꿔, 군영 자리의 크롬 프로필과 맞춘다.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import chrome_link
+from skill_env import data_dir
+
+FRESH_SEC = 300          # 마지막 기록이 5분보다 오래되면 매니저가 꺼진 것으로 본다
+FIELDS = ("name", "group", "open", "status", "kind", "kind_note", "chat_title", "pause", "blocked", "rec")
+
+
+def _state_dir() -> Path:
+    return data_dir("util-chrome-profiles", create=False) / "state"
+
+
+def replay(root: Path, now: datetime | None = None) -> tuple[dict, str, dict]:
+    """(창 key → 줄, 마지막 기록 시각, 맨 위 덧붙임) — 오늘(없으면 어제) 파일의 마지막 전부 기록부터 맞춘다."""
+    now = now or datetime.now()
+    recs: list[dict] = []
+    for day in (now.date() - timedelta(days=1), now.date()):
+        f = root / f"{day:%Y-%m-%d}.jsonl"
+        if not f.is_file():
+            continue
+        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and isinstance(r.get("w"), dict):
+                recs.append(r)
+    start = max((i for i, r in enumerate(recs) if r.get("full")), default=None)
+    if start is None:
+        return {}, "", {}
+    win: dict[str, dict] = {}
+    for r in recs[start:]:
+        if r.get("full"):
+            win = {}
+        for k, v in r["w"].items():
+            if isinstance(v, dict):
+                win[k] = v
+        for k in r.get("gone") or []:
+            win.pop(k, None)
+    last = recs[-1]
+    return win, str(last.get("t", "")), {k: last.get(k) for k in ("idle",) if k in last}
+
+
+def _sid_map() -> dict[str, str]:
+    """창 key(브라우저 접두어 + 프로필 폴더) → chrome_link sid."""
+    out = {}
+    for sid, p in chrome_link.profiles().items():
+        out[("edge:" if p["browser"] == "Edge" else "") + p["folder"]] = sid
+    return out
+
+
+def _live_todo() -> list[dict] | None:
+    """현황판이 켜져 있으면 매니저가 만든 '내가 할 일'. 못 읽으면 None(기록으로 만든 목록을 씀)."""
+    info = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "my-skills" / "util-chrome-profiles" / "dashboard.json"
+    try:
+        d = json.loads(info.read_text(encoding="utf-8"))
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", int(d["port"]), timeout=3)
+        conn.request("GET", f"/api/state?t={d['token']}")
+        resp = conn.getresponse()
+        body = resp.read()
+        conn.close()
+        if resp.status != 200:
+            return None
+        todo = json.loads(body).get("todo")
+        return todo if isinstance(todo, list) else None
+    except Exception:
+        return None
+
+
+def _todo_id(text: str, key: str) -> str:
+    # 시각(07:20)·숫자 개수는 바뀌어도 같은 일로 본다
+    stem = "".join(ch for ch in text if not ch.isdigit())[:60]
+    return hashlib.sha1(f"{key}|{stem}".encode("utf-8")).hexdigest()[:12]
+
+
+KIND_OF_MARK = {"❓": "ask", "🚧": "blocked", "⏸": "pause", "▶": "resume", "❗": "none", "⚠": "dup", "📝": "no_task"}
+
+
+def build() -> dict:
+    root = _state_dir()
+    win, at, top = replay(root)
+    try:
+        fresh = bool(at) and (datetime.now() - datetime.strptime(at, "%Y-%m-%d %H:%M:%S")).total_seconds() <= FRESH_SEC
+    except ValueError:
+        fresh = False
+    smap = _sid_map()
+    key_to_sid = {k: smap.get(k, k) for k in win}
+    windows = {}
+    for k, v in win.items():
+        row = {f: v.get(f) for f in FIELDS if v.get(f) not in (None, "")}
+        row["key"] = k
+        windows[key_to_sid[k]] = row
+    # 내가 할 일: 매니저 현황판이 켜져 있으면 그것, 아니면 기록으로 같은 규칙(❓ 답 필요 · 🚧 일지 막힘)
+    todo = []
+    live = _live_todo() if fresh else None
+    if live is not None:
+        name_sid = {r.get("name"): s for s, r in windows.items() if r.get("name")}
+        for t in live:
+            text = str(t.get("text", ""))[:200]
+            key = str(t.get("key") or "")
+            sid = key_to_sid.get(key) or smap.get(key) or ""
+            if not sid:  # key 가 없는 줄은 '이름:' 으로 창을 찾는다
+                who = text[2:].split(":")[0].strip()
+                sid = name_sid.get(who, "")
+            todo.append({"id": _todo_id(text, key), "text": text, "sid": sid, "kind": KIND_OF_MARK.get(text[:1], "etc")})
+    else:
+        for sid, r in windows.items():
+            who = r.get("name", "")
+            if r.get("kind") == "ask":
+                text = f"❓ {who}: {r.get('kind_note') or '질문으로 끝남'} — 답이 필요해요"
+            elif r.get("blocked"):
+                text = f"🚧 {who}: 일지 막힘 — {str(r['blocked'])[:80]}"
+            else:
+                continue
+            todo.append({"id": _todo_id(text, r["key"]), "text": text, "sid": sid, "kind": KIND_OF_MARK[text[:1]]})
+    return {"ok": bool(win), "fresh": fresh, "at": at, "source": "현황판" if live is not None else "상태 기록",
+            "windows": windows, "todo": todo, **top}
+
+
+if __name__ == "__main__":
+    import sys
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    d = build()
+    print(f"매니저 기록 {d['at']} ({'최신' if d['fresh'] else '오래됨'}, {d['source']}) 창 {len(d['windows'])}개")
+    for t in d["todo"]:
+        print("  할 일:", t["text"])

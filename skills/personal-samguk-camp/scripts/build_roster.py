@@ -74,7 +74,7 @@ def main():
         st = [int(x) for x in r[7:12]]
         name = hanja.translate(r[1], "substitution")
         gen.append(dict(
-            name=FIX.get(name, name), name_ja=r[1], born=r[4], appear=r[5], died=r[6],
+            name=FIX.get(name, name), name_ja=r[1], 성별="여" if r[3] == "女" else "남", born=r[4], appear=r[5], died=r[6],
             통솔=st[0], 무력=st[1], 지력=st[2], 정치=st[3], 매력=st[4], 합계=sum(st),
             # 점수 = 가장 높은 능력치 둘의 합 + 다섯 능력치 합의 10% (특기형과 만능형을 함께 살림)
             점수=round(sum(sorted(st)[-2:]) + 0.1 * sum(st), 1),

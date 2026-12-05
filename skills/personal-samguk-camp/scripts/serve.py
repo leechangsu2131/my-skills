@@ -42,6 +42,87 @@ def camp_json(fetch: bool) -> bytes:
         return _cache["data"]
 
 
+# ───────── 저장 · 연대기 · 그림 받기 (모두 데이터 폴더 안에만 씀) ─────────
+_write_lock = threading.Lock()
+ART_SLOTS = {"title", "camp", "world", "b_armory", "b_library", "b_tower", "b_drill", "b_depot",
+             "p_inn", "p_board", "p_desk", "p_granary"}
+
+
+def _atomic(path: pathlib.Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".part")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+
+
+def write_save(state: dict) -> dict:
+    """진행 저장. 하루 한 번 backups/save-YYYYMMDD.json 으로도 남긴다(최근 14개)."""
+    if not isinstance(state, dict):
+        return {"ok": False}
+    body = json.dumps(state, ensure_ascii=False).encode("utf-8")
+    with _write_lock:
+        _atomic(DATA / "save.json", body)
+        bk = DATA / "backups" / f"save-{time.strftime('%Y%m%d')}.json"
+        if not bk.is_file():
+            _atomic(bk, body)
+            for old in sorted(bk.parent.glob("save-*.json"))[:-14]:
+                old.unlink(missing_ok=True)
+    return {"ok": True}
+
+
+def add_chronicle(entry: dict) -> dict:
+    """연대기 한 줄: 의형제·S급 획득·그림 봉납·함락 같은 큰일."""
+    if not isinstance(entry, dict):
+        return {"ok": False}
+    line = {"at": time.strftime("%Y-%m-%d %H:%M"), "kind": str(entry.get("kind", ""))[:20], "text": str(entry.get("text", ""))[:300]}
+    with _write_lock:
+        with open(DATA / "chronicle.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(line, ensure_ascii=False) + "\n")
+    return {"ok": True, **line}
+
+
+def read_chronicle(limit: int = 300) -> list:
+    p = DATA / "chronicle.jsonl"
+    if not p.is_file():
+        return []
+    out = []
+    for ln in p.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]:
+        try:
+            out.append(json.loads(ln))
+        except ValueError:
+            pass
+    return out
+
+
+_names: set[str] = set()
+
+
+def roster_names() -> set[str]:
+    if not _names and (DATA / "generals.json").is_file():
+        _names.update(g["표시명"] for g in json.loads((DATA / "generals.json").read_text(encoding="utf-8")))
+    return _names
+
+
+def save_art(name: str, data: bytes) -> tuple[dict, int]:
+    """그림 받기. 이름은 정해진 자리(ART_SLOTS)나 portrait:/sd: + 명부의 표시명만. 그림 파일(PNG·JPEG·WEBP)인지 머리를 확인한다."""
+    if not (data[:8] == b"\x89PNG\r\n\x1a\n" or data[:3] == b"\xff\xd8\xff" or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")):
+        return {"ok": False, "error": "그림 파일(PNG·JPG·WEBP)이 아닙니다"}, 400
+    if name in ART_SLOTS:
+        path = DATA / "art" / f"{name}.png"
+    elif name.startswith(("portrait:", "sd:")):
+        kind, _, who = name.partition(":")
+        if who not in roster_names():
+            return {"ok": False, "error": "명부에 없는 장수입니다"}, 400
+        path = DATA / ("portraits" if kind == "portrait" else "sd") / f"{who}.png"
+    else:
+        return {"ok": False, "error": "알 수 없는 자리입니다"}, 400
+    with _write_lock:
+        if path.is_file():  # 바꾸기 전 그림은 old/ 에 남긴다
+            _atomic(path.parent / "old" / f"{path.stem}-{time.strftime('%Y%m%d%H%M%S')}.png", path.read_bytes())
+        _atomic(path, data)
+    return {"ok": True, "path": str(path.relative_to(DATA)).replace("\\", "/")}, 200
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def _host_ok(self) -> bool:
         """다른 웹사이트가 이 서버를 부르지 못하게(DNS 리바인딩·몰래 fetch) Host 를 확인한다."""
@@ -57,19 +138,55 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_error(403)
         super().do_HEAD()
 
+    def _json(self, obj, code: int = 200):
+        body = obj if isinstance(obj, bytes) else json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         if not self._host_ok():
             return self.send_error(403)
         url = urllib.parse.urlsplit(self.path)
         if url.path == "/api/camp":
-            body = camp_json(fetch=urllib.parse.parse_qs(url.query).get("fetch") == ["1"])
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
+            return self._json(camp_json(fetch=urllib.parse.parse_qs(url.query).get("fetch") == ["1"]))
+        if url.path == "/api/save":
+            p = DATA / "save.json"
+            return self._json(p.read_bytes() if p.is_file() else b"{}")
+        if url.path == "/api/chronicle":
+            return self._json(read_chronicle())
         super().do_GET()
+
+    def do_POST(self):
+        # 다른 웹사이트가 몰래 보내는 요청(CSRF)을 막는다: Host·Origin 이 이 서버여야 하고, 본문 형식도 맞아야 한다
+        port = self.server.server_address[1]
+        origin_ok = self.headers.get("Origin", "") in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+        if not self._host_ok() or not origin_ok:
+            return self.send_error(403)
+        url = urllib.parse.urlsplit(self.path)
+        ctype = self.headers.get("Content-Type", "")
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return self.send_error(400)
+        if url.path in ("/api/save", "/api/chronicle"):
+            if not ctype.startswith("application/json") or size > 2_000_000:
+                return self.send_error(415 if size <= 2_000_000 else 413)
+            try:
+                data = json.loads(self.rfile.read(size).decode("utf-8"))
+            except ValueError:
+                return self.send_error(400)
+            if url.path == "/api/save":
+                return self._json(write_save(data))
+            return self._json(add_chronicle(data))
+        if url.path == "/api/art":
+            if not ctype.startswith("application/octet-stream") or size > 25_000_000:
+                return self.send_error(415 if size <= 25_000_000 else 413)
+            name = urllib.parse.parse_qs(url.query).get("name", [""])[0]
+            return self._json(*save_art(name, self.rfile.read(size)))
+        self.send_error(404)
 
     def translate_path(self, path):
         route = urllib.parse.urlsplit(path).path

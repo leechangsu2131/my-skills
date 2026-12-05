@@ -111,6 +111,25 @@ canvas#cv{border:6px solid #3a2410;outline:2px solid #b8913a;box-shadow:0 0 0 10
 .lcand .card.sel{outline:3px solid #c0392b;transform:translateY(-3px)}
 .sw{display:inline-block;width:34px;height:34px;border-radius:50%;margin-right:8px;cursor:pointer;border:3px solid #fff8}
 .sw.sel{border-color:#2b1d0e;transform:scale(1.15)}
+/* S급 등장: 빛살이 도는 전면 연출 */
+#scut{position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;background:radial-gradient(circle,#3a2508ee 0,#0b0703f5 70%);cursor:pointer;overflow:hidden}
+#scut .rays{position:absolute;width:200vmax;height:200vmax;background:repeating-conic-gradient(from 0deg,#ffd76a33 0 6deg,#0000 6deg 18deg);animation:spin 14s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#scut .sc-in{position:relative;text-align:center;animation:rise .7s ease-out}
+@keyframes rise{from{transform:scale(.6);opacity:0}to{transform:none;opacity:1}}
+#scut .pt{width:300px;height:400px;margin:0 auto;border-width:5px;box-shadow:0 0 60px 20px #d4a01788}
+#scut .pt span{font-size:180px}
+.sc-name{font-family:'BrushKR',serif;font-size:84px;color:#fff4d6;text-shadow:0 0 20px #d4a017,0 3px 0 #5a1f14;margin-top:6px}
+.sc-grade{color:#ffd76a;font-size:20px;letter-spacing:6px}
+.sc-line{color:#f6e7c1;font-size:24px;margin:10px 0}
+/* 명령 컷인: 대각선 띠 */
+#cutin{position:fixed;left:0;right:0;top:34%;z-index:40;display:none;pointer-events:none}
+#cutin .ci-band{display:flex;align-items:center;gap:18px;padding:10px 40px;transform:skewY(-4deg);animation:slide 1.7s ease-out forwards}
+#cutin.ci-S .ci-band{background:linear-gradient(90deg,#0000,#8a6a10ee 15%,#d4a017ee 50%,#8a6a10ee 85%,#0000)}
+#cutin.ci-A .ci-band{background:linear-gradient(90deg,#0000,#4a1f6aee 15%,#7d3c98ee 50%,#4a1f6aee 85%,#0000)}
+@keyframes slide{0%{transform:translateX(-100%) skewY(-4deg)}15%{transform:translateX(0) skewY(-4deg)}80%{transform:translateX(0) skewY(-4deg);opacity:1}100%{transform:translateX(30%) skewY(-4deg);opacity:0}}
+#cutin .ci-name{font-family:'BrushKR',serif;font-size:54px;color:#fff;text-shadow:0 2px 0 #000}
+#cutin .ci-line{font-size:24px;color:#fff4d6;text-shadow:0 1px 3px #000}
 </style>
 </head>
 <body>
@@ -125,6 +144,7 @@ canvas#cv{border:6px solid #3a2410;outline:2px solid #b8913a;box-shadow:0 0 0 10
         <div class="tbtn" id="tContinue">이어하기</div>
         <div class="tbtn" id="tNew">새 군주로 시작</div>
         <div class="tbtn" id="tArt">그림 넣는 법</div>
+        <div class="tbtn" id="tArtQ" style="font-size:16px;min-width:0;padding:6px 16px">🎨 이 첫 화면 그림 보강하기</div>
       </div>
     </div>
     <div id="lordForm">
@@ -147,13 +167,17 @@ canvas#cv{border:6px solid #3a2410;outline:2px solid #b8913a;box-shadow:0 0 0 10
   <div class="hb btn" id="bWorld">🗺 지도 (M)</div>
   <div class="hb btn" id="bPetition">📨 상소</div>
   <div class="hb btn" id="bOwned">👥 장수</div>
-  <div class="hb btn" id="bReward">🏆 논공행상</div>
-  <div class="hb btn" id="bHelp">❓ 조작법</div>
-  <div class="hb btn" id="bTest" title="시제품 시험용: 모집령 +10">＋시험</div>
   <div class="hb btn" id="bSkills">📜 전법</div>
+  <div class="hb btn" id="bArt" title="그림 목록 — 떠돌이 모사에게 맡기기">🎨 그림</div>
+  <div class="hb btn" id="bChron" title="연대기 — 큰일 기록">📖</div>
+  <div class="hb btn" id="bReward" title="논공행상">🏆</div>
+  <div class="hb btn" id="bHelp" title="조작법">❓</div>
+  <div class="hb btn" id="bTest" title="시제품 시험용: 모집령 +10">＋</div>
 </div>
 <div id="dialog"><div id="dportrait"></div><div id="dbody"><div id="dname"></div><div id="dtext"></div><div id="dopts"></div></div></div>
 <div id="toast"></div>
+<div id="scut"></div>
+<div id="cutin"></div>
 <div id="panel"><div id="phead"><div id="ptitle"></div><div id="pclose">닫기 (Esc)</div></div><div id="pbody"></div></div>
 
 <script>
@@ -214,13 +238,38 @@ function fresh() {
   return { tickets: 30, gold: 500, sinceA: 0, sinceS: 0, pulls: 0, owned: {}, seats: {}, log: [], day: '', today: {}, rewarded: false, tut: false,
     petitions: [], petSeq: 0, nextPetition: 0, resolvedToday: 0, peaceDone: false };
 }
-function load() {
-  try { state = Object.assign(fresh(), JSON.parse(localStorage.getItem(SAVE_KEY) || '{}')); }
-  catch (e) { state = fresh(); }
+function applyState(obj) {
+  state = Object.assign(fresh(), obj || {});
   for (const s of SEATS) state.seats[s.id] = Object.assign({ card: null, st: '대기', task: null, end: 0 }, state.seats[s.id] || {});
   rollDay();
 }
-function save() { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); hud(); }
+function load() {
+  let obj = {};
+  try { obj = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); } catch (e) { obj = {}; }
+  applyState(obj);
+}
+// 진행은 브라우저(localStorage)와 데이터 폴더 save.json 두 곳에 둔다. 브라우저 데이터를 지워도 save.json 에서 되살아남
+async function loadServerSave() {
+  try {
+    const srv = await fetch('/api/save').then(r => r.json());
+    if (srv && (srv.savedAt || 0) > (state.savedAt || 0)) { applyState(srv); localStorage.setItem(SAVE_KEY, JSON.stringify(state)); return true; }
+  } catch (e) { }
+  return false;
+}
+let saveTimer = null;
+function save() {
+  state.savedAt = Date.now();
+  localStorage.setItem(SAVE_KEY, JSON.stringify(state)); hud();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => postJSON('/api/save', state), 1500);
+}
+function postJSON(url, obj) { return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) }).catch(() => null); }
+// 연대기: 큰일은 데이터 폴더 chronicle.jsonl 에 남는다
+function chron(kind, text) {
+  state.chron = state.chron || []; state.chron.push({ at: new Date().toISOString().slice(0, 16).replace('T', ' '), kind, text });
+  if (state.chron.length > 60) state.chron.shift();
+  postJSON('/api/chronicle', { kind, text });
+}
 function dayKey() { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
 function rollDay() { if (state.day !== dayKey()) { state.day = dayKey(); state.today = {}; state.rewarded = false; state.resolvedToday = 0; state.peaceDone = false; } }
 
@@ -267,7 +316,7 @@ function doPull(n) {
 
 // ───────── 화면 조각 ─────────
 function portrait(g, sm) {
-  return `<div class="pt ${sm ? 'sm' : ''} g-${g.등급}"><span>${esc(g.name_ja.slice(0, 1))}</span><img src="/data/portraits/${encodeURIComponent(g.표시명)}.png" onerror="this.remove()" alt=""></div>`;
+  return `<div class="pt ${sm ? 'sm' : ''} g-${g.등급}"><span>${esc(g.name_ja.slice(0, 1))}</span><img src="/data/portraits/${encodeURIComponent(g.표시명)}.png?v=${state.artVer || 0}" onerror="this.remove()" alt=""></div>`;
 }
 function cardHTML(g, extra = '') {
   const o = state.owned[g.name_ja];
@@ -294,6 +343,9 @@ function showPull(res) {
   const cards = [...$('pbody').querySelectorAll('.card')];
   cards.forEach((c, i) => setTimeout(() => c.classList.add('show'), 180 * i + 150));
   if (hasS) setTimeout(() => $('panel').classList.add('flash'), 180 * cards.length);
+  const newS = res.filter(r => r.g.등급 === 'S' && !r.dup).map(r => r.g);
+  newS.forEach(g => chron('S급 합류', `천하의 명장 ${g.표시명}이(가) 군영에 합류하다`));
+  if (res.some(r => r.g.등급 === 'S')) setTimeout(() => showSCut(res.filter(r => r.g.등급 === 'S').map(r => r.g)), 180 * cards.length + 400);
   bindCards(showBio);
 }
 function showBio(g) {
@@ -305,14 +357,16 @@ function showBio(g) {
       <div style="margin:4px 0 10px">${g.등급}급 ${'★'.repeat(o.stars)} · Lv ${l} (경험치 ${Math.round(o.exp)} / 다음 ${expFor(l + 1)}) · 함락 ${o.wins}회</div>
       <table class="st">${STAT_KEYS.map(k => `<tr><td>${k}</td><td><div class="bar"><i style="width:${g[k]}%"></i></div></td><td>${g[k]}</td></tr>`).join('')}</table>
       <div style="margin-top:8px">생몰 ${esc(g.born)}~${esc(g.died)} · 점수 ${g.점수}</div>
-      <div style="margin-top:6px">충성 ${loy} / 100 <div class="bar" style="display:inline-block;vertical-align:middle"><i style="width:${loy}%;background:#c0392b"></i></div></div>
-      <div>${loy >= 100 ? '개방된 숨은 특기: <b>' + esc(firstTrait(g)) + '</b>' : '<span class="muted">충성이 100이 되면 숨은 특기가 열립니다 (이 장수의 상소를 처리하면 오름)</span>'}</div>
+      <div style="margin-top:6px">친밀도 ${loy} / 100 <div class="bar" style="display:inline-block;vertical-align:middle"><i style="width:${loy}%;background:#c0392b"></i></div> <b>${bondTitle(o)}</b></div>
+      <div>${loy >= 100 ? '개방된 숨은 특기: <b>' + esc(firstTrait(g)) + '</b>' + (o.sworn ? ' · 경험치 1.2배' : '') : '<span class="muted">친밀도가 100이 되면 결의형제(최대 3명)를 맺고 숨은 특기가 열립니다. 말 걸기·명령·상소 처리·전공·초상화 봉납으로 오름</span>'}</div>
+      <div style="margin-top:6px"><span class="pbtn" id="artBtn" style="padding:2px 10px">🎨 초상화 의뢰 (떠돌이 모사)</span></div>
       <div style="margin-top:6px">전법: <b>${esc(o.skill || '없음')}</b> ${state.owned[g.name_ja] ? '<span class="pbtn" id="eqBtn" style="padding:2px 10px">전법 장착</span>' : ''}</div>
       ${o.prof && Object.keys(o.prof).length ? `<div class="muted">전법 숙련: ${Object.entries(o.prof).map(([k, v]) => esc(k) + ' ' + v).join(' · ')}</div>` : ''}
       <div class="muted">개성(원문, 번역 예정): ${esc(g.개성_원문 || '-')}</div>
       <div style="margin-top:6px">${seat ? '지금 자리: ' + esc(seatLabel(seat)) + ' (' + esc(seat.zone.name) + ')' : '자리 없음 — 빈자리에서 임명하십시오'}</div>
     </div></div>`);
   const eb = $('eqBtn'); if (eb) eb.onclick = () => showEquip(g);
+  const ab = $('artBtn'); if (ab) ab.onclick = () => artQuest('portrait:' + g.표시명);
 }
 function showOwned() {
   const list = Object.keys(state.owned).map(k => BY[k]).filter(Boolean)
@@ -352,7 +406,7 @@ function showReward() {
       <h3>전공 순위</h3><ol class="list">${rows.map(r => `<li>${esc(r[0].표시명)} — 함락 ${r[1]}회</li>`).join('')}</ol>`
       : '<p>오늘은 아직 함락한 성이 없습니다.</p>');
   const b = $('rwd');
-  if (b) b.onclick = () => { state.gold += 300; state.owned[mvp[0].name_ja].exp += 100; state.rewarded = true; save(); showReward(); };
+  if (b) b.onclick = () => { state.gold += 300; gainExp(state.owned[mvp[0].name_ja], 100); state.rewarded = true; save(); showReward(); };
 }
 async function showRules() {
   closeDlg();
@@ -397,8 +451,7 @@ function resolvePetition(id) {
   const fast = Date.now() - p.at <= FAST_MS, t = 1 + (fast ? 1 : 0);
   state.tickets += t; state.resolvedToday++;
   let msg = `모집령 +${t}${fast ? ' (신속한 결단)' : ''}`, unlocked = false, gain = 0;
-  const o = p.card && state.owned[p.card];
-  if (o) { const before = o.loyalty || 0; gain = fast ? 15 : 10; o.loyalty = Math.min(100, before + gain); unlocked = before < 100 && o.loyalty >= 100; }
+  if (p.card && state.owned[p.card]) { gain = fast ? 15 : 10; unlocked = bond(p.card, gain, '상소 처리'); }
   if (!state.petitions.length && state.resolvedToday >= 3 && !state.peaceDone) { state.peaceDone = true; state.tickets += 3; msg += ' · 천하태평! 모집령 +3'; }
   state.log.push(`상소 처리 — ${p.title} (${msg})`); if (state.log.length > 100) state.log.shift();
   floats.push({ x: player.x, y: player.y - 40, t: `모집령 +${t}`, life: 2.2, col: '#7b241c' });
@@ -432,11 +485,12 @@ function showPetitions() {
     (ps.length ? '<ul class="list">' + ps.map(p => {
       const age = Math.floor((now - p.at) / 60000), fast = now - p.at <= FAST_MS;
       return `<li>${esc(p.title)} <span class="muted">${age}분 전</span> ${fast ? '<span class="tag up">⚡ 30분 안</span>' : ''}
-        ${p.kind === 'hard' ? `<span class="pbtn" data-go="${esc(p.seat)}">가서 명령하기</span>` : `<span class="pbtn" data-done="${p.id}">처리함</span>`}</li>`;
+        ${p.kind === 'hard' ? `<span class="pbtn" data-go="${esc(p.seat)}">가서 명령하기</span>` : p.kind === 'art' ? `<span class="pbtn" data-art="${esc(p.slot)}">🎨 그림 올리기</span>` : `<span class="pbtn" data-done="${p.id}">처리함</span>`}</li>`;
     }).join('') + '</ul>' : '<p class="big">상소함이 비었사옵니다. 천하가 태평하옵니다.</p>') +
     `<p>오늘 처리 ${state.resolvedToday}건${state.peaceDone ? ' · 천하태평 보너스 받음' : ''}</p>`);
   if (ms.length) bindMissionButtons();
   for (const b of $('pbody').querySelectorAll('[data-done]')) b.onclick = () => { const r = resolvePetition(+b.dataset.done); closePanel(); thank(r); };
+  for (const b of $('pbody').querySelectorAll('[data-art]')) b.onclick = () => artQuest(b.dataset.art);
   for (const b of $('pbody').querySelectorAll('[data-go]')) b.onclick = () => {
     const s = SEATS.find(x => x.id === b.dataset.go); closePanel();
     if (s) { player.x = s.x; player.y = s.y + 40; talkSeat(s); }
@@ -462,7 +516,12 @@ function drawOpts() {
   for (const el of $('dopts').children) el.onclick = () => choose(+el.dataset.i);
 }
 function choose(i) { const o = dlg && dlg.opts[i]; if (o) o.fn(); }
-function closeDlg() { clearInterval(typeTimer); dlg = null; $('dialog').classList.remove('on'); }
+function closeDlg() {
+  clearInterval(typeTimer); dlg = null; $('dialog').classList.remove('on');
+  // 기다리는 의식(결의형제 등)이 있으면 대화가 끝난 뒤 이어서 보인다
+  setTimeout(() => { if (!dlg && dlgQueue.length && !$('panel').classList.contains('on')) say(dlgQueue.shift()); }, 350);
+}
+const dlgQueue = [];
 function dlgKey(k) {
   if (k === 'Escape') return closeDlg();
   if (dlg.shown < dlg.text.length) { if (k === ' ' || k === 'Enter') { dlg.shown = dlg.text.length; $('dtext').textContent = dlg.text; clearInterval(typeTimer); drawOpts(); } return; }
@@ -488,6 +547,7 @@ function talkSeat(seat) {
     return say({ name: '빈자리 · ' + seat.label, icon: '空', text: `${seat.zone.name}의 이 자리를 맡을 장수가 없사옵니다.\n(이 구역은 ${seat.zone.stat}이 높은 장수가 경험치를 더 받습니다)`, opts: [{ t: '장수 임명', fn: () => showAssign(seat) }, { t: '물러가라', fn: closeDlg }] });
   }
   const g = BY[ss.card], v = VOICE[topStat(g)];
+  talkBond(ss.card);
   const base = [{ t: '열전 보기', fn: () => { closeDlg(); showBio(g); } }];
   if (ss.st === '대기') {
     say({ g, name: `${g.표시명} · ${seat.label}`, text: v.hi, opts: [
@@ -503,6 +563,7 @@ function talkSeat(seat) {
       { t: '계속 진격하라', fn: () => {
         Object.assign(ss, { st: '교전', end: Date.now() + 8000 + Math.random() * 10000 });
         const r = resolveSeatPetition(seat.id); save();
+        cutIn(g, '다시 밀어붙이겠소!');
         say({ g, name: g.표시명, text: '명을 받들겠나이다! 다시 밀어붙이겠소.' + rewardLine(r), opts: [{ t: '좋다', fn: closeDlg }] });
       } },
       { t: '철수하라', fn: () => {
@@ -520,7 +581,7 @@ function train(seat) {
   const g = BY[state.seats[seat.id].card], o = state.owned[g.name_ja];
   if (state.gold < TRAIN_COST) return say({ g, name: g.표시명, text: `군자금이 모자라옵니다. (지금 ${state.gold})\n성을 함락하면 군자금이 들어오옵니다.`, opts: [{ t: '알겠다', fn: closeDlg }] });
   const before = lv(o.exp);
-  state.gold -= TRAIN_COST; o.exp += TRAIN_EXP; save();
+  state.gold -= TRAIN_COST; gainExp(o, TRAIN_EXP); bond(g.name_ja, 3, '훈련'); cutIn(g, '땀 흘린 만큼 강해지는 법!'); save();
   floats.push({ x: seat.x, y: seat.y - 40, t: `경험치 +${TRAIN_EXP}`, life: 2, col: '#2e86c1' });
   say({ g, name: g.표시명, text: '땀 흘린 만큼 강해지는 법이옵니다!' + (lv(o.exp) > before ? `\n레벨이 ${lv(o.exp)}(으)로 올랐사옵니다!` : ''), opts: [{ t: '좋다', fn: closeDlg }] });
 }
@@ -535,6 +596,7 @@ function sortie(seat, task) {
   const ss = state.seats[seat.id], g = BY[ss.card];
   Object.assign(ss, { st: '교전', task, end: Date.now() + 15000 + Math.random() * 20000, hard: false });
   save();
+  bond(g.name_ja, 5, '출진'); cutIn(g, VOICE[topStat(g)].go);
   say({ g, name: g.표시명, text: VOICE[topStat(g)].go, opts: [{ t: '무운을 비노라', fn: closeDlg }] });
 }
 function talkPlace(p) {
@@ -595,7 +657,7 @@ function conquer(s) {
   const ss = state.seats[s.id], g = BY[ss.card], o = state.owned[ss.card];
   const gain = Math.round(40 + g[s.zone.stat] * 0.6), gold = 150;
   const before = lv(o.exp);
-  o.exp += gain; o.wins++; state.gold += gold;
+  gainExp(o, gain); o.wins++; state.gold += gold; bond(ss.card, 3, '함락');
   state.today[ss.card] = (state.today[ss.card] || 0) + 1;
   state.log.push(`${g.표시명}, ${ss.task} 함락 (경험치 +${gain}, 군자금 +${gold})`);
   if (state.log.length > 100) state.log.shift();
@@ -676,6 +738,11 @@ function drawPlaces(t) {
     cx.font = `15px ${FONT}`; cx.textAlign = 'center'; const tw = cx.measureText(label).width;
     cx.fillStyle = 'rgba(250,240,215,.85)'; rr(p.x - tw / 2 - 6, p.y + 33, tw + 12, 20, 3); cx.fill();
     cx.fillStyle = '#2b1d0e'; cx.fillText(label, p.x, p.y + 48);
+    if (artMissing(p.bld ? 'b_' + p.bld : 'p_' + p.id) && ART_META[p.bld ? 'b_' + p.bld : 'p_' + p.id]) {  // 그림 보강 ? 표시
+      const qx = p.x + 27, qy = p.y - 27, a = 0.6 + 0.4 * Math.sin(t / 400 + p.x);
+      cx.fillStyle = `rgba(30,90,160,${a})`; cx.beginPath(); cx.arc(qx, qy, 10, 0, 7); cx.fill();
+      cx.fillStyle = '#fff'; cx.font = 'bold 14px sans-serif'; cx.fillText('?', qx, qy + 5);
+    }
   }
 }
 function drawSeat(s, t) {
@@ -694,6 +761,12 @@ function drawSeat(s, t) {
   const g = BY[ss.card]; if (!g) return;
   const img = sd(g);
   cx.fillStyle = '#0003'; cx.beginPath(); cx.ellipse(s.x, s.y + 20, 16, 5, 0, 0, 7); cx.fill();
+  if (g.등급 === 'S' || g.등급 === 'A') {  // S급 금빛·A급 보라빛 기운, S급은 반짝이도 둘러 날림
+    const pulse = 0.5 + 0.5 * Math.sin(t / 300 + s.x), col = g.등급 === 'S' ? '255,200,60' : '170,100,220';
+    const au = cx.createRadialGradient(s.x, y, 8, s.x, y, 36 + pulse * 6); au.addColorStop(0, `rgba(${col},.55)`); au.addColorStop(1, `rgba(${col},0)`);
+    cx.fillStyle = au; cx.beginPath(); cx.arc(s.x, y, 44, 0, 7); cx.fill();
+    if (g.등급 === 'S') for (let k = 0; k < 5; k++) { const a = t / 600 + k * 1.26, rr0 = 24 + Math.sin(t / 200 + k) * 4; cx.fillStyle = `rgba(255,235,150,${0.5 + 0.5 * Math.sin(t / 150 + k)})`; cx.fillRect(s.x + Math.cos(a) * rr0 - 1.5, y + Math.sin(a) * rr0 - 1.5, 3, 3); }
+  }
   if (img) cx.drawImage(img, s.x - 24, y - 44, 48, 64);
   else {
     cx.fillStyle = GC[g.등급]; cx.beginPath(); cx.arc(s.x, y, 20, 0, 7); cx.fill();
@@ -752,7 +825,7 @@ function drawNight(t) {
 const ART = {};
 function art(name) {
   let a = ART[name];
-  if (!a) { a = ART[name] = { ok: false, img: new Image() }; a.img.onload = () => { a.ok = true; bgCache = {}; }; a.img.src = '/data/art/' + name + '.png'; }
+  if (!a) { a = ART[name] = { ok: false, fail: false, img: new Image() }; a.img.onload = () => { a.ok = true; bgCache = {}; }; a.img.onerror = () => a.fail = true; a.img.src = '/data/art/' + name + '.png?v=' + Date.now(); }
   return a.ok ? a.img : null;
 }
 ['title', 'camp', 'world', 'b_armory', 'b_library', 'b_tower', 'b_drill', 'b_depot', 'p_inn', 'p_board', 'p_desk', 'p_granary'].forEach(art);
@@ -948,14 +1021,14 @@ function syncCamp() {
   const seenOf = v => typeof v === 'string' ? { s: v, w: [], k: '' } : (v || {});  // 예전 저장 형식(문자열)도 읽음
   for (const c of CAMP.castles) {
     const prev = state.seenC[c.id] && seenOf(state.seenC[c.id]);
-    if (!first && prev && prev.s !== 'done' && c.status === 'done') { gold += 300; news.push(`${c.city}성 함락! (군자금 +300)`); news.push(...rewardWorkers(prev.w.length ? prev.w : workersOf(c), c.skill)); }
+    if (!first && prev && prev.s !== 'done' && c.status === 'done') { gold += 300; news.push(`${c.city}성 함락! (군자금 +300)`); chron('함락', `${c.city}성(${c.num}) 함락 — ${c.title.slice(0, 40)}`); news.push(...rewardWorkers(prev.w.length ? prev.w : workersOf(c), c.skill)); }
     state.seenC[c.id] = { s: c.status, w: workersOf(c), k: c.skill };
   }
   for (const [id, v] of Object.entries(state.seenC)) {
     if (cur.has(id)) continue;
     const prev = seenOf(v);
     // 결재를 청하던(review) 성이 사라짐 = 합쳐짐. 그만두고 지운 브랜치(doing)는 보상 없음
-    if (!first && prev.s === 'review') { gold += 300; news.push(`${id} 부대가 임무를 마치고 돌아옴 (군자금 +300)`); news.push(...rewardWorkers(prev.w || [], prev.k)); }
+    if (!first && prev.s === 'review') { gold += 300; news.push(`${id} 부대가 임무를 마치고 돌아옴 (군자금 +300)`); chron('함락', `${id} 부대가 결재를 받고 임무를 마침`); news.push(...rewardWorkers(prev.w || [], prev.k)); }
     delete state.seenC[id];
   }
   assignWorkerSeats();
@@ -977,7 +1050,7 @@ function rewardWorkers(workers, skill) {
     const seat = seatOfWorker(w), ja = seat && state.seats[seat.id].card, o = ja && state.owned[ja];
     if (!o) continue;
     const match = o.skill && o.skill === skill, gain = Math.round(80 * (match ? 1.5 : 1));
-    o.exp += gain; o.wins++; state.today[ja] = (state.today[ja] || 0) + 1;
+    gainExp(o, gain); o.wins++; state.today[ja] = (state.today[ja] || 0) + 1; bond(ja, 8, '전공');
     if (skill) { o.prof = o.prof || {}; o.prof[skill] = (o.prof[skill] || 0) + 1; }
     out.push(`${BY[ja].표시명}(${w}) 전공! 경험치 +${gain}${match ? ' (전법 일치)' : ''}`);
   }
@@ -1005,6 +1078,7 @@ function seatLabel(seat) {
 }
 function talkLiveSeat(seat) {
   const ss = state.seats[seat.id], w = workerOfSeat(seat), g = ss.card && BY[ss.card];
+  if (g) talkBond(ss.card);
   const now = { 교전: `${ss.task || ''} 공략 중`, 고전: `${ss.task || ''}에서 막힘 — 주공의 판단을 기다림`, 결재: `${ss.task || ''} 결재를 청함`, 대기: '쉬는 중' }[ss.st] || ss.st;
   const head = g ? VOICE[topStat(g)][ss.st === '고전' ? 'hard' : 'hi'] + '\n' : '';
   const c = ss.castle && CAMP.castles.find(k => k.id === ss.castle);
@@ -1022,7 +1096,7 @@ function chooseRealCastle(seat) {
   const open = CAMP.castles.filter(c => c.status === 'open').sort((a, b) => (b.skill === sk) - (a.skill === sk));
   if (!open.length) return say({ name: '전령', icon: '令', text: '지금 아무도 치지 않은 성이 없사옵니다.', opts: [{ t: '알겠다', fn: closeDlg }] });
   say({ name: '군사', icon: '令', text: `어느 성으로 보내시겠사옵니까?${sk ? `\n(장착한 전법 ${sk} 의 성이 위에 있습니다)` : ''}`,
-    opts: [...open.slice(0, 5).map(c => ({ t: `${c.city}성 — ${c.num} (${c.skill})`, fn: () => { closeDlg(); copyCmd(`${c.num} 를 ${w ? w.id : '빈 작업자'} 에게 맡길 프롬프트 만들어 줘 (${c.city}성)`); } })), { t: '그만두라', fn: closeDlg }] });
+    opts: [...open.slice(0, 5).map(c => ({ t: `${c.city}성 — ${c.num} (${c.skill})`, fn: () => { closeDlg(); copyCmd(`${c.num} 를 ${w ? w.id : '빈 작업자'} 에게 맡길 프롬프트 만들어 줘 (${c.city}성)`); if (ja) { bond(ja, 5, '출진 명령'); cutIn(BY[ja], VOICE[topStat(BY[ja])].go); save(); } } })), { t: '그만두라', fn: closeDlg }] });
 }
 function skillCard(s) {
   const dmg = s.open + s.backlog * 0.3, eq = Object.entries(state.owned).filter(([, o]) => o.skill === s.name).map(([k]) => BY[k] && BY[k].표시명).filter(Boolean);
@@ -1131,11 +1205,12 @@ function drawWorld(t) {
   for (const c of CAMP.castles) if (c._x) drawCastle(c, t);
   // 범례
   const s = CAMP.summary;
-  cx.fillStyle = 'rgba(43,29,14,.85)'; rr(1112, 70, 82, 230, 6); cx.fill();
+  cx.fillStyle = 'rgba(43,29,14,.85)'; rr(1112, 70, 82, 242, 6); cx.fill();
   cx.fillStyle = '#f3e6c4'; cx.font = `13px ${FONT}`; cx.textAlign = 'left';
   [['⚫ 빈 성', s.open], ['🔴 공략', s.doing], ['⚪ 결재', s.review], ['🟢 함락', s.done_recent], ['❗ 미션', s.missions]].forEach(([k, v], i) => { cx.fillText(k, 1118, 95 + i * 22); cx.fillText(v, 1176, 95 + i * 22); });
   cx.fillText('정찰:', 1118, 215); cx.font = `11px ${FONT}`; cx.fillText((CAMP.generated || '').slice(11, 16), 1118, 232);
   cx.fillText('🔭 R 키', 1118, 252); cx.fillText('= 다시 정찰', 1118, 268);
+  if (artMissing('world')) { cx.fillStyle = '#9fd0ff'; cx.fillText('🎨 지도 그림', 1118, 288); cx.fillText('  보강(누르기)', 1118, 302); }
   // 마우스를 올린 성
   if (hoverC) {
     const c = hoverC, text = `${c.city}성 · ${c.num} · ${(ST[c.status] || ST.other).label}`, sub = c.title.slice(0, 44);
@@ -1211,7 +1286,8 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 cv.addEventListener('click', e => {
   if (dlg || $('panel').classList.contains('on')) return;
   const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
-  if (view === 'world') { showCastle(castleAt(x, y)); return; }
+  if (view === 'world') { if (x > 1110 && y > 276 && y < 310 && artMissing('world')) return artQuest('world'); showCastle(castleAt(x, y)); return; }
+  for (const p of PLACES) { const nm = p.bld ? 'b_' + p.bld : 'p_' + p.id; if (ART_META[nm] && artMissing(nm) && Math.hypot(p.x + 27 - x, p.y - 27 - y) < 13) return artQuest(nm); }
   let best = null, bd = 32;
   for (const o of [...SEATS, ...PLACES]) { const d = Math.hypot(o.x - x, o.y - y); if (d < bd) { bd = d; best = o; } }
   if (best) { player.x = best.x; player.y = best.y + 40; interact(best); }
@@ -1240,7 +1316,156 @@ $('bPetition').onclick = showPetitions;
 addEventListener('storage', e => { if (e.key === SAVE_KEY && e.newValue) { load(); hud(); } });
 $('bWorld').onclick = () => { closeDlg(); closePanel(); setView(view === 'world' ? 'camp' : 'world'); };
 $('bSkills').onclick = showSkills;
+$('bArt').onclick = showArtList;
+$('bChron').onclick = showChronicle;
 function resetAll() { if (confirm('보유 장수와 진행을 모두 지우고 처음부터 시작할까요?')) { localStorage.removeItem(SAVE_KEY); location.reload(); } }
+
+// ───────── 친밀도 · 결의형제 (ISSUE-012) ─────────
+const MAX_SWORN = 3;
+function gainExp(o, n) { const k = o.sworn ? 1.2 : 1; o.exp += Math.round(n * k); return Math.round(n * k); }
+// 친밀도를 올린다. 100에 처음 닿으면 결의형제(최대 3명) 또는 심복. 닿았으면 true
+function bond(ja, n, why) {
+  const o = state.owned[ja]; if (!o || !n) return false;
+  const before = o.loyalty || 0; o.loyalty = Math.min(100, before + n);
+  if (before >= 100 || o.loyalty < 100) return false;
+  const g = BY[ja], brothers = Object.values(state.owned).filter(x => x.sworn).length, L = state.lord || { name: '주공' };
+  if (brothers < MAX_SWORN) {
+    o.sworn = true;
+    chron('결의형제', `${L.name}와(과) ${g.표시명}이(가) 결의형제를 맺다 (${why})`);
+    const cer = { g, name: `${g.표시명} — 결의형제`, text: `복숭아꽃 아래 술잔을 나누며 맹세하옵니다.\n"한날한시에 태어나지 못했으나, 뜻을 같이하여 끝까지 함께하리라."\n${g.표시명}이(가) ${L.name} 주공의 의형제가 되었사옵니다!\n(경험치 1.2배 · 숨은 특기 ${firstTrait(g)} 개방 · 의형제 ${brothers + 1}/${MAX_SWORN})`, opts: [{ t: '형제여!', fn: closeDlg }] };
+    if (dlg || $('panel').classList.contains('on')) dlgQueue.push(cer); else say(cer);
+  } else {
+    o.trusted = true;
+    chron('심복', `${g.표시명}이(가) ${L.name}의 심복이 되다`);
+    toast(`${g.표시명}이(가) 주공의 심복이 되었습니다 (의형제 자리는 ${MAX_SWORN}명까지)`);
+  }
+  save();
+  return true;
+}
+function bondTitle(o) { return o.sworn ? '🍑 의형제' : o.trusted ? '🛡 심복' : ''; }
+function talkBond(ja) {  // 하루 첫 대화 +2
+  const o = state.owned[ja]; if (!o) return;
+  if (o.talkDay !== state.day) { o.talkDay = state.day; bond(ja, 2, '대화'); save(); }
+}
+
+// ───────── S급 연출 (ISSUE-014) ─────────
+const SCUT_LINES = ['천하를 함께 도모하겠소, 주공!', '이 몸의 창이 주공의 길을 열 것이오.', '주공을 만나 비로소 뜻을 펼치게 되었사옵니다.', '오늘부터 이 몸은 주공의 것이오!'];
+function showSCut(list, done) {
+  if (!list.length) return done && done();
+  const g = list[0], el = $('scut');
+  el.innerHTML = `<div class="rays"></div><div class="sc-in">${portrait(g)}<div class="sc-name">${esc(g.표시명)}</div><div class="sc-grade">S급 · 천하의 명장</div><div class="sc-line">"${esc(SCUT_LINES[Math.floor(Math.random() * SCUT_LINES.length)])}"</div><div class="muted" style="color:#e8d29a">누르면 넘어갑니다</div></div>`;
+  el.style.display = 'flex';
+  const next = () => { el.onclick = null; clearTimeout(el.t); el.style.display = 'none'; showSCut(list.slice(1), done); };
+  el.onclick = next; el.t = setTimeout(next, 4200);
+}
+function cutIn(g, line) {  // 명령할 때: S급은 금빛, A급은 보라빛 띠
+  if (!g || !'SA'.includes(g.등급)) return;
+  const el = $('cutin');
+  el.className = 'ci-' + g.등급; el.innerHTML = `<div class="ci-band">${portrait(g, true)}<div><div class="ci-name">${esc(g.표시명)}</div><div class="ci-line">${esc(line)}</div></div></div>`;
+  el.style.display = 'block'; el.firstChild.style.animation = 'none'; void el.offsetWidth; el.firstChild.style.animation = '';
+  clearTimeout(el.t); el.t = setTimeout(() => el.style.display = 'none', 1700);
+}
+
+// ───────── 그림 보강: 떠돌이 모사(ChatGPT) (ISSUE-013·015) ─────────
+const STYLE = 'hand-painted East Asian ink-wash and watercolor illustration, Three Kingdoms era China, muted earthy palette with vermilion accents, soft paper texture, cinematic lighting, no text, no logo, no watermark';
+const ART_META = {
+  title: { label: '첫 화면', size: '가로 1920×1080', p: 'Epic landscape at dawn: layered misty mountains fading into fog, a huge red sun behind the peaks, a lone ancient Chinese fortress on a cliff with banners, pine trees in the foreground, a flock of geese, wide empty sky in the upper middle for a title' },
+  camp: { label: '군영 땅', size: '가로 1200×750', p: 'Top-down 3/4 view of an empty ancient Chinese military camp ground, no buildings and no people: packed earth and grass, a river along the far right edge (about the right 8% of the image), dirt roads crossing in an X shape through the center and a road going straight down from the center, four large flat cleared plots (top-left, top-right, bottom-left, bottom-right) with low wooden fences, a small open plaza in the middle, scattered pine trees and rocks near the edges' },
+  world: { label: '천하 지도', size: '가로 1200×750', p: 'Old hand-drawn map of ancient China on aged paper: mountain ranges drawn as ink peaks, two great rivers flowing west to east (one in the upper third, one in the lower third), forests as tiny pine symbols, faded borders, no labels, no city names' },
+  b_armory: { label: '병기창 (tools/)', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game building icon, single structure centered, transparent background: wooden armory with weapon racks of spears and halberds, red lacquered pillars' },
+  b_library: { label: '서고 (docs/)', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game building icon, single structure centered, transparent background: scholar\'s library pavilion with stacked bamboo scrolls, curved tile roof' },
+  b_tower: { label: '망루 (.github/)', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game building icon, single structure centered, transparent background: tall wooden watchtower with a signal drum and a lookout' },
+  b_drill: { label: '수련장 (tests/)', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game building icon, single structure centered, transparent background: training yard with straw dummies and an archery target' },
+  b_depot: { label: '병참 (_shared/)', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game building icon, single structure centered, transparent background: supply depot with rice sacks, barrels and a cart' },
+  p_inn: { label: '객잔', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game building icon, single structure centered, transparent background: lively roadside inn with paper lanterns and a wine flag' },
+  p_board: { label: '방문 게시판', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game object icon, centered, transparent background: wooden notice board covered with paper notices under a small roof' },
+  p_desk: { label: '상소함', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game object icon, centered, transparent background: lord\'s writing desk with brush, ink stone and a stack of memorials' },
+  p_granary: { label: '병량고', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game building icon, single structure centered, transparent background: round granary storehouse with thatched roof' },
+};
+const LOOK = {
+  무력: 'a fierce warrior in heavy lamellar armor gripping a long polearm, battle-scarred and fearless',
+  지력: 'a brilliant strategist in flowing scholar robes holding a feather fan or a bamboo scroll, sharp knowing eyes',
+  통솔: 'a commanding general in ornate armor with a cape and war banners behind, calm authority',
+  정치: 'a dignified minister in official court robes and a scholar\'s cap, composed and wise',
+  매력: 'a charismatic noble with a warm confident smile in fine silk robes, natural leader',
+};
+function portraitPrompt(g, sd) {
+  const who = g.성별 === '여' ? 'woman' : 'man', flair = g.등급 === 'S' ? ', legendary presence with a faint golden aura' : g.등급 === 'A' ? ', heroic presence' : '';
+  const base = `${g.name_ja} (${g.표시명}), a ${who} of the Three Kingdoms era, ${LOOK[topStat(g)]}${flair}`;
+  return sd ? `Cute chibi full-body figure of ${base}, standing, facing slightly left, transparent background, ${STYLE}`
+    : `Half-body portrait of ${base}, ${STYLE}, vertical 3:4, dark simple background`;
+}
+function artSlotInfo(slot) {
+  if (slot.startsWith('portrait:') || slot.startsWith('sd:')) {
+    const [kind, name] = slot.split(':'), g = ROSTER.find(x => x.표시명 === name);
+    return g && { label: `${name} ${kind === 'sd' ? '꼬마 그림' : '초상화'}`, size: kind === 'sd' ? '세로, 배경 투명' : '세로 3:4', prompt: portraitPrompt(g, kind === 'sd'), g };
+  }
+  const m = ART_META[slot]; return m && { label: m.label, size: m.size, prompt: `${m.p}, ${STYLE}` };
+}
+function artMissing(name) { const a = ART[name]; return !!(a && a.fail); }
+function artQuest(slot) {
+  const info = artSlotInfo(slot); if (!info) return;
+  closeDlg();
+  const done = state.art && state.art[slot], asked = state.petitions.some(p => p.kind === 'art' && p.slot === slot);
+  openPanel(`그림 보강 — ${info.label}`,
+    `<div class="row" style="align-items:center">${info.g ? portrait(info.g, true) : '<div class="pt sm"><span>謀</span></div>'}
+      <div style="flex:1"><b>떠돌이 모사 (ChatGPT)</b><div>"주공, 이 그림은 소인이 그려 드리겠사옵니다. 아래 글을 저에게 주시고, 받은 그림을 여기 놓아 주소서."</div>
+      <div class="muted">${esc(info.size)} · ${done ? '이미 봉납됨 — 다시 올리면 바뀝니다(옛 그림은 old 폴더에 남음)' : asked ? '의뢰 중 — 상소함에 올라 있습니다' : '아직 그림 없음'}</div></div></div>
+     <h3>① 모사에게 줄 글 (프롬프트)</h3><textarea id="artPrompt" style="width:100%;height:110px;font-family:Consolas,monospace;font-size:13px">${esc(info.prompt)}</textarea>
+     <div><span class="pbtn" id="artCopy">프롬프트 복사 (의뢰하기)</span><span class="pbtn" id="artGpt">ChatGPT 열기</span></div>
+     <h3>② 받아 온 그림 올리기</h3>
+     <div id="artDrop" style="border:2px dashed #b8913a;border-radius:8px;padding:22px;text-align:center;background:#fff6">그림 파일을 여기에 끌어다 놓거나 <label class="pbtn" style="display:inline-block">파일 고르기<input type="file" id="artFile" accept="image/png,image/jpeg,image/webp" style="display:none"></label></div>
+     <div id="artMsg" class="muted"></div>`);
+  $('artCopy').onclick = () => {
+    copyCmd($('artPrompt').value);
+    if (!state.petitions.some(p => p.kind === 'art' && p.slot === slot)) { addPetition({ kind: 'art', slot, card: info.g ? info.g.name_ja : null, title: `그림 의뢰: ${info.label}` }); save(); }
+  };
+  $('artGpt').onclick = () => window.open('https://chatgpt.com/', '_blank', 'noopener');
+  const send = f => uploadArt(slot, f, info);
+  $('artFile').onchange = e => e.target.files[0] && send(e.target.files[0]);
+  const dz = $('artDrop');
+  dz.ondragover = e => { e.preventDefault(); dz.style.background = '#fff3c4'; };
+  dz.ondragleave = () => dz.style.background = '#fff6';
+  dz.ondrop = e => { e.preventDefault(); dz.style.background = '#fff6'; const f = e.dataTransfer.files[0]; if (f) send(f); };
+}
+async function uploadArt(slot, file, info) {
+  $('artMsg').textContent = '올리는 중…';
+  let r;
+  try { r = await fetch('/api/art?name=' + encodeURIComponent(slot), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }).then(x => x.json()); }
+  catch (e) { r = { ok: false, error: String(e) }; }
+  if (!r || !r.ok) { $('artMsg').textContent = '올리지 못했습니다: ' + ((r && r.error) || '알 수 없는 오류'); return; }
+  state.art = state.art || {}; const first = !state.art[slot]; state.art[slot] = Date.now(); state.artVer = (state.artVer || 0) + 1;
+  // 화면에 바로 반영
+  if (ART_META[slot]) { ART[slot] = null; delete ART[slot]; art(slot); bgCache = {}; titleBg = null; if (slot === 'title') $('title').style.backgroundImage = ''; }
+  if (info.g) { sdCache[info.g.표시명] = null; delete sdCache[info.g.표시명]; }
+  const pet = state.petitions.find(p => p.kind === 'art' && p.slot === slot);
+  let msg = '';
+  if (pet) { const rr2 = resolvePetition(pet.id); msg = rr2 ? rr2.msg : ''; }
+  else if (first) { state.tickets += 1; msg = '모집령 +1'; }
+  if (info.g && state.owned[info.g.name_ja]) { bond(info.g.name_ja, 20, '초상화 봉납'); msg += ' · 친밀도 +20'; }
+  chron('그림 봉납', `${info.label} 그림을 봉납하다`);
+  save(); closePanel();
+  say({ g: info.g, icon: '謀', name: '떠돌이 모사', text: `그림을 ${r.path} 에 모셔 두었사옵니다.${msg ? '\n(' + msg + ')' : ''}`, opts: [{ t: '수고했다', fn: closeDlg }] });
+}
+function showArtList() {
+  closeDlg();
+  const slots = Object.keys(ART_META), owned = Object.keys(state.owned).map(k => BY[k]).filter(Boolean).sort((a, b) => 'SABCD'.indexOf(a.등급) - 'SABCD'.indexOf(b.등급));
+  const st = s => state.art && state.art[s] ? '✔ 봉납' : state.petitions.some(p => p.kind === 'art' && p.slot === s) ? '⏳ 의뢰 중' : (ART[s] && ART[s].ok) ? '✔ 있음' : '－ 없음';
+  openPanel('그림 목록 — 떠돌이 모사에게 맡기기',
+    `<p class="muted">없는 그림을 고르면 모사(ChatGPT)에게 줄 프롬프트를 드립니다. 받아 온 그림을 올리면 제자리에 저장되고, 의뢰는 상소함의 일로 쌓였다가 올리면 처리됩니다.</p>
+     <table class="st">${slots.map(s => `<tr><td>${esc(ART_META[s].label)}</td><td>${st(s)}</td><td><span class="pbtn" data-slot="${s}">🎨 보강하기</span></td></tr>`).join('')}</table>
+     <h3>장수 초상화</h3><div class="grid">${owned.map(g => cardHTML(g, `<div class="cg">${st('portrait:' + g.표시명)}</div>`)).join('') || '<p>보유 장수가 없습니다.</p>'}</div>`);
+  for (const b of $('pbody').querySelectorAll('[data-slot]')) b.onclick = () => artQuest(b.dataset.slot);
+  bindCards(g => artQuest('portrait:' + g.표시명));
+}
+async function showChronicle() {
+  closeDlg();
+  let list = [];
+  try { list = await fetch('/api/chronicle').then(r => r.json()); } catch (e) { list = state.chron || []; }
+  openPanel('연대기 — 군영에 일어난 큰일',
+    list.length ? '<ul class="list">' + list.slice().reverse().map(e => `<li><span class="muted">${esc(e.at)}</span> <b>[${esc(e.kind)}]</b> ${esc(e.text)}</li>`).join('') + '</ul>'
+      : '<p>아직 기록된 큰일이 없습니다. 결의형제·S급 장수·그림 봉납·함락이 여기에 남습니다.</p>');
+}
 
 // ───────── 첫 화면 · 군주 즉위 ─────────
 const LORD_CANDS = ['조조', '유비', '손권', '손책', '원소', '동탁', '유표', '마등', '공손찬', '여포'];
@@ -1270,6 +1495,7 @@ function showLordForm2() {
   for (const el of $('lCands').querySelectorAll('.card')) el.onclick = () => { lordPick.ja = el.dataset.ja; showLordForm2(); };
 }
 $('lName').oninput = () => showLordForm2();
+$('tArtQ').onclick = () => artQuest('title');
 $('tContinue').onclick = () => { if (state.lord) enterGame(); else showLordForm(); };
 $('tNew').onclick = () => {
   if (Object.keys(state.owned).length && !confirm('지금까지의 장수와 진행을 지우고 새 군주로 시작할까요?')) return;
@@ -1296,6 +1522,7 @@ function enterGame() {
 // ───────── 시작 ─────────
 (async () => {
   load();
+  await loadServerSave();  // 브라우저 저장이 없거나 오래됐으면 데이터 폴더 save.json 으로
   try { await loadRoster(); }
   catch (e) { hideTitle(); say({ name: '오류', text: '장수 명부(generals.json)를 읽지 못했습니다.\n"실행.bat"으로 열었는지, 명부를 만들었는지(scripts\\build_roster.py) 확인해 주세요.' }); return; }
   hud(); tick(); loadCamp(false);

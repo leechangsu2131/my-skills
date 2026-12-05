@@ -763,6 +763,12 @@ function drawPlaces(t) {
     }
   }
 }
+function drawCampArtHint(t) {  // 군영 전체 바탕 그림이 없으면 왼쪽 아래에 의뢰 안내
+  if (!artMissing('camp')) return;
+  const a = 0.65 + 0.35 * Math.sin(t / 500);
+  cx.fillStyle = `rgba(30,90,160,${a})`; rr(14, 724, 170, 22, 11); cx.fill();
+  cx.fillStyle = '#fff'; cx.font = `13px ${FONT}`; cx.textAlign = 'left'; cx.fillText('🎨 군영 바탕 그림 보강 ?', 24, 740);
+}
 function drawSeat(s, t) {
   const ss = state.seats[s.id];
   const bob = ss.st === '교전' ? Math.sin(t / 120 + s.x) * 3 : ss.st === '병량고갈' ? 0 : Math.sin(t / 500 + s.x) * 1.5;
@@ -978,7 +984,7 @@ function frame(t) {
     if (keys.ArrowUp || keys.w) dy--; if (keys.ArrowDown || keys.s) dy++;
     if (dx || dy) { const m = 220 * dt / Math.hypot(dx, dy); player.x = Math.max(20, Math.min(1090, player.x + dx * m)); player.y = Math.max(20, Math.min(H - 20, player.y + dy * m)); }
   }
-  drawGround(t); drawZones(); drawPlaces(t);
+  drawGround(t); drawZones(); drawPlaces(t); drawCampArtHint(t);
   [...SEATS].sort((a, b) => a.y - b.y).forEach(s => drawSeat(s, t));
   drawPlayer(t);
   drawFloats(dt);
@@ -1335,6 +1341,7 @@ cv.addEventListener('click', e => {
   if (view === 'world') { if (x > 1110 && y > 276 && y < 310 && artMissing('world')) return artQuest('world'); showCastle(castleAt(x, y)); return; }
   for (const p of PLACES) { const nm = p.bld ? 'b_' + p.bld : 'p_' + p.id; if (ART_META[nm] && artMissing(nm) && Math.hypot(p.x + 27 - x, p.y - 27 - y) < 13) return artQuest(nm); }
   for (const z of ZONES) if (z._q && Math.hypot(z._q[0] - x, z._q[1] - y) < 13) return artQuest('z_' + z.id);
+  if (artMissing('camp') && x < 190 && y > 720) return artQuest('camp');
   for (const s of SEATS) {  // 입간판 오른쪽 위 ? → 그 장수 초상화 의뢰
     const ja = state.seats[s.id].card, g = ja && BY[ja];
     if (g && portraitMissing(g) && Math.hypot(s.x + 23 - x, s.y - 36 - y) < 12) return artQuest('portrait:' + g.표시명);
@@ -1478,25 +1485,51 @@ const ART_META = {
   z_web: { label: '나루·수채 배경', size: '가로 1536×1024', p: 'background scene, no people, wide 3:2: a riverside dock with small wooden warships, sails, ropes and flags over misty water, viewed from slightly above' },
   p_granary: { label: '병량고', size: '정사각 512, 배경 투명', p: 'isometric 3/4 view game building icon, single structure centered, transparent background: round granary storehouse with thatched roof' },
 };
+// 서양 기사로 그려지지 않게: 한나라 말기 복식·갑옷을 구체적으로, 동아시아 얼굴을 직접 적고, 서양 요소는 빼라고 적는다
 const LOOK = {
-  무력: 'a fierce warrior in heavy lamellar armor gripping a long polearm, battle-scarred and fearless',
-  지력: 'a brilliant strategist in flowing scholar robes holding a feather fan or a bamboo scroll, sharp knowing eyes',
-  통솔: 'a commanding general in ornate armor with a cape and war banners behind, calm authority',
-  정치: 'a dignified minister in official court robes and a scholar\'s cap, composed and wise',
-  매력: 'a charismatic noble with a warm confident smile in fine silk robes, natural leader',
+  무력: 'a fierce late Han dynasty Chinese general in Chinese lamellar armor (zhajia) with a red-tasseled helmet, gripping a long Chinese polearm (ji or guandao), battle-hardened',
+  지력: 'a brilliant late Han dynasty Chinese strategist in flowing layered hanfu scholar robes and a black guan hat, holding a feather fan or a bamboo scroll, sharp knowing eyes',
+  통솔: 'a commanding late Han dynasty Chinese general in ornate Chinese armor with a red cape, war banners with Chinese characters behind, calm authority',
+  정치: 'a dignified late Han dynasty Chinese minister in official court robes and a black jinxian guan hat, holding a jade tablet, composed and wise',
+  매력: 'a charismatic late Han dynasty Chinese noble in fine silk hanfu with a jade belt, warm confident smile, natural leader',
 };
+const LOOK_F = {
+  무력: 'a late Han dynasty Chinese woman warrior in light Chinese lamellar armor over red hanfu, holding a Chinese straight sword (jian)',
+  지력: 'an elegant late Han dynasty Chinese noblewoman scholar in layered silk hanfu, holding a bamboo book, intelligent gaze',
+  default: 'an elegant late Han dynasty Chinese noblewoman in layered silk hanfu with traditional hair ornaments, graceful',
+};
+const FACE = { 남: 'East Asian (Han Chinese) facial features, black hair tied in a topknot, Chinese-style beard or mustache fitting the age', 여: 'East Asian (Han Chinese) facial features, black hair in a traditional Chinese updo' };
+const AVOID = 'Avoid: European or Western facial features, blond or brown hair, medieval European plate armor, fantasy knight look, Japanese samurai armor.';
+const ZH = '（东汉末年三国时期的中国人物，东亚面孔，汉服或汉代铠甲）';
+function styleRefLine() { return state.styleRef ? ' Match the art style, rendering, line work and color palette of the attached reference image exactly.' : ''; }
 function portraitPrompt(g, sd) {
-  const who = g.성별 === '여' ? 'woman' : 'man', flair = g.등급 === 'S' ? ', legendary presence with a faint golden aura' : g.등급 === 'A' ? ', heroic presence' : '';
-  const base = `${g.name_ja} (${g.표시명}), a ${who} of the Three Kingdoms era, ${LOOK[topStat(g)]}${flair}`;
-  return sd ? `Cute chibi full-body figure of ${base}, standing, facing slightly left, transparent background, ${STYLE}`
-    : `Half-body portrait of ${base}, ${STYLE}, vertical 3:4, dark simple background`;
+  const f = g.성별 === '여', st = topStat(g), flair = g.등급 === 'S' ? ', legendary presence with a faint golden aura' : g.등급 === 'A' ? ', heroic presence' : '';
+  const look = f ? (LOOK_F[st] || LOOK_F.default) : LOOK[st];
+  const base = `${g.name_ja} (${g.표시명}), ${look}, ${FACE[f ? '여' : '남']}${flair}`;
+  return (sd ? `Cute chibi full-body figure of ${base}, standing, facing slightly left, transparent background, ${STYLE}`
+    : `Half-body portrait of ${base}, ${STYLE}, vertical 3:4, dark simple background`) + ` ${ZH} ${AVOID}${styleRefLine()}`;
 }
 function artSlotInfo(slot) {
   if (slot.startsWith('portrait:') || slot.startsWith('sd:')) {
     const [kind, name] = slot.split(':'), g = ROSTER.find(x => x.표시명 === name);
     return g && { label: `${name} ${kind === 'sd' ? '꼬마 그림' : '초상화'}`, size: kind === 'sd' ? '세로, 배경 투명' : '세로 3:4', prompt: portraitPrompt(g, kind === 'sd'), g };
   }
-  const m = ART_META[slot]; return m && { label: m.label, size: m.size, prompt: `${m.p}, ${STYLE}` };
+  const m = ART_META[slot]; return m && { label: m.label, size: m.size, prompt: `${m.p}, Chinese architecture and landscape of the late Han dynasty, ${STYLE}.${styleRefLine()}` };
+}
+function slotUrl(slot) {
+  if (slot.startsWith('portrait:')) return '/data/portraits/' + encodeURIComponent(slot.slice(9)) + '.png';
+  if (slot.startsWith('sd:')) return '/data/sd/' + encodeURIComponent(slot.slice(3)) + '.png';
+  return '/data/art/' + slot + '.png';
+}
+// 그림을 클립보드로(ChatGPT 입력칸에 붙여 넣을 수 있게). 클립보드는 PNG 만 받으므로 캔버스로 다시 그려 PNG 로
+async function copyImage(url) {
+  try {
+    const img = new Image(); img.src = url + '?v=' + Date.now(); await img.decode();
+    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0);
+    const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    toast('기준 그림을 복사했습니다. ChatGPT 입력칸에 붙여 넣으십시오(Ctrl+V).');
+  } catch (e) { toast('그림을 복사하지 못했습니다: ' + e); }
 }
 function artMissing(name) { const a = ART[name]; return !!(a && a.fail); }
 function artQuest(slot) {
@@ -1509,6 +1542,11 @@ function artQuest(slot) {
       <div class="muted">${esc(info.size)} · ${done ? '이미 봉납됨 — 다시 올리면 바뀝니다(옛 그림은 old 폴더에 남음)' : asked ? '의뢰 중 — 상소함에 올라 있습니다' : '아직 그림 없음'}</div></div></div>
      <h3>① 모사에게 줄 글 (프롬프트)</h3><textarea id="artPrompt" style="width:100%;height:110px;font-family:Consolas,monospace;font-size:13px">${esc(info.prompt)}</textarea>
      <div><span class="pbtn" id="artCopy">프롬프트 복사 (의뢰하기)</span><span class="pbtn" id="artGpt">ChatGPT 열기 (이 브라우저)</span><span class="pbtn" id="artGptP"></span><span class="muted" id="artMosa" style="cursor:pointer;text-decoration:underline">모사 프로필 정하기</span></div>
+     <h3>화풍 기준 그림 <span class="muted">(그림들이 한 게임처럼 같은 화풍으로 나오게)</span></h3>
+     ${state.styleRef ? `<div class="row" style="align-items:center"><img src="${esc(slotUrl(state.styleRef))}?v=${state.artVer || 0}" style="height:96px;border:2px solid #b8913a" alt="">
+        <div><span class="pbtn" id="refCopy">기준 그림 복사 → ChatGPT에 프롬프트와 함께 붙여 넣기</span><div class="muted">지금 기준: ${esc((artSlotInfo(state.styleRef) || {}).label || state.styleRef)} · <span id="refClear" style="cursor:pointer;text-decoration:underline">기준 없애기</span></div></div></div>`
+      : '<p class="muted">아직 기준이 없습니다. 마음에 드는 그림이 나오면 그 그림의 의뢰 창에서 아래 "이 그림을 화풍 기준으로"를 누르십시오. 그다음부터 프롬프트에 "첨부한 그림의 화풍에 맞춰"가 붙습니다.</p>'}
+     <div><span class="pbtn" id="refSet" style="padding:3px 10px">이 자리의 지금 그림을 화풍 기준으로</span></div>
      <h3>② 받아 온 그림 올리기</h3>
      <div id="artDrop" style="border:2px dashed #b8913a;border-radius:8px;padding:22px;text-align:center;background:#fff6">그림 파일을 여기에 끌어다 놓거나 <label class="pbtn" style="display:inline-block">파일 고르기<input type="file" id="artFile" accept="image/png,image/jpeg,image/webp" style="display:none"></label></div>
      <div id="artMsg" class="muted"></div>`);
@@ -1517,6 +1555,13 @@ function artQuest(slot) {
     if (!state.petitions.some(p => p.kind === 'art' && p.slot === slot)) { addPetition({ kind: 'art', slot, card: info.g ? info.g.name_ja : null, title: `그림 의뢰: ${info.label}` }); save(); }
   };
   $('artGpt').onclick = () => window.open('https://chatgpt.com/', '_blank', 'noopener');
+  if ($('refCopy')) $('refCopy').onclick = () => copyImage(slotUrl(state.styleRef));
+  if ($('refClear')) $('refClear').onclick = () => { state.styleRef = null; save(); artQuest(slot); };
+  $('refSet').onclick = async () => {
+    const ok = await new Promise(res => { const im = new Image(); im.onload = () => res(true); im.onerror = () => res(false); im.src = slotUrl(slot) + '?v=' + Date.now(); });
+    if (!ok) return toast('이 자리에는 아직 그림이 없습니다. 먼저 그림을 올리십시오.');
+    state.styleRef = slot; save(); toast('이 그림을 화풍 기준으로 정했습니다.'); artQuest(slot);
+  };
   // 그 장수가 앉은 자리의 크롬, 없으면 정해 둔 모사 프로필
   const seatOfG = info.g && seatOf(info.g.name_ja), mosaSid = (seatOfG && seatProfile(seatOfG)) || state.mosaProfile;
   const gp = $('artGptP');

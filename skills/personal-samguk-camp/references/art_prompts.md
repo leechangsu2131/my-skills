@@ -9,6 +9,15 @@ hand-painted East Asian ink-wash and watercolor illustration, Three Kingdoms era
 muted earthy palette with vermilion accents, soft paper texture, cinematic lighting, no text, no logo, no watermark
 ```
 
+## 서양 사람처럼 나올 때 (2026-12-06)
+"armor", "warrior" 처럼 두루뭉술하게 쓰면 그림 AI가 서양 기사를 기본으로 그린다. 군영의 의뢰 창은 아래를 이미 넣어 준다.
+1. **시대·복식을 구체적으로**: late Han dynasty, Chinese lamellar armor (zhajia), red-tasseled helmet, ji/guandao, hanfu, black guan hat, jade tablet …
+2. **얼굴을 직접**: East Asian (Han Chinese) facial features, black hair tied in a topknot / traditional Chinese updo
+3. **빼라고 적기**: Avoid: European or Western facial features, blond or brown hair, medieval European plate armor, fantasy knight look, Japanese samurai armor.
+4. **중국어 한 줄**: （东汉末年三国时期的中国人物，东亚面孔，汉服或汉代铠甲） — 시대·얼굴 지시를 더 잘 듣는다
+5. **화풍 기준 그림**: 마음에 드는 그림이 하나 나오면 의뢰 창에서 "이 그림을 화풍 기준으로"를 누른다. 그다음부터는 프롬프트 끝에 "첨부한 그림의 화풍에 맞춰"가 붙고, [기준 그림 복사]로 그 그림을 ChatGPT 입력칸에 같이 붙여 넣으면 장수들이 한 게임처럼 같은 화풍으로 나온다.
+6. **참고 자료**: 명·청 시대 삼국지연의 목판 삽화(수상 繡像)는 저작권이 끝난 옛 자료라 참고 그림으로 붙여도 된다(위키미디어 공용 등). 다른 게임의 그림을 참고 그림으로 붙이거나 "○○ 게임 화풍"이라고 쓰지 않는다.
+
 ## 첫 화면 — `title.png` (가로 1920×1080)
 ```
 Epic landscape at dawn: layered misty mountains fading into fog, a huge red sun behind the peaks,

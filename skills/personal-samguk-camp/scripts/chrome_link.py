@@ -65,7 +65,9 @@ def profiles() -> dict[str, dict]:
 def manager_config() -> dict:
     """크롬 프로필 매니저의 공유 설정(읽기만). 찾지 못하면 빈 dict."""
     try:
-        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "util-chrome-profiles"))
+        mgr = str(Path(__file__).resolve().parents[2] / "util-chrome-profiles")
+        if mgr not in sys.path:
+            sys.path.insert(0, mgr)
         from config_path import shared_data_dir  # 순수 함수(파일을 만들거나 합치지 않음)
         p = shared_data_dir(data_dir("util-chrome-profiles", create=False)) / "config.json"
         return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
@@ -74,7 +76,8 @@ def manager_config() -> dict:
 
 
 def info() -> dict:
-    """화면에 줄 것: 프로필(이메일 빼고), 매니저 그룹별 순서, 프로필별 마지막 Claude 대화 주소."""
+    """화면에 줄 것: 프로필(sid·짧은 이름·브라우저), 매니저 그룹별 순서, 프로필별 마지막 Claude 대화 주소.
+    sid 가 매니저와 같은 "acct:이메일" 이라 이메일은 이 PC 의 화면·저장(save.json)에 들어간다(저장소에는 안 올라감)."""
     pr, cfg = profiles(), manager_config()
     groups = {g.get("name", ""): [s for s in g.get("profiles", []) if s in pr] for g in cfg.get("groups", []) if isinstance(g, dict)}
     last = {}
@@ -85,7 +88,8 @@ def info() -> dict:
 
 
 def open_url(sid: str, url: str) -> tuple[bool, str]:
-    if not any(url.startswith(a) for a in ALLOWED) or any(c in url for c in '"\r\n '):
+    # 공백·따옴표·제어문자(탭·줄바꿈 등)가 있으면 거절해 인자 끼워 넣기를 막는다
+    if not any(url.startswith(a) for a in ALLOWED) or any(c in '" ' or ord(c) < 32 or ord(c) == 127 for c in url):
         return False, "열 수 없는 주소입니다"
     p = profiles().get(sid)
     if not p:

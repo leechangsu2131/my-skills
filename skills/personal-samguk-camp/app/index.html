@@ -328,13 +328,15 @@ function portrait(g, sm) {
 }
 function cardHTML(g, extra = '') {
   const o = state.owned[g.name_ja];
-  return `<div class="card g-${g.등급}" data-ja="${esc(g.name_ja)}">${portrait(g, true)}<div class="cn">${esc(g.표시명)}</div><div class="cg">${g.등급}급 ${o ? '★'.repeat(o.stars) : ''}${o && o.exp ? ' Lv' + lv(o.exp) : ''}</div>${extra}</div>`;
+  return `<div class="card g-${g.등급}" data-ja="${esc(g.name_ja)}">${portrait(g, true)}<div class="cn">${esc(g.표시명)}</div><div class="cg">${g.등급}급 ${o ? stars(o.stars) : ''}${o && o.exp ? ' Lv' + lv(o.exp) : ''}</div>${extra}</div>`;
 }
 function seatOf(ja) { return SEATS.find(s => state.seats[s.id].card === ja); }
 
 // ───────── 패널 ─────────
 const $ = id => document.getElementById(id);
+const stars = n => '★'.repeat(Math.max(0, Math.min(5, n | 0)));  // 저장이 망가져도 멈추지 않게
 function openPanel(title, html, cls = '') {
+  showHoverCard(null);
   $('ptitle').textContent = title; $('pbody').innerHTML = html; $('pbody').className = cls;
   $('panel').classList.add('on'); $('panel').classList.remove('flash');
 }
@@ -362,7 +364,7 @@ function showBio(g) {
   openPanel('열전 — ' + g.표시명,
     `<div class="row">${portrait(g)}<div>
       <div style="font-size:26px">${esc(g.표시명)} <span class="muted">${esc(g.name_ja)}</span></div>
-      <div style="margin:4px 0 10px">${g.등급}급 ${'★'.repeat(o.stars)} · Lv ${l} (경험치 ${Math.round(o.exp)} / 다음 ${expFor(l + 1)}) · 함락 ${o.wins}회</div>
+      <div style="margin:4px 0 10px">${g.등급}급 ${stars(o.stars)} · Lv ${l} (경험치 ${Math.round(o.exp)} / 다음 ${expFor(l + 1)}) · 함락 ${o.wins}회</div>
       <table class="st">${STAT_KEYS.map(k => `<tr><td>${k}</td><td><div class="bar"><i style="width:${g[k]}%"></i></div></td><td>${g[k]}</td></tr>`).join('')}</table>
       <div style="margin-top:8px">생몰 ${esc(g.born)}~${esc(g.died)} · 점수 ${g.점수}</div>
       <div style="margin-top:6px">친밀도 ${loy} / 100 <div class="bar" style="display:inline-block;vertical-align:middle"><i style="width:${loy}%;background:#c0392b"></i></div> <b>${bondTitle(o)}</b></div>
@@ -509,6 +511,7 @@ function showPetitions() {
 // ───────── 대화 ─────────
 let dlg = null, typeTimer = null;
 function say(o) {
+  showHoverCard(null);
   dlg = Object.assign({ sel: 0, shown: 0, opts: [] }, o);
   $('dportrait').innerHTML = o.g ? portrait(o.g) : `<div class="pt"><span>${esc(o.icon || '令')}</span></div>`;
   $('dname').textContent = o.name || '';
@@ -691,6 +694,8 @@ function fit() {
   bgCache = {};
 }
 addEventListener('resize', fit); fit();
+// 창을 배율이 다른 모니터로 옮기면 resize 가 안 올 수 있어 화면 배율 변화도 지켜본다
+(function watchDPR() { const m = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`); m.addEventListener('change', () => { fit(); watchDPR(); }, { once: true }); })();
 // 마우스 → 논리 좌표(테두리 두께와 군영 확대를 뺌)
 function toWorld(e) {
   const r = cv.getBoundingClientRect();
@@ -698,6 +703,7 @@ function toWorld(e) {
   return view === 'camp' ? { x: CAM.x + sx / CAM.zoom, y: CAM.y + sy / CAM.zoom } : { x: sx, y: sy };
 }
 function setZoom(i) {
+  showHoverCard(null);
   state.zoomIdx = Math.max(0, Math.min(ZOOMS.length - 1, i)); CAM.zoom = ZOOMS[state.zoomIdx]; bgCache = {}; save();
   toast(CAM.zoom === 1 ? '군영 전체 보기' : `군영 ${CAM.zoom}배 확대 — 군주를 따라갑니다 (휠·Z 로 조절)`, 1800);
 }
@@ -796,11 +802,13 @@ function drawPlaces(t) {
     }
   }
 }
-function drawCampArtHint(t) {  // 군영 전체 바탕 그림이 없으면 왼쪽 아래에 의뢰 안내
+function drawCampArtHint(t) {  // 군영 전체 바탕 그림이 없으면 화면 왼쪽 아래에 의뢰 안내(확대해도 화면에 고정)
   if (!artMissing('camp')) return;
   const a = 0.65 + 0.35 * Math.sin(t / 500);
+  cx.save(); cx.setTransform(RES, 0, 0, RES, 0, 0);
   cx.fillStyle = `rgba(30,90,160,${a})`; rr(14, 724, 170, 22, 11); cx.fill();
   cx.fillStyle = '#fff'; cx.font = `13px ${FONT}`; cx.textAlign = 'left'; cx.fillText('🎨 군영 바탕 그림 보강 ?', 24, 740);
+  cx.restore();
 }
 function drawSeat(s, t) {
   const ss = state.seats[s.id];
@@ -867,10 +875,11 @@ function showHoverCard(seat, e) {
   const el = $('hcard'), ja = seat && state.seats[seat.id].card, g = ja && BY[ja];
   if (!g || !e) { el.style.display = 'none'; el._ja = null; return; }
   const o = state.owned[ja] || {}, ss = state.seats[seat.id];
-  if (el._ja !== ja) {
-    el._ja = ja;
+  const key = [ja, ss.st, ss.task, Math.round(o.exp || 0), o.loyalty, o.stars, o.skill, state.artVer, seat.id].join('|');
+  if (el._ja !== key) {  // 상태·Lv·친밀도·그림이 바뀌면 다시 그림
+    el._ja = key;
     const stTxt = { 교전: `⚔ ${ss.task || ''} 공략 중`, 고전: `❗ ${ss.task || ''}에서 막힘`, 결재: `🏳 ${ss.task || ''} 결재 대기`, 병량고갈: '💤 병량 고갈', 대기: '대기 중' }[ss.st] || ss.st;
-    el.innerHTML = `${portrait(g)}<div class="hc-name">${esc(g.표시명)} <span class="hc-g g-${g.등급}">${g.등급}</span> ${'★'.repeat(o.stars || 1)}</div>
+    el.innerHTML = `${portrait(g)}<div class="hc-name">${esc(g.표시명)} <span class="hc-g g-${g.등급}">${g.등급}</span> ${stars(o.stars || 1)}</div>
       <div>Lv ${lv(o.exp || 0)} · 친밀도 ${o.loyalty || 0} ${bondTitle(o)}</div>
       <div>통 ${g.통솔} · 무 ${g.무력} · 지 ${g.지력} · 정 ${g.정치} · 매 ${g.매력}</div>
       <div>전법: ${esc(o.skill || '없음')}</div>
@@ -882,11 +891,19 @@ function showHoverCard(seat, e) {
   el.style.top = Math.max(8, Math.min(innerHeight - h - 8, e.clientY - h / 2)) + 'px';
 }
 cv.addEventListener('mouseleave', () => showHoverCard(null));
-cv.addEventListener('wheel', e => {  // 휠로 군영 확대·축소
+// 휠로 군영 확대·축소. 트랙패드는 작은 이벤트가 수십 개 오므로 모아서 문턱을 넘을 때만, 한 번 바꾼 뒤 잠깐 쉰다
+let wheelAcc = 0, wheelAt = 0;
+cv.addEventListener('wheel', e => {
+  if (e.ctrlKey) return;  // 핀치 확대·Ctrl+휠은 브라우저 확대에 맡김
   if (view !== 'camp' || titleOn || dlg || $('panel').classList.contains('on')) return;
   e.preventDefault();
-  const i = (state.zoomIdx || 0) + (e.deltaY < 0 ? 1 : -1);
-  if (i >= 0 && i < ZOOMS.length && i !== (state.zoomIdx || 0)) setZoom(i);
+  const now = performance.now();
+  if (now - wheelAt < 250) return;
+  wheelAcc += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+  if (Math.abs(wheelAcc) < 80) return;
+  const i = (state.zoomIdx || 0) + (wheelAcc < 0 ? 1 : -1);
+  wheelAcc = 0; wheelAt = now;
+  if (i >= 0 && i < ZOOMS.length) setZoom(i);
 }, { passive: false });
 // 지도 입간판용 초상화(없으면 fail 표시 → ? 로 의뢰 안내)
 const pCache = {};
@@ -1065,7 +1082,7 @@ function frame(t) {
     if (z === 1) CAM.x = CAM.y = 0;
     cx.setTransform(RES * z, 0, 0, RES * z, -CAM.x * RES * z, -CAM.y * RES * z);
   }
-  drawGround(t); drawZones(); drawPlaces(t); drawCampArtHint(t);
+  drawGround(t); drawZones(); drawPlaces(t);
   [...SEATS].sort((a, b) => a.y - b.y).forEach(s => drawSeat(s, t));
   drawPlayer(t);
   drawFloats(dt);
@@ -1077,6 +1094,7 @@ function frame(t) {
     cx.fillStyle = 'rgba(43,29,14,.85)'; rr(player.x - w / 2, player.y - 58, w, 24, 4); cx.fill();
     cx.fillStyle = '#f3e6c4'; cx.textAlign = 'center'; cx.fillText(label, player.x, player.y - 41);
   }
+  drawCampArtHint(t);
   requestAnimationFrame(frame);
 }
 
@@ -1280,7 +1298,7 @@ function talkBuilding(p) {
     text: `${b.desc}\n고친 횟수 ${b.commits}번 · 마지막으로 손본 날 ${b.last || '-'}\n최근: ${b.recent.slice(0, 2).join(' / ') || '-'}`,
     opts: [{ t: '증축 명령서 (손볼 것 찾기)', fn: () => { closeDlg(); copyCmd(`${b.path}/ 에서 손볼 만한 것 찾아서 TASKS 후보로 정리해 줘 (${b.name})`); } }, { t: '물러가라', fn: closeDlg }] });
 }
-function setView(v) { view = v; $('bWorld').textContent = v === 'world' ? '⛺ 본진 (M)' : '🗺 지도 (M)'; if (v === 'world' && !CAMP) loadCamp(false); }
+function setView(v) { showHoverCard(null); view = v; $('bWorld').textContent = v === 'world' ? '⛺ 본진 (M)' : '🗺 지도 (M)'; if (v === 'world' && !CAMP) loadCamp(false); }
 function drawCastle(c, t) {
   const x = c._x, y = c._y, s = ST[c.status] || ST.other, hov = hoverC === c;
   cx.save();
@@ -1424,7 +1442,7 @@ cv.addEventListener('click', e => {
   if (view === 'world') { if (x > 1110 && y > 276 && y < 310 && artMissing('world')) return artQuest('world'); showCastle(castleAt(x, y)); return; }
   for (const p of PLACES) { const nm = p.bld ? 'b_' + p.bld : 'p_' + p.id; if (ART_META[nm] && artMissing(nm) && Math.hypot(p.x + 27 - x, p.y - 27 - y) < 13) return artQuest(nm); }
   for (const z of ZONES) if (z._q && Math.hypot(z._q[0] - x, z._q[1] - y) < 13) return artQuest('z_' + z.id);
-  if (artMissing('camp') && x < 190 && y > 720) return artQuest('camp');
+  if (artMissing('camp') && (x - CAM.x) * CAM.zoom < 190 && (y - CAM.y) * CAM.zoom > 720) return artQuest('camp');  // 안내는 화면 좌표에 있음
   for (const s of SEATS) {  // 입간판 오른쪽 위 ? → 그 장수 초상화 의뢰
     const ja = state.seats[s.id].card, g = ja && BY[ja];
     if (g && portraitMissing(g) && Math.hypot(s.x + 28 - x, s.y - 46 - y) < 12) return artQuest('portrait:' + g.표시명);

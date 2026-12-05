@@ -1,4 +1,5 @@
 """크롬 프로필 매니저의 실제 상태를 읽는다(읽기만). ISSUE-003
+출진(ISSUE-004)만 매니저 현황판의 [맡기기]를 부른다 — 매니저 창에 확인 창이 뜨고 사람이 고르고 누른다.
 
 재료: 매니저가 1분마다 남기는 상태 기록 `my-skills-data/util-chrome-profiles/state/날짜.jsonl`
 (util-chrome-profiles/state_log.py — 바뀐 창만 적고 10분마다 전부). 마지막 '전부' 기록부터 앞으로 다시 맞춰 지금 상태를 만든다.
@@ -65,23 +66,50 @@ def _sid_map() -> dict[str, str]:
     return out
 
 
-def _live_todo() -> list[dict] | None:
-    """현황판이 켜져 있으면 매니저가 만든 '내가 할 일'. 못 읽으면 None(기록으로 만든 목록을 씀)."""
-    info = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "my-skills" / "util-chrome-profiles" / "dashboard.json"
+INFO_PATH = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "my-skills" / "util-chrome-profiles" / "dashboard.json"
+
+
+def _dashboard(method: str, path: str, body: dict | None = None) -> dict | None:
+    """매니저 현황판(매니저에서 '현황판 열기'를 누르면 켜짐)에 묻기. 꺼져 있거나 거절하면 None."""
+    import http.client
     try:
-        d = json.loads(info.read_text(encoding="utf-8"))
-        import http.client
+        d = json.loads(INFO_PATH.read_text(encoding="utf-8"))
         conn = http.client.HTTPConnection("127.0.0.1", int(d["port"]), timeout=3)
-        conn.request("GET", f"/api/state?t={d['token']}")
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+        conn.request(method, f"{path}?t={d['token']}", body=data, headers={"Content-Type": "application/json"} if data else {})
         resp = conn.getresponse()
-        body = resp.read()
+        raw = resp.read()
         conn.close()
-        if resp.status != 200:
-            return None
-        todo = json.loads(body).get("todo")
-        return todo if isinstance(todo, list) else None
+        return json.loads(raw or b"{}") if resp.status == 200 else None
     except Exception:
         return None
+
+
+def checklists() -> dict[str, list[dict]]:
+    """그룹별 맡김표 항목(매니저 공유 설정 group_checklists, 한 줄 '키 = 별칭, 별칭' — item_links.parse_items 와 같은 규칙)."""
+    out = {}
+    for group, lines in (chrome_link.manager_config().get("group_checklists") or {}).items():
+        items, seen = [], set()
+        for line in lines if isinstance(lines, list) else []:
+            key, _, rest = str(line).partition("=")
+            key = key.strip().strip("`")
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            items.append({"key": key[:100], "aliases": [a.strip().strip("`")[:60] for a in rest.replace("，", ",").split(",") if a.strip()]})
+        if items:
+            out[str(group)] = items
+    return out
+
+
+def assign(group: str, item: str) -> tuple[bool, str]:
+    """맡김표 [맡기기]와 같음 — 매니저 창에 확인 창이 뜨고, 맡길 창·첫 메시지는 사람이 고르고 누른다."""
+    if item not in {i["key"] for i in checklists().get(group, [])}:
+        return False, "맡김표에 없는 항목입니다"
+    r = _dashboard("POST", "/api/action", {"action": "assign", "group": group, "item": item})
+    if r is None:
+        return False, "매니저 현황판이 꺼져 있습니다. 매니저에서 '현황판 열기'를 한 번 누른 뒤 다시 하십시오"
+    return bool(r.get("ok")), "매니저 창에 맡기기 확인 창을 띄웠습니다" if r.get("ok") else "매니저가 거절했습니다"
 
 
 def _todo_id(text: str, key: str) -> str:
@@ -109,7 +137,18 @@ def build() -> dict:
         windows[key_to_sid[k]] = row
     # 내가 할 일: 매니저 현황판이 켜져 있으면 그것, 아니면 기록으로 같은 규칙(❓ 답 필요 · 🚧 일지 막힘)
     todo = []
-    live = _live_todo() if fresh else None
+    st = _dashboard("GET", "/api/state") if fresh else None
+    live = st.get("todo") if isinstance(st, dict) and isinstance(st.get("todo"), list) else None
+    # 맡김표: 항목마다 누가 맡았나(현황판이 켜져 있을 때만 앎)
+    lists = checklists()
+    flags: dict[str, dict] = {}
+    for g in (st or {}).get("groups", []) if isinstance(st, dict) else []:
+        for r in g.get("checklist") or []:
+            who = [c.get("name", "") for c in r.get("chats") or []] + [f"{t.get('id', '')} {t.get('who', '')}".strip() for t in r.get("tasks") or [] if not t.get("done")]
+            flags.setdefault(str(g.get("name", "")), {})[str(r.get("key", ""))] = {"flag": r.get("flag") or "", "who": [w for w in who if w][:4]}
+    for g, items in lists.items():
+        for it in items:
+            it.update(flags.get(g, {}).get(it["key"], {}))
     if live is not None:
         name_sid = {r.get("name"): s for s, r in windows.items() if r.get("name")}
         for t in live:
@@ -119,7 +158,9 @@ def build() -> dict:
             if not sid:  # key 가 없는 줄은 '이름:' 으로 창을 찾는다
                 who = text[2:].split(":")[0].strip()
                 sid = name_sid.get(who, "")
-            todo.append({"id": _todo_id(text, key), "text": text, "sid": sid, "kind": KIND_OF_MARK.get(text[:1], "etc")})
+            a = t.get("assign")  # ❗ 아무도 안 맡음 줄: 군영에서 바로 출진
+            a = {"group": str(a.get("group", ""))[:60], "item": str(a.get("item", ""))[:100]} if isinstance(a, dict) else None
+            todo.append({"id": _todo_id(text, key), "text": text, "sid": sid, "kind": KIND_OF_MARK.get(text[:1], "etc"), "assign": a})
     else:
         for sid, r in windows.items():
             who = r.get("name", "")
@@ -131,7 +172,7 @@ def build() -> dict:
                 continue
             todo.append({"id": _todo_id(text, r["key"]), "text": text, "sid": sid, "kind": KIND_OF_MARK[text[:1]]})
     return {"ok": bool(win), "fresh": fresh, "at": at, "source": "현황판" if live is not None else "상태 기록",
-            "windows": windows, "todo": todo, **top}
+            "windows": windows, "todo": todo, "checklists": lists, "dashboard": st is not None, **top}
 
 
 if __name__ == "__main__":

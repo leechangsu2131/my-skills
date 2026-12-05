@@ -498,13 +498,15 @@ function showPetitions() {
       const age = Math.floor((now - p.at) / 60000), fast = now - p.at <= FAST_MS;
       return `<li>${esc(p.title)} <span class="muted">${age}분 전</span> ${fast ? '<span class="tag up">⚡ 30분 안</span>' : ''}
         ${p.kind === 'hard' ? `<span class="pbtn" data-go="${esc(p.seat)}">가서 명령하기</span>` : p.kind === 'art' ? `<span class="pbtn" data-art="${esc(p.slot)}">🎨 그림 올리기</span>`
-          : p.kind === 'mgr' ? (p.sid ? `<span class="pbtn" data-open="${esc(p.sid)}">🌐 그 창 열기</span>` : '<span class="muted">매니저에서 처리</span>') : `<span class="pbtn" data-done="${p.id}">처리함</span>`}</li>`;
+          : p.kind === 'mgr' ? (p.assign ? `<span class="pbtn" data-ag="${esc(p.assign.group)}" data-ai="${esc(p.assign.item)}">⚔ 출진</span>`
+            : p.sid ? `<span class="pbtn" data-open="${esc(p.sid)}">🌐 그 창 열기</span>` : '<span class="muted">매니저에서 처리</span>') : `<span class="pbtn" data-done="${p.id}">처리함</span>`}</li>`;
     }).join('') + '</ul>' : '<p class="big">상소함이 비었사옵니다. 천하가 태평하옵니다.</p>') +
     `<p>오늘 처리 ${state.resolvedToday}건${state.peaceDone ? ' · 천하태평 보너스 받음' : ''}</p>`);
   if (ms.length) bindMissionButtons();
   for (const b of $('pbody').querySelectorAll('[data-done]')) b.onclick = () => { const r = resolvePetition(+b.dataset.done); closePanel(); thank(r); };
   for (const b of $('pbody').querySelectorAll('[data-art]')) b.onclick = () => artQuest(b.dataset.art);
-  for (const b of $('pbody').querySelectorAll('[data-open]')) b.onclick = () => { const sid = b.dataset.open; openIn(sid, PROF.lastClaude[sid] || 'https://claude.ai/'); };
+  for (const b of $('pbody').querySelectorAll('[data-ag]')) b.onclick = () => sortieAssign(b.dataset.ag, b.dataset.ai, null);
+  for (const b of $('pbody').querySelectorAll('[data-open]')) b.onclick =() => { const sid = b.dataset.open; openIn(sid, PROF.lastClaude[sid] || 'https://claude.ai/'); };
   for (const b of $('pbody').querySelectorAll('[data-go]')) b.onclick = () => {
     const s = SEATS.find(x => x.id === b.dataset.go); closePanel();
     if (s) { player.x = s.x; player.y = s.y + 40; talkSeat(s); }
@@ -567,7 +569,7 @@ function talkSeat(seat) {
   const base = [{ t: '열전 보기', fn: () => { closeDlg(); showBio(g); } }];
   if (ss.st === '대기') {
     say({ g, name: `${g.표시명} · ${seat.label}`, text: v.hi, opts: [
-      { t: '출진하라', fn: () => chooseCastle(seat) }, ...base,
+      { t: '출진하라', fn: () => seat.zone.id !== LIVE_ZONE && MGR && MGR.checklists && MGR.checklists[seat.zone.group] ? showSortie(seat) : chooseCastle(seat) }, ...base,
       { t: `훈련 (군자금 ${TRAIN_COST} → 경험치 +${TRAIN_EXP})`, fn: () => train(seat) },
       { t: '장수 교체', fn: () => showAssign(seat) },
       { t: '해임 (자리 비우기)', fn: () => { Object.assign(ss, { card: null, st: '대기', task: null }); save(); closeDlg(); } },
@@ -1578,8 +1580,41 @@ function syncMgrTodo(news) {
   for (const t of items) {
     if (state.petitions.some(p => p.kind === 'mgr' && p.mid === t.id)) continue;
     const seat = SEATS.find(s => s.zone.id !== LIVE_ZONE && seatProfile(s) === t.sid);
-    addPetition({ kind: 'mgr', mid: t.id, sid: t.sid || '', card: seat ? state.seats[seat.id].card : null, title: t.text });
+    addPetition({ kind: 'mgr', mid: t.id, sid: t.sid || '', card: seat ? state.seats[seat.id].card : null, title: t.text, assign: t.assign || null });
   }
+}
+// 출진 (ISSUE-004) = 매니저 맡김표 [맡기기]. 군영은 확인 창을 띄우기만 하고, 맡길 창·첫 메시지는 매니저 창에서 사람이 고르고 누른다
+function showSortie(seat) {
+  closeDlg();
+  const grp = seat.zone.group, items = (MGR && MGR.checklists && MGR.checklists[grp]) || [];
+  const ss = state.seats[seat.id], g = ss.card && BY[ss.card];
+  if (!items.length) return say({ name: '군사', icon: '軍', text: `${grp} 그룹에는 맡김표가 아직 없사옵니다.\n크롬 프로필 매니저에서 '${grp}' 그룹을 우클릭 → [맡김표 항목…]에 할 일을 한 줄에 하나씩 적으시면 여기서 출진시킬 수 있사옵니다.`, opts: [{ t: '알겠다', fn: closeDlg }] });
+  const order = { none: 0, '': 1, no_task: 2, dup: 3, done: 4 };
+  const rows = [...items].sort((a, b) => (order[a.flag || ''] ?? 1) - (order[b.flag || ''] ?? 1));
+  const tag = it => it.flag === 'none' ? '<span class="tag">❗ 아무도 안 맡음</span>' : it.flag === 'done' ? '<span class="tag up">✅ 끝남</span>'
+    : it.flag === 'dup' ? '<span class="tag">⚠ 두 곳에서 맡음</span>' : it.who && it.who.length ? `<span class="muted">맡음: ${esc(it.who.join(', '))}</span>` : '';
+  openPanel(`출진 — ${grp} 맡김표 ${items.length}가지`,
+    `<p class="muted">${MGR.dashboard ? '' : '⚠ 매니저 현황판이 꺼져 있어 누가 맡았는지 모르고 출진도 안 됩니다. 매니저에서 [현황판 열기]를 한 번 누르십시오.<br>'}
+     고르면 매니저 창에 [맡기기] 확인 창이 뜹니다. 맡길 창·대화 이름·첫 메시지를 확인하고 누르십시오(답하는 중·소진된 창은 빠짐).
+     맡기고 나면 ❗ 상소가 사라지며 모집령이 내려옵니다.</p><ul class="list">` +
+    rows.map(it => `<li><b>${esc(it.key)}</b> ${it.aliases && it.aliases.length ? `<span class="muted">${esc(it.aliases.join(', '))}</span>` : ''} ${tag(it)}
+      <span class="pbtn" data-item="${esc(it.key)}">⚔ 출진</span></li>`).join('') + '</ul>');
+  for (const b of $('pbody').querySelectorAll('[data-item]')) b.onclick = () => sortieAssign(grp, b.dataset.item, ss.card);
+}
+async function sortieAssign(grp, item, ja) {
+  const g = ja && BY[ja];
+  let r;
+  try { r = await fetch('/api/assign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group: grp, item }) }).then(x => x.json()); }
+  catch (e) { r = { ok: false, msg: String(e) }; }
+  closePanel();
+  if (!r || !r.ok) return say({ name: '전령', icon: '令', text: `출진하지 못했사옵니다.\n${(r && r.msg) || ''}`, opts: [{ t: '알겠다', fn: closeDlg }] });
+  state.log.push(`${g ? g.표시명 + ', ' : ''}${grp} ${item} 출진 명령`); if (state.log.length > 100) state.log.shift();
+  const today = new Date().toDateString(); state.sortied = state.sortied || {};
+  if (g && state.sortied[grp + '|' + item] !== today) { state.sortied[grp + '|' + item] = today; bond(ja, 5, '출진'); }  // 같은 일은 하루 한 번만 친밀도
+  save();
+  if (g) cutIn(g, VOICE[topStat(g)].go);
+  say({ g: g || null, icon: '令', name: g ? g.표시명 : '전령', text: `${g ? VOICE[topStat(g)].go + '\n' : ''}'${item}' 출진 준비가 되었사옵니다.\n매니저 창에 [맡기기] 확인 창이 떴사옵니다. 맡길 창과 첫 메시지를 확인하고 눌러 주십시오.`, opts: [{ t: '무운을 비노라', fn: closeDlg }] });
+  setTimeout(loadMgr, 25000);
 }
 function mgrAge() { return MGR && MGR.at ? Math.round((Date.now() - new Date(MGR.at.replace(' ', 'T')).getTime()) / 60000) : null; }
 function mgrLine() {
@@ -1598,7 +1633,9 @@ function talkMgrSeat(seat) {
     대기: `${who} 창 — ${ss.open ? (ss.note || '쉬는 중') : '닫혀 있음'}${title ? `\n마지막 일: ${title}` : ''}`,
   }[ss.st] || ss.st;
   const head = g ? VOICE[topStat(g)][ss.st === '고전' ? 'hard' : 'hi'] + '\n' : '';
-  const opts = [...openOpts(seat)];
+  const opts = [];
+  if (ss.st !== '교전' && ss.st !== '병량고갈') opts.push({ t: '⚔ 출진 — 맡김표에서 일 고르기', fn: () => showSortie(seat) });
+  opts.push(...openOpts(seat));
   if (g) opts.push({ t: '열전 보기', fn: () => { closeDlg(); showBio(g); } }, { t: `훈련 (군자금 ${TRAIN_COST} → 경험치 +${TRAIN_EXP})`, fn: () => train(seat) });
   opts.push({ t: g ? '장수 교체' : '장수 임명', fn: () => showAssign(seat) });
   if (g) opts.push({ t: '해임 (자리 비우기)', fn: () => { Object.assign(ss, { card: null }); save(); closeDlg(); } });

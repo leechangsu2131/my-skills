@@ -3,7 +3,8 @@
 /app/...     → 저장소의 app 폴더 (화면, 뽑기 규칙)
 /data/...    → 내 문서\\my-skills-data\\personal-samguk-camp (장수 명부, 그림)
 /api/camp    → 저장소 작업 현황을 전장으로(camp_state.py, 읽기만). ?fetch=1 이면 먼저 git fetch
-/api/mgr     → 크롬 프로필 매니저의 창별 상태·내가 할 일(mgr_state.py, 읽기만)
+/api/mgr     → 크롬 프로필 매니저의 창별 상태·내가 할 일·맡김표(mgr_state.py, 읽기만)
+POST /api/assign → 출진: 매니저 맡김표 [맡기기]를 부름(매니저 창에 확인 창 — 사람이 고르고 누름)
 """
 import http.server
 import json
@@ -201,7 +202,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return self.send_error(400)
-        if url.path in ("/api/save", "/api/chronicle", "/api/open"):
+        if url.path in ("/api/save", "/api/chronicle", "/api/open", "/api/assign"):
             if not ctype.startswith("application/json") or size > 2_000_000:
                 return self.send_error(415 if size <= 2_000_000 else 413)
             try:
@@ -210,6 +211,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_error(400)
             if url.path == "/api/save":
                 return self._json(write_save(data))
+            if url.path == "/api/assign":  # 출진 = 매니저 맡김표 [맡기기] — 매니저 창에 확인 창(사람이 고르고 누름)
+                ok, msg = mgr_state.assign(str(data.get("group", "")), str(data.get("item", ""))) if isinstance(data, dict) else (False, "잘못된 요청")
+                with _mgr_lock:
+                    _mgr["at"] = 0.0  # 다음 읽기 때 새로
+                return self._json({"ok": ok, "msg": msg}, 200 if ok else 400)
             if url.path == "/api/open":  # 장수의 크롬 프로필로 열기(claude.ai·chatgpt.com·gemini 만)
                 ok, msg = chrome_link.open_url(str(data.get("sid", "")), str(data.get("url", ""))) if isinstance(data, dict) else (False, "잘못된 요청")
                 return self._json({"ok": ok, "msg": msg}, 200 if ok else 400)

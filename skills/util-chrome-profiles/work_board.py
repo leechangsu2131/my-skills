@@ -4,7 +4,9 @@
       [상태] 하는 일: … / 끝낸 것: … / 다음: … / 막힘: 없음
   을 매니저가 읽어 공유 설정 work_status {sid: {doing, done, next, blocked, at}} 에 둔다. 현황판 맨 위 작업판이
   작업자마다 이 한 줄을 보여 줘서, 대화를 하나씩 열어 보지 않아도 누가 무엇을 하는지 보인다.
-- 할 일 목록: 공유 설정 todo_items {id: {text, group, state, sid, made, assigned, finished}}.
+- 할 일 목록 = 작업 목록(작업 기준 현황): 공유 설정 todo_items {id: {text, group, state, sid, made, assigned, finished,
+  chats: [{sid, url, at}], await: {hwnd, before}}}. 맡긴 대화가 chats 에 쌓여서, 소진으로 다른 계정이 이어받아도
+  같은 작업 줄에 '지나온 계정'으로 보인다. await = 새 대화로 맡긴 창 — 그 창 대화 주소가 바뀌면 그 대화를 묶는다.
   state = todo(아무도 안 맡음) · doing(맡김) · done(끝). 현황판에서 적고, 골라서 맡기고, 끝내면 ✔.
   맡긴 작업자의 상태 줄 '끝낸 것'에 그 일이 보이면 저절로 끝으로.
 """
@@ -93,6 +95,33 @@ def set_state(items: dict, tid: str, state: str, sid: str = "", now: datetime | 
     return True
 
 
+def link_chat(items: dict, tid: str, sid: str, url: str, now: datetime | None = None) -> bool:
+    """작업에 대화를 묶는다(같은 주소는 한 번). 맡은 작업자도 그 계정으로."""
+    item = items.get(tid)
+    if not isinstance(item, dict) or not url:
+        return False
+    chats = item.setdefault("chats", [])
+    item["sid"] = sid or item.get("sid", "")
+    if any(isinstance(c, dict) and c.get("url") == url for c in chats):
+        return False
+    chats.append({"sid": sid, "url": url, "at": _iso(now or datetime.now())})
+    del chats[:-20]
+    return True
+
+
+def task_of_url(items: dict, url: str) -> str:
+    """그 대화가 묶인 작업 id(없으면 '') — 끝나지 않은 작업 먼저."""
+    hits = [t for t, i in items.items() if isinstance(i, dict) and url
+            and any(isinstance(c, dict) and c.get("url") == url for c in i.get("chats") or [])]
+    hits.sort(key=lambda t: items[t].get("state") == "done")
+    return hits[0] if hits else ""
+
+
+def trail(item: dict) -> list[str]:
+    """그 작업을 거쳐 간 계정(sid) 순서대로, 겹침 없이."""
+    return list(dict.fromkeys(c.get("sid") for c in item.get("chats") or [] if isinstance(c, dict) and c.get("sid")))
+
+
 def auto_done(items: dict, sid: str, status: dict, now: datetime | None = None) -> list[str]:
     """sid 작업자에게 맡긴 일 중 상태 줄 '끝낸 것'에 보이는 것을 끝으로. 끝낸 id 들."""
     done_text = _norm(status.get("done", ""))
@@ -129,7 +158,10 @@ def todo_view(items: dict, names: dict | None = None, now: datetime | None = Non
             continue
         if item["state"] == "done" and str(item.get("finished")) < edge:
             continue
+        chats = [c for c in item.get("chats") or [] if isinstance(c, dict)]
         rows.append({"id": tid, "text": item.get("text", ""), "group": item.get("group", ""), "state": item["state"],
+                     "trail": [names.get(s, s.split(":")[-1].split("@")[0]) for s in trail(item)],
+                     "url": chats[-1].get("url", "") if chats else "", "waiting": bool(item.get("await")),
                      "who": names.get(item.get("sid", ""), "") if item.get("sid") else "",
                      "sid": item.get("sid", ""),
                      "when": str(item.get("finished") or item.get("assigned") or item.get("made") or "")[5:16].replace("T", " ")})

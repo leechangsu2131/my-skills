@@ -1951,6 +1951,7 @@ if __name__ == "__main__" and "--check" in sys.argv:
 import threading  # noqa: E402
 
 import writer_lock  # noqa: E402
+import work_board  # noqa: E402  같은 폴더: 작업판 상태 줄·할 일 목록(ISSUE-069)
 import chat_watch  # noqa: E402  같은 폴더: 계정별 대화 기록·자동감시(ISSUE-067)  같은 폴더: 공유 설정 저장은 한 PC 만(ISSUE-066)
 import usage_pause  # noqa: E402  같은 폴더: 일시 중지 문구 → 다시 쓸 시각 (pauses.json)
 import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.csv 에 한 줄 (ISSUE-006)
@@ -4667,7 +4668,7 @@ class Manager(QMainWindow):
 
     # ───── 다른 PC 계정 행(이 PC에 없음)의 Claude 이메일 정하기·지우기 (ISSUE-043) ─────
     SID_STORES = ("pause_done", "project_ids", "last_chat_urls", "returned_pauses", "tags", "worker_names",
-                  "account_chat_lists", "closed_states", "chat_history", "watches")
+                  "account_chat_lists", "closed_states", "chat_history", "watches", "work_status")
     SID_LISTS = ("returned_handled", "claude_sids", "claude_excluded")
 
     def rename_foreign_sid(self, old: str, new: str | None) -> None:
@@ -4896,7 +4897,9 @@ class Manager(QMainWindow):
         for name in ("start_url", "aliases", "work", "hotkeys", "pause_done", "project_ids", "last_chat_urls",
                      "returned_pauses", "tags", "worker_names", "memo_accounts", "quota_pauses", "quota_scores",
                      "account_chat_lists", "profile_options", "closed_states", "account_links",
-                     "group_repos", "group_checklists", "group_assign", "chat_history", "watches"):
+                     "group_repos", "group_checklists", "group_assign", "chat_history", "watches",
+                     "work_status", "todo_items"):
+            # work_status: {sid: {doing, done, next, blocked, at}} 작업자 상태 줄 / todo_items: {id: 할 일} (ISSUE-069)
             # chat_history: {sid: {대화 주소: {title, project, first, seen, status}}} / watches: {sid: {url, title, since, fired, last}} (ISSUE-067)
             # group_assign: {그룹: {name, message, send}} 맡기기 틀(ISSUE-048)
             # group_repos: {그룹: 저장소 경로(이름만 적으면 my-skills 옆 폴더)} / group_checklists: {그룹: [맡김표 항목]} (ISSUE-046)
@@ -6635,6 +6638,8 @@ class Manager(QMainWindow):
         still_since = prev_dict.get("still_since", now) if prev_dict.get("sig") == sig else now   # 화면이 그대로인 때부터
         self.replies[hwnd] = {"chat": chat, "status": status, "last_text": last, "seen": now, "sleeping": False,
                               "sig": sig, "still_since": still_since}
+        if not chat.get("streaming"):
+            self.note_work_status(st["key"], chat)
         self.remember_claude(hwnd)
         finished_now = before == "답하는 중" and status in ("끝남", "내 답 필요")
         new_answer = (before is not None and last and last != before_text
@@ -6650,6 +6655,24 @@ class Manager(QMainWindow):
                 self.notify_reply(hwnd, f"💬 {label} · {status}", snippet)
         if self.reply_window and self.reply_window.isVisible():
             self.reply_window.refresh()
+
+    def note_work_status(self, key: str, chat: dict) -> None:
+        """마지막 Claude 답의 [상태] 줄을 작업판 기록에(바뀐 것만). 맡긴 일이 '끝낸 것'에 보이면 할 일을 끝으로(ISSUE-069)."""
+        says = [m for m in chat.get("messages", []) if m.get("who") == "Claude"]
+        status = work_board.parse_status(str(says[-1].get("text", ""))) if says else None
+        if not status:
+            return
+        sid = self.sid(key)
+        store = self.cfg.setdefault("work_status", {})
+        old = store.get(sid) if isinstance(store.get(sid), dict) else {}
+        if all(old.get(f, "") == status[f] for f in work_board.FIELDS):
+            return
+        store[sid] = {**status, "at": datetime.now().isoformat(timespec="minutes")}
+        done = work_board.auto_done(self.cfg.setdefault("todo_items", {}), sid, status)
+        if done:
+            automation_log("할 일 끝(상태 줄)", [f"{self.short_name(sid)} — {self.cfg['todo_items'][t]['text'][:60]}" for t in done])
+        self.save()
+        self._dashboard_at = 0.0
 
     def pending_body_windows(self) -> list[int]:
         """본문 읽기 대기중이거나 절전 탭이라 새 상태 확인이 필요한 열린 Claude 관련 창 목록."""
@@ -7116,8 +7139,22 @@ class Manager(QMainWindow):
         missing = getattr(self, "render_missing", []) if self.render_box.isChecked() else []
         watch_rows = [{"key": c["key"], "name": c["name"], "title": c["watch"]["title"], "note": c["watch"]["note"]}
                       for g in groups for c in g["cards"] if c.get("watch")]
+        todos = self.cfg.setdefault("todo_items", {})
+        if work_board.prune(todos, now_dt):
+            self.save()
+        names = {self.sid(c["key"]): (c.get("worker") or c["name"]) for g in groups for c in g["cards"]}
+        todo_rows = work_board.todo_view(todos, names, now_dt)
+        cand_groups = {r["group"] for r in todo_rows if r["state"] == "todo"}
+        cands = {}
+        for gname in cand_groups:
+            pool = [self.assign_windows(gname)] if gname else [self.assign_windows(g["name"]) for g in groups]
+            cands[gname] = [{"hwnd": w["hwnd"], "name": self.label(w["hwnd"]), "url": self.windows[w["hwnd"]].get("chat_url") or "",
+                             "why": w.get("why", "")}
+                            for ws in pool for w in ws if w["hwnd"] in self.windows]
         return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log),
                 "watches": watch_rows,
+                "todos": todo_rows, "todo_cands": cands, "group_names": [g["name"] for g in groups],
+                "status_hint": work_board.STATUS_HINT, "ask_status": work_board.ASK_STATUS,
                 "spent": len(spent),
                 "spent_schedule": (lambda sc: f"{sc['date'][5:]} {sc['time']}" + (" · PC 안 잠듦" if self._awake else "")
                                    if sc else "")(self.spent_schedule(now_dt)),
@@ -7247,10 +7284,21 @@ class Manager(QMainWindow):
             "watch": ({"title": self.cfg["watches"][sid].get("title", ""), "url": self.cfg["watches"][sid].get("url", ""),
                        "note": self.watch_note(key, now_dt)} if isinstance(self.cfg.get("watches", {}).get(sid), dict) else None),
             "menu": self.card_menu(key),
+            "work": self.card_work(sid, chat_title, last, closed),
             "status": status, "last": last, "pause": self.pause_text(key, now_dt) or "",
             "repo": short_repo(line) if line else "", "rec": rec[0],
             "rec_label": REC_LABEL.get(rec[0], ""), "rec_reason": rec[1],
         }
+
+    def card_work(self, sid: str, chat_title: str, last: str, closed: dict | None) -> dict:
+        """작업판 한 줄(ISSUE-069): 상태 줄이 있으면 그것, 없으면 대화 제목·마지막 답 첫 문장으로 대신."""
+        w = self.cfg.get("work_status", {}).get(sid)
+        if isinstance(w, dict) and any(w.get(f) for f in work_board.FIELDS):
+            return {**{f: w.get(f, "") for f in work_board.FIELDS},
+                    "at": str(w.get("at", ""))[5:16].replace("T", " "), "own": True}
+        guess = re.split(r"(?<=[.!?다요])\s", last.strip(), maxsplit=1)[0][:100] if last else ""
+        return {"doing": chat_title or (closed or {}).get("title", ""), "done": "", "next": "", "blocked": "",
+                "guess": guess, "at": "", "own": False}
 
     def group_repo(self, key: str) -> Path | None:
         """프로필 그룹에 연결한 저장소(이 PC 의 폴더). 구글 문서 작업표·연결 없음이면 None."""
@@ -7412,6 +7460,15 @@ class Manager(QMainWindow):
                 n = self.refresh_chat_lists(key)
                 self.dashboard_note(0, f"↻ {self.work_label(key)}: 대화 목록 다시 읽음 ({n}개)")
                 self._dashboard_at = 0.0
+            elif action == "todo_add" and req.get("text"):
+                item = work_board.add_todo(self.cfg.setdefault("todo_items", {}), req["text"], req.get("group", ""))
+                self.save()
+                self.dashboard_note(0, f"📋 할 일 더함 — {item['text'][:60]}")
+            elif action == "todo_set" and req.get("id"):
+                if work_board.set_state(self.cfg.setdefault("todo_items", {}), req["id"], req.get("state", "")):
+                    self.save()
+            elif action == "todo_assign" and req.get("id"):
+                self.assign_todo(req["id"], hwnd, req.get("mode", "new"))
             elif action == "spent_schedule":
                 self.dashboard_note(0, self.set_spent_schedule(req.get("time", "")))
             elif action == "resume_all":
@@ -7480,6 +7537,30 @@ class Manager(QMainWindow):
                                                                else "대화 화면이 아닙니다 — 창을 직접 확인해 주세요"))
 
     # ───── 맡기기 (ISSUE-048): 맡김표 ❗ 항목 → 빈 창의 프로젝트 새 대화 → 첫 메시지 → 대화 이름 ─────
+    def assign_todo(self, tid: str, hwnd: int, mode: str) -> None:
+        """할 일을 그 창에 맡긴다(ISSUE-069): mode new = 그룹 프로젝트에 새 대화(맡기기와 같은 길), here = 지금 대화에 보냄.
+        글 끝에 상태 줄 부탁을 붙인다. 사람이 키보드·마우스를 안 쓸 때 시작."""
+        item = self.cfg.get("todo_items", {}).get(tid)
+        if not isinstance(item, dict) or hwnd not in self.windows:
+            self.dashboard_note(0, "📋 맡기지 못함 — 그 할 일이나 창이 없습니다(닫혔거나 번호가 바뀜)")
+            return
+        key = self.windows[hwnd]["key"]
+        message = f"{item['text']}\n\n{work_board.STATUS_HINT}"
+        url = self.windows[hwnd].get("chat_url") or ""
+        if mode == "here" and not url:
+            self.dashboard_note(hwnd, f"📋 {self.label(hwnd)}: 지금 대화가 없어 새 대화로 맡깁니다")
+            mode = "new"
+        work_board.set_state(self.cfg["todo_items"], tid, "doing", sid=self.sid(key))
+        self.save()
+        automation_log("할 일 맡김", [f"{self.label(hwnd)} — {item['text'][:80]} ({'지금 대화' if mode == 'here' else '새 대화'})"])
+        self.dashboard_note(hwnd, f"📋 {self.label(hwnd)}: '{item['text'][:40]}' 맡김 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작",
+                            done=False)
+        if mode == "here":
+            self.when_idle(hwnd, lambda h=hwnd, t=message, u=url: self.reply_from_dashboard(h, t, u))
+        else:
+            group = item.get("group") or self.group_of_key(key) or ""
+            self.when_idle(hwnd, lambda h=hwnd, g=group, t=item["text"]: self.run_assign(h, g, t[:40], t[:100], message, True))
+
     def assign_windows(self, group: str) -> list[dict]:
         """그룹의 열린 claude 창들을 맡길 만한 순서로(item_links.assign_candidates)."""
         wins = []

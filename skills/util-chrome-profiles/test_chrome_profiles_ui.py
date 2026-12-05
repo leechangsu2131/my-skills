@@ -2381,3 +2381,39 @@ def test_spent_schedule_opens_after_time_on_writer_pc(qapp, tmp_path, monkeypatc
         assert wakes[-1] is None and len(wakes) == 2
     finally:
         mgr.close()
+
+
+def test_work_board_status_line_and_todo_assign(qapp, tmp_path, monkeypatch):
+    """ISSUE-069: 답 끝 [상태] 줄 → 작업판 한 줄(공유 설정), 없으면 대화 제목·답 첫 문장. 할 일 맡기기 → 맡김 + 상태 줄 부탁,
+    '끝낸 것'에 보이면 저절로 끝."""
+    import work_board as wb
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        sid = "acct:a@example.com"
+        card = mgr.card_work(sid, "매매일지 정리", "11월분을 넣었습니다. 다음은 12월.", None)
+        assert card["own"] is False and card["doing"] == "매매일지 정리" and card["guess"] == "11월분을 넣었습니다."
+        chat = {"messages": [{"who": "Claude", "text": "끝.\n[상태] 하는 일: 매매일지 / 끝낸 것: 11월분 / 다음: 12월분 / 막힘: 없음"}],
+                "streaming": False}
+        mgr.note_work_status("Profile 1", chat)
+        assert mgr.cfg["work_status"][sid]["doing"] == "매매일지" and mgr.cfg["work_status"][sid]["blocked"] == ""
+        card = mgr.card_work(sid, "다른 제목", "", None)
+        assert card["own"] is True and card["next"] == "12월분"
+
+        tid = next(iter((wb.add_todo(mgr.cfg["todo_items"], "12월 매매일지 입력", "") and mgr.cfg["todo_items"])))
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": "https://claude.ai/chat/x"}}
+        later = []
+        monkeypatch.setattr(mgr, "when_idle", lambda h, fn: later.append((h, fn)))
+        sent = []
+        monkeypatch.setattr(mgr, "reply_from_dashboard", lambda h, t, u: sent.append((h, t, u)))
+        mgr.assign_todo(tid, 701, "here")
+        assert mgr.cfg["todo_items"][tid]["state"] == "doing" and mgr.cfg["todo_items"][tid]["sid"] == sid
+        later[0][1]()
+        assert sent[0][0] == 701 and sent[0][1].startswith("12월 매매일지 입력") and "[상태]" in sent[0][1]
+        mgr.assign_todo("없는id", 701, "new")      # 없는 할 일 — 조용히 알림만
+        chat["messages"][0]["text"] = "[상태] 하는 일: 정리 / 끝낸 것: 12월 매매일지 입력 / 다음: 없음"
+        mgr.note_work_status("Profile 1", chat)
+        assert mgr.cfg["todo_items"][tid]["state"] == "done"
+        rows = mgr.dashboard_state()["todos"]
+        assert rows and rows[0]["state"] == "done" and "status_hint" in mgr.dashboard_state()
+    finally:
+        mgr.close()

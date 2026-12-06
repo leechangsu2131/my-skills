@@ -239,3 +239,45 @@ def test_clova_fail_marks_item(env, monkeypatch):
     st = collect.load_state(env["data"] / "state.json")
     collect.prep(st, log=lambda m: None, clova=FakeClova(fail=True))
     assert st["items"][0]["status"] == "클로바 실패"
+
+
+def test_scrub_secrets():
+    fake_pat = "github_pat_" + "A1" * 20
+    text, n = collect.scrub_secrets(f"토큰 {fake_pat}\n서비스롤키: abcdefgh12345\n그냥 메모 2026년\nhttps://www.reddit.com")
+    assert fake_pat not in text and "abcdefgh12345" not in text and n == 2
+    assert "서비스롤키: [비밀값 가림]" in text and "그냥 메모 2026년" in text and "reddit.com" in text
+
+
+def test_keep_web_skips_composer_and_blocks_secrets(env):
+    data = {"notes": [{"title": "", "text": "메모 작성…", "items": [], "labels": []},
+                      {"title": "", "text": "토큰 github_pat_" + "B2" * 20, "items": [], "labels": []},
+                      {"title": "", "text": "긴 생각이 이어지다가 …", "items": [], "labels": []}]}
+    (env["down"] / "keep-2026-12-06_1230.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    sent = []
+
+    def ask(f, p):
+        sent.append(Path(f).read_text(encoding="utf-8"))
+        return "| 1 | 승격 | 토큰 메모 | 생산성 | 이유 |\n| 2 | 승격 | 긴 생각 | 자기 | 이유 |"
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=ask, log=lambda m: None)
+    keep = [i for i in st["items"] if i["kind"] == "Keep"]
+    assert len(keep) == 2, "입력 칸은 메모가 아님"
+    assert "github_pat_B2" not in sent[0]
+    assert keep[0]["secret"] and keep[0]["verdict"] == "버림"
+    assert keep[1]["truncated"] and "잘린 글" in keep[1]["reason"]
+    assert "github_pat_B2" not in Path(keep[0]["draft"]).read_text(encoding="utf-8")
+    assert collect.apply_items(st, [keep[0]["no"]], env["vault"]) == [], "비밀값 메모는 볼트에 넣지 않음"
+
+
+def test_downloads_env_override(env, tmp_path, monkeypatch):
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS", str(tmp_path))
+    assert collect.downloads_dir() == tmp_path
+
+
+def test_manual_txt_of_already_fetched_recording_is_not_summarized_again(env):
+    st = collect.load_state(env["data"] / "state.json")
+    collect.add_item(st, kind="녹음", source="음성 261204_141043.m4a", title="t", transcript="x", status="대기")
+    (env["down"] / "음성 261204_141043.txt").write_text(CLOVA, encoding="utf-8")
+    collect.prep(st, ask=lambda f, p: pytest.fail("다시 요약하면 안 됨"), log=lambda m: None,
+                 clova=lambda log=None: pytest.fail("열 일 없음"))
+    assert len(st["items"]) == 1

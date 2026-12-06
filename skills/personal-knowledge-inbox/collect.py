@@ -131,8 +131,23 @@ def kakao_dir() -> Path:
     return env_dir("PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR") or documents_dir() / "카카오톡 받은 파일"
 
 
+def downloads_dir() -> Path:
+    """.env 값 → Windows 에 설정된 '다운로드' 폴더(D:\\Downloads 처럼 옮겼을 수 있음) → <홈>/Downloads."""
+    if env_dir("PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS"):
+        return env_dir("PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS")
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            p = Path(os.path.expandvars(winreg.QueryValueEx(k, "{374DE290-123F-4565-9164-39C4925E467B}")[0]))
+        if p.is_dir():
+            return p
+    except (ImportError, OSError):
+        pass
+    return Path.home() / "Downloads"
+
+
 def drop_dirs() -> list[Path]:
-    dirs = [env_dir("PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS") or Path.home() / "Downloads"]
+    dirs = [downloads_dir()]
     if env_dir("PERSONAL_KNOWLEDGE_INBOX__DROP"):
         dirs.append(env_dir("PERSONAL_KNOWLEDGE_INBOX__DROP"))
     return [d for d in dirs if d.is_dir()]
@@ -201,10 +216,10 @@ def norm_stem(name: str) -> str:
 
 
 def match_audio(transcript: Path, st: dict) -> dict | None:
-    """받아쓴 글 이름이 기다리는 녹음 이름을 담고 있으면 그 녹음 줄."""
+    """받아쓴 글 이름이 이미 표에 있는 녹음 이름을 담고 있으면 그 녹음 줄(상태는 묻지 않음 — 같은 녹음을 두 번 요약하지 않게)."""
     t = norm_stem(transcript.name)
     for it in st["items"]:
-        if it["kind"] == "녹음" and it["status"] == "클로바 대기" and norm_stem(it["source"]) and norm_stem(it["source"]) in t:
+        if it["kind"] == "녹음" and it["status"] != "버림" and norm_stem(it["source"]) and norm_stem(it["source"]) in t:
             return it
     return None
 
@@ -228,13 +243,39 @@ def keep_hash(title: str, body: str) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
 
+COMPOSER = re.compile(r"^(메모 작성|Take a note)\s*…?$")   # Keep 화면 맨 위 입력 칸(메모 아님)
+
+SECRET_PATTERNS = [
+    re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9_\-]{20,}"), re.compile(r"\bAKIA[0-9A-Z]{16}\b"), re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"),
+    re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{5,}"),            # JWT(Supabase 키 등)
+    re.compile(r"(?i)((?:키|key|토큰|token|secret|시크릿|비밀번호|비번|암호|password|passwd|pw)\s*[:=：]\s*)(\S{6,})"),  # '키: 값'
+    re.compile(r"\b(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{32,}\b"),          # 긴 무작위 글자
+]
+
+
+def scrub_secrets(text: str) -> tuple[str, int]:
+    """비밀값처럼 보이는 것을 [비밀값 가림] 으로 — Gemini 로 보내거나 볼트에 넣기 전에."""
+    n = 0
+    for pat in SECRET_PATTERNS:
+        def rep(m):
+            nonlocal n
+            n += 1
+            return (m.group(1) if m.re.groups else "") + "[비밀값 가림]"
+        text = pat.sub(rep, text)
+    return text, n
+
+
 def keep_notes_from_web(data: dict) -> list[dict]:
     out = []
     for n in data.get("notes") or []:
         body = (n.get("text") or "").strip()
         items = [f"- [{'x' if i.get('checked') else ' '}] {i.get('text', '').strip()}" for i in n.get("items") or []]
+        if not items and COMPOSER.match(body) and not n.get("title"):
+            continue
         body = "\n".join([body] + items if body else items).strip()
-        out.append({"title": (n.get("title") or "").strip(), "body": body, "labels": n.get("labels") or []})
+        out.append({"title": (n.get("title") or "").strip(), "body": body, "labels": n.get("labels") or [],
+                    "truncated": body.rstrip().endswith("…")})
     return out
 
 
@@ -422,8 +463,12 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
 
     texts, keeps = new_drops(drop_dirs(), st)
     for t in texts:
+        it = match_audio(t, st)
+        st["files"][file_key(t)] = it["no"] if it else None
+        if it and it.get("transcript"):  # 이미 받아쓴 글이 있는 녹음(클로바에서 자동으로 가져옴 등)
+            continue
         src = copy_source(t)
-        it = match_audio(t, st) or add_item(st, kind="녹음", source=t.name, title=t.stem)
+        it = it or add_item(st, kind="녹음", source=t.name, title=t.stem)
         it.update(transcript=str(src), status="요약 대기")
         st["files"][file_key(t)] = it["no"]
         log(f"클로바 받아쓰기: {t.name}")
@@ -459,6 +504,10 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
 def judge_keep(st: dict, notes: list[dict], ask=None, log=print) -> None:
     folder = data_dir() / "keep" / datetime.now().strftime("%Y%m%d_%H%M%S")
     folder.mkdir(parents=True, exist_ok=True)
+    for n in notes:  # 비밀값은 Gemini 에도, 초안에도 남기지 않는다
+        n["body"], found = scrub_secrets(n["body"])
+        n["title"], found_t = scrub_secrets(n["title"])
+        n["secret"] = bool(found or found_t)
     merged = "\n\n---\n\n".join(f"## {i}. {n['title'] or '(제목 없음)'}\n{n['body']}" for i, n in enumerate(notes, 1))
     bundle = folder / "_새메모.md"
     bundle.write_text(merged + "\n", encoding="utf-8")
@@ -469,11 +518,16 @@ def judge_keep(st: dict, notes: list[dict], ask=None, log=print) -> None:
         log(f"  Keep 판정 실패 — 판정 없이 표에 올림: {str(exc)[:120]}")
     for i, n in enumerate(notes, 1):
         r = rows.get(i, {"verdict": "보류", "title": "", "domain": "", "reason": "판정 없음"})
+        if n.get("secret"):
+            r = {**r, "verdict": "버림", "reason": "비밀값 있음 — 볼트에 넣지 않음. Keep 에서 지우고 키를 새로 발급"}
+        elif n.get("truncated"):
+            r = {**r, "reason": (r.get("reason") or "") + " (목록에서 잘린 글 — 전문은 Keep 에서)"}
         draft = folder / f"{i:03d}.md"
         draft.write_text((f"# {n['title']}\n\n" if n["title"] else "") + n["body"] + "\n", encoding="utf-8")
         add_item(st, kind="Keep", source=(n["title"] or n["body"][:30]).replace("\n", " "), draft=str(draft),
                  title=r["title"] or n["title"] or n["body"][:30].replace("\n", " "), domain=r["domain"],
-                 verdict=r["verdict"], reason=r["reason"], labels=n["labels"])
+                 verdict=r["verdict"], reason=r["reason"], labels=n["labels"], secret=n.get("secret", False),
+                 truncated=n.get("truncated", False))
 
 
 def run_whisper(st: dict, it: dict, ask=None, log=print) -> None:
@@ -529,6 +583,8 @@ def apply_items(st: dict, numbers: list[int], vault: Path, today: str | None = N
     today = today or datetime.now().strftime("%Y-%m-%d")
     for it in st["items"]:
         if it["no"] not in numbers or it["status"] != "대기" or not it.get("draft"):
+            continue
+        if it.get("secret"):  # 운용지침: 볼트에 비밀값을 적지 않는다
             continue
         body = Path(it["draft"]).read_text(encoding="utf-8")
         if it["kind"] == "Keep":

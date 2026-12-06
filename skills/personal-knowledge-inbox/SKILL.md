@@ -33,6 +33,7 @@ metadata:
 - **교사가 번호를 고른 뒤에만** `apply <번호들>`. 넣지 않을 것은 `drop <번호들>`. 초안을 고치고 싶다고 하면 표의 초안 파일(`data_dir()/drafts/<번호>.md`)을 고친 뒤 apply.
 - 녹음 요약 초안을 보여 줄 때는 '핵심 내용'만 짧게. 원문(받아쓴 글)은 볼트에 넣지 않는다(운용지침: 원시 기록은 볼트에 통째로 옮기지 않음). 받아쓴 글은 `data_dir()/sources`, `transcripts`에 남는다.
 - `kind: 하루기록`으로 나온 녹음은 이 스킬로 넣지 말고 `personal-daily-intake`로 돌린다고 알린다.
+- Keep 메모의 비밀값(토큰·키·비번)은 Gemini 로 보내기 전에 가려지고, 그 메모는 '버림'으로 고정돼 볼트에 넣을 수 없다. 표에 그런 줄이 나오면 **Keep 에서 지우고 키를 새로 발급**하라고 알린다. 표 화면에도 비밀값을 옮겨 적지 않는다.
 - 민감(학생·학부모 이름, 가족·건강)으로 판정된 것은 표에 제목을 내지 않는다. 넣을 때 `민감: true`가 붙는다.
 - 받아쓴 글은 무료 Gemini API(Gemini CLI)로 요약한다. 학생이 나오는 수업 녹음은 이 스킬에 넣지 않는다(수업 비서 `teacherlesson-assistant`).
 - Keep 북마클릿이 "메모를 못 찾았어요"라고 하면 다운로드 폴더의 `keep-구조-*.json`(메모 글 없이 화면 뼈대만)을 읽어 `keep_bookmarklet.js` 고르는 규칙을 고친다.
@@ -60,7 +61,7 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 | 키 | 기본 | 뜻 |
 |---|---|---|
 | `PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR` | `<내 문서>\카카오톡 받은 파일` | 카톡 PC 가 받은 파일을 두는 곳 |
-| `PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS` | `<홈>\Downloads` | 클로바 받아쓰기·Keep 파일을 찾는 곳 |
+| `PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS` | Windows 다운로드 폴더 설정 | 클로바 받아쓰기·Keep 파일을 찾는 곳 |
 | `PERSONAL_KNOWLEDGE_INBOX__DROP` | 없음 | 한 군데 더(예: 구글 드라이브 폴더 — 휴대폰에서 받아쓴 글을 넣어 두기) |
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO` | `clova` | `whisper` 면 새 녹음을 이 PC 에서 바로 받아씀, 그 밖의 값이면 손으로 내려받은 txt 만 기다림 |
 | `PERSONAL_KNOWLEDGE_INBOX__CHROME` | 자동 | chrome.exe 경로(못 찾을 때) |

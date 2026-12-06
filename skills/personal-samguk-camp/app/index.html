@@ -212,6 +212,7 @@ const PLACES = [
   { id: 'b-drill', bld: 'drill', name: '수련장', x: 600, y: 560, icon: '練' },
   { id: 'b-depot', bld: 'depot', name: '병참', x: 705, y: 560, icon: '倉' },
   { id: 'granary', name: '병량고', x: 600, y: 690, icon: '糧' },
+  { id: 'outpost', name: '별영', x: 1010, y: 400, icon: '營' },  // 구역이 없는 군단·자리가 모자란 부대(ISSUE-028)
 ];
 // 시제품용 가짜 과제(성)
 const CASTLES = [
@@ -637,7 +638,7 @@ function talkSeat(seat) {
   const base = [{ t: '열전 보기', fn: () => { closeDlg(); showBio(g); } }, { t: `🪶 모사 ${mosaOf(g)}에게 청하기`, fn: () => mosaQuest(g) }];
   if (ss.st === '대기') {
     say({ g, name: `${g.표시명} · ${seat.label}`, text: v.hi, opts: [
-      { t: '출진하라', fn: () => seat.zone.id !== LIVE_ZONE && MGR && MGR.checklists && MGR.checklists[seat.zone.group] ? showSortie(seat) : chooseCastle(seat) }, ...base,
+      { t: '출진하라', fn: () => seat.zone.id !== LIVE_ZONE && MGR && MGR.checklists && MGR.checklists[zoneGroup(seat.zone)] ? showSortie(seat) : chooseCastle(seat) }, ...base,
       { t: `훈련 (군자금 ${TRAIN_COST} → 경험치 +${TRAIN_EXP})`, fn: () => train(seat) },
       { t: '장수 교체', fn: () => showAssign(seat) },
       { t: '해임 (자리 비우기)', fn: () => { Object.assign(ss, { card: null, st: '대기', task: null }); save(); closeDlg(); } },
@@ -693,6 +694,7 @@ function talkPlace(p) {
     { t: `모집령 사기 (군자금 ${GOLD_PER_TICKET} → 1장)`, fn: buyTicket },
     { t: '모집 규칙 보기', fn: showRules }, { t: '물러가라', fn: closeDlg }] });
   else if (p.id === 'desk') showPetitions();
+  else if (p.id === 'outpost') { closeDlg(); showOutpost(); }
   else if (p.id === 'board') { closeDlg(); showBoard(); }
   else if (p.id === 'granary') {
     // 실제: 매니저가 본 사용량 소진 창과 풀리는 시각
@@ -854,7 +856,7 @@ function drawZonesTo(c) {  // 구역은 움직이지 않아 한 번 그려 캐�
     } else z._q = null;
     // 설명은 현판 옆 같은 줄에 짧게(입간판과 겹치지 않게)
     c.font = `13px ${FONT}`; c.textAlign = 'left'; c.fillStyle = painted || zimg ? '#fff' : '#4a2e14';
-    c.fillText(`${z.group} · ${z.stat} 우대`, sx, z.y + 28);
+    c.fillText(`${zoneGroup(z) || '빈 구역'} · ${z.stat} 우대`, sx, z.y + 28);
   }
 }
 function drawZones() {
@@ -1334,7 +1336,7 @@ function seatLabel(seat) {
   const w = state.seatWorker && state.seatWorker[seat.id];
   if (w) return w.replace(/^claude-web-/, '웹-').slice(0, 12);
   const sid = seatProfile(seat);
-  return sid ? `${seat.zone.group} ${profName(sid)}` : seat.label;
+  return sid ? `${zoneGroup(seat.zone)} ${profName(sid)}` : seat.label;
 }
 function talkLiveSeat(seat) {
   const ss = state.seats[seat.id], w = workerOfSeat(seat), g = ss.card && BY[ss.card];
@@ -1626,10 +1628,11 @@ function resetAll() { if (confirm('보유 장수와 진행을 모두 지우고 �
 let PROF = { profiles: [], groups: {}, lastClaude: {} };
 async function loadProfiles() { try { PROF = await fetch('/api/profiles').then(r => r.json()); } catch (e) { } }
 function seatProfile(seat) {
+  if (seat._sid) return seat._sid;   // 별영의 가상 자리
   const own = state.seatProfile && state.seatProfile[seat.id];
   if (own) return own;
   if (seat.zone.id === LIVE_ZONE) return null;
-  const i = +seat.id.split('-').pop(), g = PROF.groups[seat.zone.group] || [];
+  const i = +seat.id.split('-').pop(), g = PROF.groups[zoneGroup(seat.zone)] || [];
   return g[i] || null;
 }
 function profName(sid) { const p = (PROF.profiles || []).find(x => x.sid === sid); return p ? p.name : ''; }
@@ -1647,7 +1650,7 @@ function openOpts(seat) {  // 대화창에 붙는 '바로 열기' 고를 것들
     out.push({ t: `🌐 Claude 열기 — ${profName(sid)} 크롬${last ? ' (마지막 대화 이어서)' : ''}`, fn: () => { closeDlg(); openIn(sid, last || 'https://claude.ai/'); const ja = state.seats[seat.id].card; if (ja) talkBond(ja); } });
     out.push({ t: `🌐 ChatGPT 열기 (떠돌이 모사) — ${profName(sid)} 크롬`, fn: () => { closeDlg(); openIn(sid, 'https://chatgpt.com/'); } });
   }
-  out.push({ t: sid ? '🔗 크롬 프로필 바꾸기' : '🔗 크롬 프로필 잇기', fn: () => chooseProfile(sid => { state.seatProfile = state.seatProfile || {}; state.seatProfile[seat.id] = sid; applyMgr(); save(); toast(`${seatLabel(seat)} 자리에 ${profName(sid)} 크롬을 이었습니다`); }, seat.zone.group) });
+  out.push({ t: sid ? '🔗 크롬 프로필 바꾸기' : '🔗 크롬 프로필 잇기', fn: () => chooseProfile(sid => { state.seatProfile = state.seatProfile || {}; state.seatProfile[seat.id] = sid; applyMgr(); save(); toast(`${seatLabel(seat)} 자리에 ${profName(sid)} 크롬을 이었습니다`); }, zoneGroup(seat.zone)) });
   return out;
 }
 function chooseProfile(done, group) {
@@ -1812,7 +1815,7 @@ function syncMgrTodo(news) {
 // 출진 (ISSUE-004) = 매니저 맡김표 [맡기기]. 군영은 확인 창을 띄우기만 하고, 맡길 창·첫 메시지는 매니저 창에서 사람이 고르고 누른다
 function showSortie(seat) {
   closeDlg();
-  const grp = seat.zone.group, items = (MGR && MGR.checklists && MGR.checklists[grp]) || [];
+  const grp = zoneGroup(seat.zone), items = (MGR && MGR.checklists && MGR.checklists[grp]) || [];
   const ss = state.seats[seat.id], g = ss.card && BY[ss.card];
   if (!items.length) return say({ name: '군사', icon: '軍', text: `${grp} 그룹에는 맡김표가 아직 없사옵니다.\n크롬 프로필 매니저에서 '${grp}' 그룹을 우클릭 → [맡김표 항목…]에 할 일을 한 줄에 하나씩 적으시면 여기서 출진시킬 수 있사옵니다.`, opts: [{ t: '알겠다', fn: closeDlg }] });
   const order = { none: 0, '': 1, no_task: 2, dup: 3, done: 4 };
@@ -1907,6 +1910,55 @@ function showReport(seat) {
 // ───────── 군단(ISSUE-024): 매니저 그룹 = 군단, 크롬 계정 = 부대, 대화 = 출진 ─────────
 // 레포 공동 작업 = 한 군단이 여러 부대를 여러 성으로 동시 출진. 같은 성에 두 부대 = 중복(⚠), 같은 길 = 충돌 미션
 function allMembers() { return ((MGR && MGR.corps) || []).flatMap(c => c.members.map(m => Object.assign({ corps: c.name }, m))); }
+// ───────── 확장: 군영 구역 ↔ 매니저 그룹(바꿀 수 있음) · 별영(ISSUE-028) ─────────
+// 새 그룹이 생겨도: 구역에 붙이거나(군단 화면의 [구역 정하기]), 별영에서 보고서·출진. 구역 자리보다 계정이 많아도 넘친 부대는 별영
+function zoneGroup(z) { const o = state.zoneGroups || {}; return Object.prototype.hasOwnProperty.call(o, z.id) ? o[z.id] : z.group; }
+function zoneOf(group) { return ZONES.find(z => zoneGroup(z) === group) || null; }
+function chooseZoneFor(group) {
+  const now = zoneOf(group);
+  openPanel(`${group} 군단 — 군영 구역 정하기`,
+    `<p class="muted">구역에 붙이면 그 구역 자리가 이 군단의 크롬 계정(매니저 그룹 순서)을 맡습니다. 그 구역의 원래 군단은 이 군단이 있던 구역으로(없으면 별영) 갑니다.
+     연무장은 저장소 작업자 자리라 크롬 계정 대신 작업 일지 이름을 씁니다.</p>` +
+    ZONES.map(z => `<div style="margin:4px 0"><span class="pbtn" data-zid="${z.id}">${esc(z.name)}</span> <span class="muted">지금: ${esc(zoneGroup(z) || '빈 구역')} · 자리 ${z.n}${z === now ? ' · ✔ 이 군단' : ''}</span></div>`).join('') +
+    `<div style="margin-top:8px"><span class="pbtn" data-zid="">별영으로(구역 없음)</span></div>`);
+  for (const b of $('pbody').querySelectorAll('[data-zid]')) b.onclick = () => {
+    state.zoneGroups = state.zoneGroups || {};
+    const to = ZONES.find(z => z.id === b.dataset.zid);
+    if (now) state.zoneGroups[now.id] = to ? zoneGroup(to) : '';   // 자리 맞바꾸기(별영으로 가면 그 구역은 빈 구역)
+    if (to) state.zoneGroups[to.id] = group;
+    for (const s of SEATS) if ((now && s.zone === now) || (to && s.zone === to)) { if (state.seatProfile) delete state.seatProfile[s.id]; }
+    bgCache = {}; applyMgr(); save(); closePanel();
+    toast(to ? `${group} 군단이 ${to.name}에 진을 쳤습니다` : `${group} 군단은 별영으로 갑니다`);
+  };
+}
+function outpostMembers() {
+  const seated = new Set(SEATS.filter(s => s.zone.id !== LIVE_ZONE).map(s => seatProfile(s)).filter(Boolean));
+  return ((MGR && MGR.corps) || []).filter(c => c.members.length && !/미배정/.test(c.name)).flatMap(c => {
+    const z = zoneOf(c.name);
+    if (z && z.id === LIVE_ZONE) return [];   // 연무장 군단은 저장소 작업자 자리로 이미 보임
+    return c.members.filter(m => !seated.has(m.sid)).map(m => Object.assign({ corps: c.name, zoned: !!z }, m));
+  });
+}
+function outSeat(m) {  // 별영 부대 하나를 자리처럼(보고서·출진·모사가 그대로 돌게)
+  const id = 'out:' + m.sid, w = MGR && MGR.windows ? MGR.windows[m.sid] : null;
+  state.seats[id] = Object.assign(state.seats[id] || { card: null }, { mgr: !!w, st: w ? (w.blocked ? '고전' : KIND_ST[w.kind] || '대기') : '대기',
+    task: (w && w.chat_title) || null, blocked: (w && w.blocked) || '', pause: (w && w.pause) || '', note: (w && w.kind_note) || '', open: !!(w && w.open) });
+  return { id, zone: { id: 'out', name: '별영', group: m.corps, stat: '통솔', n: 0 }, x: 1010, y: 400, label: m.name, _sid: m.sid };
+}
+function showOutpost() {
+  const ms = outpostMembers(), by = {};
+  for (const m of ms) (by[m.corps] = by[m.corps] || []).push(m);
+  openPanel(`별영 — 군영 구역 밖의 부대 ${ms.length}`,
+    `<p class="muted">새로 생긴 매니저 그룹처럼 군영에 구역이 없는 군단, 또는 구역 자리보다 계정이 많아 넘친 부대가 여기 머뭅니다. 보고서·출진은 자리와 같습니다. [구역 정하기]로 군영 구역에 붙일 수 있습니다.</p>` +
+    (ms.length ? Object.entries(by).map(([g, list]) => `<h3>🏕 ${esc(g)} 군단 <span class="muted">${list[0].zoned ? '구역 자리가 모자라 넘친 부대' : '군영 구역 없음'}</span> <span class="pbtn" style="padding:0 8px" data-zg="${esc(g)}">구역 정하기</span></h3>` +
+      list.map(m => memberHTML(m, 2) + `<div style="margin:-6px 0 10px 12px"><span class="pbtn" style="padding:0 8px" data-orep="${esc(m.sid)}">📜 보고서</span><span class="pbtn" style="padding:0 8px" data-ogo="${esc(m.sid)}">⚔ 출진</span></div>`).join('')).join('')
+      : '<p class="big">별영이 비었사옵니다. 모든 부대가 군영 구역에 자리를 잡았사옵니다.</p>'));
+  bindChatOpen();
+  const find = sid => ms.find(m => m.sid === sid);
+  for (const b of $('pbody').querySelectorAll('[data-orep]')) b.onclick = () => { const m = find(b.dataset.orep); if (m) showReport(outSeat(m)); };
+  for (const b of $('pbody').querySelectorAll('[data-ogo]')) b.onclick = () => { const m = find(b.dataset.ogo); if (m) showSortie(outSeat(m)); };
+  for (const b of $('pbody').querySelectorAll('[data-zg]')) b.onclick = () => chooseZoneFor(b.dataset.zg);
+}
 function workerKey(w) { return String(w || '').trim().replace(/^claude-(web-)?/, ''); }
 function memberByWorker(w) { const k = workerKey(w); return k ? allMembers().find(m => m.worker && workerKey(m.worker) === k) || null : null; }
 function sidByName(n) { const m = allMembers().find(x => x.name === n); return m ? m.sid : ''; }
@@ -1928,10 +1980,11 @@ function showCorps() {
   openPanel('군단 — 프로젝트별 부대와 출진 기록',
     `<p class="muted">군단 = 매니저 그룹(Claude 프로젝트) · 부대 = 크롬 계정 · 출진 = 대화 하나 · 성 = 할 일. 한 군단의 여러 부대가 여러 성으로 동시에 출진하고, 전리품(커밋)은 같은 본진으로 모입니다.
      대화의 프로젝트 이름은 매니저가 대화 화면에서 읽어 쌓습니다(계정마다 이름이 달라 그룹으로 묶음).</p>` +
-    cs.map(c => { const z = ZONES.find(z => z.group === c.name);
-      return `<h3>🏯 ${esc(c.name)} 군단 <span class="muted">${c.repo ? '진지: ' + esc(c.repo) : '저장소 없음(내정)'}${z ? ' · 군영 ' + esc(z.name) : ''} · 부대 ${c.members.length}</span></h3>` +
+    cs.map(c => { const z = zoneOf(c.name);
+      return `<h3>🏯 ${esc(c.name)} 군단 <span class="muted">${c.repo ? '진지: ' + esc(c.repo) : '저장소 없음(내정)'} · 군영 ${z ? esc(z.name) : '별영'} · 부대 ${c.members.length}</span> <span class="pbtn" style="padding:0 8px" data-zg="${esc(c.name)}">구역 정하기</span></h3>` +
         c.members.map(m => memberHTML(m, 3)).join(''); }).join(''));
   bindChatOpen();
+  for (const b of $('pbody').querySelectorAll('[data-zg]')) b.onclick = () => chooseZoneFor(b.dataset.zg);
 }
 // 천하 지도의 성: 브랜치 작업자(claude-web-<이름>) = 그 크롬 계정 부대 → 지금 상태와 최근 출진
 function castleRecordHTML(c) {

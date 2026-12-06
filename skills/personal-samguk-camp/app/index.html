@@ -369,14 +369,18 @@ function showBio(g) {
       <div style="margin-top:8px">생몰 ${esc(g.born)}~${esc(g.died)} · 점수 ${g.점수}</div>
       <div style="margin-top:6px">친밀도 ${loy} / 100 <div class="bar" style="display:inline-block;vertical-align:middle"><i style="width:${loy}%;background:#c0392b"></i></div> <b>${bondTitle(o)}</b></div>
       <div>${loy >= 100 ? '개방된 숨은 특기: <b>' + esc(firstTrait(g)) + '</b>' + (o.sworn ? ' · 경험치 1.2배' : '') : '<span class="muted">친밀도가 100이 되면 결의형제(최대 3명)를 맺고 숨은 특기가 열립니다. 말 걸기·명령·상소 처리·전공·초상화 봉납으로 오름</span>'}</div>
-      <div style="margin-top:6px"><span class="pbtn" id="artBtn" style="padding:2px 10px">🎨 초상화 의뢰 (떠돌이 모사)</span></div>
+      <div style="margin-top:6px">${state.owned[g.name_ja] ? `<span class="pbtn" id="mosaBtn" style="padding:2px 10px">🪶 모사 ${esc(mosaOf(g))}</span>` : ''}<span class="pbtn" id="artBtn" style="padding:2px 10px">🎨 초상화 의뢰</span></div>
       <div style="margin-top:6px">전법: <b>${esc(o.skill || '없음')}</b> ${state.owned[g.name_ja] ? '<span class="pbtn" id="eqBtn" style="padding:2px 10px">전법 장착</span>' : ''}</div>
       ${o.prof && Object.keys(o.prof).length ? `<div class="muted">전법 숙련: ${Object.entries(o.prof).map(([k, v]) => esc(k) + ' ' + v).join(' · ')}</div>` : ''}
-      <div class="muted">개성(원문, 번역 예정): ${esc(g.개성_원문 || '-')}</div>
+      ${o.lore ? `<div style="margin-top:6px;line-height:1.6">📜 ${esc(o.lore.bio || '')}</div>
+        ${o.lore.traits && o.lore.traits.length ? `<div>특기: ${o.lore.traits.map(t => `<b>${esc(t.name)}</b> <span class="muted">${esc(t.desc || '')}</span>`).join(' · ')}</div>` : ''}
+        <div class="muted">— 모사 ${esc(o.lore.mosa || mosaOf(g))} 지음 · 개성 원문: ${esc(g.개성_원문 || '-')}</div>`
+      : `<div class="muted">개성(일본어 원문): ${esc(g.개성_원문 || '-')} — 모사에게 열전을 청하면 한국어 특기로 옮겨 드립니다</div>`}
       <div style="margin-top:6px">${seat ? '지금 자리: ' + esc(seatLabel(seat)) + ' (' + esc(seat.zone.name) + ')' : '자리 없음 — 빈자리에서 임명하십시오'}</div>
     </div></div>`);
   const eb = $('eqBtn'); if (eb) eb.onclick = () => showEquip(g);
   const ab = $('artBtn'); if (ab) ab.onclick = () => artQuest('portrait:' + g.표시명);
+  const mb = $('mosaBtn'); if (mb) mb.onclick = () => mosaQuest(g);
 }
 function showOwned() {
   const list = Object.keys(state.owned).map(k => BY[k]).filter(Boolean)
@@ -450,7 +454,9 @@ function showHelp() {
 }
 
 // ───────── 상소(주공이 할 일)와 보상 ─────────
-function firstTrait(g) { return (g.개성_원문 || '').split(' ')[0] || '없음'; }
+function loreOf(g) { const o = g && state.owned[g.name_ja]; return (o && o.lore) || null; }
+// 숨은 특기: 모사가 옮겨 준 한국어 특기가 있으면 그것, 없으면 원문 첫 낱말
+function firstTrait(g) { const L = loreOf(g); return L && L.traits && L.traits[0] ? L.traits[0].name : (g.개성_원문 || '').split(' ')[0] || '없음'; }
 function addPetition(p) {
   state.petSeq = (state.petSeq || 0) + 1;
   state.petitions.push(Object.assign({ id: state.petSeq, at: Date.now() }, p));
@@ -498,6 +504,7 @@ function showPetitions() {
       const age = Math.floor((now - p.at) / 60000), fast = now - p.at <= FAST_MS;
       return `<li>${esc(p.title)} <span class="muted">${age}분 전</span> ${fast ? '<span class="tag up">⚡ 30분 안</span>' : ''}
         ${p.kind === 'hard' ? `<span class="pbtn" data-go="${esc(p.seat)}">가서 명령하기</span>` : p.kind === 'art' ? `<span class="pbtn" data-art="${esc(p.slot)}">🎨 그림 올리기</span>`
+          : p.kind === 'lore' ? `<span class="pbtn" data-lore="${esc(p.card)}">🪶 받아 적기</span>`
           : p.kind === 'mgr' ? (p.assign ? `<span class="pbtn" data-ag="${esc(p.assign.group)}" data-ai="${esc(p.assign.item)}">⚔ 출진</span>`
             : p.sid ? `<span class="pbtn" data-open="${esc(p.sid)}">🌐 그 창 열기</span>` : '<span class="muted">매니저에서 처리</span>') : `<span class="pbtn" data-done="${p.id}">처리함</span>`}</li>`;
     }).join('') + '</ul>' : '<p class="big">상소함이 비었사옵니다. 천하가 태평하옵니다.</p>') +
@@ -505,6 +512,7 @@ function showPetitions() {
   if (ms.length) bindMissionButtons();
   for (const b of $('pbody').querySelectorAll('[data-done]')) b.onclick = () => { const r = resolvePetition(+b.dataset.done); closePanel(); thank(r); };
   for (const b of $('pbody').querySelectorAll('[data-art]')) b.onclick = () => artQuest(b.dataset.art);
+  for (const b of $('pbody').querySelectorAll('[data-lore]')) b.onclick = () => BY[b.dataset.lore] && mosaQuest(BY[b.dataset.lore]);
   for (const b of $('pbody').querySelectorAll('[data-ag]')) b.onclick = () => sortieAssign(b.dataset.ag, b.dataset.ai, null);
   for (const b of $('pbody').querySelectorAll('[data-open]')) b.onclick =() => { const sid = b.dataset.open; openIn(sid, PROF.lastClaude[sid] || 'https://claude.ai/'); };
   for (const b of $('pbody').querySelectorAll('[data-go]')) b.onclick = () => {
@@ -555,6 +563,8 @@ const VOICE = {
   정치: { hi: '창고와 문서는 가지런하옵니다, 주공.', go: '일을 조리 있게 처리하겠나이다.', hard: '주공, 일이 얽혀 풀리지 않사옵니다. 하명하소서.' },
   매력: { hi: '주공을 뵈니 마음이 든든하옵니다.', go: '명을 받들겠나이다!', hard: '주공, 사람들의 마음이 흔들리옵니다. 어찌할까요?' },
 };
+// 장수 말투: 모사가 지어 준 대사가 있으면 그것(ISSUE-015), 없으면 가장 높은 능력치의 기본 말투
+function voice(g) { const L = loreOf(g), v = VOICE[topStat(g)]; return L ? { hi: L.hi || v.hi, go: L.go || v.go, hard: L.hard || v.hard } : v; }
 
 // ───────── 상호작용 ─────────
 function talkSeat(seat) {
@@ -564,9 +574,9 @@ function talkSeat(seat) {
   if (!ss.card) {
     return say({ name: '빈자리 · ' + seat.label, icon: '空', text: `${seat.zone.name}의 이 자리를 맡을 장수가 없사옵니다.\n(이 구역은 ${seat.zone.stat}이 높은 장수가 경험치를 더 받습니다)`, opts: [{ t: '장수 임명', fn: () => showAssign(seat) }, ...openOpts(seat), { t: '물러가라', fn: closeDlg }] });
   }
-  const g = BY[ss.card], v = VOICE[topStat(g)];
+  const g = BY[ss.card], v = voice(g);
   talkBond(ss.card);
-  const base = [{ t: '열전 보기', fn: () => { closeDlg(); showBio(g); } }];
+  const base = [{ t: '열전 보기', fn: () => { closeDlg(); showBio(g); } }, { t: `🪶 모사 ${mosaOf(g)}에게 청하기`, fn: () => mosaQuest(g) }];
   if (ss.st === '대기') {
     say({ g, name: `${g.표시명} · ${seat.label}`, text: v.hi, opts: [
       { t: '출진하라', fn: () => seat.zone.id !== LIVE_ZONE && MGR && MGR.checklists && MGR.checklists[seat.zone.group] ? showSortie(seat) : chooseCastle(seat) }, ...base,
@@ -615,8 +625,8 @@ function sortie(seat, task) {
   const ss = state.seats[seat.id], g = BY[ss.card];
   Object.assign(ss, { st: '교전', task, end: Date.now() + 15000 + Math.random() * 20000, hard: false });
   save();
-  bond(g.name_ja, 5, '출진'); cutIn(g, VOICE[topStat(g)].go);
-  say({ g, name: g.표시명, text: VOICE[topStat(g)].go, opts: [{ t: '무운을 비노라', fn: closeDlg }] });
+  bond(g.name_ja, 5, '출진'); cutIn(g, voice(g).go);
+  say({ g, name: g.표시명, text: voice(g).go, opts: [{ t: '무운을 비노라', fn: closeDlg }] });
 }
 function talkPlace(p) {
   if (p.bld) return talkBuilding(p);
@@ -1242,13 +1252,13 @@ function talkLiveSeat(seat) {
   const ss = state.seats[seat.id], w = workerOfSeat(seat), g = ss.card && BY[ss.card];
   if (g) talkBond(ss.card);
   const now = { 교전: `${ss.task || ''} 공략 중`, 고전: `${ss.task || ''}에서 막힘 — 주공의 판단을 기다림`, 결재: `${ss.task || ''} 결재를 청함`, 대기: '쉬는 중' }[ss.st] || ss.st;
-  const head = g ? VOICE[topStat(g)][ss.st === '고전' ? 'hard' : 'hi'] + '\n' : '';
+  const head = g ? voice(g)[ss.st === '고전' ? 'hard' : 'hi'] + '\n' : '';
   const c = ss.castle && CAMP.castles.find(k => k.id === ss.castle);
   const opts = [];
   if (c) opts.push({ t: `${c.city}성 보기`, fn: () => { closeDlg(); showCastle(c); } });
   opts.push({ t: '출진 명령서 (빈 성 고르기)', fn: () => chooseRealCastle(seat) });
   opts.push({ t: g ? '장수 교체' : '장수 임명', fn: () => showAssign(seat) });
-  if (g) opts.push({ t: `전법 장착${state.owned[ss.card].skill ? ' (지금: ' + state.owned[ss.card].skill + ')' : ''}`, fn: () => { closeDlg(); showEquip(g); } }, { t: '열전 보기', fn: () => { closeDlg(); showBio(g); } });
+  if (g) opts.push({ t: `전법 장착${state.owned[ss.card].skill ? ' (지금: ' + state.owned[ss.card].skill + ')' : ''}`, fn: () => { closeDlg(); showEquip(g); } }, { t: '열전 보기', fn: () => { closeDlg(); showBio(g); } }, { t: `🪶 모사 ${mosaOf(g)}에게 청하기`, fn: () => mosaQuest(g) });
   opts.push(...openOpts(seat));
   opts.push({ t: '물러가라', fn: closeDlg });
   say({ g: g || undefined, icon: '空', name: `${w ? w.id : seat.label}${g ? ' · ' + g.표시명 : ' · 장수 없음'}`,
@@ -1259,7 +1269,7 @@ function chooseRealCastle(seat) {
   const open = CAMP.castles.filter(c => c.status === 'open').sort((a, b) => (b.skill === sk) - (a.skill === sk));
   if (!open.length) return say({ name: '전령', icon: '令', text: '지금 아무도 치지 않은 성이 없사옵니다.', opts: [{ t: '알겠다', fn: closeDlg }] });
   say({ name: '군사', icon: '令', text: `어느 성으로 보내시겠사옵니까?${sk ? `\n(장착한 전법 ${sk} 의 성이 위에 있습니다)` : ''}`,
-    opts: [...open.slice(0, 5).map(c => ({ t: `${c.city}성 — ${c.num} (${c.skill})`, fn: () => { closeDlg(); copyCmd(`${c.num} 를 ${w ? w.id : '빈 작업자'} 에게 맡길 프롬프트 만들어 줘 (${c.city}성)`); if (ja) { bond(ja, 5, '출진 명령'); cutIn(BY[ja], VOICE[topStat(BY[ja])].go); save(); } } })), { t: '그만두라', fn: closeDlg }] });
+    opts: [...open.slice(0, 5).map(c => ({ t: `${c.city}성 — ${c.num} (${c.skill})`, fn: () => { closeDlg(); copyCmd(`${c.num} 를 ${w ? w.id : '빈 작업자'} 에게 맡길 프롬프트 만들어 줘 (${c.city}성)`); if (ja) { bond(ja, 5, '출진 명령'); cutIn(BY[ja], voice(BY[ja]).go); save(); } } })), { t: '그만두라', fn: closeDlg }] });
 }
 function skillCard(s) {
   const dmg = s.open + s.backlog * 0.3, eq = Object.entries(state.owned).filter(([, o]) => o.skill === s.name).map(([k]) => BY[k] && BY[k].표시명).filter(Boolean);
@@ -1612,8 +1622,8 @@ async function sortieAssign(grp, item, ja) {
   const today = new Date().toDateString(); state.sortied = state.sortied || {};
   if (g && state.sortied[grp + '|' + item] !== today) { state.sortied[grp + '|' + item] = today; bond(ja, 5, '출진'); }  // 같은 일은 하루 한 번만 친밀도
   save();
-  if (g) cutIn(g, VOICE[topStat(g)].go);
-  say({ g: g || null, icon: '令', name: g ? g.표시명 : '전령', text: `${g ? VOICE[topStat(g)].go + '\n' : ''}'${item}' 출진 준비가 되었사옵니다.\n매니저 창에 [맡기기] 확인 창이 떴사옵니다. 맡길 창과 첫 메시지를 확인하고 눌러 주십시오.`, opts: [{ t: '무운을 비노라', fn: closeDlg }] });
+  if (g) cutIn(g, voice(g).go);
+  say({ g: g || null, icon: '令', name: g ? g.표시명 : '전령', text: `${g ? voice(g).go + '\n' : ''}'${item}' 출진 준비가 되었사옵니다.\n매니저 창에 [맡기기] 확인 창이 떴사옵니다. 맡길 창과 첫 메시지를 확인하고 눌러 주십시오.`, opts: [{ t: '무운을 비노라', fn: closeDlg }] });
   setTimeout(loadMgr, 25000);
 }
 function mgrAge() { return MGR && MGR.at ? Math.round((Date.now() - new Date(MGR.at.replace(' ', 'T')).getTime()) / 60000) : null; }
@@ -1632,11 +1642,11 @@ function talkMgrSeat(seat) {
     병량고갈: `${who} 창은 병량(사용량)이 다했사옵니다. ${ss.pause || ''}\n${ss.note || ''}`,
     대기: `${who} 창 — ${ss.open ? (ss.note || '쉬는 중') : '닫혀 있음'}${title ? `\n마지막 일: ${title}` : ''}`,
   }[ss.st] || ss.st;
-  const head = g ? VOICE[topStat(g)][ss.st === '고전' ? 'hard' : 'hi'] + '\n' : '';
+  const head = g ? voice(g)[ss.st === '고전' ? 'hard' : 'hi'] + '\n' : '';
   const opts = [];
   if (ss.st !== '교전' && ss.st !== '병량고갈') opts.push({ t: '⚔ 출진 — 맡김표에서 일 고르기', fn: () => showSortie(seat) });
   opts.push(...openOpts(seat));
-  if (g) opts.push({ t: '열전 보기', fn: () => { closeDlg(); showBio(g); } }, { t: `훈련 (군자금 ${TRAIN_COST} → 경험치 +${TRAIN_EXP})`, fn: () => train(seat) });
+  if (g) opts.push({ t: '열전 보기', fn: () => { closeDlg(); showBio(g); } }, { t: `🪶 모사 ${mosaOf(g)}에게 청하기`, fn: () => mosaQuest(g) }, { t: `훈련 (군자금 ${TRAIN_COST} → 경험치 +${TRAIN_EXP})`, fn: () => train(seat) });
   opts.push({ t: g ? '장수 교체' : '장수 임명', fn: () => showAssign(seat) });
   if (g) opts.push({ t: '해임 (자리 비우기)', fn: () => { Object.assign(ss, { card: null }); save(); closeDlg(); } });
   opts.push({ t: '물러가라', fn: closeDlg });
@@ -1776,7 +1786,7 @@ function artQuest(slot) {
      <div id="artDrop" style="border:2px dashed #b8913a;border-radius:8px;padding:22px;text-align:center;background:#fff6">그림 파일을 여기에 끌어다 놓거나 <label class="pbtn" style="display:inline-block">파일 고르기<input type="file" id="artFile" accept="image/png,image/jpeg,image/webp" style="display:none"></label></div>
      <div id="artMsg" class="muted"></div>`);
   $('artCopy').onclick = () => {
-    copyCmd($('artPrompt').value);
+    copyText($('artPrompt').value, '프롬프트를 복사했습니다. ChatGPT 입력칸에 붙여 넣으십시오.');
     if (!state.petitions.some(p => p.kind === 'art' && p.slot === slot)) { addPetition({ kind: 'art', slot, card: info.g ? info.g.name_ja : null, title: `그림 의뢰: ${info.label}` }); save(); }
   };
   $('artGpt').onclick = () => window.open('https://chatgpt.com/', '_blank', 'noopener');
@@ -1790,7 +1800,7 @@ function artQuest(slot) {
   // 그 장수가 앉은 자리의 크롬, 없으면 정해 둔 모사 프로필
   const seatOfG = info.g && seatOf(info.g.name_ja), mosaSid = (seatOfG && seatProfile(seatOfG)) || state.mosaProfile;
   const gp = $('artGptP');
-  if (mosaSid) { gp.textContent = `ChatGPT 열기 (${profName(mosaSid)} 크롬)`; gp.onclick = () => { copyCmd($('artPrompt').value); openIn(mosaSid, 'https://chatgpt.com/'); }; } else gp.style.display = 'none';
+  if (mosaSid) { gp.textContent = `ChatGPT 열기 (${profName(mosaSid)} 크롬)`; gp.onclick = () => { copyText($('artPrompt').value, '프롬프트를 복사했습니다. ChatGPT 입력칸에 붙여 넣으십시오.'); openIn(mosaSid, 'https://chatgpt.com/'); }; } else gp.style.display = 'none';
   $('artMosa').onclick = () => chooseProfile(sid => { state.mosaProfile = sid; save(); artQuest(slot); });
   const send = f => uploadArt(slot, f, info);
   $('artFile').onchange = e => e.target.files[0] && send(e.target.files[0]);
@@ -1817,6 +1827,101 @@ async function uploadArt(slot, file, info) {
   chron('그림 봉납', `${info.label} 그림을 봉납하다`);
   save(); closePanel();
   say({ g: info.g, icon: '謀', name: '떠돌이 모사', text: `그림을 ${r.path} 에 모셔 두었사옵니다.${msg ? '\n(' + msg + ')' : ''}`, opts: [{ t: '수고했다', fn: closeDlg }] });
+}
+// ───────── 떠돌이 모사: 장수마다 한 명 (ISSUE-015) ─────────
+// 모사 = ChatGPT. 장수마다 정해진 이름(지어낸 호)이 붙어 열전·대사·특기를 지어 주고, 그림을 그리고, 지금 일의 다음 지시를 거든다
+const MOSA_A = '청백묵운송죽월현소남', MOSA_B = '운학암계산곡파재천봉', MOSA_T = ['선생', '거사', '처사', '자'];
+function hashStr(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function mosaOf(g) { const h = hashStr(g.name_ja); return MOSA_A[h % 10] + MOSA_B[(h >>> 4) % 10] + ' ' + MOSA_T[(h >>> 8) % 4]; }
+function mosaSid(g) { const s = seatOf(g.name_ja); return (s && seatProfile(s)) || state.mosaProfile || null; }
+function lorePrompt(g) {
+  const st = STAT_KEYS.map(k => `${k} ${g[k]}`).join(', ');
+  return `너는 삼국지 시대를 떠도는 모사다. 아래 장수의 짧은 열전과 대사, 특기를 한국어로 지어 줘.
+- 장수: ${g.표시명}(${g.name_ja}), ${g.성별 === '여' ? '여성' : '남성'}, 생몰 ${g.born || '?'}~${g.died || '?'}
+- 능력치(100점 만점): ${st} — 가장 높은 것: ${topStat(g)}
+- 개성(일본어 원문): ${g.개성_원문 || '(없음 — 능력치와 성격에 맞게 하나 지어라)'}
+조건: 정사·연의에 알려진 사실을 바탕으로 하되, 잘 모르는 인물이면 사실을 지어내지 말고 성격만 그려라. 다른 게임의 문구를 베끼지 마라. 사극 말투(~하옵니다, ~하겠소).
+아래 형식 그대로만 답해 줘(대괄호 머리말을 지키고 다른 말은 붙이지 마):
+[열전] 두세 문장
+[인사] 주공을 맞을 때 한 마디
+[출진] 출진 명령을 받을 때 한 마디
+[고전] 일이 막혀 주공에게 판단을 청할 때 한 마디
+[특기1] 특기 이름 — 한 줄 설명 (개성 원문을 한국어로 옮긴 것)
+[특기2] 특기 이름 — 한 줄 설명 (개성이 둘 이상일 때만)`;
+}
+function parseLore(text) {
+  const out = { traits: [] }; let cur = null;
+  const cut = (s, n) => s.replace(/\s+/g, ' ').trim().slice(0, n);
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.replace(/^[\s*#>\-·•]+/, '').replace(/\*\*/g, '');
+    const m = line.match(/^\[\s*(열전|인사|출진|고전|특기\s*\d*)\s*\]\s*(.*)$/);
+    if (m) {
+      const k = m[1].replace(/\s/g, '');
+      if (k.startsWith('특기')) { const [name, ...rest] = m[2].split(/\s+[—–-]\s+|\s*[:：]\s*/); if (name.trim()) out.traits.push({ name: cut(name, 20), desc: cut(rest.join(' '), 90) }); cur = null; }
+      else { cur = { 열전: 'bio', 인사: 'hi', 출진: 'go', 고전: 'hard' }[k]; out[cur] = m[2]; }
+    } else if (cur === 'bio' && line.trim()) out.bio += ' ' + line;  // 열전은 여러 줄일 수 있음
+  }
+  if (out.bio) out.bio = cut(out.bio, 400);
+  for (const k of ['hi', 'go', 'hard']) if (out[k]) out[k] = cut(out[k].replace(/^["“']|["”']$/g, ''), 90);
+  out.traits = out.traits.slice(0, 3);
+  return out.bio || out.hi || out.traits.length ? out : null;
+}
+function taskPrompt(g, seat) {
+  const ss = state.seats[seat.id], w = mgrWin(seat);
+  return `나는 Claude 에게 '${ss.task}' 일을 맡겨 두었다. 지금 상태: ${ss.st === '결재' ? '내 답을 기다림' : ss.st === '고전' ? '막힘 — ' + (ss.blocked || '') : ss.st === '대기' ? '답이 끝나고 다음 지시를 기다림' : ss.st}.${w && w.kind_note ? ' (' + w.kind_note + ')' : ''}
+일을 미루지 않게, 내가 Claude 에게 바로 보낼 다음 메시지를 3가지 짧게 제안해 줘(각 2문장 이내, 복사해서 바로 쓸 수 있게). 무엇을 확인해야 할지 모르겠으면 먼저 물어볼 질문 하나도.`;
+}
+function mosaQuest(g) {
+  closeDlg();
+  const o = state.owned[g.name_ja], L = o && o.lore, name = mosaOf(g), sid = mosaSid(g), seat = seatOf(g.name_ja);
+  const asked = state.petitions.some(p => p.kind === 'lore' && p.card === g.name_ja);
+  const hasTask = seat && state.seats[seat.id].task && state.seats[seat.id].mgr;
+  openPanel(`떠돌이 모사 ${name} — ${g.표시명}`,
+    `<div class="row" style="align-items:center">${portrait(g, true)}<div style="flex:1"><b>${esc(name)}</b> <span class="muted">(ChatGPT · ${esc(g.표시명)}을(를) 따르는 모사)</span>
+      <div>"주공, 소인은 ${esc(g.표시명)} 장군을 곁에서 돕는 떠돌이 모사이옵니다. 무엇을 거들어 드릴까요?"</div>
+      <div class="muted">${L ? '열전 지음 ✔' : asked ? '열전 의뢰 중 — 상소함에 올라 있음' : '아직 열전 없음'} · 모사의 크롬: ${sid ? esc(profName(sid)) : '이 브라우저'}</div></div></div>
+     <h3>🪶 열전·대사·특기 짓기 <span class="muted">(처음 한 번은 상소 — 모집령·친밀도)</span></h3>
+     <textarea id="loreP" style="width:100%;height:120px;font-family:Consolas,monospace;font-size:13px">${esc(lorePrompt(g))}</textarea>
+     <div><span class="pbtn" id="loreCopy">① 복사해서 의뢰</span><span class="pbtn" id="loreGpt">ChatGPT 열기${sid ? ' (' + esc(profName(sid)) + ' 크롬)' : ''}</span></div>
+     <div class="muted">② 모사의 답을 그대로 아래에 붙여 넣고 [받아 적기] — [열전]·[인사]·[출진]·[고전]·[특기1] 머리말로 읽습니다.</div>
+     <textarea id="loreA" style="width:100%;height:110px;font-size:14px" placeholder="[열전] …&#10;[인사] …&#10;[출진] …&#10;[고전] …&#10;[특기1] 이름 — 설명"></textarea>
+     <div><span class="pbtn" id="loreSave">받아 적기</span><span class="muted" id="loreMsg"></span></div>
+     ${L ? `<p class="muted">지금 열전: ${esc(L.bio || '')}</p>` : ''}
+     <h3>🎨 초상화 · 꼬마 그림</h3><div><span class="pbtn" id="mPort">초상화 의뢰</span><span class="pbtn" id="mSd">꼬마 그림 의뢰</span></div>
+     ${hasTask ? `<h3>🧭 지금 일 묻기 <span class="muted">(${esc(state.seats[seat.id].task)} — 다음에 Claude 에 보낼 말을 모사가 세 가지 제안)</span></h3>
+       <textarea id="taskP" style="width:100%;height:80px;font-size:13px">${esc(taskPrompt(g, seat))}</textarea>
+       <div><span class="pbtn" id="taskGo">복사하고 ChatGPT 열기</span><span class="muted">보상은 없습니다 — 일이 실제로 풀리면 상소·미션으로 받습니다.</span></div>` : ''}`);
+  const openGpt = () => sid ? openIn(sid, 'https://chatgpt.com/') : window.open('https://chatgpt.com/', '_blank', 'noopener');
+  $('loreCopy').onclick = () => {
+    copyText($('loreP').value, '모사에게 줄 글을 복사했습니다. ChatGPT 입력칸에 붙여 넣으십시오.');
+    if (!o || L || state.petitions.some(p => p.kind === 'lore' && p.card === g.name_ja)) return;
+    addPetition({ kind: 'lore', card: g.name_ja, title: `열전 의뢰: ${g.표시명} (모사 ${name})` }); save();
+  };
+  $('loreGpt').onclick = () => { copyText($('loreP').value, '복사했습니다. 열린 ChatGPT 에 붙여 넣으십시오.'); openGpt(); };
+  $('loreSave').onclick = () => saveLore(g, $('loreA').value);
+  $('mPort').onclick = () => artQuest('portrait:' + g.표시명);
+  $('mSd').onclick = () => artQuest('sd:' + g.표시명);
+  if ($('taskGo')) $('taskGo').onclick = () => { copyText($('taskP').value, '복사했습니다. 열린 ChatGPT 에 붙여 넣으십시오.'); openGpt(); };
+}
+function saveLore(g, text) {
+  const o = state.owned[g.name_ja];
+  if (!o) return toast('보유한 장수만 열전을 받을 수 있습니다.');
+  const L = parseLore(text);
+  if (!L) { $('loreMsg').textContent = '머리말([열전]·[인사]·[특기1] …)을 찾지 못했습니다. 모사의 답을 그대로 붙여 넣으십시오.'; return; }
+  const first = !o.lore;
+  o.lore = Object.assign({ at: Date.now(), mosa: mosaOf(g) }, L);
+  let msg = '';
+  const pet = state.petitions.find(p => p.kind === 'lore' && p.card === g.name_ja);
+  if (pet) { const r = resolvePetition(pet.id); msg = r ? r.msg : ''; }
+  else if (first) { state.tickets += 1; msg = '모집령 +1'; }
+  if (first) { bond(g.name_ja, 15, '열전'); msg += (msg ? ' · ' : '') + '친밀도 +15'; chron('열전', `${g.표시명}의 열전을 모사 ${mosaOf(g)}가 짓다`); }
+  save(); closePanel();
+  say({ g, name: g.표시명, text: (L.hi || voice(g).hi) + `\n(열전·대사${L.traits.length ? '·특기 ' + L.traits.map(t => t.name).join(', ') : ''}를 받아 적었사옵니다${msg ? ' — ' + msg : ''})`, opts: [{ t: '열전 보기', fn: () => { closeDlg(); showBio(g); } }, { t: '좋다', fn: closeDlg }] });
+}
+async function copyText(text, msg) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+  toast(msg, 3500);
 }
 function showArtList() {
   closeDlg();

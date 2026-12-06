@@ -524,7 +524,7 @@ def build(fetch: bool = False) -> dict:
                             "count": fcounts[s], "front": fid})
             pi += 1
         castles.update(fcs)
-        fronts.append({"id": fid, "name": FRONT_NAMES[len(fronts)] if len(fronts) < len(FRONT_NAMES) else fid, "repo": fid,
+        fronts.append({"id": fid, "name": FRONT_NAMES[len(fronts)] if len(fronts) < len(FRONT_NAMES) else f"방면{len(fronts) + 1}", "repo": fid,
                        "group": group, "count": len(fcs)})
     order = [r["skill"] for r in regions]
 

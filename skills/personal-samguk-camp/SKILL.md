@@ -4,7 +4,7 @@ description: 귀찮은 작업자 관리와 내 할 일을 관리형 게임처럼
 metadata:
   category: 개인·생활
   status: 개발
-  version: v0.19.0
+  version: v0.19.1
   summary: 작업자 관리와 내 할 일을 삼국지 관리형 게임처럼 — 장수 뽑기·군영, 저장소 할 일을 성으로 보여 주는 천하 지도와 쉬운 말 미션(읽기만).
 ---
 
@@ -28,8 +28,9 @@ metadata:
 ## 사용법
 ```powershell
 실행.bat                              # 또는 python scripts\serve.py
-python scripts\serve.py --no-browser  # 시험용: 브라우저를 열지 않음
+python scripts\serve.py --no-browser  # 시험용: 브라우저를 열지 않음(떠 있는 다른 군영도 건드리지 않음)
 ```
+- **늘 하나만**: 실행.bat 을 다시 누르면 같은 판 군영이 떠 있으면 그것을 열고, 옛 판 군영(터미널 탭)은 끄고 새로 켠다
 - 127.0.0.1 의 8790~8809 중 빈 포트로 연다(8765 는 크롬 프로필 매니저가 쓴다). 화면은 매니저 현황판과 같은 크롬 프로필('🚫 제외' 계정)의 새 탭으로 뜬다(못 찾으면 기본 브라우저)
 - `/app/...` → 이 폴더의 `app`, `/data/...` → 데이터 폴더, `/api/camp` → 저장소 전장 상황(`scripts/camp_state.py`, 2분 저장)
 - 진행(보유 장수·군자금·자리)은 브라우저 localStorage 에 저장된다

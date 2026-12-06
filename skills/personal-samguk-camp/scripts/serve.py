@@ -6,9 +6,14 @@
 /api/mgr     → 크롬 프로필 매니저의 창별 상태·내가 할 일·맡김표(mgr_state.py, 읽기만)
 POST /api/assign → 출진: 매니저 맡김표 [맡기기]를 부름(매니저 창에 확인 창 — 사람이 고르고 누름)
 """
+import hashlib
+import http.client
 import http.server
 import json
+import os
 import pathlib
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -176,6 +181,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_error(403)
         if url.path == "/api/camp":
             return self._json(camp_json(fetch=urllib.parse.parse_qs(url.query).get("fetch") == ["1"]))
+        if url.path == "/api/hello":   # 다른 실행.bat 이 '같은 판 군영이 떠 있나' 알아보는 곳(ISSUE-029)
+            return self._json({"app": "samguk-camp", "version": VERSION, "pid": os.getpid(), "started": STARTED})
         if url.path == "/api/mgr":
             return self._json(mgr_json())
         if url.path == "/api/mgr/chat":  # 그 장수 창의 마지막 답(현황판이 켜져 있을 때, 읽기만)
@@ -270,8 +277,125 @@ class Server(http.server.ThreadingHTTPServer):
 PORTS = range(8790, 8810)
 
 
+def open_in_browser(url: str) -> None:
+    """매니저 현황판이 뜨는 크롬 프로필('🚫 제외' 계정)의 새 탭으로. 못 찾으면 기본 브라우저."""
+    try:
+        win = mgr_state.build().get("windows", {})
+        ok, who = chrome_link.open_camp(url, {s for s, w in win.items() if w.get("open")})
+    except Exception as e:
+        ok, who = False, f"{type(e).__name__}: {e}"
+    if ok:
+        print(f"현황판과 같은 크롬 프로필({who})에서 열었습니다.", flush=True)
+    else:
+        print(f"현황판 프로필로 열지 못해 기본 브라우저로 엽니다: {who}", flush=True)
+        webbrowser.open(url)
+
+
+# ───────── 군영 서버는 늘 하나만 (ISSUE-029) ─────────
+# 스킬 실행기로 실행.bat 을 누를 때마다 Windows 터미널의 새 탭에 서버가 하나씩 쌓였다(창은 하나라 안 보임).
+# 켤 때 8790~8809 의 군영을 찾아 같은 판이면 그것을 열고 끝내고, 옛 판은 끈다(군영인지 두 번 확인한 것만).
+def code_version() -> str:
+    h = hashlib.sha1()
+    for p in sorted(pathlib.Path(__file__).resolve().parent.glob("*.py")):
+        h.update(p.name.encode() + p.read_bytes())
+    return h.hexdigest()[:12]
+
+
+VERSION = code_version()
+STARTED = time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _get(port: int, path: str) -> tuple[int, bytes]:
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.6)
+        conn.request("GET", path)
+        r = conn.getresponse()
+        body = r.read()
+        conn.close()
+        return r.status, body
+    except OSError:
+        return 0, b""
+
+
+def _pid_on_port(port: int) -> int:
+    try:
+        out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return 0
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[1] == f"127.0.0.1:{port}" and parts[3].upper() == "LISTENING":
+            return int(parts[4]) if parts[4].isdigit() else 0
+    return 0
+
+
+def _proc_info(pid: int) -> tuple[str, int, str]:
+    """(실행 명령, 부모 pid, 부모 실행 명령) — 끄기 전에 정말 군영 서버인지 본다."""
+    ps = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; " f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}'; $p.CommandLine; $p.ParentProcessId; "
+          "(Get-CimInstance Win32_Process -Filter ('ProcessId=' + $p.ParentProcessId)).CommandLine")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=20).stdout.splitlines()
+    except Exception:
+        return "", 0, ""
+    out += ["", "", ""]
+    return out[0].strip(), int(out[1]) if out[1].strip().isdigit() else 0, out[2].strip()
+
+
+def find_camps() -> list[dict]:
+    """떠 있는 군영 서버들 [{port, version, pid}]. 옛 판(/api/hello 없음)은 군영 파일(gacha_rules.json)로 알아본다."""
+    out = []
+    for port in PORTS:
+        st, body = _get(port, "/api/hello")
+        if st == 200:
+            try:
+                d = json.loads(body)
+            except ValueError:
+                d = {}
+            if d.get("app") == "samguk-camp":
+                out.append({"port": port, "version": d.get("version", ""), "pid": int(d.get("pid") or 0), "started": d.get("started", "")})
+            continue
+        if st and _get(port, "/app/gacha_rules.json")[0] == 200:
+            out.append({"port": port, "version": "", "pid": _pid_on_port(port), "started": ""})
+    return out
+
+
+def stop_camp(c: dict) -> bool:
+    pid = c.get("pid") or _pid_on_port(c["port"])
+    cmd, ppid, pcmd = _proc_info(pid) if pid else ("", 0, "")
+    if not pid or "serve.py" not in cmd:   # 군영 서버라고 확실할 때만 끈다
+        print(f"  포트 {c['port']}: 군영 서버인지 확인하지 못해 그대로 둡니다.", flush=True)
+        return False
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError as e:
+        print(f"  포트 {c['port']}: 끄지 못했습니다({e}).", flush=True)
+        return False
+    if ppid and "personal-samguk-camp" in pcmd and "실행.bat" in pcmd:   # 그 서버를 띄운 터미널 탭(실행.bat)도 닫는다
+        try:
+            os.kill(ppid, signal.SIGTERM)
+        except OSError:
+            pass
+    print(f"  옛 군영 서버를 껐습니다: 포트 {c['port']}{' (켜진 시각 ' + c['started'] + ')' if c.get('started') else ''}", flush=True)
+    return True
+
+
 def main():
     no_browser = "--no-browser" in sys.argv
+    if not no_browser:   # 시험용(--no-browser)은 남의 군영을 건드리지 않는다
+        camps = find_camps()
+        same = [c for c in camps if c["version"] == VERSION]
+        old = [c for c in camps if c not in same[:1]]
+        if old:
+            print(f"이미 떠 있는 군영 {len(camps)}개 — 옛 판·겹친 것을 정리합니다.", flush=True)
+            for c in old:
+                stop_camp(c)
+        if same:
+            url = f"http://127.0.0.1:{same[0]['port']}/app/index.html"
+            print("같은 판의 군영이 이미 떠 있어 그것을 엽니다:", url, flush=True)
+            open_in_browser(url)
+            print("이 창은 닫아도 됩니다(군영은 원래 창에서 돌고 있습니다).", flush=True)
+            return
     if not (DATA / "generals.json").is_file():
         print("장수 명부가 없습니다. 먼저 실행하세요: python scripts\\build_roster.py", flush=True)
     import get_assets
@@ -291,17 +415,7 @@ def main():
     print("삼국지 군영:", url, flush=True)
     print("이 창을 닫으면 군영도 닫힙니다.", flush=True)
     if not no_browser:
-        # 매니저 현황판이 뜨는 크롬 프로필('🚫 제외' 계정)의 새 탭으로. 못 찾으면 기본 브라우저
-        try:
-            win = mgr_state.build().get("windows", {})
-            ok, who = chrome_link.open_camp(url, {s for s, w in win.items() if w.get("open")})
-        except Exception as e:
-            ok, who = False, f"{type(e).__name__}: {e}"
-        if ok:
-            print(f"현황판과 같은 크롬 프로필({who})에서 열었습니다.", flush=True)
-        else:
-            print(f"현황판 프로필로 열지 못해 기본 브라우저로 엽니다: {who}", flush=True)
-            webbrowser.open(url)
+        open_in_browser(url)
     server.serve_forever()
 
 

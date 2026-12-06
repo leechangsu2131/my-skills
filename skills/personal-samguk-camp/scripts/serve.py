@@ -236,6 +236,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if not isinstance(data, dict):
                     return self._json({"ok": False, "msg": "잘못된 요청"}, 400)
                 sid, target = str(data.get("sid", "")), str(data.get("url", ""))
+                why = ""
                 # Claude 는 그 계정의 열린 창이 있으면 새 탭 대신 그 창으로(같은 대화면 앞으로만). 안 되면 예전처럼 새 탭
                 if target.startswith("https://claude.ai/"):   # 주소 검사는 매니저(goto)·open_url 이 다시 함
                     try:
@@ -245,6 +246,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     if done:
                         return self._json({"ok": True, "msg": why, "reused": True})
                 ok, msg = chrome_link.open_url(sid, target)
+                if ok and why:   # 새 탭으로 연 까닭(현황판 꺼짐·열린 창 없음·답하는 중)
+                    msg = f"{msg} — 새 탭({why})"
                 return self._json({"ok": ok, "msg": msg}, 200 if ok else 400)
             return self._json(add_chronicle(data))
         if url.path == "/api/art":

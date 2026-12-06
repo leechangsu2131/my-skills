@@ -34,7 +34,7 @@ class NeedLogin(ClovaError):
 
 
 def chrome_exe() -> str:
-    for c in (os.environ.get("PERSONAL_KNOWLEDGE_INBOX__CHROME", ""),
+    for c in (os.environ.get("PERSONAL_KNOWLEDGE_INBOX__CHROME") or os.environ.get("CHROME", ""),
               r"C:\Program Files\Google\Chrome\Application\chrome.exe",
               r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
               os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe")):

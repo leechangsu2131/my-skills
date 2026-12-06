@@ -30,6 +30,7 @@ Google Drive에 있는 Obsidian 볼트를 볼트 안 운용지침(`PKM_Rules/PKM
 ## Claude 행동 지침
 - 볼트 경로는 중앙 `.env`의 `PERSONAL_OBSIDANSYSTEM_MAIN__VAULT`에 있다. 코드·문서·커밋에 실제 경로를 쓰지 않는다(공개 저장소, 경로에 사용자 이름이 들어 있다).
 - 분류 전에 볼트의 `PKM_Rules/PKM_운용지침_v*.md`에서 **필요한 절만** 찾아 읽는다(속성 스키마, Domain 판별, 폴더 구조, 노트 제목 원칙, 00_INBOX 처리 원칙). 지침 전체나 볼트 전체를 통째로 읽지 않는다.
+- 인박스 노트에 `판정`·`판정이유`(·`잘림: true`)가 있으면 `personal-knowledge-inbox` 가 넣은 녹음 요약·Keep 메모다. 판정은 Gemini 제안 — 참고만 하고, `판정: 버림` 은 '지우기' 후보로 표에 올린다. 옮길 때 `판정`·`판정이유`·`잘림` 칸은 지운다.
 - 인박스 정리 순서: ① 대상 메모 목록 → ② `파일 | 제안 제목 | domain | engine | topic | type | 옮길 폴더 | 이유` 표로 제안 → ③ **사용자 승인 후에만** 이동·속성 기록. 승인 없이 파일을 옮기거나 지우지 않는다.
 - 파일을 옮길 때는 링크가 깨지지 않게 `pkm_core.update_links_for_note_change`를 쓰거나 Obsidian CLI `move`를 쓴다(그냥 파일 이동 금지).
 - 볼트에는 git이 없다(구글 드라이브 버전 기록으로 대신). 일괄 수정 전에는 도구의 자동 백업(`<내 문서>\backupvault`)이 켜져 있는지 확인하고, 먼저 `--dry-run`으로 돌린다.

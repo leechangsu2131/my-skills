@@ -177,6 +177,57 @@ def _todo_id(text: str, key: str, assign: dict | None = None) -> str:
     return hashlib.sha1(f"{mark}|{tail}".encode("utf-8")).hexdigest()[:12]
 
 
+def _chat_items() -> dict[str, dict]:
+    """매니저가 대화 ↔ 맡김표 항목을 이어 둔 것(이 PC chat_items.json, ISSUE-046·049). {대화 주소: {keys, title, name, status, at, group}}"""
+    p = data_dir("util-chrome-profiles", create=False) / "chat_items.json"
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return {u: v for u, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _repo_label(v: str) -> str:
+    v = str(v or "")
+    if v.startswith("http"):
+        return "구글 문서" if "docs.google" in v else "웹 문서"
+    return v.replace("\\", "/").rstrip("/").split("/")[-1]
+
+
+def corps(st: dict | None, names: dict[str, str] | None = None) -> list[dict]:
+    """군단 = 매니저 그룹. 부대 = 그 그룹의 크롬 계정. 부대마다 쓰는 프로젝트 이름(별칭)·맡은 번호(현황판)·최근 출진(대화).
+    저장소 작업자 이름은 'claude-web-<짧은 이름>' 규칙(docs/WORKER_GUIDE) — 천하 지도의 성 브랜치와 잇는 데 쓴다."""
+    cfg, pr = chrome_link.manager_config(), chrome_link.profiles()
+    hist, repos, links = cfg.get("chat_history") or {}, cfg.get("group_repos") or {}, _chat_items()
+    cards = {c.get("key"): c for g in (st or {}).get("groups", []) for c in g.get("cards", [])} if isinstance(st, dict) else {}
+    out = []
+    for g in cfg.get("groups", []):
+        if not isinstance(g, dict):
+            continue
+        members = []
+        for sid in g.get("profiles", []):
+            p = pr.get(sid)
+            if not p:
+                continue
+            key = ("edge:" if p["browser"] == "Edge" else "") + p["folder"]
+            chats = sorted(((u, r) for u, r in (hist.get(sid) or {}).items() if isinstance(r, dict) and str(u).startswith("https://claude.ai/")),
+                           key=lambda kv: str(kv[1].get("seen", "")), reverse=True)
+            projects: dict[str, int] = {}
+            for _, r in chats:
+                if r.get("project"):
+                    projects[r["project"]] = projects.get(r["project"], 0) + 1
+            card = cards.get(key) or {}
+            name = (names or {}).get(sid) or p["name"]   # 매니저가 쓰는 이름(상태 기록) 우선 — 예: 이메일 숫자 '080' 대신 '소연'
+            members.append({"sid": sid, "name": name, "worker": "claude-web-" + name if p["browser"] == "Chrome" else "",
+                            "projects": sorted(projects, key=lambda k: -projects[k])[:3],
+                            "tasks": [str(t)[:80] for t in card.get("tasks") or []][:4],
+                            "chats": [{"title": str(r.get("title", ""))[:80], "url": u, "project": str(r.get("project", ""))[:40],
+                                       "seen": str(r.get("seen", "")).replace("T", " "), "status": str(r.get("status", ""))[:20],
+                                       "items": [str(k)[:60] for k in (links.get(u) or {}).get("keys") or []]} for u, r in chats[:6]]})
+        out.append({"name": str(g.get("name", "")), "repo": _repo_label(repos.get(g.get("name"), "")), "members": members})
+    return out
+
+
 KIND_OF_MARK = {"❓": "ask", "🚧": "blocked", "⏸": "pause", "▶": "resume", "❗": "none", "⚠": "dup", "📝": "no_task"}
 
 
@@ -224,9 +275,14 @@ def build() -> dict:
         for r in g.get("checklist") or []:
             who = [c.get("name", "") for c in r.get("chats") or []] + [f"{t.get('id', '')} {t.get('who', '')}".strip() for t in r.get("tasks") or [] if not t.get("done")]
             flags.setdefault(str(g.get("name", "")), {})[str(r.get("key", ""))] = {"flag": r.get("flag") or "", "who": [w for w in who if w][:4]}
+    links = _chat_items()
     for g, items in lists.items():
         for it in items:
             it.update(flags.get(g, {}).get(it["key"], {}))
+            # 이 항목을 맡은 대화(매니저가 이어 둔 것) — 출진 기록
+            it["chats"] = sorted(({"url": u, "title": str(v.get("title", ""))[:80], "name": str(v.get("name", "")), "status": str(v.get("status", "")),
+                                   "at": str(v.get("at", ""))} for u, v in links.items() if it["key"] in (v.get("keys") or []) and v.get("group") == g),
+                                 key=lambda x: x["at"], reverse=True)[:4]
     if live is not None:
         name_sid = {r.get("name"): s for s, r in windows.items() if r.get("name")}
         for t in live:
@@ -250,7 +306,7 @@ def build() -> dict:
                 continue
             todo.append({"id": _todo_id(text, r["key"]), "text": text, "sid": sid, "kind": KIND_OF_MARK[text[:1]]})
     return {"ok": bool(win), "fresh": fresh, "at": at, "source": "현황판" if live is not None else "상태 기록",
-            "windows": windows, "todo": todo, "checklists": lists, "dashboard": st is not None, **top}
+            "windows": windows, "todo": todo, "checklists": lists, "dashboard": st is not None, "corps": corps(st, {s: w.get("name", "") for s, w in windows.items()}), **top}
 
 
 if __name__ == "__main__":

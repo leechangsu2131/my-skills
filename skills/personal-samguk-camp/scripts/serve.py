@@ -182,7 +182,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if url.path == "/api/camp":
             return self._json(camp_json(fetch=urllib.parse.parse_qs(url.query).get("fetch") == ["1"]))
         if url.path == "/api/hello":   # 다른 실행.bat 이 '같은 판 군영이 떠 있나' 알아보는 곳(ISSUE-029)
-            return self._json({"app": "samguk-camp", "version": VERSION, "pid": os.getpid(), "started": STARTED})
+            seen = round(time.time() - _page["at"]) if _page["at"] else None
+            return self._json({"app": "samguk-camp", "version": VERSION, "pid": os.getpid(), "started": STARTED, "page_seen": seen})
+        if url.path in ("/api/mgr", "/api/camp"):
+            _page["at"] = time.time()
         if url.path == "/api/mgr":
             return self._json(mgr_json())
         if url.path == "/api/mgr/chat":  # 그 장수 창의 마지막 답(현황판이 켜져 있을 때, 읽기만)
@@ -303,6 +306,7 @@ def code_version() -> str:
 
 VERSION = code_version()
 STARTED = time.strftime("%Y-%m-%d %H:%M:%S")
+_page = {"at": 0.0}   # 군영 화면이 마지막으로 소식을 물은 때(화면은 10초마다 /api/mgr) — 열린 탭이 있는지 알려고
 
 
 def _get(port: int, path: str) -> tuple[int, bytes]:
@@ -353,7 +357,8 @@ def find_camps() -> list[dict]:
             except ValueError:
                 d = {}
             if d.get("app") == "samguk-camp":
-                out.append({"port": port, "version": d.get("version", ""), "pid": int(d.get("pid") or 0), "started": d.get("started", "")})
+                out.append({"port": port, "version": d.get("version", ""), "pid": int(d.get("pid") or 0), "started": d.get("started", ""),
+                            "page_seen": d.get("page_seen")})
             continue
         if st and _get(port, "/app/gacha_rules.json")[0] == 200:
             out.append({"port": port, "version": "", "pid": _pid_on_port(port), "started": ""})
@@ -380,8 +385,37 @@ def stop_camp(c: dict) -> bool:
     return True
 
 
+def focus_camp_window() -> bool:
+    """제목에 '삼국지 군영'이 보이는 창(그 탭이 앞에 있는 크롬 창)을 앞으로. 못 찾으면 False."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def cb(hwnd, _):
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n and user32.IsWindowVisible(hwnd):
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                if "삼국지 군영" in buf.value:
+                    found.append(hwnd)
+            return True
+        user32.EnumWindows(cb, 0)
+        if not found:
+            return False
+        if user32.IsIconic(found[0]):
+            user32.ShowWindow(found[0], 9)   # SW_RESTORE
+        user32.SetForegroundWindow(found[0])
+        return True
+    except Exception:
+        return False
+
+
 def main():
     no_browser = "--no-browser" in sys.argv
+    page_ports: set[int] = set()   # 열린 탭이 있던 옛 군영 포트
     if not no_browser:   # 시험용(--no-browser)은 남의 군영을 건드리지 않는다
         camps = find_camps()
         same = [c for c in camps if c["version"] == VERSION]
@@ -390,11 +424,18 @@ def main():
             print(f"이미 떠 있는 군영 {len(camps)}개 — 옛 판·겹친 것을 정리합니다.", flush=True)
             for c in old:
                 stop_camp(c)
+            time.sleep(0.5)
+        # 열린 탭이 있던 옛 군영의 포트 — 새 서버가 같은 포트를 받으면 그 탭이 스스로 새로고침하므로 새 탭을 안 연다
+        page_ports = {c["port"] for c in old if c.get("page_seen") is not None and c["page_seen"] <= 25}
         if same:
             url = f"http://127.0.0.1:{same[0]['port']}/app/index.html"
-            print("같은 판의 군영이 이미 떠 있어 그것을 엽니다:", url, flush=True)
-            open_in_browser(url)
-            print("이 창은 닫아도 됩니다(군영은 원래 창에서 돌고 있습니다).", flush=True)
+            seen = same[0].get("page_seen")
+            if seen is not None and seen <= 25:   # 군영 탭이 이미 열려 있다(10초마다 소식을 묻는다) — 새 탭을 또 열지 않는다
+                print("군영이 이미 열려 있습니다:", url, flush=True)
+                print("그 창을 앞으로 가져왔습니다." if focus_camp_window() else "크롬(현황판 프로필)의 '삼국지 군영' 탭을 보십시오.", flush=True)
+            else:
+                print("같은 판의 군영이 이미 떠 있어 그것을 엽니다:", url, flush=True)
+                open_in_browser(url)
             return
     if not (DATA / "generals.json").is_file():
         print("장수 명부가 없습니다. 먼저 실행하세요: python scripts\\build_roster.py", flush=True)
@@ -415,7 +456,10 @@ def main():
     print("삼국지 군영:", url, flush=True)
     print("이 창을 닫으면 군영도 닫힙니다.", flush=True)
     if not no_browser:
-        open_in_browser(url)
+        if port in page_ports:
+            print("열려 있던 군영 탭이 새 판으로 저절로 새로고침됩니다(새 탭은 열지 않음).", flush=True)
+        else:
+            open_in_browser(url)
     server.serve_forever()
 
 

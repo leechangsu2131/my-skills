@@ -53,7 +53,7 @@ _mgr_lock = threading.Lock()
 def mgr_json() -> bytes:
     """크롬 프로필 매니저의 창별 상태·내가 할 일(읽기만, 20초 저장)."""
     with _mgr_lock:
-        if not _mgr["data"] or time.time() - _mgr["at"] > 20:
+        if not _mgr["data"] or time.time() - _mgr["at"] > 8:   # 출진·귀환 연출이 늦지 않게 짧게
             try:
                 data = mgr_state.build()
             except Exception as e:

@@ -4,8 +4,8 @@ description: my-skills 저장소 곳곳의 .bat/.cmd 실행 파일을 한 창에
 metadata:
   category: 공통 유틸
   status: 개발
-  version: v0.1.0
-  summary: 저장소의 모든 bat·cmd 를 분야·스킬별로 모아 보여 주고 더블클릭으로 실행하는 실행기. 찾기, 즐겨찾기, 최근 실행, 바탕화면 바로가기.
+  version: v0.2.0
+  summary: 저장소의 모든 bat·cmd 를 분야·스킬별로 모아 보여 주고 더블클릭으로 실행하는 실행기. 찾기, 즐겨찾기, 최근 실행, 실행 중인 것 보기·끄기, 바탕화면 바로가기.
 ---
 
 # util-bat-launcher — 스킬 실행기
@@ -18,13 +18,14 @@ metadata:
 - 쓰지 않음: bat 이 없는 스킬(Claude 에게 말로 시키는 스킬)은 목록에 나오지 않는다.
 
 ## 준비
-- Windows, Python 3.10+, `pip install -r requirements.txt` (실행.bat 이 없으면 알아서 설치)
+- Windows, Python 3.10+, `pip install -r requirements.txt`(PySide6·pywin32·psutil — 실행.bat 이 없으면 알아서 설치)
 - 즐겨찾기·최근 실행은 `내 문서\my-skills-data\util-bat-launcher\config.json` 에 저장된다.
 
 ## 사용법
 ```powershell
 .\실행.bat                      # 창 열기. 처음 한 번 '바탕화면 바로가기'를 눌러 두면 다음부터 바탕화면에서
 python launcher.py --list       # 화면 없이 찾은 실행 파일과 설명만 출력
+python launcher.py --running    # 화면 없이 지금 실행 중인 것만 출력
 ```
 
 | 하고 싶은 일 | 방법 |
@@ -33,6 +34,7 @@ python launcher.py --list       # 화면 없이 찾은 실행 파일과 설명�
 | 찾기 | 위 칸에 낱말(여러 개면 모두 들어간 것만). 스킬 이름·파일 이름·설명·분야에서 찾는다 |
 | 즐겨찾기 | 오른쪽 클릭 → 즐겨찾기 추가. 맨 위 '★ 즐겨찾기'에 모인다 |
 | 최근 실행 | 실행한 것 8개가 '🕘 최근 실행'에 자동으로 모인다 |
+| 실행 중인 것 보기·끄기 | 맨 위 '▶ 실행 중'(5초마다 새로): skills 아래 bat·파이썬·node 스크립트를 돌리는 프로세스(서버·매니저 등), bat 이 띄운 것은 그 아래에. 오른쪽 클릭 → 끄기(그 아래 프로세스까지, 먼저 묻는다) |
 | 폴더 열기·내용 보기·경로 복사 | 오른쪽 클릭 |
 
 - 설명 칸: 스킬 줄은 SKILL.md 의 summary, 파일 줄은 bat 안의 `title` → `rem`/`::` → `echo` 첫 설명.

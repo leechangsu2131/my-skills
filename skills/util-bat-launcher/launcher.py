@@ -94,15 +94,117 @@ def scan() -> list[dict]:
     return found
 
 
+# ───── 실행 중인 것: skills 아래 bat·스크립트를 돌리는 프로세스(서버·매니저 등) ─────
+RUN_EXE = {"python.exe", "pythonw.exe", "py.exe", "node.exe", "cmd.exe", "powershell.exe", "pwsh.exe"}
+RUN_EXT = (".bat", ".cmd", ".py", ".pyw", ".js", ".mjs", ".ps1")
+ABS_RE = re.compile(r"[A-Za-z]:\\[^\"<>|*?\r\n]+?\.(?:bat|cmd|pyw?|m?js|ps1)\b", re.I)
+
+
+def _under_skills(path: Path) -> Path | None:
+    try:
+        p = path.resolve()
+        p.relative_to(SKILLS)
+        return p
+    except (OSError, ValueError):
+        return None
+
+
+def _target(proc) -> Path | None:
+    """이 프로세스가 돌리는 skills 아래 파일(bat·스크립트). 없으면 None.
+    명령줄의 절대 경로 → 상대 경로는 그 프로세스의 작업 폴더 기준 → python·node 가 skills 안 폴더에서 돌면 그 폴더."""
+    name = (proc.info["name"] or "").lower()
+    cmd = proc.info["cmdline"] or []
+    for m in ABS_RE.finditer(" ".join(cmd[1:])):
+        hit = _under_skills(Path(m.group(0)))
+        if hit:
+            return hit
+    if name not in ("python.exe", "pythonw.exe", "py.exe", "node.exe"):
+        return None   # cmd·powershell 은 bat·ps1 경로가 명령줄에 있을 때만(편집기 터미널 같은 빈 셸은 빼기)
+    try:
+        cwd = Path(proc.cwd())
+    except Exception:
+        return None
+    for arg in cmd[1:]:
+        a = arg.strip().strip('"')
+        if a.lower().endswith(RUN_EXT) and not Path(a).is_absolute():
+            hit = _under_skills(cwd / a)
+            if hit:
+                return hit
+    return _under_skills(cwd) if _under_skills(cwd) and _under_skills(cwd) != SKILLS.resolve() else None
+
+
+def running() -> list[dict]:
+    """[{"pid", "skill", "label", "since", "cmd", "children": [같은 모양]}] — 위에서 띄운 것이 위로(bat → 그 안의 python)."""
+    import psutil
+    from datetime import datetime
+    me = {os.getpid()} | {p.pid for p in psutil.Process().parents()}
+    found: dict[int, dict] = {}
+    for proc in psutil.process_iter(["pid", "name"]):   # 이름으로 먼저 거름 — 모든 프로세스의 명령줄을 읽으면 20초 걸림
+        try:
+            if proc.info["pid"] in me or (proc.info["name"] or "").lower() not in RUN_EXE:
+                continue
+            proc.info.update(proc.as_dict(["ppid", "cmdline", "create_time"]))
+            path = _target(proc)
+        except (psutil.Error, OSError):
+            continue
+        if not path:
+            continue
+        rel = path.relative_to(SKILLS.resolve())
+        skill = rel.parts[0]
+        found[proc.info["pid"]] = {
+            "pid": proc.info["pid"], "ppid": proc.info["ppid"], "skill": skill,
+            "label": f"{skill} / {Path(*rel.parts[1:]).as_posix() or '(폴더)'}",
+            "rel": rel.as_posix() if path.suffix.lower() in (".bat", ".cmd") else "",
+            "since": datetime.fromtimestamp(proc.info["create_time"]).strftime("%m-%d %H:%M"),
+            "cmd": " ".join(proc.info["cmdline"] or [])[:300], "children": []}
+    tops = []
+    for item in sorted(found.values(), key=lambda x: x["since"]):
+        parent = found.get(item["ppid"])
+        (parent["children"] if parent else tops).append(item)
+    return tops
+
+
+def stop_tree(pid: int) -> str:
+    """그 프로세스와 그 아래 프로세스를 모두 끈다(먼저 부드럽게, 3초 뒤에도 남으면 강제로)."""
+    import psutil
+    try:
+        root = psutil.Process(pid)
+        procs = root.children(recursive=True) + [root]
+    except psutil.NoSuchProcess:
+        return "이미 꺼져 있습니다."
+    for p in procs:
+        try:
+            p.terminate()
+        except psutil.Error:
+            pass
+    _, alive = psutil.wait_procs(procs, timeout=3)
+    for p in alive:
+        try:
+            p.kill()
+        except psutil.Error:
+            pass
+    return f"끔: 프로세스 {len(procs)}개"
+
+
 if __name__ == "__main__" and "--list" in sys.argv:
     sys.stdout.reconfigure(encoding="utf-8")
     for entry in scan():
         print(f"{entry['rel']:70} {entry['note']}")
     sys.exit(0)
 
+if __name__ == "__main__" and "--running" in sys.argv:
+    sys.stdout.reconfigure(encoding="utf-8")
+
+    def _show(items, depth=0):
+        for it in items:
+            print(f"{'  ' * depth}{it['label']:60} PID {it['pid']:>6}  {it['since']}부터")
+            _show(it["children"], depth + 1)
+    _show(running())
+    sys.exit(0)
+
 
 # ───────────────────────── 화면 ─────────────────────────
-from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtCore import Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QBrush, QColor, QFont, QGuiApplication  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication, QHBoxLayout, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton, QStyle,
@@ -110,6 +212,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 )
 
 ROLE = Qt.ItemDataRole.UserRole
+PID_ROLE = Qt.ItemDataRole.UserRole + 1   # '실행 중' 줄의 프로세스 번호
 
 
 class Launcher(QMainWindow):
@@ -152,14 +255,32 @@ class Launcher(QMainWindow):
         central = QWidget()
         central.setLayout(box)
         self.setCentralWidget(central)
-        self.statusBar().showMessage("더블클릭(또는 Enter)으로 실행 · 오른쪽 클릭: 즐겨찾기·폴더 열기·내용 보기")
+        self.statusBar().showMessage("더블클릭(또는 Enter)으로 실행 · 오른쪽 클릭: 즐겨찾기·폴더 열기·내용 보기 · ▶ 실행 중은 오른쪽 클릭 → 끄기")
+        self.procs: list[dict] = []
         self.reload()
         self.search.setFocus()
+        self.timer = QTimer(self)   # 실행 중인 것은 5초마다 다시 봄(바뀐 때만 목록을 새로 그림)
+        self.timer.timeout.connect(self.refresh_running)
+        self.timer.start(5000)
 
     # ───── 목록 ─────
     def reload(self, *_):
         self.entries = {e["rel"]: e for e in scan()}
+        self.refresh_running(force=True)
+
+    def refresh_running(self, *_, force: bool = False):
+        try:
+            procs = running()
+        except Exception as e:   # psutil 이 없거나 읽기 실패 — 실행기 자체는 그대로 쓰게
+            procs = []
+            self.statusBar().showMessage(f"실행 중인 것을 읽지 못했습니다: {e}", 8000)
+        sig = lambda ps: [(p["pid"], p["label"], sig(p["children"])) for p in ps]
+        if not force and sig(procs) == sig(self.procs):
+            return
+        self.procs = procs
+        scroll = self.tree.verticalScrollBar().value()
         self.rebuild()
+        self.tree.verticalScrollBar().setValue(scroll)
 
     def matches(self, entry: dict, words: list[str]) -> bool:
         hay = " ".join([entry["rel"], entry["note"], entry["meta"]["summary"], entry["meta"]["category"]]).lower()
@@ -192,6 +313,21 @@ class Launcher(QMainWindow):
                 group = self.header(title)
                 group.addChildren(items)
                 self.tree.addTopLevelItem(group)
+
+        def proc_item(p: dict) -> QTreeWidgetItem:
+            more = len(p["children"])
+            item = QTreeWidgetItem([p["label"], f"PID {p['pid']} · {p['since']}부터" + (f" · 안에서 {more}개" if more else "")])
+            item.setData(0, PID_ROLE, p["pid"])
+            item.setToolTip(0, p["cmd"])
+            item.setForeground(0, QBrush(QColor("#1e6b3a")))
+            item.addChildren([proc_item(c) for c in p["children"]])
+            return item
+
+        procs = [p for p in self.procs if all(w in (p["label"] + " " + p["cmd"]).lower() for w in words)]
+        if procs:
+            group = self.header(f"▶ 실행 중  ({len(procs)})", "skills 아래 bat·스크립트를 돌리는 프로세스 — 오른쪽 클릭 → 끄기")
+            group.addChildren([proc_item(p) for p in procs])
+            self.tree.addTopLevelItem(group)
 
         pinned("★ 즐겨찾기", self.cfg["favorites"])
         pinned("🕘 최근 실행", [r for r in self.cfg["recent"] if r not in self.cfg["favorites"]])
@@ -267,8 +403,24 @@ class Launcher(QMainWindow):
         self.save()
         self.rebuild()
 
+    def stop(self, item: QTreeWidgetItem):
+        pid = item.data(0, PID_ROLE)
+        n = item.childCount()
+        ok = QMessageBox.question(self, "스킬 실행기", f"끌까요?\n\n{item.text(0)}\nPID {pid}" + (f" (안에서 돌아가는 {n}개도 함께)" if n else "")
+                                  + "\n\n저장하지 않은 것이 있으면 사라질 수 있습니다.")
+        if ok != QMessageBox.StandardButton.Yes:
+            return
+        self.statusBar().showMessage(stop_tree(pid), 8000)
+        self.refresh_running(force=True)
+
     def menu(self, pos):
         item = self.tree.itemAt(pos)
+        if item and item.data(0, PID_ROLE):
+            menu = QMenu(self)
+            menu.addAction("■ 끄기(그 아래 프로세스까지)", lambda: self.stop(item))
+            menu.addAction("명령줄 복사", lambda: QGuiApplication.clipboard().setText(item.toolTip(0)))
+            menu.exec(self.tree.viewport().mapToGlobal(pos))
+            return
         rel = item.data(0, ROLE) if item else None
         if not rel:
             return

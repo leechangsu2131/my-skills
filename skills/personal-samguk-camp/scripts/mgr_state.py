@@ -19,7 +19,7 @@ from pathlib import Path
 import chrome_link
 from skill_env import data_dir
 
-FRESH_SEC = 300          # 마지막 기록이 5분보다 오래되면 매니저가 꺼진 것으로 본다
+FRESH_SEC = 900          # 마지막 기록이 15분보다 오래되면 꺼진 것으로 본다(바뀐 게 없으면 안 적고 '전부' 기록은 10분마다라 10분 넘게 비기도 함)
 FIELDS = ("name", "group", "open", "status", "kind", "kind_note", "chat_title", "pause", "blocked", "rec")
 
 
@@ -112,10 +112,18 @@ def assign(group: str, item: str) -> tuple[bool, str]:
     return bool(r.get("ok")), "매니저 창에 맡기기 확인 창을 띄웠습니다" if r.get("ok") else "매니저가 거절했습니다"
 
 
-def _todo_id(text: str, key: str) -> str:
-    # 시각(07:20)·숫자 개수는 바뀌어도 같은 일로 본다
-    stem = "".join(ch for ch in text if not ch.isdigit())[:60]
-    return hashlib.sha1(f"{key}|{stem}".encode("utf-8")).hexdigest()[:12]
+def _todo_id(text: str, key: str, assign: dict | None = None) -> str:
+    """문장이 아니라 '표시 + 창 key(또는 그룹|항목)'로 같은 일을 알아본다.
+    현황판 목록과 기록으로 만든 목록은 문장이 달라도 id 가 같아야 한다(출처가 바뀔 때 상소가 한꺼번에 처리되지 않게)."""
+    mark = text[:1]
+    if assign:
+        tail = f"{assign.get('group', '')}|{assign.get('item', '')}"
+    elif key:
+        tail = key
+    else:  # ⚠·📝 줄: '⚠ 그룹: 항목 — …'
+        group, _, rest = text[1:].strip().partition(":")
+        tail = f"{group.strip()}|{rest.split(' — ')[0].strip()}"
+    return hashlib.sha1(f"{mark}|{tail}".encode("utf-8")).hexdigest()[:12]
 
 
 KIND_OF_MARK = {"❓": "ask", "🚧": "blocked", "⏸": "pause", "▶": "resume", "❗": "none", "⚠": "dup", "📝": "no_task"}
@@ -128,6 +136,8 @@ def build() -> dict:
         fresh = bool(at) and (datetime.now() - datetime.strptime(at, "%Y-%m-%d %H:%M:%S")).total_seconds() <= FRESH_SEC
     except ValueError:
         fresh = False
+    st = _dashboard("GET", "/api/state")  # 현황판이 대답하면 매니저는 켜져 있다
+    fresh = fresh or (st is not None and bool(win))
     smap = _sid_map()
     key_to_sid = {k: smap.get(k, k) for k in win}
     windows = {}
@@ -137,7 +147,6 @@ def build() -> dict:
         windows[key_to_sid[k]] = row
     # 내가 할 일: 매니저 현황판이 켜져 있으면 그것, 아니면 기록으로 같은 규칙(❓ 답 필요 · 🚧 일지 막힘)
     todo = []
-    st = _dashboard("GET", "/api/state") if fresh else None
     live = st.get("todo") if isinstance(st, dict) and isinstance(st.get("todo"), list) else None
     # 맡김표: 항목마다 누가 맡았나(현황판이 켜져 있을 때만 앎)
     lists = checklists()
@@ -160,7 +169,7 @@ def build() -> dict:
                 sid = name_sid.get(who, "")
             a = t.get("assign")  # ❗ 아무도 안 맡음 줄: 군영에서 바로 출진
             a = {"group": str(a.get("group", ""))[:60], "item": str(a.get("item", ""))[:100]} if isinstance(a, dict) else None
-            todo.append({"id": _todo_id(text, key), "text": text, "sid": sid, "kind": KIND_OF_MARK.get(text[:1], "etc"), "assign": a})
+            todo.append({"id": _todo_id(text, key, a), "text": text, "sid": sid, "kind": KIND_OF_MARK.get(text[:1], "etc"), "assign": a})
     else:
         for sid, r in windows.items():
             who = r.get("name", "")

@@ -250,6 +250,7 @@ def corps(st: dict | None, names: dict[str, str] | None = None) -> list[dict]:
             card = cards.get(key) or {}
             name = (names or {}).get(sid) or p["name"]   # 매니저가 쓰는 이름(상태 기록) 우선 — 예: 이메일 숫자 '080' 대신 '소연'
             members.append({"sid": sid, "name": name, "worker": "claude-web-" + name if p["browser"] == "Chrome" else "",
+                            "alias": str((cfg.get("worker_names") or {}).get(sid) or "")[:30],   # 매니저 '작업자 이름'(지침 첫 줄) — 저장소 작업자와 잇기
                             "projects": sorted(projects, key=lambda k: -projects[k])[:3],
                             "tasks": [str(t)[:80] for t in card.get("tasks") or []][:4],
                             "chats": [{"title": str(r.get("title", ""))[:80], "url": u, "project": str(r.get("project", ""))[:40],

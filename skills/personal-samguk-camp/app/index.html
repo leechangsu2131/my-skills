@@ -1630,8 +1630,11 @@ async function loadProfiles() { try { PROF = await fetch('/api/profiles').then(r
 function seatProfile(seat) {
   if (seat._sid) return seat._sid;   // 별영의 가상 자리
   const own = state.seatProfile && state.seatProfile[seat.id];
+  if (seat.zone.id === LIVE_ZONE) {   // 연무장 = 저장소 작업자 자리: 작업자 이름에 이은 크롬 프로필(자리가 바뀌어도 따라감)
+    const w = state.seatWorker && state.seatWorker[seat.id], k = w && workerKey(w);
+    return (k && state.workerProfile && state.workerProfile[k]) || own || (w && workerProfileOf(w)) || null;   // 작업자에 이은 것 > 예전 자리에 이은 것 > 같은 이름
+  }
   if (own) return own;
-  if (seat.zone.id === LIVE_ZONE) return null;
   const i = +seat.id.split('-').pop(), g = PROF.groups[zoneGroup(seat.zone)] || [];
   return g[i] || null;
 }
@@ -1650,7 +1653,8 @@ function openOpts(seat) {  // 대화창에 붙는 '바로 열기' 고를 것들
     out.push({ t: `🌐 Claude 열기 — ${profName(sid)} 크롬${last ? ' (마지막 대화 이어서)' : ''}`, fn: () => { closeDlg(); openIn(sid, last || 'https://claude.ai/'); const ja = state.seats[seat.id].card; if (ja) talkBond(ja); } });
     out.push({ t: `🌐 ChatGPT 열기 (떠돌이 모사) — ${profName(sid)} 크롬`, fn: () => { closeDlg(); openIn(sid, 'https://chatgpt.com/'); } });
   }
-  out.push({ t: sid ? '🔗 크롬 프로필 바꾸기' : '🔗 크롬 프로필 잇기', fn: () => chooseProfile(sid => { state.seatProfile = state.seatProfile || {}; state.seatProfile[seat.id] = sid; applyMgr(); save(); toast(`${seatLabel(seat)} 자리에 ${profName(sid)} 크롬을 이었습니다`); }, zoneGroup(seat.zone)) });
+  const liveW = seat.zone.id === LIVE_ZONE && state.seatWorker && state.seatWorker[seat.id];
+  out.push({ t: sid ? '🔗 크롬 프로필 바꾸기' : '🔗 크롬 프로필 잇기', fn: () => chooseProfile(sid => { if (liveW) { state.workerProfile = state.workerProfile || {}; state.workerProfile[workerKey(liveW)] = sid; } else { state.seatProfile = state.seatProfile || {}; state.seatProfile[seat.id] = sid; } applyMgr(); save(); toast(`${seatLabel(seat)} 자리에 ${profName(sid)} 크롬을 이었습니다`); }, zoneGroup(seat.zone)) });
   return out;
 }
 function chooseProfile(done, group) {
@@ -1960,7 +1964,13 @@ function showOutpost() {
   for (const b of $('pbody').querySelectorAll('[data-zg]')) b.onclick = () => chooseZoneFor(b.dataset.zg);
 }
 function workerKey(w) { return String(w || '').trim().replace(/^claude-(web-)?/, ''); }
-function memberByWorker(w) { const k = workerKey(w); return k ? allMembers().find(m => m.worker && workerKey(m.worker) === k) || null : null; }
+// 저장소 작업자 이름 ↔ 크롬 계정: ① 군영에서 직접 이은 것(state.workerProfile — 예: 한나 → 샤한) ② 매니저 '작업자 이름'(worker_names) ③ 같은 이름
+function memberByWorker(w) {
+  const k = workerKey(w); if (!k) return null;
+  const own = state.workerProfile && state.workerProfile[k], ms = allMembers();
+  return (own && ms.find(m => m.sid === own)) || ms.find(m => m.alias && workerKey(m.alias) === k) || ms.find(m => m.worker && workerKey(m.worker) === k) || null;
+}
+function workerProfileOf(w) { const k = workerKey(w); const own = state.workerProfile && state.workerProfile[k]; if (own) return own; const m = memberByWorker(w); return m ? m.sid : null; }
 function sidByName(n) { const m = allMembers().find(x => x.name === n); return m ? m.sid : ''; }
 function chatBtn(sid, url) { return sid && url && url.startsWith('https://claude.ai/') ? `<span class="pbtn" style="padding:0 8px" data-csid="${esc(sid)}" data-curl="${esc(url)}">열기</span>` : ''; }
 function bindChatOpen() { for (const b of $('pbody').querySelectorAll('[data-curl]')) b.onclick = () => openIn(b.dataset.csid, b.dataset.curl); }

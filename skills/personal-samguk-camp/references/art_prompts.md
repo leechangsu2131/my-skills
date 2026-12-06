@@ -36,6 +36,13 @@ four large flat cleared plots (top-left, top-right, bottom-left, bottom-right) w
 a small open plaza in the middle, scattered pine trees and rocks near the edges, + 공통 화풍
 ```
 
+## 군영 땅 (밤) — `camp_night.png` (가로 1200×750)
+밤(20~7시)에는 이 그림을 쓴다. 없으면 낮 그림을 어둡게 덮는다. 낮 그림과 배치가 같아야 하므로 **낮 그림을 첨부하고** "같은 구도의 달밤으로"라고 하면 잘 맞는다.
+```
+The same top-down 3/4 view of the empty ancient Chinese military camp ground at night under moonlight, no buildings and no people,
+deep blue shadows, (낮 그림과 같은 강·길·네 마당 배치), a few warm torch glows along the roads, + 공통 화풍
+```
+
 ## 천하 지도 — `world.png` (가로 1200×750)
 ```
 Old hand-drawn map of ancient China on aged paper: mountain ranges drawn as ink peaks, two great rivers

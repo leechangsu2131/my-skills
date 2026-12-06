@@ -64,7 +64,7 @@ def mgr_json() -> bytes:
 
 # ───────── 저장 · 연대기 · 그림 받기 (모두 데이터 폴더 안에만 씀) ─────────
 _write_lock = threading.Lock()
-ART_SLOTS = {"title", "camp", "world", "b_armory", "b_library", "b_tower", "b_drill", "b_depot",
+ART_SLOTS = {"title", "camp", "camp_night", "world", "b_armory", "b_library", "b_tower", "b_drill", "b_depot",
              "z_obs", "z_inv", "z_hq", "z_git", "z_web",
              "p_inn", "p_board", "p_desk", "p_granary"}
 

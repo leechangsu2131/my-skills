@@ -5,6 +5,7 @@
 
 준비: pip install --no-deps hanja   (한자 → 한국 독음. 의존성 pyyaml 옛 버전이 설치에 실패해 --no-deps 로 깐다)
 사용: python scripts\\build_roster.py [--html 내려받은파일.html]
+      python scripts\build_roster.py --traits   (이미 만든 명부에 한국어 특기만 다시 채움, 내려받지 않음)
 """
 import argparse
 import csv
@@ -20,6 +21,8 @@ from skill_env import data_dir  # noqa: E402
 
 URL = "https://wikiwiki.jp/sangokushi14/%E5%8F%B2%E5%AE%9F%E6%AD%A6%E5%B0%86%28PK%29"
 FIX = {"감령": "감녕"}  # 우리말 관습과 다른 독음 손보기 (甘寧)
+# 특기(개성) 독음 손보기: 일본 글자꼴·이체자라 독음이 어긋나는 것
+TRAIT_FIX = {"諌止": "간지", "胆力": "담력"}
 # 등급: 점수 순서로 S 30명, A 120명, 그다음 상위 40%까지 B, 70%까지 C, 나머지 D
 S_COUNT, A_COUNT, B_TO, C_TO = 30, 120, 0.40, 0.70
 
@@ -48,9 +51,16 @@ class Rows(HTMLParser):
             self.cell += data
 
 
+def add_traits(gen: list[dict], hanja) -> None:
+    """개성 원문(일본 한자 낱말)을 한국 독음으로 → 특기 (예: 猪突 → 저돌, 智嚢 → 지낭)."""
+    for g in gen:
+        g["특기"] = [TRAIT_FIX.get(w) or hanja.translate(w, "substitution") for w in (g.get("개성_원문") or "").split()]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--html", help="이미 내려받은 페이지 파일")
+    ap.add_argument("--traits", action="store_true", help="이미 만든 명부에 한국어 특기만 채움")
     args = ap.parse_args()
     try:
         import hanja
@@ -58,6 +68,13 @@ def main():
         raise SystemExit("hanja 가 없습니다: pip install --no-deps hanja")
 
     out = data_dir("personal-samguk-camp")
+    if args.traits:
+        p = out / "generals.json"
+        gen = json.loads(p.read_text(encoding="utf-8"))
+        add_traits(gen, hanja)
+        p.write_text(json.dumps(gen, ensure_ascii=False, indent=0), encoding="utf-8")
+        print(f"장수 {len(gen)}명에 한국어 특기를 채웠습니다 → {p}")
+        return
     if args.html:
         html = pathlib.Path(args.html).read_text(encoding="utf-8")
     else:
@@ -90,6 +107,7 @@ def main():
         g["표시명"] = f"{g['name']}({g['name_ja']})" if dup[g["name"]] > 1 else g["name"]
         g["등급"] = "S" if i < S_COUNT else "A" if i < S_COUNT + A_COUNT else "B" if (i + 1) / n <= B_TO else "C" if (i + 1) / n <= C_TO else "D"
 
+    add_traits(gen, hanja)
     (out / "generals.json").write_text(json.dumps(gen, ensure_ascii=False, indent=0), encoding="utf-8")
     with open(out / "generals.csv", "w", encoding="utf-8-sig", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(gen[0].keys()))

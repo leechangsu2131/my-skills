@@ -4,7 +4,7 @@ description: 귀찮은 작업자 관리와 내 할 일을 관리형 게임처럼
 metadata:
   category: 개인·생활
   status: 개발
-  version: v0.12.1
+  version: v0.13.0
   summary: 작업자 관리와 내 할 일을 삼국지 관리형 게임처럼 — 장수 뽑기·군영, 저장소 할 일을 성으로 보여 주는 천하 지도와 쉬운 말 미션(읽기만).
 ---
 
@@ -21,6 +21,7 @@ metadata:
 - 장수 명부(처음 한 번): `pip install --no-deps hanja` 후 `python scripts\build_roster.py`
   - wikiwiki.jp 의 삼국지14 사실 무장 표를 내려받아 `내 문서\my-skills-data\personal-samguk-camp\generals.json`·`.csv` 를 만든다
   - 남이 정리한 표에서 온 자료라 **저장소에 올리지 않는다**
+  - 개성(일본 한자 낱말)은 한국 독음 `특기`로 함께 채운다. 이미 만든 명부에는 `python scriptsuild_roster.py --traits`
 - 글꼴(자동): 처음 실행 때 송명체·나눔손글씨 붓(OFL)을 데이터 폴더 `fonts\` 로 받는다(`scripts\get_assets.py`). 못 받으면 궁서로 보인다
 - 그림(선택): 같은 데이터 폴더의 `art\`(title·camp·world·구역 배경·건물·장소), `portraits\표시명.png`(초상화, 군주 모습에도 쓰임), `sd\표시명.png`(지도용 꼬마 그림). 프롬프트: [references/art_prompts.md](references/art_prompts.md). 없으면 먹그림으로 그린다
 
@@ -48,6 +49,8 @@ python scripts\serve.py --no-browser  # 시험용: 브라우저를 열지 않음
 - **화질·확대**: 화면 실제 화소 수로 그린다. 휠·Z 로 확대(군주를 따라감), 장수 위에 마우스를 올리면 큰 초상화 카드
 - **입간판·구역 배경**: 자리에 배정한 장수는 지도에 초상화 입간판으로 선다(그림이 없으면 ? → 초상화 의뢰). 구역마다 배경 그림 자리(`art/z_*.png`)
 - **화풍 기준 그림**: 마음에 드는 그림 하나를 기준으로 정하면 다음 의뢰부터 그 그림을 함께 붙여 같은 화풍으로. 프롬프트는 한나라 말기 복식·동아시아 얼굴을 적고 서양 요소를 뺀다(서양 사람처럼 나오는 것 방지)
+- **소환**: 모집 결과에서 초상화가 없는 새 장수를 [소환] → 초상화를 처음 올리면 화면 가득 모습을 드러낸다
+- **밤**: 20~7시에는 `art/camp_night.png`(있으면), 없으면 낮 그림을 어둡게. 병량고에 소진·다시 찬 부대
 - **S급 연출**: 뽑을 때 전면 등장, 명령할 때 컷인(A급은 보라빛), 지도 위 금빛 기운
 - `python scripts\camp_state.py` 로 전장 JSON 만 볼 수 있다(시험용)
 

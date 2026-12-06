@@ -85,19 +85,19 @@ def test_prep_clova_flow_and_apply(env):
     audio.write_bytes(b"x")
     (env["kakao"] / "통화 녹음 누구_1.m4a").write_bytes(b"x")
     st = collect.load_state(env["data"] / "state.json")
-    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None)
+    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=lambda log=None: (_ for _ in ()).throw(RuntimeError("크롬 없음")))
     rec = [i for i in st["items"] if i["kind"] == "녹음"]
-    assert len(rec) == 1 and rec[0]["status"] == "클로바 대기"   # 통화 녹음은 뺌
+    assert len(rec) == 1 and rec[0]["status"] == "클로바 대기"   # 통화 녹음은 뺌, 클로바를 못 열면 기다림
 
     (env["down"] / "음성 261204_141043.txt").write_text(CLOVA, encoding="utf-8")
     (env["down"] / "메모.txt").write_text("그냥 글", encoding="utf-8")
-    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None)
+    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=lambda log=None: (_ for _ in ()).throw(RuntimeError("크롬 없음")))
     rec = [i for i in st["items"] if i["kind"] == "녹음"]
     assert len(rec) == 1, "받아쓴 글이 기다리던 녹음 줄에 붙어야 함"
     assert rec[0]["status"] == "대기" and rec[0]["title"] == "질문을 설계하면 수업이 깊어진다"
     assert rec[0]["domain"] == "수업"
 
-    collect.prep(st, ask=lambda f, p: pytest.fail("다시 요약하면 안 됨"), log=lambda m: None)
+    collect.prep(st, ask=lambda f, p: pytest.fail("다시 요약하면 안 됨"), log=lambda m: None, clova=lambda log=None: pytest.fail("열 일 없음"))
 
     done = collect.apply_items(st, [rec[0]["no"]], env["vault"], today="2026-12-06")
     note = (env["vault"] / "00_Inbox" / done[0]).read_text(encoding="utf-8")
@@ -157,3 +157,85 @@ def test_bookmarklet_parses_in_node():
     js = (Path(collect.__file__).parent / "keep_bookmarklet.js").read_text(encoding="utf-8")
     r = subprocess.run(["node", "--check", "-"], input=js, capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stderr
+
+
+class FakeClova:
+    """클로바 노트 대역: 올린 녹음은 두 번째 조회 때 받아쓰기가 끝난다."""
+    def __init__(self, notes=(), fail=False):
+        self.notes, self.uploads, self.calls, self.closed, self.fail = list(notes), [], {}, False, fail
+
+    def __call__(self, log=None):
+        return self
+
+    def recent_notes(self):
+        return self.notes
+
+    def status(self, n):
+        return (n.get("recognitionStatus") or {}).get("status", "")
+
+    def upload(self, path):
+        self.uploads.append(Path(path).name)
+        return "N-new"
+
+    def transcript(self, note_id):
+        self.calls[note_id] = self.calls.get(note_id, 0) + 1
+        if self.fail:
+            return "FAIL", ""
+        if self.calls[note_id] < 2 and note_id == "N-new":
+            return "PROCESSING", ""
+        return "DONE", "# 음성\n[00:11] 참석자 1: 질문을 바꾸면 수업이 바뀝니다.\n"
+
+    def close(self):
+        self.closed = True
+
+
+def test_block_lines():
+    import clova
+    lines = clova.block_lines([{"start": 11090, "sttLabel": "1", "text": " 안녕 "}, {"start": 3_725_000, "text": "끝"},
+                               {"start": 0, "text": ""}])
+    assert lines == ["[00:11] 참석자 1: 안녕", "[1:02:05] 끝"]
+
+
+def test_clova_upload_then_fetch(env, monkeypatch):
+    monkeypatch.setattr(collect.time, "sleep", lambda s: None)
+    (env["kakao"] / "음성 261204_141043.m4a").write_bytes(b"x")
+    fake = FakeClova()
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=fake)
+    it = st["items"][0]
+    assert fake.uploads == ["음성 261204_141043.m4a"] and fake.closed
+    assert it["status"] == "대기" and it["note_id"] == "N-new" and it["title"] == "질문을 설계하면 수업이 깊어진다"
+    assert "참석자 1" in Path(it["transcript"]).read_text(encoding="utf-8")
+
+
+def test_clova_reuses_same_name_note_and_lists_app_notes(env):
+    (env["kakao"] / "음성 261204_141043.m4a").write_bytes(b"x")
+    done = {"recognitionStatus": {"status": "DONE"}, "audioDuration": 5_000_000, "createdDate": "2099-01-01T00:00"}
+    fake = FakeClova(notes=[{"noteId": "N-old", "noteName": "음성 261204_141043", **done},
+                            {"noteId": "N-app", "noteName": "새로운 노트", **done},
+                            {"noteId": "N-short", "noteName": "새로운 노트", **done, "audioDuration": 3000}])
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=fake, app_notes=True)
+    assert fake.uploads == [], "같은 이름 노트가 있으면 다시 올리지 않음"
+    rec, app = st["items"]
+    assert rec["note_id"] == "N-old" and rec["status"] == "대기"
+    assert app["note_id"] == "N-app" and app["status"] == "앱 노트"   # 가져오기 전까지는 받아쓴 글을 읽지 않음
+    assert "N-app" not in fake.calls and len(st["items"]) == 2
+
+
+def test_clova_login_problem_keeps_waiting(env):
+    (env["kakao"] / "음성.m4a").write_bytes(b"x")
+    st = collect.load_state(env["data"] / "state.json")
+
+    def boom(log=None):
+        raise RuntimeError("로그인 필요")
+    collect.prep(st, log=lambda m: None, clova=boom)
+    assert st["items"][0]["status"] == "클로바 대기" and "로그인" in st["items"][0]["error"]
+
+
+def test_clova_fail_marks_item(env, monkeypatch):
+    monkeypatch.setattr(collect.time, "sleep", lambda s: None)
+    (env["kakao"] / "음성.m4a").write_bytes(b"x")
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, log=lambda m: None, clova=FakeClova(fail=True))
+    assert st["items"][0]["status"] == "클로바 실패"

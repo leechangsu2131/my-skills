@@ -5,6 +5,8 @@
     python collect.py apply 1 3         # 고른 번호를 볼트 00_Inbox 로
     python collect.py drop 2            # 넣지 않음(버림)으로 표시
     python collect.py whisper [번호]    # 클로바 노트 대신 이 PC 에서 받아쓰기(faster-whisper)
+    python collect.py take 4            # 휴대폰 앱에서 만든 클로바 노트를 가져와 요약
+    python collect.py clova-login       # 클로바 노트 전용 크롬 열기(처음 한 번 네이버 로그인)
     python collect.py bookmarklet       # Keep 내보내기 북마클릿 주소를 클립보드로
     python collect.py schedule [--time 21:00]   # 매일 prep 예약(Windows 작업 스케줄러)
 
@@ -25,6 +27,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -335,7 +338,78 @@ def whisper_text(audio: Path) -> Path:
 
 # ──────────────────────────── 명령 ────────────────────────────
 
-def prep(st: dict, ask=None, log=print) -> None:
+def open_clova(log=print):
+    import clova as clova_mod  # 크롬·websockets 는 필요할 때만
+    return clova_mod.Clova(data_dir() / "chrome_clova", log).open()
+
+
+def clova_step(st: dict, log=print, factory=None, app_notes: bool = False, wait_minutes: float = 30) -> None:
+    """클로바 노트: 새 녹음 올리기 → 받아쓰기 끝난 것 가져오기. app_notes 면 휴대폰 앱에서 만든 새 노트도 표에 올린다."""
+    todo = [it for it in st["items"] if it["kind"] == "녹음" and it["status"] in ("클로바 대기", "클로바 변환 중")]
+    if not todo and not app_notes:
+        return
+    try:
+        c = (factory or open_clova)(log)
+    except Exception as exc:  # noqa: BLE001 — 로그인 필요·크롬 없음: 다음에 다시
+        for it in todo:
+            it["error"] = str(exc)[:200]
+        log(f"클로바 노트를 못 열었어요: {str(exc)[:150]}")
+        return
+    try:
+        notes = c.recent_notes()
+        by_name = {norm_stem(n.get("noteName", "")): n for n in notes}
+        uploaded = False
+        for it in todo:
+            if it["status"] != "클로바 대기":
+                continue
+            same = by_name.get(norm_stem(it["source"]))
+            if same:  # 휴대폰에서 올렸거나 이미 올라간 녹음 — 다시 올리지 않음
+                it["note_id"] = same["noteId"]
+            elif it.get("path") and Path(it["path"]).is_file():
+                try:
+                    it["note_id"] = c.upload(Path(it["path"]))
+                    uploaded = True
+                    log(f"  클로바 노트에 올림: {it['source']}")
+                except Exception as exc:  # noqa: BLE001
+                    it["error"] = f"올리기 실패: {str(exc)[:200]}"
+                    log(f"  올리기 실패({it['source']}): {str(exc)[:120]}")
+                    continue
+            else:
+                continue
+            it["status"] = "클로바 변환 중"
+            it.pop("error", None)
+        if app_notes:
+            known = {it.get("note_id") for it in st["items"]}
+            since = st["baseline"][:10]
+            for n in notes:
+                if (n.get("noteId") not in known and (n.get("createdDate") or "")[:10] >= since
+                        and (n.get("audioDuration") or 0) > 60_000 and c.status(n) == "DONE"):
+                    add_item(st, kind="녹음", source=n.get("noteName", ""), title=n.get("noteName", ""), status="앱 노트",
+                             note_id=n["noteId"])
+                    log(f"  휴대폰 앱 노트: {n.get('noteName', '')}")
+        end = time.time() + (wait_minutes * 60 if uploaded else 0)
+        while True:
+            for it in st["items"]:
+                if it["status"] != "클로바 변환 중":
+                    continue
+                state, text = c.transcript(it["note_id"])
+                if state == "DONE":
+                    out = data_dir() / "transcripts" / f"{safe_name(Path(it['source']).stem)}.txt"
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    out.write_text(text, encoding="utf-8")
+                    it.update(transcript=str(out), status="요약 대기", engine="clova")
+                    log(f"  받아쓴 글 가져옴: {it['source']}")
+                elif state == "FAIL":
+                    it.update(status="클로바 실패", error="클로바 노트 받아쓰기 실패 — python collect.py whisper 로")
+            save_state(st)
+            if time.time() >= end or not any(it["status"] == "클로바 변환 중" for it in st["items"]):
+                break
+            time.sleep(30)
+    finally:
+        c.close()
+
+
+def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> None:
     engine = os.environ.get("PERSONAL_KNOWLEDGE_INBOX__AUDIO", "clova").strip().lower()
     for a in new_audio(kakao_dir(), st):
         it = add_item(st, kind="녹음", source=a.name, path=str(a), title=a.stem, status="클로바 대기")
@@ -343,9 +417,11 @@ def prep(st: dict, ask=None, log=print) -> None:
         log(f"새 녹음: {a.name}")
         if engine == "whisper":
             run_whisper(st, it, ask, log)
+    if engine == "clova":
+        clova_step(st, log, factory=clova, app_notes=app_notes)
 
-    clova, keeps = new_drops(drop_dirs(), st)
-    for t in clova:
+    texts, keeps = new_drops(drop_dirs(), st)
+    for t in texts:
         src = copy_source(t)
         it = match_audio(t, st) or add_item(st, kind="녹음", source=t.name, title=t.stem)
         it.update(transcript=str(src), status="요약 대기")
@@ -417,7 +493,10 @@ def plan_table(st: dict) -> str:
         title = "(민감 — 제목 숨김)" if it.get("sensitive") else it.get("title", "")
         note = it.get("verdict", "") + (f" — {it['reason']}" if it.get("reason") else "")
         if it["kind"] == "녹음":
-            note = {"클로바 대기": "클로바 노트에 올리고 받아쓴 글(txt)을 내려받기 · 또는 whisper",
+            note = {"클로바 대기": it.get("error", "")[:60] or "다음 준비 때 클로바 노트에 올림",
+                    "클로바 변환 중": "클로바 노트에서 받아쓰는 중",
+                    "클로바 실패": it.get("error", "")[:60],
+                    "앱 노트": "휴대폰 앱 노트 — take 번호 로 가져오기(수업 녹음은 가져오지 않음)",
                     "요약 실패": it.get("error", "")[:60],
                     "대기": f"{it.get('note_kind', '')} 요약 초안"}.get(it["status"], "")
         rows.append(f"| {it['no']} | {it['kind']} | {it['status']} | {title[:50]} | {it.get('domain', '')} | {note} |")
@@ -499,6 +578,8 @@ def main(argv=None) -> int:
     for name in ("apply", "drop"):
         sub.add_parser(name).add_argument("numbers", nargs="+", type=int)
     sub.add_parser("whisper").add_argument("numbers", nargs="*", type=int)
+    sub.add_parser("take").add_argument("numbers", nargs="+", type=int)
+    sub.add_parser("clova-login")
     sub.add_parser("bookmarklet")
     sub.add_parser("schedule").add_argument("--time", default="21:00")
     args = ap.parse_args(argv)
@@ -510,6 +591,14 @@ def main(argv=None) -> int:
         return 0
     if args.cmd == "schedule":
         return schedule(args.time)
+    if args.cmd == "clova-login":
+        import clova as clova_mod
+        try:
+            c = clova_mod.Clova(data_dir() / "chrome_clova").open()
+            print(f"로그인돼 있어요. 최근 노트 {len(c.recent_notes())}개가 보여요.")
+        except clova_mod.NeedLogin:
+            print("열린 크롬 창에서 네이버에 로그인해 주세요('로그인 상태 유지' 체크). 끝나면 창은 닫아도 돼요.")
+        return 0
 
     st = load_state()
     if args.cmd == "prep":
@@ -520,7 +609,7 @@ def main(argv=None) -> int:
                     f.write(f"{datetime.now():%Y-%m-%d %H:%M} {msg}\n")
             else:
                 print(msg)
-        prep(st, log=log)
+        prep(st, log=log, app_notes=not args.quiet)  # 휴대폰 앱 노트 찾기는 사람이 돌릴 때만(밤에 크롬을 괜히 띄우지 않게)
         save_state(st)
         if not args.quiet:
             print("\n" + plan_table(st))
@@ -538,10 +627,18 @@ def main(argv=None) -> int:
         print("버림으로 표시:", args.numbers)
     elif args.cmd == "whisper":
         for it in st["items"]:
-            if it["kind"] == "녹음" and it["status"] == "클로바 대기" and (not args.numbers or it["no"] in args.numbers):
+            if (it["kind"] == "녹음" and it["status"] in ("클로바 대기", "클로바 실패") and it.get("path")
+                    and (not args.numbers or it["no"] in args.numbers)):
                 run_whisper(st, it)
                 save_state(st)
         prep(st)  # 받아쓴 글을 바로 요약
+        save_state(st)
+        print("\n" + plan_table(st))
+    elif args.cmd == "take":
+        for it in st["items"]:
+            if it["no"] in args.numbers and it["status"] == "앱 노트":
+                it["status"] = "클로바 변환 중"
+        prep(st)
         save_state(st)
         print("\n" + plan_table(st))
     return 0

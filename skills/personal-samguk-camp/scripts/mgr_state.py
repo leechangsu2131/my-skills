@@ -296,6 +296,23 @@ def build() -> dict:
                 seen[ti] = {"title": ti, "first": str(c.get("first", "")).replace("T", " "), "last": str(c.get("seen", "")).replace("T", " "), "url": url}
         row["work"] = sorted(seen.values(), key=lambda x: x["last"], reverse=True)[:8]
         windows[key_to_sid[k]] = row
+    # 현황판이 켜져 있으면 창 상태는 현황판 것(몇 초 단위)으로 덮는다 — 상태 기록은 1분마다라 출진·귀환 연출이 늦다
+    if isinstance(st, dict):
+        nows = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for g in st.get("groups", []):
+            for c in g.get("cards", []):
+                sid = key_to_sid.get(c.get("key")) or smap.get(c.get("key"))
+                row = windows.get(sid) if sid else None
+                if not row:
+                    continue
+                if c.get("kind") and c.get("kind") != row.get("kind"):
+                    row["since"] = nows   # 기록보다 새 상태 — 시작 시각은 지금으로(기록이 따라오면 기록 값)
+                for f in ("kind", "status", "kind_note", "chat_title", "blocked", "pause"):
+                    if c.get(f) not in (None, ""):
+                        row[f] = c[f]
+                    elif f in ("blocked", "pause"):
+                        row.pop(f, None)
+                row["open"] = bool(c.get("open"))
     # 내가 할 일: 매니저 현황판이 켜져 있으면 그것, 아니면 기록으로 같은 규칙(❓ 답 필요 · 🚧 일지 막힘)
     todo = []
     live = st.get("todo") if isinstance(st, dict) and isinstance(st.get("todo"), list) else None

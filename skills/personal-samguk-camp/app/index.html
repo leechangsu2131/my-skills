@@ -1172,6 +1172,7 @@ function frame(t) {
   }
   drawGround(t); drawZones(); drawPlaces(t);
   [...SEATS].sort((a, b) => a.y - b.y).forEach(s => drawSeat(s, t));
+  drawBattlefront(t); drawMarches(t);
   drawPlayer(t);
   drawFloats(dt);
   drawNight(t);
@@ -1640,6 +1641,10 @@ function applyMgr() {
     // 답하던 창이 끝남·내 답 필요로 바뀜 → 보고 도착 알림만. 답 한 번마다 재화를 주면 사용량을 낭비하게 되므로 보상은 없다
     // (보상은 일이 실제로 풀릴 때: 상소 처리·미션 해결·성 함락)
     if (MGR.fresh && state.mgrSeen[sid] === 'run' && (w.kind === 'done' || w.kind === 'ask')) news.push(reportSeat(s, w));
+    // 출진 연출: 내가 보내 답하기 시작 = 출진(남문 밖으로 행군), 답이 끝남·내 답 기다림 = 귀환(보고 들고 돌아옴)
+    const prevK = state.mgrSeen[sid];
+    if (MGR.fresh && prevK && prevK !== 'run' && w.kind === 'run') startMarch(s, 'out');
+    else if (MGR.fresh && prevK === 'run' && w.kind !== 'run' && w.kind !== 'stopped') startMarch(s, 'back', w.kind);
     state.mgrSeen[sid] = w.kind;
   }
   if (MGR.fresh) {
@@ -1649,10 +1654,75 @@ function applyMgr() {
   save();
   if (news.length) toast(news.slice(0, 4).join('\n'), 4000);
 }
+// ───────── 출진 연출: 부대 행군(나감·돌아옴)과 남문 밖 전장 ─────────
+const GATE = { x: 600, y: 742 }, PLAZA = { x: 600, y: 470 };
+const marches = [];
+function startMarch(s, dir, kind) {
+  const ss = state.seats[s.id], g = ss.card && BY[ss.card];
+  const flag = g ? g.name_ja.slice(0, 1) : '兵', col = g ? ({ S: '#c9a227', A: '#8e44ad', B: '#2e86c1', C: '#27ae60', D: '#7f8c8d' }[g.등급] || '#b03a2e') : '#b03a2e';
+  const home = { x: s.x, y: s.y + 26 };
+  const pts = dir === 'out' ? [home, PLAZA, GATE] : [GATE, PLAZA, home];
+  marches.push({ pts, t0: performance.now(), dur: 6500, flag, col, dir, kind, seat: s });
+  if (dir === 'out') {
+    floats.push({ x: s.x, y: s.y - 56, t: '출진!', life: 2.2, col: '#b03a2e' });
+    if (g && view === 'camp' && !dlg && !$('panel').classList.contains('on')) cutIn(g, voice(g).go);
+  }
+}
+function pathAt(pts, p) {  // 꺾은선 위의 위치(구간 길이 비례)
+  const seg = []; let L = 0;
+  for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y); seg.push(d); L += d; }
+  let r = Math.max(0, Math.min(1, p)) * L;
+  for (let i = 0; i < seg.length; i++) { if (r <= seg[i] || i === seg.length - 1) { const k = seg[i] ? Math.min(1, r / seg[i]) : 1; return { x: pts[i].x + (pts[i + 1].x - pts[i].x) * k, y: pts[i].y + (pts[i + 1].y - pts[i].y) * k, dx: pts[i + 1].x - pts[i].x }; } r -= seg[i]; }
+  return pts[pts.length - 1];
+}
+function drawSoldier(x, y, t, col, i) {
+  const bob = Math.sin(t / 90 + i) * 1.5;
+  cx.fillStyle = 'rgba(0,0,0,.18)'; cx.beginPath(); cx.ellipse(x, y + 6, 5, 2, 0, 0, Math.PI * 2); cx.fill();
+  cx.fillStyle = col; cx.beginPath(); cx.arc(x, y + bob, 4, 0, Math.PI * 2); cx.fill();          // 몸
+  cx.fillStyle = '#e8c9a0'; cx.beginPath(); cx.arc(x, y - 6 + bob, 2.6, 0, Math.PI * 2); cx.fill(); // 얼굴
+  cx.strokeStyle = '#5a3d1e'; cx.lineWidth = 1.2; cx.beginPath(); cx.moveTo(x + 4, y + 4 + bob); cx.lineTo(x + 6, y - 14 + bob); cx.stroke(); // 창
+}
+function drawMarches(t) {
+  const now = performance.now();
+  for (let i = marches.length - 1; i >= 0; i--) {
+    const m = marches[i], p = (now - m.t0) / m.dur;
+    if (p >= 1) {
+      marches.splice(i, 1);
+      if (m.dir === 'back') floats.push({ x: m.seat.x, y: m.seat.y - 56, t: m.kind === 'ask' ? '주공! 답을 청하옵니다' : '보고 도착', life: 2.6, col: m.kind === 'ask' ? '#c0392b' : '#1f6f8b' });
+      continue;
+    }
+    for (let k = 4; k >= 0; k--) {  // 깃발 든 선두 + 병사 넷이 줄지어
+      const q = pathAt(m.pts, p - k * 0.025);
+      if (k === 0) {
+        drawSoldier(q.x, q.y, t, m.col, k);
+        cx.strokeStyle = '#3b2a14'; cx.lineWidth = 1.5; cx.beginPath(); cx.moveTo(q.x - 5, q.y + 4); cx.lineTo(q.x - 5, q.y - 26); cx.stroke();
+        cx.fillStyle = m.col; cx.fillRect(q.x - 4, q.y - 26, 15, 12);
+        cx.fillStyle = '#fff'; cx.font = `bold 10px ${FONT}`; cx.textAlign = 'center'; cx.fillText(m.flag, q.x + 3.5, q.y - 16.5);
+      } else drawSoldier(q.x + (k % 2 ? 5 : -5), q.y, t, m.col, k);
+    }
+    // 흙먼지
+    const q = pathAt(m.pts, p - 0.12);
+    cx.fillStyle = `rgba(160,130,90,${0.25 + 0.15 * Math.sin(t / 120)})`; cx.beginPath(); cx.arc(q.x, q.y + 4, 9 + 3 * Math.sin(t / 150), 0, Math.PI * 2); cx.fill();
+  }
+}
+// 남문 밖 전장: 지금 답하는 중(교전)인 부대 수 — 칼끝 불꽃이 튄다
+function drawBattlefront(t) {
+  const n = SEATS.filter(s => state.seats[s.id].mgr && state.seats[s.id].st === '교전').length;
+  if (!n) return;
+  const x = GATE.x - 50, y = GATE.y - 14;  // 남문 왼쪽(병량고 단추를 가리지 않게)
+  for (let i = 0; i < 6; i++) {
+    const a = t / 140 + i * 1.05, r = 10 + 6 * Math.sin(t / 90 + i);
+    cx.fillStyle = `rgba(255,${150 + 60 * Math.sin(t / 70 + i) | 0},60,${0.5 + 0.4 * Math.sin(t / 60 + i * 2)})`;
+    cx.beginPath(); cx.arc(x - 70 + Math.cos(a) * r, y + Math.sin(a) * r * 0.5, 2.2, 0, Math.PI * 2); cx.fill();
+  }
+  cx.font = `bold 13px ${FONT}`; const label = `⚔ 출진 중 ${n}부대`, w = cx.measureText(label).width + 14;
+  cx.fillStyle = 'rgba(123,36,28,.88)'; rr(x - 70 - w / 2, y - 26, w, 20, 10); cx.fill();
+  cx.fillStyle = '#fff4d6'; cx.textAlign = 'center'; cx.fillText(label, x - 70, y - 11);
+}
 function reportSeat(s, w) {
   const ss = state.seats[s.id], g = ss.card && BY[ss.card];
   const line = `${g ? g.표시명 + '(' + w.name + ')' : w.name}: '${(w.chat_title || '맡은 일').slice(0, 24)}' ${w.kind === 'ask' ? '주공의 답을 청함' : '보고 올림'}`;
-  floats.push({ x: s.x, y: s.y - 40, t: w.kind === 'ask' ? '주공!' : '보고 도착', life: 2.2, col: w.kind === 'ask' ? '#c0392b' : '#1f6f8b' });
+  // 떠오르는 글('보고 도착'·'주공!')은 귀환 행군이 끝날 때(drawMarches)
   return line;
 }
 // 모집령은 '일 단위'로 풀린 것만: 🚧 막힘 풀림 · ❗ 맡김 (같은 일은 하루 한 번, 하루 상한 DAILY_TICKET_CAP)
@@ -2203,7 +2273,7 @@ function enterGame() {
   catch (e) { hideTitle(); say({ name: '오류', text: '장수 명부(generals.json)를 읽지 못했습니다.\n"실행.bat"으로 열었는지, 명부를 만들었는지(scripts\\build_roster.py) 확인해 주세요.' }); return; }
   auditTickets();
   hud(); tick(); loadCamp(false); loadProfiles().then(loadMgr);
-  setInterval(() => { if (!document.hidden) loadMgr(); }, 30000);  // 크롬 매니저는 1분마다 기록한다
+  setInterval(() => { if (!document.hidden) loadMgr(); }, 10000);  // 출진·귀환 연출이 늦지 않게(현황판이 켜져 있으면 몇 초 단위 소식)
   requestAnimationFrame(frame);
   showTitle();
 })();

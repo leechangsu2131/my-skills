@@ -280,7 +280,17 @@ def main():
     print("삼국지 군영:", url, flush=True)
     print("이 창을 닫으면 군영도 닫힙니다.", flush=True)
     if not no_browser:
-        webbrowser.open(url)
+        # 매니저 현황판이 뜨는 크롬 프로필('🚫 제외' 계정)의 새 탭으로. 못 찾으면 기본 브라우저
+        try:
+            win = mgr_state.build().get("windows", {})
+            ok, who = chrome_link.open_camp(url, {s for s, w in win.items() if w.get("open")})
+        except Exception as e:
+            ok, who = False, f"{type(e).__name__}: {e}"
+        if ok:
+            print(f"현황판과 같은 크롬 프로필({who})에서 열었습니다.", flush=True)
+        else:
+            print(f"현황판 프로필로 열지 못해 기본 브라우저로 엽니다: {who}", flush=True)
+            webbrowser.open(url)
     server.serve_forever()
 
 

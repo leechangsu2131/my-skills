@@ -98,6 +98,28 @@ def open_url(sid: str, url: str) -> tuple[bool, str]:
     return True, p["name"]
 
 
+def dashboard_sid(open_sids: set[str] | None = None) -> str | None:
+    """매니저 현황판이 뜨는 프로필과 같은 규칙: 작업 상태 '🚫 제외'(claude_excluded) 계정 — 창이 열린 것 먼저, 그다음 매니저 그룹 순서.
+    Claude 일 창에 띄우면 매니저의 탭 앞에 두기·20초 읽기와 엉키므로 Claude 를 안 쓰는 계정을 쓴다(util-chrome-profiles dashboard_profile)."""
+    cfg, pr = manager_config(), profiles()
+    excluded = [s for s in cfg.get("claude_excluded", []) if s in pr]
+    order = [s for g in cfg.get("groups", []) if isinstance(g, dict) for s in g.get("profiles", [])]
+    excluded.sort(key=lambda s: order.index(s) if s in order else len(order))
+    return next((s for s in excluded if open_sids and s in open_sids), excluded[0] if excluded else None)
+
+
+def open_camp(url: str, open_sids: set[str] | None = None) -> tuple[bool, str]:
+    """군영 화면을 현황판과 같은 프로필의 새 탭으로. 이 PC 의 군영 주소만 연다."""
+    if not re.fullmatch(r"http://127\.0\.0\.1:\d{4,5}/app/index\.html", url):
+        return False, "군영 주소가 아닙니다"
+    sid = dashboard_sid(open_sids)
+    p = sid and profiles().get(sid)
+    if not p:
+        return False, "현황판 프로필('🚫 제외' 계정)을 찾지 못했습니다"
+    subprocess.Popen([p["exe"], f"--profile-directory={p['folder']}", url])
+    return True, p["name"]
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     d = info()

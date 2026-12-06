@@ -1,0 +1,551 @@
+"""지식 모으기: 녹음(클로바 노트 받아쓰기)·Google Keep 새 메모를 모아 요약 초안을 만들고, 승인한 것만 볼트 00_Inbox 로.
+
+    python collect.py prep              # 모으기 + 받아쓴 글 요약 + Keep 판정 (볼트는 안 건드림, 예약 실행용)
+    python collect.py plan              # 승인 표 (아무것도 안 바꿈)
+    python collect.py apply 1 3         # 고른 번호를 볼트 00_Inbox 로
+    python collect.py drop 2            # 넣지 않음(버림)으로 표시
+    python collect.py whisper [번호]    # 클로바 노트 대신 이 PC 에서 받아쓰기(faster-whisper)
+    python collect.py bookmarklet       # Keep 내보내기 북마클릿 주소를 클립보드로
+    python collect.py schedule [--time 21:00]   # 매일 prep 예약(Windows 작업 스케줄러)
+
+찾는 곳
+- 녹음: 카톡 받은 파일 폴더(.env PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR, 기본 <내 문서>/카카오톡 받은 파일).
+  '통화 녹음…' 은 빼고, 처음 실행한 날 7일 전보다 오래된 파일도 뺀다.
+- 클로바 노트 받아쓰기(.txt/.docx)·Keep 북마클릿 파일(keep-*.json): 다운로드 폴더와 .env PERSONAL_KNOWLEDGE_INBOX__DROP 폴더.
+  원본은 옮기지 않고 데이터 폴더 sources/ 에 복사만 한다.
+결과물(받아쓴 글, 초안, 상태)은 모두 data_dir()(<내 문서>/my-skills-data/personal-knowledge-inbox/)에만 둔다.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from datetime import datetime, timedelta
+from pathlib import Path
+
+SKILL_DIR = Path(__file__).resolve().parent
+SKILLS = SKILL_DIR.parent
+sys.path.insert(0, str(next(p / "_shared" for p in SKILL_DIR.parents if (p / "_shared" / "skill_env.py").is_file())))
+from skill_env import data_dir, documents_dir, load_env  # noqa: E402
+
+AUDIO_EXT = {".m4a", ".mp3", ".wav", ".aac", ".amr", ".ogg", ".flac"}
+TEXT_EXT = {".txt", ".docx"}
+SKIP_AUDIO_PREFIX = ("통화 녹음", "통화녹음", "Call recording")
+SPEAKER_LINE = re.compile(r"^\S.{0,24}?\s\d{1,2}:\d{2}(?::\d{2})?\s*$")   # 클로바 노트: '참석자 1 00:15'
+
+NOTE_PROMPT = """너는 교사의 옵시디언 볼트에 넣을 노트 초안을 만든다. 파일 @{file} 은 연수·강의·회의 녹음을 받아쓴 글이다(받아쓰기 오류가 있을 수 있다).
+아래 형식의 md 한 장으로만 답하라. 코드 상자로 감싸지 마라. 글에 없는 내용은 지어내지 마라.
+
+---
+kind: 연수 | 강의 | 회의 | 하루기록 | 기타   (선생님 혼자 하루 일을 말한 녹음이면 하루기록)
+domain: 수업 | 학급 | 투자 | 자기 | 관계 | DIY | 생산성 | 사회 | 사고   (판별 순서: 수업 활동·교과 → 학급 운영·상담 → 돈 → 손으로 만드는 실물 → AI·PKM·자동화 → 의사소통·갈등 → 역사·정치·사회 → 생각·판단 → 나머지는 자기. 하나만)
+engine: concept
+topic: [구체적 대상 1~3개]
+type: 리소스
+민감: false   (학생·학부모 이름이나 가족·건강 같은 사적인 내용이 나오면 true)
+---
+# 제목 — "주어 + 핵심 주장" 형태, 내용을 짐작할 수 있게
+
+## 한 줄 요약
+
+## 핵심 내용
+(5~10개 글머리표. 강의의 주장·근거·예시를 구체적으로)
+
+## 바로 써먹을 것
+(수업·업무·생활에 옮길 점. 회의면 정해진 일·맡은 사람·기한)
+
+## 기억할 말
+(인상적인 말 2~5개를 > 인용으로, 받아쓴 글 그대로)
+
+## 내 생각
+-
+"""
+
+KEEP_PROMPT = """파일 @{file} 은 교사의 Google Keep 새 메모들이다(## 번호. 제목 으로 나뉨).
+옵시디언 볼트에는 '통찰'만 올린다. 승격 조건: ① 왜 중요한지 한 문장으로 말할 수 있다 ② 다른 생각·노트와 이어질 만하다.
+할 일·장보기·전화번호·링크만 있는 메모는 버림, 애매하면 보류.
+메모마다 한 줄씩, 아래 표 형식으로만 답하라(머리줄 포함, 다른 말 없이).
+
+| 번호 | 판정 | 제안 제목 | domain | 이유 |
+|---|---|---|---|---|
+| 1 | 승격 또는 보류 또는 버림 | "주어 + 핵심 주장" 제목 | 수업·학급·투자·자기·관계·DIY·생산성·사회·사고 중 하나 | 한 줄 |
+"""
+
+
+# ──────────────────────────── 상태 ────────────────────────────
+
+def state_path() -> Path:
+    return data_dir() / "state.json"
+
+
+def load_state(path: Path | None = None) -> dict:
+    path = path or state_path()
+    st = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    st.setdefault("baseline", (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds"))
+    st.setdefault("files", {})        # 파일 열쇠 → 처리 결과
+    st.setdefault("keep_hashes", {})  # 메모 내용 열쇠 → 처음 본 날
+    st.setdefault("items", [])        # 승인 표 줄
+    return st
+
+
+def save_state(st: dict, path: Path | None = None) -> None:
+    path = path or state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+
+
+def file_key(p: Path) -> str:
+    s = p.stat()
+    return f"{p.name}|{s.st_size}|{int(s.st_mtime)}"
+
+
+def next_no(st: dict) -> int:
+    return max((it["no"] for it in st["items"]), default=0) + 1
+
+
+def add_item(st: dict, **kw) -> dict:
+    it = {"no": next_no(st), "status": "대기", "added": datetime.now().isoformat(timespec="seconds"), **kw}
+    st["items"].append(it)
+    return it
+
+
+# ──────────────────────────── 찾기 ────────────────────────────
+
+def env_dir(name: str) -> Path | None:
+    raw = os.environ.get(name, "").strip()
+    return Path(raw).expanduser() if raw else None
+
+
+def kakao_dir() -> Path:
+    return env_dir("PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR") or documents_dir() / "카카오톡 받은 파일"
+
+
+def drop_dirs() -> list[Path]:
+    dirs = [env_dir("PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS") or Path.home() / "Downloads"]
+    if env_dir("PERSONAL_KNOWLEDGE_INBOX__DROP"):
+        dirs.append(env_dir("PERSONAL_KNOWLEDGE_INBOX__DROP"))
+    return [d for d in dirs if d.is_dir()]
+
+
+def new_audio(folder: Path, st: dict) -> list[Path]:
+    if not folder.is_dir():
+        return []
+    since = datetime.fromisoformat(st["baseline"]).timestamp()
+    out = []
+    for p in sorted(folder.iterdir()):
+        if (p.suffix.lower() in AUDIO_EXT and not p.name.startswith(SKIP_AUDIO_PREFIX)
+                and p.stat().st_mtime >= since and file_key(p) not in st["files"]):
+            out.append(p)
+    return out
+
+
+def read_text_file(p: Path) -> str:
+    if p.suffix.lower() == ".docx":
+        with zipfile.ZipFile(p) as zf:
+            xml = zf.read("word/document.xml").decode("utf-8", "replace")
+        paras = re.findall(r"<w:p[ >].*?</w:p>", xml, re.S)
+        lines = ["".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", x)) for x in paras]
+        text = "\n".join(lines)
+        for a, b in (("&lt;", "<"), ("&gt;", ">"), ("&quot;", '"'), ("&apos;", "'"), ("&amp;", "&")):
+            text = text.replace(a, b)
+        return text
+    raw = p.read_bytes()
+    for enc in ("utf-8-sig", "cp949"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", "replace")
+
+
+def looks_like_clova(text: str) -> bool:
+    """클로바 노트 받아쓰기: '참석자 1 00:15' 처럼 말한 사람+시각만 있는 줄이 여러 번 나온다."""
+    return sum(1 for line in text.splitlines()[:400] if SPEAKER_LINE.match(line.strip())) >= 3
+
+
+def new_drops(dirs: list[Path], st: dict) -> tuple[list[Path], list[Path]]:
+    """(클로바 받아쓰기, Keep 파일) — 아직 안 본 것만."""
+    clova, keep = [], []
+    since = datetime.fromisoformat(st["baseline"]).timestamp()
+    for d in dirs:
+        for p in sorted(d.iterdir()):
+            if not p.is_file() or p.stat().st_mtime < since or file_key(p) in st["files"]:
+                continue
+            low = p.name.lower()
+            if low.startswith("keep-") and low.endswith(".json"):
+                keep.append(p)
+            elif low.startswith("takeout") and low.endswith(".zip"):
+                keep.append(p)
+            elif p.suffix.lower() in TEXT_EXT and p.stat().st_size < 5_000_000:
+                try:
+                    if looks_like_clova(read_text_file(p)):
+                        clova.append(p)
+                except (OSError, zipfile.BadZipFile, KeyError):
+                    pass
+    return clova, keep
+
+
+def norm_stem(name: str) -> str:
+    return re.sub(r"[\s_\-()\[\].]+", "", Path(name).stem).lower()
+
+
+def match_audio(transcript: Path, st: dict) -> dict | None:
+    """받아쓴 글 이름이 기다리는 녹음 이름을 담고 있으면 그 녹음 줄."""
+    t = norm_stem(transcript.name)
+    for it in st["items"]:
+        if it["kind"] == "녹음" and it["status"] == "클로바 대기" and norm_stem(it["source"]) and norm_stem(it["source"]) in t:
+            return it
+    return None
+
+
+def copy_source(p: Path) -> Path:
+    dest = data_dir() / "sources" / p.name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists() and dest.stat().st_size != p.stat().st_size:
+        dest = dest.with_name(f"{dest.stem}-{datetime.now():%H%M%S}{dest.suffix}")
+    shutil.copy2(p, dest)
+    return dest
+
+
+# ──────────────────────────── Keep ────────────────────────────
+
+def keep_hash(title: str, body: str) -> str:
+    """같은 메모를 테이크아웃·북마클릿 어느 쪽으로 받아도 같은 열쇠가 나오게 — 체크 표시·링크 줄·공백을 뺀 앞 120자."""
+    lines = [re.sub(r"^\s*-\s*\[[ xX]\]\s*", "", l) for l in body.splitlines()
+             if not re.match(r"^\s*-\s*(링크|첨부):", l)]
+    text = re.sub(r"\s+", "", (title or "") + "".join(lines)).lower()[:120]
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+
+
+def keep_notes_from_web(data: dict) -> list[dict]:
+    out = []
+    for n in data.get("notes") or []:
+        body = (n.get("text") or "").strip()
+        items = [f"- [{'x' if i.get('checked') else ' '}] {i.get('text', '').strip()}" for i in n.get("items") or []]
+        body = "\n".join([body] + items if body else items).strip()
+        out.append({"title": (n.get("title") or "").strip(), "body": body, "labels": n.get("labels") or []})
+    return out
+
+
+def keep_notes_from_takeout(zpath: Path) -> list[dict]:
+    sys.path.insert(0, str(SKILLS / "personal-obsidansystem-main"))
+    from keep_import import iter_keep_json, note_body
+    out = []
+    for _name, n in iter_keep_json(zpath):
+        if not isinstance(n, dict) or n.get("isTrashed") or n.get("isArchived"):
+            continue
+        out.append({"title": (n.get("title") or "").strip(), "body": note_body(n),
+                    "labels": [l.get("name", "") for l in n.get("labels") or [] if l.get("name")]})
+    return out
+
+
+def backfill_keep_hashes(st: dict) -> int:
+    """예전에 keep_import.py 로 가져온 메모(keep/*/notes/*.md)를 '이미 본 것'으로 — 처음 한 번만."""
+    if st.get("keep_backfilled"):
+        return 0
+    base = data_dir().parent / "personal-obsidansystem-main" / "keep"
+    n = 0
+    for md in base.glob("*/notes/*.md"):
+        text = md.read_text(encoding="utf-8")
+        body = re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.S).strip()
+        title = ""
+        m = re.match(r"# (.+)\n", body)
+        if m:
+            title, body = m.group(1).strip(), body[m.end():].strip()
+        st["keep_hashes"].setdefault(keep_hash(title, body), md.parent.parent.name[:8])
+        n += 1
+    st["keep_backfilled"] = True
+    return n
+
+
+def parse_keep_table(answer: str) -> dict[int, dict]:
+    rows = {}
+    for line in answer.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) >= 5 and cells[0].isdigit():
+            verdict = next((v for v in ("승격", "보류", "버림") if v in cells[1]), "보류")
+            rows[int(cells[0])] = {"verdict": verdict, "title": cells[2].strip('"'), "domain": cells[3], "reason": cells[4]}
+    return rows
+
+
+# ──────────────────────────── 초안 ────────────────────────────
+
+def split_frontmatter(md: str) -> tuple[dict, str]:
+    m = re.match(r"\s*---\s*\n(.*?)\n---\s*\n?", md, re.S)
+    if not m:
+        return {}, md
+    fm = {}
+    for line in m.group(1).splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            fm[k.strip()] = re.sub(r"\s+\(.*\)\s*$", "", v.strip())
+    return fm, md[m.end():]
+
+
+def clean_answer(answer: str) -> str:
+    text = re.sub(r"^```(?:markdown|md)?\s*\n|\n```\s*$", "", answer.strip())
+    i = text.find("---")
+    return text[i:].strip() + "\n" if i != -1 else text.strip() + "\n"
+
+
+def draft_title(md: str) -> str:
+    _fm, body = split_frontmatter(md)
+    m = re.search(r"^#\s+(.+)$", body, re.M)
+    return m.group(1).strip() if m else "제목 없음"
+
+
+def gemini(file: Path, prompt: str, ask=None) -> str:
+    if ask is not None:
+        return ask(file, prompt)
+    sys.path.insert(0, str(SKILLS / "util-notebooklm"))
+    from nlm import gemini_ask  # Gemini CLI (무료 키, 붐비면 다른 flash 모델로)
+    return gemini_ask(file, prompt, work=data_dir() / "gemini_work", model_timeout=300)[0]
+
+
+def summarize(transcript: Path, it: dict, ask=None) -> None:
+    md = clean_answer(gemini(transcript, NOTE_PROMPT, ask))
+    fm, _ = split_frontmatter(md)
+    if not fm or "# " not in md:
+        raise RuntimeError("요약 형식이 아님")
+    draft = data_dir() / "drafts" / f"{it['no']:04d}.md"
+    draft.parent.mkdir(parents=True, exist_ok=True)
+    draft.write_text(md, encoding="utf-8")
+    it.update(draft=str(draft), title=draft_title(md), domain=fm.get("domain", ""), note_kind=fm.get("kind", ""),
+              sensitive=fm.get("민감", "").lower() == "true", status="대기")
+
+
+def whisper_text(audio: Path) -> Path:
+    sys.path.insert(0, str(SKILLS / "teacherlesson-assistant"))
+    import transcribe  # 수업 비서와 같은 엔진·고쳐 쓰기 사전
+    run = transcribe.load_transcriber(os.environ.get("PERSONAL_KNOWLEDGE_INBOX__WHISPER_MODEL", "small"))
+    segs = run(audio)
+    out = data_dir() / "transcripts" / (audio.stem + ".txt")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(f"[{transcribe.fmt_time(s['start'])}] {s['text']}" for s in segs) + "\n", encoding="utf-8")
+    return out
+
+
+# ──────────────────────────── 명령 ────────────────────────────
+
+def prep(st: dict, ask=None, log=print) -> None:
+    engine = os.environ.get("PERSONAL_KNOWLEDGE_INBOX__AUDIO", "clova").strip().lower()
+    for a in new_audio(kakao_dir(), st):
+        it = add_item(st, kind="녹음", source=a.name, path=str(a), title=a.stem, status="클로바 대기")
+        st["files"][file_key(a)] = it["no"]
+        log(f"새 녹음: {a.name}")
+        if engine == "whisper":
+            run_whisper(st, it, ask, log)
+
+    clova, keeps = new_drops(drop_dirs(), st)
+    for t in clova:
+        src = copy_source(t)
+        it = match_audio(t, st) or add_item(st, kind="녹음", source=t.name, title=t.stem)
+        it.update(transcript=str(src), status="요약 대기")
+        st["files"][file_key(t)] = it["no"]
+        log(f"클로바 받아쓰기: {t.name}")
+
+    for it in st["items"]:
+        if it["kind"] == "녹음" and it["status"] in ("요약 대기", "요약 실패") and it.get("transcript"):
+            try:
+                summarize(Path(it["transcript"]), it, ask)
+                log(f"  요약 초안: {it['title']}")
+            except Exception as exc:  # noqa: BLE001 — 하나가 실패해도 나머지는 계속
+                it["status"], it["error"] = "요약 실패", str(exc)[:300]
+                log(f"  요약 실패({it['source']}): {str(exc)[:120]}")
+        save_state(st)
+
+    if keeps:
+        backfill_keep_hashes(st)
+    for k in keeps:
+        notes = keep_notes_from_takeout(k) if k.suffix.lower() == ".zip" else keep_notes_from_web(
+            json.loads(k.read_text(encoding="utf-8")))
+        st["files"][file_key(k)] = "keep"
+        fresh = []
+        for n in notes:
+            h = keep_hash(n["title"], n["body"])
+            if (n["title"] or n["body"]) and h not in st["keep_hashes"]:
+                st["keep_hashes"][h] = datetime.now().strftime("%Y%m%d")
+                fresh.append(n)
+        log(f"Keep {k.name}: 메모 {len(notes)}개 중 새 메모 {len(fresh)}개")
+        if fresh:
+            judge_keep(st, fresh, ask, log)
+        save_state(st)
+
+
+def judge_keep(st: dict, notes: list[dict], ask=None, log=print) -> None:
+    folder = data_dir() / "keep" / datetime.now().strftime("%Y%m%d_%H%M%S")
+    folder.mkdir(parents=True, exist_ok=True)
+    merged = "\n\n---\n\n".join(f"## {i}. {n['title'] or '(제목 없음)'}\n{n['body']}" for i, n in enumerate(notes, 1))
+    bundle = folder / "_새메모.md"
+    bundle.write_text(merged + "\n", encoding="utf-8")
+    try:
+        rows = parse_keep_table(gemini(bundle, KEEP_PROMPT, ask))
+    except Exception as exc:  # noqa: BLE001
+        rows = {}
+        log(f"  Keep 판정 실패 — 판정 없이 표에 올림: {str(exc)[:120]}")
+    for i, n in enumerate(notes, 1):
+        r = rows.get(i, {"verdict": "보류", "title": "", "domain": "", "reason": "판정 없음"})
+        draft = folder / f"{i:03d}.md"
+        draft.write_text((f"# {n['title']}\n\n" if n["title"] else "") + n["body"] + "\n", encoding="utf-8")
+        add_item(st, kind="Keep", source=(n["title"] or n["body"][:30]).replace("\n", " "), draft=str(draft),
+                 title=r["title"] or n["title"] or n["body"][:30].replace("\n", " "), domain=r["domain"],
+                 verdict=r["verdict"], reason=r["reason"], labels=n["labels"])
+
+
+def run_whisper(st: dict, it: dict, ask=None, log=print) -> None:
+    log(f"  이 PC 에서 받아쓰는 중: {it['source']} (긴 녹음은 수십 분)")
+    try:
+        it.update(transcript=str(whisper_text(Path(it["path"]))), status="요약 대기", engine="whisper")
+    except Exception as exc:  # noqa: BLE001
+        it["status"], it["error"] = "클로바 대기", f"받아쓰기 실패: {str(exc)[:200]}"
+        log(f"  받아쓰기 실패: {str(exc)[:120]}")
+
+
+def plan_table(st: dict) -> str:
+    rows = ["| 번호 | 종류 | 상태 | 제목 | domain | 제안·메모 |", "|---|---|---|---|---|---|"]
+    for it in st["items"]:
+        if it["status"] in ("반영", "버림"):
+            continue
+        title = "(민감 — 제목 숨김)" if it.get("sensitive") else it.get("title", "")
+        note = it.get("verdict", "") + (f" — {it['reason']}" if it.get("reason") else "")
+        if it["kind"] == "녹음":
+            note = {"클로바 대기": "클로바 노트에 올리고 받아쓴 글(txt)을 내려받기 · 또는 whisper",
+                    "요약 실패": it.get("error", "")[:60],
+                    "대기": f"{it.get('note_kind', '')} 요약 초안"}.get(it["status"], "")
+        rows.append(f"| {it['no']} | {it['kind']} | {it['status']} | {title[:50]} | {it.get('domain', '')} | {note} |")
+    return "\n".join(rows) if len(rows) > 2 else "새로 들어온 것이 없어요."
+
+
+def vault_path() -> Path:
+    raw = os.environ.get("PERSONAL_OBSIDANSYSTEM_MAIN__VAULT", "").strip()
+    if not raw or not Path(raw).is_dir():
+        raise SystemExit("볼트 경로가 없어요 — 중앙 .env 의 PERSONAL_OBSIDANSYSTEM_MAIN__VAULT 를 확인하세요.")
+    return Path(raw)
+
+
+def safe_name(title: str) -> str:
+    s = re.sub(r'[\\/:*?"<>|#^\[\]\r\n\t]+', " ", title).strip()
+    return re.sub(r"\s+", " ", s)[:80].strip() or "제목없음"
+
+
+def keep_note_md(it: dict, body: str) -> str:
+    fm = ["---", f"domain: {it.get('domain') or '자기'}", "engine: concept", "type: idea", "source: google-keep"]
+    if it.get("labels"):
+        fm.append("labels: [" + ", ".join(f'"{l}"' for l in it["labels"]) + "]")
+    return "\n".join(fm + ["---", "", f"# {it['title']}", ""]) + re.sub(r"\A# .+\n+", "", body)
+
+
+def apply_items(st: dict, numbers: list[int], vault: Path, today: str | None = None) -> list[str]:
+    inbox = vault / "00_Inbox"
+    inbox.mkdir(exist_ok=True)
+    done = []
+    today = today or datetime.now().strftime("%Y-%m-%d")
+    for it in st["items"]:
+        if it["no"] not in numbers or it["status"] != "대기" or not it.get("draft"):
+            continue
+        body = Path(it["draft"]).read_text(encoding="utf-8")
+        if it["kind"] == "Keep":
+            md = keep_note_md(it, body)
+        else:
+            fm, rest = split_frontmatter(body)
+            keep_keys = ["domain", "engine", "topic", "type"] + (["민감"] if fm.get("민감", "").lower() == "true" else [])
+            lines = [f"{k}: {fm[k]}" for k in keep_keys if fm.get(k)]
+            lines += [f"source: {fm.get('kind', '녹음')} 녹음", f"recorded: {it['source']}", f"added: {today}"]
+            md = "---\n" + "\n".join(lines) + "\n---\n" + rest
+        out, n = inbox / f"{safe_name(it['title'])}.md", 2
+        while out.exists():
+            out, n = inbox / f"{safe_name(it['title'])} {n}.md", n + 1
+        out.write_text(md, encoding="utf-8")
+        it.update(status="반영", vault_note=out.name)
+        done.append(out.name)
+    return done
+
+
+def bookmarklet() -> str:
+    js = (SKILL_DIR / "keep_bookmarklet.js").read_text(encoding="utf-8")
+    js = re.sub(r"/\*.*?\*/", " ", js, flags=re.S)
+    js = " ".join(line.strip() for line in js.splitlines() if line.strip())
+    js = "".join(c if ord(c) < 128 else "".join(
+        f"\\u{int.from_bytes(c.encode('utf-16-be')[i:i + 2], 'big'):04x}" for i in range(0, len(c.encode("utf-16-be")), 2))
+        for c in js)
+    return "javascript:" + js.replace("%", "%25").replace("#", "%23")
+
+
+def schedule(time: str) -> int:
+    py = sys.executable.replace("python.exe", "pythonw.exe") if sys.executable.endswith("python.exe") else sys.executable
+    cmd = ["schtasks", "/Create", "/F", "/SC", "DAILY", "/ST", time, "/TN", r"my-skills\지식 모으기",
+           "/TR", f'"{py}" "{Path(__file__).resolve()}" prep --quiet']
+    return subprocess.run(cmd).returncode
+
+
+def main(argv=None) -> int:
+    for s in (sys.stdout, sys.stderr):
+        if hasattr(s, "reconfigure"):
+            s.reconfigure(encoding="utf-8", errors="replace")
+    load_env()
+    ap = argparse.ArgumentParser(description="지식 모으기 — 녹음·Keep → 요약 초안 → 승인 → 볼트 00_Inbox")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("prep")
+    p.add_argument("--quiet", action="store_true", help="예약 실행용 — 화면 대신 log.txt 에")
+    sub.add_parser("plan")
+    for name in ("apply", "drop"):
+        sub.add_parser(name).add_argument("numbers", nargs="+", type=int)
+    sub.add_parser("whisper").add_argument("numbers", nargs="*", type=int)
+    sub.add_parser("bookmarklet")
+    sub.add_parser("schedule").add_argument("--time", default="21:00")
+    args = ap.parse_args(argv)
+
+    if args.cmd == "bookmarklet":
+        url = bookmarklet()
+        subprocess.run("clip", input=url.encode("utf-16-le"), shell=True, check=False)
+        print(f"Keep 북마클릿 주소를 클립보드에 넣었어요({len(url)}자). 즐겨찾기를 새로 만들고 URL 칸에 붙여 넣으세요.")
+        return 0
+    if args.cmd == "schedule":
+        return schedule(args.time)
+
+    st = load_state()
+    if args.cmd == "prep":
+        logf = data_dir() / "log.txt"
+        def log(msg):
+            if args.quiet:
+                with open(logf, "a", encoding="utf-8") as f:
+                    f.write(f"{datetime.now():%Y-%m-%d %H:%M} {msg}\n")
+            else:
+                print(msg)
+        prep(st, log=log)
+        save_state(st)
+        if not args.quiet:
+            print("\n" + plan_table(st))
+    elif args.cmd == "plan":
+        print(plan_table(st))
+    elif args.cmd == "apply":
+        done = apply_items(st, args.numbers, vault_path())
+        save_state(st)
+        print("볼트 00_Inbox 에 넣음:", ", ".join(done) or "없음(번호·상태 확인)")
+    elif args.cmd == "drop":
+        for it in st["items"]:
+            if it["no"] in args.numbers:
+                it["status"] = "버림"
+        save_state(st)
+        print("버림으로 표시:", args.numbers)
+    elif args.cmd == "whisper":
+        for it in st["items"]:
+            if it["kind"] == "녹음" and it["status"] == "클로바 대기" and (not args.numbers or it["no"] in args.numbers):
+                run_whisper(st, it)
+                save_state(st)
+        prep(st)  # 받아쓴 글을 바로 요약
+        save_state(st)
+        print("\n" + plan_table(st))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

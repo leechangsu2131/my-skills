@@ -1190,7 +1190,7 @@ function frame(t) {
 }
 
 // ───────── 천하 지도: 저장소 작업 현황 = 전장 (scripts/camp_state.py) ─────────
-let view = 'camp', CAMP = null, campBusy = false, hoverC = null, mouse = { x: -1, y: -1 };
+let view = 'camp', CAMP = null, campBusy = false, hoverC = null, hoverA = null, mouse = { x: -1, y: -1 };
 const ST = {
   open: { label: '아직 아무도 치지 않은 성', col: '#555' },
   doing: { label: '공략 중', col: '#b03a2e' },
@@ -1199,6 +1199,25 @@ const ST = {
   other: { label: '대기', col: '#8a7f6a' },
 };
 const REGION_COL = ['#e3cfa0', '#d6dcb0', '#e0c4b0', '#c9d3d8', '#dccbe0', '#d0e0c8', '#e6d6b8', '#cfd8e6', '#e8c8c0', '#d8d0b0'];
+// ISSUE-030: 천하 전체 = 실제 지리. 주·군 이름마다 치소의 근사 [경도, 위도] (게임 지도를 베끼지 않고 실제 땅)
+const GEO = {
+  사례: [112.4, 34.7], 예주: [113.8, 33.9], 기주: [115.2, 37.4], 연주: [116.0, 35.5], 서주: [117.9, 34.3], 청주: [118.3, 36.8],
+  형주: [112.2, 30.6], 양주: [116.8, 32.6], 익주: [104.1, 30.7], 옹주: [108.9, 34.3], 량주: [102.6, 37.9], 병주: [112.5, 37.9],
+  유주: [116.4, 39.9], 교주: [113.3, 23.1], 한중: [107.0, 33.1], 남만: [100.5, 23.5],
+  강동: [119.8, 31.8], 오군: [120.6, 31.3], 회계: [120.6, 30.0], 단양: [118.7, 31.2], 여강: [116.3, 31.0], 예장: [115.9, 28.7], 시상: [116.0, 29.7], 파양: [116.7, 29.0],
+  남중: [102.7, 25.0], 건녕: [103.8, 25.5], 영창: [99.2, 25.1], 월수: [102.3, 27.9], 장가: [107.0, 26.6], 주제: [103.7, 27.3], 운남: [100.6, 25.5], 흥고: [104.9, 25.1],
+  서량: [101.8, 36.6], 무위: [102.6, 37.9], 천수: [105.7, 34.6], 안정: [106.7, 35.5], 금성: [103.8, 36.1], 돈황: [94.7, 40.1], 주천: [98.5, 39.7], 장액: [100.5, 38.9],
+  요동: [123.2, 41.3], 현도: [124.0, 41.8], 낙랑: [125.7, 39.0], 대방: [126.0, 38.0], 우북평: [118.8, 40.6], 어양: [116.9, 40.4], 상곡: [115.5, 40.4], 대군: [114.5, 39.8],
+};
+// 황하(한나라 때 물길 — 복양을 지나 발해로)·장강, 해안선(요동 → 남해, 한반도 서해안 포함)
+const GEO_RIVERS = [
+  [[96.5, 34.6], [100.5, 35.8], [103.8, 36.1], [105.6, 37.5], [106.6, 39.6], [108.6, 40.8], [111.0, 40.4], [111.1, 38.6], [110.4, 35.7], [110.3, 34.6], [112.4, 34.9], [114.3, 35.0], [115.0, 35.8], [116.2, 37.0], [117.6, 38.3]],
+  [[98.6, 30.0], [99.6, 27.2], [100.2, 26.9], [101.7, 26.6], [103.0, 27.6], [104.6, 28.8], [105.4, 28.9], [106.5, 29.6], [108.4, 30.8], [110.4, 31.0], [111.3, 30.7], [112.2, 30.3], [113.0, 29.5], [114.3, 30.6], [115.9, 29.7], [117.0, 30.5], [118.8, 32.0], [119.9, 32.2], [121.5, 31.6]],
+];
+const GEO_COAST = [[105.5, 21.0], [108.0, 21.6], [109.6, 21.5], [111.0, 21.4], [113.3, 22.0], [114.5, 22.5], [116.5, 23.2], [118.0, 24.5], [119.6, 26.0], [120.5, 27.5], [121.5, 28.5], [121.8, 30.0],
+  [121.9, 31.0], [121.0, 32.5], [120.5, 33.5], [119.3, 34.8], [120.0, 35.8], [120.9, 36.4], [122.5, 37.4], [120.4, 37.6], [119.4, 37.1], [118.8, 37.6], [117.7, 38.4], [118.3, 39.1], [119.6, 39.9],
+  [121.0, 40.9], [122.2, 40.5], [121.7, 39.6], [121.2, 38.8], [122.9, 39.6], [124.3, 39.9], [125.2, 39.5], [125.3, 38.0], [126.5, 37.2], [126.4, 35.0], [127.0, 34.5], [130.0, 34.6]];
+const FRONT_COL = ['#7b241c', '#1f4e79', '#1e6b3a', '#6b4a1f', '#5b2c6f'];
 function toast(msg, ms = 3500) {
   const el = $('toast'); el.textContent = msg; el.style.display = 'block';
   clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = 'none', ms);
@@ -1220,11 +1239,21 @@ async function loadCamp(fetchRemote) {
 }
 // 방면(저장소)별 지도: 천하 전체 = 방면마다 한 열, 탭 = 한 방면만 넓게 (교사 요청: 두 모드 다, 안 쓰는 모드는 나중에 정리)
 function worldFronts() { return CAMP && CAMP.fronts && CAMP.fronts.length ? CAMP.fronts : [{ id: null, name: '본국', count: (CAMP && CAMP.castles || []).length }]; }
-function worldMode() { const fs = worldFronts(); return fs.some(f => f.id && f.id === state.worldMode) ? state.worldMode : 'all'; }
+function worldMode() {
+  const fs = worldFronts();
+  if (state.worldMode === '__naejeong' && CAMP && (CAMP._affairs || []).length) return '__naejeong';
+  return fs.some(f => f.id && f.id === state.worldMode) ? state.worldMode : 'all';
+}
 function layoutWorld() {
   for (const r of CAMP.regions) r._hidden = true;
   for (const k of CAMP.castles) { k._x = null; k._y = null; }
+  CAMP._affairs = affairRegions(); CAMP._affSig = affairSig();
   const fs = worldFronts(), mode = worldMode(), show = mode === 'all' ? fs : fs.filter(f => f.id === mode);
+  CAMP._geo = null;
+  for (const k of CAMP.castles) k._small = false;
+  for (const a of CAMP._affairs) { a._hidden = true; for (const it of a._items) it._x = null; }
+  if (mode === '__naejeong') { CAMP._affairs.forEach(a => a._hidden = false); CAMP._frontBoxes = []; layoutRegionsIn(CAMP._affairs, 20, 96, 1080, 644, 3); return; }
+  if (mode === 'all' && fs.length + (CAMP._affairs.length ? 1 : 0) > 1) return layoutGeo(fs);
   const X0 = 20, Y0 = 96, AW = 1080, AH = 644, head = mode === 'all' && show.length > 1 ? 26 : 0;
   const tot = show.reduce((a, f) => a + Math.sqrt((f.count || 0) + 3), 0);
   let x = X0, ci = 0;
@@ -1253,7 +1282,7 @@ function layoutRegionsIn(R, X0, Y0, AW, AH, idx) {
     }
   });
   R.forEach(r => {
-    const cs = CAMP.castles.filter(k => k.skill === r.skill);
+    const cs = r._items || CAMP.castles.filter(k => k.skill === r.skill);
     const cc = Math.max(1, Math.ceil(Math.sqrt(cs.length * r.w / r.h))), cr = Math.ceil(cs.length / cc);
     cs.forEach((k, j) => {
       const a = j % cc, b = Math.floor(j / cc);
@@ -1262,6 +1291,175 @@ function layoutRegionsIn(R, X0, Y0, AW, AH, idx) {
     });
   });
   return idx;
+}
+// 천하 전체(ISSUE-030): 주마다 실제 땅 자리(GEO)에 작은 성 무리. 무리 상자가 겹치면 서로 밀어내되 늘 제 땅 쪽으로 당긴다
+function layoutGeo(fs) {
+  const X0 = 20, Y0 = 98, AW = 1080, AH = 642, DX = 40, DY = 36, GAP = 8;
+  const R = [...CAMP.regions, ...CAMP._affairs]; R.forEach(r => r._hidden = false);
+  const fid = r => r.front || fs[0].id, fIdx = r => Math.max(0, fs.findIndex(f => f.id === fid(r)));
+  const geoOf = r => r._geo || GEO[r.name];
+  cx.save();
+  R.forEach((r, i) => {
+    const cs = r._items || CAMP.castles.filter(k => k.skill === r.skill), n = Math.max(1, cs.length);
+    const cols = Math.min(n, Math.max(1, Math.ceil(Math.sqrt(n * 1.6)))), rows = Math.ceil(n / cols);
+    cx.font = `bold 13px ${FONT}`; const lw = cx.measureText(`${r.name} ${cs.length}`).width;
+    Object.assign(r, { _cs: cs, _cols: cols, _dy: r._naejeong ? 46 : DY, w: Math.max(cols * DX, lw + 8) + 10, h: rows * (r._naejeong ? 46 : DY) + 24 + (r._naejeong ? 6 : 0), col: r._naejeong ? '#efe2c0' : REGION_COL[i % REGION_COL.length], _fc: r._naejeong ? '#a8781e' : FRONT_COL[fIdx(r) % FRONT_COL.length] });
+  });
+  cx.restore();
+  // 경도·위도를 지도 칸에: 보이는 주의 땅만 넉넉히 감싸도록 맞춤(내정 주는 빈 서북쪽 자리라 맞춤에서 뺌)
+  const known = R.filter(r => !r._naejeong && geoOf(r)), pts = known.length ? known.map(geoOf) : [[112, 33]];
+  let lo0 = Math.min(...pts.map(p => p[0])) - 1.5, lo1 = Math.max(...pts.map(p => p[0])) + 1.5, la0 = Math.min(...pts.map(p => p[1])) - 1.2, la1 = Math.max(...pts.map(p => p[1])) + 1.2;
+  if (lo1 - lo0 < 12) { const m = (lo0 + lo1) / 2; lo0 = m - 6; lo1 = m + 6; }
+  if (la1 - la0 < 8) { const m = (la0 + la1) / 2; la0 = m - 4; la1 = m + 4; }
+  const PX = 70, PY = 50, proj = ([lo, la]) => [X0 + PX + (lo - lo0) / (lo1 - lo0) * (AW - 2 * PX), Y0 + PY + (la1 - la) / (la1 - la0) * (AH - 2 * PY)];
+  CAMP._geo = { proj, box: [X0, Y0, AW, AH] };
+  // 이름표에 없는 주(변방N 등)는 같은 방면 주들의 가운데 둘레에
+  R.forEach((r, i) => {
+    let p = geoOf(r);
+    if (!p) {
+      const mine = known.filter(k => fid(k) === fid(r)).map(geoOf), c = mine.length ? [mine.reduce((a, q) => a + q[0], 0) / mine.length, mine.reduce((a, q) => a + q[1], 0) / mine.length] : [112, 33];
+      p = [c[0] + Math.cos(i * 2.4) * 1.5, c[1] + Math.sin(i * 2.4) * 1.5];
+    }
+    [r._ax, r._ay] = proj(p); r._cx = r._ax; r._cy = r._ay;
+  });
+  const clamp = r => { r._cx = Math.min(Math.max(r._cx, X0 + r.w / 2), X0 + AW - r.w / 2); r._cy = Math.min(Math.max(r._cy, Y0 + r.h / 2), Y0 + AH - r.h / 2); };
+  for (let it = 0; it < 400; it++) {
+    if (it < 300) for (const r of R) { r._cx += (r._ax - r._cx) * 0.04; r._cy += (r._ay - r._cy) * 0.04; }
+    for (let i = 0; i < R.length; i++) for (let j = i + 1; j < R.length; j++) {
+      const a = R[i], b = R[j], dx = b._cx - a._cx, dy = b._cy - a._cy;
+      const ox = (a.w + b.w) / 2 + GAP - Math.abs(dx), oy = (a.h + b.h) / 2 + GAP - Math.abs(dy);
+      if (ox <= 0 || oy <= 0) continue;
+      if (ox * 0.8 < oy) { const s = (dx || (i % 2 ? 1 : -1)) > 0 ? 1 : -1; a._cx -= s * ox / 2; b._cx += s * ox / 2; }
+      else { const s = (dy || (j % 2 ? 1 : -1)) > 0 ? 1 : -1; a._cy -= s * oy / 2; b._cy += s * oy / 2; }
+    }
+    R.forEach(clamp);
+  }
+  R.forEach(r => {
+    r.x = r._cx - r.w / 2; r.y = r._cy - r.h / 2;
+    const n = r._cs.length;
+    r._cs.forEach((k, j) => {
+      const a = j % r._cols, b = Math.floor(j / r._cols), inRow = Math.min(r._cols, n - b * r._cols);
+      k._x = r._cx + (a - (inRow - 1) / 2) * DX; k._y = r.y + 24 + b * r._dy + (r._naejeong ? 26 : 22); k._small = true; k._region = r;
+    });
+  });
+  CAMP._frontBoxes = [];
+}
+// ───────── 내정(ISSUE-024③): 저장소 없는 군단(매니저 그룹)의 Claude 프로젝트 = 내정 과제, 대화 수 = 진척 ─────────
+// 성이 아니라 문화·학문 개발이라 모집령·군자금은 없다(친밀도·내정 수치만)
+const AFFAIR_KIND = [[/논문|이론|연구|공부|교실|수업|강의|학/, '학문', '📚'], [/소설|시나리오|그림|연극|음악|영상|창작|글/, '문화', '🎭'], [/투자|시트|재무|주식|가계|돈/, '상업', '💰']];
+const NAEJEONG_GEO = [[108.9, 34.3], [112.5, 37.9], [104.1, 30.7], [114.4, 36.3], [106.0, 36.5]];   // 장안·진양·성도·업·안정 둘레(빈 서북쪽)
+function affairKind(n) { for (const [re, k, ic] of AFFAIR_KIND) if (re.test(n)) return { k, ic }; return { k: '기술', ic: '⚙' }; }
+function affairLv(n) { return Math.max(1, Math.floor(Math.sqrt(n || 0))); }
+function naejeongCorps() {
+  const groups = new Set(worldFronts().map(f => f.group).filter(Boolean));
+  return ((MGR && MGR.corps) || []).filter(c => c.members.length && (c.affairs || []).length && !groups.has(c.name));
+}
+function affairRegions() {   // 내정 주(군단마다 하나) — 지도 배치는 layoutGeo·layoutRegionsIn 이 성처럼 해 줌
+  return naejeongCorps().map((c, i) => {
+    const items = c.affairs.map(a => Object.assign({ corps: c.name, key: c.name + '|' + a.name.replace(/\s+/g, ''), title: a.name || '일반 대화' }, a, affairKind(a.name)));
+    return { name: `${c.name} 내정`, label: '내정 과제', count: items.length, _items: items, _naejeong: true, _geo: NAEJEONG_GEO[i % NAEJEONG_GEO.length], front: '__naejeong' };
+  });
+}
+function affairSig() { return naejeongCorps().map(c => c.name + ':' + c.affairs.map(a => a.name + a.chats).join(',')).join(';'); }
+function syncAffairs() {   // 대화가 늘면 내정 수치 + 그 대화를 한 부대 자리 장수 친밀도(과제마다 하루 한 번)
+  state.affairSeen = state.affairSeen || {}; state.naejeong = state.naejeong || {}; state.affairBond = state.affairBond || {};
+  const today = new Date().toDateString(), news = [];
+  for (const r of affairRegions()) for (const a of r._items) {
+    const prev = state.affairSeen[a.key];
+    state.affairSeen[a.key] = a.chats;
+    if (prev == null || a.chats <= prev) continue;
+    const d = a.chats - prev; state.naejeong[a.k] = (state.naejeong[a.k] || 0) + d;
+    news.push(`내정 진척: ${a.corps} '${a.title}' (${a.k} +${d})`);
+    const seat = a.recent && a.recent[0] && seatOfSid(a.recent[0].sid), ja = seat && state.seats[seat.id].card;
+    if (ja && state.affairBond[a.key] !== today) { state.affairBond[a.key] = today; bond(ja, 2, '내정'); }
+  }
+  if (news.length) { news.forEach(n => state.log.push(n)); toast(news.slice(0, 3).join('\n')); }
+  const sig = affairSig();
+  if (CAMP && CAMP.regions && sig !== CAMP._affSig) layoutWorld();
+}
+function drawAffair(a, t) {   // 성 대신 정자(관청) — 지붕 색 = 분야
+  const x = a._x, y = a._y, k = a._small ? 0.55 : 1, hov = hoverA === a;
+  const roof = { 학문: '#2e5e8a', 문화: '#8e3b6e', 상업: '#a8781e', 기술: '#4f6b3a' }[a.k] || '#6b4a1f';
+  cx.save(); cx.translate(x, y); cx.scale(k, k);
+  if (hov) { cx.shadowColor = '#000'; cx.shadowBlur = 12; }
+  cx.fillStyle = '#b89a6a'; cx.fillRect(-16, -2, 32, 12); cx.fillStyle = '#3b2a1a'; cx.fillRect(-4, 2, 8, 8);
+  cx.fillStyle = '#7a5a3a'; cx.fillRect(-14, -8, 3, 8); cx.fillRect(11, -8, 3, 8);
+  cx.fillStyle = roof; cx.beginPath(); cx.moveTo(-24, -6); cx.quadraticCurveTo(0, -14, 24, -6); cx.lineTo(14, -20); cx.lineTo(-14, -20); cx.closePath(); cx.fill();
+  cx.restore();
+  const e = Math.max(k, 0.75);
+  cx.font = `${14 * e}px sans-serif`; cx.textAlign = 'center'; cx.globalAlpha = 0.85 + 0.15 * Math.sin(t / 400 + x); cx.fillText(a.ic, x, y - 22 * k - 2); cx.globalAlpha = 1;
+  cx.fillStyle = '#2b1d0e'; cx.font = `bold ${a._small ? 10 : 13}px ${FONT}`;
+  let nm = a.title; while (nm.length > 2 && cx.measureText(nm).width > (a._small ? 38 : 70)) nm = nm.slice(0, -2) + '…';
+  cx.fillText(nm, x, y + (a._small ? 14 : 24));
+  cx.font = `${a._small ? 9 : 11}px ${FONT}`; cx.fillStyle = '#5a3d1a'; cx.fillText(`Lv${affairLv(a.chats)} · ${a.chats}`, x, y + (a._small ? 23 : 38));
+}
+function affairAt(x, y) {
+  let best = null, bd = 30;
+  for (const r of (CAMP && CAMP._affairs) || []) for (const a of r._items) { if (a._x == null) continue; const d = Math.hypot(a._x - x, a._y - y) * (a._small ? 1.6 : 1); if (d < bd) { bd = d; best = a; } }
+  return best;
+}
+function showAffair(a) {
+  if (!a) return;
+  const recent = (a.recent || []).map(r => `<li>${esc(r.title || '(제목 없음)')} <span class="muted">${esc(r.seen.slice(5, 16))} · ${esc(profName(r.sid) || '')}</span> ${chatBtn(r.sid, r.url)}</li>`).join('');
+  const pts = state.naejeong || {};
+  openPanel(`${a.ic} 내정 — ${a.title}`,
+    `<div class="muted">${esc(a.corps)} 군단 · 저장소 없는 일(대화로 진척) · 분야 ${esc(a.k)}</div>
+     <p style="font-size:18px">Lv ${affairLv(a.chats)} <span class="muted" style="font-size:13px">— 대화 ${a.chats}번 (다음 Lv 까지 ${Math.pow(affairLv(a.chats) + 1, 2) - a.chats}번), 마지막 ${esc(String(a.last).slice(5, 16))}</span></p>
+     <h3>최근 대화</h3><ul class="list">${recent || '<li>없음</li>'}</ul>
+     <p class="muted">내정 수치(대화가 늘 때 쌓임): ${['학문', '문화', '상업', '기술'].map(k => `${k} ${pts[k] || 0}`).join(' · ')}<br>내정은 모집령·군자금을 주지 않습니다(그 대화를 한 부대의 장수 친밀도만, 과제마다 하루 한 번).</p>`);
+  bindChatOpen();
+}
+// ISSUE-031: 천하 지도 — 지금 답하는 중인 크롬 부대가 맡은 성(브랜치·작업표 작업자 = 그 계정)으로 본진에서 점선 행군
+const WORLD_HQ = { x: 1153, y: 700 };
+function worldSorties() {
+  if (!MGR || !MGR.windows || !CAMP || !CAMP.castles) return [];
+  const out = [];
+  for (const c of CAMP.castles) {
+    if (!c._x) continue;
+    const ws = [...new Set([...(c.branches || []).map(b => b.worker), ...(c.workers || [])].filter(Boolean))];
+    for (const sid of new Set(ws.map(workerProfileOf).filter(Boolean))) {
+      const w = MGR.windows[sid]; if (!w || w.kind !== 'run') continue;
+      const seat = seatOfSid(sid), b = seat ? seatBanner(seat) : { flag: '兵', col: '#b03a2e' };
+      out.push({ c, sid, w, flag: b.flag, col: b.col });
+    }
+  }
+  return out;
+}
+function drawWorldMarches(t) {
+  const list = worldSorties();
+  // 본진 표시
+  cx.fillStyle = 'rgba(123,36,28,.9)'; rr(WORLD_HQ.x - 34, WORLD_HQ.y - 14, 68, 28, 8); cx.fill();
+  cx.fillStyle = '#fff4d6'; cx.font = `bold 13px ${FONT}`; cx.textAlign = 'center'; cx.fillText(list.length ? `⛺ 본진 ⚔${list.length}` : '⛺ 본진', WORLD_HQ.x, WORLD_HQ.y + 5);
+  list.forEach((s, i) => {
+    const a = { x: WORLD_HQ.x - 20, y: WORLD_HQ.y - 14 }, b = { x: s.c._x, y: s.c._y + 4 };
+    const mx = (a.x + b.x) / 2, my = Math.min(a.y, b.y) - 40 - i * 12;   // 살짝 휜 길(여럿이면 조금씩 다르게)
+    const pt = u => ({ x: (1 - u) * (1 - u) * a.x + 2 * (1 - u) * u * mx + u * u * b.x, y: (1 - u) * (1 - u) * a.y + 2 * (1 - u) * u * my + u * u * b.y });
+    cx.save(); cx.strokeStyle = s.col; cx.globalAlpha = 0.75; cx.lineWidth = 2; cx.setLineDash([6, 6]); cx.lineDashOffset = -t / 60;
+    cx.beginPath(); cx.moveTo(a.x, a.y); cx.quadraticCurveTo(mx, my, b.x, b.y); cx.stroke(); cx.restore();
+    const u = ((t / 7000) + i * 0.27) % 1;   // 7초에 한 번 본진 → 성
+    for (let k = 3; k >= 1; k--) { const q = pt(Math.max(0, u - k * 0.02)); drawSoldier(q.x, q.y, t, s.col, k); }
+    const q = pt(u); drawStandard(q.x, q.y, t, s.col, s.flag, i);
+    const m = minsSince(s.w.since);   // 성 위에 '출진 n분'
+    cx.font = `bold 10px ${FONT}`; const lab = `⚔ ${s.w.name || ''} ${m == null ? '' : m < 1 ? '막' : fmtShort(m)}`, tw = cx.measureText(lab).width + 10;
+    cx.fillStyle = 'rgba(176,58,46,.9)'; rr(b.x - tw / 2, b.y - 46, tw, 14, 7); cx.fill();
+    cx.fillStyle = '#fff'; cx.textAlign = 'center'; cx.fillText(lab, b.x, b.y - 35);
+  });
+}
+function drawGeoBase() {   // 바다·황하·장강 (지도 그림이 없을 때)
+  const g = CAMP._geo; if (!g) return;
+  const line = pts => {   // 점 사이 가운데를 지나는 부드러운 곡선
+    const p = pts.map(g.proj); cx.beginPath(); cx.moveTo(p[0][0], p[0][1]);
+    for (let i = 1; i < p.length - 1; i++) cx.quadraticCurveTo(p[i][0], p[i][1], (p[i][0] + p[i + 1][0]) / 2, (p[i][1] + p[i + 1][1]) / 2);
+    cx.lineTo(p[p.length - 1][0], p[p.length - 1][1]);
+  };
+  cx.save();
+  line(GEO_COAST); cx.lineTo(W + 50, g.proj(GEO_COAST[GEO_COAST.length - 1])[1]); cx.lineTo(W + 50, H + 50); cx.lineTo(g.proj(GEO_COAST[0])[0], H + 50); cx.closePath();
+  cx.fillStyle = 'rgba(95,138,163,.32)'; cx.fill();
+  cx.strokeStyle = 'rgba(60,90,110,.55)'; cx.lineWidth = 2; cx.lineJoin = 'round'; line(GEO_COAST); cx.stroke();
+  for (const rv of GEO_RIVERS) for (const [lw, col] of [[12, 'rgba(95,138,163,.3)'], [6, 'rgba(95,138,163,.8)'], [2, 'rgba(220,235,240,.6)']]) {
+    cx.strokeStyle = col; cx.lineWidth = lw; cx.lineCap = 'round'; line(rv); cx.stroke();
+  }
+  cx.restore();
 }
 // 미션이 사라지면(실제로 풀리면) 보상, 성이 끝나면(완료·합쳐짐) 함락 보상
 function syncCamp() {
@@ -1412,26 +1610,33 @@ function talkBuilding(p) {
 }
 function setView(v) { showHoverCard(null); view = v; $('bWorld').textContent = v === 'world' ? '⛺ 본진 (M)' : '🗺 지도 (M)'; if (v === 'world' && !CAMP) loadCamp(false); }
 function drawCastle(c, t) {
-  const x = c._x, y = c._y, s = ST[c.status] || ST.other, hov = hoverC === c;
+  const x = c._x, y = c._y, hov = hoverC === c, k = c._small ? 0.55 : 1;   // 천하 전체에서는 작은 성
+  cx.save(); cx.translate(x, y); cx.scale(k, k);
   cx.save();
   if (hov) { cx.shadowColor = '#000'; cx.shadowBlur = 12; }
   // 성벽
   cx.fillStyle = c.status === 'open' ? '#6b6b6b' : c.status === 'done' ? '#7a9a6a' : '#9a7a5a';
-  cx.fillRect(x - 18, y - 10, 36, 20);
-  for (let i = 0; i < 4; i++) cx.fillRect(x - 18 + i * 10, y - 15, 6, 6);
-  cx.fillStyle = '#3b2a1a'; cx.fillRect(x - 4, y, 8, 10);
+  cx.fillRect(-18, -10, 36, 20);
+  for (let i = 0; i < 4; i++) cx.fillRect(-18 + i * 10, -15, 6, 6);
+  cx.fillStyle = '#3b2a1a'; cx.fillRect(-4, 0, 8, 10);
   cx.restore();
   // 깃발
   const wv = Math.sin(t / 250 + x) * 3;
-  cx.strokeStyle = '#3b2a1a'; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(x + 12, y - 15); cx.lineTo(x + 12, y - 36); cx.stroke();
+  cx.strokeStyle = '#3b2a1a'; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(12, -15); cx.lineTo(12, -36); cx.stroke();
   cx.fillStyle = c.status === 'review' ? '#fff' : c.status === 'open' ? '#222' : c.status === 'done' || c.status === 'doing' ? '#c0392b' : '#8a7f6a';
-  cx.beginPath(); cx.moveTo(x + 12, y - 36); cx.lineTo(x + 30, y - 31 + wv); cx.lineTo(x + 12, y - 25); cx.fill();
+  cx.beginPath(); cx.moveTo(12, -36); cx.lineTo(30, -31 + wv); cx.lineTo(12, -25); cx.fill();
   if (c.status === 'review') { cx.strokeStyle = '#999'; cx.lineWidth = 1; cx.stroke(); }
-  // 공략 중이면 칼 부딪힘
-  if (c.status === 'doing') { cx.font = '16px sans-serif'; cx.textAlign = 'center'; cx.globalAlpha = 0.6 + 0.4 * Math.sin(t / 150 + x); cx.fillText('⚔', x - 26, y - 4 + Math.sin(t / 120) * 2); cx.globalAlpha = 1; }
-  // 미션
-  if (c.missions.length && Math.floor(t / 450) % 2) { cx.font = '18px sans-serif'; cx.textAlign = 'center'; cx.fillText('❗', x - 6, y - 30); }
+  cx.restore();
+  // 공략 중이면 칼 부딪힘, 미션은 깜빡이는 ❗ (작은 성에서도 알아보게 덜 줄임)
+  const e = Math.max(k, 0.75);
+  if (c.status === 'doing') { cx.font = `${16 * e}px sans-serif`; cx.textAlign = 'center'; cx.globalAlpha = 0.6 + 0.4 * Math.sin(t / 150 + x); cx.fillText('⚔', x - 26 * k, y - 4 * k + Math.sin(t / 120) * 2); cx.globalAlpha = 1; }
+  if (c.missions.length && Math.floor(t / 450) % 2) { cx.font = `${18 * e}px sans-serif`; cx.textAlign = 'center'; cx.fillText('❗', x - 6 * k, y - 30 * k); }
   // 이름과 진행
+  if (c._small) {
+    cx.fillStyle = '#2b1d0e'; cx.font = `bold 10px ${FONT}`; cx.textAlign = 'center'; cx.fillText(c.city + '성', x, y + 14);
+    if (c.posts.length) { const tk = c.posts.filter(p => p.state === 'taken').length; cx.fillStyle = '#0003'; cx.fillRect(x - 11, y + 17, 22, 3); cx.fillStyle = '#27ae60'; cx.fillRect(x - 11, y + 17, 22 * tk / c.posts.length, 3); }
+    return;
+  }
   cx.fillStyle = '#2b1d0e'; cx.font = `bold 14px ${FONT}`; cx.textAlign = 'center'; cx.fillText(c.city + '성', x, y + 26);
   cx.font = `11px ${FONT}`; cx.fillStyle = '#5a3d1a'; cx.fillText(c.num, x, y + 39);
   if (c.posts.length) {
@@ -1442,7 +1647,8 @@ function drawCastle(c, t) {
 }
 function drawWorld(t) {
   cx.drawImage(bgWorld(), 0, 0, W, H);
-  if (!art('world')) {  // 황하·장강 느낌의 두 물줄기(굵기가 바뀌는 붓선)
+  if (CAMP && CAMP._geo) { if (!art('world')) drawGeoBase(); }
+  else if (!art('world')) {  // 황하·장강 느낌의 두 물줄기(굵기가 바뀌는 붓선)
     for (const [y0, c1, c2, c3] of [[250, 180, 330, 230], [520, 600, 460, 560]]) {
       for (const [lw, col] of [[16, 'rgba(95,138,163,.35)'], [9, 'rgba(95,138,163,.85)'], [3, 'rgba(220,235,240,.6)']]) {
         cx.strokeStyle = col; cx.lineWidth = lw; cx.lineCap = 'round';
@@ -1457,17 +1663,29 @@ function drawWorld(t) {
     return;
   }
   drawWorldTabs();
-  for (const r of CAMP.regions) {
+  for (const r of [...CAMP.regions, ...(CAMP._affairs || [])]) {
     if (r._hidden) continue;
+    if (CAMP._geo) {   // 천하 전체: 작은 땅 조각, 테두리 색 = 방면
+      cx.save(); cx.shadowColor = r.col; cx.shadowBlur = 12; cx.fillStyle = r.col + (art('world') ? '88' : 'bb'); rr(r.x, r.y, r.w, r.h, 12); cx.fill(); cx.restore();
+      cx.strokeStyle = r._fc + 'aa'; cx.lineWidth = 1.5; cx.setLineDash([6, 4]); cx.stroke(); cx.setLineDash([]);
+      cx.fillStyle = '#2b1d0e'; cx.font = `bold 13px ${FONT}`; cx.textAlign = 'left'; cx.fillText(r.name, r.x + 8, r.y + 16);
+      const nw = cx.measureText(r.name + ' ').width; cx.font = `10px ${FONT}`; cx.fillStyle = '#5a3d1a';
+      let lab = `${r.label || r.skill} ${r.count}`;
+      while (lab.length > 3 && cx.measureText(lab).width > r.w - nw - 14) lab = lab.slice(0, -2) + '…';
+      cx.fillText(lab, r.x + 8 + nw, r.y + 16);
+      continue;
+    }
     cx.save(); cx.shadowColor = r.col; cx.shadowBlur = 20; cx.fillStyle = r.col + (art('world') ? '55' : '99'); rr(r.x, r.y, r.w, r.h, 16); cx.fill(); cx.restore();
     cx.strokeStyle = '#6b4a1f66'; cx.lineWidth = 2; cx.setLineDash([10, 6]); cx.stroke(); cx.setLineDash([]);
     cx.fillStyle = '#2b1d0e'; cx.font = `bold 20px ${FONT}`; cx.textAlign = 'left'; cx.fillText(r.name, r.x + 12, r.y + 26);
     cx.font = `13px ${FONT}`; cx.fillStyle = '#5a3d1a';
-    let lab = (r.label || r.skill) + ` · 성 ${r.count}`;
+    let lab = r._naejeong ? `${r.label} ${r.count} · 대화로 진척` : (r.label || r.skill) + ` · 성 ${r.count}`;
     while (lab.length > 4 && cx.measureText(lab).width > r.w - 20) lab = lab.slice(0, -2) + '…';
     cx.fillText(lab, r.x + 12, r.y + 43);
   }
   for (const c of CAMP.castles) if (c._x) drawCastle(c, t);
+  for (const r of CAMP._affairs || []) if (!r._hidden) for (const a of r._items) if (a._x != null) drawAffair(a, t);
+  drawWorldMarches(t);
   // 범례
   const vis = CAMP.castles.filter(k => k._x), s = { open: vis.filter(k => k.status === 'open').length, doing: vis.filter(k => k.status === 'doing').length,
     review: vis.filter(k => k.status === 'review').length, done_recent: vis.filter(k => k.status === 'done').length, missions: vis.reduce((a, k) => a + (k.missions || []).length, 0) };
@@ -1477,6 +1695,12 @@ function drawWorld(t) {
   cx.fillText('정찰:', 1118, 215); cx.font = `11px ${FONT}`; cx.fillText((CAMP.generated || '').slice(11, 16), 1118, 232);
   cx.fillText('🔭 R 키', 1118, 252); cx.fillText('= 다시 정찰', 1118, 268);
   if (artMissing('world')) { cx.fillStyle = '#9fd0ff'; cx.fillText('🎨 지도 그림', 1118, 288); cx.fillText('  보강(누르기)', 1118, 302); }
+  if (CAMP._geo) {   // 천하 전체: 방면 색 범례
+    const fs = [...worldFronts().map((f, i) => ({ name: f.name, count: f.count, col: FRONT_COL[i % FRONT_COL.length] })), ...((CAMP._affairs || []).length ? [{ name: '내정', count: CAMP._affairs.reduce((a, r) => a + r._items.length, 0), col: '#a8781e' }] : [])];
+    cx.fillStyle = 'rgba(43,29,14,.85)'; rr(1112, 320, 82, 14 + fs.length * 20, 6); cx.fill();
+    fs.forEach((f, i) => { cx.fillStyle = f.col; cx.fillRect(1118, 330 + i * 20, 10, 10); cx.strokeStyle = '#f3e6c4'; cx.lineWidth = 1; cx.strokeRect(1118, 330 + i * 20, 10, 10);
+      cx.fillStyle = '#f3e6c4'; cx.font = `12px ${FONT}`; cx.fillText(`${f.name} ${f.count}`, 1133, 339 + i * 20); });
+  }
   // 마우스를 올린 성
   if (hoverC) {
     const c = hoverC, text = `${c.city}성 · ${c.num} · ${(ST[c.status] || ST.other).label}`, sub = c.title.slice(0, 44);
@@ -1485,13 +1709,21 @@ function drawWorld(t) {
     cx.fillStyle = 'rgba(43,29,14,.92)'; rr(bx, by, w, 46, 5); cx.fill();
     cx.fillStyle = '#f3e6c4'; cx.textAlign = 'left'; cx.fillText(text, bx + 10, by + 19); cx.fillStyle = '#d8c39a'; cx.fillText(sub, bx + 10, by + 37);
   }
+  if (hoverA) {   // 내정 과제
+    const a = hoverA, text = `${a.ic} ${a.title} · ${a.k} Lv${affairLv(a.chats)} · 대화 ${a.chats}`, sub = `${a.corps} 내정 — 최근: ${((a.recent || [])[0] || {}).title || '-'}`.slice(0, 44);
+    cx.font = `14px ${FONT}`; const w = Math.max(cx.measureText(text).width, cx.measureText(sub).width) + 20;
+    const bx = Math.min(W - w - 6, a._x + 20), by = a._y - 70;
+    cx.fillStyle = 'rgba(43,29,14,.92)'; rr(bx, by, w, 46, 5); cx.fill();
+    cx.fillStyle = '#f3e6c4'; cx.textAlign = 'left'; cx.fillText(text, bx + 10, by + 19); cx.fillStyle = '#d8c39a'; cx.fillText(sub, bx + 10, by + 37);
+  }
 }
 function drawWorldTabs() {
   const fs = worldFronts(), mode = worldMode();
   CAMP._tabs = [];
-  if (fs.length > 1) {
+  if (fs.length + ((CAMP._affairs || []).length ? 1 : 0) > 1) {
     let x = 24; cx.font = `bold 14px ${FONT}`; cx.textAlign = 'center';
-    for (const t of [{ id: 'all', name: '천하 전체', n: CAMP.castles.length }, ...fs.map(f => ({ id: f.id, name: f.name, sub: f.repo, n: f.count }))]) {
+    const aff = CAMP._affairs || [];
+    for (const t of [{ id: 'all', name: '천하 전체', n: CAMP.castles.length }, ...fs.map(f => ({ id: f.id, name: f.name, sub: f.repo, n: f.count })), ...(aff.length ? [{ id: '__naejeong', name: '내정', sub: '저장소 없는 일', n: aff.reduce((a, r) => a + r._items.length, 0) }] : [])]) {
       const label = `${t.name}${t.sub ? ' · ' + t.sub : ''} (${t.n})`, w = cx.measureText(label).width + 22, on = t.id === mode;
       cx.fillStyle = on ? 'rgba(123,36,28,.95)' : 'rgba(43,29,14,.7)'; rr(x, 62, w, 26, 6); cx.fill();
       cx.fillStyle = on ? '#fff4d6' : '#e8d8b0'; cx.fillText(label, x + w / 2, 80);
@@ -1511,7 +1743,7 @@ function worldTabAt(x, y) { return ((CAMP && CAMP._tabs) || []).find(t => x >= t
 function castleAt(x, y) {
   if (!CAMP || !CAMP.castles) return null;
   let best = null, bd = 30;
-  for (const c of CAMP.castles) { if (!c._x) continue; const d = Math.hypot(c._x - x, c._y + 5 - y); if (d < bd) { bd = d; best = c; } }
+  for (const c of CAMP.castles) { if (!c._x) continue; const d = Math.hypot(c._x - x, c._y + (c._small ? 2 : 5) - y) * (c._small ? 1.6 : 1); if (d < bd) { bd = d; best = c; } }
   return best;
 }
 function genericPosts(c) {
@@ -1569,9 +1801,10 @@ addEventListener('keydown', e => {
 cv.addEventListener('mousemove', e => {
   const m = toWorld(e); mouse.x = m.x; mouse.y = m.y;
   hoverC = view === 'world' ? castleAt(mouse.x, mouse.y) : null;
+  hoverA = view === 'world' && !hoverC ? affairAt(mouse.x, mouse.y) : null;
   const hs = view === 'camp' && !dlg && !$('panel').classList.contains('on') ? seatAt(mouse.x, mouse.y) : null;
   showHoverCard(hs, e);
-  cv.style.cursor = hoverC || hs ? 'pointer' : '';
+  cv.style.cursor = hoverC || hoverA || hs ? 'pointer' : '';
 });
 addEventListener('keyup', e => { const k = e.key.length === 1 ? e.key.toLowerCase() : e.key; keys[k] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
@@ -1581,10 +1814,13 @@ cv.addEventListener('click', e => {
   if (view === 'world') {
     const tab = worldTabAt(x, y);
     if (tab) { state.worldMode = tab.id; save(); if (CAMP && CAMP.regions) layoutWorld(); return; }
-    if (x > 1110 && y > 276 && y < 310 && artMissing('world')) return artQuest('world'); showCastle(castleAt(x, y)); return;
+    if (x > 1110 && y > 276 && y < 310 && artMissing('world')) return artQuest('world');
+    const c = castleAt(x, y); if (c) return showCastle(c);
+    return showAffair(affairAt(x, y));
   }
   for (const p of PLACES) { const nm = p.bld ? 'b_' + p.bld : 'p_' + p.id; if (ART_META[nm] && artMissing(nm) && Math.hypot(p.x + 27 - x, p.y - 27 - y) < 13) return artQuest(nm); }
   for (const z of ZONES) if (z._q && Math.hypot(z._q[0] - x, z._q[1] - y) < 13) return artQuest('z_' + z.id);
+  for (const q of SQUADS) if (Math.abs(q.x - x) < 20 && Math.abs(q.y - y) < 22) return talkSeat(q.seat);  // 전장의 부대 → 그 자리 장수
   if (artMissing('camp') && (x - CAM.x) * CAM.zoom < 190 && (y - CAM.y) * CAM.zoom > 720) return artQuest('camp');  // 안내는 화면 좌표에 있음
   for (const s of SEATS) {  // 입간판 오른쪽 위 ? → 그 장수 초상화 의뢰
     const ja = state.seats[s.id].card, g = ja && BY[ja];
@@ -1704,6 +1940,7 @@ function applyMgr() {
     else if (MGR.fresh && prevK === 'run' && w.kind !== 'run' && w.kind !== 'stopped') startMarch(s, 'back', w.kind);
     state.mgrSeen[sid] = w.kind;
   }
+  syncAffairs();
   if (MGR.fresh) {
     state.petitions = state.petitions.filter(p => p.kind !== 'todo');  // 가짜 상소는 거둠
     syncMgrTodo(news);
@@ -1713,12 +1950,31 @@ function applyMgr() {
 }
 // ───────── 출진 연출: 부대 행군(나감·돌아옴)과 남문 밖 전장 ─────────
 const GATE = { x: 600, y: 742 }, PLAZA = { x: 600, y: 470 };
-const marches = [];
-function startMarch(s, dir, kind) {
+const marches = [], missedMarches = [];
+function seatBanner(s) {   // 자리 부대의 깃발: 장수 성씨 한 글자 + 등급 색
   const ss = state.seats[s.id], g = ss.card && BY[ss.card];
-  const flag = g ? g.name_ja.slice(0, 1) : '兵', col = g ? ({ S: '#c9a227', A: '#8e44ad', B: '#2e86c1', C: '#27ae60', D: '#7f8c8d' }[g.등급] || '#b03a2e') : '#b03a2e';
+  return { g, flag: g ? g.name_ja.slice(0, 1) : '兵', col: g ? ({ S: '#c9a227', A: '#8e44ad', B: '#2e86c1', C: '#27ae60', D: '#7f8c8d' }[g.등급] || '#b03a2e') : '#b03a2e' };
+}
+function campVisible() { return view === 'camp' && !titleOn && !document.hidden; }
+// ISSUE-031: 지도·다른 탭을 보던 사이의 출진·귀환은 모아 두었다가 군영을 다시 볼 때 한 번 보여 준다(자리마다 최근 나감·돌아옴 한 번씩)
+function flushMissedMarches() {
+  if (!missedMarches.length || !campVisible()) return;
+  const bySeat = new Map();
+  for (const m of missedMarches.splice(0)) { const a = bySeat.get(m.s.id) || []; a.push(m); bySeat.set(m.s.id, a); }
+  let lag = 0;
+  for (const list of bySeat.values()) {
+    const keep = list.slice(-2), out = keep.find(m => m.dir === 'out'), back = keep.filter(m => m.dir === 'back').pop();
+    if (out && back && keep.indexOf(back) > keep.indexOf(out)) { startMarch(out.s, 'out', null, lag); startMarch(back.s, 'back', back.kind, lag + 6800); }
+    else { const m = keep[keep.length - 1]; startMarch(m.s, m.dir, m.kind, lag); }
+    lag += 900;
+  }
+}
+function startMarch(s, dir, kind, delay = 0) {
+  if (!campVisible()) { missedMarches.push({ s, dir, kind }); if (missedMarches.length > 60) missedMarches.shift(); return; }
+  const { g, flag, col } = seatBanner(s);
   const home = { x: s.x, y: s.y + 26 };
   const pts = dir === 'out' ? [home, PLAZA, GATE] : [GATE, PLAZA, home];
+  if (delay) return setTimeout(() => startMarch(s, dir, kind), delay);
   marches.push({ pts, t0: performance.now(), dur: 6500, flag, col, dir, kind, seat: s });
   if (dir === 'out') {
     floats.push({ x: s.x, y: s.y - 56, t: '출진!', life: 2.2, col: '#b03a2e' });
@@ -1739,6 +1995,12 @@ function drawSoldier(x, y, t, col, i) {
   cx.fillStyle = '#e8c9a0'; cx.beginPath(); cx.arc(x, y - 6 + bob, 2.6, 0, Math.PI * 2); cx.fill(); // 얼굴
   cx.strokeStyle = '#5a3d1e'; cx.lineWidth = 1.2; cx.beginPath(); cx.moveTo(x + 4, y + 4 + bob); cx.lineTo(x + 6, y - 14 + bob); cx.stroke(); // 창
 }
+function drawStandard(x, y, t, col, flag, i) {  // 깃발 든 기수
+  drawSoldier(x, y, t, col, i);
+  cx.strokeStyle = '#3b2a14'; cx.lineWidth = 1.5; cx.beginPath(); cx.moveTo(x - 5, y + 4); cx.lineTo(x - 5, y - 26); cx.stroke();
+  cx.fillStyle = col; cx.fillRect(x - 4, y - 26, 15, 12);
+  cx.fillStyle = '#fff'; cx.font = `bold 10px ${FONT}`; cx.textAlign = 'center'; cx.fillText(flag, x + 3.5, y - 16.5);
+}
 function drawMarches(t) {
   const now = performance.now();
   for (let i = marches.length - 1; i >= 0; i--) {
@@ -1750,12 +2012,8 @@ function drawMarches(t) {
     }
     for (let k = 4; k >= 0; k--) {  // 깃발 든 선두 + 병사 넷이 줄지어
       const q = pathAt(m.pts, p - k * 0.025);
-      if (k === 0) {
-        drawSoldier(q.x, q.y, t, m.col, k);
-        cx.strokeStyle = '#3b2a14'; cx.lineWidth = 1.5; cx.beginPath(); cx.moveTo(q.x - 5, q.y + 4); cx.lineTo(q.x - 5, q.y - 26); cx.stroke();
-        cx.fillStyle = m.col; cx.fillRect(q.x - 4, q.y - 26, 15, 12);
-        cx.fillStyle = '#fff'; cx.font = `bold 10px ${FONT}`; cx.textAlign = 'center'; cx.fillText(m.flag, q.x + 3.5, q.y - 16.5);
-      } else drawSoldier(q.x + (k % 2 ? 5 : -5), q.y, t, m.col, k);
+      if (k === 0) drawStandard(q.x, q.y, t, m.col, m.flag, k);
+      else drawSoldier(q.x + (k % 2 ? 5 : -5), q.y, t, m.col, k);
     }
     // 흙먼지
     const q = pathAt(m.pts, p - 0.12);
@@ -1763,10 +2021,24 @@ function drawMarches(t) {
   }
 }
 // 남문 밖 전장: 지금 답하는 중(교전)인 부대 수 — 칼끝 불꽃이 튄다
+let SQUADS = [];   // 전장에 머무는 부대(누르면 그 자리 장수와 말하기)
 function drawBattlefront(t) {
-  const n = SEATS.filter(s => state.seats[s.id].mgr && state.seats[s.id].st === '교전').length;
+  flushMissedMarches();
+  const fighting = SEATS.filter(s => state.seats[s.id].mgr && state.seats[s.id].st === '교전'), n = fighting.length;
+  SQUADS = [];
   if (!n) return;
   const x = GATE.x - 50, y = GATE.y - 14;  // 남문 왼쪽(병량고 단추를 가리지 않게)
+  // ISSUE-031: 답하는 동안 그 부대가 남문 밖에 머물며 앞뒤로 오가며 싸운다(행군 중인 부대는 도착한 뒤부터)
+  const onRoad = new Set(marches.filter(m => m.dir === 'out').map(m => m.seat.id));
+  const here = fighting.filter(s => !onRoad.has(s.id)), MAX = 7;
+  here.slice(0, MAX).forEach((s, i) => {
+    const { flag, col } = seatBanner(s), sx = x - 150 - i * 44, sy = y - 4, dx = Math.sin(t / 380 + i * 1.7) * 5;
+    drawSoldier(sx + dx - 7, sy + 2, t, col, i + 1); drawSoldier(sx + dx + 9, sy + 4, t, col, i + 2);
+    drawStandard(sx + dx, sy, t, col, flag, i);
+    if (Math.sin(t / 380 + i * 1.7) > 0.85) { cx.fillStyle = 'rgba(255,200,80,.9)'; cx.beginPath(); cx.arc(sx + dx + 16, sy - 6, 2.5, 0, Math.PI * 2); cx.fill(); }  // 맞부딪힐 때 불꽃
+    SQUADS.push({ seat: s, x: sx, y: sy - 8 });
+  });
+  if (here.length > MAX) { cx.fillStyle = '#7b241c'; cx.font = `bold 12px ${FONT}`; cx.textAlign = 'center'; cx.fillText(`+${here.length - MAX}`, x - 150 - MAX * 44 + 14, y); }
   for (let i = 0; i < 6; i++) {
     const a = t / 140 + i * 1.05, r = 10 + 6 * Math.sin(t / 90 + i);
     cx.fillStyle = `rgba(255,${150 + 60 * Math.sin(t / 70 + i) | 0},60,${0.5 + 0.4 * Math.sin(t / 60 + i * 2)})`;
@@ -1872,6 +2144,7 @@ function drawWaitBadge(s, x, y, t) {  // 지도 입간판 옆 작은 패: 기다
   const m = minsSince(w.since);
   if (w.blocked || w.kind === 'ask') { txt = fmtShort(m); col = '192,57,43'; }  // 못 읽음(unread)은 모르는 상태라 패를 안 붙임
   else if (w.kind === 'done') { txt = fmtShort(m); col = '39,124,72'; }
+  else if (w.kind === 'run') { txt = '⚔출진 ' + (m < 1 ? '막' : fmtShort(m)); col = '176,58,46'; }  // ISSUE-031: 답하는 동안 '출진 중 n분'
   else if (w.kind === 'stopped') { const mm = String(w.pause || '').match(/\d{1,2}:\d\d/); if (mm) { txt = '⏸' + mm[0]; col = '90,90,90'; } }
   if (!txt || m == null) return;
   const a = (w.kind === 'ask' || w.blocked) && m >= 30 ? 0.75 + 0.25 * Math.sin(t / 250) : 0.9;  // 30분 넘게 기다리면 깜빡

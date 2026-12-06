@@ -236,6 +236,7 @@ def corps(st: dict | None, names: dict[str, str] | None = None) -> list[dict]:
         if not isinstance(g, dict):
             continue
         members = []
+        affairs: dict[str, dict] = {}   # 내정 과제(ISSUE-024③) = Claude 프로젝트, 진척 = 그 프로젝트 대화 수(그룹 전체)
         for sid in g.get("profiles", []):
             p = pr.get(sid)
             if not p:
@@ -244,9 +245,15 @@ def corps(st: dict | None, names: dict[str, str] | None = None) -> list[dict]:
             chats = sorted(((u, r) for u, r in (hist.get(sid) or {}).items() if isinstance(r, dict) and str(u).startswith("https://claude.ai/")),
                            key=lambda kv: str(kv[1].get("seen", "")), reverse=True)
             projects: dict[str, int] = {}
-            for _, r in chats:
+            for u, r in chats:
                 if r.get("project"):
                     projects[r["project"]] = projects.get(r["project"], 0) + 1
+                pname = str(r.get("project") or "").strip()[:40]   # 계정마다 띄어쓰기가 달라('깃랩 투자'·'깃랩투자') 빈칸을 빼고 묶음
+                a = affairs.setdefault("".join(pname.split()), {"name": pname, "chats": 0, "last": "", "recent": []})
+                a["chats"] += 1
+                seen = str(r.get("seen", "")).replace("T", " ")
+                a["last"] = max(a["last"], seen)
+                a["recent"].append({"title": str(r.get("title", ""))[:80], "url": u, "sid": sid, "seen": seen})
             card = cards.get(key) or {}
             name = (names or {}).get(sid) or p["name"]   # 매니저가 쓰는 이름(상태 기록) 우선 — 예: 이메일 숫자 '080' 대신 '소연'
             members.append({"sid": sid, "name": name, "worker": "claude-web-" + name if p["browser"] == "Chrome" else "",
@@ -256,7 +263,10 @@ def corps(st: dict | None, names: dict[str, str] | None = None) -> list[dict]:
                             "chats": [{"title": str(r.get("title", ""))[:80], "url": u, "project": str(r.get("project", ""))[:40],
                                        "seen": str(r.get("seen", "")).replace("T", " "), "status": str(r.get("status", ""))[:20],
                                        "items": [str(k)[:60] for k in (links.get(u) or {}).get("keys") or []]} for u, r in chats[:6]]})
-        out.append({"name": str(g.get("name", "")), "repo": _repo_label(repos.get(g.get("name"), "")), "members": members})
+        for a in affairs.values():
+            a["recent"] = sorted(a["recent"], key=lambda x: x["seen"], reverse=True)[:4]
+        out.append({"name": str(g.get("name", "")), "repo": _repo_label(repos.get(g.get("name"), "")), "members": members,
+                    "affairs": sorted(affairs.values(), key=lambda a: (-a["chats"], a["name"]))[:8]})
     return out
 
 

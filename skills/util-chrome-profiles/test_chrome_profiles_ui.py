@@ -2251,6 +2251,27 @@ def test_only_writer_pc_saves_shared_config(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_note_history_records_chat_project(qapp, tmp_path, monkeypatch):
+    """ISSUE-072: 대화 화면이면 머리글 프로젝트(current_project)를 작업 기록에 — 지금 대화와 사이드바 목록 모두.
+    프로젝트 밖 대화는 비워 두고, 못 읽은 때(None)는 아는 값을 덮지 않는다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {}
+        monkeypatch.setattr(cp, "win_title", lambda h: "합평 녹취 정리 - Claude")
+        cur = "https://claude.ai/chat/22222222-2222-2222-2222-222222222222"
+        side = "https://claude.ai/chat/33333333-3333-3333-3333-333333333333"
+        out = "https://claude.ai/chat/44444444-4444-4444-4444-444444444444"
+        mgr.note_history(0, "Profile 1", cur, cur, [{"url": side, "title": "오늘 수업 하평"}], "소설쓰기")
+        h = mgr.cfg["chat_history"][mgr.sid("Profile 1")]
+        assert h[cur]["project"] == "소설쓰기" and h[side]["project"] == "소설쓰기"
+        mgr.note_history(0, "Profile 1", out, out, [], "")
+        assert h[out]["project"] == ""
+        mgr.note_history(0, "Profile 1", cur, cur, [], None)
+        assert h[cur]["project"] == "소설쓰기"
+    finally:
+        mgr.close()
+
+
 def test_watch_runs_after_lift_and_menu_state(qapp, tmp_path, monkeypatch):
     """ISSUE-067: 자동감시 — 닫아 둔 계정은 풀린 2분 뒤 감시 대화로 열고(닫은 PC 만, 사람이 안 쓸 때), 열린 창은 그 대화로 가서
     이어서. 같은 풀림에 두 번 안 함. 현황판 카드에 메뉴(프로젝트·대화)·감시 줄, 맨 위 감시 목록."""

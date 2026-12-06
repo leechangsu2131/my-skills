@@ -1029,6 +1029,27 @@ def project_sidebar_chats(hwnd: int) -> list[tuple[str, str]]:
     return []
 
 
+def current_project(hwnd: int) -> str:
+    """대화 화면 머리글(페이지 도구, 예: '소설쓰기 / 합평 녹취 정리')의 프로젝트 링크 이름 = 이 대화가 든 프로젝트.
+    프로젝트 밖 대화면 ''. 읽기만(UIA). 사이드바(navigation) 링크는 뺀다 — project_sidebar_chats 와 같은 기준."""
+    auto, client = _uia()
+    doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
+    if not doc:
+        return ""
+    found = doc.FindAll(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.HyperlinkControl))
+    for i in range(found.Length if found else 0):
+        control = auto.Control.CreateControlFromElement(found.GetElement(i))
+        try:
+            value = control.GetValuePattern().Value or ""
+        except Exception:
+            continue
+        if re.search(r"/project/[0-9a-f-]{36}", value) and not _in_navigation(control):
+            return " ".join((control.Name or "").split())[:60]
+    return ""
+
+
 def recent_chats(hwnd: int) -> list[dict]:
     """창이 있는 프로젝트의 대화 목록 위쪽(최근). 프로젝트 페이지면 가운데 대화 목록, 대화 화면이면 사이드바에서
     그 프로젝트 아래 펼쳐진 대화들. 못 찾으면 [](부르는 쪽은 전에 읽은 목록을 그대로 둔다).
@@ -2610,6 +2631,7 @@ class TextScanner(QObject):
         self.auto_click: list[str] = []          # 비어 있으면 끔
         self.last_click: dict[int, float] = {}   # hwnd → 마지막으로 누른 때
         self.last_reload: dict[int, float] = {}  # hwnd → '최신 버전 아님' 새로고침을 누른 때(ISSUE-059)
+        self.chat_projects: dict[int, tuple[str, str]] = {}  # hwnd → (대화 주소, 그 대화의 프로젝트) — 주소가 바뀔 때만 다시 읽음
         self.front_hwnds: set[int] = set()       # Claude 탭을 앞에 둘 창(일 그룹, ISSUE-051)
         self.other_since: dict[int, float] = {}  # 창 → Claude 아닌 탭이 앞에 있고 창을 안 쓰기 시작한 때
 
@@ -2738,8 +2760,20 @@ class TextScanner(QObject):
                         except Exception as exc:
                             diag_log.record_event("active_page_read_error", component="text_scanner",
                                                   phase="recents", error_type=type(exc).__name__)
+                    project = None
+                    if page_kind == "claude" and "/chat/" in (url or ""):   # 대화가 든 프로젝트(작업 기록에 남김)
+                        prev = self.chat_projects.get(hwnd)
+                        if prev and prev[0] == url:
+                            project = prev[1]
+                        else:
+                            try:
+                                project = current_project(hwnd)
+                                self.chat_projects[hwnd] = (url, project)
+                            except Exception as exc:
+                                diag_log.record_event("active_page_read_error", component="text_scanner",
+                                                      phase="project", error_type=type(exc).__name__)
                     out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url,
-                                 "recents": recents, "fronted": fronted, "reloaded": reloaded}
+                                 "recents": recents, "fronted": fronted, "reloaded": reloaded, "project": project}
         except Exception as exc:
             diag_log.record_event("scan_error", component="text_scanner", error_type=type(exc).__name__)
         finally:
@@ -6519,7 +6553,8 @@ class Manager(QMainWindow):
             if result.get("recents") and key:
                 self.note_recent_chats(key, result["recents"])
             if key and st["folder"]:
-                self.note_history(hwnd, key, result.get("url"), chat_url, result.get("recents") or [])
+                self.note_history(hwnd, key, result.get("url"), chat_url, result.get("recents") or [],
+                                  result.get("project"))
             if self.pending_assign:
                 self.check_pending_assign(hwnd)
             if chat_url and key:
@@ -8043,20 +8078,23 @@ class Manager(QMainWindow):
             self.save()
             self._dashboard_at = 0.0
 
-    def note_history(self, hwnd: int, key: str, page: str | None, chat_url: str | None, recents: list[dict]) -> None:
-        """창에서 읽은 대화(지금 대화 + 목록 위쪽)를 계정 작업 기록에 쌓는다. 바뀐 게 있으면 저장(같은 대화는 30분에 한 번)."""
+    def note_history(self, hwnd: int, key: str, page: str | None, chat_url: str | None, recents: list[dict],
+                     chat_project: str | None = None) -> None:
+        """창에서 읽은 대화(지금 대화 + 목록 위쪽)를 계정 작업 기록에 쌓는다. 바뀐 게 있으면 저장(같은 대화는 30분에 한 번).
+        chat_project = 대화 화면 머리글의 프로젝트 이름(current_project). 대화 화면의 목록은 그 프로젝트 사이드바만
+        읽으므로(project_sidebar_chats) 목록 대화도 같은 프로젝트다."""
         self.link_todo_chats(hwnd, key, chat_url)
         chats = [{"url": r["url"], "title": r.get("title", "")} for r in recents if r.get("url")]
         if chat_url:
             title = win_title(hwnd)
             chats.append({"url": chat_url, "title": chat_title_from_window(title) if is_claude_title(title) else "",
                           "status": (self.replies.get(hwnd) or {}).get("status", "")})
-        project = self.project_name_of(key, page)
+        project = self.project_name_of(key, page) or (chat_project if chat_url else "") or ""
         history = self.cfg.setdefault("chat_history", {})
         sid = self.sid(key)
         if project or not chat_url:   # 프로젝트 화면이면 목록 대화는 그 프로젝트
             changed = chat_watch.note_chats(history, sid, chats, project)
-        else:   # 대화 화면: 사이드바 목록이 어느 프로젝트인지 모름 — 아는 값은 그대로 둔다
+        else:   # 대화 화면인데 프로젝트 밖 대화(머리글에 프로젝트 링크 없음)이거나 못 읽음 — 아는 값은 그대로 둔다
             changed = chat_watch.note_chats(history, sid, chats)
         if changed:
             self.save()

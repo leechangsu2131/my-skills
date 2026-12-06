@@ -173,6 +173,7 @@ canvas#cv{border:6px solid #3a2410;outline:2px solid #b8913a;box-shadow:0 0 0 10
   <div class="hb" id="hPity">보장 -</div>
   <div class="hb btn" id="bWorld">🗺 지도 (M)</div>
   <div class="hb btn" id="bPetition">📨 상소</div>
+  <div class="hb btn" id="bCorps" title="군단 — 프로젝트(매니저 그룹)별 부대와 출진 기록">🏯 군단</div>
   <div class="hb btn" id="bOwned">👥 장수</div>
   <div class="hb btn" id="bSkills">📜 전법</div>
   <div class="hb btn" id="bArt" title="그림 목록 — 떠돌이 모사에게 맡기기">🎨 그림</div>
@@ -1496,9 +1497,10 @@ function showCastle(c) {
      <div class="posts">${posts.map(p => `<div class="post ${p.state}"><div class="pi">${p.icon}</div><div class="pn">${esc(p.name)} <span class="muted">${stateLabel[p.state]}</span></div><div>${esc(p.step)}</div></div>`).join('')}</div>
      ${b ? `<h3>출진 부대 ${(c.branches || [b]).length > 1 ? (c.branches.length + '개') : ''}</h3>` + (c.branches || [b]).map(x => `<div style="margin-bottom:6px">${esc(x.worker || x.who || '?')} · 마지막 소식 ${esc(x.when)}${x.age ? ` (${x.age}일 전)` : ''} · 고친 파일 ${x.files}개 · 본진보다 ${x.ahead}걸음 앞섬 / ${x.behind}걸음 뒤처짐 ${x.clean ? '' : '· <b style="color:#c0392b">길이 겹침</b>'}<div class="muted">${esc(x.branch)} · 일지: ${esc(x.last || x.log || x.subject || '')}</div></div>`).join('')
         : c.status === 'open' ? `<h3>출진</h3><div class="pbtn" data-cmd="${esc(cmdOpen)}">이 성을 칠 장수를 보낸다</div><div class="muted">누르면 Claude Code 에 줄 명령서가 복사됩니다</div>` : ''}
+     ${castleRecordHTML(c)}
      ${c.missions.length ? '<h3>주공의 판단이 필요한 일</h3>' + c.missions.map(m => missionHTML(m, false)).join('') : ''}
      <details class="raw"><summary>원문 보기 (TASKS.md 줄)</summary><pre>${esc(c.raw || '(번호 없는 상시 일)')}</pre></details>`);
-  bindMissionButtons();
+  bindMissionButtons(); bindChatOpen();
 }
 setInterval(() => { if (!document.hidden) loadCamp(false); }, 120000);
 
@@ -1558,6 +1560,7 @@ $('bOwned').onclick = () => { closeDlg(); showOwned(); };
 $('bReward').onclick = () => { closeDlg(); showReward(); };
 $('bHelp').onclick = () => { closeDlg(); showHelp(); };
 $('bPetition').onclick = showPetitions;
+$('bCorps').onclick = () => { closeDlg(); showCorps(); };
 $('hTicket').onclick = () => { closeDlg(); showTicketLog(); };
 // 탭을 두 개 열어도 진행을 잃지 않게: 다른 탭이 저장하면 다시 읽는다
 addEventListener('storage', e => { if (e.key === SAVE_KEY && e.newValue) { load(); hud(); } });
@@ -1701,8 +1704,9 @@ function showSortie(seat) {
      고르면 매니저 창에 [맡기기] 확인 창이 뜹니다. 맡길 창·대화 이름·첫 메시지를 확인하고 누르십시오(답하는 중·소진된 창은 빠짐).
      맡기고 나면 ❗ 상소가 사라지며 모집령이 내려옵니다.</p><ul class="list">` +
     rows.map(it => `<li><b>${esc(it.key)}</b> ${it.aliases && it.aliases.length ? `<span class="muted">${esc(it.aliases.join(', '))}</span>` : ''} ${tag(it)}
-      <span class="pbtn" data-item="${esc(it.key)}">⚔ 출진</span></li>`).join('') + '</ul>');
+      <span class="pbtn" data-item="${esc(it.key)}">⚔ 출진</span>${(it.chats || []).map(c => `<div class="muted" style="margin-left:16px">💬 ${esc(c.name)} '${esc(c.title)}' ${esc(c.status)} ${esc(String(c.at).slice(5, 16))} ${chatBtn(sidByName(c.name), c.url)}</div>`).join('')}</li>`).join('') + '</ul>');
   for (const b of $('pbody').querySelectorAll('[data-item]')) b.onclick = () => sortieAssign(grp, b.dataset.item, ss.card);
+  bindChatOpen();
 }
 async function sortieAssign(grp, item, ja) {
   const g = ja && BY[ja];
@@ -1723,8 +1727,9 @@ async function sortieAssign(grp, item, ja) {
 function minsSince(ts) { const t = Date.parse(String(ts || '').replace(' ', 'T')); return isNaN(t) ? null : Math.max(0, Math.round((Date.now() - t) / 60000)); }
 function fmtShort(m) { return m == null ? '' : m < 60 ? `${m}분` : m < 1440 ? `${Math.floor(m / 60)}시간` : `${Math.floor(m / 1440)}일`; }  // 지도 패용
 function fmtMin(m) { return m == null ? '' : m < 60 ? `${m}분` : m < 1440 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${Math.floor(m / 1440)}일`; }
-function waitText(seat) {
-  const w = mgrWin(seat); if (!w) return '';
+function waitText(seat) { return waitOf(mgrWin(seat)); }
+function waitOf(w) {
+  if (!w) return '';
   const m = minsSince(w.since), d = fmtMin(m);
   if (w.blocked) return `🚧 막힌 지 ${d}`;
   if (w.kind === 'ask') return `❓ 주공의 답을 기다린 지 ${d}`;
@@ -1778,6 +1783,40 @@ function showReport(seat) {
     box.className = '';
     box.innerHTML = r.messages.map(m => `<div style="margin:4px 0;padding:6px 8px;border-radius:6px;background:${m.who === '나' ? '#f3e6c4' : '#fff8'};white-space:pre-wrap;max-height:180px;overflow:auto"><b>${m.who === '나' ? '주공(나)' : esc(m.who)}</b> <span class="muted">${esc(m.when || '')}</span>\n${esc(m.text.length > 700 ? '…' + m.text.slice(-700) : m.text)}</div>`).join('');
   }).catch(() => { const box = $('lastChat'); if (box) box.textContent = '읽지 못했습니다.'; });
+}
+// ───────── 군단(ISSUE-024): 매니저 그룹 = 군단, 크롬 계정 = 부대, 대화 = 출진 ─────────
+// 레포 공동 작업 = 한 군단이 여러 부대를 여러 성으로 동시 출진. 같은 성에 두 부대 = 중복(⚠), 같은 길 = 충돌 미션
+function allMembers() { return ((MGR && MGR.corps) || []).flatMap(c => c.members.map(m => Object.assign({ corps: c.name }, m))); }
+function memberByWorker(w) { return allMembers().find(m => m.worker && m.worker === w) || null; }
+function sidByName(n) { const m = allMembers().find(x => x.name === n); return m ? m.sid : ''; }
+function chatBtn(sid, url) { return sid && url && url.startsWith('https://claude.ai/') ? `<span class="pbtn" style="padding:0 8px" data-csid="${esc(sid)}" data-curl="${esc(url)}">열기</span>` : ''; }
+function bindChatOpen() { for (const b of $('pbody').querySelectorAll('[data-curl]')) b.onclick = () => openIn(b.dataset.csid, b.dataset.curl); }
+function seatOfSid(sid) { return SEATS.find(s => s.zone.id !== LIVE_ZONE && seatProfile(s) === sid); }
+function memberHTML(m, n = 4) {
+  const w = MGR && MGR.windows ? MGR.windows[m.sid] : null, seat = seatOfSid(m.sid), g = seat && state.seats[seat.id].card && BY[state.seats[seat.id].card];
+  return `<div style="margin:6px 0 10px;padding:6px 8px;border-left:3px solid #b8913a;background:#fff5">
+    <b>${esc(m.name)}</b> ${g ? `<span class="tag up">${esc(g.표시명)}</span>` : ''} <span class="muted">${esc(m.worker || '')}${m.projects.length ? ' · 프로젝트 ' + esc(m.projects.join(', ')) : ''}</span>
+    <div>${esc(waitOf(w) || (w ? '' : '소식 없음'))}${w && w.chat_title ? ` — 지금 대화 '${esc(w.chat_title)}'` : ''}</div>
+    ${m.tasks.length ? `<div class="muted">맡은 번호: ${m.tasks.map(esc).join(' / ')}</div>` : ''}
+    ${m.chats.slice(0, n).map(c => `<div class="muted">💬 ${esc(c.title || '(제목 없음)')} ${c.project ? '<span class="tag up">' + esc(c.project) + '</span>' : ''}${c.items.length ? ' <span class="tag">' + esc(c.items.join(', ')) + '</span>' : ''} ${esc(String(c.seen).slice(5, 16))} ${chatBtn(m.sid, c.url)}</div>`).join('')}
+  </div>`;
+}
+function showCorps() {
+  const cs = ((MGR && MGR.corps) || []).filter(c => c.members.length);
+  if (!cs.length) return openPanel('군단', `<p>${mgrLine()}</p>`);
+  openPanel('군단 — 프로젝트별 부대와 출진 기록',
+    `<p class="muted">군단 = 매니저 그룹(Claude 프로젝트) · 부대 = 크롬 계정 · 출진 = 대화 하나 · 성 = 할 일. 한 군단의 여러 부대가 여러 성으로 동시에 출진하고, 전리품(커밋)은 같은 본진으로 모입니다.
+     대화의 프로젝트 이름은 매니저가 대화 화면에서 읽어 쌓습니다(계정마다 이름이 달라 그룹으로 묶음).</p>` +
+    cs.map(c => { const z = ZONES.find(z => z.group === c.name);
+      return `<h3>🏯 ${esc(c.name)} 군단 <span class="muted">${c.repo ? '진지: ' + esc(c.repo) : '저장소 없음(내정)'}${z ? ' · 군영 ' + esc(z.name) : ''} · 부대 ${c.members.length}</span></h3>` +
+        c.members.map(m => memberHTML(m, 3)).join(''); }).join(''));
+  bindChatOpen();
+}
+// 천하 지도의 성: 브랜치 작업자(claude-web-<이름>) = 그 크롬 계정 부대 → 지금 상태와 최근 출진
+function castleRecordHTML(c) {
+  const ws = [...new Set((c.branches || []).map(b => b.worker).filter(Boolean))], ms = ws.map(memberByWorker).filter(Boolean);
+  if (!ms.length) return '';
+  return '<h3>출진 기록 (그 부대의 크롬 창과 최근 대화)</h3>' + ms.map(m => memberHTML(m, 3)).join('');
 }
 function mgrAge() { return MGR && MGR.at ? Math.round((Date.now() - new Date(MGR.at.replace(' ', 'T')).getTime()) / 60000) : null; }
 function mgrLine() {

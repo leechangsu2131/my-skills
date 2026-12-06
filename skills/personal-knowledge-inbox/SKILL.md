@@ -1,0 +1,70 @@
+---
+name: personal-knowledge-inbox
+description: 카톡 '나에게 보내기'로 받은 녹음(연수·강의·회의)과 Google Keep에 쌓인 메모를 모아, 녹음은 클로바 노트 받아쓰기로 요약 노트 초안을 만들고 Keep 새 메모는 승격·보류·버림 판정을 붙여 표로 보여 준 뒤 승인한 것만 옵시디언 볼트 00_Inbox에 넣는다. 모으기·요약은 매일 밤 자동. '지식 정리해줘', '녹음 정리', '클로바 노트', '킵 메모 정리', 'Keep 새 메모', '모아 둔 것 정리', '지식 모으기' 같은 요청에 쓴다.
+metadata:
+  category: 개인·생활
+  status: 개발
+  version: v0.1.0
+  summary: 카톡 받은 녹음·클로바 노트 받아쓰기·Keep 북마클릿 파일을 모아 Gemini CLI로 요약 초안·승격 판정을 만들고(매일 밤 자동), 승인한 것만 볼트 00_Inbox에 넣는다.
+---
+
+# personal-knowledge-inbox — 지식 모으기
+
+여기저기 쌓인 원재료(녹음, Keep 메모)를 한곳으로 모아 **준비는 자동, 볼트에 넣기는 승인 뒤**에 한다.
+하루 일을 말로 정리하는 것은 `personal-daily-intake`, 볼트 전체 재분류는 `personal-obsidansystem-main`이 맡는다.
+
+## 흐름
+| 단계 | 누가 | 무엇 |
+|---|---|---|
+| 1. 녹음 | 교사 | 휴대폰 녹음 → 카톡 '나와의 채팅'으로 보냄 → PC 카톡이 `카카오톡 받은 파일`에 저장(통화 녹음은 자동으로 뺌) |
+| 2. 받아쓰기 | 교사(클로바 노트) | 녹음을 [클로바 노트](https://clovanote.naver.com)에 올림 → 끝나면 **받아쓴 글을 txt(또는 docx)로 내려받기**. 앞으로는 클로바 노트 앱으로 바로 녹음하면 1단계가 필요 없다 |
+| 3. Keep | 교사 | keep.google.com 에서 즐겨찾기 **'Keep 내보내기'** 한 번 누름 → `keep-날짜.json` |
+| 4. 준비 | 자동(매일 21:00) | `collect.py prep` — 다운로드 폴더에서 받아쓴 글·Keep 파일을 집어 Gemini CLI로 요약 초안·승격 판정. 볼트는 안 건드림 |
+| 5. 넣기 | 교사 승인 | "지식 정리해줘" → Claude가 `plan` 표 → 교사가 고른 번호만 `apply` → 볼트 `00_Inbox` |
+
+클로바 노트를 쓸 수 없을 때: `python collect.py whisper` — 이 PC(그래픽카드 없이 CPU)에서 faster-whisper로 받아쓴다(수업 비서와 같은 엔진·고쳐 쓰기 사전, 95분 녹음이면 수십 분). 늘 이 PC로 하려면 `.env` 에 `PERSONAL_KNOWLEDGE_INBOX__AUDIO=whisper`.
+
+클로바 노트는 네이버 계정으로 로그인해 쓰는 서비스이고 개인용 공개 API가 없다. 네이버 로그인을 프로그램으로 자동화하면 보안 확인(캡차)에 막히고 계정 위험이 있어 하지 않는다 — 올리기·내려받기만 사람이 한다.
+
+## Claude 행동 지침
+- "지식 정리해줘" → `python collect.py prep`(새것 모으기, 1~3분) → 표를 보여 준다. 승격 판정은 Gemini 제안일 뿐이다: 볼트 기존 노트와 이어지는지 낱말 검색으로 한두 개 확인해 한 줄 덧붙여도 좋다(볼트 전체를 읽지 않는다).
+- **교사가 번호를 고른 뒤에만** `apply <번호들>`. 넣지 않을 것은 `drop <번호들>`. 초안을 고치고 싶다고 하면 표의 초안 파일(`data_dir()/drafts/<번호>.md`)을 고친 뒤 apply.
+- 녹음 요약 초안을 보여 줄 때는 '핵심 내용'만 짧게. 원문(받아쓴 글)은 볼트에 넣지 않는다(운용지침: 원시 기록은 볼트에 통째로 옮기지 않음). 받아쓴 글은 `data_dir()/sources`, `transcripts`에 남는다.
+- `kind: 하루기록`으로 나온 녹음은 이 스킬로 넣지 말고 `personal-daily-intake`로 돌린다고 알린다.
+- 민감(학생·학부모 이름, 가족·건강)으로 판정된 것은 표에 제목을 내지 않는다. 넣을 때 `민감: true`가 붙는다.
+- 받아쓴 글은 무료 Gemini API(Gemini CLI)로 요약한다. 학생이 나오는 수업 녹음은 이 스킬에 넣지 않는다(수업 비서 `teacherlesson-assistant`).
+- Keep 북마클릿이 "메모를 못 찾았어요"라고 하면 다운로드 폴더의 `keep-구조-*.json`(메모 글 없이 화면 뼈대만)을 읽어 `keep_bookmarklet.js` 고르는 규칙을 고친다.
+
+## 준비
+- 받아쓰기 요약: Gemini CLI(`util-notebooklm` 설정 그대로 — 중앙 `.env` 의 Gemini 키)
+- 볼트 경로: 중앙 `.env` `PERSONAL_OBSIDANSYSTEM_MAIN__VAULT`
+- (선택) 이 PC 받아쓰기: `pip install faster-whisper` (Python 3.13 에 설치돼 있음)
+- Keep 북마클릿 만들기(한 번): `python collect.py bookmarklet` → 클립보드의 주소를 Chrome 새 즐겨찾기 URL 칸에 붙여 넣기, 이름 'Keep 내보내기'
+- 매일 자동 준비(한 번): `python collect.py schedule --time 21:00` (작업 스케줄러 `my-skills\지식 모으기`, 결과는 `data_dir()/log.txt`)
+
+## 사용법
+```powershell
+python collect.py prep              # 모으기 + 요약 초안 + Keep 판정 → 표
+python collect.py plan              # 표만
+python collect.py apply 3 5         # 고른 번호를 볼트 00_Inbox 로
+python collect.py drop 4            # 넣지 않음
+python collect.py whisper [번호]    # 클로바 대신 이 PC 받아쓰기
+```
+
+## 설정 (`.env`, 모두 선택)
+| 키 | 기본 | 뜻 |
+|---|---|---|
+| `PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR` | `<내 문서>\카카오톡 받은 파일` | 카톡 PC 가 받은 파일을 두는 곳 |
+| `PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS` | `<홈>\Downloads` | 클로바 받아쓰기·Keep 파일을 찾는 곳 |
+| `PERSONAL_KNOWLEDGE_INBOX__DROP` | 없음 | 한 군데 더(예: 구글 드라이브 폴더 — 휴대폰에서 받아쓴 글을 넣어 두기) |
+| `PERSONAL_KNOWLEDGE_INBOX__AUDIO` | `clova` | `whisper` 면 새 녹음을 이 PC 에서 바로 받아씀 |
+| `PERSONAL_KNOWLEDGE_INBOX__WHISPER_MODEL` | `small` | faster-whisper 모델 |
+
+## 넣는 모양
+- 녹음 → `00_Inbox/<주어+핵심 주장 제목>.md`: `domain`·`engine: concept`·`topic`·`type: 리소스`·`source: 강의 녹음`, 본문 = 한 줄 요약·핵심 내용·바로 써먹을 것·기억할 말·내 생각(빈칸). 내 생각을 채우면 `type`을 감상문·종합으로 바꿀 수 있다(운용지침 §3).
+- Keep → `00_Inbox/<제안 제목>.md`: `domain`(제안)·`engine: concept`·`type: idea`·`source: google-keep`·`labels`, 본문 = 메모 그대로.
+- 그다음은 평소 인박스 정리(`personal-obsidansystem-main`).
+
+## 문서
+- [keep_bookmarklet.js](keep_bookmarklet.js) — Keep 내보내기 북마클릿 원본
+- [ISSUES.md](ISSUES.md) — 문제·해결 기록, 진행 중인 일

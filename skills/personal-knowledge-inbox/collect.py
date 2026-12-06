@@ -1,8 +1,8 @@
-"""지식 모으기: 녹음(클로바 노트 받아쓰기)·Google Keep 새 메모를 모아 요약 초안을 만들고, 승인한 것만 볼트 00_Inbox 로.
+"""지식 모으기: 녹음(클로바 노트 받아쓰기)·Google Keep 새 메모를 모아 요약 초안을 만들어 볼트 00_Inbox 에 넣는다(거르기·옮기기는 인박스에서 LLM 이).
 
-    python collect.py prep              # 모으기 + 받아쓴 글 요약 + Keep 판정 (볼트는 안 건드림, 예약 실행용)
+    python collect.py prep              # 모으기 + 받아쓴 글 요약 + Keep 판정 → 00_Inbox (예약 실행용)
     python collect.py plan              # 승인 표 (아무것도 안 바꿈)
-    python collect.py apply 1 3         # 고른 번호를 볼트 00_Inbox 로
+    python collect.py apply 1 3         # (AUTO_INBOX=0 일 때) 고른 번호를 볼트 00_Inbox 로
     python collect.py drop 2            # 넣지 않음(버림)으로 표시
     python collect.py whisper [번호]    # 클로바 노트 대신 이 PC 에서 받아쓰기(faster-whisper)
     python collect.py take 4            # 휴대폰 앱에서 만든 클로바 노트를 가져와 요약
@@ -35,7 +35,7 @@ from pathlib import Path
 SKILL_DIR = Path(__file__).resolve().parent
 SKILLS = SKILL_DIR.parent
 sys.path.insert(0, str(next(p / "_shared" for p in SKILL_DIR.parents if (p / "_shared" / "skill_env.py").is_file())))
-from skill_env import data_dir, documents_dir, load_env  # noqa: E402
+from skill_env import data_dir, documents_dir, env_values, load_env  # noqa: E402
 
 AUDIO_EXT = {".m4a", ".mp3", ".wav", ".aac", ".amr", ".ogg", ".flac"}
 TEXT_EXT = {".txt", ".docx"}
@@ -122,19 +122,24 @@ def add_item(st: dict, **kw) -> dict:
 
 # ──────────────────────────── 찾기 ────────────────────────────
 
-def env_dir(name: str) -> Path | None:
-    raw = os.environ.get(name, "").strip()
+def cfg(key: str, default: str = "") -> str:
+    """이 스킬 설정. 중앙 .env 의 PERSONAL_KNOWLEDGE_INBOX__KEY 는 load_env 뒤 KEY 로 들어온다(skill_env 규칙)."""
+    return (os.environ.get(f"PERSONAL_KNOWLEDGE_INBOX__{key}") or os.environ.get(key) or default).strip()
+
+
+def env_dir(key: str) -> Path | None:
+    raw = cfg(key)
     return Path(raw).expanduser() if raw else None
 
 
 def kakao_dir() -> Path:
-    return env_dir("PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR") or documents_dir() / "카카오톡 받은 파일"
+    return env_dir("KAKAO_DIR") or documents_dir() / "카카오톡 받은 파일"
 
 
 def downloads_dir() -> Path:
     """.env 값 → Windows 에 설정된 '다운로드' 폴더(D:\\Downloads 처럼 옮겼을 수 있음) → <홈>/Downloads."""
-    if env_dir("PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS"):
-        return env_dir("PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS")
+    if env_dir("DOWNLOADS"):
+        return env_dir("DOWNLOADS")
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
@@ -148,8 +153,8 @@ def downloads_dir() -> Path:
 
 def drop_dirs() -> list[Path]:
     dirs = [downloads_dir()]
-    if env_dir("PERSONAL_KNOWLEDGE_INBOX__DROP"):
-        dirs.append(env_dir("PERSONAL_KNOWLEDGE_INBOX__DROP"))
+    if env_dir("DROP"):
+        dirs.append(env_dir("DROP"))
     return [d for d in dirs if d.is_dir()]
 
 
@@ -369,7 +374,7 @@ def summarize(transcript: Path, it: dict, ask=None) -> None:
 def whisper_text(audio: Path) -> Path:
     sys.path.insert(0, str(SKILLS / "teacherlesson-assistant"))
     import transcribe  # 수업 비서와 같은 엔진·고쳐 쓰기 사전
-    run = transcribe.load_transcriber(os.environ.get("PERSONAL_KNOWLEDGE_INBOX__WHISPER_MODEL", "small"))
+    run = transcribe.load_transcriber(cfg("WHISPER_MODEL", "small"))
     segs = run(audio)
     out = data_dir() / "transcripts" / (audio.stem + ".txt")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -451,7 +456,7 @@ def clova_step(st: dict, log=print, factory=None, app_notes: bool = False, wait_
 
 
 def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> None:
-    engine = os.environ.get("PERSONAL_KNOWLEDGE_INBOX__AUDIO", "clova").strip().lower()
+    engine = cfg("AUDIO", "clova").lower()
     for a in new_audio(kakao_dir(), st):
         it = add_item(st, kind="녹음", source=a.name, path=str(a), title=a.stem, status="클로바 대기")
         st["files"][file_key(a)] = it["no"]
@@ -499,6 +504,8 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
         if fresh:
             judge_keep(st, fresh, ask, log)
         save_state(st)
+
+    auto_inbox(st, log)  # 준비된 것은 모두 00_Inbox 로 — 거르기·옮기기는 인박스에서
 
 
 def judge_keep(st: dict, notes: list[dict], ask=None, log=print) -> None:
@@ -558,7 +565,8 @@ def plan_table(st: dict) -> str:
 
 
 def vault_path() -> Path:
-    raw = os.environ.get("PERSONAL_OBSIDANSYSTEM_MAIN__VAULT", "").strip()
+    raw = (os.environ.get("PERSONAL_OBSIDANSYSTEM_MAIN__VAULT") or env_values("personal-obsidansystem-main").get("VAULT", "")).strip()
+    raw = os.path.expandvars(raw)
     if not raw or not Path(raw).is_dir():
         raise SystemExit("볼트 경로가 없어요 — 중앙 .env 의 PERSONAL_OBSIDANSYSTEM_MAIN__VAULT 를 확인하세요.")
     return Path(raw)
@@ -569,10 +577,34 @@ def safe_name(title: str) -> str:
     return re.sub(r"\s+", " ", s)[:80].strip() or "제목없음"
 
 
+def yaml_q(v: str) -> str:
+    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def recorded_date(it: dict) -> str:
+    """'음성 261204_141043' → 2026-12-04, 못 읽으면 표에 들어온 날."""
+    m = re.search(r"(?<!\d)(\d{2})(\d{2})(\d{2})_\d{6}", it.get("source", ""))
+    return f"20{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else (it.get("added") or "")[:10]
+
+
+def verdict_lines(it: dict) -> list[str]:
+    """인박스에서 거를 LLM 이 참고할 Gemini 판정."""
+    out = []
+    if it.get("verdict"):
+        out.append(f"판정: {it['verdict']}")
+    if it.get("reason"):
+        out.append(f"판정이유: {yaml_q(it['reason'])}")
+    if it.get("truncated"):
+        out.append("잘림: true")
+    return out
+
+
 def keep_note_md(it: dict, body: str) -> str:
-    fm = ["---", f"domain: {it.get('domain') or '자기'}", "engine: concept", "type: idea", "source: google-keep"]
+    fm = ["---", f"domain: {it.get('domain') or '자기'}", "engine: concept", "type: idea",
+          f"출처: Google Keep ({(it.get('added') or '')[:10]})"]
     if it.get("labels"):
-        fm.append("labels: [" + ", ".join(f'"{l}"' for l in it["labels"]) + "]")
+        fm.append("태그: [" + ", ".join(yaml_q(l) for l in it["labels"]) + "]")
+    fm += verdict_lines(it)
     return "\n".join(fm + ["---", "", f"# {it['title']}", ""]) + re.sub(r"\A# .+\n+", "", body)
 
 
@@ -593,7 +625,8 @@ def apply_items(st: dict, numbers: list[int], vault: Path, today: str | None = N
             fm, rest = split_frontmatter(body)
             keep_keys = ["domain", "engine", "topic", "type"] + (["민감"] if fm.get("민감", "").lower() == "true" else [])
             lines = [f"{k}: {fm[k]}" for k in keep_keys if fm.get(k)]
-            lines += [f"source: {fm.get('kind', '녹음')} 녹음", f"recorded: {it['source']}", f"added: {today}"]
+            lines += [f"출처: 클로바노트 {fm.get('kind', '녹음')} 녹음 ({recorded_date(it)}, {Path(it['source']).stem})"]
+            lines += verdict_lines(it)
             md = "---\n" + "\n".join(lines) + "\n---\n" + rest
         out, n = inbox / f"{safe_name(it['title'])}.md", 2
         while out.exists():
@@ -601,6 +634,26 @@ def apply_items(st: dict, numbers: list[int], vault: Path, today: str | None = N
         out.write_text(md, encoding="utf-8")
         it.update(status="반영", vault_note=out.name)
         done.append(out.name)
+    return done
+
+
+def auto_inbox(st: dict, log=print, vault: Path | None = None) -> list[str]:
+    """준비가 끝난 것을 모두 볼트 00_Inbox 로(거르기·옮기기는 인박스에서 LLM 이). 비밀값 메모만 넣지 않는다.
+    .env PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX=0 이면 예전처럼 표에서 고른 것만(apply)."""
+    if cfg("AUTO_INBOX", "1") == "0":
+        return []
+    for it in st["items"]:
+        if it["status"] == "대기" and it.get("secret"):
+            it["status"] = "버림"
+            log(f"  비밀값 메모는 넣지 않음({it['no']}번) — Keep 에서 지우고 키를 새로 발급하세요")
+    try:
+        vault = vault or vault_path()
+    except SystemExit as exc:
+        log(str(exc))
+        return []
+    done = apply_items(st, [it["no"] for it in st["items"] if it["status"] == "대기"], vault)
+    for name in done:
+        log(f"  00_Inbox 에 넣음: {name}")
     return done
 
 

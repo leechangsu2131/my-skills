@@ -51,6 +51,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS", str(down))
     monkeypatch.delenv("PERSONAL_KNOWLEDGE_INBOX__DROP", raising=False)
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUDIO", "clova")
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX", "0")   # 넣기는 아래 시험에서 따로
     return {"data": data, "kakao": kakao, "down": down, "vault": vault}
 
 
@@ -101,7 +102,7 @@ def test_prep_clova_flow_and_apply(env):
 
     done = collect.apply_items(st, [rec[0]["no"]], env["vault"], today="2026-12-06")
     note = (env["vault"] / "00_Inbox" / done[0]).read_text(encoding="utf-8")
-    assert note.startswith("---\ndomain: 수업\nengine: concept\ntopic: [질문 설계]\ntype: 리소스\nsource: 강의 녹음")
+    assert note.startswith("---\ndomain: 수업\nengine: concept\ntopic: [질문 설계]\ntype: 리소스\n출처: 클로바노트 강의 녹음 (2026-12-04, 음성 261204_141043)")
     assert "kind:" not in note and "# 질문을 설계하면" in note
     assert collect.apply_items(st, [rec[0]["no"]], env["vault"]) == []   # 두 번 넣지 않음
 
@@ -126,7 +127,8 @@ def test_keep_web_new_only(env, tmp_path, monkeypatch):
     assert "옛 메모" not in seen_prompts[0]
     done = collect.apply_items(st, [keep[0]["no"]], env["vault"])
     note = (env["vault"] / "00_Inbox" / done[0]).read_text(encoding="utf-8")
-    assert "domain: 사고" in note and 'labels: ["생각"]' in note and "# 질문이 사고를 만든다" in note
+    assert "domain: 사고" in note and '태그: ["생각"]' in note and "# 질문이 사고를 만든다" in note
+    assert "출처: Google Keep (" in note and "판정: 승격" in note and '판정이유: "이어짐"' in note
 
 
 def test_failed_summary_kept_for_retry(env):
@@ -281,3 +283,20 @@ def test_manual_txt_of_already_fetched_recording_is_not_summarized_again(env):
     collect.prep(st, ask=lambda f, p: pytest.fail("다시 요약하면 안 됨"), log=lambda m: None,
                  clova=lambda log=None: pytest.fail("열 일 없음"))
     assert len(st["items"]) == 1
+
+
+def test_auto_inbox_puts_everything_but_secrets(env, monkeypatch):
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX", "1")
+    monkeypatch.setenv("PERSONAL_OBSIDANSYSTEM_MAIN__VAULT", str(env["vault"]))
+    data = {"notes": [{"title": "", "text": "질문이 사고를 만든다", "items": [], "labels": []},
+                      {"title": "", "text": "장보기 우유", "items": [], "labels": []},
+                      {"title": "", "text": "토큰 github_pat_" + "C3" * 20, "items": [], "labels": []}]}
+    (env["down"] / "keep-2026-12-06_2100.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda f, p: "| 1 | 승격 | 질문이 사고를 만든다 | 사고 | 이어짐 |\n| 2 | 버림 | 장보기 | 자기 | 할 일 |",
+                 log=lambda m: None)
+    names = sorted(x.name for x in (env["vault"] / "00_Inbox").iterdir())
+    assert len(names) == 2, "버림 제안도 인박스에(거르기는 인박스에서), 비밀값 메모만 빠짐"
+    texts = "".join((env["vault"] / "00_Inbox" / n).read_text(encoding="utf-8") for n in names)
+    assert "github_pat_C3" not in texts and "판정: 버림" in texts
+    assert [i["status"] for i in st["items"]] == ["반영", "반영", "버림"]

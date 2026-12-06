@@ -1,11 +1,11 @@
 ---
 name: personal-knowledge-inbox
-description: 카톡 '나에게 보내기'로 받은 녹음(연수·강의·회의)과 Google Keep에 쌓인 메모를 모아, 녹음은 클로바 노트에 자동으로 올려 받아쓴 글로 요약 노트 초안을 만들고 Keep 새 메모는 승격·보류·버림 판정을 붙여 표로 보여 준 뒤 승인한 것만 옵시디언 볼트 00_Inbox에 넣는다. 모으기·요약은 매일 밤 자동. '지식 정리해줘', '녹음 정리', '클로바 노트', '킵 메모 정리', 'Keep 새 메모', '모아 둔 것 정리', '지식 모으기' 같은 요청에 쓴다.
+description: 카톡 '나에게 보내기'로 받은 녹음(연수·강의·회의)과 Google Keep에 쌓인 메모를 모아, 녹음은 클로바 노트에 자동으로 올려 받아쓴 글로 요약 노트 초안을 만들고 Keep 새 메모는 승격·보류·버림 판정을 붙여 옵시디언 볼트 00_Inbox에 넣는다(매일 밤 자동). 거르기·옮기기는 그 뒤 인박스 정리에서. '지식 정리해줘', '녹음 정리', '클로바 노트', '킵 메모 정리', 'Keep 새 메모', '모아 둔 것 정리', '지식 모으기' 같은 요청에 쓴다.
 metadata:
   category: 개인·생활
   status: 개발
-  version: v0.2.0
-  summary: 카톡 받은 녹음을 전용 크롬으로 클로바 노트에 올려 받아쓴 글을 가져오고, Keep 북마클릿 파일과 함께 Gemini CLI로 요약 초안·승격 판정을 만들고(매일 밤 자동), 승인한 것만 볼트 00_Inbox에 넣는다.
+  version: v0.3.0
+  summary: 카톡 받은 녹음을 전용 크롬으로 클로바 노트에 올려 받아쓴 글을 가져오고, Keep 북마클릿 파일과 함께 Gemini CLI로 요약 초안·승격 판정을 만들어 볼트 00_Inbox에 넣는다(매일 밤 자동, 비밀값 메모 제외). 거르기·옮기기는 인박스 정리에서.
 ---
 
 # personal-knowledge-inbox — 지식 모으기
@@ -20,7 +20,8 @@ metadata:
 | 2. 받아쓰기 | 자동(클로바 노트) | 전용 크롬(포트 9224, 창수 네이버 로그인)으로 [클로바 노트](https://clovanote.naver.com)에 올리고, 받아쓰기가 끝나면 글을 가져옴(최대 30분 기다림). 같은 이름 노트가 이미 있으면 다시 올리지 않음. 손으로 내려받은 txt/docx 도 받음 |
 | 3. Keep | 교사 | keep.google.com 에서 즐겨찾기 **'Keep 내보내기'** 한 번 누름 → `keep-날짜.json` |
 | 4. 준비 | 자동(매일 21:00) | `collect.py prep --quiet` — 1~2단계 + 다운로드 폴더의 Keep 파일 → Gemini CLI로 요약 초안·승격 판정. 볼트는 안 건드림. 올릴 녹음이 있을 때만 크롬 창이 잠깐 뜨고 닫힘 |
-| 5. 넣기 | 교사 승인 | "지식 정리해줘" → Claude가 `plan` 표 → 교사가 고른 번호만 `apply` → 볼트 `00_Inbox` |
+| 5. 넣기 | 자동 | 준비된 것은 **모두** 볼트 `00_Inbox` 로(교사 결정 2026-12-06: 인박스에 먼저 넣고 거르기는 그 뒤). Gemini 판정은 노트 머리말 `판정`·`판정이유` 에. 비밀값 메모만 넣지 않음 |
+| 6. 거르기·옮기기 | LLM(Claude) → 교사 승인 | 인박스 정리(`personal-obsidansystem-main`): `판정: 버림` 은 지우기 후보, 나머지는 제목·속성·옮길 폴더 표 → 승인 후 이동 |
 
 클로바 노트를 쓸 수 없을 때: `python collect.py whisper` — 이 PC(그래픽카드 없이 CPU)에서 faster-whisper로 받아쓴다(수업 비서와 같은 엔진·고쳐 쓰기 사전, 95분 녹음이면 수십 분). 늘 이 PC로 하려면 `.env` 에 `PERSONAL_KNOWLEDGE_INBOX__AUDIO=whisper`.
 
@@ -29,8 +30,8 @@ metadata:
 휴대폰 클로바 노트 앱으로 녹음한 노트는 사람이 `prep` 을 돌릴 때 표에 **'앱 노트'** 로만 올라온다(수업·통화 녹음이 섞여 있어 저절로 가져오지 않음). 가져올 것만 `take <번호>`.
 
 ## Claude 행동 지침
-- "지식 정리해줘" → `python collect.py prep`(새것 모으기, 1~3분) → 표를 보여 준다. 승격 판정은 Gemini 제안일 뿐이다: 볼트 기존 노트와 이어지는지 낱말 검색으로 한두 개 확인해 한 줄 덧붙여도 좋다(볼트 전체를 읽지 않는다).
-- **교사가 번호를 고른 뒤에만** `apply <번호들>`. 넣지 않을 것은 `drop <번호들>`. 초안을 고치고 싶다고 하면 표의 초안 파일(`data_dir()/drafts/<번호>.md`)을 고친 뒤 apply.
+- "지식 정리해줘" → `python collect.py prep`(새것 모으기 → 00_Inbox, 1~3분) → 이어서 `personal-obsidansystem-main` 의 인박스 정리 순서로 거르기·옮기기 표를 만든다. 판정은 Gemini 제안일 뿐이다: 볼트 기존 노트와 이어지는지 낱말 검색으로 한두 개 확인한다(볼트 전체를 읽지 않는다).
+- 인박스에 넣기 전에 고르고 싶으면 중앙 `.env` `PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX=0` → 예전처럼 표에서 `apply <번호들>`·`drop <번호들>`.
 - 녹음 요약 초안을 보여 줄 때는 '핵심 내용'만 짧게. 원문(받아쓴 글)은 볼트에 넣지 않는다(운용지침: 원시 기록은 볼트에 통째로 옮기지 않음). 받아쓴 글은 `data_dir()/sources`, `transcripts`에 남는다.
 - `kind: 하루기록`으로 나온 녹음은 이 스킬로 넣지 말고 `personal-daily-intake`로 돌린다고 알린다.
 - Keep 메모의 비밀값(토큰·키·비번)은 Gemini 로 보내기 전에 가려지고, 그 메모는 '버림'으로 고정돼 볼트에 넣을 수 없다. 표에 그런 줄이 나오면 **Keep 에서 지우고 키를 새로 발급**하라고 알린다. 표 화면에도 비밀값을 옮겨 적지 않는다.
@@ -65,11 +66,12 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 | `PERSONAL_KNOWLEDGE_INBOX__DROP` | 없음 | 한 군데 더(예: 구글 드라이브 폴더 — 휴대폰에서 받아쓴 글을 넣어 두기) |
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO` | `clova` | `whisper` 면 새 녹음을 이 PC 에서 바로 받아씀, 그 밖의 값이면 손으로 내려받은 txt 만 기다림 |
 | `PERSONAL_KNOWLEDGE_INBOX__CHROME` | 자동 | chrome.exe 경로(못 찾을 때) |
+| `PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX` | `1` | `0` 이면 인박스에 넣기 전에 표에서 고름 |
 | `PERSONAL_KNOWLEDGE_INBOX__WHISPER_MODEL` | `small` | faster-whisper 모델 |
 
 ## 넣는 모양
-- 녹음 → `00_Inbox/<주어+핵심 주장 제목>.md`: `domain`·`engine: concept`·`topic`·`type: 리소스`·`source: 강의 녹음`, 본문 = 한 줄 요약·핵심 내용·바로 써먹을 것·기억할 말·내 생각(빈칸). 내 생각을 채우면 `type`을 감상문·종합으로 바꿀 수 있다(운용지침 §3).
-- Keep → `00_Inbox/<제안 제목>.md`: `domain`(제안)·`engine: concept`·`type: idea`·`source: google-keep`·`labels`, 본문 = 메모 그대로.
+- 녹음 → `00_Inbox/<주어+핵심 주장 제목>.md`: `domain`·`engine: concept`·`topic`·`type: 리소스`·`출처: 클로바노트 강의 녹음 (녹음 날, 파일 이름)`, 본문 = 한 줄 요약·핵심 내용·바로 써먹을 것·기억할 말·내 생각(빈칸). 내 생각을 채우면 `type`을 감상문·종합으로 바꿀 수 있다(운용지침 §3).
+- Keep → `00_Inbox/<제안 제목>.md`: `domain`(제안)·`engine: concept`·`type: idea`·`출처: Google Keep (가져온 날)`·`태그`(라벨)·`판정`·`판정이유`·`잘림: true`(목록에서 잘린 글), 본문 = 메모 그대로(비밀값은 가림).
 - 그다음은 평소 인박스 정리(`personal-obsidansystem-main`).
 
 ## 문서

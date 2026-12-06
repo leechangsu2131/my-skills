@@ -2377,7 +2377,12 @@ function enterGame() {
   catch (e) { hideTitle(); say({ name: '오류', text: '장수 명부(generals.json)를 읽지 못했습니다.\n"실행.bat"으로 열었는지, 명부를 만들었는지(scripts\\build_roster.py) 확인해 주세요.' }); return; }
   auditTickets();
   hud(); tick(); loadCamp(false); loadProfiles().then(loadMgr);
-  setInterval(() => { if (!document.hidden) loadMgr(); }, 10000);  // 출진·귀환 연출이 늦지 않게(현황판이 켜져 있으면 몇 초 단위 소식)
+  setInterval(() => { if (!document.hidden) loadMgr(); }, 10000);
+  // 서버가 새 판으로 바뀌면(실행.bat 을 다시 눌러 옛 서버를 끄고 새로 켬) 이 탭이 스스로 새로고침 — 탭이 둘 생기지 않게
+  let serverVer = null;
+  setInterval(async () => {
+    try { const h = await fetch('/api/hello').then(r => r.json()); if (serverVer && h.version && h.version !== serverVer) { save(); setTimeout(() => location.reload(), 300); } serverVer = h.version || serverVer; } catch (e) { }
+  }, 12000);  // 출진·귀환 연출이 늦지 않게(현황판이 켜져 있으면 몇 초 단위 소식)
   requestAnimationFrame(frame);
   showTitle();
 })();

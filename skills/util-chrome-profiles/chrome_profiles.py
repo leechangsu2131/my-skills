@@ -7116,14 +7116,29 @@ class Manager(QMainWindow):
         return best
 
     # ───── 현황판 (ISSUE-030 ①): 이 PC 안에서만 열리는 웹 페이지 ─────
-    def open_dashboard(self, *_):
-        if not (self.dashboard and self.dashboard.running):
-            try:
-                port = int(os.environ.get("UTIL_CHROME_PROFILES__DASHBOARD_PORT") or 8765)
-            except ValueError:
-                port = 8765
+    def start_dashboard_server(self, *_) -> None:
+        """현황판 서버만 켠다(브라우저 탭은 안 엶). 매니저를 켜면 저절로 — 삼국지 군영·dashboard.py 같은 같은 PC 도구가
+        현황판을 안 열어도 창 상태·맡기기·창 앞으로 등을 쓸 수 있게(ISSUE-073). 이미 켜져 있으면 그대로."""
+        if self.dashboard and self.dashboard.running:
+            return
+        try:
+            port = int(os.environ.get("UTIL_CHROME_PROFILES__DASHBOARD_PORT") or 8765)
+        except ValueError:
+            port = 8765
+        try:
             self.dashboard = dashboard.DashboardServer(port, info_path=dashboard.INFO_PATH)
             self.dashboard.start()
+            self.dashboard.set_state(self.dashboard_state())
+            self.dashboard.set_chats(self.dashboard_chats())
+            self._dashboard_at = time.time()
+        except Exception as exc:   # 못 켜도 매니저는 그대로 — 현황판 열기를 누르면 다시 시도
+            automation_log("현황판 서버 자동 시작 실패", [type(exc).__name__])
+
+    def open_dashboard(self, *_):
+        self.start_dashboard_server()
+        if not (self.dashboard and self.dashboard.running):
+            self.statusBar().showMessage("현황판 서버를 켜지 못했습니다(automation.log 참고)", 10000)
+            return
         self.dashboard.set_state(self.dashboard_state())
         self.dashboard.set_chats(self.dashboard_chats())
         self._dashboard_at = time.time()
@@ -10342,6 +10357,7 @@ def main():
     sys.excepthook = log_exception
     window = Manager()
     window.show()
+    QTimer.singleShot(3000, window.start_dashboard_server)   # 현황판 서버는 늘 켜 둠(탭은 안 엶, ISSUE-073)
     sys.exit(app.exec())
 
 

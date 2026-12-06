@@ -857,7 +857,8 @@ function drawSeat(s, t) {
     cx.strokeStyle = ss.live ? '#b03a2ecc' : '#6b4a1f88'; cx.setLineDash([4, 4]); cx.lineWidth = 2; cx.beginPath(); cx.arc(s.x, y, 18, 0, 7); cx.stroke(); cx.setLineDash([]);
     cx.fillStyle = '#6b4a1f99'; cx.font = `16px ${FONT}`; cx.fillText('空', s.x, y + 6);
     cx.font = `12px ${FONT}`; cx.fillStyle = ss.live ? '#7b241c' : '#6b4a1f99'; cx.fillText(lbl, s.x, y + 34);
-    if (ss.live && stIcon && (ss.st !== '고전' || Math.floor(t / 400) % 2)) { cx.font = '18px sans-serif'; cx.fillText(stIcon, s.x, y - 26); }
+    if ((ss.live || ss.mgr) && stIcon && (ss.st !== '고전' || Math.floor(t / 400) % 2)) { cx.font = '18px sans-serif'; cx.fillText(stIcon, s.x, y - 26); }
+    if (ss.mgr) drawWaitBadge(s, s.x + 20, y - 34, t);
     return;
   }
   const g = BY[ss.card]; if (!g) return;
@@ -900,6 +901,7 @@ function drawSeat(s, t) {
   const petition = ss.st !== '고전' && state.petitions.some(p => p.card === ss.card);
   const icon = stIcon || (petition ? '📨' : '');
   if (icon && (ss.st !== '고전' || Math.floor(t / 400) % 2)) { cx.font = '18px sans-serif'; cx.fillText(icon, s.x, top - 8); }
+  if (ss.mgr) drawWaitBadge(s, s.x + 30, top - 14, t);
 }
 // 마우스 아래 자리(입간판은 자리 점보다 위로 솟아 있어 중심을 조금 올려 잰다)
 function seatAt(x, y) {
@@ -921,7 +923,7 @@ function showHoverCard(seat, e) {
       <div>통 ${g.통솔} · 무 ${g.무력} · 지 ${g.지력} · 정 ${g.정치} · 매 ${g.매력}</div>
       <div>특기: ${esc(((loreOf(g) && loreOf(g).traits && loreOf(g).traits.length) ? loreOf(g).traits.map(t => t.name) : traitsKo(g)).slice(0, 5).join('·') || '-')}</div>
       <div>전법: ${esc(o.skill || '없음')}</div>
-      <div class="muted">${esc(seatLabel(seat))} · ${esc(stTxt)}</div>`;
+      <div class="muted">${esc(seatLabel(seat))} · ${esc(stTxt)}</div>${ss.mgr && waitText(seat) ? `<div><b>${esc(waitText(seat))}</b></div>` : ''}`;
   }
   el.style.display = 'block';
   const w = el.offsetWidth, h = el.offsetHeight;
@@ -1671,6 +1673,65 @@ async function sortieAssign(grp, item, ja) {
   say({ g: g || null, icon: '令', name: g ? g.표시명 : '전령', text: `${g ? voice(g).go + '\n' : ''}'${item}' 출진 준비가 되었사옵니다.\n매니저 창에 [맡기기] 확인 창이 떴사옵니다. 맡길 창과 첫 메시지를 확인하고 눌러 주십시오.`, opts: [{ t: '무운을 비노라', fn: closeDlg }] });
   setTimeout(loadMgr, 25000);
 }
+// ───────── 보고서: 기다린 시간 · 마지막 답 · 이전에 맡긴 일 ─────────
+function minsSince(ts) { const t = Date.parse(String(ts || '').replace(' ', 'T')); return isNaN(t) ? null : Math.max(0, Math.round((Date.now() - t) / 60000)); }
+function fmtShort(m) { return m == null ? '' : m < 60 ? `${m}분` : m < 1440 ? `${Math.floor(m / 60)}시간` : `${Math.floor(m / 1440)}일`; }  // 지도 패용
+function fmtMin(m) { return m == null ? '' : m < 60 ? `${m}분` : m < 1440 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${Math.floor(m / 1440)}일`; }
+function waitText(seat) {
+  const w = mgrWin(seat); if (!w) return '';
+  const m = minsSince(w.since), d = fmtMin(m);
+  if (w.blocked) return `🚧 막힌 지 ${d}`;
+  if (w.kind === 'ask' || w.kind === 'unread') return `❓ 주공의 답을 기다린 지 ${d}`;
+  if (w.kind === 'done') return `✅ 답이 끝나고 다음 명을 기다린 지 ${d}`;
+  if (w.kind === 'run') return `⚔ 답하는 중 ${d}째`;
+  if (w.kind === 'stopped') return `💤 ${w.pause || w.kind_note || '병량 고갈'}`;
+  return w.open ? `쉬는 중 ${d}` : '창 닫힘';
+}
+function drawWaitBadge(s, x, y, t) {  // 지도 입간판 옆 작은 패: 기다린 분(오래될수록 진하게)
+  const w = mgrWin(s); if (!w) return;
+  let txt = '', col = '';
+  const m = minsSince(w.since);
+  if (w.blocked || w.kind === 'ask' || w.kind === 'unread') { txt = fmtShort(m); col = '192,57,43'; }
+  else if (w.kind === 'done') { txt = fmtShort(m); col = '39,124,72'; }
+  else if (w.kind === 'stopped') { const mm = String(w.pause || '').match(/\d{1,2}:\d\d/); if (mm) { txt = '⏸' + mm[0]; col = '90,90,90'; } }
+  if (!txt || m == null) return;
+  const a = (w.kind === 'ask' || w.blocked) && m >= 30 ? 0.75 + 0.25 * Math.sin(t / 250) : 0.9;  // 30분 넘게 기다리면 깜빡
+  cx.font = `bold 10px ${FONT}`; const tw = cx.measureText(txt).width + 8;
+  cx.fillStyle = `rgba(${col},${a})`; rr(x - 2, y - 10, tw, 14, 7); cx.fill();
+  cx.fillStyle = '#fff'; cx.textAlign = 'left'; cx.fillText(txt, x + 2, y + 1); cx.textAlign = 'center';
+}
+function showReport(seat) {
+  closeDlg();
+  const ss = state.seats[seat.id], g = ss.card && BY[ss.card], sid = seatProfile(seat), w = mgrWin(seat);
+  if (!w) return toast('이 자리의 크롬 창 소식이 없습니다.');
+  const work = (w.work || []).map((x, i) => `<li>${esc(x.title)} <span class="muted">${esc(String(x.last || '').slice(5, 16))}${x.first && x.first !== x.last ? ' (처음 ' + esc(String(x.first).slice(5, 16)) + ')' : ''}</span>${x.title === w.chat_title ? ' <span class="tag up">지금</span>' : ''}
+      ${x.url && sid ? `<span class="pbtn" data-wurl="${i}">🌐 이 대화 열기</span>` : ''}</li>`).join('');
+  openPanel(`보고서 — ${g ? g.표시명 + ' · ' : ''}${seatLabel(seat)}`,
+    `<div class="row" style="align-items:center">${g ? portrait(g, true) : '<div class="pt sm"><span>空</span></div>'}<div style="flex:1">
+       <div style="font-size:20px"><b>${esc(waitText(seat) || ss.st)}</b></div>
+       <div>지금 대화: <b>${esc(w.chat_title || '-')}</b> <span class="muted">${esc(w.status || '')} ${esc(w.kind_note || '')}</span></div>
+       <div class="muted">${mgrLine()}</div></div></div>
+     <h3>📨 마지막 보고</h3><div id="lastChat" class="muted">읽는 중…</div>
+     <h3>📜 이전에 맡긴 일 <span class="muted">(어제·오늘 이 창의 대화, 최근 순)</span></h3>${work ? `<ul class="list">${work}</ul>` : '<p class="muted">기록이 없습니다.</p>'}
+     <div style="margin-top:8px">${sid ? '<span class="pbtn" id="rpOpen">🌐 지금 대화 열기</span>' : ''}${ss.st !== '교전' && ss.st !== '병량고갈' ? '<span class="pbtn" id="rpGo">⚔ 출진</span>' : ''}${g ? '<span class="pbtn" id="rpMosa">🪶 모사에게 다음 말 묻기</span>' : ''}</div>`);
+  for (const b of $('pbody').querySelectorAll('[data-wurl]')) b.onclick = () => openIn(sid, w.work[+b.dataset.wurl].url);
+  if ($('rpOpen')) $('rpOpen').onclick = () => openIn(sid, (w.work || []).find(x => x.title === w.chat_title && x.url)?.url || PROF.lastClaude[sid] || 'https://claude.ai/');
+  if ($('rpGo')) $('rpGo').onclick = () => showSortie(seat);
+  let last = '';
+  if ($('rpMosa')) $('rpMosa').onclick = () => {
+    const p = taskPrompt(g, seat) + (last ? `\n\n참고 — Claude 의 마지막 답(뒷부분):\n「${last.slice(-900)}」` : '');
+    copyText(p, '모사에게 줄 글(마지막 답 포함)을 복사했습니다. ChatGPT 에 붙여 넣으십시오.');
+    const ms = mosaSid(g); ms ? openIn(ms, 'https://chatgpt.com/') : window.open('https://chatgpt.com/', '_blank', 'noopener');
+  };
+  fetch('/api/mgr/chat?sid=' + encodeURIComponent(sid || '')).then(r => r.json()).then(r => {
+    const box = $('lastChat'); if (!box) return;
+    if (!r.ok || !r.messages || !r.messages.length) { box.textContent = (r && r.msg) || '읽을 대화가 없습니다.'; return; }
+    const lastC = [...r.messages].reverse().find(m => m.who !== '나');
+    last = lastC ? lastC.text : '';
+    box.className = '';
+    box.innerHTML = r.messages.map(m => `<div style="margin:4px 0;padding:6px 8px;border-radius:6px;background:${m.who === '나' ? '#f3e6c4' : '#fff8'};white-space:pre-wrap;max-height:180px;overflow:auto"><b>${m.who === '나' ? '주공(나)' : esc(m.who)}</b> <span class="muted">${esc(m.when || '')}</span>\n${esc(m.text.length > 700 ? '…' + m.text.slice(-700) : m.text)}</div>`).join('');
+  }).catch(() => { const box = $('lastChat'); if (box) box.textContent = '읽지 못했습니다.'; });
+}
 function mgrAge() { return MGR && MGR.at ? Math.round((Date.now() - new Date(MGR.at.replace(' ', 'T')).getTime()) / 60000) : null; }
 function mgrLine() {
   if (!MGR || !MGR.ok) return '크롬 프로필 매니저 기록을 찾지 못했습니다(매니저를 켜 두면 1분마다 기록합니다).';
@@ -1688,14 +1749,15 @@ function talkMgrSeat(seat) {
     대기: `${who} 창 — ${ss.open ? (ss.note || '쉬는 중') : '닫혀 있음'}${title ? `\n마지막 일: ${title}` : ''}`,
   }[ss.st] || ss.st;
   const head = g ? voice(g)[ss.st === '고전' ? 'hard' : 'hi'] + '\n' : '';
-  const opts = [];
+  const opts = [{ t: '📜 보고서 — 기다린 시간·마지막 답·이전에 맡긴 일', fn: () => showReport(seat) }];
   if (ss.st !== '교전' && ss.st !== '병량고갈') opts.push({ t: '⚔ 출진 — 맡김표에서 일 고르기', fn: () => showSortie(seat) });
   opts.push(...openOpts(seat));
   if (g) opts.push({ t: '열전 보기', fn: () => { closeDlg(); showBio(g); } }, { t: `🪶 모사 ${mosaOf(g)}에게 청하기`, fn: () => mosaQuest(g) }, { t: `훈련 (군자금 ${TRAIN_COST} → 경험치 +${TRAIN_EXP})`, fn: () => train(seat) });
   opts.push({ t: g ? '장수 교체' : '장수 임명', fn: () => showAssign(seat) });
   if (g) opts.push({ t: '해임 (자리 비우기)', fn: () => { Object.assign(ss, { card: null }); save(); closeDlg(); } });
   opts.push({ t: '물러가라', fn: closeDlg });
-  say({ g: g || null, icon: g ? undefined : '空', name: `${g ? g.표시명 + ' · ' : ''}${seatLabel(seat)}`, text: head + now, opts });
+  const wt = waitText(seat);
+  say({ g: g || null, icon: g ? undefined : '空', name: `${g ? g.표시명 + ' · ' : ''}${seatLabel(seat)}`, text: head + now + (wt ? `\n(${wt})` : ''), opts });
 }
 
 // ───────── 친밀도 · 결의형제 (ISSUE-012) ─────────

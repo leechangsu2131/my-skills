@@ -27,8 +27,19 @@ def _state_dir() -> Path:
     return data_dir("util-chrome-profiles", create=False) / "state"
 
 
-def replay(root: Path, now: datetime | None = None) -> tuple[dict, str, dict]:
-    """(창 key → 줄, 마지막 기록 시각, 맨 위 덧붙임) — 오늘(없으면 어제) 파일의 마지막 전부 기록부터 맞춘다."""
+BLIP_SEC = 180
+
+
+def _secs(a: str, b: str) -> float:
+    try:
+        return (datetime.strptime(b, "%Y-%m-%d %H:%M:%S") - datetime.strptime(a, "%Y-%m-%d %H:%M:%S")).total_seconds()
+    except ValueError:
+        return 1e9
+
+
+def replay(root: Path, now: datetime | None = None, hist: dict | None = None) -> tuple[dict, str, dict]:
+    """(창 key → 줄, 마지막 기록 시각, 맨 위 덧붙임) — 오늘(없으면 어제) 파일의 마지막 전부 기록부터 맞춘다.
+    hist 를 주면 창마다 {since: 지금 상태가 시작된 시각, titles: [{title, first, last}]}(어제·오늘)도 채운다."""
     now = now or datetime.now()
     recs: list[dict] = []
     for day in (now.date() - timedelta(days=1), now.date()):
@@ -42,6 +53,29 @@ def replay(root: Path, now: datetime | None = None) -> tuple[dict, str, dict]:
                 continue
             if isinstance(r, dict) and isinstance(r.get("w"), dict):
                 recs.append(r)
+    if hist is not None:
+        for r in recs:
+            t = str(r.get("t", ""))
+            for k, v in r["w"].items():
+                if not isinstance(v, dict):
+                    continue
+                h = hist.setdefault(k, {"kind": None, "since": t, "titles": [], "prev": None})
+                kind = v.get("kind")
+                if kind != h["kind"]:
+                    p = h["prev"]
+                    # 매니저를 다시 켜면 1분쯤 빈 상태(unread 등)를 거쳐 원래 상태로 돌아온다 → 3분 안에 원래대로면 시작 시각을 되살림
+                    if p and p[0] == kind and _secs(p[2], t) <= BLIP_SEC:
+                        h["prev"], h["kind"], h["since"] = None, kind, p[1]
+                    else:
+                        h["prev"] = (h["kind"], h["since"], t)
+                        h["kind"], h["since"] = kind, t
+                title = str(v.get("chat_title") or "").strip()
+                if title:
+                    ts = h["titles"]
+                    if ts and ts[-1]["title"] == title:
+                        ts[-1]["last"] = t
+                    else:
+                        ts.append({"title": title[:100], "first": t, "last": t})
     start = max((i for i, r in enumerate(recs) if r.get("full")), default=None)
     if start is None:
         return {}, "", {}
@@ -76,13 +110,30 @@ def _dashboard(method: str, path: str, body: dict | None = None) -> dict | None:
         d = json.loads(INFO_PATH.read_text(encoding="utf-8"))
         conn = http.client.HTTPConnection("127.0.0.1", int(d["port"]), timeout=3)
         data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
-        conn.request(method, f"{path}?t={d['token']}", body=data, headers={"Content-Type": "application/json"} if data else {})
+        sep = "&" if "?" in path else "?"
+        conn.request(method, f"{path}{sep}t={d['token']}", body=data, headers={"Content-Type": "application/json"} if data else {})
         resp = conn.getresponse()
         raw = resp.read()
         conn.close()
         return json.loads(raw or b"{}") if resp.status == 200 else None
     except Exception:
         return None
+
+
+def last_chat(sid: str) -> dict:
+    """그 프로필 창에서 매니저가 읽어 둔 최근 대화(현황판이 켜져 있을 때만). 마지막 몇 개만, 길면 자름."""
+    st = _dashboard("GET", "/api/state")
+    if st is None:
+        return {"ok": False, "msg": "매니저 현황판이 꺼져 있어 마지막 답을 읽을 수 없습니다(매니저에서 [현황판 열기])"}
+    key = next((k for k, s in _sid_map().items() if s == sid), sid)
+    card = next((c for g in st.get("groups", []) for c in g.get("cards", []) if c.get("key") == key and c.get("hwnd")), None)
+    if not card:
+        return {"ok": False, "msg": "그 창이 열려 있지 않습니다"}
+    chat = _dashboard("GET", f"/api/chat?hwnd={int(card['hwnd'])}")
+    msgs = (chat or {}).get("messages") or []
+    out = [{"who": str(m.get("who", ""))[:10], "text": str(m.get("text") or "")[-1200:], "when": str(m.get("when", ""))[:20]} for m in msgs[-4:]]
+    return {"ok": True, "title": card.get("chat_title") or "", "status": card.get("status") or "", "messages": out,
+            "msg": "" if out else "아직 읽어 둔 대화가 없습니다(매니저가 20초마다 읽습니다)"}
 
 
 def checklists() -> dict[str, list[dict]]:
@@ -131,7 +182,8 @@ KIND_OF_MARK = {"❓": "ask", "🚧": "blocked", "⏸": "pause", "▶": "resume"
 
 def build() -> dict:
     root = _state_dir()
-    win, at, top = replay(root)
+    hist: dict = {}
+    win, at, top = replay(root, hist=hist)
     try:
         fresh = bool(at) and (datetime.now() - datetime.strptime(at, "%Y-%m-%d %H:%M:%S")).total_seconds() <= FRESH_SEC
     except ValueError:
@@ -140,10 +192,27 @@ def build() -> dict:
     fresh = fresh or (st is not None and bool(win))
     smap = _sid_map()
     key_to_sid = {k: smap.get(k, k) for k in win}
+    cfg_hist = chrome_link.manager_config().get("chat_history") or {}
     windows = {}
     for k, v in win.items():
         row = {f: v.get(f) for f in FIELDS if v.get(f) not in (None, "")}
         row["key"] = k
+        h = hist.get(k) or {}
+        row["since"] = h.get("since", "")            # 지금 상태(답하는 중·내 답 필요·끝남…)가 시작된 시각
+        # 이전에 맡긴 일: 기록의 대화 제목(어제·오늘, 최근 순) + 매니저 계정 작업 기록(대화 주소가 있어 바로 열 수 있음)
+        seen = {}
+        for t in reversed(h.get("titles") or []):
+            if t["title"] not in seen:
+                seen[t["title"]] = {"title": t["title"], "first": t["first"], "last": t["last"], "url": ""}
+        for url, c in sorted(((cfg_hist.get(key_to_sid[k]) or {}).items()), key=lambda kv: str((kv[1] or {}).get("seen", "")), reverse=True):
+            if not isinstance(c, dict) or not str(url).startswith("https://claude.ai/"):
+                continue
+            ti = str(c.get("title") or "").strip()[:100]
+            if ti in seen:
+                seen[ti]["url"] = seen[ti]["url"] or url
+            elif ti:
+                seen[ti] = {"title": ti, "first": str(c.get("first", "")).replace("T", " "), "last": str(c.get("seen", "")).replace("T", " "), "url": url}
+        row["work"] = sorted(seen.values(), key=lambda x: x["last"], reverse=True)[:8]
         windows[key_to_sid[k]] = row
     # 내가 할 일: 매니저 현황판이 켜져 있으면 그것, 아니면 기록으로 같은 규칙(❓ 답 필요 · 🚧 일지 막힘)
     todo = []

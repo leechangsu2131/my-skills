@@ -178,6 +178,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json(camp_json(fetch=urllib.parse.parse_qs(url.query).get("fetch") == ["1"]))
         if url.path == "/api/mgr":
             return self._json(mgr_json())
+        if url.path == "/api/mgr/chat":  # 그 장수 창의 마지막 답(현황판이 켜져 있을 때, 읽기만)
+            sid = urllib.parse.parse_qs(url.query).get("sid", [""])[0][:200]
+            try:
+                return self._json(mgr_state.last_chat(sid))
+            except Exception as e:
+                return self._json({"ok": False, "msg": f"{type(e).__name__}: {e}"})
         if url.path == "/api/save":
             p = DATA / "save.json"
             return self._json(p.read_bytes() if p.is_file() else b"{}")

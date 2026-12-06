@@ -1216,18 +1216,37 @@ async function loadCamp(fetchRemote) {
   } catch (e) { CAMP = CAMP || { error: String(e) }; }
   campBusy = false; hud();
 }
+// 방면(저장소)별 지도: 천하 전체 = 방면마다 한 열, 탭 = 한 방면만 넓게 (교사 요청: 두 모드 다, 안 쓰는 모드는 나중에 정리)
+function worldFronts() { return CAMP && CAMP.fronts && CAMP.fronts.length ? CAMP.fronts : [{ id: null, name: '본국', count: (CAMP && CAMP.castles || []).length }]; }
+function worldMode() { const fs = worldFronts(); return fs.some(f => f.id && f.id === state.worldMode) ? state.worldMode : 'all'; }
 function layoutWorld() {
+  for (const r of CAMP.regions) r._hidden = true;
+  for (const k of CAMP.castles) { k._x = null; k._y = null; }
+  const fs = worldFronts(), mode = worldMode(), show = mode === 'all' ? fs : fs.filter(f => f.id === mode);
+  const X0 = 20, Y0 = 96, AW = 1080, AH = 644, head = mode === 'all' && show.length > 1 ? 26 : 0;
+  const tot = show.reduce((a, f) => a + Math.sqrt((f.count || 0) + 3), 0);
+  let x = X0, ci = 0;
+  CAMP._frontBoxes = [];
+  for (const f of show) {
+    const w = AW * Math.sqrt((f.count || 0) + 3) / tot;
+    const R = CAMP.regions.filter(r => !f.id || (r.front || fs[0].id) === f.id);
+    R.forEach(r => r._hidden = false);
+    ci = layoutRegionsIn(R, x, Y0 + head, w, AH - head, ci);
+    CAMP._frontBoxes.push({ f, x, y: Y0, w, head });
+    x += w;
+  }
+}
+function layoutRegionsIn(R, X0, Y0, AW, AH, idx) {
   // 성이 많은 주일수록 넓게: 주들을 줄에 나눠 담고(무게 = 성 수 + 1), 줄 안에서는 무게만큼 너비를 준다
-  const R = CAMP.regions, n = R.length, nrows = n <= 3 ? 1 : n <= 8 ? 2 : 3;
-  const X0 = 20, Y0 = 60, AW = 1080, AH = 680, gh = AH / nrows;
+  const n = R.length, nrows = n <= (AW < 500 ? 2 : 3) ? 1 : n <= (AW < 500 ? 4 : 8) ? 2 : n <= 12 ? 3 : 4, gh = AH / nrows;
   const rowsArr = Array.from({ length: nrows }, () => ({ list: [], wt: 0 }));
   for (const r of R) { const row = rowsArr.reduce((a, b) => b.wt < a.wt ? b : a); row.list.push(r); row.wt += r.count + 1; }
-  let idx = 0;
+  idx = idx || 0;
   rowsArr.forEach((row, ri) => {
     let x = X0;
     for (const r of row.list) {
       const w = AW * (r.count + 1) / row.wt;
-      Object.assign(r, { x: x + 6, y: Y0 + ri * gh + 6, w: w - 12, h: gh - 12, col: REGION_COL[idx++ % REGION_COL.length] });
+      Object.assign(r, { x: x + 4, y: Y0 + ri * gh + 4, w: w - 8, h: gh - 8, col: REGION_COL[idx++ % REGION_COL.length] });
       x += w;
     }
   });
@@ -1240,6 +1259,7 @@ function layoutWorld() {
       k._region = r;
     });
   });
+  return idx;
 }
 // 미션이 사라지면(실제로 풀리면) 보상, 성이 끝나면(완료·합쳐짐) 함락 보상
 function syncCamp() {
@@ -1434,18 +1454,21 @@ function drawWorld(t) {
     cx.fillText(CAMP && CAMP.error ? '전장 소식을 읽지 못했습니다: ' + CAMP.error.slice(0, 60) : '정찰병이 전장을 살피는 중… (10~20초)', W / 2, H / 2);
     return;
   }
+  drawWorldTabs();
   for (const r of CAMP.regions) {
+    if (r._hidden) continue;
     cx.save(); cx.shadowColor = r.col; cx.shadowBlur = 20; cx.fillStyle = r.col + (art('world') ? '55' : '99'); rr(r.x, r.y, r.w, r.h, 16); cx.fill(); cx.restore();
     cx.strokeStyle = '#6b4a1f66'; cx.lineWidth = 2; cx.setLineDash([10, 6]); cx.stroke(); cx.setLineDash([]);
     cx.fillStyle = '#2b1d0e'; cx.font = `bold 20px ${FONT}`; cx.textAlign = 'left'; cx.fillText(r.name, r.x + 12, r.y + 26);
     cx.font = `13px ${FONT}`; cx.fillStyle = '#5a3d1a';
-    let lab = r.skill + ` · 성 ${r.count}`;
+    let lab = (r.label || r.skill) + ` · 성 ${r.count}`;
     while (lab.length > 4 && cx.measureText(lab).width > r.w - 20) lab = lab.slice(0, -2) + '…';
     cx.fillText(lab, r.x + 12, r.y + 43);
   }
   for (const c of CAMP.castles) if (c._x) drawCastle(c, t);
   // 범례
-  const s = CAMP.summary;
+  const vis = CAMP.castles.filter(k => k._x), s = { open: vis.filter(k => k.status === 'open').length, doing: vis.filter(k => k.status === 'doing').length,
+    review: vis.filter(k => k.status === 'review').length, done_recent: vis.filter(k => k.status === 'done').length, missions: vis.reduce((a, k) => a + (k.missions || []).length, 0) };
   cx.fillStyle = 'rgba(43,29,14,.85)'; rr(1112, 70, 82, 242, 6); cx.fill();
   cx.fillStyle = '#f3e6c4'; cx.font = `13px ${FONT}`; cx.textAlign = 'left';
   [['⚫ 빈 성', s.open], ['🔴 공략', s.doing], ['⚪ 결재', s.review], ['🟢 함락', s.done_recent], ['❗ 미션', s.missions]].forEach(([k, v], i) => { cx.fillText(k, 1118, 95 + i * 22); cx.fillText(v, 1176, 95 + i * 22); });
@@ -1461,6 +1484,28 @@ function drawWorld(t) {
     cx.fillStyle = '#f3e6c4'; cx.textAlign = 'left'; cx.fillText(text, bx + 10, by + 19); cx.fillStyle = '#d8c39a'; cx.fillText(sub, bx + 10, by + 37);
   }
 }
+function drawWorldTabs() {
+  const fs = worldFronts(), mode = worldMode();
+  CAMP._tabs = [];
+  if (fs.length > 1) {
+    let x = 24; cx.font = `bold 14px ${FONT}`; cx.textAlign = 'center';
+    for (const t of [{ id: 'all', name: '천하 전체', n: CAMP.castles.length }, ...fs.map(f => ({ id: f.id, name: f.name, sub: f.repo, n: f.count }))]) {
+      const label = `${t.name}${t.sub ? ' · ' + t.sub : ''} (${t.n})`, w = cx.measureText(label).width + 22, on = t.id === mode;
+      cx.fillStyle = on ? 'rgba(123,36,28,.95)' : 'rgba(43,29,14,.7)'; rr(x, 62, w, 26, 6); cx.fill();
+      cx.fillStyle = on ? '#fff4d6' : '#e8d8b0'; cx.fillText(label, x + w / 2, 80);
+      CAMP._tabs.push({ id: t.id, x, y: 62, w, h: 26 }); x += w + 6;
+    }
+  }
+  if (mode === 'all') for (const b of CAMP._frontBoxes || []) {   // 천하 전체: 방면 이름 띠
+    if (!b.head) continue;
+    cx.fillStyle = 'rgba(43,29,14,.78)'; rr(b.x + 4, b.y, b.w - 8, 22, 5); cx.fill();
+    cx.fillStyle = '#f3e6c4'; cx.font = `bold 13px ${FONT}`; cx.textAlign = 'left';
+    let lab = `${b.f.name} — ${b.f.repo || ''}${b.f.group ? ' · ' + b.f.group + ' 군단' : ''} · 성 ${b.f.count}`;
+    while (lab.length > 6 && cx.measureText(lab).width > b.w - 24) lab = lab.slice(0, -2) + '…';
+    cx.fillText(lab, b.x + 12, b.y + 16);
+  }
+}
+function worldTabAt(x, y) { return ((CAMP && CAMP._tabs) || []).find(t => x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h) || null; }
 function castleAt(x, y) {
   if (!CAMP || !CAMP.castles) return null;
   let best = null, bd = 30;
@@ -1490,10 +1535,11 @@ function showCastle(c) {
   if (!c) return;
   const s = ST[c.status] || ST.other, posts = c.posts.length ? c.posts : genericPosts(c), b = c.branch;
   const stateLabel = { taken: '✔ 점령', attack: '⚔ 공격 중', none: '◯ 아직' };
-  const cmdOpen = `${c.num} 맡길 작업자 프롬프트 만들어 줘 (${c.city}성)`;  // 남이 쓴 제목은 명령서에 넣지 않음
+  const main = !c.front || c.front === worldFronts()[0].id;
+  const cmdOpen = main ? `${c.num} 맡길 작업자 프롬프트 만들어 줘 (${c.city}성)` : `${c.front} 저장소 ${c.num} 맡길 작업자 프롬프트 만들어 줘 (${c.city}성)`;  // 남이 쓴 제목은 명령서에 넣지 않음
   openPanel(`${c.city}성 — ${c.num}`,
     `<div style="font-size:20px">${esc(c.title)} <span class="badge" style="background:${s.col}">${esc(c.status === 'other' ? '대기: ' + c.status_raw : s.label)}</span></div>
-     <div class="muted">${esc(c._region ? c._region.name : '')} · ${esc(c.skill)} · ${esc(c.section || '')}</div>
+     <div class="muted">${esc(c.front ? (worldFronts().find(f => f.id === c.front) || {}).name + ' · ' + c.front + ' · ' : '')}${esc(c._region ? c._region.name : '')} · ${esc(c._region && c._region.label || c.skill)} · ${esc(c.section || '')}</div>
      <h3>진지 ${c.posts.length ? '(할 일의 단계 ①②③…)' : '(일의 흐름)'}</h3>
      <div class="posts">${posts.map(p => `<div class="post ${p.state}"><div class="pi">${p.icon}</div><div class="pn">${esc(p.name)} <span class="muted">${stateLabel[p.state]}</span></div><div>${esc(p.step)}</div></div>`).join('')}</div>
      ${b ? `<h3>출진 부대 ${(c.branches || [b]).length > 1 ? (c.branches.length + '개') : ''}</h3>` + (c.branches || [b]).map(x => `<div style="margin-bottom:6px">${esc(x.worker || x.who || '?')} · 마지막 소식 ${esc(x.when)}${x.age ? ` (${x.age}일 전)` : ''} · 고친 파일 ${x.files}개 · 본진보다 ${x.ahead}걸음 앞섬 / ${x.behind}걸음 뒤처짐 ${x.clean ? '' : '· <b style="color:#c0392b">길이 겹침</b>'}<div class="muted">${esc(x.branch)} · 일지: ${esc(x.last || x.log || x.subject || '')}</div></div>`).join('')
@@ -1530,7 +1576,11 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 cv.addEventListener('click', e => {
   if (dlg || $('panel').classList.contains('on')) return;
   const { x, y } = toWorld(e); showHoverCard(null);
-  if (view === 'world') { if (x > 1110 && y > 276 && y < 310 && artMissing('world')) return artQuest('world'); showCastle(castleAt(x, y)); return; }
+  if (view === 'world') {
+    const tab = worldTabAt(x, y);
+    if (tab) { state.worldMode = tab.id; save(); if (CAMP && CAMP.regions) layoutWorld(); return; }
+    if (x > 1110 && y > 276 && y < 310 && artMissing('world')) return artQuest('world'); showCastle(castleAt(x, y)); return;
+  }
   for (const p of PLACES) { const nm = p.bld ? 'b_' + p.bld : 'p_' + p.id; if (ART_META[nm] && artMissing(nm) && Math.hypot(p.x + 27 - x, p.y - 27 - y) < 13) return artQuest(nm); }
   for (const z of ZONES) if (z._q && Math.hypot(z._q[0] - x, z._q[1] - y) < 13) return artQuest('z_' + z.id);
   if (artMissing('camp') && (x - CAM.x) * CAM.zoom < 190 && (y - CAM.y) * CAM.zoom > 720) return artQuest('camp');  // 안내는 화면 좌표에 있음
@@ -1857,7 +1907,8 @@ function showReport(seat) {
 // ───────── 군단(ISSUE-024): 매니저 그룹 = 군단, 크롬 계정 = 부대, 대화 = 출진 ─────────
 // 레포 공동 작업 = 한 군단이 여러 부대를 여러 성으로 동시 출진. 같은 성에 두 부대 = 중복(⚠), 같은 길 = 충돌 미션
 function allMembers() { return ((MGR && MGR.corps) || []).flatMap(c => c.members.map(m => Object.assign({ corps: c.name }, m))); }
-function memberByWorker(w) { return allMembers().find(m => m.worker && m.worker === w) || null; }
+function workerKey(w) { return String(w || '').trim().replace(/^claude-(web-)?/, ''); }
+function memberByWorker(w) { const k = workerKey(w); return k ? allMembers().find(m => m.worker && workerKey(m.worker) === k) || null : null; }
 function sidByName(n) { const m = allMembers().find(x => x.name === n); return m ? m.sid : ''; }
 function chatBtn(sid, url) { return sid && url && url.startsWith('https://claude.ai/') ? `<span class="pbtn" style="padding:0 8px" data-csid="${esc(sid)}" data-curl="${esc(url)}">열기</span>` : ''; }
 function bindChatOpen() { for (const b of $('pbody').querySelectorAll('[data-curl]')) b.onclick = () => openIn(b.dataset.csid, b.dataset.curl); }
@@ -1884,7 +1935,7 @@ function showCorps() {
 }
 // 천하 지도의 성: 브랜치 작업자(claude-web-<이름>) = 그 크롬 계정 부대 → 지금 상태와 최근 출진
 function castleRecordHTML(c) {
-  const ws = [...new Set((c.branches || []).map(b => b.worker).filter(Boolean))], ms = ws.map(memberByWorker).filter(Boolean);
+  const ws = [...new Set([...(c.branches || []).map(b => b.worker), ...(c.workers || [])].filter(Boolean))], ms = [...new Set(ws.map(memberByWorker).filter(Boolean))];
   if (!ms.length) return '';
   return '<h3>출진 기록 (그 부대의 크롬 창과 최근 대화)</h3>' + ms.map(m => memberHTML(m, 3)).join('');
 }

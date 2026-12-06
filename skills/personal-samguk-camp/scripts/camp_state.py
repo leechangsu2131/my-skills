@@ -4,6 +4,8 @@
 - 주(州) = 그 일이 고치는 스킬. 같은 스킬의 일은 같은 주에 모인다
 - 진지 = 할 일 설명의 ①②③ 단계. 작업 일지의 "①② 끝" 으로 점령 여부를 안다
 - 미션 = 사람(주공)이 알아야 하거나 판단할 것: 충돌·막힘·결재(합치기)·멈춤. 쉬운 말 + 고를 것 + 명령서 + 원문
+- 방면(전선) = 저장소 하나. my-skills 가 본국, 크롬 프로필 매니저 그룹이 맡은 다른 저장소(group_repos — HomePage·옵시디언 볼트…)는
+  동방·남방… 그 저장소의 TASKS 표를 읽기만 해서(로컬 파일, fetch 없음) 성으로. 주 = '고칠 파일' 칸의 폴더
 
     python scripts/camp_state.py           # JSON 출력(시험용)
     python scripts/camp_state.py --fetch   # 먼저 git fetch
@@ -71,7 +73,7 @@ def skill_of_row(cells: list[str], section: str, skills: list[str]) -> str:
 
 def status_kind(raw: str) -> str:
     s = re.sub(r"^[RPT]\s*·\s*", "", raw.strip())
-    if s.startswith("완료"):
+    if s.startswith(("완료", "병합", "마무리")):   # 병합·마무리: 다른 저장소(옵시디언 볼트 등) 표의 끝난 말
         return "done"
     if "검토" in s:
         return "review"
@@ -129,6 +131,96 @@ def read_tasks(skills: list[str]) -> dict[str, dict]:
                       "status_raw": clean_md(raw_status)[:80], "done_date": d.group(0) if d else "",
                       "skill": skill_of_row(cells, section, skills), "section": section,
                       "raw": clean_md(line)[:600]}
+    return tasks
+
+
+FRONT_NAMES = ["본국", "동방", "남방", "서방", "북방"]
+# 방면마다 주 이름을 따로(본국은 PROVINCES) — 동방은 강동, 남방은 남중 땅
+FRONT_PROVINCES = [PROVINCES, ["강동", "오군", "회계", "단양", "여강", "예장", "시상", "파양"],
+                   ["남중", "건녕", "영창", "월수", "장가", "주제", "운남", "흥고"],
+                   ["서량", "무위", "천수", "안정", "금성", "돈황", "주천", "장액"], ["요동", "현도", "낙랑", "대방", "우북평", "어양", "상곡", "대군"]]
+MAX_AREAS = 8
+
+
+def _remote(d: Path) -> str:
+    try:
+        r = subprocess.run(["git", "-C", str(d), "remote", "get-url", "origin"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=10, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        return r.stdout.strip()
+    except Exception:
+        return ""
+
+
+def find_repo(value: str) -> Path | None:
+    """매니저 group_repos 값 → 저장소 폴더. 'HomePage' 같은 이름은 my-skills 옆 폴더. 적힌 경로가 없으면
+    옆 폴더들 가운데 원격 주소 끝이 같은 이름인 것(예: obsidian-vault → leechangsu 폴더). 웹 문서 주소는 None."""
+    v = os.path.expandvars(str(value or "")).strip()
+    if not v or v.startswith("http"):
+        return None
+    p = Path(v) if ("\\" in v or "/" in v) else REPO.parent / v
+    if p.is_dir():
+        return p
+    base = Path(v).name.lower()
+    for d in sorted(REPO.parent.iterdir()):
+        if d.is_dir() and (d / ".git").exists():
+            url = _remote(d).lower().rstrip("/")
+            if url.endswith(f"/{base}.git") or url.endswith(f"/{base}"):
+                return d
+    return None
+
+
+def tasks_file(repo: Path) -> Path | None:
+    for rel in ("docs/TASKS.md", "TASKS.md", "reports/작업관리/TASKS.md"):
+        if (repo / rel).is_file():
+            return repo / rel
+    found = sorted(repo.glob("*/TASKS.md")) + sorted(repo.glob("*/*/TASKS.md"))
+    return found[0] if found else None
+
+
+def area_of(files_cell: str) -> str:
+    """'고칠 파일' 칸 → 주 이름. 10_NOTE/투자/… → 투자, w3d-hub/** → w3d, 3d-teacher.html → 3d, (확인만)·없음 → 확인·결정."""
+    if "확인만" in files_cell or files_cell.strip().startswith(("없음", "(")) and "`" not in files_cell:
+        return "확인·결정"
+    found = re.findall(r"`([^`]+)`", files_cell) or [x.strip() for x in re.split(r"[,，]", files_cell)]
+    f = next((x for x in found if x and not x.startswith("서버:")), "")
+    if not f:
+        return "기타"
+    parts = [p for p in f.split("/") if p and p != "**"]
+    if len(parts) >= 2:
+        if re.match(r"\d\d_", parts[0]) and len(parts) >= 3:
+            return parts[1][:12]
+        return re.sub(r"^\d\d_", "", parts[0])[:12]
+    stem = Path(parts[0]).stem if parts else f
+    return (re.split(r"[-_.]", stem)[0] or "기타")[:12]
+
+
+def read_front(repo: Path) -> dict[str, dict]:
+    """다른 저장소의 TASKS 표(번호 | 할 일 | 고칠 파일 | 끝난 기준 | 상태 | [작업자]) — 읽기만."""
+    f = tasks_file(repo)
+    if not f:
+        return {}
+    cols: list[str] = []
+    tasks, section = {}, ""
+    for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("## "):
+            section = clean_md(line[3:])[:40]
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if cells and cells[0] == "번호":
+            cols = cells
+            continue
+        if len(cells) < 3 or not re.fullmatch(r"[TS]\d{1,4}", cells[0]):
+            continue
+        si = cols.index("상태") if "상태" in cols else len(cells) - 1
+        wi = cols.index("작업자") if "작업자" in cols else -1
+        raw_status = cells[si] if si < len(cells) else ""
+        title, steps = split_steps(cells[1])
+        d = re.search(r"\d{4}-\d{2}-\d{2}", raw_status)
+        tasks[cells[0].upper()] = {"num": cells[0].upper(), "title": title[:70] or cells[0], "steps": steps,
+                                   "status": status_kind(raw_status), "status_raw": clean_md(raw_status)[:80],
+                                   "done_date": d.group(0) if d else "", "area": area_of(cells[2] if len(cells) > 2 else ""),
+                                   "section": section, "raw": clean_md(line)[:600],
+                                   "worker": clean_md(cells[wi])[:30] if 0 <= wi < len(cells) else ""}
     return tasks
 
 
@@ -381,7 +473,60 @@ def build(fetch: bool = False) -> dict:
     for c in castles.values():
         counts[c["skill"]] = counts.get(c["skill"], 0) + 1
     order = sorted(counts, key=lambda s: (-counts[s], s))
-    regions = [{"id": s, "name": PROVINCES[i] if i < len(PROVINCES) else f"변방{i}", "skill": s, "count": counts[s]} for i, s in enumerate(order)]
+    regions = [{"id": s, "name": PROVINCES[i] if i < len(PROVINCES) else f"변방{i}", "skill": s, "count": counts[s], "front": REPO.name}
+               for i, s in enumerate(order)]
+    for c in castles.values():
+        c["front"] = REPO.name
+
+    # 다른 방면: 매니저 그룹이 맡은 다른 저장소의 TASKS(읽기만)
+    fronts = [{"id": REPO.name, "name": FRONT_NAMES[0], "repo": REPO.name, "group": "", "count": len(castles)}]
+    try:
+        import chrome_link
+        group_repos = chrome_link.manager_config().get("group_repos") or {}
+    except Exception:
+        group_repos = {}
+    pi = len(order)
+    for group, value in group_repos.items():
+        repo = find_repo(value)
+        if not repo:
+            continue
+        if repo.resolve() == REPO.resolve():
+            fronts[0]["group"] = group
+            continue
+        if any(fr["id"] == repo.name for fr in fronts):
+            continue
+        fid = repo.name
+        ft = read_front(repo)
+        fcs = {}
+        for t in ft.values():
+            if t["status"] == "done" and not (t["done_date"] and t["done_date"] >= recent):
+                continue
+            cid = f"{fid}:{t['num']}"
+            fcs[cid] = dict(t, id=cid, skill=f"{fid}:{t['area']}", branches=[], branch=None, missions=[],
+                            workers=[t["worker"]] if t["worker"] else [], front=fid,
+                            city=city_for(cid, used), done_steps=list(range(1, len(t["steps"]) + 1)) if t["status"] == "done" else [])
+            fcs[cid]["posts"] = [{"name": POSTS[i % len(POSTS)][0], "icon": POSTS[i % len(POSTS)][1], "step": s,
+                                  "state": "taken" if t["status"] == "done" else "none"} for i, s in enumerate(t["steps"])]
+        fcounts: dict[str, int] = {}
+        for c in fcs.values():
+            fcounts[c["skill"]] = fcounts.get(c["skill"], 0) + 1
+        if len(fcounts) > MAX_AREAS:   # 작은 주가 너무 많으면 큰 주 7개만 두고 나머지는 '기타'로
+            keep = set(sorted(fcounts, key=lambda s: (-fcounts[s], s))[:MAX_AREAS - 1])
+            for c in fcs.values():
+                if c["skill"] not in keep:
+                    c["skill"] = f"{fid}:기타"
+            fcounts = {}
+            for c in fcs.values():
+                fcounts[c["skill"]] = fcounts.get(c["skill"], 0) + 1
+        pool = FRONT_PROVINCES[len(fronts)] if len(fronts) < len(FRONT_PROVINCES) else PROVINCES
+        for i, s in enumerate(sorted(fcounts, key=lambda s: (s.endswith(":기타"), -fcounts[s], s))):
+            regions.append({"id": s, "name": pool[i % len(pool)], "skill": s, "label": s.split(":", 1)[1],
+                            "count": fcounts[s], "front": fid})
+            pi += 1
+        castles.update(fcs)
+        fronts.append({"id": fid, "name": FRONT_NAMES[len(fronts)] if len(fronts) < len(FRONT_NAMES) else fid, "repo": fid,
+                       "group": group, "count": len(fcs)})
+    order = [r["skill"] for r in regions]
 
     for c in castles.values():
         keep = ("branch", "who", "worker", "when", "age", "ahead", "behind", "clean", "files", "subject", "log", "kind", "last", "takeover")
@@ -389,7 +534,7 @@ def build(fetch: bool = False) -> dict:
         c["branch"] = c["branches"][0] if c["branches"] else None
     missions = [m for c in castles.values() for m in c["missions"]]
     return {"generated": datetime.now().isoformat(timespec="seconds"), "live": True,
-            "regions": regions, "castles": sorted(castles.values(), key=lambda c: (order.index(c["skill"]), c["id"])),
+            "regions": regions, "fronts": fronts, "castles": sorted(castles.values(), key=lambda c: (order.index(c["skill"]), c["id"])),
             "missions": missions,
             "skills": skills_info(hist), "buildings": buildings_info(hist), "workers": workers,
             "summary": {"castles": len(castles), "open": sum(c["status"] == "open" for c in castles.values()),

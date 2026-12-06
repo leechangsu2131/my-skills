@@ -1523,10 +1523,10 @@ function assignWorkerSeats() {
   for (const s of seats) if (!state.seatWorker[s.id]) { const w = top.find(x => !taken.has(x)); if (w) { state.seatWorker[s.id] = w; taken.add(w); } }
   for (const s of seats) {
     const ss = state.seats[s.id], w = CAMP.workers.find(x => x.id === state.seatWorker[s.id]);
-    if (!w) { if (ss.live) Object.assign(ss, { live: false, st: '대기', task: null }); continue; }
+    if (!w) { if (ss.live) Object.assign(ss, { live: false, gitSt: '대기', st: mixLive({}, mgrWin(s)), task: null }); continue; }
     const c = w.branch && CAMP.castles.find(k => (k.branches || []).some(b => b.branch === w.branch));
     const st = !w.branch ? '대기' : w.kind === '막힘' ? '고전' : ['PR 올림', '합칠 준비'].includes(w.kind) ? '결재' : w.kind === '그만둠' ? '대기' : '교전';
-    Object.assign(ss, { live: true, st, task: c ? `${c.city}성` : (w.branch || null), castle: c ? c.id : null });
+    Object.assign(ss, { live: true, gitSt: st, st: mixLive({ gitSt: st }, mgrWin(s)), task: c ? `${c.city}성` : (w.branch || null), castle: c ? c.id : null });
   }
 }
 function workerOfSeat(seat) { return CAMP && CAMP.workers && state.seatWorker ? CAMP.workers.find(w => w.id === state.seatWorker[seat.id]) : null; }
@@ -1539,7 +1539,10 @@ function seatLabel(seat) {
 function talkLiveSeat(seat) {
   const ss = state.seats[seat.id], w = workerOfSeat(seat), g = ss.card && BY[ss.card];
   if (g) talkBond(ss.card);
-  const now = { 교전: `${ss.task || ''} 공략 중`, 고전: `${ss.task || ''}에서 막힘 — 주공의 판단을 기다림`, 결재: `${ss.task || ''} 결재를 청함`, 대기: '쉬는 중' }[ss.st] || ss.st;
+  const stText = st => ({ 교전: `${ss.task || ''} 공략 중`, 고전: `${ss.task || ''}에서 막힘 — 주공의 판단을 기다림`, 결재: `${ss.task || ''} 결재를 청함`, 병량고갈: `병량 고갈 ${ss.pause || ''}`, 대기: '쉬는 중' }[st] || st);
+  const now = stText(ss.st) + (ss.gitSt && ss.gitSt !== ss.st ? ` (저장소: ${stText(ss.gitSt)})` : '');
+  const sid = seatProfile(seat), win = mgrWin(seat);   // 이은 크롬 창(매니저 기록) — 저장소 소식과 따로 보여 줌
+  const chrome = sid ? `\n크롬 ${(win && win.name) || profName(sid) || ''}: ${win ? waitText(seat) + (win.chat_title ? ` — '${win.chat_title.slice(0, 30)}'` : '') : '창 소식 없음(매니저 기록에 없음)'}` : '\n크롬 프로필: 아직 안 이음';
   const head = g ? voice(g)[ss.st === '고전' ? 'hard' : 'hi'] + '\n' : '';
   const c = ss.castle && CAMP.castles.find(k => k.id === ss.castle);
   const opts = [];
@@ -1550,7 +1553,7 @@ function talkLiveSeat(seat) {
   opts.push(...openOpts(seat));
   opts.push({ t: '물러가라', fn: closeDlg });
   say({ g: g || undefined, icon: '空', name: `${w ? w.id : seat.label}${g ? ' · ' + g.표시명 : ' · 장수 없음'}`,
-    text: `${head}지금: ${now}\n최근 일지: ${w ? (w.last || '').slice(0, 90) : '-'}` + (g ? '' : '\n(장수를 임명하면 이 작업자가 성을 함락할 때 그 장수가 전공을 얻습니다)'), opts });
+    text: `${head}지금: ${now}${chrome}\n최근 일지: ${w ? (w.last || '').slice(0, 90) : '-'}` + (g ? '' : '\n(장수를 임명하면 이 작업자가 성을 함락할 때 그 장수가 전공을 얻습니다)'), opts });
 }
 function chooseRealCastle(seat) {
   const w = workerOfSeat(seat), ja = state.seats[seat.id].card, sk = ja && state.owned[ja].skill;
@@ -1913,7 +1916,9 @@ async function loadMgr() {
   try { MGR = await fetch('/api/mgr').then(r => r.json()); } catch (e) { return; }
   applyMgr();
 }
-function mgrWin(seat) { const sid = seat.zone.id !== LIVE_ZONE && seatProfile(seat); return sid && MGR && MGR.windows ? MGR.windows[sid] || null : null; }
+function mgrWin(seat) { const sid = seatProfile(seat); return sid && MGR && MGR.windows ? MGR.windows[sid] || null : null; }
+// 연무장 자리 = 저장소 소식(gitSt) + 그 작업자에 이은 크롬 창(교사 보고 2026-12-07: 한나 → 샤한 창의 '⏸ 09:10까지'가 안 보임). 병량 고갈·답하는 중·막힘이 앞선다
+function mixLive(ss, w) { const g = ss.gitSt || '대기'; if (!w) return g; if (w.kind === 'stopped') return '병량고갈'; if (w.kind === 'run') return '교전'; if (w.blocked) return '고전'; return g; }
 function applyMgr() {
   if (!MGR || !ROSTER.length) return;
   if (!MGR.ok) {  // 매니저 기록이 아예 없음(이틀 넘게 안 켬 등): 굳은 자리를 풀어 대기로
@@ -1925,12 +1930,14 @@ function applyMgr() {
   state.mgrSeen = state.mgrSeen || {};
   const news = [];
   for (const s of SEATS) {
-    if (s.zone.id === LIVE_ZONE) continue;
-    const ss = state.seats[s.id], sid = seatProfile(s), w = mgrWin(s);
-    if (!w) { if (ss.mgr) Object.assign(ss, { mgr: false, st: '대기', task: null, note: '', pause: '', blocked: '' }); continue; }
+    const live = s.zone.id === LIVE_ZONE, ss = state.seats[s.id], sid = seatProfile(s), w = mgrWin(s);
+    if (!w) { if (ss.mgr) Object.assign(ss, live ? { mgr: false, st: ss.gitSt || '대기', note: '', pause: '', blocked: '' } : { mgr: false, st: '대기', task: null, note: '', pause: '', blocked: '' }); continue; }
+    if (live) Object.assign(ss, { mgr: true, st: mixLive(ss, w), note: w.kind_note || '', pause: w.pause || '', blocked: w.blocked || '', open: !!w.open });   // 할 일(task)·성은 저장소 소식 그대로
+    else {
     if (!ss.mgr && (ss.st === '교전' || ss.st === '고전')) state.petitions = state.petitions.filter(p => !(p.kind === 'hard' && p.seat === s.id));  // 가짜 전투는 거둠
     Object.assign(ss, { mgr: true, st: w.blocked ? '고전' : KIND_ST[w.kind] || '대기', task: w.chat_title || null, note: w.kind_note || '',
       pause: w.pause || '', blocked: w.blocked || '', open: !!w.open, hard: false });
+    }
     // 답하던 창이 끝남·내 답 필요로 바뀜 → 보고 도착 알림만. 답 한 번마다 재화를 주면 사용량을 낭비하게 되므로 보상은 없다
     // (보상은 일이 실제로 풀릴 때: 상소 처리·미션 해결·성 함락)
     if (MGR.fresh && state.mgrSeen[sid] === 'run' && (w.kind === 'done' || w.kind === 'ask')) news.push(reportSeat(s, w));
@@ -2084,7 +2091,7 @@ function syncMgrTodo(news) {
   }
   for (const t of items) {
     if (state.petitions.some(p => p.kind === 'mgr' && p.mid === t.id)) continue;
-    const seat = SEATS.find(s => s.zone.id !== LIVE_ZONE && seatProfile(s) === t.sid);
+    const seat = seatOfSid(t.sid);
     addPetition({ kind: 'mgr', mid: t.id, mk: t.kind, sid: t.sid || '', card: seat ? state.seats[seat.id].card : null, title: t.text, assign: t.assign || null });
   }
 }
@@ -2247,7 +2254,7 @@ function workerProfileOf(w) { const k = workerKey(w); const own = state.workerPr
 function sidByName(n) { const m = allMembers().find(x => x.name === n); return m ? m.sid : ''; }
 function chatBtn(sid, url) { return sid && url && url.startsWith('https://claude.ai/') ? `<span class="pbtn" style="padding:0 8px" data-csid="${esc(sid)}" data-curl="${esc(url)}">열기</span>` : ''; }
 function bindChatOpen() { for (const b of $('pbody').querySelectorAll('[data-curl]')) b.onclick = () => openIn(b.dataset.csid, b.dataset.curl); }
-function seatOfSid(sid) { return SEATS.find(s => s.zone.id !== LIVE_ZONE && seatProfile(s) === sid); }
+function seatOfSid(sid) { return sid ? SEATS.find(s => s.zone.id !== LIVE_ZONE && seatProfile(s) === sid) || SEATS.find(s => s.zone.id === LIVE_ZONE && seatProfile(s) === sid) : undefined; }
 function memberHTML(m, n = 4) {
   const w = MGR && MGR.windows ? MGR.windows[m.sid] : null, seat = seatOfSid(m.sid), g = seat && state.seats[seat.id].card && BY[state.seats[seat.id].card];
   return `<div style="margin:6px 0 10px;padding:6px 8px;border-left:3px solid #b8913a;background:#fff5">

@@ -54,7 +54,9 @@
     var labels = arr(c.querySelectorAll("a[href*='label/']")).map(txt).filter(Boolean);
     labels.forEach(function (l) { body = body.split("\n").filter(function (line) { return line.trim() !== l; }).join("\n"); });
     return { title: title, text: body, items: items, labels: labels };
-  }).filter(function (n) { return n.title || n.text || n.items.length; });
+  }).filter(function (n) {
+    return (n.title || n.text || n.items.length) && !(!n.title && !n.items.length && /^(메모 작성|Take a note)/.test(n.text));
+  });
   if (!notes.length) {
     var walk = function (el, depth) {
       if (depth > 9 || !el || !el.children) { return null; }

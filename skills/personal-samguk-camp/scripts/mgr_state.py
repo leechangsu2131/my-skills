@@ -136,6 +136,37 @@ def last_chat(sid: str) -> dict:
             "msg": "" if out else "아직 읽어 둔 대화가 없습니다(매니저가 20초마다 읽습니다)"}
 
 
+def _norm_chat(u: str) -> str:
+    return str(u or "").split("?")[0].split("#")[0].rstrip("/")
+
+
+def focus_or_goto(sid: str, url: str) -> tuple[bool, str]:
+    """'Claude 열기'를 새 탭 대신 그 계정의 열린 창으로(교사 요청 2026-12-06). 매니저 현황판 동작을 그대로 쓴다.
+    - 그 창이 이미 그 대화 → 앞으로만(focus)
+    - 다른 대화이고 답하는 중이 아님 → 앞으로 + 그 대화로(goto, 매니저가 키보드·마우스를 잠깐 안 쓸 때 옮김)
+    - 주소가 대화가 아님(claude.ai 첫 화면) → 앞으로만
+    (False, 까닭) 이면 부르는 쪽이 예전처럼 새 탭으로 연다(현황판 꺼짐·열린 창 없음·답하는 중)."""
+    st = _dashboard("GET", "/api/state")
+    if st is None:
+        return False, "현황판 꺼짐"
+    key = next((k for k, s in _sid_map().items() if s == sid), sid)
+    card = next((c for g in st.get("groups", []) for c in g.get("cards", []) if c.get("key") == key and c.get("hwnd")), None)
+    if not card:
+        return False, "그 계정의 열린 창 없음"
+    target, now = _norm_chat(url), _norm_chat(card.get("chat_url") or "")
+    is_chat = "/chat/" in target
+    if is_chat and target != now and card.get("status") == "답하는 중":
+        return False, "그 창이 답하는 중이라 건드리지 않음"
+    base = {"key": key, "hwnd": int(card["hwnd"])}
+    if _dashboard("POST", "/api/action", {"action": "focus", **base}) is None:
+        return False, "현황판이 거절"
+    if not is_chat or target == now:
+        return True, f"{card.get('name', '')} 창을 앞으로 가져왔습니다"
+    if _dashboard("POST", "/api/action", {"action": "goto", "url": target, **base}) is None:
+        return True, f"{card.get('name', '')} 창을 앞으로 가져왔습니다(대화 옮기기는 거절됨)"
+    return True, f"{card.get('name', '')} 창을 앞으로 — 키보드·마우스를 잠깐 놓으면 그 대화로 옮깁니다"
+
+
 def checklists() -> dict[str, list[dict]]:
     """그룹별 맡김표 항목(매니저 공유 설정 group_checklists, 한 줄 '키 = 별칭, 별칭' — item_links.parse_items 와 같은 규칙)."""
     out = {}

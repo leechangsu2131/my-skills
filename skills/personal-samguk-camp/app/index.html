@@ -1586,7 +1586,7 @@ async function openIn(sid, url) {
   let r;
   try { r = await fetch('/api/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sid, url }) }).then(x => x.json()); }
   catch (e) { r = { ok: false, msg: String(e) }; }
-  toast(r && r.ok ? `${r.msg} 크롬에서 열었습니다` : `열지 못했습니다: ${(r && r.msg) || ''}`);
+  toast(r && r.ok ? (r.reused ? r.msg : `${r.msg} 크롬에서 열었습니다`) : `열지 못했습니다: ${(r && r.msg) || ''}`);
   return r && r.ok;
 }
 function openOpts(seat) {  // 대화창에 붙는 '바로 열기' 고를 것들

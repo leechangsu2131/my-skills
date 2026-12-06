@@ -223,7 +223,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     _mgr["at"] = 0.0  # 다음 읽기 때 새로
                 return self._json({"ok": ok, "msg": msg}, 200 if ok else 400)
             if url.path == "/api/open":  # 장수의 크롬 프로필로 열기(claude.ai·chatgpt.com·gemini 만)
-                ok, msg = chrome_link.open_url(str(data.get("sid", "")), str(data.get("url", ""))) if isinstance(data, dict) else (False, "잘못된 요청")
+                if not isinstance(data, dict):
+                    return self._json({"ok": False, "msg": "잘못된 요청"}, 400)
+                sid, target = str(data.get("sid", "")), str(data.get("url", ""))
+                # Claude 는 그 계정의 열린 창이 있으면 새 탭 대신 그 창으로(같은 대화면 앞으로만). 안 되면 예전처럼 새 탭
+                if target.startswith("https://claude.ai/"):   # 주소 검사는 매니저(goto)·open_url 이 다시 함
+                    try:
+                        done, why = mgr_state.focus_or_goto(sid, target)
+                    except Exception as e:
+                        done, why = False, f"{type(e).__name__}"
+                    if done:
+                        return self._json({"ok": True, "msg": why, "reused": True})
+                ok, msg = chrome_link.open_url(sid, target)
                 return self._json({"ok": ok, "msg": msg}, 200 if ok else 400)
             return self._json(add_chronicle(data))
         if url.path == "/api/art":

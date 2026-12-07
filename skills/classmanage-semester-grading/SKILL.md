@@ -78,6 +78,17 @@ metadata:
 
 **한 번에 끝내지 않는다**(교사 결정 2026-12-02: 평가계획 항목을 하나씩, 날짜를 정하지 않고 준비되는 대로). 1~3단계를 한 번 돌린 뒤 `python plan.py roadmap --deadline <입력 마감>` 으로 `진행계획.md`(준비 → 과목별 성취수준 → 과목별 평어 → 행발 → 창체 → 마무리 순서표, 마감은 참고)를 만들고, 할 수 있는 것부터 한다. 평가 시기가 아직 안 온 항목은 평가가 끝나는 대로 넣는다. 다시 시작할 때는 `진행계획.md` 의 체크와 `python check.py` 로 어디까지 했는지 본다.
 
+### 0. 출결 먼저 (교사 2026-12-07: "나이스 출결처리는 제일 먼저 해야 할 일")
+```powershell
+python neis_grading.py attendance                              # 읽기만: 출결_대조.md (작업 폴더)
+python neis_grading.py attendance --apply --confirm APPLY_NEIS # 교사가 표를 보고 "넣어" 한 뒤에만
+```
+- 학생부 출결상황·생활통지표·종합일람표가 [학적]-[출결관리]-[출결관리](일일출결)와 월 마감에서 나온다. **결석신고서·교외체험학습이 '완결'돼도 일일출결에 저절로 들어가지 않는다** — 2026-2 에 2학기 신청서 39건 중 일일출결에 들어간 것은 1일뿐이고 8~12월 마감 0달이었다(1학기는 모두 마감).
+- `attendance` 는 학기 달마다 일일출결을 [조회]만 하고, 결석신고서·교외체험학습·지각조퇴결과신고서 목록(번호·종류·기간·결재 상태만, 이름·사유·보호자는 읽지 않음)과 맞춰 `출결_대조.md`(월별 수업일·마감, 신청서별 넣을 날)를 만든다. 수업일은 일요일과 학사일정 휴업일(행사 코드 0 = 개학식처럼 수업하는 날은 뺌)을 뺀 날로, 나이스 수업일수와 맞는지 표에 나온다.
+- `--apply`: [연속입력(결석)] 모드에서 **빈 칸만** 그 날 칸의 클릭 처리기를 불러 넣는다 — 이 모드는 칸을 누르면 바로 저장되고 **다시 누르면 지워진다**. 칸마다 다시 조회된 기호로 확인하고, 예상 밖이면 멈춘다. 기본은 결재 '완결' 신청서만, 오늘까지만(`--include-pending`, `--upto`). 마감된 달은 건너뛴다.
+- 종류 → 기호: 질병결석 ♡, 미인정결석 ♥, 기타결석 ▲, 인정결석·교외체험학습 △(출석인정). 지각·조퇴·결과(교시 단위)와 신청서 없는 결석은 선생님이 화면에서.
+- 넣은 뒤: {비고등록}에 사유(학교 연수물: 결석·지각·조퇴·결과 사유), 증빙서류 확인, 지난 달까지 {마감}(결재). 기타결석은 1일이라도 특기사항, 개근은 학생부 반영 때 자동.
+
 ### 1. 근거 모으기
 ```powershell
 python collect.py            # --term 2026-2, --roster <csv>
@@ -151,6 +162,7 @@ python check.py review "<작업 폴더>\초안\교과평어.md"   # 확인표_�
 ### 7. 나이스 입력 (교사 확인 필수)
 교사가 9222 Chrome(`skills/admin-neis-bot/launch_chrome.bat`)에서 나이스에 로그인하고 해당 화면을 열어 학년도·학기·반을 맞춰 [조회]해 둔다.
 ```powershell
+python neis_grading.py attendance                              # (0단계) 출결 대조 — 성적보다 먼저
 python neis_grading.py status                                  # 어느 탭에 어떤 성적 화면이 열렸는지, 조회 조건
 python neis_grading.py read comments                           # 지금 나이스 값을 받아 둠(백업·대조, md 로도 저장)
 python neis_grading.py levels   --in "<작업 폴더>\단계배정표.md"        # 미리보기: 바뀔 칸만 번호로
@@ -194,6 +206,8 @@ python neis_grading.py comments --in … --apply --confirm APPLY_NEIS
 | 창의적체험활동(학생부자료기록) | `edu/sw/els/sdl/ce/els_sdlce06_m00` | `dsScrgRec.speclActSpablMteCn`, 영역 `actScCd` 20=자율·자치+동아리, 14=진로 | 한 번 |
 | (교과학습발달상황 학생별) | `els_scres20_m00` | `dsGnrlzOpinListByYear` — 같은 글을 학생별로 보는 화면, 이 스킬은 scres10 으로 넣음 | |
 | (행동특성 누가기록) | `els_sdlbg00_m01` | `dsGicRecStu` — 아직 이 스킬에 없음(ISSUES) | 학생마다 `btnSaveStu` |
+| 출결관리 > 일일출결관리 (메뉴 `AMELS40057`, 안에 `m02`) | `edu/sw/els/srg/aa/els_srgaa01_m02` | 월 `cmbMm` → `btnSelect`, 학생 `dsSelectMonthAtted`(`chgClsNo`, `chulgyul1~31` 기호, `totsubilsu`, `magamIlsu`), 일마감 `dsSelectdayFinYnd`, 학사일정 `dsSelectmonthEventd`(`ddcDdScCd` 0=수업 행사), 월 마감 `dmFinInfo.atteFinYn` | 모드 `rdbAtteScCd`(00 일일출결 팝업 / 99 연속입력), 종류 `rdbAllChk`(01 질병·02 미인정·03 기타·04 출석인정), 99 모드는 칸 클릭 = 저장(다시 클릭 = 삭제). {비고등록} p05, {마감} p03 |
+| 결석신고서관리 / 교외체험학습신청서관리 / 지각·조퇴·결과신고서관리 | `edu/sa/eds/eaa/ae/eds_eaaae03_m01` / `…01_m01` / `…06_m01` | `dsStdntListForAbe`(`abeDclrScNm`, `abeBgngDt`, `atrzStsNm`) / `dsStdntListForAply`(`experLrnScNm`, `experLrnBgngDt`) | 읽기만. **이 화면들을 연 뒤에는 이미 열린 출결관리 [조회]가 '자료권한이 존재하지 않습니다'** → 출결관리 탭을 닫고 다시 연다(`mdiCn.removeTabItem`) |
 
 - 콤보는 `selectItemByValue(값, true)` — 두 번째 인자 `true` 가 있어야 아래 콤보가 갱신된다. 콤보 값 확인은 `getSelectionFirst().label`.
 - 데이터셋에 `setValue` → `grdMain.redraw()` → `btnSave.click()` → 공통 확인창(`app/cmn/confirm`·`app/cmn/alert`, 숨은 옛 인스턴스가 쌓일 수 있어 모두 훑음) '확인' → `ds.isModified() === false` 면 저장 끝. 저장 직후 재조회하지 않는다(1학기에 재조회+revert 로 값이 날아간 적 있음).

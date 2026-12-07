@@ -259,13 +259,39 @@ def test_neis_previous_prefers_first_nonempty_read(tmp_path, monkeypatch):
     assert "남의반" not in prev and len(used) == 2
 
 def test_prep_marks_from_files(tmp_path):
-    assert plan.prep_marks(tmp_path) == {"hours": " ", "items": " ", "read": " "}
+    keys = ("hours", "items", "read", "att", "att_close")
+    pick = lambda d: {k: d[k] for k in keys}
+    assert pick(plan.prep_marks(tmp_path)) == dict.fromkeys(keys, " ")
+    assert plan.prep_marks(tmp_path)["att_seen"] is False
     (tmp_path / "나이스_평가항목.json").write_text("{}", encoding="utf-8")
     (tmp_path / "나이스_백업").mkdir()
     for k in ("comments", "behavior", "creative"):
         (tmp_path / "나이스_백업" / f"20261203_1_read_{k}.json").write_text("{}", encoding="utf-8")
     (tmp_path / "학교_일정.md").write_text("- [ ] 무엇\n- [x] 2학기 학급시간표 시수 편차 0 — 확인\n", encoding="utf-8")
-    assert plan.prep_marks(tmp_path) == {"hours": "x", "items": "x", "read": "x"}
+    (tmp_path / "출결_대조.md").write_text("| 2000.08 | 5 | 5 | ✅ | 1 |\n| 2000.09 | 20 | 0 | ❌ | 0 |\n\n- **넣을 날: 3일**\n", encoding="utf-8")
+    m = plan.prep_marks(tmp_path)
+    assert pick(m) == {"hours": "x", "items": "x", "read": "x", "att": " ", "att_close": " "} and m["att_seen"]
+    (tmp_path / "출결_대조.md").write_text("| 2000.08 | 5 | 5 | ✅ | 1 |\n| 2999.09 | 20 | 0 | ❌ | 0 |\n\n- **넣을 날: 0일**\n", encoding="utf-8")
+    assert pick(plan.prep_marks(tmp_path))["att"] == "x" and plan.prep_marks(tmp_path)["att_close"] == "x"
+
+
+def test_attendance_compare():
+    # 2026-11: 1일·8일 일요일, 7일 토요휴업(2), 2일 개학식 같은 수업 행사(0)
+    months = {(2026, 11): {"ev": [["07", "2"], ["02", "0"]], "fin": {},
+                           "mon": [{"no": "1", "d": {"3": "♡"}}, {"no": "2", "d": {"4": "♥"}}, {"no": "3", "d": {"9": "△"}}]}}
+    reqs = [
+        {"form": "결석신고서", "no": 1, "type": "질병결석", "begin": "20261102", "end": "20261103", "atrz": "완결", "proc": "접수", "whole_day": True},
+        {"form": "교외체험학습", "no": 2, "type": "가족동반여행", "begin": "20261104", "end": "20261109", "atrz": "완결", "proc": "접수", "whole_day": True},
+        {"form": "결석신고서", "no": 3, "type": "질병결석", "begin": "20261110", "end": "20261110", "atrz": "상신(진행)", "proc": "접수", "whole_day": True},
+    ]
+    rows, todo, extra = neis_grading.att_compare(months, reqs, "20261105", include_pending=False)
+    assert [(t["no"], t["date"], t["code"]) for t in todo] == [(1, "2026-11-02", "01"), (2, "2026-11-05", "04")]  # 1번 3일은 이미 ♡
+    st = {r["no"]: r["state"] for r in rows}
+    assert "11/4 다른 표시 ♥" in st[2] and "11/6 아직(오늘 뒤)" in st[2] and not any("11/7" in s or "11/8" in s for s in st[2])
+    assert st[3] == ["11/10 아직(오늘 뒤)"]
+    assert extra == [(3, "2026-11-09", "△")]  # 신청서 없는 표시
+    _, todo2, _ = neis_grading.att_compare(months, reqs, "20261130", include_pending=True)
+    assert (3, "2026-11-10") in {(t["no"], t["date"]) for t in todo2}
 
 def test_creative_targets_keep_line_breaks(tmp_path):
     p = tmp_path / "창체.md"

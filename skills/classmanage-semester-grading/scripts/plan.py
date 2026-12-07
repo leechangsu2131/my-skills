@@ -463,8 +463,17 @@ def prep_marks(out: Path) -> dict:
     read_all = all(any(backups.glob(f"*_read_{k}.json")) for k in ("comments", "behavior", "creative")) if backups.is_dir() else False
     sched = out / "학교_일정.md"
     hours = sched.is_file() and bool(re.search(r"^- \[x\].*편차 ?0", sched.read_text(encoding="utf-8"), re.M))
+    from datetime import date
     mark = lambda b: "x" if b else " "
-    return {"hours": mark(hours), "items": mark((out / "나이스_평가항목.json").is_file()), "read": mark(read_all)}
+    # 출결: neis_grading.py attendance 가 만든 출결_대조.md — '넣을 날: 0일' 이면 입력 끝, 지난 달까지 월 마감 ✅ 면 마감 끝
+    att = out / "출결_대조.md"
+    att_txt = att.read_text(encoding="utf-8") if att.is_file() else ""
+    entered = bool(re.search(r"넣을 날: 0일", att_txt))
+    this_month = date.today().strftime("%Y.%m")
+    past = re.findall(r"^\| (\d{4}\.\d{2}) \|[^|]*\|[^|]*\| (✅|❌) \|", att_txt, re.M)
+    closed = bool(past) and all(ok == "✅" for ym, ok in past if ym < this_month)
+    return {"hours": mark(hours), "items": mark((out / "나이스_평가항목.json").is_file()), "read": mark(read_all),
+            "att": mark(entered), "att_close": mark(closed), "att_seen": bool(att_txt)}
 
 
 def cmd_roadmap(args, term):
@@ -509,6 +518,11 @@ def cmd_roadmap(args, term):
          "> 글(평어·행발·창체)은 **확인 절차**를 거친다: Claude 초안 → `python check.py review` 확인표 → 선생님이 근거와 대조해 고치고 `[확인]` 표시 → [확인] 글만 나이스 입력. AI 글을 확인 없이 그대로 넣지 않는다.",
          (f"> 입력 마감: **{args.deadline}** (참고). " if args.deadline else "> ") + f"상태는 {today.isoformat()} 기준 — 다시 만들기: `python plan.py roadmap`.", "",
          "## 0. 준비 (지금 바로)", "",
+         # 교사 2026-12-07: "나이스에 출결처리는 제일 먼저 해야 할 일" — 학생부 출결상황·통지표·종합일람표가 여기서 나온다.
+         # 2026-2 에 순서표 맨 끝(마무리)에 두었다가 2학기 결석신고서·체험학습 39건이 일일출결에 하나도 안 들어간 것을 늦게 봄.
+         f"- [{prep['att']}] **출결 먼저** — `python neis_grading.py attendance` → `출결_대조.md`(결석신고서·체험학습 vs 일일출결, 월 마감 상태)"
+         f"{'' if prep['att_seen'] else ' ← 아직 안 봄'} → 선생님 확인 뒤 `--apply --confirm APPLY_NEIS`(빈 칸만) → 신청서 없는 결석·지각·조퇴·결과는 선생님이 화면에서 → {{비고등록}} 사유",
+         f"- [{prep['att_close']}] 지난 달까지 출결 **월 마감**([출결관리] {{마감}}, 결재) — 마감 뒤 고칠 일이 생기면 마감 상신 취소 후 재상신",
          f"- [{prep['hours']}] 나이스 [교육과정]-[시간표관리]-[학급시간표관리] 2학기 **시수 편차 0** 확인(성적 처리 전 먼저 — 시수표 `dsHcntList` 의 '편차' 줄; 확인하면 `학교_일정.md` 에 `- [x] … 편차 0` 으로 적기)",
          f"- [{prep['items']}] 나이스 교과평가(성취기준별 평가) 화면 열고 `python neis_grading.py items` → `python plan.py init`(학교 평가계획과 나이스 항목 대조)",
          f"- [{prep['read']}] `python neis_grading.py read comments` · `read behavior` · `read creative` — 지금 나이스 글(1학기분) 받아 두기",
@@ -556,7 +570,7 @@ def cmd_roadmap(args, term):
           creative_line,
           "- [ ] 동아리 하위 봉사활동 일괄등록·학교스포츠클럽 정보 가져오기 확인", "",
           "## 5. 마무리 — 1~4가 끝나면", "",
-          "- [ ] 출결: 결석·지각·조퇴 비고등록, 기타결석 특기사항(출결 마감은 2/28)",
+          "- [ ] 출결 특기사항(기타결석은 1일이라도 사유, 개근은 학생부 반영 때 자동) · 12월·1월 월 마감, 2/28 마감 뒤 총 수업일수 확인",
           "- [ ] [학생부]-[자료반영](전체) → [자료검증](모든 항목) → '확인필요' 고치기 → 맞춤법 검사(창체·성취수준및특기사항·행동특성)",
           "- [ ] `python neis_grading.py read …` 로 최종 내려받아 초안과 대조, `python check.py` 전체 점검", ""]
     extra = out / "학교_일정.md"

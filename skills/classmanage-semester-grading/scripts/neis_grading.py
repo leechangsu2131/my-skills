@@ -1,5 +1,6 @@
 """나이스 성적 화면 읽기·입력(9222 Chrome, CDP). 기본은 읽기와 미리보기이고 저장은 --apply --confirm APPLY_NEIS 일 때만.
 
+  python neis_grading.py attendance [--apply --confirm APPLY_NEIS]   ★ 맨 먼저: 신청서(결석·체험학습) vs 일일출결 → 출결_대조.md
   python neis_grading.py status                         나이스 탭·열린 성적 화면·조회 조건
   python neis_grading.py open levels|comments|behavior|creative|report   전용 나이스 탭(업무포털 링크로 뒤에서 열림)에 화면 열기
   python neis_grading.py items [--subjects 국어 수학]    ★ 무엇을 평가해야 하는지: 과목·영역·성취기준·단계별 문장·입력 현황
@@ -23,6 +24,7 @@ import re
 import sys
 import time
 import urllib.request
+from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
@@ -769,6 +771,231 @@ def cmd_read(args, term):
     log(f"[완료] {sum(map(len, data.values()))}행 → {md}  (이 md 를 고쳐 그대로 --in 으로 다시 넣을 수 있음)")
 
 
+# ─────────────────────────── 출결 (성적처리 전에 먼저 — 교사 2026-12-07) ───────────────────────────
+# 결석신고서·교외체험학습이 '완결'되어도 나이스 일일출결에 저절로 들어가지 않는다(2026-2: 2학기 신청서 40건, 일일출결 표시 1일).
+# 학생부 출결상황·생활통지표·종합일람표가 일일출결과 월 마감에서 나오므로 성적처리보다 먼저 맞춘다.
+ATT_APP, ATT_MENU = "edu/sw/els/srg/aa/els_srgaa01_m02", "AMELS40057"  # [학적]-[출결관리]-[출결관리] 안의 일일출결관리
+ATT_REQS = [("결석신고서", "AMEDS40531", "edu/sa/eds/eaa/ae/eds_eaaae03_m01", "abe"),
+            ("교외체험학습", "AMEDS40501", "edu/sa/eds/eaa/ae/eds_eaaae01_m01", "experLrn"),
+            ("지각조퇴결과신고서", "AMEDS40562", "edu/sa/eds/eaa/ae/eds_eaaae06_m01", "")]
+# 나이스 위쪽 탭 이름(닫을 때). 신청서 화면(eds)을 연 뒤에는 이미 열린 출결관리 화면 [조회]가
+# '자료권한이 존재하지 않습니다'로 막힌다(2026-12-07) → 신청서 화면은 읽고 바로 닫고, 출결관리는 닫았다가 새로 연다.
+ATT_TAB_TITLES = {ATT_APP: "출결관리", "edu/sa/eds/eaa/ae/eds_eaaae03_m01": "결석신고서관리",
+                  "edu/sa/eds/eaa/ae/eds_eaaae01_m01": "교외체험학습신청서관리", "edu/sa/eds/eaa/ae/eds_eaaae06_m01": "지각·조퇴·결과신고서관리"}
+# 일일출결 [연속입력(결석)] 라디오 rdbAllChk 값과 화면 기호
+ATT_CODE = {"질병결석": ("01", "♡"), "미인정결석": ("02", "♥"), "기타결석": ("03", "▲"), "인정결석": ("04", "△"), "출석인정결석": ("04", "△")}
+
+
+def open_menu(tab: Tab, menu: str, app: str):
+    if app in running_apps(tab):
+        return
+    tab.js(f"const idx = apps().find(a => a.app && /Index/.test(a.app.id)); idx.callAppMethod('doOpenMenuToMdi', [{json.dumps(menu)}]); return 1;")
+    for _ in range(30):
+        time.sleep(1)
+        if app in running_apps(tab):
+            time.sleep(2.5)
+            tab.js("dialogs(true); return 1;")
+            return
+    raise SystemExit(f"화면이 열리지 않았습니다({app}).")
+
+
+def close_menu(tab: Tab, app: str):
+    """전용 탭 안의 나이스 화면 탭 하나를 닫는다(저장 안 한 고침이 없는 조회 화면만 부른다)."""
+    title = ATT_TAB_TITLES[app]
+    tab.js(f"""dialogs(true, true); const idx = apps().find(a => a.app && /Index/.test(a.app.id)); const mdi = idx.lookup('mdiCn');
+      const it = mdi.getTabItems().find(t => String(t.text).trim() === {json.dumps(title)}); if (it) {{ mdi.removeTabItem(it); await sleep(1200); }} return 1;""")
+
+
+def reopen_att(tab: Tab):
+    close_menu(tab, ATT_APP)
+    open_menu(tab, ATT_MENU, ATT_APP)
+
+
+def att_month(tab: Tab, month: int) -> dict:
+    """그 달을 골라 [조회]만 누르고 학생별 날짜 표시·수업일·마감 상태를 읽는다."""
+    return tab.js(f"""const i = appOf({json.dumps(ATT_APP)}); const c = i.lookup('cmbMm');
+      c.selectItemByValue({json.dumps(f'{month:02d}')}, true); await sleep(500);
+      // 앞 달 자료가 남아 있으면 그것을 읽게 된다(2026-12-07) — 비우고, 부제목이 그 달이 될 때까지 기다린다
+      // (부제목 칸 값을 직접 지우면 바인딩이 끊겨 다시 안 채워진다 — 데이터셋과 마감 여부 값만 비운다)
+      i.lookup('dsSelectMonthAtted').clear(); i.lookup('dmFinInfo').setValue('atteFinYn', '');
+      i.lookup('btnSelect').click();
+      let okm = false;
+      for (let k = 0; k < 60; k++) {{ await sleep(300); if (i.lookup('dsSelectMonthAtted').getRowCount() > 0 && i.lookup('dmFinInfo').getValue('atteFinYn')) {{ okm = true; break; }}
+        const al = dialogs(false).filter(m => m.split(':').slice(1).join(':').trim()); if (al.length) {{ dialogs(true); throw new Error('출결 {month}월 조회 알림: ' + al.join(' / ')); }} }}
+      if (!okm) throw new Error('출결 {month}월 조회가 끝나지 않음');
+      await sleep(1000); dialogs(true);
+      const d = i.lookup('dmFinInfo');
+      return {{sel: c.value, mon: rowsOf(i.lookup('dsSelectMonthAtted')).map(r => {{ const o = {{no: r.chgClsNo, tot: r.totsubilsu, magam: r.magamIlsu, d: {{}}}};
+                 for (let k = 1; k <= 31; k++) {{ const v = String(r['chulgyul' + k] || '').trim(); if (v) o.d[k] = v; }} return o; }}),
+               ev: rowsOf(i.lookup('dsSelectmonthEventd')).map(e => [e.shfYmd, e.ddcDdScCd]),
+               fin: {{atteFinYn: d.getValue('atteFinYn'), d18state: d.getValue('d18state'), sub: d.getValue('subTitTxt')}}}};""")
+
+
+def att_requests(tab: Tab, start: str, end: str) -> list[dict]:
+    """신청서 목록([조회]만). 이름·사유·보호자 칸은 읽지 않는다."""
+    out = []
+    for title, menu, app, key in ATT_REQS:
+        open_menu(tab, menu, app)
+        rows = tab.js(f"""const i = appOf({json.dumps(app)}); const ks = kids(i.getContainer());
+          const ds = ks.filter(c => c.type === 'dateinput'); if (ds.length >= 2) {{ ds[0].value = {json.dumps(start)}; ds[1].value = {json.dumps(end)}; }}
+          ks.find(c => c.type === 'button' && /^조회$/.test(String(c.value || c.text || '').trim())).click(); await sleep(4500); dialogs(true);
+          const d = (i.getAllDataControls() || []).filter(x => x.getRowCount && /^dsStdntList/.test(x.id))[0]; if (!d) return [];
+          const keep = ['clsNo','eduActPrcsStsNm','atrzStsNm','abeDclrScNm','experLrnScNm','abeBgngDt','abeEndDt','experLrnBgngDt','experLrnEndDt'];
+          const extra = colsOf(d).filter(c => /ScNm$|BgngDt$|EndDt$|Ymd$/.test(c) && !keep.includes(c));
+          return rowsOf(d, keep.concat(extra));""") or []
+        close_menu(tab, app)
+        for r in rows:
+            b = next((r[k] for k in r if k.endswith(("BgngDt", "BgngYmd")) and r[k]), "")
+            e = next((r[k] for k in r if k.endswith(("EndDt", "EndYmd")) and r[k]), b)
+            typ = r.get("abeDclrScNm") or r.get("experLrnScNm") or next((r[k] for k in r if k.endswith("ScNm") and r[k]), "")
+            if not b or str(b)[:8] < start or str(b)[:8] > end:
+                continue
+            out.append({"form": title, "no": int(r.get("clsNo") or 0), "type": typ, "begin": str(b)[:8], "end": str(e)[:8],
+                        "proc": r.get("eduActPrcsStsNm", ""), "atrz": r.get("atrzStsNm", ""), "whole_day": bool(key)})
+    return out
+
+
+def att_compare(months: dict, reqs: list[dict], upto: str, include_pending: bool):
+    from datetime import date, timedelta
+    school, grid = set(), {}
+    for (y, m), r in months.items():
+        off = {int(d) for d, sc in r["ev"] if sc != "0"}  # 0 = 개학식 같은 수업하는 행사
+        d = date(y, m, 1)
+        while d.month == m:
+            if d.weekday() != 6 and d.day not in off:
+                school.add(d)
+            d += timedelta(1)
+        for s in r["mon"]:
+            for k, v in s["d"].items():
+                grid[(int(s["no"]), date(y, m, int(k)))] = v
+    ymd = lambda s: date(int(s[:4]), int(s[4:6]), int(s[6:8]))
+    lim = ymd(upto)
+    rows, todo, want = [], [], set()
+    for q in sorted(reqs, key=lambda q: (q["no"], q["begin"])):
+        code, sym = ATT_CODE.get(q["type"], ("04", "△")) if q["form"] != "결석신고서" else ATT_CODE.get(q["type"], ("", "?"))
+        days = [ymd(q["begin"]) + timedelta(n) for n in range((ymd(q["end"]) - ymd(q["begin"])).days + 1)]
+        days = [d for d in days if d in school]
+        have = [grid.get((q["no"], d), "") for d in days]
+        ok_atrz = q["atrz"] == "완결" or (include_pending and "반려" not in q["atrz"] and "취소" not in q["proc"])
+        state = []
+        for d, h in zip(days, have):
+            want.add((q["no"], d))
+            if h == sym:
+                continue
+            if not q["whole_day"] or not code:
+                state.append("직접 확인")
+            elif h:
+                state.append(f"{d.month}/{d.day} 다른 표시 {h}")
+            elif d > lim:
+                state.append(f"{d.month}/{d.day} 아직(오늘 뒤)")
+            elif not ok_atrz:
+                state.append(f"{d.month}/{d.day} 결재 {q['atrz']}")
+            else:
+                todo.append({"no": q["no"], "date": d.isoformat(), "code": code, "sym": sym})
+                state.append(f"{d.month}/{d.day} 넣을 것")
+        rows.append({**q, "days": [d.isoformat() for d in days], "have": have, "sym": sym, "state": state})
+    extra = [(no, d.isoformat(), v) for (no, d), v in grid.items() if (no, d) not in want]
+    return rows, todo, extra
+
+
+def att_report(term, months, rows, todo, extra) -> Path:
+    L = [f"# {term_label(term)} 출결 대조 — 신청서 vs 나이스 일일출결 ({datetime.now():%Y-%m-%d %H:%M})", "",
+         "> `python neis_grading.py attendance` 가 만든 표(읽기만). 번호만 적는다. ♡ 질병 ♥ 미인정 ▲ 기타 △ 출석인정(결석)", "",
+         "## 월별 상태", "", "| 월 | 수업일 | 마감일수 | 월 마감 | 표시 있는 칸 |", "|---|---|---|---|---|"]
+    for (y, m), r in sorted(months.items()):
+        first = r["mon"][0] if r["mon"] else {}
+        L.append(f"| {y}.{m:02d} | {first.get('tot', '-')} | {first.get('magam', '-')} | {'✅' if r['fin'].get('atteFinYn') == 'Y' else '❌'} | "
+                 f"{sum(len(s['d']) for s in r['mon'])} |")
+    L += ["", "## 신청서별", "", "| 번호 | 신청 | 종류 | 기간 | 결재 | 수업일 | 나이스 | 남은 것 |", "|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        ds = ", ".join(f"{int(d[5:7])}/{int(d[8:])}" for d in r["days"])
+        L.append(f"| {r['no']} | {r['form'][:2]} | {r['type']} | {r['begin'][4:6]}/{r['begin'][6:]}~{r['end'][4:6]}/{r['end'][6:]} | {r['atrz']} | "
+                 f"{len(r['days'])}일 ({ds}) | {' '.join(h or '·' for h in r['have']) or '-'} | {'✅' if not r['state'] else '; '.join(r['state'])} |")
+    L += ["", f"- **넣을 날: {len(todo)}일** (`attendance --apply` 가 빈 칸에만 넣음)",
+          f"- 신청서 없이 나이스에만 있는 표시: {len(extra)}칸 " + ", ".join(f"{n}번 {d[5:]} {v}" for n, d, v in extra),
+          "- 지각·조퇴·결과(교시 단위)와 신청서 없는 결석은 선생님이 화면에서. 넣은 뒤 {비고등록}(사유), 지난 달까지 {마감}."]
+    p = work_dir(term) / "출결_대조.md"
+    p.write_text("\n".join(L) + "\n", encoding="utf-8")
+    return p
+
+
+def att_months(term: str, upto: str) -> list[tuple[int, int]]:
+    from common import term_range
+    s, e = term_range(term)
+    y, m = int(s[:4]), int(s[5:7])
+    out = []
+    while f"{y}{m:02d}" <= min(e.replace("-", "")[:6], upto[:6]):
+        out.append((y, m))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def att_put(tab: Tab, month: int, items: list[dict]) -> list[str]:
+    """[연속입력(결석)] 모드에서 날짜 칸을 누르면 바로 저장되고, 다시 누르면 지워진다(화면 안내).
+    그래서 칸이 비어 있을 때만 그 칸의 클릭 처리기를 부르고, 화면이 다시 조회한 값으로 확인한다."""
+    logs = []
+    att_month(tab, month)
+    tab.js(f"""const i = appOf({json.dumps(ATT_APP)}); i.lookup('rdbAtteScCd').value = '99'; await sleep(800); dialogs(true, true); return 1;""")
+    try:
+        for it in items:
+            day = int(it["date"][8:])
+            r = tab.js(f"""const i = appOf({json.dumps(ATT_APP)}); const ds = i.lookup('dsSelectMonthAtted'); const g = i.lookup('grd2');
+              let row = -1; for (let k = 0; k < ds.getRowCount(); k++) if (String(ds.getValue(k, 'chgClsNo')) === {json.dumps(str(it['no']))}) row = k;
+              if (row < 0) return 'no-row';
+              const before = String(ds.getValue(row, 'chulgyul{day}') || '').trim(); if (before) return 'filled:' + before;
+              i.lookup('rdbAllChk').value = {json.dumps(it['code'])};
+              const h = g._eventListenerList['cell-click'][0]; (h.listener || h)({{control: g, rowIndex: row, cellIndex: {day + 2}}});
+              for (let k = 0; k < 40; k++) {{ await sleep(400); const msg = dialogs(false).filter(m => m.split(':').slice(1).join(':').trim());
+                 if (msg.length) {{ dialogs(true); return 'dialog:' + msg.join(' / '); }}
+                 let now = ''; for (let j = 0; j < ds.getRowCount(); j++) if (String(ds.getValue(j, 'chgClsNo')) === {json.dumps(str(it['no']))}) now = String(ds.getValue(j, 'chulgyul{day}') || '').trim();
+                 if (now) return 'now:' + now; }}
+              return 'timeout';""")
+            ok = r == f"now:{it['sym']}"
+            logs.append(f"  {'✅' if ok else '❌'} {it['no']}번 {it['date'][5:]} {it['sym']} — {r}")
+            log(logs[-1])
+            if not ok and not str(r).startswith("filled"):
+                break  # 예상 밖이면 멈춘다(토글 화면이라 계속 누르지 않음)
+    finally:
+        tab.js(f"""const i = appOf({json.dumps(ATT_APP)}); i.lookup('rdbAtteScCd').value = '00'; await sleep(500); dialogs(true, true); return 1;""")
+    return logs
+
+
+def cmd_attendance(args, term):
+    from datetime import date
+    upto = (args.upto or date.today().isoformat()).replace("-", "")
+    tab = open_own_tab()
+    for a in ATT_TAB_TITLES:
+        if a != ATT_APP:
+            close_menu(tab, a)
+    reopen_att(tab)
+    ms = att_months(term, upto)
+    months = {(y, m): att_month(tab, m) for y, m in ms}
+    reqs = att_requests(tab, f"{ms[0][0]}{ms[0][1]:02d}01", f"{ms[-1][0]}{ms[-1][1]:02d}31")
+    rows, todo, extra = att_compare(months, reqs, upto, args.include_pending)
+    backup(term, "read_attendance", {"months": {f"{y}-{m:02d}": v for (y, m), v in months.items()}, "requests": reqs, "todo": todo})
+    p = att_report(term, months, rows, todo, extra)
+    log(f"[출결] 월 마감 {sum(v['fin'].get('atteFinYn') == 'Y' for v in months.values())}/{len(months)}달, 신청서 {len(reqs)}건, "
+        f"넣을 날 {len(todo)}일, 신청서 없는 표시 {len(extra)}칸 → {p}")
+    if not args.apply or not todo:
+        if todo:
+            log("  넣으려면(교사 확인 뒤): python neis_grading.py attendance --apply --confirm APPLY_NEIS")
+        return
+    reopen_att(tab)
+    by_month = defaultdict(list)
+    for t in todo:
+        by_month[int(t["date"][5:7])].append(t)
+    logs = []
+    for m, items in by_month.items():
+        if months[next(k for k in months if k[1] == m)]["fin"].get("atteFinYn") == "Y":
+            log(f"  {m}월은 마감됨 — 건너뜀(마감 취소는 선생님)")
+            continue
+        logs += att_put(tab, m, items)
+    months = {(y, m): att_month(tab, m) for y, m in ms}
+    rows, todo2, extra = att_compare(months, reqs, upto, args.include_pending)
+    p = att_report(term, months, rows, todo2, extra)
+    log(f"[다시 조회] 넣을 날 {len(todo)} → {len(todo2)}일 남음 → {p}")
+
+
 def cmd_status(args, term):
     pages = neis_pages()
     log(f"[나이스 탭] {len(pages)}개")
@@ -822,6 +1049,11 @@ def main():
     p.add_argument("--no", required=True)
     p.add_argument("--apply", action="store_true")
     p.add_argument("--confirm", default="")
+    p = sub.add_parser("attendance", help="★ 성적처리 전에 먼저: 결석신고서·체험학습 vs 일일출결 대조(출결_대조.md), --apply 면 빈 칸에만 넣음")
+    p.add_argument("--upto", help="이 날짜까지만(기본 오늘, YYYY-MM-DD)")
+    p.add_argument("--include-pending", action="store_true", help="결재 진행 중인 신청서 날도 넣기(기본은 완결만)")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--confirm", default="")
     args = ap.parse_args()
     if getattr(args, "apply", False) and args.confirm != CONFIRM:
         raise SystemExit(f"실제 저장은 --apply --confirm {CONFIRM} 를 함께 적어야 합니다(교사 확인 뒤).")
@@ -831,7 +1063,7 @@ def main():
     except ImportError:
         raise SystemExit("먼저: python -m pip install websocket-client")
     {"status": cmd_status, "open": cmd_open, "items": cmd_items, "read": cmd_read, "levels": cmd_levels, "prev": cmd_prev,
-     "prev-report": cmd_prev_report}.get(
+     "prev-report": cmd_prev_report, "attendance": cmd_attendance}.get(
         args.cmd, lambda a, t: cmd_text(a.cmd, a, t))(args, term)
 
 

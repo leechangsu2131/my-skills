@@ -78,7 +78,8 @@
 ## 🟢 해결됨
 
 ### ISSUE-017: 출결관리 화면 다루기 — 앞 달 자료, 신청서 화면 뒤 '자료권한 없음', 연속입력은 토글 (2026-12-07, classmanage-semester-grading 에서 확인)
-- **상태**: 🟢 해결(읽기) — 입력은 `neis_grading.py attendance --apply` 첫 실사용 뒤 여기 보탬
+- **상태**: 🟢 해결 — 읽기 + 입력(2026-12-07 연속입력 모드로 20칸 실제 입력, 칸마다 재조회 확인)
+- **입력 확인됨**: `rdbAtteScCd.value='99'`, `rdbAllChk.value=<코드>` 를 코드로 바꾸고 `grd2` 의 cell-click 처리기를 `{control, rowIndex: 데이터셋 행, cellIndex: 날짜+2}` 로 부르면 저장 → 화면이 스스로 재조회해 그 칸에 기호가 뜬다. 끝나면 `rdbAtteScCd` 를 00 으로 되돌린다.
 - **화면**: [학적]-[출결관리]-[출결관리] 메뉴 `AMELS40057` 를 열면 껍데기 `els_srgaa01_m00` 안에 일일출결관리 `els_srgaa01_m02` 가 함께 뜬다. 월 `cmbMm`(값 `08` 꼴) → `btnSelect`. 학생 `dsSelectMonthAtted`(`chgClsNo`, `chulgyul1~31` 기호 ♡♥▲△ 등, `totsubilsu` 수업일수, `magamIlsu` 마감일수), 월 마감 `dmFinInfo.atteFinYn`, 학사일정 `dsSelectmonthEventd`(`ddcDdScCd` 0=개학식처럼 수업하는 행사, 1=공휴일, 2=휴업일).
 - **함정 1**: 이전 달 행이 남은 채 [조회]하면 '행이 있다'만 보고 읽으면 앞 달 값을 읽는다 → 데이터셋 `clear()`·`atteFinYn` 비우고 다시 채워질 때까지 기다린다. 화면 출력 칸(`optSubTitle`) 값을 직접 지우면 바인딩이 끊겨 다시 안 채워진다.
 - **함정 2**: 결석신고서관리·교외체험학습신청서관리(`eds_eaaae0x_m01`)를 연 뒤 이미 열린 출결관리의 [조회]가 '자료권한이 존재하지 않습니다.[CM000]' → 출결관리 탭을 `Index.lookup('mdiCn').removeTabItem(item)` 로 닫고 다시 연다.

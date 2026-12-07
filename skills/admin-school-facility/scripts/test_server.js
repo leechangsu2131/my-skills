@@ -5,9 +5,9 @@ class Sheet{constructor(r){this.rows=r;this.hidden=false}getLastRow(){return thi
  getRange(r,c,nr=1,nc=1){const s=this;return{getValues:()=>Array.from({length:nr},(_,i)=>Array.from({length:nc},(_,j)=>{const row=s.rows[r-1+i]||[];return row[c-1+j]===undefined?'':row[c-1+j]})),
   setValue:v=>{(s.rows[r-1]=s.rows[r-1]||[])[c-1]=v},setValues:vs=>{vs.forEach((vr,i)=>vr.forEach((v,j)=>{(s.rows[r-1+i]=s.rows[r-1+i]||[])[c-1+j]=v}))},setNumberFormat(){},clearContent(){for(let j=0;j<nc;j++)(s.rows[r-1]=s.rows[r-1]||[])[c-1+j]=''}}}}
 const RD=Date; const D=(y,m,d,h=0,mi=0)=>new RD(y,m-1,d,h,mi);
-const set=[['공간','교시','시간','분류','','','','신청자','','대여 가능 분류','승인 필요 공간']];
+const set=[['공간','교시','시간','분류','','','','신청자','','대여 가능 분류','승인 필요 공간','이메일']];
 const spaces=['강당','과학실1(204)'], people=['김교사','박교사','이교사'], cats=['전자기기','체육용품'], appr=['강당'];
-for(let i=0;i<4;i++) set.push([spaces[i]||'', ['1교시','2교시','3교시',''][i]||'', ['09:00-09:40','09:50-10:30','10:40-11:20',''][i]||'','','','','', people[i]||'','', cats[i]||'', appr[i]||'']);
+for(let i=0;i<4;i++) set.push([spaces[i]||'', ['1교시','2교시','3교시',''][i]||'', ['09:00-09:40','09:50-10:30','10:40-11:20',''][i]||'','','','','', people[i]||'','', cats[i]||'', appr[i]||'', ['kim@example.com','park@example.com','',''][i]||'']);
 const items=[['관리번호'],['B-0001','빔프로젝터','전자기기','4K',3,'',0,'창고','과학실1(204)','김교사','양호',''],['B-0002','노트북 카트','전자기기','',1,'',0,'창고','창고','박교사','수리필요',''],['F-0001','접이식 책상','가구','',10,'',0,'창고','창고','홍','양호','']];
 const req=[['신청일','사용일']]; for(let i=0;i<30;i++) req.push(['','','','','','','','','','','']);
 const sheets={'설정':new Sheet(set),'기물대장':new Sheet(items),'사용신청':new Sheet(req),'배치':new Sheet([['공간']]),'고정시간표':new Sheet([['공간']])};
@@ -17,8 +17,8 @@ global.SpreadsheetApp={getActiveSpreadsheet:()=>({getSpreadsheetTimeZone:()=>'As
 const p2=n=>String(n).padStart(2,'0'); global.Utilities={formatDate:(d,tz,f)=>{const m={yyyy:d.getFullYear(),MM:p2(d.getMonth()+1),dd:p2(d.getDate()),H:d.getHours(),m:d.getMinutes(),u:d.getDay()===0?7:d.getDay()};return f.replace(/yyyy|MM|dd|H|m|u/g,k=>m[k]);},
  computeDigest:(alg,s)=>Array.from(crypto.createHash('sha256').update(s,'utf8').digest()).map(b=>b>127?b-256:b), getUuid:()=>crypto.randomUUID(), DigestAlgorithm:{SHA_256:1}, Charset:{UTF_8:1}};
 global.LockService={getScriptLock:()=>({waitLock(){},releaseLock(){}})}; const cacheMap={}; global.CacheService={getScriptCache:()=>({get:k=>cacheMap[k]||null,put:(k,v)=>{cacheMap[k]=v},remove:k=>{delete cacheMap[k]}})};
-let props={}; global.PropertiesService={getScriptProperties:()=>({getProperty:k=>props[k]||null})}; global.HtmlService={};
-eval(code+';Object.assign(global,{setPin,hasPin,requestLoan,getItemLoans,returnLoan,cancelLoan,myRequests,cancelMySpace,adminSummary,adminSetStatus,adminResetPin,submitRequest,getData});');
+let props={}; global.PropertiesService={getScriptProperties:()=>({getProperty:k=>props[k]||null})}; global.HtmlService={}; const mails=[]; global.MailApp={sendEmail:(to,sub,body)=>mails.push({to,sub,body})};
+eval(code+';Object.assign(global,{setPin,hasPin,requestLoan,getItemLoans,returnLoan,cancelLoan,myRequests,cancelMySpace,adminSummary,adminSetStatus,adminResetPin,submitRequest,getData,dueSoon,sendDueReminders,adminStats});');
 let pass=0,fail=0; const ck=(n,c,x)=>{c?(pass++,console.log('  OK ',n)):(fail++,console.log('  FAIL',n,x===undefined?'':JSON.stringify(x)))};
 const thr=f=>{try{f();return null}catch(e){return e.message}};
 console.log('PIN');
@@ -74,4 +74,23 @@ ck('공간 신청 반려 → 자리 비움', adminSetStatus('0000','space',sm.pe
 ck('대여 반납완료 처리', adminSetStatus('0000','loan',sm.upcoming[0].id,'반납완료').ok===true);
 ck('모르는 처리 거절', adminSetStatus('0000','loan','R0002','삭제').ok===false);
 ck('PIN 초기화', adminResetPin('0000','김교사').ok===true && hasPin('','김교사').has===false);
+console.log('반납 알림');
+{ const s0=adminSummary('0000'); [].concat(s0.active,s0.upcoming,s0.overdue,s0.dueToday,s0.pendingLoans).forEach(l=>adminSetStatus('0000','loan',l.id,'반납완료')); }   // 앞선 시험의 대여를 모두 정리
+setPin('','김교사','1234'); setPin('','박교사','4321'); setPin('','이교사','1111');
+const mk=(who,pin,s,d,id)=>requestLoan('',{id:id||'B-0001',qty:1,who,pin,start:s,due:d,purpose:''});
+clock=D(2026,11,2,9,0);
+mk('김교사','1234','2026-11-02','2026-11-03'); mk('박교사','4321','2026-11-02','2026-11-02'); mk('이교사','1111','2026-11-02','2026-11-10');
+let ds=dueSoon('','김교사'); ck('김교사: 내일 반납 1건', ds.loans.length===1&&ds.loans[0].overdue===false&&ds.loans[0].isToday===false, ds);
+ds=dueSoon('','박교사'); ck('박교사: 오늘 반납', ds.loans[0].isToday===true, ds); ck('이교사: 알림 없음(기한 멀다)', dueSoon('','이교사').loans.length===0); ck('이름이 비면 빈 목록', dueSoon('','').loans.length===0);
+clock=D(2026,11,5,9,0); ds=dueSoon('','박교사'); ck('기한이 지나면 연체 표시', ds.loans[0].overdue===true, ds);
+mails.length=0; let n=sendDueReminders(); ck('이메일 있는 사람에게만 발송(김·박), 이교사는 이메일 없음/기한 멀음', n===2&&mails.length===2&&mails.some(m=>m.to==='kim@example.com')&&mails.some(m=>m.to==='park@example.com'), {n,mails:mails.map(m=>m.to)});
+ck('메일에 연체 안내', mails.find(m=>m.to==='park@example.com').body.includes('기한이 지났어요'));
+adminSetStatus('0000','loan',dueSoon('','박교사').loans[0].id,'반납완료'); mails.length=0; n=sendDueReminders(); ck('반납 완료 후에는 발송 안 함', mails.every(m=>m.to!=='park@example.com'));
+console.log('대여 통계');
+let st=adminStats('0000'); ck('통계: 최근 30일 대여 건수·수량', st.ok&&st.loans30>=3&&st.qty30>=3, st);
+ck('통계: 월별 6개월', st.months.length===6&&st.months[5].m==='2026-11'&&st.months[5].n>=2, st.months);
+ck('통계: TOP 물품에 빔프로젝터', st.topItems[0].name==='빔프로젝터'); ck('통계: 교사별 TOP', st.topWho.length>=1);
+ck('통계: 평균 대여 일수 숫자', typeof st.avgDays==='number'&&st.avgDays>0); ck('통계: 연체 현황 숫자', typeof st.overdueNow==='number');
+ck('통계: 공간 신청 요약 구조', st.spaces && typeof st.spaces.total==='number' && Array.isArray(st.spaces.top), st.spaces);
+ck('통계는 관리자만', thr(()=>adminStats('1111'))!==null);
 console.log('\n통과',pass,'/ 실패',fail); process.exit(fail?1:0);

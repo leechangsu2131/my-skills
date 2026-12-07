@@ -1,7 +1,7 @@
 # 스킬 카탈로그
 
 > 이 파일은 `python tools/build_catalog.py`로 자동 생성된다. 직접 고치지 말고 각 스킬의 `SKILL.md` 앞머리(`metadata`)를 고친 뒤 다시 실행한다.
-> 생성일: 2026-12-06 · 스킬 65개
+> 생성일: 2026-12-08 · 스킬 66개
 
 ## 빠른 찾기
 
@@ -9,7 +9,7 @@
 - [📝 학생 기록·평가](#학생-기록평가) — 12개
 - [📚 수업·교사 도구](#수업교사-도구) — 11개
 - [🌐 홈페이지](#홈페이지) — 1개
-- [👤 개인·생활](#개인생활) — 18개
+- [👤 개인·생활](#개인생활) — 19개
 - [🛠️ 공통 유틸](#공통-유틸) — 13개
 
 ## 학교 행정
@@ -37,7 +37,7 @@
 | `classmanage-iscream-evaluate` | ✅ 운영 | - | Supabase의 학생 관찰 기록 및 평가 문장을 바탕으로 i-Scream 과목별 평가 페이지 입력을 자동화한다. | [SKILL](skills/classmanage-iscream-evaluate/SKILL.md) · [이슈](skills/classmanage-iscream-evaluate/ISSUES.md) |
 | `classmanage-notion-sync` | ✅ 운영 | - | Notion 데이터베이스의 레코드와 속성을 Supabase 테이블로 옮긴다. | [SKILL](skills/classmanage-notion-sync/SKILL.md) · [이슈](skills/classmanage-notion-sync/ISSUES.md) |
 | `classmanage-record-viewer` | ✅ 운영 | v0.1.0 | 여러 학생이 포함된 수업 기록을 학생별로 나눠 필터링해 보는 웹 앱이다. | [SKILL](skills/classmanage-record-viewer/SKILL.md) · [이슈](skills/classmanage-record-viewer/ISSUES.md) · [README](skills/classmanage-record-viewer/README.md) |
-| `classmanage-semester-grading` | 🔧 개발 | v0.1.0 | 학기말 성적처리 종합 흐름 — 학교 평가계획·나이스 평가 항목을 기준으로 수행평가지·단원평가·관찰 기록·1학기 글을 학생별로 모아 성취수준·평어·행발·창체 초안을 만들고, 점검한 뒤 나이스에 넣는다. | [SKILL](skills/classmanage-semester-grading/SKILL.md) · [이슈](skills/classmanage-semester-grading/ISSUES.md) 🔵2 |
+| `classmanage-semester-grading` | 🔧 개발 | v0.1.0 | 학기말 성적처리 종합 흐름 — 학교 평가계획·나이스 평가 항목을 기준으로 수행평가지·단원평가·관찰 기록·1학기 글을 학생별로 모아 성취수준·평어·행발·창체 초안을 만들고, 점검한 뒤 나이스에 넣는다. | [SKILL](skills/classmanage-semester-grading/SKILL.md) · [이슈](skills/classmanage-semester-grading/ISSUES.md) 🔵3 |
 | `classmanage-student-classifier` | ✅ 운영 | - | 클로바노트·자유 메모·폼 응답에서 학생별 기록을 분류하고 날짜/과목/분야 등을 구조화해 Notion 입력용으로 만든다. | [SKILL](skills/classmanage-student-classifier/SKILL.md) · [이슈](skills/classmanage-student-classifier/ISSUES.md) |
 | `classmanage-student-eval-generator` | ✅ 운영 | - | 학생 누적 기록을 바탕으로 학기말 교과 평가와 종합발달상황 문장을 생성한다. | [SKILL](skills/classmanage-student-eval-generator/SKILL.md) · [이슈](skills/classmanage-student-eval-generator/ISSUES.md) |
 | `classmanage-student-photo-organizer` | ✅ 운영 | - | 학생 작품·활동 사진을 학생별 폴더로 분류하고 파일명을 정리한다. | [SKILL](skills/classmanage-student-photo-organizer/SKILL.md) · [이슈](skills/classmanage-student-photo-organizer/ISSUES.md) |
@@ -82,10 +82,11 @@
 | `personal-obsidansystem-main` | ✅ 운영 | v0.3.0 | Obsidian 볼트 메모를 운용지침에 맞게 분류·정리한다. 속성 일괄 수정 GUI, 볼트 묶음(md) 생성 → NotebookLM/Gemini 분석 → 추천표 검증·반영 파이프라인, NotebookLM 소스 추출 연계, Google Keep 메모 가져오기를 담았다. | [SKILL](skills/personal-obsidansystem-main/SKILL.md) · [이슈](skills/personal-obsidansystem-main/ISSUES.md) |
 | `personal-reading-book` | ✅ 운영 | - | 긴 문서를 로컬 우선으로 읽고 설명하는 Reading Tutor 프로젝트의 규칙과 정리 스크립트를 담는다. | [SKILL](skills/personal-reading-book/SKILL.md) · [이슈](skills/personal-reading-book/ISSUES.md) |
 | `personal-record-trade` | 📦 보관 | - | 이전 Google Sheets 매매일지 입력 절차와 2_add_trade.py 사용법을 보관한다. 현재 신규 기록에는 사용하지 않는다. | [SKILL](skills/personal-record-trade/SKILL.md) · [이슈](skills/personal-record-trade/ISSUES.md) · [README](skills/personal-record-trade/README.md) |
+| `personal-samguk-art` | 🔧 개발 | v0.1.0 | 삼국지 14·삼국지 전략판·삼국지 전기판·코에이 일러스트를 검색해 로컬 갤러리로 수집한다. | [SKILL](skills/personal-samguk-art/SKILL.md) · [이슈](skills/personal-samguk-art/ISSUES.md) |
 | `personal-samguk-camp` | 🔧 개발 | v0.20.1 | 작업자 관리와 내 할 일을 삼국지 관리형 게임처럼 — 장수 뽑기·군영, 저장소 할 일을 성으로 보여 주는 천하 지도와 쉬운 말 미션(읽기만). | [SKILL](skills/personal-samguk-camp/SKILL.md) · [이슈](skills/personal-samguk-camp/ISSUES.md) |
 | `personal-vba-book` | 📦 보관 | - | 과거 Excel VBA 도서 크롤러 원본과 Python 마크다운 서재 마이그레이션 아카이브를 보관한다 (실운영은 picture-book-library). | [SKILL](skills/personal-vba-book/SKILL.md) · [이슈](skills/personal-vba-book/ISSUES.md) |
-| `personal-video-note` | ✅ 운영 | v0.2.6 | YouTube 자막을 먼저 조회·추출하고, 강의 영상에서 슬라이드 캡처·타임스탬프 전사·Obsidian용 노트를 로컬 생성한다. 같은 슬라이드의 누적 공개 화면은 대표 화면으로 통합하고, 이미지 링크와 `slides/` 구성을 유지한다. | [SKILL](skills/personal-video-note/SKILL.md) · [이슈](skills/personal-video-note/ISSUES.md) 🔵1 · [README](skills/personal-video-note/README.md) |
-| `personal-video-url` | ✅ 운영 | - | `krcls.kr` 강의 미디어 URL 수집과 YouTube Data API v3 기반 특정 유튜브 채널 영상 제목·URL·메타데이터 추출(CSV/Markdown/JSON)을 지원한다. 영상은 다운로드하지 않는다. | [SKILL](skills/personal-video-url/SKILL.md) · [이슈](skills/personal-video-url/ISSUES.md) |
+| `personal-video-note` | ✅ 운영 | v0.2.8 | YouTube 자막을 우선 활용해 슬라이드·시간표시 전사·Obsidian 노트와 구체적인 강의별 요약을 로컬 생성한다. 원하면 NotebookLM 보강용 전달 자료와 검증 절차를 준비한다. | [SKILL](skills/personal-video-note/SKILL.md) · [이슈](skills/personal-video-note/ISSUES.md) 🔵1 · [README](skills/personal-video-note/README.md) |
+| `personal-video-url` | ✅ 운영 | - | `krcls.kr` 강의 미디어 URL 수집과 YouTube Data API v3 또는 yt-dlp 기반 특정 유튜브 채널 영상 목록 추출(CSV/Markdown/JSON)을 지원한다. 영상은 다운로드하지 않는다. | [SKILL](skills/personal-video-url/SKILL.md) · [이슈](skills/personal-video-url/ISSUES.md) |
 | `personal-youtube-gemini-kakao-automation` | ✅ 운영 | - | 체슬리 모닝 브리프 YouTube 영상의 Gemini 요약 파이프라인을 실행하고 중단 기간의 요약 백로그를 처리한다. | [SKILL](skills/personal-youtube-gemini-kakao-automation/SKILL.md) · [이슈](skills/personal-youtube-gemini-kakao-automation/ISSUES.md) |
 | `personal-youtube-transcript-kakao-bot` | ✅ 운영 | - | 유튜브 재생목록의 새 영상 자막을 매일 자동으로 가져와 저장하고, 카카오톡 '나에게 보내기'(또는 디스코드 웹훅)로 알려주는 깃허브 액션 자동화를 만들고, 설정하고, 고쳐 쓰는 스킬. | [SKILL](skills/personal-youtube-transcript-kakao-bot/SKILL.md) · [이슈](skills/personal-youtube-transcript-kakao-bot/ISSUES.md) |
 
@@ -95,7 +96,7 @@
 |---|---|---|---|---|
 | `ego-browser` | 🔧 개발 | - | Ego Lite의 `ego-browser` CLI로 브라우저를 조작하고, 사용자 탭과 관리형 TaskSpace 창의 차이를 확인하며 작업 기록·스크린샷을 과업별 폴더에 정리한다. | [SKILL](skills/ego-browser/SKILL.md) · [이슈](skills/ego-browser/ISSUES.md) · [README](skills/ego-browser/README.md) |
 | `util-bat-launcher` | 🔧 개발 | v0.2.0 | 저장소의 모든 bat·cmd 를 분야·스킬별로 모아 보여 주고 더블클릭으로 실행하는 실행기. 찾기, 즐겨찾기, 최근 실행, 실행 중인 것 보기·끄기, 바탕화면 바로가기. | [SKILL](skills/util-bat-launcher/SKILL.md) · [이슈](skills/util-bat-launcher/ISSUES.md) 🔵1 |
-| `util-chrome-profiles` | 🔧 개발 | v0.1.0 | Chrome·Edge 프로필을 그룹으로 묶어 클릭으로 열고, 열린 창을 미리보기로 보며 일괄 입력·변화 없음 감시·타이머 알림을 주는 Windows 앱. 로그인 상태는 그대로 유지된다. | [SKILL](skills/util-chrome-profiles/SKILL.md) · [이슈](skills/util-chrome-profiles/ISSUES.md) 🔵52 |
+| `util-chrome-profiles` | 🔧 개발 | v0.1.0 | Chrome·Edge 프로필을 그룹으로 묶어 클릭으로 열고, 열린 창을 미리보기로 보며 일괄 입력·변화 없음 감시·타이머 알림을 주는 Windows 앱. 로그인 상태는 그대로 유지된다. | [SKILL](skills/util-chrome-profiles/SKILL.md) · [이슈](skills/util-chrome-profiles/ISSUES.md) 🔵53 |
 | `util-discord-memo` | ✅ 운영 | - | Discord 메모 채널의 내용을 요약해 공지/리포트로 정리하는 대화형 워크플로를 설명한다. | [SKILL](skills/util-discord-memo/SKILL.md) · [이슈](skills/util-discord-memo/ISSUES.md) |
 | `util-edusearch-main` | ✅ 운영 | - | 인디스쿨·수업나누리 등에서 수집한 교육 자료를 내 PC의 로컬 검색 DB로 모아 한 번에 검색하는 개인용 스크래퍼+검색 시스템. | [SKILL](skills/util-edusearch-main/SKILL.md) · [이슈](skills/util-edusearch-main/ISSUES.md) · [README](skills/util-edusearch-main/README.md) |
 | `util-map-time` | ✅ 운영 | - | Kakao 지도 기반 로컬 웹 앱. Excel 장소의 이동 거리·시간, 다대다 경로, 중간지점 및 경유지 비교를 제공한다. | [SKILL](skills/util-map-time/SKILL.md) · [이슈](skills/util-map-time/ISSUES.md) · [README](skills/util-map-time/README.md) |

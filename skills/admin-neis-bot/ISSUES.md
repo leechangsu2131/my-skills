@@ -77,6 +77,15 @@
 
 ## 🟢 해결됨
 
+### ISSUE-017: 출결관리 화면 다루기 — 앞 달 자료, 신청서 화면 뒤 '자료권한 없음', 연속입력은 토글 (2026-12-07, classmanage-semester-grading 에서 확인)
+- **상태**: 🟢 해결(읽기) — 입력은 `neis_grading.py attendance --apply` 첫 실사용 뒤 여기 보탬
+- **화면**: [학적]-[출결관리]-[출결관리] 메뉴 `AMELS40057` 를 열면 껍데기 `els_srgaa01_m00` 안에 일일출결관리 `els_srgaa01_m02` 가 함께 뜬다. 월 `cmbMm`(값 `08` 꼴) → `btnSelect`. 학생 `dsSelectMonthAtted`(`chgClsNo`, `chulgyul1~31` 기호 ♡♥▲△ 등, `totsubilsu` 수업일수, `magamIlsu` 마감일수), 월 마감 `dmFinInfo.atteFinYn`, 학사일정 `dsSelectmonthEventd`(`ddcDdScCd` 0=개학식처럼 수업하는 행사, 1=공휴일, 2=휴업일).
+- **함정 1**: 이전 달 행이 남은 채 [조회]하면 '행이 있다'만 보고 읽으면 앞 달 값을 읽는다 → 데이터셋 `clear()`·`atteFinYn` 비우고 다시 채워질 때까지 기다린다. 화면 출력 칸(`optSubTitle`) 값을 직접 지우면 바인딩이 끊겨 다시 안 채워진다.
+- **함정 2**: 결석신고서관리·교외체험학습신청서관리(`eds_eaaae0x_m01`)를 연 뒤 이미 열린 출결관리의 [조회]가 '자료권한이 존재하지 않습니다.[CM000]' → 출결관리 탭을 `Index.lookup('mdiCn').removeTabItem(item)` 로 닫고 다시 연다.
+- **입력 방식(처리기 소스로 확인)**: `rdbAtteScCd` 00=일일출결(칸 클릭 → 팝업 p04), 99=연속입력(결석) — 종류 `rdbAllChk`(01 질병·02 미인정·03 기타·04 출석인정)를 고르고 날짜 칸을 누르면 **바로 저장, 다시 누르면 삭제**. 결재 상신 중·결재 완결·일마감·휴업일·학적 반영일 아닌 칸은 알림으로 막힌다. {비고등록} p05, {마감} p03.
+- **나이스 동작**: 결석신고서·교외체험학습이 결재 완결돼도 일일출결에 자동으로 들어가지 않는다(2026-2 2학기 39건 중 1일만 표시).
+- **관련 파일**: `skills/classmanage-semester-grading/scripts/neis_grading.py`(`cmd_attendance`, `att_*`, `close_menu`)
+
 ### ISSUE-016: 다른 세션 탭이 알림창에 막히면 CDP 가 답하지 않음 + eXBuilder 버튼 처리기 읽기 (2026-12-04, classmanage-semester-grading 에서 확인)
 - **상태**: 🟢 해결 (2026-12-04)
 - **증상**: 같은 9222 Chrome 의 다른 세션 나이스 탭과 업무포털 탭에 붙으면 `Emulation.setFocusEmulationEnabled` 부터 답이 없다(120초 타임아웃). 알림창(alert)에 막힌 것으로 보인다. 탭 목록을 돌며 붙는 스크립트(`status`·`attach`)가 통째로 멈췄다.

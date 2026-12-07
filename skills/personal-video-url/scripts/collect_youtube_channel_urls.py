@@ -61,8 +61,8 @@ class VideoItem:
     published_date: str
     duration: str
     duration_sec: int
-    view_count: int
-    like_count: int
+    view_count: int | None
+    like_count: int | None
     is_short: bool
     is_live: bool
 
@@ -365,6 +365,169 @@ def fetch_channel_videos(
     return collected
 
 
+def fetch_channel_videos_ytdlp(
+    channel_input: str,
+    *,
+    limit: int | None = None,
+    since: dt.date | None = None,
+    until: dt.date | None = None,
+    keywords: list[str] | None = None,
+    include_shorts: bool = False,
+    include_live: bool = False,
+    short_max_seconds: int = 60,
+) -> tuple[ChannelInfo, list[VideoItem]]:
+    """기존 YouTube 자동화 스킬과 같은 yt-dlp 평면 목록 방식으로 공개 영상을 읽는다."""
+    try:
+        import yt_dlp
+    except ImportError as exc:
+        raise YouTubeApiError(
+            "API 키 대체 수집에는 yt-dlp가 필요합니다. `python -m pip install yt-dlp` 후 다시 실행하세요."
+        ) from exc
+
+    kind, value = parse_channel_input(channel_input)
+    if kind == "handle":
+        channel_url = f"https://www.youtube.com/@{value}"
+        handle = f"@{value}"
+    elif kind == "id":
+        channel_url = f"https://www.youtube.com/channel/{value}"
+        handle = ""
+    elif kind == "username":
+        channel_url = f"https://www.youtube.com/user/{value}"
+        handle = ""
+    else:
+        channel_url = channel_input if "://" in channel_input else f"https://www.youtube.com/{value}"
+        handle = ""
+
+    opts: dict[str, Any] = {
+        "extract_flat": "in_playlist",
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "ignoreerrors": True,
+        "extractor_args": {"youtube": {"lang": ["ko"]}},
+        "logger": _QuietYtDlpLogger(),
+    }
+    collected: list[VideoItem] = []
+    sort_times: dict[str, float] = {}
+    channel_title = ""
+    channel_id = value if kind == "id" else ""
+    norm_keywords = [k.strip().lower() for k in (keywords or []) if k.strip()]
+    sections = [("video", "/videos")]
+    if include_shorts:
+        sections.append(("short", "/shorts"))
+    if include_live:
+        sections.append(("live", "/streams"))
+
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            for section, suffix in sections:
+                info = ydl.extract_info(channel_url.rstrip("/") + suffix, download=False)
+                if not info:
+                    continue
+                channel_title = channel_title or info.get("channel") or info.get("uploader") or info.get("title", "")
+                channel_id = channel_id or info.get("channel_id", "")
+                for entry in info.get("entries") or []:
+                    if not entry or not entry.get("id"):
+                        continue
+                    video_id = str(entry["id"])
+                    title = str(entry.get("title") or video_id)
+                    duration_sec = int(entry.get("duration") or 0)
+                    is_short = section == "short" or (
+                        duration_sec > 0 and duration_sec <= short_max_seconds
+                    ) or "#shorts" in title.lower()
+                    is_live = section == "live" or entry.get("live_status") in {"is_live", "is_upcoming"}
+                    if is_short and not include_shorts:
+                        continue
+                    if is_live and not include_live:
+                        continue
+                    if norm_keywords and not any(kw in title.lower() for kw in norm_keywords):
+                        continue
+
+                    raw_date = str(entry.get("upload_date") or entry.get("release_date") or "")
+                    if len(raw_date) == 8 and raw_date.isdigit():
+                        pub_date = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:]}"
+                        pub_at = pub_date
+                    else:
+                        timestamp = entry.get("release_timestamp") or entry.get("timestamp")
+                        pub_at = dt.datetime.fromtimestamp(timestamp, dt.timezone.utc).isoformat() if timestamp else ""
+                        pub_date = pub_at[:10]
+                    if since or until:
+                        if not pub_date:
+                            continue
+                        pub_day = dt.date.fromisoformat(pub_date)
+                        if since and pub_day < since:
+                            continue
+                        if until and pub_day > until:
+                            continue
+
+                    view_raw = entry.get("view_count")
+                    video = VideoItem(
+                        video_id=video_id,
+                        title=title,
+                        url=f"https://www.youtube.com/watch?v={video_id}",
+                        published_at=pub_at,
+                        published_date=pub_date,
+                        duration=fmt_duration_seconds(duration_sec) if duration_sec else "",
+                        duration_sec=duration_sec,
+                        view_count=int(view_raw) if view_raw is not None else None,
+                        like_count=None,
+                        is_short=is_short,
+                        is_live=is_live,
+                    )
+                    existing_index = next((i for i, v in enumerate(collected) if v.video_id == video_id), None)
+                    if existing_index is None:
+                        collected.append(video)
+                    elif section in {"short", "live"}:
+                        collected[existing_index] = video
+                    timestamp = entry.get("release_timestamp") or entry.get("timestamp")
+                    sort_times[video_id] = float(timestamp or sort_times.get(video_id, 0))
+
+        if not collected:
+            raise YouTubeApiError(f"yt-dlp가 공개 채널 영상 목록을 찾지 못했습니다: {channel_input}")
+        if since or until:
+            if not any(v.published_date for v in collected):
+                raise YouTubeApiError("yt-dlp 목록에 업로드 날짜가 없어 --since/--until 필터를 적용할 수 없습니다.")
+        collected.sort(key=lambda v: sort_times.get(v.video_id, 0), reverse=True)
+        if limit is not None:
+            collected = collected[:limit]
+    except YouTubeApiError:
+        raise
+    except Exception as exc:
+        raise YouTubeApiError(f"yt-dlp 채널 목록 조회 실패: {type(exc).__name__}: {exc}") from None
+
+    url = channel_url.rstrip("/")
+    return (
+        ChannelInfo(
+            channel_id=channel_id,
+            title=channel_title or value,
+            handle=handle,
+            url=url,
+            uploads_playlist_id="",
+        ),
+        collected,
+    )
+
+
+class _QuietYtDlpLogger:
+    """yt-dlp의 예상 가능한 탭 오류가 콘솔을 어지럽히지 않게 한다."""
+
+    def debug(self, _message: str) -> None:
+        return None
+
+    def warning(self, _message: str) -> None:
+        return None
+
+    def error(self, _message: str) -> None:
+        return None
+
+
+def fmt_duration_seconds(seconds: int) -> str:
+    """초를 H:MM:SS 또는 M:SS로 바꾼다."""
+    hours, remainder = divmod(seconds, 3600)
+    minutes, secs = divmod(remainder, 60)
+    return f"{hours}:{minutes:02}:{secs:02}" if hours else f"{minutes}:{secs:02}"
+
+
 def write_outputs(
     channel: ChannelInfo,
     videos: list[VideoItem],
@@ -411,13 +574,17 @@ def write_outputs(
             f"- 채널 ID: `{channel.channel_id}`",
             f"- 수집 건수: {len(videos)}개",
             "",
-            "| # | 제목 | 업로드일 | 길이 | 조회수 | URL |",
-            "|---|---|---|---:|---:|---|",
+            "| # | 구분 | 제목 | 업로드일 | 길이 | 조회수 | URL |",
+            "|---:|---|---|---|---:|---:|---|",
         ]
         for idx, v in enumerate(videos, start=1):
             safe_title = v.title.replace("|", "\\|").replace("\n", " ")
+            kind = "Shorts" if v.is_short else ("라이브" if v.is_live else "영상")
+            pub_date = v.published_date or "—"
+            duration = v.duration or "—"
+            views = f"{v.view_count:,}" if v.view_count is not None else "—"
             lines.append(
-                f"| {idx} | {safe_title} | {v.published_date} | {v.duration} | {v.view_count:,} | {v.url} |"
+                f"| {idx} | {kind} | {safe_title} | {pub_date} | {duration} | {views} | {v.url} |"
             )
         md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         written.append(md_path)
@@ -438,18 +605,19 @@ def write_outputs(
 
 
 def resolve_api_key(cli_key: str | None) -> str:
-    """CLI 인자 또는 환경변수(중앙 .env 포함)에서 YOUTUBE_API_KEY를 찾는다."""
+    """CLI 인자 또는 환경변수(중앙 .env 포함)에서 YouTube API 키를 찾는다."""
     load_env()
     for candidate in (
         cli_key,
         os.environ.get("PERSONAL_VIDEO_URL__YOUTUBE_API_KEY"),
         os.environ.get("YOUTUBE_API_KEY"),
+        os.environ.get("GOOGLE_CLOUD_API_KEY"),
+        os.environ.get("GOOGLE_API_KEY"),
     ):
         if candidate and candidate.strip():
             return candidate.strip()
     raise YouTubeApiError(
-        "YOUTUBE_API_KEY가 설정되지 않았습니다. 중앙 .env(96. 인증\\.env)에 "
-        "YOUTUBE_API_KEY=... 를 추가하거나 --api-key 인자를 전달하세요."
+        "YouTube Data API 키를 찾지 못했습니다."
     )
 
 
@@ -458,7 +626,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="YouTube Data API v3로 특정 유튜브 채널의 영상 제목·URL·메타데이터를 추출합니다."
     )
     parser.add_argument("--channel", required=True, help="채널 URL, @핸들, 또는 채널 ID(UC...)")
-    parser.add_argument("--api-key", default=None, help="YouTube Data API v3 키 (미지정 시 중앙 .env/환경변수 사용)")
+    parser.add_argument(
+        "--api-key",
+        default=None,
+        help="YouTube Data API v3 키 (중앙 .env의 YouTube 키 또는 GOOGLE_CLOUD_API_KEY/GOOGLE_API_KEY 사용)",
+    )
     parser.add_argument("--output-dir", default=None, help="저장 폴더 (기본: 내 문서\\my-skills-data\\personal-video-url\\youtube)")
     parser.add_argument("--prefix", default="youtube_channel_videos", help="출력 파일명 접두어")
     parser.add_argument("--format", default="csv,md,json", help="저장 형식 (csv,md,json 중 쉼표 구분)")
@@ -477,7 +649,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        api_key = resolve_api_key(args.api_key)
         since_date = _parse_date(args.since)
         until_date = _parse_date(args.until)
         formats = {f.strip().lower() for f in args.format.split(",") if f.strip()}
@@ -486,18 +657,48 @@ def main(argv: list[str] | None = None) -> int:
         if not formats or unknown:
             raise ValueError(f"지원하지 않는 출력 형식입니다: {sorted(unknown)}")
 
-        channel = resolve_channel(args.channel, api_key)
-        videos = fetch_channel_videos(
-            channel,
-            api_key,
-            limit=args.limit,
-            since=since_date,
-            until=until_date,
-            keywords=args.keyword,
-            include_shorts=args.include_shorts,
-            include_live=args.include_live,
-            short_max_seconds=args.short_max_seconds,
-        )
+        api_key: str | None = None
+        api_error: YouTubeApiError | None = None
+        try:
+            api_key = resolve_api_key(args.api_key)
+        except YouTubeApiError as exc:
+            api_error = exc
+
+        source = "YouTube Data API v3"
+        if api_key:
+            try:
+                channel = resolve_channel(args.channel, api_key)
+                videos = fetch_channel_videos(
+                    channel,
+                    api_key,
+                    limit=args.limit,
+                    since=since_date,
+                    until=until_date,
+                    keywords=args.keyword,
+                    include_shorts=args.include_shorts,
+                    include_live=args.include_live,
+                    short_max_seconds=args.short_max_seconds,
+                )
+            except YouTubeApiError as exc:
+                api_error = exc
+                api_key = None
+
+        if not api_key:
+            reason = "API 키가 없거나 YouTube Data API 호출이 거부되었습니다."
+            if api_error and "HTTP " in str(api_error):
+                reason = str(api_error)
+            print(f"{reason} yt-dlp 공개 목록으로 전환합니다.", file=sys.stderr)
+            source = "yt-dlp 공개 목록"
+            channel, videos = fetch_channel_videos_ytdlp(
+                args.channel,
+                limit=args.limit,
+                since=since_date,
+                until=until_date,
+                keywords=args.keyword,
+                include_shorts=args.include_shorts,
+                include_live=args.include_live,
+                short_max_seconds=args.short_max_seconds,
+            )
         out_dir = pathlib.Path(args.output_dir) if args.output_dir else (data_dir("personal-video-url") / "youtube")
         written = write_outputs(
             channel,
@@ -513,6 +714,7 @@ def main(argv: list[str] | None = None) -> int:
                 "include_shorts": args.include_shorts,
                 "include_live": args.include_live,
                 "short_max_seconds": args.short_max_seconds,
+                "source": source,
             },
         )
     except (ValueError, YouTubeApiError) as exc:
@@ -520,6 +722,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print(f"채널: {channel.title} ({channel.url})")
+    print(f"수집 방식: {source}")
     print(f"수집: {len(videos)}개")
     for p in written:
         print(f"저장: {p}")

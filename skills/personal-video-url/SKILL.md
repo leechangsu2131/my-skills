@@ -4,12 +4,12 @@ description: >-
   Collects media URLs exposed as frame URLs by the native player on krcls.kr
   using the user's already-authenticated Chrome session, or extracts video
   titles, URLs, and metadata from a specific YouTube channel via YouTube Data
-  API v3. Use when the user asks to save lesson media addresses locally or
+  API v3 or yt-dlp. Use when the user asks to save lesson media addresses locally or
   collect video URLs/titles from a YouTube channel; does not download video files.
 metadata:
   category: 개인·생활
   status: 운영
-  summary: '`krcls.kr` 강의 미디어 URL 수집과 YouTube Data API v3 기반 특정 유튜브 채널 영상 제목·URL·메타데이터 추출(CSV/Markdown/JSON)을 지원한다. 영상은 다운로드하지 않는다.'
+  summary: '`krcls.kr` 강의 미디어 URL 수집과 YouTube Data API v3 또는 yt-dlp 기반 특정 유튜브 채널 영상 목록 추출(CSV/Markdown/JSON)을 지원한다. 영상은 다운로드하지 않는다.'
 ---
 
 # 강의 미디어 URL 수집
@@ -57,14 +57,23 @@ URL을 모았다는 사실만으로 다운로드 권한이 추가되지는 않�
 
 ---
 
-# 유튜브 채널 영상 URL·제목 수집 (YouTube Data API v3)
+# 유튜브 채널 영상 목록 수집 (YouTube Data API v3 또는 yt-dlp)
 
-특정 유튜브 채널의 영상 제목, URL, 업로드일, 재생시간, 조회수 등 메타데이터를 YouTube Data API v3로 조회해 CSV·Markdown·JSON으로 저장한다.
+특정 유튜브 채널의 제목과 URL을 CSV·Markdown·JSON으로 저장한다. YouTube Data API v3 키가 있으면 업로드일·재생시간·조회수도 가져온다. 키가 없거나 API 호출이 거부되면 기존 YouTube 자동화 스킬과 같은 `yt-dlp` 공개 채널 목록 방식으로 자동 전환한다. 이 대체 목록에서는 YouTube가 제공하지 않는 업로드일·조회수가 비어 있을 수 있다.
+
+## 대화에서 표로 보여 주기
+
+- 사용자가 특정 채널 영상 목록을 요청하면 이 스크립트를 사용한다. 채널 주소가 함께 있으면 추가 질문 없이 `--channel`에 넣는다.
+- 표만 요청한 경우 불필요한 파일 형식은 만들지 않도록 `--format md`로 실행한다. Markdown 출력에는 순번, 구분(영상·Shorts·라이브), 제목, 업로드일, 재생시간, 조회수, 영상 URL이 표로 들어간다. 대체 수집에서 제공되지 않는 값은 `—`로 표시된다.
+- 실행 후 생성된 `.md` 파일의 표를 답변에 그대로 보여 준다. 사용자가 파일 저장도 원하면 요청한 형식(CSV·Markdown·JSON)을 함께 생성하고 경로를 알려 준다.
+- 목록이 길면 전체 결과 파일을 제공하고, 채팅에는 앞부분과 전체 건수를 함께 보여 주어 생략 범위를 분명히 한다.
+- 채널 주소가 없거나 어떤 채널인지 특정할 수 없을 때만 주소나 채널명을 묻는다. API 키가 없거나 API 권한이 거부되면 자동으로 `yt-dlp` 공개 목록을 사용한다.
 
 ## 사전 준비
 
-- 중앙 `.env`(`%OneDriveCommercial%\96. 인증\.env`)에 `YOUTUBE_API_KEY=<발급받은 키>`(또는 `PERSONAL_VIDEO_URL__YOUTUBE_API_KEY=...`)를 등록한다.
-- 추가 파이썬 패키지 설치 없이 표준 라이브러리(`urllib`)만으로 동작한다.
+- API 키 경로에서는 중앙 `.env`(`%OneDriveCommercial%\96. 인증\.env`)의 `PERSONAL_VIDEO_URL__YOUTUBE_API_KEY`, `YOUTUBE_API_KEY`, `GOOGLE_CLOUD_API_KEY`, `GOOGLE_API_KEY` 순으로 사용한다. Gemini API 키나 서비스 계정 비공개 키는 YouTube API 키 대체값으로 사용하지 않는다.
+- 재사용하는 API 키의 Google Cloud 프로젝트에서 YouTube Data API v3가 사용 설정되어 있어야 하며, 키의 API 제한에도 YouTube Data API v3가 허용되어 있어야 한다. 키가 없거나 권한이 막히면 공개 채널 목록 수집으로 전환한다.
+- YouTube Data API 경로는 표준 라이브러리(`urllib`)만 사용한다. 대체 경로는 다른 YouTube 스킬과 같은 `yt-dlp` Python 패키지가 필요하다. 해당 모듈이 없으면 `python -m pip install yt-dlp` 후 다시 실행한다.
 
 ## 실행 방법
 
@@ -84,7 +93,7 @@ py -3 .\personal-video-url\scripts\collect_youtube_channel_urls.py `
 | `--output-dir` | 저장 폴더 | `내 문서\my-skills-data\personal-video-url\youtube` |
 | `--prefix` | 출력 파일명 접두어 | `youtube_channel_videos` |
 | `--limit` | 조건에 맞는 최신 N개만 추출 | 전체 |
-| `--since` / `--until` | 업로드일 범위 (`YYYY-MM-DD`, 양끝 포함) | 제한 없음 |
+| `--since` / `--until` | 업로드일 범위 (`YYYY-MM-DD`, 양끝 포함). 날짜를 제공하는 API 경로에서 정확히 적용 | 제한 없음 |
 | `--keyword` | 제목 키워드 필터 (여러 번 지정 가능, 대소문자 무시) | 제한 없음 |
 | `--include-shorts` | Shorts 포함 (기본은 60초 이하 또는 `#shorts` 제외) | 제외 |
 | `--include-live` | 라이브/예정/라이브 다시보기 포함 | 제외 |

@@ -945,12 +945,14 @@ def att_put(tab: Tab, month: int, items: list[dict]) -> list[str]:
               const before = String(ds.getValue(row, 'chulgyul{day}') || '').trim(); if (before) return 'filled:' + before;
               i.lookup('rdbAllChk').value = {json.dumps(it['code'])};
               const h = g._eventListenerList['cell-click'][0]; (h.listener || h)({{control: g, rowIndex: row, cellIndex: {day + 2}}});
+              // 저장 뒤 알림(완료·안내)은 닫고 계속 본다 — 판단은 다시 조회된 칸 기호로만
+              const seen = [];
               for (let k = 0; k < 40; k++) {{ await sleep(400); const msg = dialogs(false).filter(m => m.split(':').slice(1).join(':').trim());
-                 if (msg.length) {{ dialogs(true); return 'dialog:' + msg.join(' / '); }}
+                 if (msg.length) {{ seen.push(...msg); dialogs(true); }}
                  let now = ''; for (let j = 0; j < ds.getRowCount(); j++) if (String(ds.getValue(j, 'chgClsNo')) === {json.dumps(str(it['no']))}) now = String(ds.getValue(j, 'chulgyul{day}') || '').trim();
-                 if (now) return 'now:' + now; }}
-              return 'timeout';""")
-            ok = r == f"now:{it['sym']}"
+                 if (now) {{ await sleep(600); dialogs(true); return 'now:' + now + (seen.length ? ' | ' + seen.join(' / ') : ''); }} }}
+              return 'timeout' + (seen.length ? ' | ' + seen.join(' / ') : '');""")
+            ok = str(r).split(" | ")[0] == f"now:{it['sym']}"
             logs.append(f"  {'✅' if ok else '❌'} {it['no']}번 {it['date'][5:]} {it['sym']} — {r}")
             log(logs[-1])
             if not ok and not str(r).startswith("filled"):

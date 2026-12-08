@@ -314,7 +314,7 @@ function renderStudentView(status, selected) {
     const intro = makeText("div", "student-view-intro", "출결은 선택한 날짜 기준입니다. 신청서는 마지막 조회에서 가져온 결과 전체를 보여줍니다. 사유·보호자 연락처·상세 내용은 저장하지 않습니다.");
     studentView.append(intro);
     if (!status) {
-        const empty = makeText("div", "student-empty", "학생 현황 자료가 없습니다. NEIS에서 확장 프로그램을 열고 ‘오늘 출결·결석·체험학습 현황 조회’를 눌러 주세요.");
+        const empty = makeText("div", "student-empty", "학생 현황 자료가 없습니다. NEIS에서 확장 프로그램을 열고 ‘오늘 학생 현황 조회’를 눌러 주세요.");
         studentView.append(empty);
         return;
     }
@@ -330,24 +330,36 @@ function renderStudentView(status, selected) {
     const attendance = (status.attendance || []).filter((row) => row.date === selected);
     const absenceApplications = status.absenceApplications || [];
     const experientialApplications = status.experientialApplications || [];
+    const applicationsForDate = [
+        ...absenceApplications.filter((row) => row.date <= selected && selected <= row.end_date)
+            .map((row) => ({ ...row, application_type: "결석 신고" })),
+        ...experientialApplications.filter((row) => row.date <= selected && selected <= row.end_date)
+            .map((row) => ({ ...row, application_type: "체험학습" })),
+        ...(status.lateEarlyApplications || []).filter((row) => row.date === selected)
+            .map((row) => ({ ...row, application_type: "지각·조퇴" })),
+    ];
 
     const failed = new Set(status.failedSections || []);
     function addGroup(title, records, type, key) {
+        const sectionFailed = failed.has(key)
+            || (key === "today_applications" && ["absence_applications", "experiential_applications", "late_early_applications"].some((source) => failed.has(source)));
         const section = document.createElement("section");
         section.className = `student-group student-group-${type}`;
         const heading = document.createElement("header");
         heading.className = "student-group-heading";
-        heading.append(makeText("h3", "", title), makeText("span", "student-group-count", `${records.length}건${failed.has(key) ? " · 갱신 실패" : ""}`));
+        heading.append(makeText("h3", "", title), makeText("span", "student-group-count", `${records.length}건${sectionFailed ? " · 일부 갱신 실패" : ""}`));
         section.append(heading);
-        if (failed.has(key)) {
+        if (sectionFailed) {
             section.append(makeText("div", "student-section-warning", records.length ? "이번 조회 실패 · 아래는 이전 저장 자료입니다." : "조회 실패 · 이전 저장 자료가 없습니다."));
         }
         if (!records.length) {
-            const emptyMessage = failed.has(key)
+            const emptyMessage = sectionFailed
                 ? "표시할 저장 자료 없음"
                 : type === "attendance"
-                    ? "NEIS에 선택한 날짜의 결석·지각·조퇴·결과 입력 기록이 없습니다. 실제 부재 여부를 확인하려면 NEIS 출결 입력 상태도 확인하세요."
-                    : "해당 조회기간 자료 없음";
+                    ? "NEIS 출결부에 기록된 특이사항이 없습니다. 출결부는 신청 내용을 확인한 뒤 나중에 기록할 수 있습니다."
+                    : type === "today-applications"
+                        ? "선택한 날짜와 겹치는 결석·지각·조퇴·체험학습 신청이 없습니다."
+                        : "해당 조회기간 자료 없음";
             section.append(makeText("p", "student-group-empty", emptyMessage));
         } else {
             const list = document.createElement("div");
@@ -359,12 +371,17 @@ function renderStudentView(status, selected) {
                 main.className = "student-event-main";
                 main.append(makeText("strong", "student-event-name", record.student));
                 if (record.class_name) main.append(makeText("span", "student-event-class", record.class_name));
-                const tag = makeText("span", "student-event-tag", record.kind);
+                const tag = makeText("span", "student-event-tag", record.application_type || record.kind);
                 const meta = document.createElement("div");
                 meta.className = "student-event-meta";
                 if (type === "attendance") {
                     const count = Number(record.count);
                     meta.textContent = `${Number.isFinite(count) ? count : 1}일`;
+                } else if (type === "today-applications") {
+                    const range = record.date === record.end_date
+                        ? dateLabel(record.date)
+                        : `${dateLabel(record.date)} ~ ${dateLabel(record.end_date)}`;
+                    meta.textContent = [range, record.status, record.approval_status].filter(Boolean).join(" · ");
                 } else {
                     const range = record.date === record.end_date
                         ? dateLabel(record.date)
@@ -380,7 +397,8 @@ function renderStudentView(status, selected) {
         studentView.append(section);
     }
 
-    addGroup("일일 출결", attendance, "attendance", "attendance");
+    addGroup("출결부 기록 · 특이사항", attendance, "attendance", "attendance");
+    addGroup("선택 날짜의 결석·지각·조퇴·체험학습 신청", applicationsForDate, "today-applications", "today_applications");
     addGroup("결석 신고서 · 조회 기간 전체", absenceApplications, "absence", "absence_applications");
     addGroup("체험학습 신청서 · 조회 결과 전체", experientialApplications, "fieldtrip", "experiential_applications");
 }

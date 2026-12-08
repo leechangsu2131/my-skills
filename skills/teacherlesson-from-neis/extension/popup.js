@@ -527,7 +527,7 @@ async function collectStudentStatusOnNeis({ today, monthStart, monthEnd }) {
         return rows;
     }
 
-    const payload = { as_of: today, attendance: [], absence_applications: [], experiential_applications: [] };
+    const payload = { as_of: today, attendance: [], absence_applications: [], experiential_applications: [], late_early_applications: [] };
     const errors = [];
     const failedSections = [];
 
@@ -605,6 +605,36 @@ async function collectStudentStatusOnNeis({ today, monthStart, monthEnd }) {
     } catch (error) {
         errors.push(`체험학습 신청: ${error.message || "조회 실패"}`);
         failedSections.push("experiential_applications");
+    }
+
+    try {
+        const lateEarlyApp = await openApp("AMEDS40562", "edu/sa/eds/eaa/ae/eds_eaaae06_m01");
+        if (!setControlValue(lateEarlyApp, "dtOcrnBgngYmd", today.replace(/-/g, ""))
+            || !setControlValue(lateEarlyApp, "dtOcrnEndYmd", today.replace(/-/g, ""))) {
+            throw new Error("지각·조퇴 신고서 조회 날짜를 설정하지 못했습니다.");
+        }
+        await searchWithButton(lateEarlyApp, "/eds_eaa_ae06_002.do");
+        const dataset = lateEarlyApp.lookup("dsStdntListForLrly");
+        if (!dataset?.getRowCount) throw new Error("지각·조퇴 신청자료를 찾지 못했습니다.");
+        const rows = [];
+        for (let row = 0; row < dataset.getRowCount() && rows.length < 1000; row += 1) {
+            const occurrenceDate = date(valueAt(dataset, row, "ocrnYmd"));
+            const student = text(valueAt(dataset, row, "stuFlnm"));
+            if (occurrenceDate !== today || !student) continue;
+            rows.push({
+                date: occurrenceDate,
+                end_date: occurrenceDate,
+                student,
+                class_name: classLabel(dataset, row),
+                kind: text(valueAt(dataset, row, "latenLrlyDclrScNm"), 40) || "지각·조퇴 신고",
+                status: text(valueAt(dataset, row, "eduActPrcsStsNm"), 30),
+                approval_status: text(valueAt(dataset, row, "atrzStsNm"), 30),
+            });
+        }
+        payload.late_early_applications = rows;
+    } catch (error) {
+        errors.push(`지각·조퇴 신청: ${error.message || "조회 실패"}`);
+        failedSections.push("late_early_applications");
     }
 
     payload.failed_sections = failedSections;
@@ -836,7 +866,7 @@ async function runImport(mode) {
 
 async function runStudentImport() {
     studentButton.disabled = true;
-    setStatus("NEIS에서 오늘 출결과 신청 현황을 조회하고 있습니다…");
+    setStatus("NEIS에서 오늘 출결 신청과 출결부 기록을 조회하고 있습니다…");
     try {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         if (!tab?.id || !/^https:\/\/.+\.neis\.go\.kr\//.test(tab.url || "")) {
@@ -859,7 +889,7 @@ async function runStudentImport() {
         const partial = result.errors?.length
             ? ` 일부 조회 실패(실패 구역은 이전 자료 유지): ${result.errors.join(" · ")}`
             : "";
-        setStatus(`${today} · 저장 자료: 출결 특이사항 ${stored.attendance}건, 결석신고 ${stored.absence_applications}건, 체험학습 ${stored.experiential_applications}건.${partial}`, Boolean(result.errors?.length));
+        setStatus(`${today} · 오늘 출결 신청 ${stored.today_applications}건 · 조회 목록: 결석신고 ${stored.absence_applications}건, 체험학습 ${stored.experiential_applications}건, 지각·조퇴 ${stored.late_early_applications}건 · 출결부 기록 ${stored.attendance}건.${partial}`, Boolean(result.errors?.length));
     } catch (error) {
         setStatus(error.message || "학생 현황을 가져오지 못했습니다.", true);
     } finally {

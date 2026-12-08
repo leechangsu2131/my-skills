@@ -83,6 +83,17 @@
 
 ## 🟢 해결됨
 
+### ISSUE-018: 학급시간표관리(`AMELS40022`) 주간 수업 맞바꾸기 — UDC 로딩 대기·행 선택·1교시 백업 (2026-12-08)
+- **상태**: 🟢 해결 — 2026-12-08 16주차(12/9 수 2교시 ↔ 12/10 목 4교시) UI 반영 후 교사 저장, 재조회로 서버 반영 및 전 과목 편차 0 확인
+- **노하우**: → [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §3·§4·§7·§8
+- **발견한 함정**:
+  1. **화면 열린 직후 `[조회]`**: `btnSearch` 컨트롤이 생기자마자 클릭하면 학년도·학기·학년·반(`udcswcauth1~4`)이 채워지기 전이라 `dsWeekList` 가 0행으로 남음.
+  2. **주차 선택 오류**: `dsWeekList` 가 0행이거나 `grdWeek.selectRows([wIdx])` 없이 `cell-click` 처리기(`onGrdWeekCellClick` → `doReSrch`)를 부르면 `TypeError: Cannot read properties of null (reading 'getValue')` 발생.
+  3. **우클릭 플로팅 메뉴 부작용**: `mbIsModified = true` 를 켜려고 `(rowIndex: 0, cellIndex: 1)` 에 우클릭 플로팅 메뉴 첫 과목 버튼을 누를 때, 1교시 월(`monInfo`·`monOtpt`) 기존 값이 바뀔 수 있으므로 사전 백업·원복 필요.
+  4. **권한 범위**: 담임 계정의 `dsSwcOrgClsCd` 에는 자기 반(`02`)만 있어 다른 반(`3-1`, `3-3`) 시간표는 수정 불가.
+- **해결/조치**: 전용 배경 탭(`cdp_tab.py`)에서 조건 로딩 후 `btnSearch` → `dsWeekList` 채워짐 확인 → `grdWeek.selectRows([wIdx])` + `cell-click` → `dsWeekByClsByTi` 채워짐 확인 → `monInfo`/`monOtpt` 백업·복원 포함 `mbIsModified` 활성화 및 맞바꾸기 반영 → 교사 확인 후 저장·재조회 검증.
+- **관련 파일**: `skills/admin-neis-bot/ISSUES.md`, `docs/knowhow/neis.md`
+
 ### ISSUE-017: 출결관리 화면 다루기 — 앞 달 자료, 신청서 화면 뒤 '자료권한 없음', 연속입력은 토글 (2026-12-07, classmanage-semester-grading 에서 확인)
 - **상태**: 🟢 해결 — 읽기 + 입력(2026-12-07 연속입력 모드로 20칸 실제 입력, 칸마다 재조회 확인)
 - **노하우**: → [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §3·§7

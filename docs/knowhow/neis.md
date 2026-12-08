@@ -114,7 +114,7 @@
 | 교과학습발달상황 | `AMELS40110` | `els_scres20_m00` | 번호 칸 → [이전학교성적] (`p07`), '교과별기록' 탭에서만. 학기말에 {일괄저장} 필요 | eval#004, grading#004 |
 | 행동특성및종합의견 | `AMELS40101` | `els_sdlbg00_m00` (누가기록 `m01`) | 누가기록은 학생마다 행 추가 `btnAdd`+`btnSaveStu` | grading#003 |
 | 창체 학생부자료기록 | `AMELS40093` | `els_sdlce06_m00` | 영역 코드 20·14(+21·15·22) | grading#001 |
-| 학급시간표관리 | `AMELS40022` | `els_edctm00_m00` | 시수표 `dsHcntList` '편차' 줄. 저장은 `mbIsModified`(§4) | neis-bot#014, `skills/admin-neis-bot/semester-start-timetable-exploration.md` |
+| 학급시간표관리 | `AMELS40022` | `els_edctm00_m00` | 시수표 `dsHcntList` '편차' 줄. UDC(`dsSwcOrgClsCd`) 로딩 뒤 `btnSearch`→`grdWeek.selectRows`+`cell-click`. `mbIsModified` 용 우클릭 시 1교시 월 백업·원복(§4). 담임은 자기 반만 수정 가능 | neis-bot#014·#018, `skills/admin-neis-bot/semester-start-timetable-exploration.md` |
 | 주간학습안내 작성·조회 | `AMELS40031`·`AMELS40032` | `els_edctm06_m00`·`m02` | 작성 화면에 저장 안 한 고침(`isModified()`)이 있으면 조회·이동하지 않는다 | `references/weekly-learning-live-analysis.md` |
 | 개인출장관리 | `AMCMC40046` | `srv_mymmm03_m00`, 팝업 `p00` | 목적은 짧게, 행 선택 뒤 승인요청 | neis-bot#009, admin-neis-bot SKILL.md 2 |
 | 개인근무상황관리 | — | `srv_mymmm00_m00`(신청 `p00`) | `dsMain`. 일일근무상황조회 `srv_mymmm01_m00` 로 다른 교원 출장 패턴 역추적 | neis-bot#015, `references/duty-calendar-extension-analysis.md` |
@@ -157,6 +157,7 @@
 | 결재 끝난 결석·체험학습이 출결에 없음 | 나이스는 자동으로 안 넣음 | 담임이 일일출결에 입력(`neis_grading.py attendance`) | §7 |
 | 오늘 결석이 '해당 학생 없음' | 나이스에 아직 입력 안 됨 | '입력된 기록 없음' 으로 해석 | from-neis#014 |
 | 결재자 추가했는데 안 보임 | 표시가 늦음 | 읽기만 다시, 추가 반복 금지(중복) | §6 |
+| `grdWeek` `cell-click` 시 `Cannot read properties of null (reading 'getValue')` | `dsWeekList` 0행 또는 `selectRows` 없이 `doReSrch` 호출 | UDC 로딩 뒤 `btnSearch`→`dsWeekList` 확인→`selectRows([wIdx])` | §7 |
 
 ---
 

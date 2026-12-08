@@ -859,7 +859,7 @@ async function runStudentImport() {
         const partial = result.errors?.length
             ? ` 일부 조회 실패(실패 구역은 이전 자료 유지): ${result.errors.join(" · ")}`
             : "";
-        setStatus(`${today} · 저장 자료: 출결 ${stored.attendance}건, 결석신고 ${stored.absence_applications}건, 체험학습 ${stored.experiential_applications}건.${partial}`, Boolean(result.errors?.length));
+        setStatus(`${today} · 저장 자료: 출결 특이사항 ${stored.attendance}건, 결석신고 ${stored.absence_applications}건, 체험학습 ${stored.experiential_applications}건.${partial}`, Boolean(result.errors?.length));
     } catch (error) {
         setStatus(error.message || "학생 현황을 가져오지 못했습니다.", true);
     } finally {

@@ -239,7 +239,7 @@
 
         const failed = new Set(cache.failedSections || []);
         const groups = [
-            ["attendance", "오늘 출결", attendance],
+            ["attendance", "오늘 출결 특이사항", attendance],
             ["absence_applications", "결석 신고서 · 이번 달 조회", absence],
             ["experiential_applications", "체험학습 신청서 · 조회 결과", fieldtrip],
         ];
@@ -254,7 +254,12 @@
                 section.append(el("div", "student-warning", rows.length ? "이번 조회에 실패해 이전 자료를 표시합니다." : "이번 조회가 실패했습니다. 조회 가능한 화면은 저장했습니다."));
             }
             if (!rows.length) {
-                section.append(el("div", "student-empty", failed.has(key) ? "표시할 저장 자료 없음" : "해당 학생 없음"));
+                const emptyMessage = failed.has(key)
+                    ? "표시할 저장 자료 없음"
+                    : key === "attendance"
+                        ? "NEIS에 오늘 결석·지각·조퇴·결과로 입력된 기록이 없습니다. 실제 부재 여부를 확인하려면 NEIS 출결 입력 상태도 확인하세요."
+                        : "해당 학생 없음";
+                section.append(el("div", "student-empty", emptyMessage));
             } else {
                 for (const row of rows.slice(0, 80)) {
                     const item = document.createElement("div");

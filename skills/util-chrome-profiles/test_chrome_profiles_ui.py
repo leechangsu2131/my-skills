@@ -1890,6 +1890,33 @@ def test_spent_recorded_when_seen_and_resumed_open_or_closed(qapp, tmp_path, mon
         mgr.close()
 
 
+def test_todo_returned_lines_bundle_and_skip_working_or_paused(qapp, tmp_path, monkeypatch):
+    """'다시 쓸 수 있어요'·❓ 는 현황판이 한 줄로 묶도록 표시, 답하는 중·또 멈춘 계정은 빼고, 답하는 것을 보면 치운다(ISSUE-078)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        sid1, sid2 = mgr.sid("Profile 1"), mgr.sid("Profile 2")
+        now = cp.datetime.now()
+        mgr.cfg["returned_pauses"].update({sid1: {"url": "", "at": "2026-12-08T10:50"},
+                                           sid2: {"url": "", "at": "2026-12-08T10:50"}})
+        mgr.cfg["returned_handled"] = []
+        mgr.windows = {}
+        rows = [t for t in mgr.dashboard_state()["todo"] if t.get("bundle") == "returned"]
+        assert {t["key"] for t in rows} == {"Profile 1", "Profile 2"} and all(t["who"] for t in rows)
+
+        mgr.pauses = {sid2: {"resume": (now + cp.timedelta(hours=1)).isoformat(timespec="minutes"), "text": "한도", "kind": "pause"}}
+        rows = [t for t in mgr.dashboard_state()["todo"] if t.get("bundle") == "returned"]
+        assert [t["key"] for t in rows] == ["Profile 1"]   # 또 멈춘 것은 ⏸ 칸에만
+
+        monkeypatch.setattr(mgr, "save", lambda *a, **k: None)
+        mgr.note_returned_worked("Profile 2")   # 아직 멈춤이면 그대로
+        assert sid2 not in mgr.cfg["returned_handled"]
+        mgr.note_returned_worked("Profile 1")
+        assert sid1 in mgr.cfg["returned_handled"]
+        assert not [t for t in mgr.dashboard_state()["todo"] if t.get("bundle") == "returned"]
+    finally:
+        mgr.close()
+
+
 def _group_of(mgr, key):
     for it in mgr.profile_items():
         if it.data(0, cp.ROLE) == key:

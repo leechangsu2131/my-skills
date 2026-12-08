@@ -48,3 +48,11 @@ def test_run_command_and_result_message(tmp_path):
     msg = cq.result_message("python scripts/collect.py --a 1", code, "x" * 5000, limit=100)
     assert "종료 코드 0" in msg and "앞부분 생략" in msg and msg.count("x") == 100
     assert "시간 초과" in cq.result_message("c", None, "")
+
+
+def test_glued_commands_split_at_next_python():
+    """화면 글이 줄바꿈 없이 이어 읽혀 명령 여럿이 붙어도 따로 잡는다(ISSUE-078)."""
+    text = "ts python fetch_market_weights.py --selftest python fetch_market_weights.py --spy py run.py --kospi"
+    assert cq.extract_commands(text) == ["python fetch_market_weights.py --selftest",
+                                         "python fetch_market_weights.py --spy", "python run.py --kospi"]
+    assert cq.extract_commands("python a.py --x pyfoo") == ["python a.py --x pyfoo"]   # python 으로 시작하는 낱말은 인자

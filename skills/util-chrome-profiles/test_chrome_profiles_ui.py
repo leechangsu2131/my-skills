@@ -1917,6 +1917,144 @@ def test_todo_returned_lines_bundle_and_skip_working_or_paused(qapp, tmp_path, m
         mgr.close()
 
 
+def test_auto_close_paused_windows_toggle(qapp, tmp_path, monkeypatch):
+    """'일시 중지 창 자동 닫기'(ISSUE-079): 켜면 일시 중지를 본 지 1분 뒤 기록하고 닫는다 — 일 그룹 창만, 앞 창·치는 중엔 미룸."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.move_profiles_to_group(["Profile 1"], "깃허브")   # Profile 2 는 미분류(개인 브라우징) — 안 닫음
+        chat1 = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        later = (cp.datetime.now() + cp.timedelta(hours=1)).isoformat(timespec="minutes")
+        mgr.pauses = {mgr.sid("Profile 1"): {"resume": later, "text": "한도", "kind": "pause"},
+                      mgr.sid("Profile 2"): {"resume": later, "text": "한도", "kind": "pause"}}
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat1},
+                       702: {"key": "Profile 2", "folder": "Profile 2", "chat_url": None}}
+        mgr.replies = {701: {"status": "일시 중지", "chat": {"messages": [{"who": "나", "text": "구현해 줘"}]}}}
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: f"대화 {hwnd} - Claude - Chrome")
+        closed, logged = [], []
+        monkeypatch.setattr(mgr, "close_now", lambda targets: closed.extend(targets))
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logged.append((title, lines)))
+        monkeypatch.setattr(mgr, "notify", lambda *a, **k: None)
+        idle = {"s": 100.0}
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: idle["s"])
+        monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 0)
+
+        mgr.auto_close_paused(1000.0)   # 꺼져 있으면 아무것도
+        assert not closed and not mgr._paused_since
+        mgr.auto_close_box.setChecked(True)
+        assert mgr.cfg["auto_close_paused"] is True   # 공유 설정에 저장
+        mgr.auto_close_paused(1000.0)
+        mgr.auto_close_paused(1000.0 + cp.AUTO_CLOSE_AFTER - 1)
+        assert not closed   # 아직 1분 안 됨
+        idle["s"] = 1.0
+        mgr.auto_close_paused(1000.0 + cp.AUTO_CLOSE_AFTER)
+        assert not closed   # 사람이 치는 중
+        idle["s"] = 100.0
+        monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 701)
+        mgr.auto_close_paused(1000.0 + cp.AUTO_CLOSE_AFTER)
+        assert not closed   # 보고 있는 창
+        monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 0)
+        mgr.auto_close_paused(1000.0 + cp.AUTO_CLOSE_AFTER)
+        assert closed == [701]   # 미분류 702 는 그대로
+        rec = mgr.closed_state("Profile 1")
+        assert rec["state"] == "interrupted" and rec["url"] == chat1 and rec["resume"] == later
+        assert logged[-1][0] == "일시 중지 자동 닫기"
+
+        mgr.dashboard = cp.dashboard.DashboardServer(port=0)   # 현황판 단추로 끄기
+        assert mgr.dashboard_state()["auto_close"] is True
+        mgr.dashboard.actions.put({"action": "auto_close", "key": "", "hwnd": 0, "on": False})
+        mgr.handle_dashboard_actions()
+        mgr.dashboard = None
+        assert not mgr.auto_close_box.isChecked() and mgr.cfg["auto_close_paused"] is False
+    finally:
+        mgr.dashboard = None
+        mgr.close()
+
+
+def test_codex_score_scrubber_drag_wheel_and_date(qapp, tmp_path, monkeypatch):
+    """코덱스 칸 한 줄: 왼쪽 막대를 눌러·끌어 0~100(5씩), 휠 1씩, 오른쪽은 날짜, 여러 줄 고르면 모두(ISSUE-080)."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.resize(1400, 700)
+        mgr.show()
+        mgr.tree.setColumnWidth(cp.CODEX_COL, 150)
+        qapp.processEvents()
+        items = {it.data(0, cp.ROLE): it for it in mgr.profile_items()}
+        p1, p2 = items["Profile 1"], items["Profile 2"]
+        mgr.tree.scrollToItem(p1)
+        qapp.processEvents()
+        rect = mgr.tree.visualRect(mgr.tree.indexFromItem(p1, cp.CODEX_COL))
+        bar = cp.CodexScoreDelegate.bar_rect(rect)
+        y = bar.center().y()
+        assert cp.CodexScoreDelegate.value_at(rect, bar.left()) == 0
+        assert cp.CodexScoreDelegate.value_at(rect, bar.right() + 1) == 100
+        assert cp.CodexScoreDelegate.value_at(rect, bar.left() + bar.width() // 2) == 50
+
+        vp = mgr.tree.viewport()
+        QTest.mousePress(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(bar.left() + bar.width() // 4, y))
+        assert p1.data(cp.CODEX_COL, cp.SCORE_ROLE) == 25   # 누른 자리 값이 바로
+        QTest.mouseMove(vp, QPoint(bar.left() + bar.width() * 7 // 10, y))
+        QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(bar.left() + bar.width() * 7 // 10, y))
+        assert mgr.cfg["quota_scores"]["Profile 1"] == 70
+        assert mgr._score_timer.isActive()   # 손 멈춘 뒤 저장
+        mgr._score_timer.timeout.emit()
+        assert p1.data(cp.CODEX_COL, cp.SCORE_ROLE) == 70 and p1.text(cp.CODEX_COL) == ""   # 칸 글은 날짜만
+
+        # 막대 위 휠은 1씩
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QWheelEvent
+        ev = QWheelEvent(QPointF(bar.center()), QPointF(vp.mapToGlobal(bar.center())), QPoint(0, 0), QPoint(0, 120),
+                         Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        mgr.tree.wheelEvent(ev)
+        assert mgr.cfg["quota_scores"]["Profile 1"] == 71
+
+        # 여러 줄을 골라 두고 그중 하나를 끌면 모두
+        mgr.tree.clearSelection()
+        p1.setSelected(True)
+        p2.setSelected(True)
+        QTest.mouseClick(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(bar.left() + 1, y))
+        assert mgr.cfg["quota_scores"]["Profile 1"] == mgr.cfg["quota_scores"]["Profile 2"] == 0
+        assert p1.isSelected() and p2.isSelected()   # 막대 누르기는 선택을 안 바꿈
+
+        # 날짜가 있으면 오른쪽에, 사용 불가면 막대 없음
+        mgr.set_quota_pause(["Profile 1"], "codex", True)
+        mgr._score_timer.timeout.emit()
+        assert p1.text(cp.CODEX_COL).startswith("⏸ ") and p1.data(cp.CODEX_COL, cp.SCORE_ROLE) == 0
+        mgr.tree.viewport().repaint()   # 그리기가 터지지 않는지
+    finally:
+        mgr.close()
+
+
+def test_tree_shows_spent_chat_then_lifted_mark_until_continued(qapp, tmp_path, monkeypatch):
+    """매니저 '작업·상태' 칸: 멈춘 동안 '⏸풀림 「대화」', 풀린 뒤 '↺소진→풀림 「대화」'(청록)+이름 칸 빨간 점, 이어 가면 사라짐(ISSUE-081)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        now = cp.datetime.now()
+        later = now + cp.timedelta(hours=1)
+        sid = mgr.sid("Profile 1")
+        mgr.cfg["closed_states"][sid] = {"state": "interrupted", "url": "", "title": "매매일지 정리", "last": "",
+                                         "at": (now - cp.timedelta(hours=4)).isoformat(timespec="minutes"),
+                                         "how": "소진 감지", "resume": later.isoformat(timespec="minutes"), "group": "", "pc": "PC"}
+        p1 = next(it for it in mgr.profile_items() if it.data(0, cp.ROLE) == "Profile 1")
+        mgr.refresh_work(cp.time.time())
+        assert f"⏸{later:%H:%M} 「매매일지 정리」" in p1.text(2) and not p1.data(0, cp.SPENT_ROLE)
+
+        mgr.cfg["closed_states"][sid]["resume"] = (now - cp.timedelta(minutes=5)).isoformat(timespec="minutes")
+        mgr.refresh_work(cp.time.time())
+        at = (now - cp.timedelta(hours=4)).strftime("%H:%M")
+        assert f"↺{at} 소진→" in p1.text(2) and "「매매일지 정리」" in p1.text(2)
+        assert p1.data(0, cp.SPENT_ROLE) and p1.foreground(2).color() == cp.LIFTED_COLOR
+        assert "멈췄던 대화: 매매일지 정리" in p1.toolTip(2)
+        mgr.tree.viewport().repaint()   # 빨간 점 그리기가 터지지 않는지
+
+        mgr.mark_close_record_opened("Profile 1")   # 이어 감
+        mgr.refresh_work(cp.time.time())
+        assert "↺" not in p1.text(2) and not p1.data(0, cp.SPENT_ROLE)
+    finally:
+        mgr.close()
+
+
 def _group_of(mgr, key):
     for it in mgr.profile_items():
         if it.data(0, cp.ROLE) == key:

@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto", "resume_all", "reply", "run_cmd",
            "watch", "unwatch", "bookmark", "open_chat", "refresh_chats",   # 우클릭 메뉴(ISSUE-067)
            "spent_schedule",   # 소진 풀린 것 시각 예약(ISSUE-068)
+           "auto_close",   # 일시 중지 창 자동 닫기 켜고 끄기(ISSUE-079)
            "todo_add", "todo_set", "todo_assign", "todo_adopt")   # 할 일 목록(ISSUE-069)·작업 기준(ISSUE-071)
 TODO_ID = re.compile(r"^[0-9a-f]{12}$")
 MAX_TODO = 300
@@ -192,6 +193,8 @@ def _make_handler(server: DashboardServer):
                 if hhmm and not (re.fullmatch(r"\d\d:\d\d", hhmm) and hhmm[:2] < "24" and hhmm[3:] < "60"):
                     return self._send(400, b'{"ok":false}', "application/json")
                 req["time"] = hhmm
+            if data["action"] == "auto_close":
+                req["on"] = data.get("on") is True
             if data["action"] == "todo_add":   # 할 일 목록(ISSUE-069)
                 text = " ".join(str(data.get("text") or "").split())[:MAX_TODO]
                 if not text:
@@ -757,6 +760,9 @@ function kinds(s) {   // 작업 상태 세 칸(ISSUE-050): 매니저가 카드�
         act("spent_schedule", "", 0, "", {time: m[1].padStart(2, "0") + ":" + m[2]});
       };
       h.append(y);
+      const z = el("button", s.auto_close ? "go" : "", s.auto_close ? "🔒 자동 닫기 켬" : "자동 닫기 끔");   // ISSUE-079
+      z.title = "켜면 토큰이 끝난 창을 1분 뒤 상태를 기록하고 저절로 닫습니다(일 그룹 창만, 보고 있는 창·치는 중엔 안 닫음). 누르면 바뀜";
+      z.onclick = () => act("auto_close", "", 0, "", {on: !s.auto_close}); h.append(z);
     }
     if (!list.length) box.append(el("div", "dim", "없음"));
     for (const c of list) {

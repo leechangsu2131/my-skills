@@ -6811,6 +6811,8 @@ class Manager(QMainWindow):
             key = st["key"]
             if st["folder"] and ((result.get("chat") or {}).get("messages")):
                 self.drop_stale_close_record(key, result.get("chat"), st.get("chat_url") or "")
+            if key and (result.get("chat") or {}).get("streaming"):
+                self.note_returned_worked(key)
             chat_url = extract_chat_url(result.get("url"))
             st["chat_url"] = chat_url   # 현황판에서 이 창이 대화 창인지 보려고(주소창을 다시 읽지 않게)
             if self.pending_continue:
@@ -7557,7 +7559,8 @@ class Manager(QMainWindow):
             title = win_title(hwnd)
             chat_title = chat_title_from_window(title) if is_claude_title(title) else ""
         if status == "내 답 필요":
-            todo.append({"text": f"❓ {who}: 질문으로 끝남 — 답이 필요해요(카드에서 바로 답 보내기)", "key": key, "hwnd": hwnd})
+            todo.append({"text": f"❓ {who}: 질문으로 끝남 — 답이 필요해요(카드에서 바로 답 보내기)", "key": key, "hwnd": hwnd,
+                         "bundle": "ask", "who": who})   # 현황판은 한 줄에 이름만 모아 보임(ISSUE-078)
         blocked = repo_blocked(line)
         if blocked:
             todo.append({"text": f"🚧 {who}: 일지 막힘 — {blocked[:80]}", "key": key, "hwnd": hwnd})
@@ -7570,8 +7573,10 @@ class Manager(QMainWindow):
         can_resume = bool(closed and not still_paused)   # 소진으로 닫았다가 풀림(ISSUE-052) — 할 일은 모아서 한 줄
         if can_resume:
             pass
-        elif sid in self.cfg.get("returned_pauses", {}) and sid not in self.cfg.get("returned_handled", []):
-            todo.append({"text": f"▶ {who}: 다시 쓸 수 있어요(일괄 열기로 이어서)", "key": key, "hwnd": hwnd})
+        elif (sid in self.cfg.get("returned_pauses", {}) and sid not in self.cfg.get("returned_handled", [])
+              and status != "답하는 중" and not still_paused):   # 답하는 중이면 이미 다시 일함, 또 멈췄으면 ⏸ 칸에
+            todo.append({"text": f"▶ {who}: 다시 쓸 수 있어요(일괄 열기로 이어서)", "key": key, "hwnd": hwnd,
+                         "bundle": "returned", "who": who})
         hard = resume if (resume and self.is_hard_pause(key)) else None
         if closed and not hard:   # 일시 중지 기록이 없어도 닫을 때 적어 둔 풀리는 시각이 남았으면 그 시각(ISSUE-057)
             hard = self.spent_waiting(key, now_dt)
@@ -8734,6 +8739,15 @@ class Manager(QMainWindow):
                                      + (f" · {record['title']}" if record["title"] else "")
                                      + (f" · {record['resume'][11:]} 풀림" if record["resume"] else "")])
         self.save()
+
+    def note_returned_worked(self, key: str) -> None:
+        """한도가 풀린 뒤 Claude 가 답하는 것을 봤으면 '다시 쓸 수 있어요' 표시를 치운다 — 다시 일하는 계정이
+        '내가 할 일'에 계속 남아 목록이 길어지던 것(ISSUE-078). 아직 일시 중지 중이면 그대로."""
+        sid = self.sid(key)
+        handled = self.cfg.setdefault("returned_handled", [])
+        if sid in self.cfg.get("returned_pauses", {}) and sid not in handled and not self.pause_of(key):
+            handled.append(sid)
+            self.save()
 
     def spent_handled(self, hwnd: int) -> None:
         """이어 가기 단계를 마친 계정 — 소진 기록에 '다시 열림'을 적어 목록에서 뺀다(ISSUE-077)."""

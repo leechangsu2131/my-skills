@@ -19,7 +19,9 @@ MAX_CMD = 400
 MAX_COMMANDS = 5
 TIMEOUT = 300
 _ARG = r"[A-Za-z0-9_./\\:@,+=-]+"
-_CMD = re.compile(rf"(?<![\w./\\-])(?:python3?|py)(?:\.exe)?\s+({_ARG}\.py)((?:\s+{_ARG})*)")
+_PY = r"(?:python3?|py)(?:\.exe)?"
+# 인자는 다음 `python …` 앞에서 끝 — 화면 글이 줄바꿈 없이 이어 읽혀 명령 여럿이 하나로 붙지 않게(ISSUE-078)
+_CMD = re.compile(rf"(?<![\w./\\-]){_PY}\s+({_ARG}\.py)((?:\s+(?!{_PY}(?:\s|$)){_ARG})*)")
 STOP_WORDS = {"copy", "복사", "bash", "powershell", "shell", "code", "and", "then", "or", "또는"}
 
 

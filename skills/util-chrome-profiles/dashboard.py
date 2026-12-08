@@ -237,7 +237,8 @@ header h1{font-size:18px;margin:0}header .dim{color:var(--dim);font-size:12px}
 main{padding:14px 20px}
 #todo{background:#262013;border:1px solid #5c4a1c;border-radius:8px;padding:10px 14px;margin-bottom:16px}
 #todo h2{font-size:15px;margin:0 0 6px;color:var(--ask)}#todo ul{margin:0;padding-left:18px}#todo li{margin:3px 0}
-#todo .none{color:var(--dim)}
+#todo .none{color:var(--dim)}#todo .chips{display:inline-flex;flex-wrap:wrap;gap:4px;vertical-align:middle}
+#todo .chip{padding:0 7px;border-radius:9px}#todo .tail{color:var(--dim);font-size:12px;margin-left:6px}
 .groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
 .group h2{font-size:15px;margin:0 0 8px;color:var(--dim);font-weight:600}
 .card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--line);border-radius:6px;padding:8px 10px;margin-bottom:8px}
@@ -274,9 +275,13 @@ button:hover{background:#3a4559}button.go{border-color:var(--run);color:var(--ru
 .blocked{font-size:12px;margin-top:3px;color:var(--bad);word-break:break-all}.card.blocked-card{border-left-color:var(--bad)}
 .reply{margin-top:6px;display:flex;gap:6px;align-items:flex-end}.reply textarea{flex:1;min-height:2.4em;max-height:30vh;resize:vertical;
 background:#141a24;color:var(--text);border:1px solid #46526a;border-radius:4px;padding:4px 6px;font:inherit;font-size:13px}
-.cmds{margin-top:6px;border-top:1px dashed var(--line);padding-top:4px}.cmd{display:flex;gap:6px;align-items:center;font-size:12px;margin:2px 0}
-.cmd code{font-family:Consolas,monospace;background:#141a24;padding:1px 4px;border-radius:3px;word-break:break-all;flex:1}
-.cmd.no code{color:var(--dim)}
+.cmds{margin-top:6px;border-top:1px dashed var(--line);padding-top:4px}
+.cmd{font-size:12px;margin:4px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 6px;align-items:start}
+.cmd .why{grid-column:1/-1;color:var(--dim);font-size:11px}
+.cmd code{display:block;font-family:Consolas,monospace;background:#141a24;border:1px solid #2a3344;padding:3px 6px;border-radius:4px;
+white-space:pre-wrap;word-break:break-all;max-height:4.6em;overflow:auto}
+.cmd .ops{display:flex;gap:4px}.cmd .ops button{white-space:nowrap}
+.cmd.no code{color:#b7c0cf}
 .cm,.cm ul{position:fixed;list-style:none;margin:0;padding:4px 0;background:#232a37;border:1px solid #4a5870;border-radius:6px;
 min-width:220px;max-width:420px;max-height:70vh;overflow:auto;box-shadow:0 6px 18px #0008;z-index:50;font-size:13px}
 .cm li{padding:4px 12px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cm li:hover,.cm li.on{background:#34405a}
@@ -298,11 +303,12 @@ min-width:220px;max-width:420px;max-height:70vh;overflow:auto;box-shadow:0 6px 1
 #tasktbl td.who{white-space:nowrap;cursor:pointer;color:var(--run)}#tasktbl .guess{color:var(--dim);font-style:italic}
 #tasktbl td.blk{color:var(--bad)}#tasktbl td.at,#tasktbl td.trail{color:var(--dim);white-space:nowrap}
 #tasktbl td.ops{white-space:nowrap}#tasktbl td.ops button,#tasktbl td.ops select{margin:1px 2px}#tasktbl select{max-width:200px}
-#unlinked{margin-top:10px;font-size:12.5px}#unlinked h3{font-size:13px;margin:0 0 4px;color:var(--dim)}#unlinked .u{margin:2px 0}
+#unlinked{margin-top:10px;font-size:12.5px}#unlinked summary{font-size:13px;color:var(--dim);cursor:pointer}#unlinked .u{margin:2px 0}
 #workers{margin-top:10px}#workers summary{cursor:pointer;color:var(--dim);font-size:13px}
 .todoadd{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.todoadd input{flex:1;min-width:220px}
 .watchline{font-size:12px;margin-top:3px;color:var(--run);word-break:break-all}
-.render{background:#2a1a1a;border:1px solid #6b2f2f;color:#ffb4b4;border-radius:6px;padding:6px 10px;margin-bottom:12px;font-size:13px}
+.render{background:#2a1a1a;border:1px solid #6b2f2f;color:#ffb4b4;border-radius:6px;padding:6px 10px;margin-bottom:12px;font-size:13px;
+cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.render.full{white-space:normal}
 </style></head><body>
 <header><h1>현황판</h1><span class="dim" id="updated"></span><span id="err"></span>
 <span class="dim" style="margin-left:auto">F11 = 전체 화면 · 이 PC 안에서만 열림</span></header>
@@ -367,12 +373,15 @@ function card(c) {
       row.append(ok, no); d.append(row);
     }
   }
-  if ((c.recents || []).length) {   // 대화 목록 위 3개(ISSUE-049): 지금 대화 ▶, 답하는 중 ⏳, 읽지 않은 답 ●, [가기]·✎
+  const seen = new Set(c.is_chat && c.chat_title ? [c.chat_title] : []);   // 지금 대화(💬)와 같은 것은 빼고(ISSUE-078)
+  const others = (c.recents || []).filter(r => !(c.is_chat && r.current) && r.title && !seen.has(r.title) && seen.add(r.title))
+                                   .slice(0, c.is_chat ? 2 : 3);   // 작업자마다 대화 셋: 지금 대화 + 최근 둘
+  if (others.length) {   // 대화 목록 위(ISSUE-049): 답하는 중 ⏳, 읽지 않은 답 ●, [가기]·✎
     const box = el("div", "recents");
-    for (const r of c.recents) {
+    for (const r of others) {
       const row = el("div", "chat");
-      row.append(el("span", r.current ? "chat-title" : "line", (r.current ? "▶ " : (r.running ? "⏳ " : (r.unread ? "● " : "· "))) + r.title));
-      if (c.open && c.hwnd && !r.current) {   // 지금 대화는 위 💬 줄의 ✎ 로
+      row.append(el("span", "line", (r.current ? "▶ " : r.running ? "⏳ " : r.unread ? "● " : "· ") + r.title));
+      if (c.open && c.hwnd && !r.current) {
         const g = el("button", "edit", "가기"); g.title = "이 창을 이 대화로 옮깁니다 — 창이 잠깐 앞으로 옵니다";
         g.onclick = () => act("goto", c.key, c.hwnd, undefined, {url: r.url}); row.append(g);
         const e = el("button", "edit", "✎"); e.title = "이 대화로 가서 이름 고치기(창은 그 대화에 남음)";
@@ -568,16 +577,18 @@ function tasks(s) {   // 작업 기준 현황(ISSUE-071) — 바뀌었을 때만
   }
   const un = document.getElementById("unlinked"); un.replaceChildren();
   const list = s.unlinked || [];
-  if (list.length) {
-    un.append(el("h3", "", "작업에 안 묶인 열린 대화 · " + list.length));
+  if (list.length) {   // 위 세 칸·카드와 같은 계정이 또 나오므로 접어 둠(ISSUE-078)
+    const det = el("details"); det.open = unlinkedOpen; det.ontoggle = () => { unlinkedOpen = det.open; };
+    det.append(el("summary", "", "작업에 안 묶인 열린 대화 · " + list.length + " — 펼쳐서 [작업으로 등록]")); un.append(det);
     for (const u of list) {
       const row = el("div", "u"); row.append(document.createTextNode((KIND_ICON[u.kind] || "·") + " "));
       row.append(el("b", "", u.name)); row.append(document.createTextNode(" · " + (u.title || "(제목 모름)") + " "));
       const x = el("button", "", "작업으로 등록"); x.onclick = () => act("todo_adopt", u.key, u.hwnd, u.title || "", {url: u.url}); row.append(x);
-      un.append(row);
+      det.append(row);
     }
   }
 }
+let unlinkedOpen = false;
 function todoAdd() {
   const t = document.getElementById("todotext"); const text = t.value.trim(); if (!text) return;
   act("todo_add", "", 0, "", {text, group: document.getElementById("todogroup").value}); t.value = ""; todoSig = "";
@@ -621,10 +632,22 @@ function replyBox(c) {   // 카드에서 바로 답 보내기(ISSUE-030 ①): �
 }
 function commands(c) {   // 명령 대기함(ISSUE-030 ②): 마지막 답의 python 명령 — [실행]은 매니저 창에서 확인
   const box = el("div", "cmds"); box.append(el("div", "hint", "🧰 답에 있는 명령 — 그룹 저장소 안 스크립트만, 매니저 창에서 확인 뒤 실행"));
-  for (const m of c.commands) {
+  const whys = [...new Set(c.commands.filter(m => !m.ok).map(m => m.why))];
+  const oneWhy = whys.length === 1 && c.commands.every(m => !m.ok) ? whys[0] : "";   // 까닭이 모두 같으면 한 번만
+  if (oneWhy) box.append(el("div", "hint", "매니저에서 바로 실행은 안 됨: " + oneWhy + " — [복사]해 터미널에서"));
+  for (const m of c.commands) {   // 명령은 한 줄 상자에(길면 줄바꿈·스크롤), 아래에 [복사]·[실행…](ISSUE-078)
     const row = el("div", "cmd" + (m.ok ? "" : " no")); row.append(el("code", "", m.cmd));
-    if (m.ok) { const x = el("button", "go", "실행…"); x.onclick = () => act("run_cmd", c.key, c.hwnd, undefined, {cmd: m.cmd}); row.append(x); }
-    else row.append(el("span", "dim", m.why));
+    const ops = el("div", "ops");
+    const cp = el("button", "", "복사"); cp.title = "이 명령을 복사 — 터미널에 붙여 넣어 실행";
+    cp.onclick = async () => {
+      try { await navigator.clipboard.writeText(m.cmd); cp.textContent = "복사됨 ✓"; }
+      catch (e) { prompt("아래 명령을 복사하세요", m.cmd); }
+      setTimeout(() => { cp.textContent = "복사"; }, 1500);
+    };
+    ops.append(cp);
+    if (m.ok) { const x = el("button", "go", "실행…"); x.onclick = () => act("run_cmd", c.key, c.hwnd, undefined, {cmd: m.cmd}); ops.append(x); }
+    row.append(ops);
+    if (!m.ok && !oneWhy) row.append(el("div", "why", "매니저 실행 안 됨: " + m.why));
     box.append(row);
   }
   return box;
@@ -759,11 +782,27 @@ function renderInner(s) {
   document.getElementById("updated").textContent = "갱신 " + (s.updated || "");
   document.getElementById("err").textContent = "";
   const rn = document.getElementById("render"); rn.textContent = s.render_note || ""; rn.hidden = !s.render_note;
+  rn.title = "눌러서 다 보기/접기"; rn.onclick = () => rn.classList.toggle("full");
   const lg = document.getElementById("log"); lg.replaceChildren();
   for (const n of (s.log || []).slice(-4)) lg.append(el("div", "", n.at + " " + n.text));
   const ul = document.getElementById("todolist"); ul.replaceChildren();
   if (!s.todo || !s.todo.length) ul.append(el("li", "none", "지금은 없습니다."));
+  const BUNDLE = {ask: ["❓ 답이 필요해요", "이름을 누르면 그 창 · 카드나 아래 ❓ 칸에서 바로 답 보내기"],
+                  returned: ["▶ 한도가 풀린 계정", "닫힌 것은 매니저 '열기 ▾ → 대기 없는 계정 일괄 열기'"]};
+  const bundles = {};   // 같은 종류(❓·▶ 다시 쓸 수 있어요)는 한 줄에 이름만(ISSUE-078)
   for (const t of s.todo || []) {
+    if (t.bundle && BUNDLE[t.bundle]) {
+      let b = bundles[t.bundle];
+      if (!b) {
+        const li = el("li"); const chips = el("span", "chips"); const head = el("b");
+        li.append(head, document.createTextNode(" "), chips, el("span", "tail", BUNDLE[t.bundle][1]));
+        b = bundles[t.bundle] = {head, chips, n: 0}; ul.append(li);
+      }
+      b.n += 1; b.head.textContent = BUNDLE[t.bundle][0] + " " + b.n;
+      const x = el("button", "chip", t.who || "?"); x.title = t.text;
+      if (t.hwnd) x.onclick = () => act("focus", t.key, t.hwnd); else x.disabled = true;
+      b.chips.append(x); continue;
+    }
     const li = el("li", "", t.text + " ");
     if (t.hwnd) { const x = el("button", "", "창 앞으로"); x.onclick = () => act("focus", t.key, t.hwnd); li.append(x); }
     if (t.resume) { const x = el("button", "go", "열고 이어서"); x.onclick = () => act("resume", t.key, 0); li.append(x); }

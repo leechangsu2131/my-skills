@@ -110,7 +110,7 @@
 | 교외체험학습 신청서관리 | `AMEDS40501` | `eds_eaaae01_m01`, 상세 `p01` | `dsStdntListForAply`, ID `ousExperLrnAplyId`. [저장]→[접수] (`btnUpdate`). 전일인데 교시가 빈 줄은 `99` | from-neis#005 |
 | 교외체험학습 보고서관리 | `AMEDS40511` | `eds_eaaae02_m01`, 상세 `p01` | `dsStdntListForRlt`, ID `ousExperLrnRltId`(신청서 ID 와 같을 수 있음 → `종류:ID` 로 구분). [저장] 없음 | from-neis#005 |
 | 교과평가(성취기준별) | `AMELS40108` | `els_scres00_m00` | 단계 코드 `1 `·`2 `·`3 `(뒤에 빈칸) | grading SKILL.md '나이스 화면 정보' |
-| 학기말종합의견 | `AMELS40109` | `els_scres10_m00` | 과목 전환 `cmbUdcAuth.selectItemByValue(값, true)`. 전입생 이전 학교 글 = 이름 칸(cellIndex 2) → `p03`(가져오기는 붙이기만, 저장은 본 화면). '조회/가져오기'(`p04`)는 관찰 기록 참조라 다른 것 | eval#002·#004 |
+| 학기말종합의견 | `AMELS40109` | `els_scres10_m00` | 과목 전환 `cmbUdcAuth.selectItemByValue(값, true)`. 전입생 이전 학교 글 = 이름 칸(cellIndex 2) → `p03`(가져오기는 붙이기만, 저장은 본 화면). '조회/가져오기'(`p04`)는 관찰 기록 참조라 다른 것. [예시문조회](`btnExamp` → `p01`, 범위 `rdbExampRefScope` 01 개인별·02 학교별·03 둘 다)는 **교사·학교가 등록한 예시문**만 나옴 — 중앙 문장 모음이 아니다(2026-12-08 화천초 0개). 나이스가 주는 예시 문장은 성취기준별 평가의 단계 문장([교과평가일괄복사] `btnCopyAll`) | eval#002·#004, grading#008 |
 | 교과학습발달상황 | `AMELS40110` | `els_scres20_m00` | 번호 칸 → [이전학교성적] (`p07`), '교과별기록' 탭에서만. 학기말에 {일괄저장} 필요 | eval#004, grading#004 |
 | 행동특성및종합의견 | `AMELS40101` | `els_sdlbg00_m00` (누가기록 `m01`) | 누가기록은 학생마다 행 추가 `btnAdd`+`btnSaveStu` | grading#003 |
 | 창체 학생부자료기록 | `AMELS40093` | `els_sdlce06_m00` | 영역 코드 20·14(+21·15·22) | grading#001 |

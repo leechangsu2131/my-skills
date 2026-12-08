@@ -683,6 +683,7 @@ def reply_status(info: dict | None, paused: bool = False) -> str:
 
 CLOSE_STATE_LABEL = {"interrupted": "중단됨", "asking": "질문으로 끝남", "done": "답 받음", "unknown": "모름"}
 CLOSE_STATE_ORDER = ("interrupted", "asking", "done", "unknown")   # 한 계정에 창이 여럿이면 앞쪽 것을 남김
+SPENT_RETRY_MIN = 10   # '이어서'를 시도한 소진 기록은 이만큼(분) 지나야 다시 목록에(ISSUE-077)
 
 
 def live_close_record(record) -> bool:
@@ -4268,6 +4269,7 @@ class Manager(QMainWindow):
         self.pending_continue: dict[str, float] = {}   # 다시 열면 '계속'·'다시 시도'를 누를 프로필 키 → 기한(ISSUE-039·053)
         self.pending_send: set[str] = set()   # 그중 중단됐던 것 — 단추가 없으면 '② 계속' 말까지 보냄
         self.pending_woken: set[str] = set()   # 못 읽어 앞으로 가져와 깨운 계정(ISSUE-056, 한 번만)
+        self.pending_url: dict[str, str] = {}   # 열린 창을 그 대화로 옮긴 뒤 이어 갈 때 — 그 대화가 뜨기 전엔 안 누름(ISSUE-077)
         self.state_log = state_log.StateLog()   # 1분마다 창별 상태, 10분마다 미리보기 모음(ISSUE-064)
         self._state_log_at = 0.0
         self._preview_at = 0.0
@@ -5820,10 +5822,11 @@ class Manager(QMainWindow):
             self.open_returned_accounts,
         )
         act_ret.setEnabled(bool(returned))
-        spent = self.spent_targets()
-        act_spent = menu.addAction(f"▶ 소진으로 닫은 것만 열고 이어서 ({len(spent)}개)", self.resume_spent)
-        act_spent.setToolTip("'일시 중지 일괄 닫기'로 닫았다가 풀린 계정만, 닫을 때 대화로 엽니다. 뜨면 '계속'·'다시 시도' 단추를 누르고, 중단됐던 것은 단추가 없으면 '계속' 말을 한 번.")
-        act_spent.setEnabled(bool(spent))
+        n_spent = self.spent_count()
+        act_spent = menu.addAction(f"▶ 소진된 것 모두 이어서 ({n_spent}개)", self.resume_spent)
+        act_spent.setToolTip("토큰이 끝났다가 풀린 계정 모두 — 어느 PC 에서 어떻게 닫았든. 닫힌 것은 그 대화로 열고 열린 창은 그 자리에서 "
+                             "'계속'·'다시 시도' 단추를 누르고, 중단됐던 것은 단추가 없으면 '계속' 말을 한 번.")
+        act_spent.setEnabled(bool(n_spent))
         sched = self.spent_schedule()
         menu.addAction(f"⏰ 예약 취소 ({sched['date'][5:]} {sched['time']}부터 자동)" if sched else "⏰ 소진 풀린 것 시각 예약…",
                        (lambda: self.set_spent_schedule("")) if sched else self.ask_spent_schedule)
@@ -6851,7 +6854,8 @@ class Manager(QMainWindow):
                         cand = usage_pause.find_resume(line, now_dt)
                         # 5시간 한도 등 이미 지난 시각("오후 5:50까지"를 18:52에 읽음)이 내일로 넘어가 12시간 초과로 잡히면 지난 배너로 무시
                         if cand and cand - now_dt <= timedelta(hours=12):
-                            self.record_pause(key, line)
+                            if self.record_pause(key, line) and self.is_hard_pause(key):
+                                self.note_spent(hwnd)
             if st["text_watch"]:
                 lowered = text.lower()
                 now_seen = {p for p in st["text_watch"] if p.lower() in lowered}
@@ -7077,7 +7081,7 @@ class Manager(QMainWindow):
             closed = self.cfg.get("closed_states", {}).get(name)
             if live_close_record(closed):   # 소진으로 닫아 둔 계정(ISSUE-052)
                 message += (f" 닫아 둔 대화{' ' + repr(closed['title']) if closed.get('title') else ''} — "
-                            "현황판 맨 위나 '열기 ▾ → 소진으로 닫은 것만 열고 이어서'로 한꺼번에.")
+                            "현황판 맨 위나 '열기 ▾ → 소진된 것 모두 이어서'로 한꺼번에.")
             self.notify(f"▶ {label}", message, 15, beep=True)
             for st in self.windows.values():
                 if self.sid(st["key"]) == name:
@@ -7443,11 +7447,11 @@ class Manager(QMainWindow):
                     continue
                 cards.append(self.dashboard_card(key, now_dt, todo))
             groups.append({"name": group.text(0), "cards": cards, **self.board_card_extras(group.text(0), cards, todo)})
-        spent = self.spent_targets(now_dt)
-        if spent:   # 소진으로 닫았다가 풀린 계정(ISSUE-052) — 한꺼번에 열고 이어서
-            n_int = sum(1 for _k, _u, r in spent if r["state"] == "interrupted")
-            todo.insert(0, {"text": f"▶ 소진으로 닫은 {len(spent)}개가 풀렸어요"
-                                    + (f"(작업 중 멈춘 것 {n_int}개)" if n_int else "") + " — 한꺼번에 열고 이어서",
+        spent = [r for _k, _u, r in self.spent_targets(now_dt)] + [r for _k, _h, _u, r in self.spent_open_targets(now_dt)]
+        if spent:   # 소진됐다가 풀린 계정(ISSUE-052·077) — 닫힌 것·열린 창 모두 한꺼번에 이어서
+            n_int = sum(1 for r in spent if r["state"] == "interrupted")
+            todo.insert(0, {"text": f"▶ 소진됐다 풀린 {len(spent)}개"
+                                    + (f"(작업 중 멈춘 것 {n_int}개)" if n_int else "") + " — 한꺼번에 이어서",
                             "key": "", "hwnd": 0, "resume_all": len(spent)})
         missing = getattr(self, "render_missing", []) if self.render_box.isChecked() else []
         watch_rows = [{"key": c["key"], "name": c["name"], "title": c["watch"]["title"], "note": c["watch"]["note"]}
@@ -7795,7 +7799,7 @@ class Manager(QMainWindow):
                 self.dashboard_note(0, self.set_spent_schedule(req.get("time", "")))
             elif action == "resume_all":
                 n = self.resume_spent(confirm=False)
-                self.dashboard_note(0, f"▶ 소진으로 닫은 {n}개를 열고 이어서 — 창이 차례로 뜹니다" if n else "▶ 풀린 소진 계정이 없습니다")
+                self.dashboard_note(0, f"▶ 소진된 {n}개를 이어서 — 닫힌 것은 창이 차례로 뜹니다" if n else "▶ 풀린 소진 계정이 없습니다")
                 self._dashboard_at = 0.0
             elif action == "reply" and hwnd in self.windows and req.get("text") and req.get("url"):
                 self.dashboard_note(hwnd, f"✉ {self.label(hwnd)}: 답 보내기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작", done=False)
@@ -8304,11 +8308,11 @@ class Manager(QMainWindow):
             automation_log("일시 중지 일괄 닫기", lines)
 
     # ───── 일시 중지로 닫을 때 상태 기억 → 풀리면 중단된 것만 바로 이어서 (ISSUE-039) ─────
-    def window_close_record(self, hwnd: int) -> dict:
+    def window_close_record(self, hwnd: int, fresh: bool = True) -> dict:
         st = self.windows.get(hwnd, {})
         reply = self.replies.get(hwnd) or {}
         chat, how = reply.get("chat"), "20초 읽기"
-        if not (chat or {}).get("messages") and not (chat or {}).get("streaming"):
+        if fresh and not (chat or {}).get("messages") and not (chat or {}).get("streaming"):
             # 아직 못 읽은 창(켠 직후·읽기 꺼짐 등)이면 지금 한 번 읽는다 — 보이는 탭만, 탭은 안 바꿈(ISSUE-050 뒤)
             try:
                 fresh = read_messages(hwnd)
@@ -8494,24 +8498,54 @@ class Manager(QMainWindow):
         return len(found)
 
     # ───── 소진으로 닫은 계정 → 풀리면 한꺼번에 열고 이어서 (ISSUE-052) ─────
+    def recently_tried(self, record: dict, now_dt: datetime) -> bool:
+        """'이어서'를 방금(10분 안) 시도한 기록 — 창이 뜨는 중이거나 막 실패한 것을 거듭 열지 않게(ISSUE-077)."""
+        try:
+            return now_dt - datetime.fromisoformat(str(record.get("tried") or "")) < timedelta(minutes=SPENT_RETRY_MIN)
+        except ValueError:
+            return False
+
     def spent_targets(self, now_dt: datetime | None = None) -> list[tuple[str, str, dict]]:
-        """일시 중지 일괄 닫기로 닫았고(closed_states) 지금 이 PC 에서 닫혀 있으며 일시 중지가 풀린 계정 [(key, 주소, 기록)].
-        중단됨 → 질문 → 끝남 → 모름 순."""
+        """소진 기록이 살아 있고(closed_states — 일시 중지 일괄 닫기 또는 소진 감지, ISSUE-077) 지금 이 PC 에서 닫혀 있으며
+        일시 중지가 풀린 계정 [(key, 주소, 기록)]. 어느 PC 에서 닫았든 같다. 중단됨 → 질문 → 끝남 → 모름 순."""
         now_dt = now_dt or datetime.now()
         open_keys = {st["key"] for st in self.windows.values()} | {q[0] for q in self.launch_queue}
+        open_sids = {self.sid(k) for k in open_keys}
         out, seen = [], set()
         for key in self.profile_info:
             sid = self.sid(key)
             record = self.closed_state(key)
-            if not record or sid in seen or self.is_memo(key) or key in open_keys:
+            if not record or sid in seen or sid in open_sids or self.is_memo(key) or key in open_keys:
                 continue
-            if self.spent_waiting(key, now_dt):   # 대기시간이 돌아온 것만(교사 2026-12-04)
+            if self.spent_waiting(key, now_dt) or self.recently_tried(record, now_dt):   # 대기시간이 돌아온 것만(교사 2026-12-04)
                 continue
             seen.add(sid)
             url = record.get("url") or self.cfg["last_chat_urls"].get(sid, "") or DEFAULT_GOTO_URL
             out.append((key, url, record))
         out.sort(key=lambda t: CLOSE_STATE_ORDER.index(t[2]["state"]))
         return out
+
+    def spent_open_targets(self, now_dt: datetime | None = None) -> list[tuple[str, int, str, dict]]:
+        """소진 기록이 살아 있는데 이 PC 에 창이 열려 있고 풀린 계정 [(key, 창, 주소, 기록)] — 그 자리에서 이어 갈 것(ISSUE-077).
+        '계속'을 눌렀거나 일이 이어진 것을 봤으면 기록이 '다시 열림'이 되어 여기서 빠진다."""
+        now_dt = now_dt or datetime.now()
+        by_key: dict[str, list[int]] = {}
+        for hwnd, st in self.windows.items():
+            by_key.setdefault(st["key"], []).append(hwnd)
+        out, seen = [], set()
+        for key, hwnds in by_key.items():
+            sid = self.sid(key)
+            record = self.closed_state(key)
+            if (not record or sid in seen or self.is_memo(key) or key in self.pending_continue
+                    or self.spent_waiting(key, now_dt) or self.recently_tried(record, now_dt)):
+                continue
+            seen.add(sid)
+            out.append((key, prioritize_claude_hwnds(hwnds)[0], record.get("url") or "", record))
+        out.sort(key=lambda t: CLOSE_STATE_ORDER.index(t[3]["state"]))
+        return out
+
+    def spent_count(self, now_dt: datetime | None = None) -> int:
+        return len(self.spent_targets(now_dt)) + len(self.spent_open_targets(now_dt))
 
     def spent_waiting(self, key: str, now_dt: datetime | None = None) -> datetime | None:
         """소진 계정이 아직 기다리는 중이면 풀리는 시각. 지금 일시 중지 기록(pauses.json)과 닫을 때 적어 둔 풀리는 시각
@@ -8526,29 +8560,35 @@ class Manager(QMainWindow):
         return later if later and later > now_dt else None
 
     def resume_spent(self, confirm: bool = True) -> int:
-        """소진으로 닫았다가 풀린 계정을 한꺼번에 연다 — 뜨면 '계속'·'다시 시도' 단추를 누르고, 중단됐던 것은 단추가 없으면 '계속' 말을 한 번."""
-        targets = self.spent_targets()
-        if not targets:
-            self.statusBar().showMessage("풀린 소진 계정이 없습니다(아직 일시 중지 중이거나 이미 열었음).", 8000)
+        """소진됐다가 풀린 계정을 한꺼번에 이어 간다 — 닫힌 것은 그 대화로 열고, 열린 창은 그 자리에서(ISSUE-077).
+        '계속'·'다시 시도' 단추를 누르고, 중단됐던 것은 단추가 없으면 '계속' 말을 한 번."""
+        targets, opened = self.spent_targets(), self.spent_open_targets()
+        if not targets and not opened:
+            self.statusBar().showMessage("풀린 소진 계정이 없습니다(아직 일시 중지 중이거나 이미 이어서 함).", 8000)
             return 0
+        rows = ([(k, r, "닫힘") for k, _u, r in targets] + [(k, r, "열린 창") for k, _h, _u, r in opened])
         if confirm:
-            lines = [f"• {self.short_name(self.sid(k))} — 닫을 때 {CLOSE_STATE_LABEL[r['state']]}"
-                     + (f" '{r['title']}'" if r.get("title") else "") for k, _u, r in targets[:12]]
-            if len(targets) > 12:
-                lines.append(f"… 외 {len(targets) - 12}개")
-            n_int = sum(1 for _k, _u, r in targets if r["state"] == "interrupted")
+            lines = [f"• {self.short_name(self.sid(k))} ({where}) — {CLOSE_STATE_LABEL[r['state']]}"
+                     + (f" '{r['title']}'" if r.get("title") else "") for k, r, where in rows[:14]]
+            if len(rows) > 14:
+                lines.append(f"… 외 {len(rows) - 14}개")
+            n_int = sum(1 for _k, r, _w in rows if r["state"] == "interrupted")
             answer = QMessageBox.question(
-                self, "소진으로 닫은 것 열고 이어서",
-                f"일시 중지로 닫았다가 풀린 계정 {len(targets)}개를 닫을 때 대화로 열까요?\n\n" + "\n".join(lines)
-                + "\n\n창이 뜨면 그 대화의 '계속'·'다시 시도' 단추를 누릅니다."
+                self, "소진된 것 모두 이어서",
+                f"소진됐다가 풀린 계정 {len(rows)}개를 이어서 할까요? 닫힌 것은 그 대화로 열고, 열린 창은 그 자리에서.\n\n"
+                + "\n".join(lines)
+                + "\n\n그 대화의 '계속'·'다시 시도' 단추를 누릅니다."
                 + (f" 단추가 없으면 중단됨 {n_int}개에만 '계속'(그룹 설정, 없으면 '다음')을 한 번 보냅니다." if n_int else ""))
             if answer != QMessageBox.StandardButton.Yes:
                 return 0
-        automation_log("소진으로 닫은 것 열고 이어서", [f"{self.short_name(self.sid(k))} — {CLOSE_STATE_LABEL[r['state']]}"
-                                                   + (f" · {r['title']}" if r.get("title") else "") for k, _u, r in targets])
-        self.resume_accounts([(k, u) for k, u, _r in targets], continue_interrupted=True)
+        automation_log("소진된 것 모두 이어서", [f"{self.short_name(self.sid(k))} ({where}) — {CLOSE_STATE_LABEL[r['state']]}"
+                                             + (f" · {r['title']}" if r.get("title") else "") for k, r, where in rows])
+        if opened:
+            self.continue_spent_open(opened)
+        if targets:
+            self.resume_accounts([(k, u) for k, u, _r in targets], continue_interrupted=True)
         self.update_pause_summary(datetime.now())
-        return len(targets)
+        return len(rows)
 
     # ───── 시각 예약: 그 시각부터 그날 풀리는 소진 계정을 저절로 열고 이어서 (ISSUE-068) ─────
     def spent_schedule(self, now_dt: datetime | None = None) -> dict | None:
@@ -8619,12 +8659,12 @@ class Manager(QMainWindow):
                                                else "⏰ 기다릴 것이 없어 절전 막기 풂"])
         if (not s or s["date"] != now_dt.date().isoformat() or now_dt.strftime("%H:%M") < s["time"]
                 or not self.writer_role or user_idle_seconds() < writer_lock.TAKEOVER_INPUT_SEC
-                or not self.spent_targets(now_dt)):
+                or not self.spent_count(now_dt)):
             return
         n = self.resume_spent(confirm=False)
         if n:
-            automation_log("시각 예약 실행", [f"⏰ {s['time']} 예약 — 소진으로 닫은 {n}개 열고 이어서"])
-            self.dashboard_note(0, f"⏰ {s['time']} 예약: 소진으로 닫은 {n}개를 열고 이어서 — 창이 차례로 뜹니다")
+            automation_log("시각 예약 실행", [f"⏰ {s['time']} 예약 — 소진된 {n}개 이어서"])
+            self.dashboard_note(0, f"⏰ {s['time']} 예약: 소진된 {n}개를 이어서 — 닫힌 것은 창이 차례로 뜹니다")
             self._dashboard_at = 0.0
 
     def drop_stale_close_record(self, key: str, chat: dict | None = None, chat_url: str = "") -> None:
@@ -8643,6 +8683,11 @@ class Manager(QMainWindow):
         last = " ".join(str(says[-1].get("text") or "").split())[-120:] if says else ""
         here = extract_chat_url(chat_url)
         same_chat = bool(here) and here == extract_chat_url(str(record.get("url") or ""))
+        if self.spent_waiting(key):   # 아직 일시 중지 중 — 일을 이어 갔을 리 없다. 토큰이 끝나며 잘린 답의 마지막 모습을
+            if same_chat and last and last != record.get("last") and not chat.get("streaming"):   # 적어 두어 풀린 뒤 '바뀜'으로 오인하지 않게(ISSUE-077)
+                record["last"] = last
+                self.save()
+            return
         worked = bool(chat.get("streaming")) or bool(same_chat and record.get("last") and last and last != record["last"])
         if age > 180 and worked:
             self.mark_close_record_opened(key)
@@ -8669,6 +8714,34 @@ class Manager(QMainWindow):
         if n:
             self.statusBar().showMessage(f"닫은 창 중 {n}개는 작업 중 중단됨으로 기억했습니다 — 풀리면 '열기'에서 바로 이어서 시킬 수 있어요.", 15000)
 
+    def note_spent(self, hwnd: int) -> None:
+        """토큰이 끝난(일시 중지) 것을 본 순간 그 계정에 소진 기록을 남긴다 — '일시 중지 일괄 닫기'가 아니라 X·Chrome 끄기·
+        다른 PC 에서 닫아도 풀린 뒤 '이어서'에서 빠지지 않게(ISSUE-077). 이미 살아 있는 기록이 있으면 풀리는 시각만 고친다."""
+        key = (self.windows.get(hwnd) or {}).get("key")
+        if not key or self.is_memo(key) or self.is_claude_excluded(key):
+            return
+        sid = self.sid(key)
+        resume = self.pause_of(key)
+        old = self.closed_state(key)
+        if old:
+            if resume and old.get("resume") != resume.isoformat(timespec="minutes"):
+                old["resume"] = resume.isoformat(timespec="minutes")
+                self.save()
+            return
+        record = {**self.window_close_record(hwnd, fresh=False), "how": "소진 감지"}
+        self.cfg.setdefault("closed_states", {})[sid] = record
+        automation_log("소진 기록", [f"{self.label(hwnd)} — {CLOSE_STATE_LABEL[record['state']]}"
+                                     + (f" · {record['title']}" if record["title"] else "")
+                                     + (f" · {record['resume'][11:]} 풀림" if record["resume"] else "")])
+        self.save()
+
+    def spent_handled(self, hwnd: int) -> None:
+        """이어 가기 단계를 마친 계정 — 소진 기록에 '다시 열림'을 적어 목록에서 뺀다(ISSUE-077)."""
+        key = (self.windows.get(hwnd) or {}).get("key")
+        if key and self.closed_state(key):
+            self.mark_close_record_opened(key)
+            self.save()
+
     def closed_state(self, key: str) -> dict | None:
         record = self.cfg.get("closed_states", {}).get(self.sid(key))
         return record if live_close_record(record) else None
@@ -8690,9 +8763,25 @@ class Manager(QMainWindow):
                 self.pending_woken.discard(key)
                 if record["state"] == "interrupted":
                     self.pending_send.add(key)
-            self.mark_close_record_opened(key)
+            if record:   # 열기만으로는 지우지 않는다 — '계속'을 눌렀거나 일이 이어진 것을 본 뒤에 '다시 열림'(ISSUE-077)
+                record["tried"] = datetime.now().isoformat(timespec="minutes")
         self.save()
         self.launch_next()
+
+    def continue_spent_open(self, items: list[tuple[str, int, str, dict]]) -> None:
+        """이미 열려 있는 소진 계정 창 [(key, hwnd, 주소, 기록)] 을 그 자리에서 이어 간다 — 다른 대화에 있으면 그 대화로 옮긴 뒤
+        '계속'·'다시 시도' 단추, 중단됐던 것은 단추가 없으면 '계속' 말을 한 번(ISSUE-077)."""
+        now_s = datetime.now().isoformat(timespec="minutes")
+        for key, hwnd, url, record in items:
+            self.pending_continue[key] = time.time() + 300
+            self.pending_woken.discard(key)
+            if record["state"] == "interrupted":
+                self.pending_send.add(key)
+            if url and extract_chat_url(url) and self.windows.get(hwnd, {}).get("chat_url") != extract_chat_url(url):
+                self.pending_url[key] = extract_chat_url(url)
+                self.when_idle(hwnd, lambda h=hwnd, u=url: self.goto_chat_from_dashboard(h, u))
+            record["tried"] = now_s
+        self.save()
 
     def check_pending_continue(self, hwnd: int, now: bool = False) -> None:
         """다시 연 창에서 대화를 읽었으면(20초 읽기) 중단됐던 작업을 이어 시킨다 — 계정마다 한 번만.
@@ -8706,6 +8795,7 @@ class Manager(QMainWindow):
         if time.time() > deadline:
             self.pending_continue.pop(key, None)
             self.pending_send.discard(key)
+            self.pending_url.pop(key, None)
             automation_log("소진으로 연 창 이어서 못 함", [f"{self.label(hwnd)} — 기한 지남(대화를 못 읽음)"])
             self.notify(f"▶ {self.work_label(key)}", "다시 연 창이 늦게 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
             return
@@ -8716,8 +8806,11 @@ class Manager(QMainWindow):
             return
         if not st.get("chat_url") or reply.get("status") in (None, "", "답하는 중"):
             return   # 아직 대화가 안 떴거나 읽기 전
+        if self.pending_url.get(key) and st.get("chat_url") != self.pending_url[key]:
+            return   # 열린 창을 그 대화로 옮기는 중 — 지금 보이는 다른 대화에 누르지 않게(ISSUE-077)
         self.pending_continue.pop(key, None)
         self.pending_woken.discard(key)
+        self.pending_url.pop(key, None)
         send = key in self.pending_send or close_state(reply.get("chat")) == "interrupted"
         self.pending_send.discard(key)
         if now:   # 깨운 창이 앞에 있는 동안 바로(단추는 그려진 페이지에서만 보임)
@@ -8768,8 +8861,11 @@ class Manager(QMainWindow):
                 self.notify(f"▶ {label}", f"다시 연 대화에서 '{clicked}' 눌렀습니다.")
             automation_log("소진으로 연 창 단추", [f"{label} — " + (f"'{clicked}' 누름" if clicked else "누를 단추 없음(그대로 둠)")])
             self.note_watch_result(hwnd, f"'{clicked}' 누름" if clicked else "누를 단추 없음")
+            self.spent_handled(hwnd)
             return
         done, failed = self.run_group_mode("continue", [hwnd], quiet=True) or ([], [])
+        if done:   # 못 보냈으면 기록을 남겨 다음 '이어서'에 다시(ISSUE-077)
+            self.spent_handled(hwnd)
         self.note_watch_result(hwnd, "'계속' 보냄" if done else f"이어서 못 함 — {failed[0] if failed else '대상 아님'}")
         if done:
             self.notify(f"▶ {label}", f"중단됐던 작업을 이어서 시켰습니다: {done[0]}")

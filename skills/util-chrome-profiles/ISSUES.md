@@ -14,6 +14,21 @@
 
 ## 🔵 진행 중
 
+### ISSUE-077: 소진된 것은 이 PC·저 PC, 어떻게 닫았든 놓치지 않고 버튼 하나로 이어서 (2026-12-09, 교사 보고·요청)
+- **증상(말 그대로)**: "크롬프로필 소진된것들 많은데 이어하기에 3개밖에 안뜨네?" → "어찌됐건 소진되었다는 건 다시 이어하기를 해야하는 상태이므로 그걸 한꺼번에 이pc든 저pc든 놓치지 않고 이어할수 있으면 좋겠다 버튼 하나로"
+- **본 것(기록)**: 12-08 아침 이 PC 에서 '일시 중지 일괄 닫기'로 17개 닫음 → 08:43 저장 담당이 다른 PC(DESKTOP-75CHOPF)로 → 그 PC 가 11:11·16:16 '열고 이어서'로 열어 `opened` 가 적힘 → 그 뒤 다시 닫힐 때는 일괄 닫기가 아니라 기록이 안 생김(172·166 만 16:37 일괄 닫기). 12-09 03:52 이 PC 매니저가 켜지며 1분 동안 옛 메모리로 17개 '풀림 — 열고 이어서'를 보이다 03:53 공유 설정을 받아 3개만 남음. 현황판 '▶ 다시 쓸 수 있어요(일괄 열기로 이어서)' 20여 줄은 `returned_pauses` 의 지워지지 않는 옛 표시(지금 일하는 창까지)라 '소진 많음'으로 보였음.
+- **원인**: ① 소진 기록이 '일시 중지 일괄 닫기' 때만 생김 — X·Chrome 끄기·PC 끄기·다른 PC 에서 닫으면 없음. ② '열고 이어서'가 창을 **여는 순간** `opened` 를 적음 — 실제로 이어 갔는지 모른 채 목록에서 빠짐. ③ 열린 창은 버튼 대상이 아님.
+- **해결**:
+  - 일시 중지 문구를 **처음 본 순간**(`record_pause` 뒤 진짜 일시 중지면) `note_spent` — 지금 읽은 대화로 기록(`how: 소진 감지`, 읽기는 새로 안 함). 살아 있는 기록이 있으면 풀리는 시각만 고침. `automation.log` '소진 기록'.
+  - `resume_accounts` 는 `opened` 대신 `tried`(시도 시각). `opened` 는 이어 가기를 마쳤을 때만(`spent_handled`): 단추를 눌렀거나 '단추 없음'(더 할 것 없음), '계속' 말을 보냄. 보내기 실패·기한 지남은 남김. 사람이 직접 이어 가면 전처럼 `drop_stale_close_record`(답하는 중·답 바뀜).
+  - `drop_stale_close_record`: 아직 대기 중이면 '일함'으로 안 보고, 같은 대화의 잘려 끝난 답을 `last` 로 고쳐 둠(풀린 뒤 '답 바뀜' 오인 막기).
+  - `spent_open_targets`: 기록이 살아 있는데 이 PC 에 열린 창 → `continue_spent_open`(다른 대화면 `when_idle` 로 그 대화로 옮기고 `pending_url` — 그 대화가 뜨기 전엔 안 누름). `resume_spent` 가 닫힌 것·열린 것을 함께(이름 '소진된 것 모두 이어서', 현황판 '[한꺼번에 이어서 (n)]'), 시각 예약도 같은 수(`spent_count`).
+  - 시도한 지 10분(`SPENT_RETRY_MIN`)은 목록에서 뺌 — 창이 뜨는 중·막 실패한 것을 거듭(시각 예약은 30초마다) 열지 않게. `config_merge.closed_stamp` 에 `tried` 도 넣어 두 PC 사이 늦은 쪽이 이김.
+  - 어느 PC 에서 닫았든 기록은 공유 설정이라 두 PC 어디서 눌러도 같다. 한계: 다른 PC 에 그 계정 창이 열려 있어도 이 PC 는 '닫힘'으로 보고 여기서 연다.
+- **망설인 것**: `returned_pauses`('다시 쓸 수 있어요' 줄)를 함께 목록에 넣는 것 — 지금 일하는 창(창수 개인 창 등)까지 들어 있어 그 창 대화를 옮겨 버릴 수 있어 뺌. 그 줄 정리는 따로.
+- **시험**: `test_chrome_profiles_ui.py::test_spent_recorded_when_seen_and_resumed_open_or_closed`(본 순간 기록·대기 중 잘린 답·닫힌 것 열고 열린 것 그 자리·다른 대화면 기다림·누른 뒤 빠짐), `test_paused_close_remembers_state_and_resumes_interrupted`(열기만으론 안 빠짐·10분·보낸 것만 빠짐). 전체 시험에서 원래부터 실패 3개(`test_quota_pause_calc_and_tree_columns`·`test_memo_accounts_and_codex_quota`·`test_config_path…keeps_local_copy`), `test_read_bg_claude_tab_peek_and_restore` 는 사람이 치는 중이면 실패(실제 입력을 봄).
+- **관련 파일**: `chrome_profiles.py`(note_spent·spent_handled·recently_tried·spent_targets·spent_open_targets·spent_count·continue_spent_open·resume_spent·resume_accounts·check_pending_continue·continue_interrupted·drop_stale_close_record), `config_merge.py`(closed_stamp), `dashboard.py`(단추 글).
+
 ### ISSUE-076: 모든 Chrome 프로필을 어두운 모드로 (2026-12-08, 교사 요청)
 - **요청**: "크롬 프로필 테마들을 모두 다크테마로 자동화하고 싶다."
 - **알아낸 것**

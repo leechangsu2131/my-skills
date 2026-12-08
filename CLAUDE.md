@@ -11,7 +11,8 @@
   - 커밋 전 `git diff --staged`로 **학생·학부모 개인정보, 누구든 전화번호·집 주소, 비밀값**이 없는지 확인한다(공개 저장소). 교사·교직원·작업자 이름, 이메일 주소, 학교 업무 정보는 막지 않는다 — 원칙은 기능·효율·노하우 쌓기, 규칙은 법적·금전적 위험이나 실제 피해가 있는 것만(교사 결정 2026-11-25).
   - 내가 고친 파일만 골라 `git add <파일>` 한다. 다른 세션·도구가 고치는 중인 파일은 함께 올리지 않는다(`git add -A` 금지).
   - 푸시 전 `git pull --rebase`로 원격 변경을 먼저 받는다. 다른 세션의 미커밋 파일 때문에 막히면 `git fetch` 후 뒤처졌을 때만 `--autostash`를 붙인다.
-- 스킬 하나를 고칠 때는 그 폴더의 `SKILL.md`와 `ISSUES.md`부터 읽는다. 다른 스킬 폴더는 필요할 때만 연다.
+- 스킬 하나를 고칠 때는 그 폴더의 `SKILL.md`와 `ISSUES.md`부터 읽는다. 다른 스킬 폴더는 필요할 때만 연다. 나이스처럼 여러 스킬이 함께 다루는 화면은 `docs/knowhow/<분야>.md`(노하우 정리본)를 먼저 읽고, 막히면 오류 문구로 거기서 찾는다.
+- **이슈는 일기, 노하우는 매뉴얼**(교사 결정 2026-12-08): 배운 것이 생기면 같은 커밋에서 이슈에 경위를, 노하우 파일에 한두 줄 규칙을 적는다(`CONTRIBUTING.md` "기록: 이슈 로그와 노하우").
 - `CATALOG.md`는 직접 고치지 않는다. 메타데이터를 고친 뒤 `python tools/build_catalog.py`, 마무리 전 `python tools/build_catalog.py --check`.
 - 비밀값은 중앙 `.env`, 결과물·개인정보는 `data_dir()`(교사가 요청한 본인 개인 Google Drive·시트 업로드는 허용) — 코드·문서·커밋 메시지에 비밀값·학생 정보·전화번호를 쓰지 않는다.
 - **다른 AI 작업자 관리(오케스트레이션)**: 작업자 브랜치·PR 검토·합치기, `docs/TASKS.md` 상태 정리, 빈 작업자에게 줄 프롬프트 만들기는 `docs/ORCHESTRATION.md` 절차대로 한다(집·학교 PC 공통). 검토 에이전트는 저장소의 `.claude/agents/reviewer.md`. 작업자 규칙은 `docs/WORKER_GUIDE.md`. Claude Code 는 `my-skills` 폴더에서 연다. 작업자에게 일을 주거나 P 일을 직접 하기 전에는 `python tools/claim_task.py <번호> --check`(로컬 CLI 작업자는 `start_worker.ps1 -Task <번호>`). **수업 비서 묶음이 먼저** 일을 만들고 나눠 준다 — TASKS 일이 떨어지면 `claim_task.py --next` 가 열린 이슈가 있는 다른 스킬(S8, 최근 커밋·이슈 많은 순)을 준다(교사 결정 2026-11-28)(docs/TASKS.md 맨 위 ★, ORCHESTRATION 0-0 — 같은 로컬 IDE 안 여러 작업 창은 파일 범위를 나눠 병행 가능, Codex·Antigravity 등 별도 IDE 는 교대, `tools/sync_work.py`, ChatGPT 웹은 맡기지 않음). 교사가 "현황", "작업자들 어때"라고 하면 `python tools/work_status.py --fetch --md` 로 시작하는 `docs/ORCHESTRATION.md` 0-1 순서를 돈다.

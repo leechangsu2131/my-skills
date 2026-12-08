@@ -31,7 +31,7 @@
 파일 원문: https://raw.githubusercontent.com/leechangsu2131/my-skills/main/<경로>
 
 ■ 일하는 순서
-1) 처음과 새 일을 시작할 때 docs/WORKER_GUIDE.md 를 읽는다. 맡은 스킬은 그 폴더의 SKILL.md → ISSUES.md 부터. 큰 파일은 필요한 부분만.
+1) 처음과 새 일을 시작할 때 docs/WORKER_GUIDE.md 를 읽는다. 맡은 스킬은 그 폴더의 SKILL.md → ISSUES.md 부터(나이스 등 공용 화면은 docs/knowhow/<분야>.md 도). 큰 파일은 필요한 부분만. 배운 것은 이슈(경위)와 노하우(규칙)에 같은 커밋으로.
 2) 일의 순서: ① 교사(오케스트레이터)가 정해 준 일 ② 그 밖에는 python tools/claim_task.py --next --name <내 이름> 이 고른다
    (내가 하던 일 → 작업자끼리 서로 검토·합치기: 내 PR 고치기·합칠 수 있는 PR·남의 PR 검토 → 다른 작업자가 멈춘 일 이어받기 → TASKS 의 내 등급 '열림' 일 → 열린 이슈가 있는 스킬 하나 S8).
    수업 비서 묶음이 먼저다(docs/TASKS.md 맨 위 ★). TASKS 일이 없으면 --next 가 열린 이슈가 있는 다른 스킬 하나(S8)를 준다 —

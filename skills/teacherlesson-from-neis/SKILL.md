@@ -122,6 +122,8 @@ metadata:
 
 ## 고칠 때 확인할 곳
 
+- 나이스 화면 동작 공용 노하우(확인창 타이밍, 결재자지정 순서, 체험학습·결석신고 화면 카드, 오류 문구별 처방): [docs/knowhow/neis.md](../../docs/knowhow/neis.md). 새로 알게 된 동작은 ISSUES.md 에 경위, 같은 커밋에서 그 파일에 한두 줄.
+
 - NEIS 항목이나 화면이 바뀌었을 때: `docs/data-contract.md`, `extension/neis-reader.js`, `extension/popup.js`
 - 화면 표시와 저장 자료 읽기: `extension/viewer.*`
 - 학생 데이터 규칙과 메뉴 조회: `docs/student-status.md`, `extension/popup.js`, `extension/background.js`

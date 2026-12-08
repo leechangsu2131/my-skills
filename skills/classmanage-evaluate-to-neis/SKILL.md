@@ -10,6 +10,8 @@ metadata:
 # Classmanage Evaluate To NEIS
 
 > **2026-12 부터 학기말 성적처리는 [`classmanage-semester-grading`](../classmanage-semester-grading/SKILL.md) 을 쓴다.** 학교 평가계획·나이스 평가 항목 읽기, 근거 모으기, 성취수준·평어 초안, 점검, 나이스 입력(이 문서의 화면 정보를 CDP 로 옮기고 백업·미리보기·저장 확인을 더함)까지 한 흐름이다. 이 문서는 1학기(2026-06) 기록과 화면 노하우로 남긴다.
+>
+> **나이스 공용 노하우**(전용 탭, 확인창, 저장 확인, 화면 카드, 오류 문구별 처방)는 [docs/knowhow/neis.md](../../docs/knowhow/neis.md). 이 문서와 어긋나면 그쪽이 최신이다.
 
 ## Purpose
 

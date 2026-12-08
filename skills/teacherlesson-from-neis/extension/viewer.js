@@ -397,8 +397,8 @@ function renderStudentView(status, selected) {
         studentView.append(section);
     }
 
-    addGroup("출결부 기록 · 특이사항", attendance, "attendance", "attendance");
-    addGroup("선택 날짜의 결석·지각·조퇴·체험학습 신청", applicationsForDate, "today-applications", "today_applications");
+    addGroup("선택 날짜 출결 현황 · 신청서 기준", applicationsForDate, "today-applications", "today_applications");
+    addGroup("출결부 기록 · 나중에 입력한 특이사항", attendance, "attendance", "attendance");
     addGroup("결석 신고서 · 조회 기간 전체", absenceApplications, "absence", "absence_applications");
     addGroup("체험학습 신청서 · 조회 결과 전체", experientialApplications, "fieldtrip", "experiential_applications");
 }

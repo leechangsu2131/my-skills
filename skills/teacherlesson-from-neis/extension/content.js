@@ -247,8 +247,8 @@
                 .map((row) => ({ ...row, application_type: "지각·조퇴" })),
         ];
         const groups = [
-            ["attendance", "출결부 기록 · 특이사항", attendance],
-            ["today_applications", "오늘 신청된 결석·지각·조퇴·체험학습", applicationsForToday],
+            ["today_applications", "오늘 출결 현황 · 신청서 기준", applicationsForToday],
+            ["attendance", "출결부 기록 · 나중에 입력한 특이사항", attendance],
             ["absence_applications", "결석 신고서 · 이번 달 조회", absence],
             ["experiential_applications", "체험학습 신청서 · 조회 결과", fieldtrip],
         ];
@@ -278,11 +278,19 @@
                     const item = document.createElement("div");
                     item.className = "student-row";
                     const name = el("span", "student-name", row.student);
-                    const details = [row.class_name, row.application_type || row.kind];
-                    if (key !== "attendance") {
+                    const details = [row.class_name];
+                    if (key === "today_applications") {
+                        details.push(row.application_type, row.kind);
                         const range = row.date === row.end_date ? row.date : `${row.date} ~ ${row.end_date}`;
                         details.push(range, row.status, row.approval_status);
-                    } else if (row.count > 1) details.push(`${row.count}일`);
+                    } else if (key !== "attendance") {
+                        details.push(row.kind);
+                        const range = row.date === row.end_date ? row.date : `${row.date} ~ ${row.end_date}`;
+                        details.push(range, row.status, row.approval_status);
+                    } else {
+                        details.push(row.kind);
+                        if (row.count > 1) details.push(`${row.count}일`);
+                    }
                     item.append(name, el("span", "student-meta", details.filter(Boolean).join(" · ")));
                     section.append(item);
                 }

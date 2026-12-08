@@ -343,7 +343,12 @@ function renderStudentView(status, selected) {
             section.append(makeText("div", "student-section-warning", records.length ? "이번 조회 실패 · 아래는 이전 저장 자료입니다." : "조회 실패 · 이전 저장 자료가 없습니다."));
         }
         if (!records.length) {
-            section.append(makeText("p", "student-group-empty", failed.has(key) ? "표시할 저장 자료 없음" : "해당 조회기간 자료 없음"));
+            const emptyMessage = failed.has(key)
+                ? "표시할 저장 자료 없음"
+                : type === "attendance"
+                    ? "NEIS에 선택한 날짜의 결석·지각·조퇴·결과 입력 기록이 없습니다. 실제 부재 여부를 확인하려면 NEIS 출결 입력 상태도 확인하세요."
+                    : "해당 조회기간 자료 없음";
+            section.append(makeText("p", "student-group-empty", emptyMessage));
         } else {
             const list = document.createElement("div");
             list.className = "student-event-list";

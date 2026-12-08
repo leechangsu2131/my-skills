@@ -4,6 +4,7 @@
 > 이슈 로그(`ISSUES.md`)는 그날 무슨 일이 있었는지 적는 **일기**이고, 이 파일은 다음에 바로 쓰는 **매뉴얼**이다. 날짜 순서가 아니라 할 일 순서로 묶었다.
 > - 일을 시작할 때: **§0 을 읽는다** → 하려는 일의 절(§1~§6)과 화면 카드(§7)를 본다.
 > - 막혔을 때: 화면·터미널에 뜬 **오류 문구를 그대로 이 파일에서 검색**한다(§8 표).
+> - **새 스킬·새 기능을 만들 때**: §0 → §9 참고 구현 → 다룰 화면의 §7 카드. 코드는 스킬 안에 스스로 만들고, 참고 구현에서 필요한 만큼 가져와 고친다(공용 코드는 만들지 않음 — 교사 결정 2026-12-08).
 > - 각 줄 끝 `(출처)` 는 자세한 경위가 적힌 이슈다. `neis-bot#017` = `skills/admin-neis-bot/ISSUES.md` 의 ISSUE-017.
 >
 > 출처 약어: `neis-bot` = admin-neis-bot, `grading` = classmanage-semester-grading, `eval` = classmanage-evaluate-to-neis, `from-neis` = teacherlesson-from-neis, `진행기록` = `skills/classmanage-semester-grading/docs/2026-2_진행기록.md`
@@ -159,11 +160,33 @@
 
 ---
 
-## §9. 이 파일을 고치는 법
+## §9. 참고 구현 (실제로 돌아간 코드 — 읽고 가져와 고쳐 쓰기)
+
+공용 코드로 묶지 않는다. 한 곳을 고치면 그것을 부르는 스킬이 모두 함께 깨질 수 있기 때문이다(교사 결정 2026-12-08). 새로 만들 때 아래 파일을 **읽고**, 필요한 부분을 내 스킬로 가져와 내 화면에 맞게 고친다. 가져온 곳은 내 코드 주석에 한 줄 적어 둔다(나중에 원본이 고쳐지면 비교할 수 있게).
+
+| 하고 싶은 일 | 참고할 파일 · 함수 | 확인된 때 |
+|---|---|---|
+| 전용 탭 열기·탭 id 저장·8초 시험·focus emulation | `skills/classmanage-semester-grading/scripts/neis_grading.py` — `Tab`, `own_tab_id`, `open_own_tab` | 2026-12 실사용 |
+| 메뉴 ID 로 화면 열기·닫기 | 같은 파일 — `open_menu`, `close_menu` | 2026-12 실사용 |
+| 확인창은 글이 보인 뒤 누르기, 저장 뒤 재조회 확인 | 같은 파일 — `HELPERS` 의 `dialogs`, `save`, `apply_grid` | 2026-12-03 이후 |
+| 셀 클릭 처리기 직접 부르기(출결 연속입력), 앞 자료 비우고 읽기 | 같은 파일 — `att_month`, `att_put`, `reopen_att` | 2026-12-07·08 실사용 |
+| 팝업 가져오기 → 본 화면 저장 → 재조회(전입생 이전 학교 자료) | 같은 파일 — `cmd_prev`, `cmd_prev_report` | 2026-12-04 실사용 |
+| 결재자지정(p04)·승인요청·상신 (확장 프로그램 JS) | `skills/teacherlesson-from-neis/extension/absence-workflow.js` | v1.5.9~ 실사용 |
+| 결재자지정(p04) (파이썬) | `skills/admin-neis-bot/neis_absence_report.py` | 2026-11 |
+| 출장신청 채우기·승인요청 | `skills/admin-neis-bot/neis_business_trip.py` (§6·neis-bot#009 함정 먼저) | 2026-11 |
+| 전용 탭 id 파일 고정, 스캔 공문 수동 값 | `skills/admin-neis-bot/neis_student_athlete.py` | 2026-11-23 |
+| 가상 스크롤 그리드 전부 읽기 | `skills/admin-neis-bot/neis_collect_semester_timetable.py` (Selenium — 탭 고르기는 위 `Tab` 방식으로 바꿔 쓸 것, neis-bot#014) | 2학기 초 시간표 작업(`semester-start-timetable-exploration.md`) |
+| 개인정보 다운로드 사유 팝업 | `skills/admin-neis-bot/submit_download_reason.py`, `export_student_roster.py` | 2026-11-23 |
+| 읽기 전용 조회 두 화면 모아 보기 | `skills/admin-neis-bot/neis_afternoon_duty_dates.py` | 2026-12-04 |
+| 나이스 밖 일반 사이트의 내 탭 하나 다루기 | `skills/_shared/cdp_tab.py`(이미 있는 범용 도우미 — 나이스 전용 동작은 넣지 않는다) | — |
+
+참고 구현이 바뀌거나 더 나은 예가 생기면 이 표를 고친다.
+
+## §10. 이 파일을 고치는 법
 
 - 나이스에서 **새로 알게 된 것**(화면 동작, 함정, 메뉴 ID, 오류 문구)은 그 스킬 `ISSUES.md` 에 경위를 적고, **같은 커밋에서 이 파일의 해당 절에 한두 줄로** 옮긴다. 이슈 항목에는 `→ 노하우: docs/knowhow/neis.md §N` 을 남긴다.
 - 덧붙이기보다 **고쳐 쓰기**: 같은 내용이 이미 있으면 그 줄을 다듬는다. 틀린 것으로 밝혀지면 지운다(경위는 이슈에 남아 있음).
 - 한 줄 = **규칙 + 왜 + (출처)**. 오류 문구는 그대로 적고 §8 표에도 한 줄 넣는다.
 - 화면을 처음 다뤘으면 §7 표에 한 줄(메뉴 ID·화면 ID·핵심·자세히).
 - 학생·학부모 이름, 전화번호, 사유 내용은 쓰지 않는다(공개 저장소).
-- 같은 노하우가 코드 함수로 굳어지면(예: 나중에 `skills/_shared` 의 나이스 도우미) 이 파일에는 "그 함수를 쓴다" 한 줄만 남긴다.
+- 새 스크립트가 실제 나이스에서 잘 돌았으면 §9 참고 구현 표에 한 줄(하고 싶은 일 · 파일·함수 · 확인된 때).

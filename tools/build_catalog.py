@@ -8,6 +8,8 @@
 점검은 두 가지로 나뉜다.
   - 문제: 형식 위반. 있으면 종료값 1.
   - 경고: git 이 추적 중인 tmp*·generated_rows*·*.pdf 같은 결과물. 알려 주기만 하고 종료값은 바꾸지 않는다.
+  - 경고: 나이스처럼 여러 스킬이 함께 다루는 화면을 코드로 만지는데 SKILL.md 에 노하우 정리본
+    (docs/knowhow/<분야>.md) 안내가 없는 스킬. 새 스킬을 만들 때 지난 기록을 알고 만들게 하려는 것.
 
 SKILL.md 앞머리 형식 (docs/templates/SKILL.md 참고):
     ---
@@ -128,11 +130,53 @@ def find_artifacts(paths: list[str]) -> list[str]:
     ]
 
 
+# 분야별 노하우 정리본과, 스킬 코드가 그 분야 화면을 만진다고 볼 표시(docs/knowhow/README.md)
+KNOWHOW = {
+    "docs/knowhow/neis.md": re.compile(r"gbe\.neis\.go\.kr|doOpenMenuToMdi|openMdiMenu"),
+}
+CODE_SUFFIXES = (".py", ".js", ".mjs", ".ts")
+
+
+def untracked_paths() -> list[str]:
+    """아직 git add 안 한 새 파일(.gitignore 제외). 새 스킬을 커밋 전에 점검하려고."""
+    try:
+        result = subprocess.run(["git", "ls-files", "-z", "--others", "--exclude-standard"],
+                                cwd=ROOT, capture_output=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    return [p for p in result.stdout.decode("utf-8", "replace").split("\0") if p]
+
+
+def find_missing_knowhow(paths: list[str]) -> list[str]:
+    """그 분야 화면을 코드로 만지는데 SKILL.md 가 노하우 정리본을 가리키지 않는 스킬을 경고 글로."""
+    hits: dict[tuple[str, str], bool] = {}
+    for path in paths:
+        parts = path.split("/")
+        if len(parts) < 3 or parts[0] != "skills" or parts[1].startswith("_") or not path.endswith(CODE_SUFFIXES):
+            continue
+        try:
+            text = (ROOT / path).read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for doc, pattern in KNOWHOW.items():
+            if (parts[1], doc) not in hits and pattern.search(text):
+                hits[(parts[1], doc)] = True
+    out = []
+    for skill, doc in sorted(hits):
+        skill_md = SKILLS / skill / "SKILL.md"
+        body = skill_md.read_text(encoding="utf-8", errors="ignore") if skill_md.is_file() else ""
+        if Path(doc).name not in body:
+            out.append(f"skills/{skill} — 코드가 {Path(doc).stem} 화면을 다루는데 SKILL.md 에 `{doc}` 안내가 없음"
+                       f" → 만들기 전에 그 정리본(§0·참고 구현)을 읽고, SKILL.md 맨 위에 안내 한 줄")
+    return out
+
+
 def print_warnings(warnings: list[str]) -> None:
     if not warnings:
         return
     print("\n⚠ 경고 (점검은 통과하지만 확인이 필요해요):\n  " + "\n  ".join(warnings))
-    print("  → 필요 없는 결과물이면 교사 확인 뒤 `git rm --cached` 로 추적을 끊고 .gitignore 에 넣으세요. 학생 기록·저작물이 섞였는지도 보세요.")
+    if any("결과물·임시 파일" in w for w in warnings):
+        print("  → 필요 없는 결과물이면 교사 확인 뒤 `git rm --cached` 로 추적을 끊고 .gitignore 에 넣으세요. 학생 기록·저작물이 섞였는지도 보세요.")
 
 
 def cell(text: str) -> str:
@@ -180,7 +224,8 @@ def main() -> int:
         except (AttributeError, ValueError):
             pass
     rows, problems = collect()
-    warnings = find_artifacts(tracked_paths())
+    paths = tracked_paths()
+    warnings = find_artifacts(paths) + find_missing_knowhow(paths + untracked_paths())
     if "--check" in sys.argv:
         print("\n".join(problems) or "문제 없음")
         print_warnings(warnings)

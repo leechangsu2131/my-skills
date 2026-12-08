@@ -80,4 +80,4 @@ python tools/build_catalog.py --check
 python skills/_shared/skill_env.py admin-neis-bot
 ```
 
-**새 스킬 추가**: `docs/templates/`의 두 양식을 새 폴더에 복사 → 내용 채우기 → `python tools/build_catalog.py`
+**새 스킬 추가**: 나이스 등 공용 화면을 다루면 먼저 [docs/knowhow/](docs/knowhow/README.md) 정리본(§0·참고 구현)을 읽기 → `docs/templates/`의 두 양식을 새 폴더에 복사 → 내용 채우기 → `python tools/build_catalog.py`

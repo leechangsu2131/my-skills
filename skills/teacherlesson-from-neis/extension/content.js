@@ -64,7 +64,7 @@
             <div id="lessons" class="empty">주간학습안내작성 화면에서 조회하면 수업내용이 자동으로 동기화됩니다.</div>
           </div>
           <div id="studentsPanel" class="panel" role="tabpanel" hidden>
-            <div id="students" class="student-empty">학생 현황을 보려면 확장 팝업에서 ‘오늘 출결·결석·체험학습 현황 조회’를 실행하세요.</div>
+            <div id="students" class="student-empty">학생 현황을 보려면 확장 팝업에서 ‘오늘 학생 현황 조회’를 실행하세요.</div>
           </div>
           <div class="foot"><span id="updated">Chrome 로컬 저장</span><a href="#" id="openViewer">전체 보기 ↗</a></div>
         </div>
@@ -232,40 +232,53 @@
 
         if (!cache) {
             studentsHost.className = "student-empty";
-            studentsHost.textContent = "학생 현황을 보려면 확장 팝업에서 ‘오늘 출결·결석·체험학습 현황 조회’를 실행하세요.";
+            studentsHost.textContent = "학생 현황을 보려면 확장 팝업에서 ‘오늘 학생 현황 조회’를 실행하세요.";
             return;
         }
         studentsHost.className = "student-list";
 
         const failed = new Set(cache.failedSections || []);
+        const applicationsForToday = [
+            ...(cache?.absenceApplications || []).filter((row) => row.date <= today && today <= row.end_date)
+                .map((row) => ({ ...row, application_type: "결석 신고" })),
+            ...(cache?.experientialApplications || []).filter((row) => row.date <= today && today <= row.end_date)
+                .map((row) => ({ ...row, application_type: "체험학습" })),
+            ...(cache?.lateEarlyApplications || []).filter((row) => row.date === today)
+                .map((row) => ({ ...row, application_type: "지각·조퇴" })),
+        ];
         const groups = [
-            ["attendance", "오늘 출결 특이사항", attendance],
+            ["attendance", "출결부 기록 · 특이사항", attendance],
+            ["today_applications", "오늘 신청된 결석·지각·조퇴·체험학습", applicationsForToday],
             ["absence_applications", "결석 신고서 · 이번 달 조회", absence],
             ["experiential_applications", "체험학습 신청서 · 조회 결과", fieldtrip],
         ];
         for (const [key, title, rows] of groups) {
+            const sectionFailed = failed.has(key)
+                || (key === "today_applications" && ["absence_applications", "experiential_applications", "late_early_applications"].some((source) => failed.has(source)));
             const section = document.createElement("section");
             section.className = "student-group";
             const heading = document.createElement("div");
             heading.className = "student-heading";
-            heading.append(el("strong", "", title), el("span", "", `${rows.length}건${failed.has(key) ? " · 갱신 실패" : ""}`));
+            heading.append(el("strong", "", title), el("span", "", `${rows.length}건${sectionFailed ? " · 일부 갱신 실패" : ""}`));
             section.append(heading);
-            if (failed.has(key)) {
+            if (sectionFailed) {
                 section.append(el("div", "student-warning", rows.length ? "이번 조회에 실패해 이전 자료를 표시합니다." : "이번 조회가 실패했습니다. 조회 가능한 화면은 저장했습니다."));
             }
             if (!rows.length) {
-                const emptyMessage = failed.has(key)
+                const emptyMessage = sectionFailed
                     ? "표시할 저장 자료 없음"
                     : key === "attendance"
-                        ? "NEIS에 오늘 결석·지각·조퇴·결과로 입력된 기록이 없습니다. 실제 부재 여부를 확인하려면 NEIS 출결 입력 상태도 확인하세요."
-                        : "해당 학생 없음";
+                        ? "NEIS 출결부에 기록된 특이사항이 없습니다. 출결부는 신청 내용을 확인한 뒤 나중에 기록할 수 있습니다."
+                        : key === "today_applications"
+                            ? "오늘 날짜와 겹치는 결석·지각·조퇴·체험학습 신청이 없습니다."
+                            : "해당 학생 없음";
                 section.append(el("div", "student-empty", emptyMessage));
             } else {
                 for (const row of rows.slice(0, 80)) {
                     const item = document.createElement("div");
                     item.className = "student-row";
                     const name = el("span", "student-name", row.student);
-                    const details = [row.class_name, row.kind];
+                    const details = [row.class_name, row.application_type || row.kind];
                     if (key !== "attendance") {
                         const range = row.date === row.end_date ? row.date : `${row.date} ~ ${row.end_date}`;
                         details.push(range, row.status, row.approval_status);

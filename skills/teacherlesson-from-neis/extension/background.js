@@ -137,7 +137,7 @@ async function storeStudentStatus(payload) {
     const previousStorage = await chrome.storage.local.get(STUDENT_STATUS_KEY);
     const previous = previousStorage[STUDENT_STATUS_KEY] || {};
     const failedSections = Array.isArray(payload?.failed_sections)
-        ? [...new Set(payload.failed_sections.filter((key) => ["attendance", "absence_applications", "experiential_applications"].includes(key)))]
+        ? [...new Set(payload.failed_sections.filter((key) => ["attendance", "absence_applications", "experiential_applications", "late_early_applications"].includes(key)))]
         : [];
     const preserveOrNormalize = (key, previousKey, rows, options) => failedSections.includes(key)
         ? (Array.isArray(previous[previousKey]) ? previous[previousKey] : [])
@@ -148,6 +148,7 @@ async function storeStudentStatus(payload) {
         attendance: preserveOrNormalize("attendance", "attendance", payload.attendance, { attendance: true }),
         absenceApplications: preserveOrNormalize("absence_applications", "absenceApplications", payload.absence_applications),
         experientialApplications: preserveOrNormalize("experiential_applications", "experientialApplications", payload.experiential_applications),
+        lateEarlyApplications: preserveOrNormalize("late_early_applications", "lateEarlyApplications", payload.late_early_applications),
         failedSections,
         errors: Array.isArray(payload?.errors) ? payload.errors.map((item) => normalizeText(item, 180)).filter(Boolean) : [],
     };
@@ -158,6 +159,12 @@ async function storeStudentStatus(payload) {
         attendance: cache.attendance.length,
         absence_applications: cache.absenceApplications.length,
         experiential_applications: cache.experientialApplications.length,
+        late_early_applications: cache.lateEarlyApplications.length,
+        today_applications: [
+            ...cache.absenceApplications.filter((row) => row.date <= cache.asOf && cache.asOf <= row.end_date),
+            ...cache.experientialApplications.filter((row) => row.date <= cache.asOf && cache.asOf <= row.end_date),
+            ...cache.lateEarlyApplications.filter((row) => row.date === cache.asOf),
+        ].length,
     };
 }
 

@@ -35,7 +35,8 @@ skills/<스킬>/
 ```
 
 - **SKILL.md 앞머리**: `name`, `description`(AI가 언제 쓸지 판단) + `metadata`(`category`, `status`, `version`, `summary`)
-- **ISSUES.md**: `🔵 진행 중` / `📌 백로그` / `🟢 해결됨` 세 절. 항목은 `ISSUE-번호: 제목 (날짜)` + 증상·원인·해결·관련 파일
+- **ISSUES.md**: `🔵 진행 중` / `📌 백로그` / `🟢 해결됨` 세 절. 항목은 `ISSUE-번호: 제목 (날짜)` + 증상·원인·해결·관련 파일. 경위를 적는 **일기**다.
+- **노하우**: 다음에 바로 쓸 규칙은 따로 정리한다 — 한 스킬만 쓰면 그 `SKILL.md`, 여러 스킬이 함께 쓰는 화면·도구(나이스 등)는 [docs/knowhow/](docs/knowhow/README.md)
 - 양식: [docs/templates/SKILL.md](docs/templates/SKILL.md), [docs/templates/ISSUES.md](docs/templates/ISSUES.md)
 
 ## 비밀값과 개인정보
@@ -61,7 +62,7 @@ skills/<스킬>/
 
 | 무엇 | 어디에 |
 |---|---|
-| 어떻게 하는가 (반복 절차, 화면 조작, 함정) — 이름·번호 없이 | 이 저장소 해당 스킬의 `SKILL.md` · `references/` · `ISSUES.md` |
+| 어떻게 하는가 (반복 절차, 화면 조작, 함정) — 이름·번호 없이 | 이 저장소 해당 스킬의 `SKILL.md` · `references/` · `ISSUES.md`, 여러 스킬 공용은 `docs/knowhow/` |
 | 우리 학교에서 무엇을 했는가 (공문번호, 학생·교사, 결재 상태, 남은 일) | 업무 폴더(OneDrive) `_업무기록\<연도> <업무> 처리기록.md` |
 
 자세한 절차와 기록 양식: [skills/admin-edufine/references/gongmun-handling-workflow.md](skills/admin-edufine/references/gongmun-handling-workflow.md)

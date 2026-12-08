@@ -23,6 +23,8 @@ metadata:
                                        나이스 ┘ (neis_grading: 읽기·백업 → 미리보기 → 교사 확인 → 저장 → 다시 읽어 확인)
 ```
 
+> **나이스를 만지기 전에** [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §0 을 읽는다(여러 나이스 스킬 공용 노하우). 막히면 오류 문구로 그 파일을 검색한다. 아래 '나이스 화면 정보'는 이 스킬이 쓰는 화면의 칸 이름이다.
+
 ## 언제 쓰나 / 다른 스킬과 나눔
 - 학기말(7월·12월) 성적처리 전체, 또는 그 일부(성취수준만, 평어만, 나이스 입력만).
 - 다른 스킬과의 관계
@@ -187,7 +189,7 @@ python neis_grading.py comments --in … --apply --confirm APPLY_NEIS
 ## 기록 남기기 — 내년의 재산 (교사 요청 2026-12-02)
 작업한 날마다 Claude 가 남긴다. 학생 이름·평어 내용은 빼고, 선생님 코멘트·결정과 시행착오는 자세히.
 - `docs/<학기>_진행기록.md` — 그날의 선생님 요청·코멘트(가능하면 말 그대로), 한 일, 시행착오(무엇이·왜·어떻게), 남은 일. 맨 위 '한눈에' 교훈은 계속 다듬는다. 다음 학기를 시작할 때 **지난 학기 진행기록부터 읽는다**.
-- 관련 기능의 `ISSUES.md` 에도 그 기능에 해당하는 노하우를 옮겨 적는다: 나이스 화면·메뉴·탭 다루기 → `admin-neis-bot`, 성적 화면 입력 → `classmanage-evaluate-to-neis`(예전 평가 입력 시도), 문장 기준 → `classmanage-student-eval-generator`, 단원평가 자료 → HomePage `unit-test-html-builder-light`, 진도·평가 차시 → `teacherlesson-assistant`(코드는 고치지 않음).
+- 나이스 화면 동작·함정·오류 문구는 **같은 커밋에서 [docs/knowhow/neis.md](../../docs/knowhow/neis.md) 해당 절**에 한두 줄로 적는다(경위는 관련 스킬 `ISSUES.md` 에). 그 밖의 노하우도 관련 기능에 옮겨 적는다: 나이스 화면·메뉴·탭 다루기의 경위 → `admin-neis-bot` ISSUES, 성적 화면 입력 → `classmanage-evaluate-to-neis`(예전 평가 입력 시도), 문장 기준 → `classmanage-student-eval-generator`, 단원평가 자료 → HomePage `unit-test-html-builder-light`, 진도·평가 차시 → `teacherlesson-assistant`(코드는 고치지 않음).
 - 학생별 세부 메모·교사 판단은 작업 폴더(OneDrive `95. 개인\my-skills-data\classmanage-semester-grading\<학기>\`)에만.
 
 ## Claude 행동 규칙
@@ -210,7 +212,7 @@ python neis_grading.py comments --in … --apply --confirm APPLY_NEIS
 | 결석신고서관리 / 교외체험학습신청서관리 / 지각·조퇴·결과신고서관리 | `edu/sa/eds/eaa/ae/eds_eaaae03_m01` / `…01_m01` / `…06_m01` | `dsStdntListForAbe`(`abeDclrScNm`, `abeBgngDt`, `atrzStsNm`) / `dsStdntListForAply`(`experLrnScNm`, `experLrnBgngDt`) | 읽기만. **이 화면들을 연 뒤에는 이미 열린 출결관리 [조회]가 '자료권한이 존재하지 않습니다'** → 출결관리 탭을 닫고 다시 연다(`mdiCn.removeTabItem`) |
 
 - 콤보는 `selectItemByValue(값, true)` — 두 번째 인자 `true` 가 있어야 아래 콤보가 갱신된다. 콤보 값 확인은 `getSelectionFirst().label`.
-- 데이터셋에 `setValue` → `grdMain.redraw()` → `btnSave.click()` → 공통 확인창(`app/cmn/confirm`·`app/cmn/alert`, 숨은 옛 인스턴스가 쌓일 수 있어 모두 훑음) '확인' → `ds.isModified() === false` 면 저장 끝. 저장 직후 재조회하지 않는다(1학기에 재조회+revert 로 값이 날아간 적 있음).
+- 데이터셋에 `setValue` → `grdMain.redraw()` → `btnSave.click()` → 공통 확인창(`app/cmn/confirm`·`app/cmn/alert`, 숨은 옛 인스턴스가 쌓일 수 있어 모두 훑음)에 **글('저장하시겠습니까?')이 보인 뒤** '확인' → 완료 알림 뒤 몇 초 기다렸다가 **다시 [조회]한 서버 값으로** 저장을 확인한다. `ds.isModified() === false` 는 저장의 증거가 아니다(ISSUE-006 — 예전 이 줄의 규칙이 틀렸었음). 1학기에는 저장 처리 중 재조회+revert 로 값이 날아간 적이 있다.
 - 이름 칸은 `홍길동(전입학)` 처럼 붙어 나오므로 괄호를 떼고 맞춘다. 특수학급 학생은 화면에서 한 번 눌러야 상세가 뜨는 경우가 있다.
 - 미응시는 나이스에 따로 코드가 없어 빈칸으로 둔다.
 - 가정에서 EVPN 으로 접속하면 바깥 인터넷이 끊긴다 — `pip install` 은 EVPN 전에. 이 스크립트는 Selenium 드라이버를 받지 않으므로 1학기의 드라이버 미리 받기는 필요 없다.

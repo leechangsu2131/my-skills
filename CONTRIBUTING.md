@@ -11,7 +11,7 @@
 skills/_shared/      → 공통 로더 (skill_env.py / skill_env.js) — 비밀값·데이터 경로
 skills/[name]/       → 스킬 하나 = 독립 폴더 (SKILL.md + ISSUES.md + 코드)
 tools/               → build_catalog.py (CATALOG.md 생성·점검)
-docs/                → 기획 문서, 플랜, 회고, templates/
+docs/                → 기획 문서, 플랜, 회고, templates/, knowhow/(여러 스킬 공용 노하우)
 CATALOG.md           → 자동 생성 목록 (직접 수정 금지)
 ```
 
@@ -21,7 +21,24 @@ CATALOG.md           → 자동 생성 목록 (직접 수정 금지)
 - 새 스킬 추가 시 `skills/[name]/SKILL.md`와 `ISSUES.md` 필수 (양식: `docs/templates/`)
 - 스킬 정보를 바꾸면 해당 `SKILL.md`의 `metadata`를 고치고 `python tools/build_catalog.py` 실행
 - 문제를 해결하거나 막히면 그 스킬의 `ISSUES.md`에 기록 (증상·원인·해결·관련 파일)
+- **이슈는 일기, 노하우는 매뉴얼로 나눠 쓴다** (아래 "기록: 이슈 로그와 노하우")
 - `.env`, 시크릿, API 키 커밋 절대 금지
+
+## 기록: 이슈 로그와 노하우
+
+이슈 로그만 쌓으면 정작 필요할 때 찾지 못한다(같은 노하우가 여러 이슈·여러 스킬에 흩어지고, 해결된 항목은 아래로 가라앉는다). 그래서 두 가지로 나눈다(교사 결정 2026-12-08).
+
+| | 이슈 로그 `skills/<스킬>/ISSUES.md` | 노하우 |
+|---|---|---|
+| 무엇 | 그날 무엇이 왜 안 됐고 어떻게 했나(경위) | 다음에 무엇을 어떻게 하나(규칙) |
+| 어디 | 그 스킬 | 한 스킬만 쓰면 그 스킬 `SKILL.md`·`references/`, **여러 스킬이 같이 쓰는 화면·도구**(나이스 등)는 `docs/knowhow/<분야>.md` |
+| 쓰는 법 | 덧붙인다 | 고쳐 쓴다 — 할 일 순서로 묶고, 같은 내용은 한 줄로 합치고, 틀린 것은 지운다 |
+
+- **배운 것이 생기면 같은 커밋에서 노하우로 옮긴다.** 이슈 항목에는 `→ 노하우: <파일> §N` 한 줄을 남긴다.
+- 노하우 한 줄 = **규칙 + 왜 + (출처 이슈)**. 화면·터미널의 **오류 문구는 그대로** 적는다 — 막혔을 때 그 문구로 검색해 찾는다.
+- **일을 시작할 때 읽는 순서**: 그 스킬 `SKILL.md` → 해당 분야 노하우(`docs/knowhow/`, SKILL.md 맨 위에 적혀 있음) → 필요한 이슈 항목만.
+- 노하우가 코드 함수로 굳어지면 노하우에는 "그 함수를 쓴다" 한 줄만 남긴다 — 가장 확실한 노하우는 실수할 수 없게 만든 코드다.
+- 목록과 모양: [docs/knowhow/README.md](docs/knowhow/README.md)
 
 ## 비밀값·개인정보 규칙 (코드 작성 시 반드시)
 
@@ -86,7 +103,7 @@ skills/[skill-name]/
 └── scripts/          ← 실제 코드
 ```
 
-문제 기록 파일은 `ISSUES.md` 하나로 통일한다 (`troubleshooting.md`, `ing.md`, `NEXT_STEPS.md` 등 새로 만들지 않음).
+문제 기록 파일은 `ISSUES.md` 하나로 통일한다 (`troubleshooting.md`, `ing.md`, `NEXT_STEPS.md` 등 새로 만들지 않음). 여러 스킬이 함께 쓰는 노하우 정리본만 `docs/knowhow/<분야>.md` 에 둔다(위 "기록: 이슈 로그와 노하우").
 
 ## 도구별 역할 분담
 

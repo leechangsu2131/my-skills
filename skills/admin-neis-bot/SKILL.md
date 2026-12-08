@@ -16,12 +16,11 @@ metadata:
 또한 **출장신청**, **교원연수 이수실적 등록**, **자율·동아리·스포츠클럽 누가기록**, **41조 연수 상신**, **학급시간표 시수 최적화(편차 0 달성 및 DB 저장)** 등 반복 행정 업무를 완벽하게 자동화합니다.
 
 > [!IMPORTANT]
-> ### 🚨 작업 착수 전 필수 지침: `ing.md` 필독 및 오류수정 이력 확인
-> 나이스(NEIS) 관련 모든 작업(출장, 근태, 결석, 연수, 시간표, 누가기록 등)을 시작하기 전, **반드시 [ing.md](file:///C:/Users/user/.gemini/antigravity/scratch/repos/my-skills/skills/admin-neis-bot/ing.md)를 먼저 읽고 과거에 겪었던 실패와 오류 수정 과정(트러블슈팅 이력)을 완벽히 숙지한 후 진행**해야 합니다.
-> - **주요 실패/극복 사례**: 데이터셋 직접 수정 시 `ErrorCode: -1` 발생 원인과 해결책(하이브리드 UI 이벤트 주입), 그리드 체크박스 버퍼 미반영, 세션 격리(Session 0/1), 다중 출장자 동기화(`btnDdHr.click()`), 동명이인 검증 기준 등 실전 노하우가 집대성되어 있습니다.
-> - **새로운 작업 완료 후**: 새로 발견한 예외 상황이나 실패를 극복한 해법이 있다면 즉시 `ing.md`에 새로운 날짜의 일지로 기록하여 지식을 누적 보존해야 합니다.
-> - **[ISSUES.md](ISSUES.md)도 반드시 확인**: CDP 직접 연결, 탭 고정(`NEIS_TAB`), 메뉴 선택창 누적, 늦게 뜨는 확인창, **결재자지정(p04) 검증 순서** 등 2026-11-19 이후 문제·해결이 ISSUE-00N 형식으로 정리되어 있습니다. (`ing.md`가 없으면 ISSUES.md가 기준)
-
+> ### 🚨 작업 착수 전: 나이스 노하우 정리본부터
+> 나이스 관련 모든 작업(출장, 근태, 결석, 연수, 시간표, 누가기록, PAPS 등)을 시작하기 전에 **[docs/knowhow/neis.md](../../docs/knowhow/neis.md) §0(시작 전 체크)** 을 읽고, 하려는 일의 절과 §7 화면 카드를 본다. 막히면 화면·터미널의 **오류 문구를 그대로 그 파일에서 검색**한다(§8 증상→처방 표).
+> - 노하우 정리본은 이 스킬과 성적처리·평가 입력·from-neis 확장이 함께 쓴다. 전용 탭, 가려진 창(focus emulation), 메뉴 ID 로 열기, 늦게 뜨는 확인창, 저장 확인, 결재자지정(p04) 순서가 모두 거기 있다.
+> - [ISSUES.md](ISSUES.md)는 경위(일기)다. 자세한 사정이 필요할 때 노하우 줄 끝의 `(neis-bot#번호)` 로 찾아 읽는다.
+> - **새로 알게 된 것**은 ISSUES.md 에 경위를, 같은 커밋에서 노하우 정리본 해당 절에 한두 줄 규칙을 적는다(CONTRIBUTING "기록: 이슈 로그와 노하우").
 ---
 
 ## 🧭 사용자 요청별 자동화 라우팅 및 표준 워크플로우 (Intent Dispatching Guide)
@@ -155,8 +154,8 @@ metadata:
 이 스킬을 구성하고 있는 주요 소스코드, 데이터 초안 및 트러블슈팅 문서의 전체적인 맵입니다. 향후 유지보수 시 이 맵을 기준으로 탐색하십시오.
 
 ### 1. 트러블슈팅 및 작업 추적 문서 (필독 📝)
-- **[ing.md](file:///C:/Users/user/.gemini/antigravity/scratch/repos/my-skills/skills/admin-neis-bot/ing.md)**: **[문제 저장 및 장애 대응 로그]** 크롬 디버깅 포트 충돌, 세션 격리(Session 0 to Session 1), 보안 프로그램 프로필(User Data) 락 및 EVPN 단절 등의 원인 분석과 우회 성공 프로세스를 기술한 상세 디버깅 기록지. 자율활동·스포츠클럽·학급시간표 편차 0 최적화 등 후속 작업의 이슈 & 해결도 이 파일에 추가 기록됨.
-- **[task-jayul.md](file:///C:/Users/user/.gemini/antigravity/scratch/repos/my-skills/skills/admin-neis-bot/task-jayul.md)**: **[자율활동 누가기록 작업 체크리스트]** 데이터셋 구조, 컨트롤 ID, 전입생 정보, 작업 순서, 발견된 문제 & 해결 현황을 기록한 작업 추적 문서.
+- **[docs/knowhow/neis.md](../../docs/knowhow/neis.md)**: **[나이스 노하우 정리본]** 접속·전용 탭·화면 열기·읽기·저장·확인창·결재선·화면 카드·오류 문구별 처방. 여러 나이스 스킬 공용.
+- **[ISSUES.md](ISSUES.md)**: **[이슈 로그]** 문제와 해결 경위. (예전 `ing.md`·`task-jayul.md` 는 저장소에 없다 — 남은 내용은 ISSUES.md 와 노하우 정리본으로 옮겨졌다.)
 - **[semester-start-timetable-exploration.md](file:///C:/Users/user/.gemini/antigravity/scratch/repos/my-skills/skills/admin-neis-bot/semester-start-timetable-exploration.md)**: **[학기초 시간표 업무 탐색 및 최적화 기록]** `학급시간표관리` 앱 ID(`edu/sw/els/edc/tm/els_edctm00_m00`), 주요 컨트롤, 데이터셋 구조, 2학기 27개 전 주차 시수 편차 0 최적화 해법 및 저장 검증 문서.
 - **[walkthrough.md](file:///C:/Users/user/.gemini/antigravity/brain/7f7c27a6-86a3-4c4d-9a53-93acfde9b71c/walkthrough.md)**: **[최종 수행 결과 리포트]** 누가기록 및 2학기 시간표 12개 전 과목 편차 0 실전 서버 저장 완료 내역 및 검증 증명서.
 
@@ -332,6 +331,7 @@ pause
 ### 2. EVPN 인터넷 차단망 내 접속 설계 (Playwright + no_proxy)
 - 가상사설망(EVPN) 연결 상태에서는 외부 통신망이 제한되므로 Selenium의 드라이버 업데이트 아웃바운드 핀이 락에 걸립니다.
 - 따라서 원격 연결 시 **Playwright**의 다이렉트 소켓 접속(`connect_over_cdp`)을 기본으로 채택합니다.
+- **(2026-11-19 이후) 사용자 Chrome 에는 `connect_over_cdp` 대신 웹소켓 직접 연결을 쓴다** — 확장 대상이 많은 프로필에서 120초 넘게 멈춤(ISSUE-001). [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §1, `skills/_shared/cdp_tab.py`.
 - 에이전트 터미널(`Session 0`)과 사용자 화면 크롬(`Session 1`) 간의 세션 격리 오류(`ECONNREFUSED`) 및 IPv6 루프백 해석 오류(`::1`)를 피하기 위해, 코드 최상단에 **no_proxy 지정** 및 **IPv4 명시 고정**을 구현해야 합니다.
 
 **[표준 파이썬 연결 스니펫]**:
@@ -360,35 +360,5 @@ browser = await p.chromium.connect_over_cdp("http://127.0.0.1:9222")
 - 이 저장소에는 학급시간표관리 화면의 탐색·주차별 수집·최적화 코드가 이미 있습니다. 이는 시간표 조정 기능의 기반이며, 교사가 오늘 수업할 내용을 읽어 표시하는 기능과는 별개입니다. 오늘의 수업 화면을 만들려면 시간표와 주간학습내용의 조회 구조 및 날짜·교시 매핑을 각 화면에서 확인해야 합니다.
 - 주간학습의 실제 읽기 요청·응답과 요일별 데이터셋 계약은 [references/weekly-learning-live-analysis.md](references/weekly-learning-live-analysis.md)를 참조합니다. m00의 `/002`·`/003` 읽기는 실제 응답까지 확인했고, m02의 눈에 보이는 조회 버튼은 Crownix 보고서 흐름을 열었습니다. 월 단위 조회는 `dsWeekList`에서 대상 월과 겹치는 평일 주차를 조회한 뒤 `<day>AllTiYmd`로 날짜를 필터링합니다. 작성 화면의 `isModified()`가 true인 데이터셋이 있으면 조회·화면이동을 중단하고 원본 상태를 보존한 채 별도 탭에서 조사합니다.
 
-### 1. 그리드 가상화 스크롤 한계 극복 (시간표 주차 선택 등)
-- 화면에 보이지 않는 스크롤 하단 행(예: 19~27주차)은 DOM 요소가 생성되지 않아 일반 클릭이 불가합니다.
-- **해결**: 그리드 컴포넌트의 내부 이벤트 핸들러(`grid._eventListenerList['cell-click'][0]`)를 대상 행 인덱스로 직접 `.call()` 하여 스크롤 가상화에 구애받지 않고 100% 데이터를 로드합니다:
-  ```javascript
-  const listeners = grid._eventListenerList && grid._eventListenerList["cell-click"];
-  const handler = listeners && (listeners[0].func || listeners[0].handler || listeners[0]);
-  handler.call(grid, {control: grid, rowIndex: targetRow, cellIndex: 0, target: grid}, targetRow);
-  ```
-
-### 2. 화면 클로저 `mbIsModified` 락 해제 및 실제 DB 저장
-- 단순 데이터셋 `setValue()`만으로는 클로저 변수 `mbIsModified`가 `false`로 남아 `btnSave` 실행 시 "저장할 내역이 없습니다" 경고가 발생합니다.
-- **해결**: 우클릭 핸들러(`onGrdWeekByClsByTiMousedown`)로 생성되는 플로팅 메뉴의 버튼 핸들러를 임시 실행하여 `mbIsModified = true`를 활성화한 뒤, 데이터셋 변경 및 `commit()`, `btnSave.click()`을 순차 실행합니다.
-
-### 3. 컨펌/알림 모달 닫기
-- 컨펌창/알림창은 Selenium Alert가 아닌 eXBuilder6 앱 인스턴스로 뜹니다.
-- **해결**: 플랫폼 인스턴스를 순회하여 모달 앱(`app/cmn/confirm`, `app/cmn/alert`)의 확인/예 버튼(`btnConfirm`, `btnOk`)을 찾아 `.click()` 합니다:
-  ```javascript
-  var apps = cpr.core.Platform.INSTANCE.getAllRunningAppInstances();
-  apps.forEach(function(ai) {
-      if (ai && ai.app && /alert|confirm|cmn/i.test(ai.app.id)) {
-          var btn = ai.lookup && (ai.lookup("btnConfirm") || ai.lookup("btnOk"));
-          if (btn) btn.click();
-      }
-  });
-  ```
-
-### 4. 그리드 체크박스 제어
-- 단순히 데이터셋의 `chk` 값을 `"1"` 로 변경하는 것만으로는 결재 버퍼에 등록되지 않습니다.
-- **해결**: 그리드 DOM 요소 ID(`uuid-` 접두사 + `grid.uuid`)를 구하고, 각 행의 체크박스 요소를 직접 찾아 `.click()`을 전송하거나 `grdMain.setCheckRowIndex(rowIndex, true)` API를 사용합니다.
-
-### 5. 봉사활동 실적 자동 연동 트리거
-- 봉사활동실적입력 체크박스의 HTML DOM 요소를 구한 뒤 브라우저 고유의 `.click()` 이벤트를 쏘아주면 나이스 내부 이벤트 핸들러가 돌아가면서 장소(예: `(학교)화천초등학교`) 및 시간(`1시간`) 정보가 내부 규칙에 따라 자동으로 정확히 채워집니다.
+### 1~5. 그리드 처리기 직접 호출, `mbIsModified` 저장, 확인·알림창 닫기, 체크박스, 봉사활동 자동 채움
+→ [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §3(가상 스크롤 그리드), §4(`mbIsModified`·체크박스·봉사활동), §5(확인·알림창)로 옮겼다(2026-12-08). 고칠 때도 그 파일을 고친다.

@@ -1,0 +1,169 @@
+# 나이스(NEIS) 자동화 노하우
+
+> **나이스 화면을 만지는 모든 스킬이 함께 쓰는 정리본**이다(admin-neis-bot, classmanage-semester-grading, classmanage-evaluate-to-neis, teacherlesson-from-neis …).
+> 이슈 로그(`ISSUES.md`)는 그날 무슨 일이 있었는지 적는 **일기**이고, 이 파일은 다음에 바로 쓰는 **매뉴얼**이다. 날짜 순서가 아니라 할 일 순서로 묶었다.
+> - 일을 시작할 때: **§0 을 읽는다** → 하려는 일의 절(§1~§6)과 화면 카드(§7)를 본다.
+> - 막혔을 때: 화면·터미널에 뜬 **오류 문구를 그대로 이 파일에서 검색**한다(§8 표).
+> - 각 줄 끝 `(출처)` 는 자세한 경위가 적힌 이슈다. `neis-bot#017` = `skills/admin-neis-bot/ISSUES.md` 의 ISSUE-017.
+>
+> 출처 약어: `neis-bot` = admin-neis-bot, `grading` = classmanage-semester-grading, `eval` = classmanage-evaluate-to-neis, `from-neis` = teacherlesson-from-neis, `진행기록` = `skills/classmanage-semester-grading/docs/2026-2_진행기록.md`
+
+---
+
+## §0. 시작 전 체크 (매번)
+
+1. **같은 9222 Chrome 을 여러 세션이 함께 쓴다.** 내 전용 탭만 만지고, 남의 탭·팝업·알림은 누르거나 닫거나 새로고침하지 않는다. → §1
+2. **연결마다 `Emulation.setFocusEmulationEnabled({enabled:true})`.** Chrome 이 다른 창에 가려지면 나이스가 화면을 안 그린다. → §1
+3. **화면은 메뉴 ID 로 연다**(`doOpenMenuToMdi`). 좌표 클릭·메뉴 트리 클릭은 마지막 수단. → §2
+4. **확인창은 글이 보인 뒤에 한 번만 누른다.** 연타 금지. → §5
+5. **"저장됨"은 다시 [조회]해서 본 서버 값으로만 말한다.** → §4
+6. 저장·접수·승인요청·상신은 **그 실행마다** 교사에게 먼저 묻는다(CLAUDE.md). 학생 정보는 필요한 열만 읽고, 이름은 출력하지 않는다.
+
+---
+
+## §1. 접속과 전용 탭
+
+- **전용 탭을 만들고 그 탭만 쓴다.** 업무포털 탭의 `a.menuBtn[id*="gbe.neis.go.kr/cmc_fcm"]` 의 `id` 가 나이스 SSO 주소다 → 브라우저 CDP `Target.createTarget({url, background: true})` 로 **뒤에서** 새 탭을 연다(창을 가리지 않음). 탭 id 는 스킬 `data_dir()` 파일에 저장해 다음에도 그 탭만 쓴다. 다시 로그인하면 같은 계정이 두 번 접속돼 한쪽이 끊기니, 이미 로그인된 세션을 쓴다. (neis-bot#004·#013, neis-bot#011-5)
+  - 업무포털 탭이 막혔거나 첫 화면이 아니면 **로그인된 나이스 탭의 주소만 빌려** 새 전용 탭을 연다(그 탭 자체는 건드리지 않음). (neis-bot#016, 진행기록 12-03)
+  - 구현 예: `skills/classmanage-semester-grading/scripts/neis_grading.py` 의 `open_own_tab`·`own_tab_id`, `skills/admin-neis-bot/neis_student_athlete.py`(`data_dir/student_athlete/tab.txt`).
+- **붙을 때 8초 안에 답하는지 시험하고, 답이 없으면 건너뛴다.** 다른 세션 탭이 알림창(alert)에 막혀 있으면 CDP 가 아예 답하지 않아(120초 타임아웃) 탭 목록을 도는 스크립트가 통째로 멈춘다. 남의 탭이므로 알림창도 닫지 않는다. → `neis_grading.py` 의 `Tab(target, probe=8)`. (neis-bot#016)
+- **가려진 창**: Chrome 이 VS Code 등에 가려지면 모든 탭이 `document.visibilityState === "hidden"` → 나이스가 새 MDI 화면·그리드·상세창을 그리지 않고, 5분이 지나면 타이머가 1분 단위로 느려진다. NEIS 탭 연결마다 `Emulation.setFocusEmulationEnabled({enabled:true})` 를 켜고 끝날 때까지 연결을 유지한다. (from-neis#005, 기억 neis-cdp-hidden-window)
+  - **하지 말 것**: 새 창을 따로 띄우기(`newWindow`), `Page.bringToFront`. 가려진 채 만든 창은 나이스 초기화가 실패하고(`isOpenMenuId` TypeError), Windows 는 창을 앞으로 가져오는 것을 막는다. 교사 요구: "9222 열린 세션에서 바로 되어야 한다."
+- **연결 방식**: Playwright `connect_over_cdp` 는 확장 대상이 많은 프로필에서 120초 넘게 멈춘다 → `/json` 의 페이지 `webSocketDebuggerUrl` 에 웹소켓으로 직접 붙는다(`skills/_shared/cdp_tab.py` 또는 `neis_grading.py` 의 `Tab`). 60초 넘는 작업은 페이지 안에서 비동기로 돌리고 `window.__변수` 에 결과를 남겨 폴링한다. (neis-bot#001)
+- **확장 프로그램 재로드**는 다른 탭의 콘텐츠 스크립트까지 끊는다(`Extension context invalidated`). 꼭 필요할 때만 하고, 한 뒤에는 NEIS 탭을 새로고침하라고 안내한다. (from-neis#004)
+- **세션은 1시간.** 읽고 한참 뒤 저장하려 하면 로그아웃돼 `Inspected target navigated or closed` 로 멈춘다 → 교사에게 재로그인 부탁. (grading#007)
+- **실행할 파이썬**: PATH 의 첫 `python` 이 다른 저장소 venv 일 수 있다('websocket-client 설치' 로 멈춤) → 시스템 Python(`%LOCALAPPDATA%\Programs\Python\Python311\python.exe`). (진행기록 12-03)
+
+## §2. 화면 열기
+
+- **메뉴 ID 로 연다**: Index 앱의 `callAppMethod("doOpenMenuToMdi", [메뉴ID])`. 메뉴 ID 는 §7 표, 없으면 `skills/admin-neis-bot/all_neis_menus.json`(id·name·page 322개)에서 찾는다. (neis-bot#013)
+- **한 번 부르고 열릴 때까지 기다린다.** 같은 메뉴가 여러 권한 트리에 있으면 "2개 이상의 메뉴가 선택 되었습니다" 선택창이 뜨고, 다시 부르면 쌓인다. 쌓였으면 X 를 연타하지 말고 각 창의 항목('체육 > …')을 하나씩 골라 없앤다. (neis-bot#003)
+- `openMdiMenu(id)` 는 내부에서 `voMainApp` 미정의 오류를 내도 메뉴는 열린다 → 잠시 뒤 화면이 떴는지 다시 확인. 팝업은 10~20초 늦게 뜰 수 있으니 중복 클릭 주의. (neis-bot#009-1)
+- **숨은 MDI 탭 뒤의 화면**은 그리드 DOM 크기가 0이라 셀을 못 찾는다 → 앱 인스턴스가 있어도 먼저 그 MDI 를 활성화한다. (from-neis#002)
+- **한 화면을 열면 같은 탭의 다른 화면이 닫힐 수 있다**(교과학습발달상황을 열자 학기말종합의견이 닫힘) → 명령마다 필요한 화면을 먼저 연다. (진행기록 12-04)
+- **화면 닫기**: `Index.lookup('mdiCn').removeTabItem(item)`. (neis-bot#017)
+- 메뉴 글자에는 숨은 접근성 문구(`체육 0단계 메뉴항목`)가 붙어 있다 → 첫 줄에서 `\s*\d단계.*$` 를 지우고 비교. fixed 요소는 `offsetParent` 가 null 이니 보이는지는 `getClientRects()` 로. (neis-bot#011-1)
+
+## §3. 화면 읽기
+
+- **조회 조건은 화면의 `dmSearch` 데이터맵**에 있다(`ayr` 학년도·`sem` 학기·`grd`·`clsCd`·`osuCd` 과목 등). 입력 전에 학년도·학기·반이 맞는지 여기서 확인한다. (neis-bot#013, grading#001)
+- **메뉴만 연 화면은 [조회] 전이라 0행**이다(창체처럼 열자마자 조회되는 화면도 있음) → 비어 있으면 `btnSearch` 를 누르고 다시 읽는다. 결재자지정 창(`p04`)의 `dsMain` 도 조회 전에는 0행. (진행기록 12-03, from-neis#003)
+- **앞 자료가 남아 있다.** [조회] 뒤 '행이 있다'만 보고 읽으면 앞 달·앞 조건의 값을 읽는다 → 조회 전에 데이터셋 `clear()`(필요하면 마감 여부 같은 데이터맵 값도) 비우고, 다시 채워질 때까지 기다린다. **화면 출력 칸의 값을 직접 바꾸면 바인딩이 끊겨** 다시 안 채워진다 — 데이터맵 값만 비운다. (neis-bot#017)
+- **누르지 않고 화면 동작 알아내기**: eXBuilder 컨트롤의 `_eventListenerList.click`(그리드는 `['cell-click']`)에 처리기 함수가 있다. `String(fn)` 으로 소스를 읽으면 어떤 팝업(`…_p03` 등)을 여는지, 서버에 저장하는지 화면 데이터셋에만 붙이는지 알 수 있다. 새 화면을 조사할 때 가장 먼저 쓸 방법. (neis-bot#016)
+- **스크롤 아래 행(가상 스크롤)**은 DOM 이 없어 클릭할 수 없다 → 그리드 처리기를 직접 부른다:
+  ```javascript
+  const listeners = grid._eventListenerList && grid._eventListenerList["cell-click"];
+  const handler = listeners && (listeners[0].func || listeners[0].handler || listeners[0]);
+  handler.call(grid, {control: grid, rowIndex: targetRow, cellIndex: 0, target: grid}, targetRow);
+  ```
+  팝업의 opener 데이터셋도 클릭했을 때와 똑같이 바뀐다. (admin-neis-bot SKILL.md 옛 노하우 1, neis-bot#016)
+- **요청·응답을 관찰해 데이터로 쓰는 방법**(복무 달력 확장 분석, 주간학습 읽기): `skills/admin-neis-bot/references/duty-calendar-extension-analysis.md`, `…/weekly-learning-live-analysis.md`. 읽기 요청을 고쳐서 쓰기 요청을 추정하지 않는다.
+- **개인정보**: 필요한 열만 **이름으로 골라** 읽는다. 열 이름 끝(`Nm`)으로 고르면 보호자 이름(`tgidNm`)·체험 장소(`experLrnPlaceNm`)가 섞여 터미널에 나온다. (진행기록 12-07)
+- 나이스를 오래 켜 두면 `performance` 리소스 기록(기본 250개)이 가득 차 새 조회 응답이 안 잡힌다("조회 응답을 확인하지 못했습니다") → 조회 전에 `performance.setResourceTimingBufferSize(5000)`·`clearResourceTimings()`. (from-neis#005)
+- JS 가 `undefined` 를 돌려주면 JSON 에서 키가 빠진다 → 파이썬은 `dict.get`. (neis-bot#011-8)
+
+## §4. 입력과 저장
+
+- **저장 확인은 다시 [조회]한 서버 값으로만.** 화면 데이터셋이 '고침 없음'(`isModified() === false`)이 된 것은 저장의 증거가 아니다(2026-12-03 '저장 ✅' 이라 보고했는데 서버엔 빈칸이었음). 완료 알림이 뜬 뒤 몇 초 기다렸다가 재조회한다 — 1학기에는 저장 처리 중에 재조회·되돌리기를 해서 값이 날아간 적이 있다. (grading#006, eval#002)
+- **저장 전 원래 값 백업, 미리보기는 데이터셋을 바꾸지 않게**(1학기 dry-run 이 데이터셋을 바꿔 apply 때 '변경 0건'이 됐음), 화면에 **남이 저장 안 한 고침**이 있으면 멈춘다. (eval#002)
+- **데이터셋 `setValue()` 만으로는 저장되지 않는 화면**이 있다: 화면 안쪽 변수 `mbIsModified` 가 false 로 남아 [저장] 때 "저장할 내역이 없습니다" → 사용자가 고칠 때 타는 처리기(예: 시간표의 우클릭 플로팅 메뉴 버튼)를 한 번 실행해 고침 표시를 켠 뒤 데이터셋 변경 → `commit()` → `btnSave.click()`. (admin-neis-bot SKILL.md 옛 노하우 2)
+- **셀 클릭으로 저장되는 화면**(출결 연속입력 등)은 그 처리기를 `{control, rowIndex: 데이터셋 행, cellIndex}` 로 부르면 실제 클릭과 같다. 화면이 스스로 재조회하니 칸 기호로 확인한다. (neis-bot#017)
+- **체크박스**: 데이터셋 `chk` 를 `"1"` 로 바꾸기만 하면 결재 대상에 안 잡힌다 → `grdMain.setCheckRowIndex(row, true)` 를 쓰거나 체크박스 DOM 을 클릭한다(그리드 DOM id = `uuid-` + `grid.uuid`). 봉사활동 체크박스처럼 DOM `.click()` 이어야 장소·시간이 자동으로 채워지는 경우도 있다. (admin-neis-bot SKILL.md 옛 노하우 4·5)
+- **`dispatchEvent` 로 이벤트를 억지로 만들지 않는다**: 콤보 항목이 중복 추가돼 "The value of the item is duplicated" → 체크박스는 CDP 마우스 클릭, 콤보는 `selectItemByValue(값, true)`. 값이 바뀔 때까지 다시 클릭. (neis-bot#011-2·6, eval#002)
+- **[저장] 먼저, [접수]는 그다음**(체험학습 신청서). 저장 없이 접수하면 "저장 후 접수 하시기 바랍니다." 알림만 뜬다. (from-neis#005)
+- **입력값이 길면 서버가 거부**한다: 출장목적 115자 → "[안내] : 해당 업무 프로그램의 로그를 확인해주세요." → 짧게(공문번호·제목은 빼고). (neis-bot#009-3)
+- 개인정보 다운로드(엑셀)에는 사유 팝업 `app/cmn/privateCmtPop` 이 뜬다(분류 '업무수행' + 상세 사유). (neis-bot#010)
+
+## §5. 확인창·알림창
+
+- 확인·알림은 브라우저 alert 가 아니라 eXBuilder 앱이다: `app/cmn/confirm`(`optMsg`, `btnConfirm`/`btnCancel`), `app/cmn/alert`(`btnOk`/`btnConfirm`). 찾을 때는 `cpr.core.Platform.INSTANCE.getAllRunningAppInstances()` 를 돈다. (admin-neis-bot SKILL.md 옛 노하우 3)
+- **늦게 뜨고, 늦게 등록된다.** 화면에 5~10초 뒤 뜨고, 뜬 뒤에도 몇 초 늦게 앱 목록에 잡힌다 → 화면의 `.cl-dialog-header` 상자도 함께 감시. 기다리는 동안 다음 클릭을 하지 않는다. (neis-bot#002, from-neis#003)
+- **`optMsg` 가 비어 있는 약 1초 동안 '확인'을 누르면 아무 일도 안 일어난다**(저장 요청이 안 감). 글이 보인 뒤에만 누른다. 끝내 글이 없는 완료 알림만 3초 뒤 닫는다. → `neis_grading.py` 의 `HELPERS.dialogs(click, force)`·`save()`. (grading#006, eval#003)
+- **알림 문구로 성공·실패를 가린다**: "바랍니다/하십시오/후 접수" 가 든 알림은 실패다. (from-neis#005)
+- 기안창도 **내용이 채워지기 전에 먼저 잡힌다** → 결재문서명·기안자 행이 채워진 뒤 버튼을 누르고, 안 열리면 10초 뒤 한 번만 다시. (from-neis#003)
+- 나이스가 저장 뒤 **상세창을 스스로 닫는다** → 닫힌 앱에 `lookup` 하면 `Cannot read properties of null (reading 'lookup')`. 닫혔으면 건너뛴다. (from-neis#003)
+- 다른 업무(다른 세션의 출장신청 등) 창·알림이 떠 있으면 시작·접수·승인요청 전에 멈춘다. (from-neis#003, 기억 neis-parallel-sessions)
+- 로그인 뒤 공지 팝업은 정확히 '1주일 보지 않기' 단추가 하나일 때만 누른다(확장 `initial-notice-dismisser.js`). (from-neis#013)
+
+## §6. 결재선·상신 (승인요청부터 상신까지)
+
+검증된 순서 (neis-bot#005, from-neis#003):
+1. 목록에서 대상 행을 **선택**(`grdMain.selectRows([행])`)한 뒤 [승인요청]. 선택이 없으면 `btnAply` 는 **조용히 아무것도 안 한다**. (neis-bot#009-2)
+2. "승인요청 하시겠습니까?" 확인 → **기다림** → 기안창 `wam_woapm07_p00`. 안 뜨면 그때 한 번만 다시.
+3. `p00.lookup("btnSelectSancr").click()`(JS 로 — 확장 팝업에 가려도 됨) → 결재자지정 창 `wam_woapm07_p04`.
+4. 사람마다: 이름을 `userNm` 에 넣고 `btnSearch`(조회 전 `dsMain` 0행) → 동명이인은 `jbpsNm`·`userId` 로 구분 → **구분 `rdbCn` 을 먼저**(2 결재 / 7 검토 / 4 협조 / 5 공람) → `grdUserListFrom.selectRows([row]); btn1.click()` **한 번** → `grdUserListTo` 에서 `atrzScNm`·`atrzSeqSn` 확인. 안 보이면 읽기만 다시 하고 추가 버튼·더블클릭을 반복하지 않는다(중복 추가). (from-neis#006)
+5. `btn4`(저장) → 기안창 결재선 표에 반영됐는지 확인 → [상신] **한 번** → (부재중 경고) → "기안문서상신을 하겠습니까?(결재자 수 N)" → "상신을 완료하였습니다".
+
+- 기안창 첫 행(`atrzScNm=기안`, `atrzSeqSn=0`)은 기안자다. 결재자 목록에 넣지 않는다. (from-neis#003)
+- **기본 결재선은 없다**(출장 등) → 결재선은 교사에게 확인. (neis-bot#009-5)
+- **부재중**: `p04` 목록의 `workSittnExpr`/비고에 '부재중'. 경고창에서 [취소]를 눌렀는데도 상신된 사례가 있다(원인 미확인) → **[상신] 전에** 부재중을 확인하고 교사에게 알린다. (neis-bot#009-6)
+- `btnDdHr`(동일시간설정)는 기간 행 체크가 없으면 "자료를 먼저 선택하여 주십시오". 단일 기간·단일 출장자면 생략. (neis-bot#009-4)
+- 상신 뒤 회수·기결문서취소·접수취소는 서로 다른 기능이다 → from-neis#010.
+
+## §7. 화면 카드
+
+| 화면 | 메뉴 ID | 화면 ID(page) | 핵심 | 자세히 |
+|---|---|---|---|---|
+| 출결관리(일일출결) | `AMELS40057` | `els_srgaa01_m00` 안 `m02` | 월 `cmbMm`(`08` 꼴)→`btnSelect`. 학생 `dsSelectMonthAtted`(`chulgyul1~31`), 마감 `dmFinInfo.atteFinYn`, 학사일정 `dsSelectmonthEventd`(`ddcDdScCd` 0=수업하는 행사·1=공휴일·2=휴업일). 연속입력 `rdbAtteScCd=99`+`rdbAllChk`(01 질병·02 미인정·03 기타·04 출석인정) → 칸 누르면 바로 저장, 다시 누르면 삭제. 끝나면 00 으로. **결재 완결된 신청서도 일일출결에 자동으로 안 들어간다**(담임이 넣음) | neis-bot#017, grading#007 |
+| 결석신고서관리 | `AMEDS40531` | `eds_eaaae03_m01` | 상세 저장 `/eds_eaa_ae03_003.do`. 결재 진행·완료면 편집 잠김. 첨부는 RAONK 업로더 iframe(파일 수·선택 수를 맞춰 본 뒤 받기) | from-neis#003·#007·#010 |
+| 교외체험학습 신청서관리 | `AMEDS40501` | `eds_eaaae01_m01`, 상세 `p01` | `dsStdntListForAply`, ID `ousExperLrnAplyId`. [저장]→[접수] (`btnUpdate`). 전일인데 교시가 빈 줄은 `99` | from-neis#005 |
+| 교외체험학습 보고서관리 | `AMEDS40511` | `eds_eaaae02_m01`, 상세 `p01` | `dsStdntListForRlt`, ID `ousExperLrnRltId`(신청서 ID 와 같을 수 있음 → `종류:ID` 로 구분). [저장] 없음 | from-neis#005 |
+| 교과평가(성취기준별) | `AMELS40108` | `els_scres00_m00` | 단계 코드 `1 `·`2 `·`3 `(뒤에 빈칸) | grading SKILL.md '나이스 화면 정보' |
+| 학기말종합의견 | `AMELS40109` | `els_scres10_m00` | 과목 전환 `cmbUdcAuth.selectItemByValue(값, true)`. 전입생 이전 학교 글 = 이름 칸(cellIndex 2) → `p03`(가져오기는 붙이기만, 저장은 본 화면). '조회/가져오기'(`p04`)는 관찰 기록 참조라 다른 것 | eval#002·#004 |
+| 교과학습발달상황 | `AMELS40110` | `els_scres20_m00` | 번호 칸 → [이전학교성적] (`p07`), '교과별기록' 탭에서만. 학기말에 {일괄저장} 필요 | eval#004, grading#004 |
+| 행동특성및종합의견 | `AMELS40101` | `els_sdlbg00_m00` (누가기록 `m01`) | 누가기록은 학생마다 행 추가 `btnAdd`+`btnSaveStu` | grading#003 |
+| 창체 학생부자료기록 | `AMELS40093` | `els_sdlce06_m00` | 영역 코드 20·14(+21·15·22) | grading#001 |
+| 학급시간표관리 | `AMELS40022` | `els_edctm00_m00` | 시수표 `dsHcntList` '편차' 줄. 저장은 `mbIsModified`(§4) | neis-bot#014, `skills/admin-neis-bot/semester-start-timetable-exploration.md` |
+| 주간학습안내 작성·조회 | `AMELS40031`·`AMELS40032` | `els_edctm06_m00`·`m02` | 작성 화면에 저장 안 한 고침(`isModified()`)이 있으면 조회·이동하지 않는다 | `references/weekly-learning-live-analysis.md` |
+| 개인출장관리 | `AMCMC40046` | `srv_mymmm03_m00`, 팝업 `p00` | 목적은 짧게, 행 선택 뒤 승인요청 | neis-bot#009, admin-neis-bot SKILL.md 2 |
+| 개인근무상황관리 | — | `srv_mymmm00_m00`(신청 `p00`) | `dsMain`. 일일근무상황조회 `srv_mymmm01_m00` 로 다른 교원 출장 패턴 역추적 | neis-bot#015, `references/duty-calendar-extension-analysis.md` |
+| 개인정보변경신청 > 연수 | `AMCMC50044` | — | 연수 이수실적 등록 | admin-neis-bot SKILL.md 1 |
+| 명렬표출력 / 학부모서비스승인관리 | `AMELS40038` / `AMELS40004` | `els_srgbm02_m00` / `els_sdlpa00_m00` | 다운로드 사유 팝업 `privateCmtPop` | neis-bot#010 |
+| 학생선수관리·출결·학교장확인서 | — | — | 학생찾기 팝업 `phe_pheam07_p02` 는 학년 콤보 필수 | `references/student-athlete-workflow.md`, neis-bot#011 |
+| PAPS 입력누락·입력마감·측정마감·통계/제출 | `AMPAP40008`·`40011`·`40012`·`40031` | `pap_els…` | 결재 완료 전엔 [제출] 숨김(정상) | `references/paps-submission-workflow.md`, neis-bot#006·#007 |
+
+(`references/` 는 `skills/admin-neis-bot/references/`)
+
+## §8. 증상 → 처방 (오류 문구 그대로 검색)
+
+| 보이는 것 | 원인 | 처방 | 절 |
+|---|---|---|---|
+| `자료권한이 존재하지 않습니다.[CM000]` | 결석신고서·체험학습 화면(eds)을 연 뒤 이미 열린 출결관리의 권한이 바뀜 | 신청서 화면은 읽고 닫고, 출결관리 탭을 닫았다 다시 연다 | §2, §7 |
+| `저장할 내역이 없습니다` | 데이터셋만 바꿔 `mbIsModified` 가 false | 고침 처리기를 먼저 태움 | §4 |
+| '저장 ✅' 인데 재조회하면 빈칸 | 확인창 `optMsg` 가 빈 1초 사이에 '확인' | 글이 보인 뒤 누름, 확인은 재조회 값 | §5, §4 |
+| `2개 이상의 메뉴가 선택 되었습니다` | 메뉴 열기를 여러 번 부름 | 한 번 부르고 기다림, 쌓인 창은 항목을 골라 없앰 | §2 |
+| `The value of the item is duplicated` | `dispatchEvent` 로 이벤트 강제 | CDP 마우스 클릭, `selectItemByValue` | §4 |
+| `[안내] : 해당 업무 프로그램의 로그를 확인해주세요.` | 입력값이 너무 김(출장목적 115자) | 짧게 | §4 |
+| `저장 후 접수 하시기 바랍니다.` | 체험학습 신청서를 저장 없이 접수 | [저장] 먼저 | §4 |
+| `반일은 교시 선택이 필요합니다.` | 전일인데 교시가 빈 신청서 | 전일 줄만 교시 `99`, 반일이면 멈춤 | §7 |
+| `자료를 먼저 선택하여 주십시오` | `btnDdHr` 전에 기간 행 체크 안 함 | 행 체크, 단일 기간이면 생략 | §6 |
+| [승인요청] 눌러도 아무 반응 없음 | 그리드 선택 행 없음 | `selectRows([0])` 후 클릭 | §6 |
+| `변경사항이 반영되지 않았습니다. 계속 하시겠습니까?` (늦게 뜸) | 입력폼 [돌아가기] | 반복 확인 | §5 |
+| `작업내용이 저장되지 않았습니다. 종료하시겠습니까?` | 결재자지정 창을 저장 없이 닫음 | 의도한 것이면 확인 | §6 |
+| `부재중인 결재자 … 계속 진행하겠습니까?` | 결재자 부재 | 상신 **전에** 교사에게 알림([취소]해도 상신된 사례) | §6 |
+| `Inspected target navigated or closed` | 나이스 로그아웃(세션 1시간) | 교사 재로그인 | §1 |
+| `isOpenMenuId` TypeError | 가려진 채 만든 창 | 새 창 말고 9222 세션 탭 + focus emulation | §1 |
+| `Emulation.setFocusEmulationEnabled` 에서 120초 멈춤 | 남의 탭이 알림창에 막힘 | 8초 시험 후 건너뜀 | §1 |
+| `connect_over_cdp` 120초 넘게 멈춤 | 확장 대상 많은 프로필 | 웹소켓 직접 연결 | §1 |
+| `Cannot read properties of null (reading 'lookup')` | 나이스가 상세창을 스스로 닫음 | 닫힌 창은 건너뜀 | §5 |
+| `Extension context invalidated` | 확장 재로드 뒤 옛 탭 | NEIS 탭 새로고침 | §1 |
+| 'websocket-client 설치' 로 멈춤 | 다른 venv 의 python | 시스템 Python | §1 |
+| `조회 응답을 확인하지 못했습니다` | 리소스 타이밍 버퍼 가득 | 버퍼 늘리고 비움 | §3 |
+| 읽은 값이 앞 달·앞 조건 값(예: 마감 5/5) | 데이터셋에 앞 자료가 남음 | 비우고 다시 채워질 때까지 기다림 | §3 |
+| `read` 결과 0행 | [조회] 전 화면 | `btnSearch` 후 다시 읽기 | §3 |
+| 상세 화면을 못 엶 / 그리드 셀 못 찾음 | 숨은 MDI 탭(크기 0) 또는 가상 스크롤 | MDI 활성화 / 처리기 직접 호출 | §2, §3 |
+| 첨부 받기에서 `선택한 파일이 없습니다` | 다른 상세창의 RAONK iframe 을 고름 | 상세창 하나만, 파일 수·선택 수 대조 | §7 |
+| 결재 끝난 결석·체험학습이 출결에 없음 | 나이스는 자동으로 안 넣음 | 담임이 일일출결에 입력(`neis_grading.py attendance`) | §7 |
+| 오늘 결석이 '해당 학생 없음' | 나이스에 아직 입력 안 됨 | '입력된 기록 없음' 으로 해석 | from-neis#014 |
+| 결재자 추가했는데 안 보임 | 표시가 늦음 | 읽기만 다시, 추가 반복 금지(중복) | §6 |
+
+---
+
+## §9. 이 파일을 고치는 법
+
+- 나이스에서 **새로 알게 된 것**(화면 동작, 함정, 메뉴 ID, 오류 문구)은 그 스킬 `ISSUES.md` 에 경위를 적고, **같은 커밋에서 이 파일의 해당 절에 한두 줄로** 옮긴다. 이슈 항목에는 `→ 노하우: docs/knowhow/neis.md §N` 을 남긴다.
+- 덧붙이기보다 **고쳐 쓰기**: 같은 내용이 이미 있으면 그 줄을 다듬는다. 틀린 것으로 밝혀지면 지운다(경위는 이슈에 남아 있음).
+- 한 줄 = **규칙 + 왜 + (출처)**. 오류 문구는 그대로 적고 §8 표에도 한 줄 넣는다.
+- 화면을 처음 다뤘으면 §7 표에 한 줄(메뉴 ID·화면 ID·핵심·자세히).
+- 학생·학부모 이름, 전화번호, 사유 내용은 쓰지 않는다(공개 저장소).
+- 같은 노하우가 코드 함수로 굳어지면(예: 나중에 `skills/_shared` 의 나이스 도우미) 이 파일에는 "그 함수를 쓴다" 한 줄만 남긴다.

@@ -2383,6 +2383,141 @@ def read_bg_claude_tab(hwnd: int, read_replies: bool = True) -> tuple[str | None
     return text, chat, tab_name
 
 
+# ───── 모든 프로필 어둡게(ISSUE-076) ─────
+# Preferences 파일만 고치면 켤 때 계정 동기화가 되돌린다(browser.theme.color_scheme2 2→0, 2026-12-08 시험).
+# 그래서 설정 > 디자인 > 모드 칸을 UI 자동화로 바꾼다 — 그러면 동기화로 다른 PC 의 같은 계정도 따라간다.
+APPEARANCE_URL = "chrome://settings/appearance"   # 명령줄 주소로는 chrome:// 가 막혀 새 탭만 열린다 → 주소창에 넣는다
+DARK_NAMES = ("어둡게", "dark", "다크")
+
+
+def pref_color_scheme(pref_path: Path) -> int | None:
+    """프로필 Preferences 의 '모드'(0 기기, 1 밝게, 2 어둡게). 값이 없으면 0, 못 읽으면 None."""
+    try:
+        data = json.loads(pref_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    theme = ((data.get("browser") or {}).get("theme") or {}) if isinstance(data, dict) else {}
+    value = theme.get("color_scheme2") if isinstance(theme, dict) else None
+    return value if isinstance(value, int) else 0
+
+
+def dark_pending(profile_info: dict[str, dict]) -> list[str]:
+    """아직 '어둡게'가 아닌 Chrome 프로필 키(Edge 는 설정 화면이 달라 뺀다)."""
+    return [key for key, info in profile_info.items()
+            if not info["browser"]["prefix"]
+            and pref_color_scheme(info["browser"]["user_data"] / info["folder"] / "Preferences") != 2]
+
+
+def _mode_combo(hwnd: int, wait: float = 0.5):
+    auto, _client = _uia()
+    combo = auto.ControlFromHandle(hwnd).ComboBoxControl(AutomationId="colorSchemeModeSelect", searchDepth=30)
+    return combo if combo.Exists(wait, 0.25) else None
+
+
+def _is_dark_value(combo) -> bool:
+    try:
+        return combo.GetValuePattern().Value.strip().casefold() in DARK_NAMES
+    except Exception:
+        return False
+
+
+def select_dark_mode(hwnd: int) -> bool:
+    """설정 > 디자인 화면이 열린 창에서 '모드'를 '어둡게'로(키보드·포커스 없이 UI 자동화만)."""
+    combo = _mode_combo(hwnd)
+    if combo is None:
+        return False
+    if _is_dark_value(combo):
+        return True
+    expand = combo.GetExpandCollapsePattern()
+    expand.Expand()
+    time.sleep(0.4)
+    try:
+        items = [item for lst in combo.GetChildren() for item in lst.GetChildren()]
+        target = next((i for i in items if (i.Name or "").strip().casefold() in DARK_NAMES), None)
+        if target is None:
+            return False
+        target.GetSelectionItemPattern().Select()
+    finally:
+        try:
+            expand.Collapse()
+        except Exception:
+            pass
+    time.sleep(0.5)
+    return _is_dark_value(combo)
+
+
+def make_profile_dark(exe: str, folder: str, aumids: set[str], wait: float = 12.0) -> str:
+    """그 프로필에 새 창을 하나 열어 '어둡게'로 바꾸고 그 창을 닫는다. 쓰던 창·탭은 건드리지 않는다.
+    꺼져 있던 프로필이 지난 창을 되살려 열었으면 그것도 닫아 원래대로(꺼진 채) 둔다. 'ok' 또는 실패 까닭."""
+    def mine() -> list[int]:
+        return [h for h in chrome_windows() if window_aumid(h) in aumids]
+
+    before = set(mine())
+    subprocess.Popen([exe, f"--profile-directory={folder}", "--new-window"])
+    new: list[int] = []
+    end = time.time() + wait
+    while time.time() < end and not new:
+        time.sleep(0.5)
+        new = [h for h in mine() if h not in before]
+    if not new:
+        return "새 창이 열리지 않음"
+    time.sleep(1.0)   # 꺼져 있던 프로필은 되살린 창이 조금 늦게 뜬다
+    new = [h for h in mine() if h not in before]
+    fg = win32gui.GetForegroundWindow()
+    target = fg if fg in new else new[-1]
+    try:
+        if not navigate(target, APPEARANCE_URL, ready=lambda: _mode_combo(target, 0.3) is not None, timeout=10):
+            return "설정 화면을 열지 못함(그새 다른 창을 눌렀거나 입력 중)"
+        return "ok" if select_dark_mode(target) else "'모드' 칸을 바꾸지 못함"
+    finally:
+        close_window(target)
+        if not before:
+            time.sleep(0.8)
+            for h in new:
+                if h != target:
+                    close_window(h)
+
+
+class DarkModeWorker(QObject):
+    """프로필을 하나씩 '어둡게'로(다른 스레드, 화면이 멈추지 않게). jobs: [(키, exe, 폴더, 앱 ID 들)]"""
+    progress = Signal(str)
+    done = Signal(object)   # {키: 'ok' 또는 실패 까닭}
+
+    def __init__(self):
+        super().__init__()
+        self.busy = False
+
+    def start(self, jobs: list[tuple[str, str, str, set[str]]]) -> None:
+        if self.busy or not jobs:
+            return
+        self.busy = True
+        threading.Thread(target=self._run, args=(list(jobs),), daemon=True).start()
+
+    def _run(self, jobs) -> None:
+        results: dict[str, str] = {}
+        saved_clip = get_clipboard()   # navigate 가 클립보드에 주소를 넣는다
+        try:
+            import uiautomation as auto
+            with auto.UIAutomationInitializerInThread():
+                for i, (key, exe, folder, aumids) in enumerate(jobs, 1):
+                    self.progress.emit(f"🌙 어둡게 바꾸는 중 {i}/{len(jobs)} — 끝날 때까지 키보드·마우스를 잠시 쉬어 주세요")
+                    end = time.time() + 30   # 치는 중이면 잠깐 기다린다
+                    while user_idle_seconds() < TYPING_IDLE and time.time() < end:
+                        time.sleep(0.5)
+                    try:
+                        results[key] = make_profile_dark(exe, folder, aumids)
+                    except Exception as exc:
+                        results[key] = f"오류 {type(exc).__name__}"
+        finally:
+            if saved_clip is not None:
+                try:
+                    set_clipboard(saved_clip)
+                except Exception:
+                    pass
+            self.busy = False
+            self.done.emit(results)
+
+
 def write_startup_preferences(pref_path: Path, urls: list[str]) -> bool:
     """닫혀 있는 프로필의 Preferences 에 '특정 페이지 열기'(restore_on_startup=4) 를 기록한다."""
     if not pref_path.is_file() or not urls:
@@ -4108,6 +4243,9 @@ class Manager(QMainWindow):
         self.repo_status: dict[str, str] = {}    # 작업자 이름 → 마지막 일지 줄(work_status.py)
         self.repo_reader = RepoStatusReader()
         self.repo_reader.done.connect(self.on_repo_status)
+        self.dark_worker = DarkModeWorker()   # 모든 프로필 어둡게(ISSUE-076)
+        self.dark_worker.progress.connect(lambda text: self.statusBar().showMessage(text, 15000))
+        self.dark_worker.done.connect(self.on_dark_done)
         self.task_boards: dict[str, dict] = {}   # 그룹 → 저장소 작업표(ISSUE-046)
         self.chat_items: dict[str, dict] = self.load_chat_items()   # 대화 주소 → 맡김표 항목
         self.board_reader = TaskBoardReader()
@@ -9348,6 +9486,7 @@ class Manager(QMainWindow):
         sub = menu.addMenu("⚙ 설정")
         sub.addAction("자동으로 누를 단추 이름…", self.set_auto_click_names)
         sub.addAction("시작 페이지(onStartup)·테마 일괄 설정…", self.open_startup_settings)
+        sub.addAction("🌙 모든 Chrome 프로필 어둡게 (고른 프로필이 있으면 그것만)…", self.make_profiles_dark)
         sub.addAction("메모 계정 추가… (크롬 프로필 없는 ChatGPT 등)", self.add_memo_account)
         sub.addAction("진단 로그 폴더 열기", self.open_diagnostic_folder)
         button = self.sender()
@@ -9780,6 +9919,50 @@ class Manager(QMainWindow):
         if opened_tabs:
             notes.append(f"열린 창에 설정 탭 {opened_tabs}개 열기 (주소 '{urls[0]}' 클립보드 복사됨)")
         QMessageBox.information(self, "시작 페이지·테마 설정", "\n".join(notes) or "변경한 항목이 없습니다.")
+
+    def make_profiles_dark(self, *_):
+        """설정 > 디자인 > 모드를 '어둡게'로. 이미 어두운 프로필은 건너뛴다(ISSUE-076)."""
+        title = "모든 프로필 어둡게"
+        if self.dark_worker.busy:
+            QMessageBox.information(self, title, "지금 바꾸는 중입니다. 끝나면 결과를 알려 드립니다.")
+            return
+        scope = [k for k in (self.selected_profiles() or list(self.profile_info)) if k in self.profile_info]
+        pending = dark_pending({k: self.profile_info[k] for k in scope})
+        edge = sum(1 for k in scope if self.profile_info[k]["browser"]["prefix"])
+        edge_note = f"(Edge {edge}개는 설정 화면이 달라 따로 바꿔 주세요.)" if edge else ""
+        if not pending:
+            QMessageBox.information(self, title, "\n".join(filter(None, [
+                "Chrome 프로필이 모두 이미 '어둡게'입니다.", edge_note])))
+            return
+        names = [f"· {self.work_label(k)}" for k in pending[:12]] + (["…"] if len(pending) > 12 else [])
+        text = "\n".join([
+            f"Chrome 프로필 {len(pending)}개를 '어둡게'로 바꿉니다.", *names, "",
+            "프로필마다 새 창을 하나 열어 설정 > 디자인 > 모드를 바꾸고 그 창만 닫습니다(쓰던 탭은 그대로).",
+            "계정 동기화로 다른 PC 의 같은 계정도 따라 바뀝니다.", edge_note,
+            f"약 {len(pending) * 6}초 동안 키보드·마우스를 쉬어 주세요. 시작할까요?"])
+        if QMessageBox.question(self, title, text) != QMessageBox.StandardButton.Yes:
+            return
+        jobs = []
+        for key in pending:
+            info = self.profile_info[key]
+            aumids = {a for a, k in self.aumids.items() if k == key}
+            jobs.append((key, info["exe"], info["folder"], aumids))
+        self.dark_worker.start(jobs)
+
+    def on_dark_done(self, results: dict) -> None:
+        QTimer.singleShot(3000, lambda r=dict(results): self.report_dark(r))   # Chrome 이 Preferences 에 적을 때까지
+
+    def report_dark(self, results: dict) -> None:
+        def pref(k):
+            return self.profile_info[k]["browser"]["user_data"] / self.profile_info[k]["folder"] / "Preferences"
+        ok = [k for k in results if pref_color_scheme(pref(k)) == 2]
+        failed = [(k, results[k] if results[k] != "ok" else "바꿨는데 파일에 안 남음") for k in results if k not in ok]
+        lines = [f"'어둡게'로 바꿈: {len(ok)}개"]
+        if failed:
+            lines.append(f"못 바꿈: {len(failed)}개 — 메뉴를 한 번 더 누르면 남은 것만 다시 합니다.")
+            lines += [f"· {self.work_label(k)}: {why}" for k, why in failed]
+        automation_log("모든 프로필 어둡게", lines)
+        QMessageBox.information(self, "모든 프로필 어둡게", "\n".join(lines))
 
     def manage_project_ids(self, *_):
         ProjectIdsDialog(self).exec()

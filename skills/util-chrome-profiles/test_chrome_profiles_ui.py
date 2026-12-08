@@ -463,6 +463,38 @@ def test_select_claude_tab_and_startup_prefs(qapp, tmp_path, monkeypatch):
     dlg.close()
 
 
+def test_dark_pending_reads_color_scheme_and_skips_edge(tmp_path):
+    import json
+    chrome = {"prefix": "", "user_data": tmp_path / "chrome"}
+    edge = {"prefix": "edge:", "user_data": tmp_path / "edge"}
+    prefs = {"Default": {"browser": {"theme": {"color_scheme2": 2}}},   # 이미 어둡게
+             "Profile 1": {"browser": {"theme": {"color_scheme2": 0}}},  # 기기 따름
+             "Profile 2": {"profile": {"name": "값 없음"}}}               # 값 없음 = 기기 따름
+    for folder, data in prefs.items():
+        (chrome["user_data"] / folder).mkdir(parents=True)
+        (chrome["user_data"] / folder / "Preferences").write_text(json.dumps(data), encoding="utf-8")
+    info = {folder: {"browser": chrome, "folder": folder} for folder in prefs}
+    info["Profile 9"] = {"browser": chrome, "folder": "Profile 9"}          # 파일 없음 → 시도해 본다
+    info["edge:Default"] = {"browser": edge, "folder": "Default"}          # Edge 는 뺀다
+    assert cp.pref_color_scheme(chrome["user_data"] / "Default" / "Preferences") == 2
+    assert cp.pref_color_scheme(chrome["user_data"] / "Profile 2" / "Preferences") == 0
+    assert cp.pref_color_scheme(tmp_path / "없음") is None
+    assert cp.dark_pending(info) == ["Profile 1", "Profile 2", "Profile 9"]
+
+
+def test_make_profiles_dark_skips_when_all_dark(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        shown, started = [], []
+        monkeypatch.setattr(cp, "dark_pending", lambda info: [])
+        monkeypatch.setattr(cp.QMessageBox, "information", lambda *a, **k: shown.append(a[2]))
+        monkeypatch.setattr(mgr.dark_worker, "start", lambda jobs: started.append(jobs))
+        mgr.make_profiles_dark()
+        assert started == [] and "이미 '어둡게'" in shown[0]
+    finally:
+        mgr.close()
+
+
 def test_sleeping_tab_retains_previous_status(qapp, tmp_path, monkeypatch):
     mgr = _make_manager(tmp_path, monkeypatch)
     try:

@@ -683,6 +683,7 @@ def reply_status(info: dict | None, paused: bool = False) -> str:
 
 CLOSE_STATE_LABEL = {"interrupted": "중단됨", "asking": "질문으로 끝남", "done": "답 받음", "unknown": "모름"}
 CLOSE_STATE_ORDER = ("interrupted", "asking", "done", "unknown")   # 한 계정에 창이 여럿이면 앞쪽 것을 남김
+AUTO_CLOSE_AFTER = 60   # 일시 중지를 본 뒤 이만큼(초) 지나 자동으로 닫음 — 잘려 끝난 답을 한 번 더 읽고, 사람이 볼 틈(ISSUE-079)
 SPENT_RETRY_MIN = 10   # '이어서'를 시도한 소진 기록은 이만큼(분) 지나야 다시 목록에(ISSUE-077)
 
 
@@ -4035,6 +4036,9 @@ ROLE = Qt.ItemDataRole.UserRole
 NAME_ROLE = Qt.ItemDataRole.UserRole + 1
 TAG_ROLE = Qt.ItemDataRole.UserRole + 2
 FOREIGN_ROLE = Qt.ItemDataRole.UserRole + 3
+SCORE_ROLE = Qt.ItemDataRole.UserRole + 4   # 코덱스 칸: 0~100 수치(없으면 None, 사용 불가면 칸 글이 '×')
+SPENT_ROLE = Qt.ItemDataRole.UserRole + 5   # 0열: 소진됐다 풀렸는데 아직 안 이어 감 → 이름 칸 빨간 점(ISSUE-081)
+LIFTED_COLOR = QColor("#4fc1b0")
 DEFAULT_HOTKEYS = {"show": "Ctrl+Alt+T", "toggle": "Ctrl+Alt+S"}
 HOTKEY_IDS = {"show": 0xB001, "toggle": 0xB002}
 WORK_ALERT_COLOR = QColor("#ff6b6b")
@@ -4080,6 +4084,17 @@ class ProfileNameDelegate(QStyledItemDelegate):
         return False
 
     def paint(self, painter, option, index):
+        self._paint_name(painter, option, index)
+        if index.data(SPENT_ROLE):   # 소진됐다 풀림 — 이어 갈 것(ISSUE-081)
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#ff5c5c"))
+            r = option.rect
+            painter.drawEllipse(QRect(r.right() - 9, r.y() + 2, 6, 6))
+            painter.restore()
+
+    def _paint_name(self, painter, option, index):
         if not index.data(ROLE) or not self._has_any_tag():
             super().paint(painter, option, index)
             return
@@ -4107,6 +4122,60 @@ class ProfileNameDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+CODEX_COL = QUOTA_SERVICES["codex"][1]
+SCORE_STEP = 5   # 끌 때는 5 단위(막대가 좁아 1 단위는 맞추기 어려움), 휠은 1 단위
+
+
+class CodexScoreDelegate(QStyledItemDelegate):
+    """코덱스 칸 한 줄: 왼쪽 0~100 막대(끌어서 바로 적는 스크러버), 오른쪽 갱신 날짜(ISSUE-080)."""
+
+    @staticmethod
+    def bar_rect(rect: QRect) -> QRect:
+        w = max(40, min(64, rect.width() // 2))
+        return QRect(rect.x() + 3, rect.y() + 3, w, max(rect.height() - 6, 8))
+
+    @staticmethod
+    def value_at(rect: QRect, x: int) -> int:
+        bar = CodexScoreDelegate.bar_rect(rect)
+        raw = (x - bar.x()) / max(bar.width(), 1) * 100
+        return max(0, min(100, int(round(raw / SCORE_STEP)) * SCORE_STEP))
+
+    @staticmethod
+    def scrubbable(index) -> bool:
+        return bool(index.siblingAtColumn(0).data(ROLE)) and index.data(Qt.ItemDataRole.DisplayRole) != "×"
+
+    def paint(self, painter, option, index):
+        if not self.scrubbable(index):
+            super().paint(painter, option, index)
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        text, opt.text = opt.text, ""
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        score = index.data(SCORE_ROLE)
+        bar = self.bar_rect(opt.rect)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QColor("#46526a"))
+        painter.setBrush(QColor("#232a37"))
+        painter.drawRoundedRect(bar, 3, 3)
+        if isinstance(score, int):
+            fill = QRect(bar.x(), bar.y(), int(bar.width() * score / 100), bar.height())
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#3d7bd9"))
+            painter.drawRoundedRect(fill, 3, 3)
+        painter.setPen(QColor("#e8ecf2") if isinstance(score, int) else QColor("#8a95a8"))
+        painter.drawText(bar, Qt.AlignmentFlag.AlignCenter, str(score) if isinstance(score, int) else "–")
+        if text:
+            selected = bool(opt.state & QStyle.StateFlag.State_Selected)
+            painter.setPen(opt.palette.highlightedText().color() if selected else opt.palette.text().color())
+            date_rect = QRect(bar.right() + 6, opt.rect.y(), max(opt.rect.right() - bar.right() - 8, 4), opt.rect.height())
+            painter.drawText(date_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                             opt.fontMetrics.elidedText(text, Qt.TextElideMode.ElideRight, date_rect.width()))
+        painter.restore()
+
+
 class Tree(QTreeWidget):
     def __init__(self, on_drop):
         super().__init__()
@@ -4114,6 +4183,7 @@ class Tree(QTreeWidget):
         self.setIndentation(14)
         self.setHeaderLabels(["그룹 / 프로필", "창", "작업·상태", "시작 URL", "코덱스", "안티그래비티", "작업자 · 저장소"])
         self.setItemDelegateForColumn(0, ProfileNameDelegate(self))
+        self.setItemDelegateForColumn(CODEX_COL, CodexScoreDelegate(self))
         self.setColumnWidth(0, 240)
         self.setColumnWidth(1, 34)
         self.setColumnWidth(2, 180)
@@ -4128,6 +4198,8 @@ class Tree(QTreeWidget):
         root = self.invisibleRootItem()
         root.setFlags(root.flags() & ~DROP)  # 프로필은 그룹 안으로만 떨어진다.
         self.on_quota_fill = None
+        self.on_score = None   # (item, 값, 끝났는지) — 코덱스 막대(ISSUE-080)
+        self._scrub = None
         self._fill_drag = None
         self._fill_highlighted: list[tuple[QTreeWidgetItem, int]] = []
         self.was_selected_on_press = False
@@ -4162,8 +4234,29 @@ class Tree(QTreeWidget):
             it.setBackground(col, brush)
             self._fill_highlighted.append((it, col))
 
+    def _score_bar_at(self, pos) -> tuple[QTreeWidgetItem | None, QRect | None]:
+        """pos 가 코덱스 칸 왼쪽 막대 위면 (줄, 칸 사각형)."""
+        idx = self.indexAt(pos)
+        if idx.column() != CODEX_COL or not CodexScoreDelegate.scrubbable(idx):
+            return None, None
+        rect = self.visualRect(idx)
+        return (self.itemFromIndex(idx), rect) if CodexScoreDelegate.bar_rect(rect).contains(pos) else (None, None)
+
+    def _scrub_to(self, item: QTreeWidgetItem, rect: QRect, x: int, done: bool) -> None:
+        value = CodexScoreDelegate.value_at(rect, x)
+        item.setData(CODEX_COL, SCORE_ROLE, value)   # 끄는 동안 바로 보이게
+        if self.on_score:
+            self.on_score(item, value, done)
+
     def mousePressEvent(self, event):
         self.was_selected_on_press = False
+        if event.button() == Qt.MouseButton.LeftButton and event.modifiers() == Qt.KeyboardModifier.NoModifier:
+            item, rect = self._score_bar_at(event.pos())
+            if item is not None:   # 막대를 누르면 그 자리 값 — 끄는 동안 따라감, 선택·끌어 옮기기는 안 함
+                self._scrub = (item, rect)
+                self._scrub_to(item, rect, event.pos().x(), False)
+                event.accept()
+                return
         if event.button() == Qt.MouseButton.LeftButton:
             idx = self.indexAt(event.pos())
             item = self.itemFromIndex(idx)
@@ -4175,6 +4268,9 @@ class Tree(QTreeWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._scrub:
+            self._scrub_to(*self._scrub, event.pos().x(), False)
+            return
         if self._fill_drag:
             start_item, col, _ = self._fill_drag
             cur = self.itemAt(event.pos())
@@ -4185,6 +4281,11 @@ class Tree(QTreeWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if self._scrub:
+            item, rect = self._scrub
+            self._scrub = None
+            self._scrub_to(item, rect, event.pos().x(), True)
+            return
         if self._fill_drag:
             start_item, col, end_item = self._fill_drag
             self._fill_drag = None
@@ -4195,6 +4296,19 @@ class Tree(QTreeWidget):
                 super().mouseReleaseEvent(event)
                 return
         super().mouseReleaseEvent(event)
+
+    def wheelEvent(self, event):
+        item, _rect = self._score_bar_at(event.position().toPoint())
+        if item is not None:   # 막대 위 휠 = 1씩
+            cur = item.data(CODEX_COL, SCORE_ROLE)
+            step = 1 if event.angleDelta().y() > 0 else -1 if event.angleDelta().y() < 0 else 0
+            value = max(0, min(100, (cur if isinstance(cur, int) else 0) + step))
+            item.setData(CODEX_COL, SCORE_ROLE, value)
+            if self.on_score:
+                self.on_score(item, value, True)
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     def dropEvent(self, event):
         super().dropEvent(event)
@@ -4269,6 +4383,7 @@ class Manager(QMainWindow):
         self.pending_continue: dict[str, float] = {}   # 다시 열면 '계속'·'다시 시도'를 누를 프로필 키 → 기한(ISSUE-039·053)
         self.pending_send: set[str] = set()   # 그중 중단됐던 것 — 단추가 없으면 '② 계속' 말까지 보냄
         self.pending_woken: set[str] = set()   # 못 읽어 앞으로 가져와 깨운 계정(ISSUE-056, 한 번만)
+        self._paused_since: dict[int, float] = {}   # 일시 중지를 처음 본 창 → 시각(자동 닫기 기다림, ISSUE-079)
         self.pending_url: dict[str, str] = {}   # 열린 창을 그 대화로 옮긴 뒤 이어 갈 때 — 그 대화가 뜨기 전엔 안 누름(ISSUE-077)
         self.state_log = state_log.StateLog()   # 1분마다 창별 상태, 10분마다 미리보기 모음(ISSUE-064)
         self._state_log_at = 0.0
@@ -4295,6 +4410,10 @@ class Manager(QMainWindow):
         # 왼쪽: 그룹 트리
         self.tree = Tree(self.after_drop)
         self.tree.on_quota_fill = self.apply_quota_fill
+        self.tree.on_score = self.on_codex_scrub
+        self._score_timer = QTimer(self)   # 막대·휠로 바꾼 코덱스 수치는 손을 멈춘 뒤 한 번 저장(ISSUE-080)
+        self._score_timer.setSingleShot(True)
+        self._score_timer.timeout.connect(lambda: (self.save(), self.refresh_work(time.time())))
         self._inline_editor: QLineEdit | None = None
         self._inline_timer = QTimer(self)
         self._inline_timer.setSingleShot(True)
@@ -4368,6 +4487,11 @@ class Manager(QMainWindow):
                                   "Claude 탭을 골라 앞에 둔다(되돌리지 않음) — 대화를 늘 읽을 수 있게. 현황판 탭·쓰는 창·치는 중엔 안 함")
         self.front_box.setChecked(self.cfg.get("claude_tab_front", True))
         self.front_box.toggled.connect(self.save)
+        self.auto_close_box = QCheckBox("일시 중지 창 자동 닫기")
+        self.auto_close_box.setToolTip(f"토큰이 끝난(일시 중지) 창을 {AUTO_CLOSE_AFTER}초 뒤 상태를 기록하고 저절로 닫는다 — 풀리면 "
+                                       "'소진된 것 모두 이어서'로 다시 연다. 일 그룹 창만(미분류·메모 제외), 보고 있는 창·치는 중엔 안 닫음")
+        self.auto_close_box.setChecked(self.cfg.get("auto_close_paused", False))
+        self.auto_close_box.toggled.connect(self.save)
         self.max_box = QCheckBox("작은 창은 최대화")
         self.max_box.setToolTip(f"프로필을 최대화로 열고, 자동화(일괄 입력·지침 바꾸기·대화 들어가기) 전에 폭 {SMALL_WINDOW_WIDTH} 미만인 창만 최대화한다 "
                                 "— 아주 작은 창은 페이지 모양이 달라 틀리기 쉬움. 바둑판으로 나눈 창은 그대로 둔다")
@@ -4435,6 +4559,7 @@ class Manager(QMainWindow):
         checks.addWidget(self.reply_toast_box)
         checks.addWidget(self.peek_bg_box)
         checks.addWidget(self.front_box)
+        checks.addWidget(self.auto_close_box)
         checks2 = QHBoxLayout()
         checks2.addWidget(self.max_box)
         checks2.addWidget(self.click_box)
@@ -5380,7 +5505,7 @@ class Manager(QMainWindow):
         spins = {"idle_sec": self.idle_spin, "timer_min": self.timer_spin, "work_alert_hours": self.work_spin}
         boxes = {"filter": self.filter_box, "pause_scan": self.pause_box, "reply_scan": self.reply_box,
                  "reply_toast": self.reply_toast_box, "peek_bg_claude": self.peek_bg_box, "maximize": self.max_box,
-                 "claude_tab_front": self.front_box,
+                 "claude_tab_front": self.front_box, "auto_close_paused": self.auto_close_box,
                  "auto_click": self.click_box, "auto_unminimize": self.unminimize_box,
                  "keep_rendering": self.render_box, "startup_open_claude": self.startup_claude_box}
         self.building = True
@@ -5447,7 +5572,7 @@ class Manager(QMainWindow):
                         work_alert_hours=self.work_spin.value(), pause_scan=self.pause_box.isChecked(),
                         reply_scan=self.reply_box.isChecked(), reply_toast=self.reply_toast_box.isChecked(),
                         peek_bg_claude=self.peek_bg_box.isChecked(), claude_tab_front=self.front_box.isChecked(),
-                        maximize=self.max_box.isChecked(),
+                        auto_close_paused=self.auto_close_box.isChecked(), maximize=self.max_box.isChecked(),
                         auto_click=self.click_box.isChecked(), auto_unminimize=self.unminimize_box.isChecked(),
                         keep_rendering=self.render_box.isChecked(),
                         startup_open_claude=self.startup_claude_box.isChecked())
@@ -5566,6 +5691,22 @@ class Manager(QMainWindow):
             store[key] = value
         self.save()
         self.refresh_work(time.time())
+
+    def on_codex_scrub(self, item: QTreeWidgetItem, value: int, done: bool) -> None:
+        """코덱스 막대를 누르거나 끌거나 휠을 굴림(ISSUE-080). 여러 줄을 골라 두고 그중 하나를 끌면 고른 줄 모두."""
+        key = item.data(0, ROLE)
+        if not key:
+            return
+        selected = [it for it in self.tree.selectedItems() if it.data(0, ROLE)]
+        items = selected if (item.isSelected() and len(selected) > 1) else [item]
+        for it in items:
+            it.setData(CODEX_COL, SCORE_ROLE, value)
+        self.statusBar().showMessage(f"코덱스 수치 {value}" + (f" — {len(items)}개 계정" if len(items) > 1 else ""), 3000)
+        if done:
+            store = self.cfg.setdefault("quota_scores", {})
+            for it in items:
+                store[it.data(0, ROLE)] = value
+            self._score_timer.start(700)
 
     def clear_codex_score(self, keys: list[str]):
         store = self.cfg.setdefault("quota_scores", {})
@@ -6200,6 +6341,7 @@ class Manager(QMainWindow):
         self.capture_some(now)
         self.refresh_work(now)
         self.check_pauses(datetime.now())
+        self.auto_close_paused(now)
         self.update_pause_summary(datetime.now())
         self.update_minimized()
         self.update_render_hint()
@@ -7474,7 +7616,7 @@ class Manager(QMainWindow):
                 "watches": watch_rows,
                 "todos": todo_rows, "todo_cands": cands, "unlinked": self.unlinked_chats(groups, todos), "group_names": [g["name"] for g in groups],
                 "status_hint": work_board.STATUS_HINT, "ask_status": work_board.ASK_STATUS,
-                "spent": len(spent),
+                "spent": len(spent), "auto_close": self.auto_close_box.isChecked(),
                 "spent_schedule": (lambda sc: f"{sc['date'][5:]} {sc['time']}" + (" · PC 안 잠듦" if self._awake else "")
                                    if sc else "")(self.spent_schedule(now_dt)),
                 "render_note": render_note(getattr(self, "browser_info", {})) if missing else ""}
@@ -7802,6 +7944,9 @@ class Manager(QMainWindow):
                 self.assign_todo(req["id"], hwnd, req.get("mode", "new"))
             elif action == "spent_schedule":
                 self.dashboard_note(0, self.set_spent_schedule(req.get("time", "")))
+            elif action == "auto_close":
+                self.auto_close_box.setChecked(bool(req.get("on")))   # toggled → save(공유 설정)
+                self.dashboard_note(0, "⏸ 일시 중지 창 자동 닫기 " + ("켬 — 토큰 끝난 창은 1분 뒤 기록하고 닫습니다" if req.get("on") else "끔"))
             elif action == "resume_all":
                 n = self.resume_spent(confirm=False)
                 self.dashboard_note(0, f"▶ 소진된 {n}개를 이어서 — 닫힌 것은 창이 차례로 뜹니다" if n else "▶ 풀린 소진 계정이 없습니다")
@@ -8297,6 +8442,36 @@ class Manager(QMainWindow):
             if resume and resume > now_dt and self.is_hard_pause(key):
                 result.append(hwnd)
         return result
+
+    def auto_close_paused(self, now: float) -> None:
+        """'일시 중지 창 자동 닫기'(ISSUE-079): 일시 중지를 본 지 AUTO_CLOSE_AFTER 초 지난 창을 상태 기록 뒤 닫는다.
+        일 그룹 창만(미분류 = 개인 브라우징·메모·Claude 제외 빼고), 지금 앞에 있는 창·사람이 치는 중·이어서 기다리는 계정은 미룸."""
+        paused = set(self.paused_windows()) if self.auto_close_box.isChecked() else set()
+        for hwnd in list(self._paused_since):
+            if hwnd not in paused:
+                self._paused_since.pop(hwnd)
+        if not paused:
+            return
+        for hwnd in paused:
+            self._paused_since.setdefault(hwnd, now)
+        if user_idle_seconds() < TYPING_IDLE:
+            return
+        fg = win32gui.GetForegroundWindow()
+        targets = [h for h in sorted(paused, key=self.sort_key)
+                   if now - self._paused_since[h] >= AUTO_CLOSE_AFTER and h != fg
+                   and self.front_target(self.windows[h]["key"]) and self.windows[h]["key"] not in self.pending_continue]
+        if not targets:
+            return
+        states = {h: self.window_close_record(h) for h in targets}
+        lines = [f"{self.label(h)} — {CLOSE_STATE_LABEL[r['state']]}" + (f" · {r['title']}" if r["title"] else "")
+                 + (f" · {r['resume'][11:]} 풀림" if r["resume"] else "") for h, r in states.items()]
+        self.remember_close_states(states)
+        automation_log("일시 중지 자동 닫기", lines)
+        self.close_now(targets)
+        for h in targets:
+            self._paused_since.pop(h, None)
+        self.notify("⏸ 자동 닫기", f"토큰 끝난 창 {len(targets)}개를 기록하고 닫았습니다 — 풀리면 '소진된 것 모두 이어서'.", 8)
+        self.dashboard_note(0, f"⏸ 토큰 끝난 창 {len(targets)}개 자동 닫기: " + ", ".join(self.label(h) for h in targets))
 
     def close_paused_windows(self, *_):
         """사용량이 일시 중지된 프로필의 열린 창을 확인 뒤 한꺼번에 닫는다."""
@@ -8930,6 +9105,24 @@ class Manager(QMainWindow):
             return f"⚠{pct}% {resume:%H:%M}" if pct else f"⚠{resume:%H:%M}"
         return f"⏸{resume:%H:%M}"
 
+    def spent_mark(self, key: str, now_dt: datetime) -> tuple[str, str, bool] | None:
+        """매니저 '작업·상태' 칸의 소진 표시(ISSUE-081): (짧은 글, 말풍선, 풀렸는지). 이어 갈 때까지 남는다 —
+        멈춘 동안 '⏸09:20 「대화」', 풀린 뒤 '↺04:34 소진→09:20 풀림 「대화」'."""
+        rec = self.closed_state(key)
+        if not rec:
+            return None
+        at, resume = str(rec.get("at") or "")[11:16], str(rec.get("resume") or "")[11:16]
+        title = str(rec.get("title") or "")
+        quoted = f" 「{title[:24]}」" if title else ""
+        state = CLOSE_STATE_LABEL.get(rec.get("state"), "")
+        waiting = self.spent_waiting(key, now_dt)
+        if waiting:
+            return (f"⏸{waiting:%H:%M}{quoted}",
+                    f"{at} 토큰이 끝나 멈춘 대화: {title or '(제목 모름)'} — {state}, {waiting:%H:%M} 풀림", False)
+        return (f"↺{at} 소진→{resume} 풀림{quoted}" if resume else f"↺{at} 소진·풀림{quoted}",
+                f"{at}에 토큰이 끝나 멈췄던 대화: {title or '(제목 모름)'} — {state}" + (f", {resume} 풀림" if resume else "")
+                + "\n아직 이어서 안 함 → 열기 ▾ → '소진된 것 모두 이어서'(이어 가면 표시가 사라짐)", True)
+
     def pause_text(self, key: str, now_dt: datetime) -> str | None:
         resume = self.pause_of(key)
         if not resume:
@@ -9218,12 +9411,20 @@ class Manager(QMainWindow):
                 w = work.get(wkey) if wkey else None
                 pause = self.pause_text(wkey, now_dt) if wkey and not wkey.startswith("group:") else None
                 pause_badge = self.pause_short(wkey, now_dt) if pause else None
+                profile = bool(wkey and not wkey.startswith("group:") and item.data(0, ROLE))
+                mark = self.spent_mark(wkey, now_dt) if profile and not self.is_memo(wkey) else None
+                if mark and (not pause_badge or pause_badge.startswith("⏸")):   # 멈춘 대화 이름까지(ISSUE-081)
+                    pause_badge = mark[0]
                 state, state_tip = self.column_state(item, wkey)
                 item.setText(2, " ".join(t for t in (fmt_hm(now - w["start"]) if w else "", state,
                                                      pause_badge or "") if t))
                 item.setToolTip(2, "\n".join(t for t in (self.work_text(wkey, now) if w else "", state_tip,
-                                                          pause or "") if t))
-                item.setForeground(2, QBrush(WORK_ALERT_COLOR) if w and w.get("alerted") else QBrush())
+                                                          pause or "", mark[1] if mark else "") if t))
+                lifted = bool(mark and mark[2])   # 소진됐다 풀렸는데 아직 안 이어 감 — 청록 글 + 이름 칸 빨간 점
+                item.setForeground(2, QBrush(WORK_ALERT_COLOR) if w and w.get("alerted") else
+                                   QBrush(LIFTED_COLOR) if lifted else QBrush())
+                if profile and bool(item.data(0, SPENT_ROLE)) != lifted:
+                    item.setData(0, SPENT_ROLE, lifted)
                 worker_text, worker_tip, blocked = self.worker_column(item)
                 if item.text(WORKER_COL) != worker_text:
                     item.setText(WORKER_COL, worker_text)
@@ -9240,14 +9441,14 @@ class Manager(QMainWindow):
                         qinfo = quota_pause_text(self.cfg["quota_pauses"][svc].get(wkey), now_dt) if wkey and not unavailable else None
                         if svc == "codex" and not unavailable:
                             score = self.cfg.get("quota_scores", {}).get(wkey)
-                            date_text = qinfo[0].removeprefix("⏸ ") if qinfo else ""
-                            shown = " · ".join(str(part) for part in (score, date_text) if part != "" and part is not None)
-                            tips = [f"코덱스 수치: {score}/100"] if isinstance(score, int) else []
+                            if self.tree._scrub is None or self.tree._scrub[0] is not item:   # 끄는 중이면 그 값 그대로
+                                item.setData(col, SCORE_ROLE, score if isinstance(score, int) else None)
+                            tips = [f"코덱스 수치: {score}/100" if isinstance(score, int) else "코덱스 수치 없음"]
                             if qinfo:
                                 tips.append(qinfo[1])
-                            if not tips:
-                                tips.append("우클릭 메뉴에서 0~100 수치를 입력할 수 있습니다. Alt+클릭은 갱신 일시를 표시합니다.")
-                            item.setText(col, shown)
+                            tips.append("왼쪽 막대를 누르거나 끌면 0~100(5씩), 막대 위 휠은 1씩. 여러 줄을 고르고 끌면 모두. "
+                                        "Alt+클릭은 갱신 일시 표시")
+                            item.setText(col, qinfo[0] if qinfo else "")
                             item.setToolTip(col, "\n".join(tips))
                         else:
                             item.setText(col, "×" if unavailable else qinfo[0] if qinfo else "")

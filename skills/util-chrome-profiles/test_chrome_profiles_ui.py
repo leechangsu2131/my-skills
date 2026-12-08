@@ -120,6 +120,7 @@ def _make_manager(tmp_path, monkeypatch, with_unlinked=False, profiles=None, lin
     mgr.monitor_timer.stop()
     mgr.config_timer.stop()
     mgr.watch_timer.stop()
+    mgr.code_timer.stop()
     return mgr
 
 
@@ -2509,5 +2510,25 @@ def test_task_board_links_chats_handoff_and_adopt(qapp, tmp_path, monkeypatch):
         mgr.handle_dashboard_actions()
         assert any(i["text"] == "학교 기물 관리" and i["state"] == "doing" for i in items.values())
         assert mgr.dashboard_state()["unlinked"] == []
+    finally:
+        mgr.close()
+
+
+def test_code_update_shows_new_version_note(tmp_path, monkeypatch, qapp):
+    """ISSUE-075: 켠 뒤 코드가 바뀌면 창 제목에 '새 판 있음', 알림은 한 번만, 저장 담당 표시와 함께."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        notes = []
+        monkeypatch.setattr(mgr, "notify", lambda *a, **kw: notes.append(a))
+        monkeypatch.setattr(cp.code_update, "changed_since", lambda start: [])
+        mgr.check_code_update()
+        assert "새 판" not in mgr.windowTitle() and not notes
+        monkeypatch.setattr(cp.code_update, "changed_since", lambda start: ["chrome_profiles.py"])
+        mgr.check_code_update()
+        mgr.check_code_update()
+        assert "새 판 있음" in mgr.windowTitle() and len(notes) == 1
+        mgr._writer_note = "설정 읽기만(저장 담당: OTHER)"
+        mgr.refresh_title()
+        assert "새 판 있음" in mgr.windowTitle() and "읽기만" in mgr.windowTitle()
     finally:
         mgr.close()

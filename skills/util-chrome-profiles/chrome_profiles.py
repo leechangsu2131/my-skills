@@ -41,6 +41,9 @@ import item_links  # noqa: E402
 import command_queue  # noqa: E402
 import state_log  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
+import code_update  # noqa: E402
+
+CODE_AT_START = code_update.code_stamps()   # 켤 때 읽어 들인 코드의 시각 — 뒤에 바뀌면 '새 판 있음'(ISSUE-075)
 
 import win32api  # noqa: E402
 import win32clipboard  # noqa: E402
@@ -4418,6 +4421,10 @@ class Manager(QMainWindow):
         self.watch_timer.timeout.connect(self.run_watches)
         self.watch_timer.timeout.connect(self.run_spent_schedule)   # 시각 예약 열고 이어서(ISSUE-068)
         self.watch_timer.start(30000)
+        self._code_changed: list[str] = []
+        self.code_timer = QTimer(self)   # 켠 뒤 코드가 바뀌었는지 1분마다(ISSUE-075)
+        self.code_timer.timeout.connect(self.check_code_update)
+        self.code_timer.start(60_000)
         if self.startup_claude_box.isChecked():
             QTimer.singleShot(3500, self.open_startup_claude_profiles)
 
@@ -5152,15 +5159,37 @@ class Manager(QMainWindow):
                 self._writer_since = (writer or {}).get("since")
         if was and not self.writer_role:
             automation_log("설정 저장 담당 넘김", [f"{me} → {(writer or {}).get('pc', '')} — 이 PC 는 읽기만"])
-        if was != self.writer_role or not self.windowTitle().startswith(WINDOW_TITLE):
-            self.setWindowTitle(WINDOW_TITLE if self.writer_role else
-                                f"{WINDOW_TITLE} — 설정 읽기만(저장 담당: {(writer or {}).get('pc', '다른 PC')})")
+        self._writer_note = "" if self.writer_role else f"설정 읽기만(저장 담당: {(writer or {}).get('pc', '다른 PC')})"
+        self.refresh_title()
         if flush and was != self.writer_role:
             self.statusBar().showMessage("이 PC 가 공유 설정 저장을 맡았습니다." if self.writer_role else
                                          f"공유 설정 저장은 {(writer or {}).get('pc', '다른 PC')} 가 맡고 있어 이 PC 는 읽기만 합니다.",
                                          10000)
             if self.writer_role:
                 self.save()
+
+    def refresh_title(self) -> None:
+        notes = [n for n in (getattr(self, "_code_note", ""), getattr(self, "_writer_note", "")) if n]
+        title = " — ".join([WINDOW_TITLE] + notes)
+        if self.windowTitle() != title:
+            self.setWindowTitle(title)
+
+    def check_code_update(self) -> None:
+        """켠 뒤 코드가 바뀌었으면(저장소를 받음) 창 제목에 '새 판 있음'을 띄우고 한 번 알린다(ISSUE-075).
+        예전 판이 며칠씩 돌며 새 규칙을 모른 채 공유 설정을 저장한 일이 있어서(12-04~12-08)."""
+        changed = code_update.changed_since(CODE_AT_START)
+        if not changed or changed == self._code_changed:
+            return
+        first = not self._code_changed
+        self._code_changed = changed
+        self._code_note = "🔄 새 판 있음 — 다시 켜 주세요"
+        self.refresh_title()
+        names = ", ".join(changed[:4]) + (f" 외 {len(changed) - 4}개" if len(changed) > 4 else "")
+        self.statusBar().showMessage(f"매니저 코드가 바뀌었습니다({names}). 다시 켜야 새 판으로 돕니다.", 60000)
+        if first:
+            automation_log("새 판 있음", [f"켠 뒤 바뀐 코드: {names}"])
+            self.notify("🔄 매니저 새 판", "코드가 바뀌었습니다. 매니저를 껐다가 다시 켜 주세요"
+                        "(그전까지는 예전 판으로 돕니다).", 15)
 
     def sync_config_from_disk(self) -> None:
         """다른 PC(OneDrive)가 설정 파일을 바꿨으면 합쳐서 받아들인다."""

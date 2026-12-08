@@ -1780,9 +1780,12 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         assert launched == [("Profile 1", chat1, True), ("Profile 2", chat2, True)]   # 닫을 때 대화로
         assert set(mgr.pending_continue) == {"Profile 1", "Profile 2"}   # 단추는 모두(ISSUE-053)
         assert mgr.pending_send == {"Profile 1"}   # '계속' 말은 중단됐던 것만
-        assert all(r.get("opened") for r in mgr.cfg["closed_states"].values())   # 지우지 않고 다시 열림 표시(ISSUE-065)
-        assert mgr.spent_targets() == [] and mgr.closed_state("Profile 1") is None
-        assert logged[-1][0] == "소진으로 닫은 것 열고 이어서"
+        # 열기만으로는 기록을 안 지움 — '계속'을 누른 뒤에 다시 열림(ISSUE-077). 막 시도한 것은 10분 동안 목록에서 빠짐
+        assert not any(r.get("opened") for r in mgr.cfg["closed_states"].values())
+        assert all(r.get("tried") for r in mgr.cfg["closed_states"].values())
+        assert mgr.spent_targets() == [] and mgr.closed_state("Profile 1") is not None
+        assert [k for k, _u, _r in mgr.spent_targets(cp.datetime.now() + cp.timedelta(minutes=11))] == ["Profile 1", "Profile 2"]
+        assert logged[-1][0] == "소진된 것 모두 이어서"
 
         continued = []
         monkeypatch.setattr(mgr, "run_group_mode", lambda mode, targets=None, quiet=False:
@@ -1797,6 +1800,7 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         qapp.processEvents()
         assert continued == [("continue", [801], True)] and set(mgr.pending_continue) == {"Profile 2"}
         assert not mgr.pending_send
+        assert mgr.closed_state("Profile 1") is None and mgr.closed_state("Profile 2") is not None   # 보낸 것만 다시 열림
 
         # 끝남으로 닫았던 창(Profile 2): 말은 안 보내고 '계속'·'다시 시도' 단추만 있으면 누름(ISSUE-053)
         clicks, notes = [], []
@@ -1809,6 +1813,7 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         assert continued == [("continue", [801], True)]   # run_group_mode 는 안 부름
         assert [h for h, _n in clicks] == [802] and "'다시 시도'" in notes[-1] and not mgr.pending_continue
         assert logged[-1][0] == "소진으로 연 창 단추" and "'다시 시도' 누름" in logged[-1][1][0]
+        assert mgr.closed_state("Profile 2") is None
 
         # 끝남으로 기록됐어도 다시 열어 읽은 대화가 내 메시지로 끝나면(답 못 받음) '계속' 말까지
         mgr.pending_continue["Profile 2"] = time.time() + 180
@@ -1816,6 +1821,71 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         mgr.check_pending_continue(802)
         qapp.processEvents()
         assert continued[-1] == ("continue", [802], True)
+    finally:
+        mgr.close()
+
+
+def test_spent_recorded_when_seen_and_resumed_open_or_closed(qapp, tmp_path, monkeypatch):
+    """소진을 본 순간 기록 → 어떻게 닫든 풀리면 '이어서'에 남고, 열린 창은 그 자리에서 이어 감(ISSUE-077)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        chat1 = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        chat9 = "https://claude.ai/chat/99999999-9999-9999-9999-999999999999"
+        sid1, sid2 = mgr.sid("Profile 1"), mgr.sid("Profile 2")
+        now = cp.datetime.now()
+        later = (now + cp.timedelta(hours=1)).isoformat(timespec="minutes")
+        logged = []
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logged.append((title, lines)))
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: f"대화 {hwnd} - Claude - Chrome")
+        monkeypatch.setattr(mgr, "save_pauses", lambda: None)
+        mgr.windows = {801: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat1},
+                       802: {"key": "Profile 2", "folder": "Profile 2", "chat_url": chat9}}
+        mgr.replies = {801: {"status": "일시 중지", "chat": {"streaming": True, "messages": [{"who": "Claude", "text": "쓰다가"}]}},
+                       802: {"status": "일시 중지", "chat": {"streaming": False, "messages": [{"who": "Claude", "text": "끝"}]}}}
+        mgr.pauses = {sid1: {"resume": later, "text": "한도", "kind": "pause"},
+                      sid2: {"resume": later, "text": "한도", "kind": "pause"}}
+        mgr.note_spent(801)
+        mgr.note_spent(802)
+        rec1 = mgr.closed_state("Profile 1")
+        assert rec1["state"] == "interrupted" and rec1["how"] == "소진 감지" and rec1["resume"] == later
+        assert logged[0][0] == "소진 기록"
+        mgr.note_spent(801)   # 같은 소진을 또 봐도 그대로
+        assert mgr.closed_state("Profile 1") is rec1
+
+        # 일시 중지 중엔 '일을 이어 갔다'로 안 봄 — 잘려 끝난 답의 마지막 모습만 적어 둠
+        rec1["at"] = (now - cp.timedelta(minutes=10)).isoformat(timespec="minutes")
+        mgr.drop_stale_close_record("Profile 1", {"streaming": False, "messages": [{"who": "Claude", "text": "쓰다가 잘림"}]}, chat1)
+        assert mgr.closed_state("Profile 1") and rec1["last"] == "쓰다가 잘림"
+        assert mgr.spent_open_targets() == [] and mgr.spent_targets() == []   # 아직 대기 중
+
+        # 풀림. Profile 1 은 그냥 닫혔고(X), Profile 2 는 다른 대화를 보는 채 열려 있음
+        mgr.pauses = {}
+        for r in mgr.cfg["closed_states"].values():
+            r["resume"] = (now - cp.timedelta(minutes=1)).isoformat(timespec="minutes")
+        mgr.windows = {802: {**mgr.windows[802], "chat_url": "https://claude.ai/chat/88888888-8888-8888-8888-888888888888"}}
+        assert [k for k, _u, _r in mgr.spent_targets()] == ["Profile 1"]
+        assert [(k, h) for k, h, _u, _r in mgr.spent_open_targets()] == [("Profile 2", 802)]
+        assert mgr.spent_count() == 2
+        launched, idle = [], []
+        monkeypatch.setattr(mgr, "launch_next", lambda: launched.extend(mgr.launch_queue) or mgr.launch_queue.clear())
+        monkeypatch.setattr(mgr, "when_idle", lambda hwnd, fn: idle.append(hwnd))
+        assert mgr.resume_spent(confirm=False) == 2
+        assert launched == [("Profile 1", chat1, True)] and idle == [802]   # 닫힌 건 열고, 열린 창은 기록 대화로 옮김
+        assert mgr.pending_send == {"Profile 1"} and set(mgr.pending_continue) == {"Profile 1", "Profile 2"}
+        assert mgr.spent_count() == 0   # 막 시도한 것은 거듭 안 엶
+
+        # 아직 다른 대화를 보는 중이면 누르지 않음 → 기록 대화가 뜨면 단추
+        clicks = []
+        monkeypatch.setattr(cp, "auto_click_once", lambda h, names: clicks.append(h) or "계속")
+        monkeypatch.setattr(mgr, "notify", lambda *a, **k: None)
+        mgr.check_pending_continue(802)
+        qapp.processEvents()
+        assert clicks == [] and "Profile 2" in mgr.pending_continue
+        mgr.windows[802]["chat_url"] = cp.extract_chat_url(mgr.cfg["closed_states"][sid2]["url"])
+        mgr.check_pending_continue(802)
+        qapp.processEvents()
+        assert clicks == [802] and mgr.closed_state("Profile 2") is None   # 누른 뒤 다시 열림
+        assert mgr.closed_state("Profile 1") is not None   # 아직 안 이어 간 것은 남음
     finally:
         mgr.close()
 

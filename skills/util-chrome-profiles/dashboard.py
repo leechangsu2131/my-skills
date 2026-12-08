@@ -719,7 +719,7 @@ function kinds(s) {   // 작업 상태 세 칸(ISSUE-050): 매니저가 카드�
     const list = all.filter(c => c.kind === k);
     const box = el("div", "kind " + k); const h = el("h3", "", label + " · " + list.length + " "); box.append(h);
     if (k === "stopped" && s.spent) {   // 소진으로 닫았다가 풀린 계정(ISSUE-052)
-      const x = el("button", "go", "풀린 " + s.spent + "개 한꺼번에 열고 이어서"); x.onclick = () => act("resume_all", "", 0); h.append(x);
+      const x = el("button", "go", "풀린 " + s.spent + "개 한꺼번에 이어서"); x.onclick = () => act("resume_all", "", 0); h.append(x);
     }
     if (k === "stopped") {   // 시각 예약(ISSUE-068): 그 시각부터 그날 풀리는 것을 저절로 열고 이어서
       const sc = s.spent_schedule || "";
@@ -767,7 +767,7 @@ function renderInner(s) {
     const li = el("li", "", t.text + " ");
     if (t.hwnd) { const x = el("button", "", "창 앞으로"); x.onclick = () => act("focus", t.key, t.hwnd); li.append(x); }
     if (t.resume) { const x = el("button", "go", "열고 이어서"); x.onclick = () => act("resume", t.key, 0); li.append(x); }
-    if (t.resume_all) { const x = el("button", "go", "한꺼번에 열고 이어서 (" + t.resume_all + ")"); x.onclick = () => act("resume_all", "", 0); li.append(x); }
+    if (t.resume_all) { const x = el("button", "go", "한꺼번에 이어서 (" + t.resume_all + ")"); x.onclick = () => act("resume_all", "", 0); li.append(x); }
     if (t.assign) li.append(assignBtn(t.assign.group, t.assign.item));
     ul.append(li);
   }

@@ -117,7 +117,7 @@ def closed_stamp(record) -> str:
     """기록의 마지막 시각(ISO 분 단위 글자라 글자 비교로 순서가 맞다)."""
     if not isinstance(record, dict):
         return ""
-    return max(str(record.get("at") or ""), str(record.get("opened") or ""))
+    return max(str(record.get(k) or "") for k in ("at", "opened", "tried"))   # tried: 열고 이어서를 시도한 때(ISSUE-077)
 
 
 def merge_closed_states(*sources, now: datetime | None = None) -> dict:

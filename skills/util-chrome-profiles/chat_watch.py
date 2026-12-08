@@ -103,6 +103,47 @@ def menu_tree(account_history: dict | None, project_names: list[str], marks: lis
             "history": [item(u, r) for u, r in chats][:MENU_CHATS]}
 
 
+def _norm(text: str) -> str:
+    return " ".join(str(text or "").split()).casefold()
+
+
+def search_chats(history: dict | None, query: str, chat_lists: dict | None = None) -> list[dict]:
+    """모든 계정에서 대화 찾기(ISSUE-074): 작업 기록(chat_history) + 계정별 대화 목록(account_chat_lists)의
+    대화 제목·프로젝트에 query 의 낱말이 모두 든 것. 띄어쓰기는 달라도 찾는다('학기말성적' = '학기말 성적').
+    [{sid, url, title, project, seen, status, list}] — 최근 본 순, 같은 계정·같은 대화는 한 줄. query 가 비면 전부."""
+    rows: dict[tuple[str, str], dict] = {}
+    for sid, account in (history if isinstance(history, dict) else {}).items():
+        for url, rec in (account if isinstance(account, dict) else {}).items():
+            if isinstance(rec, dict) and url:
+                rows[(sid, url)] = {"sid": sid, "url": url, "title": str(rec.get("title") or ""),
+                                    "project": str(rec.get("project") or ""), "seen": str(rec.get("seen") or ""),
+                                    "status": str(rec.get("status") or ""), "list": ""}
+    for sid, entries in (chat_lists if isinstance(chat_lists, dict) else {}).items():
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, dict):
+                continue
+            for item in entry.get("items") or []:
+                if not isinstance(item, dict) or not (item.get("url") or item.get("title")):
+                    continue
+                url = str(item.get("url") or "")
+                row = rows.get((sid, url)) if url else None
+                if row is None:
+                    row = {"sid": sid, "url": url, "title": str(item.get("title") or ""),
+                           "project": str(item.get("project") or ""), "seen": "", "status": "", "list": ""}
+                    rows[(sid, url or f"title:{_norm(item.get('title'))}")] = row
+                row["title"] = row["title"] or str(item.get("title") or "")
+                row["project"] = row["project"] or str(item.get("project") or "")
+                row["list"] = row["list"] or str(entry.get("name") or "")
+    terms = _norm(query).split()
+
+    def hit(row: dict) -> bool:
+        hay = _norm(f"{row['title']} {row['project']} {row['list']}")
+        tight = hay.replace(" ", "")
+        return all(t in hay or t in tight for t in terms)
+
+    return sorted((r for r in rows.values() if hit(r)), key=lambda r: r["seen"], reverse=True)
+
+
 def watch_due(lift: datetime | None, fired: str, now: datetime) -> bool:
     """풀린 시각 lift 에서 2분 지났고, 그 풀림에 아직 안 했으면 True."""
     return bool(lift) and now >= lift + timedelta(minutes=WATCH_DELAY_MIN) and _iso(lift) != fired

@@ -3051,6 +3051,100 @@ class ProjectIdsDialog(QDialog):
             self.reload()
 
 
+class ChatSearchDialog(QDialog):
+    """모든 프로필에서 대화 찾기(ISSUE-074): 낱말을 적으면 그 말이 제목·프로젝트에 든 대화와 그 대화의 프로필."""
+
+    COLS = ["프로필", "그룹", "대화 제목", "프로젝트", "마지막으로 본 때"]
+
+    def __init__(self, mgr: "Manager"):
+        super().__init__(mgr)
+        self.mgr = mgr
+        self.rows: list[dict] = []
+        self.setWindowTitle("모든 프로필에서 대화 찾기")
+        self.resize(900, 520)
+        layout = QVBoxLayout(self)
+        self.query = QLineEdit()
+        self.query.setPlaceholderText("찾을 말 (여러 낱말은 모두 든 것만, 띄어쓰기 달라도 됨)")
+        self.query.setClearButtonEnabled(True)
+        self.query.textChanged.connect(self.reload)
+        self.query.returnPressed.connect(lambda: self.open_row(self.table.currentRow()))
+        layout.addWidget(self.query)
+        self.table = QTableWidget(0, len(self.COLS))
+        self.table.setHorizontalHeaderLabels(self.COLS)
+        self.table.horizontalHeader().setStretchLastSection(False)
+        for col, width in enumerate((170, 110, 360, 130, 110)):
+            self.table.setColumnWidth(col, width)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.cellDoubleClicked.connect(lambda row, _col: self.open_row(row))
+        layout.addWidget(self.table, 1)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        row = QHBoxLayout()
+        open_btn = QPushButton("그 프로필로 대화 열기")
+        open_btn.setToolTip("더블클릭·Enter 도 됩니다. 그 계정 창이 열려 있으면 새 탭, 없으면 새 창으로 엽니다.")
+        open_btn.clicked.connect(lambda: self.open_row(self.table.currentRow()))
+        copy_btn = QPushButton("대화 주소 복사")
+        copy_btn.clicked.connect(self.copy_url)
+        close_btn = QPushButton("닫기")
+        close_btn.clicked.connect(self.reject)
+        row.addWidget(open_btn)
+        row.addWidget(copy_btn)
+        row.addStretch()
+        row.addWidget(close_btn)
+        layout.addLayout(row)
+        self.reload()
+
+    def labels(self, sid: str) -> tuple[str, str]:
+        key = self.mgr.local_key(sid)
+        if key:
+            return self.mgr.work_label(key), self.mgr.group_of(key) or ""
+        return self.mgr.work_label(sid) + " (다른 PC)", ""
+
+    def reload(self, *_):
+        self.rows = chat_watch.search_chats(self.mgr.cfg.get("chat_history", {}), self.query.text(),
+                                            self.mgr.cfg.get("account_chat_lists", {}))
+        self.table.setRowCount(len(self.rows))
+        for i, rec in enumerate(self.rows):
+            profile, group = self.labels(rec["sid"])
+            seen = rec["seen"][5:16].replace("T", " ") if rec["seen"] else (f"목록: {rec['list']}" if rec["list"] else "")
+            for col, text in enumerate((profile, group, rec["title"] or "(제목 없음)", rec["project"], seen)):
+                cell = QTableWidgetItem(text)
+                cell.setToolTip(rec["url"] or text)
+                self.table.setItem(i, col, cell)
+        if self.rows:
+            self.table.selectRow(0)
+        accounts = len({r["sid"] for r in self.rows})
+        self.note.setText(f"{len(self.rows)}개 대화 · {accounts}개 프로필. 매니저가 창에서 본 대화의 제목만 들어 있습니다"
+                          "(본문 검색 아님). 안 보이는 대화는 그 프로필 창을 열어 왼쪽 대화 목록이 보이면 쌓입니다.")
+
+    def current(self, row: int) -> dict | None:
+        return self.rows[row] if 0 <= row < len(self.rows) else None
+
+    def open_row(self, row: int):
+        rec = self.current(row)
+        if not rec:
+            return
+        key = self.mgr.local_key(rec["sid"])
+        if not key or self.mgr.is_memo(key) or not rec["url"]:
+            why = ("이 PC 에 없는 프로필입니다." if not key else
+                   "주소를 모르는 대화입니다(이름만 적어 둔 대화)." if not rec["url"] else "메모 계정이라 창이 없습니다.")
+            QMessageBox.information(self, "대화 열기", f"{why}\n프로필: {self.labels(rec['sid'])[0]}\n대화: {rec['title']}")
+            return
+        self.mgr.open_chat_url(key, rec["url"])
+        self.mgr.statusBar().showMessage(f"{self.mgr.work_label(key)}: '{rec['title']}' 대화로 들어갑니다.", 8000)
+        self.accept()
+
+    def copy_url(self):
+        rec = self.current(self.table.currentRow())
+        if rec and rec["url"]:
+            QApplication.clipboard().setText(rec["url"])
+            self.note.setText(f"복사함: {rec['url']}")
+
+
 class AccountChatListsDialog(QDialog):
     """계정마다 주제 목록을 만들고, 직접 적거나 열린 Claude 프로젝트 대화를 담는다."""
 
@@ -4227,6 +4321,8 @@ class Manager(QMainWindow):
         self.thumbs.itemSelectionChanged.connect(self.on_thumb_selection)
         self.thumbs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.thumbs.customContextMenuRequested.connect(self.thumb_menu)
+        search_key = QShortcut(QKeySequence("Ctrl+F"), self)   # 모든 프로필에서 대화 찾기(ISSUE-074)
+        search_key.activated.connect(self.search_chats)
         delete_key = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.thumbs)
         delete_key.setContext(Qt.ShortcutContext.WidgetShortcut)
         delete_key.activated.connect(self.close_selected_thumbs)
@@ -9205,6 +9301,7 @@ class Manager(QMainWindow):
         menu.addAction("답글 모아보기", self.show_replies)
         menu.addSeparator()
         sub = menu.addMenu("↪ 대화로 들어가기")
+        sub.addAction("🔎 모든 프로필에서 대화 찾기… (Ctrl+F)", self.search_chats)
         sub.addAction("프로젝트 대화 목록 맨 위(가장 최근) 대화로", lambda: self.enter_project_chat("top"))
         sub.addAction("프로젝트 대화 목록 맨 아래 대화로", lambda: self.enter_project_chat("bottom"))
         sub = menu.addMenu("✎ 대화 이름")
@@ -9660,6 +9757,10 @@ class Manager(QMainWindow):
 
     def manage_account_chat_lists(self, key: str):
         AccountChatListsDialog(self, key).exec()
+
+    def search_chats(self, *_):
+        """모든 프로필에서 대화 제목으로 찾기(ISSUE-074)."""
+        ChatSearchDialog(self).exec()
 
     # ───── 대화 이름으로 들어가기 (ISSUE-034) ─────
     def saved_chats(self, key: str) -> list[tuple[str, dict]]:

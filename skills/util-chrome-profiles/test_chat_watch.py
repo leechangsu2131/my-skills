@@ -42,3 +42,18 @@ def test_watch_due():
     assert cw.watch_due(lift, "", now + timedelta(minutes=1))
     assert not cw.watch_due(lift, "2026-12-04T23:00", now + timedelta(minutes=5))   # 이 풀림엔 이미 함
     assert "23:02 이어서 예정" in cw.watch_wait_note(lift)
+
+
+def test_search_chats_across_accounts():
+    """ISSUE-074: 모든 계정에서 제목·프로젝트로 찾기, 낱말 모두, 띄어쓰기 무시, 최근 본 순, 목록 항목도."""
+    h = {"acct:a": {U1: {"title": "학기말 성적 처리", "project": "업무", "seen": "2026-12-04T10:00"}},
+         "acct:b": {U2: {"title": "투자 시트 정리", "project": "투자", "seen": "2026-12-05T09:00"}}}
+    lists = {"acct:b": [{"name": "⭐ 북마크", "items": [{"title": "투자 시트 정리", "url": U2},
+                                                     {"title": "성적 이름만 적은 대화"}]}]}
+    found = cw.search_chats(h, "학기말성적", lists)
+    assert [(r["sid"], r["url"]) for r in found] == [("acct:a", U1)]
+    assert [r["sid"] for r in cw.search_chats(h, "성적", lists)] == ["acct:a", "acct:b"]
+    assert cw.search_chats(h, "투자 정리", lists)[0]["list"] == "⭐ 북마크"   # 기록과 목록이 한 줄로
+    assert [r["sid"] for r in cw.search_chats(h, "", lists)][:2] == ["acct:b", "acct:a"]   # 최근 본 순
+    assert cw.search_chats(h, "업무 투자", lists) == []
+    assert cw.search_chats(None, "x", None) == []

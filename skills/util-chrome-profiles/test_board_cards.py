@@ -224,3 +224,14 @@ def test_stale_page_banner_detected():
     assert cp.is_stale_page("…  이 페이지는 최신 버전이\n아닙니다. 계속하려면 페이지를 새로고침하세요. 새로고침")
     assert cp.is_stale_page("This page is out of date. Refresh")
     assert not cp.is_stale_page("새로고침 해 보세요") and not cp.is_stale_page(None)
+
+
+def test_board_summary_for_foreman():
+    """ISSUE-089: 작업반장용 그룹 작업표 요약 — 상태별 개수, 남은 일은 진행·MR중·막힘·검토·대기 차례, 선생님·완료는 빼고."""
+    fake = SimpleNamespace(task_boards={"홈페이지": board(), "투자": {"error": "구글 문서 읽기 실패"}},
+                           BOARD_OPEN_HEADS=cp.Manager.BOARD_OPEN_HEADS)
+    s = cp.Manager.board_summary(fake, "홈페이지")
+    assert s["counts"]["선생님"] == 2 and s["counts"]["막힘"] == 1
+    assert [r["id"] for r in s["open"]] == ["T59", "T54"]   # 진행 → 막힘
+    assert s["open"][0]["worker"] == "claude-web-163"
+    assert cp.Manager.board_summary(fake, "투자")["error"] and cp.Manager.board_summary(fake, "없음") is None

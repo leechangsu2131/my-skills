@@ -9183,6 +9183,28 @@ class Manager(QMainWindow):
                 f"{at}에 토큰이 끝나 멈췄던 대화: {title or '(제목 모름)'} — {state}" + (f", {resume} 풀림" if resume else "")
                 + "\n아직 이어서 안 함 → 열기 ▾ → '소진된 것 모두 이어서'(이어 가면 표시가 사라짐)", True)
 
+    def recent_chat_mark(self, key: str) -> tuple[str, str] | None:
+        """매니저 '작업·상태' 칸의 최근 대화(소진 표시가 없을 때, ISSUE-083): (짧은 글, 말풍선).
+        그 계정이 마지막으로 연 대화(last_chat_urls — 공유 설정이라 닫힌 계정·다른 PC 것도)의 제목을 대화 기록에서 찾는다."""
+        sid = self.sid(key)
+        url = self.cfg.get("last_chat_urls", {}).get(sid)
+        if not url:
+            return None
+        rec = (self.cfg.get("chat_history", {}).get(sid) or {}).get(url) or {}
+        title = str(rec.get("title") or "")
+        if not title:   # 기록에 제목이 아직 없으면 열린 창 제목에서
+            for hwnd, st in self.windows.items():
+                if st.get("key") == key and st.get("chat_url") == url and is_claude_title(win_title(hwnd)):
+                    title = chat_title_from_window(win_title(hwnd))
+                    break
+        if not title:
+            return None
+        project = str(rec.get("project") or "")
+        seen = str(rec.get("seen") or "")
+        tip = f"최근 대화: {title}" + (f" (프로젝트 {project})" if project else "") + (
+            f" · {seen[5:10].replace('-', '/')} {seen[11:16]} 봄" if len(seen) >= 16 else "")
+        return f"「{title[:18].rstrip()}{'…' if len(title) > 18 else ''}」", tip
+
     def pause_text(self, key: str, now_dt: datetime) -> str | None:
         resume = self.pause_of(key)
         if not resume:
@@ -9475,11 +9497,13 @@ class Manager(QMainWindow):
                 mark = self.spent_mark(wkey, now_dt) if profile and not self.is_memo(wkey) else None
                 if mark and (not pause_badge or pause_badge.startswith("⏸")):   # 멈춘 대화 이름까지(ISSUE-081)
                     pause_badge = mark[0]
+                recent = self.recent_chat_mark(wkey) if profile and not mark and not self.is_memo(wkey) else None
                 state, state_tip = self.column_state(item, wkey)
                 item.setText(2, " ".join(t for t in (fmt_hm(now - w["start"]) if w else "", state,
-                                                     pause_badge or "") if t))
+                                                     pause_badge or "", recent[0] if recent else "") if t))
                 item.setToolTip(2, "\n".join(t for t in (self.work_text(wkey, now) if w else "", state_tip,
-                                                          pause or "", mark[1] if mark else "") if t))
+                                                          pause or "", mark[1] if mark else "",
+                                                          recent[1] if recent else "") if t))
                 lifted = bool(mark and mark[2])   # 소진됐다 풀렸는데 아직 안 이어 감 — 청록 글 + 이름 칸 빨간 점
                 item.setForeground(2, QBrush(WORK_ALERT_COLOR) if w and w.get("alerted") else
                                    QBrush(LIFTED_COLOR) if lifted else QBrush())

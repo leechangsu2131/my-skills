@@ -7581,7 +7581,7 @@ class Manager(QMainWindow):
         if changed:
             self.save_chat_items()
 
-    def recommend_action(self, hwnd: int) -> tuple[str, str]:
+    def recommend_action(self, hwnd: int, _warned: bool = False) -> tuple[str, str]:
         """창 하나의 추천 행동과 까닭. ('continue'|'new'|'look'|'wait'|'', 까닭). ''는 아직 모름(claude 창이 아니거나 못 읽음)."""
         st = self.windows.get(hwnd)
         if not st or not st["folder"]:
@@ -7589,8 +7589,11 @@ class Manager(QMainWindow):
         key = st["key"]
         if self.is_hard_pause(key) or self.is_claude_excluded(key):
             return "wait", "일시 중지·제외 프로필"
-        if self.pause_of(key):
-            return "wait", "⏸ 사용량 일시 중지 중"
+        resume = self.pause_of(key)
+        if resume and not _warned:   # 완전 일시 중지는 위에서 걸렀으니 90% 같은 경고 — 멈춘 게 아님, 답에 맞는 추천 + 경고(ISSUE-087)
+            rec, why = self.recommend_action(hwnd, _warned=True)
+            pct = (self.pause_entry(key) or {}).get("pct")
+            return rec, (f"{why} · " if why else "") + f"⚠ 사용량 {pct or '?'}% — {resume:%H:%M} 초기화, 큰 일은 그 뒤에"
         r = self.replies.get(hwnd)
         if not r:
             return "", ""
@@ -7684,7 +7687,8 @@ class Manager(QMainWindow):
                         or key not in self.profile_info or self.is_claude_excluded(key)):
                     continue
                 cards.append(self.dashboard_card(key, now_dt, todo))
-            groups.append({"name": group.text(0), "cards": cards, **self.board_card_extras(group.text(0), cards, todo)})
+            groups.append({"name": group.text(0), "cards": cards, "repo": self.cfg.get("group_repos", {}).get(group.text(0), ""),
+                           **self.board_card_extras(group.text(0), cards, todo)})
         spent = [r for _k, _u, r in self.spent_targets(now_dt)] + [r for _k, _h, _u, r in self.spent_open_targets(now_dt)]
         if spent:   # 소진됐다가 풀린 계정(ISSUE-052·077) — 닫힌 것·열린 창 모두 한꺼번에 이어서
             n_int = sum(1 for r in spent if r["state"] == "interrupted")
@@ -7830,7 +7834,7 @@ class Manager(QMainWindow):
             "kind": kind, "kind_note": kind_note, "blocked": blocked,
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중",
             "commands": self.card_commands(hwnd, reply) if hwnd else [],
-            "key": key, "hwnd": hwnd, "open": bool(hwnds), "name": name, "worker": worker,
+            "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "open": bool(hwnds), "name": name, "worker": worker,
             "chat_title": chat_title, "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
             "recents": [{**r, "current": bool(hwnd) and r["url"] == self.windows[hwnd].get("chat_url")}
                         for r in getattr(self, "recent_chats", {}).get(key, [])[:3]],
@@ -9266,6 +9270,15 @@ class Manager(QMainWindow):
         return (f"↺{at} 소진→{resume} 풀림{quoted}" if resume else f"↺{at} 소진·풀림{quoted}",
                 f"{at}에 토큰이 끝나 멈췄던 대화: {title or '(제목 모름)'} — {state}" + (f", {resume} 풀림" if resume else "")
                 + "\n아직 이어서 안 함 → 열기 ▾ → '소진된 것 모두 이어서'(이어 가면 표시가 사라짐)", True)
+
+    def card_recent(self, sid: str) -> dict | None:
+        """그 계정이 마지막으로 연 대화(공유 설정 — 닫힌 계정·다른 PC 것도): 현황판·작업반장용(ISSUE-087)."""
+        url = self.cfg.get("last_chat_urls", {}).get(sid)
+        if not url:
+            return None
+        rec = (self.cfg.get("chat_history", {}).get(sid) or {}).get(url) or {}
+        return {"url": url, "title": str(rec.get("title") or ""), "project": str(rec.get("project") or ""),
+                "status": str(rec.get("status") or ""), "seen": str(rec.get("seen") or "")}
 
     def recent_chat_mark(self, key: str) -> tuple[str, str] | None:
         """매니저 '작업·상태' 칸의 최근 대화(소진 표시가 없을 때, ISSUE-083): (짧은 글, 말풍선).

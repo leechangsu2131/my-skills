@@ -54,6 +54,13 @@ def test_recommend_actions(tmp_path, monkeypatch):
         assert mgr.recommend_action(103)[0] == "wait"       # 답하는 중
         mgr.replies[103] = chat("내 답 필요")
         assert mgr.recommend_action(103)[0] == "look"
+        # ISSUE-087: 90% 경고는 일시 중지가 아님 — 답에 맞는 추천 + 경고 글
+        mgr.pauses[mgr.sid("Profile 3")] = {"resume": "2026-12-10T00:20", "kind": "warn", "pct": 90}
+        rec, why = mgr.recommend_action(103)
+        assert rec == "look" and "⚠ 사용량 90%" in why and "일시 중지" not in why
+        mgr.pauses[mgr.sid("Profile 3")]["kind"] = "pause"   # 진짜 일시 중지면 그대로 기다림
+        assert mgr.recommend_action(103)[0] == "wait"
+        mgr.pauses.pop(mgr.sid("Profile 3"))
         mgr.replies[103] = chat("메시지 없음")
         assert mgr.recommend_action(103)[0] == "new"
 

@@ -30,7 +30,8 @@ def test_board_card_extras():
     assert rows["math-3-2-6-perf"]["tasks"][0]["who"] == "163"
     texts = [t["text"] for t in todo]
     assert any(t.startswith("❗ 홈페이지: math-3-2-5-perf") for t in texts)
-    assert any(t.startswith("⚠ 홈페이지: mor-3-2-6-perf") and "T53(164)" in t for t in texts)
+    # T53·T58 은 같은 작업자(164)의 일이고 둘 다 '선생님'(확인 대기) — 두 곳에서 맡은 게 아님(ISSUE-087)
+    assert not any(t.startswith("⚠ 홈페이지: mor-3-2-6-perf") for t in texts)
     # 저장소에 없는 항목도 대화로 — 열린 창이면 그 창 번호가 붙고, '작업표엔 없음' 📝
     assert rows["라운지"]["flag"] == "no_task" and rows["라운지"]["chats"][0]["hwnd"] == 11
     assert any(t.startswith("📝 홈페이지: 라운지") for t in texts)

@@ -8,7 +8,7 @@
 
 ## 이슈 로그와 무엇이 다른가
 
-> 한 스킬만 쓰는 요령은 여기가 아니라 그 스킬의 `KNOWHOW.md` 에 둔다(본보기 `skills/util-chrome-profiles/KNOWHOW.md`). 이 폴더는 **여러 스킬이 함께 쓰는** 화면·도구만.
+> 한 스킬만 쓰는 요령은 여기가 아니라 그 스킬의 `SKILL.md` '## 고칠 때'(길면 `KNOWHOW.md`)에 둔다(본보기 `skills/util-chrome-profiles/KNOWHOW.md`). 이 폴더는 **여러 스킬이 함께 쓰는** 화면·도구만.
 
 | | `skills/<스킬>/ISSUES.md` | `docs/knowhow/<분야>.md` |
 |---|---|---|

@@ -2918,6 +2918,46 @@ def test_code_update_restarts_itself_when_stable_and_idle(tmp_path, monkeypatch,
         mgr.close()
 
 
+def test_restart_button_restarts_now_with_guards(tmp_path, monkeypatch, qapp):
+    """ISSUE-086: '🔄 다시 켜기' 단추 — 문법 오류면 안 켜고, 하던 일이 있으면 묻고(아니오면 안 켬),
+    켤 때는 사람이 앞에 있으니 저장 담당을 넘겨받는다. 새 판을 받으면 단추 글이 바뀐다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        launched, logs, warned, asked = [], [], [], []
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args, **kw: launched.append(args))
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append(title))
+        monkeypatch.setattr(cp.QApplication, "quit", lambda: None)
+        checked = []
+        monkeypatch.setattr(mgr, "check_writer", lambda flush=True: flush and checked.append(1))
+        broken = ["chrome_profiles.py"]
+        monkeypatch.setattr(cp.code_update, "broken_files", lambda folder=None: list(broken))
+        monkeypatch.setattr(cp.QMessageBox, "warning", lambda *a, **kw: warned.append(a))
+        answer = {"v": cp.QMessageBox.StandardButton.No}
+        monkeypatch.setattr(cp.QMessageBox, "question", lambda *a, **kw: asked.append(a) or answer["v"])
+
+        assert mgr.restart_button.text() == "🔄 다시 켜기"
+        mgr.restart_button.click()
+        assert warned and not launched   # 문법 오류
+        broken.clear()
+        mgr.pending_continue["Profile 1"] = cp.time.time() + 300
+        mgr.restart_now()
+        assert asked and not launched   # 하던 일 — '아니오'
+        answer["v"] = cp.QMessageBox.StandardButton.Yes
+        mgr.restart_now()
+        assert len(launched) == 1 and "--restarted" in launched[0] and logs[-1] == "단추로 다시 켜기"
+        assert checked and not mgr._auto_restarting   # 사람이 눌렀으니 담당 넘겨받음
+
+        mgr.auto_restart_box.setChecked(False)
+        monkeypatch.setattr(mgr, "notify", lambda *a, **kw: None)
+        monkeypatch.setattr(cp.code_update, "changed_since", lambda start: ["chrome_profiles.py"])
+        mgr.check_code_update()
+        assert mgr.restart_button.text() == "🔄 새 판으로 다시 켜기"
+    finally:
+        mgr.pending_continue.clear()
+        mgr._auto_restarting = False
+        mgr.close()
+
+
 def test_code_update_shows_new_version_note(tmp_path, monkeypatch, qapp):
     """ISSUE-075: 켠 뒤 코드가 바뀌면 창 제목에 '새 판 있음', 알림은 한 번만, 저장 담당 표시와 함께."""
     mgr = _make_manager(tmp_path, monkeypatch)

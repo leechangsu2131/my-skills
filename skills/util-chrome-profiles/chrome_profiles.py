@@ -692,6 +692,7 @@ def reply_status(info: dict | None, paused: bool = False) -> str:
 
 CLOSE_STATE_LABEL = {"interrupted": "중단됨", "asking": "질문으로 끝남", "done": "답 받음", "unknown": "모름"}
 CLOSE_STATE_ORDER = ("interrupted", "asking", "done", "unknown")   # 한 계정에 창이 여럿이면 앞쪽 것을 남김
+RESTART_IDLE = 30   # 새 판으로 저절로 다시 켜기 전, 사람이 키보드·마우스를 안 쓴 초(ISSUE-084)
 AUTO_CLOSE_AFTER = 60   # 일시 중지를 본 뒤 이만큼(초) 지나 자동으로 닫음 — 잘려 끝난 답을 한 번 더 읽고, 사람이 볼 틈(ISSUE-079)
 SPENT_RETRY_MIN = 10   # '이어서'를 시도한 소진 기록은 이만큼(분) 지나야 다시 목록에(ISSUE-077)
 
@@ -4502,6 +4503,12 @@ class Manager(QMainWindow):
                                        "'소진된 것 모두 이어서'로 다시 연다. 일 그룹 창만(미분류·메모 제외), 보고 있는 창·치는 중엔 안 닫음")
         self.auto_close_box.setChecked(self.cfg.get("auto_close_paused", False))
         self.auto_close_box.toggled.connect(self.save)
+        self.auto_restart_box = QCheckBox("새 판이면 저절로 다시 켜기")
+        self.auto_restart_box.setToolTip(f"매니저 코드가 바뀌면(저장소를 받음) 1분 넘게 그대로이고 문법이 맞을 때, 사람이 {RESTART_IDLE}초 "
+                                         "손을 안 쓰고 매니저가 하던 일(창 열기·이어서·맡기기·대화 상자)이 없으면 저절로 껐다 켠다. "
+                                         "창 자리·최소화는 그대로, 켤 때 Claude 창 자동 열기는 안 함(ISSUE-084)")
+        self.auto_restart_box.setChecked(self.cfg.get("auto_restart", True))
+        self.auto_restart_box.toggled.connect(self.save)
         self.max_box = QCheckBox("작은 창은 최대화")
         self.max_box.setToolTip(f"프로필을 최대화로 열고, 자동화(일괄 입력·지침 바꾸기·대화 들어가기) 전에 폭 {SMALL_WINDOW_WIDTH} 미만인 창만 최대화한다 "
                                 "— 아주 작은 창은 페이지 모양이 달라 틀리기 쉬움. 바둑판으로 나눈 창은 그대로 둔다")
@@ -4570,6 +4577,7 @@ class Manager(QMainWindow):
         checks.addWidget(self.peek_bg_box)
         checks.addWidget(self.front_box)
         checks.addWidget(self.auto_close_box)
+        checks.addWidget(self.auto_restart_box)
         checks2 = QHBoxLayout()
         checks2.addWidget(self.max_box)
         checks2.addWidget(self.click_box)
@@ -4697,10 +4705,12 @@ class Manager(QMainWindow):
         self.watch_timer.timeout.connect(self.run_spent_schedule)   # 시각 예약 열고 이어서(ISSUE-068)
         self.watch_timer.start(30000)
         self._code_changed: list[str] = []
+        self._code_snapshot: dict[str, float] = {}   # 앞 차례에 본 코드 시각 — 1분 그대로여야 다시 켬(ISSUE-084)
+        self._auto_restarting = False
         self.code_timer = QTimer(self)   # 켠 뒤 코드가 바뀌었는지 1분마다(ISSUE-075)
         self.code_timer.timeout.connect(self.check_code_update)
         self.code_timer.start(60_000)
-        if self.startup_claude_box.isChecked():
+        if self.startup_claude_box.isChecked() and "--restarted" not in sys.argv:   # 새 판으로 다시 켠 것이면 안 엶
             QTimer.singleShot(3500, self.open_startup_claude_profiles)
 
     # ───── 그룹 / 프로필 트리 ─────
@@ -5453,7 +5463,10 @@ class Manager(QMainWindow):
         """켠 뒤 코드가 바뀌었으면(저장소를 받음) 창 제목에 '새 판 있음'을 띄우고 한 번 알린다(ISSUE-075).
         예전 판이 며칠씩 돌며 새 규칙을 모른 채 공유 설정을 저장한 일이 있어서(12-04~12-08)."""
         changed = code_update.changed_since(CODE_AT_START)
-        if not changed or changed == self._code_changed:
+        if changed and changed == self._code_changed:
+            self.try_auto_restart()
+            return
+        if not changed:
             return
         first = not self._code_changed
         self._code_changed = changed
@@ -5463,8 +5476,58 @@ class Manager(QMainWindow):
         self.statusBar().showMessage(f"매니저 코드가 바뀌었습니다({names}). 다시 켜야 새 판으로 돕니다.", 60000)
         if first:
             automation_log("새 판 있음", [f"켠 뒤 바뀐 코드: {names}"])
-            self.notify("🔄 매니저 새 판", "코드가 바뀌었습니다. 매니저를 껐다가 다시 켜 주세요"
-                        "(그전까지는 예전 판으로 돕니다).", 15)
+            self.notify("🔄 매니저 새 판", "코드가 바뀌었습니다. " + (
+                "손을 안 쓸 때 저절로 다시 켭니다." if self.auto_restart_box.isChecked() else
+                "매니저를 껐다가 다시 켜 주세요(그전까지는 예전 판으로 돕니다)."), 15)
+        self.try_auto_restart()
+
+    def restart_blocker(self) -> str:
+        """지금 새 판으로 다시 켜면 안 되는 까닭('' = 켜도 됨, ISSUE-084)."""
+        if not self.auto_restart_box.isChecked():
+            return "꺼 둠"
+        stamps = code_update.code_stamps()
+        stable = stamps == self._code_snapshot
+        self._code_snapshot = stamps
+        if not stable:
+            return "코드가 바뀌는 중"
+        broken = code_update.broken_files()
+        if broken:
+            return "문법 오류 " + ", ".join(broken[:3])
+        if user_idle_seconds() < RESTART_IDLE:
+            return "사용 중"
+        if (self.building or QApplication.activeModalWidget() or QApplication.activePopupWidget()
+                or any(isinstance(w, QProgressDialog) and w.isVisible() for w in QApplication.topLevelWidgets())):
+            return "대화 상자·진행 창"
+        if (self.launch_queue or self.pending_continue or self.pending_send or self.pending_assign
+                or self.pending_url or self.project_start_keys):
+            return "하던 일"
+        return ""
+
+    def try_auto_restart(self) -> None:
+        reason = self.restart_blocker()
+        if reason:
+            if reason not in ("꺼 둠", "코드가 바뀌는 중", "사용 중"):
+                self.statusBar().showMessage(f"🔄 새 판으로 다시 켜기를 미룸 — {reason}", 20000)
+            return
+        self.auto_restart()
+
+    def auto_restart(self) -> None:
+        """새 판으로 다시 켠다: 새 프로세스를 띄우고(앞 판이 끝나길 기다림) 이 판은 저장 뒤 끈다(ISSUE-084)."""
+        state = "hidden" if not self.isVisible() else "min" if self.isMinimized() else "max" if self.isMaximized() else "normal"
+        geo = self.normalGeometry() if self.isMaximized() or self.isMinimized() else self.geometry()
+        rect = (geo.x(), geo.y(), geo.width(), geo.height()) if geo.width() > 0 else None
+        script = str(Path(__file__).resolve())
+        args = [sys.executable, script] + code_update.restart_args(sys.argv[1:], os.getpid(), rect, state)
+        try:
+            subprocess.Popen(args, cwd=str(Path(script).parent), close_fds=True,
+                             creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+        except OSError as exc:
+            self.statusBar().showMessage(f"🔄 새 판으로 다시 켜지 못했습니다 — {exc}", 30000)
+            return
+        automation_log("새 판으로 저절로 다시 켜기", [f"바뀐 코드: {', '.join(self._code_changed[:6])}"])
+        self._auto_restarting = True
+        self.close()
+        QApplication.quit()
 
     def sync_config_from_disk(self) -> None:
         """다른 PC(OneDrive)가 설정 파일을 바꿨으면 합쳐서 받아들인다."""
@@ -5516,6 +5579,7 @@ class Manager(QMainWindow):
         boxes = {"filter": self.filter_box, "pause_scan": self.pause_box, "reply_scan": self.reply_box,
                  "reply_toast": self.reply_toast_box, "peek_bg_claude": self.peek_bg_box, "maximize": self.max_box,
                  "claude_tab_front": self.front_box, "auto_close_paused": self.auto_close_box,
+                 "auto_restart": self.auto_restart_box,
                  "auto_click": self.click_box, "auto_unminimize": self.unminimize_box,
                  "keep_rendering": self.render_box, "startup_open_claude": self.startup_claude_box}
         self.building = True
@@ -5583,6 +5647,7 @@ class Manager(QMainWindow):
                         reply_scan=self.reply_box.isChecked(), reply_toast=self.reply_toast_box.isChecked(),
                         peek_bg_claude=self.peek_bg_box.isChecked(), claude_tab_front=self.front_box.isChecked(),
                         auto_close_paused=self.auto_close_box.isChecked(), maximize=self.max_box.isChecked(),
+                        auto_restart=self.auto_restart_box.isChecked(),
                         auto_click=self.click_box.isChecked(), auto_unminimize=self.unminimize_box.isChecked(),
                         keep_rendering=self.render_box.isChecked(),
                         startup_open_claude=self.startup_claude_box.isChecked())
@@ -11035,7 +11100,8 @@ class Manager(QMainWindow):
             self.run_steps(windows, steps, "주소를 넣었습니다")
 
     def closeEvent(self, event):
-        self.check_writer()   # 끄는 사람이 이 PC 앞에 있으니 담당을 넘겨받아 저장(ISSUE-066)
+        if not self._auto_restarting:   # 저절로 다시 켤 때는 사람이 앞에 있다고 보지 않음 — 담당은 그대로(ISSUE-084)
+            self.check_writer()   # 끄는 사람이 이 PC 앞에 있으니 담당을 넘겨받아 저장(ISSUE-066)
         self.save()
         if self.dashboard:
             self.dashboard.stop()
@@ -11063,8 +11129,22 @@ def main():
                 widget.statusBar().showMessage(f"오류가 있었습니다: {value} — error.log 에 적음", 30000)
 
     sys.excepthook = log_exception
+    old_pid = code_update.arg_value(sys.argv, "--wait-pid")
+    if old_pid and old_pid.isdigit():   # 새 판으로 다시 켠 것: 앞 판이 끝나길 기다림(ISSUE-084)
+        code_update.wait_for_exit(int(old_pid))
     window = Manager()
-    window.show()
+    geo = code_update.arg_value(sys.argv, "--geometry")
+    if geo and len(geo.split(",")) == 4 and all(v.lstrip("-").isdigit() for v in geo.split(",")):
+        window.setGeometry(*(int(v) for v in geo.split(",")))
+    state = code_update.arg_value(sys.argv, "--window-state")
+    if state:   # 다시 켠 창은 쓰던 창을 가리거나 앞으로 뺏지 않게
+        window.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+    if state == "min":
+        window.showMinimized()
+    elif state == "max":
+        window.showMaximized()
+    elif state != "hidden":
+        window.show()
     QTimer.singleShot(3000, window.start_dashboard_server)   # 현황판 서버는 늘 켜 둠(탭은 안 엶, ISSUE-073)
     sys.exit(app.exec())
 

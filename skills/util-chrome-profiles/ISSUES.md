@@ -15,6 +15,18 @@
 
 ## 🔵 진행 중
 
+### ISSUE-084: 새 판이면 매니저를 저절로 껐다 켜기 (2026-12-09, 교사 요청)
+- **요청(말 그대로)**: "자꾸 껐다 켜려니 귀찮네 자동 껐다켜기 만들어줘"
+- **전에는**: ISSUE-075 '새 판 있음 — 다시 켜 주세요' 알림만. 하던 일·메모리 상태가 끊길까 봐 저절로는 안 켰음.
+- **해결**: `check_code_update`(1분마다) → `try_auto_restart` → `restart_blocker` 가 '' 일 때만 `auto_restart`.
+  - 미루는 까닭: 꺼 둠 · 코드가 앞 차례(1분 전)와 다름(받는 중·고치는 중) · `code_update.broken_files`(문법 오류) · 사람이 `RESTART_IDLE`=30초 안에 씀 · 대화 상자·메뉴·진행 창 · `launch_queue`·`pending_continue`·`pending_send`·`pending_assign`·`pending_url`·`project_start_keys`. 앞의 셋 말고는 상태 표시줄에 '🔄 새 판으로 다시 켜기를 미룸 — 까닭'.
+  - 다시 켜기: `sys.executable chrome_profiles.py --restarted --wait-pid <이 판> --window-state normal|max|min|hidden --geometry x,y,w,h` 를 떼어 띄우고(DETACHED), 이 판은 `closeEvent`(저장, 저절로 켤 때는 `check_writer` 넘겨받기 안 함) 뒤 `QApplication.quit`. 새 판 `main` 은 `code_update.wait_for_exit` 로 앞 판이 끝나길(최대 30초) 기다린 뒤 창 자리·상태를 맞추고 `WA_ShowWithoutActivating` 으로 앞으로 안 뺏음. `--restarted` 면 켤 때 Claude 창 자동 열기 안 함.
+  - 체크 `새 판이면 저절로 다시 켜기`(공유 설정 `auto_restart`, 기본 켬).
+- **망설인 것**: 다시 켜면 메모리에만 있던 20초 읽기 결과·자동 닫기 1분 기다림·최근 대화 목록이 처음부터 — 몇십 초 안에 다시 읽히므로 받아들임. 하던 일 중에는 미룸.
+- **한계**: 지금 켜진 매니저는 이 기능이 없는 옛 판이라 **이번 한 번은 손으로** 다시 켜야 함. 새 판이 켜지다 실패하면(모듈 없음 등) 예전처럼 '시작하지 못했습니다' 창과 error.log.
+- **시험**: `test_chrome_profiles_ui.py::test_code_update_restarts_itself_when_stable_and_idle`(바뀌는 중·문법 오류·사용 중·하던 일·꺼 둠이면 안 켬, 켜면 인자·담당 안 넘겨받음), `test_code_update.py::test_broken_files_and_restart_args`. `test_code_update_shows_new_version_note` 는 자동 켜기를 꺼서(진짜 매니저를 띄우지 않게). 전체 215 통과, 실패 2(원래부터).
+- **관련 파일**: `chrome_profiles.py`(RESTART_IDLE·auto_restart_box·check_code_update·restart_blocker·try_auto_restart·auto_restart·closeEvent·main), `code_update.py`(broken_files·wait_for_exit·restart_args·arg_value).
+
 ### ISSUE-083: 소진이 아니어도 매니저에 최근 대화 이름 (2026-12-09, 교사 요청)
 - **요청(말 그대로)**: "소진된 것이 아니더라도 최근대화가 보이면 도움이 될것 같다"
 - **전에는**: '작업·상태' 칸의 대화 제목은 소진 기록이 있을 때만(ISSUE-081).

@@ -1024,6 +1024,8 @@ def click_student(driver, student_name, timeout=5):
             ".profile-text-wrap.single-name",
             ".profile-text-wrap",
             ".name",
+            "ul li span.font-bold",
+            "ul li",
         ]
 
         for sel in candidate_selectors:
@@ -1047,8 +1049,9 @@ def click_student(driver, student_name, timeout=5):
 
                     target = el
                     for _ in range(4):
+                        tag_name = (target.tag_name or "").lower()
                         cls = (target.get_attribute("class") or "").lower()
-                        if "profile-info-wrap" in cls:
+                        if "profile-info-wrap" in cls or tag_name == "li":
                             break
                         parent = target.find_element(By.XPATH, "..")
                         if not parent:
@@ -1061,10 +1064,11 @@ def click_student(driver, student_name, timeout=5):
                     )
                     time.sleep(0.2)
 
+                    click_target = el if el.tag_name.lower() == "span" else target
                     try:
-                        target.click()
+                        click_target.click()
                     except Exception:
-                        driver.execute_script("arguments[0].click();", target)
+                        driver.execute_script("arguments[0].click();", click_target)
 
                     header = wait_for_chat_header(
                         driver,

@@ -1,7 +1,7 @@
 # 스킬 카탈로그
 
 > 이 파일은 `python tools/build_catalog.py`로 자동 생성된다. 직접 고치지 말고 각 스킬의 `SKILL.md` 앞머리(`metadata`)를 고친 뒤 다시 실행한다.
-> 생성일: 2026-12-09 · 스킬 68개
+> 생성일: 2026-12-10 · 스킬 68개
 
 ## 빠른 찾기
 
@@ -97,7 +97,7 @@
 |---|---|---|---|---|
 | `ego-browser` | 🔧 개발 | - | Ego Lite의 `ego-browser` CLI로 브라우저를 조작하고, 사용자 탭과 관리형 TaskSpace 창의 차이를 확인하며 작업 기록·스크린샷을 과업별 폴더에 정리한다. | [SKILL](skills/ego-browser/SKILL.md) · [이슈](skills/ego-browser/ISSUES.md) · [README](skills/ego-browser/README.md) |
 | `util-bat-launcher` | 🔧 개발 | v0.2.0 | 저장소의 모든 bat·cmd 를 분야·스킬별로 모아 보여 주고 더블클릭으로 실행하는 실행기. 찾기, 즐겨찾기, 최근 실행, 실행 중인 것 보기·끄기, 바탕화면 바로가기. | [SKILL](skills/util-bat-launcher/SKILL.md) · [이슈](skills/util-bat-launcher/ISSUES.md) 🔵1 |
-| `util-chrome-profiles` | 🔧 개발 | v0.1.0 | Chrome·Edge 프로필을 그룹으로 묶어 클릭으로 열고, 열린 창을 미리보기로 보며 일괄 입력·변화 없음 감시·타이머 알림을 주는 Windows 앱. 로그인 상태는 그대로 유지된다. | [SKILL](skills/util-chrome-profiles/SKILL.md) · [이슈](skills/util-chrome-profiles/ISSUES.md) 🔵66 · [노하우](skills/util-chrome-profiles/KNOWHOW.md) |
+| `util-chrome-profiles` | 🔧 개발 | v0.1.0 | Chrome·Edge 프로필을 그룹으로 묶어 클릭으로 열고, 열린 창을 미리보기로 보며 일괄 입력·변화 없음 감시·타이머 알림을 주는 Windows 앱. 로그인 상태는 그대로 유지된다. | [SKILL](skills/util-chrome-profiles/SKILL.md) · [이슈](skills/util-chrome-profiles/ISSUES.md) 🔵69 · [노하우](skills/util-chrome-profiles/KNOWHOW.md) |
 | `util-discord-memo` | ✅ 운영 | - | Discord 메모 채널의 내용을 요약해 공지/리포트로 정리하는 대화형 워크플로를 설명한다. | [SKILL](skills/util-discord-memo/SKILL.md) · [이슈](skills/util-discord-memo/ISSUES.md) |
 | `util-edusearch-main` | ✅ 운영 | - | 인디스쿨·수업나누리 등에서 수집한 교육 자료를 내 PC의 로컬 검색 DB로 모아 한 번에 검색하는 개인용 스크래퍼+검색 시스템. | [SKILL](skills/util-edusearch-main/SKILL.md) · [이슈](skills/util-edusearch-main/ISSUES.md) · [README](skills/util-edusearch-main/README.md) |
 | `util-map-time` | ✅ 운영 | - | Kakao 지도 기반 로컬 웹 앱. Excel 장소의 이동 거리·시간, 다대다 경로, 중간지점 및 경유지 비교를 제공한다. | [SKILL](skills/util-map-time/SKILL.md) · [이슈](skills/util-map-time/ISSUES.md) · [README](skills/util-map-time/README.md) |
@@ -107,7 +107,7 @@
 | `util-storagemap` | ✅ 운영 | 패키지 v2.1.0; README는 V3 표기 | 물건 위치와 공간별 2D 배치를 관리하는 Supabase 기반 웹앱이다. README의 V3와 `package.json` 버전 표기가 서로 다르다. | [SKILL](skills/util-storagemap/SKILL.md) · [이슈](skills/util-storagemap/ISSUES.md) · [README](skills/util-storagemap/README.md) |
 | `util-web-scraper` | 🔧 개발 | - | URL의 페이지를 수집해 EduSearch 로컬 검색 인덱스를 갱신한다. | [SKILL](skills/util-web-scraper/SKILL.md) · [이슈](skills/util-web-scraper/ISSUES.md) |
 | `util-webtoguide` | ✅ 운영 | - | 웹페이지, 특히 네이버 블로그의 글·이미지를 추출해 출처 링크가 포함된 Markdown 가이드로 변환한다. | [SKILL](skills/util-webtoguide/SKILL.md) · [이슈](skills/util-webtoguide/ISSUES.md) |
-| `util-worker-foreman` | 🔧 개발 | v0.1.0 | 작업자들의 긴 답을 한 장 브리핑으로 뽑아 로컬 Codex·Antigravity 가 해석·답 초안을 쓰고, 승인된 초안만 크롬 프로필 매니저로 보낸다. | [SKILL](skills/util-worker-foreman/SKILL.md) · [이슈](skills/util-worker-foreman/ISSUES.md) 🔵1 |
+| `util-worker-foreman` | 🔧 개발 | v0.1.0 | 작업자들의 긴 답을 그룹별 브리핑으로 뽑아 로컬 Codex·Antigravity 가 해석·답·PC 명령 실행까지 하고 크롬 프로필 매니저로 보낸다. 선생님 판단만 선생님 몫. | [SKILL](skills/util-worker-foreman/SKILL.md) · [이슈](skills/util-worker-foreman/ISSUES.md) 🔵6 |
 | `workflow-hub-main` | ✅ 운영 | - | Antigravity(기획)→Cursor(구현)→Codex(점검) 삼각 협업과 GitHub 중심 AI 워크플로우 규칙·프로젝트 템플릿 모음. | [SKILL](skills/workflow-hub-main/SKILL.md) · [이슈](skills/workflow-hub-main/ISSUES.md) · [README](skills/workflow-hub-main/README.md) |
 
 ## 범례

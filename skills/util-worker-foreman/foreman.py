@@ -1,12 +1,12 @@
 """작업반장(중간 관리자): 크롬 프로필 매니저 현황판에서 작업자들의 상태·답을 뽑아 한 장 브리핑을 만들고,
 중간 관리자(Codex·Antigravity)가 쓴 답 초안 가운데 **승인된 것만** 작업자 대화에 보낸다.
 
-    python foreman.py brief                    그룹별 작업자 브리핑(열린 창·닫힌 계정 모두) — 화면 + data_dir/briefs/
+    python foreman.py brief [--group 투자]     그룹별 작업자 브리핑(열린 창·닫힌 계정 모두, --group 이면 그 그룹만) — 화면 + data_dir/briefs/
     python foreman.py chat <작업자> [--last N]  한 작업자의 대화 글(최근 N개, 기본 6, 열린 창만)
     python foreman.py open <작업자> [--force]   닫힌 계정을 열고 마지막 대화로 옮김(읽으려고) — 사용량 대기 중이면 안 엶
     python foreman.py plan [그룹]               그룹 작전판 보기(없으면 빈 틀 만듦) — 브리핑에 그룹마다 함께 나옴
-    python foreman.py drafts [작업자 …]         살펴볼 열린 창(또는 이름을 준 작업자)마다 빈 초안 칸을 drafts.md 에 더함
-    python foreman.py send [--dry-run]         drafts.md 에서 '승인: [x]' 이고 '보냄' 줄이 없는 것만 보냄
+    python foreman.py drafts [작업자 …] [--group 투자] 살펴볼 열린 창(또는 이름을 준 작업자)마다 빈 초안 칸을 drafts.md 에 더함
+    python foreman.py send [--dry-run] [--judged] drafts.md 에서 '승인: [x]' 이고 '보냄' 줄이 없는 것만 보냄
 
 매니저와는 현황판 주소 파일(%LOCALAPPDATA%\\my-skills\\util-chrome-profiles\\dashboard.json)과 HTTP 로만 잇는다 —
 매니저 코드를 가져다 쓰지 않는다(공용 코드 안 만듦, CONTRIBUTING). 대화 글은 학생 정보가 섞일 수 있어 저장소가 아니라 data_dir 에만.
@@ -248,6 +248,8 @@ def card_lines(c: dict) -> list[str]:
         lines.append(f"- 사용량: {c['pause']}")
     if c.get("repo"):
         lines.append(f"- 저장소 일지: {short(c['repo'], 300)}")
+    for cmd in c.get("commands") or []:   # 작업자가 '돌려 주세요' 한 명령 — 중간 관리자가 읽어 보고 돌림(ISSUE-006)
+        lines.append(f"- 답에 있는 명령: `{cmd.get('cmd', '')}`" + ("" if cmd.get("ok") else f" (매니저 허용 목록 밖: {cmd.get('why', '')})"))
     lines.append("")
     return lines
 
@@ -257,8 +259,8 @@ def card_lines(c: dict) -> list[str]:
 DRAFTS_HEAD = """# 작업반장 답 초안
 
 > 중간 관리자(Codex·Antigravity)가 작업자마다 '까닭'과 '보낼 글'을 쓴다. 보낼 것이 없으면 그 칸을 지운다.
-> **승인은 선생님이나 Claude Code 만** `- 승인: [x]` 로. 중간 관리자는 [x] 를 치지 않는다.
-> 판단이 필요한 칸도 **추천안으로 글을 써 두고** 까닭에 `선생님 판단 — 추천 A(까닭) / 다른 안 B` 를 적는다(선생님은 고르기만).
+> **중간 관리자가 스스로 판단한 칸**(작전판의 다음 할 일·스스로 정해도 되는 것, '계속', 근거 있는 답, 돌린 명령 결과)은 스스로 `- 승인: [x]` 하고 보낸다.
+> **까닭이 `선생님 판단` 인 칸은 [x] 를 치지 않는다** — 추천안 글을 써 두고 까닭에 `선생님 판단 — 추천 A(까닭) / 다른 안 B`. 선생님이 고르면 `send --judged` 로(그냥 send 는 이 칸을 막음).
 > 보내기: `python foreman.py send` — 승인 [x] 이고 '보냄' 줄이 없는 것만. 대화 주소가 지금과 다르거나 답하는 중이면 안 보낸다.
 > 닫힌 계정 칸은 `python foreman.py open <이름>` 으로 연 뒤에 보낼 수 있다.
 """
@@ -331,8 +333,10 @@ def mark_sent(text: str, draft: dict, note: str) -> str:
     return text[:start] + section + text[end:]
 
 
-def check_send(draft: dict, card: dict | None) -> str:
-    """보내면 안 되는 까닭('' = 보내도 됨)."""
+def check_send(draft: dict, card: dict | None, judged: bool = False) -> str:
+    """보내면 안 되는 까닭('' = 보내도 됨). 까닭이 '선생님 판단'인 칸은 judged(선생님이 고름 — send --judged)일 때만(ISSUE-006)."""
+    if draft.get("why", "").startswith("선생님 판단") and not judged:
+        return "선생님 판단 칸 — 선생님이 고른 뒤 상위가 send --judged 로"
     if not draft["text"]:
         return "보낼 글이 비어 있음"
     if not card:
@@ -364,9 +368,34 @@ def drafts_path() -> Path:
     return data_dir(SKILL) / "drafts.md"
 
 
+def only_groups(state: dict, names: list[str]) -> dict:
+    """그 그룹들만 남긴 상태(names 가 비면 그대로) — '우선 투자만'(ISSUE-006). 매니저 '내가 할 일'도 그 그룹 작업자·그룹 이름이 든 줄만."""
+    if not names:
+        return state
+    groups = [g for g in state.get("groups") or [] if g.get("name") in names]
+    members = {c.get("name") for g in groups for c in g.get("cards") or []}
+    todo = [t for t in state.get("todo") or []
+            if t.get("who") in members or any(f" {n}:" in t.get("text", "") or f"{n}:" in t.get("text", "")[:30] for n in names)]
+    return {**state, "groups": groups, "todo": todo}
+
+
+def group_args(args: list[str]) -> tuple[list[str], list[str]]:
+    """'--group 투자'(여러 번 가능) → (그룹들, 나머지 인자)."""
+    groups, rest, i = [], [], 0
+    while i < len(args):
+        if args[i] == "--group" and i + 1 < len(args):
+            groups.append(args[i + 1])
+            i += 2
+            continue
+        rest.append(args[i])
+        i += 1
+    return groups, rest
+
+
 def cmd_brief(args: list[str]) -> None:
     now = datetime.now()
-    state = call("GET", "/api/state")
+    groups, _ = group_args(args)
+    state = only_groups(call("GET", "/api/state"), groups)
     plans = {g.get("name", ""): read_plan(g.get("name", "")) for g in state.get("groups") or []}
     text = make_brief(state, now, plans)
     path = data_dir(SKILL, "briefs") / f"{now:%Y%m%d-%H%M}.md"
@@ -468,7 +497,8 @@ def cmd_plan(args: list[str]) -> None:
 def cmd_drafts(args: list[str]) -> None:
     path = drafts_path()
     old = refresh_head(path.read_text(encoding="utf-8")) if path.is_file() else ""
-    text, added = add_drafts(old, call("GET", "/api/state"), [a for a in args if not a.startswith("--")])
+    groups, rest = group_args(args)
+    text, added = add_drafts(old, only_groups(call("GET", "/api/state"), groups), [a for a in rest if not a.startswith("--")])
     path.write_text(text, encoding="utf-8")
     print(f"초안 파일: {path}")
     print("더한 칸: " + (", ".join(added) if added else "없음(살펴볼 작업자의 칸이 이미 있음)"))
@@ -487,7 +517,7 @@ def cmd_send(args: list[str]) -> None:
     state = call("GET", "/api/state")
     for d in reversed(todo):   # 뒤 칸부터 고쳐야 앞 칸 위치가 안 바뀜
         card = find_card(state, d["key"] or d["title"])
-        why = check_send(d, card)
+        why = check_send(d, card, judged="--judged" in args)
         if why:
             print(f"✋ {d['title']}: 안 보냄 — {why}")
             continue

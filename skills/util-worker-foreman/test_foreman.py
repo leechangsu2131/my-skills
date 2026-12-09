@@ -148,3 +148,37 @@ def test_old_drafts_head_is_refreshed_and_why_parsed():
     new = fm.refresh_head(old)
     assert new.startswith(fm.DRAFTS_HEAD) and "옛 안내" not in new and "## 162" in new
     assert fm.parse_drafts(new)[0]["why"] == "선생님 판단 — 추천 A"
+
+
+# ---------- 중간 관리자가 보냄 · 선생님 판단은 막음 (ISSUE-006) ----------
+
+def test_teacher_judgment_draft_needs_judged_flag():
+    d = fm.parse_drafts(filled())[0]
+    card = fm.find_card(state(), "Profile 2")
+    assert fm.check_send(d, card) == ""   # 중간 관리자가 스스로 판단한 칸은 그냥 보냄
+    judged = {**d, "why": "선생님 판단 — 추천 A / 다른 안 B"}
+    assert "선생님 판단" in fm.check_send(judged, card)
+    assert fm.check_send(judged, card, judged=True) == ""
+
+
+def test_brief_lists_commands_from_reply():
+    s = state()
+    s["groups"][0]["cards"][1]["commands"] = [{"cmd": "python x.py --gaps", "ok": True, "why": ""},
+                                              {"cmd": "python y.py", "ok": False, "why": "저장소 밖"}]
+    text = fm.make_brief(s, datetime(2026, 12, 10))
+    assert "- 답에 있는 명령: `python x.py --gaps`" in text
+    assert "- 답에 있는 명령: `python y.py` (매니저 허용 목록 밖: 저장소 밖)" in text
+
+
+def test_only_one_group_for_now():
+    """'우선 투자만'(ISSUE-006): --group 이면 그 그룹 카드·작업자의 할 일만."""
+    s = state()
+    s["todo"] = [{"text": "❓ 162: 질문", "who": "162"}, {"text": "❓ 164: 질문", "who": "164"},
+                 {"text": "⚠ 투자: P3 — 두 곳에서 맡음", "who": ""}]
+    inv = fm.only_groups(s, ["투자"])
+    assert [g["name"] for g in inv["groups"]] == ["투자"]
+    assert [t["text"] for t in inv["todo"]] == ["❓ 164: 질문", "⚠ 투자: P3 — 두 곳에서 맡음"]
+    assert fm.only_groups(s, []) is s
+    assert fm.group_args(["163", "--group", "투자", "--dry-run"]) == (["투자"], ["163", "--dry-run"])
+    _, added = fm.add_drafts("", inv)
+    assert added == ["164"]   # 홈페이지 162 는 안 들어옴

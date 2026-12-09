@@ -2865,11 +2865,65 @@ def test_task_board_links_chats_handoff_and_adopt(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_code_update_restarts_itself_when_stable_and_idle(tmp_path, monkeypatch, qapp):
+    """ISSUE-084: 새 판이면 저절로 다시 켠다 — 코드가 1분 그대로·문법 맞음·사람이 30초 안 씀·하던 일 없음일 때만,
+    앞 판 pid·창 자리를 넘기고, 저절로 켤 때는 저장 담당을 넘겨받지 않는다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        launched, logs = [], []
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args, **kw: launched.append(args))
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append(title))
+        monkeypatch.setattr(mgr, "notify", lambda *a, **kw: None)
+        monkeypatch.setattr(cp.QApplication, "quit", lambda: None)
+        checked = []
+        monkeypatch.setattr(mgr, "check_writer", lambda flush=True: flush and checked.append(1))   # 끌 때 넘겨받기(flush)만 셈
+        stamps = {"chrome_profiles.py": 100.0}
+        monkeypatch.setattr(cp.code_update, "code_stamps", lambda folder=None: dict(stamps))
+        monkeypatch.setattr(cp.code_update, "changed_since", lambda start: ["chrome_profiles.py"])
+        broken = []
+        monkeypatch.setattr(cp.code_update, "broken_files", lambda folder=None: list(broken))
+        idle = {"s": 100.0}
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: idle["s"])
+
+        mgr.check_code_update()   # 처음 봄 — 1분 더 그대로인지 봐야 함
+        assert not launched and mgr.restart_blocker() == ""   # (두 번째로 보면 켜도 됨)
+        mgr._code_snapshot = {}
+        stamps["chrome_profiles.py"] = 160.0   # 또 바뀜(받는 중)
+        mgr.check_code_update()
+        assert not launched
+        broken.append("chrome_profiles.py")
+        mgr.check_code_update()
+        assert not launched and "문법 오류" in mgr.statusBar().currentMessage()
+        broken.clear()
+        idle["s"] = 5.0
+        mgr.check_code_update()
+        assert not launched   # 사람이 쓰는 중
+        idle["s"] = 100.0
+        mgr.pending_continue["Profile 1"] = cp.time.time() + 300
+        mgr.check_code_update()
+        assert not launched and "하던 일" in mgr.statusBar().currentMessage()
+        mgr.pending_continue.clear()
+        mgr.auto_restart_box.setChecked(False)
+        mgr.check_code_update()
+        assert not launched   # 꺼 두면 알리기만
+        mgr.auto_restart_box.setChecked(True)
+        mgr.check_code_update()
+        assert len(launched) == 1 and logs[-1] == "새 판으로 저절로 다시 켜기"
+        args = launched[0]
+        assert args[1].endswith("chrome_profiles.py") and "--restarted" in args
+        assert args[args.index("--wait-pid") + 1] == str(cp.os.getpid()) and "--window-state" in args
+        assert not checked   # 저절로 껐을 때는 저장 담당을 넘겨받지 않음
+    finally:
+        mgr._auto_restarting = False
+        mgr.close()
+
+
 def test_code_update_shows_new_version_note(tmp_path, monkeypatch, qapp):
     """ISSUE-075: 켠 뒤 코드가 바뀌면 창 제목에 '새 판 있음', 알림은 한 번만, 저장 담당 표시와 함께."""
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
         notes = []
+        mgr.auto_restart_box.setChecked(False)   # 저절로 다시 켜기는 아래 시험에서(진짜 매니저를 띄우지 않게)
         monkeypatch.setattr(mgr, "notify", lambda *a, **kw: notes.append(a))
         monkeypatch.setattr(cp.code_update, "changed_since", lambda start: [])
         mgr.check_code_update()

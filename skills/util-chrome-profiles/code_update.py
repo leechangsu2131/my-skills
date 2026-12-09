@@ -3,7 +3,8 @@
 켜 둔 매니저는 저장소를 받아(git pull) 코드가 바뀌어도 예전 판 그대로 돈다. 12-04 이전에 켠 매니저가
 12-08 08:42 까지 나흘을 돌며 '한 PC 만 저장'(ISSUE-066)을 모른 채 공유 설정을 저장해 OneDrive 충돌 사본이
 밤새 쌓였다. 그래서 켤 때의 코드 시각을 기억해 두고, 그보다 새로 바뀐 코드 파일이 생기면 알린다.
-저절로 다시 켜지는 않는다(하던 일·메모리에 든 변경이 끊길 수 있어서).
+처음엔 알리기만 했는데 껐다 켜기가 번거롭다는 요청(12-09, ISSUE-084)으로, 바뀐 코드가 1분 넘게 그대로이고
+문법이 맞으며 사람이 손을 안 쓰고 매니저가 하던 일이 없을 때 저절로 다시 켠다(`wait_for_exit` 로 앞 판이 끝나길 기다림).
 """
 from __future__ import annotations
 
@@ -32,3 +33,54 @@ def changed_since(start: dict[str, float], folder: Path = FOLDER) -> list[str]:
     """켤 때(start)보다 새로 바뀌었거나 새로 생긴 코드 파일 이름."""
     now = code_stamps(folder)
     return sorted(name for name, mtime in now.items() if mtime > start.get(name, 0.0) + 1)
+
+
+def broken_files(folder: Path = FOLDER) -> list[str]:
+    """문법이 깨진 코드 파일 — 저장소를 받는 도중이거나 누가 고치는 중이면 다시 켜지 않는다(ISSUE-084)."""
+    bad = []
+    for path in code_files(folder):
+        try:
+            compile(path.read_text(encoding="utf-8"), str(path), "exec")
+        except (SyntaxError, ValueError, UnicodeDecodeError, OSError):
+            bad.append(path.name)
+    return bad
+
+
+def wait_for_exit(pid: int, timeout_s: float = 30.0) -> bool:
+    """앞 판 매니저(pid)가 끝날 때까지 기다린다 — 단축키·현황판 포트가 겹치지 않게. 끝났으면(또는 없으면) True."""
+    import ctypes
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(0x00100000, False, int(pid))   # SYNCHRONIZE
+    if not handle:
+        return True
+    try:
+        return kernel32.WaitForSingleObject(handle, int(timeout_s * 1000)) == 0
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def restart_args(argv: list[str], pid: int, geometry: tuple[int, int, int, int] | None, state: str) -> list[str]:
+    """새 판으로 켤 명령줄 인자: 앞 판 인자에서 다시 켜기용 인자는 빼고 새로 붙인다."""
+    keep, skip = [], False
+    for arg in argv:
+        if skip:
+            skip = False
+            continue
+        if arg in ("--wait-pid", "--geometry", "--window-state"):
+            skip = True
+            continue
+        if arg == "--restarted":
+            continue
+        keep.append(arg)
+    out = keep + ["--restarted", "--wait-pid", str(pid), "--window-state", state]
+    if geometry:
+        out += ["--geometry", ",".join(str(int(v)) for v in geometry)]
+    return out
+
+
+def arg_value(argv: list[str], name: str) -> str | None:
+    if name in argv:
+        i = argv.index(name)
+        if i + 1 < len(argv):
+            return argv[i + 1]
+    return None

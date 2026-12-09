@@ -26,6 +26,7 @@ claude.ai 작업자들의 답은 길고 복잡하다. 이 스킬은 그것을 �
 - **같은 PC 에서 크롬 프로필 매니저가 켜져 있어야** 한다(현황판 서버는 매니저와 함께 늘 켜짐). 현황판은 이 PC 안(127.0.0.1)에서만 열려 **클라우드 Codex 는 못 쓴다.**
 - 추가 설치 없음(파이썬 표준 라이브러리).
 - 브리핑·초안·보낸 기록은 대화 글(학생 정보가 섞일 수 있음)이라 저장소가 아니라 `내 문서\my-skills-data\util-worker-foreman\` 에: `briefs\날짜-시각.md`, `drafts.md`, `sent.log`.
+- **그룹 작전판**은 두 PC 가 함께 보게 `OneDrive\95. 개인\my-skills-data\util-worker-foreman\groups\<그룹>.md`(바꾸려면 중앙 .env `UTIL_WORKER_FOREMAN__PLANS_DIR`). 개인 투자 내용이 섞이니 저장소에 넣지 않는다.
 
 ## 사용법
 ```powershell
@@ -33,6 +34,7 @@ cd skills\util-worker-foreman
 python foreman.py brief             # 그룹별 브리핑: 그룹마다 저장소·칸 수, 열린 창은 자세히(❓→⏸→✅→👁→⏳), 닫힌 계정은 한 줄(멈춘 대화·최근 대화)
 python foreman.py chat 165          # 한 작업자의 대화 글(최근 6개, --last N) — 열린 창만
 python foreman.py open 160          # 닫힌 계정을 열고 마지막 대화로 옮김(읽으려고, 글은 안 보냄). 사용량 대기 중이면 안 엶(--force)
+python foreman.py plan 투자          # 그룹 작전판 보기(없으면 빈 틀) — brief 에도 그룹마다 함께 나옴
 python foreman.py drafts            # 살펴볼 열린 창(❓⏸✅)마다 빈 초안 칸 — 있는 칸은 그대로
 python foreman.py drafts 160 173    # 이름을 준 작업자 칸(닫힌 계정도 — 마지막 대화 주소로, 보낼 때는 open 먼저)
 python foreman.py send --dry-run    # 승인된 것 중 보낼 수 있는지만 봄
@@ -40,7 +42,7 @@ python foreman.py send              # 승인 [x] 이고 '보냄' 줄이 없는 �
 ```
 
 ## 중간 관리자(Codex·Antigravity)의 순서
-1. `python foreman.py brief` 를 읽는다. **판단은 그룹 단위로** — 그 그룹(투자·홈페이지 …)이 지금 어디까지 왔고 다음은 무엇인지. 창이 닫혔는지는 정보 하나일 뿐이다. 맨 위 '매니저가 뽑은 내가 할 일'도 본다.
+1. `python foreman.py brief` 를 읽는다. **판단은 그룹 단위로** — 그 그룹(투자·홈페이지 …)이 지금 어디까지 왔고 다음은 무엇인지. 창이 닫혔는지는 정보 하나일 뿐이다. 그룹마다 **📋 작전판**(목표·다음 할 일 순서·스스로 정해도 되는 것·물을 것·결정 기록)과 **작업표**(TASKS 상태별 개수·남은 일)가 함께 나온다 — 작전판이 있으면 아래 '초안 쓰는 기준'보다 작전판이 먼저다. 맨 위 '매니저가 뽑은 내가 할 일'도 본다.
 2. 판단에 모자라면 그 작업자만 `chat <이름>`. 닫힌 계정이면 `open <이름>` 뒤 `chat` — 꼭 필요할 때만, 한 번에 하나(창이 앞으로 와 선생님 화면을 가린다).
 3. 그룹 저장소를 확인한다: 브리핑 그룹 머리의 '저장소', 그 저장소의 `docs/TASKS.md`·`git log`·브랜치·PR. my-skills 면 `python tools/work_status.py --md`.
 4. `drafts`(열린 창 저절로) 또는 `drafts <이름> …`(닫힌 계정 포함) → `drafts.md` 의 칸마다 `- 까닭:` 과 ```` ```글 ```` 안의 보낼 글. 보낼 것이 없으면 그 칸을 지운다.
@@ -56,6 +58,8 @@ python foreman.py send              # 승인 [x] 이고 '보냄' 줄이 없는 �
 - 학생 이름·개인정보는 초안·보고에 옮겨 적지 않는다(필요하면 '그 학생').
 
 ## 상위(선생님·Claude Code)
+- **작전판을 쓰고 고친다**(`python foreman.py plan <그룹>` 으로 빈 틀). 한 쪽(60줄 안): 목표 · 다음 할 일 순서 · 스스로 정해도 되는 것 · 선생님에게 물을 것 · 결정 기록. 저장소에 규칙 문서가 있으면 옮겨 적지 말고 가리킨다. 본보기: 투자(2026-12-10).
+- 까닭이 `선생님 판단 …` 인 초안을 승인해 보내면 그 그룹 작전판 '결정 기록'에 `- 날짜 작업자: 물은 것 → 답: 보낸 글` 한 줄이 저절로 쌓인다 — 같은 질문을 다시 안 묻게.
 - `drafts.md` 를 열어 보낼 칸에 `- 승인: [x]`, 고칠 곳은 고친다. → `python foreman.py send --dry-run` → `python foreman.py send`.
 - 보낸 칸에는 `- 보냄: 시각 — 결과` 줄이 붙고 `sent.log` 에 남는다. 같은 칸은 다시 안 보낸다.
 
@@ -68,6 +72,8 @@ python foreman.py send              # 승인 [x] 이고 '보냄' 줄이 없는 �
 - 매니저와는 `dashboard.json`(주소·열쇠) + `/api/state`·`/api/chat`·`/api/action reply` 로만 잇는다. 매니저 코드를 import 하지 않는다 (→ ISSUE-001).
 - 카드 필드(`kind`·`kind_note`·`work`·`last`·`rec_label`·`repo`·`pause`·`chat_url`·`can_reply`·`closed`·`recent`·`sid`)와 그룹 `repo` 는 크롬 프로필 `dashboard_card`·`dashboard_state` 가 만든다 — 거기서 이름이 바뀌면 여기도 (→ ISSUE-001·002).
 - 닫힌 계정 열기는 매니저 `open` + `goto` 만. `resume` 은 '계속'을 보내 버리니 쓰지 않는다 (→ ISSUE-002).
+- 그룹 `board`(작업표 요약)는 매니저 `board_summary` 가 이미 읽어 둔 TASKS(저장소·구글 문서)에서 만든다 — 작업반장은 TASKS 를 직접 읽지 않는다 (→ ISSUE-004).
+- `drafts` 는 기존 drafts.md 맨 위 안내문을 늘 새것으로 바꾼다 — 옛 안내문이 남아 새 기준이 안 보인 일 (→ ISSUE-003).
 - 시험은 가짜 상태로만(`python -m pytest -q`). 진짜 `send` 는 시험하지 않는다 — 실제 작업자에게 글이 간다.
 
 ## 문서

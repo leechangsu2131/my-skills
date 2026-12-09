@@ -4569,28 +4569,22 @@ class Manager(QMainWindow):
         box.addLayout(buttons)
         box.addWidget(self.tree)
         box.addLayout(settings)
-        checks = QHBoxLayout()
-        checks.addWidget(self.filter_box)
-        checks.addWidget(self.pause_box)
-        checks.addWidget(self.reply_box)
-        checks.addWidget(self.reply_toast_box)
-        checks.addWidget(self.peek_bg_box)
-        checks.addWidget(self.front_box)
-        checks.addWidget(self.auto_close_box)
-        checks.addWidget(self.auto_restart_box)
-        checks2 = QHBoxLayout()
-        checks2.addWidget(self.max_box)
-        checks2.addWidget(self.click_box)
-        checks2.addWidget(self.unminimize_box)
-        checks2.addWidget(self.render_box)
-        checks2.addStretch()
-        checks3 = QHBoxLayout()
-        checks3.addWidget(self.startup_claude_box)
-        checks3.addStretch()
-        checks.addStretch()
+        checks = QGridLayout()   # 하는 일로 묶어 한 줄에 넷까지, 칸을 맞춤(ISSUE-085)
+        checks.setHorizontalSpacing(14)
+        checks.setVerticalSpacing(2)
+        for row, (title, boxes) in enumerate((
+            ("읽기·알림", (self.pause_box, self.reply_box, self.reply_toast_box, self.peek_bg_box)),
+            ("자동 처리", (self.auto_close_box, self.click_box, self.front_box)),
+            ("창·미리보기", (self.max_box, self.unminimize_box, self.render_box, self.filter_box)),
+            ("매니저", (self.startup_claude_box, self.auto_restart_box)),
+        )):
+            head = QLabel(title)
+            head.setStyleSheet("color: gray; font-weight: bold")
+            checks.addWidget(head, row, 0)
+            for col, check in enumerate(boxes, 1):
+                checks.addWidget(check, row, col)
+        checks.setColumnStretch(5, 1)
         box.addLayout(checks)
-        box.addLayout(checks2)
-        box.addLayout(checks3)
         box.addWidget(help_text)
 
         # 오른쪽: 미리보기

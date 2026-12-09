@@ -30,6 +30,7 @@
 | '열고 최근 대화로'가 '준비 중' | `project_start_keys` 안 비워짐 (→ 060) |
 | 손 안 댔는데 창이 앞으로 옴 | UIA Select·Invoke → 3절 첫 줄 (→ 014·015) |
 | 교사 화면에 '계정1·계정2' 알림 | 시험이 진짜 매니저를 띄움 — offscreen 으로 (→ 062) |
+| `⚠ 그룹: 항목 — 두 곳에서 맡음` 이 이상함 | 실제로 붙잡은 일(상태가 선생님·보류·제안·대기 아님)의 작업자가 둘일 때만 떠야 함 — `python task_board.py <저장소> <항목>` 으로 상태 확인 (→ 087) |
 | `PermissionError: [WinError 5] … config.json.tmp' -> '…config.json'` | OneDrive 가 잠깐 잡음, 가끔이면 둠 (12-09) |
 
 ## 3. 창·화면 읽기 (UIA)
@@ -44,6 +45,7 @@
 
 ## 4. 두 PC·공유 설정
 - 계정(이메일 sid) 기준, 로그인 안 한 프로필은 `profile_links.json` (→ 008·033·043).
+- 현황판 상태(`/api/state`)는 작업반장·군영이 읽는다 — 카드·그룹 필드 이름을 바꾸면 `util-worker-foreman`·`personal-samguk-camp` 도. 90% 경고(`pause_of`)는 일시 중지가 아님(`is_hard_pause` 로 구분) (→ 087).
 - 저장은 `writer.json` 의 PC 만, 끄는 PC 가 넘겨받음(저절로 다시 켤 땐 안 받음) (→ 066·084).
 - 통째로 덮어쓰지 말고 `config_merge` 로 합쳐 씀, 충돌 사본은 흡수 (→ 033·065). 옛 판이 오래 돌면 공유 설정을 망침 (→ 075).
 - `closed_states` 의 `opened` 는 실제로 이어 간 뒤에만, 읽기만으로 '다시 열림' 금지 (→ 070·077).

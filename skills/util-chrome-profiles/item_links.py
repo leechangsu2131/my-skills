@@ -13,6 +13,7 @@ import re
 from datetime import datetime, timedelta
 
 ACTIVE_HOURS = 48   # 이보다 오래 조용한 대화는 '두 곳' 판단에서 뺀다(지난 대화가 남아 있어도 겹침으로 안 봄)
+IDLE_HEADS = ("선생님", "보류", "제안", "대기")   # 작업표 상태 첫 낱말 — 작업자가 붙잡고 있지 않은 일(ISSUE-087)
 
 
 def parse_items(lines: list[str]) -> list[dict]:
@@ -89,7 +90,10 @@ def rows(items: list[dict], chats: dict, group: str, board_rows: list[dict] | No
         tasks = (by_key.get(key) or {}).get("tasks", [])
         open_tasks = [t for t in tasks if not t["done"]]
         places = {e.get("name") for e in convs if e.get("at", "") >= active_after}
-        if len(open_tasks) > 1 or len(places) > 1:
+        # '두 곳에서 맡음'은 실제로 붙잡은 일(진행·막힘·검토)의 작업자가 둘 이상일 때만 — 선생님 확인 대기·보류·제안·대기는
+        # 아무도 일하지 않는 중이고, 같은 작업자가 이어서 한 일(T53→T58)은 겹침이 아님(ISSUE-087)
+        held = {t.get("owner") or t["id"] for t in open_tasks if not str(t.get("status", "")).startswith(IDLE_HEADS)}
+        if len(held) > 1 or len(places) > 1:
             flag = "dup"
         elif not convs and not tasks:
             flag = "none"

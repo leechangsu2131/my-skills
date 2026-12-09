@@ -45,7 +45,7 @@
 
 ## 4. 두 PC·공유 설정
 - 계정(이메일 sid) 기준, 로그인 안 한 프로필은 `profile_links.json` (→ 008·033·043).
-- 현황판 상태(`/api/state`)는 작업반장·군영이 읽는다 — 카드·그룹 필드 이름을 바꾸면 `util-worker-foreman`·`personal-samguk-camp` 도. 90% 경고(`pause_of`)는 일시 중지가 아님(`is_hard_pause` 로 구분) (→ 087).
+- 현황판 상태(`/api/state`)는 작업반장·군영이 읽는다 — 카드·그룹 필드(그룹 `board` 작업표 요약 포함, → 089) 이름을 바꾸면 `util-worker-foreman`·`personal-samguk-camp` 도. 90% 경고(`pause_of`)는 일시 중지가 아님(`is_hard_pause` 로 구분) (→ 087).
 - 저장은 `writer.json` 의 PC 만, 끄는 PC 가 넘겨받음(저절로 다시 켤 땐 안 받음) (→ 066·084).
 - 통째로 덮어쓰지 말고 `config_merge` 로 합쳐 씀, 충돌 사본은 흡수 (→ 033·065). 옛 판이 오래 돌면 공유 설정을 망침 (→ 075).
 - `closed_states` 의 `opened` 는 실제로 이어 간 뒤에만, 읽기만으로 '다시 열림' 금지 (→ 070·077).

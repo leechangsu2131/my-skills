@@ -7688,6 +7688,7 @@ class Manager(QMainWindow):
                     continue
                 cards.append(self.dashboard_card(key, now_dt, todo))
             groups.append({"name": group.text(0), "cards": cards, "repo": self.cfg.get("group_repos", {}).get(group.text(0), ""),
+                           "board": self.board_summary(group.text(0)),
                            **self.board_card_extras(group.text(0), cards, todo)})
         spent = [r for _k, _u, r in self.spent_targets(now_dt)] + [r for _k, _h, _u, r in self.spent_open_targets(now_dt)]
         if spent:   # 소진됐다가 풀린 계정(ISSUE-052·077) — 닫힌 것·열린 창 모두 한꺼번에 이어서
@@ -9270,6 +9271,29 @@ class Manager(QMainWindow):
         return (f"↺{at} 소진→{resume} 풀림{quoted}" if resume else f"↺{at} 소진·풀림{quoted}",
                 f"{at}에 토큰이 끝나 멈췄던 대화: {title or '(제목 모름)'} — {state}" + (f", {resume} 풀림" if resume else "")
                 + "\n아직 이어서 안 함 → 열기 ▾ → '소진된 것 모두 이어서'(이어 가면 표시가 사라짐)", True)
+
+    BOARD_OPEN_HEADS = ("진행", "MR중", "막힘", "검토", "대기")   # 작업반장에게 보일 남은 일(이 차례로)
+
+    def board_summary(self, group: str) -> dict | None:
+        """그룹 작업표 요약(작업반장용, ISSUE-089): 상태별 개수 + 남은 일(진행·MR중·막힘·검토·대기) 짧게.
+        저장소·구글 문서를 새로 읽지 않고 매니저가 이미 읽어 둔 task_boards 만 쓴다."""
+        board = getattr(self, "task_boards", {}).get(group)
+        if not board:
+            return None
+        if board.get("error"):
+            return {"error": board["error"], "counts": {}, "open": []}
+        tasks = list((board.get("tasks") or {}).values())
+        counts: dict[str, int] = {}
+        for t in tasks:
+            head = task_board.status_head(t["status"])
+            counts[head] = counts.get(head, 0) + 1
+        rank = {h: i for i, h in enumerate(self.BOARD_OPEN_HEADS)}
+        open_rows = sorted((t for t in tasks if task_board.status_head(t["status"]) in rank),
+                           key=lambda t: rank[task_board.status_head(t["status"])])
+        owners = board.get("owners") or {}
+        return {"error": "", "counts": counts, "open": [
+            {"id": t["id"], "status": t["status"][:40], "worker": (owners.get(t["id"]) or [t.get("worker", "")])[0],
+             "text": re.sub(r"\s+", " ", t["text"])[:140]} for t in open_rows[:20]]}
 
     def card_recent(self, sid: str) -> dict | None:
         """그 계정이 마지막으로 연 대화(공유 설정 — 닫힌 계정·다른 PC 것도): 현황판·작업반장용(ISSUE-087)."""

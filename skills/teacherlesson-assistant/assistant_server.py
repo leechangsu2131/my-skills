@@ -1028,11 +1028,24 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 return self._json({"status": "error", "message": str(exc)}, 400)
         if url.path == "/api/phone-share":
-            return self._json(phone_share_status())
+            try:
+                return self._json(phone_share_status())
+            except (ValueError, RuntimeError) as exc:
+                return self._json({"status": "error", "message": str(exc)})
+        if url.path == "/api/phone-share/config":
+            request_url, inbox = phone_photo_cloud_config()
+            if inbox is not None:
+                inbox.mkdir(parents=True, exist_ok=True)
+            return self._json({"status": "success", "request_url": request_url,
+                               "inbox": str(inbox) if inbox else ""})
         if url.path == "/api/phone-photos":
             try:
                 import phone_share
                 day = date.fromisoformat(q.get("date", [date.today().isoformat()])[0]).isoformat()
+                request_url, inbox = phone_photo_cloud_config()
+                if request_url and inbox is not None:
+                    return self._json({"status": "success", "date": day,
+                                       "items": phone_share.list_inbox_photos(inbox, day)})
                 return self._json({"status": "success", "date": day,
                                    "items": phone_share.list_photos(DATA / "phone_photos", day)})
             except ValueError as exc:
@@ -1040,6 +1053,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/phone-photo":
             try:
                 import phone_share
+                request_url, inbox = phone_photo_cloud_config()
+                if q.get("source", [""])[0] == "onedrive" and request_url and inbox is not None:
+                    raw, mime = phone_share.read_inbox_photo(inbox, q.get("date", [""])[0], q.get("name", [""])[0])
+                    return self._send(200, raw, mime)
                 raw, mime = phone_share.read_photo(DATA / "phone_photos", q.get("date", [""])[0], q.get("name", [""])[0])
                 return self._send(200, raw, mime)
             except FileNotFoundError as exc:
@@ -1148,11 +1165,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(attendance.add(DATA / "attendance", ROSTER_PATH, body))
             if url.path == "/api/phone-share/start":
                 try:
-                    return self._json(phone_share_service().start())
+                    return self._json(phone_share_start())
                 except (ValueError, RuntimeError) as exc:
                     return self._json({"status": "error", "message": str(exc)}, 400)
                 except OSError:
                     return self._json({"status": "error", "message": "사진 받기 서버를 열지 못했어요. 포트나 네트워크 설정을 확인해 주세요."}, 503)
+            if url.path == "/api/phone-share/config":
+                try:
+                    return self._json(phone_photo_cloud_config_save(body))
+                except (ValueError, OSError) as exc:
+                    return self._json({"status": "error", "message": str(exc)}, 400)
             if url.path == "/api/phone-share/stop":
                 return self._json(phone_share_stop())
             if url.path == "/api/agenda/add":  # confirm: true 일 때만 시트에 쓴다
@@ -1195,11 +1217,79 @@ def phone_share_service():
     return _PHONE_SHARE
 
 
+def phone_photo_cloud_config(config: dict | None = None) -> tuple[str, pathlib.Path | None]:
+    """Private config link + local OneDrive sync folder for cross-network uploads."""
+    cfg = config if config is not None else load_config()
+    url = str(cfg.get("phone_photo_request_url", "") or "").strip()
+    raw_path = str(cfg.get("phone_photo_inbox", "") or "").strip()
+    if raw_path:
+        expanded = os.path.expandvars(raw_path)
+        expanded = re.sub(r"%([^%]+)%", lambda match: os.environ.get(match.group(1), match.group(0)), expanded)
+        root = pathlib.Path(expanded).expanduser()
+        return url, root if root.is_absolute() else None
+    for variable in ("OneDriveCommercial", "OneDrive"):
+        base = os.environ.get(variable)
+        if base and pathlib.Path(base).is_dir():
+            return url, pathlib.Path(base) / "95. 개인" / "my-skills-data" / SKILL / "phone_photos_inbox"
+    fallback = pathlib.Path.home() / "OneDrive - gyo6.net"
+    if fallback.is_dir():
+        return url, fallback / "95. 개인" / "my-skills-data" / SKILL / "phone_photos_inbox"
+    return url, None
+
+
 def phone_share_status() -> dict:
+    import phone_share
+    request_url, inbox = phone_photo_cloud_config()
+    if request_url:
+        if inbox is None:
+            return {"status": "error", "active": False, "message": "OneDrive 사진 요청 폴더 경로를 config.json 에 설정해 주세요."}
+        inbox.mkdir(parents=True, exist_ok=True)
+        if _PHONE_SHARE is not None:
+            _PHONE_SHARE.stop()
+        return phone_share.cloud_request_info(request_url)
     return _PHONE_SHARE.status() if _PHONE_SHARE is not None else {"status": "success", "active": False}
 
 
+def phone_share_start() -> dict:
+    import phone_share
+    request_url, inbox = phone_photo_cloud_config()
+    if request_url:
+        if inbox is None:
+            raise ValueError("OneDrive 사진 요청 폴더 경로를 config.json 에 설정해 주세요.")
+        inbox.mkdir(parents=True, exist_ok=True)
+        if _PHONE_SHARE is not None:
+            _PHONE_SHARE.stop()
+        return phone_share.cloud_request_info(request_url)
+    return phone_share_service().start()
+
+
+def phone_photo_cloud_config_save(body: dict) -> dict:
+    import phone_share
+    request_url = str(body.get("request_url", "") or "").strip()
+    raw_path = str(body.get("inbox", "") or "").strip()
+    if not request_url:
+        raise ValueError("OneDrive 파일 요청 링크를 붙여 넣어 주세요.")
+    phone_share.cloud_request_info(request_url)  # HTTPS link + QR 생성 확인
+    expanded = os.path.expandvars(raw_path)
+    expanded = re.sub(r"%([^%]+)%", lambda match: os.environ.get(match.group(1), match.group(0)), expanded)
+    inbox = pathlib.Path(expanded).expanduser()
+    if not inbox.is_absolute():
+        raise ValueError("OneDrive 요청 폴더의 전체 경로를 입력해 주세요.")
+    inbox = inbox.resolve()
+    if inbox == SKILL_DIR.resolve() or SKILL_DIR.resolve() in inbox.parents:
+        raise ValueError("사진을 저장소 안에 둘 수 없어요. OneDrive 개인 폴더를 골라 주세요.")
+    inbox.mkdir(parents=True, exist_ok=True)
+    cfg = load_config()
+    cfg["phone_photo_request_url"] = request_url
+    cfg["phone_photo_inbox"] = str(inbox)
+    write_json(CONFIG_PATH, cfg)
+    return phone_share.cloud_request_info(request_url)
+
+
 def phone_share_stop() -> dict:
+    request_url, _ = phone_photo_cloud_config()
+    if request_url:
+        return {"status": "error", "message": "OneDrive 업로드 요청은 OneDrive에서 요청 링크를 삭제해야 멈춰요."}
     return _PHONE_SHARE.stop() if _PHONE_SHARE is not None else {"status": "success", "active": False, "stopped": False}
 
 

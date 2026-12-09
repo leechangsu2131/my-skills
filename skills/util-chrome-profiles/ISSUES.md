@@ -23,6 +23,7 @@
   - 자동과 다른 점: 사람이 눌렀으니 끌 때 설정 저장 담당을 넘겨받음(`_auto_restarting` 안 켬, ISSUE-066 과 같음). `automation.log` '단추로 다시 켜기'.
 - **시험**: `test_chrome_profiles_ui.py::test_restart_button_restarts_now_with_guards`. 88 통과.
 - **관련 파일**: `chrome_profiles.py`(restart_button·busy_work·restart_now·auto_restart·check_code_update).
+- → 노하우: `SKILL.md` 사용법 표 '🔄 다시 켜기 단추'
 
 ### ISSUE-085: 설정 체크박스 묶어서 정렬 (2026-12-09, 교사 요청)
 - **요청(말 그대로)**: "체크박스 설정 정렬이 필요하다 첫줄에 너무 많고 유목화도 필요하다"
@@ -30,6 +31,7 @@
 - **해결**: `QGridLayout` 네 줄, 줄마다 왼쪽에 회색 굵은 묶음 이름, 한 줄에 넷까지 칸 맞춤 — 읽기·알림(일시 중지 시각 찾기·답글 모으기·미니 팝업·백그라운드 탭 읽기) / 자동 처리(일시 중지 창 자동 닫기·'계속' 자동 클릭·Claude 탭 앞에 두기) / 창·미리보기(작은 창 최대화·최소화 창 펼치기·가려진 창 그리기·고른 것만 미리보기) / 매니저(시작 때 Claude 창 열기·새 판이면 다시 켜기). 체크박스 자체·설정 키는 그대로.
 - **확인**: 화면 밖(offscreen, `QT_QPA_FONTDIR=C:/Windows/Fonts`)에서 매니저를 그려 캡처. `test_chrome_profiles_ui.py` 85 통과.
 - **관련 파일**: `chrome_profiles.py`(Manager 설정 줄 배치).
+- → 노하우: `SKILL.md` 사용법 표 '설정 체크 묶음', '이 스킬을 고칠 때' 화면 모양 확인 줄(offscreen 글꼴)
 
 ### ISSUE-084: 새 판이면 매니저를 저절로 껐다 켜기 (2026-12-09, 교사 요청)
 - **요청(말 그대로)**: "자꾸 껐다 켜려니 귀찮네 자동 껐다켜기 만들어줘"

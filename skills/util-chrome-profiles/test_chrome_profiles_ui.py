@@ -2111,6 +2111,34 @@ def test_tree_shows_spent_chat_then_lifted_mark_until_continued(qapp, tmp_path, 
         mgr.close()
 
 
+def test_tree_shows_recent_chat_when_not_spent(qapp, tmp_path, monkeypatch):
+    """소진이 아니어도 '작업·상태' 칸에 그 계정이 마지막으로 연 대화 「제목」 — 닫힌 계정도(ISSUE-083). 소진 표시가 있으면 그쪽만."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        sid = mgr.sid("Profile 1")
+        url = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        p1 = next(it for it in mgr.profile_items() if it.data(0, cp.ROLE) == "Profile 1")
+        mgr.refresh_work(cp.time.time())
+        assert "「" not in p1.text(2)   # 연 대화가 없으면 아무것도
+
+        mgr.cfg["last_chat_urls"][sid] = url
+        mgr.cfg.setdefault("chat_history", {})[sid] = {url: {"title": "홈페이지 관리 이관 작업과 남은 정리", "project": "학교",
+                                                            "first": "2026-12-09T09:00", "seen": "2026-12-09T10:20"}}
+        mgr.refresh_work(cp.time.time())
+        assert "「홈페이지 관리 이관 작업과 남은…」" in p1.text(2)
+        assert "최근 대화: 홈페이지 관리 이관 작업과 남은 정리 (프로젝트 학교) · 12/09 10:20 봄" in p1.toolTip(2)
+
+        now = cp.datetime.now()   # 소진 기록이 있으면 소진 표시만(같은 칸에 대화 제목 둘 안 붙임)
+        mgr.cfg["closed_states"][sid] = {"state": "done", "url": url, "title": "매매일지 정리", "last": "",
+                                         "at": now.isoformat(timespec="minutes"), "how": "소진 감지",
+                                         "resume": (now + cp.timedelta(hours=1)).isoformat(timespec="minutes"),
+                                         "group": "", "pc": "PC"}
+        mgr.refresh_work(cp.time.time())
+        assert "「매매일지 정리」" in p1.text(2) and "홈페이지" not in p1.text(2)
+    finally:
+        mgr.close()
+
+
 def _group_of(mgr, key):
     for it in mgr.profile_items():
         if it.data(0, cp.ROLE) == key:

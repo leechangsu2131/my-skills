@@ -20,8 +20,12 @@ def state():
                  "work": {"doing": "T1 만들기", "blocked": "권한"}, "last": "어느 쪽이 좋을까요?",
                  "rec_label": "판단", "repo": "T1 브랜치 푸시됨"},
             ]},
-            {"name": "투자", "cards": [
-                {"key": "Profile 3", "name": "163", "kind": "idle", "open": False},
+            {"name": "투자", "repo": "invest-sheet", "cards": [
+                {"key": "Profile 3", "name": "163", "kind": "idle", "open": False, "hwnd": 0,
+                 "recent": {"url": "https://claude.ai/chat/cccc", "title": "옛 일", "status": "끝남", "seen": "2026-12-08T16:22"}},
+                {"key": "Profile 5", "name": "165", "kind": "stopped", "kind_note": "03:20 풀림 · 닫을 때 작업 중 멈춤",
+                 "open": False, "hwnd": 0, "closed": {"state": "interrupted", "label": "중단됨", "title": "손실한도", "at": "22:24"}},
+                {"key": "Profile 6", "name": "166", "kind": "idle", "open": False, "hwnd": 0},
                 {"key": "Profile 4", "name": "164", "kind": "done", "kind_note": "답이 끝남", "status": "끝남",
                  "hwnd": 14, "open": True, "chat_url": "https://claude.ai/chat/dddd", "chat_title": "끝"},
             ]},
@@ -31,18 +35,20 @@ def state():
     }
 
 
-def test_brief_orders_by_need_and_folds_idle():
+def test_brief_is_by_group_open_in_detail_closed_in_one_line():
     text = fm.make_brief(state(), datetime(2026, 12, 9, 23, 0))
-    ask, done, run = text.index("### 162"), text.index("### 164"), text.index("### 161")
-    assert ask < done < run   # 답 필요 → 끝남 → 일하는 중
-    assert "하는 일: T1 만들기 / 막힘: 권한" in text and "저장소: T1 브랜치 푸시됨" in text
-    assert "## · 쉬는 중 1" in text and "### 163" not in text   # 쉬는 것은 한 줄로
-    assert "### 163" in fm.make_brief(state(), datetime(2026, 12, 9), show_all=True)
+    home, invest = text.index("## 홈페이지"), text.index("## 투자")
+    assert home < text.index("### ❓ 162") < text.index("### ⏳ 161") < invest   # 그룹 안은 살펴볼 차례
+    assert "하는 일: T1 만들기 / 막힘: 권한" in text and "저장소 일지: T1 브랜치 푸시됨" in text
+    assert "## 투자 — ⏸1 ✅1 ·2 · 저장소 invest-sheet" in text
+    assert "- ⏸ 165 (닫힘) — 03:20 풀림 · 닫을 때 작업 중 멈춤 · 멈춘 대화 「손실한도」(22:24 중단됨)" in text
+    assert "- · 163 (닫힘) · 최근 「옛 일」 끝남 · 12-08 16:22 봄" in text
+    assert "- · 기록 없음(닫힘): 166" in text
 
 
 def test_drafts_added_once_only_for_open_cards_needing_answer():
     text, added = fm.add_drafts("", state())
-    assert added == ["162", "164"]   # 일하는 중·닫힌 것은 칸 없음
+    assert added == ["162", "164"]   # 일하는 중·닫힌 것은 저절로는 칸 없음
     again, added2 = fm.add_drafts(text, state())
     assert added2 == [] and again == text   # 같은 프로필·같은 대화 칸이 있으면 안 더함
     drafts = fm.parse_drafts(text)
@@ -71,7 +77,7 @@ def test_parse_approved_and_mark_sent():
 @pytest.mark.parametrize("change, why", [
     (lambda c: c.update(chat_url=URL_A), "대화가 초안 때와 다름"),
     (lambda c: c.update(status="답하는 중"), "답하는 중"),
-    (lambda c: c.update(hwnd=None), "열려 있지 않음"),
+    (lambda c: c.update(hwnd=None), "창이 닫혀 있음"),
     (lambda c: c.update(can_reply=False), "답을 못 보낸다"),
 ])
 def test_send_refuses_when_unsafe(change, why):
@@ -93,3 +99,21 @@ def test_find_card_by_name_worker_or_key():
 def test_manager_off_is_reported(tmp_path):
     with pytest.raises(fm.ManagerOff):
         fm.call("GET", "/api/state", info_path=tmp_path / "없음.json")
+
+
+def test_drafts_for_named_closed_account_use_last_chat_and_send_says_open_first():
+    text, added = fm.add_drafts("", state(), ["163"])
+    assert added == ["163"]
+    d = fm.parse_drafts(text)[0]
+    assert d["url"] == "https://claude.ai/chat/cccc" and "창 닫힘(open 뒤 보냄)" in text
+    d["text"] = "다음 일 하세요"
+    assert "open 163" in fm.check_send(d, fm.find_card(state(), "163"))
+
+
+def test_open_refused_while_usage_waits():
+    s = state()
+    assert "03:20 풀림" in fm.open_blocker(fm.find_card(s, "165"))
+    assert fm.open_blocker(fm.find_card(s, "165"), force=True) == ""
+    assert fm.open_blocker(fm.find_card(s, "163")) == ""
+    assert "사용량 대기" in fm.open_blocker({"pause": "⏸ 00:20까지 (1시간)"})
+    assert fm.open_blocker({"pause": "⚠ 90% 사용 · 00:20 초기화"}) == ""   # 90% 경고는 멈춘 게 아님

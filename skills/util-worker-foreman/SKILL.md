@@ -31,7 +31,7 @@ claude.ai 작업자들의 답은 길고 복잡하다. 이 스킬은 그것을 �
 ## 사용법
 ```powershell
 cd skills\util-worker-foreman
-python foreman.py brief --group 투자  # 그 그룹만(지금은 투자만 — 교사 2026-12-10). 빼면 모든 그룹
+python foreman.py brief --group 투자  # 그 그룹만(여러 번 가능). 빼면 모든 그룹
 python foreman.py brief             # 그룹별 브리핑: 그룹마다 저장소·칸 수, 열린 창은 자세히(❓→⏸→✅→👁→⏳), 닫힌 계정은 한 줄(멈춘 대화·최근 대화)
 python foreman.py chat 165          # 한 작업자의 대화 글(최근 6개, --last N) — 열린 창만
 python foreman.py open 160          # 닫힌 계정을 열고 마지막 대화로 옮김(읽으려고, 글은 안 보냄). 사용량 대기 중이면 안 엶(--force)

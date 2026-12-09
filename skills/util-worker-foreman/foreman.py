@@ -369,7 +369,7 @@ def drafts_path() -> Path:
 
 
 def only_groups(state: dict, names: list[str]) -> dict:
-    """그 그룹들만 남긴 상태(names 가 비면 그대로) — '우선 투자만'(ISSUE-006). 매니저 '내가 할 일'도 그 그룹 작업자·그룹 이름이 든 줄만."""
+    """그 그룹들만 남긴 상태(names 가 비면 그대로 — 모든 그룹, ISSUE-006). 매니저 '내가 할 일'도 그 그룹 작업자·그룹 이름이 든 줄만."""
     if not names:
         return state
     groups = [g for g in state.get("groups") or [] if g.get("name") in names]

@@ -4509,6 +4509,10 @@ class Manager(QMainWindow):
                                          "창 자리·최소화는 그대로, 켤 때 Claude 창 자동 열기는 안 함(ISSUE-084)")
         self.auto_restart_box.setChecked(self.cfg.get("auto_restart", True))
         self.auto_restart_box.toggled.connect(self.save)
+        self.restart_button = QPushButton("🔄 다시 켜기")
+        self.restart_button.setToolTip("매니저를 지금 바로 껐다 켠다 — 저장소를 받았으면 새 판으로. 창 자리·최소화는 그대로, "
+                                       "켤 때 Claude 창 자동 열기는 안 함. 하던 일이 있으면 먼저 묻는다(ISSUE-086)")
+        self.restart_button.clicked.connect(self.restart_now)
         self.max_box = QCheckBox("작은 창은 최대화")
         self.max_box.setToolTip(f"프로필을 최대화로 열고, 자동화(일괄 입력·지침 바꾸기·대화 들어가기) 전에 폭 {SMALL_WINDOW_WIDTH} 미만인 창만 최대화한다 "
                                 "— 아주 작은 창은 페이지 모양이 달라 틀리기 쉬움. 바둑판으로 나눈 창은 그대로 둔다")
@@ -4576,13 +4580,13 @@ class Manager(QMainWindow):
             ("읽기·알림", (self.pause_box, self.reply_box, self.reply_toast_box, self.peek_bg_box)),
             ("자동 처리", (self.auto_close_box, self.click_box, self.front_box)),
             ("창·미리보기", (self.max_box, self.unminimize_box, self.render_box, self.filter_box)),
-            ("매니저", (self.startup_claude_box, self.auto_restart_box)),
+            ("매니저", (self.startup_claude_box, self.auto_restart_box, self.restart_button)),
         )):
             head = QLabel(title)
             head.setStyleSheet("color: gray; font-weight: bold")
             checks.addWidget(head, row, 0)
             for col, check in enumerate(boxes, 1):
-                checks.addWidget(check, row, col)
+                checks.addWidget(check, row, col, Qt.AlignmentFlag.AlignLeft)   # 단추가 칸 폭만큼 늘어나지 않게
         checks.setColumnStretch(5, 1)
         box.addLayout(checks)
         box.addWidget(help_text)
@@ -5465,6 +5469,7 @@ class Manager(QMainWindow):
         first = not self._code_changed
         self._code_changed = changed
         self._code_note = "🔄 새 판 있음 — 다시 켜 주세요"
+        self.restart_button.setText("🔄 새 판으로 다시 켜기")
         self.refresh_title()
         names = ", ".join(changed[:4]) + (f" 외 {len(changed) - 4}개" if len(changed) > 4 else "")
         self.statusBar().showMessage(f"매니저 코드가 바뀌었습니다({names}). 다시 켜야 새 판으로 돕니다.", 60000)
@@ -5492,10 +5497,28 @@ class Manager(QMainWindow):
         if (self.building or QApplication.activeModalWidget() or QApplication.activePopupWidget()
                 or any(isinstance(w, QProgressDialog) and w.isVisible() for w in QApplication.topLevelWidgets())):
             return "대화 상자·진행 창"
-        if (self.launch_queue or self.pending_continue or self.pending_send or self.pending_assign
-                or self.pending_url or self.project_start_keys):
+        if self.busy_work():
             return "하던 일"
         return ""
+
+    def busy_work(self) -> bool:
+        """매니저가 하던 일(창 열기·이어서·보내기·맡기기·대화 옮기기·프로젝트 시작)이 남아 있나 — 다시 켜면 끊긴다."""
+        return bool(self.launch_queue or self.pending_continue or self.pending_send or self.pending_assign
+                    or self.pending_url or self.project_start_keys)
+
+    def restart_now(self, *_) -> None:
+        """'🔄 다시 켜기' 단추: 지금 바로 껐다 켠다 — 저장소를 받았으면 새 판으로(ISSUE-086).
+        문법 오류가 있으면 새 판이 못 떠 매니저가 사라지므로 안 켜고, 하던 일이 있으면 묻는다."""
+        broken = code_update.broken_files()
+        if broken:
+            QMessageBox.warning(self, "다시 켜기", "코드에 문법 오류가 있어 지금 다시 켜면 매니저가 안 뜹니다.\n"
+                                "고치는 중이면 조금 뒤에 다시 누르세요.\n\n" + "\n".join(broken[:5]))
+            return
+        if self.busy_work() and QMessageBox.question(
+                self, "다시 켜기", "매니저가 하던 일(창 열기·이어서·보내기 등)이 남아 있어 다시 켜면 끊깁니다.\n그래도 다시 켤까요?"
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self.auto_restart(manual=True)
 
     def try_auto_restart(self) -> None:
         reason = self.restart_blocker()
@@ -5505,8 +5528,9 @@ class Manager(QMainWindow):
             return
         self.auto_restart()
 
-    def auto_restart(self) -> None:
-        """새 판으로 다시 켠다: 새 프로세스를 띄우고(앞 판이 끝나길 기다림) 이 판은 저장 뒤 끈다(ISSUE-084)."""
+    def auto_restart(self, manual: bool = False) -> None:
+        """새 판으로 다시 켠다: 새 프로세스를 띄우고(앞 판이 끝나길 기다림) 이 판은 저장 뒤 끈다(ISSUE-084).
+        manual=True(단추, ISSUE-086)면 사람이 앞에 있으니 끌 때 설정 저장 담당을 넘겨받는다(closeEvent)."""
         state = "hidden" if not self.isVisible() else "min" if self.isMinimized() else "max" if self.isMaximized() else "normal"
         geo = self.normalGeometry() if self.isMaximized() or self.isMinimized() else self.geometry()
         rect = (geo.x(), geo.y(), geo.width(), geo.height()) if geo.width() > 0 else None
@@ -5518,8 +5542,9 @@ class Manager(QMainWindow):
         except OSError as exc:
             self.statusBar().showMessage(f"🔄 새 판으로 다시 켜지 못했습니다 — {exc}", 30000)
             return
-        automation_log("새 판으로 저절로 다시 켜기", [f"바뀐 코드: {', '.join(self._code_changed[:6])}"])
-        self._auto_restarting = True
+        changed = f"바뀐 코드: {', '.join(self._code_changed[:6])}" if self._code_changed else "코드 바뀜 없음"
+        automation_log("단추로 다시 켜기" if manual else "새 판으로 저절로 다시 켜기", [changed])
+        self._auto_restarting = not manual
         self.close()
         QApplication.quit()
 

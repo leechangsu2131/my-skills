@@ -15,6 +15,15 @@
 
 ## 🔵 진행 중
 
+### ISSUE-086: 단추 하나로 매니저 껐다 켜기 (2026-12-09, 교사 요청)
+- **요청(말 그대로)**: "버튼을 눌렀을 때 자동으로 새로고침? 껐다켜기 되게 하면 좋겠다. 그런 버튼이 있으면 좋겠다"
+- **전에는**: 새 판은 사람이 30초 손을 안 써야 저절로 다시 켜짐(ISSUE-084). 바로 켜려면 트레이에서 끄고 다시 실행.
+- **해결**: 설정의 '매니저' 줄에 `🔄 다시 켜기` 단추(`restart_now`) → ISSUE-084 의 `auto_restart(manual=True)` 그대로(창 자리·최소화 유지, 켤 때 Claude 창 자동 열기 안 함). 새 판을 받으면 단추 글이 `🔄 새 판으로 다시 켜기`.
+  - 막는 것: `code_update.broken_files`(문법 오류)면 안 켬 — 새 판이 못 떠 매니저가 사라지므로. 하던 일(`busy_work` — restart_blocker 와 같은 목록)이 있으면 '그래도 다시 켤까요?'.
+  - 자동과 다른 점: 사람이 눌렀으니 끌 때 설정 저장 담당을 넘겨받음(`_auto_restarting` 안 켬, ISSUE-066 과 같음). `automation.log` '단추로 다시 켜기'.
+- **시험**: `test_chrome_profiles_ui.py::test_restart_button_restarts_now_with_guards`. 88 통과.
+- **관련 파일**: `chrome_profiles.py`(restart_button·busy_work·restart_now·auto_restart·check_code_update).
+
 ### ISSUE-085: 설정 체크박스 묶어서 정렬 (2026-12-09, 교사 요청)
 - **요청(말 그대로)**: "체크박스 설정 정렬이 필요하다 첫줄에 너무 많고 유목화도 필요하다"
 - **전에는**: 첫 줄 8개 · 둘째 줄 4개 · 셋째 줄 1개를 만든 순서대로 이어 붙임(`QHBoxLayout` 셋).

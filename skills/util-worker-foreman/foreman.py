@@ -4,6 +4,7 @@
     python foreman.py brief                    그룹별 작업자 브리핑(열린 창·닫힌 계정 모두) — 화면 + data_dir/briefs/
     python foreman.py chat <작업자> [--last N]  한 작업자의 대화 글(최근 N개, 기본 6, 열린 창만)
     python foreman.py open <작업자> [--force]   닫힌 계정을 열고 마지막 대화로 옮김(읽으려고) — 사용량 대기 중이면 안 엶
+    python foreman.py plan [그룹]               그룹 작전판 보기(없으면 빈 틀 만듦) — 브리핑에 그룹마다 함께 나옴
     python foreman.py drafts [작업자 …]         살펴볼 열린 창(또는 이름을 준 작업자)마다 빈 초안 칸을 drafts.md 에 더함
     python foreman.py send [--dry-run]         drafts.md 에서 '승인: [x]' 이고 '보냄' 줄이 없는 것만 보냄
 
@@ -22,10 +23,68 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(next(p / "_shared" for p in Path(__file__).resolve().parents if (p / "_shared" / "skill_env.py").is_file())))
-from skill_env import data_dir  # noqa: E402
+from skill_env import data_dir, load_env  # noqa: E402
 
 SKILL = "util-worker-foreman"
 INFO_PATH = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "my-skills" / "util-chrome-profiles" / "dashboard.json"
+
+
+def plans_dir() -> Path:
+    """그룹별 작전판 폴더 — 두 PC 가 함께 보게 OneDrive 공유(개인 투자 내용이 섞여 저장소엔 안 둠, ISSUE-004).
+    UTIL_WORKER_FOREMAN__PLANS_DIR > MY_SKILLS_DATA_DIR/<스킬>/groups > OneDrive\\95. 개인\\my-skills-data\\<스킬>\\groups > data_dir."""
+    env = os.environ
+    if env.get("UTIL_WORKER_FOREMAN__PLANS_DIR"):
+        return Path(os.path.expandvars(env["UTIL_WORKER_FOREMAN__PLANS_DIR"]))
+    if env.get("MY_SKILLS_DATA_DIR"):
+        return Path(os.path.expandvars(env["MY_SKILLS_DATA_DIR"])) / SKILL / "groups"
+    onedrive = next((env[n] for n in ("OneDriveCommercial", "OneDrive", "OneDriveConsumer") if env.get(n)), "")
+    if onedrive:
+        return Path(onedrive) / "95. 개인" / "my-skills-data" / SKILL / "groups"
+    return data_dir(SKILL, "groups")
+
+
+_BAD_NAME = re.compile(r'[\\/:*?"<>|]')
+
+
+def plan_path(group: str) -> Path:
+    return plans_dir() / (_BAD_NAME.sub("_", group) + ".md")
+
+
+def read_plan(group: str) -> str:
+    p = plan_path(group)
+    return p.read_text(encoding="utf-8") if p.is_file() else ""
+
+
+def note_decision(plan: str, line: str) -> str:
+    """작전판 '## 결정 기록' 절 끝에 한 줄. 절이 없으면 맨 끝에 절을 만든다."""
+    m = re.search(r"^## 결정 기록[^\n]*\n", plan, re.M)
+    if not m:
+        return plan.rstrip("\n") + "\n\n## 결정 기록\n" + line + "\n"
+    nxt = re.search(r"^## ", plan[m.end():], re.M)
+    end = m.end() + nxt.start() if nxt else len(plan)
+    body = plan[m.end():end].rstrip("\n")
+    return plan[:m.end()] + (body + "\n" if body else "") + line + "\n" + ("\n" + plan[end:] if nxt else "")
+
+
+PLAN_TEMPLATE = """# {group} 작전판
+
+> 작업반장(중간 관리자)이 이 그룹 작업자에게 답·다음 일을 정할 때 보는 한 쪽. 쓰고 고치는 것은 선생님 + Claude Code.
+> 원본 규칙은 그 그룹 저장소 문서에 있고, 여기는 판단에 쓰는 요약과 결정 기록만. 60줄 안.
+
+## 목표 (이번 달)
+-
+
+## 다음 할 일 순서 (끝난 작업자에게 줄 일)
+1.
+
+## 스스로 정해도 되는 것
+- 제안형 질문("원하시면 …해 드릴까요?")은 받아들인다 — 아래 '물을 것'에 걸리지 않으면.
+
+## 선생님에게 물을 것
+-
+
+## 결정 기록 (보낸 '선생님 판단' 답이 저절로 한 줄씩 쌓임)
+"""
 
 # 현황판 카드 kind(크롬 프로필 work_kind) → 살펴볼 차례와 표시
 KIND = {
@@ -117,7 +176,20 @@ def closed_line(c: dict) -> str:
     return out
 
 
-def make_brief(state: dict, now: datetime) -> str:
+def board_lines(board: dict | None) -> list[str]:
+    """그룹 작업표 요약(매니저가 읽어 둔 TASKS — 저장소든 구글 문서든): 상태별 개수 + 남은 일."""
+    if not board:
+        return []
+    if board.get("error"):
+        return [f"- 작업표: 못 읽음 — {board['error']}", ""]
+    counts = board.get("counts") or {}
+    out = ["- 작업표: " + " · ".join(f"{k} {n}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1]))]
+    for r in board.get("open") or []:
+        out.append(f"  - {r['id']} [{r['status']}]" + (f" {r['worker']}" if r.get("worker") else "") + f" — {r['text']}")
+    return out + [""]
+
+
+def make_brief(state: dict, now: datetime, plans: dict | None = None) -> str:
     """그룹별 브리핑: 그룹마다 저장소·칸 수, 열린 창은 자세히(살펴볼 차례대로), 닫힌 계정은 한 줄씩."""
     lines = [f"# 작업자 브리핑 — {now:%Y-%m-%d %H:%M}", "",
              "> 그룹별. 그룹 안은 ❓ 답 필요 → ⏸ 멈춤 → ✅ 끝나고 기다림 → 👁 못 읽음 → ⏳ 일하는 중 → · 쉬는 중. "
@@ -135,6 +207,11 @@ def make_brief(state: dict, now: datetime) -> str:
         tally = " ".join(f"{KIND[k][1]}{n}" for k, n in sorted(counts.items(), key=lambda kv: KIND.get(kv[0], (9,))[0])
                          if k in KIND)
         lines += [f"## {g.get('name', '')} — {tally}" + (f" · 저장소 {g['repo']}" if g.get("repo") else ""), ""]
+        lines += board_lines(g.get("board"))
+        plan = plans.get(g.get("name", ""), "") if plans is not None else ""
+        if plan:
+            lines += [f"> 📋 작전판 ({plan_path(g.get('name', ''))}) — 판단은 이것을 따른다", ""]
+            lines += ["    " + x if x else "" for x in plan.strip().splitlines()] + [""]
         quiet = []
         for c in members:
             if c.get("open"):
@@ -219,7 +296,7 @@ def parse_drafts(text: str) -> list[dict]:
             f = re.search(rf"^- {name}:[ \t]*(.*)$", body, re.M)
             return f.group(1).strip() if f else ""
 
-        out.append({"title": m.group(1).strip(), "key": field("프로필"), "url": field("대화"),
+        out.append({"title": m.group(1).strip(), "key": field("프로필"), "url": field("대화"), "why": field("까닭"),
                     "approved": bool(re.search(r"^- 승인:\s*\[[xX]\]", body, re.M)),
                     "sent": bool(re.search(r"^- 보냄:", body, re.M)),
                     "text": "" if msg == PLACEHOLDER else msg, "start": m.start()})
@@ -289,7 +366,9 @@ def drafts_path() -> Path:
 
 def cmd_brief(args: list[str]) -> None:
     now = datetime.now()
-    text = make_brief(call("GET", "/api/state"), now)
+    state = call("GET", "/api/state")
+    plans = {g.get("name", ""): read_plan(g.get("name", "")) for g in state.get("groups") or []}
+    text = make_brief(state, now, plans)
     path = data_dir(SKILL, "briefs") / f"{now:%Y%m%d-%H%M}.md"
     path.write_text(text, encoding="utf-8")
     print(text)
@@ -361,9 +440,34 @@ def cmd_open(args: list[str]) -> None:
     print(f"읽기: python foreman.py chat {card.get('name') or who}")
 
 
+def refresh_head(text: str) -> str:
+    """기존 drafts.md 맨 위 안내문(첫 '## ' 앞)을 지금 판 DRAFTS_HEAD 로 — 옛 안내문이 남아 새 기준이 안 보이던 것(ISSUE-003)."""
+    if not text.startswith("# 작업반장 답 초안"):
+        return text
+    m = _SECTION.search(text)
+    return DRAFTS_HEAD + ("\n" + text[m.start():] if m else "")
+
+
+def cmd_plan(args: list[str]) -> None:
+    """그룹 작전판 경로를 보이고, 없으면 빈 틀을 만든다."""
+    if not args:
+        print(f"작전판 폴더: {plans_dir()}")
+        for p in sorted(plans_dir().glob("*.md")) if plans_dir().is_dir() else []:
+            print(f"- {p.stem}")
+        return
+    path = plan_path(args[0])
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(PLAN_TEMPLATE.format(group=args[0]), encoding="utf-8")
+        print(f"빈 작전판을 만들었습니다: {path}")
+    else:
+        print(path.read_text(encoding="utf-8"))
+        print(f"\n({path})")
+
+
 def cmd_drafts(args: list[str]) -> None:
     path = drafts_path()
-    old = path.read_text(encoding="utf-8") if path.is_file() else ""
+    old = refresh_head(path.read_text(encoding="utf-8")) if path.is_file() else ""
     text, added = add_drafts(old, call("GET", "/api/state"), [a for a in args if not a.startswith("--")])
     path.write_text(text, encoding="utf-8")
     print(f"초안 파일: {path}")
@@ -400,6 +504,13 @@ def cmd_send(args: list[str]) -> None:
         with open(data_dir(SKILL) / "sent.log", "a", encoding="utf-8") as f:
             f.write(f"[{datetime.now():%Y-%m-%d %H:%M}] {d['title']} {d['url']}\n{d['text']}\n→ {result}\n\n")
         print(f"✉ {d['title']}: {result}")
+        if d["why"].startswith("선생님 판단") and card.get("group"):   # 승인해 보낸 판단은 그 그룹 작전판에 쌓음(ISSUE-004)
+            plan = read_plan(card["group"])
+            if plan:
+                line = (f"- {datetime.now():%m-%d} {d['title']}: {short(re.sub(r'^선생님 판단[^—-]*[—-]\s*', '', d['why']), 120)}"
+                        f" → 답: {short(d['text'], 120)}")
+                plan_path(card["group"]).write_text(note_decision(plan, line), encoding="utf-8")
+                print(f"  📋 {card['group']} 작전판 결정 기록에 더함")
 
 
 def main(argv: list[str]) -> None:
@@ -408,7 +519,8 @@ def main(argv: list[str]) -> None:
             stream.reconfigure(encoding="utf-8")
         except (AttributeError, ValueError):
             pass
-    commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "drafts": cmd_drafts, "send": cmd_send}
+    load_env()
+    commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send}
     if not argv or argv[0] not in commands:
         print(__doc__)
         sys.exit(1)

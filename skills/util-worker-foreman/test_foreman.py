@@ -117,3 +117,34 @@ def test_open_refused_while_usage_waits():
     assert fm.open_blocker(fm.find_card(s, "163")) == ""
     assert "사용량 대기" in fm.open_blocker({"pause": "⏸ 00:20까지 (1시간)"})
     assert fm.open_blocker({"pause": "⚠ 90% 사용 · 00:20 초기화"}) == ""   # 90% 경고는 멈춘 게 아님
+
+
+# ---------- 작전판 (ISSUE-004) ----------
+
+def test_brief_shows_group_board_and_plan():
+    s = state()
+    s["groups"][1]["board"] = {"error": "", "counts": {"보고됨": 58, "대기": 6},
+                               "open": [{"id": "P3", "status": "대기", "worker": "", "text": "margin_history 고치기"}]}
+    text = fm.make_brief(s, datetime(2026, 12, 10), {"투자": "# 투자 작전판\n\n## 선생님에게 물을 것\n- 규칙 변경"})
+    inv = text[text.index("## 투자"):]
+    assert "- 작업표: 보고됨 58 · 대기 6" in inv and "  - P3 [대기] — margin_history 고치기" in inv
+    assert "📋 작전판" in inv and "    - 규칙 변경" in inv
+    assert "📋 작전판" not in text[:text.index("## 투자")]   # 작전판 없는 그룹엔 안 붙음
+
+
+def test_decision_appended_to_plan_section():
+    plan = fm.PLAN_TEMPLATE.format(group="투자")
+    once = fm.note_decision(plan, "- 12-10 은정: 분할 매도 → 답: 추천대로")
+    twice = fm.note_decision(once, "- 12-10 171: Drive 에도 → 답: 네")
+    sec = twice[twice.index("## 결정 기록"):]
+    assert sec.splitlines()[1:3] == ["- 12-10 은정: 분할 매도 → 답: 추천대로", "- 12-10 171: Drive 에도 → 답: 네"]
+    mid = fm.note_decision("## 결정 기록\n- a\n\n## 다른 절\n- b\n", "- c")
+    assert mid == "## 결정 기록\n- a\n- c\n\n## 다른 절\n- b\n"   # 다음 절 앞에
+    assert fm.note_decision("# 판", "- x").endswith("## 결정 기록\n- x\n")
+
+
+def test_old_drafts_head_is_refreshed_and_why_parsed():
+    old = "# 작업반장 답 초안\n\n> 옛 안내\n\n## 162\n- 까닭: 선생님 판단 — 추천 A\n- 승인: [ ]\n"
+    new = fm.refresh_head(old)
+    assert new.startswith(fm.DRAFTS_HEAD) and "옛 안내" not in new and "## 162" in new
+    assert fm.parse_drafts(new)[0]["why"] == "선생님 판단 — 추천 A"

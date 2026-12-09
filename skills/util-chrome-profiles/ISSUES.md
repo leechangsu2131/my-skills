@@ -15,6 +15,19 @@
 
 ## 🔵 진행 중
 
+### ISSUE-082: 일시 중지 일괄 닫기·자동 닫기가 모두 '모름' · 163·172 는 늦게 닫힘 (2026-12-09, 교사 보고)
+- **증상(말 그대로)**: "크롬프로필 일시중지 일괄닫기 그런데 왜 모름이 뜰까? 163과 172 자동으로 안닫아지고..."
+- **본 것(기록)**: 10:26~10:35 자동 닫기한 166·171·172·1427·163·174 가 모두 '모름'. 공유 설정 `closed_states` 의 `how` 는 166·171·172·1427 '대화 비어 있음 → 앞 기록 이어받음', 163 '소진 감지'. 앞 기록(일시 중지를 본 순간의 `note_spent`)도 '모름'이라 끝까지 '모름'. 읽기만 해서 174 '정기작업' 창을 보니 article 10개(`130개 메시지 중 121번째`…)에 글 조각 0 — Chrome 은 RENDER_FLAGS 로 켜져 있었는데도 가려진 창의 메시지 글이 비어 있음. 같은 크기의 앞쪽 창(150개 메시지)은 잘 읽힘. 163·172 는 결국 닫힘(10:33:47·10:30:34) — 다른 창(10:28)보다 늦은 것은 자동 닫기의 '사람이 치는 중·앞 창은 미룸' 때문(10:30~10:33 진단 기록에 `user_typing` 92번, `target_window_foreground` 18번).
+- **원인**: ① 20초 읽기가 안 그려진 창에서 '메시지 0개'를 읽으면 `update_reply` 가 앞서 읽은 대화를 덮어씀 → `note_spent`·`window_close_record` 가 빈 대화로 '모름'. ② 닫기 직전 다시 읽어도 가려진 채라 또 빈 것. ③ 닫은 뒤 확인 진단(`bulk_close_check`)은 필드가 `diagnostic_log` 허용 목록에 없어 이름만 남아, 몇 개가 남았는지 알 수 없었음.
+- **해결**:
+  - `read_messages` 가 글 없는 메시지 칸 수(`blank`)를 돌려주고, `unpainted_chat` = 메시지 0·답하는 중 아님·빈 칸 있음.
+  - `update_reply`: 안 그려진 빈 읽기는 앞서 읽은 대화를 덮지 않고 '💤'(sleeping)로 둠.
+  - `needs_close_wake`·`wake_for_close`: 닫을 창이 대화 창인데 '모름'이고 이어받을 앞 기록도 '모름'·없으면, 닫기 전에 그 창을 잠깐 앞으로 → 최대 8초 읽기 → 쓰던 창으로(ISSUE-056 깨우기와 같음). 창마다 한 번. 자동 닫기는 사람이 3초 안 쓸 때 한 차례에 하나만 깨우고 다음 차례에 닫음, '일시 중지 일괄 닫기'(사람이 누름)는 확인 창 전에 바로 하나씩. `automation.log` '닫기 전 깨워 읽기', 자동 닫기 줄에 `(어떻게 읽었나)`.
+  - `bulk_close_check` 진단: `target_count`·`left_count`·`dialog_count`(숫자만, 허용 목록에 더함).
+- **시험**: `test_chrome_profiles_ui.py::test_unpainted_window_keeps_last_read_and_is_woken_before_close`. 실제 창에서 새 `read_messages` 로 열린 Claude 창 9개를 읽어 잘못 '안 그려짐'으로 보는 것이 없음을 확인(앞서 못 읽던 174 창은 `blank` 9). 전체 시험 212 통과, 실패 2(원래부터: `test_read_bg_claude_tab_peek_and_restore` 는 사람이 치는 중이면 실패, `test_config_path…keeps_local_copy`).
+- **노하우로 옮김**: `SKILL.md` '주의' 미리보기 줄(가려진 창은 글이 빌 수 있음)·'이 스킬을 고칠 때' 화면 구조 줄.
+- **관련 파일**: `chrome_profiles.py`(read_messages·unpainted_chat·update_reply·auto_close_paused·close_paused_windows·needs_close_wake·wake_for_close·window_close_record·report_unclosed), `diagnostic_log.py`.
+
 ### ISSUE-081: 소진됐다 풀린 것 표시를 바로 지우지 말고, 어느 대화에서 멈췄는지 (2026-12-09, 교사 요청)
 - **요청(말 그대로)**: "소진이 된것이 돌아온 경우 표시를 바로 지우지 말고...살짝 흐림처리? 혹은 색깔에 회색검정색음영?혹은 우측상단에 빨간 점표시? … 아 이게 그전에 00시에 소진됬다가 이제 풀린거구나? 하고 내가 알수 있으면" + "어느 대화이름에서 중지되었는지도 프로필 매니저에서 보이면 좋겠네"
 - **전에는**: '작업·상태' 칸의 `⏸09:20` 은 pauses.json 기록이 풀리는 순간 지워져 흔적이 없었음.

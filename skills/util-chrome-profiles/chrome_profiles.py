@@ -612,7 +612,7 @@ def read_messages(hwnd: int) -> dict | None:
         return None
     found = doc.FindAll(4, client.CreatePropertyCondition(auto.PropertyId.AriaRoleProperty, "article"))
     text_cond = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.TextControl)
-    messages, has_streaming_article, stream_sig = [], False, ""
+    messages, has_streaming_article, stream_sig, blank = [], False, "", 0
     for i in range(found.Length if found else 0):
         article = found.GetElement(i)
         if (article.CurrentName or "") in STREAMING_NAMES:
@@ -636,6 +636,9 @@ def read_messages(hwnd: int) -> dict | None:
             piece = " ".join((pieces.GetElement(j).CurrentName or "").split())
             if piece and piece not in raw:
                 raw.append(piece)
+        if not raw:   # 메시지 칸('130개 메시지 중 121번째')만 있고 글이 없음 = 가려져 안 그려진 페이지(ISSUE-082)
+            blank += 1
+            continue
         # 다른(더 긴) 조각 안에 통째로 들어 있는 조각도 뺀다(요약 글 + 본문 조각처럼 겹쳐 잡힐 때)
         parts = [x for x in raw if not any(x != y and x in y for y in raw)]
         text = " ".join(parts).strip()
@@ -662,7 +665,13 @@ def read_messages(hwnd: int) -> dict | None:
     has_stop_button = _has_visible_button(doc, auto, client, STOP_NAMES)
     has_send_button = False if has_stop_button else _has_visible_button(doc, auto, client, SEND_NAMES)
     streaming = detect_streaming(has_streaming_article, has_stop_button, has_send_button)
-    return {"messages": messages, "streaming": streaming, "stream_sig": stream_sig}
+    return {"messages": messages, "streaming": streaming, "stream_sig": stream_sig, "blank": blank}
+
+
+def unpainted_chat(chat: dict | None) -> bool:
+    """메시지 칸은 있는데 글을 하나도 못 읽은 대화 — 다른 창에 가려져 Chrome 이 안 그린 것(ISSUE-082).
+    이런 읽기로 앞서 읽은 대화를 덮거나 '모름'으로 닫지 않는다."""
+    return bool(chat) and not chat.get("messages") and not chat.get("streaming") and bool(chat.get("blank"))
 
 
 def reply_status(info: dict | None, paused: bool = False) -> str:
@@ -4384,6 +4393,7 @@ class Manager(QMainWindow):
         self.pending_send: set[str] = set()   # 그중 중단됐던 것 — 단추가 없으면 '② 계속' 말까지 보냄
         self.pending_woken: set[str] = set()   # 못 읽어 앞으로 가져와 깨운 계정(ISSUE-056, 한 번만)
         self._paused_since: dict[int, float] = {}   # 일시 중지를 처음 본 창 → 시각(자동 닫기 기다림, ISSUE-079)
+        self._close_woken: set[int] = set()   # 닫기 전 한 번 깨워 읽은 창(못 읽어 '모름'이던 것, ISSUE-082)
         self.pending_url: dict[str, str] = {}   # 열린 창을 그 대화로 옮긴 뒤 이어 갈 때 — 그 대화가 뜨기 전엔 안 누름(ISSUE-077)
         self.state_log = state_log.StateLog()   # 1분마다 창별 상태, 10분마다 미리보기 모음(ISSUE-064)
         self._state_log_at = 0.0
@@ -6581,9 +6591,8 @@ class Manager(QMainWindow):
     def report_unclosed(self, labels: dict[int, str], mons: dict[int, int | None]) -> None:
         """닫기를 보낸 뒤에도 남은 창을 알린다(어느 모니터인지·떠 있는 확인 창 제목 포함) — 원인 찾기용."""
         left = [h for h in labels if window_alive(h)]
-        diag_log.record_event("bulk_close_check", component="manager", sent=len(labels), left=len(left),
-                              sent_monitors=[mons.get(h) for h in labels], left_monitors=[mons.get(h) for h in left],
-                              dialogs=[t for h in left for t in owned_popup_titles(h)])
+        diag_log.record_event("bulk_close_check", component="manager", target_count=len(labels), left_count=len(left),
+                              dialog_count=sum(len(owned_popup_titles(h)) for h in left))   # 글 없는 숫자만 남음(diagnostic_log)
         if not left:
             return
         lines = []
@@ -7064,8 +7073,9 @@ class Manager(QMainWindow):
                 return
             self.replies.pop(hwnd, None)
             return
-        if not chat["messages"] and not chat["streaming"] and not has_text and prev and prev.get("status") in STATE_ORDER[:4]:
-            prev["sleeping"] = True
+        if prev and ((not chat["messages"] and not chat["streaming"] and not has_text and prev.get("status") in STATE_ORDER[:4])
+                     or (unpainted_chat(chat) and (prev.get("chat") or {}).get("messages"))):
+            prev["sleeping"] = True   # 안 그려진 창의 빈 읽기로 앞서 읽은 대화를 덮지 않음(ISSUE-082)
             if self.reply_window and self.reply_window.isVisible():
                 self.reply_window.refresh()
             return
@@ -8450,6 +8460,7 @@ class Manager(QMainWindow):
         for hwnd in list(self._paused_since):
             if hwnd not in paused:
                 self._paused_since.pop(hwnd)
+        self._close_woken &= paused
         if not paused:
             return
         for hwnd in paused:
@@ -8463,8 +8474,15 @@ class Manager(QMainWindow):
         if not targets:
             return
         states = {h: self.window_close_record(h) for h in targets}
+        blind = [h for h in targets if self.needs_close_wake(h, states[h])]
+        if blind:   # 못 읽어 '모름'이 될 창은 닫기 전에 한 번 깨워 읽고, 다음 차례에 닫는다(ISSUE-082) — 한 번에 하나
+            self.wake_for_close(blind[0])
+            targets = [h for h in targets if h not in blind]
+            if not targets:
+                return
+            states = {h: states[h] for h in targets}
         lines = [f"{self.label(h)} — {CLOSE_STATE_LABEL[r['state']]}" + (f" · {r['title']}" if r["title"] else "")
-                 + (f" · {r['resume'][11:]} 풀림" if r["resume"] else "") for h, r in states.items()]
+                 + (f" · {r['resume'][11:]} 풀림" if r["resume"] else "") + f" ({r['how']})" for h, r in states.items()]
         self.remember_close_states(states)
         automation_log("일시 중지 자동 닫기", lines)
         self.close_now(targets)
@@ -8480,12 +8498,52 @@ class Manager(QMainWindow):
             QMessageBox.information(self, "일시 중지 일괄 닫기", "닫을 일시 중지 창이 없습니다.")
             return
         states = {h: self.window_close_record(h) for h in targets}   # 닫기 전에 읽어 둠
+        blind = [h for h in targets if self.needs_close_wake(h, states[h])]
+        if blind:   # 사람이 누른 일이라 못 읽은 창은 바로 하나씩 깨워 읽는다(ISSUE-082)
+            self.statusBar().showMessage(f"못 읽은 창 {len(blind)}개를 잠깐씩 앞으로 가져와 읽는 중…", 10000)
+            for h in blind:
+                self.wake_for_close(h)
+                states[h] = self.window_close_record(h)
         notes = {h: CLOSE_STATE_LABEL[r["state"]] for h, r in states.items()}
         lines = [f"{self.label(h)} — {notes[h]}" + (f" · {r['title']}" if r["title"] else "") + f" ({r['how']})"
                  for h, r in states.items()]   # 창이 닫히기 전에 이름을 적어 둠
         if self.confirm_close(targets, "사용량 일시 중지된 창", notes):
             self.remember_close_states(states)
             automation_log("일시 중지 일괄 닫기", lines)
+
+    def needs_close_wake(self, hwnd: int, record: dict) -> bool:
+        """닫기 전에 깨워 읽을 창: 대화 창인데 글을 못 읽어 '모름'이고, 이어받을 앞 기록도 '모름'·없음이며, 아직 안 깨운 것(ISSUE-082)."""
+        if record["state"] != "unknown" or hwnd in self._close_woken or not (self.windows.get(hwnd) or {}).get("chat_url"):
+            return False
+        old = self.closed_state(self.windows[hwnd]["key"])
+        return not old or old.get("state") == "unknown"
+
+    def wake_for_close(self, hwnd: int) -> None:
+        """가려져 안 그려진 창을 잠깐 앞으로 → 그려지면 읽기 → 쓰던 창을 다시 앞으로(ISSUE-082, 깨우기는 ISSUE-056 과 같음).
+        창마다 한 번만 — 그래도 못 읽으면 '모름'으로 닫는다."""
+        self._close_woken.add(hwnd)
+        label = self.label(hwnd)
+        previous = win32gui.GetForegroundWindow()
+        chat, err = None, ""
+        try:
+            if activate(hwnd):
+                for _ in range(16):   # 그려지고 접근성 트리가 채워지기까지 최대 8초
+                    time.sleep(0.5)
+                    QApplication.processEvents()
+                    chat = read_messages(hwnd)
+                    if chat is not None and (chat["messages"] or chat["streaming"]):
+                        break
+            else:
+                err = "창을 앞으로 못 가져옴"
+            if chat is not None:
+                self.update_reply(hwnd, chat)
+        except Exception as exc:   # 화면 자동화 실패는 로그로만
+            err = f"오류 {type(exc).__name__}"
+        finally:
+            keep_foreground(previous)
+        got = bool(chat and (chat["messages"] or chat["streaming"]))
+        automation_log("닫기 전 깨워 읽기", [f"{label} — " + (err or (f"메시지 {len(chat['messages'])}개 읽음" if got
+                                                                   else "앞으로 가져와도 못 읽음"))])
 
     # ───── 일시 중지로 닫을 때 상태 기억 → 풀리면 중단된 것만 바로 이어서 (ISSUE-039) ─────
     def window_close_record(self, hwnd: int, fresh: bool = True) -> dict:
@@ -8499,7 +8557,9 @@ class Manager(QMainWindow):
             except Exception:
                 fresh = None
             chat, how = (fresh, "닫기 직전 읽기") if fresh and (fresh["messages"] or fresh["streaming"]) else (
-                chat, "읽은 대화 없음" if fresh is None else "대화 비어 있음")
+                chat, "읽은 대화 없음" if fresh is None else "안 그려져 못 읽음" if unpainted_chat(fresh) else "대화 비어 있음")
+        elif reply.get("sleeping"):
+            how = "앞서 읽은 대화(지금은 안 그려짐)"
         sid = self.sid(st.get("key", ""))
         title = win_title(hwnd)
         last = [m for m in (chat or {}).get("messages", []) if m.get("who") == "Claude"]

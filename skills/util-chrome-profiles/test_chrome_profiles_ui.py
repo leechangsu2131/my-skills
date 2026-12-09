@@ -1970,6 +1970,62 @@ def test_auto_close_paused_windows_toggle(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_unpainted_window_keeps_last_read_and_is_woken_before_close(qapp, tmp_path, monkeypatch):
+    """가려져 안 그려진 창(메시지 칸만 있고 글 0)의 빈 읽기는 앞서 읽은 대화를 덮지 않고, 그래도 못 읽어 '모름'이면
+    자동 닫기 전에 한 번 깨워 읽은 뒤 닫는다(ISSUE-082, 12-09 163·166·171·172·1427·174 가 모두 '모름')."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.move_profiles_to_group(["Profile 1", "Profile 2"], "깃허브")
+        chat1 = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        chat2 = "https://claude.ai/chat/22222222-2222-2222-2222-222222222222"
+        later = (cp.datetime.now() + cp.timedelta(hours=1)).isoformat(timespec="minutes")
+        mgr.pauses = {mgr.sid(k): {"resume": later, "text": "한도", "kind": "pause"} for k in ("Profile 1", "Profile 2")}
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat1},
+                       702: {"key": "Profile 2", "folder": "Profile 2", "chat_url": chat2}}
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: f"대화 {hwnd} - Claude - Chrome")
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        blank = {"messages": [], "streaming": False, "stream_sig": "", "blank": 10}
+        assert cp.unpainted_chat(blank) and not cp.unpainted_chat({"messages": [], "streaming": False})
+
+        # 701: 앞서 읽은 대화가 있으면 빈 읽기가 와도 그대로 → '중단됨'
+        mgr.update_reply(701, {"messages": [{"who": "나", "text": "구현해 줘"}], "streaming": False})
+        mgr.update_reply(701, blank)
+        assert mgr.replies[701]["chat"]["messages"] and mgr.replies[701]["sleeping"]
+        # 702: 한 번도 못 읽음
+        mgr.update_reply(702, blank)
+
+        closed, logged, fronts = [], [], []
+        reads = {701: blank, 702: blank}
+        monkeypatch.setattr(cp, "read_messages", lambda hwnd: reads[hwnd])
+        monkeypatch.setattr(mgr, "close_now", lambda targets: closed.extend(targets))
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logged.append((title, lines)))
+        monkeypatch.setattr(mgr, "notify", lambda *a, **k: None)
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: 100.0)
+        monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 555)
+        monkeypatch.setattr(cp, "activate", lambda hwnd: fronts.append(hwnd) or True)
+        monkeypatch.setattr(cp, "keep_foreground", lambda previous: fronts.append(("back", previous)))
+        monkeypatch.setattr(cp.time, "sleep", lambda s: None)
+        mgr.auto_close_box.setChecked(True)
+
+        def woken_read(hwnd):   # 앞으로 가져오면 그려짐
+            return {"messages": [{"who": "Claude", "text": "다 했습니다."}], "streaming": False, "blank": 0}                 if fronts and fronts[-1] == hwnd else blank
+        monkeypatch.setattr(cp, "read_messages", woken_read)
+
+        mgr.auto_close_paused(1000.0)
+        mgr.auto_close_paused(1000.0 + cp.AUTO_CLOSE_AFTER)
+        assert closed == [701]   # 701 은 앞서 읽은 대화로 바로 닫고, 702 는 깨워 읽기만
+        assert fronts == [702, ("back", 555)]
+        assert logged[0][0] == "닫기 전 깨워 읽기" and "메시지 1개" in logged[0][1][0]
+        assert mgr.closed_state("Profile 1")["state"] == "interrupted"
+        assert "앞서 읽은 대화" in mgr.closed_state("Profile 1")["how"]
+
+        mgr.auto_close_paused(1000.0 + cp.AUTO_CLOSE_AFTER + 1)   # 다음 차례: 읽은 대화로 닫음
+        assert closed == [701, 702] and mgr.closed_state("Profile 2")["state"] == "done"
+        assert fronts.count(702) == 1   # 창마다 한 번만 깨움
+    finally:
+        mgr.close()
+
+
 def test_codex_score_scrubber_drag_wheel_and_date(qapp, tmp_path, monkeypatch):
     """코덱스 칸 한 줄: 왼쪽 막대를 눌러·끌어 0~100(5씩), 휠 1씩, 오른쪽은 날짜, 여러 줄 고르면 모두(ISSUE-080)."""
     from PySide6.QtCore import QPoint

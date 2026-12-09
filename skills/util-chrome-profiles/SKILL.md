@@ -125,20 +125,9 @@ python chrome_profiles.py --check
 - 다른 user-data-dir 로 띄운 Chrome(자동화용 등)·프로필 선택 창·앱 창은 "기타 브라우저 창"으로 보인다. 새로 띄우기는 못 하고(어느 폴더인지 몰라서) 앞으로·닫기·입력만 된다.
 
 ## 이 스킬을 고칠 때 (다른 AI 작업자용)
-- **로컬 PC 작업자 전용**: 이 스킬의 일은 클로드 웹(`R`)이 아니라 **교사 PC 로컬 IDE/CLI(Claude Code·Antigravity·Codex·bizcoder, `--grade P`)**에서만 고친다(`tools/claim_task.py`의 `LOCAL_ONLY_SKILLS`).
-- **코드 한 파일**: `chrome_profiles.py`(약 3천 줄) — 위쪽은 Windows·UIA 도우미 함수, 아래 `Manager` 클래스가 화면. 시각 읽기는 `usage_pause.py`(시험 `test_usage_pause.py`, `python -m pytest -q`).
-- **교사가 매니저를 켜 둔 채 쓰고 있다.** 켜진 매니저는 20초마다 모든 Chrome·Edge 창을 읽으므로, 시험 페이지에 '…오후 12:10 이후 다시 제공' 같은 글을 띄우면
-  교사의 실제 `pauses.json` 에 기록된다 → 시험 문구는 피하거나 끝나고 지운다.
-- **교사 창은 건드리지 않는다**: 시험은 새 창(`chrome.exe --profile-directory=… --new-window <주소>`)을 띄워 하고 끝나면 닫는다.
-  설정·기록은 사본으로(`cp.CONFIG = Path("사본.json")`, `cp.usage_pause.store_path = lambda: Path("사본.json")`).
-- **바깥에 영향 주는 동작은 대역으로**: 프로젝트 지침은 '미리보기만', 메시지 보내기(`type_and_send`)·자동 누르기(`auto_click_once`)·창 닫기(`close_window`)는
-  시험 때 함수를 바꿔 끼워 기록만 한다. claude.ai 는 편집 창에서 취소해도 쓴 글이 페이지에 남는다(되돌린 뒤 취소).
-- **화면 구조는 실제로 읽어 보고** 짠다(UIA 이름: `지침 편집`, `프로젝트 지침 설정`, `지침 저장`, `응답 중지`, 메시지 article '입력 내용:'/'Claude 응답:' — article 이름은 `N개 메시지 중 M번째`이고 글은 그 안 Text 조각, 조각이 하나도 없으면 안 그려진 것(`unpainted_chat`), 업그레이드 팝업은 aria-modal 이라 뜨면 페이지 나머지가 숨는다).
-  읽기만 하는 시험(창 목록·이름·주소)은 교사 창에 해도 된다.
-- 셸 here-doc 으로 파이썬을 고치면 `
-` 같은 역슬래시가 깨질 수 있다 — 고친 뒤 `python -m py_compile chrome_profiles.py`.
-- **매니저 화면 모양 확인**: 교사 창을 찍지 말고 시험의 `_make_manager` 로 화면 밖(`QT_QPA_PLATFORM=offscreen`)에서 만들어 `widget.grab().save(…)`. 이때 `QT_QPA_FONTDIR=C:/Windows/Fonts` 를 안 주면 한글이 모두 네모로 나온다(ISSUE-085).
-- 바뀐 기능은 이 표와 `ISSUES.md` 에 함께 적는다.
+- **먼저 [KNOWHOW.md](KNOWHOW.md)** — 시작 전 주의(교사가 매니저를 켜 둔 채 씀), 문제 보고를 받으면 기록 보는 순서, 증상 → 먼저 볼 것 표, UIA·두 PC·시험 요령이 모여 있다.
+- 바뀐 기능은 위 사용법 표, 경위는 `ISSUES.md`, 다음에도 쓸 요령은 `KNOWHOW.md` 에 — 같은 커밋에서.
 
 ## 문서
+- [KNOWHOW.md](KNOWHOW.md) — 고치는 사람용 요령집(증상 → 먼저 볼 것, 기록 보는 순서, UIA·두 PC·시험 요령)
 - [ISSUES.md](ISSUES.md) — 문제·해결 기록, 진행 중인 일

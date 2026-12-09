@@ -5,13 +5,7 @@
 > **작업자 제한 (교사 결정 2026-11-29)**: 이 스킬의 모든 작업은 **교사 PC 로컬 IDE/CLI(Claude Code·Antigravity·Codex·bizcoder, `--grade P`) 전용**이다. 클로드 웹 등 원격(`R`) 작업자는 잡거나 고치지 않는다.
 
 ## 🧭 작업 노하우
-- UIA 로 탭을 닫을 때는 대상과 창별 개수를 먼저 보여 주고 확인받는다. 닫기 직전에 탭 목록을 다시 읽어 계획과 다르면 그 창은 건너뛴다.
-- 프로젝트/대화로 이동하는 UI 자동화는 브라우저 창을 앞으로 가져올 수 있다. 사용자가 시작한 동작에서만 실행하고, 실행 중 키보드·마우스 사용을 안내한다. 향후 시작 시 자동으로 여러 Claude 프로필을 여는 기능은 선택 설정으로 두고 순서대로 열며, 일시 중지·프로젝트 미저장 프로필은 건너뛴다.
-- Chrome 설정값을 바꿀 때 꺼진 프로필의 `Preferences` 만 고치면 동기화 설정(테마 `color_scheme2` 등)은 켤 때 되돌아간다. 설정 화면을 UIA 로 바꾼다. `chrome://` 주소는 명령줄로 안 열리니 새 창(`--new-window`)을 열어 주소창(`navigate`)에 넣고, 끝나면 그 창만 닫는다(ISSUE-076).
-- 현황판 모양을 볼 때는 교사 창을 건드리지 말고 `%LOCALAPPDATA%\my-skills\util-chrome-profiles\dashboard.json` 의 주소를 헤드리스 Chrome(`--headless=new --user-data-dir=<임시 폴더> --window-size=1600,9000 --virtual-time-budget=5000 --screenshot=…`)으로 찍는다. 고친 PAGE 는 `/api/state` 를 받아 `DashboardServer(port=0)` 에 `set_state` 로 넣어 같은 방법으로(ISSUE-078).
-- 구현·가짜 시험이 끝난 항목은 `🟢 해결됨`으로 옮기고, 재사용할 안전 절차는 이 절에 남긴다. 교사 PC에서만 가능한 실사용 확인은 `docs/TEACHER_TODO.md`에 둔다.
-
-> **창 전환 원칙(교사 결정 2026-11-30 — 바꾸지 말 것)**: 자동 감시(백그라운드 탭 엿보기·자동 누르기)는 PC 를 쓰는 중에도 계속 돈다. 단 ① 최근 3초 안에 키보드·마우스 입력이 있으면(치는 중) 그 차례는 건너뛰고(TYPING_IDLE), ② 탭 Select·단추 Invoke 뒤에는 반드시 쓰던 창을 다시 앞으로(keep_foreground). Chrome 은 UIA 로 탭을 고르거나 단추를 누르면 그 창을 앞으로 가져오고 LockSetForegroundWindow 로도 막히지 않는다(시험). '대상 창이 앞에 있나'로 사용자 사용을 판단하면 안 됨 — 우리 Select 때문에 늘 앞에 와서 읽기가 늘 건너뛰어졌음(ISSUE-015).
+→ **[KNOWHOW.md](KNOWHOW.md)** 로 옮김(2026-12-09). 이 파일은 경위(일기)만, 다음에 쓸 요령은 그쪽에 고쳐 넣는다.
 
 ## 🔵 진행 중
 
@@ -23,7 +17,7 @@
   - 자동과 다른 점: 사람이 눌렀으니 끌 때 설정 저장 담당을 넘겨받음(`_auto_restarting` 안 켬, ISSUE-066 과 같음). `automation.log` '단추로 다시 켜기'.
 - **시험**: `test_chrome_profiles_ui.py::test_restart_button_restarts_now_with_guards`. 88 통과.
 - **관련 파일**: `chrome_profiles.py`(restart_button·busy_work·restart_now·auto_restart·check_code_update).
-- → 노하우: `SKILL.md` 사용법 표 '🔄 다시 켜기 단추'
+- → 노하우: `SKILL.md` 사용법 표 '🔄 다시 켜기 단추', `KNOWHOW.md` §0
 
 ### ISSUE-085: 설정 체크박스 묶어서 정렬 (2026-12-09, 교사 요청)
 - **요청(말 그대로)**: "체크박스 설정 정렬이 필요하다 첫줄에 너무 많고 유목화도 필요하다"
@@ -31,7 +25,7 @@
 - **해결**: `QGridLayout` 네 줄, 줄마다 왼쪽에 회색 굵은 묶음 이름, 한 줄에 넷까지 칸 맞춤 — 읽기·알림(일시 중지 시각 찾기·답글 모으기·미니 팝업·백그라운드 탭 읽기) / 자동 처리(일시 중지 창 자동 닫기·'계속' 자동 클릭·Claude 탭 앞에 두기) / 창·미리보기(작은 창 최대화·최소화 창 펼치기·가려진 창 그리기·고른 것만 미리보기) / 매니저(시작 때 Claude 창 열기·새 판이면 다시 켜기). 체크박스 자체·설정 키는 그대로.
 - **확인**: 화면 밖(offscreen, `QT_QPA_FONTDIR=C:/Windows/Fonts`)에서 매니저를 그려 캡처. `test_chrome_profiles_ui.py` 85 통과.
 - **관련 파일**: `chrome_profiles.py`(Manager 설정 줄 배치).
-- → 노하우: `SKILL.md` 사용법 표 '설정 체크 묶음', '이 스킬을 고칠 때' 화면 모양 확인 줄(offscreen 글꼴)
+- → 노하우: `SKILL.md` 사용법 표 '설정 체크 묶음', `KNOWHOW.md` §5 매니저 화면 모양(offscreen 글꼴)
 
 ### ISSUE-084: 새 판이면 매니저를 저절로 껐다 켜기 (2026-12-09, 교사 요청)
 - **요청(말 그대로)**: "자꾸 껐다 켜려니 귀찮네 자동 껐다켜기 만들어줘"

@@ -6,6 +6,9 @@
   "left_ratio": 0.32,
   "class_size": 25,
   "ffmpeg_path": "",
+  "phone_photo_request_url": "",
+  "phone_photo_inbox": "",
+  "_phone_photo_cloud": "사내망과 휴대폰이 다른 네트워크면 OneDrive 파일 요청 링크를 phone_photo_request_url 에, 동기화된 요청 폴더 경로를 phone_photo_inbox 에 적는다. 둘 다 사용자 데이터 폴더의 config.json 에만 입력한다.",
   "periods": [
     {"no": 1, "start": "09:00", "end": "09:40"},
     {"no": 2, "start": "09:50", "end": "10:30"},

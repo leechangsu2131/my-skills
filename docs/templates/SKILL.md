@@ -38,4 +38,5 @@ python main.py --옵션
 - 실제 제출·발송·결재처럼 되돌리기 어려운 동작은 사용자 확인 후 실행
 
 ## 문서
+- [KNOWHOW.md](KNOWHOW.md) — 고치는 사람용 요령집 (배운 것이 생기면 만든다)
 - [ISSUES.md](ISSUES.md) — 문제·해결 기록, 진행 중인 일

@@ -95,6 +95,7 @@ def collect() -> tuple[list[dict], list[str]]:
             "version": str(meta.get("version", "")),
             "summary": str(meta.get("summary") or fm.get("description", "")).strip(),
             "has_readme": (d / "README.md").is_file(),
+            "has_knowhow": (d / "KNOWHOW.md").is_file(),
             "open_issues": open_issue_count(issues),
         })
     return rows, problems
@@ -204,6 +205,8 @@ def render(rows: list[dict]) -> str:
             base = f"skills/{r['dir']}"
             docs = [f"[SKILL]({base}/SKILL.md)",
                     f"[이슈]({base}/ISSUES.md)" + (f" 🔵{r['open_issues']}" if r["open_issues"] else "")]
+            if r["has_knowhow"]:
+                docs.append(f"[노하우]({base}/KNOWHOW.md)")
             if r["has_readme"]:
                 docs.append(f"[README]({base}/README.md)")
             out.append(f"| `{r['dir']}` | {STATUS_ICON.get(r['status'], r['status'])} | {cell(r['version']) or '-'} "

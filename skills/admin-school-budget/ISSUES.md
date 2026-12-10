@@ -28,5 +28,5 @@
 - **증상 3**: `subprocess.CalledProcessError … returned non-zero exit status 1` — PowerShell `-Command "& {…}" 경로1 경로2` 로 한글 COM 을 불렀더니 `(붙임2) …` 경로의 괄호·공백에서 인자가 깨짐. 해결: 파이썬 `win32com.client.Dispatch("HWPFrame.HwpObject")` 로 직접. 저장된 글은 cp949.
 - **증상 4**: 연수자료 pdf 를 pdftotext 로 뽑으면 한글이 전부 빈칸·깨짐(글꼴에 한글 매핑 없음). 해결: 같은 이름의 hwp 원본을 쓴다.
 - **판단 1**: 처음엔 강사수당·비품 체육교구 줄을 "마지막 추경 요구서에 없음 — 넣을지 확인"으로 표시했는데, 업무기록을 보니 추경 요구서는 **바뀌는 줄만** 적는다(강사수당은 다 써서 안 바뀜). 문구를 '그 추경에서 안 바뀐 줄'로 고침.
-- **관련 파일**: `scripts/budget_request.py`
+- **관련 파일**: `scripts/budget_request.py`. 첫 커밋은 `7cfa0871` — 같은 폴더의 다른 세션이 내가 스테이지해 둔 파일을 자기 메시지(`[util-worker-foreman] …`)로 커밋·푸시함. 내용은 이 스킬 첫 제작분이다. 같은 폴더에 세션이 여럿이면 `git add` 와 `git commit` 을 한 명령으로.
 - → 노하우: `SKILL.md` 고칠 때

@@ -129,6 +129,11 @@ def parse_ai_answer(answer: str, today: date) -> dict | None:
         return None
     raw_date = data.get("date")
     d = parse_date(raw_date, today) if raw_date not in (None, "", "null") else None
+    if d is not None and (d < today or abs(d.year - today.year) > 1):
+        # AI 가 연도를 엉뚱하게 붙임(2026-12-10 실제: 쪽지 "12월 23일" → 2023-12-23). 월·일만 믿고 연도는 오늘 기준으로
+        fixed = resolve_year(d.month, d.day, today)
+        if fixed is not None and fixed >= today:
+            d = fixed
     category = str(data.get("category") or "").strip()
     return {"date": d, "category": category if category in CATEGORIES else "개인", "text": text}
 
@@ -185,7 +190,7 @@ def setting(name: str, default: str = "") -> str:
 
 PROMPT = """너는 초등 교사의 업무 비서다. 오늘은 {today}({wd})이다. 아래는 교사가 받은 업무 쪽지다.
 교사가 자기 일정표에 남길 한 줄을 JSON 하나로만 답하라: {{"date": "YYYY-MM-DD" 또는 null, "category": "개인|학교|출장|공지", "text": "..."}}
-- date: 교사가 챙겨야 할 날. 제출·회신·신청이면 마감일, 행사·연수·회의면 그날. 여럿이면 가장 먼저 챙길 날. 없으면 null.
+- date: 교사가 챙겨야 할 날. 쪽지에 연도가 없으면 오늘({today}) 이후 가장 가까운 그 날짜의 연도를 쓴다. 제출·회신·신청이면 마감일, 행사·연수·회의면 그날. 여럿이면 가장 먼저 챙길 날. 없으면 null.
 - category: 교사가 직접 해야 할 일(제출·회신·준비·신청)=개인, 학교 행사=학교, 교사 본인의 출장=출장, 알아 두기만 할 안내=공지.
 - text: 40자 이내. 무엇을 해야 하는지 드러나게(예: "겨울방학 방과후 신청서 행정실 제출"). 날짜·인사말·이모티콘은 빼고,
   본문 서명에 보낸 부서나 사람이 보이면 끝에 괄호로 붙인다(예: "(교무부)").
@@ -771,6 +776,53 @@ def _is_running() -> bool:
     return bool(h)
 
 
+def _registry_path_dirs() -> list[str]:
+    """더블클릭으로 켤 때와 같은 PATH(윈도우에 등록된 시스템+사용자 PATH). Chrome 이 물려받은 PATH 는 다를 수 있다."""
+    import winreg
+    out: list[str] = []
+    for root, sub in ((winreg.HKEY_CURRENT_USER, "Environment"),
+                      (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+        try:
+            with winreg.OpenKey(root, sub) as key:
+                out += [os.path.expandvars(d) for d in str(winreg.QueryValueEx(key, "Path")[0]).split(";") if d.strip()]
+        except OSError:
+            pass
+    return out
+
+
+def _has_quick_save_parts(pythonw: pathlib.Path) -> bool:
+    python = pythonw.with_name("python.exe")
+    try:
+        r = subprocess.run([str(python if python.is_file() else pythonw), "-c", "import gspread, pywinauto, win32gui"],
+                           capture_output=True, timeout=30, creationflags=0x08000000)  # CREATE_NO_WINDOW
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _pythonw_for_quick_save() -> str:
+    """빠른 저장을 띄울 pythonw: 부품(gspread·pywinauto·pywin32)이 실제로 불러와지는 것.
+    Chrome 이 띄운 입구는 Chrome 이 물려받은 PATH 의 pythonw 로 돌 수 있다(2026-12-10 교사 PC 9222 크롬:
+    다른 저장소 .venv → 그 원래 파이썬도 uv 3.12 라 gspread 없음 → 저장 실패) → 등록된 PATH 를 먼저 본다.
+    직접 정하려면 중앙 .env 에 ADMIN_GBETALK__QUICK_SAVE_PYTHON=<pythonw.exe 경로>."""
+    cands: list[pathlib.Path] = []
+    if setting("QUICK_SAVE_PYTHON"):
+        cands.append(pathlib.Path(setting("QUICK_SAVE_PYTHON")))
+    cands += [pathlib.Path(d) / "pythonw.exe" for d in _registry_path_dirs()]
+    cands += [pathlib.Path(sys.executable).with_name("pythonw.exe"),
+              pathlib.Path(getattr(sys, "_base_executable", "") or sys.executable).with_name("pythonw.exe")]
+    seen: set[str] = set()
+    for exe in cands:
+        key = str(exe).lower()
+        if key in seen or "windowsapps" in key or not exe.is_file():  # Store 가짜 python 은 Store 를 연다
+            continue
+        seen.add(key)
+        if _has_quick_save_parts(exe):
+            return str(exe)
+    fallback = pathlib.Path(sys.executable).with_name("pythonw.exe")
+    return str(fallback if fallback.is_file() else sys.executable)
+
+
 def native_host(channel_in, channel_out) -> int:
     """Chrome 이 띄운 입구. 빠른 저장이 꺼져 있으면 분리해서 켜고(Chrome 이 꺼져도 남게), Chrome 과의 연결이
     끊길 때까지 기다린다. 표준 출력은 Chrome 과의 통로라 메시지 말고는 아무것도 쓰면 안 된다."""
@@ -786,9 +838,7 @@ def native_host(channel_in, channel_out) -> int:
 
     state = "already-running"
     if not _is_running():
-        pythonw = pathlib.Path(sys.executable).with_name("pythonw.exe")
-        cmd = [str(pythonw if pythonw.is_file() else sys.executable), str(pathlib.Path(__file__).resolve()),
-               "--if-not-running"]
+        cmd = [_pythonw_for_quick_save(), str(pathlib.Path(__file__).resolve()), "--if-not-running"]
         base = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
                  "close_fds": True, "cwd": str(SKILL_DIR)}

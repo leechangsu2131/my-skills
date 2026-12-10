@@ -74,4 +74,6 @@ When an observed failure changes the safe procedure, document both what happened
 - bat·`start` 줄 시험은 Git Bash 의 `cmd.exe //c "start ..."` 로 하지 않는다 — 따옴표가 깨져 교사 화면에 "'\\'을(를) 찾을 수 없습니다" 오류 창. 시험용 bat 파일을 만들어 PowerShell 에서 `cmd /c 파일.bat`(→ ISSUE-QS1).
 - Chrome 확장과 함께 켜기 = 네이티브 메시징: 레지스트리 `HKCU\Software\Google\Chrome\NativeMessagingHosts\kr.myskills.gbetalk_quicksave` → `data_dir()/quick_save/native-host.json` → `quick_save_host.bat`. `--native-host` 에서는 **표준 출력이 Chrome 통로**라 print·경고가 새면 연결이 깨진다(시작할 때 stdout 을 stderr 로 돌림). 입구는 빠른 저장을 분리해서 띄우고 자신은 연결만 쥔다(→ ISSUE-QS1).
 - 입구 시험은 Chrome 과 같은 명령 `cmd.exe /d /s /c ""<bat>" chrome-extension://<id>/ --parent-window=0"` + 파이프로. "켜져 있나" 확인에 `OpenMutexW` 를 쓰면 **반드시 `CloseHandle`** — 안 닫으면 껐는데도 켜진 것으로 보여 입구가 안 켜 준다(→ ISSUE-QS1).
+- AI 가 준 날짜의 **연도는 믿지 않는다** — "12월 23일" 을 2023 으로 준 적 있음. 지났거나 연도가 ±1 밖이면 월·일만 살려 `resolve_year`(→ ISSUE-QS1).
+- Chrome 이 띄운 입구는 Chrome 이 물려받은 PATH 의 아무 파이썬으로 돈다(교사 PC 9222 크롬은 다른 저장소 .venv). 빠른 저장은 등록된 PATH 에서 부품이 불러와지는 pythonw 로 띄운다 — 바꿀 땐 그 venv-PATH 로 흉내 시험(→ ISSUE-QS1).
 - Ctrl+Alt+S 는 교사 PC 에서 이미 다른 프로그램이 쓴다. 단축키를 바꿀 땐 `RegisterHotKey` 로 비었는지 먼저 확인(→ ISSUE-QS1).

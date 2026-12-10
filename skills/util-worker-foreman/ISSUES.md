@@ -6,6 +6,19 @@
 
 ## 🔵 진행 중
 
+### ISSUE-023: 두 PC 작업반장 간 drafts.md·sent.log 안전 공유 제안 (2026-12-11, 작업반장 제안 · 교사 요청 "가능하면 안전하게 공유")
+- **배경**: 현재 `groups\`(작전판·그룹 요령·바퀴 보고)는 OneDrive(`95. 개인\my-skills-data\util-worker-foreman\groups\`)로 두 PC가 공유하지만, `내 문서\my-skills-data\util-worker-foreman\`의 `drafts.md`·`sent.log`·`briefs\`·`looks\`는 로컬 PC에만 남음. 특히 작전판 없는 그룹(`Edge · 개인`, `소연` 등)의 미결 `선생님 판단` 칸이나 진행 중 초안은 다른 PC로 옮기면 이어받기 어려움.
+- **제안 (분리 공유안 — 총괄 검토·결정 필요)**:
+  1. **`drafts.md`·`sent.log`만 OneDrive 공유**: `OneDrive\95. 개인\my-skills-data\util-worker-foreman\`(예: `plans_dir`의 부모 폴더 또는 중앙 `.env` `UTIL_WORKER_FOREMAN__SHARED_DATA_DIR`)로 옮겨, 두 PC에서 `questions`·`judge`·전송 이력을 그대로 이어받음.
+  2. **`briefs\`·`looks\`는 로컬 유지**: 학생 화면 사진(`looks\`)과 전체 대화 발췌(`briefs\`)는 학생 이름·민감 정보가 섞일 수 있고 용량이 크므로 계속 로컬(`내 문서`)에 둠.
+  3. **대안(구조 변경 없이)**: `drafts.md` 이동 없이, 작전판 없는 그룹의 미결 `선생님 판단`만 OneDrive `groups\미결_질문.md` 등에 요약해 두는 방식.
+- **제약 및 주의사항**:
+  - **동시 편집 충돌**: 두 PC에서 동시에 `drafts`·`send`·`judge`를 돌리면 OneDrive 충돌 복사본(`drafts-PC이름.md`)이 생길 수 있음 → 한 번에 한 PC에서만 실행.
+  - **개인정보 분리**: `drafts.md`·`sent.log`에는 학생 실명·민감 원문을 적지 않는 기존 원칙 유지(개인 OneDrive `95. 개인`만 사용, 공개 Git 저장소에는 절대 넣지 않음).
+  - **프로필·창 상태 차이**: 대화 URL(`claude.ai/chat/...`)은 두 PC에서 동일하나, 창 열림(`hwnd`)·프로필 키(`Profile N`)는 PC마다 다를 수 있어 `send` 전 `open` 또는 `find_card` 매칭 확인이 필요함.
+- → 노하우: 없음(총괄 검토 후 구현 시 `SKILL.md` § 준비·`KNOWHOW.md` 갱신)
+- **관련 파일**: `foreman.py`(`drafts_path`·`sent.log`), 중앙 `.env`, `SKILL.md`.
+
 ### ISSUE-022: 총괄 ↔ 작업반장 답을 선생님이 복사해 옮기지 않게 — agy_log · note/inbox (2026-12-11, 교사 요청 "서로서로 복붙해오고 복붙해주고가 되면 매우 편해질 것")
 - **까닭**: 선생님이 Antigravity(작업반장) 답을 Claude Code 에, Claude Code 답을 Antigravity 에 손으로 붙여 넣고 있었다.
 - **해결**: ① `agy_log.py` — Antigravity 가 남긴 대화 파일(SQLite + protobuf)을 읽기 전용으로 열어 선생님 말·작업반장 답(·`--tools` 명령)을 보임. 제목에 Foreman·작업반장이 든 최근 대화가 기본. ② `foreman.py note "…"`(총괄이 씀) → OneDrive `groups\총괄_메모.md`, `inbox [--done]`(작업반장이 읽음), 안 읽은 메모는 brief 맨 위. 작업반장은 바퀴 처음·선생님 답 쓰기 전에 `inbox`.

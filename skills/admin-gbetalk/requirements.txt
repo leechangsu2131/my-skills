@@ -1,3 +1,6 @@
 anthropic>=0.49.0
 pywinauto>=0.6.8; platform_system == "Windows"
 pyperclip>=1.9.0
+# quick_save.py (지비톡 쪽지 → 일정DB)
+gspread>=6.0
+pywin32>=306; platform_system == "Windows"

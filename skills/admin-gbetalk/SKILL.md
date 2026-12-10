@@ -70,4 +70,6 @@ When an observed failure changes the safe procedure, document both what happened
 - 빠른 저장은 지비톡 창에 **키를 하나도 보내지 않는다** — 본문은 앞 창(`@Messenger…` 클래스)의 `RICHEDIT50W` id 1022 를 UIA 값으로 읽기만(0.4초). 보낸 사람·날짜는 그림으로 그려져 UIA 로 안 읽힌다(→ ISSUE-QS1).
 - 확인 창이 앞으로 못 오면 Enter 가 지비톡으로 간다 → `AttachThreadInput` 으로 앞으로 가져오고, 실패하면 "이 창을 한 번 클릭" 안내. Alt 누르기 요령 금지(→ ISSUE-QS1).
 - Gemini 모델은 가벼운 것: `gemini-3.8-flash` 는 한 줄 요약에 30초, `gemini-flash-lite-latest` 1초. 공용 `GEMINI_MODEL` 은 따르지 않는다(→ ISSUE-QS1).
+- 상시 도구는 만든 뒤 **켜서 단축키가 잡혔는지까지 확인하고** 넘긴다. 켜는 곳은 수업 비서 `실행_수업비서.bat`(시작 프로그램보다 교사 선호), 여러 번 켜져도 `--if-not-running` 이라 하나만(→ ISSUE-QS1).
+- bat·`start` 줄 시험은 Git Bash 의 `cmd.exe //c "start ..."` 로 하지 않는다 — 따옴표가 깨져 교사 화면에 "'\\'을(를) 찾을 수 없습니다" 오류 창. 시험용 bat 파일을 만들어 PowerShell 에서 `cmd /c 파일.bat`(→ ISSUE-QS1).
 - Ctrl+Alt+S 는 교사 PC 에서 이미 다른 프로그램이 쓴다. 단축키를 바꿀 땐 `RegisterHotKey` 로 비었는지 먼저 확인(→ ISSUE-QS1).

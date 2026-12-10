@@ -401,22 +401,43 @@ class App:
         self.popup = None
         self.events: queue.Queue = queue.Queue()
         self.font = ("맑은 고딕", 11)
+        # pythonw 는 오류를 어디에도 보여 주지 않으므로 모든 단계와 오류를 events.log 에 남긴다(→ ISSUE-QS1)
+        self.log_path = saver.folder / "events.log"
+        self.root.report_callback_exception = lambda *exc: self.log("화면 오류", exc)
+        threading.excepthook = lambda a: self.log(f"스레드 오류({a.thread.name if a.thread else '?'})",
+                                                  (a.exc_type, a.exc_value, a.exc_traceback))
 
-    # 단축키 스레드 → 화면 스레드
+    def log(self, msg: str, exc=None) -> None:
+        import traceback
+        try:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.log_path, "a", encoding="utf-8") as f:
+                f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}\n")
+                if exc is not None:
+                    f.write("".join(traceback.format_exception(*exc)))
+        except OSError:
+            pass
+
+    # 단축키 스레드 → 화면 스레드. 한 건이 오류가 나도 다음 단축키는 계속 받는다.
     def poll(self):
         try:
             while True:
                 kind, value = self.events.get_nowait()
-                if kind == "hotkey":
-                    self.open(value)
-                elif kind == "ready":
-                    self.toast(f"지비톡 빠른 저장 켜짐 — 쪽지를 보다가 {self.hotkey_label}")
-                elif kind == "error":
-                    ctypes.windll.user32.MessageBoxW(None, value, "지비톡 빠른 저장", 0x10)
-                    self.root.destroy()
-                    return
-                elif kind == "call":
-                    value()
+                try:
+                    if kind == "hotkey":
+                        self.open(value)
+                    elif kind == "ready":
+                        self.log(f"켜짐 (단축키 {self.hotkey_label})")
+                        self.toast(f"지비톡 빠른 저장 켜짐 — 쪽지를 보다가 {self.hotkey_label}")
+                    elif kind == "error":
+                        self.log(f"끝: {value}")
+                        ctypes.windll.user32.MessageBoxW(None, value, "지비톡 빠른 저장", 0x10)
+                        self.root.destroy()
+                        return
+                    elif kind == "call":
+                        value()
+                except Exception:
+                    self.log(f"처리 오류({kind})", sys.exc_info())
         except queue.Empty:
             pass
         self.root.after(100, self.poll)
@@ -436,6 +457,7 @@ class App:
             _bring_to_front(int(self.popup.wm_frame(), 16))
             return
         body, where = read_note(foreground)
+        self.log(f"단축키: {where}, 본문 {len(body)}자")
         if not body.strip():
             self.toast(f"저장할 글이 없어요 — {where}" if where != "클립보드"
                        else "지비톡 쪽지 창을 앞에 두거나, 남길 글을 복사한 뒤 눌러 주세요", 3500)
@@ -510,6 +532,7 @@ class App:
         def apply_ai(ai):
             if not top.winfo_exists():
                 return
+            self.log(f"AI: {ai}")
             if ai is None:
                 v_status.set("AI 없이 채웠어요 — 고칠 곳만 고치고 Enter")
                 return
@@ -531,11 +554,13 @@ class App:
 
         busy = {"on": False}
 
-        def close(*_):
+        def close(reason="닫음"):
+            self.log(f"창 닫힘: {reason}")
             self.popup = None
             top.destroy()
 
         def save(*_):
+            self.log(f"저장 누름: 날짜={v_date.get()!r} 구분={v_cat.get()!r} 내용={v_text.get()!r} 바쁨={busy['on']}")
             if busy["on"]:
                 return
             d = parse_date_field(v_date.get(), today)
@@ -543,11 +568,13 @@ class App:
             if d is None:
                 status.configure(fg="#c53030")
                 v_status.set("날짜를 못 읽었어요. 예) 12/18, 2026-12-18, 내일, 금요일")
+                self.log("막힘: 날짜를 못 읽음")
                 e_date.focus_set()
                 return
             if d < today:
                 status.configure(fg="#c53030")
                 v_status.set("지난 날짜예요. 챙길 날짜로 고쳐 주세요.")
+                self.log("막힘: 지난 날짜")
                 e_date.focus_set()
                 return
             if not text:
@@ -568,8 +595,9 @@ class App:
             threading.Thread(target=work, daemon=True).start()
 
         def done(ok, msg, row):
+            self.log(f"저장 결과: {ok} {msg}")
             if ok:
-                close()
+                close("저장 끝")
                 self.toast(f"✅ {label(date.fromisoformat(row['날짜']))} [{row['구분']}] {row['내용']} — {msg}", 3000)
             else:
                 busy["on"] = False
@@ -579,11 +607,11 @@ class App:
                     v_status.set(msg)
 
         b_save.configure(command=save)
-        b_cancel.configure(command=close)
+        b_cancel.configure(command=lambda: close("취소 단추"))
         top.bind("<Return>", save)
         top.bind("<KP_Enter>", save)
-        top.bind("<Escape>", close)
-        top.protocol("WM_DELETE_WINDOW", close)
+        top.bind("<Escape>", lambda e: close("Esc"))
+        top.protocol("WM_DELETE_WINDOW", lambda: close("창 X"))
 
         top.update_idletasks()
         w, h = top.winfo_width(), top.winfo_height()
@@ -594,8 +622,12 @@ class App:
         e_text.focus_set()
         e_text.icursor("end")
 
+        self.log(f"창 열림: 날짜={v_date.get()} 구분={v_cat.get()} 내용={v_text.get()!r}")
+
         def check_front():
-            if top.winfo_exists() and not _bring_to_front(int(top.wm_frame(), 16)):
+            front = top.winfo_exists() and _bring_to_front(int(top.wm_frame(), 16))
+            self.log(f"창이 맨 앞: {bool(front)}")
+            if top.winfo_exists() and not front:
                 status.configure(fg="#c53030")
                 v_status.set("이 창을 한 번 클릭한 뒤 Enter 를 눌러 주세요 (지금 Enter 는 다른 창으로 가요)")
 

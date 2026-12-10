@@ -52,6 +52,11 @@ def test_board_error_and_no_board():
 def test_group_repo_path_relative_to_repos_root(tmp_path):
     assert cp.group_repo_path("HomePage") == cp.REPOS_ROOT / "HomePage"
     assert cp.group_repo_path(str(tmp_path)) == tmp_path
+    # PC 마다 폴더가 다르면 ';' 후보 — git 저장소가 있는 첫 후보(ISSUE-090)
+    a, b = tmp_path / "a", tmp_path / "b"
+    (b / ".git").mkdir(parents=True)
+    assert cp.group_repo_path(f"{a};{b}") == b
+    assert cp.group_repo_path(f"{tmp_path / 'x'};{tmp_path / 'y'}") == tmp_path / "x"   # 어디에도 없으면 첫 후보
     assert tb.read_board(tmp_path)["error"].startswith("git 저장소가 아님")
 
 

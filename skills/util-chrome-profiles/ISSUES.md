@@ -9,6 +9,13 @@
 
 ## 🔵 진행 중
 
+### ISSUE-090: 그룹 저장소가 PC 마다 다른 폴더 — ';' 후보 (2026-12-10, 작업반장 옵시디언 그룹)
+- **증상**: 옵시디언 그룹 작업표가 `못 읽음 — git 저장소가 아님: …\Documents\GitHub\leechangsu`. 이 PC 의 볼트는 `Documents\obsidian-vault`. 그룹 저장소는 공유 config 에 그룹마다 경로 하나라, 다른 PC 의 볼트 위치일 수 있는 값을 바꾸면 그 PC 가 깨짐.
+- **해결**: `group_repo_path` 가 `;` 로 나눈 후보 중 이 PC 에 `.git` 이 있는 첫 후보를 씀(없으면 첫 후보). 연결 창 안내에 한 줄. 옵시디언 값은 `%USERPROFILE%\Documents\obsidian-vault;%USERPROFILE%\Documents\GitHub\leechangsu`.
+- 시험: 이 PC 에서 `test_read_bg_claude_tab_peek_and_restore`(사람이 PC 를 쓰는 중이면 user_typing)·`test_existing_shared_config_merges_local_only_settings_and_keeps_local_copy` 가 고치기 전에도 실패 — 이번 변경과 무관, 따로 볼 것.
+- → 노하우: 없음(연결 창 안내 문구에 있음)
+- **관련 파일**: `chrome_profiles.py`(group_repo_path·edit_group_repo), `test_board_cards.py`.
+
 ### ISSUE-089: 현황판 그룹에 작업표 요약 — 작업반장이 그룹의 '다음 할 일'을 보게 (2026-12-10, 작업반장 ISSUE-004)
 - **까닭**: 작업반장이 끝난 작업자(170)에게 다음 일을 못 줌 — 투자 그룹 할 일 목록이 구글 문서라 중간 관리자가 못 읽었다. 매니저는 이미 그룹마다 TASKS(저장소·구글 문서)를 읽어 `task_boards` 에 들고 있었다.
 - **해결**: `board_summary(group)` → 현황판 그룹에 `board`: `counts`(상태 첫 낱말별 개수), `open`(진행·MR중·막힘·검토·대기 차례로 20개: 번호·상태 40자·작업자·할 일 140자), 못 읽으면 `error`. 새로 읽지 않고 들고 있던 것만.

@@ -36,7 +36,7 @@ python foreman.py brief             # 그룹별 브리핑: 그룹마다 저장�
 python foreman.py chat 165          # 한 작업자의 대화 글(최근 6개, --last N) — 열린 창만
 python foreman.py open 160          # 닫힌 계정을 열고 마지막 대화로 옮김(읽으려고, 글은 안 보냄). 사용량 대기 중이면 안 엶(--force)
 python foreman.py plan 투자          # 그룹 작전판 보기(없으면 빈 틀) — brief 에도 그룹마다 함께 나옴
-python foreman.py drafts --group 투자 # 살펴볼 열린 창(❓⏸✅)마다 빈 초안 칸 — 있는 칸은 그대로
+python foreman.py drafts --group 투자 # 살펴볼 열린 창(❓⏸✅)과 질문으로 끝난 닫힌 계정(❓)마다 빈 초안 칸 — 있는 칸은 그대로
 python foreman.py drafts 160 173    # 이름을 준 작업자 칸(닫힌 계정도 — 마지막 대화 주소로, 보낼 때는 open 먼저)
 python foreman.py send --dry-run    # 승인된 것 중 보낼 수 있는지만 봄
 python foreman.py send              # 승인 [x] 이고 '보냄' 줄이 없는 초안만 보냄('선생님 판단' 칸은 막음)
@@ -45,7 +45,7 @@ python foreman.py send --judged     # 선생님이 고른 '선생님 판단' 칸
 
 ## 중간 관리자(Codex·Antigravity)의 순서
 1. `python foreman.py brief` 를 읽는다. **판단은 그룹 단위로** — 그 그룹(투자·홈페이지 …)이 지금 어디까지 왔고 다음은 무엇인지. 창이 닫혔는지는 정보 하나일 뿐이다. 그룹마다 **📋 작전판**(목표·다음 할 일 순서·스스로 정해도 되는 것·물을 것·결정 기록)과 **작업표**(TASKS 상태별 개수·남은 일)가 함께 나온다 — 작전판이 있으면 아래 '초안 쓰는 기준'보다 작전판이 먼저다. 맨 위 '매니저가 뽑은 내가 할 일'도 본다.
-2. 판단에 모자라면 그 작업자만 `chat <이름>`. 닫힌 계정이면 `open <이름>` 뒤 `chat` — 꼭 필요할 때만, 한 번에 하나(창이 앞으로 와 선생님 화면을 가린다).
+2. 판단에 모자라면 그 작업자만 `chat <이름>`. 닫힌 계정이면 `open <이름>` 뒤 `chat` — 꼭 필요할 때만, 한 번에 하나(창이 앞으로 와 선생님 화면을 가린다). 닫힌 ❓(마지막 대화가 '내 답 필요')는 질문을 읽어야 답하니 연다 — 한 명씩 열고 읽고 보낸 뒤 다음.
 3. 그룹 저장소를 확인한다: 브리핑 그룹 머리의 '저장소', 그 저장소의 `docs/TASKS.md`·`git log`·브랜치·PR. my-skills 면 `python tools/work_status.py --md`.
 4. **작업자가 '선생님이 PC 에서 돌려 붙여 주세요'라고 한 명령은 중간 관리자가 돌린다**(브리핑 '답에 있는 명령' 줄, 또는 대화에서). 아래 'PC 명령 돌리기'.
 5. `drafts --group <그룹>`(열린 창 저절로) 또는 `drafts <이름> …`(닫힌 계정 포함) → `drafts.md` 의 칸마다 `- 까닭:` 과 ```` ```글 ```` 안의 보낼 글. 보낼 것이 없으면 그 칸을 지운다.
@@ -83,6 +83,7 @@ python foreman.py send --judged     # 선생님이 고른 '선생님 판단' 칸
 - 매니저와는 `dashboard.json`(주소·열쇠) + `/api/state`·`/api/chat`·`/api/action reply` 로만 잇는다. 매니저 코드를 import 하지 않는다 (→ ISSUE-001).
 - 카드 필드(`kind`·`kind_note`·`work`·`last`·`rec_label`·`repo`·`pause`·`chat_url`·`can_reply`·`closed`·`recent`·`sid`)와 그룹 `repo` 는 크롬 프로필 `dashboard_card`·`dashboard_state` 가 만든다 — 거기서 이름이 바뀌면 여기도 (→ ISSUE-001·002).
 - 중간 관리자 권한(스스로 보냄, '선생님 판단'만 막음 — `check_send(judged)`), 그룹 거르기(`--group`)는 교사 결정 2026-12-10 (→ ISSUE-006).
+- 닫힌 계정은 매니저 `kind` 가 늘 `idle` — 차례·아이콘은 `kind_of()` 가 `recent.status`('내 답 필요'→❓, '끝남'→✅)로 정한다. 소진 기록(`closed`)이 있으면 매니저 판단 그대로. `drafts` 가 저절로 넣는 닫힌 칸은 ❓ 만 (→ ISSUE-007).
 - 닫힌 계정 열기는 매니저 `open` + `goto` 만. `resume` 은 '계속'을 보내 버리니 쓰지 않는다 (→ ISSUE-002).
 - 그룹 `board`(작업표 요약)는 매니저 `board_summary` 가 이미 읽어 둔 TASKS(저장소·구글 문서)에서 만든다 — 작업반장은 TASKS 를 직접 읽지 않는다 (→ ISSUE-004).
 - `drafts` 는 기존 drafts.md 맨 위 안내문을 늘 새것으로 바꾼다 — 옛 안내문이 남아 새 기준이 안 보인 일 (→ ISSUE-003).

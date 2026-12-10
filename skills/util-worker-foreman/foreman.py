@@ -96,6 +96,8 @@ KIND = {
     "idle": (5, "·", "쉬는 중"),
 }
 NEEDS_DRAFT = ("ask", "stopped", "done")
+# 닫힌 계정은 매니저 kind 가 늘 idle — 마지막으로 연 대화의 상태로 차례를 정한다(ISSUE-007)
+RECENT_KIND = {"내 답 필요": "ask", "끝남": "done"}
 LAST_CHARS = 500
 PLACEHOLDER = "(보낼 글)"
 
@@ -144,8 +146,16 @@ def find_card(state: dict, who: str) -> dict | None:
     return found[0] if found else None
 
 
+def kind_of(c: dict) -> str:
+    """살펴볼 차례에 쓰는 kind. 닫힌 계정이 쉬는 중(idle)이면 마지막 대화가 '내 답 필요'→ask, '끝남'→done."""
+    kind = c.get("kind") or "idle"
+    if kind == "idle" and not c.get("hwnd") and not c.get("closed"):
+        return RECENT_KIND.get((c.get("recent") or {}).get("status", ""), kind)
+    return kind
+
+
 def order(c: dict) -> tuple:
-    return (KIND.get(c.get("kind"), (9, "", ""))[0], c.get("group", ""), c.get("name", ""))
+    return (KIND.get(kind_of(c), (9, "", ""))[0], c.get("group", ""), c.get("name", ""))
 
 
 def label(c: dict) -> str:
@@ -162,7 +172,7 @@ def short(text: str, n: int) -> str:
 
 def closed_line(c: dict) -> str:
     """닫힌 계정 한 줄: 소진 기록이 있으면 그것, 없으면 마지막으로 연 대화(공유 설정 — 다른 PC 것도)."""
-    _, icon, _ = KIND.get(c.get("kind") or "idle", (9, "•", ""))
+    _, icon, _ = KIND.get(kind_of(c), (9, "•", ""))
     out = f"- {icon} {label(c)} (닫힘)"
     if c.get("kind_note"):
         out += f" — {c['kind_note']}"
@@ -203,7 +213,7 @@ def make_brief(state: dict, now: datetime, plans: dict | None = None) -> str:
             continue
         counts = {}
         for c in members:
-            counts[c.get("kind") or "idle"] = counts.get(c.get("kind") or "idle", 0) + 1
+            counts[kind_of(c)] = counts.get(kind_of(c), 0) + 1
         tally = " ".join(f"{KIND[k][1]}{n}" for k, n in sorted(counts.items(), key=lambda kv: KIND.get(kv[0], (9,))[0])
                          if k in KIND)
         lines += [f"## {g.get('name', '')} — {tally}" + (f" · 저장소 {g['repo']}" if g.get("repo") else ""), ""]
@@ -278,7 +288,7 @@ def chat_of(c: dict) -> tuple[str, str]:
 
 
 def draft_block(c: dict) -> str:
-    _, icon, title = KIND.get(c.get("kind"), (9, "•", ""))
+    _, icon, title = KIND.get(kind_of(c), (9, "•", ""))
     url, chat_title = chat_of(c)
     where = "" if c.get("hwnd") else " · 창 닫힘(open 뒤 보냄)"
     return (f"## {label(c)}\n- 프로필: {c.get('key')}\n- 대화: {url}\n"
@@ -306,8 +316,8 @@ def parse_drafts(text: str) -> list[dict]:
 
 
 def add_drafts(existing: str, state: dict, who: list[str] | None = None) -> tuple[str, list[str]]:
-    """칸을 덧붙인다 — who 가 없으면 살펴볼 열린 창(질문·멈춤·끝남), 있으면 그 작업자들(닫힌 계정도).
-    같은 프로필·같은 대화의 안 보낸 칸이 있으면 다시 안 만든다."""
+    """칸을 덧붙인다 — who 가 없으면 살펴볼 열린 창(질문·멈춤·끝남)과 질문으로 끝난 닫힌 계정(ISSUE-007),
+    있으면 그 작업자들(닫힌 계정도). 같은 프로필·같은 대화의 안 보낸 칸이 있으면 다시 안 만든다."""
     text = existing or DRAFTS_HEAD
     have = {(d["key"], d["url"]) for d in parse_drafts(text) if not d["sent"]}
     added = []
@@ -315,7 +325,8 @@ def add_drafts(existing: str, state: dict, who: list[str] | None = None) -> tupl
         targets = [c for c in (find_card(state, w) for w in who) if c]
     else:
         targets = [c for c in sorted(cards(state), key=order)
-                   if c.get("kind") in NEEDS_DRAFT and c.get("hwnd") and c.get("can_reply", True)]
+                   if (c.get("hwnd") and kind_of(c) in NEEDS_DRAFT and c.get("can_reply", True))
+                   or (not c.get("hwnd") and kind_of(c) == "ask" and chat_of(c)[0])]
     for c in targets:
         if (c.get("key"), chat_of(c)[0]) in have:
             continue

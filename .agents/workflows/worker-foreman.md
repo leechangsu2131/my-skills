@@ -5,6 +5,8 @@ description: 작업반장 한 바퀴 — 선생님 대신 claude.ai 작업자들
 
 **먼저 `skills/util-worker-foreman/SKILL.md` 의 '작업반장의 역할'을 읽는다.** 너는 선생님의 작업반장이고, 잣대는 "선생님 손이 덜 가게"다. 아래는 보통 도는 순서와 도구일 뿐 — 상황이 다르면 역할대로 판단한다.
 
+**총괄 메모 먼저**: `python foreman.py inbox` — 총괄(Claude Code)이 남긴 말이 있으면 그것부터 하고 `inbox --done`. 선생님이 "총괄 메모 봐"라고 하시거나 선생님께 답을 쓰기 전에도 한 번.
+
 준비: my-skills 폴더에서 `git pull`, 파이썬 `%LOCALAPPDATA%\Programs\Python\Python311\python.exe`, `cd skills/util-worker-foreman`. 크롬 프로필 매니저가 켜져 있어야 한다.
 
 **전체 한 바퀴**("세 그룹 다", 그룹 없이 `/worker-foreman`): 작전판이 있는 그룹 모두(`python foreman.py plan` 이 목록을 보임 — 작전판 없는 그룹은 건너뛰고 끝에 한 줄). **한 그룹씩** 아래 1~5 를 끝내고 다음 그룹으로(보고도 그룹마다), 6 의 여쭙기만 맨 끝에 모든 그룹 것을 한 번에.

@@ -13,6 +13,8 @@
                                                 대리 확인 — 9222 Chrome 내 탭에서 태블릿 흉내로 열고 사진·글·오류(ISSUE-008)
     python foreman.py report <그룹> [--last]     바퀴 보고 양식(작전판 폴더 reports/) — 다음 brief 에 '남은 일'·'상위 답'이 나옴(ISSUE-010)
     python foreman.py knowhow [그룹]            그룹(저장소) 요령 — 작업반장이 고쳐 쓰는 노하우, brief 에 함께 나옴(ISSUE-018)
+    python foreman.py inbox [--done]            총괄(Claude Code)이 남긴 안 읽은 메모 — brief 맨 위에도 나옴, 다 하면 --done(ISSUE-022)
+    python foreman.py note "글"                 (총괄이) 작업반장에게 메모 남기기 — 여러 줄은 표준 입력으로
 
 매니저와는 현황판 주소 파일(%LOCALAPPDATA%\\my-skills\\util-chrome-profiles\\dashboard.json)과 HTTP 로만 잇는다 —
 매니저 코드를 가져다 쓰지 않는다(공용 코드 안 만듦, CONTRIBUTING). 대화 글은 학생 정보가 섞일 수 있어 저장소가 아니라 data_dir 에만.
@@ -526,6 +528,11 @@ def cmd_brief(args: list[str]) -> None:
             reports[name] = (p, p.read_text(encoding="utf-8"))
     knowhow = {name: read_knowhow(name) for name in plans}
     text = make_brief(state, now, plans, reports, knowhow)
+    notes = unread_notes(notes_path().read_text(encoding="utf-8")) if notes_path().is_file() else []
+    if notes:   # 총괄이 남긴 말이 먼저(ISSUE-022)
+        head, _, rest = text.partition("\n\n")
+        text = (head + "\n\n## 📨 총괄 메모 (안 읽음 — 이것부터, 다 하면 `inbox --done`)\n\n"
+                + "\n\n".join(n.replace("## ", "### ", 1) for n in notes) + "\n\n" + rest)
     path = data_dir(SKILL, "briefs") / f"{now:%Y%m%d-%H%M}.md"
     path.write_text(text, encoding="utf-8")
     print(text)
@@ -620,6 +627,48 @@ def cmd_plan(args: list[str]) -> None:
     else:
         print(path.read_text(encoding="utf-8"))
         print(f"\n({path})")
+
+
+# 총괄 메모 = 총괄(Claude Code) → 작업반장 쪽지(ISSUE-022). 선생님이 두 창 사이에서 답을 복사해 옮기지 않게.
+# 거꾸로(작업반장 → 총괄)는 agy_log.py 가 Antigravity 대화를 읽는다.
+NOTE_UNREAD, NOTE_READ = "— 안 읽음", "— 읽음"
+
+
+def notes_path() -> Path:
+    return plans_dir() / "총괄_메모.md"
+
+
+def unread_notes(text: str) -> list[str]:
+    """안 읽은 쪽지 덩어리들('## 시각 — 안 읽음' 부터 다음 '## ' 앞까지)."""
+    blocks = re.split(r"(?m)^(?=## )", text)
+    return [b.strip() for b in blocks if b.startswith("## ") and b.splitlines()[0].rstrip().endswith(NOTE_UNREAD)]
+
+
+def cmd_note(args: list[str]) -> None:
+    """총괄이 작업반장에게 남기는 말. 글은 인자로 또는 표준 입력으로(여러 줄)."""
+    body = " ".join(a for a in args if not a.startswith("--")).strip() or sys.stdin.read().strip()
+    if not body:
+        sys.exit('글을 주세요: python foreman.py note "…"  (여러 줄은 표준 입력으로)')
+    path = notes_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old = path.read_text(encoding="utf-8") if path.is_file() else "# 총괄 메모 (Claude Code → 작업반장)\n"
+    path.write_text(old.rstrip("\n") + f"\n\n## {datetime.now():%Y-%m-%d %H:%M} {NOTE_UNREAD}\n{body}\n", encoding="utf-8")
+    print(f"남김: {path}")
+
+
+def cmd_inbox(args: list[str]) -> None:
+    """안 읽은 총괄 메모를 보인다. --done 이면 모두 읽음으로(읽고 한 일을 마친 뒤)."""
+    path = notes_path()
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    notes = unread_notes(text)
+    if "--done" in args:
+        if notes:
+            stamp = f"{NOTE_READ} {datetime.now():%m-%d %H:%M}"
+            text = re.sub(rf"(?m)^(## .*) {re.escape(NOTE_UNREAD)}[ \t]*$", lambda m: f"{m.group(1)} {stamp}", text)
+            path.write_text(text, encoding="utf-8")
+        print(f"읽음으로 바꿈: {len(notes)}개")
+        return
+    print("\n\n".join(notes) if notes else "안 읽은 총괄 메모 없음")
 
 
 def cmd_knowhow(args: list[str]) -> None:
@@ -800,7 +849,7 @@ def main(argv: list[str]) -> None:
             pass
     load_env()
     commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send,
-                "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow,
+                "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow, "note": cmd_note, "inbox": cmd_inbox,
                 "questions": cmd_questions, "judge": cmd_judge}
     if not argv or argv[0] not in commands:
         print(__doc__)

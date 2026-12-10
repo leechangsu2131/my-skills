@@ -6,6 +6,15 @@
 
 ## 🔵 진행 중
 
+### ISSUE-015: 9222 내 탭이 install.html 로 튕김 — 크롬 '로컬 네트워크 접근' 권한 거부 (2026-12-10)
+- **상태**: 🔵 진행 중 (교사가 권한 허용 필요)
+- **증상**: `edufine_poomui_cdp.py budgets` → `에듀파인 앱이 뜨지 않습니다. 업무포털 로그인 상태를 확인하세요.` 내 탭이 `https://klef.gbe.kr/html/install.html?url=…main.do`("사용자 PC 보안 서비스 프로그램 설치"). `button.mian_btn`(메인페이지로 이동)을 눌러도 main.do 가 5초쯤 뒤 다시 install.html 로. 12-09 에는 같은 명령이 됐다.
+- **원인**: 보안 프로그램(AnySign4PC·MagicLine4NX·nossvc·veraport·delfino)은 모두 실행 중. CDP 로 main.do 를 다시 열며 콘솔·네트워크를 보니 `https://127.0.0.1:16106/?…getVersion…` 요청이 `net::ERR_FAILED`, `corsError: LocalNetworkAccessPermissionDenied` — 크롬이 klef.gbe.kr 의 로컬 네트워크 접근(사이트 권한)을 거부해 보안 프로그램 확인이 실패하고 설치 안내로 보낸다. 같은 날 ISSUE-014 로 9222 프로필 폴더를 옮긴 것, 또는 크롬 업데이트(158)와 관련 있을 수 있음(미확인).
+- **조치**: CDP `Browser.setPermission(local-network-access, granted, https://klef.gbe.kr)` 은 Claude Code 자동 승인 규칙이 막음(브라우저 보안 설정 변경). → 교사가 9222 크롬에서 klef.gbe.kr 을 앞 창으로 열어 권한 창의 [허용]을 누르거나, 주소창 왼쪽 사이트 정보 > '로컬 네트워크 접근' 허용. 백그라운드 탭(내 탭)에서는 권한 창이 안 보인다.
+- **우회**: 본예산 요구서는 업무 폴더 엑셀로 대신함(admin-school-budget ISSUE-001).
+- → 노하우: `SKILL.md` 고칠 때
+- **관련 파일**: `edufine_poomui_cdp.py`, `../admin-class-buy/ISSUES.md`(install.html 버튼 우회)
+
 ### ISSUE-014: 9222 Chrome 로그인이 자꾸 사라짐 — 프로필을 TEMP 밖으로 (2026-12-10, 교사 요청)
 - **증상(교사 말)**: "전에보니 로그인 정보 지워지던데 잘 기억되었으면 좋겠다 자꾸 로그인 다시 하던데"
 - **원인**: `launch_chrome.bat` 의 프로필이 `%TEMP%\edufine_chrome_profile` — 이 PC 는 저장소 센스 '임시 파일 삭제'가 켜져 있어 TEMP 파일이 지워진다(같은 날 `%TEMP%\neis_chrome_profile_9222` 는 폴더째 없었음). Chrome 136+ 는 기본 프로필 폴더(`User Data`)의 원격 조종을 막아 `launch_chrome_default.bat` 방식도 안 됨.

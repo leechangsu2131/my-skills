@@ -2732,9 +2732,17 @@ REPOS_ROOT = Path(__file__).resolve().parents[3]   # my-skills 가 놓인 폴더
 
 
 def group_repo_path(text: str) -> Path:
-    """그룹에 연결한 저장소 경로: 'HomePage' 처럼 이름만 적으면 my-skills 옆 폴더(PC 마다 위치가 달라도 같은 값)."""
-    p = Path(os.path.expandvars(text.strip().strip('"')))
-    return p if p.is_absolute() else REPOS_ROOT / p
+    """그룹에 연결한 저장소 경로: 'HomePage' 처럼 이름만 적으면 my-skills 옆 폴더(PC 마다 위치가 달라도 같은 값).
+    PC 마다 폴더가 다르면 ';' 로 후보를 여러 개 — 이 PC 에 git 저장소가 있는 첫 후보, 없으면 첫 후보(ISSUE-090)."""
+    paths = []
+    for part in text.split(";"):
+        part = part.strip().strip('"')
+        if part:
+            p = Path(os.path.expandvars(part))
+            paths.append(p if p.is_absolute() else REPOS_ROOT / p)
+    if not paths:
+        return REPOS_ROOT / text.strip()
+    return next((p for p in paths if (p / ".git").exists()), paths[0])
 
 
 class TaskBoardReader(QObject):
@@ -7445,6 +7453,7 @@ class Manager(QMainWindow):
             self, f"{group}: 저장소 작업표 연결",
             "이 그룹 작업자들이 함께 쓰는 git 저장소 폴더.\n"
             "my-skills 옆 폴더면 이름만(예: HomePage) — 모든 PC 가 같은 값을 씁니다. 비우면 연결 끊기.\n"
+            "PC 마다 폴더가 다르면 ; 로 여러 개(예: %USERPROFILE%\\Documents\\obsidian-vault;D:\\vault) — 이 PC 에 있는 것을 씀.\n"
             "현황판 카드에 작업자가 맡은 번호(T59 …)와 맡김표가 나옵니다(3분마다 git fetch, 읽기만).\n"
             "구글 문서 작업표면 문서 주소(docs.google.com/document/d/…) — 중앙 .env 서비스 계정에 '뷰어'로 공유해 두세요.",
             text=repos.get(group, ""))

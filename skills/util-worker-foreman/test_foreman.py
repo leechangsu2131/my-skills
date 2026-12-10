@@ -1,4 +1,5 @@
 """작업반장 시험 — 가짜 현황판 상태만 쓴다. 진짜 매니저에 묻거나 보내지 않는다."""
+import json
 from datetime import datetime
 
 import pytest
@@ -182,6 +183,19 @@ def test_only_one_group_for_now():
     assert fm.group_args(["163", "--group", "투자", "--dry-run"]) == (["투자"], ["163", "--dry-run"])
     _, added = fm.add_drafts("", inv)
     assert added == ["164"]   # 홈페이지 162 는 안 들어옴
+
+
+# ---------- 대리 확인 look (ISSUE-008) — 9222 에 붙지 않는 부분만 ----------
+
+def test_look_guards_write_buttons_and_login_redirect():
+    import look as lk
+    assert lk.is_write("제출하기") and lk.is_write("선택 삭제") and lk.is_write("🚀 수업방 열기 (HC302)")
+    assert not lk.is_write("안 낸 사람 3명 ▾") and not lk.is_write("단원평가 배포 관리")
+    with pytest.raises(ValueError, match="--write"):   # Chrome 에 붙기 전에 막힘
+        lk.look("https://x/a.html", clicks=["선택 삭제"])
+    assert lk.host_warning("https://a.gitlab.io/classroom/teacher.html", "https://b.vercel.app/").startswith("로그인 뒤 다른 곳")
+    assert lk.host_warning("https://b.vercel.app/t.html", "https://b.vercel.app/t.html") == ""
+    assert json.dumps("안 낸") in lk.click_js("안 낸") and set(lk.DEVICES) == {"tablet", "phone", "desktop"}
 
 
 # ---------- 닫힌 계정도 마지막 대화 상태로 (ISSUE-007) ----------

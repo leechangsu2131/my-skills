@@ -749,11 +749,14 @@ def cmd_send(args: list[str]) -> None:
         call("POST", "/api/action", {"action": "reply", "key": card["key"], "hwnd": card["hwnd"],
                                      "url": d["url"], "text": d["text"]})
         result = wait_result(int(card["hwnd"]), seq0, 60)
+        with open(data_dir(SKILL) / "sent.log", "a", encoding="utf-8") as f:
+            f.write(f"[{datetime.now():%Y-%m-%d %H:%M}] {d['title']} {d['url']}\n{d['text']}\n→ {result}\n\n")
+        if not result.startswith("✉"):   # 전송 미확인·실패 시 '- 보냄:'·결정 기록을 남기지 않아 재전송 가능(ISSUE-019)
+            print(f"⚠ {d['title']}: {result} (보냄 표시·결정 기록 보류 — 채팅 확인 후 재전송 가능)")
+            continue
         note = f"{datetime.now():%m-%d %H:%M} — {result}"
         text = mark_sent(text, d, note)
         path.write_text(text, encoding="utf-8")
-        with open(data_dir(SKILL) / "sent.log", "a", encoding="utf-8") as f:
-            f.write(f"[{datetime.now():%Y-%m-%d %H:%M}] {d['title']} {d['url']}\n{d['text']}\n→ {result}\n\n")
         print(f"✉ {d['title']}: {result}")
         if d["why"].startswith("선생님 판단") and card.get("group"):   # 승인해 보낸 판단은 그 그룹 작전판에 쌓음(ISSUE-004)
             plan = read_plan(card["group"])

@@ -32,11 +32,17 @@ WRITE_WORDS = ("제출", "삭제", "지우기", "보내기", "배포하기", "�
                "올리기", "알리기", "수업방 열기", "시작")
 # 진짜 학생 화면을 바로 바꾸는 단추 — --write 로도 안 누름(시험 기간 공개 스위치 등, ISSUE-009)
 NEVER_WORDS = ("미배포", "시험 배포", "완전 배포", "배포하기", "공개", "수업방 열기", "수업방 닫기", "알리기", "공지")
+STUDENT_REPORT_BTNS = ("선생님께 알리기", "문제 알리기")
 TEACHER_LOGIN = "Google로 교사 로그인"
 
 
-def is_never(label: str) -> bool:
-    return any(w in label for w in NEVER_WORDS)
+def is_never(label: str, student: bool = False) -> bool:
+    for w in NEVER_WORDS:
+        if w in label:
+            if w == "알리기" and student and any(ok in label for ok in STUDENT_REPORT_BTNS):
+                continue
+            return True
+    return False
 
 # 페이지 시작 때 심는 오류 모음 — cdp_tab 은 이벤트를 버리므로 페이지 안에 모아 둔다
 CATCH_ERRORS = """(() => { if (window.__lookErr) return; window.__lookErr = [];
@@ -301,11 +307,31 @@ def own_tab(account: str, url: str, tab_file: Path):
     return Tab(tid), in_profile
 
 
+def find_snippets(full_text: str, finds: list[str] | None, context: int = 2) -> list[tuple[str, str]]:
+    """화면 글 전체에서 finds 각 낱말이 든 줄과 앞뒤 context 줄을 뽑아 돌려준다."""
+    if not finds or not full_text:
+        return []
+    lines = full_text.splitlines()
+    out = []
+    for q in finds:
+        idxs = [i for i, ln in enumerate(lines) if q in ln]
+        if not idxs:
+            out.append((q, "(없음)"))
+            continue
+        chunks = []
+        for i in idxs[:5]:
+            s, e = max(0, i - context), min(len(lines), i + context + 1)
+            chunks.append("\n".join(lines[s:e]))
+        out.append((q, "\n---\n".join(chunks)))
+    return out
+
+
 def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[str] | None = None,
          write: bool = False, wait: float = 2.0, out_dir: Path | None = None, tab_file: Path | None = None,
-         account: str = "") -> dict:
+         account: str = "", finds: list[str] | None = None, student: bool | None = None) -> dict:
     """화면 하나를 열어 본 결과: 주소·제목·글·오류·가로 넘침·사진 경로·경고."""
-    never = [c for c in clicks or [] if is_never(c)]
+    is_student = bool(account) if student is None else student
+    never = [c for c in clicks or [] if is_never(c, student=is_student)]
     if never:
         raise ValueError(f"진짜 학생 화면을 바꾸는 단추: {', '.join(never)} — 대리 확인에서는 안 누름(선생님 체크리스트로)")
     blocked = [c for c in clicks or [] if is_write(c) and not write]
@@ -343,16 +369,23 @@ def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[s
     info = t.js("""({url: location.host.endsWith('google.com') ? location.origin + location.pathname : location.href.replace(/#.*$/, ''),
         title: document.title,
         text: (document.body ? document.body.innerText : '').replace(/\\n{3,}/g, '\\n\\n').slice(0, 1500),
+        full: """ + ("(document.body ? document.body.innerText : '').replace(/\\n{3,}/g, '\\n\\n')" if finds else "''") + """,
         over: document.documentElement.scrollWidth - innerWidth, errs: window.__lookErr || []})""")
+    matches = find_snippets(info.pop("full", ""), finds)
     out_dir = Path(out_dir or ".")
     out_dir.mkdir(parents=True, exist_ok=True)
     shot = out_dir / f"{datetime.now():%Y%m%d-%H%M%S}-{device}.png"
     try:   # Vercel 로그인이 걸린 MR 미리보기 주소에서 60초 멈춘 일(ISSUE-009) — 20초면 넘어감
         data = t.call("Page.captureScreenshot", {"format": "png"}, timeout=20)["data"]
         shot.write_bytes(__import__("base64").b64decode(data))
-    except Exception as exc:
-        warn.append(f"사진 못 찍음({type(exc).__name__}) — 로그인 화면에 막혔을 수 있음")
-        shot = Path("(없음)")
+    except Exception:
+        try:   # 3D 화면 등에서 PNG 가 시간 초과하면 jpeg + optimizeForSpeed 로 한 번 더
+            shot = shot.with_suffix(".jpg")
+            data = t.call("Page.captureScreenshot", {"format": "jpeg", "quality": 80, "optimizeForSpeed": True}, timeout=20)["data"]
+            shot.write_bytes(__import__("base64").b64decode(data))
+        except Exception as exc:
+            warn.append(f"사진 못 찍음({type(exc).__name__}) — 로그인 화면에 막혔을 수 있음")
+            shot = Path("(없음)")
     if "vercel.com" in (info.get("url") or "") or "Vercel" in (info.get("title") or ""):
         warn.append("Vercel 로그인 화면 — MR 미리보기 주소는 Vercel 로그인에 막혀 못 봄. 운영 주소(homepage-one-khaki-31.vercel.app)로")
     try:   # 본 뒤 빈 화면으로 — 학생 탭이 열린 수업방에 '수업 화면 공유 중'으로 남던 일(ISSUE-011). 로그인은 탭에 남음
@@ -360,7 +393,7 @@ def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[s
     except Exception:
         pass
     t.ws.close()   # 탭은 닫지 않음 — 그 프로필 창이 떠 있어야 다음에 CDP 로 열림(흉내는 연결이 끊기며 풀림)
-    return {**info, "shot": str(shot), "did": did, "warn": warn, "dialogs": t.dialogs, "device": device}
+    return {**info, "shot": str(shot), "did": did, "warn": warn, "dialogs": t.dialogs, "device": device, "matches": matches}
 
 
 def mask_names(text: str) -> str:
@@ -381,4 +414,6 @@ def report(r: dict) -> str:
     lines += [f"- 사진: {r['shot']}", "",
               "```화면 글(앞 1500자 — 'N번 이름'은 가림, 게시판 글쓴이 등은 못 가리니 보고에 옮기지 않음)",
               mask_names(r["text"]), "```"]
+    for q, snippet in r.get("matches") or []:
+        lines += ["", f"```찾은 글: {q}", mask_names(snippet), "```"]
     return "\n".join(lines)

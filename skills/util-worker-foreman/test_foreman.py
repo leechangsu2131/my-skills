@@ -241,3 +241,26 @@ def test_closed_account_asking_ranks_first_and_gets_draft():
     assert added == ["162", "168", "164"]   # 닫힌 ❓ 는 저절로, 닫힌 ✅(163)·멈춤(165)은 이름을 줄 때만
     assert fm.kind_of({"kind": "idle", "hwnd": 0, "closed": {"title": "x"},
                        "recent": {"status": "내 답 필요"}}) == "idle"   # 소진 기록이 있으면 매니저 판단 그대로
+
+
+def test_teacher_answers_in_chat_then_judge_sends_only_that(tmp_path, monkeypatch, capsys):
+    """선생님 판단은 작업반장이 대화로 여쭙고, 답을 받으면 judge 가 그 칸만 승인·보냄(ISSUE-012)."""
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        "# 작업반장 답 초안\n\n## 165\n- 프로필: P18\n- 대화: https://claude.ai/chat/a\n"
+        "- 까닭: 선생님 판단 — SQL 실행 승인. 추천: 승인\n- 승인: [ ]\n\n```글\n그대로 실행해 주세요.\n```\n\n"
+        "## 167\n- 프로필: P20\n- 대화: https://claude.ai/chat/b\n- 까닭: 작전판 규칙\n- 승인: [ ]\n\n```글\n계속\n```\n",
+        encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    fm.cmd_questions([])
+    out = capsys.readouterr().out
+    assert "1. 165 — SQL 실행 승인" in out and "167" not in out
+    sent = []
+    monkeypatch.setattr(fm, "cmd_send", lambda a: sent.append(a))
+    fm.cmd_judge(["165", "--text", "0·1단계만 실행해 주세요."])
+    text = drafts.read_text(encoding="utf-8")
+    d165, d167 = fm.parse_drafts(text)
+    assert d165["approved"] and d165["text"] == "0·1단계만 실행해 주세요." and not d167["approved"]
+    assert sent == [["165", "--judged"]]
+    with pytest.raises(SystemExit):
+        fm.cmd_judge(["165"])   # 이미 승인 — 다시 안 함

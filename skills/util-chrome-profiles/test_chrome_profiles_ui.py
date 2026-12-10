@@ -698,6 +698,52 @@ def test_text_scanner_logs_single_active_claude_tab_without_page_content(monkeyp
     assert "/chat/" not in log_text
 
 
+def test_permission_prompt_parsed_and_choice_follows_teacher_scope():
+    """커넥터 권한 요청(ISSUE-092): 읽기 → 항상 허용, GitLab·GitHub 쓰기 → 한 번 허용, 지우기·보내기·다른 서비스 쓰기 → 직접."""
+    text = "앞의 글이 길게 있고 학교에서 쓴 말도 있음\nClaude가 gitlab에서 List merge requests을(를) 사용하려고 합니다\n거부 항상 허용 한 번 허용"
+    assert cp.permission_prompt(text) == ("gitlab", "List merge requests")
+    assert cp.permission_prompt("Claude wants to use Create branch from GitHub. Deny") == ("GitHub", "Create branch")
+    assert cp.permission_prompt("Claude가 사용했습니다 — 답이 끝남") is None
+    assert cp.permission_choice("gitlab", "List merge requests") == "always"
+    assert cp.permission_choice("Google Drive", "search_files") == "always"
+    assert cp.permission_choice("gitlab", "Create merge request") == "once"
+    assert cp.permission_choice("GitHub", "Merge pull request") == "once"
+    assert cp.permission_choice("gitlab", "Delete branch") == "ask"
+    assert cp.permission_choice("Gmail", "Send email") == "ask"
+    assert cp.permission_choice("Google Drive", "Create file") == "ask"     # 다른 서비스 쓰기
+    assert cp.permission_choice("gitlab", "") == "ask"
+
+
+def test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "uiautomation", SimpleNamespace(UIAutomationInitializerInThread=nullcontext))
+    page = {"text": "Claude가 gitlab에서 Get file contents을(를) 사용하려고 합니다"}
+    monkeypatch.setattr(cp, "page_url", lambda _hwnd: "https://claude.ai/chat/x")
+    monkeypatch.setattr(cp, "page_text", lambda _hwnd: page["text"])
+    monkeypatch.setattr(cp, "read_messages", lambda _hwnd: None)
+    monkeypatch.setattr(cp, "find_claude_tab", lambda _hwnd: "대화 - Claude")
+    monkeypatch.setattr(cp, "recent_chats", lambda _hwnd: [])
+    monkeypatch.setattr(cp, "is_foreground_window", lambda _hwnd: False)
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 60.0)
+    pressed = []
+    monkeypatch.setattr(cp, "auto_click_once", lambda hwnd, names, skip_if_streaming=True:
+                        pressed.append((names, skip_if_streaming)) or names[0])
+    scanner = cp.TextScanner()
+    scanner.read_replies = True
+    results = []
+    scanner.done.connect(results.append)
+    scanner._run([905])   # 꺼져 있으면 안 누름
+    assert pressed == [] and results[-1][905]["allowed"] is None
+    scanner.auto_allow = True
+    scanner._run([905])
+    assert pressed == [(list(cp.ALLOW_ALWAYS_NAMES), False)]   # 답을 쓰는 중이어도 누름
+    assert results[-1][905]["allowed"] == ("always", "gitlab", "Get file contents")
+    page["text"] = "Claude가 gitlab에서 Delete branch을(를) 사용하려고 합니다"
+    scanner._run([905])
+    scanner._run([905])
+    assert len(pressed) == 1   # 범위 밖은 안 누름
+    assert [r[905]["allowed"] for r in results[-2:]] == [("ask", "gitlab", "Delete branch"), None]   # 알림은 한 번만
+
+
 def test_front_due_waits_a_minute_of_not_using_and_skips_dashboard():
     """Claude 탭 앞에 두기(ISSUE-051): Claude 아닌 탭이 창을 안 쓰는 동안 1분 넘게 앞에 있을 때만, 현황판은 빼고."""
     since = {}

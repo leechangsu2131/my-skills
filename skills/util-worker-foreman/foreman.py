@@ -9,6 +9,7 @@
     python foreman.py send [--dry-run] [--judged] drafts.md 에서 '승인: [x]' 이고 '보냄' 줄이 없는 것만 보냄
     python foreman.py look <주소> [--teacher] [--account 1427] [--phone|--desktop] [--click 글자]… [--write] [--wait 초]
                                                 대리 확인 — 9222 Chrome 내 탭에서 태블릿 흉내로 열고 사진·글·오류(ISSUE-008)
+    python foreman.py report <그룹> [--last]     바퀴 보고 양식(작전판 폴더 reports/) — 다음 brief 에 '남은 일'·'상위 답'이 나옴(ISSUE-010)
 
 매니저와는 현황판 주소 파일(%LOCALAPPDATA%\\my-skills\\util-chrome-profiles\\dashboard.json)과 HTTP 로만 잇는다 —
 매니저 코드를 가져다 쓰지 않는다(공용 코드 안 만듦, CONTRIBUTING). 대화 글은 학생 정보가 섞일 수 있어 저장소가 아니라 data_dir 에만.
@@ -87,6 +88,59 @@ PLAN_TEMPLATE = """# {group} 작전판
 
 ## 결정 기록 (보낸 '선생님 판단' 답이 저절로 한 줄씩 쌓임)
 """
+
+# 바퀴 보고 = 바퀴 사이 인계 자리(ISSUE-010): 작업반장이 쓰고 상위가 '상위 답'을 덧붙이면 다음 brief 에 나온다.
+# 긴 프롬프트로 남은 일을 일러 주지 않아도 이어가게.
+REPORT_TEMPLATE = """# {group} 바퀴 보고 — {now:%Y-%m-%d %H:%M}
+
+> 작업반장이 바퀴 끝에 쓰고, 선생님·Claude Code 가 맨 아래 '상위 답'을 덧붙인다. 다음 바퀴 `brief` 에 '남은 일'·'상위 답'이 나온다.
+> 학생 이름·글·사진은 적지 않는다(필요하면 '그 학생'). 쓰는 법: SKILL.md '중간 관리자의 순서' 9.
+
+## 한 일
+- 보냄: (작업자 — 요지)
+- 저장소에 적은 것: (TASKS 몇 번 → 무엇, 커밋)
+- 대리 확인: (번호 — ✅ / 안 됨: 무엇)
+
+## 선생님 판단 (drafts.md 에 추천안 있음)
+-
+
+## 선생님 체크리스트 (흉내로 못 보는 것만 — 화면 주소 · 볼 것 한 줄씩)
+- [ ]
+
+## 도구 문제 (고치지 말고 적기만 — 상위가 고침)
+-
+
+## 남은 일 (다음 바퀴가 이어서)
+-
+
+## 상위 답 (선생님·Claude Code)
+-
+"""
+REPORT_SHOWN = ("남은 일", "상위 답")
+
+
+def reports_dir() -> Path:
+    return plans_dir() / "reports"
+
+
+def latest_report(group: str) -> Path | None:
+    d = reports_dir()
+    found = sorted(d.glob(_BAD_NAME.sub("_", group) + "-*.md")) if d.is_dir() else []
+    return found[-1] if found else None
+
+
+def report_sections(text: str, titles=REPORT_SHOWN) -> list[str]:
+    """보고에서 '## <titles…>' 절만(빈 '-' 줄은 뺌) — 브리핑에 붙일 줄."""
+    out, keep = [], False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            keep = line[3:].startswith(titles)
+            if keep:
+                out.append(line)
+            continue
+        if keep and line.strip() not in ("", "-", "- [ ]"):
+            out.append(line)
+    return out
 
 # 현황판 카드 kind(크롬 프로필 work_kind) → 살펴볼 차례와 표시
 KIND = {
@@ -201,7 +255,7 @@ def board_lines(board: dict | None) -> list[str]:
     return out + [""]
 
 
-def make_brief(state: dict, now: datetime, plans: dict | None = None) -> str:
+def make_brief(state: dict, now: datetime, plans: dict | None = None, reports: dict | None = None) -> str:
     """그룹별 브리핑: 그룹마다 저장소·칸 수, 열린 창은 자세히(살펴볼 차례대로), 닫힌 계정은 한 줄씩."""
     lines = [f"# 작업자 브리핑 — {now:%Y-%m-%d %H:%M}", "",
              "> 그룹별. 그룹 안은 ❓ 답 필요 → ⏸ 멈춤 → ✅ 끝나고 기다림 → 👁 못 읽음 → ⏳ 일하는 중 → · 쉬는 중. "
@@ -224,6 +278,12 @@ def make_brief(state: dict, now: datetime, plans: dict | None = None) -> str:
         if plan:
             lines += [f"> 📋 작전판 ({plan_path(g.get('name', ''))}) — 판단은 이것을 따른다", ""]
             lines += ["    " + x if x else "" for x in plan.strip().splitlines()] + [""]
+        rep = (reports or {}).get(g.get("name", ""))
+        if rep:
+            path, text = rep
+            shown = report_sections(text)
+            lines += [f"> 🔁 지난 바퀴 보고 ({path}) — 이번 바퀴는 '상위 답'과 '남은 일'부터", ""]
+            lines += ["    " + x for x in shown or ["(남은 일·상위 답 없음)"]] + [""]
         quiet = []
         for c in members:
             if c.get("open"):
@@ -410,7 +470,12 @@ def cmd_brief(args: list[str]) -> None:
     groups, _ = group_args(args)
     state = only_groups(call("GET", "/api/state"), groups)
     plans = {g.get("name", ""): read_plan(g.get("name", "")) for g in state.get("groups") or []}
-    text = make_brief(state, now, plans)
+    reports = {}
+    for name in plans:
+        p = latest_report(name)
+        if p:
+            reports[name] = (p, p.read_text(encoding="utf-8"))
+    text = make_brief(state, now, plans, reports)
     path = data_dir(SKILL, "briefs") / f"{now:%Y%m%d-%H%M}.md"
     path.write_text(text, encoding="utf-8")
     print(text)
@@ -507,6 +572,24 @@ def cmd_plan(args: list[str]) -> None:
         print(f"\n({path})")
 
 
+def cmd_report(args: list[str]) -> None:
+    """바퀴 보고: 그룹을 주면 새 보고 양식을 만들어 경로를 보이고, --last 면 마지막 보고를 보인다."""
+    names = [a for a in args if not a.startswith("--")]
+    if not names:
+        sys.exit("그룹을 주세요: python foreman.py report 홈페이지 [--last]")
+    group = names[0]
+    if "--last" in args:
+        p = latest_report(group)
+        print(p.read_text(encoding="utf-8") + f"\n({p})" if p else f"{group} 보고가 아직 없습니다 ({reports_dir()})")
+        return
+    now = datetime.now()
+    path = reports_dir() / f"{_BAD_NAME.sub('_', group)}-{now:%Y%m%d-%H%M}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.is_file():
+        path.write_text(REPORT_TEMPLATE.format(group=group, now=now), encoding="utf-8")
+    print(f"보고 양식: {path}\n칸을 채운 뒤 선생님께는 그룹별 한 줄 + 이 경로를 알린다.")
+
+
 def cmd_drafts(args: list[str]) -> None:
     path = drafts_path()
     old = refresh_head(path.read_text(encoding="utf-8")) if path.is_file() else ""
@@ -585,7 +668,7 @@ def main(argv: list[str]) -> None:
             pass
     load_env()
     commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send,
-                "look": cmd_look}
+                "look": cmd_look, "report": cmd_report}
     if not argv or argv[0] not in commands:
         print(__doc__)
         sys.exit(1)

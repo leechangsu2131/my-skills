@@ -133,6 +133,22 @@ def test_brief_shows_group_board_and_plan():
     assert "📋 작전판" not in text[:text.index("## 투자")]   # 작전판 없는 그룹엔 안 붙음
 
 
+def test_last_round_report_carries_left_work_and_upper_answer(tmp_path, monkeypatch):
+    """바퀴 보고의 '남은 일'·'상위 답'이 다음 brief 에 나온다 — 긴 프롬프트 없이 이어가게(ISSUE-010)."""
+    monkeypatch.setenv("UTIL_WORKER_FOREMAN__PLANS_DIR", str(tmp_path))
+    fm.cmd_report(["투자"])
+    p = fm.latest_report("투자")
+    assert p and p.parent == tmp_path / "reports"
+    empty = fm.report_sections(p.read_text(encoding="utf-8"))
+    assert empty == ["## 남은 일 (다음 바퀴가 이어서)", "## 상위 답 (선생님·Claude Code)"]   # 빈 '-' 줄은 안 보임
+    text = p.read_text(encoding="utf-8").replace("## 남은 일 (다음 바퀴가 이어서)\n-", "## 남은 일 (다음 바퀴가 이어서)\n- T48 교사 화면 다시")
+    text = text.replace("## 상위 답 (선생님·Claude Code)\n-", "## 상위 답 (선생님·Claude Code)\n- look 고침, 다시 보기")
+    brief = fm.make_brief(state(), datetime(2026, 12, 10), {"투자": "# 투자 작전판"}, {"투자": (p, text)})
+    inv = brief[brief.index("## 투자"):]
+    assert "🔁 지난 바퀴 보고" in inv and "    - T48 교사 화면 다시" in inv and "    - look 고침, 다시 보기" in inv
+    assert "보냄:" not in inv   # 한 일 절은 안 붙음
+
+
 def test_decision_appended_to_plan_section():
     plan = fm.PLAN_TEMPLATE.format(group="투자")
     once = fm.note_decision(plan, "- 12-10 은정: 분할 매도 → 답: 추천대로")

@@ -264,3 +264,21 @@ def test_teacher_answers_in_chat_then_judge_sends_only_that(tmp_path, monkeypatc
     assert sent == [["165", "--judged"]]
     with pytest.raises(SystemExit):
         fm.cmd_judge(["165"])   # 이미 승인 — 다시 안 함
+
+
+def test_look_student_never_words_and_find_snippets():
+    """학생 탭에서만 '선생님께 알리기'·'문제 알리기' 허용(교사 탭은 금지), --find 는 앞뒤 2줄+이름 가림."""
+    import look as lk
+    assert lk.is_never("이름 없이 선생님께 알리기", student=False)
+    assert lk.is_never("문제 알리기", student=False)
+    assert not lk.is_never("이름 없이 선생님께 알리기", student=True)
+    assert not lk.is_never("문제 알리기", student=True)
+    assert lk.is_never("반 전체 알리기", student=True)
+    assert lk.is_never("완전 배포", student=True)
+    assert lk.is_never("수업방 열기", student=True)
+    full = "\n".join(["머리", "60번 홍길동", "국어 매체 수행평가", "수학 5단원", "꼬리"])
+    matches = lk.find_snippets(full, ["국어 매체"])
+    assert len(matches) == 1 and "국어 매체 수행평가" in matches[0][1]
+    out = lk.report({"device": "tablet", "url": "https://x", "title": "t", "did": [], "warn": [],
+                     "dialogs": [], "errs": [], "over": 0, "shot": "x.png", "text": "앞", "matches": matches})
+    assert "60번 ○○" in out and "홍길동" not in out

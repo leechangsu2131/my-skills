@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import time
 import urllib.request
 from datetime import datetime
@@ -145,6 +147,74 @@ def teacher_login(t, url: str, account: str = "", wait: float = 2.0) -> tuple[li
     return did, warn
 
 
+CHROME_EXE = Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+NOT_TEACHER = "교사 계정이 아니에요"
+
+
+def chrome_9222_dir() -> Path:
+    """9222 를 잡은 Chrome 의 프로필 폴더(명령줄의 --user-data-dir). 못 찾으면 정해 둔 곳(admin-edufine ISSUE-014)."""
+    import subprocess
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                              "(Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Where-Object "
+                              "{ $_.CommandLine -match 'remote-debugging-port=9222' -and $_.CommandLine -notmatch '--type=' }"
+                              " | Select-Object -First 1).CommandLine"], capture_output=True, text=True, timeout=20).stdout
+        m = re.search(r'--user-data-dir="?([^"]+?)"?(\s--|\s*$)', out.strip())
+        if m:
+            return Path(m.group(1))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return Path(os.environ.get("LOCALAPPDATA", "")) / "my-skills" / "chrome-9222"
+
+
+def profile_of(local_state: dict, account: str) -> str:
+    """Local State 의 프로필 가운데 로그인 메일에 account 가 든 것의 폴더 이름(없으면 '')."""
+    for folder, info in ((local_state.get("profile") or {}).get("info_cache") or {}).items():
+        if account and account in str(info.get("user_name") or ""):
+            return folder
+    return ""
+
+
+def open_in_profile(udd: Path, folder: str, url: str, timeout: float = 20) -> str:
+    """9222 Chrome 의 그 프로필 창에 주소를 열고(실행 파일 --profile-directory) 그 탭 id 를 찾아 돌려준다.
+    CDP 의 새 탭은 처음 프로필(Default)에만 열려서, 다른 프로필은 이렇게 연다(ISSUE-008)."""
+    import subprocess
+    import uuid
+    mark = f"look={uuid.uuid4().hex[:8]}"
+    marked = url + ("&" if "?" in url else "?") + mark
+    subprocess.Popen([str(CHROME_EXE), f"--user-data-dir={udd}", f"--profile-directory={folder}", marked])
+    end = time.time() + timeout
+    while time.time() < end:
+        time.sleep(1)
+        for t in json.loads(urllib.request.urlopen(CDP_HTTP + "/json/list", timeout=5).read()):
+            if mark in t.get("url", ""):
+                return t["id"]
+    raise NoChrome(f"그 프로필({folder}) 창에 연 탭이 9222 에 안 보입니다")
+
+
+def account_tab(account: str, url: str, tab_file: Path):
+    """account 가 든 9222 Chrome 프로필의 내 탭(있으면 다시 씀). 그 계정 프로필이 없으면 None(→ 계정 고르기로)."""
+    from cdp_tab import Tab, list_tabs
+    udd = chrome_9222_dir()
+    try:
+        folder = profile_of(json.loads((udd / "Local State").read_text(encoding="utf-8")), account)
+    except (OSError, ValueError):
+        folder = ""
+    if not folder:
+        return None
+    if tab_file.is_file():
+        tid = tab_file.read_text().strip()
+        if any(t["id"] == tid for t in list_tabs()):
+            try:
+                return Tab(tid, attach_timeout=8)
+            except Exception:
+                pass
+    tid = open_in_profile(udd, folder, url)
+    tab_file.parent.mkdir(parents=True, exist_ok=True)
+    tab_file.write_text(tid)
+    return Tab(tid)
+
+
 def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[str] | None = None,
          write: bool = False, wait: float = 2.0, out_dir: Path | None = None, tab_file: Path | None = None,
          account: str = "") -> dict:
@@ -156,7 +226,10 @@ def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[s
         raise NoChrome("9222 Chrome 이 꺼져 있습니다 — my-skills\\skills\\admin-edufine\\launch_chrome.bat 로 켜세요"
                        "(프로필 %LOCALAPPDATA%\\my-skills\\chrome-9222 — 구글 0828·1427 로그인이 남아 있음)")
     from cdp_tab import Tab   # _shared — foreman 이 sys.path 에 넣어 둠
-    t = Tab.open_or_new(tab_file, "about:blank", "") if tab_file else Tab.new("about:blank")
+    t = account_tab(account, url, tab_file) if account and tab_file else None
+    in_profile = t is not None   # 그 계정만 든 프로필이면 계정 고르기가 필요 없음
+    if t is None:
+        t = Tab.open_or_new(tab_file, "about:blank", "") if tab_file else Tab.new("about:blank")
     w, h, dpr, mobile, ua = DEVICES[device]
     t.call("Emulation.setDeviceMetricsOverride", {"width": w, "height": h, "deviceScaleFactor": dpr, "mobile": mobile})
     t.call("Emulation.setTouchEmulationEnabled", {"enabled": mobile, "maxTouchPoints": 5 if mobile else 1})
@@ -166,9 +239,11 @@ def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[s
     t.goto(url, extra=wait)
     warn, did = [], []
     if teacher and t.js(f"[...document.querySelectorAll('button')].some(b => b.offsetParent && b.innerText.includes({json.dumps(TEACHER_LOGIN)}))"):
-        d, w_ = teacher_login(t, url, account, wait)
+        d, w_ = teacher_login(t, url, "" if in_profile else account, wait)
         did += d
         warn += w_
+    if NOT_TEACHER in (t.js("document.body.innerText") or ""):
+        warn.append(f"홈페이지가 '{NOT_TEACHER}' — 이 구글 계정에 홈페이지 교사 권한이 없음")
     for label in clicks or []:
         got = t.js(click_js(label))
         did.append(f"「{got}」 누름" if got else f"「{label}」 못 찾음")

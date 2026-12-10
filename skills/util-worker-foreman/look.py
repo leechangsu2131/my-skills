@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import time
 import urllib.request
 from datetime import datetime
@@ -64,6 +65,29 @@ def chrome_up(http: str = CDP_HTTP) -> bool:
         return True
     except OSError:
         return False
+
+
+def start_9222(timeout: float = 20.0) -> bool:
+    """꺼진 9222 Chrome 을 정해 둔 폴더로 켠다(ISSUE-020) — 켜졌으면 True.
+    ISSUE-011 의 실패는 '이미 켜진 같은 폴더 Chrome 에 넘기기'였고, 꺼져 있을 때 새로 켜는 것은 넘길 상대가 없어 다르다.
+    셸이 끝나도 살아 있게 따로 떼어 띄운다. 이미 떠 있으면 아무것도 안 한다(같은 9222 를 두 Chrome 이 잡지 않게 — knowhow/neis.md §1)."""
+    if chrome_up():
+        return True
+    udd = Path(os.environ.get("LOCALAPPDATA", "")) / "my-skills" / "chrome-9222"
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    try:
+        subprocess.Popen([str(CHROME_EXE), "--remote-debugging-port=9222", f"--user-data-dir={udd}",
+                          "--profile-directory=Default", "about:blank"],
+                         creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, close_fds=True)
+    except OSError:
+        return False
+    end = time.time() + timeout
+    while time.time() < end:
+        if chrome_up():
+            return True
+        time.sleep(0.5)
+    return False
 
 
 def is_write(label: str) -> bool:
@@ -337,8 +361,8 @@ def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[s
     blocked = [c for c in clicks or [] if is_write(c) and not write]
     if blocked:
         raise ValueError(f"쓰기 단추로 보임: {', '.join(blocked)} — 시험 계정·시험 표시로 할 때만 --write")
-    if not chrome_up():
-        raise NoChrome("9222 Chrome 이 꺼져 있습니다 — my-skills\\skills\\admin-edufine\\launch_chrome.bat 로 켜세요"
+    if not chrome_up() and not start_9222():
+        raise NoChrome("9222 Chrome 이 꺼져 있고 켜지도 못했습니다 — my-skills\\skills\\admin-edufine\\launch_chrome.bat 로 켜세요"
                        "(프로필 %LOCALAPPDATA%\\my-skills\\chrome-9222 — 0828 은 Default 프로필, 1427 은 Profile 3)")
     from cdp_tab import Tab   # _shared — foreman 이 sys.path 에 넣어 둠
     # in_profile: 그 계정만 든 프로필이면 계정 고르기가 필요 없음

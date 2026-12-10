@@ -147,7 +147,16 @@ def own_tab_id() -> str | None:
     from common import SKILL, data_dir
     f = data_dir(SKILL) / TAB_FILE
     tid = f.read_text().strip() if f.exists() else ""
-    return tid if tid and any(t["id"] == tid for t in targets()) else None
+    t = next((t for t in targets() if tid and t["id"] == tid), None)
+    if t and re.search(r"Logout|login|Login", t.get("url", "")):
+        # 세션이 끝나 로그아웃 화면에 남은 전용 탭 — 다시 쓰면 '나이스가 열리지 않았습니다'(2026-12-10). 닫고 새로 연다.
+        try:
+            browser_cmd("Target.closeTarget", {"targetId": tid})
+            log(f"[tab] 로그아웃된 전용 탭을 닫았습니다({tid[:8]})")
+        except Exception:
+            pass
+        return None
+    return tid if t else None
 
 
 def browser_cmd(method, params):

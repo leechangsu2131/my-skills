@@ -347,6 +347,14 @@
 
 ## 🟢 해결됨
 
+### ISSUE-057: 수업 비서를 켜면 지비톡 쪽지 빠른 저장도 함께 켜기 (2026-12-10)
+- **상태**: 🟢 해결됨 (2026-12-10)
+- **요청**: 지비톡 쪽지를 단축키(Ctrl+Alt+J)로 일정DB 에 남기는 `admin-gbetalk/quick_save.py` 를 시작 프로그램 대신 "수업비서나 다른 자주 켜는것 켤때 이것도 같이" 켜기(교사).
+- **해결**: `실행_수업비서.bat` 이 `start "" pythonw ..\admin-gbetalk\quick_save.py --if-not-running`(`py -3.13` 이 있으면 `pyw -3.13`)을 띄운다. 이미 켜져 있으면 알림 없이 끝나고, 실패해도 수업 비서는 계속. 꺼진 상태·켜진 상태 둘 다 시험해 1개만 도는 것 확인.
+- **주의**: 학교 PC 는 그 파이썬에 `admin-gbetalk/requirements.txt`(pywinauto·gspread·pywin32)가 없으면 단축키가 반응하지 않는다 → 그 폴더에서 `pip install -r requirements.txt`.
+- → 노하우: `admin-gbetalk/SKILL.md` `## 고칠 때`
+- **관련 파일**: `실행_수업비서.bat`, `README.md`, `../admin-gbetalk/quick_save.py`, `../admin-gbetalk/ISSUES.md` ISSUE-QS1
+
 ### ISSUE-새: 휴대폰 사진 업로드가 번거롭고 기기 간 네트워크가 다름 (2026-12-09)
 - **요청**: 다른 네트워크에 있는 휴대폰에서도 사진을 쉽게 올리고 PC 화면에서 바로 본다.
 - **원인**: 임시 LAN 주소는 같은 Wi-Fi 에서만 접속할 수 있었고, PC 사진 목록도 다시 읽기를 눌러야 갱신됐다.

@@ -1,0 +1,47 @@
+# util-worker-foreman 노하우
+
+> 작업반장(중간 관리자)과 고치는 사람이 일을 시작할 때 읽는다. 한 줄 = 규칙 + (→ 자세히 볼 이슈). 경위는 [ISSUES.md](ISSUES.md), 쓰는 법은 [SKILL.md](SKILL.md).
+> 고쳐 쓴다(같은 것은 합치고 틀린 것은 지움). 60줄 안. **모든 그룹에 통하는 도구 요령만** — 한 저장소만의 요령은 그룹 요령에.
+
+## 0. 배운 것을 어디에 (ISSUE-018)
+| 무엇 | 어디 | 누가 고침 |
+|---|---|---|
+| 모든 그룹에 통하는 도구·환경 요령, 오류 문구 → 할 일 | 이 파일(저장소, 공개) | 작업반장·총괄 |
+| 그 저장소에서 일할 때 요령(경로·파이썬·푸시·화면·작업자 다루기) | `python foreman.py knowhow <그룹>` → OneDrive `groups\knowhow\<그룹>.md`(brief 에 나옴) | 작업반장 |
+| 방향·목표·스스로 정할 것·물을 것·결정 | 작전판 `groups\<그룹>.md` | 총괄(작업반장은 보고에 제안) |
+| 그날 한 일·막힌 일(일기) | 바퀴 보고 `groups\reports\` | 작업반장 |
+- 바퀴 끝 보고 '배운 것 → 옮긴 곳' 칸에 한 줄씩: 같은 바퀴에 그 자리를 **고쳐 쓰고**(덧붙이기만 하지 말 것) 어디로 옮겼는지. 없으면 '없음'.
+- 학생 이름·노트 본문·투자 금액은 어느 자리에도 적지 않는다. 이 파일은 공개 저장소라 개인 투자·볼트 사정은 그룹 요령으로.
+
+## 1. 막히면 — 기록 보는 순서
+1. 이 그룹 지난 바퀴 보고 `report <그룹> --last` 의 '도구 문제'·'상위 답'.
+2. `data_dir`(`내 문서\my-skills-data\util-worker-foreman\`): `briefs\`, `drafts.md`, `sent.log`, `looks\`(사진).
+3. 매니저 쪽이면 `util-chrome-profiles/KNOWHOW.md` §1(automation.log·state_log).
+
+## 2. 증상 → 먼저 볼 것
+| 화면 문구 / 증상 | 대개 까닭 → 할 것 |
+|---|---|
+| `⚠` 현황판에 못 붙음(ManagerOff) | 같은 PC 에 크롬 프로필 매니저가 꺼짐 — 켜고 다시 (→ 001) |
+| brief 작업표 `못 읽음 — git 저장소가 아님` | 매니저 그룹 저장소 경로가 이 PC 와 다름 — `;` 로 후보 더하기(크롬 프로필 ISSUE-090) |
+| `send` 가 '선생님 판단' 칸을 안 보냄 | 정상 — `questions` 로 여쭙고 `judge --said "선생님 말"` (→ 012·015) |
+| 닫힌 계정 ❓ 가 '쉬는 중'으로 묻힘 | `kind_of` 가 `recent.status` 로 정함 (→ 007) |
+| look 이 프로필 탭을 못 엶 · 새 chrome.exe 가 남음 | Antigravity 셸은 chrome.exe 를 못 띄움 — 작업반장 탭을 닫지 말 것, 닫혔으면 보고만 (→ 011) |
+| look 이 학생 단추('문제 알리기')까지 막음 | 금지어는 탭별(교사 탭만 '알리기' 막음), 학생 탭은 `--write` (→ 014) |
+| 화면 아래쪽 글이 안 보임(앞 1500자) | `--find 글자` 로 그 줄 앞뒤 (→ 014) |
+| 사진 20초 넘음 | JPEG 로 한 번 더 찍음 — 그래도 안 되면 글·오류로 판단 (→ 014) |
+| MR 미리보기 주소가 로그인에 막힘 | 운영 주소만 본다, 합치기 전 확인은 작업자 CI (→ 009) |
+| `git push` 가 30초 넘게 멈춤 | 로그인 창 대기 — 그 저장소 SSH 열쇠 별칭(그룹 요령), 새 열쇠·토큰은 만들지 말고 보고 (→ 011) |
+| 이어서 시켜도 1~2분 만에 다시 소진 | 더 긴 한도 의심 — 이어서 말고 사용량 화면 확인(크롬 프로필 ISSUE-088) |
+
+## 3. 고칠 때
+- 매니저와는 `dashboard.json`(주소·열쇠) + `/api/state`·`/api/chat`·`/api/action reply` 로만 잇는다. 매니저 코드를 import 하지 않는다 (→ 001).
+- 카드 필드(`kind`·`kind_note`·`work`·`last`·`rec_label`·`repo`·`pause`·`chat_url`·`can_reply`·`closed`·`recent`·`sid`)와 그룹 `repo`·`board` 는 크롬 프로필 `dashboard_card`·`dashboard_state`·`board_summary` 가 만든다 — 거기서 이름이 바뀌면 여기도. 작업반장은 TASKS 를 직접 읽지 않는다 (→ 001·002·004).
+- 중간 관리자 권한(스스로 보냄, '선생님 판단'만 막음 — `check_send(judged)`), `--group` 은 고르기만 (→ 006).
+- 닫힌 계정 열기는 매니저 `open` + `goto` 만. `resume` 은 '계속'을 보내 버리니 쓰지 않는다 (→ 002).
+- `drafts` 는 drafts.md 맨 위 안내문을 늘 새것으로 바꾼다 (→ 003).
+- 바퀴 사이 인계는 바퀴 보고(`REPORT_SHOWN` 절만 brief 에), 그룹 요령은 빈 절을 빼고 brief 에(`knowhow_lines`). 절 이름을 바꾸면 양식·brief 가 함께 (→ 010·018).
+- `look` 은 `_shared/cdp_tab`(웹소켓 탭 하나) — Playwright `connect_over_cdp` 는 9222 Chrome 을 멈출 수 있어 안 씀(knowhow/neis.md §1). 화면 오류는 `addScriptToEvaluateOnNewDocument` 로 `window.__lookErr` 에. 9222 는 늘 별도 폴더(Chrome 136+). 프로필 고르기는 `open_by_cdp`(chrome://version 의 '프로필 경로'로 컨텍스트 짝 → `Target.createTarget` + `browserContextId`)가 먼저, `--profile-directory` 는 창이 없을 때만 (→ 008·011).
+
+## 4. 시험·확인
+- `python -m pytest -q` — 가짜 상태로만. 진짜 `send` 는 시험하지 않는다(실제 작업자에게 글이 감).
+- 고친 뒤 이 폴더만 `git add` → `git pull --rebase` → 푸시, 메시지 맨 앞 `[작업반장]`(SKILL '중간 관리자의 순서' 0).

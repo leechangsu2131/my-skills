@@ -30,7 +30,13 @@ DEVICES = {
 # 누르면 서버·학생 화면이 바뀌는 단추 낱말('배포 관리' 같은 제목은 걸리지 않게 하는 말로)
 WRITE_WORDS = ("제출", "삭제", "지우기", "보내기", "배포하기", "저장", "승인", "반려", "거절", "공개하기", "출력 완료",
                "올리기", "알리기", "수업방 열기", "시작")
+# 진짜 학생 화면을 바로 바꾸는 단추 — --write 로도 안 누름(시험 기간 공개 스위치 등, ISSUE-009)
+NEVER_WORDS = ("미배포", "시험 배포", "완전 배포", "배포하기", "공개", "수업방 열기", "수업방 닫기", "알리기", "공지")
 TEACHER_LOGIN = "Google로 교사 로그인"
+
+
+def is_never(label: str) -> bool:
+    return any(w in label for w in NEVER_WORDS)
 
 # 페이지 시작 때 심는 오류 모음 — cdp_tab 은 이벤트를 버리므로 페이지 안에 모아 둔다
 CATCH_ERRORS = """(() => { if (window.__lookErr) return; window.__lookErr = [];
@@ -203,44 +209,47 @@ def open_in_profile(udd: Path, folder: str, url: str, timeout: float = 20) -> st
     raise NoChrome(f"그 프로필({folder}) 창에 연 탭이 9222 에 안 보입니다")
 
 
-def account_tab(account: str, url: str, tab_file: Path):
-    """account 가 든 9222 Chrome 프로필의 내 탭(있으면 다시 씀). 그 계정 프로필이 없으면 None(→ 계정 고르기로)."""
+def own_tab(account: str, url: str, tab_file: Path):
+    """내 탭(있으면 다시 씀)과, 그 계정만 든 프로필에 열었는지. 새 탭은 늘 프로필을 정해 연다 —
+    CDP 새 탭은 선생님이 마지막으로 쓴 프로필 창에 열려 1427 프로필에 교사 탭이 생기던 일(ISSUE-009).
+    account 가 든 프로필이 있으면 그것, 없으면 Default(0828 은 Default 에 웹 로그인)."""
     from cdp_tab import Tab, list_tabs
     udd = chrome_9222_dir()
     try:
-        folder = profile_of(json.loads((udd / "Local State").read_text(encoding="utf-8")), account)
+        folder = profile_of(json.loads((udd / "Local State").read_text(encoding="utf-8")), account) if account else ""
     except (OSError, ValueError):
         folder = ""
-    if not folder:
-        return None
-    if tab_file.is_file():
-        tid = tab_file.read_text().strip()
-        if any(t["id"] == tid for t in list_tabs()):
+    in_profile = bool(folder)
+    folder = folder or "Default"
+    if tab_file.is_file():   # 파일: "탭id 프로필" — 프로필이 다르면(옛 판이 엉뚱한 프로필에 연 탭) 새로 연다
+        tid, _, was = tab_file.read_text().strip().partition(" ")
+        if was == folder and any(t["id"] == tid for t in list_tabs()):
             try:
-                return Tab(tid, attach_timeout=8)
+                return Tab(tid, attach_timeout=8), in_profile
             except Exception:
                 pass
     tid = open_in_profile(udd, folder, url)
     tab_file.parent.mkdir(parents=True, exist_ok=True)
-    tab_file.write_text(tid)
-    return Tab(tid)
+    tab_file.write_text(f"{tid} {folder}")
+    return Tab(tid), in_profile
 
 
 def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[str] | None = None,
          write: bool = False, wait: float = 2.0, out_dir: Path | None = None, tab_file: Path | None = None,
          account: str = "") -> dict:
     """화면 하나를 열어 본 결과: 주소·제목·글·오류·가로 넘침·사진 경로·경고."""
+    never = [c for c in clicks or [] if is_never(c)]
+    if never:
+        raise ValueError(f"진짜 학생 화면을 바꾸는 단추: {', '.join(never)} — 대리 확인에서는 안 누름(선생님 체크리스트로)")
     blocked = [c for c in clicks or [] if is_write(c) and not write]
     if blocked:
         raise ValueError(f"쓰기 단추로 보임: {', '.join(blocked)} — 시험 계정·시험 표시로 할 때만 --write")
     if not chrome_up():
         raise NoChrome("9222 Chrome 이 꺼져 있습니다 — my-skills\\skills\\admin-edufine\\launch_chrome.bat 로 켜세요"
-                       "(프로필 %LOCALAPPDATA%\\my-skills\\chrome-9222 — 구글 0828·1427 로그인이 남아 있음)")
+                       "(프로필 %LOCALAPPDATA%\\my-skills\\chrome-9222 — 0828 은 Default 프로필, 1427 은 Profile 3)")
     from cdp_tab import Tab   # _shared — foreman 이 sys.path 에 넣어 둠
-    t = account_tab(account, url, tab_file) if account and tab_file else None
-    in_profile = t is not None   # 그 계정만 든 프로필이면 계정 고르기가 필요 없음
-    if t is None:
-        t = Tab.open_or_new(tab_file, "about:blank", "") if tab_file else Tab.new("about:blank")
+    # in_profile: 그 계정만 든 프로필이면 계정 고르기가 필요 없음
+    t, in_profile = own_tab(account, url, tab_file) if tab_file else (Tab.new("about:blank"), False)
     w, h, dpr, mobile, ua = DEVICES[device]
     t.call("Emulation.setDeviceMetricsOverride", {"width": w, "height": h, "deviceScaleFactor": dpr, "mobile": mobile})
     t.call("Emulation.setTouchEmulationEnabled", {"enabled": mobile, "maxTouchPoints": 5 if mobile else 1})
@@ -271,9 +280,23 @@ def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[s
     out_dir = Path(out_dir or ".")
     out_dir.mkdir(parents=True, exist_ok=True)
     shot = out_dir / f"{datetime.now():%Y%m%d-%H%M%S}-{device}.png"
-    t.screenshot(shot)
+    try:   # Vercel 로그인이 걸린 MR 미리보기 주소에서 60초 멈춘 일(ISSUE-009) — 20초면 넘어감
+        data = t.call("Page.captureScreenshot", {"format": "png"}, timeout=20)["data"]
+        shot.write_bytes(__import__("base64").b64decode(data))
+    except Exception as exc:
+        warn.append(f"사진 못 찍음({type(exc).__name__}) — 로그인 화면에 막혔을 수 있음")
+        shot = Path("(없음)")
+    if "vercel.com" in (info.get("url") or "") or "Vercel" in (info.get("title") or ""):
+        warn.append("Vercel 로그인 화면 — MR 미리보기 주소는 Vercel 로그인에 막혀 못 봄. 운영 주소(homepage-one-khaki-31.vercel.app)로")
     t.ws.close()   # 탭은 다음에 다시 쓰게 남김(흉내는 연결이 끊기며 풀림)
     return {**info, "shot": str(shot), "did": did, "warn": warn, "dialogs": t.dialogs, "device": device}
+
+
+def mask_names(text: str) -> str:
+    """'N번 이름'·'N번' 다음 줄의 이름을 ○○ 로 — 명단 카드·안 낸 사람 줄에서 학생 이름이 화면 글로 새던 일(ISSUE-009).
+    게시판·이야기방의 글쓴이처럼 번호가 붙지 않은 이름은 못 가린다 — 그래서 보고에는 화면 글을 옮기지 않는다."""
+    text = re.sub(r"(\d+번)[ \t]+[가-힣]{2,4}(?![가-힣])", r"\1 ○○", text)
+    return re.sub(r"(^|\n)(\d+번)\n[ \t]*[●○•]?[ \t]*[가-힣]{2,4}(?=\n|$)", r"\1\2\n○○", text)
 
 
 def report(r: dict) -> str:
@@ -284,5 +307,7 @@ def report(r: dict) -> str:
     lines.append(f"- 화면 오류: {len(r['errs'])}건" + "".join(f"\n  - {e}" for e in r["errs"]))
     if r["over"] > 1:
         lines.append(f"- 가로로 {r['over']}px 넘침")
-    lines += [f"- 사진: {r['shot']}", "", "```화면 글(앞 1500자 — 학생 이름은 보고에 옮기지 않음)", r["text"], "```"]
+    lines += [f"- 사진: {r['shot']}", "",
+              "```화면 글(앞 1500자 — 'N번 이름'은 가림, 게시판 글쓴이 등은 못 가리니 보고에 옮기지 않음)",
+              mask_names(r["text"]), "```"]
     return "\n".join(lines)

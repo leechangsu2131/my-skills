@@ -193,12 +193,17 @@ def test_look_guards_write_buttons_and_login_redirect():
     assert not lk.is_write("안 낸 사람 3명 ▾") and not lk.is_write("단원평가 배포 관리")
     with pytest.raises(ValueError, match="--write"):   # Chrome 에 붙기 전에 막힘
         lk.look("https://x/a.html", clicks=["선택 삭제"])
+    for live in ("✅ 완전 배포", "시험 배포 · 오답노트 미배포", "🚀 수업방 열기 (HC302)", "알리기"):
+        with pytest.raises(ValueError, match="안 누름"):   # 진짜 학생 화면이 바뀌는 단추는 --write 로도
+            lk.look("https://x/a.html", clicks=[live], write=True)
     assert lk.host_warning("https://a.gitlab.io/classroom/teacher.html", "https://b.vercel.app/").startswith("로그인 뒤 다른 곳")
     assert lk.host_warning("https://b.vercel.app/t.html", "https://b.vercel.app/t.html") == ""
     sb = "https://x.supabase.co/auth/v1/authorize?provider=google&redirect_to=y"
     assert lk.with_select_account(sb) == sb + "&prompt=select_account"   # 9222 에 계정이 둘일 때 고르게
     assert lk.with_select_account(sb + "&prompt=consent") == sb + "&prompt=consent"
     assert json.dumps("1427") in lk.pick_account_js("1427")
+    shown = lk.mask_names("1번\n● 가나다\n2번\n라마\n제출 17/19명 · 안 낸 사람 2명\n4번 가나다, 16번 라마바\n수학 2단원")
+    assert shown == "1번\n○○\n2번\n○○\n제출 17/19명 · 안 낸 사람 2명\n4번 ○○, 16번 ○○\n수학 2단원"
     ls = {"profile": {"info_cache": {"Default": {"user_name": ""}, "Profile 3": {"user_name": "a1427@school.kr"}}}}
     assert lk.profile_of(ls, "1427") == "Profile 3" and lk.profile_of(ls, "0828") == ""   # 프로필을 바꿔 로그인한 계정
     assert json.dumps("안 낸") in lk.click_js("안 낸") and set(lk.DEVICES) == {"tablet", "phone", "desktop"}

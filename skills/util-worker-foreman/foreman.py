@@ -550,8 +550,8 @@ def cmd_send(args: list[str]) -> None:
         if d["why"].startswith("선생님 판단") and card.get("group"):   # 승인해 보낸 판단은 그 그룹 작전판에 쌓음(ISSUE-004)
             plan = read_plan(card["group"])
             if plan:
-                line = (f"- {datetime.now():%m-%d} {d['title']}: {short(re.sub(r'^선생님 판단[^—-]*[—-]\s*', '', d['why']), 120)}"
-                        f" → 답: {short(d['text'], 120)}")
+                asked = re.sub(r"^선생님 판단[^—-]*[—-]\s*", "", d["why"])   # f-string 밖에서 — 3.11 은 식 안 \ 금지
+                line = f"- {datetime.now():%m-%d} {d['title']}: {short(asked, 120)} → 답: {short(d['text'], 120)}"
                 plan_path(card["group"]).write_text(note_decision(plan, line), encoding="utf-8")
                 print(f"  📋 {card['group']} 작전판 결정 기록에 더함")
 

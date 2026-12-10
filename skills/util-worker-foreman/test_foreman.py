@@ -257,13 +257,16 @@ def test_teacher_answers_in_chat_then_judge_sends_only_that(tmp_path, monkeypatc
     assert "1. 165 — SQL 실행 승인" in out and "167" not in out
     sent = []
     monkeypatch.setattr(fm, "cmd_send", lambda a: sent.append(a))
-    fm.cmd_judge(["165", "--text", "0·1단계만 실행해 주세요."])
+    with pytest.raises(SystemExit):
+        fm.cmd_judge(["165"])   # 근거(--said) 없이는 안 보냄 — 총괄의 추천이 승인으로 읽힌 일(ISSUE-015)
+    fm.cmd_judge(["165", "--said", "선생님: 0·1단계만", "--text", "0·1단계만 실행해 주세요."])
     text = drafts.read_text(encoding="utf-8")
     d165, d167 = fm.parse_drafts(text)
     assert d165["approved"] and d165["text"] == "0·1단계만 실행해 주세요." and not d167["approved"]
+    assert d165["said"] == "선생님: 0·1단계만"
     assert sent == [["165", "--judged"]]
     with pytest.raises(SystemExit):
-        fm.cmd_judge(["165"])   # 이미 승인 — 다시 안 함
+        fm.cmd_judge(["165", "--said", "선생님: 응"])   # 이미 승인 — 다시 안 함
 
 
 def test_look_student_never_words_and_find_snippets():

@@ -7,7 +7,7 @@
     python foreman.py plan [그룹]               그룹 작전판 보기(없으면 빈 틀 만듦) — 브리핑에 그룹마다 함께 나옴
     python foreman.py drafts [작업자 …] [--group 투자] 살펴볼 열린 창(또는 이름을 준 작업자)마다 빈 초안 칸을 drafts.md 에 더함
     python foreman.py questions                 선생님께 대화로 여쭐 '선생님 판단' 칸(번호·추천 글·답 받으면 칠 명령)
-    python foreman.py judge <작업자> [--text 글] 선생님이 대화로 답한 그 칸만 승인해 보냄(ISSUE-012)
+    python foreman.py judge <작업자> --said 근거 [--text 글] 선생님이 대화로 답한 그 칸만 승인해 보냄(ISSUE-012·015)
     python foreman.py send [--dry-run] [--judged] [작업자 …] drafts.md 에서 '승인: [x]' 이고 '보냄' 줄이 없는 것만 보냄
     python foreman.py look <주소> [--teacher] [--account 1427] [--phone|--desktop] [--click 글자]… [--write] [--wait 초]
                                                 대리 확인 — 9222 Chrome 내 탭에서 태블릿 흉내로 열고 사진·글·오류(ISSUE-008)
@@ -374,7 +374,7 @@ def parse_drafts(text: str) -> list[dict]:
 
         out.append({"title": m.group(1).strip(), "key": field("프로필"), "url": field("대화"), "why": field("까닭"),
                     "approved": bool(re.search(r"^- 승인:\s*\[[xX]\]", body, re.M)),
-                    "sent": bool(re.search(r"^- 보냄:", body, re.M)),
+                    "sent": bool(re.search(r"^- 보냄:", body, re.M)), "said": field("근거"),
                     "text": "" if msg == PLACEHOLDER else msg, "start": m.start()})
     return out
 
@@ -607,12 +607,13 @@ def pending_questions(text: str) -> list[dict]:
     return [d for d in parse_drafts(text) if d["why"].startswith("선생님 판단") and not d["approved"] and not d["sent"]]
 
 
-def approve_draft(text: str, draft: dict, new_text: str = "") -> str:
-    """그 칸을 '승인: [x]' 로, new_text 가 있으면 보낼 글을 바꾼다."""
+def approve_draft(text: str, draft: dict, new_text: str = "", said: str = "") -> str:
+    """그 칸을 '승인: [x]' 로(said 가 있으면 '근거' 줄도), new_text 가 있으면 보낼 글을 바꾼다."""
     start = draft["start"]
     nxt = _SECTION.search(text, start + 1)
     end = nxt.start() if nxt else len(text)
-    section = re.sub(r"^- 승인:.*$", "- 승인: [x]", text[start:end], count=1, flags=re.M)
+    approved = "- 승인: [x]" + (f"\n- 근거: {said.strip()}" if said.strip() else "")
+    section = re.sub(r"^- 승인:.*$", lambda m: approved, text[start:end], count=1, flags=re.M)
     if new_text:
         section = _FENCE.sub(lambda m: "```글\n" + new_text.strip() + "\n```", section, count=1)
     return text[:start] + section + text[end:]
@@ -629,17 +630,21 @@ def cmd_questions(args: list[str]) -> None:
     for i, d in enumerate(qs, 1):
         asked = re.sub(r"^선생님 판단[^—-]*[—-]\s*", "", d["why"])
         print(f"{i}. {d['title']} — {asked}\n   보낼 글(추천): {short(d['text'], 200) or '(글 없음 — 선생님 말씀대로 써서 --text 로)'}\n")
-    print("답을 받으면: '응'·'추천대로' → python foreman.py judge <작업자>")
-    print("            고쳐서/다른 안 → python foreman.py judge <작업자> --text \"선생님 말씀대로 고친 글\"")
+    print("답을 받으면: '응'·'추천대로' → python foreman.py judge <작업자> --said \"선생님: 응\"")
+    print("            고쳐서/다른 안 → python foreman.py judge <작업자> --said \"선생님: (하신 말)\" --text \"그 말씀대로 고친 글\"")
     print("            '안 돼'·'나중에' → 아무것도 안 보냄(그 칸 그대로)")
 
 
 def cmd_judge(args: list[str]) -> None:
     """선생님이 대화로 답한 '선생님 판단' 칸 하나를 승인하고 그것만 보낸다(작전판 결정 기록에 저절로 쌓임)."""
-    names = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] != "--text")]
+    names = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in ("--text", "--said"))]
     new_text = args[args.index("--text") + 1] if "--text" in args and args.index("--text") + 1 < len(args) else ""
+    said = args[args.index("--said") + 1].strip() if "--said" in args and args.index("--said") + 1 < len(args) else ""
     if not names:
-        sys.exit("작업자를 주세요: python foreman.py judge 165 [--text \"고친 글\"]")
+        sys.exit("작업자를 주세요: python foreman.py judge 165 --said \"선생님: 응\" [--text \"고친 글\"]")
+    if not said:   # 누가 승인했는지 흐려서 총괄의 '추천'이 승인으로 읽힌 일(ISSUE-015)
+        sys.exit("--said 로 근거를 적어 주세요 — 선생님이 하신 말 그대로(예: --said \"선생님: 응\") "
+                 "또는 상위 답에 적힌 선생님 결정(예: --said \"상위 답 12-10 선생님 결정\"). 총괄의 '추천'은 근거가 아님 — 선생님께 여쭐 것")
     path = drafts_path()
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     hit = [d for d in pending_questions(text) if d["title"] == names[0]]
@@ -647,8 +652,8 @@ def cmd_judge(args: list[str]) -> None:
         sys.exit(f"{names[0]}: 여쭐 칸이 없습니다 — python foreman.py questions 로 확인")
     if not (new_text or hit[0]["text"]):
         sys.exit(f"{names[0]}: 보낼 글이 비어 있습니다 — --text 로 선생님 말씀대로 써 주세요")
-    path.write_text(approve_draft(text, hit[0], new_text), encoding="utf-8")
-    print(f"{names[0]}: 승인함" + (" (글 고침)" if new_text else ""))
+    path.write_text(approve_draft(text, hit[0], new_text, said), encoding="utf-8")
+    print(f"{names[0]}: 승인함(근거: {said})" + (" (글 고침)" if new_text else ""))
     cmd_send([names[0], "--judged"] + (["--dry-run"] if "--dry-run" in args else []))
 
 
@@ -687,7 +692,7 @@ def cmd_send(args: list[str]) -> None:
             plan = read_plan(card["group"])
             if plan:
                 asked = re.sub(r"^선생님 판단[^—-]*[—-]\s*", "", d["why"])   # f-string 밖에서 — 3.11 은 식 안 \ 금지
-                line = f"- {datetime.now():%m-%d} {d['title']}: {short(asked, 120)} → 답: {short(d['text'], 120)}"
+                line = f"- {datetime.now():%m-%d} {d['title']}: {short(asked, 120)} → 답: {short(d['text'], 120)}" + (f" (근거: {d['said']})" if d.get("said") else "")
                 plan_path(card["group"]).write_text(note_decision(plan, line), encoding="utf-8")
                 print(f"  📋 {card['group']} 작전판 결정 기록에 더함")
 

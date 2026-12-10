@@ -195,6 +195,10 @@ def test_look_guards_write_buttons_and_login_redirect():
         lk.look("https://x/a.html", clicks=["선택 삭제"])
     assert lk.host_warning("https://a.gitlab.io/classroom/teacher.html", "https://b.vercel.app/").startswith("로그인 뒤 다른 곳")
     assert lk.host_warning("https://b.vercel.app/t.html", "https://b.vercel.app/t.html") == ""
+    sb = "https://x.supabase.co/auth/v1/authorize?provider=google&redirect_to=y"
+    assert lk.with_select_account(sb) == sb + "&prompt=select_account"   # 9222 에 계정이 둘일 때 고르게
+    assert lk.with_select_account(sb + "&prompt=consent") == sb + "&prompt=consent"
+    assert json.dumps("1427") in lk.pick_account_js("1427")
     assert json.dumps("안 낸") in lk.click_js("안 낸") and set(lk.DEVICES) == {"tablet", "phone", "desktop"}
 
 

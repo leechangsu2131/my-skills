@@ -73,8 +73,81 @@ def host_warning(asked: str, landed: str) -> str:
     return ""
 
 
+def _wait_event(t, method: str, timeout: float) -> dict | None:
+    """cdp_tab 은 이벤트를 버리므로 이 연결의 웹소켓에서 직접 기다린다(알림창은 cdp_tab 처리대로)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            m = json.loads(t.ws.recv(timeout=max(0.1, end - time.time())))
+        except TimeoutError:
+            return None
+        if m.get("method") == method:
+            return m.get("params") or {}
+        t._handle_event(m)
+    return None
+
+
+def with_select_account(url: str) -> str:
+    """구글로 가는 로그인 주소에 '계정 고르기'를 붙인다(Supabase 는 모르는 값을 구글에 넘김). 이미 있으면 그대로."""
+    return url if "prompt=" in url else url + ("&" if "?" in url else "?") + "prompt=select_account"
+
+
+def pick_account_js(account: str) -> str:
+    """구글 계정 고르기 화면에서 account(메일 일부, 예: 1427)가 든 줄을 누르는 식. 누른 메일 끝 4글자(없으면 '')."""
+    return ("(() => { const want = " + json.dumps(account) + ";"
+            " const el = [...document.querySelectorAll('[data-identifier],[data-email]')]"
+            ".find(e => (e.getAttribute('data-identifier') || e.getAttribute('data-email') || '').includes(want));"
+            " if (!el) return ''; el.click(); const m = el.getAttribute('data-identifier') || el.getAttribute('data-email');"
+            " return m.split('@')[0].slice(-4); })()")
+
+
+def teacher_login(t, url: str, account: str = "", wait: float = 2.0) -> tuple[list[str], list[str]]:
+    """'Google로 교사 로그인'을 누른다. account 가 있으면 계정 고르기를 띄워 그 계정을 고른다(ISSUE-008).
+    돌려줌: (한 것, 경고)."""
+    did, warn = ["교사 로그인 누름"], []
+    if account:
+        t.call("Fetch.enable", {"patterns": [{"urlPattern": "*auth/v1/authorize*", "requestStage": "Request"}]})
+    # 누르기는 조금 뒤에 — 식의 답이 먼저 오고, 그다음 로그인 주소 요청을 잡는다
+    t.js(f"setTimeout(() => {{ {click_js(TEACHER_LOGIN)}; }}, 300); true")
+    if account:
+        paused = _wait_event(t, "Fetch.requestPaused", 15)
+        if paused:
+            t.call("Fetch.continueRequest", {"requestId": paused["requestId"],
+                                             "url": with_select_account(paused["request"]["url"])})
+        t.call("Fetch.disable")
+        if not paused:
+            warn.append("로그인 주소를 못 잡음 — 계정을 못 고르고 기본 계정으로 들어갔을 수 있음")
+    end, picked, agreed = time.time() + 45, False, False
+    while time.time() < end:
+        time.sleep(2)
+        try:
+            here = t.js("location.href")
+        except Exception:
+            continue
+        if "accounts.google.com" in here:
+            if account and not picked and (got := t.js(pick_account_js(account))):
+                did.append(f"구글 계정 …{got} 고름")
+                picked = True
+            elif not agreed and t.js(click_js("계속")):   # 처음 쓰는 계정의 '앱에 로그인' 확인(선생님 앱)
+                did.append("구글 '계속' 누름")
+                agreed = True
+            continue
+        if "supabase" not in here and "#access_token" not in here:
+            break
+    t.wait_ready(extra=wait)
+    host = t.js("location.host")
+    if "accounts.google.com" in host:
+        warn.append(f"구글 화면에서 멈춤 — 9222 Chrome 에 {('…' + account) if account else '그'} 계정 로그인이 안 되어 있을 수 있음")
+    elif hw := host_warning(url, t.js("location.href")):
+        warn.append(hw)
+    elif account and account not in (t.js("document.body.innerText") or ""):
+        warn.append(f"들어간 계정이 …{account} 가 아닌 듯 — 화면의 메일을 볼 것")
+    return did, warn
+
+
 def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[str] | None = None,
-         write: bool = False, wait: float = 2.0, out_dir: Path | None = None, tab_file: Path | None = None) -> dict:
+         write: bool = False, wait: float = 2.0, out_dir: Path | None = None, tab_file: Path | None = None,
+         account: str = "") -> dict:
     """화면 하나를 열어 본 결과: 주소·제목·글·오류·가로 넘침·사진 경로·경고."""
     blocked = [c for c in clicks or [] if is_write(c) and not write]
     if blocked:
@@ -93,22 +166,9 @@ def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[s
     t.goto(url, extra=wait)
     warn, did = [], []
     if teacher and t.js(f"[...document.querySelectorAll('button')].some(b => b.offsetParent && b.innerText.includes({json.dumps(TEACHER_LOGIN)}))"):
-        t.js(click_js(TEACHER_LOGIN))
-        did.append("교사 로그인 누름")
-        end = time.time() + 40
-        while time.time() < end:
-            time.sleep(2)
-            try:
-                here = t.js("location.href")
-                if "google.com" not in here and "supabase" not in here and "#access_token" not in here:
-                    break
-            except Exception:
-                pass
-        t.wait_ready(extra=wait)
-        if "accounts.google.com" in t.js("location.host"):
-            warn.append("구글 로그인 화면에서 멈춤 — 9222 Chrome 에 그 계정 로그인이 안 되어 있거나 계정을 골라야 함")
-        elif (hw := host_warning(url, t.js("location.href"))):
-            warn.append(hw)
+        d, w_ = teacher_login(t, url, account, wait)
+        did += d
+        warn += w_
     for label in clicks or []:
         got = t.js(click_js(label))
         did.append(f"「{got}」 누름" if got else f"「{label}」 못 찾음")

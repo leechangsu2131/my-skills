@@ -7,7 +7,7 @@
     python foreman.py plan [그룹]               그룹 작전판 보기(없으면 빈 틀 만듦) — 브리핑에 그룹마다 함께 나옴
     python foreman.py drafts [작업자 …] [--group 투자] 살펴볼 열린 창(또는 이름을 준 작업자)마다 빈 초안 칸을 drafts.md 에 더함
     python foreman.py send [--dry-run] [--judged] drafts.md 에서 '승인: [x]' 이고 '보냄' 줄이 없는 것만 보냄
-    python foreman.py look <주소> [--teacher] [--phone|--desktop] [--click 글자]… [--write] [--wait 초]
+    python foreman.py look <주소> [--teacher] [--account 1427] [--phone|--desktop] [--click 글자]… [--write] [--wait 초]
                                                 대리 확인 — 9222 Chrome 내 탭에서 태블릿 흉내로 열고 사진·글·오류(ISSUE-008)
 
 매니저와는 현황판 주소 파일(%LOCALAPPDATA%\\my-skills\\util-chrome-profiles\\dashboard.json)과 HTTP 로만 잇는다 —
@@ -559,15 +559,19 @@ def cmd_send(args: list[str]) -> None:
 def cmd_look(args: list[str]) -> None:
     """대리 확인: 9222 Chrome 내 탭에서 태블릿 흉내로 화면을 열어 사진·글·오류를 남김(ISSUE-008)."""
     import look as lk
-    urls = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in ("--click", "--wait"))]
+    urls = [a for i, a in enumerate(args) if not a.startswith("--")
+            and (i == 0 or args[i - 1] not in ("--click", "--wait", "--account"))]
+    account = args[args.index("--account") + 1] if "--account" in args else ""
     if not urls:
         sys.exit("주소를 주세요: python foreman.py look https://…/classroom/teacher.html [--teacher] [--phone] [--click 글자]")
     device = "phone" if "--phone" in args else "desktop" if "--desktop" in args else "tablet"
     clicks = [args[i + 1] for i, a in enumerate(args) if a == "--click" and i + 1 < len(args)]
     wait = float(args[args.index("--wait") + 1]) if "--wait" in args else 2.0
     try:
-        r = lk.look(urls[0], device, teacher="--teacher" in args, clicks=clicks, write="--write" in args, wait=wait,
-                    out_dir=data_dir(SKILL, "looks"), tab_file=data_dir(SKILL) / "look_tab.txt")
+        # 계정마다 탭 하나 — 홈페이지 로그인은 탭마다(sessionStorage)라 탭이 남아 있으면 다음에도 로그인돼 있음
+        tab = data_dir(SKILL) / (f"look_tab-{account}.txt" if account else "look_tab.txt")
+        r = lk.look(urls[0], device, teacher="--teacher" in args or bool(account), clicks=clicks, write="--write" in args,
+                    wait=wait, out_dir=data_dir(SKILL, "looks"), tab_file=tab, account=account)
     except (lk.NoChrome, ValueError) as exc:
         sys.exit(f"✋ {exc}")
     print(lk.report(r))

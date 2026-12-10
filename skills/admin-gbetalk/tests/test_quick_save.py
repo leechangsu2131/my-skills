@@ -141,3 +141,26 @@ def test_saver_dry_run_does_not_touch_sheet(tmp_path):
     s._open = lambda: pytest.fail("시험 모드에서 시트를 열면 안 됨")
     ok, _ = s.save(qs.build_row(date(2026, 12, 18), "개인", "x"), "본문", "클립보드")
     assert ok and (tmp_path / "dry-run.jsonl").is_file()
+
+
+def test_unpacked_extension_id_matches_chrome():
+    # 2026-12-10 교사 PC Chrome(Secure Preferences)에 실제로 적힌 ID 와 같은지
+    path = r"C:\Users\user\.gemini\antigravity\scratch\repos\my-skills\skills\teacherlesson-from-neis\extension"
+    assert qs.unpacked_extension_id(path) == "ailcpdphbikaallefbagbjlknfegkdha"
+    assert qs.unpacked_extension_id("c" + path[1:]) == "ailcpdphbikaallefbagbjlknfegkdha"  # 드라이브 소문자도 같게
+
+
+def test_native_message_and_manifest():
+    msg = qs.native_message({"quick_save": "started"})
+    assert int.from_bytes(msg[:4], "little") == len(msg) - 4
+    assert json.loads(msg[4:].decode("utf-8")) == {"quick_save": "started"}
+    m = qs.host_manifest(r"D:\x\quick_save_host.bat", ["bbb", "aaa", "aaa"])
+    assert m["name"] == qs.NATIVE_HOST_NAME and m["type"] == "stdio" and m["path"].endswith(".bat")
+    assert m["allowed_origins"] == ["chrome-extension://aaa/", "chrome-extension://bbb/"]
+
+
+def test_native_host_name_matches_extension():
+    bg = (pathlib.Path(qs.EXTENSION_DIR) / "background.js").read_text(encoding="utf-8")
+    assert f'"{qs.NATIVE_HOST_NAME}"' in bg
+    manifest = json.loads((pathlib.Path(qs.EXTENSION_DIR) / "manifest.json").read_text(encoding="utf-8"))
+    assert "nativeMessaging" in manifest["permissions"]

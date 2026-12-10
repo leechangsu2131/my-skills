@@ -57,6 +57,10 @@ DEFAULT_HOTKEY = "ctrl+alt+j"  # Ctrl+Alt+S 는 교사 PC 에서 다른 프로�
 DEFAULT_MODEL = "gemini-flash-lite-latest"  # 1초 안팎(2026-12-10 시험: 3.8-flash 는 30초). ADMIN_GBETALK__QUICK_SAVE_MODEL
 MUTEX_NAME = "Local\\my-skills-admin-gbetalk-quick-save"
 STARTUP_LINK = "지비톡 빠른 저장.lnk"
+NATIVE_HOST_NAME = "kr.myskills.gbetalk_quicksave"  # teacherlesson-from-neis/extension/background.js 와 같은 이름
+NATIVE_HOST_KEY = rf"Software\Google\Chrome\NativeMessagingHosts\{NATIVE_HOST_NAME}"
+HOST_BAT = SKILL_DIR / "quick_save_host.bat"
+EXTENSION_DIR = SKILL_DIR.parent / "teacherlesson-from-neis" / "extension"
 
 
 # ──────────────────────────── 순수 함수 (시험 대상) ────────────────────────────
@@ -689,10 +693,136 @@ def install_startup() -> int:
     return 0
 
 
+# ──────────────────────── Chrome 확장과 함께 켜기 (네이티브 메시징) ────────────────────────
+# teacherlesson-from-neis 확장(background.js)이 Chrome 과 함께 켜질 때 chrome.runtime.connectNative 로 이 입구를 부른다.
+# Chrome 은 레지스트리(HKCU\...\NativeMessagingHosts\<이름>)에 등록된 json 의 path(quick_save_host.bat)를 띄운다.
+
+def unpacked_extension_id(path: str) -> str:
+    """'압축해제된 확장 로드'로 설치한 확장의 ID: 절대 경로(UTF-16LE)의 SHA-256 앞 32자리를 0-f → a-p 로.
+    드라이브 글자는 대문자로 맞춘다(2026-12-10 교사 PC 의 실제 ID 와 맞춰 봄)."""
+    if len(path) > 1 and path[1] == ":":
+        path = path[0].upper() + path[1:]
+    digest = hashlib.sha256(path.encode("utf-16-le")).hexdigest()[:32]
+    return "".join(chr(ord("a") + int(c, 16)) for c in digest)
+
+
+def native_message(obj) -> bytes:
+    """Chrome 네이티브 메시지 한 통: 4바이트(리틀 엔디언) 길이 + UTF-8 JSON."""
+    data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    return len(data).to_bytes(4, "little") + data
+
+
+def host_manifest(bat_path: str, ids) -> dict:
+    return {"name": NATIVE_HOST_NAME, "description": "지비톡 쪽지 빠른 저장 켜기 (my-skills admin-gbetalk)",
+            "path": bat_path, "type": "stdio",
+            "allowed_origins": [f"chrome-extension://{i}/" for i in sorted(set(ids))]}
+
+
+def _installed_extension_ids() -> set[str]:
+    """이 PC Chrome 프로필들에 '압축해제'로 깔린 teacherlesson-from-neis 확장의 ID(다른 폴더에서 깔았어도 찾는다)."""
+    import glob
+    local = os.environ.get("LOCALAPPDATA", "")
+    roots = [os.path.join(local, "Google", "Chrome", "User Data"), *glob.glob(os.path.join(local, "my-skills", "*"))]
+    found: set[str] = set()
+    for root in roots:
+        for pref in glob.glob(os.path.join(root, "*", "Secure Preferences")) + glob.glob(os.path.join(root, "*", "Preferences")):
+            try:
+                with open(pref, encoding="utf-8") as f:
+                    settings = (json.load(f).get("extensions") or {}).get("settings") or {}
+            except (OSError, ValueError):
+                continue
+            for ext_id, s in settings.items():
+                p = str((s or {}).get("path") or "").replace("/", "\\").rstrip("\\").lower()
+                if p.endswith("teacherlesson-from-neis\\extension"):
+                    found.add(ext_id)
+    return found
+
+
+def register_native_host() -> int:
+    import winreg
+    ids = {unpacked_extension_id(str(EXTENSION_DIR.resolve()))} | _installed_extension_ids()
+    folder = data_dir() / "quick_save"
+    folder.mkdir(parents=True, exist_ok=True)
+    manifest = folder / "native-host.json"
+    manifest.write_text(json.dumps(host_manifest(str(HOST_BAT.resolve()), ids), ensure_ascii=False, indent=2),
+                        encoding="utf-8")
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, NATIVE_HOST_KEY) as key:
+        winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(manifest))
+    print(f"Chrome 에 등록했어요: {NATIVE_HOST_NAME}\n  허용한 확장 ID: {', '.join(sorted(ids))}\n  설정 파일: {manifest}\n"
+          "teacherlesson-from-neis 확장을 chrome://extensions 에서 새로고침하면 다음부터 Chrome 과 함께 켜져요.\n"
+          "빼려면: python quick_save.py --unregister-native-host")
+    return 0
+
+
+def unregister_native_host() -> int:
+    import winreg
+    try:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, NATIVE_HOST_KEY)
+        print("Chrome 등록을 뺐어요.")
+    except FileNotFoundError:
+        print("등록돼 있지 않아요.")
+    return 0
+
+
+def _is_running() -> bool:
+    h = ctypes.windll.kernel32.OpenMutexW(0x00100000, False, MUTEX_NAME)  # SYNCHRONIZE
+    if h:
+        ctypes.windll.kernel32.CloseHandle(h)
+    return bool(h)
+
+
+def native_host(channel_in, channel_out) -> int:
+    """Chrome 이 띄운 입구. 빠른 저장이 꺼져 있으면 분리해서 켜고(Chrome 이 꺼져도 남게), Chrome 과의 연결이
+    끊길 때까지 기다린다. 표준 출력은 Chrome 과의 통로라 메시지 말고는 아무것도 쓰면 안 된다."""
+    log = data_dir() / "quick_save" / "events.log"
+
+    def note(msg: str) -> None:
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}\n")
+        except OSError:
+            pass
+
+    state = "already-running"
+    if not _is_running():
+        pythonw = pathlib.Path(sys.executable).with_name("pythonw.exe")
+        cmd = [str(pythonw if pythonw.is_file() else sys.executable), str(pathlib.Path(__file__).resolve()),
+               "--if-not-running"]
+        base = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
+                 "close_fds": True, "cwd": str(SKILL_DIR)}
+        try:
+            subprocess.Popen(cmd, creationflags=base | 0x01000000, **quiet)  # CREATE_BREAKAWAY_FROM_JOB
+        except OSError:
+            subprocess.Popen(cmd, creationflags=base, **quiet)  # Chrome 작업 묶음이 떼어 내기를 막으면
+        state = "started"
+    note(f"Chrome 확장이 부름: {'빠른 저장을 켬' if state == 'started' else '이미 켜져 있음'}")
+    try:
+        channel_out.write(native_message({"quick_save": state}))
+        channel_out.flush()
+        while channel_in.read(65536):  # 확장이 보내는 것은 없다. 끊기면(빈 읽기) 끝
+            pass
+    except OSError:
+        pass
+    note("Chrome 과의 연결 끝(빠른 저장은 계속 켜져 있음)")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    raw = sys.argv[1:] if argv is None else argv
+    if "--native-host" in raw:
+        # Chrome 통로(표준 출력)를 따로 쥐고, 다른 출력(설정 경고 등)은 통로로 새지 않게 돌린다
+        channel_in, channel_out = sys.stdin.buffer, sys.stdout.buffer
+        sys.stdout = sys.stderr
+        load_env()
+        return native_host(channel_in, channel_out)
     if hasattr(sys.stdout, "reconfigure") and sys.stdout is not None:
         sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="지비톡 쪽지 → 일정DB 단축키 저장")
+    ap.add_argument("--register-native-host", action="store_true",
+                    help="teacherlesson-from-neis 확장이 Chrome 과 함께 켤 수 있게 이 PC 에 등록(한 번)")
+    ap.add_argument("--unregister-native-host", action="store_true", help="위 등록 빼기")
     ap.add_argument("--once", action="store_true", help="단축키 없이 지금 클립보드 글로 확인 창 한 번")
     ap.add_argument("--dry-run", action="store_true", help="시트에 쓰지 않고 data_dir 에 기록만")
     ap.add_argument("--stop", action="store_true", help="켜져 있는 것 끄기")
@@ -705,6 +835,10 @@ def main(argv: list[str] | None = None) -> int:
         return stop()
     if args.install_startup:
         return install_startup()
+    if args.register_native_host:
+        return register_native_host()
+    if args.unregister_native_host:
+        return unregister_native_host()
     folder = data_dir() / "quick_save"
     folder.mkdir(parents=True, exist_ok=True)
     saver = Saver(folder, dry_run=args.dry_run)

@@ -1,11 +1,24 @@
 ---
 name: admin-gbetalk
-description: Archive received GBTalk notes to local Markdown with resumable checkpoints, and send SMS through the GBTalk web SMS page (msg.gbe.kr) with an explicit confirmation. Use when collecting notes from the GBTalk Message Manager or when the user asks to send a text message (문자) to parents/teachers; never send or reply to notes.
+description: Archive received GBTalk notes to local Markdown with resumable checkpoints, save a note the teacher is reading to the school-todo-kakao 일정DB with one hotkey (quick_save.py), and send SMS through the GBTalk web SMS page (msg.gbe.kr) with an explicit confirmation. Use when collecting notes from the GBTalk Message Manager, when the user wants to keep a specific note as a to-do/schedule, or when the user asks to send a text message (문자) to parents/teachers; never send or reply to notes.
 metadata:
   category: 학교 행정
   status: 운영
-  summary: 지비톡(경북교육청 업무 메신저)에서 받은 쪽지를 날짜·발신자와 함께 로컬 Markdown으로 보관·요약하고, 지비톡 문자(SMS) 창을 9222 Chrome에서 열어 문자를 채우고 확인 후 발송한다. 쪽지 답장은 하지 않는다.
+  summary: 지비톡(경북교육청 업무 메신저)에서 받은 쪽지를 날짜·발신자와 함께 로컬 Markdown으로 보관·요약하고, 보고 있는 쪽지를 단축키 하나로 카톡 아침 알림 일정DB에 한 줄로 남기며(quick_save.py), 지비톡 문자(SMS) 창을 9222 Chrome에서 열어 문자를 채우고 확인 후 발송한다. 쪽지 답장은 하지 않는다.
 ---
+
+## 쪽지 빠른 저장 — `quick_save.py` (보다가 "이건 남겨야지" 할 때)
+
+지비톡 쪽지를 읽다가 남길 것만 그 자리에서 일정DB(school-todo-kakao 의 카톡 아침 알림 시트)에 넣는다. 몰아서 정리하지 않는다.
+
+1. 켜 두기: `pythonw quick_save.py` (처음엔 `python` 으로 켜서 오류를 본다). 윈도우 켤 때 자동으로: `python quick_save.py --install-startup`. 끄기: `--stop`.
+2. 지비톡 **받은 쪽지읽기** 창이나 **쪽지관리함**에서 쪽지를 보다가 **Ctrl+Alt+J** → 확인 창에 `날짜 / 구분 / 내용` 이 채워짐(Gemini 가 1초쯤에 한 줄로 줄임) → 고칠 곳만 고치고 **Enter**(저장) / **Esc**(취소).
+3. 일정DB 에 `출처=지비톡`, `대상=전체`, 상태 빈칸으로 들어가 다음 아침 카톡부터 나온다. 같은 키(날짜+내용 앞 10글자)가 있으면 넣지 않는다.
+4. 지비톡 창이 앞에 없으면 **클립보드 글**을 쓴다 — 공문·메일도 복사해 두고 같은 단축키.
+
+- 시험: `python quick_save.py --once --dry-run` (복사해 둔 글로 창만, 시트에 안 씀 → `data_dir()/quick_save/dry-run.jsonl`).
+- 기록: 저장한 줄과 원문은 `data_dir()/quick_save/saved.jsonl`, 시트에 못 쓴 줄은 `pending.jsonl` 에 모였다가 다음 저장 때 함께 들어간다.
+- 설정(중앙 .env, 모두 선택): `ADMIN_GBETALK__QUICK_SAVE_HOTKEY`(기본 `ctrl+alt+j`), `ADMIN_GBETALK__QUICK_SAVE_MODEL`(기본 `gemini-flash-lite-latest`), `ADMIN_GBETALK__QUICK_SAVE_AI=off`(쪽지 본문을 Gemini 로 보내지 않고 간단 규칙으로만 채움). 시트는 school-todo-kakao 와 같은 `DB_SHEET_ID`·`GOOGLE_SERVICE_ACCOUNT_FILE`.
 
 ## 문자(SMS) 보내기 — `gbetalk_sms.py`
 
@@ -50,3 +63,10 @@ The workflow has fragile app-specific focus and recovery behavior. Before each U
 ## Durable failure-learning record
 
 When an observed failure changes the safe procedure, document both what happened and how it was recovered. In references/troubleshooting.md, capture the symptom, attempted action, observed result, confirmed cause (or explicitly unknown cause), recovery, evidence level, reusable rule, current output state, and remaining limitation. Update ISSUES.md with the current checkpoint and next safe action; update this methodology with the reusable procedure. Keep hypotheses separate from observations and never describe a manual visual comparison as a hash verification.
+
+## 고칠 때
+
+- 빠른 저장은 지비톡 창에 **키를 하나도 보내지 않는다** — 본문은 앞 창(`@Messenger…` 클래스)의 `RICHEDIT50W` id 1022 를 UIA 값으로 읽기만(0.4초). 보낸 사람·날짜는 그림으로 그려져 UIA 로 안 읽힌다(→ ISSUE-QS1).
+- 확인 창이 앞으로 못 오면 Enter 가 지비톡으로 간다 → `AttachThreadInput` 으로 앞으로 가져오고, 실패하면 "이 창을 한 번 클릭" 안내. Alt 누르기 요령 금지(→ ISSUE-QS1).
+- Gemini 모델은 가벼운 것: `gemini-3.8-flash` 는 한 줄 요약에 30초, `gemini-flash-lite-latest` 1초. 공용 `GEMINI_MODEL` 은 따르지 않는다(→ ISSUE-QS1).
+- Ctrl+Alt+S 는 교사 PC 에서 이미 다른 프로그램이 쓴다. 단축키를 바꿀 땐 `RegisterHotKey` 로 비었는지 먼저 확인(→ ISSUE-QS1).

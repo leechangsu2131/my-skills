@@ -331,3 +331,21 @@ def test_send_unconfirmed_skips_mark_sent_and_decision(tmp_path, monkeypatch, ca
     assert not fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
     assert "은정:" not in plan.read_text(encoding="utf-8")
     assert "결과 확인 못 함" in (tmp_path / "sent.log").read_text(encoding="utf-8")
+
+
+def test_look_starts_9222_chrome_only_when_off(monkeypatch, tmp_path):
+    """9222 Chrome 이 꺼져 있으면 look 이 정해 둔 폴더로 켠다 — 이미 켜져 있으면 안 띄움(ISSUE-020)."""
+    import look as lk
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    launched = []
+    monkeypatch.setattr(lk.subprocess, "Popen", lambda args, **kw: launched.append(args))
+    monkeypatch.setattr(lk.time, "sleep", lambda s: None)
+    monkeypatch.setattr(lk, "chrome_up", lambda http=lk.CDP_HTTP: True)
+    assert lk.start_9222() and launched == []
+    ups = iter([False, False, True])
+    monkeypatch.setattr(lk, "chrome_up", lambda http=lk.CDP_HTTP: next(ups))
+    assert lk.start_9222()
+    assert "--remote-debugging-port=9222" in launched[0]
+    assert f"--user-data-dir={tmp_path / 'my-skills' / 'chrome-9222'}" in launched[0]
+    monkeypatch.setattr(lk, "chrome_up", lambda http=lk.CDP_HTTP: False)
+    assert not lk.start_9222(timeout=0)

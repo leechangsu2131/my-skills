@@ -6,6 +6,15 @@
 
 ## 🔵 진행 중
 
+### ISSUE-020: 9222 Chrome 이 꺼져 있으면 look 이 스스로 켬 — '못 띄움'을 너무 넓게 적었던 것 (2026-12-11, 교사 질문 "켜는 정도는 할 수 있을 것 같은데 왜 막았나")
+- **증상**: 12-11 홈페이지 바퀴에서 9222 Chrome 이 꺼져 대리 확인 0, 작업반장은 "Antigravity 셸은 chrome.exe 를 못 띄운다"는 문서대로 선생님께 켜 달라고만 함.
+- **원인**: 막은 것이 아니라 ISSUE-011 에서 본 실패(이미 켜진 같은 폴더 Chrome 에 새 chrome.exe 로 창을 넘기다 멈춤)를 'chrome.exe 를 못 띄움'으로 넓게 적었다. 꺼진 9222 를 새로 켜는 것은 넘길 상대가 없어 다른 일. 총괄(Claude Code)도 12-11 그룹 요령에 같은 말을 옮김.
+- **해결**: `look.start_9222()` — `/json/version` 이 안 되면 `%LOCALAPPDATA%\my-skills\chrome-9222` Default 로 9222 Chrome 을 따로 떼어 켜고 20초 기다림. 이미 떠 있으면 안 띄움. SKILL·KNOWHOW·홈페이지 요령의 문구를 좁힘.
+- **아직 모름**: Antigravity 셸에서 실제로 켜지는지는 다음 바퀴에 확인(Claude Code 셸 시험은 9222 가 이미 켜져 있어 못 함).
+- **시험**: `test_foreman.py::test_look_starts_9222_chrome_only_when_off`.
+- → 노하우: `KNOWHOW.md` §2(look 줄 둘)
+- **관련 파일**: `look.py`(start_9222·look), `SKILL.md`, `KNOWHOW.md`.
+
 ### ISSUE-019: 전송 결과 미확인 시 '- 보냄:'·결정 기록을 남기지 않음 (2026-12-11, 작업반장 수정)
 - **증상**: `judge 은정` 실행 시 매니저 전송이 `결과 확인 못 함(사람이 키보드·마우스를 쓰는 중이면 매니저가 기다림)`으로 끝났는데도 `drafts.md`에 `- 보냄:` 줄과 `투자` 작전판 결정 기록이 함께 남아, 실제로는 답이 안 갔는데 `send`가 재전송을 건너뜀.
 - **해결**: `cmd_send`에서 `wait_result` 결과가 `✉`로 시작하지 않으면 `sent.log`에만 기록하고 `mark_sent`(`- 보냄:`)와 작전판 결정 기록 추가를 건너뛰도록 수정.

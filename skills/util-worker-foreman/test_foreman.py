@@ -305,3 +305,29 @@ def test_look_student_never_words_and_find_snippets():
     out = lk.report({"device": "tablet", "url": "https://x", "title": "t", "did": [], "warn": [],
                      "dialogs": [], "errs": [], "over": 0, "shot": "x.png", "text": "앞", "matches": matches})
     assert "60번 ○○" in out and "홍길동" not in out
+
+
+def test_send_unconfirmed_skips_mark_sent_and_decision(tmp_path, monkeypatch, capsys):
+    """전송 결과를 확인하지 못하면 drafts.md '- 보냄:' 과 작전판 결정 기록을 남기지 않는다(ISSUE-019)."""
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        "# 작업반장 답 초안\n\n## 은정\n- 프로필: Profile 8\n- 대화: https://claude.ai/chat/a\n"
+        "- 까닭: 선생님 판단 — 추천 A\n- 승인: [x]\n- 근거: 선생님: 응\n\n```글\n추천대로\n```\n",
+        encoding="utf-8")
+    plan = tmp_path / "투자.md"
+    plan.write_text("# 투자 작전판\n\n## 결정 기록\n- 기존\n", encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    monkeypatch.setattr(fm, "read_plan", lambda _g: plan.read_text(encoding="utf-8"))
+    monkeypatch.setattr(fm, "plan_path", lambda _g: plan)
+    fake_state = {"groups": [{"name": "투자", "cards": [{"key": "Profile 8", "name": "은정", "group": "투자",
+                                                        "hwnd": 123, "chat_url": "https://claude.ai/chat/a",
+                                                        "status": "질문으로 끝남", "can_reply": True}]}], "log": []}
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: fake_state if m == "GET" else {"ok": True})
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "결과 확인 못 함(대기)")
+    fm.cmd_send(["--judged"])
+    out = capsys.readouterr().out
+    assert "보냄 표시·결정 기록 보류" in out
+    assert not fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
+    assert "은정:" not in plan.read_text(encoding="utf-8")
+    assert "결과 확인 못 함" in (tmp_path / "sent.log").read_text(encoding="utf-8")

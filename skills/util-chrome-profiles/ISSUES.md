@@ -9,6 +9,15 @@
 
 ## 🔵 진행 중
 
+### ISSUE-091: 소진된 것 모두 이어서 — Chrome 이 꺼져 있으면 첫 프로필만 뜸 (2026-12-11, 교사 보고 "6개 프로필에서 안 한다")
+- **본 것**: 12-11 00:39:41 '소진된 것 모두 이어서' 8개(171·163·172·164·165·166·174·Edge 개인). 창이 뜬 것은 171(첫 Chrome)·Edge 둘뿐(events.jsonl `target_count` 2), 나머지 6개는 00:44:42 '소진으로 연 창 이어서 못 함 — 기한 지남'. 그때 Chrome 창이 하나도 없었음(state_log 00:39:21 모두 닫힘). 12-10 07:44 때는 Chrome 창이 여럿 열려 있어 4개 모두 뜸.
+- **원인**: `launch_next` 가 0.4초 간격으로 Popen — 꺼진 Chrome 이 첫 요청으로 켜지는 몇 초 동안 들어온 다른 프로필 요청을 Chrome 이 버림. Edge 는 다른 브라우저라 영향 없음.
+- **해결**: 띄울 때 그 브라우저(exe 이름) 창이 없으면 첫 창이 뜰 때까지(최대 15초, `COLD_START_WAIT`) 같은 브라우저 것은 미루고 다른 브라우저 것은 먼저, 모두 미뤄지면 1초 뒤 다시(`browser_has_window`).
+- 같이 본 것: 171·Edge 는 '다음'을 보냈으나 곧 다시 소진(05:40 풀림) — ISSUE-088 과 같은 증상, 따로.
+- **시험**: `test_chrome_profiles_ui.py::test_launch_next_waits_for_cold_browser_first_window`.
+- → 노하우: `KNOWHOW.md` §2('소진된 것 모두 이어서'에서 몇 개만 뜸)
+- **관련 파일**: `chrome_profiles.py`(browser_has_window·launch_next).
+
 ### ISSUE-090: 그룹 저장소가 PC 마다 다른 폴더 — ';' 후보 (2026-12-10, 작업반장 옵시디언 그룹)
 - **증상**: 옵시디언 그룹 작업표가 `못 읽음 — git 저장소가 아님: …\Documents\GitHub\leechangsu`. 이 PC 의 볼트는 `Documents\obsidian-vault`. 그룹 저장소는 공유 config 에 그룹마다 경로 하나라, 다른 PC 의 볼트 위치일 수 있는 값을 바꾸면 그 PC 가 깨짐.
 - **해결**: `group_repo_path` 가 `;` 로 나눈 후보 중 이 PC 에 `.git` 이 있는 첫 후보를 씀(없으면 첫 후보). 연결 창 안내에 한 줄. 옵시디언 값은 `%USERPROFILE%\Documents\obsidian-vault;%USERPROFILE%\Documents\GitHub\leechangsu`.

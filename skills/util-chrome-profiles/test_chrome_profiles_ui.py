@@ -2334,6 +2334,35 @@ def test_foreign_row_merges_into_local_profile(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_launch_next_waits_for_cold_browser_first_window(qapp, tmp_path, monkeypatch):
+    """꺼진 Chrome 을 켤 때 첫 창이 뜰 때까지 같은 브라우저의 다음 프로필은 기다리고, 다른 브라우저(Edge)는 먼저 띄운다 —
+    켜지는 중에 들어온 요청을 Chrome 이 버려 소진 8개 중 첫 하나만 뜬 일(ISSUE-091)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.profile_info["Profile 1"]["exe"] = r"C:\Chrome\chrome.exe"
+        mgr.profile_info["Profile 2"]["exe"] = r"C:\Chrome\chrome.exe"
+        mgr.profile_info["Profile 3"]["exe"] = r"C:\Edge\msedge.exe"
+        has_window = {"chrome.exe": False, "msedge.exe": True}
+        monkeypatch.setattr(cp, "browser_has_window", lambda exe: has_window[exe])
+        launched, timers = [], []
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args: launched.append(args[-1]))
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: timers.append(ms))
+        mgr.launch_queue = [("Profile 1", "u1", True), ("Profile 2", "u2", True), ("Profile 3", "u3", True)]
+
+        mgr.launch_next()   # Chrome 꺼짐 → 첫 창
+        mgr.launch_next()   # Profile 2 는 기다리고 Edge 먼저
+        assert launched == ["u1", "u3"]
+        mgr.launch_next()   # 남은 것은 켜지는 중인 Chrome 것뿐 — 띄우지 않고 1초 뒤 다시
+        assert launched == ["u1", "u3"] and timers[-1] == 1000 and mgr.launch_queue[0][0] == "Profile 2"
+
+        has_window["chrome.exe"] = True   # 첫 창이 뜸
+        mgr._cold_retry = False
+        mgr.launch_next()
+        assert launched == ["u1", "u3", "u2"] and not mgr.launch_queue
+    finally:
+        mgr.close()
+
+
 def test_open_and_enter_recent_uses_open_windows_and_launches_rest(qapp, tmp_path, monkeypatch):
     """열고 최근 대화로: claude 창이 열린 프로필은 그 창, 없으면 새 창(저장 프로젝트 또는 프로젝트 목록) →
     창이 준비되면 모두 대화 목록 맨 위로, 탭은 닫지 않는다."""
@@ -2348,6 +2377,7 @@ def test_open_and_enter_recent_uses_open_windows_and_launches_rest(qapp, tmp_pat
         monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_kw: QMessageBox.StandardButton.Yes)
         launched = []
         monkeypatch.setattr(cp.subprocess, "Popen", lambda args: launched.append(args[-1]))
+        monkeypatch.setattr(cp, "browser_has_window", lambda exe: True)   # 이 PC 의 Chrome 이 꺼져 있어도(ISSUE-091)
         calls = []
         monkeypatch.setattr(mgr, "enter_project_chat", lambda which, **kw: calls.append((which, kw)))
         monkeypatch.setattr(mgr, "sync_windows", lambda now: False)

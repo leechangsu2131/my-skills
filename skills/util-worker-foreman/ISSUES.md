@@ -11,6 +11,11 @@
 - **해결**: ① `agy_log.py` — Antigravity 가 남긴 대화 파일(SQLite + protobuf)을 읽기 전용으로 열어 선생님 말·작업반장 답(·`--tools` 명령)을 보임. 제목에 Foreman·작업반장이 든 최근 대화가 기본. ② `foreman.py note "…"`(총괄이 씀) → OneDrive `groups\총괄_메모.md`, `inbox [--done]`(작업반장이 읽음), 안 읽은 메모는 brief 맨 위. 작업반장은 바퀴 처음·선생님 답 쓰기 전에 `inbox`.
 - **남은 틈**: Antigravity 는 말을 걸어야 움직이므로 선생님이 "총괄 메모 봐" 한마디는 해야 함. Antigravity 입력창에 직접 쳐 넣는 방식은 선생님 화면을 건드리고 깨지기 쉬워 안 함.
 - **시험**: `test_upper_notes_unread_then_done`, `test_agy_log_reads_teacher_and_model_text_from_protobuf`(처음엔 글 먼저 읽기라 짧은 안쪽 묶음을 놓쳐 실패 → 묶음 먼저로 고침).
+- **보내는 쪽이 넣어 주기(push) 시도 — 미완**(교사 "읽어오는 주체뿐 아니라 보내주는 주체까지 각자"):
+  - 총괄 → 작업반장: `agy`(`%LOCALAPPDATA%\agy\bin\agy.exe`) `-p "…"` 는 exit 0 인데 빈 출력. `--log-file` 로 보니 `neither PlanModel nor RequestedModel specified. You must specify a valid model.` → `--model` 필요. `agy models` 는 `Please sign in to view available models. Launch the CLI without arguments to sign in.` — CLI 로그인 안 됨.
+  - 더 큰 벽: `agy conversations list` 는 CLI 전용 대화 3개뿐, IDE 대화(87개, 작업반장 f136aef4…)는 없음 → **CLI 로는 열려 있는 Antigravity 창 대화에 넣을 수 없다.** 남은 길: Antigravity 데몬(`daemon/hub_1083.json`, 1083 포트·csrfToken)의 대화 보내기 API 를 찾기(미확인), 또는 CLI 로그인 후 작업반장을 CLI 대화로 따로 돌리기(창에는 안 보임).
+  - 작업반장 → 총괄: VS Code 의 Claude Code 대화창에 넣을 방법 없음. Claude Code 가 켜져 있는 동안 `총괄_메모`·Antigravity db 변경을 지켜보다 깨는 방식(Monitor)만 가능.
+  - 시험 중 생긴 CLI 대화 2b15542c·5edd5953(빈 시험)은 지워도 됨.
 - → 노하우: `KNOWHOW.md` §3(총괄 ↔ 작업반장)
 - **관련 파일**: `agy_log.py`, `foreman.py`(note·inbox·cmd_brief), `SKILL.md`, `.agents/workflows/worker-foreman.md`.
 

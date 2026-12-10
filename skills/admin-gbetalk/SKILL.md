@@ -11,7 +11,7 @@ metadata:
 
 지비톡 쪽지를 읽다가 남길 것만 그 자리에서 일정DB(school-todo-kakao 의 카톡 아침 알림 시트)에 넣는다. 몰아서 정리하지 않는다.
 
-1. 켜 두기: **수업 비서(`실행_수업비서.bat`)를 켜면 함께 켜진다**(`--if-not-running`, 교사 요청). 따로 켜려면 `pythonw quick_save.py`(처음엔 `python` 으로 켜서 오류를 본다), 윈도우 켤 때 자동으로는 `--install-startup`. 끄기: `--stop`.
+1. 켜 두기: **수업 비서(`실행_수업비서.bat`)를 켜거나, NEIS 확장(teacherlesson-from-neis)이 깔린 Chrome 을 켜면 함께 켜진다**(교사 요청). Chrome 쪽은 PC 마다 한 번 `python quick_save.py --register-native-host`(빼기 `--unregister-native-host`). 어느 쪽이 먼저 켜도 하나만 돈다. 따로 켜려면 `pythonw quick_save.py`(처음엔 `python` 으로 켜서 오류를 본다), 윈도우 켤 때 자동으로는 `--install-startup`. 끄기: `--stop`.
 2. 지비톡 **받은 쪽지읽기** 창이나 **쪽지관리함**에서 쪽지를 보다가 **Ctrl+Alt+J** → 확인 창에 `날짜 / 구분 / 내용` 이 채워짐(Gemini 가 1초쯤에 한 줄로 줄임) → 고칠 곳만 고치고 **Enter**(저장) / **Esc**(취소).
 3. 일정DB 에 `출처=지비톡`, `대상=전체`, 상태 빈칸으로 들어가 다음 아침 카톡부터 나온다. 같은 키(날짜+내용 앞 10글자)가 있으면 넣지 않는다.
 4. 지비톡 창이 앞에 없으면 **클립보드 글**을 쓴다 — 공문·메일도 복사해 두고 같은 단축키.
@@ -72,4 +72,6 @@ When an observed failure changes the safe procedure, document both what happened
 - Gemini 모델은 가벼운 것: `gemini-3.8-flash` 는 한 줄 요약에 30초, `gemini-flash-lite-latest` 1초. 공용 `GEMINI_MODEL` 은 따르지 않는다(→ ISSUE-QS1).
 - 상시 도구는 만든 뒤 **켜서 단축키가 잡혔는지까지 확인하고** 넘긴다. 켜는 곳은 수업 비서 `실행_수업비서.bat`(시작 프로그램보다 교사 선호), 여러 번 켜져도 `--if-not-running` 이라 하나만(→ ISSUE-QS1).
 - bat·`start` 줄 시험은 Git Bash 의 `cmd.exe //c "start ..."` 로 하지 않는다 — 따옴표가 깨져 교사 화면에 "'\\'을(를) 찾을 수 없습니다" 오류 창. 시험용 bat 파일을 만들어 PowerShell 에서 `cmd /c 파일.bat`(→ ISSUE-QS1).
+- Chrome 확장과 함께 켜기 = 네이티브 메시징: 레지스트리 `HKCU\Software\Google\Chrome\NativeMessagingHosts\kr.myskills.gbetalk_quicksave` → `data_dir()/quick_save/native-host.json` → `quick_save_host.bat`. `--native-host` 에서는 **표준 출력이 Chrome 통로**라 print·경고가 새면 연결이 깨진다(시작할 때 stdout 을 stderr 로 돌림). 입구는 빠른 저장을 분리해서 띄우고 자신은 연결만 쥔다(→ ISSUE-QS1).
+- 입구 시험은 Chrome 과 같은 명령 `cmd.exe /d /s /c ""<bat>" chrome-extension://<id>/ --parent-window=0"` + 파이프로. "켜져 있나" 확인에 `OpenMutexW` 를 쓰면 **반드시 `CloseHandle`** — 안 닫으면 껐는데도 켜진 것으로 보여 입구가 안 켜 준다(→ ISSUE-QS1).
 - Ctrl+Alt+S 는 교사 PC 에서 이미 다른 프로그램이 쓴다. 단축키를 바꿀 땐 `RegisterHotKey` 로 비었는지 먼저 확인(→ ISSUE-QS1).

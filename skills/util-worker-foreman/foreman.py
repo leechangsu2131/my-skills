@@ -748,7 +748,9 @@ def cmd_send(args: list[str]) -> None:
         seq0 = max([n.get("seq", 0) for n in state.get("log", [])] or [0])
         call("POST", "/api/action", {"action": "reply", "key": card["key"], "hwnd": card["hwnd"],
                                      "url": d["url"], "text": d["text"]})
-        result = wait_result(int(card["hwnd"]), seq0, 60)
+        # 매니저는 손을 뗄 때까지 최대 60초 기다린 뒤 보낸다 — 그보다 짧게 기다리면 보낸 것을 '확인 못 함'으로 보고
+        # 다시 보내 두 번 갈 수 있다(ISSUE-021). 입력 시간까지 넉넉히.
+        result = wait_result(int(card["hwnd"]), seq0, 100)
         with open(data_dir(SKILL) / "sent.log", "a", encoding="utf-8") as f:
             f.write(f"[{datetime.now():%Y-%m-%d %H:%M}] {d['title']} {d['url']}\n{d['text']}\n→ {result}\n\n")
         if not result.startswith("✉"):   # 전송 미확인·실패 시 '- 보냄:'·결정 기록을 남기지 않아 재전송 가능(ISSUE-019)

@@ -6,6 +6,14 @@
 
 ## 🔵 진행 중
 
+### ISSUE-022: 총괄 ↔ 작업반장 답을 선생님이 복사해 옮기지 않게 — agy_log · note/inbox (2026-12-11, 교사 요청 "서로서로 복붙해오고 복붙해주고가 되면 매우 편해질 것")
+- **까닭**: 선생님이 Antigravity(작업반장) 답을 Claude Code 에, Claude Code 답을 Antigravity 에 손으로 붙여 넣고 있었다.
+- **해결**: ① `agy_log.py` — Antigravity 가 남긴 대화 파일(SQLite + protobuf)을 읽기 전용으로 열어 선생님 말·작업반장 답(·`--tools` 명령)을 보임. 제목에 Foreman·작업반장이 든 최근 대화가 기본. ② `foreman.py note "…"`(총괄이 씀) → OneDrive `groups\총괄_메모.md`, `inbox [--done]`(작업반장이 읽음), 안 읽은 메모는 brief 맨 위. 작업반장은 바퀴 처음·선생님 답 쓰기 전에 `inbox`.
+- **남은 틈**: Antigravity 는 말을 걸어야 움직이므로 선생님이 "총괄 메모 봐" 한마디는 해야 함. Antigravity 입력창에 직접 쳐 넣는 방식은 선생님 화면을 건드리고 깨지기 쉬워 안 함.
+- **시험**: `test_upper_notes_unread_then_done`, `test_agy_log_reads_teacher_and_model_text_from_protobuf`(처음엔 글 먼저 읽기라 짧은 안쪽 묶음을 놓쳐 실패 → 묶음 먼저로 고침).
+- → 노하우: `KNOWHOW.md` §3(총괄 ↔ 작업반장)
+- **관련 파일**: `agy_log.py`, `foreman.py`(note·inbox·cmd_brief), `SKILL.md`, `.agents/workflows/worker-foreman.md`.
+
 ### ISSUE-021: 12-11 바퀴 점검(총괄) — 닫힌 ✅ 건너뜀, '다음'은 누가, 보냄 확인 시간, 배운 것 계속 '없음' (2026-12-11, 교사가 대화 첨부)
 - **닫힌 ✅ 건너뜀**: 홈페이지 167(MR 검토 담당)·168 이 닫혀 있다고 안 봄 — 선생님 "켜지진 않았는데 너가 보면 좋았을 텐데". → SKILL 순서 2 에 '닫힌 ✅·검토 담당도 남은 일이 있으면 연다'.
 - **Edge · 개인 '다음'**: 작업반장이 보낸 게 아니라 매니저 '소진된 것 모두 이어서'(12-11 00:40:14 '② 계속 일괄 진행 — '다음' 보냄'). 작업반장은 "제가 안 했다"까지만 답함 — 누가 했는지는 매니저 automation.log 로 찾을 수 있다. → KNOWHOW §2.

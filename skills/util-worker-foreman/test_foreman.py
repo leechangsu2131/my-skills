@@ -349,3 +349,59 @@ def test_look_starts_9222_chrome_only_when_off(monkeypatch, tmp_path):
     assert f"--user-data-dir={tmp_path / 'my-skills' / 'chrome-9222'}" in launched[0]
     monkeypatch.setattr(lk, "chrome_up", lambda http=lk.CDP_HTTP: False)
     assert not lk.start_9222(timeout=0)
+
+
+def test_upper_notes_unread_then_done(tmp_path, monkeypatch, capsys):
+    """총괄 메모(ISSUE-022): note 로 남기면 inbox 에 안 읽음으로 보이고, --done 뒤엔 안 보인다."""
+    monkeypatch.setenv("UTIL_WORKER_FOREMAN__PLANS_DIR", str(tmp_path))
+    fm.cmd_note(["T49·T50 을 옵시디언 작업자에게"])
+    fm.cmd_note(["둘째 말"])
+    capsys.readouterr()
+    fm.cmd_inbox([])
+    out = capsys.readouterr().out
+    assert "T49·T50 을 옵시디언 작업자에게" in out and "둘째 말" in out
+    fm.cmd_inbox(["--done"])
+    assert "2개" in capsys.readouterr().out
+    fm.cmd_inbox([])
+    assert "없음" in capsys.readouterr().out
+    assert fm.notes_path().read_text(encoding="utf-8").count("— 읽음") == 2
+
+
+def test_agy_log_reads_teacher_and_model_text_from_protobuf(tmp_path, monkeypatch):
+    """Antigravity 대화 읽기(ISSUE-022): steps 표의 protobuf 에서 선생님 말(19,2)·답(20,1)·시각(5,1,1)."""
+    import sqlite3
+    import agy_log as al
+
+    def varint(n):
+        out = b""
+        while True:
+            b = n & 0x7F
+            n >>= 7
+            out += bytes([b | (0x80 if n else 0)])
+            if not n:
+                return out
+
+    def ld(field, payload):
+        return varint(field << 3 | 2) + varint(len(payload)) + payload
+
+    def when(secs):
+        return ld(5, ld(1, varint(1 << 3 | 0) + varint(secs)))
+
+    user = when(1796943600) + ld(19, ld(2, "켰다".encode()))
+    model = when(1796943660) + ld(20, ld(1, "확인했습니다".encode()))
+    tool = when(1796943670) + ld(20, ld(7, json_args := b'{"CommandLine":"python foreman.py brief"}'))
+    db = tmp_path / "conversations" / "abc.db"
+    db.parent.mkdir()
+    con = sqlite3.connect(db)
+    con.execute("create table steps (idx integer, step_type integer, step_payload blob)")
+    con.executemany("insert into steps values (?,?,?)", [(1, 14, user), (2, 15, model), (3, 15, tool), (4, 132, b"x")])
+    con.commit()
+    con.close()
+    (tmp_path / "annotations").mkdir()
+    (tmp_path / "annotations" / "abc.pbtxt").write_text('title:"Worker Foreman" last_user_view_time:{seconds:1}', encoding="utf-8")
+    monkeypatch.setattr(al, "AGY", tmp_path)
+    assert al.pick() == ("abc", "Worker Foreman")
+    steps = al.read_steps(db, tools=True)
+    assert [(s["who"], s["text"]) for s in steps] == [("선생님", "켰다"), ("작업반장", "확인했습니다"),
+                                                     ("명령", "python foreman.py brief")]
+    assert "🧑 선생님" in al.render(steps) and json_args

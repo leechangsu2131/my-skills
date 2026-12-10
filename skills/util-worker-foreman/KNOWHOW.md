@@ -43,6 +43,7 @@
 - 닫힌 계정 열기는 매니저 `open` + `goto` 만. `resume` 은 '계속'을 보내 버리니 쓰지 않는다 (→ 002).
 - `drafts` 는 drafts.md 맨 위 안내문을 늘 새것으로 바꾼다 (→ 003).
 - 총괄 ↔ 작업반장: `agy_log.py` 는 `~/.gemini/antigravity/conversations/<id>.db` 의 steps(14 선생님 (19,2) · 15 답 (20,1) · 시각 (5,1,1)) — 공개 형식이 아니라 Antigravity 가 바뀌면 `--raw` 로 칸을 다시 찾는다. 길이 칸은 안쪽 묶음 먼저 읽기(글 먼저면 짧은 묶음을 놓침). 거꾸로는 `note`/`inbox`(`총괄_메모.md`) (→ 022).
+- `agy -p` 가 빈 출력이면 `--log-file` 부터: `neither PlanModel nor RequestedModel specified` → `--model`, `Please sign in` → `agy` 맨몸 실행으로 로그인. `agy` CLI 대화는 IDE 대화와 저장소가 따로라 IDE 창(작업반장)에 넣지 못함 (→ 022).
 - 바퀴 사이 인계는 바퀴 보고(`REPORT_SHOWN` 절만 brief 에), 그룹 요령은 빈 절을 빼고 brief 에(`knowhow_lines`). 절 이름을 바꾸면 양식·brief 가 함께 (→ 010·018).
 - `look` 은 `_shared/cdp_tab`(웹소켓 탭 하나) — Playwright `connect_over_cdp` 는 9222 Chrome 을 멈출 수 있어 안 씀(knowhow/neis.md §1). 화면 오류는 `addScriptToEvaluateOnNewDocument` 로 `window.__lookErr` 에. 9222 는 늘 별도 폴더(Chrome 136+). 프로필 고르기는 `open_by_cdp`(chrome://version 의 '프로필 경로'로 컨텍스트 짝 → `Target.createTarget` + `browserContextId`)가 먼저, `--profile-directory` 는 창이 없을 때만 (→ 008·011).
 

@@ -6,6 +6,13 @@
 
 ## 🔵 진행 중
 
+### ISSUE-018: 작업반장 노하우를 저장소(그룹)별로 쌓는 자리 — 그룹 요령 + KNOWHOW.md (2026-12-11, 교사 요청 "레포지토리별로… 작업반장 자체의 노하우도 어딘가에 잘 저장되길")
+- **까닭**: 작업반장이 바퀴마다 배운 것(푸시 SSH 별칭, `--find`, 사진 20초, 볼트 경로 …)이 날짜별 바퀴 보고에만 남아 묻힘. 작전판은 총괄 몫이라 작업반장이 못 고치고, SKILL.md '## 고칠 때'는 고치는 사람용이라 그룹 사정을 넣을 곳이 없었다.
+- **해결**: ① 그룹(저장소) 요령 `groups\knowhow\<그룹>.md`(OneDrive, 작업반장이 고쳐 씀, 40줄) — `foreman.py knowhow <그룹>`, brief 에 작전판 다음으로 채운 절만. 지난 보고에서 홈페이지·투자·옵시디언 몇 줄을 옮겨 시작. ② 도구 공통 요령은 새 `KNOWHOW.md`(§0 어디에 무엇을 표, §2 증상 표) — SKILL '## 고칠 때'를 옮김. ③ 바퀴 보고 양식에 '배운 것 → 옮긴 곳' 칸. ④ SKILL '남긴다'·순서 9·상위 절에 반영, 투자 전용 Python313 줄은 투자 요령으로.
+- **시험**: `test_foreman.py::test_group_knowhow_template_shown_in_brief_only_when_filled`.
+- → 노하우: `KNOWHOW.md` §0(배운 것을 어디에)·§3(knowhow_lines)
+- **관련 파일**: `foreman.py`(KNOWHOW_TEMPLATE·knowhow_path·knowhow_lines·cmd_knowhow·REPORT_TEMPLATE·make_brief), `KNOWHOW.md`, `SKILL.md`.
+
 ### ISSUE-017: 작업자 창의 커넥터 '승인 필요'를 작업반장이 누르기 — 재량 범위 (2026-12-10, 교사 결정)
 - **증상**: 옵시디언 작업자 창이 claude.ai 'Claude가 gitlab에서 List merge requests을(를) 사용하려고 합니다 — 거부 / 항상 허용 / 한 번 허용'에서 멈춤. 계정마다 도구마다 처음 한 번씩 뜸.
 - **결정**: 선생님 "승인도 자동으로 눌러야지 작업반장이. 작업반장의 재량권도 어느 정도 있어야겠다". 범위: 읽기 도구 → 항상 허용, 그 그룹 저장소 안 쓰기(가지·커밋·MR·합치기) → 한 번 허용, 지우기·다른 저장소/서비스·바깥으로 나가는 것·모르는 도구 → 체크리스트. 누른 것은 보고에 한 줄(SKILL '작업반장의 역할').

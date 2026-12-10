@@ -149,6 +149,26 @@ def test_last_round_report_carries_left_work_and_upper_answer(tmp_path, monkeypa
     assert "보냄:" not in inv   # 한 일 절은 안 붙음
 
 
+def test_group_knowhow_template_shown_in_brief_only_when_filled(tmp_path, monkeypatch, capsys):
+    """그룹 요령(작업반장 몫 노하우)은 빈 틀이면 brief 에 안 붙고, 채운 줄만 절 제목과 함께 붙는다.
+    바퀴 보고에는 '배운 것 → 옮긴 곳' 칸이 있다(ISSUE-018)."""
+    monkeypatch.setenv("UTIL_WORKER_FOREMAN__PLANS_DIR", str(tmp_path))
+    fm.cmd_knowhow(["투자"])
+    path = tmp_path / "knowhow" / "투자.md"
+    empty = path.read_text(encoding="utf-8")
+    assert fm.knowhow_lines(empty) == []
+    brief = fm.make_brief(state(), datetime(2026, 12, 10), {}, {}, {"투자": empty})
+    assert "🧰" not in brief
+    filled = empty.replace("## 저장소·명령 (경로, 쓸 파이썬, 푸시·로그인)\n-",
+                           "## 저장소·명령 (경로, 쓸 파이썬, 푸시·로그인)\n- 스크립트는 Python313 으로 (→ 투자-20261210)")
+    brief = fm.make_brief(state(), datetime(2026, 12, 10), {}, {}, {"투자": filled})
+    inv = brief[brief.index("## 투자"):]
+    assert "🧰 그룹 요령" in inv and "    ## 저장소·명령 (경로, 쓸 파이썬, 푸시·로그인)" in inv
+    assert "    - 스크립트는 Python313 으로 (→ 투자-20261210)" in inv and "화면·대리 확인" not in inv   # 빈 절은 안 붙음
+    fm.cmd_report(["투자"])
+    assert "## 배운 것 → 옮긴 곳" in fm.latest_report("투자").read_text(encoding="utf-8")
+
+
 def test_decision_appended_to_plan_section():
     plan = fm.PLAN_TEMPLATE.format(group="투자")
     once = fm.note_decision(plan, "- 12-10 은정: 분할 매도 → 답: 추천대로")

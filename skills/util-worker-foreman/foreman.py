@@ -12,6 +12,7 @@
     python foreman.py look <주소> [--teacher] [--account 1427] [--phone|--desktop] [--click 글자]… [--write] [--wait 초]
                                                 대리 확인 — 9222 Chrome 내 탭에서 태블릿 흉내로 열고 사진·글·오류(ISSUE-008)
     python foreman.py report <그룹> [--last]     바퀴 보고 양식(작전판 폴더 reports/) — 다음 brief 에 '남은 일'·'상위 답'이 나옴(ISSUE-010)
+    python foreman.py knowhow [그룹]            그룹(저장소) 요령 — 작업반장이 고쳐 쓰는 노하우, brief 에 함께 나옴(ISSUE-018)
 
 매니저와는 현황판 주소 파일(%LOCALAPPDATA%\\my-skills\\util-chrome-profiles\\dashboard.json)과 HTTP 로만 잇는다 —
 매니저 코드를 가져다 쓰지 않는다(공용 코드 안 만듦, CONTRIBUTING). 대화 글은 학생 정보가 섞일 수 있어 저장소가 아니라 data_dir 에만.
@@ -91,6 +92,44 @@ PLAN_TEMPLATE = """# {group} 작전판
 ## 결정 기록 (보낸 '선생님 판단' 답이 저절로 한 줄씩 쌓임)
 """
 
+# 그룹(저장소) 요령 = 작업반장 몫의 노하우(ISSUE-018). 작전판은 총괄 몫(방향·결정), 바퀴 보고는 일기(날짜별로 묻힘) —
+# 그 저장소에서 일할 때 다음 바퀴가 바로 쓸 요령은 여기에 작업반장이 고쳐 쓴다. 도구 공통 요령은 저장소 KNOWHOW.md.
+KNOWHOW_TEMPLATE = """# {group} 요령 (작업반장이 고쳐 씀)
+
+> 이 그룹 저장소에서 일할 때 다음 바퀴가 바로 쓸 요령. 한 줄 = 규칙 + (→ 보고 파일 이름·이슈). 40줄 안, 고쳐 쓴다(합치고 틀린 것은 지움).
+> 방향·결정·'물을 것'은 작전판(총괄 몫), 그날 일은 바퀴 보고, 모든 그룹에 통하는 도구 요령은 my-skills `skills/util-worker-foreman/KNOWHOW.md`.
+> 학생 이름·노트 본문·투자 금액은 적지 않는다.
+
+## 저장소·명령 (경로, 쓸 파이썬, 푸시·로그인)
+-
+
+## 화면·대리 확인 (look 으로 볼 때)
+-
+
+## 작업자 다루기 (자주 묻는 것 → 답, 잘 먹히는 지시)
+-
+"""
+
+
+def knowhow_path(group: str) -> Path:
+    return plans_dir() / "knowhow" / (_BAD_NAME.sub("_", group) + ".md")
+
+
+def read_knowhow(group: str) -> str:
+    p = knowhow_path(group)
+    return p.read_text(encoding="utf-8") if p.is_file() else ""
+
+
+def knowhow_lines(text: str) -> list[str]:
+    """요령 파일에서 머리말·빈 칸을 뺀 절 제목과 내용 — 브리핑에 붙일 줄."""
+    out = []
+    for line in text.splitlines():
+        if line.startswith(("# ", ">")) or line.strip() in ("", "-"):
+            continue
+        out.append(line)
+    return [x for i, x in enumerate(out) if not (x.startswith("## ") and (i + 1 == len(out) or out[i + 1].startswith("## ")))]
+
+
 # 바퀴 보고 = 바퀴 사이 인계 자리(ISSUE-010): 작업반장이 쓰고 상위가 '상위 답'을 덧붙이면 다음 brief 에 나온다.
 # 긴 프롬프트로 남은 일을 일러 주지 않아도 이어가게.
 REPORT_TEMPLATE = """# {group} 바퀴 보고 — {now:%Y-%m-%d %H:%M}
@@ -111,6 +150,9 @@ REPORT_TEMPLATE = """# {group} 바퀴 보고 — {now:%Y-%m-%d %H:%M}
 
 ## 도구 문제 (작은 것은 고친 커밋, 작전판·다른 스킬·권한·큰 것은 적기만)
 -
+
+## 배운 것 → 옮긴 곳 (이 바퀴에 고쳐 쓴 요령 — 없으면 '없음')
+- (요령 한 줄) → 그룹 요령(`knowhow {group}`) / KNOWHOW.md §N / 작전판에 넣을 것(총괄께)
 
 ## 남은 일 (다음 바퀴가 이어서)
 -
@@ -257,7 +299,8 @@ def board_lines(board: dict | None) -> list[str]:
     return out + [""]
 
 
-def make_brief(state: dict, now: datetime, plans: dict | None = None, reports: dict | None = None) -> str:
+def make_brief(state: dict, now: datetime, plans: dict | None = None, reports: dict | None = None,
+               knowhow: dict | None = None) -> str:
     """그룹별 브리핑: 그룹마다 저장소·칸 수, 열린 창은 자세히(살펴볼 차례대로), 닫힌 계정은 한 줄씩."""
     lines = [f"# 작업자 브리핑 — {now:%Y-%m-%d %H:%M}", "",
              "> 그룹별. 그룹 안은 ❓ 답 필요 → ⏸ 멈춤 → ✅ 끝나고 기다림 → 👁 못 읽음 → ⏳ 일하는 중 → · 쉬는 중. "
@@ -280,7 +323,11 @@ def make_brief(state: dict, now: datetime, plans: dict | None = None, reports: d
         if plan:
             lines += [f"> 📋 작전판 ({plan_path(g.get('name', ''))}) — 판단은 이것을 따른다", ""]
             lines += ["    " + x if x else "" for x in plan.strip().splitlines()] + [""]
-        rep = (reports or {}).get(g.get("name", ""))
+        tips = knowhow_lines((knowhow or {}).get(g.get("name", ""), ""))
+        if tips:
+            lines += [f"> 🧰 그룹 요령 ({knowhow_path(g.get('name', ''))}) — 작업반장이 고쳐 씀, 배운 것은 바퀴 끝에 여기로", ""]
+            lines += ["    " + x for x in tips] + [""]
+        rep =(reports or {}).get(g.get("name", ""))
         if rep:
             path, text = rep
             shown = report_sections(text)
@@ -477,7 +524,8 @@ def cmd_brief(args: list[str]) -> None:
         p = latest_report(name)
         if p:
             reports[name] = (p, p.read_text(encoding="utf-8"))
-    text = make_brief(state, now, plans, reports)
+    knowhow = {name: read_knowhow(name) for name in plans}
+    text = make_brief(state, now, plans, reports, knowhow)
     path = data_dir(SKILL, "briefs") / f"{now:%Y%m%d-%H%M}.md"
     path.write_text(text, encoding="utf-8")
     print(text)
@@ -569,6 +617,25 @@ def cmd_plan(args: list[str]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(PLAN_TEMPLATE.format(group=args[0]), encoding="utf-8")
         print(f"빈 작전판을 만들었습니다: {path}")
+    else:
+        print(path.read_text(encoding="utf-8"))
+        print(f"\n({path})")
+
+
+def cmd_knowhow(args: list[str]) -> None:
+    """그룹 요령(작업반장 몫 노하우, ISSUE-018): 그룹을 주면 보이고(없으면 빈 틀), 안 주면 있는 것과 공통 KNOWHOW.md 경로."""
+    if not args:
+        d = knowhow_path("x").parent
+        print(f"그룹 요령 폴더: {d}")
+        for p in sorted(d.glob("*.md")) if d.is_dir() else []:
+            print(f"- {p.stem}")
+        print(f"도구 공통 요령: {Path(__file__).resolve().parent / 'KNOWHOW.md'}")
+        return
+    path = knowhow_path(args[0])
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(KNOWHOW_TEMPLATE.format(group=args[0]), encoding="utf-8")
+        print(f"빈 그룹 요령을 만들었습니다: {path}")
     else:
         print(path.read_text(encoding="utf-8"))
         print(f"\n({path})")
@@ -728,7 +795,7 @@ def main(argv: list[str]) -> None:
             pass
     load_env()
     commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send,
-                "look": cmd_look, "report": cmd_report,
+                "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow,
                 "questions": cmd_questions, "judge": cmd_judge}
     if not argv or argv[0] not in commands:
         print(__doc__)

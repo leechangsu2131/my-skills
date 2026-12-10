@@ -6,6 +6,13 @@
 
 ## 🔵 진행 중
 
+### ISSUE-012: '선생님 판단'은 작업반장이 대화로 바로 여쭙기 — questions·judge (2026-12-10, 교사 요청)
+- **증상**: 165 의 SQL 실행 승인 같은 '선생님 판단'이 작업반장 보고 → 선생님이 Claude Code 에 붙여 넣기 → Claude Code 가 다시 여쭙기 → 보내기로 세 손을 거침. 선생님: "그런 질문을 안티그래비티가 나한테 하고 내가 응이라고 하면 하면 되면 좋겠네".
+- **원인**: '선생님 판단' 칸은 `send --judged`(상위 몫)로만 보내게 돼 있었고, 작업반장이 그 자리에서 선생님 답을 받아 보내는 길이 없었다. 또 작업반장 모델(Antigravity, Gemini)이 판단·파일 고치기를 길게 하면 실수가 잦아 명령 하나로 끝나야 했다.
+- **해결**: `questions`(여쭐 칸을 번호·추천 글·답별 명령과 함께) → 선생님 답 → `judge <작업자> [--text 글]`(그 칸만 승인해 `send --judged` 로 보냄, 작전판 결정 기록에 저절로). `send` 에 이름을 주면 그 칸만. SKILL 순서 11·워크플로 10.
+- → 노하우: 없음(쓰는 법은 SKILL '중간 관리자의 순서' 11)
+- **관련 파일**: `foreman.py`(pending_questions·approve_draft·cmd_questions·cmd_judge·cmd_send 이름 거르기), `test_foreman.py`, `SKILL.md`, `.agents/workflows/worker-foreman.md`.
+
 ### ISSUE-011: Antigravity 2회차 — look 이 프로필 탭을 못 엶, HomePage 푸시 멈춤 (2026-12-10)
 - **증상**: Antigravity 의 `look --teacher`·`--account 1427` 이 모두 `✋ 그 프로필(...) 창에 연 탭이 9222 에 안 보입니다`. 새 chrome.exe 가 끝나지 않고(`HasExited: False`) 남음. 같은 명령이 Claude Code 셸에서는 됨. HomePage `git push` 는 30초 넘게 멈춤.
 - **원인**: ① Antigravity 가 명령을 돌리는 셸에서는 새 chrome.exe 가 이미 켜진 9222 Chrome 에 주소를 넘기지 못함(실행 환경 제한으로 보임). 또 Antigravity 가 정리하면서 작업반장 탭을 닫아, 그 프로필 창이 하나도 없었음. ② 푸시: Windows 자격 증명에 HomePage 용 `git:https://changsu423@gitlab.com` 이 없음(있는 것은 옵시디언용 `changsu4231@gitlab.com` 과 이름 없는 `gitlab.com` — 이름 없는 것도 changsu4231 이라 그걸로 시험 푸시하면 403). 옵시디언 다시 로그인 무렵 없어진 듯. 그래서 GCM 이 로그인 창을 띄우고 기다림(Antigravity 셸에서는 창이 안 보여 멈춘 것처럼 보임). 옵시디언 저장소의 `provider generic`·`username changsu4231` 은 그 저장소 설정이라 HomePage 와 무관. 저장소가 공개라 읽기(`ls-remote`·`pull`)는 로그인 없이 돼서, 앞서 Claude Code 의 '됨' 확인이 이것을 못 잡음 → 쓰기 확인은 `git push --dry-run`.

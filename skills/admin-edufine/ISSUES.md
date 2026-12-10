@@ -6,6 +6,14 @@
 
 ## 🔵 진행 중
 
+### ISSUE-014: 9222 Chrome 로그인이 자꾸 사라짐 — 프로필을 TEMP 밖으로 (2026-12-10, 교사 요청)
+- **증상(교사 말)**: "전에보니 로그인 정보 지워지던데 잘 기억되었으면 좋겠다 자꾸 로그인 다시 하던데"
+- **원인**: `launch_chrome.bat` 의 프로필이 `%TEMP%\edufine_chrome_profile` — 이 PC 는 저장소 센스 '임시 파일 삭제'가 켜져 있어 TEMP 파일이 지워진다(같은 날 `%TEMP%\neis_chrome_profile_9222` 는 폴더째 없었음). Chrome 136+ 는 기본 프로필 폴더(`User Data`)의 원격 조종을 막아 `launch_chrome_default.bat` 방식도 안 됨.
+- **해결**: 9222 Chrome 을 닫고 프로필 폴더를 `%LOCALAPPDATA%\my-skills\chrome-9222` 로 **옮김**(새로 만들지 않아 보안 모듈 허용 설정·구글 로그인이 그대로 — 옮긴 뒤 구글 0828 로그인 남아 있음 확인). `launch_chrome.bat`·`run_dev.bat` 이 그 폴더를 씀. bat 주석은 영어(한글은 cmd 가 줄을 잘못 읽을 수 있음).
+- **남은 것**: admin-neis-bot 의 9222 실행 파일 여럿(`launch_chrome_clean_9222.bat` 은 켤 때마다 프로필을 지움)도 같은 폴더로 모으기.
+- → 노하우: `docs/knowhow/neis.md` §1 '9222 프로필 폴더'
+- **관련 파일**: `launch_chrome.bat`, `run_dev.bat`.
+
 ### ISSUE-011: 기안기(WXSClient) 안의 IE 문서를 직접 조작하는 방법 (2026-11-23)
 - **상태**: 🔵 진행 중 (제목 읽기까지 확인, 본문 입력은 미검증)
 - **확인된 것**:

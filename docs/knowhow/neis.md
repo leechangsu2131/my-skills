@@ -33,6 +33,7 @@
 - **연결 방식**: Playwright `connect_over_cdp` 는 확장 대상이 많은 프로필에서 120초 넘게 멈춘다 → `/json` 의 페이지 `webSocketDebuggerUrl` 에 웹소켓으로 직접 붙는다(`skills/_shared/cdp_tab.py` 또는 `neis_grading.py` 의 `Tab`). 60초 넘는 작업은 페이지 안에서 비동기로 돌리고 `window.__변수` 에 결과를 남겨 폴링한다. (neis-bot#001)
 - **확장 프로그램 재로드**는 다른 탭의 콘텐츠 스크립트까지 끊는다(`Extension context invalidated`). 꼭 필요할 때만 하고, 한 뒤에는 NEIS 탭을 새로고침하라고 안내한다. (from-neis#004)
 - **세션은 1시간.** 읽고 한참 뒤 저장하려 하면 로그아웃돼 `Inspected target navigated or closed` 로 멈춘다 → 교사에게 재로그인 부탁. (grading#007)
+- **9222 프로필 폴더는 `%LOCALAPPDATA%\my-skills\chrome-9222` 하나**(켜기: `skills/admin-edufine/launch_chrome.bat`). `%TEMP%` 는 저장소 센스가 지워 로그인이 사라지고, Chrome 136+ 는 기본 `User Data` 폴더의 원격 조종을 막는다. 같은 9222 를 두 Chrome 이 켜면 하나는 `127.0.0.1`, 하나는 `::1` 을 잡아 엉뚱한 창에 붙는다 — 켜기 전에 `/json/version` 으로 이미 떠 있는지 본다. (edufine#014, worker-foreman#008)
 - **실행할 파이썬**: PATH 의 첫 `python` 이 다른 저장소 venv 일 수 있다('websocket-client 설치' 로 멈춤) → 시스템 Python(`%LOCALAPPDATA%\Programs\Python\Python311\python.exe`). (진행기록 12-03)
 
 ## §2. 화면 열기

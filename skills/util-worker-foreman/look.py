@@ -153,8 +153,8 @@ def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[s
     if blocked:
         raise ValueError(f"쓰기 단추로 보임: {', '.join(blocked)} — 시험 계정·시험 표시로 할 때만 --write")
     if not chrome_up():
-        raise NoChrome("9222 Chrome 이 꺼져 있습니다 — my-skills\\skills\\admin-neis-bot\\launch_chrome_clean_9222.bat 로 켜고, "
-                       "처음이면 그 창에서 구글(교사 계정) 로그인을 한 번 해 두세요")
+        raise NoChrome("9222 Chrome 이 꺼져 있습니다 — my-skills\\skills\\admin-edufine\\launch_chrome.bat 로 켜세요"
+                       "(프로필 %LOCALAPPDATA%\\my-skills\\chrome-9222 — 구글 0828·1427 로그인이 남아 있음)")
     from cdp_tab import Tab   # _shared — foreman 이 sys.path 에 넣어 둠
     t = Tab.open_or_new(tab_file, "about:blank", "") if tab_file else Tab.new("about:blank")
     w, h, dpr, mobile, ua = DEVICES[device]

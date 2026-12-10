@@ -40,9 +40,9 @@ def test_brief_is_by_group_open_in_detail_closed_in_one_line():
     home, invest = text.index("## 홈페이지"), text.index("## 투자")
     assert home < text.index("### ❓ 162") < text.index("### ⏳ 161") < invest   # 그룹 안은 살펴볼 차례
     assert "하는 일: T1 만들기 / 막힘: 권한" in text and "저장소 일지: T1 브랜치 푸시됨" in text
-    assert "## 투자 — ⏸1 ✅1 ·2 · 저장소 invest-sheet" in text
+    assert "## 투자 — ⏸1 ✅2 ·1 · 저장소 invest-sheet" in text
     assert "- ⏸ 165 (닫힘) — 03:20 풀림 · 닫을 때 작업 중 멈춤 · 멈춘 대화 「손실한도」(22:24 중단됨)" in text
-    assert "- · 163 (닫힘) · 최근 「옛 일」 끝남 · 12-08 16:22 봄" in text
+    assert "- ✅ 163 (닫힘) · 최근 「옛 일」 끝남 · 12-08 16:22 봄" in text   # 닫혀도 마지막 대화 상태로(ISSUE-007)
     assert "- · 기록 없음(닫힘): 166" in text
 
 
@@ -182,3 +182,21 @@ def test_only_one_group_for_now():
     assert fm.group_args(["163", "--group", "투자", "--dry-run"]) == (["투자"], ["163", "--dry-run"])
     _, added = fm.add_drafts("", inv)
     assert added == ["164"]   # 홈페이지 162 는 안 들어옴
+
+
+# ---------- 닫힌 계정도 마지막 대화 상태로 (ISSUE-007) ----------
+
+def test_closed_account_asking_ranks_first_and_gets_draft():
+    """홈페이지 12-10: 닫힌 164·166·168 이 '내 답 필요'인데 '· 쉬는 중'으로 묻혔다."""
+    s = state()
+    s["groups"][0]["cards"].append({"key": "Profile 8", "name": "168", "kind": "idle", "open": False, "hwnd": 0,
+                                    "recent": {"url": "https://claude.ai/chat/eeee", "title": "3D", "status": "내 답 필요",
+                                               "seen": "2026-12-10T08:48"}})
+    text = fm.make_brief(s, datetime(2026, 12, 10))
+    home = text[text.index("## 홈페이지"):text.index("## 투자")]
+    assert home.startswith("## 홈페이지 — ❓2 ⏳1")
+    assert home.index("- ❓ 168 (닫힘)") < home.index("### ⏳ 161")
+    _, added = fm.add_drafts("", s)
+    assert added == ["162", "168", "164"]   # 닫힌 ❓ 는 저절로, 닫힌 ✅(163)·멈춤(165)은 이름을 줄 때만
+    assert fm.kind_of({"kind": "idle", "hwnd": 0, "closed": {"title": "x"},
+                       "recent": {"status": "내 답 필요"}}) == "idle"   # 소진 기록이 있으면 매니저 판단 그대로

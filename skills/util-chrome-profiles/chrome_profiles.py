@@ -166,6 +166,29 @@ def _is_chrome_pid(pid: int) -> bool:
     return _exe_cache[pid]
 
 
+_exe_name_cache: dict[int, str] = {}
+COLD_START_WAIT = 15   # 꺼진 브라우저를 켤 때 첫 창을 기다리는 최대 초(ISSUE-091)
+
+
+def browser_has_window(exe: str) -> bool:
+    """그 브라우저(chrome.exe·msedge.exe)의 보이는 창이 하나라도 있나 — 꺼진 브라우저를 처음 켤 때(ISSUE-091)."""
+    want = os.path.basename(str(exe)).lower()
+    for hwnd in chrome_windows():
+        pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+        if pid not in _exe_name_cache:
+            try:
+                handle = win32api.OpenProcess(win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+                try:
+                    _exe_name_cache[pid] = os.path.basename(win32process.GetModuleFileNameEx(handle, 0)).lower()
+                finally:
+                    win32api.CloseHandle(handle)
+            except Exception:
+                _exe_name_cache[pid] = ""
+        if _exe_name_cache[pid] == want:
+            return True
+    return False
+
+
 def window_aumid(hwnd: int) -> str | None:
     try:
         store = propsys.SHGetPropertyStoreForWindow(hwnd, propsys.IID_IPropertyStore)
@@ -6278,12 +6301,28 @@ class Manager(QMainWindow):
 
     def launch_next(self):
         """대기열 (프로필 키, 주소, 새 창?) 을 0.4초 간격으로 하나씩 띄운다(한꺼번에 띄우면 버벅임).
-        새 창이 아니면 그 프로필의 마지막 창에 새 탭으로 열린다(창이 없으면 새 창)."""
+        새 창이 아니면 그 프로필의 마지막 창에 새 탭으로 열린다(창이 없으면 새 창).
+        브라우저가 꺼져 있으면 첫 창이 뜰 때까지(최대 COLD_START_WAIT 초) 같은 브라우저의 나머지는 기다린다 — 켜지는 중에
+        들어온 다른 프로필 요청을 Chrome 이 버려 소진 8개 중 첫 하나만 뜬 일(ISSUE-091). 다른 브라우저 것은 먼저 띄운다."""
         if not self.launch_queue:
             self.schedule_project_start()
             return
-        key, url, new_window = self.launch_queue.pop(0)
+        cold = self.__dict__.setdefault("_cold_until", {})   # 브라우저 exe 이름 → 첫 창을 기다리는 기한
+        now = time.time()
+        for name in [n for n, until in cold.items() if now >= until or browser_has_window(n)]:
+            cold.pop(name)
+        idx = next((i for i, q in enumerate(self.launch_queue)
+                    if os.path.basename(str(self.profile_info[q[0]]["exe"])).lower() not in cold), None)
+        if idx is None:   # 남은 것이 모두 켜지는 중인 브라우저 것 — 1초 뒤 다시
+            if not self.__dict__.get("_cold_retry"):
+                self._cold_retry = True
+                QTimer.singleShot(1000, lambda: (setattr(self, "_cold_retry", False), self.launch_next()))
+            return
+        key, url, new_window = self.launch_queue.pop(idx)
         info = self.profile_info[key]
+        exe_name = os.path.basename(str(info["exe"])).lower()
+        if not browser_has_window(exe_name):
+            cold[exe_name] = now + COLD_START_WAIT
         args = [info["exe"], f"--profile-directory={info['folder']}"]
         if self.render_box.isChecked():
             args += RENDER_FLAGS   # 브라우저가 이미 켜져 있으면 무시되고, 새로 켜질 때 먹는다

@@ -17,7 +17,7 @@ metadata:
 4. 지비톡 창이 앞에 없으면 **클립보드 글**을 쓴다 — 공문·메일도 복사해 두고 같은 단축키.
 
 - 시험: `python quick_save.py --once --dry-run` (복사해 둔 글로 창만, 시트에 안 씀 → `data_dir()/quick_save/dry-run.jsonl`).
-- 기록: 저장한 줄과 원문은 `data_dir()/quick_save/saved.jsonl`, 시트에 못 쓴 줄은 `pending.jsonl` 에 모였다가 다음 저장 때 함께 들어간다.
+- 기록: 저장한 줄과 원문은 `data_dir()/quick_save/saved.jsonl`, 시트에 못 쓴 줄은 `pending.jsonl` 에 모였다가 다음 저장 때 함께 들어간다. 단계·오류는 `events.log`.
 - 설정(중앙 .env, 모두 선택): `ADMIN_GBETALK__QUICK_SAVE_HOTKEY`(기본 `ctrl+alt+j`), `ADMIN_GBETALK__QUICK_SAVE_MODEL`(기본 `gemini-flash-lite-latest`), `ADMIN_GBETALK__QUICK_SAVE_AI=off`(쪽지 본문을 Gemini 로 보내지 않고 간단 규칙으로만 채움). 시트는 school-todo-kakao 와 같은 `DB_SHEET_ID`·`GOOGLE_SERVICE_ACCOUNT_FILE`.
 
 ## 문자(SMS) 보내기 — `gbetalk_sms.py`
@@ -66,6 +66,7 @@ When an observed failure changes the safe procedure, document both what happened
 
 ## 고칠 때
 
+- 빠른 저장이 "안 된다" → 먼저 켜져 있는지(`data_dir()/quick_save/running.pid`), 그다음 `events.log`(단축키·창·Enter·저장 결과·오류가 한 줄씩). `saved.jsonl` 이 없고 `저장 누름` 줄도 없으면 Enter 가 창에 안 들어간 것(→ ISSUE-QS1).
 - 빠른 저장은 지비톡 창에 **키를 하나도 보내지 않는다** — 본문은 앞 창(`@Messenger…` 클래스)의 `RICHEDIT50W` id 1022 를 UIA 값으로 읽기만(0.4초). 보낸 사람·날짜는 그림으로 그려져 UIA 로 안 읽힌다(→ ISSUE-QS1).
 - 확인 창이 앞으로 못 오면 Enter 가 지비톡으로 간다 → `AttachThreadInput` 으로 앞으로 가져오고, 실패하면 "이 창을 한 번 클릭" 안내. Alt 누르기 요령 금지(→ ISSUE-QS1).
 - Gemini 모델은 가벼운 것: `gemini-3.8-flash` 는 한 줄 요약에 30초, `gemini-flash-lite-latest` 1초. 공용 `GEMINI_MODEL` 은 따르지 않는다(→ ISSUE-QS1).

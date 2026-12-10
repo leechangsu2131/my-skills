@@ -192,21 +192,84 @@ def profile_of(local_state: dict, account: str) -> str:
     return ""
 
 
+def browser_call(method: str, params: dict | None = None, timeout: float = 15) -> dict:
+    """탭이 아니라 브라우저에 CDP 명령 하나."""
+    from cdp_tab import _browser_ws
+    from websockets.sync.client import connect
+    with connect(_browser_ws(), max_size=64 * 1024 * 1024, open_timeout=10) as ws:
+        ws.send(json.dumps({"id": 1, "method": method, "params": params or {}}))
+        end = time.time() + timeout
+        while time.time() < end:
+            m = json.loads(ws.recv(timeout=max(0.1, end - time.time())))
+            if m.get("id") == 1:
+                if "error" in m:
+                    raise RuntimeError(m["error"])
+                return m.get("result", {})
+    raise TimeoutError(method)
+
+
+def context_folder(ctx: str) -> str:
+    """CDP 브라우저 컨텍스트가 어느 프로필 폴더인지 — 그 컨텍스트에 chrome://version 을 잠깐 열어 '프로필 경로'를 읽음."""
+    from cdp_tab import Tab
+    tid = browser_call("Target.createTarget", {"url": "chrome://version", "browserContextId": ctx, "background": True})["targetId"]
+    t = Tab(tid, attach_timeout=8)
+    try:
+        t.wait_ready(extra=0.2, timeout=10)
+        path = t.js("(document.getElementById('profile_path') || {}).innerText || ''") or ""
+    finally:
+        t.close()
+    return Path(path.strip()).name
+
+
+def open_by_cdp(folder: str, url: str, cache_file: Path | None = None) -> str:
+    """그 프로필 창이 이미 떠 있으면 CDP 만으로 그 컨텍스트에 새 탭(탭 id), 없으면 ''.
+    실행 파일을 새로 띄우지 못하는 셸(Antigravity — 새 chrome.exe 가 기존 Chrome 에 못 넘기고 멈춤)에서도 되게(ISSUE-011).
+    컨텍스트↔폴더 짝은 Chrome 을 켤 때마다 바뀌므로 브라우저 주소(켤 때마다 다름)와 함께 cache_file 에."""
+    from cdp_tab import _browser_ws
+    pages = [t for t in browser_call("Target.getTargets")["targetInfos"] if t["type"] == "page" and t.get("browserContextId")]
+    key = _browser_ws()
+    try:
+        cache = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file and cache_file.is_file() else {}
+    except ValueError:
+        cache = {}
+    known = cache.get(key, {}) if isinstance(cache.get(key), dict) else {}
+    for ctx in dict.fromkeys(t["browserContextId"] for t in pages):
+        if ctx not in known:
+            try:
+                known[ctx] = context_folder(ctx)
+            except Exception:
+                continue
+        if known[ctx] == folder:
+            break
+    else:
+        ctx = ""
+    if cache_file:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(json.dumps({key: known}, ensure_ascii=False), encoding="utf-8")
+    if not ctx:
+        return ""
+    return browser_call("Target.createTarget", {"url": url, "browserContextId": ctx, "background": True})["targetId"]
+
+
 def open_in_profile(udd: Path, folder: str, url: str, timeout: float = 20) -> str:
-    """9222 Chrome 의 그 프로필 창에 주소를 열고(실행 파일 --profile-directory) 그 탭 id 를 찾아 돌려준다.
-    CDP 의 새 탭은 처음 프로필(Default)에만 열려서, 다른 프로필은 이렇게 연다(ISSUE-008)."""
+    """그 프로필 창이 없을 때: 실행 파일 --profile-directory 로 9222 Chrome 에 그 프로필 창을 열고 탭 id 를 찾는다.
+    CDP 의 새 탭은 떠 있는 프로필에만 열려서(ISSUE-008)."""
     import subprocess
     import uuid
     mark = f"look={uuid.uuid4().hex[:8]}"
     marked = url + ("&" if "?" in url else "?") + mark
-    subprocess.Popen([str(CHROME_EXE), f"--user-data-dir={udd}", f"--profile-directory={folder}", marked])
+    p = subprocess.Popen([str(CHROME_EXE), f"--user-data-dir={udd}", f"--profile-directory={folder}", marked])
     end = time.time() + timeout
     while time.time() < end:
         time.sleep(1)
         for t in json.loads(urllib.request.urlopen(CDP_HTTP + "/json/list", timeout=5).read()):
             if mark in t.get("url", ""):
                 return t["id"]
-    raise NoChrome(f"그 프로필({folder}) 창에 연 탭이 9222 에 안 보입니다")
+    if p.poll() is None:   # 기존 Chrome 에 못 넘기고 남은 내 chrome.exe 만 정리
+        p.kill()
+    raise NoChrome(f"9222 Chrome 에 {folder} 프로필 창이 없고, 이 셸에서는 Chrome 을 새로 띄워 그 창을 열지 못했습니다"
+                   f"(Antigravity 등). Claude Code·선생님 터미널에서 같은 look 을 한 번 돌리면 그 프로필에 작업반장 탭이 생기고, "
+                   f"그 탭을 닫지 않는 동안은 어디서든 CDP 로 열립니다(ISSUE-011)")
 
 
 def own_tab(account: str, url: str, tab_file: Path):
@@ -228,7 +291,11 @@ def own_tab(account: str, url: str, tab_file: Path):
                 return Tab(tid, attach_timeout=8), in_profile
             except Exception:
                 pass
-    tid = open_in_profile(udd, folder, url)
+    try:
+        tid = open_by_cdp(folder, url, tab_file.parent / "look_contexts.json")
+    except Exception:   # CDP 길이 막혀도 실행 파일 길로
+        tid = ""
+    tid = tid or open_in_profile(udd, folder, url)
     tab_file.parent.mkdir(parents=True, exist_ok=True)
     tab_file.write_text(f"{tid} {folder}")
     return Tab(tid), in_profile
@@ -288,7 +355,11 @@ def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[s
         shot = Path("(없음)")
     if "vercel.com" in (info.get("url") or "") or "Vercel" in (info.get("title") or ""):
         warn.append("Vercel 로그인 화면 — MR 미리보기 주소는 Vercel 로그인에 막혀 못 봄. 운영 주소(homepage-one-khaki-31.vercel.app)로")
-    t.ws.close()   # 탭은 다음에 다시 쓰게 남김(흉내는 연결이 끊기며 풀림)
+    try:   # 본 뒤 빈 화면으로 — 학생 탭이 열린 수업방에 '수업 화면 공유 중'으로 남던 일(ISSUE-011). 로그인은 탭에 남음
+        t.call("Page.navigate", {"url": "about:blank"}, timeout=10)
+    except Exception:
+        pass
+    t.ws.close()   # 탭은 닫지 않음 — 그 프로필 창이 떠 있어야 다음에 CDP 로 열림(흉내는 연결이 끊기며 풀림)
     return {**info, "shot": str(shot), "did": did, "warn": warn, "dialogs": t.dialogs, "device": device}
 
 

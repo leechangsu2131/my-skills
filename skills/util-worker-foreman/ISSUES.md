@@ -6,6 +6,13 @@
 
 ## 🔵 진행 중
 
+### ISSUE-011: Antigravity 2회차 — look 이 프로필 탭을 못 엶, HomePage 푸시 멈춤 (2026-12-10)
+- **증상**: Antigravity 의 `look --teacher`·`--account 1427` 이 모두 `✋ 그 프로필(...) 창에 연 탭이 9222 에 안 보입니다`. 새 chrome.exe 가 끝나지 않고(`HasExited: False`) 남음. 같은 명령이 Claude Code 셸에서는 됨. HomePage `git push` 는 30초 넘게 멈춤.
+- **원인**: ① Antigravity 가 명령을 돌리는 셸에서는 새 chrome.exe 가 이미 켜진 9222 Chrome 에 주소를 넘기지 못함(실행 환경 제한으로 보임). 또 Antigravity 가 정리하면서 작업반장 탭을 닫아, 그 프로필 창이 하나도 없었음. ② 푸시: 전역 git 설정이 gitlab.com 을 changsu4231(옵시디언) 하나로 묶었고(`credential.https://gitlab.com.username`·`provider generic`), 옵시디언 다시 로그인 때 이름 없는 gitlab.com 자격 증명도 changsu4231 것이 됨. HomePage 용 `changsu423@gitlab.com` 자격 증명이 없어 비밀번호 창을 기다림. 저장소가 공개라 읽기(`ls-remote`·`pull`)는 로그인 없이 돼서, 앞서 Claude Code 의 '됨' 확인이 이것을 못 잡음 → 쓰기 확인은 `git push --dry-run`.
+- **해결**: ① `look.open_by_cdp` — 떠 있는 브라우저 컨텍스트마다 chrome://version 을 잠깐 열어 프로필 폴더를 알아내고(짝은 `look_contexts.json`), 그 컨텍스트에 `Target.createTarget(browserContextId)`. chrome.exe 는 그 프로필 창이 없을 때만, 실패하면 남은 chrome.exe 를 끄고 무엇을 하면 되는지 알림. 본 뒤 탭은 about:blank 로(학생 탭이 열린 수업방에 '수업 화면 공유 중'으로 남던 것), 탭은 닫지 않음. Claude Code 에서 0828·1427 탭을 열어 둠. ② (아래 상위 답 — HomePage 자격 증명)
+- → 노하우: `SKILL.md` '대리 확인'(탭을 닫지 않음)·'## 고칠 때'(open_by_cdp), 메모리 gitlab-two-accounts(쓰기 확인은 push --dry-run)
+- **관련 파일**: `look.py`(browser_call·context_folder·open_by_cdp·open_in_profile).
+
 ### ISSUE-010: 긴 프롬프트 없이 한 바퀴 — 바퀴 보고를 인계 자리로 (2026-12-10, 교사 요청)
 - **증상**: 둘째 바퀴를 시키려고 Claude Code 가 Antigravity 에 긴 프롬프트를 써 줌(준비·167 보내기·A/B 목록·TASKS 커밋 규칙·보고 양식). 선생님: "이런 긴 프롬프트 없이도 안티그래비티가 알아서 작업할 수 있도록 해줘야".
 - **원인**: 프롬프트의 대부분은 ① 늘 같은 것(pull·파이썬 경로·저장소에 적고 커밋하는 법·보고 양식·스킬 코드 안 고침)인데 문서에 없었고, ② 바퀴마다 다른 것(상위가 고친 것, 지난 바퀴가 남긴 A/B 목록)은 둘 곳이 없어 대화로만 오갔다.

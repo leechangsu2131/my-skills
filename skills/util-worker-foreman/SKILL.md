@@ -51,7 +51,7 @@ python foreman.py report 홈페이지      # 바퀴 보고 양식(작전판 폴�
 - `--click 글자`(여러 번, 차례대로): 그 글자가 든 단추·링크를 화면 가운데로 옮겨 누름. 쓰기 단추(제출·삭제·보내기·저장·승인·알리기·수업방 열기·시작 …)는 `--write` 없이는 막힘.
 - 계정: **교사 = `--teacher`(0828)**, **학생 = `--account 1427`**(9222 Chrome 의 1427 프로필, 홈페이지 명단 60번 '테스트'로 승인된 구글 계정 — 1427 은 교사 권한 없음). 학생 로그인은 그 프로필에 30일 기억(T79). `--click` 이 구글 로그인으로 보내면 계정 고르기·'계속'을 알아서 누르고 돌아옴.
 - **쓰기 확인**(시험 제출·3D 제출 …)은 학생 60번(1427)으로, 지우기 등 교사 쪽은 0828 로, 글·이름에 '시험' 표시를 붙여 하고 **확인 뒤 바로 지우고 지운 것을 보고**(교사 결정 2026-12-10). 서버 함수·DB 구조·비밀값은 여전히 선생님 몫.
-- 작업반장 탭은 늘 프로필을 정해 연다 — 계정 없음·`--teacher` 는 Default(0828), `--account 1427` 은 그 프로필. (CDP 새 탭은 선생님이 마지막으로 쓴 프로필 창에 열려서.)
+- 작업반장 탭은 늘 프로필을 정해 연다 — 계정 없음·`--teacher` 는 Default(0828), `--account 1427` 은 그 프로필. 그 프로필 창이 떠 있으면 CDP 로, 없을 때만 chrome.exe 로 그 프로필 창을 띄운다. **Antigravity 셸은 chrome.exe 를 띄우지 못하니 작업반장 탭(끝나면 빈 화면)을 닫지 않는다** — 닫혀서 막히면 보고만(Claude Code 가 한 번 열어 둠).
 - **운영 주소만** 본다. MR 미리보기(Vercel 미리보기 주소)는 Vercel 로그인에 막힘 — 경고가 뜨고 사진은 20초에 포기.
 - 화면 글·사진에 학생 이름이 보인다 — 화면 글의 'N번 이름'은 ○○ 로 가리지만 게시판·이야기방 글쓴이는 못 가린다. 사진은 data_dir 에만, 보고·TASKS 에는 옮겨 적지 않는다.
 - 진짜 학생 화면을 바로 바꾸는 단추(공개 스위치·배포 단계·수업방 열기·반 공지)는 `--write` 로도 누르지 않는다 → 선생님 체크리스트.
@@ -108,7 +108,7 @@ python foreman.py report 홈페이지      # 바퀴 보고 양식(작전판 폴�
 - 닫힌 계정 열기는 매니저 `open` + `goto` 만. `resume` 은 '계속'을 보내 버리니 쓰지 않는다 (→ ISSUE-002).
 - 그룹 `board`(작업표 요약)는 매니저 `board_summary` 가 이미 읽어 둔 TASKS(저장소·구글 문서)에서 만든다 — 작업반장은 TASKS 를 직접 읽지 않는다 (→ ISSUE-004).
 - `drafts` 는 기존 drafts.md 맨 위 안내문을 늘 새것으로 바꾼다 — 옛 안내문이 남아 새 기준이 안 보인 일 (→ ISSUE-003).
-- `look` 은 `_shared/cdp_tab`(웹소켓으로 탭 하나) — Playwright `connect_over_cdp` 는 9222 Chrome 을 멈추게 할 수 있어 안 씀(knowhow/neis.md §1). `cdp_tab` 은 이벤트를 버려서 화면 오류는 `addScriptToEvaluateOnNewDocument` 로 페이지 안(`window.__lookErr`)에 모은다. 기기 흉내는 그 연결에만 걸리고 끊으면 풀림. Chrome 136+ 는 기본 프로필 폴더의 원격 조종을 막으므로 9222 는 늘 별도 폴더 (→ ISSUE-008).
+- `look` 은 `_shared/cdp_tab`(웹소켓으로 탭 하나) — Playwright `connect_over_cdp` 는 9222 Chrome 을 멈추게 할 수 있어 안 씀(knowhow/neis.md §1). `cdp_tab` 은 이벤트를 버려서 화면 오류는 `addScriptToEvaluateOnNewDocument` 로 페이지 안(`window.__lookErr`)에 모은다. 기기 흉내는 그 연결에만 걸리고 끊으면 풀림. Chrome 136+ 는 기본 프로필 폴더의 원격 조종을 막으므로 9222 는 늘 별도 폴더 (→ ISSUE-008). 프로필 고르기는 `open_by_cdp`(떠 있는 컨텍스트에 chrome://version 을 열어 '프로필 경로'로 짝 찾기 → `Target.createTarget` 에 `browserContextId`)가 먼저, 실행 파일 `--profile-directory` 는 창이 없을 때만 — Antigravity 셸에서 새 chrome.exe 가 기존 Chrome 에 못 넘기고 멈춤 (→ ISSUE-011).
 - 바퀴 사이 인계는 프롬프트가 아니라 **바퀴 보고**(`report`, 작전판 폴더 `reports\<그룹>-날짜.md`)다. brief 는 그룹마다 마지막 보고의 '남은 일'·'상위 답' 절만 붙인다(`REPORT_SHOWN`). 절 이름을 바꾸면 양식·brief 가 함께 (→ ISSUE-010).
 - 시험은 가짜 상태로만(`python -m pytest -q`). 진짜 `send` 는 시험하지 않는다 — 실제 작업자에게 글이 간다.
 

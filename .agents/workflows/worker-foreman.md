@@ -5,7 +5,7 @@ description: 작업반장(중간 관리자) 한 바퀴 — claude.ai 작업자�
 
 선생님 말은 "/worker-foreman <그룹>" 하나다. 무엇을 할지는 **작전판**과 **지난 바퀴 보고**(brief 에 함께 나옴)가 알려 준다. 기준은 `skills/util-worker-foreman/SKILL.md` '중간 관리자의 순서'(이 파일은 요약). 크롬 프로필 매니저가 켜져 있어야 한다. 그룹 말이 없으면 모든 그룹.
 
-0. 준비: my-skills 폴더에서 `git pull`. 파이썬은 `%LOCALAPPDATA%\Programs\Python\Python311\python.exe`. 이후 `cd skills/util-worker-foreman`. **자잘한 고장은 직접 고친다** — 이 스킬 폴더 버그·PC 환경(9222 탭, git 로그인)은 고치고 시험 통과 → ISSUES 한 항목 → 그 폴더만 커밋(`[작업반장]`)·푸시. 작전판·다른 스킬·비밀값·권한·30분 넘는 일은 보고만(SKILL '중간 관리자의 순서' 0).
+0. 준비: my-skills 폴더에서 `git pull`. 파이썬은 `%LOCALAPPDATA%\Programs\Python\Python311\python.exe`. 이후 `cd skills/util-worker-foreman`. **자잘한 고장은 직접 고친다** — 이 스킬 폴더 버그·PC 환경(9222 탭 등)은 고치고 시험 통과 → ISSUES 한 항목 → 그 폴더만 커밋(`[작업반장]`)·푸시. 작전판·다른 스킬·비밀값·권한·새 로그인 수단(SSH 열쇠·토큰)·30분 넘는 일은 보고만(SKILL '중간 관리자의 순서' 0).
 1. `python foreman.py brief --group <그룹>` — 📋 작전판 + 🔁 지난 바퀴 보고('상위 답'·'남은 일'을 먼저) + 작업자 + 작업표.
 2. 판단에 모자란 작업자만 `chat <이름>`. 닫힌 ❓ 는 한 명씩 `open` → `chat` → 답 → 다음.
 3. 작업자가 '선생님이 PC 에서 돌려 주세요'라고 한 명령은 **읽기만 하는 것이면** 돌린다(SKILL 'PC 명령 돌리기').

@@ -1145,12 +1145,13 @@ def extract_task_title(messages: list[dict], prefix: str = "") -> str | None:
     return f"{prefix.strip()} {found}".strip() if prefix.strip() else found
 
 
-def auto_click_once(hwnd: int, names: list[str]) -> str | None:
-    """창의 웹 페이지에 이름이 정확히 names 중 하나인 단추가 보이고 답을 쓰는 중이 아니면 누른다. 누른 이름 또는 None."""
+def auto_click_once(hwnd: int, names: list[str], skip_if_streaming: bool = True) -> str | None:
+    """창의 웹 페이지에 이름이 정확히 names 중 하나인 단추가 보이고 답을 쓰는 중이 아니면 누른다. 누른 이름 또는 None.
+    권한 요청은 답을 쓰는 도중에 뜨므로 skip_if_streaming=False 로 부른다(ISSUE-092)."""
     auto, client = _uia()
     doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
         auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
-    if not doc or _has_visible_button(doc, auto, client, STOP_NAMES):
+    if not doc or (skip_if_streaming and _has_visible_button(doc, auto, client, STOP_NAMES)):
         return None
     button_type = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
     for name in names:
@@ -1168,6 +1169,46 @@ def auto_click_once(hwnd: int, names: list[str]) -> str | None:
         except Exception:
             continue
     return None
+
+
+# ───── 커넥터 권한 요청 자동 허용(ISSUE-092, 범위는 작업반장 ISSUE-017 교사 결정) ─────
+# 'Claude가 gitlab에서 List merge requests을(를) 사용하려고 합니다 — 거부 / 항상 허용 / 한 번 허용' 에서 작업자가 멈춤.
+ALLOW_ALWAYS_NAMES = ("항상 허용", "Always allow")
+ALLOW_ONCE_NAMES = ("한 번 허용", "Allow once")
+ALLOW_LABEL = {"always": "항상 허용", "once": "한 번 허용", "ask": "직접 확인"}
+_PERM_KO = re.compile(r"(\S{1,40}?)에서\s+([^가-힣]{1,80}?)\s*(?:을\(를\)|를\(을\)|을|를)\s*사용하려고")   # 도구 이름은 영어
+_PERM_EN = re.compile(r"wants to use\s+(.{1,80}?)\s+from\s+(\S{1,40}?)[.?!\s]", re.I)
+READ_TOOL_WORDS = ("list", "get", "search", "read", "fetch", "find", "view", "query", "show", "describe", "retrieve",
+                   "lookup", "browse", "check", "count", "inspect", "preview", "whoami")
+RISKY_TOOL_WORDS = ("delete", "remove", "destroy", "drop", "purge", "trash", "revoke", "send", "email", "mail",
+                    "publish", "deploy", "release", "pay", "purchase", "transfer", "share", "invite", "permission",
+                    "permissions", "secret", "secrets", "token", "tokens", "key", "keys")
+RISKY_TOOL_KO = ("삭제", "지우", "보내", "발송", "공유", "결제", "배포", "권한")
+WRITE_OK_CONNECTORS = ("gitlab", "github")   # 저장소 쓰기(가지·커밋·MR)는 한 번 허용 — 다른 서비스 쓰기는 직접 확인
+
+
+def permission_prompt(text: str | None) -> tuple[str, str] | None:
+    """페이지 글에서 커넥터 권한 요청 (커넥터, 도구 이름). 없으면 None."""
+    flat = " ".join((text or "").split())
+    m = _PERM_KO.search(flat)
+    if m:
+        return m.group(1).removeprefix("Claude가").strip(), m.group(2).strip()
+    m = _PERM_EN.search(flat + " ")
+    if m:
+        return m.group(2).strip(), m.group(1).strip()
+    return None
+
+
+def permission_choice(connector: str, tool: str) -> str:
+    """'always'(읽기 도구) · 'once'(GitLab·GitHub 쓰기) · 'ask'(지우기·보내기·다른 서비스 쓰기·모르는 도구)."""
+    words = re.findall(r"[a-z]+", (tool or "").lower().replace("_", " "))
+    if not words or any(w in RISKY_TOOL_WORDS for w in words) or any(k in (tool or "") for k in RISKY_TOOL_KO):
+        return "ask"
+    if words[0] in READ_TOOL_WORDS:
+        return "always"
+    if (connector or "").lower() in WRITE_OK_CONNECTORS:
+        return "once"
+    return "ask"
 
 
 STALE_PAGE_TEXTS = ("이 페이지는 최신 버전이 아닙니다", "This page is out of date")   # claude.ai 새 판 안내(ISSUE-059)
@@ -2810,11 +2851,44 @@ class TextScanner(QObject):
         self.peek_bg_claude = False
         self.skip_peek: set[int] = set()        # 이미 일시 중지 시각이 잡혀 백그라운드 탭 전환이 불필요한 창
         self.auto_click: list[str] = []          # 비어 있으면 끔
+        self.auto_allow = False                  # 커넥터 권한 요청 자동 허용(ISSUE-092)
+        self.asked_allow: set[tuple[int, str]] = set()   # (창, 도구) — '직접 확인' 알림은 한 번만
         self.last_click: dict[int, float] = {}   # hwnd → 마지막으로 누른 때
         self.last_reload: dict[int, float] = {}  # hwnd → '최신 버전 아님' 새로고침을 누른 때(ISSUE-059)
         self.chat_projects: dict[int, tuple[str, str]] = {}  # hwnd → (대화 주소, 그 대화의 프로젝트) — 주소가 바뀔 때만 다시 읽음
         self.front_hwnds: set[int] = set()       # Claude 탭을 앞에 둘 창(일 그룹, ISSUE-051)
         self.other_since: dict[int, float] = {}  # 창 → Claude 아닌 탭이 앞에 있고 창을 안 쓰기 시작한 때
+
+    def try_allow(self, hwnd: int, text: str | None) -> tuple[str, str, str] | None:
+        """커넥터 권한 요청이 보이면 범위대로 누른다(ISSUE-092) → (선택, 커넥터, 도구) 또는 None.
+        '직접 확인'은 누르지 않고 (창, 도구)마다 한 번만 알린다. 사람이 그 창을 쓰는 중(앞 창 + 30초 안 입력)이면 미룬다."""
+        prompt = permission_prompt(text)
+        if not prompt:
+            return None
+        connector, tool = prompt
+        choice = permission_choice(connector, tool)
+        if choice == "ask":
+            if (hwnd, tool) in self.asked_allow:
+                return None
+            self.asked_allow.add((hwnd, tool))
+            return choice, connector, tool
+        idle = user_idle_seconds()
+        if idle < TYPING_IDLE or (is_foreground_window(hwnd) and idle < 30):
+            diag_log.record_event("auto_allow_skipped", component="text_scanner", reason="user_active")
+            return None
+        previous = win32gui.GetForegroundWindow()
+        try:
+            pressed = auto_click_once(hwnd, list(ALLOW_ALWAYS_NAMES if choice == "always" else ALLOW_ONCE_NAMES),
+                                      skip_if_streaming=False)
+        except Exception as exc:
+            diag_log.record_event("auto_allow_error", component="text_scanner", error_type=type(exc).__name__)
+            return None
+        if not pressed:   # 글은 있는데 단추가 없음(이미 답했거나 접힘)
+            return None
+        if previous != hwnd:
+            time.sleep(0.3)
+            keep_foreground(previous)
+        return choice, connector, tool
 
     def start(self, hwnds: list[int]) -> None:
         if self.busy or not hwnds:
@@ -2919,6 +2993,7 @@ class TextScanner(QObject):
                             if clicked:   # 단추를 누르면 그 창이 앞으로 오므로 쓰던 창을 되돌린다
                                 time.sleep(0.3)
                                 keep_foreground(previous)
+                    allowed = self.try_allow(hwnd, text) if self.auto_allow and page_kind == "claude" else None
                     reloaded = False
                     if (page_kind == "claude" and is_stale_page(text) and user_idle_seconds() >= TYPING_IDLE
                             and time.time() - self.last_reload.get(hwnd, 0) >= RELOAD_COOLDOWN):
@@ -2953,7 +3028,8 @@ class TextScanner(QObject):
                             except Exception as exc:
                                 diag_log.record_event("active_page_read_error", component="text_scanner",
                                                       phase="project", error_type=type(exc).__name__)
-                    out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "claude_tab": claude_tab, "url": url,
+                    out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "allowed": allowed,
+                                 "claude_tab": claude_tab, "url": url,
                                  "recents": recents, "fronted": fronted, "reloaded": reloaded, "project": project}
         except Exception as exc:
             diag_log.record_event("scan_error", component="text_scanner", error_type=type(exc).__name__)
@@ -4557,6 +4633,13 @@ class Manager(QMainWindow):
         self.click_box.setChecked(self.cfg.get("auto_click", False))
         self.click_box.setEnabled(True)
         self.click_box.toggled.connect(self.save)
+        self.allow_box = QCheckBox("권한 요청 자동 허용")
+        self.allow_box.setToolTip("작업자 창에 'Claude가 ○○에서 △△을(를) 사용하려고 합니다'가 뜨면 20초 감시에서 누릅니다(ISSUE-092). "
+                                  "읽기 도구(List·Get·Search …) → 항상 허용, GitLab·GitHub 쓰기 → 한 번 허용. "
+                                  "지우기·보내기·공유·배포, 다른 서비스 쓰기, 모르는 도구는 누르지 않고 알림만. "
+                                  "선생님이 그 창을 쓰는 중이면 미룹니다. 누른 것은 automation.log '권한 요청'.")
+        self.allow_box.setChecked(self.cfg.get("auto_allow", False))
+        self.allow_box.toggled.connect(self.save)
         self.unminimize_box = QCheckBox("최소화된 창 자동으로 뒤에 펼쳐 두기")
         self.unminimize_box.setToolTip("최소화한 창도 10초 안에 지금 하던 작업 뒤쪽으로 다시 펼쳐, 미리보기가 늘 바뀌게 한다(앞을 가리지 않음)")
         self.unminimize_box.setChecked(self.cfg.get("auto_unminimize", False))
@@ -4609,7 +4692,7 @@ class Manager(QMainWindow):
         checks.setVerticalSpacing(2)
         for row, (title, boxes) in enumerate((
             ("읽기·알림", (self.pause_box, self.reply_box, self.reply_toast_box, self.peek_bg_box)),
-            ("자동 처리", (self.auto_close_box, self.click_box, self.front_box)),
+            ("자동 처리", (self.auto_close_box, self.click_box, self.allow_box, self.front_box)),
             ("창·미리보기", (self.max_box, self.unminimize_box, self.render_box, self.filter_box)),
             ("매니저", (self.startup_claude_box, self.auto_restart_box, self.restart_button)),
         )):
@@ -5630,7 +5713,7 @@ class Manager(QMainWindow):
                  "reply_toast": self.reply_toast_box, "peek_bg_claude": self.peek_bg_box, "maximize": self.max_box,
                  "claude_tab_front": self.front_box, "auto_close_paused": self.auto_close_box,
                  "auto_restart": self.auto_restart_box,
-                 "auto_click": self.click_box, "auto_unminimize": self.unminimize_box,
+                 "auto_click": self.click_box, "auto_allow": self.allow_box, "auto_unminimize": self.unminimize_box,
                  "keep_rendering": self.render_box, "startup_open_claude": self.startup_claude_box}
         self.building = True
         try:
@@ -5698,7 +5781,8 @@ class Manager(QMainWindow):
                         peek_bg_claude=self.peek_bg_box.isChecked(), claude_tab_front=self.front_box.isChecked(),
                         auto_close_paused=self.auto_close_box.isChecked(), maximize=self.max_box.isChecked(),
                         auto_restart=self.auto_restart_box.isChecked(),
-                        auto_click=self.click_box.isChecked(), auto_unminimize=self.unminimize_box.isChecked(),
+                        auto_click=self.click_box.isChecked(), auto_allow=self.allow_box.isChecked(),
+                        auto_unminimize=self.unminimize_box.isChecked(),
                         keep_rendering=self.render_box.isChecked(),
                         startup_open_claude=self.startup_claude_box.isChecked())
         if self._tree_columns_dirty:   # 열 너비는 PC 마다 다를 수 있어 사용자가 바꿨을 때만 적는다
@@ -6992,8 +7076,9 @@ class Manager(QMainWindow):
         self.scanner.read_replies = self.reply_box.isChecked()
         self.scanner.peek_bg_claude = self.peek_bg_box.isChecked()
         self.scanner.auto_click = list(self.cfg["auto_click_names"]) if self.click_box.isChecked() else []
+        self.scanner.auto_allow = self.allow_box.isChecked()
         if (self.pause_box.isChecked() or self.reply_box.isChecked() or self.click_box.isChecked()
-                or self.peek_bg_box.isChecked()):
+                or self.allow_box.isChecked() or self.peek_bg_box.isChecked()):
             hwnds = [h for h, st in self.windows.items() if not self.is_claude_excluded(st["key"])]
         else:
             hwnds = [h for h, st in self.windows.items() if st["text_watch"] and not self.is_claude_excluded(st["key"])]
@@ -7077,6 +7162,16 @@ class Manager(QMainWindow):
                 message = f"'{result['clicked']}' 단추를 자동으로 눌렀습니다."
                 self.notify(f"🖱 {self.label(hwnd)}", message)
                 self.statusBar().showMessage(f"{self.label(hwnd)}: {message}", 15000)
+            if result.get("allowed"):   # 커넥터 권한 요청(ISSUE-092)
+                choice, connector, tool = result["allowed"]
+                line = f"{self.label(hwnd)} — {connector} · {tool} → {ALLOW_LABEL[choice]}"
+                if choice == "ask":
+                    automation_log("권한 요청 — 직접 확인", [line + " (지우기·보내기·다른 서비스 쓰기·모르는 도구)"])
+                    self.notify(f"🔐 {self.label(hwnd)}", f"{connector} · {tool} 권한 요청 — 자동 허용 범위 밖이라 직접 눌러 주세요.", 15)
+                else:
+                    automation_log("권한 요청 자동 허용", [line])
+                    self.statusBar().showMessage(f"🔐 {line}", 15000)
+                self.dashboard_note(hwnd, f"🔐 {line}")
             if result.get("reloaded"):
                 automation_log("최신 버전 아님 → 새로고침", [self.label(hwnd)])
                 self.dashboard_note(hwnd, f"🔄 {self.label(hwnd)}: '최신 버전이 아닙니다' 안내 → 새로고침 눌렀습니다")

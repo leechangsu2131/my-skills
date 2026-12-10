@@ -9,6 +9,14 @@
 
 ## 🔵 진행 중
 
+### ISSUE-092: 커넥터 권한 요청 자동 허용 토글 (2026-12-11, 교사 요청 "권한요청 승인 기다리다 끝나버리는 경우가 종종")
+- **증상**: 작업자 창이 'Claude가 gitlab에서 List merge requests을(를) 사용하려고 합니다 — 거부 / 항상 허용 / 한 번 허용'에서 멈춘 채 끝남(계정·도구마다 처음 한 번).
+- **해결**: '자동 처리' 줄에 `권한 요청 자동 허용`(설정 `auto_allow`, 기본 꺼짐). 20초 감시에서 페이지 글로 (커넥터, 도구)를 읽어(`permission_prompt`) 범위대로(`permission_choice`, 작업반장 ISSUE-017 교사 결정): 첫 낱말이 읽기 도구(List·Get·Search …) → '항상 허용', GitLab·GitHub 쓰기 → '한 번 허용', 지우기·보내기·공유·배포·권한·키, 다른 서비스 쓰기, 못 읽은 도구 → 안 누르고 알림 한 번. 답을 쓰는 중에 뜨므로 `auto_click_once(skip_if_streaming=False)`. 사람이 그 창을 쓰는 중(앞 창 + 30초 안 입력)이면 미룸. automation.log '권한 요청 자동 허용'/'권한 요청 — 직접 확인'.
+- **아직 모름**: 실제 문구는 12-10 한 번 본 한국어 줄뿐 — 영어 화면(`wants to use … from …`)·단추 이름은 짐작. 처음 실제로 뜰 때 log 와 `events.jsonl` `auto_allow_*` 로 확인할 것. 다른 저장소인지는 못 가림.
+- **시험**: `test_permission_prompt_parsed_and_choice_follows_teacher_scope`, `test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope`.
+- → 노하우: `KNOWHOW.md` §2('권한 요청에서 멈춤' 줄)
+- **관련 파일**: `chrome_profiles.py`(permission_prompt·permission_choice·TextScanner.try_allow·on_texts·allow_box), 작업반장 `SKILL.md`·ISSUE-017.
+
 ### ISSUE-091: 소진된 것 모두 이어서 — Chrome 이 꺼져 있으면 첫 프로필만 뜸 (2026-12-11, 교사 보고 "6개 프로필에서 안 한다")
 - **본 것**: 12-11 00:39:41 '소진된 것 모두 이어서' 8개(171·163·172·164·165·166·174·Edge 개인). 창이 뜬 것은 171(첫 Chrome)·Edge 둘뿐(events.jsonl `target_count` 2), 나머지 6개는 00:44:42 '소진으로 연 창 이어서 못 함 — 기한 지남'. 그때 Chrome 창이 하나도 없었음(state_log 00:39:21 모두 닫힘). 12-10 07:44 때는 Chrome 창이 여럿 열려 있어 4개 모두 뜸.
 - **원인**: `launch_next` 가 0.4초 간격으로 Popen — 꺼진 Chrome 이 첫 요청으로 켜지는 몇 초 동안 들어온 다른 프로필 요청을 Chrome 이 버림. Edge 는 다른 브라우저라 영향 없음.

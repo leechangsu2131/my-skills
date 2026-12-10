@@ -164,3 +164,11 @@ def test_native_host_name_matches_extension():
     assert f'"{qs.NATIVE_HOST_NAME}"' in bg
     manifest = json.loads((pathlib.Path(qs.EXTENSION_DIR) / "manifest.json").read_text(encoding="utf-8"))
     assert "nativeMessaging" in manifest["permissions"]
+
+
+def test_parse_ai_answer_fixes_wrong_year():
+    # 2026-12-10 실제: 쪽지 "12월 23일" 을 AI 가 2023-12-23 으로 → 지난 날짜로 막혔음
+    ans = '{"date": "2023-12-23", "category": "개인", "text": "학습부진학생 결과 제출"}'
+    assert qs.parse_ai_answer(ans, TODAY)["date"] == date(2026, 12, 23)
+    assert qs.parse_ai_answer('{"date": "2025-01-05", "text": "x"}', TODAY)["date"] == date(2027, 1, 5)
+    assert qs.parse_ai_answer('{"date": "2026-12-01", "text": "x"}', TODAY)["date"] == date(2026, 12, 1)  # 정말 지난 날은 그대로(확인 창이 막아 줌)

@@ -1,6 +1,7 @@
 """지비톡 쪽지 빠른 저장: 쪽지를 보다가 단축키 한 번 → 확인 창에서 Enter → 일정DB(카톡 아침 알림 시트)에 한 줄.
 
     켜기        pythonw quick_save.py              (창 없이 뒤에서 단축키를 기다린다. 처음엔 python 으로 켜서 오류를 본다)
+                수업 비서 실행_수업비서.bat 이 --if-not-running 으로 함께 켠다(교사 요청 2026-12-10)
     끄기        python quick_save.py --stop
     시험        python quick_save.py --once --dry-run   (복사해 둔 글로 확인 창만 띄우고 시트에는 안 쓴다)
     자동 켜기   python quick_save.py --install-startup  (윈도우 시작 프로그램에 바로가기)
@@ -438,6 +439,10 @@ class App:
                         value()
                 except Exception:
                     self.log(f"처리 오류({kind})", sys.exc_info())
+                    try:
+                        self.toast(f"지비톡 빠른 저장 오류 — {self.log_path} 를 확인해 주세요", 5000)
+                    except Exception:
+                        pass
         except queue.Empty:
             pass
         self.root.after(100, self.poll)
@@ -691,6 +696,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--once", action="store_true", help="단축키 없이 지금 클립보드 글로 확인 창 한 번")
     ap.add_argument("--dry-run", action="store_true", help="시트에 쓰지 않고 data_dir 에 기록만")
     ap.add_argument("--stop", action="store_true", help="켜져 있는 것 끄기")
+    ap.add_argument("--if-not-running", action="store_true",
+                    help="이미 켜져 있으면 알림 없이 끝냄(수업 비서 실행 bat 처럼 매일 함께 켤 때)")
     ap.add_argument("--install-startup", action="store_true", help="윈도우 시작 프로그램에 바로가기 만들기")
     args = ap.parse_args(argv)
     load_env()
@@ -712,6 +719,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     mutex = ctypes.windll.kernel32.CreateMutexW(None, False, MUTEX_NAME)  # noqa: F841 (끝날 때까지 쥐고 있음)
     if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        if args.if_not_running:
+            return 0
         ctypes.windll.user32.MessageBoxW(None, f"이미 켜져 있어요. 쪽지를 보다가 {spec} 를 누르세요.",
                                          "지비톡 빠른 저장", 0x40)
         return 0

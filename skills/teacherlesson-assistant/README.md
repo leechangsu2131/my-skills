@@ -4,7 +4,7 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 
 ## 실행
 
-- 바탕화면 `수업 준비 비서` → `실행_수업비서.bat`을 켠다. 수업 비서는 기본 화면 전체, 교과 사이트는 오른쪽 모니터 전체에 열린다. 오른쪽 모니터가 없으면 교과 사이트도 기본 화면 전체에 열린다. 12시간에 한 번 `build_units.py`(단원 개관)도 돌린다.
+- 바탕화면 `수업 준비 비서` → `실행_수업비서.bat`을 켠다. 수업 비서는 기본 화면 전체, 교과 사이트는 오른쪽 모니터 전체에 열린다. 오른쪽 모니터가 없으면 교과 사이트도 기본 화면 전체에 열린다. 12시간에 한 번 `build_units.py`(단원 개관)도 돌린다. 지비톡 쪽지 빠른 저장(Ctrl+Alt+J, `admin-gbetalk/quick_save.py`)도 함께 켠다(이미 켜져 있으면 넘어감).
 - 시간표·완료·연장·미루기·따라잡기는 Supabase를 읽고 쓴다. 중앙 `.env`에 `SUPABASE_URL`(또는 `NEXT_PUBLIC_SUPABASE_URL`)과 `SUPABASE_SERVICE_ROLE_KEY`가 있어야 한다. 진도 서버(5000번)는 이전 Google Sheets 기능을 사용할 때만 필요하다.
 - "수업 사이트 열기"는 수업 도우미 공용 Chrome 프로필(config `chrome_profile`, 기본 `%LOCALAPPDATA%\MusicClassHelper\chrome_profile`, 원격 디버깅 포트 `debug_port` 9233)로 오른쪽 모니터 전체에 창을 연다. Chrome 이 이미 실행 중이어도 새 창을 다시 배치한다. 열 수 있는 주소는 config 의 과목 사이트·바로가기·하이클래스·AI 사이트·NotebookLM 노트북 주소뿐이다. 한 번 로그인하면 그 프로필에 로그인이 유지된다.
 - 9222 포트는 다른 자동화(에듀파인)가 쓰고 있을 수 있어 9233을 쓴다.

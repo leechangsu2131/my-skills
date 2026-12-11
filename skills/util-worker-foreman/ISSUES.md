@@ -277,3 +277,10 @@
 ## 📌 백로그
 
 ## 🟢 해결됨
+
+### ISSUE-030: `drafts <이름> --new` 가 비-채팅(`can_reply is False`) 창에서 막히던 문제 (2026-12-12, 작업반장 수정)
+- **증상**: `160`이 `idle`(대화창 밖, `is_chat: False`, `can_reply: False`) 상태일 때 `drafts 160 --new` 후 `send` 하면 `check_send()`가 `매니저가 이 창에는 답을 못 보낸다고 함`으로 막음.
+- **원인**: `foreman.py` `check_send()`에서 `draft["url"] != NEW_CHAT` 검사가 대화 주소 불일치 줄에만 있고 `card.get("can_reply") is False` 줄에 빠져 있었음. `NEW_CHAT`은 현재 창과 무관하게 `new_chat` 액션으로 새 대화를 여는 동작임.
+- **해결**: `if draft["url"] != NEW_CHAT and card.get("can_reply") is False:`로 수정.
+- **시험**: `python -m pytest -q` (31 passed).
+- **관련 파일**: `foreman.py`(`check_send`).

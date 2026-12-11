@@ -488,7 +488,7 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
         return "대화가 초안 때와 다름 — brief 를 다시 보고 초안을 고칠 것"
     if card.get("status") in ("답하는 중", "보낸 뒤 대기"):
         return "지금 답하는 중 — 끝난 뒤에"
-    if card.get("can_reply") is False:
+    if draft["url"] != NEW_CHAT and card.get("can_reply") is False:
         return "매니저가 이 창에는 답을 못 보낸다고 함"
     return ""
 

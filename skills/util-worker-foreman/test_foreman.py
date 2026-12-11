@@ -47,13 +47,13 @@ def test_brief_is_by_group_open_in_detail_closed_in_one_line():
     assert "- · 기록 없음(닫힘): 166" in text
 
 
-def test_drafts_added_once_only_for_open_cards_needing_answer():
+def test_drafts_added_once_only_for_cards_needing_answer():
     text, added = fm.add_drafts("", state())
-    assert added == ["162", "164"]   # 일하는 중·닫힌 것은 저절로는 칸 없음
+    assert added == ["162", "163", "164"]   # 닫힌 ✅(163)도, 일하는 중·사용량 대기(165)·기록 없음은 칸 없음(ISSUE-027)
     again, added2 = fm.add_drafts(text, state())
     assert added2 == [] and again == text   # 같은 프로필·같은 대화 칸이 있으면 안 더함
     drafts = fm.parse_drafts(text)
-    assert [d["key"] for d in drafts] == ["Profile 2", "Profile 4"]
+    assert [d["key"] for d in drafts] == ["Profile 2", "Profile 3", "Profile 4"]
     assert all(not d["approved"] and not d["text"] for d in drafts)   # 자리 글은 빈 글로
 
 
@@ -106,7 +106,7 @@ def test_drafts_for_named_closed_account_use_last_chat_and_send_says_open_first(
     text, added = fm.add_drafts("", state(), ["163"])
     assert added == ["163"]
     d = fm.parse_drafts(text)[0]
-    assert d["url"] == "https://claude.ai/chat/cccc" and "창 닫힘(open 뒤 보냄)" in text
+    assert d["url"] == "https://claude.ai/chat/cccc" and "창 닫힘(send 가 열고 보냄)" in text
     d["text"] = "다음 일 하세요"
     assert "open 163" in fm.check_send(d, fm.find_card(state(), "163"))
 
@@ -218,7 +218,7 @@ def test_only_one_group_for_now():
     assert fm.only_groups(s, []) is s
     assert fm.group_args(["163", "--group", "투자", "--dry-run"]) == (["투자"], ["163", "--dry-run"])
     _, added = fm.add_drafts("", inv)
-    assert added == ["164"]   # 홈페이지 162 는 안 들어옴
+    assert added == ["163", "164"]   # 홈페이지 162 는 안 들어옴(닫힌 ✅ 163 은 투자라 들어옴)
 
 
 # ---------- 대리 확인 look (ISSUE-008) — 9222 에 붙지 않는 부분만 ----------
@@ -258,7 +258,7 @@ def test_closed_account_asking_ranks_first_and_gets_draft():
     assert home.startswith("## 홈페이지 — ❓2 ⏳1")
     assert home.index("- ❓ 168 (닫힘)") < home.index("### ⏳ 161")
     _, added = fm.add_drafts("", s)
-    assert added == ["162", "168", "164"]   # 닫힌 ❓ 는 저절로, 닫힌 ✅(163)·멈춤(165)은 이름을 줄 때만
+    assert added == ["162", "168", "163", "164"]   # 닫힌 ❓·✅ 는 저절로, 사용량 대기(165)는 이름을 줄 때만
     assert fm.kind_of({"kind": "idle", "hwnd": 0, "closed": {"title": "x"},
                        "recent": {"status": "내 답 필요"}}) == "idle"   # 소진 기록이 있으면 매니저 판단 그대로
 
@@ -331,6 +331,10 @@ def test_send_unconfirmed_skips_mark_sent_and_decision(tmp_path, monkeypatch, ca
     assert not fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
     assert "은정:" not in plan.read_text(encoding="utf-8")
     assert "결과 확인 못 함" in (tmp_path / "sent.log").read_text(encoding="utf-8")
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "✉ 은정 (x): 보내지 못했습니다 — 입력칸에 못 넣음")
+    fm.cmd_send(["--judged"])
+    assert not fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
+    assert "은정:" not in plan.read_text(encoding="utf-8")
 
 
 def test_look_starts_9222_chrome_only_when_off(monkeypatch, tmp_path):
@@ -405,3 +409,43 @@ def test_agy_log_reads_teacher_and_model_text_from_protobuf(tmp_path, monkeypatc
     assert [(s["who"], s["text"]) for s in steps] == [("선생님", "켰다"), ("작업반장", "확인했습니다"),
                                                      ("명령", "python foreman.py brief")]
     assert "🧑 선생님" in al.render(steps) and json_args
+
+
+def test_send_opens_closed_worker_then_sends_but_not_while_usage_waits(tmp_path, monkeypatch, capsys):
+    """닫힌 작업자도 send 가 매니저로 열고 그 대화로 옮긴 뒤 보낸다 — 사용량 대기면 열지 않는다(ISSUE-027)."""
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        "# 작업반장 답 초안\n\n## 163\n- 프로필: Profile 3\n- 대화: https://claude.ai/chat/cccc\n"
+        "- 까닭: 작전판 다음 할 일\n- 승인: [x]\n\n```글\nT5 하세요\n```\n\n"
+        "## 165\n- 프로필: Profile 5\n- 대화: https://claude.ai/chat/ffff\n"
+        "- 까닭: 작전판 다음 할 일\n- 승인: [x]\n\n```글\n계속\n```\n", encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    s = state()
+    posts = []
+
+    def fake_call(method, path, body=None):
+        if method == "POST":
+            posts.append(body)
+            card = fm.find_card(s, body["key"])
+            for g in s["groups"]:
+                for c in g["cards"]:
+                    if c["key"] == card["key"] and body["action"] == "open":
+                        c.update(hwnd=33, open=True, chat_url="https://claude.ai/chat/zzzz")
+                    if c["key"] == card["key"] and body["action"] == "goto":
+                        c.update(chat_url=body["url"])
+            return {"ok": True}
+        return s
+
+    monkeypatch.setattr(fm, "call", fake_call)
+    monkeypatch.setattr(fm.time, "sleep", lambda _x: None)
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "✉ 163: 답을 보냈습니다")
+    fm.cmd_send(["--dry-run"])
+    out = capsys.readouterr().out
+    assert "163: 창을 열고 보낼 수 있음" in out and "165: 안 보냄 — 창이 닫혀 있고 열지 않음 — 사용량 대기" in out
+    assert posts == []
+    fm.cmd_send([])
+    assert [p["action"] for p in posts] == ["open", "goto", "reply"]
+    assert posts[2]["hwnd"] == 33 and posts[2]["url"] == "https://claude.ai/chat/cccc" and posts[2]["text"] == "T5 하세요"
+    d163, d165 = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
+    assert d163["sent"] and not d165["sent"]

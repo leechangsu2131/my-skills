@@ -491,3 +491,36 @@ def test_wait_with_nothing_sent_says_finish_round(tmp_path, monkeypatch, capsys)
     monkeypatch.setattr(fm, "call", lambda *a, **k: state())
     fm.cmd_wait([])
     assert "기다릴 작업자 없음" in capsys.readouterr().out
+
+
+def test_new_chat_draft_is_sent_as_new_chat_and_idle_lists_free_workers_with_tasks(tmp_path, monkeypatch, capsys):
+    """놀고 있는 작업자에게 새 대화로 일 맡기기(ISSUE-029): idle 이 맡길 일을 보이고, '새 채팅' 칸은 new_chat 으로 보냄."""
+    s = state()
+    s["groups"][1]["board"] = {"open": [
+        {"id": "U7", "status": "대기", "worker": "", "text": "배당 기록 정리"},
+        {"id": "U8", "status": "대기", "worker": "claude-web-170", "text": "남이 맡은 일"},
+        {"id": "U9", "status": "검토 !33", "worker": "", "text": "MR 검토"}]}
+    monkeypatch.setattr(fm, "plan_path", lambda g: tmp_path / ("투자.md" if g == "투자" else "없음.md"))
+    (tmp_path / "투자.md").write_text("# 투자", encoding="utf-8")
+    lines = fm.idle_section(s)
+    assert lines[0].startswith("### 투자 — 놀고 있는 3: 163(닫힘), 166(닫힘), 164")   # 165(사용량 대기)는 빠짐
+    assert any("맡길 일 U7" in l for l in lines) and not any("U8" in l for l in lines) and any("곁일(검토) U9" in l for l in lines)
+    assert not any("홈페이지" in l for l in lines)   # 작전판 없는 그룹은 안 나옴
+    text, added = fm.add_drafts("", s, ["164"], new=True)
+    assert added == ["164"] and f"- 대화: {fm.NEW_CHAT}" in text and "- 제목: " in text
+    again, added2 = fm.add_drafts(text, s, ["164"], new=True)
+    assert added2 == []   # 안 보낸 새 채팅 칸이 있으면 또 안 만듦
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(text.replace("- 제목: \n", "- 제목: U7 배당 기록\n").replace("- 승인: [ ]", "- 승인: [x]")
+                      .replace(fm.PLACEHOLDER, "U7 배당 기록 정리를 맡아 주세요."), encoding="utf-8")
+    d = fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]
+    assert d["subject"] == "U7 배당 기록" and fm.check_send(d, fm.find_card(s, "164")) == ""   # 대화 주소 비교 안 함
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    posts = []
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: posts.append(body) or {"ok": True} if m == "POST" else s)
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "📌 164: 'U7 배당 기록' 첫 메시지를 보냈습니다 — …")
+    fm.cmd_send([])
+    assert posts == [{"action": "new_chat", "key": "Profile 4", "hwnd": 14, "text": "U7 배당 기록 정리를 맡아 주세요.",
+                      "title": "U7 배당 기록"}]
+    assert fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]

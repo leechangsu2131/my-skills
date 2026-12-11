@@ -151,6 +151,17 @@ def test_reply_and_run_cmd_actions_are_checked(server):
     assert status == 200 and server.actions.get_nowait()["cmd"] == "python scripts/a.py --x"
 
 
+def test_new_chat_action_needs_window_and_text(server):
+    """ISSUE-094: 작업반장 — 그 창 그룹 프로젝트에 새 대화로 맡기기. 열린 창(hwnd)과 글이 있어야 함."""
+    post = lambda body: _request(server, "POST", f"/api/action?t={server.token}",  # noqa: E731
+                                 body=json.dumps(body, ensure_ascii=False).encode(), headers={"Content-Type": "application/json"})[0]
+    assert post({"action": "new_chat", "key": "P", "hwnd": 0, "text": "일"}) == 400
+    assert post({"action": "new_chat", "key": "P", "hwnd": 7, "text": "  "}) == 400
+    assert server.actions.empty()
+    assert post({"action": "new_chat", "key": "P", "hwnd": 7, "text": " U7 맡아 주세요 ", "title": " U7  배당 "}) == 200
+    assert server.actions.get_nowait() == {"action": "new_chat", "key": "P", "hwnd": 7, "text": "U7 맡아 주세요", "title": "U7 배당"}
+
+
 def test_watch_actions_need_claude_chat_url(server):
     """ISSUE-067: 우클릭 메뉴 — 자동감시·북마크·대화 열기는 claude.ai 대화 주소만."""
     post = lambda body: _request(server, "POST", f"/api/action?t={server.token}", body=json.dumps(body),  # noqa: E731

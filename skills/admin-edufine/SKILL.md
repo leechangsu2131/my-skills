@@ -176,4 +176,4 @@ run_studio.bat
 5. **문서 상태 변경 및 쪽지 발송**: 사용자 요청 범위 안에서만 실행합니다. 비공개 저장 후 해당 문서가 비공개 상태인지 다시 확인합니다. 수신자가 확실하지 않거나 비공개 설정 항목의 의미/근거가 불명확하면 임의 선택하지 말고 확인이 필요한 건으로 남깁니다. 쪽지는 지정된 담당자와 문서번호를 재확인하고 발송합니다.
 
 ## 고칠 때
-- 내 탭이 `install.html`(보안 프로그램 설치 안내)로 가면 먼저 `button.mian_btn` 클릭. 다시 튕기면 콘솔의 `LocalNetworkAccessPermissionDenied` 확인 → 크롬 사이트 권한 '로컬 네트워크 접근'을 교사가 허용(백그라운드 탭엔 권한 창이 안 뜸) (→ ISSUE-015).
+- 에듀파인이 `install.html`(보안 프로그램 설치 안내)로 가면 먼저 `button.mian_btn` 클릭. 다시 튕기면(`LocalNetworkAccessPermissionDenied`) 재설치 말고 `python allow_device_apps.py` — klef.gbe.kr 의 '기기에 있는 앱'(loopback-network) 하나만 허용(교사가 허락한 예외, 다른 사이트·권한으로 넓히지 않음). 프로필이 PC 마다 따로라 PC 마다 한 번 (→ ISSUE-015).

@@ -524,3 +524,44 @@ def test_new_chat_draft_is_sent_as_new_chat_and_idle_lists_free_workers_with_tas
     assert posts == [{"action": "new_chat", "key": "Profile 4", "hwnd": 14, "text": "U7 배당 기록 정리를 맡아 주세요.",
                       "title": "U7 배당 기록"}]
     assert fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
+
+
+def test_check_report_flags_deferred_work_and_unmoved_knowhow():
+    """ISSUE-032: 총괄이 메모로 짚던 것을 작업반장이 바퀴 끝에 스스로 거르게."""
+    from datetime import datetime
+    import foreman as fm
+    text = """# 투자 바퀴 보고
+## 한 일
+- 보냄: 169
+## 선생님 판단 (drafts.md 에 추천안 있음)
+- `은정`: 외부 관점 규칙
+## 선생님 체크리스트 (흉내로 못 보는 것만)
+- [ ] invest-sheet PC 실행 확인: 분위기 수집 명령 따라 해 보기
+- [ ] 도장 실물 시험 출력
+## 도구 문제 (작은 것은)
+- 170 이 20분 넘게 응답 멈춤 상태 — 보고만
+- 168 --new 실패
+## 배운 것 → 옮긴 곳 (명령이)
+- 없음
+## 남은 일 (다음 바퀴가)
+- P9(--spy PC 실행) 작업반장 PC 확인
+- 165·163 (11:40 사용량 풀림) 다음 바퀴 확인
+## 상위 답 (선생님·Claude Code)
+-
+"""
+    since = datetime(2026, 12, 12, 6, 20)
+    out = fm.check_report(text, since, None, None, [{"title": "은정", "why": "작업 지시"}], unread=1,
+                          prev_answers=["- 선생님 결정: 169 넣는다"])
+    joined = "\n".join(out)
+    assert "총괄 메모 1개" in joined
+    assert "P9" in joined and "170" in joined                 # 미룬 일·보고만
+    assert "11:40 사용량" not in joined                       # 사용량 대기는 정당
+    assert "분위기 수집" in joined and "실물 시험 출력" not in joined   # 체크리스트: 명령은 직접, 실물만 남김
+    assert "'없음'인데 도구 문제에 실패" in joined
+    assert "`은정` 의 drafts 칸" in joined
+    assert "169 넣는다" in joined
+    moved = text.replace("- 없음\n## 남은", "- 3d 요령 → `knowhow 투자`\n## 남은")
+    assert any("그룹 요령에 옮겼다고" in x for x in fm.check_report(moved, since, datetime(2026, 12, 11), None, []))
+    assert not any("그룹 요령에 옮겼다고" in x for x in fm.check_report(moved, since, datetime(2026, 12, 12, 6, 50), None, []))
+    clean = "## 남은 일 (x)\n- 162 결과 확인 (일하는 중)\n## 선생님 체크리스트 (x)\n- 없음\n"
+    assert not [x for x in fm.check_report(clean, since, None, None, []) if x.startswith("⚠")]

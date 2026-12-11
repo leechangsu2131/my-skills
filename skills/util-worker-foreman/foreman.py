@@ -728,6 +728,12 @@ def cmd_report(args: list[str]) -> None:
     if not names:
         sys.exit("그룹을 주세요: python foreman.py report 홈페이지 [--last]")
     group = names[0]
+    if "--check" in args:
+        p = latest_report(group)
+        if not p:
+            sys.exit(f"{group} 보고가 아직 없습니다")
+        cmd_check(group, p)
+        return
     if "--last" in args:
         p = latest_report(group)
         print(p.read_text(encoding="utf-8") + f"\n({p})" if p else f"{group} 보고가 아직 없습니다 ({reports_dir()})")
@@ -737,7 +743,86 @@ def cmd_report(args: list[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.is_file():
         path.write_text(REPORT_TEMPLATE.format(group=group, now=now), encoding="utf-8")
-    print(f"보고 양식: {path}\n칸을 채운 뒤 선생님께는 그룹별 한 줄 + 이 경로를 알린다.")
+    print(f"보고 양식: {path}\n칸을 채운 뒤 `report {group} --check` 로 점검(⚠ 가 없을 때까지 고침) → 선생님께 그룹별 한 줄 + 이 경로.")
+
+
+# 보고 점검(ISSUE-032): 총괄이 메모로 하나하나 짚지 않아도, 바퀴 끝에 작업반장이 스스로 걸러 고치게.
+_DEFER = re.compile(r"PC\s*(확인|실행)|직접 확인|보고만|응답.{0,8}멈|멈춘|멈춤 상태|다음 바퀴(에서|에)? ?확인|확인 필요")
+_EXCUSE = re.compile(r"까닭|막힘|막혀|못 함|권한 없|선생님 몫|선생님께|사용량|풀림|초기화|일하는 중|답하는 중")
+_HANDS = re.compile(r"손으로|실물|출력|만지|학생 화면|진짜 학생|막힘|막혀|못 함|권한")
+_FAIL = re.compile(r"실패|안 됨|안됨|못 찾|못 엶|못 넣|오류|막힘")
+
+
+def report_parts(text: str) -> dict[str, list[str]]:
+    """보고 → {절 제목 앞 낱말들: 내용 줄(빈 '-'·'- [ ]' 뺌)}."""
+    parts, cur = {}, None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            cur = line[3:].split(" (")[0].strip()
+            parts[cur] = []
+        elif cur and line.strip() not in ("", "-", "- [ ]") and not line.startswith(">"):
+            parts[cur].append(line.rstrip())
+    return parts
+
+
+def report_time(path: Path | None) -> datetime | None:
+    m = re.search(r"-(\d{8}-\d{4})\.md$", str(path or ""))
+    return datetime.strptime(m.group(1), "%Y%m%d-%H%M") if m else None
+
+
+def check_report(text: str, since: datetime | None, knowhow_mtime: datetime | None, common_mtime: datetime | None,
+                 drafts: list[dict], unread: int = 0, prev_answers: list[str] | None = None) -> list[str]:
+    """보고에서 '작업반장이 할 수 있었던 일을 미룸'·'옮겼다고 했는데 안 옮김' 같은 것을 찾는다. ⚠ 줄 목록(없으면 통과)."""
+    parts, out = report_parts(text), []
+
+    class _P(dict):
+        def get(self, sec, default=None):   # 절 제목 앞부분으로 찾음('배운 것 → 옮긴 곳' 등)
+            return next((v for k, v in parts.items() if k.startswith(sec)), default)
+    P = _P()
+    if unread:
+        out.append(f"⚠ 안 읽은 총괄 메모 {unread}개 — `inbox` 를 읽고 하고 `inbox --done`.")
+    for sec in ("남은 일", "도구 문제"):
+        for line in P.get(sec, []):
+            if _DEFER.search(line) and not _EXCUSE.search(line):
+                out.append(f"⚠ [{sec}] 작업반장이 이번 바퀴에 할 수 있는 일 같음 — 하고 '한 일'로 옮기거나, 못 한 까닭(막힘)을 그 줄에: {line.strip()[:90]}")
+    for line in P.get("선생님 체크리스트", []):
+        if not line.strip().startswith(("- 없음", "- [ ] 없음")) and not _HANDS.search(line):
+            out.append(f"⚠ [체크리스트] 손으로만 되는 것인가? 화면이면 `look`(학생 `--account 1427`), 명령이면 직접 돌리고 지우기: {line.strip()[:90]}")
+    learned = " ".join(P.get("배운 것", []))
+    if since:
+        if "knowhow" in learned and not (knowhow_mtime and knowhow_mtime >= since):
+            out.append("⚠ [배운 것] 그룹 요령에 옮겼다고 했는데 이번 바퀴에 `knowhow` 파일이 안 바뀜 — 실제로 고쳐 쓰기.")
+        if "KNOWHOW" in learned and not (common_mtime and common_mtime >= since):
+            out.append("⚠ [배운 것] KNOWHOW.md 에 옮겼다고 했는데 이번 바퀴에 안 바뀜 — 실제로 고쳐 쓰기(커밋).")
+    tools = " ".join(P.get("도구 문제", []))
+    if re.match(r"-?\s*없음", learned.strip() or "- 없음") and _FAIL.search(tools):
+        out.append("⚠ [배운 것] '없음'인데 도구 문제에 실패가 있음 — 다음에 쓸 요령 한 줄을 그룹 요령·KNOWHOW 에.")
+    titles = [d["title"] for d in drafts if d["why"].startswith("선생님 판단")]
+    for line in P.get("선생님 판단", []):
+        m = re.match(r"-\s*`?([^`:]+?)`?\s*:", line)
+        if m and not line.strip().startswith("- 없음") and not any(t.startswith(m.group(1).strip()) for t in titles):
+            out.append(f"⚠ [선생님 판단] `{m.group(1).strip()}` 의 drafts 칸 까닭이 '선생님 판단: …'이 아님 — `questions` 에 안 나와 선생님·총괄이 못 봄.")
+    if prev_answers:
+        out.append("ℹ 지난 보고 '상위 답' — 각각 했으면 '한 일'에, 못 했으면 '남은 일'에 적었나 확인:")
+        out += [f"   {a.strip()[:110]}" for a in prev_answers]
+    return out
+
+
+def cmd_check(group: str, path: Path) -> None:
+    prev = [p for p in sorted(reports_dir().glob(_BAD_NAME.sub("_", group) + "-*.md")) if p != path]
+    since = report_time(prev[-1]) if prev else None
+    mt = lambda p: datetime.fromtimestamp(p.stat().st_mtime) if p.is_file() else None
+    dp = drafts_path()
+    notes = notes_path()
+    answers = report_parts(prev[-1].read_text(encoding="utf-8")).get("상위 답", []) if prev else []
+    found = check_report(path.read_text(encoding="utf-8"), since, mt(knowhow_path(group)),
+                         mt(Path(__file__).resolve().parent / "KNOWHOW.md"),
+                         parse_drafts(dp.read_text(encoding="utf-8")) if dp.is_file() else [],
+                         len(unread_notes(notes.read_text(encoding="utf-8"))) if notes.is_file() else 0, answers)
+    warns = [x for x in found if x.startswith("⚠")]
+    print(f"보고 점검: {path.name}")
+    print("\n".join(found) if found else "")
+    print(f"→ ⚠ {len(warns)}개 — 고치고 다시 `report {group} --check`." if warns else "→ ⚠ 없음, 통과. 선생님께 그룹별 한 줄 + 경로.")
 
 
 def cmd_drafts(args: list[str]) -> None:

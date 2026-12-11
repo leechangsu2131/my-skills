@@ -702,6 +702,9 @@ def test_permission_prompt_parsed_and_choice_follows_teacher_scope():
     """커넥터 권한 요청(ISSUE-092): 읽기 → 항상 허용, GitLab·GitHub 쓰기 → 한 번 허용, 지우기·보내기·다른 서비스 쓰기 → 직접."""
     text = "앞의 글이 길게 있고 학교에서 쓴 말도 있음\nClaude가 gitlab에서 List merge requests을(를) 사용하려고 합니다\n거부 항상 허용 한 번 허용"
     assert cp.permission_prompt(text) == ("gitlab", "List merge requests")
+    real = ("입력이 필요합니다\n￼\nClaude가 \ngitlab\n에서 \nList merge requests, 설명\n을(를) 사용하려고 합니다\n"
+            "Project id\nchangsu423/homepage\n거부\n항상 허용\n한 번 허용")   # 12-11 164 실제 화면 글
+    assert cp.permission_prompt(real) == ("gitlab", "List merge requests")
     assert cp.permission_prompt("Claude wants to use Create branch from GitHub. Deny") == ("GitHub", "Create branch")
     assert cp.permission_prompt("Claude가 사용했습니다 — 답이 끝남") is None
     assert cp.permission_choice("gitlab", "List merge requests") == "always"
@@ -731,9 +734,9 @@ def test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope
     scanner.read_replies = True
     results = []
     scanner.done.connect(results.append)
-    scanner._run([905])   # 꺼져 있으면 안 누름
-    assert pressed == [] and results[-1][905]["allowed"] is None
-    scanner.auto_allow = True
+    scanner._run([905])   # '알림만'(기본)이면 안 누르고 한 번 알림
+    assert pressed == [] and results[-1][905]["allowed"] == ("ask", "gitlab", "Get file contents")
+    scanner.allow_level = "scope"
     scanner._run([905])
     assert pressed == [(list(cp.ALLOW_ALWAYS_NAMES), False)]   # 답을 쓰는 중이어도 누름
     assert results[-1][905]["allowed"] == ("always", "gitlab", "Get file contents")
@@ -742,6 +745,22 @@ def test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope
     scanner._run([905])
     assert len(pressed) == 1   # 범위 밖은 안 누름
     assert [r[905]["allowed"] for r in results[-2:]] == [("ask", "gitlab", "Delete branch"), None]   # 알림은 한 번만
+    scanner.allow_level = "all"   # 모두 허용 — 범위 밖도 '항상 허용'(ISSUE-093, 교사 결정)
+    scanner._run([905])
+    assert pressed[-1] == (list(cp.ALLOW_ALWAYS_NAMES), False)
+    assert results[-1][905]["allowed"] == ("always", "gitlab", "Delete branch")
+
+
+def test_allow_level_from_old_checkbox_and_choice_by_level():
+    """권한 요청 단계(ISSUE-093): 옛 체크 칸 값을 옮겨 받고, 단계마다 누를 것이 달라짐."""
+    assert cp.allow_level_of({}) == "notify" and cp.allow_level_of({"auto_allow": False}) == "notify"
+    assert cp.allow_level_of({"auto_allow": True}) == "scope"
+    assert cp.allow_level_of({"auto_allow": False, "allow_level": "all"}) == "all"
+    assert cp.allow_level_of({"allow_level": "엉뚱"}) == "notify"
+    assert [v for v, _ in cp.ALLOW_LEVELS] == ["all", "scope", "notify"]   # 위에서 아래로 넓은 것부터
+    assert cp.level_choice("all", "ask") == "always" and cp.level_choice("all", "once") == "always"
+    assert cp.level_choice("scope", "ask") == "ask" and cp.level_choice("scope", "once") == "once"
+    assert cp.level_choice("notify", "always") == "ask"
 
 
 def test_front_due_waits_a_minute_of_not_using_and_skips_dashboard():

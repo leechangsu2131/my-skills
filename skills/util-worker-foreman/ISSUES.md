@@ -6,6 +6,12 @@
 
 ## 🔵 진행 중
 
+### ISSUE-025: 깃허브(my-skills) 그룹 작전판 — 작업반장은 ChatGPT 데스크톱(계획), 따로 도는 그룹 (2026-12-11, 교사 요청)
+- **배경**: 매니저에는 '깃허브' 그룹(claude.ai 7명, 저장소 my-skills)이 있었지만 작전판·요령이 없어 바퀴가 건너뜀. 선생님 말씀: 스킬이 많아 포괄적이어야, 수업 비서가 우선이나 다른 일도 필요, Claude Code 가 가장 많이 일하는 곳, 나눌 수 있으면 나눠 토큰 아끼기. 작업반장은 ChatGPT 데스크톱(계획, Antigravity 도 가능)이고 그 작업반장이 직접 하는 일도 많음.
+- **정한 것(총괄)**: ① 작업반장은 TASKS 를 읽고 일을 고르지 않는다 — my-skills 는 `claim_task.py --next`·`work_status.py`·`pr_queue.py` 가 이미 나눔. 작업자 답은 대부분 "`--next`" 한 줄. ② 답할 때는 그 스킬 폴더만 읽음. ③ 반장 바퀴와 직접 작업은 대화를 나눔, 다른 작업반장의 전체 한 바퀴에서는 건너뜀(작전판 '담당'). ④ 직접 작업은 P 등급 — 막힌 S8 의 교사 PC 확인, `TEACHER_TODO.md` 중 기계로 볼 수 있는 것, 그다음 `--next`. 원래 폴더 브랜치는 안 바꾸고 자기 worktree.
+- → 노하우: OneDrive 작전판·그룹 요령 `깃허브`, `SKILL.md` 중간 관리자 순서(ChatGPT 데스크톱 첫 말·따로 도는 그룹), `.agents/workflows/worker-foreman.md` 한 줄
+- **관련 파일**: `SKILL.md`, `../../.agents/workflows/worker-foreman.md`
+
 ### ISSUE-024: 12-11 11시 바퀴 점검(총괄) — 선생님께 넘긴 일 중 작업반장이 할 수 있던 것 (2026-12-11, 교사 요청 "오늘 한 것 보고 검토 및 개선")
 - **잘한 것**: 총괄 메모 읽고 `inbox --done`, 9222 자동 켜짐 보고에 한 줄, 닫힌 ✅(167·168·169)에도 다음 일, `chat` 이 비어도(168) 저장소 일지로 상태를 보고 보냄, '도구 문제' 칸을 채움.
 - **고칠 것 1 — 체크리스트로 넘긴 것**: ① 홈페이지 "GitLab 파이프라인 실패 로그·CI 분 확인"을 선생님께 넘김. 저장소가 공개라 `curl --ssl-no-revoke "https://gitlab.com/api/v4/projects/<id>/pipelines/<pid>/jobs"` 한 번에 `failure_reason: ci_quota_exceeded`(무료 CI 분 소진, 12-09 23:41 부터)가 나옴. ② 투자 "병합 뒤 `fetch_sentiment.py` 실제 수집 확인"은 작업반장이 돌릴 PC 명령(SKILL '작업자가 부탁한 PC 명령').

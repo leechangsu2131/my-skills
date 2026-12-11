@@ -55,6 +55,18 @@ def test_rows_flags_with_and_without_board():
     assert r["라운지 걷기"]["flag"] == "no_task"    # 대화엔 있고 작업표엔 없음
     assert r["T58"]["flag"] == "done"
     assert r["math-3-2-5-perf"]["flag"] == ""
+    # ISSUE-087: 선생님 확인 대기 둘(같은 작업자·다른 작업자)은 겹침 아님, 진행 중인 서로 다른 작업자 둘은 겹침
+    one_chat = {"a": chats["a"]}
+    for tasks, flag in (
+        ([{"id": "T53", "done": False, "status": "선생님", "owner": "claude-web-164"},
+          {"id": "T58", "done": False, "status": "선생님", "owner": "claude-web-164"}], ""),
+        ([{"id": "T58", "done": False, "status": "선생님", "owner": "claude-web-164"},
+          {"id": "T62", "done": False, "status": "진행", "owner": "claude-web-165"}], ""),
+        ([{"id": "T61", "done": False, "status": "진행", "owner": "claude-web-164"},
+          {"id": "T62", "done": False, "status": "막힘", "owner": "claude-web-165"}], "dup"),
+    ):
+        r3 = {x["key"]: x for x in il.rows(ITEMS, one_chat, "홈", [{"key": "mor-3-2-6-perf", "tasks": tasks}], NOW)}
+        assert r3["mor-3-2-6-perf"]["flag"] == flag, tasks
     # 저장소 없는 그룹: 대화만으로, '작업표에 없음' 은 안 띄움
     r2 = {x["key"]: x for x in il.rows(ITEMS, chats, "홈", None, NOW)}
     assert r2["라운지 걷기"]["flag"] == "" and r2["T58"]["flag"] == "none"

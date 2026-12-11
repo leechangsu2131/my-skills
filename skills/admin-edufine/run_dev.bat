@@ -18,7 +18,7 @@ if exist "%CHROME3%" set "CHROME_EXE=%CHROME3%"
 if not defined CHROME_EXE (
     echo [오류] 크롬 실행 파일을 찾을 수 없습니다.
 ) else (
-    start "" "%CHROME_EXE%" --remote-debugging-port=9222 --user-data-dir="%TEMP%\edufine_chrome_profile" https://gbe.eduptl.kr/bpm_man_mn00_001.do
+    start "" "%CHROME_EXE%" --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\my-skills\chrome-9222" https://gbe.eduptl.kr/bpm_man_mn00_001.do
 )
 
 echo.

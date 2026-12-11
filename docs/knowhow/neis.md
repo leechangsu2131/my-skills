@@ -33,6 +33,7 @@
 - **연결 방식**: Playwright `connect_over_cdp` 는 확장 대상이 많은 프로필에서 120초 넘게 멈춘다 → `/json` 의 페이지 `webSocketDebuggerUrl` 에 웹소켓으로 직접 붙는다(`skills/_shared/cdp_tab.py` 또는 `neis_grading.py` 의 `Tab`). 60초 넘는 작업은 페이지 안에서 비동기로 돌리고 `window.__변수` 에 결과를 남겨 폴링한다. (neis-bot#001)
 - **확장 프로그램 재로드**는 다른 탭의 콘텐츠 스크립트까지 끊는다(`Extension context invalidated`). 꼭 필요할 때만 하고, 한 뒤에는 NEIS 탭을 새로고침하라고 안내한다. (from-neis#004)
 - **세션은 1시간.** 읽고 한참 뒤 저장하려 하면 로그아웃돼 `Inspected target navigated or closed` 로 멈춘다 → 교사에게 재로그인 부탁. (grading#007)
+- **9222 프로필 폴더는 `%LOCALAPPDATA%\my-skills\chrome-9222` 하나**(켜기: `skills/admin-edufine/launch_chrome_only.bat` — 사이트를 열지 않고, 이미 떠 있으면 그냥 끝, 다른 폴더 Chrome 이 9222 를 잡고 있으면 멈춤. 나이스까지 열려면 `admin-neis-bot/launch_chrome.bat`(EVPN·나이스 탭). 9222 는 나이스·에듀파인·작업반장 공용이라 `admin-edufine/launch_chrome.bat`(에듀파인 + 봇 서버까지 켬)을 켜는 용도로 쓰지 않는다, 12-11 교사 "에듀파인 안 쓸 때도 열린다"). PC 마다 따로라 그 PC 에서 처음 켜면 빈 폴더 — 한 번 로그인하면 그다음부터 남는다(12-11). `%TEMP%` 는 저장소 센스가 지워 로그인이 사라지고, Chrome 136+ 는 기본 `User Data` 폴더의 원격 조종을 막는다. 같은 9222 를 두 Chrome 이 켜면 하나는 `127.0.0.1`, 하나는 `::1` 을 잡아 엉뚱한 창에 붙는다 — 켜기 전에 `/json/version` 으로 이미 떠 있는지 본다. 크롬을 모두 끄거나 다른 폴더를 쓰던 옛 실행 파일은 지웠다(neis-bot#019). (edufine#014, worker-foreman#008)
 - **실행할 파이썬**: PATH 의 첫 `python` 이 다른 저장소 venv 일 수 있다('websocket-client 설치' 로 멈춤) → 시스템 Python(`%LOCALAPPDATA%\Programs\Python\Python311\python.exe`). (진행기록 12-03)
 
 ## §2. 화면 열기
@@ -50,7 +51,7 @@
 - **조회 조건은 화면의 `dmSearch` 데이터맵**에 있다(`ayr` 학년도·`sem` 학기·`grd`·`clsCd`·`osuCd` 과목 등). 입력 전에 학년도·학기·반이 맞는지 여기서 확인한다. (neis-bot#013, grading#001)
 - **메뉴만 연 화면은 [조회] 전이라 0행**이다(창체처럼 열자마자 조회되는 화면도 있음) → 비어 있으면 `btnSearch` 를 누르고 다시 읽는다. 결재자지정 창(`p04`)의 `dsMain` 도 조회 전에는 0행. (진행기록 12-03, from-neis#003)
 - **앞 자료가 남아 있다.** [조회] 뒤 '행이 있다'만 보고 읽으면 앞 달·앞 조건의 값을 읽는다 → 조회 전에 데이터셋 `clear()`(필요하면 마감 여부 같은 데이터맵 값도) 비우고, 다시 채워질 때까지 기다린다. **화면 출력 칸의 값을 직접 바꾸면 바인딩이 끊겨** 다시 안 채워진다 — 데이터맵 값만 비운다. (neis-bot#017)
-- **학생의 실제 출결 기록은 신청 목록이나 집계로 확인하지 않는다.** 교외체험학습·결석 신청이 완결돼도 출결부 입력은 별도다. [학적]-[출결관리]-[출결관리]의 월별 출결부에서 학년·반을 확인하고 달마다 조회한다. 조회 전 `dsSelectMonthAtted.clear()`와 `dmFinInfo.atteFinYn` 초기화를 하고, 결과가 채워진 뒤 선택 월(`cmbMm`)과 `dmSearch.ocrnMm`이 일치하는지 확인한다. 학생 이름·날짜 칸만 필요한 범위에서 읽고, 신청현황을 기록현황으로 대신하지 않는다. (neis-bot#017·#019)
+- **학생의 실제 출결 기록은 신청 목록이나 집계로 확인하지 않는다.** 교외체험학습·결석 신청이 완결돼도 출결부 입력은 별도다. [학적]-[출결관리]-[출결관리]의 월별 출결부에서 학년·반을 확인하고 달마다 조회한다. 조회 전 `dsSelectMonthAtted.clear()`와 `dmFinInfo.atteFinYn` 초기화를 하고, 결과가 채워진 뒤 선택 월(`cmbMm`)과 `dmSearch.ocrnMm`이 일치하는지 확인한다. 학생 이름·날짜 칸만 필요한 범위에서 읽고, 신청현황을 기록현황으로 대신하지 않는다. (neis-bot#017·#020)
 - **누르지 않고 화면 동작 알아내기**: eXBuilder 컨트롤의 `_eventListenerList.click`(그리드는 `['cell-click']`)에 처리기 함수가 있다. `String(fn)` 으로 소스를 읽으면 어떤 팝업(`…_p03` 등)을 여는지, 서버에 저장하는지 화면 데이터셋에만 붙이는지 알 수 있다. 새 화면을 조사할 때 가장 먼저 쓸 방법. (neis-bot#016)
 - **스크롤 아래 행(가상 스크롤)**은 DOM 이 없어 클릭할 수 없다 → 그리드 처리기를 직접 부른다:
   ```javascript
@@ -106,7 +107,7 @@
 
 | 화면 | 메뉴 ID | 화면 ID(page) | 핵심 | 자세히 |
 |---|---|---|---|---|
-| 출결관리(일일출결) | `AMELS40057` | `els_srgaa01_m00` 안 `m02` | 기록 확인은 월 `cmbMm`(`08` 꼴)마다 `btnSelect`; 조회 전 데이터셋·마감값 초기화 후 결과 월(`dmSearch.ocrnMm`) 일치 확인. 날짜 칸 `chulgyul1~31`: `♡` 질병·`♥` 미인정·`▲` 기타·`△` 출석인정 결석. 마감 `dmFinInfo.atteFinYn`, 학사일정 `dsSelectmonthEventd`(`ddcDdScCd` 0=수업하는 행사·1=공휴일·2=휴업일). 연속입력 `rdbAtteScCd=99`+`rdbAllChk`(01 질병·02 미인정·03 기타·04 출석인정) → 칸 누르면 바로 저장, 다시 누르면 삭제. 끝나면 00 으로. **결재 완결된 신청서도 출결부에 자동으로 안 들어간다**(담임이 넣음) | neis-bot#017·#019, grading#007 |
+| 출결관리(일일출결) | `AMELS40057` | `els_srgaa01_m00` 안 `m02` | 기록 확인은 월 `cmbMm`(`08` 꼴)마다 `btnSelect`; 조회 전 데이터셋·마감값 초기화 후 결과 월(`dmSearch.ocrnMm`) 일치 확인. 날짜 칸 `chulgyul1~31`: `♡` 질병·`♥` 미인정·`▲` 기타·`△` 출석인정 결석. 마감 `dmFinInfo.atteFinYn`, 학사일정 `dsSelectmonthEventd`(`ddcDdScCd` 0=수업하는 행사·1=공휴일·2=휴업일). 연속입력 `rdbAtteScCd=99`+`rdbAllChk`(01 질병·02 미인정·03 기타·04 출석인정) → 칸 누르면 바로 저장, 다시 누르면 삭제. 끝나면 00 으로. **결재 완결된 신청서도 출결부에 자동으로 안 들어간다**(담임이 넣음) | neis-bot#017·#020, grading#007 |
 | 결석신고서관리 | `AMEDS40531` | `eds_eaaae03_m01` | 상세 저장 `/eds_eaa_ae03_003.do`. 결재 진행·완료면 편집 잠김. 첨부는 RAONK 업로더 iframe(파일 수·선택 수를 맞춰 본 뒤 받기) | from-neis#003·#007·#010 |
 | 교외체험학습 신청서관리 | `AMEDS40501` | `eds_eaaae01_m01`, 상세 `p01` | `dsStdntListForAply`, ID `ousExperLrnAplyId`. [저장]→[접수] (`btnUpdate`). 전일인데 교시가 빈 줄은 `99` | from-neis#005 |
 | 교외체험학습 보고서관리 | `AMEDS40511` | `eds_eaaae02_m01`, 상세 `p01` | `dsStdntListForRlt`, ID `ousExperLrnRltId`(신청서 ID 와 같을 수 있음 → `종류:ID` 로 구분). [저장] 없음 | from-neis#005 |
@@ -131,6 +132,7 @@
 | 보이는 것 | 원인 | 처방 | 절 |
 |---|---|---|---|
 | `자료권한이 존재하지 않습니다.[CM000]` | 결석신고서·체험학습 화면(eds)을 연 뒤 이미 열린 출결관리의 권한이 바뀜 | 신청서 화면은 읽고 닫고, 출결관리 탭을 닫았다 다시 연다 | §2, §7 |
+| 다시 로그인했는데 `나이스가 열리지 않았습니다(로그인·인증서 확인).` | 전용 탭이 `executeNeisLogout.do` 로그아웃 화면에 남아 그 탭을 다시 씀 | 로그아웃 주소인 전용 탭은 닫고 업무포털 링크로 새로 연다(classmanage-semester-grading ISSUE-009) | §1 |
 | `저장할 내역이 없습니다` | 데이터셋만 바꿔 `mbIsModified` 가 false | 고침 처리기를 먼저 태움 | §4 |
 | '저장 ✅' 인데 재조회하면 빈칸 | 확인창 `optMsg` 가 빈 1초 사이에 '확인' | 글이 보인 뒤 누름, 확인은 재조회 값 | §5, §4 |
 | `2개 이상의 메뉴가 선택 되었습니다` | 메뉴 열기를 여러 번 부름 | 한 번 부르고 기다림, 쌓인 창은 항목을 골라 없앰 | §2 |

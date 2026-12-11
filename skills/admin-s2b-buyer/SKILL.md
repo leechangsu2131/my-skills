@@ -38,7 +38,7 @@ python s2b_cdp.py delete <견적접수코드> ...
 python s2b_cdp.py edufine-xls <견적접수코드>,<견적접수코드> [출력.xls]
 ```
 
-- Chrome 을 `--remote-debugging-port=9222` 로 띄워 둬야 한다(admin-edufine `launch_chrome_default.bat`).
+- Chrome 을 `--remote-debugging-port=9222` 로 띄워 둬야 한다(admin-edufine `launch_chrome_only.bat` — 9222 공용 크롬).
 - 탭 id 는 `my-skills-data\admin-s2b-buyer\cdp_tab_id.txt` 에 저장하고 다시 붙는다. Chrome 이 재시작되면 새 탭을 연다.
 - 공통 CDP 도우미: `skills/_shared/cdp_tab.py`.
 

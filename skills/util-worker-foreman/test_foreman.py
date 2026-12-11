@@ -1,0 +1,407 @@
+"""작업반장 시험 — 가짜 현황판 상태만 쓴다. 진짜 매니저에 묻거나 보내지 않는다."""
+import json
+from datetime import datetime
+
+import pytest
+
+import foreman as fm
+
+URL_A = "https://claude.ai/chat/aaaa"
+URL_B = "https://claude.ai/chat/bbbb"
+
+
+def state():
+    return {
+        "groups": [
+            {"name": "홈페이지", "cards": [
+                {"key": "Profile 1", "name": "161", "kind": "run", "status": "답하는 중", "hwnd": 11, "open": True,
+                 "chat_url": URL_A, "chat_title": "일하는 중"},
+                {"key": "Profile 2", "name": "162", "kind": "ask", "kind_note": "질문으로 끝남", "status": "내 답 필요",
+                 "hwnd": 12, "open": True, "chat_url": URL_B, "chat_title": "질문",
+                 "work": {"doing": "T1 만들기", "blocked": "권한"}, "last": "어느 쪽이 좋을까요?",
+                 "rec_label": "판단", "repo": "T1 브랜치 푸시됨"},
+            ]},
+            {"name": "투자", "repo": "invest-sheet", "cards": [
+                {"key": "Profile 3", "name": "163", "kind": "idle", "open": False, "hwnd": 0,
+                 "recent": {"url": "https://claude.ai/chat/cccc", "title": "옛 일", "status": "끝남", "seen": "2026-12-08T16:22"}},
+                {"key": "Profile 5", "name": "165", "kind": "stopped", "kind_note": "03:20 풀림 · 닫을 때 작업 중 멈춤",
+                 "open": False, "hwnd": 0, "closed": {"state": "interrupted", "label": "중단됨", "title": "손실한도", "at": "22:24"}},
+                {"key": "Profile 6", "name": "166", "kind": "idle", "open": False, "hwnd": 0},
+                {"key": "Profile 4", "name": "164", "kind": "done", "kind_note": "답이 끝남", "status": "끝남",
+                 "hwnd": 14, "open": True, "chat_url": "https://claude.ai/chat/dddd", "chat_title": "끝"},
+            ]},
+        ],
+        "todo": [{"text": "❓ 162: 질문으로 끝남"}],
+        "log": [],
+    }
+
+
+def test_brief_is_by_group_open_in_detail_closed_in_one_line():
+    text = fm.make_brief(state(), datetime(2026, 12, 9, 23, 0))
+    home, invest = text.index("## 홈페이지"), text.index("## 투자")
+    assert home < text.index("### ❓ 162") < text.index("### ⏳ 161") < invest   # 그룹 안은 살펴볼 차례
+    assert "하는 일: T1 만들기 / 막힘: 권한" in text and "저장소 일지: T1 브랜치 푸시됨" in text
+    assert "## 투자 — ⏸1 ✅2 ·1 · 저장소 invest-sheet" in text
+    assert "- ⏸ 165 (닫힘) — 03:20 풀림 · 닫을 때 작업 중 멈춤 · 멈춘 대화 「손실한도」(22:24 중단됨)" in text
+    assert "- ✅ 163 (닫힘) · 최근 「옛 일」 끝남 · 12-08 16:22 봄" in text   # 닫혀도 마지막 대화 상태로(ISSUE-007)
+    assert "- · 기록 없음(닫힘): 166" in text
+
+
+def test_drafts_added_once_only_for_open_cards_needing_answer():
+    text, added = fm.add_drafts("", state())
+    assert added == ["162", "164"]   # 일하는 중·닫힌 것은 저절로는 칸 없음
+    again, added2 = fm.add_drafts(text, state())
+    assert added2 == [] and again == text   # 같은 프로필·같은 대화 칸이 있으면 안 더함
+    drafts = fm.parse_drafts(text)
+    assert [d["key"] for d in drafts] == ["Profile 2", "Profile 4"]
+    assert all(not d["approved"] and not d["text"] for d in drafts)   # 자리 글은 빈 글로
+
+
+def filled(approve="x"):
+    text, _ = fm.add_drafts("", state())
+    first = text.index("## 162")
+    sec = text[first:].replace("- 까닭: \n", "- 까닭: 묻는 말에 답\n", 1).replace(
+        "- 승인: [ ]", f"- 승인: [{approve}]", 1).replace(fm.PLACEHOLDER, "1번으로 해 주세요.", 1)
+    return text[:first] + sec
+
+
+def test_parse_approved_and_mark_sent():
+    d = fm.parse_drafts(filled())[0]
+    assert d["approved"] and d["text"] == "1번으로 해 주세요." and d["url"] == URL_B
+    sent = fm.mark_sent(filled(), d, "12-09 23:10 — 보냄")
+    again = fm.parse_drafts(sent)
+    assert again[0]["sent"] and not again[1]["sent"]   # 그 칸만
+    assert "- 승인: [x]\n- 보냄: 12-09 23:10 — 보냄" in sent
+    assert not fm.parse_drafts(filled(approve=" "))[0]["approved"]
+
+
+@pytest.mark.parametrize("change, why", [
+    (lambda c: c.update(chat_url=URL_A), "대화가 초안 때와 다름"),
+    (lambda c: c.update(status="답하는 중"), "답하는 중"),
+    (lambda c: c.update(hwnd=None), "창이 닫혀 있음"),
+    (lambda c: c.update(can_reply=False), "답을 못 보낸다"),
+])
+def test_send_refuses_when_unsafe(change, why):
+    d = fm.parse_drafts(filled())[0]
+    card = fm.find_card(state(), "Profile 2")
+    assert fm.check_send(d, card) == ""
+    change(card)
+    assert why in fm.check_send(d, card)
+    assert "비어" in fm.check_send({**d, "text": ""}, fm.find_card(state(), "Profile 2"))
+
+
+def test_find_card_by_name_worker_or_key():
+    s = state()
+    assert fm.find_card(s, "162")["key"] == "Profile 2"
+    assert fm.find_card(s, "Profile 4")["name"] == "164"
+    assert fm.find_card(s, "없음") is None
+
+
+def test_manager_off_is_reported(tmp_path):
+    with pytest.raises(fm.ManagerOff):
+        fm.call("GET", "/api/state", info_path=tmp_path / "없음.json")
+
+
+def test_drafts_for_named_closed_account_use_last_chat_and_send_says_open_first():
+    text, added = fm.add_drafts("", state(), ["163"])
+    assert added == ["163"]
+    d = fm.parse_drafts(text)[0]
+    assert d["url"] == "https://claude.ai/chat/cccc" and "창 닫힘(open 뒤 보냄)" in text
+    d["text"] = "다음 일 하세요"
+    assert "open 163" in fm.check_send(d, fm.find_card(state(), "163"))
+
+
+def test_open_refused_while_usage_waits():
+    s = state()
+    assert "03:20 풀림" in fm.open_blocker(fm.find_card(s, "165"))
+    assert fm.open_blocker(fm.find_card(s, "165"), force=True) == ""
+    assert fm.open_blocker(fm.find_card(s, "163")) == ""
+    assert "사용량 대기" in fm.open_blocker({"pause": "⏸ 00:20까지 (1시간)"})
+    assert fm.open_blocker({"pause": "⚠ 90% 사용 · 00:20 초기화"}) == ""   # 90% 경고는 멈춘 게 아님
+
+
+# ---------- 작전판 (ISSUE-004) ----------
+
+def test_brief_shows_group_board_and_plan():
+    s = state()
+    s["groups"][1]["board"] = {"error": "", "counts": {"보고됨": 58, "대기": 6},
+                               "open": [{"id": "P3", "status": "대기", "worker": "", "text": "margin_history 고치기"}]}
+    text = fm.make_brief(s, datetime(2026, 12, 10), {"투자": "# 투자 작전판\n\n## 선생님에게 물을 것\n- 규칙 변경"})
+    inv = text[text.index("## 투자"):]
+    assert "- 작업표: 보고됨 58 · 대기 6" in inv and "  - P3 [대기] — margin_history 고치기" in inv
+    assert "📋 작전판" in inv and "    - 규칙 변경" in inv
+    assert "📋 작전판" not in text[:text.index("## 투자")]   # 작전판 없는 그룹엔 안 붙음
+
+
+def test_last_round_report_carries_left_work_and_upper_answer(tmp_path, monkeypatch):
+    """바퀴 보고의 '남은 일'·'상위 답'이 다음 brief 에 나온다 — 긴 프롬프트 없이 이어가게(ISSUE-010)."""
+    monkeypatch.setenv("UTIL_WORKER_FOREMAN__PLANS_DIR", str(tmp_path))
+    fm.cmd_report(["투자"])
+    p = fm.latest_report("투자")
+    assert p and p.parent == tmp_path / "reports"
+    empty = fm.report_sections(p.read_text(encoding="utf-8"))
+    assert empty == ["## 남은 일 (다음 바퀴가 이어서)", "## 상위 답 (선생님·Claude Code)"]   # 빈 '-' 줄은 안 보임
+    text = p.read_text(encoding="utf-8").replace("## 남은 일 (다음 바퀴가 이어서)\n-", "## 남은 일 (다음 바퀴가 이어서)\n- T48 교사 화면 다시")
+    text = text.replace("## 상위 답 (선생님·Claude Code)\n-", "## 상위 답 (선생님·Claude Code)\n- look 고침, 다시 보기")
+    brief = fm.make_brief(state(), datetime(2026, 12, 10), {"투자": "# 투자 작전판"}, {"투자": (p, text)})
+    inv = brief[brief.index("## 투자"):]
+    assert "🔁 지난 바퀴 보고" in inv and "    - T48 교사 화면 다시" in inv and "    - look 고침, 다시 보기" in inv
+    assert "보냄:" not in inv   # 한 일 절은 안 붙음
+
+
+def test_group_knowhow_template_shown_in_brief_only_when_filled(tmp_path, monkeypatch, capsys):
+    """그룹 요령(작업반장 몫 노하우)은 빈 틀이면 brief 에 안 붙고, 채운 줄만 절 제목과 함께 붙는다.
+    바퀴 보고에는 '배운 것 → 옮긴 곳' 칸이 있다(ISSUE-018)."""
+    monkeypatch.setenv("UTIL_WORKER_FOREMAN__PLANS_DIR", str(tmp_path))
+    fm.cmd_knowhow(["투자"])
+    path = tmp_path / "knowhow" / "투자.md"
+    empty = path.read_text(encoding="utf-8")
+    assert fm.knowhow_lines(empty) == []
+    brief = fm.make_brief(state(), datetime(2026, 12, 10), {}, {}, {"투자": empty})
+    assert "🧰" not in brief
+    filled = empty.replace("## 저장소·명령 (경로, 쓸 파이썬, 푸시·로그인)\n-",
+                           "## 저장소·명령 (경로, 쓸 파이썬, 푸시·로그인)\n- 스크립트는 Python313 으로 (→ 투자-20261210)")
+    brief = fm.make_brief(state(), datetime(2026, 12, 10), {}, {}, {"투자": filled})
+    inv = brief[brief.index("## 투자"):]
+    assert "🧰 그룹 요령" in inv and "    ## 저장소·명령 (경로, 쓸 파이썬, 푸시·로그인)" in inv
+    assert "    - 스크립트는 Python313 으로 (→ 투자-20261210)" in inv and "화면·대리 확인" not in inv   # 빈 절은 안 붙음
+    fm.cmd_report(["투자"])
+    assert "## 배운 것 → 옮긴 곳" in fm.latest_report("투자").read_text(encoding="utf-8")
+
+
+def test_decision_appended_to_plan_section():
+    plan = fm.PLAN_TEMPLATE.format(group="투자")
+    once = fm.note_decision(plan, "- 12-10 은정: 분할 매도 → 답: 추천대로")
+    twice = fm.note_decision(once, "- 12-10 171: Drive 에도 → 답: 네")
+    sec = twice[twice.index("## 결정 기록"):]
+    assert sec.splitlines()[1:3] == ["- 12-10 은정: 분할 매도 → 답: 추천대로", "- 12-10 171: Drive 에도 → 답: 네"]
+    mid = fm.note_decision("## 결정 기록\n- a\n\n## 다른 절\n- b\n", "- c")
+    assert mid == "## 결정 기록\n- a\n- c\n\n## 다른 절\n- b\n"   # 다음 절 앞에
+    assert fm.note_decision("# 판", "- x").endswith("## 결정 기록\n- x\n")
+
+
+def test_old_drafts_head_is_refreshed_and_why_parsed():
+    old = "# 작업반장 답 초안\n\n> 옛 안내\n\n## 162\n- 까닭: 선생님 판단 — 추천 A\n- 승인: [ ]\n"
+    new = fm.refresh_head(old)
+    assert new.startswith(fm.DRAFTS_HEAD) and "옛 안내" not in new and "## 162" in new
+    assert fm.parse_drafts(new)[0]["why"] == "선생님 판단 — 추천 A"
+
+
+# ---------- 중간 관리자가 보냄 · 선생님 판단은 막음 (ISSUE-006) ----------
+
+def test_teacher_judgment_draft_needs_judged_flag():
+    d = fm.parse_drafts(filled())[0]
+    card = fm.find_card(state(), "Profile 2")
+    assert fm.check_send(d, card) == ""   # 중간 관리자가 스스로 판단한 칸은 그냥 보냄
+    judged = {**d, "why": "선생님 판단 — 추천 A / 다른 안 B"}
+    assert "선생님 판단" in fm.check_send(judged, card)
+    assert fm.check_send(judged, card, judged=True) == ""
+
+
+def test_brief_lists_commands_from_reply():
+    s = state()
+    s["groups"][0]["cards"][1]["commands"] = [{"cmd": "python x.py --gaps", "ok": True, "why": ""},
+                                              {"cmd": "python y.py", "ok": False, "why": "저장소 밖"}]
+    text = fm.make_brief(s, datetime(2026, 12, 10))
+    assert "- 답에 있는 명령: `python x.py --gaps`" in text
+    assert "- 답에 있는 명령: `python y.py` (매니저 허용 목록 밖: 저장소 밖)" in text
+
+
+def test_only_one_group_for_now():
+    """'우선 투자만'(ISSUE-006): --group 이면 그 그룹 카드·작업자의 할 일만."""
+    s = state()
+    s["todo"] = [{"text": "❓ 162: 질문", "who": "162"}, {"text": "❓ 164: 질문", "who": "164"},
+                 {"text": "⚠ 투자: P3 — 두 곳에서 맡음", "who": ""}]
+    inv = fm.only_groups(s, ["투자"])
+    assert [g["name"] for g in inv["groups"]] == ["투자"]
+    assert [t["text"] for t in inv["todo"]] == ["❓ 164: 질문", "⚠ 투자: P3 — 두 곳에서 맡음"]
+    assert fm.only_groups(s, []) is s
+    assert fm.group_args(["163", "--group", "투자", "--dry-run"]) == (["투자"], ["163", "--dry-run"])
+    _, added = fm.add_drafts("", inv)
+    assert added == ["164"]   # 홈페이지 162 는 안 들어옴
+
+
+# ---------- 대리 확인 look (ISSUE-008) — 9222 에 붙지 않는 부분만 ----------
+
+def test_look_guards_write_buttons_and_login_redirect():
+    import look as lk
+    assert lk.is_write("제출하기") and lk.is_write("선택 삭제") and lk.is_write("🚀 수업방 열기 (HC302)")
+    assert not lk.is_write("안 낸 사람 3명 ▾") and not lk.is_write("단원평가 배포 관리")
+    with pytest.raises(ValueError, match="--write"):   # Chrome 에 붙기 전에 막힘
+        lk.look("https://x/a.html", clicks=["선택 삭제"])
+    for live in ("✅ 완전 배포", "시험 배포 · 오답노트 미배포", "🚀 수업방 열기 (HC302)", "알리기"):
+        with pytest.raises(ValueError, match="안 누름"):   # 진짜 학생 화면이 바뀌는 단추는 --write 로도
+            lk.look("https://x/a.html", clicks=[live], write=True)
+    assert lk.host_warning("https://a.gitlab.io/classroom/teacher.html", "https://b.vercel.app/").startswith("로그인 뒤 다른 곳")
+    assert lk.host_warning("https://b.vercel.app/t.html", "https://b.vercel.app/t.html") == ""
+    sb = "https://x.supabase.co/auth/v1/authorize?provider=google&redirect_to=y"
+    assert lk.with_select_account(sb) == sb + "&prompt=select_account"   # 9222 에 계정이 둘일 때 고르게
+    assert lk.with_select_account(sb + "&prompt=consent") == sb + "&prompt=consent"
+    assert json.dumps("1427") in lk.pick_account_js("1427")
+    shown = lk.mask_names("1번\n● 가나다\n2번\n라마\n제출 17/19명 · 안 낸 사람 2명\n4번 가나다, 16번 라마바\n수학 2단원")
+    assert shown == "1번\n○○\n2번\n○○\n제출 17/19명 · 안 낸 사람 2명\n4번 ○○, 16번 ○○\n수학 2단원"
+    ls = {"profile": {"info_cache": {"Default": {"user_name": ""}, "Profile 3": {"user_name": "a1427@school.kr"}}}}
+    assert lk.profile_of(ls, "1427") == "Profile 3" and lk.profile_of(ls, "0828") == ""   # 프로필을 바꿔 로그인한 계정
+    assert json.dumps("안 낸") in lk.click_js("안 낸") and set(lk.DEVICES) == {"tablet", "phone", "desktop"}
+
+
+# ---------- 닫힌 계정도 마지막 대화 상태로 (ISSUE-007) ----------
+
+def test_closed_account_asking_ranks_first_and_gets_draft():
+    """홈페이지 12-10: 닫힌 164·166·168 이 '내 답 필요'인데 '· 쉬는 중'으로 묻혔다."""
+    s = state()
+    s["groups"][0]["cards"].append({"key": "Profile 8", "name": "168", "kind": "idle", "open": False, "hwnd": 0,
+                                    "recent": {"url": "https://claude.ai/chat/eeee", "title": "3D", "status": "내 답 필요",
+                                               "seen": "2026-12-10T08:48"}})
+    text = fm.make_brief(s, datetime(2026, 12, 10))
+    home = text[text.index("## 홈페이지"):text.index("## 투자")]
+    assert home.startswith("## 홈페이지 — ❓2 ⏳1")
+    assert home.index("- ❓ 168 (닫힘)") < home.index("### ⏳ 161")
+    _, added = fm.add_drafts("", s)
+    assert added == ["162", "168", "164"]   # 닫힌 ❓ 는 저절로, 닫힌 ✅(163)·멈춤(165)은 이름을 줄 때만
+    assert fm.kind_of({"kind": "idle", "hwnd": 0, "closed": {"title": "x"},
+                       "recent": {"status": "내 답 필요"}}) == "idle"   # 소진 기록이 있으면 매니저 판단 그대로
+
+
+def test_teacher_answers_in_chat_then_judge_sends_only_that(tmp_path, monkeypatch, capsys):
+    """선생님 판단은 작업반장이 대화로 여쭙고, 답을 받으면 judge 가 그 칸만 승인·보냄(ISSUE-012)."""
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        "# 작업반장 답 초안\n\n## 165\n- 프로필: P18\n- 대화: https://claude.ai/chat/a\n"
+        "- 까닭: 선생님 판단 — SQL 실행 승인. 추천: 승인\n- 승인: [ ]\n\n```글\n그대로 실행해 주세요.\n```\n\n"
+        "## 167\n- 프로필: P20\n- 대화: https://claude.ai/chat/b\n- 까닭: 작전판 규칙\n- 승인: [ ]\n\n```글\n계속\n```\n",
+        encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    fm.cmd_questions([])
+    out = capsys.readouterr().out
+    assert "1. 165 — SQL 실행 승인" in out and "167" not in out
+    sent = []
+    monkeypatch.setattr(fm, "cmd_send", lambda a: sent.append(a))
+    with pytest.raises(SystemExit):
+        fm.cmd_judge(["165"])   # 근거(--said) 없이는 안 보냄 — 총괄의 추천이 승인으로 읽힌 일(ISSUE-015)
+    fm.cmd_judge(["165", "--said", "선생님: 0·1단계만", "--text", "0·1단계만 실행해 주세요."])
+    text = drafts.read_text(encoding="utf-8")
+    d165, d167 = fm.parse_drafts(text)
+    assert d165["approved"] and d165["text"] == "0·1단계만 실행해 주세요." and not d167["approved"]
+    assert d165["said"] == "선생님: 0·1단계만"
+    assert sent == [["165", "--judged"]]
+    with pytest.raises(SystemExit):
+        fm.cmd_judge(["165", "--said", "선생님: 응"])   # 이미 승인 — 다시 안 함
+
+
+def test_look_student_never_words_and_find_snippets():
+    """학생 탭에서만 '선생님께 알리기'·'문제 알리기' 허용(교사 탭은 금지), --find 는 앞뒤 2줄+이름 가림."""
+    import look as lk
+    assert lk.is_never("이름 없이 선생님께 알리기", student=False)
+    assert lk.is_never("문제 알리기", student=False)
+    assert not lk.is_never("이름 없이 선생님께 알리기", student=True)
+    assert not lk.is_never("문제 알리기", student=True)
+    assert lk.is_never("반 전체 알리기", student=True)
+    assert lk.is_never("완전 배포", student=True)
+    assert lk.is_never("수업방 열기", student=True)
+    full = "\n".join(["머리", "60번 홍길동", "국어 매체 수행평가", "수학 5단원", "꼬리"])
+    matches = lk.find_snippets(full, ["국어 매체"])
+    assert len(matches) == 1 and "국어 매체 수행평가" in matches[0][1]
+    out = lk.report({"device": "tablet", "url": "https://x", "title": "t", "did": [], "warn": [],
+                     "dialogs": [], "errs": [], "over": 0, "shot": "x.png", "text": "앞", "matches": matches})
+    assert "60번 ○○" in out and "홍길동" not in out
+
+
+def test_send_unconfirmed_skips_mark_sent_and_decision(tmp_path, monkeypatch, capsys):
+    """전송 결과를 확인하지 못하면 drafts.md '- 보냄:' 과 작전판 결정 기록을 남기지 않는다(ISSUE-019)."""
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        "# 작업반장 답 초안\n\n## 은정\n- 프로필: Profile 8\n- 대화: https://claude.ai/chat/a\n"
+        "- 까닭: 선생님 판단 — 추천 A\n- 승인: [x]\n- 근거: 선생님: 응\n\n```글\n추천대로\n```\n",
+        encoding="utf-8")
+    plan = tmp_path / "투자.md"
+    plan.write_text("# 투자 작전판\n\n## 결정 기록\n- 기존\n", encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    monkeypatch.setattr(fm, "read_plan", lambda _g: plan.read_text(encoding="utf-8"))
+    monkeypatch.setattr(fm, "plan_path", lambda _g: plan)
+    fake_state = {"groups": [{"name": "투자", "cards": [{"key": "Profile 8", "name": "은정", "group": "투자",
+                                                        "hwnd": 123, "chat_url": "https://claude.ai/chat/a",
+                                                        "status": "질문으로 끝남", "can_reply": True}]}], "log": []}
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: fake_state if m == "GET" else {"ok": True})
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "결과 확인 못 함(대기)")
+    fm.cmd_send(["--judged"])
+    out = capsys.readouterr().out
+    assert "보냄 표시·결정 기록 보류" in out
+    assert not fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
+    assert "은정:" not in plan.read_text(encoding="utf-8")
+    assert "결과 확인 못 함" in (tmp_path / "sent.log").read_text(encoding="utf-8")
+
+
+def test_look_starts_9222_chrome_only_when_off(monkeypatch, tmp_path):
+    """9222 Chrome 이 꺼져 있으면 look 이 정해 둔 폴더로 켠다 — 이미 켜져 있으면 안 띄움(ISSUE-020)."""
+    import look as lk
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    launched = []
+    monkeypatch.setattr(lk.subprocess, "Popen", lambda args, **kw: launched.append(args))
+    monkeypatch.setattr(lk.time, "sleep", lambda s: None)
+    monkeypatch.setattr(lk, "chrome_up", lambda http=lk.CDP_HTTP: True)
+    assert lk.start_9222() and launched == []
+    ups = iter([False, False, True])
+    monkeypatch.setattr(lk, "chrome_up", lambda http=lk.CDP_HTTP: next(ups))
+    assert lk.start_9222()
+    assert "--remote-debugging-port=9222" in launched[0]
+    assert f"--user-data-dir={tmp_path / 'my-skills' / 'chrome-9222'}" in launched[0]
+    monkeypatch.setattr(lk, "chrome_up", lambda http=lk.CDP_HTTP: False)
+    assert not lk.start_9222(timeout=0)
+
+
+def test_upper_notes_unread_then_done(tmp_path, monkeypatch, capsys):
+    """총괄 메모(ISSUE-022): note 로 남기면 inbox 에 안 읽음으로 보이고, --done 뒤엔 안 보인다."""
+    monkeypatch.setenv("UTIL_WORKER_FOREMAN__PLANS_DIR", str(tmp_path))
+    fm.cmd_note(["T49·T50 을 옵시디언 작업자에게"])
+    fm.cmd_note(["둘째 말"])
+    capsys.readouterr()
+    fm.cmd_inbox([])
+    out = capsys.readouterr().out
+    assert "T49·T50 을 옵시디언 작업자에게" in out and "둘째 말" in out
+    fm.cmd_inbox(["--done"])
+    assert "2개" in capsys.readouterr().out
+    fm.cmd_inbox([])
+    assert "없음" in capsys.readouterr().out
+    assert fm.notes_path().read_text(encoding="utf-8").count("— 읽음") == 2
+
+
+def test_agy_log_reads_teacher_and_model_text_from_protobuf(tmp_path, monkeypatch):
+    """Antigravity 대화 읽기(ISSUE-022): steps 표의 protobuf 에서 선생님 말(19,2)·답(20,1)·시각(5,1,1)."""
+    import sqlite3
+    import agy_log as al
+
+    def varint(n):
+        out = b""
+        while True:
+            b = n & 0x7F
+            n >>= 7
+            out += bytes([b | (0x80 if n else 0)])
+            if not n:
+                return out
+
+    def ld(field, payload):
+        return varint(field << 3 | 2) + varint(len(payload)) + payload
+
+    def when(secs):
+        return ld(5, ld(1, varint(1 << 3 | 0) + varint(secs)))
+
+    user = when(1796943600) + ld(19, ld(2, "켰다".encode()))
+    model = when(1796943660) + ld(20, ld(1, "확인했습니다".encode()))
+    tool = when(1796943670) + ld(20, ld(7, json_args := b'{"CommandLine":"python foreman.py brief"}'))
+    db = tmp_path / "conversations" / "abc.db"
+    db.parent.mkdir()
+    con = sqlite3.connect(db)
+    con.execute("create table steps (idx integer, step_type integer, step_payload blob)")
+    con.executemany("insert into steps values (?,?,?)", [(1, 14, user), (2, 15, model), (3, 15, tool), (4, 132, b"x")])
+    con.commit()
+    con.close()
+    (tmp_path / "annotations").mkdir()
+    (tmp_path / "annotations" / "abc.pbtxt").write_text('title:"Worker Foreman" last_user_view_time:{seconds:1}', encoding="utf-8")
+    monkeypatch.setattr(al, "AGY", tmp_path)
+    assert al.pick() == ("abc", "Worker Foreman")
+    steps = al.read_steps(db, tools=True)
+    assert [(s["who"], s["text"]) for s in steps] == [("선생님", "켰다"), ("작업반장", "확인했습니다"),
+                                                     ("명령", "python foreman.py brief")]
+    assert "🧑 선생님" in al.render(steps) and json_args

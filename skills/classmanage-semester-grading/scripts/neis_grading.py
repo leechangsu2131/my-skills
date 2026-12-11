@@ -10,7 +10,7 @@
   python neis_grading.py behavior --in 행동특성.md   [--apply --confirm APPLY_NEIS]
   python neis_grading.py creative --in 창체.md       [--apply --confirm APPLY_NEIS]
 
-먼저 교사가 9222 Chrome(admin-neis-bot/launch_chrome.bat)에서 나이스에 로그인하고 해당 화면을 연다(메뉴 경로는 status 가 알려 줌).
+먼저 교사가 9222 Chrome(admin-neis-bot/launch_chrome.bat — 저장된 프로필 %LOCALAPPDATA%\\my-skills\\chrome-9222)에서 나이스에 로그인하고 해당 화면을 연다(메뉴 경로는 status 가 알려 줌).
 스크립트는 그 화면이 떠 있는 탭에만 붙고, 다른 탭·다른 업무 창은 건드리지 않는다(같은 Chrome 에서 다른 나이스 일이 돌 수 있음).
 입력 방식: 1학기(2026-06)에 성공한 eXBuilder 데이터셋 직접 입력(ds.setValue → grid.redraw → btnSave → 공통 확인창).
 저장 전에는 반드시 지금 값을 <작업 폴더>/나이스_백업/ 에 받아 둔다.
@@ -126,7 +126,7 @@ def targets():
     try:
         return json.loads(urllib.request.urlopen(f"{CDP}/json", timeout=5).read())
     except Exception:
-        raise SystemExit(f"9222 Chrome 에 붙지 못했습니다({CDP}). admin-neis-bot/launch_chrome.bat 로 Chrome 을 열고 나이스에 로그인해 주세요.")
+        raise SystemExit(f"9222 Chrome 에 붙지 못했습니다({CDP}). admin-neis-bot/launch_chrome.bat(프로필 %LOCALAPPDATA%\\my-skills\\chrome-9222)로 Chrome 을 열고 나이스에 로그인해 주세요.")
 
 
 def neis_pages():
@@ -147,7 +147,16 @@ def own_tab_id() -> str | None:
     from common import SKILL, data_dir
     f = data_dir(SKILL) / TAB_FILE
     tid = f.read_text().strip() if f.exists() else ""
-    return tid if tid and any(t["id"] == tid for t in targets()) else None
+    t = next((t for t in targets() if tid and t["id"] == tid), None)
+    if t and re.search(r"Logout|login|Login", t.get("url", "")):
+        # 세션이 끝나 로그아웃 화면에 남은 전용 탭 — 다시 쓰면 '나이스가 열리지 않았습니다'(2026-12-10). 닫고 새로 연다.
+        try:
+            browser_cmd("Target.closeTarget", {"targetId": tid})
+            log(f"[tab] 로그아웃된 전용 탭을 닫았습니다({tid[:8]})")
+        except Exception:
+            pass
+        return None
+    return tid if t else None
 
 
 def browser_cmd(method, params):

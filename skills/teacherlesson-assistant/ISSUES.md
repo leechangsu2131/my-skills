@@ -347,6 +347,21 @@
 
 ## 🟢 해결됨
 
+### ISSUE-057: 수업 비서를 켜면 지비톡 쪽지 빠른 저장도 함께 켜기 (2026-12-10)
+- **상태**: 🟢 해결됨 (2026-12-10)
+- **요청**: 지비톡 쪽지를 단축키(Ctrl+Alt+J)로 일정DB 에 남기는 `admin-gbetalk/quick_save.py` 를 시작 프로그램 대신 "수업비서나 다른 자주 켜는것 켤때 이것도 같이" 켜기(교사).
+- **해결**: `실행_수업비서.bat` 이 `start "" pythonw ..\admin-gbetalk\quick_save.py --if-not-running`(`py -3.13` 이 있으면 `pyw -3.13`)을 띄운다. 이미 켜져 있으면 알림 없이 끝나고, 실패해도 수업 비서는 계속. 꺼진 상태·켜진 상태 둘 다 시험해 1개만 도는 것 확인.
+- **주의**: 학교 PC 는 그 파이썬에 `admin-gbetalk/requirements.txt`(pywinauto·gspread·pywin32)가 없으면 단축키가 반응하지 않는다 → 그 폴더에서 `pip install -r requirements.txt`.
+- → 노하우: `admin-gbetalk/SKILL.md` `## 고칠 때`
+- **관련 파일**: `실행_수업비서.bat`, `README.md`, `../admin-gbetalk/quick_save.py`, `../admin-gbetalk/ISSUES.md` ISSUE-QS1
+
+### ISSUE-새: 휴대폰 사진 업로드가 번거롭고 기기 간 네트워크가 다름 (2026-12-09)
+- **요청**: 다른 네트워크에 있는 휴대폰에서도 사진을 쉽게 올리고 PC 화면에서 바로 본다.
+- **원인**: 임시 LAN 주소는 같은 Wi-Fi 에서만 접속할 수 있었고, PC 사진 목록도 다시 읽기를 눌러야 갱신됐다.
+- **해결**: 같은 Wi-Fi 는 임시 주소·코드를 함께 담은 QR로 보낸다. 다른 네트워크는 OneDrive `파일 요청` 링크를 QR로 열고, OneDrive 동기화 폴더에서 사진을 읽는다. PC 사진 탭은 열려 있는 동안 3초마다 새 사진을 확인하고, 탭을 벗어나면 멈춘다. OneDrive 링크는 OneDrive에서 삭제할 때까지 유효하고 업로드된 사진은 요청 폴더에 남는다.
+- **사용법**: PC에서 전체 화면 작업공간 → 휴대폰 사진 → OneDrive 사진 받기 설정. 화면의 OneDrive 웹·파일 요청 안내를 따라 요청 폴더와 링크를 만든 뒤 앱에 경로·링크를 저장한다. 휴대폰 카메라로 QR을 스캔해 올리면 PC 사진 탭에 나타난다. OneDrive `파일 요청`이 관리자에 의해 꺼져 있으면 사용할 수 없다.
+- **관련 파일**: `assistant_server.py`, `phone_share.py`, `config.example.json`, `requirements.txt`, `web/workspace_features.js`, `web/phone_photo_upload.html`, `README.md`
+
 ### ISSUE-새: day_to_intake 가 넣을 말이 없을 때도 "이미 넣은 구간"이라고 알림 (2026-12-01)
 - **상태**: 🟢 해결됨 (2026-12-01, S8)
 - **증상**: `--no-transcribe` 로 돌렸는데 받아쓴 글이 아직 없으면(또는 말이 없거나 영상 때의 말뿐이면) 마지막 줄이 "이미 넣은 구간이에요" — 넣은 줄 알고 넘어갈 수 있음.

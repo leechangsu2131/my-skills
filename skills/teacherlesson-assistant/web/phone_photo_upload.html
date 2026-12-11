@@ -18,9 +18,9 @@
 <body>
   <main class="card">
     <h1>사진 보내기</h1>
-    <p class="lead">PC 화면에 표시된 8자리 코드를 입력하고 사진을 고르세요. 사진은 인터넷을 거치지 않고 같은 Wi-Fi의 PC로 전송돼요.</p>
+    <p class="lead">PC 화면의 QR 코드를 스캔하면 바로 사진을 고를 수 있어요. QR을 쓸 수 없으면 아래에 8자리 코드를 입력하세요. 사진은 같은 Wi-Fi의 PC로 전송돼요.</p>
     <form id="sendForm">
-      <label for="code">PC에 보이는 8자리 코드</label>
+    <label for="code">PC에 보이는 8자리 코드</label>
       <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required>
       <label for="photos">보낼 사진</label>
       <input id="photos" name="photos" type="file" accept="image/*" capture="environment" multiple required>
@@ -32,6 +32,8 @@
   </main>
   <script>
     const form=document.getElementById('sendForm'), button=document.getElementById('send'), message=document.getElementById('message');
+    const initialCode=new URLSearchParams(location.search).get('code')||'';
+    if(/^\d{8}$/.test(initialCode)){document.getElementById('code').value=initialCode;document.getElementById('code').required=false;document.querySelector('label[for="code"]').hidden=true;document.getElementById('code').hidden=true;history.replaceState(null,'',location.pathname);}
     form.addEventListener('submit',async event=>{
       event.preventDefault();
       const code=document.getElementById('code').value.replace(/\D/g,'').slice(0,8);

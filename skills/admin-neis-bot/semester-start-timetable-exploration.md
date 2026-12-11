@@ -14,7 +14,7 @@
 - 직접 접속 URL: `https://gbe.neis.go.kr`
 - 업무포털 URL: `https://gbe.eduptl.kr/bpm_man_mn00_001.do`
 - 원격 디버깅 포트: `127.0.0.1:9222`
-- 교육청 망용 런처: `launch_school_neis.bat`
+- 교육청 망용 런처: `launch_school_neis.bat`(2026-12-11 지움 — 지금은 `launch_chrome.bat` 또는 `../admin-edufine/launch_chrome_only.bat`, ISSUE-019)
 - 탐색 스크립트: `neis_semester_start_explorer.py`
 
 주의: 교육청 내부망에서는 EVPN용 `나이스_마스터크롬.bat`보다 `launch_school_neis.bat`를 사용한다. 로그인, 공동인증서, 2차 인증은 사용자가 직접 처리한다.

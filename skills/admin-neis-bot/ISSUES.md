@@ -83,7 +83,7 @@
 
 ## 🟢 해결됨
 
-### ISSUE-019: 학생 출결 기록을 신청현황과 혼동해 놓침 — 월별 출결부로 재확인 (2026-12-09)
+### ISSUE-020: 학생 출결 기록을 신청현황과 혼동해 놓침 — 월별 출결부로 재확인 (2026-12-09)
 - **상태**: 🟢 해결 — 2026년 2학기 월별 기록을 다시 대조함
 - **노하우**: → [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §3·§7
 - **증상**: `결석자및개인별출결현황`의 집계 조회에서 확인할 학생 기록이 나오지 않아, 해당 학기 결석 등이 없다고 잘못 판단할 수 있었다. 이 화면은 날짜별 출결부가 아니며 조회 조건이 실제 화면에 반영됐는지도 따로 확인해야 한다.
@@ -92,6 +92,14 @@
 - **다음에**: “기록된 현황” 요청에는 신청서·오늘 현황·집계 화면만 보고 없다고 답하지 않는다. 학년·반 확인 후 2학기 각 월 출결부의 날짜 칸을 확인하고, `♡`·`♥`·`▲`·`△`는 각각 질병·미인정·기타·출석인정 결석으로 해석한다. 출결부는 기호만 제공하므로 결석 세부 사유나 시각은 별도 기록 화면에서 확인해야 한다.
 - **Playwright 메모**: 이번 연결에서도 Python Playwright `connect_over_cdp`는 브라우저 WebSocket 연결 뒤 초기화 응답을 받지 못해 시간 초과했다. `/json/list`에서 각 NEIS 페이지를 분리해 8초 응답 시험을 한 뒤, 응답하는 기존 탭에 저장소의 `neis_grading.Tab` 방식으로 붙어 월 조회를 마쳤다. 멈춘 페이지는 닫거나 알림을 누르지 않았다.
 - **관련 파일**: `skills/classmanage-semester-grading/scripts/neis_grading.py`(`Tab`, `att_month`), `skills/teacherlesson-from-neis/extension/popup.js`(`collectStudentStatusOnNeis`)
+
+### ISSUE-019: 9222 실행 파일 정리 — 크롬을 모두 끄거나 다른 프로필을 쓰던 옛 파일 6개 지움 (2026-12-11, 교사 승인)
+- **상태**: 🟢 해결 (2026-12-11)
+- **증상**: 9222 가 나이스·에듀파인·작업반장 공용 크롬이 됐는데, 이 폴더에 9222 실행 파일이 8개. 일부는 `taskkill /f /im chrome.exe`(교사 크롬까지 모두 끔)·켤 때마다 프로필 삭제·`%TEMP%`(저장소 센스가 지움)·기본 `User Data`(크롬 136+ 원격 조종 막힘)·`%USERPROFILE%\neis_chrome_profile_9222`(다른 폴더 → 9222 두 개가 엉킴, admin-edufine ISSUE-014).
+- **한 일**: 지움 — `launch_chrome.ps1`, `launch_chrome_clean_9222.bat`, `launch_chrome_via_edufine.bat`, `start_chrome_cmd.bat`, `launch_school_neis.bat`(9222 크롬을 찾아 끄고 다른 폴더로 켬), `launch_school_neis.ps1`. 남김 — `launch_chrome.bat`·`나이스_마스터크롬.bat`(둘 다 `chrome-9222`, EVPN·나이스 탭). 사이트 없이 켜기만은 `../admin-edufine/launch_chrome_only.bat`.
+- **이어서(같은 날, 교사 "필요없다면 정리")**: 아무도 부르지 않던 9222·Edge 띄우기 `.py` 11개(`force_launch_9222.py`, `launch_master_chrome.py`, `launch_chrome_port_9999.py` 등)와 `../admin-edufine/launch_chrome_default.bat`(기본 프로필 — 크롬 136+ 막힘), `../admin-class-buy/scripts/launch_edufine_chrome.bat`(`%TEMP%` 프로필)도 지우고 안내는 `launch_chrome_only.bat` 으로. 옛 프로필 폴더(`%USERPROFILE%\neis_chrome_profile_9222`, `%TEMP%\neis_chrome_profile_9222`, 합쳐 약 700MB) 지움 — 쓰는 크롬이 없는 것을 확인하고.
+- → 노하우: `docs/knowhow/neis.md` §1 '9222 프로필 폴더'
+- **관련 파일**: `launch_chrome.bat`, `나이스_마스터크롬.bat`, `../admin-edufine/launch_chrome_only.bat`
 
 ### ISSUE-018: 학급시간표관리(`AMELS40022`) 주간 수업 맞바꾸기 — UDC 로딩 대기·행 선택·1교시 백업 (2026-12-08)
 - **상태**: 🟢 해결 — 2026-12-08 16주차(12/9 수 2교시 ↔ 12/10 목 4교시) UI 반영 후 교사 저장, 재조회로 서버 반영 및 전 과목 편차 0 확인
@@ -113,6 +121,9 @@
 - **함정 2**: 결석신고서관리·교외체험학습신청서관리(`eds_eaaae0x_m01`)를 연 뒤 이미 열린 출결관리의 [조회]가 '자료권한이 존재하지 않습니다.[CM000]' → 출결관리 탭을 `Index.lookup('mdiCn').removeTabItem(item)` 로 닫고 다시 연다.
 - **입력 방식(처리기 소스로 확인)**: `rdbAtteScCd` 00=일일출결(칸 클릭 → 팝업 p04), 99=연속입력(결석) — 종류 `rdbAllChk`(01 질병·02 미인정·03 기타·04 출석인정)를 고르고 날짜 칸을 누르면 **바로 저장, 다시 누르면 삭제**. 결재 상신 중·결재 완결·일마감·휴업일·학적 반영일 아닌 칸은 알림으로 막힌다. {비고등록} p05, {마감} p03.
 - **나이스 동작**: 결석신고서·교외체험학습이 결재 완결돼도 일일출결에 자동으로 들어가지 않는다(2026-2 2학기 39건 중 1일만 표시).
+- **{비고등록} p05 (2026-12-11 실제 입력)**: 그 달 결석·지각·조퇴·결과 날마다 한 줄(`dsBigoRegd`: `chgClsNo`, `atteYmd`, `atteScCd/Nm`, `atteRmkCn`=비고). `atteRmkCn` 을 데이터셋에 `setValue` → `btnSave` → 확인창 '해당자료를 저장하시겠습니까?' → '저장했습니다.' → 팝업이 스스로 재조회. 기타결석(03)은 비고가 비면 저장이 막힌다. **마감된 달은 `btnBigoReg` 가 꺼져 있다** → 비고를 먼저, 마감은 뒤에. 꺼진 버튼도 처리기를 직접 부르면 읽기는 된다.
+- **함정 3 — 팝업이 '세션 종료'(CM-SYE-0029, ErrorCode -100)**: 로그인은 살아 있는데 p05 의 조회(`els_srg_aa01_009.do`)만 거부됨. 본 화면 조회에는 `_SWCDATA`(학교·반 권한)가 붙고 팝업 조회에는 없었다. `_SWCDATA` 는 udcSwcAuth 의 `doAuth` 가 등록하는 **전역 하나뿐인** before-submit 필터(`mfSwc`)가 붙이는데, 화면이 닫힐 때(unload) 그 필터를 지운다 → 신청서 화면을 열고 닫은 뒤(`attendance` 읽기)엔 팝업 요청에 `_SWCDATA` 가 빠진다. **신청서 화면을 닫은 뒤에는 출결관리를 `reopen_att` 로 새로 연 다음 팝업을 연다.**
+- **{마감} p03**: 마감년월·기간(`ipbStDay`~`ipbEdDay`) + `btnAtteFin` → `subChkSaveDayAtted` 점검(교시만 체크된 학생 등 있으면 알림으로 멈춤) → 확인창 → `subSaveAtteFin` → 팝업 닫힘. p03 안에는 결재 상신 단계가 없다.
 - **관련 파일**: `skills/classmanage-semester-grading/scripts/neis_grading.py`(`cmd_attendance`, `att_*`, `close_menu`)
 
 ### ISSUE-016: 다른 세션 탭이 알림창에 막히면 CDP 가 답하지 않음 + eXBuilder 버튼 처리기 읽기 (2026-12-04, classmanage-semester-grading 에서 확인)

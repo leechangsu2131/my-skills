@@ -4,7 +4,7 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 
 ## 실행
 
-- 바탕화면 `수업 준비 비서` → `실행_수업비서.bat`을 켠다. 수업 비서는 기본 화면 전체, 교과 사이트는 오른쪽 모니터 전체에 열린다. 오른쪽 모니터가 없으면 교과 사이트도 기본 화면 전체에 열린다. 12시간에 한 번 `build_units.py`(단원 개관)도 돌린다.
+- 바탕화면 `수업 준비 비서` → `실행_수업비서.bat`을 켠다. 수업 비서는 기본 화면 전체, 교과 사이트는 오른쪽 모니터 전체에 열린다. 오른쪽 모니터가 없으면 교과 사이트도 기본 화면 전체에 열린다. 12시간에 한 번 `build_units.py`(단원 개관)도 돌린다. 지비톡 쪽지 빠른 저장(Ctrl+Alt+J, `admin-gbetalk/quick_save.py`)도 함께 켠다(이미 켜져 있으면 넘어감).
 - 시간표·완료·연장·미루기·따라잡기는 Supabase를 읽고 쓴다. 중앙 `.env`에 `SUPABASE_URL`(또는 `NEXT_PUBLIC_SUPABASE_URL`)과 `SUPABASE_SERVICE_ROLE_KEY`가 있어야 한다. 진도 서버(5000번)는 이전 Google Sheets 기능을 사용할 때만 필요하다.
 - "수업 사이트 열기"는 수업 도우미 공용 Chrome 프로필(config `chrome_profile`, 기본 `%LOCALAPPDATA%\MusicClassHelper\chrome_profile`, 원격 디버깅 포트 `debug_port` 9233)로 오른쪽 모니터 전체에 창을 연다. Chrome 이 이미 실행 중이어도 새 창을 다시 배치한다. 열 수 있는 주소는 config 의 과목 사이트·바로가기·하이클래스·AI 사이트·NotebookLM 노트북 주소뿐이다. 한 번 로그인하면 그 프로필에 로그인이 유지된다.
 - 9222 포트는 다른 자동화(에듀파인)가 쓰고 있을 수 있어 9233을 쓴다.
@@ -74,7 +74,7 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 화면 위쪽의 **⛶ 전체 화면으로 보기**를 누르면 전체 화면 작업공간이 열리고, **⛶ 창으로 돌아가기**로 되돌아온다(`web/workspace*.js`). 위쪽 탭은 오늘 · 월별 보기 · 주간 시간표 · 출결 · 휴대폰 사진 · 라운지 · 수업 분석 · 수업(기존 수업 화면)이다. 시간표는 읽기만 한다(`/api/workspace-schedule`).
 
 - **학생 출결 메모** (`attendance.py`): 임시 기록이며 이 PC 의 데이터 폴더 `attendance/<날짜>.json` 에만 저장한다. NEIS 등 공식 출결 시스템에는 보내지 않는다. 종류는 출석·질병결석·미인정결석·출석인정·지각·조퇴·결과, 하루 300건·메모 500자까지. 이름은 `roster.txt`(줄 순서 = 번호)가 있으면 번호로 찾아 이 PC 화면에만 보인다.
-- **휴대폰 사진 받기** (`phone_share.py`): **기본으로 꺼져 있다.** 켜면 15분 동안만 별도 사진 수신 주소가 열린다(같은 Wi-Fi 의 사설 주소, 임시 코드 필요, 코드를 여러 번 틀리면 잠시 막음). 사진은 20장까지, 한 장 25MB·합계 100MB 까지이고 `phone_photos/<날짜>/` 에 저장한다. 수업·학생 기록 API 는 계속 이 PC 안에서만 열려 있다. Windows 방화벽 창이 뜨면 교실의 개인 네트워크에서만 허용한다.
+- **휴대폰 사진 받기**: 같은 Wi-Fi 에서는 15분짜리 임시 주소와 QR로 직접 보낸다(`phone_share.py`). 서로 다른 네트워크에서는 휴대폰 사진 탭의 **OneDrive 사진 받기 설정**에서 **OneDrive 웹 열기**와 **파일 요청 만드는 방법** 링크를 따라 파일 요청 링크와 동기화 폴더 경로를 한 번 등록한다. OneDrive에서 해당 폴더의 `파일 요청` 링크를 만들고, 휴대폰에서 QR을 스캔해 업로드한다. PC의 OneDrive가 사진을 동기화하면 수업 비서에 자동으로 나타난다. 파일 요청 링크를 가진 사람은 업로드할 수 있지만 폴더의 다른 내용을 볼 수 없다. 링크는 OneDrive에서 삭제할 때까지 유효하고, 업로드된 사진은 동기화 폴더에 남으므로 확인 뒤 직접 정리한다. 파일 요청은 학교 Microsoft 365 관리자가 허용해야 한다([OneDrive 파일 요청 안내](https://support.microsoft.com/en-gb/onedrive/create-a-file-request)). 사진은 한 장 25MB까지 보이며, 기존 수업·학생 기록 API 는 PC 안에서만 열린다. Windows 방화벽 창이 뜨면 교실의 개인 네트워크에서만 허용한다.
 - **라운지** (`lounge.py`, `web/workspace_lounge.js`): Supabase 의 Google 로그인으로 쓰는 교사 채팅이다. 먼저 들어온 30개 계정, 글만(첨부 없음), 7일 뒤 지워지고 15초마다 새로 읽는다. 설정은 [docs/LOUNGE_SETUP.md](docs/LOUNGE_SETUP.md). **학생 이름·성적·전화번호·주소는 쓰지 않는다.**
 - **📅 일정·할 일 칸** (`schedule_panel.py`, `web/agenda.js`): 일정DB 시트를 읽어 오늘 행사·할 일·D-day 를 보여 준다. 위쪽 한 줄은 개수만 보인다. 자세한 규칙은 [SKILL.md](SKILL.md).
 - **💬 학생 대응 멘트** (`ment.py`, `web/ment.json`, `web/ment.js`): AI 를 부르지 않는다. 상황 단추 → 대답 3개와 바탕 원리. 저장하는 것은 상황별로 누른 횟수(`ment_counts.json`, 이름 없음)와 교사가 덧붙인 대답(`ment_custom.json`, 상황당 10개·200자)뿐이다.

@@ -348,7 +348,7 @@ async def run(
         except Exception as exc:
             raise RuntimeError(
                 "Could not connect to Chrome remote debugging. "
-                "Run scripts/launch_edufine_chrome.bat, log in to 업무포털/NEIS, "
+                "Run skills/admin-edufine/launch_chrome_only.bat, log in to 업무포털/NEIS, "
                 "open K-에듀파인, then retry. "
                 f"CDP URL: {cdp_url}"
             ) from exc

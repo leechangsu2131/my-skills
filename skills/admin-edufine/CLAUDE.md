@@ -85,7 +85,7 @@
 
 ### Chrome 원격 디버깅 (포트 9222)
 - 에듀파인은 공인인증서 및 KCaseAgent/MarkAny DRM이 상시 실행되어야 하므로, 봇이 크롬을 임의로 새로 띄우면 보안 모듈이 차단됨.
-- 따라서 반드시 **사용자의 실제 프로필을 연동하는 `launch_chrome_default.bat`**으로 크롬을 실행해야 함.
+- 크롬은 **`launch_chrome_only.bat`**(9222 공용 크롬, 프로필 `%LOCALAPPDATA%\my-skills\chrome-9222`)으로 켠다. 기본 프로필(`User Data`) 원격 조종은 크롬 136+ 가 막아 옛 `launch_chrome_default.bat` 은 지움(ISSUE-014). 설치 안내(install.html)로 튕기면 `allow_device_apps.py`(ISSUE-015).
 - CDP 접속 주소는 반드시 `http://127.0.0.1:9222` 사용 (`localhost` 사용 시 Windows IPv6 `::1` 바인딩 거부 에러 주의).
 
 ### 에듀파인 넥사크로(Nexacro) 다룰 때의 원칙

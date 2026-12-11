@@ -70,6 +70,14 @@
 
 ## 🟢 해결됨
 
+### ISSUE-009: 로그아웃 화면에 남은 전용 탭을 다시 써서 '나이스가 열리지 않았습니다' (2026-12-10)
+- **상태**: 🟢 해결됨
+- **증상**: 선생님이 9222 Chrome 에서 다시 로그인했는데도 `open levels` 가 `나이스가 열리지 않았습니다(로그인·인증서 확인).` 첫 시도는 `TypeError: Cannot read properties of null (reading 'indexOf') at h.getText`(세션이 끊긴 화면).
+- **원인**: 전용 탭(`neis_tab.txt`)이 `executeNeisLogout.do` 로그아웃 화면에 남아 있었는데, `own_tab_id()` 가 탭이 있기만 하면 그대로 다시 썼다 — 로그인은 업무포털 쪽에서 새로 되므로 그 탭은 영영 나이스로 돌아오지 않음.
+- **해결/조치**: `own_tab_id()` 가 주소에 Logout/login 이 있으면 그 전용 탭을 닫고 None → 업무포털 첫 화면의 나이스 링크로 새 전용 탭을 엶. 다시 돌려 열림 확인.
+- → 노하우: [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §8
+- **관련 파일**: `scripts/neis_grading.py` `own_tab_id`
+
 ### ISSUE-000: 첫 판 만들기 기록 (2026-12-02)
 - **상태**: 🟢 해결 (2026-12-02)
 - **내용**: 1학기에 개인 `_scratch` 폴더에만 있던 나이스 성적 입력 방법을 저장소로 정리하고, 학교 평가계획(hwpx/docx)·나이스 평가 항목을 기준으로 근거를 붙이는 흐름을 만듦.

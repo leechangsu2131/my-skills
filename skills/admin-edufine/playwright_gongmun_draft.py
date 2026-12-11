@@ -279,7 +279,7 @@ async def execute_gongmun_draft(title: str, body: str):
             browser = await p.chromium.connect_over_cdp(CDP_URL)
         except Exception as e:
             print(f"\n[오류] 브라우저(포트 9222)에 연결할 수 없습니다: {e}")
-            print("  -> launch_chrome_default.bat 으로 크롬을 먼저 실행해 주세요!")
+            print("  -> launch_chrome_only.bat 으로 9222 크롬을 먼저 켜 주세요!")
             return False
 
         # 1. 에듀파인 메인 페이지 찾기

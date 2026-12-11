@@ -511,7 +511,7 @@ def test_new_chat_draft_is_sent_as_new_chat_and_idle_lists_free_workers_with_tas
     again, added2 = fm.add_drafts(text, s, ["164"], new=True)
     assert added2 == []   # 안 보낸 새 채팅 칸이 있으면 또 안 만듦
     drafts = tmp_path / "drafts.md"
-    drafts.write_text(text.replace("- 제목: \n", "- 제목: U7 배당 기록\n").replace("- 승인: [ ]", "- 승인: [x]")
+    drafts.write_text(text.replace("- 제목: \n", "- 제목: U7 배당 기록\n").replace("- 새 대화인 까닭: (", "- 새 대화인 까닭: 다른 일 (").replace("- 승인: [ ]", "- 승인: [x]")
                       .replace(fm.PLACEHOLDER, "U7 배당 기록 정리를 맡아 주세요."), encoding="utf-8")
     d = fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]
     assert d["subject"] == "U7 배당 기록" and fm.check_send(d, fm.find_card(s, "164")) == ""   # 대화 주소 비교 안 함
@@ -572,3 +572,23 @@ def test_principles_come_from_skill_md():
     import foreman as fm
     text = fm.principles()
     assert text.startswith("## 작업반장 원칙") and "병목은 선생님의 판단" in text and "## 작업반장의 역할" not in text
+
+
+def test_new_chat_needs_reason():
+    """ISSUE-034: 새 대화로 보낼 때는 까닭이 있어야 — 앞 대화 맥락이 필요한 후속까지 새 대화로 열지 않게."""
+    import foreman as fm
+    card = {"hwnd": 1, "chat_url": "https://claude.ai/chat/a", "status": "끝남", "can_reply": False}
+    base = {"why": "다음 일", "text": "해 주세요", "url": fm.NEW_CHAT}
+    assert "새 대화인 까닭" in fm.check_send({**base, "new_why": ""}, card)
+    assert "새 대화인 까닭" in fm.check_send({**base, "new_why": "(앞 대화와 다른 일 / …)"}, card)
+    assert fm.check_send({**base, "new_why": "T55 끝남, 다른 목표의 일"}, card) == ""
+    block = fm.draft_block({"name": "162", "key": "P12", "kind": "done", "hwnd": 1}, new=True)
+    d = fm.parse_drafts(block)[0]
+    assert d["url"] == fm.NEW_CHAT and d["new_why"].startswith("(")
+
+
+def test_teacher_decision_never_goes_to_new_chat():
+    import foreman as fm
+    card = {"hwnd": 1, "chat_url": "https://claude.ai/chat/a", "status": "끝남"}
+    d = {"why": "선생님 결정(12-12) — 외부 관점 한 줄 추가", "text": "추가해 주세요", "url": fm.NEW_CHAT, "new_why": "다른 일"}
+    assert "질문이 나온 대화" in fm.check_send(d, card)

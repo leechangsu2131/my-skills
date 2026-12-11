@@ -83,6 +83,14 @@
 
 ## 🟢 해결됨
 
+### ISSUE-019: 9222 실행 파일 정리 — 크롬을 모두 끄거나 다른 프로필을 쓰던 옛 파일 6개 지움 (2026-12-11, 교사 승인)
+- **상태**: 🟢 해결 (2026-12-11)
+- **증상**: 9222 가 나이스·에듀파인·작업반장 공용 크롬이 됐는데, 이 폴더에 9222 실행 파일이 8개. 일부는 `taskkill /f /im chrome.exe`(교사 크롬까지 모두 끔)·켤 때마다 프로필 삭제·`%TEMP%`(저장소 센스가 지움)·기본 `User Data`(크롬 136+ 원격 조종 막힘)·`%USERPROFILE%\neis_chrome_profile_9222`(다른 폴더 → 9222 두 개가 엉킴, admin-edufine ISSUE-014).
+- **한 일**: 지움 — `launch_chrome.ps1`, `launch_chrome_clean_9222.bat`, `launch_chrome_via_edufine.bat`, `start_chrome_cmd.bat`, `launch_school_neis.bat`(9222 크롬을 찾아 끄고 다른 폴더로 켬), `launch_school_neis.ps1`. 남김 — `launch_chrome.bat`·`나이스_마스터크롬.bat`(둘 다 `chrome-9222`, EVPN·나이스 탭). 사이트 없이 켜기만은 `../admin-edufine/launch_chrome_only.bat`.
+- **안 한 것**: 9222 를 띄우는 옛 `.py`(`force_launch_9222.py`, `launch_master_chrome.py` 등)는 그대로. 옛 프로필 폴더(`%USERPROFILE%\neis_chrome_profile_9222`, `%TEMP%\neis_chrome_profile_9222`)도 지우지 않음.
+- → 노하우: `docs/knowhow/neis.md` §1 '9222 프로필 폴더'
+- **관련 파일**: `launch_chrome.bat`, `나이스_마스터크롬.bat`, `../admin-edufine/launch_chrome_only.bat`
+
 ### ISSUE-018: 학급시간표관리(`AMELS40022`) 주간 수업 맞바꾸기 — UDC 로딩 대기·행 선택·1교시 백업 (2026-12-08)
 - **상태**: 🟢 해결 — 2026-12-08 16주차(12/9 수 2교시 ↔ 12/10 목 4교시) UI 반영 후 교사 저장, 재조회로 서버 반영 및 전 과목 편차 0 확인
 - **노하우**: → [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §3·§4·§7·§8

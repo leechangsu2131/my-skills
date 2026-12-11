@@ -11,7 +11,7 @@
 - **원인**: `launch_chrome.bat` 의 프로필이 `%TEMP%\edufine_chrome_profile` — 이 PC 는 저장소 센스 '임시 파일 삭제'가 켜져 있어 TEMP 파일이 지워진다(같은 날 `%TEMP%\neis_chrome_profile_9222` 는 폴더째 없었음). Chrome 136+ 는 기본 프로필 폴더(`User Data`)의 원격 조종을 막아 `launch_chrome_default.bat` 방식도 안 됨.
 - **해결**: 9222 Chrome 을 닫고 프로필 폴더를 `%LOCALAPPDATA%\my-skills\chrome-9222` 로 **옮김**(새로 만들지 않아 보안 모듈 허용 설정·구글 로그인이 그대로 — 옮긴 뒤 구글 0828 로그인 남아 있음 확인). `launch_chrome.bat`·`run_dev.bat` 이 그 폴더를 씀. bat 주석은 영어(한글은 cmd 가 줄을 잘못 읽을 수 있음).
 - **12-11 교사 PC(`PC`)에서 '또 로그인'**: 고친 것은 DESKTOP-75CHOPF 에서 폴더를 옮긴 것이라, 이 PC 는 `chrome-9222` 가 없어 12-11 02:16 에 빈 폴더로 새로 만들어짐 → 처음 한 번 로그인. 폴더는 PC 마다 따로(LOCALAPPDATA, 동기화 안 됨). 이 PC 의 옛 `%TEMP%\edufine_chrome_profile`(12-09)은 옮기지 않음 — 저장소 센스가 곧 지움.
-- **남은 것**: admin-neis-bot 의 9222 실행 파일 여럿(`launch_chrome_clean_9222.bat` 은 켤 때마다 프로필을 지움)도 같은 폴더로 모으기.
+- **12-11 정리**: admin-neis-bot 의 옛 9222 실행 파일 6개 지움(admin-neis-bot ISSUE-019). `launch_chrome_only.bat` 은 사이트를 열지 않게 — 교사 "9222 는 공용 포트인데 열면 항상 에듀파인이 열린다".
 - → 노하우: `docs/knowhow/neis.md` §1 '9222 프로필 폴더'
 - **관련 파일**: `launch_chrome.bat`, `run_dev.bat`.
 

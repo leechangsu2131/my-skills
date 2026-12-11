@@ -133,12 +133,11 @@ S2B(학교장터) 장바구니에 담긴 물품을 감지하여 **S2B 공식 에
 
 ## 🚀 빠른 실행 방법
 
-### 1단계. Chrome 원격 디버깅 모드로 실행 (최초 1회)
-평소 쓰시던 일상 크롬 프로필 그대로 보안 플러그인과 인증서 세션을 유지하며 실행합니다:
+### 1단계. 9222 공용 크롬 켜기
 ```bash
-launch_chrome_default.bat
+launch_chrome_only.bat
 ```
-*(기존 열려있는 크롬 창을 모두 닫은 후 실행하여 포트 9222를 개방합니다)*
+*(사이트는 열지 않음. 이미 켜져 있으면 그냥 끝. 프로필 `%LOCALAPPDATA%\my-skills\chrome-9222` 에 로그인이 남는다 — 처음 한 번 업무포털 로그인)*
 
 ### 2단계. 스튜디오 웹 실행
 ```bash
@@ -161,7 +160,6 @@ run_studio.bat
 | [`app.py`](app.py) | Edufine Flow V5 백엔드 서버 (파싱 API, 비동기 RPA 큐, SSE 스트림) |
 | [`templates/index.html`](templates/index.html) | Edufine Flow V5 프론트엔드 대시보드 (드롭존, 기안문 편집기, 트랙1/2/3 검색 버튼) |
 | [`launch_chrome_only.bat`](launch_chrome_only.bat) | 9222 공용 크롬만 켜기(사이트 안 엶·봇 서버 없이, 이미 켜져 있으면 그냥 끝) — 나이스·에듀파인·작업반장 공용, 스킬 실행기 아침 묶음이 씀 |
-| [`launch_chrome_default.bat`](launch_chrome_default.bat) | 일상 크롬 프로필 디버깅 모드(9222 포트) 안전 실행기 |
 | [`run_studio.bat`](run_studio.bat) | 스튜디오 웹 서버 및 브라우저 기동 배치 |
 | [`ISSUES.md`](ISSUES.md) | **[필독]** 에듀파인 자동화 개발/오류수정 일지 및 실전 극복 수칙 누적 문서 |
 | [`ISSUES.md`](ISSUES.md) | 넥사크로17 좌표 타격, 유령 노드, 프레임 우회 등 기술적 트러블슈팅 백서 |

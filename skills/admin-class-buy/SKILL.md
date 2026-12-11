@@ -72,7 +72,7 @@ python scripts/edufine_class_settlement.py rows.json --dry-run
 4. Run without `--dry-run` to navigate to `학교회계 > 사업담당 > 품의/정산 > 개산급정산등록`, query from `2026-03-01`, and attempt row entry.
 5. Stop before irreversible actions. The user should visually confirm rows, save, print, sign, and submit according to local practice.
 
-If CDP is not available, run `scripts/launch_edufine_chrome.bat`, log in, and retry.
+If CDP is not available, run `../admin-edufine/launch_chrome_only.bat` (shared 9222 Chrome, saved profile), log in, and retry.
 
 ## Guardrails
 

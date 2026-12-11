@@ -9,7 +9,7 @@ description: 작업반장 한 바퀴 — 선생님 대신 claude.ai 작업자들
 
 준비: my-skills 폴더에서 `git pull`, 파이썬 `%LOCALAPPDATA%\Programs\Python\Python311\python.exe`, `cd skills/util-worker-foreman`. 크롬 프로필 매니저가 켜져 있어야 한다.
 
-**전체 한 바퀴**("세 그룹 다", 그룹 없이 `/worker-foreman`): 작전판이 있는 그룹 모두(`python foreman.py plan` 이 목록을 보임 — 작전판 없는 그룹은 건너뛰고 끝에 한 줄). **한 그룹씩** 아래 1~5 를 끝내고 다음 그룹으로(보고도 그룹마다), 6 의 여쭙기만 맨 끝에 모든 그룹 것을 한 번에.
+**전체 한 바퀴**("세 그룹 다", 그룹 없이 `/worker-foreman`): 작전판이 있는 그룹 모두(`python foreman.py plan` 이 목록을 보임 — 작전판 없는 그룹은 건너뛰고 끝에 한 줄). **한 그룹씩** 아래 1~5 를 끝내고 다음 그룹으로(보고도 그룹마다), 6 의 여쭙기만 맨 끝에 모든 그룹 것을 한 번에. 작전판 '담당'에 따로 도는 그룹(예: 깃허브 — ChatGPT 데스크톱 몫)이라고 적힌 그룹은 건너뛰고 한 줄만.
 
 보통 순서(그룹은 선생님이 말한 것):
 1. `python foreman.py brief --group <그룹>` — 작전판(목표·규칙) + 지난 바퀴 보고('상위 답'·'남은 일'부터) + 작업자 + 작업표.

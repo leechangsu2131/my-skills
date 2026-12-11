@@ -2,6 +2,8 @@
 
 실행: 실행.bat 더블클릭 (처음 한 번 '바탕화면 바로가기' 를 눌러 두면 다음부터는 바탕화면에서)
 목록: python launcher.py --list   (화면 없이 찾은 파일만 출력)
+아침: python launcher.py --morning (아침 묶음을 한꺼번에 켜고 창 열기, 바탕화면 '아침 시작')
+      python launcher.py --morning-check (화면 없이: 무엇을 켜고 무엇을 건너뛸지만 출력)
 
 분야 → 스킬 → 실행 파일 순서로 보이고, 즐겨찾기·최근 실행은 맨 위에 따로 모인다.
 실행은 탐색기에서 더블클릭한 것과 같다(그 bat 이 있는 폴더에서 실행).
@@ -25,6 +27,24 @@ CONFIG = data_dir(SKILL) / "config.json"
 SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".git", "scratch", "dist", "build", ".next"}
 CATEGORY_ORDER = ["학교 행정", "학생 기록·평가", "수업·교사 도구", "홈페이지", "개인·생활", "공통 유틸"]
 RECENT_MAX = 8
+# 아침 묶음 기본값(교사 결정 2026-12-11: 9222 크롬은 봇 서버 없이, 하이클래스는 뺌). 설정의 "morning" 이 있으면 그것을 쓴다.
+MORNING_DEFAULT = ["admin-edufine/launch_chrome_only.bat", "util-chrome-profiles/실행.bat",
+                   "teacherlesson-assistant/실행_수업비서.bat"]
+
+
+def load_cfg() -> dict:
+    try:
+        cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
+    except Exception:
+        cfg = {}
+    for key in ("favorites", "recent", "ran"):   # ran: 한 번이라도 실행한 파일(처음 실행 확인을 다시 묻지 않음)
+        cfg.setdefault(key, [])
+    cfg.setdefault("morning", list(MORNING_DEFAULT))
+    return cfg
+
+
+def save_cfg(cfg: dict):
+    CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def read_text(path: Path) -> str:
@@ -151,10 +171,11 @@ def running() -> list[dict]:
             continue
         rel = path.relative_to(SKILLS.resolve())
         skill = rel.parts[0]
+        folder = (rel if path.is_dir() else rel.parent).as_posix()
         found[proc.info["pid"]] = {
             "pid": proc.info["pid"], "ppid": proc.info["ppid"], "skill": skill,
             "label": f"{skill} / {Path(*rel.parts[1:]).as_posix() or '(폴더)'}",
-            "rel": rel.as_posix() if path.suffix.lower() in (".bat", ".cmd") else "",
+            "rel": rel.as_posix() if path.suffix.lower() in (".bat", ".cmd") else "", "dir": folder,
             "since": datetime.fromtimestamp(proc.info["create_time"]).strftime("%m-%d %H:%M"),
             "cmd": " ".join(proc.info["cmdline"] or [])[:300], "children": []}
     tops = []
@@ -185,6 +206,85 @@ def stop_tree(pid: int) -> str:
             pass
     return f"끔: 프로세스 {len(procs)}개"
 
+
+# ───── 아침 묶음: 컴퓨터를 켜고 매일 켜는 것들을 한 번에 ─────
+def bat_port(path: Path) -> int | None:
+    """bat 이 크롬 원격 조종 포트를 여는 것이면 그 번호(9222 등)."""
+    try:
+        m = re.search(r"--remote-debugging-port=(\d+)", read_text(path))
+    except OSError:
+        return None
+    return int(m.group(1)) if m else None
+
+
+def port_open(port: int) -> bool:
+    import socket
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def busy_dirs() -> set[str]:
+    """지금 무언가 돌고 있는 skills 아래 폴더(skills 기준 경로)."""
+    out: set[str] = set()
+
+    def walk(items):
+        for it in items:
+            out.add(it["dir"])
+            walk(it["children"])
+    walk(running())
+    return out
+
+
+def morning_plan(rels: list[str]) -> list[tuple[str, str]]:
+    """[(rel, "run" | 이유)] — 이미 켜진 것은 건너뛴다. 크롬 bat 은 포트로, 나머지는 같은 폴더에서 도는 프로세스로 본다."""
+    busy = None
+    plan = []
+    for rel in rels:
+        path = SKILLS / rel
+        if not path.is_file():
+            plan.append((rel, "파일 없음"))
+            continue
+        port = bat_port(path)
+        if port:
+            plan.append((rel, f"이미 켜짐(포트 {port})" if port_open(port) else "run"))
+            continue
+        if busy is None:
+            try:
+                busy = busy_dirs()
+            except Exception:   # psutil 이 없으면 확인 없이 켠다
+                busy = set()
+        folder = Path(rel).parent.as_posix()
+        plan.append((rel, "이미 켜짐" if any(d == folder or d.startswith(folder + "/") for d in busy) else "run"))
+    return plan
+
+
+def run_morning(cfg: dict) -> list[str]:
+    """아침 묶음을 차례로 켜고, 줄마다 결과를 돌려준다."""
+    import time
+    lines = []
+    for rel, what in morning_plan(cfg["morning"]):
+        if what != "run":
+            lines.append(f"건너뜀 {rel} — {what}")
+            continue
+        path = SKILLS / rel
+        try:
+            os.startfile(str(path), cwd=str(path.parent))   # 탐색기 더블클릭과 같게, 그 폴더에서
+            lines.append(f"켬 {rel}")
+            cfg["recent"] = [rel] + [r for r in cfg["recent"] if r != rel][:RECENT_MAX - 1]
+            if rel not in cfg["ran"]:
+                cfg["ran"].append(rel)
+        except OSError as e:
+            lines.append(f"실패 {rel} — {e}")
+        time.sleep(1)   # 창이 한꺼번에 뜨며 서로 가리지 않게
+    return lines
+
+
+if __name__ == "__main__" and "--morning-check" in sys.argv:
+    sys.stdout.reconfigure(encoding="utf-8")
+    for rel, what in morning_plan(load_cfg()["morning"]):
+        print(f"{'켤 것' if what == 'run' else '건너뜀':6} {rel}" + ("" if what == "run" else f" — {what}"))
+    sys.exit(0)
 
 if __name__ == "__main__" and "--list" in sys.argv:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -221,24 +321,22 @@ class Launcher(QMainWindow):
         self.setWindowTitle("스킬 실행기")
         self.resize(900, 760)
         self.setWindowIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
-        try:
-            self.cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
-        except Exception:
-            self.cfg = {}
-        self.cfg.setdefault("favorites", [])
-        self.cfg.setdefault("recent", [])
-        self.cfg.setdefault("ran", [])   # 한 번이라도 실행한 파일(처음 실행 확인을 다시 묻지 않음)
+        self.cfg = load_cfg()
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("찾기: 스킬·파일 이름·설명 (예: 나이스, 인쇄, 실행)")
         self.search.textChanged.connect(self.rebuild)
+        morning = QPushButton("🌅 아침 시작")
+        morning.setToolTip("아침 묶음을 한꺼번에 켠다(이미 켜진 것은 건너뜀). 묶음은 오른쪽 클릭 → 아침 묶음에 추가·빼기")
+        morning.clicked.connect(self.morning)
         refresh = QPushButton("새로 고침")
         refresh.clicked.connect(self.reload)
         shortcut = QPushButton("바탕화면 바로가기")
-        shortcut.setToolTip("바탕화면에 '스킬 실행기' 바로가기를 만든다.")
+        shortcut.setToolTip("바탕화면에 '스킬 실행기'와 '아침 시작' 바로가기를 만든다.")
         shortcut.clicked.connect(self.make_shortcut)
         top = QHBoxLayout()
         top.addWidget(self.search, 1)
+        top.addWidget(morning)
         top.addWidget(refresh)
         top.addWidget(shortcut)
 
@@ -329,6 +427,7 @@ class Launcher(QMainWindow):
             group.addChildren([proc_item(p) for p in procs])
             self.tree.addTopLevelItem(group)
 
+        pinned("🌅 아침 묶음", self.cfg["morning"])
         pinned("★ 즐겨찾기", self.cfg["favorites"])
         pinned("🕘 최근 실행", [r for r in self.cfg["recent"] if r not in self.cfg["favorites"]])
 
@@ -403,6 +502,23 @@ class Launcher(QMainWindow):
         self.save()
         self.rebuild()
 
+    def toggle_morning(self, rel: str):
+        bundle = self.cfg["morning"]
+        bundle.remove(rel) if rel in bundle else bundle.append(rel)
+        self.save()
+        self.rebuild()
+
+    def morning(self, *_):
+        lines = run_morning(self.cfg)
+        self.save()
+        self.show_morning(lines)
+
+    def show_morning(self, lines: list[str]):
+        started = sum(ln.startswith("켬") for ln in lines)
+        self.statusBar().showMessage(f"아침 시작: {started}개 켬 · " + " · ".join(
+            f"{ln.split()[0]} {Path(ln.split()[1]).parent.name}" for ln in lines), 20000)
+        self.refresh_running(force=True)
+
     def stop(self, item: QTreeWidgetItem):
         pid = item.data(0, PID_ROLE)
         n = item.childCount()
@@ -429,6 +545,8 @@ class Launcher(QMainWindow):
         menu.addAction("실행", lambda: self.run(rel))
         menu.addAction("즐겨찾기 빼기" if rel in self.cfg["favorites"] else "즐겨찾기 추가",
                        lambda: self.toggle_favorite(rel))
+        menu.addAction("아침 묶음에서 빼기" if rel in self.cfg["morning"] else "아침 묶음에 추가",
+                       lambda: self.toggle_morning(rel))
         menu.addSeparator()
         menu.addAction("폴더 열기", lambda: os.startfile(str(path.parent)))
         menu.addAction("내용 보기(메모장)", lambda: self.show_file(path))
@@ -438,25 +556,66 @@ class Launcher(QMainWindow):
         menu.exec(self.tree.viewport().mapToGlobal(pos))
 
     def save(self):
-        CONFIG.write_text(json.dumps(self.cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        save_cfg(self.cfg)
 
     def make_shortcut(self, *_):
-        import win32com.client
-        shell = win32com.client.Dispatch("WScript.Shell")
-        desktop = Path(shell.SpecialFolders("Desktop"))
-        link = shell.CreateShortCut(str(desktop / "스킬 실행기.lnk"))
-        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        desktop = make_shortcuts()
+        self.statusBar().showMessage(f"바탕화면에 만들었습니다: {desktop}\\스킬 실행기.lnk, 아침 시작.lnk", 10000)
+
+
+def make_shortcuts() -> Path:
+    """바탕화면에 '스킬 실행기'(창만)와 '아침 시작'(아침 묶음 켜고 창) 바로가기를 만든다."""
+    import win32com.client
+    shell = win32com.client.Dispatch("WScript.Shell")
+    desktop = Path(shell.SpecialFolders("Desktop"))
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    for name, args, desc, icon in (
+            ("스킬 실행기", "", "my-skills 의 bat 파일을 모아 실행", ""),
+            ("아침 시작", " --morning", "9222 크롬·크롬 프로필·수업 비서 등 아침 묶음을 한꺼번에 켬(켜진 것은 건너뜀)",
+             r"%SystemRoot%\System32\imageres.dll,-1023")):
+        link = shell.CreateShortCut(str(desktop / f"{name}.lnk"))
         link.TargetPath = str(pythonw if pythonw.exists() else sys.executable)
-        link.Arguments = f'"{Path(__file__).resolve()}"'
+        link.Arguments = f'"{Path(__file__).resolve()}"{args}'
         link.WorkingDirectory = str(Path(__file__).resolve().parent)
-        link.Description = "my-skills 의 bat 파일을 모아 실행"
+        link.Description = desc
+        if icon:
+            link.IconLocation = os.path.expandvars(icon)
         link.save()
-        self.statusBar().showMessage(f"바탕화면에 만들었습니다: {desktop / '스킬 실행기.lnk'}", 10000)
+    return desktop
+
+
+def raise_other_window() -> bool:
+    """다른 실행기 창이 이미 떠 있으면 앞으로 가져오고 True."""
+    import win32con
+    import win32gui
+    found = []
+    win32gui.EnumWindows(lambda h, _: found.append(h) if win32gui.IsWindowVisible(h)
+                         and win32gui.GetWindowText(h).startswith("스킬 실행기") else None, None)
+    for hwnd in found:
+        try:
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+            win32gui.SetForegroundWindow(hwnd)
+        except Exception:
+            pass
+    return bool(found)
 
 
 def main():
+    if "--make-shortcuts" in sys.argv:
+        print(make_shortcuts())
+        return
+    lines = None
+    if "--morning" in sys.argv:
+        cfg = load_cfg()
+        lines = run_morning(cfg)
+        save_cfg(cfg)
+        (data_dir(SKILL) / "morning_last.txt").write_text("\n".join(lines), encoding="utf-8")
+        if raise_other_window():   # 실행기가 이미 떠 있으면 새 창 대신 그 창을 앞으로
+            return
     app = QApplication(sys.argv)
     window = Launcher()
+    if lines is not None:
+        window.show_morning(lines)
     window.show()
     sys.exit(app.exec())
 

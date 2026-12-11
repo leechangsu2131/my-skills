@@ -6,6 +6,16 @@
 
 ## 🔵 진행 중
 
+### ISSUE-024: 12-11 11시 바퀴 점검(총괄) — 선생님께 넘긴 일 중 작업반장이 할 수 있던 것 (2026-12-11, 교사 요청 "오늘 한 것 보고 검토 및 개선")
+- **잘한 것**: 총괄 메모 읽고 `inbox --done`, 9222 자동 켜짐 보고에 한 줄, 닫힌 ✅(167·168·169)에도 다음 일, `chat` 이 비어도(168) 저장소 일지로 상태를 보고 보냄, '도구 문제' 칸을 채움.
+- **고칠 것 1 — 체크리스트로 넘긴 것**: ① 홈페이지 "GitLab 파이프라인 실패 로그·CI 분 확인"을 선생님께 넘김. 저장소가 공개라 `curl --ssl-no-revoke "https://gitlab.com/api/v4/projects/<id>/pipelines/<pid>/jobs"` 한 번에 `failure_reason: ci_quota_exceeded`(무료 CI 분 소진, 12-09 23:41 부터)가 나옴. ② 투자 "병합 뒤 `fetch_sentiment.py` 실제 수집 확인"은 작업반장이 돌릴 PC 명령(SKILL '작업자가 부탁한 PC 명령').
+- **고칠 것 2 — 주소 짐작**: `look https://changsu4231.vercel.app/…` → 404 `DEPLOYMENT_NOT_FOUND`. 운영 주소는 작전판 5번(`homepage-one-khaki-31.vercel.app`)에 있었음.
+- **고칠 것 3 — 되묻기**: 선생님 "167은 어찌할까"에 선택지 두 개로 되물음(추천이 작전판 안). 선생님 한 번 더 답해야 했음.
+- **고칠 것 4 — 볼트 경로**: 이 PC(DESKTOP-75CHOPF) 매니저 설정 `group_repos.옵시디언` 이 교사 PC 경로 하나뿐이라 작업표 '못 읽음'. 요령(ISSUE-090 `;` 후보)은 있었는데 설정에 안 넣음 → 총괄이 `…\GitHub\leechangsu;…\obsidian-vault` 로 고침.
+- **곁들여**: 이 PC curl 은 `CRYPT_E_NO_REVOCATION_CHECK` 로 실패 → `--ssl-no-revoke`. Antigravity 대화의 명령·출력까지는 `brain\<id>\.system_generated\logs\transcript.jsonl`(평범한 JSON)이 더 쉬움.
+- → 노하우: `KNOWHOW.md` §2(CI 실패·curl·404 세 줄)·§3(transcript.jsonl), `SKILL.md` 여쭙기·체크리스트 한 줄씩, OneDrive 그룹 요령 홈페이지(운영 주소·CI 분)
+- **관련 파일**: `SKILL.md`, `KNOWHOW.md`, 보고 `홈페이지-20261211-1104`·`투자-20261211-1106`·`옵시디언-20261211-1107`
+
 ### ISSUE-023: 두 PC 작업반장 간 drafts.md·sent.log 안전 공유 제안 (2026-12-11, 작업반장 제안 · 교사 요청 "가능하면 안전하게 공유")
 - **배경**: 현재 `groups\`(작전판·그룹 요령·바퀴 보고)는 OneDrive(`95. 개인\my-skills-data\util-worker-foreman\groups\`)로 두 PC가 공유하지만, `내 문서\my-skills-data\util-worker-foreman\`의 `drafts.md`·`sent.log`·`briefs\`·`looks\`는 로컬 PC에만 남음. 특히 작전판 없는 그룹(`Edge · 개인`, `소연` 등)의 미결 `선생님 판단` 칸이나 진행 중 초안은 다른 PC로 옮기면 이어받기 어려움.
 - **제안 (분리 공유안 — 총괄 검토·결정 필요)**:

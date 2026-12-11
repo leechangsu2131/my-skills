@@ -8239,10 +8239,12 @@ class Manager(QMainWindow):
                 QTimer.singleShot(0, lambda h=hwnd, c=req["cmd"]: self.run_command_from_dashboard(h, c))
             elif action == "new_chat" and hwnd in self.windows and req.get("text"):   # 작업반장 — 새 대화로 맡기기(ISSUE-094)
                 group = self.group_of_key(self.windows[hwnd]["key"]) or ""
+                project = self.assign_project_of(hwnd, group)   # 그 계정이 일하던 프로젝트(ISSUE-095)
                 title = req.get("title") or " ".join(req["text"].split())[:40]
                 self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 새 대화로 맡기기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작",
                                     done=False)
-                self.when_idle(hwnd, lambda h=hwnd, g=group, t=title, m=req["text"]: self.run_assign(h, g, t, t, m, True))
+                self.when_idle(hwnd, lambda h=hwnd, g=group, t=title, m=req["text"], p=project:
+                               self.run_assign(h, g, t, t, m, True, project=p))
             elif action in ("reply", "run_cmd", "new_chat"):
                 self.dashboard_note(hwnd, f"{action}: 그 창이 지금 목록에 없습니다(닫혔거나 번호가 바뀜)")
             elif action == "suggest" and hwnd in self.windows:
@@ -8428,10 +8430,22 @@ class Manager(QMainWindow):
             self.save()
         self.run_assign(hwnd, group, item_key, title, message, send)
 
-    def run_assign(self, hwnd: int, group: str, item_key: str, title: str, message: str, send: bool) -> None:
-        """그 창을 그룹 프로젝트 페이지로 → 입력칸에 첫 메시지(send 면 보냄). 대화 주소가 생기면 check_pending_assign 이 이름을 바꾼다."""
-        label = self.label(hwnd)
+    def assign_project_of(self, hwnd: int, group: str) -> str:
+        """작업반장 new_chat 이 갈 프로젝트: 그룹 프로젝트 이름이 그 계정에 없으면 그 계정이 일하던 프로젝트(ISSUE-095)."""
         pname = self.cfg.get("group_prompts", {}).get(group, {}).get("project_name", "")
+        st = self.windows.get(hwnd)
+        if not st:
+            return pname
+        sid = self.sid(st["key"])
+        return chat_watch.work_project(self.cfg.get("chat_history", {}).get(sid), self.cfg.get("last_chat_urls", {}).get(sid),
+                                       pname, list(self.cfg.get("project_ids", {}).get(sid, {})))
+
+    def run_assign(self, hwnd: int, group: str, item_key: str, title: str, message: str, send: bool,
+                   project: str | None = None) -> None:
+        """그 창을 그룹 프로젝트 페이지로 → 입력칸에 첫 메시지(send 면 보냄). 대화 주소가 생기면 check_pending_assign 이 이름을 바꾼다.
+        project 를 주면 그룹 프로젝트 이름 대신 그 프로젝트로(작업반장 new_chat, ISSUE-095)."""
+        label = self.label(hwnd)
+        pname = project if project is not None else self.cfg.get("group_prompts", {}).get(group, {}).get("project_name", "")
         before = self.windows[hwnd].get("chat_url") or ""   # 맡기기 전에 보던 대화 — 새 대화로 잘못 잡지 않게
         old_clip = get_clipboard()
         progress = self.progress(f"{label}: 새 대화 열고 첫 메시지 넣는 중…", 1)

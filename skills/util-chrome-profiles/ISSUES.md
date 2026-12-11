@@ -9,6 +9,13 @@
 
 ## 🔵 진행 중
 
+### ISSUE-095: 작업반장 `new_chat` 이 세 그룹 모두에서 '프로젝트를 못 찾음' — 그 계정이 일하던 프로젝트로 (2026-12-12, 작업반장 바퀴 보고 12-12 06시)
+- **증상**: `drafts <이름> --new` → `send` 가 160(옵시디언)·169·170(투자)에서 실패. 매니저가 그룹 프롬프트의 프로젝트 이름(옵시디언 `메모` 등) 하나로만 찾는데, 계정마다 실제 프로젝트 이름이 다름(`깃랩 볼트 수정`·`깃랩관리`·`깃랩투자`). 그래서 작업반장이 쉬는 작업자 10여 명에게 새 일을 못 맡기고 기존 대화로 이어 보냄.
+- **해결**: `chat_watch.work_project` — 그룹 프로젝트 이름이 그 계정의 저장된 프로젝트(`project_ids`)에 있으면 그대로, 없으면 그 계정 마지막 대화(`last_chat_urls`)의 프로젝트 → 최근 본 대화의 프로젝트(`chat_history`) → 그래도 모르면 그룹 이름. 매니저 `assign_project_of` 가 `new_chat` 때 골라 `run_assign(project=)` 로 넘김(사람이 누르는 '맡기기'는 그대로).
+- **시험**: `test_chat_watch.py::test_work_project_prefers_group_project_only_if_account_has_it`. (`test_config_path::test_existing_shared_config_merges_local_only_settings_and_keeps_local_copy` 는 바꾸기 전에도 실패 — 따로 볼 것)
+- → 노하우: 없음(작업반장 쪽 '--new 실패 시 open 후 이어 보내기' 요령은 이제 대비책)
+- **관련 파일**: `chat_watch.py`(work_project), `chrome_profiles.py`(new_chat 처리·assign_project_of·run_assign).
+
 ### ISSUE-094: 현황판 동작 `new_chat` — 작업반장이 그 창 그룹 프로젝트에 새 대화로 일 맡기기 (2026-12-11, 작업반장 ISSUE-029)
 - **해결**: `dashboard.py` ACTIONS 에 `new_chat`(hwnd·글 필수, 제목 선택). 매니저는 손을 안 쓸 때(`when_idle`) 기존 `run_assign`(그룹 프롬프트의 프로젝트로 가서 입력칸에 첫 메시지 보냄, 대화 주소가 생기면 이름을 제목으로)을 부름. 결과는 현황판 처리 줄 '📌 …첫 메시지를 보냈습니다' / '맡기지 못함 — 까닭'.
 - **시험**: `test_dashboard.py::test_new_chat_action_needs_window_and_text`.

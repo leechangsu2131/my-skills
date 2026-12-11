@@ -533,6 +533,14 @@ def group_args(args: list[str]) -> tuple[list[str], list[str]]:
     return groups, rest
 
 
+def principles(skill_md: Path | None = None) -> str:
+    """SKILL.md 의 '## 작업반장 원칙' 절(다음 '## ' 앞까지) — brief 맨 위에 붙임. 원본은 SKILL.md 한 곳(ISSUE-033)."""
+    path = skill_md or Path(__file__).resolve().parent / "SKILL.md"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    m = re.search(r"(?ms)^## 작업반장 원칙.*?(?=^## )", text)
+    return m.group(0).strip() if m else ""
+
+
 def cmd_brief(args: list[str]) -> None:
     now = datetime.now()
     groups, _ = group_args(args)
@@ -550,6 +558,10 @@ def cmd_brief(args: list[str]) -> None:
         head, _, rest = text.partition("\n\n")
         text = (head + "\n\n## 📨 총괄 메모 (안 읽음 — 이것부터, 다 하면 `inbox --done`)\n\n"
                 + "\n\n".join(n.replace("## ", "### ", 1) for n in notes) + "\n\n" + rest)
+    rules = principles()
+    if rules:   # 원칙이 맨 위 — 규칙·메모보다 먼저 판단 기준을 본다(ISSUE-033)
+        head, _, rest = text.partition("\n\n")
+        text = head + "\n\n" + rules + "\n\n" + rest
     path = data_dir(SKILL, "briefs") / f"{now:%Y%m%d-%H%M}.md"
     path.write_text(text, encoding="utf-8")
     print(text)
@@ -784,10 +796,10 @@ def check_report(text: str, since: datetime | None, knowhow_mtime: datetime | No
     for sec in ("남은 일", "도구 문제"):
         for line in P.get(sec, []):
             if _DEFER.search(line) and not _EXCUSE.search(line):
-                out.append(f"⚠ [{sec}] 작업반장이 이번 바퀴에 할 수 있는 일 같음 — 하고 '한 일'로 옮기거나, 못 한 까닭(막힘)을 그 줄에: {line.strip()[:90]}")
+                out.append(f"⚠ [{sec}] 작업반장이 이번 바퀴에 할 수 있는 일 같음(원칙 2) — 하고 '한 일'로 옮기거나, 못 한 까닭(막힘)을 그 줄에: {line.strip()[:90]}")
     for line in P.get("선생님 체크리스트", []):
         if not line.strip().startswith(("- 없음", "- [ ] 없음")) and not _HANDS.search(line):
-            out.append(f"⚠ [체크리스트] 손으로만 되는 것인가? 화면이면 `look`(학생 `--account 1427`), 명령이면 직접 돌리고 지우기: {line.strip()[:90]}")
+            out.append(f"⚠ [체크리스트] 손으로만 되는 것인가?(원칙 3) 화면이면 `look`(학생 `--account 1427`), 명령이면 직접 돌리고 지우기: {line.strip()[:90]}")
     learned = " ".join(P.get("배운 것", []))
     if since:
         if "knowhow" in learned and not (knowhow_mtime and knowhow_mtime >= since):

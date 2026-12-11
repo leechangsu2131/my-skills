@@ -565,3 +565,10 @@ def test_check_report_flags_deferred_work_and_unmoved_knowhow():
     assert not any("그룹 요령에 옮겼다고" in x for x in fm.check_report(moved, since, datetime(2026, 12, 12, 6, 50), None, []))
     clean = "## 남은 일 (x)\n- 162 결과 확인 (일하는 중)\n## 선생님 체크리스트 (x)\n- 없음\n"
     assert not [x for x in fm.check_report(clean, since, None, None, []) if x.startswith("⚠")]
+
+
+def test_principles_come_from_skill_md():
+    """ISSUE-033: 원칙은 SKILL.md 한 곳에서 읽어 brief 맨 위에."""
+    import foreman as fm
+    text = fm.principles()
+    assert text.startswith("## 작업반장 원칙") and "병목은 선생님의 판단" in text and "## 작업반장의 역할" not in text

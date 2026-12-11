@@ -385,7 +385,7 @@ DRAFTS_HEAD = """# 작업반장 답 초안
 > **중간 관리자가 스스로 판단한 칸**(작전판의 다음 할 일·스스로 정해도 되는 것, '계속', 근거 있는 답, 돌린 명령 결과)은 스스로 `- 승인: [x]` 하고 보낸다.
 > **까닭이 `선생님 판단` 인 칸은 [x] 를 치지 않는다** — 추천안 글을 써 두고 까닭에 `선생님 판단 — 추천 A(까닭) / 다른 안 B`. 선생님이 고르면 `send --judged` 로(그냥 send 는 이 칸을 막음).
 > 보내기: `python foreman.py send` — 승인 [x] 이고 '보냄' 줄이 없는 것만. 대화 주소가 지금과 다르거나 답하는 중이면 안 보낸다.
-> 닫힌 계정 칸은 `python foreman.py open <이름>` 으로 연 뒤에 보낼 수 있다.
+> 닫힌 계정 칸(사용량 대기 아님)도 `send` 가 매니저로 열고 그 대화로 옮긴 뒤 보낸다 — 할 일이 없으면 칸을 지운다.
 """
 
 _SECTION = re.compile(r"^## (.+)$", re.M)
@@ -403,7 +403,7 @@ def chat_of(c: dict) -> tuple[str, str]:
 def draft_block(c: dict) -> str:
     _, icon, title = KIND.get(kind_of(c), (9, "•", ""))
     url, chat_title = chat_of(c)
-    where = "" if c.get("hwnd") else " · 창 닫힘(open 뒤 보냄)"
+    where = "" if c.get("hwnd") else " · 창 닫힘(send 가 열고 보냄)"
     return (f"## {label(c)}\n- 프로필: {c.get('key')}\n- 대화: {url}\n"
             f"- 상태: {icon} {c.get('kind_note') or title}{where} · 「{chat_title}」\n"
             f"- 까닭: \n- 승인: [ ]\n\n```글\n{PLACEHOLDER}\n```\n")
@@ -429,8 +429,9 @@ def parse_drafts(text: str) -> list[dict]:
 
 
 def add_drafts(existing: str, state: dict, who: list[str] | None = None) -> tuple[str, list[str]]:
-    """칸을 덧붙인다 — who 가 없으면 살펴볼 열린 창(질문·멈춤·끝남)과 질문으로 끝난 닫힌 계정(ISSUE-007),
-    있으면 그 작업자들(닫힌 계정도). 같은 프로필·같은 대화의 안 보낸 칸이 있으면 다시 안 만든다."""
+    """칸을 덧붙인다 — who 가 없으면 살펴볼 열린 창(질문·멈춤·끝남)과, 사용량 대기가 아닌 닫힌 계정 중
+    질문·끝남으로 끝난 것(ISSUE-007·027 — 닫혔다고 건너뛰지 않게), 있으면 그 작업자들(닫힌 계정도).
+    같은 프로필·같은 대화의 안 보낸 칸이 있으면 다시 안 만든다."""
     text = existing or DRAFTS_HEAD
     have = {(d["key"], d["url"]) for d in parse_drafts(text) if not d["sent"]}
     added = []
@@ -439,7 +440,7 @@ def add_drafts(existing: str, state: dict, who: list[str] | None = None) -> tupl
     else:
         targets = [c for c in sorted(cards(state), key=order)
                    if (c.get("hwnd") and kind_of(c) in NEEDS_DRAFT and c.get("can_reply", True))
-                   or (not c.get("hwnd") and kind_of(c) == "ask" and chat_of(c)[0])]
+                   or (not c.get("hwnd") and kind_of(c) in ("ask", "done") and chat_of(c)[0] and not open_blocker(c))]
     for c in targets:
         if (c.get("key"), chat_of(c)[0]) in have:
             continue
@@ -457,8 +458,9 @@ def mark_sent(text: str, draft: dict, note: str) -> str:
     return text[:start] + section + text[end:]
 
 
-def check_send(draft: dict, card: dict | None, judged: bool = False) -> str:
-    """보내면 안 되는 까닭('' = 보내도 됨). 까닭이 '선생님 판단'인 칸은 judged(선생님이 고름 — send --judged)일 때만(ISSUE-006)."""
+def check_send(draft: dict, card: dict | None, judged: bool = False, allow_closed: bool = False) -> str:
+    """보내면 안 되는 까닭('' = 보내도 됨). 까닭이 '선생님 판단'인 칸은 judged(선생님이 고름 — send --judged)일 때만(ISSUE-006).
+    allow_closed 면 닫힌 창은 '열 수 있나'만 본다 — 대화 주소 따위는 연 뒤에 다시 본다(ISSUE-027)."""
     if draft.get("why", "").startswith("선생님 판단") and not judged:
         return "선생님 판단 칸 — 선생님이 고른 뒤 상위가 send --judged 로"
     if not draft["text"]:
@@ -466,7 +468,10 @@ def check_send(draft: dict, card: dict | None, judged: bool = False) -> str:
     if not card:
         return "그 작업자를 현황판에서 못 찾음"
     if not card.get("hwnd"):
-        return f"창이 닫혀 있음 — python foreman.py open {card.get('name') or card.get('key')} 뒤 다시 send"
+        if not allow_closed:
+            return f"창이 닫혀 있음 — python foreman.py open {card.get('name') or card.get('key')} 뒤 다시 send"
+        blocker = open_blocker(card)
+        return f"창이 닫혀 있고 열지 않음 — {blocker}" if blocker else ""
     if not draft["url"] or card.get("chat_url") != draft["url"]:
         return "대화가 초안 때와 다름 — brief 를 다시 보고 초안을 고칠 것"
     if card.get("status") in ("답하는 중", "보낸 뒤 대기"):
@@ -575,6 +580,30 @@ def wait_card(who: str, test, timeout_s: float) -> dict | None:
     return None
 
 
+def open_card(card: dict, url: str = "", force: bool = False) -> tuple[dict | None, str]:
+    """닫힌 계정을 열고(매니저 '열기') url(없으면 마지막으로 연 대화)로 옮긴다. (연 카드 또는 None, 까닭)."""
+    who = card.get("key") or card.get("name") or ""
+    url = url or (card.get("recent") or {}).get("url") or ""
+    if not card.get("hwnd"):
+        why = open_blocker(card, force)
+        if why:
+            return None, f"안 엶 — {why}"
+        call("POST", "/api/action", {"action": "open", "key": card["key"], "hwnd": 0})
+        print(f"{label(card)}: 여는 중…")
+        opened = wait_card(who, lambda c: bool(c.get("hwnd")), 60)
+        if not opened:
+            return None, "60초 안에 창이 안 떴습니다 — 매니저 창·알림을 확인하세요"
+        card = opened
+    if url and card.get("chat_url") != url:
+        call("POST", "/api/action", {"action": "goto", "key": card["key"], "hwnd": card["hwnd"], "url": url})
+        print("그 대화로 옮기는 중…(키보드·마우스를 3초 안 쓰면 매니저가 시작)")
+        moved = wait_card(who, lambda c: c.get("chat_url") == url, 60)
+        if not moved:
+            return card, "60초 안에 그 대화로 못 옮겼습니다"
+        card = moved
+    return card, ""
+
+
 def cmd_open(args: list[str]) -> None:
     """닫힌 계정을 열고(매니저 '열기') 마지막으로 연 대화로 옮긴다(매니저 '그 대화로') — 읽으려고. 글은 보내지 않는다."""
     if not args:
@@ -583,23 +612,12 @@ def cmd_open(args: list[str]) -> None:
     card = find_card(call("GET", "/api/state"), who)
     if not card:
         sys.exit(f"'{who}' 를 현황판에서 못 찾았습니다")
-    url = (card.get("recent") or {}).get("url") or ""
-    if not card.get("hwnd"):
-        why = open_blocker(card, "--force" in args)
-        if why:
-            sys.exit(f"✋ {label(card)}: 안 엶 — {why}")
-        call("POST", "/api/action", {"action": "open", "key": card["key"], "hwnd": 0})
-        print(f"{label(card)}: 여는 중…")
-        card = wait_card(who, lambda c: bool(c.get("hwnd")), 60)
-        if not card:
-            sys.exit("60초 안에 창이 안 떴습니다 — 매니저 창·알림을 확인하세요")
-    if url and card.get("chat_url") != url:
-        call("POST", "/api/action", {"action": "goto", "key": card["key"], "hwnd": card["hwnd"], "url": url})
-        print("마지막 대화로 옮기는 중…(키보드·마우스를 3초 안 쓰면 매니저가 시작)")
-        moved = wait_card(who, lambda c: c.get("chat_url") == url, 60)
-        if not moved:
-            print("⚠ 60초 안에 그 대화로 못 옮겼습니다 — 지금 창의 대화를 그대로 읽습니다")
-        card = moved or card
+    opened, why = open_card(card, force="--force" in args)
+    if not opened:
+        sys.exit(f"✋ {label(card)}: {why}")
+    if why:
+        print(f"⚠ {why} — 지금 창의 대화를 그대로 읽습니다")
+    card = opened
     print(f"열림: {label(card)} — 「{card.get('chat_title') or ''}」 {card.get('chat_url') or ''}")
     print(f"읽기: python foreman.py chat {card.get('name') or who}")
 
@@ -787,13 +805,22 @@ def cmd_send(args: list[str]) -> None:
     state = call("GET", "/api/state")
     for d in reversed(todo):   # 뒤 칸부터 고쳐야 앞 칸 위치가 안 바뀜
         card = find_card(state, d["key"] or d["title"])
-        why = check_send(d, card, judged="--judged" in args)
+        judged = "--judged" in args
+        why = check_send(d, card, judged=judged, allow_closed=True)
         if why:
             print(f"✋ {d['title']}: 안 보냄 — {why}")
             continue
+        closed = not card.get("hwnd")
         if dry:
-            print(f"(시험) {d['title']}: 보낼 수 있음 — {short(d['text'], 80)}")
+            print(f"(시험) {d['title']}: {'창을 열고 ' if closed else ''}보낼 수 있음 — {short(d['text'], 80)}")
             continue
+        if closed:   # 닫힌 작업자도 열고 보낸다 — 닫혔다고 건너뛰지 않게(ISSUE-027)
+            card, why = open_card(card, d["url"])
+            why = why or (check_send(d, card, judged=judged) if card else "")
+            if not card or why:
+                print(f"✋ {d['title']}: 안 보냄 — {why}")
+                continue
+            state = call("GET", "/api/state")
         seq0 = max([n.get("seq", 0) for n in state.get("log", [])] or [0])
         call("POST", "/api/action", {"action": "reply", "key": card["key"], "hwnd": card["hwnd"],
                                      "url": d["url"], "text": d["text"]})
@@ -802,7 +829,7 @@ def cmd_send(args: list[str]) -> None:
         result = wait_result(int(card["hwnd"]), seq0, 100)
         with open(data_dir(SKILL) / "sent.log", "a", encoding="utf-8") as f:
             f.write(f"[{datetime.now():%Y-%m-%d %H:%M}] {d['title']} {d['url']}\n{d['text']}\n→ {result}\n\n")
-        if not result.startswith("✉"):   # 전송 미확인·실패 시 '- 보냄:'·결정 기록을 남기지 않아 재전송 가능(ISSUE-019)
+        if not result.startswith("✉") or "보내지 못했습니다" in result:   # 전송 미확인·실패 시 '- 보냄:'·결정 기록을 남기지 않아 재전송 가능(ISSUE-019)
             print(f"⚠ {d['title']}: {result} (보냄 표시·결정 기록 보류 — 채팅 확인 후 재전송 가능)")
             continue
         note = f"{datetime.now():%m-%d %H:%M} — {result}"

@@ -103,6 +103,9 @@
 - **함정 2**: 결석신고서관리·교외체험학습신청서관리(`eds_eaaae0x_m01`)를 연 뒤 이미 열린 출결관리의 [조회]가 '자료권한이 존재하지 않습니다.[CM000]' → 출결관리 탭을 `Index.lookup('mdiCn').removeTabItem(item)` 로 닫고 다시 연다.
 - **입력 방식(처리기 소스로 확인)**: `rdbAtteScCd` 00=일일출결(칸 클릭 → 팝업 p04), 99=연속입력(결석) — 종류 `rdbAllChk`(01 질병·02 미인정·03 기타·04 출석인정)를 고르고 날짜 칸을 누르면 **바로 저장, 다시 누르면 삭제**. 결재 상신 중·결재 완결·일마감·휴업일·학적 반영일 아닌 칸은 알림으로 막힌다. {비고등록} p05, {마감} p03.
 - **나이스 동작**: 결석신고서·교외체험학습이 결재 완결돼도 일일출결에 자동으로 들어가지 않는다(2026-2 2학기 39건 중 1일만 표시).
+- **{비고등록} p05 (2026-12-11 실제 입력)**: 그 달 결석·지각·조퇴·결과 날마다 한 줄(`dsBigoRegd`: `chgClsNo`, `atteYmd`, `atteScCd/Nm`, `atteRmkCn`=비고). `atteRmkCn` 을 데이터셋에 `setValue` → `btnSave` → 확인창 '해당자료를 저장하시겠습니까?' → '저장했습니다.' → 팝업이 스스로 재조회. 기타결석(03)은 비고가 비면 저장이 막힌다. **마감된 달은 `btnBigoReg` 가 꺼져 있다** → 비고를 먼저, 마감은 뒤에. 꺼진 버튼도 처리기를 직접 부르면 읽기는 된다.
+- **함정 3 — 팝업이 '세션 종료'(CM-SYE-0029, ErrorCode -100)**: 로그인은 살아 있는데 p05 의 조회(`els_srg_aa01_009.do`)만 거부됨. 본 화면 조회에는 `_SWCDATA`(학교·반 권한)가 붙고 팝업 조회에는 없었다. `_SWCDATA` 는 udcSwcAuth 의 `doAuth` 가 등록하는 **전역 하나뿐인** before-submit 필터(`mfSwc`)가 붙이는데, 화면이 닫힐 때(unload) 그 필터를 지운다 → 신청서 화면을 열고 닫은 뒤(`attendance` 읽기)엔 팝업 요청에 `_SWCDATA` 가 빠진다. **신청서 화면을 닫은 뒤에는 출결관리를 `reopen_att` 로 새로 연 다음 팝업을 연다.**
+- **{마감} p03**: 마감년월·기간(`ipbStDay`~`ipbEdDay`) + `btnAtteFin` → `subChkSaveDayAtted` 점검(교시만 체크된 학생 등 있으면 알림으로 멈춤) → 확인창 → `subSaveAtteFin` → 팝업 닫힘. p03 안에는 결재 상신 단계가 없다.
 - **관련 파일**: `skills/classmanage-semester-grading/scripts/neis_grading.py`(`cmd_attendance`, `att_*`, `close_menu`)
 
 ### ISSUE-016: 다른 세션 탭이 알림창에 막히면 CDP 가 답하지 않음 + eXBuilder 버튼 처리기 읽기 (2026-12-04, classmanage-semester-grading 에서 확인)

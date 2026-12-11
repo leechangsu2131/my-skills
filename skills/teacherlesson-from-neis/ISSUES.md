@@ -6,6 +6,14 @@
 
 ## 🔵 진행 중
 
+### ISSUE-015: 확장이 켜져 있는 동안 지비톡 쪽지 빠른 저장도 켜기 (2026-12-10)
+- **상태**: 🔵 진행 중 — 코드·등록·Chrome 흉내 시험 끝. 남은 것: 교사가 9222 크롬에서 확장 새로고침 후 실제로 켜지는지 확인, 학교 PC 등록
+- **요청**: "확장프로그램 스킬 켜져있는동안(teacherlesson-from-neis)되는건 어렵나"(교사). 지비톡 빠른 저장(admin-gbetalk ISSUE-QS1)을 수업 비서 bat 에 이어 이 확장과도 함께 켜기.
+- **해결/조치**: v1.7.8 — `nativeMessaging` 권한, `background.js` 맨 아래 `startQuickSave()`(`onStartup`·`onInstalled`·서비스 워커 깰 때 `chrome.runtime.connectNative("kr.myskills.gbetalk_quicksave")`). 등록이 없으면 `onDisconnect` 의 lastError 만 읽고 끝. PC 쪽 입구는 `admin-gbetalk/quick_save_host.bat` → `quick_save.py --native-host`(꺼져 있으면 분리해서 켜고 연결이 끊길 때까지 대기). JS 시험 74개 통과.
+- **알아낸 것**: 교사 PC 에서 이 확장은 9222 크롬 프로필 `%LOCALAPPDATA%\my-skills\chrome-9222\Default` 에 저장소 폴더 그대로 '압축해제' 설치(ID `ailcpdph…`). 압축해제 ID = 확장 폴더 절대 경로(UTF-16LE, 드라이브 대문자) SHA-256 앞 32자리를 a~p 로 — 실제 ID 와 일치 확인. `key` 로 ID 를 고정하면 `storage.local`(결재선 등)이 새 ID 로 갈라지므로 쓰지 않음.
+- → 노하우: `SKILL.md` `## 고칠 때 확인할 곳`(key 금지), `../admin-gbetalk/SKILL.md` `## 고칠 때`(네이티브 메시징)
+- **관련 파일**: `extension/manifest.json`, `extension/background.js`, `../admin-gbetalk/quick_save.py`, `../admin-gbetalk/quick_save_host.bat`
+
 ### ISSUE-014: 오늘 신청 현황을 출결부보다 먼저 보여 주기 (2026-12-08)
 - **상태**: 🟡 코드 반영. 활성 패널은 직접 갱신해 표시 확인. 최신 NEIS 재조회는 이 자동화 세션에서 완료되지 않아 저장자료 갱신 확인 필요.
 - **노하우**: → [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §8

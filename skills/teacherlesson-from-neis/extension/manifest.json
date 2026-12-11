@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NEIS 오늘의 수업",
-  "version": "1.7.7",
+  "version": "1.7.8",
   "description": "NEIS 수업과 학생 출결·신청 현황을 Chrome에 저장해 보여주고, 선택한 결석신고서 첨부를 내려받습니다.",
   "icons": {
     "16": "icons/icon16.png",
@@ -9,7 +9,7 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "permissions": ["activeTab", "scripting", "storage"],
+  "permissions": ["activeTab", "scripting", "storage", "nativeMessaging"],
   "host_permissions": ["https://*.neis.go.kr/*", "https://gbe.eduptl.kr/*", "https://klef.gbe.kr/*"],
   "background": {
     "service_worker": "background.js"

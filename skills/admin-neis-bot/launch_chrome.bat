@@ -25,15 +25,15 @@ set CHROME3="%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"
 set URLS="https://evpn.gbe.kr/custom/index.html" "https://gbe.neis.go.kr/jsp/main.jsp"
 
 if exist %CHROME1% (
-    start "" %CHROME1% --remote-debugging-port=9222 --user-data-dir="%TEMP%\neis_chrome_profile" %URLS%
+    start "" %CHROME1% --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\my-skills\chrome-9222" --profile-directory="Default" %URLS%
     goto done
 )
 if exist %CHROME2% (
-    start "" %CHROME2% --remote-debugging-port=9222 --user-data-dir="%TEMP%\neis_chrome_profile" %URLS%
+    start "" %CHROME2% --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\my-skills\chrome-9222" --profile-directory="Default" %URLS%
     goto done
 )
 if exist %CHROME3% (
-    start "" %CHROME3% --remote-debugging-port=9222 --user-data-dir="%TEMP%\neis_chrome_profile" %URLS%
+    start "" %CHROME3% --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\my-skills\chrome-9222" --profile-directory="Default" %URLS%
     goto done
 )
 

@@ -6,6 +6,15 @@
 
 ## 🔵 진행 중
 
+### ISSUE-014: 9222 Chrome 로그인이 자꾸 사라짐 — 프로필을 TEMP 밖으로 (2026-12-10, 교사 요청)
+- **증상(교사 말)**: "전에보니 로그인 정보 지워지던데 잘 기억되었으면 좋겠다 자꾸 로그인 다시 하던데"
+- **원인**: `launch_chrome.bat` 의 프로필이 `%TEMP%\edufine_chrome_profile` — 이 PC 는 저장소 센스 '임시 파일 삭제'가 켜져 있어 TEMP 파일이 지워진다(같은 날 `%TEMP%\neis_chrome_profile_9222` 는 폴더째 없었음). Chrome 136+ 는 기본 프로필 폴더(`User Data`)의 원격 조종을 막아 `launch_chrome_default.bat` 방식도 안 됨.
+- **해결**: 9222 Chrome 을 닫고 프로필 폴더를 `%LOCALAPPDATA%\my-skills\chrome-9222` 로 **옮김**(새로 만들지 않아 보안 모듈 허용 설정·구글 로그인이 그대로 — 옮긴 뒤 구글 0828 로그인 남아 있음 확인). `launch_chrome.bat`·`run_dev.bat` 이 그 폴더를 씀. bat 주석은 영어(한글은 cmd 가 줄을 잘못 읽을 수 있음).
+- **12-11 교사 PC(`PC`)에서 '또 로그인'**: 고친 것은 DESKTOP-75CHOPF 에서 폴더를 옮긴 것이라, 이 PC 는 `chrome-9222` 가 없어 12-11 02:16 에 빈 폴더로 새로 만들어짐 → 처음 한 번 로그인. 폴더는 PC 마다 따로(LOCALAPPDATA, 동기화 안 됨). 이 PC 의 옛 `%TEMP%\edufine_chrome_profile`(12-09)은 옮기지 않음 — 저장소 센스가 곧 지움.
+- **12-11 정리**: admin-neis-bot 의 옛 9222 실행 파일 6개 지움(admin-neis-bot ISSUE-019). `launch_chrome_only.bat` 은 사이트를 열지 않게 — 교사 "9222 는 공용 포트인데 열면 항상 에듀파인이 열린다".
+- → 노하우: `docs/knowhow/neis.md` §1 '9222 프로필 폴더'
+- **관련 파일**: `launch_chrome.bat`, `run_dev.bat`.
+
 ### ISSUE-011: 기안기(WXSClient) 안의 IE 문서를 직접 조작하는 방법 (2026-11-23)
 - **상태**: 🔵 진행 중 (제목 읽기까지 확인, 본문 입력은 미검증)
 - **확인된 것**:
@@ -528,6 +537,15 @@ lf.form.gfnOpenMenu(menuId);
 
 
 ## 🟢 해결됨
+
+### ISSUE-015: 9222 에듀파인이 install.html 로 튕김 — 크롬 '기기에 있는 앱' 권한 차단 (2026-12-10)
+- **상태**: 🟢 해결 (2026-12-11)
+- **증상**: `edufine_poomui_cdp.py budgets` → `에듀파인 앱이 뜨지 않습니다. 업무포털 로그인 상태를 확인하세요.` 내 탭이 `https://klef.gbe.kr/html/install.html?url=…main.do`("사용자 PC 보안 서비스 프로그램 설치"). `button.mian_btn`(메인페이지로 이동)을 눌러도 main.do 가 5초쯤 뒤 다시 install.html 로. 12-09 에는 같은 명령이 됐다. 12-11 교사도 같은 화면 — "설치했는데 계속 뜬다".
+- **원인**: 보안 프로그램(AnySign4PC·MagicLine4NX·nossvc·veraport·delfino)은 모두 실행 중. `https://127.0.0.1:16106/?…getVersion…` 요청이 `net::ERR_FAILED`, `corsError: LocalNetworkAccessPermissionDenied`. 12-11 페이지에서 `navigator.permissions.query` 로 보니 `local-network-access`·`local-network` 은 `prompt`, **`loopback-network` 만 `denied`** — 크롬 158 에서 따로 생긴 권한(설정 화면 이름 **'기기에 있는 앱'**)이 klef.gbe.kr 에 '차단'으로 저장돼 있었다. 그래서 재설치해도 계속 뜬다.
+- **해결**: 교사 허락(12-11, "이것만 예외로 — 사용자가 허락하고 피해 범위가 예상되니")으로 `allow_device_apps.py` 를 만듦 — 내 백그라운드 탭에 `chrome://settings/content/siteDetails?site=https://klef.gbe.kr` 를 열어 그 한 항목만 '허용'으로 바꾸고 탭을 닫는다. 사이트·권한은 코드에 고정(인자 없음). 실행 결과 `block -> allow`, 이어서 main.do 를 18초 지켜봐도 install.html 로 안 가고 `_WebDRM` 이 붙음.
+- **배운 것**: CDP `Browser.setPermission` 은 연결이 끊기면 풀리므로 쓰지 않는다 — 설정 화면에서 바꾸면 9222 프로필(`%LOCALAPPDATA%\my-skills\chrome-9222`)에 남는다. 프로필은 PC 마다 따로라 다른 PC 에서 같은 증상이면 이 스크립트를 한 번 돌린다.
+- → 노하우: `SKILL.md` 고칠 때
+- **관련 파일**: `allow_device_apps.py`, `edufine_poomui_cdp.py`, `../admin-class-buy/ISSUES.md`(install.html 버튼 우회)
 
 ### ISSUE-012: 품의 작성·저장 CLI(`edufine_poomui_cdp.py`)와 예산 여러 개 품의 (2026-11-25)
 - **상태**: 🟢 해결 (2026-11-25)

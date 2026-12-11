@@ -365,3 +365,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         .catch((error) => sendResponse({ ok: false, error: error.message || "수업내용을 저장하지 못했습니다." }));
     return true;
 });
+
+/* 지비톡 쪽지 빠른 저장(admin-gbetalk/quick_save.py, Ctrl+Alt+J)을 이 확장이 켜져 있는 동안 함께 켠다(교사 요청 2026-12-10).
+   Chrome 네이티브 메시징: 이 PC 에 `python quick_save.py --register-native-host` 로 등록돼 있을 때만 동작하고,
+   등록이 없는 PC(학교 PC 등)에서는 연결이 바로 끊기며 아무 일도 하지 않는다. 다른 기능과 무관. */
+const QUICK_SAVE_HOST = "kr.myskills.gbetalk_quicksave";
+let quickSavePort = null;
+
+function startQuickSave() {
+    if (quickSavePort || !chrome.runtime?.connectNative) return;
+    try {
+        quickSavePort = chrome.runtime.connectNative(QUICK_SAVE_HOST);
+    } catch (_) {
+        quickSavePort = null;
+        return;
+    }
+    quickSavePort.onMessage.addListener((message) => console.log("[지비톡 빠른 저장]", message));
+    quickSavePort.onDisconnect.addListener(() => {
+        const error = chrome.runtime.lastError; // 읽어 둬야 'Unchecked runtime.lastError' 경고가 남지 않는다
+        if (error) console.log("[지비톡 빠른 저장] 연결 안 됨:", error.message);
+        quickSavePort = null;
+    });
+}
+
+chrome.runtime.onStartup.addListener(startQuickSave); // Chrome 을 켤 때
+chrome.runtime.onInstalled.addListener(startQuickSave); // 확장을 새로고침·설치할 때
+startQuickSave(); // 서비스 워커가 다시 깨어날 때

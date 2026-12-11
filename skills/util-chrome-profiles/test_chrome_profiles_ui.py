@@ -698,6 +698,52 @@ def test_text_scanner_logs_single_active_claude_tab_without_page_content(monkeyp
     assert "/chat/" not in log_text
 
 
+def test_permission_prompt_parsed_and_choice_follows_teacher_scope():
+    """커넥터 권한 요청(ISSUE-092): 읽기 → 항상 허용, GitLab·GitHub 쓰기 → 한 번 허용, 지우기·보내기·다른 서비스 쓰기 → 직접."""
+    text = "앞의 글이 길게 있고 학교에서 쓴 말도 있음\nClaude가 gitlab에서 List merge requests을(를) 사용하려고 합니다\n거부 항상 허용 한 번 허용"
+    assert cp.permission_prompt(text) == ("gitlab", "List merge requests")
+    assert cp.permission_prompt("Claude wants to use Create branch from GitHub. Deny") == ("GitHub", "Create branch")
+    assert cp.permission_prompt("Claude가 사용했습니다 — 답이 끝남") is None
+    assert cp.permission_choice("gitlab", "List merge requests") == "always"
+    assert cp.permission_choice("Google Drive", "search_files") == "always"
+    assert cp.permission_choice("gitlab", "Create merge request") == "once"
+    assert cp.permission_choice("GitHub", "Merge pull request") == "once"
+    assert cp.permission_choice("gitlab", "Delete branch") == "ask"
+    assert cp.permission_choice("Gmail", "Send email") == "ask"
+    assert cp.permission_choice("Google Drive", "Create file") == "ask"     # 다른 서비스 쓰기
+    assert cp.permission_choice("gitlab", "") == "ask"
+
+
+def test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "uiautomation", SimpleNamespace(UIAutomationInitializerInThread=nullcontext))
+    page = {"text": "Claude가 gitlab에서 Get file contents을(를) 사용하려고 합니다"}
+    monkeypatch.setattr(cp, "page_url", lambda _hwnd: "https://claude.ai/chat/x")
+    monkeypatch.setattr(cp, "page_text", lambda _hwnd: page["text"])
+    monkeypatch.setattr(cp, "read_messages", lambda _hwnd: None)
+    monkeypatch.setattr(cp, "find_claude_tab", lambda _hwnd: "대화 - Claude")
+    monkeypatch.setattr(cp, "recent_chats", lambda _hwnd: [])
+    monkeypatch.setattr(cp, "is_foreground_window", lambda _hwnd: False)
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 60.0)
+    pressed = []
+    monkeypatch.setattr(cp, "auto_click_once", lambda hwnd, names, skip_if_streaming=True:
+                        pressed.append((names, skip_if_streaming)) or names[0])
+    scanner = cp.TextScanner()
+    scanner.read_replies = True
+    results = []
+    scanner.done.connect(results.append)
+    scanner._run([905])   # 꺼져 있으면 안 누름
+    assert pressed == [] and results[-1][905]["allowed"] is None
+    scanner.auto_allow = True
+    scanner._run([905])
+    assert pressed == [(list(cp.ALLOW_ALWAYS_NAMES), False)]   # 답을 쓰는 중이어도 누름
+    assert results[-1][905]["allowed"] == ("always", "gitlab", "Get file contents")
+    page["text"] = "Claude가 gitlab에서 Delete branch을(를) 사용하려고 합니다"
+    scanner._run([905])
+    scanner._run([905])
+    assert len(pressed) == 1   # 범위 밖은 안 누름
+    assert [r[905]["allowed"] for r in results[-2:]] == [("ask", "gitlab", "Delete branch"), None]   # 알림은 한 번만
+
+
 def test_front_due_waits_a_minute_of_not_using_and_skips_dashboard():
     """Claude 탭 앞에 두기(ISSUE-051): Claude 아닌 탭이 창을 안 쓰는 동안 1분 넘게 앞에 있을 때만, 현황판은 빼고."""
     since = {}
@@ -1970,6 +2016,62 @@ def test_auto_close_paused_windows_toggle(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_unpainted_window_keeps_last_read_and_is_woken_before_close(qapp, tmp_path, monkeypatch):
+    """가려져 안 그려진 창(메시지 칸만 있고 글 0)의 빈 읽기는 앞서 읽은 대화를 덮지 않고, 그래도 못 읽어 '모름'이면
+    자동 닫기 전에 한 번 깨워 읽은 뒤 닫는다(ISSUE-082, 12-09 163·166·171·172·1427·174 가 모두 '모름')."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.move_profiles_to_group(["Profile 1", "Profile 2"], "깃허브")
+        chat1 = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        chat2 = "https://claude.ai/chat/22222222-2222-2222-2222-222222222222"
+        later = (cp.datetime.now() + cp.timedelta(hours=1)).isoformat(timespec="minutes")
+        mgr.pauses = {mgr.sid(k): {"resume": later, "text": "한도", "kind": "pause"} for k in ("Profile 1", "Profile 2")}
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat1},
+                       702: {"key": "Profile 2", "folder": "Profile 2", "chat_url": chat2}}
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: f"대화 {hwnd} - Claude - Chrome")
+        monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
+        blank = {"messages": [], "streaming": False, "stream_sig": "", "blank": 10}
+        assert cp.unpainted_chat(blank) and not cp.unpainted_chat({"messages": [], "streaming": False})
+
+        # 701: 앞서 읽은 대화가 있으면 빈 읽기가 와도 그대로 → '중단됨'
+        mgr.update_reply(701, {"messages": [{"who": "나", "text": "구현해 줘"}], "streaming": False})
+        mgr.update_reply(701, blank)
+        assert mgr.replies[701]["chat"]["messages"] and mgr.replies[701]["sleeping"]
+        # 702: 한 번도 못 읽음
+        mgr.update_reply(702, blank)
+
+        closed, logged, fronts = [], [], []
+        reads = {701: blank, 702: blank}
+        monkeypatch.setattr(cp, "read_messages", lambda hwnd: reads[hwnd])
+        monkeypatch.setattr(mgr, "close_now", lambda targets: closed.extend(targets))
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logged.append((title, lines)))
+        monkeypatch.setattr(mgr, "notify", lambda *a, **k: None)
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: 100.0)
+        monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 555)
+        monkeypatch.setattr(cp, "activate", lambda hwnd: fronts.append(hwnd) or True)
+        monkeypatch.setattr(cp, "keep_foreground", lambda previous: fronts.append(("back", previous)))
+        monkeypatch.setattr(cp.time, "sleep", lambda s: None)
+        mgr.auto_close_box.setChecked(True)
+
+        def woken_read(hwnd):   # 앞으로 가져오면 그려짐
+            return {"messages": [{"who": "Claude", "text": "다 했습니다."}], "streaming": False, "blank": 0}                 if fronts and fronts[-1] == hwnd else blank
+        monkeypatch.setattr(cp, "read_messages", woken_read)
+
+        mgr.auto_close_paused(1000.0)
+        mgr.auto_close_paused(1000.0 + cp.AUTO_CLOSE_AFTER)
+        assert closed == [701]   # 701 은 앞서 읽은 대화로 바로 닫고, 702 는 깨워 읽기만
+        assert fronts == [702, ("back", 555)]
+        assert logged[0][0] == "닫기 전 깨워 읽기" and "메시지 1개" in logged[0][1][0]
+        assert mgr.closed_state("Profile 1")["state"] == "interrupted"
+        assert "앞서 읽은 대화" in mgr.closed_state("Profile 1")["how"]
+
+        mgr.auto_close_paused(1000.0 + cp.AUTO_CLOSE_AFTER + 1)   # 다음 차례: 읽은 대화로 닫음
+        assert closed == [701, 702] and mgr.closed_state("Profile 2")["state"] == "done"
+        assert fronts.count(702) == 1   # 창마다 한 번만 깨움
+    finally:
+        mgr.close()
+
+
 def test_codex_score_scrubber_drag_wheel_and_date(qapp, tmp_path, monkeypatch):
     """코덱스 칸 한 줄: 왼쪽 막대를 눌러·끌어 0~100(5씩), 휠 1씩, 오른쪽은 날짜, 여러 줄 고르면 모두(ISSUE-080)."""
     from PySide6.QtCore import QPoint
@@ -2051,6 +2153,34 @@ def test_tree_shows_spent_chat_then_lifted_mark_until_continued(qapp, tmp_path, 
         mgr.mark_close_record_opened("Profile 1")   # 이어 감
         mgr.refresh_work(cp.time.time())
         assert "↺" not in p1.text(2) and not p1.data(0, cp.SPENT_ROLE)
+    finally:
+        mgr.close()
+
+
+def test_tree_shows_recent_chat_when_not_spent(qapp, tmp_path, monkeypatch):
+    """소진이 아니어도 '작업·상태' 칸에 그 계정이 마지막으로 연 대화 「제목」 — 닫힌 계정도(ISSUE-083). 소진 표시가 있으면 그쪽만."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        sid = mgr.sid("Profile 1")
+        url = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        p1 = next(it for it in mgr.profile_items() if it.data(0, cp.ROLE) == "Profile 1")
+        mgr.refresh_work(cp.time.time())
+        assert "「" not in p1.text(2)   # 연 대화가 없으면 아무것도
+
+        mgr.cfg["last_chat_urls"][sid] = url
+        mgr.cfg.setdefault("chat_history", {})[sid] = {url: {"title": "홈페이지 관리 이관 작업과 남은 정리", "project": "학교",
+                                                            "first": "2026-12-09T09:00", "seen": "2026-12-09T10:20"}}
+        mgr.refresh_work(cp.time.time())
+        assert "「홈페이지 관리 이관 작업과 남은…」" in p1.text(2)
+        assert "최근 대화: 홈페이지 관리 이관 작업과 남은 정리 (프로젝트 학교) · 12/09 10:20 봄" in p1.toolTip(2)
+
+        now = cp.datetime.now()   # 소진 기록이 있으면 소진 표시만(같은 칸에 대화 제목 둘 안 붙임)
+        mgr.cfg["closed_states"][sid] = {"state": "done", "url": url, "title": "매매일지 정리", "last": "",
+                                         "at": now.isoformat(timespec="minutes"), "how": "소진 감지",
+                                         "resume": (now + cp.timedelta(hours=1)).isoformat(timespec="minutes"),
+                                         "group": "", "pc": "PC"}
+        mgr.refresh_work(cp.time.time())
+        assert "「매매일지 정리」" in p1.text(2) and "홈페이지" not in p1.text(2)
     finally:
         mgr.close()
 
@@ -2250,6 +2380,35 @@ def test_foreign_row_merges_into_local_profile(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_launch_next_waits_for_cold_browser_first_window(qapp, tmp_path, monkeypatch):
+    """꺼진 Chrome 을 켤 때 첫 창이 뜰 때까지 같은 브라우저의 다음 프로필은 기다리고, 다른 브라우저(Edge)는 먼저 띄운다 —
+    켜지는 중에 들어온 요청을 Chrome 이 버려 소진 8개 중 첫 하나만 뜬 일(ISSUE-091)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.profile_info["Profile 1"]["exe"] = r"C:\Chrome\chrome.exe"
+        mgr.profile_info["Profile 2"]["exe"] = r"C:\Chrome\chrome.exe"
+        mgr.profile_info["Profile 3"]["exe"] = r"C:\Edge\msedge.exe"
+        has_window = {"chrome.exe": False, "msedge.exe": True}
+        monkeypatch.setattr(cp, "browser_has_window", lambda exe: has_window[exe])
+        launched, timers = [], []
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args: launched.append(args[-1]))
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: timers.append(ms))
+        mgr.launch_queue = [("Profile 1", "u1", True), ("Profile 2", "u2", True), ("Profile 3", "u3", True)]
+
+        mgr.launch_next()   # Chrome 꺼짐 → 첫 창
+        mgr.launch_next()   # Profile 2 는 기다리고 Edge 먼저
+        assert launched == ["u1", "u3"]
+        mgr.launch_next()   # 남은 것은 켜지는 중인 Chrome 것뿐 — 띄우지 않고 1초 뒤 다시
+        assert launched == ["u1", "u3"] and timers[-1] == 1000 and mgr.launch_queue[0][0] == "Profile 2"
+
+        has_window["chrome.exe"] = True   # 첫 창이 뜸
+        mgr._cold_retry = False
+        mgr.launch_next()
+        assert launched == ["u1", "u3", "u2"] and not mgr.launch_queue
+    finally:
+        mgr.close()
+
+
 def test_open_and_enter_recent_uses_open_windows_and_launches_rest(qapp, tmp_path, monkeypatch):
     """열고 최근 대화로: claude 창이 열린 프로필은 그 창, 없으면 새 창(저장 프로젝트 또는 프로젝트 목록) →
     창이 준비되면 모두 대화 목록 맨 위로, 탭은 닫지 않는다."""
@@ -2264,6 +2423,7 @@ def test_open_and_enter_recent_uses_open_windows_and_launches_rest(qapp, tmp_pat
         monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_kw: QMessageBox.StandardButton.Yes)
         launched = []
         monkeypatch.setattr(cp.subprocess, "Popen", lambda args: launched.append(args[-1]))
+        monkeypatch.setattr(cp, "browser_has_window", lambda exe: True)   # 이 PC 의 Chrome 이 꺼져 있어도(ISSUE-091)
         calls = []
         monkeypatch.setattr(mgr, "enter_project_chat", lambda which, **kw: calls.append((which, kw)))
         monkeypatch.setattr(mgr, "sync_windows", lambda now: False)
@@ -2781,11 +2941,105 @@ def test_task_board_links_chats_handoff_and_adopt(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_code_update_restarts_itself_when_stable_and_idle(tmp_path, monkeypatch, qapp):
+    """ISSUE-084: 새 판이면 저절로 다시 켠다 — 코드가 1분 그대로·문법 맞음·사람이 30초 안 씀·하던 일 없음일 때만,
+    앞 판 pid·창 자리를 넘기고, 저절로 켤 때는 저장 담당을 넘겨받지 않는다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        launched, logs = [], []
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args, **kw: launched.append(args))
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append(title))
+        monkeypatch.setattr(mgr, "notify", lambda *a, **kw: None)
+        monkeypatch.setattr(cp.QApplication, "quit", lambda: None)
+        checked = []
+        monkeypatch.setattr(mgr, "check_writer", lambda flush=True: flush and checked.append(1))   # 끌 때 넘겨받기(flush)만 셈
+        stamps = {"chrome_profiles.py": 100.0}
+        monkeypatch.setattr(cp.code_update, "code_stamps", lambda folder=None: dict(stamps))
+        monkeypatch.setattr(cp.code_update, "changed_since", lambda start: ["chrome_profiles.py"])
+        broken = []
+        monkeypatch.setattr(cp.code_update, "broken_files", lambda folder=None: list(broken))
+        idle = {"s": 100.0}
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: idle["s"])
+
+        mgr.check_code_update()   # 처음 봄 — 1분 더 그대로인지 봐야 함
+        assert not launched and mgr.restart_blocker() == ""   # (두 번째로 보면 켜도 됨)
+        mgr._code_snapshot = {}
+        stamps["chrome_profiles.py"] = 160.0   # 또 바뀜(받는 중)
+        mgr.check_code_update()
+        assert not launched
+        broken.append("chrome_profiles.py")
+        mgr.check_code_update()
+        assert not launched and "문법 오류" in mgr.statusBar().currentMessage()
+        broken.clear()
+        idle["s"] = 5.0
+        mgr.check_code_update()
+        assert not launched   # 사람이 쓰는 중
+        idle["s"] = 100.0
+        mgr.pending_continue["Profile 1"] = cp.time.time() + 300
+        mgr.check_code_update()
+        assert not launched and "하던 일" in mgr.statusBar().currentMessage()
+        mgr.pending_continue.clear()
+        mgr.auto_restart_box.setChecked(False)
+        mgr.check_code_update()
+        assert not launched   # 꺼 두면 알리기만
+        mgr.auto_restart_box.setChecked(True)
+        mgr.check_code_update()
+        assert len(launched) == 1 and logs[-1] == "새 판으로 저절로 다시 켜기"
+        args = launched[0]
+        assert args[1].endswith("chrome_profiles.py") and "--restarted" in args
+        assert args[args.index("--wait-pid") + 1] == str(cp.os.getpid()) and "--window-state" in args
+        assert not checked   # 저절로 껐을 때는 저장 담당을 넘겨받지 않음
+    finally:
+        mgr._auto_restarting = False
+        mgr.close()
+
+
+def test_restart_button_restarts_now_with_guards(tmp_path, monkeypatch, qapp):
+    """ISSUE-086: '🔄 다시 켜기' 단추 — 문법 오류면 안 켜고, 하던 일이 있으면 묻고(아니오면 안 켬),
+    켤 때는 사람이 앞에 있으니 저장 담당을 넘겨받는다. 새 판을 받으면 단추 글이 바뀐다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        launched, logs, warned, asked = [], [], [], []
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args, **kw: launched.append(args))
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append(title))
+        monkeypatch.setattr(cp.QApplication, "quit", lambda: None)
+        checked = []
+        monkeypatch.setattr(mgr, "check_writer", lambda flush=True: flush and checked.append(1))
+        broken = ["chrome_profiles.py"]
+        monkeypatch.setattr(cp.code_update, "broken_files", lambda folder=None: list(broken))
+        monkeypatch.setattr(cp.QMessageBox, "warning", lambda *a, **kw: warned.append(a))
+        answer = {"v": cp.QMessageBox.StandardButton.No}
+        monkeypatch.setattr(cp.QMessageBox, "question", lambda *a, **kw: asked.append(a) or answer["v"])
+
+        assert mgr.restart_button.text() == "🔄 다시 켜기"
+        mgr.restart_button.click()
+        assert warned and not launched   # 문법 오류
+        broken.clear()
+        mgr.pending_continue["Profile 1"] = cp.time.time() + 300
+        mgr.restart_now()
+        assert asked and not launched   # 하던 일 — '아니오'
+        answer["v"] = cp.QMessageBox.StandardButton.Yes
+        mgr.restart_now()
+        assert len(launched) == 1 and "--restarted" in launched[0] and logs[-1] == "단추로 다시 켜기"
+        assert checked and not mgr._auto_restarting   # 사람이 눌렀으니 담당 넘겨받음
+
+        mgr.auto_restart_box.setChecked(False)
+        monkeypatch.setattr(mgr, "notify", lambda *a, **kw: None)
+        monkeypatch.setattr(cp.code_update, "changed_since", lambda start: ["chrome_profiles.py"])
+        mgr.check_code_update()
+        assert mgr.restart_button.text() == "🔄 새 판으로 다시 켜기"
+    finally:
+        mgr.pending_continue.clear()
+        mgr._auto_restarting = False
+        mgr.close()
+
+
 def test_code_update_shows_new_version_note(tmp_path, monkeypatch, qapp):
     """ISSUE-075: 켠 뒤 코드가 바뀌면 창 제목에 '새 판 있음', 알림은 한 번만, 저장 담당 표시와 함께."""
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
         notes = []
+        mgr.auto_restart_box.setChecked(False)   # 저절로 다시 켜기는 아래 시험에서(진짜 매니저를 띄우지 않게)
         monkeypatch.setattr(mgr, "notify", lambda *a, **kw: notes.append(a))
         monkeypatch.setattr(cp.code_update, "changed_since", lambda start: [])
         mgr.check_code_update()

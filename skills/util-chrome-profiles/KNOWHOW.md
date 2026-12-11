@@ -1,0 +1,59 @@
+# util-chrome-profiles 노하우
+
+> 고치거나 문제를 볼 때 먼저 읽는다. 한 줄 = 규칙 + (→ 자세히 볼 이슈). 왜·경위는 [ISSUES.md](ISSUES.md) 그 번호에서 찾는다. 쓰는 법은 [SKILL.md](SKILL.md).
+> 고쳐 쓴다(같은 것은 합치고 틀린 것은 지움). 60줄 안.
+
+## 0. 시작 전에
+- 로컬 PC 작업자만 고친다(`claim_task.py` `LOCAL_ONLY_SKILLS`). 클로드 웹 안 됨.
+- 교사가 매니저를 켜 둔 채 쓴다 — 20초마다 모든 창을 읽으니 시험 페이지에 '…이후 다시 제공' 문구를 띄우지 말 것, 교사 창은 읽기만.
+- 코드: `chrome_profiles.py`(위 도우미 함수, 아래 `Manager`) · `usage_pause`·`dashboard`·`config_merge`·`config_path`·`code_update`·`state_log`.
+- 고친 뒤 켜진 매니저는 30초 손 안 쓰면 새 판으로 다시 켜짐, 바로는 `🔄 다시 켜기` (→ ISSUE-084·086).
+
+## 1. 문제 보고를 받으면 — 캡처 부탁 전에 기록부터 (교사 결정 12-04)
+1. 옛 판인가: `git reflog --date=iso` 코드 받은 시각 ↔ `chrome_profiles` python 프로세스 `CreationDate`.
+2. `python state_log.py --hours 12 --name <창>` / `--at HH:MM`.
+3. 이 PC 데이터 폴더 `automation.log`(제목 줄로 찾기) · `error.log` · `diagnostics/events.jsonl`(512KB×4라 몇 시간치만).
+4. `python dashboard.py state [--json]` — `spent`·`auto_close`·`render_note`.
+5. 매니저 트리 글은 `C:\Python313\python.exe` + uiautomation 으로 TreeItem 이름 읽기(읽기만).
+- 폴더: 이 PC `내 문서\my-skills-data\util-chrome-profiles\`, 두 PC 공유 `OneDrive\95. 개인\my-skills-data\util-chrome-profiles\`(config·pauses·writer.json).
+
+## 2. 증상 → 먼저 볼 것
+| 교사가 하는 말 / 문구 | 대개 까닭 → 볼 것 |
+|---|---|
+| "다른 PC 에서 만든 기능이 안 된다" | 옛 판인지 1-①. 아니면 아래 두 줄 (12-09 진단) |
+| "일시 중지 일괄 닫기가 안 보인다" | 열린 일시 중지 창이 있을 때만 보임 + 자동 닫기(공유 설정)가 1분 뒤 닫음 → log '일시 중지 자동 닫기' (→ 079) |
+| "전에 소진된 게 안 보인다" | 이어 가면 지워지는 게 정상 → log '소진된 것 모두 이어서', `closed_states` `opened` (→ 077·081) |
+| 작업자가 권한 요청('…을(를) 사용하려고 합니다')에서 멈춤 | '권한 요청 자동 허용' 켜졌나, log '권한 요청' — '직접 확인'이면 범위 밖, 아무 줄도 없으면 문구·단추 이름이 다름 (→ 092) |
+| '소진된 것 모두 이어서'인데 몇 개만 뜸 · '이어서 못 함 — 기한 지남' | 그때 브라우저가 꺼져 있었나(state_log 모두 닫힘) — 켜지는 중 요청은 버려짐, 첫 창 기다림 (→ 091) |
+| 닫은 창이 '모름' | 가려진 창 글 0 → log '닫기 전 깨워 읽기' (→ 082) |
+| 오래 '답하는 중' | 가려진 창 화면 안 고침 / 진짜 먹통 (→ 055·061) |
+| 미리보기·글 읽기 멈춤 | 최소화·가림 + 브라우저가 그리기 옵션 없이 켜짐 → `render_note` (→ 011·064) |
+| 다른 PC 변경·소진 기록이 사라짐 | OneDrive 충돌 사본 `config-<PC>-N.json` (→ 033·065·066) |
+| '열고 최근 대화로'가 '준비 중' | `project_start_keys` 안 비워짐 (→ 060) |
+| 손 안 댔는데 창이 앞으로 옴 | UIA Select·Invoke → 3절 첫 줄 (→ 014·015) |
+| 교사 화면에 '계정1·계정2' 알림 | 시험이 진짜 매니저를 띄움 — offscreen 으로 (→ 062) |
+| `⚠ 그룹: 항목 — 두 곳에서 맡음` 이 이상함 | 실제로 붙잡은 일(상태가 선생님·보류·제안·대기 아님)의 작업자가 둘일 때만 떠야 함 — `python task_board.py <저장소> <항목>` 으로 상태 확인 (→ 087) |
+| `PermissionError: [WinError 5] … config.json.tmp' -> '…config.json'` | OneDrive 가 잠깐 잡음, 가끔이면 둠 (12-09) |
+
+## 3. 창·화면 읽기 (UIA)
+- **창 전환 원칙(교사 결정, 바꾸지 말 것)**: 3초 안 입력이면 건너뜀(`TYPING_IDLE`), Select·Invoke 뒤엔 쓰던 창을 다시 앞으로(`keep_foreground`). '대상 창이 앞인가'로 사람 사용을 판단하지 말 것 (→ 015).
+- `user_idle_seconds` 는 매니저가 누른 키도 사람 입력으로 셈 (→ 063).
+- 같은 User Data 프로필은 한 프로세스 — 프로세스로 창↔프로필 구분 못 함 (→ 000).
+- 최소화 창은 안 그림, 다른 프로그램에 가려진 창은 그리기 멈춤 (→ 011). 그리기 옵션은 브라우저 본체가 처음 켜질 때만 먹음 — '백그라운드 앱 계속 실행'·'시작 부스트' 끄기 (→ 064).
+- 그리기 옵션이 있어도 가려진 창은 메시지 글이 빌 수 있음(`unpainted_chat`) — 빈 읽기로 앞 기록을 덮지 말 것 (→ 056·082).
+- claude.ai UIA: `응답 중지`·`지침 저장`·article `N개 메시지 중 M번째`, 업그레이드 팝업은 aria-modal (실제로 읽어 보고 짤 것).
+- 주소 넣기는 주소창 글을 확인하고 (Ctrl+L 뒤 '모두 고르기' 풀림, → 063). `chrome://` 는 명령줄로 안 열림, 꺼진 프로필 `Preferences` 고침은 동기화로 되돌아감 (→ 076).
+- 탭 닫기는 대상·개수를 보여 주고 확인, 닫기 직전 다시 읽어 다르면 건너뜀.
+
+## 4. 두 PC·공유 설정
+- 계정(이메일 sid) 기준, 로그인 안 한 프로필은 `profile_links.json` (→ 008·033·043).
+- 현황판 상태(`/api/state`)는 작업반장·군영이 읽는다 — 카드·그룹 필드(그룹 `board` 작업표 요약 포함, → 089) 이름을 바꾸면 `util-worker-foreman`·`personal-samguk-camp` 도. 90% 경고(`pause_of`)는 일시 중지가 아님(`is_hard_pause` 로 구분) (→ 087).
+- 저장은 `writer.json` 의 PC 만, 끄는 PC 가 넘겨받음(저절로 다시 켤 땐 안 받음) (→ 066·084).
+- 통째로 덮어쓰지 말고 `config_merge` 로 합쳐 씀, 충돌 사본은 흡수 (→ 033·065). 옛 판이 오래 돌면 공유 설정을 망침 (→ 075).
+- `closed_states` 의 `opened` 는 실제로 이어 간 뒤에만, 읽기만으로 '다시 열림' 금지 (→ 070·077).
+
+## 5. 시험·확인
+- `python -m pytest -q`. 매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit` 은 대역으로.
+- 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(사람이 치는 중이면).
+- 매니저 모양: offscreen `grab()`, `QT_QPA_FONTDIR=C:/Windows/Fonts` 없으면 한글이 네모 (→ 085). 현황판 모양: 헤드리스 Chrome 캡처 (→ 078).
+- 셸 here-doc 으로 고치면 역슬래시가 깨짐 → `py_compile` 로 확인.

@@ -29,6 +29,7 @@ my-skills/
 skills/<스킬>/
 ├── SKILL.md        (필수) 무엇을·언제·어떻게. 앞머리 metadata 가 카탈로그의 원본
 ├── ISSUES.md       (필수) 문제·해결 기록, 진행 중인 일, 할 일
+├── KNOWHOW.md      (선택) 고치는 사람용 요령집 — SKILL.md '## 고칠 때' 가 15줄 넘으면 이리로
 ├── README.md       (선택) 사람용 상세 설명·설치 안내
 ├── .env.example    (선택) 필요한 설정 키 목록 (값은 비움)
 └── 코드…
@@ -36,8 +37,8 @@ skills/<스킬>/
 
 - **SKILL.md 앞머리**: `name`, `description`(AI가 언제 쓸지 판단) + `metadata`(`category`, `status`, `version`, `summary`)
 - **ISSUES.md**: `🔵 진행 중` / `📌 백로그` / `🟢 해결됨` 세 절. 항목은 `ISSUE-번호: 제목 (날짜)` + 증상·원인·해결·관련 파일. 경위를 적는 **일기**다.
-- **노하우**: 다음에 바로 쓸 규칙은 따로 정리한다 — 한 스킬만 쓰면 그 `SKILL.md`, 여러 스킬이 함께 쓰는 화면·도구(나이스 등)는 [docs/knowhow/](docs/knowhow/README.md)
-- 양식: [docs/templates/SKILL.md](docs/templates/SKILL.md), [docs/templates/ISSUES.md](docs/templates/ISSUES.md)
+- **노하우**: 다음에 바로 쓸 요령은 따로 정리한다 — 한 스킬만 쓰면 그 `SKILL.md` '## 고칠 때'(길어지면 `KNOWHOW.md`), 여러 스킬이 함께 쓰는 화면·도구(나이스 등)는 [docs/knowhow/](docs/knowhow/README.md). `SKILL.md` 는 쓰는 법만.
+- 양식: [docs/templates/SKILL.md](docs/templates/SKILL.md), [docs/templates/ISSUES.md](docs/templates/ISSUES.md), [docs/templates/KNOWHOW.md](docs/templates/KNOWHOW.md)
 
 ## 비밀값과 개인정보
 

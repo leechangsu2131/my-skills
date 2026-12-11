@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hmac
 import ipaddress
+import base64
+from io import BytesIO
 import json
 import mimetypes
 import secrets
@@ -13,7 +15,7 @@ import uuid
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
@@ -115,6 +117,13 @@ class PhotoShareService:
             server.service = self
             self.port = int(server.server_address[1])
             self.advertise_host = host
+            try:
+                self.qr_data_url = self._make_qr_data_url(
+                    f"http://{host}:{self.port}/phone?code={quote(self.code)}"
+                )
+            except Exception as exc:
+                server.server_close()
+                raise RuntimeError("QR 코드를 만들지 못했어요. 수업 비서 requirements.txt를 설치해 주세요.") from exc
             self._allowed_hosts = {
                 f"{host}:{self.port}".lower(), f"127.0.0.1:{self.port}", f"localhost:{self.port}"
             }
@@ -131,8 +140,22 @@ class PhotoShareService:
             "status": "success", "active": True,
             "url": f"http://{self.advertise_host}:{self.port}/phone",
             "code": self.code, "expires_in": max(0, int(self.deadline - self.clock())),
-            "files": self.files, "bytes": self.bytes,
+            "files": self.files, "bytes": self.bytes, "qr_data_url": self.qr_data_url,
         }
+
+    @staticmethod
+    def _make_qr_data_url(url: str) -> str:
+        import qrcode
+        from qrcode.image.svg import SvgPathImage
+
+        qr = qrcode.QRCode(box_size=6, border=3, error_correction=qrcode.constants.ERROR_CORRECT_M)
+        qr.add_data(url)
+        qr.make(fit=True)
+        image = qr.make_image(image_factory=SvgPathImage, fill_color="#173d2b", back_color="white")
+        output = BytesIO()
+        image.save(output)
+        encoded = base64.b64encode(output.getvalue()).decode("ascii")
+        return f"data:image/svg+xml;base64,{encoded}"
 
     def status(self) -> dict:
         with self._lock:
@@ -154,6 +177,7 @@ class PhotoShareService:
         timer, self._expiry_timer = self._expiry_timer, None
         self._server = self._thread = None
         self.code = ""
+        self.qr_data_url = ""
         self.deadline = 0.0
         self._allowed_hosts.clear()
         if timer is not None and timer is not threading.current_thread():
@@ -234,7 +258,7 @@ class _PhotoHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.server.service.request_allowed(self):
             return self._json({"status": "error", "message": "이 전송 주소에서만 열 수 있어요."}, 403)
-        if self.path != "/phone":
+        if urlsplit(self.path).path != "/phone":
             return self._json({"status": "error", "message": "없는 주소"}, 404)
         page = (Path(__file__).resolve().parent / "web" / "phone_photo_upload.html").read_bytes()
         self.send_response(200)
@@ -276,6 +300,24 @@ class _PhotoHandler(BaseHTTPRequestHandler):
             return self._json({"status": "error", "message": str(exc)}, 410)
 
 
+def cloud_request_info(url: str) -> dict:
+    """OneDrive 파일 요청 링크를 QR로 보여 준다. 링크 자체가 업로드 권한이다."""
+    parsed = urlsplit(str(url or "").strip())
+    host = (parsed.hostname or "").lower()
+    allowed_host = host == "1drv.ms" or host == "onedrive.live.com" or host.endswith(".sharepoint.com")
+    if parsed.scheme != "https" or not allowed_host or parsed.username or parsed.password:
+        raise ValueError("OneDrive 파일 요청 링크(https)를 확인해 주세요.")
+    try:
+        qr_data_url = PhotoShareService._make_qr_data_url(parsed.geturl())
+    except Exception as exc:
+        raise RuntimeError("QR 코드를 만들지 못했어요. 수업 비서 requirements.txt를 설치해 주세요.") from exc
+    return {
+        "status": "success", "active": True, "mode": "onedrive",
+        "url": parsed.geturl(), "code": "", "expires_in": None,
+        "qr_data_url": qr_data_url,
+    }
+
+
 def list_photos(photo_root, day: str) -> list[dict]:
     try:
         day = date.fromisoformat(str(day)).isoformat()
@@ -306,6 +348,51 @@ def read_photo(photo_root, day: str, name: str) -> tuple[bytes, str]:
     root = Path(photo_root).resolve()
     path = (root / day / name).resolve()
     if not path.is_relative_to(root) or not path.is_file():
+        raise FileNotFoundError("사진이 없어요.")
+    mime = mimetypes.guess_type(path.name)[0] or ("image/heic" if path.suffix.lower() == ".heic" else "application/octet-stream")
+    return path.read_bytes(), mime
+
+
+def list_inbox_photos(inbox, day: str) -> list[dict]:
+    """OneDrive 동기화 폴더의 사진을 수정 날짜별로 보여 준다."""
+    try:
+        day = date.fromisoformat(str(day)).isoformat()
+    except (TypeError, ValueError) as exc:
+        raise ValueError("날짜 형식이 잘못됐어요.") from exc
+    root = Path(inbox).resolve()
+    if not root.is_dir():
+        return []
+    items = []
+    for path in root.iterdir():
+        if not path.is_file() or path.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp", ".heic"}:
+            continue
+        stat = path.stat()
+        modified = datetime.fromtimestamp(stat.st_mtime).astimezone()
+        if modified.date().isoformat() != day or stat.st_size > MAX_UPLOAD_BYTES:
+            continue
+        mime = mimetypes.guess_type(path.name)[0] or ("image/heic" if path.suffix.lower() == ".heic" else "application/octet-stream")
+        items.append({"name": path.name, "size": stat.st_size, "mime": mime,
+                      "modified": modified.isoformat(timespec="minutes"),
+                      "url": f"/api/phone-photo?date={day}&name={quote(path.name)}&source=onedrive"})
+    return sorted(items, key=lambda item: item["modified"], reverse=True)
+
+
+def read_inbox_photo(inbox, day: str, name: str) -> tuple[bytes, str]:
+    try:
+        day = date.fromisoformat(str(day)).isoformat()
+    except (TypeError, ValueError) as exc:
+        raise ValueError("날짜 형식이 잘못됐어요.") from exc
+    if (not isinstance(name, str) or "\\" in name or "/" in name or Path(name).name != name
+            or Path(name).suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp", ".heic"}):
+        raise ValueError("사진 주소가 올바르지 않아요.")
+    root = Path(inbox).resolve()
+    path = (root / name).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise FileNotFoundError("사진이 없어요.")
+    stat = path.stat()
+    if stat.st_size > MAX_UPLOAD_BYTES:
+        raise ValueError(f"사진은 한 장에 {MAX_UPLOAD_BYTES // (1024 * 1024)}MB까지 볼 수 있어요.")
+    if datetime.fromtimestamp(stat.st_mtime).astimezone().date().isoformat() != day:
         raise FileNotFoundError("사진이 없어요.")
     mime = mimetypes.guess_type(path.name)[0] or ("image/heic" if path.suffix.lower() == ".heic" else "application/octet-stream")
     return path.read_bytes(), mime

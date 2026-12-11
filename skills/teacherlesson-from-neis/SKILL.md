@@ -4,7 +4,7 @@ description: "NEIS 수업·출결·신청 현황을 로컬 뷰어에 표시하�
 metadata:
   category: 수업·교사 도구
   status: 운영
-  version: Chrome 확장 v1.7.7
+  version: Chrome 확장 v1.7.8
   summary: NEIS 수업내용과 학생 출결·신청 현황을 조회해 뷰어에 표시하고, 신청 내용을 확인해 선택한 결석신고서만 결석 구분과 Chrome에 저장한 유형별 결재선을 적용해 접수·승인요청한다. 최종 결재는 하지 않는다.
 ---
 
@@ -20,6 +20,7 @@ metadata:
   - 확장 프로그램 안의 뷰어.
 - 오늘 학생 현황은 확장 팝업에서 **조회**를 눌러야 추가된다. 결석·지각·조퇴·체험학습 신청서와 나중에 기록하는 출결부를 구분해 보여 준다.
 - 뷰어는 Chrome 안에 저장된 자료(`storage.local`)를 바로 읽는다. 그래서 Python 서버를 따로 켜지 않아도 된다.
+- 이 확장이 켜질 때(Chrome 시작·확장 새로고침) **지비톡 쪽지 빠른 저장**(`admin-gbetalk/quick_save.py`, Ctrl+Alt+J)도 함께 켠다. Chrome 네이티브 메시징이라 그 PC 에 `python ..\admin-gbetalk\quick_save.py --register-native-host` 로 한 번 등록해 둔 경우에만 동작하고, 등록이 없으면 아무 일도 하지 않는다. 다른 기능과 무관.
 - NEIS·경북 업무포털·K-에듀파인 화면에서 1시간 로그인 세션의 남은 시간이 5분 이하가 되면, 해당 시스템의 세션 연장 단추 하나만 **저절로** 누른다. 세 시스템은 각각 켜고 끄는 설정을 쓴다. 아래 "안전과 자료 보관"에 규칙이 있다.
 - 세 시스템 로그인 뒤 공지 팝업에 `1주일 보지 않기` 또는 `일주일 보지 않기`가 있으면 그 선택지만 자동으로 누른다. 일반 `확인` 버튼은 자동으로 누르지 않는다.
 - `teacherlesson-schedule`의 "날짜·교시 중심 보드" 모양을 참고했다. 하지만 Google Sheets 진도표나 수업배치 시트는 건드리지 않는다.
@@ -73,7 +74,7 @@ metadata:
 - `extension/neis-reader.js`: NEIS 조회 알아차리기, 등록된 주를 자동으로 조회하기, 수업 데이터 정리
 - `extension/content.js`: NEIS 화면의 작은 창(플로팅 패널), 오늘 수업·학생 현황 보여 주기
 - `extension/session-keeper.js`: NEIS·경북 업무포털·K-에듀파인의 로그인 자동 연장(남은 시간이 5분 이하일 때 시스템별로 지정한 단추 하나만 누름), 화면 왼쪽 아래 작동 표시, 서비스별 켜짐·멈춤을 `storage.local`에 따로 저장
-- `extension/background.js`: 12시간짜리 주별 임시 저장, 학생 현황과 작은 창 위치 저장, 같은 일이 겹쳐 실행되지 않게 잠그기, 결과가 불확실할 때 기록 남기기, NEIS 쪽 처리 넣기
+- `extension/background.js`: 지비톡 빠른 저장 켜기(`connectNative`, 맨 아래), 12시간짜리 주별 임시 저장, 학생 현황과 작은 창 위치 저장, 같은 일이 겹쳐 실행되지 않게 잠그기, 결과가 불확실할 때 기록 남기기, NEIS 쪽 처리 넣기
 - `extension/popup.js`: 월간 수업 가져오기, 학생 출결·신청 조회, 결석신고 첨부 다운로드(사용자가 누를 때만), 신청 내용 검토·결석 구분 한꺼번에 바꾸기·선택 실행 화면, 신청 유형별 결재선을 Chrome `storage.local`에 저장·관리, 전체 뷰어 열기
 - `extension/absence-workflow.js`: NEIS 목록 창이 하나뿐인지 확인, 고른 결석신고서의 상태·내용 다시 확인, 결석 구분과 접수 저장, 유형별로 저장해 둔 결재자를 NEIS 결재자 창에 지정해 상신(본인(기안) 줄은 그대로 둠)
 - `ISSUES.md`: 처리 실패 메시지, 저장해 둔 결재선 확인 결과, 아직 풀리지 않은 조건과 이어서 할 곳. `ISSUE-010`에는 상신 뒤 보완 흐름을 기록했으며, 상신함의 `회수`·완료 문서의 `기결문서취소`·신청 목록의 `접수취소`를 구분한다.
@@ -128,3 +129,4 @@ metadata:
 - 화면 표시와 저장 자료 읽기: `extension/viewer.*`
 - 학생 데이터 규칙과 메뉴 조회: `docs/student-status.md`, `extension/popup.js`, `extension/background.js`
 - 사용 안내: `README.md`
+- 지비톡 빠른 저장 켜기(`nativeMessaging` 권한, background.js 맨 아래): 고칠 때 요령은 `../admin-gbetalk/SKILL.md` `## 고칠 때`. **manifest 에 `key` 를 넣어 ID 를 고정하지 않는다** — 압축해제 확장의 ID 가 바뀌면 Chrome 에 저장한 결재선·수업 자료(`storage.local`)를 못 읽게 된다(→ ISSUE-015).

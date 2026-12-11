@@ -95,6 +95,7 @@ def collect() -> tuple[list[dict], list[str]]:
             "version": str(meta.get("version", "")),
             "summary": str(meta.get("summary") or fm.get("description", "")).strip(),
             "has_readme": (d / "README.md").is_file(),
+            "has_knowhow": (d / "KNOWHOW.md").is_file(),
             "open_issues": open_issue_count(issues),
         })
     return rows, problems
@@ -171,6 +172,36 @@ def find_missing_knowhow(paths: list[str]) -> list[str]:
     return out
 
 
+# 새 이슈마다 '→ 노하우:' 줄(옮긴 곳 또는 '없음') — 옮길 게 있나 한 번은 판단하게(교사 결정 2026-12-09).
+# 그 전 이슈는 경고하지 않는다.
+KNOWHOW_LINE_FROM = "2026-12-10"
+KNOWHOW_MAX_LINES = 60   # 노하우는 간략하게 — 자세한 것은 이슈를 가리킨다
+_ISSUE_HEAD = re.compile(r"^### (ISSUE-[^:\s]+)[^\n]*?\((\d{4}-\d{2}-\d{2})", re.M)
+
+
+def find_knowhow_gaps(skills: Path) -> list[str]:
+    """새 이슈 항목에 '→ 노하우:' 줄이 없거나, KNOWHOW.md 가 너무 길면 경고 글로."""
+    out = []
+    for d in sorted(p for p in skills.iterdir() if p.is_dir() and p.name not in SKIP_DIRS):
+        issues = d / "ISSUES.md"
+        if issues.is_file():
+            text = issues.read_text(encoding="utf-8-sig", errors="ignore")
+            heads = list(_ISSUE_HEAD.finditer(text))
+            for i, m in enumerate(heads):
+                if m.group(2) < KNOWHOW_LINE_FROM:
+                    continue
+                body = text[m.end(): heads[i + 1].start() if i + 1 < len(heads) else len(text)]
+                body = re.split(r"^## ", body, maxsplit=1, flags=re.M)[0]
+                if "→ 노하우" not in body:
+                    out.append(f"skills/{d.name}/ISSUES.md {m.group(1)} — '→ 노하우: KNOWHOW.md §N'(또는 SKILL.md '고칠 때', 없으면 '→ 노하우: 없음') 줄이 없음")
+        knowhow = d / "KNOWHOW.md"
+        if knowhow.is_file():
+            n = len(knowhow.read_text(encoding="utf-8", errors="ignore").splitlines())
+            if n > KNOWHOW_MAX_LINES:
+                out.append(f"skills/{d.name}/KNOWHOW.md — {n}줄(권장 {KNOWHOW_MAX_LINES}줄 안) → 한 줄 규칙 + '→ ISSUE-N' 으로 줄이기")
+    return out
+
+
 def print_warnings(warnings: list[str]) -> None:
     if not warnings:
         return
@@ -204,6 +235,8 @@ def render(rows: list[dict]) -> str:
             base = f"skills/{r['dir']}"
             docs = [f"[SKILL]({base}/SKILL.md)",
                     f"[이슈]({base}/ISSUES.md)" + (f" 🔵{r['open_issues']}" if r["open_issues"] else "")]
+            if r["has_knowhow"]:
+                docs.append(f"[노하우]({base}/KNOWHOW.md)")
             if r["has_readme"]:
                 docs.append(f"[README]({base}/README.md)")
             out.append(f"| `{r['dir']}` | {STATUS_ICON.get(r['status'], r['status'])} | {cell(r['version']) or '-'} "
@@ -225,7 +258,8 @@ def main() -> int:
             pass
     rows, problems = collect()
     paths = tracked_paths()
-    warnings = find_artifacts(paths) + find_missing_knowhow(paths + untracked_paths())
+    warnings = (find_artifacts(paths) + find_missing_knowhow(paths + untracked_paths())
+                + find_knowhow_gaps(SKILLS))
     if "--check" in sys.argv:
         print("\n".join(problems) or "문제 없음")
         print_warnings(warnings)

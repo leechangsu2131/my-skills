@@ -5,15 +5,106 @@
 > **작업자 제한 (교사 결정 2026-11-29)**: 이 스킬의 모든 작업은 **교사 PC 로컬 IDE/CLI(Claude Code·Antigravity·Codex·bizcoder, `--grade P`) 전용**이다. 클로드 웹 등 원격(`R`) 작업자는 잡거나 고치지 않는다.
 
 ## 🧭 작업 노하우
-- UIA 로 탭을 닫을 때는 대상과 창별 개수를 먼저 보여 주고 확인받는다. 닫기 직전에 탭 목록을 다시 읽어 계획과 다르면 그 창은 건너뛴다.
-- 프로젝트/대화로 이동하는 UI 자동화는 브라우저 창을 앞으로 가져올 수 있다. 사용자가 시작한 동작에서만 실행하고, 실행 중 키보드·마우스 사용을 안내한다. 향후 시작 시 자동으로 여러 Claude 프로필을 여는 기능은 선택 설정으로 두고 순서대로 열며, 일시 중지·프로젝트 미저장 프로필은 건너뛴다.
-- Chrome 설정값을 바꿀 때 꺼진 프로필의 `Preferences` 만 고치면 동기화 설정(테마 `color_scheme2` 등)은 켤 때 되돌아간다. 설정 화면을 UIA 로 바꾼다. `chrome://` 주소는 명령줄로 안 열리니 새 창(`--new-window`)을 열어 주소창(`navigate`)에 넣고, 끝나면 그 창만 닫는다(ISSUE-076).
-- 현황판 모양을 볼 때는 교사 창을 건드리지 말고 `%LOCALAPPDATA%\my-skills\util-chrome-profiles\dashboard.json` 의 주소를 헤드리스 Chrome(`--headless=new --user-data-dir=<임시 폴더> --window-size=1600,9000 --virtual-time-budget=5000 --screenshot=…`)으로 찍는다. 고친 PAGE 는 `/api/state` 를 받아 `DashboardServer(port=0)` 에 `set_state` 로 넣어 같은 방법으로(ISSUE-078).
-- 구현·가짜 시험이 끝난 항목은 `🟢 해결됨`으로 옮기고, 재사용할 안전 절차는 이 절에 남긴다. 교사 PC에서만 가능한 실사용 확인은 `docs/TEACHER_TODO.md`에 둔다.
-
-> **창 전환 원칙(교사 결정 2026-11-30 — 바꾸지 말 것)**: 자동 감시(백그라운드 탭 엿보기·자동 누르기)는 PC 를 쓰는 중에도 계속 돈다. 단 ① 최근 3초 안에 키보드·마우스 입력이 있으면(치는 중) 그 차례는 건너뛰고(TYPING_IDLE), ② 탭 Select·단추 Invoke 뒤에는 반드시 쓰던 창을 다시 앞으로(keep_foreground). Chrome 은 UIA 로 탭을 고르거나 단추를 누르면 그 창을 앞으로 가져오고 LockSetForegroundWindow 로도 막히지 않는다(시험). '대상 창이 앞에 있나'로 사용자 사용을 판단하면 안 됨 — 우리 Select 때문에 늘 앞에 와서 읽기가 늘 건너뛰어졌음(ISSUE-015).
+→ **[KNOWHOW.md](KNOWHOW.md)** 로 옮김(2026-12-09). 이 파일은 경위(일기)만, 다음에 쓸 요령은 그쪽에 고쳐 넣는다.
 
 ## 🔵 진행 중
+
+### ISSUE-092: 커넥터 권한 요청 자동 허용 토글 (2026-12-11, 교사 요청 "권한요청 승인 기다리다 끝나버리는 경우가 종종")
+- **증상**: 작업자 창이 'Claude가 gitlab에서 List merge requests을(를) 사용하려고 합니다 — 거부 / 항상 허용 / 한 번 허용'에서 멈춘 채 끝남(계정·도구마다 처음 한 번).
+- **해결**: '자동 처리' 줄에 `권한 요청 자동 허용`(설정 `auto_allow`, 기본 꺼짐). 20초 감시에서 페이지 글로 (커넥터, 도구)를 읽어(`permission_prompt`) 범위대로(`permission_choice`, 작업반장 ISSUE-017 교사 결정): 첫 낱말이 읽기 도구(List·Get·Search …) → '항상 허용', GitLab·GitHub 쓰기 → '한 번 허용', 지우기·보내기·공유·배포·권한·키, 다른 서비스 쓰기, 못 읽은 도구 → 안 누르고 알림 한 번. 답을 쓰는 중에 뜨므로 `auto_click_once(skip_if_streaming=False)`. 사람이 그 창을 쓰는 중(앞 창 + 30초 안 입력)이면 미룸. automation.log '권한 요청 자동 허용'/'권한 요청 — 직접 확인'.
+- **아직 모름**: 실제 문구는 12-10 한 번 본 한국어 줄뿐 — 영어 화면(`wants to use … from …`)·단추 이름은 짐작. 처음 실제로 뜰 때 log 와 `events.jsonl` `auto_allow_*` 로 확인할 것. 다른 저장소인지는 못 가림.
+- **시험**: `test_permission_prompt_parsed_and_choice_follows_teacher_scope`, `test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope`.
+- → 노하우: `KNOWHOW.md` §2('권한 요청에서 멈춤' 줄)
+- **관련 파일**: `chrome_profiles.py`(permission_prompt·permission_choice·TextScanner.try_allow·on_texts·allow_box), 작업반장 `SKILL.md`·ISSUE-017.
+
+### ISSUE-091: 소진된 것 모두 이어서 — Chrome 이 꺼져 있으면 첫 프로필만 뜸 (2026-12-11, 교사 보고 "6개 프로필에서 안 한다")
+- **본 것**: 12-11 00:39:41 '소진된 것 모두 이어서' 8개(171·163·172·164·165·166·174·Edge 개인). 창이 뜬 것은 171(첫 Chrome)·Edge 둘뿐(events.jsonl `target_count` 2), 나머지 6개는 00:44:42 '소진으로 연 창 이어서 못 함 — 기한 지남'. 그때 Chrome 창이 하나도 없었음(state_log 00:39:21 모두 닫힘). 12-10 07:44 때는 Chrome 창이 여럿 열려 있어 4개 모두 뜸.
+- **원인**: `launch_next` 가 0.4초 간격으로 Popen — 꺼진 Chrome 이 첫 요청으로 켜지는 몇 초 동안 들어온 다른 프로필 요청을 Chrome 이 버림. Edge 는 다른 브라우저라 영향 없음.
+- **해결**: 띄울 때 그 브라우저(exe 이름) 창이 없으면 첫 창이 뜰 때까지(최대 15초, `COLD_START_WAIT`) 같은 브라우저 것은 미루고 다른 브라우저 것은 먼저, 모두 미뤄지면 1초 뒤 다시(`browser_has_window`).
+- 같이 본 것: 171·Edge 는 '다음'을 보냈으나 곧 다시 소진(05:40 풀림) — ISSUE-088 과 같은 증상, 따로.
+- **시험**: `test_chrome_profiles_ui.py::test_launch_next_waits_for_cold_browser_first_window`.
+- → 노하우: `KNOWHOW.md` §2('소진된 것 모두 이어서'에서 몇 개만 뜸)
+- **관련 파일**: `chrome_profiles.py`(browser_has_window·launch_next).
+
+### ISSUE-090: 그룹 저장소가 PC 마다 다른 폴더 — ';' 후보 (2026-12-10, 작업반장 옵시디언 그룹)
+- **증상**: 옵시디언 그룹 작업표가 `못 읽음 — git 저장소가 아님: …\Documents\GitHub\leechangsu`. 이 PC 의 볼트는 `Documents\obsidian-vault`. 그룹 저장소는 공유 config 에 그룹마다 경로 하나라, 다른 PC 의 볼트 위치일 수 있는 값을 바꾸면 그 PC 가 깨짐.
+- **해결**: `group_repo_path` 가 `;` 로 나눈 후보 중 이 PC 에 `.git` 이 있는 첫 후보를 씀(없으면 첫 후보). 연결 창 안내에 한 줄. 옵시디언 값은 `%USERPROFILE%\Documents\obsidian-vault;%USERPROFILE%\Documents\GitHub\leechangsu`.
+- 시험: 이 PC 에서 `test_read_bg_claude_tab_peek_and_restore`(사람이 PC 를 쓰는 중이면 user_typing)·`test_existing_shared_config_merges_local_only_settings_and_keeps_local_copy` 가 고치기 전에도 실패 — 이번 변경과 무관, 따로 볼 것.
+- → 노하우: 없음(연결 창 안내 문구에 있음)
+- **관련 파일**: `chrome_profiles.py`(group_repo_path·edit_group_repo), `test_board_cards.py`.
+
+### ISSUE-089: 현황판 그룹에 작업표 요약 — 작업반장이 그룹의 '다음 할 일'을 보게 (2026-12-10, 작업반장 ISSUE-004)
+- **까닭**: 작업반장이 끝난 작업자(170)에게 다음 일을 못 줌 — 투자 그룹 할 일 목록이 구글 문서라 중간 관리자가 못 읽었다. 매니저는 이미 그룹마다 TASKS(저장소·구글 문서)를 읽어 `task_boards` 에 들고 있었다.
+- **해결**: `board_summary(group)` → 현황판 그룹에 `board`: `counts`(상태 첫 낱말별 개수), `open`(진행·MR중·막힘·검토·대기 차례로 20개: 번호·상태 40자·작업자·할 일 140자), 못 읽으면 `error`. 새로 읽지 않고 들고 있던 것만.
+- **시험**: `test_board_cards.py::test_board_summary_for_foreman`.
+- → 노하우: `KNOWHOW.md` §4(현황판 상태를 작업반장·군영이 읽음 — 이미 있는 줄에 board 더함)
+- **관련 파일**: `chrome_profiles.py`(BOARD_OPEN_HEADS·board_summary·dashboard_state).
+
+### ISSUE-088: 이어서 시키자마자 다시 소진되는 계정(1427) · 닫을 때 상태를 옛 읽기로 적음(171) (2026-12-10, 작업반장 실사용에서 — 교사 확인 대기)
+- **본 것**: 작업반장(util-worker-foreman ISSUE-003)을 돌린 Antigravity 가 창을 열어 읽고 찾음.
+  - **1427**: 대화에 '계속'만 다섯 번, Claude 답이 없음. automation.log 에도 '계속' 누름 → 1~2분 뒤 다시 '소진 기록'이 며칠째 되풀이(예: 12-09 19:24:42 '계속' 누름 → 19:26 소진 기록 · 00:20 풀림). 5시간 한도가 아니라 더 긴 한도(주간 등)에 걸린 듯 — 매니저의 '풀림' 시각이 맞지 않아 '소진된 것 모두 이어서'가 매번 헛수고를 한다.
+  - **171**: `closed_states` 는 '중단됨'(12-09 19:26 자동 닫기, `앞서 읽은 대화(지금은 안 그려짐)`)인데 열어 보니 분석을 끝내고 질문으로 끝나 있었음 — 가려진 창의 옛 읽기로 상태를 적은 것(ISSUE-082 의 남은 틈).
+- **제안(교사 확인 대기)**: ① 이어서 시킨 뒤 몇 분 안에 다시 소진되는 일이 두 번 이어지면 그 계정은 일괄 이어서에서 빼고 '더 긴 한도 의심 — 사용량 화면 확인'으로 표시 ② 171 기록을 바로잡기(실제 상태로) — 자동 닫기 때 '앞서 읽은 대화(지금은 안 그려짐)'면 상태를 확신하지 말고 '모름' 쪽으로 적을지 검토.
+- → 노하우: 없음(아직 제안 — 고치면 KNOWHOW.md §2 표에 '이어서 해도 곧 다시 소진' 줄)
+- **관련 파일**: `chrome_profiles.py`(resume_spent·spent_targets·note_spent·auto_close_paused·window_close_record).
+
+### ISSUE-087: '두 곳에서 맡음' 오탐 · 90% 경고를 '일시 중지 중'으로 추천 · 작업반장용 카드 정보 (2026-12-10, 작업반장 실사용에서)
+- **본 것**: 작업반장(util-worker-foreman ISSUE-002)을 돌린 Antigravity 가 짚음. ① '내가 할 일'의 `⚠ 홈페이지: mor-3-2-6-perf — 두 곳에서 맡음 T53(164)·T58(164)·💬164` — HomePage `TASKS.md` 에서 T53·T58·T62 상태는 모두 `선생님`(작업자는 끝냄, 선생님 확인 대기)이고 T53·T58 은 같은 164. ② 166 카드 추천이 `기다림 — ⏸ 사용량 일시 중지 중` 인데 실은 `⚠ 90% 사용` 경고 → 중간 관리자가 멈춘 것으로 보고 질문을 건너뜀.
+- **원인**: ① `item_links.rows` 가 '완료'가 아닌 일이 둘 이상이면 겹침 — 확인 대기·보류·제안·대기도, 같은 작업자도 셈. ② `recommend_action` 이 완전 일시 중지를 거른 뒤 `pause_of`(경고도 시각이 있음)를 다시 '일시 중지 중'으로.
+- **해결**: ① 겹침은 실제로 붙잡은 일(상태 첫 낱말이 `선생님`·`보류`·`제안`·`대기`가 아닌 것)의 작업자(없으면 번호)가 둘 이상이거나, 48시간 안 대화가 서로 다른 창에 있을 때만(`IDLE_HEADS`). ② 경고면 답 상태대로 추천하고 까닭 끝에 `⚠ 사용량 90% — 00:20 초기화, 큰 일은 그 뒤에`. ③ 현황판 카드에 `sid`·`recent`(마지막으로 연 대화: 주소·제목·프로젝트·상태·본 시각 — 닫힌 계정·다른 PC 것도), 그룹에 `repo`(group_repos) — 작업반장이 그룹별로 보게.
+- **시험**: `test_item_links.py`(확인 대기 둘·같은 작업자는 겹침 아님, 진행·막힘 서로 다른 작업자는 겹침), `test_board_cards.py`(예전엔 이 오탐을 '맞음'으로 기대 — 고침), `test_worker_tags.py::test_recommend_actions`(경고·진짜 일시 중지). 전체 217 통과, 실패 1(원래부터 `test_config_path…keeps_local_copy`).
+- → 노하우: `KNOWHOW.md` §2 표·§3
+- **관련 파일**: `item_links.py`, `chrome_profiles.py`(recommend_action·card_recent·dashboard_card·dashboard_state).
+
+### ISSUE-086: 단추 하나로 매니저 껐다 켜기 (2026-12-09, 교사 요청)
+- **요청(말 그대로)**: "버튼을 눌렀을 때 자동으로 새로고침? 껐다켜기 되게 하면 좋겠다. 그런 버튼이 있으면 좋겠다"
+- **전에는**: 새 판은 사람이 30초 손을 안 써야 저절로 다시 켜짐(ISSUE-084). 바로 켜려면 트레이에서 끄고 다시 실행.
+- **해결**: 설정의 '매니저' 줄에 `🔄 다시 켜기` 단추(`restart_now`) → ISSUE-084 의 `auto_restart(manual=True)` 그대로(창 자리·최소화 유지, 켤 때 Claude 창 자동 열기 안 함). 새 판을 받으면 단추 글이 `🔄 새 판으로 다시 켜기`.
+  - 막는 것: `code_update.broken_files`(문법 오류)면 안 켬 — 새 판이 못 떠 매니저가 사라지므로. 하던 일(`busy_work` — restart_blocker 와 같은 목록)이 있으면 '그래도 다시 켤까요?'.
+  - 자동과 다른 점: 사람이 눌렀으니 끌 때 설정 저장 담당을 넘겨받음(`_auto_restarting` 안 켬, ISSUE-066 과 같음). `automation.log` '단추로 다시 켜기'.
+- **시험**: `test_chrome_profiles_ui.py::test_restart_button_restarts_now_with_guards`. 88 통과.
+- **관련 파일**: `chrome_profiles.py`(restart_button·busy_work·restart_now·auto_restart·check_code_update).
+- → 노하우: `SKILL.md` 사용법 표 '🔄 다시 켜기 단추', `KNOWHOW.md` §0
+
+### ISSUE-085: 설정 체크박스 묶어서 정렬 (2026-12-09, 교사 요청)
+- **요청(말 그대로)**: "체크박스 설정 정렬이 필요하다 첫줄에 너무 많고 유목화도 필요하다"
+- **전에는**: 첫 줄 8개 · 둘째 줄 4개 · 셋째 줄 1개를 만든 순서대로 이어 붙임(`QHBoxLayout` 셋).
+- **해결**: `QGridLayout` 네 줄, 줄마다 왼쪽에 회색 굵은 묶음 이름, 한 줄에 넷까지 칸 맞춤 — 읽기·알림(일시 중지 시각 찾기·답글 모으기·미니 팝업·백그라운드 탭 읽기) / 자동 처리(일시 중지 창 자동 닫기·'계속' 자동 클릭·Claude 탭 앞에 두기) / 창·미리보기(작은 창 최대화·최소화 창 펼치기·가려진 창 그리기·고른 것만 미리보기) / 매니저(시작 때 Claude 창 열기·새 판이면 다시 켜기). 체크박스 자체·설정 키는 그대로.
+- **확인**: 화면 밖(offscreen, `QT_QPA_FONTDIR=C:/Windows/Fonts`)에서 매니저를 그려 캡처. `test_chrome_profiles_ui.py` 85 통과.
+- **관련 파일**: `chrome_profiles.py`(Manager 설정 줄 배치).
+- → 노하우: `SKILL.md` 사용법 표 '설정 체크 묶음', `KNOWHOW.md` §5 매니저 화면 모양(offscreen 글꼴)
+
+### ISSUE-084: 새 판이면 매니저를 저절로 껐다 켜기 (2026-12-09, 교사 요청)
+- **요청(말 그대로)**: "자꾸 껐다 켜려니 귀찮네 자동 껐다켜기 만들어줘"
+- **전에는**: ISSUE-075 '새 판 있음 — 다시 켜 주세요' 알림만. 하던 일·메모리 상태가 끊길까 봐 저절로는 안 켰음.
+- **해결**: `check_code_update`(1분마다) → `try_auto_restart` → `restart_blocker` 가 '' 일 때만 `auto_restart`.
+  - 미루는 까닭: 꺼 둠 · 코드가 앞 차례(1분 전)와 다름(받는 중·고치는 중) · `code_update.broken_files`(문법 오류) · 사람이 `RESTART_IDLE`=30초 안에 씀 · 대화 상자·메뉴·진행 창 · `launch_queue`·`pending_continue`·`pending_send`·`pending_assign`·`pending_url`·`project_start_keys`. 앞의 셋 말고는 상태 표시줄에 '🔄 새 판으로 다시 켜기를 미룸 — 까닭'.
+  - 다시 켜기: `sys.executable chrome_profiles.py --restarted --wait-pid <이 판> --window-state normal|max|min|hidden --geometry x,y,w,h` 를 떼어 띄우고(DETACHED), 이 판은 `closeEvent`(저장, 저절로 켤 때는 `check_writer` 넘겨받기 안 함) 뒤 `QApplication.quit`. 새 판 `main` 은 `code_update.wait_for_exit` 로 앞 판이 끝나길(최대 30초) 기다린 뒤 창 자리·상태를 맞추고 `WA_ShowWithoutActivating` 으로 앞으로 안 뺏음. `--restarted` 면 켤 때 Claude 창 자동 열기 안 함.
+  - 체크 `새 판이면 저절로 다시 켜기`(공유 설정 `auto_restart`, 기본 켬).
+- **망설인 것**: 다시 켜면 메모리에만 있던 20초 읽기 결과·자동 닫기 1분 기다림·최근 대화 목록이 처음부터 — 몇십 초 안에 다시 읽히므로 받아들임. 하던 일 중에는 미룸.
+- **한계**: 지금 켜진 매니저는 이 기능이 없는 옛 판이라 **이번 한 번은 손으로** 다시 켜야 함. 새 판이 켜지다 실패하면(모듈 없음 등) 예전처럼 '시작하지 못했습니다' 창과 error.log.
+- **시험**: `test_chrome_profiles_ui.py::test_code_update_restarts_itself_when_stable_and_idle`(바뀌는 중·문법 오류·사용 중·하던 일·꺼 둠이면 안 켬, 켜면 인자·담당 안 넘겨받음), `test_code_update.py::test_broken_files_and_restart_args`. `test_code_update_shows_new_version_note` 는 자동 켜기를 꺼서(진짜 매니저를 띄우지 않게). 전체 215 통과, 실패 2(원래부터).
+- **관련 파일**: `chrome_profiles.py`(RESTART_IDLE·auto_restart_box·check_code_update·restart_blocker·try_auto_restart·auto_restart·closeEvent·main), `code_update.py`(broken_files·wait_for_exit·restart_args·arg_value).
+
+### ISSUE-083: 소진이 아니어도 매니저에 최근 대화 이름 (2026-12-09, 교사 요청)
+- **요청(말 그대로)**: "소진된 것이 아니더라도 최근대화가 보이면 도움이 될것 같다"
+- **전에는**: '작업·상태' 칸의 대화 제목은 소진 기록이 있을 때만(ISSUE-081).
+- **해결**: `recent_chat_mark` — 소진 표시가 없는 프로필 줄에 그 계정이 마지막으로 연 대화(`last_chat_urls`)의 제목을 대화 기록(`chat_history`)에서 찾아 `「제목」`(18자 넘으면 …), 기록에 제목이 없으면 열린 창 제목. 말풍선 `최근 대화: 제목 (프로젝트 …) · 12/09 10:20 봄`. 둘 다 공유 설정이라 닫힌 계정·다른 PC 에서 연 대화도 나옴. 메모 계정·그룹 줄은 빼고, 소진 표시가 있으면 그쪽 제목만(한 칸에 제목 둘 안 붙임). 실제 공유 설정에서 30계정 중 26계정에 제목이 있었음.
+- **시험**: `test_chrome_profiles_ui.py::test_tree_shows_recent_chat_when_not_spent`. 전체 214 통과, 실패 1(원래부터 `test_config_path…keeps_local_copy`).
+- **관련 파일**: `chrome_profiles.py`(recent_chat_mark·refresh_work), `SKILL.md` 표.
+
+### ISSUE-082: 일시 중지 일괄 닫기·자동 닫기가 모두 '모름' · 163·172 는 늦게 닫힘 (2026-12-09, 교사 보고)
+- **증상(말 그대로)**: "크롬프로필 일시중지 일괄닫기 그런데 왜 모름이 뜰까? 163과 172 자동으로 안닫아지고..."
+- **본 것(기록)**: 10:26~10:35 자동 닫기한 166·171·172·1427·163·174 가 모두 '모름'. 공유 설정 `closed_states` 의 `how` 는 166·171·172·1427 '대화 비어 있음 → 앞 기록 이어받음', 163 '소진 감지'. 앞 기록(일시 중지를 본 순간의 `note_spent`)도 '모름'이라 끝까지 '모름'. 읽기만 해서 174 '정기작업' 창을 보니 article 10개(`130개 메시지 중 121번째`…)에 글 조각 0 — Chrome 은 RENDER_FLAGS 로 켜져 있었는데도 가려진 창의 메시지 글이 비어 있음. 같은 크기의 앞쪽 창(150개 메시지)은 잘 읽힘. 163·172 는 결국 닫힘(10:33:47·10:30:34) — 다른 창(10:28)보다 늦은 것은 자동 닫기의 '사람이 치는 중·앞 창은 미룸' 때문(10:30~10:33 진단 기록에 `user_typing` 92번, `target_window_foreground` 18번).
+- **원인**: ① 20초 읽기가 안 그려진 창에서 '메시지 0개'를 읽으면 `update_reply` 가 앞서 읽은 대화를 덮어씀 → `note_spent`·`window_close_record` 가 빈 대화로 '모름'. ② 닫기 직전 다시 읽어도 가려진 채라 또 빈 것. ③ 닫은 뒤 확인 진단(`bulk_close_check`)은 필드가 `diagnostic_log` 허용 목록에 없어 이름만 남아, 몇 개가 남았는지 알 수 없었음.
+- **해결**:
+  - `read_messages` 가 글 없는 메시지 칸 수(`blank`)를 돌려주고, `unpainted_chat` = 메시지 0·답하는 중 아님·빈 칸 있음.
+  - `update_reply`: 안 그려진 빈 읽기는 앞서 읽은 대화를 덮지 않고 '💤'(sleeping)로 둠.
+  - `needs_close_wake`·`wake_for_close`: 닫을 창이 대화 창인데 '모름'이고 이어받을 앞 기록도 '모름'·없으면, 닫기 전에 그 창을 잠깐 앞으로 → 최대 8초 읽기 → 쓰던 창으로(ISSUE-056 깨우기와 같음). 창마다 한 번. 자동 닫기는 사람이 3초 안 쓸 때 한 차례에 하나만 깨우고 다음 차례에 닫음, '일시 중지 일괄 닫기'(사람이 누름)는 확인 창 전에 바로 하나씩. `automation.log` '닫기 전 깨워 읽기', 자동 닫기 줄에 `(어떻게 읽었나)`.
+  - `bulk_close_check` 진단: `target_count`·`left_count`·`dialog_count`(숫자만, 허용 목록에 더함).
+- **시험**: `test_chrome_profiles_ui.py::test_unpainted_window_keeps_last_read_and_is_woken_before_close`. 실제 창에서 새 `read_messages` 로 열린 Claude 창 9개를 읽어 잘못 '안 그려짐'으로 보는 것이 없음을 확인(앞서 못 읽던 174 창은 `blank` 9). 전체 시험 212 통과, 실패 2(원래부터: `test_read_bg_claude_tab_peek_and_restore` 는 사람이 치는 중이면 실패, `test_config_path…keeps_local_copy`).
+- **노하우로 옮김**: `SKILL.md` '주의' 미리보기 줄(가려진 창은 글이 빌 수 있음)·'이 스킬을 고칠 때' 화면 구조 줄.
+- **관련 파일**: `chrome_profiles.py`(read_messages·unpainted_chat·update_reply·auto_close_paused·close_paused_windows·needs_close_wake·wake_for_close·window_close_record·report_unclosed), `diagnostic_log.py`.
 
 ### ISSUE-081: 소진됐다 풀린 것 표시를 바로 지우지 말고, 어느 대화에서 멈췄는지 (2026-12-09, 교사 요청)
 - **요청(말 그대로)**: "소진이 된것이 돌아온 경우 표시를 바로 지우지 말고...살짝 흐림처리? 혹은 색깔에 회색검정색음영?혹은 우측상단에 빨간 점표시? … 아 이게 그전에 00시에 소진됬다가 이제 풀린거구나? 하고 내가 알수 있으면" + "어느 대화이름에서 중지되었는지도 프로필 매니저에서 보이면 좋겠네"

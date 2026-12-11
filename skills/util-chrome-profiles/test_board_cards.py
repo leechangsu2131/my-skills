@@ -30,7 +30,8 @@ def test_board_card_extras():
     assert rows["math-3-2-6-perf"]["tasks"][0]["who"] == "163"
     texts = [t["text"] for t in todo]
     assert any(t.startswith("❗ 홈페이지: math-3-2-5-perf") for t in texts)
-    assert any(t.startswith("⚠ 홈페이지: mor-3-2-6-perf") and "T53(164)" in t for t in texts)
+    # T53·T58 은 같은 작업자(164)의 일이고 둘 다 '선생님'(확인 대기) — 두 곳에서 맡은 게 아님(ISSUE-087)
+    assert not any(t.startswith("⚠ 홈페이지: mor-3-2-6-perf") for t in texts)
     # 저장소에 없는 항목도 대화로 — 열린 창이면 그 창 번호가 붙고, '작업표엔 없음' 📝
     assert rows["라운지"]["flag"] == "no_task" and rows["라운지"]["chats"][0]["hwnd"] == 11
     assert any(t.startswith("📝 홈페이지: 라운지") for t in texts)
@@ -51,6 +52,11 @@ def test_board_error_and_no_board():
 def test_group_repo_path_relative_to_repos_root(tmp_path):
     assert cp.group_repo_path("HomePage") == cp.REPOS_ROOT / "HomePage"
     assert cp.group_repo_path(str(tmp_path)) == tmp_path
+    # PC 마다 폴더가 다르면 ';' 후보 — git 저장소가 있는 첫 후보(ISSUE-090)
+    a, b = tmp_path / "a", tmp_path / "b"
+    (b / ".git").mkdir(parents=True)
+    assert cp.group_repo_path(f"{a};{b}") == b
+    assert cp.group_repo_path(f"{tmp_path / 'x'};{tmp_path / 'y'}") == tmp_path / "x"   # 어디에도 없으면 첫 후보
     assert tb.read_board(tmp_path)["error"].startswith("git 저장소가 아님")
 
 
@@ -223,3 +229,14 @@ def test_stale_page_banner_detected():
     assert cp.is_stale_page("…  이 페이지는 최신 버전이\n아닙니다. 계속하려면 페이지를 새로고침하세요. 새로고침")
     assert cp.is_stale_page("This page is out of date. Refresh")
     assert not cp.is_stale_page("새로고침 해 보세요") and not cp.is_stale_page(None)
+
+
+def test_board_summary_for_foreman():
+    """ISSUE-089: 작업반장용 그룹 작업표 요약 — 상태별 개수, 남은 일은 진행·MR중·막힘·검토·대기 차례, 선생님·완료는 빼고."""
+    fake = SimpleNamespace(task_boards={"홈페이지": board(), "투자": {"error": "구글 문서 읽기 실패"}},
+                           BOARD_OPEN_HEADS=cp.Manager.BOARD_OPEN_HEADS)
+    s = cp.Manager.board_summary(fake, "홈페이지")
+    assert s["counts"]["선생님"] == 2 and s["counts"]["막힘"] == 1
+    assert [r["id"] for r in s["open"]] == ["T59", "T54"]   # 진행 → 막힘
+    assert s["open"][0]["worker"] == "claude-web-163"
+    assert cp.Manager.board_summary(fake, "투자")["error"] and cp.Manager.board_summary(fake, "없음") is None

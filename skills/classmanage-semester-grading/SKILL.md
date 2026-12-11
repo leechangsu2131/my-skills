@@ -32,7 +32,7 @@ metadata:
   - HomePage 저장소 단원평가(`tests/`, `unit-test-html-builder-light`) — 학생이 낸 답(`unit_test_submissions`)과 채점(`unit_test_item_results`, 평가 요소별 `unit_test_topic_results`)을 읽는다. 채점은 그쪽 절차로 먼저 끝낸다.
   - `classmanage-student-eval-generator` — 평어 문체 원칙. 이 스킬의 `references/writing-guide.md` 가 학기말용으로 구체화한 것.
   - `classmanage-evaluate-to-neis` — 1학기(2026-06)에 쓴 옛 절차·노하우. 나이스 입력은 이제 이 스킬의 `neis_grading.py` 를 쓴다(같은 방식을 CDP 로 옮기고 백업·미리보기·저장 확인을 더함).
-  - `admin-neis-bot` — 9222 Chrome 띄우기(`launch_chrome.bat`), 나이스 로그인·EVPN 주의.
+  - `admin-neis-bot` — 9222 Chrome 띄우기(`launch_chrome.bat` — 프로필은 `%LOCALAPPDATA%\my-skills\chrome-9222` 하나, `docs/knowhow/neis.md`), 나이스 로그인(인증서 — 프로필이 있어도 Chrome 을 새로 켜면 다시 로그인)·EVPN 주의.
   - i-Scream 과목별 평가 사이트 입력은 `classmanage-iscream-evaluate`.
 
 ## 준비

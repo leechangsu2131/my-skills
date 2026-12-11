@@ -17,6 +17,7 @@ _SAFE_FIELDS = {
     "foreground": bool, "streaming": bool,
     "target_count": int, "tab_count": int, "claude_tab_count": int,
     "message_count": int, "text_chars": int, "elapsed_ms": int, "retry": int,
+    "left_count": int, "dialog_count": int,
 }
 _SLUG = re.compile(r"^[A-Za-z0-9_.-]{1,48}$")
 _MAX_EVENT_BYTES = 512 * 1024

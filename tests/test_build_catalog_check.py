@@ -103,6 +103,7 @@ def test_tracked_paths_reads_a_real_repo_including_korean_names(tmp_path, monkey
 def run_main(monkeypatch, capsys, *, argv, problems, tracked):
     monkeypatch.setattr(bc, "collect", lambda: ([], problems))
     monkeypatch.setattr(bc, "tracked_paths", lambda: tracked)
+    monkeypatch.setattr(bc, "find_knowhow_gaps", lambda skills: [])
     monkeypatch.setattr(sys, "argv", ["build_catalog.py", *argv])
     code = bc.main()
     return code, capsys.readouterr().out
@@ -162,3 +163,27 @@ def test_existing_checks_still_flag_folder_without_skill_md(monkeypatch, tmp_pat
     assert "no-skill-md: SKILL.md 없음" in problems
     assert "no-issues: ISSUES.md 없음" in problems
     assert not any(p.startswith("good:") for p in problems)
+
+
+# ---------- 노하우 줄·길이 경고 (교사 결정 2026-12-09) ----------
+
+def test_new_issue_without_knowhow_line_is_warned_old_one_is_not(tmp_path):
+    d = tmp_path / "demo"
+    d.mkdir()
+    (d / "ISSUES.md").write_text(
+        "# 이슈\n\n## 🔵 진행 중\n\n"
+        "### ISSUE-003: 새것 줄 없음 (2026-12-11, 교사 요청)\n- **해결**: 고침\n\n"
+        "### ISSUE-002: 새것 줄 있음 (2026-12-10)\n- **해결**: 고침\n- → 노하우: 없음\n\n"
+        "### ISSUE-001: 옛것 (2026-12-01)\n- **해결**: 고침\n\n## 🟢 해결됨\n- → 노하우: 여기는 다른 절\n",
+        encoding="utf-8")
+    warnings = bc.find_knowhow_gaps(tmp_path)
+    assert len(warnings) == 1 and "ISSUE-003" in warnings[0]
+
+
+def test_long_knowhow_is_warned(tmp_path):
+    d = tmp_path / "demo"
+    d.mkdir()
+    (d / "KNOWHOW.md").write_text("줄\n" * (bc.KNOWHOW_MAX_LINES + 1), encoding="utf-8")
+    assert any("KNOWHOW.md" in w for w in bc.find_knowhow_gaps(tmp_path))
+    (d / "KNOWHOW.md").write_text("줄\n" * bc.KNOWHOW_MAX_LINES, encoding="utf-8")
+    assert bc.find_knowhow_gaps(tmp_path) == []

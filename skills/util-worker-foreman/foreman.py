@@ -413,7 +413,8 @@ def draft_block(c: dict, new: bool = False) -> str:
     if new:
         return (f"## {label(c)}\n- 프로필: {c.get('key')}\n- 대화: {NEW_CHAT}\n"
                 f"- 상태: {icon} {c.get('kind_note') or title}{where} · 새 대화로 맡김(그룹 프로젝트) — 앞 대화 「{chat_title}」\n"
-                f"- 제목: \n- 까닭: \n- 승인: [ ]\n\n```글\n{PLACEHOLDER}\n```\n")
+                f"- 제목: \n- 새 대화인 까닭: (앞 대화와 다른 일 / 앞 대화가 김 — 앞 대화 맥락이 필요한 후속이면 이 칸을 지우고 drafts <이름> 로 그 대화에)\n"
+                f"- 까닭: \n- 승인: [ ]\n\n```글\n{PLACEHOLDER}\n```\n")
     return (f"## {label(c)}\n- 프로필: {c.get('key')}\n- 대화: {url}\n"
             f"- 상태: {icon} {c.get('kind_note') or title}{where} · 「{chat_title}」\n"
             f"- 까닭: \n- 승인: [ ]\n\n```글\n{PLACEHOLDER}\n```\n")
@@ -433,7 +434,7 @@ def parse_drafts(text: str) -> list[dict]:
 
         out.append({"title": m.group(1).strip(), "key": field("프로필"), "url": field("대화"), "why": field("까닭"),
                     "approved": bool(re.search(r"^- 승인:\s*\[[xX]\]", body, re.M)),
-                    "sent": bool(re.search(r"^- 보냄:", body, re.M)), "sent_at": field("보냄")[:11], "said": field("근거"), "subject": field("제목"),
+                    "sent": bool(re.search(r"^- 보냄:", body, re.M)), "sent_at": field("보냄")[:11], "said": field("근거"), "subject": field("제목"), "new_why": field("새 대화인 까닭"),
                     "text": "" if msg == PLACEHOLDER else msg, "start": m.start()})
     return out
 
@@ -484,6 +485,10 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
             return "대화 주소가 없음 — 칸의 '대화:' 줄을 채우거나 brief 를 다시 볼 것"
         blocker = open_blocker(card)
         return f"창이 닫혀 있고 열지 않음 — {blocker}" if blocker else ""
+    if draft["url"] == NEW_CHAT and re.search(r"선생님 (결정|판단)|선생님:", draft.get("why", "") + draft.get("said", "")):
+        return "선생님 결정은 그 질문이 나온 대화로 — 그 대화 칸에 judge(새 대화로 보내지 않음, ISSUE-034)"
+    if draft["url"] == NEW_CHAT and (not draft.get("new_why") or draft["new_why"].startswith("(")):
+        return "'새 대화인 까닭' 이 비었음 — 앞 대화 맥락이 필요한 후속이면 그 대화에(drafts <이름>), 다른 일이거나 앞 대화가 길면 까닭을 적기(ISSUE-034)"
     if draft["url"] != NEW_CHAT and (not draft["url"] or card.get("chat_url") != draft["url"]):
         return "대화가 초안 때와 다름 — brief 를 다시 보고 초안을 고칠 것"
     if card.get("status") in ("답하는 중", "보낸 뒤 대기"):
@@ -1044,7 +1049,8 @@ def cmd_idle(args: list[str]) -> None:
     groups, _ = group_args(args)
     lines = idle_section(only_groups(call("GET", "/api/state"), groups))
     print("## 놀고 있는 작업자 — 사용량이 남았는데 쉬는 계정(토큰이 그냥 다시 차는 중)\n" + "\n".join(lines)
-          + "\n\n맡기기: python foreman.py drafts <이름> --new → 제목·글(일 하나, 끝에 [상태] 줄 부탁) → 승인 → send"
+          + "\n\n맡기기: 앞 대화 맥락을 쓰는 후속이면 python foreman.py drafts <이름>(그 대화에 이어서), "
+            "다른 일이면 drafts <이름> --new('새 대화인 까닭' 채움) → 글(일 하나, 끝에 [상태] 줄 부탁) → 승인 → send"
           if lines else "놀고 있는 작업자 없음 — 모두 일하는 중이거나 사용량 대기")
 
 
@@ -1095,7 +1101,7 @@ def cmd_wait(args: list[str]) -> None:
         print("아직 일하는 중: " + ", ".join(label(targets[w]) for w in working) + " — 이들만 남으면 다시 `wait`")
     idle = idle_section(only_groups(call("GET", "/api/state"), groups))
     if idle:   # 기다리는 동안 노는 계정이 없게 — 새 대화로 맡길 차례(ISSUE-029)
-        print("\n## 놀고 있는 작업자 — 새 대화로 맡길 차례(drafts <이름> --new)\n" + "\n".join(idle))
+        print("\n## 놀고 있는 작업자 — 맡길 차례(앞 대화에 이을 일이면 drafts <이름>, 다른 일이면 --new)\n" + "\n".join(idle))
 
 
 def cmd_look(args: list[str]) -> None:

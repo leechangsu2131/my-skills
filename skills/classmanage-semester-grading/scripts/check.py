@@ -68,9 +68,9 @@ STIFF = {
 
 
 def ends_nominal(sentence: str) -> bool:
-    """문장 끝 한글 글자가 ㅁ 받침이면 명사형 종결(~함·~임·~음·~됨)."""
+    """문장 끝 한글 글자가 ㅁ·ㄻ 받침이면 명사형 종결(~함·~임·~음·~됨, ㄹ 줄기의 '이끎·풂·앎')."""
     hangul = [c for c in sentence if "가" <= c <= "힣"]
-    return bool(hangul) and (ord(hangul[-1]) - 0xAC00) % 28 == 16
+    return bool(hangul) and (ord(hangul[-1]) - 0xAC00) % 28 in (16, 10)
 
 
 def dice(a: str, b: str) -> float:

@@ -9,6 +9,7 @@
     python foreman.py questions                 선생님께 대화로 여쭐 '선생님 판단' 칸(번호·추천 글·답 받으면 칠 명령)
     python foreman.py judge <작업자> --said 근거 [--text 글] 선생님이 대화로 답한 그 칸만 승인해 보냄(ISSUE-012·015)
     python foreman.py send [--dry-run] [--judged] [작업자 …] drafts.md 에서 '승인: [x]' 이고 '보냄' 줄이 없는 것만 보냄
+    python foreman.py wait [작업자 …] [--group 투자] [--max 15]  이번 바퀴에 보낸 작업자 중 누가 답을 끝낼 때까지 기다림(ISSUE-028)
     python foreman.py look <주소> [--teacher] [--account 1427] [--phone|--desktop] [--click 글자]… [--write] [--wait 초]
                                                 대리 확인 — 9222 Chrome 내 탭에서 태블릿 흉내로 열고 사진·글·오류(ISSUE-008)
     python foreman.py report <그룹> [--last]     바퀴 보고 양식(작전판 폴더 reports/) — 다음 brief 에 '남은 일'·'상위 답'이 나옴(ISSUE-010)
@@ -27,7 +28,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(next(p / "_shared" for p in Path(__file__).resolve().parents if (p / "_shared" / "skill_env.py").is_file())))
@@ -423,7 +424,7 @@ def parse_drafts(text: str) -> list[dict]:
 
         out.append({"title": m.group(1).strip(), "key": field("프로필"), "url": field("대화"), "why": field("까닭"),
                     "approved": bool(re.search(r"^- 승인:\s*\[[xX]\]", body, re.M)),
-                    "sent": bool(re.search(r"^- 보냄:", body, re.M)), "said": field("근거"),
+                    "sent": bool(re.search(r"^- 보냄:", body, re.M)), "sent_at": field("보냄")[:11], "said": field("근거"),
                     "text": "" if msg == PLACEHOLDER else msg, "start": m.start()})
     return out
 
@@ -848,6 +849,97 @@ def cmd_send(args: list[str]) -> None:
                 print(f"  📋 {card['group']} 작전판 결정 기록에 더함")
 
 
+# ---------- wait: 보낸 뒤 답을 기다렸다가 다시 (ISSUE-028) ----------
+
+BUSY_STATUS = ("답하는 중", "보낸 뒤 대기")
+WAIT_POLL = 20          # 매니저가 20초마다 창을 읽는다
+WAIT_SETTLE = 90        # 보낸 직후엔 아직 '끝남'으로 보일 수 있어, 바쁜 걸 한 번도 못 봤으면 이만큼은 기다림
+SENT_WINDOW_MIN = 180   # 이 안에 보낸 것만 '이번 바퀴'로 본다
+
+
+def is_busy(c: dict | None) -> bool:
+    return bool(c and c.get("hwnd")) and (c.get("status") in BUSY_STATUS or kind_of(c) == "run")
+
+
+def _sent_time(stamp: str, now: datetime) -> datetime | None:
+    m = re.match(r"(\d\d)-(\d\d) (\d\d):(\d\d)", stamp or "")
+    if not m:
+        return None
+    t = datetime(now.year, *(int(x) for x in m.groups()))
+    return t.replace(year=now.year - 1) if t > now + timedelta(days=1) else t
+
+
+def recent_sent(text: str, now: datetime, minutes: int = SENT_WINDOW_MIN) -> dict[str, str]:
+    """drafts.md 에서 최근에 보낸 작업자 → 마지막으로 보낸 시각('12-11 17:08')."""
+    out: dict[str, tuple[datetime, str]] = {}
+    for d in parse_drafts(text):
+        t = _sent_time(d.get("sent_at", ""), now)
+        who = d["key"] or d["title"]
+        if t and now - t <= timedelta(minutes=minutes) and (who not in out or t > out[who][0]):
+            out[who] = (t, d["sent_at"])
+    return {who: stamp for who, (_, stamp) in out.items()}
+
+
+def wait_targets(sent: dict[str, str], seen: dict[str, str]) -> list[str]:
+    """기다릴 작업자: 최근에 보냈고, 그 뒤로 '끝남'을 이미 알린 적이 없는 것(같은 답을 두 번 안 알리게)."""
+    return [who for who, stamp in sent.items() if seen.get(who) != stamp]
+
+
+def finished_line(c: dict) -> str:
+    _, icon, title = KIND.get(kind_of(c), (9, "•", ""))
+    if not c.get("hwnd"):
+        return f"- {icon} {label(c)} (닫힘) — {c.get('kind_note') or '창이 닫힘(사용량 대기로 자동 닫기일 수 있음)'}"
+    last = short(c.get("last") or "", 160)
+    return f"- {icon} {label(c)} — {c.get('kind_note') or title} · 「{c.get('chat_title') or ''}」" + (f"\n  끝: {last}" if last else "")
+
+
+def cmd_wait(args: list[str]) -> None:
+    """보낸 작업자 중 하나라도 답을 끝낼 때까지(최대 --max 분) 기다렸다가, 끝난 것과 아직 일하는 것을 보인다."""
+    groups, rest = group_args(args)
+    mx = float(rest[rest.index("--max") + 1]) if "--max" in rest and rest.index("--max") + 1 < len(rest) else 15.0
+    names = [a for i, a in enumerate(rest) if not a.startswith("--") and (i == 0 or rest[i - 1] != "--max")]
+    seen_path = data_dir(SKILL) / "wait_seen.json"
+    try:
+        seen = json.loads(seen_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        seen = {}
+    sent = recent_sent(drafts_path().read_text(encoding="utf-8") if drafts_path().is_file() else "", datetime.now())
+    who_list = names or wait_targets(sent, seen)
+    state = only_groups(call("GET", "/api/state"), groups)
+    targets = {w: find_card(state, w) for w in who_list}
+    targets = {w: c for w, c in targets.items() if c}
+    if not targets:
+        print("기다릴 작업자 없음 — 이번 바퀴에 보내고 아직 안 살펴본 작업자가 없습니다. 바퀴 보고(report)로 마무리.")
+        return
+    print(f"기다림: {', '.join(label(c) for c in targets.values())} — 하나라도 끝나면 알림(최대 {mx:g}분)")
+    start = time.time()
+    seen_busy = {w: is_busy(c) for w, c in targets.items()}
+    while True:
+        elapsed = time.time() - start
+        done = [w for w, c in targets.items() if not is_busy(c) and (seen_busy[w] or elapsed >= WAIT_SETTLE)]
+        if done or elapsed >= mx * 60:
+            break
+        time.sleep(WAIT_POLL)
+        state = only_groups(call("GET", "/api/state"), groups)
+        for w in targets:
+            targets[w] = find_card(state, w) or targets[w]
+            seen_busy[w] = seen_busy[w] or is_busy(targets[w])
+    working = [w for w in targets if w not in done]
+    if done:
+        print(f"\n## 끝난 작업자 ({int(elapsed // 60)}분 기다림) — 답을 읽고 다시 쓸 차례")
+        for w in done:
+            print(finished_line(targets[w]))
+            if w in sent:
+                seen[w] = sent[w]
+        seen_path.write_text(json.dumps(seen, ensure_ascii=False, indent=1), encoding="utf-8")
+        names_done = " ".join(str(targets[w].get("name") or w) for w in done)
+        print(f"\n다음: chat <이름>(필요하면) → python foreman.py drafts {names_done} → 글 쓰기·승인 → send → 다시 wait")
+    else:
+        print(f"\n⌛ {mx:g}분 동안 끝난 작업자가 없습니다 — 길게 도는 일. 바퀴 보고(report)에 '일하는 중'으로 적고 마무리.")
+    if working:
+        print("아직 일하는 중: " + ", ".join(label(targets[w]) for w in working) + " — 이들만 남으면 다시 `wait`")
+
+
 def cmd_look(args: list[str]) -> None:
     """대리 확인: 9222 Chrome 내 탭에서 태블릿 흉내로 화면을 열어 사진·글·오류를 남김(ISSUE-008)."""
     import look as lk
@@ -880,7 +972,7 @@ def main(argv: list[str]) -> None:
     load_env()
     commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send,
                 "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow, "note": cmd_note, "inbox": cmd_inbox,
-                "questions": cmd_questions, "judge": cmd_judge}
+                "questions": cmd_questions, "judge": cmd_judge, "wait": cmd_wait}
     if not argv or argv[0] not in commands:
         print(__doc__)
         sys.exit(1)

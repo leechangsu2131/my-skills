@@ -6,6 +6,13 @@
 
 ## 🔵 진행 중
 
+### ISSUE-028: 한 바퀴 안에서 답이 오면 또 답함 — `wait` (2026-12-11, 교사 요청 "한 바퀴 돌 때 답변을 보고 또 답변을 써 주는 것도 되면 좋겠다")
+- **까닭**: 바퀴가 `send` 로 끝나서, 보낸 작업자가 몇 분 뒤 답을 끝내도 다음 바퀴(선생님이 다시 부를 때)까지 놀았다.
+- **해결**: `wait` — drafts.md '보냄' 시각으로 최근 3시간 안에 보낸 작업자를 골라, 20초마다 현황판을 보며 하나라도 바쁨(답하는 중·보낸 뒤 대기)이 끝나면 끝난 것·아직 일하는 것을 보이고 멈춤(최대 15분, `--max`). 보낸 직후엔 '끝남'으로 보일 수 있어 바쁜 걸 못 봤으면 90초는 기다림. 알린 작업자는 `data_dir/wait_seen.json` 에 (보낸 시각) 적어, 새로 보내기 전엔 다시 안 알림. SKILL 순서 6-1 되풀이, 전체 한 바퀴는 모든 그룹에 보낸 뒤 그룹 없이 `wait`.
+- **시험**: `test_wait_returns_when_a_sent_worker_finishes_and_not_twice`, `test_wait_with_nothing_sent_says_finish_round`.
+- → 노하우: 없음(SKILL.md 순서 6-1)
+- **관련 파일**: `foreman.py`(is_busy·recent_sent·wait_targets·finished_line·cmd_wait, parse_drafts 'sent_at'), `SKILL.md`.
+
 ### ISSUE-027: 닫힌 작업자도 저절로 칸을 만들고 send 가 열어서 보냄 (2026-12-11, 교사 요청 "그룹 내에서 크롬 프로필 안 열린 작업자도 잘 열고 시키면 좋을텐데")
 - **본 것**: 12-11 17시 전체 한 바퀴에서 홈페이지 165(닫힘 · 끝남 · 사용량 대기 아님)를 건너뜀. 지침 2번(ISSUE-021)은 '닫힌 ✅ 도 열어 다음 일'인데 도구가 따라오지 않았다 — `drafts --group` 은 닫힌 ❓ 만 칸을 만들고, `send` 는 닫힌 창을 'open 먼저'로 거절. 작업반장은 도구가 낸 칸만 처리한다.
 - **해결**: `add_drafts` 가 사용량 대기(`open_blocker`)가 아닌 닫힌 ❓·✅ 도 칸을 만듦. `send` 는 닫힌 창이면 `open_card`(매니저 '열기' → 그 대화로) 뒤 다시 `check_send` 하고 보냄, 대기 중이면 열지 않음. `--dry-run` 은 '창을 열고 보낼 수 있음'. `open` 명령도 같은 `open_card` 를 씀.

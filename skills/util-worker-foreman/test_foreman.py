@@ -449,3 +449,45 @@ def test_send_opens_closed_worker_then_sends_but_not_while_usage_waits(tmp_path,
     assert posts[2]["hwnd"] == 33 and posts[2]["url"] == "https://claude.ai/chat/cccc" and posts[2]["text"] == "T5 하세요"
     d163, d165 = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
     assert d163["sent"] and not d165["sent"]
+
+
+def test_wait_returns_when_a_sent_worker_finishes_and_not_twice(tmp_path, monkeypatch, capsys):
+    """한 바퀴 안에서 보내고 → 기다렸다 → 끝난 작업자를 알림. 이미 알린 답은 다시 안 알림(ISSUE-028)."""
+    now = datetime.now()
+    stamp = f"{now:%m-%d %H:%M}"
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        f"# 작업반장 답 초안\n\n## 162\n- 프로필: Profile 2\n- 대화: {URL_B}\n- 까닭: x\n- 승인: [x]\n- 보냄: {stamp} — ✉ 보냄\n\n```글\n해 주세요\n```\n\n"
+        f"## 161\n- 프로필: Profile 1\n- 대화: {URL_A}\n- 까닭: x\n- 승인: [x]\n- 보냄: {stamp} — ✉ 보냄\n\n```글\n계속\n```\n"
+        "\n## 164\n- 프로필: Profile 4\n- 대화: https://claude.ai/chat/dddd\n- 까닭: x\n- 승인: [x]\n- 보냄: 01-01 09:00 — 옛날\n\n```글\n옛 글\n```\n",
+        encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    s = state()
+    s["groups"][0]["cards"][1].update(status="답하는 중", kind="run")   # 162 는 보낸 뒤 일하는 중
+    polls = {"n": 0}
+
+    def fake_call(method, path, body=None):
+        polls["n"] += 1
+        if polls["n"] >= 3:   # 두 번째 읽기부터 162 가 질문으로 끝남
+            s["groups"][0]["cards"][1].update(status="내 답 필요", kind="ask")
+        return s
+
+    monkeypatch.setattr(fm, "call", fake_call)
+    monkeypatch.setattr(fm.time, "sleep", lambda _x: None)
+    assert set(fm.recent_sent(drafts.read_text(encoding="utf-8"), now)) == {"Profile 2", "Profile 1"}   # 오래된 164 는 뺌
+    fm.cmd_wait([])
+    out = capsys.readouterr().out
+    assert "## 끝난 작업자" in out and "❓ 162" in out and "drafts 162" in out
+    assert "아직 일하는 중: 161" in out   # 161 은 여전히 답하는 중
+    seen = json.loads((tmp_path / "wait_seen.json").read_text(encoding="utf-8"))
+    assert seen == {"Profile 2": stamp}
+    assert fm.wait_targets(fm.recent_sent(drafts.read_text(encoding="utf-8"), now), seen) == ["Profile 1"]   # 162 는 다시 안 알림
+
+
+def test_wait_with_nothing_sent_says_finish_round(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(fm, "drafts_path", lambda: tmp_path / "없음.md")
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    monkeypatch.setattr(fm, "call", lambda *a, **k: state())
+    fm.cmd_wait([])
+    assert "기다릴 작업자 없음" in capsys.readouterr().out

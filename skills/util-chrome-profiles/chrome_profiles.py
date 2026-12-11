@@ -8237,7 +8237,13 @@ class Manager(QMainWindow):
                 self.when_idle(hwnd, lambda h=hwnd, t=req["text"], u=req["url"]: self.reply_from_dashboard(h, t, u))
             elif action == "run_cmd" and req.get("cmd"):
                 QTimer.singleShot(0, lambda h=hwnd, c=req["cmd"]: self.run_command_from_dashboard(h, c))
-            elif action in ("reply", "run_cmd"):
+            elif action == "new_chat" and hwnd in self.windows and req.get("text"):   # 작업반장 — 새 대화로 맡기기(ISSUE-094)
+                group = self.group_of_key(self.windows[hwnd]["key"]) or ""
+                title = req.get("title") or " ".join(req["text"].split())[:40]
+                self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 새 대화로 맡기기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작",
+                                    done=False)
+                self.when_idle(hwnd, lambda h=hwnd, g=group, t=title, m=req["text"]: self.run_assign(h, g, t, t, m, True))
+            elif action in ("reply", "run_cmd", "new_chat"):
                 self.dashboard_note(hwnd, f"{action}: 그 창이 지금 목록에 없습니다(닫혔거나 번호가 바뀜)")
             elif action == "suggest" and hwnd in self.windows:
                 self.request_title_suggestion(hwnd)

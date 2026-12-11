@@ -9,6 +9,13 @@
 
 ## 🔵 진행 중
 
+### ISSUE-094: 현황판 동작 `new_chat` — 작업반장이 그 창 그룹 프로젝트에 새 대화로 일 맡기기 (2026-12-11, 작업반장 ISSUE-029)
+- **해결**: `dashboard.py` ACTIONS 에 `new_chat`(hwnd·글 필수, 제목 선택). 매니저는 손을 안 쓸 때(`when_idle`) 기존 `run_assign`(그룹 프롬프트의 프로젝트로 가서 입력칸에 첫 메시지 보냄, 대화 주소가 생기면 이름을 제목으로)을 부름. 결과는 현황판 처리 줄 '📌 …첫 메시지를 보냈습니다' / '맡기지 못함 — 까닭'.
+- **시험**: `test_dashboard.py::test_new_chat_action_needs_window_and_text`.
+- 같이 봄: `test_stale_manager_save_keeps_other_pc_group_moves` 가 전체로 돌릴 때 한 번 실패, 따로 세 번은 통과(변경 전 코드도 통과) — 가끔 실패.
+- → 노하우: 없음
+- **관련 파일**: `dashboard.py`(ACTIONS·new_chat 검사), `chrome_profiles.py`(handle_dashboard_actions).
+
 ### ISSUE-093: 권한 요청 — 체크 칸 대신 세 단계(모두 허용 · 범위대로 · 알림만) (2026-12-11, 교사 요청 "싹 다 허용하거나, 완전 허용·중간·모두 알림으로 나눠 위아래로 고르기 쉽게")
 - **해결**: '자동 처리' 줄의 `권한 요청 자동 허용` 체크 칸을 위아래로 고르는 칸(`allow_combo`)으로. 설정 `allow_level`(all·scope·notify), `level_choice`: 모두 허용 → 무엇이든 '항상 허용'(교사 결정 12-11: "모두 허용은 앞으로도 묻지 말고 다 허용하라는 뜻" — 처음엔 범위 밖을 '한 번 허용'으로 짰다가 고침), 범위대로 → ISSUE-092 그대로, 알림만 → 안 누르고 (창, 도구)마다 한 번 알림.
 - **옮김**: 옛 `auto_allow` 참 → 범위대로, 거짓·없음 → 알림만(전엔 꺼지면 알림도 없었음 — 이제 알림은 뜸). 저장할 때 `auto_allow`(알림만이 아니면 참)도 같이 적어 옛 판 매니저(다른 PC)는 범위대로 동작.

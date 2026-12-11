@@ -57,3 +57,15 @@ def test_search_chats_across_accounts():
     assert [r["sid"] for r in cw.search_chats(h, "", lists)][:2] == ["acct:b", "acct:a"]   # 최근 본 순
     assert cw.search_chats(h, "업무 투자", lists) == []
     assert cw.search_chats(None, "x", None) == []
+
+
+def test_work_project_prefers_group_project_only_if_account_has_it():
+    """ISSUE-095: 그룹 이름(메모)이 그 계정 프로젝트에 없으면 그 계정이 일하던 프로젝트로."""
+    acc = {U1: {"project": "깃랩 볼트 수정", "seen": "2026-12-12T06:00"},
+           U2: {"project": "옛 프로젝트", "seen": "2026-12-01T06:00"}}
+    assert cw.work_project(acc, U1, "메모", ["깃랩 볼트 수정"]) == "깃랩 볼트 수정"
+    assert cw.work_project(acc, U2, "메모", []) == "옛 프로젝트"                       # 마지막 대화가 먼저
+    assert cw.work_project(acc, None, "메모", []) == "깃랩 볼트 수정"                   # 없으면 최근 본 대화
+    assert cw.work_project(acc, U1, "메모", ["메모 정리", "깃랩 볼트 수정"]) == "메모"    # 계정에 있으면 그룹 이름
+    assert cw.work_project({U1: {"project": "열린 프로젝트"}}, U1, "메모", []) == "메모"  # 모르면 그대로
+    assert cw.work_project(None, None, "", []) == ""

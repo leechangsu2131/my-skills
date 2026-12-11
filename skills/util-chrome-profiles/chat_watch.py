@@ -57,6 +57,27 @@ def note_chats(history: dict, sid: str, chats: list[dict], project: str = "", no
     return changed
 
 
+def _compact(text: str) -> str:
+    return "".join(str(text or "").split()).lower()
+
+
+def work_project(account: dict | None, last_url: str | None, group_project: str,
+                 known_projects: list[str] | None = None) -> str:
+    """새 대화로 맡길 때 갈 프로젝트 이름(ISSUE-095). 그룹 프로젝트 이름(예: '메모')이 그 계정에 없으면
+    그 계정이 실제로 일하던 프로젝트(마지막 대화 → 최근 본 대화 순)로. 아무것도 모르면 그룹 이름 그대로."""
+    want = _compact(group_project)
+    if want and any(want in _compact(n) for n in known_projects or []):
+        return group_project
+    account = account if isinstance(account, dict) else {}
+    skip = {"", "열린 프로젝트", "직접 입력"}
+    rec = account.get(last_url or "") if last_url else None
+    if isinstance(rec, dict) and str(rec.get("project") or "") not in skip:
+        return str(rec["project"])
+    recent = sorted((r for r in account.values() if isinstance(r, dict) and str(r.get("project") or "") not in skip),
+                    key=lambda r: str(r.get("seen") or ""), reverse=True)
+    return str(recent[0]["project"]) if recent else group_project
+
+
 def bookmarks(chat_lists: list | None) -> list[dict]:
     """account_chat_lists 의 '⭐ 북마크' 목록 항목들 [{title, url}]."""
     for entry in chat_lists or []:

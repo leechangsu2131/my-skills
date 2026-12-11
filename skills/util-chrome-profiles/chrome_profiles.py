@@ -8455,8 +8455,16 @@ class Manager(QMainWindow):
             url, why = self.reach_project(hwnd, pname, {}, force_list=not bool(pname))
             if url:
                 hit = find_input(hwnd)
-                if not hit or not type_and_send(hwnd, hit[0], message, send=send):
-                    why = "프로젝트 입력칸에 못 넣음"
+                for _ in range(16):   # 프로젝트 페이지가 늦게 뜨면 입력칸이 아직 없다 — 8초까지 기다림(ISSUE-096)
+                    if hit:
+                        break
+                    dismiss_popups(hwnd)
+                    time.sleep(0.5)
+                    hit = find_input(hwnd)
+                if not hit:
+                    why = f"프로젝트 입력칸을 못 찾음({(page_url(hwnd) or '')[:60]})"
+                elif not type_and_send(hwnd, hit[0], message, send=send):
+                    why = "프로젝트 입력칸에 글을 못 넣음"
         except Exception as exc:   # 화면 자동화 실패는 알림으로만
             why = f"오류 {type(exc).__name__}"
         finally:

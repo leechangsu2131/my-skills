@@ -470,6 +470,8 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
     if not card.get("hwnd"):
         if not allow_closed:
             return f"창이 닫혀 있음 — python foreman.py open {card.get('name') or card.get('key')} 뒤 다시 send"
+        if not draft["url"]:   # 주소 없는 칸 때문에 창부터 띄워 화면을 가리지 않게
+            return "대화 주소가 없음 — 칸의 '대화:' 줄을 채우거나 brief 를 다시 볼 것"
         blocker = open_blocker(card)
         return f"창이 닫혀 있고 열지 않음 — {blocker}" if blocker else ""
     if not draft["url"] or card.get("chat_url") != draft["url"]:
@@ -599,7 +601,8 @@ def open_card(card: dict, url: str = "", force: bool = False) -> tuple[dict | No
         print("그 대화로 옮기는 중…(키보드·마우스를 3초 안 쓰면 매니저가 시작)")
         moved = wait_card(who, lambda c: c.get("chat_url") == url, 60)
         if not moved:
-            return card, "60초 안에 그 대화로 못 옮겼습니다"
+            return card, (f"창은 열렸으나 60초 안에 그 대화로 못 옮겼습니다(사람이 키보드·마우스를 쓰는 중일 수 있음) — "
+                          f"초안은 고치지 말고 python foreman.py open {card.get('name') or who} 로 그 대화로 옮긴 뒤 다시 send")
         card = moved
     return card, ""
 

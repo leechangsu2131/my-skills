@@ -305,6 +305,9 @@ def test_look_student_never_words_and_find_snippets():
     out = lk.report({"device": "tablet", "url": "https://x", "title": "t", "did": [], "warn": [],
                      "dialogs": [], "errs": [], "over": 0, "shot": "x.png", "text": "앞", "matches": matches})
     assert "60번 ○○" in out and "홍길동" not in out
+    surr = lk.report({"device": "tablet", "url": "https://x", "title": "t", "did": [], "warn": [],
+                      "dialogs": [], "errs": [], "over": 0, "shot": "x.png", "text": "앞\ud83d", "matches": []})
+    assert surr.encode("utf-8") and "구글 교사 로그인" in lk.TEACHER_LOGINS
 
 
 def test_send_unconfirmed_skips_mark_sent_and_decision(tmp_path, monkeypatch, capsys):

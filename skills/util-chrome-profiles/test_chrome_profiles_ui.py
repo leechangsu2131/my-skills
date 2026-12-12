@@ -114,6 +114,7 @@ def _make_manager(tmp_path, monkeypatch, with_unlinked=False, profiles=None, lin
     monkeypatch.setattr(cp, "chrome_windows", lambda: [])
     monkeypatch.setattr(cp, "browser_render_status", lambda: {})
     monkeypatch.setattr(cp.Manager, "register_hotkeys", lambda self: None)
+    monkeypatch.setattr(cp.RepoStatusReader, "start", lambda self: None)   # 시험마다 work_status.py 를 띄우지 않게(12-12: 148개 뜸)
     monkeypatch.setattr(cp.Manager, "start_scan", lambda self: None)
     mgr = cp.Manager()
     mgr.scan_timer.stop()

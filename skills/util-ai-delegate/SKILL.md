@@ -87,8 +87,8 @@ python skills/util-ai-delegate/delegate.py relogin codex yi2131-21    # 하나�
 - 절차는 교사가 손으로 한 것을 녹화(`login_recorder.py`)해 실수를 뺀 것: `recipes/openai_email_login.json`. 이메일 → 계속 → 비밀번호 → 계속 → **메일 코드** → 계속 → `127.0.0.1:1455/success`.
 - 사람이 웹메일을 열어 코드를 보던 단계는 `mail_code.py` 가 IMAP 으로 꺼낸다. 클리커가 시작한 뒤 온 OpenAI 메일의 6자리만 쓴다.
 - 비밀값은 **OneDrive `96. 인증\.env` 에만**. 키는 이메일 전체를 대문자로 하고, 글자·숫자가 아닌 것은 `_` 로 바꾼다(`yi2131@nate.com` → `YI2131_NATE_COM`). 아이디만 쓰면 hotmail·nate 가 겹친다.
-  - `UTIL_AI_DELEGATE__PW_<키>`: ChatGPT 비밀번호
-  - `UTIL_AI_DELEGATE__MAILPW_<키>`: 메일함 IMAP 비밀번호(없으면 PW_). 2단계 인증이면 앱 비밀번호
+  - `UTIL_AI_DELEGATE__PW`: 메모 계정 ChatGPT 비밀번호(모두 같음, 12-13 교사)
+  - `UTIL_AI_DELEGATE__MAILPW_<키>` 또는 `PW_<키>`: 그 메일함 비밀번호(웹메일·IMAP). 2단계 인증 네이버는 앱 비밀번호
   - `UTIL_AI_DELEGATE__MAIL_<키>`: 코드가 오는 메일함이 다를 때 그 주소. 이때 MAILPW 키는 그 주소로 만든다
 - 네이버·네이트는 메일 설정에서 **IMAP 사용**을 켜야 한다. 네이트는 IMAP 됨(12-13). 네이버는 2단계 인증이면 앱 비밀번호. hotmail 은 IMAP 을 켜도 'Basic authentication is disabled'(12-13 확인), 학교 메일(gyo6.net)은 IMAP 이 없다 → 웹메일 자동화(만드는 중) 또는 전달. OpenAI 메일을 네이버로 **자동 전달**해 두고 `MAIL_<키>` 를 적는다. 안 하면 그 계정만 코드를 사람이 넣는다.
 - 새 절차를 녹화하려면 `python login_recorder.py <이름>` 을 켜고 손으로 한 번 한 뒤 Ctrl+C. 값은 종류(`{EMAIL}`·`{CODE}`·`{PASSWORD}`)만 남는다. 비밀번호 칸은 읽지도 않는다. 녹화본은 `my-skills-data\util-ai-delegate\recordings`.

@@ -248,3 +248,11 @@ def test_manager_sync_codex_score_and_agy_spent(monkeypatch, tmp_path):
     assert got["quota_pauses"]["codex"] == {"acct:a@x.net": local}
     assert got["quota_pauses"]["antigravity"] == {"acct:a@x.net": local}
     assert got["other"] == 1
+
+
+def test_settings_read_with_or_without_skill_prefix(monkeypatch):
+    # 중앙 .env 읽기는 'UTIL_AI_DELEGATE__' 를 떼고 준다
+    assert d._setting("GOOGLE_PW", {"GOOGLE_PW": "a"}) == "a"
+    assert d._setting("GOOGLE_PW", {"UTIL_AI_DELEGATE__GOOGLE_PW": "b"}) == "b"
+    monkeypatch.setenv("UTIL_AI_DELEGATE__AGY_EXE", "c")
+    assert d._setting("AGY_EXE", {}) == "c"

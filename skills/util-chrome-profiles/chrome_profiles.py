@@ -2708,6 +2708,18 @@ def is_antigravity_auth_url(url: str | None) -> bool:
     return bool(url and "antigravity.google/auth-success" in url.lower())
 
 
+def delegate_tracked_agy_emails() -> set[str]:
+    """util-ai-delegate 가 `agy usage` 로 실제 사용량을 읽어 이 칸을 맞추는 안티그래비티 계정(이 PC).
+    이런 계정은 '로그인 페이지를 봤으니 다 씀' 짐작을 하지 않는다 — 로그인만 하고 안 쓴 계정을 다 씀으로 적었음(12-12, 176)."""
+    try:
+        state = json.loads((data_dir("util-ai-delegate", create=False) / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    entries = state.get("agy") if isinstance(state, dict) else None
+    return {str(e.get("email", "")).lower() for e in (entries or {}).values()
+            if isinstance(e, dict) and e.get("email") and e.get("status") != "login"}
+
+
 WORKER_COL = 6   # 트리 '작업자 · 저장소' 칸(논리 번호. 화면에서는 '창' 바로 뒤)
 WORKER_NAME = re.compile(r"^\s*\[([^\]\s]{2,60})\]")   # 프로젝트 지침 첫 줄 '[claude-web-163] ← …'
 REPO_KEYWORDS = ["막힘", "PR 올림", "합칠 준비", "합쳐짐", "그만둠", "이어서", "시작"]
@@ -7246,7 +7258,8 @@ class Manager(QMainWindow):
                 if self.cfg["last_chat_urls"].get(sid) != chat_url:
                     self.cfg["last_chat_urls"][sid] = chat_url
                     self.save()
-            if is_antigravity_auth_url(result.get("url")) and key:
+            if (is_antigravity_auth_url(result.get("url")) and key
+                    and self.sid(key).removeprefix("acct:").lower() not in delegate_tracked_agy_emails()):
                 now_dt = datetime.now()
                 cur_ag = self.cfg["quota_pauses"]["antigravity"].get(key)
                 if not quota_pause_text(cur_ag, now_dt):

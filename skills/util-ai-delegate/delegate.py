@@ -153,9 +153,16 @@ def _is_paused(engine, name, entry, now=None):
     return None
 
 
+def _setting(name, vals=None):
+    """.env 값 하나. 중앙 .env 읽기(skill_env.env_values)는 'UTIL_AI_DELEGATE__' 를 떼고 준다 — 붙은 이름으로 찾으면
+    못 찾는다(12-12: 구글 비밀번호를 적었는데 못 읽음). 둘 다 보고, 없으면 환경 변수."""
+    vals = _env_values() if vals is None else vals
+    full = "UTIL_AI_DELEGATE__" + name
+    return vals.get(name) or vals.get(full) or os.environ.get(full) or ""
+
+
 def _exe(engine, env):
-    key = "UTIL_AI_DELEGATE__CODEX_EXE" if engine == "codex" else "UTIL_AI_DELEGATE__AGY_EXE"
-    override = env.get(key) or os.environ.get(key)
+    override = _setting("CODEX_EXE" if engine == "codex" else "AGY_EXE", env)
     if override:
         return override
     if engine == "agy":
@@ -309,8 +316,7 @@ AGY_SPENT = 99          # 남은 1% 이하는 다 쓴 것으로 본다(크롬 �
 def _agy_accounts_per_day(usable, now_local=None):
     now_local = now_local or datetime.now()
     weekend = now_local.weekday() >= 5
-    key = "UTIL_AI_DELEGATE__AGY_ACCOUNTS_PER_DAY" + ("_WEEKEND" if weekend else "")
-    raw = _env_values().get(key) or os.environ.get(key)
+    raw = _setting("AGY_ACCOUNTS_PER_DAY" + ("_WEEKEND" if weekend else ""))
     try:
         if raw:
             return max(0, int(raw))
@@ -680,12 +686,12 @@ def _start_clicker(email, profile, login_proc):
     """login_clicker.py 를 uiautomation 있는 Python 으로 띄워 '계속'·계정 고르기·비밀번호를 대신 누른다.
     전화번호 화면이면 로그인 대기를 끊는다(clicker 종료 코드 2)."""
     vals = _env_values()
-    py = vals.get("UTIL_AI_DELEGATE__UIA_PYTHON") or r"C:\Python313\python.exe"
+    py = _setting("UIA_PYTHON", vals) or r"C:\Python313\python.exe"
     if not Path(py).is_file():
         return None
     env = os.environ.copy()
     local = email.split("@")[0].upper().replace(".", "_").replace("-", "_")
-    pw = vals.get(f"UTIL_AI_DELEGATE__PW_{local}") or vals.get("UTIL_AI_DELEGATE__GOOGLE_PW") or ""
+    pw = _setting(f"PW_{local}", vals) or _setting("GOOGLE_PW", vals)
     if pw:
         env["LOGIN_CLICKER_PASSWORD"] = pw
     env["PYTHONIOENCODING"] = "utf-8"
@@ -773,14 +779,32 @@ def _add_all(engine):
         if "default" in state["agy"] and not state["agy"]["default"].get("email"):
             state["agy"]["default"]["email"] = _agy_signed_in_email()
             _save(state)
-    done = {e.get("email", "").lower() for e in _state()[engine].values()}
+    # 로그인 실패로 남은 계정(status login)도 다시 한다 — 빼고 새로 등록(12-12: 161·171·172·174 가 계속 건너뛰어짐)
+    done = {e.get("email", "").lower() for e in _state()[engine].values() if e.get("status") != "login"}
     todo = [(e, f) for e, f in _chrome_accounts() if e not in done and not _unavailable(engine, e, f)]
     print(f"{engine}: 새로 등록할 계정 {len(todo)}개 — 창이 뜰 때마다 '계속'만 누르세요.")
     for email, _ in todo:
+        state = _state()
+        failed = [n for n, e in state[engine].items() if n != "default" and e.get("email", "").lower() == email]
+        for n in failed:
+            del state[engine][n]
+        if failed:
+            _save(state)
         name = re.sub(r"[^A-Za-z0-9_.-]", "", email.split("@")[0]) or "acct"
         if name in _state()[engine]:
             name = f"{name}-{len(_state()[engine])}"
-        if _login(engine, name, email) == 0:
+        if _login(engine, name, email) != 0:
+            continue
+        if engine == "agy":   # 시험 실행은 '오늘 연 계정'으로 세어지고 양도 쓴다 → 남은 %만 읽는다
+            limits = _read_agy_limits(name)
+            if limits:
+                entry = _state()["agy"][name]
+                entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
+                if limits["used_percent"] >= AGY_SPENT:
+                    entry["paused_until"] = limits["resets_at"]
+                _save_entry("agy", name, entry)
+                _sync_manager("agy", entry)
+        else:
             main(["run", "--engine", engine, "--account", name, "--timeout", "180", "Reply with exactly: OK"])
     _accounts()
     return 0

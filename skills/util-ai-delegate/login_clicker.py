@@ -1,7 +1,8 @@
-"""ChatGPT(Codex) 브라우저 로그인 단추를 대신 누른다 — UI Automation(uiautomation 패키지 필요).
+"""ChatGPT(Codex)·Antigravity 브라우저 로그인 단추를 대신 누른다 — UI Automation(uiautomation 패키지 필요).
 
 python login_clicker.py <이메일> [--seconds 180]
 OpenAI 로그인 → 'Google 계정으로 계속하기' → 구글 계정 고르기(그 이메일) → 동의 '계속' → Codex '계속'.
+Antigravity: 구글 계정 고르기 → 동의 → antigravity.google/oauth-callback 주소를 'CALLBACK <주소>' 로 출력하고 끝.
 전화번호 확인이 나오면 넘길 수 없으므로 종료 코드 2로 끝낸다. 구글 비밀번호 화면이면 환경 변수
 LOGIN_CLICKER_PASSWORD 로 채우고, 없으면 종료 코드 3. --profile 을 주면 그 크롬 프로필 창에서만 누른다.
 """
@@ -16,6 +17,8 @@ import uiautomation as auto
 
 GOOGLE_BUTTONS = ("Google 계정으로 계속", "Continue with Google")
 CONTINUE = ("계속", "Continue", "허용", "Allow")
+# 구글 '앱 확인'(signin/oauth/v3/firstparty/nativeapp, Antigravity): '취소' / '로그인' 단추 (12-12)
+GOOGLE_CONFIRM = CONTINUE + ("로그인", "Sign in")
 PHONE = ("전화번호", "휴대전화 번호 확인", "전화 번호를 확인", "phone number", "Verify your phone")
 DONE = ("로그인했습니다", "Signed in", "successfully", "성공", "닫아도")
 
@@ -30,6 +33,8 @@ def _aumid(hwnd):
         return ""
 
 
+LAST_CLICK = None  # 같은 곳 헛누름 세기용
+STALE = set()  # 시작 전부터 열려 있던 Antigravity 콜백 탭의 옛 코드
 PROFILE_ID = ""  # main 에서 채움: 이 프로필 창에서만 누른다(다른 프로필에 남은 옛 로그인 탭을 누르면 계정이 뒤섞임)
 
 
@@ -49,7 +54,7 @@ def _pages():
                 continue
             vp = doc.GetPattern(auto.PatternId.ValuePattern)
             url = (vp.Value if vp else "") or ""
-            if any(k in url for k in ("openai.com", "accounts.google.com", "localhost:1455", "127.0.0.1:1455")):
+            if any(k in url for k in ("openai.com", "accounts.google.com", "localhost:1455", "127.0.0.1:1455", "antigravity.google")):
                 yield w, doc, url
 
 
@@ -62,6 +67,11 @@ def _controls(doc):
 
 
 def _click(c, why):
+    global LAST_CLICK
+    try:
+        name = c.Name[:40]  # 누른 뒤엔 페이지가 바뀌어 요소를 못 읽는다 — 미리 읽어 둔다
+    except Exception:
+        return False
     try:
         # 마우스 클릭은 창이 뒤에 있으면 안 눌린다 → 접근성 Invoke 먼저, 안 되면 클릭.
         pattern = c.GetPattern(auto.PatternId.InvokePattern)
@@ -69,9 +79,14 @@ def _click(c, why):
             pattern.Invoke()
         else:
             c.Click(simulateMove=False, waitTime=0.3)
-        print(f"눌렀음: {why} — {c.Name[:40]!r}", flush=True)
+        print(f"눌렀음: {why} — {name!r}", flush=True)
+        LAST_CLICK = (why, name)
         return True
     except Exception as exc:  # 창이 사라지는 등
+        if "-2147220991" in str(exc):  # '이벤트에서 가입자를 불러낼 수 없음' — 눌리고 페이지가 바뀌며 나는 오류(12-12)
+            print(f"눌렀음(페이지 넘어감): {why} — {name!r}", flush=True)
+            LAST_CLICK = (why, name)
+            return True
         print(f"누르기 실패: {why} ({exc})", flush=True)
         return False
 
@@ -80,6 +95,20 @@ def step(email):
     """한 번 훑어 할 일이 있으면 한다. 'phone' / 'done' / 'clicked' / None."""
     for w, doc, url in _pages():
         ctrls = _controls(doc)
+        if "antigravity.google/oauth-callback" in url:
+            # Antigravity(`agy login --no-browser`): 주소창에선 code 가 지워지고 화면에 '4/0…' 코드가 글자로 보인다(12-12).
+            # 부르는 쪽(delegate.py)이 그 코드를 agy 표준 입력에 붙여 넣는다.
+            code = next((c.Name.strip() for c in ctrls if c.ControlTypeName == "TextControl"
+                         and c.Name.strip().startswith("4/") and " " not in c.Name.strip()), "")
+            if email is None:  # 시작 때 한 번: 전에 열린 탭의 옛 코드는 기억해 두고 쓰지 않는다
+                STALE.add(code)
+                continue
+            if code and code not in STALE:
+                print(f"CALLBACK {code}", flush=True)
+                return "done"
+            continue
+        if email is None:
+            continue
         text = " ".join(c.Name for c in ctrls)
         if any(k.lower() in text.lower() for k in PHONE):
             return "phone"
@@ -108,8 +137,8 @@ def step(email):
                     auto.SendKeys(password, interval=0.01, waitTime=0.1)
                 return "clicked" if _click(nxt, "비밀번호 넣고 다음") else None
         if "accounts.google.com" in url:
-            for c in buttons:  # 동의 화면에도 이메일이 보이므로 '계속'을 먼저
-                if c.Name.strip() in CONTINUE:
+            for c in buttons:  # 동의·앱 확인 화면에도 이메일이 보이므로 '계속'·'로그인'을 먼저
+                if c.Name.strip() in GOOGLE_CONFIRM:
                     w.SetActive()
                     return "clicked" if _click(c, "구글 동의 계속") else None
             # 계정 고르기 화면: 이메일이 적힌 링크(Invoke 됨)를 먼저, 없으면 목록 칸
@@ -139,9 +168,17 @@ def main(argv=None):
     global PROFILE_ID
     if a.profile:
         PROFILE_ID = "Chrome" if a.profile == "Default" else "Chrome.UserData." + a.profile.replace(" ", "")
+    step(None)  # 옛 콜백 코드만 모은다(아무것도 누르지 않음)
     end = time.time() + a.seconds
+    last, same = None, 0
     while time.time() < end:
         result = step(a.email)
+        if result == "clicked":
+            same = same + 1 if LAST_CLICK == last else 0
+            last = LAST_CLICK
+            if same >= 6:  # 같은 곳만 헛누름 = 모르는 화면 (12-12 앱 확인 화면에서 5분 헛돎)
+                print(f"같은 곳만 거듭 누름({last!r}) — 모르는 화면이라 멈춤", flush=True)
+                return 4
         if result == "phone":
             print("전화번호 확인 화면 — 이 계정은 자동으로 못 넘김", flush=True)
             return 2

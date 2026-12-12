@@ -33,8 +33,9 @@ metadata:
 python skills/util-ai-delegate/delegate.py run "검토할 자료를 요약해 줘"
 python skills/util-ai-delegate/delegate.py run --engine codex --cd C:\작업폴더 --write "초안을 작성해 줘"
 python skills/util-ai-delegate/delegate.py run --prompt-file 요청.md
-python skills/util-ai-delegate/delegate.py accounts
-python skills/util-ai-delegate/delegate.py add-all codex   # 크롬 프로필 중 매니저에서 x 안 된·미등록 계정을 차례로 로그인+시험
+python skills/util-ai-delegate/delegate.py accounts [--refresh]   # --refresh: 안티그래비티 남은 % 새로 읽기
+python skills/util-ai-delegate/delegate.py add-all agy     # 크롬 프로필 중 매니저에서 x 안 된·미등록 계정을 차례로 로그인+시험
+python skills/util-ai-delegate/delegate.py add-all codex
 python skills/util-ai-delegate/delegate.py add codex a2 --email user@example.com
 python skills/util-ai-delegate/delegate.py pause codex a2 --hours 24
 python skills/util-ai-delegate/delegate.py resume codex a2
@@ -47,7 +48,7 @@ python skills/util-ai-delegate/delegate.py remove codex a2
 python skills/util-ai-delegate/delegate.py run --cd C:\경로\my-skills --write "긴 작업 지시"
 ```
 
-`--full` 은 보호 장치 없이 돌린다(9222 Chrome 조작·공유기 설정·PC 명령이 필요한 일). `--write`를 생략하면 Codex는 읽기 전용으로 실행한다. 계정 추가 후 표시되는 로그인 절차를 사람이 진행한다. Codex는 기기 로그인 화면에서 코드를 확인하며, Antigravity는 로그인 브라우저를 사용한다. 두 번째 Antigravity 계정 분리는 실험적이므로 해당 계정의 크롬 프로필에서 첫 로그인 시험이 필요하다.
+`--full` 은 보호 장치 없이 돌린다(9222 Chrome 조작·공유기 설정·PC 명령이 필요한 일). `--write`를 생략하면 Codex는 읽기 전용으로 실행한다. 계정 추가(`add`·`add-all`) 때 로그인은 그 계정의 크롬 프로필 창에서 `login_clicker.py`가 대신 누른다. Codex와 Antigravity 모두 사람 손이 필요 없다(12-12 확인).
 
 ## 외출 중 돌리기 (12-12 첫 시험)
 
@@ -62,9 +63,10 @@ python skills/util-ai-delegate/away_loop.py 12   # 한 시간마다 작업반장
 
 ## 엔진과 계정
 
-- ChatGPT 무료 계정은 월 단위 사용량이 비교적 넉넉한 편이라 긴 작업에 먼저 쓴다.
-- Antigravity 무료 계정은 주 단위 사용량이 적은 편이라 짧은 작업이나 예비 계정에 쓴다.
-- 자동 선택은 Codex 계정부터, 각 엔진 안에서는 마지막 사용이 오래된 계정부터 고른다. 동률이면 `default`를 먼저 쓴다.
+- **Antigravity를 먼저 쓴다**(교사 결정 12-12). 주 단위라 그 주에 안 쓰면 버려진다. 계정이 막히면 다음 Antigravity 계정으로, 다 막히면 Codex로 넘어간다.
+- ChatGPT(Codex) 무료 계정은 월 단위로 넉넉해서 Antigravity가 다 막혔을 때 받는다.
+- 자동 선택 순서: Antigravity → Codex. 각 엔진 안에서는 마지막 사용이 오래된 계정부터 고른다. 동률이면 `default`가 먼저다.
+- Antigravity 남은 %는 `agy usage`(계정별 가짜 홈에서 실행)로 읽는다. 실행할 때마다 갱신되고, `accounts --refresh`로 실행 없이도 다시 읽는다. 0%면 다시 찰 시각까지 건너뛴다.
 - 남은 사용량은 Codex 가 실행마다 남기는 기록(`rate_limits`)에서 읽는다 — `accounts` 에 '남은 %·다시 참'. 앱 표시와 같다. 크롬 프로필 매니저 `quota_pauses` 는 손으로 적어 틀릴 수 있어 쓰지 않는다 (→ ISSUE-003).
 - 성공하면 최종 답과 마지막 줄의 엔진·계정·걸린 시간을 출력한다. 전체 CLI 출력은 데이터 폴더의 `runs`에 기록한다.
 - Codex 프롬프트가 길면 설치된 CLI 도움말에서 표준 입력 지원을 확인한 뒤 stdin으로 보낸다.
@@ -78,6 +80,9 @@ python skills/util-ai-delegate/away_loop.py 12   # 한 시간마다 작업반장
 - `default` = 지금 ChatGPT 데스크톱에 로그인된 계정(바뀔 수 있음). 같은 계정을 이름으로도 등록하면 남은 %가 둘에 똑같이 보인다.
 - 계정 추가는 `add codex a2 --email 메일` — 기기 코드 로그인은 계정마다 ChatGPT 보안 설정을 켜야 해서 막히므로(12-12), 브라우저 로그인 링크를 그 이메일의 크롬 프로필(Local State)로 연다. 사람은 '계속'만. 로그인은 계정 폴더에 남아 밖에서 다시 할 일 없음.
 - 로그인 자동 클릭(`login_clicker.py`): 창은 그 프로필의 AppUserModelID(`Chrome.UserData.ProfileN`, Default=`Chrome`)로 골라야 다른 프로필의 묵은 로그인 탭을 안 누른다. 클릭은 InvokePattern 먼저(백그라운드 창도 됨), 문서는 주소(ValuePattern)가 openai·google·1455 인 것. 구글 동의 화면은 이메일보다 '계속'을 먼저 본다. 비밀번호는 `.env` `UTIL_AI_DELEGATE__PW_<로컬파트>` 또는 `__GOOGLE_PW` 에서만, 출력·로그 금지. 전화번호 요구 → 종료 2 → 매니저에 x 표시 (→ ISSUE-001).
+- Antigravity 계정 나누기: 등록 계정은 `accounts\agy\<이름>\home`을 `USERPROFILE`·`HOME`으로 삼고 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`을 준다. 그 폴더에서는 '로그인 안 됨'으로 따로 보이는 것을 확인했다(12-12).
+- Antigravity 로그인은 `agy login --no-browser`로 한다. 그냥 `agy login`은 아무 크롬 프로필에나 탭을 연다. 흐름: 링크를 그 계정 프로필에서 연다 → 구글 계정 고르기 → 구글 '앱 확인' 화면에서 **'로그인'** 단추 → `antigravity.google/oauth-callback` 화면. 이 화면은 주소창에서 code를 지우고 **화면 글자로 `4/0…` 코드**를 보여 준다. 클리커가 그 글자를 읽어 `CALLBACK <코드>`로 넘기면 delegate가 agy 표준 입력에 넣는다. 코드는 출력하지 않는다. 시작 전부터 열려 있던 탭의 옛 코드는 쓰지 않는다 (→ ISSUE-005).
+- 클리커: 누른 뒤에는 페이지가 바뀌어 요소 이름을 못 읽는다. 그래서 이름은 **누르기 전에** 읽는다. COM 오류 `-2147220991`은 눌린 뒤에 나는 것이라 성공으로 본다. 같은 곳을 6번 거듭 누르면 모르는 화면으로 보고 종료 4로 끝낸다. 클리커가 0이 아닌 코드로 끝나면 로그인 대기도 바로 끊는다(전에는 agy가 5분을 기다렸다).
 - 반복 실행 로그는 바퀴 **시작 때 먼저** 한 줄 쓴다. 끝에만 쓰면 도중에 꺼진 바퀴가 흔적 없이 사라진다 (→ ISSUE-004).
 - 계정 이름은 영문·숫자·`._-` 만(`a2`, `chatgpt3`). 크롬 프로필 매니저 막힘 시각과 맞추려면 `--email` 을 적는다.
 

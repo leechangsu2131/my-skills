@@ -34,7 +34,7 @@
 ## 4. Claude Code → ChatGPT·안티그래비티에 일 넘기기
 - ChatGPT 데스크톱(OpenAI.Codex 앱)에 Codex CLI 가 들어 있다: 경로 `(Get-Process codex).Path`(버전마다 바뀜, `C:\Program Files\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe`). `codex exec --skip-git-repo-check "…"` 로 지금 로그인된 ChatGPT 계정이 일한다(0.177.1 확인).
 - 계정: ChatGPT 무료 계정 여럿(한 달 단위, 넉넉) → 무거운 일. 안티그래비티 여럿(한 주 단위, 적음) → 짧은 일·예비. 계정별로 크롬 프로필과 짝, 다시 쓸 시각은 크롬 프로필 매니저가 적음. 작업반장 이름은 `chatgpt-desk-<n>`·`ag-<n>`(`util-worker-foreman` SKILL.md '폰에서 부를 때').
-- **도구**: `skills/util-ai-delegate`(12-12). `delegate.py run "…"`(계정 자동 선택·사용량 막히면 다음 계정), `accounts`(남은 %·다시 참), `add-all codex`(크롬 프로필 계정을 차례로 로그인·시험, 매니저 x 표시는 건너뜀). 로그인은 `login_clicker.py`가 그 계정의 크롬 프로필 창에서 대신 누르고, 구글 비밀번호는 `.env`에서 넣는다.
+- **도구**: `skills/util-ai-delegate`(12-12). `delegate.py run "…"`(계정 자동 선택: **안티그래비티 먼저**(주 단위라 안 쓰면 버려짐) → 막히면 ChatGPT, 사용량 막히면 다음 계정), `accounts`(남은 %·다시 참), `add-all codex`(크롬 프로필 계정을 차례로 로그인·시험, 매니저 x 표시는 건너뜀). 로그인은 `login_clicker.py`가 그 계정의 크롬 프로필 창에서 대신 누르고, 구글 비밀번호는 `.env`에서 넣는다.
 - **외출 중**: 선생님이 `python skills/util-ai-delegate/away_loop.py 12`를 켜고 나간다. 한 시간마다 작업반장 전체 한 바퀴가 돌고 기록은 `내 문서\my-skills-data\util-ai-delegate\away\`에 남는다. 돌아와서 "away 기록 정리해 줘"라고 하면 된다.
 - **권한**: Claude Code가 무인 위임 실행·폴더 신뢰·자기 권한 설정을 바꾸려 하면 자동 검사가 막는다. 막혀야 맞는 일이라 우회하지 않는다. 선생님이 `~/.claude/settings.json`에 직접 적었다(12-12): `permissions.allow`에 delegate·away_loop·login_clicker 실행 3줄, `autoMode.allow`에 `"$defaults"`와 이 도구의 `--full` 무인 실행 및 `Documents\GitHub` 폴더 신뢰를 허락하는 문장 2개. 새 PC에서도 같은 내용을 선생님이 넣는다.
 
@@ -57,3 +57,4 @@
 6. **계정 돌리기**: 기기 코드 로그인은 계정마다 ChatGPT 보안 설정이 필요해 막혔다. 그래서 브라우저 로그인 링크를 그 계정의 크롬 프로필로 열고, 버튼은 `login_clicker.py`가 대신 누른다. 클릭은 백그라운드 창에서도 되는 InvokePattern을 쓴다. 다른 프로필의 묵은 탭을 누르는 일을 막으려고 프로필별 창 ID로 거른다. 구글 비밀번호 화면은 `.env`로 넘는다. 사용량은 매니저 기록이 틀릴 수 있어(168: 기록 0% → 실제 69%) Codex 실행 기록의 `rate_limits`를 읽는다. 전화번호를 묻는 계정(173)은 매니저에 x 표시한다. 162는 전화번호 창이 떠도 동작했다.
 7. **공유기**: MC-G500은 WoL이 없어서 N704를 뒤에 물리는 쪽으로 정했다(스마트 플러그 오기 전 임시).
 8. **외출 중 반복**: Claude가 무인 `--full` 반복을 켜려 하자 자동 검사가 막았다. 선생님이 직접 켰고, 권한 설정(4절 '권한')도 선생님이 넣었다. 1바퀴 9분 동안 그룹 5개 보고와 여쭐 것 3개가 나왔다. 2바퀴는 도중에 꺼졌다 → 로그를 바퀴 시작 때 쓰게 고쳤다.
+9. **안티그래비티 먼저**: 선생님 결정으로 안티그래비티(주 단위)를 먼저 쓰게 바꿨다. `agy login --no-browser`로 그 계정 프로필에서 로그인하고, 구글 '앱 확인' 화면은 '로그인' 단추로 넘긴다. 콜백 화면의 글자 코드(`4/0…`)를 agy에 넣는다. 네 번의 시행착오(ISSUE-005) 끝에 262a160이 사람 손 없이 로그인됐다.

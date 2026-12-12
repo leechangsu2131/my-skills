@@ -38,6 +38,7 @@ metadata:
 | **"시간표 최적화"** (편차 0) | 연간 수업시수표 | `neis_collect_semester_timetable.py` → `neis_execute_save_final.py` | 분석 후 승인 시 DB 반영 |
 | **"근무상황 신청해줘"**<br>**"조퇴/연가/외출/지각 신청"** | 신청 종류(조퇴 등), 시간, 사유 | `edu/ga/srv/mym/mm/srv_mymmm00_p00` (하이브리드 UI 제어) | 폼 입력 후 화면 확인 및 승인요청 |
 | **"학기별 오후 복무 날짜 확인"**<br>**"출장·조퇴·육아시간 오후 기록 찾아줘"** | 조회 시작일·종료일 (학기 범위), 오후 기준 시각(기본 12:00) | `neis_afternoon_duty_dates.py` | 개인근무상황관리와 개인출장관리에서 읽기 전용 조회, 날짜·복무 종류·시간·결재 상태 표시 |
+| **"학생별 학기 출결 기록 확인"**<br>**"결석·조퇴가 기록된 날짜 찾아줘"** | 학년도·학기 범위, 학년·반, 확인할 학생 | 아직 전용 스크립트 없음 — [나이스 노하우](../../docs/knowhow/neis.md) §7 출결관리(일일출결) | 신청현황이 아닌 월별 출결부를 달마다 조회해 날짜별 기록 기호를 읽는다. 읽기 전용이며 저장·수정하지 않는다 |
 | **"나이스 로그인/상태 봐줘"** | Chrome 9222 포트 | `check_chrome.py`, `open_neis_sso.py` | 상태 진단 및 SSO 탭 복구 |
 | **"학생선수 대회 참가 처리"**<br>**"학교장확인서 결재요청"**<br>**"출석인정결석 처리 공문"**<br>**"학생선수 등록"** | 대회 공문(`Downloads\공문`의 본문·붙임) | `neis_student_athlete.py` ([절차](references/student-athlete-workflow.md)) | `run`(공문→기안문→결재요청 체크까지, 실행 없음) → 사용자 확인 후 `request --apply`, `submit` |
 | **"PAPS 마감/제출"**<br>**"건강체력평가 누락 확인"** | 없음 (나이스 조회) | [references/paps-submission-workflow.md](references/paps-submission-workflow.md) 절차 | 누락·마감 상태 조회까지만 자동, 마감·승인요청·제출은 사용자 확인 후 |

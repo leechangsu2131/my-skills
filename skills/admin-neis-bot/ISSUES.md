@@ -83,6 +83,16 @@
 
 ## 🟢 해결됨
 
+### ISSUE-020: 학생 출결 기록을 신청현황과 혼동해 놓침 — 월별 출결부로 재확인 (2026-12-09)
+- **상태**: 🟢 해결 — 2026년 2학기 월별 기록을 다시 대조함
+- **노하우**: → [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §3·§7
+- **증상**: `결석자및개인별출결현황`의 집계 조회에서 확인할 학생 기록이 나오지 않아, 해당 학기 결석 등이 없다고 잘못 판단할 수 있었다. 이 화면은 날짜별 출결부가 아니며 조회 조건이 실제 화면에 반영됐는지도 따로 확인해야 한다.
+- **원인**: 신청서 목록·집계 화면을 기록된 출결의 근거처럼 취급했다. 교외체험학습·결석 신청이 완결돼도 일일출결부에는 자동 반영되지 않고, 반대로 기록은 신청현황과 별개로 날짜 칸에 남는다.
+- **해결/확인**: 2026년 8~12월을 `AMELS40057`의 `els_srgaa01_m02` 월별 출결부에서 다시 조회했다. 매달 `cmbMm`을 `MM` 두 자리로 선택하고 조회 전에 `dsSelectMonthAtted`와 `dmFinInfo.atteFinYn`의 이전 값을 비운 뒤, 결과 행·마감 정보가 채워지고 `dmSearch.ocrnMm`이 선택 월과 같을 때만 읽었다. 필요한 학생 행만 대조했으며 이름이나 개인별 날짜·기호 결과는 이슈 로그에 남기지 않는다.
+- **다음에**: “기록된 현황” 요청에는 신청서·오늘 현황·집계 화면만 보고 없다고 답하지 않는다. 학년·반 확인 후 2학기 각 월 출결부의 날짜 칸을 확인하고, `♡`·`♥`·`▲`·`△`는 각각 질병·미인정·기타·출석인정 결석으로 해석한다. 출결부는 기호만 제공하므로 결석 세부 사유나 시각은 별도 기록 화면에서 확인해야 한다.
+- **Playwright 메모**: 이번 연결에서도 Python Playwright `connect_over_cdp`는 브라우저 WebSocket 연결 뒤 초기화 응답을 받지 못해 시간 초과했다. `/json/list`에서 각 NEIS 페이지를 분리해 8초 응답 시험을 한 뒤, 응답하는 기존 탭에 저장소의 `neis_grading.Tab` 방식으로 붙어 월 조회를 마쳤다. 멈춘 페이지는 닫거나 알림을 누르지 않았다.
+- **관련 파일**: `skills/classmanage-semester-grading/scripts/neis_grading.py`(`Tab`, `att_month`), `skills/teacherlesson-from-neis/extension/popup.js`(`collectStudentStatusOnNeis`)
+
 ### ISSUE-019: 9222 실행 파일 정리 — 크롬을 모두 끄거나 다른 프로필을 쓰던 옛 파일 6개 지움 (2026-12-11, 교사 승인)
 - **상태**: 🟢 해결 (2026-12-11)
 - **증상**: 9222 가 나이스·에듀파인·작업반장 공용 크롬이 됐는데, 이 폴더에 9222 실행 파일이 8개. 일부는 `taskkill /f /im chrome.exe`(교사 크롬까지 모두 끔)·켤 때마다 프로필 삭제·`%TEMP%`(저장소 센스가 지움)·기본 `User Data`(크롬 136+ 원격 조종 막힘)·`%USERPROFILE%\neis_chrome_profile_9222`(다른 폴더 → 9222 두 개가 엉킴, admin-edufine ISSUE-014).
@@ -199,6 +209,7 @@
 - **노하우**: → [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §1
 - **증상**: 확장 프로그램 대상이 많은 프로필에서 `connect_over_cdp`가 120초 넘게 응답 없음.
 - **해결/조치**: `/json`에서 페이지 `webSocketDebuggerUrl`에 websocket-client로 직접 연결(`suppress_origin=True`), `Runtime.evaluate`(awaitPromise)·`Input.dispatchMouseEvent`·`Page.captureScreenshot` 사용. 60초 넘는 작업은 페이지 안에서 비동기로 돌리고 `window.__변수`에 결과를 저장해 폴링.
+- **재확인(2026-12-09)**: Playwright가 브라우저 WebSocket에는 연결됐지만 초기화 응답 전 시간 초과했다. `/json/list`의 페이지별 WebSocket에 짧게 probe 하니 대시보드 페이지는 응답했고 다른 NEIS 페이지는 응답하지 않았다. 응답하는 기존 탭만 재사용해 읽기 전용 월 조회를 완료했다. 이슈-016처럼 무응답 탭의 알림을 임의로 닫거나 세션을 건드리지 않는다.
 
 <!--
 항목 양식 (복사해서 사용)

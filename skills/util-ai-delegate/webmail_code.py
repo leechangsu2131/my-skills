@@ -32,6 +32,7 @@ SENDER = re.compile(r"ChatGPT|OpenAI", re.I)
 CODE_WORD = re.compile(r"code|코드", re.I)
 SIX = re.compile(r"(?<!\d)(\d{6})(?!\d)")
 BASE = {}      # 주소 → prepare 때 코드 메일 수
+SEEN_ROWS = {} # 주소 → prepare 때 코드 메일 줄 글(시각 포함) — 핫메일은 목록이 일부만 그려져 수가 안 늘 수 있다(12-13)
 OPENED = []    # 우리가 연 창 — 끝나면 닫는다
 DONE = set()   # 이미 한 단계(페이지 주소별) — 같은 화면에서 거듭 누르지 않게
 
@@ -325,6 +326,9 @@ def prepare(address, vals):
     if not site:
         return False
     w = _inbox(address, vals)
+    if not w:   # 가끔 첫 창이 안 그려진 채 끝난다(12-13 makemusicals) — 새 창으로 한 번 더
+        close()
+        w = _inbox(address, vals, 60)
     count = None
     if w:   # 목록이 다 그려질 때까지(탭 바꾼 직후엔 0) — 두 번 같으면 확정
         for _ in range(8):
@@ -334,6 +338,7 @@ def prepare(address, vals):
                 break
             count = now
     BASE[address] = count
+    SEEN_ROWS[address] = {_name(r) for r in _rows(w, site, front=False)} if w else set()
     print(f"웹메일 준비: {address.split('@')[-1]} 코드 메일 {BASE[address]}통", flush=True)
     return w is not None
 
@@ -347,12 +352,19 @@ def wait_code(address, vals, wait=120):
         if not w:
             return None, f"{address}: 웹메일 받은편지함을 못 엶(로그인 확인)"
         base = BASE.get(address)
+        if base is None:   # 미리 못 셌다(12-13 makemusicals) — 맨 위가 옛 코드일 수 있으니 지금 것을 기준으로 새 메일을 기다린다
+            now = _rows(w, site)
+            base = len(now)
+            SEEN_ROWS[address] = {_name(r) for r in now}
+            print(f"웹메일: 미리 못 세어 지금 {base}통을 기준으로 새 메일을 기다림", flush=True)
         end = time.time() + wait
         last_refresh = time.time()
         while time.time() < end:
             rows = _rows(w, site)
-            if rows and (base is None or len(rows) > base):
-                top = rows[0]
+            seen = SEEN_ROWS.get(address) or set()
+            fresh = [r for r in rows if _name(r) not in seen] if seen else []
+            top = fresh[0] if fresh else (rows[0] if rows and len(rows) > base else None)
+            if top is not None:
                 code = _code_from_text(_name(top)) or _read(w, top)
                 if code:
                     return code, ""

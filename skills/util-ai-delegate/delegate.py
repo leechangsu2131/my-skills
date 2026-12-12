@@ -296,7 +296,7 @@ def _failure_kind(engine, code, text, response=""):
     if code == 0 and response.strip():
         return "ok"
     low = text.lower()
-    if any(s in low for s in ("not logged in", "login required", "please log in", "unauthorized", "401")):
+    if any(s in low for s in ("not logged in", "not signed in", "login required", "please log in", "unauthorized", "401")):
         return "login"
     quota_terms = ("usage limit", "rate limit", "429", "too many requests", "try again in", "resets") if engine == "codex" else ("quota", "resource_exhausted", "rate limit", "429", "weekly limit", "limit reached", "exhausted")
     if code != 0 or any(s in low for s in quota_terms):
@@ -345,6 +345,8 @@ def _run(args):
             if until:
                 pauses[f"{engine}/{name}"] = until
                 continue
+            if entries[name].get("status") == "login" and not args.account:
+                continue  # 로그인 안 된 계정은 자동 선택에서 뺀다(안 쓴 계정이라 맨 앞에 와서 매번 헛돎) — add 로 다시 로그인
             choices.append((engine, name, entries[name].get("last_used") or "", 0 if name == "default" else 1))
     choices.sort(key=lambda row: (engines.index(row[0]), row[2], row[3]))
     if not choices:
@@ -599,7 +601,8 @@ def _mark_unavailable(engine, email):
 def _open_in_profile(profile, url):
     chrome = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe"
     try:
-        subprocess.Popen([str(chrome) if chrome.is_file() else "chrome", f"--profile-directory={profile}", url])
+        # 새 창으로: 기존 창의 뒤 탭으로 열리면 클리커가 못 본다(창마다 보이는 탭만 읽힘), 작업자 탭도 안 건드림(12-12)
+        subprocess.Popen([str(chrome) if chrome.is_file() else "chrome", f"--profile-directory={profile}", "--new-window", url])
     except OSError as exc:
         print(f"크롬을 열지 못했습니다({exc}). 위 링크를 그 계정 크롬에 붙여 넣으세요.")
 

@@ -172,7 +172,11 @@ def main(argv=None):
     end = time.time() + a.seconds
     last, same = None, 0
     while time.time() < end:
-        result = step(a.email)
+        try:
+            result = step(a.email)
+        except Exception as exc:  # 화면이 바뀌는 중 요소가 사라짐(COM 오류) — 다음 번에 다시 본다 (12-12 162 에서 죽음)
+            print(f"다시 봄: {type(exc).__name__}", flush=True)
+            result = None
         if result == "clicked":
             same = same + 1 if LAST_CLICK == last else 0
             last = LAST_CLICK

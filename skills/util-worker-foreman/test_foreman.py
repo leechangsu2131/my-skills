@@ -592,3 +592,17 @@ def test_teacher_decision_never_goes_to_new_chat():
     card = {"hwnd": 1, "chat_url": "https://claude.ai/chat/a", "status": "끝남"}
     d = {"why": "선생님 결정(12-12) — 외부 관점 한 줄 추가", "text": "추가해 주세요", "url": fm.NEW_CHAT, "new_why": "다른 일"}
     assert "질문이 나온 대화" in fm.check_send(d, card)
+
+
+def test_stopped_card_allows_unblocked_send_and_new_chat():
+    """ISSUE-035: kind=stopped(사용량 아님)는 status 가 '보낸 뒤 대기'·'답하는 중'으로 남아도 reply(can_reply=True)와 --new 를 막지 않는다."""
+    import foreman as fm
+    stalled = {"hwnd": 1, "chat_url": URL_B, "kind": "stopped", "status": "답하는 중", "pause": "", "can_reply": False}
+    waiting = {"hwnd": 1, "chat_url": URL_B, "kind": "stopped", "status": "보낸 뒤 대기", "pause": "", "can_reply": True}
+    paused = {**waiting, "pause": "⏸ 20:50까지"}
+    reply = {"why": "계속", "text": "계속", "url": URL_B}
+    new_d = {"why": "응답 멈춤으로 새 대화 재시작", "text": "이어서 해 주세요", "url": fm.NEW_CHAT, "new_why": "기존 대화가 can_reply=False 로 멈춤"}
+    assert fm.check_send(reply, waiting) == ""
+    assert "답하는 중" in fm.check_send(reply, stalled)
+    assert fm.check_send(new_d, stalled) == ""
+    assert "답하는 중" in fm.check_send(reply, paused)

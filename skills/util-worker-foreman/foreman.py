@@ -491,7 +491,9 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
         return "'새 대화인 까닭' 이 비었음 — 앞 대화 맥락이 필요한 후속이면 그 대화에(drafts <이름>), 다른 일이거나 앞 대화가 길면 까닭을 적기(ISSUE-034)"
     if draft["url"] != NEW_CHAT and (not draft["url"] or card.get("chat_url") != draft["url"]):
         return "대화가 초안 때와 다름 — brief 를 다시 보고 초안을 고칠 것"
-    if card.get("status") in ("답하는 중", "보낸 뒤 대기"):
+    if card.get("status") in ("답하는 중", "보낸 뒤 대기") and not (
+        kind_of(card) == "stopped" and not card.get("pause") and (draft["url"] == NEW_CHAT or card.get("can_reply") is not False)
+    ):
         return "지금 답하는 중 — 끝난 뒤에"
     if draft["url"] != NEW_CHAT and card.get("can_reply") is False:
         return "매니저가 이 창에는 답을 못 보낸다고 함"

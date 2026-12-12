@@ -257,6 +257,40 @@ def _read_codex_limits(name, since):
             "reached": bool(latest.get("rate_limit_reached_type"))}
 
 
+def _agy_home_env(name, env):
+    """agy 계정 나누기: 등록 계정은 가짜 홈 폴더 + 파일 토큰(12-12 확인 — 그 폴더에선 '로그인 안 됨'으로 따로 보임)."""
+    if name == "default":
+        return env
+    home = _account_dir("agy", name) / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    env.update(USERPROFILE=str(home), HOME=str(home), AGY_CLI_FORCE_FILE_TOKEN_STORAGE="1")
+    return env
+
+
+def _parse_agy_usage(text):
+    """`agy usage` 출력 'Gemini Models\\tWeekly Limit Remaining\\t6%\\t2026-12-18T22:00:57Z' → 첫 줄(기본 모델)."""
+    for line in text.splitlines():
+        match = re.search(r"Remaining\s+(\d+(?:\.\d+)?)%\s*(\S+)?", line)
+        if match:
+            resets = _parse_time(match.group(2)) if match.group(2) else None
+            return {"used_percent": 100 - float(match.group(1)),
+                    "resets_at": resets.isoformat(timespec="seconds") if resets else None}
+    return None
+
+
+def _read_agy_limits(name):
+    env = _agy_home_env(name, os.environ.copy())
+    code, out, err = _run_process("agy", [_exe("agy", _env_values()), "usage"], env, None, 60)
+    return _parse_agy_usage(out + "\n" + err) if code == 0 else None
+
+
+def _agy_signed_in_email(name="default"):
+    env = _agy_home_env(name, os.environ.copy())
+    _, out, err = _run_process("agy", [_exe("agy", _env_values()), "login", "--status"], env, None, 60)
+    match = re.search(r"Signed in as (\S+@\S+?)\s", out + err + " ")
+    return match.group(1).lower() if match else ""
+
+
 def _failure_kind(engine, code, text, response=""):
     # 정상 종료에 답이 있으면 성공 — 답 안에 '429'·'rate limit' 같은 말이 있어도 막힘으로 보지 않는다.
     if code == 0 and response.strip():
@@ -264,7 +298,7 @@ def _failure_kind(engine, code, text, response=""):
     low = text.lower()
     if any(s in low for s in ("not logged in", "login required", "please log in", "unauthorized", "401")):
         return "login"
-    quota_terms = ("usage limit", "rate limit", "429", "too many requests", "try again in", "resets") if engine == "codex" else ("quota", "resource_exhausted", "rate limit", "429")
+    quota_terms = ("usage limit", "rate limit", "429", "too many requests", "try again in", "resets") if engine == "codex" else ("quota", "resource_exhausted", "rate limit", "429", "weekly limit", "limit reached", "exhausted")
     if code != 0 or any(s in low for s in quota_terms):
         return "quota" if any(s in low for s in quota_terms) else "error"
     return "ok"
@@ -296,7 +330,8 @@ def _run(args):
     prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig") if args.prompt_file else args.prompt
     if not prompt:
         raise ValueError("프롬프트가 비어 있습니다.")
-    engines = [args.engine] if args.engine != "auto" else ["codex", "agy"]
+    # 안티그래비티 먼저: 주 단위라 안 쓰면 버려진다(교사 결정 12-12). 막히면 Codex 로.
+    engines = [args.engine] if args.engine != "auto" else ["agy", "codex"]
     now = datetime.now(timezone.utc)
     choices = []
     pauses = {}
@@ -328,12 +363,8 @@ def _run(args):
         account_dir = _account_dir(engine, name)
         if engine == "codex" and name != "default":
             run_env["CODEX_HOME"] = str(account_dir)
-        elif engine == "agy" and name != "default":
-            home = account_dir / "home"
-            home.mkdir(parents=True, exist_ok=True)
-            run_env["USERPROFILE"] = str(home)
-            run_env["HOME"] = str(home)
-            run_env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+        elif engine == "agy":
+            _agy_home_env(name, run_env)
         exe = _exe(engine, _env_values())
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         log = logdir / f"{stamp}-{engine}-{name}.log"
@@ -380,6 +411,15 @@ def _run(args):
                     entry["paused_until"] = limits["resets_at"]
                     if kind == "error":
                         kind = "quota"
+        elif engine == "agy":
+            limits = _read_agy_limits(name)
+            if limits:
+                entry["used_percent"] = limits["used_percent"]
+                entry["resets_at"] = limits["resets_at"]
+                if limits["used_percent"] >= 100 and limits["resets_at"]:
+                    entry["paused_until"] = limits["resets_at"]
+                    if kind == "error":
+                        kind = "quota"
         if kind == "login":
             entry["status"] = "login"
             _save(state)
@@ -412,9 +452,16 @@ def _run(args):
     return 3
 
 
-def _accounts():
+def _accounts(refresh=False):
     state = _state()
     now = datetime.now(timezone.utc)
+    if refresh:  # 안티그래비티는 실행 없이도 `agy usage` 로 남은 %를 알 수 있다
+        for name, entry in state["agy"].items():
+            limits = _read_agy_limits(name)
+            if limits:
+                entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
+                entry["paused_until"] = limits["resets_at"] if limits["used_percent"] >= 100 else None
+        _save(state)
     for engine in ENGINES:
         for name, entry in sorted(state[engine].items(), key=lambda item: (item[0] != "default", item[0])):
             until = _is_paused(engine, name, entry, now)
@@ -446,16 +493,15 @@ def _login(engine, name, email):
         # 기기 코드 로그인은 계정마다 ChatGPT 보안 설정을 켜야 해서, 브라우저 로그인 링크를 그 계정의 크롬 프로필로 연다.
         cmd = [_exe(engine, _env_values()), "login"]
     else:
-        home = folder / "home"
-        home.mkdir(parents=True, exist_ok=True)
-        env["USERPROFILE"] = str(home)
-        env["HOME"] = str(home)
-        env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
-        cmd = [_exe(engine, _env_values()), "login"]
+        _agy_home_env(name, env)
+        # 그냥 `agy login` 은 아무 크롬 프로필에나 탭을 연다 → --no-browser 로 링크만 받아 그 계정 프로필에서 열고,
+        # 클리커가 읽은 콜백 주소(antigravity.google/oauth-callback?code=…)를 표준 입력으로 넣는다.
+        cmd = [_exe(engine, _env_values()), "login", "--no-browser"]
     profile = _chrome_profile_for(email) if email else None
     print(f"{name} 계정 로그인: " + (f"크롬 '{profile}' 에 로그인 창을 엽니다 — '계속'만 누르세요." if profile
                                    else "열린 브라우저에서 로그인하세요(이메일을 주면 그 크롬 프로필로 엽니다)."))
-    proc = subprocess.Popen(cmd, env=env, cwd=str(folder), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    proc = subprocess.Popen(cmd, env=env, cwd=str(folder),
+                            stdin=subprocess.PIPE if engine == "agy" else subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     opened = False
     clicker = None
@@ -510,10 +556,21 @@ def _start_clicker(email, profile, login_proc):
         env["LOGIN_CLICKER_PASSWORD"] = pw
     env["PYTHONIOENCODING"] = "utf-8"
     clicker = subprocess.Popen([py, str(Path(__file__).with_name("login_clicker.py")), email,
-                                "--profile", profile, "--seconds", "240"], env=env)
+                                "--profile", profile, "--seconds", "240"], env=env, stdout=subprocess.PIPE,
+                               text=True, encoding="utf-8", errors="replace")
 
     def watch():
-        if clicker.wait() in (2, 3) and login_proc.poll() is None:
+        for line in clicker.stdout:
+            if line.startswith("CALLBACK ") and login_proc.stdin:
+                print("클리커: 콜백 주소를 agy 에 넣음", flush=True)  # 주소(코드)는 출력하지 않는다
+                try:
+                    login_proc.stdin.write(line[len("CALLBACK "):].strip() + "\n")
+                    login_proc.stdin.flush()
+                except OSError:
+                    pass
+            else:
+                print("클리커: " + line, end="", flush=True)
+        if clicker.wait() != 0 and login_proc.poll() is None:  # 클리커 실패(전화번호·비밀번호 없음·모르는 화면·시간 끝)
             login_proc.terminate()  # 사람 없이 못 넘기는 화면 — 로그인 대기 끊고 다음 계정으로
 
     import threading
@@ -570,6 +627,11 @@ def _unavailable(engine, email, folder):
 
 def _add_all(engine):
     """x 안 된, 아직 등록 안 된 크롬 계정을 하나씩 로그인시키고 짧게 시험해 남은 %를 채운다."""
+    if engine == "agy":  # default(지금 로그인된 계정)의 이메일을 채워 같은 계정을 또 등록하지 않게
+        state = _state()
+        if "default" in state["agy"] and not state["agy"]["default"].get("email"):
+            state["agy"]["default"]["email"] = _agy_signed_in_email()
+            _save(state)
     done = {e.get("email", "").lower() for e in _state()[engine].values()}
     todo = [(e, f) for e, f in _chrome_accounts() if e not in done and not _unavailable(engine, e, f)]
     print(f"{engine}: 새로 등록할 계정 {len(todo)}개 — 창이 뜰 때마다 '계속'만 누르세요.")
@@ -614,7 +676,8 @@ def main(argv=None):
     run.add_argument("--full", action="store_true", help="보호 장치 없이 실행(9222 Chrome·네트워크·PC 명령)")
     run.add_argument("--timeout", type=int, default=1800)
     run.add_argument("--prompt-file")
-    sub.add_parser("accounts")
+    acc = sub.add_parser("accounts")
+    acc.add_argument("--refresh", action="store_true", help="안티그래비티 계정마다 `agy usage` 로 남은 % 새로 읽기")
     add = sub.add_parser("add")
     add.add_argument("engine", choices=ENGINES)
     add.add_argument("name")
@@ -642,7 +705,7 @@ def main(argv=None):
                 raise ValueError("--timeout은 1 이상이어야 합니다.")
             return _run(args)
         if args.command == "accounts":
-            _accounts()
+            _accounts(args.refresh)
             return 0
         if args.command == "add":
             return _login(args.engine, args.name, args.email)

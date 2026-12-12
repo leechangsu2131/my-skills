@@ -118,3 +118,31 @@ def test_long_codex_prompt_uses_stdin(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(d, "_run_process", fake_run)
     assert d.main(["run", "--engine", "codex", "x" * 8000]) == 0
     assert capsys.readouterr().out.startswith("ok\n")
+
+
+def test_agy_usage_parsed():
+    got = d._parse_agy_usage("Gemini Models\tWeekly Limit Remaining\t6%\t2026-12-18T22:00:57Z\n")
+    assert got["used_percent"] == 94
+    assert got["resets_at"].startswith("2026-12-18T22:00:57")
+    assert d._parse_agy_usage("Error: Please sign in") is None
+
+
+def test_auto_tries_antigravity_first_then_codex(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    calls = []
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        if cmd[1:2] == ["usage"]:  # 실행 뒤 남은 % 읽기: 다 씀
+            return 0, "Gemini Models\tWeekly Limit Remaining\t0%\t2099-01-01T00:00:00Z", ""
+        calls.append(engine)
+        if engine == "agy":
+            return 1, "", "Weekly limit reached"
+        open(cmd[cmd.index("-o") + 1], "w", encoding="utf-8").write("done")
+        return 0, "", ""
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["run", "do it"]) == 0
+    assert calls == ["agy", "codex"]
+    agy = d._state()["agy"]["default"]
+    assert agy["used_percent"] == 100 and agy["paused_until"].startswith("2099-01-01")

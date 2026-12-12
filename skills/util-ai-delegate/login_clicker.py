@@ -9,6 +9,7 @@ LOGIN_CLICKER_PASSWORD 로 채우고, 없으면 종료 코드 3. --profile 을 �
 from __future__ import annotations
 
 import argparse
+import ctypes
 import os
 import sys
 import time
@@ -40,6 +41,33 @@ SEEN = set()  # 본 주소(물음표 앞) — 시간이 다 됐을 때 무엇을
 PROFILE_ID = ""  # main 에서 채움: 이 프로필 창에서만 누른다(다른 프로필에 남은 옛 로그인 탭을 누르면 계정이 뒤섞임)
 
 
+FRONTED = {}  # 창 → 마지막으로 앞으로 가져온 시각
+
+
+def _doc_url(doc):
+    try:
+        vp = doc.GetPattern(auto.PatternId.ValuePattern)
+        return (vp.Value if vp else "") or ""
+    except Exception:
+        return ""
+
+
+def _bring_front(hwnd):
+    u = ctypes.windll.user32
+    if u.IsIconic(hwnd):
+        u.ShowWindow(hwnd, 9)   # SW_RESTORE
+    me = ctypes.windll.kernel32.GetCurrentThreadId()
+    fg = u.GetForegroundWindow()
+    fg_thread = u.GetWindowThreadProcessId(fg, None) if fg else 0
+    attached = bool(fg_thread and fg_thread != me and u.AttachThreadInput(me, fg_thread, True))
+    try:
+        u.BringWindowToTop(hwnd)
+        u.SetForegroundWindow(hwnd)
+    finally:
+        if attached:
+            u.AttachThreadInput(me, fg_thread, False)
+
+
 def _pages():
     for w in auto.GetRootControl().GetChildren():
         if not w.ClassName.startswith("Chrome_WidgetWin"):
@@ -48,12 +76,16 @@ def _pages():
             continue
         if w.NativeWindowHandle in OLD_WINDOWS:   # 시작 전부터 있던 창(옛 로그인·작업자 대화)은 건드리지 않는다
             continue
-        try:
-            w.SetActive()  # 뒤에 있거나 최소화된 창은 페이지 접근성이 안 보인다
-        except Exception:
-            pass
+        docs = [d for d, _ in auto.WalkControl(w, maxDepth=12) if d.ControlTypeName == "DocumentControl"]
+        if not any(_doc_url(d) for d in docs) and time.time() - FRONTED.get(w.NativeWindowHandle, 0) > 8:
+            # 뒤에 있거나 최소화된 창은 Chrome 이 페이지를 안 그려 접근성에 안 보인다 → 앞으로(8초에 한 번).
+            # SetActive 만으로는 Windows 포그라운드 제한에 막힌다 — 입력 스레드를 잠시 잇는다(12-12 개인 계정 5개 실패)
+            FRONTED[w.NativeWindowHandle] = time.time()
+            _bring_front(w.NativeWindowHandle)
+            time.sleep(1.5)
+            docs = [d for d, _ in auto.WalkControl(w, maxDepth=12) if d.ControlTypeName == "DocumentControl"]
         # 창 안에 문서가 여럿(측면 패널 등) — 주소가 있는 문서만 본다.
-        for doc, _ in auto.WalkControl(w, maxDepth=12):
+        for doc in docs:
             if doc.ControlTypeName != "DocumentControl":
                 continue
             vp = doc.GetPattern(auto.PatternId.ValuePattern)

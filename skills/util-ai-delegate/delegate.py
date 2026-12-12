@@ -422,6 +422,17 @@ def _resume_time(text, engine, now=None):
     match = re.search(r"in\s+(?=\d)(?:(\d+)\s*days?\s*)?(?:(\d+)\s*hours?\s*)?(?:(\d+)\s*minutes?)?", text, re.I)
     if match and any(match.groups()):
         return now + timedelta(days=int(match.group(1) or 0), hours=int(match.group(2) or 0), minutes=int(match.group(3) or 0))
+    # Codex: 'try again at Dec 31st, 2026 2:17 PM' (이 PC 시각) — 아래 '시:분' 만 보면 내일로 잘못 읽는다(12-12 176)
+    match = re.search(r"at\s+([A-Z][a-z]{2})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})\s+(\d{1,2}):(\d{2})\s*(AM|PM)", text)
+    if match:
+        try:
+            local = datetime.strptime(f"{match.group(1)} {match.group(2)} {match.group(3)} {match.group(4)}:{match.group(5)} {match.group(6).upper()}",
+                                      "%b %d %Y %I:%M %p")
+            candidate = local.astimezone(timezone.utc)
+            if candidate > now:
+                return candidate
+        except ValueError:
+            pass
     match = re.search(r"at\s+(\d{1,2}):(\d{2})\s*(AM|PM)", text, re.I)
     if match:
         hour = int(match.group(1)) % 12 + (12 if match.group(3).upper() == "PM" else 0)
@@ -559,6 +570,9 @@ def _run(args):
         if kind == "quota":
             until = _parse_time(entry.get("paused_until")) or _resume_time(captured, engine)
             entry["paused_until"] = until.isoformat(timespec="seconds")
+            if engine == "codex" and not limits:   # 기록에 사용량이 없으면 '다 씀 + 오류에 적힌 시각'으로 매니저를 맞춘다
+                entry.update(used_percent=100.0, resets_at=entry["paused_until"])
+                _sync_manager(engine, entry)
             _save_entry(engine, name, entry)
             pauses[f"{engine}/{name}"] = until
             if stdout.strip():   # 하다 멈춘 계정의 진행을 다음 계정에 넘긴다 — 처음부터 다시 하며 같은 글을 또 보내지 않게(12-12, 169 에 15번)

@@ -257,3 +257,10 @@ def test_settings_read_with_or_without_skill_prefix(monkeypatch):
     assert d._setting("GOOGLE_PW", {"UTIL_AI_DELEGATE__GOOGLE_PW": "b"}) == "b"
     monkeypatch.setenv("UTIL_AI_DELEGATE__AGY_EXE", "c")
     assert d._setting("AGY_EXE", {}) == "c"
+
+
+def test_codex_try_again_date_is_read_as_that_day():
+    now = datetime(2026, 12, 12, 11, 0, tzinfo=timezone.utc)
+    got = d._resume_time("You've hit your usage limit. ... or try again at Dec 31st, 2026 2:17 PM.", "codex", now)
+    assert got.astimezone().strftime("%Y-%m-%d %H:%M") == "2026-12-31 14:17"
+

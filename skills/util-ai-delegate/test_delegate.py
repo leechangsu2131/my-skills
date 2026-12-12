@@ -8,6 +8,7 @@ def use_tmp_data(monkeypatch, tmp_path):
     monkeypatch.setattr(d, "data_dir", lambda skill, *sub, create=True: tmp_path / skill)
     monkeypatch.setattr(d, "env_values", lambda skill=None: {})
     monkeypatch.setattr(d, "_codex_home", lambda name: tmp_path / "codex-home" / name)  # 진짜 ~/.codex 를 읽지 않게
+    monkeypatch.setattr(d, "_quota_config_path", lambda: tmp_path / "chrome-config.json")  # 진짜 매니저 설정을 안 건드리게
 
 
 def test_initial_state_and_atomic_save(monkeypatch, tmp_path):
@@ -131,10 +132,13 @@ def test_auto_tries_antigravity_first_then_codex(monkeypatch, tmp_path, capsys):
     use_tmp_data(monkeypatch, tmp_path)
     monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
     calls = []
+    usage_reads = []
 
     def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
-        if cmd[1:2] == ["usage"]:  # 실행 뒤 남은 % 읽기: 다 씀
-            return 0, "Gemini Models\tWeekly Limit Remaining\t0%\t2099-01-01T00:00:00Z", ""
+        if cmd[1:2] == ["usage"]:  # 실행 전엔 50% 남음, 실행 뒤엔 다 씀
+            usage_reads.append(1)
+            left = "50" if len(usage_reads) == 1 else "0"
+            return 0, f"Gemini Models\tWeekly Limit Remaining\t{left}%\t2099-01-01T00:00:00Z", ""
         calls.append(engine)
         if engine == "agy":
             return 1, "", "Weekly limit reached"
@@ -142,6 +146,7 @@ def test_auto_tries_antigravity_first_then_codex(monkeypatch, tmp_path, capsys):
         return 0, "", ""
 
     monkeypatch.setattr(d, "_run_process", fake_run)
+    monkeypatch.setattr(d, "_run_process_watched", lambda cmd, env, cwd, timeout, stop, every: fake_run("agy", cmd, env, cwd, timeout))
     assert d.main(["run", "do it"]) == 0
     assert calls == ["agy", "codex"]
     agy = d._state()["agy"]["default"]
@@ -168,3 +173,81 @@ def test_quota_handoff_passes_progress_to_next_account(monkeypatch, tmp_path, ca
     assert d.main(["run", "--engine", "agy", "한 바퀴"]) == 0
     assert "169에게 T2 보냄" in prompts[1] and "다시 하지 말고" in prompts[1]
     assert prompts[1].startswith("한 바퀴")
+
+
+def test_agy_daily_budget_skips_account_and_goes_to_codex(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    today = datetime.now().strftime("%Y-%m-%d")
+    state = d._state()
+    state["agy"]["default"]["day"] = {"date": today, "start": 10.0}   # 오늘 10%에서 시작
+    d._save(state)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    monkeypatch.setattr(d, "_agy_daily_budget", lambda now_local=None: 20.0)
+    calls = []
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        if cmd[1:2] == ["usage"]:   # 지금 35% 씀 → 오늘 25% → 몫(20%) 넘음
+            return 0, "Gemini Models\tWeekly Limit Remaining\t65%\t2099-01-01T00:00:00Z", ""
+        calls.append(engine)
+        open(cmd[cmd.index("-o") + 1], "w", encoding="utf-8").write("done")
+        return 0, "", ""
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["run", "do it"]) == 0
+    assert calls == ["codex"]
+    agy = d._state()["agy"]["default"]
+    assert agy["status"] == "budget" and d._parse_time(agy["paused_until"]) > datetime.now(timezone.utc)
+
+
+def test_agy_stopped_mid_run_hands_off_progress(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    prompts = []
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        if cmd[1:2] == ["usage"]:
+            return 0, "Gemini Models\tWeekly Limit Remaining\t90%\t2099-01-01T00:00:00Z", ""
+        prompts.append(cmd[-1] if engine == "codex" else cmd[cmd.index("-p") + 1])
+        open(cmd[cmd.index("-o") + 1], "w", encoding="utf-8").write("done")
+        return 0, "", ""
+
+    def watched(cmd, env, cwd, timeout, stop, every):
+        prompts.append(cmd[cmd.index("-p") + 1])
+        return 125, "1번 끝냄", "오늘 몫(20%)을 다 써서 멈춤"
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    monkeypatch.setattr(d, "_run_process_watched", watched)
+    assert d.main(["run", "한 바퀴"]) == 0
+    assert "1번 끝냄" in prompts[1] and "오늘 쓸 몫" in prompts[1]
+    assert d._state()["agy"]["default"]["status"] == "budget"
+
+
+def test_watched_process_is_stopped_when_asked(tmp_path):
+    import sys
+    import time as t
+    started = t.monotonic()
+    code, out, err = d._run_process_watched([sys.executable, "-c", "print('start', flush=True); import time; time.sleep(60)"],
+                                            None, None, 120, lambda: "그만", 1)
+    assert code == 125 and "start" in out and "그만" in err
+    assert t.monotonic() - started < 30
+
+
+def test_manager_sync_codex_score_and_agy_spent(monkeypatch, tmp_path):
+    import json
+    use_tmp_data(monkeypatch, tmp_path)
+    config = tmp_path / "chrome-config.json"
+    config.write_text(json.dumps({"quota_pauses": {"codex": {}, "antigravity": {"acct:b@x.net": "2026-12-01T00:00"}},
+                                  "quota_scores": {}, "other": 1,
+                                  "profile_options": {"acct:c@x.net": {"unavailable_services": ["codex"]}}}), encoding="utf-8")
+    reset = "2026-12-19T08:33:33+00:00"
+    assert d._sync_manager("codex", {"email": "A@x.net", "used_percent": 34.0, "resets_at": reset})
+    assert d._sync_manager("agy", {"email": "a@x.net", "used_percent": 99.0, "resets_at": reset})
+    assert d._sync_manager("agy", {"email": "b@x.net", "used_percent": 40.0, "resets_at": reset})   # 남음 → 지움
+    assert not d._sync_manager("codex", {"email": "c@x.net", "used_percent": 10.0, "resets_at": reset})   # × 계정
+    assert not d._sync_manager("agy", {"email": "", "used_percent": 10.0})
+    got = json.loads(config.read_text(encoding="utf-8"))
+    local = d._parse_time(reset).astimezone().strftime("%Y-%m-%dT%H:%M")
+    assert got["quota_scores"] == {"acct:a@x.net": 66}
+    assert got["quota_pauses"]["codex"] == {"acct:a@x.net": local}
+    assert got["quota_pauses"]["antigravity"] == {"acct:a@x.net": local}
+    assert got["other"] == 1

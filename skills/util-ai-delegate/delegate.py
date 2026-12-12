@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -70,7 +71,8 @@ def _account_entry(value):
             "last_used": value.get("last_used"),
             "status": value.get("status", "ok"),
             "used_percent": value.get("used_percent"),
-            "resets_at": value.get("resets_at")}
+            "resets_at": value.get("resets_at"),
+            "day": value.get("day") if isinstance(value.get("day"), dict) else None}
 
 
 def _save_entry(engine, name, entry):
@@ -299,6 +301,128 @@ def _agy_signed_in_email(name="default"):
     return match.group(1).lower() if match else ""
 
 
+# 안티그래비티 하루 몫(교사 결정 12-12): 학교 PC 가벼운 일에도 같은 계정을 쓰므로 계정마다 하루에 주간 한도의
+# 평일 20%·주말 30%까지만. .env UTIL_AI_DELEGATE__AGY_DAY_PERCENT / ..._WEEKEND 로 바꿀 수 있다.
+AGY_SPENT = 99          # 남은 1% 이하는 다 쓴 것으로 본다(크롬 프로필 매니저 '다 씀' 표시와 같은 기준)
+AGY_WATCH_SECONDS = 45  # 실행 중 `agy usage` 확인 간격 — 한 계정이 15분에 99%를 쓴 적이 있어 짧게
+
+
+def _agy_daily_budget(now_local=None):
+    now_local = now_local or datetime.now()
+    weekend = now_local.weekday() >= 5
+    key = "UTIL_AI_DELEGATE__AGY_DAY_PERCENT" + ("_WEEKEND" if weekend else "")
+    raw = _env_values().get(key) or os.environ.get(key)
+    try:
+        return float(raw) if raw else (30.0 if weekend else 20.0)
+    except ValueError:
+        return 30.0 if weekend else 20.0
+
+
+def _agy_day_used(entry, used_percent, today=None):
+    """오늘 이 계정이 쓴 %. 그날 처음 본 사용량을 기준으로 잡고, 주간 초기화로 줄었으면 다시 잡는다."""
+    today = today or datetime.now().strftime("%Y-%m-%d")
+    day = entry.get("day") or {}
+    if day.get("date") != today or used_percent < (day.get("start") or 0):
+        entry["day"] = {"date": today, "start": used_percent}
+    return used_percent - entry["day"]["start"]
+
+
+def _next_local_midnight():
+    tomorrow = (datetime.now() + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return tomorrow.astimezone(timezone.utc)
+
+
+def _kill_tree(proc):
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+    else:
+        proc.kill()
+
+
+def _run_process_watched(cmd, env, cwd, timeout, should_stop, every):
+    """_run_process 와 같되 every 초마다 should_stop() 을 물어, 이유를 돌려주면 그 자리에서 멈춘다(종료 코드 125)."""
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, encoding="utf-8", errors="replace", cwd=str(cwd) if cwd else None, env=env)
+    except OSError as exc:
+        return 127, "", str(exc)
+    out, err = [], []
+    readers = [threading.Thread(target=lambda s=s, b=b: b.extend(iter(s.readline, "")), daemon=True)
+               for s, b in ((proc.stdout, out), (proc.stderr, err))]
+    for reader in readers:
+        reader.start()
+    started = time.monotonic()
+    next_check = started + every
+    code, note = None, ""
+    while proc.poll() is None:
+        now = time.monotonic()
+        if now - started > timeout:
+            code, note = 124, f"\n시간 초과 ({timeout}초)"
+        elif now >= next_check:
+            next_check = now + every
+            reason = should_stop()
+            if reason:
+                code, note = 125, "\n" + reason
+        if code is not None:
+            _kill_tree(proc)
+            break
+        time.sleep(1)
+    try:
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    for reader in readers:
+        reader.join(timeout=5)
+    return (proc.returncode if code is None else code), "".join(out), "".join(err) + note
+
+
+def _sync_manager(engine, entry):
+    """크롬 프로필 매니저 칸을 실제 사용량에 맞춘다 — 쓸 때마다 최신화(교사 12-12).
+    코덱스: 수치 = 남은 %, 날짜 = 다시 차는 시각. 안티그래비티: 다 썼으면 다시 차는 시각, 남았으면 비움.
+    매니저는 설정 파일이 바뀌면 다른 PC 변경처럼 합쳐 받아들인다."""
+    email = (entry.get("email") or "").strip().lower()
+    used = entry.get("used_percent")
+    if not email or used is None:
+        return False
+    path = _quota_config_path()
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    key, svc = f"acct:{email}", ("codex" if engine == "codex" else "antigravity")
+    options = (config.get("profile_options") or {}).get(key) or {}
+    if svc in (options.get("unavailable_services") or []):
+        return False   # × 표시한 계정은 건드리지 않는다
+    pauses = config.setdefault("quota_pauses", {}).setdefault(svc, {})
+    scores = config.setdefault("quota_scores", {})
+    before = (pauses.get(key), scores.get(key))
+    reset = _parse_time(entry.get("resets_at"))
+    reset_local = reset.astimezone().strftime("%Y-%m-%dT%H:%M") if reset else None
+    if svc == "codex":
+        scores[key] = max(0, min(100, round(100 - used)))
+        if reset_local:
+            pauses[key] = reset_local
+    elif used >= AGY_SPENT and reset_local:
+        pauses[key] = reset_local
+    else:
+        pauses.pop(key, None)
+    if (pauses.get(key), scores.get(key)) == before:
+        return False
+    fd, tmp_name = tempfile.mkstemp(prefix="config-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_name, path)
+    except OSError:
+        return False
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+    return True
+
+
 def _failure_kind(engine, code, text, response=""):
     # 정상 종료에 답이 있으면 성공 — 답 안에 '429'·'rate limit' 같은 말이 있어도 막힘으로 보지 않는다.
     if code == 0 and response.strip():
@@ -367,8 +491,25 @@ def _run(args):
     root, _ = _paths()
     logdir = root / "runs"
     logdir.mkdir(parents=True, exist_ok=True)
+    budget = _agy_daily_budget()
     for engine, name, _, _ in choices:
         entry = state[engine][name]
+        if engine == "agy":   # 쓰기 전에 남은 양·오늘 몫을 본다
+            limits = _read_agy_limits(name)
+            if limits:
+                entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
+                _sync_manager(engine, entry)
+                if limits["used_percent"] >= AGY_SPENT and limits["resets_at"]:
+                    entry["paused_until"] = limits["resets_at"]
+                    _save_entry(engine, name, entry)
+                    pauses[f"{engine}/{name}"] = _parse_time(limits["resets_at"])
+                    continue
+                if _agy_day_used(entry, limits["used_percent"]) >= budget:
+                    entry["paused_until"] = _next_local_midnight().isoformat(timespec="seconds")
+                    entry["status"] = "budget"
+                    _save_entry(engine, name, entry)
+                    print(f"agy/{name}: 오늘 몫({budget:.0f}%) 다 씀 — 내일 다시", file=sys.stderr)
+                    continue
         run_env = os.environ.copy()
         run_env.update(_env_values())
         account_dir = _account_dir(engine, name)
@@ -396,7 +537,15 @@ def _run(args):
             return 2
         cmd, run_env, cwd, input_data = _command(engine, exe, actual_prompt, args.cd, args.write, args.timeout, output_path, run_env, args.full)
         started = time.monotonic()
-        code, stdout, stderr = _run_process(engine, cmd, run_env, cwd, args.timeout, input_data)
+        if engine == "agy" and entry.get("day"):
+            def over_budget(name=name, entry=entry):
+                now_limits = _read_agy_limits(name)
+                if now_limits and now_limits["used_percent"] - entry["day"]["start"] >= budget:
+                    return f"오늘 몫({budget:.0f}%)을 다 써서 멈춤 — 사용 {now_limits['used_percent']:.0f}%"
+                return None
+            code, stdout, stderr = _run_process_watched(cmd, run_env, cwd, args.timeout, over_budget, AGY_WATCH_SECONDS)
+        else:
+            code, stdout, stderr = _run_process(engine, cmd, run_env, cwd, args.timeout, input_data)
         seconds = time.monotonic() - started
         captured = stdout + ("\n[stderr]\n" + stderr if stderr else "")
         log.write_text(captured, encoding="utf-8")
@@ -427,22 +576,28 @@ def _run(args):
             if limits:
                 entry["used_percent"] = limits["used_percent"]
                 entry["resets_at"] = limits["resets_at"]
-                if limits["used_percent"] >= 100 and limits["resets_at"]:
+                if limits["used_percent"] >= AGY_SPENT and limits["resets_at"]:
                     entry["paused_until"] = limits["resets_at"]
                     if kind == "error":
                         kind = "quota"
+            if code == 125 and kind != "quota":   # 오늘 몫을 다 써서 우리가 멈춤 — 내일 0시까지 쉼, 하던 일은 다음 계정에
+                kind = "budget"
+                entry["paused_until"] = _next_local_midnight().isoformat(timespec="seconds")
+        if limits:
+            _sync_manager(engine, entry)
         if kind == "login":
             entry["status"] = "login"
             _save_entry(engine, name, entry)
             continue
         entry["status"] = "ok" if kind == "ok" else kind
-        if kind == "quota":
+        if kind in ("quota", "budget"):
             until = _parse_time(entry.get("paused_until")) or _resume_time(captured, engine)
             entry["paused_until"] = until.isoformat(timespec="seconds")
             _save_entry(engine, name, entry)
             pauses[f"{engine}/{name}"] = until
             if stdout.strip():   # 하다 멈춘 계정의 진행을 다음 계정에 넘긴다 — 처음부터 다시 하며 같은 글을 또 보내지 않게(12-12, 169 에 15번)
-                prompt = (base_prompt + f"\n\n[앞 계정({engine}/{name})이 사용량이 다 되어 도중에 멈췄다. 그때까지 한 일(끝부분):]\n"
+                why = "오늘 쓸 몫을 다 써서" if kind == "budget" else "사용량이 다 되어"
+                prompt = (base_prompt + f"\n\n[앞 계정({engine}/{name})이 {why} 도중에 멈췄다. 그때까지 한 일(끝부분):]\n"
                           + stdout.strip()[-4000:] + "\n[이미 한 일·이미 보낸 글은 다시 하지 말고, 남은 일만 이어서 끝내라.]")
             continue
         if kind == "ok":
@@ -474,8 +629,14 @@ def _accounts(refresh=False):
             limits = _read_agy_limits(name)
             if limits:
                 entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
-                entry["paused_until"] = limits["resets_at"] if limits["used_percent"] >= 100 else None
+                _agy_day_used(entry, limits["used_percent"])
+                if limits["used_percent"] >= AGY_SPENT:
+                    entry["paused_until"] = limits["resets_at"]
+                elif entry.get("status") != "budget":   # 오늘 몫 쉼은 그대로 둔다
+                    entry["paused_until"] = None
         _save(state)
+        changed = sum(_sync_manager(engine, entry) for engine in ENGINES for entry in state[engine].values())
+        print(f"크롬 프로필 매니저 칸 {changed}개 맞춤")
     for engine in ENGINES:
         for name, entry in sorted(state[engine].items(), key=lambda item: (item[0] != "default", item[0])):
             until = _is_paused(engine, name, entry, now)
@@ -485,8 +646,13 @@ def _accounts(refresh=False):
                 status = "로그인 안 됨"
             else:
                 status = "사용 가능"
+            if until and entry.get("status") == "budget":
+                status = "오늘 몫 다 씀"
             used = entry.get("used_percent")
             left = f"남은 {100 - used:.0f}%" if used is not None else "남은 % 모름"
+            day = entry.get("day") or {}
+            if engine == "agy" and used is not None and day.get("date") == datetime.now().strftime("%Y-%m-%d"):
+                left += f" 오늘 {used - day.get('start', used):.0f}%"
             reset = _parse_time(entry.get("resets_at"))
             left += f" (다시 참 {reset.astimezone():%m-%d %H:%M})" if reset else ""
             print(f"{engine:5} {name:10} {entry.get('email', '')[:22]:22} {status:20} {left:28} 마지막 사용: {entry.get('last_used') or '없음'}")

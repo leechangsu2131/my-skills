@@ -837,18 +837,92 @@ def unmarked_sent(drafts: list[dict]) -> list[str]:
             and _recently_sent(d["title"], d["text"], hours=24 * 7)]
 
 
+def sent_since(since: datetime | None) -> dict[str, bool]:
+    """sent.log 에서 since 이후(없으면 최근 3시간) 블록의 작업자 이름 → 성공 여부(한 번이라도 ✉ 성공이면 True, ISSUE-038)."""
+    path = data_dir(SKILL) / "sent.log"
+    if not path.is_file():
+        return {}
+    cutoff = since or (datetime.now() - timedelta(hours=3))
+    out: dict[str, bool] = {}
+    raw = path.read_text(encoding="utf-8", errors="replace").strip()
+    for block in re.split(r"\n{2,}(?=\[\d{4}-\d\d-\d\d \d\d:\d\d\] )", raw):
+        lines = block.lstrip().splitlines()
+        if not lines:
+            continue
+        m = re.match(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d)\]\s+(.+)$", lines[0])
+        if not m:
+            continue
+        try:
+            ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+        if ts < cutoff:
+            continue
+        name = re.sub(rf"\s+(?:https?://\S+|{re.escape(NEW_CHAT)})\s*$", "", m.group(2)).strip()
+        if not name:
+            continue
+        arrow = next((ln for ln in reversed(lines) if ln.startswith("→")), "")
+        res = arrow[1:].strip() if arrow else ""
+        ok = res.startswith("✉") and "보내지 못했습니다" not in res
+        out[name] = out.get(name, False) or ok
+    return out
+
+
+def _split_commas(text: str) -> list[str]:
+    """괄호 밖의 쉼표로만 나눈다('170(확인, 커밋), 171(계속)' 같은 항목 처리)."""
+    items, cur, depth = [], [], 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+        elif ch == "," and depth == 0:
+            items.append("".join(cur))
+            cur = []
+            continue
+        cur.append(ch)
+    items.append("".join(cur))
+    return items
+
+
+def check_sent_claims(text: str, sent: dict[str, bool]) -> list[str]:
+    """'한 일' 절의 '보냄:' 주장을 sent.log 결과(sent_since)와 대조한다(ISSUE-038)."""
+    done = next((v for k, v in report_parts(text).items() if k.startswith("한 일")), [])
+    out, seen = [], set()
+    for line in done:
+        m = re.match(r"^(?:-\s*)?보냄\s*:\s*(.*)$", line.strip())
+        if not m:
+            continue
+        rhs = m.group(1).strip()
+        if not rhs or rhs == "-" or rhs.startswith("없음"):
+            continue
+        for item in _split_commas(rhs):
+            name = re.split(r"[(\u2014]", item, maxsplit=1)[0].strip().strip("`").strip()
+            if not name or name == "없음" or name in seen:
+                continue
+            seen.add(name)
+            if name not in sent:
+                out.append(f"⚠ [보냄] `{name}` 을 보냈다고 적었는데 이번 바퀴 sent.log 에 없음 — "
+                           f"`send` 로 보냈는지 확인하고, 안 갔으면 보내거나 보고를 고친다.")
+            elif not sent[name]:
+                out.append(f"⚠ [보냄] `{name}` 은 sent.log 에 보내기 실패·확인 못 함으로 남음 — "
+                           f"채팅을 보고 '한 일'을 고친다.")
+    return out
+
+
 def cmd_check(group: str, path: Path) -> None:
     prev = [p for p in sorted(reports_dir().glob(_BAD_NAME.sub("_", group) + "-*.md")) if p != path]
     since = report_time(prev[-1]) if prev else None
     mt = lambda p: datetime.fromtimestamp(p.stat().st_mtime) if p.is_file() else None
     dp = drafts_path()
     notes = notes_path()
+    text = path.read_text(encoding="utf-8")
     answers = report_parts(prev[-1].read_text(encoding="utf-8")).get("상위 답", []) if prev else []
     drafts = parse_drafts(dp.read_text(encoding="utf-8")) if dp.is_file() else []
-    found = check_report(path.read_text(encoding="utf-8"), since, mt(knowhow_path(group)),
+    found = check_report(text, since, mt(knowhow_path(group)),
                          mt(Path(__file__).resolve().parent / "KNOWHOW.md"), drafts,
                          len(unread_notes(notes.read_text(encoding="utf-8"))) if notes.is_file() else 0, answers)
-    found = unmarked_sent(drafts) + found
+    found = check_sent_claims(text, sent_since(since)) + unmarked_sent(drafts) + found
     warns = [x for x in found if x.startswith("⚠")]
     print(f"보고 점검: {path.name}")
     print("\n".join(found) if found else "")

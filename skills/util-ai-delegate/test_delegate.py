@@ -101,7 +101,8 @@ def test_quota_fails_over_to_next_account(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(d, "_run_process", fake_run)
     assert d.main(["run", "--engine", "codex", "do it"]) == 0
     assert len(calls) == 2
-    assert d._state()["codex"]["default"]["paused_until"]
+    assert d._state()["codex"]["a2"]["paused_until"]   # 기본 계정은 맨 뒤(교사 12-13) — a2 가 먼저 막히고 default 로 넘어감
+    assert calls[1] is None   # 두 번째가 default(CODEX_HOME 없음)
     assert "done" in capsys.readouterr().out
 
 

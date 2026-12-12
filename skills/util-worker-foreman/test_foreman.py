@@ -615,8 +615,18 @@ def test_send_guards_quota_and_repeat(monkeypatch, tmp_path):
                    "kind_note": "21:50 풀림 — 사용량"}
     assert "사용량 대기" in fm.check_send({"why": "계속", "text": "T2 진행", "url": URL_B}, open_paused)
     monkeypatch.setattr(fm, "data_dir", lambda skill: tmp_path)
-    from datetime import datetime
+    from datetime import datetime, timedelta
     (tmp_path / "sent.log").write_text(f"[{datetime.now():%Y-%m-%d %H:%M}] Edge · 개인 {URL_B}\nT2 진행\n→ 확인 못 함\n\n", encoding="utf-8")
     assert fm._recently_sent("Edge · 개인", "T2 진행")
     assert not fm._recently_sent("Edge · 개인", "다른 일")
     assert not fm._recently_sent("169", "T2 진행")
+    # ISSUE-037: 긴 지시는 drafts '보냄' 줄이 지워져도 7일 동안 다시 안 나감, 짧은 '계속'은 3시간만
+    long_msg = "PC에서 읽기 전용으로 확인했습니다. G: 드라이브가 연결되어 있고 README.md 가 있습니다. 일지에 적어 주세요."
+    (tmp_path / "sent.log").write_text(f"[2000-01-01 00:00] 170 {URL_B}\n계속\n→ ✉\n\n"
+                                       f"[{(datetime.now() - timedelta(hours=5)):%Y-%m-%d %H:%M}] 170 {URL_B}\n계속\n→ ✉\n\n"
+                                       f"[{(datetime.now() - timedelta(hours=5)):%Y-%m-%d %H:%M}] 170 {URL_B}\n{long_msg}\n→ ✉\n\n", encoding="utf-8")
+    assert fm._recently_sent("170", long_msg)
+    assert not fm._recently_sent("170", "계속")
+    d = {"title": "170", "approved": True, "sent": "", "text": long_msg}
+    assert fm.unmarked_sent([d]) and "보냄" in fm.unmarked_sent([d])[0]
+    assert not fm.unmarked_sent([dict(d, sent="12-13 04:55 — ✉")])

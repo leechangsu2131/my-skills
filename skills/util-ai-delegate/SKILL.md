@@ -63,6 +63,7 @@ python skills/util-ai-delegate/delegate.py run --cd C:\경로\my-skills --write 
 - 입력이 없을 때 자식 프로세스의 stdin 은 꼭 닫는다(DEVNULL) — 열려 있으면 `codex exec` 가 표준 입력을 기다리며 멈춘다 (→ ISSUE-002).
 - Codex 실행 파일은 `WindowsApps` 목록 보기로 못 찾는다(일반 권한 거부) — `Get-AppxPackage OpenAI.Codex` 설치 위치 → 실행 중 프로세스 순 (→ ISSUE-002).
 - 정상 종료 + 답이 있으면 성공 — 답 글 안의 '429'·'rate limit' 으로 막힘 판정하지 않는다 (→ ISSUE-002).
+- 계정 추가는 `add codex a2 --email 메일` — 기기 코드 로그인은 계정마다 ChatGPT 보안 설정을 켜야 해서 막히므로(12-12), 브라우저 로그인 링크를 그 이메일의 크롬 프로필(Local State)로 연다. 사람은 '계속'만. 로그인은 계정 폴더에 남아 밖에서 다시 할 일 없음.
 - 계정 이름은 영문·숫자·`._-` 만(`a2`, `chatgpt3`). 크롬 프로필 매니저 막힘 시각과 맞추려면 `--email` 을 적는다.
 
 ## 문서

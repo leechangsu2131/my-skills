@@ -48,7 +48,7 @@ python skills/util-ai-delegate/delegate.py remove codex a2
 python skills/util-ai-delegate/delegate.py run --cd C:\경로\my-skills --write "긴 작업 지시"
 ```
 
-`--full` 은 보호 장치 없이 돌린다(9222 Chrome 조작·공유기 설정·PC 명령이 필요한 일). `--write`를 생략하면 Codex는 읽기 전용으로 실행한다. 계정 추가(`add`·`add-all`) 때 로그인은 그 계정의 크롬 프로필 창에서 `login_clicker.py`가 대신 누른다. Codex와 Antigravity 모두 사람 손이 필요 없다(12-12 확인).
+`--full` 은 보호 장치 없이 돌린다(9222 Chrome 조작·공유기 설정·PC 명령이 필요한 일). **저장소 코드를 고치고 시험을 돌리는 일도 `--full`** — `--write` 만으로는 이 PC 에서 Codex 가 파일 읽는 명령부터 `approval request failed`, 안티그래비티는 명령 권한 자동 거절로 아무것도 못 한다(12-13). 그래서 따로 만든 작업 폴더(`git worktree`)에서 돌리고 커밋은 총괄이 검토 뒤에. `--write`를 생략하면 Codex는 읽기 전용으로 실행한다. 계정 추가(`add`·`add-all`) 때 로그인은 그 계정의 크롬 프로필 창에서 `login_clicker.py`가 대신 누른다. Codex와 Antigravity 모두 사람 손이 필요 없다(12-12 확인).
 
 ## 외출 중 돌리기 (12-12 첫 시험)
 
@@ -126,6 +126,7 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 - 입력이 없을 때 자식 프로세스의 stdin 은 꼭 닫는다(DEVNULL) — 열려 있으면 `codex exec` 가 표준 입력을 기다리며 멈춘다 (→ ISSUE-002).
 - Codex 실행 파일은 `WindowsApps` 목록 보기로 못 찾는다(일반 권한 거부) — `Get-AppxPackage OpenAI.Codex` 설치 위치 → 실행 중 프로세스 순 (→ ISSUE-002).
 - 정상 종료 + 답이 있으면 성공 — 답 글 안의 '429'·'rate limit' 으로 막힘 판정하지 않는다 (→ ISSUE-002).
+- 정상 종료라도 **답이 비면 실패**. 안티그래비티 `no output produced — … headless mode cannot prompt … auto-denied` 는 `denied` 로 보고 그 엔진의 다른 계정은 건너뛴다(다 똑같이 막힘) (→ ISSUE-008).
 - `default` = 지금 ChatGPT 데스크톱에 로그인된 계정(바뀔 수 있음). 같은 계정을 이름으로도 등록하면 남은 %가 둘에 똑같이 보인다.
 - 계정 추가는 `add codex a2 --email 메일` — 기기 코드 로그인은 계정마다 ChatGPT 보안 설정을 켜야 해서 막히므로(12-12), 브라우저 로그인 링크를 그 이메일의 크롬 프로필(Local State)로 연다. 사람은 '계속'만. 로그인은 계정 폴더에 남아 밖에서 다시 할 일 없음.
 - 로그인 자동 클릭(`login_clicker.py`): 창은 그 프로필의 AppUserModelID(`Chrome.UserData.ProfileN`, Default=`Chrome`)로 골라야 다른 프로필의 묵은 로그인 탭을 안 누른다. 클릭은 InvokePattern 먼저(백그라운드 창도 됨), 문서는 주소(ValuePattern)가 openai·google·1455 인 것. 구글 동의 화면은 이메일보다 '계속'을 먼저 본다. 비밀번호는 `.env` `UTIL_AI_DELEGATE__PW_<로컬파트>` 또는 `__GOOGLE_PW` 에서만, 출력·로그 금지. 전화번호 요구 → 종료 2 → 매니저에 x 표시 (→ ISSUE-001).

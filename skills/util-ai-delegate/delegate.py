@@ -408,12 +408,15 @@ def _failure_kind(engine, code, text, response=""):
     if code == 0 and response.strip():
         return "ok"
     low = text.lower()
+    # 사람 없이 돌릴 때 명령 권한을 물을 수 없어 거절됨 — 이 엔진의 다른 계정도 똑같으니 다음 엔진으로(ISSUE-008)
+    if "headless mode cannot prompt" in low or "auto-denied" in low:
+        return "denied"
     if any(s in low for s in ("not logged in", "not signed in", "login required", "please log in", "unauthorized", "401")):
         return "login"
     quota_terms = ("usage limit", "rate limit", "429", "too many requests", "try again in", "resets") if engine == "codex" else ("quota", "resource_exhausted", "rate limit", "429", "weekly limit", "limit reached", "exhausted")
     if code != 0 or any(s in low for s in quota_terms):
         return "quota" if any(s in low for s in quota_terms) else "error"
-    return "ok"
+    return "error"   # 정상 종료라도 답이 비었으면 실패 — 12-13 안티그래비티가 7초 만에 빈 답으로 '성공' 처리됨(ISSUE-008)
 
 
 def _resume_time(text, engine, now=None):
@@ -485,7 +488,10 @@ def _run(args):
     logdir.mkdir(parents=True, exist_ok=True)
     usable = [n for n, e in state["agy"].items() if e.get("status") != "login"]
     per_day = _agy_accounts_per_day(len(usable))
+    denied = set()   # 권한 거절된 엔진 — 같은 엔진 다른 계정도 똑같이 막히니 건너뜀
     for engine, name, *_ in choices:
+        if engine in denied:
+            continue
         entry = state[engine][name]
         if engine == "agy":
             if not _agy_started_today(entry):   # 새 계정을 여는 것은 오늘 몫 안에서만
@@ -594,6 +600,12 @@ def _run(args):
             print(f"[util-ai-delegate] engine={engine} account={name} seconds={seconds:.1f}")
             return 0
         _save_entry(engine, name, entry)
+        if kind == "denied":
+            denied.add(engine)
+            print(f"{engine}/{name}: 명령 권한이 거절됨(사람 없이 돌려 물을 수 없음) — 이 엔진은 건너뜀. 명령이 필요한 일이면 --engine codex 또는 --full. 로그: {log}", file=sys.stderr)
+            if args.account:
+                return 1
+            continue
         print(f"{engine}/{name} 실행 실패 (종료 코드 {code}). 로그: {log}", file=sys.stderr)
         if args.account:
             return 1

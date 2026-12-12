@@ -96,7 +96,7 @@ python skills/util-ai-delegate/delegate.py relogin codex yi2131-21    # 하나�
 
 ## 녹화해서 자동화 만들기 (12-13 메모 계정 다시 로그인으로 해 본 순서)
 
-사람이 손으로 하던 웹 절차를 자동으로 바꿀 때의 순서다. 설계가 서면 2~6번(고치고 시험하기)은 **ChatGPT(Codex)에 맡기고**, 같은 데서 막히면 Claude Code 를 부른다.
+사람이 손으로 하던 웹 절차를 자동으로 바꿀 때의 순서다. 설계가 서면 2~6번(고치고 시험하기)은 ChatGPT(Codex)에 맡기는 것도 방법이다 — Claude Code 는 한 번 제안하고 교사가 고른다. 맡겼다가 같은 데서 막히면 Claude Code 를 부른다.
 
 1. **녹화**: `python login_recorder.py --email <주소> [--all]` 을 켜고 사람이 평소대로 한 번 한다(Ctrl+C 로 끝). 값은 종류(`{EMAIL}`·`{CODE}`·`{PASSWORD}`)만 남는다. 처음 보는 사이트면 `--all`.
 2. **정리**: 녹화본의 `recipe` 로 페이지마다 '칸에 넣은 것 + 다음으로 넘긴 단추'만 남긴다. 재입력·잘못 누름은 버리고 `recipes/*.json` 에 표준 절차로 적는다.

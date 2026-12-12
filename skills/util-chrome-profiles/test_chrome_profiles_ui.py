@@ -3252,3 +3252,22 @@ def test_setting_changes_lists_only_changed_setting_keys():
     assert cp.setting_changes(before, after) == ["auto_click: False → True"]
     assert cp.setting_changes(after, after) == []
     assert cp.setting_changes({}, after) == []   # 처음 채우는 값은 바뀜이 아님
+
+
+def test_settings_combos_ignore_wheel_unless_focused(qapp, tmp_path, monkeypatch):
+    """ISSUE-100: 화면을 굴리다 모드 칸 위를 지나면 풀 → 표준으로 바뀌어 저장되던 문제 — 초점 없으면 휠 무시."""
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("full"))
+        for w in (mgr.mode_combo, mgr.allow_combo, mgr.idle_spin):
+            before = w.currentIndex() if hasattr(w, "currentIndex") else w.value()
+            ev = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton,
+                             Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+            qapp.sendEvent(w, ev)
+            after = w.currentIndex() if hasattr(w, "currentIndex") else w.value()
+            assert after == before, w
+        assert mgr.automation_mode() == "full"
+    finally:
+        mgr.close()

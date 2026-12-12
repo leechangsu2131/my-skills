@@ -661,7 +661,7 @@ def _login(engine, name, email):
     profile = _chrome_profile_for(email) if email else None
     guest = bool(email and not profile and engine == "codex")
     print(f"{name} 계정 로그인: " + (f"크롬 '{profile}' 에 로그인 창을 엽니다 — '계속'만 누르세요." if profile else
-                                   f"게스트 창을 엽니다 — {email} 이메일·비밀번호(메일로 온 코드)를 직접 넣으세요." if guest
+                                   f"게스트 창을 엽니다 — {email} 이메일·비밀번호·메일 코드를 대신 넣습니다(.env 에 없으면 직접)." if guest
                                    else "열린 브라우저에서 로그인하세요(이메일을 주면 그 크롬 프로필로 엽니다)."))
     proc = subprocess.Popen(cmd, env=env, cwd=str(folder),
                             stdin=subprocess.PIPE if engine == "agy" else subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -678,6 +678,8 @@ def _login(engine, name, email):
             _open_in_profile(profile, url.group(0))
             opened = True
         elif url and guest and not opened and "device" not in url.group(0):
+            # 녹화해 둔 사람 절차대로 이메일·비밀번호·메일 코드를 넣는다(login_clicker --memo, 12-13)
+            clicker = _start_clicker(email, None, proc)
             _open_guest(url.group(0))
             opened = True
     code = proc.wait()
@@ -711,6 +713,7 @@ def _chrome_profile_for(email):
 
 def _start_clicker(email, profile, login_proc):
     """login_clicker.py 를 uiautomation 있는 Python 으로 띄워 '계속'·계정 고르기·비밀번호를 대신 누른다.
+    profile 이 None 이면 메모 계정(게스트 창): 이메일·비밀번호·메일 코드까지(--memo).
     전화번호 화면이면 로그인 대기를 끊는다(clicker 종료 코드 2)."""
     vals = _env_values()
     py = _setting("UIA_PYTHON", vals) or r"C:\Python313\python.exe"
@@ -718,12 +721,14 @@ def _start_clicker(email, profile, login_proc):
         return None
     env = os.environ.copy()
     local = email.split("@")[0].upper().replace(".", "_").replace("-", "_")
-    pw = _setting(f"PW_{local}", vals) or _setting("GOOGLE_PW", vals)
+    full = re.sub(r"[^A-Z0-9]", "_", email.upper())   # 메모 계정은 아이디가 겹친다(yi2131@hotmail·@nate) → 주소 전체로
+    pw = _setting(f"PW_{full}", vals) or _setting(f"PW_{local}", vals) or (_setting("GOOGLE_PW", vals) if profile else "")
     if pw:
         env["LOGIN_CLICKER_PASSWORD"] = pw
     env["PYTHONIOENCODING"] = "utf-8"
+    where = ["--profile", profile] if profile else ["--memo"]
     clicker = subprocess.Popen([py, str(Path(__file__).with_name("login_clicker.py")), email,
-                                "--profile", profile, "--seconds", "240"], env=env, stdout=subprocess.PIPE,
+                                *where, "--seconds", "240" if profile else "420"], env=env, stdout=subprocess.PIPE,
                                text=True, encoding="utf-8", errors="replace")
 
     ready_by = time.time() + 30
@@ -866,6 +871,40 @@ def _add_all(engine):
     return 0
 
 
+def _relogin(engine, names, memo_only):
+    """다시 로그인(매달 하던 일, 12-13): 등록 정보는 두고 같은 이름·이메일로 새로 로그인한다.
+    메모 계정은 녹화해 둔 절차대로 이메일·비밀번호·메일 코드까지 대신 넣는다."""
+    state = _state()
+    memo = _memo_accounts()
+    picks = [n for n in (names or state[engine]) if n in state[engine] and (names or n != "default")]
+    if memo_only:
+        picks = [n for n in picks if state[engine][n].get("email", "").lower() in memo]
+    missing = [n for n in names if n not in state[engine]]
+    if missing:
+        raise ValueError(f"등록되지 않은 계정: {', '.join(missing)}")
+    print(f"{engine}: 다시 로그인할 계정 {len(picks)}개 — {', '.join(picks) or '없음'}")
+    failed = []
+    for name in picks:
+        state = _state()
+        old = state[engine].pop(name)
+        _save(state)
+        code = _login(engine, name, old.get("email", ""))
+        state = _state()
+        if name not in state[engine]:   # 전화번호 확인 등으로 빠짐 — 옛 기록은 되살려 둔다
+            state[engine][name] = dict(old, status="login")
+            _save(state)
+        else:   # 쉬는 시각·쓴 기록은 그대로 잇는다
+            entry = state[engine][name]
+            for k in ("paused_until", "last_used", "day", "used_percent", "resets_at"):
+                if old.get(k) is not None and entry.get(k) is None:
+                    entry[k] = old[k]
+            _save(state)
+        if code != 0:
+            failed.append(name)
+    print(f"끝 — 실패 {len(failed)}개" + (f": {', '.join(failed)} (relogin {engine} {' '.join(failed)} 로 다시)" if failed else ""))
+    return 1 if failed else 0
+
+
 def _pause(engine, name, until, hours):
     state = _state()
     if name not in state[engine]:
@@ -905,6 +944,10 @@ def main(argv=None):
     add.add_argument("--email", default="")
     add_all = sub.add_parser("add-all")
     add_all.add_argument("engine", choices=ENGINES)
+    relogin = sub.add_parser("relogin", help="등록된 계정 다시 로그인(이름 없으면 default 빼고 전부)")
+    relogin.add_argument("engine", choices=ENGINES)
+    relogin.add_argument("names", nargs="*")
+    relogin.add_argument("--memo", action="store_true", help="메모 계정(구글 아님)만")
     pause = sub.add_parser("pause")
     pause.add_argument("engine", choices=ENGINES)
     pause.add_argument("name")
@@ -932,6 +975,8 @@ def main(argv=None):
             return _login(args.engine, args.name, args.email)
         if args.command == "add-all":
             return _add_all(args.engine)
+        if args.command == "relogin":
+            return _relogin(args.engine, args.names, args.memo)
         if args.command == "pause":
             return _pause(args.engine, args.name, args.until, args.hours)
         if args.command == "resume":

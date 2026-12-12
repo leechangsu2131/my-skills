@@ -346,6 +346,13 @@
 
 ## 🟢 해결됨
 
+### ISSUE-040: `look` 이 1500자 절단으로 깨진 이모지 서로게이트(`\ud83d`)를 만나 `UnicodeEncodeError` 로 멈추던 문제 (2026-12-13, 작업반장 수정)
+- **증상**: `school.html` 이야기방처럼 이모지(`🚩`)가 많은 화면을 `look` 으로 볼 때 JS `slice(0, 1500)` 가 UTF-16 서로게이트 쌍을 반으로 잘라 `cmd_look` 출력 시 `UnicodeEncodeError: surrogates not allowed` 가 나며 뒤이은 `look` 명령까지 중단됨. 또한 `3d-teacher.html` 의 `구글 교사 로그인` 단추가 `TEACHER_LOGIN` 에 없어 자동 클릭에서 빠짐.
+- **해결**: ① `look.py` `report()` 에 `_clean_utf8()` 를 추가해 홀로 서로게이트를 대체 문자로 정리. ② `TEACHER_LOGINS = ("Google로 교사 로그인", "구글 교사 로그인")` 으로 두 문구 모두 인식.
+- **시험**: `python -m pytest -q skills/util-worker-foreman` (42 passed) 및 실제 `school.html` 이야기방·라운지 `look` 통과 확인.
+- → 노하우: 없음(`look.py` 자체 방어)
+- **관련 파일**: `look.py`(`_clean_utf8`·`report`·`TEACHER_LOGINS`), `test_foreman.py`.
+
 ### ISSUE-030: `drafts <이름> --new` 가 비-채팅(`can_reply is False`) 창에서 막히던 문제 (2026-12-12, 작업반장 수정)
 - **증상**: `160`이 `idle`(대화창 밖, `is_chat: False`, `can_reply: False`) 상태일 때 `drafts 160 --new` 후 `send` 하면 `check_send()`가 `매니저가 이 창에는 답을 못 보낸다고 함`으로 막음.
 - **원인**: `foreman.py` `check_send()`에서 `draft["url"] != NEW_CHAT` 검사가 대화 주소 불일치 줄에만 있고 `card.get("can_reply") is False` 줄에 빠져 있었음. `NEW_CHAT`은 현재 창과 무관하게 `new_chat` 액션으로 새 대화를 여는 동작임.

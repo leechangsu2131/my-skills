@@ -715,7 +715,9 @@ def _start_clicker(email, profile, login_proc):
             if line.startswith("CALLBACK ") and login_proc.stdin:
                 print("클리커: 콜백 주소를 agy 에 넣음", flush=True)  # 주소(코드)는 출력하지 않는다
                 try:
-                    login_proc.stdin.write(line[len("CALLBACK "):].strip() + "\n")
+                    # 뒤이어 '요금제 고르기(Enter plan number)'가 줄바꿈 없이 떠서 줄 단위로는 못 본다 → 1번(무료 Starter)을 미리 넣는다.
+                    # 묻지 않으면 남는 줄은 무시된다(12-12 161).
+                    login_proc.stdin.write(line[len("CALLBACK "):].strip() + "\n1\n")
                     login_proc.stdin.flush()
                 except OSError:
                     pass

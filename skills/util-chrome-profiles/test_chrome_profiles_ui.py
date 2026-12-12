@@ -2081,7 +2081,8 @@ def test_unpainted_window_keeps_last_read_and_is_woken_before_close(qapp, tmp_pa
         mgr.auto_close_paused(1000.0 + cp.AUTO_CLOSE_AFTER)
         assert closed == [701]   # 701 은 앞서 읽은 대화로 바로 닫고, 702 는 깨워 읽기만
         assert fronts == [702, ("back", 555)]
-        assert logged[0][0] == "닫기 전 깨워 읽기" and "메시지 1개" in logged[0][1][0]
+        woke = [x for x in logged if not x[0].startswith("설정 ")]   # 설정 바뀜 기록(ISSUE-100)은 빼고
+        assert woke[0][0] == "닫기 전 깨워 읽기" and "메시지 1개" in woke[0][1][0]
         assert mgr.closed_state("Profile 1")["state"] == "interrupted"
         assert "앞서 읽은 대화" in mgr.closed_state("Profile 1")["how"]
 
@@ -3241,3 +3242,13 @@ def test_automation_mode_switch_save_and_startup_apply(qapp, tmp_path, monkeypat
     finally:
         mgr3.close()
 
+
+
+def test_setting_changes_lists_only_changed_setting_keys():
+    """ISSUE-100: 설정이 되돌아가면 automation.log 로 누가 바꿨는지 보게 — 바뀐 설정 칸만 줄로."""
+    import chrome_profiles as cp
+    before = {"auto_click": False, "allow_level": "notify", "groups": [1]}
+    after = {"auto_click": True, "allow_level": "notify", "groups": [2]}
+    assert cp.setting_changes(before, after) == ["auto_click: False → True"]
+    assert cp.setting_changes(after, after) == []
+    assert cp.setting_changes({}, after) == []   # 처음 채우는 값은 바뀜이 아님

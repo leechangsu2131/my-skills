@@ -152,7 +152,7 @@ def _memo_step(w, ctrls, url, email):
     if "auth.openai.com" not in url and "openai.com/log-in" not in url:
         return False
     edits = [c for c in ctrls if c.ControlTypeName == "EditControl"]
-    if any(k in c.Name for c in ctrls for k in ("올바르지 않습니다", "Incorrect email", "Wrong email", "잘못된 코드", "Incorrect code")):
+    if FILLS.get(url) and any(k in c.Name for c in ctrls for k in ("올바르지 않습니다", "Incorrect email", "Wrong email", "잘못된 코드", "Incorrect code")):
         return "wrong"   # 다시 넣으면 계정이 잠길 수 있다 — 바로 멈춤(12-13 lee2131 8번 거듭 넣음)
     nxt = next((c for c in ctrls if c.ControlTypeName == "ButtonControl" and c.Name.strip() in ("계속", "Continue")), None)
     if "email-verification" in url:
@@ -280,6 +280,15 @@ def main(argv=None):
     if PROFILE_ID:   # 부르는 쪽이 로그인 링크를 새 창으로 열기 전에 지금 창들을 기억
         OLD_WINDOWS.update(w.NativeWindowHandle for w in auto.GetRootControl().GetChildren()
                            if w.ClassName.startswith("Chrome_WidgetWin") and _aumid(w.NativeWindowHandle) == PROFILE_ID)
+    if MEMO:   # 게스트 창은 프로필 구분이 없다 → 지금 있는 크롬 창 전부를 옛것으로(12-13: 옛 게스트 창의 '틀림' 글자를 보고 멈춤)
+        OLD_WINDOWS.update(w.NativeWindowHandle for w in auto.GetRootControl().GetChildren()
+                           if w.ClassName.startswith("Chrome_WidgetWin"))
+    if MEMO:   # 코드 메일을 어디서 읽을지 정하고, 웹메일이면 받은편지함을 미리 열어 코드 메일 수를 세어 둔다(그보다 늘면 새 메일)
+        try:
+            import mail_code
+            mail_code.prepare(a.email, mail_code._env())
+        except Exception as exc:
+            print(f"메일함 준비 실패: {type(exc).__name__} {str(exc)[:80]}", flush=True)
     print("READY", flush=True)
     try:
         step(None)  # 옛 콜백 코드만 모은다(아무것도 누르지 않음)

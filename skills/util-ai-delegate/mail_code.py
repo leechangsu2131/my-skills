@@ -106,26 +106,74 @@ def fetch(host, user, password, since):
     return None
 
 
+PLAN = {}   # 로그인 이메일 → 'imap' 또는 웹메일 주소 (prepare 가 정함)
+
+
+def _imap_works(box, host, pw):
+    try:
+        with imaplib.IMAP4_SSL(host, 993, timeout=20) as imap:
+            imap.login(box.split("@")[0] if box.lower().endswith("@naver.com") else box, pw)
+        return True
+    except (imaplib.IMAP4.error, OSError):
+        return False
+
+
+def web_address(login_email, vals):
+    """웹메일로 읽을 주소 — 로그인 이메일 자체가 웹메일로 되면 그것(전달 설정보다 먼저), 아니면 전달받는 메일함."""
+    import importlib.util
+    if not importlib.util.find_spec("uiautomation"):
+        return None
+    import webmail_code
+    box = mailbox_for(login_email, vals)[0]
+    return next((a for a in (login_email, box) if webmail_code.site_for(a)), None)
+
+
+def prepare(login_email, vals):
+    """로그인 시작 전에 한 번: IMAP 이 되면 IMAP, 아니면 웹메일 받은편지함을 열고 코드 메일 수를 세어 둔다."""
+    box, host, pw = mailbox_for(login_email, vals)
+    if host and pw and _imap_works(box, host, pw):
+        PLAN[login_email] = "imap"
+        return
+    web = web_address(login_email, vals)
+    if web:
+        import webmail_code
+        PLAN[login_email] = web
+        webmail_code.prepare(web, vals)
+
+
 def wait_code(login_email, vals, since, wait=120):
     """코드가 올 때까지 몇 초마다 본다. (코드, 사유) — 코드가 없으면 사유."""
+    plan = PLAN.get(login_email)
     box, host, pw = mailbox_for(login_email, vals)
+    reason = ""
+    if plan != "imap" and plan:
+        import webmail_code
+        return webmail_code.wait_code(plan, vals, wait)
     if not host:
-        return None, f"{box}: IMAP 으로 못 읽는 메일 — 코드 메일을 네이버 등으로 전달하고 .env MAIL_{key(login_email)} 에 그 주소"
-    if not pw:
-        return None, f"{box}: .env 에 MAILPW_{key(box)} (또는 PW_{key(box)}) 가 없음"
-    end = time.time() + wait
-    while True:
-        try:
-            code = fetch(host, box, pw, since)
-        except imaplib.IMAP4.error as exc:
-            return None, f"{box}: IMAP 로그인 실패({str(exc)[:60]}) — 메일 설정에서 IMAP 사용, 2단계 인증이면 앱 비밀번호"
-        except OSError as exc:
-            return None, f"{box}: 연결 실패({exc})"
-        if code:
-            return code, ""
-        if time.time() > end:
-            return None, f"{box}: {wait}초 동안 OpenAI 코드 메일이 안 옴"
-        time.sleep(5)
+        reason = f"{box}: IMAP 으로 못 읽는 메일"
+    elif not pw:
+        reason = f"{box}: .env 에 MAILPW_{key(box)} (또는 PW_{key(box)}) 가 없음"
+    else:
+        end = time.time() + wait
+        while True:
+            try:
+                code = fetch(host, box, pw, since)
+            except imaplib.IMAP4.error as exc:
+                reason = f"{box}: IMAP 로그인 실패({str(exc)[:60]})"
+                break
+            except OSError as exc:
+                reason = f"{box}: 연결 실패({exc})"
+                break
+            if code:
+                return code, ""
+            if time.time() > end:
+                return None, f"{box}: {wait}초 동안 OpenAI 코드 메일이 안 옴"
+            time.sleep(5)
+    web = web_address(login_email, vals)   # prepare 없이 불렸거나 IMAP 이 안 됨 → 웹메일
+    if web:
+        import webmail_code
+        return webmail_code.wait_code(web, vals, wait)
+    return None, reason
 
 
 def _env():
@@ -146,7 +194,7 @@ def main(argv=None):
         print(code)
         return 0
     print(why, file=sys.stderr)
-    return 2 if "IMAP 으로 못 읽는" in why else 1
+    return 1
 
 
 if __name__ == "__main__":

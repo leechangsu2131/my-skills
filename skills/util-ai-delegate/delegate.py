@@ -738,7 +738,7 @@ def _start_clicker(email, profile, login_proc):
                                 *where, "--seconds", "240" if profile else "900"], env=env, stdout=subprocess.PIPE,
                                text=True, encoding="utf-8", errors="replace")
 
-    ready_by = time.time() + 30
+    ready_by = time.time() + (30 if profile else 150)   # 메모 계정은 웹메일 준비(교육넷 로그인 등)를 먼저 한다
     for line in clicker.stdout:   # 'READY' = 지금 있는 창을 기억함. 그 뒤에 로그인 창을 연다
         if line.startswith("READY") or time.time() > ready_by:
             break
@@ -805,7 +805,7 @@ def _open_guest(url):
     """크롬 게스트 창 — 다른 로그인이 섞이지 않는다(메모 계정: 이메일·비밀번호로 직접 로그인, 12-13)."""
     chrome = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe"
     try:
-        subprocess.Popen([str(chrome) if chrome.is_file() else "chrome", "--guest", url])
+        subprocess.Popen([str(chrome) if chrome.is_file() else "chrome", "--guest", "--new-window", url])  # 새 창: 클리커가 옛 창과 가른다
     except OSError as exc:
         print(f"크롬을 열지 못했습니다({exc}). 위 링크를 게스트 창에 붙여 넣으세요.")
 

@@ -406,13 +406,38 @@ def chat_of(c: dict) -> tuple[str, str]:
 NEW_CHAT = "새 채팅"   # 초안 '대화:' 칸이 이것이면 send 가 그룹 프로젝트에 새 대화를 열어 보냄(ISSUE-029)
 
 
+def task_ids(text: str) -> set[str]:
+    """글에서 작업 번호만 뽑는다(날짜·MR 번호·영어 낱말 제외)."""
+    return set(re.findall(r"(?<![A-Za-z0-9])(?:ISSUE-\d+|U\d{4}-\d+|[A-Z]\d+)(?![A-Za-z0-9])", text or ""))
+
+
+def same_task_new_chat(draft: dict, prev_title: str, prev_text: str = "") -> str:
+    """앞 대화와 같은 작업 번호의 새 대화는 막는다. 대화 길이 사유는 예외."""
+    if draft.get("url") != NEW_CHAT:
+        return ""
+    reason = draft.get("new_why", "")
+    if re.search(r"길다|길어|긴 대화|길이|맥락이 꽉|토큰|사용량을 빨리", reason):
+        return ""
+    # 새 일은 제목의 번호로 — 보낼 글에는 앞 일 번호가 지나가듯 나올 수 있어(다른 일인데 막힘) 제목이 비었을 때만 글로
+    current = task_ids(draft.get("subject", "") or "") or task_ids(draft.get("text", "") or "")
+    previous = task_ids((prev_title or "") + " " + (prev_text or ""))
+    overlap = sorted(current & previous)
+    if not overlap:
+        return ""
+    ids = ", ".join(overlap)
+    return f"앞 대화 「{prev_title}」와 같은 일({ids})의 다음 단계 — 그 대화에서 잇는다(원칙 5). drafts 칸을 지우고 `drafts <이름>` 로 그 대화에 보내거나, 정말 대화가 길어서면 '새 대화인 까닭'에 그렇게 적기(ISSUE-039)"
+
 def draft_block(c: dict, new: bool = False) -> str:
     _, icon, title = KIND.get(kind_of(c), (9, "•", ""))
     url, chat_title = chat_of(c)
     where = "" if c.get("hwnd") else " · 창 닫힘(send 가 열고 보냄)"
     if new:
+        warning_ids = sorted(task_ids(chat_title + " " + str(c.get("last") or "")))
+        warning = (f"- ⚠ 앞 대화의 일({', '.join(warning_ids)}) — 새 일이 같은 번호면 앞 대화에서 잇기(send 가 막음, ISSUE-039)\n"
+                   if warning_ids else "")
         return (f"## {label(c)}\n- 프로필: {c.get('key')}\n- 대화: {NEW_CHAT}\n"
                 f"- 상태: {icon} {c.get('kind_note') or title}{where} · 새 대화로 맡김(그룹 프로젝트) — 앞 대화 「{chat_title}」\n"
+                f"{warning}"
                 f"- 제목: \n- 새 대화인 까닭: (앞 대화와 다른 일 / 앞 대화가 김 — 앞 대화 맥락이 필요한 후속이면 이 칸을 지우고 drafts <이름> 로 그 대화에)\n"
                 f"- 까닭: \n- 승인: [ ]\n\n```글\n{PLACEHOLDER}\n```\n")
     return (f"## {label(c)}\n- 프로필: {c.get('key')}\n- 대화: {url}\n"
@@ -435,7 +460,7 @@ def parse_drafts(text: str) -> list[dict]:
         out.append({"title": m.group(1).strip(), "key": field("프로필"), "url": field("대화"), "why": field("까닭"),
                     "approved": bool(re.search(r"^- 승인:\s*\[[xX]\]", body, re.M)),
                     "sent": bool(re.search(r"^- 보냄:", body, re.M)), "sent_at": field("보냄")[:11], "said": field("근거"), "subject": field("제목"), "new_why": field("새 대화인 까닭"),
-                    "text": "" if msg == PLACEHOLDER else msg, "start": m.start()})
+                    "status_line": field("상태"), "text": "" if msg == PLACEHOLDER else msg, "start": m.start()})
     return out
 
 
@@ -491,6 +516,12 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
         return "선생님 결정은 그 질문이 나온 대화로 — 그 대화 칸에 judge(새 대화로 보내지 않음, ISSUE-034)"
     if draft["url"] == NEW_CHAT and (not draft.get("new_why") or draft["new_why"].startswith("(")):
         return "'새 대화인 까닭' 이 비었음 — 앞 대화 맥락이 필요한 후속이면 그 대화에(drafts <이름>), 다른 일이거나 앞 대화가 길면 까닭을 적기(ISSUE-034)"
+    if draft["url"] == NEW_CHAT:
+        match = re.search(r"앞 대화 「([^」]*)」", draft.get("status_line", ""))
+        prev_title = (match.group(1) if match else "") or card.get("chat_title", "")
+        same = same_task_new_chat(draft, prev_title, card.get("last", ""))
+        if same:
+            return same
     if draft["url"] != NEW_CHAT and (not draft["url"] or card.get("chat_url") != draft["url"]):
         return "대화가 초안 때와 다름 — brief 를 다시 보고 초안을 고칠 것"
     if card.get("status") in ("답하는 중", "보낸 뒤 대기") and not (

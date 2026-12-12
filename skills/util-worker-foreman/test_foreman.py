@@ -686,3 +686,36 @@ def test_sent_since_and_cmd_check(monkeypatch, tmp_path, capsys):
     fm.cmd_check("투자", rep)
     out = capsys.readouterr().out
     assert "[보냄] `172`" in out and "[보냄] `169`" in out and "⚠ 2개" in out
+
+
+def test_task_ids_and_same_task_new_chat():
+    import foreman as fm
+    assert fm.task_ids("U1212-3 공개 SPY") == {"U1212-3"}
+    assert fm.task_ids("T96·T99 그리고 MR !37, 2026-12-13") == {"T96", "T99"}
+    assert fm.task_ids("Today Test") == set()
+    d = {"url": fm.NEW_CHAT, "subject": "U1212-3 공개 SPY 업종 자료 구현",
+         "new_why": "조사 보고가 끝난 뒤의 별도 구현 단계이며, 선생님 지시는 MR !37 합친 뒤 별도 작업으로 진행하는 것임.",
+         "text": "U1212-3 공개 SPY 업종 자료를 구현해 주세요."}
+    blocked = fm.same_task_new_chat(d, "U1212-3 SPY 업종 대안 조사")
+    assert "U1212-3" in blocked
+    assert fm.same_task_new_chat({**d, "new_why": "앞 대화가 길어 맥락이 꽉 참"}, "U1212-3 SPY 업종 대안 조사") == ""
+    assert fm.same_task_new_chat({**d, "subject": "U1212-3 별도 일"}, "T2 Google Docs 읽기") == ""
+    assert fm.same_task_new_chat({**d, "url": "https://claude.ai/chat/a"}, "U1212-3 SPY") == ""
+
+
+def test_check_send_blocks_same_task_new_chat():
+    import foreman as fm
+    d = {"why": "다음 단계", "text": "U1212-3 공개 SPY 업종 자료 구현", "subject": "U1212-3 공개 SPY 업종 자료 구현",
+         "url": fm.NEW_CHAT, "new_why": "다른 단계", "status_line": "✅ 답이 끝남 · 새 대화로 맡김 — 앞 대화 「U1212-3 SPY 업종 대안 조사」"}
+    card = {"hwnd": 1, "chat_url": "https://claude.ai/chat/a", "chat_title": "U1212-3 SPY 업종 대안 조사", "last": "U1212-3 조사 보고 완료"}
+    assert "U1212-3" in fm.check_send(d, card)
+    assert fm.check_send({**d, "new_why": "앞 대화가 길어 맥락이 꽉 참"}, card) == ""
+
+
+def test_same_task_new_chat_uses_subject_not_passing_mentions():
+    """ISSUE-039 검토: 보낼 글에 앞 일 번호가 지나가듯 나와도, 새 대화 제목이 다른 일이면 막지 않는다."""
+    import foreman as fm
+    d = {"url": fm.NEW_CHAT, "subject": "U1212-3 공개 SPY 업종 자료 구현", "new_why": "다른 일",
+         "text": "T2 는 끝났으니 U1212-3 구현을 시작해 주세요."}
+    assert fm.same_task_new_chat(d, "T2 Google Docs 읽기") == ""
+    assert "U1212-3" in fm.same_task_new_chat(d, "U1212-3 SPY 업종 대안 조사")

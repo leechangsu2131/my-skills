@@ -23,6 +23,7 @@ import uiautomation as auto
 WATCH = ("openai.com", "chatgpt.com", "accounts.google.com", "localhost:1455", "127.0.0.1:1455",
          "mail.naver.com", "nid.naver.com", "mail.nate.com", "nate.com", "outlook.live.com", "login.live.com",
          "mail.google.com", "gyo6.net")
+WATCH_ALL = False
 
 
 def _data_dir():
@@ -105,7 +106,7 @@ def record(email, seconds, out):
                     key = (url, c.ControlTypeName, c.Name, c.AutomationId) if c else None
                 except Exception:
                     continue
-                if not url or not any(w in url for w in WATCH):
+                if not url or not (WATCH_ALL or any(w in url for w in WATCH)):
                     continue
                 if url != last_url:
                     put({"act": "page", "url": url, "title": title})
@@ -170,7 +171,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--email", required=True)
     ap.add_argument("--seconds", type=int, default=900)
+    ap.add_argument("--all", action="store_true", help="모든 주소 기록(처음 보는 웹메일 주소를 모를 때, 12-13 교육넷)")
     a = ap.parse_args(argv)
+    global WATCH_ALL
+    WATCH_ALL = a.all
     folder = _data_dir()
     folder.mkdir(parents=True, exist_ok=True)
     base = folder / f"{datetime.now():%Y%m%d-%H%M}-{a.email.split('@')[0]}"

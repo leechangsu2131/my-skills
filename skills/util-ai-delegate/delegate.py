@@ -458,6 +458,7 @@ def _login(engine, name, email):
     proc = subprocess.Popen(cmd, env=env, cwd=str(folder), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     opened = False
+    clicker = None
     for line in proc.stdout:
         clean = re.sub(r"\x1b\[[0-9;]*m", "", line)
         print(clean, end="")
@@ -465,7 +466,17 @@ def _login(engine, name, email):
         if url and profile and not opened and "device" not in url.group(0):
             _open_in_profile(profile, url.group(0))
             opened = True
+            clicker = _start_clicker(email, profile, proc)
     code = proc.wait()
+    if clicker and clicker.poll() is None:
+        clicker.terminate()
+    if clicker and clicker.returncode == 2:
+        print(f"{email}: 전화번호 확인이 떠서 자동 로그인 불가 — 크롬 프로필 매니저에 '{engine} 안 됨(x)' 표시")
+        _mark_unavailable(engine, email)
+        state = _state()
+        state[engine].pop(name, None)
+        _save(state)
+        return 2
     state[engine][name] = {"email": email or "", "paused_until": None, "last_used": None,
                            "status": "ok" if code == 0 else "login"}
     _save(state)
@@ -483,6 +494,49 @@ def _chrome_profile_for(email):
         if (info.get("user_name") or "").lower() == email.lower():
             return folder
     return None
+
+
+def _start_clicker(email, profile, login_proc):
+    """login_clicker.py 를 uiautomation 있는 Python 으로 띄워 '계속'·계정 고르기·비밀번호를 대신 누른다.
+    전화번호 화면이면 로그인 대기를 끊는다(clicker 종료 코드 2)."""
+    vals = _env_values()
+    py = vals.get("UTIL_AI_DELEGATE__UIA_PYTHON") or r"C:\Python313\python.exe"
+    if not Path(py).is_file():
+        return None
+    env = os.environ.copy()
+    local = email.split("@")[0].upper().replace(".", "_").replace("-", "_")
+    pw = vals.get(f"UTIL_AI_DELEGATE__PW_{local}") or vals.get("UTIL_AI_DELEGATE__GOOGLE_PW") or ""
+    if pw:
+        env["LOGIN_CLICKER_PASSWORD"] = pw
+    env["PYTHONIOENCODING"] = "utf-8"
+    clicker = subprocess.Popen([py, str(Path(__file__).with_name("login_clicker.py")), email,
+                                "--profile", profile, "--seconds", "240"], env=env)
+
+    def watch():
+        if clicker.wait() in (2, 3) and login_proc.poll() is None:
+            login_proc.terminate()  # 사람 없이 못 넘기는 화면 — 로그인 대기 끊고 다음 계정으로
+
+    import threading
+    threading.Thread(target=watch, daemon=True).start()
+    return clicker
+
+
+def _mark_unavailable(engine, email):
+    """크롬 프로필 매니저 공유 설정에 그 계정을 '이 서비스 안 됨'으로(교사가 손으로 x 하던 것)."""
+    path = _quota_config_path()
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    service = "antigravity" if engine == "agy" else engine
+    entry = config.setdefault("profile_options", {}).setdefault(f"acct:{email}", {})
+    services = entry.setdefault("unavailable_services", [])
+    if service not in services:
+        services.append(service)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
 
 
 def _open_in_profile(profile, url):

@@ -26,9 +26,11 @@ IMAP_HOSTS = {
     "gmail.com": "imap.gmail.com",
     "daum.net": "imap.daum.net",
     "hanmail.net": "imap.daum.net",
+    "hotmail.com": "outlook.office365.com",
+    "outlook.com": "outlook.office365.com",
+    "live.com": "outlook.office365.com",
 }
-# 마이크로소프트 개인 메일(hotmail·outlook·live)은 2024-09 부터 IMAP 비밀번호 로그인을 막았고, 학교 메일(gyo6.net)은
-# IMAP 이 없다 → 목록에 없음: 코드 메일을 네이버 등으로 '전달' 해 두고 MAIL_<키> 에 그 주소를 적는다.
+# 학교 메일(gyo6.net)은 IMAP 이 없다 → 목록에 없음(웹메일 자동화는 따로).
 CODE = re.compile(r"(?<!\d)(\d{6})(?!\d)")
 
 
@@ -37,7 +39,9 @@ def key(address):
 
 
 def _setting(name, vals):
-    return vals.get(name) or vals.get("UTIL_AI_DELEGATE__" + name) or ""
+    """대소문자 가리지 않음 — 교사가 'PW_lee2131m_NAVER_COM' 처럼 아이디를 소문자로 적는다(12-13)."""
+    want = {name.upper(), ("UTIL_AI_DELEGATE__" + name).upper()}
+    return next((v for k, v in vals.items() if k.upper() in want and v), "")
 
 
 def mailbox_for(login_email, vals):

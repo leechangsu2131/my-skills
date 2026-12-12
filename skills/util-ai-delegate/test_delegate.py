@@ -305,7 +305,7 @@ def test_relogin_failure_restores_entry(monkeypatch, tmp_path, capsys):
     d._save(state)
     monkeypatch.setattr(d, "_login", lambda engine, name, email: 2)
     assert d.main(["relogin", "codex", "yi"]) == 1
-    assert d._state()["codex"]["yi"]["status"] == "login"
+    assert d._state()["codex"]["yi"]["status"] == "ok"   # 옛 로그인은 폴더에 그대로 — 기록도 그대로
 
 
 def test_mail_code_reads_openai_code_and_keys():

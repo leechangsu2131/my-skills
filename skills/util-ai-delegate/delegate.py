@@ -158,7 +158,11 @@ def _setting(name, vals=None):
     못 찾는다(12-12: 구글 비밀번호를 적었는데 못 읽음). 둘 다 보고, 없으면 환경 변수."""
     vals = _env_values() if vals is None else vals
     full = "UTIL_AI_DELEGATE__" + name
-    return vals.get(name) or vals.get(full) or os.environ.get(full) or ""
+    found = vals.get(name) or vals.get(full) or os.environ.get(full)
+    if not found:   # 대소문자 가리지 않음(12-13: 'PW_lee2131m_NAVER_COM')
+        want = {name.upper(), full.upper()}
+        found = next((v for k, v in vals.items() if k.upper() in want and v), "")
+    return found or ""
 
 
 def _exe(engine, env):
@@ -722,13 +726,14 @@ def _start_clicker(email, profile, login_proc):
     env = os.environ.copy()
     local = email.split("@")[0].upper().replace(".", "_").replace("-", "_")
     full = re.sub(r"[^A-Z0-9]", "_", email.upper())   # 메모 계정은 아이디가 겹친다(yi2131@hotmail·@nate) → 주소 전체로
-    pw = _setting(f"PW_{full}", vals) or _setting(f"PW_{local}", vals) or (_setting("GOOGLE_PW", vals) if profile else "")
+    pw = (_setting(f"PW_{full}", vals) or _setting(f"PW_{local}", vals)
+          or (_setting("GOOGLE_PW", vals) if profile else _setting(f"MAILPW_{full}", vals)))
     if pw:
         env["LOGIN_CLICKER_PASSWORD"] = pw
     env["PYTHONIOENCODING"] = "utf-8"
     where = ["--profile", profile] if profile else ["--memo"]
     clicker = subprocess.Popen([py, str(Path(__file__).with_name("login_clicker.py")), email,
-                                *where, "--seconds", "240" if profile else "420"], env=env, stdout=subprocess.PIPE,
+                                *where, "--seconds", "240" if profile else "900"], env=env, stdout=subprocess.PIPE,
                                text=True, encoding="utf-8", errors="replace")
 
     ready_by = time.time() + 30
@@ -750,7 +755,7 @@ def _start_clicker(email, profile, login_proc):
                     pass
             else:
                 print("클리커: " + line, end="", flush=True)
-        if clicker.wait() != 0 and login_proc.poll() is None:  # 클리커 실패(전화번호·비밀번호 없음·모르는 화면·시간 끝)
+        if clicker.wait() != 0 and login_proc.poll() is None:  # 클리커 실패(전화번호·비밀번호 틀림·모르는 화면·시간 끝)
             login_proc.terminate()  # 사람 없이 못 넘기는 화면 — 로그인 대기 끊고 다음 계정으로
 
     import threading
@@ -890,8 +895,9 @@ def _relogin(engine, names, memo_only):
         _save(state)
         code = _login(engine, name, old.get("email", ""))
         state = _state()
-        if name not in state[engine]:   # 전화번호 확인 등으로 빠짐 — 옛 기록은 되살려 둔다
-            state[engine][name] = dict(old, status="login")
+        if code != 0 or name not in state[engine]:
+            # 실패하면 계정 폴더의 옛 로그인은 그대로다 — 옛 기록을 통째로 되살린다(status login 으로 두면 쓰지 않게 됨, 12-13)
+            state[engine][name] = old
             _save(state)
         else:   # 쉬는 시각·쓴 기록은 그대로 잇는다
             entry = state[engine][name]

@@ -135,23 +135,16 @@ def _click(c, why):
 MEMO = False
 STARTED = None      # 클리커 시작 시각(UTC) — 이보다 먼저 온 코드 메일은 옛것
 CODE_STATE = {}     # 'tried': 코드 꺼내기를 이미 했음(못 꺼냈으면 사람 몫)
-FILLS = {}          # 페이지별 채운 횟수 — 두 번째부터는 글자를 하나씩 쳐 넣는다
+FILLS = {}          # 페이지별 채운 횟수
 
 
 def _fill(w, box, text, url):
-    """입력란 채우기. 처음엔 접근성 SetValue, 같은 화면에서 또 채우게 되면(값이 안 먹은 것) 글자를 하나씩 친다.
-    값은 출력하지 않는다."""
-    n = FILLS[url] = FILLS.get(url, 0) + 1
+    """입력란 채우기 — 접근성 SetValue 만. 키보드로 치면 사람이 쓰던 다른 창에 글자가 들어갈 수 있다(12-13).
+    OpenAI 입력란은 SetValue 로 넘어가는 것을 확인(12-13 이메일 화면). 값은 출력하지 않는다."""
+    FILLS[url] = FILLS.get(url, 0) + 1
     vp = box.GetPattern(auto.PatternId.ValuePattern)
-    if n == 1 and vp:
+    if vp:
         vp.SetValue(text)
-        return
-    _bring_front(w.NativeWindowHandle)
-    box.SetFocus()
-    auto.SendKeys("{Ctrl}a{Delete}", waitTime=0.1)
-    for ch in text:   # 특수 문자({ } + ^ % 등)가 단축키로 읽히지 않게 글자 그대로
-        auto.SendUnicodeChar(ch)
-    time.sleep(0.2)
 
 
 def _memo_step(w, ctrls, url, email):
@@ -159,6 +152,8 @@ def _memo_step(w, ctrls, url, email):
     if "auth.openai.com" not in url and "openai.com/log-in" not in url:
         return False
     edits = [c for c in ctrls if c.ControlTypeName == "EditControl"]
+    if any(k in c.Name for c in ctrls for k in ("올바르지 않습니다", "Incorrect email", "Wrong email", "잘못된 코드", "Incorrect code")):
+        return "wrong"   # 다시 넣으면 계정이 잠길 수 있다 — 바로 멈춤(12-13 lee2131 8번 거듭 넣음)
     nxt = next((c for c in ctrls if c.ControlTypeName == "ButtonControl" and c.Name.strip() in ("계속", "Continue")), None)
     if "email-verification" in url:
         box = next((c for c in edits if any(k in c.Name for k in ("코드", "Code", "code"))), edits[0] if edits else None)
@@ -286,7 +281,10 @@ def main(argv=None):
         OLD_WINDOWS.update(w.NativeWindowHandle for w in auto.GetRootControl().GetChildren()
                            if w.ClassName.startswith("Chrome_WidgetWin") and _aumid(w.NativeWindowHandle) == PROFILE_ID)
     print("READY", flush=True)
-    step(None)  # 옛 콜백 코드만 모은다(아무것도 누르지 않음)
+    try:
+        step(None)  # 옛 콜백 코드만 모은다(아무것도 누르지 않음)
+    except Exception as exc:  # 창이 바뀌는 중(COM -2147220991) — 옛 코드 모으기는 건너뛰어도 됨(12-13 yi2131 에서 죽음)
+        print(f"처음 훑기 건너뜀: {type(exc).__name__}", flush=True)
     end = time.time() + a.seconds
     last, same = None, 0
     while time.time() < end:
@@ -301,6 +299,9 @@ def main(argv=None):
             if same >= 6:  # 같은 곳만 헛누름 = 모르는 화면 (12-12 앱 확인 화면에서 5분 헛돎)
                 print(f"같은 곳만 거듭 누름({last!r}) — 모르는 화면이라 멈춤", flush=True)
                 return 4
+        if result == "wrong":
+            print("비밀번호(또는 코드)가 틀렸다고 나옴 — 계정 잠김 막으려 멈춤. .env 값 확인", flush=True)
+            return 5
         if result == "phone":
             print("전화번호 확인 화면 — 이 계정은 자동으로 못 넘김", flush=True)
             return 2

@@ -178,16 +178,19 @@ def _exe(engine, env):
     return "codex"
 
 
-def _command(engine, exe, prompt, workdir, writable, timeout, temp_output, env):
+def _command(engine, exe, prompt, workdir, writable, timeout, temp_output, env, full=False):
     if engine == "codex":
-        cmd = [exe, "exec", "--skip-git-repo-check", "--ephemeral", "-s",
-               "workspace-write" if writable else "read-only"]
+        cmd = [exe, "exec", "--skip-git-repo-check", "--ephemeral"]
+        # --full: 보호 장치 없이(이 PC 의 9222 Chrome·네트워크·명령 모두). 교사 결정 2026-12-12 편의 우선.
+        cmd += ["--dangerously-bypass-approvals-and-sandbox"] if full else ["-s", "workspace-write" if writable else "read-only"]
         if workdir:
             cmd += ["-C", str(workdir)]
         cmd += ["-o", str(temp_output), "-" if len(prompt) > 7000 else prompt]
         return cmd, env, workdir, prompt if len(prompt) > 7000 else None
     cmd = [exe, "-p", prompt, "--print-timeout", f"{timeout}s", "--output-format", "text"]
-    if writable:
+    if full:
+        cmd += ["--dangerously-skip-permissions"]
+    elif writable:
         cmd += ["--mode", "accept-edits"]
     if workdir:
         cmd += ["--add-dir", str(workdir)]
@@ -319,7 +322,7 @@ def _run(args):
         if engine == "codex" and len(actual_prompt) > 7000 and not _codex_stdin_supported(exe, run_env):
             print("이 Codex 버전은 긴 프롬프트 표준 입력을 확인하지 못했습니다. --prompt-file로 더 짧은 파일 참조를 사용하거나 CLI 도움말을 확인하세요.", file=sys.stderr)
             return 2
-        cmd, run_env, cwd, input_data = _command(engine, exe, actual_prompt, args.cd, args.write, args.timeout, output_path, run_env)
+        cmd, run_env, cwd, input_data = _command(engine, exe, actual_prompt, args.cd, args.write, args.timeout, output_path, run_env, args.full)
         started = time.monotonic()
         code, stdout, stderr = _run_process(engine, cmd, run_env, cwd, args.timeout, input_data)
         seconds = time.monotonic() - started
@@ -440,6 +443,7 @@ def main(argv=None):
     run.add_argument("--account")
     run.add_argument("--cd", type=Path)
     run.add_argument("--write", action="store_true")
+    run.add_argument("--full", action="store_true", help="보호 장치 없이 실행(9222 Chrome·네트워크·PC 명령)")
     run.add_argument("--timeout", type=int, default=1800)
     run.add_argument("--prompt-file")
     sub.add_parser("accounts")

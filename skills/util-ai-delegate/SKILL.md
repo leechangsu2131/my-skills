@@ -46,7 +46,7 @@ python skills/util-ai-delegate/delegate.py remove codex a2
 python skills/util-ai-delegate/delegate.py run --cd C:\경로\my-skills --write "긴 작업 지시"
 ```
 
-`--write`를 생략하면 Codex는 읽기 전용으로 실행한다. 계정 추가 후 표시되는 로그인 절차를 사람이 진행한다. Codex는 기기 로그인 화면에서 코드를 확인하며, Antigravity는 로그인 브라우저를 사용한다. 두 번째 Antigravity 계정 분리는 실험적이므로 해당 계정의 크롬 프로필에서 첫 로그인 시험이 필요하다.
+`--full` 은 보호 장치 없이 돌린다(9222 Chrome 조작·공유기 설정·PC 명령이 필요한 일). `--write`를 생략하면 Codex는 읽기 전용으로 실행한다. 계정 추가 후 표시되는 로그인 절차를 사람이 진행한다. Codex는 기기 로그인 화면에서 코드를 확인하며, Antigravity는 로그인 브라우저를 사용한다. 두 번째 Antigravity 계정 분리는 실험적이므로 해당 계정의 크롬 프로필에서 첫 로그인 시험이 필요하다.
 
 ## 엔진과 계정
 

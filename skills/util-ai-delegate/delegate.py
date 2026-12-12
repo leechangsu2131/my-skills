@@ -289,6 +289,44 @@ def _agy_home_env(name, env):
     return env
 
 
+SHARED_BEGIN = "<!-- my-skills 공용 지식: util-ai-delegate 가 실행 때마다 맞춤(SHARED_AGENTS.md), 이 줄 사이는 고치지 말 것 -->"
+SHARED_END = "<!-- /my-skills 공용 지식 -->"
+
+
+def _global_instructions_path(engine, name):
+    """그 계정이 읽는 전역 지침 파일 — Codex: <CODEX_HOME>/AGENTS.md, Antigravity: <홈>/.gemini/GEMINI.md."""
+    if engine == "codex":
+        base = Path.home() / ".codex" if name == "default" else _account_dir("codex", name)
+        return base / "AGENTS.md"
+    home = Path.home() if name == "default" else _account_dir("agy", name) / "home"
+    return home / ".gemini" / "GEMINI.md"
+
+
+def merge_shared_block(text, block):
+    """전역 지침 글에 공용 지식 묶음을 넣거나 바꾼다 — 묶음 밖(사람이 쓴 것)은 그대로(ISSUE-009)."""
+    body = f"{SHARED_BEGIN}\n{block.strip()}\n{SHARED_END}"
+    if SHARED_BEGIN in text and SHARED_END in text:
+        head, rest = text.split(SHARED_BEGIN, 1)
+        tail = rest.split(SHARED_END, 1)[1]
+        return head + body + tail
+    return (text.rstrip() + "\n\n" if text.strip() else "") + body + "\n"
+
+
+def _share_knowledge(engine, name):
+    """계정 폴더가 달라도 같은 공용 지식 안내를 읽게 — 교사 12-13 '로그인 때문에 폴더를 나눈 건 이해하지만 지식은 함께 쌓이길'."""
+    src = Path(__file__).with_name("SHARED_AGENTS.md")
+    try:
+        block = src.read_text(encoding="utf-8")
+        path = _global_instructions_path(engine, name)
+        old = path.read_text(encoding="utf-8") if path.exists() else ""
+        new = merge_shared_block(old, block)
+        if new != old:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(new, encoding="utf-8")
+    except OSError:
+        pass   # 지침 못 넣어도 일은 맡긴다
+
+
 def _parse_agy_usage(text):
     """`agy usage` 출력 'Gemini Models\\tWeekly Limit Remaining\\t6%\\t2026-12-18T22:00:57Z' → 첫 줄(기본 모델)."""
     for line in text.splitlines():
@@ -517,6 +555,7 @@ def _run(args):
             run_env["CODEX_HOME"] = str(account_dir)
         elif engine == "agy":
             _agy_home_env(name, run_env)
+        _share_knowledge(engine, name)
         exe = _exe(engine, _env_values())
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         log = logdir / f"{stamp}-{engine}-{name}.log"

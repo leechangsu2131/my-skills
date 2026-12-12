@@ -73,6 +73,14 @@ def _account_entry(value):
             "resets_at": value.get("resets_at")}
 
 
+def _save_entry(engine, name, entry):
+    """한 계정 줄만 새로 읽은 상태에 넣어 저장 — 외출 반복과 add·remove 가 동시에 돌아도 서로 덮어쓰지 않게(12-12)."""
+    state = _state()
+    if name in state[engine] or name == "default":
+        state[engine][name] = entry
+    _save(state)
+
+
 def _save(state):
     _, path = _paths()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -424,25 +432,25 @@ def _run(args):
                         kind = "quota"
         if kind == "login":
             entry["status"] = "login"
-            _save(state)
+            _save_entry(engine, name, entry)
             continue
         entry["status"] = "ok" if kind == "ok" else kind
         if kind == "quota":
             until = _parse_time(entry.get("paused_until")) or _resume_time(captured, engine)
             entry["paused_until"] = until.isoformat(timespec="seconds")
-            _save(state)
+            _save_entry(engine, name, entry)
             pauses[f"{engine}/{name}"] = until
             continue
         if kind == "ok":
             if (entry.get("used_percent") or 0) < 100:
                 entry["paused_until"] = None
-            _save(state)
+            _save_entry(engine, name, entry)
             sys.stdout.write(response)
             if response and not response.endswith("\n"):
                 sys.stdout.write("\n")
             print(f"[util-ai-delegate] engine={engine} account={name} seconds={seconds:.1f}")
             return 0
-        _save(state)
+        _save_entry(engine, name, entry)
         print(f"{engine}/{name} 실행 실패 (종료 코드 {code}). 로그: {log}", file=sys.stderr)
         if args.account:
             return 1

@@ -2675,7 +2675,7 @@ def antigravity_cell(qinfo: tuple[str, str] | None, left: dict | None,
     config 'quota_left' 값 {"left": 남은 %, "resets": 다시 차는 시각}. 둘 다 없거나 지난 값이면 None."""
     base = now_dt or datetime.now()
     if qinfo:
-        return f"⏸ 다 씀 {qinfo[0].removeprefix('⏸ ')}", qinfo[1]
+        return qinfo[0], "다 씀 · " + qinfo[1]
     if not isinstance(left, dict):
         return None
     try:
@@ -2686,7 +2686,12 @@ def antigravity_cell(qinfo: tuple[str, str] | None, left: dict | None,
         return None
     pct = left.get("left")
     tip = f"안티그래비티 남은 {pct}%" if isinstance(pct, (int, float)) else "안티그래비티 남음"
-    return f"남음 {resets:%m/%d %H시}", f"{tip} · {resets:%Y-%m-%d %H:%M} 다시 참 (util-ai-delegate 가 쓸 때마다 최신화)"
+    return f"▶ {resets:%m/%d %H시}", f"{tip} · {resets:%Y-%m-%d %H:%M} 다시 참 (util-ai-delegate 가 쓸 때마다 최신화)"
+
+
+# 안티그래비티 칸 바탕(교사 12-12): ⏸ 회색 = 다 씀, ▶ 파랑 = 남음
+AG_SPENT_BG = QColor("#e1e4e8")
+AG_LEFT_BG = QColor("#d6e8ff")
 
 
 def parse_quota_resume(text: str, now_dt: datetime | None = None) -> datetime | None:
@@ -9912,6 +9917,10 @@ class Manager(QMainWindow):
                                 left = ((self.cfg.get("quota_left") or {}).get("antigravity") or {}).get(self.sid(wkey))
                                 qinfo = antigravity_cell(qinfo, left, now_dt) or qinfo
                             item.setText(col, "×" if unavailable else qinfo[0] if qinfo else "")
+                            if svc == "antigravity":
+                                mark = "" if unavailable or not qinfo else qinfo[0][:1]
+                                item.setBackground(col, QBrush(AG_SPENT_BG) if mark == "⏸" else
+                                                   QBrush(AG_LEFT_BG) if mark == "▶" else QBrush())
                             item.setToolTip(col, f"{svc_name} 계정 사용 불가 (프로필 메뉴에서 변경)" if unavailable else
                                             qinfo[1] if qinfo else f"{svc_name}: Alt+클릭으로 다 씀 표시")
                         item.setForeground(col, QBrush(QColor("#9099a3")) if unavailable else QBrush())

@@ -3078,9 +3078,9 @@ def test_code_update_shows_new_version_note(tmp_path, monkeypatch, qapp):
 def test_antigravity_cell_shows_spent_or_left_with_date():
     now = datetime(2026, 12, 12, 19, 0)
     spent = cp.quota_pause_text("2026-12-19T19:06", now)
-    assert cp.antigravity_cell(spent, None, now)[0] == "⏸ 다 씀 12/19 19시"
+    assert cp.antigravity_cell(spent, None, now)[0] == "⏸ 12/19 19시"
     text, tip = cp.antigravity_cell(None, {"left": 35, "resets": "2026-12-19T19:06"}, now)
-    assert text == "남음 12/19 19시" and "35%" in tip
+    assert text == "▶ 12/19 19시" and "35%" in tip
     assert cp.antigravity_cell(None, {"left": 35, "resets": "2026-12-01T00:00"}, now) is None   # 지난 값
     assert cp.antigravity_cell(None, None, now) is None
 

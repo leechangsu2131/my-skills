@@ -515,8 +515,7 @@ def _run(args):
                 continue  # 로그인 안 된 계정은 자동 선택에서 뺀다(안 쓴 계정이라 맨 앞에 와서 매번 헛돎) — add 로 다시 로그인
             opened = 0 if engine == "agy" and _agy_started_today(entries[name]) else 1   # 오늘 연 계정부터 마저 쓴다
             choices.append((engine, name, entries[name].get("last_used") or "", 0 if name == "default" else 1, opened))
-    # 기본 계정(ChatGPT 데스크톱·Antigravity 앱에 로그인된 것)은 선생님이 직접 쓰는 몫 — 자동 선택에서는 맨 뒤(교사 12-13 "168 에게만 너무 많이")
-    choices.sort(key=lambda row: (engines.index(row[0]), row[3] == 0, row[4], row[2]))
+    choices.sort(key=lambda row: (engines.index(row[0]), row[4], row[2], row[3]))
     if not choices:
         print("사용 가능한 계정이 없습니다.", file=sys.stderr)
         if pauses:

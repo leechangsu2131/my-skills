@@ -4,3 +4,4 @@
 - 2026-12-03 15:43 S8 (teacherlesson-guide) PR 올림 — auto_split 검증 실패 때 쪽 머리 차시 표시 규칙으로 대신(같은 검증 통과 시만). test_auto_split 87·splitter 57·mapper 42·guide_download 25 통과. 남음: 국어 모양 대체, 실제 지도서 확인
 - 2026-12-05 07:47 S8 (admin-neis-bot) 시작 (브랜치 task/S8-admin-neis-bot-skill-issues)
 - 2026-12-05 07:47 S8 (admin-neis-bot) PR 올림 — --hours-only·--tab-id(ISSUE-014), 승인요청 전 행 선택(ISSUE-009 ②). 가짜 시험 10 통과. 남음: 교사 PC 실제 확인, ISSUE-006·011(교사 PC), ISSUE-012
+- 2026-12-13 04:38 S8 (util-worker-foreman) 시작 (브랜치 task/S8-util-worker-foreman)

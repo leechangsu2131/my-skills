@@ -34,6 +34,7 @@ python skills/util-ai-delegate/delegate.py run "검토할 자료를 요약해 �
 python skills/util-ai-delegate/delegate.py run --engine codex --cd C:\작업폴더 --write "초안을 작성해 줘"
 python skills/util-ai-delegate/delegate.py run --prompt-file 요청.md
 python skills/util-ai-delegate/delegate.py accounts
+python skills/util-ai-delegate/delegate.py add-all codex   # 크롬 프로필 중 매니저에서 x 안 된·미등록 계정을 차례로 로그인+시험
 python skills/util-ai-delegate/delegate.py add codex a2 --email user@example.com
 python skills/util-ai-delegate/delegate.py pause codex a2 --hours 24
 python skills/util-ai-delegate/delegate.py resume codex a2

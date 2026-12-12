@@ -399,7 +399,8 @@ def _login(engine, name, email):
     env.update(_env_values())
     if engine == "codex":
         env["CODEX_HOME"] = str(folder)
-        cmd = [_exe(engine, _env_values()), "login", "--device-auth"]
+        # 기기 코드 로그인은 계정마다 ChatGPT 보안 설정을 켜야 해서, 브라우저 로그인 링크를 그 계정의 크롬 프로필로 연다.
+        cmd = [_exe(engine, _env_values()), "login"]
     else:
         home = folder / "home"
         home.mkdir(parents=True, exist_ok=True)
@@ -407,12 +408,45 @@ def _login(engine, name, email):
         env["HOME"] = str(home)
         env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
         cmd = [_exe(engine, _env_values()), "login"]
-    print(f"브라우저에서 {name} 계정 로그인 절차를 완료하세요.")
-    result = subprocess.run(cmd, env=env, cwd=str(folder))
+    profile = _chrome_profile_for(email) if email else None
+    print(f"{name} 계정 로그인: " + (f"크롬 '{profile}' 에 로그인 창을 엽니다 — '계속'만 누르세요." if profile
+                                   else "열린 브라우저에서 로그인하세요(이메일을 주면 그 크롬 프로필로 엽니다)."))
+    proc = subprocess.Popen(cmd, env=env, cwd=str(folder), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    opened = False
+    for line in proc.stdout:
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        print(clean, end="")
+        url = re.search(r"https://\S+", clean)
+        if url and profile and not opened and "device" not in url.group(0):
+            _open_in_profile(profile, url.group(0))
+            opened = True
+    code = proc.wait()
     state[engine][name] = {"email": email or "", "paused_until": None, "last_used": None,
-                           "status": "ok" if result.returncode == 0 else "login"}
+                           "status": "ok" if code == 0 else "login"}
     _save(state)
-    return result.returncode
+    return code
+
+
+def _chrome_profile_for(email):
+    """Chrome 'Local State' 에서 그 이메일로 로그인된 프로필 폴더 이름(예: 'Profile 25')."""
+    path = Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "User Data" / "Local State"
+    try:
+        cache = json.loads(path.read_text(encoding="utf-8"))["profile"]["info_cache"]
+    except (OSError, ValueError, KeyError):
+        return None
+    for folder, info in cache.items():
+        if (info.get("user_name") or "").lower() == email.lower():
+            return folder
+    return None
+
+
+def _open_in_profile(profile, url):
+    chrome = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe"
+    try:
+        subprocess.Popen([str(chrome) if chrome.is_file() else "chrome", f"--profile-directory={profile}", url])
+    except OSError as exc:
+        print(f"크롬을 열지 못했습니다({exc}). 위 링크를 그 계정 크롬에 붙여 넣으세요.")
 
 
 def _pause(engine, name, until, hours):

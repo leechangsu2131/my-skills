@@ -9,6 +9,20 @@
 
 ## 🔵 진행 중
 
+### ISSUE-099: 코덱스 휠은 Ctrl+휠로만 + 자동화 설정 모드(풀·표준·사용자 지정) (2026-12-13, 교사 요청)
+- **증상(말 그대로)**:
+  - "스크롤하다 보면 ChatGPT 사용량 열에서 값이 바뀌는 게 싫다."
+  - "누를 게 많아졌는데 손쉽게 세 가지 모드 — 풀·사용자 지정·표준 — 를 만들면 좋겠고 나는 풀 모드 쓰겠다."
+- **원인**:
+  - `Tree.wheelEvent` 가 수정자 키 확인 없이 코덱스 막대 위 휠이면 무조건 `SCORE_ROLE` 을 바꿨다.
+  - 자동화 관련 체크 칸(12개)과 권한 요청 단계(`allow_combo`)가 각각 따로 저장돼 한꺼번에 켜거나 끄기 번거로웠다.
+- **해결**:
+  - `Tree.wheelEvent` 에서 `Ctrl` 을 누른 채 막대 위에서 굴릴 때만 1씩 바꾸고, 그냥 휠은 언제나 `super().wheelEvent` 로 트리를 스크롤한다(풍선 도움말·`SKILL.md` 도 'Ctrl+휠은 1씩'으로 맞춤).
+  - 설정 줄 맨 앞에 `모드: 풀` / `모드: 표준` / `모드: 사용자 지정` (`automation_mode`) 콤보 상자와 `MODE_PRESETS`·`preset_values`·`mode_of` 를 추가했다. 풀·표준 선택 시 `self.building` 으로 한꺼번에 칸을 바꾸고 저장은 한 번만 호출하며, 칸 하나를 손으로 바꾸면 `mode_of` 가 맞지 않을 때 저절로 `사용자 지정` 으로 바뀐다. 켤 때(`_sync_mode_on_load`·`apply_widget_settings`) `automation_mode` 가 풀·표준이면 프리셋 값을 칸에 적용한다. `auto_allow` 호환 저장과 `idle_sec`·`timer_min`·`filter`·`work_alert_hours` 독립성은 유지했다.
+- **시험**: `test_codex_score_scrubber_drag_wheel_and_date`(그냥 휠 불변 · Ctrl+휠 1 증가), `test_mode_of_full_standard_custom`, `test_automation_mode_switch_save_and_startup_apply`.
+- → 노하우: 없음
+- **관련 파일**: `chrome_profiles.py`(`MODE_PRESETS`·`preset_values`·`mode_of`·`Tree.wheelEvent`·`Manager`), `test_chrome_profiles_ui.py`, `SKILL.md`.
+
 ### ISSUE-098: 이 PC 창 수 제한 — 램 적은 학교 PC 에서 '이어서' 때 창이 한꺼번에 뜨지 않게 (2026-12-13, 교사 요청)
 - **상태**: 🟡 코드·시험 끝, 학교 PC 에서 값 정하기
 - **요청(말 그대로)**: "학교 pc는 램이 안좋아서 이어서할 때 등 최대 n개 이상은 켜지 않거나 한번에 x개 정도만 켜면서 하는 기능이 있거나 하며 램이나 cpu사용에 무리가 안가게 하면 좋을 것 같다"

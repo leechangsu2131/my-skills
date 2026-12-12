@@ -2123,12 +2123,19 @@ def test_codex_score_scrubber_drag_wheel_and_date(qapp, tmp_path, monkeypatch):
         mgr._score_timer.timeout.emit()
         assert p1.data(cp.CODEX_COL, cp.SCORE_ROLE) == 70 and p1.text(cp.CODEX_COL) == ""   # 칸 글은 날짜만
 
-        # 막대 위 휠은 1씩
+        # 그냥 휠은 트리 스크롤 — 막대 위에서도 값이 안 바뀐다. Ctrl+휠일 때만 1씩(ISSUE-099)
         from PySide6.QtCore import QPointF
         from PySide6.QtGui import QWheelEvent
-        ev = QWheelEvent(QPointF(bar.center()), QPointF(vp.mapToGlobal(bar.center())), QPoint(0, 0), QPoint(0, 120),
-                         Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
-        mgr.tree.wheelEvent(ev)
+        ev_plain = QWheelEvent(QPointF(bar.center()), QPointF(vp.mapToGlobal(bar.center())), QPoint(0, 0), QPoint(0, 120),
+                               Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        mgr.tree.wheelEvent(ev_plain)
+        assert p1.data(cp.CODEX_COL, cp.SCORE_ROLE) == 70
+        assert mgr.cfg["quota_scores"]["Profile 1"] == 70
+
+        ev_ctrl = QWheelEvent(QPointF(bar.center()), QPointF(vp.mapToGlobal(bar.center())), QPoint(0, 0), QPoint(0, 120),
+                              Qt.MouseButton.NoButton, Qt.KeyboardModifier.ControlModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        mgr.tree.wheelEvent(ev_ctrl)
+        assert p1.data(cp.CODEX_COL, cp.SCORE_ROLE) == 71
         assert mgr.cfg["quota_scores"]["Profile 1"] == 71
 
         # 여러 줄을 골라 두고 그중 하나를 끌면 모두
@@ -3148,4 +3155,89 @@ def test_launch_respects_this_pc_window_limit_and_gap(qapp, tmp_path, monkeypatc
         assert launched == ["u1", "u3", "u2"] and not mgr.launch_queue
     finally:
         mgr.close()
+
+
+def test_mode_of_full_standard_custom():
+    assert cp.mode_of(cp.MODE_PRESETS["full"]) == "full"
+    assert cp.mode_of(cp.MODE_PRESETS["standard"]) == "standard"
+    assert cp.mode_of({**cp.MODE_PRESETS["full"], "auto_click": False}) == "custom"
+    assert cp.mode_of({**cp.MODE_PRESETS["standard"], "allow_level": "scope"}) == "custom"
+    assert cp.mode_of({}) == "custom"
+    copied = cp.preset_values("full")
+    copied["auto_click"] = False
+    assert cp.MODE_PRESETS["full"]["auto_click"] is True
+
+
+def test_automation_mode_switch_save_and_startup_apply(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr.automation_mode() == "standard"
+        mgr.idle_spin.setValue(90)
+        mgr.filter_box.setChecked(True)
+
+        save_calls = []
+        orig_save = mgr.save
+        monkeypatch.setattr(mgr, "save", lambda *a: (save_calls.append(True), orig_save(*a)))
+
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("full"))
+        assert len(save_calls) == 1   # 칸마다 저장되지 않고 한 번만
+        assert mgr.click_box.isChecked() is True
+        assert mgr.auto_close_box.isChecked() is True
+        assert mgr.peek_bg_box.isChecked() is True
+        assert mgr.unminimize_box.isChecked() is True
+        assert mgr.startup_claude_box.isChecked() is True
+        assert mgr.allow_level() == "all"
+        assert mgr.scanner.allow_level == "all"
+        assert mgr.idle_spin.value() == 90 and mgr.filter_box.isChecked() is True
+        saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+        assert saved["automation_mode"] == "full"
+        assert saved["allow_level"] == "all"
+        assert saved["auto_allow"] is True
+
+        # 칸 하나를 손으로 끄면 저절로 '사용자 지정'
+        mgr.click_box.setChecked(False)
+        assert mgr.automation_mode() == "custom"
+        saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+        assert saved["automation_mode"] == "custom"
+        assert saved["auto_click"] is False
+        assert saved["auto_close_paused"] is True
+
+        # 표준으로 바꾼 뒤 '사용자 지정'을 직접 골라도 칸 값은 그대로
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("standard"))
+        assert mgr.allow_level() == "notify" and not mgr.click_box.isChecked()
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("custom"))
+        assert mgr.automation_mode() == "custom"
+        assert mgr.allow_level() == "notify" and not mgr.click_box.isChecked()
+    finally:
+        mgr.close()
+
+    # 저장된 설정에 automation_mode: full 이고 칸 값이 표준이어도 다시 켜면 풀 값으로 적용
+    (tmp_path / "config.json").write_text(json.dumps({
+        "automation_mode": "full",
+        **cp.MODE_PRESETS["standard"],
+        "auto_allow": False,
+    }), encoding="utf-8")
+    mgr2 = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr2.automation_mode() == "full"
+        assert mgr2.click_box.isChecked() is True
+        assert mgr2.auto_close_box.isChecked() is True
+        assert mgr2.startup_claude_box.isChecked() is True
+        assert mgr2.allow_level() == "all"
+        assert mgr2.scanner.allow_level == "all"
+    finally:
+        mgr2.close()
+
+    # automation_mode 가 없는 옛 설정: 프리셋과 맞지 않으면 custom
+    (tmp_path / "config.json").write_text(json.dumps({
+        "auto_click": True,
+        "auto_close_paused": False,
+    }), encoding="utf-8")
+    mgr3 = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr3.automation_mode() == "custom"
+        assert mgr3.click_box.isChecked() is True
+        assert mgr3.auto_close_box.isChecked() is False
+    finally:
+        mgr3.close()
 

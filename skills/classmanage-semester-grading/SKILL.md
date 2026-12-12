@@ -48,6 +48,7 @@ metadata:
 | `TERM` | 오늘 날짜로 정함 | `2026-2` 처럼 학기 |
 | `TERM_2_START`·`TERM_2_END` (1학기는 `TERM_1_…`) | 08-01~다음 해 02-28 | 학기 날짜 범위 |
 | `CD_ROOT` | 바탕 화면 `cd` | 출판사 CD(지도서 자료) 폴더 |
+| `GUIDE_ROOT` | 환경 변수 `GUIDE_ROOT`, 없으면 `D:\지도서` | 수업 비서가 받아 둔 지도서 폴더 — `find_materials.py find --subject` 가 CD 결과 뒤에 보여 줌 |
 | `SPECIALIST_SUBJECTS` | `영어,과학,체육` | 전담 과목(평가계획에서 건너뜀 — 1학기에 그렇게 함). 항목별로는 평가계획.json 의 `skip` |
 | `LEVEL_CUTS` / `LEVEL_CUTS_4` | `90,70` / `90,80,60` | 단원평가 득점률 → 3단계 / 4단계 경계 |
 | `MIN_RECORDS` | `2` | 관찰 기록으로 `(추정)` 하려면 필요한 최소 건수 |
@@ -96,6 +97,7 @@ python neis_grading.py attendance --apply --confirm APPLY_NEIS # 교사가 표�
 python collect.py            # --term 2026-2, --roster <csv>
 ```
 - Supabase `class-manage`(이번 학기 + 같은 해 1학기 생활·행동 기록), 단원평가 제출·채점, 수업 비서 진도(완료 차시), 발표 메모, 1학기에 쓴 평어·행발·창체 파일(`classmanage-evaluate-to-neis`·`classmanage-iscream-evaluate` 데이터 폴더의 `<해>_1학기_*.md`)을 학생별로 묶는다.
+- 여러 학생 이름이 적힌 관찰 기록은 `학생별/*.md` 에서 '여러 학생이 함께 나오는 기록'으로 따로 묶인다(과목별 긍정·관찰필요 건수에 안 들어감) — 문장을 읽고 누구의 행동인지 가려서 쓴다.
 - 보고는 화면에 나온 숫자만(학생 번호·건수). `수집_요약.md` 의 '근거 부족 학생'과 '미채점 단원평가'를 교사에게 알린다. 채점이 안 된 단원평가는 HomePage 쪽 채점 절차를 먼저 하자고 한다.
 
 ### 2. 무엇을 평가하나 — 학교 평가계획 + 나이스
@@ -110,6 +112,7 @@ python neis_grading.py items     # 나이스 '교과평가 > 성취기준별 평
 ```powershell
 python plan.py init        # 이미 있으면 고친 칸은 두고 새 항목만 더함(--force: 다시 추천)
 python find_materials.py find --subject 수학 --sem 2 --unit 5 --kind 수행
+# --subject 를 주면 지도서 폴더의 그 과목 파일도 나온다(과목·학기로만 거름). CD 에 없는 과목은 여기부터 본다
 python find_materials.py text "<평가지 경로>"     # 평가 과제·관점·채점 기준 읽기
 ```
 - `평가계획.md` 를 읽고 **추천 연결을 확인**한다: 수행평가지가 그 성취기준·평가 요소와 맞는지(`find_materials.py text` 로 '평가 과제·평가 기준' 확인), 단원평가가 같은 단원인지. 틀린 연결은 `평가계획.json` 의 `materials`·`evidence` 를 고치고 `python plan.py show`.

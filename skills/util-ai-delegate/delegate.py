@@ -524,9 +524,10 @@ def _login(engine, name, email):
         print(clean, end="")
         url = re.search(r"https://\S+", clean)
         if url and profile and not opened and "device" not in url.group(0):
+            # 클리커를 먼저 띄워 '지금 있는 창'을 기억하게 한 뒤 연다 — 옛 로그인 창을 누르지 않게(12-12 changsu423)
+            clicker = _start_clicker(email, profile, proc)
             _open_in_profile(profile, url.group(0))
             opened = True
-            clicker = _start_clicker(email, profile, proc)
     code = proc.wait()
     if clicker and clicker.poll() is None:
         clicker.terminate()
@@ -572,6 +573,12 @@ def _start_clicker(email, profile, login_proc):
     clicker = subprocess.Popen([py, str(Path(__file__).with_name("login_clicker.py")), email,
                                 "--profile", profile, "--seconds", "240"], env=env, stdout=subprocess.PIPE,
                                text=True, encoding="utf-8", errors="replace")
+
+    ready_by = time.time() + 30
+    for line in clicker.stdout:   # 'READY' = 지금 있는 창을 기억함. 그 뒤에 로그인 창을 연다
+        if line.startswith("READY") or time.time() > ready_by:
+            break
+        print("클리커: " + line, end="", flush=True)
 
     def watch():
         for line in clicker.stdout:

@@ -307,7 +307,7 @@ def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
         mgr.on_tree_click(p1, 4)
         mgr.on_tree_click(p1, 5)
         assert p1.text(4).startswith("⏸ ")
-        assert p1.text(5).startswith("⏸ ")
+        assert not p1.icon(5).isNull() and p1.text(5)[:2].isdigit()   # 회색 ⏸ 아이콘 + 날짜(12-13)
         assert "갱신 예정" in p1.toolTip(4)
 
         # 다시 Alt+클릭하면 해제
@@ -860,7 +860,7 @@ def test_antigravity_auth_url_records_once_when_not_paused(qapp, tmp_path, monke
         # 1) 안티그래비티 일시 중지 기록이 없으면 1주일 후 갱신 자동 기록
         mgr.on_texts({951: {"text": "Success", "chat": None, "clicked": None, "claude_tab": None, "url": auth_url}})
         p1 = mgr.profile_items()[0]
-        assert p1.text(5).startswith("⏸ ")
+        assert not p1.icon(5).isNull() and p1.text(5)[:2].isdigit()   # 회색 ⏸ 아이콘 + 날짜(12-13)
         recorded_iso = mgr.cfg["quota_pauses"]["antigravity"]["Profile 1"]
 
         # 2) 이미 더 빠른/유효한 기록이 있으면 덮어쓰지 않음
@@ -3113,4 +3113,11 @@ def test_reopened_chat_seen_answering_is_not_sent_next(qapp, tmp_path, monkeypat
         assert done == [(701, True)]
     finally:
         mgr.close()
+
+
+def test_antigravity_icon_grey_pause_blue_play(qapp):
+    spent = cp.ag_icon("⏸").pixmap(16, 16).toImage()
+    left = cp.ag_icon("▶").pixmap(16, 16).toImage()
+    g, b = spent.pixelColor(2, 8), left.pixelColor(2, 8)   # 네모 테두리 안쪽 바탕색
+    assert abs(g.red() - g.blue()) < 20 and b.blue() > b.red() + 80
 

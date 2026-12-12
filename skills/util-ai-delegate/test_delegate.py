@@ -324,3 +324,17 @@ def test_mail_code_reads_openai_code_and_keys():
     vals = {"MAIL_YI2131_HOTMAIL_COM": "box@naver.com", "MAILPW_BOX_NAVER_COM": "s"}
     assert m.mailbox_for("yi2131@hotmail.com", vals) == ("box@naver.com", "imap.naver.com", "s")
     assert m.mailbox_for("lee@gyo6.net", {})[1] is None
+
+
+def test_webmail_helpers():
+    import pytest
+    pytest.importorskip("uiautomation")
+    import webmail_code as w
+    assert w.site_for("lee@gyo6.net") is w.GYO6 and w.site_for("x@hotmail.com") is w.OUTLOOK
+    assert w.site_for("a@naver.com") is w.NAVER and w.site_for("a@nate.com") is None
+    assert w._profile_name("lee2131m@naver.com") == "mailbrowser-lee2131m"
+    assert w._profile_name("lee@gyo6.net") == "mail-browser"
+    assert w._host("https://nid.naver.com/nidlogin.login?url=https://mail.naver.com/") == "nid.naver.com/nidlogin.login"
+    text = "Your temporary ChatGPT login code 오후 6:32 Enter this temporary verification code to continue: 482913."
+    assert w._code_from_text(text) == "482913"
+    assert w._code_from_text("New sign-in to your OpenAI account 2026-10-25") is None

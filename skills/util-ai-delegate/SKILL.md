@@ -65,6 +65,8 @@ python skills/util-ai-delegate/away_loop.py 12   # 한 시간마다 작업반장
 
 - **Antigravity를 먼저 쓴다**(교사 결정 12-12). 주 단위라 그 주에 안 쓰면 버려진다. 계정이 막히면 다음 Antigravity 계정으로, 다 막히면 Codex로 넘어간다.
 - ChatGPT(Codex) 무료 계정은 월 단위로 넉넉해서 Antigravity가 다 막혔을 때 받는다.
+- **메모 계정(📝, 구글 아닌 ChatGPT 계정)**: 구글 계정을 만들 필요 없다. `add-all codex` 가 크롬 프로필 매니저 `memo_accounts` 의 이메일도 차례로 하며, 로그인 링크를 **크롬 게스트 창**으로 연다(다른 로그인이 안 섞임). 이메일·비밀번호·메일로 온 코드는 사람이 직접 넣는다(클리커 없음). 매니저 칸은 `memo:N` 키로 맞춘다(12-13).
+- **학교 PC**: 로그인은 PC 마다 따로 — `git pull` 뒤 `add-all agy`·`add-all codex` 한 번(비밀번호는 OneDrive `.env` 공유). 하루 몫 세기는 PC 마다 따로라 외출 반복(away_loop)은 집 PC 에서만 돌린다.
 - **ChatGPT 30일 창은 처음 쓰는 순간 시작한다**(기록의 `window_minutes` 43200, 12-13 확인: hansoyeon080 첫 'OK' 02:27 → 다시 참 1/12 02:27, 166 은 매니저 예상 1/08 → 실제 첫 사용 뒤 1/11). 한 번도 안 쓴 계정은 다시 차는 날이 계속 뒤로 밀리므로, 등록하자마자 한 줄 시험(`Reply with exactly: OK`)을 보내 창을 시작시킨다 — `add`/`add-all codex` 가 이미 한다(교사 12-13).
 - 자동 선택 순서: Antigravity → Codex. 각 엔진 안에서는 마지막 사용이 오래된 계정부터 고른다. 동률이면 `default`가 먼저다.
 - Antigravity 남은 %는 `agy usage`(계정별 가짜 홈에서 실행)로 읽는다. 실행할 때마다 갱신되고, `accounts --refresh`로 실행 없이도 다시 읽는다. 1% 이하면 다 쓴 것으로 보고 다시 찰 시각까지 건너뛴다.

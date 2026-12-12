@@ -359,7 +359,8 @@ def _sync_manager(engine, entry):
         config = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    key, svc = f"acct:{email}", ("codex" if engine == "codex" else "antigravity")
+    memo = {str(v).strip().lower(): k for k, v in (config.get("memo_accounts") or {}).items() if isinstance(v, str)}
+    key, svc = memo.get(email) or f"acct:{email}", ("codex" if engine == "codex" else "antigravity")
     options = (config.get("profile_options") or {}).get(key) or {}
     if svc in (options.get("unavailable_services") or []):
         return False   # × 표시한 계정은 건드리지 않는다
@@ -658,7 +659,9 @@ def _login(engine, name, email):
         # 클리커가 읽은 콜백 주소(antigravity.google/oauth-callback?code=…)를 표준 입력으로 넣는다.
         cmd = [_exe(engine, _env_values()), "login", "--no-browser"]
     profile = _chrome_profile_for(email) if email else None
-    print(f"{name} 계정 로그인: " + (f"크롬 '{profile}' 에 로그인 창을 엽니다 — '계속'만 누르세요." if profile
+    guest = bool(email and not profile and engine == "codex")
+    print(f"{name} 계정 로그인: " + (f"크롬 '{profile}' 에 로그인 창을 엽니다 — '계속'만 누르세요." if profile else
+                                   f"게스트 창을 엽니다 — {email} 이메일·비밀번호(메일로 온 코드)를 직접 넣으세요." if guest
                                    else "열린 브라우저에서 로그인하세요(이메일을 주면 그 크롬 프로필로 엽니다)."))
     proc = subprocess.Popen(cmd, env=env, cwd=str(folder),
                             stdin=subprocess.PIPE if engine == "agy" else subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -673,6 +676,9 @@ def _login(engine, name, email):
             # 클리커를 먼저 띄워 '지금 있는 창'을 기억하게 한 뒤 연다 — 옛 로그인 창을 누르지 않게(12-12 changsu423)
             clicker = _start_clicker(email, profile, proc)
             _open_in_profile(profile, url.group(0))
+            opened = True
+        elif url and guest and not opened and "device" not in url.group(0):
+            _open_guest(url.group(0))
             opened = True
     code = proc.wait()
     if clicker and clicker.poll() is None:
@@ -774,6 +780,24 @@ def _open_in_profile(profile, url):
         print(f"크롬을 열지 못했습니다({exc}). 위 링크를 그 계정 크롬에 붙여 넣으세요.")
 
 
+def _memo_accounts():
+    """크롬 프로필 매니저의 메모 계정(📝, 구글 아닌 ChatGPT 등) {이메일: 'memo:N'}."""
+    try:
+        memo = json.loads(_quota_config_path().read_text(encoding="utf-8")).get("memo_accounts") or {}
+    except (OSError, ValueError):
+        return {}
+    return {str(v).strip().lower(): k for k, v in memo.items() if isinstance(v, str) and "@" in v}
+
+
+def _open_guest(url):
+    """크롬 게스트 창 — 다른 로그인이 섞이지 않는다(메모 계정: 이메일·비밀번호로 직접 로그인, 12-13)."""
+    chrome = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe"
+    try:
+        subprocess.Popen([str(chrome) if chrome.is_file() else "chrome", "--guest", url])
+    except OSError as exc:
+        print(f"크롬을 열지 못했습니다({exc}). 위 링크를 게스트 창에 붙여 넣으세요.")
+
+
 def _chrome_accounts():
     """(이메일, 프로필 폴더) — Chrome 'Local State' 에서 로그인된 프로필들."""
     path = Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "User Data" / "Local State"
@@ -791,7 +815,7 @@ def _unavailable(engine, email, folder):
     except (OSError, ValueError):
         return False
     service = "antigravity" if engine == "agy" else engine
-    keys = (f"acct:{email}", f"@Chrome.UserData.{folder.replace(' ', '')}")
+    keys = (f"acct:{email}", f"@Chrome.UserData.{folder.replace(' ', '')}", _memo_accounts().get(email, ""))
     return any(service in (options.get(k) or {}).get("unavailable_services", []) for k in keys)
 
 
@@ -805,6 +829,8 @@ def _add_all(engine):
     # 로그인 실패로 남은 계정(status login)도 다시 한다 — 빼고 새로 등록(12-12: 161·171·172·174 가 계속 건너뛰어짐)
     done = {e.get("email", "").lower() for e in _state()[engine].values() if e.get("status") != "login"}
     todo = [(e, f) for e, f in _chrome_accounts() if e not in done and not _unavailable(engine, e, f)]
+    if engine == "codex":   # 메모 계정(구글 아닌 ChatGPT)도 — 게스트 창에서 직접 로그인
+        todo += [(e, None) for e in _memo_accounts() if e not in done and not _unavailable(engine, e, "")]
     print(f"{engine}: 새로 등록할 계정 {len(todo)}개 — 창이 뜰 때마다 '계속'만 누르세요.")
     for email, _ in todo:
         state = _state()

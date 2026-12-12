@@ -605,4 +605,18 @@ def test_stopped_card_allows_unblocked_send_and_new_chat():
     assert fm.check_send(reply, waiting) == ""
     assert "답하는 중" in fm.check_send(reply, stalled)
     assert fm.check_send(new_d, stalled) == ""
-    assert "답하는 중" in fm.check_send(reply, paused)
+    assert "사용량 대기" in fm.check_send(reply, paused)   # ISSUE-036: 사용량 대기가 먼저
+
+
+def test_send_guards_quota_and_repeat(monkeypatch, tmp_path):
+    """ISSUE-036: 열린 창이라도 사용량 대기면 안 보내고, 3시간 안 같은 글(확인 못 함 포함)은 다시 안 보낸다."""
+    import foreman as fm
+    open_paused = {"hwnd": 1, "chat_url": URL_B, "kind": "idle", "status": "끝남", "pause": "", "can_reply": True,
+                   "kind_note": "21:50 풀림 — 사용량"}
+    assert "사용량 대기" in fm.check_send({"why": "계속", "text": "T2 진행", "url": URL_B}, open_paused)
+    monkeypatch.setattr(fm, "data_dir", lambda skill: tmp_path)
+    from datetime import datetime
+    (tmp_path / "sent.log").write_text(f"[{datetime.now():%Y-%m-%d %H:%M}] Edge · 개인 {URL_B}\nT2 진행\n→ 확인 못 함\n\n", encoding="utf-8")
+    assert fm._recently_sent("Edge · 개인", "T2 진행")
+    assert not fm._recently_sent("Edge · 개인", "다른 일")
+    assert not fm._recently_sent("169", "T2 진행")

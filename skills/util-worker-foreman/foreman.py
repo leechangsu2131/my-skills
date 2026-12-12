@@ -8,7 +8,7 @@
     python foreman.py drafts [작업자 …] [--group 투자] 살펴볼 열린 창(또는 이름을 준 작업자)마다 빈 초안 칸을 drafts.md 에 더함
     python foreman.py questions                 선생님께 대화로 여쭐 '선생님 판단' 칸(번호·추천 글·답 받으면 칠 명령)
     python foreman.py judge <작업자> --said 근거 [--text 글] 선생님이 대화로 답한 그 칸만 승인해 보냄(ISSUE-012·015)
-    python foreman.py send [--dry-run] [--judged] [작업자 …] drafts.md 에서 '승인: [x]' 이고 '보냄' 줄이 없는 것만 보냄
+    python foreman.py send [--dry-run] [--judged] [--resend] [작업자 …] drafts.md 에서 '승인: [x]' 이고 '보냄' 줄이 없는 것만 보냄
     python foreman.py wait [작업자 …] [--group 투자] [--max 15]  이번 바퀴에 보낸 작업자 중 누가 답을 끝낼 때까지 기다림(ISSUE-028)
     python foreman.py idle [--group 투자]        놀고 있는 작업자와 맡길 만한 일(작업표 대기·검토) — wait 끝에도 나옴(ISSUE-029)
     python foreman.py drafts <작업자 …> --new    새 대화로 맡길 칸('대화: 새 채팅') — send 가 그룹 프로젝트에 새 대화를 열어 보냄
@@ -485,6 +485,8 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
             return "대화 주소가 없음 — 칸의 '대화:' 줄을 채우거나 brief 를 다시 볼 것"
         blocker = open_blocker(card)
         return f"창이 닫혀 있고 열지 않음 — {blocker}" if blocker else ""
+    if open_blocker(card):   # 열린 창이라도 사용량 대기면 받지 못한다 — 보내면 '확인 못 함'으로 남아 거듭 나감(ISSUE-036)
+        return "사용량 대기 중 — 풀린 뒤에" + (f"({card.get('kind_note')[:5]} 풀림)" if re.match(r"^\d\d:\d\d 풀림", card.get("kind_note") or "") else "")
     if draft["url"] == NEW_CHAT and re.search(r"선생님 (결정|판단)|선생님:", draft.get("why", "") + draft.get("said", "")):
         return "선생님 결정은 그 질문이 나온 대화로 — 그 대화 칸에 judge(새 대화로 보내지 않음, ISSUE-034)"
     if draft["url"] == NEW_CHAT and (not draft.get("new_why") or draft["new_why"].startswith("(")):
@@ -912,6 +914,23 @@ def cmd_judge(args: list[str]) -> None:
     cmd_send([names[0], "--judged"] + (["--dry-run"] if "--dry-run" in args else []))
 
 
+def _recently_sent(title: str, text: str, hours: float = 3) -> bool:
+    """sent.log 에 같은 작업자·같은 글이 hours 안에 있나 — '확인 못 함'으로 보냄 표시가 안 남아도 다시 안 보내게(ISSUE-036)."""
+    path = data_dir(SKILL) / "sent.log"
+    if not path.is_file():
+        return False
+    since = datetime.now() - timedelta(hours=hours)
+    for block in path.read_text(encoding="utf-8", errors="replace").split("\n\n"):
+        m = re.match(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d)\] ", block.lstrip())   # 이름에 빈칸이 있을 수 있음('Edge · 개인')
+        if m and block.lstrip()[m.end():].startswith(title + " ") and text.strip() in block:
+            try:
+                if datetime.strptime(m.group(1), "%Y-%m-%d %H:%M") >= since:
+                    return True
+            except ValueError:
+                pass
+    return False
+
+
 def cmd_send(args: list[str]) -> None:
     dry = "--dry-run" in args
     only = [a for a in args if not a.startswith("--")]   # 이름을 주면 그 칸만
@@ -924,9 +943,16 @@ def cmd_send(args: list[str]) -> None:
         print("보낼 것 없음(승인 [x] 이고 '보냄' 줄이 없는 초안이 없음)")
         return
     state = call("GET", "/api/state")
+    seen_cards = set()   # 한 번에 작업자마다 하나만(맨 아래 = 가장 새 초안) — 169 에 같은 지시 15번(ISSUE-036)
     for d in reversed(todo):   # 뒤 칸부터 고쳐야 앞 칸 위치가 안 바뀜
         card = find_card(state, d["key"] or d["title"])
         judged = "--judged" in args
+        if card and card.get("key") in seen_cards:
+            print(f"✋ {d['title']}: 안 보냄 — 같은 작업자에게 보낼 초안이 이번에 이미 하나 있음(맨 아래 것만). 남은 칸은 지우거나 다음에")
+            continue
+        if "--resend" not in args and _recently_sent(d["title"], d["text"]):
+            print(f"✋ {d['title']}: 안 보냄 — 같은 글을 3시간 안에 이미 보냈음(확인 못 했어도 갔을 수 있음). 채팅을 보고 정말 안 갔으면 --resend")
+            continue
         why = check_send(d, card, judged=judged, allow_closed=True)
         if why:
             print(f"✋ {d['title']}: 안 보냄 — {why}")
@@ -943,6 +969,7 @@ def cmd_send(args: list[str]) -> None:
                 print(f"✋ {d['title']}: 안 보냄 — {why}")
                 continue
             state = call("GET", "/api/state")
+        seen_cards.add(card.get("key"))
         seq0 = max([n.get("seq", 0) for n in state.get("log", [])] or [0])
         if new:   # 그룹 프로젝트에 새 대화를 열어 첫 메시지(매니저 run_assign, ISSUE-029)
             call("POST", "/api/action", {"action": "new_chat", "key": card["key"], "hwnd": card["hwnd"],

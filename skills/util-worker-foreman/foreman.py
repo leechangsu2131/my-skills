@@ -914,15 +914,28 @@ def cmd_judge(args: list[str]) -> None:
     cmd_send([names[0], "--judged"] + (["--dry-run"] if "--dry-run" in args else []))
 
 
+_SENT_HEAD = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d)\] (.*)$", re.M)
+
+
 def _recently_sent(title: str, text: str, hours: float = 3) -> bool:
-    """sent.log 에 같은 작업자·같은 글이 hours 안에 있나 — '확인 못 함'으로 보냄 표시가 안 남아도 다시 안 보내게(ISSUE-036)."""
+    """sent.log 에 같은 작업자·같은 글이 hours 안에 있나 — '확인 못 함'으로 보냄 표시가 안 남아도 다시 안 보내게(ISSUE-036).
+    한 기록은 '[시각] 이름 주소 / 글(빈 줄이 있을 수 있음) / → 결과' — 글 전체가 같아야 같은 글(ISSUE-037)."""
     path = data_dir(SKILL) / "sent.log"
     if not path.is_file():
         return False
     since = datetime.now() - timedelta(hours=hours)
-    for block in path.read_text(encoding="utf-8", errors="replace").split("\n\n"):
-        m = re.match(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d)\] ", block.lstrip())   # 이름에 빈칸이 있을 수 있음('Edge · 개인')
-        if m and block.lstrip()[m.end():].startswith(title + " ") and text.strip() in block:
+    log = path.read_text(encoding="utf-8", errors="replace")
+    heads = list(_SENT_HEAD.finditer(log))
+    for i, m in enumerate(heads):
+        head = m.group(2)
+        if not head.startswith(title + " "):   # 이름에 빈칸이 있을 수 있음('Edge · 개인')
+            continue
+        url = head[len(title) + 1:].strip()
+        if url and url != NEW_CHAT and not url.startswith("http"):   # 'Edge' 가 'Edge · 개인' 기록에 걸리지 않게
+            continue
+        body = log[m.end(): heads[i + 1].start() if i + 1 < len(heads) else len(log)]
+        msg, arrow, _result = body.rpartition("\n→ ")
+        if arrow and msg.strip() == text.strip():
             try:
                 if datetime.strptime(m.group(1), "%Y-%m-%d %H:%M") >= since:
                     return True
@@ -952,6 +965,8 @@ def cmd_send(args: list[str]) -> None:
             continue
         if "--resend" not in args and _recently_sent(d["title"], d["text"]):
             print(f"✋ {d['title']}: 안 보냄 — 같은 글을 3시간 안에 이미 보냈음(확인 못 했어도 갔을 수 있음). 채팅을 보고 정말 안 갔으면 --resend")
+            if card:
+                seen_cards.add(card.get("key"))   # 옛 초안이 대신 나가지 않게(ISSUE-037)
             continue
         why = check_send(d, card, judged=judged, allow_closed=True)
         if why:
@@ -959,6 +974,7 @@ def cmd_send(args: list[str]) -> None:
             continue
         closed = not card.get("hwnd")
         if dry:
+            seen_cards.add(card.get("key"))   # 시험도 실제처럼 작업자마다 하나
             print(f"(시험) {d['title']}: {'창을 열고 ' if closed else ''}보낼 수 있음 — {short(d['text'], 80)}")
             continue
         new = d["url"] == NEW_CHAT

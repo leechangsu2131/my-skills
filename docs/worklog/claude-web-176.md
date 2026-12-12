@@ -6,3 +6,4 @@
 - 2026-12-05 07:47 S8 (admin-neis-bot) PR 올림 — --hours-only·--tab-id(ISSUE-014), 승인요청 전 행 선택(ISSUE-009 ②). 가짜 시험 10 통과. 남음: 교사 PC 실제 확인, ISSUE-006·011(교사 PC), ISSUE-012
 - 2026-12-13 04:38 S8 (util-worker-foreman) 시작 (브랜치 task/S8-util-worker-foreman)
 - 2026-12-13 04:40 S8 (util-worker-foreman) 진행 — ISSUE-037 고침(중복 보내기 방지: 여러 문단·짧은 글·옛 초안, 시험 격리), 시험 39 통과, build_catalog --check 통과 / 다음: PR
+- 2026-12-13 04:40 S8 (util-worker-foreman) PR 올림 — ISSUE-037 중복 보내기 방지 고침. 확인: pytest 39 통과(가짜 상태), 실제 보내기 안 함. 남음: 교사 PC 에서 send --dry-run 확인

@@ -726,8 +726,10 @@ def _start_clicker(email, profile, login_proc):
     env = os.environ.copy()
     local = email.split("@")[0].upper().replace(".", "_").replace("-", "_")
     full = re.sub(r"[^A-Z0-9]", "_", email.upper())   # 메모 계정은 아이디가 겹친다(yi2131@hotmail·@nate) → 주소 전체로
-    pw = (_setting(f"PW_{full}", vals) or _setting(f"PW_{local}", vals)
-          or (_setting("GOOGLE_PW", vals) if profile else _setting(f"MAILPW_{full}", vals)))
+    if profile:
+        pw = _setting(f"PW_{full}", vals) or _setting(f"PW_{local}", vals) or _setting("GOOGLE_PW", vals)
+    else:   # 메모 계정 ChatGPT 비밀번호는 모두 같다 → UTIL_AI_DELEGATE__PW 하나(12-13 교사). 계정별 PW_<키> 는 메일 비밀번호로 쓰인다
+        pw = _setting("PW", vals) or _setting(f"PW_{full}", vals)
     if pw:
         env["LOGIN_CLICKER_PASSWORD"] = pw
     env["PYTHONIOENCODING"] = "utf-8"

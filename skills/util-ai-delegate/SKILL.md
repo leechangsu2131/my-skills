@@ -65,6 +65,7 @@ python skills/util-ai-delegate/away_loop.py 12   # 한 시간마다 작업반장
 
 - **Antigravity를 먼저 쓴다**(교사 결정 12-12). 주 단위라 그 주에 안 쓰면 버려진다. 계정이 막히면 다음 Antigravity 계정으로, 다 막히면 Codex로 넘어간다.
 - ChatGPT(Codex) 무료 계정은 월 단위로 넉넉해서 Antigravity가 다 막혔을 때 받는다.
+- **ChatGPT 30일 창은 처음 쓰는 순간 시작한다**(기록의 `window_minutes` 43200, 12-13 확인: hansoyeon080 첫 'OK' 02:27 → 다시 참 1/12 02:27, 166 은 매니저 예상 1/08 → 실제 첫 사용 뒤 1/11). 한 번도 안 쓴 계정은 다시 차는 날이 계속 뒤로 밀리므로, 등록하자마자 한 줄 시험(`Reply with exactly: OK`)을 보내 창을 시작시킨다 — `add`/`add-all codex` 가 이미 한다(교사 12-13).
 - 자동 선택 순서: Antigravity → Codex. 각 엔진 안에서는 마지막 사용이 오래된 계정부터 고른다. 동률이면 `default`가 먼저다.
 - Antigravity 남은 %는 `agy usage`(계정별 가짜 홈에서 실행)로 읽는다. 실행할 때마다 갱신되고, `accounts --refresh`로 실행 없이도 다시 읽는다. 1% 이하면 다 쓴 것으로 보고 다시 찰 시각까지 건너뛴다.
 - **Antigravity 하루 몫**(교사 결정 12-12): 계정 하나의 주간 양이 적어서 계정마다 나눠 쓰지 않는다. **계정을 통째로 쓰되 하루에 새로 여는 계정 수를 묶는다** — 쓸 수 있는 계정 N개면 평일 N/9개·주말 2N/9개(내림, 최소 1). 10개면 평일 1·주말 2로 주 9개, 남는 1개는 학교 PC 가벼운 일 몫. 오늘 이미 연 계정을 먼저 마저 쓰고, 몫을 채우면 새 계정은 내일로 미루고 Codex로 넘어간다. 오늘 연 계정 = 오늘 돌렸거나 오늘 쓴 %가 있는 계정. `accounts` 첫 줄에 '연 계정 x개 / 하루 몫 y개'. 고정하려면 .env `UTIL_AI_DELEGATE__AGY_ACCOUNTS_PER_DAY` / `..._WEEKEND` (→ ISSUE-006).

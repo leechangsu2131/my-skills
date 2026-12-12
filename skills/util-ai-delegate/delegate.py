@@ -289,6 +289,44 @@ def _agy_home_env(name, env):
     return env
 
 
+SHARED_BEGIN = "<!-- my-skills 공용 지식: util-ai-delegate 가 실행 때마다 맞춤(SHARED_AGENTS.md), 이 줄 사이는 고치지 말 것 -->"
+SHARED_END = "<!-- /my-skills 공용 지식 -->"
+
+
+def _global_instructions_path(engine, name):
+    """그 계정이 읽는 전역 지침 파일 — Codex: <CODEX_HOME>/AGENTS.md, Antigravity: <홈>/.gemini/GEMINI.md."""
+    if engine == "codex":
+        base = Path.home() / ".codex" if name == "default" else _account_dir("codex", name)
+        return base / "AGENTS.md"
+    home = Path.home() if name == "default" else _account_dir("agy", name) / "home"
+    return home / ".gemini" / "GEMINI.md"
+
+
+def merge_shared_block(text, block):
+    """전역 지침 글에 공용 지식 묶음을 넣거나 바꾼다 — 묶음 밖(사람이 쓴 것)은 그대로(ISSUE-009)."""
+    body = f"{SHARED_BEGIN}\n{block.strip()}\n{SHARED_END}"
+    if SHARED_BEGIN in text and SHARED_END in text:
+        head, rest = text.split(SHARED_BEGIN, 1)
+        tail = rest.split(SHARED_END, 1)[1]
+        return head + body + tail
+    return (text.rstrip() + "\n\n" if text.strip() else "") + body + "\n"
+
+
+def _share_knowledge(engine, name):
+    """계정 폴더가 달라도 같은 공용 지식 안내를 읽게 — 교사 12-13 '로그인 때문에 폴더를 나눈 건 이해하지만 지식은 함께 쌓이길'."""
+    src = Path(__file__).with_name("SHARED_AGENTS.md")
+    try:
+        block = src.read_text(encoding="utf-8")
+        path = _global_instructions_path(engine, name)
+        old = path.read_text(encoding="utf-8") if path.exists() else ""
+        new = merge_shared_block(old, block)
+        if new != old:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(new, encoding="utf-8")
+    except OSError:
+        pass   # 지침 못 넣어도 일은 맡긴다
+
+
 def _parse_agy_usage(text):
     """`agy usage` 출력 'Gemini Models\\tWeekly Limit Remaining\\t6%\\t2026-12-18T22:00:57Z' → 첫 줄(기본 모델)."""
     for line in text.splitlines():
@@ -408,12 +446,15 @@ def _failure_kind(engine, code, text, response=""):
     if code == 0 and response.strip():
         return "ok"
     low = text.lower()
+    # 사람 없이 돌릴 때 명령 권한을 물을 수 없어 거절됨 — 이 엔진의 다른 계정도 똑같으니 다음 엔진으로(ISSUE-008)
+    if "headless mode cannot prompt" in low or "auto-denied" in low:
+        return "denied"
     if any(s in low for s in ("not logged in", "not signed in", "login required", "please log in", "unauthorized", "401")):
         return "login"
     quota_terms = ("usage limit", "rate limit", "429", "too many requests", "try again in", "resets") if engine == "codex" else ("quota", "resource_exhausted", "rate limit", "429", "weekly limit", "limit reached", "exhausted")
     if code != 0 or any(s in low for s in quota_terms):
         return "quota" if any(s in low for s in quota_terms) else "error"
-    return "ok"
+    return "error"   # 정상 종료라도 답이 비었으면 실패 — 12-13 안티그래비티가 7초 만에 빈 답으로 '성공' 처리됨(ISSUE-008)
 
 
 def _resume_time(text, engine, now=None):
@@ -455,7 +496,8 @@ def _run(args):
         raise ValueError("프롬프트가 비어 있습니다.")
     base_prompt = prompt
     # 안티그래비티 먼저: 주 단위라 안 쓰면 버려진다(교사 결정 12-12). 막히면 Codex 로.
-    engines = [args.engine] if args.engine != "auto" else ["agy", "codex"]
+    # 고치는 일(--write)은 Codex 먼저(월 단위로 넉넉, 고쳐 가며 부리기), 가벼운·반복·실행 일은 Antigravity 먼저(주 단위라 안 쓰면 버려짐) — 교사 결정 12-13
+    engines = [args.engine] if args.engine != "auto" else (["codex", "agy"] if args.write else ["agy", "codex"])
     now = datetime.now(timezone.utc)
     choices = []
     pauses = {}
@@ -485,7 +527,10 @@ def _run(args):
     logdir.mkdir(parents=True, exist_ok=True)
     usable = [n for n, e in state["agy"].items() if e.get("status") != "login"]
     per_day = _agy_accounts_per_day(len(usable))
+    denied = set()   # 권한 거절된 엔진 — 같은 엔진 다른 계정도 똑같이 막히니 건너뜀
     for engine, name, *_ in choices:
+        if engine in denied:
+            continue
         entry = state[engine][name]
         if engine == "agy":
             if not _agy_started_today(entry):   # 새 계정을 여는 것은 오늘 몫 안에서만
@@ -510,6 +555,7 @@ def _run(args):
             run_env["CODEX_HOME"] = str(account_dir)
         elif engine == "agy":
             _agy_home_env(name, run_env)
+        _share_knowledge(engine, name)
         exe = _exe(engine, _env_values())
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         log = logdir / f"{stamp}-{engine}-{name}.log"
@@ -594,6 +640,12 @@ def _run(args):
             print(f"[util-ai-delegate] engine={engine} account={name} seconds={seconds:.1f}")
             return 0
         _save_entry(engine, name, entry)
+        if kind == "denied":
+            denied.add(engine)
+            print(f"{engine}/{name}: 명령 권한이 거절됨(사람 없이 돌려 물을 수 없음) — 이 엔진은 건너뜀. 명령이 필요한 일이면 --engine codex 또는 --full. 로그: {log}", file=sys.stderr)
+            if args.account:
+                return 1
+            continue
         print(f"{engine}/{name} 실행 실패 (종료 코드 {code}). 로그: {log}", file=sys.stderr)
         if args.account:
             return 1

@@ -9,6 +9,29 @@
 
 ## 🔵 진행 중
 
+### ISSUE-100: 설정 칸을 바꿔도 되돌아감 — 원인 못 찾아 '누가 바꿨나' 기록부터 (2026-12-13, 교사 "이 부분은 저장이 안 되는 것 같은데? 오늘도 세 번 바꿨는데")
+- **증상**: 설정 줄(읽기·알림 / 자동 처리 / 창·미리보기 / 매니저 칸)을 오늘 세 번 바꿨는데 되돌아간다. 앞서 "설정이 저장되어도 새 판이 되면 바뀌는 것 같다"(같은 날).
+- **본 것(원인 못 찾음)**: 07:37 공유 config.json 은 화면과 같았다(풀 모드). 저장 담당은 이 PC(`writer.json` pc=PC, 12-11 부터) — 읽기만 상태 아님. OneDrive 충돌 사본(`config-DESKTOP-75CHOPF-N`·`config-pc-N`)은 모두 12-11 이전. 오늘 다시 켬은 02:43(새 판)·07:36(단추) 두 번. 시험(pytest)은 진짜 config 를 안 건드림(전후 수정 시각 같음). 바깥에서 config 를 쓰는 것은 util-ai-delegate `_sync_manager` 뿐(읽고 곧바로 씀 — 그 몇 ms 사이 화면 저장이 끼면 되돌릴 수 있으나 세 번은 어려움). 켤 때 읽기 실패는 `config.broken-*` 로 남는데 없음.
+- **한 것**: automation.log 에 남김 — '설정 바뀜 — 이 PC 화면에서'(save), '설정 바뀜 — 설정 파일에서 받아들임'(adopt, writer.json 같이), '설정 읽음 — 켤 때'(값 한 줄). 다음에 되돌아가면 이 세 줄을 시각순으로 보면 누가 언제 바꿨는지 나온다. 모드(ISSUE-099)를 풀·표준으로 두면 켤 때마다 그 값을 다시 적용하므로 '새 판에서 바뀜'은 모드 칸에 대해선 없어진다.
+- **시험**: `python -m pytest -q skills/util-chrome-profiles` (231 passed, 1 failed — `test_config_path` 그룹 합치기는 원래 실패).
+- **남은 일**: 교사가 다시 되돌아감을 보면 시각과 칸 이름 → 위 기록으로 원인 확정 후 고침.
+- → 노하우: `KNOWHOW.md` §2 '설정 칸이 되돌아감' (기존 줄에 합침)
+- **관련 파일**: `chrome_profiles.py`(`SETTING_KEYS`·`setting_changes`·`save`·`adopt_config`·`Manager.__init__`), `test_chrome_profiles_ui.py`.
+
+### ISSUE-099: 코덱스 휠은 Ctrl+휠로만 + 자동화 설정 모드(풀·표준·사용자 지정) (2026-12-13, 교사 요청)
+- **증상(말 그대로)**:
+  - "스크롤하다 보면 ChatGPT 사용량 열에서 값이 바뀌는 게 싫다."
+  - "누를 게 많아졌는데 손쉽게 세 가지 모드 — 풀·사용자 지정·표준 — 를 만들면 좋겠고 나는 풀 모드 쓰겠다."
+- **원인**:
+  - `Tree.wheelEvent` 가 수정자 키 확인 없이 코덱스 막대 위 휠이면 무조건 `SCORE_ROLE` 을 바꿨다.
+  - 자동화 관련 체크 칸(12개)과 권한 요청 단계(`allow_combo`)가 각각 따로 저장돼 한꺼번에 켜거나 끄기 번거로웠다.
+- **해결**:
+  - `Tree.wheelEvent` 에서 `Ctrl` 을 누른 채 막대 위에서 굴릴 때만 1씩 바꾸고, 그냥 휠은 언제나 `super().wheelEvent` 로 트리를 스크롤한다(풍선 도움말·`SKILL.md` 도 'Ctrl+휠은 1씩'으로 맞춤).
+  - 설정 줄 맨 앞에 `모드: 풀` / `모드: 표준` / `모드: 사용자 지정` (`automation_mode`) 콤보 상자와 `MODE_PRESETS`·`preset_values`·`mode_of` 를 추가했다. 풀·표준 선택 시 `self.building` 으로 한꺼번에 칸을 바꾸고 저장은 한 번만 호출하며, 칸 하나를 손으로 바꾸면 `mode_of` 가 맞지 않을 때 저절로 `사용자 지정` 으로 바뀐다. 켤 때(`_sync_mode_on_load`·`apply_widget_settings`) `automation_mode` 가 풀·표준이면 프리셋 값을 칸에 적용한다. `auto_allow` 호환 저장과 `idle_sec`·`timer_min`·`filter`·`work_alert_hours` 독립성은 유지했다.
+- **시험**: `test_codex_score_scrubber_drag_wheel_and_date`(그냥 휠 불변 · Ctrl+휠 1 증가), `test_mode_of_full_standard_custom`, `test_automation_mode_switch_save_and_startup_apply`.
+- → 노하우: 없음
+- **관련 파일**: `chrome_profiles.py`(`MODE_PRESETS`·`preset_values`·`mode_of`·`Tree.wheelEvent`·`Manager`), `test_chrome_profiles_ui.py`, `SKILL.md`.
+
 ### ISSUE-098: 이 PC 창 수 제한 — 램 적은 학교 PC 에서 '이어서' 때 창이 한꺼번에 뜨지 않게 (2026-12-13, 교사 요청)
 - **상태**: 🟡 코드·시험 끝, 학교 PC 에서 값 정하기
 - **요청(말 그대로)**: "학교 pc는 램이 안좋아서 이어서할 때 등 최대 n개 이상은 켜지 않거나 한번에 x개 정도만 켜면서 하는 기능이 있거나 하며 램이나 cpu사용에 무리가 안가게 하면 좋을 것 같다"

@@ -6,6 +6,22 @@
 
 ## 🔵 진행 중
 
+### ISSUE-038: `report --check` 가 보고 '보냄' 주장을 `sent.log` 와 대조하지 않던 문제 (2026-12-13)
+- **증상**: 12-13 첫 ChatGPT 데스크톱 바퀴 점검 때 보고의 '보냄' 주장을 총괄이 손으로 sent.log 와 맞춰 봐야 했음 — 구조로 거르게.
+- **원인**: `report <그룹> --check` 가 미룬 일·체크리스트·요령 이동과 drafts.md 보냄 줄 누락(`unmarked_sent`)만 보고, '## 한 일'의 `보냄:` 줄과 `sent.log` 의 실제 전송 성공 여부를 대조하지 않았다.
+- **해결**: ① `sent_since(since)` 가 `sent.log` 에서 지난 보고 이후(없으면 최근 3시간) 블록의 작업자별 성공 여부(한 번이라도 `✉` 성공이고 '보내지 못했습니다'가 아니면 `True`)를 뽑는다. ② `check_sent_claims(text, sent)` 가 '한 일'의 `보냄:` 줄에서 괄호 앞 작업자 이름을 뽑아(`없음` 제외) `sent.log` 에 없거나 실패·확인 못 함만 있으면 `⚠ [보냄]` 경고를 낸다(보고에 없는 다른 그룹 작업자는 제외). ③ `cmd_check` 에서 `found` 앞쪽에 합친다.
+- **시험**: `python -m pytest -q skills/util-worker-foreman` (39 passed). `test_check_sent_claims`(맞음·없음·실패)와 `test_sent_since_and_cmd_check`(`tmp_path/sent.log`·`cmd_check`)로 확인.
+- → 노하우: `KNOWHOW.md` §2 표(기존 `report --check` 줄에 '[보냄] sent.log 에 없음/실패' 합침)
+- **관련 파일**: `foreman.py`(`sent_since`·`check_sent_claims`·`cmd_check`), `test_foreman.py`(`test_check_sent_claims`·`test_sent_since_and_cmd_check`).
+
+### ISSUE-037: drafts.md 의 '보냄' 줄이 지워져 같은 지시가 다시 나갈 뻔함 (2026-12-13, ChatGPT 데스크톱 작업반장 첫 바퀴 뒤 총괄 점검)
+- **증상**: 투자 바퀴(04:55~04:58)에 170·171·169 에게 보낸 것이 `sent.log` 에는 '✉ 답을 보냈습니다'로 남았는데, drafts.md 에는 170 칸이 `승인: [x]` 인 채 `- 보냄:` 줄이 없고 171·169(b49bd…) 칸은 아예 없었다. 같은 바퀴 05:02·05:09 의 167 보냄 줄은 남아 있었다. 3시간(ISSUE-036 막이)이 지나면 다음 `send` 가 170 에게 같은 글을 또 보냈을 것이다.
+- **원인**: `send` 는 보낼 때마다 drafts.md 에 보냄 줄을 쓴다. 그 뒤 작업반장이 파일을 손으로 고치면서 보내기 전에 읽어 둔 옛 내용으로 통째로 다시 쓴 것으로 보인다(대화는 총괄이 못 봄 — 추정).
+- **해결**: ① `_recently_sent` 가 40자 넘는 글은 7일 동안 같은 작업자에게 다시 안 보낸다(짧은 '계속'은 3시간 그대로). ② `report --check` 가 '승인 [x]·보냄 줄 없음·sent.log 에 같은 글' 칸을 ⚠ 로 짚는다(`unmarked_sent`). ③ SKILL.md 순서 5 에 'drafts.md 는 칸 안 줄만, 보냄 줄 있는 칸은 안 지움'. 170 칸 보냄 줄은 sent.log 로 되살림.
+- **시험**: `python -m pytest -q skills/util-worker-foreman` (37 passed). 실제 데이터에서 `report 투자 --check` 가 170 을 짚고, 되살린 뒤 통과.
+- → 노하우: `KNOWHOW.md` §0 표('send 가 결과 확인 못 함' 줄 고침, '[drafts] 보냄 줄 없음' 줄 추가)
+- **관련 파일**: `foreman.py`(`_recently_sent`·`unmarked_sent`·`cmd_check`), `test_foreman.py`(`test_send_guards_quota_and_repeat`), `SKILL.md`.
+
 ### ISSUE-036: 사용량 대기 중인 169에 같은 T2 지시가 15번 나감 (2026-12-12, 외출 반복 중 away-작업반장(안티그래비티), 교사 "169 클로드는 난리가 났는데?")
 - **증상**: 투자 보고(17:19)에 "drafts.md 에 169 이력이 여러 개 있는 상태에서 이름으로 보내기해 같은 T2 지시가 15회 발송"이라고 적혀 있다. 169는 사용량 대기 중(21:50 풀림)이었다.
 - **원인**: ① `check_send`는 **닫힌** 창만 사용량 대기(`open_blocker`)를 봤다. 열린 창이면 대기 중이어도 보냈다. ② 대기 중이라 답이 안 오면 결과가 '확인 못 함'이 된다. 그러면 '보냄' 표시를 일부러 안 남기는데(ISSUE-019), 그래서 다음 `send 169`가 같은 초안을 또 보냈다. ③ `send <이름>`은 그 이름의 승인된 초안을 **모두** 보냈다.
@@ -322,10 +338,11 @@
 
 ## 🟢 해결됨
 
-### ISSUE-037: 중복 보내기 방지(ISSUE-036)가 여러 문단 글은 못 막고, 옛 초안이 대신 나갈 수 있던 것 (2026-12-13)
+### ISSUE-039: 중복 보내기 방지(ISSUE-036)가 여러 문단 글은 못 막고, 옛 초안이 대신 나갈 수 있던 것 (2026-12-13)
 - **증상**: 가짜 기록으로 재현. ① 빈 줄이 있는 지시는 3시간 안에 다시 보낼 수 있었다. ② '계속'처럼 짧은 글은 앞서 보낸 긴 글에 들어 있기만 해도 막혔다. ③ 맨 새 초안이 '이미 보냄'으로 걸리면 같은 작업자의 옛 초안이 대신 나갔다. ④ OneDrive 가 없는 곳에서 `test_wait_returns_…` 가 실패했다(교사 PC 에서는 진짜 작전판을 읽게 됨).
 - **원인**: `_recently_sent` 가 `sent.log` 를 빈 줄로 잘라 '글이 들어 있나'만 봤다. `cmd_send` 는 '이미 보냄'으로 건너뛴 작업자를 '이번에 다룸'으로 적지 않았다. 시험이 작전판 폴더를 따로 정하지 않았다.
 - **해결**: 기록 머리줄('[시각] 이름 주소')로 나눠 글 전체가 같을 때만 같은 글. 건너뛴 작업자도 적어 옛 초안을 안 보냄(`--dry-run` 도 작업자마다 하나). 시험은 작전판 폴더를 임시 폴더로.
+- **main 과 합침(12-13)**: 작업반장의 ISSUE-037(긴 지시 7일 막이)은 그대로 두고 비교 방식만 바꿈 — 빈 줄로 자르면 여러 문단 지시에는 7일 막이가 듣지 않았다.
 - **시험**: `test_repeat_guard_compares_whole_message`, `test_send_does_not_fall_back_to_older_draft` (39 passed, 가짜 상태만 — 실제 보내기는 안 함).
 - → 노하우: 없음(쓰는 법은 그대로)
 - **관련 파일**: `foreman.py`(`_recently_sent`·`cmd_send`), `test_foreman.py`.

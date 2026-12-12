@@ -315,3 +315,50 @@ def test_item_cuts_override_default():
     item["cuts"] = [85, 60]
     d = plan.decide(item, "가나다", ev)
     assert d["level"] == "잘함" and "경계 [85, 60]" in d["basis"]
+
+
+def _rec(text, shared=False, tone="관찰필요"):
+    return {"date": "2026-10-01", "subject": "", "field": "생활", "tone": tone, "text": text, "title": "", "shared": shared}
+
+
+def test_dossier_keeps_shared_records_apart():
+    """ISSUE-005: 여러 학생 기록은 이 학생의 긍정도 집계·과목 묶음에 섞지 않고 따로 경고와 함께 둔다."""
+    import collect
+    ev = {"test_results": {}, "tests": {}, "observations": {}, "previous": {},
+          "records": {"가나다": [_rec("혼자 적힌 일", tone="긍정"), _rec("둘이 적힌 일", shared=True)]},
+          "records_before": {"가나다": [_rec("1학기 함께 적힌 일", shared=True)]}}
+    md = collect.dossier("2026-2", {"name": "가나다", "no": 1}, ev)
+    own, together = md.split("### 여러 학생이 함께 나오는 기록 (1건)")
+    assert "(2건, 그중 여러 학생 함께 1건)" in own and "긍정 1)" in own and "관찰필요" not in own.split("### (과목 없음·생활)")[1].splitlines()[0]
+    assert "혼자 적힌 일" in own and "둘이 적힌 일" not in own
+    assert "누구의 행동인지" in together and "둘이 적힌 일" in together
+    assert "1학기 함께 적힌 일 (여러 학생 함께 — 누구의 행동인지 확인)" in together
+
+
+def _guide_tree(tmp_path):
+    for rel in ("사회 3-2/지도서 1단원.pdf", "사회 3-2/auto_split/x.pdf", "사회 3-2/메모.txt", "사회 3-1/지도서.pdf",
+                "수학 3-2/지도서.pdf"):
+        p = tmp_path / "지도서" / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    return tmp_path / "지도서"
+
+
+def test_find_guides_filters_by_subject_and_semester(tmp_path):
+    root = _guide_tree(tmp_path)
+    got = find_materials.find_guides(root, "사회", 2)
+    assert [pathlib.Path(g).relative_to(root).as_posix() for g in got] == ["사회 3-2/지도서 1단원.pdf"]
+    assert len(find_materials.find_guides(root, "사회")) == 2
+    assert find_materials.find_guides(tmp_path / "없음", "사회") == []
+
+
+def test_find_command_shows_guides_even_without_cd_folder(tmp_path, monkeypatch, capsys):
+    root = _guide_tree(tmp_path)
+    monkeypatch.setattr(find_materials, "index_path", lambda: tmp_path / "cd_index.json")
+    argv = ["find_materials.py", "find", "--root", str(tmp_path / "cd없음"), "--guide-root", str(root),
+            "--subject", "사회", "--sem", "2", "--unit", "1"]
+    monkeypatch.setattr(sys, "argv", argv)
+    find_materials.main()
+    out = capsys.readouterr().out
+    assert "지도서 1단원.pdf" in out and "단원·차시로는 거르지 않음" in out and "CD 폴더가 없습니다" in out
+

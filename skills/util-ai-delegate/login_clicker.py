@@ -34,6 +34,7 @@ def _aumid(hwnd):
 
 
 LAST_CLICK = None  # 같은 곳 헛누름 세기용
+OLD_WINDOWS = set()  # --profile 일 때 시작 순간 그 프로필의 창들 — 새로 열린 로그인 창만 본다(12-12)
 STALE = set()  # 시작 전부터 열려 있던 Antigravity 콜백 탭의 옛 코드
 PROFILE_ID = ""  # main 에서 채움: 이 프로필 창에서만 누른다(다른 프로필에 남은 옛 로그인 탭을 누르면 계정이 뒤섞임)
 
@@ -43,6 +44,8 @@ def _pages():
         if not w.ClassName.startswith("Chrome_WidgetWin"):
             continue
         if PROFILE_ID and _aumid(w.NativeWindowHandle) != PROFILE_ID:
+            continue
+        if w.NativeWindowHandle in OLD_WINDOWS:   # 시작 전부터 있던 창(옛 로그인·작업자 대화)은 건드리지 않는다
             continue
         try:
             w.SetActive()  # 뒤에 있거나 최소화된 창은 페이지 접근성이 안 보인다
@@ -168,6 +171,10 @@ def main(argv=None):
     global PROFILE_ID
     if a.profile:
         PROFILE_ID = "Chrome" if a.profile == "Default" else "Chrome.UserData." + a.profile.replace(" ", "")
+    if PROFILE_ID:   # 부르는 쪽이 로그인 링크를 새 창으로 열기 전에 지금 창들을 기억
+        OLD_WINDOWS.update(w.NativeWindowHandle for w in auto.GetRootControl().GetChildren()
+                           if w.ClassName.startswith("Chrome_WidgetWin") and _aumid(w.NativeWindowHandle) == PROFILE_ID)
+    print("READY", flush=True)
     step(None)  # 옛 콜백 코드만 모은다(아무것도 누르지 않음)
     end = time.time() + a.seconds
     last, same = None, 0

@@ -1,0 +1,70 @@
+---
+name: util-ai-delegate
+description: "총괄 Claude Code가 긴 읽기·초안·조사·반복 작업을 ChatGPT Codex CLI 또는 Antigravity CLI에 넘기고 싶을 때 사용한다. 어려운 설계·디버깅과 학생 개인정보, 나이스·에듀파인 내용, 비밀값은 넘기지 않는다."
+metadata:
+  category: 공통 유틸
+  status: 개발
+  version: v0.1.0
+  summary: Codex와 Antigravity CLI 계정을 관리하고 사용량 제한이 생기면 다음 계정으로 작업을 이어 맡긴다.
+---
+
+# util-ai-delegate — 긴 작업을 다른 AI에 맡기기
+
+긴 읽기, 초안, 조사, 반복 작업을 Codex CLI 또는 Antigravity CLI에 넘긴다. 먼저 Codex 계정을 쓰고, 사용량이 막히면 다음 계정으로 같은 프롬프트를 다시 보낸다.
+
+## 언제 쓰나
+
+- 총괄 Claude Code가 토큰을 아끼려고 긴 작업의 초안·요약·조사를 맡길 때
+- 어려운 설계와 디버깅은 넘기지 않는다.
+- 학생·학부모 개인정보, 나이스·에듀파인 내용, 비밀값은 프롬프트에 넣지 않는다.
+
+## 준비
+
+- Codex CLI와 Antigravity CLI가 설치되어 있어야 한다. 기본 계정은 각 도구의 현재 로그인 상태를 사용한다.
+- 계정 목록과 일시 중지 상태는 `내 문서\my-skills-data\util-ai-delegate\state.json`에 둔다. 추가 계정의 토큰 폴더도 이 데이터 폴더 아래 `accounts\<엔진>\<이름>`에만 둔다.
+- 실행 로그는 `runs\`에 저장한다. 인증 파일이나 토큰 내용은 출력하거나 로그에 쓰지 않는다.
+- 엔진 실행 파일은 중앙 `.env`의 `UTIL_AI_DELEGATE__CODEX_EXE`, `UTIL_AI_DELEGATE__AGY_EXE`로 지정할 수 있다.
+
+## 사용법
+
+저장소 루트에서 실행한다.
+
+```powershell
+python skills/util-ai-delegate/delegate.py run "검토할 자료를 요약해 줘"
+python skills/util-ai-delegate/delegate.py run --engine codex --cd C:\작업폴더 --write "초안을 작성해 줘"
+python skills/util-ai-delegate/delegate.py run --prompt-file 요청.md
+python skills/util-ai-delegate/delegate.py accounts
+python skills/util-ai-delegate/delegate.py add codex a2 --email user@example.com
+python skills/util-ai-delegate/delegate.py pause codex a2 --hours 24
+python skills/util-ai-delegate/delegate.py resume codex a2
+python skills/util-ai-delegate/delegate.py remove codex a2
+```
+
+총괄 Claude Code가 부르는 예:
+
+```powershell
+python skills/util-ai-delegate/delegate.py run --cd C:\경로\my-skills --write "긴 작업 지시"
+```
+
+`--write`를 생략하면 Codex는 읽기 전용으로 실행한다. 계정 추가 후 표시되는 로그인 절차를 사람이 진행한다. Codex는 기기 로그인 화면에서 코드를 확인하며, Antigravity는 로그인 브라우저를 사용한다. 두 번째 Antigravity 계정 분리는 실험적이므로 해당 계정의 크롬 프로필에서 첫 로그인 시험이 필요하다.
+
+## 엔진과 계정
+
+- ChatGPT 무료 계정은 월 단위 사용량이 비교적 넉넉한 편이라 긴 작업에 먼저 쓴다.
+- Antigravity 무료 계정은 주 단위 사용량이 적은 편이라 짧은 작업이나 예비 계정에 쓴다.
+- 자동 선택은 Codex 계정부터, 각 엔진 안에서는 마지막 사용이 오래된 계정부터 고른다. 동률이면 `default`를 먼저 쓴다.
+- 중앙 Chrome 프로필 설정의 `quota_pauses`도 읽어 막힌 계정을 건너뛴다. 이 설정은 이 도구에서 수정하지 않는다.
+- 성공하면 최종 답과 마지막 줄의 엔진·계정·걸린 시간을 출력한다. 전체 CLI 출력은 데이터 폴더의 `runs`에 기록한다.
+- Codex 프롬프트가 길면 설치된 CLI 도움말에서 표준 입력 지원을 확인한 뒤 stdin으로 보낸다.
+
+## 고칠 때
+
+- CLI 호출은 `_run_process`로 모으고 시험에서는 이 함수를 흉내 내 실제 CLI를 부르지 않는다 (→ ISSUE-001).
+- 입력이 없을 때 자식 프로세스의 stdin 은 꼭 닫는다(DEVNULL) — 열려 있으면 `codex exec` 가 표준 입력을 기다리며 멈춘다 (→ ISSUE-002).
+- Codex 실행 파일은 `WindowsApps` 목록 보기로 못 찾는다(일반 권한 거부) — `Get-AppxPackage OpenAI.Codex` 설치 위치 → 실행 중 프로세스 순 (→ ISSUE-002).
+- 정상 종료 + 답이 있으면 성공 — 답 글 안의 '429'·'rate limit' 으로 막힘 판정하지 않는다 (→ ISSUE-002).
+- 계정 이름은 영문·숫자·`._-` 만(`a2`, `chatgpt3`). 크롬 프로필 매니저 막힘 시각과 맞추려면 `--email` 을 적는다.
+
+## 문서
+
+- [ISSUES.md](ISSUES.md) — 확인이 남은 일

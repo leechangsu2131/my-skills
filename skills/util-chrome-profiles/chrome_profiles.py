@@ -1187,6 +1187,69 @@ def allow_level_of(cfg: dict) -> str:
     return "scope" if cfg.get("auto_allow") else "notify"
 
 
+AUTOMATION_MODES = (
+    ("full", "모드: 풀"),
+    ("standard", "모드: 표준"),
+    ("custom", "모드: 사용자 지정"),
+)
+MODE_PRESETS = {
+    "full": {
+        "pause_scan": True,
+        "reply_scan": True,
+        "reply_toast": True,
+        "peek_bg_claude": True,
+        "claude_tab_front": True,
+        "auto_close_paused": True,
+        "auto_restart": True,
+        "maximize": True,
+        "auto_click": True,
+        "allow_level": "all",
+        "auto_unminimize": True,
+        "keep_rendering": True,
+        "startup_open_claude": True,
+    },
+    "standard": {
+        "pause_scan": True,
+        "reply_scan": True,
+        "reply_toast": True,
+        "peek_bg_claude": False,
+        "claude_tab_front": True,
+        "auto_close_paused": False,
+        "auto_restart": True,
+        "maximize": True,
+        "auto_click": False,
+        "allow_level": "notify",
+        "auto_unminimize": False,
+        "keep_rendering": True,
+        "startup_open_claude": False,
+    },
+}
+
+
+SETTING_KEYS = tuple(MODE_PRESETS["full"]) + ("automation_mode", "idle_sec", "timer_min", "filter", "work_alert_hours")
+
+
+def setting_changes(before: dict, after: dict) -> list[str]:
+    """설정 칸 값이 바뀐 것만 '키: 앞 → 뒤' 줄로(ISSUE-100 — 설정이 되돌아가면 누가 바꿨는지 automation.log 로 보려고)."""
+    return [f"{k}: {before[k]} → {after.get(k, '<없음>')}" for k in SETTING_KEYS
+            if before.get(k) is not None and before[k] != after.get(k)]   # 처음 채우는 값(없음 → 기본)은 바뀜이 아님
+
+
+def preset_values(mode: str) -> dict:
+    """자동화 모드('full'·'standard')의 프리셋 값 사본. 없으면 빈 dict."""
+    preset = MODE_PRESETS.get(mode)
+    return dict(preset) if preset else {}
+
+
+def mode_of(values: dict) -> str:
+    """자동화 칸 값들이 프리셋과 모두 같으면 그 모드 이름, 아니면 'custom'."""
+    for name, preset in MODE_PRESETS.items():
+        if all(key in values and values[key] == val and isinstance(values[key], bool) == isinstance(val, bool)
+               for key, val in preset.items()):
+            return name
+    return "custom"
+
+
 def level_choice(level: str, choice: str) -> str:
     """단계에 맞춘 누를 것: '모두 허용'이면 무엇이든 '항상 허용'(앞으로도 묻지 않게 — 교사 결정 12-11), '알림만'이면 누르지 않음."""
     if level == "notify":
@@ -4319,7 +4382,7 @@ class ProfileNameDelegate(QStyledItemDelegate):
 
 
 CODEX_COL = QUOTA_SERVICES["codex"][1]
-SCORE_STEP = 5   # 끌 때는 5 단위(막대가 좁아 1 단위는 맞추기 어려움), 휠은 1 단위
+SCORE_STEP = 5   # 끌 때는 5 단위(막대가 좁아 1 단위는 맞추기 어려움), Ctrl+휠은 1 단위
 
 
 class CodexScoreDelegate(QStyledItemDelegate):
@@ -4494,16 +4557,17 @@ class Tree(QTreeWidget):
         super().mouseReleaseEvent(event)
 
     def wheelEvent(self, event):
-        item, _rect = self._score_bar_at(event.position().toPoint())
-        if item is not None:   # 막대 위 휠 = 1씩
-            cur = item.data(CODEX_COL, SCORE_ROLE)
-            step = 1 if event.angleDelta().y() > 0 else -1 if event.angleDelta().y() < 0 else 0
-            value = max(0, min(100, (cur if isinstance(cur, int) else 0) + step))
-            item.setData(CODEX_COL, SCORE_ROLE, value)
-            if self.on_score:
-                self.on_score(item, value, True)
-            event.accept()
-            return
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            item, _rect = self._score_bar_at(event.position().toPoint())
+            if item is not None:   # 막대 위 Ctrl+휠 = 1씩(그냥 휠은 트리 스크롤, ISSUE-099)
+                cur = item.data(CODEX_COL, SCORE_ROLE)
+                step = 1 if event.angleDelta().y() > 0 else -1 if event.angleDelta().y() < 0 else 0
+                value = max(0, min(100, (cur if isinstance(cur, int) else 0) + step))
+                item.setData(CODEX_COL, SCORE_ROLE, value)
+                if self.on_score:
+                    self.on_score(item, value, True)
+                event.accept()
+                return
         super().wheelEvent(event)
 
     def dropEvent(self, event):
@@ -4537,6 +4601,7 @@ class Manager(QMainWindow):
             self.cfg = {}
             self.config_warning = f"설정 파일이 깨져 있어 빈 설정으로 시작했습니다. 원래 파일: {broken.name}"
         self.cfg_base = copy.deepcopy(self.cfg)   # 마지막으로 읽거나 쓴 파일 내용(저장 때 '이 PC 가 바꾼 것'만 가리려고)
+        automation_log("설정 읽음 — 켤 때", [", ".join(f"{k}={self.cfg.get(k, '<없음>')}" for k in SETTING_KEYS)])   # ISSUE-100
         self.cfg_mtime = self.config_mtime()
         self._conflict_seen: tuple = ()   # 이미 훑은 OneDrive 충돌 사본 (이름, 수정 시각)(ISSUE-065)
         self.writer_role = False          # 이 PC 가 공유 설정 저장 담당인지(ISSUE-066)
@@ -4665,37 +4730,37 @@ class Manager(QMainWindow):
         self.pause_box = QCheckBox("사용량 일시 중지 시각 찾기")
         self.pause_box.setToolTip("열린 창 페이지 끝부분에 '오후 12:10 이후 다시 제공' 같은 안내가 뜨면 그 시각을 적고 그때 알린다(20초마다 확인)")
         self.pause_box.setChecked(self.cfg.get("pause_scan", True))
-        self.pause_box.toggled.connect(self.save)
+        self.pause_box.toggled.connect(self.on_mode_option_changed)
         self.reply_box = QCheckBox("답글 모으기·답 끝남 알림")
         self.reply_box.setToolTip("claude.ai 창의 최근 메시지를 20초마다 읽어 '답글 모아보기'에 모으고, 답이 끝나면 알린다")
         self.reply_box.setChecked(self.cfg.get("reply_scan", True))
-        self.reply_box.toggled.connect(self.save)
+        self.reply_box.toggled.connect(self.on_mode_option_changed)
         self.reply_toast_box = QCheckBox("새 답글 미니 팝업")
         self.reply_toast_box.setToolTip("답이 새로 끝나면 매니저 창을 열지 않아도 화면 오른쪽 아래에 요약을 살짝 띄운다(클릭하면 해당 창 앞으로)")
         self.reply_toast_box.setChecked(self.cfg.get("reply_toast", True))
-        self.reply_toast_box.toggled.connect(self.save)
+        self.reply_toast_box.toggled.connect(self.on_mode_option_changed)
         self.peek_bg_box = QCheckBox("백그라운드 Claude 탭 읽기")
         self.peek_bg_box.setToolTip("앞에 있는 Chrome 창은 건드리지 않습니다. 뒤쪽 창에서 비활성 Claude 탭을 잠깐 선택해 읽은 뒤 원래 탭으로 돌아옵니다. "
                                     "Chrome이 대상 창을 앞으로 가져오면 추가 동작을 멈춥니다.")
         self.peek_bg_box.setChecked(self.cfg.get("peek_bg_claude", False))
         self.peek_bg_box.setEnabled(True)
-        self.peek_bg_box.toggled.connect(self.save)
+        self.peek_bg_box.toggled.connect(self.on_mode_option_changed)
         self.front_box = QCheckBox("Claude 탭 앞에 두기")
         self.front_box.setToolTip(f"일 그룹(미분류 아님) 창에서 Claude 아닌 탭이 {FRONT_AFTER}초 넘게 앞에 있고 그 창을 안 쓰면 "
                                   "Claude 탭을 골라 앞에 둔다(되돌리지 않음) — 대화를 늘 읽을 수 있게. 현황판 탭·쓰는 창·치는 중엔 안 함")
         self.front_box.setChecked(self.cfg.get("claude_tab_front", True))
-        self.front_box.toggled.connect(self.save)
+        self.front_box.toggled.connect(self.on_mode_option_changed)
         self.auto_close_box = QCheckBox("일시 중지 창 자동 닫기")
         self.auto_close_box.setToolTip(f"토큰이 끝난(일시 중지) 창을 {AUTO_CLOSE_AFTER}초 뒤 상태를 기록하고 저절로 닫는다 — 풀리면 "
                                        "'소진된 것 모두 이어서'로 다시 연다. 일 그룹 창만(미분류·메모 제외), 보고 있는 창·치는 중엔 안 닫음")
         self.auto_close_box.setChecked(self.cfg.get("auto_close_paused", False))
-        self.auto_close_box.toggled.connect(self.save)
+        self.auto_close_box.toggled.connect(self.on_mode_option_changed)
         self.auto_restart_box = QCheckBox("새 판이면 저절로 다시 켜기")
         self.auto_restart_box.setToolTip(f"매니저 코드가 바뀌면(저장소를 받음) 1분 넘게 그대로이고 문법이 맞을 때, 사람이 {RESTART_IDLE}초 "
                                          "손을 안 쓰고 매니저가 하던 일(창 열기·이어서·맡기기·대화 상자)이 없으면 저절로 껐다 켠다. "
                                          "창 자리·최소화는 그대로, 켤 때 Claude 창 자동 열기는 안 함(ISSUE-084)")
         self.auto_restart_box.setChecked(self.cfg.get("auto_restart", True))
-        self.auto_restart_box.toggled.connect(self.save)
+        self.auto_restart_box.toggled.connect(self.on_mode_option_changed)
         self.restart_button = QPushButton("🔄 다시 켜기")
         self.restart_button.setToolTip("매니저를 지금 바로 껐다 켠다 — 저장소를 받았으면 새 판으로. 창 자리·최소화는 그대로, "
                                        "켤 때 Claude 창 자동 열기는 안 함. 하던 일이 있으면 먼저 묻는다(ISSUE-086)")
@@ -4704,7 +4769,7 @@ class Manager(QMainWindow):
         self.max_box.setToolTip(f"프로필을 최대화로 열고, 자동화(일괄 입력·지침 바꾸기·대화 들어가기) 전에 폭 {SMALL_WINDOW_WIDTH} 미만인 창만 최대화한다 "
                                 "— 아주 작은 창은 페이지 모양이 달라 틀리기 쉬움. 바둑판으로 나눈 창은 그대로 둔다")
         self.max_box.setChecked(self.cfg.get("maximize", True))
-        self.max_box.toggled.connect(self.save)
+        self.max_box.toggled.connect(self.on_mode_option_changed)
         self.cfg.setdefault("auto_click_names", list(AUTO_CLICK_DEFAULT))
         self.click_box = QCheckBox("'" + "'·'".join(self.cfg["auto_click_names"]) + "' 백그라운드 자동 클릭")
         self.click_box.setToolTip("20초 감시에서 Claude의 정확히 일치하는 '계속'·'다시 시도' 단추를 누릅니다. "
@@ -4712,7 +4777,7 @@ class Manager(QMainWindow):
                                   "단추 이름은 🛠 도구 ▾ → '자동으로 누를 단추 이름'에서 바꿉니다.")
         self.click_box.setChecked(self.cfg.get("auto_click", False))
         self.click_box.setEnabled(True)
-        self.click_box.toggled.connect(self.save)
+        self.click_box.toggled.connect(self.on_mode_option_changed)
         self.allow_combo = QComboBox()   # 권한 요청 단계 — 위아래로 골라 바꿈(ISSUE-093)
         for value, text in ALLOW_LEVELS:
             self.allow_combo.addItem(text, value)
@@ -4724,23 +4789,48 @@ class Manager(QMainWindow):
             "· 알림만: 누르지 않고 알림만\n"
             "선생님이 그 창을 쓰는 중이면 미룹니다. 누른 것은 automation.log '권한 요청'.")
         self.allow_combo.setCurrentIndex(self.allow_combo.findData(allow_level_of(self.cfg)))
-        self.allow_combo.currentIndexChanged.connect(self.save)
+        self.allow_combo.currentIndexChanged.connect(self.on_mode_option_changed)
         self.unminimize_box = QCheckBox("최소화된 창 자동으로 뒤에 펼쳐 두기")
         self.unminimize_box.setToolTip("최소화한 창도 10초 안에 지금 하던 작업 뒤쪽으로 다시 펼쳐, 미리보기가 늘 바뀌게 한다(앞을 가리지 않음)")
         self.unminimize_box.setChecked(self.cfg.get("auto_unminimize", False))
-        self.unminimize_box.toggled.connect(self.save)
+        self.unminimize_box.toggled.connect(self.on_mode_option_changed)
         self.render_box = QCheckBox("가려진 창도 계속 그리기")
         self.render_box.setToolTip("프로필을 열 때 Chrome·Edge 에 '가려진 창도 그리기' 실행 옵션을 붙인다. 브라우저가 처음 켜질 때만 먹으므로, "
                                    "브라우저를 모두 닫고 이 매니저로 다시 열어야 적용된다. 가려진 창이 그림을 계속 그려 CPU 를 조금 더 쓴다")
         self.render_box.setChecked(self.cfg.get("keep_rendering", True))
-        self.render_box.toggled.connect(self.save)
+        self.render_box.toggled.connect(self.on_mode_option_changed)
         self.render_box.toggled.connect(lambda *_: self.update_render_hint(force=True))
         self.startup_claude_box = QCheckBox("앱 시작 때 Claude 프로필 창 열기")
         self.startup_claude_box.setToolTip(
             "다음 실행부터 이미 열려 있는 프로필은 건드리지 않고, Claude를 쓰는 것으로 기억한 닫힌 프로필을 차례로 엽니다. "
             "사용량 대기 중·스캔 제외 프로필은 건너뜁니다. 새 Chrome 창이 앞으로 올 수 있습니다. 기본은 끔.")
         self.startup_claude_box.setChecked(self.cfg.get("startup_open_claude", False))
-        self.startup_claude_box.toggled.connect(self.save)
+        self.startup_claude_box.toggled.connect(self.on_mode_option_changed)
+
+        self._mode_boxes = {
+            "pause_scan": self.pause_box,
+            "reply_scan": self.reply_box,
+            "reply_toast": self.reply_toast_box,
+            "peek_bg_claude": self.peek_bg_box,
+            "claude_tab_front": self.front_box,
+            "auto_close_paused": self.auto_close_box,
+            "auto_restart": self.auto_restart_box,
+            "maximize": self.max_box,
+            "auto_click": self.click_box,
+            "auto_unminimize": self.unminimize_box,
+            "keep_rendering": self.render_box,
+            "startup_open_claude": self.startup_claude_box,
+        }
+        self.mode_combo = QComboBox()   # 자동화 모드 — 풀 / 표준 / 사용자 지정(ISSUE-099)
+        for value, text in AUTOMATION_MODES:
+            self.mode_combo.addItem(text, value)
+        self.mode_combo.setToolTip(
+            "아래 자동화 설정 칸들을 한꺼번에 바꾼다(ISSUE-099)\n"
+            "· 모드: 풀 — 자동화·읽기·창 관리 칸을 모두 켬(권한 요청 모두 허용)\n"
+            "· 모드: 표준 — 기본값(권한 요청 알림만, 백그라운드 탭 읽기·자동 닫기·자동 클릭 등 끔)\n"
+            "· 모드: 사용자 지정 — 칸을 손으로 하나라도 바꾸면 전환됨(값 유지)")
+        self._sync_mode_on_load()
+        self.mode_combo.currentIndexChanged.connect(self.on_mode_changed)
 
         self.work_spin = QDoubleSpinBox()
         self.work_spin.setRange(0, 24)
@@ -4752,6 +4842,7 @@ class Manager(QMainWindow):
         self.work_spin.valueChanged.connect(self.save)
 
         settings = QHBoxLayout()
+        settings.addWidget(self.mode_combo)
         settings.addWidget(QLabel("변화 감시(초)"))
         settings.addWidget(self.idle_spin)
         settings.addWidget(QLabel("타이머(분)"))
@@ -5768,6 +5859,7 @@ class Manager(QMainWindow):
             return
         self._adopt_pending = False
         before = self.cfg_to_file()
+        settings_before = {k: self.cfg.get(k) for k in SETTING_KEYS}
         source, self._adopt_source = (self._adopt_source if self._adopt_source is not None else self.cfg_base), None
         self.cfg = copy.deepcopy(source)
         self.apply_cfg_defaults()
@@ -5785,6 +5877,9 @@ class Manager(QMainWindow):
         self.reset_foreign()
         self.cfg_from_file()
         self.apply_widget_settings()
+        changed = setting_changes(settings_before, self.cfg)
+        if changed:   # 다른 PC·맡기기(util-ai-delegate) 등 바깥에서 파일을 바꿔 화면 값이 바뀜
+            automation_log("설정 바뀜 — 설정 파일에서 받아들임", changed + [f"쓴 곳(writer.json): {writer_lock.read_writer(writer_lock.writer_path(CONFIG))}"])
         after = self.cfg_to_file()
         tree_keys = ("groups", "tags", "memo_accounts", "start_url", "profile_options", "quota_pauses", "quota_scores",
                      "quota_left")
@@ -5792,15 +5887,82 @@ class Manager(QMainWindow):
             self.rebuild_tree()
         self.statusBar().showMessage("다른 PC에서 바꾼 공유 설정을 받아들였습니다.", 8000)
 
+    def automation_mode(self) -> str:
+        """자동화 모드 칸의 값: full·standard·custom(ISSUE-099)."""
+        return self.mode_combo.currentData() or "custom"
+
+    def mode_widget_values(self) -> dict:
+        """현재 화면의 자동화 모드 대상 칸 값."""
+        values = {name: box.isChecked() for name, box in self._mode_boxes.items()}
+        values["allow_level"] = self.allow_level()
+        return values
+
+    def _apply_preset_to_widgets(self, mode: str) -> None:
+        preset = preset_values(mode)
+        if not preset:
+            return
+        prev = self.building
+        self.building = True
+        try:
+            for name, box in self._mode_boxes.items():
+                if name in preset and box.isChecked() != preset[name]:
+                    box.setChecked(preset[name])
+            if "allow_level" in preset:
+                level = self.allow_combo.findData(preset["allow_level"])
+                if level >= 0 and self.allow_combo.currentIndex() != level:
+                    self.allow_combo.setCurrentIndex(level)
+        finally:
+            self.building = prev
+
+    def _sync_mode_on_load(self) -> None:
+        """설정의 automation_mode 가 풀/표준이면 칸에 적용하고, 없으면 지금 칸 값으로 모드를 가린다."""
+        saved_mode = self.cfg.get("automation_mode")
+        if saved_mode in MODE_PRESETS:
+            self._apply_preset_to_widgets(saved_mode)
+            self.cfg.update(preset_values(saved_mode))
+            target_mode = saved_mode
+        elif saved_mode == "custom":
+            target_mode = "custom"
+        else:
+            target_mode = mode_of(self.mode_widget_values())
+        idx = self.mode_combo.findData(target_mode)
+        if idx >= 0 and self.mode_combo.currentIndex() != idx:
+            prev = self.building
+            self.building = True
+            try:
+                self.mode_combo.setCurrentIndex(idx)
+            finally:
+                self.building = prev
+        self.scanner.allow_level = self.allow_level()
+
+    def on_mode_changed(self, *_):
+        if self.building:
+            return
+        mode = self.automation_mode()
+        if mode in MODE_PRESETS:
+            self._apply_preset_to_widgets(mode)
+        self.scanner.allow_level = self.allow_level()
+        self.save()
+
+    def on_mode_option_changed(self, *_):
+        if self.building:
+            return
+        self.scanner.allow_level = self.allow_level()
+        detected = mode_of(self.mode_widget_values())
+        idx = self.mode_combo.findData(detected)
+        if idx >= 0 and self.mode_combo.currentIndex() != idx:
+            prev = self.building
+            self.building = True
+            try:
+                self.mode_combo.setCurrentIndex(idx)
+            finally:
+                self.building = prev
+        self.save()
+
     def apply_widget_settings(self) -> None:
         """설정 값을 화면의 선택 상자·숫자 칸에 맞춘다(저장할 때 옛 화면 값으로 되돌리지 않게)."""
         spins = {"idle_sec": self.idle_spin, "timer_min": self.timer_spin, "work_alert_hours": self.work_spin}
-        boxes = {"filter": self.filter_box, "pause_scan": self.pause_box, "reply_scan": self.reply_box,
-                 "reply_toast": self.reply_toast_box, "peek_bg_claude": self.peek_bg_box, "maximize": self.max_box,
-                 "claude_tab_front": self.front_box, "auto_close_paused": self.auto_close_box,
-                 "auto_restart": self.auto_restart_box,
-                 "auto_click": self.click_box, "auto_unminimize": self.unminimize_box,
-                 "keep_rendering": self.render_box, "startup_open_claude": self.startup_claude_box}
+        boxes = {"filter": self.filter_box, **self._mode_boxes}
         self.building = True
         try:
             for name, spin in spins.items():
@@ -5814,6 +5976,7 @@ class Manager(QMainWindow):
             level = self.allow_combo.findData(allow_level_of(self.cfg))
             if level >= 0 and self.allow_combo.currentIndex() != level:
                 self.allow_combo.setCurrentIndex(level)
+            self._sync_mode_on_load()
             if isinstance(self.cfg.get("tree_columns"), dict):
                 self.restore_tree_columns()
         finally:
@@ -5855,6 +6018,7 @@ class Manager(QMainWindow):
     def save(self, *_):
         if self.building:
             return
+        settings_before = {k: self.cfg.get(k) for k in SETTING_KEYS}
         groups = []
         for i in range(self.tree.topLevelItemCount()):
             group = self.tree.topLevelItem(i)
@@ -5874,7 +6038,11 @@ class Manager(QMainWindow):
                         auto_allow=self.allow_level() != "notify",   # 옛 판 매니저(다른 PC)가 읽는 값
                         auto_unminimize=self.unminimize_box.isChecked(),
                         keep_rendering=self.render_box.isChecked(),
-                        startup_open_claude=self.startup_claude_box.isChecked())
+                        startup_open_claude=self.startup_claude_box.isChecked(),
+                        automation_mode=self.automation_mode())
+        changed = setting_changes(settings_before, self.cfg)
+        if changed:
+            automation_log("설정 바뀜 — 이 PC 화면에서", changed)
         if self._tree_columns_dirty:   # 열 너비는 PC 마다 다를 수 있어 사용자가 바꿨을 때만 적는다
             self.cfg["tree_columns"] = self.tree_columns_state()
             self._tree_columns_dirty = False
@@ -9967,7 +10135,7 @@ class Manager(QMainWindow):
                             tips = [f"코덱스 수치: {score}/100" if isinstance(score, int) else "코덱스 수치 없음"]
                             if qinfo:
                                 tips.append(qinfo[1])
-                            tips.append("왼쪽 막대를 누르거나 끌면 0~100(5씩), 막대 위 휠은 1씩. 여러 줄을 고르고 끌면 모두. "
+                            tips.append("왼쪽 막대를 누르거나 끌면 0~100(5씩), 막대 위 Ctrl+휠은 1씩. 여러 줄을 고르고 끌면 모두. "
                                         "Alt+클릭은 갱신 일시 표시")
                             item.setText(col, qinfo[0] if qinfo else "")
                             item.setToolTip(col, "\n".join(tips))

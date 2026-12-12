@@ -4,6 +4,22 @@
 
 ## 🔵 진행 중
 
+### ISSUE-009: 계정 폴더가 나뉘어 지식이 따로 쌓임 — 모든 계정이 같은 공용 지식 안내를 읽게 (2026-12-13, 교사 "로그인 때문에 폴더를 둔 것은 이해하지만 최대한 지식은 함께 쌓이길 바란다")
+- **증상**: 맡긴 Codex·Antigravity 대화는 계정마다 가짜 홈(`accounts\<엔진>\<계정>`)에 남아 ChatGPT 데스크톱·Antigravity 앱에서 안 보이고, 계정마다 따로 논다.
+- **본 것**: 기본 계정의 전역 지침 `~\.codex\AGENTS.md`·`~\.gemini\GEMINI.md` 는 비어 있었고, 계정 폴더에는 아예 없었다. Codex `memories` 도 비어 있음. 실제로 쌓이는 지식은 저장소 문서(AGENTS·CLAUDE·KNOWHOW·ISSUES)와 OneDrive 공용 기억뿐.
+- **해결**: `SHARED_AGENTS.md`(공용 지식 안내)를 실행 전마다 그 계정의 전역 지침에 표시 줄 사이 묶음으로 넣는다(`_share_knowledge`·`merge_shared_block`) — 기본 계정 포함, 사람이 쓴 부분은 그대로. 지금 등록된 계정 모두에 한 번 넣음. 대화 기록 자체를 합치지는 않는다(앱마다 기록 DB 가 계정 폴더 안이라 합치면 꼬일 수 있음) — 보이게 하려면 `--account default`.
+- **시험**: `python -m pytest -q skills/util-ai-delegate` (`test_shared_block_keeps_human_text_and_replaces_old_block`).
+- → 노하우: `SKILL.md` '엔진과 계정'(지식은 계정이 달라도 함께 줄)
+- **관련 파일**: `delegate.py`, `SHARED_AGENTS.md`, `test_delegate.py`.
+
+### ISSUE-008: 맡긴 일이 아무것도 안 하고 '성공'으로 끝남 — 답 빈 실행·권한 거절 (2026-12-13, 총괄이 작업반장 도구 고치기를 맡겨 본 실험)
+- **증상**: `run --cd <작업폴더> --write --prompt-file …` 로 코드 수정을 맡겼더니 ① 안티그래비티(262a161)가 7초 만에 빈 답으로 끝났는데 `engine=agy … seconds=7.0`, 종료 0 — 성공처럼 보였다. 로그: `jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied`. ② `--engine codex --write` 는 파일 읽는 명령부터 `approval request failed` 로 거절돼 "실행 권한이 있는 작업공간에서 다시 요청해 달라"는 답만 남겼다.
+- **원인**: `_failure_kind` 가 '정상 종료·막힘 말 없음'이면 답이 비어도 `ok` 였다. `--write` 는 이 PC 에서 명령 실행 권한을 주지 못한다(안티그래비티 headless 는 물을 수 없어 거절, Codex 윈도우 샌드박스도 거절).
+- **해결**: 답이 비면 `error`, 권한 자동 거절 문구면 `denied` — 그 엔진의 남은 계정은 건너뛰고 다음 엔진으로. SKILL.md 사용법에 '코드 고치고 시험 돌리는 일은 `--full` + 따로 작업 폴더'.
+- **시험**: `python -m pytest -q skills/util-ai-delegate`.
+- → 노하우: `SKILL.md` '고칠 때'(답 비면 실패·denied 줄), 사용법 `--full` 설명
+- **관련 파일**: `delegate.py`(`_failure_kind`·`cmd_run` 계정 고르기), `test_delegate.py`(`test_empty_or_denied_run_is_not_success`).
+
 ### ISSUE-001: 교사 PC에서 실제 CLI 로그인·전환 확인 (2026-12-12)
 - **상태**: 🔵 진행 중
 - **한 일**: 기본 계정으로 Codex `PONG`(4.4초)·Antigravity `PONG`(8.2초)·`accounts` 확인 (Claude Code, 12-12).

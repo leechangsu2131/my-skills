@@ -829,17 +829,100 @@ def check_report(text: str, since: datetime | None, knowhow_mtime: datetime | No
     return out
 
 
+def unmarked_sent(drafts: list[dict]) -> list[str]:
+    """승인 [x] 인데 '보냄' 줄이 없고 sent.log 에는 같은 글이 있는 칸 — drafts.md 를 통째로 다시 써서 보냄 표시가 지워진 것(ISSUE-037)."""
+    return [f"⚠ [drafts] `{d['title']}` 는 sent.log 에 이미 보낸 글인데 '- 보냄:' 줄이 없음 — drafts.md 를 통째로 다시 써서 지운 듯. "
+            f"sent.log 시각으로 `- 보냄:` 줄을 되살리고, 앞으로 drafts.md 는 칸 안 줄만 고친다."
+            for d in drafts if d["approved"] and not d["sent"] and d["text"].strip()
+            and _recently_sent(d["title"], d["text"], hours=24 * 7)]
+
+
+def sent_since(since: datetime | None) -> dict[str, bool]:
+    """sent.log 에서 since 이후(없으면 최근 3시간) 블록의 작업자 이름 → 성공 여부(한 번이라도 ✉ 성공이면 True, ISSUE-038)."""
+    path = data_dir(SKILL) / "sent.log"
+    if not path.is_file():
+        return {}
+    cutoff = since or (datetime.now() - timedelta(hours=3))
+    out: dict[str, bool] = {}
+    raw = path.read_text(encoding="utf-8", errors="replace").strip()
+    for block in re.split(r"\n{2,}(?=\[\d{4}-\d\d-\d\d \d\d:\d\d\] )", raw):
+        lines = block.lstrip().splitlines()
+        if not lines:
+            continue
+        m = re.match(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d)\]\s+(.+)$", lines[0])
+        if not m:
+            continue
+        try:
+            ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+        if ts < cutoff:
+            continue
+        name = re.sub(rf"\s+(?:https?://\S+|{re.escape(NEW_CHAT)})\s*$", "", m.group(2)).strip()
+        if not name:
+            continue
+        arrow = next((ln for ln in reversed(lines) if ln.startswith("→")), "")
+        res = arrow[1:].strip() if arrow else ""
+        ok = res.startswith("✉") and "보내지 못했습니다" not in res
+        out[name] = out.get(name, False) or ok
+    return out
+
+
+def _split_commas(text: str) -> list[str]:
+    """괄호 밖의 쉼표로만 나눈다('170(확인, 커밋), 171(계속)' 같은 항목 처리)."""
+    items, cur, depth = [], [], 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+        elif ch == "," and depth == 0:
+            items.append("".join(cur))
+            cur = []
+            continue
+        cur.append(ch)
+    items.append("".join(cur))
+    return items
+
+
+def check_sent_claims(text: str, sent: dict[str, bool]) -> list[str]:
+    """'한 일' 절의 '보냄:' 주장을 sent.log 결과(sent_since)와 대조한다(ISSUE-038)."""
+    done = next((v for k, v in report_parts(text).items() if k.startswith("한 일")), [])
+    out, seen = [], set()
+    for line in done:
+        m = re.match(r"^(?:-\s*)?보냄\s*:\s*(.*)$", line.strip())
+        if not m:
+            continue
+        rhs = m.group(1).strip()
+        if not rhs or rhs == "-" or rhs.startswith("없음"):
+            continue
+        for item in _split_commas(rhs):
+            name = re.split(r"[(\u2014]", item, maxsplit=1)[0].strip().strip("`").strip()
+            if not name or name == "없음" or name in seen:
+                continue
+            seen.add(name)
+            if name not in sent:
+                out.append(f"⚠ [보냄] `{name}` 을 보냈다고 적었는데 이번 바퀴 sent.log 에 없음 — "
+                           f"`send` 로 보냈는지 확인하고, 안 갔으면 보내거나 보고를 고친다.")
+            elif not sent[name]:
+                out.append(f"⚠ [보냄] `{name}` 은 sent.log 에 보내기 실패·확인 못 함으로 남음 — "
+                           f"채팅을 보고 '한 일'을 고친다.")
+    return out
+
+
 def cmd_check(group: str, path: Path) -> None:
     prev = [p for p in sorted(reports_dir().glob(_BAD_NAME.sub("_", group) + "-*.md")) if p != path]
     since = report_time(prev[-1]) if prev else None
     mt = lambda p: datetime.fromtimestamp(p.stat().st_mtime) if p.is_file() else None
     dp = drafts_path()
     notes = notes_path()
+    text = path.read_text(encoding="utf-8")
     answers = report_parts(prev[-1].read_text(encoding="utf-8")).get("상위 답", []) if prev else []
-    found = check_report(path.read_text(encoding="utf-8"), since, mt(knowhow_path(group)),
-                         mt(Path(__file__).resolve().parent / "KNOWHOW.md"),
-                         parse_drafts(dp.read_text(encoding="utf-8")) if dp.is_file() else [],
+    drafts = parse_drafts(dp.read_text(encoding="utf-8")) if dp.is_file() else []
+    found = check_report(text, since, mt(knowhow_path(group)),
+                         mt(Path(__file__).resolve().parent / "KNOWHOW.md"), drafts,
                          len(unread_notes(notes.read_text(encoding="utf-8"))) if notes.is_file() else 0, answers)
+    found = check_sent_claims(text, sent_since(since)) + unmarked_sent(drafts) + found
     warns = [x for x in found if x.startswith("⚠")]
     print(f"보고 점검: {path.name}")
     print("\n".join(found) if found else "")
@@ -915,14 +998,18 @@ def cmd_judge(args: list[str]) -> None:
 
 
 _SENT_HEAD = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d)\] (.*)$", re.M)
+SHORT_TEXT = 40   # '계속' 같은 짧은 글은 같은 글을 또 보낼 일이 있어 3시간만, 긴 지시는 7일 동안 같은 글을 막음
 
 
-def _recently_sent(title: str, text: str, hours: float = 3) -> bool:
+def _recently_sent(title: str, text: str, hours: float | None = None) -> bool:
     """sent.log 에 같은 작업자·같은 글이 hours 안에 있나 — '확인 못 함'으로 보냄 표시가 안 남아도 다시 안 보내게(ISSUE-036).
-    한 기록은 '[시각] 이름 주소 / 글(빈 줄이 있을 수 있음) / → 결과' — 글 전체가 같아야 같은 글(ISSUE-037)."""
+    drafts.md 의 '보냄' 줄이 손 편집으로 지워져도 긴 글은 7일 동안 다시 안 나간다(ISSUE-037).
+    한 기록은 '[시각] 이름 주소 / 글(빈 줄이 있을 수 있음) / → 결과' — 글 전체가 같아야 같은 글(ISSUE-039)."""
     path = data_dir(SKILL) / "sent.log"
     if not path.is_file():
         return False
+    if hours is None:
+        hours = 3 if len(text.strip()) < SHORT_TEXT else 24 * 7
     since = datetime.now() - timedelta(hours=hours)
     log = path.read_text(encoding="utf-8", errors="replace")
     heads = list(_SENT_HEAD.finditer(log))
@@ -964,9 +1051,9 @@ def cmd_send(args: list[str]) -> None:
             print(f"✋ {d['title']}: 안 보냄 — 같은 작업자에게 보낼 초안이 이번에 이미 하나 있음(맨 아래 것만). 남은 칸은 지우거나 다음에")
             continue
         if "--resend" not in args and _recently_sent(d["title"], d["text"]):
-            print(f"✋ {d['title']}: 안 보냄 — 같은 글을 3시간 안에 이미 보냈음(확인 못 했어도 갔을 수 있음). 채팅을 보고 정말 안 갔으면 --resend")
+            print(f"✋ {d['title']}: 안 보냄 — 같은 글을 이미 보냈음(sent.log, 짧은 글 3시간·긴 글 7일 — 확인 못 했어도 갔을 수 있음). 채팅을 보고 정말 안 갔으면 --resend")
             if card:
-                seen_cards.add(card.get("key"))   # 옛 초안이 대신 나가지 않게(ISSUE-037)
+                seen_cards.add(card.get("key"))   # 옛 초안이 대신 나가지 않게(ISSUE-039)
             continue
         why = check_send(d, card, judged=judged, allow_closed=True)
         if why:

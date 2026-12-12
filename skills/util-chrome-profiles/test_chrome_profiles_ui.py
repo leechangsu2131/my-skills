@@ -3121,3 +3121,31 @@ def test_antigravity_icon_grey_pause_blue_play(qapp):
     g, b = spent.pixelColor(2, 8), left.pixelColor(2, 8)   # 네모 테두리 안쪽 바탕색
     assert abs(g.red() - g.blue()) < 20 and b.blue() > b.red() + 80
 
+
+def test_launch_respects_this_pc_window_limit_and_gap(qapp, tmp_path, monkeypatch):
+    """학교 PC 처럼 램이 적으면 이 PC 만 '창 최대 n개·간격 x초' — 넘으면 줄 서서 창이 닫히길 기다린다(ISSUE-098)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        for k in ("Profile 1", "Profile 2", "Profile 3"):
+            mgr.profile_info[k]["exe"] = r"C:\Chrome\chrome.exe"
+        monkeypatch.setattr(cp, "browser_has_window", lambda exe: True)
+        launched, timers = [], []
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args: launched.append(args[-1]))
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: timers.append(ms))
+        mgr.cfg["pc_limits"] = {cp.writer_lock.this_pc(): {"max_windows": 2, "launch_gap": 3}}
+        mgr.windows = {11: {"key": "Profile 9"}}            # 이미 창 1개
+        mgr.launch_queue = [("Profile 1", "u1", True), ("Profile 2", "u2", True), ("Profile 3", "u3", False)]
+        mgr.launch_next()
+        assert launched == ["u1"] and timers[-1] == 3000      # 간격 3초
+        mgr.launch_next()                                     # 창 2개(1 + 방금 띄운 것) — 새 창은 기다리고 새 탭 먼저
+        assert launched == ["u1", "u3"]
+        mgr.launch_next()
+        assert launched == ["u1", "u3"] and timers[-1] == 10_000 and mgr.launch_queue[0][0] == "Profile 2"
+        mgr._launched_at = []                                 # 띄운 창이 닫힘
+        mgr.windows = {}
+        mgr._limit_retry = False
+        mgr.launch_next()
+        assert launched == ["u1", "u3", "u2"] and not mgr.launch_queue
+    finally:
+        mgr.close()
+

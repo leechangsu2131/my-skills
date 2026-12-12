@@ -6473,6 +6473,29 @@ class Manager(QMainWindow):
             QMessageBox.information(self, title,
                                     "아래 프로필은 Claude 창이 준비되지 않아 건너뛰었습니다:\n" + "\n".join(labels[:12]))
 
+    def pc_limit(self, name: str, default: float) -> float:
+        """이 PC 에만 쓰는 제한(ISSUE-098) — 공유 설정 'pc_limits' 아래 PC 이름별로 둔다(학교 PC 는 램이 적음)."""
+        value = ((self.cfg.get("pc_limits") or {}).get(writer_lock.this_pc()) or {}).get(name)
+        return value if isinstance(value, (int, float)) else default
+
+    def set_pc_limits(self, *_):
+        pc = writer_lock.this_pc()
+        most, ok = QInputDialog.getInt(
+            self, "이 PC 창 수 제한", f"[{pc}] 동시에 열어 둘 크롬 창 수 최대 (0 = 제한 없음)\n"
+            "이만큼 열려 있으면 '이어서'·일괄 열기의 새 창은 하나가 닫힐 때까지 줄 서서 기다립니다.",
+            int(self.pc_limit("max_windows", 0)), 0, 60, 1)
+        if not ok:
+            return
+        gap, ok = QInputDialog.getDouble(
+            self, "이 PC 창 수 제한", f"[{pc}] 새 창을 띄우는 간격(초) — 늘리면 CPU 가 한꺼번에 몰리지 않습니다 (기본 0.4)",
+            float(self.pc_limit("launch_gap", 0.4)), 0.4, 60.0, 1)
+        if not ok:
+            return
+        self.cfg.setdefault("pc_limits", {})[pc] = {"max_windows": most, "launch_gap": gap}
+        self.save()
+        self.statusBar().showMessage(f"{pc}: 창 최대 {most or '제한 없음'}{'개' if most else ''}, 간격 {gap:g}초", 8000)
+        self.launch_next()
+
     def launch_next(self):
         """대기열 (프로필 키, 주소, 새 창?) 을 0.4초 간격으로 하나씩 띄운다(한꺼번에 띄우면 버벅임).
         새 창이 아니면 그 프로필의 마지막 창에 새 탭으로 열린다(창이 없으면 새 창).
@@ -6492,7 +6515,23 @@ class Manager(QMainWindow):
                 self._cold_retry = True
                 QTimer.singleShot(1000, lambda: (setattr(self, "_cold_retry", False), self.launch_next()))
             return
+        most = int(self.pc_limit("max_windows", 0))
+        recent = [t for t in self.__dict__.get("_launched_at", []) if time.time() - t < 20]
+        if most and self.launch_queue[idx][2] and len(self.windows) + len(recent) >= most:   # 새 창만 센다(탭은 그대로)
+            tabs = [i for i, q in enumerate(self.launch_queue) if not q[2]]
+            if tabs:   # 창이 꽉 찼으면 새 탭 요청 먼저
+                idx = tabs[0]
+            else:
+                if not self.__dict__.get("_limit_retry"):
+                    self._limit_retry = True
+                    self.statusBar().showMessage(f"창 {most}개 제한 — 남은 {len(self.launch_queue)}개는 창이 닫히면 엽니다", 10000)
+                    QTimer.singleShot(10_000, lambda: (setattr(self, "_limit_retry", False), self.launch_next()))
+                return
         key, url, new_window = self.launch_queue.pop(idx)
+        if new_window:
+            self._launched_at = [t for t in self.__dict__.get("_launched_at", []) if time.time() - t < 20] + [time.time()]
+        if key in self.pending_continue:   # 줄 서서 기다린 만큼 '이어서' 기한을 띄운 때부터 다시 잰다
+            self.pending_continue[key] = time.time() + 300
         info = self.profile_info[key]
         exe_name = os.path.basename(str(info["exe"])).lower()
         if not browser_has_window(exe_name):
@@ -6509,7 +6548,7 @@ class Manager(QMainWindow):
         subprocess.Popen(args)
         QTimer.singleShot(5000, lambda: self.update_render_hint(force=True))   # 새로 켜졌으면 안내를 다시 본다
         if self.launch_queue:
-            QTimer.singleShot(400, self.launch_next)
+            QTimer.singleShot(int(self.pc_limit("launch_gap", 0.4) * 1000), self.launch_next)
         else:   # 마지막 창을 띄웠으면 '열고 최근 대화로'·프로젝트 시작 마무리를 예약(전에는 다음 열기 때까지 안 돼
             self.schedule_project_start()   # '앞선 창이 준비 중'으로 막힘 — 교사 보고 2026-12-04, ISSUE-060)
 
@@ -10291,6 +10330,7 @@ class Manager(QMainWindow):
         sub.addAction("시작 페이지(onStartup)·테마 일괄 설정…", self.open_startup_settings)
         sub.addAction("🌙 모든 Chrome 프로필 어둡게 (고른 프로필이 있으면 그것만)…", self.make_profiles_dark)
         sub.addAction("메모 계정 추가… (크롬 프로필 없는 ChatGPT 등)", self.add_memo_account)
+        sub.addAction("🐢 이 PC 창 수 제한 (램·CPU 아끼기)…", self.set_pc_limits)
         sub.addAction("진단 로그 폴더 열기", self.open_diagnostic_folder)
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if button else QCursor.pos())

@@ -458,7 +458,8 @@ def _run(args):
         raise ValueError("프롬프트가 비어 있습니다.")
     base_prompt = prompt
     # 안티그래비티 먼저: 주 단위라 안 쓰면 버려진다(교사 결정 12-12). 막히면 Codex 로.
-    engines = [args.engine] if args.engine != "auto" else ["agy", "codex"]
+    # 고치는 일(--write)은 Codex 먼저(월 단위로 넉넉, 고쳐 가며 부리기), 가벼운·반복·실행 일은 Antigravity 먼저(주 단위라 안 쓰면 버려짐) — 교사 결정 12-13
+    engines = [args.engine] if args.engine != "auto" else (["codex", "agy"] if args.write else ["agy", "codex"])
     now = datetime.now(timezone.utc)
     choices = []
     pauses = {}

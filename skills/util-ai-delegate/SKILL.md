@@ -49,6 +49,17 @@ python skills/util-ai-delegate/delegate.py run --cd C:\경로\my-skills --write 
 
 `--full` 은 보호 장치 없이 돌린다(9222 Chrome 조작·공유기 설정·PC 명령이 필요한 일). `--write`를 생략하면 Codex는 읽기 전용으로 실행한다. 계정 추가 후 표시되는 로그인 절차를 사람이 진행한다. Codex는 기기 로그인 화면에서 코드를 확인하며, Antigravity는 로그인 브라우저를 사용한다. 두 번째 Antigravity 계정 분리는 실험적이므로 해당 계정의 크롬 프로필에서 첫 로그인 시험이 필요하다.
 
+## 외출 중 돌리기 (12-12 첫 시험)
+
+```powershell
+python skills/util-ai-delegate/away_loop.py 12   # 한 시간마다 작업반장 '전체 한 바퀴'를 12번
+```
+
+- 선생님이 직접 켠다. 창을 닫으면 멈춘다. 기록은 데이터 폴더 `away\`에 남고, 돌아오면 Claude Code에 "away 기록 정리해 줘"라고 하면 된다.
+- 한 바퀴는 `run --full`로 Codex 계정을 돌려 가며 맡긴다. 여쭐 것은 drafts '선생님 판단'에 모인다. 배포·삭제·돈·학생 화면은 하지 않는다.
+- 모든 계정이 막히면(exit 3) 한 시간 쉬고 다시 한다.
+- Claude Code가 이것을 무인으로 켜거나 자기 권한 설정을 고치는 일은 자동 검사가 막는다. 그래서 `~/.claude/settings.json`의 `autoMode.allow`에 선생님이 직접 적어 두었다(12-12). 이 설정은 새 대화부터 적용된다.
+
 ## 엔진과 계정
 
 - ChatGPT 무료 계정은 월 단위 사용량이 비교적 넉넉한 편이라 긴 작업에 먼저 쓴다.
@@ -66,6 +77,8 @@ python skills/util-ai-delegate/delegate.py run --cd C:\경로\my-skills --write 
 - 정상 종료 + 답이 있으면 성공 — 답 글 안의 '429'·'rate limit' 으로 막힘 판정하지 않는다 (→ ISSUE-002).
 - `default` = 지금 ChatGPT 데스크톱에 로그인된 계정(바뀔 수 있음). 같은 계정을 이름으로도 등록하면 남은 %가 둘에 똑같이 보인다.
 - 계정 추가는 `add codex a2 --email 메일` — 기기 코드 로그인은 계정마다 ChatGPT 보안 설정을 켜야 해서 막히므로(12-12), 브라우저 로그인 링크를 그 이메일의 크롬 프로필(Local State)로 연다. 사람은 '계속'만. 로그인은 계정 폴더에 남아 밖에서 다시 할 일 없음.
+- 로그인 자동 클릭(`login_clicker.py`): 창은 그 프로필의 AppUserModelID(`Chrome.UserData.ProfileN`, Default=`Chrome`)로 골라야 다른 프로필의 묵은 로그인 탭을 안 누른다. 클릭은 InvokePattern 먼저(백그라운드 창도 됨), 문서는 주소(ValuePattern)가 openai·google·1455 인 것. 구글 동의 화면은 이메일보다 '계속'을 먼저 본다. 비밀번호는 `.env` `UTIL_AI_DELEGATE__PW_<로컬파트>` 또는 `__GOOGLE_PW` 에서만, 출력·로그 금지. 전화번호 요구 → 종료 2 → 매니저에 x 표시 (→ ISSUE-001).
+- 반복 실행 로그는 바퀴 **시작 때 먼저** 한 줄 쓴다. 끝에만 쓰면 도중에 꺼진 바퀴가 흔적 없이 사라진다 (→ ISSUE-004).
 - 계정 이름은 영문·숫자·`._-` 만(`a2`, `chatgpt3`). 크롬 프로필 매니저 막힘 시각과 맞추려면 `--email` 을 적는다.
 
 ## 문서

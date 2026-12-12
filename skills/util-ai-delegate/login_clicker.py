@@ -5,6 +5,9 @@ OpenAI 로그인 → 'Google 계정으로 계속하기' → 구글 계정 고르
 Antigravity: 구글 계정 고르기 → 동의 → antigravity.google/oauth-callback 주소를 'CALLBACK <주소>' 로 출력하고 끝.
 전화번호 확인이 나오면 넘길 수 없으므로 종료 코드 2로 끝낸다. 구글 비밀번호 화면이면 환경 변수
 LOGIN_CLICKER_PASSWORD 로 채우고, 없으면 종료 코드 3. --profile 을 주면 그 크롬 프로필 창에서만 누른다.
+--memo: 구글 아닌 메모 계정(게스트 창) — 녹화해 둔 사람 절차(recipes/openai_email_login.json)를 그대로:
+이메일 → 계속, 비밀번호 → 계속, 메일로 온 코드(mail_code.py 가 IMAP 으로 꺼냄) → 계속. 코드를 못 꺼내면
+'NEED_CODE 사유' 를 출력하고 사람이 코드를 넣을 때까지 기다린다.
 """
 from __future__ import annotations
 
@@ -129,6 +132,70 @@ def _click(c, why):
         return False
 
 
+MEMO = False
+STARTED = None      # 클리커 시작 시각(UTC) — 이보다 먼저 온 코드 메일은 옛것
+CODE_STATE = {}     # 'tried': 코드 꺼내기를 이미 했음(못 꺼냈으면 사람 몫)
+FILLS = {}          # 페이지별 채운 횟수 — 두 번째부터는 글자를 하나씩 쳐 넣는다
+
+
+def _fill(w, box, text, url):
+    """입력란 채우기. 처음엔 접근성 SetValue, 같은 화면에서 또 채우게 되면(값이 안 먹은 것) 글자를 하나씩 친다.
+    값은 출력하지 않는다."""
+    n = FILLS[url] = FILLS.get(url, 0) + 1
+    vp = box.GetPattern(auto.PatternId.ValuePattern)
+    if n == 1 and vp:
+        vp.SetValue(text)
+        return
+    _bring_front(w.NativeWindowHandle)
+    box.SetFocus()
+    auto.SendKeys("{Ctrl}a{Delete}", waitTime=0.1)
+    for ch in text:   # 특수 문자({ } + ^ % 등)가 단축키로 읽히지 않게 글자 그대로
+        auto.SendUnicodeChar(ch)
+    time.sleep(0.2)
+
+
+def _memo_step(w, ctrls, url, email):
+    """메모 계정 OpenAI 로그인 화면 하나. 처리했으면 결과, 이 화면이 아니면 False."""
+    if "auth.openai.com" not in url and "openai.com/log-in" not in url:
+        return False
+    edits = [c for c in ctrls if c.ControlTypeName == "EditControl"]
+    nxt = next((c for c in ctrls if c.ControlTypeName == "ButtonControl" and c.Name.strip() in ("계속", "Continue")), None)
+    if "email-verification" in url:
+        box = next((c for c in edits if any(k in c.Name for k in ("코드", "Code", "code"))), edits[0] if edits else None)
+        if not box or not nxt:
+            return None
+        if not CODE_STATE.get("tried"):
+            CODE_STATE["tried"] = True
+            import mail_code
+            print("메일함에서 코드 찾는 중…", flush=True)
+            code, why = mail_code.wait_code(email, mail_code._env(), STARTED, wait=120)
+            if not code:
+                print(f"NEED_CODE {why} — 메일에서 코드를 보고 창에 직접 넣으세요(기다림)", flush=True)
+            CODE_STATE["code"] = code
+        if not CODE_STATE.get("code"):
+            return None   # 사람이 넣는 중 — 기다린다
+        _fill(w, box, CODE_STATE["code"], url)
+        return "clicked" if _click(nxt, "메일 코드 넣고 계속") else None
+    if "password" in url:
+        password = os.environ.get("LOGIN_CLICKER_PASSWORD", "")
+        if not password:   # 메모 계정은 사람이 넣으면 되므로 끊지 않고 기다린다
+            if not CODE_STATE.get("pw_told"):
+                CODE_STATE["pw_told"] = True
+                print("NEED_PASSWORD .env 에 이 계정 비밀번호가 없음 — 창에 직접 넣으세요(기다림)", flush=True)
+            return None
+        box = next((c for c in edits if any(k in c.Name for k in ("비밀번호", "Password"))), edits[0] if edits else None)
+        if box and nxt:
+            _fill(w, box, password, url)
+            return "clicked" if _click(nxt, "비밀번호 넣고 계속") else None
+        return None
+    if "log-in" in url or "sign" in url:
+        box = next((c for c in edits if any(k in c.Name for k in ("이메일", "Email", "email"))), edits[0] if edits else None)
+        if box and nxt:
+            _fill(w, box, email, url)
+            return "clicked" if _click(nxt, "이메일 넣고 계속") else None
+    return None
+
+
 def step(email):
     """한 번 훑어 할 일이 있으면 한다. 'phone' / 'done' / 'clicked' / None."""
     for w, doc, url in _pages():
@@ -152,6 +219,11 @@ def step(email):
             return "phone"
         if "1455" in url or ("openai.com" in url and any(k in text for k in DONE) and "log-in" not in url):
             return "done"
+        if MEMO:
+            result = _memo_step(w, ctrls, url, email)
+            if result is not False:
+                return result
+            continue   # 메모 계정은 구글 화면을 누르지 않는다
         buttons = [c for c in ctrls if c.ControlTypeName in ("ButtonControl", "HyperlinkControl", "ListItemControl")]
         if "openai.com/log-in" in url or "openai.com/sign" in url:
             for c in buttons:
@@ -202,8 +274,12 @@ def main(argv=None):
     ap.add_argument("email")
     ap.add_argument("--profile", default="", help="크롬 프로필 폴더(예: 'Profile 23', 'Default') — 주면 그 창만")
     ap.add_argument("--seconds", type=int, default=180)
+    ap.add_argument("--memo", action="store_true", help="구글 아닌 메모 계정: 이메일·비밀번호·메일 코드로 로그인")
     a = ap.parse_args(argv)
-    global PROFILE_ID
+    global PROFILE_ID, MEMO, STARTED
+    from datetime import datetime, timedelta, timezone
+    MEMO = a.memo
+    STARTED = datetime.now(timezone.utc) - timedelta(seconds=60)
     if a.profile:
         PROFILE_ID = "Chrome" if a.profile == "Default" else "Chrome.UserData." + a.profile.replace(" ", "")
     if PROFILE_ID:   # 부르는 쪽이 로그인 링크를 새 창으로 열기 전에 지금 창들을 기억
@@ -231,7 +307,7 @@ def main(argv=None):
         if result == "done":
             return 0
         if result == "need_password":
-            print("구글 비밀번호 화면 — .env 에 비밀번호가 없어 멈춤", flush=True)
+            print("비밀번호 화면 — .env 에 비밀번호가 없어 멈춤", flush=True)
             return 3
         time.sleep(2 if result == "clicked" else 1.5)
     new = [w for w in auto.GetRootControl().GetChildren() if w.ClassName.startswith("Chrome_WidgetWin")

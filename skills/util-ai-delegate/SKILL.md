@@ -65,7 +65,7 @@ python skills/util-ai-delegate/away_loop.py 12   # 한 시간마다 작업반장
 
 - **Antigravity를 먼저 쓴다**(교사 결정 12-12). 주 단위라 그 주에 안 쓰면 버려진다. 계정이 막히면 다음 Antigravity 계정으로, 다 막히면 Codex로 넘어간다.
 - ChatGPT(Codex) 무료 계정은 월 단위로 넉넉해서 Antigravity가 다 막혔을 때 받는다.
-- **메모 계정(📝, 구글 아닌 ChatGPT 계정)**: 구글 계정을 만들 필요 없다. `add-all codex` 가 크롬 프로필 매니저 `memo_accounts` 의 이메일도 차례로 하며, 로그인 링크를 **크롬 게스트 창**으로 연다(다른 로그인이 안 섞임). 이메일·비밀번호·메일로 온 코드는 사람이 직접 넣는다(클리커 없음). 매니저 칸은 `memo:N` 키로 맞춘다(12-13).
+- **메모 계정(📝, 구글 아닌 ChatGPT 계정)**: 구글 계정을 만들 필요 없다. `add-all codex` 가 크롬 프로필 매니저 `memo_accounts` 의 이메일도 차례로 하며, 로그인 링크를 **크롬 게스트 창**으로 연다(다른 로그인이 안 섞임). 이메일·비밀번호·메일 코드는 클리커(`--memo`)가 사람이 하던 순서대로 넣는다(아래 '매달 다시 로그인'). `.env` 에 값이 없으면 `NEED_…` 한 줄을 남기고 사람이 넣을 때까지 기다린다. 매니저 칸은 `memo:N` 키로 맞춘다(12-13).
 - **학교 PC**: 로그인은 PC 마다 따로 — `git pull` 뒤 `add-all agy`·`add-all codex` 한 번(비밀번호는 OneDrive `.env` 공유). 하루 몫 세기는 PC 마다 따로라 외출 반복(away_loop)은 집 PC 에서만 돌린다.
 - **ChatGPT 30일 창은 처음 쓰는 순간 시작한다**(기록의 `window_minutes` 43200, 12-13 확인: hansoyeon080 첫 'OK' 02:27 → 다시 참 1/12 02:27, 166 은 매니저 예상 1/08 → 실제 첫 사용 뒤 1/11). 한 번도 안 쓴 계정은 다시 차는 날이 계속 뒤로 밀리므로, 등록하자마자 한 줄 시험(`Reply with exactly: OK`)을 보내 창을 시작시킨다 — `add`/`add-all codex` 가 이미 한다(교사 12-13).
 - 자동 선택 순서: Antigravity → Codex. 각 엔진 안에서는 마지막 사용이 오래된 계정부터 고른다. 동률이면 `default`가 먼저다.
@@ -75,6 +75,23 @@ python skills/util-ai-delegate/away_loop.py 12   # 한 시간마다 작업반장
 - 남은 사용량은 Codex 가 실행마다 남기는 기록(`rate_limits`)에서 읽는다 — `accounts` 에 '남은 %·다시 참'. 앱 표시와 같다. 크롬 프로필 매니저 `quota_pauses` 는 손으로 적어 틀릴 수 있어 막는 데 쓰지 않고, 거꾸로 이쪽 값으로 매니저를 맞춘다 (→ ISSUE-003, ISSUE-006).
 - 성공하면 최종 답과 마지막 줄의 엔진·계정·걸린 시간을 출력한다. 전체 CLI 출력은 데이터 폴더의 `runs`에 기록한다.
 - Codex 프롬프트가 길면 설치된 CLI 도움말에서 표준 입력 지원을 확인한 뒤 stdin으로 보낸다.
+
+## 매달 다시 로그인 (12-13, 녹화해서 만든 절차)
+
+```powershell
+python skills/util-ai-delegate/delegate.py relogin codex --memo      # 메모 계정 5개만
+python skills/util-ai-delegate/delegate.py relogin codex              # default 빼고 전부
+python skills/util-ai-delegate/delegate.py relogin codex yi2131-21    # 하나만
+```
+
+- 절차는 교사가 손으로 한 것을 녹화(`login_recorder.py`)해 실수를 뺀 것: `recipes/openai_email_login.json`. 이메일 → 계속 → 비밀번호 → 계속 → **메일 코드** → 계속 → `127.0.0.1:1455/success`.
+- 사람이 웹메일을 열어 코드를 보던 단계는 `mail_code.py` 가 IMAP 으로 꺼낸다. 클리커가 시작한 뒤 온 OpenAI 메일의 6자리만 쓴다.
+- 비밀값은 **OneDrive `96. 인증\.env` 에만**. 키는 이메일 전체를 대문자로 하고, 글자·숫자가 아닌 것은 `_` 로 바꾼다(`yi2131@nate.com` → `YI2131_NATE_COM`). 아이디만 쓰면 hotmail·nate 가 겹친다.
+  - `UTIL_AI_DELEGATE__PW_<키>`: ChatGPT 비밀번호
+  - `UTIL_AI_DELEGATE__MAILPW_<키>`: 메일함 IMAP 비밀번호(없으면 PW_). 2단계 인증이면 앱 비밀번호
+  - `UTIL_AI_DELEGATE__MAIL_<키>`: 코드가 오는 메일함이 다를 때 그 주소. 이때 MAILPW 키는 그 주소로 만든다
+- 네이버·네이트는 메일 설정에서 **IMAP 사용**을 켜야 한다. hotmail(마이크로소프트가 2024-09 비밀번호 IMAP 차단)과 학교 메일(gyo6.net)은 IMAP 으로 못 읽는다. OpenAI 메일을 네이버로 **자동 전달**해 두고 `MAIL_<키>` 를 적는다. 안 하면 그 계정만 코드를 사람이 넣는다.
+- 새 절차를 녹화하려면 `python login_recorder.py <이름>` 을 켜고 손으로 한 번 한 뒤 Ctrl+C. 값은 종류(`{EMAIL}`·`{CODE}`·`{PASSWORD}`)만 남는다. 비밀번호 칸은 읽지도 않는다. 녹화본은 `my-skills-data\util-ai-delegate\recordings`.
 
 ## 고칠 때
 
@@ -96,6 +113,7 @@ python skills/util-ai-delegate/away_loop.py 12   # 한 시간마다 작업반장
 - 잇달아 로그인하면 새 창이 가려져 페이지가 안 그려지고(UIA 에 안 보임) 클리커가 180초 뒤 포기하는 일이 있다. 혼자 다시 하면 된다 — `add-all` 은 실패하면 한 번 더 한다. 포기할 때 클리커가 본 창·주소를 한 줄로 남긴다(12-12 172·174).
 - 로그인 순서: **클리커를 먼저 띄운다** → 클리커가 그 프로필의 지금 창들을 기억하고 `READY`를 출력한다 → 그다음 링크를 새 창으로 연다. 클리커는 기억한 옛 창(남은 로그인 창·작업자 대화)은 건드리지 않는다. 옛 로그인 창을 누르면 다른 로그인의 코드가 나와 실패한다(12-12 changsu423, 옛 창 3개) (→ ISSUE-005).
 - 반복 실행 로그는 바퀴 **시작 때 먼저** 한 줄 쓴다. 끝에만 쓰면 도중에 꺼진 바퀴가 흔적 없이 사라진다 (→ ISSUE-004).
+- 메모 계정 클리커: 입력은 처음엔 접근성 SetValue, 같은 화면에서 또 채우게 되면 글자를 하나씩 친다(`SendUnicodeChar` — 특수 문자를 단축키로 읽지 않게). 구글 화면은 누르지 않는다. 녹화 정리(`recipe`)는 칸 값을 **칸이 있던 페이지**로 묶는다. 칸을 떠나는 순간엔 이미 다음 페이지라서다 (→ ISSUE-007).
 - 계정 이름은 영문·숫자·`._-` 만(`a2`, `chatgpt3`). 크롬 프로필 매니저 막힘 시각과 맞추려면 `--email` 을 적는다.
 
 ## 문서

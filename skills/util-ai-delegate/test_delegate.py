@@ -274,3 +274,53 @@ def test_manager_sync_uses_memo_key_for_memo_accounts(monkeypatch, tmp_path):
     assert d._sync_manager("codex", {"email": "lee@x.net", "used_percent": 20.0, "resets_at": "2026-12-30T00:00:00+00:00"})
     assert json.loads(config.read_text(encoding="utf-8"))["quota_scores"] == {"memo:1": 80}
 
+
+
+def test_relogin_keeps_name_email_and_pause(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    state = d._state()
+    state["codex"]["yi"] = {"email": "yi@nate.com", "paused_until": "2026-12-31T00:00:00+00:00",
+                            "last_used": None, "status": "ok"}
+    d._save(state)
+    calls = []
+
+    def fake_login(engine, name, email):
+        calls.append((engine, name, email))
+        st = d._state()
+        assert name not in st[engine]   # 다시 로그인하는 동안엔 빠져 있다(_login 이 '이미 등록됨'으로 막지 않게)
+        st[engine][name] = {"email": email, "paused_until": None, "last_used": None, "status": "ok"}
+        d._save(st)
+        return 0
+
+    monkeypatch.setattr(d, "_login", fake_login)
+    assert d.main(["relogin", "codex"]) == 0
+    assert calls == [("codex", "yi", "yi@nate.com")]   # default 는 빼고
+    assert d._state()["codex"]["yi"]["paused_until"] == "2026-12-31T00:00:00+00:00"
+
+
+def test_relogin_failure_restores_entry(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    state = d._state()
+    state["codex"]["yi"] = {"email": "yi@nate.com", "paused_until": None, "last_used": None, "status": "ok"}
+    d._save(state)
+    monkeypatch.setattr(d, "_login", lambda engine, name, email: 2)
+    assert d.main(["relogin", "codex", "yi"]) == 1
+    assert d._state()["codex"]["yi"]["status"] == "login"
+
+
+def test_mail_code_reads_openai_code_and_keys():
+    import email.message
+    import mail_code as m
+    msg = email.message.EmailMessage()
+    msg["From"] = "OpenAI <noreply@tm.openai.com>"
+    msg["Subject"] = "ChatGPT 코드는 482913입니다"
+    msg.set_content("2026년 12월 13일 요청 코드 482913")
+    assert m.code_in(msg) == "482913"
+    other = email.message.EmailMessage()
+    other["From"] = "네이버 <x@naver.com>"
+    other["Subject"] = "인증번호 111111"
+    assert m.code_in(other) is None
+    assert m.key("yi2131@nate.com") == "YI2131_NATE_COM"
+    vals = {"MAIL_YI2131_HOTMAIL_COM": "box@naver.com", "MAILPW_BOX_NAVER_COM": "s"}
+    assert m.mailbox_for("yi2131@hotmail.com", vals) == ("box@naver.com", "imap.naver.com", "s")
+    assert m.mailbox_for("lee@gyo6.net", {})[1] is None

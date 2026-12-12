@@ -493,6 +493,42 @@ def _open_in_profile(profile, url):
         print(f"크롬을 열지 못했습니다({exc}). 위 링크를 그 계정 크롬에 붙여 넣으세요.")
 
 
+def _chrome_accounts():
+    """(이메일, 프로필 폴더) — Chrome 'Local State' 에서 로그인된 프로필들."""
+    path = Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "User Data" / "Local State"
+    try:
+        cache = json.loads(path.read_text(encoding="utf-8"))["profile"]["info_cache"]
+    except (OSError, ValueError, KeyError):
+        return []
+    return sorted(((info.get("user_name") or "").lower(), folder) for folder, info in cache.items() if info.get("user_name"))
+
+
+def _unavailable(engine, email, folder):
+    """크롬 프로필 매니저에서 교사가 그 서비스에 x 해 둔 계정(profile_options.unavailable_services)."""
+    try:
+        options = json.loads(_quota_config_path().read_text(encoding="utf-8")).get("profile_options", {})
+    except (OSError, ValueError):
+        return False
+    service = "antigravity" if engine == "agy" else engine
+    keys = (f"acct:{email}", f"@Chrome.UserData.{folder.replace(' ', '')}")
+    return any(service in (options.get(k) or {}).get("unavailable_services", []) for k in keys)
+
+
+def _add_all(engine):
+    """x 안 된, 아직 등록 안 된 크롬 계정을 하나씩 로그인시키고 짧게 시험해 남은 %를 채운다."""
+    done = {e.get("email", "").lower() for e in _state()[engine].values()}
+    todo = [(e, f) for e, f in _chrome_accounts() if e not in done and not _unavailable(engine, e, f)]
+    print(f"{engine}: 새로 등록할 계정 {len(todo)}개 — 창이 뜰 때마다 '계속'만 누르세요.")
+    for email, _ in todo:
+        name = re.sub(r"[^A-Za-z0-9_.-]", "", email.split("@")[0]) or "acct"
+        if name in _state()[engine]:
+            name = f"{name}-{len(_state()[engine])}"
+        if _login(engine, name, email) == 0:
+            main(["run", "--engine", engine, "--account", name, "--timeout", "180", "Reply with exactly: OK"])
+    _accounts()
+    return 0
+
+
 def _pause(engine, name, until, hours):
     state = _state()
     if name not in state[engine]:
@@ -529,6 +565,8 @@ def main(argv=None):
     add.add_argument("engine", choices=ENGINES)
     add.add_argument("name")
     add.add_argument("--email", default="")
+    add_all = sub.add_parser("add-all")
+    add_all.add_argument("engine", choices=ENGINES)
     pause = sub.add_parser("pause")
     pause.add_argument("engine", choices=ENGINES)
     pause.add_argument("name")
@@ -554,6 +592,8 @@ def main(argv=None):
             return 0
         if args.command == "add":
             return _login(args.engine, args.name, args.email)
+        if args.command == "add-all":
+            return _add_all(args.engine)
         if args.command == "pause":
             return _pause(args.engine, args.name, args.until, args.hours)
         if args.command == "resume":

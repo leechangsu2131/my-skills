@@ -159,9 +159,15 @@ def wait_code(login_email, vals, since, wait=120):
             try:
                 code = fetch(host, box, pw, since)
             except imaplib.IMAP4.error as exc:
+                if "EOF" in str(exc) and time.time() < end:   # 네이트가 가끔 연결을 끊는다(12-13) — 잠시 뒤 다시
+                    time.sleep(5)
+                    continue
                 reason = f"{box}: IMAP 로그인 실패({str(exc)[:60]})"
                 break
             except OSError as exc:
+                if time.time() < end:
+                    time.sleep(5)
+                    continue
                 reason = f"{box}: 연결 실패({exc})"
                 break
             if code:

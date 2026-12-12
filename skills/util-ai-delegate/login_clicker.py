@@ -152,7 +152,9 @@ def _memo_step(w, ctrls, url, email):
     if "auth.openai.com" not in url and "openai.com/log-in" not in url:
         return False
     edits = [c for c in ctrls if c.ControlTypeName == "EditControl"]
-    if FILLS.get(url) and any(k in c.Name for c in ctrls for k in ("올바르지 않습니다", "Incorrect email", "Wrong email", "잘못된 코드", "Incorrect code")):
+    if any(k in c.Name for c in ctrls for k in ("시도가 너무 많습니다", "Too many")):
+        return "wrong"   # 12-13 makemusicals: 옛 코드를 거듭 넣어 막힘
+    if FILLS.get(url) and any(k in c.Name for c in ctrls for k in ("올바르지 않습니다", "Incorrect email", "Wrong email", "잘못된 코드", "Incorrect code", "유효하지 않", "invalid", "Invalid")):
         return "wrong"   # 다시 넣으면 계정이 잠길 수 있다 — 바로 멈춤(12-13 lee2131 8번 거듭 넣음)
     nxt = next((c for c in ctrls if c.ControlTypeName == "ButtonControl" and c.Name.strip() in ("계속", "Continue")), None)
     if "email-verification" in url:
@@ -169,6 +171,9 @@ def _memo_step(w, ctrls, url, email):
             CODE_STATE["code"] = code
         if not CODE_STATE.get("code"):
             return None   # 사람이 넣는 중 — 기다린다
+        if CODE_STATE.get("pressed"):   # 코드는 한 번만 넣는다. 15초 지나도 이 화면이면 틀린 코드로 보고 멈춤(12-13)
+            return "wrong" if time.time() - CODE_STATE["pressed"] > 15 else None
+        CODE_STATE["pressed"] = time.time()
         _fill(w, box, CODE_STATE["code"], url)
         return "clicked" if _click(nxt, "메일 코드 넣고 계속") else None
     if "password" in url:

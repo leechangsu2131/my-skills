@@ -346,7 +346,7 @@ def _agy_started_today(entry, today=None):
 
 def _sync_manager(engine, entry):
     """크롬 프로필 매니저 칸을 실제 사용량에 맞춘다 — 쓸 때마다 최신화(교사 12-12).
-    코덱스: 수치 = 남은 %, 날짜 = 다시 차는 시각. 안티그래비티: 다 썼으면 다시 차는 시각, 남았으면 비움.
+    코덱스: 수치 = 남은 %, 날짜 = 다시 차는 시각. 안티그래비티: 다 썼으면 ⏸ 다시 차는 시각, 남았으면 quota_left 에 남은 %·다시 차는 시각.
     매니저는 설정 파일이 바뀌면 다른 PC 변경처럼 합쳐 받아들인다."""
     email = (entry.get("email") or "").strip().lower()
     used = entry.get("used_percent")
@@ -363,18 +363,23 @@ def _sync_manager(engine, entry):
         return False   # × 표시한 계정은 건드리지 않는다
     pauses = config.setdefault("quota_pauses", {}).setdefault(svc, {})
     scores = config.setdefault("quota_scores", {})
-    before = (pauses.get(key), scores.get(key))
+    lefts = config.setdefault("quota_left", {}).setdefault(svc, {}) if svc == "antigravity" else {}
+    before = (pauses.get(key), scores.get(key), lefts.get(key))
     reset = _parse_time(entry.get("resets_at"))
     reset_local = reset.astimezone().strftime("%Y-%m-%dT%H:%M") if reset else None
     if svc == "codex":
         scores[key] = max(0, min(100, round(100 - used)))
         if reset_local:
             pauses[key] = reset_local
-    elif used >= AGY_SPENT and reset_local:
-        pauses[key] = reset_local
-    else:
-        pauses.pop(key, None)
-    if (pauses.get(key), scores.get(key)) == before:
+    else:   # 안티그래비티: 다 씀이면 ⏸ 날짜, 아니면 '남음 + 날짜'(quota_left) — 조금 남을 수도 있어서(교사 12-12)
+        if used >= AGY_SPENT and reset_local:
+            pauses[key] = reset_local
+            lefts.pop(key, None)
+        else:
+            pauses.pop(key, None)
+            if reset_local:
+                lefts[key] = {"left": max(0, round(100 - used)), "resets": reset_local}
+    if (pauses.get(key), scores.get(key), lefts.get(key)) == before:
         return False
     fd, tmp_name = tempfile.mkstemp(prefix="config-", suffix=".tmp", dir=path.parent)
     try:

@@ -2669,6 +2669,26 @@ def quota_pause_text(resume_iso: str | None, now_dt: datetime | None = None) -> 
     return f"⏸ {resume:%m/%d %H시}", f"{resume:%Y-%m-%d %H:%M} 갱신 예정 ({remain})"
 
 
+def antigravity_cell(qinfo: tuple[str, str] | None, left: dict | None,
+                     now_dt: datetime | None = None) -> tuple[str, str] | None:
+    """안티그래비티 칸: 다 씀/남음 표시 + 다시 차는 날짜(교사 12-12). left 는 util-ai-delegate 가 쓸 때마다 적는
+    config 'quota_left' 값 {"left": 남은 %, "resets": 다시 차는 시각}. 둘 다 없거나 지난 값이면 None."""
+    base = now_dt or datetime.now()
+    if qinfo:
+        return f"⏸ 다 씀 {qinfo[0].removeprefix('⏸ ')}", qinfo[1]
+    if not isinstance(left, dict):
+        return None
+    try:
+        resets = datetime.fromisoformat(str(left.get("resets")))
+    except ValueError:
+        return None
+    if resets <= base:
+        return None
+    pct = left.get("left")
+    tip = f"안티그래비티 남은 {pct}%" if isinstance(pct, (int, float)) else "안티그래비티 남음"
+    return f"남음 {resets:%m/%d %H시}", f"{tip} · {resets:%Y-%m-%d %H:%M} 다시 참 (util-ai-delegate 가 쓸 때마다 최신화)"
+
+
 def parse_quota_resume(text: str, now_dt: datetime | None = None) -> datetime | None:
     """'2026-12-06 14:00', '12/06 14시', '12/06', '3일 후', '5시간 후' 등을 datetime 으로 해석."""
     s = (text or "").strip()
@@ -5740,7 +5760,8 @@ class Manager(QMainWindow):
         self.cfg_from_file()
         self.apply_widget_settings()
         after = self.cfg_to_file()
-        tree_keys = ("groups", "tags", "memo_accounts", "start_url", "profile_options", "quota_pauses", "quota_scores")
+        tree_keys = ("groups", "tags", "memo_accounts", "start_url", "profile_options", "quota_pauses", "quota_scores",
+                     "quota_left")
         if relinked or any(before.get(k) != after.get(k) for k in tree_keys):
             self.rebuild_tree()
         self.statusBar().showMessage("다른 PC에서 바꾼 공유 설정을 받아들였습니다.", 8000)
@@ -9879,6 +9900,9 @@ class Manager(QMainWindow):
                             item.setText(col, qinfo[0] if qinfo else "")
                             item.setToolTip(col, "\n".join(tips))
                         else:
+                            if svc == "antigravity" and not unavailable and wkey:
+                                left = ((self.cfg.get("quota_left") or {}).get("antigravity") or {}).get(self.sid(wkey))
+                                qinfo = antigravity_cell(qinfo, left, now_dt) or qinfo
                             item.setText(col, "×" if unavailable else qinfo[0] if qinfo else "")
                             item.setToolTip(col, f"{svc_name} 계정 사용 불가 (프로필 메뉴에서 변경)" if unavailable else
                                             qinfo[1] if qinfo else f"{svc_name}: Alt+클릭으로 다 씀 표시")

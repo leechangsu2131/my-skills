@@ -42,7 +42,7 @@
 - [x] ChatGPT 계정을 돌려 가며 일을 넘기는 도구: `util-ai-delegate`
 - [x] 외출 중 작업반장 반복 첫 시험(1바퀴 성공, 2바퀴 도중 꺼짐 → ISSUE-004)
 - [x] `.env`에 구글 비밀번호(`UTIL_AI_DELEGATE__GOOGLE_PW`, 학교 계정 공통) → 안티그래비티 161·171·172·174, ChatGPT 176·a0105·hansoyeon080·iloveyou0828·tlsgks 등록(12-12~13). 174 ChatGPT 는 전화번호 확인이라 ×. 개인 지메일 ChatGPT 창은 자동화에 페이지가 안 보여 교사가 직접 누름.
-- [ ] ChatGPT changsu423 로그인(두 번 실패) — `delegate.py add-all codex` 다시
+- [x] ChatGPT changsu423 로그인(12-13, 직접 누름)
 - [ ] N704 연결 + 공유기 `.env` 3개 → 설정을 ChatGPT·안티그래비티에 맡기기(Claude Code는 감독)
 - [ ] 안티그래비티 계정 나누기 시험(`add agy`)
 - [ ] 재부팅 한 번: 자동 로그인 → 시작프로그램 → 폰 Code 탭에 `home-pc`가 보이는지

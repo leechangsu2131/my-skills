@@ -2689,9 +2689,29 @@ def antigravity_cell(qinfo: tuple[str, str] | None, left: dict | None,
     return f"▶ {resets:%m/%d %H시}", f"{tip} · {resets:%Y-%m-%d %H:%M} 다시 참 (util-ai-delegate 가 쓸 때마다 최신화)"
 
 
-# 안티그래비티 칸 바탕(교사 12-12): ⏸ 회색 = 다 씀, ▶ 파랑 = 남음
-AG_SPENT_BG = QColor("#e1e4e8")
-AG_LEFT_BG = QColor("#d6e8ff")
+# 안티그래비티 칸 앞 작은 네모(교사 12-12): 회색 ⏸ = 다 씀, 파랑 ▶ = 남음. 칸 바탕은 그대로 — 바탕을 칠하면 보기 싫음.
+# 글자 '⏸' 는 Windows 가 파란 그림 문자로 그려 색을 못 바꾸므로 직접 그린 아이콘을 쓴다.
+_AG_ICONS: dict[str, QIcon] = {}
+
+
+def ag_icon(mark: str) -> QIcon:
+    if mark not in _AG_ICONS:
+        pm = QPixmap(16, 16)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#8b929b" if mark == "⏸" else "#2f7de1"))
+        p.drawRoundedRect(1, 1, 14, 14, 3, 3)
+        p.setBrush(QColor("white"))
+        if mark == "⏸":
+            p.drawRect(5, 4, 2, 8)
+            p.drawRect(9, 4, 2, 8)
+        else:
+            p.drawPolygon([QPoint(6, 4), QPoint(6, 12), QPoint(12, 8)])
+        p.end()
+        _AG_ICONS[mark] = QIcon(pm)
+    return _AG_ICONS[mark]
 
 
 def parse_quota_resume(text: str, now_dt: datetime | None = None) -> datetime | None:
@@ -9916,11 +9936,14 @@ class Manager(QMainWindow):
                             if svc == "antigravity" and not unavailable and wkey:
                                 left = ((self.cfg.get("quota_left") or {}).get("antigravity") or {}).get(self.sid(wkey))
                                 qinfo = antigravity_cell(qinfo, left, now_dt) or qinfo
-                            item.setText(col, "×" if unavailable else qinfo[0] if qinfo else "")
-                            if svc == "antigravity":
-                                mark = "" if unavailable or not qinfo else qinfo[0][:1]
-                                item.setBackground(col, QBrush(AG_SPENT_BG) if mark == "⏸" else
-                                                   QBrush(AG_LEFT_BG) if mark == "▶" else QBrush())
+                            mark = qinfo[0][:1] if svc == "antigravity" and qinfo and not unavailable else ""
+                            if mark in ("⏸", "▶"):
+                                item.setText(col, qinfo[0][1:].strip())
+                                item.setIcon(col, ag_icon(mark))
+                            else:
+                                item.setText(col, "×" if unavailable else qinfo[0] if qinfo else "")
+                                if svc == "antigravity":
+                                    item.setIcon(col, QIcon())
                             item.setToolTip(col, f"{svc_name} 계정 사용 불가 (프로필 메뉴에서 변경)" if unavailable else
                                             qinfo[1] if qinfo else f"{svc_name}: Alt+클릭으로 다 씀 표시")
                         item.setForeground(col, QBrush(QColor("#9099a3")) if unavailable else QBrush())

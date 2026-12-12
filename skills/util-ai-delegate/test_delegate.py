@@ -7,6 +7,7 @@ import delegate as d
 def use_tmp_data(monkeypatch, tmp_path):
     monkeypatch.setattr(d, "data_dir", lambda skill, *sub, create=True: tmp_path / skill)
     monkeypatch.setattr(d, "env_values", lambda skill=None: {})
+    monkeypatch.setattr(d, "_codex_home", lambda name: tmp_path / "codex-home" / name)  # 진짜 ~/.codex 를 읽지 않게
 
 
 def test_initial_state_and_atomic_save(monkeypatch, tmp_path):
@@ -44,8 +45,20 @@ def test_quota_pause_file_is_read_only(monkeypatch, tmp_path):
     config.write_text('{"quota_pauses":{"codex":{"acct:a@example.com":"' + until + '"}}}', encoding="utf-8")
     monkeypatch.setattr(d, "_quota_config_path", lambda: config)
     row = {"email": "a@example.com", "paused_until": None}
-    assert d._is_paused("codex", "a1", row)
+    # 매니저 기록은 손으로 적어 틀릴 수 있어 막는 데 쓰지 않는다(ISSUE-003). 파일도 건드리지 않는다.
+    assert d._is_paused("codex", "a1", row) is None
     assert "quota_pauses" in config.read_text(encoding="utf-8")
+
+
+def test_codex_limits_read_from_session_log(monkeypatch, tmp_path):
+    use_tmp_data(monkeypatch, tmp_path)
+    sessions = tmp_path / "home" / "sessions" / "2026" / "12" / "12"
+    sessions.mkdir(parents=True)
+    line = '{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":31.0,"window_minutes":43200,"resets_at":1799627579},"rate_limit_reached_type":null}}}'
+    (sessions / "rollout-x.jsonl").write_text(line + "\n", encoding="utf-8")
+    monkeypatch.setattr(d, "_codex_home", lambda name: tmp_path / "home")
+    limits = d._read_codex_limits("a2", 0)
+    assert limits["used_percent"] == 31.0 and limits["resets_at"].startswith("2027-") and not limits["reached"]
 
 
 def test_success_prints_final_answer_and_records_last_use(monkeypatch, tmp_path, capsys):

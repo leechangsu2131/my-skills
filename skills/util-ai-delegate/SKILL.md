@@ -53,7 +53,7 @@ python skills/util-ai-delegate/delegate.py run --cd C:\경로\my-skills --write 
 - ChatGPT 무료 계정은 월 단위 사용량이 비교적 넉넉한 편이라 긴 작업에 먼저 쓴다.
 - Antigravity 무료 계정은 주 단위 사용량이 적은 편이라 짧은 작업이나 예비 계정에 쓴다.
 - 자동 선택은 Codex 계정부터, 각 엔진 안에서는 마지막 사용이 오래된 계정부터 고른다. 동률이면 `default`를 먼저 쓴다.
-- 중앙 Chrome 프로필 설정의 `quota_pauses`도 읽어 막힌 계정을 건너뛴다. 이 설정은 이 도구에서 수정하지 않는다.
+- 남은 사용량은 Codex 가 실행마다 남기는 기록(`rate_limits`)에서 읽는다 — `accounts` 에 '남은 %·다시 참'. 앱 표시와 같다. 크롬 프로필 매니저 `quota_pauses` 는 손으로 적어 틀릴 수 있어 쓰지 않는다 (→ ISSUE-003).
 - 성공하면 최종 답과 마지막 줄의 엔진·계정·걸린 시간을 출력한다. 전체 CLI 출력은 데이터 폴더의 `runs`에 기록한다.
 - Codex 프롬프트가 길면 설치된 CLI 도움말에서 표준 입력 지원을 확인한 뒤 stdin으로 보낸다.
 
@@ -63,6 +63,7 @@ python skills/util-ai-delegate/delegate.py run --cd C:\경로\my-skills --write 
 - 입력이 없을 때 자식 프로세스의 stdin 은 꼭 닫는다(DEVNULL) — 열려 있으면 `codex exec` 가 표준 입력을 기다리며 멈춘다 (→ ISSUE-002).
 - Codex 실행 파일은 `WindowsApps` 목록 보기로 못 찾는다(일반 권한 거부) — `Get-AppxPackage OpenAI.Codex` 설치 위치 → 실행 중 프로세스 순 (→ ISSUE-002).
 - 정상 종료 + 답이 있으면 성공 — 답 글 안의 '429'·'rate limit' 으로 막힘 판정하지 않는다 (→ ISSUE-002).
+- `default` = 지금 ChatGPT 데스크톱에 로그인된 계정(바뀔 수 있음). 같은 계정을 이름으로도 등록하면 남은 %가 둘에 똑같이 보인다.
 - 계정 추가는 `add codex a2 --email 메일` — 기기 코드 로그인은 계정마다 ChatGPT 보안 설정을 켜야 해서 막히므로(12-12), 브라우저 로그인 링크를 그 이메일의 크롬 프로필(Local State)로 연다. 사람은 '계속'만. 로그인은 계정 폴더에 남아 밖에서 다시 할 일 없음.
 - 계정 이름은 영문·숫자·`._-` 만(`a2`, `chatgpt3`). 크롬 프로필 매니저 막힘 시각과 맞추려면 `--email` 을 적는다.
 

@@ -68,7 +68,9 @@ def _account_entry(value):
     return {"email": str(value.get("email", "")),
             "paused_until": value.get("paused_until"),
             "last_used": value.get("last_used"),
-            "status": value.get("status", "ok")}
+            "status": value.get("status", "ok"),
+            "used_percent": value.get("used_percent"),
+            "resets_at": value.get("resets_at")}
 
 
 def _save(state):
@@ -137,15 +139,8 @@ def _is_paused(engine, name, entry, now=None):
     until = _parse_time(entry.get("paused_until"))
     if until and until > now:
         return until
-    quota_engine = "antigravity" if engine == "agy" else engine
-    quota = _quota_pauses().get(quota_engine, {})
-    email = entry.get("email", "")
-    keys = [f"acct:{email}"] if email else []
-    keys.append(name)
-    for key in keys:
-        until = _parse_time(quota.get(key)) if isinstance(quota, dict) else None
-        if until and until > now:
-            return until
+    # 크롬 프로필 매니저 quota_pauses 는 손으로 적어 틀릴 수 있어 막는 데 쓰지 않는다(12-12 교사: 앱 표시가 정확).
+    # 대신 실제 실행 뒤 Codex 기록의 rate_limits 로 paused_until 을 적는다(_read_codex_limits).
     return None
 
 
@@ -180,7 +175,7 @@ def _exe(engine, env):
 
 def _command(engine, exe, prompt, workdir, writable, timeout, temp_output, env, full=False):
     if engine == "codex":
-        cmd = [exe, "exec", "--skip-git-repo-check", "--ephemeral"]
+        cmd = [exe, "exec", "--skip-git-repo-check"]
         # --full: 보호 장치 없이(이 PC 의 9222 Chrome·네트워크·명령 모두). 교사 결정 2026-12-12 편의 우선.
         cmd += ["--dangerously-bypass-approvals-and-sandbox"] if full else ["-s", "workspace-write" if writable else "read-only"]
         if workdir:
@@ -225,6 +220,41 @@ def _run_process(engine, cmd, env, cwd, timeout, input_data=None):
         return 124, out, err + f"\n시간 초과 ({timeout}초)"
     except OSError as exc:
         return 127, "", str(exc)
+
+
+def _codex_home(name):
+    return Path.home() / ".codex" if name == "default" else _account_dir("codex", name)
+
+
+def _read_codex_limits(name, since):
+    """실행 뒤 그 계정 sessions 의 가장 새 기록에서 마지막 rate_limits(사용 %, 다시 차는 시각)를 읽는다."""
+    files = [f for f in (_codex_home(name) / "sessions").rglob("rollout-*.jsonl") if f.stat().st_mtime >= since - 5]
+    if not files:
+        return None
+    latest = None
+    for line in max(files, key=lambda f: f.stat().st_mtime).read_text(encoding="utf-8", errors="replace").splitlines():
+        if '"rate_limits"' not in line:
+            continue
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        stack = [obj]
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, dict):
+                if isinstance(cur.get("rate_limits"), dict):
+                    latest = cur["rate_limits"]
+                stack.extend(cur.values())
+            elif isinstance(cur, list):
+                stack.extend(cur)
+    primary = (latest or {}).get("primary") or {}
+    if "used_percent" not in primary:
+        return None
+    resets = primary.get("resets_at")
+    return {"used_percent": float(primary["used_percent"]),
+            "resets_at": datetime.fromtimestamp(resets, timezone.utc).isoformat(timespec="seconds") if resets else None,
+            "reached": bool(latest.get("rate_limit_reached_type"))}
 
 
 def _failure_kind(engine, code, text, response=""):
@@ -341,19 +371,29 @@ def _run(args):
                 pass
         kind = _failure_kind(engine, code, captured, response)
         entry["last_used"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if engine == "codex":
+            limits = _read_codex_limits(name, time.time() - seconds)
+            if limits:
+                entry["used_percent"] = limits["used_percent"]
+                entry["resets_at"] = limits["resets_at"]
+                if (limits["reached"] or limits["used_percent"] >= 100) and limits["resets_at"]:
+                    entry["paused_until"] = limits["resets_at"]
+                    if kind == "error":
+                        kind = "quota"
         if kind == "login":
             entry["status"] = "login"
             _save(state)
             continue
         entry["status"] = "ok" if kind == "ok" else kind
         if kind == "quota":
-            until = _resume_time(captured, engine)
+            until = _parse_time(entry.get("paused_until")) or _resume_time(captured, engine)
             entry["paused_until"] = until.isoformat(timespec="seconds")
             _save(state)
             pauses[f"{engine}/{name}"] = until
             continue
         if kind == "ok":
-            entry["paused_until"] = None
+            if (entry.get("used_percent") or 0) < 100:
+                entry["paused_until"] = None
             _save(state)
             sys.stdout.write(response)
             if response and not response.endswith("\n"):
@@ -384,7 +424,11 @@ def _accounts():
                 status = "로그인 안 됨"
             else:
                 status = "사용 가능"
-            print(f"{engine:5} {name:16} {status:24} 마지막 사용: {entry.get('last_used') or '없음'}")
+            used = entry.get("used_percent")
+            left = f"남은 {100 - used:.0f}%" if used is not None else "남은 % 모름"
+            reset = _parse_time(entry.get("resets_at"))
+            left += f" (다시 참 {reset.astimezone():%m-%d %H:%M})" if reset else ""
+            print(f"{engine:5} {name:10} {entry.get('email', '')[:22]:22} {status:20} {left:28} 마지막 사용: {entry.get('last_used') or '없음'}")
 
 
 def _login(engine, name, email):

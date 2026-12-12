@@ -146,3 +146,25 @@ def test_auto_tries_antigravity_first_then_codex(monkeypatch, tmp_path, capsys):
     assert calls == ["agy", "codex"]
     agy = d._state()["agy"]["default"]
     assert agy["used_percent"] == 100 and agy["paused_until"].startswith("2099-01-01")
+
+
+def test_quota_handoff_passes_progress_to_next_account(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    state = d._state()
+    state["agy"]["b2"] = {"email": "", "paused_until": None, "last_used": "2000-01-01T00:00:00+00:00", "status": "ok"}
+    d._save(state)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    prompts = []
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        if cmd[1:2] == ["usage"]:
+            return 1, "", ""
+        prompts.append(cmd[cmd.index("-p") + 1])
+        if len(prompts) == 1:
+            return 1, "169에게 T2 보냄", "Individual quota reached. Resets in 166h"
+        return 0, "끝", ""
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["run", "--engine", "agy", "한 바퀴"]) == 0
+    assert "169에게 T2 보냄" in prompts[1] and "다시 하지 말고" in prompts[1]
+    assert prompts[1].startswith("한 바퀴")

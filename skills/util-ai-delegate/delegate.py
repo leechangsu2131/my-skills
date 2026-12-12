@@ -338,6 +338,7 @@ def _run(args):
     prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig") if args.prompt_file else args.prompt
     if not prompt:
         raise ValueError("프롬프트가 비어 있습니다.")
+    base_prompt = prompt
     # 안티그래비티 먼저: 주 단위라 안 쓰면 버려진다(교사 결정 12-12). 막히면 Codex 로.
     engines = [args.engine] if args.engine != "auto" else ["agy", "codex"]
     now = datetime.now(timezone.utc)
@@ -440,6 +441,9 @@ def _run(args):
             entry["paused_until"] = until.isoformat(timespec="seconds")
             _save_entry(engine, name, entry)
             pauses[f"{engine}/{name}"] = until
+            if stdout.strip():   # 하다 멈춘 계정의 진행을 다음 계정에 넘긴다 — 처음부터 다시 하며 같은 글을 또 보내지 않게(12-12, 169 에 15번)
+                prompt = (base_prompt + f"\n\n[앞 계정({engine}/{name})이 사용량이 다 되어 도중에 멈췄다. 그때까지 한 일(끝부분):]\n"
+                          + stdout.strip()[-4000:] + "\n[이미 한 일·이미 보낸 글은 다시 하지 말고, 남은 일만 이어서 끝내라.]")
             continue
         if kind == "ok":
             if (entry.get("used_percent") or 0) < 100:

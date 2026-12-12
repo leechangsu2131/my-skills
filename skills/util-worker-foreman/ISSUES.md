@@ -6,6 +6,14 @@
 
 ## 🔵 진행 중
 
+### ISSUE-038: `report --check` 가 보고 '보냄' 주장을 `sent.log` 와 대조하지 않던 문제 (2026-12-13)
+- **증상**: 12-13 첫 ChatGPT 데스크톱 바퀴 점검 때 보고의 '보냄' 주장을 총괄이 손으로 sent.log 와 맞춰 봐야 했음 — 구조로 거르게.
+- **원인**: `report <그룹> --check` 가 미룬 일·체크리스트·요령 이동과 drafts.md 보냄 줄 누락(`unmarked_sent`)만 보고, '## 한 일'의 `보냄:` 줄과 `sent.log` 의 실제 전송 성공 여부를 대조하지 않았다.
+- **해결**: ① `sent_since(since)` 가 `sent.log` 에서 지난 보고 이후(없으면 최근 3시간) 블록의 작업자별 성공 여부(한 번이라도 `✉` 성공이고 '보내지 못했습니다'가 아니면 `True`)를 뽑는다. ② `check_sent_claims(text, sent)` 가 '한 일'의 `보냄:` 줄에서 괄호 앞 작업자 이름을 뽑아(`없음` 제외) `sent.log` 에 없거나 실패·확인 못 함만 있으면 `⚠ [보냄]` 경고를 낸다(보고에 없는 다른 그룹 작업자는 제외). ③ `cmd_check` 에서 `found` 앞쪽에 합친다.
+- **시험**: `python -m pytest -q skills/util-worker-foreman` (39 passed). `test_check_sent_claims`(맞음·없음·실패)와 `test_sent_since_and_cmd_check`(`tmp_path/sent.log`·`cmd_check`)로 확인.
+- → 노하우: `KNOWHOW.md` §2 표(기존 `report --check` 줄에 '[보냄] sent.log 에 없음/실패' 합침)
+- **관련 파일**: `foreman.py`(`sent_since`·`check_sent_claims`·`cmd_check`), `test_foreman.py`(`test_check_sent_claims`·`test_sent_since_and_cmd_check`).
+
 ### ISSUE-037: drafts.md 의 '보냄' 줄이 지워져 같은 지시가 다시 나갈 뻔함 (2026-12-13, ChatGPT 데스크톱 작업반장 첫 바퀴 뒤 총괄 점검)
 - **증상**: 투자 바퀴(04:55~04:58)에 170·171·169 에게 보낸 것이 `sent.log` 에는 '✉ 답을 보냈습니다'로 남았는데, drafts.md 에는 170 칸이 `승인: [x]` 인 채 `- 보냄:` 줄이 없고 171·169(b49bd…) 칸은 아예 없었다. 같은 바퀴 05:02·05:09 의 167 보냄 줄은 남아 있었다. 3시간(ISSUE-036 막이)이 지나면 다음 `send` 가 170 에게 같은 글을 또 보냈을 것이다.
 - **원인**: `send` 는 보낼 때마다 drafts.md 에 보냄 줄을 쓴다. 그 뒤 작업반장이 파일을 손으로 고치면서 보내기 전에 읽어 둔 옛 내용으로 통째로 다시 쓴 것으로 보인다(대화는 총괄이 못 봄 — 추정).

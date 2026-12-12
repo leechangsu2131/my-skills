@@ -630,3 +630,59 @@ def test_send_guards_quota_and_repeat(monkeypatch, tmp_path):
     d = {"title": "170", "approved": True, "sent": "", "text": long_msg}
     assert fm.unmarked_sent([d]) and "보냄" in fm.unmarked_sent([d])[0]
     assert not fm.unmarked_sent([dict(d, sent="12-13 04:55 — ✉")])
+
+
+def test_check_sent_claims():
+    """ISSUE-038: 보고 '한 일'의 '보냄:' 주장을 sent 결과(맞음·없음·실패)와 대조한다."""
+    import foreman as fm
+    sent = {"170": True, "Edge · 개인": True, "169": False, "다른그룹": True}
+    report = (
+        "# 투자 바퀴 보고\n"
+        "## 한 일\n"
+        "- 보냄: 170(T7 PC 확인, 커밋), Edge · 개인(새 채팅), 172(보고만?), 169(재지시)\n"
+        "## 남은 일\n- 없음\n"
+    )
+    warns = fm.check_sent_claims(report, sent)
+    assert len(warns) == 2
+    assert "172" in warns[0] and "sent.log 에 없음" in warns[0]
+    assert "169" in warns[1] and "실패·확인 못 함" in warns[1]
+    assert not any("170" in w or "Edge · 개인" in w or "다른그룹" in w for w in warns)
+
+    assert fm.check_sent_claims("## 한 일\n- 보냄: 없음\n", sent) == []
+    assert fm.check_sent_claims("## 한 일\n- 저장소에 적은 것: TASKS 정리\n", sent) == []
+
+
+def test_sent_since_and_cmd_check(monkeypatch, tmp_path, capsys):
+    """ISSUE-038: sent.log 블록(다중 줄·빈칸 포함 이름·성공/실패/시각) 파싱과 cmd_check 합치기."""
+    from datetime import timedelta
+    import foreman as fm
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    monkeypatch.setenv("UTIL_WORKER_FOREMAN__PLANS_DIR", str(tmp_path))
+    assert fm.sent_since(None) == {}
+
+    now = datetime.now()
+    t_old = now - timedelta(hours=5)
+    t_since = now - timedelta(hours=2)
+    t_in = now - timedelta(hours=1)
+    log_text = (
+        f"[{t_old:%Y-%m-%d %H:%M}] 160 {URL_A}\n옛 지시\n→ ✉ 160: 답을 보냈습니다\n\n"
+        f"[{t_in:%Y-%m-%d %H:%M}] 170 {URL_B}\n첫 줄\n\n둘째 줄\n→ ✉ 170 (t): 답을 보냈습니다\n\n"
+        f"[{t_in:%Y-%m-%d %H:%M}] Edge · 개인 {fm.NEW_CHAT}\n새 대화\n→ ✉ 첫 메시지를 보냈습니다\n\n"
+        f"[{t_in:%Y-%m-%d %H:%M}] 169 {URL_A}\n지시\n→ 확인 못 함\n\n"
+        f"[{t_in:%Y-%m-%d %H:%M}] 168 {URL_A}\n지시\n→ ✉ 168 (t): 보내지 못했습니다\n\n"
+        f"[{t_in:%Y-%m-%d %H:%M}] 171 {URL_A}\n첫 시도\n→ 확인 못 함\n\n"
+        f"[{t_in:%Y-%m-%d %H:%M}] 171 {URL_A}\n둘째 시도\n→ ✉ 171 (t): 답을 보냈습니다\n\n"
+    )
+    (tmp_path / "sent.log").write_text(log_text, encoding="utf-8")
+
+    res = fm.sent_since(t_since)
+    assert res == {"170": True, "Edge · 개인": True, "169": False, "168": False, "171": True}
+    res_default = fm.sent_since(None)
+    assert "160" not in res_default and res_default["170"] is True
+
+    rep = tmp_path / "reports" / f"투자-{now:%Y%m%d-%H%M}.md"
+    rep.parent.mkdir(parents=True)
+    rep.write_text("# 투자 바퀴 보고\n## 한 일\n- 보냄: 170(확인), 172(미전송), 169(실패)\n## 남은 일\n- 없음\n", encoding="utf-8")
+    fm.cmd_check("투자", rep)
+    out = capsys.readouterr().out
+    assert "[보냄] `172`" in out and "[보냄] `169`" in out and "⚠ 2개" in out

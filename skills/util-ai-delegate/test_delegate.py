@@ -347,3 +347,13 @@ def test_empty_or_denied_run_is_not_success():
     assert d._failure_kind("agy", 0, "", "") == "error"
     assert d._failure_kind("codex", 0, "", "끝냈습니다") == "ok"
     assert d._failure_kind("codex", 1, "usage limit reached, try again in 2 hours", "") == "quota"
+
+
+def test_shared_block_keeps_human_text_and_replaces_old_block():
+    """ISSUE-009: 계정마다 같은 공용 지식 안내 — 사람이 쓴 지침은 그대로, 묶음만 바뀜."""
+    first = d.merge_shared_block("", "A")
+    assert d.SHARED_BEGIN in first and "A" in first
+    mine = "내 지침\n\n" + first
+    again = d.merge_shared_block(mine, "B")
+    assert again.startswith("내 지침") and "B" in again and "\nA\n" not in again
+    assert again.count(d.SHARED_BEGIN) == 1

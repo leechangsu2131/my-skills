@@ -338,3 +338,12 @@ def test_webmail_helpers():
     text = "Your temporary ChatGPT login code 오후 6:32 Enter this temporary verification code to continue: 482913."
     assert w._code_from_text(text) == "482913"
     assert w._code_from_text("New sign-in to your OpenAI account 2026-10-25") is None
+
+
+def test_empty_or_denied_run_is_not_success():
+    """ISSUE-008: 정상 종료라도 답이 비면 실패, headless 권한 거절은 denied."""
+    denied = 'jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied.'
+    assert d._failure_kind("agy", 0, denied, "") == "denied"
+    assert d._failure_kind("agy", 0, "", "") == "error"
+    assert d._failure_kind("codex", 0, "", "끝냈습니다") == "ok"
+    assert d._failure_kind("codex", 1, "usage limit reached, try again in 2 hours", "") == "quota"

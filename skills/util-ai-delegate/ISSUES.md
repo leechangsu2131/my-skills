@@ -4,6 +4,14 @@
 
 ## 🔵 진행 중
 
+### ISSUE-008: 맡긴 일이 아무것도 안 하고 '성공'으로 끝남 — 답 빈 실행·권한 거절 (2026-12-13, 총괄이 작업반장 도구 고치기를 맡겨 본 실험)
+- **증상**: `run --cd <작업폴더> --write --prompt-file …` 로 코드 수정을 맡겼더니 ① 안티그래비티(262a161)가 7초 만에 빈 답으로 끝났는데 `engine=agy … seconds=7.0`, 종료 0 — 성공처럼 보였다. 로그: `jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied`. ② `--engine codex --write` 는 파일 읽는 명령부터 `approval request failed` 로 거절돼 "실행 권한이 있는 작업공간에서 다시 요청해 달라"는 답만 남겼다.
+- **원인**: `_failure_kind` 가 '정상 종료·막힘 말 없음'이면 답이 비어도 `ok` 였다. `--write` 는 이 PC 에서 명령 실행 권한을 주지 못한다(안티그래비티 headless 는 물을 수 없어 거절, Codex 윈도우 샌드박스도 거절).
+- **해결**: 답이 비면 `error`, 권한 자동 거절 문구면 `denied` — 그 엔진의 남은 계정은 건너뛰고 다음 엔진으로. SKILL.md 사용법에 '코드 고치고 시험 돌리는 일은 `--full` + 따로 작업 폴더'.
+- **시험**: `python -m pytest -q skills/util-ai-delegate`.
+- → 노하우: `SKILL.md` '고칠 때'(답 비면 실패·denied 줄), 사용법 `--full` 설명
+- **관련 파일**: `delegate.py`(`_failure_kind`·`cmd_run` 계정 고르기), `test_delegate.py`(`test_empty_or_denied_run_is_not_success`).
+
 ### ISSUE-001: 교사 PC에서 실제 CLI 로그인·전환 확인 (2026-12-12)
 - **상태**: 🔵 진행 중
 - **한 일**: 기본 계정으로 Codex `PONG`(4.4초)·Antigravity `PONG`(8.2초)·`accounts` 확인 (Claude Code, 12-12).

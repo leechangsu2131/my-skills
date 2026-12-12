@@ -223,6 +223,8 @@ def _run_process(engine, cmd, env, cwd, timeout, input_data=None):
     try:
         # 입력이 없으면 stdin 을 닫는다 — 열린 채면 codex exec 가 표준 입력을 끝까지 기다리며 멈춘다.
         extra = {"input": input_data} if input_data is not None else {"stdin": subprocess.DEVNULL}
+        if os.name == "nt":   # 검은 창이 잠깐씩 떴다 꺼지지 않게(12-12 교사: '뭐가 자꾸 떴다 꺼짐')
+            extra["creationflags"] = 0x08000000   # CREATE_NO_WINDOW
         result = subprocess.run(cmd, **extra, capture_output=True, text=True, encoding="utf-8",
                                 errors="replace", timeout=timeout, cwd=str(cwd) if cwd else None, env=env)
         return result.returncode, result.stdout or "", result.stderr or ""
@@ -800,7 +802,14 @@ def _add_all(engine):
         name = re.sub(r"[^A-Za-z0-9_.-]", "", email.split("@")[0]) or "acct"
         if name in _state()[engine]:
             name = f"{name}-{len(_state()[engine])}"
-        if _login(engine, name, email) != 0:
+        code = _login(engine, name, email)
+        if code not in (0, 2):   # 여럿을 잇달아 하면 창이 가려져 못 읽는 일이 있다 — 혼자 다시 하면 됨(12-12 172·174)
+            state = _state()
+            state[engine].pop(name, None)
+            _save(state)
+            print(f"{email}: 한 번 더 시도", flush=True)
+            code = _login(engine, name, email)
+        if code != 0:
             continue
         if engine == "agy":   # 시험 실행은 '오늘 연 계정'으로 세어지고 양도 쓴다 → 남은 %만 읽는다
             limits = _read_agy_limits(name)

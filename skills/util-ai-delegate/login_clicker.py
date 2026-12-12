@@ -36,6 +36,7 @@ def _aumid(hwnd):
 LAST_CLICK = None  # 같은 곳 헛누름 세기용
 OLD_WINDOWS = set()  # --profile 일 때 시작 순간 그 프로필의 창들 — 새로 열린 로그인 창만 본다(12-12)
 STALE = set()  # 시작 전부터 열려 있던 Antigravity 콜백 탭의 옛 코드
+SEEN = set()  # 본 주소(물음표 앞) — 시간이 다 됐을 때 무엇을 봤는지 알려 준다
 PROFILE_ID = ""  # main 에서 채움: 이 프로필 창에서만 누른다(다른 프로필에 남은 옛 로그인 탭을 누르면 계정이 뒤섞임)
 
 
@@ -57,6 +58,8 @@ def _pages():
                 continue
             vp = doc.GetPattern(auto.PatternId.ValuePattern)
             url = (vp.Value if vp else "") or ""
+            if url:
+                SEEN.add(url.split("?")[0][:80])
             if any(k in url for k in ("openai.com", "accounts.google.com", "localhost:1455", "127.0.0.1:1455", "antigravity.google")):
                 yield w, doc, url
 
@@ -199,6 +202,10 @@ def main(argv=None):
             print("구글 비밀번호 화면 — .env 에 비밀번호가 없어 멈춤", flush=True)
             return 3
         time.sleep(2 if result == "clicked" else 1.5)
+    new = [w for w in auto.GetRootControl().GetChildren() if w.ClassName.startswith("Chrome_WidgetWin")
+           and (not PROFILE_ID or _aumid(w.NativeWindowHandle) == PROFILE_ID) and w.NativeWindowHandle not in OLD_WINDOWS]
+    print(f"{a.seconds}초 동안 아는 화면을 못 찾음 — 새 창 {len(new)}개 ({', '.join(w.Name[:40] for w in new) or '없음'}), "
+          f"읽힌 주소: {', '.join(sorted(SEEN)) or '없음(페이지가 안 그려짐 — 창이 가려졌거나 최소화)'}", flush=True)
     return 1
 
 

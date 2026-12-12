@@ -247,6 +247,7 @@ def test_manager_sync_codex_score_and_agy_spent(monkeypatch, tmp_path):
     assert got["quota_scores"] == {"acct:a@x.net": 66}
     assert got["quota_pauses"]["codex"] == {"acct:a@x.net": local}
     assert got["quota_pauses"]["antigravity"] == {"acct:a@x.net": local}
+    assert got["quota_left"]["antigravity"] == {"acct:b@x.net": {"left": 60, "resets": local}}
     assert got["other"] == 1
 
 

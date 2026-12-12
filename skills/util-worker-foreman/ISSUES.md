@@ -6,6 +6,14 @@
 
 ## 🔵 진행 중
 
+### ISSUE-035: 응답 멈춤(`kind=stopped`) 창이 잔여 `status`('보낸 뒤 대기'·'답하는 중') 때문에 `send`·`--new` 에 막히던 문제 (2026-12-12, 작업반장 수정)
+- **증상**: `1427`('풀림 — 내 메시지에 답이 없어요', `status: 보낸 뒤 대기`, `can_reply: True`)에 '계속'을 보내려거나 `172`('14분째 그대로 — 응답이 멈춘 듯', `status: 답하는 중`, `can_reply: False`)를 `--new` 로 다시 맡기려 하면 `check_send()` 가 `지금 답하는 중 — 끝난 뒤에` 로 막음.
+- **원인**: `foreman.py` `check_send()` 가 `kind_of(card) == "stopped"` 이고 `pause` 가 비어 있는(사용량 소진이 아닌) 경우를 구분하지 않고 `status in ("답하는 중", "보낸 뒤 대기")` 를 무조건 차단함.
+- **해결**: `kind_of(card) == "stopped"` 이고 `not card.get("pause")` 인 경우, `NEW_CHAT` 이거나 `can_reply is not False` 면 `check_send()` 가 통과하도록 수정(`can_reply is False` 인 기존 대화 reply 는 기존대로 차단).
+- **시험**: `python -m pytest -q` (36 passed).
+- → 노하우: 없음(`check_send` 조건 보완)
+- **관련 파일**: `foreman.py`(`check_send`), `test_foreman.py`(`test_stopped_card_allows_unblocked_send_and_new_chat`).
+
 ### ISSUE-034: 필요 없이 새 대화로 맡김 — 기본은 앞 대화에 잇기, 새 대화는 까닭이 있어야 보냄 (2026-12-12, 교사 "필요없이 새대화로 연게 많다, 구조를 고쳐야")
 - **증상**: 12-12 아침 `--new` 5건 중 2건이 앞 대화에 넣을 일 — 162 06:51(그 대화에서 162가 제안한 후속 점검), 은정 07:36(질문이 나온 「투자관리시트 사고체계」가 아니라 새 대화로 선생님 결정 전달).
 - **원인(구조)**: ① 워크플로·`idle` 안내·SKILL.md 가 놀고 있는 작업자 = `--new` 로 가르침(+ 총괄 메모가 '새 대화로 시험해 보라') ② 은정 질문이 '선생님 판단' drafts 칸이 아니어서 결정을 돌려보낼 칸이 없음 ③ 새 대화를 열지 따지는 단계가 없음.

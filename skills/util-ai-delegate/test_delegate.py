@@ -264,3 +264,13 @@ def test_codex_try_again_date_is_read_as_that_day():
     got = d._resume_time("You've hit your usage limit. ... or try again at Dec 31st, 2026 2:17 PM.", "codex", now)
     assert got.astimezone().strftime("%Y-%m-%d %H:%M") == "2026-12-31 14:17"
 
+
+def test_manager_sync_uses_memo_key_for_memo_accounts(monkeypatch, tmp_path):
+    import json
+    use_tmp_data(monkeypatch, tmp_path)
+    config = tmp_path / "chrome-config.json"
+    config.write_text(json.dumps({"memo_accounts": {"memo:1": "Lee@x.net"}, "quota_pauses": {}, "quota_scores": {}}), encoding="utf-8")
+    assert d._memo_accounts() == {"lee@x.net": "memo:1"}
+    assert d._sync_manager("codex", {"email": "lee@x.net", "used_percent": 20.0, "resets_at": "2026-12-30T00:00:00+00:00"})
+    assert json.loads(config.read_text(encoding="utf-8"))["quota_scores"] == {"memo:1": 80}
+

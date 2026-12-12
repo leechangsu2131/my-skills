@@ -1,0 +1,503 @@
+"""Codex·Antigravity 계정을 차례로 써서 긴 작업을 맡긴다."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+
+def _skill_env():
+    shared = next(p / "_shared" for p in Path(__file__).resolve().parents
+                  if (p / "_shared" / "skill_env.py").is_file())
+    sys.path.insert(0, str(shared))
+    from skill_env import data_dir, env_values
+    return data_dir, env_values
+
+
+data_dir, env_values = _skill_env()
+SKILL = "util-ai-delegate"
+ENGINES = ("codex", "agy")
+DEFAULT_STATE = {engine: {"default": {"email": "", "paused_until": None,
+                                      "last_used": None, "status": "ok"}}
+                 for engine in ENGINES}
+
+
+def _paths():
+    try:
+        root = data_dir(SKILL)
+    except OSError:
+        # 중앙 .env를 읽을 수 없는 PC에서는 표준 로컬 데이터 위치를 쓴다.
+        from skill_env import documents_dir
+        root = documents_dir() / "my-skills-data" / SKILL
+        root.mkdir(parents=True, exist_ok=True)
+    return root, root / "state.json"
+
+
+def _env_values():
+    try:
+        return env_values(SKILL)
+    except OSError:
+        return {}
+
+
+def _state():
+    _, path = _paths()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    state = {engine: {} for engine in ENGINES}
+    for engine in ENGINES:
+        entries = raw.get(engine, {}) if isinstance(raw, dict) else {}
+        if isinstance(entries, dict):
+            state[engine].update({name: _account_entry(value) for name, value in entries.items()
+                                  if isinstance(name, str) and isinstance(value, dict)})
+        state[engine].setdefault("default", dict(DEFAULT_STATE[engine]["default"]))
+    return state
+
+
+def _account_entry(value):
+    return {"email": str(value.get("email", "")),
+            "paused_until": value.get("paused_until"),
+            "last_used": value.get("last_used"),
+            "status": value.get("status", "ok")}
+
+
+def _save(state):
+    _, path = _paths()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix="state-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp_name, path)
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+
+
+def _account_dir(engine, name):
+    root, _ = _paths()
+    return root / "accounts" / engine / name
+
+
+def _safe_name(name):
+    return bool(name and name not in (".", "..") and re.fullmatch(r"[A-Za-z0-9_.-]+", name))
+
+
+def _parse_time(value):
+    if not value:
+        return None
+    try:
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if result.tzinfo is None:
+            result = result.replace(tzinfo=timezone.utc)
+        return result.astimezone(timezone.utc)
+    except (ValueError, TypeError):
+        return None
+
+
+def _quota_config_path():
+    """util-chrome-profiles/config_path.py 의 공유 위치 규칙을 읽기 전용으로 따른다."""
+    values = _env_values()
+    base = values.get("MY_SKILLS_DATA_DIR") or os.environ.get("MY_SKILLS_DATA_DIR")
+    if base:
+        local = Path(os.path.expandvars(base)).expanduser() / "util-chrome-profiles"
+    else:
+        local = Path.home() / "Documents" / "my-skills-data" / "util-chrome-profiles"
+    drive = (os.environ.get("OneDriveCommercial") or os.environ.get("OneDrive")
+             or os.environ.get("OneDriveConsumer"))
+    if drive and not base:
+        return Path(os.path.expandvars(drive)) / "95. 개인" / "my-skills-data" / "util-chrome-profiles" / "config.json"
+    return local / "config.json"
+
+
+def _quota_pauses():
+    try:
+        config = json.loads(_quota_config_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    value = config.get("quota_pauses", {}) if isinstance(config, dict) else {}
+    return value if isinstance(value, dict) else {}
+
+
+def _is_paused(engine, name, entry, now=None):
+    now = now or datetime.now(timezone.utc)
+    until = _parse_time(entry.get("paused_until"))
+    if until and until > now:
+        return until
+    quota_engine = "antigravity" if engine == "agy" else engine
+    quota = _quota_pauses().get(quota_engine, {})
+    email = entry.get("email", "")
+    keys = [f"acct:{email}"] if email else []
+    keys.append(name)
+    for key in keys:
+        until = _parse_time(quota.get(key)) if isinstance(quota, dict) else None
+        if until and until > now:
+            return until
+    return None
+
+
+def _exe(engine, env):
+    key = "UTIL_AI_DELEGATE__CODEX_EXE" if engine == "codex" else "UTIL_AI_DELEGATE__AGY_EXE"
+    override = env.get(key) or os.environ.get(key)
+    if override:
+        return override
+    if engine == "agy":
+        candidate = Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe"
+        return str(candidate) if candidate.is_file() else (shutil.which("agy") or "agy")
+    found = shutil.which("codex")
+    if found:
+        return found
+    # WindowsApps 폴더는 일반 권한으로 목록을 볼 수 없다 → 설치 위치를 Appx 정보로, 안 되면 실행 중인 프로세스로.
+    for ps in ("(Get-AppxPackage OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation",
+               "(Get-Process codex -ErrorAction SilentlyContinue | Select-Object -First 1).Path"):
+        try:
+            out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace", timeout=20).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if not out:
+            continue
+        candidate = Path(out)
+        if candidate.suffix.lower() != ".exe":
+            candidate = candidate / "app" / "resources" / "codex.exe"
+        if candidate.is_file():
+            return str(candidate)
+    return "codex"
+
+
+def _command(engine, exe, prompt, workdir, writable, timeout, temp_output, env):
+    if engine == "codex":
+        cmd = [exe, "exec", "--skip-git-repo-check", "--ephemeral", "-s",
+               "workspace-write" if writable else "read-only"]
+        if workdir:
+            cmd += ["-C", str(workdir)]
+        cmd += ["-o", str(temp_output), "-" if len(prompt) > 7000 else prompt]
+        return cmd, env, workdir, prompt if len(prompt) > 7000 else None
+    cmd = [exe, "-p", prompt, "--print-timeout", f"{timeout}s", "--output-format", "text"]
+    if writable:
+        cmd += ["--mode", "accept-edits"]
+    if workdir:
+        cmd += ["--add-dir", str(workdir)]
+    return cmd, env, workdir, None
+
+
+def _codex_stdin_supported(exe, env):
+    """설치된 Codex 도움말에서 '-'가 표준 입력이라는 설명을 확인한다."""
+    try:
+        result = subprocess.run([exe, "exec", "--help"], capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=15, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    help_text = (result.stdout or "") + "\n" + (result.stderr or "")
+    return result.returncode == 0 and "stdin" in help_text.lower() and re.search(r"(?:prompt|stdin).{0,100}[-]", help_text, re.I | re.S) is not None
+
+
+def _run_process(engine, cmd, env, cwd, timeout, input_data=None):
+    try:
+        # 입력이 없으면 stdin 을 닫는다 — 열린 채면 codex exec 가 표준 입력을 끝까지 기다리며 멈춘다.
+        extra = {"input": input_data} if input_data is not None else {"stdin": subprocess.DEVNULL}
+        result = subprocess.run(cmd, **extra, capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=timeout, cwd=str(cwd) if cwd else None, env=env)
+        return result.returncode, result.stdout or "", result.stderr or ""
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout or ""
+        err = exc.stderr or ""
+        if isinstance(out, bytes):
+            out = out.decode("utf-8", errors="replace")
+        if isinstance(err, bytes):
+            err = err.decode("utf-8", errors="replace")
+        return 124, out, err + f"\n시간 초과 ({timeout}초)"
+    except OSError as exc:
+        return 127, "", str(exc)
+
+
+def _failure_kind(engine, code, text, response=""):
+    # 정상 종료에 답이 있으면 성공 — 답 안에 '429'·'rate limit' 같은 말이 있어도 막힘으로 보지 않는다.
+    if code == 0 and response.strip():
+        return "ok"
+    low = text.lower()
+    if any(s in low for s in ("not logged in", "login required", "please log in", "unauthorized", "401")):
+        return "login"
+    quota_terms = ("usage limit", "rate limit", "429", "too many requests", "try again in", "resets") if engine == "codex" else ("quota", "resource_exhausted", "rate limit", "429")
+    if code != 0 or any(s in low for s in quota_terms):
+        return "quota" if any(s in low for s in quota_terms) else "error"
+    return "ok"
+
+
+def _resume_time(text, engine, now=None):
+    now = now or datetime.now(timezone.utc)
+    # ISO timestamp
+    match = re.search(r"\b20\d{2}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?", text)
+    if match:
+        candidate = _parse_time(match.group(0))
+        if candidate and candidate > now:
+            return candidate
+    match = re.search(r"in\s+(?=\d)(?:(\d+)\s*days?\s*)?(?:(\d+)\s*hours?\s*)?(?:(\d+)\s*minutes?)?", text, re.I)
+    if match and any(match.groups()):
+        return now + timedelta(days=int(match.group(1) or 0), hours=int(match.group(2) or 0), minutes=int(match.group(3) or 0))
+    match = re.search(r"at\s+(\d{1,2}):(\d{2})\s*(AM|PM)", text, re.I)
+    if match:
+        hour = int(match.group(1)) % 12 + (12 if match.group(3).upper() == "PM" else 0)
+        candidate = now.replace(hour=hour, minute=int(match.group(2)), second=0, microsecond=0)
+        if candidate <= now:
+            candidate += timedelta(days=1)
+        return candidate
+    return now + timedelta(hours=24)
+
+
+def _run(args):
+    state = _state()
+    prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig") if args.prompt_file else args.prompt
+    if not prompt:
+        raise ValueError("프롬프트가 비어 있습니다.")
+    engines = [args.engine] if args.engine != "auto" else ["codex", "agy"]
+    now = datetime.now(timezone.utc)
+    choices = []
+    pauses = {}
+    for engine in engines:
+        entries = state[engine]
+        names = [args.account] if args.account else list(entries)
+        for name in names:
+            if name not in entries:
+                continue
+            until = _is_paused(engine, name, entries[name], now)
+            if until:
+                pauses[f"{engine}/{name}"] = until
+                continue
+            choices.append((engine, name, entries[name].get("last_used") or "", 0 if name == "default" else 1))
+    choices.sort(key=lambda row: (engines.index(row[0]), row[2], row[3]))
+    if not choices:
+        print("사용 가능한 계정이 없습니다.", file=sys.stderr)
+        if pauses:
+            for key, until in sorted(pauses.items()):
+                print(f"{key}: {until.astimezone().isoformat(timespec='minutes')}까지 막힘", file=sys.stderr)
+        return 3
+    root, _ = _paths()
+    logdir = root / "runs"
+    logdir.mkdir(parents=True, exist_ok=True)
+    for engine, name, _, _ in choices:
+        entry = state[engine][name]
+        run_env = os.environ.copy()
+        run_env.update(_env_values())
+        account_dir = _account_dir(engine, name)
+        if engine == "codex" and name != "default":
+            run_env["CODEX_HOME"] = str(account_dir)
+        elif engine == "agy" and name != "default":
+            home = account_dir / "home"
+            home.mkdir(parents=True, exist_ok=True)
+            run_env["USERPROFILE"] = str(home)
+            run_env["HOME"] = str(home)
+            run_env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+        exe = _exe(engine, _env_values())
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        log = logdir / f"{stamp}-{engine}-{name}.log"
+        with tempfile.NamedTemporaryFile(prefix="delegate-", suffix=".txt", dir=logdir, delete=False) as f:
+            output_path = Path(f.name)
+        actual_prompt = prompt
+        prompt_file = None
+        if engine == "agy" and len(prompt) > 7000:
+            prompt_root = Path(args.cd) if args.cd else Path.cwd()
+            prompt_root.mkdir(parents=True, exist_ok=True)
+            fd, prompt_name = tempfile.mkstemp(prefix=".ai-delegate-prompt-", suffix=".txt", dir=prompt_root)
+            os.close(fd)
+            prompt_file = Path(prompt_name)
+            prompt_file.write_text(prompt, encoding="utf-8")
+            actual_prompt = f"Read and follow the full task in this UTF-8 file: {prompt_file}"
+        if engine == "codex" and len(actual_prompt) > 7000 and not _codex_stdin_supported(exe, run_env):
+            print("이 Codex 버전은 긴 프롬프트 표준 입력을 확인하지 못했습니다. --prompt-file로 더 짧은 파일 참조를 사용하거나 CLI 도움말을 확인하세요.", file=sys.stderr)
+            return 2
+        cmd, run_env, cwd, input_data = _command(engine, exe, actual_prompt, args.cd, args.write, args.timeout, output_path, run_env)
+        started = time.monotonic()
+        code, stdout, stderr = _run_process(engine, cmd, run_env, cwd, args.timeout, input_data)
+        seconds = time.monotonic() - started
+        captured = stdout + ("\n[stderr]\n" + stderr if stderr else "")
+        log.write_text(captured, encoding="utf-8")
+        response = output_path.read_text(encoding="utf-8", errors="replace") if engine == "codex" and output_path.exists() else stdout
+        captured += "\n[answer]\n" + response if response else ""
+        try:
+            output_path.unlink()
+        except OSError:
+            pass
+        if prompt_file:
+            try:
+                prompt_file.unlink()
+            except OSError:
+                pass
+        kind = _failure_kind(engine, code, captured, response)
+        entry["last_used"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if kind == "login":
+            entry["status"] = "login"
+            _save(state)
+            continue
+        entry["status"] = "ok" if kind == "ok" else kind
+        if kind == "quota":
+            until = _resume_time(captured, engine)
+            entry["paused_until"] = until.isoformat(timespec="seconds")
+            _save(state)
+            pauses[f"{engine}/{name}"] = until
+            continue
+        if kind == "ok":
+            entry["paused_until"] = None
+            _save(state)
+            sys.stdout.write(response)
+            if response and not response.endswith("\n"):
+                sys.stdout.write("\n")
+            print(f"[util-ai-delegate] engine={engine} account={name} seconds={seconds:.1f}")
+            return 0
+        _save(state)
+        print(f"{engine}/{name} 실행 실패 (종료 코드 {code}). 로그: {log}", file=sys.stderr)
+        if args.account:
+            return 1
+    print("모든 계정이 막혔거나 로그인되지 않았습니다.", file=sys.stderr)
+    for engine in engines:
+        for name, entry in state[engine].items():
+            until = _parse_time(entry.get("paused_until"))
+            print(f"{engine}/{name}: {until.astimezone().isoformat(timespec='minutes') if until else entry.get('status', 'ok')}", file=sys.stderr)
+    return 3
+
+
+def _accounts():
+    state = _state()
+    now = datetime.now(timezone.utc)
+    for engine in ENGINES:
+        for name, entry in sorted(state[engine].items(), key=lambda item: (item[0] != "default", item[0])):
+            until = _is_paused(engine, name, entry, now)
+            if until:
+                status = f"막힘 ~{until.astimezone().isoformat(timespec='minutes')}까지"
+            elif entry.get("status") == "login":
+                status = "로그인 안 됨"
+            else:
+                status = "사용 가능"
+            print(f"{engine:5} {name:16} {status:24} 마지막 사용: {entry.get('last_used') or '없음'}")
+
+
+def _login(engine, name, email):
+    if not _safe_name(name):
+        raise ValueError("계정 이름은 영문·숫자·점·밑줄·하이픈만 쓸 수 있습니다.")
+    state = _state()
+    if name in state[engine]:
+        raise ValueError(f"이미 등록된 계정입니다: {engine}/{name}")
+    folder = _account_dir(engine, name)
+    folder.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env.update(_env_values())
+    if engine == "codex":
+        env["CODEX_HOME"] = str(folder)
+        cmd = [_exe(engine, _env_values()), "login", "--device-auth"]
+    else:
+        home = folder / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        env["USERPROFILE"] = str(home)
+        env["HOME"] = str(home)
+        env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+        cmd = [_exe(engine, _env_values()), "login"]
+    print(f"브라우저에서 {name} 계정 로그인 절차를 완료하세요.")
+    result = subprocess.run(cmd, env=env, cwd=str(folder))
+    state[engine][name] = {"email": email or "", "paused_until": None, "last_used": None,
+                           "status": "ok" if result.returncode == 0 else "login"}
+    _save(state)
+    return result.returncode
+
+
+def _pause(engine, name, until, hours):
+    state = _state()
+    if name not in state[engine]:
+        raise ValueError(f"등록되지 않은 계정입니다: {engine}/{name}")
+    if until:
+        parsed = _parse_time(until)
+        if not parsed:
+            raise ValueError("--until은 ISO 시각이어야 합니다.")
+    else:
+        parsed = datetime.now(timezone.utc) + timedelta(hours=hours)
+    state[engine][name]["paused_until"] = parsed.isoformat(timespec="seconds")
+    _save(state)
+    print(f"{engine}/{name}: {parsed.astimezone().isoformat(timespec='minutes')}까지 일시 중지")
+    return 0
+
+
+def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description="Codex·Antigravity 계정에 긴 작업 맡기기")
+    sub = ap.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("run")
+    run.add_argument("prompt", nargs="?")
+    run.add_argument("--engine", choices=("auto", *ENGINES), default="auto")
+    run.add_argument("--account")
+    run.add_argument("--cd", type=Path)
+    run.add_argument("--write", action="store_true")
+    run.add_argument("--timeout", type=int, default=1800)
+    run.add_argument("--prompt-file")
+    sub.add_parser("accounts")
+    add = sub.add_parser("add")
+    add.add_argument("engine", choices=ENGINES)
+    add.add_argument("name")
+    add.add_argument("--email", default="")
+    pause = sub.add_parser("pause")
+    pause.add_argument("engine", choices=ENGINES)
+    pause.add_argument("name")
+    group = pause.add_mutually_exclusive_group(required=True)
+    group.add_argument("--until")
+    group.add_argument("--hours", type=float)
+    resume = sub.add_parser("resume")
+    resume.add_argument("engine", choices=ENGINES)
+    resume.add_argument("name")
+    remove = sub.add_parser("remove")
+    remove.add_argument("engine", choices=ENGINES)
+    remove.add_argument("name")
+    args = ap.parse_args(argv)
+    try:
+        if args.command == "run":
+            if not args.prompt and not args.prompt_file:
+                raise ValueError('프롬프트 또는 --prompt-file이 필요합니다.')
+            if args.timeout < 1:
+                raise ValueError("--timeout은 1 이상이어야 합니다.")
+            return _run(args)
+        if args.command == "accounts":
+            _accounts()
+            return 0
+        if args.command == "add":
+            return _login(args.engine, args.name, args.email)
+        if args.command == "pause":
+            return _pause(args.engine, args.name, args.until, args.hours)
+        if args.command == "resume":
+            state = _state()
+            if args.name not in state[args.engine]:
+                raise ValueError(f"등록되지 않은 계정입니다: {args.engine}/{args.name}")
+            state[args.engine][args.name]["paused_until"] = None
+            state[args.engine][args.name]["status"] = "ok"
+            _save(state)
+            print(f"{args.engine}/{args.name}: 다시 사용 가능")
+            return 0
+        if args.command == "remove":
+            state = _state()
+            if args.name == "default":
+                raise ValueError("default 계정을 목록에서 뺄 수 없습니다.")
+            if args.name not in state[args.engine]:
+                raise ValueError(f"등록되지 않은 계정입니다: {args.engine}/{args.name}")
+            del state[args.engine][args.name]
+            _save(state)
+            print(f"{args.engine}/{args.name}: 목록에서 제거했습니다. 계정 폴더는 남아 있습니다.")
+            return 0
+    except (OSError, ValueError) as exc:
+        print(f"오류: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

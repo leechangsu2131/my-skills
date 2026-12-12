@@ -3083,3 +3083,33 @@ def test_antigravity_cell_shows_spent_or_left_with_date():
     assert cp.antigravity_cell(None, {"left": 35, "resets": "2026-12-01T00:00"}, now) is None   # 지난 값
     assert cp.antigravity_cell(None, None, now) is None
 
+
+def test_reopened_chat_seen_answering_is_not_sent_next(qapp, tmp_path, monkeypatch):
+    """닫을 때 '중단됨'(짐작)이었어도, 다시 연 뒤 답을 쓰는 것을 봤으면 끝난 답 뒤에 '다음'을 보내지 않는다
+    (ISSUE-097, 12-12 171: 다 끝난 T2 답 뒤에 '다음')."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    done = []
+    try:
+        chat_url = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat_url}}
+        mgr.pending_continue["Profile 1"] = cp.time.time() + 300
+        mgr.pending_send.add("Profile 1")
+        monkeypatch.setattr(mgr, "continue_interrupted", lambda hwnd, send=True: done.append((hwnd, send)))
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: fn())
+        mgr.replies[701] = {"status": "답하는 중", "chat": {"messages": [{"who": "Claude", "text": "쓰는 중"}], "streaming": True}}
+        mgr.check_pending_continue(701)
+        assert done == []                       # 아직 답하는 중이면 기다림
+        mgr.replies[701] = {"status": "답 끝남", "chat": {"messages": [{"who": "Claude", "text": "다 했습니다."}], "streaming": False}}
+        mgr.check_pending_continue(701)
+        assert done == [(701, False)]           # 단추만 보고 말은 안 보냄
+        assert not mgr.pending_send and not mgr.pending_alive
+
+        # 답을 쓰는 것을 못 봤고 기록이 '중단됨'이면 예전처럼 보낸다
+        done.clear()
+        mgr.pending_continue["Profile 1"] = cp.time.time() + 300
+        mgr.pending_send.add("Profile 1")
+        mgr.check_pending_continue(701)
+        assert done == [(701, True)]
+    finally:
+        mgr.close()
+

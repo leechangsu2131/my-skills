@@ -4553,6 +4553,7 @@ class Manager(QMainWindow):
         self.title_suggestions: dict[int, dict] = {}   # hwnd → {"title"|"error"|"busy"} (Gemini 요약 제목 제안, 메모리에만)
         self.pending_continue: dict[str, float] = {}   # 다시 열면 '계속'·'다시 시도'를 누를 프로필 키 → 기한(ISSUE-039·053)
         self.pending_send: set[str] = set()   # 그중 중단됐던 것 — 단추가 없으면 '② 계속' 말까지 보냄
+        self.pending_alive: set[str] = set()  # 다시 연 뒤 '답하는 중'을 본 계정 — 일이 살아 있으니 '계속' 말은 안 보냄(ISSUE-097)
         self.pending_woken: set[str] = set()   # 못 읽어 앞으로 가져와 깨운 계정(ISSUE-056, 한 번만)
         self._paused_since: dict[int, float] = {}   # 일시 중지를 처음 본 창 → 시각(자동 닫기 기다림, ISSUE-079)
         self._close_woken: set[int] = set()   # 닫기 전 한 번 깨워 읽은 창(못 읽어 '모름'이던 것, ISSUE-082)
@@ -9377,6 +9378,7 @@ class Manager(QMainWindow):
         if time.time() > deadline:
             self.pending_continue.pop(key, None)
             self.pending_send.discard(key)
+            self.pending_alive.discard(key)
             self.pending_url.pop(key, None)
             automation_log("소진으로 연 창 이어서 못 함", [f"{self.label(hwnd)} — 기한 지남(대화를 못 읽음)"])
             self.notify(f"▶ {self.work_label(key)}", "다시 연 창이 늦게 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
@@ -9386,6 +9388,8 @@ class Manager(QMainWindow):
             self.pending_woken.add(key)   # 계정마다 한 번만 깨움
             self.when_idle(hwnd, lambda h=hwnd: self.wake_and_continue(h))
             return
+        if st.get("chat_url") and reply.get("status") == "답하는 중":
+            self.pending_alive.add(key)   # 다시 열었더니 답을 쓰는 중 = 멈춘 일이 아님(12-12 171: 다 끝난 답 뒤에 '다음')
         if not st.get("chat_url") or reply.get("status") in (None, "", "답하는 중"):
             return   # 아직 대화가 안 떴거나 읽기 전
         if self.pending_url.get(key) and st.get("chat_url") != self.pending_url[key]:
@@ -9393,8 +9397,12 @@ class Manager(QMainWindow):
         self.pending_continue.pop(key, None)
         self.pending_woken.discard(key)
         self.pending_url.pop(key, None)
-        send = key in self.pending_send or close_state(reply.get("chat")) == "interrupted"
+        # 닫을 때 '중단됨' 기록은 짐작일 수 있다('읽은 대화 없음 → 앞 기록 이어받음'). 다시 연 뒤 답을 쓰는 것을 봤으면
+        # 일이 이어진 것이라 말은 보내지 않고 단추만 본다. 지금 화면이 내 메시지로 끝났으면(답 없음) 보낸다.
+        alive = key in self.pending_alive
+        send = (key in self.pending_send and not alive) or close_state(reply.get("chat")) == "interrupted"
         self.pending_send.discard(key)
+        self.pending_alive.discard(key)
         if now:   # 깨운 창이 앞에 있는 동안 바로(단추는 그려진 페이지에서만 보임)
             self.continue_interrupted(hwnd, send=send)
         else:

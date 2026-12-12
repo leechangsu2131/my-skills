@@ -1226,6 +1226,15 @@ MODE_PRESETS = {
 }
 
 
+SETTING_KEYS = tuple(MODE_PRESETS["full"]) + ("automation_mode", "idle_sec", "timer_min", "filter", "work_alert_hours")
+
+
+def setting_changes(before: dict, after: dict) -> list[str]:
+    """설정 칸 값이 바뀐 것만 '키: 앞 → 뒤' 줄로(ISSUE-100 — 설정이 되돌아가면 누가 바꿨는지 automation.log 로 보려고)."""
+    return [f"{k}: {before[k]} → {after.get(k, '<없음>')}" for k in SETTING_KEYS
+            if before.get(k) is not None and before[k] != after.get(k)]   # 처음 채우는 값(없음 → 기본)은 바뀜이 아님
+
+
 def preset_values(mode: str) -> dict:
     """자동화 모드('full'·'standard')의 프리셋 값 사본. 없으면 빈 dict."""
     preset = MODE_PRESETS.get(mode)
@@ -4592,6 +4601,7 @@ class Manager(QMainWindow):
             self.cfg = {}
             self.config_warning = f"설정 파일이 깨져 있어 빈 설정으로 시작했습니다. 원래 파일: {broken.name}"
         self.cfg_base = copy.deepcopy(self.cfg)   # 마지막으로 읽거나 쓴 파일 내용(저장 때 '이 PC 가 바꾼 것'만 가리려고)
+        automation_log("설정 읽음 — 켤 때", [", ".join(f"{k}={self.cfg.get(k, '<없음>')}" for k in SETTING_KEYS)])   # ISSUE-100
         self.cfg_mtime = self.config_mtime()
         self._conflict_seen: tuple = ()   # 이미 훑은 OneDrive 충돌 사본 (이름, 수정 시각)(ISSUE-065)
         self.writer_role = False          # 이 PC 가 공유 설정 저장 담당인지(ISSUE-066)
@@ -5849,6 +5859,7 @@ class Manager(QMainWindow):
             return
         self._adopt_pending = False
         before = self.cfg_to_file()
+        settings_before = {k: self.cfg.get(k) for k in SETTING_KEYS}
         source, self._adopt_source = (self._adopt_source if self._adopt_source is not None else self.cfg_base), None
         self.cfg = copy.deepcopy(source)
         self.apply_cfg_defaults()
@@ -5866,6 +5877,9 @@ class Manager(QMainWindow):
         self.reset_foreign()
         self.cfg_from_file()
         self.apply_widget_settings()
+        changed = setting_changes(settings_before, self.cfg)
+        if changed:   # 다른 PC·맡기기(util-ai-delegate) 등 바깥에서 파일을 바꿔 화면 값이 바뀜
+            automation_log("설정 바뀜 — 설정 파일에서 받아들임", changed + [f"쓴 곳(writer.json): {writer_lock.read_writer(writer_lock.writer_path(CONFIG))}"])
         after = self.cfg_to_file()
         tree_keys = ("groups", "tags", "memo_accounts", "start_url", "profile_options", "quota_pauses", "quota_scores",
                      "quota_left")
@@ -6004,6 +6018,7 @@ class Manager(QMainWindow):
     def save(self, *_):
         if self.building:
             return
+        settings_before = {k: self.cfg.get(k) for k in SETTING_KEYS}
         groups = []
         for i in range(self.tree.topLevelItemCount()):
             group = self.tree.topLevelItem(i)
@@ -6025,6 +6040,9 @@ class Manager(QMainWindow):
                         keep_rendering=self.render_box.isChecked(),
                         startup_open_claude=self.startup_claude_box.isChecked(),
                         automation_mode=self.automation_mode())
+        changed = setting_changes(settings_before, self.cfg)
+        if changed:
+            automation_log("설정 바뀜 — 이 PC 화면에서", changed)
         if self._tree_columns_dirty:   # 열 너비는 PC 마다 다를 수 있어 사용자가 바꿨을 때만 적는다
             self.cfg["tree_columns"] = self.tree_columns_state()
             self._tree_columns_dirty = False

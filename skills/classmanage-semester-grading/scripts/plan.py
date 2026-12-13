@@ -29,7 +29,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from common import read_json, resolve_term, setting, term_label, work_dir, write_json
+from common import read_json, resolve_term, setting, shared_note, term_label, work_dir, write_json
 
 ASSESS_KINDS = ("수행평가", "과정중심평가", "서술형평가", "채점기준", "평가활동지", "평가자료", "단원평가", "협력학습평가")
 EDITABLE = ("materials", "evidence", "manual", "keywords", "note", "skip", "html_test")
@@ -333,7 +333,11 @@ def decide(item: dict, name: str, ev: dict) -> dict:
     kws = item.get("keywords") or []
     if kws:
         recs = [r for r in recs if any(k in r["text"] or k in r["title"] for k in kws)]
-    lv, why = estimate(recs, levels)
+    # 여러 학생 이름이 적힌 기록은 누구의 행동인지 알 수 없어 추정에서 뺀다(ISSUE-005)
+    own = [r for r in recs if not r.get("shared")]
+    lv, why = estimate(own, levels)
+    if len(own) < len(recs):
+        why += f" · 여러 학생 함께 {len(recs) - len(own)}건은 뺌"
     if lv:
         return {"level": lv, "kind": "추정", "basis": why}
     missed = [e["test"] for e in item.get("evidence") or [] if e["test"] not in ev["test_results"].get(name, {})]
@@ -432,7 +436,7 @@ def cmd_brief(args, term):
                     weak = [t for t, v in res["topics"].items() if v.get("rate") is not None and v["rate"] < 70]
                     L.append(f"- 단원평가 {tid}: {res['score']:g}/{res['points']:g}" + (f" · 약한 요소: {', '.join(weak)}" if weak else ""))
             recs = [r for r in ev["records"].get(name, []) if r["subject"] == subj]
-            L += [f"- 관찰 {r['date']} [{r['tone']}] {r['text']}" for r in recs]
+            L += [f"- 관찰 {r['date']} [{r['tone']}] {r['text']}{shared_note(r)}" for r in recs]
             obs = [o for o in ev["observations"].get(name, []) if o["subject"] == subj]
             L += [f"- 발표 메모 {o['date']}: {o['text']}" for o in obs]
             prev = ev.get("previous", {}).get("students", {}).get(name, {}).get(f"평어_{subj}")

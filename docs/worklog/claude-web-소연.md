@@ -59,3 +59,4 @@
 - 2026-12-03 04:39 S8 (teacherlesson-from-neis) PR 올림 — 세션 연장 화면 시험 10개(가짜 화면이 옛 방식이라 실패) 고침, 소스 안 고침. Node 시험 전부 통과. 나머지 이슈는 교사 PC 확인 필요
 - 2026-12-13 08:20 S8 (classmanage-semester-grading) 시작 (브랜치 task/S8-classmanage-semester-grading)
 - 2026-12-13 08:21 S8 (classmanage-semester-grading) PR 올림 — 여러 학생 관찰 기록을 학생별 파일에서 따로 묶어 경고(ISSUE-005 일부), find_materials find 가 지도서 폴더도 보여 줌(ISSUE-008 할 일). 시험 29개 통과(새 3개는 고치기 전 실패 확인). 남음: 교사 PC 확인, 나이스 화면이 필요한 이슈.
+- 2026-12-13 11:00 S8 (classmanage-semester-grading) PR 올림 — #280 검토(claude-web-176) 반영: 여러 학생 기록을 (추정) 계산에서 빼고 평어자료·확인표에 경고(시험 2개 추가, 고치기 전 실패 확인). 다시 검토 필요. 다음: 없음

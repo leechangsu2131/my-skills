@@ -441,6 +441,18 @@ def _sync_manager(engine, entry):
     return True
 
 
+def _error_tail(stdout, stderr):
+    """실패 까닭은 CLI 가 끝에 적는 줄에서만 찾는다. 전체 출력에는 맡긴 일에서 읽은 코드·문서(파일.py:401,
+    'rate limit' 같은 글)가 섞여, 시간 초과가 '로그인 안 됨'·'사용량 막힘'으로 읽힌다(ISSUE-010)."""
+    return "\n".join("\n".join([line for line in part.splitlines() if line.strip()][-20:])[-3000:]
+                     for part in (stdout, stderr))
+
+
+def _has_status(code, words, low):
+    """'401'·'429' 는 상태 번호로 쓰인 것만(줄 번호·개수 제외)."""
+    return re.search(rf"\b(?:http|status|error|code)\b\W{{0,10}}{code}\b|\b{code}\W{{0,3}}(?:{words})", low) is not None
+
+
 def _failure_kind(engine, code, text, response=""):
     # 정상 종료에 답이 있으면 성공 — 답 안에 '429'·'rate limit' 같은 말이 있어도 막힘으로 보지 않는다.
     if code == 0 and response.strip():
@@ -449,11 +461,12 @@ def _failure_kind(engine, code, text, response=""):
     # 사람 없이 돌릴 때 명령 권한을 물을 수 없어 거절됨 — 이 엔진의 다른 계정도 똑같으니 다음 엔진으로(ISSUE-008)
     if "headless mode cannot prompt" in low or "auto-denied" in low:
         return "denied"
-    if any(s in low for s in ("not logged in", "not signed in", "login required", "please log in", "unauthorized", "401")):
+    if (any(s in low for s in ("not logged in", "not signed in", "login required", "please log in", "unauthorized"))
+            or _has_status(401, "unauthorized", low)):
         return "login"
-    quota_terms = ("usage limit", "rate limit", "429", "too many requests", "try again in", "resets") if engine == "codex" else ("quota", "resource_exhausted", "rate limit", "429", "weekly limit", "limit reached", "exhausted")
-    if code != 0 or any(s in low for s in quota_terms):
-        return "quota" if any(s in low for s in quota_terms) else "error"
+    quota_terms = ("usage limit", "rate limit", "too many requests", "try again in", "resets") if engine == "codex" else ("quota", "resource_exhausted", "rate limit", "weekly limit", "limit reached", "exhausted")
+    if any(s in low for s in quota_terms) or _has_status(429, "too many", low):
+        return "quota"
     return "error"   # 정상 종료라도 답이 비었으면 실패 — 12-13 안티그래비티가 7초 만에 빈 답으로 '성공' 처리됨(ISSUE-008)
 
 
@@ -591,7 +604,8 @@ def _run(args):
                 prompt_file.unlink()
             except OSError:
                 pass
-        kind = _failure_kind(engine, code, captured, response)
+        errors = _error_tail(stdout, stderr)
+        kind = _failure_kind(engine, code, errors, response)
         entry["last_used"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if engine == "codex":
             limits = _read_codex_limits(name, time.time() - seconds)
@@ -619,7 +633,7 @@ def _run(args):
             continue
         entry["status"] = "ok" if kind == "ok" else kind
         if kind == "quota":
-            until = _parse_time(entry.get("paused_until")) or _resume_time(captured, engine)
+            until = _parse_time(entry.get("paused_until")) or _resume_time(errors, engine)
             entry["paused_until"] = until.isoformat(timespec="seconds")
             if engine == "codex" and not limits:   # 기록에 사용량이 없으면 '다 씀 + 오류에 적힌 시각'으로 매니저를 맞춘다
                 entry.update(used_percent=100.0, resets_at=entry["paused_until"])
@@ -661,16 +675,18 @@ def _accounts(refresh=False):
     state = _state()
     now = datetime.now(timezone.utc)
     if refresh:  # 안티그래비티는 실행 없이도 `agy usage` 로 남은 %를 알 수 있다
-        for name, entry in state["agy"].items():
+        for name in list(state["agy"]):
             limits = _read_agy_limits(name)
-            if limits:
+            entry = _state()["agy"].get(name)   # 읽는 동안(계정마다 최대 1분) 다른 실행이 고쳤을 수 있다
+            if limits and entry:
                 entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
                 _agy_day_used(entry, limits["used_percent"])
                 if limits["used_percent"] >= AGY_SPENT:
                     entry["paused_until"] = limits["resets_at"]
                 else:
                     entry["paused_until"] = None
-        _save(state)
+                _save_entry("agy", name, entry)   # 그 계정 한 줄만(ISSUE-010)
+        state = _state()
         changed = sum(_sync_manager(engine, entry) for engine in ENGINES for entry in state[engine].values())
         print(f"크롬 프로필 매니저 칸 {changed}개 맞춤")
     usable = [e for e in state["agy"].values() if e.get("status") != "login"]

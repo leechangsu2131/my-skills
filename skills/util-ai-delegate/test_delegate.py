@@ -357,3 +357,52 @@ def test_shared_block_keeps_human_text_and_replaces_old_block():
     again = d.merge_shared_block(mine, "B")
     assert again.startswith("내 지침") and "B" in again and "\nA\n" not in again
     assert again.count(d.SHARED_BEGIN) == 1
+
+
+def test_words_in_work_output_are_not_login_or_quota(monkeypatch, tmp_path, capsys):
+    """ISSUE-010: 시간 초과로 끝난 긴 일의 출력 속 '401'·'429'·'quota' 때문에 로그인 안 됨·사용량 막힘이 되지 않는다."""
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    work = ("읽음: test_delegate.py:401: rate limit, 429, unauthorized, auto-denied\n"
+            + "".join(f"작업 {i} 번째 줄\n" for i in range(60)) + "app.py:401: assert ok\n응답 429개 처리")
+    monkeypatch.setattr(d, "_run_process", lambda *a, **k: (124, "", work + "\n시간 초과 (1800초)"))
+    d.main(["run", "--engine", "codex", "--account", "default", "일"])
+    entry = d._state()["codex"]["default"]
+    assert entry["status"] == "error" and not entry["paused_until"]
+
+
+def test_real_cli_errors_at_end_are_still_detected():
+    """ISSUE-010: 끝에 뜨는 진짜 오류 문구는 그대로 알아본다."""
+    head = "".join(f"작업 {i}\n" for i in range(60))
+    kind = lambda engine, err: d._failure_kind(engine, 1, d._error_tail("", head + err), "")
+    assert kind("codex", "ERROR: last status: 429 Too Many Requests") == "quota"
+    assert kind("codex", "You've hit your usage limit.") == "quota"
+    assert kind("codex", "unexpected status 401 Unauthorized") == "login"
+    assert kind("codex", "HTTP 401") == "login"
+    assert kind("agy", "error 429") == "quota"
+    assert kind("agy", "Individual quota reached") == "quota"
+    assert kind("agy", "You are not logged in") == "login"
+
+
+def test_refresh_keeps_changes_made_while_reading(monkeypatch, tmp_path):
+    """ISSUE-010: 남은 %를 읽는 동안 다른 실행이 고친 상태(계정 빼기·더하기·마지막 사용)를 덮어쓰지 않는다."""
+    use_tmp_data(monkeypatch, tmp_path)
+    row = {"email": "", "paused_until": None, "last_used": None, "status": "ok"}
+    state = d._state()
+    state["agy"]["old"] = dict(row)
+    d._save(state)
+
+    def read(name):
+        other = d._state()   # 읽는 동안 다른 창이 고침
+        other["agy"].pop("old", None)
+        other["codex"]["new"] = dict(row)
+        other["agy"]["default"]["last_used"] = "2026-12-13T00:00:00+00:00"
+        d._save(other)
+        return {"used_percent": 40.0, "resets_at": None}
+
+    monkeypatch.setattr(d, "_read_agy_limits", read)
+    d._accounts(refresh=True)
+    after = d._state()
+    assert "old" not in after["agy"] and "new" in after["codex"]
+    assert after["agy"]["default"]["last_used"] == "2026-12-13T00:00:00+00:00"
+    assert after["agy"]["default"]["used_percent"] == 40.0

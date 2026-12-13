@@ -1,4 +1,5 @@
 """classmanage-semester-grading 순수 함수 시험(네트워크·나이스·실제 학생 자료 없음). 이름은 모두 가짜."""
+import argparse
 import pathlib
 import sys
 
@@ -362,3 +363,32 @@ def test_find_command_shows_guides_even_without_cd_folder(tmp_path, monkeypatch,
     out = capsys.readouterr().out
     assert "지도서 1단원.pdf" in out and "단원·차시로는 거르지 않음" in out and "CD 폴더가 없습니다" in out
 
+
+
+def test_shared_records_do_not_drive_estimate():
+    """ISSUE-005: 목격·피해 학생일 수 있는 여러 학생 기록만으로 '노력요함(추정)' 이 되면 안 된다."""
+    item = {"subject": "수학", "levels": ["매우잘함", "잘함", "노력요함"]}
+    rec = dict(_rec("둘이 적힌 일", shared=True), subject="수학")
+    d = plan.decide(item, "가나다", {"test_results": {}, "records": {"가나다": [rec, rec]}})
+    assert d["level"] == "확인필요" and "여러 학생 함께 2건은 뺌" in d["basis"]
+    good = dict(_rec("혼자 적힌 일", tone="긍정"), subject="수학")
+    d = plan.decide(item, "가나다", {"test_results": {}, "records": {"가나다": [good, good, rec, rec]}})
+    assert d["level"] == "매우잘함" and d["kind"] == "추정" and "긍정 2·관찰필요 0" in d["basis"]
+
+
+def test_brief_and_review_sheet_warn_on_shared_records(tmp_path, monkeypatch):
+    rec = dict(_rec("둘이 적힌 일", shared=True), subject="수학")
+    solo = dict(_rec("혼자 적힌 일"), subject="수학")
+    common.write_json(tmp_path / "평가계획.json", {"items": [{"subject": "수학", "code": "c1", "standard": "[c1] 기준"}]})
+    common.write_json(tmp_path / "evidence.json", {"roster": [{"no": 1, "name": "가나다"}], "test_results": {}, "tests": {},
+                                                   "observations": {}, "records": {"가나다": [rec, solo]}})
+    monkeypatch.setattr(plan, "work_dir", lambda term: tmp_path)
+    monkeypatch.setattr(check, "work_dir", lambda term: tmp_path)
+    plan.cmd_brief(argparse.Namespace(subjects=None), "2026-2")
+    draft = tmp_path / "교과평어.md"
+    draft.write_text("## 수학\n\n**1. 가나다**\n덧셈을 잘함.\n", encoding="utf-8")
+    sheet = check.review_sheet(draft, "comments", "2026-2", [{"no": 1, "name": "가나다"}])
+    for md in (tmp_path / "평어자료" / "수학.md", sheet):
+        lines = md.read_text(encoding="utf-8").splitlines()
+        assert "누구의 행동인지" in next(x for x in lines if "둘이 적힌 일" in x)
+        assert "누구의 행동인지" not in next(x for x in lines if "혼자 적힌 일" in x)

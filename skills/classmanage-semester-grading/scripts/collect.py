@@ -18,7 +18,7 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from common import (SKILL, Supa, data_dir, shared_dirs, work_root, load_roster, names_in, parse_blocks, resolve_term, setting,
+from common import (SKILL, Supa, data_dir, shared_dirs, work_root, load_roster, names_in, parse_blocks, resolve_term, setting, shared_note,
                     term_label, term_range, work_dir, write_json)
 
 NAME_COL = "\U0001F9D1‍\U0001F393 이름"  # class-manage 의 '🧑‍🎓 이름'
@@ -338,8 +338,7 @@ def dossier(term: str, stu: dict, ev: dict) -> str:
     before = [r for r in ev["records_before"].get(name, []) if not r["subject"] or any(k in r["field"] for k in LIFE_FIELDS)]
     if before:
         L += [f"## 1학기 생활·행동 기록 ({len(before)}건 — 행동특성 연계용)", ""]
-        L += [f"- {r['date']} [{r['field']}/{r['tone']}] {r['text']}" + (" (여러 학생 함께 — 누구의 행동인지 확인)" if r["shared"] else "")
-              for r in before] + [""]
+        L += [f"- {r['date']} [{r['field']}/{r['tone']}] {r['text']}" + shared_note(r) for r in before] + [""]
     prev = ev["previous"].get("students", {}).get(name, {})
     if prev:
         L += ["## 1학기에 쓴 글(나이스 입력분 — 같은 말 되풀이하지 말고 성장으로 이어 쓰기)", ""]

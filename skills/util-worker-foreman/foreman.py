@@ -8,7 +8,7 @@
     python foreman.py drafts [작업자 …] [--group 투자] 살펴볼 열린 창(또는 이름을 준 작업자)마다 빈 초안 칸을 drafts.md 에 더함
     python foreman.py questions                 선생님께 대화로 여쭐 '선생님 판단' 칸(번호·추천 글·답 받으면 칠 명령)
     python foreman.py judge <작업자> --said 근거 [--text 글] 선생님이 대화로 답한 그 칸만 승인해 보냄(ISSUE-012·015)
-    python foreman.py send [--dry-run] [--judged] [--resend] [작업자 …] drafts.md 에서 '승인: [x]' 이고 '보냄' 줄이 없는 것만 보냄
+    python foreman.py send [--dry-run] [--judged] [--resend] [작업자 …] [-h|--help] 승인된 미발송 초안 전송; 도움말은 전송하지 않음
     python foreman.py wait [작업자 …] [--group 투자] [--max 15]  이번 바퀴에 보낸 작업자 중 누가 답을 끝낼 때까지 기다림(ISSUE-028)
     python foreman.py idle [--group 투자]        놀고 있는 작업자와 맡길 만한 일(작업표 대기·검토) — wait 끝에도 나옴(ISSUE-029)
     python foreman.py drafts <작업자 …> --new    새 대화로 맡길 칸('대화: 새 채팅') — send 가 그룹 프로젝트에 새 대화를 열어 보냄
@@ -1030,6 +1030,13 @@ def cmd_judge(args: list[str]) -> None:
 
 SHORT_TEXT = 40   # '계속' 같은 짧은 글은 같은 글을 또 보낼 일이 있어 3시간만, 긴 지시는 7일 동안 같은 글을 막음
 
+SEND_FLAGS = {"--dry-run", "--judged", "--resend"}
+SEND_USAGE = "사용법: python foreman.py send [--dry-run] [--judged] [--resend] [작업자 …]\n" \
+             "  --help, -h      이 도움말만 표시(전송하지 않음)\n" \
+             "  --dry-run       실제 전송 없이 보낼 수 있는 초안만 확인\n" \
+             "  --judged        선생님 판단 칸 중 승인된 초안도 전송\n" \
+             "  --resend        sent.log 에 같은 글이 있어도 다시 전송"
+
 
 def _recently_sent(title: str, text: str, hours: float | None = None) -> bool:
     """sent.log 에 같은 작업자·같은 글이 hours 안에 있나 — '확인 못 함'으로 보냄 표시가 안 남아도 다시 안 보내게(ISSUE-036).
@@ -1052,6 +1059,15 @@ def _recently_sent(title: str, text: str, hours: float | None = None) -> bool:
 
 
 def cmd_send(args: list[str]) -> None:
+    # send 는 외부 UI에 실제 글을 입력한다. 도움말/알 수 없는 옵션은
+    # drafts 나 매니저를 읽기 전에 거부해 오타가 전체 승인 초안 전송으로
+    # 해석되지 않게 한다(ISSUE-040).
+    if "--help" in args or "-h" in args:
+        print(SEND_USAGE)
+        return
+    unknown = [a for a in args if a.startswith("-") and a not in SEND_FLAGS]
+    if unknown:
+        sys.exit(f"알 수 없는 send 옵션: {', '.join(unknown)}\n{SEND_USAGE}")
     dry = "--dry-run" in args
     only = [a for a in args if not a.startswith("--")]   # 이름을 주면 그 칸만
     path = drafts_path()

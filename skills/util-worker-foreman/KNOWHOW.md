@@ -32,6 +32,7 @@
 | 사진 20초 넘음 | JPEG 로 한 번 더 찍음 — 그래도 안 되면 글·오류로 판단 (→ 014) |
 | MR 미리보기 주소가 로그인에 막힘 | 운영 주소만 본다, 합치기 전 확인은 작업자 CI (→ 009) |
 | `git push` 가 30초 넘게 멈춤 | 로그인 창 대기 — 그 저장소 SSH 열쇠 별칭(그룹 요령), 새 열쇠·토큰은 만들지 말고 보고 (→ 011) |
+| `agy` 계정별 셸에서 `drafts`·`sent.log` 경로 어긋남 또는 git `Host key verification failed` | `MY_SKILLS_DATA_DIR=C:\Users\lee21\Documents\my-skills-data`, `UTIL_WORKER_FOREMAN__PLANS_DIR=...\groups`, git 은 `HOME=C:\Users\lee21` 지정 |
 | 작업자 창에 '다음'·'계속'이 혼자 보내짐 | 매니저 '소진된 것 모두 이어서'가 중단됐던 창에 보냄(그룹 설정, 없으면 '다음') — 매니저 automation.log '② 계속 일괄 진행' (→ 021) |
 | `send` 가 '결과 확인 못 함' | 매니저가 손 떼기를 최대 60초 기다린다. 기다림은 100초다. 보냈는지는 매니저 automation.log의 '현황판 답 보내기'로 확인한다. **다시 보내기 전에 채팅을 먼저 본다** — 확인을 못 했어도 실제로는 갔을 수 있다. sent.log 에 같은 글이 있으면(짧은 글 3시간·40자 넘는 글 7일) `--resend` 없이는 안 나간다 (→ 019·021·036·037) |
 | `report --check` 가 '[drafts] … 보냄 줄 없음' · '[보냄] sent.log 에 없음/실패' | drafts.md 를 통째로 다시 써 지운 것은 sent.log 시각으로 되살림(칸 안 줄만 고침). 보고 '보냄'은 실제 전송과 다름 — 채팅·sent.log 확인 후 보내거나 보고 수정 (→ 037·038) |

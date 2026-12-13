@@ -1,0 +1,1068 @@
+"""Codex·Antigravity 계정을 차례로 써서 긴 작업을 맡긴다."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+
+def _skill_env():
+    shared = next(p / "_shared" for p in Path(__file__).resolve().parents
+                  if (p / "_shared" / "skill_env.py").is_file())
+    sys.path.insert(0, str(shared))
+    from skill_env import data_dir, env_values
+    return data_dir, env_values
+
+
+data_dir, env_values = _skill_env()
+SKILL = "util-ai-delegate"
+ENGINES = ("codex", "agy")
+DEFAULT_STATE = {engine: {"default": {"email": "", "paused_until": None,
+                                      "last_used": None, "status": "ok"}}
+                 for engine in ENGINES}
+
+
+def _paths():
+    try:
+        root = data_dir(SKILL)
+    except OSError:
+        # 중앙 .env를 읽을 수 없는 PC에서는 표준 로컬 데이터 위치를 쓴다.
+        from skill_env import documents_dir
+        root = documents_dir() / "my-skills-data" / SKILL
+        root.mkdir(parents=True, exist_ok=True)
+    return root, root / "state.json"
+
+
+def _env_values():
+    try:
+        return env_values(SKILL)
+    except OSError:
+        return {}
+
+
+def _state():
+    _, path = _paths()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    state = {engine: {} for engine in ENGINES}
+    for engine in ENGINES:
+        entries = raw.get(engine, {}) if isinstance(raw, dict) else {}
+        if isinstance(entries, dict):
+            state[engine].update({name: _account_entry(value) for name, value in entries.items()
+                                  if isinstance(name, str) and isinstance(value, dict)})
+        state[engine].setdefault("default", dict(DEFAULT_STATE[engine]["default"]))
+    return state
+
+
+def _account_entry(value):
+    return {"email": str(value.get("email", "")),
+            "paused_until": value.get("paused_until"),
+            "last_used": value.get("last_used"),
+            "status": value.get("status", "ok"),
+            "used_percent": value.get("used_percent"),
+            "resets_at": value.get("resets_at"),
+            "day": value.get("day") if isinstance(value.get("day"), dict) else None}
+
+
+def _save_entry(engine, name, entry):
+    """한 계정 줄만 새로 읽은 상태에 넣어 저장 — 외출 반복과 add·remove 가 동시에 돌아도 서로 덮어쓰지 않게(12-12)."""
+    state = _state()
+    if name in state[engine] or name == "default":
+        state[engine][name] = entry
+    _save(state)
+
+
+def _save(state):
+    _, path = _paths()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix="state-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp_name, path)
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+
+
+def _account_dir(engine, name):
+    root, _ = _paths()
+    return root / "accounts" / engine / name
+
+
+def _safe_name(name):
+    return bool(name and name not in (".", "..") and re.fullmatch(r"[A-Za-z0-9_.-]+", name))
+
+
+def _parse_time(value):
+    if not value:
+        return None
+    try:
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if result.tzinfo is None:
+            result = result.replace(tzinfo=timezone.utc)
+        return result.astimezone(timezone.utc)
+    except (ValueError, TypeError):
+        return None
+
+
+def _quota_config_path():
+    """util-chrome-profiles/config_path.py 의 공유 위치 규칙을 읽기 전용으로 따른다."""
+    values = _env_values()
+    base = values.get("MY_SKILLS_DATA_DIR") or os.environ.get("MY_SKILLS_DATA_DIR")
+    if base:
+        local = Path(os.path.expandvars(base)).expanduser() / "util-chrome-profiles"
+    else:
+        local = Path.home() / "Documents" / "my-skills-data" / "util-chrome-profiles"
+    drive = (os.environ.get("OneDriveCommercial") or os.environ.get("OneDrive")
+             or os.environ.get("OneDriveConsumer"))
+    if drive and not base:
+        return Path(os.path.expandvars(drive)) / "95. 개인" / "my-skills-data" / "util-chrome-profiles" / "config.json"
+    return local / "config.json"
+
+
+def _quota_pauses():
+    try:
+        config = json.loads(_quota_config_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    value = config.get("quota_pauses", {}) if isinstance(config, dict) else {}
+    return value if isinstance(value, dict) else {}
+
+
+def _is_paused(engine, name, entry, now=None):
+    now = now or datetime.now(timezone.utc)
+    until = _parse_time(entry.get("paused_until"))
+    if until and until > now:
+        return until
+    # 크롬 프로필 매니저 quota_pauses 는 손으로 적어 틀릴 수 있어 막는 데 쓰지 않는다(12-12 교사: 앱 표시가 정확).
+    # 대신 실제 실행 뒤 Codex 기록의 rate_limits 로 paused_until 을 적는다(_read_codex_limits).
+    return None
+
+
+def _setting(name, vals=None):
+    """.env 값 하나. 중앙 .env 읽기(skill_env.env_values)는 'UTIL_AI_DELEGATE__' 를 떼고 준다 — 붙은 이름으로 찾으면
+    못 찾는다(12-12: 구글 비밀번호를 적었는데 못 읽음). 둘 다 보고, 없으면 환경 변수."""
+    vals = _env_values() if vals is None else vals
+    full = "UTIL_AI_DELEGATE__" + name
+    found = vals.get(name) or vals.get(full) or os.environ.get(full)
+    if not found:   # 대소문자 가리지 않음(12-13: 'PW_lee2131m_NAVER_COM')
+        want = {name.upper(), full.upper()}
+        found = next((v for k, v in vals.items() if k.upper() in want and v), "")
+    return found or ""
+
+
+def _exe(engine, env):
+    override = _setting("CODEX_EXE" if engine == "codex" else "AGY_EXE", env)
+    if override:
+        return override
+    if engine == "agy":
+        candidate = Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe"
+        return str(candidate) if candidate.is_file() else (shutil.which("agy") or "agy")
+    found = shutil.which("codex")
+    if found:
+        return found
+    # WindowsApps 폴더는 일반 권한으로 목록을 볼 수 없다 → 설치 위치를 Appx 정보로, 안 되면 실행 중인 프로세스로.
+    for ps in ("(Get-AppxPackage OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation",
+               "(Get-Process codex -ErrorAction SilentlyContinue | Select-Object -First 1).Path"):
+        try:
+            out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace", timeout=20).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if not out:
+            continue
+        candidate = Path(out)
+        if candidate.suffix.lower() != ".exe":
+            candidate = candidate / "app" / "resources" / "codex.exe"
+        if candidate.is_file():
+            return str(candidate)
+    return "codex"
+
+
+def _command(engine, exe, prompt, workdir, writable, timeout, temp_output, env, full=False):
+    if engine == "codex":
+        cmd = [exe, "exec", "--skip-git-repo-check"]
+        # --full: 보호 장치 없이(이 PC 의 9222 Chrome·네트워크·명령 모두). 교사 결정 2026-12-12 편의 우선.
+        cmd += ["--dangerously-bypass-approvals-and-sandbox"] if full else ["-s", "workspace-write" if writable else "read-only"]
+        if workdir:
+            cmd += ["-C", str(workdir)]
+        cmd += ["-o", str(temp_output), "-" if len(prompt) > 7000 else prompt]
+        return cmd, env, workdir, prompt if len(prompt) > 7000 else None
+    cmd = [exe, "-p", prompt, "--print-timeout", f"{timeout}s", "--output-format", "text"]
+    if full:
+        cmd += ["--dangerously-skip-permissions"]
+    elif writable:
+        cmd += ["--mode", "accept-edits"]
+    if workdir:
+        cmd += ["--add-dir", str(workdir)]
+    return cmd, env, workdir, None
+
+
+def _codex_stdin_supported(exe, env):
+    """설치된 Codex 도움말에서 '-'가 표준 입력이라는 설명을 확인한다."""
+    try:
+        result = subprocess.run([exe, "exec", "--help"], capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=15, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    help_text = (result.stdout or "") + "\n" + (result.stderr or "")
+    return result.returncode == 0 and "stdin" in help_text.lower() and re.search(r"(?:prompt|stdin).{0,100}[-]", help_text, re.I | re.S) is not None
+
+
+def _run_process(engine, cmd, env, cwd, timeout, input_data=None):
+    try:
+        # 입력이 없으면 stdin 을 닫는다 — 열린 채면 codex exec 가 표준 입력을 끝까지 기다리며 멈춘다.
+        extra = {"input": input_data} if input_data is not None else {"stdin": subprocess.DEVNULL}
+        if os.name == "nt":   # 검은 창이 잠깐씩 떴다 꺼지지 않게(12-12 교사: '뭐가 자꾸 떴다 꺼짐')
+            extra["creationflags"] = 0x08000000   # CREATE_NO_WINDOW
+        result = subprocess.run(cmd, **extra, capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=timeout, cwd=str(cwd) if cwd else None, env=env)
+        return result.returncode, result.stdout or "", result.stderr or ""
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout or ""
+        err = exc.stderr or ""
+        if isinstance(out, bytes):
+            out = out.decode("utf-8", errors="replace")
+        if isinstance(err, bytes):
+            err = err.decode("utf-8", errors="replace")
+        return 124, out, err + f"\n시간 초과 ({timeout}초)"
+    except OSError as exc:
+        return 127, "", str(exc)
+
+
+def _codex_home(name):
+    return Path.home() / ".codex" if name == "default" else _account_dir("codex", name)
+
+
+def _read_codex_limits(name, since):
+    """실행 뒤 그 계정 sessions 의 가장 새 기록에서 마지막 rate_limits(사용 %, 다시 차는 시각)를 읽는다."""
+    files = [f for f in (_codex_home(name) / "sessions").rglob("rollout-*.jsonl") if f.stat().st_mtime >= since - 5]
+    if not files:
+        return None
+    latest = None
+    for line in max(files, key=lambda f: f.stat().st_mtime).read_text(encoding="utf-8", errors="replace").splitlines():
+        if '"rate_limits"' not in line:
+            continue
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        stack = [obj]
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, dict):
+                if isinstance(cur.get("rate_limits"), dict):
+                    latest = cur["rate_limits"]
+                stack.extend(cur.values())
+            elif isinstance(cur, list):
+                stack.extend(cur)
+    primary = (latest or {}).get("primary") or {}
+    if "used_percent" not in primary:
+        return None
+    resets = primary.get("resets_at")
+    return {"used_percent": float(primary["used_percent"]),
+            "resets_at": datetime.fromtimestamp(resets, timezone.utc).isoformat(timespec="seconds") if resets else None,
+            "reached": bool(latest.get("rate_limit_reached_type"))}
+
+
+def _agy_home_env(name, env):
+    """agy 계정 나누기: 등록 계정은 가짜 홈 폴더 + 파일 토큰(12-12 확인 — 그 폴더에선 '로그인 안 됨'으로 따로 보임)."""
+    if name == "default":
+        return env
+    home = _account_dir("agy", name) / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    env.update(USERPROFILE=str(home), HOME=str(home), AGY_CLI_FORCE_FILE_TOKEN_STORAGE="1")
+    return env
+
+
+SHARED_BEGIN = "<!-- my-skills 공용 지식: util-ai-delegate 가 실행 때마다 맞춤(SHARED_AGENTS.md), 이 줄 사이는 고치지 말 것 -->"
+SHARED_END = "<!-- /my-skills 공용 지식 -->"
+
+
+def _global_instructions_path(engine, name):
+    """그 계정이 읽는 전역 지침 파일 — Codex: <CODEX_HOME>/AGENTS.md, Antigravity: <홈>/.gemini/GEMINI.md."""
+    if engine == "codex":
+        base = Path.home() / ".codex" if name == "default" else _account_dir("codex", name)
+        return base / "AGENTS.md"
+    home = Path.home() if name == "default" else _account_dir("agy", name) / "home"
+    return home / ".gemini" / "GEMINI.md"
+
+
+def merge_shared_block(text, block):
+    """전역 지침 글에 공용 지식 묶음을 넣거나 바꾼다 — 묶음 밖(사람이 쓴 것)은 그대로(ISSUE-009)."""
+    body = f"{SHARED_BEGIN}\n{block.strip()}\n{SHARED_END}"
+    if SHARED_BEGIN in text and SHARED_END in text:
+        head, rest = text.split(SHARED_BEGIN, 1)
+        tail = rest.split(SHARED_END, 1)[1]
+        return head + body + tail
+    return (text.rstrip() + "\n\n" if text.strip() else "") + body + "\n"
+
+
+def _share_knowledge(engine, name):
+    """계정 폴더가 달라도 같은 공용 지식 안내를 읽게 — 교사 12-13 '로그인 때문에 폴더를 나눈 건 이해하지만 지식은 함께 쌓이길'."""
+    src = Path(__file__).with_name("SHARED_AGENTS.md")
+    try:
+        block = src.read_text(encoding="utf-8")
+        path = _global_instructions_path(engine, name)
+        old = path.read_text(encoding="utf-8") if path.exists() else ""
+        new = merge_shared_block(old, block)
+        if new != old:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(new, encoding="utf-8")
+    except OSError:
+        pass   # 지침 못 넣어도 일은 맡긴다
+
+
+def _parse_agy_usage(text):
+    """`agy usage` 출력 'Gemini Models\\tWeekly Limit Remaining\\t6%\\t2026-12-18T22:00:57Z' → 첫 줄(기본 모델)."""
+    for line in text.splitlines():
+        match = re.search(r"Remaining\s+(\d+(?:\.\d+)?)%\s*(\S+)?", line)
+        if match:
+            resets = _parse_time(match.group(2)) if match.group(2) else None
+            return {"used_percent": 100 - float(match.group(1)),
+                    "resets_at": resets.isoformat(timespec="seconds") if resets else None}
+    return None
+
+
+def _read_agy_limits(name):
+    env = _agy_home_env(name, os.environ.copy())
+    code, out, err = _run_process("agy", [_exe("agy", _env_values()), "usage"], env, None, 60)
+    return _parse_agy_usage(out + "\n" + err) if code == 0 else None
+
+
+def _agy_signed_in_email(name="default"):
+    env = _agy_home_env(name, os.environ.copy())
+    _, out, err = _run_process("agy", [_exe("agy", _env_values()), "login", "--status"], env, None, 60)
+    match = re.search(r"Signed in as (\S+@\S+?)\s", out + err + " ")
+    return match.group(1).lower() if match else ""
+
+
+# 안티그래비티 하루 몫(교사 결정 12-12): 계정 하나의 주간 양이 적어서 계정마다 나눠 쓰지 않고, 계정을 통째로 쓰되
+# 하루에 '새로 여는 계정 수'를 묶는다. 쓸 수 있는 계정 N개 → 평일 N/9개·주말 2N/9개(내림, 최소 1)
+# (10개면 평일 1·주말 2 = 주 9개, 1개는 학교 PC 가벼운 일 몫). .env UTIL_AI_DELEGATE__AGY_ACCOUNTS_PER_DAY / ..._WEEKEND 로 고정 가능.
+AGY_SPENT = 99          # 남은 1% 이하는 다 쓴 것으로 본다(크롬 프로필 매니저 '다 씀' 표시와 같은 기준)
+
+
+def _agy_accounts_per_day(usable, now_local=None):
+    now_local = now_local or datetime.now()
+    weekend = now_local.weekday() >= 5
+    raw = _setting("AGY_ACCOUNTS_PER_DAY" + ("_WEEKEND" if weekend else ""))
+    try:
+        if raw:
+            return max(0, int(raw))
+    except ValueError:
+        pass
+    return max(1, (usable * (2 if weekend else 1)) // 9)
+
+
+def _agy_day_used(entry, used_percent, today=None):
+    """오늘 이 계정이 쓴 %. 그날 처음 본 사용량을 기준으로 잡고, 주간 초기화로 줄었으면 다시 잡는다."""
+    today = today or datetime.now().strftime("%Y-%m-%d")
+    day = entry.get("day") or {}
+    if day.get("date") != today or used_percent < (day.get("start") or 0):
+        entry["day"] = {"date": today, "start": used_percent}
+    return used_percent - entry["day"]["start"]
+
+
+def _agy_started_today(entry, today=None):
+    """오늘 이미 연(쓰기 시작한) 계정인가 — 오늘 쓴 %가 있거나 오늘 돌린 적이 있으면."""
+    today = today or datetime.now().strftime("%Y-%m-%d")
+    day = entry.get("day") or {}
+    if day.get("date") == today and (entry.get("used_percent") or 0) - (day.get("start") or 0) >= 1:
+        return True
+    last = _parse_time(entry.get("last_used"))
+    return bool(last and last.astimezone().strftime("%Y-%m-%d") == today)
+
+
+def _sync_manager(engine, entry):
+    """크롬 프로필 매니저 칸을 실제 사용량에 맞춘다 — 쓸 때마다 최신화(교사 12-12).
+    코덱스: 수치 = 남은 %, 날짜 = 다시 차는 시각. 안티그래비티: 다 썼으면 ⏸ 다시 차는 시각, 남았으면 quota_left 에 남은 %·다시 차는 시각.
+    매니저는 설정 파일이 바뀌면 다른 PC 변경처럼 합쳐 받아들인다."""
+    email = (entry.get("email") or "").strip().lower()
+    used = entry.get("used_percent")
+    if not email or used is None:
+        return False
+    path = _quota_config_path()
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    memo = {str(v).strip().lower(): k for k, v in (config.get("memo_accounts") or {}).items() if isinstance(v, str)}
+    key, svc = memo.get(email) or f"acct:{email}", ("codex" if engine == "codex" else "antigravity")
+    options = (config.get("profile_options") or {}).get(key) or {}
+    if svc in (options.get("unavailable_services") or []):
+        return False   # × 표시한 계정은 건드리지 않는다
+    pauses = config.setdefault("quota_pauses", {}).setdefault(svc, {})
+    scores = config.setdefault("quota_scores", {})
+    lefts = config.setdefault("quota_left", {}).setdefault(svc, {}) if svc == "antigravity" else {}
+    before = (pauses.get(key), scores.get(key), lefts.get(key))
+    reset = _parse_time(entry.get("resets_at"))
+    reset_local = reset.astimezone().strftime("%Y-%m-%dT%H:%M") if reset else None
+    if svc == "codex":
+        scores[key] = max(0, min(100, round(100 - used)))
+        if reset_local:
+            pauses[key] = reset_local
+    else:   # 안티그래비티: 다 씀이면 ⏸ 날짜, 아니면 '남음 + 날짜'(quota_left) — 조금 남을 수도 있어서(교사 12-12)
+        if used >= AGY_SPENT and reset_local:
+            pauses[key] = reset_local
+            lefts.pop(key, None)
+        else:
+            pauses.pop(key, None)
+            if reset_local:
+                lefts[key] = {"left": max(0, round(100 - used)), "resets": reset_local}
+    if (pauses.get(key), scores.get(key), lefts.get(key)) == before:
+        return False
+    fd, tmp_name = tempfile.mkstemp(prefix="config-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_name, path)
+    except OSError:
+        return False
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+    return True
+
+
+def _failure_kind(engine, code, text, response=""):
+    # 정상 종료에 답이 있으면 성공 — 답 안에 '429'·'rate limit' 같은 말이 있어도 막힘으로 보지 않는다.
+    if code == 0 and response.strip():
+        return "ok"
+    low = text.lower()
+    # 사람 없이 돌릴 때 명령 권한을 물을 수 없어 거절됨 — 이 엔진의 다른 계정도 똑같으니 다음 엔진으로(ISSUE-008)
+    if "headless mode cannot prompt" in low or "auto-denied" in low:
+        return "denied"
+    if any(s in low for s in ("not logged in", "not signed in", "login required", "please log in", "unauthorized", "401")):
+        return "login"
+    quota_terms = ("usage limit", "rate limit", "429", "too many requests", "try again in", "resets") if engine == "codex" else ("quota", "resource_exhausted", "rate limit", "429", "weekly limit", "limit reached", "exhausted")
+    if code != 0 or any(s in low for s in quota_terms):
+        return "quota" if any(s in low for s in quota_terms) else "error"
+    return "error"   # 정상 종료라도 답이 비었으면 실패 — 12-13 안티그래비티가 7초 만에 빈 답으로 '성공' 처리됨(ISSUE-008)
+
+
+def _resume_time(text, engine, now=None):
+    now = now or datetime.now(timezone.utc)
+    # ISO timestamp
+    match = re.search(r"\b20\d{2}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?", text)
+    if match:
+        candidate = _parse_time(match.group(0))
+        if candidate and candidate > now:
+            return candidate
+    match = re.search(r"in\s+(?=\d)(?:(\d+)\s*days?\s*)?(?:(\d+)\s*hours?\s*)?(?:(\d+)\s*minutes?)?", text, re.I)
+    if match and any(match.groups()):
+        return now + timedelta(days=int(match.group(1) or 0), hours=int(match.group(2) or 0), minutes=int(match.group(3) or 0))
+    # Codex: 'try again at Dec 31st, 2026 2:17 PM' (이 PC 시각) — 아래 '시:분' 만 보면 내일로 잘못 읽는다(12-12 176)
+    match = re.search(r"at\s+([A-Z][a-z]{2})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})\s+(\d{1,2}):(\d{2})\s*(AM|PM)", text)
+    if match:
+        try:
+            local = datetime.strptime(f"{match.group(1)} {match.group(2)} {match.group(3)} {match.group(4)}:{match.group(5)} {match.group(6).upper()}",
+                                      "%b %d %Y %I:%M %p")
+            candidate = local.astimezone(timezone.utc)
+            if candidate > now:
+                return candidate
+        except ValueError:
+            pass
+    match = re.search(r"at\s+(\d{1,2}):(\d{2})\s*(AM|PM)", text, re.I)
+    if match:
+        hour = int(match.group(1)) % 12 + (12 if match.group(3).upper() == "PM" else 0)
+        candidate = now.replace(hour=hour, minute=int(match.group(2)), second=0, microsecond=0)
+        if candidate <= now:
+            candidate += timedelta(days=1)
+        return candidate
+    return now + timedelta(hours=24)
+
+
+def _run(args):
+    state = _state()
+    prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig") if args.prompt_file else args.prompt
+    if not prompt:
+        raise ValueError("프롬프트가 비어 있습니다.")
+    base_prompt = prompt
+    # 안티그래비티 먼저: 주 단위라 안 쓰면 버려진다(교사 결정 12-12). 막히면 Codex 로.
+    # 고치는 일(--write)은 Codex 먼저(월 단위로 넉넉, 고쳐 가며 부리기), 가벼운·반복·실행 일은 Antigravity 먼저(주 단위라 안 쓰면 버려짐) — 교사 결정 12-13
+    engines = [args.engine] if args.engine != "auto" else (["codex", "agy"] if args.write else ["agy", "codex"])
+    now = datetime.now(timezone.utc)
+    choices = []
+    pauses = {}
+    for engine in engines:
+        entries = state[engine]
+        names = [args.account] if args.account else list(entries)
+        for name in names:
+            if name not in entries:
+                continue
+            until = _is_paused(engine, name, entries[name], now)
+            if until:
+                pauses[f"{engine}/{name}"] = until
+                continue
+            if entries[name].get("status") == "login" and not args.account:
+                continue  # 로그인 안 된 계정은 자동 선택에서 뺀다(안 쓴 계정이라 맨 앞에 와서 매번 헛돎) — add 로 다시 로그인
+            opened = 0 if engine == "agy" and _agy_started_today(entries[name]) else 1   # 오늘 연 계정부터 마저 쓴다
+            choices.append((engine, name, entries[name].get("last_used") or "", 0 if name == "default" else 1, opened))
+    choices.sort(key=lambda row: (engines.index(row[0]), row[4], row[2], row[3]))
+    if not choices:
+        print("사용 가능한 계정이 없습니다.", file=sys.stderr)
+        if pauses:
+            for key, until in sorted(pauses.items()):
+                print(f"{key}: {until.astimezone().isoformat(timespec='minutes')}까지 막힘", file=sys.stderr)
+        return 3
+    root, _ = _paths()
+    logdir = root / "runs"
+    logdir.mkdir(parents=True, exist_ok=True)
+    usable = [n for n, e in state["agy"].items() if e.get("status") != "login"]
+    per_day = _agy_accounts_per_day(len(usable))
+    denied = set()   # 권한 거절된 엔진 — 같은 엔진 다른 계정도 똑같이 막히니 건너뜀
+    for engine, name, *_ in choices:
+        if engine in denied:
+            continue
+        entry = state[engine][name]
+        if engine == "agy":
+            if not _agy_started_today(entry):   # 새 계정을 여는 것은 오늘 몫 안에서만
+                opened_today = sum(_agy_started_today(state["agy"][n]) for n in usable)
+                if opened_today >= per_day:
+                    print(f"agy/{name}: 오늘 안티그래비티 몫(계정 {per_day}개) 다 씀 — 내일 다시", file=sys.stderr)
+                    continue
+            limits = _read_agy_limits(name)   # 쓰기 전에 남은 양을 본다
+            if limits:
+                entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
+                _agy_day_used(entry, limits["used_percent"])
+                _sync_manager(engine, entry)
+                if limits["used_percent"] >= AGY_SPENT and limits["resets_at"]:
+                    entry["paused_until"] = limits["resets_at"]
+                    _save_entry(engine, name, entry)
+                    pauses[f"{engine}/{name}"] = _parse_time(limits["resets_at"])
+                    continue
+        run_env = os.environ.copy()
+        run_env.update(_env_values())
+        account_dir = _account_dir(engine, name)
+        if engine == "codex" and name != "default":
+            run_env["CODEX_HOME"] = str(account_dir)
+        elif engine == "agy":
+            _agy_home_env(name, run_env)
+        _share_knowledge(engine, name)
+        exe = _exe(engine, _env_values())
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        log = logdir / f"{stamp}-{engine}-{name}.log"
+        with tempfile.NamedTemporaryFile(prefix="delegate-", suffix=".txt", dir=logdir, delete=False) as f:
+            output_path = Path(f.name)
+        actual_prompt = prompt
+        prompt_file = None
+        if engine == "agy" and len(prompt) > 7000:
+            prompt_root = Path(args.cd) if args.cd else Path.cwd()
+            prompt_root.mkdir(parents=True, exist_ok=True)
+            fd, prompt_name = tempfile.mkstemp(prefix=".ai-delegate-prompt-", suffix=".txt", dir=prompt_root)
+            os.close(fd)
+            prompt_file = Path(prompt_name)
+            prompt_file.write_text(prompt, encoding="utf-8")
+            actual_prompt = f"Read and follow the full task in this UTF-8 file: {prompt_file}"
+        if engine == "codex" and len(actual_prompt) > 7000 and not _codex_stdin_supported(exe, run_env):
+            print("이 Codex 버전은 긴 프롬프트 표준 입력을 확인하지 못했습니다. --prompt-file로 더 짧은 파일 참조를 사용하거나 CLI 도움말을 확인하세요.", file=sys.stderr)
+            return 2
+        cmd, run_env, cwd, input_data = _command(engine, exe, actual_prompt, args.cd, args.write, args.timeout, output_path, run_env, args.full)
+        started = time.monotonic()
+        code, stdout, stderr = _run_process(engine, cmd, run_env, cwd, args.timeout, input_data)
+        seconds = time.monotonic() - started
+        captured = stdout + ("\n[stderr]\n" + stderr if stderr else "")
+        log.write_text(captured, encoding="utf-8")
+        response = output_path.read_text(encoding="utf-8", errors="replace") if engine == "codex" and output_path.exists() else stdout
+        captured += "\n[answer]\n" + response if response else ""
+        try:
+            output_path.unlink()
+        except OSError:
+            pass
+        if prompt_file:
+            try:
+                prompt_file.unlink()
+            except OSError:
+                pass
+        kind = _failure_kind(engine, code, captured, response)
+        entry["last_used"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if engine == "codex":
+            limits = _read_codex_limits(name, time.time() - seconds)
+            if limits:
+                entry["used_percent"] = limits["used_percent"]
+                entry["resets_at"] = limits["resets_at"]
+                if (limits["reached"] or limits["used_percent"] >= 100) and limits["resets_at"]:
+                    entry["paused_until"] = limits["resets_at"]
+                    if kind == "error":
+                        kind = "quota"
+        elif engine == "agy":
+            limits = _read_agy_limits(name)
+            if limits:
+                entry["used_percent"] = limits["used_percent"]
+                entry["resets_at"] = limits["resets_at"]
+                if limits["used_percent"] >= AGY_SPENT and limits["resets_at"]:
+                    entry["paused_until"] = limits["resets_at"]
+                    if kind == "error":
+                        kind = "quota"
+        if limits:
+            _sync_manager(engine, entry)
+        if kind == "login":
+            entry["status"] = "login"
+            _save_entry(engine, name, entry)
+            continue
+        entry["status"] = "ok" if kind == "ok" else kind
+        if kind == "quota":
+            until = _parse_time(entry.get("paused_until")) or _resume_time(captured, engine)
+            entry["paused_until"] = until.isoformat(timespec="seconds")
+            if engine == "codex" and not limits:   # 기록에 사용량이 없으면 '다 씀 + 오류에 적힌 시각'으로 매니저를 맞춘다
+                entry.update(used_percent=100.0, resets_at=entry["paused_until"])
+                _sync_manager(engine, entry)
+            _save_entry(engine, name, entry)
+            pauses[f"{engine}/{name}"] = until
+            if stdout.strip():   # 하다 멈춘 계정의 진행을 다음 계정에 넘긴다 — 처음부터 다시 하며 같은 글을 또 보내지 않게(12-12, 169 에 15번)
+                prompt = (base_prompt + f"\n\n[앞 계정({engine}/{name})이 사용량이 다 되어 도중에 멈췄다. 그때까지 한 일(끝부분):]\n"
+                          + stdout.strip()[-4000:] + "\n[이미 한 일·이미 보낸 글은 다시 하지 말고, 남은 일만 이어서 끝내라.]")
+            continue
+        if kind == "ok":
+            if (entry.get("used_percent") or 0) < 100:
+                entry["paused_until"] = None
+            _save_entry(engine, name, entry)
+            sys.stdout.write(response)
+            if response and not response.endswith("\n"):
+                sys.stdout.write("\n")
+            print(f"[util-ai-delegate] engine={engine} account={name} seconds={seconds:.1f}")
+            return 0
+        _save_entry(engine, name, entry)
+        if kind == "denied":
+            denied.add(engine)
+            print(f"{engine}/{name}: 명령 권한이 거절됨(사람 없이 돌려 물을 수 없음) — 이 엔진은 건너뜀. 명령이 필요한 일이면 --engine codex 또는 --full. 로그: {log}", file=sys.stderr)
+            if args.account:
+                return 1
+            continue
+        print(f"{engine}/{name} 실행 실패 (종료 코드 {code}). 로그: {log}", file=sys.stderr)
+        if args.account:
+            return 1
+    print("모든 계정이 막혔거나 로그인되지 않았습니다.", file=sys.stderr)
+    for engine in engines:
+        for name, entry in state[engine].items():
+            until = _parse_time(entry.get("paused_until"))
+            print(f"{engine}/{name}: {until.astimezone().isoformat(timespec='minutes') if until else entry.get('status', 'ok')}", file=sys.stderr)
+    return 3
+
+
+def _accounts(refresh=False):
+    state = _state()
+    now = datetime.now(timezone.utc)
+    if refresh:  # 안티그래비티는 실행 없이도 `agy usage` 로 남은 %를 알 수 있다
+        for name, entry in state["agy"].items():
+            limits = _read_agy_limits(name)
+            if limits:
+                entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
+                _agy_day_used(entry, limits["used_percent"])
+                if limits["used_percent"] >= AGY_SPENT:
+                    entry["paused_until"] = limits["resets_at"]
+                else:
+                    entry["paused_until"] = None
+        _save(state)
+        changed = sum(_sync_manager(engine, entry) for engine in ENGINES for entry in state[engine].values())
+        print(f"크롬 프로필 매니저 칸 {changed}개 맞춤")
+    usable = [e for e in state["agy"].values() if e.get("status") != "login"]
+    opened = sum(_agy_started_today(e) for e in usable)
+    print(f"오늘 안티그래비티: 연 계정 {opened}개 / 하루 몫 {_agy_accounts_per_day(len(usable))}개 (쓸 수 있는 계정 {len(usable)}개)")
+    for engine in ENGINES:
+        for name, entry in sorted(state[engine].items(), key=lambda item: (item[0] != "default", item[0])):
+            until = _is_paused(engine, name, entry, now)
+            if until:
+                status = f"막힘 ~{until.astimezone().isoformat(timespec='minutes')}까지"
+            elif entry.get("status") == "login":
+                status = "로그인 안 됨"
+            else:
+                status = "사용 가능"
+            used = entry.get("used_percent")
+            left = f"남은 {100 - used:.0f}%" if used is not None else "남은 % 모름"
+            day = entry.get("day") or {}
+            if engine == "agy" and used is not None and day.get("date") == datetime.now().strftime("%Y-%m-%d"):
+                left += f" 오늘 {used - day.get('start', used):.0f}%"
+            reset = _parse_time(entry.get("resets_at"))
+            left += f" (다시 참 {reset.astimezone():%m-%d %H:%M})" if reset else ""
+            print(f"{engine:5} {name:10} {entry.get('email', '')[:22]:22} {status:20} {left:28} 마지막 사용: {entry.get('last_used') or '없음'}")
+
+
+def _login(engine, name, email):
+    if not _safe_name(name):
+        raise ValueError("계정 이름은 영문·숫자·점·밑줄·하이픈만 쓸 수 있습니다.")
+    state = _state()
+    if name in state[engine]:
+        raise ValueError(f"이미 등록된 계정입니다: {engine}/{name}")
+    folder = _account_dir(engine, name)
+    folder.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env.update(_env_values())
+    if engine == "codex":
+        env["CODEX_HOME"] = str(folder)
+        # 기기 코드 로그인은 계정마다 ChatGPT 보안 설정을 켜야 해서, 브라우저 로그인 링크를 그 계정의 크롬 프로필로 연다.
+        cmd = [_exe(engine, _env_values()), "login"]
+    else:
+        _agy_home_env(name, env)
+        # 그냥 `agy login` 은 아무 크롬 프로필에나 탭을 연다 → --no-browser 로 링크만 받아 그 계정 프로필에서 열고,
+        # 클리커가 읽은 콜백 주소(antigravity.google/oauth-callback?code=…)를 표준 입력으로 넣는다.
+        cmd = [_exe(engine, _env_values()), "login", "--no-browser"]
+    profile = _chrome_profile_for(email) if email else None
+    guest = bool(email and not profile and engine == "codex")
+    print(f"{name} 계정 로그인: " + (f"크롬 '{profile}' 에 로그인 창을 엽니다 — '계속'만 누르세요." if profile else
+                                   f"게스트 창을 엽니다 — {email} 이메일·비밀번호·메일 코드를 대신 넣습니다(.env 에 없으면 직접)." if guest
+                                   else "열린 브라우저에서 로그인하세요(이메일을 주면 그 크롬 프로필로 엽니다)."))
+    proc = subprocess.Popen(cmd, env=env, cwd=str(folder),
+                            stdin=subprocess.PIPE if engine == "agy" else subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    opened = False
+    clicker = None
+    for line in proc.stdout:
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        print(clean, end="")
+        url = re.search(r"https://\S+", clean)
+        if url and profile and not opened and "device" not in url.group(0):
+            # 클리커를 먼저 띄워 '지금 있는 창'을 기억하게 한 뒤 연다 — 옛 로그인 창을 누르지 않게(12-12 changsu423)
+            clicker = _start_clicker(email, profile, proc)
+            _open_in_profile(profile, url.group(0))
+            opened = True
+        elif url and guest and not opened and "device" not in url.group(0):
+            # 녹화해 둔 사람 절차대로 이메일·비밀번호·메일 코드를 넣는다(login_clicker --memo, 12-13)
+            clicker = _start_clicker(email, None, proc)
+            _open_guest(url.group(0))
+            opened = True
+    code = proc.wait()
+    if clicker and clicker.poll() is None:
+        clicker.terminate()
+    if clicker and clicker.returncode == 2:
+        print(f"{email}: 전화번호 확인이 떠서 자동 로그인 불가 — 크롬 프로필 매니저에 '{engine} 안 됨(x)' 표시")
+        _mark_unavailable(engine, email)
+        state = _state()
+        state[engine].pop(name, None)
+        _save(state)
+        return 2
+    state[engine][name] = {"email": email or "", "paused_until": None, "last_used": None,
+                           "status": "ok" if code == 0 else "login"}
+    _save(state)
+    return code
+
+
+def _chrome_profile_for(email):
+    """Chrome 'Local State' 에서 그 이메일로 로그인된 프로필 폴더 이름(예: 'Profile 25')."""
+    path = Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "User Data" / "Local State"
+    try:
+        cache = json.loads(path.read_text(encoding="utf-8"))["profile"]["info_cache"]
+    except (OSError, ValueError, KeyError):
+        return None
+    for folder, info in cache.items():
+        if (info.get("user_name") or "").lower() == email.lower():
+            return folder
+    return None
+
+
+def _start_clicker(email, profile, login_proc):
+    """login_clicker.py 를 uiautomation 있는 Python 으로 띄워 '계속'·계정 고르기·비밀번호를 대신 누른다.
+    profile 이 None 이면 메모 계정(게스트 창): 이메일·비밀번호·메일 코드까지(--memo).
+    전화번호 화면이면 로그인 대기를 끊는다(clicker 종료 코드 2)."""
+    vals = _env_values()
+    py = _setting("UIA_PYTHON", vals) or r"C:\Python313\python.exe"
+    if not Path(py).is_file():
+        return None
+    env = os.environ.copy()
+    local = email.split("@")[0].upper().replace(".", "_").replace("-", "_")
+    full = re.sub(r"[^A-Z0-9]", "_", email.upper())   # 메모 계정은 아이디가 겹친다(yi2131@hotmail·@nate) → 주소 전체로
+    if profile:
+        pw = _setting(f"PW_{full}", vals) or _setting(f"PW_{local}", vals) or _setting("GOOGLE_PW", vals)
+    else:   # 메모 계정 ChatGPT 비밀번호는 모두 같다 → UTIL_AI_DELEGATE__PW 하나(12-13 교사). 계정별 PW_<키> 는 메일 비밀번호로 쓰인다
+        pw = _setting("PW", vals) or _setting(f"PW_{full}", vals)
+    if pw:
+        env["LOGIN_CLICKER_PASSWORD"] = pw
+    env["PYTHONIOENCODING"] = "utf-8"
+    where = ["--profile", profile] if profile else ["--memo"]
+    clicker = subprocess.Popen([py, str(Path(__file__).with_name("login_clicker.py")), email,
+                                *where, "--seconds", "240" if profile else "900"], env=env, stdout=subprocess.PIPE,
+                               text=True, encoding="utf-8", errors="replace")
+
+    ready_by = time.time() + (30 if profile else 150)   # 메모 계정은 웹메일 준비(교육넷 로그인 등)를 먼저 한다
+    for line in clicker.stdout:   # 'READY' = 지금 있는 창을 기억함. 그 뒤에 로그인 창을 연다
+        if line.startswith("READY") or time.time() > ready_by:
+            break
+        print("클리커: " + line, end="", flush=True)
+
+    def watch():
+        for line in clicker.stdout:
+            if line.startswith("CALLBACK ") and login_proc.stdin:
+                print("클리커: 콜백 주소를 agy 에 넣음", flush=True)  # 주소(코드)는 출력하지 않는다
+                try:
+                    # 뒤이어 '요금제 고르기(Enter plan number)'가 줄바꿈 없이 떠서 줄 단위로는 못 본다 → 1번(무료 Starter)을 미리 넣는다.
+                    # 묻지 않으면 남는 줄은 무시된다(12-12 161).
+                    login_proc.stdin.write(line[len("CALLBACK "):].strip() + "\n1\n")
+                    login_proc.stdin.flush()
+                except OSError:
+                    pass
+            else:
+                print("클리커: " + line, end="", flush=True)
+        if clicker.wait() != 0 and login_proc.poll() is None:  # 클리커 실패(전화번호·비밀번호 틀림·모르는 화면·시간 끝)
+            login_proc.terminate()  # 사람 없이 못 넘기는 화면 — 로그인 대기 끊고 다음 계정으로
+
+    import threading
+    threading.Thread(target=watch, daemon=True).start()
+    return clicker
+
+
+def _mark_unavailable(engine, email):
+    """크롬 프로필 매니저 공유 설정에 그 계정을 '이 서비스 안 됨'으로(교사가 손으로 x 하던 것)."""
+    path = _quota_config_path()
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    service = "antigravity" if engine == "agy" else engine
+    entry = config.setdefault("profile_options", {}).setdefault(f"acct:{email}", {})
+    services = entry.setdefault("unavailable_services", [])
+    if service not in services:
+        services.append(service)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+
+
+def _open_in_profile(profile, url):
+    chrome = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe"
+    try:
+        # 새 창으로: 기존 창의 뒤 탭으로 열리면 클리커가 못 본다(창마다 보이는 탭만 읽힘), 작업자 탭도 안 건드림(12-12)
+        subprocess.Popen([str(chrome) if chrome.is_file() else "chrome", f"--profile-directory={profile}", "--new-window", url])
+    except OSError as exc:
+        print(f"크롬을 열지 못했습니다({exc}). 위 링크를 그 계정 크롬에 붙여 넣으세요.")
+
+
+def _memo_accounts():
+    """크롬 프로필 매니저의 메모 계정(📝, 구글 아닌 ChatGPT 등) {이메일: 'memo:N'}."""
+    try:
+        memo = json.loads(_quota_config_path().read_text(encoding="utf-8")).get("memo_accounts") or {}
+    except (OSError, ValueError):
+        return {}
+    return {str(v).strip().lower(): k for k, v in memo.items() if isinstance(v, str) and "@" in v}
+
+
+def _open_guest(url):
+    """크롬 게스트 창 — 다른 로그인이 섞이지 않는다(메모 계정: 이메일·비밀번호로 직접 로그인, 12-13)."""
+    chrome = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe"
+    try:
+        subprocess.Popen([str(chrome) if chrome.is_file() else "chrome", "--guest", "--new-window", url])  # 새 창: 클리커가 옛 창과 가른다
+    except OSError as exc:
+        print(f"크롬을 열지 못했습니다({exc}). 위 링크를 게스트 창에 붙여 넣으세요.")
+
+
+def _chrome_accounts():
+    """(이메일, 프로필 폴더) — Chrome 'Local State' 에서 로그인된 프로필들."""
+    path = Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "User Data" / "Local State"
+    try:
+        cache = json.loads(path.read_text(encoding="utf-8"))["profile"]["info_cache"]
+    except (OSError, ValueError, KeyError):
+        return []
+    return sorted(((info.get("user_name") or "").lower(), folder) for folder, info in cache.items() if info.get("user_name"))
+
+
+def _unavailable(engine, email, folder):
+    """크롬 프로필 매니저에서 교사가 그 서비스에 x 해 둔 계정(profile_options.unavailable_services)."""
+    try:
+        options = json.loads(_quota_config_path().read_text(encoding="utf-8")).get("profile_options", {})
+    except (OSError, ValueError):
+        return False
+    service = "antigravity" if engine == "agy" else engine
+    keys = (f"acct:{email}", f"@Chrome.UserData.{folder.replace(' ', '')}", _memo_accounts().get(email, ""))
+    return any(service in (options.get(k) or {}).get("unavailable_services", []) for k in keys)
+
+
+def _add_all(engine):
+    """x 안 된, 아직 등록 안 된 크롬 계정을 하나씩 로그인시키고 짧게 시험해 남은 %를 채운다."""
+    if engine == "agy":  # default(지금 로그인된 계정)의 이메일을 채워 같은 계정을 또 등록하지 않게
+        state = _state()
+        if "default" in state["agy"] and not state["agy"]["default"].get("email"):
+            state["agy"]["default"]["email"] = _agy_signed_in_email()
+            _save(state)
+    # 로그인 실패로 남은 계정(status login)도 다시 한다 — 빼고 새로 등록(12-12: 161·171·172·174 가 계속 건너뛰어짐)
+    done = {e.get("email", "").lower() for e in _state()[engine].values() if e.get("status") != "login"}
+    todo = [(e, f) for e, f in _chrome_accounts() if e not in done and not _unavailable(engine, e, f)]
+    if engine == "codex":   # 메모 계정(구글 아닌 ChatGPT)도 — 게스트 창에서 직접 로그인
+        todo += [(e, None) for e in _memo_accounts() if e not in done and not _unavailable(engine, e, "")]
+    print(f"{engine}: 새로 등록할 계정 {len(todo)}개 — 창이 뜰 때마다 '계속'만 누르세요.")
+    for email, _ in todo:
+        state = _state()
+        failed = [n for n, e in state[engine].items() if n != "default" and e.get("email", "").lower() == email]
+        for n in failed:
+            del state[engine][n]
+        if failed:
+            _save(state)
+        name = re.sub(r"[^A-Za-z0-9_.-]", "", email.split("@")[0]) or "acct"
+        if name in _state()[engine]:
+            name = f"{name}-{len(_state()[engine])}"
+        code = _login(engine, name, email)
+        if code not in (0, 2):   # 여럿을 잇달아 하면 창이 가려져 못 읽는 일이 있다 — 혼자 다시 하면 됨(12-12 172·174)
+            state = _state()
+            state[engine].pop(name, None)
+            _save(state)
+            print(f"{email}: 한 번 더 시도", flush=True)
+            code = _login(engine, name, email)
+        if code != 0:
+            continue
+        if engine == "agy":   # 시험 실행은 '오늘 연 계정'으로 세어지고 양도 쓴다 → 남은 %만 읽는다
+            limits = _read_agy_limits(name)
+            if limits:
+                entry = _state()["agy"][name]
+                entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
+                if limits["used_percent"] >= AGY_SPENT:
+                    entry["paused_until"] = limits["resets_at"]
+                _save_entry("agy", name, entry)
+                _sync_manager("agy", entry)
+        else:
+            main(["run", "--engine", engine, "--account", name, "--timeout", "180", "Reply with exactly: OK"])
+    _accounts()
+    return 0
+
+
+def _relogin(engine, names, memo_only):
+    """다시 로그인(매달 하던 일, 12-13): 등록 정보는 두고 같은 이름·이메일로 새로 로그인한다.
+    메모 계정은 녹화해 둔 절차대로 이메일·비밀번호·메일 코드까지 대신 넣는다."""
+    state = _state()
+    memo = _memo_accounts()
+    picks = [n for n in (names or state[engine]) if n in state[engine] and (names or n != "default")]
+    if memo_only:
+        picks = [n for n in picks if state[engine][n].get("email", "").lower() in memo]
+    missing = [n for n in names if n not in state[engine]]
+    if missing:
+        raise ValueError(f"등록되지 않은 계정: {', '.join(missing)}")
+    print(f"{engine}: 다시 로그인할 계정 {len(picks)}개 — {', '.join(picks) or '없음'}")
+    failed = []
+    for name in picks:
+        state = _state()
+        old = state[engine].pop(name)
+        _save(state)
+        code = _login(engine, name, old.get("email", ""))
+        state = _state()
+        if code != 0 or name not in state[engine]:
+            # 실패하면 계정 폴더의 옛 로그인은 그대로다 — 옛 기록을 통째로 되살린다(status login 으로 두면 쓰지 않게 됨, 12-13)
+            state[engine][name] = old
+            _save(state)
+        else:   # 쉬는 시각·쓴 기록은 그대로 잇는다
+            entry = state[engine][name]
+            for k in ("paused_until", "last_used", "day", "used_percent", "resets_at"):
+                if old.get(k) is not None and entry.get(k) is None:
+                    entry[k] = old[k]
+            _save(state)
+        if code != 0:
+            failed.append(name)
+    print(f"끝 — 실패 {len(failed)}개" + (f": {', '.join(failed)} (relogin {engine} {' '.join(failed)} 로 다시)" if failed else ""))
+    return 1 if failed else 0
+
+
+def _pause(engine, name, until, hours):
+    state = _state()
+    if name not in state[engine]:
+        raise ValueError(f"등록되지 않은 계정입니다: {engine}/{name}")
+    if until:
+        parsed = _parse_time(until)
+        if not parsed:
+            raise ValueError("--until은 ISO 시각이어야 합니다.")
+    else:
+        parsed = datetime.now(timezone.utc) + timedelta(hours=hours)
+    state[engine][name]["paused_until"] = parsed.isoformat(timespec="seconds")
+    _save(state)
+    print(f"{engine}/{name}: {parsed.astimezone().isoformat(timespec='minutes')}까지 일시 중지")
+    return 0
+
+
+def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description="Codex·Antigravity 계정에 긴 작업 맡기기")
+    sub = ap.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("run")
+    run.add_argument("prompt", nargs="?")
+    run.add_argument("--engine", choices=("auto", *ENGINES), default="auto")
+    run.add_argument("--account")
+    run.add_argument("--cd", type=Path)
+    run.add_argument("--write", action="store_true")
+    run.add_argument("--full", action="store_true", help="보호 장치 없이 실행(9222 Chrome·네트워크·PC 명령)")
+    run.add_argument("--timeout", type=int, default=1800)
+    run.add_argument("--prompt-file")
+    acc = sub.add_parser("accounts")
+    acc.add_argument("--refresh", action="store_true", help="안티그래비티 계정마다 `agy usage` 로 남은 % 새로 읽기")
+    add = sub.add_parser("add")
+    add.add_argument("engine", choices=ENGINES)
+    add.add_argument("name")
+    add.add_argument("--email", default="")
+    add_all = sub.add_parser("add-all")
+    add_all.add_argument("engine", choices=ENGINES)
+    relogin = sub.add_parser("relogin", help="등록된 계정 다시 로그인(이름 없으면 default 빼고 전부)")
+    relogin.add_argument("engine", choices=ENGINES)
+    relogin.add_argument("names", nargs="*")
+    relogin.add_argument("--memo", action="store_true", help="메모 계정(구글 아님)만")
+    pause = sub.add_parser("pause")
+    pause.add_argument("engine", choices=ENGINES)
+    pause.add_argument("name")
+    group = pause.add_mutually_exclusive_group(required=True)
+    group.add_argument("--until")
+    group.add_argument("--hours", type=float)
+    resume = sub.add_parser("resume")
+    resume.add_argument("engine", choices=ENGINES)
+    resume.add_argument("name")
+    remove = sub.add_parser("remove")
+    remove.add_argument("engine", choices=ENGINES)
+    remove.add_argument("name")
+    args = ap.parse_args(argv)
+    try:
+        if args.command == "run":
+            if not args.prompt and not args.prompt_file:
+                raise ValueError('프롬프트 또는 --prompt-file이 필요합니다.')
+            if args.timeout < 1:
+                raise ValueError("--timeout은 1 이상이어야 합니다.")
+            return _run(args)
+        if args.command == "accounts":
+            _accounts(args.refresh)
+            return 0
+        if args.command == "add":
+            return _login(args.engine, args.name, args.email)
+        if args.command == "add-all":
+            return _add_all(args.engine)
+        if args.command == "relogin":
+            return _relogin(args.engine, args.names, args.memo)
+        if args.command == "pause":
+            return _pause(args.engine, args.name, args.until, args.hours)
+        if args.command == "resume":
+            state = _state()
+            if args.name not in state[args.engine]:
+                raise ValueError(f"등록되지 않은 계정입니다: {args.engine}/{args.name}")
+            state[args.engine][args.name]["paused_until"] = None
+            state[args.engine][args.name]["status"] = "ok"
+            _save(state)
+            print(f"{args.engine}/{args.name}: 다시 사용 가능")
+            return 0
+        if args.command == "remove":
+            state = _state()
+            if args.name == "default":
+                raise ValueError("default 계정을 목록에서 뺄 수 없습니다.")
+            if args.name not in state[args.engine]:
+                raise ValueError(f"등록되지 않은 계정입니다: {args.engine}/{args.name}")
+            del state[args.engine][args.name]
+            _save(state)
+            print(f"{args.engine}/{args.name}: 목록에서 제거했습니다. 계정 폴더는 남아 있습니다.")
+            return 0
+    except (OSError, ValueError) as exc:
+        print(f"오류: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

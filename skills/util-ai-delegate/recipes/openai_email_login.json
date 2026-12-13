@@ -1,0 +1,12 @@
+{
+ "name": "ChatGPT(Codex) 이메일·비밀번호 로그인 — 메모 계정(구글 아님)",
+ "source": "12-13 녹화 lee2131m·makemusicals·yi2131@nate.com 을 정리(실수 뺌). 값은 종류만, 실제 값은 OneDrive .env.",
+ "window": "크롬 게스트 창(delegate.py add/add-all codex 가 엶)",
+ "steps": [
+  {"url": "https://auth.openai.com/log-in", "fill": [{"name": "이메일 주소", "value": "{EMAIL}"}], "then": "Enter"},
+  {"url": "https://auth.openai.com/log-in/password", "fill": [{"name": "비밀번호", "value": "{PASSWORD}"}], "then": "Enter"},
+  {"url": "https://auth.openai.com/email-verification", "fill": [{"name": "코드", "value": "{CODE}"}], "then": "계속",
+   "code_from": "메일함: OpenAI 가 보낸 가장 새 메일의 6자리 숫자. 사람은 네이버(nid.naver.com 로그인 → mail.naver.com 읽기)·네이트(xo.nate.com 로그인 → mail3.nate.com) 웹메일로 봤다 → 자동은 IMAP 으로"},
+  {"url": "http://127.0.0.1:1455/success", "done": true}
+ ]
+}

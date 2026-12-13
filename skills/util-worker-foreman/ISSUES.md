@@ -6,6 +6,98 @@
 
 ## 🔵 진행 중
 
+### ISSUE-039: 같은 일의 다음 단계를 새 대화로 보냄 — 앞 대화에서 잇기 (2026-12-13, 교사 "174 를 새 대화에서 열었는데 기존 대화에서 하는 게 맞는 것 같다. 전에도 있었다, 고쳐야")
+- **증상**: 174의 U1212-3 조사 보고 뒤 구현 단계를 새 대화로 열었다. 작업자가 앞 대화에서 다음 단계로 제안한 같은 일인데도 새 대화가 됨.
+- **원인**: ISSUE-034 는 까닭이 있는지만 봤다. '별도 작업'이라는 표현만으로 새 대화 칸이 통과했고, 작업 번호가 같은지 비교하지 않았다.
+- **해결**: 제목·보낼 글과 앞 대화 제목·마지막 답의 작업 번호를 비교해 겹치면 send 를 막고, 대화 길이 이유는 허용한다. `--new` 초안에도 앞 대화와 번호가 겹치면 경고를 넣는다.
+- **시험**: `task_ids`, `same_task_new_chat`, `check_send` 검사와 util-worker-foreman 전체 pytest.
+- → 노하우: 같은 작업 번호의 후속은 앞 대화에서 잇고, 대화 길이를 이유로 할 때만 새 대화를 허용한다.
+- **관련 파일**: `foreman.py`, `test_foreman.py`, `SKILL.md`.
+
+### ISSUE-038: `report --check` 가 보고 '보냄' 주장을 `sent.log` 와 대조하지 않던 문제 (2026-12-13)
+- **증상**: 12-13 첫 ChatGPT 데스크톱 바퀴 점검 때 보고의 '보냄' 주장을 총괄이 손으로 sent.log 와 맞춰 봐야 했음 — 구조로 거르게.
+- **원인**: `report <그룹> --check` 가 미룬 일·체크리스트·요령 이동과 drafts.md 보냄 줄 누락(`unmarked_sent`)만 보고, '## 한 일'의 `보냄:` 줄과 `sent.log` 의 실제 전송 성공 여부를 대조하지 않았다.
+- **해결**: ① `sent_since(since)` 가 `sent.log` 에서 지난 보고 이후(없으면 최근 3시간) 블록의 작업자별 성공 여부(한 번이라도 `✉` 성공이고 '보내지 못했습니다'가 아니면 `True`)를 뽑는다. ② `check_sent_claims(text, sent)` 가 '한 일'의 `보냄:` 줄에서 괄호 앞 작업자 이름을 뽑아(`없음` 제외) `sent.log` 에 없거나 실패·확인 못 함만 있으면 `⚠ [보냄]` 경고를 낸다(보고에 없는 다른 그룹 작업자는 제외). ③ `cmd_check` 에서 `found` 앞쪽에 합친다.
+- **시험**: `python -m pytest -q skills/util-worker-foreman` (39 passed). `test_check_sent_claims`(맞음·없음·실패)와 `test_sent_since_and_cmd_check`(`tmp_path/sent.log`·`cmd_check`)로 확인.
+- → 노하우: `KNOWHOW.md` §2 표(기존 `report --check` 줄에 '[보냄] sent.log 에 없음/실패' 합침)
+- **관련 파일**: `foreman.py`(`sent_since`·`check_sent_claims`·`cmd_check`), `test_foreman.py`(`test_check_sent_claims`·`test_sent_since_and_cmd_check`).
+
+### ISSUE-037: drafts.md 의 '보냄' 줄이 지워져 같은 지시가 다시 나갈 뻔함 (2026-12-13, ChatGPT 데스크톱 작업반장 첫 바퀴 뒤 총괄 점검)
+- **증상**: 투자 바퀴(04:55~04:58)에 170·171·169 에게 보낸 것이 `sent.log` 에는 '✉ 답을 보냈습니다'로 남았는데, drafts.md 에는 170 칸이 `승인: [x]` 인 채 `- 보냄:` 줄이 없고 171·169(b49bd…) 칸은 아예 없었다. 같은 바퀴 05:02·05:09 의 167 보냄 줄은 남아 있었다. 3시간(ISSUE-036 막이)이 지나면 다음 `send` 가 170 에게 같은 글을 또 보냈을 것이다.
+- **원인**: `send` 는 보낼 때마다 drafts.md 에 보냄 줄을 쓴다. 그 뒤 작업반장이 파일을 손으로 고치면서 보내기 전에 읽어 둔 옛 내용으로 통째로 다시 쓴 것으로 보인다(대화는 총괄이 못 봄 — 추정).
+- **해결**: ① `_recently_sent` 가 40자 넘는 글은 7일 동안 같은 작업자에게 다시 안 보낸다(짧은 '계속'은 3시간 그대로). ② `report --check` 가 '승인 [x]·보냄 줄 없음·sent.log 에 같은 글' 칸을 ⚠ 로 짚는다(`unmarked_sent`). ③ SKILL.md 순서 5 에 'drafts.md 는 칸 안 줄만, 보냄 줄 있는 칸은 안 지움'. 170 칸 보냄 줄은 sent.log 로 되살림.
+- **시험**: `python -m pytest -q skills/util-worker-foreman` (37 passed). 실제 데이터에서 `report 투자 --check` 가 170 을 짚고, 되살린 뒤 통과.
+- → 노하우: `KNOWHOW.md` §0 표('send 가 결과 확인 못 함' 줄 고침, '[drafts] 보냄 줄 없음' 줄 추가)
+- **관련 파일**: `foreman.py`(`_recently_sent`·`unmarked_sent`·`cmd_check`), `test_foreman.py`(`test_send_guards_quota_and_repeat`), `SKILL.md`.
+
+### ISSUE-036: 사용량 대기 중인 169에 같은 T2 지시가 15번 나감 (2026-12-12, 외출 반복 중 away-작업반장(안티그래비티), 교사 "169 클로드는 난리가 났는데?")
+- **증상**: 투자 보고(17:19)에 "drafts.md 에 169 이력이 여러 개 있는 상태에서 이름으로 보내기해 같은 T2 지시가 15회 발송"이라고 적혀 있다. 169는 사용량 대기 중(21:50 풀림)이었다.
+- **원인**: ① `check_send`는 **닫힌** 창만 사용량 대기(`open_blocker`)를 봤다. 열린 창이면 대기 중이어도 보냈다. ② 대기 중이라 답이 안 오면 결과가 '확인 못 함'이 된다. 그러면 '보냄' 표시를 일부러 안 남기는데(ISSUE-019), 그래서 다음 `send 169`가 같은 초안을 또 보냈다. ③ `send <이름>`은 그 이름의 승인된 초안을 **모두** 보냈다.
+- **해결**: 열린 창이라도 사용량 대기면 보내지 않는다. 한 번의 `send`에서 작업자마다 하나만(맨 아래 초안) 보낸다. `sent.log`에 3시간 안에 같은 작업자·같은 글이 있으면 다시 보내지 않는다(정말 안 갔으면 `--resend`).
+- **시험**: `python -m pytest -q skills/util-worker-foreman` (37 passed).
+- **남은 일**: 21:50 이후 169 대화를 하나만 남기고 정리한다(중복 지시는 회수할 수 없음). 다음 바퀴 작업반장이 이 일을 받는다.
+- → 노하우: `SKILL.md` '고칠 때'
+- **관련 파일**: `foreman.py`(`check_send`·`cmd_send`·`_recently_sent`), `test_foreman.py`(`test_send_guards_quota_and_repeat`).
+
+### ISSUE-035: 응답 멈춤(`kind=stopped`) 창이 잔여 `status`('보낸 뒤 대기'·'답하는 중') 때문에 `send`·`--new` 에 막히던 문제 (2026-12-12, 작업반장 수정)
+- **증상**: `1427`('풀림 — 내 메시지에 답이 없어요', `status: 보낸 뒤 대기`, `can_reply: True`)에 '계속'을 보내려거나 `172`('14분째 그대로 — 응답이 멈춘 듯', `status: 답하는 중`, `can_reply: False`)를 `--new` 로 다시 맡기려 하면 `check_send()` 가 `지금 답하는 중 — 끝난 뒤에` 로 막음.
+- **원인**: `foreman.py` `check_send()` 가 `kind_of(card) == "stopped"` 이고 `pause` 가 비어 있는(사용량 소진이 아닌) 경우를 구분하지 않고 `status in ("답하는 중", "보낸 뒤 대기")` 를 무조건 차단함.
+- **해결**: `kind_of(card) == "stopped"` 이고 `not card.get("pause")` 인 경우, `NEW_CHAT` 이거나 `can_reply is not False` 면 `check_send()` 가 통과하도록 수정(`can_reply is False` 인 기존 대화 reply 는 기존대로 차단).
+- **시험**: `python -m pytest -q` (36 passed).
+- → 노하우: 없음(`check_send` 조건 보완)
+- **관련 파일**: `foreman.py`(`check_send`), `test_foreman.py`(`test_stopped_card_allows_unblocked_send_and_new_chat`).
+
+### ISSUE-034: 필요 없이 새 대화로 맡김 — 기본은 앞 대화에 잇기, 새 대화는 까닭이 있어야 보냄 (2026-12-12, 교사 "필요없이 새대화로 연게 많다, 구조를 고쳐야")
+- **증상**: 12-12 아침 `--new` 5건 중 2건이 앞 대화에 넣을 일 — 162 06:51(그 대화에서 162가 제안한 후속 점검), 은정 07:36(질문이 나온 「투자관리시트 사고체계」가 아니라 새 대화로 선생님 결정 전달).
+- **원인(구조)**: ① 워크플로·`idle` 안내·SKILL.md 가 놀고 있는 작업자 = `--new` 로 가르침(+ 총괄 메모가 '새 대화로 시험해 보라') ② 은정 질문이 '선생님 판단' drafts 칸이 아니어서 결정을 돌려보낼 칸이 없음 ③ 새 대화를 열지 따지는 단계가 없음.
+- **해결**: `--new` 칸에 '새 대화인 까닭' 줄 — 비었거나 안내문 그대로면 `check_send` 가 막음. 까닭·근거에 '선생님 결정/판단'이 있으면 새 대화로 못 보냄(질문이 나온 대화에 `judge`). 워크플로 2·SKILL.md(원칙 3·5, 놀고 있는 계정, ✅ 기준)·`idle` 안내를 '기본은 앞 대화에 잇기, 다른 일일 때만 새 대화'로.
+- **시험**: `test_new_chat_needs_reason`, `test_new_chat_draft_is_sent_as_new_chat_and_idle_lists_free_workers_with_tasks`(까닭 채움).
+- **남은 것**: 작업자의 옛 대화(마지막 대화가 아닌)로 보내는 길은 없음 — 열린 창은 지금 보는 대화에만 보냄. 필요하면 다음에.
+- → 노하우: 없음(규칙은 SKILL.md)
+
+### ISSUE-033: 작업반장 원칙 7줄 — 규칙 목록 위에 '왜'를 두고 매 바퀴 brief 맨 위에 (2026-12-12, 교사 "체크도 좋은데 큰 방향성을 알게 — 사용자 판단이 병목이니 효율적으로 분배, 할 수 있는 건 최대한 다")
+- **경위**: 규칙은 늘었는데 처음 보는 상황에선 소극적으로 판단(170 '보고만' 등). 살펴보니 SKILL.md 초안 기준에 "'응답이 멈춘 듯'이면 보고만"이라는 규칙이 있었음 — 작업반장은 규칙대로 한 것.
+- **바꿈**: SKILL.md 맨 앞에 '작업반장 원칙'(병목은 선생님 · 할 수 있는 건 다 · 선생님께는 고르기만 · 답 기다리며 멈추지 않기 · 놀거나 멈춘 작업자는 낭비 · 애매하면 되돌릴 수 있나로 · 같은 문제 두 번 없이). 규칙은 원칙의 예, 어긋나면 원칙을 따르고 보고. `principles()` 가 그 절을 읽어 `brief` 맨 위에(원본은 SKILL.md 한 곳). '멈춘 듯 → 보고만' 규칙은 '계속' 한 줄 → 그래도면 `--new` 로. 워크플로 첫 줄도 원칙부터. 점검 ⚠ 에 원칙 번호.
+- **시험**: `test_principles_come_from_skill_md`.
+- → 노하우: 없음(원칙은 SKILL.md)
+
+### ISSUE-032: `report <그룹> --check` — 총괄 메모로 짚던 것을 작업반장이 바퀴 끝에 스스로 거름 (2026-12-12, 교사 "구체적으로 시키면 하겠지만, 구조가 생각한 대로 움직이게 짜여야")
+- **경위**: 12-12 07시 바퀴는 규칙(ISSUE-031)을 대체로 따랐지만 '170 응답 멈춤 — 보고만', 'P9 PC 실행 다음 바퀴'처럼 할 수 있는 일을 미뤘고, 그 전 바퀴는 '요령에 옮김'이라 적고 안 옮김. 매번 총괄이 메모로 짚어야 했음.
+- **해결**: `check_report` — ① 안 읽은 총괄 메모 ② 남은 일·도구 문제에서 'PC 확인·보고만·응답 멈춤·다음 바퀴 확인' 류인데 까닭(막힘·사용량·일하는 중 등)이 없는 줄 ③ 체크리스트에 손으로만 되는 것이 아닌 줄 ④ '배운 것'에 knowhow·KNOWHOW 라 했는데 지난 보고 뒤 그 파일이 안 바뀜 ⑤ 배운 것 '없음'인데 도구 문제에 실패 ⑥ 선생님 판단에 적은 작업자의 drafts 칸 까닭이 '선생님 판단'이 아님(questions 에 안 나옴) ⑦ 지난 보고 '상위 답'을 늘어놓아 했는지 맞춰 보게. 보고 양식 안내·SKILL.md 9·워크플로 5 에 '⚠ 없을 때까지'.
+- **시험**: `test_check_report_flags_deferred_work_and_unmoved_knowhow`. 12-12 07시 실제 보고 셋에 돌리면 총괄이 손으로 짚은 두 가지(P9·170)만 ⚠.
+- → 노하우: 없음(쓰는 법은 SKILL.md 9)
+
+### ISSUE-031: 선생님 체크리스트를 줄임 — 화면·PC 실행 확인은 작업반장이 직접 (2026-12-12, 교사 결정)
+- **경위**: 12-12 06시 바퀴 보고에서 체크리스트에 '3D 공작소 확인', '투자 분위기 수집 명령 한 번 따라 해 보기'가 올라옴. 교사: "작업반장이 직접 열어서, 커맨드 창 열어서 직접 할 수 있으면 좋겠다."
+- **바꿈**: `SKILL.md` 역할 절에 '확인은 체크리스트에 올리기 전에 직접 한다'(`look` 교사·학생 둘 다, PC 명령은 명령창에서 직접) 줄, 워크플로 3단계도 같이. 체크리스트에는 손으로만 되는 것(3D 실물 출력 등)·학생 화면 바꾸는 단추·막힌 것만.
+- **PC 환경(총괄이 함)**: 시스템 Python 3.11 에 `websockets` 설치(보고서 '없어서 기본 python 사용' 해소). 9222 Chrome 에 1427(Profile 1) 창을 열어 둠 — `look --account 1427` 로 3D 공작소 학생 화면·도장 시작 확인됨. 안티그래비티는 이 창을 닫지 않는다(SKILL.md '대리 확인').
+- → 노하우: 없음(규칙은 SKILL.md 역할 절)
+
+
+### ISSUE-029: 놀고 있는 계정에 새 대화로 일 맡기기 — `idle`, `drafts --new` (2026-12-11, 교사 요청 "한 대화 끝까지 이어 하고, 끝나면 새 채팅으로 또 맡기고, 사라지는 토큰이 없도록")
+- **까닭**: 작업반장은 열린 대화에 답만 할 수 있었다 — 일이 끝난 작업자에게 새 일을 주려면 같은 긴 대화에 이어 써야 했고(사용량을 크게 먹음), 사용량이 남았는데 쉬는 계정은 아무도 챙기지 않았다.
+- **해결**: 매니저 현황판 동작 `new_chat`(크롬 프로필 ISSUE-094, 그 창 그룹 프로젝트에 새 대화 + 첫 메시지 — 기존 `run_assign`). `drafts <이름> --new` 가 '대화: 새 채팅'·'제목:' 칸을 만들고 `send` 가 그 칸이면 `new_chat`(닫힌 창은 열기만, 결과 '첫 메시지를 보냈습니다'를 보냄으로). `idle`(그리고 `wait` 끝)이 작전판 있는 그룹의 놀고 있는 작업자(사용량 대기·일하는 중·질문 아님)와 작업표의 아무도 안 맡은 대기·검토를 보임. SKILL 순서 6-1·초안 기준 '✅'에 새 대화 원칙.
+- **아직**: '끝까지/적당히' 고르기, 새 대화 인수인계 자동 붙이기(2단계). 실제 새 대화 보내기는 다음 바퀴에서 처음 — 프로젝트를 못 찾으면 매니저가 '맡기지 못함 — 까닭'을 남김.
+- **시험**: `test_new_chat_draft_is_sent_as_new_chat_and_idle_lists_free_workers_with_tasks`.
+- → 노하우: 없음(SKILL.md 순서 6-1·초안 기준)
+- **관련 파일**: `foreman.py`(NEW_CHAT·draft_block·add_drafts·check_send·open_card goto·cmd_send·idle_section·cmd_idle·cmd_wait), `SKILL.md`, 크롬 프로필 `dashboard.py`·`chrome_profiles.py`.
+
+### ISSUE-028: 한 바퀴 안에서 답이 오면 또 답함 — `wait` (2026-12-11, 교사 요청 "한 바퀴 돌 때 답변을 보고 또 답변을 써 주는 것도 되면 좋겠다")
+- **까닭**: 바퀴가 `send` 로 끝나서, 보낸 작업자가 몇 분 뒤 답을 끝내도 다음 바퀴(선생님이 다시 부를 때)까지 놀았다.
+- **해결**: `wait` — drafts.md '보냄' 시각으로 최근 3시간 안에 보낸 작업자를 골라, 20초마다 현황판을 보며 하나라도 바쁨(답하는 중·보낸 뒤 대기)이 끝나면 끝난 것·아직 일하는 것을 보이고 멈춤(최대 15분, `--max`). 보낸 직후엔 '끝남'으로 보일 수 있어 바쁜 걸 못 봤으면 90초는 기다림. 알린 작업자는 `data_dir/wait_seen.json` 에 (보낸 시각) 적어, 새로 보내기 전엔 다시 안 알림. SKILL 순서 6-1 되풀이, 전체 한 바퀴는 모든 그룹에 보낸 뒤 그룹 없이 `wait`.
+- **시험**: `test_wait_returns_when_a_sent_worker_finishes_and_not_twice`, `test_wait_with_nothing_sent_says_finish_round`.
+- → 노하우: 없음(SKILL.md 순서 6-1)
+- **관련 파일**: `foreman.py`(is_busy·recent_sent·wait_targets·finished_line·cmd_wait, parse_drafts 'sent_at'), `SKILL.md`.
+
+### ISSUE-027: 닫힌 작업자도 저절로 칸을 만들고 send 가 열어서 보냄 (2026-12-11, 교사 요청 "그룹 내에서 크롬 프로필 안 열린 작업자도 잘 열고 시키면 좋을텐데")
+- **본 것**: 12-11 17시 전체 한 바퀴에서 홈페이지 165(닫힘 · 끝남 · 사용량 대기 아님)를 건너뜀. 지침 2번(ISSUE-021)은 '닫힌 ✅ 도 열어 다음 일'인데 도구가 따라오지 않았다 — `drafts --group` 은 닫힌 ❓ 만 칸을 만들고, `send` 는 닫힌 창을 'open 먼저'로 거절. 작업반장은 도구가 낸 칸만 처리한다.
+- **해결**: `add_drafts` 가 사용량 대기(`open_blocker`)가 아닌 닫힌 ❓·✅ 도 칸을 만듦. `send` 는 닫힌 창이면 `open_card`(매니저 '열기' → 그 대화로) 뒤 다시 `check_send` 하고 보냄, 대기 중이면 열지 않음. `--dry-run` 은 '창을 열고 보낼 수 있음'. `open` 명령도 같은 `open_card` 를 씀.
+- **시험**: `test_send_opens_closed_worker_then_sends_but_not_while_usage_waits`, 기존 칸 개수 시험 3개 고침.
+- **검토(reviewer)로 더 고침**: 대화 주소 없는 칸은 창을 열기 전에 막음, 창은 열렸는데 그 대화로 못 옮기면 '초안 고치지 말고 open 뒤 다시 send'.
+- **남은 걱정(못 봄)**: `recent` 는 공유 설정이라 다른 PC 가 지금 쓰는 계정일 수 있음 — 닫힌 ✅ 까지 저절로 열어 보내게 되며 그 PC 대화에 글이 들어갈 수 있다. 실제로 겹치면 `recent.seen` 이 최근인 것은 열지 않게.
+- → 노하우: 없음(도구가 저절로 함 — SKILL.md 사용법·순서 2·5)
+- **관련 파일**: `foreman.py`(add_drafts·check_send·open_card·cmd_open·cmd_send), `SKILL.md`(사용법·순서 2·5).
+
 ### ISSUE-026: 깃허브 첫 바퀴(ChatGPT 데스크톱) 점검 — 선생님 개인 대화에 답 초안, 총괄이 Codex 대화를 직접 읽음 (2026-12-11, 교사가 답을 복사해 옴)
 - **까닭**: 깃허브 그룹 '소연'(Profile 5) 마지막 대화가 선생님 개인 소설 합평 정리였는데, 작업반장이 '선생님 판단' 초안을 만들어 여쭘. 보낼 글도 작업자에게 하는 말이 아니라 원고 쓴 사람에게 하는 말("제가 읽고 의견을 드리는…")이라 그대로 가면 대화가 꼬임. 그 계정은 선생님이 직접 쓰는 대화 — 작업반장이 낄 자리가 아님.
 - **해결**: SKILL '중간 관리자의 순서' 2 에 "그룹 저장소 일이 아닌 대화는 초안·여쭙기 없이 건너뛰고 보고에 한 줄". 이번 소연 초안은 보내지 않음(상위 답).
@@ -253,3 +345,17 @@
 ## 📌 백로그
 
 ## 🟢 해결됨
+
+### ISSUE-040: `look` 이 1500자 절단으로 깨진 이모지 서로게이트(`\ud83d`)를 만나 `UnicodeEncodeError` 로 멈추던 문제 (2026-12-13, 작업반장 수정)
+- **증상**: `school.html` 이야기방처럼 이모지(`🚩`)가 많은 화면을 `look` 으로 볼 때 JS `slice(0, 1500)` 가 UTF-16 서로게이트 쌍을 반으로 잘라 `cmd_look` 출력 시 `UnicodeEncodeError: surrogates not allowed` 가 나며 뒤이은 `look` 명령까지 중단됨. 또한 `3d-teacher.html` 의 `구글 교사 로그인` 단추가 `TEACHER_LOGIN` 에 없어 자동 클릭에서 빠짐.
+- **해결**: ① `look.py` `report()` 에 `_clean_utf8()` 를 추가해 홀로 서로게이트를 대체 문자로 정리. ② `TEACHER_LOGINS = ("Google로 교사 로그인", "구글 교사 로그인")` 으로 두 문구 모두 인식.
+- **시험**: `python -m pytest -q skills/util-worker-foreman` (42 passed) 및 실제 `school.html` 이야기방·라운지 `look` 통과 확인.
+- → 노하우: 없음(`look.py` 자체 방어)
+- **관련 파일**: `look.py`(`_clean_utf8`·`report`·`TEACHER_LOGINS`), `test_foreman.py`.
+
+### ISSUE-030: `drafts <이름> --new` 가 비-채팅(`can_reply is False`) 창에서 막히던 문제 (2026-12-12, 작업반장 수정)
+- **증상**: `160`이 `idle`(대화창 밖, `is_chat: False`, `can_reply: False`) 상태일 때 `drafts 160 --new` 후 `send` 하면 `check_send()`가 `매니저가 이 창에는 답을 못 보낸다고 함`으로 막음.
+- **원인**: `foreman.py` `check_send()`에서 `draft["url"] != NEW_CHAT` 검사가 대화 주소 불일치 줄에만 있고 `card.get("can_reply") is False` 줄에 빠져 있었음. `NEW_CHAT`은 현재 창과 무관하게 `new_chat` 액션으로 새 대화를 여는 동작임.
+- **해결**: `if draft["url"] != NEW_CHAT and card.get("can_reply") is False:`로 수정.
+- **시험**: `python -m pytest -q` (31 passed).
+- **관련 파일**: `foreman.py`(`check_send`).

@@ -1,0 +1,359 @@
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import delegate as d
+
+
+def use_tmp_data(monkeypatch, tmp_path):
+    monkeypatch.setattr(d, "data_dir", lambda skill, *sub, create=True: tmp_path / skill)
+    monkeypatch.setattr(d, "env_values", lambda skill=None: {})
+    monkeypatch.setattr(d, "_codex_home", lambda name: tmp_path / "codex-home" / name)  # 진짜 ~/.codex 를 읽지 않게
+    monkeypatch.setattr(d, "_quota_config_path", lambda: tmp_path / "chrome-config.json")  # 진짜 매니저 설정을 안 건드리게
+
+
+def test_initial_state_and_atomic_save(monkeypatch, tmp_path):
+    use_tmp_data(monkeypatch, tmp_path)
+    state = d._state()
+    assert list(state["codex"]) == ["default"]
+    assert list(state["agy"]) == ["default"]
+    state["codex"]["a2"] = {"email": "x@example.com", "paused_until": None,
+                               "last_used": None, "status": "ok"}
+    d._save(state)
+    assert d._state()["codex"]["a2"]["email"] == "x@example.com"
+    assert not list((tmp_path / d.SKILL).glob("state-*.tmp"))
+
+
+def test_pause_and_resume_command(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    assert d.main(["pause", "codex", "default", "--hours", "2"]) == 0
+    assert d._parse_time(d._state()["codex"]["default"]["paused_until"]) > datetime.now(timezone.utc)
+    assert d.main(["resume", "codex", "default"]) == 0
+    assert d._state()["codex"]["default"]["paused_until"] is None
+    assert "다시 사용 가능" in capsys.readouterr().out
+
+
+def test_usage_limit_time_detection():
+    now = datetime(2026, 12, 12, 0, 0, tzinfo=timezone.utc)
+    assert d._resume_time("Usage limit. Try again in 3 days 4 hours", "codex", now) == now + timedelta(days=3, hours=4)
+    assert d._resume_time("rate limit, in 45 minutes", "agy", now) == now + timedelta(minutes=45)
+    assert d._resume_time("quota resets at 2:30 PM", "codex", now).hour == 14
+    assert d._resume_time("429", "agy", now) == now + timedelta(hours=24)
+
+
+def test_quota_pause_file_is_read_only(monkeypatch, tmp_path):
+    config = tmp_path / "config.json"
+    until = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    config.write_text('{"quota_pauses":{"codex":{"acct:a@example.com":"' + until + '"}}}', encoding="utf-8")
+    monkeypatch.setattr(d, "_quota_config_path", lambda: config)
+    row = {"email": "a@example.com", "paused_until": None}
+    # 매니저 기록은 손으로 적어 틀릴 수 있어 막는 데 쓰지 않는다(ISSUE-003). 파일도 건드리지 않는다.
+    assert d._is_paused("codex", "a1", row) is None
+    assert "quota_pauses" in config.read_text(encoding="utf-8")
+
+
+def test_codex_limits_read_from_session_log(monkeypatch, tmp_path):
+    use_tmp_data(monkeypatch, tmp_path)
+    sessions = tmp_path / "home" / "sessions" / "2026" / "12" / "12"
+    sessions.mkdir(parents=True)
+    line = '{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":31.0,"window_minutes":43200,"resets_at":1799627579},"rate_limit_reached_type":null}}}'
+    (sessions / "rollout-x.jsonl").write_text(line + "\n", encoding="utf-8")
+    monkeypatch.setattr(d, "_codex_home", lambda name: tmp_path / "home")
+    limits = d._read_codex_limits("a2", 0)
+    assert limits["used_percent"] == 31.0 and limits["resets_at"].startswith("2027-") and not limits["reached"]
+
+
+def test_success_prints_final_answer_and_records_last_use(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        assert engine == "codex"
+        assert "read-only" in cmd
+        assert input_data is None
+        output = cmd[cmd.index("-o") + 1]
+        open(output, "w", encoding="utf-8").write("PONG")
+        return 0, "diagnostic", ""
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["run", "--engine", "codex", "Reply with exactly: PONG"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("PONG\n")
+    assert "engine=codex account=default" in out
+    assert d._state()["codex"]["default"]["last_used"]
+
+
+def test_quota_fails_over_to_next_account(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    state = d._state()
+    state["codex"]["a2"] = {"email": "", "paused_until": None, "last_used": None, "status": "ok"}
+    d._save(state)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    calls = []
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        calls.append(env.get("CODEX_HOME"))
+        if len(calls) == 1:
+            return 1, "", "Usage limit reached. Try again in 3 hours"
+        output = cmd[cmd.index("-o") + 1]
+        open(output, "w", encoding="utf-8").write("done")
+        return 0, "", ""
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["run", "--engine", "codex", "do it"]) == 0
+    assert len(calls) == 2
+    assert d._state()["codex"]["default"]["paused_until"]
+    assert "done" in capsys.readouterr().out
+
+
+def test_long_codex_prompt_uses_stdin(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    monkeypatch.setattr(d, "_codex_stdin_supported", lambda exe, env: True)
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        assert cmd[-1] == "-"
+        assert len(input_data) == 8000
+        open(cmd[cmd.index("-o") + 1], "w", encoding="utf-8").write("ok")
+        return 0, "", ""
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["run", "--engine", "codex", "x" * 8000]) == 0
+    assert capsys.readouterr().out.startswith("ok\n")
+
+
+def test_agy_usage_parsed():
+    got = d._parse_agy_usage("Gemini Models\tWeekly Limit Remaining\t6%\t2026-12-18T22:00:57Z\n")
+    assert got["used_percent"] == 94
+    assert got["resets_at"].startswith("2026-12-18T22:00:57")
+    assert d._parse_agy_usage("Error: Please sign in") is None
+
+
+def test_auto_tries_antigravity_first_then_codex(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    calls = []
+    usage_reads = []
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        if cmd[1:2] == ["usage"]:  # 실행 전엔 50% 남음, 실행 뒤엔 다 씀
+            usage_reads.append(1)
+            left = "50" if len(usage_reads) == 1 else "0"
+            return 0, f"Gemini Models\tWeekly Limit Remaining\t{left}%\t2099-01-01T00:00:00Z", ""
+        calls.append(engine)
+        if engine == "agy":
+            return 1, "", "Weekly limit reached"
+        open(cmd[cmd.index("-o") + 1], "w", encoding="utf-8").write("done")
+        return 0, "", ""
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["run", "do it"]) == 0
+    assert calls == ["agy", "codex"]
+    agy = d._state()["agy"]["default"]
+    assert agy["used_percent"] == 100 and agy["paused_until"].startswith("2099-01-01")
+
+
+def test_quota_handoff_passes_progress_to_next_account(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    state = d._state()
+    state["agy"]["b2"] = {"email": "", "paused_until": None, "last_used": "2000-01-01T00:00:00+00:00", "status": "ok"}
+    d._save(state)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    monkeypatch.setattr(d, "_agy_accounts_per_day", lambda usable, now_local=None: 5)
+    prompts = []
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        if cmd[1:2] == ["usage"]:
+            return 1, "", ""
+        prompts.append(cmd[cmd.index("-p") + 1])
+        if len(prompts) == 1:
+            return 1, "169에게 T2 보냄", "Individual quota reached. Resets in 166h"
+        return 0, "끝", ""
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["run", "--engine", "agy", "한 바퀴"]) == 0
+    assert "169에게 T2 보냄" in prompts[1] and "다시 하지 말고" in prompts[1]
+    assert prompts[1].startswith("한 바퀴")
+
+
+def test_agy_accounts_per_day_follows_pool_size():
+    weekday, saturday = datetime(2026, 12, 14, 9), datetime(2026, 12, 12, 9)
+    assert (d._agy_accounts_per_day(10, weekday), d._agy_accounts_per_day(10, saturday)) == (1, 2)
+    assert (d._agy_accounts_per_day(19, weekday), d._agy_accounts_per_day(19, saturday)) == (2, 4)
+    assert (d._agy_accounts_per_day(3, weekday), d._agy_accounts_per_day(3, saturday)) == (1, 1)
+
+
+def test_agy_new_account_waits_when_todays_accounts_used(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    state = d._state()
+    state["agy"]["default"]["last_used"] = now           # 오늘 이미 연 계정(다 씀)
+    state["agy"]["default"]["paused_until"] = "2099-01-01T00:00:00+00:00"
+    state["agy"]["b2"] = {"email": "", "paused_until": None, "last_used": None, "status": "ok"}
+    d._save(state)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    monkeypatch.setattr(d, "_agy_accounts_per_day", lambda usable, now_local=None: 1)
+    calls = []
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        if cmd[1:2] == ["usage"]:
+            return 0, "Gemini Models\tWeekly Limit Remaining\t100%\t2099-01-01T00:00:00Z", ""
+        calls.append(engine)
+        open(cmd[cmd.index("-o") + 1], "w", encoding="utf-8").write("done")
+        return 0, "", ""
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["run", "do it"]) == 0
+    assert calls == ["codex"]                              # 새 안티그래비티 계정(b2)은 내일로
+    assert "몫(계정 1개)" in capsys.readouterr().err
+
+
+def test_agy_account_opened_today_is_finished_first(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    today = datetime.now().strftime("%Y-%m-%d")
+    state = d._state()
+    state["agy"]["b2"] = {"email": "", "paused_until": None, "last_used": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                          "status": "ok", "used_percent": 40.0, "day": {"date": today, "start": 0.0}}
+    d._save(state)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    monkeypatch.setattr(d, "_agy_accounts_per_day", lambda usable, now_local=None: 1)
+    used = []
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        if cmd[1:2] == ["usage"]:
+            return 0, "Gemini Models\tWeekly Limit Remaining\t60%\t2099-01-01T00:00:00Z", ""
+        used.append(env.get("HOME", "default"))
+        return 0, "ok", ""
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["run", "--engine", "agy", "do it"]) == 0
+    assert "[util-ai-delegate] engine=agy account=b2" in capsys.readouterr().out
+
+
+def test_manager_sync_codex_score_and_agy_spent(monkeypatch, tmp_path):
+    import json
+    use_tmp_data(monkeypatch, tmp_path)
+    config = tmp_path / "chrome-config.json"
+    config.write_text(json.dumps({"quota_pauses": {"codex": {}, "antigravity": {"acct:b@x.net": "2026-12-01T00:00"}},
+                                  "quota_scores": {}, "other": 1,
+                                  "profile_options": {"acct:c@x.net": {"unavailable_services": ["codex"]}}}), encoding="utf-8")
+    reset = "2026-12-19T08:33:33+00:00"
+    assert d._sync_manager("codex", {"email": "A@x.net", "used_percent": 34.0, "resets_at": reset})
+    assert d._sync_manager("agy", {"email": "a@x.net", "used_percent": 99.0, "resets_at": reset})
+    assert d._sync_manager("agy", {"email": "b@x.net", "used_percent": 40.0, "resets_at": reset})   # 남음 → 지움
+    assert not d._sync_manager("codex", {"email": "c@x.net", "used_percent": 10.0, "resets_at": reset})   # × 계정
+    assert not d._sync_manager("agy", {"email": "", "used_percent": 10.0})
+    got = json.loads(config.read_text(encoding="utf-8"))
+    local = d._parse_time(reset).astimezone().strftime("%Y-%m-%dT%H:%M")
+    assert got["quota_scores"] == {"acct:a@x.net": 66}
+    assert got["quota_pauses"]["codex"] == {"acct:a@x.net": local}
+    assert got["quota_pauses"]["antigravity"] == {"acct:a@x.net": local}
+    assert got["quota_left"]["antigravity"] == {"acct:b@x.net": {"left": 60, "resets": local}}
+    assert got["other"] == 1
+
+
+def test_settings_read_with_or_without_skill_prefix(monkeypatch):
+    # 중앙 .env 읽기는 'UTIL_AI_DELEGATE__' 를 떼고 준다
+    assert d._setting("GOOGLE_PW", {"GOOGLE_PW": "a"}) == "a"
+    assert d._setting("GOOGLE_PW", {"UTIL_AI_DELEGATE__GOOGLE_PW": "b"}) == "b"
+    monkeypatch.setenv("UTIL_AI_DELEGATE__AGY_EXE", "c")
+    assert d._setting("AGY_EXE", {}) == "c"
+
+
+def test_codex_try_again_date_is_read_as_that_day():
+    now = datetime(2026, 12, 12, 11, 0, tzinfo=timezone.utc)
+    got = d._resume_time("You've hit your usage limit. ... or try again at Dec 31st, 2026 2:17 PM.", "codex", now)
+    assert got.astimezone().strftime("%Y-%m-%d %H:%M") == "2026-12-31 14:17"
+
+
+def test_manager_sync_uses_memo_key_for_memo_accounts(monkeypatch, tmp_path):
+    import json
+    use_tmp_data(monkeypatch, tmp_path)
+    config = tmp_path / "chrome-config.json"
+    config.write_text(json.dumps({"memo_accounts": {"memo:1": "Lee@x.net"}, "quota_pauses": {}, "quota_scores": {}}), encoding="utf-8")
+    assert d._memo_accounts() == {"lee@x.net": "memo:1"}
+    assert d._sync_manager("codex", {"email": "lee@x.net", "used_percent": 20.0, "resets_at": "2026-12-30T00:00:00+00:00"})
+    assert json.loads(config.read_text(encoding="utf-8"))["quota_scores"] == {"memo:1": 80}
+
+
+
+def test_relogin_keeps_name_email_and_pause(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    state = d._state()
+    state["codex"]["yi"] = {"email": "yi@nate.com", "paused_until": "2026-12-31T00:00:00+00:00",
+                            "last_used": None, "status": "ok"}
+    d._save(state)
+    calls = []
+
+    def fake_login(engine, name, email):
+        calls.append((engine, name, email))
+        st = d._state()
+        assert name not in st[engine]   # 다시 로그인하는 동안엔 빠져 있다(_login 이 '이미 등록됨'으로 막지 않게)
+        st[engine][name] = {"email": email, "paused_until": None, "last_used": None, "status": "ok"}
+        d._save(st)
+        return 0
+
+    monkeypatch.setattr(d, "_login", fake_login)
+    assert d.main(["relogin", "codex"]) == 0
+    assert calls == [("codex", "yi", "yi@nate.com")]   # default 는 빼고
+    assert d._state()["codex"]["yi"]["paused_until"] == "2026-12-31T00:00:00+00:00"
+
+
+def test_relogin_failure_restores_entry(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    state = d._state()
+    state["codex"]["yi"] = {"email": "yi@nate.com", "paused_until": None, "last_used": None, "status": "ok"}
+    d._save(state)
+    monkeypatch.setattr(d, "_login", lambda engine, name, email: 2)
+    assert d.main(["relogin", "codex", "yi"]) == 1
+    assert d._state()["codex"]["yi"]["status"] == "ok"   # 옛 로그인은 폴더에 그대로 — 기록도 그대로
+
+
+def test_mail_code_reads_openai_code_and_keys():
+    import email.message
+    import mail_code as m
+    msg = email.message.EmailMessage()
+    msg["From"] = "OpenAI <noreply@tm.openai.com>"
+    msg["Subject"] = "ChatGPT 코드는 482913입니다"
+    msg.set_content("2026년 12월 13일 요청 코드 482913")
+    assert m.code_in(msg) == "482913"
+    other = email.message.EmailMessage()
+    other["From"] = "네이버 <x@naver.com>"
+    other["Subject"] = "인증번호 111111"
+    assert m.code_in(other) is None
+    assert m.key("yi2131@nate.com") == "YI2131_NATE_COM"
+    vals = {"MAIL_YI2131_HOTMAIL_COM": "box@naver.com", "MAILPW_BOX_NAVER_COM": "s"}
+    assert m.mailbox_for("yi2131@hotmail.com", vals) == ("box@naver.com", "imap.naver.com", "s")
+    assert m.mailbox_for("lee@gyo6.net", {})[1] is None
+
+
+def test_webmail_helpers():
+    import pytest
+    pytest.importorskip("uiautomation")
+    import webmail_code as w
+    assert w.site_for("lee@gyo6.net") is w.GYO6 and w.site_for("x@hotmail.com") is w.OUTLOOK
+    assert w.site_for("a@naver.com") is w.NAVER and w.site_for("a@nate.com") is None
+    assert w._profile_name("lee2131m@naver.com") == "mailbrowser-lee2131m"
+    assert w._profile_name("lee@gyo6.net") == "mail-browser"
+    assert w._host("https://nid.naver.com/nidlogin.login?url=https://mail.naver.com/") == "nid.naver.com/nidlogin.login"
+    text = "Your temporary ChatGPT login code 오후 6:32 Enter this temporary verification code to continue: 482913."
+    assert w._code_from_text(text) == "482913"
+    assert w._code_from_text("New sign-in to your OpenAI account 2026-10-25") is None
+
+
+def test_empty_or_denied_run_is_not_success():
+    """ISSUE-008: 정상 종료라도 답이 비면 실패, headless 권한 거절은 denied."""
+    denied = 'jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied.'
+    assert d._failure_kind("agy", 0, denied, "") == "denied"
+    assert d._failure_kind("agy", 0, "", "") == "error"
+    assert d._failure_kind("codex", 0, "", "끝냈습니다") == "ok"
+    assert d._failure_kind("codex", 1, "usage limit reached, try again in 2 hours", "") == "quota"
+
+
+def test_shared_block_keeps_human_text_and_replaces_old_block():
+    """ISSUE-009: 계정마다 같은 공용 지식 안내 — 사람이 쓴 지침은 그대로, 묶음만 바뀜."""
+    first = d.merge_shared_block("", "A")
+    assert d.SHARED_BEGIN in first and "A" in first
+    mine = "내 지침\n\n" + first
+    again = d.merge_shared_block(mine, "B")
+    assert again.startswith("내 지침") and "B" in again and "\nA\n" not in again
+    assert again.count(d.SHARED_BEGIN) == 1

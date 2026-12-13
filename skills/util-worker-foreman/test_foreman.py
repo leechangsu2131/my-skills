@@ -47,13 +47,13 @@ def test_brief_is_by_group_open_in_detail_closed_in_one_line():
     assert "- · 기록 없음(닫힘): 166" in text
 
 
-def test_drafts_added_once_only_for_open_cards_needing_answer():
+def test_drafts_added_once_only_for_cards_needing_answer():
     text, added = fm.add_drafts("", state())
-    assert added == ["162", "164"]   # 일하는 중·닫힌 것은 저절로는 칸 없음
+    assert added == ["162", "163", "164"]   # 닫힌 ✅(163)도, 일하는 중·사용량 대기(165)·기록 없음은 칸 없음(ISSUE-027)
     again, added2 = fm.add_drafts(text, state())
     assert added2 == [] and again == text   # 같은 프로필·같은 대화 칸이 있으면 안 더함
     drafts = fm.parse_drafts(text)
-    assert [d["key"] for d in drafts] == ["Profile 2", "Profile 4"]
+    assert [d["key"] for d in drafts] == ["Profile 2", "Profile 3", "Profile 4"]
     assert all(not d["approved"] and not d["text"] for d in drafts)   # 자리 글은 빈 글로
 
 
@@ -106,7 +106,7 @@ def test_drafts_for_named_closed_account_use_last_chat_and_send_says_open_first(
     text, added = fm.add_drafts("", state(), ["163"])
     assert added == ["163"]
     d = fm.parse_drafts(text)[0]
-    assert d["url"] == "https://claude.ai/chat/cccc" and "창 닫힘(open 뒤 보냄)" in text
+    assert d["url"] == "https://claude.ai/chat/cccc" and "창 닫힘(send 가 열고 보냄)" in text
     d["text"] = "다음 일 하세요"
     assert "open 163" in fm.check_send(d, fm.find_card(state(), "163"))
 
@@ -218,7 +218,7 @@ def test_only_one_group_for_now():
     assert fm.only_groups(s, []) is s
     assert fm.group_args(["163", "--group", "투자", "--dry-run"]) == (["투자"], ["163", "--dry-run"])
     _, added = fm.add_drafts("", inv)
-    assert added == ["164"]   # 홈페이지 162 는 안 들어옴
+    assert added == ["163", "164"]   # 홈페이지 162 는 안 들어옴(닫힌 ✅ 163 은 투자라 들어옴)
 
 
 # ---------- 대리 확인 look (ISSUE-008) — 9222 에 붙지 않는 부분만 ----------
@@ -258,7 +258,7 @@ def test_closed_account_asking_ranks_first_and_gets_draft():
     assert home.startswith("## 홈페이지 — ❓2 ⏳1")
     assert home.index("- ❓ 168 (닫힘)") < home.index("### ⏳ 161")
     _, added = fm.add_drafts("", s)
-    assert added == ["162", "168", "164"]   # 닫힌 ❓ 는 저절로, 닫힌 ✅(163)·멈춤(165)은 이름을 줄 때만
+    assert added == ["162", "168", "163", "164"]   # 닫힌 ❓·✅ 는 저절로, 사용량 대기(165)는 이름을 줄 때만
     assert fm.kind_of({"kind": "idle", "hwnd": 0, "closed": {"title": "x"},
                        "recent": {"status": "내 답 필요"}}) == "idle"   # 소진 기록이 있으면 매니저 판단 그대로
 
@@ -305,6 +305,9 @@ def test_look_student_never_words_and_find_snippets():
     out = lk.report({"device": "tablet", "url": "https://x", "title": "t", "did": [], "warn": [],
                      "dialogs": [], "errs": [], "over": 0, "shot": "x.png", "text": "앞", "matches": matches})
     assert "60번 ○○" in out and "홍길동" not in out
+    surr = lk.report({"device": "tablet", "url": "https://x", "title": "t", "did": [], "warn": [],
+                      "dialogs": [], "errs": [], "over": 0, "shot": "x.png", "text": "앞\ud83d", "matches": []})
+    assert surr.encode("utf-8") and "구글 교사 로그인" in lk.TEACHER_LOGINS
 
 
 def test_send_unconfirmed_skips_mark_sent_and_decision(tmp_path, monkeypatch, capsys):
@@ -331,6 +334,10 @@ def test_send_unconfirmed_skips_mark_sent_and_decision(tmp_path, monkeypatch, ca
     assert not fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
     assert "은정:" not in plan.read_text(encoding="utf-8")
     assert "결과 확인 못 함" in (tmp_path / "sent.log").read_text(encoding="utf-8")
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "✉ 은정 (x): 보내지 못했습니다 — 입력칸에 못 넣음")
+    fm.cmd_send(["--judged"])
+    assert not fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
+    assert "은정:" not in plan.read_text(encoding="utf-8")
 
 
 def test_look_starts_9222_chrome_only_when_off(monkeypatch, tmp_path):
@@ -405,3 +412,313 @@ def test_agy_log_reads_teacher_and_model_text_from_protobuf(tmp_path, monkeypatc
     assert [(s["who"], s["text"]) for s in steps] == [("선생님", "켰다"), ("작업반장", "확인했습니다"),
                                                      ("명령", "python foreman.py brief")]
     assert "🧑 선생님" in al.render(steps) and json_args
+
+
+def test_send_opens_closed_worker_then_sends_but_not_while_usage_waits(tmp_path, monkeypatch, capsys):
+    """닫힌 작업자도 send 가 매니저로 열고 그 대화로 옮긴 뒤 보낸다 — 사용량 대기면 열지 않는다(ISSUE-027)."""
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        "# 작업반장 답 초안\n\n## 163\n- 프로필: Profile 3\n- 대화: https://claude.ai/chat/cccc\n"
+        "- 까닭: 작전판 다음 할 일\n- 승인: [x]\n\n```글\nT5 하세요\n```\n\n"
+        "## 165\n- 프로필: Profile 5\n- 대화: https://claude.ai/chat/ffff\n"
+        "- 까닭: 작전판 다음 할 일\n- 승인: [x]\n\n```글\n계속\n```\n", encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    s = state()
+    posts = []
+
+    def fake_call(method, path, body=None):
+        if method == "POST":
+            posts.append(body)
+            card = fm.find_card(s, body["key"])
+            for g in s["groups"]:
+                for c in g["cards"]:
+                    if c["key"] == card["key"] and body["action"] == "open":
+                        c.update(hwnd=33, open=True, chat_url="https://claude.ai/chat/zzzz")
+                    if c["key"] == card["key"] and body["action"] == "goto":
+                        c.update(chat_url=body["url"])
+            return {"ok": True}
+        return s
+
+    monkeypatch.setattr(fm, "call", fake_call)
+    monkeypatch.setattr(fm.time, "sleep", lambda _x: None)
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "✉ 163: 답을 보냈습니다")
+    fm.cmd_send(["--dry-run"])
+    out = capsys.readouterr().out
+    assert "163: 창을 열고 보낼 수 있음" in out and "165: 안 보냄 — 창이 닫혀 있고 열지 않음 — 사용량 대기" in out
+    assert posts == []
+    fm.cmd_send([])
+    assert [p["action"] for p in posts] == ["open", "goto", "reply"]
+    assert posts[2]["hwnd"] == 33 and posts[2]["url"] == "https://claude.ai/chat/cccc" and posts[2]["text"] == "T5 하세요"
+    d163, d165 = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
+    assert d163["sent"] and not d165["sent"]
+
+
+def test_wait_returns_when_a_sent_worker_finishes_and_not_twice(tmp_path, monkeypatch, capsys):
+    """한 바퀴 안에서 보내고 → 기다렸다 → 끝난 작업자를 알림. 이미 알린 답은 다시 안 알림(ISSUE-028)."""
+    now = datetime.now()
+    stamp = f"{now:%m-%d %H:%M}"
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        f"# 작업반장 답 초안\n\n## 162\n- 프로필: Profile 2\n- 대화: {URL_B}\n- 까닭: x\n- 승인: [x]\n- 보냄: {stamp} — ✉ 보냄\n\n```글\n해 주세요\n```\n\n"
+        f"## 161\n- 프로필: Profile 1\n- 대화: {URL_A}\n- 까닭: x\n- 승인: [x]\n- 보냄: {stamp} — ✉ 보냄\n\n```글\n계속\n```\n"
+        "\n## 164\n- 프로필: Profile 4\n- 대화: https://claude.ai/chat/dddd\n- 까닭: x\n- 승인: [x]\n- 보냄: 01-01 09:00 — 옛날\n\n```글\n옛 글\n```\n",
+        encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    s = state()
+    s["groups"][0]["cards"][1].update(status="답하는 중", kind="run")   # 162 는 보낸 뒤 일하는 중
+    polls = {"n": 0}
+
+    def fake_call(method, path, body=None):
+        polls["n"] += 1
+        if polls["n"] >= 3:   # 두 번째 읽기부터 162 가 질문으로 끝남
+            s["groups"][0]["cards"][1].update(status="내 답 필요", kind="ask")
+        return s
+
+    monkeypatch.setattr(fm, "call", fake_call)
+    monkeypatch.setattr(fm.time, "sleep", lambda _x: None)
+    assert set(fm.recent_sent(drafts.read_text(encoding="utf-8"), now)) == {"Profile 2", "Profile 1"}   # 오래된 164 는 뺌
+    fm.cmd_wait([])
+    out = capsys.readouterr().out
+    assert "## 끝난 작업자" in out and "❓ 162" in out and "drafts 162" in out
+    assert "아직 일하는 중: 161" in out   # 161 은 여전히 답하는 중
+    seen = json.loads((tmp_path / "wait_seen.json").read_text(encoding="utf-8"))
+    assert seen == {"Profile 2": stamp}
+    assert fm.wait_targets(fm.recent_sent(drafts.read_text(encoding="utf-8"), now), seen) == ["Profile 1"]   # 162 는 다시 안 알림
+
+
+def test_wait_with_nothing_sent_says_finish_round(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(fm, "drafts_path", lambda: tmp_path / "없음.md")
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    monkeypatch.setattr(fm, "call", lambda *a, **k: state())
+    fm.cmd_wait([])
+    assert "기다릴 작업자 없음" in capsys.readouterr().out
+
+
+def test_new_chat_draft_is_sent_as_new_chat_and_idle_lists_free_workers_with_tasks(tmp_path, monkeypatch, capsys):
+    """놀고 있는 작업자에게 새 대화로 일 맡기기(ISSUE-029): idle 이 맡길 일을 보이고, '새 채팅' 칸은 new_chat 으로 보냄."""
+    s = state()
+    s["groups"][1]["board"] = {"open": [
+        {"id": "U7", "status": "대기", "worker": "", "text": "배당 기록 정리"},
+        {"id": "U8", "status": "대기", "worker": "claude-web-170", "text": "남이 맡은 일"},
+        {"id": "U9", "status": "검토 !33", "worker": "", "text": "MR 검토"}]}
+    monkeypatch.setattr(fm, "plan_path", lambda g: tmp_path / ("투자.md" if g == "투자" else "없음.md"))
+    (tmp_path / "투자.md").write_text("# 투자", encoding="utf-8")
+    lines = fm.idle_section(s)
+    assert lines[0].startswith("### 투자 — 놀고 있는 3: 163(닫힘), 166(닫힘), 164")   # 165(사용량 대기)는 빠짐
+    assert any("맡길 일 U7" in l for l in lines) and not any("U8" in l for l in lines) and any("곁일(검토) U9" in l for l in lines)
+    assert not any("홈페이지" in l for l in lines)   # 작전판 없는 그룹은 안 나옴
+    text, added = fm.add_drafts("", s, ["164"], new=True)
+    assert added == ["164"] and f"- 대화: {fm.NEW_CHAT}" in text and "- 제목: " in text
+    again, added2 = fm.add_drafts(text, s, ["164"], new=True)
+    assert added2 == []   # 안 보낸 새 채팅 칸이 있으면 또 안 만듦
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(text.replace("- 제목: \n", "- 제목: U7 배당 기록\n").replace("- 새 대화인 까닭: (", "- 새 대화인 까닭: 다른 일 (").replace("- 승인: [ ]", "- 승인: [x]")
+                      .replace(fm.PLACEHOLDER, "U7 배당 기록 정리를 맡아 주세요."), encoding="utf-8")
+    d = fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]
+    assert d["subject"] == "U7 배당 기록" and fm.check_send(d, fm.find_card(s, "164")) == ""   # 대화 주소 비교 안 함
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    posts = []
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: posts.append(body) or {"ok": True} if m == "POST" else s)
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "📌 164: 'U7 배당 기록' 첫 메시지를 보냈습니다 — …")
+    fm.cmd_send([])
+    assert posts == [{"action": "new_chat", "key": "Profile 4", "hwnd": 14, "text": "U7 배당 기록 정리를 맡아 주세요.",
+                      "title": "U7 배당 기록"}]
+    assert fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
+
+
+def test_check_report_flags_deferred_work_and_unmoved_knowhow():
+    """ISSUE-032: 총괄이 메모로 짚던 것을 작업반장이 바퀴 끝에 스스로 거르게."""
+    from datetime import datetime
+    import foreman as fm
+    text = """# 투자 바퀴 보고
+## 한 일
+- 보냄: 169
+## 선생님 판단 (drafts.md 에 추천안 있음)
+- `은정`: 외부 관점 규칙
+## 선생님 체크리스트 (흉내로 못 보는 것만)
+- [ ] invest-sheet PC 실행 확인: 분위기 수집 명령 따라 해 보기
+- [ ] 도장 실물 시험 출력
+## 도구 문제 (작은 것은)
+- 170 이 20분 넘게 응답 멈춤 상태 — 보고만
+- 168 --new 실패
+## 배운 것 → 옮긴 곳 (명령이)
+- 없음
+## 남은 일 (다음 바퀴가)
+- P9(--spy PC 실행) 작업반장 PC 확인
+- 165·163 (11:40 사용량 풀림) 다음 바퀴 확인
+## 상위 답 (선생님·Claude Code)
+-
+"""
+    since = datetime(2026, 12, 12, 6, 20)
+    out = fm.check_report(text, since, None, None, [{"title": "은정", "why": "작업 지시"}], unread=1,
+                          prev_answers=["- 선생님 결정: 169 넣는다"])
+    joined = "\n".join(out)
+    assert "총괄 메모 1개" in joined
+    assert "P9" in joined and "170" in joined                 # 미룬 일·보고만
+    assert "11:40 사용량" not in joined                       # 사용량 대기는 정당
+    assert "분위기 수집" in joined and "실물 시험 출력" not in joined   # 체크리스트: 명령은 직접, 실물만 남김
+    assert "'없음'인데 도구 문제에 실패" in joined
+    assert "`은정` 의 drafts 칸" in joined
+    assert "169 넣는다" in joined
+    moved = text.replace("- 없음\n## 남은", "- 3d 요령 → `knowhow 투자`\n## 남은")
+    assert any("그룹 요령에 옮겼다고" in x for x in fm.check_report(moved, since, datetime(2026, 12, 11), None, []))
+    assert not any("그룹 요령에 옮겼다고" in x for x in fm.check_report(moved, since, datetime(2026, 12, 12, 6, 50), None, []))
+    clean = "## 남은 일 (x)\n- 162 결과 확인 (일하는 중)\n## 선생님 체크리스트 (x)\n- 없음\n"
+    assert not [x for x in fm.check_report(clean, since, None, None, []) if x.startswith("⚠")]
+
+
+def test_principles_come_from_skill_md():
+    """ISSUE-033: 원칙은 SKILL.md 한 곳에서 읽어 brief 맨 위에."""
+    import foreman as fm
+    text = fm.principles()
+    assert text.startswith("## 작업반장 원칙") and "병목은 선생님의 판단" in text and "## 작업반장의 역할" not in text
+
+
+def test_new_chat_needs_reason():
+    """ISSUE-034: 새 대화로 보낼 때는 까닭이 있어야 — 앞 대화 맥락이 필요한 후속까지 새 대화로 열지 않게."""
+    import foreman as fm
+    card = {"hwnd": 1, "chat_url": "https://claude.ai/chat/a", "status": "끝남", "can_reply": False}
+    base = {"why": "다음 일", "text": "해 주세요", "url": fm.NEW_CHAT}
+    assert "새 대화인 까닭" in fm.check_send({**base, "new_why": ""}, card)
+    assert "새 대화인 까닭" in fm.check_send({**base, "new_why": "(앞 대화와 다른 일 / …)"}, card)
+    assert fm.check_send({**base, "new_why": "T55 끝남, 다른 목표의 일"}, card) == ""
+    block = fm.draft_block({"name": "162", "key": "P12", "kind": "done", "hwnd": 1}, new=True)
+    d = fm.parse_drafts(block)[0]
+    assert d["url"] == fm.NEW_CHAT and d["new_why"].startswith("(")
+
+
+def test_teacher_decision_never_goes_to_new_chat():
+    import foreman as fm
+    card = {"hwnd": 1, "chat_url": "https://claude.ai/chat/a", "status": "끝남"}
+    d = {"why": "선생님 결정(12-12) — 외부 관점 한 줄 추가", "text": "추가해 주세요", "url": fm.NEW_CHAT, "new_why": "다른 일"}
+    assert "질문이 나온 대화" in fm.check_send(d, card)
+
+
+def test_stopped_card_allows_unblocked_send_and_new_chat():
+    """ISSUE-035: kind=stopped(사용량 아님)는 status 가 '보낸 뒤 대기'·'답하는 중'으로 남아도 reply(can_reply=True)와 --new 를 막지 않는다."""
+    import foreman as fm
+    stalled = {"hwnd": 1, "chat_url": URL_B, "kind": "stopped", "status": "답하는 중", "pause": "", "can_reply": False}
+    waiting = {"hwnd": 1, "chat_url": URL_B, "kind": "stopped", "status": "보낸 뒤 대기", "pause": "", "can_reply": True}
+    paused = {**waiting, "pause": "⏸ 20:50까지"}
+    reply = {"why": "계속", "text": "계속", "url": URL_B}
+    new_d = {"why": "응답 멈춤으로 새 대화 재시작", "text": "이어서 해 주세요", "url": fm.NEW_CHAT, "new_why": "기존 대화가 can_reply=False 로 멈춤"}
+    assert fm.check_send(reply, waiting) == ""
+    assert "답하는 중" in fm.check_send(reply, stalled)
+    assert fm.check_send(new_d, stalled) == ""
+    assert "사용량 대기" in fm.check_send(reply, paused)   # ISSUE-036: 사용량 대기가 먼저
+
+
+def test_send_guards_quota_and_repeat(monkeypatch, tmp_path):
+    """ISSUE-036: 열린 창이라도 사용량 대기면 안 보내고, 3시간 안 같은 글(확인 못 함 포함)은 다시 안 보낸다."""
+    import foreman as fm
+    open_paused = {"hwnd": 1, "chat_url": URL_B, "kind": "idle", "status": "끝남", "pause": "", "can_reply": True,
+                   "kind_note": "21:50 풀림 — 사용량"}
+    assert "사용량 대기" in fm.check_send({"why": "계속", "text": "T2 진행", "url": URL_B}, open_paused)
+    monkeypatch.setattr(fm, "data_dir", lambda skill: tmp_path)
+    from datetime import datetime, timedelta
+    (tmp_path / "sent.log").write_text(f"[{datetime.now():%Y-%m-%d %H:%M}] Edge · 개인 {URL_B}\nT2 진행\n→ 확인 못 함\n\n", encoding="utf-8")
+    assert fm._recently_sent("Edge · 개인", "T2 진행")
+    assert not fm._recently_sent("Edge · 개인", "다른 일")
+    assert not fm._recently_sent("169", "T2 진행")
+    # ISSUE-037: 긴 지시는 drafts '보냄' 줄이 지워져도 7일 동안 다시 안 나감, 짧은 '계속'은 3시간만
+    long_msg = "PC에서 읽기 전용으로 확인했습니다. G: 드라이브가 연결되어 있고 README.md 가 있습니다. 일지에 적어 주세요."
+    (tmp_path / "sent.log").write_text(f"[2000-01-01 00:00] 170 {URL_B}\n계속\n→ ✉\n\n"
+                                       f"[{(datetime.now() - timedelta(hours=5)):%Y-%m-%d %H:%M}] 170 {URL_B}\n계속\n→ ✉\n\n"
+                                       f"[{(datetime.now() - timedelta(hours=5)):%Y-%m-%d %H:%M}] 170 {URL_B}\n{long_msg}\n→ ✉\n\n", encoding="utf-8")
+    assert fm._recently_sent("170", long_msg)
+    assert not fm._recently_sent("170", "계속")
+    d = {"title": "170", "approved": True, "sent": "", "text": long_msg}
+    assert fm.unmarked_sent([d]) and "보냄" in fm.unmarked_sent([d])[0]
+    assert not fm.unmarked_sent([dict(d, sent="12-13 04:55 — ✉")])
+
+
+def test_check_sent_claims():
+    """ISSUE-038: 보고 '한 일'의 '보냄:' 주장을 sent 결과(맞음·없음·실패)와 대조한다."""
+    import foreman as fm
+    sent = {"170": True, "Edge · 개인": True, "169": False, "다른그룹": True}
+    report = (
+        "# 투자 바퀴 보고\n"
+        "## 한 일\n"
+        "- 보냄: 170(T7 PC 확인, 커밋), Edge · 개인(새 채팅), 172(보고만?), 169(재지시)\n"
+        "## 남은 일\n- 없음\n"
+    )
+    warns = fm.check_sent_claims(report, sent)
+    assert len(warns) == 2
+    assert "172" in warns[0] and "sent.log 에 없음" in warns[0]
+    assert "169" in warns[1] and "실패·확인 못 함" in warns[1]
+    assert not any("170" in w or "Edge · 개인" in w or "다른그룹" in w for w in warns)
+
+    assert fm.check_sent_claims("## 한 일\n- 보냄: 없음\n", sent) == []
+    assert fm.check_sent_claims("## 한 일\n- 저장소에 적은 것: TASKS 정리\n", sent) == []
+
+
+def test_sent_since_and_cmd_check(monkeypatch, tmp_path, capsys):
+    """ISSUE-038: sent.log 블록(다중 줄·빈칸 포함 이름·성공/실패/시각) 파싱과 cmd_check 합치기."""
+    from datetime import timedelta
+    import foreman as fm
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    monkeypatch.setenv("UTIL_WORKER_FOREMAN__PLANS_DIR", str(tmp_path))
+    assert fm.sent_since(None) == {}
+
+    now = datetime.now()
+    t_old = now - timedelta(hours=5)
+    t_since = now - timedelta(hours=2)
+    t_in = now - timedelta(hours=1)
+    log_text = (
+        f"[{t_old:%Y-%m-%d %H:%M}] 160 {URL_A}\n옛 지시\n→ ✉ 160: 답을 보냈습니다\n\n"
+        f"[{t_in:%Y-%m-%d %H:%M}] 170 {URL_B}\n첫 줄\n\n둘째 줄\n→ ✉ 170 (t): 답을 보냈습니다\n\n"
+        f"[{t_in:%Y-%m-%d %H:%M}] Edge · 개인 {fm.NEW_CHAT}\n새 대화\n→ ✉ 첫 메시지를 보냈습니다\n\n"
+        f"[{t_in:%Y-%m-%d %H:%M}] 169 {URL_A}\n지시\n→ 확인 못 함\n\n"
+        f"[{t_in:%Y-%m-%d %H:%M}] 168 {URL_A}\n지시\n→ ✉ 168 (t): 보내지 못했습니다\n\n"
+        f"[{t_in:%Y-%m-%d %H:%M}] 171 {URL_A}\n첫 시도\n→ 확인 못 함\n\n"
+        f"[{t_in:%Y-%m-%d %H:%M}] 171 {URL_A}\n둘째 시도\n→ ✉ 171 (t): 답을 보냈습니다\n\n"
+    )
+    (tmp_path / "sent.log").write_text(log_text, encoding="utf-8")
+
+    res = fm.sent_since(t_since)
+    assert res == {"170": True, "Edge · 개인": True, "169": False, "168": False, "171": True}
+    res_default = fm.sent_since(None)
+    assert "160" not in res_default and res_default["170"] is True
+
+    rep = tmp_path / "reports" / f"투자-{now:%Y%m%d-%H%M}.md"
+    rep.parent.mkdir(parents=True)
+    rep.write_text("# 투자 바퀴 보고\n## 한 일\n- 보냄: 170(확인), 172(미전송), 169(실패)\n## 남은 일\n- 없음\n", encoding="utf-8")
+    fm.cmd_check("투자", rep)
+    out = capsys.readouterr().out
+    assert "[보냄] `172`" in out and "[보냄] `169`" in out and "⚠ 2개" in out
+
+
+def test_task_ids_and_same_task_new_chat():
+    import foreman as fm
+    assert fm.task_ids("U1212-3 공개 SPY") == {"U1212-3"}
+    assert fm.task_ids("T96·T99 그리고 MR !37, 2026-12-13") == {"T96", "T99"}
+    assert fm.task_ids("Today Test") == set()
+    d = {"url": fm.NEW_CHAT, "subject": "U1212-3 공개 SPY 업종 자료 구현",
+         "new_why": "조사 보고가 끝난 뒤의 별도 구현 단계이며, 선생님 지시는 MR !37 합친 뒤 별도 작업으로 진행하는 것임.",
+         "text": "U1212-3 공개 SPY 업종 자료를 구현해 주세요."}
+    blocked = fm.same_task_new_chat(d, "U1212-3 SPY 업종 대안 조사")
+    assert "U1212-3" in blocked
+    assert fm.same_task_new_chat({**d, "new_why": "앞 대화가 길어 맥락이 꽉 참"}, "U1212-3 SPY 업종 대안 조사") == ""
+    assert fm.same_task_new_chat({**d, "subject": "U1212-3 별도 일"}, "T2 Google Docs 읽기") == ""
+    assert fm.same_task_new_chat({**d, "url": "https://claude.ai/chat/a"}, "U1212-3 SPY") == ""
+
+
+def test_check_send_blocks_same_task_new_chat():
+    import foreman as fm
+    d = {"why": "다음 단계", "text": "U1212-3 공개 SPY 업종 자료 구현", "subject": "U1212-3 공개 SPY 업종 자료 구현",
+         "url": fm.NEW_CHAT, "new_why": "다른 단계", "status_line": "✅ 답이 끝남 · 새 대화로 맡김 — 앞 대화 「U1212-3 SPY 업종 대안 조사」"}
+    card = {"hwnd": 1, "chat_url": "https://claude.ai/chat/a", "chat_title": "U1212-3 SPY 업종 대안 조사", "last": "U1212-3 조사 보고 완료"}
+    assert "U1212-3" in fm.check_send(d, card)
+    assert fm.check_send({**d, "new_why": "앞 대화가 길어 맥락이 꽉 참"}, card) == ""
+
+
+def test_same_task_new_chat_uses_subject_not_passing_mentions():
+    """ISSUE-039 검토: 보낼 글에 앞 일 번호가 지나가듯 나와도, 새 대화 제목이 다른 일이면 막지 않는다."""
+    import foreman as fm
+    d = {"url": fm.NEW_CHAT, "subject": "U1212-3 공개 SPY 업종 자료 구현", "new_why": "다른 일",
+         "text": "T2 는 끝났으니 U1212-3 구현을 시작해 주세요."}
+    assert fm.same_task_new_chat(d, "T2 Google Docs 읽기") == ""
+    assert "U1212-3" in fm.same_task_new_chat(d, "U1212-3 SPY 업종 대안 조사")

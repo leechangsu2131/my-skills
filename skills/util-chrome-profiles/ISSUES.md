@@ -9,9 +9,76 @@
 
 ## 🔵 진행 중
 
+### ISSUE-100: 설정 칸을 바꿔도 되돌아감 — 원인: 화면을 굴리다 선택 상자·숫자 칸 위를 지나면 휠로 값이 바뀌어 곧바로 저장 (2026-12-13, 교사 "이 부분은 저장이 안 되는 것 같은데? 오늘도 세 번 바꿨는데")
+- **증상**: 설정 줄(읽기·알림 / 자동 처리 / 창·미리보기 / 매니저 칸)을 오늘 세 번 바꿨는데 되돌아간다. 앞서 "설정이 저장되어도 새 판이 되면 바뀌는 것 같다"(같은 날).
+- **본 것(원인 못 찾음)**: 07:37 공유 config.json 은 화면과 같았다(풀 모드). 저장 담당은 이 PC(`writer.json` pc=PC, 12-11 부터) — 읽기만 상태 아님. OneDrive 충돌 사본(`config-DESKTOP-75CHOPF-N`·`config-pc-N`)은 모두 12-11 이전. 오늘 다시 켬은 02:43(새 판)·07:36(단추) 두 번. 시험(pytest)은 진짜 config 를 안 건드림(전후 수정 시각 같음). 바깥에서 config 를 쓰는 것은 util-ai-delegate `_sync_manager` 뿐(읽고 곧바로 씀 — 그 몇 ms 사이 화면 저장이 끼면 되돌릴 수 있으나 세 번은 어려움). 켤 때 읽기 실패는 `config.broken-*` 로 남는데 없음.
+- **한 것**: automation.log 에 남김 — '설정 바뀜 — 이 PC 화면에서'(save), '설정 바뀜 — 설정 파일에서 받아들임'(adopt, writer.json 같이), '설정 읽음 — 켤 때'(값 한 줄). 다음에 되돌아가면 이 세 줄을 시각순으로 보면 누가 언제 바꿨는지 나온다. 모드(ISSUE-099)를 풀·표준으로 두면 켤 때마다 그 값을 다시 적용하므로 '새 판에서 바뀜'은 모드 칸에 대해선 없어진다.
+- **시험**: `python -m pytest -q skills/util-chrome-profiles` (231 passed, 1 failed — `test_config_path` 그룹 합치기는 원래 실패).
+- **원인 확정(같은 날 07:5x, 교사 "또 바뀌어 있네")**: 07:43 새 판이 켤 때 읽은 값이 이미 표준(`설정 읽음 — 켤 때` automation_mode=standard). 07:37 백업과 견주니 **표준 모드 칸 값만** 바뀌어 있었다 = '모드' 선택 상자가 풀 → 표준으로 한 칸 내려간 것. Qt 선택 상자·숫자 칸은 초점이 없어도 마우스 휠로 값이 바뀐다(막기 없는 QComboBox 에 휠 한 칸 → '풀'이 '표준', 재현). 매니저 화면을 휠로 내리다 그 칸 위를 지나면 바뀌고 `currentIndexChanged → save` 로 곧바로 저장됨. 모드가 생기기 전 '세 번 바꿨는데 안 됨'도 같은 길(권한 요청 칸·변화 감시·타이머 숫자 칸)으로 본다 — 코덱스 막대 휠(ISSUE-099)과 같은 종류.
+- **고침**: `WheelGuard`·`guard_wheel` — 모드·권한 요청 선택 상자, 변화 감시·타이머·작업 알림 숫자 칸은 눌러서 초점이 있을 때만 휠로 바뀐다(`StrongFocus`). 시험 `test_settings_combos_ignore_wheel_unless_focused`.
+- → 노하우: `KNOWHOW.md` §2 '설정 칸이 되돌아감' (기존 줄에 합침)
+- **관련 파일**: `chrome_profiles.py`(`SETTING_KEYS`·`setting_changes`·`save`·`adopt_config`·`Manager.__init__`), `test_chrome_profiles_ui.py`.
+
+### ISSUE-099: 코덱스 휠은 Ctrl+휠로만 + 자동화 설정 모드(풀·표준·사용자 지정) (2026-12-13, 교사 요청)
+- **증상(말 그대로)**:
+  - "스크롤하다 보면 ChatGPT 사용량 열에서 값이 바뀌는 게 싫다."
+  - "누를 게 많아졌는데 손쉽게 세 가지 모드 — 풀·사용자 지정·표준 — 를 만들면 좋겠고 나는 풀 모드 쓰겠다."
+- **원인**:
+  - `Tree.wheelEvent` 가 수정자 키 확인 없이 코덱스 막대 위 휠이면 무조건 `SCORE_ROLE` 을 바꿨다.
+  - 자동화 관련 체크 칸(12개)과 권한 요청 단계(`allow_combo`)가 각각 따로 저장돼 한꺼번에 켜거나 끄기 번거로웠다.
+- **해결**:
+  - `Tree.wheelEvent` 에서 `Ctrl` 을 누른 채 막대 위에서 굴릴 때만 1씩 바꾸고, 그냥 휠은 언제나 `super().wheelEvent` 로 트리를 스크롤한다(풍선 도움말·`SKILL.md` 도 'Ctrl+휠은 1씩'으로 맞춤).
+  - 설정 줄 맨 앞에 `모드: 풀` / `모드: 표준` / `모드: 사용자 지정` (`automation_mode`) 콤보 상자와 `MODE_PRESETS`·`preset_values`·`mode_of` 를 추가했다. 풀·표준 선택 시 `self.building` 으로 한꺼번에 칸을 바꾸고 저장은 한 번만 호출하며, 칸 하나를 손으로 바꾸면 `mode_of` 가 맞지 않을 때 저절로 `사용자 지정` 으로 바뀐다. 켤 때(`_sync_mode_on_load`·`apply_widget_settings`) `automation_mode` 가 풀·표준이면 프리셋 값을 칸에 적용한다. `auto_allow` 호환 저장과 `idle_sec`·`timer_min`·`filter`·`work_alert_hours` 독립성은 유지했다.
+- **시험**: `test_codex_score_scrubber_drag_wheel_and_date`(그냥 휠 불변 · Ctrl+휠 1 증가), `test_mode_of_full_standard_custom`, `test_automation_mode_switch_save_and_startup_apply`.
+- → 노하우: 없음
+- **관련 파일**: `chrome_profiles.py`(`MODE_PRESETS`·`preset_values`·`mode_of`·`Tree.wheelEvent`·`Manager`), `test_chrome_profiles_ui.py`, `SKILL.md`.
+
+### ISSUE-098: 이 PC 창 수 제한 — 램 적은 학교 PC 에서 '이어서' 때 창이 한꺼번에 뜨지 않게 (2026-12-13, 교사 요청)
+- **상태**: 🟡 코드·시험 끝, 학교 PC 에서 값 정하기
+- **요청(말 그대로)**: "학교 pc는 램이 안좋아서 이어서할 때 등 최대 n개 이상은 켜지 않거나 한번에 x개 정도만 켜면서 하는 기능이 있거나 하며 램이나 cpu사용에 무리가 안가게 하면 좋을 것 같다"
+- **해결**: 🛠 도구 ▾ → ⚙ 설정 → '🐢 이 PC 창 수 제한'. 공유 설정 `pc_limits[PC 이름] = {max_windows, launch_gap}` — PC 마다 따로. `launch_next` 가 새 창을 띄우기 전 (열린 창 + 20초 안에 띄운 창) ≥ 최대면 띄우지 않고 10초마다 다시 본다(그동안 새 탭 요청은 먼저). 창 사이 간격도 이 값(기본 0.4초). 줄 서서 기다린 '이어서' 계정은 띄운 때부터 5분 기한을 다시 잰다.
+- **시험**: `test_launch_respects_this_pc_window_limit_and_gap`. 전체 227 통과, 1 실패는 원래부터.
+
+### ISSUE-097: 다시 연 창이 답을 다 썼는데 '다음'을 보냄 (2026-12-12, 교사 지적)
+- **상태**: 🟡 코드·시험 끝, 매니저를 다시 켜면 적용
+- **본 것(교사)**: "이 답변만 받았는데 중단되고 다음이라고 인식하고 크롬프로필이 다음이란 말을 쳤음." — 171 '투자 그룹 T2 작업 확인' 대화, 답 끝은 `[상태] … 다음: PC Claude Code에서 읽기 시험`.
+- **기록**: 17:47 일시 중지 자동 닫기 때 대화를 못 읽어 `how: 읽은 대화 없음 → 앞 기록 이어받음`으로 `interrupted`. 19:35 '소진된 것 모두 이어서'로 열었더니 state_log `답하는 중`. 19:39 '② 계속 일괄 진행 — 성공 171 '다음' 보냄'.
+- **원인**: `check_pending_continue` 가 `pending_send`(닫을 때 기록, 짐작일 수 있음)만 보고 보냈다. 다시 연 뒤 답을 쓰는 것을 봤다는 것은 일이 이어졌다는 뜻인데 그걸 무시했다.
+- **해결**: 다시 연 뒤 `답하는 중`을 본 계정은 `pending_alive` 에 넣고, 답이 끝나면 말은 보내지 않고 '계속'·'다시 시도' 단추만 본다. 지금 화면이 내 메시지로 끝났으면(답 없음) 예전처럼 보낸다.
+- **시험**: `test_reopened_chat_seen_answering_is_not_sent_next`. 전체 225 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
+
+### ISSUE-096: 새 대화 맡기기 '프로젝트 입력칸에 못 넣음' — 입력칸을 8초까지 기다리고 까닭을 나눠 적음 (2026-12-12, 작업반장 바퀴 07시)
+- **증상**: ISSUE-095 뒤 `new_chat` 4건 중 162·173·은정은 성공, 168 만 `맡기지 못함 — 프로젝트 입력칸에 못 넣음`(automation.log 06:58). 프로젝트 페이지까지는 갔는데 입력칸을 못 찾았는지 글을 못 넣었는지 한 문구라 모름.
+- **해결**: `run_assign` 에서 입력칸이 없으면 0.5초마다 팝업 닫고 다시 찾기(8초까지). 못 찾으면 `프로젝트 입력칸을 못 찾음(주소)`, 찾았는데 실패면 `프로젝트 입력칸에 글을 못 넣음`.
+- **아직 모름**: 168 의 진짜 원인(페이지 늦게 뜸 짐작). 다음에 또 나면 문구의 주소로 가린다.
+- → 노하우: 없음
+- **관련 파일**: `chrome_profiles.py`(run_assign).
+
+### ISSUE-095: 작업반장 `new_chat` 이 세 그룹 모두에서 '프로젝트를 못 찾음' — 그 계정이 일하던 프로젝트로 (2026-12-12, 작업반장 바퀴 보고 12-12 06시)
+- **증상**: `drafts <이름> --new` → `send` 가 160(옵시디언)·169·170(투자)에서 실패. 매니저가 그룹 프롬프트의 프로젝트 이름(옵시디언 `메모` 등) 하나로만 찾는데, 계정마다 실제 프로젝트 이름이 다름(`깃랩 볼트 수정`·`깃랩관리`·`깃랩투자`). 그래서 작업반장이 쉬는 작업자 10여 명에게 새 일을 못 맡기고 기존 대화로 이어 보냄.
+- **해결**: `chat_watch.work_project` — 그룹 프로젝트 이름이 그 계정의 저장된 프로젝트(`project_ids`)에 있으면 그대로, 없으면 그 계정 마지막 대화(`last_chat_urls`)의 프로젝트 → 최근 본 대화의 프로젝트(`chat_history`) → 그래도 모르면 그룹 이름. 매니저 `assign_project_of` 가 `new_chat` 때 골라 `run_assign(project=)` 로 넘김(사람이 누르는 '맡기기'는 그대로).
+- **시험**: `test_chat_watch.py::test_work_project_prefers_group_project_only_if_account_has_it`. (`test_config_path::test_existing_shared_config_merges_local_only_settings_and_keeps_local_copy` 는 바꾸기 전에도 실패 — 따로 볼 것)
+- → 노하우: 없음(작업반장 쪽 '--new 실패 시 open 후 이어 보내기' 요령은 이제 대비책)
+- **관련 파일**: `chat_watch.py`(work_project), `chrome_profiles.py`(new_chat 처리·assign_project_of·run_assign).
+
+### ISSUE-094: 현황판 동작 `new_chat` — 작업반장이 그 창 그룹 프로젝트에 새 대화로 일 맡기기 (2026-12-11, 작업반장 ISSUE-029)
+- **해결**: `dashboard.py` ACTIONS 에 `new_chat`(hwnd·글 필수, 제목 선택). 매니저는 손을 안 쓸 때(`when_idle`) 기존 `run_assign`(그룹 프롬프트의 프로젝트로 가서 입력칸에 첫 메시지 보냄, 대화 주소가 생기면 이름을 제목으로)을 부름. 결과는 현황판 처리 줄 '📌 …첫 메시지를 보냈습니다' / '맡기지 못함 — 까닭'.
+- **시험**: `test_dashboard.py::test_new_chat_action_needs_window_and_text`.
+- 같이 봄: `test_stale_manager_save_keeps_other_pc_group_moves` 가 전체로 돌릴 때 한 번 실패, 따로 세 번은 통과(변경 전 코드도 통과) — 가끔 실패.
+- → 노하우: 없음
+- **관련 파일**: `dashboard.py`(ACTIONS·new_chat 검사), `chrome_profiles.py`(handle_dashboard_actions).
+
+### ISSUE-093: 권한 요청 — 체크 칸 대신 세 단계(모두 허용 · 범위대로 · 알림만) (2026-12-11, 교사 요청 "싹 다 허용하거나, 완전 허용·중간·모두 알림으로 나눠 위아래로 고르기 쉽게")
+- **해결**: '자동 처리' 줄의 `권한 요청 자동 허용` 체크 칸을 위아래로 고르는 칸(`allow_combo`)으로. 설정 `allow_level`(all·scope·notify), `level_choice`: 모두 허용 → 무엇이든 '항상 허용'(교사 결정 12-11: "모두 허용은 앞으로도 묻지 말고 다 허용하라는 뜻" — 처음엔 범위 밖을 '한 번 허용'으로 짰다가 고침), 범위대로 → ISSUE-092 그대로, 알림만 → 안 누르고 (창, 도구)마다 한 번 알림.
+- **옮김**: 옛 `auto_allow` 참 → 범위대로, 거짓·없음 → 알림만(전엔 꺼지면 알림도 없었음 — 이제 알림은 뜸). 저장할 때 `auto_allow`(알림만이 아니면 참)도 같이 적어 옛 판 매니저(다른 PC)는 범위대로 동작.
+- **시험**: `test_allow_level_from_old_checkbox_and_choice_by_level`, `test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope`(세 단계로 고침).
+- → 노하우: `KNOWHOW.md` §2('권한 요청에서 멈춤' 줄 고침)
+- **관련 파일**: `chrome_profiles.py`(ALLOW_LEVELS·allow_level_of·level_choice·TextScanner.try_allow·allow_combo·allow_level·apply_widget_settings·save·start_scan), 작업반장 `SKILL.md`.
+
 ### ISSUE-092: 커넥터 권한 요청 자동 허용 토글 (2026-12-11, 교사 요청 "권한요청 승인 기다리다 끝나버리는 경우가 종종")
 - **증상**: 작업자 창이 'Claude가 gitlab에서 List merge requests을(를) 사용하려고 합니다 — 거부 / 항상 허용 / 한 번 허용'에서 멈춘 채 끝남(계정·도구마다 처음 한 번).
 - **해결**: '자동 처리' 줄에 `권한 요청 자동 허용`(설정 `auto_allow`, 기본 꺼짐). 20초 감시에서 페이지 글로 (커넥터, 도구)를 읽어(`permission_prompt`) 범위대로(`permission_choice`, 작업반장 ISSUE-017 교사 결정): 첫 낱말이 읽기 도구(List·Get·Search …) → '항상 허용', GitLab·GitHub 쓰기 → '한 번 허용', 지우기·보내기·공유·배포·권한·키, 다른 서비스 쓰기, 못 읽은 도구 → 안 누르고 알림 한 번. 답을 쓰는 중에 뜨므로 `auto_click_once(skip_if_streaming=False)`. 사람이 그 창을 쓰는 중(앞 창 + 30초 안 입력)이면 미룸. automation.log '권한 요청 자동 허용'/'권한 요청 — 직접 확인'.
+- **12-11 20시 실제로 봄**: 토글이 꺼져 있었고(기본), 켠 뒤에도 못 알아봄 — 실제 화면 글은 `Claude가 \ngitlab\n에서 \nList merge requests, 설명\n을(를) 사용하려고`(커넥터와 '에서' 사이 띄움 + 도구 이름 뒤 설명 풍선 이름표). `_PERM_KO` 고침 → 164·은정 '항상 허용', 173 Drive Create file '직접 확인'.
 - **아직 모름**: 실제 문구는 12-10 한 번 본 한국어 줄뿐 — 영어 화면(`wants to use … from …`)·단추 이름은 짐작. 처음 실제로 뜰 때 log 와 `events.jsonl` `auto_allow_*` 로 확인할 것. 다른 저장소인지는 못 가림.
 - **시험**: `test_permission_prompt_parsed_and_choice_follows_teacher_scope`, `test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope`.
 - → 노하우: `KNOWHOW.md` §2('권한 요청에서 멈춤' 줄)
@@ -45,7 +112,8 @@
   - **1427**: 대화에 '계속'만 다섯 번, Claude 답이 없음. automation.log 에도 '계속' 누름 → 1~2분 뒤 다시 '소진 기록'이 며칠째 되풀이(예: 12-09 19:24:42 '계속' 누름 → 19:26 소진 기록 · 00:20 풀림). 5시간 한도가 아니라 더 긴 한도(주간 등)에 걸린 듯 — 매니저의 '풀림' 시각이 맞지 않아 '소진된 것 모두 이어서'가 매번 헛수고를 한다.
   - **171**: `closed_states` 는 '중단됨'(12-09 19:26 자동 닫기, `앞서 읽은 대화(지금은 안 그려짐)`)인데 열어 보니 분석을 끝내고 질문으로 끝나 있었음 — 가려진 창의 옛 읽기로 상태를 적은 것(ISSUE-082 의 남은 틈).
 - **제안(교사 확인 대기)**: ① 이어서 시킨 뒤 몇 분 안에 다시 소진되는 일이 두 번 이어지면 그 계정은 일괄 이어서에서 빼고 '더 긴 한도 의심 — 사용량 화면 확인'으로 표시 ② 171 기록을 바로잡기(실제 상태로) — 자동 닫기 때 '앞서 읽은 대화(지금은 안 그려짐)'면 상태를 확신하지 말고 '모름' 쪽으로 적을지 검토.
-- → 노하우: 없음(아직 제안 — 고치면 KNOWHOW.md §2 표에 '이어서 해도 곧 다시 소진' 줄)
+- **교사 결정(12-11)**: ① 안 함 — "대화 컨텍스트가 길면 이렇게 된다, 며칠 계속 풀릴 때마다 대화하면 언젠가는 끝낸다". 더 긴 한도가 아니라 긴 대화가 무료 한도를 금방 쓰는 것, 일괄 이어서에서 빼지 않는다. 같이 확인: 무료 계정은 `claude.ai/settings/usage` 가 `/upgrade` 로 넘어감('사용량 설정은 Pro, Max, Ultra 플랜에서만') — 매니저가 사용량 화면을 읽는 기능은 못 만듦. ②(171 옛 읽기)는 남음.
+- → 노하우: 작업반장 `KNOWHOW.md` §2('이어서 시켜도 1~2분 만에 다시 소진' 줄)
 - **관련 파일**: `chrome_profiles.py`(resume_spent·spent_targets·note_spent·auto_close_paused·window_close_record).
 
 ### ISSUE-087: '두 곳에서 맡음' 오탐 · 90% 경고를 '일시 중지 중'으로 추천 · 작업반장용 카드 정보 (2026-12-10, 작업반장 실사용에서)

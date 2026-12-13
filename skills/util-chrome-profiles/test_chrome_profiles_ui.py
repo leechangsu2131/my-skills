@@ -114,6 +114,7 @@ def _make_manager(tmp_path, monkeypatch, with_unlinked=False, profiles=None, lin
     monkeypatch.setattr(cp, "chrome_windows", lambda: [])
     monkeypatch.setattr(cp, "browser_render_status", lambda: {})
     monkeypatch.setattr(cp.Manager, "register_hotkeys", lambda self: None)
+    monkeypatch.setattr(cp.RepoStatusReader, "start", lambda self: None)   # 시험마다 work_status.py 를 띄우지 않게(12-12: 148개 뜸)
     monkeypatch.setattr(cp.Manager, "start_scan", lambda self: None)
     mgr = cp.Manager()
     mgr.scan_timer.stop()
@@ -306,7 +307,7 @@ def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
         mgr.on_tree_click(p1, 4)
         mgr.on_tree_click(p1, 5)
         assert p1.text(4).startswith("⏸ ")
-        assert p1.text(5).startswith("⏸ ")
+        assert not p1.icon(5).isNull() and p1.text(5)[:2].isdigit()   # 회색 ⏸ 아이콘 + 날짜(12-13)
         assert "갱신 예정" in p1.toolTip(4)
 
         # 다시 Alt+클릭하면 해제
@@ -702,6 +703,9 @@ def test_permission_prompt_parsed_and_choice_follows_teacher_scope():
     """커넥터 권한 요청(ISSUE-092): 읽기 → 항상 허용, GitLab·GitHub 쓰기 → 한 번 허용, 지우기·보내기·다른 서비스 쓰기 → 직접."""
     text = "앞의 글이 길게 있고 학교에서 쓴 말도 있음\nClaude가 gitlab에서 List merge requests을(를) 사용하려고 합니다\n거부 항상 허용 한 번 허용"
     assert cp.permission_prompt(text) == ("gitlab", "List merge requests")
+    real = ("입력이 필요합니다\n￼\nClaude가 \ngitlab\n에서 \nList merge requests, 설명\n을(를) 사용하려고 합니다\n"
+            "Project id\nchangsu423/homepage\n거부\n항상 허용\n한 번 허용")   # 12-11 164 실제 화면 글
+    assert cp.permission_prompt(real) == ("gitlab", "List merge requests")
     assert cp.permission_prompt("Claude wants to use Create branch from GitHub. Deny") == ("GitHub", "Create branch")
     assert cp.permission_prompt("Claude가 사용했습니다 — 답이 끝남") is None
     assert cp.permission_choice("gitlab", "List merge requests") == "always"
@@ -731,9 +735,9 @@ def test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope
     scanner.read_replies = True
     results = []
     scanner.done.connect(results.append)
-    scanner._run([905])   # 꺼져 있으면 안 누름
-    assert pressed == [] and results[-1][905]["allowed"] is None
-    scanner.auto_allow = True
+    scanner._run([905])   # '알림만'(기본)이면 안 누르고 한 번 알림
+    assert pressed == [] and results[-1][905]["allowed"] == ("ask", "gitlab", "Get file contents")
+    scanner.allow_level = "scope"
     scanner._run([905])
     assert pressed == [(list(cp.ALLOW_ALWAYS_NAMES), False)]   # 답을 쓰는 중이어도 누름
     assert results[-1][905]["allowed"] == ("always", "gitlab", "Get file contents")
@@ -742,6 +746,22 @@ def test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope
     scanner._run([905])
     assert len(pressed) == 1   # 범위 밖은 안 누름
     assert [r[905]["allowed"] for r in results[-2:]] == [("ask", "gitlab", "Delete branch"), None]   # 알림은 한 번만
+    scanner.allow_level = "all"   # 모두 허용 — 범위 밖도 '항상 허용'(ISSUE-093, 교사 결정)
+    scanner._run([905])
+    assert pressed[-1] == (list(cp.ALLOW_ALWAYS_NAMES), False)
+    assert results[-1][905]["allowed"] == ("always", "gitlab", "Delete branch")
+
+
+def test_allow_level_from_old_checkbox_and_choice_by_level():
+    """권한 요청 단계(ISSUE-093): 옛 체크 칸 값을 옮겨 받고, 단계마다 누를 것이 달라짐."""
+    assert cp.allow_level_of({}) == "notify" and cp.allow_level_of({"auto_allow": False}) == "notify"
+    assert cp.allow_level_of({"auto_allow": True}) == "scope"
+    assert cp.allow_level_of({"auto_allow": False, "allow_level": "all"}) == "all"
+    assert cp.allow_level_of({"allow_level": "엉뚱"}) == "notify"
+    assert [v for v, _ in cp.ALLOW_LEVELS] == ["all", "scope", "notify"]   # 위에서 아래로 넓은 것부터
+    assert cp.level_choice("all", "ask") == "always" and cp.level_choice("all", "once") == "always"
+    assert cp.level_choice("scope", "ask") == "ask" and cp.level_choice("scope", "once") == "once"
+    assert cp.level_choice("notify", "always") == "ask"
 
 
 def test_front_due_waits_a_minute_of_not_using_and_skips_dashboard():
@@ -840,7 +860,7 @@ def test_antigravity_auth_url_records_once_when_not_paused(qapp, tmp_path, monke
         # 1) 안티그래비티 일시 중지 기록이 없으면 1주일 후 갱신 자동 기록
         mgr.on_texts({951: {"text": "Success", "chat": None, "clicked": None, "claude_tab": None, "url": auth_url}})
         p1 = mgr.profile_items()[0]
-        assert p1.text(5).startswith("⏸ ")
+        assert not p1.icon(5).isNull() and p1.text(5)[:2].isdigit()   # 회색 ⏸ 아이콘 + 날짜(12-13)
         recorded_iso = mgr.cfg["quota_pauses"]["antigravity"]["Profile 1"]
 
         # 2) 이미 더 빠른/유효한 기록이 있으면 덮어쓰지 않음
@@ -2061,7 +2081,8 @@ def test_unpainted_window_keeps_last_read_and_is_woken_before_close(qapp, tmp_pa
         mgr.auto_close_paused(1000.0 + cp.AUTO_CLOSE_AFTER)
         assert closed == [701]   # 701 은 앞서 읽은 대화로 바로 닫고, 702 는 깨워 읽기만
         assert fronts == [702, ("back", 555)]
-        assert logged[0][0] == "닫기 전 깨워 읽기" and "메시지 1개" in logged[0][1][0]
+        woke = [x for x in logged if not x[0].startswith("설정 ")]   # 설정 바뀜 기록(ISSUE-100)은 빼고
+        assert woke[0][0] == "닫기 전 깨워 읽기" and "메시지 1개" in woke[0][1][0]
         assert mgr.closed_state("Profile 1")["state"] == "interrupted"
         assert "앞서 읽은 대화" in mgr.closed_state("Profile 1")["how"]
 
@@ -2103,12 +2124,19 @@ def test_codex_score_scrubber_drag_wheel_and_date(qapp, tmp_path, monkeypatch):
         mgr._score_timer.timeout.emit()
         assert p1.data(cp.CODEX_COL, cp.SCORE_ROLE) == 70 and p1.text(cp.CODEX_COL) == ""   # 칸 글은 날짜만
 
-        # 막대 위 휠은 1씩
+        # 그냥 휠은 트리 스크롤 — 막대 위에서도 값이 안 바뀐다. Ctrl+휠일 때만 1씩(ISSUE-099)
         from PySide6.QtCore import QPointF
         from PySide6.QtGui import QWheelEvent
-        ev = QWheelEvent(QPointF(bar.center()), QPointF(vp.mapToGlobal(bar.center())), QPoint(0, 0), QPoint(0, 120),
-                         Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
-        mgr.tree.wheelEvent(ev)
+        ev_plain = QWheelEvent(QPointF(bar.center()), QPointF(vp.mapToGlobal(bar.center())), QPoint(0, 0), QPoint(0, 120),
+                               Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        mgr.tree.wheelEvent(ev_plain)
+        assert p1.data(cp.CODEX_COL, cp.SCORE_ROLE) == 70
+        assert mgr.cfg["quota_scores"]["Profile 1"] == 70
+
+        ev_ctrl = QWheelEvent(QPointF(bar.center()), QPointF(vp.mapToGlobal(bar.center())), QPoint(0, 0), QPoint(0, 120),
+                              Qt.MouseButton.NoButton, Qt.KeyboardModifier.ControlModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        mgr.tree.wheelEvent(ev_ctrl)
+        assert p1.data(cp.CODEX_COL, cp.SCORE_ROLE) == 71
         assert mgr.cfg["quota_scores"]["Profile 1"] == 71
 
         # 여러 줄을 골라 두고 그중 하나를 끌면 모두
@@ -3051,5 +3079,195 @@ def test_code_update_shows_new_version_note(tmp_path, monkeypatch, qapp):
         mgr._writer_note = "설정 읽기만(저장 담당: OTHER)"
         mgr.refresh_title()
         assert "새 판 있음" in mgr.windowTitle() and "읽기만" in mgr.windowTitle()
+    finally:
+        mgr.close()
+
+
+def test_antigravity_cell_shows_spent_or_left_with_date():
+    now = datetime(2026, 12, 12, 19, 0)
+    spent = cp.quota_pause_text("2026-12-19T19:06", now)
+    assert cp.antigravity_cell(spent, None, now)[0] == "⏸ 12/19 19시"
+    text, tip = cp.antigravity_cell(None, {"left": 35, "resets": "2026-12-19T19:06"}, now)
+    assert text == "▶ 12/19 19시" and "35%" in tip
+    assert cp.antigravity_cell(None, {"left": 35, "resets": "2026-12-01T00:00"}, now) is None   # 지난 값
+    assert cp.antigravity_cell(None, None, now) is None
+
+
+def test_reopened_chat_seen_answering_is_not_sent_next(qapp, tmp_path, monkeypatch):
+    """닫을 때 '중단됨'(짐작)이었어도, 다시 연 뒤 답을 쓰는 것을 봤으면 끝난 답 뒤에 '다음'을 보내지 않는다
+    (ISSUE-097, 12-12 171: 다 끝난 T2 답 뒤에 '다음')."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    done = []
+    try:
+        chat_url = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat_url}}
+        mgr.pending_continue["Profile 1"] = cp.time.time() + 300
+        mgr.pending_send.add("Profile 1")
+        monkeypatch.setattr(mgr, "continue_interrupted", lambda hwnd, send=True: done.append((hwnd, send)))
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: fn())
+        mgr.replies[701] = {"status": "답하는 중", "chat": {"messages": [{"who": "Claude", "text": "쓰는 중"}], "streaming": True}}
+        mgr.check_pending_continue(701)
+        assert done == []                       # 아직 답하는 중이면 기다림
+        mgr.replies[701] = {"status": "답 끝남", "chat": {"messages": [{"who": "Claude", "text": "다 했습니다."}], "streaming": False}}
+        mgr.check_pending_continue(701)
+        assert done == [(701, False)]           # 단추만 보고 말은 안 보냄
+        assert not mgr.pending_send and not mgr.pending_alive
+
+        # 답을 쓰는 것을 못 봤고 기록이 '중단됨'이면 예전처럼 보낸다
+        done.clear()
+        mgr.pending_continue["Profile 1"] = cp.time.time() + 300
+        mgr.pending_send.add("Profile 1")
+        mgr.check_pending_continue(701)
+        assert done == [(701, True)]
+    finally:
+        mgr.close()
+
+
+def test_antigravity_icon_grey_pause_blue_play(qapp):
+    spent = cp.ag_icon("⏸").pixmap(16, 16).toImage()
+    left = cp.ag_icon("▶").pixmap(16, 16).toImage()
+    g, b = spent.pixelColor(2, 8), left.pixelColor(2, 8)   # 네모 테두리 안쪽 바탕색
+    assert abs(g.red() - g.blue()) < 20 and b.blue() > b.red() + 80
+
+
+def test_launch_respects_this_pc_window_limit_and_gap(qapp, tmp_path, monkeypatch):
+    """학교 PC 처럼 램이 적으면 이 PC 만 '창 최대 n개·간격 x초' — 넘으면 줄 서서 창이 닫히길 기다린다(ISSUE-098)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        for k in ("Profile 1", "Profile 2", "Profile 3"):
+            mgr.profile_info[k]["exe"] = r"C:\Chrome\chrome.exe"
+        monkeypatch.setattr(cp, "browser_has_window", lambda exe: True)
+        launched, timers = [], []
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args: launched.append(args[-1]))
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: timers.append(ms))
+        mgr.cfg["pc_limits"] = {cp.writer_lock.this_pc(): {"max_windows": 2, "launch_gap": 3}}
+        mgr.windows = {11: {"key": "Profile 9"}}            # 이미 창 1개
+        mgr.launch_queue = [("Profile 1", "u1", True), ("Profile 2", "u2", True), ("Profile 3", "u3", False)]
+        mgr.launch_next()
+        assert launched == ["u1"] and timers[-1] == 3000      # 간격 3초
+        mgr.launch_next()                                     # 창 2개(1 + 방금 띄운 것) — 새 창은 기다리고 새 탭 먼저
+        assert launched == ["u1", "u3"]
+        mgr.launch_next()
+        assert launched == ["u1", "u3"] and timers[-1] == 10_000 and mgr.launch_queue[0][0] == "Profile 2"
+        mgr._launched_at = []                                 # 띄운 창이 닫힘
+        mgr.windows = {}
+        mgr._limit_retry = False
+        mgr.launch_next()
+        assert launched == ["u1", "u3", "u2"] and not mgr.launch_queue
+    finally:
+        mgr.close()
+
+
+def test_mode_of_full_standard_custom():
+    assert cp.mode_of(cp.MODE_PRESETS["full"]) == "full"
+    assert cp.mode_of(cp.MODE_PRESETS["standard"]) == "standard"
+    assert cp.mode_of({**cp.MODE_PRESETS["full"], "auto_click": False}) == "custom"
+    assert cp.mode_of({**cp.MODE_PRESETS["standard"], "allow_level": "scope"}) == "custom"
+    assert cp.mode_of({}) == "custom"
+    copied = cp.preset_values("full")
+    copied["auto_click"] = False
+    assert cp.MODE_PRESETS["full"]["auto_click"] is True
+
+
+def test_automation_mode_switch_save_and_startup_apply(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr.automation_mode() == "standard"
+        mgr.idle_spin.setValue(90)
+        mgr.filter_box.setChecked(True)
+
+        save_calls = []
+        orig_save = mgr.save
+        monkeypatch.setattr(mgr, "save", lambda *a: (save_calls.append(True), orig_save(*a)))
+
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("full"))
+        assert len(save_calls) == 1   # 칸마다 저장되지 않고 한 번만
+        assert mgr.click_box.isChecked() is True
+        assert mgr.auto_close_box.isChecked() is True
+        assert mgr.peek_bg_box.isChecked() is True
+        assert mgr.unminimize_box.isChecked() is True
+        assert mgr.startup_claude_box.isChecked() is True
+        assert mgr.allow_level() == "all"
+        assert mgr.scanner.allow_level == "all"
+        assert mgr.idle_spin.value() == 90 and mgr.filter_box.isChecked() is True
+        saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+        assert saved["automation_mode"] == "full"
+        assert saved["allow_level"] == "all"
+        assert saved["auto_allow"] is True
+
+        # 칸 하나를 손으로 끄면 저절로 '사용자 지정'
+        mgr.click_box.setChecked(False)
+        assert mgr.automation_mode() == "custom"
+        saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+        assert saved["automation_mode"] == "custom"
+        assert saved["auto_click"] is False
+        assert saved["auto_close_paused"] is True
+
+        # 표준으로 바꾼 뒤 '사용자 지정'을 직접 골라도 칸 값은 그대로
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("standard"))
+        assert mgr.allow_level() == "notify" and not mgr.click_box.isChecked()
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("custom"))
+        assert mgr.automation_mode() == "custom"
+        assert mgr.allow_level() == "notify" and not mgr.click_box.isChecked()
+    finally:
+        mgr.close()
+
+    # 저장된 설정에 automation_mode: full 이고 칸 값이 표준이어도 다시 켜면 풀 값으로 적용
+    (tmp_path / "config.json").write_text(json.dumps({
+        "automation_mode": "full",
+        **cp.MODE_PRESETS["standard"],
+        "auto_allow": False,
+    }), encoding="utf-8")
+    mgr2 = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr2.automation_mode() == "full"
+        assert mgr2.click_box.isChecked() is True
+        assert mgr2.auto_close_box.isChecked() is True
+        assert mgr2.startup_claude_box.isChecked() is True
+        assert mgr2.allow_level() == "all"
+        assert mgr2.scanner.allow_level == "all"
+    finally:
+        mgr2.close()
+
+    # automation_mode 가 없는 옛 설정: 프리셋과 맞지 않으면 custom
+    (tmp_path / "config.json").write_text(json.dumps({
+        "auto_click": True,
+        "auto_close_paused": False,
+    }), encoding="utf-8")
+    mgr3 = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr3.automation_mode() == "custom"
+        assert mgr3.click_box.isChecked() is True
+        assert mgr3.auto_close_box.isChecked() is False
+    finally:
+        mgr3.close()
+
+
+
+def test_setting_changes_lists_only_changed_setting_keys():
+    """ISSUE-100: 설정이 되돌아가면 automation.log 로 누가 바꿨는지 보게 — 바뀐 설정 칸만 줄로."""
+    import chrome_profiles as cp
+    before = {"auto_click": False, "allow_level": "notify", "groups": [1]}
+    after = {"auto_click": True, "allow_level": "notify", "groups": [2]}
+    assert cp.setting_changes(before, after) == ["auto_click: False → True"]
+    assert cp.setting_changes(after, after) == []
+    assert cp.setting_changes({}, after) == []   # 처음 채우는 값은 바뀜이 아님
+
+
+def test_settings_combos_ignore_wheel_unless_focused(qapp, tmp_path, monkeypatch):
+    """ISSUE-100: 화면을 굴리다 모드 칸 위를 지나면 풀 → 표준으로 바뀌어 저장되던 문제 — 초점 없으면 휠 무시."""
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("full"))
+        for w in (mgr.mode_combo, mgr.allow_combo, mgr.idle_spin):
+            before = w.currentIndex() if hasattr(w, "currentIndex") else w.value()
+            ev = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton,
+                             Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+            qapp.sendEvent(w, ev)
+            after = w.currentIndex() if hasattr(w, "currentIndex") else w.value()
+            assert after == before, w
+        assert mgr.automation_mode() == "full"
     finally:
         mgr.close()

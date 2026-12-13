@@ -27,7 +27,8 @@ ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume
            "watch", "unwatch", "bookmark", "open_chat", "refresh_chats",   # 우클릭 메뉴(ISSUE-067)
            "spent_schedule",   # 소진 풀린 것 시각 예약(ISSUE-068)
            "auto_close",   # 일시 중지 창 자동 닫기 켜고 끄기(ISSUE-079)
-           "todo_add", "todo_set", "todo_assign", "todo_adopt")   # 할 일 목록(ISSUE-069)·작업 기준(ISSUE-071)
+           "todo_add", "todo_set", "todo_assign", "todo_adopt",   # 할 일 목록(ISSUE-069)·작업 기준(ISSUE-071)
+           "new_chat")   # 작업반장이 그 창 그룹 프로젝트에 새 대화로 일 맡기기(ISSUE-094)
 TODO_ID = re.compile(r"^[0-9a-f]{12}$")
 MAX_TODO = 300
 CHAT_URL = re.compile(r"^https://claude\.ai/chat/[0-9a-f-]{36}$")   # 카드 대화 목록의 대화 주소만 받는다(ISSUE-049)
@@ -214,6 +215,11 @@ def _make_handler(server: DashboardServer):
                 if not text or not CHAT_URL.match(url):
                     return self._send(400, b'{"ok":false}', "application/json")
                 req.update(text=text, url=url)
+            if data["action"] == "new_chat":   # 새 대화로 맡기기(ISSUE-094) — 열린 창에만, 글은 답과 같은 길이까지
+                text = str(data.get("text") or "").strip()[:MAX_REPLY]
+                if not text or not hwnd:
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req.update(text=text, title=" ".join(str(data.get("title") or "").split())[:MAX_TITLE])
             if data["action"] == "run_cmd":   # 명령 대기함 — 매니저가 지금 답에 있는 명령인지·허용 목록인지 다시 보고 확인 창
                 cmd = " ".join(str(data.get("cmd") or "").split())[:MAX_CMD]
                 if not cmd:

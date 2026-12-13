@@ -1175,8 +1175,93 @@ def auto_click_once(hwnd: int, names: list[str], skip_if_streaming: bool = True)
 # 'Claude가 gitlab에서 List merge requests을(를) 사용하려고 합니다 — 거부 / 항상 허용 / 한 번 허용' 에서 작업자가 멈춤.
 ALLOW_ALWAYS_NAMES = ("항상 허용", "Always allow")
 ALLOW_ONCE_NAMES = ("한 번 허용", "Allow once")
+# 권한 요청을 얼마나 누를지 — 위에서 아래로 넓은 것부터(ISSUE-093). 설정 'allow_level', 옛 판은 'auto_allow'(참/거짓)
+ALLOW_LEVELS = (("all", "권한 요청: 모두 허용"), ("scope", "권한 요청: 범위대로"), ("notify", "권한 요청: 알림만"))
+
+
+def allow_level_of(cfg: dict) -> str:
+    """설정의 권한 요청 단계. 없으면 옛 체크 칸 값으로 — 켜져 있었으면 '범위대로', 아니면 '알림만'."""
+    level = cfg.get("allow_level")
+    if level in dict(ALLOW_LEVELS):
+        return level
+    return "scope" if cfg.get("auto_allow") else "notify"
+
+
+AUTOMATION_MODES = (
+    ("full", "모드: 풀"),
+    ("standard", "모드: 표준"),
+    ("custom", "모드: 사용자 지정"),
+)
+MODE_PRESETS = {
+    "full": {
+        "pause_scan": True,
+        "reply_scan": True,
+        "reply_toast": True,
+        "peek_bg_claude": True,
+        "claude_tab_front": True,
+        "auto_close_paused": True,
+        "auto_restart": True,
+        "maximize": True,
+        "auto_click": True,
+        "allow_level": "all",
+        "auto_unminimize": True,
+        "keep_rendering": True,
+        "startup_open_claude": True,
+    },
+    "standard": {
+        "pause_scan": True,
+        "reply_scan": True,
+        "reply_toast": True,
+        "peek_bg_claude": False,
+        "claude_tab_front": True,
+        "auto_close_paused": False,
+        "auto_restart": True,
+        "maximize": True,
+        "auto_click": False,
+        "allow_level": "notify",
+        "auto_unminimize": False,
+        "keep_rendering": True,
+        "startup_open_claude": False,
+    },
+}
+
+
+SETTING_KEYS = tuple(MODE_PRESETS["full"]) + ("automation_mode", "idle_sec", "timer_min", "filter", "work_alert_hours")
+
+
+def setting_changes(before: dict, after: dict) -> list[str]:
+    """설정 칸 값이 바뀐 것만 '키: 앞 → 뒤' 줄로(ISSUE-100 — 설정이 되돌아가면 누가 바꿨는지 automation.log 로 보려고)."""
+    return [f"{k}: {before[k]} → {after.get(k, '<없음>')}" for k in SETTING_KEYS
+            if before.get(k) is not None and before[k] != after.get(k)]   # 처음 채우는 값(없음 → 기본)은 바뀜이 아님
+
+
+def preset_values(mode: str) -> dict:
+    """자동화 모드('full'·'standard')의 프리셋 값 사본. 없으면 빈 dict."""
+    preset = MODE_PRESETS.get(mode)
+    return dict(preset) if preset else {}
+
+
+def mode_of(values: dict) -> str:
+    """자동화 칸 값들이 프리셋과 모두 같으면 그 모드 이름, 아니면 'custom'."""
+    for name, preset in MODE_PRESETS.items():
+        if all(key in values and values[key] == val and isinstance(values[key], bool) == isinstance(val, bool)
+               for key, val in preset.items()):
+            return name
+    return "custom"
+
+
+def level_choice(level: str, choice: str) -> str:
+    """단계에 맞춘 누를 것: '모두 허용'이면 무엇이든 '항상 허용'(앞으로도 묻지 않게 — 교사 결정 12-11), '알림만'이면 누르지 않음."""
+    if level == "notify":
+        return "ask"
+    if level == "all":
+        return "always"
+    return choice
 ALLOW_LABEL = {"always": "항상 허용", "once": "한 번 허용", "ask": "직접 확인"}
-_PERM_KO = re.compile(r"(\S{1,40}?)에서\s+([^가-힣]{1,80}?)\s*(?:을\(를\)|를\(을\)|을|를)\s*사용하려고")   # 도구 이름은 영어
+# 도구 이름은 영어. 실제 화면 글은 'Claude가 \ngitlab\n에서 \nList merge requests, 설명\n을(를) 사용하려고' —
+# 커넥터와 '에서' 사이가 띄고, 도구 이름 뒤에 설명 풍선 이름표(', 설명')가 붙는다(12-11 164 에서 읽음)
+_PERM_KO = re.compile(r"(\S{1,40}?)\s*에서\s+([^가-힣]{1,80}?)(?:\s*,\s*(?:설명|description))?\s*"
+                      r"(?:을\(를\)|를\(을\)|을|를)\s*사용하려고", re.I)
 _PERM_EN = re.compile(r"wants to use\s+(.{1,80}?)\s+from\s+(\S{1,40}?)[.?!\s]", re.I)
 READ_TOOL_WORDS = ("list", "get", "search", "read", "fetch", "find", "view", "query", "show", "describe", "retrieve",
                    "lookup", "browse", "check", "count", "inspect", "preview", "whoami")
@@ -2055,7 +2140,7 @@ import work_board  # noqa: E402  같은 폴더: 작업판 상태 줄·할 일 �
 import chat_watch  # noqa: E402  같은 폴더: 계정별 대화 기록·자동감시(ISSUE-067)  같은 폴더: 공유 설정 저장은 한 PC 만(ISSUE-066)
 import usage_pause  # noqa: E402  같은 폴더: 일시 중지 문구 → 다시 쓸 시각 (pauses.json)
 import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.csv 에 한 줄 (ISSUE-006)
-from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal  # noqa: E402
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Signal  # noqa: E402
 from PySide6.QtGui import QBrush, QColor, QCursor, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGridLayout,
@@ -2647,6 +2732,51 @@ def quota_pause_text(resume_iso: str | None, now_dt: datetime | None = None) -> 
     return f"⏸ {resume:%m/%d %H시}", f"{resume:%Y-%m-%d %H:%M} 갱신 예정 ({remain})"
 
 
+def antigravity_cell(qinfo: tuple[str, str] | None, left: dict | None,
+                     now_dt: datetime | None = None) -> tuple[str, str] | None:
+    """안티그래비티 칸: 다 씀/남음 표시 + 다시 차는 날짜(교사 12-12). left 는 util-ai-delegate 가 쓸 때마다 적는
+    config 'quota_left' 값 {"left": 남은 %, "resets": 다시 차는 시각}. 둘 다 없거나 지난 값이면 None."""
+    base = now_dt or datetime.now()
+    if qinfo:
+        return qinfo[0], "다 씀 · " + qinfo[1]
+    if not isinstance(left, dict):
+        return None
+    try:
+        resets = datetime.fromisoformat(str(left.get("resets")))
+    except ValueError:
+        return None
+    if resets <= base:
+        return None
+    pct = left.get("left")
+    tip = f"안티그래비티 남은 {pct}%" if isinstance(pct, (int, float)) else "안티그래비티 남음"
+    return f"▶ {resets:%m/%d %H시}", f"{tip} · {resets:%Y-%m-%d %H:%M} 다시 참 (util-ai-delegate 가 쓸 때마다 최신화)"
+
+
+# 안티그래비티 칸 앞 작은 네모(교사 12-12): 회색 ⏸ = 다 씀, 파랑 ▶ = 남음. 칸 바탕은 그대로 — 바탕을 칠하면 보기 싫음.
+# 글자 '⏸' 는 Windows 가 파란 그림 문자로 그려 색을 못 바꾸므로 직접 그린 아이콘을 쓴다.
+_AG_ICONS: dict[str, QIcon] = {}
+
+
+def ag_icon(mark: str) -> QIcon:
+    if mark not in _AG_ICONS:
+        pm = QPixmap(16, 16)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#8b929b" if mark == "⏸" else "#2f7de1"))
+        p.drawRoundedRect(1, 1, 14, 14, 3, 3)
+        p.setBrush(QColor("white"))
+        if mark == "⏸":
+            p.drawRect(5, 4, 2, 8)
+            p.drawRect(9, 4, 2, 8)
+        else:
+            p.drawPolygon([QPoint(6, 4), QPoint(6, 12), QPoint(12, 8)])
+        p.end()
+        _AG_ICONS[mark] = QIcon(pm)
+    return _AG_ICONS[mark]
+
+
 def parse_quota_resume(text: str, now_dt: datetime | None = None) -> datetime | None:
     """'2026-12-06 14:00', '12/06 14시', '12/06', '3일 후', '5시간 후' 등을 datetime 으로 해석."""
     s = (text or "").strip()
@@ -2684,6 +2814,18 @@ def parse_quota_resume(text: str, now_dt: datetime | None = None) -> datetime | 
 def is_antigravity_auth_url(url: str | None) -> bool:
     """안티그래비티 로그인 완료 페이지 주소인지 여부."""
     return bool(url and "antigravity.google/auth-success" in url.lower())
+
+
+def delegate_tracked_agy_emails() -> set[str]:
+    """util-ai-delegate 가 `agy usage` 로 실제 사용량을 읽어 이 칸을 맞추는 안티그래비티 계정(이 PC).
+    이런 계정은 '로그인 페이지를 봤으니 다 씀' 짐작을 하지 않는다 — 로그인만 하고 안 쓴 계정을 다 씀으로 적었음(12-12, 176)."""
+    try:
+        state = json.loads((data_dir("util-ai-delegate", create=False) / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    entries = state.get("agy") if isinstance(state, dict) else None
+    return {str(e.get("email", "")).lower() for e in (entries or {}).values()
+            if isinstance(e, dict) and e.get("email") and e.get("status") != "login"}
 
 
 WORKER_COL = 6   # 트리 '작업자 · 저장소' 칸(논리 번호. 화면에서는 '창' 바로 뒤)
@@ -2851,7 +2993,7 @@ class TextScanner(QObject):
         self.peek_bg_claude = False
         self.skip_peek: set[int] = set()        # 이미 일시 중지 시각이 잡혀 백그라운드 탭 전환이 불필요한 창
         self.auto_click: list[str] = []          # 비어 있으면 끔
-        self.auto_allow = False                  # 커넥터 권한 요청 자동 허용(ISSUE-092)
+        self.allow_level = "notify"              # 커넥터 권한 요청 — all·scope·notify(ISSUE-092·093)
         self.asked_allow: set[tuple[int, str]] = set()   # (창, 도구) — '직접 확인' 알림은 한 번만
         self.last_click: dict[int, float] = {}   # hwnd → 마지막으로 누른 때
         self.last_reload: dict[int, float] = {}  # hwnd → '최신 버전 아님' 새로고침을 누른 때(ISSUE-059)
@@ -2860,13 +3002,13 @@ class TextScanner(QObject):
         self.other_since: dict[int, float] = {}  # 창 → Claude 아닌 탭이 앞에 있고 창을 안 쓰기 시작한 때
 
     def try_allow(self, hwnd: int, text: str | None) -> tuple[str, str, str] | None:
-        """커넥터 권한 요청이 보이면 범위대로 누른다(ISSUE-092) → (선택, 커넥터, 도구) 또는 None.
+        """커넥터 권한 요청이 보이면 단계(allow_level)대로 누른다(ISSUE-092·093) → (선택, 커넥터, 도구) 또는 None.
         '직접 확인'은 누르지 않고 (창, 도구)마다 한 번만 알린다. 사람이 그 창을 쓰는 중(앞 창 + 30초 안 입력)이면 미룬다."""
         prompt = permission_prompt(text)
         if not prompt:
             return None
         connector, tool = prompt
-        choice = permission_choice(connector, tool)
+        choice = level_choice(self.allow_level, permission_choice(connector, tool))
         if choice == "ask":
             if (hwnd, tool) in self.asked_allow:
                 return None
@@ -2993,7 +3135,7 @@ class TextScanner(QObject):
                             if clicked:   # 단추를 누르면 그 창이 앞으로 오므로 쓰던 창을 되돌린다
                                 time.sleep(0.3)
                                 keep_foreground(previous)
-                    allowed = self.try_allow(hwnd, text) if self.auto_allow and page_kind == "claude" else None
+                    allowed = self.try_allow(hwnd, text) if page_kind == "claude" else None
                     reloaded = False
                     if (page_kind == "claude" and is_stale_page(text) and user_idle_seconds() >= TYPING_IDLE
                             and time.time() - self.last_reload.get(hwnd, 0) >= RELOAD_COOLDOWN):
@@ -4239,8 +4381,26 @@ class ProfileNameDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class WheelGuard(QObject):
+    """눌러서 고르지 않은 선택 상자·숫자 칸은 휠로 값이 안 바뀌게 — 화면을 굴리다 지나가며 모드·권한 단계·숫자가
+    바뀌고 곧바로 저장되던 문제(ISSUE-100, 교사 "설정이 저장이 안 된다, 오늘 세 번 바꿨다"). 칸을 눌러 초점이 있으면 휠도 됨."""
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Wheel and not obj.hasFocus():
+            event.ignore()
+            return True
+        return False
+
+
+def guard_wheel(*widgets) -> None:
+    guard = WheelGuard(widgets[0])   # 첫 칸이 주인 — 함께 사라짐
+    for w in widgets:
+        w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)   # 휠로는 초점을 안 받게
+        w.installEventFilter(guard)
+
+
 CODEX_COL = QUOTA_SERVICES["codex"][1]
-SCORE_STEP = 5   # 끌 때는 5 단위(막대가 좁아 1 단위는 맞추기 어려움), 휠은 1 단위
+SCORE_STEP = 5   # 끌 때는 5 단위(막대가 좁아 1 단위는 맞추기 어려움), Ctrl+휠은 1 단위
 
 
 class CodexScoreDelegate(QStyledItemDelegate):
@@ -4415,16 +4575,17 @@ class Tree(QTreeWidget):
         super().mouseReleaseEvent(event)
 
     def wheelEvent(self, event):
-        item, _rect = self._score_bar_at(event.position().toPoint())
-        if item is not None:   # 막대 위 휠 = 1씩
-            cur = item.data(CODEX_COL, SCORE_ROLE)
-            step = 1 if event.angleDelta().y() > 0 else -1 if event.angleDelta().y() < 0 else 0
-            value = max(0, min(100, (cur if isinstance(cur, int) else 0) + step))
-            item.setData(CODEX_COL, SCORE_ROLE, value)
-            if self.on_score:
-                self.on_score(item, value, True)
-            event.accept()
-            return
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            item, _rect = self._score_bar_at(event.position().toPoint())
+            if item is not None:   # 막대 위 Ctrl+휠 = 1씩(그냥 휠은 트리 스크롤, ISSUE-099)
+                cur = item.data(CODEX_COL, SCORE_ROLE)
+                step = 1 if event.angleDelta().y() > 0 else -1 if event.angleDelta().y() < 0 else 0
+                value = max(0, min(100, (cur if isinstance(cur, int) else 0) + step))
+                item.setData(CODEX_COL, SCORE_ROLE, value)
+                if self.on_score:
+                    self.on_score(item, value, True)
+                event.accept()
+                return
         super().wheelEvent(event)
 
     def dropEvent(self, event):
@@ -4458,6 +4619,7 @@ class Manager(QMainWindow):
             self.cfg = {}
             self.config_warning = f"설정 파일이 깨져 있어 빈 설정으로 시작했습니다. 원래 파일: {broken.name}"
         self.cfg_base = copy.deepcopy(self.cfg)   # 마지막으로 읽거나 쓴 파일 내용(저장 때 '이 PC 가 바꾼 것'만 가리려고)
+        automation_log("설정 읽음 — 켤 때", [", ".join(f"{k}={self.cfg.get(k, '<없음>')}" for k in SETTING_KEYS)])   # ISSUE-100
         self.cfg_mtime = self.config_mtime()
         self._conflict_seen: tuple = ()   # 이미 훑은 OneDrive 충돌 사본 (이름, 수정 시각)(ISSUE-065)
         self.writer_role = False          # 이 PC 가 공유 설정 저장 담당인지(ISSUE-066)
@@ -4499,6 +4661,7 @@ class Manager(QMainWindow):
         self.title_suggestions: dict[int, dict] = {}   # hwnd → {"title"|"error"|"busy"} (Gemini 요약 제목 제안, 메모리에만)
         self.pending_continue: dict[str, float] = {}   # 다시 열면 '계속'·'다시 시도'를 누를 프로필 키 → 기한(ISSUE-039·053)
         self.pending_send: set[str] = set()   # 그중 중단됐던 것 — 단추가 없으면 '② 계속' 말까지 보냄
+        self.pending_alive: set[str] = set()  # 다시 연 뒤 '답하는 중'을 본 계정 — 일이 살아 있으니 '계속' 말은 안 보냄(ISSUE-097)
         self.pending_woken: set[str] = set()   # 못 읽어 앞으로 가져와 깨운 계정(ISSUE-056, 한 번만)
         self._paused_since: dict[int, float] = {}   # 일시 중지를 처음 본 창 → 시각(자동 닫기 기다림, ISSUE-079)
         self._close_woken: set[int] = set()   # 닫기 전 한 번 깨워 읽은 창(못 읽어 '모름'이던 것, ISSUE-082)
@@ -4585,37 +4748,37 @@ class Manager(QMainWindow):
         self.pause_box = QCheckBox("사용량 일시 중지 시각 찾기")
         self.pause_box.setToolTip("열린 창 페이지 끝부분에 '오후 12:10 이후 다시 제공' 같은 안내가 뜨면 그 시각을 적고 그때 알린다(20초마다 확인)")
         self.pause_box.setChecked(self.cfg.get("pause_scan", True))
-        self.pause_box.toggled.connect(self.save)
+        self.pause_box.toggled.connect(self.on_mode_option_changed)
         self.reply_box = QCheckBox("답글 모으기·답 끝남 알림")
         self.reply_box.setToolTip("claude.ai 창의 최근 메시지를 20초마다 읽어 '답글 모아보기'에 모으고, 답이 끝나면 알린다")
         self.reply_box.setChecked(self.cfg.get("reply_scan", True))
-        self.reply_box.toggled.connect(self.save)
+        self.reply_box.toggled.connect(self.on_mode_option_changed)
         self.reply_toast_box = QCheckBox("새 답글 미니 팝업")
         self.reply_toast_box.setToolTip("답이 새로 끝나면 매니저 창을 열지 않아도 화면 오른쪽 아래에 요약을 살짝 띄운다(클릭하면 해당 창 앞으로)")
         self.reply_toast_box.setChecked(self.cfg.get("reply_toast", True))
-        self.reply_toast_box.toggled.connect(self.save)
+        self.reply_toast_box.toggled.connect(self.on_mode_option_changed)
         self.peek_bg_box = QCheckBox("백그라운드 Claude 탭 읽기")
         self.peek_bg_box.setToolTip("앞에 있는 Chrome 창은 건드리지 않습니다. 뒤쪽 창에서 비활성 Claude 탭을 잠깐 선택해 읽은 뒤 원래 탭으로 돌아옵니다. "
                                     "Chrome이 대상 창을 앞으로 가져오면 추가 동작을 멈춥니다.")
         self.peek_bg_box.setChecked(self.cfg.get("peek_bg_claude", False))
         self.peek_bg_box.setEnabled(True)
-        self.peek_bg_box.toggled.connect(self.save)
+        self.peek_bg_box.toggled.connect(self.on_mode_option_changed)
         self.front_box = QCheckBox("Claude 탭 앞에 두기")
         self.front_box.setToolTip(f"일 그룹(미분류 아님) 창에서 Claude 아닌 탭이 {FRONT_AFTER}초 넘게 앞에 있고 그 창을 안 쓰면 "
                                   "Claude 탭을 골라 앞에 둔다(되돌리지 않음) — 대화를 늘 읽을 수 있게. 현황판 탭·쓰는 창·치는 중엔 안 함")
         self.front_box.setChecked(self.cfg.get("claude_tab_front", True))
-        self.front_box.toggled.connect(self.save)
+        self.front_box.toggled.connect(self.on_mode_option_changed)
         self.auto_close_box = QCheckBox("일시 중지 창 자동 닫기")
         self.auto_close_box.setToolTip(f"토큰이 끝난(일시 중지) 창을 {AUTO_CLOSE_AFTER}초 뒤 상태를 기록하고 저절로 닫는다 — 풀리면 "
                                        "'소진된 것 모두 이어서'로 다시 연다. 일 그룹 창만(미분류·메모 제외), 보고 있는 창·치는 중엔 안 닫음")
         self.auto_close_box.setChecked(self.cfg.get("auto_close_paused", False))
-        self.auto_close_box.toggled.connect(self.save)
+        self.auto_close_box.toggled.connect(self.on_mode_option_changed)
         self.auto_restart_box = QCheckBox("새 판이면 저절로 다시 켜기")
         self.auto_restart_box.setToolTip(f"매니저 코드가 바뀌면(저장소를 받음) 1분 넘게 그대로이고 문법이 맞을 때, 사람이 {RESTART_IDLE}초 "
                                          "손을 안 쓰고 매니저가 하던 일(창 열기·이어서·맡기기·대화 상자)이 없으면 저절로 껐다 켠다. "
                                          "창 자리·최소화는 그대로, 켤 때 Claude 창 자동 열기는 안 함(ISSUE-084)")
         self.auto_restart_box.setChecked(self.cfg.get("auto_restart", True))
-        self.auto_restart_box.toggled.connect(self.save)
+        self.auto_restart_box.toggled.connect(self.on_mode_option_changed)
         self.restart_button = QPushButton("🔄 다시 켜기")
         self.restart_button.setToolTip("매니저를 지금 바로 껐다 켠다 — 저장소를 받았으면 새 판으로. 창 자리·최소화는 그대로, "
                                        "켤 때 Claude 창 자동 열기는 안 함. 하던 일이 있으면 먼저 묻는다(ISSUE-086)")
@@ -4624,7 +4787,7 @@ class Manager(QMainWindow):
         self.max_box.setToolTip(f"프로필을 최대화로 열고, 자동화(일괄 입력·지침 바꾸기·대화 들어가기) 전에 폭 {SMALL_WINDOW_WIDTH} 미만인 창만 최대화한다 "
                                 "— 아주 작은 창은 페이지 모양이 달라 틀리기 쉬움. 바둑판으로 나눈 창은 그대로 둔다")
         self.max_box.setChecked(self.cfg.get("maximize", True))
-        self.max_box.toggled.connect(self.save)
+        self.max_box.toggled.connect(self.on_mode_option_changed)
         self.cfg.setdefault("auto_click_names", list(AUTO_CLICK_DEFAULT))
         self.click_box = QCheckBox("'" + "'·'".join(self.cfg["auto_click_names"]) + "' 백그라운드 자동 클릭")
         self.click_box.setToolTip("20초 감시에서 Claude의 정확히 일치하는 '계속'·'다시 시도' 단추를 누릅니다. "
@@ -4632,30 +4795,60 @@ class Manager(QMainWindow):
                                   "단추 이름은 🛠 도구 ▾ → '자동으로 누를 단추 이름'에서 바꿉니다.")
         self.click_box.setChecked(self.cfg.get("auto_click", False))
         self.click_box.setEnabled(True)
-        self.click_box.toggled.connect(self.save)
-        self.allow_box = QCheckBox("권한 요청 자동 허용")
-        self.allow_box.setToolTip("작업자 창에 'Claude가 ○○에서 △△을(를) 사용하려고 합니다'가 뜨면 20초 감시에서 누릅니다(ISSUE-092). "
-                                  "읽기 도구(List·Get·Search …) → 항상 허용, GitLab·GitHub 쓰기 → 한 번 허용. "
-                                  "지우기·보내기·공유·배포, 다른 서비스 쓰기, 모르는 도구는 누르지 않고 알림만. "
-                                  "선생님이 그 창을 쓰는 중이면 미룹니다. 누른 것은 automation.log '권한 요청'.")
-        self.allow_box.setChecked(self.cfg.get("auto_allow", False))
-        self.allow_box.toggled.connect(self.save)
+        self.click_box.toggled.connect(self.on_mode_option_changed)
+        self.allow_combo = QComboBox()   # 권한 요청 단계 — 위아래로 골라 바꿈(ISSUE-093)
+        for value, text in ALLOW_LEVELS:
+            self.allow_combo.addItem(text, value)
+        self.allow_combo.setToolTip(
+            "작업자 창에 'Claude가 ○○에서 △△을(를) 사용하려고 합니다'가 뜨면 20초 감시에서(ISSUE-092·093)\n"
+            "· 모두 허용: 무엇이든 '항상 허용'(지우기·보내기·다른 서비스 쓰기 포함, 앞으로도 묻지 않음)\n"
+            "· 범위대로: 읽기 도구(List·Get·Search …) → 항상 허용, GitLab·GitHub 쓰기 → 한 번 허용, "
+            "지우기·보내기·공유·배포·다른 서비스 쓰기·모르는 도구 → 누르지 않고 알림\n"
+            "· 알림만: 누르지 않고 알림만\n"
+            "선생님이 그 창을 쓰는 중이면 미룹니다. 누른 것은 automation.log '권한 요청'.")
+        self.allow_combo.setCurrentIndex(self.allow_combo.findData(allow_level_of(self.cfg)))
+        self.allow_combo.currentIndexChanged.connect(self.on_mode_option_changed)
         self.unminimize_box = QCheckBox("최소화된 창 자동으로 뒤에 펼쳐 두기")
         self.unminimize_box.setToolTip("최소화한 창도 10초 안에 지금 하던 작업 뒤쪽으로 다시 펼쳐, 미리보기가 늘 바뀌게 한다(앞을 가리지 않음)")
         self.unminimize_box.setChecked(self.cfg.get("auto_unminimize", False))
-        self.unminimize_box.toggled.connect(self.save)
+        self.unminimize_box.toggled.connect(self.on_mode_option_changed)
         self.render_box = QCheckBox("가려진 창도 계속 그리기")
         self.render_box.setToolTip("프로필을 열 때 Chrome·Edge 에 '가려진 창도 그리기' 실행 옵션을 붙인다. 브라우저가 처음 켜질 때만 먹으므로, "
                                    "브라우저를 모두 닫고 이 매니저로 다시 열어야 적용된다. 가려진 창이 그림을 계속 그려 CPU 를 조금 더 쓴다")
         self.render_box.setChecked(self.cfg.get("keep_rendering", True))
-        self.render_box.toggled.connect(self.save)
+        self.render_box.toggled.connect(self.on_mode_option_changed)
         self.render_box.toggled.connect(lambda *_: self.update_render_hint(force=True))
         self.startup_claude_box = QCheckBox("앱 시작 때 Claude 프로필 창 열기")
         self.startup_claude_box.setToolTip(
             "다음 실행부터 이미 열려 있는 프로필은 건드리지 않고, Claude를 쓰는 것으로 기억한 닫힌 프로필을 차례로 엽니다. "
             "사용량 대기 중·스캔 제외 프로필은 건너뜁니다. 새 Chrome 창이 앞으로 올 수 있습니다. 기본은 끔.")
         self.startup_claude_box.setChecked(self.cfg.get("startup_open_claude", False))
-        self.startup_claude_box.toggled.connect(self.save)
+        self.startup_claude_box.toggled.connect(self.on_mode_option_changed)
+
+        self._mode_boxes = {
+            "pause_scan": self.pause_box,
+            "reply_scan": self.reply_box,
+            "reply_toast": self.reply_toast_box,
+            "peek_bg_claude": self.peek_bg_box,
+            "claude_tab_front": self.front_box,
+            "auto_close_paused": self.auto_close_box,
+            "auto_restart": self.auto_restart_box,
+            "maximize": self.max_box,
+            "auto_click": self.click_box,
+            "auto_unminimize": self.unminimize_box,
+            "keep_rendering": self.render_box,
+            "startup_open_claude": self.startup_claude_box,
+        }
+        self.mode_combo = QComboBox()   # 자동화 모드 — 풀 / 표준 / 사용자 지정(ISSUE-099)
+        for value, text in AUTOMATION_MODES:
+            self.mode_combo.addItem(text, value)
+        self.mode_combo.setToolTip(
+            "아래 자동화 설정 칸들을 한꺼번에 바꾼다(ISSUE-099)\n"
+            "· 모드: 풀 — 자동화·읽기·창 관리 칸을 모두 켬(권한 요청 모두 허용)\n"
+            "· 모드: 표준 — 기본값(권한 요청 알림만, 백그라운드 탭 읽기·자동 닫기·자동 클릭 등 끔)\n"
+            "· 모드: 사용자 지정 — 칸을 손으로 하나라도 바꾸면 전환됨(값 유지)")
+        self._sync_mode_on_load()
+        self.mode_combo.currentIndexChanged.connect(self.on_mode_changed)
 
         self.work_spin = QDoubleSpinBox()
         self.work_spin.setRange(0, 24)
@@ -4665,8 +4858,10 @@ class Manager(QMainWindow):
         self.work_spin.setValue(self.cfg.get("work_alert_hours", 5))
         self.work_spin.setToolTip("작업 시간 재기를 시작할 때 기본으로 걸 알림. 0 = 알림 없음")
         self.work_spin.valueChanged.connect(self.save)
+        guard_wheel(self.mode_combo, self.allow_combo, self.idle_spin, self.timer_spin, self.work_spin)   # ISSUE-100
 
         settings = QHBoxLayout()
+        settings.addWidget(self.mode_combo)
         settings.addWidget(QLabel("변화 감시(초)"))
         settings.addWidget(self.idle_spin)
         settings.addWidget(QLabel("타이머(분)"))
@@ -4692,7 +4887,7 @@ class Manager(QMainWindow):
         checks.setVerticalSpacing(2)
         for row, (title, boxes) in enumerate((
             ("읽기·알림", (self.pause_box, self.reply_box, self.reply_toast_box, self.peek_bg_box)),
-            ("자동 처리", (self.auto_close_box, self.click_box, self.allow_box, self.front_box)),
+            ("자동 처리", (self.auto_close_box, self.click_box, self.allow_combo, self.front_box)),
             ("창·미리보기", (self.max_box, self.unminimize_box, self.render_box, self.filter_box)),
             ("매니저", (self.startup_claude_box, self.auto_restart_box, self.restart_button)),
         )):
@@ -5683,6 +5878,7 @@ class Manager(QMainWindow):
             return
         self._adopt_pending = False
         before = self.cfg_to_file()
+        settings_before = {k: self.cfg.get(k) for k in SETTING_KEYS}
         source, self._adopt_source = (self._adopt_source if self._adopt_source is not None else self.cfg_base), None
         self.cfg = copy.deepcopy(source)
         self.apply_cfg_defaults()
@@ -5700,21 +5896,92 @@ class Manager(QMainWindow):
         self.reset_foreign()
         self.cfg_from_file()
         self.apply_widget_settings()
+        changed = setting_changes(settings_before, self.cfg)
+        if changed:   # 다른 PC·맡기기(util-ai-delegate) 등 바깥에서 파일을 바꿔 화면 값이 바뀜
+            automation_log("설정 바뀜 — 설정 파일에서 받아들임", changed + [f"쓴 곳(writer.json): {writer_lock.read_writer(writer_lock.writer_path(CONFIG))}"])
         after = self.cfg_to_file()
-        tree_keys = ("groups", "tags", "memo_accounts", "start_url", "profile_options", "quota_pauses", "quota_scores")
+        tree_keys = ("groups", "tags", "memo_accounts", "start_url", "profile_options", "quota_pauses", "quota_scores",
+                     "quota_left")
         if relinked or any(before.get(k) != after.get(k) for k in tree_keys):
             self.rebuild_tree()
         self.statusBar().showMessage("다른 PC에서 바꾼 공유 설정을 받아들였습니다.", 8000)
 
+    def automation_mode(self) -> str:
+        """자동화 모드 칸의 값: full·standard·custom(ISSUE-099)."""
+        return self.mode_combo.currentData() or "custom"
+
+    def mode_widget_values(self) -> dict:
+        """현재 화면의 자동화 모드 대상 칸 값."""
+        values = {name: box.isChecked() for name, box in self._mode_boxes.items()}
+        values["allow_level"] = self.allow_level()
+        return values
+
+    def _apply_preset_to_widgets(self, mode: str) -> None:
+        preset = preset_values(mode)
+        if not preset:
+            return
+        prev = self.building
+        self.building = True
+        try:
+            for name, box in self._mode_boxes.items():
+                if name in preset and box.isChecked() != preset[name]:
+                    box.setChecked(preset[name])
+            if "allow_level" in preset:
+                level = self.allow_combo.findData(preset["allow_level"])
+                if level >= 0 and self.allow_combo.currentIndex() != level:
+                    self.allow_combo.setCurrentIndex(level)
+        finally:
+            self.building = prev
+
+    def _sync_mode_on_load(self) -> None:
+        """설정의 automation_mode 가 풀/표준이면 칸에 적용하고, 없으면 지금 칸 값으로 모드를 가린다."""
+        saved_mode = self.cfg.get("automation_mode")
+        if saved_mode in MODE_PRESETS:
+            self._apply_preset_to_widgets(saved_mode)
+            self.cfg.update(preset_values(saved_mode))
+            target_mode = saved_mode
+        elif saved_mode == "custom":
+            target_mode = "custom"
+        else:
+            target_mode = mode_of(self.mode_widget_values())
+        idx = self.mode_combo.findData(target_mode)
+        if idx >= 0 and self.mode_combo.currentIndex() != idx:
+            prev = self.building
+            self.building = True
+            try:
+                self.mode_combo.setCurrentIndex(idx)
+            finally:
+                self.building = prev
+        self.scanner.allow_level = self.allow_level()
+
+    def on_mode_changed(self, *_):
+        if self.building:
+            return
+        mode = self.automation_mode()
+        if mode in MODE_PRESETS:
+            self._apply_preset_to_widgets(mode)
+        self.scanner.allow_level = self.allow_level()
+        self.save()
+
+    def on_mode_option_changed(self, *_):
+        if self.building:
+            return
+        self.scanner.allow_level = self.allow_level()
+        detected = mode_of(self.mode_widget_values())
+        idx = self.mode_combo.findData(detected)
+        if idx >= 0 and self.mode_combo.currentIndex() != idx:
+            prev = self.building
+            self.building = True
+            try:
+                self.mode_combo.setCurrentIndex(idx)
+            finally:
+                self.building = prev
+        self.save()
+
     def apply_widget_settings(self) -> None:
         """설정 값을 화면의 선택 상자·숫자 칸에 맞춘다(저장할 때 옛 화면 값으로 되돌리지 않게)."""
         spins = {"idle_sec": self.idle_spin, "timer_min": self.timer_spin, "work_alert_hours": self.work_spin}
-        boxes = {"filter": self.filter_box, "pause_scan": self.pause_box, "reply_scan": self.reply_box,
-                 "reply_toast": self.reply_toast_box, "peek_bg_claude": self.peek_bg_box, "maximize": self.max_box,
-                 "claude_tab_front": self.front_box, "auto_close_paused": self.auto_close_box,
-                 "auto_restart": self.auto_restart_box,
-                 "auto_click": self.click_box, "auto_allow": self.allow_box, "auto_unminimize": self.unminimize_box,
-                 "keep_rendering": self.render_box, "startup_open_claude": self.startup_claude_box}
+        boxes = {"filter": self.filter_box, **self._mode_boxes}
         self.building = True
         try:
             for name, spin in spins.items():
@@ -5725,6 +5992,10 @@ class Manager(QMainWindow):
                 value = self.cfg.get(name)
                 if isinstance(value, bool) and box.isChecked() != value:
                     box.setChecked(value)
+            level = self.allow_combo.findData(allow_level_of(self.cfg))
+            if level >= 0 and self.allow_combo.currentIndex() != level:
+                self.allow_combo.setCurrentIndex(level)
+            self._sync_mode_on_load()
             if isinstance(self.cfg.get("tree_columns"), dict):
                 self.restore_tree_columns()
         finally:
@@ -5766,6 +6037,7 @@ class Manager(QMainWindow):
     def save(self, *_):
         if self.building:
             return
+        settings_before = {k: self.cfg.get(k) for k in SETTING_KEYS}
         groups = []
         for i in range(self.tree.topLevelItemCount()):
             group = self.tree.topLevelItem(i)
@@ -5781,10 +6053,15 @@ class Manager(QMainWindow):
                         peek_bg_claude=self.peek_bg_box.isChecked(), claude_tab_front=self.front_box.isChecked(),
                         auto_close_paused=self.auto_close_box.isChecked(), maximize=self.max_box.isChecked(),
                         auto_restart=self.auto_restart_box.isChecked(),
-                        auto_click=self.click_box.isChecked(), auto_allow=self.allow_box.isChecked(),
+                        auto_click=self.click_box.isChecked(), allow_level=self.allow_level(),
+                        auto_allow=self.allow_level() != "notify",   # 옛 판 매니저(다른 PC)가 읽는 값
                         auto_unminimize=self.unminimize_box.isChecked(),
                         keep_rendering=self.render_box.isChecked(),
-                        startup_open_claude=self.startup_claude_box.isChecked())
+                        startup_open_claude=self.startup_claude_box.isChecked(),
+                        automation_mode=self.automation_mode())
+        changed = setting_changes(settings_before, self.cfg)
+        if changed:
+            automation_log("설정 바뀜 — 이 PC 화면에서", changed)
         if self._tree_columns_dirty:   # 열 너비는 PC 마다 다를 수 있어 사용자가 바꿨을 때만 적는다
             self.cfg["tree_columns"] = self.tree_columns_state()
             self._tree_columns_dirty = False
@@ -6383,6 +6660,29 @@ class Manager(QMainWindow):
             QMessageBox.information(self, title,
                                     "아래 프로필은 Claude 창이 준비되지 않아 건너뛰었습니다:\n" + "\n".join(labels[:12]))
 
+    def pc_limit(self, name: str, default: float) -> float:
+        """이 PC 에만 쓰는 제한(ISSUE-098) — 공유 설정 'pc_limits' 아래 PC 이름별로 둔다(학교 PC 는 램이 적음)."""
+        value = ((self.cfg.get("pc_limits") or {}).get(writer_lock.this_pc()) or {}).get(name)
+        return value if isinstance(value, (int, float)) else default
+
+    def set_pc_limits(self, *_):
+        pc = writer_lock.this_pc()
+        most, ok = QInputDialog.getInt(
+            self, "이 PC 창 수 제한", f"[{pc}] 동시에 열어 둘 크롬 창 수 최대 (0 = 제한 없음)\n"
+            "이만큼 열려 있으면 '이어서'·일괄 열기의 새 창은 하나가 닫힐 때까지 줄 서서 기다립니다.",
+            int(self.pc_limit("max_windows", 0)), 0, 60, 1)
+        if not ok:
+            return
+        gap, ok = QInputDialog.getDouble(
+            self, "이 PC 창 수 제한", f"[{pc}] 새 창을 띄우는 간격(초) — 늘리면 CPU 가 한꺼번에 몰리지 않습니다 (기본 0.4)",
+            float(self.pc_limit("launch_gap", 0.4)), 0.4, 60.0, 1)
+        if not ok:
+            return
+        self.cfg.setdefault("pc_limits", {})[pc] = {"max_windows": most, "launch_gap": gap}
+        self.save()
+        self.statusBar().showMessage(f"{pc}: 창 최대 {most or '제한 없음'}{'개' if most else ''}, 간격 {gap:g}초", 8000)
+        self.launch_next()
+
     def launch_next(self):
         """대기열 (프로필 키, 주소, 새 창?) 을 0.4초 간격으로 하나씩 띄운다(한꺼번에 띄우면 버벅임).
         새 창이 아니면 그 프로필의 마지막 창에 새 탭으로 열린다(창이 없으면 새 창).
@@ -6402,7 +6702,23 @@ class Manager(QMainWindow):
                 self._cold_retry = True
                 QTimer.singleShot(1000, lambda: (setattr(self, "_cold_retry", False), self.launch_next()))
             return
+        most = int(self.pc_limit("max_windows", 0))
+        recent = [t for t in self.__dict__.get("_launched_at", []) if time.time() - t < 20]
+        if most and self.launch_queue[idx][2] and len(self.windows) + len(recent) >= most:   # 새 창만 센다(탭은 그대로)
+            tabs = [i for i, q in enumerate(self.launch_queue) if not q[2]]
+            if tabs:   # 창이 꽉 찼으면 새 탭 요청 먼저
+                idx = tabs[0]
+            else:
+                if not self.__dict__.get("_limit_retry"):
+                    self._limit_retry = True
+                    self.statusBar().showMessage(f"창 {most}개 제한 — 남은 {len(self.launch_queue)}개는 창이 닫히면 엽니다", 10000)
+                    QTimer.singleShot(10_000, lambda: (setattr(self, "_limit_retry", False), self.launch_next()))
+                return
         key, url, new_window = self.launch_queue.pop(idx)
+        if new_window:
+            self._launched_at = [t for t in self.__dict__.get("_launched_at", []) if time.time() - t < 20] + [time.time()]
+        if key in self.pending_continue:   # 줄 서서 기다린 만큼 '이어서' 기한을 띄운 때부터 다시 잰다
+            self.pending_continue[key] = time.time() + 300
         info = self.profile_info[key]
         exe_name = os.path.basename(str(info["exe"])).lower()
         if not browser_has_window(exe_name):
@@ -6419,7 +6735,7 @@ class Manager(QMainWindow):
         subprocess.Popen(args)
         QTimer.singleShot(5000, lambda: self.update_render_hint(force=True))   # 새로 켜졌으면 안내를 다시 본다
         if self.launch_queue:
-            QTimer.singleShot(400, self.launch_next)
+            QTimer.singleShot(int(self.pc_limit("launch_gap", 0.4) * 1000), self.launch_next)
         else:   # 마지막 창을 띄웠으면 '열고 최근 대화로'·프로젝트 시작 마무리를 예약(전에는 다음 열기 때까지 안 돼
             self.schedule_project_start()   # '앞선 창이 준비 중'으로 막힘 — 교사 보고 2026-12-04, ISSUE-060)
 
@@ -7072,13 +7388,17 @@ class Manager(QMainWindow):
         self.save()
         self.refresh_work(time.time())
 
+    def allow_level(self) -> str:
+        """권한 요청 단계 칸의 값: all·scope·notify(ISSUE-093)."""
+        return self.allow_combo.currentData() or "notify"
+
     def start_scan(self):
         self.scanner.read_replies = self.reply_box.isChecked()
         self.scanner.peek_bg_claude = self.peek_bg_box.isChecked()
         self.scanner.auto_click = list(self.cfg["auto_click_names"]) if self.click_box.isChecked() else []
-        self.scanner.auto_allow = self.allow_box.isChecked()
+        self.scanner.allow_level = self.allow_level()
         if (self.pause_box.isChecked() or self.reply_box.isChecked() or self.click_box.isChecked()
-                or self.allow_box.isChecked() or self.peek_bg_box.isChecked()):
+                or self.allow_level() != "notify" or self.peek_bg_box.isChecked()):
             hwnds = [h for h, st in self.windows.items() if not self.is_claude_excluded(st["key"])]
         else:
             hwnds = [h for h, st in self.windows.items() if st["text_watch"] and not self.is_claude_excluded(st["key"])]
@@ -7166,8 +7486,12 @@ class Manager(QMainWindow):
                 choice, connector, tool = result["allowed"]
                 line = f"{self.label(hwnd)} — {connector} · {tool} → {ALLOW_LABEL[choice]}"
                 if choice == "ask":
-                    automation_log("권한 요청 — 직접 확인", [line + " (지우기·보내기·다른 서비스 쓰기·모르는 도구)"])
-                    self.notify(f"🔐 {self.label(hwnd)}", f"{connector} · {tool} 권한 요청 — 자동 허용 범위 밖이라 직접 눌러 주세요.", 15)
+                    only_notify = self.allow_level() == "notify"
+                    automation_log("권한 요청 — 직접 확인", [line + (" ('알림만'으로 둠)" if only_notify
+                                                                  else " (지우기·보내기·다른 서비스 쓰기·모르는 도구)")])
+                    self.notify(f"🔐 {self.label(hwnd)}", f"{connector} · {tool} 권한 요청 — "
+                                + ("'알림만'으로 두셔서 직접 눌러 주세요." if only_notify
+                                   else "자동 허용 범위 밖이라 직접 눌러 주세요."), 15)
                 else:
                     automation_log("권한 요청 자동 허용", [line])
                     self.statusBar().showMessage(f"🔐 {line}", 15000)
@@ -7207,7 +7531,8 @@ class Manager(QMainWindow):
                 if self.cfg["last_chat_urls"].get(sid) != chat_url:
                     self.cfg["last_chat_urls"][sid] = chat_url
                     self.save()
-            if is_antigravity_auth_url(result.get("url")) and key:
+            if (is_antigravity_auth_url(result.get("url")) and key
+                    and self.sid(key).removeprefix("acct:").lower() not in delegate_tracked_agy_emails()):
                 now_dt = datetime.now()
                 cur_ag = self.cfg["quota_pauses"]["antigravity"].get(key)
                 if not quota_pause_text(cur_ag, now_dt):
@@ -8198,7 +8523,15 @@ class Manager(QMainWindow):
                 self.when_idle(hwnd, lambda h=hwnd, t=req["text"], u=req["url"]: self.reply_from_dashboard(h, t, u))
             elif action == "run_cmd" and req.get("cmd"):
                 QTimer.singleShot(0, lambda h=hwnd, c=req["cmd"]: self.run_command_from_dashboard(h, c))
-            elif action in ("reply", "run_cmd"):
+            elif action == "new_chat" and hwnd in self.windows and req.get("text"):   # 작업반장 — 새 대화로 맡기기(ISSUE-094)
+                group = self.group_of_key(self.windows[hwnd]["key"]) or ""
+                project = self.assign_project_of(hwnd, group)   # 그 계정이 일하던 프로젝트(ISSUE-095)
+                title = req.get("title") or " ".join(req["text"].split())[:40]
+                self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 새 대화로 맡기기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작",
+                                    done=False)
+                self.when_idle(hwnd, lambda h=hwnd, g=group, t=title, m=req["text"], p=project:
+                               self.run_assign(h, g, t, t, m, True, project=p))
+            elif action in ("reply", "run_cmd", "new_chat"):
                 self.dashboard_note(hwnd, f"{action}: 그 창이 지금 목록에 없습니다(닫혔거나 번호가 바뀜)")
             elif action == "suggest" and hwnd in self.windows:
                 self.request_title_suggestion(hwnd)
@@ -8383,10 +8716,22 @@ class Manager(QMainWindow):
             self.save()
         self.run_assign(hwnd, group, item_key, title, message, send)
 
-    def run_assign(self, hwnd: int, group: str, item_key: str, title: str, message: str, send: bool) -> None:
-        """그 창을 그룹 프로젝트 페이지로 → 입력칸에 첫 메시지(send 면 보냄). 대화 주소가 생기면 check_pending_assign 이 이름을 바꾼다."""
-        label = self.label(hwnd)
+    def assign_project_of(self, hwnd: int, group: str) -> str:
+        """작업반장 new_chat 이 갈 프로젝트: 그룹 프로젝트 이름이 그 계정에 없으면 그 계정이 일하던 프로젝트(ISSUE-095)."""
         pname = self.cfg.get("group_prompts", {}).get(group, {}).get("project_name", "")
+        st = self.windows.get(hwnd)
+        if not st:
+            return pname
+        sid = self.sid(st["key"])
+        return chat_watch.work_project(self.cfg.get("chat_history", {}).get(sid), self.cfg.get("last_chat_urls", {}).get(sid),
+                                       pname, list(self.cfg.get("project_ids", {}).get(sid, {})))
+
+    def run_assign(self, hwnd: int, group: str, item_key: str, title: str, message: str, send: bool,
+                   project: str | None = None) -> None:
+        """그 창을 그룹 프로젝트 페이지로 → 입력칸에 첫 메시지(send 면 보냄). 대화 주소가 생기면 check_pending_assign 이 이름을 바꾼다.
+        project 를 주면 그룹 프로젝트 이름 대신 그 프로젝트로(작업반장 new_chat, ISSUE-095)."""
+        label = self.label(hwnd)
+        pname = project if project is not None else self.cfg.get("group_prompts", {}).get(group, {}).get("project_name", "")
         before = self.windows[hwnd].get("chat_url") or ""   # 맡기기 전에 보던 대화 — 새 대화로 잘못 잡지 않게
         old_clip = get_clipboard()
         progress = self.progress(f"{label}: 새 대화 열고 첫 메시지 넣는 중…", 1)
@@ -8396,8 +8741,16 @@ class Manager(QMainWindow):
             url, why = self.reach_project(hwnd, pname, {}, force_list=not bool(pname))
             if url:
                 hit = find_input(hwnd)
-                if not hit or not type_and_send(hwnd, hit[0], message, send=send):
-                    why = "프로젝트 입력칸에 못 넣음"
+                for _ in range(16):   # 프로젝트 페이지가 늦게 뜨면 입력칸이 아직 없다 — 8초까지 기다림(ISSUE-096)
+                    if hit:
+                        break
+                    dismiss_popups(hwnd)
+                    time.sleep(0.5)
+                    hit = find_input(hwnd)
+                if not hit:
+                    why = f"프로젝트 입력칸을 못 찾음({(page_url(hwnd) or '')[:60]})"
+                elif not type_and_send(hwnd, hit[0], message, send=send):
+                    why = "프로젝트 입력칸에 글을 못 넣음"
         except Exception as exc:   # 화면 자동화 실패는 알림으로만
             why = f"오류 {type(exc).__name__}"
         finally:
@@ -9276,6 +9629,7 @@ class Manager(QMainWindow):
         if time.time() > deadline:
             self.pending_continue.pop(key, None)
             self.pending_send.discard(key)
+            self.pending_alive.discard(key)
             self.pending_url.pop(key, None)
             automation_log("소진으로 연 창 이어서 못 함", [f"{self.label(hwnd)} — 기한 지남(대화를 못 읽음)"])
             self.notify(f"▶ {self.work_label(key)}", "다시 연 창이 늦게 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
@@ -9285,6 +9639,8 @@ class Manager(QMainWindow):
             self.pending_woken.add(key)   # 계정마다 한 번만 깨움
             self.when_idle(hwnd, lambda h=hwnd: self.wake_and_continue(h))
             return
+        if st.get("chat_url") and reply.get("status") == "답하는 중":
+            self.pending_alive.add(key)   # 다시 열었더니 답을 쓰는 중 = 멈춘 일이 아님(12-12 171: 다 끝난 답 뒤에 '다음')
         if not st.get("chat_url") or reply.get("status") in (None, "", "답하는 중"):
             return   # 아직 대화가 안 떴거나 읽기 전
         if self.pending_url.get(key) and st.get("chat_url") != self.pending_url[key]:
@@ -9292,8 +9648,12 @@ class Manager(QMainWindow):
         self.pending_continue.pop(key, None)
         self.pending_woken.discard(key)
         self.pending_url.pop(key, None)
-        send = key in self.pending_send or close_state(reply.get("chat")) == "interrupted"
+        # 닫을 때 '중단됨' 기록은 짐작일 수 있다('읽은 대화 없음 → 앞 기록 이어받음'). 다시 연 뒤 답을 쓰는 것을 봤으면
+        # 일이 이어진 것이라 말은 보내지 않고 단추만 본다. 지금 화면이 내 메시지로 끝났으면(답 없음) 보낸다.
+        alive = key in self.pending_alive
+        send = (key in self.pending_send and not alive) or close_state(reply.get("chat")) == "interrupted"
         self.pending_send.discard(key)
+        self.pending_alive.discard(key)
         if now:   # 깨운 창이 앞에 있는 동안 바로(단추는 그려진 페이지에서만 보임)
             self.continue_interrupted(hwnd, send=send)
         else:
@@ -9794,12 +10154,22 @@ class Manager(QMainWindow):
                             tips = [f"코덱스 수치: {score}/100" if isinstance(score, int) else "코덱스 수치 없음"]
                             if qinfo:
                                 tips.append(qinfo[1])
-                            tips.append("왼쪽 막대를 누르거나 끌면 0~100(5씩), 막대 위 휠은 1씩. 여러 줄을 고르고 끌면 모두. "
+                            tips.append("왼쪽 막대를 누르거나 끌면 0~100(5씩), 막대 위 Ctrl+휠은 1씩. 여러 줄을 고르고 끌면 모두. "
                                         "Alt+클릭은 갱신 일시 표시")
                             item.setText(col, qinfo[0] if qinfo else "")
                             item.setToolTip(col, "\n".join(tips))
                         else:
-                            item.setText(col, "×" if unavailable else qinfo[0] if qinfo else "")
+                            if svc == "antigravity" and not unavailable and wkey:
+                                left = ((self.cfg.get("quota_left") or {}).get("antigravity") or {}).get(self.sid(wkey))
+                                qinfo = antigravity_cell(qinfo, left, now_dt) or qinfo
+                            mark = qinfo[0][:1] if svc == "antigravity" and qinfo and not unavailable else ""
+                            if mark in ("⏸", "▶"):
+                                item.setText(col, qinfo[0][1:].strip())
+                                item.setIcon(col, ag_icon(mark))
+                            else:
+                                item.setText(col, "×" if unavailable else qinfo[0] if qinfo else "")
+                                if svc == "antigravity":
+                                    item.setIcon(col, QIcon())
                             item.setToolTip(col, f"{svc_name} 계정 사용 불가 (프로필 메뉴에서 변경)" if unavailable else
                                             qinfo[1] if qinfo else f"{svc_name}: Alt+클릭으로 다 씀 표시")
                         item.setForeground(col, QBrush(QColor("#9099a3")) if unavailable else QBrush())
@@ -10147,6 +10517,7 @@ class Manager(QMainWindow):
         sub.addAction("시작 페이지(onStartup)·테마 일괄 설정…", self.open_startup_settings)
         sub.addAction("🌙 모든 Chrome 프로필 어둡게 (고른 프로필이 있으면 그것만)…", self.make_profiles_dark)
         sub.addAction("메모 계정 추가… (크롬 프로필 없는 ChatGPT 등)", self.add_memo_account)
+        sub.addAction("🐢 이 PC 창 수 제한 (램·CPU 아끼기)…", self.set_pc_limits)
         sub.addAction("진단 로그 폴더 열기", self.open_diagnostic_folder)
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if button else QCursor.pos())

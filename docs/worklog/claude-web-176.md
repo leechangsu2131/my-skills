@@ -5,3 +5,4 @@
 - 2026-12-05 07:47 S8 (admin-neis-bot) 시작 (브랜치 task/S8-admin-neis-bot-skill-issues)
 - 2026-12-05 07:47 S8 (admin-neis-bot) PR 올림 — --hours-only·--tab-id(ISSUE-014), 승인요청 전 행 선택(ISSUE-009 ②). 가짜 시험 10 통과. 남음: 교사 PC 실제 확인, ISSUE-006·011(교사 PC), ISSUE-012
 - 2026-12-13 08:19 S8 (util-ai-delegate) 시작 (브랜치 task/S8-util-ai-delegate)
+- 2026-12-13 10:05 S8 (util-ai-delegate) 진행 — ISSUE-010 고침(실패 판정은 출력 끝 줄만, accounts --refresh 는 계정 한 줄씩 저장), 시험 26 통과·1 건너뜀 / 다음: PR

@@ -124,6 +124,7 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 
 ## 고칠 때
 
+- 실패 까닭(로그인·사용량·거절)은 **출력 끝 줄에서만** 찾는다 — 전체 출력에는 맡긴 일에서 읽은 코드 글이 섞인다. 상태 번호는 `401 Unauthorized`·`error 429` 모양만 (→ ISSUE-010).
 - CLI 호출은 `_run_process`로 모으고 시험에서는 이 함수를 흉내 내 실제 CLI를 부르지 않는다 (→ ISSUE-001).
 - 입력이 없을 때 자식 프로세스의 stdin 은 꼭 닫는다(DEVNULL) — 열려 있으면 `codex exec` 가 표준 입력을 기다리며 멈춘다 (→ ISSUE-002).
 - Codex 실행 파일은 `WindowsApps` 목록 보기로 못 찾는다(일반 권한 거부) — `Get-AppxPackage OpenAI.Codex` 설치 위치 → 실행 중 프로세스 순 (→ ISSUE-002).

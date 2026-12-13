@@ -984,12 +984,12 @@ def cmd_drafts(args: list[str]) -> None:
             sys.exit(f"알 수 없는 drafts 옵션: {arg}\n{DRAFTS_USAGE}")
         else:
             i += 1
-    path = drafts_path()
-    old = refresh_head(path.read_text(encoding="utf-8")) if path.is_file() else ""
     groups, rest = group_args(args)
     names = [a for a in rest if not a.startswith("--")]
     if "--new" in rest and not names:
         sys.exit("새 채팅 칸은 작업자 이름을 주세요: python foreman.py drafts 165 --new")
+    path = drafts_path()
+    old = refresh_head(path.read_text(encoding="utf-8")) if path.is_file() else ""
     text, added = add_drafts(old, only_groups(call("GET", "/api/state"), groups), names, new="--new" in rest)
     path.write_text(text, encoding="utf-8")
     print(f"초안 파일: {path}")

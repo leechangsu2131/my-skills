@@ -57,6 +57,25 @@ def test_drafts_added_once_only_for_cards_needing_answer():
     assert all(not d["approved"] and not d["text"] for d in drafts)   # 자리 글은 빈 글로
 
 
+@pytest.mark.parametrize("args", [["--help"], ["-h"], ["165", "--help"]])
+def test_drafts_help_is_read_only(args, monkeypatch, capsys):
+    monkeypatch.setattr(fm, "drafts_path", lambda: pytest.fail("help must not inspect the draft file"))
+    monkeypatch.setattr(fm, "call", lambda *a, **k: pytest.fail("help must not read manager state"))
+
+    fm.cmd_drafts(args)
+
+    assert "사용법:" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("args", [["--hepl"], ["--group"], ["--group", "-new"], ["--new"]])
+def test_drafts_invalid_options_fail_before_read_or_write(args, monkeypatch):
+    monkeypatch.setattr(fm, "drafts_path", lambda: pytest.fail("invalid options must not inspect the draft file"))
+    monkeypatch.setattr(fm, "call", lambda *a, **k: pytest.fail("invalid options must not read manager state"))
+
+    with pytest.raises(SystemExit):
+        fm.cmd_drafts(args)
+
+
 def filled(approve="x"):
     text, _ = fm.add_drafts("", state())
     first = text.index("## 162")

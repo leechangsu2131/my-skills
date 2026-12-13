@@ -369,3 +369,50 @@ def test_bookmarklet_json_name_falls_back_to_today_without_daily_record():
     json_names = [n for n in names if n.endswith(".json")]
     assert len(json_names) == 1 and re.match(r"gemini-\d{4}-\d{2}-\d{2}-", json_names[0]), names
     assert json_names[0] != "gemini-2026-01-02-"
+
+
+TWO_TODOS = """---
+date: 2026-12-13
+---
+## 조각
+### [할일] 가짜 일 하나
+- 날짜·기한: 2026-12-14
+### [할일] 가짜 일 둘
+- 날짜·기한: {second}
+"""
+
+
+class FlakySheet(FakeSheet):
+    fail = True
+
+    def append(self, rows):
+        if self.fail:
+            raise OSError("연결 끊김")
+        super().append(rows)
+
+
+def test_failed_sheet_write_is_not_recorded_as_sent_and_retry_completes_daily(tmp_path):
+    """ISSUE-008: 시트에 못 넣었으면 daily '보낸 곳'에 적지 않고, 다시 apply 해 들어가면 그때 더한다."""
+    doc = intake.parse(TWO_TODOS.format(second="2026-12-15"))
+    sheet = FlakySheet()
+    sent, screen, fails = intake.apply(doc, intake.plan(doc), tmp_path, sheet=sheet, ideas=tmp_path / "i.json")
+    daily = tmp_path / "daily" / "2026-12-13.md"
+    assert sent == [] and fails == 2 and not any("새 행" in x for x in screen)
+    assert "- 없음 (daily 에만)" in daily.read_text(encoding="utf-8")
+    sheet.fail = False
+    for _ in range(2):  # 두 번째 재실행은 아무것도 더하지 않는다
+        intake.apply(doc, intake.plan(doc), tmp_path, sheet=sheet, ideas=tmp_path / "i.json")
+    text = daily.read_text(encoding="utf-8")
+    assert text.count("[할일] 가짜 일 하나 →") == 1 and text.count("[할일] 가짜 일 둘 →") == 1
+    assert "- 없음 (daily 에만)" not in text and text.count("## 보낸 곳") == 1
+
+
+def test_one_impossible_date_does_not_block_other_sheet_rows(tmp_path):
+    """ISSUE-008: 11월 31일 같은 날짜 하나 때문에 다른 할 일까지 빠지지 않는다."""
+    doc = intake.parse(TWO_TODOS.format(second="2026-11-31"))
+    acts = intake.plan(doc)
+    assert "없는 날짜" not in acts[0].where and "없는 날짜" in acts[1].where
+    sheet = FlakySheet()
+    sheet.fail = False
+    sent, screen, fails = intake.apply(doc, acts, tmp_path, sheet=sheet, ideas=tmp_path / "i.json")
+    assert [r["내용"] for r in sheet.rows()] == ["가짜 일 하나"] and fails == 1 and len(sent) == 1

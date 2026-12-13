@@ -58,3 +58,4 @@
 - 2026-12-03 04:38 S8 (teacherlesson-from-neis) 시작 (브랜치 task/S8-teacherlesson-from-neis)
 - 2026-12-03 04:39 S8 (teacherlesson-from-neis) PR 올림 — 세션 연장 화면 시험 10개(가짜 화면이 옛 방식이라 실패) 고침, 소스 안 고침. Node 시험 전부 통과. 나머지 이슈는 교사 PC 확인 필요
 - 2026-12-13 11:04 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake)
+- 2026-12-13 11:05 S8 (personal-daily-intake) PR 올림 — ISSUE-008: 일정 시트에 못 넣은 것이 daily 보낸 곳에 새 행으로 남던 것 고침. 시험 2개 추가(고치기 전 실패 확인), 스킬 시험 19개 통과. 남음: 다른 열린 이슈는 교사 PC·결정 필요

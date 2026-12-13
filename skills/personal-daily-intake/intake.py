@@ -161,6 +161,14 @@ def add_idea(path: Path, doc: Doc, p: Piece, target: str) -> bool:
     return True
 
 
+def real_date(day: str) -> date | None:
+    """'2026-11-31' 처럼 모양만 날짜면 None."""
+    try:
+        return date.fromisoformat(day)
+    except ValueError:
+        return None
+
+
 def plan(doc: Doc) -> list:
     acts = []
     for p in doc.pieces:
@@ -169,7 +177,8 @@ def plan(doc: Doc) -> list:
             m = DATE_RE.search(p.get("날짜·기한") or p.get("날짜") or p.get("기한"))
             cat = "개인" if k == "할일" else ("출장" if "출장" in p.get("종류") else "학교")
             day = m.group(0) if m else doc.date
-            acts.append(Action("sheet", f"일정DB · {cat} · {day}", p, {"date": day, "cat": cat, "text": p.title}))
+            warn = "" if real_date(day) else " ⚠ 없는 날짜"  # apply 전에 표에서 보이게
+            acts.append(Action("sheet", f"일정DB · {cat} · {day}{warn}", p, {"date": day, "cat": cat, "text": p.title}))
         elif k == "수업" and "후기" in nat:
             acts.append(Action("vault-note", f"10_NOTE/수업/{safe_name(p.title)}.md", p,
                                {"domain": "수업", "engine": "experiment", "type": "후기", "topic": p.get("과목·차시")}))
@@ -237,7 +246,15 @@ def write_daily(vault: Path, doc: Doc, sent: list, now: datetime) -> str:
     if path.exists():
         old = path.read_text(encoding="utf-8")
         if marker in old:
-            return f"daily/{doc.date}.md — 이미 넣은 기록, 건너뜀"
+            # 지난번에 실패해 이번에 들어간 것만 그 기록의 '보낸 곳'에 더한다
+            head = old[:old.index(marker)]
+            listed = {ln.split(" → ")[0] for ln in head[head.rfind("## 보낸 곳"):].splitlines()}
+            missing = [ln for ln in sent if ln.split(" → ")[0] not in listed]
+            if not missing:
+                return f"daily/{doc.date}.md — 이미 넣은 기록, 건너뜀"
+            head = head.replace("## 보낸 곳\n- 없음 (daily 에만)\n", "## 보낸 곳\n")
+            path.write_text(head + "\n".join(missing) + "\n" + old[old.index(marker):], encoding="utf-8")
+            return f"daily/{doc.date}.md — 보낸 곳 {len(missing)}줄 더함"
         if sens and "\n민감: true" not in old.split("\n---", 1)[0] and old.startswith("---\n"):
             old = old.replace("---\n", "---\n민감: true\n", 1)
         body = re.sub(r"^# .*\n", "", doc.body, count=1)
@@ -450,22 +467,30 @@ def apply(doc: Doc, acts: list, vault: Path, sheet=None, notion=None, skip=(), n
         for i, a in sheet_acts:
             note(i, a, "건너뜀(--skip)", ok=False)
     elif sheet_acts:
+        waiting = []  # 아직 결과를 말하지 않은 것 — 시트에 실제로 들어간 뒤에만 '새 행'
+        for i, a in sheet_acts:
+            if real_date(a.data["date"]):
+                waiting.append((i, a))
+            else:  # 날짜 하나가 틀려도 나머지는 넣는다
+                note(i, a, "실패: 없는 날짜 — md 의 날짜를 고치고 다시 apply", ok=False)
         try:
             db = sheet() if callable(sheet) else sheet
             have = {r.get("키", "") for r in db.rows()}
-            rows = []
-            for i, a in sheet_acts:
+            rows, new = [], []
+            for i, a in waiting:
                 d = a.data
-                key = make_key(date.fromisoformat(d["date"]), d["text"])
+                key = make_key(real_date(d["date"]), d["text"])
                 if key in have:
-                    note(i, a, "이미 있음")
+                    new.append((i, a, "이미 있음"))
                     continue
                 have.add(key)
                 rows.append({"키": key, "날짜": d["date"], "구분": d["cat"], "내용": d["text"], "상태": "", "출처": SOURCE})
-                note(i, a, "새 행")
+                new.append((i, a, "새 행"))
             db.append(rows)
+            for i, a, result in new:
+                note(i, a, result)
         except Exception as e:  # noqa: BLE001 — 시트가 안 돼도 나머지는 넣는다
-            for i, a in sheet_acts:
+            for i, a in waiting:
                 note(i, a, f"실패: {e}", ok=False)
 
     nt = None

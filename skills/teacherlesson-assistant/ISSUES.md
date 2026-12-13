@@ -220,6 +220,11 @@
 
 ## 📌 백로그
 
+### ISSUE-새: 일정 시트를 열 때 환경변수를 잠깐 바꾸는 `sheet_settings` 를 `SheetsDb.from_settings` 로 바꾸기 (2026-12-13)
+- **상태**: 📌 백로그 — school-todo-kakao 에 `SheetsDb.from_settings(설정 사전, env_dir=None)` 이 생겼다(school-todo-kakao ISSUE-008, `tests/test_db_from_settings.py`). `schedule_panel.open_db`·`_Opened.inbox` 가 `sheet_settings` 블록 대신 이 함수를 쓰면 서비스 계정 키가 환경변수에 잠깐이라도 남지 않는다. 주의: 환경변수가 우선이라는 지금 규칙(`sheet_settings`)을 지키려면 넘기기 전에 `{**values, **환경변수에 이미 있는 값}` 으로 합칠 것. `test_schedule_panel.py` 34개를 그대로 통과시킬 것.
+- → 노하우: 없음
+- **관련 파일**: `schedule_panel.py`(`sheet_settings`·`open_db`·`_Opened`)
+
 ### ISSUE-056: 녹음 재생(구간 요청)·내보내기 주소에 시험이 없었음 (2026-11-30, S8 로 시험 추가)
 - **상태**: 📌 백로그 (시험은 추가됨, 고칠 것은 없음)
 - **내용**: `tests/test_server_recordings.py` 15개 — 진짜 로컬 서버를 임시 폴더로 띄워 `GET /api/recording/<날짜>/<파일>`(전체·`bytes=a-b`·`a-`·`-n`·끝 넘김 줄이기·잘못된 구간 416·webm/mp4 형식·잘못된 날짜 400·없는 파일/폴더 벗어나기 404·다른 사이트 Origin 403)와 `/api/recording-export/…`(형식 400·녹음 중 409·ffmpeg 없음 501·변환 실패 500·성공 내려받기, 원본 그대로, ffmpeg 는 가짜). 소스를 일부러 틀리게 한 8가지 중 4가지를 시험이 잡았고, 나머지 4가지는 다른 검사가 같은 일을 해서 겉으로 달라지지 않는 변이(동등)였음

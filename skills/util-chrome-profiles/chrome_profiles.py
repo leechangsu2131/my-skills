@@ -6457,6 +6457,8 @@ class Manager(QMainWindow):
         sched = self.spent_schedule()
         menu.addAction(f"⏰ 예약 취소 ({sched['date'][5:]} {sched['time']}부터 자동)" if sched else "⏰ 소진 풀린 것 시각 예약…",
                        (lambda: self.set_spent_schedule("")) if sched else self.ask_spent_schedule)
+        menu.addSeparator()
+        menu.addAction(f"🐢 이 PC: {self.pc_limits_text()} — 바꾸기…", self.set_pc_limits)
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if isinstance(button, QPushButton) else QCursor.pos())
 
@@ -6503,13 +6505,22 @@ class Manager(QMainWindow):
         return targets
 
     def open_startup_claude_profiles(self):
-        """선택 설정을 켠 경우 Claude 계정의 닫힌 프로필 창을 순서대로 연다."""
+        """선택 설정을 켠 경우 Claude 계정의 닫힌 프로필 창을 순서대로 연다.
+        이 PC 의 '켤 때 자동으로 열 창 수'(pc_limits startup_open, ISSUE-101)가 0 이면 안 열고, n 이면 앞의 n개만."""
+        cap = self.pc_limit("startup_open", -1)
+        if cap == 0:
+            self.statusBar().showMessage("이 PC 는 켤 때 Claude 창을 저절로 열지 않습니다 (🐢 이 PC 창 수 제한에서 바꿈).", 10000)
+            return
         targets = self.startup_claude_targets()
         if not targets:
             self.statusBar().showMessage("시작할 Claude 프로필 창이 없습니다 (열려 있음·대기 중·Claude 미사용 계정 제외).", 10000)
             return
+        skipped = 0
+        if cap > 0 and len(targets) > cap:
+            targets, skipped = targets[:int(cap)], len(targets) - int(cap)
         self.launch_queue.extend((key, url, True) for key, url in targets)
-        self.statusBar().showMessage(f"Claude 프로필 창 {len(targets)}개를 차례로 여는 중입니다…", 10000)
+        self.statusBar().showMessage(f"Claude 프로필 창 {len(targets)}개를 차례로 여는 중입니다…" +
+                                     (f" (이 PC 제한으로 {skipped}개는 안 엶)" if skipped else ""), 10000)
         self.launch_next()
 
     def open_project_start_mode(self, folders):
@@ -6678,10 +6689,22 @@ class Manager(QMainWindow):
             float(self.pc_limit("launch_gap", 0.4)), 0.4, 60.0, 1)
         if not ok:
             return
-        self.cfg.setdefault("pc_limits", {})[pc] = {"max_windows": most, "launch_gap": gap}
+        start, ok = QInputDialog.getInt(
+            self, "이 PC 창 수 제한", f"[{pc}] 매니저를 켤 때(아침 시작 등) 저절로 열 Claude 창 수\n"
+            "0 = 열지 않음 · -1 = 공유 설정('앱 시작 때 Claude 프로필 창 열기')대로 모두",
+            int(self.pc_limit("startup_open", -1)), -1, 60, 1)
+        if not ok:
+            return
+        self.cfg.setdefault("pc_limits", {})[pc] = {"max_windows": most, "launch_gap": gap, "startup_open": start}
         self.save()
-        self.statusBar().showMessage(f"{pc}: 창 최대 {most or '제한 없음'}{'개' if most else ''}, 간격 {gap:g}초", 8000)
+        self.statusBar().showMessage(f"{pc}: {self.pc_limits_text()}", 8000)
         self.launch_next()
+
+    def pc_limits_text(self) -> str:
+        """이 PC 제한을 한 줄로 — '열기 ▾' 메뉴와 상태 줄에 보인다(ISSUE-101: 설정 메뉴 깊이 있어 못 찾음)."""
+        most, start = int(self.pc_limit("max_windows", 0)), int(self.pc_limit("startup_open", -1))
+        return (f"창 최대 {f'{most}개' if most else '제한 없음'} · 간격 {self.pc_limit('launch_gap', 0.4):g}초 · 켤 때 자동 열기 " +
+                ("안 함" if start == 0 else f"{start}개까지" if start > 0 else "공유 설정대로"))
 
     def launch_next(self):
         """대기열 (프로필 키, 주소, 새 창?) 을 0.4초 간격으로 하나씩 띄운다(한꺼번에 띄우면 버벅임).

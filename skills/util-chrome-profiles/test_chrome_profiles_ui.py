@@ -3158,6 +3158,30 @@ def test_launch_respects_this_pc_window_limit_and_gap(qapp, tmp_path, monkeypatc
         mgr.close()
 
 
+
+def test_startup_open_respects_this_pc_cap(qapp, tmp_path, monkeypatch):
+    """풀 모드(켤 때 Claude 창 열기)여도 이 PC 의 startup_open 이 0 이면 안 열고, n 이면 n개만(ISSUE-101 — 아침 시작에 전부 뜸)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        targets = [("Profile 1", "u1"), ("Profile 2", "u2"), ("Profile 3", "u3")]
+        monkeypatch.setattr(mgr, "startup_claude_targets", lambda: list(targets))
+        monkeypatch.setattr(mgr, "launch_next", lambda: None)
+        pc = cp.writer_lock.this_pc()
+        mgr.cfg["pc_limits"] = {pc: {"startup_open": 0}}
+        mgr.launch_queue = []
+        mgr.open_startup_claude_profiles()
+        assert mgr.launch_queue == []
+        mgr.cfg["pc_limits"] = {pc: {"startup_open": 2}}
+        mgr.open_startup_claude_profiles()
+        assert [k for k, _u, _n in mgr.launch_queue] == ["Profile 1", "Profile 2"]
+        mgr.launch_queue = []
+        mgr.cfg["pc_limits"] = {"다른PC": {"startup_open": 0}}   # 다른 PC 값은 여기 안 먹음 — 공유 설정대로 모두
+        mgr.open_startup_claude_profiles()
+        assert len(mgr.launch_queue) == 3
+        assert "켤 때 자동 열기 공유 설정대로" in mgr.pc_limits_text()
+    finally:
+        mgr.close()
+
 def test_mode_of_full_standard_custom():
     assert cp.mode_of(cp.MODE_PRESETS["full"]) == "full"
     assert cp.mode_of(cp.MODE_PRESETS["standard"]) == "standard"

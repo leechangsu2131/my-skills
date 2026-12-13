@@ -12,7 +12,7 @@ URL_B = "https://claude.ai/chat/bbbb"
 
 @pytest.fixture(autouse=True)
 def _own_plans_dir(tmp_path, monkeypatch):
-    """시험이 이 PC 의 진짜 OneDrive 작전판을 읽지 않게(ISSUE-039)."""
+    """시험이 이 PC 의 진짜 OneDrive 작전판을 읽지 않게(ISSUE-041)."""
     monkeypatch.setenv("UTIL_WORKER_FOREMAN__PLANS_DIR", str(tmp_path / "groups"))
 
 
@@ -311,6 +311,9 @@ def test_look_student_never_words_and_find_snippets():
     out = lk.report({"device": "tablet", "url": "https://x", "title": "t", "did": [], "warn": [],
                      "dialogs": [], "errs": [], "over": 0, "shot": "x.png", "text": "앞", "matches": matches})
     assert "60번 ○○" in out and "홍길동" not in out
+    surr = lk.report({"device": "tablet", "url": "https://x", "title": "t", "did": [], "warn": [],
+                      "dialogs": [], "errs": [], "over": 0, "shot": "x.png", "text": "앞\ud83d", "matches": []})
+    assert surr.encode("utf-8") and "구글 교사 로그인" in lk.TEACHER_LOGINS
 
 
 def test_send_unconfirmed_skips_mark_sent_and_decision(tmp_path, monkeypatch, capsys):
@@ -349,7 +352,7 @@ def _log_sent(folder, title, url, text, result="결과 확인 못 함(대기)"):
 
 
 def test_repeat_guard_compares_whole_message(tmp_path, monkeypatch):
-    """ISSUE-039: 빈 줄이 있는 글도 막고, 긴 글의 일부일 뿐인 짧은 글은 막지 않는다."""
+    """ISSUE-041: 빈 줄이 있는 글도 막고, 긴 글의 일부일 뿐인 짧은 글은 막지 않는다."""
     monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
     long = "T2 를 해 주세요.\n\n→ 순서: 시험 먼저.\n\n끝에 [상태] 줄."
     _log_sent(tmp_path, "169", URL_B, long)
@@ -368,7 +371,7 @@ def test_repeat_guard_compares_whole_message(tmp_path, monkeypatch):
 
 
 def test_send_does_not_fall_back_to_older_draft(tmp_path, monkeypatch, capsys):
-    """ISSUE-039: 맨 새 초안이 이미 보낸 글이면, 같은 작업자의 옛 초안을 대신 보내지 않는다."""
+    """ISSUE-041: 맨 새 초안이 이미 보낸 글이면, 같은 작업자의 옛 초안을 대신 보내지 않는다."""
     block = "## 162\n- 프로필: Profile 2\n- 대화: {url}\n- 까닭: x\n- 승인: [x]\n\n```글\n{msg}\n```\n"
     drafts = tmp_path / "drafts.md"
     drafts.write_text("# 작업반장 답 초안\n\n" + block.format(url=URL_B, msg="옛 지시") + "\n"
@@ -734,3 +737,36 @@ def test_sent_since_and_cmd_check(monkeypatch, tmp_path, capsys):
     fm.cmd_check("투자", rep)
     out = capsys.readouterr().out
     assert "[보냄] `172`" in out and "[보냄] `169`" in out and "⚠ 2개" in out
+
+
+def test_task_ids_and_same_task_new_chat():
+    import foreman as fm
+    assert fm.task_ids("U1212-3 공개 SPY") == {"U1212-3"}
+    assert fm.task_ids("T96·T99 그리고 MR !37, 2026-12-13") == {"T96", "T99"}
+    assert fm.task_ids("Today Test") == set()
+    d = {"url": fm.NEW_CHAT, "subject": "U1212-3 공개 SPY 업종 자료 구현",
+         "new_why": "조사 보고가 끝난 뒤의 별도 구현 단계이며, 선생님 지시는 MR !37 합친 뒤 별도 작업으로 진행하는 것임.",
+         "text": "U1212-3 공개 SPY 업종 자료를 구현해 주세요."}
+    blocked = fm.same_task_new_chat(d, "U1212-3 SPY 업종 대안 조사")
+    assert "U1212-3" in blocked
+    assert fm.same_task_new_chat({**d, "new_why": "앞 대화가 길어 맥락이 꽉 참"}, "U1212-3 SPY 업종 대안 조사") == ""
+    assert fm.same_task_new_chat({**d, "subject": "U1212-3 별도 일"}, "T2 Google Docs 읽기") == ""
+    assert fm.same_task_new_chat({**d, "url": "https://claude.ai/chat/a"}, "U1212-3 SPY") == ""
+
+
+def test_check_send_blocks_same_task_new_chat():
+    import foreman as fm
+    d = {"why": "다음 단계", "text": "U1212-3 공개 SPY 업종 자료 구현", "subject": "U1212-3 공개 SPY 업종 자료 구현",
+         "url": fm.NEW_CHAT, "new_why": "다른 단계", "status_line": "✅ 답이 끝남 · 새 대화로 맡김 — 앞 대화 「U1212-3 SPY 업종 대안 조사」"}
+    card = {"hwnd": 1, "chat_url": "https://claude.ai/chat/a", "chat_title": "U1212-3 SPY 업종 대안 조사", "last": "U1212-3 조사 보고 완료"}
+    assert "U1212-3" in fm.check_send(d, card)
+    assert fm.check_send({**d, "new_why": "앞 대화가 길어 맥락이 꽉 참"}, card) == ""
+
+
+def test_same_task_new_chat_uses_subject_not_passing_mentions():
+    """ISSUE-039 검토: 보낼 글에 앞 일 번호가 지나가듯 나와도, 새 대화 제목이 다른 일이면 막지 않는다."""
+    import foreman as fm
+    d = {"url": fm.NEW_CHAT, "subject": "U1212-3 공개 SPY 업종 자료 구현", "new_why": "다른 일",
+         "text": "T2 는 끝났으니 U1212-3 구현을 시작해 주세요."}
+    assert fm.same_task_new_chat(d, "T2 Google Docs 읽기") == ""
+    assert "U1212-3" in fm.same_task_new_chat(d, "U1212-3 SPY 업종 대안 조사")

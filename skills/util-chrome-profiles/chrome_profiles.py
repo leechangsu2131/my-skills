@@ -2140,7 +2140,7 @@ import work_board  # noqa: E402  같은 폴더: 작업판 상태 줄·할 일 �
 import chat_watch  # noqa: E402  같은 폴더: 계정별 대화 기록·자동감시(ISSUE-067)  같은 폴더: 공유 설정 저장은 한 PC 만(ISSUE-066)
 import usage_pause  # noqa: E402  같은 폴더: 일시 중지 문구 → 다시 쓸 시각 (pauses.json)
 import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.csv 에 한 줄 (ISSUE-006)
-from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal  # noqa: E402
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Signal  # noqa: E402
 from PySide6.QtGui import QBrush, QColor, QCursor, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGridLayout,
@@ -4381,6 +4381,24 @@ class ProfileNameDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class WheelGuard(QObject):
+    """눌러서 고르지 않은 선택 상자·숫자 칸은 휠로 값이 안 바뀌게 — 화면을 굴리다 지나가며 모드·권한 단계·숫자가
+    바뀌고 곧바로 저장되던 문제(ISSUE-100, 교사 "설정이 저장이 안 된다, 오늘 세 번 바꿨다"). 칸을 눌러 초점이 있으면 휠도 됨."""
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Wheel and not obj.hasFocus():
+            event.ignore()
+            return True
+        return False
+
+
+def guard_wheel(*widgets) -> None:
+    guard = WheelGuard(widgets[0])   # 첫 칸이 주인 — 함께 사라짐
+    for w in widgets:
+        w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)   # 휠로는 초점을 안 받게
+        w.installEventFilter(guard)
+
+
 CODEX_COL = QUOTA_SERVICES["codex"][1]
 SCORE_STEP = 5   # 끌 때는 5 단위(막대가 좁아 1 단위는 맞추기 어려움), Ctrl+휠은 1 단위
 
@@ -4840,6 +4858,7 @@ class Manager(QMainWindow):
         self.work_spin.setValue(self.cfg.get("work_alert_hours", 5))
         self.work_spin.setToolTip("작업 시간 재기를 시작할 때 기본으로 걸 알림. 0 = 알림 없음")
         self.work_spin.valueChanged.connect(self.save)
+        guard_wheel(self.mode_combo, self.allow_combo, self.idle_spin, self.timer_spin, self.work_spin)   # ISSUE-100
 
         settings = QHBoxLayout()
         settings.addWidget(self.mode_combo)

@@ -58,3 +58,4 @@
 - 2026-12-03 04:38 S8 (teacherlesson-from-neis) 시작 (브랜치 task/S8-teacherlesson-from-neis)
 - 2026-12-03 04:39 S8 (teacherlesson-from-neis) PR 올림 — 세션 연장 화면 시험 10개(가짜 화면이 옛 방식이라 실패) 고침, 소스 안 고침. Node 시험 전부 통과. 나머지 이슈는 교사 PC 확인 필요
 - 2026-12-13 09:55 S8 (admin-neis-bot) 이어받음 (브랜치 task/S8-admin-neis-bot-attendance-ledger, 앞 — codex: 2026-12-11 S8 진행 — `origin/main` 병합 중 ISSUE-019 번호 충돌을 해결함: 12/11 크롬 정리는 ISSUE-0)
+- 2026-12-13 09:56 S8 (admin-neis-bot) PR 올림 — PR #277 이어받아 main 병합, 검토 지적 반영(지각·조퇴·결과 기호 '확인 필요'·비고등록 팝업으로 확인, dsSelectMonthAtted 이름 복원). 내가 앞서 검토한 PR 이라 다른 작업자 검토 필요.

@@ -107,7 +107,7 @@
 
 | 화면 | 메뉴 ID | 화면 ID(page) | 핵심 | 자세히 |
 |---|---|---|---|---|
-| 출결관리(일일출결) | `AMELS40057` | `els_srgaa01_m00` 안 `m02` | 기록 확인은 월 `cmbMm`(`08` 꼴)마다 `btnSelect`; 조회 전 데이터셋·마감값 초기화 후 결과 월(`dmSearch.ocrnMm`) 일치 확인. 날짜 칸 `chulgyul1~31`: `♡` 질병·`♥` 미인정·`▲` 기타·`△` 출석인정 결석. 마감 `dmFinInfo.atteFinYn`, 학사일정 `dsSelectmonthEventd`(`ddcDdScCd` 0=수업하는 행사·1=공휴일·2=휴업일). 연속입력 `rdbAtteScCd=99`+`rdbAllChk`(01 질병·02 미인정·03 기타·04 출석인정) → 칸 누르면 바로 저장, 다시 누르면 삭제. 끝나면 00 으로. **결재 완결된 신청서도 출결부에 자동으로 안 들어간다**(담임이 넣음) | neis-bot#017·#020, grading#007 |
+| 출결관리(일일출결) | `AMELS40057` | `els_srgaa01_m00` 안 `m02` | 기록 확인은 월 `cmbMm`(`08` 꼴)마다 `btnSelect`; 조회 전 데이터셋·마감값 초기화 후 결과 월(`dmSearch.ocrnMm`) 일치 확인. 학생 데이터셋 `dsSelectMonthAtted` 날짜 칸 `chulgyul1~31`: `♡` 질병·`♥` 미인정·`▲` 기타·`△` 출석인정 결석. **지각·조퇴·결과 칸 기호는 확인 필요** — 네 기호만 찾아 '없음'이라 하지 말고 다른 표시가 있는 칸도 모두 알린다. 종류는 그 달 {비고등록} 팝업(`btnBigoReg`, p05) `dsBigoRegd` 의 `atteYmd`·`atteScNm` 으로 읽는다(읽기만, `btnSave` 누르지 않음. 마감 달·'세션 종료'는 neis-bot#017). 마감 `dmFinInfo.atteFinYn`, 학사일정 `dsSelectmonthEventd`(`ddcDdScCd` 0=수업하는 행사·1=공휴일·2=휴업일). 연속입력 `rdbAtteScCd=99`+`rdbAllChk`(01 질병·02 미인정·03 기타·04 출석인정) → 칸 누르면 바로 저장, 다시 누르면 삭제. 끝나면 00 으로. **결재 완결된 신청서도 출결부에 자동으로 안 들어간다**(담임이 넣음) | neis-bot#017·#020, grading#007 |
 | 결석신고서관리 | `AMEDS40531` | `eds_eaaae03_m01` | 상세 저장 `/eds_eaa_ae03_003.do`. 결재 진행·완료면 편집 잠김. 첨부는 RAONK 업로더 iframe(파일 수·선택 수를 맞춰 본 뒤 받기) | from-neis#003·#007·#010 |
 | 교외체험학습 신청서관리 | `AMEDS40501` | `eds_eaaae01_m01`, 상세 `p01` | `dsStdntListForAply`, ID `ousExperLrnAplyId`. [저장]→[접수] (`btnUpdate`). 전일인데 교시가 빈 줄은 `99` | from-neis#005 |
 | 교외체험학습 보고서관리 | `AMEDS40511` | `eds_eaaae02_m01`, 상세 `p01` | `dsStdntListForRlt`, ID `ousExperLrnRltId`(신청서 ID 와 같을 수 있음 → `종류:ID` 로 구분). [저장] 없음 | from-neis#005 |

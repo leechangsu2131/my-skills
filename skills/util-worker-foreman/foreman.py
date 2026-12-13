@@ -960,7 +960,30 @@ def cmd_check(group: str, path: Path) -> None:
     print(f"→ ⚠ {len(warns)}개 — 고치고 다시 `report {group} --check`." if warns else "→ ⚠ 없음, 통과. 선생님께 그룹별 한 줄 + 경로.")
 
 
+DRAFTS_USAGE = "사용법: python foreman.py drafts [--group 그룹] [--new] [작업자 …]\n" \
+               "  --help, -h      이 도움말만 표시(초안 파일·매니저를 읽거나 쓰지 않음)\n" \
+               "  --group 그룹    지정한 그룹에서 초안 칸을 찾음(여러 번 가능)\n" \
+               "  --new           새 대화로 맡길 초안 칸을 만듦"
+
+
 def cmd_drafts(args: list[str]) -> None:
+    # Help and option errors must be handled before drafts.md or the manager is read.
+    if "--help" in args or "-h" in args:
+        print(DRAFTS_USAGE)
+        return
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--new":
+            i += 1
+        elif arg == "--group":
+            if i + 1 >= len(args) or args[i + 1].startswith("-"):
+                sys.exit(f"--group 뒤에 그룹 이름이 필요합니다.\n{DRAFTS_USAGE}")
+            i += 2
+        elif arg.startswith("-"):
+            sys.exit(f"알 수 없는 drafts 옵션: {arg}\n{DRAFTS_USAGE}")
+        else:
+            i += 1
     path = drafts_path()
     old = refresh_head(path.read_text(encoding="utf-8")) if path.is_file() else ""
     groups, rest = group_args(args)

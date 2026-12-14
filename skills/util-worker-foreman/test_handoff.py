@@ -187,3 +187,11 @@ def test_drafts_attach_line_parsed_and_checked(tmp_path):
     assert fm.check_send(d, c) == ""
     d["files"] = ["상대경로.pdf"]
     assert "절대 경로" in fm.check_send(d, c)
+
+
+def test_bulk_first_seen_is_not_new_chat():
+    """매니저가 프로젝트 목록을 처음 읽으면 옛 대화 여럿이 같은 'first' 를 받는다 — 새 대화로 세지 않음(12-14 Edge·네이버)."""
+    hist = {str(i): {"title": f"옛 대화 {i}", "first": "2026-12-14T10:21", "seen": "2026-12-14T10:21"} for i in range(4)}
+    assert ho.account_status(card("N", "acct:n@x"), hist, None, {}, NOW)["state"] == "free"
+    hist["new"] = {"title": "새 일", "first": "2026-12-14T10:40", "seen": "2026-12-14T10:40"}
+    assert ho.account_status(card("N", "acct:n@x"), hist, None, {}, NOW)["state"] == "recent"

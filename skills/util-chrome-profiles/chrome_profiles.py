@@ -1272,9 +1272,19 @@ RISKY_TOOL_KO = ("삭제", "지우", "보내", "발송", "공유", "결제", "�
 WRITE_OK_CONNECTORS = ("gitlab", "github")   # 저장소 쓰기(가지·커밋·MR)는 한 번 허용 — 다른 서비스 쓰기는 직접 확인
 
 
+REPO_ADD = "repo-add"   # 'Claude가 이 세션에 리포지토리를 추가하려고 합니다 — Owner · Repo · Access — 거부 / 한 번 허용'(항상 허용 없음)
+_REPO_ADD = re.compile(r"(?:리포지토리를 추가하려고|wants to add a repository).{0,80}?Owner\s+(\S+)\s+Repo\s+(\S+)"
+                       r"(?:\s+Access\s+(\S+))?", re.I)
+REPO_OWNERS_OK = ("leechangsu2131", "changsu423", "changsu4231")   # 선생님 저장소 주인 — 이 주인 것만 한 번 허용(ISSUE-106)
+
+
 def permission_prompt(text: str | None) -> tuple[str, str] | None:
-    """페이지 글에서 커넥터 권한 요청 (커넥터, 도구 이름). 없으면 None."""
+    """페이지 글에서 커넥터 권한 요청 (커넥터, 도구 이름). 없으면 None.
+    저장소 추가 요청은 (REPO_ADD, '주인/저장소 접근') — 12-14 176 이 이것에서 멈춤(ISSUE-106)."""
     flat = " ".join((text or "").split())
+    m = _REPO_ADD.search(flat)
+    if m:
+        return REPO_ADD, f"{m.group(1)}/{m.group(2)} {(m.group(3) or '').lower()}".strip()
     m = _PERM_KO.search(flat)
     if m:
         return m.group(1).removeprefix("Claude가").strip(), m.group(2).strip()
@@ -1286,6 +1296,9 @@ def permission_prompt(text: str | None) -> tuple[str, str] | None:
 
 def permission_choice(connector: str, tool: str) -> str:
     """'always'(읽기 도구) · 'once'(GitLab·GitHub 쓰기) · 'ask'(지우기·보내기·다른 서비스 쓰기·모르는 도구)."""
+    if connector == REPO_ADD:   # 선생님 저장소를 읽기·쓰기(push)로 붙이는 것만 한 번 허용, 다른 주인·관리자 권한은 직접 확인
+        owner, _, access = (tool or "").partition(" ")
+        return "once" if owner.split("/")[0] in REPO_OWNERS_OK and access in ("", "pull", "read", "push", "write") else "ask"
     words = re.findall(r"[a-z]+", (tool or "").lower().replace("_", " "))
     if not words or any(w in RISKY_TOOL_WORDS for w in words) or any(k in (tool or "") for k in RISKY_TOOL_KO):
         return "ask"
@@ -3119,6 +3132,8 @@ class TextScanner(QObject):
             return None
         connector, tool = prompt
         choice = level_choice(self.allow_level, permission_choice(connector, tool))
+        if connector == REPO_ADD and choice == "always":   # 저장소 추가 창엔 '항상 허용'이 없다 — '모두 허용'이어도 한 번 허용
+            choice = "once"
         if choice == "ask":
             if (hwnd, tool) in self.asked_allow:
                 return None

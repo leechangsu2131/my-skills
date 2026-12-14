@@ -28,7 +28,7 @@
 | look 이 학생 단추('문제 알리기')까지 막음 | 금지어는 탭별(교사 탭만 '알리기' 막음), 학생 탭은 `--write` (→ 014) |
 | 화면 아래쪽 글이 안 보임(앞 1500자) | `--find 글자` 로 그 줄 앞뒤 (→ 014) |
 | 사진 20초 넘음 | JPEG 로 한 번 더 찍음 — 그래도 안 되면 글·오류로 판단 (→ 014) |
-| MR 미리보기 주소가 로그인에 막힘 | 운영 주소만 본다, 합치기 전 확인은 작업자 CI (→ 009) |
+| MR 미리보기 주소가 로그인에 막힘 · 교사 PC 에서 MR 합치기 401 | 운영 주소만 본다, 합치기 전 확인은 작업자 CI (→ 009). 교사 PC 는 GitLab API 키가 없고 9222·Aside 도 GitLab 로그아웃 — 시험은 PC 에서, 합치기는 GitLab 커넥터 있는 작업자에게 sha 넣어 '합치기만' 짧게 (→ 043) |
 | `git push` 가 30초 넘게 멈춤 | 로그인 창 대기 — 그 저장소 SSH 열쇠 별칭(그룹 요령), 새 열쇠·토큰은 만들지 말고 보고 (→ 011) |
 | `agy` 계정별 셸에서 `drafts`·`sent.log` 경로 어긋남 또는 git `Host key verification failed` | `MY_SKILLS_DATA_DIR=C:\Users\lee21\Documents\my-skills-data`, `UTIL_WORKER_FOREMAN__PLANS_DIR=...\groups`, git 은 `HOME=C:\Users\lee21` 지정 |
 | 작업자 창에 '다음'·'계속'이 혼자 보내짐 | 매니저 '소진된 것 모두 이어서'가 중단됐던 창에 보냄(그룹 설정, 없으면 '다음') — 매니저 automation.log '② 계속 일괄 진행' (→ 021) |

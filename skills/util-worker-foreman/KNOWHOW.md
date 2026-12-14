@@ -22,6 +22,7 @@
 | brief 작업표 `못 읽음 — git 저장소가 아님` | 매니저 그룹 저장소 경로가 이 PC 와 다름 — `;` 로 후보 더하기(크롬 프로필 ISSUE-090) |
 | Chrome 선택 창의 접근성 트리와 화면 캡처가 서로 다른 창을 가리킴 | 그 창에서 클릭·입력을 중단하고 창 목록을 다시 확인한다. 캡처에 관계없는 비공개 화면이 섞일 수 있음 (→ 투자 바퀴 보고 2026-12-13) |
 | `send` 가 '선생님 판단' 칸을 안 보냄 | 정상 — `questions` 로 여쭙고 `judge --said "선생님 말"` (→ 012·015) |
+| `send` 가 '할 일 없는 글'로 거절 | 감사·확인만인 글 — 보내지 말고 칸을 지우거나 다음 일을 붙여 보냄 (→ 046) |
 | 닫힌 계정 ❓ 가 '쉬는 중'으로 묻힘 | `kind_of` 가 `recent.status` 로 정함 (→ 007) |
 | look 이 프로필 탭을 못 엶 · 새 chrome.exe 가 남음 | Antigravity 셸은 **이미 켜진** 9222 Chrome 에 chrome.exe 로 창을 못 넘김 — 작업반장 탭을 닫지 말 것, 닫혔으면 보고만 (→ 011) |
 | `9222 Chrome 이 꺼져 있고 켜지도 못했습니다` | 꺼진 9222 는 `look` 이 스스로 켬(셸 제한과 무관) — 그래도 안 되면 그때 보고. 막힌 일을 적을 때 '무엇이 안 됐나'를 좁게 (→ 020) |
@@ -55,6 +56,5 @@
 - `agy -p` 가 빈 출력이면 `--log-file` 부터: `neither PlanModel nor RequestedModel specified` → `--model`, `Please sign in` → `agy` 맨몸 실행으로 로그인. `agy` CLI 대화는 IDE 대화와 저장소가 따로라 IDE 창(작업반장)에 넣지 못함 (→ 022).
 - 바퀴 사이 인계는 바퀴 보고(`REPORT_SHOWN` 절만 brief 에), 그룹 요령은 빈 절을 빼고 brief 에(`knowhow_lines`). 절 이름을 바꾸면 양식·brief 가 함께 (→ 010·018).
 - `look` 은 `_shared/cdp_tab`(웹소켓 탭 하나) — Playwright `connect_over_cdp` 는 9222 Chrome 을 멈출 수 있어 안 씀(knowhow/neis.md §1). 화면 오류는 `addScriptToEvaluateOnNewDocument` 로 `window.__lookErr` 에. 9222 는 늘 별도 폴더(Chrome 136+). 프로필 고르기는 `open_by_cdp`(chrome://version 의 '프로필 경로'로 컨텍스트 짝 → `Target.createTarget` + `browserContextId`)가 먼저, `--profile-directory` 는 창이 없을 때만 (→ 008·011).
-
 ## 4. 시험·확인
 - `python -m pytest -q` — 가짜 상태로만. 진짜 `send` 는 시험하지 않는다(실제 작업자에게 글이 감). 고친 뒤 이 폴더만 `git add` → `git pull --rebase` → 푸시, 메시지 맨 앞 `[작업반장]`(SKILL '중간 관리자의 순서' 0).

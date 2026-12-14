@@ -94,6 +94,72 @@ def test_parse_approved_and_mark_sent():
     assert not fm.parse_drafts(filled(approve=" "))[0]["approved"]
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("읽기 전용으로 우선순위를 정리해 줘서 고마워요. T97 경합 문제가 지금 가장 준비된 3D 후속 후보라는 점 확인했습니다. T121 제안 등록 여부는 선생님께 여쭤 둔 상태라, 답 전까지 파일이나 코드는 건드리지 말아 주세요.", True),
+    ("확인했습니다. 선생님 답 전까지 파일·코드는 건드리지 말아 주세요.", True),
+    ("고마워요!", True),
+    ("…우선순위 1개를 추천해 주세요. … 끝에 [상태] 한 줄.", False),
+    ("계속", False), ("다음", False),
+    ("고마워요. 이제 T121 을 시작해 주세요.", False),
+    ("T97 가지에서 이어서 하세요", False), ("왜 실패했나요?", False),
+])
+def test_no_ask(text, expected):
+    assert fm.no_ask(text) is expected
+
+
+def test_check_send_blocks_no_ask_unless_judged():
+    d = {"text": "고마워요!", "url": URL_A, "why": ""}
+    assert "ISSUE-046" in fm.check_send(d, {"hwnd": 1, "chat_url": URL_A})
+    assert "ISSUE-046" not in fm.check_send(d, {"hwnd": 1, "chat_url": URL_A}, judged=True)
+
+
+def test_assigned_count_excludes_readonly_and_no_ask():
+    entries = [
+        {"text": "T97 읽기만 조사해 주세요"},
+        {"text": "고마워요! T97 확인했습니다"},
+        {"text": "T121 을 시작해 주세요"},
+        {"text": "새 채팅으로 새 업무를 맡아 주세요"},
+    ]
+    assert fm.assigned_count(entries) == 2
+
+
+@pytest.mark.parametrize("assigned, body, expected", [
+    (0, "", "⚠ [노는 작업자] 바퀴 끝에 쉬는 작업자 164, 165 "),
+    (1, "", None),
+    (0, "## 남은 일\n- 쉬게 둠: 164·165 — 3D 파일이 겹쳐 T97 합친 뒤에\n", None),   # 까닭이 있으면 통과(선생님 12-15)
+    (0, "## 남은 일\n- 쉬게 둠: 164 — 맡길 만한 일 없음\n", "쉬는 작업자 165 인데"),     # 까닭 없는 사람만 경고
+])
+def test_cmd_check_warns_for_idle_workers_only_without_assignment(tmp_path, monkeypatch, capsys, assigned, body, expected):
+    report = tmp_path / "홈페이지-20261215-0710.md"
+    report.write_text("# 보고\n" + body, encoding="utf-8")
+    monkeypatch.setattr(fm, "reports_dir", lambda: tmp_path)
+    monkeypatch.setattr(fm, "drafts_path", lambda: tmp_path / "drafts.md")
+    monkeypatch.setattr(fm, "notes_path", lambda: tmp_path / "notes.md")
+    monkeypatch.setattr(fm, "knowhow_path", lambda _g: tmp_path / "knowhow.md")
+    monkeypatch.setattr(fm, "sent_since", lambda _s: {})
+    monkeypatch.setattr(fm, "sent_entries_since", lambda _s: ([{"name": "164", "time": "2026-12-15 07:00", "text": "T121 을 시작해 주세요"}] if assigned else []))
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: {"groups": [{"name": "홈페이지", "cards": [{"name": "164"}]}]})
+    monkeypatch.setattr(fm, "_recent", lambda _s: {})
+    monkeypatch.setattr(fm, "idle_section", lambda *_a: ["### 홈페이지 — 놀고 있는 2: 164, 165"])
+    fm.cmd_check("홈페이지", report)
+    output = capsys.readouterr().out
+    assert (expected in output) if expected else "⚠ [노는 작업자]" not in output
+
+
+def test_cmd_check_manager_exception_is_reported(tmp_path, monkeypatch, capsys):
+    report = tmp_path / "홈페이지-20261215-0710.md"
+    report.write_text("# 보고\n", encoding="utf-8")
+    monkeypatch.setattr(fm, "reports_dir", lambda: tmp_path)
+    monkeypatch.setattr(fm, "drafts_path", lambda: tmp_path / "drafts.md")
+    monkeypatch.setattr(fm, "notes_path", lambda: tmp_path / "notes.md")
+    monkeypatch.setattr(fm, "knowhow_path", lambda _g: tmp_path / "knowhow.md")
+    monkeypatch.setattr(fm, "sent_since", lambda _s: {})
+    monkeypatch.setattr(fm, "sent_entries_since", lambda _s: [])
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: (_ for _ in ()).throw(fm.ManagerOff("offline")))
+    fm.cmd_check("홈페이지", report)
+    assert "ℹ 현황판에 못 붙어 노는 작업자 검사는 건너뜀" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("change, why", [
     (lambda c: c.update(chat_url=URL_A), "대화가 초안 때와 다름"),
     (lambda c: c.update(status="답하는 중"), "답하는 중"),
@@ -635,7 +701,7 @@ def test_send_guards_quota_and_repeat(monkeypatch, tmp_path):
     import foreman as fm
     open_paused = {"hwnd": 1, "chat_url": URL_B, "kind": "idle", "status": "끝남", "pause": "", "can_reply": True,
                    "kind_note": "21:50 풀림 — 사용량"}
-    assert "사용량 대기" in fm.check_send({"why": "계속", "text": "T2 진행", "url": URL_B}, open_paused)
+    assert "사용량 대기" in fm.check_send({"why": "계속", "text": "T2 진행해 주세요", "url": URL_B}, open_paused)
     monkeypatch.setattr(fm, "data_dir", lambda skill: tmp_path)
     from datetime import datetime, timedelta
     (tmp_path / "sent.log").write_text(f"[{datetime.now():%Y-%m-%d %H:%M}] Edge · 개인 {URL_B}\nT2 진행\n→ 확인 못 함\n\n", encoding="utf-8")
@@ -680,6 +746,8 @@ def test_sent_since_and_cmd_check(monkeypatch, tmp_path, capsys):
     import foreman as fm
     monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
     monkeypatch.setenv("UTIL_WORKER_FOREMAN__PLANS_DIR", str(tmp_path))
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: {"groups": []})
+    monkeypatch.setattr(fm, "idle_section", lambda *_a: [])
     assert fm.sent_since(None) == {}
 
     now = datetime.now()
@@ -707,7 +775,7 @@ def test_sent_since_and_cmd_check(monkeypatch, tmp_path, capsys):
     rep.write_text("# 투자 바퀴 보고\n## 한 일\n- 보냄: 170(확인), 172(미전송), 169(실패)\n## 남은 일\n- 없음\n", encoding="utf-8")
     fm.cmd_check("투자", rep)
     out = capsys.readouterr().out
-    assert "[보냄] `172`" in out and "[보냄] `169`" in out and "⚠ 2개" in out
+    assert "[보냄] `172`" in out and "[보냄] `169`" in out
 
 
 def test_task_ids_and_same_task_new_chat():
@@ -727,7 +795,7 @@ def test_task_ids_and_same_task_new_chat():
 
 def test_check_send_blocks_same_task_new_chat():
     import foreman as fm
-    d = {"why": "다음 단계", "text": "U1212-3 공개 SPY 업종 자료 구현", "subject": "U1212-3 공개 SPY 업종 자료 구현",
+    d = {"why": "다음 단계", "text": "U1212-3 공개 SPY 업종 자료를 시작해 주세요", "subject": "U1212-3 공개 SPY 업종 자료 구현",
          "url": fm.NEW_CHAT, "new_why": "다른 단계", "status_line": "✅ 답이 끝남 · 새 대화로 맡김 — 앞 대화 「U1212-3 SPY 업종 대안 조사」"}
     card = {"hwnd": 1, "chat_url": "https://claude.ai/chat/a", "chat_title": "U1212-3 SPY 업종 대안 조사", "last": "U1212-3 조사 보고 완료"}
     assert "U1212-3" in fm.check_send(d, card)

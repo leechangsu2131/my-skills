@@ -179,7 +179,7 @@ def _app_continue(args):
     if not prompt:
         raise ValueError("프롬프트가 비어 있습니다.")
     state = _state()
-    current = state.get("app_account", "default")
+    current = _current_app_account(state)
     name = args.account or current
     app_auth = _app_home() / "auth.json"
     if state_name == "사용량 끊김" and not args.account and not args.dry_run:   # 지금 앱 계정이 막힌 것 — 언제 풀리는지 적어 둠
@@ -241,6 +241,17 @@ def _app_continue(args):
     return 3
 
 
+def _current_app_account(state):
+    """지금 앱(~/.codex)에 로그인된 계정 이름 — 로그인 파일의 이메일로 찾는다(선생님이 앱에서 직접 바꿔도 맞게). 못 찾으면 'default'."""
+    root, _ = _paths()
+    email = _id_email(_app_home() / "auth.json")
+    if email != "이메일 모름":
+        for n in state["codex"]:
+            if n != "default" and _id_email(root / "accounts" / "codex" / n / "auth.json") == email:
+                return n
+    return "default"
+
+
 def _next_accounts(state, current, exclude=()):
     """앱 계정으로 바꿔 쓸 Codex 계정(막힘·로그인 필요·지금 앱 계정과 같은 이메일 빼고, 오래 안 쓴 것부터)."""
     root, _ = _paths()
@@ -272,7 +283,7 @@ def _app_account(args):
     if args.next or args.name:
         name = args.name
         if args.next:
-            current = state.get("app_account", "default")
+            current = _current_app_account(state)
             usable = _next_accounts(state, current)
             if not usable:
                 raise ValueError("바꿀 수 있는 Codex 계정이 없습니다(모두 막힘·로그인 필요).")
@@ -280,7 +291,7 @@ def _app_account(args):
         if name not in state["codex"]:
             raise ValueError(f"등록되지 않은 계정입니다: codex/{name}")
         return _switch_app_account(name)
-    print(f"앱 계정: {state.get('app_account', 'default')}({_id_email(_app_home() / 'auth.json')})")
+    print(f"앱 계정: {_current_app_account(state)}({_id_email(_app_home() / 'auth.json')})")
     return 0
 
 

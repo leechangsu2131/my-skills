@@ -18,6 +18,9 @@
     python foreman.py knowhow [그룹]            그룹(저장소) 요령 — 작업반장이 고쳐 쓰는 노하우, brief 에 함께 나옴(ISSUE-018)
     python foreman.py inbox [--done]            총괄(Claude Code)이 남긴 안 읽은 메모 — brief 맨 위에도 나옴, 다 하면 --done(ISSUE-022)
     python foreman.py note "글"                 (총괄이) 작업반장에게 메모 남기기 — 여러 줄은 표준 입력으로
+    python foreman.py pick <낱말 …> [--group 홈페이지]   해 본 계정 찾기 — 대화 기록 낱말 + 5시간 기준(ISSUE-044, handoff.py)
+    python foreman.py track <그룹> <T번호> [--worker 이름] [--max 분]   끝났는지 — 가지 커밋·MR·TASKS·작업자 사용량
+    python foreman.py finish <그룹> <MR번호> [--worker 이름] [--no-merge]   공통 시험 → 작업자에게 합치기만 → 배포 확인 → 기록
 
 매니저와는 현황판 주소 파일(%LOCALAPPDATA%\\my-skills\\util-chrome-profiles\\dashboard.json)과 HTTP 로만 잇는다 —
 매니저 코드를 가져다 쓰지 않는다(공용 코드 안 만듦, CONTRIBUTING). 대화 글은 학생 정보가 섞일 수 있어 저장소가 아니라 data_dir 에만.
@@ -1207,15 +1210,22 @@ def _head(status: str) -> str:
     return (status or "").split()[0] if (status or "").split() else ""
 
 
-def idle_section(state: dict) -> list[str]:
+def idle_section(state: dict, recent: dict[str, str] | None = None) -> list[str]:
     """그룹마다 놀고 있는 작업자(사용량 대기 아님·일하는 중 아님·질문 아님)와 맡길 만한 일(ISSUE-029).
-    맡길 일 = 작업표에서 아무도 안 맡은 '대기', 곁일 = 아무도 안 맡은 '검토'. 순서·막힘 판단은 작업반장이 작전판대로."""
+    맡길 일 = 작업표에서 아무도 안 맡은 '대기', 곁일 = 아무도 안 맡은 '검토'. 순서·막힘 판단은 작업반장이 작전판대로.
+    recent(이름 → 까닭): 마지막 활동이 5시간 안인 계정 — 선생님이 시킨 일이 있거나 한도가 덜 참, 놀고 있음에서 뺌(ISSUE-043·044)."""
     out = []
+    recent = recent or {}
     for g in state.get("groups") or []:
         if not plan_path(g.get("name", "")).is_file():   # 작전판 없는 그룹(미분류·선생님이 직접 쓰는 계정)은 맡기지 않음
             continue
         free = [c for c in g.get("cards") or [] if not is_busy(c) and kind_of({**c, "group": g.get("name")}) in ("done", "idle")
                 and not open_blocker(c)]
+        held = [c for c in free if str(c.get("name")) in recent]
+        free = [c for c in free if c not in held]
+        if held:
+            out.append(f"### {g.get('name', '')} — 5시간 안에 활동해 뺀 {len(held)}: "
+                       + ", ".join(f"{label(c)}({short(recent[str(c.get('name'))], 60)})" for c in held))
         if not free:
             continue
         rows = (g.get("board") or {}).get("open") or []
@@ -1232,10 +1242,28 @@ def idle_section(state: dict) -> list[str]:
     return out
 
 
+def _recent(state: dict) -> dict[str, str]:
+    """5시간 안 활동 계정(handoff.recent_activity_names) — 매니저 파일을 못 읽으면 빈 것으로(idle 은 계속 돈다)."""
+    try:
+        import handoff
+        return handoff.recent_activity_names(state)
+    except Exception as exc:   # noqa: BLE001 — 보조 정보라 실패해도 idle 은 보여 준다
+        print(f"(5시간 기준 확인 못 함: {short(str(exc), 80)})")
+        return {}
+
+
+def _handoff(name: str):
+    def run(args: list[str]) -> None:
+        import handoff
+        getattr(handoff, "cmd_" + name)(args)
+    return run
+
+
 def cmd_idle(args: list[str]) -> None:
     """놀고 있는 작업자와 맡길 만한 일 — 새 대화로 맡기려면 drafts <이름> --new → 글 → send(ISSUE-029)."""
     groups, _ = group_args(args)
-    lines = idle_section(only_groups(call("GET", "/api/state"), groups))
+    state = only_groups(call("GET", "/api/state"), groups)
+    lines = idle_section(state, _recent(state))
     print("## 놀고 있는 작업자 — 사용량이 남았는데 쉬는 계정(토큰이 그냥 다시 차는 중)\n" + "\n".join(lines)
           + "\n\n맡기기: 앞 대화 맥락을 쓰는 후속이면 python foreman.py drafts <이름>(그 대화에 이어서), "
             "다른 일이면 drafts <이름> --new('새 대화인 까닭' 채움) → 글(일 하나, 끝에 [상태] 줄 부탁) → 승인 → send"
@@ -1287,7 +1315,8 @@ def cmd_wait(args: list[str]) -> None:
         print(f"\n⌛ {mx:g}분 동안 끝난 작업자가 없습니다 — 길게 도는 일. 바퀴 보고(report)에 '일하는 중'으로 적고 마무리.")
     if working:
         print("아직 일하는 중: " + ", ".join(label(targets[w]) for w in working) + " — 이들만 남으면 다시 `wait`")
-    idle = idle_section(only_groups(call("GET", "/api/state"), groups))
+    state = only_groups(call("GET", "/api/state"), groups)
+    idle = idle_section(state, _recent(state))
     if idle:   # 기다리는 동안 노는 계정이 없게 — 새 대화로 맡길 차례(ISSUE-029)
         print("\n## 놀고 있는 작업자 — 맡길 차례(앞 대화에 이을 일이면 drafts <이름>, 다른 일이면 --new)\n" + "\n".join(idle))
 
@@ -1325,7 +1354,7 @@ def main(argv: list[str]) -> None:
     commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send,
                 "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow, "note": cmd_note, "inbox": cmd_inbox,
                 "questions": cmd_questions, "judge": cmd_judge, "wait": cmd_wait,
-                "idle": cmd_idle}
+                "idle": cmd_idle, "pick": _handoff("pick"), "track": _handoff("track"), "finish": _handoff("finish")}
     if not argv or argv[0] not in commands:
         print(__doc__)
         sys.exit(1)

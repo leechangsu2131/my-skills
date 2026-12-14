@@ -195,3 +195,9 @@ def test_bulk_first_seen_is_not_new_chat():
     assert ho.account_status(card("N", "acct:n@x"), hist, None, {}, NOW)["state"] == "free"
     hist["new"] = {"title": "새 일", "first": "2026-12-14T10:40", "seen": "2026-12-14T10:40"}
     assert ho.account_status(card("N", "acct:n@x"), hist, None, {}, NOW)["state"] == "recent"
+
+
+def test_tasks_status_with_grade_prefix_my_skills():
+    rows = "| T123 | 답안지 | `a/` | 기준 | R · 검토 대기 |"
+    assert ho.tasks_status(rows, "T123") == "검토 대기"
+    assert ho.set_tasks_status(rows, "T123", "선생님(합침)").endswith("| R · 선생님(합침) |")

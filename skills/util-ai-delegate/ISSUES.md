@@ -4,6 +4,12 @@
 
 ## 🔵 진행 중
 
+### ISSUE-010: 학교 PC 에서 맡기기가 '모든 계정이 막혔거나 로그인되지 않았습니다' (2026-12-14, 총괄)
+- **증상**: 지도서 요약을 `run --engine codex` → exit 3 `codex/default: 2026-12-24`, `--engine agy` → exit 3 `agy/default: 2026-12-17`. `accounts` 에 기본 계정 하나씩뿐.
+- **원인**: 계정 등록(`add-all`)은 PC 마다 따로인데 이 PC(DESKTOP-75CHOPF, 학교)는 아직 안 함 — 여러 계정은 집 PC 에만. 기본 계정은 둘 다 사용량 소진.
+- **한 것**: 이번 일은 총괄이 지도서에서 필요한 쪽만 골라 읽어 직접 정리. 학교 PC 에서 쓰려면 선생님이 한 번 `python skills/util-ai-delegate/delegate.py add-all codex`·`add-all agy`(로그인은 클리커가 대신 누름).
+- → 노하우: 없음 (SKILL.md '학교 PC' 줄에 이미 있음)
+
 ### ISSUE-009: 계정 폴더가 나뉘어 지식이 따로 쌓임 — 모든 계정이 같은 공용 지식 안내를 읽게 (2026-12-13, 교사 "로그인 때문에 폴더를 둔 것은 이해하지만 최대한 지식은 함께 쌓이길 바란다")
 - **증상**: 맡긴 Codex·Antigravity 대화는 계정마다 가짜 홈(`accounts\<엔진>\<계정>`)에 남아 ChatGPT 데스크톱·Antigravity 앱에서 안 보이고, 계정마다 따로 논다.
 - **본 것**: 기본 계정의 전역 지침 `~\.codex\AGENTS.md`·`~\.gemini\GEMINI.md` 는 비어 있었고, 계정 폴더에는 아예 없었다. Codex `memories` 도 비어 있음. 실제로 쌓이는 지식은 저장소 문서(AGENTS·CLAUDE·KNOWHOW·ISSUES)와 OneDrive 공용 기억뿐.

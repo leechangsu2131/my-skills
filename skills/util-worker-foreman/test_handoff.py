@@ -1,0 +1,164 @@
+"""한 건 맡기기(handoff) 시험 — 가짜 기록만 쓴다. 매니저·GitLab·브라우저에 묻지 않는다."""
+from datetime import datetime
+
+import pytest
+
+import foreman as fm
+import handoff as ho
+
+NOW = datetime(2026, 12, 14, 11, 20)
+
+LOG = """[2026-12-14 08:51:41] ② 계속 일괄 진행
+  성공 171 (262a171@sc.gyo6.net) — '다음' 보냄
+
+[2026-12-14 08:54:08] 소진으로 연 창 단추
+  164 (262a164@sc.gyo6.net) — '다시 시도' 누름
+
+[2026-12-14 09:00:00] 소진 기록
+  165 (262a165@sc.gyo6.net) — 답 받음 · 무엇 · 13:50 풀림
+
+[2026-12-14 11:15:20] 맡기기
+  성공 Edge · 한멜 (lee2131@hanmail.net) — T120 국어사전
+"""
+
+
+def card(name, sid, **kw):
+    return {"name": name, "sid": sid, "key": "P-" + name, "kind": "done", "open": False, "hwnd": 0, **kw}
+
+
+def test_log_activity_reads_sends_and_clicks_not_quota_lines():
+    act = ho.log_activity(LOG)
+    assert act["262a164@sc.gyo6.net"][0] == datetime(2026, 12, 14, 8, 54)
+    assert "소진으로 연 창 단추" in act["262a164@sc.gyo6.net"][1]
+    assert act["262a171@sc.gyo6.net"][1] == "계속 일괄 진행"
+    assert "262a165@sc.gyo6.net" not in act          # 소진 기록은 활동이 아님
+    assert act["lee2131@hanmail.net"][0] == datetime(2026, 12, 14, 11, 15)
+
+
+def test_account_status_5h_rule_pause_and_refill():
+    act = ho.log_activity(LOG)
+    c164 = card("164", "acct:262a164@sc.gyo6.net")
+    # 12-14 11:20 에 164 는 08:54 '다시 시도' 뒤 5시간 안 → 맡기지 않음(그날 실제로 1분 만에 소진됨)
+    st = ho.account_status(c164, {}, None, act, NOW)
+    assert st["state"] == "recent" and "08:54" in st["why"]
+    # 사용량 대기 중이면 막힘
+    assert ho.account_status(c164, {}, {"resume": "2026-12-14T13:50"}, act, NOW)["state"] == "paused"
+    # 한도가 다시 찬 뒤(14:00)에는 그 전 활동을 세지 않음 → 맡길 수 있음
+    later = datetime(2026, 12, 14, 14, 0)
+    assert ho.account_status(c164, {}, {"resume": "2026-12-14T13:50"}, act, later)["state"] == "free"
+    # 기록이 오래됐으면 맡길 수 있음
+    old = {"u": {"title": "옛 일", "first": "2026-12-13T16:33", "seen": "2026-12-14T11:13", "status": "끝남"}}
+    assert ho.account_status(card("167", "acct:262a167@sc.gyo6.net"), old, None, {}, NOW)["state"] == "free"
+    # 새 대화가 5시간 안에 생겼으면(선생님이 시킨 일) 뒤로
+    new = {"u": {"title": "선생님 일", "first": "2026-12-14T10:00", "seen": "2026-12-14T10:00"}}
+    assert ho.account_status(card("166", "acct:x@y"), new, None, {}, NOW)["state"] == "recent"
+    # 지금 답하는 중이면 일하는 중
+    busy = card("163", "acct:z@y", hwnd=5, status="답하는 중", kind="run")
+    assert ho.account_status(busy, {}, None, {}, NOW)["state"] == "busy"
+
+
+def test_experience_and_rank_prefers_free_experienced():
+    hist = {
+        "acct:a@x": {"1": {"title": "3학년 수행평가 html 만들기", "project": "학습 웹페이지 관리", "seen": "2026-12-01T10:00"},
+                     "2": {"title": "단원평가 HTML", "project": "학습 웹페이지 관리", "seen": "2026-12-02T10:00"}},
+        "acct:b@x": {"1": {"title": "투자 시트", "project": "투자", "seen": "2026-12-10T10:00"}},
+        "acct:c@x": {"1": {"title": "수행평가 채점표", "project": "", "first": "2026-12-14T10:30", "seen": "2026-12-14T10:30"}},
+    }
+    assert ho.experience(hist["acct:a@x"], ["수행평가", "HTML"])[0] == 2
+    state = {"groups": [
+        {"name": "미분류", "cards": [card("me", "acct:me@x")]},
+        {"name": "홈페이지", "cards": [card("A", "acct:a@x"), card("B", "acct:b@x"), card("C", "acct:c@x")]},
+    ]}
+    rows = ho.rank_accounts(state, {"chat_history": hist}, {}, {}, ["수행평가", "html"], NOW)
+    assert [r["name"] for r in rows] == ["A", "B", "C"]   # C 는 경험 있지만 5시간 안 활동 → 뒤로, 미분류는 빠짐
+    assert rows[0]["score"] == 2 and rows[2]["state"] == "recent"
+
+
+def test_parse_remote_ssh_alias_https_and_github():
+    assert ho.parse_remote("git@gitlab.com-homepage:changsu423/homepage.git") == ("gitlab", "changsu423/homepage")
+    assert ho.parse_remote("https://gitlab.com/changsu4231/obsidian.git\n") == ("gitlab", "changsu4231/obsidian")
+    assert ho.parse_remote("https://github.com/leechangsu2131/my-skills.git") == ("github", "leechangsu2131/my-skills")
+    with pytest.raises(ValueError):
+        ho.parse_remote("https://example.com/x/y.git")
+
+
+TASKS = """| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 상태 |
+|---|---|---|---|---|
+| T119 | 다른 일 | `a.html` | 기준 | 완료 |
+| T120 | 국어사전 | `dictionary-practice.html` `education.html` | 기준 | 검토(MR !71, claude-web-167 12-14) |
+<!-- 할 일 끝 -->"""
+
+
+def test_tasks_status_and_set_only_that_row():
+    assert ho.tasks_status(TASKS, "T120").startswith("검토(MR !71")
+    assert ho.tasks_status(TASKS, "T999") == ""
+    out = ho.set_tasks_status(TASKS, "T120", "선생님(12-14 합침)")
+    assert ho.tasks_status(out, "T120") == "선생님(12-14 합침)"
+    assert ho.tasks_status(out, "T119") == "완료"
+    assert "`dictionary-practice.html` `education.html` | 기준 |" in out
+    with pytest.raises(ValueError):
+        ho.set_tasks_status(TASKS, "T999", "x")
+
+
+def test_worker_of_title_and_card_lookup():
+    assert ho.worker_of_title("[claude-web-167] T120 국어사전") == "167"
+    assert ho.worker_of_title("[claude-web-한멜] T120") == "한멜"
+    assert ho.worker_of_title("T120 이름 없음") == ""
+    state = {"groups": [{"name": "깃허브", "cards": [card("Edge · 한멜", "edge:acct:l@h")]},
+                        {"name": "홈페이지", "cards": [card("167", "acct:262a167@x")]}]}
+    assert ho.card_by_worker(state, "167")["name"] == "167"
+    assert ho.card_by_worker(state, "한멜")["name"] == "Edge · 한멜"
+
+
+def test_merge_draft_parses_as_approved_draft():
+    c = card("167", "acct:262a167@x", chat_url="https://claude.ai/chat/abc", hwnd=3, open=True)
+    text = fm.DRAFTS_HEAD + ho.merge_draft(c, 71, "515a9a89" * 5, "1쪽 통과", "[claude-web-167] T120")
+    d = fm.parse_drafts(text)[-1]
+    assert d["title"] == "167" and d["approved"] and not d["sent"]
+    assert "sha=515a9a89" in d["text"] and "합치기만" in d["text"]
+
+
+def test_idle_section_holds_recent_accounts(tmp_path, monkeypatch):
+    monkeypatch.setattr(fm, "plan_path", lambda g: tmp_path / "plan.md")
+    (tmp_path / "plan.md").write_text("x", encoding="utf-8")
+    state = {"groups": [{"name": "홈페이지", "cards": [card("164", "s1", kind="idle"), card("167", "s2", kind="idle")]}]}
+    lines = fm.idle_section(state, {"164": "마지막 활동 12-14 08:54 — 5시간 안"})
+    assert any("뺀 1" in ln and "164" in ln for ln in lines)
+    assert any("놀고 있는 1" in ln and "167" in ln and "164" not in ln for ln in lines)
+
+
+def test_head_of_status():
+    assert ho._head("선생님(12-14 합침)") == "선생님"
+    assert ho._head("진행(claude-web-167 12-14 12:16)") == "진행"
+    assert ho._head("검토") == "검토" and ho._head("") == ""
+
+
+def _git(*args, cwd):
+    import subprocess
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def test_record_updates_tasks_and_log_on_main_via_temp_worktree(tmp_path):
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    _git("init", "-q", "--bare", str(origin), cwd=tmp_path)
+    _git("clone", "-q", str(origin), str(work), cwd=tmp_path)
+    _git("config", "user.email", "t@t", cwd=work)
+    _git("config", "user.name", "t", cwd=work)
+    (work / "docs" / "worklog").mkdir(parents=True)
+    (work / "docs" / "TASKS.md").write_text(TASKS + "\n", encoding="utf-8")
+    _git("add", ".", cwd=work)
+    _git("commit", "-q", "-m", "init", cwd=work)
+    _git("branch", "-M", "main", cwd=work)
+    _git("push", "-q", "origin", "main", cwd=work)
+    _git("fetch", "-q", "origin", cwd=work)
+    sha = ho.record(work, "T120", "선생님(시험)", ["- 2026-12-14 13:00 T120 합침 (시험)"])
+    assert sha
+    _git("fetch", "-q", "origin", cwd=work)
+    import subprocess
+    show = lambda f: subprocess.run(["git", "show", f"origin/main:{f}"], cwd=work, capture_output=True,   # noqa: E731
+                                    encoding="utf-8").stdout
+    assert ho.tasks_status(show("docs/TASKS.md"), "T120") == "선생님(시험)"
+    assert "T120 합침 (시험)" in show("docs/worklog/claude-code-T120.md")
+    msg = subprocess.run(["git", "log", "-1", "--format=%s", "origin/main"], cwd=work, capture_output=True, encoding="utf-8").stdout
+    assert msg.strip().endswith("[skip ci]")
+    assert subprocess.run(["git", "status", "--porcelain"], cwd=work, capture_output=True, encoding="utf-8").stdout == ""   # 원래 폴더는 안 건드림

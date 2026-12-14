@@ -1,0 +1,618 @@
+"""한 건 맡기기(ISSUE-044) — 선생님 요청 하나를 해 본 계정에 맡기고, 끝을 지켜보고, 시험·합치기·배포 확인까지.
+
+    python foreman.py pick <낱말 …> [--group 홈페이지] [--all]
+        해 본 계정 찾기 — 공유 대화 기록(제목·프로젝트)에서 낱말을 찾고, 마지막 활동이 5시간 안인 계정은 뒤로(선생님 기준 12-14).
+    python foreman.py track <그룹> <T번호> [--worker 이름] [--max 분] [--every 초]
+        끝났는지 지켜보기 — 채팅 말고 저장소(작업 가지 커밋·MR·TASKS 상태)와 작업자 사용량을 본다.
+        바뀔 때마다 한 줄씩 찍고 'MR 올라옴 / 합쳐짐 / 소진으로 멈춤 / 답은 끝났는데 MR 없음 / 시간 다 됨'에서 끝난다.
+    python foreman.py finish <그룹> <MR번호> [--worker 이름] [--site 주소] [--page 파일 …] [--no-merge] [--no-record]
+        마무리 — 공통 시험(390·820px 가로 넘침·스크립트 오류·새 페이지 허브 링크) → 통과하면 작업자에게 '합치기만'
+        → 합쳐질 때까지 기다림 → 운영 주소 파일 = main 비교·CI 상태 → TASKS 「선생님(⏳ 실기기)」·일지 「합침」.
+
+판단이 필요한 것(자료 정리, 정답 흐름 시험, 돌려보낼지)은 총괄 몫이다. 이 파일은 손으로 하던 반복만 맡는다.
+매니저와는 HTTP(현황판)와 매니저가 남긴 파일(공유 config.json·pauses.json, 이 PC automation.log)을 읽기만 한다.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import foreman as fm
+
+MANAGER = "util-chrome-profiles"
+ACTIVE_HOURS = 5          # 선생님 기준(12-14): 마지막 활동이 5시간 안이면 선생님이 시킨 일이 있거나 한도가 덜 찬 계정
+REPOS_ROOT = Path(__file__).resolve().parents[3]   # …/repos (my-skills 의 부모) — group_repos 의 상대 이름 기준
+WORKER_LOG_NAME = "claude-code"
+HUBS = ("index.html", "education.html", "etc.html")
+
+
+# ---------- 매니저 파일 읽기 ----------
+
+def manager_shared_dir(env: dict | None = None) -> Path:
+    """매니저 공유 폴더(config.json·pauses.json) — 매니저 config_path.shared_data_dir 과 같은 순서."""
+    env = os.environ if env is None else env
+    if env.get("MY_SKILLS_DATA_DIR"):
+        return Path(os.path.expandvars(env["MY_SKILLS_DATA_DIR"])) / MANAGER
+    onedrive = next((env[n] for n in ("OneDriveCommercial", "OneDrive", "OneDriveConsumer") if env.get(n)), "")
+    return Path(onedrive) / "95. 개인" / "my-skills-data" / MANAGER if onedrive else fm.data_dir(MANAGER)
+
+
+def _load_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _ts(text: str) -> datetime | None:
+    for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.strptime((text or "")[:len(datetime.now().strftime(fmt))], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+_LOG_HEAD = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d):\d\d\] (.+)$")
+_ACTIVE_HEADS = ("계속 일괄 진행", "맡기기", "현황판 답 보내기", "소진으로 연 창 단추", "소진으로 닫은 것 열고 이어서")
+_EMAIL = re.compile(r"\(([^()\s]+@[^()\s]+)\)")
+
+
+def log_activity(text: str) -> dict[str, tuple[datetime, str]]:
+    """automation.log → 이메일 → (마지막으로 그 계정에 무언가 보낸·누른 시각, 무엇). '계속'·'다시 시도'·맡기기·답 보내기."""
+    out: dict[str, tuple[datetime, str]] = {}
+    head, when = "", None
+    for line in text.splitlines():
+        m = _LOG_HEAD.match(line)
+        if m:
+            when, head = _ts(m.group(1)), m.group(2)
+            continue
+        if not when or not any(h in head for h in _ACTIVE_HEADS):
+            continue
+        e = _EMAIL.search(line)
+        if e and ("성공" in line or "누름" in line):
+            if e.group(1) not in out or out[e.group(1)][0] <= when:
+                out[e.group(1)] = (when, head.lstrip("②③ ").strip())
+    return out
+
+
+def sid_email(sid: str) -> str:
+    return (sid or "").rsplit(":", 1)[-1]
+
+
+def account_status(card: dict, history: dict, pause: dict | None, log_act: dict, now: datetime) -> dict:
+    """한 계정의 맡길 수 있음 판단. 사용량 대기 → 막힘, 마지막 활동(5시간 안) → 뒤로, 그 밖은 맡길 수 있음.
+    한도가 다시 찬 시각(pause resume)을 알면 그보다 앞의 활동은 세지 않는다 — 그때 새로 찼으니까."""
+    resume = _ts((pause or {}).get("resume", ""))
+    if resume and resume > now:
+        return {"state": "paused", "why": f"사용량 대기 {resume:%H:%M}까지", "last": None}
+    if fm.is_busy(card):
+        return {"state": "busy", "why": "지금 답하는 중", "last": None}
+    signals: list[tuple[datetime, str]] = []
+    act = log_act.get(sid_email(card.get("sid", "")))
+    if act:
+        signals.append((act[0], f"매니저 {act[1]}"))
+    for chat in (history or {}).values():
+        first = _ts(chat.get("first", ""))
+        if first:
+            signals.append((first, f"새 대화 '{fm.short(chat.get('title', ''), 30)}'"))
+        if chat.get("status") == "답하는 중" and _ts(chat.get("seen", "")):
+            signals.append((_ts(chat["seen"]), f"답하는 중 '{fm.short(chat.get('title', ''), 30)}'"))
+    signals = [s for s in signals if s[0] <= now and (not resume or s[0] >= resume)]
+    last = max(signals, default=None)
+    if last and now - last[0] < timedelta(hours=ACTIVE_HOURS):
+        return {"state": "recent", "why": f"마지막 활동 {last[0]:%m-%d %H:%M}({last[1]}) — 5시간 안", "last": last[0]}
+    return {"state": "free", "why": f"마지막 활동 {last[0]:%m-%d %H:%M}" if last else "최근 활동 기록 없음",
+            "last": last[0] if last else None}
+
+
+def experience(history: dict, words: list[str]) -> tuple[int, list[str]]:
+    """대화 제목·프로젝트에 낱말이 든 대화 수와 제목 몇 개(최근 것부터)."""
+    keys = [w.lower() for w in words if w.strip()]
+    hits = []
+    for chat in (history or {}).values():
+        hay = f"{chat.get('title', '')} {chat.get('project', '')}".lower()
+        if keys and any(k in hay for k in keys):
+            hits.append((chat.get("seen") or chat.get("first") or "", chat.get("title", "")))
+    hits.sort(reverse=True)
+    return len(hits), [t for _, t in hits[:3]]
+
+
+def recent_activity_names(state: dict, now: datetime | None = None) -> dict[str, str]:
+    """작업자 이름 → '5시간 안 활동' 까닭 — idle 이 이 계정을 '놀고 있음'에서 빼게(ISSUE-043 할 일)."""
+    now = now or datetime.now()
+    cfg = _load_json(manager_shared_dir() / "config.json")
+    pauses = _load_json(manager_shared_dir() / "pauses.json")
+    log_path = fm.data_dir(MANAGER) / "automation.log"
+    log_act = log_activity(log_path.read_text(encoding="utf-8", errors="replace")) if log_path.is_file() else {}
+    out = {}
+    for c in fm.cards(state):
+        st = account_status(c, (cfg.get("chat_history") or {}).get(c.get("sid", ""), {}), pauses.get(c.get("sid", "")), log_act, now)
+        if st["state"] == "recent":
+            out[str(c.get("name"))] = st["why"]
+    return out
+
+
+# ---------- pick ----------
+
+def rank_accounts(state: dict, cfg: dict, pauses: dict, log_act: dict, words: list[str], now: datetime,
+                  groups: list[str] | None = None, include_unsorted: bool = False) -> list[dict]:
+    rows = []
+    for g in state.get("groups") or []:
+        gname = g.get("name", "")
+        if groups and gname not in groups:
+            continue
+        if gname == "미분류" and not include_unsorted:   # 선생님이 직접 쓰는 계정 — 맡기지 않음
+            continue
+        for c in g.get("cards") or []:
+            sid = c.get("sid", "")
+            hist = (cfg.get("chat_history") or {}).get(sid, {})
+            st = account_status(c, hist, pauses.get(sid), log_act, now)
+            score, titles = experience(hist, words)
+            rows.append({"name": c.get("name") or c.get("key"), "group": gname, "score": score, "titles": titles, **st})
+    order = {"free": 0, "recent": 1, "busy": 2, "paused": 3}
+    rows.sort(key=lambda r: (order[r["state"]], -r["score"], r["last"] or datetime.min))
+    return rows
+
+
+def cmd_pick(args: list[str]) -> None:
+    groups, rest = fm.group_args(args)
+    words = [a for a in rest if not a.startswith("--")]
+    now = datetime.now()
+    cfg = _load_json(manager_shared_dir() / "config.json")
+    pauses = _load_json(manager_shared_dir() / "pauses.json")
+    log_path = fm.data_dir(MANAGER) / "automation.log"
+    log_act = log_activity(log_path.read_text(encoding="utf-8", errors="replace")) if log_path.is_file() else {}
+    rows = rank_accounts(fm.call("GET", "/api/state"), cfg, pauses, log_act, words, now, groups, "--all" in rest)
+    title = {"free": "✅ 맡길 수 있음", "recent": "⏳ 5시간 안에 활동 — 선생님 일이 있거나 한도가 덜 참(되도록 피함)",
+             "busy": "🔄 지금 일하는 중", "paused": "⏸ 사용량 대기"}
+    print(f"## pick — 낱말: {', '.join(words) or '(없음 — 경험 순위 없이)'} · {now:%m-%d %H:%M} 기준")
+    for state in ("free", "recent", "busy", "paused"):
+        part = [r for r in rows if r["state"] == state]
+        if not part:
+            continue
+        print(f"\n### {title[state]} ({len(part)})")
+        for r in part[: (12 if state in ("free", "recent") else 30)]:
+            exp = f"경험 {r['score']}: " + " / ".join(f"'{fm.short(t, 28)}'" for t in r["titles"]) if r["score"] else "경험 없음"
+            print(f"- {r['name']} ({r['group']}) — {exp} · {r['why']}" if state in ("free", "recent")
+                  else f"- {r['name']} ({r['group']}) — {r['why']}")
+    best = next((r for r in rows if r["state"] == "free" and (r["score"] or not words)), None)
+    if best:
+        print(f"\n추천: {best['name']} → python foreman.py drafts {best['name']} --new (원하는 프로젝트가 아니면 먼저 open 으로 그 프로젝트 대화에)"
+              " → 글: 읽을 문서 하나·작은 단계마다 가지에 저장·끝나면 MR·[상태] 한 줄 → send → track")
+
+
+# ---------- 저장소·GitLab/GitHub ----------
+
+def git(repo: Path, *args: str, check: bool = True, timeout: int = 120) -> str:
+    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=timeout)
+    if check and r.returncode:
+        raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()[:300]}")
+    return r.stdout
+
+
+def group_repo(group: str, cfg: dict | None = None) -> Path:
+    cfg = cfg if cfg is not None else _load_json(manager_shared_dir() / "config.json")
+    raw = (cfg.get("group_repos") or {}).get(group, "")
+    for cand in [c.strip() for c in raw.split(";") if c.strip()]:
+        p = Path(os.path.expandvars(cand))
+        p = p if p.is_absolute() else REPOS_ROOT / p
+        if (p / ".git").exists():
+            return p
+    sys.exit(f"그룹 '{group}' 의 저장소를 이 PC 에서 못 찾음(매니저 group_repos: {raw or '없음'})")
+
+
+def parse_remote(url: str) -> tuple[str, str]:
+    """origin 주소 → ('gitlab'|'github', 'owner/name'). SSH 별칭(gitlab.com-homepage:…)도 받는다."""
+    url = url.strip()
+    m = re.match(r"^(?:https?://|ssh://)?(?:[^@/]+@)?([^/:]+)[:/](.+?)(?:\.git)?/?$", url)
+    if not m:
+        raise ValueError(f"원격 주소를 못 읽음: {url}")
+    host, path = m.group(1).lower(), m.group(2)
+    kind = "gitlab" if "gitlab" in host else "github" if "github" in host else ""
+    if not kind:
+        raise ValueError(f"GitLab·GitHub 가 아닌 원격: {url}")
+    return kind, path
+
+
+def api_get(kind: str, path: str, rest: str) -> object:
+    base = (f"https://gitlab.com/api/v4/projects/{urllib.parse.quote(path, safe='')}" if kind == "gitlab"
+            else f"https://api.github.com/repos/{path}")
+    req = urllib.request.Request(base + rest, headers={"User-Agent": "my-skills-foreman"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def find_mrs(kind: str, path: str, branch: str) -> list[dict]:
+    """가지의 MR/PR → [{'iid','state','sha','url','title'}] (state: opened|merged|closed)."""
+    try:
+        if kind == "gitlab":
+            rows = api_get(kind, path, "/merge_requests?state=all&source_branch=" + urllib.parse.quote(branch))
+            return [{"iid": r["iid"], "state": r["state"], "sha": r.get("sha"), "url": r.get("web_url"), "title": r.get("title")}
+                    for r in rows]
+        owner = path.split("/")[0]
+        rows = api_get(kind, path, f"/pulls?state=all&head={owner}:{urllib.parse.quote(branch)}")
+        return [{"iid": r["number"], "state": "merged" if r.get("merged_at") else ("opened" if r["state"] == "open" else "closed"),
+                 "sha": r["head"]["sha"], "url": r.get("html_url"), "title": r.get("title")} for r in rows]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def get_mr(kind: str, path: str, iid: int) -> dict:
+    if kind == "gitlab":
+        r = api_get(kind, path, f"/merge_requests/{iid}")
+        return {"iid": iid, "state": r["state"], "sha": r.get("sha"), "branch": r.get("source_branch"), "url": r.get("web_url"),
+                "title": r.get("title", ""), "merge_sha": r.get("merge_commit_sha"), "mergeable": r.get("detailed_merge_status")}
+    r = api_get(kind, path, f"/pulls/{iid}")
+    return {"iid": iid, "state": "merged" if r.get("merged_at") else ("opened" if r["state"] == "open" else "closed"),
+            "sha": r["head"]["sha"], "branch": r["head"]["ref"], "url": r.get("html_url"), "title": r.get("title", ""),
+            "merge_sha": r.get("merge_commit_sha"), "mergeable": r.get("mergeable_state")}
+
+
+def tasks_status(text: str, tid: str) -> str:
+    """TASKS.md 표에서 그 번호 줄의 마지막 칸(상태)."""
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) > 2 and cells[0] == tid:
+            return cells[-1]
+    return ""
+
+
+def set_tasks_status(text: str, tid: str, status: str) -> str:
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        cells = line.strip().strip("|").split("|")
+        if len(cells) > 2 and cells[0].strip() == tid:
+            lines[i] = line[: line.rstrip().rstrip("|").rstrip().rfind("|") + 1] + f" {status} |"
+            return "\n".join(lines)
+    raise ValueError(f"TASKS 에 {tid} 줄이 없음")
+
+
+def _head(status: str) -> str:
+    return re.split(r"[(\s]", status or "", maxsplit=1)[0]
+
+
+def search_mrs(kind: str, path: str, tid: str) -> list[dict]:
+    """가지가 없을 때(합친 뒤 지워짐) 제목에 그 번호가 든 MR — GitLab 만."""
+    if kind != "gitlab":
+        return []
+    try:
+        rows = api_get(kind, path, "/merge_requests?state=all&in=title&search=" + urllib.parse.quote(tid))
+    except (OSError, ValueError):
+        return []
+    return [{"iid": r["iid"], "state": r["state"], "sha": r.get("sha"), "url": r.get("web_url"), "title": r.get("title")}
+            for r in rows if re.search(rf"\b{re.escape(tid)}\b", r.get("title") or "")]
+
+
+def task_branches(repo: Path, tid: str) -> dict[str, str]:
+    out = {}
+    for line in git(repo, "ls-remote", "--heads", "origin", timeout=60).splitlines():
+        sha, _, ref = line.partition("\t")
+        name = ref.removeprefix("refs/heads/")
+        if name == f"task/{tid}" or name.startswith(f"task/{tid}-"):
+            out[name] = sha
+    return out
+
+
+def worker_of_title(title: str) -> str:
+    """'[claude-web-167] …' → '167', '[claude-web-한멜] …' → '한멜'(카드 이름 끝과 맞춰 찾음)."""
+    m = re.match(r"\s*\[([^\]]+)\]", title or "")
+    return re.sub(r"^claude-(web|code)-", "", m.group(1)) if m else ""
+
+
+def card_by_worker(state: dict, who: str) -> dict | None:
+    if not who:
+        return None
+    exact = fm.find_card(state, who)
+    if exact:
+        return exact
+    return next((c for c in fm.cards(state) if str(c.get("name", "")).replace(" ", "").endswith(who)), None)
+
+
+# ---------- track ----------
+
+def _say(text: str) -> None:
+    print(f"[{datetime.now():%H:%M}] {text}", flush=True)
+
+
+def cmd_track(args: list[str]) -> None:
+    pos = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in ("--worker", "--max", "--every"))]
+    if len(pos) < 2:
+        sys.exit("사용법: python foreman.py track <그룹> <T번호> [--worker 이름] [--max 분] [--every 초]")
+    group, tid = pos[0], pos[1].upper()
+    opt = lambda k, d: args[args.index(k) + 1] if k in args and args.index(k) + 1 < len(args) else d   # noqa: E731
+    who, mx, every = opt("--worker", ""), float(opt("--max", "120")), max(30, int(opt("--every", "60")))
+    repo = group_repo(group)
+    kind, path = parse_remote(git(repo, "remote", "get-url", "origin"))
+    _say(f"지켜봄: {group} {tid} ({path}) {('· 작업자 ' + who) if who else ''} — 최대 {mx:g}분, {every}초마다")
+    start, seen_sha, seen_mr, seen_status, seen_kind, done_since = time.time(), {}, {}, None, None, None
+    while True:
+        try:
+            branches = task_branches(repo, tid)
+            for b, sha in branches.items():
+                if seen_sha.get(b) != sha:
+                    git(repo, "fetch", "-q", "origin", f"+refs/heads/{b}:refs/remotes/origin/{b}", timeout=120)
+                    rng = f"{seen_sha[b]}..{sha}" if b in seen_sha else f"origin/main..{sha}"
+                    subjects = git(repo, "log", "--format=%h %s", rng, check=False).strip().splitlines()
+                    _say(f"가지 {b}: 커밋 {len(subjects)}개 — " + " · ".join(fm.short(s, 70) for s in subjects[:4]))
+                    seen_sha[b] = sha
+            mrs = [mr for b in branches for mr in find_mrs(kind, path, b)] or search_mrs(kind, path, tid)
+            for mr in mrs:   # 합친 뒤엔 가지가 지워져 가지로 못 찾음 → 제목의 번호로
+                if seen_mr.get(mr["iid"]) != mr["state"]:
+                    seen_mr[mr["iid"]] = mr["state"]
+                    _say(f"MR !{mr['iid']} {mr['state']} — {fm.short(mr['title'] or '', 60)} {mr['url']}")
+            git(repo, "fetch", "-q", "origin", "main", timeout=120)
+            status = tasks_status(git(repo, "show", "origin/main:docs/TASKS.md", check=False), tid)
+            if status != seen_status:
+                _say(f"TASKS {tid}: {status or '(줄 없음)'}")
+                seen_status = status
+        except (RuntimeError, subprocess.TimeoutExpired) as exc:
+            _say(f"⚠ 저장소 읽기 실패(다음에 다시): {fm.short(str(exc), 120)}")
+            status = seen_status or ""
+        card = None
+        if who:
+            try:
+                card = card_by_worker(fm.call("GET", "/api/state"), who)
+            except fm.ManagerOff:
+                card = None
+            k = (fm.kind_of(card) if card else "") + (f" {card.get('pause')}" if card and card.get("pause") else "")
+            if card and k != seen_kind:
+                _say(f"작업자 {card.get('name')}: {card.get('kind_note') or fm.kind_of(card)} {card.get('pause') or ''}".rstrip())
+                seen_kind = k
+        if _head(status) in ("완료", "선생님") and "merged" not in seen_mr.values():
+            _say(f"끝: TASKS {tid} 가 이미 「{_head(status)}」 — 할 것 없음")
+            return
+        states = set(seen_mr.values())
+        if "merged" in states:
+            _say("끝: 합쳐짐 → python foreman.py finish " + f"{group} {max(i for i, s in seen_mr.items() if s == 'merged')} --no-merge (배포 확인·기록)")
+            return
+        if "opened" in states and (status.startswith("검토") or not status):
+            iid = max(i for i, s in seen_mr.items() if s == "opened")
+            _say(f"끝: MR !{iid} 올라옴 → python foreman.py finish {group} {iid}" + (f" --worker {who}" if who else ""))
+            return
+        if card and card.get("pause"):
+            _say(f"끝: 작업자 소진으로 멈춤({card.get('pause')}) — 가지에 저장된 데서 이어받기: python foreman.py pick … --group {group}")
+            return
+        if card and not fm.is_busy(card) and fm.kind_of(card) in ("done", "ask"):
+            done_since = done_since or time.time()
+            if time.time() - done_since > 600:
+                _say(f"끝: 작업자는 답을 끝냈는데 10분째 MR 없음 — python foreman.py chat {card.get('name')} 로 답 확인")
+                return
+        else:
+            done_since = None
+        if time.time() - start > mx * 60:
+            _say(f"끝: {mx:g}분 다 됨 — 아직 진행 중. 다시 track 하거나 chat 으로 확인")
+            return
+        time.sleep(every)
+
+
+# ---------- finish ----------
+
+def changed_files(repo: Path, branch_sha: str) -> list[tuple[str, str]]:
+    out = git(repo, "diff", "--name-status", f"origin/main...{branch_sha}")
+    return [(ln.split("\t")[0][0], ln.split("\t")[-1]) for ln in out.splitlines() if "\t" in ln]
+
+
+def site_of(group: str) -> str:
+    text = fm.read_knowhow(group) + "\n" + fm.read_plan(group)
+    m = re.search(r"https://[\w.-]+\.vercel\.app", text) or re.search(r"https://[\w.-]+\.(?:gitlab|github)\.io", text)
+    return m.group(0) if m else ""
+
+
+SMOKE_JS = "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+
+
+def smoke_test(root: Path, pages: list[str], shots: Path) -> list[str]:
+    """정적 서버로 열어 390·820px 에서 가로 넘침·스크립트 오류를 본다. 문제 목록을 돌려준다(빈 목록 = 통과)."""
+    from playwright.sync_api import sync_playwright
+    port = 8790 + os.getpid() % 100
+    srv = subprocess.Popen([sys.executable, "-m", "http.server", str(port)], cwd=str(root),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    problems: list[str] = []
+    try:
+        time.sleep(1.5)
+        with sync_playwright() as pw:
+            b = pw.chromium.launch()
+            for page_name in pages:
+                for width in (390, 820):
+                    ctx = b.new_context(viewport={"width": width, "height": 800}, has_touch=True)
+                    p = ctx.new_page()
+                    errs: list[str] = []
+                    p.on("pageerror", lambda e: errs.append(str(e)))
+                    p.on("console", lambda m: errs.append(m.text) if m.type == "error" and "favicon" not in m.text
+                         and "Failed to load resource" not in m.text else None)
+                    p.goto(f"http://localhost:{port}/{urllib.parse.quote(page_name)}", wait_until="load")
+                    p.wait_for_timeout(1500)
+                    over = p.evaluate(SMOKE_JS)
+                    p.screenshot(path=str(shots / f"{Path(page_name).stem}-{width}.png"), full_page=True)
+                    if over > 1:
+                        problems.append(f"{page_name} {width}px 가로 넘침 {over}px")
+                    if errs:
+                        problems.append(f"{page_name} {width}px 스크립트 오류: {fm.short(errs[0], 120)}")
+                    ctx.close()
+            b.close()
+    finally:
+        srv.terminate()
+    return problems
+
+
+def hub_links(root: Path, new_pages: list[str]) -> list[str]:
+    missing = []
+    hubs = " ".join((root / h).read_text(encoding="utf-8", errors="replace") for h in HUBS if (root / h).is_file())
+    for page in new_pages:
+        if f'href="{page}' not in hubs and f"href='{page}" not in hubs:
+            missing.append(f"{page} 를 가리키는 허브 링크 없음({', '.join(HUBS)})")
+    return missing
+
+
+MERGE_TEXT = """claude-code 가 PC 에서 MR !{iid} 공통 시험을 돌렸고 통과했습니다({detail}).
+**합치기만** 부탁해요: MR !{iid} 를 합치기 기능으로 `sha={sha}`, `squash=false`, `should_remove_source_branch=true`.
+다른 것은 읽지 말고 고치지 마세요 — TASKS·일지 정리와 배포 확인은 claude-code 가 합니다.
+
+끝에 합친 커밋 번호와 `[상태]` 한 줄만."""
+
+
+def merge_draft(card: dict, iid: int, sha: str, detail: str, title: str) -> str:
+    return (f"\n## {card.get('name')}\n- 프로필: {card.get('key', '')}\n- 대화: {fm.chat_of(card)[0] or fm.NEW_CHAT}\n"
+            f"- 상태: finish 가 만듦\n- 까닭: 총괄 finish — MR !{iid}({fm.short(title, 40)}) 공통 시험 통과, 교사 PC 는 GitLab 로그인이 없어 합치기만 부탁\n"
+            f"- 승인: [x]\n\n```글\n{MERGE_TEXT.format(iid=iid, sha=sha, detail=detail)}\n```\n")
+
+
+def record(repo: Path, tid: str, status: str, log_lines: list[str]) -> str:
+    """임시 작업 폴더(origin/main)에서 TASKS 상태와 claude-code 일지만 고쳐 [skip ci] 로 main 에 올린다."""
+    tmp = Path(tempfile.mkdtemp(prefix="finish-"))
+    try:
+        git(repo, "worktree", "add", "--detach", str(tmp), "origin/main")
+        for attempt in range(2):
+            tasks = tmp / "docs" / "TASKS.md"
+            tasks.write_text(set_tasks_status(tasks.read_text(encoding="utf-8"), tid, status), encoding="utf-8")
+            log = tmp / "docs" / "worklog" / f"{WORKER_LOG_NAME}-{tid}.md"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            head = "" if log.is_file() else f"# 작업 일지 — {WORKER_LOG_NAME} {tid}\n"
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(head + "".join(line + "\n" for line in log_lines))
+            git(tmp, "add", "docs/TASKS.md", str(log.relative_to(tmp)).replace("\\", "/"))
+            git(tmp, "commit", "-q", "-m", f"[{WORKER_LOG_NAME}] {tid} 합침·배포 확인 [skip ci]")
+            r = subprocess.run(["git", "-C", str(tmp), "push", "-q", "origin", "HEAD:main"], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=120)
+            if r.returncode == 0:
+                return git(tmp, "log", "-1", "--format=%h").strip()
+            git(tmp, "fetch", "-q", "origin", "main")
+            git(tmp, "reset", "-q", "--hard", "origin/main")   # 남이 먼저 올림 → 최신 main 에서 다시(내 임시 폴더만)
+        raise RuntimeError("main 에 올리기 두 번 거절됨")
+    finally:
+        subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(tmp)], capture_output=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def wait_merged(kind: str, path: str, iid: int, minutes: float) -> dict:
+    end = time.time() + minutes * 60
+    while True:
+        mr = get_mr(kind, path, iid)
+        if mr["state"] != "opened" or time.time() > end:
+            return mr
+        time.sleep(30)
+
+
+def live_matches(repo: Path, site: str, files: list[str]) -> list[str]:
+    """운영 주소의 파일이 origin/main 과 바이트로 같은지. 다른 파일 목록."""
+    bad = []
+    for f in files:
+        want = subprocess.run(["git", "-C", str(repo), "show", f"origin/main:{f}"], capture_output=True).stdout
+        try:
+            req = urllib.request.Request(f"{site.rstrip('/')}/{urllib.parse.quote(f)}", headers={"Cache-Control": "no-cache"})
+            got = urllib.request.urlopen(req, timeout=30).read()
+        except OSError as exc:
+            bad.append(f"{f}: 못 받음({exc})")
+            continue
+        if got != want:
+            bad.append(f"{f}: 운영본이 main 과 다름")
+    return bad
+
+
+def cmd_finish(args: list[str]) -> None:
+    vals = ("--worker", "--site", "--page")
+    pos = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in vals)]
+    if len(pos) < 2:
+        sys.exit("사용법: python foreman.py finish <그룹> <MR번호> [--worker 이름] [--site 주소] [--page 파일 …] [--no-merge] [--no-record]")
+    group, iid = pos[0], int(pos[1].lstrip("!#"))
+    pages_opt = [args[i + 1] for i, a in enumerate(args) if a == "--page" and i + 1 < len(args)]
+    opt = lambda k: args[args.index(k) + 1] if k in args and args.index(k) + 1 < len(args) else ""   # noqa: E731
+    repo = group_repo(group)
+    kind, path = parse_remote(git(repo, "remote", "get-url", "origin"))
+    mr = get_mr(kind, path, iid)
+    tid = (re.search(r"task/(T\d+)", mr.get("branch") or "") or re.search(r"\b(T\d+)\b", mr["title"]) or [None, ""])[1]
+    print(f"## finish — {group} MR !{iid} {mr['state']} · {mr['title']} · {tid or '번호 모름'}\n{mr['url']}")
+    git(repo, "fetch", "-q", "origin", "main")
+    detail = ""
+    files: list[tuple[str, str]] = []
+    if mr["state"] == "opened":
+        git(repo, "fetch", "-q", "origin", f"+refs/heads/{mr['branch']}:refs/remotes/origin/{mr['branch']}")
+        files = changed_files(repo, mr["sha"])
+        pages = pages_opt or [f for s, f in files if f.endswith(".html") and s != "D" and not f.startswith("docs/")]
+        new_pages = [f for s, f in files if s == "A" and f.endswith(".html") and "/" not in f]
+        tasks_now = tasks_status(git(repo, "show", "origin/main:docs/TASKS.md", check=False), tid) if tid else ""
+        if tid and not tasks_now.startswith("검토"):
+            print(f"⚠ TASKS {tid} 상태가 「검토」가 아님: {tasks_now or '(줄 없음)'} — 진행 중인 가지는 합치지 않는다(안내서 9번). 멈춤.")
+            return
+        tmp = Path(tempfile.mkdtemp(prefix="finish-test-"))
+        shots = fm.data_dir(fm.SKILL, "finish", f"{group}-{iid}")
+        try:
+            git(repo, "worktree", "add", "--detach", str(tmp), mr["sha"])
+            problems = smoke_test(tmp, pages, shots) if pages else []
+            problems += hub_links(tmp, new_pages)
+        finally:
+            subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(tmp)], capture_output=True)
+            shutil.rmtree(tmp, ignore_errors=True)
+        detail = f"{len(pages)}쪽 × 390·820px 가로 넘침·스크립트 오류 없음" + (", 새 페이지 허브 링크 있음" if new_pages else "")
+        print(f"공통 시험: {', '.join(pages) or '(화면 파일 없음)'} — 사진 {shots}")
+        if problems:
+            print("❌ 걸림 — 합치지 않음. 고쳐서 다시(돌려보내기는 안내서 9번):\n" + "\n".join("  - " + p for p in problems))
+            return
+        print("✅ 공통 시험 통과 (" + detail + ") — 정답 흐름 같은 그 페이지만의 시험은 총괄이 따로 본다")
+        if "--no-merge" in args:
+            return
+        state = fm.call("GET", "/api/state")
+        card = card_by_worker(state, opt("--worker") or worker_of_title(mr["title"]))
+        if not card:
+            sys.exit("합쳐 줄 작업자를 못 찾음 — --worker 이름(GitLab 커넥터 있는 claude.ai 계정)")
+        if card.get("pause"):
+            sys.exit(f"{card.get('name')} 은 사용량 대기({card.get('pause')}) — 같은 그룹의 다른 작업자를 --worker 로")
+        dp = fm.drafts_path()
+        dp.write_text((dp.read_text(encoding="utf-8") if dp.is_file() else fm.DRAFTS_HEAD)
+                      + merge_draft(card, iid, mr["sha"], detail, mr["title"]), encoding="utf-8")
+        fm.cmd_send([str(card.get("name"))])
+        print("합쳐지길 기다림(최대 20분)…", flush=True)
+        mr = wait_merged(kind, path, iid, 20)
+        if mr["state"] != "merged":
+            sys.exit(f"⌛ 아직 {mr['state']} — 작업자 답을 chat 으로 보고 다시 finish {group} {iid} --no-merge")
+    if mr["state"] != "merged":
+        sys.exit(f"MR !{iid} 은 {mr['state']} — 합쳐진 것만 배포 확인")
+    print(f"✅ 합쳐짐 — 합친 커밋 {str(mr.get('merge_sha') or '')[:8]}")
+    git(repo, "fetch", "-q", "origin", "main")
+    if not files:
+        files = [(ln[0], ln.split("\t")[-1]) for ln in git(repo, "diff", "--name-status", f"{mr['merge_sha']}^1", mr["merge_sha"]).splitlines() if "\t" in ln] \
+            if mr.get("merge_sha") else []
+    site = opt("--site") or site_of(group)
+    served = [f for s, f in files if s != "D" and not f.startswith("docs/") and f.split(".")[-1] in ("html", "js", "css", "json")]
+    deploy = "운영 주소 모름(--site)"
+    if site and served:
+        for _ in range(10):   # Vercel 빌드에 1~3분
+            bad = live_matches(repo, site, served)
+            if not bad:
+                break
+            time.sleep(30)
+        deploy = f"운영({site}) 파일 {len(served)}개 = main" if not bad else "⚠ " + "; ".join(bad)
+    ci = ""
+    if kind == "gitlab":
+        try:
+            pipe = api_get(kind, path, "/pipelines?ref=main&per_page=1")[0]
+            ci = f"main 파이프라인 {pipe['status']}"
+            if pipe["status"] == "failed":
+                reasons = {j.get("failure_reason") for j in api_get(kind, path, f"/pipelines/{pipe['id']}/jobs") if j.get("status") == "failed"}
+                ci += f"({', '.join(r for r in reasons if r)})" + (" — CI 분 소진, 코드 탓 아님(GitLab Pages 는 옛 화면)" if "ci_quota_exceeded" in reasons else "")
+        except (OSError, ValueError, KeyError, IndexError):
+            ci = "CI 상태 못 읽음"
+    print(f"배포: {deploy} · {ci}")
+    if "--no-record" in args or not tid:
+        return
+    now = datetime.now()
+    status = f"선생님({now:%m-%d} 합침 MR !{iid} → {str(mr.get('merge_sha') or '')[:7]}, {deploy}. 공통 시험 🧪 {detail or '합친 뒤 확인'}. 선생님 실기기 확인 ⏳)"
+    lines = [f"- {now:%Y-%m-%d %H:%M} {tid} 합침 (MR !{iid}, 가지 마지막 커밋 {str(mr.get('sha') or '')[:8]}, 합친 커밋 {str(mr.get('merge_sha') or '')[:8]}) — finish",
+             f"- {now:%Y-%m-%d %H:%M} {tid} 배포 확인 — {deploy} · {ci}. 남은 것: 선생님 실기기 확인 ⏳"]
+    try:
+        print(f"기록: TASKS {tid} 「선생님」·일지 — main 커밋 {record(repo, tid, status, lines)}")
+    except (RuntimeError, ValueError) as exc:
+        print(f"⚠ 기록 못 함: {exc} — 손으로 TASKS·일지")

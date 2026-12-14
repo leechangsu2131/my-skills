@@ -505,6 +505,8 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
         return "선생님 판단 칸 — 선생님이 고른 뒤 상위가 send --judged 로"
     if not draft["text"]:
         return "보낼 글이 비어 있음"
+    if not judged and no_ask(draft["text"]):
+        return "할 일 없는 글(감사·확인·'하지 마세요'만) — 작업자는 새 지시가 없으면 원래 아무것도 안 함. 보내지 않음(ISSUE-046)"
     missing = [f for f in draft.get("files") or [] if not Path(f).is_absolute() or not Path(f).is_file()]
     if missing:   # 파일 첨부(크롬 프로필 ISSUE-105) — 절대 경로·있는 파일만
         return "첨부 파일을 못 찾음(절대 경로로): " + ", ".join(missing)
@@ -538,6 +540,48 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
     if draft["url"] != NEW_CHAT and card.get("can_reply") is False:
         return "매니저가 이 창에는 답을 못 보낸다고 함"
     return ""
+
+
+def no_ask(text: str) -> bool:
+    """금지 문구를 뺀 뒤 지시·요청 표지가 없는 글인지 판단한다(ISSUE-046)."""
+    cleaned = re.sub(r"(하지|건드리지|고치지|수정하지|열지|누르지)\s*(?:마세요|말아\s*주세요|말\s*것|마)", " ", text or "")
+    if re.fullmatch(r"\s*(?:계속|다음|이어서)\s*[.!。！?？]*\s*", cleaned):
+        return False
+    return not bool(re.search(r"\[상태\]|[?？]|주세요|해\s*줘(?!서)|하세요|부탁|알려|보고|골라|정해|시작|이어서|이어\s*가|맡아|해라|하라|하자|합시다|진행해|해\s*봐", cleaned))
+
+
+def sent_entries_since(since: datetime | None) -> list[dict]:
+    """sent.log의 시각·작업자·본문 항목. 제목을 현황판 그룹의 카드 이름과 맞춘다."""
+    path = data_dir(SKILL) / "sent.log"
+    if not path.is_file():
+        return []
+    cutoff = since or (datetime.now() - timedelta(hours=3))
+    raw = path.read_text(encoding="utf-8", errors="replace").strip()
+    out = []
+    for block in re.split(r"\n{2,}(?=\[\d{4}-\d\d-\d\d \d\d:\d\d\] )", raw):
+        lines = block.lstrip().splitlines()
+        if not lines:
+            continue
+        m = re.match(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d)\]\s+(.+?)\s+(https?://\S+|새 채팅)\s*$", lines[0])
+        if not m:
+            continue
+        try:
+            sent_at = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+        if sent_at < cutoff:
+            continue
+        out.append({"time": m.group(1), "name": m.group(2).strip(), "text": "\n".join(lines[1:-1]).strip(),
+                    "new_chat": m.group(3) == "새 채팅"})
+    return out
+
+
+def assigned_count(entries: list[dict]) -> int:
+    """이번 바퀴 실제 작업을 맡긴 글 수(읽기 전용·무요청·작업 번호 없는 글은 제외)."""
+    readonly = re.compile(r"읽기\s*전용|읽기만|읽고만|수정하지\s*말|고치지\s*말|건드리지\s*말|파일·MR·댓글은 수정하지")
+    return sum(1 for e in entries if not no_ask(e.get("text", ""))
+               and not readonly.search(e.get("text", ""))
+               and (e.get("new_chat") or re.search(r"T\d+|새 채팅", e.get("text", ""))))
 
 
 def wait_result(hwnd: int, seq0: int, timeout_s: float) -> str:
@@ -961,6 +1005,35 @@ def cmd_check(group: str, path: Path) -> None:
                          mt(Path(__file__).resolve().parent / "KNOWHOW.md"), drafts,
                          len(unread_notes(notes.read_text(encoding="utf-8"))) if notes.is_file() else 0, answers)
     found = check_sent_claims(text, sent_since(since)) + unmarked_sent(drafts) + found
+    entries = sent_entries_since(since)
+    state = None
+    try:
+        state = only_groups(call("GET", "/api/state"), [group])
+    except Exception:  # ManagerOff 등 — sent.log 검사는 계속하고 idle 검사만 건너뜀
+        state = None
+    cards = {str(c.get("name")): g.get("name", "") for g in (state or {}).get("groups", [])
+             for c in g.get("cards") or []}
+    scoped_entries = [e for e in entries if not cards or cards.get(e["name"]) in (None, group)]
+    for e in scoped_entries:
+        if no_ask(e["text"]):
+            found.append(f"⚠ [할 일 없는 글] {e['time']} {e['name']}: {short(e['text'], 60)} — 이런 글은 보내지 않는다(원칙 1·2)")
+    readonly_count = sum(1 for e in scoped_entries if re.search(r"읽기\s*전용|읽기만|읽고만|수정하지\s*말|고치지\s*말|건드리지\s*말|파일·MR·댓글은 수정하지", e["text"]))
+    if readonly_count:
+        found.append(f"ℹ 이번 바퀴 읽기만 맡긴 글 {readonly_count}건")
+    if state is None:
+        found.append("ℹ 현황판에 못 붙어 노는 작업자 검사는 건너뜀")
+    else:
+        idle = idle_section(state, _recent(state))
+        group_idle = next((line for line in idle if line.startswith(f"### {group} — 놀고 있는 ")), "")
+        assigned = assigned_count(scoped_entries)
+        m = re.search(r"놀고 있는 (\d+):\s*(.*)", group_idle)
+        if m and assigned == 0:
+            # 무조건 맡기라는 것은 아니다(선생님 12-15) — 보고에 「쉬게 둠: 이름 — 까닭」이 있으면 통과
+            rest_lines = [ln for ln in text.splitlines() if "쉬게 둠" in ln]
+            names = [re.match(r"[^\s(]+", x.strip()).group(0) for x in m.group(2).split(",") if x.strip()]
+            unexplained = [n for n in names if not any(n in ln for ln in rest_lines)]
+            if unexplained:
+                found.append(f"⚠ [노는 작업자] 바퀴 끝에 쉬는 작업자 {', '.join(unexplained)} 인데 이번 바퀴 새로 맡긴 일 0건 — 적절한 「대기」나 올릴 수 있는 「제안」(작전판 '스스로 정해도 되는 것')이 있으면 맡기고, 쉬게 둘 까닭이 있으면 '남은 일'에 「쉬게 둠: 이름 — 까닭」(원칙 2, 선생님 12-15 '무조건은 아님')")
     warns = [x for x in found if x.startswith("⚠")]
     print(f"보고 점검: {path.name}")
     print("\n".join(found) if found else "")
@@ -1241,8 +1314,12 @@ def idle_section(state: dict, recent: dict[str, str] | None = None) -> list[str]
             out.append(f"- 맡길 일 {r.get('id', '')} [{r.get('status', '')}] {short(r.get('text', ''), 100)}")
         for r in side[:3]:
             out.append(f"- 곁일(검토) {r.get('id', '')} {short(r.get('text', ''), 100)}")
+        props = [r for r in rows if _head(r.get("status", "")) == "제안" and not r.get("worker")]
+        for r in ([] if todo else props[:3]):
+            out.append(f"- 올릴 만한 제안 {r.get('id', '')} {short(r.get('text', ''), 100)}")
         if not (todo or side):
-            out.append("- 작업표에 아무도 안 맡은 대기·검토가 없음 — 작전판 '다음 할 일'을 보거나 그대로 둠")
+            out.append("- 대기·검토가 없음 — 작전판 '스스로 정해도 되는 것'대로 적절한 「제안」을 「대기」로 올려 맡기거나, "
+                       "쉬게 둘 까닭이 있으면 보고 '남은 일'에 「쉬게 둠: 이름 — 까닭」(ISSUE-046)")
     return out
 
 

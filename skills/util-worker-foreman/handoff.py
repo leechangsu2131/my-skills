@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
@@ -246,15 +247,191 @@ def gh_token() -> str:
     return _GH_TOKEN[0]
 
 
-def api_get(kind: str, path: str, rest: str) -> object:
-    base = (f"https://gitlab.com/api/v4/projects/{urllib.parse.quote(path, safe='')}" if kind == "gitlab"
+def gitlab_token() -> str:
+    """GitLab API 토큰은 환경에서만 읽고 출력·기록하지 않는다."""
+    return os.environ.get("GITLAB_TOKEN", "")
+
+
+def _api_base(kind: str, path: str) -> str:
+    return (f"https://gitlab.com/api/v4/projects/{urllib.parse.quote(path, safe='')}" if kind == "gitlab"
             else f"https://api.github.com/repos/{path}")
+
+
+def _api_headers(kind: str) -> dict[str, str]:
     headers = {"User-Agent": "my-skills-foreman"}
-    if kind == "github" and gh_token():
+    if kind == "gitlab" and gitlab_token():
+        headers["PRIVATE-TOKEN"] = gitlab_token()
+    elif kind == "github" and gh_token():
         headers["Authorization"] = "Bearer " + gh_token()
-    req = urllib.request.Request(base + rest, headers=headers)
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.loads(r.read().decode("utf-8"))
+    return headers
+
+
+def _http_error(exc: urllib.error.HTTPError) -> RuntimeError:
+    try:
+        payload = json.loads(exc.read().decode("utf-8", errors="replace"))
+        message = payload.get("message", "") if isinstance(payload, dict) else ""
+        if isinstance(message, list):
+            message = "; ".join(map(str, message))
+    except (ValueError, OSError):
+        message = ""
+    safe_message = str(message).replace(gitlab_token(), "[숨김]") if gitlab_token() else str(message)
+    return RuntimeError(f"HTTP {exc.code}" + (f": {fm.short(safe_message, 300)}" if safe_message else ""))
+
+
+def _open_json(req: urllib.request.Request) -> object:
+    """요청 하나. 429(요청 많음)면 Retry-After(없으면 30초)만큼 쉬고 세 번까지 다시(12-15 홈페이지 합치기 중 겪음)."""
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                raw = r.read()
+                return json.loads(raw.decode("utf-8")) if raw else {}
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429 and attempt < 3:
+                _sleep(float((exc.headers or {}).get("Retry-After") or 30))
+                continue
+            raise _http_error(exc) from None
+    return {}
+
+
+def api_get(kind: str, path: str, rest: str) -> object:
+    return _open_json(urllib.request.Request(_api_base(kind, path) + rest, headers=_api_headers(kind)))
+
+
+def api_send(kind: str, path: str, method: str, rest: str, data: dict | None) -> object:
+    body = json.dumps(data).encode("utf-8") if data is not None else None
+    headers = _api_headers(kind)
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    return _open_json(urllib.request.Request(_api_base(kind, path) + rest, data=body, headers=headers, method=method))
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _merge_status(mr: dict) -> str:
+    return str(mr.get("detailed_merge_status") or mr.get("mergeable") or "unchecked")
+
+
+def _merge_block(status: str) -> str:
+    todo = {
+        "ci_must_pass": "CI 통과를 기다린 뒤 finish 다시",
+        "ci_still_running": "CI 가 아직 돈다 — 끝난 뒤 finish 다시",
+        "not_approved": "필요한 승인을 받은 뒤 finish 다시",
+        "draft_status": "초안을 해제한 뒤 finish 다시",
+        "discussions_not_resolved": "열린 토론을 해결한 뒤 finish 다시",
+        "not_open": "열린 MR 이 아니다 — 상태를 확인",
+        "jira_association_missing": "필요한 Jira 연결을 확인한 뒤 finish 다시",
+        "unchecked": "GitLab 이 병합 가능 상태를 아직 계산하지 못함 — 잠시 뒤 finish 다시",
+        "checking": "GitLab 이 병합 가능 상태를 확인 중 — 잠시 뒤 finish 다시",
+        "preparing": "GitLab 이 병합을 준비 중 — 잠시 뒤 finish 다시",
+        "approvals_syncing": "승인 상태를 동기화 중 — 잠시 뒤 finish 다시",
+        "rebase_in_progress": "rebase 가 진행 중 — 끝난 뒤 finish 다시",
+    }
+    return todo.get(status, f"상태 {status} — GitLab 에서 조건을 확인한 뒤 finish 다시")
+
+
+PENDING = {"unchecked", "checking", "preparing", "approvals_syncing", "rebase_in_progress"}
+TAKE_MAIN = {"docs/TASKS.md"}            # 작업 가지는 표를 고치지 않는다(WORKER_GUIDE) → main 판
+KEEP_BOTH = {"ISSUE_LOG.md"}             # 맨 위에 서로 기록을 더해 생긴 충돌 → 둘 다 살림(12-15 !69)
+
+
+def _auto_fixable(f: str) -> bool:
+    return f in TAKE_MAIN or f in KEEP_BOTH or f.startswith("docs/worklog/")
+
+
+def _wait_status(path: str, iid: int, seconds: float = 90) -> dict:
+    """다시 계산은 한 번만 부탁하고(매번 부탁하면 429), 그 뒤로는 그냥 읽으며 기다린다."""
+    cur = api_get("gitlab", path, f"/merge_requests/{iid}?with_merge_status_recheck=true")
+    end = time.monotonic() + seconds
+    while _merge_status(cur) in PENDING and time.monotonic() < end:
+        _sleep(5)
+        cur = api_get("gitlab", path, f"/merge_requests/{iid}")
+    return cur
+
+
+def _put_merge(path: str, iid: int, sha: str) -> dict:
+    api_send("gitlab", path, "PUT", f"/merge_requests/{iid}/merge",
+             {"sha": sha, "should_remove_source_branch": True, "squash": False})
+    return get_mr("gitlab", path, iid)
+
+
+def _merge_mr(repo: Path, path: str, mr: dict, fixed: bool = False) -> dict:
+    """GITLAB_TOKEN 으로 합친다. sha 는 시험한 가지 머리(그사이 누가 올렸으면 GitLab 이 거절)."""
+    iid = mr["iid"]
+    cur = _wait_status(path, iid)
+    status = _merge_status(cur)
+    if status == "mergeable":
+        return _put_merge(path, iid, mr["sha"])
+    if status in {"conflict", "has_conflicts"} or cur.get("has_conflicts"):
+        branch = mr.get("branch") or ""
+        files = conflict_files(repo, branch)
+        if fixed or not files or not all(_auto_fixable(f) for f in files):
+            listing = ", ".join(files) if files else "충돌 파일을 확인하지 못함"
+            raise RuntimeError(f"충돌 파일: {listing} — 작업자에게 충돌 해결을 돌려보내세요")
+        new_sha = fix_log_conflicts(repo, branch, _tid_from_mr(mr), files)
+        return _merge_mr(repo, path, {**mr, "sha": new_sha}, fixed=True)
+    if status == "need_rebase" and not fixed:
+        api_send("gitlab", path, "PUT", f"/merge_requests/{iid}/rebase", None)
+        _sleep(5)
+        cur = _wait_status(path, iid)
+        if _merge_status(cur) == "mergeable":
+            return _put_merge(path, iid, cur.get("sha") or mr["sha"])
+        status = _merge_status(cur)
+    raise RuntimeError(_merge_block(status))
+
+
+def _tid_from_mr(mr: dict) -> str:
+    m = re.search(r"task/(T\d+)", mr.get("branch") or "") or re.search(r"\b(T\d+)\b", mr.get("title", ""))
+    return m.group(1) if m else "unknown"
+
+
+def conflict_files(repo: Path, branch: str) -> list[str]:
+    """임시 작업 폴더(origin/main)에서 가지를 합쳐 보아 충돌 파일 목록."""
+    tmp = Path(tempfile.mkdtemp(prefix="finish-conflict-"))
+    try:
+        git(repo, "fetch", "-q", "origin", "main", branch)
+        git(repo, "worktree", "add", "--detach", str(tmp), "origin/main")
+        git(tmp, "merge", "--no-commit", "--no-ff", f"origin/{branch}", check=False)
+        return sorted(git(tmp, "diff", "--name-only", "--diff-filter=U", check=False).splitlines())
+    finally:
+        subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(tmp)], capture_output=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def keep_both(text: str) -> str:
+    """충돌 표시 줄만 지워 양쪽 기록을 모두 남긴다(줄 끝 \r 은 그대로)."""
+    marks = ("<<<<<<< ", ">>>>>>> ")
+    return "\n".join(ln for ln in text.split("\n") if not (ln.startswith(marks) or ln.rstrip("\r") == "======="))
+
+
+def fix_log_conflicts(repo: Path, branch: str, tid: str, files: list[str]) -> str:
+    """가지에 최신 main 을 합치고 기록 파일 충돌만 푼다 — TASKS 는 main 판, 기록은 둘 다. 강제 아닌 push. 새 머리 sha."""
+    tmp = Path(tempfile.mkdtemp(prefix="finish-logs-"))
+    try:
+        git(repo, "fetch", "-q", "origin", "main", branch)
+        git(repo, "worktree", "add", "--detach", str(tmp), f"origin/{branch}")
+        git(tmp, "-c", "merge.conflictStyle=merge", "merge", "--no-ff", "--no-commit", "origin/main", check=False)
+        for f in files:
+            if f in TAKE_MAIN:
+                git(tmp, "checkout", "--theirs", "--", f)   # 가지에서 main 을 합치는 중 → theirs = main
+            else:
+                p = tmp / f
+                p.write_bytes(keep_both(p.read_bytes().decode("utf-8")).encode("utf-8"))
+            git(tmp, "add", f)
+        left = git(tmp, "diff", "--name-only", "--diff-filter=U", check=False).strip()
+        if left:
+            raise RuntimeError(f"충돌이 남음: {left} — 작업자에게 돌려보내세요")
+        git(tmp, "commit", "-q", "-m", f"[claude-code] {tid} 최신 main 합침 — 기록 충돌만 풂(TASKS 는 main 판, 기록은 둘 다)")
+        git(tmp, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+        return git(tmp, "rev-parse", "HEAD").strip()
+    finally:
+        subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(tmp)], capture_output=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def merge_gitlab(repo: Path, path: str, mr: dict) -> dict:
+    return _merge_mr(repo, path, mr)
 
 
 def find_mrs(kind: str, path: str, branch: str) -> list[dict]:
@@ -481,7 +658,7 @@ def hub_links(root: Path, new_pages: list[str]) -> list[str]:
     return missing
 
 
-MERGE_TEXT = """claude-code 가 PC 에서 MR !{iid} 공통 시험을 돌렸고 통과했습니다({detail}).
+MERGE_TEXT = """GITLAB_TOKEN 이 없어 작업자가 합치기를 진행합니다. claude-code 가 PC 에서 MR !{iid} 공통 시험을 돌렸고 통과했습니다({detail}).
 **합치기만** 부탁해요: MR !{iid} 를 합치기 기능으로 `sha={sha}`, `squash=false`, `should_remove_source_branch=true`.
 다른 것은 읽지 말고 고치지 마세요 — TASKS·일지 정리와 배포 확인은 claude-code 가 합니다.
 
@@ -490,7 +667,7 @@ MERGE_TEXT = """claude-code 가 PC 에서 MR !{iid} 공통 시험을 돌렸고 �
 
 def merge_draft(card: dict, iid: int, sha: str, detail: str, title: str) -> str:
     return (f"\n## {card.get('name')}\n- 프로필: {card.get('key', '')}\n- 대화: {fm.chat_of(card)[0] or fm.NEW_CHAT}\n"
-            f"- 상태: finish 가 만듦\n- 까닭: 총괄 finish — MR !{iid}({fm.short(title, 40)}) 공통 시험 통과, 교사 PC 는 GitLab 로그인이 없어 합치기만 부탁\n"
+            f"- 상태: finish 가 만듦\n- 까닭: 총괄 finish — MR !{iid}({fm.short(title, 40)}) 공통 시험 통과, 교사 PC 에 GITLAB_TOKEN 이 없어 합치기만 부탁\n"
             f"- 승인: [x]\n\n```글\n{MERGE_TEXT.format(iid=iid, sha=sha, detail=detail)}\n```\n")
 
 
@@ -567,6 +744,8 @@ def cmd_finish(args: list[str]) -> None:
         files = changed_files(repo, mr["sha"])
         pages = pages_opt or [f for s, f in files if f.endswith(".html") and s != "D" and not f.startswith("docs/")]
         new_pages = [f for s, f in files if s == "A" and f.endswith(".html") and "/" not in f]
+        if tid and any(f == "docs/TASKS.md" for _, f in files):
+            print("⚠ 가지가 docs/TASKS.md 를 고침 — 안내서상 금지, 충돌하면 합칠 때 main 판으로 맞춤")
         tasks_now = tasks_status(git(repo, "show", "origin/main:docs/TASKS.md", check=False), tid) if tid else ""
         if tid and not tasks_now.startswith("검토"):
             print(f"⚠ TASKS {tid} 상태가 「검토」가 아님: {tasks_now or '(줄 없음)'} — 진행 중인 가지는 합치지 않는다(안내서 9번). 멈춤.")
@@ -588,13 +767,18 @@ def cmd_finish(args: list[str]) -> None:
         print("✅ 공통 시험 통과 (" + detail + ") — 정답 흐름 같은 그 페이지만의 시험은 총괄이 따로 본다")
         if "--no-merge" in args:
             return
+        if kind == "gitlab" and gitlab_token():
+            try:
+                mr = merge_gitlab(repo, path, mr)
+            except RuntimeError as exc:
+                sys.exit(str(exc))
         if kind == "github" and shutil.which("gh"):   # GitHub 는 이 PC 의 gh 로그인으로 직접 합침(교사 PC 총괄, my-skills 규칙)
             r = subprocess.run(["gh", "pr", "merge", str(iid), "--repo", path, "--merge", "--match-head-commit", mr["sha"],
                                 "--delete-branch"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
             if r.returncode:
                 sys.exit(f"gh 로 합치지 못함: {fm.short(r.stderr.strip(), 200)}")
             mr = get_mr(kind, path, iid)
-        if mr["state"] == "opened":
+        if mr["state"] == "opened" and not (kind == "gitlab" and gitlab_token()):
             state = fm.call("GET", "/api/state")
             card = card_by_worker(state, opt("--worker") or worker_of_title(mr["title"]))
             if not card:

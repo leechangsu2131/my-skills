@@ -50,6 +50,18 @@ python skills/util-ai-delegate/delegate.py run --cd C:\경로\my-skills --write 
 
 `--full` 은 보호 장치 없이 돌린다(9222 Chrome 조작·공유기 설정·PC 명령이 필요한 일). **저장소 코드를 고치고 시험을 돌리는 일도 `--full`** — `--write` 만으로는 이 PC 에서 Codex 가 파일 읽는 명령부터 `approval request failed`, 안티그래비티는 명령 권한 자동 거절로 아무것도 못 한다(12-13). 그래서 따로 만든 작업 폴더(`git worktree`)에서 돌리고 커밋은 총괄이 검토 뒤에. `--write`를 생략하면 Codex는 읽기 전용으로 실행한다. 계정 추가(`add`·`add-all`) 때 로그인은 그 계정의 크롬 프로필 창에서 `login_clicker.py`가 대신 누른다. Codex와 Antigravity 모두 사람 손이 필요 없다(12-12 확인).
 
+## Codex 앱 대화 이어 쓰기 — `continue` (ISSUE-011)
+선생님이 Codex 앱에서 돌리던 대화(작업반장 바퀴 등)가 사용량으로 끊겼을 때, 앱의 **같은 대화**에 이어 쓴다. 선생님은 나중에 앱에서 그 대화를 읽고 이어 말할 수 있다.
+```
+python skills/util-ai-delegate/delegate.py continue --prompt "이어서" --switch --dry-run   # 고른 대화·상태·쓸 계정 순서만
+python skills/util-ai-delegate/delegate.py continue --prompt "이어서" --switch             # 끊긴 계정 막힘 기록 → 다음 계정 끼우고 이어 씀
+python skills/util-ai-delegate/delegate.py continue --thread 2 --prompt-file 지시.md        # 다른 대화(목록 번호·id)
+python skills/util-ai-delegate/delegate.py app-account [이름|--next|--restore]             # 앱 로그인 계정 보기·바꾸기·원래대로
+```
+- 앱이 그 대화를 **도는 중**이면 손대지 않는다(겹치면 대화가 깨짐).
+- 계정을 바꾸면 열려 있는 Codex 앱은 다시 열어야 바뀐 계정을 쓴다. 원래 앱 계정은 `app-auth/original.json` 에 한 번만 백업 — `--restore` 로 되돌림.
+- 대화 읽기·평가는 작업반장 `codex_log.py`.
+
 ## 외출 중 돌리기 (12-12 첫 시험)
 
 ```powershell

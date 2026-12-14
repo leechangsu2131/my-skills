@@ -357,3 +357,117 @@ def test_shared_block_keeps_human_text_and_replaces_old_block():
     again = d.merge_shared_block(mine, "B")
     assert again.startswith("내 지침") and "B" in again and "\nA\n" not in again
     assert again.count(d.SHARED_BEGIN) == 1
+
+
+# ── Codex 앱 대화 이어 쓰기(continue)·앱 계정(app-account) ──
+import base64 as _b64
+import json as _json
+import sqlite3 as _sq
+
+
+def _jwt(email):
+    body = _b64.urlsafe_b64encode(_json.dumps({"email": email}).encode()).decode().rstrip("=")
+    return f"hdr.{body}.sig-SECRET"
+
+
+def _auth(path, email):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_json.dumps({"tokens": {"id_token": _jwt(email), "access_token": "TOKEN-SECRET"}}), encoding="utf-8")
+
+
+def app_setup(monkeypatch, tmp_path, end_events, accounts=("b1", "b2")):
+    use_tmp_data(monkeypatch, tmp_path)
+    home = tmp_path / "dot-codex"
+    home.mkdir()
+    monkeypatch.setattr(d, "_app_home", lambda: home)
+    _auth(home / "auth.json", "me@x")
+    rollout = tmp_path / "rollout.jsonl"
+    rows = [{"timestamp": t, "type": "event_msg", "payload": p} for t, p in end_events]
+    rollout.write_text("\n".join(_json.dumps(r) for r in rows), encoding="utf-8")
+    con = _sq.connect(home / "state_5.sqlite")
+    con.execute("create table threads (id text, rollout_path text, cwd text, title text, updated_at int, archived int)")
+    con.execute("insert into threads values ('old','x','\\\\?\\C:\\nope','다른 일',1,0)")
+    con.execute("insert into threads values ('T1', ?, ?, '/worker-foreman 홈페이지', 2, 0)", ("\\\\?\\" + str(rollout), str(tmp_path)))
+    con.commit(); con.close()
+    state = d._state()
+    for n in accounts:
+        state["codex"][n] = {"email": "", "paused_until": None, "last_used": None, "status": "ok"}
+        _auth(tmp_path / d.SKILL / "accounts" / "codex" / n / "auth.json", f"{n}@x")
+    d._save(state)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    return home, rollout
+
+
+LIMIT = ("2026-12-14T22:42:00Z", {"type": "task_complete", "error": {"message": "You've hit your usage limit. try again at Dec 22nd, 2026 1:21 PM."}})
+
+
+def test_threads_pick_foreman_and_strip_prefix(monkeypatch, tmp_path):
+    app_setup(monkeypatch, tmp_path, [LIMIT])
+    rows = d._app_threads()
+    assert rows[0]["id"] == "T1" and not rows[0]["rollout_path"].startswith("\\\\?\\")
+
+
+def test_thread_state_running_stale_and_limit(monkeypatch, tmp_path):
+    p = tmp_path / "r.jsonl"
+    now = datetime.now(timezone.utc)
+    p.write_text(_json.dumps({"type": "event_msg", "timestamp": now.isoformat(), "payload": {"type": "task_started"}}), encoding="utf-8")
+    assert d._thread_state(p)[0] == "도는 중"
+    p.write_text(_json.dumps({"type": "event_msg", "timestamp": (now - timedelta(hours=1)).isoformat(), "payload": {"type": "task_started"}}), encoding="utf-8")
+    assert d._thread_state(p)[0] == "멈춤"
+    p.write_text(_json.dumps({"type": "event_msg", "timestamp": "2026-12-14T22:42:00Z", "payload": LIMIT[1]}), encoding="utf-8")
+    assert d._thread_state(p)[0] == "사용량 끊김"
+
+
+def test_running_thread_is_not_touched(monkeypatch, tmp_path):
+    app_setup(monkeypatch, tmp_path, [(datetime.now(timezone.utc).isoformat(), {"type": "task_started"})])
+    monkeypatch.setattr(d, "_run_process", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not run")))
+    assert d.main(["continue", "--prompt", "이어서", "--switch"]) == 2
+
+
+def test_limit_switches_account_and_resumes_same_thread(monkeypatch, tmp_path, capsys):
+    home, rollout = app_setup(monkeypatch, tmp_path, [LIMIT])
+    seen = []
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        seen.append((cmd, env["CODEX_HOME"], _json.loads((home / "auth.json").read_text())["tokens"]["id_token"]))
+        if len(seen) == 1:   # 첫 계정도 막힘 → 다음 계정
+            return 1, "", "ERROR: You've hit your usage limit. try again at Dec 22nd, 2026 1:21 PM."
+        open(cmd[cmd.index("-o") + 1], "w", encoding="utf-8").write("이어서 끝냄")
+        with open(rollout, "a", encoding="utf-8") as f:
+            f.write("\n" + _json.dumps({"type": "event_msg", "timestamp": "2026-12-15T09:00:00Z", "payload": {"type": "task_complete"}}))
+        return 0, "", ""
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["continue", "--prompt", "이어서", "--switch"]) == 0
+    assert [c[0][1:3] for c in seen] == [["exec", "resume"]] * 2 and all("T1" in c[0] for c in seen)
+    assert seen[0][1] == str(home) and _jwt("b1@x") == seen[0][2] and _jwt("b2@x") == seen[1][2]
+    st = d._state()
+    assert st["app_account"] == "b2" and st["codex"]["default"]["paused_until"] and st["codex"]["b1"]["paused_until"]
+    backups = tmp_path / d.SKILL / "app-auth"
+    assert _jwt("me@x") in (backups / "original.json").read_text()
+    out = capsys.readouterr().out
+    assert "이어서 끝냄" in out and "b2@x" in out and "SECRET" not in out
+
+
+def test_limit_without_switch_does_not_change_account(monkeypatch, tmp_path, capsys):
+    home, _ = app_setup(monkeypatch, tmp_path, [LIMIT])
+    monkeypatch.setattr(d, "_run_process", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not run")))
+    assert d.main(["continue", "--prompt", "이어서"]) == 3
+    assert _jwt("me@x") in (home / "auth.json").read_text()
+
+
+def test_same_email_account_is_skipped_and_restore(monkeypatch, tmp_path, capsys):
+    home, _ = app_setup(monkeypatch, tmp_path, [LIMIT], accounts=("dup", "b2"))
+    _auth(tmp_path / d.SKILL / "accounts" / "codex" / "dup" / "auth.json", "me@x")   # 앱 계정과 같은 사람
+    assert d._next_accounts(d._state(), "default") == ["b2"]
+    assert d.main(["app-account", "--next"]) == 0 and _jwt("b2@x") in (home / "auth.json").read_text()
+    assert d.main(["app-account", "--restore"]) == 0 and _jwt("me@x") in (home / "auth.json").read_text()
+    assert d._state()["app_account"] == "default"
+    assert "SECRET" not in capsys.readouterr().out
+
+
+def test_dry_run_changes_nothing(monkeypatch, tmp_path, capsys):
+    home, _ = app_setup(monkeypatch, tmp_path, [LIMIT])
+    assert d.main(["continue", "--prompt", "이어서", "--switch", "--dry-run"]) == 0
+    assert d._state()["codex"]["default"]["paused_until"] is None and _jwt("me@x") in (home / "auth.json").read_text()
+    assert "쓸 계정 순서: b1, b2" in capsys.readouterr().out

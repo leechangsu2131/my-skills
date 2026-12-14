@@ -14,6 +14,7 @@
 - **원인**: 파일을 넣는 길이 파일 선택 창(사람·화면 조작)밖에 없다고 봄.
 - **해결**: 탐색기 '복사'와 같은 **파일 목록(CF_HDROP)을 클립보드에 넣고 입력칸에 Ctrl+V** 하면 claude.ai 가 첨부한다 — 글을 넣는 방식(클립보드+Ctrl+V)과 같은 길. `set_clipboard_files` · `attach_files`(칩 `'<이름> 삭제'`·`'<이름> 추가됨'`이 다 뜰 때까지 90초) · `type_and_send(files=)`. 현황판 `reply`·`new_chat` 이 `files`(절대 경로, 10개까지)를 받고, 작업반장 초안에 `- 첨부: 경로; 경로` 줄.
 - **시험**: Edge·네이버 창에서 실제로 — 작은 글 파일, 검사지 PDF 3개(5.7MB) 3.7초에 첨부 → `'<이름> 삭제'` 단추 Invoke 로 다시 지움. `test_attach_files.py`(요청 files 거르기·없는 파일), 작업반장 `test_handoff.py`(첨부 줄 읽기·없는 파일·상대 경로 막음). util-chrome-profiles 238 passed(원래 실패 1 그대로), 작업반장 60 passed.
+- **첫 실제 사용에서 빠짐(12-14 14:44, 176 T123)**: 글만 가고 파일은 안 감 — 현황판 `dashboard.py` 가 요청에서 **아는 칸만 골라** 큐에 넣어 `files` 를 버렸다(매니저 쪽 `_req_files` 는 빈 목록). `dashboard._files`(있는 절대 경로만, 10개)로 `reply`·`new_chat` 에 넘김, `test_dashboard.py` 더함. 매니저 로그 '맡기기 … · 파일 N개' 가 없으면 파일이 안 간 것.
 - **주의**: 선생님이 키보드·마우스를 쓰는 중이면 창을 앞으로 못 가져와 '입력칸에 초점을 못 줌' — 매니저는 `when_idle` 로 손 뗄 때를 기다리니 현황판 경로로 보낼 것(직접 스크립트로 부르지 말 것).
 - → 노하우: KNOWHOW §3 '글 보내기' 줄에 합침, 작업반장 SKILL.md '초안 쓰는 기준'
 - **관련 파일**: `chrome_profiles.py`, `test_attach_files.py`, `test_chrome_profiles_ui.py`(가짜 함수 인자), 작업반장 `foreman.py`·`test_handoff.py`

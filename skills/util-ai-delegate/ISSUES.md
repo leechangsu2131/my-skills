@@ -9,7 +9,8 @@
 - **만든 것**: `continue`(대화는 `~/.codex/state_*.sqlite` threads 에서 최근 작업반장 것, 앱이 도는 중이면 손대지 않음 — 30분 넘게 그대로면 멈춘 것으로) · 끊기면 그 계정 `paused_until` → `--switch` 면 `accounts/codex/<이름>/auth.json` 을 `~/.codex/auth.json` 에 끼워 같은 글로 다시(계정 5개까지, 지금 앱 계정과 같은 이메일은 뺌) · `app-account [이름|--next|--restore]` · 원래 앱 계정은 `app-auth/original.json` 에 한 번만 백업. 토큰은 안 찍고 이메일만. 상태 파일에 `app_account` 칸을 남김(전에는 `_state()` 가 엔진 칸만 남겨 버려졌음).
 - **덧(총괄)**: 지시를 받은 Codex 계정이 만들다 사용량으로 끊겨(60k 토큰) 총괄이 마무리했다. 계정들이 12-22 무렵 같이 풀리는 것을 보면 무료 Codex 몫은 주 단위로 보임.
 - **첫 실제 시험(12-15 08:0x)**: 다섯 계정을 차례로 바꿨지만 모두 '끊김'으로 처리 — 버그: 실행 뒤 대화 상태를 볼 때 실행 전의 07:42 끊김 기록을 다시 읽음(그래서 다섯 계정에 같은 22일 13:21 이 적힘). 고침: 실행 뒤에 새로 쓴 줄만 봄(`_thread_state(skip=)`), 새 줄이 없으면 진짜 오류 글을 보이고 멈춤. 진짜 까닭은 `thread … already has an active writer` — **VS Code Codex 패널(대화 source=vscode)이 그 대화를 열어 두면 CLI 는 이어 쓸 수 없다.** `--remote` 로 앱에 붙는 길은 `~/.codex/app-server-control/app-server-control.sock` 이 없어(os error 10050) 막힘. → active writer 면 계정을 더 바꾸지 않고 "앱에서 다른 대화로 옮기거나 닫은 뒤 다시"(종료 4). 잘못 막힘 적힌 다섯 계정은 `resume` 으로 풂.
-- **남은 것**: 계정을 바꾸면 열려 있는 앱은 다시 열어야 바뀐 계정을 씀. 앱이 열린 채 자기 토큰을 새로 고치면 auth.json 을 덮을 수 있음 — 실제로 쓰며 확인.
+- **앱 끄고 켜기(12-15 선생님 "보인다. 자동으로 끄고 켜는 것도 넣어라")**: 데스크톱 앱(작업표시줄 ChatGPT, `OpenAI.Codex_…\app\ChatGPT.exe`, 대화 source 는 vscode 로 적힘)이 켜져 있으면 선택 안 한 대화도 active writer. 창 닫기는 트레이로 가 소용없고 프로세스를 다 꺼야 함 → 앱 끈 채 07:16 대화에 시험 글 → 한나 계정으로 '이어짐' → 앱 다시 켜니 그 대화 끝에 보임(선생님 확인). `--restart-app`(끄기 → 이어 쓰기 → `shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App` 다시 켜기, 실패해도 켬, 다른 대화가 도는 중이면 안 끔) 실제로 한 번 돌려 '자동 이어짐' 확인. 지금 앱 계정은 로그인 파일 이메일로 알아봄(선생님이 앱에서 바꿔도 맞게).
+- **남은 것**: 계정을 바꾸면 열려 있는 앱은 다시 열어야 바뀐 계정을 씀(`--restart-app` 이면 저절로). 앱이 열린 채 자기 토큰을 새로 고치면 auth.json 을 덮을 수 있음 — 실제로 쓰며 확인.
 
 ### ISSUE-010: 학교 PC 에서 맡기기가 '모든 계정이 막혔거나 로그인되지 않았습니다' (2026-12-14, 총괄)
 - **증상**: 지도서 요약을 `run --engine codex` → exit 3 `codex/default: 2026-12-24`, `--engine agy` → exit 3 `agy/default: 2026-12-17`. `accounts` 에 기본 계정 하나씩뿐.

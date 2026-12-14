@@ -54,11 +54,12 @@ python skills/util-ai-delegate/delegate.py run --cd C:\경로\my-skills --write 
 선생님이 Codex 앱에서 돌리던 대화(작업반장 바퀴 등)가 사용량으로 끊겼을 때, 앱의 **같은 대화**에 이어 쓴다. 선생님은 나중에 앱에서 그 대화를 읽고 이어 말할 수 있다.
 ```
 python skills/util-ai-delegate/delegate.py continue --prompt "이어서" --switch --dry-run   # 고른 대화·상태·쓸 계정 순서만
-python skills/util-ai-delegate/delegate.py continue --prompt "이어서" --switch             # 끊긴 계정 막힘 기록 → 다음 계정 끼우고 이어 씀
+python skills/util-ai-delegate/delegate.py continue --prompt "이어서" --switch --restart-app   # 앱 끄기 → (끊겼으면 다음 계정 끼우고) 이어 씀 → 앱 다시 켜기
 python skills/util-ai-delegate/delegate.py continue --thread 2 --prompt-file 지시.md        # 다른 대화(목록 번호·id)
 python skills/util-ai-delegate/delegate.py app-account [이름|--next|--restore]             # 앱 로그인 계정 보기·바꾸기·원래대로
 ```
 - 앱이 그 대화를 **도는 중**이면 손대지 않는다(겹치면 대화가 깨짐).
+- **Codex 앱이 켜져 있으면 앱 대화는 모두 앱이 붙잡고 있어(active writer) 밖에서 못 쓴다** — 창을 닫아도 트레이에 남음. `--restart-app` 이 앱을 완전히 끄고 이어 쓴 뒤 다시 켠다(실패해도 다시 켬). 앱에서 다른 대화가 도는 중이면 끄지 않고 멈춘다. 앱을 다시 열면 이어 쓴 내용이 그 대화에 보인다(12-15 선생님 확인).
 - 계정을 바꾸면 열려 있는 Codex 앱은 다시 열어야 바뀐 계정을 쓴다. 원래 앱 계정은 `app-auth/original.json` 에 한 번만 백업 — `--restore` 로 되돌림.
 - 대화 읽기·평가는 작업반장 `codex_log.py`.
 

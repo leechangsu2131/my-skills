@@ -463,7 +463,8 @@ def parse_drafts(text: str) -> list[dict]:
         out.append({"title": m.group(1).strip(), "key": field("프로필"), "url": field("대화"), "why": field("까닭"),
                     "approved": bool(re.search(r"^- 승인:\s*\[[xX]\]", body, re.M)),
                     "sent": bool(re.search(r"^- 보냄:", body, re.M)), "sent_at": field("보냄")[:11], "said": field("근거"), "subject": field("제목"), "new_why": field("새 대화인 까닭"),
-                    "status_line": field("상태"), "text": "" if msg == PLACEHOLDER else msg, "start": m.start()})
+                    "status_line": field("상태"), "text": "" if msg == PLACEHOLDER else msg, "start": m.start(),
+                    "files": [f.strip().strip("`\"") for f in field("첨부").split(";") if f.strip()]})
     return out
 
 
@@ -504,6 +505,9 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
         return "선생님 판단 칸 — 선생님이 고른 뒤 상위가 send --judged 로"
     if not draft["text"]:
         return "보낼 글이 비어 있음"
+    missing = [f for f in draft.get("files") or [] if not Path(f).is_absolute() or not Path(f).is_file()]
+    if missing:   # 파일 첨부(크롬 프로필 ISSUE-105) — 절대 경로·있는 파일만
+        return "첨부 파일을 못 찾음(절대 경로로): " + ", ".join(missing)
     if not card:
         return "그 작업자를 현황판에서 못 찾음"
     if not card.get("hwnd"):
@@ -1135,13 +1139,13 @@ def cmd_send(args: list[str]) -> None:
         seq0 = max([n.get("seq", 0) for n in state.get("log", [])] or [0])
         if new:   # 그룹 프로젝트에 새 대화를 열어 첫 메시지(매니저 run_assign, ISSUE-029)
             call("POST", "/api/action", {"action": "new_chat", "key": card["key"], "hwnd": card["hwnd"],
-                                         "text": d["text"], "title": d.get("subject", "")})
+                                         "text": d["text"], "title": d.get("subject", "")} | ({"files": d["files"]} if d.get("files") else {}))
         else:
             call("POST", "/api/action", {"action": "reply", "key": card["key"], "hwnd": card["hwnd"],
-                                         "url": d["url"], "text": d["text"]})
+                                         "url": d["url"], "text": d["text"]} | ({"files": d["files"]} if d.get("files") else {}))
         # 매니저는 손을 뗄 때까지 최대 60초 기다린 뒤 보낸다 — 그보다 짧게 기다리면 보낸 것을 '확인 못 함'으로 보고
         # 다시 보내 두 번 갈 수 있다(ISSUE-021). 입력 시간까지 넉넉히(새 대화는 프로젝트를 찾아가니 더).
-        result = wait_result(int(card["hwnd"]), seq0, 180 if new else 100)
+        result = wait_result(int(card["hwnd"]), seq0, (180 if new else 100) + 60 * bool(d.get("files")))   # 첨부 올리기 몫
         if new and "첫 메시지를 보냈습니다" in result:
             result = "✉ " + result
         with open(data_dir(SKILL) / "sent.log", "a", encoding="utf-8") as f:

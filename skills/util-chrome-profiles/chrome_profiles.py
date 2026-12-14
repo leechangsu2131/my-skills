@@ -1968,9 +1968,75 @@ def is_streaming(hwnd: int) -> bool:
     return bool(doc and _has_visible_button(doc, auto, client, STOP_NAMES))
 
 
-def type_and_send(hwnd: int, control, text: str, send: bool = True) -> bool:
-    """입력칸에 초점 → 칸 안 글을 모두 바꿔(남은 초안 지움) text 붙여넣기 → Enter. 키마다 맨 앞 창 확인.
-    send=False 면 붙여넣기까지만(파일 첨부 뒤 사람이 보냄 — 맡기기 ISSUE-048)."""
+def set_clipboard_files(paths: list[str]) -> None:
+    """탐색기 '복사'처럼 파일 목록(CF_HDROP)을 클립보드에 — 입력칸에 Ctrl+V 하면 claude.ai 가 첨부한다(ISSUE-105)."""
+    import struct
+    data = struct.pack("IiiII", 20, 0, 0, 0, 1) + ("\0".join(paths) + "\0\0").encode("utf-16-le")
+    win32clipboard.OpenClipboard()
+    try:
+        win32clipboard.EmptyClipboard()
+        win32clipboard.SetClipboardData(win32con.CF_HDROP, data)
+    finally:
+        win32clipboard.CloseClipboard()
+
+
+def _req_files(req: dict) -> list[str]:
+    """현황판 요청의 files(절대 경로 목록, 최대 10개) — 문자열이 아니거나 없는 파일은 attach_files 가 걸러 알린다."""
+    files = req.get("files") or []
+    return [str(f) for f in files if isinstance(f, str) and f.strip()][:10] if isinstance(files, list) else []
+
+
+ATTACH_DONE = ("{} 삭제", "{} 추가됨", "Remove {}", "{} added")
+
+
+def attached_names(hwnd: int, names: list[str]) -> list[str]:
+    """입력칸 위 첨부 칩이 뜬 파일 이름들('<이름> 삭제' 단추 · '<이름> 추가됨' 글)."""
+    auto, _ = _uia()
+    found = []
+    try:
+        win = auto.ControlFromHandle(hwnd)
+        for name in names:
+            for pat in ATTACH_DONE:
+                if win.Control(searchDepth=45, Name=pat.format(name)).Exists(0.2, 0.1):
+                    found.append(name)
+                    break
+    except Exception:
+        pass
+    return found
+
+
+def attach_files(hwnd: int, control, files: list[str], timeout: float = 90) -> str:
+    """파일을 입력칸에 붙인다 — 파일 선택 창 없이 클립보드(CF_HDROP)+Ctrl+V. 칩이 다 뜰 때까지(올리기) 기다림.
+    '' = 됨, 아니면 까닭. 컴퓨터 유스·사람 손 없이 된다(12-14 Edge 에서 확인, ISSUE-105)."""
+    paths = [str(Path(f)) for f in files]
+    missing = [f for f in paths if not Path(f).is_file()]
+    if missing:
+        return "파일이 없음: " + ", ".join(Path(f).name for f in missing)
+    if not focus_input(hwnd, control) and win32gui.GetForegroundWindow() != hwnd:
+        return "입력칸에 초점을 못 줌"
+    set_clipboard_files(paths)
+    if win32gui.GetForegroundWindow() != hwnd:
+        return "창이 앞에 없음"
+    press_ctrl_v()
+    names = [Path(f).name for f in paths]
+    end = time.time() + timeout
+    while time.time() < end:
+        time.sleep(1.0)
+        if len(attached_names(hwnd, names)) == len(names):
+            time.sleep(1.5)   # 칩이 뜬 뒤 올리기 마무리
+            return ""
+    got = attached_names(hwnd, names)
+    return "첨부 안 됨: " + ", ".join(n for n in names if n not in got)
+
+
+def type_and_send(hwnd: int, control, text: str, send: bool = True, files: list[str] | None = None) -> bool:
+    """입력칸에 초점 → (files 가 있으면 먼저 첨부) → 칸 안 글을 모두 바꿔(남은 초안 지움) text 붙여넣기 → Enter.
+    키마다 맨 앞 창 확인. send=False 면 붙여넣기까지만(사람이 보냄 — 맡기기 ISSUE-048)."""
+    if files:
+        why = attach_files(hwnd, control, files)
+        if why:
+            automation_log("파일 첨부", [f"실패 — {why}"])
+            return False
     if not focus_input(hwnd, control):
         return False
     set_clipboard(text)
@@ -8450,7 +8516,7 @@ class Manager(QMainWindow):
             out.append({"cmd": cmd, "ok": bool(argv), "why": why})
         return out
 
-    def reply_from_dashboard(self, hwnd: int, text: str, url: str) -> None:
+    def reply_from_dashboard(self, hwnd: int, text: str, url: str, files: list[str] | None = None) -> None:
         """현황판 카드에서 쓴 답을 그 대화에 보낸다(ISSUE-030 ①·ISSUE-013 ③). 쓸 때 보던 대화(url)와 지금 대화가
         다르거나 답하는 중이면 보내지 않는다. 창이 잠깐 앞으로 왔다가 쓰던 창(현황판)으로 돌아간다."""
         label = self.label(hwnd)
@@ -8464,8 +8530,8 @@ class Manager(QMainWindow):
             if win32gui.GetForegroundWindow() != hwnd and not activate(hwnd):
                 return False, "창을 앞으로 가져오지 못함"
             hit = find_input(hwnd)
-            if not hit or not type_and_send(hwnd, hit[0], text):
-                return False, "입력칸에 못 넣음"
+            if not hit or not type_and_send(hwnd, hit[0], text, files=files):
+                return False, "입력칸에 못 넣음" + (" (파일 첨부 — automation.log '파일 첨부')" if files else "")
             return True, ""
         previous = win32gui.GetForegroundWindow()
         old_clip = get_clipboard()
@@ -8478,7 +8544,8 @@ class Manager(QMainWindow):
             if old_clip is not None:
                 set_clipboard(old_clip)
             keep_foreground(previous)
-        automation_log("현황판 답 보내기", [f"{'성공' if ok else '실패'} {label} — {len(text)}자" + (f" ({err})" if err else "")])
+        automation_log("현황판 답 보내기", [f"{'성공' if ok else '실패'} {label} — {len(text)}자" + (f" · 파일 {len(files)}개" if files else "")
+                                         + (f" ({err})" if err else "")])
         self.dashboard_note(hwnd, f"✉ {label}: " + ("답을 보냈습니다" if ok else f"보내지 못했습니다 — {err}"))
 
     def run_command_from_dashboard(self, hwnd: int, cmd: str) -> None:
@@ -8619,7 +8686,7 @@ class Manager(QMainWindow):
                 self._dashboard_at = 0.0
             elif action == "reply" and hwnd in self.windows and req.get("text") and req.get("url"):
                 self.dashboard_note(hwnd, f"✉ {self.label(hwnd)}: 답 보내기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작", done=False)
-                self.when_idle(hwnd, lambda h=hwnd, t=req["text"], u=req["url"]: self.reply_from_dashboard(h, t, u))
+                self.when_idle(hwnd, lambda h=hwnd, t=req["text"], u=req["url"], f=_req_files(req): self.reply_from_dashboard(h, t, u, f))
             elif action == "run_cmd" and req.get("cmd"):
                 QTimer.singleShot(0, lambda h=hwnd, c=req["cmd"]: self.run_command_from_dashboard(h, c))
             elif action == "new_chat" and hwnd in self.windows and req.get("text"):   # 작업반장 — 새 대화로 맡기기(ISSUE-094)
@@ -8628,8 +8695,8 @@ class Manager(QMainWindow):
                 title = req.get("title") or " ".join(req["text"].split())[:40]
                 self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 새 대화로 맡기기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작",
                                     done=False)
-                self.when_idle(hwnd, lambda h=hwnd, g=group, t=title, m=req["text"], p=project:
-                               self.run_assign(h, g, t, t, m, True, project=p))
+                self.when_idle(hwnd, lambda h=hwnd, g=group, t=title, m=req["text"], p=project, f=_req_files(req):
+                               self.run_assign(h, g, t, t, m, True, project=p, files=f))
             elif action in ("reply", "run_cmd", "new_chat"):
                 self.dashboard_note(hwnd, f"{action}: 그 창이 지금 목록에 없습니다(닫혔거나 번호가 바뀜)")
             elif action == "suggest" and hwnd in self.windows:
@@ -8826,7 +8893,7 @@ class Manager(QMainWindow):
                                        pname, list(self.cfg.get("project_ids", {}).get(sid, {})))
 
     def run_assign(self, hwnd: int, group: str, item_key: str, title: str, message: str, send: bool,
-                   project: str | None = None) -> None:
+                   project: str | None = None, files: list[str] | None = None) -> None:
         """그 창을 그룹 프로젝트 페이지로 → 입력칸에 첫 메시지(send 면 보냄). 대화 주소가 생기면 check_pending_assign 이 이름을 바꾼다.
         project 를 주면 그룹 프로젝트 이름 대신 그 프로젝트로(작업반장 new_chat, ISSUE-095)."""
         label = self.label(hwnd)
@@ -8848,8 +8915,8 @@ class Manager(QMainWindow):
                     hit = find_input(hwnd)
                 if not hit:
                     why = f"프로젝트 입력칸을 못 찾음({(page_url(hwnd) or '')[:60]})"
-                elif not type_and_send(hwnd, hit[0], message, send=send):
-                    why = "프로젝트 입력칸에 글을 못 넣음"
+                elif not type_and_send(hwnd, hit[0], message, send=send, files=files):
+                    why = "프로젝트 입력칸에 글을 못 넣음" + (" (파일 첨부 — automation.log '파일 첨부')" if files else "")
         except Exception as exc:   # 화면 자동화 실패는 알림으로만
             why = f"오류 {type(exc).__name__}"
         finally:
@@ -8857,7 +8924,8 @@ class Manager(QMainWindow):
             time.sleep(0.2)
             if old_clip is not None:
                 set_clipboard(old_clip)
-        automation_log("맡기기", [f"{'실패' if why else '성공'} {label} — {item_key}" + (f" ({why})" if why else "")])
+        automation_log("맡기기", [f"{'실패' if why else '성공'} {label} — {item_key}" + (f" · 파일 {len(files)}개" if files else "")
+                                + (f" ({why})" if why else "")])
         if why:
             self.notify(f"📌 {label}", f"'{item_key}' 을(를) 맡기지 못했습니다: {why}")
             self.dashboard_note(hwnd, f"📌 {label}: '{item_key}' 맡기지 못함 — {why}")

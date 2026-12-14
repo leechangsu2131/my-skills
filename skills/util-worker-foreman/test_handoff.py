@@ -201,3 +201,134 @@ def test_tasks_status_with_grade_prefix_my_skills():
     rows = "| T123 | 답안지 | `a/` | 기준 | R · 검토 대기 |"
     assert ho.tasks_status(rows, "T123") == "검토 대기"
     assert ho.set_tasks_status(rows, "T123", "선생님(합침)").endswith("| R · 선생님(합침) |")
+
+
+class _Response:
+    def __init__(self, value):
+        self.value = value
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+    def read(self):
+        import json
+        return json.dumps(self.value).encode()
+
+
+def test_gitlab_api_token_headers_and_send(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ho.urllib.request, "urlopen", lambda req, **kw: (seen.append(req) or _Response({"ok": True})))
+    monkeypatch.setattr(ho, "gitlab_token", lambda: "fake-secret-token")
+    assert ho.api_get("gitlab", "owner/repo", "/x") == {"ok": True}
+    assert seen[-1].get_header("Private-token") == "fake-secret-token"
+    assert ho.api_send("gitlab", "owner/repo", "PUT", "/x", {"sha": "abc"}) == {"ok": True}
+    assert seen[-1].get_header("Private-token") == "fake-secret-token"
+    assert seen[-1].data == b'{"sha": "abc"}'
+    monkeypatch.setattr(ho, "gitlab_token", lambda: "")
+    ho.api_get("gitlab", "owner/repo", "/x")
+    assert seen[-1].get_header("Private-token") is None
+
+
+def test_gitlab_merge_waits_then_merges_with_sha(monkeypatch, tmp_path):
+    statuses = iter(["unchecked", "mergeable"])
+    requests = []
+    monkeypatch.setattr(ho, "api_get", lambda *a: {"detailed_merge_status": next(statuses)})
+    monkeypatch.setattr(ho, "api_send", lambda *a: (requests.append(a) or {"state": "merged"}))
+    monkeypatch.setattr(ho, "get_mr", lambda *a: {"iid": 4, "state": "merged", "merge_sha": "m"})
+    slept = []
+    monkeypatch.setattr(ho, "_sleep", slept.append)
+    got = ho.merge_gitlab(tmp_path, "o/r", {"iid": 4, "sha": "headsha", "branch": "task/T4-x"})
+    assert slept == [5]
+    assert got["state"] == "merged"
+    assert requests == [("gitlab", "o/r", "PUT", "/merge_requests/4/merge",
+                         {"sha": "headsha", "should_remove_source_branch": True, "squash": False})]
+
+
+def test_conflict_tasks_only_fixes_and_retries_with_new_sha(monkeypatch, tmp_path):
+    statuses = iter(["conflict", "mergeable"])
+    sends = []
+    monkeypatch.setattr(ho, "api_get", lambda *a: {"detailed_merge_status": next(statuses)})
+    monkeypatch.setattr(ho, "conflict_files", lambda *a: ["docs/TASKS.md"])
+    monkeypatch.setattr(ho, "fix_log_conflicts", lambda *a: "newsha")
+    monkeypatch.setattr(ho, "git", lambda *a, **kw: "newsha	refs/heads/task/T4-x")
+    monkeypatch.setattr(ho, "api_send", lambda *a: (sends.append(a) or {"state": "merged"}))
+    monkeypatch.setattr(ho, "get_mr", lambda *a: {"iid": 4, "state": "merged"})
+    got = ho.merge_gitlab(tmp_path, "o/r", {"iid": 4, "sha": "oldsha", "branch": "task/T4-x"})
+    assert got["state"] == "merged"
+    assert sends[0][-1]["sha"] == "newsha"
+
+
+def test_conflict_other_files_and_ci_stop_without_merge(monkeypatch, tmp_path):
+    monkeypatch.setattr(ho, "api_get", lambda *a: {"detailed_merge_status": "conflict"})
+    monkeypatch.setattr(ho, "conflict_files", lambda *a: ["docs/TASKS.md", "src/app.py"])
+    monkeypatch.setattr(ho, "api_send", lambda *a: pytest.fail("conflicting MR must not merge"))
+    with pytest.raises(RuntimeError, match="docs/TASKS.md, src/app.py"):
+        ho.merge_gitlab(tmp_path, "o/r", {"iid": 4, "sha": "s", "branch": "task/T4-x"})
+    monkeypatch.setattr(ho, "api_get", lambda *a: {"detailed_merge_status": "ci_still_running"})
+    with pytest.raises(RuntimeError, match="CI "+"\uAC00 "+"\uC544\uC9C1 "+"\uB3C8\uB2E4"):
+        ho.merge_gitlab(tmp_path, "o/r", {"iid": 4, "sha": "s", "branch": "task/T4-x"})
+
+
+def test_merge_draft_mentions_missing_token_not_login():
+    c = card("167", "acct:262a167@x", chat_url="https://claude.ai/chat/abc")
+    text = ho.merge_draft(c, 71, "sha", "시험 통과", "T120")
+    assert "GITLAB_TOKEN 이 없어" in text
+    assert "\uB85C\uADF8\uC778" not in text
+
+
+def test_token_never_appears_in_http_error_or_stdout(monkeypatch, capsys):
+    import io
+    import urllib.error
+    secret = "fake-secret-token"
+    monkeypatch.setattr(ho, "gitlab_token", lambda: secret)
+    err = urllib.error.HTTPError("https://gitlab.test/api", 401, "Unauthorized", {}, io.BytesIO(
+        ('{"message":"bad token: ' + secret + '"}').encode()))
+    safe = ho._http_error(err)
+    print(safe)
+    captured = capsys.readouterr()
+    assert secret not in str(safe)
+    assert secret not in captured.out
+    assert secret not in captured.err
+
+
+def test_issue_log_conflict_is_auto_fixed_once(monkeypatch, tmp_path):
+    statuses = iter(["conflict", "conflict"])
+    fixes = []
+    monkeypatch.setattr(ho, "api_get", lambda *a: {"detailed_merge_status": next(statuses)})
+    monkeypatch.setattr(ho, "conflict_files", lambda *a: ["ISSUE_LOG.md", "docs/TASKS.md"])
+    monkeypatch.setattr(ho, "fix_log_conflicts", lambda *a: (fixes.append(a[3]) or "newsha"))
+    monkeypatch.setattr(ho, "api_send", lambda *a: pytest.fail("still conflicting MR must not merge"))
+    with pytest.raises(RuntimeError, match="충돌 파일"):   # 고친 뒤에도 충돌이면 또 고치지 않고 멈춤
+        ho.merge_gitlab(tmp_path, "o/r", {"iid": 4, "sha": "s", "branch": "task/T4-x"})
+    assert fixes == [["ISSUE_LOG.md", "docs/TASKS.md"]]
+
+
+def test_keep_both_strips_markers_only():
+    text = "a\r\n<<<<<<< HEAD\r\nmine\r\n=======\r\ntheirs\r\n>>>>>>> origin/main\r\nb"
+    assert ho.keep_both(text) == "a\r\nmine\r\ntheirs\r\nb"
+
+
+def test_wait_rechecks_once_then_plain_reads(monkeypatch):
+    urls = []
+    states = iter(["unchecked", "checking", "mergeable"])
+    monkeypatch.setattr(ho, "api_get", lambda k, p, rest: (urls.append(rest) or {"detailed_merge_status": next(states)}))
+    monkeypatch.setattr(ho, "_sleep", lambda s: None)
+    assert ho._wait_status("o/r", 9)["detailed_merge_status"] == "mergeable"
+    assert urls == ["/merge_requests/9?with_merge_status_recheck=true", "/merge_requests/9", "/merge_requests/9"]
+
+
+def test_429_waits_and_retries(monkeypatch):
+    import io
+    import urllib.error
+    calls = []
+    def fake(req, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise urllib.error.HTTPError("u", 429, "Too Many", {"Retry-After": "7"}, io.BytesIO(b"{}"))
+        return _Response({"ok": 1})
+    slept = []
+    monkeypatch.setattr(ho.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(ho, "_sleep", slept.append)
+    monkeypatch.setattr(ho, "gitlab_token", lambda: "")
+    assert ho.api_get("gitlab", "o/r", "/x") == {"ok": 1}
+    assert slept == [7.0]

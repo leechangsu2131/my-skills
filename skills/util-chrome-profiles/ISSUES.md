@@ -9,6 +9,14 @@
 
 ## 🔵 진행 중
 
+### ISSUE-106: '이 세션에 리포지토리를 추가하려고 합니다' 창에서 작업자가 멈춤 — 자동 허용이 못 알아봄 (2026-12-14, 176 T123)
+- **증상**: 176 이 T123 을 받자마자 '입력이 필요합니다'로 멈춤. 화면: `Claude가 이 세션에 리포지토리를 추가하려고 합니다 · Owner leechangsu2131 · Repo my-skills · Access push — 거부 / 한 번 허용`. 매니저는 '모두 허용'인데 안 누름.
+- **원인**: ① 자동 허용은 '…에서 <도구>을(를) 사용하려고' 모양만 읽음(`permission_prompt`). ② 이 창엔 '항상 허용'이 없어 '모두 허용'(= 항상 허용 누르기)이어도 누를 단추가 없다.
+- **해결**: `REPO_ADD` 모양을 읽어 (`repo-add`, `주인/저장소 접근`) — 선생님 저장소 주인(`REPO_OWNERS_OK`)이고 접근이 읽기·push 면 **한 번 허용**, 다른 주인·관리자 권한은 직접 확인. 단계가 '모두 허용'이어도 이 창은 한 번 허용 단추로. 그때는 총괄이 UIA 로 '한 번 허용' Invoke(내용 확인 뒤).
+- **시험**: `test_attach_files.py::test_repo_add_prompt_allowed_once_only_for_teacher_repos`. 전체 239 passed · 실패 2(`test_config_path` 원래부터, `test_read_bg_claude_tab_peek_and_restore` 는 고치기 전에도 가끔 실패하는 흔들리는 시험 — 혼자 3번 중 1번 실패).
+- → 노하우: KNOWHOW §2 표에 한 줄
+- **관련 파일**: `chrome_profiles.py`(`REPO_ADD`·`permission_prompt`·`permission_choice`·`try_allow`), `test_attach_files.py`
+
 ### ISSUE-105: 작업자 대화에 파일(PDF) 첨부 — 파일 선택 창·컴퓨터 유스 없이 클립보드로 (2026-12-14, 교사 "ChatGPT 앱이 파일 선택 창을 열고 나보고 고르라 함 — 자동화 연구, 컴퓨터 유스 없이")
 - **증상**: ChatGPT 데스크톱(작업반장)이 검사지 PDF 3개를 작업자에게 맡기려다 claude.ai 첨부 단추 → Windows 파일 선택 창에서 막혀 선생님께 골라 달라고 함. 매니저도 '바로 보내기 끄면 입력칸에만 넣어 두기 — 파일은 직접 첨부'(ISSUE-048)뿐이었다.
 - **원인**: 파일을 넣는 길이 파일 선택 창(사람·화면 조작)밖에 없다고 봄.

@@ -71,10 +71,18 @@ def _clean_win_path(value):
     return value[4:] if isinstance(value, str) and value.startswith("\\\\?\\") else value
 
 
-def _thread_state(rollout):
+def _rollout_len(rollout):
+    try:
+        return len(Path(rollout).read_text(encoding="utf-8", errors="replace").splitlines())
+    except OSError:
+        return 0
+
+
+def _thread_state(rollout, skip=0):
+    """대화의 마지막 모양. skip 이 있으면 그 줄 뒤(이번 실행이 새로 쓴 것)만 본다 — 앞의 끊김 기록을 다시 읽지 않게."""
     events = []
     try:
-        lines = Path(rollout).read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = Path(rollout).read_text(encoding="utf-8", errors="replace").splitlines()[skip:]
     except OSError:
         return "오류", "rollout 파일을 읽을 수 없습니다"
     for line in lines:
@@ -91,7 +99,7 @@ def _thread_state(rollout):
             error = err.get("message", "") if isinstance(err, dict) else str(err)
             events.append((typ, error, obj.get("timestamp") or obj.get("time")))
     if not events:
-        return "오류", "마지막 작업 상태를 찾을 수 없습니다"
+        return ("새 기록 없음" if skip else "오류"), "마지막 작업 상태를 찾을 수 없습니다"
     typ, error, stamp = events[-1]
     if typ == "task_started":
         try:
@@ -197,6 +205,7 @@ def _app_continue(args):
             _switch_app_account(account)
         env = os.environ.copy()
         env["CODEX_HOME"] = str(_app_home())
+        before = _rollout_len(thread["rollout_path"])
         out = tempfile.NamedTemporaryFile(prefix="delegate-continue-", delete=False)
         out.close()
         cmd = [_exe("codex", _env_values()), "exec", "resume", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-o", out.name, thread["id"], "-" if len(prompt) > 7000 else prompt]
@@ -206,10 +215,18 @@ def _app_continue(args):
         finally:
             Path(out.name).unlink(missing_ok=True)
         kind = _failure_kind("codex", code, stderr + stdout, answer)
-        latest_state, latest_error = _thread_state(thread["rollout_path"])
+        latest_state, latest_error = _thread_state(thread["rollout_path"], skip=before)
+        if "active writer" in (stderr + stdout):   # 앱(VS Code Codex 패널·데스크톱)이 이 대화를 열어 두고 있음 — 계정 탓 아님
+            print("이어 쓰지 못함: Codex 앱이 이 대화를 열어 두고 있음(active writer). 앱에서 다른 대화로 옮기거나 "
+                  "Codex 패널·앱을 닫은 뒤 다시 — 또는 앱에서 직접 '이어서'(계정은 이미 바꿔 둠, 앱을 다시 열면 그 계정).")
+            return 4
+        if latest_state == "새 기록 없음" and kind != "quota":   # 대화에 한 줄도 못 씀 — 계정 탓이 아닐 수 있으니 까닭을 보이고 멈춤
+            print(f"이어 쓰지 못함(계정 {account}, 종료 {code}): {(stderr or stdout).strip()[-400:]}")
+            return code or 1
         if kind == "quota" or latest_state == "사용량 끊김":
             entry = _state()["codex"].get(account, {})
             entry["paused_until"] = _resume_time(latest_error or stderr + stdout, "codex").isoformat(timespec="seconds")
+            print(f"계정 {account}: 사용량 끊김 — {(latest_error or stderr).strip()[-160:]}")
             _save_entry("codex", account, entry)
             if not args.switch:
                 print("사용량 끊김 — --switch 로 다음 계정")

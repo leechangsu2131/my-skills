@@ -471,3 +471,22 @@ def test_dry_run_changes_nothing(monkeypatch, tmp_path, capsys):
     assert d.main(["continue", "--prompt", "이어서", "--switch", "--dry-run"]) == 0
     assert d._state()["codex"]["default"]["paused_until"] is None and _jwt("me@x") in (home / "auth.json").read_text()
     assert "쓸 계정 순서: b1, b2" in capsys.readouterr().out
+
+
+def test_active_writer_stops_without_switching_more(monkeypatch, tmp_path, capsys):
+    home, _ = app_setup(monkeypatch, tmp_path, [LIMIT])
+    calls = []
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        calls.append(1)
+        return 1, "", "Error: thread/resume failed: thread T1 already has an active writer (code -32600)"
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["continue", "--prompt", "이어서", "--switch"]) == 4
+    assert len(calls) == 1 and d._state()["codex"]["b1"]["paused_until"] is None   # 계정을 막힘으로 적지 않음
+    assert "active writer" in capsys.readouterr().out
+
+
+def test_old_limit_in_rollout_is_not_read_as_new_failure(monkeypatch, tmp_path, capsys):
+    app_setup(monkeypatch, tmp_path, [LIMIT])
+    monkeypatch.setattr(d, "_run_process", lambda *a, **k: (1, "", "Error: something else"))
+    assert d.main(["continue", "--prompt", "이어서", "--switch"]) == 1
+    assert d._state()["codex"]["b1"]["paused_until"] is None and "something else" in capsys.readouterr().out

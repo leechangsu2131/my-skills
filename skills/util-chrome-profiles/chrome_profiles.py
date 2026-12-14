@@ -1986,7 +1986,40 @@ def type_and_send(hwnd: int, control, text: str, send: bool = True) -> bool:
         return False
     if send:
         press_keys([], win32con.VK_RETURN)
+        return confirm_sent(hwnd)
     return True
+
+
+SEND_BUTTON_NAMES = ("메시지 보내기", "Send message")
+
+
+def unsent_send_button(hwnd: int):
+    """보내기 단추가 아직 있으면(글이 입력칸에 남음 = 안 보내짐) 그 단추, 없으면 None. 보내면 '응답 중지'로 바뀐다."""
+    auto, _ = _uia()
+    try:
+        win = auto.ControlFromHandle(hwnd)
+        for name in SEND_BUTTON_NAMES:
+            button = win.ButtonControl(searchDepth=40, Name=name)
+            if button.Exists(0.3, 0.1) and button.IsEnabled:
+                return button
+    except Exception:
+        pass
+    return None
+
+
+def confirm_sent(hwnd: int, wait: float = 1.5) -> bool:
+    """Enter 뒤 정말 보내졌나 — 긴 글은 붙여넣기를 처리하는 동안 Enter 가 먹히지 않아 글만 남은 일(12-14 167, ISSUE-104).
+    보내기 단추가 남아 있으면 그 단추를 한 번 누르고(Invoke — 창을 앞으로 안 가져옴), 그래도 남으면 실패."""
+    time.sleep(wait)
+    button = unsent_send_button(hwnd)
+    if button is None:
+        return True
+    try:
+        button.GetInvokePattern().Invoke()
+    except Exception:
+        return False
+    time.sleep(wait)
+    return unsent_send_button(hwnd) is None
 
 
 def focus_in_browser_ui(hwnd: int) -> bool:

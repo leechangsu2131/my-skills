@@ -3182,6 +3182,30 @@ def test_startup_open_respects_this_pc_cap(qapp, tmp_path, monkeypatch):
     finally:
         mgr.close()
 
+
+def test_mode_not_pushed_to_file_unless_person_changed_it(qapp, tmp_path, monkeypatch):
+    """풀로 둔 모드가 사람 손 없이 표준으로 바뀌어 파일에 써지면 안 됨 — 파일 값으로 되돌림(ISSUE-102)."""
+    (tmp_path / "config.json").write_text(json.dumps({"automation_mode": "full", **cp.MODE_PRESETS["full"]}),
+                                          encoding="utf-8")
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr.automation_mode() == "full" and mgr._mode_touched is False
+        mgr.building = True                                   # 코드가 칸을 바꿈(사람 아님)
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("standard"))
+        mgr._apply_preset_to_widgets("standard")
+        mgr.building = False
+        mgr.save()
+        saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+        assert saved["automation_mode"] == "full" and saved["auto_click"] is True
+        qapp.processEvents()
+        assert mgr.automation_mode() == "full" and mgr.click_box.isChecked() is True
+
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("standard"))   # 사람이 고르면 그대로 저장
+        saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+        assert saved["automation_mode"] == "standard" and saved["auto_click"] is False
+    finally:
+        mgr.close()
+
 def test_mode_of_full_standard_custom():
     assert cp.mode_of(cp.MODE_PRESETS["full"]) == "full"
     assert cp.mode_of(cp.MODE_PRESETS["standard"]) == "standard"

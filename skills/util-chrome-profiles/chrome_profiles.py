@@ -2021,6 +2021,17 @@ def automation_log(title: str, lines: list[str]) -> None:
         pass
 
 
+PROCESS_STARTED = time.strftime("%H:%M:%S")
+
+
+def process_note() -> str:
+    """automation.log 에 붙일 '어느 프로세스·어느 코드 길에서' 한 줄(ISSUE-102)."""
+    import traceback
+    frames = [f.name for f in traceback.extract_stack()[:-2]][-6:]
+    return (f"pid {os.getpid()} (켠 때 {PROCESS_STARTED}, 인자 {' '.join(sys.argv[1:]) or '없음'}) · "
+            f"부른 길 {' > '.join(frames)}")
+
+
 def write_json_atomic(path: Path, data) -> None:
     """임시 파일에 쓰고 바꿔 끼운다(쓰다가 꺼져도 원래 파일이 깨지지 않게)."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -4623,6 +4634,7 @@ class Manager(QMainWindow):
         self.cfg_mtime = self.config_mtime()
         self._conflict_seen: tuple = ()   # 이미 훑은 OneDrive 충돌 사본 (이름, 수정 시각)(ISSUE-065)
         self.writer_role = False          # 이 PC 가 공유 설정 저장 담당인지(ISSUE-066)
+        self._mode_touched = False        # 이 프로세스에서 사람이 모드·자동화 칸을 바꿨나 — 안 바꿨으면 모드를 파일에 바꿔 쓰지 않음(ISSUE-102)
         self._awake = False               # 시각 예약 때문에 절전을 막는 중인지(ISSUE-068)
         self._wake_at: str | None = None  # 등록한 깨우기 작업 시각('' 없음, None 아직 모름)
         self._takeover_since: float | None = None
@@ -5678,6 +5690,9 @@ class Manager(QMainWindow):
                 QTimer.singleShot(0, self.adopt_config)
             return
         if merged != disk:
+            if isinstance(disk, dict) and disk.get("automation_mode") not in (None, merged.get("automation_mode")):
+                automation_log("설정 모드를 공유 파일에 바꿔 씀", [   # 다음에 또 바뀌면 누가 썼는지 바로 보이게(ISSUE-102)
+                    f"{disk.get('automation_mode')} → {merged.get('automation_mode')}", process_note()])
             write_json_atomic(CONFIG, merged)
             try:   # 다음 담당이 '내 마지막 저장이 내려왔는지' 알아보게 지문을 적는다
                 writer_lock.write_writer(writer_lock.writer_path(CONFIG), writer_lock.this_pc(),
@@ -5957,6 +5972,7 @@ class Manager(QMainWindow):
     def on_mode_changed(self, *_):
         if self.building:
             return
+        self._mode_touched = True
         mode = self.automation_mode()
         if mode in MODE_PRESETS:
             self._apply_preset_to_widgets(mode)
@@ -5966,6 +5982,7 @@ class Manager(QMainWindow):
     def on_mode_option_changed(self, *_):
         if self.building:
             return
+        self._mode_touched = True
         self.scanner.allow_level = self.allow_level()
         detected = mode_of(self.mode_widget_values())
         idx = self.mode_combo.findData(detected)
@@ -6059,6 +6076,7 @@ class Manager(QMainWindow):
                         keep_rendering=self.render_box.isChecked(),
                         startup_open_claude=self.startup_claude_box.isChecked(),
                         automation_mode=self.automation_mode())
+        self.keep_mode_unless_touched()
         changed = setting_changes(settings_before, self.cfg)
         if changed:
             automation_log("설정 바뀜 — 이 PC 화면에서", changed)
@@ -6066,6 +6084,19 @@ class Manager(QMainWindow):
             self.cfg["tree_columns"] = self.tree_columns_state()
             self._tree_columns_dirty = False
         self.write_config(self.cfg_to_file())
+
+    def keep_mode_unless_touched(self) -> None:
+        """사람이 이 프로세스 화면에서 모드·자동화 칸을 바꾸지 않았는데 모드가 파일과 달라졌으면 파일 값으로 되돌린다(ISSUE-102).
+        새 판을 깔면 풀 → 표준으로 바뀐 일이 두 번 — 어디서 바뀌든 사람 손이 아니면 공유 설정에 밀어 넣지 않는다."""
+        base_mode = self.cfg_base.get("automation_mode")
+        if self._mode_touched or base_mode is None or self.cfg.get("automation_mode") == base_mode:
+            return
+        automation_log("설정 모드 바뀜 막음 — 사람이 안 바꿨는데 파일과 다름", [
+            f"{base_mode} → {self.cfg.get('automation_mode')} (파일 값 {base_mode} 그대로 둠)", process_note()])
+        for key in (*MODE_PRESETS["full"], "automation_mode", "allow_level", "auto_allow"):
+            if key in self.cfg_base:
+                self.cfg[key] = self.cfg_base[key]
+        QTimer.singleShot(0, self.apply_widget_settings)   # 화면 칸도 파일 값으로
 
     def add_group(self, *_):
         name, ok = QInputDialog.getText(self, "그룹 추가", "그룹 이름:")

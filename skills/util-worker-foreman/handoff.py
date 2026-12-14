@@ -103,9 +103,12 @@ def account_status(card: dict, history: dict, pause: dict | None, log_act: dict,
     act = log_act.get(sid_email(card.get("sid", "")))
     if act:
         signals.append((act[0], f"매니저 {act[1]}"))
+    firsts: dict[str, int] = {}
+    for chat in (history or {}).values():
+        firsts[chat.get("first", "")] = firsts.get(chat.get("first", ""), 0) + 1
     for chat in (history or {}).values():
         first = _ts(chat.get("first", ""))
-        if first:
+        if first and firsts.get(chat.get("first", ""), 0) == 1:   # 같은 시각에 여럿 = 프로젝트 목록을 처음 읽은 것(옛 대화) — 새 대화 아님
             signals.append((first, f"새 대화 '{fm.short(chat.get('title', ''), 30)}'"))
         if chat.get("status") == "답하는 중" and _ts(chat.get("seen", "")):
             signals.append((_ts(chat["seen"]), f"답하는 중 '{fm.short(chat.get('title', ''), 30)}'"))

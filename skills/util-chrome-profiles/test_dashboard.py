@@ -214,3 +214,19 @@ def test_todo_adopt_needs_claude_chat_url(server):
     assert post({"action": "todo_adopt", "key": "", "hwnd": 3, "url": url}) == 400
     assert post({"action": "todo_adopt", "key": "Profile 1", "hwnd": 3, "url": url, "title": " 학교  기물 "}) == 200
     assert server.actions.get_nowait()["title"] == "학교 기물"
+
+
+def test_reply_and_new_chat_pass_only_existing_absolute_files(server, tmp_path):
+    """ISSUE-105: 파일 첨부 — 이 PC 에 있는 절대 경로만 넘김(10개까지), 없거나 상대 경로는 뺌, 없으면 files 칸 없음."""
+    post = lambda body: _request(server, "POST", f"/api/action?t={server.token}",  # noqa: E731
+                                 body=json.dumps(body, ensure_ascii=False).encode(), headers={"Content-Type": "application/json"})[0]
+    pdf = tmp_path / "검사지.pdf"
+    pdf.write_bytes(b"%PDF")
+    url = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+    assert post({"action": "reply", "key": "P", "hwnd": 7, "text": "봐 주세요", "url": url,
+                 "files": [str(pdf), str(tmp_path / "없음.pdf"), "상대.pdf", 3]}) == 200
+    assert server.actions.get_nowait()["files"] == [str(pdf)]
+    assert post({"action": "new_chat", "key": "P", "hwnd": 7, "text": "맡아 주세요", "files": [str(pdf)] * 12}) == 200
+    assert len(server.actions.get_nowait()["files"]) == 10
+    assert post({"action": "new_chat", "key": "P", "hwnd": 7, "text": "맡아 주세요", "files": "C:/a.pdf"}) == 200
+    assert "files" not in server.actions.get_nowait()

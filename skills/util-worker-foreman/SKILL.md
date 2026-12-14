@@ -127,9 +127,9 @@ python foreman.py inbox               # 총괄(Claude Code)이 남긴 안 읽은
 1. `python foreman.py pick <낱말 …> [--group 그룹]` — 대화 기록(제목·프로젝트)에 낱말이 든 계정을 찾고 **마지막 활동 5시간 안**(선생님 일·한도 덜 참)·사용량 대기·일하는 중은 뒤로. 활동 근거는 매니저 automation.log(보냄·'계속'·'다시 시도'), 새 대화가 생긴 시각, 한도가 다시 찬 시각(그 앞 활동은 안 셈).
 2. ⚠ 일 정리 — 자료를 읽어 그 저장소에 정리 문서(`docs/…_PLAN.md`)와 TASKS 줄(「대기」). 지도서·교과서 문장은 옮기지 않는다.
 3. 맡기기 — 원하는 프로젝트 대화로 먼저 옮긴 뒤 `drafts <이름> --new` → 글(읽을 문서 하나 · 작은 단계마다 가지에 저장·일지 · 끝나면 MR·「검토」 · 브라우저 시험 못 하면 합치지 말 것 · `[상태]` 한 줄, 4000자 안) → `send <이름>`.
-4. `python foreman.py track <그룹> <T번호> --worker <이름>` — 채팅 말고 **가지 커밋·MR·TASKS·작업자 사용량**을 1분마다 보고 바뀔 때마다 한 줄. 'MR 올라옴 / 합쳐짐 / 소진으로 멈춤(→ pick 으로 다른 계정, 가지에서 이어받기) / 답은 끝났는데 MR 없음 / 시간 다 됨'에서 끝난다. Claude Code 는 Monitor 로 돌리면 한 줄마다 알림.
+4. `python foreman.py track <그룹> <T번호> --worker <이름>` — 채팅 말고 **가지 커밋·MR·TASKS·작업자 사용량**을 40초마다(`--every`) 보고 바뀔 때마다 한 줄. 'MR 올라옴 / 합쳐짐 / 소진으로 멈춤(→ pick 으로 다른 계정, 가지에서 이어받기) / 답은 끝났는데 MR 없음 / 시간 다 됨'에서 끝난다. Claude Code 는 Monitor 로 돌리면 한 줄마다 알림.
 5. ⚠ 그 페이지만의 시험(정답 흐름 등) — 총괄이 Playwright 로.
-6. `python foreman.py finish <그룹> <MR번호>` — 공통 시험(새·바뀐 화면을 390·820px 로 열어 가로 넘침·스크립트 오류, 새 페이지의 허브 링크; 사진은 data_dir `finish/`) → 통과하면 MR 제목의 작업자(또는 `--worker`)에게 sha 넣은 **'합치기만'** 글을 보냄(교사 PC 는 GitLab 로그인이 없음) → 합쳐질 때까지(20분) → 운영 주소 파일 = main · CI 상태(`ci_quota_exceeded` 구분) → TASKS 「선생님(… 실기기 확인 ⏳)」·`docs/worklog/claude-code-T번호.md` 「합침」을 임시 작업 폴더에서 `[skip ci]` 로 main 에. TASKS 가 「검토」가 아니면 멈춘다. 이미 합쳐졌으면 배포 확인·기록만, `--no-merge`·`--no-record` 로 끈다.
+6. `python foreman.py finish <그룹> <MR번호>` — 공통 시험(새·바뀐 화면을 390·820px 로 열어 가로 넘침·스크립트 오류, 새 페이지의 허브 링크; 사진은 data_dir `finish/`) → 통과하면 깃허브는 `gh pr merge --match-head-commit` 으로 바로 합치고, GitLab 은 MR 제목의 작업자(또는 `--worker`)에게 sha 넣은 **'합치기만'** 글을 보냄(교사 PC 는 GitLab 로그인이 없음) → 합쳐질 때까지(20분) → 운영 주소 파일 = main · CI 상태(`ci_quota_exceeded` 구분) → TASKS 「선생님(… 실기기 확인 ⏳)」·`docs/worklog/claude-code-T번호.md` 「합침」을 임시 작업 폴더에서 `[skip ci]` 로 main 에. TASKS 가 「검토」가 아니면 멈춘다. 이미 합쳐졌으면 배포 확인·기록만, `--no-merge`·`--no-record` 로 끈다.
 7. 선생님께: 만든 것 · 시험 결과 · 할 일(실기기 확인) 짧게.
 
 ## 상위(선생님·Claude Code)

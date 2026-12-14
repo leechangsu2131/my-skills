@@ -230,10 +230,29 @@ def parse_remote(url: str) -> tuple[str, str]:
     return kind, path
 
 
+_GH_TOKEN: list[str] = []
+
+
+def gh_token() -> str:
+    """GitHub 요청 한도(로그인 없이 시간당 60번)를 피하려고 이 PC 의 gh 로그인 토큰을 한 번 읽어 둔다. 없으면 ''."""
+    if not _GH_TOKEN:
+        tok = os.environ.get("GITHUB_TOKEN", "")
+        if not tok and shutil.which("gh"):
+            try:
+                tok = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=20).stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                tok = ""
+        _GH_TOKEN.append(tok)
+    return _GH_TOKEN[0]
+
+
 def api_get(kind: str, path: str, rest: str) -> object:
     base = (f"https://gitlab.com/api/v4/projects/{urllib.parse.quote(path, safe='')}" if kind == "gitlab"
             else f"https://api.github.com/repos/{path}")
-    req = urllib.request.Request(base + rest, headers={"User-Agent": "my-skills-foreman"})
+    headers = {"User-Agent": "my-skills-foreman"}
+    if kind == "github" and gh_token():
+        headers["Authorization"] = "Bearer " + gh_token()
+    req = urllib.request.Request(base + rest, headers=headers)
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode("utf-8"))
 
@@ -269,7 +288,7 @@ def tasks_status(text: str, tid: str) -> str:
     for line in text.splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if len(cells) > 2 and cells[0] == tid:
-            return cells[-1]
+            return re.sub(r"^[A-Z]{1,2} · ", "", cells[-1])   # my-skills '등급 · 상태' 의 등급은 뗌
     return ""
 
 
@@ -278,7 +297,9 @@ def set_tasks_status(text: str, tid: str, status: str) -> str:
     for i, line in enumerate(lines):
         cells = line.strip().strip("|").split("|")
         if len(cells) > 2 and cells[0].strip() == tid:
-            lines[i] = line[: line.rstrip().rstrip("|").rstrip().rfind("|") + 1] + f" {status} |"
+            old = cells[-1].strip()
+            prefix = old.split(" · ", 1)[0] + " · " if re.match(r"^[A-Z]{1,2} · ", old) else ""   # my-skills '등급 · 상태'
+            lines[i] = line[: line.rstrip().rstrip("|").rstrip().rfind("|") + 1] + f" {prefix}{status} |"
             return "\n".join(lines)
     raise ValueError(f"TASKS 에 {tid} 줄이 없음")
 
@@ -336,7 +357,7 @@ def cmd_track(args: list[str]) -> None:
         sys.exit("사용법: python foreman.py track <그룹> <T번호> [--worker 이름] [--max 분] [--every 초]")
     group, tid = pos[0], pos[1].upper()
     opt = lambda k, d: args[args.index(k) + 1] if k in args and args.index(k) + 1 < len(args) else d   # noqa: E731
-    who, mx, every = opt("--worker", ""), float(opt("--max", "120")), max(30, int(opt("--every", "60")))
+    who, mx, every = opt("--worker", ""), float(opt("--max", "120")), max(20, int(opt("--every", "40")))
     repo = group_repo(group)
     kind, path = parse_remote(git(repo, "remote", "get-url", "origin"))
     _say(f"지켜봄: {group} {tid} ({path}) {('· 작업자 ' + who) if who else ''} — 최대 {mx:g}분, {every}초마다")
@@ -567,18 +588,25 @@ def cmd_finish(args: list[str]) -> None:
         print("✅ 공통 시험 통과 (" + detail + ") — 정답 흐름 같은 그 페이지만의 시험은 총괄이 따로 본다")
         if "--no-merge" in args:
             return
-        state = fm.call("GET", "/api/state")
-        card = card_by_worker(state, opt("--worker") or worker_of_title(mr["title"]))
-        if not card:
-            sys.exit("합쳐 줄 작업자를 못 찾음 — --worker 이름(GitLab 커넥터 있는 claude.ai 계정)")
-        if card.get("pause"):
-            sys.exit(f"{card.get('name')} 은 사용량 대기({card.get('pause')}) — 같은 그룹의 다른 작업자를 --worker 로")
-        dp = fm.drafts_path()
-        dp.write_text((dp.read_text(encoding="utf-8") if dp.is_file() else fm.DRAFTS_HEAD)
-                      + merge_draft(card, iid, mr["sha"], detail, mr["title"]), encoding="utf-8")
-        fm.cmd_send([str(card.get("name"))])
-        print("합쳐지길 기다림(최대 20분)…", flush=True)
-        mr = wait_merged(kind, path, iid, 20)
+        if kind == "github" and shutil.which("gh"):   # GitHub 는 이 PC 의 gh 로그인으로 직접 합침(교사 PC 총괄, my-skills 규칙)
+            r = subprocess.run(["gh", "pr", "merge", str(iid), "--repo", path, "--merge", "--match-head-commit", mr["sha"],
+                                "--delete-branch"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            if r.returncode:
+                sys.exit(f"gh 로 합치지 못함: {fm.short(r.stderr.strip(), 200)}")
+            mr = get_mr(kind, path, iid)
+        if mr["state"] == "opened":
+            state = fm.call("GET", "/api/state")
+            card = card_by_worker(state, opt("--worker") or worker_of_title(mr["title"]))
+            if not card:
+                sys.exit("합쳐 줄 작업자를 못 찾음 — --worker 이름(GitLab 커넥터 있는 claude.ai 계정)")
+            if card.get("pause"):
+                sys.exit(f"{card.get('name')} 은 사용량 대기({card.get('pause')}) — 같은 그룹의 다른 작업자를 --worker 로")
+            dp = fm.drafts_path()
+            dp.write_text((dp.read_text(encoding="utf-8") if dp.is_file() else fm.DRAFTS_HEAD)
+                          + merge_draft(card, iid, mr["sha"], detail, mr["title"]), encoding="utf-8")
+            fm.cmd_send([str(card.get("name"))])
+            print("합쳐지길 기다림(최대 20분)…", flush=True)
+            mr = wait_merged(kind, path, iid, 20)
         if mr["state"] != "merged":
             sys.exit(f"⌛ 아직 {mr['state']} — 작업자 답을 chat 으로 보고 다시 finish {group} {iid} --no-merge")
     if mr["state"] != "merged":

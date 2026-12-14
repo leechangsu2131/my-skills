@@ -4,6 +4,7 @@
   → 같은 폴더에 reading.html, reading.layout.json
 좌표는 쪽 왼쪽 위가 (0, 0), 단위 mm. HTML 과 layout.json 은 같은 계산값을 쓴다.
 한 장에 안 들어가면 줄이지 않고 오류를 낸다.
+spec 의 columns 가 2 이상이면 번호를 위→아래로 채운 뒤 다음 단으로 간다.
 """
 import html
 import json
@@ -16,9 +17,11 @@ TOP, BOTTOM = 52, 278          # 문항을 놓는 세로 범위
 CELL, GAP = 12, 2.5            # 글자·숫자 한 칸, 칸 사이
 BUBBLE, BUBBLE_GAP = 9, 5
 LABEL_W = 14                   # 문항 번호 자리
-ITEM_GAP_X, ITEM_GAP_Y = 8, 6
+ITEM_GAP_Y = 4
+DIGITS = "0123456789"
 MARKER, MARKER_IN = 8, 7
 
+DEFAULT_INSTRUCTION = ["번호는 두 칸에 씁니다(3번 → 0 3). 고른 번호의 동그라미를 진하게 칠합니다."]
 READ_BY = {"choice": "mark", "digits": "ocr", "chars": "ocr", "lines": "human", "box": "human"}
 
 
@@ -33,37 +36,50 @@ def positive(item, key, default=None):
     return value
 
 
-def size_of(item):
-    """문항 하나가 차지하는 (너비, 높이)."""
+def labels_of(item):
+    """선택형의 보기 이름. labels 가 없으면 1..options."""
+    if "labels" in item:
+        labels = item["labels"]
+        if not isinstance(labels, list) or len(labels) < 2:
+            raise ValueError(f"{item.get('no')}번: labels 는 2개 이상의 목록이어야 합니다")
+        return labels
+    return [str(i + 1) for i in range(positive(item, "options", 5))]
+
+
+def cells_per_row(width):
+    return int((width - LABEL_W + GAP) // (CELL + GAP))
+
+
+def size_of(item, width):
+    """너비 width 인 단에서 문항 하나가 차지하는 (너비, 높이)."""
     kind = item.get("type")
-    full = RIGHT - LEFT
     if kind == "choice":
-        n = positive(item, "options", 5)
+        n = len(labels_of(item))
         return LABEL_W + n * BUBBLE + (n - 1) * BUBBLE_GAP, 4 + BUBBLE
     if kind in ("digits", "chars"):
         n = positive(item, "cells")
-        per_row = int((full - LABEL_W + GAP) // (CELL + GAP))
+        per_row = cells_per_row(width)
         rows = (n + per_row - 1) // per_row
         cols = min(n, per_row)
         return LABEL_W + cols * CELL + (cols - 1) * GAP, rows * CELL + (rows - 1) * GAP
     if kind == "lines":
-        return full, positive(item, "lines", 1) * 14
+        return width, positive(item, "lines", 1) * 14
     if kind == "box":
-        return full, positive(item, "height_mm", 40)
+        return width, positive(item, "height_mm", 40)
     raise ValueError(f"{item.get('no')}번: 모르는 답 모양 {kind!r}")
 
 
-def cells_of(item, x, y):
+def cells_of(item, x, y, width, height):
     kind = item["type"]
     x0 = x + LABEL_W
     if kind == "choice":
-        return [dict(rect(x0 + i * (BUBBLE + BUBBLE_GAP), y + 4, BUBBLE, BUBBLE), value=i + 1)
-                for i in range(item.get("options", 5))]
+        return [dict(rect(x0 + i * (BUBBLE + BUBBLE_GAP), y + 4, BUBBLE, BUBBLE), value=label)
+                for i, label in enumerate(labels_of(item))]
     if kind in ("digits", "chars"):
-        per_row = int((RIGHT - LEFT - LABEL_W + GAP) // (CELL + GAP))
+        per_row = cells_per_row(width)
         return [rect(x0 + (i % per_row) * (CELL + GAP), y + (i // per_row) * (CELL + GAP), CELL, CELL)
                 for i in range(item["cells"])]
-    return [rect(x0, y, RIGHT - x0, size_of(item)[1])]
+    return [rect(x0, y, width - LABEL_W, height)]
 
 
 def build_layout(spec):
@@ -71,18 +87,31 @@ def build_layout(spec):
     if "" in numbers or len(set(numbers)) != len(numbers):
         raise ValueError("문항 번호(no)가 비었거나 겹칩니다")
 
-    items, x, y, row_h = [], LEFT, TOP, 0
-    for item in spec["items"]:
-        w, h = size_of(item)
-        if w > RIGHT - LEFT:
-            raise ValueError(f"{item['no']}번: 한 줄에 안 들어갑니다")
-        if x > LEFT and x + w > RIGHT:
-            x, y, row_h = LEFT, y + row_h + ITEM_GAP_Y, 0
-        if y + h > BOTTOM:
-            raise ValueError(f"{item['no']}번부터 A4 한 장을 넘습니다")
-        items.append({"no": str(item["no"]), "type": item["type"], "read_by": READ_BY[item["type"]],
-                      "area": rect(x, y, w, h), "cells": cells_of(item, x, y)})
-        x, row_h = x + w + ITEM_GAP_X, max(row_h, h)
+    columns = spec.get("columns", 1)
+    if not isinstance(columns, int) or columns < 1:
+        raise ValueError("columns 는 1 이상의 정수여야 합니다")
+    width = (RIGHT - LEFT) / columns
+    per_column = -(-len(spec["items"]) // columns)
+    sizes = [size_of(item, width) for item in spec["items"]]
+    for item, (w, _) in zip(spec["items"], sizes):
+        if w > width:
+            raise ValueError(f"{item['no']}번: 한 단에 안 들어갑니다")
+
+    items, y = [None] * len(sizes), TOP
+    for row in range(per_column):
+        indexes = range(row, len(sizes), per_column)
+        row_h = max(sizes[i][1] for i in indexes)
+        for i in indexes:
+            item, (w, h) = spec["items"][i], sizes[i]
+            if y + h > BOTTOM:
+                raise ValueError(f"{item['no']}번이 A4 한 장을 넘습니다")
+            x = LEFT + (i // per_column) * width
+            entry = {"no": str(item["no"]), "type": item["type"], "read_by": READ_BY[item["type"]],
+                     "area": rect(x, y, w, h), "cells": cells_of(item, x, y, width, h)}
+            if item["type"] == "digits":
+                entry["allow"] = item.get("allow", DIGITS)
+            items[i] = entry
+        y += row_h + ITEM_GAP_Y
 
     markers = [rect(mx, my, MARKER, MARKER)
                for my in (MARKER_IN, PAGE_H - MARKER_IN - MARKER)
@@ -90,6 +119,7 @@ def build_layout(spec):
     return {
         "test_id": spec["test_id"],
         "title": spec["title"],
+        "instruction": spec.get("instruction", DEFAULT_INSTRUCTION),
         "page": {"width_mm": PAGE_W, "height_mm": PAGE_H},
         "markers": markers,
         "fields": {"class": [rect(132, 29, CELL, CELL)],
@@ -126,8 +156,8 @@ def render_html(layout):
     out.append(div("label", rect(122, 32.5, 9, 6), "반"))
     out.append(div("label", rect(151, 32.5, 10, 6), "번호"))
     out += [div("cell", c) for cells in layout["fields"].values() for c in cells]
-    out.append(div("small", rect(18, 43, 174, 4),
-                   "한 칸에 하나씩, 칸 안에 크게 씁니다. 번호는 두 칸에 씁니다(3번 → 0 3). 동그라미는 진하게 칠합니다."))
+    out += [div("small", rect(18, 42.5 + i * 4.5, 174, 4), text)
+            for i, text in enumerate(layout["instruction"])]
     for item in layout["items"]:
         area = item["area"]
         label_y = area["y"] + (5.5 if item["type"] == "choice" else 3)

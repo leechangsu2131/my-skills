@@ -47,6 +47,23 @@ def test_overflow_and_bad_spec_raise():
         bs.build_layout(spec([{"no": "1", "type": "digits"}]))
 
 
+def test_columns_fill_top_to_bottom():
+    items = [{"no": str(i), "type": "choice", "options": 4} for i in range(1, 26)]
+    areas = [i["area"] for i in bs.build_layout(dict(spec(items), columns=2))["items"]]
+    assert areas[0]["x"] == areas[12]["x"] < areas[13]["x"]
+    assert areas[0]["y"] == areas[13]["y"] < areas[1]["y"]
+
+
+@pytest.mark.parametrize("name", ["reading", "math", "writing"])
+def test_committed_sheets_match_spec(name):
+    folder = Path(bs.__file__).parent / "ssukssuk1"
+    data = json.loads((folder / f"{name}.spec.json").read_text(encoding="utf-8"))
+    layout = bs.build_layout(data)
+    assert [i["no"] for i in layout["items"]] == [str(n) for n in range(1, 26)]
+    assert json.loads((folder / f"{name}.layout.json").read_text(encoding="utf-8")) == layout
+    assert (folder / f"{name}.html").read_text(encoding="utf-8") == bs.render_html(layout)
+
+
 def test_build_writes_html_and_layout(tmp_path):
     path = tmp_path / "fake.spec.json"
     path.write_text(json.dumps(spec(ITEMS), ensure_ascii=False), encoding="utf-8")

@@ -6,3 +6,4 @@
 - 2026-12-05 07:47 S8 (admin-neis-bot) PR 올림 — --hours-only·--tab-id(ISSUE-014), 승인요청 전 행 선택(ISSUE-009 ②). 가짜 시험 10 통과. 남음: 교사 PC 실제 확인, ISSUE-006·011(교사 PC), ISSUE-012
 - 2026-12-14 14:48 T123 시작 (브랜치 task/T123-ssukssuk-answer-sheets)
 - 2026-12-14 14:49 T123 막힘 — 검사지 PDF 3개가 대화에 도착하지 않음(첨부 폴더 비어 있음). 한 것: 생성기 answer_sheets/build_sheets.py(가짜 시험 3개 통과, A4 1장 확인), README 헷갈림 정리. 필요한 것: PDF 3개 다시 첨부. 다음: 문항 표 → spec 3개 → 생성 → 인쇄 확인
+- 2026-12-14 14:52 T123 PR 올림 — PDF 다시 받음. 답안지 3장(A4 각 1쪽)·spec·layout.json·README 문항 표. 시험 7개 통과, Chromium PDF 출력에서 칸 위치=layout.json 확인. 남음: 교사 PC 실제 인쇄·손글씨 스캔 확인, layout.json 읽는 채점기

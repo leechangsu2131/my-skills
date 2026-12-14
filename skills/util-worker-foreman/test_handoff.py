@@ -332,3 +332,28 @@ def test_429_waits_and_retries(monkeypatch):
     monkeypatch.setattr(ho, "gitlab_token", lambda: "")
     assert ho.api_get("gitlab", "o/r", "/x") == {"ok": 1}
     assert slept == [7.0]
+
+
+def test_codex_log_reads_rollout_and_advises(tmp_path):
+    import json as _j
+    from datetime import datetime as _dt
+    import codex_log as cl
+    rows = [
+        {"timestamp": "2026-12-14T22:32:00Z", "type": "session_meta", "payload": {"creator_account_id": "acc1"}},
+        {"timestamp": "2026-12-14T22:32:00Z", "type": "event_msg", "payload": {"type": "task_started"}},
+        {"timestamp": "2026-12-14T22:32:01Z", "type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"text": "/worker-foreman 홈페이지"}]}}},
+        {"timestamp": "2026-12-14T22:33:00Z", "type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "CommandExecution", "command": ["pwsh", "-Command", "python foreman.py send"], "exit_code": 1}}},
+        {"timestamp": "2026-12-14T22:33:00Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 140000}, "total_token_usage": {"input_tokens": 4000000}, "model_context_window": 258400}}},
+        {"timestamp": "2026-12-14T22:42:00Z", "type": "event_msg", "payload": {"type": "task_complete", "error": {"message": "You've hit your usage limit."}}},
+    ]
+    p = tmp_path / "rollout.jsonl"
+    p.write_text("\n".join(_j.dumps(r) for r in rows) + "\nnot json\n", encoding="utf-8")
+    s = cl.read_rollout(p)
+    assert s["end"] == "사용량 끊김" and s["user"][0][1].startswith("/worker-foreman") and s["bad"] == 1
+    assert s["cmds"][0][1] == "python foreman.py send" and s["last_input"] == 140000
+    assert "이어 가기" in cl.advice(s, {"updated_at": _dt.now().timestamp()})
+    s.update(end="끝남")
+    assert "새 대화" in cl.advice(s, {"updated_at": _dt.now().timestamp()})          # 54% > 절반
+    s.update(last_input=50000)
+    assert "이어 가도 됨" in cl.advice(s, {"updated_at": _dt.now().timestamp()})
+    assert "날이 바뀜" in cl.advice(s, {"updated_at": 1})

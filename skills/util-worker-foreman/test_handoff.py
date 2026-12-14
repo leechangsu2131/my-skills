@@ -162,3 +162,28 @@ def test_record_updates_tasks_and_log_on_main_via_temp_worktree(tmp_path):
     msg = subprocess.run(["git", "log", "-1", "--format=%s", "origin/main"], cwd=work, capture_output=True, encoding="utf-8").stdout
     assert msg.strip().endswith("[skip ci]")
     assert subprocess.run(["git", "status", "--porcelain"], cwd=work, capture_output=True, encoding="utf-8").stdout == ""   # 원래 폴더는 안 건드림
+
+
+def test_drafts_attach_line_parsed_and_checked(tmp_path):
+    f = tmp_path / "검사지.pdf"
+    f.write_bytes(b"%PDF")
+    text = fm.DRAFTS_HEAD + f"""
+## 167
+- 프로필: Profile 23
+- 대화: https://claude.ai/chat/abc
+- 까닭: 시험
+- 첨부: {f}; `{tmp_path / '없는.pdf'}`
+- 승인: [x]
+
+```글
+첨부한 PDF 를 읽어 주세요.
+```
+"""
+    d = fm.parse_drafts(text)[-1]
+    assert d["files"] == [str(f), str(tmp_path / "없는.pdf")]
+    c = card("167", "s", hwnd=3, open=True, chat_url="https://claude.ai/chat/abc")
+    assert "없는.pdf" in fm.check_send(d, c)
+    d["files"] = [str(f)]
+    assert fm.check_send(d, c) == ""
+    d["files"] = ["상대경로.pdf"]
+    assert "절대 경로" in fm.check_send(d, c)

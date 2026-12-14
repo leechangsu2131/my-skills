@@ -490,3 +490,31 @@ def test_old_limit_in_rollout_is_not_read_as_new_failure(monkeypatch, tmp_path, 
     monkeypatch.setattr(d, "_run_process", lambda *a, **k: (1, "", "Error: something else"))
     assert d.main(["continue", "--prompt", "이어서", "--switch"]) == 1
     assert d._state()["codex"]["b1"]["paused_until"] is None and "something else" in capsys.readouterr().out
+
+
+def test_restart_app_quits_resumes_and_reopens_even_on_failure(monkeypatch, tmp_path, capsys):
+    app_setup(monkeypatch, tmp_path, [("2026-12-15T08:00:00Z", {"type": "task_complete"})])
+    order = []
+    monkeypatch.setattr(d, "_quit_app", lambda: order.append("quit") or True)
+    monkeypatch.setattr(d, "_start_app", lambda: order.append("start"))
+    def boom(*a, **k):
+        order.append("run")
+        raise RuntimeError("x")
+    monkeypatch.setattr(d, "_run_process", boom)
+    try:
+        d.main(["continue", "--prompt", "이어서", "--restart-app"])
+    except RuntimeError:
+        pass
+    assert order == ["quit", "run", "start"]
+
+
+def test_restart_app_refuses_when_another_thread_runs(monkeypatch, tmp_path, capsys):
+    home, _ = app_setup(monkeypatch, tmp_path, [("2026-12-15T08:00:00Z", {"type": "task_complete"})])
+    busy = tmp_path / "busy.jsonl"
+    busy.write_text(_json.dumps({"type": "event_msg", "timestamp": datetime.now(timezone.utc).isoformat(), "payload": {"type": "task_started"}}), encoding="utf-8")
+    con = _sq.connect(home / "state_5.sqlite")
+    con.execute("insert into threads values ('B', ?, '', '다른 일 도는 중', 3, 0)", (str(busy),))
+    con.commit(); con.close()
+    monkeypatch.setattr(d, "_quit_app", lambda: (_ for _ in ()).throw(AssertionError("must not quit")))
+    assert d.main(["continue", "--thread", "T1", "--prompt", "이어서", "--restart-app"]) == 2
+    assert "도는 중" in capsys.readouterr().out

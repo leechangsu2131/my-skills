@@ -196,10 +196,27 @@ def _app_continue(args):
     if args.dry_run:
         print(f"대화: {thread.get('title') or thread['id']} / 상태: {state_name} / 지금 앱 계정: {current} / 쓸 계정 순서: {', '.join(candidates)}")
         print(f"명령: codex exec resume {thread['id']} {prompt[:80]}")
+        if args.restart_app:
+            print("앱: 켜져 있으면 끄고 이어 쓴 뒤 다시 켬")
         return 0
     cwd = Path(thread.get("cwd") or "")
     if not cwd.is_dir():
         cwd = Path(__file__).resolve().parents[2]
+    if args.restart_app:
+        busy = [t for t in threads[:15] if t["id"] != thread["id"] and _thread_state(t["rollout_path"])[0] == "도는 중"]
+        if busy:   # 앱을 끄면 그 일이 끊긴다
+            print(f"앱에서 다른 대화가 도는 중이라 앱을 끄지 않음: {busy[0].get('title') or busy[0]['id']}")
+            return 2
+        closed = _quit_app()
+        try:
+            return _continue_loop(args, thread, candidates, current, prompt, cwd)
+        finally:
+            if closed:
+                _start_app()
+    return _continue_loop(args, thread, candidates, current, prompt, cwd)
+
+
+def _continue_loop(args, thread, candidates, current, prompt, cwd):
     for account in candidates:
         if account != current:
             _switch_app_account(account)
@@ -239,6 +256,37 @@ def _app_continue(args):
         return code
     print("사용 가능한 다음 계정이 없습니다.")
     return 3
+
+
+CODEX_APP_ID = "OpenAI.Codex_2p2nqsd0c76g0!App"
+
+
+def _ps(command, timeout=30):
+    try:
+        return subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout, creationflags=0x08000000 if os.name == "nt" else 0).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _quit_app():
+    """Codex 데스크톱 앱을 완전히 끈다 — 창만 닫으면 트레이에 남아 대화를 붙잡는다(active writer). 켜져 있었으면 True."""
+    pids = _ps("Get-Process | Where-Object { $_.Path -like '*\\WindowsApps\\OpenAI.Codex_*' } | ForEach-Object { $_.Id }").split()
+    if not pids:
+        return False
+    _ps("Get-Process | Where-Object { $_.Path -like '*\\WindowsApps\\OpenAI.Codex_*' } | Stop-Process -Force")
+    for _ in range(20):
+        if not _ps("Get-Process | Where-Object { $_.Path -like '*\\WindowsApps\\OpenAI.Codex_*' } | Select-Object -First 1 -ExpandProperty Id").strip():
+            break
+        time.sleep(0.5)
+    print("앱: Codex 앱을 껐음(이어 쓴 뒤 다시 켬)")
+    return True
+
+
+def _start_app():
+    app_id = _ps("(Get-StartApps | Where-Object { $_.AppID -like 'OpenAI.Codex_*!App' } | Select-Object -First 1).AppID").strip() or CODEX_APP_ID
+    _ps(f"Start-Process 'shell:AppsFolder\\{app_id}'")
+    print("앱: Codex 앱을 다시 켰음 — 그 대화에 이어 쓴 내용이 보임")
 
 
 def _current_app_account(state):
@@ -1273,6 +1321,7 @@ def main(argv=None):
     cont.add_argument("--account")
     cont.add_argument("--timeout", type=int, default=3600)
     cont.add_argument("--dry-run", action="store_true")
+    cont.add_argument("--restart-app", action="store_true", help="Codex 앱이 대화를 붙잡고 있으면(active writer) 앱을 끄고 이어 쓴 뒤 다시 켬")
     appacc = sub.add_parser("app-account", help="Codex 앱 로그인 계정 보기·바꾸기(--next)·되돌리기(--restore)")
     appacc.add_argument("name", nargs="?")
     appacc.add_argument("--next", action="store_true")

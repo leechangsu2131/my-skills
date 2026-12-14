@@ -4695,6 +4695,7 @@ class Manager(QMainWindow):
         self.windows: dict[int, dict] = {}   # hwnd → 창 상태. key = 프로필 폴더명 또는 "@앱ID"
         self.capture_order: list[int] = []
         self.launch_queue: list[tuple[str, str, bool]] = []   # (프로필 키, 주소, 새 창?)
+        self.solo_launch: set[str] = set()   # 하나씩 직접 연 프로필 — 이 PC 창 수 제한을 받지 않음(ISSUE-103)
         self.project_start_keys: list[str] | None = None
         self.project_start_opts: dict = {}   # 창이 준비된 뒤 finish_project_start_mode 에 넘길 것
         self.project_start_existing_hwnds: set[int] = set()
@@ -6508,8 +6509,13 @@ class Manager(QMainWindow):
                     activate(prioritize_claude_hwnds(existing)[0])
             elif existing and not force_new:
                 activate(prioritize_claude_hwnds(existing)[0])
+            elif any(q[0] == folder for q in self.launch_queue) or \
+                    time.time() - self.__dict__.get("_launched_key_at", {}).get(folder, 0) < 20:
+                pass   # 이미 줄 서 있거나 방금 띄움(창이 목록에 잡히기 전) — 여러 번 눌러도 창 하나(ISSUE-103)
             else:
                 self.launch_queue.append((folder, self.cfg["start_url"].get(folder, ""), True))
+            if len(folders) == 1 and any(q[0] == folder for q in self.launch_queue):
+                self.solo_launch.add(folder)   # 하나만 직접 열기는 창 수 제한 없이(교사 결정 12-14, ISSUE-103)
         self.launch_next()
 
     def startup_claude_targets(self, now_dt: datetime | None = None) -> list[tuple[str, str]]:
@@ -6758,7 +6764,11 @@ class Manager(QMainWindow):
             return
         most = int(self.pc_limit("max_windows", 0))
         recent = [t for t in self.__dict__.get("_launched_at", []) if time.time() - t < 20]
-        if most and self.launch_queue[idx][2] and len(self.windows) + len(recent) >= most:   # 새 창만 센다(탭은 그대로)
+        solos = [i for i, q in enumerate(self.launch_queue) if q[0] in self.solo_launch
+                 and os.path.basename(str(self.profile_info[q[0]]["exe"])).lower() not in cold]
+        if solos:   # 하나씩 직접 연 것은 먼저, 창 수 제한 없이 — 제한은 일괄 열기만(교사 결정 12-14, ISSUE-103)
+            idx = solos[0]
+        elif most and self.launch_queue[idx][2] and len(self.windows) + len(recent) >= most:   # 새 창만 센다(탭은 그대로)
             tabs = [i for i, q in enumerate(self.launch_queue) if not q[2]]
             if tabs:   # 창이 꽉 찼으면 새 탭 요청 먼저
                 idx = tabs[0]
@@ -6769,8 +6779,10 @@ class Manager(QMainWindow):
                     QTimer.singleShot(10_000, lambda: (setattr(self, "_limit_retry", False), self.launch_next()))
                 return
         key, url, new_window = self.launch_queue.pop(idx)
+        self.solo_launch.discard(key)
         if new_window:
             self._launched_at = [t for t in self.__dict__.get("_launched_at", []) if time.time() - t < 20] + [time.time()]
+            self.__dict__.setdefault("_launched_key_at", {})[key] = time.time()
         if key in self.pending_continue:   # 줄 서서 기다린 만큼 '이어서' 기한을 띄운 때부터 다시 잰다
             self.pending_continue[key] = time.time() + 300
         info = self.profile_info[key]
@@ -9646,6 +9658,8 @@ class Manager(QMainWindow):
         for key, url in items:
             record = self.closed_state(key)
             self.launch_queue.append((key, url if url_first and url else (record or {}).get("url") or url, True))
+            if len(items) == 1:   # 한 계정만 이어서(현황판 [이어서] 등)는 창 수 제한 없이(ISSUE-103)
+                self.solo_launch.add(key)
             if continue_interrupted and record:
                 self.pending_continue[key] = time.time() + 300   # 5분 안에 창이 안 뜨면 포기(가려진 창 깨우기 시간 포함)
                 self.pending_woken.discard(key)
@@ -11130,6 +11144,7 @@ class Manager(QMainWindow):
             self.launch_queue.append((key, url, False))
         else:
             self.launch_queue.append((key, url, True))
+            self.solo_launch.add(key)   # 대화 하나 열기는 창 수 제한 없이(ISSUE-103)
         self.launch_next()
 
     def open_chat_by_title(self, key: str, title: str, url: str | None = None) -> bool:

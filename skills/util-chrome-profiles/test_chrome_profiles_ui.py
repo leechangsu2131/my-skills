@@ -3159,6 +3159,36 @@ def test_launch_respects_this_pc_window_limit_and_gap(qapp, tmp_path, monkeypatc
 
 
 
+def test_single_open_ignores_window_limit_bulk_waits(qapp, tmp_path, monkeypatch):
+    """창 수 제한은 일괄 열기만 — 하나씩 직접 여는 것(트리·현황판 '열기')은 꽉 차도 바로, 여러 번 눌러도 창 하나(ISSUE-103)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        for k in ("Profile 1", "Profile 2", "Profile 3"):
+            mgr.profile_info[k]["exe"] = r"C:\Chrome\chrome.exe"
+        monkeypatch.setattr(cp, "browser_has_window", lambda exe: True)
+        launched, timers = [], []
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args: launched.append(args))
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: timers.append(ms))
+        mgr.cfg["pc_limits"] = {cp.writer_lock.this_pc(): {"max_windows": 1}}
+        mgr.windows = {11: {"key": "Profile 9"}}            # 이미 꽉 참
+        mgr.launch_queue = [("Profile 1", "u1", True)]      # 일괄로 줄 선 것
+        mgr.launch_next()
+        assert launched == []                                # 일괄은 기다림
+        mgr.open_profiles(["Profile 2"], force_new=False)    # 하나 직접 열기
+        mgr.open_profiles(["Profile 2"], force_new=False)    # 또 눌러도
+        mgr._limit_retry = False
+        mgr.launch_next()
+        opened = [a for a in launched if "--profile-directory=Profile 2" in a]
+        assert len(opened) == 1                              # 제한 넘어 바로, 한 번만
+        assert [q[0] for q in mgr.launch_queue] == ["Profile 1"] and not mgr.solo_launch
+        mgr.open_profiles(["Profile 1", "Profile 3"], force_new=False)   # 여러 개 고르기 = 일괄 → 제한 받음
+        mgr._limit_retry = False
+        mgr.launch_next()
+        assert not [a for a in launched if "--profile-directory=Profile 3" in a]
+    finally:
+        mgr.close()
+
+
 def test_startup_open_respects_this_pc_cap(qapp, tmp_path, monkeypatch):
     """풀 모드(켤 때 Claude 창 열기)여도 이 PC 의 startup_open 이 0 이면 안 열고, n 이면 n개만(ISSUE-101 — 아침 시작에 전부 뜸)."""
     mgr = _make_manager(tmp_path, monkeypatch)

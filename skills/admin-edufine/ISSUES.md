@@ -538,6 +538,23 @@ lf.form.gfnOpenMenu(menuId);
 
 ## 🟢 해결됨
 
+### ISSUE-016: 지출결의 봇(트랙 8) CSV 에 업무유형·진행상태·세부항목 열 추가 (2026-12-15)
+- **상태**: 🟢 해결 (2026-12-15)
+- **증상**: 보고서 서식의 「지출실적조회(지출결의)」 표에 `업무유형`·`진행상태`·`세부항목` 칸이 있는데, `bulk_download_decis_pdfs.py` 가 만드는 총괄·정밀대조표 CSV 에 이 셋이 빠져 교사가 손으로 채워 넣어야 했고, 11-11 이후 지출결의도 내려받지 않은 상태였다.
+- **원인**:
+  1. `품의목록`(`FADMANGECLI001M01`)의 `dsMain`·`dsDetl` 과 지출결의 PDF 본문에는 `세부항목`·`업무유형` 한글명이 없고, 기존 스크립트는 `dsDecis.sclExpdStsSeNm` 도 수집만 하고 CSV 열에 넣지 않았다.
+  2. `--columns` 로 스키마를 확인한 결과, 세 열은 서로 다른 데이터셋에 나뉘어 있었다:
+     - `업무유형`: `FADMANGECLI003P01` 팝업의 `dsCnsul.sclExpdTyCdNm1` / `dsCaat.sclExpdTyCdNm1` (`유형` 열 바인딩)
+     - `진행상태`: `FADMANGECLI003P01` 팝업의 `dsDecis.sclExpdStsSeNm`
+     - `세부항목`: 품의상세 서비스(`edu::fad/mang/excn/selectExpdCnsulWrtgList.do`)의 `dsBgtDtlResult.detlIem` (다중 예산 품의는 `dsPrdlstDtlResult.detlIemCd`·`aebgtSn` 으로 품목별 매칭)
+- **해결/조치**:
+  1. `bulk_download_decis_pdfs.py` 에 `--columns`(열 ID·행수·비지 않은 행수만 출력), `--summary-only`(값 미출력 실행), `--check-csv`(CSV 행수·세 열 채움 건수 확인) 옵션과 `ensure_pumui_frame()`(학교회계 전환·품의목록 오픈) 을 추가했다.
+  2. `collect_pumui_and_decis` 에서 `dsCnsul`/`dsCaat` 의 `sclExpdTyCdNm1` 과 `selectExpdCnsulWrtgList.do` 의 `dsBgtDtlResult`/`dsPrdlstDtlResult` 를 함께 수집하고, `parse_all_pdfs_and_build_csv` 에서 두 CSV 에 `업무유형`·`진행상태`·`세부항목` 열을 추가했다.
+  3. 9222 크롬에 `eval_js(..., await_promise=True)` 로 비동기 트랜잭션을 기다리게 하고, OZViewer 첫 콜드스타트 파일 저장 대기 시간을 8초→15초로 늘렸다.
+  4. 실행 결과 11-11 이후 7건을 포함한 총 37건 결의(총괄대조표 37행 / 정밀대조표 82행) 모두 세 열 100% 채움과 PDF 37건 확보를 확인했다(기존 파일 17건 건너뜀, 20건 신규 저장).
+- → 노하우: `dsDecis` 에 없는 `업무유형`·`세부항목` 은 `FADMANGECLI003P01` 의 `dsCnsul`/`dsCaat` (`sclExpdTyCdNm1`) 와 읽기 전용 `selectExpdCnsulWrtgList.do` (`dsBgtDtlResult.detlIem`) 로 보완하고, CDP `Runtime.evaluate` 에서 `async function` 을 쓸 때는 반드시 `awaitPromise: true` 를 넘긴다.
+- **관련 파일**: `bulk_download_decis_pdfs.py`, `SKILL.md`
+
 ### ISSUE-015: 9222 에듀파인이 install.html 로 튕김 — 크롬 '기기에 있는 앱' 권한 차단 (2026-12-10)
 - **상태**: 🟢 해결 (2026-12-11)
 - **증상**: `edufine_poomui_cdp.py budgets` → `에듀파인 앱이 뜨지 않습니다. 업무포털 로그인 상태를 확인하세요.` 내 탭이 `https://klef.gbe.kr/html/install.html?url=…main.do`("사용자 PC 보안 서비스 프로그램 설치"). `button.mian_btn`(메인페이지로 이동)을 눌러도 main.do 가 5초쯤 뒤 다시 install.html 로. 12-09 에는 같은 명령이 됐다. 12-11 교사도 같은 화면 — "설치했는데 계속 뜬다".

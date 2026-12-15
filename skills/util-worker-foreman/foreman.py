@@ -668,6 +668,10 @@ def cmd_chat(args: list[str]) -> None:
     if not card or not card.get("hwnd"):
         sys.exit(f"'{who}' 의 열린 창이 없습니다")
     chat = call("GET", f"/api/chat?hwnd={int(card['hwnd'])}")
+    if not is_busy(card) and drafts_path().is_file():   # 끝난 답을 읽음 = 바퀴 끝 '결과 안 봄' 에서 뺌(ISSUE-051)
+        for sent_who, stamp in recent_sent(drafts_path().read_text(encoding="utf-8"), datetime.now()).items():
+            if (find_card({"groups": [{"cards": [card]}]}, sent_who) or {}).get("key") == card.get("key"):
+                mark_seen(sent_who, stamp)
     print(f"# {label(card)} — 「{card.get('chat_title') or ''}」 {card.get('chat_url') or ''}")
     for m in (chat.get("messages") or [])[-n:]:
         print(f"\n--- {m.get('who', '')} {m.get('when', '')}")
@@ -1028,6 +1032,11 @@ def cmd_check(group: str, path: Path) -> None:
     if state is None:
         found.append("ℹ 현황판에 못 붙어 노는 작업자 검사는 건너뜀")
     else:
+        now = datetime.now()
+        sent_now = {w: st for w, st in recent_sent(dp.read_text(encoding="utf-8") if dp.is_file() else "", now,
+                                                    minutes=24 * 60).items()
+                    if not since or (_sent_time(st, now) or now) >= since}
+        found += round_followups(state, sent_now, _json_file("wait_seen.json")[1], _json_file("wait_spent.json")[1])
         idle = idle_section(state, _recent(state))
         group_idle = next((line for line in idle if line.startswith(f"### {group} — 놀고 있는 ")), "")
         assigned = assigned_count(scoped_entries)
@@ -1262,6 +1271,53 @@ BUSY_STATUS = ("답하는 중", "보낸 뒤 대기")
 WAIT_POLL = 20          # 매니저가 20초마다 창을 읽는다
 WAIT_SETTLE = 90        # 보낸 직후엔 아직 '끝남'으로 보일 수 있어, 바쁜 걸 한 번도 못 봤으면 이만큼은 기다림
 SENT_WINDOW_MIN = 180   # 이 안에 보낸 것만 '이번 바퀴'로 본다
+WAIT_ROUND_MIN = 30     # 바퀴를 끝내기 전에 일하는 작업자를 이만큼까지 기다린다(선생님 12-15 '가', ISSUE-051)
+
+
+def _json_file(name: str) -> tuple[Path, dict]:
+    path = data_dir(SKILL) / name
+    try:
+        return path, json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return path, {}
+
+
+def mark_seen(who: str, stamp: str) -> None:
+    """이번 바퀴에 보낸 작업자의 답을 읽었다고 적음(wait 가 끝난 것을 알렸거나 chat 으로 읽음)."""
+    path, seen = _json_file("wait_seen.json")
+    if seen.get(who) != stamp:
+        seen[who] = stamp
+        path.write_text(json.dumps(seen, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def add_waited(who: str, stamp: str, minutes: float) -> None:
+    """이번 보냄(stamp)을 두고 그 작업자를 기다린 시간을 더함 — wait --max 1 을 여러 번 해도 합쳐 셈."""
+    path, spent = _json_file("wait_spent.json")
+    row = spent.get(who) if (spent.get(who) or {}).get("stamp") == stamp else {"stamp": stamp, "min": 0.0}
+    row["min"] = round(row["min"] + minutes, 1)
+    spent[who] = row
+    path.write_text(json.dumps(spent, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def round_followups(state: dict, sent: dict[str, str], seen: dict, spent: dict) -> list[str]:
+    """바퀴 끝 점검(ISSUE-051): 이번 바퀴에 맡긴 작업자 가운데 ① 아직 일하는데 WAIT_ROUND_MIN 분을 안 기다림
+    ② 답을 끝냈는데 wait·chat 으로 안 읽음. 사용량 대기로 멈춘 작업자는 뺌(기다려도 안 끝남)."""
+    out = []
+    for who, stamp in sent.items():
+        c = find_card(state, who)
+        if not c:
+            continue
+        name = c.get("name") or who
+        waited = (spent.get(who) or {}).get("min", 0.0) if (spent.get(who) or {}).get("stamp") == stamp else 0.0
+        if is_busy(c):
+            if waited < WAIT_ROUND_MIN:
+                out.append(f"⚠ [기다림] {name} 이(가) 아직 일하는 중(이번 보냄 {stamp} 뒤 {waited:g}분 기다림) — 끝내기 전에 "
+                           f"`wait {name} --max {WAIT_ROUND_MIN - waited:g}`(기다리는 동안 사용량은 거의 안 듦). "
+                           f"{WAIT_ROUND_MIN}분을 채워도 일하면 '남은 일'에 '일하는 중'으로 적고 끝")
+        elif kind_of(c) in ("done", "ask") and c.get("hwnd") and seen.get(who) != stamp:
+            out.append(f"⚠ [결과 안 봄] {name} 이(가) 답을 끝냈는데 이번 바퀴에 안 읽음 — `chat {name}` 으로 읽고 다음 일·답"
+                       "(막혔으면 네가 PC 에서 할 수 있는 일인지 먼저, 원칙 2)")
+    return out
 
 
 def is_busy(c: dict | None) -> bool:
@@ -1403,17 +1459,20 @@ def cmd_wait(args: list[str]) -> None:
             targets[w] = find_card(state, w) or targets[w]
             seen_busy[w] = seen_busy[w] or is_busy(targets[w])
     working = [w for w in targets if w not in done]
+    for w in targets:
+        if w in sent:
+            add_waited(w, sent[w], elapsed / 60)
     if done:
         print(f"\n## 끝난 작업자 ({int(elapsed // 60)}분 기다림) — 답을 읽고 다시 쓸 차례")
         for w in done:
             print(finished_line(targets[w]))
             if w in sent:
-                seen[w] = sent[w]
-        seen_path.write_text(json.dumps(seen, ensure_ascii=False, indent=1), encoding="utf-8")
+                mark_seen(w, sent[w])   # 파일을 다시 읽어 씀 — 기다리는 사이 chat 이 적은 것을 덮지 않게
         names_done = " ".join(str(targets[w].get("name") or w) for w in done)
         print(f"\n다음: chat <이름>(필요하면) → python foreman.py drafts {names_done} → 글 쓰기·승인 → send → 다시 wait")
     else:
-        print(f"\n⌛ {mx:g}분 동안 끝난 작업자가 없습니다 — 길게 도는 일. 바퀴 보고(report)에 '일하는 중'으로 적고 마무리.")
+        print(f"\n⌛ {mx:g}분 동안 끝난 작업자가 없습니다 — 보낸 뒤 합쳐 {WAIT_ROUND_MIN}분까지는 다시 `wait`"
+              f"(기다리는 동안 사용량은 거의 안 듦), 넘으면 바퀴 보고(report)에 '일하는 중'으로 적고 마무리.")
     if working:
         print("아직 일하는 중: " + ", ".join(label(targets[w]) for w in working) + " — 이들만 남으면 다시 `wait`")
     state = only_groups(call("GET", "/api/state"), groups)

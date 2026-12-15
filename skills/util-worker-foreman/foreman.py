@@ -1152,6 +1152,8 @@ def _recently_sent(title: str, text: str, hours: float | None = None) -> bool:
     since = datetime.now() - timedelta(hours=hours)
     for block in path.read_text(encoding="utf-8", errors="replace").split("\n\n"):
         m = re.match(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d)\] ", block.lstrip())   # 이름에 빈칸이 있을 수 있음('Edge · 개인')
+        if "→" in block and "글은 안 넣음" in block.rsplit("→", 1)[1]:   # 매니저가 글을 넣기 전에 멈춤 = 안 감(ISSUE-108)
+            continue
         if m and block.lstrip()[m.end():].startswith(title + " ") and text.strip() in block:
             try:
                 if datetime.strptime(m.group(1), "%Y-%m-%d %H:%M") >= since:
@@ -1224,6 +1226,10 @@ def cmd_send(args: list[str]) -> None:
         with open(data_dir(SKILL) / "sent.log", "a", encoding="utf-8") as f:
             f.write(f"[{datetime.now():%Y-%m-%d %H:%M}] {d['title']} {d['url']}\n{d['text']}\n→ {result}\n\n")
         if not result.startswith("✉") or "보내지 못했습니다" in result:   # 전송 미확인·실패 시 '- 보냄:'·결정 기록을 남기지 않아 재전송 가능(ISSUE-019)
+            if "글은 안 넣음" in result:   # 화면 조작 실패 — 계정 문제로 보고 다른 작업자로 돌리지 말 것(12-15 164, ISSUE-108)
+                print(f"⚠ {d['title']}: {result} — 그 작업자에게 아무것도 안 감. '로그인 화면'이라는 말이 없으면 로그인 문제 아님: "
+                      f"1분 뒤 같은 초안으로 다시 send {d['title']}")
+                continue
             print(f"⚠ {d['title']}: {result} (보냄 표시·결정 기록 보류 — 채팅 확인 후 재전송 가능)")
             continue
         note = f"{datetime.now():%m-%d %H:%M} — {result}"
@@ -1436,6 +1442,11 @@ def main(argv: list[str]) -> None:
                 "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow, "note": cmd_note, "inbox": cmd_inbox,
                 "questions": cmd_questions, "judge": cmd_judge, "wait": cmd_wait,
                 "idle": cmd_idle, "pick": _handoff("pick"), "track": _handoff("track"), "finish": _handoff("finish")}
+    asked_help = bool(argv) and (argv[0] in ("--help", "-h", "help") or
+                                 (argv[0] != "send" and any(a in ("--help", "-h") for a in argv[1:])))
+    if asked_help:   # 도움말은 성공(0) — 전엔 1 로 끝나 작업반장 기록에 실패로 찍혔고, 'chat --help' 는 '--help' 를 작업자 이름으로 읽음(12-15)
+        print(__doc__)
+        return
     if not argv or argv[0] not in commands:
         print(__doc__)
         sys.exit(1)

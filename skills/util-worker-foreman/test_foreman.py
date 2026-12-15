@@ -969,3 +969,172 @@ def test_round_end_waits_for_working_and_reads_finished(tmp_path, monkeypatch):
     assert fm.round_followups(st, sent, seen, fm._json_file("wait_spent.json")[1]) == []
     fm.add_waited("Profile 19", "12-15 11:30", 1)   # 새로 보내면 다시 셈
     assert fm._json_file("wait_spent.json")[1]["Profile 19"] == {"stamp": "12-15 11:30", "min": 1}
+
+
+def test_drafts_fill_creates_new_and_checks_send(tmp_path, monkeypatch, capsys):
+    """ISSUE-054: drafts 한 명령으로 새 칸을 만들고 제목·까닭·새 대화인 까닭·글·첨부·승인을 채운 뒤 check_send 결과 출력."""
+    drafts = tmp_path / "drafts.md"
+    attach = tmp_path / "guide.txt"
+    attach.write_text("ok", encoding="utf-8")
+    fake_state = {"groups": [{"name": "홈페이지", "cards": [
+        {"key": "Profile 21", "name": "168", "hwnd": 88, "kind": "done", "status": "끝남",
+         "chat_url": URL_A, "chat_title": "이전 일", "can_reply": True}]}]}
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: fake_state)
+
+    fm.cmd_drafts(["168", "--new", "--subject", "T125 새 작업", "--why", "작전판 다음 일",
+                   "--new-why", "다른 일", "--text", "T125 를 구현해 주세요.",
+                   "--file", str(attach), "--approve"])
+    out = capsys.readouterr().out
+    assert "(시험) 168: 보낼 수 있음" in out
+    d = fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]
+    assert d["url"] == fm.NEW_CHAT and d["subject"] == "T125 새 작업" and d["why"] == "작전판 다음 일"
+    assert d["new_why"] == "다른 일" and d["text"] == "T125 를 구현해 주세요."
+    assert d["files"] == [str(attach)] and d["approved"]
+
+    # 채우기 옵션에 이름 2개 또는 없는 옵션은 실패
+    with pytest.raises(SystemExit):
+        fm.cmd_drafts(["168", "167", "--approve"])
+    monkeypatch.setattr(fm, "drafts_path", lambda: pytest.fail("must not read"))
+    fm.main(["drafts", "--help"])
+    assert "--new-why" in capsys.readouterr().out
+
+
+def test_drafts_fill_edits_bottom_unsent_only_and_keeps_sent_and_others(tmp_path, monkeypatch, capsys):
+    """ISSUE-054: 같은 작업자 칸이 여럿이면 맨 아래 안 보낸 칸만 고치고 보낸 칸·위 칸·다른 작업자 칸은 건드리지 않는다."""
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        fm.DRAFTS_HEAD + "\n\n"
+        f"## 168\n- 프로필: Profile 21\n- 대화: {URL_A}\n- 상태: ✅ 끝남 · 「옛 대화」\n"
+        "- 까닭: 이미 보낸 것\n- 승인: [x]\n- 보냄: 12-15 09:00 — ✉ 답을 보냈습니다\n\n```글\n보낸 글\n```\n\n"
+        f"## 168\n- 프로필: Profile 21\n- 대화: {URL_A}\n- 상태: ✅ 끝남 · 「지금 대화」\n"
+        "- 까닭: 첫 안 보낸 칸\n- 승인: [ ]\n\n```글\n첫 초안\n```\n\n"
+        f"## 168\n- 프로필: Profile 21\n- 대화: {URL_A}\n- 상태: ✅ 끝남 · 「지금 대화」\n"
+        "- 까닭: 둘째 안 보낸 칸\n- 승인: [ ]\n\n```글\n둘째 초안\n```\n\n"
+        f"## 162\n- 프로필: Profile 2\n- 대화: {URL_B}\n- 상태: ❓\n"
+        "- 까닭: 남의 칸\n- 승인: [ ]\n\n```글\n남의 글\n```\n",
+        encoding="utf-8")
+    fake_state = {"groups": [{"name": "홈페이지", "cards": [
+        {"key": "Profile 21", "name": "168", "hwnd": 88, "kind": "done", "status": "끝남",
+         "chat_url": URL_A, "chat_title": "지금 대화", "can_reply": True}]}]}
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: fake_state)
+
+    fm.cmd_drafts(["168", "--why", "고친 까닭", "--text", "고친 글 해 주세요.", "--approve"])
+    capsys.readouterr()
+    parsed = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
+    assert parsed[0]["sent"] and parsed[0]["text"] == "보낸 글"
+    assert not parsed[1]["approved"] and parsed[1]["why"] == "첫 안 보낸 칸" and parsed[1]["text"] == "첫 초안"
+    assert parsed[2]["approved"] and parsed[2]["why"] == "고친 까닭" and parsed[2]["text"] == "고친 글 해 주세요."
+    assert parsed[3]["title"] == "162" and parsed[3]["text"] == "남의 글"
+
+    # 보낸 칸만 남아 있을 때는 보낸 칸을 건드리지 않고 새 칸을 만들어 채운다
+    drafts.write_text(
+        fm.DRAFTS_HEAD + "\n\n"
+        f"## 168\n- 프로필: Profile 21\n- 대화: {URL_A}\n"
+        "- 까닭: 보낸 것\n- 승인: [x]\n- 보냄: 12-15 09:00 — ✉\n\n```글\n원본 보낸 글\n```\n",
+        encoding="utf-8")
+    fm.cmd_drafts(["168", "--text", "새 답 해 주세요.", "--approve"])
+    capsys.readouterr()
+    parsed2 = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
+    assert len(parsed2) == 2
+    assert parsed2[0]["sent"] and parsed2[0]["text"] == "원본 보낸 글"
+    assert not parsed2[1]["sent"] and parsed2[1]["approved"] and parsed2[1]["text"] == "새 답 해 주세요."
+
+
+def test_drafts_text_stdin_utf8_and_refuses_approve_teacher_judgment(tmp_path, monkeypatch, capsys):
+    """ISSUE-054: --text - 는 cp949 표준 입력 wrapper 에서도 UTF-8 바이트로 읽고, '선생님 판단' 칸 --approve 는 거절한다."""
+    import io
+    drafts = tmp_path / "drafts.md"
+    fake_state = {"groups": [{"name": "홈페이지", "cards": [
+        {"key": "Profile 21", "name": "168", "hwnd": 88, "kind": "done", "status": "끝남",
+         "chat_url": URL_A, "chat_title": "대화", "can_reply": True}]}]}
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: fake_state)
+    korean = "한글 지시 사항: T125 를 확인해 주세요.\n둘째 줄도 깨지지 않음"
+    monkeypatch.setattr(fm.sys, "stdin", io.TextIOWrapper(io.BytesIO(korean.encode("utf-8")), encoding="cp949"))
+
+    fm.cmd_drafts(["168", "--why", "작전판 기준", "--text", "-", "--approve"])
+    out = capsys.readouterr().out
+    assert "(시험) 168: 보낼 수 있음" in out
+    assert fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["text"] == korean
+
+    # 선생님 판단 칸은 --approve 거절 + judge 안내
+    with pytest.raises(SystemExit) as exc:
+        fm.cmd_drafts(["168", "--why", "선생님 판단 — 1안 / 2안", "--text", "1안으로 해 주세요", "--approve"])
+    assert "judge" in str(exc.value)
+    # 기존 칸이 선생님 판단일 때도 거절
+    drafts.write_text(
+        fm.DRAFTS_HEAD + "\n\n"
+        f"## 168\n- 프로필: Profile 21\n- 대화: {URL_A}\n- 까닭: 선생님 판단 — 고르기\n- 승인: [ ]\n\n```글\n추천안 해 주세요\n```\n",
+        encoding="utf-8")
+    with pytest.raises(SystemExit) as exc2:
+        fm.cmd_drafts(["168", "--approve"])
+    assert "judge" in str(exc2.value)
+    assert not fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["approved"]
+
+
+def test_handover_decision_check_send_and_mark_source(tmp_path, monkeypatch, capsys):
+    """ISSUE-054: 원래 작업자가 사용량 대기일 때만 결정 답 이어받기 새 대화를 허용하고, 보내면 원래 칸에 이어받음을 적는다."""
+    from datetime import timedelta
+    later = (datetime.now() + timedelta(hours=3)).strftime("%H:%M")
+    paused_card = {"key": "Profile 7", "name": "167", "group": "홈페이지", "hwnd": 0,
+                   "pause": f"⏸ {later}까지", "kind_note": f"{later} 풀림 — 사용량"}
+    active_card = {"key": "Profile 7", "name": "167", "group": "홈페이지", "hwnd": 77,
+                   "pause": "", "kind_note": "", "chat_url": URL_A, "status": "끝남"}
+    new_worker = {"key": "Profile 21", "name": "168", "group": "홈페이지", "hwnd": 88,
+                  "chat_url": URL_B, "chat_title": "T101 앞 조사", "last": "T101 확인", "status": "끝남", "can_reply": True}
+    d = {"title": "168", "key": "Profile 21", "url": fm.NEW_CHAT, "subject": "T101 결정 이어받기",
+         "why": "선생님 결정 — T101의 2와 읽기 허용", "new_why": "이어받기: 167 사용량 대기",
+         "text": "T101 을 2와 읽기 허용으로 진행해 주세요.", "status_line": "✅ 끝남 · 새 대화로 맡김 — 앞 대화 「T101 앞 조사」"}
+
+    assert fm.check_send(d, new_worker, state={"groups": [{"cards": [paused_card, new_worker]}]}) == ""
+    blocked = fm.check_send(d, new_worker, state={"groups": [{"cards": [active_card, new_worker]}]})
+    assert "질문이 나온 대화" in blocked
+
+    # 실제 전송 시 167의 승인된 미발송 '선생님 판단' 칸에 '- 보냄: 이어받음 → 168 (...)' 기록
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        fm.DRAFTS_HEAD + "\n\n"
+        f"## 167\n- 프로필: Profile 7\n- 대화: {URL_A}\n"
+        "- 까닭: 선생님 판단 — T101 입장 기준\n- 승인: [x]\n\n```글\n2와 읽기 허용으로 해 주세요.\n```\n\n"
+        "## 168\n- 프로필: Profile 21\n- 대화: 새 채팅\n- 제목: T101 결정 이어받기\n"
+        "- 새 대화인 까닭: 이어받기: 167 사용량 대기\n"
+        "- 까닭: 선생님 결정 — T101의 2와 읽기 허용\n- 승인: [x]\n\n```글\nT101 을 2와 읽기 허용으로 진행해 주세요.\n```\n",
+        encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    monkeypatch.setattr(fm, "plan_path", lambda _g: tmp_path / "없는작전판.md")
+    fake_state = {"groups": [{"name": "홈페이지", "cards": [paused_card, new_worker]}], "log": []}
+    posts = []
+    monkeypatch.setattr(fm, "call", lambda m, _p, body=None: posts.append(body) or {"ok": True} if m == "POST" else fake_state)
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "✉ 첫 메시지를 보냈습니다")
+
+    fm.cmd_send(["--judged"])
+    out = capsys.readouterr().out
+    assert "✋ 167: 안 보냄" in out and "→ 기다리지 않으려면 쉬는 작업자에게:" in out and '이어받기: 167 사용량 대기' in out
+    assert [p["action"] for p in posts] == ["new_chat"]
+    parsed = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
+    assert parsed[0]["sent"] and parsed[1]["sent"]
+    assert "- 보냄: 이어받음 → 168 (" in drafts.read_text(encoding="utf-8")
+
+
+def test_send_decision_usage_wait_soon_vs_later(tmp_path, monkeypatch, capsys):
+    """ISSUE-054: 사용량 대기로 결정 답을 못 보낼 때 1시간 안이면 '곧 풀림 — 기다려도 됨' 안내."""
+    from datetime import timedelta
+    soon = (datetime.now() + timedelta(minutes=25)).strftime("%H:%M")
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        fm.DRAFTS_HEAD + "\n\n"
+        f"## 167\n- 프로필: Profile 7\n- 대화: {URL_A}\n"
+        "- 까닭: 선생님 판단 — T101\n- 승인: [x]\n\n```글\n진행해 주세요.\n```\n",
+        encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    fake_state = {"groups": [{"name": "홈페이지", "cards": [
+        {"key": "Profile 7", "name": "167", "group": "홈페이지", "hwnd": 0,
+         "pause": f"⏸ {soon}까지", "kind_note": f"{soon} 풀림"}]}]}
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: fake_state)
+
+    fm.cmd_send(["--judged", "--dry-run"])
+    out = capsys.readouterr().out
+    assert "✋ 167: 안 보냄" in out and "→ 곧 풀림 — 기다려도 됨" in out

@@ -4,6 +4,12 @@
 
 ## 🔵 진행 중
 
+### ISSUE-012: 학교 PC 에서 `add-all agy` 가 로그인 단추를 안 누름 — 클리커가 조용히 안 뜸 (2026-12-15, 선생님 "자동으로 못 누른 것 같다")
+- **증상**: `add-all agy` 가 `agy login --no-browser` 만 띄우고 멈춤. login_clicker 프로세스가 없음, 아무 글도 없음.
+- **원인**: `_start_clicker` 가 `.env UIA_PYTHON` 이 없으면 `C:\Python313\python.exe` 만 보고, 없으면 말없이 None. 학교 PC(DESKTOP-75CHOPF)에는 Python313 이 없고 uiautomation 은 `%LOCALAPPDATA%\Programs\Python\Python311` 에 있다. `.env` 는 두 PC 공용이라 경로를 박을 수 없다.
+- **해결**: `_uia_python()` — .env → C:\Python313 → `%LOCALAPPDATA%\Programs\Python\Python3*` → `C:\Python3*` 중 `import uiautomation` 되는 첫 것. 못 찾으면 '클리커를 못 띄움' 을 찍는다. 시험 34 passed.
+- → 노하우: SKILL.md '## 고칠 때' 클리커 줄
+
 ### ISSUE-011: Codex 앱 대화를 총괄이 이어 쓰기 — 사용량 끊기면 앱 계정 바꿔서 (`continue`·`app-account`, 2026-12-15, 선생님)
 - **까닭**: 작업반장은 선생님이 Codex 앱(데스크톱·VS Code)에서 돌린다. 무료 계정이 바퀴 도중 끊기면 선생님은 앱에서 다른 계정으로 로그인해 같은 대화를 잇는다 — 맥락이 남고 선생님이 나중에 앱에서 읽고 이어 말할 수 있다. 총괄은 앱 화면을 누를 수 없어 같은 일을 CLI 로: `codex exec resume <대화 id> "<글>"` 를 `CODEX_HOME=~/.codex`(앱과 같은 곳)로 돌리면 같은 대화에 이어 쓰인다.
 - **만든 것**: `continue`(대화는 `~/.codex/state_*.sqlite` threads 에서 최근 작업반장 것, 앱이 도는 중이면 손대지 않음 — 30분 넘게 그대로면 멈춘 것으로) · 끊기면 그 계정 `paused_until` → `--switch` 면 `accounts/codex/<이름>/auth.json` 을 `~/.codex/auth.json` 에 끼워 같은 글로 다시(계정 5개까지, 지금 앱 계정과 같은 이메일은 뺌) · `app-account [이름|--next|--restore]` · 원래 앱 계정은 `app-auth/original.json` 에 한 번만 백업. 토큰은 안 찍고 이메일만. 상태 파일에 `app_account` 칸을 남김(전에는 `_state()` 가 엔진 칸만 남겨 버려졌음).

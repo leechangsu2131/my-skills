@@ -6,6 +6,8 @@
     python foreman.py open <작업자> [--force]   닫힌 계정을 열고 마지막 대화로 옮김(읽으려고) — 사용량 대기 중이면 안 엶
     python foreman.py plan [그룹]               그룹 작전판 보기(없으면 빈 틀 만듦) — 브리핑에 그룹마다 함께 나옴
     python foreman.py drafts [작업자 …] [--group 투자] 살펴볼 열린 창(또는 이름을 준 작업자)마다 빈 초안 칸을 drafts.md 에 더함
+    python foreman.py drafts <작업자> [--new] [--subject 글] [--why 글] [--new-why 글] [--text 글|--text-file 경로|--text -] [--file 경로] [--approve]
+                                                한 칸을 채우고 승인·보낼 수 있는지 확인(drafts.md 손편집 대신 한 명령)
     python foreman.py questions                 선생님께 대화로 여쭐 '선생님 판단' 칸(번호·추천 글·답 받으면 칠 명령)
     python foreman.py judge <작업자> --said 근거 [--text 글] 선생님이 대화로 답한 그 칸만 승인해 보냄(ISSUE-012·015)
     python foreman.py send [--dry-run] [--judged] [--resend] [작업자 …] [-h|--help] 승인된 미발송 초안 전송; 도움말은 전송하지 않음
@@ -414,6 +416,12 @@ def task_ids(text: str) -> set[str]:
     return set(re.findall(r"(?<![A-Za-z0-9])(?:ISSUE-\d+|U\d{4}-\d+|[A-Z]\d+)(?![A-Za-z0-9])", text or ""))
 
 
+def handover_source(new_why: str) -> str:
+    """'이어받기: <원래 작업자> 사용량 대기' 꼴에서 원래 작업자 이름을 뽑는다(ISSUE-054)."""
+    m = re.search(r"이어받기\s*:\s*(.+?)\s+사용량\s*대기", new_why or "")
+    return m.group(1).strip() if m else ""
+
+
 def same_task_new_chat(draft: dict, prev_title: str, prev_text: str = "") -> str:
     """앞 대화와 같은 작업 번호의 새 대화는 막는다. 대화 길이 사유는 예외."""
     if draft.get("url") != NEW_CHAT:
@@ -503,9 +511,11 @@ def mark_sent(text: str, draft: dict, note: str) -> str:
     return text[:start] + section + text[end:]
 
 
-def check_send(draft: dict, card: dict | None, judged: bool = False, allow_closed: bool = False) -> str:
+def check_send(draft: dict, card: dict | None, judged: bool = False, allow_closed: bool = False,
+               state: dict | None = None) -> str:
     """보내면 안 되는 까닭('' = 보내도 됨). 까닭이 '선생님 판단'인 칸은 judged(선생님이 고름 — send --judged)일 때만(ISSUE-006).
-    allow_closed 면 닫힌 창은 '열 수 있나'만 본다 — 대화 주소 따위는 연 뒤에 다시 본다(ISSUE-027)."""
+    allow_closed 면 닫힌 창은 '열 수 있나'만 본다 — 대화 주소 따위는 연 뒤에 다시 본다(ISSUE-027).
+    state 가 있고 새 대화 '이어받기: <원래 작업자> 사용량 대기' 이며 원래 작업자가 사용량 대기 중이면 결정 답·같은 번호 새 대화 차단을 푼다(ISSUE-054)."""
     if draft.get("why", "").startswith("선생님 판단") and not judged:
         return "선생님 판단 칸 — 선생님이 고른 뒤 상위가 send --judged 로"
     if not draft["text"]:
@@ -526,11 +536,14 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
         return f"창이 닫혀 있고 열지 않음 — {blocker}" if blocker else ""
     if open_blocker(card):   # 열린 창이라도 사용량 대기면 받지 못한다 — 보내면 '확인 못 함'으로 남아 거듭 나감(ISSUE-036)
         return "사용량 대기 중 — 풀린 뒤에" + (f"({card.get('kind_note')[:5]} 풀림)" if re.match(r"^\d\d:\d\d 풀림", card.get("kind_note") or "") else "")
-    if draft["url"] == NEW_CHAT and re.search(r"선생님 (결정|판단)|선생님:", draft.get("why", "") + draft.get("said", "")):
+    src_who = handover_source(draft.get("new_why", "")) if draft["url"] == NEW_CHAT else ""
+    src_card = find_card(state, src_who) if (state and src_who) else None
+    handover_ok = bool(src_card and open_blocker(src_card))
+    if draft["url"] == NEW_CHAT and not handover_ok and re.search(r"선생님 (결정|판단)|선생님:", draft.get("why", "") + draft.get("said", "")):
         return "선생님 결정은 그 질문이 나온 대화로 — 그 대화 칸에 judge(새 대화로 보내지 않음, ISSUE-034)"
     if draft["url"] == NEW_CHAT and (not draft.get("new_why") or draft["new_why"].startswith("(")):
         return "'새 대화인 까닭' 이 비었음 — 앞 대화 맥락이 필요한 후속이면 그 대화에(drafts <이름>), 다른 일이거나 앞 대화가 길면 까닭을 적기(ISSUE-034)"
-    if draft["url"] == NEW_CHAT:
+    if draft["url"] == NEW_CHAT and not handover_ok:
         match = re.search(r"앞 대화 「([^」]*)」", draft.get("status_line", ""))
         prev_title = (match.group(1) if match else "") or card.get("chat_title", "")
         same = same_task_new_chat(draft, prev_title, card.get("last", ""))
@@ -1083,10 +1096,64 @@ def cmd_check(group: str, path: Path) -> None:
     print(f"→ ⚠ {len(warns)}개 — 고치고 다시 `report {group} --check`." if warns else "→ ⚠ 없음, 통과. 선생님께 그룹별 한 줄 + 경로.")
 
 
-DRAFTS_USAGE = "사용법: python foreman.py drafts [--group 그룹] [--new] [작업자 …]\n" \
-               "  --help, -h      이 도움말만 표시(초안 파일·매니저를 읽거나 쓰지 않음)\n" \
-               "  --group 그룹    지정한 그룹에서 초안 칸을 찾음(여러 번 가능)\n" \
-               "  --new           새 대화로 맡길 초안 칸을 만듦"
+DRAFTS_USAGE = (
+    "사용법: python foreman.py drafts [--group 그룹] [--new] [작업자 …]\n"
+    "       python foreman.py drafts <작업자> [--new] [--subject 글] [--why 글] [--new-why 글]\n"
+    "                              [--text 글 | --text-file 경로 | --text -] [--file 경로] [--approve]\n"
+    "  --help, -h         이 도움말만 표시(초안 파일·매니저를 읽거나 쓰지 않음)\n"
+    "  --group 그룹       지정한 그룹에서 초안 칸을 찾음(여러 번 가능)\n"
+    "  --new              새 대화로 맡길 초안 칸을 만듦\n"
+    "  --subject 글       칸의 '- 제목:' 채우기(없으면 '- 승인:' 앞에 추가)\n"
+    "  --why 글           칸의 '- 까닭:' 채우기\n"
+    "  --new-why 글       칸의 '- 새 대화인 까닭:' 채우기\n"
+    "  --text 글          보낼 글 채우기('-' 면 표준 입력을 UTF-8 로 읽음)\n"
+    "  --text-file 경로   UTF-8 파일에서 보낼 글 읽기\n"
+    "  --file 경로        '- 첨부:' 채우기(절대 경로, 여러 번 주면 '; '로 이음)\n"
+    "  --approve          '- 승인: [x]' 표시('선생님 판단' 칸은 거절)"
+)
+
+
+def _read_stdin_utf8() -> str:
+    buf = getattr(sys.stdin, "buffer", None)
+    return buf.read().decode("utf-8") if buf is not None else sys.stdin.read()
+
+
+def _set_draft_field(section: str, name: str, value: str) -> str:
+    pat = rf"^- {re.escape(name)}:[ \t]*.*$"
+    if re.search(pat, section, re.M):
+        return re.sub(pat, lambda _m: f"- {name}: {value}", section, count=1, flags=re.M)
+    if re.search(r"^- 승인:", section, re.M):
+        return re.sub(r"^(- 승인:)", lambda m: f"- {name}: {value}\n{m.group(1)}", section, count=1, flags=re.M)
+    return section.rstrip("\n") + f"\n- {name}: {value}\n"
+
+
+def _fill_draft_block(text: str, draft: dict, *, subject: str | None = None, why: str | None = None,
+                      new_why: str | None = None, body: str | None = None, files: list[str] | None = None,
+                      approve: bool = False) -> str:
+    start = draft["start"]
+    nxt = _SECTION.search(text, start + 1)
+    end = nxt.start() if nxt else len(text)
+    section = text[start:end]
+    if subject is not None:
+        section = _set_draft_field(section, "제목", subject)
+    if new_why is not None:
+        section = _set_draft_field(section, "새 대화인 까닭", new_why)
+    if why is not None:
+        section = _set_draft_field(section, "까닭", why)
+    if files:
+        section = _set_draft_field(section, "첨부", "; ".join(files))
+    if approve:
+        if re.search(r"^- 승인:.*$", section, re.M):
+            section = re.sub(r"^- 승인:.*$", "- 승인: [x]", section, count=1, flags=re.M)
+        else:
+            section = _set_draft_field(section, "승인", "[x]")
+    if body is not None:
+        fenced = f"```글\n{body or PLACEHOLDER}\n```"
+        if _FENCE.search(section):
+            section = _FENCE.sub(lambda _m: fenced, section, count=1)
+        else:
+            section = section.rstrip("\n") + "\n\n" + fenced + "\n"
+    return text[:start] + section + text[end:]
 
 
 def cmd_drafts(args: list[str]) -> None:
@@ -1094,29 +1161,111 @@ def cmd_drafts(args: list[str]) -> None:
     if "--help" in args or "-h" in args:
         print(DRAFTS_USAGE)
         return
+    groups: list[str] = []
+    names: list[str] = []
+    new = False
+    approve = False
+    subject = why = new_why = text_arg = text_file = None
+    files: list[str] = []
     i = 0
     while i < len(args):
         arg = args[i]
         if arg == "--new":
+            new = True
+            i += 1
+        elif arg == "--approve":
+            approve = True
             i += 1
         elif arg == "--group":
             if i + 1 >= len(args) or args[i + 1].startswith("-"):
                 sys.exit(f"--group 뒤에 그룹 이름이 필요합니다.\n{DRAFTS_USAGE}")
+            groups.append(args[i + 1])
+            i += 2
+        elif arg in ("--subject", "--why", "--new-why", "--text", "--text-file", "--file"):
+            if i + 1 >= len(args):
+                sys.exit(f"{arg} 뒤에 값이 필요합니다.\n{DRAFTS_USAGE}")
+            val = args[i + 1]
+            if arg == "--subject":
+                subject = val
+            elif arg == "--why":
+                why = val
+            elif arg == "--new-why":
+                new_why = val
+            elif arg == "--text":
+                text_arg = val
+            elif arg == "--text-file":
+                text_file = val
+            elif arg == "--file":
+                files.append(val)
             i += 2
         elif arg.startswith("-"):
             sys.exit(f"알 수 없는 drafts 옵션: {arg}\n{DRAFTS_USAGE}")
         else:
+            names.append(arg)
             i += 1
-    groups, rest = group_args(args)
-    names = [a for a in rest if not a.startswith("--")]
-    if "--new" in rest and not names:
+    if text_arg is not None and text_file is not None:
+        sys.exit(f"--text 와 --text-file 은 함께 쓸 수 없습니다.\n{DRAFTS_USAGE}")
+    has_fill = any(x is not None for x in (subject, why, new_why, text_arg, text_file)) or bool(files) or approve
+    if has_fill and len(names) != 1:
+        sys.exit(f"채우기 옵션은 작업자 이름 하나만 주세요.\n{DRAFTS_USAGE}")
+    if new and not names:
         sys.exit("새 채팅 칸은 작업자 이름을 주세요: python foreman.py drafts 165 --new")
+    body: str | None = None
+    if text_arg == "-":
+        body = _read_stdin_utf8().replace("\r\n", "\n").strip()
+    elif text_arg is not None:
+        body = text_arg.replace("\r\n", "\n").strip()
+    elif text_file is not None:
+        tf = Path(text_file)
+        if not tf.is_file():
+            sys.exit(f"글 파일을 못 찾음: {text_file}")
+        body = tf.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
     path = drafts_path()
     old = refresh_head(path.read_text(encoding="utf-8")) if path.is_file() else ""
-    text, added = add_drafts(old, only_groups(call("GET", "/api/state"), groups), names, new="--new" in rest)
+    raw_state = call("GET", "/api/state")
+    state = only_groups(raw_state, groups)
+    if not has_fill:
+        text, added = add_drafts(old, state, names, new=new)
+        path.write_text(text, encoding="utf-8")
+        print(f"초안 파일: {path}")
+        print("더한 칸: " + (", ".join(added) if added else "없음(살펴볼 작업자의 칸이 이미 있음)"))
+        return
+    who = names[0]
+    card = find_card(state, who)
+    if not card:
+        sys.exit(f"{who}: 현황판에서 못 찾음")
+    target_url = NEW_CHAT if new else chat_of(card)[0]
+    key = card.get("key") or ""
+
+    def _same_worker_draft(d: dict) -> bool:
+        if d["sent"] or d["url"] != target_url:
+            return False
+        if key and d["key"]:
+            return d["key"] == key
+        return d["title"] in (who, label(card), card.get("name"))
+
+    matches = [d for d in parse_drafts(old) if _same_worker_draft(d)]
+    if matches:
+        text = old or DRAFTS_HEAD
+        target = matches[-1]
+    else:
+        text, _ = add_drafts(old, state, [who], new=new)
+        target = [d for d in parse_drafts(text) if _same_worker_draft(d)][-1]
+    effective_why = why if why is not None else target["why"]
+    if approve and effective_why.startswith("선생님 판단"):
+        sys.exit(f"{target['title']}: 까닭이 '선생님 판단' 인 칸은 --approve 할 수 없습니다 — "
+                 f"선생님이 답하면 `python foreman.py judge {target['title']} --said \"선생님: 응\"`")
+    text = _fill_draft_block(text, target, subject=subject, why=why, new_why=new_why,
+                             body=body, files=files or None, approve=approve)
     path.write_text(text, encoding="utf-8")
+    updated = [d for d in parse_drafts(text) if _same_worker_draft(d)][-1]
+    dry_why = check_send(updated, card, allow_closed=True, state=raw_state)
     print(f"초안 파일: {path}")
-    print("더한 칸: " + (", ".join(added) if added else "없음(살펴볼 작업자의 칸이 이미 있음)"))
+    if dry_why:
+        print(f"✋ {updated['title']}: 안 보냄 — {dry_why}")
+    else:
+        closed = not card.get("hwnd")
+        print(f"(시험) {updated['title']}: {'창을 열고 ' if closed else ''}보낼 수 있음 — {short(updated['text'], 80)}")
 
 
 def pending_questions(text: str) -> list[dict]:
@@ -1217,6 +1366,54 @@ def is_decision_reply(draft: dict) -> bool:
     return draft["why"].startswith("선생님 판단") and draft["url"] != NEW_CHAT
 
 
+def _unlock_soon(card: dict, now: datetime | None = None) -> bool:
+    """사용량 대기 풀림 시각까지 1시간 안이면 True(ISSUE-054)."""
+    m = re.search(r"(\d\d):(\d\d)\s*(?:풀림|까지)", f"{card.get('kind_note') or ''} {card.get('pause') or ''}")
+    if not m:
+        return False
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if not (0 <= hh < 24 and 0 <= mm < 60):
+        return False
+    now = now or datetime.now()
+    unlock = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if unlock < now - timedelta(hours=12):
+        unlock += timedelta(days=1)
+    return -300 <= (unlock - now).total_seconds() <= 3600
+
+
+def _print_send_block(d: dict, card: dict | None, why: str) -> None:
+    print(f"✋ {d['title']}: 안 보냄 — {why}")
+    if card and "사용량 대기" in why and (
+        is_decision_reply(d) or (d["why"].startswith("선생님 결정") and d["url"] != NEW_CHAT)
+    ):
+        if _unlock_soon(card):
+            print("→ 곧 풀림 — 기다려도 됨")
+        else:
+            who = card.get("name") or d["title"]
+            print(f'→ 기다리지 않으려면 쉬는 작업자에게: python foreman.py drafts <이름> --new --new-why "이어받기: {who} 사용량 대기" --text-file … --approve')
+
+
+def _mark_handover_source(text: str, state: dict, src_who: str, new_worker: str, handover_draft: dict) -> str:
+    """이어받기 전송 뒤 원래 작업자의 승인된 미발송 '선생님 판단' 칸에 이어받음 표시를 남긴다(ISSUE-054)."""
+    src_card = find_card(state, src_who)
+    src_key = src_card.get("key") if src_card else ""
+    src_names = {src_who} | ({src_card.get("name"), label(src_card)} if src_card else set())
+    cands = [
+        x for x in parse_drafts(text)
+        if x["approved"] and not x["sent"] and x["why"].startswith("선생님 판단")
+        and ((src_key and x["key"] == src_key) or x["title"] in src_names)
+    ]
+    if len(cands) > 1:
+        h_ids = task_ids(" ".join(handover_draft.get(k, "") for k in ("subject", "text", "why", "new_why")))
+        matched = [x for x in cands if task_ids(x["why"] + " " + x["text"]) & h_ids] if h_ids else []
+        if matched:
+            cands = matched
+    note = f"이어받음 → {new_worker} ({datetime.now():%Y-%m-%d %H:%M})"
+    for orig in sorted(cands, key=lambda x: x["start"], reverse=True):
+        text = mark_sent(text, orig, note)
+    return text
+
+
 def cmd_send(args: list[str]) -> None:
     # send 는 외부 UI에 실제 글을 입력한다. 도움말/알 수 없는 옵션은
     # drafts 나 매니저를 읽기 전에 거부해 오타가 전체 승인 초안 전송으로
@@ -1264,16 +1461,16 @@ def cmd_send(args: list[str]) -> None:
         if "--resend" not in args and _recently_sent(d["title"], d["text"]):
             print(f"✋ {d['title']}: 안 보냄 — 같은 글을 이미 보냈음(sent.log, 짧은 글 3시간·긴 글 7일 — 확인 못 했어도 갔을 수 있음). 채팅을 보고 정말 안 갔으면 --resend")
             continue
-        why = check_send(d, card, judged=judged, allow_closed=True)
+        why = check_send(d, card, judged=judged, allow_closed=True, state=state)
         if (why.startswith("대화가 초안 때와 다름") and d["url"].startswith("https://claude.ai/chat/") and not dry
                 and card and card.get("status") not in ("답하는 중", "보낸 뒤 대기")):   # 다른 대화에서 일하는 중이면 안 옮김
             # 열린 창이 다른 대화를 보고 있으면 초안의 대화로 옮겨 보낸다 — 화면 조작(컴퓨터 유스)으로 옮기지 않게(ISSUE-052)
             moved, mwhy = open_card(card, d["url"])
             card = moved or card
-            why = mwhy or check_send(d, card, judged=judged, allow_closed=True)
+            why = mwhy or check_send(d, card, judged=judged, allow_closed=True, state=state)
             state = call("GET", "/api/state")
         if why:
-            print(f"✋ {d['title']}: 안 보냄 — {why}")
+            _print_send_block(d, card, why)
             continue
         closed = not card.get("hwnd")
         if dry:
@@ -1282,9 +1479,9 @@ def cmd_send(args: list[str]) -> None:
         new = d["url"] == NEW_CHAT
         if closed:   # 닫힌 작업자도 열고 보낸다 — 닫혔다고 건너뛰지 않게(ISSUE-027)
             card, why = open_card(card, "" if new else d["url"], goto=not new)
-            why = why or (check_send(d, card, judged=judged) if card else "")
+            why = why or (check_send(d, card, judged=judged, state=state) if card else "")
             if not card or why:
-                print(f"✋ {d['title']}: 안 보냄 — {why}")
+                _print_send_block(d, card, why)
                 continue
             state = call("GET", "/api/state")
         seen_cards.add(card.get("key"))
@@ -1311,6 +1508,9 @@ def cmd_send(args: list[str]) -> None:
             continue
         note = f"{datetime.now():%m-%d %H:%M} — {result}"
         text = mark_sent(text, d, note)
+        src_who = handover_source(d.get("new_why", "")) if new else ""
+        if src_who:
+            text = _mark_handover_source(text, state, src_who, card.get("name") or d["title"], d)
         path.write_text(text, encoding="utf-8")
         print(f"✉ {d['title']}: {result}")
         if d["why"].startswith("선생님 판단") and card.get("group"):   # 승인해 보낸 판단은 그 그룹 작전판에 쌓음(ISSUE-004)
@@ -1573,7 +1773,7 @@ def main(argv: list[str]) -> None:
                 "questions": cmd_questions, "judge": cmd_judge, "wait": cmd_wait,
                 "idle": cmd_idle, "pick": _handoff("pick"), "track": _handoff("track"), "finish": _handoff("finish")}
     asked_help = bool(argv) and (argv[0] in ("--help", "-h", "help") or
-                                 (argv[0] != "send" and any(a in ("--help", "-h") for a in argv[1:])))
+                                 (argv[0] not in ("send", "drafts") and any(a in ("--help", "-h") for a in argv[1:])))
     if asked_help:   # 도움말은 성공(0) — 전엔 1 로 끝나 작업반장 기록에 실패로 찍혔고, 'chat --help' 는 '--help' 를 작업자 이름으로 읽음(12-15)
         print(__doc__)
         return

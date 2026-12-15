@@ -821,3 +821,16 @@ def test_same_task_new_chat_uses_subject_not_passing_mentions():
          "text": "T2 는 끝났으니 U1212-3 구현을 시작해 주세요."}
     assert fm.same_task_new_chat(d, "T2 Google Docs 읽기") == ""
     assert "U1212-3" in fm.same_task_new_chat(d, "U1212-3 SPY 업종 대안 조사")
+
+
+def test_idle_lists_stopped_account_once_usage_is_back(tmp_path, monkeypatch):
+    """ISSUE-050: 멈췄다가 사용량이 다시 찬 계정(⏸ '풀림 — 열고 이어서')도 노는 계정 — 전엔 빠져 166 이 놀았음.
+    아직 사용량 대기(pause)인 계정은 그대로 뺀다."""
+    s = {"groups": [{"name": "홈페이지", "board": {"open": []}, "cards": [
+        {"name": "166", "key": "P1", "kind": "stopped", "hwnd": 0, "pause": "", "kind_note": "풀림 — 열고 이어서"},
+        {"name": "167", "key": "P2", "kind": "stopped", "hwnd": 0, "pause": "⏸ 12:40까지", "kind_note": "12:40 풀림"}]}]}
+    monkeypatch.setattr(fm, "plan_path", lambda g: tmp_path / "홈페이지.md")
+    (tmp_path / "홈페이지.md").write_text("# 홈페이지", encoding="utf-8")
+    lines = fm.idle_section(s)
+    assert lines[0].startswith("### 홈페이지 — 놀고 있는 1: 166(풀림")
+    assert not any("167" in l for l in lines)

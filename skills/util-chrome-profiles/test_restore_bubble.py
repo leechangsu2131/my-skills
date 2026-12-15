@@ -11,6 +11,8 @@ def fake_mgr(**kw):
     notes = []
     m = SimpleNamespace(cfg={}, windows={}, notify=lambda *a: notes.append(a), label=lambda h: f"창{h}",
                         statusBar=lambda: SimpleNamespace(showMessage=lambda *a: None), notes=notes, **kw)
+    for name in ("restore_due", "press_restore", "settle_restore"):   # 진짜 메서드를 가짜 매니저에 묶음(ISSUE-108)
+        setattr(m, name, getattr(cp.Manager, name).__get__(m))
     return m
 
 
@@ -20,10 +22,13 @@ def test_clicks_restore_only_for_profile_windows_when_idle(monkeypatch):
     monkeypatch.setattr(cp, "click_restore", lambda b: clicked.append(b) or True)
     monkeypatch.setattr(cp, "user_idle_seconds", lambda: 10)
     m = fake_mgr()
+    monkeypatch.setattr(cp, "tab_count", lambda h: 1)
     m.windows = {10: {"folder": "Profile 18"}, 20: {"folder": None}}   # 20 = 기타 창, 30 = 목록에 없음
     cp.Manager.check_restore_bubbles(m, 1000.0)
-    assert clicked == [100] and m.windows[10]["restored_at"] == 1000.0 and m.notes
-    cp.Manager.check_restore_bubbles(m, 1001.0)   # 2초 안에는 다시 안 봄
+    assert clicked == []                          # 막 뜬 작은 창은 아직 안 누름(ISSUE-108)
+    cp.Manager.check_restore_bubbles(m, 1003.0)
+    assert clicked == [100] and m.windows[10]["restored_at"] == 1003.0 and m.notes
+    cp.Manager.check_restore_bubbles(m, 1004.0)   # 2초 안에는 다시 안 봄
     assert clicked == [100]
 
 
@@ -76,8 +81,64 @@ def test_restore_clicked_once_even_if_bubble_lingers(monkeypatch):
     monkeypatch.setattr(cp, "click_restore", lambda b: clicked.append(b) or True)
     monkeypatch.setattr(cp, "user_idle_seconds", lambda: 10)
     monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
+    tabs = {"n": 1}
+    monkeypatch.setattr(cp, "tab_count", lambda h: tabs["n"])
     m = fake_mgr()
     m.windows = {10: {"folder": "Profile 8"}}
-    for t in range(0, 30, 3):
+    for t in range(0, 6, 3):
+        cp.Manager.check_restore_bubbles(m, 1000.0 + t)
+    assert clicked == [100]
+    tabs["n"] = 3   # 복구가 먹어 탭이 늘었음 — 작은 창이 남아도 다시 안 누름
+    for t in range(6, 120, 3):
         cp.Manager.check_restore_bubbles(m, 1000.0 + t)
     assert clicked == [100] and logs == [("페이지 복원 작은 창 → 복구", ["창10"])]
+
+
+def test_restore_pressed_again_when_first_press_ignored(monkeypatch):
+    """12-15 164: 뜬 지 1초 만에 누른 '복구'를 Chrome 이 무시(Invoke 는 성공) → 작은 창·새 탭 하나가 30분 넘게 남음.
+    누른 뒤 RESTORE_VERIFY 초가 지나도 작은 창이 있고 탭 수가 그대로면 다시 누른다(3번까지)."""
+    clicked, logs = [], []
+    monkeypatch.setattr(cp, "restore_bubbles", lambda: {10: 100})
+    monkeypatch.setattr(cp, "click_restore", lambda b: clicked.append(b) or True)
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 10)
+    monkeypatch.setattr(cp, "tab_count", lambda h: 1)
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append(title))
+    m = fake_mgr()
+    m.windows = {10: {"folder": "Profile 19"}}
+    for t in range(0, 60, 3):
+        cp.Manager.check_restore_bubbles(m, 1000.0 + t)
+    assert clicked == [100, 100, 100]
+    assert logs[1].endswith("(앞서 누른 것이 안 먹어 다시)")
+
+
+def test_reach_project_restores_and_never_says_login_for_ui_failure(monkeypatch):
+    """복원 작은 창이 뜬 새 탭 창에 맡기기: 먼저 복구를 누르고, 주소창 조작이 실패해도 '로그인' 이라 하지 않음.
+    로그인 화면을 실제로 봤을 때만 '로그인이 필요함'(ISSUE-108)."""
+    bubbles = {10: 100}
+    clicked = []
+
+    def click(b):
+        clicked.append(b)
+        bubbles.clear()
+        return True
+    monkeypatch.setattr(cp, "restore_bubbles", lambda: dict(bubbles))
+    monkeypatch.setattr(cp, "click_restore", click)
+    monkeypatch.setattr(cp, "tab_count", lambda h: 1)
+    monkeypatch.setattr(cp, "automation_log", lambda *a: None)
+    monkeypatch.setattr(cp, "RESTORE_MIN_AGE", 0)
+    monkeypatch.setattr(cp.time, "sleep", lambda s: None)
+    url = {"v": "chrome://newtab/"}
+    monkeypatch.setattr(cp, "page_url", lambda h: url["v"])
+    monkeypatch.setattr(cp, "navigate", lambda h, u, sent=None, **k: False)
+    m = fake_mgr(sid=lambda k: k, max_box=SimpleNamespace(isChecked=lambda: False))
+    m.windows = {10: {"folder": "Profile 19", "key": "Profile 19"}}
+    _, why = cp.Manager.reach_project(m, 10, "", {})
+    assert clicked == [100]
+    assert "로그인 문제 아님" in why and "글은 안 넣음" in why and "로그인이 필요" not in why
+    def to_login(h, u, sent=None, **k):   # 주소는 넣었는데 로그인 화면으로 감
+        sent.append(True)
+        url["v"] = "claude.ai/login?returnTo=/projects"
+        return False
+    monkeypatch.setattr(cp, "navigate", to_login)
+    _, why = cp.Manager.reach_project(m, 10, "", {})
+    assert "로그인이 필요함" in why

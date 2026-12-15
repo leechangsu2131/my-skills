@@ -718,6 +718,11 @@ def test_send_guards_quota_and_repeat(monkeypatch, tmp_path):
     d = {"title": "170", "approved": True, "sent": "", "text": long_msg}
     assert fm.unmarked_sent([d]) and "보냄" in fm.unmarked_sent([d])[0]
     assert not fm.unmarked_sent([dict(d, sent="12-13 04:55 — ✉")])
+    # ISSUE-108: 매니저가 글을 넣기 전에 멈춘 실패(새 탭·복원 작은 창 등)는 보낸 것으로 안 셈 — 같은 작업자에게 다시 send
+    (tmp_path / "sent.log").write_text(
+        f"[{datetime.now():%Y-%m-%d %H:%M}] 164 new\n{long_msg}\n→ 📌 164: 'T122' 맡기지 못함 — claude.ai 로 못 감 — "
+        "주소창 조작 실패, 로그인 문제 아님 · 글은 안 넣음, 잠시 뒤 다시\n\n", encoding="utf-8")
+    assert not fm._recently_sent("164", long_msg)
 
 
 def test_check_sent_claims():

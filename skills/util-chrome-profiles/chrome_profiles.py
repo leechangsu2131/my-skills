@@ -2447,6 +2447,26 @@ def user_idle_seconds() -> float:
 
 RESTORE_TITLES = ("페이지를 복원하시겠습니까?", "Restore pages?")   # Chrome·Edge 비정상 종료 뒤 뜨는 작은 창(ISSUE-047)
 RESTORE_BUTTONS = ("복구", "복원", "Restore")
+RESTORE_MIN_AGE = 2.5   # 작은 창이 뜬 뒤 이만큼 지나서 누름 — 막 뜬 창의 단추는 Chrome 이 무시하는데 Invoke 는 성공으로 돌아옴(12-15 164, ISSUE-108)
+RESTORE_VERIFY = 8      # 누른 뒤 이만큼 지나도 작은 창이 있고 탭 수가 그대로면 안 먹은 것 → 다시 누름(탭이 늘었으면 안 누름 — ISSUE-060)
+
+
+def tab_count(hwnd: int) -> int | None:
+    try:
+        return len(browser_tabs(hwnd))
+    except Exception:
+        return None
+
+
+def not_reached_reason(hwnd: int, entered: bool) -> str:
+    """claude.ai 로 못 갔을 때 까닭. '로그인 안 됨'은 로그인 화면을 실제로 봤을 때만 — 새 탭·복원 작은 창·창을 앞으로
+    못 가져온 것을 로그인 문제로 적어 작업반장이 멀쩡한 계정을 건너뛰었음(12-15 164, ISSUE-108)."""
+    url = page_url(hwnd) or ""
+    if re.search(r"claude\.ai/(login|logout|magic-link)", url):
+        return "claude.ai 로그인 화면이 뜸 — 이 프로필은 로그인이 필요함"
+    if not entered:
+        return "claude.ai 로 못 감 — 주소창 조작 실패(창을 앞으로 못 가져옴·사람이 키보드·마우스를 쓰는 중 등), 로그인 문제 아님 · 글은 안 넣음, 잠시 뒤 다시"
+    return f"claude.ai 가 20초 안에 안 뜸({url[:40] or '빈 주소'}) — 로그인 문제로 단정 못 함 · 글은 안 넣음, 잠시 뒤 다시"
 
 
 def restore_bubbles() -> dict[int, int]:
@@ -6790,25 +6810,63 @@ class Manager(QMainWindow):
         if now - getattr(self, "_restore_at", 0.0) < 2 or not self.cfg.get("auto_restore", True):
             return
         self._restore_at = now
-        tried = self.__dict__.setdefault("_restore_tried", {})
         bubbles = {o: b for o, b in restore_bubbles().items() if o in self.windows and self.windows[o].get("folder")}
         for owner, bubble in bubbles.items():
-            if tried.get(bubble, 0) >= 3 or user_idle_seconds() < TYPING_IDLE:
-                continue
-            if now - self.windows[owner].get("restored_at", float("-inf")) < 60:   # 방금 복구한 창 — 작은 창이 늦게 닫혀도 다시 안 누름
-                continue   # (두 번 누르면 이전 탭이 한 벌 더 되살아나 같은 대화 탭이 둘씩 쌓임 — ISSUE-060)
-            tried[bubble] = tried.get(bubble, 0) + 1
-            try:
-                ok = click_restore(bubble)
-            except Exception as exc:
-                ok = False
-                diag_log.record_event("restore_click", component="restore", result="failed", error_type=type(exc).__name__)
-            if ok:
-                tried[bubble] = 3
-                automation_log("페이지 복원 작은 창 → 복구", [self.label(owner)])
-                self.windows[owner]["restored_at"] = now
-                self.notify(f"↺ {self.label(owner)}", "Chrome 이 제대로 종료되지 않아 '복구'를 눌러 이전 탭을 되살렸습니다.")
-                self.statusBar().showMessage(f"{self.label(owner)}: 페이지 복구를 눌렀습니다", 10000)
+            if self.restore_due(owner, bubble, now) and user_idle_seconds() >= TYPING_IDLE:
+                self.press_restore(owner, bubble, now)
+
+    def restore_due(self, owner: int, bubble: int, now: float) -> bool:
+        """이 복원 작은 창의 '복구'를 지금 눌러야 하나(작은 창마다 3번까지).
+        막 뜬 작은 창은 RESTORE_MIN_AGE 초 기다림 — 바로 누르면 Chrome 이 무시하는데 성공으로 보여, 작은 창이 30분 넘게
+        남고 그 창 자동화가 '로그인 안 됨'으로 실패했음(12-15 164, ISSUE-108). 누른 작은 창이 아직 보이면: 탭이 늘었으면
+        복구된 것(작은 창만 늦게 닫힘 — 다시 누르면 같은 탭이 두 벌, ISSUE-060), 탭 수가 그대로면 안 먹은 것 → 다시."""
+        tried = self.__dict__.setdefault("_restore_tried", {})
+        seen = self.__dict__.setdefault("_restore_seen", {})
+        seen.setdefault(bubble, now)
+        st = self.windows[owner]
+        if tried.get(bubble, 0) >= 3 or now - seen[bubble] < RESTORE_MIN_AGE:
+            return False
+        if st.get("restore_bubble") == bubble:   # 이미 누른 작은 창
+            if now - st.get("restored_at", now) < RESTORE_VERIFY:
+                return False
+            before, count = st.get("restore_tabs"), tab_count(owner)
+            if before is None or count is None or count != before:
+                tried[bubble] = 3   # 탭이 늘었음(복구됨) 또는 모름 → 더 안 누름
+                return False
+            return True
+        return now - st.get("restored_at", float("-inf")) >= 60   # 방금 복구한 창에 새로 뜬 작은 창은 다시 안 누름
+
+    def press_restore(self, owner: int, bubble: int, now: float) -> bool:
+        tried = self.__dict__.setdefault("_restore_tried", {})
+        tried[bubble] = tried.get(bubble, 0) + 1
+        again = self.windows[owner].get("restore_bubble") == bubble
+        tabs = tab_count(owner)
+        try:
+            ok = click_restore(bubble)
+        except Exception as exc:
+            ok = False
+            diag_log.record_event("restore_click", component="restore", result="failed", error_type=type(exc).__name__)
+        if ok:
+            automation_log("페이지 복원 작은 창 → 복구" + (" (앞서 누른 것이 안 먹어 다시)" if again else ""), [self.label(owner)])
+            self.windows[owner].update(restored_at=now, restore_bubble=bubble, restore_tabs=tabs)
+            self.notify(f"↺ {self.label(owner)}", "Chrome 이 제대로 종료되지 않아 '복구'를 눌러 이전 탭을 되살렸습니다.")
+            self.statusBar().showMessage(f"{self.label(owner)}: 페이지 복구를 눌렀습니다", 10000)
+        return ok
+
+    def settle_restore(self, hwnd: int, wait: float = 6.0) -> None:
+        """자동화(맡기기·대화 옮기기) 전에: 이 창에 복원 작은 창이 있으면 '복구'를 눌러 치운다(되살아난 탭은 그대로).
+        '새 탭 + 복원 작은 창'은 로그인 안 됨이 아니다 — 복구하거나 claude.ai 로 가면 로그인돼 있음(12-15 164, ISSUE-108)."""
+        if hwnd not in self.windows or not self.cfg.get("auto_restore", True):
+            return
+        end = time.time() + wait
+        while time.time() < end:
+            bubble = restore_bubbles().get(hwnd)
+            if not bubble:
+                return
+            now = time.time()
+            if self.restore_due(hwnd, bubble, now):
+                self.press_restore(hwnd, bubble, now)
+            time.sleep(0.5)
 
     def finish_project_start_mode(self, keys, attempt=0, close: bool = True, need: str = "claude.ai/project/",
                                   extra: list[int] | tuple = (), title: str = "프로젝트 시작 모드"):
@@ -8946,6 +9004,8 @@ class Manager(QMainWindow):
         try:
             self.pump(progress, 0)
             url, why = self.reach_project(hwnd, pname, {}, force_list=not bool(pname))
+            if not url and "글은 안 넣음" not in why:   # 입력칸 전에 멈춤 — 작업반장이 같은 초안을 다시 보낼 수 있게(ISSUE-108)
+                why += " · 글은 안 넣음"
             if url:
                 hit = find_input(hwnd)
                 for _ in range(16):   # 프로젝트 페이지가 늦게 뜨면 입력칸이 아직 없다 — 8초까지 기다림(ISSUE-096)
@@ -11529,6 +11589,7 @@ class Manager(QMainWindow):
 
     def reach_project(self, hwnd: int, name: str, moved: dict, force_list: bool = False) -> tuple[str | None, str]:
         """창이 claude.ai 프로젝트 페이지에 있게 한다(기억한 프로젝트 ID 가 있으면 직행, 아니면 목록에서 골라 들어감)."""
+        self.settle_restore(hwnd)   # 비정상 종료 뒤 '새 탭 + 복원 작은 창' — 먼저 복구(ISSUE-108)
         url = page_url(hwnd) or ""
         if "claude.ai" not in url and not is_blank_page(url):
             for _ in range(10):   # 아직 페이지가 뜨는 중일 수 있어 5초까지 기다려 본다
@@ -11547,10 +11608,13 @@ class Manager(QMainWindow):
                 moved.setdefault(hwnd, [url, 0])
             sent: list = []
             ok = navigate(hwnd, PROJECTS_URL, sent=sent)
+            if not ok and not sent:   # 주소를 넣지도 못함(창을 앞으로 못 가져옴 등) — 한 번 더
+                time.sleep(1.5)
+                ok = navigate(hwnd, PROJECTS_URL, sent=sent)
             if hwnd in moved:
                 moved[hwnd][1] += len(sent)
             if not ok:
-                return None, "claude.ai 를 열지 못함(로그인이 안 된 프로필일 수 있음)"
+                return None, not_reached_reason(hwnd, bool(sent))
             url = page_url(hwnd) or ""
         self.remember_claude(hwnd)
         if self.max_box.isChecked():

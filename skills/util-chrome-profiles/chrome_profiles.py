@@ -4793,6 +4793,7 @@ class Manager(QMainWindow):
         automation_log("설정 읽음 — 켤 때", [", ".join(f"{k}={self.cfg.get(k, '<없음>')}" for k in SETTING_KEYS)])   # ISSUE-100
         self.cfg_mtime = self.config_mtime()
         self._conflict_seen: tuple = ()   # 이미 훑은 OneDrive 충돌 사본 (이름, 수정 시각)(ISSUE-065)
+        self._pending_seen: tuple = ()
         self.writer_role = False          # 이 PC 가 공유 설정 저장 담당인지(ISSUE-066)
         self._mode_touched = False        # 이 프로세스에서 사람이 모드·자동화 칸을 바꿨나 — 안 바꿨으면 모드를 파일에 바꿔 쓰지 않음(ISSUE-102)
         self._awake = False               # 시각 예약 때문에 절전을 막는 중인지(ISSUE-068)
@@ -5800,7 +5801,7 @@ class Manager(QMainWindow):
                      "returned_pauses", "tags", "worker_names", "memo_accounts", "quota_pauses", "quota_scores",
                      "account_chat_lists", "profile_options", "closed_states", "account_links",
                      "group_repos", "group_checklists", "group_assign", "chat_history", "watches",
-                     "work_status", "todo_items"):
+                     "work_status", "todo_items", "pending_applied"):
             # work_status: {sid: {doing, done, next, blocked, at}} 작업자 상태 줄 / todo_items: {id: 할 일} (ISSUE-069)
             # chat_history: {sid: {대화 주소: {title, project, first, seen, status}}} / watches: {sid: {url, title, since, fired, last}} (ISSUE-067)
             # group_assign: {그룹: {name, message, send}} 맡기기 틀(ISSUE-048)
@@ -5841,7 +5842,23 @@ class Manager(QMainWindow):
             disk = config_merge.read_json(CONFIG) if CONFIG.exists() else {}
         merged = config_merge.merge_config(self.cfg_base, ours, disk)
         self.check_writer(flush=False)   # 그 사이 다른 PC 가 넘겨받았으면 쓰지 않게
-        if not self.writer_role:   # 저장 담당이 아니면 읽기만 — 이 PC 가 바꾼 것은 메모리에 두었다가 담당이 되면 저장(ISSUE-066)
+        if not self.writer_role:   # 저장 담당이 아니면 config.json 은 안 쓰고, 바꾼 것은 이 PC 전용 pending 파일로 넘긴다(ISSUE-066·112)
+            if isinstance(disk, dict):   # 디스크를 못 읽었으면 넘기지 않음 — 빈 base 로 적으면 담당 설정을 통째로 덮음
+                path = writer_lock.pending_path(CONFIG, writer_lock.this_pc())
+                if merged == disk:   # 내 변경이 이미 공유 설정에 들어감
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                else:
+                    changes = config_merge.changed_paths(disk, merged)
+                    previous = writer_lock.read_pending(path)
+                    if changes and (not previous
+                                    or config_merge.changed_paths(previous["base"], previous["ours"]) != changes):
+                        try:
+                            writer_lock.write_pending(path, writer_lock.this_pc(), copy.deepcopy(disk), copy.deepcopy(merged))
+                        except OSError:
+                            pass
             if isinstance(disk, dict):
                 self.cfg_base = copy.deepcopy(disk)
             self.cfg_mtime = self.config_mtime()
@@ -5891,6 +5908,71 @@ class Manager(QMainWindow):
         return True
 
     # ───── 공유 설정 저장 담당은 한 PC 만 (ISSUE-066) ─────
+    def absorb_pending_files(self) -> bool:
+        """읽기만 PC 가 남긴 pending-<PC>.json 을 PC 마다 한 번만 공유 설정 파일에 합친다(ISSUE-112).
+        합치기는 파일끼리(base·ours·디스크 모두 파일 형식) 하고 config.json 에 쓴다 — 메모리·화면은 다음 5초 점검의
+        save()→write_config 가 다른 PC 변경처럼 받아들인다(self.cfg 에 직접 섞으면 save() 가 그룹·설정 칸을 화면에서 다시 만들어 덮음).
+        남의 파일은 지우지 않고(그 PC 만 씀), 이 PC 자신의 파일(꺼지기 전 읽기만이던 이 PC 프로세스가 남긴 것)은 합친 뒤 지운다."""
+        if not self.writer_role:
+            return False
+        files = writer_lock.pending_files(CONFIG)
+        seen = []
+        for path in files:
+            try:
+                seen.append((path.name, path.stat().st_mtime))
+            except OSError:
+                pass
+        if tuple(seen) == self._pending_seen:
+            return False
+        disk = config_merge.read_json(CONFIG) if CONFIG.exists() else {}
+        if not isinstance(disk, dict):   # OneDrive 가 쓰는 중 — 다음 점검에 다시
+            return False
+        self._pending_seen = tuple(seen)
+        me = writer_lock.this_pc()
+        own_path = writer_lock.pending_path(CONFIG, me)
+        cutoff = datetime.now() - timedelta(days=writer_lock.PENDING_MAX_DAYS)
+        applied = dict(disk.get("pending_applied") or {})
+        out, merged_pcs, own_done = disk, [], False
+        for path in files:
+            item = writer_lock.read_pending(path)
+            if not item:
+                continue
+            pc, at = item["pc"], item["at"]
+            try:
+                stamp = datetime.fromisoformat(at)
+            except ValueError:
+                continue
+            if at <= str(applied.get(pc, "")):   # 이미 합침 — 다시 합치면 그 뒤 담당이 바꾼 값을 되돌림
+                own_done = own_done or path == own_path
+                continue
+            if pc != me and stamp < cutoff:
+                continue
+            before = out
+            out = config_merge.merge_config(item["base"], item["ours"], before)
+            applied[pc] = at
+            merged_pcs.append((pc, at, [key for key in out if out.get(key) != before.get(key)][:6]))
+            own_done = own_done or path == own_path
+        if merged_pcs:
+            out["pending_applied"] = applied
+            self.check_writer(flush=False)   # 그 사이 다른 PC 가 넘겨받았으면 쓰지 않게
+            if not self.writer_role:
+                self._pending_seen = ()
+                return False
+            write_json_atomic(CONFIG, out)
+            try:
+                writer_lock.write_writer(writer_lock.writer_path(CONFIG), me,
+                                         writer_lock.file_hash(CONFIG), since=self._writer_since)
+            except OSError:
+                pass
+            for pc, at, keys in merged_pcs:
+                automation_log("읽기만 PC 변경 합침", [pc, at, *keys])
+        if own_done:
+            try:
+                own_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return bool(merged_pcs)
+
     def check_writer(self, flush: bool = True) -> None:
         """writer.json 을 보고 이 PC 가 저장 담당인지 정한다. 사람이 이 PC 를 쓰기 시작하면 넘겨받고,
         flush 면 읽기만 하던 동안 바뀐 것을 바로 합쳐 저장한다."""
@@ -5934,7 +6016,7 @@ class Manager(QMainWindow):
                                          f"공유 설정 저장은 {(writer or {}).get('pc', '다른 PC')} 가 맡고 있어 이 PC 는 읽기만 합니다.",
                                          10000)
             if self.writer_role:
-                self.save()
+                self.save()   # 이 PC 자신의 pending 파일은 여기서 지우지 않음 — 저절로 다시 켜진 프로세스면 메모리에 없으니 absorb_pending_files 가 합친 뒤 지움(ISSUE-112)
 
     def refresh_title(self) -> None:
         notes = [n for n in (getattr(self, "_code_note", ""), getattr(self, "_writer_note", "")) if n]
@@ -6039,6 +6121,8 @@ class Manager(QMainWindow):
             return
         self.check_writer()
         if self.absorb_conflict_copies():
+            return
+        if self.absorb_pending_files():
             return
         mtime = self.config_mtime()
         if mtime is None or mtime == self.cfg_mtime:

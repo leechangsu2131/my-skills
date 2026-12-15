@@ -234,7 +234,7 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 | 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
 |---|---|---|---|---|
 | T126 | `collect.py` 가 위 두 자료가 작업 폴더에 있으면 `학생별/NN_이름.md` 에 `## 참고 — 지난 학년 행발`·`## 참고 — 학생 자기소개(설문)` 절을 붙임(없으면 조용히 건너뜀). `check.py` 는 행발 초안 한 문장이 지난 학년 글과 거의 같으면(낱말 겹침 등) '지난 학년 글 옮김?' 경고. 가짜 자료(이름 없는 예시 번호)로 시험 | `skills/classmanage-semester-grading/scripts/collect.py` `check.py` `tests/`(새로) `SKILL.md`(5단계 한 줄) `ISSUES.md`(ISSUE-012 진행) | 가짜 자료로 학생별 파일에 두 절이 생기고, 자료가 없으면 예전과 같은 결과, 옮김 경고 시험 통과. 실제 학생 자료·나이스 접속 없이 | R · 열림 |
-| T127 | 나이스에서 반 학생들의 1·2학년 '행동특성 및 종합의견'을 **읽기만** 해서 위 `지난학년_행발.json` 으로 저장하는 `neis_grading.py` 명령(예: `read history`). 먼저 화면 찾기(학생부 조회 등, 담임 권한으로 지난 학년이 보이는 곳) — `docs/knowhow/neis.md` §0 부터. 출력·보고에는 열 이름·행 수만, 값은 작업 폴더 파일에만. 저장 단추는 누르지 않음 | `skills/classmanage-semester-grading/scripts/neis_grading.py` `SKILL.md`(나이스 화면 표 한 줄) `docs/knowhow/neis.md`(화면 카드) | 19명 중 몇 명의 몇 학년 글을 받았는지 숫자로 보고, 화면 앱 ID·데이터셋·칸 이름을 SKILL.md 표에 | P(교사 PC, 나이스 로그인 필요) · 안티그래비티에 맡김 12-15 |
+| T127 | 나이스에서 반 학생들의 1·2학년 '행동특성 및 종합의견'을 **읽기만** 해서 위 `지난학년_행발.json` 으로 저장하는 `neis_grading.py` 명령(예: `read history`). 먼저 화면 찾기(학생부 조회 등, 담임 권한으로 지난 학년이 보이는 곳) — `docs/knowhow/neis.md` §0 부터. 출력·보고에는 열 이름·행 수만, 값은 작업 폴더 파일에만. 저장 단추는 누르지 않음 | `skills/classmanage-semester-grading/scripts/neis_grading.py` `SKILL.md`(나이스 화면 표 한 줄) `docs/knowhow/neis.md`(화면 카드) | 19명 중 몇 명의 몇 학년 글을 받았는지 숫자로 보고, 화면 앱 ID·데이터셋·칸 이름을 SKILL.md 표에 | P(교사 PC, 나이스 로그인 필요) · 열림 — 12-15 안티그래비티 하루 몫 소진·Codex 12-24까지 막힘이라 못 맡김. 지시문: `내 문서\my-skills-data\classmanage-semester-grading\맡김_T127_지시문.md` → `delegate.py run --engine agy --full --cd <임시 worktree> --prompt-file <지시문>` (나이스 로그인 상태에서) |
 
 ## S. 상시 일 — 고를 일이 없을 때 (번호를 브랜치에 넣고, 대상 스킬은 `--skill` 로. S8 은 `--next` 가 스킬까지 골라 줌)
 

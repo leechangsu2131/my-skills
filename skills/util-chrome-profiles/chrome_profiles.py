@@ -8790,7 +8790,7 @@ class Manager(QMainWindow):
                 QTimer.singleShot(0, lambda h=hwnd, c=req["cmd"]: self.run_command_from_dashboard(h, c))
             elif action == "new_chat" and hwnd in self.windows and req.get("text"):   # 작업반장 — 새 대화로 맡기기(ISSUE-094)
                 group = self.group_of_key(self.windows[hwnd]["key"]) or ""
-                project = self.assign_project_of(hwnd, group)   # 그 계정이 일하던 프로젝트(ISSUE-095)
+                project = req.get("project") or self.assign_project_of(hwnd, group)   # 지정한 프로젝트(ISSUE-110), 없으면 그 계정이 일하던 프로젝트(ISSUE-095)
                 title = req.get("title") or " ".join(req["text"].split())[:40]
                 self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 새 대화로 맡기기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작",
                                     done=False)

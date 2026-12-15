@@ -1221,6 +1221,19 @@ def _unavailable(engine, email, folder):
     return any(service in (options.get(k) or {}).get("unavailable_services", []) for k in keys)
 
 
+def _fill_agy_limits(name):
+    """새로 등록한 안티그래비티 계정의 남은 %를 읽어 적고 크롬 프로필 매니저 칸도 맞춘다(add·add-all 공통)."""
+    limits = _read_agy_limits(name)
+    if not limits:
+        return
+    entry = _state()["agy"][name]
+    entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
+    if limits["used_percent"] >= AGY_SPENT:
+        entry["paused_until"] = limits["resets_at"]
+    _save_entry("agy", name, entry)
+    _sync_manager("agy", entry)
+
+
 def _add_all(engine):
     """x 안 된, 아직 등록 안 된 크롬 계정을 하나씩 로그인시키고 짧게 시험해 남은 %를 채운다."""
     if engine == "agy":  # default(지금 로그인된 계정)의 이메일을 채워 같은 계정을 또 등록하지 않게
@@ -1254,14 +1267,7 @@ def _add_all(engine):
         if code != 0:
             continue
         if engine == "agy":   # 시험 실행은 '오늘 연 계정'으로 세어지고 양도 쓴다 → 남은 %만 읽는다
-            limits = _read_agy_limits(name)
-            if limits:
-                entry = _state()["agy"][name]
-                entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
-                if limits["used_percent"] >= AGY_SPENT:
-                    entry["paused_until"] = limits["resets_at"]
-                _save_entry("agy", name, entry)
-                _sync_manager("agy", entry)
+            _fill_agy_limits(name)
         else:
             main(["run", "--engine", engine, "--account", name, "--timeout", "180", "Reply with exactly: OK"])
     _accounts()
@@ -1389,7 +1395,10 @@ def main(argv=None):
             _accounts(args.refresh)
             return 0
         if args.command == "add":
-            return _login(args.engine, args.name, args.email)
+            code = _login(args.engine, args.name, args.email)
+            if code == 0 and args.engine == "agy":   # add-all 처럼 남은 %·매니저 칸까지(12-15 새 프로필 만들기)
+                _fill_agy_limits(args.name)
+            return code
         if args.command == "add-all":
             return _add_all(args.engine)
         if args.command == "relogin":

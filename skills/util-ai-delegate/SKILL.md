@@ -37,6 +37,7 @@ python skills/util-ai-delegate/delegate.py accounts [--refresh]   # --refresh: �
 python skills/util-ai-delegate/delegate.py add-all agy     # 크롬 프로필 중 매니저에서 x 안 된·미등록 계정을 차례로 로그인+시험
 python skills/util-ai-delegate/delegate.py add-all codex
 python skills/util-ai-delegate/delegate.py add codex a2 --email user@example.com
+python skills/util-ai-delegate/delegate.py add agy 262a177 --email …   # 안티그래비티 하나 — add-all 처럼 남은 %·매니저 칸까지(12-15). 새 크롬 프로필부터면 util-chrome-profiles new_profile.py
 python skills/util-ai-delegate/delegate.py pause codex a2 --hours 24
 python skills/util-ai-delegate/delegate.py resume codex a2
 python skills/util-ai-delegate/delegate.py remove codex a2

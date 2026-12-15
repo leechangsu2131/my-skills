@@ -148,6 +148,7 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 
 ## 고칠 때
 
+- 총괄이 정해 준 일(TASKS 번호)을 맡길 때는 지시문 맨 위에 "`claim_task.py` 는 쓰지 말고 이 작업 폴더에서 바로" — 안 쓰면 Codex 가 스스로 잡은 가지를 남의 일로 보고 멈춘다 (→ ISSUE-015).
 - 앱(ChatGPT 데스크톱) 계정을 바꾸면 `codex default` 의 '막힘 ~날짜'는 옛 계정 것이 남는다 — 앱 계정에 사용량이 있으면 `resume codex default` 뒤 `run --account default` (→ ISSUE-014).
 - CLI 호출은 `_run_process`로 모으고 시험에서는 이 함수를 흉내 내 실제 CLI를 부르지 않는다 (→ ISSUE-001).
 - 입력이 없을 때 자식 프로세스의 stdin 은 꼭 닫는다(DEVNULL) — 열려 있으면 `codex exec` 가 표준 입력을 기다리며 멈춘다 (→ ISSUE-002).

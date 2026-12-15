@@ -790,6 +790,92 @@ def test_sent_since_and_cmd_check(monkeypatch, tmp_path, capsys):
     assert "[보냄] `172`" in out and "[보냄] `169`" in out
 
 
+def test_report_prefills_this_round_sent_messages_by_group(monkeypatch, tmp_path, capsys):
+    from datetime import timedelta
+
+    monkeypatch.setenv("UTIL_WORKER_FOREMAN__PLANS_DIR", str(tmp_path / "groups"))
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    reports = tmp_path / "groups" / "reports"
+    reports.mkdir(parents=True)
+    old_report = datetime.now() - timedelta(minutes=10)
+    (reports / f"홈페이지-{old_report:%Y%m%d-%H%M}.md").write_text("# 지난 보고\n", encoding="utf-8")
+    old = datetime.now() - timedelta(minutes=20)
+    recent = datetime.now() - timedelta(minutes=2)
+    (tmp_path / "sent.log").write_text(
+        f"[{old:%Y-%m-%d %H:%M}] 167 {URL_A}\n지난 바퀴 글\n→ ✉ 답을 보냈습니다\n\n"
+        f"[{recent:%Y-%m-%d %H:%M}] 167 {URL_A}\nT101 결정 답을 보냈습니다\n→ ✉ 답을 보냈습니다\n\n"
+        f"[{recent:%Y-%m-%d %H:%M}] 168 새 채팅\nT123 새 일\n→ ✉ 첫 메시지를 보냈습니다\n\n"
+        f"[{recent:%Y-%m-%d %H:%M}] 170 {URL_B}\n투자 글\n→ ✉ 답을 보냈습니다\n\n", encoding="utf-8")
+    fake_state = {"groups": [
+        {"name": "홈페이지", "cards": [{"name": "167"}, {"name": "168"}]},
+        {"name": "투자", "cards": [{"name": "170"}]},
+    ]}
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: fake_state)
+
+    fm.cmd_report(["홈페이지"])
+
+    report = fm.latest_report("홈페이지").read_text(encoding="utf-8")
+    assert "167(기존 대화" in report and "T101 결정 답을 보냈습니다" in report
+    assert "168(새 대화): T123 새 일" in report
+    assert "지난 바퀴 글" not in report and "투자 글" not in report
+
+
+def test_send_sends_teacher_decision_before_new_chat_and_defers_new_chat(tmp_path, monkeypatch, capsys):
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        "# 작업반장 답 초안\n\n"
+        f"## 167\n- 프로필: Profile 7\n- 대화: {URL_A}\n"
+        "- 까닭: 선생님 판단 — T101의 2와 읽기 허용\n- 승인: [x]\n\n```글\n2와 읽기 허용\n```\n\n"
+        "## 167\n- 프로필: Profile 7\n- 대화: 새 채팅\n- 까닭: 홈페이지 다음 할 일\n"
+        "- 새 대화인 까닭: T123 별도 작업\n- 제목: T123 자기소개 설문\n- 승인: [x]\n\n```글\nT123 구현해 주세요\n```\n",
+        encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    fake_state = {"groups": [{"name": "홈페이지", "cards": [{"key": "Profile 7", "name": "167",
+        "group": "홈페이지", "hwnd": 77, "chat_url": URL_A, "status": "끝남", "can_reply": True}]}], "log": []}
+    posts = []
+    monkeypatch.setattr(fm, "call", lambda method, _path, body=None: posts.append(body) or {"ok": True} if method == "POST" else fake_state)
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "✉ 167: 답을 보냈습니다")
+
+    fm.cmd_send(["--judged"])
+    out = capsys.readouterr().out
+
+    assert [p["action"] for p in posts] == ["reply"]
+    assert posts[0]["text"] == "2와 읽기 허용" and posts[0]["url"] == URL_A
+    assert "T101 결정 먼저" in out
+    parsed = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
+    assert parsed[0]["sent"] and not parsed[1]["sent"]
+
+    fm.cmd_send([])
+    assert [p["action"] for p in posts] == ["reply", "new_chat"]
+    assert fm.parse_drafts(drafts.read_text(encoding="utf-8"))[1]["sent"]
+
+
+def test_send_blocks_new_chat_when_teacher_decision_reply_failed(tmp_path, monkeypatch, capsys):
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        "# 작업반장 답 초안\n\n"
+        f"## 167\n- 프로필: Profile 7\n- 대화: {URL_A}\n- 까닭: 선생님 판단 — T101 답\n"
+        "- 승인: [x]\n\n```글\n결정 답\n```\n\n"
+        "## 167\n- 프로필: Profile 7\n- 대화: 새 채팅\n- 까닭: 홈페이지 다음 일\n"
+        "- 새 대화인 까닭: T123 별도 일\n- 승인: [x]\n\n```글\n새 일\n```\n",
+        encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    fake_state = {"groups": [{"name": "홈페이지", "cards": [{"key": "Profile 7", "name": "167",
+        "group": "홈페이지", "hwnd": 77, "chat_url": URL_A, "status": "끝남", "can_reply": True}]}], "log": []}
+    posts = []
+    monkeypatch.setattr(fm, "call", lambda method, _path, body=None: posts.append(body) or {"ok": True} if method == "POST" else fake_state)
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "결과 확인 못 함")
+
+    fm.cmd_send(["--judged"])
+    out = capsys.readouterr().out
+
+    assert [p["action"] for p in posts] == ["reply"]
+    assert "T101 결정 먼저" in out
+    assert all(not d["sent"] for d in fm.parse_drafts(drafts.read_text(encoding="utf-8")))
+
+
 def test_task_ids_and_same_task_new_chat():
     import foreman as fm
     assert fm.task_ids("U1212-3 공개 SPY") == {"U1212-3"}

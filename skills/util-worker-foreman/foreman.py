@@ -571,9 +571,22 @@ def sent_entries_since(since: datetime | None) -> list[dict]:
             continue
         if sent_at < cutoff:
             continue
-        out.append({"time": m.group(1), "name": m.group(2).strip(), "text": "\n".join(lines[1:-1]).strip(),
-                    "new_chat": m.group(3) == "새 채팅"})
+        out.append({"time": m.group(1), "name": m.group(2).strip(), "url": m.group(3),
+                    "text": "\n".join(lines[1:-1]).strip(), "new_chat": m.group(3) == "새 채팅"})
     return out
+
+
+def report_sent_summary(group: str, since: datetime | None, state: dict) -> str:
+    """이번 보고 구간에 해당 그룹 작업자에게 보낸 글을 한 줄씩 요약한다(ISSUE-053)."""
+    names = {str(c.get("name")): c.get("group", "") for c in cards(state)}
+    entries = [e for e in sent_entries_since(since) if names.get(e["name"]) == group]
+    if not entries:
+        return "- 보냄: 없음"
+    items = []
+    for e in entries:
+        where = "새 대화" if e["new_chat"] else f"기존 대화 {e['url']}"
+        items.append(f"{e['name']}({where}): {short(e['text'], 100)}")
+    return "- 보냄: " + "; ".join(items)
 
 
 def assigned_count(entries: list[dict]) -> int:
@@ -850,7 +863,17 @@ def cmd_report(args: list[str]) -> None:
     path = reports_dir() / f"{_BAD_NAME.sub('_', group)}-{now:%Y%m%d-%H%M}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.is_file():
-        path.write_text(REPORT_TEMPLATE.format(group=group, now=now), encoding="utf-8")
+        previous = latest_report(group)
+        since = report_time(previous)
+        sent_summary = ""
+        try:
+            sent_summary = report_sent_summary(group, since, call("GET", "/api/state"))
+        except Exception:  # 매니저에 못 붙으면 보고를 만든 뒤 사람이 채울 수 있게 둔다
+            pass
+        template = REPORT_TEMPLATE.format(group=group, now=now)
+        if sent_summary:
+            template = template.replace("- 보냄: (작업자 — 요지)", sent_summary)
+        path.write_text(template, encoding="utf-8")
     print(f"보고 양식: {path}\n칸을 채운 뒤 `report {group} --check` 로 점검(⚠ 가 없을 때까지 고침) → 선생님께 그룹별 한 줄 + 이 경로.")
 
 
@@ -1184,6 +1207,11 @@ def judge_question(why: str) -> str:
     return re.sub(r"^선생님 판단\s*(?:\([^)]*\))?\s*(?:[:：]|—|–|-\s)\s*", "", why or "")
 
 
+def is_decision_reply(draft: dict) -> bool:
+    """선생님 판단에 답하는 기존 대화 초안인가(ISSUE-053)."""
+    return draft["why"].startswith("선생님 판단") and draft["url"] != NEW_CHAT
+
+
 def cmd_send(args: list[str]) -> None:
     # send 는 외부 UI에 실제 글을 입력한다. 도움말/알 수 없는 옵션은
     # drafts 나 매니저를 읽기 전에 거부해 오타가 전체 승인 초안 전송으로
@@ -1205,10 +1233,27 @@ def cmd_send(args: list[str]) -> None:
         print("보낼 것 없음(승인 [x] 이고 '보냄' 줄이 없는 초안이 없음)")
         return
     state = call("GET", "/api/state")
-    seen_cards = set()   # 한 번에 작업자마다 하나만(맨 아래 = 가장 새 초안) — 169 에 같은 지시 15번(ISSUE-036)
-    for d in reversed(todo):   # 뒤 칸부터 고쳐야 앞 칸 위치가 안 바뀜
+    # 선생님 답을 기존 대화로 먼저 전달한다. 이후 새 대화 초안은 다음 send 호출로 넘긴다.
+    priority = sorted(todo, key=lambda d: (not is_decision_reply(d), -d["start"]))
+    decision_by_worker = {}
+    for d in todo:
+        if is_decision_reply(d):
+            decision_by_worker.setdefault(d["key"] or d["title"], d)
+    seen_cards = set()   # 한 번에 작업자마다 하나만(ISSUE-036)
+    for queued in priority:
+        # 앞쪽 초안을 먼저 보내도 보냄 표시 삽입으로 뒤쪽 칸의 위치가 바뀌므로 매번 다시 찾는다.
+        d = next((x for x in parse_drafts(text)
+                  if (x["key"], x["title"], x["url"]) == (queued["key"], queued["title"], queued["url"])), None)
+        if not d or d["sent"]:
+            continue
         card = find_card(state, d["key"] or d["title"])
         judged = "--judged" in args
+        pending_decision = decision_by_worker.get(d["key"] or d["title"])
+        if d["url"] == NEW_CHAT and pending_decision:
+            ids = sorted(task_ids(pending_decision["why"] + " " + pending_decision["text"]))
+            first = f"{ids[0]} 결정 먼저" if ids else "결정 답 먼저"
+            print(f"✋ {d['title']}: 안 보냄 — {first} (결정 답을 기존 대화로 먼저 보내고, 그다음 새 대화를 맡기세요)")
+            continue
         if card and card.get("key") in seen_cards:
             print(f"✋ {d['title']}: 안 보냄 — 같은 작업자에게 보낼 초안이 이번에 이미 하나 있음(맨 아래 것만). 남은 칸은 지우거나 다음에")
             continue

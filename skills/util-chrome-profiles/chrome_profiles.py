@@ -2002,17 +2002,43 @@ def _req_files(req: dict) -> list[str]:
 ATTACH_DONE = ("{} 삭제", "{} 추가됨", "Remove {}", "{} added")
 
 
+def _chip_key(name: str) -> str:
+    """첨부 칩과 파일 이름을 맞대 볼 열쇠 — 글자·숫자만. claude.ai 는 붙인 파일 이름에서 괄호 등을 빼고
+    (`붙임3_(서식2)` → `붙임3_서식2`), 사진엔 `1797297606277_` 같은 숫자를 앞에 붙인다(ISSUE-107)."""
+    return re.sub(r"[\W_]+", "", name or "").lower()
+
+
+def chip_matches(chip: str, name: str) -> bool:
+    """칩 이름(끝의 '삭제'·'추가됨' 뗀 것)이 그 파일인가 — 앞에 붙은 숫자는 봐줌."""
+    c, n = _chip_key(chip), _chip_key(name)
+    return bool(n) and (c == n or (c.endswith(n) and c[: len(c) - len(n)].isdigit()))
+
+
 def attached_names(hwnd: int, names: list[str]) -> list[str]:
-    """입력칸 위 첨부 칩이 뜬 파일 이름들('<이름> 삭제' 단추 · '<이름> 추가됨' 글)."""
+    """입력칸 위 첨부 칩이 뜬 파일 이름들('<이름> 삭제' 단추 · '<이름> 추가됨' 글).
+    이름 그대로 먼저 찾고, 못 찾은 것만 칩 이름을 한 번 훑어 느슨하게 맞춘다(→ ISSUE-107)."""
     auto, _ = _uia()
     found = []
     try:
         win = auto.ControlFromHandle(hwnd)
+        rest = []
         for name in names:
             for pat in ATTACH_DONE:
                 if win.Control(searchDepth=45, Name=pat.format(name)).Exists(0.2, 0.1):
                     found.append(name)
                     break
+            else:
+                rest.append(name)
+        if rest:
+            chips = []
+            for c, _d in auto.WalkControl(win, maxDepth=45):
+                n = c.Name or ""
+                for pat in ATTACH_DONE:
+                    head, tail = pat.split("{}")
+                    if n.startswith(head) and n.endswith(tail) and len(n) > len(head) + len(tail):
+                        chips.append(n[len(head): len(n) - len(tail)])
+                        break
+            found += [name for name in rest if any(chip_matches(ch, name) for ch in chips)]
     except Exception:
         pass
     return found

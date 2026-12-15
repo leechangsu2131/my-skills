@@ -23,3 +23,14 @@ def test_repo_add_prompt_allowed_once_only_for_teacher_repos():
     assert cp.permission_choice(cp.REPO_ADD, "leechangsu2131/my-skills admin") == "ask"
     # 보통 커넥터 요청은 그대로
     assert cp.permission_prompt("Claude가 gitlab 에서 List merge requests 을(를) 사용하려고 합니다") == ("gitlab", "List merge requests")
+
+
+def test_chip_matches_renamed_by_claude():
+    """ISSUE-107: claude.ai 가 붙인 파일 이름을 바꿈 — 괄호 빠짐, 사진 앞에 숫자. 12-15 한멜 8개 중 7개를 '안 됨'으로 봄."""
+    assert cp.chip_matches("1797297606277_클래스툴_활용_20261109_3-2_09.jpg", "클래스툴_활용_20261109_3-2_09.jpg")
+    assert cp.chip_matches("1797297606276_AIEP 활동결과 캡쳐3.png", "AIEP 활동결과 캡쳐3.png")
+    assert cp.chip_matches("화천초등학교-9568 첨부 경상북도교육청 창의인재과 붙임3_서식22026 경북AI배움터 선도교사 예산집행내역.xlsx",
+                           "(화천초등학교-9568 (첨부) 경상북도교육청 창의인재과) 붙임3_(서식2)2026 경북AI배움터 선도교사 예산집행내역.xlsx")
+    assert not cp.chip_matches("클래스툴_활용_20261109_3-2_09.jpg", "클래스툴_활용_20261109_3-2_08.jpg")
+    assert not cp.chip_matches("다른_클래스툴_활용.jpg", "클래스툴_활용.jpg")   # 앞에 붙은 게 숫자가 아니면 다른 파일
+    assert not cp.chip_matches("아무거나", "")

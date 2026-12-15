@@ -468,6 +468,11 @@ def parse_drafts(text: str) -> list[dict]:
     return out
 
 
+def draft_identity(draft: dict) -> tuple[str, ...]:
+    """보냄 표시를 다시 읽을 때 같은 작업자의 같은 주소 초안끼리 구분한다(ISSUE-053)."""
+    return (draft["key"], draft["title"], draft["url"], draft["subject"], draft["text"])
+
+
 def add_drafts(existing: str, state: dict, who: list[str] | None = None, new: bool = False) -> tuple[str, list[str]]:
     """칸을 덧붙인다 — who 가 없으면 살펴볼 열린 창(질문·멈춤·끝남)과, 사용량 대기가 아닌 닫힌 계정 중
     질문·끝남으로 끝난 것(ISSUE-007·027 — 닫혔다고 건너뛰지 않게), 있으면 그 작업자들(닫힌 계정도).
@@ -1242,8 +1247,7 @@ def cmd_send(args: list[str]) -> None:
     seen_cards = set()   # 한 번에 작업자마다 하나만(ISSUE-036)
     for queued in priority:
         # 앞쪽 초안을 먼저 보내도 보냄 표시 삽입으로 뒤쪽 칸의 위치가 바뀌므로 매번 다시 찾는다.
-        d = next((x for x in parse_drafts(text)
-                  if (x["key"], x["title"], x["url"]) == (queued["key"], queued["title"], queued["url"])), None)
+        d = next((x for x in parse_drafts(text) if draft_identity(x) == draft_identity(queued)), None)
         if not d or d["sent"]:
             continue
         card = find_card(state, d["key"] or d["title"])

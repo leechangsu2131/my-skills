@@ -6,7 +6,7 @@
 > **맡기는 기준(2026-11-26)**: 양이 많고 시험으로 확인되는 일(시험·문서·번역·버그 하나 고치기)은 작업자에게. 핵심 파일을 조금 고치는 일(진도 계산·잠금·서버 경로)과 교사 판단이 필요한 일은 **P(교사 PC 의 Claude Code)** — 검토 비용이 직접 하는 비용보다 커서.
 > **공용 파일 주인**: `.github/workflows/check.yml` 은 한 번에 한 작업자만(브랜치 이름에 `ci`). 다른 작업자는 고칠 내용을 자기 PR 설명에 적는다.
 > **일 받기(2026-11-27)**: 작업자는 번호를 고르지 않고 `python tools/claim_task.py --next --name <이름>` — 하던 일 → 멈춘 일 이어받기(2시간·`그만둠`) → 아래 순서의 '열림' 일. [WORKER_GUIDE 2-1](WORKER_GUIDE.md).
-> 고르는 순서(claim_task.py --next): K I G H J E L
+> 고르는 순서(claim_task.py --next): K I G H J E L M
 > 마지막 정리: 2026-11-30
 
 ## ★ 지금 집중: 수업 비서 (교사 결정 2026-11-26)
@@ -225,6 +225,16 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 |---|---|---|---|---|
 | T124 | 새 스킬 `util-pc-checkup`(PC 점검): **보고만 하는** 점검 → `data_dir()/reports/pc_checkup_<날짜>.md` 표. ① 지정 폴더(기본 `%USERPROFILE%\.gemini\antigravity\scratch\repos`·`Documents\GitHub`, 인자로 바꿈) 아래 저장소별 크기·마지막 커밋/수정일·고친 파일·안 올린 커밋 유무, 90일 넘게 안 쓴 1GB 넘는 것 표시 ② `.git/objects/pack` 의 `.tmp-*`·`tmp_pack_*` 조각 크기 ③ 시작 프로그램(HKCU·HKLM `Run`, 시작 폴더, `StartupApproved` 켜짐/꺼짐) 목록 — 가리키는 실행 파일이 없는 항목, 지난 보고서 뒤 새로 생긴 항목 표시 ④ 드라이브 남은 공간 ⑤ 90일 넘게 안 쓴 `node_modules`·`.venv`. **자동으로 지우는 것은 `--clean` 줄 때 `%TEMP%` 의 7일 넘은 파일뿐**(기본은 미리보기). 저장소·시작 프로그램은 지우거나 끄지 않고 보고만(교사가 표에서 고르면 교사 PC Claude Code 가 처리). 실행 bat 하나(스킬 실행기에 보이게) | `skills/util-pc-checkup/`(SKILL.md·ISSUES.md·코드·`tests/`) | 가짜 폴더(tmp)·가짜 레지스트리 읽기 함수로 시험: 오래된 큰 저장소·tmp pack 조각·없는 실행 파일 가리키는 시작 항목이 보고서에 나옴, `--clean` 없이는 파일이 하나도 안 지워짐, `python tools/build_catalog.py --check` 통과. 레지스트리 읽기는 함수로 빼서 윈도우 아닌 CI 에서도 시험이 돎 | R · 열림 |
 | T125 | T124 합친 뒤 교사 PC 에서 처음 실제 실행 → 보고서를 교사에게 보여 주고 고른 것 정리, 한 달에 한 번 돌릴 방법(스킬 실행기 '아침 묶음'에 월 1회 조건 등) 정하기 | — | 첫 보고서 + 교사가 고른 처리 결과가 util-pc-checkup ISSUES 에 | P · T124 뒤 |
+
+## M. 2026-12-15 채움 — 학기말 성적처리: 행발을 학생에게 더 맞게 (선생님 아이디어 2026-12-15, `classmanage-semester-grading` ISSUE-012)
+
+> 배경: 2학기 생활 기록이 적어 행발 2학기 문장이 수업 모습에 기울었다. 선생님: "나이스로 학생들의 1~2학년 행발기록을 보거나 혹시 학생들에게 설문을 받아 성격을 참고해서 기록을 좀 더 맞게 할 수 있을 것 같다." 두 자료는 **초안 쓸 때 참고만** — 지난 담임의 글이나 학생 말을 옮겨 쓰지 않는다(그 해 담임 관찰이 원칙).
+> 자료 약속(두 일이 함께 지킴, 작업 폴더 = 스킬 `work_dir()`, 저장소에 넣지 않음): 지난 학년 행발 `참고/지난학년_행발.json` = `{"<반 번호>": [{"학년도": 2025, "학년": 2, "글": "…"}]}`. 학생 자기소개 설문 = HomePage 단원평가 제출 표(`unit_test_submissions`)의 시험 id `survey-3-2-self`(HomePage T123), `grading_answers.py fetch survey-3-2-self` 로 `채점/survey-3-2-self_답안.json`.
+
+| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
+|---|---|---|---|---|
+| T126 | `collect.py` 가 위 두 자료가 작업 폴더에 있으면 `학생별/NN_이름.md` 에 `## 참고 — 지난 학년 행발`·`## 참고 — 학생 자기소개(설문)` 절을 붙임(없으면 조용히 건너뜀). `check.py` 는 행발 초안 한 문장이 지난 학년 글과 거의 같으면(낱말 겹침 등) '지난 학년 글 옮김?' 경고. 가짜 자료(이름 없는 예시 번호)로 시험 | `skills/classmanage-semester-grading/scripts/collect.py` `check.py` `tests/`(새로) `SKILL.md`(5단계 한 줄) `ISSUES.md`(ISSUE-012 진행) | 가짜 자료로 학생별 파일에 두 절이 생기고, 자료가 없으면 예전과 같은 결과, 옮김 경고 시험 통과. 실제 학생 자료·나이스 접속 없이 | R · 열림 |
+| T127 | 나이스에서 반 학생들의 1·2학년 '행동특성 및 종합의견'을 **읽기만** 해서 위 `지난학년_행발.json` 으로 저장하는 `neis_grading.py` 명령(예: `read history`). 먼저 화면 찾기(학생부 조회 등, 담임 권한으로 지난 학년이 보이는 곳) — `docs/knowhow/neis.md` §0 부터. 출력·보고에는 열 이름·행 수만, 값은 작업 폴더 파일에만. 저장 단추는 누르지 않음 | `skills/classmanage-semester-grading/scripts/neis_grading.py` `SKILL.md`(나이스 화면 표 한 줄) `docs/knowhow/neis.md`(화면 카드) | 19명 중 몇 명의 몇 학년 글을 받았는지 숫자로 보고, 화면 앱 ID·데이터셋·칸 이름을 SKILL.md 표에 | P(교사 PC, 나이스 로그인 필요) · 안티그래비티에 맡김 12-15 |
 
 ## S. 상시 일 — 고를 일이 없을 때 (번호를 브랜치에 넣고, 대상 스킬은 `--skill` 로. S8 은 `--next` 가 스킬까지 골라 줌)
 

@@ -51,7 +51,7 @@
 - 매니저와는 `dashboard.json`(주소·열쇠) + `/api/state`·`/api/chat`·`/api/action reply` 로만 잇는다. 매니저 코드를 import 하지 않는다 (→ 001).
 - 카드 필드(`kind`·`kind_note`·`work`·`last`·`rec_label`·`repo`·`pause`·`chat_url`·`can_reply`·`closed`·`recent`·`sid`)와 그룹 `repo`·`board` 는 크롬 프로필 `dashboard_card`·`dashboard_state`·`board_summary` 가 만든다 — 거기서 이름이 바뀌면 여기도. 작업반장은 TASKS 를 직접 읽지 않는다 (→ 001·002·004).
 - 중간 관리자 권한(스스로 보냄, '선생님 판단'만 막음 — `check_send(judged)`), `--group` 은 고르기만 (→ 006).
-- 닫힌 계정 열기는 매니저 `open` + `goto` 만. `resume` 은 '계속'을 보내 버리니 쓰지 않는다 (→ 002). `drafts` 는 drafts.md 맨 위 안내문을 늘 새것으로 (→ 003).
+- 닫힌 계정 열기·다른 대화로 옮기기는 매니저 `open` + `goto` 만 — `open <이름> <대화주소>`, `send` 는 열린 창이 다른 대화면 저절로 옮김. 브라우저 화면 조작(컴퓨터 유스)은 쓰지 않는다 (→ 052). `resume` 은 '계속'을 보내 버리니 쓰지 않는다 (→ 002). `drafts` 는 drafts.md 맨 위 안내문을 늘 새것으로 (→ 003).
 - 총괄 ↔ 작업반장: `agy_log.py` 는 `~/.gemini/antigravity/conversations/<id>.db` 의 steps(14 선생님 (19,2) · 15 답 (20,1) · 시각 (5,1,1)) — 공개 형식이 아니라 Antigravity 가 바뀌면 `--raw` 로 칸을 다시 찾는다. 길이 칸은 안쪽 묶음 먼저 읽기(글 먼저면 짧은 묶음을 놓침). 거꾸로는 `note`/`inbox`(`총괄_메모.md`) (→ 022). 명령 출력까지 보려면 `brain\<id>\.system_generated\logs\transcript.jsonl`(평범한 JSON 한 줄씩: `type` USER_INPUT·PLANNER_RESPONSE(`tool_calls`)·GENERIC(출력)) (→ 024). Codex 앱(데스크톱·VS Code) 작업반장은 `codex_log.py`(목록 `state_5.sqlite` threads, 내용 `~\.codex\sessions\…\rollout-*.jsonl` 의 `item_completed`: UserMessage·AgentMessage·CommandExecution, `task_complete.error` 가 사용량 끊김; → 047) — 총괄은 둘 다 복사 없이 읽는다 (→ 025).
 - `agy -p` 가 빈 출력이면 `--log-file` 부터: `neither PlanModel nor RequestedModel specified` → `--model`, `Please sign in` → `agy` 맨몸 실행으로 로그인. `agy` CLI 대화는 IDE 대화와 저장소가 따로라 IDE 창(작업반장)에 넣지 못함 (→ 022).
 - 바퀴 사이 인계는 바퀴 보고(`REPORT_SHOWN` 절만 brief 에), 그룹 요령은 빈 절을 빼고 brief 에(`knowhow_lines`). 절 이름을 바꾸면 양식·brief 가 함께 (→ 010·018).

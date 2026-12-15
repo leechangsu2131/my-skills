@@ -57,6 +57,7 @@ python foreman.py brief --group 투자  # 그 그룹만(여러 번 가능). 빼�
 python foreman.py brief             # 그룹별 브리핑: 그룹마다 저장소·칸 수, 열린 창은 자세히(❓→⏸→✅→👁→⏳), 닫힌 계정은 한 줄(멈춘 대화·최근 대화)
 python foreman.py chat 165          # 한 작업자의 대화 글(최근 6개, --last N) — 열린 창만
 python foreman.py open 160          # 닫힌 계정을 열고 마지막 대화로 옮김(읽으려고, 글은 안 보냄). 사용량 대기 중이면 안 엶(--force)
+python foreman.py open 160 https://claude.ai/chat/…   # 최근 대화 말고 그 대화로(열린 창도). 화면 조작(컴퓨터 유스)으로 옮기지 않는다(ISSUE-052)
 python foreman.py plan 투자          # 그룹 작전판 보기(없으면 빈 틀) — brief 에도 그룹마다 함께 나옴
 python foreman.py drafts --group 투자 # 살펴볼 열린 창(❓⏸✅)과 사용량 대기가 아닌 닫힌 계정(❓✅)마다 빈 초안 칸 — 있는 칸은 그대로
 python foreman.py drafts 160 173    # 이름을 준 작업자 칸(닫힌 계정도 — 마지막 대화 주소로, send 가 열고 보냄)

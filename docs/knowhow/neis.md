@@ -117,6 +117,7 @@
 | 창체 학생부자료기록 | `AMELS40093` | `els_sdlce06_m00` | 영역 코드 20·14(+21·15·22) | grading#001 |
 | 학급시간표관리 | `AMELS40022` | `els_edctm00_m00` | 시수표 `dsHcntList` '편차' 줄. UDC(`dsSwcOrgClsCd`) 로딩 뒤 `btnSearch`→`grdWeek.selectRows`+`cell-click`. `mbIsModified` 용 우클릭 시 1교시 월 백업·원복(§4). 담임은 자기 반만 수정 가능 | neis-bot#014·#018, `skills/admin-neis-bot/semester-start-timetable-exploration.md` |
 | 주간학습안내 작성·조회 | `AMELS40031`·`AMELS40032` | `els_edctm06_m00`·`m02` | 작성 화면에 저장 안 한 고침(`isModified()`)이 있으면 조회·이동하지 않는다 | `references/weekly-learning-live-analysis.md` |
+| 학생부조회및출력 | — (학급담임 > 학생부 > 학교생활기록부 > 학교생활기록부) | `els_slrcm00_m05` | 학생 `dsStu`(19행, 글 칸 없음). 학생 고르기는 **체크** `grdStu.setCheckRowIndex(i, true)`(행 선택만이면 '학생을 먼저 선택해 주십시오'). [개별출력] `btnPrintScrgP`·[전체출력] `btnPrintScrgA` → 확인창 → 알림 → 화면 안 뷰어가 아니라 **Crownix 가 PDF 를 만들어 Chrome 인쇄 미리보기(`chrome://print/`)를 바로 띄움**. 지난 학년 글은 이 PDF 에만 있음 | grading#012 |
 | 개인출장관리 | `AMCMC40046` | `srv_mymmm03_m00`, 팝업 `p00` | 목적은 짧게, 행 선택 뒤 승인요청 | neis-bot#009, admin-neis-bot SKILL.md 2 |
 | 개인근무상황관리 | — | `srv_mymmm00_m00`(신청 `p00`) | `dsMain`. 일일근무상황조회 `srv_mymmm01_m00` 로 다른 교원 출장 패턴 역추적 | neis-bot#015, `references/duty-calendar-extension-analysis.md` |
 | 개인정보변경신청 > 연수 | `AMCMC50044` | — | 연수 이수실적 등록 | admin-neis-bot SKILL.md 1 |
@@ -132,6 +133,7 @@
 |---|---|---|---|
 | `자료권한이 존재하지 않습니다.[CM000]` | 결석신고서·체험학습 화면(eds)을 연 뒤 이미 열린 출결관리의 권한이 바뀜 | 신청서 화면은 읽고 닫고, 출결관리 탭을 닫았다 다시 연다 | §2, §7 |
 | 다시 로그인했는데 `나이스가 열리지 않았습니다(로그인·인증서 확인).` | 전용 탭이 `executeNeisLogout.do` 로그아웃 화면에 남아 그 탭을 다시 씀 | 로그아웃 주소인 전용 탭은 닫고 업무포털 링크로 새로 연다(classmanage-semester-grading ISSUE-009) | §1 |
+| 학생부 [개별출력] 뒤 `chrome://print/` 창이 뜸(인쇄 미리보기) | 학생부조회및출력은 PDF 를 만들어 바로 인쇄 미리보기로 보냄 | 인쇄 안 할 거면 그 창 안 `cr-button.cancel-button`(shadow DOM 안)을 눌러 닫는다 — `/json/close/<id>` 로는 안 닫힘. 자동으로 [인쇄]는 절대 누르지 않는다(기본 대상이 실제 프린터일 수 있음) | §7 |
 | `저장할 내역이 없습니다` | 데이터셋만 바꿔 `mbIsModified` 가 false | 고침 처리기를 먼저 태움 | §4 |
 | '저장 ✅' 인데 재조회하면 빈칸 | 확인창 `optMsg` 가 빈 1초 사이에 '확인' | 글이 보인 뒤 누름, 확인은 재조회 값 | §5, §4 |
 | `2개 이상의 메뉴가 선택 되었습니다` | 메뉴 열기를 여러 번 부름 | 한 번 부르고 기다림, 쌓인 창은 항목을 골라 없앰 | §2 |

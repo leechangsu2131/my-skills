@@ -1313,8 +1313,10 @@ def idle_section(state: dict, recent: dict[str, str] | None = None) -> list[str]
     for g in state.get("groups") or []:
         if not plan_path(g.get("name", "")).is_file():   # 작전판 없는 그룹(미분류·선생님이 직접 쓰는 계정)은 맡기지 않음
             continue
-        free = [c for c in g.get("cards") or [] if not is_busy(c) and kind_of({**c, "group": g.get("name")}) in ("done", "idle")
-                and not open_blocker(c)]
+        # 멈췄다가 사용량이 다시 찬 계정(⏸ '풀림 — 열고 이어서')도 노는 계정 — 전엔 빠져 12-15 166 이 1시간 넘게 놂(ISSUE-050)
+        free = [c for c in g.get("cards") or [] if not is_busy(c) and not open_blocker(c) and (
+                kind_of({**c, "group": g.get("name")}) in ("done", "idle")
+                or (kind_of(c) == "stopped" and not c.get("pause")))]
         held = [c for c in free if str(c.get("name")) in recent]
         free = [c for c in free if c not in held]
         if held:
@@ -1326,7 +1328,8 @@ def idle_section(state: dict, recent: dict[str, str] | None = None) -> list[str]
         todo = [r for r in rows if _head(r.get("status", "")) == "대기" and not r.get("worker")]
         side = [r for r in rows if _head(r.get("status", "")) == "검토" and not r.get("worker")]
         out.append(f"### {g.get('name', '')} — 놀고 있는 {len(free)}: " + ", ".join(
-            label(c) + ("" if c.get("hwnd") else "(닫힘)") for c in free))
+            label(c) + ("(풀림 — 멈춘 일이 끝났으면 새 대화, 아니면 이어서)" if kind_of(c) == "stopped"
+                        else "" if c.get("hwnd") else "(닫힘)") for c in free))
         for r in todo[:5]:
             out.append(f"- 맡길 일 {r.get('id', '')} [{r.get('status', '')}] {short(r.get('text', ''), 100)}")
         for r in side[:3]:

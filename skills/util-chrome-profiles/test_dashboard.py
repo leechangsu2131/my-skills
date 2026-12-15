@@ -160,6 +160,9 @@ def test_new_chat_action_needs_window_and_text(server):
     assert server.actions.empty()
     assert post({"action": "new_chat", "key": "P", "hwnd": 7, "text": " U7 맡아 주세요 ", "title": " U7  배당 "}) == 200
     assert server.actions.get_nowait() == {"action": "new_chat", "key": "P", "hwnd": 7, "text": "U7 맡아 주세요", "title": "U7 배당"}
+    # ISSUE-110: 프로젝트를 지정하면 그 프로젝트로(학교 보고서는 '보고서 작성')
+    assert post({"action": "new_chat", "key": "P", "hwnd": 7, "text": "일", "project": " 보고서  작성 "}) == 200
+    assert server.actions.get_nowait()["project"] == "보고서 작성"
 
 
 def test_watch_actions_need_claude_chat_url(server):

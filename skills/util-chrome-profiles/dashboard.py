@@ -239,7 +239,8 @@ def _make_handler(server: DashboardServer):
                 text = str(data.get("text") or "").strip()[:MAX_REPLY]
                 if not text or not hwnd:
                     return self._send(400, b'{"ok":false}', "application/json")
-                req.update(text=text, title=" ".join(str(data.get("title") or "").split())[:MAX_TITLE], **_files_field(data))
+                req.update(text=text, title=" ".join(str(data.get("title") or "").split())[:MAX_TITLE], **_files_field(data),
+                           **({"project": p} if (p := " ".join(str(data.get("project") or "").split())[:MAX_TITLE]) else {}))   # 프로젝트 지정(ISSUE-110)
             if data["action"] == "run_cmd":   # 명령 대기함 — 매니저가 지금 답에 있는 명령인지·허용 목록인지 다시 보고 확인 창
                 cmd = " ".join(str(data.get("cmd") or "").split())[:MAX_CMD]
                 if not cmd:

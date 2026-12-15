@@ -853,8 +853,11 @@ def _run(args):
             if not _agy_started_today(entry):   # 새 계정을 여는 것은 오늘 몫 안에서만
                 opened_today = sum(_agy_started_today(state["agy"][n]) for n in usable)
                 if opened_today >= per_day:
-                    print(f"agy/{name}: 오늘 안티그래비티 몫(계정 {per_day}개) 다 씀 — 내일 다시", file=sys.stderr)
-                    continue
+                    # 하루 몫은 막는 벽이 아니라 경고(교사 결정 2026-12-15 "경고 정도만 하고 내가 괜찮다 하면 더 써도 된다")
+                    if not getattr(args, "over_daily", False):
+                        print(f"⚠ agy/{name}: 오늘 안티그래비티 몫(계정 {per_day}개) 다 씀 — 선생님께 여쭤 괜찮다 하시면 --over-daily 를 붙여 다시", file=sys.stderr)
+                        continue
+                    print(f"⚠ agy/{name}: 오늘 몫(계정 {per_day}개)을 넘겨 새 계정을 엶(--over-daily, 선생님 허락)", file=sys.stderr)
             limits = _read_agy_limits(name)   # 쓰기 전에 남은 양을 본다
             if limits:
                 entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
@@ -1340,6 +1343,7 @@ def main(argv=None):
     run.add_argument("--full", action="store_true", help="보호 장치 없이 실행(9222 Chrome·네트워크·PC 명령)")
     run.add_argument("--timeout", type=int, default=1800)
     run.add_argument("--prompt-file")
+    run.add_argument("--over-daily", action="store_true", help="안티그래비티 하루 몫(새로 여는 계정 수)을 넘겨도 씀 — 선생님이 괜찮다 한 때만")
     cont = sub.add_parser("continue", help="Codex 앱 대화(기본: 최근 작업반장)에 이어 쓰기 — 사용량 끊기면 --switch 로 앱 계정 바꿔 다시")
     cont.add_argument("--thread", help="대화 id 또는 목록 번호")
     cont.add_argument("--prompt")

@@ -728,12 +728,13 @@ def open_card(card: dict, url: str = "", force: bool = False, goto: bool = True)
 def cmd_open(args: list[str]) -> None:
     """닫힌 계정을 열고(매니저 '열기') 마지막으로 연 대화로 옮긴다(매니저 '그 대화로') — 읽으려고. 글은 보내지 않는다."""
     if not args:
-        sys.exit("작업자 이름을 주세요: python foreman.py open 160")
+        sys.exit("작업자 이름을 주세요: python foreman.py open 160 [대화주소] — 주소를 주면 최근 대화 말고 그 대화로")
     who = args[0]
     card = find_card(call("GET", "/api/state"), who)
     if not card:
         sys.exit(f"'{who}' 를 현황판에서 못 찾았습니다")
-    opened, why = open_card(card, force="--force" in args)
+    url = next((a for a in args[1:] if a.startswith("https://claude.ai/chat/")), "")   # 그 대화로(ISSUE-052)
+    opened, why = open_card(card, url, force="--force" in args)
     if not opened:
         sys.exit(f"✋ {label(card)}: {why}")
     if why:
@@ -1215,6 +1216,13 @@ def cmd_send(args: list[str]) -> None:
             print(f"✋ {d['title']}: 안 보냄 — 같은 글을 이미 보냈음(sent.log, 짧은 글 3시간·긴 글 7일 — 확인 못 했어도 갔을 수 있음). 채팅을 보고 정말 안 갔으면 --resend")
             continue
         why = check_send(d, card, judged=judged, allow_closed=True)
+        if (why.startswith("대화가 초안 때와 다름") and d["url"].startswith("https://claude.ai/chat/") and not dry
+                and card and card.get("status") not in ("답하는 중", "보낸 뒤 대기")):   # 다른 대화에서 일하는 중이면 안 옮김
+            # 열린 창이 다른 대화를 보고 있으면 초안의 대화로 옮겨 보낸다 — 화면 조작(컴퓨터 유스)으로 옮기지 않게(ISSUE-052)
+            moved, mwhy = open_card(card, d["url"])
+            card = moved or card
+            why = mwhy or check_send(d, card, judged=judged, allow_closed=True)
+            state = call("GET", "/api/state")
         if why:
             print(f"✋ {d['title']}: 안 보냄 — {why}")
             continue

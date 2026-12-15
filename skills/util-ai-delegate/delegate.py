@@ -1084,13 +1084,34 @@ def _chrome_profile_for(email):
     return None
 
 
+def _uia_python(vals):
+    """클리커를 돌릴 Python — .env UIA_PYTHON, C:\\Python313, 이 PC 에 깔린 Python 중 uiautomation 이 들어 있는 첫 것.
+    PC 마다 Python 위치가 달라 C:\\Python313 이 없는 PC 에선 클리커가 조용히 안 떴다(ISSUE-012)."""
+    local = Path(os.environ.get("LOCALAPPDATA", ""))
+    cands = [_setting("UIA_PYTHON", vals), r"C:\Python313\python.exe",
+             *sorted(map(str, local.glob("Programs/Python/Python3*/python.exe")), reverse=True),
+             *sorted(map(str, Path("C:/").glob("Python3*/python.exe")), reverse=True)]
+    for py in dict.fromkeys(c for c in cands if c):
+        if not Path(py).is_file():
+            continue
+        try:
+            ok = subprocess.run([py, "-c", "import uiautomation"], capture_output=True, timeout=30).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        if ok:
+            return py
+    return None
+
+
 def _start_clicker(email, profile, login_proc):
     """login_clicker.py 를 uiautomation 있는 Python 으로 띄워 '계속'·계정 고르기·비밀번호를 대신 누른다.
     profile 이 None 이면 메모 계정(게스트 창): 이메일·비밀번호·메일 코드까지(--memo).
     전화번호 화면이면 로그인 대기를 끊는다(clicker 종료 코드 2)."""
     vals = _env_values()
-    py = _setting("UIA_PYTHON", vals) or r"C:\Python313\python.exe"
-    if not Path(py).is_file():
+    py = _uia_python(vals)
+    if not py:
+        print("클리커를 못 띄움: uiautomation 이 든 Python 을 이 PC 에서 못 찾음 — 로그인 단추를 사람이 눌러야 함"
+              "(`pip install uiautomation` 또는 .env UTIL_AI_DELEGATE__UIA_PYTHON)", flush=True)
         return None
     env = os.environ.copy()
     local = email.split("@")[0].upper().replace(".", "_").replace("-", "_")

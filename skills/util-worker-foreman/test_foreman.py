@@ -834,3 +834,26 @@ def test_idle_lists_stopped_account_once_usage_is_back(tmp_path, monkeypatch):
     lines = fm.idle_section(s)
     assert lines[0].startswith("### 홈페이지 — 놀고 있는 1: 166(풀림")
     assert not any("167" in l for l in lines)
+
+
+def test_round_end_waits_for_working_and_reads_finished(tmp_path, monkeypatch):
+    """ISSUE-051(선생님 12-15 '가'): 바퀴를 끝내기 전에 일하는 작업자는 합쳐 30분까지 기다리고, 끝난 답은 읽는다.
+    wait --max 1 을 여러 번 해도 기다린 시간이 합쳐지고, chat 으로 읽어도 '본 것'. 사용량 대기로 멈춘 작업자는 안 잡음."""
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    st = {"groups": [{"name": "홈페이지", "cards": [
+        {"name": "164", "key": "Profile 19", "hwnd": 1, "kind": "run", "status": "답하는 중"},
+        {"name": "163", "key": "Profile 17", "hwnd": 2, "kind": "done", "status": "끝남"},
+        {"name": "167", "key": "Profile 23", "hwnd": 0, "kind": "stopped", "pause": "⏸ 12:40까지"}]}]}
+    sent = {"Profile 19": "12-15 10:41", "Profile 17": "12-15 10:10", "Profile 23": "12-15 10:05"}
+    out = fm.round_followups(st, sent, {}, {})
+    assert len(out) == 2 and "[기다림] 164" in out[0] and "--max 30" in out[0] and "[결과 안 봄] 163" in out[1]
+    for _ in range(3):
+        fm.add_waited("Profile 19", "12-15 10:41", 1)
+    fm.mark_seen("Profile 17", "12-15 10:10")
+    seen, spent = fm._json_file("wait_seen.json")[1], fm._json_file("wait_spent.json")[1]
+    out = fm.round_followups(st, sent, seen, spent)
+    assert out == [x for x in out if "164" in x] and "3분 기다림" in out[0] and "--max 27" in out[0]
+    fm.add_waited("Profile 19", "12-15 10:41", 27)
+    assert fm.round_followups(st, sent, seen, fm._json_file("wait_spent.json")[1]) == []
+    fm.add_waited("Profile 19", "12-15 11:30", 1)   # 새로 보내면 다시 셈
+    assert fm._json_file("wait_spent.json")[1]["Profile 19"] == {"stamp": "12-15 11:30", "min": 1}

@@ -20,7 +20,7 @@ from pathlib import Path
 
 CODEX_HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 FOREMAN_WORDS = ("foreman", "작업반장", "한바퀴", "한 바퀴")
-NEW_CHAT_RATIO = 0.5   # 대화 크기(마지막 요청 입력)가 창의 절반을 넘으면 새 대화 권함
+NEW_CHAT_RATIO = 0.4   # 대화 크기(마지막 요청 입력)가 창의 40%를 넘으면 새 대화 — 끊겼어도(선생님 12-15, ISSUE-053)
 USAGE_LIMIT = re.compile(r"usage limit|rate limit|사용량", re.I)
 
 
@@ -118,11 +118,10 @@ def advice(s: dict, row: dict, now: datetime | None = None) -> str:
     now = now or datetime.now()
     size = s["last_input"] / s["window"] if s["window"] else 0
     when = datetime.fromtimestamp(row.get("updated_at") or 0) if row.get("updated_at") else now
-    if s["end"] == "사용량 끊김":
-        tail = " 단, 대화가 커서 이어 가도 금방 다시 끊길 수 있음" if size > NEW_CHAT_RATIO else ""
-        return "→ 이어 가기: 바퀴 도중 끊김 — 다른 계정으로 로그인해 같은 대화에서 '이어서'(맥락 그대로)." + tail
-    if size > NEW_CHAT_RATIO:
+    if size > NEW_CHAT_RATIO:   # 끊겼어도 40% 넘으면 새 대화(ISSUE-053)
         return f"→ 새 대화: 대화 크기가 창의 {size:.0%} — 이어 가면 요청마다 이만큼 다시 읽어 사용량이 빨리 닳음."
+    if s["end"] == "사용량 끊김":
+        return "→ 이어 가기: 바퀴 도중 끊김 — 다른 계정으로 로그인해 같은 대화에서 '이어서'(맥락 그대로)."
     if when.date() != now.date():
         return "→ 새 대화: 날이 바뀜 — 이어받기는 brief·report 로."
     return "→ 이어 가도 됨: 대화가 작고 같은 날 — 선생님과 주고받은 결정이 대화에만 있으면 이어 가는 게 낫다."

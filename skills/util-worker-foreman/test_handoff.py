@@ -351,9 +351,11 @@ def test_codex_log_reads_rollout_and_advises(tmp_path):
     s = cl.read_rollout(p)
     assert s["end"] == "사용량 끊김" and s["user"][0][1].startswith("/worker-foreman") and s["bad"] == 1
     assert s["cmds"][0][1] == "python foreman.py send" and s["last_input"] == 140000
+    assert "새 대화" in cl.advice(s, {"updated_at": _dt.now().timestamp()})   # 끊겼어도 54% > 40% 면 새 대화(ISSUE-053)
+    s.update(last_input=90000)                                                    # 35% — 끊기면 같은 대화에서 이어서
     assert "이어 가기" in cl.advice(s, {"updated_at": _dt.now().timestamp()})
-    s.update(end="끝남")
-    assert "새 대화" in cl.advice(s, {"updated_at": _dt.now().timestamp()})          # 54% > 절반
+    s.update(end="끝남", last_input=110000)                                       # 43% > 40%
+    assert "새 대화" in cl.advice(s, {"updated_at": _dt.now().timestamp()})
     s.update(last_input=50000)
     assert "이어 가도 됨" in cl.advice(s, {"updated_at": _dt.now().timestamp()})
     assert "날이 바뀜" in cl.advice(s, {"updated_at": 1})

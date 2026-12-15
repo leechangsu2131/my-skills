@@ -3349,3 +3349,130 @@ def test_settings_combos_ignore_wheel_unless_focused(qapp, tmp_path, monkeypatch
         assert mgr.automation_mode() == "full"
     finally:
         mgr.close()
+
+
+def test_reader_saves_changed_closed_state_to_pending_once(qapp, tmp_path, monkeypatch):
+    import json
+    import writer_lock as wl
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save()
+        before = cp.CONFIG.read_text(encoding="utf-8")
+        wl.write_writer(wl.writer_path(cp.CONFIG), "OTHER-PC", "other-hash")
+        mgr.check_writer(flush=False)
+        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "done", "at": "2026-12-15T10:00:00"}
+        mgr.save()
+        pending = wl.pending_path(cp.CONFIG, wl.this_pc())
+        first = wl.read_pending(pending)
+        assert first and first["ours"]["closed_states"]["acct:a@example.com"]["state"] == "done"
+        assert cp.CONFIG.read_text(encoding="utf-8") == before
+        mgr.save()
+        assert wl.read_pending(pending)["at"] == first["at"]
+        # Once the same merged state reaches config.json, the reader removes its handoff.
+        cp.write_json_atomic(cp.CONFIG, first["ours"])
+        mgr.save()
+        assert not pending.exists()
+    finally:
+        mgr.close()
+
+
+def test_writer_absorbs_pending_once_without_reverting_later_value(qapp, tmp_path, monkeypatch):
+    import json
+    import writer_lock as wl
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save()
+        pending = wl.pending_path(cp.CONFIG, "OTHER-PC")
+        base = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        ours = copy.deepcopy(base)
+        ours["closed_states"]["acct:a@example.com"] = {"state": "done", "at": "2026-12-15T10:00:00"}
+        wl.write_pending(pending, "OTHER-PC", base, ours, at="2026-12-15T10:01:00.123456")
+        assert mgr.absorb_pending_files() is True
+        on_disk = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        assert on_disk["closed_states"]["acct:a@example.com"]["state"] == "done"
+        assert on_disk["pending_applied"]["OTHER-PC"] == "2026-12-15T10:01:00.123456"
+        assert pending.exists()  # The writer never deletes another PC's file.
+        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "interrupted", "at": "2026-12-15T11:00:00"}
+        mgr.save()
+        assert mgr.absorb_pending_files() is False
+        reread = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        assert reread["closed_states"]["acct:a@example.com"]["state"] == "interrupted"
+    finally:
+        mgr.close()
+
+
+def test_auto_restart_close_keeps_reader_pending_file(qapp, tmp_path, monkeypatch):
+    import writer_lock as wl
+    mgr = _make_manager(tmp_path, monkeypatch)
+    mgr.save()
+    wl.write_writer(wl.writer_path(cp.CONFIG), "OTHER-PC", "other-hash")
+    mgr.check_writer(flush=False)
+    mgr.cfg["closed_states"]["acct:b@example.com"] = {"state": "done", "at": "2026-12-15T12:00:00"}
+    mgr._auto_restarting = True
+    mgr.close()
+    pending = wl.read_pending(wl.pending_path(cp.CONFIG, wl.this_pc()))
+    assert pending and pending["ours"]["closed_states"]["acct:b@example.com"]["state"] == "done"
+
+
+def test_writer_absorbs_pending_group_change_into_file_and_memory(qapp, tmp_path, monkeypatch):
+    """ISSUE-112: 담당은 pending 을 파일끼리 합친다 — self.cfg 에 섞으면 save() 가 그룹을 화면에서 다시 만들어 덮는다."""
+    import json
+    import writer_lock as wl
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save()
+        base = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        ours = copy.deepcopy(base)
+        ours["groups"] = ours["groups"] + [{"name": "학교에서 만든 그룹", "profiles": []}]
+        wl.write_pending(wl.pending_path(cp.CONFIG, "OTHER-PC"), "OTHER-PC", base, ours, at="2026-12-15T10:00:00.000001")
+        assert mgr.absorb_pending_files() is True
+        names = [g["name"] for g in json.loads(cp.CONFIG.read_text(encoding="utf-8"))["groups"]]
+        assert "학교에서 만든 그룹" in names
+        mgr.sync_config_from_disk()   # 다음 5초 점검: 다른 PC 변경처럼 받아들임
+        mgr.adopt_config()
+        mgr.save()
+        names = [g["name"] for g in json.loads(cp.CONFIG.read_text(encoding="utf-8"))["groups"]]
+        assert "학교에서 만든 그룹" in names
+        assert "학교에서 만든 그룹" in [g["name"] for g in mgr.cfg["groups"]]
+    finally:
+        mgr.close()
+
+
+def test_writer_merges_and_removes_own_leftover_pending(qapp, tmp_path, monkeypatch):
+    """ISSUE-112: 저절로 다시 켜지기 전 읽기만이던 이 PC 프로세스가 남긴 파일 — 새 프로세스 메모리엔 없으니 합친 뒤 지운다."""
+    import json
+    import writer_lock as wl
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save()
+        mgr.check_writer()   # 담당을 넘겨받아도 자기 파일은 지우지 않음
+        base = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        ours = copy.deepcopy(base)
+        ours["closed_states"]["acct:c@example.com"] = {"state": "done", "at": "2026-12-15T09:00:00"}
+        own = wl.pending_path(cp.CONFIG, wl.this_pc())
+        wl.write_pending(own, wl.this_pc(), base, ours, at="2026-12-15T09:00:01.000000")
+        mgr.check_writer()
+        assert own.exists()
+        assert mgr.absorb_pending_files() is True
+        disk = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        assert disk["closed_states"]["acct:c@example.com"]["state"] == "done"
+        assert not own.exists()
+    finally:
+        mgr.close()
+
+
+def test_reader_writes_no_pending_when_config_unreadable(qapp, tmp_path, monkeypatch):
+    """ISSUE-112: 디스크를 못 읽었을 때 빈 base 로 전체 설정을 넘기면 담당 설정을 통째로 덮으므로 넘기지 않는다."""
+    import writer_lock as wl
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save()
+        wl.write_writer(wl.writer_path(cp.CONFIG), "OTHER-PC", "other-hash")
+        mgr.check_writer(flush=False)
+        cp.CONFIG.write_text("{깨진", encoding="utf-8")
+        monkeypatch.setattr(cp.time, "sleep", lambda *_: None)
+        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "done", "at": "2026-12-15T10:00:00"}
+        mgr.save()
+        assert not wl.pending_path(cp.CONFIG, wl.this_pc()).exists()
+    finally:
+        mgr.close()

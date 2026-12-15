@@ -482,8 +482,21 @@ def row_name(r: dict) -> str:
     return clean_name(next((r[c] for c in NAME_COLS if r.get(c)), ""))
 
 
+_ROSTER_NO: dict | None = None
+
+
 def row_no(r: dict):
-    return next((r[c] for c in NO_COLS if r.get(c) not in (None, "")), "")
+    """반 번호. 학기말종합의견(scres10) dsMain 에는 번호 칸이 없어(stuInvlNo 는 학생 고유 번호) 명단에서 이름으로 찾는다."""
+    no = next((r[c] for c in NO_COLS if r.get(c) not in (None, "")), "")
+    if no != "":
+        return no
+    global _ROSTER_NO
+    if _ROSTER_NO is None:
+        try:
+            _ROSTER_NO = {s["name"]: s["no"] for s in load_roster()}
+        except Exception:
+            _ROSTER_NO = {}
+    return _ROSTER_NO.get(row_name(r), "")
 
 
 def text_targets(kind: str, path: Path, unconfirmed: list | None = None) -> dict:

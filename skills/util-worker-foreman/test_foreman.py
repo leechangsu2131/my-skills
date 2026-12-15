@@ -646,7 +646,14 @@ def test_check_report_flags_deferred_work_and_unmoved_knowhow():
     assert "11:40 사용량" not in joined                       # 사용량 대기는 정당
     assert "분위기 수집" in joined and "실물 시험 출력" not in joined   # 체크리스트: 명령은 직접, 실물만 남김
     assert "'없음'인데 도구 문제에 실패" in joined
-    assert "`은정` 의 drafts 칸" in joined
+    assert "`은정` 에 맞는 drafts 칸" in joined
+    # ISSUE-049: 보고 줄 앞이 작업자 이름이 아니어도 그 낱말이 '선생님 판단' 칸 까닭에 있으면 통과
+    t101 = "## 선생님 판단 (x)\n- T101 D-10: ① 명단 대조 없음 ② 일치(추천)\n"
+    drafts = [{"title": "167", "why": "선생님 판단: T101 D-10 입장 기준: ① … 추천: ②"}]
+    assert not [x for x in fm.check_report(t101, since, None, None, drafts) if "선생님 판단" in x]
+    assert fm.judge_question(drafts[0]["why"]).startswith("T101 D-10 입장 기준")
+    assert fm.judge_question("선생님 판단 — 추천 A / 다른 안 B") == "추천 A / 다른 안 B"
+    assert fm.judge_question("선생님 판단(12-15) — SQL 실행") == "SQL 실행"
     assert "169 넣는다" in joined
     moved = text.replace("- 없음\n## 남은", "- 3d 요령 → `knowhow 투자`\n## 남은")
     assert any("그룹 요령에 옮겼다고" in x for x in fm.check_report(moved, since, datetime(2026, 12, 11), None, []))

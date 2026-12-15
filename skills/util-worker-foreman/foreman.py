@@ -900,11 +900,16 @@ def check_report(text: str, since: datetime | None, knowhow_mtime: datetime | No
     tools = " ".join(P.get("도구 문제", []))
     if re.match(r"-?\s*없음", learned.strip() or "- 없음") and _FAIL.search(tools):
         out.append("⚠ [배운 것] '없음'인데 도구 문제에 실패가 있음 — 다음에 쓸 요령 한 줄을 그룹 요령·KNOWHOW 에.")
-    titles = [d["title"] for d in drafts if d["why"].startswith("선생님 판단")]
+    judged = [d for d in drafts if d["why"].startswith("선생님 판단")]
     for line in P.get("선생님 판단", []):
         m = re.match(r"-\s*`?([^`:]+?)`?\s*:", line)
-        if m and not line.strip().startswith("- 없음") and not any(t.startswith(m.group(1).strip()) for t in titles):
-            out.append(f"⚠ [선생님 판단] `{m.group(1).strip()}` 의 drafts 칸 까닭이 '선생님 판단: …'이 아님 — `questions` 에 안 나와 선생님·총괄이 못 봄.")
+        name = m.group(1).strip() if m else ""
+        # 줄 앞이 drafts 칸 이름(작업자)이거나, 그 낱말이 '선생님 판단' 칸 까닭에 있으면 맞음 —
+        # 전에는 이름만 봐서 '- T101 D-10: …' 이 걸렸고, 작업반장이 까닭을 고치며 세 번 돌았음(12-15, ISSUE-049)
+        if name and not line.strip().startswith("- 없음") and not any(
+                d["title"].startswith(name) or name in d["why"] for d in judged):
+            out.append(f"⚠ [선생님 판단] `{name}` 에 맞는 drafts 칸(까닭 '선생님 판단: …')이 없음 — `questions` 에 안 나와 "
+                       f"선생님·총괄이 못 봄. drafts 에 그 칸을 만들거나, 보고 줄을 `- <작업자>: …` 로.")
     if prev_answers:
         out.append("ℹ 지난 보고 '상위 답' — 각각 했으면 '한 일'에, 못 했으면 '남은 일'에 적었나 확인:")
         out += [f"   {a.strip()[:110]}" for a in prev_answers]
@@ -1102,7 +1107,7 @@ def cmd_questions(args: list[str]) -> None:
         return
     print("선생님께 이대로 여쭙는다(대화창에 그대로 옮겨도 됨):\n")
     for i, d in enumerate(qs, 1):
-        asked = re.sub(r"^선생님 판단[^—-]*[—-]\s*", "", d["why"])
+        asked = judge_question(d["why"])
         print(f"{i}. {d['title']} — {asked}\n   보낼 글(추천): {short(d['text'], 200) or '(글 없음 — 선생님 말씀대로 써서 --text 로)'}\n")
     print("답을 받으면: '응'·'추천대로' → python foreman.py judge <작업자> --said \"선생님: 응\"")
     print("            고쳐서/다른 안 → python foreman.py judge <작업자> --said \"선생님: (하신 말)\" --text \"그 말씀대로 고친 글\"")
@@ -1161,6 +1166,12 @@ def _recently_sent(title: str, text: str, hours: float | None = None) -> bool:
             except ValueError:
                 pass
     return False
+
+
+def judge_question(why: str) -> str:
+    """까닭 '선생님 판단: …'·'선생님 판단 — …'·'선생님 판단(…) — …' 에서 앞머리만 뗀 질문.
+    전에는 첫 '-' 까지 뗐어서 'T101 D-10 입장 기준' 이 '10 입장 기준' 으로 보였음(12-15, ISSUE-049)."""
+    return re.sub(r"^선생님 판단\s*(?:\([^)]*\))?\s*(?:[:：]|—|–|-\s)\s*", "", why or "")
 
 
 def cmd_send(args: list[str]) -> None:
@@ -1239,7 +1250,7 @@ def cmd_send(args: list[str]) -> None:
         if d["why"].startswith("선생님 판단") and card.get("group"):   # 승인해 보낸 판단은 그 그룹 작전판에 쌓음(ISSUE-004)
             plan = read_plan(card["group"])
             if plan:
-                asked = re.sub(r"^선생님 판단[^—-]*[—-]\s*", "", d["why"])   # f-string 밖에서 — 3.11 은 식 안 \ 금지
+                asked = judge_question(d["why"])   # f-string 밖에서 — 3.11 은 식 안 \ 금지
                 line = f"- {datetime.now():%m-%d} {d['title']}: {short(asked, 120)} → 답: {short(d['text'], 120)}" + (f" (근거: {d['said']})" if d.get("said") else "")
                 plan_path(card["group"]).write_text(note_decision(plan, line), encoding="utf-8")
                 print(f"  📋 {card['group']} 작전판 결정 기록에 더함")

@@ -45,6 +45,7 @@
 - claude.ai UIA: `응답 중지`·`지침 저장`·article `N개 메시지 중 M번째`, 업그레이드 팝업은 aria-modal (실제로 읽어 보고 짤 것).
 - 주소 넣기는 주소창 글을 확인하고 (Ctrl+L 뒤 '모두 고르기' 풀림, → 063). `chrome://` 는 명령줄로 안 열림, 꺼진 프로필 `Preferences` 고침은 동기화로 되돌아감 (→ 076).
 - 탭 닫기는 대상·개수를 보여 주고 확인, 닫기 직전 다시 읽어 다르면 건너뜀. 글 보내기는 Enter 로 끝내지 말고 보내기 단추(`메시지 보내기`)가 남았나 확인 (`confirm_sent`, → 104). 파일 첨부는 파일 선택 창 말고 클립보드 파일 목록(CF_HDROP)+Ctrl+V, 칩 '<이름> 삭제' 로 확인 (`attach_files`, → 105) — claude.ai 가 이름을 바꾼다(괄호 빠짐, 사진 앞 숫자) → `chip_matches`(→ 107). 파일은 붙고 글이 안 들어갔으면 `reply` 를 파일 없이 다시 — 칩은 남아 같이 감. 현황판 요청에 새 칸을 더하면 `dashboard.py` 에도 — 아는 칸만 넘긴다(→ 105).
+- **새 프로필 만들기(`new_profile.py`)**: 학교 계정은 빈 프로필에서 'Chrome에 로그인' → '관리됩니다·계속' → '기존 데이터 처리'에서 기본값 **새 직장 프로필** → 확인 = 따로 프로필이 생김(시작용은 빈 채로 남아 지움). '이 프로필에서 계속'은 이름이 '사용자 이름 1' 로 남아 기존과 달라 안 씀. 사진은 로그인 뒤 바꾸면 그 프로필을 껐다 켤 때 아이콘이 바뀜. `chrome://profile-picker` 는 명령줄로 안 열려 프로필 단추 → 'Chrome 프로필 관리', 카드 '<이름>의 작업 메뉴 더보기' → 삭제 → 확인 창 이름 보고 삭제. 파일 열기 창의 열기 단추는 나눔 단추라 칸에서 Enter. (→ 109)
 
 ## 4. 두 PC·공유 설정
 - 계정(이메일 sid) 기준, 로그인 안 한 프로필은 `profile_links.json` (→ 008·033·043).
@@ -54,7 +55,6 @@
 - `closed_states` 의 `opened` 는 실제로 이어 간 뒤에만, 읽기만으로 '다시 열림' 금지 (→ 070·077).
 
 ## 5. 시험·확인
-- `python -m pytest -q`. 매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit` 은 대역으로.
-- 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(사람이 치는 중이면).
+- `python -m pytest -q`. 매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit` 은 대역으로. 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(사람이 치는 중이면).
 - 매니저 모양: offscreen `grab()`, `QT_QPA_FONTDIR=C:/Windows/Fonts` 없으면 한글이 네모 (→ 085). 현황판 모양: 헤드리스 Chrome 캡처 (→ 078).
 - 셸 here-doc 으로 고치면 역슬래시가 깨짐 → `py_compile` 로 확인.

@@ -4,6 +4,13 @@
 
 ## 🔵 진행 중
 
+### ISSUE-013: 단건 `add agy` 는 남은 %를 안 읽어 매니저 안티그래비티 칸이 빔 (2026-12-15, 새 프로필 만들기)
+- **상태**: 🟢 완료
+- **증상**: util-chrome-profiles `new_profile.py` 가 177·178 을 `add agy` 로 등록 → 상태 `ok` 인데 `used_percent`·`resets_at` 이 비고 매니저 칸도 빔. `add-all` 은 로그인 뒤 `agy usage` 로 읽어 적었음.
+- **해결**: 그 부분을 `_fill_agy_limits(name)` 로 빼서 `add`(agy, 성공 때)와 `add-all` 이 함께 씀. 177·178 다시 읽어 0% 사용·12-22 다시 참 기록. 35 passed.
+- → 노하우: SKILL.md 사용법 `add agy` 줄
+- **관련 파일**: `delegate.py` (→ util-chrome-profiles ISSUE-109)
+
 ### ISSUE-012: 학교 PC 에서 `add-all agy` 가 로그인 단추를 안 누름 — 클리커가 조용히 안 뜸 (2026-12-15, 선생님 "자동으로 못 누른 것 같다")
 - **증상**: `add-all agy` 가 `agy login --no-browser` 만 띄우고 멈춤. login_clicker 프로세스가 없음, 아무 글도 없음.
 - **원인**: `_start_clicker` 가 `.env UIA_PYTHON` 이 없으면 `C:\Python313\python.exe` 만 보고, 없으면 말없이 None. 학교 PC(DESKTOP-75CHOPF)에는 Python313 이 없고 uiautomation 은 `%LOCALAPPDATA%\Programs\Python\Python311` 에 있다. `.env` 는 두 PC 공용이라 경로를 박을 수 없다.

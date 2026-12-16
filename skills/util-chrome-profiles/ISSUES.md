@@ -9,6 +9,12 @@
 
 ## 🔵 진행 중
 
+### ISSUE-114: Gemini 웹 CDP 판독 — 화면 조작 없이 그림·PDF 맡기기 (2026-12-16)
+- **경위**: 학생 답안지 스캔(반·번호만, 이름 없음)을 여러 LLM 에 읽혀 맞춰 보기로 함(선생님 결정 12-16 — 답안 그림을 제미나이 웹에 올려도 됨, 저장소에는 안 넣음). Codex·Antigravity CLI 는 다른 일에 아끼고 제미나이 웹을 주력으로. 화면 조작(마우스·포커스·클립보드)은 다른 작업자를 막으므로 9223 판독 전용 크롬을 CDP 로 뒤에서 다룬다(9222 는 나이스용).
+- **한 것**: `gemini_web.py` `login`·`ask`(+ `ask()` 함수). 학교 계정 CDP 자동 로그인 됨(로그인 뒤 그 크롬은 '조직 관리 프로필'이 됨). 파일은 `Page.setInterceptFileChooserDialog` + `userGesture` 클릭 → `DOM.setFileInputFiles`(운영체제 파일 창 안 뜸).
+- **마무리 시험(2026-12-16, Antigravity)**: `262a160`(`u/0`) 시작 화면 복귀는 정책 차단이 아니라 첫 사용 동의(`Gemini와 채팅하기`→`Gemini 사용`→`확인`) 미완료였으며, 동의 뒤 `/u/0/app` 입력칸 유지를 확인했다. `gemini_web.py` 에 `업로드 및 도구` 인식·`userGesture=True` `input[type=file]` 클릭·`uploader-file-preview` 첨부 확인을 보완한 뒤 `ask --account 0` 실제 판독을 20.2초에 완료했다(CSV 2줄·25문항 온전, 다른 엔진 결과와 일치, OS 파일 창·창 전환 없음; 두 번째 계정 추가는 미진행).
+- **남은 일**: 계정 더 넣기(두 번째 계정은 이메일 단계에서 멈춘 적 있음)·첫 사용 동의 자동 처리, 여러 쪽 묶음 실행과 결과 맞춰 보기(classmanage-exam-grader 쪽).
+
 ### ISSUE-111: claude.ai Skills 계정 복사(T129) — 브라우저에 붙을 길이 없어 조사 보류 (2026-12-15)
 - **상태**: 🔵 대기 — 화면 조작 길로 다시 맡길 준비(집에서)
 - **경위**: 선생님 "T129 지금 코덱스 한나에 맡겨" → Codex(앱 계정) `delegate.py run --full`. 1회차는 자기 claim_task 가지에 막힘(util-ai-delegate ISSUE-015), 2회차(141초)는 브라우저 접근 호스트가 unavailable 이고 열린 Chrome·Edge 창이 NEIS·교사 화면이라 손대지 않고 멈춤(옳은 판단). 맡길 수 있는 후보 계정은 `pick` 으로 찾음.

@@ -141,6 +141,7 @@ python plan.py brief            # 평어자료/<과목>.md
 - 행동특성: `학생별/NN_이름.md`(이번 학기 기록 + 1학기 생활·행동 기록 + 1학기 행발)와 `neis_grading.py read behavior` 로 받은 지금 나이스 글을 읽고 `초안/행동특성.md` 의 `## 행동특성 및 종합의견` 아래에 쓴다. **나이스 칸 전체를 바꾸므로 1학기 글을 수정·보완·추가한 학년 전체 글**이어야 한다. 창체도 같다(1학기 글 + 2학기 내용).
 - **1학기 글의 기준은 나이스다**: 행발·창체를 쓰기 전에 `neis_grading.py read behavior`·`read creative` 를 먼저 받으면 `collect.py` 가 파일보다 그 글을 우선한다(2026-2: 1학기 글 파일의 마지막 판이 나이스 최종 글과 2명분 달랐고, 전입생은 이전 학교 행발·창체가 나이스에 있었다). 전입생도 나이스에 이전 학교 글이 있으면 그 글에 이어 쓴다.
 - **지난 학년 행발 참고**(2026-12-15): 나이스 [학생부조회및출력] → 19명 체크 → [전체출력] → 인쇄 미리보기 'PDF로 저장'(선생님) → `python prev_behavior.py "<pdf>"` → `참고/지난학년_행발.json`(1·2학년 글, 화면엔 숫자만). AI 가 PDF 를 읽지 않는다. 학교 PC 의 Privacy-i 가 저장한 PDF 를 `.pdf.pia` 로 암호화하면 선생님이 Privacy-i 로 푼 뒤에 돌리고, 다 뽑으면 PDF 는 지운다. 지난 담임 글은 성격·강점의 흐름만 참고하고 옮겨 쓰지 않는다.
+- **행동특성 누가기록**(2026-12-16): 행발을 [확인]한 뒤 `초안/누가기록.md` 에 `**번호. 이름**` + `- (M/D) 한 문장` 줄로 쓴다. 선생님 기준: **근거는 약해도 되고 학부모에게 공개되지 않으니 있었던 생활지도 일은 넣는 것이 권장, 다만 행발 문장(성품·생활·기대)과 이어져야 한다** — 행발 문장마다 받쳐 주는 날짜 줄이 있게, 기록이 없으면 그 무렵 수업 날짜로 적고 줄 끝에 `〔행발〕`(나이스로 안 감). 다른 학생 이름은 쓰지 않는다. 이미 있는 줄 고치기는 `- (M/D) 옛 글 ⇒ [(M/D)] 새 글`. 날짜가 그 학생 결석일이면 나이스가 경고하고 스크립트가 취소·멈춤 → 출석한 날로 바꾼다.
 - 창체: `초안/창체.md` 에 `### 가. 자율·자치활동 및 동아리활동` / `### 나. 진로활동` 으로 나눠 쓴다(나이스 영역 코드 20 / 14).
 - **행발·창체 전에 이번 학기 생활 기록 수부터 센다**(`학생별/*.md` 의 '(과목 없음·생활)'). 적으면 지어내지 말고 작업 폴더에 `2학기_행발창체_메모.md`(학생마다 1학기 행발 핵심 + 교사가 낱말로 채울 2학기 모습·역할·진로 칸, 반 전체 임원·진로활동)를 만들어 교사 기억을 먼저 받는다(2026-2 교훈).
 - 교사에게만 보일 메모는 `## 교사 참고` 제목 아래에 둔다 — 이 제목 아래는 나이스로 가지 않는다(`작성 기준`, `메모`, `요약` 제목도 같음).
@@ -176,6 +177,7 @@ python neis_grading.py levels   --in "<작업 폴더>\단계배정표.md"       
 python neis_grading.py comments --in "<작업 폴더>\초안\교과평어.md" --show
 python neis_grading.py behavior --in "<작업 폴더>\초안\행동특성.md"
 python neis_grading.py creative --in "<작업 폴더>\초안\창체.md"
+python neis_grading.py cumulative [--in "<작업 폴더>\초안\누가기록.md" --show] [--nos 1]   # 누가기록: --in 없으면 읽기, 처음 저장은 한 명(--nos)부터
 # 교사가 미리보기를 보고 "넣어"라고 한 뒤에만:
 python neis_grading.py comments --in … --apply --confirm APPLY_NEIS
 ```
@@ -212,7 +214,7 @@ python neis_grading.py comments --in … --apply --confirm APPLY_NEIS
 | 행동특성및종합의견 | `edu/sw/els/sdl/bg/els_sdlbg00_m00` | `dsScrgRec.gnrlzOpiCn` | 한 번 |
 | 창의적체험활동(학생부자료기록) | `edu/sw/els/sdl/ce/els_sdlce06_m00` | `dsScrgRec.speclActSpablMteCn`, 영역 `actScCd` 20=자율·자치+동아리, 14=진로 | 한 번 |
 | (교과학습발달상황 학생별) | `els_scres20_m00` | `dsGnrlzOpinListByYear` — 같은 글을 학생별로 보는 화면, 이 스킬은 scres10 으로 넣음 | |
-| (행동특성 누가기록) | `els_sdlbg00_m01` | `dsGicRecStu` — 아직 이 스킬에 없음(ISSUES) | 학생마다 `btnSaveStu` |
+| 행동특성 누가기록 | `els_sdlbg00_m01`(행동특성 화면 `tabFolder` '누가기록' 탭) | 학생 `dsStu`, 기록 `dsGicRecStu`(`ghvrDevEnfcYmd`·`ghvrDevCn`) — `cumulative` | `btnAdd` → 학생마다 `btnSaveStu`. 확인창 없이 '저장되었습니다'. 결석일이면 '확인이 필요합니다 … 그래도 저장하시겠습니까?' → 취소 |
 | 출결관리 > 일일출결관리 (메뉴 `AMELS40057`, 안에 `m02`) | `edu/sw/els/srg/aa/els_srgaa01_m02` | 월 `cmbMm` → `btnSelect`, 학생 `dsSelectMonthAtted`(`chgClsNo`, `chulgyul1~31` 기호, `totsubilsu`, `magamIlsu`), 일마감 `dsSelectdayFinYnd`, 학사일정 `dsSelectmonthEventd`(`ddcDdScCd` 0=수업 행사), 월 마감 `dmFinInfo.atteFinYn` | 모드 `rdbAtteScCd`(00 일일출결 팝업 / 99 연속입력), 종류 `rdbAllChk`(01 질병·02 미인정·03 기타·04 출석인정), 99 모드는 칸 클릭 = 저장(다시 클릭 = 삭제). {비고등록} p05, {마감} p03 |
 | 결석신고서관리 / 교외체험학습신청서관리 / 지각·조퇴·결과신고서관리 | `edu/sa/eds/eaa/ae/eds_eaaae03_m01` / `…01_m01` / `…06_m01` | `dsStdntListForAbe`(`abeDclrScNm`, `abeBgngDt`, `atrzStsNm`) / `dsStdntListForAply`(`experLrnScNm`, `experLrnBgngDt`) | 읽기만. **이 화면들을 연 뒤에는 이미 열린 출결관리 [조회]가 '자료권한이 존재하지 않습니다'** → 출결관리 탭을 닫고 다시 연다(`mdiCn.removeTabItem`) |
 

@@ -269,7 +269,7 @@ def search_conditions(tab: Tab, kind: str) -> dict:
       return out;""") or {}
 
 
-def save(tab: Tab, kind: str, button="btnSave", wait=25, app_id=None, ds_id=None) -> list[str]:
+def save(tab: Tab, kind: str, button="btnSave", wait=25, app_id=None, ds_id=None, refuse: str | None = None) -> list[str]:
     """저장 단추 → 확인창 '확인' → 완료 알림 '확인'. 데이터셋이 '고침 없음'이 되면 끝. 받은 메시지 목록을 돌려준다.
     SCREENS 에 없는 화면(교과학습발달상황 등)은 app_id·ds_id 로."""
     app = json.dumps(app_id or SCREENS[kind]["app"])
@@ -280,10 +280,17 @@ def save(tab: Tab, kind: str, button="btnSave", wait=25, app_id=None, ds_id=None
         time.sleep(1)
         seen = tab.js("return dialogs(false);") or []
         texty = [m for m in seen if m.split(":", 1)[-1].strip()]
+        if refuse and any(m.startswith("confirm") and re.search(refuse, m) for m in texty):
+            # 경고 확인창(예: 누가기록 날짜가 그 학생 결석일 — '확인이 필요합니다 … 그래도 저장하시겠습니까?')은 누르지 않는다(2026-12-16)
+            tab.js("""apps().forEach(a => { if (!a.app || !/app\\/cmn\\/confirm/.test(a.app.id)) return;
+              kids(a.getContainer()).some(c => { const v = String(c.value || c.text || '').trim(); if (c.type === 'button' && ['취소','아니오','아니요'].includes(v)) { c.click(); return true; } }); }); return 1;""")
+            time.sleep(1.5)
+            raise RefusedSave(" | ".join(texty))
         if texty:  # 글이 채워진 창만 누른다(빈 확인창을 누르면 저장 안 됨 — 2026-12-03)
             tab.js("dialogs(true); return 1;")
             msgs += texty
-            confirmed = confirmed or any(m.startswith("confirm") for m in texty)
+            # 누가기록(btnSaveStu)은 확인창 없이 '저장되었습니다' 알림만 뜬다(2026-12-16) — 그 알림도 저장 끝으로 본다
+            confirmed = confirmed or any(m.startswith("confirm") or "저장되었습니다" in m for m in texty)
             empty_for = 0
         elif seen and confirmed:  # 확인 뒤의 완료 알림 글이 끝내 비어 있으면 3초 뒤 닫는다
             empty_for += 1
@@ -299,6 +306,10 @@ def save(tab: Tab, kind: str, button="btnSave", wait=25, app_id=None, ds_id=None
         msgs.append("(저장 확인창을 못 봄)")
     time.sleep(3)  # 서버 반영 여유 — 저장 직후 곧바로 다른 조회를 하지 않는다(1학기 교훈)
     return msgs
+
+
+class RefusedSave(RuntimeError):
+    """저장 중 경고 확인창이 떠서 '취소'를 누름."""
 
 
 def backup(term: str, kind: str, data) -> Path:
@@ -376,7 +387,14 @@ def cum_targets(path: Path, term: str) -> tuple[dict, list[str]]:
                 mo, dd = int(m.group(1)), int(m.group(2))
                 # 줄 끝 〔…〕 는 교사에게 보이는 출처 표시(예: 〔행발〕 = 기록에 없는 장면) — 나이스로 보내지 않는다(2026-12-16)
                 text = re.sub(r"\s*〔[^〕]*〕\s*$", "", m.group(3)).strip()
-                items.append({"ymd": f"{year + (1 if mo < 3 else 0)}{mo:02d}{dd:02d}", "text": text})
+                ymd = f"{year + (1 if mo < 3 else 0)}{mo:02d}{dd:02d}"
+                if "⇒" in text:  # 이미 나이스에 있는 줄 고치기: `- (M/D) 옛 글 ⇒ [(M/D)] 새 글` (2026-12-16, 다른 학생 이름 빼기·결석일 날짜 바꾸기)
+                    old, new = (x.strip() for x in text.split("⇒", 1))
+                    nd = re.match(r"^\((\d{1,2})\s*/\s*(\d{1,2})\)\s*(.+)$", new)
+                    new_ymd = f"{year + (1 if int(nd.group(1)) < 3 else 0)}{int(nd.group(1)):02d}{int(nd.group(2)):02d}" if nd else ymd
+                    items.append({"ymd": new_ymd, "text": nd.group(3).strip() if nd else new, "old": old, "old_ymd": ymd})
+                else:
+                    items.append({"ymd": ymd, "text": text})
         if not items:
             continue
         if b.get("confirmed"):
@@ -403,13 +421,19 @@ def cmd_cumulative(args, term):
     plan = []
     for s in now:
         w = want.get(s["no"])
-        if not w:
+        if not w or (args.nos and s["no"] not in args.nos):
             continue
         if clean_name(w["name"]) != s["name"]:
             raise SystemExit(f"{s['no']}번 이름이 다릅니다(초안 {w['name']} / 나이스 {s['name']}) — 멈춤")
         have = {(r["ymd"], r["text"]) for r in s["rows"]}
-        add = [i for i in w["items"] if (i["ymd"], i["text"]) not in have]
+        fixes = [i for i in w["items"] if i.get("old") and (i["ymd"], i["text"]) not in have]
+        for i in fixes:
+            if (i["old_ymd"], i["old"]) not in have:
+                raise SystemExit(f"{s['no']}번 {i['ymd']} 고칠 옛 글이 나이스에 없습니다 — 글자 그대로 적었는지 확인(멈춤)")
+        add = fixes + [i for i in w["items"] if not i.get("old") and (i["ymd"], i["text"]) not in have]
         for i in add:
+            if i.get("old"):
+                continue
             if any(r["ymd"] == i["ymd"] for r in s["rows"]):
                 log(f"  ⚠ {s['no']}번 {i['ymd']} 같은 날 다른 글이 이미 있음 — 그래도 한 줄 더 넣음")
         if add:
@@ -417,7 +441,7 @@ def cmd_cumulative(args, term):
     log(f"[미리보기] 넣을 학생 {len(plan)}명 · {sum(len(a) for _, a in plan)}건 (이미 같은 글이 있는 줄은 건너뜀)")
     for s, add in plan:
         for i in add:
-            log(f"  {s['no']:>2}번 {i['ymd']} ({len(i['text'])}자)" + (f" {i['text']}" if args.show else ""))
+            log(f"  {s['no']:>2}번 {i['ymd']} {'고침' if i.get('old') else '추가'} ({len(i['text'])}자)" + (f" {i['text']}" if args.show else ""))
     if not args.apply or not plan:
         return
     backup(term, "cumulative", now)
@@ -427,7 +451,14 @@ def cmd_cumulative(args, term):
         st = studs[s["no"]]
         if isinstance(cum_rows(tab, st), dict):
             raise SystemExit("누가기록 화면에 저장하지 않은 고침이 있습니다 — 멈춤")
-        for i in add:
+        for i in [i for i in add if i.get("old")]:
+            ok = tab.js(f"""const m = appOf({json.dumps(CUM_APP)}); const d = m.lookup('dsGicRecStu'); let hit = -1;
+              for (let k = 0; k < d.getRowCount(); k++) if (String(d.getValue(k, 'ghvrDevEnfcYmd')) === {json.dumps(i['old_ymd'])} && String(d.getValue(k, 'ghvrDevCn') || '').trim() === {json.dumps(i['old'], ensure_ascii=False)}) hit = k;
+              if (hit < 0) return false; d.setValue(hit, 'ghvrDevEnfcYmd', {json.dumps(i['ymd'])}); d.setValue(hit, 'ghvrDevCn', {json.dumps(i['text'], ensure_ascii=False)}); m.lookup('grdGicRecStu').redraw(); return true;""")
+            if not ok:
+                tab.js(f"const m = appOf({json.dumps(CUM_APP)}); m.lookup('dsGicRecStu').revert(); m.lookup('grdGicRecStu').redraw(); return 1;")
+                raise SystemExit(f"{s['no']}번 고칠 줄을 화면에서 못 찾아 되돌리고 멈춥니다.")
+        for i in [i for i in add if not i.get("old")]:
             ok = tab.js(f"""const m = appOf({json.dumps(CUM_APP)}); const d = m.lookup('dsGicRecStu'); const n0 = d.getRowCount();
               m.lookup('btnAdd').click(); await sleep(600); dialogs(true);
               let r = -1; for (let k = d.getRowCount() - 1; k >= 0; k--) if (!String(d.getValue(k, 'ghvrDevCn') || '') && d.getRowState(k) === 2) {{ r = k; break; }}
@@ -437,7 +468,11 @@ def cmd_cumulative(args, term):
             if not ok:
                 tab.js(f"const m = appOf({json.dumps(CUM_APP)}); m.lookup('dsGicRecStu').revert(); m.lookup('grdGicRecStu').redraw(); return 1;")
                 raise SystemExit(f"{s['no']}번 행 추가가 예상과 달라 되돌리고 멈춥니다.")
-        msgs = save(tab, "behavior", button="btnSaveStu", app_id=CUM_APP, ds_id="dsGicRecStu")
+        try:
+            msgs = save(tab, "behavior", button="btnSaveStu", app_id=CUM_APP, ds_id="dsGicRecStu", refuse=r"확인이 필요|그래도 저장")
+        except RefusedSave as e:
+            tab.js(f"const m = appOf({json.dumps(CUM_APP)}); m.lookup('dsGicRecStu').revert(); m.lookup('grdGicRecStu').redraw(); return 1;")
+            raise SystemExit(f"{s['no']}번 저장 중 나이스 경고 — 취소하고 되돌림(그 학생 줄은 안 들어감):\n  {e}\n  날짜를 그 학생이 출석한 날로 바꾼 뒤 다시 실행하세요.")
         after = cum_rows(tab, st)
         got = {(r["ghvrDevEnfcYmd"], str(r["ghvrDevCn"]).strip()) for r in (after if isinstance(after, list) else [])}
         miss = [i for i in add if (i["ymd"], i["text"]) not in got]
@@ -1213,6 +1248,7 @@ def main():
     p.add_argument("--confirm", default="")
     p = sub.add_parser("cumulative", help="행동특성 누가기록: --in 없으면 읽기(백업), --in 초안\\누가기록.md 면 [확인] 학생의 새 줄 미리보기·저장")
     p.add_argument("--in", dest="input", type=Path)
+    p.add_argument("--nos", nargs="*", help="이 번호 학생만(처음엔 한 명으로 저장을 확인)")
     p.add_argument("--show", action="store_true")
     p.add_argument("--apply", action="store_true")
     p.add_argument("--confirm", default="")

@@ -17,9 +17,14 @@ from typing import Iterable
 PORT = 9223
 BASE = f"http://127.0.0.1:{PORT}"
 GEMINI = "https://gemini.google.com/"
+ADD_SESSION_URL = "https://accounts.google.com/AddSession?continue=" + urllib.parse.quote(GEMINI, safe="")
 DEFAULT_TIMEOUT = 600
 DEBUG_DIR = (Path.home() / "Documents" / "my-skills-data" / "classmanage-exam-grader"
              / "answer_sheet_trials" / "llm-trial" / "debug")
+_SHARED_DIR = Path(__file__).resolve().parent.parent / "_shared"
+if str(_SHARED_DIR) not in sys.path:
+    sys.path.insert(0, str(_SHARED_DIR))
+import skill_env  # noqa: E402
 
 
 class GeminiWebError(RuntimeError):
@@ -79,6 +84,140 @@ def _save_debug(tab: "CDP", stage: str) -> Path | None:
 
 def profile_dir() -> Path:
     return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "my-skills" / "chrome-gemini"
+
+
+def accounts_map_path() -> Path:
+    return profile_dir().parent / "chrome-gemini-accounts.json"
+
+
+def load_accounts_map(path: Path | None = None) -> dict[str, dict[str, str]]:
+    target = path or accounts_map_path()
+    if not target.is_file():
+        return {}
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    accounts = data.get("accounts") if isinstance(data, dict) else None
+    if not isinstance(accounts, dict):
+        return {}
+    result: dict[str, dict[str, str]] = {}
+    for key, val in accounts.items():
+        if isinstance(val, dict) and str(val.get("index", "")).isdigit():
+            result[str(key).casefold()] = {
+                "email": str(val.get("email", "")),
+                "index": str(val["index"]),
+            }
+    return result
+
+
+def save_accounts_map(mapping: dict[str, dict[str, str]], path: Path | None = None) -> Path:
+    target = path or accounts_map_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"accounts": dict(sorted(mapping.items(), key=lambda kv: int(kv[1]["index"])))}
+    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return target
+
+
+def resolve_account_index(account: str, mapping: dict[str, dict[str, str]] | None = None) -> str:
+    cleaned = account.strip()
+    if cleaned.isdigit():
+        return cleaned
+    data = load_accounts_map() if mapping is None else mapping
+    prefix = cleaned.split("@")[0].casefold()
+    if prefix in data:
+        return str(data[prefix]["index"])
+    for entry in data.values():
+        if entry.get("email", "").casefold() == cleaned.casefold():
+            return str(entry["index"])
+    raise GeminiWebError(
+        f"계정 '{account}'의 u/N 번호를 찾지 못했습니다. `python gemini_web.py login --account {prefix}`를 먼저 실행하세요."
+    )
+
+
+def google_env_path() -> Path | None:
+    given = os.environ.get("GOOGLE_WALLPAPER_ENV") or skill_env.env_values().get("GOOGLE_WALLPAPER_ENV")
+    if given:
+        return Path(os.path.expandvars(given))
+    central = skill_env.central_env_path()
+    return central.parent / "google.env" if central else None
+
+
+def lookup_google_account(account: str, env_path: Path | None = None) -> tuple[str, str]:
+    path = env_path or google_env_path()
+    if not path or not path.is_file():
+        raise GeminiWebError("google.env를 찾지 못했습니다.")
+    vals: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            key, value = line.split("=", 1)
+            vals[key.strip()] = value.strip().strip('"').strip("'")
+    target = account.strip().casefold()
+    target_prefix = target.split("@")[0]
+    for key, email in vals.items():
+        m = re.fullmatch(r"GOOGLE_WALLPAPER_ACCOUNT_(\d+)_EMAIL", key)
+        if not m:
+            continue
+        idx = m.group(1)
+        alias = vals.get(f"GOOGLE_WALLPAPER_ACCOUNT_{idx}_ALIAS", "").casefold()
+        email_low = email.casefold()
+        email_prefix = email_low.split("@")[0]
+        if target in (email_low, email_prefix, alias) or target_prefix == email_prefix:
+            pw = vals.get(f"GOOGLE_WALLPAPER_ACCOUNT_{idx}_PASSWORD", "")
+            if not pw:
+                raise GeminiWebError(f"google.env에서 계정 '{account}'의 비밀번호를 찾지 못했습니다.")
+            return email, pw
+    raise GeminiWebError(f"google.env에서 계정 '{account}'를 찾지 못했습니다.")
+
+
+def detect_login_block(url: str, body: str) -> str | None:
+    text = re.sub(r"\s+", " ", body or "").casefold()
+    low_url = (url or "").casefold()
+    if "recaptcha" in low_url or re.search(r"(captcha|보안 문자|문자 입력|들리는 대로|i.?m not a robot|로봇이 아닙니다)", text):
+        return "Google 보안 문자(CAPTCHA)가 표시되어 중단합니다."
+    if re.search(r"(잘못된 비밀번호|wrong password|비밀번호가 잘못)", text):
+        return "Google 계정 비밀번호가 맞지 않습니다."
+    if re.search(r"(전화번호를 입력|전화번호 확인|휴대전화 번호 확인|휴대전화를 확인|verify your phone|2-step|2단계 인증|본인 확인|본인임을 인증|passkey|패스키|보안 코드|인증 코드|확인 코드)", text):
+        return "Google 본인 확인(전화번호·2단계 인증)이 필요해 중단합니다."
+    if re.search(r"(로그인할 수 없|couldn.t sign you in|couldn’t sign you in|계정을 찾을 수 없|couldn.t find your google account)", text):
+        return "Google에서 로그인을 허용하지 않았습니다(추가 확인 필요)."
+    return None
+
+
+def parse_gemini_email_from_labels(labels: Iterable[str]) -> str | None:
+    for label in labels:
+        m = re.search(r"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})", label or "")
+        if m:
+            return m.group(1).casefold()
+    return None
+
+
+def parse_u_index_from_url(url: str) -> str | None:
+    m = re.search(r"/u/(\d+)(?:/|$|\?)", url or "")
+    return m.group(1) if m else None
+
+
+def next_consent_label(url: str, button_texts: Iterable[str]) -> str | None:
+    """첫 사용 동의(Gemini와 채팅하기 -> Gemini 사용 -> 확인) 단계의 다음 단추 이름을 고른다."""
+    if "gemini.google.com" not in (url or "").casefold():
+        return None
+    texts = [re.sub(r"\s+", " ", t or "").strip() for t in button_texts if (t or "").strip()]
+    # 뒤에 깔린 'Gemini와 채팅하기'가 DOM에 남아 있어도 모달의 '확인' -> 'Gemini 사용'을 먼저 고른다.
+    for target in (
+        "확인",
+        "동의",
+        "I agree",
+        "Accept",
+        "Gemini 사용",
+        "Use Gemini",
+        "Gemini와 채팅하기",
+        "Gemini와 대화하기",
+        "Chat with Gemini",
+    ):
+        for t in texts:
+            if t == target or target in t:
+                return target
+    return None
 
 
 def _chrome() -> Path:
@@ -175,11 +314,217 @@ class CDP:
         return result.get("result", {}).get("value")
 
 
-def _account_url(account: str) -> str:
-    # Google account picker supports /u/N; named account mapping can be added without credentials.
-    if account.isdigit():
-        return f"{GEMINI}u/{account}/app"
-    return f"{GEMINI}app"
+def _account_url(account: str, mapping: dict[str, dict[str, str]] | None = None) -> str:
+    idx = resolve_account_index(account, mapping)
+    return f"{GEMINI}u/{idx}/app"
+
+
+def _open_tab(url: str) -> tuple[dict, CDP]:
+    start_chrome()
+    req = urllib.request.Request(BASE + "/json/new?" + urllib.parse.quote(url, safe=":/?=&%"), method="PUT")
+    with urllib.request.urlopen(req, timeout=10) as r:
+        target = json.loads(r.read())
+    tab = CDP(target["webSocketDebuggerUrl"])
+    tab.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
+    tab.call("Page.enable")
+    tab.call("Runtime.enable")
+    tab.call("DOM.enable")
+    return target, tab
+
+
+def _close_tab(target: dict, tab: CDP) -> None:
+    try:
+        tab.ws.close()
+    except Exception:
+        pass
+    try:
+        urllib.request.urlopen(urllib.request.Request(BASE + "/json/close/" + target["id"], method="PUT"), timeout=3).close()
+    except OSError:
+        pass
+
+
+def _click_text_button(tab: CDP, label: str) -> bool:
+    return bool(tab.js(
+        "((target) => {"
+        "const norm = s => (s || '').replace(/\\s+/g, ' ').trim();"
+        "const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };"
+        "const els = [...document.querySelectorAll('button, a, [role=button]')].filter(vis);"
+        "const exact = els.find(el => norm(el.innerText) === target || norm(el.getAttribute('aria-label')) === target);"
+        "const partial = exact || els.find(el => norm(el.innerText).includes(target) || norm(el.getAttribute('aria-label')).includes(target));"
+        "if (!partial) return false;"
+        "partial.click();"
+        "return true;"
+        "})(" + json.dumps(label) + ")",
+        user_gesture=True,
+    ))
+
+
+def _visible_button_texts(tab: CDP) -> list[str]:
+    vals = tab.js(
+        "(() => [...document.querySelectorAll('button, a, [role=button]')]"
+        ".filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; })"
+        ".map(el => (el.innerText || el.getAttribute('aria-label') || '').trim())"
+        ".filter(Boolean))()"
+    )
+    return list(vals) if isinstance(vals, list) else []
+
+
+def accept_first_use_consent(tab: CDP) -> bool:
+    """Gemini 첫 사용 동의 화면이면 다음 단추를 한 번 누른다."""
+    url = tab.js("location.href") or ""
+    label = next_consent_label(url, _visible_button_texts(tab))
+    if not label:
+        return False
+    return _click_text_button(tab, label)
+
+
+def _read_account_email(tab: CDP) -> str | None:
+    labels = tab.js(
+        "(() => [...document.querySelectorAll('a[aria-label], button[aria-label]')]"
+        ".map(x => x.getAttribute('aria-label') || '')"
+        ".filter(x => x.includes('@')))()"
+    )
+    return parse_gemini_email_from_labels(labels or [])
+
+
+def probe_accounts(max_index: int = 8) -> dict[str, dict[str, str]]:
+    """9223 Chrome의 u/0..u/N 계정을 확인해 json에 저장한다."""
+    start_chrome()
+    target, tab = _open_tab("about:blank")
+    found: dict[str, dict[str, str]] = {}
+    seen_emails: set[str] = set()
+    try:
+        for idx in range(max_index):
+            tab.call("Page.navigate", {"url": "about:blank"})
+            blank_end = time.monotonic() + 5
+            while time.monotonic() < blank_end:
+                if (tab.js("location.href") or "") == "about:blank":
+                    break
+                time.sleep(0.05)
+            tab.call("Page.navigate", {"url": f"{GEMINI}u/{idx}/app"})
+            deadline = time.monotonic() + 20
+            resolved_url = ""
+            email = None
+            while time.monotonic() < deadline:
+                resolved_url = tab.js("location.href") or ""
+                if resolved_url == "about:blank":
+                    time.sleep(0.2)
+                    continue
+                body = tab.js("document.body?.innerText || ''") or ""
+                if login_required(resolved_url, body):
+                    email = None
+                    break
+                if "gemini.google.com" in resolved_url:
+                    email = _read_account_email(tab)
+                    if email:
+                        break
+                    if accept_first_use_consent(tab):
+                        time.sleep(1.0)
+                        continue
+                time.sleep(0.5)
+            actual_idx = parse_u_index_from_url(resolved_url)
+            if not email or actual_idx is None:
+                break
+            if idx > 0 and (actual_idx == "0" or email in seen_emails):
+                break
+            seen_emails.add(email)
+            prefix = email.split("@")[0].casefold()
+            found[prefix] = {"email": email, "index": actual_idx}
+        save_accounts_map(found)
+        return found
+    finally:
+        _close_tab(target, tab)
+
+
+def login_account(account: str, *, timeout: float = 120) -> dict[str, str]:
+    """google.env 계정으로 9223 Chrome에 구글 다중 로그인을 추가하고 u/N 짝을 기록한다."""
+    email, password = lookup_google_account(account)
+    prefix = email.split("@")[0].casefold()
+    existing = probe_accounts()
+    if prefix in existing:
+        return existing[prefix]
+
+    target, tab = _open_tab(ADD_SESSION_URL)
+    email_sent = False
+    password_sent = False
+    consent_clicks = 0
+    try:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            url = tab.js("location.href") or ""
+            body = tab.js("document.body?.innerText || ''") or ""
+            block = detect_login_block(url, body)
+            if block:
+                shot = _save_debug(tab, f"login-block-{prefix}")
+                suffix = f" 진단 그림: {shot}" if shot else ""
+                raise GeminiWebError(f"[{prefix}] {block}{suffix}")
+
+            if "gemini.google.com" in url.casefold() and "accounts.google.com" not in url.casefold():
+                # 첫 사용 동의가 있으면 3번까지 넘겨 u/N 유지 확인
+                if consent_clicks < 5 and not tab.js("!!document.querySelector('textarea, [contenteditable=true]')"):
+                    if accept_first_use_consent(tab):
+                        consent_clicks += 1
+                        time.sleep(1.0)
+                        continue
+                break
+
+            if "accounts.google.com" in url.casefold():
+                # 계정 선택 화면이 먼저 뜨면 '다른 계정 사용' 클릭
+                has_email = tab.js(
+                    "(() => { const el = document.querySelector('input[type=email], #identifierId');"
+                    "if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; })()"
+                )
+                has_pw = tab.js(
+                    "(() => { const el = document.querySelector('input[type=password], input[name=Passwd]');"
+                    "if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; })()"
+                )
+                if has_email and not email_sent:
+                    tab.js(
+                        "(() => { const el = document.querySelector('input[type=email], #identifierId');"
+                        "el.focus(); el.value = ''; el.dispatchEvent(new Event('input', {bubbles: true})); })()"
+                    )
+                    tab.call("Input.insertText", {"text": email})
+                    typed = tab.js("document.querySelector('input[type=email], #identifierId')?.value || ''")
+                    if typed == email:
+                        email_sent = True
+                        tab.js("document.querySelector('#identifierNext button, #identifierNext')?.click()", user_gesture=True)
+                        time.sleep(1.2)
+                        continue
+                elif has_pw and not password_sent:
+                    tab.js(
+                        "(() => { const el = document.querySelector('input[type=password], input[name=Passwd]');"
+                        "el.focus(); el.value = ''; el.dispatchEvent(new Event('input', {bubbles: true})); })()"
+                    )
+                    tab.call("Input.insertText", {"text": password})
+                    pw_len = tab.js("document.querySelector('input[type=password], input[name=Passwd]')?.value?.length || 0")
+                    if pw_len == len(password):
+                        password_sent = True
+                        tab.js("document.querySelector('#passwordNext button, #passwordNext')?.click()", user_gesture=True)
+                        time.sleep(1.5)
+                        continue
+                elif not has_email and not has_pw:
+                    for btn_label in ("다른 계정 사용", "Use another account", "이해했습니다", "I understand", "계속", "Continue", "확인", "Confirm", "나중에", "Not now"):
+                        if _click_text_button(tab, btn_label):
+                            time.sleep(1.0)
+                            break
+            else:
+                # Google Workspace 안내 페이지(gds.google.com 등) 처리
+                for btn_label in ("이해했습니다", "I understand", "계속", "Continue", "확인", "Confirm", "나중에", "Not now"):
+                    if _click_text_button(tab, btn_label):
+                        time.sleep(1.0)
+                        break
+            time.sleep(0.6)
+        else:
+            shot = _save_debug(tab, f"login-timeout-{prefix}")
+            suffix = f" 진단 그림: {shot}" if shot else ""
+            raise GeminiWebError(f"[{prefix}] {timeout:g}초 안에 로그인이 끝나지 않았습니다.{suffix}")
+    finally:
+        _close_tab(target, tab)
+
+    mapping = probe_accounts()
+    if prefix not in mapping:
+        raise GeminiWebError(f"[{prefix}] 로그인 후 u/N 번호를 확인하지 못했습니다.")
+    return mapping[prefix]
 
 
 def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: float = DEFAULT_TIMEOUT) -> str:
@@ -188,9 +533,16 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
         raise GeminiWebError("첨부 파일이 없거나 찾을 수 없습니다.")
     if not prompt.strip():
         raise GeminiWebError("지시문이 비어 있습니다.")
+    mapping = load_accounts_map()
+    if not account.strip().isdigit():
+        try:
+            resolve_account_index(account, mapping)
+        except GeminiWebError:
+            mapping = probe_accounts()
+    account_url = _account_url(account, mapping)
     try:
         start_chrome()
-        req = urllib.request.Request(BASE + "/json/new?" + urllib.parse.quote(_account_url(account), safe=":/?=&"), method="PUT")
+        req = urllib.request.Request(BASE + "/json/new?" + urllib.parse.quote(account_url, safe=":/?=&"), method="PUT")
         with urllib.request.urlopen(req, timeout=10) as r:
             target = json.loads(r.read())
     except OSError as exc:
@@ -203,6 +555,7 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
         tab.call("DOM.enable")
         # Check authentication before probing composer controls.
         deadline = time.monotonic() + 60
+        consent_waited = False
         while time.monotonic() < deadline:
             url = tab.js("location.href") or ""
             body = tab.js("document.body?.innerText || ''") or ""
@@ -216,7 +569,11 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
             ready = tab.js("!!document.querySelector('textarea, [contenteditable=true]')")
             if ready:
                 break
-            time.sleep(.5)
+            if accept_first_use_consent(tab):
+                consent_waited = True
+                time.sleep(1.0)
+                continue
+            time.sleep(.5 if not consent_waited else .8)
         else:
             shot = _save_debug(tab, "composer-timeout")
             suffix = f" 진단 그림: {shot}" if shot else ""
@@ -321,8 +678,12 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     try:
         if args.cmd == "login":
-            start_chrome(visible=True, url=GEMINI)
-            print(f"전용 Chrome이 열렸습니다. 브라우저에서 {args.account or '사용할'} Google 계정으로 직접 로그인하세요. 프로필: {profile_dir()}")
+            if args.account:
+                info = login_account(args.account)
+                print(f"로그인 확인: {info['email']} -> u/{info['index']} (기록: {accounts_map_path()})")
+            else:
+                start_chrome(visible=True, url=GEMINI)
+                print(f"전용 Chrome이 열렸습니다. 브라우저에서 사용할 Google 계정으로 직접 로그인하세요. 프로필: {profile_dir()}")
             return 0
         prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig")
         answer = ask(args.account, args.file, prompt, timeout=args.timeout)

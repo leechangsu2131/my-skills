@@ -8,6 +8,8 @@
 - 교사가 매니저를 켜 둔 채 쓴다 — 20초마다 모든 창을 읽으니 시험 페이지에 '…이후 다시 제공' 문구를 띄우지 말 것, 교사 창은 읽기만.
 - 코드: `chrome_profiles.py`(위 도우미 함수, 아래 `Manager`) · `usage_pause`·`dashboard`·`config_merge`·`config_path`·`code_update`·`state_log`.
 - 고친 뒤 켜진 매니저는 30초 손 안 쓰면 새 판으로 다시 켜짐, 바로는 `🔄 다시 켜기` (→ ISSUE-084·086).
+## Gemini 웹 CDP (2026-12-16)
+- Chrome 136+ 자동화는 `%LOCALAPPDATA%\my-skills\chrome-gemini`·9223 포트, `/json/new` 는 PUT. `/u/N/app` 이 `/u/N/` 으로 튕기면 첫 동의(`Gemini와 채팅하기`→`Gemini 사용`→`확인`) 미완료. 첨부는 `+`(`업로드 및 도구`) 뒤 `userGesture=True` 로 `input[type=file].click()` 해야 `Page.fileChooserOpened` 발생(`gem-menu-item` 만으로는 안 뜸) → `DOM.setFileInputFiles`. 그림 첨부는 `uploader-file-preview`·`첨부파일 삭제` 개수로 확인(화면·포커스 조작 금지). (→ 113)
 
 ## 1. 문제 보고를 받으면 — 캡처 부탁 전에 기록부터 (교사 결정 12-04)
 1. 옛 판인가: `git reflog --date=iso` 코드 받은 시각 ↔ `chrome_profiles` python 프로세스 `CreationDate`.
@@ -16,7 +18,6 @@
 4. `python dashboard.py state [--json]` — `spent`·`auto_close`·`render_note`.
 5. 매니저 트리 글은 `C:\Python313\python.exe` + uiautomation 으로 TreeItem 이름 읽기(읽기만).
 - 폴더: 이 PC `내 문서\my-skills-data\util-chrome-profiles\`, 두 PC 공유 `OneDrive\95. 개인\my-skills-data\util-chrome-profiles\`(config·pauses·writer.json).
-
 ## 2. 증상 → 먼저 볼 것
 | 교사가 하는 말 / 문구 | 대개 까닭 → 볼 것 |
 |---|---|
@@ -36,7 +37,6 @@
 | `⚠ 그룹: 항목 — 두 곳에서 맡음` 이 이상함 | 실제로 붙잡은 일(상태가 선생님·보류·제안·대기 아님)의 작업자가 둘일 때만 떠야 함 — `python task_board.py <저장소> <항목>` 으로 상태 확인 (→ 087) |
 | 다 끝난 답 뒤에 '다음'이 감 | log '② 계속 일괄 진행 — '다음' 보냄' 앞의 '소진된 것 모두 이어서' 기록이 `interrupted` 인데 `how` 가 '읽은 대화 없음 → 앞 기록 이어받음'(짐작)인가, state_log 에 다시 연 뒤 '답하는 중'이 있었나 — 있으면 안 보내야 함 (→ 097) |
 | `PermissionError: [WinError 5] … config.json.tmp' -> '…config.json'` | OneDrive 가 잠깐 잡음, 가끔이면 둠 (12-09) |
-
 ## 3. 창·화면 읽기 (UIA)
 - **창 전환 원칙(교사 결정, 바꾸지 말 것)**: 3초 안 입력이면 건너뜀(`TYPING_IDLE`), Select·Invoke 뒤엔 쓰던 창을 다시 앞으로(`keep_foreground`). '대상 창이 앞인가'로 사람 사용을 판단하지 말 것 (→ 015). 뒤 탭 엿보기는 한 번 읽은 끝난 대화를 다시 고르지 않고(`peek_settled`, 그 창을 쓰거나 `activate` 하면 지움), 손 뗀 1분 뒤 Claude 탭을 앞에 두어 엿볼 일을 없앤다 (→ 113). `user_idle_seconds` 는 매니저가 누른 키를 빼고 셈 (→ 063).
 - 같은 User Data 프로필은 한 프로세스 — 프로세스로 창↔프로필 구분 못 함 (→ 000).

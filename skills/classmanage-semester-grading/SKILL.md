@@ -180,7 +180,16 @@ python neis_grading.py creative --in "<작업 폴더>\초안\창체.md"
 python neis_grading.py cumulative [--in "<작업 폴더>\초안\누가기록.md" --show] [--nos 1]   # 누가기록: --in 없으면 읽기, 처음 저장은 한 명(--nos)부터
 # 교사가 미리보기를 보고 "넣어"라고 한 뒤에만:
 python neis_grading.py comments --in … --apply --confirm APPLY_NEIS
+# 창체 곁가지(동아리 봉사·학교스포츠클럽) — neis_club.py, 같은 --apply --confirm 규칙
+python neis_club.py read [--club "줄넘기(3-2)"]                         # 부서배정·동아리 날 누가기록(봉사)·스포츠클럽 활동 읽기
+python neis_club.py assign --nos 19                                     # 전입생을 우리 반 동아리 부서에
+python neis_club.py volunteer --date 2027-01-04 --hours 1 --text "봉사활동 소양교육"   # 동아리 누가기록 일괄등록 + 봉사활동실적
+python neis_club.py sports-member --club "줄넘기(3-2)" --nos 18          # 늦게 전입한 학생을 클럽 회원으로
+python neis_club.py sports-add --club "줄넘기(3-2)" --nos 18 [--one]     # 클럽 활동마다 참가자로(그 학생 결석일은 건너뜀)
+python neis_club.py sports-import --nos 1-18                            # 창체 {스포츠클럽정보가져오기}(전입생 이전 학교 글은 빼고)
 ```
+- **동아리 봉사(학교 교육과정 편성운영 계획)**: 동아리 안에 봉사 학기별 2시간 — 1시간은 '봉사활동 소양교육', 1시간은 동아리 특색 봉사(독서동아리 예: 서가 정리(학급문고 정리)·책 읽어주기·독서 캠페인·도서 기증). 날짜는 시간표상 동아리 날(`read` 로 봄)에서 고르고, 1학기에 나이스에 넣은 모양(날짜·1시간·장소 '(학교)…')을 그대로 따른다. 학년 교육계획서를 찾지 말고 교육과정 계획 PDF(`Downloads\공문`)의 동아리 칸을 본다.
+- **스포츠클럽**: 담임마다 반 클럽 하나(지도교사). 활동 내역은 대개 학기 중에 이미 들어가 있다 — 학기말엔 늦게 전입한 학생이 회원·참가자에서 빠졌는지와 창체 가져오기만 본다. 활동 뒤 전입생(전입일이 마지막 활동보다 늦음)은 넣지 않는다.
 - 저장할 때마다 그 화면의 지금 값을 `나이스_백업/` 에 먼저 저장하고, 저장 뒤 데이터셋을 다시 읽어 넣은 값과 같은지 확인한다(✅/❌).
 - 과목을 나눠 넣을 때는 `--subjects 국어 수학`.
 - **전입생 이전 학교 자료**(2026-12-04): `python neis_grading.py open comments` → `prev --no <번호>`(1학기 학기말종합의견, 과목마다 이름 칸 클릭 팝업 → 그 과목 줄만 체크 → 가져오기 → 저장 → 재조회 확인), `open report` → `prev-report --no <번호>`(교과학습발달상황 [이전학교성적], 올해 학년 과목 줄). 둘 다 기본은 미리보기, 빈 칸에만 넣는다(팝업 [가져오기]가 기존 글 **뒤에 붙이는** 방식이라 두 번 하면 겹침).

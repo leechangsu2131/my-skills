@@ -374,7 +374,9 @@ def cum_targets(path: Path, term: str) -> tuple[dict, list[str]]:
             m = CUM_LINE.match(line)
             if m:
                 mo, dd = int(m.group(1)), int(m.group(2))
-                items.append({"ymd": f"{year + (1 if mo < 3 else 0)}{mo:02d}{dd:02d}", "text": m.group(3)})
+                # 줄 끝 〔…〕 는 교사에게 보이는 출처 표시(예: 〔행발〕 = 기록에 없는 장면) — 나이스로 보내지 않는다(2026-12-16)
+                text = re.sub(r"\s*〔[^〕]*〕\s*$", "", m.group(3)).strip()
+                items.append({"ymd": f"{year + (1 if mo < 3 else 0)}{mo:02d}{dd:02d}", "text": text})
         if not items:
             continue
         if b.get("confirmed"):

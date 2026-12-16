@@ -873,6 +873,15 @@
 
 ## 🟢 해결됨
 
+### ISSUE-113: 작업하다 한 번씩 다른 창으로 왔다갔다 — 뒤 탭 엿보기가 20초마다 (2026-12-16, 선생님 "크롬프로필 때문인지 작업하다 한번씩 다른 창으로 왔다갔다")
+- **원인(진단 로그로 확인)**: 공유 설정에 `백그라운드 Claude 탭 읽기`·`자동 클릭`이 켜져 있음. 20초 읽기가 뒤쪽 창의 비활성 Claude 탭을 UIA `Select` 로 골라 읽고 원래 탭으로 되돌리는데, `Select` 순간 Chrome 이 그 창을 앞으로 가져오고 `keep_foreground` 가 되돌림 → 화면이 왔다갔다(ISSUE-014·015 와 같은 뿌리). 12-16 `background_tab_read` 8시 4·9시 7·10시 19번. 10:00~10:03 은 20초마다 같은 창 — 앞 탭이 내 PC 파일(file:// 수업 페이지), 뒤 탭은 **빈 '새 채팅'**(메시지 0)이라 읽을 것도 없는데 계속 골랐다. `Claude 탭 앞에 두기`는 일 그룹 창만이라 이 창엔 안 먹음.
+- **선생님 말**: "켜고 싶은데 아니면 탭을 자동으로 맨 앞으로 옮겨주면 안되나", "내가 그 창에서 뭔가 확인하고 조작할 때에는 맨앞으로 두면 안되겠지만 그 조작이 끝났다면 클로드를 맨앞에 두면 될것 같은데".
+- **해결**: ① `_read_bg_claude_tab(settled=…)` — 답이 끝났고(답하는 중 아님, 가려져 빈 읽기 아님, 누른 단추 없음) 읽은 탭은 창 → 대화 이름(`chat_title_from_window`, 탭 이름 끝 '메모리 사용량 …' 은 빠짐)으로 기억, 같은 이름이면 다시 고르지 않음(diag `reason=settled`). 기억은 그 창이 앞이거나 앞 탭이 Claude 일 때, 사람이 그 창을 쓸 때(`monitor` — 앞 창 + 3초 안 입력), 매니저가 `activate` 할 때(글 보내기 등) 지움(`_touched_windows`). ② `Claude 탭 앞에 두기` 대상을 뒤 탭 읽기를 켰으면 미분류 창까지 넓힘(메모 계정 빼고) — 그 창을 1분 안 쓰면 Claude 탭으로 한 번 바꿔 두고 되돌리지 않으니 엿볼 일이 없어짐. ③ 내 PC 파일(`file:`) 탭은 현황판처럼 안 바꿈 — 띄워 둔 수업 자료가 Claude 로 바뀌지 않게.
+- **남는 것**: 엿보기·앞에 두기 모두 탭을 고르는 순간 한 번은 창이 깜빡인다(UIA 로는 피할 길 없음, 없애려면 CDP — ISSUES 백로그 '백그라운드 입력'). 이제는 창마다 대화가 바뀔 때 한 번꼴. file:// 창은 앞에 두기에서 빠지므로 엿보기로 한 번 읽고 끝.
+- **시험**: `test_read_bg_claude_tab_skips_settled_tab_until_name_changes`, `test_start_scan_fronts_ungrouped_windows_when_peek_on`, `test_front_due_…`(file://). 259 통과(사람 입력에 흔들리는 `peek_and_restore` 는 따로 3번 통과). 시험은 꼭 `QT_QPA_PLATFORM=offscreen` — 빼고 돌렸다가 전체 시험이 멈춰 끔.
+- **관련 파일**: `chrome_profiles.py`(`_touched_windows`·`activate`·`_read_bg_claude_tab`·`TextScanner.peek_settled`·`monitor`·`start_scan`·`LOCAL_PAGE`·`front_box` 설명), `test_chrome_profiles_ui.py`, `SKILL.md`, `KNOWHOW.md`.
+→ 노하우: KNOWHOW.md §2 표·§3 첫 줄
+
 ### ISSUE-112: 학교 PC 를 켜 두고 오면 그날 기록이 안 넘어옴 — 읽기만 PC 변경을 pending-<PC>.json 으로 (2026-12-15, 교사 보고)
 - **증상**: 학교 PC 매니저가 저장 담당이 아닌 채 하루 종일 돌아 그날 `closed_states`·`chat_history` 등 변경이 집 PC로 넘어오지 않았다. 저절로 다시 켜질 때는 `closeEvent` 가 담당을 넘겨받지 않아 메모리 변경도 사라졌다.
 - **원인**: ISSUE-066 에서 읽기만 PC 변경을 메모리에만 들고 있었고, 자동 재시작은 담당 넘겨받기를 건너뛰었다.

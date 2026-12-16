@@ -9,6 +9,10 @@
 - 코드: `chrome_profiles.py`(위 도우미 함수, 아래 `Manager`) · `usage_pause`·`dashboard`·`config_merge`·`config_path`·`code_update`·`state_log`.
 - 고친 뒤 켜진 매니저는 30초 손 안 쓰면 새 판으로 다시 켜짐, 바로는 `🔄 다시 켜기` (→ ISSUE-084·086).
 
+## Gemini 웹 CDP (2026-12-16)
+- Chrome 136+ 자동화는 기본 프로필 대신 `%LOCALAPPDATA%\my-skills\chrome-gemini`와 전용 9223 포트를 쓴다. `/json/new`는 Chrome 버전에 따라 PUT이 필요하다.
+- 파일은 `DOM.setFileInputFiles`, 글은 페이지 DOM, 응답은 DOM 텍스트로 주고받는다. 창 포커스·화면·클립보드 조작을 섞지 않는다. 첫 구글 로그인은 전용 프로필에서 사람이 직접 한다.
+
 ## 1. 문제 보고를 받으면 — 캡처 부탁 전에 기록부터 (교사 결정 12-04)
 1. 옛 판인가: `git reflog --date=iso` 코드 받은 시각 ↔ `chrome_profiles` python 프로세스 `CreationDate`.
 2. `python state_log.py --hours 12 --name <창>` / `--at HH:MM`.

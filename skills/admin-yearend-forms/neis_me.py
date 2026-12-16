@@ -32,7 +32,9 @@ TABS = {
     "자격면허": ("embLse", ["issuYmd", "asortLsgByNm", "tchQlfIndctSbjtCdNm"]),
     "가족": ("embFam", ["famRelCdNm"]),
     "경력": ("embCarr", ["appoEnfcYmd", "appoEndYmd", "appoNm", "jbpsNm", "tchScNm", "instNm", "curOgdpInstNm"]),
+    "연수": ("embTrai", ["traiBgngYmd", "traiEndYmd", "traiCrseNm", "traiHr", "traiScCdNm"]),
 }
+TRIP_MENU, TRIP_APP = "AMCMC40046", "edu/ga/srv/mym/mm/srv_mymmm03_m00"  # 나의메뉴 > 복무 > 개인출장관리
 APPS = "cpr.core.Platform.INSTANCE.getAllRunningAppInstances()"
 
 
@@ -50,21 +52,26 @@ def wait(fn, timeout=30, step=1.0):
     return None
 
 
-def open_screen(t: Tab) -> None:
+def open_my(t: Tab, menu_id: str, app_id: str) -> None:
+    """나의메뉴 화면 열기. 이미 열려 있으면 그대로(같은 화면이 두 번 쌓임)."""
     ready = wait(lambda: t.js(f"Boolean(window.cpr && {APPS}.some(a=>a.app&&a.app.id==='app/com/main/Index'))"), 60)
     if not ready:
         raise SystemExit("나이스 첫 화면이 뜨지 않았습니다 — 9222 Chrome 에서 나이스에 로그인돼 있는지 보세요.")
-    if t.js(f"{APPS}.some(a=>a.app.id==='{MAIN_APP}')"):
-        return  # 이미 열려 있으면 다시 열지 않는다(같은 화면이 두 번 쌓임)
+    if t.js(f"{APPS}.some(a=>a.app.id==='{app_id}')"):
+        return
     # 나의메뉴 화면은 dsAllMenu 에 없어 doOpenMenuToMdi 로 안 열린다 → 나의메뉴(snavMyMn)의 item-click 처리기를 부른다.
     res = t.js(r"""(()=>{const idx=%s.find(a=>a.app.id==='app/com/main/Index');
       const c=idx.lookup('snavMyMn'); const it=c&&c.getItemByValue('%s'); if(!it) return 'no-item';
-      const f=c._eventListenerList['item-click'][0]; (f.func||f.handler||f).call(c,{item:it,control:c}); return 'ok';})()""" % (APPS, MENU_ID))
+      const f=c._eventListenerList['item-click'][0]; (f.func||f.handler||f).call(c,{item:it,control:c}); return 'ok';})()""" % (APPS, menu_id))
     if res != "ok":
-        raise SystemExit(f"나의메뉴에서 기본사항({MENU_ID})을 찾지 못했습니다: {res}")
-    if not wait(lambda: t.js(f"{APPS}.some(a=>a.app.id==='{MAIN_APP}')"), 30):
-        raise SystemExit("인사기록 기본사항 화면이 열리지 않았습니다.")
+        raise SystemExit(f"나의메뉴에서 {menu_id} 를 찾지 못했습니다: {res}")
+    if not wait(lambda: t.js(f"{APPS}.some(a=>a.app.id==='{app_id}')"), 30):
+        raise SystemExit(f"{menu_id} 화면이 열리지 않았습니다.")
     time.sleep(3)
+
+
+def open_screen(t: Tab) -> None:
+    open_my(t, MENU_ID, MAIN_APP)
 
 
 def read_tab(t: Tab, name: str, emb: str, cols: list[str]) -> list[dict]:
@@ -76,7 +83,37 @@ def read_tab(t: Tab, name: str, emb: str, cols: list[str]) -> list[dict]:
       const out=[]; for(let i=0;i<n;i++){const r={}; for(const c of %s) r[c]=ds.getValue(i,c); out.push(r);} return out;})()""" % (
         APPS, MAIN_APP, emb, json.dumps(cols))
     rows = wait(lambda: t.js(js), 12, 1.0)
+    if not rows:
+        # 코드로 탭을 고르면 처음 조회가 안 나갈 때가 있다(연수 탭) → 탭 앱의 조회(sub*)를 한 번 더 보낸다.
+        t.js(r"""(()=>{const a=%s.find(a=>a.app.id==='%s'); const s=a.lookup('%s').getEmbeddedAppInstance();
+          const sub=s.getAllDataControls().find(d=>d.action&&/^sub(Search|List|Select)/.test(d.id)); if(sub) sub.send();})()""" % (APPS, MAIN_APP, emb))
+        rows = wait(lambda: t.js(js), 12, 1.0)
     return rows or []
+
+
+def school_year_range(base: dt.date) -> tuple[str, str]:
+    """기준일 앞의 학년도(예 기준 2027-03-01 → 20260301~20270228)."""
+    y = base.year - 1 if (base.month, base.day) <= (3, 1) else base.year
+    return f"{y}0301", f"{y + 1}0228"
+
+
+def training_summary(rows: list[dict], frm: str, to: str) -> dict:
+    cur = sorted((r for r in rows if frm <= (r.get("traiBgngYmd") or "") <= to), key=lambda r: r["traiBgngYmd"])
+    mins = sum(int(r.get("traiHr") or 0) for r in cur)   # traiHr 는 분
+    return {"건수": len(cur), "시간": f"{mins // 60}시간 {mins % 60}분", "분": mins,
+            "목록": [f"{r['traiBgngYmd']} {r.get('traiCrseNm') or ''} ({int(r.get('traiHr') or 0) // 60}시간 {int(r.get('traiHr') or 0) % 60}분)" for r in cur]}
+
+
+def read_trips(t: Tab, frm: str, to: str) -> list[str]:
+    """개인출장관리 목록(완결·결재 중만): '날짜 목적 | 장소'. 기간은 dmSearch 를 바꿔 조회."""
+    open_my(t, TRIP_MENU, TRIP_APP)
+    a = f"{APPS}.find(a=>a.app.id==='{TRIP_APP}')"
+    t.js(f"(()=>{{const a={a}; const m=a.lookup('dmSearch'); m.setValue('bsrpBgngYmd','{frm}'); m.setValue('bsrpEndYmd','{to}');"
+         f" a.lookup('dsBsrp').clear(); a.lookup('subList').send();}})()")
+    js = f"""(()=>{{const ds={a}.lookup('dsBsrp'); const n=ds.getRowCount(); if(!n) return null; const o=[];
+      for(let i=0;i<n;i++) o.push([ds.getValue(i,'bgngYmd'), ds.getValue(i,'bsrpCn'), ds.getValue(i,'dobtNm'), ds.getValue(i,'atrzStsNm')]); return o;}})()"""
+    rows = wait(lambda: t.js(js), 15, 1.0) or []
+    return [f"{d} {c} | {p}" for d, c, p, st in sorted(rows) if st not in ("상신취소", "임시저장", "반려")]
 
 
 def add_months(d: dt.date, n: int) -> dt.date:
@@ -179,6 +216,9 @@ def main() -> None:
     me["가족관계"] = [r.get("famRelCdNm") or "" for r in raw["가족"]]
     me["교직총경력"] = career_until(t, base) or ""
     me["학년도별"] = school_years(raw["경력"])
+    frm, to = school_year_range(base)
+    me["연수_올해"] = training_summary(raw["연수"], frm, to)
+    me["출장_올해"] = read_trips(t, frm, to)
 
     out = data_dir(SKILL) / "내정보.json"
     out.write_text(json.dumps(me, ensure_ascii=False, indent=1), encoding="utf-8")

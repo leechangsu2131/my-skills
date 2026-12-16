@@ -1,7 +1,7 @@
 # 쑥쑥 1 (읽기·셈하기·쓰기) OCR용 답안지 — T123
 
 답안지: `reading.html` · `math.html` · `writing.html` (각 A4 1장), 칸 위치: 같은 이름의 `.layout.json`.
-**실제 프린터 인쇄·손글씨 스캔·OCR 시험은 아직 안 함.**
+**쓰기 답안지 실제 스캔 한 장으로 OMR·LLM 판독 시험함(12-16). 반 전체 실제 스캔 시험은 아직.** 판독은 아래 'LLM 이중 판독'이 주력, OMR 은 셋째 표.
 
 ## 문항 표
 검사 셋 다 25문항. 문제 글·지문·정답은 옮기지 않는다.
@@ -75,7 +75,24 @@ A4 한 장을 넘으면 오류가 난다.
 - [x] 네 귀퉁이 표시로 기울기·크기 바로잡기(기울어진 입력 시험 포함).
 - [x] `mark` 칸의 칠함 판별(없음·두 개·흐림은 교사 확인).
 - [ ] `ocr` 칸은 한 칸씩 읽어 이어 붙이고, `allow` 에 있는 글자만 허용. 빈 칸은 건너뜀.
-- [ ] `fields.number` 두 칸으로 학생 번호 맞추기.
+- [x] `fields.number` 두 칸으로 학생 번호 맞추기(LLM 판독에서, 한 칸만 쓰면 확인 필요).
 - 기존 `packages/student_extraction` 도 `layout.json` 이라는 이름의 OCR 결과 파일을 쓴다 — 이 파일과 형식이 다르니 섞지 말 것.
 
-사용: `python read_sheet.py 스캔.pdf writing.layout.json --out 결과폴더` (현재 반·번호 칸은 그림으로 저장되어 직접 확인).
+OMR 만 따로: `python read_sheet.py 스캔.pdf writing.layout.json --out 결과폴더` (반·번호 칸은 그림으로 저장되어 직접 확인).
+
+## LLM 이중 판독 (반 PDF 하나 → 표) — 주력
+반 답안지를 한 PDF 로 스캔(반·번호만, 이름 없음)한 뒤, 판독기 폴더(`skills/classmanage-exam-grader`)에서:
+
+```bash
+.venv\Scripts\python answer_sheets\llm_batch.py C:\FBKR_SCAN\<반>.pdf --accounts 262a160,262a161,262a162 --out <데이터폴더>\answer_sheet_trials\<반-날짜> --per 5
+```
+
+1. 쪽마다 그림으로 나누고 `--per` 쪽씩 묶어, 묶음마다 **서로 다른 두 계정**의 제미나이 웹이 따로 읽는다(9223 판독 크롬, 화면 조작 없음 — `util-chrome-profiles/gemini_web.py`).
+2. 끝나면 바로 맞춰 보기(`llm_merge.py`)까지 돈다. 따로: `python answer_sheets\llm_merge.py <결과폴더>`.
+3. 결과 폴더: `<검사>.csv`(반·번호·문항별 답, 확인할 칸은 `[확인]`), `<검사>_비교.csv`(두 읽기·OMR), `확인필요.html`(그 줄 그림을 보며 직접 고쳐 넣고 내보내기).
+4. 중간에 끊기면 같은 명령을 다시 돌린다 — 받은 묶음은 건너뛴다.
+
+- 확인 필요가 되는 때: 두 읽기가 다름 · 어느 쪽이 `?` · OMR 과 다름 · 번호 칸 하나만 씀. 둘이 같아도 틀릴 수 있어 OMR 을 셋째 표로 둔다(더 엄격해지기만 함).
+- 계정: 9223 크롬에 로그인된 학교 계정(`python ..\util-chrome-profiles\gemini_web.py login --account <메일앞부분>` 으로 더함). 계정은 3개 이상이면 한 계정이 막혀도 이어 간다.
+- 스캔·결과는 데이터 폴더에만 둔다. 저장소·커밋에 넣지 않는다.
+- 가짜 반 6쪽 시험: 70초, 두 읽기 100% 같음, 문항 칸 모두 맞음(경위·시행착오는 `../../ISSUES.md` ISSUE-003).

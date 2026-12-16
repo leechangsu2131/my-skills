@@ -6,6 +6,13 @@
 
 ## 🔵 진행 중
 
+### ISSUE-055: 바퀴 시작 때 문서 통째 읽기·전체 검색 출력 누적 + 시험 전용 MR finish 오기 (2026-12-16, 12-16 09:17~09:38 Codex 홈페이지 바퀴 점검)
+- **증상**: 12-16 09:17~09:38 Codex 홈페이지 바퀴(명령 51개, 입력 누적 6.9M)가 21분 만에 **대화 크기 71%**(18.4만 토큰)에 달했다. 명령 출력 합 38.7만 자 중 절반 이상이 처음 5분 문서·저장소 통째 읽기(`WORKER_GUIDE.md`·`TASKS.md`·`CONTRIBUTING.md`·`CLAUDE.md` 한꺼번에 3.7만 자, `SKILL.md` 여러 번, 저장소 전체 `rg` 4.8만 자 등)였다. 또 `finish` 가 시험 파일만 바뀐 MR(T127 !76)에도 TASKS 상태를 「선생님(… 운영 주소 모름 … 선생님 실기기 확인 ⏳)」로 적어 작업반장이 손으로 「완료」로 고쳤다.
+- **원인**: ① `SKILL.md` 순서 3·워크플로·`KNOWHOW.md` 에 그룹 `TASKS.md`·안내서 통째 읽기·무제한 `rg` 를 막는 규칙이 없었고, `codex_log.py show` 가 큰 명령 출력을 따로 보여 주지 않아 어디서 대화가 커졌는지 바로 안 보였다. ② `finish` 가 바뀐 파일이 모두 시험·문서인지 가리지 않고 일괄로 운영 주소 확인·`선생님(… 실기기 확인 ⏳)` 으로 적었다.
+- **해결**: ① `SKILL.md` 순서 3·`.agents/workflows/worker-foreman.md` '준비'·`KNOWHOW.md` §2 표(60줄 안 유지)에 그룹 `TASKS.md`·`WORKER_GUIDE.md`·`CONTRIBUTING.md`·`CLAUDE.md` 통째 읽기 금지(작업표는 brief, 한 줄은 `rg -n`, 안내서는 필요한 § 줄 범위만, 검색은 `rg -l` → `-m 5`·`Select-Object -First 40`)를 적음. ② `codex_log.py show` 에 `## 큰 출력` 절 추가(1만 자 넘는 명령 큰 순 5개 `시각 · 글자 수 · 명령 앞 80자`, 마지막 줄 `명령 출력 합 N만 자`). ③ `handoff.py` `cmd_finish` 가 `files`(로컬 diff 가 비면 GitLab `/merge_requests/<iid>/changes` API fallback)가 모두 `tests/`·`e2e/`·`*.test.js`·`*_test.js`·`docs/`·`*.md` 면 운영 주소 비교를 건너뛰고 TASKS 를 `완료(월-일 합침 MR !n → sha, 시험 전용 — 실기기 확인 없음. 공통 시험 …)` 로 적음.
+- **시험**: `cd skills/util-worker-foreman; python -m pytest -q` (102 passed — `codex_log show` 큰 출력 상위 5개·총합 시험, 시험 전용 MR `finish` 및 GitLab changes API fallback 시험 포함).
+- → 노하우: `KNOWHOW.md` §2 표(문서 통째 읽기 금지 줄)
+
 ### ISSUE-054: drafts.md 손 스크립트 편집(84번)과 사용량 대기 작업자 결정 답 미전송 (2026-12-16, 12-15 Codex 작업반장 두 바퀴 점검)
 - **증상**: 12-15 Codex 작업반장 두 바퀴(명령 373개) 중 `drafts.md` 를 손 스크립트(파이썬 here-string·PowerShell)로 고친 것이 84개, `send --dry-run` 30개였다. 손으로 고치다 같은 작업자 칸을 잘못 찾고 표준 입력 cp949 로 한글이 깨졌다. 또한 선생님 결정 T101(12-15 10:38 승인)이 167 사용량 대기로 하루 가까이 못 갔고, 168·165 는 쉬고 있었는데도 `check_send` 가 '선생님 결정' 새 대화를 무조건 막아(ISSUE-034) 다른 작업자에게 이어받기를 못 했다.
 - **원인**: ① `drafts` 가 빈 칸만 만들고 제목·까닭·새 대화인 까닭·글·첨부·승인을 채우지 못해 손 스크립트로 편집하고 `send --dry-run` 을 따로 돌림. ② `check_send` 가 원래 작업자의 사용량 대기를 확인하지 않고 결정 답 새 대화를 일괄 차단.

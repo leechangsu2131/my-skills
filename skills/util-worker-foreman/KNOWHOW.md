@@ -26,8 +26,7 @@
 | `send` 가 '할 일 없는 글'로 거절 | 감사·확인만인 글 — 보내지 말고 칸을 지우거나 다음 일을 붙여 보냄 (→ 046) |
 | 닫힌 계정 ❓ 가 '쉬는 중'으로 묻힘 | `kind_of` 가 `recent.status` 로 정함 (→ 007) |
 | look 이 프로필 탭을 못 엶 · 새 chrome.exe 가 남음 · `9222 Chrome 이 꺼져 있고 켜지도 못했습니다` | Antigravity 셸은 **이미 켜진** 9222 Chrome 에 chrome.exe 로 창을 못 넘김 — 작업반장 탭을 닫지 말 것. 꺼진 9222 는 `look` 이 스스로 켬 — 그래도 안 되면 보고, '무엇이 안 됐나'를 좁게 (→ 011·020) |
-| look 이 학생 단추('문제 알리기')까지 막음 | 금지어는 탭별(교사 탭만 '알리기' 막음), 학생 탭은 `--write` (→ 014) |
-| 화면 아래쪽 글이 안 보임(앞 1500자) · 사진 20초 넘음 | `--find 글자` 로 그 줄 앞뒤 · 사진은 JPEG 로 한 번 더, 그래도 안 되면 글·오류로 판단 (→ 014) |
+| look 단추('문제 알리기') 막힘 · 아래 글 안 보임 · 사진 20초 넘음 | 금지어는 탭별(교사 탭만 '알리기' 막음), 학생 탭은 `--write`, 아래 글은 `--find 글자`, 사진은 JPEG 로 한 번 더 후 글·오류로 판단 (→ 014) |
 | MR 미리보기 주소가 로그인에 막힘 · 교사 PC 에서 MR 합치기 401 | 교사 PC 는 `.env` `GITLAB_TOKEN`(api, 12-15)으로 `finish` 가 직접 합친다. 로그인 없이 조회한 `merge_status=unchecked` 는 판단 근거가 아니다. 기록 파일(TASKS·ISSUE_LOG)만 충돌하면 finish 가 풀고 합침. 작업자 합치기 부탁은 키가 없을 때만 (→ 043·045) |
 | `git push` 가 30초 넘게 멈춤 | 로그인 창 대기 — 그 저장소 SSH 열쇠 별칭(그룹 요령), 새 열쇠·토큰은 만들지 말고 보고 (→ 011) |
 | `agy` 계정별 셸에서 `drafts`·`sent.log` 경로 어긋남 또는 git `Host key verification failed` | `MY_SKILLS_DATA_DIR=C:\Users\lee21\Documents\my-skills-data`, `UTIL_WORKER_FOREMAN__PLANS_DIR=...\groups`, git 은 `HOME=C:\Users\lee21` 지정 |
@@ -46,6 +45,7 @@
 | `drafts --new` 가 엉뚱한 프로젝트에 새 대화 | 매니저는 그 계정이 **마지막에 쓴 프로젝트**로 감(크롬 ISSUE-095) — 원하는 프로젝트의 대화로 먼저 옮긴 뒤(`open_card(card, url)` = goto) `drafts --new` (→ 043) |
 | 승인 칸 하나만 보내기 · 보낼 자료가 4000자 넘음 | `send <이름>` 은 그 칸만(남의 승인 칸 섞지 않기). 매니저 글 한도 4000자 — 긴 자료는 그 저장소 파일(`docs/…_PLAN.md`)로 올리고 글엔 파일 이름만 (→ 043) |
 | '첫 메시지를 보냈습니다'인데 안 움직임 · 한 계정 열기가 '60초 안에 창이 안 떴습니다' | 입력칸에 글만 남음(크롬 ISSUE-104 뒤로 매니저가 보내기 단추를 눌러 줌 — 옛 판이면 UIA 로 '메시지 보내기' Invoke). 창 안 뜸은 이 PC 창 수 제한(크롬 ISSUE-103 뒤로 하나씩 열기는 제한 없음) (→ 043) |
+| 바퀴 시작 문서 통째 읽기·저장소 전체 `rg` 뒤 대화 크기 급증 | 그룹 `TASKS.md`·`WORKER_GUIDE.md`·`CONTRIBUTING.md`·`CLAUDE.md` 통째 읽기 금지 — 작업표는 brief, 한 줄은 `rg -n "^\| T101 \|"`, 안내서는 필요한 § 줄 범위만, 검색은 `rg -l` 로 좁히고 `-m 5`·`Select-Object -First 40` 으로 자름(출력이 쌓이면 요청마다 다시 읽어 사용량이 닳음, → 055) |
 
 ## 3. 고칠 때
 - 매니저와는 `dashboard.json`(주소·열쇠) + `/api/state`·`/api/chat`·`/api/action reply` 로만 잇는다. 매니저 코드를 import 하지 않는다 (→ 001).

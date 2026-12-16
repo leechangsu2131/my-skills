@@ -606,6 +606,32 @@ def changed_files(repo: Path, branch_sha: str) -> list[tuple[str, str]]:
     return [(ln.split("\t")[0][0], ln.split("\t")[-1]) for ln in out.splitlines() if "\t" in ln]
 
 
+def mr_changes(kind: str, path: str, iid: int) -> list[tuple[str, str]]:
+    """GitLab MR changes API 로 바뀐 파일 목록을 얻는다(로컬 diff 가 비었을 때 대비)."""
+    if kind != "gitlab":
+        return []
+    try:
+        data = api_get(kind, path, f"/merge_requests/{iid}/changes")
+    except (OSError, ValueError, RuntimeError):
+        return []
+    rows = data.get("changes") if isinstance(data, dict) else []
+    out = []
+    for c in rows or []:
+        p = c.get("new_path") or c.get("old_path") or ""
+        if not p:
+            continue
+        st = "D" if c.get("deleted_file") else ("A" if c.get("new_file") else "M")
+        out.append((st, p))
+    return out
+
+
+def is_test_or_doc(path: str) -> bool:
+    """시험·문서 파일인지(모두 이 종류면 실기기·운영 주소 확인을 건너뛰고 완료 처리)."""
+    p = path.replace("\\", "/").lstrip("./")
+    parts = p.split("/")
+    return any(d in ("tests", "e2e", "docs") for d in parts[:-1]) or parts[-1].endswith((".test.js", "_test.js", ".md"))
+
+
 def site_of(group: str) -> str:
     text = fm.read_knowhow(group) + "\n" + fm.read_plan(group)
     m = re.search(r"https://[\w.-]+\.vercel\.app", text) or re.search(r"https://[\w.-]+\.(?:gitlab|github)\.io", text)
@@ -797,12 +823,15 @@ def cmd_finish(args: list[str]) -> None:
         sys.exit(f"MR !{iid} 은 {mr['state']} — 합쳐진 것만 배포 확인")
     print(f"✅ 합쳐짐 — 합친 커밋 {str(mr.get('merge_sha') or '')[:8]}")
     git(repo, "fetch", "-q", "origin", "main")
+    if not files and mr.get("merge_sha"):
+        diff_out = git(repo, "diff", "--name-status", f"{mr['merge_sha']}^1", mr["merge_sha"], check=False)
+        files = [(ln[0], ln.split("\t")[-1]) for ln in diff_out.splitlines() if "\t" in ln]
     if not files:
-        files = [(ln[0], ln.split("\t")[-1]) for ln in git(repo, "diff", "--name-status", f"{mr['merge_sha']}^1", mr["merge_sha"]).splitlines() if "\t" in ln] \
-            if mr.get("merge_sha") else []
+        files = mr_changes(kind, path, iid)
+    test_only = bool(files) and all(is_test_or_doc(f) for _, f in files)
     site = opt("--site") or site_of(group)
-    served = [f for s, f in files if s != "D" and not f.startswith("docs/") and f.split(".")[-1] in ("html", "js", "css", "json")]
-    deploy = "운영 주소 모름(--site)"
+    served = [] if test_only else [f for s, f in files if s != "D" and not f.startswith("docs/") and f.split(".")[-1] in ("html", "js", "css", "json")]
+    deploy = "시험 전용 — 실기기 확인 없음" if test_only else "운영 주소 모름(--site)"
     if site and served:
         for _ in range(10):   # Vercel 빌드에 1~3분
             bad = live_matches(repo, site, served)
@@ -824,10 +853,19 @@ def cmd_finish(args: list[str]) -> None:
     if "--no-record" in args or not tid:
         return
     now = datetime.now()
-    status = f"선생님({now:%m-%d} 합침 MR !{iid} → {str(mr.get('merge_sha') or '')[:7]}, {deploy}. 공통 시험 🧪 {detail or '합친 뒤 확인'}. 선생님 실기기 확인 ⏳)"
+    sha7 = str(mr.get("merge_sha") or "")[:7]
+    detail_txt = detail or "합친 뒤 확인"
+    if test_only:
+        status = f"완료({now:%m-%d} 합침 MR !{iid} → {sha7}, 시험 전용 — 실기기 확인 없음. 공통 시험 🧪 {detail_txt})"
+        tail_log = f"- {now:%Y-%m-%d %H:%M} {tid} 마무리 — {deploy} · {ci}"
+        tag = "완료"
+    else:
+        status = f"선생님({now:%m-%d} 합침 MR !{iid} → {sha7}, {deploy}. 공통 시험 🧪 {detail_txt}. 선생님 실기기 확인 ⏳)"
+        tail_log = f"- {now:%Y-%m-%d %H:%M} {tid} 배포 확인 — {deploy} · {ci}. 남은 것: 선생님 실기기 확인 ⏳"
+        tag = "선생님"
     lines = [f"- {now:%Y-%m-%d %H:%M} {tid} 합침 (MR !{iid}, 가지 마지막 커밋 {str(mr.get('sha') or '')[:8]}, 합친 커밋 {str(mr.get('merge_sha') or '')[:8]}) — finish",
-             f"- {now:%Y-%m-%d %H:%M} {tid} 배포 확인 — {deploy} · {ci}. 남은 것: 선생님 실기기 확인 ⏳"]
+             tail_log]
     try:
-        print(f"기록: TASKS {tid} 「선생님」·일지 — main 커밋 {record(repo, tid, status, lines)}")
+        print(f"기록: TASKS {tid} 「{tag}」·일지 — main 커밋 {record(repo, tid, status, lines)}")
     except (RuntimeError, ValueError) as exc:
         print(f"⚠ 기록 못 함: {exc} — 손으로 TASKS·일지")

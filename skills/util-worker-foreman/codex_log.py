@@ -21,6 +21,7 @@ from pathlib import Path
 CODEX_HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 FOREMAN_WORDS = ("foreman", "작업반장", "한바퀴", "한 바퀴")
 NEW_CHAT_RATIO = 0.4   # 대화 크기(마지막 요청 입력)가 창의 40%를 넘으면 새 대화 — 끊겼어도(선생님 12-15, ISSUE-053)
+BIG_OUTPUT_CHARS = 10_000   # 명령 출력 1만 자 넘으면 '큰 출력'에 모음(ISSUE-055)
 USAGE_LIMIT = re.compile(r"usage limit|rate limit|사용량", re.I)
 
 
@@ -47,8 +48,8 @@ def _path(row: dict) -> Path:
 
 def read_rollout(path: Path) -> dict:
     """rollout 한 개 → 요약 dict. 모르는 줄은 건너뜀."""
-    out = {"user": [], "agent": [], "cmds": [], "end": "", "end_error": "", "last_input": 0, "window": 0,
-           "total_input": 0, "accounts": [], "bad": 0, "start": "", "last": ""}
+    out = {"user": [], "agent": [], "cmds": [], "output_chars": 0, "big_outputs": [], "end": "", "end_error": "",
+           "last_input": 0, "window": 0, "total_input": 0, "accounts": [], "bad": 0, "start": "", "last": ""}
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError as exc:
@@ -87,7 +88,12 @@ def read_rollout(path: Path) -> dict:
             elif kind == "CommandExecution":
                 cmd = item.get("command")
                 cmd = cmd[-1] if isinstance(cmd, list) and cmd else str(cmd or "")
+                raw_out = item.get("aggregated_output") or ""
+                out_len = len(raw_out) if isinstance(raw_out, str) else len(str(raw_out))
                 out["cmds"].append((t, cmd, item.get("exit_code")))
+                out["output_chars"] += out_len
+                if out_len > BIG_OUTPUT_CHARS:
+                    out["big_outputs"].append((out_len, t, cmd))
         elif typ == "task_complete":
             err = (pl.get("error") or {}).get("message", "") if isinstance(pl.get("error"), dict) else str(pl.get("error") or "")
             out["end"] = "사용량 끊김" if err and USAGE_LIMIT.search(err) else ("오류로 끝남" if err else "끝남")
@@ -163,6 +169,10 @@ def cmd_show(key: str, all_: bool) -> None:
         m = re.search(r"(foreman\.py|handoff\.py|git |gh |glab )[^;|\n]{0,110}", c)
         if m:
             print(f"- {_local(t)} {m.group(0).strip()}" + (f"  ✗{code}" if code not in (0, "0", None) else ""))
+    print("\n## 큰 출력")
+    for n, t, c in sorted(s["big_outputs"], key=lambda x: -x[0])[:5]:
+        print(f"- {_local(t)} · {n:,}자 · {' '.join(c.split())[:80]}")
+    print(f"명령 출력 합 {s['output_chars'] / 10000:.1f}만 자")
     print("\n## 작업반장 말(마지막 5)")
     for t, x in s["agent"][-5:]:
         print(f"- {_local(t)} {x[:300]}")

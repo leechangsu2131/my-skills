@@ -31,7 +31,7 @@ Edge 프로필은 트리에 `Edge · 이름` 으로 보이고 Chrome 프로필�
 
 ### Gemini 웹에 그림·PDF 맡기기 (CDP)
 
-`python gemini_web.py login [--account 메일앞부분]`은 전용 `%LOCALAPPDATA%\my-skills\chrome-gemini` 프로필을 포트 9223으로 열어, 첫 로그인만 직접 하게 한다. 계정 선택은 Gemini 주소의 `/u/<순번>/app`을 쓴다(기본 계정은 `0`). `python gemini_web.py ask --account <순번> --file <그림/PDF> --prompt-file <UTF-8 지시문> --out <결과>`로 보낸다. 여러 파일은 `--file`을 반복한다. `ask(account, files, prompt)`도 제공한다. `websocket-client`가 필요하다. 이 경로는 화면 조작·클립보드를 쓰지 않고 CDP만 사용하며, 로그인되지 않은 경우 `login`을 안내한다.
+`python gemini_web.py login [--account 메일앞부분]`은 전용 `%LOCALAPPDATA%\my-skills\chrome-gemini` 프로필을 포트 9223으로 열어 첫 로그인 화면을 띄운다. 계정 선택은 Gemini 주소의 `/u/<순번>/app`을 쓴다(기본 계정은 `0`). `python gemini_web.py ask --account <순번> --file <그림/PDF> --prompt-file <UTF-8 지시문> --out <결과>`로 보낸다. 여러 파일은 `--file`을 반복한다. `ask(account, files, prompt)`도 제공한다. `websocket-client`가 필요하다. CDP에서 로그인 화면을 먼저 판별하고, 파일 업로드 메뉴를 누른 뒤 `Page.fileChooserOpened` 이벤트를 받아 파일을 지정한다. 운영체제 파일 창은 열지 않는다. 화면·키보드·마우스·클립보드는 사용하지 않는다.
 ```powershell
 # 실행 (콘솔 창 없이)
 .\실행.bat

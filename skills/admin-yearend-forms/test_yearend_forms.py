@@ -59,3 +59,12 @@ def test_short_qual_and_school_years():
     ]
     y = neis_me.school_years(rows)
     assert y["2025"]["보직교사"] and y["2025"]["구분"] == "전담" and y["2024"]["학교"] == "가나초등학교"
+
+
+def test_school_year_and_training_sum():
+    assert neis_me.school_year_range(dt.date(2027, 3, 1)) == ("20260301", "20270228")
+    rows = [{"traiBgngYmd": "20260325", "traiCrseNm": "가", "traiHr": "1140"},
+            {"traiBgngYmd": "20260410", "traiCrseNm": "나", "traiHr": "1137"},
+            {"traiBgngYmd": "20250410", "traiCrseNm": "작년", "traiHr": "600"}]
+    s = neis_me.training_summary(rows, "20260301", "20270228")
+    assert s["건수"] == 2 and s["시간"] == "37시간 57분"

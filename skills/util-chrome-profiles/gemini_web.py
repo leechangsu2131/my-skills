@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -17,6 +18,8 @@ PORT = 9223
 BASE = f"http://127.0.0.1:{PORT}"
 GEMINI = "https://gemini.google.com/"
 DEFAULT_TIMEOUT = 600
+DEBUG_DIR = (Path.home() / "Documents" / "my-skills-data" / "classmanage-exam-grader"
+             / "answer_sheet_trials" / "llm-trial" / "debug")
 
 
 class GeminiWebError(RuntimeError):
@@ -51,6 +54,27 @@ def classify_error(text: str) -> str | None:
         if re.search(pattern, low):
             return message
     return None
+
+
+def login_required(url: str, text: str) -> bool:
+    """Gemini 입력칸을 찾기 전에 로그인 화면인지 판정한다."""
+    if "accounts.google.com" in (url or "").casefold():
+        return True
+    return bool(re.search(
+        r"(sign in to continue|sign in with google|로그인하여 계속|로그인하고 계속|로그인 필요|로그인하세요|로그인해 주세요)",
+        re.sub(r"\s+", " ", text or ""), re.I))
+
+
+def _save_debug(tab: "CDP", stage: str) -> Path | None:
+    """실패 시 CDP 탭 그림만 데이터 폴더에 저장한다."""
+    try:
+        result = tab.call("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False})
+        DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+        path = DEBUG_DIR / f"gemini-{time.strftime('%Y%m%d-%H%M%S')}-{stage}.png"
+        path.write_bytes(base64.b64decode(result["data"]))
+        return path
+    except (OSError, KeyError, GeminiWebError):
+        return None
 
 
 def profile_dir() -> Path:
@@ -104,7 +128,9 @@ class CDP:
         except ImportError as exc:
             raise GeminiWebError("CDP 연결에 websocket-client가 필요합니다: python -m pip install websocket-client") from exc
         self.ws = websocket.create_connection(ws_url, timeout=timeout, suppress_origin=True)
+        self.timeout = timeout
         self.seq = 0
+        self.events: list[dict] = []
 
     def call(self, method: str, params: dict | None = None) -> dict:
         self.seq += 1
@@ -116,6 +142,28 @@ class CDP:
                 if "error" in message:
                     raise GeminiWebError(f"CDP {method}: {message['error'].get('message', '오류')}")
                 return message.get("result", {})
+            if "method" in message:
+                self.events.append(message)
+
+    def wait_event(self, method: str, timeout: float = 10) -> dict | None:
+        end = time.monotonic() + timeout
+        try:
+            while time.monotonic() < end:
+                for index, event in enumerate(self.events):
+                    if event.get("method") == method:
+                        return self.events.pop(index).get("params", {})
+                self.ws.settimeout(max(.1, end - time.monotonic()))
+                try:
+                    message = json.loads(self.ws.recv())
+                except Exception:
+                    return None
+                if message.get("method") == method:
+                    return message.get("params", {})
+                if "method" in message:
+                    self.events.append(message)
+            return None
+        finally:
+            self.ws.settimeout(self.timeout)
 
     def js(self, expression: str):
         result = self.call("Runtime.evaluate", {"expression": expression, "awaitPromise": True, "returnByValue": True})
@@ -150,10 +198,15 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
         tab.call("Page.enable")
         tab.call("Runtime.enable")
         tab.call("DOM.enable")
-        # Wait for Gemini editor and attach all files through the file input DOM node.
+        # Check authentication before probing composer controls.
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
+            url = tab.js("location.href") or ""
             body = tab.js("document.body?.innerText || ''") or ""
+            if login_required(url, body):
+                shot = _save_debug(tab, "login-required")
+                suffix = f" 진단 그림: {shot}" if shot else ""
+                raise GeminiWebError("로그인이 필요합니다. `python gemini_web.py login`으로 로그인하세요." + suffix)
             error = classify_error(body)
             if error:
                 raise GeminiWebError(error)
@@ -162,20 +215,27 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
                 break
             time.sleep(.5)
         else:
-            raise GeminiWebError("Gemini 입력칸을 찾지 못했습니다. 로그인 또는 접근 제한 화면입니다.")
-        tab.js("(() => {const b=[...document.querySelectorAll('button,[role=button]')].find(x=>/attach|add files|upload|파일 추가|파일 첨부/i.test((x.getAttribute('aria-label')||'')+' '+(x.getAttribute('title')||'')+' '+(x.innerText||''))); if(b)b.click()})()")
-        node = None
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline and not node:
-            obj = tab.call("Runtime.evaluate", {"expression": "document.querySelector('input[type=file]')", "returnByValue": False})
-            node_obj = obj.get("result", {}).get("objectId")
-            if node_obj:
-                node = tab.call("DOM.requestNode", {"objectId": node_obj}).get("nodeId")
-            if not node:
-                time.sleep(.4)
-        if not node:
-            raise GeminiWebError("Gemini 파일 첨부 입력칸을 찾지 못했습니다.")
-        tab.call("DOM.setFileInputFiles", {"nodeId": node, "files": [str(p) for p in paths]})
+            shot = _save_debug(tab, "composer-timeout")
+            suffix = f" 진단 그림: {shot}" if shot else ""
+            raise GeminiWebError("Gemini 입력칸을 찾지 못했습니다." + suffix)
+        tab.call("Page.setInterceptFileChooserDialog", {"enabled": True})
+        try:
+            opened = tab.js("(() => {const b=[...document.querySelectorAll('button,[role=button]')].find(x=>/attach|add files|upload|파일 추가|파일 첨부|첨부/i.test((x.getAttribute('aria-label')||'')+' '+(x.getAttribute('title')||'')+' '+(x.innerText||''))); if(!b)return false;b.click();return true})()")
+            if not opened:
+                shot = _save_debug(tab, "add-menu-missing")
+                raise GeminiWebError(f"Gemini 파일 추가 단추를 찾지 못했습니다.{f' 진단 그림: {shot}' if shot else ''}")
+            tab.js("new Promise(r=>setTimeout(r,500))")
+            upload_menu = tab.js("(() => {const es=[...document.querySelectorAll('button,[role=menuitem],[role=button]')];const e=es.find(x=>/upload file|file upload|파일 업로드|파일 올리기/i.test((x.getAttribute('aria-label')||'')+' '+(x.innerText||'')));if(!e)return false;e.click();return true})()")
+            if not upload_menu:
+                shot = _save_debug(tab, "upload-menu-missing")
+                raise GeminiWebError(f"Gemini '파일 업로드' 메뉴를 찾지 못했습니다.{f' 진단 그림: {shot}' if shot else ''}")
+            event = tab.wait_event("Page.fileChooserOpened", timeout=15)
+            if not event or not event.get("backendNodeId"):
+                shot = _save_debug(tab, "file-chooser-timeout")
+                raise GeminiWebError(f"파일 선택 이벤트를 받지 못했습니다.{f' 진단 그림: {shot}' if shot else ''}")
+            tab.call("DOM.setFileInputFiles", {"backendNodeId": event["backendNodeId"], "files": [str(p) for p in paths]})
+        finally:
+            tab.call("Page.setInterceptFileChooserDialog", {"enabled": False})
         tab.js("new Promise(r=>setTimeout(r,1200))")
         attached = tab.js("Array.from(document.querySelectorAll('body *')).map(e=>e.innerText||'').filter(t=>t).join('\\n')") or ""
         if any(p.name not in attached for p in paths):
@@ -200,6 +260,12 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
                 return str(answer or prior).strip()
             time.sleep(.8)
         raise GeminiWebError(f"{timeout:g}초 안에 Gemini 응답이 끝나지 않았습니다.")
+    except GeminiWebError as exc:
+        if "진단 그림:" in str(exc):
+            raise
+        shot = _save_debug(tab, "failure")
+        detail = f" 진단 그림: {shot}" if shot else ""
+        raise GeminiWebError(f"{exc}{detail}") from exc
     finally:
         tab.ws.close()
         try:
@@ -211,7 +277,7 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Gemini 웹 CDP 자동화")
     subs = parser.add_subparsers(dest="cmd", required=True)
-    login = subs.add_parser("login", help="전용 Chrome을 앞에 띄워 한 번 수동 로그인")
+    login = subs.add_parser("login", help="전용 Chrome Google 로그인 화면 열기")
     login.add_argument("--account", help="로그인할 메일 앞부분(안내용)")
     askp = subs.add_parser("ask")
     askp.add_argument("--account", required=True, help="메일 앞부분 또는 다중 로그인 순번(0, 1, …)")

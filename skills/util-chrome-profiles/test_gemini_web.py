@@ -1,6 +1,6 @@
 import unittest
 
-from gemini_web import classify_error, extract_csv_response, make_web_prompt
+from gemini_web import classify_error, extract_csv_response, login_required, make_web_prompt
 
 
 class GeminiWebPureTests(unittest.TestCase):
@@ -23,6 +23,11 @@ class GeminiWebPureTests(unittest.TestCase):
         self.assertIn("한도", classify_error("You've reached your limit"))
         self.assertIn("거부", classify_error("Failed to upload file"))
         self.assertIsNone(classify_error("응답이 완료되었습니다"))
+
+    def test_login_screen_is_detected_before_composer_lookup(self):
+        self.assertTrue(login_required("https://accounts.google.com/", ""))
+        self.assertTrue(login_required("https://gemini.google.com/app", "로그인하여 계속"))
+        self.assertFalse(login_required("https://gemini.google.com/app", "응답이 완료되었습니다"))
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@
 - 코드: `chrome_profiles.py`(위 도우미 함수, 아래 `Manager`) · `usage_pause`·`dashboard`·`config_merge`·`config_path`·`code_update`·`state_log`.
 - 고친 뒤 켜진 매니저는 30초 손 안 쓰면 새 판으로 다시 켜짐, 바로는 `🔄 다시 켜기` (→ ISSUE-084·086).
 ## Gemini 웹 CDP (2026-12-16)
-- Chrome 136+ 자동화는 기본 프로필 대신 `%LOCALAPPDATA%\my-skills\chrome-gemini`와 전용 9223 포트를 쓴다. `/json/new`는 Chrome 버전에 따라 PUT이 필요하다. 로그인은 입력칸 탐색 전에 URL·본문으로 판별하고, 파일 업로드는 `Page.setInterceptFileChooserDialog`와 `Page.fileChooserOpened.backendNodeId`로 처리한다. 화면·창 포커스·실제 키보드·클립보드 조작은 섞지 않는다.
+- Chrome 136+ 자동화는 `%LOCALAPPDATA%\my-skills\chrome-gemini`·9223 포트, `/json/new` 는 PUT. `/u/N/app` 이 `/u/N/` 으로 튕기면 첫 동의(`Gemini와 채팅하기`→`Gemini 사용`→`확인`) 미완료. 첨부는 `+`(`업로드 및 도구`) 뒤 `userGesture=True` 로 `input[type=file].click()` 해야 `Page.fileChooserOpened` 발생(`gem-menu-item` 만으로는 안 뜸) → `DOM.setFileInputFiles`. 그림 첨부는 `uploader-file-preview`·`첨부파일 삭제` 개수로 확인(화면·포커스 조작 금지). (→ 113)
 
 ## 1. 문제 보고를 받으면 — 캡처 부탁 전에 기록부터 (교사 결정 12-04)
 1. 옛 판인가: `git reflog --date=iso` 코드 받은 시각 ↔ `chrome_profiles` python 프로세스 `CreationDate`.

@@ -12,3 +12,4 @@ paddleocr>=3,<4
 paddlepaddle>=3,<4
 python-certifi-win32>=1.6,<2
 ultralytics>=8.3,<9
+websocket-client>=1.6,<2   # answer_sheets/llm_batch.py -> util-chrome-profiles/gemini_web.py (CDP)

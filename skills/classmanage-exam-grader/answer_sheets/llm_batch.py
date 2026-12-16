@@ -383,6 +383,7 @@ def run_batch(
                 raise RuntimeError(
                     f"{bid} 판독에 쓸 수 있는 계정이 남지 않았습니다. "
                     f"(사용 불가: {sorted(disabled_accounts)}, 이번 묶음 실패: {sorted(failed_this_batch)}, 완료된 읽기: {stats['completed_readings']})"
+                    + ("\n까닭:\n  " + "\n  ".join(stats["errors"][-len(failed_this_batch):]) if stats["errors"] else "")
                 )
             acct = candidates[0]
             try:

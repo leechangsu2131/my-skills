@@ -1,0 +1,951 @@
+"""ChatGPT 웹 CDP 자동화(그림 생성·저장). 화면·키보드·마우스·클립보드 API는 사용하지 않는다."""
+from __future__ import annotations
+
+import argparse
+import base64
+import email
+import imaplib
+import io
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+PORT = 9224
+BASE = f"http://127.0.0.1:{PORT}"
+CHATGPT = "https://chatgpt.com/"
+CHATGPT_IMAGES = "https://chatgpt.com/images/"
+DEFAULT_TIMEOUT = 600
+
+
+def _real_home(env: dict[str, str] | None = None) -> Path:
+    """util-ai-delegate 등이 USERPROFILE 을 덮어쓴 경우에도 실제 Windows 사용자 폴더를 찾는다."""
+    source = os.environ if env is None else env
+    homedrive = source.get("HOMEDRIVE", "")
+    homepath = source.get("HOMEPATH", "")
+    if homedrive and homepath:
+        candidate = Path(homedrive + homepath)
+        if candidate.is_dir():
+            return candidate
+    local = source.get("LOCALAPPDATA", "")
+    if local:
+        local_path = Path(local)
+        if local_path.name.lower() == "local" and local_path.parent.name.lower() == "appdata":
+            return local_path.parent.parent
+    return Path.home()
+
+
+def _chrome_env(env: dict[str, str] | None = None) -> dict[str, str]:
+    """Chrome 136+ 원격 디버깅이 거부되지 않도록 USERPROFILE/HOME 을 실제 홈으로 맞춘다."""
+    out = dict(os.environ if env is None else env)
+    real = _real_home(out)
+    out["USERPROFILE"] = str(real)
+    if "HOME" in out or os.name != "nt":
+        out["HOME"] = str(real)
+    return out
+
+
+DEBUG_DIR = _real_home() / "Documents" / "my-skills-data" / "util-chrome-profiles" / "chatgpt-debug"
+
+
+class ChatGPTWebError(RuntimeError):
+    """명확한 사용자용 종료 오류."""
+
+    exit_code = 2
+
+
+class LoginRequiredError(ChatGPTWebError):
+    """로그인이 필요할 때."""
+
+    exit_code = 3
+
+
+class RateLimitError(ChatGPTWebError):
+    """사용량 한도에 걸렸을 때."""
+
+    exit_code = 4
+
+
+class GenerationFailedError(ChatGPTWebError):
+    """그림 생성이나 저장에 실패했을 때."""
+
+    exit_code = 2
+
+
+def classify_error_kind(text: str) -> tuple[str, str] | None:
+    """화면·응답 문구에서 (종류, 한 줄 안내)를 판별한다."""
+    low = re.sub(r"\s+", " ", text or "").casefold()
+    if not low.strip():
+        return None
+    for kind, pattern, message in (
+        (
+            "login",
+            r"(log\s*in to continue|sign\s*in to continue|session expired|"
+            r"로그인하여 계속|다시 로그인|로그인이 필요|사용하려면 로그인하세요|무료로 회원가입)",
+            "ChatGPT에 로그인되어 있지 않습니다. `python chatgpt_web.py login`으로 로그인하세요.",
+        ),
+        (
+            "limit",
+            r"(you.ve reached.*limit|reached.*image.*limit|image.*generation.*limit|"
+            r"usage limit|rate limit|limit reached|daily limit|\blimit\b|"
+            r"사용량 한도|한도에 도달|한도를 초과|한도|"
+            r"try again later|나중에 다시 시도|잠시 후 다시 시도|too many requests)",
+            "ChatGPT 사용량 한도에 걸렸습니다.",
+        ),
+        (
+            "failed",
+            r"(unable to generate|couldn.t generate|could not generate|failed to generate|"
+            r"content policy|violate.*policy|정책을 위반|생성할 수 없|만들 수 없|생성에 실패|"
+            r"something went wrong|문제가 발생했습니다|오류가 발생했습니다|network error|네트워크 오류)",
+            "ChatGPT 그림 생성에 실패했습니다.",
+        ),
+    ):
+        if re.search(pattern, low):
+            return kind, message
+    return None
+
+
+def classify_error(text: str) -> str | None:
+    found = classify_error_kind(text)
+    return found[1] if found else None
+
+
+def _raise_for_text(text: str) -> None:
+    found = classify_error_kind(text)
+    if not found:
+        return
+    kind, message = found
+    if kind == "login":
+        raise LoginRequiredError(message)
+    if kind == "limit":
+        raise RateLimitError(message)
+    raise GenerationFailedError(message)
+
+
+def login_required(
+    url: str,
+    text: str,
+    *,
+    has_session: bool | None = None,
+    has_login_button: bool = False,
+) -> bool:
+    """ChatGPT 입력칸을 쓰기 전에 로그인 화면·비로그인 상태인지 판정한다."""
+    low_url = (url or "").casefold()
+    if "auth.openai.com" in low_url or "accounts.google.com" in low_url:
+        return True
+    if has_session is False or has_login_button:
+        return True
+    norm = re.sub(r"\s+", " ", text or "")
+    if re.search(
+        r"(log\s*in or sign\s*up|sign\s*up for free|log\s*in to get|"
+        r"로그인 또는 회원가입|무료로 회원가입|로그인해 저장된|사용하려면 로그인하세요|"
+        r"로그인하여 계속|다시 로그인)",
+        norm,
+        re.I,
+    ):
+        return True
+    return False
+
+
+def profile_dir() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA") or (_real_home() / "AppData" / "Local")) / "my-skills" / "chrome-chatgpt"
+
+
+def _chrome() -> Path:
+    candidates = (
+        Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe",
+        Path(os.environ.get("PROGRAMFILES(X86)", "C:/Program Files (x86)")) / "Google/Chrome/Application/chrome.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe",
+    )
+    for path in candidates:
+        if path.is_file():
+            return path
+    raise ChatGPTWebError("Chrome 실행 파일을 찾지 못했습니다.")
+
+
+def _request(path: str, data: dict | None = None, timeout: float = 2.0, method: str | None = None):
+    body = json.dumps(data).encode() if data is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(BASE + path, data=body, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        return json.loads(response.read())
+
+
+def start_chrome(*, visible: bool = False, url: str = "about:blank", timeout: float = 20) -> bool:
+    """전용 Chrome(9224)이 떠 있지 않으면 띄운다. 새로 띄웠으면 True."""
+    try:
+        _request("/json/version", timeout=0.6)
+        return False
+    except OSError:
+        pass
+    pdir = profile_dir()
+    pdir.mkdir(parents=True, exist_ok=True)
+    args = [
+        str(_chrome()),
+        f"--remote-debugging-port={PORT}",
+        "--remote-debugging-address=127.0.0.1",
+        f"--user-data-dir={pdir}",
+        "--profile-directory=Default",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--new-window",
+        url,
+    ]
+    if not visible:
+        args[1:1] = ["--window-position=-32000,-32000", "--window-size=1280,900"]
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen(
+        args,
+        creationflags=flags,
+        env=_chrome_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            _request("/json/version", timeout=0.6)
+            return True
+        except OSError:
+            time.sleep(0.25)
+    raise ChatGPTWebError(f"전용 Chrome({PORT})을 시작하지 못했습니다.")
+
+
+class CDP:
+    def __init__(self, ws_url: str, timeout: float = 15):
+        try:
+            import websocket
+        except ImportError as exc:
+            raise ChatGPTWebError("CDP 연결에 websocket-client가 필요합니다: python -m pip install websocket-client") from exc
+        self.ws = websocket.create_connection(ws_url, timeout=timeout, suppress_origin=True)
+        self.timeout = timeout
+        self.seq = 0
+        self.events: list[dict] = []
+
+    def call(self, method: str, params: dict | None = None) -> dict:
+        self.seq += 1
+        ident = self.seq
+        self.ws.send(json.dumps({"id": ident, "method": method, "params": params or {}}))
+        while True:
+            message = json.loads(self.ws.recv())
+            if message.get("id") == ident:
+                if "error" in message:
+                    raise ChatGPTWebError(f"CDP {method}: {message['error'].get('message', '오류')}")
+                return message.get("result", {})
+            if "method" in message:
+                self.events.append(message)
+
+    def js(self, expression: str, *, user_gesture: bool = False):
+        params = {"expression": expression, "awaitPromise": True, "returnByValue": True}
+        if user_gesture:
+            params["userGesture"] = True
+        result = self.call("Runtime.evaluate", params)
+        if result.get("exceptionDetails"):
+            raise ChatGPTWebError("ChatGPT 페이지 동작 중 오류가 발생했습니다.")
+        return result.get("result", {}).get("value")
+
+
+def _save_debug(tab: CDP, stage: str) -> Path | None:
+    """실패 시 CDP 탭 그림만 데이터 폴더에 저장한다."""
+    try:
+        result = tab.call("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False})
+        DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+        path = DEBUG_DIR / f"chatgpt-{time.strftime('%Y%m%d-%H%M%S')}-{stage}.png"
+        path.write_bytes(base64.b64decode(result["data"]))
+        return path
+    except (OSError, KeyError, ChatGPTWebError):
+        return None
+
+
+def _session_info(tab: CDP) -> dict:
+    try:
+        raw = tab.js(
+            """(async () => {
+                try {
+                    const r = await fetch('/api/auth/session', {credentials: 'include'});
+                    const d = await r.json();
+                    return {ok: r.ok, email: d?.user?.email || '', name: d?.user?.name || '', hasToken: !!d?.accessToken};
+                } catch (e) {
+                    return {ok: false, email: '', name: '', hasToken: false};
+                }
+            })()"""
+        )
+        return raw if isinstance(raw, dict) else {}
+    except ChatGPTWebError:
+        return {}
+
+
+def _has_login_button(tab: CDP) -> bool:
+    try:
+        return bool(
+            tab.js(
+                """(() => !![...document.querySelectorAll('button,a')].find(x => {
+                    const r = x.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0 && /^(로그인|Log in)$/i.test((x.innerText || '').trim());
+                }))()"""
+            )
+        )
+    except ChatGPTWebError:
+        return False
+
+
+def resolve_out_path(out: str | Path) -> Path:
+    raw = str(out or "").strip()
+    if not raw:
+        raise ValueError("저장할 파일 경로가 비어 있습니다.")
+    path = Path(raw).expanduser().resolve()
+    if path.exists() and path.is_dir():
+        raise ValueError(f"저장 경로가 폴더입니다: {path}")
+    return path
+
+
+def inspect_image_bytes(data: bytes) -> tuple[str, int, int]:
+    """그림 바이트의 (형식, 가로, 세로)를 읽는다. 그림이 아니거나 손상되면 GenerationFailedError."""
+    if not data or len(data) < 24:
+        raise GenerationFailedError("받은 그림 데이터가 비어 있거나 너무 작습니다.")
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
+        width, height = struct.unpack(">II", data[16:24])
+        if width <= 0 or height <= 0:
+            raise GenerationFailedError("PNG 크기가 올바르지 않습니다.")
+        return "PNG", width, height
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as img:
+            img.verify()
+        with Image.open(io.BytesIO(data)) as img:
+            fmt = (img.format or "UNKNOWN").upper()
+            return fmt, int(img.width), int(img.height)
+    except Exception as exc:
+        raise GenerationFailedError(f"올바른 그림 파일이 아닙니다: {exc}") from exc
+
+
+def save_image_bytes(data: bytes, out: str | Path) -> tuple[Path, int, int, int]:
+    """그림 바이트를 검사해 저장한다(.png 면 PNG 로 변환). (경로, 바이트, 가로, 세로) 반환."""
+    out_path = resolve_out_path(out)
+    fmt, width, height = inspect_image_bytes(data)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if out_path.suffix.lower() == ".png" and fmt != "PNG":
+        try:
+            from PIL import Image
+
+            with Image.open(io.BytesIO(data)) as img:
+                buf = io.BytesIO()
+                img.save(buf, format="PNG")
+                payload = buf.getvalue()
+            fmt, width, height = inspect_image_bytes(payload)
+        except Exception as exc:
+            raise GenerationFailedError(f"PNG 변환에 실패했습니다: {exc}") from exc
+    else:
+        payload = data
+    tmp = out_path.with_suffix(out_path.suffix + ".tmp")
+    tmp.write_bytes(payload)
+    os.replace(tmp, out_path)
+    return out_path, len(payload), width, height
+
+
+def _delegate_dir() -> Path:
+    return Path(__file__).resolve().parent.parent / "util-ai-delegate"
+
+
+def _load_mail_code():
+    d = str(_delegate_dir())
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import mail_code
+
+    return mail_code
+
+
+def _memo_candidates(account_hint: str = "") -> list[str]:
+    """공유 config.json 과 .env 에서 메모 계정 이메일 후보를 모은다."""
+    emails: list[str] = []
+    # Check shared OneDrive config.json and local config.json
+    real = _real_home()
+    candidates = [
+        _real_home() / "Documents" / "my-skills-data" / "util-chrome-profiles" / "config.json",
+    ]
+    for var in ("OneDriveCommercial", "OneDrive", "OneDriveConsumer"):
+        base = os.environ.get(var)
+        if base:
+            candidates.insert(0, Path(base) / "95. 개인" / "my-skills-data" / "util-chrome-profiles" / "config.json")
+    for cfg in candidates:
+        if cfg.is_file():
+            try:
+                data = json.loads(cfg.read_text(encoding="utf-8"))
+                memo = data.get("memo_accounts")
+                if isinstance(memo, dict):
+                    for v in memo.values():
+                        if isinstance(v, str) and "@" in v and v not in emails:
+                            emails.append(v)
+                elif isinstance(memo, list):
+                    for item in memo:
+                        val = item.get("email") if isinstance(item, dict) else item
+                        if isinstance(val, str) and "@" in val and val not in emails:
+                            emails.append(val)
+            except (OSError, ValueError):
+                pass
+    if account_hint:
+        low = account_hint.strip().casefold()
+        if "@" in low:
+            return [account_hint.strip()]
+        matched = [em for em in emails if em.casefold().startswith(low)]
+        if matched:
+            return matched
+    return emails
+
+
+def _pick_imap_memo(account_hint: str = "") -> tuple[str, dict] | tuple[None, dict]:
+    mail_code = _load_mail_code()
+    vals = mail_code._env()
+    candidates = _memo_candidates(account_hint)
+    for em in candidates:
+        box, host, mail_pw = mail_code.mailbox_for(em, vals)
+        if host and mail_pw and mail_code._imap_works(box, host, mail_pw):
+            return em, vals
+    if account_hint and "@" in account_hint:
+        return account_hint.strip(), vals
+    return (candidates[0], vals) if candidates else (None, vals)
+
+
+def _fetch_openai_code_imap(email_addr: str, vals: dict, since: datetime, wait: int = 90) -> tuple[str | None, str]:
+    """Nate IMAP 은 (RFC822) 로 본문을 주지 않아 (BODY.PEEK[]) 를 쓴다."""
+    mail_code = _load_mail_code()
+    box, host, mail_pw = mail_code.mailbox_for(email_addr, vals)
+    if not host:
+        return None, f"{box}: IMAP 미지원 메일함"
+    if not mail_pw:
+        return None, f"{box}: .env 에 메일 비밀번호 없음"
+    end = time.monotonic() + wait
+    while True:
+        try:
+            with imaplib.IMAP4_SSL(host, 993, timeout=20) as imap:
+                user = box.split("@")[0] if box.lower().endswith("@naver.com") else box
+                imap.login(user, mail_pw)
+                imap.select("INBOX", readonly=True)
+                day = (since - timedelta(days=1)).strftime("%d-%b-%Y")
+                _, data = imap.search(None, "SINCE", day)
+                ids = data[0].split()[-20:]
+                for num in reversed(ids):
+                    _, parts = imap.fetch(num, "(BODY.PEEK[])")
+                    raw = next((p[1] for p in parts if isinstance(p, tuple)), None)
+                    if not raw:
+                        continue
+                    msg = email.message_from_bytes(raw)
+                    when = email.utils.parsedate_to_datetime(msg.get("Date")) if msg.get("Date") else None
+                    if when and when.tzinfo and when < since:
+                        continue
+                    code = mail_code.code_in(msg)
+                    if code:
+                        return code, ""
+        except (imaplib.IMAP4.error, OSError) as exc:
+            if time.monotonic() >= end:
+                return None, f"{box}: IMAP 오류({type(exc).__name__})"
+        if time.monotonic() >= end:
+            return None, f"{box}: {wait}초 안에 인증 코드 메일이 안 옴"
+        time.sleep(3)
+
+
+def _click_button_by_text(tab: CDP, pattern: str) -> bool:
+    return bool(
+        tab.js(
+            f"""(() => {{
+                const re = new RegExp({json.dumps(pattern)}, 'i');
+                const b = [...document.querySelectorAll('button,a,[role=button]')].find(x => {{
+                    const r = x.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0 && re.test((x.innerText || x.getAttribute('aria-label') || '').trim());
+                }});
+                if (!b) return false;
+                b.click();
+                return true;
+            }})()""",
+            user_gesture=True,
+        )
+    )
+
+
+def _insert_into_input(tab: CDP, selector: str, value: str) -> bool:
+    focused = tab.js(
+        f"""(() => {{
+            const el = [...document.querySelectorAll({json.dumps(selector)})].find(x => {{
+                if (x.type === 'hidden') return false;
+                const r = x.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+            }});
+            if (!el) return false;
+            el.focus();
+            el.value = '';
+            return true;
+        }})()""",
+        user_gesture=True,
+    )
+    if not focused:
+        return False
+    tab.call("Input.insertText", {"text": value})
+    return True
+
+
+def _try_google_login(tab: CDP, account_hint: str = "") -> tuple[bool, str]:
+    """전용 프로필에 이미 로그인된 Google 계정이 있으면 Google 로 계속하기를 시도한다."""
+    if not _click_button_by_text(tab, r"(Google 계정으로 계속|Continue with Google)"):
+        return False, "Google 로 계속하기 단추를 찾지 못했습니다"
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        time.sleep(1.2)
+        try:
+            url = tab.js("location.href") or ""
+            text = tab.js("document.body?.innerText || ''") or ""
+        except ChatGPTWebError:
+            continue
+        if "chatgpt.com" in url and "auth.openai.com" not in url and not _has_login_button(tab):
+            sess = _session_info(tab)
+            if sess.get("hasToken") or sess.get("email"):
+                return True, ""
+        if "accounts.google.com" in url:
+            if re.search(r"(전화번호|휴대전화|phone number|verify|비밀번호 입력|Enter your password|Sign in)", text, re.I):
+                if re.search(r"(이메일 또는 휴대전화|Email or phone|비밀번호 입력|Enter your password|전화번호|phone)", text, re.I):
+                    return False, "Google 로그인(계정/비밀번호/본인확인)이 필요합니다"
+            # Try clicking matching saved Google account or consent button
+            if account_hint:
+                tab.js(
+                    f"""(() => {{
+                        const hint = {json.dumps(account_hint.casefold())};
+                        const el = [...document.querySelectorAll('[data-identifier], li, button, a')].find(x =>
+                            ((x.getAttribute('data-identifier') || x.innerText || '').toLowerCase()).includes(hint)
+                        );
+                        if (el) el.click();
+                    }})()""",
+                    user_gesture=True,
+                )
+            _click_button_by_text(tab, r"^(계속|Continue|허용|Allow)$")
+        if "auth.openai.com" in url:
+            _click_button_by_text(tab, r"^(계속|Continue)$")
+    return False, "Google 로그인 시간 초과"
+
+
+def _try_memo_login(tab: CDP, email_addr: str, vals: dict) -> tuple[bool, str]:
+    """util-ai-delegate 메모 계정 녹화 절차(recipes/openai_email_login.json)를 CDP 로 재사용한다."""
+    mail_code = _load_mail_code()
+    pw = (
+        mail_code._setting("PW_" + mail_code.key(email_addr), vals)
+        or mail_code._setting("PW", vals)
+    )
+    started = datetime.now(timezone.utc) - timedelta(seconds=15)
+
+    # Open login modal if on chatgpt.com landing
+    if _has_login_button(tab):
+        _click_button_by_text(tab, r"^(로그인|Log in)$")
+        time.sleep(1.5)
+
+    if not _insert_into_input(tab, "input[type=email], input[name=email], input[name=login_hint]", email_addr):
+        return False, "이메일 입력칸을 찾지 못했습니다"
+    time.sleep(0.4)
+    if not _click_button_by_text(tab, r"^(계속|Continue)$"):
+        return False, "이메일 계속 단추를 찾지 못했습니다"
+
+    did_pw = False
+    did_code = False
+    end = time.monotonic() + 120
+    while time.monotonic() < end:
+        time.sleep(1.5)
+        try:
+            url = tab.js("location.href") or ""
+            text = tab.js("document.body?.innerText || ''") or ""
+        except ChatGPTWebError:
+            continue
+        if re.search(r"(시도가 너무 많습니다|Too many|전화번호|휴대전화 번호|phone number|captcha|verify you are human)", text, re.I):
+            return False, "보안/전화번호 확인 또는 시도 횟수 제한이 떴습니다"
+        if re.search(r"(올바르지 않습니다|Incorrect|Wrong email|잘못된 코드|Invalid code|유효하지 않)", text, re.I):
+            return False, "이메일·비밀번호 또는 인증 코드가 올바르지 않습니다"
+        if "chatgpt.com" in url and "auth.openai.com" not in url and not _has_login_button(tab):
+            sess = _session_info(tab)
+            if sess.get("hasToken") or sess.get("email"):
+                return True, ""
+        if ("/log-in/password" in url or "password" in url) and not did_pw:
+            has_pw_box = tab.js(
+                "!![...document.querySelectorAll('input[type=password],input[name=password]')].find(x=>x.getBoundingClientRect().width>0)"
+            )
+            if has_pw_box:
+                if not pw:
+                    return False, ".env 에 ChatGPT 비밀번호가 없습니다"
+                did_pw = True
+                _insert_into_input(tab, "input[type=password], input[name=password]", pw)
+                time.sleep(0.4)
+                _click_button_by_text(tab, r"^(계속|Continue)$")
+        if ("email-verification" in url or "인증 코드" in text or "verification code" in text.lower()) and not did_code:
+            has_code_box = tab.js(
+                "!![...document.querySelectorAll('input')].find(x=>x.type!=='hidden'&&x.getBoundingClientRect().width>0)"
+            )
+            if has_code_box:
+                did_code = True
+                code, why = _fetch_openai_code_imap(email_addr, vals, started, wait=90)
+                if not code:
+                    return False, why or "인증 코드를 받지 못했습니다"
+                _insert_into_input(tab, "input[name=code], input[type=text], input[inputmode=numeric], input", code)
+                time.sleep(0.4)
+                _click_button_by_text(tab, r"^(계속|Continue)$")
+    return False, "로그인 완료 대기 시간 초과"
+
+
+def login(*, account: str = "", use_google: bool = False, visible: bool = False) -> str:
+    """전용 Chrome(9224) 으로 chatgpt.com 로그인 상태를 확인하고, 필요 시 자동 로그인한다."""
+    started_here = start_chrome(visible=visible, url=CHATGPT)
+    req = urllib.request.Request(BASE + "/json/new?" + urllib.parse.quote(CHATGPT, safe=":/?=&"), method="PUT")
+    with urllib.request.urlopen(req, timeout=10) as r:
+        target = json.loads(r.read())
+    tab = CDP(target["webSocketDebuggerUrl"])
+    logged_in_ok = False
+    try:
+        tab.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
+        tab.call("Page.enable")
+        tab.call("Runtime.enable")
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            url = tab.js("location.href") or ""
+            body = tab.js("document.body?.innerText || ''") or ""
+            sess = _session_info(tab)
+            if sess.get("hasToken") or (sess.get("email") and not _has_login_button(tab)):
+                email_shown = sess.get("email", "")
+                head = email_shown.split("@")[0] if "@" in email_shown else (sess.get("name") or "계정")
+                logged_in_ok = True
+                return f"이미 로그인됨: {head}"
+            if _has_login_button(tab) or "auth.openai.com" in url or len(body.strip()) > 30:
+                break
+            time.sleep(0.5)
+
+        if use_google:
+            if _has_login_button(tab):
+                _click_button_by_text(tab, r"^(로그인|Log in)$")
+                time.sleep(1.5)
+            ok, reason = _try_google_login(tab, account)
+        else:
+            memo_email, vals = _pick_imap_memo(account)
+            if memo_email:
+                ok, reason = _try_memo_login(tab, memo_email, vals)
+            else:
+                if _has_login_button(tab):
+                    _click_button_by_text(tab, r"^(로그인|Log in)$")
+                    time.sleep(1.5)
+                ok, reason = _try_google_login(tab, account)
+
+        if not ok:
+            _save_debug(tab, "login-needed")
+            raise LoginRequiredError(f"NEED_LOGIN: {reason}")
+        time.sleep(2.5)
+        sess = _session_info(tab)
+        email_shown = sess.get("email", "")
+        head = email_shown.split("@")[0] if "@" in email_shown else (sess.get("name") or "계정")
+        logged_in_ok = True
+        return f"로그인 완료: {head}"
+    finally:
+        try:
+            if started_here and logged_in_ok:
+                tab.call("Browser.close")
+        except Exception:
+            pass
+        try:
+            tab.ws.close()
+        except Exception:
+            pass
+        if not (started_here and logged_in_ok):
+            try:
+                urllib.request.urlopen(urllib.request.Request(BASE + "/json/close/" + target["id"], method="PUT"), timeout=3).close()
+            except OSError:
+                pass
+
+
+def generate_image(prompt: str, out: str | Path, timeout: float = DEFAULT_TIMEOUT) -> Path:
+    """새 대화에서 그림 지시문을 보내고, 완성된 원본 해상도 그림을 PNG 로 저장한다."""
+    if not (prompt or "").strip():
+        raise ValueError("지시문이 비어 있습니다.")
+    out_path = resolve_out_path(out)
+    try:
+        start_chrome()
+        req = urllib.request.Request(BASE + "/json/new?" + urllib.parse.quote(CHATGPT_IMAGES, safe=":/?=&"), method="PUT")
+        with urllib.request.urlopen(req, timeout=10) as r:
+            target = json.loads(r.read())
+    except OSError as exc:
+        raise ChatGPTWebError(f"전용 Chrome 탭을 열지 못했습니다: {exc}") from exc
+
+    tab = CDP(target["webSocketDebuggerUrl"], timeout=20)
+    try:
+        tab.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
+        tab.call("Page.enable")
+        tab.call("Runtime.enable")
+
+        # 1. 인증 및 입력칸 확인
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            url = tab.js("location.href") or ""
+            ready_state = tab.js("document.readyState") or ""
+            body = tab.js("document.body?.innerText || ''") or ""
+            sess = _session_info(tab) if "chatgpt.com" in url else {}
+            has_sess = bool(sess.get("hasToken") or sess.get("email"))
+            sess_known_empty = False if (sess.get("ok") and not has_sess and ready_state == "complete") else None
+            has_login_btn = _has_login_button(tab)
+            if "auth.openai.com" in url or "accounts.google.com" in url:
+                shot = _save_debug(tab, "login-required")
+                raise LoginRequiredError(
+                    "ChatGPT에 로그인되어 있지 않습니다. `python chatgpt_web.py login`으로 로그인하세요."
+                    + (f" 진단 그림: {shot}" if shot else "")
+                )
+            if "chatgpt.com" in url and ready_state == "complete" and login_required(
+                url, body, has_session=(True if has_sess else sess_known_empty), has_login_button=has_login_btn
+            ):
+                shot = _save_debug(tab, "login-required")
+                raise LoginRequiredError(
+                    "ChatGPT에 로그인되어 있지 않습니다. `python chatgpt_web.py login`으로 로그인하세요."
+                    + (f" 진단 그림: {shot}" if shot else "")
+                )
+            _raise_for_text(body)
+            ready = tab.js(
+                "!![...document.querySelectorAll('#prompt-textarea, [contenteditable=true], textarea')].find(e=>e.getBoundingClientRect().width>0)"
+            )
+            if ready and has_sess:
+                break
+            time.sleep(0.5)
+        else:
+            shot = _save_debug(tab, "composer-timeout")
+            raise ChatGPTWebError("ChatGPT 그림 입력칸을 찾지 못했습니다." + (f" 진단 그림: {shot}" if shot else ""))
+
+        # 2. 기준선(기존 템플릿 썸네일 등) 기록 — 절대 템플릿 그림을 고르지 않기 위함
+        baseline_srcs = set(
+            tab.js("[...document.querySelectorAll('img')].map(i => i.currentSrc || i.src || '').filter(Boolean)") or []
+        )
+
+        # 3. 지시문 입력 (CDP Input.insertText, 화면·클립보드 조작 없음)
+        focused = tab.js(
+            """(() => {
+                const el = [...document.querySelectorAll('#prompt-textarea, [contenteditable=true], textarea')].find(e => e.getBoundingClientRect().width > 0);
+                if (!el) return false;
+                el.focus();
+                if (el.tagName === 'TEXTAREA') {
+                    el.value = '';
+                } else {
+                    const sel = window.getSelection();
+                    const range = document.createRange();
+                    range.selectNodeContents(el);
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                }
+                return true;
+            })()""",
+            user_gesture=True,
+        )
+        if not focused:
+            raise ChatGPTWebError("ChatGPT 입력칸에 초점을 주지 못했습니다.")
+        tab.call("Input.insertText", {"text": prompt.strip()})
+        time.sleep(0.6)
+
+        # 4. 보내기 단추 누르기
+        sent = tab.js(
+            """(() => {
+                const selectors = [
+                    '[data-testid="send-button"]',
+                    'button[aria-label*="메시지 보내기"]',
+                    'button[aria-label*="보내기"]',
+                    'button[aria-label*="Send"]',
+                    'form button[type="submit"]',
+                ];
+                for (const sel of selectors) {
+                    const b = [...document.querySelectorAll(sel)].find(x => {
+                        const r = x.getBoundingClientRect();
+                        return r.width > 0 && r.height > 0 && !x.disabled;
+                    });
+                    if (b) { b.click(); return true; }
+                }
+                return false;
+            })()""",
+            user_gesture=True,
+        )
+        if not sent:
+            shot = _save_debug(tab, "send-missing")
+            raise ChatGPTWebError("ChatGPT 보내기 단추를 찾지 못했습니다." + (f" 진단 그림: {shot}" if shot else ""))
+
+        # 5. 생성 완료 대기 (흐린 미리보기·스트리밍 중 썸네일 제외)
+        end = time.monotonic() + timeout
+        last_candidate: tuple[str, int, int] | None = None
+        stable_since: float | None = None
+        idle_without_image_since: float | None = None
+
+        while time.monotonic() < end:
+            state = tab.js(
+                """((baseline) => {
+                    const baseSet = new Set(baseline);
+                    const stopBtn = !![...document.querySelectorAll(
+                        '[data-testid="stop-button"], button[aria-label*="중지"], button[aria-label*="Stop"]'
+                    )].find(x => x.getBoundingClientRect().width > 0);
+                    const assistantTurns = [...document.querySelectorAll('[data-message-author-role="assistant"]')];
+                    const turns = assistantTurns.length
+                        ? assistantTurns
+                        : [...document.querySelectorAll('article')].filter(a => !a.querySelector('[data-message-author-role="user"]') && !(a.innerText || '').startsWith('나의 말'));
+                    const assistantText = turns.map(t => t.innerText || '').join('\\n');
+                    const bannerText = [...document.querySelectorAll('[role="alert"], [data-testid*="toast"], [class*="error"], [class*="limit"]')]
+                        .map(e => e.innerText || '').join('\\n');
+                    const generatingText = /(이미지 생성 중|Creating image|Getting started|이미지를 생성하고|Generating image)/i.test(assistantText);
+
+                    const imgs = [...document.querySelectorAll('img')]
+                        .filter(img => {
+                            const src = img.currentSrc || img.src || '';
+                            if (!src || baseSet.has(src)) return false;
+                            if (src.startsWith('data:image/svg')) return false;
+                            if (/avatar|profile|favicon/i.test(src + ' ' + (img.alt || ''))) return false;
+                            if (!img.complete || img.naturalWidth < 256 || img.naturalHeight < 256) return false;
+                            const st = getComputedStyle(img);
+                            if (st.display === 'none' || st.visibility === 'hidden') return false;
+                            if ((st.filter || '').includes('blur(')) return false;
+                            if (parseFloat(st.opacity || '1') < 0.9) return false;
+                            // /images 템플릿 카드가 아닌 대화 영역 또는 생성 결과 영역 우선
+                            const inTurn = !!(img.closest('[data-message-author-role="assistant"], article, [data-testid*="image"], main'));
+                            return inTurn;
+                        })
+                        .map(img => ({
+                            src: img.currentSrc || img.src || '',
+                            w: img.naturalWidth,
+                            h: img.naturalHeight,
+                            area: img.naturalWidth * img.naturalHeight,
+                            inAssistant: !!img.closest('[data-message-author-role="assistant"], article'),
+                        }))
+                        .sort((a, b) => (b.inAssistant - a.inAssistant) || (b.area - a.area));
+
+                    return {
+                        url: location.href,
+                        busy: stopBtn || generatingText,
+                        assistantText,
+                        bannerText,
+                        turnsCount: turns.length,
+                        best: imgs[0] || null,
+                    };
+                })(""" + json.dumps(list(baseline_srcs)) + ")"
+            )
+            if not isinstance(state, dict):
+                time.sleep(1.0)
+                continue
+
+            combined_msg = "\n".join(filter(None, [state.get("bannerText", ""), state.get("assistantText", "")]))
+            if combined_msg:
+                _raise_for_text(combined_msg)
+
+            best = state.get("best")
+            busy = bool(state.get("busy"))
+            if best and not busy:
+                cand = (best["src"], int(best["w"]), int(best["h"]))
+                if cand != last_candidate:
+                    last_candidate = cand
+                    stable_since = time.monotonic()
+                elif stable_since and (time.monotonic() - stable_since >= 2.5):
+                    # 6. 페이지 안에서 fetch(..., {credentials:'include'}) -> base64 로 원본 받기
+                    b64 = tab.js(
+                        f"""(async () => {{
+                            const src = {json.dumps(best["src"])};
+                            if (src.startsWith('data:')) {{
+                                const idx = src.indexOf(',');
+                                return idx >= 0 ? src.slice(idx + 1) : '';
+                            }}
+                            let resp;
+                            try {{
+                                resp = await fetch(src, {{credentials: 'include'}});
+                                if (!resp.ok) throw new Error('status ' + resp.status);
+                            }} catch (e) {{
+                                resp = await fetch(src);
+                                if (!resp.ok) throw new Error('status ' + resp.status);
+                            }}
+                            const buf = await resp.arrayBuffer();
+                            const bytes = new Uint8Array(buf);
+                            let bin = '';
+                            const chunk = 0x8000;
+                            for (let i = 0; i < bytes.length; i += chunk) {{
+                                bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+                            }}
+                            return btoa(bin);
+                        }})()"""
+                    )
+                    if not b64:
+                        raise GenerationFailedError("생성된 그림 데이터를 가져오지 못했습니다.")
+                    raw_bytes = base64.b64decode(b64)
+                    saved_path, size_bytes, px_w, px_h = save_image_bytes(raw_bytes, out_path)
+                    return saved_path
+                idle_without_image_since = None
+            else:
+                last_candidate = None
+                stable_since = None
+                if not busy and state.get("turnsCount", 0) > 0 and (state.get("assistantText") or "").strip():
+                    if idle_without_image_since is None:
+                        idle_without_image_since = time.monotonic()
+                    elif time.monotonic() - idle_without_image_since > 15:
+                        snippet = re.sub(r"\s+", " ", state["assistantText"]).strip()[:120]
+                        raise GenerationFailedError(f"그림이 생성되지 않았습니다: {snippet}")
+                else:
+                    idle_without_image_since = None
+            time.sleep(1.0)
+
+        raise GenerationFailedError(f"{timeout:g}초 안에 그림 생성이 끝나지 않았습니다.")
+    except ChatGPTWebError as exc:
+        if "진단 그림:" in str(exc):
+            raise
+        shot = _save_debug(tab, "failure")
+        detail = f" 진단 그림: {shot}" if shot else ""
+        raise type(exc)(f"{exc}{detail}") from exc
+    finally:
+        try:
+            tab.ws.close()
+        except Exception:
+            pass
+        try:
+            urllib.request.urlopen(urllib.request.Request(BASE + "/json/close/" + target["id"], method="PUT"), timeout=3).close()
+        except OSError:
+            pass
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="ChatGPT 웹 CDP 그림 생성")
+    subs = parser.add_subparsers(dest="cmd", required=True)
+
+    login_p = subs.add_parser("login", help="전용 Chrome ChatGPT 로그인 확인 및 자동 로그인")
+    login_p.add_argument("--account", default="", help="로그인할 메일 또는 앞부분(선택)")
+    login_p.add_argument("--google", action="store_true", help="Google 로 계속하기 사용")
+    login_p.add_argument("--visible", action="store_true", help="창을 화면에 띄워 열기")
+
+    img_p = subs.add_parser("image", help="새 대화에서 그림 생성 후 PNG 저장")
+    img_p.add_argument("--prompt-file", required=True, help="UTF-8 그림 지시문 파일")
+    img_p.add_argument("--out", required=True, help="저장할 PNG 파일 경로")
+    img_p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="대기 제한(초)")
+
+    args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+
+    try:
+        if args.cmd == "login":
+            msg = login(account=args.account, use_google=args.google, visible=args.visible)
+            print(msg)
+            return 0
+        prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig")
+        saved = generate_image(prompt, args.out, timeout=args.timeout)
+        fmt, width, height = inspect_image_bytes(saved.read_bytes())
+        size_bytes = saved.stat().st_size
+        print(f"저장 완료: {saved} ({size_bytes} bytes, {width}x{height}, {fmt})")
+        return 0
+    except LoginRequiredError as exc:
+        msg = str(exc)
+        print(msg if msg.startswith("NEED_LOGIN:") else f"NEED_LOGIN: {msg}", file=sys.stderr if not msg.startswith("NEED_LOGIN:") else sys.stdout)
+        return exc.exit_code
+    except ChatGPTWebError as exc:
+        print(f"오류: {exc}", file=sys.stderr)
+        return exc.exit_code
+    except (OSError, ValueError) as exc:
+        print(f"오류: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

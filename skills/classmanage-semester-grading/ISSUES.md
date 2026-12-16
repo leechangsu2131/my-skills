@@ -70,6 +70,7 @@
 - **노하우**: → [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §7
 - **증상**: `els_sdlbg00_m01`(누가기록)은 학생마다 행 추가(`btnAdd`) + 학생별 저장(`btnSaveStu`)이라 다른 화면과 방식이 다름.
 - **해결/조치**: 1학기 `_scratch/neis_cumulative_record_writer.py`(내 문서 my-skills-data) 를 이 스킬의 CDP 방식으로 옮기면 됨 — 같은 날짜·내용 중복 검사 포함.
+- **2026-12-16 진행**: 선생님 "누가기록을 해야 하는 것도 필요한데" → `neis_grading.py cumulative` 로 옮김: 읽기(백업 json·md), `--in 초안\누가기록.md` 미리보기([확인] 학생의 `- (M/D) 글` 줄 중 나이스에 같은 날짜·글이 없는 것만), `--apply` 는 학생마다 행 추가 → 학생별 저장 → 다시 읽어 확인. 읽기·미리보기는 실제 나이스에서 확인(19명 1학기 38건). **저장은 아직 실제로 안 해 봄**(선생님 확인 대기).
 - **관련 파일**: `scripts/neis_grading.py`
 
 ### ISSUE-002: 출판사 사이트의 수행평가지 자동 받기 없음 (2026-12-02)

@@ -499,6 +499,7 @@ def text_marks(out: Path) -> dict:
     res = {"comments": {s: mark(last(f"comments_{s}"), bs) for s, bs in com.items() if s}}
     res["behavior"] = mark(last("behavior_"), blocks("행동특성.md"))
     res["creative"] = mark(last("creative_"), blocks("창체.md"))
+    res["cumulative"] = mark(last("cumulative"), blocks("누가기록.md"))
     return res
 
 
@@ -591,7 +592,9 @@ def cmd_roadmap(args, term):
     L += ["- [ ] 전 과목 입력 뒤 나이스 [교과학습발달상황] 조회 → {일괄저장}(1, 2학기) — 해야 학생부에 반영", "",
           "## 3. 행동특성 및 종합의견 — 언제든(성취수준과 무관)", "",
           behavior_line, "",
-          f"- [{tm['behavior'][0]}] 초안 → 확인표 → [확인] → 점검 → 미리보기 → 입력{tm['behavior'][1]}", "",
+          f"- [{tm['behavior'][0]}] 초안 → 확인표 → [확인] → 점검 → 미리보기 → 입력{tm['behavior'][1]}",
+          # 2026-12-16: 학기말에 선생님이 "누가기록을 해야 하는 것도 필요한데" — 순서표에 없어서 빠질 뻔함
+          f"- [{tm['cumulative'][0]}] **누가기록**(행발 문장을 받쳐 주는 날짜별 관찰, 있었던 생활지도 포함) → `초안/누가기록.md` → `neis_grading.py cumulative --in …`{tm['cumulative'][1]}", "",
           "## 4. 창의적 체험활동 — 언제든", "",
           creative_line.replace("- [ ]", f"- [{tm['creative'][0]}]", 1) + tm["creative"][1],
           "- [ ] 동아리 하위 봉사활동 일괄등록·학교스포츠클럽 정보 가져오기 확인", "",

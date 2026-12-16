@@ -1,11 +1,11 @@
 # 스킬 카탈로그
 
 > 이 파일은 `python tools/build_catalog.py`로 자동 생성된다. 직접 고치지 말고 각 스킬의 `SKILL.md` 앞머리(`metadata`)를 고친 뒤 다시 실행한다.
-> 생성일: 2026-12-15 · 스킬 71개
+> 생성일: 2026-12-16 · 스킬 72개
 
 ## 빠른 찾기
 
-- [🏫 학교 행정](#학교-행정) — 12개
+- [🏫 학교 행정](#학교-행정) — 13개
 - [📝 학생 기록·평가](#학생-기록평가) — 12개
 - [📚 수업·교사 도구](#수업교사-도구) — 11개
 - [🌐 홈페이지](#홈페이지) — 1개
@@ -27,6 +27,7 @@
 | `admin-school-budget` | 🔧 개발 | v0.1.0 | 올해 본예산 편성 내역 + 마지막 추경 요구서 + 차년도 연수자료(hwp)로 내 사업의 본예산 요구서 초안과 확인할 점을 만든다. | [SKILL](skills/admin-school-budget/SKILL.md) · [이슈](skills/admin-school-budget/ISSUES.md) 🔵1 |
 | `admin-school-facility` | 🔧 개발 | 0.3.0 | 구글 시트로 학교 기물 대장·공간(특별실·강당 등) 교시별 사용 신청·기물 대여를 관리하고, 3D 건물 화면으로 현황을 보여 주는 Apps Script 웹앱을 만든다. 반납 알림(웹앱 배너·선택 메일)과 대여 통계도 있고, 카카오톡 챗봇(스쿨투두 채널 공유)으로 대여·반납·예약도 된다. | [SKILL](skills/admin-school-facility/SKILL.md) · [이슈](skills/admin-school-facility/ISSUES.md) 🔵2 |
 | `admin-teacher-evaluation` | 🔧 개발 | v0.1.0 | 학년말 교사 다면평가 서류(자기실적평가서·정량평가표 자기 점검)를 학교 기준안과 지난해 자기실적평가서로 작업자에게 맡겨 만들고, 빈칸은 나이스 등에서 찾아 채운다. | [SKILL](skills/admin-teacher-evaluation/SKILL.md) · [이슈](skills/admin-teacher-evaluation/ISSUES.md) 🔵1 |
+| `admin-yearend-forms` | 🔧 개발 | v0.1.0 | 연말 교사 개인 서식(담임·업무 희망서 등 hwpx)을 나이스 인사기록(기본사항)에서 읽은 내 정보로 채우고, 나이스에 없거나 선생님이 정할 칸만 【 】로 남긴다. | [SKILL](skills/admin-yearend-forms/SKILL.md) · [이슈](skills/admin-yearend-forms/ISSUES.md) |
 | `school-todo-kakao` | ✅ 운영 | - | 학교 공용 일정 시트와 내가 직접 적은 할 일을 **내 일정DB 시트 한 곳**에 모으고, 평일 아침마다 그날 일정을 카카오톡 **나에게 보내기**로 알려 주는 작은 파이썬 프로그램입니다. | [SKILL](skills/school-todo-kakao/SKILL.md) · [이슈](skills/school-todo-kakao/ISSUES.md) 🔵3 · [README](skills/school-todo-kakao/README.md) |
 
 ## 학생 기록·평가
@@ -34,7 +35,7 @@
 | 스킬 | 상태 | 버전 | 할 수 있는 일 | 문서 |
 |---|---|---|---|---|
 | `classmanage-evaluate-to-neis` | ✅ 운영 | - | Markdown 성취수준 배정표를 읽어 NEIS 입력 자료를 준비하고, 확인·시험 실행 뒤 입력 자동화를 수행한다. | [SKILL](skills/classmanage-evaluate-to-neis/SKILL.md) · [이슈](skills/classmanage-evaluate-to-neis/ISSUES.md) |
-| `classmanage-exam-grader` | ✅ 운영 | - | 로컬 시험 채점 워크스테이션. 템플릿 정렬, 학생 PDF 묶음 처리, 교사 검토, 피드백 표시 PDF 생성을 지원한다. | [SKILL](skills/classmanage-exam-grader/SKILL.md) · [이슈](skills/classmanage-exam-grader/ISSUES.md) · [README](skills/classmanage-exam-grader/README.md) |
+| `classmanage-exam-grader` | ✅ 운영 | - | 로컬 시험 채점 워크스테이션. 템플릿 정렬, 학생 PDF 묶음 처리, 교사 검토, 피드백 표시 PDF 생성을 지원한다. | [SKILL](skills/classmanage-exam-grader/SKILL.md) · [이슈](skills/classmanage-exam-grader/ISSUES.md) 🔵1 · [README](skills/classmanage-exam-grader/README.md) |
 | `classmanage-exam-graderV2` | ✅ 운영 | - | 로컬 웹 도구로 시험지와 답안을 정렬하고 문항 영역/OCR/자동 채점을 거쳐 교사 검토 및 마킹 PDF를 만든다. | [SKILL](skills/classmanage-exam-graderV2/SKILL.md) · [이슈](skills/classmanage-exam-graderV2/ISSUES.md) · [README](skills/classmanage-exam-graderV2/README.md) |
 | `classmanage-iscream-evaluate` | ✅ 운영 | - | Supabase의 학생 관찰 기록 및 평가 문장을 바탕으로 i-Scream 과목별 평가 페이지 입력을 자동화한다. | [SKILL](skills/classmanage-iscream-evaluate/SKILL.md) · [이슈](skills/classmanage-iscream-evaluate/ISSUES.md) |
 | `classmanage-notion-sync` | ✅ 운영 | - | Notion 데이터베이스의 레코드와 속성을 Supabase 테이블로 옮긴다. | [SKILL](skills/classmanage-notion-sync/SKILL.md) · [이슈](skills/classmanage-notion-sync/ISSUES.md) |
@@ -98,9 +99,9 @@
 | 스킬 | 상태 | 버전 | 할 수 있는 일 | 문서 |
 |---|---|---|---|---|
 | `ego-browser` | 🔧 개발 | - | Ego Lite의 `ego-browser` CLI로 브라우저를 조작하고, 사용자 탭과 관리형 TaskSpace 창의 차이를 확인하며 작업 기록·스크린샷을 과업별 폴더에 정리한다. | [SKILL](skills/ego-browser/SKILL.md) · [이슈](skills/ego-browser/ISSUES.md) · [README](skills/ego-browser/README.md) |
-| `util-ai-delegate` | 🔧 개발 | v0.1.0 | Codex와 Antigravity CLI 계정을 관리하고 사용량 제한이 생기면 다음 계정으로 작업을 이어 맡긴다. | [SKILL](skills/util-ai-delegate/SKILL.md) · [이슈](skills/util-ai-delegate/ISSUES.md) 🔵12 |
+| `util-ai-delegate` | 🔧 개발 | v0.1.0 | Codex와 Antigravity CLI 계정을 관리하고 사용량 제한이 생기면 다음 계정으로 작업을 이어 맡긴다. | [SKILL](skills/util-ai-delegate/SKILL.md) · [이슈](skills/util-ai-delegate/ISSUES.md) 🔵13 |
 | `util-bat-launcher` | 🔧 개발 | v0.3.0 | 저장소의 모든 bat·cmd 를 분야·스킬별로 모아 보여 주고 더블클릭으로 실행하는 실행기. 찾기, 즐겨찾기, 최근 실행, 실행 중인 것 보기·끄기, 아침 묶음 한꺼번에 켜기, 바탕화면 바로가기. | [SKILL](skills/util-bat-launcher/SKILL.md) · [이슈](skills/util-bat-launcher/ISSUES.md) 🔵2 |
-| `util-chrome-profiles` | 🔧 개발 | v0.1.0 | Chrome·Edge 프로필을 그룹으로 묶어 클릭으로 열고, 열린 창을 미리보기로 보며 일괄 입력·변화 없음 감시·타이머 알림을 주는 Windows 앱. 로그인 상태는 그대로 유지된다. | [SKILL](skills/util-chrome-profiles/SKILL.md) · [이슈](skills/util-chrome-profiles/ISSUES.md) 🔵90 · [노하우](skills/util-chrome-profiles/KNOWHOW.md) |
+| `util-chrome-profiles` | 🔧 개발 | v0.1.0 | Chrome·Edge 프로필을 그룹으로 묶어 클릭으로 열고, 열린 창을 미리보기로 보며 일괄 입력·변화 없음 감시·타이머 알림을 주는 Windows 앱. 로그인 상태는 그대로 유지된다. | [SKILL](skills/util-chrome-profiles/SKILL.md) · [이슈](skills/util-chrome-profiles/ISSUES.md) 🔵93 · [노하우](skills/util-chrome-profiles/KNOWHOW.md) |
 | `util-discord-memo` | ✅ 운영 | - | Discord 메모 채널의 내용을 요약해 공지/리포트로 정리하는 대화형 워크플로를 설명한다. | [SKILL](skills/util-discord-memo/SKILL.md) · [이슈](skills/util-discord-memo/ISSUES.md) |
 | `util-edusearch-main` | ✅ 운영 | - | 인디스쿨·수업나누리 등에서 수집한 교육 자료를 내 PC의 로컬 검색 DB로 모아 한 번에 검색하는 개인용 스크래퍼+검색 시스템. | [SKILL](skills/util-edusearch-main/SKILL.md) · [이슈](skills/util-edusearch-main/ISSUES.md) · [README](skills/util-edusearch-main/README.md) |
 | `util-map-time` | ✅ 운영 | - | Kakao 지도 기반 로컬 웹 앱. Excel 장소의 이동 거리·시간, 다대다 경로, 중간지점 및 경유지 비교를 제공한다. | [SKILL](skills/util-map-time/SKILL.md) · [이슈](skills/util-map-time/ISSUES.md) · [README](skills/util-map-time/README.md) |
@@ -110,7 +111,7 @@
 | `util-storagemap` | ✅ 운영 | 패키지 v2.1.0; README는 V3 표기 | 물건 위치와 공간별 2D 배치를 관리하는 Supabase 기반 웹앱이다. README의 V3와 `package.json` 버전 표기가 서로 다르다. | [SKILL](skills/util-storagemap/SKILL.md) · [이슈](skills/util-storagemap/ISSUES.md) · [README](skills/util-storagemap/README.md) |
 | `util-web-scraper` | 🔧 개발 | - | URL의 페이지를 수집해 EduSearch 로컬 검색 인덱스를 갱신한다. | [SKILL](skills/util-web-scraper/SKILL.md) · [이슈](skills/util-web-scraper/ISSUES.md) |
 | `util-webtoguide` | ✅ 운영 | - | 웹페이지, 특히 네이버 블로그의 글·이미지를 추출해 출처 링크가 포함된 Markdown 가이드로 변환한다. | [SKILL](skills/util-webtoguide/SKILL.md) · [이슈](skills/util-webtoguide/ISSUES.md) |
-| `util-worker-foreman` | 🔧 개발 | v0.3.0 | 작업자들의 긴 답을 그룹별 브리핑으로 뽑아 로컬 Codex·Antigravity 가 해석·답·PC 명령 실행·실기기 대리 확인까지 하고 크롬 프로필 매니저로 보낸다. 선생님 판단만 선생님 몫. | [SKILL](skills/util-worker-foreman/SKILL.md) · [이슈](skills/util-worker-foreman/ISSUES.md) 🔵6 · [노하우](skills/util-worker-foreman/KNOWHOW.md) |
+| `util-worker-foreman` | 🔧 개발 | v0.3.0 | 작업자들의 긴 답을 그룹별 브리핑으로 뽑아 로컬 Codex·Antigravity 가 해석·답·PC 명령 실행·실기기 대리 확인까지 하고 크롬 프로필 매니저로 보낸다. 선생님 판단만 선생님 몫. | [SKILL](skills/util-worker-foreman/SKILL.md) · [이슈](skills/util-worker-foreman/ISSUES.md) 🔵11 · [노하우](skills/util-worker-foreman/KNOWHOW.md) |
 | `workflow-hub-main` | ✅ 운영 | - | Antigravity(기획)→Cursor(구현)→Codex(점검) 삼각 협업과 GitHub 중심 AI 워크플로우 규칙·프로젝트 템플릿 모음. | [SKILL](skills/workflow-hub-main/SKILL.md) · [이슈](skills/workflow-hub-main/ISSUES.md) · [README](skills/workflow-hub-main/README.md) |
 
 ## 범례

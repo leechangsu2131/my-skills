@@ -44,6 +44,7 @@
 - **숨은 MDI 탭 뒤의 화면**은 그리드 DOM 크기가 0이라 셀을 못 찾는다 → 앱 인스턴스가 있어도 먼저 그 MDI 를 활성화한다. (from-neis#002)
 - **한 화면을 열면 같은 탭의 다른 화면이 닫힐 수 있다**(교과학습발달상황을 열자 학기말종합의견이 닫힘) → 명령마다 필요한 화면을 먼저 연다. (진행기록 12-04)
 - **화면 닫기**: `Index.lookup('mdiCn').removeTabItem(item)`. (neis-bot#017)
+- **나의메뉴 화면**(복무·인사기록·급여·연말정산 등 `AMCMC…`)은 `dsAllMenu` 에 없어 `doOpenMenuToMdi` 를 불러도 **아무 일도 안 일어난다**(오류도 없음) → Index 의 `snavMyMn`(나의메뉴 트리)에서 `getItemByValue(메뉴ID)` 로 항목을 찾아 그 `item-click` 처리기를 `{item, control}` 로 부른다(안에서 `doOpenNoMenu(CALL_PAGE, MENU_NM)`). 나의메뉴 전체 목록은 `snavMyMn.getItems()`. (yearend#001)
 - 메뉴 글자에는 숨은 접근성 문구(`체육 0단계 메뉴항목`)가 붙어 있다 → 첫 줄에서 `\s*\d단계.*$` 를 지우고 비교. fixed 요소는 `offsetParent` 가 null 이니 보이는지는 `getClientRects()` 로. (neis-bot#011-1)
 
 ## §3. 화면 읽기
@@ -124,6 +125,7 @@
 | 개인출장관리 | `AMCMC40046` | `srv_mymmm03_m00`, 팝업 `p00` | 목적은 짧게, 행 선택 뒤 승인요청 | neis-bot#009, admin-neis-bot SKILL.md 2 |
 | 개인근무상황관리 | — | `srv_mymmm00_m00`(신청 `p00`) | `dsMain`. 일일근무상황조회 `srv_mymmm01_m00` 로 다른 교원 출장 패턴 역추적 | neis-bot#015, `references/duty-calendar-extension-analysis.md` |
 | 개인정보변경신청 > 연수 | `AMCMC50044` | — | 연수 이수실적 등록 | admin-neis-bot SKILL.md 1 |
+| 인사기록 > 기본사항(인사기록카드, 읽기) | `AMCMC50043` | `tps_hrdmm00_m00`, 탭 임베디드 `tps_hrdhr00_t01`(개인신상)·`t10`(자격면허)·`hr07_t05`(가족)·`hr07_t22`(경력) | 나의메뉴라 `snavMyMn` 처리기로 연다(§2). 머리 `dmPbass`(성명·직위·최초임용일). 탭 23개는 `tbMain.setSelectedTabItem` 뒤 몇 초 지나야 탭 앱 `dsMain` 이 찬다. 교직 경력 합은 경력 탭 `dmSearch.resultGigan`('N년 M월 D일', 오늘까지·휴직 반영). 주민번호 열(`userRrno`·`famRrno`)은 읽지 않는다 | yearend#001 |
 | 명렬표출력 / 학부모서비스승인관리 | `AMELS40038` / `AMELS40004` | `els_srgbm02_m00` / `els_sdlpa00_m00` | 다운로드 사유 팝업 `privateCmtPop` | neis-bot#010 |
 | 학생선수관리·출결·학교장확인서 | — | — | 학생찾기 팝업 `phe_pheam07_p02` 는 학년 콤보 필수 | `references/student-athlete-workflow.md`, neis-bot#011 |
 | PAPS 입력누락·입력마감·측정마감·통계/제출 | `AMPAP40008`·`40011`·`40012`·`40031` | `pap_els…` | 결재 완료 전엔 [제출] 숨김(정상) | `references/paps-submission-workflow.md`, neis-bot#006·#007 |
@@ -187,6 +189,7 @@
 | 가상 스크롤 그리드 전부 읽기 | `skills/admin-neis-bot/neis_collect_semester_timetable.py` (Selenium — 탭 고르기는 위 `Tab` 방식으로 바꿔 쓸 것, neis-bot#014) | 2학기 초 시간표 작업(`semester-start-timetable-exploration.md`) |
 | 개인정보 다운로드 사유 팝업 | `skills/admin-neis-bot/submit_download_reason.py`, `export_student_roster.py` | 2026-11-23 |
 | 읽기 전용 조회 두 화면 모아 보기 | `skills/admin-neis-bot/neis_afternoon_duty_dates.py` | 2026-12-04 |
+| 나의메뉴 화면 열기·인사기록 탭 읽기(읽기 전용) | `skills/admin-yearend-forms/neis_me.py` — `open_screen`, `read_tab`, `career_until` | 2026-12-16 실사용 |
 | 나이스 밖 일반 사이트의 내 탭 하나 다루기 | `skills/_shared/cdp_tab.py`(이미 있는 범용 도우미 — 나이스 전용 동작은 넣지 않는다) | — |
 
 참고 구현이 바뀌거나 더 나은 예가 생기면 이 표를 고친다.

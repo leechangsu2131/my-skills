@@ -32,6 +32,19 @@ Edge 프로필은 트리에 `Edge · 이름` 으로 보이고 Chrome 프로필�
 ### Gemini 웹에 그림·PDF 맡기기 (CDP)
 
 `python gemini_web.py login [--account 메일앞부분]`은 전용 `%LOCALAPPDATA%\my-skills\chrome-gemini` 프로필을 포트 9223으로 열어 첫 로그인 화면을 띄운다. 계정 선택은 Gemini 주소의 `/u/<순번>/app`을 쓴다(기본 계정은 `0`). `python gemini_web.py ask --account <순번> --file <그림/PDF> --prompt-file <UTF-8 지시문> --out <결과>`로 보낸다. 여러 파일은 `--file`을 반복한다. `ask(account, files, prompt)`도 제공한다. `websocket-client`가 필요하다. CDP에서 로그인 화면을 먼저 판별하고, 파일 업로드 메뉴를 누른 뒤 `Page.fileChooserOpened` 이벤트를 받아 파일을 지정한다. 운영체제 파일 창은 열지 않는다. 화면·키보드·마우스·클립보드는 사용하지 않는다.
+
+### ChatGPT 웹으로 그림 만들기 (CDP)
+
+전용 `%LOCALAPPDATA%\my-skills\chrome-chatgpt` 프로필과 포트 `9224`를 쓴다(9222·9223과 분리, 화면·키보드·마우스·클립보드 미사용).
+
+```powershell
+python chatgpt_web.py login
+python chatgpt_web.py image --prompt-file 지시문.txt --out out.png [--timeout 600]
+```
+
+- `login`: 로그인 여부를 판별해 출력하고, 미로그인 시 `util-ai-delegate` 메모 계정(이메일·비밀번호·IMAP 메일 코드) 또는 Google 로그인을 시도한다. 사람 확인이 필요하면 `NEED_LOGIN: <까닭>`을 출력하고 종료 코드 `3`으로 끝낸다(비밀번호·코드 출력 금지).
+- `image`: 새 그림 대화(`chatgpt.com/images/`)에서 지시문을 보내 완성된 원본 그림을 PNG로 저장하고 파일 크기·픽셀을 출력한다. `generate_image(prompt, out, timeout)` 함수도 제공한다.
+- 한도·오류 구분: 사용량 한도(`limit`·`한도`·`try again later` 등)는 종료 코드 `4`, 로그인 필요는 `3`, 생성 실패는 `2`와 한 줄 안내를 출력한다.
 ```powershell
 # 실행 (콘솔 창 없이)
 .\실행.bat

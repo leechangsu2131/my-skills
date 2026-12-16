@@ -9,6 +9,17 @@
 
 ## 🔵 진행 중
 
+### ISSUE-115: ChatGPT 웹 CDP 그림 생성 — 9224 전용 프로필·메모 로그인·원본 PNG 받기 (2026-12-16)
+- **경위**: AIEP 3학년 도구 24개 `og:image` 제작 첫 단계로 `chatgpt.com`에 그림 지시문을 보내 원본 PNG로 저장하는 `chatgpt_web.py`(`login`·`image`·`generate_image`) 작성.
+- **알아낸 것·막힌 곳**:
+  - **Chrome 9224 디버깅 포트 거부**: `util-ai-delegate` 하위 환경처럼 `USERPROFILE`이 다른 경로로 덮어써져 있으면 Chrome 136+이 `--user-data-dir`를 주어도 `DevTools remote debugging requires a non-default data directory`로 9224 포트를 열지 않았다. `_chrome_env()`에서 `HOMEDRIVE+HOMEPATH`로 `USERPROFILE`/`HOME`을 복원해 해결.
+  - **비로그인 판별과 모달 구조**: `chatgpt.com`은 비로그인 상태에서도 `textarea#mobile-composer-prompt`가 떠 있고, 상단 `로그인` 단추를 누르면 페이지 내 모달(`input#mobile-auth-email`, `계속`)이 열린다. `generate_image` 첫 폴링에서 페이지 로딩 중(`about:blank`) `_session_info()` 실패를 비로그인으로 오판해 `readyState === "complete"` + `chatgpt.com` 확인 후 판별하게 고침.
+  - **메모 계정 IMAP 메일 코드**: `yi2131@nate.com` 로그인 시 비밀번호 대신 `auth.openai.com/email-verification`(`받은 편지함을 확인하세요`)이 먼저 떴고, Nate IMAP은 `fetch(..., '(RFC822)')`에 크기 정보만 돌려주어 `(BODY.PEEK[])`로 받아 `mail_code.code_in`으로 추출함. 로그인 직후 프로세스 강제 종료 시 쿠키가 디스크에 안 남아 `Browser.close`로 정상 종료해 유지.
+  - **그림 생성 경로·원본 저장**: 일반 채팅 대신 `chatgpt.com/images/`(`div[contenteditable=true][aria-label="새 이미지 설명"]`)에서 전송해 확실히 그림 생성으로 들어가며, 기존 템플릿 썸네일(`baseline_srcs`)과 `blur(` 필터·`stop-button` 진행 중 상태를 제외한 뒤 `fetch(src, {credentials:'include'})` → base64 → PNG 저장.
+- **시험**: `test_chatgpt_web.py` 8건 + `test_gemini_web.py` 6건 = 14 passed. `yi2131@nate.com` 계정으로 실제 1장 생성 확인(`test-multiply.png`, 1,872,953 bytes, 1733×907 PNG, 32초).
+- **남은 것**: 무료 계정 일일/시간당 그림 생성 한도 실측(이번은 1장만 시험해 미확인), 24개 일괄 생성 시 계정 순환 연동.
+- → 노하우: KNOWHOW `웹 CDP 자동화` 줄
+
 ### ISSUE-114: Gemini 웹 CDP 판독 — 화면 조작 없이 그림·PDF 맡기기 (2026-12-16)
 - **경위**: 학생 답안지 스캔(반·번호만, 이름 없음)을 여러 LLM 에 읽혀 맞춰 보기로 함(선생님 결정 12-16 — 답안 그림을 제미나이 웹에 올려도 됨, 저장소에는 안 넣음). Codex·Antigravity CLI 는 다른 일에 아끼고 제미나이 웹을 주력으로. 화면 조작(마우스·포커스·클립보드)은 다른 작업자를 막으므로 9223 판독 전용 크롬을 CDP 로 뒤에서 다룬다(9222 는 나이스용).
 - **한 것**: `gemini_web.py` `login`·`ask`(+ `ask()` 함수). 학교 계정 CDP 자동 로그인 됨(로그인 뒤 그 크롬은 '조직 관리 프로필'이 됨). 파일은 `Page.setInterceptFileChooserDialog` + `userGesture` 클릭 → `DOM.setFileInputFiles`(운영체제 파일 창 안 뜸).

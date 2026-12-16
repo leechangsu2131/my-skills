@@ -359,3 +359,91 @@ def test_codex_log_reads_rollout_and_advises(tmp_path):
     s.update(last_input=50000)
     assert "이어 가도 됨" in cl.advice(s, {"updated_at": _dt.now().timestamp()})
     assert "날이 바뀜" in cl.advice(s, {"updated_at": 1})
+
+
+def test_codex_log_show_prints_top5_big_outputs_and_total(tmp_path, monkeypatch, capsys):
+    import json as _j
+    from datetime import datetime as _dt
+    import codex_log as cl
+
+    long_cmd = "Get-Content docs/WORKER_GUIDE.md; Get-Content docs/TASKS.md; " + ("x" * 60)
+    entries = [
+        ("2026-12-16T00:17:00Z", "echo small", 5_000),
+        ("2026-12-16T00:18:00Z", "cmd-12k", 12_000),
+        ("2026-12-16T00:19:00Z", long_cmd, 48_000),
+        ("2026-12-16T00:20:00Z", "cmd-21k", 21_000),
+        ("2026-12-16T00:21:00Z", "cmd-36k", 36_000),
+        ("2026-12-16T00:22:00Z", "cmd-15k", 15_000),
+        ("2026-12-16T00:23:00Z", "cmd-63k", 63_000),
+    ]
+    rows = [
+        {"timestamp": ts, "type": "event_msg", "payload": {
+            "type": "item_completed",
+            "item": {"type": "CommandExecution", "command": cmd, "exit_code": 0, "aggregated_output": "a" * n},
+        }}
+        for ts, cmd, n in entries
+    ]
+    p = tmp_path / "rollout.jsonl"
+    p.write_text("\n".join(_j.dumps(r) for r in rows), encoding="utf-8")
+    monkeypatch.setattr(cl, "threads", lambda *a, **kw: [
+        {"id": "t1", "title": "홈페이지 한 바퀴", "rollout_path": str(p), "updated_at": _dt.now().timestamp()}
+    ])
+    cl.cmd_show("1", False)
+    out = capsys.readouterr().out
+    sec = out.split("## 큰 출력\n", 1)[1].split("\n## ", 1)[0]
+    lines = [ln for ln in sec.splitlines() if ln.strip()]
+    assert len(lines) == 6
+    assert [ln.split(" · ")[1] for ln in lines[:5]] == ["63,000자", "48,000자", "36,000자", "21,000자", "15,000자"]
+    assert len(lines[1].split(" · ")[2]) == 80
+    assert "cmd-12k" not in sec and "echo small" not in sec
+    assert lines[-1] == "명령 출력 합 20.0만 자"
+
+
+def test_is_test_or_doc_and_finish_test_only_mr(monkeypatch, tmp_path):
+    for p in ("tests/a.js", "sub/tests/b.py", "e2e/smoke.spec.js", "a.test.js", "b_test.js", "docs/TASKS.md", "README.md"):
+        assert ho.is_test_or_doc(p), p
+    for p in ("index.html", "src/app.js", "my_tests/a.js"):
+        assert not ho.is_test_or_doc(p), p
+
+    recorded = []
+    monkeypatch.setattr(ho, "group_repo", lambda g: tmp_path)
+    def fake_git(repo, *args, check=True, timeout=120):
+        if args[:2] == ("remote", "get-url"):
+            return "git@gitlab.com-homepage:changsu423/homepage.git"
+        return ""   # merged diff 가 비어 GitLab MR changes API 로 fallback
+    monkeypatch.setattr(ho, "git", fake_git)
+    monkeypatch.setattr(ho, "get_mr", lambda k, p, i: {
+        "iid": 76, "state": "merged", "sha": "head1234", "merge_sha": "abcdef123456",
+        "branch": "task/T127-tests", "url": "https://gitlab.test/mr/76", "title": "[claude-web-167] T127 시험",
+    })
+    def fake_api_get(kind, path, rest):
+        if rest.endswith("/changes"):
+            return {"changes": [
+                {"new_path": "tests/unit.test.js", "new_file": True},
+                {"new_path": "e2e/run.js"},
+                {"new_path": "docs/worklog/claude-code-T127.md"},
+            ]}
+        if rest.startswith("/pipelines?"):
+            return [{"id": 9, "status": "success"}]
+        raise AssertionError(rest)
+    monkeypatch.setattr(ho, "api_get", fake_api_get)
+    monkeypatch.setattr(ho, "site_of", lambda g: "")
+    monkeypatch.setattr(ho, "live_matches", lambda *a: pytest.fail("시험 전용 MR 은 운영 주소를 확인하지 않음"))
+    monkeypatch.setattr(ho, "record", lambda repo, tid, status, lines: (recorded.append((tid, status, lines)) or "c123456"))
+
+    ho.cmd_finish(["홈페이지", "76"])
+    tid, status, log_lines = recorded[-1]
+    assert tid == "T127"
+    assert status.startswith("완료(")
+    assert "합침 MR !76 → abcdef1, 시험 전용 — 실기기 확인 없음. 공통 시험" in status
+    assert "운영 주소 모름" not in status and "실기기 확인 ⏳" not in status
+    assert all("운영 주소 모름" not in ln and "실기기 확인 ⏳" not in ln for ln in log_lines)
+
+    # 일반 코드 MR 은 기존처럼 선생님 실기기 확인 ⏳
+    monkeypatch.setattr(ho, "git", lambda repo, *args, **kw: (
+        "git@gitlab.com-homepage:changsu423/homepage.git" if args[:2] == ("remote", "get-url")
+        else ("M\tapp.js\n" if args[:2] == ("diff", "--name-status") else "")
+    ))
+    ho.cmd_finish(["홈페이지", "76"])
+    _, normal_status, _ = recorded[-1]
+    assert normal_status.startswith("선생님(") and "선생님 실기기 확인 ⏳" in normal_status

@@ -11,8 +11,7 @@
 ## 웹 CDP 자동화 (Gemini 9223 · ChatGPT 9224, 2026-12-16)
 - Gemini: Chrome 136+ 자동화는 `%LOCALAPPDATA%\my-skills\chrome-gemini`·9223 포트, `/json/new` 는 PUT. `/u/N/app` 이 `/u/N/` 으로 튕기면 첫 동의(`Gemini와 채팅하기`→`Gemini 사용`→`확인`) 미완료. 첨부는 `+`(`업로드 및 도구`) 뒤 `userGesture=True` 로 `input[type=file].click()` 해야 `Page.fileChooserOpened` 발생(`gem-menu-item` 만으로는 안 뜸) → `DOM.setFileInputFiles`. 그림 첨부는 `uploader-file-preview`·`첨부파일 삭제` 개수로 확인(화면·포커스 조작 금지). 계정 더하기는 `AddSession` 다중 로그인 → `/u/N/app`, 짝은 `chrome-gemini-accounts.json`(같은 폴더). 처음 판독이 1초 만에 '계정 없음'이면 그 venv 에 `websocket-client` 가 있는지부터. (→ 114)
 - ChatGPT(`chatgpt_web.py`): `%LOCALAPPDATA%\my-skills\chrome-chatgpt`·9224 포트. `USERPROFILE`이 덮어써지면 Chrome 136+이 디버깅 포트를 거부하므로 `HOMEDRIVE+HOMEPATH`로 복원해 띄움. `chatgpt.com`은 비로그인에도 입력칸이 떠 `/api/auth/session`·로그인 단추로 판별(`about:blank` 로딩 중 오판 금지), Nate IMAP은 `(BODY.PEEK[])`로 코드 수신, 로그인 후 `Browser.close`로 쿠키 저장. 그림은 `/images/`(`새 이미지 설명`)에서 기준선 `img`·`blur(`·`stop-button` 제외 후 `fetch(..., {credentials:'include'})`로 원본 저장. (→ 115)
-- ChatGPT 그림 일괄(12-16, 19장 중 3장에서 막힘): **무료 계정은 하루 약 3장**, 다 쓰면 입력칸 아래 `이미지 0장을 더 생성할 수 있습니다. 사용량이 재설정되는 오후 H:MM까지…` — 못 알아보면 지시문이 안 보내진 채 timeout 까지 기다림 → 보내기 전 이 글로 코드 4, 대화(`/c/…`)가 안 생기면 30초 안에 끝. `/images/` 에는 **견본 그림(꽃·벌 등)**이 깔려 있어 한도 상태에서 그것을 결과로 저장함(97,559바이트·1024×737 4번) → 보낸 뒤 assistant 답 안의 그림만, 앞 결과와 같은 바이트면 실패. 정상 결과는 1.5~1.9MB·약 1734×907·30초대. 여러 장은 메모 계정 돌리기(5개 ≈ 하루 15장), 지시문은 그림체 공통 줄 + 장면 한 줄. 스크립트 출력은 `PYTHONIOENCODING=utf-8`(cp949 `UnicodeEncodeError`).
-- 작업자에게 고치는 일을 맡기면 계정 사용량이 중간에 다 돼 **커밋 안 된 변경이 worktree 에 남은 채** 끝날 수 있다 → 다음 지시문 첫 줄 "`git diff` 부터 읽고 이어서", 지시문은 데이터 폴더에, 남은 % 한 자리 계정으로 큰 일 시작 금지(`accounts --refresh`).
+- ChatGPT 그림 일괄(12-16, 19장 중 3장에서 막힘): **무료 계정은 하루 약 3장**, 다 쓰면 입력칸 아래 `이미지 0장을 더 생성할 수 있습니다. 사용량이 재설정되는 오후 H:MM까지…` — 못 알아보면 지시문이 안 보내진 채 timeout 까지 기다림 → 보내기 전 이 글로 코드 4, 대화(`/c/…`)가 안 생기면 30초 안에 끝. `/images/` 에는 **견본 그림(꽃·벌 등)**이 깔려 있어 한도 상태에서 그것을 결과로 저장함(97,559바이트·1024×737 4번) → 보낸 뒤 assistant 답 안의 그림만, 앞 결과와 같은 바이트면 실패. 정상 결과는 1.5~1.9MB·약 1734×907·30초대. 여러 장은 메모 계정 돌리기(5개 ≈ 하루 15장), 지시문은 그림체 공통 줄 + 장면 한 줄. 스크립트 출력은 `PYTHONIOENCODING=utf-8`(cp949 `UnicodeEncodeError`). 작업자에게 고치는 일을 맡기면 계정 사용량이 중간에 다 돼 **커밋 안 된 변경이 worktree 에 남은 채** 끝날 수 있다 → 다음 지시문 첫 줄 "`git diff` 부터 읽고 이어서", 지시문은 데이터 폴더에, 남은 % 한 자리 계정으로 큰 일 시작 금지(`accounts --refresh`).
 ## 1. 문제 보고를 받으면 — 캡처 부탁 전에 기록부터 (교사 결정 12-04)
 1. 옛 판인가: `git reflog --date=iso` 코드 받은 시각 ↔ `chrome_profiles` python 프로세스 `CreationDate`.
 2. `python state_log.py --hours 12 --name <창>` / `--at HH:MM`.
@@ -55,7 +54,6 @@
 - 읽기만 PC 변경은 `pending-<PC>.json`(그 PC 만 씀) → 담당이 `pending_applied` 로 한 번만 합침 (→ 112).
 - 통째로 덮어쓰지 말고 `config_merge` 로 합쳐 씀, 충돌 사본은 흡수 (→ 033·065). 옛 판이 오래 돌면 공유 설정을 망침 (→ 075).
 - `closed_states` 의 `opened` 는 실제로 이어 간 뒤에만, 읽기만으로 '다시 열림' 금지 (→ 070·077).
-
 ## 5. 시험·확인
 - `python -m pytest -q`. 매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit` 은 대역으로. 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(사람이 치는 중이면).
 - 매니저 모양: offscreen `grab()`, `QT_QPA_FONTDIR=C:/Windows/Fonts` 없으면 한글이 네모 (→ 085). 현황판 모양: 헤드리스 Chrome 캡처 (→ 078).

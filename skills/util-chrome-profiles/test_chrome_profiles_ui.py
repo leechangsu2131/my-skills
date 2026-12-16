@@ -667,6 +667,62 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch, tmp_path):
     assert "Claude - 대화" not in json.dumps(log_rows, ensure_ascii=False)
 
 
+def test_read_bg_claude_tab_skips_settled_tab_until_name_changes(monkeypatch, tmp_path):
+    """답이 끝난 걸 읽은 뒤 탭은 다시 고르지 않는다 — 고를 때마다 창이 왔다갔다(ISSUE-113)."""
+    events = []
+    tab_name = {"v": "새 채팅 - Claude - 메모리 사용량 - 50MB"}
+    chat = {"v": {"messages": [{"role": "assistant", "text": "끝"}], "streaming": False}}
+
+    class FakeCtrl:
+        def __init__(self, name):
+            self.name = name
+
+        def GetSelectionItemPattern(self):
+            ctrl = self
+
+            class Pat:
+                def Select(self):
+                    events.append(("select", ctrl.name))
+            return Pat()
+
+    monkeypatch.setattr(cp, "browser_tabs", lambda hwnd: [
+        {"name": "수업 자료", "selected": True, "close": None, "control": FakeCtrl("수업")},
+        {"name": tab_name["v"], "selected": False, "close": None, "control": FakeCtrl("Claude")},
+    ])
+    monkeypatch.setattr(cp, "page_text", lambda hwnd: "글")
+    monkeypatch.setattr(cp, "read_messages", lambda hwnd: chat["v"])
+    monkeypatch.setattr(cp._user32, "LockSetForegroundWindow", lambda flag: None)
+    monkeypatch.setattr(cp.win32gui, "IsWindow", lambda hwnd: True)
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 999)
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 60.0)
+    monkeypatch.setattr(cp.time, "sleep", lambda *_: None)
+    settled = {}
+
+    # 답하는 중이면 기억하지 않음 → 다음에도 읽음
+    chat["v"] = {"messages": [{"role": "assistant", "text": "…"}], "streaming": True}
+    cp._read_bg_claude_tab(901, settled=settled)
+    assert settled == {}
+    # 끝난 답을 읽으면 기억 → 다음 차례엔 탭을 고르지 않음(메모리 사용량 숫자가 바뀌어도)
+    chat["v"] = {"messages": [{"role": "assistant", "text": "끝"}], "streaming": False}
+    cp._read_bg_claude_tab(901, settled=settled)
+    assert settled == {901: "새 채팅"}
+    events.clear()
+    tab_name["v"] = "새 채팅 - Claude - 메모리 사용량 - 80MB"
+    text, got, name, _ = cp._read_bg_claude_tab(901, settled=settled)
+    assert events == [] and text is None and got is None and name.startswith("새 채팅")
+    rows = [json.loads(line) for line in (tmp_path / "diagnostics" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["reason"] == "settled"
+    # 대화 이름이 바뀌면(새 글을 보냄) 다시 읽음
+    tab_name["v"] = "수업 정리 - Claude"
+    cp._read_bg_claude_tab(901, settled=settled)
+    assert ("select", "Claude") in events and settled == {901: "수업 정리"}
+    # 가려져 빈 읽기는 기억하지 않음
+    settled.clear()
+    chat["v"] = {"messages": [], "streaming": False, "blank": True}
+    cp._read_bg_claude_tab(901, settled=settled)
+    assert settled == {}
+
+
 def test_foreground_child_window_is_protected(monkeypatch):
     monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 1001)
     monkeypatch.setattr(cp.win32gui, "GetAncestor", lambda hwnd, _flag: 901 if hwnd in (901, 1001) else hwnd)
@@ -777,6 +833,9 @@ def test_front_due_waits_a_minute_of_not_using_and_skips_dashboard():
         assert not cp.front_due(since, 2, local, "other", False, 0.0)
         assert not cp.front_due(since, 2, local, "other", False, 9999.0)
     assert not cp.front_due(since, 3, "", "unknown", False, 9999.0)   # 주소를 못 읽은 탭(새 탭 등)은 안 바꿈
+    for local in ("file:///C:/Users/x/Downloads/index.html", "FILE:///D:/수업/page.html"):   # 띄워 둔 수업 자료(ISSUE-113)
+        assert not cp.front_due(since, 4, local, "other", False, 0.0)
+        assert not cp.front_due(since, 4, local, "other", False, 9999.0)
 
 
 def test_text_scanner_brings_claude_tab_front_only_for_listed_windows(monkeypatch, tmp_path):
@@ -1436,6 +1495,30 @@ def test_rename_current_chat_to_my_title(qapp, tmp_path, monkeypatch):
         assert asked == ["옛 이름 701", "옛 이름 702"]   # 대화가 아닌 창(703)은 묻지 않음, 지금 이름을 미리 넣어 둠
         assert renamed == [(701, "2학기 과제 정리")]
         assert mgr.cfg["account_chat_lists"]["acct:a@example.com"][0]["items"][0]["title"] == "2학기 과제 정리"
+    finally:
+        mgr.close()
+
+
+def test_start_scan_fronts_ungrouped_windows_when_peek_on(qapp, tmp_path, monkeypatch):
+    """뒤 탭 읽기를 켜면 미분류 창도 Claude 탭 앞에 두기 대상 — 20초마다 뒤 탭을 고르며 왔다갔다 안 하게(ISSUE-113)."""
+    real_scan = cp.Manager.start_scan   # _make_manager 가 막아 두므로 먼저 잡아 둠
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.move_profiles_to_group(["Profile 1"], "깃허브")
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "text_watch": False},
+                       702: {"key": "Profile 3", "folder": "Profile 3", "text_watch": False}}
+        monkeypatch.setattr(mgr.scanner, "start", lambda hwnds: None)
+        mgr.front_box.setChecked(True)
+        mgr.reply_box.setChecked(True)
+        mgr.peek_bg_box.setChecked(False)
+        real_scan(mgr)
+        assert mgr.scanner.front_hwnds == {701}          # 예전처럼 일 그룹 창만
+        mgr.peek_bg_box.setChecked(True)
+        real_scan(mgr)
+        assert mgr.scanner.front_hwnds == {701, 702}     # 미분류 창도
+        mgr.front_box.setChecked(False)
+        real_scan(mgr)
+        assert mgr.scanner.front_hwnds == set()
     finally:
         mgr.close()
 

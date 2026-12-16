@@ -227,12 +227,16 @@ def chat_title_from_window(title: str) -> str:
 
 
 _user32 = ctypes.windll.user32
+# 사람이 쓰거나 매니저가 앞으로 가져온 창 — 백그라운드 Claude 탭 '다 읽음' 기억을 지운다(ISSUE-113).
+# 화면 스레드(monitor·activate)가 넣고 읽기 스레드(TextScanner)가 뺀다.
+_touched_windows: set[int] = set()
 
 
 def activate(hwnd: int) -> bool:
     """창을 앞으로. Windows 의 포그라운드 제한을 피하려고 입력 스레드를 잠시 잇는다."""
     if not win32gui.IsWindow(hwnd):
         return False
+    _touched_windows.add(hwnd)   # 매니저가 그 창에 글을 보내는 등 — 뒤 탭을 다시 읽게
     if win32gui.IsIconic(hwnd):
         win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
     me = win32api.GetCurrentThreadId()
@@ -2533,7 +2537,8 @@ def has_claude_tab(hwnd: int) -> bool:
 
 
 FRONT_AFTER = 60   # 초: 일 그룹 창에서 Claude 아닌 탭이 이만큼(창을 안 쓰는 동안) 앞에 있으면 Claude 탭을 앞으로(ISSUE-051)
-LOCAL_PAGE = re.compile(r"^(https?://)?(127\.0\.0\.1|localhost)(:\d+)?(/|$)", re.I)   # 현황판 등 이 PC 페이지는 안 바꿈(주소창은 http:// 를 뗌)
+LOCAL_PAGE = re.compile(r"^((https?://)?(127\.0\.0\.1|localhost)(:\d+)?(/|$)|file:)", re.I)
+# 현황판 등 이 PC 페이지(주소창은 http:// 를 뗌)·내 PC 파일(file:// — 띄워 둔 수업 자료 등)은 안 바꿈(ISSUE-113)
 
 
 def bring_claude_tab_front(hwnd: int) -> str | None:
@@ -2605,8 +2610,11 @@ def run_in_claude_tab(hwnd: int, fn, need: tuple[str, ...] = ("claude.ai/chat/",
 
 
 def _read_bg_claude_tab(hwnd: int, read_replies: bool = True,
-                        auto_click_names: list[str] | None = None) -> tuple[str | None, dict | None, str | None, str | None]:
-    """현재 앞 창은 건드리지 않고, 뒤쪽 창의 Claude 탭을 잠깐 골라 읽고 원래 탭으로 돌아온다."""
+                        auto_click_names: list[str] | None = None,
+                        settled: dict[int, str] | None = None) -> tuple[str | None, dict | None, str | None, str | None]:
+    """현재 앞 창은 건드리지 않고, 뒤쪽 창의 Claude 탭을 잠깐 골라 읽고 원래 탭으로 돌아온다.
+    탭을 고르면 Chrome 이 그 창을 앞으로 가져와 화면이 한 번 왔다갔다한다 → settled(창 → 다 읽은 탭의 대화 이름)를
+    주면, 답이 끝난 것을 이미 읽은 같은 탭은 다시 고르지 않는다(ISSUE-113). 그 창을 쓰거나 탭 이름이 바뀌면 다시 읽음."""
     try:
         tabs = browser_tabs(hwnd)
     except Exception as exc:
@@ -2621,6 +2629,11 @@ def _read_bg_claude_tab(hwnd: int, read_replies: bool = True,
                               reason="no_inactive_claude_tab", tab_count=len(tabs), claude_tab_count=claude_count)
         return None, None, None, None
     tab_name = (claude.get("name") or "").strip()
+    tab_key = chat_title_from_window(tab_name)   # 탭 이름 끝 '메모리 사용량 …' 같은 덧붙임은 뺀 대화 이름
+    if settled is not None and settled.get(hwnd) == tab_key:
+        diag_log.record_event("background_tab_check", component="text_scanner", result="skipped",
+                              reason="settled", tab_count=len(tabs), claude_tab_count=claude_count)
+        return None, None, tab_name, None
     if user_idle_seconds() < TYPING_IDLE:
         diag_log.record_event("background_tab_check", component="text_scanner", result="skipped",
                               reason="user_typing", tab_count=len(tabs), claude_tab_count=claude_count)
@@ -2633,7 +2646,7 @@ def _read_bg_claude_tab(hwnd: int, read_replies: bool = True,
         return None, None, tab_name, None
     # 잠금은 현재 포그라운드 프로세스에만 효과가 있을 수 있다. 아래 전후 확인도 함께 둔다.
     _user32.LockSetForegroundWindow(_LSFW_LOCK)
-    text, chat = None, None
+    text, chat, clicked = None, None, None
     phase = "select_tab"
     started = time.perf_counter()
     try:
@@ -2697,6 +2710,13 @@ def _read_bg_claude_tab(hwnd: int, read_replies: bool = True,
             diag_log.record_event("background_tab_restore_skipped", component="text_scanner",
                                   reason="target_window_became_foreground")
         _user32.LockSetForegroundWindow(_LSFW_UNLOCK)
+    if settled is not None:
+        # 답이 끝났고(답하는 중 아님) 제대로 그려진 읽기면 기억 — 다음부터 이 탭은 고르지 않는다.
+        # 누른 단추가 있거나 가려져 빈 읽기(unpainted)면 다음에 다시 본다.
+        if chat is not None and not chat.get("streaming") and not unpainted_chat(chat) and not clicked:
+            settled[hwnd] = tab_key
+        else:
+            settled.pop(hwnd, None)
     diag_log.record_event(
         "background_tab_read", component="text_scanner",
         result="read" if text is not None or chat is not None else "empty",
@@ -3169,6 +3189,7 @@ class TextScanner(QObject):
         self.chat_projects: dict[int, tuple[str, str]] = {}  # hwnd → (대화 주소, 그 대화의 프로젝트) — 주소가 바뀔 때만 다시 읽음
         self.front_hwnds: set[int] = set()       # Claude 탭을 앞에 둘 창(일 그룹, ISSUE-051)
         self.other_since: dict[int, float] = {}  # 창 → Claude 아닌 탭이 앞에 있고 창을 안 쓰기 시작한 때
+        self.peek_settled: dict[int, str] = {}   # 창 → 답이 끝난 걸 읽은 뒤쪽 Claude 탭의 대화 이름(다시 안 고름, ISSUE-113)
 
     def try_allow(self, hwnd: int, text: str | None) -> tuple[str, str, str] | None:
         """커넥터 권한 요청이 보이면 단계(allow_level)대로 누른다(ISSUE-092·093) → (선택, 커넥터, 도구) 또는 None.
@@ -3255,6 +3276,9 @@ class TextScanner(QObject):
                     claude_tab = find_claude_tab(hwnd) if self.read_replies else None
                     clicked = None
                     foreground = is_foreground_window(hwnd)
+                    if foreground or page_kind == "claude" or hwnd in _touched_windows:
+                        _touched_windows.discard(hwnd)   # 쓰는 창·앞 탭이 Claude 인 창은 뒤 탭 기억을 새로
+                        self.peek_settled.pop(hwnd, None)
                     if self.peek_bg_claude and hwnd not in self.skip_peek:
                         if foreground:
                             diag_log.record_event("background_tab_check", component="text_scanner",
@@ -3266,7 +3290,8 @@ class TextScanner(QObject):
                                                   page_kind=page_kind)
                         else:
                             bg_text, bg_chat, bg_name, bg_clicked = _read_bg_claude_tab(
-                                hwnd, read_replies=self.read_replies, auto_click_names=self.auto_click)
+                                hwnd, read_replies=self.read_replies, auto_click_names=self.auto_click,
+                                settled=self.peek_settled)
                             if bg_name:
                                 claude_tab = bg_name
                             if bg_text is not None:
@@ -4938,8 +4963,9 @@ class Manager(QMainWindow):
         self.peek_bg_box.setEnabled(True)
         self.peek_bg_box.toggled.connect(self.on_mode_option_changed)
         self.front_box = QCheckBox("Claude 탭 앞에 두기")
-        self.front_box.setToolTip(f"일 그룹(미분류 아님) 창에서 Claude 아닌 탭이 {FRONT_AFTER}초 넘게 앞에 있고 그 창을 안 쓰면 "
-                                  "Claude 탭을 골라 앞에 둔다(되돌리지 않음) — 대화를 늘 읽을 수 있게. 현황판 탭·쓰는 창·치는 중엔 안 함")
+        self.front_box.setToolTip(f"일 그룹 창(백그라운드 Claude 탭 읽기를 켰으면 미분류 창도)에서 Claude 아닌 탭이 {FRONT_AFTER}초 넘게 "
+                                  "앞에 있고 그 창을 안 쓰면 Claude 탭을 골라 앞에 둔다(되돌리지 않음) — 대화를 늘 읽을 수 있게. "
+                                  "현황판·내 PC 파일(file://) 탭·쓰는 창·치는 중엔 안 함")
         self.front_box.setChecked(self.cfg.get("claude_tab_front", True))
         self.front_box.toggled.connect(self.on_mode_option_changed)
         self.auto_close_box = QCheckBox("일시 중지 창 자동 닫기")
@@ -7227,6 +7253,9 @@ class Manager(QMainWindow):
     def monitor(self):
         now = time.time()
         self.sync_windows(now)
+        fg = foreground_root_window()
+        if fg in self.windows and user_idle_seconds() < TYPING_IDLE:
+            _touched_windows.add(fg)   # 사람이 그 창을 씀 — 뒤 Claude 탭에 새 글을 보냈을 수 있다(ISSUE-113)
         self.capture_some(now)
         self.refresh_work(now)
         self.check_pauses(datetime.now())
@@ -7755,7 +7784,12 @@ class Manager(QMainWindow):
             h for h in hwnds
             if (p := self.pause_of(self.windows[h]["key"])) and p > now_dt
         }
-        self.scanner.front_hwnds = {h for h in hwnds if self.front_box.isChecked() and self.front_target(self.windows[h]["key"])}
+        # Claude 탭 앞에 두기: 일 그룹 창 + 뒤 탭 읽기를 켰으면 그 대상 창 모두(교사 요청 2026-12-16 — 손 뗀 뒤 한 번 바꿔 두면
+        # 20초마다 뒤 탭을 고르며 창이 왔다갔다하지 않음, ISSUE-113). 메모 계정은 빼고, Claude 제외는 hwnds 에서 이미 빠짐.
+        self.scanner.front_hwnds = {
+            h for h in hwnds if self.front_box.isChecked() and (
+                self.front_target(self.windows[h]["key"])
+                or (self.peek_bg_box.isChecked() and not self.is_memo(self.windows[h]["key"])))}
         hwnds = prioritize_claude_hwnds(hwnds)
         diag_log.record_event("scan_requested", component="manager", target_count=len(hwnds),
                               reply_enabled=self.reply_box.isChecked(), pause_enabled=self.pause_box.isChecked(),

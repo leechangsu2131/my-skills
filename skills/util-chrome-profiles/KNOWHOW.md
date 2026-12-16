@@ -11,6 +11,13 @@
 ## 웹 CDP 자동화 (Gemini 9223 · ChatGPT 9224, 2026-12-16)
 - Gemini: Chrome 136+ 자동화는 `%LOCALAPPDATA%\my-skills\chrome-gemini`·9223 포트, `/json/new` 는 PUT. `/u/N/app` 이 `/u/N/` 으로 튕기면 첫 동의(`Gemini와 채팅하기`→`Gemini 사용`→`확인`) 미완료. 첨부는 `+`(`업로드 및 도구`) 뒤 `userGesture=True` 로 `input[type=file].click()` 해야 `Page.fileChooserOpened` 발생(`gem-menu-item` 만으로는 안 뜸) → `DOM.setFileInputFiles`. 그림 첨부는 `uploader-file-preview`·`첨부파일 삭제` 개수로 확인(화면·포커스 조작 금지). 계정 더하기는 `AddSession` 다중 로그인 → `/u/N/app`, 짝은 `chrome-gemini-accounts.json`(같은 폴더). 처음 판독이 1초 만에 '계정 없음'이면 그 venv 에 `websocket-client` 가 있는지부터. (→ 114)
 - ChatGPT(`chatgpt_web.py`): `%LOCALAPPDATA%\my-skills\chrome-chatgpt`·9224 포트. `USERPROFILE`이 덮어써지면 Chrome 136+이 디버깅 포트를 거부하므로 `HOMEDRIVE+HOMEPATH`로 복원해 띄움. `chatgpt.com`은 비로그인에도 입력칸이 떠 `/api/auth/session`·로그인 단추로 판별(`about:blank` 로딩 중 오판 금지), Nate IMAP은 `(BODY.PEEK[])`로 코드 수신, 로그인 후 `Browser.close`로 쿠키 저장. 그림은 `/images/`(`새 이미지 설명`)에서 기준선 `img`·`blur(`·`stop-button` 제외 후 `fetch(..., {credentials:'include'})`로 원본 저장. (→ 115)
+- ChatGPT 그림 일괄로 돌릴 때 걸린 것(12-16, 19장 중 3장에서 막힘) — 다음 작업자는 이것부터:
+  - **무료 계정은 하루 약 3장.** 다 쓰면 입력칸 아래 `이미지 0장을 더 생성할 수 있습니다. 사용량이 재설정되는 오후 H:MM까지 기다리거나…`(다음 날 시각). 이 글을 못 알아보면 지시문이 입력칸에 남은 채 보내지지 않고 timeout 까지 기다린다 → 보내기 전에 이 글부터 보고 코드 4, 보낸 뒤 대화(`/c/…`)가 안 생기면 30초 안에 끝낸다.
+  - **`/images/` 화면에는 견본 그림(인기 모음, 꽃·벌 등)이 깔려 있다.** '보내기 전 기준선 img 제외'만으로는 한도 상태에서 견본을 결과로 저장했다(같은 97,559바이트·1024×737 이 4번). 결과는 **보낸 뒤 생긴 assistant 답 안의 그림만**, 앞서 저장한 것과 같은 바이트면 실패.
+  - 성공한 생성 그림은 1.5~1.9MB·1734×907 안팎 PNG, 32초쯤. 100KB 안팎·1024 너비면 의심.
+  - 여러 장은 계정 돌리기 필요(메모 계정 5개 ≈ 하루 15장). 지시문은 그림체 공통 줄 + 장면 한 줄로 나누면 같은 캐릭터로 맞춰진다(곰·토끼·여우, 글자·숫자 금지 — 3장 모두 지켜짐).
+  - 실행 스크립트 출력에 `—` 같은 글자가 있으면 Windows 콘솔(cp949)에서 `UnicodeEncodeError` 로 죽는다 → `PYTHONIOENCODING=utf-8`.
+- 작업자(안티그래비티)에게 고치는 일을 맡길 때: 계정 사용량이 일 중간에 다 되면 **커밋 안 된 변경이 worktree 에 남은 채 끝난다**(12-16 `fix/chatgpt-limit`). 다음 작업자 지시문 첫 줄에 "`git diff` 부터 읽고 이어서"를 넣고, 지시문 파일은 scratchpad 가 아닌 데이터 폴더에 둔다. 남은 % 가 한 자리인 계정으로는 큰 일을 시작하지 않는다(`accounts --refresh` 로 먼저 확인).
 ## 1. 문제 보고를 받으면 — 캡처 부탁 전에 기록부터 (교사 결정 12-04)
 1. 옛 판인가: `git reflog --date=iso` 코드 받은 시각 ↔ `chrome_profiles` python 프로세스 `CreationDate`.
 2. `python state_log.py --hours 12 --name <창>` / `--at HH:MM`.

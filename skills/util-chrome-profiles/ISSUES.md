@@ -9,6 +9,15 @@
 
 ## 🔵 진행 중
 
+### ISSUE-117: ChatGPT 262 학교 구글 계정 로그인·돌리기 — '다시 만나 반갑습니다' 창·구글 계정 고르기 (2026-12-17)
+- **경위**: 선생님 결정(12-17) "262 로 시작하는 계정은 ChatGPT 다 될 것" — 메모 계정은 자동 로그인(IMAP)이 Nate 하나뿐이라 하루 약 3장에 묶였음. 9224 크롬에 구글 로그인(`accounts.google.com/AddSession` → `#identifierId` 가 **보인 뒤** `Input.insertText` → `다음` → 보이는 `input[name=Passwd]` → `다음` → `myaccount.google.com`, 비밀번호 중앙 .env `UTIL_AI_DELEGATE__GOOGLE_PW`)을 해 두면 `login --google --account <메일>` 이 들어감. 구글은 자동화 크롬을 막지 않았음.
+- **증상**: 두 번째 계정부터 `NEED_LOGIN: Google 로 계속하기 단추를 찾지 못했습니다` / `NEED_LOGIN: Google 로그인 시간 초과`.
+- **원인**: ① 앞 계정을 기억한 `다시 만나 반갑습니다 — 계속하려면 계정을 선택하세요` 창이 떠서 `Google 계정으로 계속` 단추가 안 보임 ② 구글 `계정을 선택하세요` 화면에서 바깥 `li` 를 눌러 안 넘어감 — 눌리는 칸은 `[data-identifier]`.
+- **해결**: `_try_google_login` 이 12초 동안 `Google 계정으로 계속` 을 찾으며 그 사이 기억 카드가 요청 계정이면 그것, 아니면 `다른 계정으로 로그인`(`_pick_saved_or_other_account`), 구글 고르기는 `[data-identifier]` 값이 요청 메일과 같은 것만. 실측: 262a165(그림 4장 뒤 한도 `내일 AM 11:15`) → 262a166 로그인 완료.
+- **알게 된 것**: 학교 계정은 무료라도 한 번에 4장쯤(약 20초/장) 만들고 한도 글이 `지금은 이미지 생성 한도를 모두 사용했습니다 … 내일 AM 11:15에까지` 로 다름(한도 규칙에 걸림).
+- **남은 것**: 구글 로그인·`--accounts 262` 돌리기를 도구 안으로(지금은 총괄 scratchpad `google_signin.py`·`rotate_262.py`) — 브랜치 `fix/chatgpt-google-login` 지시문.
+- → 노하우: KNOWHOW.md `웹 CDP 자동화` ChatGPT 그림 일괄 줄
+
 ### ISSUE-116: ChatGPT 웹 그림 한도 판별·견본 그림 오인·계정 전환 및 순환(chatgpt_web.py) (2026-12-17)
 - **증상(12-16 `yi2131`, 무료 계정)**: 3장 생성 뒤 입력칸 아래에 `이미지 0장을 더 생성할 수 있습니다. 사용량이 재설정되는 오후 2:58까지 기다리거나 업그레이드해 더 많이 생성하세요.`가 떴으나 도구(`chatgpt_web.py`)가 한도로 알아보지 못하고 600초 대기 후 코드 `2`로 종료(`chatgpt-20261216-151636-failure.png`), 다른 시도는 `/images/` '인기' 모음의 꽃·벌 견본 그림(`97559 bytes, 1024x737`)을 4번 연속 저장(코드 `0`).
 - **원인**:

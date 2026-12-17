@@ -8,6 +8,8 @@
     python foreman.py drafts [작업자 …] [--group 투자] 살펴볼 열린 창(또는 이름을 준 작업자)마다 빈 초안 칸을 drafts.md 에 더함
     python foreman.py drafts <작업자> [--new] [--subject 글] [--why 글] [--new-why 글] [--text 글|--text-file 경로|--text -] [--file 경로] [--approve]
                                                 한 칸을 채우고 승인·보낼 수 있는지 확인(drafts.md 손편집 대신 한 명령)
+    python foreman.py skills <그룹>              그 그룹 저장소의 작업자 스킬 목록(skills/*/SKILL.md 앞머리 name·description) — drafts 칸 '스킬:' 줄에 쓸 이름(ISSUE-056)
+    python foreman.py drafts <작업자> --new --skill skills/<이름> …   '스킬:' 줄을 채움 — send 가 글 맨 앞에 "먼저 그 SKILL.md 를 읽고" 한 줄을 붙임
     python foreman.py questions                 선생님께 대화로 여쭐 '선생님 판단' 칸(번호·추천 글·답 받으면 칠 명령)
     python foreman.py judge <작업자> --said 근거 [--text 글] 선생님이 대화로 답한 그 칸만 승인해 보냄(ISSUE-012·015)
     python foreman.py send [--dry-run] [--judged] [--resend] [작업자 …] [-h|--help] 승인된 미발송 초안 전송; 도움말은 전송하지 않음
@@ -438,6 +440,99 @@ def same_task_new_chat(draft: dict, prev_title: str, prev_text: str = "") -> str
     ids = ", ".join(overlap)
     return f"앞 대화 「{prev_title}」와 같은 일({ids})의 다음 단계 — 그 대화에서 잇는다(원칙 5). drafts 칸을 지우고 `drafts <이름>` 로 그 대화에 보내거나, 정말 대화가 길어서면 '새 대화인 까닭'에 그렇게 적기(ISSUE-039)"
 
+SKILL_REF = re.compile(r"^skills/[A-Za-z0-9._-]+(?:/SKILL\.md)?$")
+
+
+def skill_ref_bad(skill: str) -> str:
+    """'스킬:' 줄 점검('' = 괜찮음 또는 비었음). 저장소 안 `skills/<이름>` 꼴만 받는다(경로 거슬러 오르기 같은 것 막음)."""
+    skill = (skill or "").strip().strip("`")
+    if not skill or SKILL_REF.match(skill):
+        return ""
+    return f"'스킬:' 줄 「{skill}」 — `skills/<이름>` 꼴로 적기(`python foreman.py skills <그룹>` 으로 이름 확인)"
+
+
+def skill_md_path(skill: str) -> str:
+    skill = (skill or "").strip().strip("`")
+    return skill if skill.endswith("SKILL.md") else f"{skill}/SKILL.md"
+
+
+def outgoing_text(draft: dict) -> str:
+    """작업자에게 실제로 보낼 글 — '스킬:' 줄이 있으면 맨 앞에 SKILL.md 를 먼저 읽으라는 한 줄을 붙인다(없으면 글 그대로)."""
+    text = draft.get("text", "")
+    skill = (draft.get("skill") or "").strip().strip("`")
+    if not skill or skill_ref_bad(skill):
+        return text
+    path = skill_md_path(skill)
+    if text.startswith("먼저 저장소의 `" + path + "`"):
+        return text
+    return f"먼저 저장소의 `{path}` 를 읽고 그 안내대로 시작해 주세요.\n\n{text}"
+
+
+def skill_front(text: str) -> tuple[str, str]:
+    """SKILL.md 앞머리(--- … ---)의 맨 윗단 name·description. 한 줄·따옴표·`>`/`|` 여러 줄 모두."""
+    m = re.match(r"^\ufeff?---\s*\n(.*?)\n---\s*(?:\n|$)", text or "", re.S)
+    if not m:
+        return "", ""
+    vals: dict[str, str] = {}
+    key = ""
+    for line in m.group(1).splitlines():
+        top = re.match(r"^([A-Za-z_][\w-]*):[ \t]*(.*)$", line)
+        if top:
+            key = top.group(1)
+            val = top.group(2).strip()
+            vals[key] = "" if val in (">", "|", ">-", "|-") else val.strip("\"'")
+        elif key and line.startswith((" ", "\t")) and key in ("name", "description"):
+            vals[key] = (vals[key] + " " + line.strip()).strip()
+    return vals.get("name", ""), vals.get("description", "")
+
+
+def repo_skills(repo: Path) -> tuple[list[dict], str]:
+    """그룹 저장소의 skills/*/SKILL.md — origin/main(받아 온 최신)을 우선, 못 읽으면 작업 폴더. [(폴더·이름·설명)], 어디서 읽었나."""
+    import subprocess
+
+    def git(*a: str) -> str:
+        try:
+            r = subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return r.stdout if r.returncode == 0 else ""
+
+    out: list[dict] = []
+    source = ""
+    git("fetch", "-q", "origin", "main")
+    paths = [x for x in git("ls-tree", "-r", "--name-only", "origin/main", "--", "skills").splitlines()
+             if re.fullmatch(r"skills/[^/]+/SKILL\.md", x)]
+    for x in sorted(paths):
+        name, desc = skill_front(git("show", f"origin/main:{x}"))
+        out.append({"dir": x.rsplit("/", 1)[0], "name": name, "description": desc})
+        source = "origin/main"
+    if not out:
+        for f in sorted((repo / "skills").glob("*/SKILL.md")) if (repo / "skills").is_dir() else []:
+            name, desc = skill_front(f.read_text(encoding="utf-8", errors="replace"))
+            out.append({"dir": f"skills/{f.parent.name}", "name": name, "description": desc})
+            source = "작업 폴더"
+    return out, source
+
+
+def cmd_skills(args: list[str]) -> None:
+    pos = [a for a in args if not a.startswith("-")]
+    if len(pos) != 1:
+        sys.exit("사용법: python foreman.py skills <그룹>   — 그 그룹 저장소의 작업자 스킬 목록")
+    import handoff
+    repo = handoff.group_repo(pos[0])
+    found, source = repo_skills(repo)
+    if not found:
+        print(f"{pos[0]}: 저장소에 작업자 스킬(skills/*/SKILL.md)이 없음 — 예전처럼 글만 보내면 됨")
+        return
+    print(f"{pos[0]} 저장소 스킬 {len(found)}개 ({source} 기준)")
+    for s in found:
+        label_ = f"{s['dir']}" + (f" ({s['name']})" if s["name"] and s["name"] != s["dir"].split("/")[-1] else "")
+        print(f"- {label_} — {short(s['description'] or '(설명 없음)', 110)}")
+    print("쓰는 법: 새 대화로 맡길 때 `python foreman.py drafts <이름> --new --skill skills/<이름> …` (또는 drafts.md 칸의 '- 스킬:' 줄) — "
+          "보낼 글 맨 앞에 그 SKILL.md 를 먼저 읽으라는 한 줄이 붙는다.")
+
+
 def draft_block(c: dict, new: bool = False) -> str:
     _, icon, title = KIND.get(kind_of(c), (9, "•", ""))
     url, chat_title = chat_of(c)
@@ -449,7 +544,7 @@ def draft_block(c: dict, new: bool = False) -> str:
         return (f"## {label(c)}\n- 프로필: {c.get('key')}\n- 대화: {NEW_CHAT}\n"
                 f"- 상태: {icon} {c.get('kind_note') or title}{where} · 새 대화로 맡김(그룹 프로젝트) — 앞 대화 「{chat_title}」\n"
                 f"{warning}"
-                f"- 제목: \n- 새 대화인 까닭: (앞 대화와 다른 일 / 앞 대화가 김 — 앞 대화 맥락이 필요한 후속이면 이 칸을 지우고 drafts <이름> 로 그 대화에)\n"
+                f"- 제목: \n- 스킬: \n- 새 대화인 까닭: (앞 대화와 다른 일 / 앞 대화가 김 — 앞 대화 맥락이 필요한 후속이면 이 칸을 지우고 drafts <이름> 로 그 대화에)\n"
                 f"- 까닭: \n- 승인: [ ]\n\n```글\n{PLACEHOLDER}\n```\n")
     return (f"## {label(c)}\n- 프로필: {c.get('key')}\n- 대화: {url}\n"
             f"- 상태: {icon} {c.get('kind_note') or title}{where} · 「{chat_title}」\n"
@@ -470,7 +565,7 @@ def parse_drafts(text: str) -> list[dict]:
 
         out.append({"title": m.group(1).strip(), "key": field("프로필"), "url": field("대화"), "why": field("까닭"),
                     "approved": bool(re.search(r"^- 승인:\s*\[[xX]\]", body, re.M)),
-                    "sent": bool(re.search(r"^- 보냄:", body, re.M)), "sent_at": field("보냄")[:11], "said": field("근거"), "subject": field("제목"), "new_why": field("새 대화인 까닭"),
+                    "sent": bool(re.search(r"^- 보냄:", body, re.M)), "sent_at": field("보냄")[:11], "said": field("근거"), "subject": field("제목"), "skill": field("스킬"), "new_why": field("새 대화인 까닭"),
                     "status_line": field("상태"), "text": "" if msg == PLACEHOLDER else msg, "start": m.start(),
                     "files": [f.strip().strip("`\"") for f in field("첨부").split(";") if f.strip()]})
     return out
@@ -520,6 +615,9 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
         return "선생님 판단 칸 — 선생님이 고른 뒤 상위가 send --judged 로"
     if not draft["text"]:
         return "보낼 글이 비어 있음"
+    bad_skill = skill_ref_bad(draft.get("skill", ""))
+    if bad_skill:
+        return bad_skill
     if not judged and no_ask(draft["text"]):
         return "할 일 없는 글(감사·확인·'하지 마세요'만) — 작업자는 새 지시가 없으면 원래 아무것도 안 함. 보내지 않음(ISSUE-046)"
     missing = [f for f in draft.get("files") or [] if not Path(f).is_absolute() or not Path(f).is_file()]
@@ -1099,7 +1197,7 @@ def cmd_check(group: str, path: Path) -> None:
 DRAFTS_USAGE = (
     "사용법: python foreman.py drafts [--group 그룹] [--new] [작업자 …]\n"
     "       python foreman.py drafts <작업자> [--new] [--subject 글] [--why 글] [--new-why 글]\n"
-    "                              [--text 글 | --text-file 경로 | --text -] [--file 경로] [--approve]\n"
+    "                              [--text 글 | --text-file 경로 | --text -] [--file 경로] [--skill skills/이름] [--approve]\n"
     "  --help, -h         이 도움말만 표시(초안 파일·매니저를 읽거나 쓰지 않음)\n"
     "  --group 그룹       지정한 그룹에서 초안 칸을 찾음(여러 번 가능)\n"
     "  --new              새 대화로 맡길 초안 칸을 만듦\n"
@@ -1109,6 +1207,7 @@ DRAFTS_USAGE = (
     "  --text 글          보낼 글 채우기('-' 면 표준 입력을 UTF-8 로 읽음)\n"
     "  --text-file 경로   UTF-8 파일에서 보낼 글 읽기\n"
     "  --file 경로        '- 첨부:' 채우기(절대 경로, 여러 번 주면 '; '로 이음)\n"
+    "  --skill skills/이름 '- 스킬:' 채우기 — send 가 글 맨 앞에 그 SKILL.md 를 먼저 읽으라는 한 줄을 붙임(`skills <그룹>` 으로 목록)\n"
     "  --approve          '- 승인: [x]' 표시('선생님 판단' 칸은 거절)"
 )
 
@@ -1129,13 +1228,15 @@ def _set_draft_field(section: str, name: str, value: str) -> str:
 
 def _fill_draft_block(text: str, draft: dict, *, subject: str | None = None, why: str | None = None,
                       new_why: str | None = None, body: str | None = None, files: list[str] | None = None,
-                      approve: bool = False) -> str:
+                      approve: bool = False, skill: str | None = None) -> str:
     start = draft["start"]
     nxt = _SECTION.search(text, start + 1)
     end = nxt.start() if nxt else len(text)
     section = text[start:end]
     if subject is not None:
         section = _set_draft_field(section, "제목", subject)
+    if skill is not None:
+        section = _set_draft_field(section, "스킬", skill)
     if new_why is not None:
         section = _set_draft_field(section, "새 대화인 까닭", new_why)
     if why is not None:
@@ -1165,7 +1266,7 @@ def cmd_drafts(args: list[str]) -> None:
     names: list[str] = []
     new = False
     approve = False
-    subject = why = new_why = text_arg = text_file = None
+    subject = why = new_why = text_arg = text_file = skill_arg = None
     files: list[str] = []
     i = 0
     while i < len(args):
@@ -1181,7 +1282,7 @@ def cmd_drafts(args: list[str]) -> None:
                 sys.exit(f"--group 뒤에 그룹 이름이 필요합니다.\n{DRAFTS_USAGE}")
             groups.append(args[i + 1])
             i += 2
-        elif arg in ("--subject", "--why", "--new-why", "--text", "--text-file", "--file"):
+        elif arg in ("--subject", "--why", "--new-why", "--text", "--text-file", "--file", "--skill"):
             if i + 1 >= len(args):
                 sys.exit(f"{arg} 뒤에 값이 필요합니다.\n{DRAFTS_USAGE}")
             val = args[i + 1]
@@ -1197,6 +1298,8 @@ def cmd_drafts(args: list[str]) -> None:
                 text_file = val
             elif arg == "--file":
                 files.append(val)
+            elif arg == "--skill":
+                skill_arg = val
             i += 2
         elif arg.startswith("-"):
             sys.exit(f"알 수 없는 drafts 옵션: {arg}\n{DRAFTS_USAGE}")
@@ -1205,7 +1308,9 @@ def cmd_drafts(args: list[str]) -> None:
             i += 1
     if text_arg is not None and text_file is not None:
         sys.exit(f"--text 와 --text-file 은 함께 쓸 수 없습니다.\n{DRAFTS_USAGE}")
-    has_fill = any(x is not None for x in (subject, why, new_why, text_arg, text_file)) or bool(files) or approve
+    has_fill = any(x is not None for x in (subject, why, new_why, text_arg, text_file, skill_arg)) or bool(files) or approve
+    if skill_arg is not None and skill_ref_bad(skill_arg):
+        sys.exit(skill_ref_bad(skill_arg))
     if has_fill and len(names) != 1:
         sys.exit(f"채우기 옵션은 작업자 이름 하나만 주세요.\n{DRAFTS_USAGE}")
     if new and not names:
@@ -1256,7 +1361,7 @@ def cmd_drafts(args: list[str]) -> None:
         sys.exit(f"{target['title']}: 까닭이 '선생님 판단' 인 칸은 --approve 할 수 없습니다 — "
                  f"선생님이 답하면 `python foreman.py judge {target['title']} --said \"선생님: 응\"`")
     text = _fill_draft_block(text, target, subject=subject, why=why, new_why=new_why,
-                             body=body, files=files or None, approve=approve)
+                             body=body, files=files or None, approve=approve, skill=skill_arg)
     path.write_text(text, encoding="utf-8")
     updated = [d for d in parse_drafts(text) if _same_worker_draft(d)][-1]
     dry_why = check_send(updated, card, allow_closed=True, state=raw_state)
@@ -1323,6 +1428,7 @@ def cmd_judge(args: list[str]) -> None:
     cmd_send([names[0], "--judged"] + (["--dry-run"] if "--dry-run" in args else []))
 
 
+_SENT_HEAD = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d)\] (.*)$", re.M)
 SHORT_TEXT = 40   # '계속' 같은 짧은 글은 같은 글을 또 보낼 일이 있어 3시간만, 긴 지시는 7일 동안 같은 글을 막음
 
 SEND_FLAGS = {"--dry-run", "--judged", "--resend"}
@@ -1335,18 +1441,28 @@ SEND_USAGE = "사용법: python foreman.py send [--dry-run] [--judged] [--resend
 
 def _recently_sent(title: str, text: str, hours: float | None = None) -> bool:
     """sent.log 에 같은 작업자·같은 글이 hours 안에 있나 — '확인 못 함'으로 보냄 표시가 안 남아도 다시 안 보내게(ISSUE-036).
-    drafts.md 의 '보냄' 줄이 손 편집으로 지워져도 긴 글은 7일 동안 다시 안 나간다(ISSUE-037)."""
+    drafts.md 의 '보냄' 줄이 손 편집으로 지워져도 긴 글은 7일 동안 다시 안 나간다(ISSUE-037).
+    한 기록은 '[시각] 이름 주소 / 글(빈 줄이 있을 수 있음) / → 결과' — 글 전체가 같아야 같은 글(ISSUE-041)."""
     path = data_dir(SKILL) / "sent.log"
     if not path.is_file():
         return False
     if hours is None:
         hours = 3 if len(text.strip()) < SHORT_TEXT else 24 * 7
     since = datetime.now() - timedelta(hours=hours)
-    for block in path.read_text(encoding="utf-8", errors="replace").split("\n\n"):
-        m = re.match(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d)\] ", block.lstrip())   # 이름에 빈칸이 있을 수 있음('Edge · 개인')
-        if "→" in block and "글은 안 넣음" in block.rsplit("→", 1)[1]:   # 매니저가 글을 넣기 전에 멈춤 = 안 감(ISSUE-108)
+    log = path.read_text(encoding="utf-8", errors="replace")
+    heads = list(_SENT_HEAD.finditer(log))
+    for i, m in enumerate(heads):
+        head = m.group(2)
+        if not head.startswith(title + " "):   # 이름에 빈칸이 있을 수 있음('Edge · 개인')
             continue
-        if m and block.lstrip()[m.end():].startswith(title + " ") and text.strip() in block:
+        url = head[len(title) + 1:].strip()
+        if url and url != NEW_CHAT and not url.startswith("http"):   # 'Edge' 가 'Edge · 개인' 기록에 걸리지 않게
+            continue
+        body = log[m.end(): heads[i + 1].start() if i + 1 < len(heads) else len(log)]
+        msg, arrow, _result = body.rpartition("\n→ ")
+        if arrow and "글은 안 넣음" in _result:   # 매니저가 글을 넣기 전에 멈춤 = 안 감(ISSUE-108)
+            continue
+        if arrow and msg.strip() == text.strip():
             try:
                 if datetime.strptime(m.group(1), "%Y-%m-%d %H:%M") >= since:
                     return True
@@ -1460,6 +1576,8 @@ def cmd_send(args: list[str]) -> None:
             continue
         if "--resend" not in args and _recently_sent(d["title"], d["text"]):
             print(f"✋ {d['title']}: 안 보냄 — 같은 글을 이미 보냈음(sent.log, 짧은 글 3시간·긴 글 7일 — 확인 못 했어도 갔을 수 있음). 채팅을 보고 정말 안 갔으면 --resend")
+            if card:
+                seen_cards.add(card.get("key"))   # 옛 초안이 대신 나가지 않게(ISSUE-041)
             continue
         why = check_send(d, card, judged=judged, allow_closed=True, state=state)
         if (why.startswith("대화가 초안 때와 다름") and d["url"].startswith("https://claude.ai/chat/") and not dry
@@ -1474,6 +1592,7 @@ def cmd_send(args: list[str]) -> None:
             continue
         closed = not card.get("hwnd")
         if dry:
+            seen_cards.add(card.get("key"))   # 시험도 실제처럼 작업자마다 하나
             print(f"(시험) {d['title']}: {'창을 열고 ' if closed else ''}보낼 수 있음 — {short(d['text'], 80)}")
             continue
         new = d["url"] == NEW_CHAT
@@ -1488,17 +1607,17 @@ def cmd_send(args: list[str]) -> None:
         seq0 = max([n.get("seq", 0) for n in state.get("log", [])] or [0])
         if new:   # 그룹 프로젝트에 새 대화를 열어 첫 메시지(매니저 run_assign, ISSUE-029)
             call("POST", "/api/action", {"action": "new_chat", "key": card["key"], "hwnd": card["hwnd"],
-                                         "text": d["text"], "title": d.get("subject", "")} | ({"files": d["files"]} if d.get("files") else {}))
+                                         "text": outgoing_text(d), "title": d.get("subject", "")} | ({"files": d["files"]} if d.get("files") else {}))
         else:
             call("POST", "/api/action", {"action": "reply", "key": card["key"], "hwnd": card["hwnd"],
-                                         "url": d["url"], "text": d["text"]} | ({"files": d["files"]} if d.get("files") else {}))
+                                         "url": d["url"], "text": outgoing_text(d)} | ({"files": d["files"]} if d.get("files") else {}))
         # 매니저는 손을 뗄 때까지 최대 60초 기다린 뒤 보낸다 — 그보다 짧게 기다리면 보낸 것을 '확인 못 함'으로 보고
         # 다시 보내 두 번 갈 수 있다(ISSUE-021). 입력 시간까지 넉넉히(새 대화는 프로젝트를 찾아가니 더).
         result = wait_result(int(card["hwnd"]), seq0, (180 if new else 100) + 60 * bool(d.get("files")))   # 첨부 올리기 몫
         if new and "첫 메시지를 보냈습니다" in result:
             result = "✉ " + result
         with open(data_dir(SKILL) / "sent.log", "a", encoding="utf-8") as f:
-            f.write(f"[{datetime.now():%Y-%m-%d %H:%M}] {d['title']} {d['url']}\n{d['text']}\n→ {result}\n\n")
+            f.write(f"[{datetime.now():%Y-%m-%d %H:%M}] {d['title']} {d['url']}\n{outgoing_text(d)}\n→ {result}\n\n")
         if not result.startswith("✉") or "보내지 못했습니다" in result:   # 전송 미확인·실패 시 '- 보냄:'·결정 기록을 남기지 않아 재전송 가능(ISSUE-019)
             if "글은 안 넣음" in result:   # 화면 조작 실패 — 계정 문제로 보고 다른 작업자로 돌리지 말 것(12-15 164, ISSUE-108)
                 print(f"⚠ {d['title']}: {result} — 그 작업자에게 아무것도 안 감. '로그인 화면'이라는 말이 없으면 로그인 문제 아님: "
@@ -1770,7 +1889,7 @@ def main(argv: list[str]) -> None:
     load_env()
     commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send,
                 "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow, "note": cmd_note, "inbox": cmd_inbox,
-                "questions": cmd_questions, "judge": cmd_judge, "wait": cmd_wait,
+                "questions": cmd_questions, "judge": cmd_judge, "skills": cmd_skills, "wait": cmd_wait,
                 "idle": cmd_idle, "pick": _handoff("pick"), "track": _handoff("track"), "finish": _handoff("finish")}
     asked_help = bool(argv) and (argv[0] in ("--help", "-h", "help") or
                                  (argv[0] not in ("send", "drafts") and any(a in ("--help", "-h") for a in argv[1:])))

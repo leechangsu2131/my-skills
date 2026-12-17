@@ -6,13 +6,15 @@
 
 ## 🔵 진행 중
 
-### ISSUE-056: 검토 따로·합치기 따로라 힘듦 — 검토가 통과하면 그 자리에서 합치기까지 (2026-12-17, 선생님 "검토 따로 병합따로 이니 힘든듯...")
-- **상태**: 📌 아이디어 — 아직 안 함
-- **지금**: 작업자가 MR·「검토」 → 다른 작업자가 검토 → 그다음 바퀴에서 `finish` 가 합친다. 합침 줄에 `검토 claude-web-176, 합침 claude-web-176` 처럼 같은 작업자인데도 두 번 맡기고, 그 사이 바퀴를 기다린다.
-- **안**: 검토를 맡기는 글에 "통과면 `finish` 까지"를 함께 넣어 검토 작업자가 바로 합친다. 고칠 것이 있으면 작성자에게 되돌림. `finish`(PC 시험)를 못 하는 웹 작업자면 일지에 '검토 통과'를 남기고, 작업반장이 바퀴에서 검토를 다시 기다리지 않고 바로 `finish`. `idle`·브리핑은 '검토 대기'와 '합칠 것'을 한 칸('검토·합치기 대기')으로 센다.
-- **연결**: 크롬 프로필 현황판의 MR 줄도 검토·합침을 한 칸으로(util-chrome-profiles ISSUE-119), 관제 창(ISSUE-123).
-- → 노하우: 없음(아직 안 함)
-- **관련 파일**: `handoff.py`(`finish`), `foreman.py`(`idle`·브리핑), 작업반장 workflows
+### ISSUE-056: 검토 따로·합치기 따로라 힘듦 — 검토한 사람이 그 자리에서 합치기, 쉬운 일은 쓴 사람이 바로 (2026-12-17, 선생님 "검토 따로 병합따로 이니 힘든듯...")
+- **상태**: 🟡 규칙·도구 고침(my-skills), 작업반장 실사용 확인 남음
+- **선생님 결정(12-17, 말 그대로 요약)**: "모든 프로젝트를 그렇게. 검토를 다른 작업자가 하는 것은 이해되는데 그 후에 병합을 못해서 또 다른 사람이 필요해 2명이 더 필요하니 엄청 헷갈린다. 작업반장이 자기가 검토시키고 병합은 모아서 자기가 할 때 외에는 필요 없이, 쉬운 작업은 자기가 바로 커밋 푸시도 되면 좋겠다."
+- **원인**: my-skills `docs/WORKER_GUIDE.md` 4-1(11-30) 규칙 '쓴 사람 ≠ 검토한 사람 ≠ 합치는 사람' + `tools/pr_queue.py` 가 검토한 사람의 합치기를 3시간 막음 → 합침 줄 `검토 claude-web-176, 합침 claude-web-176` 처럼 같은 계정을 두 번 불러야 했음. HomePage 안내서 9번은 원래 '누구나 바로 합침, 내 MR 도 시험 통과면 스스로' 라 규칙은 맞았고, 작업반장 맡김 글의 '브라우저 시험 못 하면 합치지 말 것'과 `finish` 가 합치기를 작업반장 몫으로 만들었음.
+- **고친 것**: ① WORKER_GUIDE 4-1·ORCHESTRATION·WORKER_INSTRUCTIONS·claim_task 안내 — '쓴 사람 ≠ 검토·합치는 사람', 검토 통과면 그 자리에서 `--merge`. ② 예외: PR 설명 `합치기: <이름>` 이면 그 사람만 합침(작업반장 모아 합치기). ③ `[쉬운 일]`(한 스킬 폴더·문서, 파일 6개·80줄 안, 시험 assert 안 지움)은 쓴 사람이 검토 없이 `--merge`, 남의 검토 목록에도 안 뜸. ④ 이 SKILL 3번 맡김 글 = 스스로 합치기 기본, `합치기: 작업반장` 일 때만 합치지 말 것 / 6번 `finish` 는 모아 둔 MR·브라우저 시험 못 한 MR 만.
+- **시험**: `tests/test_pr_queue.py` 97 passed(검토자 바로 합치기·`합치기:` 지정·쉬운 일 조건 5가지 새로).
+- **남은 것**: 역할 특화 — '검토·합치기 전담' 계정(util-chrome-profiles ISSUE-118)이 생기면 `idle`·`pick` 이 검토할 MR 을 그 계정에 먼저.
+- → 노하우: 없음(규칙은 WORKER_GUIDE 4-1 에 적음)
+- **관련 파일**: `../../docs/WORKER_GUIDE.md`, `../../tools/pr_queue.py`, `../../tests/test_pr_queue.py`, `SKILL.md`
 
 ### ISSUE-055: 바퀴 시작 때 문서 통째 읽기·전체 검색 출력 누적 + 시험 전용 MR finish 오기 (2026-12-16, 12-16 09:17~09:38 Codex 홈페이지 바퀴 점검)
 - **증상**: 12-16 09:17~09:38 Codex 홈페이지 바퀴(명령 51개, 입력 누적 6.9M)가 21분 만에 **대화 크기 71%**(18.4만 토큰)에 달했다. 명령 출력 합 38.7만 자 중 절반 이상이 처음 5분 문서·저장소 통째 읽기(`WORKER_GUIDE.md`·`TASKS.md`·`CONTRIBUTING.md`·`CLAUDE.md` 한꺼번에 3.7만 자, `SKILL.md` 여러 번, 저장소 전체 `rg` 4.8만 자 등)였다. 또 `finish` 가 시험 파일만 바뀐 MR(T127 !76)에도 TASKS 상태를 「선생님(… 운영 주소 모름 … 선생님 실기기 확인 ⏳)」로 적어 작업반장이 손으로 「완료」로 고쳤다.
@@ -39,6 +41,7 @@
 - **두 길 모두(선생님 12-15, 설정 > 플러그인 > Skills 화면을 보여 주며 "skill.md 파일과 py 프로그램 묶음들, 설정 플러그인 skills 에 있는 것들 다운로드해서 붙여넣어 주고 하면 될 수도 있고 또는 레포지토리 자체에 어디 놔두고 공유하며 쓸 수도 있겠고 … 둘 다 일단 기능은 있으면 좋겠네")**:
   - **저장소 길**(my-skills TASKS T128): 그룹 저장소의 `skills/<이름>/`(HomePage 는 이미 `skills/unit-test-html-builder-light` 등 사본이 있음)에 '작업자 스킬'을 두고 목록 한 장 → `drafts --new` 글이 일 종류에 맞는 스킬 경로를 붙임. 웹 작업자는 저장소를 읽으니 계정마다 올릴 필요 없음.
   - **계정 길**(T129): claude.ai 설정 > 플러그인 > Skills 의 ⋯ > [다운로드](zip)·[새 버전 업로드]를 크롬 프로필 매니저 계정들에 나눠 줌 — 원본 계정에서 받아 다른 작업자 계정에 올리기. 대화가 시작부터 그 스킬을 씀(저장소 길보다 토큰이 적게 듦).
+- **12-17 저장소 길 만듦(T128, claude-web-178)**: `foreman.py skills <그룹>`(그 저장소 `skills/*/SKILL.md` 앞머리 name·description 한 장, origin/main 우선·못 읽으면 작업 폴더), 새 대화 칸의 `- 스킬: skills/<이름>` 줄(`drafts <이름> --new --skill skills/<이름>`)을 `send` 가 글 맨 앞 "먼저 저장소의 `skills/<이름>/SKILL.md` 를 읽고…" 한 줄로 붙임(sent.log 에도 같은 글), `finish` 끝에 "배운 요령을 그 스킬 파일에 덧붙이라고 전하기" 한 줄(저장소에 `skills/*/SKILL.md` 가 있을 때만). 스킬이 없는 그룹·`스킬:` 줄이 없는 칸은 예전과 같음. 시험 12개 추가(가짜 저장소·가짜 현황판). 남음: 계정 길(T129), 일 종류별 요령 모음·`pick` 이 요령 붙이기(위 1·2번), 진짜 매니저로 `send` 확인은 교사 PC. `test_foreman.py` 의 `test_wait_returns_when_a_sent_worker_finishes_and_not_twice`·`test_send_sends_teacher_decision_before_new_chat_and_defers_new_chat` 는 main 에서도 실패(가짜 함수 인자 개수 `lambda() takes 1 positional argument but 2 were given`) — 이 일과 무관, 원인 확인 필요
 - **첫 사례**: HomePage T123(학생 자기소개 설문 페이지, 수행평가 HTML 과 같은 방식)을 167 에 `pick`→`drafts --new`→`send` 로 맡김(12-15). 끝나면 1번을 이 일로 시험.
 - → 노하우: 없음(아직 안 함)
 - **관련 파일**: `handoff.py`(`pick`·`finish`), `foreman.py`(`knowhow`)
@@ -518,9 +521,20 @@
 - → 노하우: 없음(`look.py` 자체 방어)
 - **관련 파일**: `look.py`(`_clean_utf8`·`report`·`TEACHER_LOGINS`), `test_foreman.py`.
 
+### ISSUE-041: 중복 보내기 방지(ISSUE-036)가 여러 문단 글은 못 막고, 옛 초안이 대신 나갈 수 있던 것 (2026-12-13)
+- **증상**: 가짜 기록으로 재현. ① 빈 줄이 있는 지시는 3시간 안에 다시 보낼 수 있었다. ② '계속'처럼 짧은 글은 앞서 보낸 긴 글에 들어 있기만 해도 막혔다. ③ 맨 새 초안이 '이미 보냄'으로 걸리면 같은 작업자의 옛 초안이 대신 나갔다. ④ OneDrive 가 없는 곳에서 `test_wait_returns_…` 가 실패했다(교사 PC 에서는 진짜 작전판을 읽게 됨).
+- **원인**: `_recently_sent` 가 `sent.log` 를 빈 줄로 잘라 '글이 들어 있나'만 봤다. `cmd_send` 는 '이미 보냄'으로 건너뛴 작업자를 '이번에 다룸'으로 적지 않았다. 시험이 작전판 폴더를 따로 정하지 않았다.
+- **해결**: 기록 머리줄('[시각] 이름 주소')로 나눠 글 전체가 같을 때만 같은 글. 건너뛴 작업자도 적어 옛 초안을 안 보냄(`--dry-run` 도 작업자마다 하나). 시험은 작전판 폴더를 임시 폴더로.
+- **main 과 합침(12-13)**: 작업반장의 ISSUE-037(긴 지시 7일 막이)은 그대로 두고 비교 방식만 바꿈 — 빈 줄로 자르면 여러 문단 지시에는 7일 막이가 듣지 않았다.
+- **시험**: `test_repeat_guard_compares_whole_message`, `test_send_does_not_fall_back_to_older_draft` (39 passed, 가짜 상태만 — 실제 보내기는 안 함).
+- → 노하우: 없음(쓰는 법은 그대로)
+- **관련 파일**: `foreman.py`(`_recently_sent`·`cmd_send`), `test_foreman.py`.
+
 ### ISSUE-030: `drafts <이름> --new` 가 비-채팅(`can_reply is False`) 창에서 막히던 문제 (2026-12-12, 작업반장 수정)
 - **증상**: `160`이 `idle`(대화창 밖, `is_chat: False`, `can_reply: False`) 상태일 때 `drafts 160 --new` 후 `send` 하면 `check_send()`가 `매니저가 이 창에는 답을 못 보낸다고 함`으로 막음.
 - **원인**: `foreman.py` `check_send()`에서 `draft["url"] != NEW_CHAT` 검사가 대화 주소 불일치 줄에만 있고 `card.get("can_reply") is False` 줄에 빠져 있었음. `NEW_CHAT`은 현재 창과 무관하게 `new_chat` 액션으로 새 대화를 여는 동작임.
 - **해결**: `if draft["url"] != NEW_CHAT and card.get("can_reply") is False:`로 수정.
 - **시험**: `python -m pytest -q` (31 passed).
 - **관련 파일**: `foreman.py`(`check_send`).
+- → 노하우: 없음
+

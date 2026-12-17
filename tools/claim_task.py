@@ -534,7 +534,7 @@ def run_next(a) -> int:
     if mine8:
         print(f"✅ {ISSUE_TASK} 는 이미 {a.name} 가 잡은 일이에요(이어서 하세요): {', '.join(mine8)}")
         return 0
-    # 2) 서로 검토·합치기: 끝난 일을 먼저 마무리(내 PR 고치기 → 합치기 → 남의 PR 검토). 쓴 사람 ≠ 검토한 사람 ≠ 합치는 사람
+    # 2) 서로 검토·합치기: 끝난 일을 먼저 마무리(내 PR 고치기 → 합치기 → 남의 PR 검토). 쓴 사람 ≠ 검토·합치는 사람(검토 통과면 그 자리에서 합침, [쉬운 일]은 쓴 사람이)
     r = peer_step(a)
     if r is not None:
         return r

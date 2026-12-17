@@ -51,6 +51,112 @@ class ChatGPTWebPureTests(unittest.TestCase):
         with self.assertRaises(chatgpt_web.GenerationFailedError):
             chatgpt_web._raise_for_text("Something went wrong")
 
+    def test_limit_detection_korean_english_and_prompt_false_positive_guard(self):
+        ko = "이미지 0장을 더 생성할 수 있습니다.\n사용량이 재설정되는 오후 2:58까지 기다리거나 업그레이드해 더 많이 생성하세요."
+        kind_ko, msg_ko = chatgpt_web.classify_error_kind(ko)
+        self.assertEqual(kind_ko, "limit")
+        self.assertIn("오후 2:58", msg_ko)
+
+        en = "You can generate 0 more images.\nLimit resets at 2:58 PM or upgrade to generate more."
+        kind_en, msg_en = chatgpt_web.classify_error_kind(en)
+        self.assertEqual(kind_en, "limit")
+        self.assertIn("2:58 PM", msg_en)
+
+        # 넓은 단어(limit, 한도)가 지시문·본문에 들어 있어도 오판하지 않는다
+        self.assertIsNone(chatgpt_web.classify_error_kind("속도 limit 표지판과 카드 한도 설명 일러스트"))
+        # 지시문 원문에 포함된 문구는 대화 본문 검사에서 제외한다
+        chatgpt_web.check_page_errors(
+            "",
+            assistant_text="지시문 확인: You've reached your limit 스타일로 그려 드립니다.",
+            prompt="You've reached your limit 스타일로 그려 드립니다.",
+        )
+        with self.assertRaises(chatgpt_web.RateLimitError) as ctx:
+            chatgpt_web.check_page_errors(ko, prompt="속도 limit 표지판")
+        self.assertIn("오후 2:58", str(ctx.exception))
+        self.assertIn("오후 2:58", ctx.exception.raw_text)
+
+    def test_conversation_start_and_short_timeout(self):
+        self.assertFalse(chatgpt_web.is_conversation_started("https://chatgpt.com/images/", 0, 0, False))
+        self.assertTrue(chatgpt_web.is_conversation_started("https://chatgpt.com/c/1234", 0, 0, False))
+        self.assertTrue(chatgpt_web.is_conversation_started("https://chatgpt.com/images/", 1, 0, False))
+        self.assertTrue(chatgpt_web.is_conversation_started("https://chatgpt.com/images/", 0, 0, True))
+        self.assertIn("원인 문구", chatgpt_web.start_timeout_message("원인 문구", True))
+
+        class FakeTab:
+            def __init__(self, states):
+                self.states = list(states)
+                self.ws = mock.MagicMock()
+
+            def call(self, method, params=None):
+                return {"data": ""}
+
+            def js(self, expr, **kwargs):
+                if "turnsCount" in expr:
+                    return self.states.pop(0) if self.states else {
+                        "url": "https://chatgpt.com/images/",
+                        "busy": False,
+                        "assistantText": "",
+                        "noticeText": "",
+                        "userTurnsCount": 0,
+                        "turnsCount": 0,
+                        "composerHasText": True,
+                        "best": None,
+                    }
+                if expr.strip() == "location.href":
+                    return "https://chatgpt.com/images/"
+                if "document.readyState" in expr:
+                    return "complete"
+                if "/api/auth/session" in expr:
+                    return {"ok": True, "email": "yi2131@nate.com", "hasToken": True}
+                if "로그인|Log in" in expr:
+                    return False
+                if "createTreeWalker" in expr:
+                    return ""
+                if "querySelectorAll('#prompt-textarea" in expr and "focus()" not in expr:
+                    return True
+                if "querySelectorAll('img')" in expr:
+                    return []
+                if "el.focus()" in expr:
+                    return True
+                if "send-button" in expr:
+                    return True
+                return ""
+
+        fake_tab = FakeTab([])
+        fake_resp = mock.MagicMock()
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.read.return_value = b'{"id":"t1","webSocketDebuggerUrl":"ws://127.0.0.1:9224/x"}'
+
+        with (
+            mock.patch.object(chatgpt_web, "start_chrome", return_value=False),
+            mock.patch.object(chatgpt_web.urllib.request, "urlopen", return_value=fake_resp),
+            mock.patch.object(chatgpt_web, "CDP", return_value=fake_tab),
+            mock.patch.object(chatgpt_web, "START_TIMEOUT", 0.05),
+            mock.patch.object(chatgpt_web.time, "sleep"),
+            mock.patch.object(chatgpt_web, "_save_debug", return_value=None),
+        ):
+            with self.assertRaises(chatgpt_web.GenerationFailedError) as ctx:
+                chatgpt_web.generate_image("사과 그림", Path("out.png"), timeout=10)
+            self.assertIn("대화가 시작되지 않았습니다", str(ctx.exception))
+
+        # 한도 안내 문구가 입력칸 둘레에 있으면 보내기 전 즉시 RateLimitError(코드 4)
+        class LimitTab(FakeTab):
+            def js(self, expr, **kwargs):
+                if "createTreeWalker" in expr and "turnsCount" not in expr:
+                    return "이미지 0장을 더 생성할 수 있습니다. 사용량이 재설정되는 오후 2:58까지 기다리거나 업그레이드해 더 많이 생성하세요."
+                return super().js(expr, **kwargs)
+
+        with (
+            mock.patch.object(chatgpt_web, "start_chrome", return_value=False),
+            mock.patch.object(chatgpt_web.urllib.request, "urlopen", return_value=fake_resp),
+            mock.patch.object(chatgpt_web, "CDP", return_value=LimitTab([])),
+            mock.patch.object(chatgpt_web, "_save_debug", return_value=None),
+        ):
+            with self.assertRaises(chatgpt_web.RateLimitError) as ctx:
+                chatgpt_web.generate_image("사과 그림", Path("out.png"), timeout=10)
+            self.assertEqual(ctx.exception.exit_code, 4)
+            self.assertIn("오후 2:58", str(ctx.exception))
+
     def test_resolve_out_path_and_save_png(self):
         with self.assertRaises(ValueError):
             chatgpt_web.resolve_out_path("  ")

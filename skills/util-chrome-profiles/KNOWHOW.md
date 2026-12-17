@@ -57,4 +57,4 @@
 ## 5. 시험·확인
 - `python -m pytest -q`. 매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit` 은 대역으로. 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(사람이 치는 중이면).
 - 매니저 모양: offscreen `grab()`, `QT_QPA_FONTDIR=C:/Windows/Fonts` 없으면 한글이 네모 (→ 085). 현황판 모양: 헤드리스 Chrome 캡처 (→ 078).
-- 셸 here-doc 으로 고치면 역슬래시가 깨짐 → `py_compile` 로 확인.
+- 셸 here-doc 으로 고치면 역슬래시가 깨짐 → `py_compile` 로 확인. 오른쪽 AppBar 는 `ABM_NEW` 뒤 `ABM_QUERYPOS`/`ABM_SETPOS`, 숨김·종료 때 `ABM_REMOVE` (→ ISSUE-126).

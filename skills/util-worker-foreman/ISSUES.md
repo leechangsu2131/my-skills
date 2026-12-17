@@ -520,9 +520,20 @@
 - → 노하우: 없음(`look.py` 자체 방어)
 - **관련 파일**: `look.py`(`_clean_utf8`·`report`·`TEACHER_LOGINS`), `test_foreman.py`.
 
+### ISSUE-041: 중복 보내기 방지(ISSUE-036)가 여러 문단 글은 못 막고, 옛 초안이 대신 나갈 수 있던 것 (2026-12-13)
+- **증상**: 가짜 기록으로 재현. ① 빈 줄이 있는 지시는 3시간 안에 다시 보낼 수 있었다. ② '계속'처럼 짧은 글은 앞서 보낸 긴 글에 들어 있기만 해도 막혔다. ③ 맨 새 초안이 '이미 보냄'으로 걸리면 같은 작업자의 옛 초안이 대신 나갔다. ④ OneDrive 가 없는 곳에서 `test_wait_returns_…` 가 실패했다(교사 PC 에서는 진짜 작전판을 읽게 됨).
+- **원인**: `_recently_sent` 가 `sent.log` 를 빈 줄로 잘라 '글이 들어 있나'만 봤다. `cmd_send` 는 '이미 보냄'으로 건너뛴 작업자를 '이번에 다룸'으로 적지 않았다. 시험이 작전판 폴더를 따로 정하지 않았다.
+- **해결**: 기록 머리줄('[시각] 이름 주소')로 나눠 글 전체가 같을 때만 같은 글. 건너뛴 작업자도 적어 옛 초안을 안 보냄(`--dry-run` 도 작업자마다 하나). 시험은 작전판 폴더를 임시 폴더로.
+- **main 과 합침(12-13)**: 작업반장의 ISSUE-037(긴 지시 7일 막이)은 그대로 두고 비교 방식만 바꿈 — 빈 줄로 자르면 여러 문단 지시에는 7일 막이가 듣지 않았다.
+- **시험**: `test_repeat_guard_compares_whole_message`, `test_send_does_not_fall_back_to_older_draft` (39 passed, 가짜 상태만 — 실제 보내기는 안 함).
+- → 노하우: 없음(쓰는 법은 그대로)
+- **관련 파일**: `foreman.py`(`_recently_sent`·`cmd_send`), `test_foreman.py`.
+
 ### ISSUE-030: `drafts <이름> --new` 가 비-채팅(`can_reply is False`) 창에서 막히던 문제 (2026-12-12, 작업반장 수정)
 - **증상**: `160`이 `idle`(대화창 밖, `is_chat: False`, `can_reply: False`) 상태일 때 `drafts 160 --new` 후 `send` 하면 `check_send()`가 `매니저가 이 창에는 답을 못 보낸다고 함`으로 막음.
 - **원인**: `foreman.py` `check_send()`에서 `draft["url"] != NEW_CHAT` 검사가 대화 주소 불일치 줄에만 있고 `card.get("can_reply") is False` 줄에 빠져 있었음. `NEW_CHAT`은 현재 창과 무관하게 `new_chat` 액션으로 새 대화를 여는 동작임.
 - **해결**: `if draft["url"] != NEW_CHAT and card.get("can_reply") is False:`로 수정.
 - **시험**: `python -m pytest -q` (31 passed).
 - **관련 파일**: `foreman.py`(`check_send`).
+- → 노하우: 없음
+

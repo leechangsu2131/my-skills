@@ -1323,6 +1323,7 @@ def cmd_judge(args: list[str]) -> None:
     cmd_send([names[0], "--judged"] + (["--dry-run"] if "--dry-run" in args else []))
 
 
+_SENT_HEAD = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d)\] (.*)$", re.M)
 SHORT_TEXT = 40   # '계속' 같은 짧은 글은 같은 글을 또 보낼 일이 있어 3시간만, 긴 지시는 7일 동안 같은 글을 막음
 
 SEND_FLAGS = {"--dry-run", "--judged", "--resend"}
@@ -1335,18 +1336,28 @@ SEND_USAGE = "사용법: python foreman.py send [--dry-run] [--judged] [--resend
 
 def _recently_sent(title: str, text: str, hours: float | None = None) -> bool:
     """sent.log 에 같은 작업자·같은 글이 hours 안에 있나 — '확인 못 함'으로 보냄 표시가 안 남아도 다시 안 보내게(ISSUE-036).
-    drafts.md 의 '보냄' 줄이 손 편집으로 지워져도 긴 글은 7일 동안 다시 안 나간다(ISSUE-037)."""
+    drafts.md 의 '보냄' 줄이 손 편집으로 지워져도 긴 글은 7일 동안 다시 안 나간다(ISSUE-037).
+    한 기록은 '[시각] 이름 주소 / 글(빈 줄이 있을 수 있음) / → 결과' — 글 전체가 같아야 같은 글(ISSUE-041)."""
     path = data_dir(SKILL) / "sent.log"
     if not path.is_file():
         return False
     if hours is None:
         hours = 3 if len(text.strip()) < SHORT_TEXT else 24 * 7
     since = datetime.now() - timedelta(hours=hours)
-    for block in path.read_text(encoding="utf-8", errors="replace").split("\n\n"):
-        m = re.match(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d)\] ", block.lstrip())   # 이름에 빈칸이 있을 수 있음('Edge · 개인')
-        if "→" in block and "글은 안 넣음" in block.rsplit("→", 1)[1]:   # 매니저가 글을 넣기 전에 멈춤 = 안 감(ISSUE-108)
+    log = path.read_text(encoding="utf-8", errors="replace")
+    heads = list(_SENT_HEAD.finditer(log))
+    for i, m in enumerate(heads):
+        head = m.group(2)
+        if not head.startswith(title + " "):   # 이름에 빈칸이 있을 수 있음('Edge · 개인')
             continue
-        if m and block.lstrip()[m.end():].startswith(title + " ") and text.strip() in block:
+        url = head[len(title) + 1:].strip()
+        if url and url != NEW_CHAT and not url.startswith("http"):   # 'Edge' 가 'Edge · 개인' 기록에 걸리지 않게
+            continue
+        body = log[m.end(): heads[i + 1].start() if i + 1 < len(heads) else len(log)]
+        msg, arrow, _result = body.rpartition("\n→ ")
+        if arrow and "글은 안 넣음" in _result:   # 매니저가 글을 넣기 전에 멈춤 = 안 감(ISSUE-108)
+            continue
+        if arrow and msg.strip() == text.strip():
             try:
                 if datetime.strptime(m.group(1), "%Y-%m-%d %H:%M") >= since:
                     return True
@@ -1460,6 +1471,8 @@ def cmd_send(args: list[str]) -> None:
             continue
         if "--resend" not in args and _recently_sent(d["title"], d["text"]):
             print(f"✋ {d['title']}: 안 보냄 — 같은 글을 이미 보냈음(sent.log, 짧은 글 3시간·긴 글 7일 — 확인 못 했어도 갔을 수 있음). 채팅을 보고 정말 안 갔으면 --resend")
+            if card:
+                seen_cards.add(card.get("key"))   # 옛 초안이 대신 나가지 않게(ISSUE-041)
             continue
         why = check_send(d, card, judged=judged, allow_closed=True, state=state)
         if (why.startswith("대화가 초안 때와 다름") and d["url"].startswith("https://claude.ai/chat/") and not dry
@@ -1474,6 +1487,7 @@ def cmd_send(args: list[str]) -> None:
             continue
         closed = not card.get("hwnd")
         if dry:
+            seen_cards.add(card.get("key"))   # 시험도 실제처럼 작업자마다 하나
             print(f"(시험) {d['title']}: {'창을 열고 ' if closed else ''}보낼 수 있음 — {short(d['text'], 80)}")
             continue
         new = d["url"] == NEW_CHAT

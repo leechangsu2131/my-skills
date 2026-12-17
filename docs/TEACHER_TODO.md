@@ -30,6 +30,7 @@
 - [ ] 3-1 국어 독서·매체 PDF 받아 두기, 실제 PDF 이름으로 이름 읽는 규칙 확인(PR #213).
 - [ ] gemini 화면에서 북마클릿을 눌러 정리본이 내려받아지는지, 단추 글자가 어떻게 섞이는지(PR #214).
 - [ ] 다시 분할할 때 예전 조각이 `교체된_분할/` 로 옮겨지는지, 3-1 지도서 PDF 가 없으면 빈 칸이 나오는지(teacherlesson-guide ISSUE-003).
+- [ ] 학기말 성적처리 폴더에서 `python scripts/find_materials.py find --subject 사회 --sem 2` → `D:\지도서\사회 3-2` 파일이 '[지도서 폴더]' 아래 나오면 정상 (S8 classmanage-semester-grading)
 
 ## 4. 나이스·NotebookLM
 - [ ] admin-neis-bot: 학급시간표관리를 열고 `python neis_collect_semester_timetable.py --hours-only` → 화면의 편차 줄과 같게 나오면 정상(ISSUE-014). 다음 출장 때 `--apply` 로 승인요청 단추가 눌리고 기안창이 뜨는지, 상신 전 결재선·부재 확인(ISSUE-009 ②) (S8, claude-web-176)

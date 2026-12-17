@@ -135,6 +135,11 @@ def clean_name(text: str) -> str:
     return re.sub(r"\(.*?\)", "", str(text or "")).strip()
 
 
+def shared_note(rec: dict) -> str:
+    """여러 학생 이름이 적힌 관찰 기록 뒤에 붙이는 경고(ISSUE-005)."""
+    return " (여러 학생 함께 — 누구의 행동인지 확인)" if rec.get("shared") else ""
+
+
 def names_in(field, roster_names: list[str]) -> list[str]:
     """class-manage 이름 칸(여러 명이 섞여 있을 수 있음)에서 명단에 있는 이름만 찾는다.
 

@@ -9,6 +9,7 @@ CD 폴더: 설정 CLASSMANAGE_SEMESTER_GRADING__CD_ROOT, 없으면 바탕 화면
   수학  3-2-5_9차시_수행 평가.hwp          과학  [과학]3-1-1-6_협력학습평가.hwp
   사회  [사회]3-1-2-1주제_과정중심평가.hwp   국어  평가자료_지3-2-1_120쪽.hwp
   도덕  도덕3_4_평가 기준안.pdf
+`find --subject` 는 CD 결과 뒤에 지도서 폴더(설정 GUIDE_ROOT, 없으면 `D:\\지도서` — 수업 비서가 받아 둔 곳)의 그 과목 파일도 보여 준다.
 CD 에 없는 과목(미술·음악)은 출판사 사이트에서 받는다 — 수업 비서의 사이트 도우미(sites/)로 그 차시 화면을 연다.
 """
 from __future__ import annotations
@@ -46,6 +47,34 @@ def default_root() -> Path:
         if (desk / "cd").is_dir():
             return desk / "cd"
     return home / "Desktop" / "cd"
+
+
+def guide_root() -> Path:
+    """수업 비서가 지도서를 받아 두는 폴더(teacherlesson-guide 와 같은 기본값)."""
+    env = setting("GUIDE_ROOT") or os.environ.get("GUIDE_ROOT") or r"D:\지도서"
+    return Path(os.path.expandvars(env))
+
+
+GUIDE_EXTS = {".pdf", ".hwp", ".hwpx"}
+GUIDE_SKIP_DIRS = {"auto_split", "교체된_분할"}  # 분할 도구의 중간 결과·옛 조각
+
+
+def find_guides(root: Path, subject: str, semester=None) -> list[str]:
+    """지도서 폴더 `<과목> <학년-학기>/…` 에서 그 과목 파일의 전체 경로.
+
+    파일 이름에 단원·차시 규칙이 없어 과목과 학기(폴더 이름)로만 거른다. CD 목록(plan.py·assess_pack.py 가 씀)과는 섞지 않는다.
+    """
+    if not root.is_dir():
+        return []
+    out = []
+    for top in sorted(p for p in root.iterdir() if p.is_dir() and subject in p.name):
+        m = re.search(r"\d-([12])(?!\d)", top.name)
+        if semester and m and int(m.group(1)) != semester:
+            continue
+        for dirpath, dirs, names in os.walk(top):
+            dirs[:] = sorted(x for x in dirs if x not in GUIDE_SKIP_DIRS)
+            out += [str(Path(dirpath) / n) for n in sorted(names) if Path(n).suffix.lower() in GUIDE_EXTS]
+    return out
 
 
 def classify(rel: str) -> dict:
@@ -237,6 +266,7 @@ def main():
     f.add_argument("--lesson", type=int)
     f.add_argument("--kind", help="수행, 단원평가, 채점기준, 체크리스트 … (일부만 적어도 됨)")
     f.add_argument("--full", action="store_true", help="전체 경로로 출력")
+    f.add_argument("--guide-root", type=Path, help="지도서 폴더 (기본: 설정 GUIDE_ROOT 또는 D:\\지도서)")
     t = sub.add_parser("text")
     t.add_argument("file", type=Path)
     t.add_argument("--root", type=Path)
@@ -251,13 +281,26 @@ def main():
         for subj in sorted({k[0] for k in c}):
             print(f"  {subj}: " + ", ".join(f"{k} {n}" for (s, k), n in sorted(c.items()) if s == subj))
     elif args.cmd == "find":
-        idx = load_index(root)
+        guides = []
+        if args.subject and (not args.kind or args.kind == "지도서"):
+            guides = find_guides(args.guide_root or guide_root(), args.subject, args.sem)
+        try:
+            idx = load_index(root)
+        except SystemExit as e:
+            if not guides:
+                raise
+            print(e)
+            idx = {"root": str(root), "files": []}
         rows = find(idx, args.subject, args.sem, args.unit, args.lesson, args.kind)
         for r in rows:
             where = f"{r['grade'] or ''}-{r['semester'] or ''}-{r['unit'] or ''}" + (f" {r['lesson']}차시" if r["lesson"] else "")
             path = str(Path(idx["root"]) / r["path"]) if args.full else r["path"]
             print(f"{r['subject']:<3} {where:<12} {r['kind'] or '기타':<8} {r['variant']:<3} {path}")
         print(f"({len(rows)}개)")
+        if guides:
+            print(f"[지도서 폴더] {args.subject} {len(guides)}개" + (" — 단원·차시로는 거르지 않음" if args.unit or args.lesson else ""))
+            for g in guides:
+                print(f"  {g}")
     else:
         p = args.file if args.file.is_absolute() or args.file.exists() else root / args.file
         print(extract_text(p))

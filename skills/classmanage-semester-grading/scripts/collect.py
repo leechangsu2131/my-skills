@@ -18,7 +18,7 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from common import (SKILL, Supa, data_dir, shared_dirs, work_root, load_roster, names_in, parse_blocks, resolve_term, setting,
+from common import (SKILL, Supa, data_dir, shared_dirs, work_root, load_roster, names_in, parse_blocks, resolve_term, setting, shared_note,
                     term_label, term_range, work_dir, write_json)
 
 NAME_COL = "\U0001F9D1‍\U0001F393 이름"  # class-manage 의 '🧑‍🎓 이름'
@@ -310,17 +310,26 @@ def dossier(term: str, stu: dict, ev: dict) -> str:
         L += [f"- 안 낸 시험: {', '.join(sorted(missing))}", ""]
 
     recs = ev["records"].get(name, [])
+    # 여러 학생 이름이 적힌 기록은 누구의 행동인지 알 수 없다(목격·피해·안내한 학생 것도 섞임, ISSUE-005) → 따로 묶는다
+    shared = [r for r in recs if r["shared"]]
     by_subj = defaultdict(list)
     for r in recs:
-        by_subj[r["subject"] or "(과목 없음·생활)"].append(r)
-    L += [f"## 이번 학기 관찰 기록 ({len(recs)}건)", ""]
+        if not r["shared"]:
+            by_subj[r["subject"] or "(과목 없음·생활)"].append(r)
+    L += [f"## 이번 학기 관찰 기록 ({len(recs)}건" + (f", 그중 여러 학생 함께 {len(shared)}건" if shared else "") + ")", ""]
     for subj in sorted(by_subj, key=lambda s: (s.startswith("("), s)):
         rs = by_subj[subj]
         L += [f"### {subj} ({len(rs)}건: {tone_count(rs)})", ""]
         for r in rs:
             tag = "/".join(x for x in (r["field"], r["tone"]) if x)
-            shared = " (여러 학생 함께)" if r["shared"] else ""
-            L.append(f"- {r['date']} [{tag}] {r['text']}{shared}")
+            L.append(f"- {r['date']} [{tag}] {r['text']}")
+        L.append("")
+    if shared:
+        L += [f"### 여러 학생이 함께 나오는 기록 ({len(shared)}건)", "",
+              "> 이 학생의 행동이 아닐 수 있다(목격·피해·안내한 학생일 수 있음). 문장을 읽고 누구의 행동인지 가려서 쓴다.", ""]
+        for r in shared:
+            tag = "/".join(x for x in (r["subject"], r["field"], r["tone"]) if x)
+            L.append(f"- {r['date']} [{tag}] {r['text']}")
         L.append("")
     obs = ev["observations"].get(name, [])
     if obs:
@@ -329,7 +338,7 @@ def dossier(term: str, stu: dict, ev: dict) -> str:
     before = [r for r in ev["records_before"].get(name, []) if not r["subject"] or any(k in r["field"] for k in LIFE_FIELDS)]
     if before:
         L += [f"## 1학기 생활·행동 기록 ({len(before)}건 — 행동특성 연계용)", ""]
-        L += [f"- {r['date']} [{r['field']}/{r['tone']}] {r['text']}" for r in before] + [""]
+        L += [f"- {r['date']} [{r['field']}/{r['tone']}] {r['text']}" + shared_note(r) for r in before] + [""]
     prev = ev["previous"].get("students", {}).get(name, {})
     if prev:
         L += ["## 1학기에 쓴 글(나이스 입력분 — 같은 말 되풀이하지 말고 성장으로 이어 쓰기)", ""]

@@ -294,9 +294,9 @@ def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
         headers = [mgr.tree.headerItem().text(i) for i in range(mgr.tree.columnCount())]
-        assert headers == ["그룹 / 프로필", "창", "작업·상태", "시작 URL", "코덱스", "안티그래비티", "작업자 · 저장소"]
-        # 작업자 칸은 맨 끝 번호(다른 칸 번호 그대로)지만 화면에서는 '창' 바로 뒤에 보인다
+        assert headers == ["그룹 / 프로필", "창", "작업자 · 작업 · 상태", "코덱스", "안티그래비티"]
         assert mgr.tree.header().visualIndex(cp.WORKER_COL) == 2
+        assert cp.WORKER_COL == cp.WORK_COL == 2
 
         items = mgr.profile_items()
         assert len(items) >= 2
@@ -304,35 +304,35 @@ def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
 
         # Alt+클릭으로 코덱스 / 안티그래비티 토글
         monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.KeyboardModifier.AltModifier))
+        mgr.on_tree_click(p1, 3)
         mgr.on_tree_click(p1, 4)
-        mgr.on_tree_click(p1, 5)
-        assert p1.text(4).startswith("⏸ ")
-        assert not p1.icon(5).isNull() and p1.text(5)[:2].isdigit()   # 회색 ⏸ 아이콘 + 날짜(12-13)
-        assert "갱신 예정" in p1.toolTip(4)
+        assert p1.text(3).startswith("⏸ ")
+        assert not p1.icon(4).isNull() and p1.text(4)[:2].isdigit()
+        assert "갱신 예정" in p1.toolTip(3)
 
         # 다시 Alt+클릭하면 해제
-        mgr.on_tree_click(p1, 4)
-        assert p1.text(4) == ""
+        mgr.on_tree_click(p1, 3)
+        assert p1.text(3) == ""
 
         # 코덱스/안티그래비티 칸을 더블클릭해도 표시 토글이 아니라 프로필 창 열기 실행
         opened = []
         monkeypatch.setattr(mgr, "open_profiles", lambda ks, **kw: opened.append(list(ks)))
-        mgr.on_double_click(p1, 4)
+        mgr.on_double_click(p1, 3)
         assert opened == [[p1.data(0, cp.ROLE)]]
-        assert p1.text(4) == ""
+        assert p1.text(3) == ""
 
         # Alt+클릭으로 다중 선택 일괄 토글
         p1.setSelected(True)
         p2.setSelected(True)
-        mgr.on_tree_click(p1, 4)
-        assert p1.text(4).startswith("⏸ ")
-        assert p2.text(4).startswith("⏸ ")
+        mgr.on_tree_click(p1, 3)
+        assert p1.text(3).startswith("⏸ ")
+        assert p2.text(3).startswith("⏸ ")
 
         # 만료된 시각은 자동 제거
         mgr.cfg["quota_pauses"]["codex"]["Profile 1"] = (datetime.now() - timedelta(minutes=1)).isoformat(timespec="minutes")
         mgr.refresh_work(0.0)
-        assert p1.text(4) == ""
-        assert p2.text(4).startswith("⏸ ")
+        assert p1.text(3) == ""
+        assert p2.text(3).startswith("⏸ ")
     finally:
         mgr.close()
 
@@ -1259,13 +1259,12 @@ def test_project_ids_bulk_start_url_open_and_edge_title_cleanup(qapp, tmp_path, 
         dlg = cp.ProjectIdsDialog(mgr)
         assert dlg.table.rowCount() == 2
 
-        # 1) 선택 없이 '시작 URL로 지정' -> 전체 행의 프로필 start_url 일괄 지정 + 트리 3열 반영
+        # 1) 선택 없이 '시작 URL로 지정' -> 전체 행의 프로필 start_url 일괄 지정 (트리 칸에서는 숨김)
         dlg.apply_to_start_url()
         assert mgr.cfg["start_url"]["Profile 1"] == f"https://claude.ai/project/{pid1}"
         assert mgr.cfg["start_url"]["Profile 2"] == f"https://claude.ai/project/{pid2}"
-        tree_urls = {it.data(0, cp.ROLE): it.text(3) for it in mgr.profile_items()}
-        assert tree_urls["Profile 1"] == f"https://claude.ai/project/{pid1}"
-        assert tree_urls["Profile 2"] == f"https://claude.ai/project/{pid2}"
+        assert all(f"https://claude.ai/project/{pid}" not in " ".join(it.text(c) for c in range(it.columnCount()))
+                   for it, pid in zip(mgr.profile_items(), (pid1, pid2)))
 
         # 2) '일괄 열기' -> 이미 해당 프로젝트(pid1)를 보고 있는 Profile 1 은 activate 만 하고 새 탭/새 창 안 엶,
         # 닫힌 Profile 2 는 새 창(True)으로 launch_queue 추가

@@ -2305,7 +2305,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 )
 
 
-QUOTA_SERVICES = {"codex": ("코덱스", 4), "antigravity": ("안티그래비티", 5)}
+QUOTA_SERVICES = {"codex": ("코덱스", 3), "antigravity": ("안티그래비티", 4)}
 QUOTA_COLS = {col: svc for svc, (_, col) in QUOTA_SERVICES.items()}
 
 
@@ -3017,7 +3017,8 @@ def delegate_tracked_agy_emails() -> set[str]:
             if isinstance(e, dict) and e.get("email") and e.get("status") != "login"}
 
 
-WORKER_COL = 6   # 트리 '작업자 · 저장소' 칸(논리 번호. 화면에서는 '창' 바로 뒤)
+WORKER_COL = 2   # 작업자 · 작업 · 상태
+WORK_COL = WORKER_COL
 WORKER_NAME = re.compile(r"^\s*\[([^\]\s]{2,60})\]")   # 프로젝트 지침 첫 줄 '[claude-web-163] ← …'
 REPO_KEYWORDS = ["막힘", "PR 올림", "합칠 준비", "합쳐짐", "그만둠", "이어서", "시작"]
 WORK_STATUS = Path(__file__).resolve().parents[2] / "tools" / "work_status.py"
@@ -3586,10 +3587,6 @@ class ProjectIdsDialog(QDialog):
         if not updated_keys:
             QMessageBox.information(self, "시작 URL로 지정", "매칭되는 로컬 프로필을 찾지 못했습니다.")
             return
-        for item in self.mgr.profile_items():
-            key = item.data(0, ROLE)
-            if key in updated_keys:
-                item.setText(3, updated_keys[key])
         self.mgr.save()
         QMessageBox.information(self, "시작 URL로 지정", f"프로필 {len(updated_keys)}개의 시작 URL 을 지정했습니다.")
 
@@ -4654,17 +4651,14 @@ class Tree(QTreeWidget):
         super().__init__()
         self.on_drop = on_drop
         self.setIndentation(14)
-        self.setHeaderLabels(["그룹 / 프로필", "창", "작업·상태", "시작 URL", "코덱스", "안티그래비티", "작업자 · 저장소"])
+        self.setHeaderLabels(["그룹 / 프로필", "창", "작업자 · 작업 · 상태", "코덱스", "안티그래비티"])
         self.setItemDelegateForColumn(0, ProfileNameDelegate(self))
         self.setItemDelegateForColumn(CODEX_COL, CodexScoreDelegate(self))
         self.setColumnWidth(0, 240)
         self.setColumnWidth(1, 34)
-        self.setColumnWidth(2, 180)
-        self.setColumnWidth(3, 110)
-        self.setColumnWidth(4, 130)
-        self.setColumnWidth(5, 105)
-        self.setColumnWidth(WORKER_COL, 170)
-        self.header().moveSection(self.header().visualIndex(WORKER_COL), 2)   # 보이는 자리만 '창' 뒤로
+        self.setColumnWidth(WORK_COL, 280)
+        self.setColumnWidth(3, 130)
+        self.setColumnWidth(4, 105)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setEditTriggers(QAbstractItemView.EditTrigger.EditKeyPressed)  # 이름 바꾸기는 F2 로만
@@ -5271,7 +5265,6 @@ class Manager(QMainWindow):
             self.profile_display_name(folder),
             "-" if memo else "",
             "",
-            "" if memo else self.cfg["start_url"].get(folder, ""),
             "",
             "",
         ])
@@ -5792,6 +5785,7 @@ class Manager(QMainWindow):
         header = self.tree.header()
         count = header.count()
         return {
+            "version": 2,
             "order": [header.logicalIndex(v) for v in range(count)],
             "widths": [self.tree.columnWidth(c) for c in range(count)],
         }
@@ -5799,7 +5793,8 @@ class Manager(QMainWindow):
     def restore_tree_columns(self):
         """저장된 트리 열 순서와 너비를 복원한다."""
         state = self.cfg.get("tree_columns")
-        if not isinstance(state, dict):
+        if not isinstance(state, dict) or state.get("version") != 2:
+            self.cfg["tree_columns"] = self.tree_columns_state()
             return
         header = self.tree.header()
         count = header.count()
@@ -6408,9 +6403,6 @@ class Manager(QMainWindow):
         if not ok:
             return
         url = url.strip()
-        for item in self.profile_items():
-            if item.data(0, ROLE) in folders:
-                item.setText(3, url)
         for folder in folders:
             if url:
                 self.cfg["start_url"][folder] = url
@@ -10522,21 +10514,17 @@ class Manager(QMainWindow):
                     pause_badge = mark[0]
                 recent = self.recent_chat_mark(wkey) if profile and not mark and not self.is_memo(wkey) else None
                 state, state_tip = self.column_state(item, wkey)
-                item.setText(2, " ".join(t for t in (fmt_hm(now - w["start"]) if w else "", state,
-                                                     pause_badge or "", recent[0] if recent else "") if t))
-                item.setToolTip(2, "\n".join(t for t in (self.work_text(wkey, now) if w else "", state_tip,
-                                                          pause or "", mark[1] if mark else "",
-                                                          recent[1] if recent else "") if t))
+                worker_text, worker_tip, blocked = self.worker_column(item)
+                item.setText(WORK_COL, " · ".join(t for t in (worker_text, fmt_hm(now - w["start"]) if w else "",
+                                                               state, pause_badge or "", recent[0] if recent else "") if t))
+                item.setToolTip(WORK_COL, "\n".join(t for t in (worker_tip, self.work_text(wkey, now) if w else "", state_tip,
+                                                                  pause or "", mark[1] if mark else "",
+                                                                  recent[1] if recent else "") if t))
                 lifted = bool(mark and mark[2])   # 소진됐다 풀렸는데 아직 안 이어 감 — 청록 글 + 이름 칸 빨간 점
-                item.setForeground(2, QBrush(WORK_ALERT_COLOR) if w and w.get("alerted") else
+                item.setForeground(WORK_COL, QBrush(WORK_ALERT_COLOR) if (w and w.get("alerted")) or blocked else
                                    QBrush(LIFTED_COLOR) if lifted else QBrush())
                 if profile and bool(item.data(0, SPENT_ROLE)) != lifted:
                     item.setData(0, SPENT_ROLE, lifted)
-                worker_text, worker_tip, blocked = self.worker_column(item)
-                if item.text(WORKER_COL) != worker_text:
-                    item.setText(WORKER_COL, worker_text)
-                    item.setToolTip(WORKER_COL, worker_tip)
-                    item.setForeground(WORKER_COL, QBrush(WORK_ALERT_COLOR) if blocked else QBrush())
                 if item.data(0, ROLE):
                     key = item.data(0, ROLE)
                     if key in self.profiles or self.is_memo(key):

@@ -337,6 +337,37 @@ def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_manager_task_tabs_render_order_and_todo_buckets(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.right_tabs.setCurrentIndex(0)
+        mgr.show()
+        cards = [
+            {"key": "Profile 1", "hwnd": 0, "name": "Profile 1", "worker": "소연", "kind": "idle", "work": {"doing": "T140 기능 작업"}},
+            {"key": "Profile 2", "hwnd": 0, "name": "Profile 2", "worker": "지민", "kind": "ask", "kind_note": "답 필요", "work": {"doing": "T129 화면 개편"}},
+            {"key": "Profile 3", "hwnd": 0, "name": "Profile 3", "worker": "민수", "kind": "run", "commands": ["python"], "work": {"doing": "T130 제목"}},
+        ]
+        monkeypatch.setattr(mgr, "dashboard_state", lambda: {
+            "groups": [{"name": "수업", "cards": cards}], "todo": [], "todos": [],
+        })
+        mgr.refresh_task_tabs()
+        group = mgr.task_tree.topLevelItem(0)
+        assert group.text(0) == "수업"
+        assert "T129" in group.child(0).text(0)
+        assert "T130" in group.child(1).text(0)
+        assert "T140" in group.child(2).text(0)
+        todo_titles = [mgr.todo_tree.topLevelItem(i).text(0) for i in range(mgr.todo_tree.topLevelItemCount())]
+        assert todo_titles == ["내가 할 일", "⏸ 멈춤", "❓ 내 답 필요", "✅ 끝남"]
+        activated = []
+        monkeypatch.setattr(mgr, "side_bar_activate", lambda row: activated.append(row))
+        mgr.on_task_tree_click(group.child(0), 0)
+        assert activated == [{"key": "Profile 2", "hwnd": 0}]
+        mgr.right_tabs.setCurrentIndex(2)
+        assert not mgr.task_view_timer.isActive()
+    finally:
+        mgr.close()
+
+
 def test_90_percent_warning_excluded_from_paused_close(qapp, tmp_path, monkeypatch):
     mgr = _make_manager(tmp_path, monkeypatch)
     try:

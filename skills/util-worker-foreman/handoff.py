@@ -749,6 +749,21 @@ def live_matches(repo: Path, site: str, files: list[str]) -> list[str]:
     return bad
 
 
+def repo_has_skills(repo: Path) -> bool:
+    """그 저장소 origin/main 에 작업자 스킬(skills/<이름>/SKILL.md)이 있나 — 없는 그룹은 finish 가 예전과 같다(T128)."""
+    out = git(repo, "ls-tree", "-r", "--name-only", "origin/main", "--", "skills", check=False)
+    return any(re.fullmatch(r"skills/[^/]+/SKILL\.md", x) for x in out.splitlines())
+
+
+def skill_note(has_skills: bool, tid: str = "") -> str:
+    """finish 끝 안내 한 줄 — 이 일에서 배운 요령을 그 스킬 파일에 덧붙이게 작업자에게 말하라는 것(스킬 없는 그룹은 빈 글)."""
+    if not has_skills:
+        return ""
+    who = f"{tid} 일" if tid else "이 일"
+    return (f"➡ {who}에서 배운 요령(막힌 곳·확인 방법)이 있으면 작업자에게 그 스킬 파일(skills/<이름>/SKILL.md '고칠 때' 또는 KNOWHOW.md)에 "
+            f"덧붙이라고 한 줄 전하기 — 다음 작업자가 `스킬:` 줄로 읽고 시작한다")
+
+
 def cmd_finish(args: list[str]) -> None:
     vals = ("--worker", "--site", "--page")
     pos = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in vals)]
@@ -869,3 +884,9 @@ def cmd_finish(args: list[str]) -> None:
         print(f"기록: TASKS {tid} 「{tag}」·일지 — main 커밋 {record(repo, tid, status, lines)}")
     except (RuntimeError, ValueError) as exc:
         print(f"⚠ 기록 못 함: {exc} — 손으로 TASKS·일지")
+    try:
+        note = skill_note(repo_has_skills(repo), tid)
+    except (RuntimeError, OSError):
+        note = ""
+    if note:
+        print(note)

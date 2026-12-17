@@ -48,6 +48,7 @@ metadata:
 | `TERM` | 오늘 날짜로 정함 | `2026-2` 처럼 학기 |
 | `TERM_2_START`·`TERM_2_END` (1학기는 `TERM_1_…`) | 08-01~다음 해 02-28 | 학기 날짜 범위 |
 | `CD_ROOT` | 바탕 화면 `cd` | 출판사 CD(지도서 자료) 폴더 |
+| `GUIDE_ROOT` | 환경 변수 `GUIDE_ROOT`, 없으면 `D:\지도서` | 수업 비서가 받아 둔 지도서 폴더 — `find_materials.py find --subject` 가 CD 결과 뒤에 보여 줌 |
 | `SPECIALIST_SUBJECTS` | `영어,과학,체육` | 전담 과목(평가계획에서 건너뜀 — 1학기에 그렇게 함). 항목별로는 평가계획.json 의 `skip` |
 | `LEVEL_CUTS` / `LEVEL_CUTS_4` | `90,70` / `90,80,60` | 단원평가 득점률 → 3단계 / 4단계 경계 |
 | `MIN_RECORDS` | `2` | 관찰 기록으로 `(추정)` 하려면 필요한 최소 건수 |
@@ -96,6 +97,7 @@ python neis_grading.py attendance --apply --confirm APPLY_NEIS # 교사가 표�
 python collect.py            # --term 2026-2, --roster <csv>
 ```
 - Supabase `class-manage`(이번 학기 + 같은 해 1학기 생활·행동 기록), 단원평가 제출·채점, 수업 비서 진도(완료 차시), 발표 메모, 1학기에 쓴 평어·행발·창체 파일(`classmanage-evaluate-to-neis`·`classmanage-iscream-evaluate` 데이터 폴더의 `<해>_1학기_*.md`)을 학생별로 묶는다.
+- 여러 학생 이름이 적힌 관찰 기록은 `학생별/*.md` 에서 '여러 학생이 함께 나오는 기록'으로 따로 묶인다(과목별 긍정·관찰필요 건수와 `(추정)` 계산에 안 들어감. 평어자료·확인표에는 경고를 붙여 보여 줌) — 문장을 읽고 누구의 행동인지 가려서 쓴다.
 - 보고는 화면에 나온 숫자만(학생 번호·건수). `수집_요약.md` 의 '근거 부족 학생'과 '미채점 단원평가'를 교사에게 알린다. 채점이 안 된 단원평가는 HomePage 쪽 채점 절차를 먼저 하자고 한다.
 
 ### 2. 무엇을 평가하나 — 학교 평가계획 + 나이스
@@ -110,6 +112,7 @@ python neis_grading.py items     # 나이스 '교과평가 > 성취기준별 평
 ```powershell
 python plan.py init        # 이미 있으면 고친 칸은 두고 새 항목만 더함(--force: 다시 추천)
 python find_materials.py find --subject 수학 --sem 2 --unit 5 --kind 수행
+# --subject 를 주면 지도서 폴더의 그 과목 파일도 나온다(과목·학기로만 거름). CD 에 없는 과목은 여기부터 본다
 python find_materials.py text "<평가지 경로>"     # 평가 과제·관점·채점 기준 읽기
 ```
 - `평가계획.md` 를 읽고 **추천 연결을 확인**한다: 수행평가지가 그 성취기준·평가 요소와 맞는지(`find_materials.py text` 로 '평가 과제·평가 기준' 확인), 단원평가가 같은 단원인지. 틀린 연결은 `평가계획.json` 의 `materials`·`evidence` 를 고치고 `python plan.py show`.
@@ -117,6 +120,7 @@ python find_materials.py text "<평가지 경로>"     # 평가 과제·관점·
 - CD 에 없는 과목(2학기 사회·미술·음악 등)은 수업 비서 사이트 도우미로 그 차시를 열어 교사가 평가지를 받게 안내하고, 받은 파일 경로를 `materials` 에 적는다.
 - **종이·관찰로 한 수행평가 결과**는 교사에게 받아 `manual` 에 `{"학생 이름": "잘함"}` 으로 적거나, 다음 단계의 `단계배정표.md` 를 교사가 직접 고치게 한다.
 - 관찰 기록이 그 과목 전체가 아니라 특정 활동에만 관련되면 `keywords` 에 낱말을 적는다.
+- **학급 게시판 글**(HomePage `board-post`: Supabase `bd_posts`·`bd_comments`, 작성자 `gt_students`)도 국어 쓰기·매체 단원 근거가 된다(2026-2 국어 [4국06-03]·[4국03-03]). 사진은 올린 지 **30일 뒤 자동 삭제**되므로 평가에 쓸 거면 그 전에 작업 폴더로 받는다.
 
 ### 4. 성취수준 초안
 ```powershell
@@ -127,16 +131,20 @@ python check.py levels "<작업 폴더>\단계배정표.md"
 - `확인필요`·`(추정)` 칸 수를 과목별로 교사에게 보이고 정해 달라고 한다. **`(추정)` 칸은 나이스 입력에서 기본으로 건너뛴다** — 교사가 확인한 칸은 `(추정)` 표시를 지우고, 추정 그대로 넣기로 하면 `neis_grading.py levels … --include-inferred`.
 - 미응시 학생은 `미응시` 라고 적으면 나이스 칸을 비워 둔다.
 - **홈페이지 HTML 수행평가에 서술형이 많아 채점이 0일 때**(2026-12-08 사회): Supabase 에 쓰지 않고 작업 폴더 `채점/` 에서 Claude 가 문항 기준표(`unit_test_items.grading` 의 rubric·scoreSteps)대로 채점 초안 → 교사 확인 칸(기준표가 '교사 확인'이라 한 같은 뜻 표현, 단계 경계)을 까닭과 함께 보이고 → 성취기준별 득점률로 평가계획 `manual`. 서술형 단계 점수(상=만점·중≈⅔·하≈⅓)는 경계 **80/50** 이 단계와 맞는다(90/70 은 노력요함이 절반을 넘음). 학생이 오답노트에서 점수를 보게 하려면 `unit_test_item_results` 쓰기는 따로 교사 허락.
+  - 답안 받기: `python grading_answers.py fetch <시험id…>` → `채점/<시험>_문항.json`·`_답안.json`(번호만, 있던 파일에 더함). 채점 스크립트는 작업 폴더 `채점/_grade_<과목>.py`(학생 판정이 들어가므로 저장소 밖), 결과 `채점/<시험>_채점초안.json`(`scores`).
+  - **채점 뒤에 늦게 낸 학생**: `collect.py` 가 '⚠ 채점 초안 뒤에 새로 냄'으로 알린다(`python grading_answers.py status` 는 다시 낸 것까지) → `fetch` → 채점 스크립트에 그 번호 판정·확인 칸 → 평가계획.json `manual`(미응시 → 단계) → `plan.py draft` → 그 과목 `levels` 미리보기. 그 학생 평어가 이미 [확인]됐으면 고칠지 교사에게 묻는다.
 
 ### 5. 글 초안 — 교과 평어 · 행동특성 · 창체
 
-> **AI 가 만든 글을 확인 없이 그대로 입력하는 것은 금지**(근거: 2026 학교생활기록부 자체 점검표 2-② '…AI를 활용하여 생성한 자료를 서술형 항목에 그대로 입력하는 행위'). 그래서 글은 반드시 **확인 절차**를 거친다: Claude 초안 → `python check.py review <초안>` 확인표(글 + 근거 + 점검) → 교사가 근거·직접 관찰과 대조해 고치고 그 학생 머리 줄에 `[확인]` 표시 → `[확인]` 이 붙은 글만 `neis_grading.py` 가 입력한다(없으면 건너뜀). Claude 는 `[확인]` 을 스스로 붙이지 않고, 고친 글에서는 떼어 다시 확인받는다.
+> **AI 가 만든 글을 확인 없이 그대로 입력하는 것은 금지**(근거: 2026 학교생활기록부 자체 점검표 2-② '…AI를 활용하여 생성한 자료를 서술형 항목에 그대로 입력하는 행위'). 그래서 글은 반드시 **확인 절차**를 거친다: Claude 초안 → `python check.py review <초안>` 확인표(글 + 근거 + 점검) → 교사가 근거·직접 관찰과 대조해 고치고 그 학생 머리 줄에 `[확인]` 표시 → `[확인]` 이 붙은 글만 `neis_grading.py` 가 입력한다(없으면 건너뜀). Claude 는 `[확인]` 을 스스로 붙이지 않고, 고친 글에서는 떼어 다시 확인받는다. 선생님이 대화에서 그 글들을 **확인했다고 분명히 말하면**(2026-12-15 "확인했어 … 나머지는 저장해줘") Claude 가 붙여도 되지만, 그 말과 날짜를 초안 파일 맨 위에 적는다.
 ```powershell
 python plan.py brief            # 평어자료/<과목>.md
 ```
 - Claude 가 `references/writing-guide.md` 를 지켜 쓴다. **한 번에 과목 하나**(평어자료 한 파일)만 읽고 `초안/교과평어.md` 의 `## 과목` 아래 `**번호. 이름**` 묶음으로 쓴다. 학생마다 단계에 맞는 기준 문장을 실제 관찰·점수로 구체화하고, 1학기 평어와 같은 말을 되풀이하지 않는다.
 - 행동특성: `학생별/NN_이름.md`(이번 학기 기록 + 1학기 생활·행동 기록 + 1학기 행발)와 `neis_grading.py read behavior` 로 받은 지금 나이스 글을 읽고 `초안/행동특성.md` 의 `## 행동특성 및 종합의견` 아래에 쓴다. **나이스 칸 전체를 바꾸므로 1학기 글을 수정·보완·추가한 학년 전체 글**이어야 한다. 창체도 같다(1학기 글 + 2학기 내용).
 - **1학기 글의 기준은 나이스다**: 행발·창체를 쓰기 전에 `neis_grading.py read behavior`·`read creative` 를 먼저 받으면 `collect.py` 가 파일보다 그 글을 우선한다(2026-2: 1학기 글 파일의 마지막 판이 나이스 최종 글과 2명분 달랐고, 전입생은 이전 학교 행발·창체가 나이스에 있었다). 전입생도 나이스에 이전 학교 글이 있으면 그 글에 이어 쓴다.
+- **지난 학년 행발 참고**(2026-12-15): 나이스 [학생부조회및출력] → 19명 체크 → [전체출력] → 인쇄 미리보기 'PDF로 저장'(선생님) → `python prev_behavior.py "<pdf>"` → `참고/지난학년_행발.json`(1·2학년 글, 화면엔 숫자만). AI 가 PDF 를 읽지 않는다. 학교 PC 의 Privacy-i 가 저장한 PDF 를 `.pdf.pia` 로 암호화하면 선생님이 Privacy-i 로 푼 뒤에 돌리고, 다 뽑으면 PDF 는 지운다. 지난 담임 글은 성격·강점의 흐름만 참고하고 옮겨 쓰지 않는다.
+- **행동특성 누가기록**(2026-12-16): 행발을 [확인]한 뒤 `초안/누가기록.md` 에 `**번호. 이름**` + `- (M/D) 한 문장` 줄로 쓴다. 선생님 기준: **근거는 약해도 되고 학부모에게 공개되지 않으니 있었던 생활지도 일은 넣는 것이 권장, 다만 행발 문장(성품·생활·기대)과 이어져야 한다** — 행발 문장마다 받쳐 주는 날짜 줄이 있게, 기록이 없으면 그 무렵 수업 날짜로 적고 줄 끝에 `〔행발〕`(나이스로 안 감). 다른 학생 이름은 쓰지 않는다. 이미 있는 줄 고치기는 `- (M/D) 옛 글 ⇒ [(M/D)] 새 글`. 날짜가 그 학생 결석일이면 나이스가 경고하고 스크립트가 취소·멈춤 → 출석한 날로 바꾼다.
 - 창체: `초안/창체.md` 에 `### 가. 자율·자치활동 및 동아리활동` / `### 나. 진로활동` 으로 나눠 쓴다(나이스 영역 코드 20 / 14).
 - **행발·창체 전에 이번 학기 생활 기록 수부터 센다**(`학생별/*.md` 의 '(과목 없음·생활)'). 적으면 지어내지 말고 작업 폴더에 `2학기_행발창체_메모.md`(학생마다 1학기 행발 핵심 + 교사가 낱말로 채울 2학기 모습·역할·진로 칸, 반 전체 임원·진로활동)를 만들어 교사 기억을 먼저 받는다(2026-2 교훈).
 - 교사에게만 보일 메모는 `## 교사 참고` 제목 아래에 둔다 — 이 제목 아래는 나이스로 가지 않는다(`작성 기준`, `메모`, `요약` 제목도 같음).
@@ -172,9 +180,23 @@ python neis_grading.py levels   --in "<작업 폴더>\단계배정표.md"       
 python neis_grading.py comments --in "<작업 폴더>\초안\교과평어.md" --show
 python neis_grading.py behavior --in "<작업 폴더>\초안\행동특성.md"
 python neis_grading.py creative --in "<작업 폴더>\초안\창체.md"
+python neis_grading.py cumulative [--in "<작업 폴더>\초안\누가기록.md" --show] [--nos 1]   # 누가기록: --in 없으면 읽기, 처음 저장은 한 명(--nos)부터
 # 교사가 미리보기를 보고 "넣어"라고 한 뒤에만:
 python neis_grading.py comments --in … --apply --confirm APPLY_NEIS
+# 창체 곁가지(동아리 봉사·학교스포츠클럽) — neis_club.py, 같은 --apply --confirm 규칙
+python neis_club.py read [--club "줄넘기(3-2)"]                         # 부서배정·동아리 날 누가기록(봉사)·스포츠클럽 활동 읽기
+python neis_club.py read-ce [--kinds 자율 진로]                          # 자율·자치/진로 누가기록 날짜별 — 학기별 0건 학생(읽기만)
+python neis_club.py read-weekly                                         # 주간학습안내의 학기 창체 교시 내용 → 참고/주간학습_창체.json(누가기록 근거)
+python neis_club.py ce-write --kind 자율 --in "<작업 폴더>\초안\자율누가기록.md"   # 미리보기(결석·이미 있는 글) → [확인] 학생만 --apply
+python neis_club.py assign --nos 19                                     # 전입생을 우리 반 동아리 부서에
+python neis_club.py volunteer --date 2027-01-04 --hours 1 --text "봉사활동 소양교육"   # 동아리 누가기록 일괄등록 + 봉사활동실적
+python neis_club.py sports-member --club "줄넘기(3-2)" --nos 18          # 늦게 전입한 학생을 클럽 회원으로
+python neis_club.py sports-add --club "줄넘기(3-2)" --nos 18 [--one]     # 클럽 활동마다 참가자로(그 학생 결석일은 건너뜀)
+python neis_club.py sports-import --nos 1-18                            # 창체 {스포츠클럽정보가져오기}(전입생 이전 학교 글은 빼고)
 ```
+- **누가기록 횟수(학교 학업성적관리규정, 2026-12-17 연구부 안내)**: 자율·자치·동아리 학기당 각 1회 이상, 진로 연 1회 이상, 행동특성 학기당 2회. 종합일람표에는 안 나오므로 방학 전까지 하면 된다. 확인: 행발은 `neis_grading.py cumulative`, 동아리는 `neis_club.py read`, 자율·진로는 `read-ce`.
+- **동아리 봉사(학교 교육과정 편성운영 계획)**: 동아리 안에 봉사 학기별 2시간 — 1시간은 '봉사활동 소양교육', 1시간은 동아리 특색 봉사(독서동아리 예: 서가 정리(학급문고 정리)·책 읽어주기·독서 캠페인·도서 기증). 날짜는 시간표상 동아리 날(`read` 로 봄)에서 고르고, 1학기에 나이스에 넣은 모양(날짜·1시간·장소 '(학교)…')을 그대로 따른다. 학년 교육계획서를 찾지 말고 교육과정 계획 PDF(`Downloads\공문`)의 동아리 칸을 본다.
+- **스포츠클럽**: 담임마다 반 클럽 하나(지도교사). 활동 내역은 대개 학기 중에 이미 들어가 있다 — 학기말엔 늦게 전입한 학생이 회원·참가자에서 빠졌는지와 창체 가져오기만 본다. 활동 뒤 전입생(전입일이 마지막 활동보다 늦음)은 넣지 않는다.
 - 저장할 때마다 그 화면의 지금 값을 `나이스_백업/` 에 먼저 저장하고, 저장 뒤 데이터셋을 다시 읽어 넣은 값과 같은지 확인한다(✅/❌).
 - 과목을 나눠 넣을 때는 `--subjects 국어 수학`.
 - **전입생 이전 학교 자료**(2026-12-04): `python neis_grading.py open comments` → `prev --no <번호>`(1학기 학기말종합의견, 과목마다 이름 칸 클릭 팝업 → 그 과목 줄만 체크 → 가져오기 → 저장 → 재조회 확인), `open report` → `prev-report --no <번호>`(교과학습발달상황 [이전학교성적], 올해 학년 과목 줄). 둘 다 기본은 미리보기, 빈 칸에만 넣는다(팝업 [가져오기]가 기존 글 **뒤에 붙이는** 방식이라 두 번 하면 겹침).
@@ -208,7 +230,7 @@ python neis_grading.py comments --in … --apply --confirm APPLY_NEIS
 | 행동특성및종합의견 | `edu/sw/els/sdl/bg/els_sdlbg00_m00` | `dsScrgRec.gnrlzOpiCn` | 한 번 |
 | 창의적체험활동(학생부자료기록) | `edu/sw/els/sdl/ce/els_sdlce06_m00` | `dsScrgRec.speclActSpablMteCn`, 영역 `actScCd` 20=자율·자치+동아리, 14=진로 | 한 번 |
 | (교과학습발달상황 학생별) | `els_scres20_m00` | `dsGnrlzOpinListByYear` — 같은 글을 학생별로 보는 화면, 이 스킬은 scres10 으로 넣음 | |
-| (행동특성 누가기록) | `els_sdlbg00_m01` | `dsGicRecStu` — 아직 이 스킬에 없음(ISSUES) | 학생마다 `btnSaveStu` |
+| 행동특성 누가기록 | `els_sdlbg00_m01`(행동특성 화면 `tabFolder` '누가기록' 탭) | 학생 `dsStu`, 기록 `dsGicRecStu`(`ghvrDevEnfcYmd`·`ghvrDevCn`) — `cumulative` | `btnAdd` → 학생마다 `btnSaveStu`. 확인창 없이 '저장되었습니다'. 결석일이면 '확인이 필요합니다 … 그래도 저장하시겠습니까?' → 취소 |
 | 출결관리 > 일일출결관리 (메뉴 `AMELS40057`, 안에 `m02`) | `edu/sw/els/srg/aa/els_srgaa01_m02` | 월 `cmbMm` → `btnSelect`, 학생 `dsSelectMonthAtted`(`chgClsNo`, `chulgyul1~31` 기호, `totsubilsu`, `magamIlsu`), 일마감 `dsSelectdayFinYnd`, 학사일정 `dsSelectmonthEventd`(`ddcDdScCd` 0=수업 행사), 월 마감 `dmFinInfo.atteFinYn` | 모드 `rdbAtteScCd`(00 일일출결 팝업 / 99 연속입력), 종류 `rdbAllChk`(01 질병·02 미인정·03 기타·04 출석인정), 99 모드는 칸 클릭 = 저장(다시 클릭 = 삭제). {비고등록} p05, {마감} p03 |
 | 결석신고서관리 / 교외체험학습신청서관리 / 지각·조퇴·결과신고서관리 | `edu/sa/eds/eaa/ae/eds_eaaae03_m01` / `…01_m01` / `…06_m01` | `dsStdntListForAbe`(`abeDclrScNm`, `abeBgngDt`, `atrzStsNm`) / `dsStdntListForAply`(`experLrnScNm`, `experLrnBgngDt`) | 읽기만. **이 화면들을 연 뒤에는 이미 열린 출결관리 [조회]가 '자료권한이 존재하지 않습니다'** → 출결관리 탭을 닫고 다시 연다(`mdiCn.removeTabItem`) |
 

@@ -488,6 +488,86 @@ class CatchUpTest(FakeServerCase):
     - 요청에 target_date 가 없거나 날짜 모양이 틀리면 오류이고, 아무것도 쓰지 않는다.
     기준 자료(fixture): 수학 L1~L4 가 11/23·25·30·12/2 의 4교시, L5 는 날짜 없음, 국어 L9 는 11/24 2교시."""
 
+    def setUp(self):
+        super().setUp()
+        today = mock.patch.object(sm, "_today", return_value=sm.date(2026, 11, 23))
+        today.start()
+        self.addCleanup(today.stop)
+
+    def math_day(self, day):
+        return [(r["record_key"], r["status"]) for r in sm.day_schedule(sm.date.fromisoformat(day)) if r["subject"] == "수학"]
+
+    def test_skip_ahead_pulls_later_lessons_into_the_next_cells(self):
+        """ISSUE-058: 3차시를 오늘로 고르면 다음 수학 시간에 '완료된 2차시'가 아니라 4차시가 나온다."""
+        for push in (True, False):
+            with self.subTest(push=push):
+                self.setUp()
+                self.catch_up("lesson-0003", "2026-11-23", push_rest=push)
+                self.assertEqual(self.math_day("2026-11-23"), [("lesson-0003", "planned")])
+                self.assertEqual(self.math_day("2026-11-25"), [("lesson-0004", "planned")])
+                self.assertEqual(self.math_day("2026-11-30"), [("lesson-0005", "planned")])
+                self.assertEqual((self.slot("sB")["status"], self.slot("sB")["slot_date"]), ("done", None))
+
+    def test_choosing_again_repairs_a_timetable_left_by_the_old_behaviour(self):
+        self.slot("sA")["status"] = self.slot("sB")["status"] = "done"
+        self.slot("sC").update(slot_date="2026-11-23", slot_order=2, source="manual_catch_up")
+        self.catch_up("lesson-0003", "2026-11-23", push_rest=True)
+        self.assertEqual(self.math_day("2026-11-25"), [("lesson-0004", "planned")])
+
+    def test_freed_cell_is_filled_by_an_undated_lesson(self):
+        self.db.tables["lesson_slots"].append({"id": "sN", "lesson_id": "L5", "slot_date": None, "slot_period": None,
+                                               "slot_order": 1, "status": "planned"})
+        self.catch_up("lesson-0003", "2026-11-23")
+        self.assertEqual(self.math_day("2026-11-30"), [("lesson-0005", "planned")])
+
+    def lesson_rows(self):
+        return self.db.tables["lesson_lessons"]
+
+    def test_later_lesson_without_any_slot_fills_the_freed_cell(self):
+        """ISSUE-059: 시간표 행이 없는 뒤 차시도 빈칸에 들어가야 다음 시간이 사라지지 않는다."""
+        self.assertFalse([x for x in self.db.tables["lesson_slots"] if x["lesson_id"] == "L5"])
+        self.catch_up("lesson-0003", "2026-11-23")
+        self.assertEqual(self.math_day("2026-11-30"), [("lesson-0005", "planned")])
+
+    def test_fill_blank_slots_previews_then_applies(self):
+        import fill_blank_slots as fb
+        lessons = [x for x in self.lesson_rows() if x["id"] in ("L1", "L2", "L3", "L4", "L5")]
+        slots = [dict(x) for x in self.db.tables["lesson_slots"] if x["lesson_id"] != "L4"]
+        plan = fb.plan_fill(lessons, slots, fb.parse_pattern("월4,수4"), sm.date(2026, 12, 2),
+                            sm.date(2026, 12, 31), {"2026-12-02"})
+        self.assertEqual([(p["lesson"]["id"], p["slot_date"], p["slot_period"]) for p in plan],
+                         [("L4", "2026-12-07", 4), ("L5", "2026-12-09", 4)])
+        self.assertEqual(self.writes(), [])
+
+    def test_fill_pattern_rejects_bad_text(self):
+        import fill_blank_slots as fb
+        self.assertEqual(fb.parse_pattern("월2,목12"), {0: [2], 3: [1, 2]})
+        with self.assertRaises(ValueError):
+            fb.parse_pattern("토1")
+
+    def test_failed_add_puts_moved_slots_back(self):
+        with mock.patch.object(sm, "_post", side_effect=RuntimeError("x")), self.assertRaises(RuntimeError):
+            self.catch_up("lesson-0003", "2026-11-23")
+        self.assertEqual([self.slot(i)["slot_date"] for i in ("sB", "sD")], ["2026-11-25", "2026-12-02"])
+
+    def test_done_lessons_on_past_days_keep_their_date(self):
+        self.slot("sA")["status"] = self.slot("sB")["status"] = "done"
+        with mock.patch.object(sm, "_today", return_value=sm.date(2026, 11, 30)):
+            self.catch_up("lesson-0003", "2026-11-30")
+        self.assertEqual([self.slot(i)["slot_date"] for i in ("sA", "sB")], ["2026-11-23", "2026-11-25"])
+
+    def test_failed_refill_puts_moved_slots_back(self):
+        real = sm._patch
+
+        def fail_on_target(table, row_id, payload):
+            if row_id == "sC":
+                raise RuntimeError("x")
+            return real(table, row_id, payload)
+
+        with mock.patch.object(sm, "_patch", side_effect=fail_on_target), self.assertRaises(RuntimeError):
+            self.catch_up("lesson-0003", "2026-11-23")
+        self.assertEqual([self.slot(i)["slot_date"] for i in ("sB", "sD")], ["2026-11-25", "2026-12-02"])
+
     def catch_up(self, key, day, subject="수학", **extra):
         return sm.progress("catch-up", {"subject": subject, "record_key": key, "target_date": day, **extra})
 
@@ -504,7 +584,7 @@ class CatchUpTest(FakeServerCase):
         c = self.slot("sC")
         self.assertEqual((c["slot_date"], c["slot_period"], c["slot_order"], c["status"], c["source"]),
                          ("2026-11-25", 4, 2, "planned", "manual_catch_up"))     # 오늘(11/25) 4교시, 이미 있던 칸 뒤
-        self.assertEqual(self.slot("sD")["slot_date"], "2026-12-02")        # 뒤 차시 날짜는 그대로
+        self.assertEqual(self.slot("sD")["slot_date"], "2026-11-30")        # 뒤 차시는 다음 수학 칸으로 당김(ISSUE-058)
         k = self.slot("sK")                                                 # 다른 과목은 건드리지 않음
         self.assertEqual((k["slot_date"], k["slot_period"], k["status"]), ("2026-11-24", 2, "planned"))
 
@@ -576,9 +656,9 @@ class CatchUpTest(FakeServerCase):
     def test_push_rest_leaves_completed_lessons_and_completes_earlier_ones_first(self):
         """L3 를 11/25 로 따라잡으면 앞 L1·L2 는 완료되고, 그 칸에서 밀려날 예정 차시가 없다."""
         res = self.catch_up("lesson-0003", "2026-11-25", push_rest=True)
-        self.assertEqual((res["status"], res["completed"], res["pushed"]), ("success", 2, 0))
+        self.assertEqual((res["status"], res["completed"], res["pushed"]), ("success", 2, 2))  # L4 당김 + 행 없던 L5 추가
         self.assertEqual(self.where("sA", "sB"), [("2026-11-23", 4, 1, "done"), ("2026-11-25", 4, 1, "done")])
-        self.assertEqual(self.where("sC", "sD"), [("2026-11-25", 4, 2, "planned"), ("2026-12-02", 4, 1, "planned")])
+        self.assertEqual(self.where("sC", "sD"), [("2026-11-25", 4, 2, "planned"), ("2026-11-30", 4, 1, "planned")])
 
     def test_push_rest_with_a_done_lesson_in_the_cell_does_not_shift_later_days(self):
         """오늘 칸에 완료된 차시만 있으면 밀려날 차시가 없으니 뒤 차시들은 그대로다."""
@@ -711,7 +791,7 @@ class CatchUpTest(FakeServerCase):
         # 고른 차시 L3 을 11/25 로 당긴 뒤: 남은 예정 차시는 L3 → L4 순서이고, 같은 날·교시·칸에 겹친 슬롯이 없다.
         self.catch_up("lesson-0003", "2026-11-25")
         planned = [s["lesson_id"] for s in self.math_slots() if s["status"] == "planned"]
-        self.assertEqual(planned, ["L3", "L4"])
+        self.assertEqual(planned, ["L3", "L4", "L5"])  # 행 없던 L5 가 빈칸에 들어감(ISSUE-059)
         places = [(s["slot_date"], s["slot_period"], s["slot_order"]) for s in self.math_slots()]
         self.assertEqual(len(places), len(set(places)))
 

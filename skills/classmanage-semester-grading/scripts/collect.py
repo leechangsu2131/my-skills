@@ -18,7 +18,7 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from common import (SKILL, Supa, data_dir, shared_dirs, work_root, load_roster, names_in, parse_blocks, resolve_term, setting,
+from common import (SKILL, Supa, data_dir, shared_dirs, work_root, load_roster, names_in, parse_blocks, resolve_term, setting, shared_note,
                     term_label, term_range, work_dir, write_json)
 
 NAME_COL = "\U0001F9D1‍\U0001F393 이름"  # class-manage 의 '🧑‍🎓 이름'
@@ -310,17 +310,26 @@ def dossier(term: str, stu: dict, ev: dict) -> str:
         L += [f"- 안 낸 시험: {', '.join(sorted(missing))}", ""]
 
     recs = ev["records"].get(name, [])
+    # 여러 학생 이름이 적힌 기록은 누구의 행동인지 알 수 없다(목격·피해·안내한 학생 것도 섞임, ISSUE-005) → 따로 묶는다
+    shared = [r for r in recs if r["shared"]]
     by_subj = defaultdict(list)
     for r in recs:
-        by_subj[r["subject"] or "(과목 없음·생활)"].append(r)
-    L += [f"## 이번 학기 관찰 기록 ({len(recs)}건)", ""]
+        if not r["shared"]:
+            by_subj[r["subject"] or "(과목 없음·생활)"].append(r)
+    L += [f"## 이번 학기 관찰 기록 ({len(recs)}건" + (f", 그중 여러 학생 함께 {len(shared)}건" if shared else "") + ")", ""]
     for subj in sorted(by_subj, key=lambda s: (s.startswith("("), s)):
         rs = by_subj[subj]
         L += [f"### {subj} ({len(rs)}건: {tone_count(rs)})", ""]
         for r in rs:
             tag = "/".join(x for x in (r["field"], r["tone"]) if x)
-            shared = " (여러 학생 함께)" if r["shared"] else ""
-            L.append(f"- {r['date']} [{tag}] {r['text']}{shared}")
+            L.append(f"- {r['date']} [{tag}] {r['text']}")
+        L.append("")
+    if shared:
+        L += [f"### 여러 학생이 함께 나오는 기록 ({len(shared)}건)", "",
+              "> 이 학생의 행동이 아닐 수 있다(목격·피해·안내한 학생일 수 있음). 문장을 읽고 누구의 행동인지 가려서 쓴다.", ""]
+        for r in shared:
+            tag = "/".join(x for x in (r["subject"], r["field"], r["tone"]) if x)
+            L.append(f"- {r['date']} [{tag}] {r['text']}")
         L.append("")
     obs = ev["observations"].get(name, [])
     if obs:
@@ -329,7 +338,7 @@ def dossier(term: str, stu: dict, ev: dict) -> str:
     before = [r for r in ev["records_before"].get(name, []) if not r["subject"] or any(k in r["field"] for k in LIFE_FIELDS)]
     if before:
         L += [f"## 1학기 생활·행동 기록 ({len(before)}건 — 행동특성 연계용)", ""]
-        L += [f"- {r['date']} [{r['field']}/{r['tone']}] {r['text']}" for r in before] + [""]
+        L += [f"- {r['date']} [{r['field']}/{r['tone']}] {r['text']}" + shared_note(r) for r in before] + [""]
     prev = ev["previous"].get("students", {}).get(name, {})
     if prev:
         L += ["## 1학기에 쓴 글(나이스 입력분 — 같은 말 되풀이하지 말고 성장으로 이어 쓰기)", ""]
@@ -337,7 +346,23 @@ def dossier(term: str, stu: dict, ev: dict) -> str:
     return "\n".join(L)
 
 
-def summary(term: str, ev: dict, roster: list[dict], unmatched: int, unknown_tests: int) -> str:
+def late_after_grading(out: Path, ev: dict) -> dict[str, list[int]]:
+    """작업 폴더 `채점/<시험>_채점초안.json` 을 만든 뒤에 새로 낸 학생 번호(2026-12-15: 수학 두 시험을 늦게 낸 학생을 우연히 봄)."""
+    late = {}
+    no = {s["name"]: s["no"] for s in ev["roster"]}
+    for f in sorted((out / "채점").glob("*_채점초안.json")):
+        tid = f.name[: -len("_채점초안.json")]
+        try:
+            graded = {int(k) for k in json.loads(f.read_text(encoding="utf-8")).get("scores", {})}
+        except (ValueError, OSError):
+            continue
+        subs = {no[n] for n, r in ev["test_results"].items() if tid in r and n in no}
+        if subs - graded:
+            late[tid] = sorted(subs - graded)
+    return late
+
+
+def summary(term: str, ev: dict, roster: list[dict], unmatched: int, unknown_tests: int, late: dict | None = None) -> str:
     start, end = ev["range"]
     subjects = sorted({r["subject"] for rs in ev["records"].values() for r in rs if r["subject"]})
     L = [f"# {term_label(term)} 근거 수집 요약", "", f"- 기간: {start} ~ {end}",
@@ -360,6 +385,9 @@ def summary(term: str, ev: dict, roster: list[dict], unmatched: int, unknown_tes
         L.append(f"| {tid} | {t['subject']} | {t['semester']}-{t['unit']} | {t['submitted']} | {t['graded']} | {', '.join(x for x in t['topics'] if x)} |")
     if unknown_tests:
         L.append(f"\n- 이름이 명단과 안 맞는 제출 {unknown_tests}건은 뺐다(시험용 제출 등).")
+    if late:
+        L.append("\n- ⚠ 채점 초안 뒤에 새로 낸 학생: " + ", ".join(f"{t} {'·'.join(map(str, v))}번" for t, v in late.items())
+                 + " → `grading_answers.py fetch` 로 받아 채점·단계 보충")
     L += ["", "## 이번 학기에 배운 단원(수업 비서 진도에서 '완료' 된 차시)", ""]
     for subj, units in ev["units"].items():
         L.append(f"### {subj}")
@@ -407,10 +435,13 @@ def main():
     folder.mkdir(exist_ok=True)
     for s in roster:
         (folder / f"{s['no']:02d}_{s['name']}.md").write_text(dossier(term, s, ev), encoding="utf-8")
-    (out / "수집_요약.md").write_text(summary(term, ev, roster, unmatched, unknown), encoding="utf-8")
+    late = late_after_grading(out, ev)
+    (out / "수집_요약.md").write_text(summary(term, ev, roster, unmatched, unknown, late), encoding="utf-8")
     few = [s["no"] for s in roster if len(records.get(s["name"], [])) < int(setting("FEW_RECORDS", "5"))]
     print(f"[완료] {out}")
     print(f"  학생별 근거 {len(roster)}개, 기록이 적은 학생 번호: {few or '없음'}")
+    for tid, nos in late.items():
+        print(f"  ⚠ 채점 초안 뒤에 새로 냄: {tid} {nos} → python grading_answers.py fetch {tid}")
 
 
 if __name__ == "__main__":

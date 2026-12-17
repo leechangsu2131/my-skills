@@ -1125,27 +1125,29 @@ def collect_project_links(hwnd: int) -> list[tuple[str, str]]:
 
 _TASK_BRANCH_RE = re.compile(r"task/(T\d{1,4}(?:-[A-Za-z0-9_]+)*)", re.I)
 _TASK_ID_RE = re.compile(r"\b(T\d{1,4})\b", re.I)
+_REVIEW_ID_RE = re.compile(r"\b(MR)\s*!?\s*(\d+)\b|\b(PR)\s*#\s*(\d+)\b", re.I)
 
 
 def extract_task_title(messages: list[dict], prefix: str = "") -> str | None:
-    """대화 메시지에서 현재 작업 ID/브랜치(예: T19, T19-...) 를 뽑아 새 대화 제목을 만든다."""
+    """대화에서 작업·검토 번호를 찾아 제목 앞에 붙일 꼴로 돌려준다."""
     if not messages:
         return None
-    found = None
+    task = review = None
     for msg in reversed(messages):
-        text = msg.get("text") or ""
-        m = _TASK_BRANCH_RE.search(text)
-        if m:
+        text = str(msg.get("text") or "")
+        if task is None and (m := _TASK_BRANCH_RE.search(text)):
             raw = m.group(1)
             head, sep, tail = raw.partition("-")
-            found = head.upper() + (sep + tail if tail else "")
+            task = head.upper() + (sep + tail if tail else "")
+        elif task is None and (m := _TASK_ID_RE.search(text)):
+            task = m.group(1).upper()
+        if review is None and (m := _REVIEW_ID_RE.search(text)):
+            review = f"{(m.group(1) or m.group(3)).upper()}{m.group(2) or m.group(4)}"
+        if task and review:
             break
-        m = _TASK_ID_RE.search(text)
-        if m:
-            found = m.group(1).upper()
-            break
-    if not found:
+    if not task and not review:
         return None
+    found = (f"{review} 검토" + (f" · {task}" if task else "")) if review else (task or "")
     return f"{prefix.strip()} {found}".strip() if prefix.strip() else found
 
 
@@ -1230,7 +1232,7 @@ MODE_PRESETS = {
 }
 
 
-SETTING_KEYS = tuple(MODE_PRESETS["full"]) + ("automation_mode", "idle_sec", "timer_min", "filter", "work_alert_hours")
+SETTING_KEYS = tuple(MODE_PRESETS["full"]) + ("automation_mode", "idle_sec", "timer_min", "filter", "work_alert_hours", "auto_task_title")
 
 
 def setting_changes(before: dict, after: dict) -> list[str]:
@@ -1685,32 +1687,6 @@ def collect_project_links(hwnd: int) -> list[tuple[str, str]]:
             seen.add(pid)
             out.append((title, pid))
     return out
-
-
-_TASK_BRANCH_RE = re.compile(r"task/(T\d{1,4}(?:-[A-Za-z0-9_]+)*)", re.I)
-_TASK_ID_RE = re.compile(r"\b(T\d{1,4})\b", re.I)
-
-
-def extract_task_title(messages: list[dict], prefix: str = "") -> str | None:
-    """대화 메시지에서 현재 작업 ID/브랜치(예: T19, T19-...) 를 뽑아 새 대화 제목을 만든다."""
-    if not messages:
-        return None
-    found = None
-    for msg in reversed(messages):
-        text = msg.get("text") or ""
-        m = _TASK_BRANCH_RE.search(text)
-        if m:
-            raw = m.group(1)
-            head, sep, tail = raw.partition("-")
-            found = head.upper() + (sep + tail if tail else "")
-            break
-        m = _TASK_ID_RE.search(text)
-        if m:
-            found = m.group(1).upper()
-            break
-    if not found:
-        return None
-    return f"{prefix.strip()} {found}".strip() if prefix.strip() else found
 
 
 RENAME_MENU_NAMES = ("이름 바꾸기", "Rename")
@@ -2296,7 +2272,7 @@ import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, QSettings, Signal  # noqa: E402
 from PySide6.QtGui import QBrush, QColor, QCursor, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGridLayout,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGridLayout, QHeaderView,
     QLineEdit, QTableWidget, QTableWidgetItem,
     QHBoxLayout, QInputDialog, QLabel, QListView, QListWidget, QListWidgetItem, QMainWindow, QMenu,
     QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton, QRadioButton, QSpinBox, QSplitter, QStyle, QTabWidget,
@@ -4651,6 +4627,7 @@ class Tree(QTreeWidget):
         super().__init__()
         self.on_drop = on_drop
         self.setIndentation(14)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.setHeaderLabels(["그룹 / 프로필", "창", "작업자 · 작업 · 상태", "코덱스", "안티그래비티"])
         self.setItemDelegateForColumn(0, ProfileNameDelegate(self))
         self.setItemDelegateForColumn(CODEX_COL, CodexScoreDelegate(self))
@@ -5024,6 +5001,10 @@ class Manager(QMainWindow):
         self._side_bar_settings = QSettings("MySkills", "ChromeProfilesSideBar")
         self.side_bar_box.setChecked(self._side_bar_settings.value("enabled", True, type=bool))
         self.side_bar_box.toggled.connect(self.toggle_side_bar_setting)
+        self.auto_task_title_box = QCheckBox("대화 제목에 작업 번호 저절로")
+        self.auto_task_title_box.setToolTip("대화에 T 번호·MR·PR 번호가 있으면 제목 앞에 붙입니다. 사람이 ✎ 바꾼 대화는 건너뜁니다.")
+        self.auto_task_title_box.setChecked(self.cfg.get("auto_task_title", True))
+        self.auto_task_title_box.toggled.connect(self.save)
 
         self._mode_boxes = {
             "pause_scan": self.pause_box,
@@ -5089,7 +5070,7 @@ class Manager(QMainWindow):
             ("읽기·알림", (self.pause_box, self.reply_box, self.reply_toast_box, self.peek_bg_box)),
             ("자동 처리", (self.auto_close_box, self.click_box, self.allow_combo, self.front_box)),
             ("창·미리보기", (self.max_box, self.unminimize_box, self.render_box, self.filter_box)),
-            ("매니저", (self.startup_claude_box, self.auto_restart_box, self.restart_button, self.side_bar_box)),
+            ("매니저", (self.startup_claude_box, self.auto_restart_box, self.restart_button, self.side_bar_box, self.auto_task_title_box)),
         )):
             head = QLabel(title)
             head.setStyleSheet("color: gray; font-weight: bold")
@@ -5157,11 +5138,13 @@ class Manager(QMainWindow):
         self.task_tree.setHeaderHidden(True)
         self.task_tree.setIndentation(16)
         self.task_tree.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.task_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.task_tree.itemClicked.connect(self.on_task_tree_click)
         self.todo_tree = QTreeWidget()
         self.todo_tree.setHeaderHidden(True)
         self.todo_tree.setIndentation(16)
         self.todo_tree.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.todo_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.todo_tree.itemClicked.connect(self.on_task_tree_click)
         self.task_tab = QWidget()
         task_layout = QVBoxLayout(self.task_tab)
@@ -5867,7 +5850,7 @@ class Manager(QMainWindow):
                      "returned_pauses", "tags", "worker_names", "memo_accounts", "quota_pauses", "quota_scores",
                      "account_chat_lists", "profile_options", "closed_states", "account_links",
                      "group_repos", "group_checklists", "group_assign", "chat_history", "watches",
-                     "work_status", "todo_items", "pending_applied"):
+                     "work_status", "todo_items", "pending_applied", "auto_title_done", "manual_title_chats"):
             # work_status: {sid: {doing, done, next, blocked, at}} 작업자 상태 줄 / todo_items: {id: 할 일} (ISSUE-069)
             # chat_history: {sid: {대화 주소: {title, project, first, seen, status}}} / watches: {sid: {url, title, since, fired, last}} (ISSUE-067)
             # group_assign: {그룹: {name, message, send}} 맡기기 틀(ISSUE-048)
@@ -5888,6 +5871,7 @@ class Manager(QMainWindow):
             if not isinstance(self.cfg["quota_pauses"].get(svc), dict):
                 self.cfg["quota_pauses"][svc] = {}
         self.cfg.setdefault("auto_click_names", list(AUTO_CLICK_DEFAULT))
+        self.cfg.setdefault("auto_task_title", True)
 
     def reset_foreign(self):
         self.foreign = {"groups": {}, "start_url": {}, "work": {},
@@ -6309,7 +6293,7 @@ class Manager(QMainWindow):
     def apply_widget_settings(self) -> None:
         """설정 값을 화면의 선택 상자·숫자 칸에 맞춘다(저장할 때 옛 화면 값으로 되돌리지 않게)."""
         spins = {"idle_sec": self.idle_spin, "timer_min": self.timer_spin, "work_alert_hours": self.work_spin}
-        boxes = {"filter": self.filter_box, **self._mode_boxes}
+        boxes = {"filter": self.filter_box, "auto_task_title": self.auto_task_title_box, **self._mode_boxes}
         self.building = True
         try:
             for name, spin in spins.items():
@@ -6386,6 +6370,7 @@ class Manager(QMainWindow):
                         auto_unminimize=self.unminimize_box.isChecked(),
                         keep_rendering=self.render_box.isChecked(),
                         startup_open_claude=self.startup_claude_box.isChecked(),
+                        auto_task_title=self.auto_task_title_box.isChecked(),
                         automation_mode=self.automation_mode())
         self.keep_mode_unless_touched()
         changed = setting_changes(settings_before, self.cfg)
@@ -8067,6 +8052,8 @@ class Manager(QMainWindow):
         if not chat.get("streaming"):
             self.note_work_status(st["key"], chat, st.get("chat_url") or "")
         self.remember_claude(hwnd)
+        if not chat.get("streaming"):
+            self.maybe_auto_task_title(hwnd, chat)
         finished_now = before == "답하는 중" and status in ("끝남", "내 답 필요")
         new_answer = (before is not None and last and last != before_text
                       and status in ("끝남", "내 답 필요")
@@ -8867,7 +8854,7 @@ class Manager(QMainWindow):
                 self.open_profiles([key])
             elif action == "rename" and hwnd in self.windows and req.get("title"):
                 self.dashboard_note(hwnd, f"✎ {self.label(hwnd)}: 이름 바꾸기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작", done=False)
-                self.when_idle(hwnd, lambda h=hwnd, t=req["title"], u=req.get("url", ""): self.rename_chat_from_dashboard(h, t, u))
+                self.when_idle(hwnd, lambda h=hwnd, t=req["title"], u=req.get("url", ""): self.rename_chat_from_dashboard(h, t, u, manual=True))
             elif action == "enter" and hwnd in self.windows:
                 self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: 최근 대화로 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작", done=False)
                 self.when_idle(hwnd, lambda h=hwnd: self.enter_chat_from_dashboard(h))
@@ -9280,7 +9267,7 @@ class Manager(QMainWindow):
             ok, err = False, type(exc).__name__
         self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: " + ("그 대화로 갔습니다" if ok else f"가지 못했습니다 — {err}"))
 
-    def rename_chat_from_dashboard(self, hwnd: int, title: str, url: str = "") -> None:
+    def rename_chat_from_dashboard(self, hwnd: int, title: str, url: str = "", *, automatic: bool = False, manual: bool = False) -> None:
         """현황판에서 고친 대화 이름을 claude.ai 에도 적용하고, 계정별 대화 목록 이름도 맞춘다(ISSUE-036).
         url 이 있으면(카드 대화 목록의 다른 대화, ISSUE-049) 먼저 그 대화로 가서 바꾼다 — 창은 그 대화에 남는다."""
         chat_url = {}
@@ -9298,6 +9285,12 @@ class Manager(QMainWindow):
             ok, err = False, type(exc).__name__
         if ok:
             self.rename_saved_chat(self.windows.get(hwnd, {}).get("key"), chat_url.get("u"), title)
+            if automatic and chat_url.get("u"):
+                self.cfg.setdefault("auto_title_done", {})[chat_url["u"]] = True
+            if manual and (chat_url.get("u") or url):
+                self.cfg.setdefault("manual_title_chats", {})[chat_url.get("u") or url] = True
+            if automatic or manual:
+                self.save()
             self.title_suggestions.pop(hwnd, None)
             self.notify(f"✎ {self.label(hwnd)}", f"대화 이름을 '{title}'(으)로 바꿨습니다.")
             self.dashboard_note(hwnd, f"✎ {self.label(hwnd)}: '{title}'(으)로 바꿨습니다")
@@ -9364,17 +9357,28 @@ class Manager(QMainWindow):
             if rec_text:
                 text = " ".join(t for t in (text, "→ " + rec_text) if t)
             return text, ", ".join(names), bool(blocked)
-        name = self.worker_name(key)
+        from side_bar import short_name
+        worker = self.worker_name(key)
+        name = short_name(worker or self.profile_display_name(key))
         action, why = self.key_recommend(key)
         arrow = f"→ {REC_LABEL[action]}" if action in ("new", "continue", "look") else ""
         rec_tip = f"\n추천: {REC_LABEL[action]} — {why}" if action else ""
-        if not name:
-            return arrow, ("작업자 이름 모름 — 프로젝트 페이지를 열거나 🛠 도구 ▾ → '작업자 이름 읽어 오기', 또는 오른쪽 클릭 → '작업자 이름…'"
-                           + rec_tip), False
-        line = self.repo_status.get(name, "")
+        line = self.repo_status.get(worker or "", "")
         short = short_repo(line) if line else ""
-        return (" · ".join(t for t in (name, short) if t) + (f" {arrow}" if arrow else ""),
-                (line or f"{name} — 일지 없음(아직 저장소 일 안 함)") + rec_tip, "막힘" in line)
+        hwnds = prioritize_claude_hwnds([h for h, st in self.windows.items() if st.get("key") == key])
+        title = ""
+        if hwnds:
+            h = hwnds[0]
+            title = chat_title_from_window(win_title(h)) if is_claude_title(win_title(h)) else ""
+        recents = getattr(self, "recent_chats", {}).get(key, [])[:3]
+        if not title and recents:
+            title = str(recents[0].get("title") or "")
+        title = " ".join(title.split())
+        text = f"{name} │ {title}" if title else " · ".join(t for t in (name, short) if t)
+        if arrow:
+            text += f" {arrow}"
+        recent_tip = "\n최근 대화:\n" + "\n".join(str(r.get("title") or "") for r in recents if r.get("title")) if recents else ""
+        return text, (line or f"{worker or name} — 일지 없음(아직 저장소 일 안 함)") + recent_tip + rec_tip, "막힘" in line
 
     def ask_worker_name(self, key: str):
         name, ok = QInputDialog.getText(self, "작업자 이름", "이 프로필의 작업자 이름(프로젝트 지침 첫 줄 [ ] 안, 비우면 지움):",
@@ -9591,6 +9595,32 @@ class Manager(QMainWindow):
         names = {v: n for n, v in self.cfg.get("project_ids", {}).get(self.sid(key), {}).items()}
         return names.get(pid, "")
 
+    def schedule_auto_chat_title(self, hwnd: int, url: str, title: str) -> None:
+        if not self.cfg.get("auto_task_title", True) or not url:
+            return
+        if url in self.cfg.get("auto_title_done", {}) or url in self.cfg.get("manual_title_chats", {}):
+            return
+        self.cfg.setdefault("auto_title_done", {})[url] = True   # 같은 주소는 한 번만 시도
+        self.save()
+        self.when_idle(hwnd, lambda h=hwnd, t=title: self.rename_chat_from_dashboard(h, t, automatic=True))
+
+    def maybe_auto_task_title(self, hwnd: int, chat: dict) -> None:
+        """20초 읽기에서 본문 번호를 제목에 붙인다. 실제 이름 변경은 입력이 한동안 없을 때만 한다."""
+        if not self.cfg.get("auto_task_title", True):
+            return
+        st = self.windows.get(hwnd) or {}
+        url = extract_chat_url(st.get("chat_url") or "")
+        if not url or url in self.cfg.get("auto_title_done", {}) or url in self.cfg.get("manual_title_chats", {}):
+            return
+        current = chat_title_from_window(win_title(hwnd)) if is_claude_title(win_title(hwnd)) else ""
+        if re.match(r"^(?:T\d+|MR\s*!?\s*\d+|PR\s*#\s*\d+)\b", current, re.I):
+            self.cfg.setdefault("auto_title_done", {})[url] = True
+            self.save()
+            return
+        marker = extract_task_title(chat.get("messages") or [])
+        if marker:
+            self.schedule_auto_chat_title(hwnd, url, f"{marker} {current}".strip())
+
     def link_todo_chats(self, hwnd: int, key: str, chat_url: str | None) -> None:
         """새 대화로 맡긴 창의 대화 주소가 바뀌면 그 대화를 작업에 묶는다(ISSUE-071)."""
         items = self.cfg.get("todo_items", {})
@@ -9604,6 +9634,10 @@ class Manager(QMainWindow):
                 changed |= work_board.link_chat(items, tid, self.sid(key), url)
                 item.pop("await", None)
                 changed = True
+                title_prefix = extract_task_title([{"text": f"{tid} {item.get('text', '')}"}])
+                if title_prefix:
+                    description = re.sub(r"^(?:T\d+|MR\s*!?\s*\d+|PR\s*#\s*\d+)\s*", "", str(item.get("text", "")), flags=re.I)
+                    self.schedule_auto_chat_title(hwnd, url, f"{title_prefix} {description}".strip())
         if changed:
             self.save()
             self._dashboard_at = 0.0
@@ -10518,6 +10552,8 @@ class Manager(QMainWindow):
 
     def refresh_work(self, now: float):
         """트리 '작업' 칸과 코덱스·안티그래비티 칸을 고치고, 정한 시간이 지난 작업은 한 번 알린다."""
+        from side_bar import KIND
+        status_colors = {icon: color for icon, _label, color in KIND.values()}
         work = self.cfg["work"]
         for wkey, w in work.items():
             if w.get("alert_min") and not w.get("alerted") and now - w["start"] >= w["alert_min"] * 60:
@@ -10549,14 +10585,18 @@ class Manager(QMainWindow):
                 recent = self.recent_chat_mark(wkey) if profile and not mark and not self.is_memo(wkey) else None
                 state, state_tip = self.column_state(item, wkey)
                 worker_text, worker_tip, blocked = self.worker_column(item)
-                item.setText(WORK_COL, " · ".join(t for t in (worker_text, fmt_hm(now - w["start"]) if w else "",
+                status_icon = state.split(" ", 1)[0] if state else "💤"
+                if pause_badge and pause_badge.startswith("⏸"):
+                    status_icon = "⏸"
+                item.setText(WORK_COL, " · ".join(t for t in (f"{status_icon} {worker_text}", fmt_hm(now - w["start"]) if w else "",
                                                                state, pause_badge or "", recent[0] if recent else "") if t))
                 item.setToolTip(WORK_COL, "\n".join(t for t in (worker_tip, self.work_text(wkey, now) if w else "", state_tip,
                                                                   pause or "", mark[1] if mark else "",
                                                                   recent[1] if recent else "") if t))
                 lifted = bool(mark and mark[2])   # 소진됐다 풀렸는데 아직 안 이어 감 — 청록 글 + 이름 칸 빨간 점
                 item.setForeground(WORK_COL, QBrush(WORK_ALERT_COLOR) if (w and w.get("alerted")) or blocked else
-                                   QBrush(LIFTED_COLOR) if lifted else QBrush())
+                                   QBrush(LIFTED_COLOR) if lifted else
+                                   QBrush(QColor(status_colors[status_icon])) if status_icon in status_colors else QBrush())
                 if profile and bool(item.data(0, SPENT_ROLE)) != lifted:
                     item.setData(0, SPENT_ROLE, lifted)
                 if item.data(0, ROLE):
@@ -10852,17 +10892,43 @@ class Manager(QMainWindow):
             root.setData(0, Qt.ItemDataRole.UserRole, {})
             self.task_tree.addTopLevelItem(root)
             cards = []
+            task_rows = [r for r in (state.get("todos") or []) if r.get("group") == group.get("name")]
+            represented = {r.get("key") for r in task_rows if r.get("key")}
+            for row in task_rows:
+                if row.get("state") == "done":
+                    try:
+                        if datetime.now() - datetime.fromisoformat(str(row.get("when", ""))) > timedelta(days=5):
+                            continue
+                    except ValueError:
+                        pass
+                desc = row.get("doing") or row.get("text", "")
+                status_note = row.get("blocked") or row.get("news") or row.get("next", "")
+                identity = f"{row.get('id', '')} {desc}"
+                found = re.search(r"\bT\d+\b", identity)
+                task_no = found.group(0) if found else ""
+                pseudo = {"kind": row.get("kind", ""), "commands": row.get("commands", []),
+                          "work": {field: row.get(field, "") for field in ("doing", "blocked", "next", "news")}, "key": row.get("key")}
+                info = card_line(pseudo, state.get("todo") or [])
+                rank = {"ask": 0, "review": 1, "merge": 2, "commands": 3, "run": 4, "idle": 5, "unread": 5,
+                        "stopped": 0, "done": 6}.get(next((k for k, v in KIND.items() if v[0] == info["icon"]), "idle"), 5)
+                who = row.get("who", "")
+                label = " · ".join(x for x in (task_no, desc, status_note, f"👤 {who}" if who else "", info["icon"], info["label"]) if x)
+                match = re.search(r"\d+", task_no)
+                cards.append(((rank, int(match.group()) if match else 10**9), label, row, info))
             for card in group.get("cards", []):
+                if card.get("key") in represented:
+                    continue
                 info = card_line(card, state.get("todo") or [])
                 work = card.get("work") or {}
                 labels = card.get("tasks") or []
-                desc = work.get("doing") or (labels[0] if labels else "") or card.get("chat_title") or card.get("kind_note", "")
+                desc = work.get("doing") or (labels[0] if labels else "") or card.get("chat_title") or work.get("blocked") or work.get("next") or card.get("kind_note", "")
                 found = re.search(r"\bT\d+\b", " ".join([str(desc), " ".join(map(str, labels))]))
                 task_no = found.group(0) if found else ""
-                rank = {"ask": 0, "review": 1, "commands": 2, "run": 3, "idle": 4, "unread": 4, "stopped": 0, "done": 5}.get(
-                    next((k for k, v in KIND.items() if v[0] == info["icon"]), "idle"), 4)
-                if rank == 5:
-                    at = (card.get("closed") or {}).get("at", "")
+                rank = {"ask": 0, "review": 1, "merge": 2, "commands": 3, "run": 4, "idle": 5, "unread": 5,
+                        "stopped": 0, "done": 6}.get(next((k for k, v in KIND.items() if v[0] == info["icon"]), "idle"), 5)
+                if rank == 6:
+                    closed = self.closed_state(card.get("key")) or {}
+                    at = closed.get("at", "")
                     try:
                         closed_at = datetime.fromisoformat(at)
                         if datetime.now() - closed_at > timedelta(days=5):
@@ -10884,8 +10950,11 @@ class Manager(QMainWindow):
 
         self.todo_tree.clear()
         buckets = [("내가 할 일", state.get("todo") or []), ("⏸ 멈춤", []), ("❓ 내 답 필요", []), ("✅ 끝남", [])]
+        action_keys = {row.get("key") for row in buckets[0][1] if row.get("key")}
         for group in state.get("groups", []):
             for card in group.get("cards", []):
+                if card.get("key") in action_keys:
+                    continue
                 kind = card.get("kind")
                 if kind in ("paused", "stopped"):
                     buckets[1][1].append({"text": f"{card.get('name', '')} · {card.get('pause', '')}", **card})

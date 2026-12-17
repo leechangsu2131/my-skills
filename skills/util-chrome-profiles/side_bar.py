@@ -8,7 +8,7 @@ import json
 from typing import Callable
 
 from PySide6.QtCore import Qt, QTimer, QSettings
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QSizePolicy
 
 EXPANDED_WIDTH = 240
 COLLAPSED_WIDTH = 52
@@ -19,33 +19,80 @@ WM_APP = 0x8000
 
 KIND = {
     "ask": ("❓", "답변 필요", "#e6a23c"), "commands": ("⌨", "코드 실행 요청", "#b48ead"),
-    "review": ("🔍", "검토·합치기", "#d08770"), "stopped": ("⏸", "소진", "#89939e"),
+    "review": ("🔍", "검토", "#d08770"), "merge": ("🔀", "합칠 준비", "#d08770"),
+    "stopped": ("⏸", "소진", "#89939e"),
     "run": ("✍", "답하는 중", "#5e9de6"), "done": ("✅", "끝남", "#63b883"),
     "idle": ("💤", "빈 창·닫힘", "#76808b"), "unread": ("…", "상태 읽는 중", "#89939e"),
 }
 
 
+def short_name(value: str) -> str:
+    """작업자 우선, 없으면 프로필 이름. 괄호·이메일 뒤를 빼고 6자로 맞춘다."""
+    name = str(value or "").split("(", 1)[0].strip()
+    if "@" in name:
+        name = name.split("@", 1)[0].strip()
+    return name[:6]
+
+
 def card_line(card: dict, todos: list[dict] | None = None) -> dict:
     """현황판 카드에서 한 줄 표시 정보를 고른다."""
     kind = card.get("kind", "idle")
+    work_text = str(card.get("work", {})) + " " + str(card.get("chat_title", "")) + " " + " ".join(
+        str(r.get("text", "")) for r in (todos or []) if r.get("key") == card.get("key"))
     if kind == "ask": key = "ask"
+    elif any(t in work_text for t in ("PR 올림", "합칠 준비", "합칠 것", "검토 통과")): key = "merge"
+    elif any(t in work_text for t in ("검토", "MR", "PR")): key = "review"
     elif card.get("commands"): key = "commands"
-    elif any(t in str(card.get("work", {})) + " " + " ".join(str(r.get("text", "")) for r in (todos or []) if r.get("key") == card.get("key")) for t in ("검토", "MR", "PR")): key = "review"
     elif kind in ("paused", "stopped") or (card.get("closed") or {}).get("state") == "spent" or card.get("pause"): key = "stopped"
     elif kind in ("working", "run"): key = "run"
     elif kind == "done": key = "done"
     elif kind == "unread": key = "unread"
     else: key = "idle"
     icon, label, color = KIND[key]
-    who = card.get("worker") or card.get("name", "")
+    who = short_name(card.get("worker") or card.get("name", ""))
     task = card.get("chat_title") or (card.get("work") or {}).get("doing", "")
     note = card.get("kind_note", "")
     if key == "stopped": task = card.get("pause") or task or note
     task = " ".join(str(task).split())[:46]
     text = f"{icon} " + " · ".join(x for x in (who, task) if x)   # 요청 아이콘을 맨 앞에 — 좁은 띠에서 잘리지 않게
-    full = f"{text} · {label}"
-    return {"text": text, "icon": icon, "label": label, "color": color,
+    recents = [str(r.get("title") or "") for r in card.get("recents", [])[:3] if r.get("title")]
+    full = f"{text} · {label}" + (("\n최근 대화:\n" + "\n".join(recents)) if recents else "")
+    return {"text": text, "icon": icon, "label": label, "color": color, "name": who, "task": task,
             "tooltip": full + (f" — {note}" if note and note not in full else "")}
+
+
+class CardRow(QFrame):
+    def __init__(self, info: dict, profile_icon, callback, collapsed: bool = False):
+        super().__init__()
+        self.setToolTip(info["tooltip"])
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet(f"QFrame {{ border-left:4px solid {info['color']}; }} QLabel {{ border:0; }}")
+        row = QHBoxLayout(self); row.setContentsMargins(4, 2, 2, 2); row.setSpacing(3)
+        if profile_icon and not profile_icon.isNull():
+            avatar = QLabel(); avatar.setPixmap(profile_icon.pixmap(22, 22)); avatar.setFixedSize(24, 24); row.addWidget(avatar)
+        icon = QLabel(info["icon"]); icon.setFixedWidth(22); row.addWidget(icon)
+        if not collapsed:
+            name = QLabel(info["name"]); name.setFixedWidth(48); row.addWidget(name)
+            sep = QLabel("│"); sep.setStyleSheet("color:#89939e"); row.addWidget(sep)
+            title = ElidedLabel(info["task"]); title.setMinimumWidth(0)
+            title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            row.addWidget(title, 1)
+        self._callback = callback
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._callback()
+        super().mousePressEvent(event)
+
+
+class ElidedLabel(QLabel):
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.full_text = text
+
+    def resizeEvent(self, event):
+        self.setText(self.fontMetrics().elidedText(self.full_text, Qt.TextElideMode.ElideRight, max(0, self.width() - 2)))
+        super().resizeEvent(event)
 
 
 def visible_todos(state: dict, limit: int = 6) -> tuple[list[dict], int]:
@@ -192,14 +239,10 @@ class SideBar(QWidget):
                 self.rows.addWidget(title)
             for card in group.get("cards", []):
                 info = card_line(card, state.get("todo") or [])
-                button = QPushButton(info["icon"] if self.collapsed else info["text"])
-                button.setToolTip(info["tooltip"]); button.setStyleSheet(f"text-align:left;border-left:4px solid {info['color']}")
                 key = card.get("key")
                 icon = self.manager.side_bar_icon(key) if hasattr(self.manager, "side_bar_icon") else None
-                if icon is not None:   # chrome_profiles 를 다시 import 하지 않음(스크립트로 돌면 __main__ 이라 통째로 두 번 읽힘)
-                    button.setIcon(icon)
-                button.clicked.connect(lambda checked=False, c=card: self.manager.side_bar_activate(c))
-                self.rows.addWidget(button)
+                row = CardRow(info, icon, lambda c=card: self.manager.side_bar_activate(c), self.collapsed)
+                self.rows.addWidget(row)
         rows, more = visible_todos(state)
         while self.todo_rows.count():
             item = self.todo_rows.takeAt(0); w = item.widget()

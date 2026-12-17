@@ -425,6 +425,96 @@ def _has_login_button(tab: CDP) -> bool:
         return False
 
 
+def select_generated_image(
+    candidates: list[dict],
+    *,
+    url: str,
+    baseline_srcs: set[str] | None = None,
+) -> dict | None:
+    """새 대화(/c/...)의 assistant 메시지 안에서 새로 생성된 고해상도 그림 후보만 고른다."""
+    if "/c/" not in (url or "").casefold():
+        return None
+    base = baseline_srcs or set()
+    valid: list[dict] = []
+    for item in candidates or []:
+        if not isinstance(item, dict):
+            continue
+        src = str(item.get("src") or "").strip()
+        raw_src = str(item.get("rawSrc") or "").strip()
+        alt = str(item.get("alt") or "")
+        if not src or src in base or (raw_src and raw_src in base):
+            continue
+        if not item.get("inAssistant") or item.get("inExcluded"):
+            continue
+        if src.casefold().startswith("data:image/svg"):
+            continue
+        if re.search(r"(avatar|profile|favicon|emoji|logo)", f"{src} {alt}", re.I):
+            continue
+        w = int(item.get("w") or 0)
+        h = int(item.get("h") or 0)
+        if w < MIN_GENERATED_DIM or h < MIN_GENERATED_DIM:
+            continue
+        valid.append({**item, "src": src, "w": w, "h": h, "area": w * h})
+    if not valid:
+        return None
+    valid.sort(key=lambda c: c["area"], reverse=True)
+    return valid[0]
+
+
+def _load_image_history(history_path: Path = HISTORY_PATH) -> dict[str, list[str]]:
+    if not history_path or not history_path.is_file():
+        return {"urls": [], "hashes": []}
+    try:
+        data = json.loads(history_path.read_text(encoding="utf-8"))
+        urls = [str(u) for u in (data.get("urls") or []) if isinstance(u, str)]
+        hashes = [str(h) for h in (data.get("hashes") or []) if isinstance(h, str)]
+        return {"urls": urls[-200:], "hashes": hashes[-200:]}
+    except (OSError, ValueError, TypeError):
+        return {"urls": [], "hashes": []}
+
+
+def _record_image_history(src: str, digest: str, history_path: Path = HISTORY_PATH) -> None:
+    if not history_path:
+        return
+    history = _load_image_history(history_path)
+    if src and src not in history["urls"]:
+        history["urls"].append(src)
+        history["urls"] = history["urls"][-200:]
+    if digest and digest not in history["hashes"]:
+        history["hashes"].append(digest)
+        history["hashes"] = history["hashes"][-200:]
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = history_path.with_suffix(history_path.suffix + ".tmp")
+    tmp.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, history_path)
+
+
+def validate_downloaded_image(
+    data: bytes,
+    src: str = "",
+    *,
+    history_path: Path | None = HISTORY_PATH,
+) -> tuple[str, int, int, str]:
+    """내려받은 그림이 최소 크기·해상도를 만족하고 이전 실행과 겹치지 않는지 검증한다."""
+    if not data or len(data) < MIN_GENERATED_BYTES:
+        raise GenerationFailedError(
+            f"생성된 그림 크기가 너무 작습니다({len(data) if data else 0} bytes < {MIN_GENERATED_BYTES} bytes)."
+        )
+    fmt, width, height = inspect_image_bytes(data)
+    if width < MIN_GENERATED_DIM or height < MIN_GENERATED_DIM:
+        raise GenerationFailedError(
+            f"생성된 그림 해상도가 너무 작습니다({width}x{height} < {MIN_GENERATED_DIM}px)."
+        )
+    digest = hashlib.sha256(data).hexdigest()
+    if history_path is not None:
+        history = _load_image_history(history_path)
+        if src and src in history["urls"]:
+            raise GenerationFailedError("새로 생성된 그림이 아니라 이전 실행과 같은 그림 주소입니다.")
+        if digest in history["hashes"]:
+            raise GenerationFailedError("새로 생성된 그림이 아니라 이전 실행과 동일한 그림 파일입니다.")
+    return fmt, width, height, digest
+
+
 def resolve_out_path(out: str | Path) -> Path:
     raw = str(out or "").strip()
     if not raw:
@@ -790,7 +880,13 @@ def login(*, account: str = "", use_google: bool = False, visible: bool = False)
                 pass
 
 
-def generate_image(prompt: str, out: str | Path, timeout: float = DEFAULT_TIMEOUT) -> Path:
+def generate_image(
+    prompt: str,
+    out: str | Path,
+    timeout: float = DEFAULT_TIMEOUT,
+    *,
+    history_path: Path | None = HISTORY_PATH,
+) -> Path:
     """새 대화에서 그림 지시문을 보내고, 완성된 원본 해상도 그림을 PNG 로 저장한다."""
     if not (prompt or "").strip():
         raise ValueError("지시문이 비어 있습니다.")
@@ -847,7 +943,7 @@ def generate_image(prompt: str, out: str | Path, timeout: float = DEFAULT_TIMEOU
 
         # 2. 기준선(기존 템플릿 썸네일 등) 기록 — 절대 템플릿 그림을 고르지 않기 위함
         baseline_srcs = set(
-            tab.js("[...document.querySelectorAll('img')].map(i => i.currentSrc || i.src || '').filter(Boolean)") or []
+            tab.js("[...document.querySelectorAll('img')].flatMap(i => [i.currentSrc || '', i.src || '']).filter(Boolean)") or []
         )
 
         # 3. 지시문 입력 (CDP Input.insertText, 화면·클립보드 조작 없음)
@@ -910,8 +1006,7 @@ def generate_image(prompt: str, out: str | Path, timeout: float = DEFAULT_TIMEOU
 
         while time.monotonic() < end:
             state = tab.js(
-                """((baseline, collectNotice) => {
-                    const baseSet = new Set(baseline);
+                """((collectNotice) => {
                     const stopBtn = !![...document.querySelectorAll(
                         '[data-testid="stop-button"], button[aria-label*="중지"], button[aria-label*="Stop"]'
                     )].find(x => x.getBoundingClientRect().width > 0);
@@ -927,29 +1022,24 @@ def generate_image(prompt: str, out: str | Path, timeout: float = DEFAULT_TIMEOU
                     const composerHasText = !!(inputEl && (inputEl.value || inputEl.innerText || '').trim());
                     const generatingText = /(이미지 생성 중|Creating image|Getting started|이미지를 생성하고|Generating image)/i.test(assistantText);
 
-                    const imgs = [...document.querySelectorAll('img')]
+                    const candidates = [...document.querySelectorAll('img')]
                         .filter(img => {
-                            const src = img.currentSrc || img.src || '';
-                            if (!src || baseSet.has(src)) return false;
-                            if (src.startsWith('data:image/svg')) return false;
-                            if (/avatar|profile|favicon/i.test(src + ' ' + (img.alt || ''))) return false;
-                            if (!img.complete || img.naturalWidth < 256 || img.naturalHeight < 256) return false;
+                            if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return false;
                             const st = getComputedStyle(img);
                             if (st.display === 'none' || st.visibility === 'hidden') return false;
                             if ((st.filter || '').includes('blur(')) return false;
                             if (parseFloat(st.opacity || '1') < 0.9) return false;
-                            // /images 템플릿 카드가 아닌 대화 영역 또는 생성 결과 영역 우선
-                            const inTurn = !!(img.closest('[data-message-author-role="assistant"], article, [data-testid*="image"], main'));
-                            return inTurn;
+                            return true;
                         })
                         .map(img => ({
                             src: img.currentSrc || img.src || '',
+                            rawSrc: img.src || '',
+                            alt: img.alt || '',
                             w: img.naturalWidth,
                             h: img.naturalHeight,
-                            area: img.naturalWidth * img.naturalHeight,
-                            inAssistant: !!img.closest('[data-message-author-role="assistant"], article'),
-                        }))
-                        .sort((a, b) => (b.inAssistant - a.inAssistant) || (b.area - a.area));
+                            inAssistant: !!img.closest('[data-message-author-role="assistant"]'),
+                            inExcluded: !!img.closest('nav, aside, header, [data-testid*="sidebar"], [data-testid*="gallery"], [data-testid*="explore"], [data-testid*="template"], [data-message-author-role="user"]'),
+                        }));
 
                     return {
                         url: location.href,
@@ -959,9 +1049,9 @@ def generate_image(prompt: str, out: str | Path, timeout: float = DEFAULT_TIMEOU
                         userTurnsCount: userTurns.length,
                         turnsCount: turns.length,
                         composerHasText,
-                        best: imgs[0] || null,
+                        candidates,
                     };
-                })(""" + json.dumps(list(baseline_srcs)) + ", () => " + _COLLECT_NOTICE_JS + ")"
+                })(() => """ + _COLLECT_NOTICE_JS + ")"
             )
             if not isinstance(state, dict):
                 time.sleep(1.0)
@@ -969,7 +1059,11 @@ def generate_image(prompt: str, out: str | Path, timeout: float = DEFAULT_TIMEOU
 
             check_page_errors(state.get("noticeText", ""), state.get("assistantText", ""), prompt=prompt)
 
-            best = state.get("best")
+            best = select_generated_image(
+                state.get("candidates") or ([] if state.get("best") is None else [state["best"]]),
+                url=state.get("url", ""),
+                baseline_srcs=baseline_srcs,
+            )
             busy = bool(state.get("busy"))
             if is_conversation_started(
                 state.get("url", ""),
@@ -1017,7 +1111,12 @@ def generate_image(prompt: str, out: str | Path, timeout: float = DEFAULT_TIMEOU
                     if not b64:
                         raise GenerationFailedError("생성된 그림 데이터를 가져오지 못했습니다.")
                     raw_bytes = base64.b64decode(b64)
+                    _, _, _, digest = validate_downloaded_image(
+                        raw_bytes, best["src"], history_path=history_path
+                    )
                     saved_path, size_bytes, px_w, px_h = save_image_bytes(raw_bytes, out_path)
+                    if history_path is not None:
+                        _record_image_history(best["src"], digest, history_path=history_path)
                     return saved_path
                 idle_without_image_since = None
             else:

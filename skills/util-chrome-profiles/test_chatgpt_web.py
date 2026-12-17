@@ -157,6 +157,74 @@ class ChatGPTWebPureTests(unittest.TestCase):
             self.assertEqual(ctx.exception.exit_code, 4)
             self.assertIn("오후 2:58", str(ctx.exception))
 
+    def test_select_generated_image_excludes_gallery_sidebar_and_requires_chat_url(self):
+        cands = [
+            # 꽃과 벌 견본 그림처럼 assistant 밖의 /images 인기 모음 그림
+            {"src": "https://cdn.example/flower.png", "w": 1024, "h": 737, "inAssistant": False, "inExcluded": False},
+            # 사이드바/제외 영역
+            {"src": "https://cdn.example/side.png", "w": 1024, "h": 1024, "inAssistant": True, "inExcluded": True},
+            # 보내기 전 기준선에 있던 그림
+            {"src": "https://cdn.example/base.png", "w": 1024, "h": 1024, "inAssistant": True, "inExcluded": False},
+            # 너무 작은 아이콘
+            {"src": "https://cdn.example/small.png", "w": 128, "h": 128, "inAssistant": True, "inExcluded": False},
+            # 정상 생성 그림
+            {"src": "https://cdn.example/gen.png", "w": 1024, "h": 1024, "inAssistant": True, "inExcluded": False},
+        ]
+        # 대화 주소(/c/...)로 바뀌기 전이면 어떤 그림도 고르지 않는다
+        self.assertIsNone(
+            chatgpt_web.select_generated_image(
+                cands,
+                url="https://chatgpt.com/images/",
+                baseline_srcs={"https://cdn.example/base.png"},
+            )
+        )
+        picked = chatgpt_web.select_generated_image(
+            cands,
+            url="https://chatgpt.com/c/69412345-abcd",
+            baseline_srcs={"https://cdn.example/base.png"},
+        )
+        self.assertIsNotNone(picked)
+        self.assertEqual(picked["src"], "https://cdn.example/gen.png")
+
+    def test_validate_downloaded_image_rejects_small_and_duplicates(self):
+        import tempfile
+        from PIL import Image
+
+        # 512x512 비압축 패턴 이미지(>10KB) 생성
+        img = Image.new("RGB", (512, 512))
+        px = img.load()
+        for y in range(512):
+            for x in range(512):
+                px[x, y] = ((x * 7 + y * 13) % 256, (x * 3 ^ y * 11) % 256, (x + y * 5) % 256)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        valid_png = buf.getvalue()
+        self.assertGreaterEqual(len(valid_png), chatgpt_web.MIN_GENERATED_BYTES)
+
+        with tempfile.TemporaryDirectory() as td:
+            hist = Path(td) / "history.json"
+            # 너무 작은 바이트
+            with self.assertRaises(chatgpt_web.GenerationFailedError):
+                chatgpt_web.validate_downloaded_image(_minimal_png(512, 512), "https://cdn.example/1.png", history_path=hist)
+
+            # 정상 이미지 검증 후 기록
+            fmt, w, h, digest = chatgpt_web.validate_downloaded_image(
+                valid_png, "https://cdn.example/1.png", history_path=hist
+            )
+            self.assertEqual((fmt, w, h), ("PNG", 512, 512))
+            chatgpt_web._record_image_history("https://cdn.example/1.png", digest, history_path=hist)
+
+            # 같은 주소 재사용 거부
+            other_buf = io.BytesIO()
+            Image.new("RGB", (512, 512), (10, 20, 30)).save(other_buf, format="PNG")
+            other_big = valid_png[:-4] + b"\x00\x00\x00\x00"  # 주소 중복 확인용
+            with self.assertRaises(chatgpt_web.GenerationFailedError):
+                chatgpt_web.validate_downloaded_image(other_big, "https://cdn.example/1.png", history_path=hist)
+
+            # 주소는 달라도 같은 바이트(해시) 재사용 거부
+            with self.assertRaises(chatgpt_web.GenerationFailedError):
+                chatgpt_web.validate_downloaded_image(valid_png, "https://cdn.example/2.png", history_path=hist)
+
     def test_resolve_out_path_and_save_png(self):
         with self.assertRaises(ValueError):
             chatgpt_web.resolve_out_path("  ")

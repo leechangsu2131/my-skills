@@ -37,4 +37,4 @@ metadata:
 - 현황판 `dashboard.py chat` 은 claude.ai 답의 **표를 빼고** 읽는다. 【 】 목록이 표로 오면 작업자에게 "목록을 표 말고 줄글로 다시"를 부탁하거나, 대화에서 직접 본다 (→ ISSUE-001).
 - 두 기준 파일의 숫자가 다를 수 있다(2026: 학년 곤란도 '1·6학년 10점' vs '1·5·6학년 10점'). 최신인 기준안을 따르고 차이는 보고에 적는다 (→ ISSUE-001).
 - 기안 건수(업무 곤란도): 에듀파인 문서등록대장(메뉴 `A00AAB0107001`) 안 HTML iframe `retrieveDocRegistRegstrList.do` 의 `aform` 을 그 창에서 `fetch` POST(기안자 `reportr`, 기간, `pageUnit`) → 총 건수만 읽음. 바꾸는 것 없음 (→ ISSUE-001).
-- 작업자가 만든 hwpx 받기: Edge 창(hwnd)을 UIA 로 훑어 이름이 `… <파일 이름> 다운로드` 인 단추를 `GetInvokePattern().Invoke()` → 다운로드 폴더. 이름 사이 공백이 달라 끝부분으로 맞출 것. 창이 다른 대화로 가 있으면 단추가 없으니 `dashboard.py goto` 로 먼저 (→ ISSUE-001).
+- 작업자가 만든 hwpx 받기: Edge 창(hwnd)을 UIA 로 훑어 이름이 `… <파일 이름> 다운로드` 인 단추를 `GetInvokePattern().Invoke()` → 다운로드 폴더. 이름 사이 공백이 달라 끝부분으로 맞출 것. 창이 다른 대화로 가 있으면 단추가 없으니 `dashboard.py goto` 로 먼저 (→ ISSUE-001). 한 대화에서 파일을 둘 이상 잇달아 받으면 Edge 가 `claude.ai님이 원하는 작업: 여러 파일 다운로드` 창(WindowControl)으로 막는다 → 그 안 '허용' Invoke(claude.ai 한 번). 막힌 사이 누른 것도 줄 서 있다가 함께 받아져 `(1)` 사본이 생기니 `cmp` 뒤 지운다.

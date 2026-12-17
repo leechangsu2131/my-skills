@@ -24,3 +24,10 @@
 - 된 것: 그림 3장(multiply·writing1·writing2) — `내 문서\my-skills-data\util-chrome-profiles\chatgpt-images\aiep\`.
 - 막힌 것: 무료 ChatGPT 계정은 하루 약 3장. 도구가 한도 글(`이미지 0장을 더 생성할 수 있습니다…`)을 못 알아보고 10분 기다리거나 `/images/` 견본 그림(꽃·벌)을 결과로 저장함(지움). 고치는 일(한도 판별·답 안 그림만·`--accounts memo` 계정 돌리기)을 안티그래비티에 맡겼으나 계정 사용량이 다 돼 중간에 멈춤 — 고치던 것은 브랜치 `fix/chatgpt-limit`(총괄 worktree, 커밋 전). 지시문은 총괄 scratchpad `chatgpt-fix.md`.
 - 다음: 안티그래비티 계정이 다시 차면(12-17 08:14~) 같은 지시문으로 이어서 → 검토·합침 → 남은 16장(메모 계정 돌려 하루 ~15장) → 줄이기·og:image 붙이기(총괄 직접) → AIEP 썸네일 확인.
+
+## 12-17 진행
+- 홈페이지 일 번호 **T136**(홈페이지 `docs/TASKS.md`, 일지 `docs/worklog/claude-code-T136.md`). 그림은 홈페이지 `og/<이름>.jpg`, 태그는 각 페이지 `<title>` 바로 뒤(og:type·og:title·og:image 운영 주소 절대 경로·크기·twitter:card).
+- 첫 묶음 3개(곱셈·글쓰기 1·2) main 에 올리고 운영 주소에서 확인(태그·그림 1200×630 3/3).
+- 줄이기: 이 PC 파이썬에 Pillow 없음 → PowerShell `System.Drawing` 으로 가운데 잘라 1200×630 JPEG(품질 82, 76~104KB). 시험은 미리보기 크롤러처럼 HTML 받아 태그 읽고 그림 받기(스크립트 `scripts/og_resize.ps1`(부르기 전 `Add-Type -AssemblyName System.Drawing`)·`scripts/add_og.py <페이지=그림>`(홈페이지 폴더에서)·`scripts/og_check.py <기준주소> <페이지=그림>`).
+- ChatGPT 도구 고치기(`fix/chatgpt-limit`)는 안티그래비티 262a163 에 이어서 맡김(어제 한 한도 정규식만 있었음, 결과 그림 고르기·계정 돌리기·시험·문서는 남음).
+- AIEP 썸네일: 이미 올린 링크는 그때 읽은 그림이라 저절로 안 바뀔 수 있음 → 19개 다 붙인 뒤 링크 다시 넣을지 선생님께 한 번에 여쭙기(공개 꾸러미 수정).

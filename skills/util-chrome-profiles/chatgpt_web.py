@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import base64
 import email
+import hashlib
 import imaplib
 import io
 import json
@@ -52,7 +53,13 @@ def _chrome_env(env: dict[str, str] | None = None) -> dict[str, str]:
     return out
 
 
-DEBUG_DIR = _real_home() / "Documents" / "my-skills-data" / "util-chrome-profiles" / "chatgpt-debug"
+DATA_DIR = _real_home() / "Documents" / "my-skills-data" / "util-chrome-profiles"
+DEBUG_DIR = DATA_DIR / "chatgpt-debug"
+QUOTA_PATH = DATA_DIR / "chatgpt-quota.json"
+HISTORY_PATH = DATA_DIR / "chatgpt-image-history.json"
+START_TIMEOUT = 30.0
+MIN_GENERATED_DIM = 256
+MIN_GENERATED_BYTES = 10_000
 
 
 class ChatGPTWebError(RuntimeError):
@@ -72,6 +79,10 @@ class RateLimitError(ChatGPTWebError):
 
     exit_code = 4
 
+    def __init__(self, message: str, *, raw_text: str = "") -> None:
+        super().__init__(message)
+        self.raw_text = raw_text or message
+
 
 class GenerationFailedError(ChatGPTWebError):
     """그림 생성이나 저장에 실패했을 때."""
@@ -79,35 +90,64 @@ class GenerationFailedError(ChatGPTWebError):
     exit_code = 2
 
 
+_ERROR_RULES = (
+    (
+        "login",
+        r"(log\s*in to continue|sign\s*in to continue|session expired|"
+        r"로그인하여 계속|다시 로그인|로그인이 필요|사용하려면 로그인하세요|무료로 회원가입)",
+        "ChatGPT에 로그인되어 있지 않습니다. `python chatgpt_web.py login`으로 로그인하세요.",
+    ),
+    (
+        "limit",
+        r"(이미지\s*(?<!\d)0\s*장|(?<!\d)0\s*장을\s*더\s*생성|사용량[이가]?\s*재설정|"
+        r"업그레이드해\s*더\s*많이\s*생성|"
+        r"(?<!\d)0\s+(?:more\s+)?images?\s+(?:remaining|left)|"
+        r"can\s+generate\s+(?<!\d)0\s+(?:more\s+)?images?|no\s+(?:more\s+)?images?\s+(?:remaining|left)|"
+        r"(?:usage|image|rate|daily)?\s*limit\s+resets?|usage\s+resets?\s+(?:at|in|on)|"
+        r"upgrade\s+to\s+generate\s+more|"
+        r"you.ve\s+reached.*limit|reached.*image.*limit|image.*generation.*limit|"
+        r"usage\s+limit|rate\s+limit|limit\s+reached|daily\s+limit|"
+        r"사용량\s*한도|생성\s*한도|일일\s*한도|한도에\s*도달|한도를\s*초과|"
+        r"try\s+again\s+later|나중에\s*다시\s*시도|잠시\s*후\s*다시\s*시도|too\s+many\s+requests)",
+        "ChatGPT 사용량 한도에 걸렸습니다.",
+    ),
+    (
+        "failed",
+        r"(unable to generate|couldn.t generate|could not generate|failed to generate|"
+        r"content policy|violate.*policy|정책을 위반|생성할 수 없|만들 수 없|생성에 실패|"
+        r"something went wrong|문제가 발생했습니다|오류가 발생했습니다|network error|네트워크 오류)",
+        "ChatGPT 그림 생성에 실패했습니다.",
+    ),
+)
+
+
+def _extract_error_snippet(text: str, pattern: str) -> str:
+    lines = [re.sub(r"\s+", " ", ln).strip() for ln in (text or "").splitlines() if ln.strip()]
+    for idx, line in enumerate(lines):
+        if re.search(pattern, line.casefold()):
+            snippet = line
+            if idx + 1 < len(lines) and re.search(
+                r"(재설정|오전|오후|기다리|업그레이드|reset|wait|until|\bam\b|\bpm\b|upgrade|\d{1,2}:\d{2}|시|분|hours?|minutes?|mins?)",
+                lines[idx + 1],
+                re.I,
+            ):
+                snippet = f"{snippet} {lines[idx + 1]}"
+            return snippet[:240]
+    collapsed = re.sub(r"\s+", " ", text or "").strip()
+    return collapsed[:240]
+
+
 def classify_error_kind(text: str) -> tuple[str, str] | None:
     """화면·응답 문구에서 (종류, 한 줄 안내)를 판별한다."""
     low = re.sub(r"\s+", " ", text or "").casefold()
     if not low.strip():
         return None
-    for kind, pattern, message in (
-        (
-            "login",
-            r"(log\s*in to continue|sign\s*in to continue|session expired|"
-            r"로그인하여 계속|다시 로그인|로그인이 필요|사용하려면 로그인하세요|무료로 회원가입)",
-            "ChatGPT에 로그인되어 있지 않습니다. `python chatgpt_web.py login`으로 로그인하세요.",
-        ),
-        (
-            "limit",
-            r"(you.ve reached.*limit|reached.*image.*limit|image.*generation.*limit|"
-            r"usage limit|rate limit|limit reached|daily limit|\blimit\b|"
-            r"사용량 한도|한도에 도달|한도를 초과|한도|"
-            r"try again later|나중에 다시 시도|잠시 후 다시 시도|too many requests)",
-            "ChatGPT 사용량 한도에 걸렸습니다.",
-        ),
-        (
-            "failed",
-            r"(unable to generate|couldn.t generate|could not generate|failed to generate|"
-            r"content policy|violate.*policy|정책을 위반|생성할 수 없|만들 수 없|생성에 실패|"
-            r"something went wrong|문제가 발생했습니다|오류가 발생했습니다|network error|네트워크 오류)",
-            "ChatGPT 그림 생성에 실패했습니다.",
-        ),
-    ):
+    for kind, pattern, message in _ERROR_RULES:
         if re.search(pattern, low):
+            if kind in ("limit", "failed"):
+                snippet = _extract_error_snippet(text, pattern)
+                if snippet:
+                    return kind, f"{message} ({snippet})"
             return kind, message
     return None
 
@@ -125,8 +165,96 @@ def _raise_for_text(text: str) -> None:
     if kind == "login":
         raise LoginRequiredError(message)
     if kind == "limit":
-        raise RateLimitError(message)
+        raise RateLimitError(message, raw_text=text)
     raise GenerationFailedError(message)
+
+
+def strip_prompt_text(text: str, prompt: str = "") -> str:
+    """대화 본문에서 사용자 지시문 원문을 빼 오판을 막는다."""
+    raw = text or ""
+    clean_prompt = (prompt or "").strip()
+    if not raw or not clean_prompt:
+        return raw
+    norm_prompt = re.sub(r"\s+", " ", clean_prompt)
+    out = raw.replace(clean_prompt, " ")
+    if norm_prompt != clean_prompt:
+        out = re.sub(re.escape(norm_prompt), " ", out)
+    for line in clean_prompt.splitlines():
+        ln = line.strip()
+        if len(ln) >= 6:
+            out = out.replace(ln, " ")
+    return out
+
+
+def check_page_errors(notice_text: str, assistant_text: str = "", prompt: str = "") -> None:
+    """입력칸 둘레·알림 영역과 어시스턴트 답글(지시문 제외)에서만 한도·로그인·실패 문구를 판별한다."""
+    clean_notice = strip_prompt_text(notice_text, prompt)
+    if clean_notice.strip():
+        _raise_for_text(clean_notice)
+    clean_assistant = strip_prompt_text(assistant_text, prompt)
+    if clean_assistant.strip():
+        _raise_for_text(clean_assistant)
+
+
+def is_conversation_started(url: str, user_turns: int, assistant_turns: int, busy: bool) -> bool:
+    """보내기 뒤 새 대화 주소(/c/...)나 메시지 말풍선·생성 진행이 시작됐는지 본다."""
+    low_url = (url or "").casefold()
+    return ("/c/" in low_url) or (user_turns > 0) or (assistant_turns > 0) or bool(busy)
+
+
+def start_timeout_message(notice_text: str = "", composer_has_text: bool = False) -> str:
+    """보내기 후 대화가 시작되지 않았을 때 원인 요약 메시지를 만든다."""
+    snippet = re.sub(r"\s+", " ", notice_text or "").strip()[:200]
+    if snippet:
+        return f"보내기 후 대화가 시작되지 않았습니다: {snippet}"
+    if composer_has_text:
+        return "보내기 후 대화가 시작되지 않았습니다(입력칸에 글이 남아 있음, 새 대화 주소·내 메시지 말풍선 없음)."
+    return "보내기 후 대화가 시작되지 않았습니다(새 대화 주소·내 메시지 말풍선 없음)."
+
+
+_COLLECT_NOTICE_JS = """(() => {
+    const parts = [];
+    const seen = new Set();
+    const skipSel = '#prompt-textarea, [contenteditable="true"], textarea, [data-message-author-role="user"], nav, aside, script, style';
+    const addText = (root) => {
+        if (!root || seen.has(root)) return;
+        seen.add(root);
+        const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let buf = [];
+        let node;
+        while ((node = w.nextNode())) {
+            const p = node.parentElement;
+            if (!p || p.closest(skipSel)) continue;
+            const t = (node.nodeValue || '').trim();
+            if (t) buf.push(t);
+        }
+        const joined = buf.join(' ').replace(/\\s+/g, ' ').trim();
+        if (joined) parts.push(joined);
+    };
+    const input = [...document.querySelectorAll('#prompt-textarea, [contenteditable="true"], textarea')]
+        .find(e => e.getBoundingClientRect().width > 0);
+    const form = input ? (input.closest('form') || input.parentElement) : null;
+    if (form) {
+        addText(form);
+        if (form.nextElementSibling) addText(form.nextElementSibling);
+        if (form.previousElementSibling) addText(form.previousElementSibling);
+        const p = form.parentElement;
+        if (p && !p.querySelector('[data-message-author-role], article')) {
+            const bigImgs = [...p.querySelectorAll('img')].filter(i => (i.naturalWidth || 0) >= 120);
+            if (bigImgs.length === 0) {
+                addText(p);
+                if (p.nextElementSibling && (p.nextElementSibling.innerText || '').length < 600) {
+                    addText(p.nextElementSibling);
+                }
+            }
+        }
+    }
+    for (const el of document.querySelectorAll('[role="alert"], [role="status"], [data-testid*="toast"], [class*="toast"], [class*="error"], [class*="limit"]')) {
+        if (el.closest(skipSel)) continue;
+        addText(el);
+    }
+    return parts.join('\\n');
+})()"""
 
 
 def login_required(
@@ -705,7 +833,8 @@ def generate_image(prompt: str, out: str | Path, timeout: float = DEFAULT_TIMEOU
                     "ChatGPT에 로그인되어 있지 않습니다. `python chatgpt_web.py login`으로 로그인하세요."
                     + (f" 진단 그림: {shot}" if shot else "")
                 )
-            _raise_for_text(body)
+            notice = tab.js(_COLLECT_NOTICE_JS) or ""
+            check_page_errors(notice, prompt=prompt)
             ready = tab.js(
                 "!![...document.querySelectorAll('#prompt-textarea, [contenteditable=true], textarea')].find(e=>e.getBoundingClientRect().width>0)"
             )
@@ -744,6 +873,7 @@ def generate_image(prompt: str, out: str | Path, timeout: float = DEFAULT_TIMEOU
             raise ChatGPTWebError("ChatGPT 입력칸에 초점을 주지 못했습니다.")
         tab.call("Input.insertText", {"text": prompt.strip()})
         time.sleep(0.6)
+        check_page_errors(tab.js(_COLLECT_NOTICE_JS) or "", prompt=prompt)
 
         # 4. 보내기 단추 누르기
         sent = tab.js(
@@ -772,24 +902,29 @@ def generate_image(prompt: str, out: str | Path, timeout: float = DEFAULT_TIMEOU
 
         # 5. 생성 완료 대기 (흐린 미리보기·스트리밍 중 썸네일 제외)
         end = time.monotonic() + timeout
+        start_deadline = time.monotonic() + min(timeout, START_TIMEOUT)
+        started_chat = False
         last_candidate: tuple[str, int, int] | None = None
         stable_since: float | None = None
         idle_without_image_since: float | None = None
 
         while time.monotonic() < end:
             state = tab.js(
-                """((baseline) => {
+                """((baseline, collectNotice) => {
                     const baseSet = new Set(baseline);
                     const stopBtn = !![...document.querySelectorAll(
                         '[data-testid="stop-button"], button[aria-label*="중지"], button[aria-label*="Stop"]'
                     )].find(x => x.getBoundingClientRect().width > 0);
+                    const userTurns = [...document.querySelectorAll('[data-message-author-role="user"]')];
                     const assistantTurns = [...document.querySelectorAll('[data-message-author-role="assistant"]')];
                     const turns = assistantTurns.length
                         ? assistantTurns
                         : [...document.querySelectorAll('article')].filter(a => !a.querySelector('[data-message-author-role="user"]') && !(a.innerText || '').startsWith('나의 말'));
                     const assistantText = turns.map(t => t.innerText || '').join('\\n');
-                    const bannerText = [...document.querySelectorAll('[role="alert"], [data-testid*="toast"], [class*="error"], [class*="limit"]')]
-                        .map(e => e.innerText || '').join('\\n');
+                    const noticeText = collectNotice();
+                    const inputEl = [...document.querySelectorAll('#prompt-textarea, [contenteditable="true"], textarea')]
+                        .find(e => e.getBoundingClientRect().width > 0);
+                    const composerHasText = !!(inputEl && (inputEl.value || inputEl.innerText || '').trim());
                     const generatingText = /(이미지 생성 중|Creating image|Getting started|이미지를 생성하고|Generating image)/i.test(assistantText);
 
                     const imgs = [...document.querySelectorAll('img')]
@@ -820,22 +955,33 @@ def generate_image(prompt: str, out: str | Path, timeout: float = DEFAULT_TIMEOU
                         url: location.href,
                         busy: stopBtn || generatingText,
                         assistantText,
-                        bannerText,
+                        noticeText,
+                        userTurnsCount: userTurns.length,
                         turnsCount: turns.length,
+                        composerHasText,
                         best: imgs[0] || null,
                     };
-                })(""" + json.dumps(list(baseline_srcs)) + ")"
+                })(""" + json.dumps(list(baseline_srcs)) + ", () => " + _COLLECT_NOTICE_JS + ")"
             )
             if not isinstance(state, dict):
                 time.sleep(1.0)
                 continue
 
-            combined_msg = "\n".join(filter(None, [state.get("bannerText", ""), state.get("assistantText", "")]))
-            if combined_msg:
-                _raise_for_text(combined_msg)
+            check_page_errors(state.get("noticeText", ""), state.get("assistantText", ""), prompt=prompt)
 
             best = state.get("best")
             busy = bool(state.get("busy"))
+            if is_conversation_started(
+                state.get("url", ""),
+                int(state.get("userTurnsCount", 0) or 0),
+                int(state.get("turnsCount", 0) or 0),
+                busy,
+            ):
+                started_chat = True
+            elif not started_chat and time.monotonic() >= start_deadline:
+                raise GenerationFailedError(
+                    start_timeout_message(state.get("noticeText", ""), bool(state.get("composerHasText")))
+                )
             if best and not busy:
                 cand = (best["src"], int(best["w"]), int(best["h"]))
                 if cand != last_candidate:

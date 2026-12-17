@@ -9,6 +9,23 @@
 
 ## 🔵 진행 중
 
+### ISSUE-116: ChatGPT 웹 그림 한도 판별·견본 그림 오인·계정 전환 및 순환(chatgpt_web.py) (2026-12-17)
+- **증상(12-16 `yi2131`, 무료 계정)**: 3장 생성 뒤 입력칸 아래에 `이미지 0장을 더 생성할 수 있습니다. 사용량이 재설정되는 오후 2:58까지 기다리거나 업그레이드해 더 많이 생성하세요.`가 떴으나 도구(`chatgpt_web.py`)가 한도로 알아보지 못하고 600초 대기 후 코드 `2`로 종료(`chatgpt-20261216-151636-failure.png`), 다른 시도는 `/images/` '인기' 모음의 꽃·벌 견본 그림(`97559 bytes, 1024x737`)을 4번 연속 저장(코드 `0`).
+- **원인**:
+  - 한도 정규식이 최신 한국어·영어 문구(`이미지 0장을 더 생성할 수 있습니다`·`사용량이 재설정되는`·`0 images remaining`·`limit resets`)를 못 잡았고, 반대로 `\blimit\b`·`한도`가 너무 넓어 지시문에 섞이면 오판할 위험이 있었으며, 대화가 시작되지 않아도 600초를 다 기다렸다.
+  - 이미지 후보 필터가 `main`을 허용해 `/images/`의 `promptworks` 견본 카드를 잡았고 `/c/...` 전환 확인·이전 저장 중복 차단이 없었다.
+  - 12-17 실측에서 ChatGPT `/images/`→`/c/...` 생성 결과 화면은 `[data-message-author-role="assistant"]`가 아니라 `BUTTON[data-testid="generated-image-preview"]`·`DIV[data-testid="generated-image-gallery"]`(`blob:` URL)를 쓰며, 로그아웃 후 재로그인 시 `"다시 만나 반갑습니다 / 다른 계정으로 로그인"` 모달이 뜬다.
+- **한 것**:
+  - 한도 판별: 한국어·영어 한도·재설정 시각 문구를 추가하고 넓은 `\blimit\b`·`한도`는 제거, 입력칸 둘레·알림 영역(`_COLLECT_NOTICE_JS`)과 지시문을 뺀 답글(`check_page_errors`)만 검사해 재설정 시각을 포함한 코드 `4`로 즉시 종료. 보내기 뒤 `START_TIMEOUT=30초` 안에 `/c/...`나 말풍선이 안 생기면 단축 종료.
+  - 결과 그림 고르기: `/c/...` 주소 확인 + `assistant`·`generated-image-preview`·`generated-image-gallery` 안의 그림만 선택(`promptworks` 견본·`sidebar`·`explore`·`template` 제외) + `validate_downloaded_image`로 10KB 미만·256px 미만·이전 실행(`chatgpt-image-history.json`)과 같은 URL/SHA-256 차단.
+  - 계정 전환·순환: `login --account`가 현재 계정과 다르면 `chatgpt.com`/`openai.com` 쿠키·스토리지를 지우고 재로그인(`다시 만나 반갑습니다` 모달·재전송·비밀번호 전환 대비). `image --accounts a,b,c|memo`로 한도 시 다음 계정으로 전환하며 `chatgpt-quota.json`에 재설정 시각을 저장해 그 전에는 건너뜀.
+- **시험·실제 확인**:
+  - `test_chatgpt_web.py`(15건) + `test_gemini_web.py`(6건) = 21 passed.
+  - 12-17 아침 기준 `yi2131` 한도는 이미 풀려 있어 `yi2131` 재로그인(`18s`) 후 `dictionary.png`(`1,644,105 bytes, 1733x907 PNG`, 24.78초) 생성·눈으로 확인 완료.
+  - 메모 계정 5개 중 `yi2131@nate.com`만 IMAP이 동작하고, `lee2131m@naver.com`·`makemusicals@naver.com`·`lee2131@gyo6.net`·`yi2131@hotmail.com`은 `util-ai-delegate` 규격대로 IMAP 미지원(웹메일 필요)이며 `lee2131m` 전환 시 `"비밀번호로 계속하기"` 쪽이 `auth.openai.com HTTP ERROR 500`으로 막혀 다른 계정 자동 전환 실측은 미완료.
+- **남은 것**: `yi2131`이 다시 한도에 걸렸을 때 실측 30초 안 코드 `4` 종료 재확인, 비IMAP 메모 계정(네이버·교육넷·핫메일)용 9224 CDP 웹메일 코드 읽기 연동 여부 결정.
+- → 노하우: KNOWHOW.md `웹 CDP 자동화` 줄
+
 ### ISSUE-115: ChatGPT 웹 CDP 그림 생성 — 9224 전용 프로필·메모 로그인·원본 PNG 받기 (2026-12-16)
 - **경위**: AIEP 3학년 도구 24개 `og:image` 제작 첫 단계로 `chatgpt.com`에 그림 지시문을 보내 원본 PNG로 저장하는 `chatgpt_web.py`(`login`·`image`·`generate_image`) 작성.
 - **알아낸 것·막힌 곳**:

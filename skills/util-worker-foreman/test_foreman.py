@@ -1186,3 +1186,122 @@ def test_send_decision_usage_wait_soon_vs_later(tmp_path, monkeypatch, capsys):
     fm.cmd_send(["--judged", "--dry-run"])
     out = capsys.readouterr().out
     assert "✋ 167: 안 보냄" in out and "→ 곧 풀림 — 기다려도 됨" in out
+
+
+# ---------- T128: 그룹 저장소 스킬 길 ----------
+
+def _git_run(*args, cwd):
+    import subprocess
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def _skill_md(name, desc, extra=""):
+    return f"---\nname: {name}\ndescription: {desc}\nmetadata:\n  category: 시험\n  summary: 안쪽 글\n{extra}---\n\n# 본문\n"
+
+
+def test_skill_front_reads_one_line_quoted_and_folded_description():
+    assert fm.skill_front(_skill_md("a-skill", "한 줄 설명")) == ("a-skill", "한 줄 설명")
+    assert fm.skill_front('---\nname: "b"\ndescription: "따옴표 설명"\n---\n') == ("b", "따옴표 설명")
+    assert fm.skill_front("---\nname: c\ndescription: >\n  첫째 줄\n  둘째 줄\nmetadata:\n  x: 1\n---\n") == ("c", "첫째 줄 둘째 줄")
+    assert fm.skill_front("앞머리 없음") == ("", "")   # metadata 안쪽 summary 는 name·description 으로 안 읽힘(위 첫 줄)
+
+
+def test_repo_skills_working_tree_when_not_git(tmp_path):
+    (tmp_path / "skills" / "unit-test-html-builder-light").mkdir(parents=True)
+    (tmp_path / "skills" / "unit-test-html-builder-light" / "SKILL.md").write_text(
+        _skill_md("unit-test-html-builder-light", "단원평가 HTML 만들기"), encoding="utf-8")
+    (tmp_path / "skills" / "빈폴더").mkdir()   # SKILL.md 없는 폴더는 건너뜀
+    found, source = fm.repo_skills(tmp_path)
+    assert source == "작업 폴더"
+    assert found == [{"dir": "skills/unit-test-html-builder-light", "name": "unit-test-html-builder-light", "description": "단원평가 HTML 만들기"}]
+    assert fm.repo_skills(tmp_path / "없음") == ([], "")
+
+
+def test_repo_skills_prefers_origin_main_over_stale_working_tree(tmp_path):
+    origin, other, work = tmp_path / "origin.git", tmp_path / "other", tmp_path / "work"
+    _git_run("init", "-q", "--bare", str(origin), cwd=tmp_path)
+    for d in (other, work):
+        _git_run("clone", "-q", str(origin), str(d), cwd=tmp_path)
+        _git_run("config", "user.email", "t@t", cwd=d)
+        _git_run("config", "user.name", "t", cwd=d)
+    (other / "skills" / "x-skill").mkdir(parents=True)
+    (other / "skills" / "x-skill" / "SKILL.md").write_text(_skill_md("x-skill", "엑스 일"), encoding="utf-8")
+    (other / "skills" / "x-skill" / "notes.md").write_text("다른 파일", encoding="utf-8")
+    _git_run("add", ".", cwd=other)
+    _git_run("commit", "-q", "-m", "skills", cwd=other)
+    _git_run("branch", "-M", "main", cwd=other)
+    _git_run("push", "-q", "origin", "main", cwd=other)
+    # work 는 비어 있어 origin/main 을 받아 와서(fetch) 읽어야 한다
+    found, source = fm.repo_skills(work)
+    assert source == "origin/main" and [s["dir"] for s in found] == ["skills/x-skill"]
+    assert found[0]["description"] == "엑스 일"
+
+
+def test_cmd_skills_lists_and_says_none(monkeypatch, tmp_path, capsys):
+    import handoff
+    repo = tmp_path / "repo"
+    (repo / "skills" / "y-skill").mkdir(parents=True)
+    (repo / "skills" / "y-skill" / "SKILL.md").write_text(_skill_md("y-skill", "와이 일 " * 40), encoding="utf-8")
+    monkeypatch.setattr(handoff, "group_repo", lambda g, cfg=None: repo)
+    fm.cmd_skills(["홈페이지"])
+    out = capsys.readouterr().out
+    assert "홈페이지 저장소 스킬 1개 (작업 폴더 기준)" in out and "- skills/y-skill — " in out and "와이 일" in out
+    assert "…" in out and len(out.splitlines()[1]) < 160 and "--skill skills/<이름>" in out   # 긴 설명은 줄임
+    monkeypatch.setattr(handoff, "group_repo", lambda g, cfg=None: tmp_path / "빈저장소")
+    fm.cmd_skills(["투자"])
+    assert "작업자 스킬(skills/*/SKILL.md)이 없음 — 예전처럼" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        fm.cmd_skills([])
+
+
+def test_skill_ref_only_skills_dir_shape():
+    assert fm.skill_ref_bad("") == "" and fm.skill_ref_bad("skills/a-b_c.1") == "" and fm.skill_ref_bad("`skills/a/SKILL.md`") == ""
+    for bad in ("../skills/a", "skills/a/../b", "/etc/passwd", "docs/x", "skills/a b", "skills/a/notes.md"):
+        assert "skills/<이름>" in fm.skill_ref_bad(bad), bad
+    card = {"hwnd": 1, "chat_url": URL_B, "status": "끝남"}
+    base = {"why": "다음 일", "text": "해 주세요", "url": URL_B}
+    assert fm.check_send({**base, "skill": "skills/a"}, card) == ""
+    assert "skills/<이름>" in fm.check_send({**base, "skill": "../x"}, card)
+    assert fm.check_send(base, card) == ""   # 스킬 줄 없는 초안은 예전과 같음
+
+
+def test_outgoing_text_prefixes_skill_once_and_leaves_others_alone():
+    d = {"text": "U7 을 맡아 주세요.", "skill": "skills/unit-test-html-builder-light"}
+    out = fm.outgoing_text(d)
+    assert out.startswith("먼저 저장소의 `skills/unit-test-html-builder-light/SKILL.md` 를 읽고") and out.endswith("\n\nU7 을 맡아 주세요.")
+    assert fm.outgoing_text({**d, "text": out}) == out   # 이미 붙어 있으면 또 안 붙임
+    assert fm.outgoing_text({**d, "skill": "skills/a/SKILL.md"}).count("skills/a/SKILL.md") == 1
+    assert fm.outgoing_text({"text": "그대로", "skill": ""}) == "그대로" and fm.outgoing_text({"text": "그대로"}) == "그대로"
+    assert fm.outgoing_text({"text": "그대로", "skill": "../x"}) == "그대로"   # 잘못된 줄은 붙이지 않음(check_send 가 막음)
+
+
+def test_new_chat_block_has_skill_line_and_drafts_skill_option_fills_it():
+    block = fm.draft_block({"name": "162", "key": "P12", "kind": "done", "hwnd": 1}, new=True)
+    d = fm.parse_drafts(block)[0]
+    assert "- 스킬: \n" in block and d["skill"] == ""
+    filled = fm._fill_draft_block(block, d, skill="skills/x-skill", body="맡아 주세요", approve=True)
+    d2 = fm.parse_drafts(filled)[0]
+    assert d2["skill"] == "skills/x-skill" and d2["approved"] and d2["text"] == "맡아 주세요"
+    # 옛 칸(스킬 줄 없음)에도 넣을 수 있고, 줄은 '승인' 앞에 붙는다
+    old = fm.draft_block({"name": "162", "key": "P12", "kind": "done", "hwnd": 1, "chat_url": URL_B, "chat_title": "t"})
+    assert "- 스킬:" not in old
+    od = fm.parse_drafts(fm._fill_draft_block(old, fm.parse_drafts(old)[0], skill="skills/z"))[0]
+    assert od["skill"] == "skills/z"
+
+
+def test_send_puts_skill_line_in_front_of_new_chat_text_and_log(monkeypatch, tmp_path):
+    s = state()
+    text, _ = fm.add_drafts("", s, ["164"], new=True)
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(text.replace("- 제목: \n- 스킬: \n", "- 제목: U7 배당 기록\n- 스킬: skills/dividend-notes\n")
+                      .replace("- 새 대화인 까닭: (", "- 새 대화인 까닭: 다른 일 (").replace("- 승인: [ ]", "- 승인: [x]")
+                      .replace(fm.PLACEHOLDER, "U7 배당 기록 정리를 맡아 주세요."), encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    posts = []
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: posts.append(body) or {"ok": True} if m == "POST" else s)
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "📌 164: 'U7 배당 기록' 첫 메시지를 보냈습니다 — …")
+    fm.cmd_send([])
+    assert posts[0]["text"] == "먼저 저장소의 `skills/dividend-notes/SKILL.md` 를 읽고 그 안내대로 시작해 주세요.\n\nU7 배당 기록 정리를 맡아 주세요."
+    assert posts[0]["text"] in (tmp_path / "sent.log").read_text(encoding="utf-8")
+    assert fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]

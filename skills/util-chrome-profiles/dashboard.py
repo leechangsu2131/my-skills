@@ -35,6 +35,26 @@ CHAT_URL = re.compile(r"^https://claude\.ai/chat/[0-9a-f-]{36}$")   # 카드 대
 MAX_BODY = 16384
 MAX_TITLE = 120
 MAX_REPLY = 4000   # 카드에서 보내는 답(ISSUE-030 ①)
+MAX_FILES = 10
+
+
+def _files(data: dict) -> list[str]:
+    """reply·new_chat 에 붙일 파일(절대 경로, 10개까지, ISSUE-105) — 이 PC 의 파일만, 없거나 모양이 틀리면 뺀다.
+    현황판은 이 PC 안(127.0.0.1)에서만 받으니 경로는 이 PC 사람이 준 것."""
+    raw = data.get("files")
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for f in raw[:MAX_FILES]:
+        f = str(f or "").strip()
+        if f and len(f) < 400 and os.path.isabs(f) and os.path.isfile(f):
+            out.append(f)
+    return out
+
+
+def _files_field(data: dict) -> dict:
+    files = _files(data)
+    return {"files": files} if files else {}
 MAX_CMD = 400
 INFO_PATH = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "my-skills" / "util-chrome-profiles" / "dashboard.json"
 
@@ -214,12 +234,13 @@ def _make_handler(server: DashboardServer):
                 url = str(data.get("url") or "")
                 if not text or not CHAT_URL.match(url):
                     return self._send(400, b'{"ok":false}', "application/json")
-                req.update(text=text, url=url)
+                req.update(text=text, url=url, **_files_field(data))
             if data["action"] == "new_chat":   # 새 대화로 맡기기(ISSUE-094) — 열린 창에만, 글은 답과 같은 길이까지
                 text = str(data.get("text") or "").strip()[:MAX_REPLY]
                 if not text or not hwnd:
                     return self._send(400, b'{"ok":false}', "application/json")
-                req.update(text=text, title=" ".join(str(data.get("title") or "").split())[:MAX_TITLE])
+                req.update(text=text, title=" ".join(str(data.get("title") or "").split())[:MAX_TITLE], **_files_field(data),
+                           **({"project": p} if (p := " ".join(str(data.get("project") or "").split())[:MAX_TITLE]) else {}))   # 프로젝트 지정(ISSUE-110)
             if data["action"] == "run_cmd":   # 명령 대기함 — 매니저가 지금 답에 있는 명령인지·허용 목록인지 다시 보고 확인 창
                 cmd = " ".join(str(data.get("cmd") or "").split())[:MAX_CMD]
                 if not cmd:

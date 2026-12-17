@@ -29,7 +29,8 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from common import read_json, resolve_term, setting, shared_note, term_label, work_dir, write_json
+from common import (parse_blocks, read_json, resolve_term, setting, shared_note, subject_in, term_label,
+                    work_dir, write_json)
 
 ASSESS_KINDS = ("수행평가", "과정중심평가", "서술형평가", "채점기준", "평가활동지", "평가자료", "단원평가", "협력학습평가")
 EDITABLE = ("materials", "evidence", "manual", "keywords", "note", "skip", "html_test")
@@ -480,6 +481,33 @@ def prep_marks(out: Path) -> dict:
             "att": mark(entered), "att_close": mark(closed), "att_seen": bool(att_txt)}
 
 
+def text_marks(out: Path) -> dict:
+    """글(평어·행발·창체) 칸 체크: 나이스 백업(`*_comments_<과목>`·`*_behavior_*`·`*_creative_*`, --apply 가 저장 직전 남김)이 있고
+    초안의 그 글이 모두 [확인]이면 저장 끝으로 본다. 2026-12-16: 순서표가 성취수준 저장만 표시해서 다 끝난 평어·행발·창체가
+    [ ] 로 남아, 이어서 할 때마다 '남은 일'을 잘못 읽게 만들었음."""
+    bk = out / "나이스_백업"
+    names = [f.name for f in bk.glob("*.json")] if bk.is_dir() else []
+    def last(pat):
+        hits = sorted(n[:13] for n in names if re.match(r"\d{8}_\d{6}_" + pat, n))
+        return f"{hits[-1][4:6]}-{hits[-1][6:8]}" if hits else ""
+    def blocks(fname):
+        f = out / "초안" / fname
+        return parse_blocks(f.read_text(encoding="utf-8"), keep_lines=True) if f.is_file() else []
+    com = defaultdict(list)
+    for b in blocks("교과평어.md"):
+        com[subject_in(b["section"], b["path"]) or ""].append(b)
+    def mark(saved_on, bs):
+        if not saved_on:
+            return " ", ""
+        todo = sum(1 for b in bs if not b.get("confirmed") and not b.get("keep"))
+        return ("x", f" — **나이스 저장함**(백업 {saved_on})") if not todo else (" ", f" — 저장 {saved_on}, 확인 전 {todo}개 남음")
+    res = {"comments": {s: mark(last(f"comments_{s}"), bs) for s, bs in com.items() if s}}
+    res["behavior"] = mark(last("behavior_"), blocks("행동특성.md"))
+    res["creative"] = mark(last("creative_"), blocks("창체.md"))
+    res["cumulative"] = mark(last("cumulative"), blocks("누가기록.md"))
+    return res
+
+
 def cmd_roadmap(args, term):
     """진행 순서표: 날짜를 정하지 않고 '지금 할 수 있는 것부터' 단계별로 늘어놓는다. 마감은 참고로만 적는다."""
     from datetime import date
@@ -552,7 +580,8 @@ def cmd_roadmap(args, term):
     L += ["", "## 2. 교과 평어(학기말종합의견) — 성취수준이 끝난 과목부터 바로", "",
           "과목마다: `python plan.py brief --subjects <과목>` → Claude 초안(과목당 1~2문장)을 `초안/교과평어.md` 에 → `python check.py review 초안\\교과평어.md` 확인표 "
           "→ 선생님 확인·수정 후 머리 줄에 `[확인]` → `python neis_grading.py comments --in 초안\\교과평어.md --subjects <과목>` 미리보기 → 입력", ""]
-    L += [f"- [ ] {subj}" for subj in order]
+    tm = text_marks(out)
+    L += [f"- [{tm['comments'].get(subj, (' ', ''))[0]}] {subj}{tm['comments'].get(subj, (' ', ''))[1]}" for subj in order]
     # 학교 안내(학교_일정.md)에 따라 행발·창체 분량이 달라진다 — 예: 2026-2 구두 안내 '창체는 1학기와 같아도 됨',
     # '행발은 1학기 글을 고치거나 한두 문장 덧붙이기'. 그 문구가 학교_일정.md 에 있으면 그대로 따른다.
     rules = (out / "학교_일정.md").read_text(encoding="utf-8") if (out / "학교_일정.md").exists() else ""
@@ -568,10 +597,11 @@ def cmd_roadmap(args, term):
     L += ["- [ ] 전 과목 입력 뒤 나이스 [교과학습발달상황] 조회 → {일괄저장}(1, 2학기) — 해야 학생부에 반영", "",
           "## 3. 행동특성 및 종합의견 — 언제든(성취수준과 무관)", "",
           behavior_line, "",
-          f"- [ ] 초안 1~{(n + 1) // 2}번 → 확인표 → [확인]", f"- [ ] 초안 {(n + 1) // 2 + 1}~{n}번 → 확인표 → [확인]",
-          "- [ ] 점검 → 미리보기 → 입력", "",
+          f"- [{tm['behavior'][0]}] 초안 → 확인표 → [확인] → 점검 → 미리보기 → 입력{tm['behavior'][1]}",
+          # 2026-12-16: 학기말에 선생님이 "누가기록을 해야 하는 것도 필요한데" — 순서표에 없어서 빠질 뻔함
+          f"- [{tm['cumulative'][0]}] **누가기록**(행발 문장을 받쳐 주는 날짜별 관찰, 있었던 생활지도 포함) → `초안/누가기록.md` → `neis_grading.py cumulative --in …`{tm['cumulative'][1]}", "",
           "## 4. 창의적 체험활동 — 언제든", "",
-          creative_line,
+          creative_line.replace("- [ ]", f"- [{tm['creative'][0]}]", 1) + tm["creative"][1],
           "- [ ] 동아리 하위 봉사활동 일괄등록·학교스포츠클럽 정보 가져오기 확인", "",
           "## 5. 마무리 — 1~4가 끝나면", "",
           "- [ ] 출결 특기사항(기타결석은 1일이라도 사유, 개근은 학생부 반영 때 자동) · 12월·1월 월 마감, 2/28 마감 뒤 총 수업일수 확인",

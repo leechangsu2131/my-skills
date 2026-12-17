@@ -447,3 +447,36 @@ def test_is_test_or_doc_and_finish_test_only_mr(monkeypatch, tmp_path):
     ho.cmd_finish(["홈페이지", "76"])
     _, normal_status, _ = recorded[-1]
     assert normal_status.startswith("선생님(") and "선생님 실기기 확인 ⏳" in normal_status
+
+
+# ---------- T128: finish 끝 — 요령을 스킬 파일에 덧붙이라는 안내 ----------
+
+def test_skill_note_only_when_repo_has_skills():
+    assert ho.skill_note(False, "T7") == ""   # 스킬 없는 그룹은 예전과 같음(아무것도 안 더함)
+    note = ho.skill_note(True, "T7")
+    assert note.startswith("➡ T7 일에서 배운 요령") and "skills/<이름>/SKILL.md" in note and "\n" not in note
+    assert ho.skill_note(True).startswith("➡ 이 일에서 배운 요령")
+
+
+def test_repo_has_skills_reads_origin_main(tmp_path):
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    _git("init", "-q", "--bare", str(origin), cwd=tmp_path)
+    _git("clone", "-q", str(origin), str(work), cwd=tmp_path)
+    _git("config", "user.email", "t@t", cwd=work)
+    _git("config", "user.name", "t", cwd=work)
+    (work / "docs").mkdir()
+    (work / "docs" / "TASKS.md").write_text("x\n", encoding="utf-8")
+    _git("add", ".", cwd=work)
+    _git("commit", "-q", "-m", "init", cwd=work)
+    _git("branch", "-M", "main", cwd=work)
+    _git("push", "-q", "origin", "main", cwd=work)
+    _git("fetch", "-q", "origin", cwd=work)
+    assert ho.repo_has_skills(work) is False
+    (work / "skills" / "a-skill").mkdir(parents=True)
+    (work / "skills" / "a-skill" / "SKILL.md").write_text("---\nname: a-skill\n---\n", encoding="utf-8")
+    _git("add", ".", cwd=work)
+    _git("commit", "-q", "-m", "skill", cwd=work)
+    _git("push", "-q", "origin", "main", cwd=work)
+    _git("fetch", "-q", "origin", cwd=work)
+    assert ho.repo_has_skills(work) is True
+    assert ho.repo_has_skills(tmp_path / "없음") is False

@@ -39,6 +39,7 @@
 - **두 길 모두(선생님 12-15, 설정 > 플러그인 > Skills 화면을 보여 주며 "skill.md 파일과 py 프로그램 묶음들, 설정 플러그인 skills 에 있는 것들 다운로드해서 붙여넣어 주고 하면 될 수도 있고 또는 레포지토리 자체에 어디 놔두고 공유하며 쓸 수도 있겠고 … 둘 다 일단 기능은 있으면 좋겠네")**:
   - **저장소 길**(my-skills TASKS T128): 그룹 저장소의 `skills/<이름>/`(HomePage 는 이미 `skills/unit-test-html-builder-light` 등 사본이 있음)에 '작업자 스킬'을 두고 목록 한 장 → `drafts --new` 글이 일 종류에 맞는 스킬 경로를 붙임. 웹 작업자는 저장소를 읽으니 계정마다 올릴 필요 없음.
   - **계정 길**(T129): claude.ai 설정 > 플러그인 > Skills 의 ⋯ > [다운로드](zip)·[새 버전 업로드]를 크롬 프로필 매니저 계정들에 나눠 줌 — 원본 계정에서 받아 다른 작업자 계정에 올리기. 대화가 시작부터 그 스킬을 씀(저장소 길보다 토큰이 적게 듦).
+- **12-17 저장소 길 만듦(T128, claude-web-178)**: `foreman.py skills <그룹>`(그 저장소 `skills/*/SKILL.md` 앞머리 name·description 한 장, origin/main 우선·못 읽으면 작업 폴더), 새 대화 칸의 `- 스킬: skills/<이름>` 줄(`drafts <이름> --new --skill skills/<이름>`)을 `send` 가 글 맨 앞 "먼저 저장소의 `skills/<이름>/SKILL.md` 를 읽고…" 한 줄로 붙임(sent.log 에도 같은 글), `finish` 끝에 "배운 요령을 그 스킬 파일에 덧붙이라고 전하기" 한 줄(저장소에 `skills/*/SKILL.md` 가 있을 때만). 스킬이 없는 그룹·`스킬:` 줄이 없는 칸은 예전과 같음. 시험 12개 추가(가짜 저장소·가짜 현황판). 남음: 계정 길(T129), 일 종류별 요령 모음·`pick` 이 요령 붙이기(위 1·2번), 진짜 매니저로 `send` 확인은 교사 PC. `test_foreman.py` 의 `test_wait_returns_when_a_sent_worker_finishes_and_not_twice`·`test_send_sends_teacher_decision_before_new_chat_and_defers_new_chat` 는 main 에서도 실패(가짜 함수 인자 개수 `lambda() takes 1 positional argument but 2 were given`) — 이 일과 무관, 원인 확인 필요
 - **첫 사례**: HomePage T123(학생 자기소개 설문 페이지, 수행평가 HTML 과 같은 방식)을 167 에 `pick`→`drafts --new`→`send` 로 맡김(12-15). 끝나면 1번을 이 일로 시험.
 - → 노하우: 없음(아직 안 함)
 - **관련 파일**: `handoff.py`(`pick`·`finish`), `foreman.py`(`knowhow`)

@@ -400,6 +400,50 @@ def _push_plan(planned: list[dict], dest: tuple, vacancy: dict | None) -> list[t
             if any(s.get(k) != spots[i + 1][k] for k in ("slot_date", "slot_period", "slot_order"))]
 
 
+def _today() -> date:
+    return date.today()
+
+
+def _cell(slot) -> tuple:
+    return (slot.get("slot_date") or "", _period(slot.get("slot_period")) or 0)
+
+
+def _refill_plan(rows: list[dict], stale: list[dict], target: dict | None, dest: tuple,
+                 keep_dest: bool) -> list[tuple[dict, dict]]:
+    """앞 차시를 건너뛴 뒤: 남은 차시를 고른 칸 다음부터 진도 순서대로 다시 채우는 계획 (ISSUE-058).
+
+    rows = 고른 차시 뒤의 예정 슬롯, stale = 고른 칸 뒤에 남게 되는 '이미 함' 슬롯(날짜를 비워 칸을 내준다),
+    keep_dest = 고른 칸에 있던 뒤 차시를 그대로 둘지('밀기'를 끈 경우). 칸이 모자라면 끝 차시는 날짜 없음.
+    """
+    if keep_dest:
+        rows = [r for r in rows if _cell(r) != dest]
+    vacancy = [target] if target and target.get("status") == "planned" else []
+    cells: dict[tuple, dict] = {}
+    for row in sorted(stale + vacancy + rows, key=_slot_key):
+        if row.get("slot_date") and _cell(row) > dest:
+            cells.setdefault(_cell(row), {"slot_date": row["slot_date"], "slot_period": row.get("slot_period"),
+                                          "slot_order": row.get("slot_order") or 1})
+    spots = [cells[k] for k in sorted(cells)]
+    ordered = sorted(rows, key=lambda r: (int((r.get("lesson") or {}).get("sort_order") or 0), _slot_key(r)))
+    empty = {"slot_date": None, "slot_period": None}
+    plan = [(r, dict(empty)) for r in stale]
+    for index, row in enumerate(ordered):
+        spot = spots[index] if index < len(spots) else empty
+        if any(row.get(k) != v for k, v in spot.items()):
+            plan.append((row, dict(spot)))
+    return plan
+
+
+def _lessons_without_slot(chosen: dict, slots: list[dict]) -> list[dict]:
+    """고른 차시 뒤의 차시 중 시간표 행이 하나도 없는 것. 빈칸 채우기에 넣을 수 있게 슬롯 모양으로 돌려준다."""
+    have = {s.get("lesson_id") for s in slots}
+    order = int(chosen.get("sort_order") or 0)
+    return [{"id": None, "lesson_id": row["id"], "lesson": row, "slot_date": None, "slot_period": None,
+             "slot_order": 1, "status": "planned"}
+            for row in _get(LESSONS, subject_id=f"eq.{chosen['subject_id']}")
+            if row["id"] not in have and int(row.get("sort_order") or 0) > order]
+
+
 def _push_then(pushes: list[tuple[dict, dict]], rest) -> None:
     """밀기를 적용하고 이어서 rest() 를 한다. 하나라도 실패하면 밀었던 슬롯을 원래 자리로 되돌리고 오류를 다시 올린다
     (일부만 밀린 채 남으면 같은 자리에 두 슬롯이 겹치므로 — 검토 지적)."""
@@ -528,68 +572,86 @@ def _progress_unlocked(action: str, body: dict) -> dict:
                 [s for s in slots if subject_of(s) == subject and s.get("slot_date") == from_day.isoformat()],
                 key=_slot_key,
             )
+        order = int(lesson.get("sort_order") or 0)
+        def sort_of(slot):
+            return int(lesson_of(slot).get("sort_order") or 0)
+        mine = [s for s in slots if subject_of(s) == subject]
+        # 건너뛴 차시인데 앞으로의 칸을 차지한 채 '이미 함'으로 남은 것(예전 동작이 만든 것 포함)
+        done_ahead = [s for s in mine if s.get("status") == "done" and sort_of(s) < order
+                      and (s.get("slot_date") or "") >= max(from_day, _today()).isoformat()]
         if today_slots:
             destination = today_slots[0]
         else:
-            future = sorted(
-                [s for s in slots if subject_of(s) == subject and s.get("status") == "planned"
-                 and s.get("slot_date", "") >= from_day.isoformat() and (not target or s.get("id") != target["id"])],
-                key=_slot_key,
-            )
+            future = [s for s in mine if s.get("status") == "planned"
+                      and (s.get("slot_date") or "") >= from_day.isoformat()]
+            if future:  # 예정 칸이 하나라도 남았으면, 그보다 앞의 건너뛴 '이미 함' 칸부터 씀
+                future += [s for s in done_ahead if s["slot_date"] >= from_day.isoformat()]
+            future.sort(key=_slot_key)
             destination = future[0] if future else None
-        if target is None and destination is None:
-            return {"status": "error", "message": "오늘 이후 옮길 예정 시간표 칸을 찾지 못했어요."}
+        if destination is None:
+            if target is None or target.get("status") != "planned":
+                return {"status": "error", "message": "오늘 이후 옮길 예정 시간표 칸을 찾지 못했어요."}
+            destination = target
+        dest_date, dest_period = destination.get("slot_date"), destination.get("slot_period")
+        dest = _cell(destination)
 
         # A catch-up means all earlier curriculum lessons are already covered,
         # not all rows whose calendar dates happen to precede an old target slot.
-        earlier = [s for s in slots if subject_of(s) == subject and s.get("status") == "planned"
-                   and int((s.get("lesson") or {}).get("sort_order") or 0) < int(lesson.get("sort_order") or 0)]
+        earlier = [s for s in mine if s.get("status") == "planned" and sort_of(s) < order]
         push_rest = _truthy(body.get("push_rest"))
-        pushes: list[tuple[dict, dict]] = []
-
-        def plan_push(dest_date, dest_period):
-            """'뒤 차시 밀기'를 골랐을 때만: 그 칸에 있던 뒤 차시들을 다음 칸으로(T79)."""
-            if not push_rest:
-                return []
-            gone = {s["id"] for s in earlier} | ({target["id"]} if target else set())
-            planned = [s for s in slots if subject_of(s) == subject and s.get("status") == "planned" and s["id"] not in gone]
+        stale = [s for s in done_ahead + [e for e in earlier if (e.get("slot_date") or "") >= _today().isoformat()]
+                 if _cell(s) > dest]
+        refill = bool(earlier or stale)
+        gone = {s["id"] for s in earlier} | ({target["id"]} if target else set())
+        later = [s for s in mine if s.get("status") == "planned" and s["id"] not in gone]
+        if refill:
+            later = [s for s in later if sort_of(s) >= order]
+            later += _lessons_without_slot(lesson, slots)
+            pushes = _refill_plan(later, stale, target, dest, keep_dest=not push_rest)
+        elif push_rest:  # '뒤 차시 밀기'(T79): 그 칸에 있던 뒤 차시들을 다음 칸으로
             vacancy = target if target and target.get("status") == "planned" and target.get("slot_date") else None
-            if vacancy is not None and _slot_key(vacancy) < (dest_date, _period(dest_period) or 0, 0):
+            if vacancy is not None and _slot_key(vacancy) < (dest[0], dest[1], 0):
                 vacancy = None  # 고른 차시가 원래 더 앞 칸에 있었으면 비는 자리가 없다 → 맨 끝으로 민다
-            return _push_plan(planned, (dest_date, _period(dest_period)), vacancy)
-
-        if target:
-            dest_date = from_day.isoformat() if today_slots else destination.get("slot_date")
-            dest_period = (today_slots[0] if today_slots else destination).get("slot_period")
-            pushes = plan_push(dest_date, dest_period)
-            moving = {row["id"] for row, _ in pushes}
-            same_period = [s for s in slots if s.get("slot_date") == dest_date and s.get("slot_period") == dest_period and s["id"] not in moving]
-            dest_order = max((_period(s.get("slot_order")) or 0 for s in same_period if s.get("id") != target.get("id")), default=0) + 1
-            def finish_target():
-                _parallel(lambda row: _patch(SLOTS, row["id"], {"status": "done"}), earlier)
-                _patch(SLOTS, target["id"], {
-                    "slot_date": dest_date, "slot_period": dest_period, "slot_order": dest_order,
-                    "status": "planned", "source": "manual_catch_up",
-                })
-            _push_then(pushes, finish_target)
+            pushes = _push_plan(later, dest, vacancy)
         else:
-            dest_date = from_day.isoformat() if today_slots else destination.get("slot_date")
-            dest_period = (today_slots[0] if today_slots else destination).get("slot_period")
-            pushes = plan_push(dest_date, dest_period)
-            moving = {row["id"] for row, _ in pushes}
-            same_period = [s for s in slots if s.get("slot_date") == dest_date and s.get("slot_period") == dest_period and s["id"] not in moving]
-            dest_order = max((_period(s.get("slot_order")) or 0 for s in same_period), default=0) + 1
-            def finish_new():
-                _parallel(lambda row: _patch(SLOTS, row["id"], {"status": "done"}), earlier)
-                _post(SLOTS, [{
-                    "lesson_id": lesson["id"], "slot_date": dest_date,
-                    "slot_period": dest_period, "slot_order": dest_order,
-                    "status": "planned", "source": "manual_catch_up", "memo": "",
-                }])
-            _push_then(pushes, finish_new)
-        pushed_text = f" 그 칸 이후 같은 과목 차시 {len(pushes)}개는 한 칸씩 밀었어요." if pushes else ""
-        return {"status": "success", "updated": len(earlier), "completed": len(earlier), "pushed": len(pushes),
-                "message": f"선택한 차시를 {dest_date}에 배치하고 앞의 예정 차시 {len(earlier)}개를 완료 처리했어요.{pushed_text}"}
+            pushes = []
+
+        # 시간표 행이 아직 없는 차시는 되돌릴 것이 없으므로 따로 두었다가 맨 마지막에 한 번에 추가한다
+        added = [{"lesson_id": row["lesson_id"], **spot, "status": "planned", "source": "manual_catch_up", "memo": ""}
+                 for row, spot in pushes if row["id"] is None and spot["slot_date"]]
+        pushes = [(row, spot) for row, spot in pushes if row["id"] is not None]
+
+        moving = {row["id"] for row, _ in pushes} | ({target["id"]} if target else set())
+        same_period = [s for s in slots if s.get("slot_date") == dest_date
+                       and s.get("slot_period") == dest_period and s["id"] not in moving]
+        dest_order = max((_period(s.get("slot_order")) or 0 for s in same_period), default=0) + 1
+        place = {"slot_date": dest_date, "slot_period": dest_period, "slot_order": dest_order,
+                 "status": "planned", "source": "manual_catch_up"}
+
+        def finish():
+            _parallel(lambda row: _patch(SLOTS, row["id"], {"status": "done"}), earlier)
+            if target:
+                _patch(SLOTS, target["id"], place)
+            else:
+                _post(SLOTS, [{"lesson_id": lesson["id"], **place, "memo": ""}])
+            if added:
+                _post(SLOTS, added)
+        _push_then(pushes, finish)
+
+        completed = len({s.get("lesson_id") for s in earlier})
+        moved = sum(1 for _, spot in pushes if spot["slot_date"]) + len(added)
+        extra = ""
+        if refill:
+            undated = sum(1 for row, spot in pushes if spot["slot_date"] is None and row.get("status") == "planned"
+                          and row.get("slot_date"))
+            if moved:
+                extra += f" 뒤 차시 {moved}개를 다음 {subject} 시간부터 차례로 다시 배치했어요."
+            if undated:
+                extra += f" 칸이 모자란 {undated}개는 날짜 없음이 됐어요."
+        elif pushes:
+            extra = f" 그 칸 이후 같은 과목 차시 {len(pushes)}개는 한 칸씩 밀었어요."
+        return {"status": "success", "updated": len(earlier), "completed": completed, "pushed": moved,
+                "message": f"선택한 차시를 {dest_date}에 배치하고 앞의 예정 차시 {completed}개를 완료 처리했어요.{extra}"}
     return {"status": "error", "message": "지원하지 않는 진도 작업이에요."}
 
 

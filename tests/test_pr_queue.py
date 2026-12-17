@@ -143,17 +143,43 @@ def test_ordinary_worker_branches_pass():
         assert blockers(pr(branch=b)) == [], b
 
 
-def test_author_can_never_merge_own_pr():
+def test_author_cannot_merge_own_pr_unless_easy():
     assert any("내가 쓴 PR" in w for w in blockers(pr(), me="auth"))
+    assert any("[쉬운 일]" in w for w in blockers(pr(), me="auth"))          # 길 안내
 
 
-def test_reviewer_merging_own_review_waits_unless_stale():
-    fresh = pr(reviews=[q.Review("rev", "통과", "ok", NOW - timedelta(hours=1))])
-    assert any("달라야" in w for w in blockers(fresh, me="rev"))
-    old = pr(reviews=[q.Review("rev", "통과", "ok", NOW - timedelta(hours=4))])
-    assert blockers(old, me="rev") == []
-    second = pr(reviews=fresh.reviews + [q.Review("rev2", "통과", "ok", NOW - timedelta(minutes=5))])
-    assert blockers(second, me="rev") == []                    # 다른 검토자가 있으면 바로
+def test_reviewer_merges_right_after_own_review():                           # 교사 결정 2026-12-17
+    fresh = pr(reviews=[q.Review("rev", "통과", "ok", NOW - timedelta(minutes=1))])
+    assert blockers(fresh, me="rev") == []
+
+
+def test_named_merger_in_body_is_the_only_one_who_merges():
+    held = pr(body="작업자: auth\n합치기: 작업반장")
+    assert any("작업반장 가 모아서" in w for w in blockers(held, me="rev"))
+    assert blockers(held, me="작업반장") == []
+
+
+def test_easy_pr_author_merges_without_review():
+    easy = pr(title="[쉬운 일] 오타", reviews=[])
+    assert blockers(easy, me="auth") == []
+    assert any("통과 검토가 없음" in w for w in blockers(easy, me="other"))      # 남은 검토 없이 못 합침
+    assert "쉬운 일" in q.next_step(easy, TASKS, NOW)
+    assert q.peer_next([easy], "auth", TASKS, NOW) == ("merge", easy)
+    assert q.my_actions([easy], "other", TASKS, NOW)["review"] == []             # 검토할 일로 안 뜸
+    assert blockers(pr(body="쉬운 일 — ISSUES 한 줄", reviews=[]), me="auth") == []
+
+
+@pytest.mark.parametrize("files,text", [
+    ([{"filename": f"skills/x/f{i}.md", "status": "modified", "patch": "+a", "changes": 1} for i in range(7)], "파일 7개"),
+    ([{"filename": "skills/x/a.py", "status": "modified", "patch": "+a", "changes": 81}], "바뀐 줄 81"),
+    ([{"filename": "tools/foo.py", "status": "modified", "patch": "+a", "changes": 1}], "스킬 폴더 밖 코드"),
+    ([FILE, {"filename": "skills/y/a.py", "status": "modified", "patch": "+a", "changes": 1}], "스킬 2곳"),
+    ([{"filename": "skills/x/test_a.py", "status": "modified", "patch": "-    assert x == 1", "changes": 1}], "assert"),
+])
+def test_easy_limits(files, text):
+    big = pr(title="[쉬운 일] x", reviews=[], files=files + [WORKLOG])
+    assert any(text in w for w in q.easy_blockers(big)), q.easy_blockers(big)
+    assert any("쉬운 일이 아님" in w for w in blockers(big, me="auth"))
 
 
 @pytest.mark.parametrize("name", [

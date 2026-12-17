@@ -126,3 +126,11 @@ def test_old_opened_marks_dropped_and_old_copies_ignored(tmp_path):
     assert [p.name for p in copies] == ["config-pc-2.json"]
     merged, changed = cm.absorb_conflict_closed({}, copies, now=now)
     assert set(merged) == {"y"} and changed == ["y"]
+
+
+def test_changed_paths_ignores_base_only_changes():
+    before_base = {"closed_states": {"a": {"state": "open"}}, "other": 1}
+    before_ours = {"closed_states": {"a": {"state": "done"}}, "other": 1}
+    later_base = {"closed_states": {"a": {"state": "open"}}, "other": 2}
+    later_ours = {"closed_states": {"a": {"state": "done"}}, "other": 2}
+    assert cm.changed_paths(before_base, before_ours) == cm.changed_paths(later_base, later_ours)

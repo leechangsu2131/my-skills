@@ -434,6 +434,16 @@ def _refill_plan(rows: list[dict], stale: list[dict], target: dict | None, dest:
     return plan
 
 
+def _lessons_without_slot(chosen: dict, slots: list[dict]) -> list[dict]:
+    """고른 차시 뒤의 차시 중 시간표 행이 하나도 없는 것. 빈칸 채우기에 넣을 수 있게 슬롯 모양으로 돌려준다."""
+    have = {s.get("lesson_id") for s in slots}
+    order = int(chosen.get("sort_order") or 0)
+    return [{"id": None, "lesson_id": row["id"], "lesson": row, "slot_date": None, "slot_period": None,
+             "slot_order": 1, "status": "planned"}
+            for row in _get(LESSONS, subject_id=f"eq.{chosen['subject_id']}")
+            if row["id"] not in have and int(row.get("sort_order") or 0) > order]
+
+
 def _push_then(pushes: list[tuple[dict, dict]], rest) -> None:
     """밀기를 적용하고 이어서 rest() 를 한다. 하나라도 실패하면 밀었던 슬롯을 원래 자리로 되돌리고 오류를 다시 올린다
     (일부만 밀린 채 남으면 같은 자리에 두 슬롯이 겹치므로 — 검토 지적)."""
@@ -596,6 +606,7 @@ def _progress_unlocked(action: str, body: dict) -> dict:
         later = [s for s in mine if s.get("status") == "planned" and s["id"] not in gone]
         if refill:
             later = [s for s in later if sort_of(s) >= order]
+            later += _lessons_without_slot(lesson, slots)
             pushes = _refill_plan(later, stale, target, dest, keep_dest=not push_rest)
         elif push_rest:  # '뒤 차시 밀기'(T79): 그 칸에 있던 뒤 차시들을 다음 칸으로
             vacancy = target if target and target.get("status") == "planned" and target.get("slot_date") else None
@@ -604,6 +615,11 @@ def _progress_unlocked(action: str, body: dict) -> dict:
             pushes = _push_plan(later, dest, vacancy)
         else:
             pushes = []
+
+        # 시간표 행이 아직 없는 차시는 되돌릴 것이 없으므로 따로 두었다가 맨 마지막에 한 번에 추가한다
+        added = [{"lesson_id": row["lesson_id"], **spot, "status": "planned", "source": "manual_catch_up", "memo": ""}
+                 for row, spot in pushes if row["id"] is None and spot["slot_date"]]
+        pushes = [(row, spot) for row, spot in pushes if row["id"] is not None]
 
         moving = {row["id"] for row, _ in pushes} | ({target["id"]} if target else set())
         same_period = [s for s in slots if s.get("slot_date") == dest_date
@@ -618,10 +634,12 @@ def _progress_unlocked(action: str, body: dict) -> dict:
                 _patch(SLOTS, target["id"], place)
             else:
                 _post(SLOTS, [{"lesson_id": lesson["id"], **place, "memo": ""}])
+            if added:
+                _post(SLOTS, added)
         _push_then(pushes, finish)
 
         completed = len({s.get("lesson_id") for s in earlier})
-        moved = sum(1 for _, spot in pushes if spot["slot_date"])
+        moved = sum(1 for _, spot in pushes if spot["slot_date"]) + len(added)
         extra = ""
         if refill:
             undated = sum(1 for row, spot in pushes if spot["slot_date"] is None and row.get("status") == "planned"

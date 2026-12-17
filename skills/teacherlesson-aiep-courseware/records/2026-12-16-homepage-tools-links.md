@@ -30,4 +30,7 @@
 - 첫 묶음 3개(곱셈·글쓰기 1·2) main 에 올리고 운영 주소에서 확인(태그·그림 1200×630 3/3).
 - 줄이기: 이 PC 파이썬에 Pillow 없음 → PowerShell `System.Drawing` 으로 가운데 잘라 1200×630 JPEG(품질 82, 76~104KB). 시험은 미리보기 크롤러처럼 HTML 받아 태그 읽고 그림 받기(스크립트 `scripts/og_resize.ps1`(부르기 전 `Add-Type -AssemblyName System.Drawing`)·`scripts/add_og.py <페이지=그림>`(홈페이지 폴더에서)·`scripts/og_check.py <기준주소> <페이지=그림>`).
 - ChatGPT 도구 고치기(`fix/chatgpt-limit`)는 안티그래비티 262a163 에 이어서 맡김(어제 한 한도 정규식만 있었음, 결과 그림 고르기·계정 돌리기·시험·문서는 남음).
+- 11:00 ChatGPT 도구 고친 것 main 에 합침(ISSUE-116) → 일괄 다시 돌렸으나 yi2131 한도(약 3장/24시간 굴러감, 오후 2:58 풀림)라 0장. 한도 글을 못 알아보던 버그도 고쳐 main(07a2b201, 실측 3초·보내기 전 코드 4).
+- 선생님 결정(12-17): ChatGPT 는 **262 학교 구글 계정 전부** 써도 됨 → 9224 크롬 구글 로그인·`--accounts 262` 를 브랜치 `fix/chatgpt-google-login` 에서 진행. 구글은 자동화 크롬도 비밀번호 화면까지 막지 않음(총괄 확인). 안티그래비티 262a163 이 시작하자마자 사용량 끝(12-24까지) → 다음 작업자 가능 13:59(iloveyou0828), 지시문 총괄 scratchpad `chatgpt-google.md`(2단계부터).
+- 다음: 262 로그인 합침 → `--accounts 262,memo` 로 남은 15장 → `og_resize.ps1`·`add_og.py`·`og_check.py` → 홈페이지 T136 묶음 커밋.
 - AIEP 썸네일: 이미 올린 링크는 그때 읽은 그림이라 저절로 안 바뀔 수 있음 → 19개 다 붙인 뒤 링크 다시 넣을지 선생님께 한 번에 여쭙기(공개 꾸러미 수정).

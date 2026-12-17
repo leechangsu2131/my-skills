@@ -667,6 +667,62 @@ def test_read_bg_claude_tab_peek_and_restore(monkeypatch, tmp_path):
     assert "Claude - 대화" not in json.dumps(log_rows, ensure_ascii=False)
 
 
+def test_read_bg_claude_tab_skips_settled_tab_until_name_changes(monkeypatch, tmp_path):
+    """답이 끝난 걸 읽은 뒤 탭은 다시 고르지 않는다 — 고를 때마다 창이 왔다갔다(ISSUE-113)."""
+    events = []
+    tab_name = {"v": "새 채팅 - Claude - 메모리 사용량 - 50MB"}
+    chat = {"v": {"messages": [{"role": "assistant", "text": "끝"}], "streaming": False}}
+
+    class FakeCtrl:
+        def __init__(self, name):
+            self.name = name
+
+        def GetSelectionItemPattern(self):
+            ctrl = self
+
+            class Pat:
+                def Select(self):
+                    events.append(("select", ctrl.name))
+            return Pat()
+
+    monkeypatch.setattr(cp, "browser_tabs", lambda hwnd: [
+        {"name": "수업 자료", "selected": True, "close": None, "control": FakeCtrl("수업")},
+        {"name": tab_name["v"], "selected": False, "close": None, "control": FakeCtrl("Claude")},
+    ])
+    monkeypatch.setattr(cp, "page_text", lambda hwnd: "글")
+    monkeypatch.setattr(cp, "read_messages", lambda hwnd: chat["v"])
+    monkeypatch.setattr(cp._user32, "LockSetForegroundWindow", lambda flag: None)
+    monkeypatch.setattr(cp.win32gui, "IsWindow", lambda hwnd: True)
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 999)
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 60.0)
+    monkeypatch.setattr(cp.time, "sleep", lambda *_: None)
+    settled = {}
+
+    # 답하는 중이면 기억하지 않음 → 다음에도 읽음
+    chat["v"] = {"messages": [{"role": "assistant", "text": "…"}], "streaming": True}
+    cp._read_bg_claude_tab(901, settled=settled)
+    assert settled == {}
+    # 끝난 답을 읽으면 기억 → 다음 차례엔 탭을 고르지 않음(메모리 사용량 숫자가 바뀌어도)
+    chat["v"] = {"messages": [{"role": "assistant", "text": "끝"}], "streaming": False}
+    cp._read_bg_claude_tab(901, settled=settled)
+    assert settled == {901: "새 채팅"}
+    events.clear()
+    tab_name["v"] = "새 채팅 - Claude - 메모리 사용량 - 80MB"
+    text, got, name, _ = cp._read_bg_claude_tab(901, settled=settled)
+    assert events == [] and text is None and got is None and name.startswith("새 채팅")
+    rows = [json.loads(line) for line in (tmp_path / "diagnostics" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["reason"] == "settled"
+    # 대화 이름이 바뀌면(새 글을 보냄) 다시 읽음
+    tab_name["v"] = "수업 정리 - Claude"
+    cp._read_bg_claude_tab(901, settled=settled)
+    assert ("select", "Claude") in events and settled == {901: "수업 정리"}
+    # 가려져 빈 읽기는 기억하지 않음
+    settled.clear()
+    chat["v"] = {"messages": [], "streaming": False, "blank": True}
+    cp._read_bg_claude_tab(901, settled=settled)
+    assert settled == {}
+
+
 def test_foreground_child_window_is_protected(monkeypatch):
     monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 1001)
     monkeypatch.setattr(cp.win32gui, "GetAncestor", lambda hwnd, _flag: 901 if hwnd in (901, 1001) else hwnd)
@@ -777,6 +833,9 @@ def test_front_due_waits_a_minute_of_not_using_and_skips_dashboard():
         assert not cp.front_due(since, 2, local, "other", False, 0.0)
         assert not cp.front_due(since, 2, local, "other", False, 9999.0)
     assert not cp.front_due(since, 3, "", "unknown", False, 9999.0)   # 주소를 못 읽은 탭(새 탭 등)은 안 바꿈
+    for local in ("file:///C:/Users/x/Downloads/index.html", "FILE:///D:/수업/page.html"):   # 띄워 둔 수업 자료(ISSUE-113)
+        assert not cp.front_due(since, 4, local, "other", False, 0.0)
+        assert not cp.front_due(since, 4, local, "other", False, 9999.0)
 
 
 def test_text_scanner_brings_claude_tab_front_only_for_listed_windows(monkeypatch, tmp_path):
@@ -1440,6 +1499,30 @@ def test_rename_current_chat_to_my_title(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_start_scan_fronts_ungrouped_windows_when_peek_on(qapp, tmp_path, monkeypatch):
+    """뒤 탭 읽기를 켜면 미분류 창도 Claude 탭 앞에 두기 대상 — 20초마다 뒤 탭을 고르며 왔다갔다 안 하게(ISSUE-113)."""
+    real_scan = cp.Manager.start_scan   # _make_manager 가 막아 두므로 먼저 잡아 둠
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.move_profiles_to_group(["Profile 1"], "깃허브")
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "text_watch": False},
+                       702: {"key": "Profile 3", "folder": "Profile 3", "text_watch": False}}
+        monkeypatch.setattr(mgr.scanner, "start", lambda hwnds: None)
+        mgr.front_box.setChecked(True)
+        mgr.reply_box.setChecked(True)
+        mgr.peek_bg_box.setChecked(False)
+        real_scan(mgr)
+        assert mgr.scanner.front_hwnds == {701}          # 예전처럼 일 그룹 창만
+        mgr.peek_bg_box.setChecked(True)
+        real_scan(mgr)
+        assert mgr.scanner.front_hwnds == {701, 702}     # 미분류 창도
+        mgr.front_box.setChecked(False)
+        real_scan(mgr)
+        assert mgr.scanner.front_hwnds == set()
+    finally:
+        mgr.close()
+
+
 def test_dashboard_state_cards_todo_and_actions(qapp, tmp_path, monkeypatch):
     """현황판: 그룹별 카드·내가 할 일, 단추는 매니저가 화면 스레드에서 처리(ISSUE-030 ①)."""
     mgr = _make_manager(tmp_path, monkeypatch)
@@ -1536,7 +1619,7 @@ def test_dashboard_reply_blocked_commands_and_excluded_profile(qapp, tmp_path, m
         monkeypatch.setattr(cp, "is_streaming", lambda hwnd: False)
         monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 701)
         monkeypatch.setattr(cp, "find_input", lambda hwnd, hint="": (object(), "입력칸"))
-        monkeypatch.setattr(cp, "type_and_send", lambda hwnd, control, text, send=True: sent.append((hwnd, text)) or True)
+        monkeypatch.setattr(cp, "type_and_send", lambda hwnd, control, text, send=True, files=None: sent.append((hwnd, text)) or True)
         monkeypatch.setattr(cp, "get_clipboard", lambda: None)
         monkeypatch.setattr(cp, "keep_foreground", lambda previous: None)
         mgr.dashboard.actions.put({"action": "reply", "key": "Profile 1", "hwnd": 701, "text": "2번으로", "url": chat})
@@ -2081,7 +2164,8 @@ def test_unpainted_window_keeps_last_read_and_is_woken_before_close(qapp, tmp_pa
         mgr.auto_close_paused(1000.0 + cp.AUTO_CLOSE_AFTER)
         assert closed == [701]   # 701 은 앞서 읽은 대화로 바로 닫고, 702 는 깨워 읽기만
         assert fronts == [702, ("back", 555)]
-        assert logged[0][0] == "닫기 전 깨워 읽기" and "메시지 1개" in logged[0][1][0]
+        woke = [x for x in logged if not x[0].startswith("설정 ")]   # 설정 바뀜 기록(ISSUE-100)은 빼고
+        assert woke[0][0] == "닫기 전 깨워 읽기" and "메시지 1개" in woke[0][1][0]
         assert mgr.closed_state("Profile 1")["state"] == "interrupted"
         assert "앞서 읽은 대화" in mgr.closed_state("Profile 1")["how"]
 
@@ -2123,12 +2207,19 @@ def test_codex_score_scrubber_drag_wheel_and_date(qapp, tmp_path, monkeypatch):
         mgr._score_timer.timeout.emit()
         assert p1.data(cp.CODEX_COL, cp.SCORE_ROLE) == 70 and p1.text(cp.CODEX_COL) == ""   # 칸 글은 날짜만
 
-        # 막대 위 휠은 1씩
+        # 그냥 휠은 트리 스크롤 — 막대 위에서도 값이 안 바뀐다. Ctrl+휠일 때만 1씩(ISSUE-099)
         from PySide6.QtCore import QPointF
         from PySide6.QtGui import QWheelEvent
-        ev = QWheelEvent(QPointF(bar.center()), QPointF(vp.mapToGlobal(bar.center())), QPoint(0, 0), QPoint(0, 120),
-                         Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
-        mgr.tree.wheelEvent(ev)
+        ev_plain = QWheelEvent(QPointF(bar.center()), QPointF(vp.mapToGlobal(bar.center())), QPoint(0, 0), QPoint(0, 120),
+                               Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        mgr.tree.wheelEvent(ev_plain)
+        assert p1.data(cp.CODEX_COL, cp.SCORE_ROLE) == 70
+        assert mgr.cfg["quota_scores"]["Profile 1"] == 70
+
+        ev_ctrl = QWheelEvent(QPointF(bar.center()), QPointF(vp.mapToGlobal(bar.center())), QPoint(0, 0), QPoint(0, 120),
+                              Qt.MouseButton.NoButton, Qt.KeyboardModifier.ControlModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        mgr.tree.wheelEvent(ev_ctrl)
+        assert p1.data(cp.CODEX_COL, cp.SCORE_ROLE) == 71
         assert mgr.cfg["quota_scores"]["Profile 1"] == 71
 
         # 여러 줄을 골라 두고 그중 하나를 끌면 모두
@@ -2893,7 +2984,7 @@ def test_work_board_status_line_and_todo_assign(qapp, tmp_path, monkeypatch):
         later = []
         monkeypatch.setattr(mgr, "when_idle", lambda h, fn: later.append((h, fn)))
         sent = []
-        monkeypatch.setattr(mgr, "reply_from_dashboard", lambda h, t, u: sent.append((h, t, u)))
+        monkeypatch.setattr(mgr, "reply_from_dashboard", lambda h, t, u, f=None: sent.append((h, t, u)))
         mgr.assign_todo(tid, 701, "here")
         assert mgr.cfg["todo_items"][tid]["state"] == "doing" and mgr.cfg["todo_items"][tid]["sid"] == sid
         later[0][1]()
@@ -2940,7 +3031,7 @@ def test_task_board_links_chats_handoff_and_adopt(qapp, tmp_path, monkeypatch):
 
         # 다른 계정이 이어받음 — 이어받는 글에 앞 작업자 상태, 지나온 계정에 쌓임
         sent = []
-        monkeypatch.setattr(mgr, "reply_from_dashboard", lambda h, t, u: sent.append(t))
+        monkeypatch.setattr(mgr, "reply_from_dashboard", lambda h, t, u, f=None: sent.append(t))
         other = [k for k in mgr.profile_info if k != "Profile 1"][0]
         mgr.windows = {702: {"key": other, "folder": other, "chat_url": u2}}
         mgr.assign_todo(tid, 702, "here")
@@ -3149,3 +3240,322 @@ def test_launch_respects_this_pc_window_limit_and_gap(qapp, tmp_path, monkeypatc
     finally:
         mgr.close()
 
+
+
+def test_single_open_ignores_window_limit_bulk_waits(qapp, tmp_path, monkeypatch):
+    """창 수 제한은 일괄 열기만 — 하나씩 직접 여는 것(트리·현황판 '열기')은 꽉 차도 바로, 여러 번 눌러도 창 하나(ISSUE-103)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        for k in ("Profile 1", "Profile 2", "Profile 3"):
+            mgr.profile_info[k]["exe"] = r"C:\Chrome\chrome.exe"
+        monkeypatch.setattr(cp, "browser_has_window", lambda exe: True)
+        launched, timers = [], []
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args: launched.append(args))
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: timers.append(ms))
+        mgr.cfg["pc_limits"] = {cp.writer_lock.this_pc(): {"max_windows": 1}}
+        mgr.windows = {11: {"key": "Profile 9"}}            # 이미 꽉 참
+        mgr.launch_queue = [("Profile 1", "u1", True)]      # 일괄로 줄 선 것
+        mgr.launch_next()
+        assert launched == []                                # 일괄은 기다림
+        mgr.open_profiles(["Profile 2"], force_new=False)    # 하나 직접 열기
+        mgr.open_profiles(["Profile 2"], force_new=False)    # 또 눌러도
+        mgr._limit_retry = False
+        mgr.launch_next()
+        opened = [a for a in launched if "--profile-directory=Profile 2" in a]
+        assert len(opened) == 1                              # 제한 넘어 바로, 한 번만
+        assert [q[0] for q in mgr.launch_queue] == ["Profile 1"] and not mgr.solo_launch
+        mgr.open_profiles(["Profile 1", "Profile 3"], force_new=False)   # 여러 개 고르기 = 일괄 → 제한 받음
+        mgr._limit_retry = False
+        mgr.launch_next()
+        assert not [a for a in launched if "--profile-directory=Profile 3" in a]
+    finally:
+        mgr.close()
+
+
+def test_startup_open_respects_this_pc_cap(qapp, tmp_path, monkeypatch):
+    """풀 모드(켤 때 Claude 창 열기)여도 이 PC 의 startup_open 이 0 이면 안 열고, n 이면 n개만(ISSUE-101 — 아침 시작에 전부 뜸)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        targets = [("Profile 1", "u1"), ("Profile 2", "u2"), ("Profile 3", "u3")]
+        monkeypatch.setattr(mgr, "startup_claude_targets", lambda: list(targets))
+        monkeypatch.setattr(mgr, "launch_next", lambda: None)
+        pc = cp.writer_lock.this_pc()
+        mgr.cfg["pc_limits"] = {pc: {"startup_open": 0}}
+        mgr.launch_queue = []
+        mgr.open_startup_claude_profiles()
+        assert mgr.launch_queue == []
+        mgr.cfg["pc_limits"] = {pc: {"startup_open": 2}}
+        mgr.open_startup_claude_profiles()
+        assert [k for k, _u, _n in mgr.launch_queue] == ["Profile 1", "Profile 2"]
+        mgr.launch_queue = []
+        mgr.cfg["pc_limits"] = {"다른PC": {"startup_open": 0}}   # 다른 PC 값은 여기 안 먹음 — 공유 설정대로 모두
+        mgr.open_startup_claude_profiles()
+        assert len(mgr.launch_queue) == 3
+        assert "켤 때 자동 열기 공유 설정대로" in mgr.pc_limits_text()
+    finally:
+        mgr.close()
+
+
+def test_mode_not_pushed_to_file_unless_person_changed_it(qapp, tmp_path, monkeypatch):
+    """풀로 둔 모드가 사람 손 없이 표준으로 바뀌어 파일에 써지면 안 됨 — 파일 값으로 되돌림(ISSUE-102)."""
+    (tmp_path / "config.json").write_text(json.dumps({"automation_mode": "full", **cp.MODE_PRESETS["full"]}),
+                                          encoding="utf-8")
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr.automation_mode() == "full" and mgr._mode_touched is False
+        mgr.building = True                                   # 코드가 칸을 바꿈(사람 아님)
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("standard"))
+        mgr._apply_preset_to_widgets("standard")
+        mgr.building = False
+        mgr.save()
+        saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+        assert saved["automation_mode"] == "full" and saved["auto_click"] is True
+        qapp.processEvents()
+        assert mgr.automation_mode() == "full" and mgr.click_box.isChecked() is True
+
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("standard"))   # 사람이 고르면 그대로 저장
+        saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+        assert saved["automation_mode"] == "standard" and saved["auto_click"] is False
+    finally:
+        mgr.close()
+
+def test_mode_of_full_standard_custom():
+    assert cp.mode_of(cp.MODE_PRESETS["full"]) == "full"
+    assert cp.mode_of(cp.MODE_PRESETS["standard"]) == "standard"
+    assert cp.mode_of({**cp.MODE_PRESETS["full"], "auto_click": False}) == "custom"
+    assert cp.mode_of({**cp.MODE_PRESETS["standard"], "allow_level": "scope"}) == "custom"
+    assert cp.mode_of({}) == "custom"
+    copied = cp.preset_values("full")
+    copied["auto_click"] = False
+    assert cp.MODE_PRESETS["full"]["auto_click"] is True
+
+
+def test_automation_mode_switch_save_and_startup_apply(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr.automation_mode() == "standard"
+        mgr.idle_spin.setValue(90)
+        mgr.filter_box.setChecked(True)
+
+        save_calls = []
+        orig_save = mgr.save
+        monkeypatch.setattr(mgr, "save", lambda *a: (save_calls.append(True), orig_save(*a)))
+
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("full"))
+        assert len(save_calls) == 1   # 칸마다 저장되지 않고 한 번만
+        assert mgr.click_box.isChecked() is True
+        assert mgr.auto_close_box.isChecked() is True
+        assert mgr.peek_bg_box.isChecked() is True
+        assert mgr.unminimize_box.isChecked() is True
+        assert mgr.startup_claude_box.isChecked() is True
+        assert mgr.allow_level() == "all"
+        assert mgr.scanner.allow_level == "all"
+        assert mgr.idle_spin.value() == 90 and mgr.filter_box.isChecked() is True
+        saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+        assert saved["automation_mode"] == "full"
+        assert saved["allow_level"] == "all"
+        assert saved["auto_allow"] is True
+
+        # 칸 하나를 손으로 끄면 저절로 '사용자 지정'
+        mgr.click_box.setChecked(False)
+        assert mgr.automation_mode() == "custom"
+        saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+        assert saved["automation_mode"] == "custom"
+        assert saved["auto_click"] is False
+        assert saved["auto_close_paused"] is True
+
+        # 표준으로 바꾼 뒤 '사용자 지정'을 직접 골라도 칸 값은 그대로
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("standard"))
+        assert mgr.allow_level() == "notify" and not mgr.click_box.isChecked()
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("custom"))
+        assert mgr.automation_mode() == "custom"
+        assert mgr.allow_level() == "notify" and not mgr.click_box.isChecked()
+    finally:
+        mgr.close()
+
+    # 저장된 설정에 automation_mode: full 이고 칸 값이 표준이어도 다시 켜면 풀 값으로 적용
+    (tmp_path / "config.json").write_text(json.dumps({
+        "automation_mode": "full",
+        **cp.MODE_PRESETS["standard"],
+        "auto_allow": False,
+    }), encoding="utf-8")
+    mgr2 = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr2.automation_mode() == "full"
+        assert mgr2.click_box.isChecked() is True
+        assert mgr2.auto_close_box.isChecked() is True
+        assert mgr2.startup_claude_box.isChecked() is True
+        assert mgr2.allow_level() == "all"
+        assert mgr2.scanner.allow_level == "all"
+    finally:
+        mgr2.close()
+
+    # automation_mode 가 없는 옛 설정: 프리셋과 맞지 않으면 custom
+    (tmp_path / "config.json").write_text(json.dumps({
+        "auto_click": True,
+        "auto_close_paused": False,
+    }), encoding="utf-8")
+    mgr3 = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr3.automation_mode() == "custom"
+        assert mgr3.click_box.isChecked() is True
+        assert mgr3.auto_close_box.isChecked() is False
+    finally:
+        mgr3.close()
+
+
+
+def test_setting_changes_lists_only_changed_setting_keys():
+    """ISSUE-100: 설정이 되돌아가면 automation.log 로 누가 바꿨는지 보게 — 바뀐 설정 칸만 줄로."""
+    import chrome_profiles as cp
+    before = {"auto_click": False, "allow_level": "notify", "groups": [1]}
+    after = {"auto_click": True, "allow_level": "notify", "groups": [2]}
+    assert cp.setting_changes(before, after) == ["auto_click: False → True"]
+    assert cp.setting_changes(after, after) == []
+    assert cp.setting_changes({}, after) == []   # 처음 채우는 값은 바뀜이 아님
+
+
+def test_settings_combos_ignore_wheel_unless_focused(qapp, tmp_path, monkeypatch):
+    """ISSUE-100: 화면을 굴리다 모드 칸 위를 지나면 풀 → 표준으로 바뀌어 저장되던 문제 — 초점 없으면 휠 무시."""
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.mode_combo.setCurrentIndex(mgr.mode_combo.findData("full"))
+        for w in (mgr.mode_combo, mgr.allow_combo, mgr.idle_spin):
+            before = w.currentIndex() if hasattr(w, "currentIndex") else w.value()
+            ev = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton,
+                             Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+            qapp.sendEvent(w, ev)
+            after = w.currentIndex() if hasattr(w, "currentIndex") else w.value()
+            assert after == before, w
+        assert mgr.automation_mode() == "full"
+    finally:
+        mgr.close()
+
+
+def test_reader_saves_changed_closed_state_to_pending_once(qapp, tmp_path, monkeypatch):
+    import json
+    import writer_lock as wl
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save()
+        before = cp.CONFIG.read_text(encoding="utf-8")
+        wl.write_writer(wl.writer_path(cp.CONFIG), "OTHER-PC", "other-hash")
+        mgr.check_writer(flush=False)
+        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "done", "at": "2026-12-15T10:00:00"}
+        mgr.save()
+        pending = wl.pending_path(cp.CONFIG, wl.this_pc())
+        first = wl.read_pending(pending)
+        assert first and first["ours"]["closed_states"]["acct:a@example.com"]["state"] == "done"
+        assert cp.CONFIG.read_text(encoding="utf-8") == before
+        mgr.save()
+        assert wl.read_pending(pending)["at"] == first["at"]
+        # Once the same merged state reaches config.json, the reader removes its handoff.
+        cp.write_json_atomic(cp.CONFIG, first["ours"])
+        mgr.save()
+        assert not pending.exists()
+    finally:
+        mgr.close()
+
+
+def test_writer_absorbs_pending_once_without_reverting_later_value(qapp, tmp_path, monkeypatch):
+    import json
+    import writer_lock as wl
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save()
+        pending = wl.pending_path(cp.CONFIG, "OTHER-PC")
+        base = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        ours = copy.deepcopy(base)
+        ours["closed_states"]["acct:a@example.com"] = {"state": "done", "at": "2026-12-15T10:00:00"}
+        wl.write_pending(pending, "OTHER-PC", base, ours, at="2026-12-15T10:01:00.123456")
+        assert mgr.absorb_pending_files() is True
+        on_disk = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        assert on_disk["closed_states"]["acct:a@example.com"]["state"] == "done"
+        assert on_disk["pending_applied"]["OTHER-PC"] == "2026-12-15T10:01:00.123456"
+        assert pending.exists()  # The writer never deletes another PC's file.
+        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "interrupted", "at": "2026-12-15T11:00:00"}
+        mgr.save()
+        assert mgr.absorb_pending_files() is False
+        reread = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        assert reread["closed_states"]["acct:a@example.com"]["state"] == "interrupted"
+    finally:
+        mgr.close()
+
+
+def test_auto_restart_close_keeps_reader_pending_file(qapp, tmp_path, monkeypatch):
+    import writer_lock as wl
+    mgr = _make_manager(tmp_path, monkeypatch)
+    mgr.save()
+    wl.write_writer(wl.writer_path(cp.CONFIG), "OTHER-PC", "other-hash")
+    mgr.check_writer(flush=False)
+    mgr.cfg["closed_states"]["acct:b@example.com"] = {"state": "done", "at": "2026-12-15T12:00:00"}
+    mgr._auto_restarting = True
+    mgr.close()
+    pending = wl.read_pending(wl.pending_path(cp.CONFIG, wl.this_pc()))
+    assert pending and pending["ours"]["closed_states"]["acct:b@example.com"]["state"] == "done"
+
+
+def test_writer_absorbs_pending_group_change_into_file_and_memory(qapp, tmp_path, monkeypatch):
+    """ISSUE-112: 담당은 pending 을 파일끼리 합친다 — self.cfg 에 섞으면 save() 가 그룹을 화면에서 다시 만들어 덮는다."""
+    import json
+    import writer_lock as wl
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save()
+        base = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        ours = copy.deepcopy(base)
+        ours["groups"] = ours["groups"] + [{"name": "학교에서 만든 그룹", "profiles": []}]
+        wl.write_pending(wl.pending_path(cp.CONFIG, "OTHER-PC"), "OTHER-PC", base, ours, at="2026-12-15T10:00:00.000001")
+        assert mgr.absorb_pending_files() is True
+        names = [g["name"] for g in json.loads(cp.CONFIG.read_text(encoding="utf-8"))["groups"]]
+        assert "학교에서 만든 그룹" in names
+        mgr.sync_config_from_disk()   # 다음 5초 점검: 다른 PC 변경처럼 받아들임
+        mgr.adopt_config()
+        mgr.save()
+        names = [g["name"] for g in json.loads(cp.CONFIG.read_text(encoding="utf-8"))["groups"]]
+        assert "학교에서 만든 그룹" in names
+        assert "학교에서 만든 그룹" in [g["name"] for g in mgr.cfg["groups"]]
+    finally:
+        mgr.close()
+
+
+def test_writer_merges_and_removes_own_leftover_pending(qapp, tmp_path, monkeypatch):
+    """ISSUE-112: 저절로 다시 켜지기 전 읽기만이던 이 PC 프로세스가 남긴 파일 — 새 프로세스 메모리엔 없으니 합친 뒤 지운다."""
+    import json
+    import writer_lock as wl
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save()
+        mgr.check_writer()   # 담당을 넘겨받아도 자기 파일은 지우지 않음
+        base = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        ours = copy.deepcopy(base)
+        ours["closed_states"]["acct:c@example.com"] = {"state": "done", "at": "2026-12-15T09:00:00"}
+        own = wl.pending_path(cp.CONFIG, wl.this_pc())
+        wl.write_pending(own, wl.this_pc(), base, ours, at="2026-12-15T09:00:01.000000")
+        mgr.check_writer()
+        assert own.exists()
+        assert mgr.absorb_pending_files() is True
+        disk = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        assert disk["closed_states"]["acct:c@example.com"]["state"] == "done"
+        assert not own.exists()
+    finally:
+        mgr.close()
+
+
+def test_reader_writes_no_pending_when_config_unreadable(qapp, tmp_path, monkeypatch):
+    """ISSUE-112: 디스크를 못 읽었을 때 빈 base 로 전체 설정을 넘기면 담당 설정을 통째로 덮으므로 넘기지 않는다."""
+    import writer_lock as wl
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save()
+        wl.write_writer(wl.writer_path(cp.CONFIG), "OTHER-PC", "other-hash")
+        mgr.check_writer(flush=False)
+        cp.CONFIG.write_text("{깨진", encoding="utf-8")
+        monkeypatch.setattr(cp.time, "sleep", lambda *_: None)
+        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "done", "at": "2026-12-15T10:00:00"}
+        mgr.save()
+        assert not wl.pending_path(cp.CONFIG, wl.this_pc()).exists()
+    finally:
+        mgr.close()

@@ -6,7 +6,7 @@
 > **맡기는 기준(2026-11-26)**: 양이 많고 시험으로 확인되는 일(시험·문서·번역·버그 하나 고치기)은 작업자에게. 핵심 파일을 조금 고치는 일(진도 계산·잠금·서버 경로)과 교사 판단이 필요한 일은 **P(교사 PC 의 Claude Code)** — 검토 비용이 직접 하는 비용보다 커서.
 > **공용 파일 주인**: `.github/workflows/check.yml` 은 한 번에 한 작업자만(브랜치 이름에 `ci`). 다른 작업자는 고칠 내용을 자기 PR 설명에 적는다.
 > **일 받기(2026-11-27)**: 작업자는 번호를 고르지 않고 `python tools/claim_task.py --next --name <이름>` — 하던 일 → 멈춘 일 이어받기(2시간·`그만둠`) → 아래 순서의 '열림' 일. [WORKER_GUIDE 2-1](WORKER_GUIDE.md).
-> 고르는 순서(claim_task.py --next): K I G H J E
+> 고르는 순서(claim_task.py --next): K I G H J E L M N
 > 마지막 정리: 2026-11-30
 
 ## ★ 지금 집중: 수업 비서 (교사 결정 2026-11-26)
@@ -75,6 +75,7 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 | T120 | **하이클래스 알림장 채우기까지**(teacherlesson-assistant ISSUE-008 ① — 처음 요청 1순위, 설계 [docs/plans/hiclass-notice.md](../skills/teacherlesson-assistant/docs/plans/hiclass-notice.md)). 교사 PC 에서 ① 하이클래스 알림장 쓰기 화면의 입력칸 모양을 확인해 설계 메모의 '확인 필요' 칸 채우기 ② Chrome 9222 연결로 제목·본문을 **채우기까지만**, 게시 단추는 교사가 누름(자동 게시 금지) ③ `/api/notice/fill` + 미리보기 ④ 시험은 가짜 CDP | 설계 메모, 새 `notice_fill.py`, `assistant_server.py` 몇 줄, 시험 | ①~④ — 실제 게시는 하지 않음 | P · 열림 |
 | T121 | **영상 재생 구간 자동 표시**(teacherlesson-assistant ISSUE-055 '조심할 것' ①, 교사 결정 2026-11-28 — 손이 안 가는 쪽). PC 에서 영상을 틀면 스피커 소리가 마이크로 들어가 받아쓴 글에 영상 대사가 섞인다. 녹음은 멈추지 않고 그 구간만 표시해 받아쓰기에서 뺀다. ① 새 `speaker_level.py` — PC 스피커로 나가는 소리(WASAPI 루프백)의 **크기만** 1초마다 데이터 폴더 `day_audio/<날짜>/speaker_level.csv`(시각, dB) 에 적음. **소리 자체는 저장하지 않음**. 루프백 받는 방법(`soundcard` 의 include_loopback, `PyAudioWPatch` 등)은 고르고 이유를 README 에 한 줄, 패키지가 없으면 안내만 하고 끝남. T117 상주 녹음과 같이 켜지게 `start`·`stop`·`status` ② 순수 함수: 크기 기록 → '영상 재생' 구간(정한 크기 넘는 소리가 N초 넘게 이어짐, 짧은 끊김은 이어 붙임 — 값은 맨 위 상수) ③ T116 이 합쳐져 있으면 `day_split.py` 표의 구간에 `영상: [시작, 끝]` 을 붙이고, `transcribe.py` 가 그 구간을 받아쓰기에서 빼는 선택 인자(`--skip-video`). T116 이 아직이면 ③은 하지 말고 일지에 '다음: ③' ④ 시험: 가짜 크기 기록으로 구간 찾기(소리 없음·짧은 효과음·긴 영상·중간에 잠깐 멈춤), 루프백 장치는 mock | 새 `speaker_level.py`, `tests/test_speaker_level.py`, `README.md` 한 줄, `docs/checklist-manual.md`(교사 PC 확인 줄), ③은 `day_split.py`·`transcribe.py` 몇 줄 | ①②④ 시험 통과(③은 T116 뒤) — 실제 스피커 소리 크기 기록은 교사 PC 확인 | R · 완료 |
 | T122 | **나이스 로그인 자동 연장·작동 표시**(teacherlesson-from-neis ISSUE-009, 교사 요청 2026-11-28). 자리를 비워도 나이스 로그인이 풀리지 않게. ① 새 `extension/session-keeper.js`(content.js 는 다른 작업자가 고치는 중이라 건드리지 않음 — manifest 의 content_scripts 에 파일 하나 더함): 화면의 남은 시간 글자를 읽어 **5분 이하**가 되면 '연장' 단추만 누름. 단추는 글자가 '연장'인 것(예: '로그인 연장')만, 못 찾거나 둘 이상이면 누르지 않고 표시만. **연장 단추 밖의 것은 아무것도 누르지 않음** ② 화면 구석 작은 표시(켜짐·멈춤·마지막 연장 시각), 누르면 끄고 켬(chrome.storage) ③ 남은 시간 읽기·단추 고르기는 순수 함수(`mm:ss`·`m분 s초` 모양) — 시험 `tests/session_keeper.test.js` 는 가짜 DOM(단추 없음·둘·글자 다름·시간 못 읽음) ④ K-에듀파인·업무포털은 주소(도메인)가 **확인 필요** — 교사 PC 에서 확인되기 전에는 manifest 에 넣지 말고 ISSUES 에 적기 ⑤ 점검표(교사 PC): 실제 나이스에서 남은 시간·연장 단추 모양 확인, 5분 전에 한 번만 누르는지 | 새 `extension/session-keeper.js`, `extension/manifest.json`(content_scripts 한 줄), 새 시험, `ISSUES.md` | ①~③ 시험 통과, ④⑤ 적힘 — 실제 나이스 확인은 교사 PC | R · 완료 |
+| T123 | **쑥쑥1 검사(읽기·셈하기·쓰기) OCR용 학생 답안지**(classmanage-exam-grader, 교사 요청 2026-12-14). 검사지 PDF 3개는 대화에 첨부로 받음(저장소에 안 올림). 안내: `skills/classmanage-exam-grader/docs/00-pm/2026-12-14-ssukssuk1-answer-sheet-brief.md` 하나만 읽으면 됨 — ① 문항 표(번호·답 모양, 문제 글 옮기지 않음) ② OCR 헷갈림 정리 ③ 답안지 3장(A4 인쇄 HTML, 맞춤 표시·번호 칸·한 칸 한 글자) ④ `layout.json` | 새 폴더 `skills/classmanage-exam-grader/answer_sheets/ssukssuk1/`(README·HTML 3·layout.json 3) | 세 답안지가 A4 한 장에 넘침 없이 인쇄 미리보기됨, README 에 문항 표·헷갈림 정리, 문제 글 없음 | R · 선생님(12-14 합침 PR #285 → a0834296, claude-web-176 · 총괄 검토: 문항 표 = PDF, A4 한 장씩, 시험 7 통과 · ⏳ 셈하기 8번을 >·< 고르기로 바꾼 것 괜찮은지, A4 100% 실제 인쇄) |
 
 ## A. 자동 시험 쓰기 (R) — 소스는 고치지 말고 `tests/` 만. 네트워크·비밀값·실제 사이트 없이 가짜(mock)로. 버그는 그 스킬 ISSUES.md 에 기록하고 시험은 xfail
 
@@ -215,6 +216,34 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 | T95 | `sites/music_douclass/douclass_probe.py`·`scan_music_pdf_header.py` 의 `C:\Users\user\...` 하드코딩 경로 → 명령줄 인자(없으면 사용법 안내 후 끝)로. 지우지는 않음 | 그 두 파일 | 경로 없이 실행하면 안내 후 종료 코드 2, `--help` 동작, 저장소에 사용자 경로 0 | R · 완료 |
 | T96 | T84 설계 이어서: 교사 PC 에서 나이스 주간학습안내에 보결·교체가 실제로 반영되는지 확인(설계 메모의 '확인 필요') → 반영되면 비교 함수·화면 표시 구현 일을 TASKS 에 나눠 적기, 안 되면 다른 자료원 메모 | `skills/teacherlesson-assistant/docs/plans/neis-timetable-change.md` 의 '확인 필요' 칸 | 확인 결과가 메모에 적힘 + 다음 일 번호 | P · 열림 |
 | T97 | T52 개선안(`docs/plans/T52-prompt.md`)을 `prepare_lessons.py` 의 `PROMPT` 에 넣기 — 교사가 개선안을 읽고 넣을 부분을 고른 뒤. 넣은 뒤 한 차시 🌙 준비로 전후 비교 | `prepare_lessons.py` 의 `PROMPT` | 같은 차시 전후 결과를 교사가 확인 | P · 결정 대기(교사가 개선안 검토) |
+
+## L. 2026-12-15 채움 — PC 환경 점검 (교사 결정 2026-12-15: 작업자에게)
+
+> 배경: 2026-12-15 아침 교사 PC 가 30분 넘게 버벅임. 원인은 임시 파일이 아니라 ① `repos` 아래 안 쓰는 큰 외부 저장소(rhwp `.git` 19GB, 그중 실패한 repack 조각 `.tmp-*-pack-*` 약 8GB, opencv·Paddle 등) 를 VS Code·git 내려받기·Defender 가 아침마다 훑음 ② 늘어난 시작 프로그램(이미 지운 프로그램을 가리키는 항목 포함). 그날 손으로 정리함 — 이 일은 다음부터 한 달에 한 번 스스로 찾게 하는 것.
+
+| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
+|---|---|---|---|---|
+| T124 | 새 스킬 `util-pc-checkup`(PC 점검): **보고만 하는** 점검 → `data_dir()/reports/pc_checkup_<날짜>.md` 표. ① 지정 폴더(기본 `%USERPROFILE%\.gemini\antigravity\scratch\repos`·`Documents\GitHub`, 인자로 바꿈) 아래 저장소별 크기·마지막 커밋/수정일·고친 파일·안 올린 커밋 유무, 90일 넘게 안 쓴 1GB 넘는 것 표시 ② `.git/objects/pack` 의 `.tmp-*`·`tmp_pack_*` 조각 크기 ③ 시작 프로그램(HKCU·HKLM `Run`, 시작 폴더, `StartupApproved` 켜짐/꺼짐) 목록 — 가리키는 실행 파일이 없는 항목, 지난 보고서 뒤 새로 생긴 항목 표시 ④ 드라이브 남은 공간 ⑤ 90일 넘게 안 쓴 `node_modules`·`.venv`. **자동으로 지우는 것은 `--clean` 줄 때 `%TEMP%` 의 7일 넘은 파일뿐**(기본은 미리보기). 저장소·시작 프로그램은 지우거나 끄지 않고 보고만(교사가 표에서 고르면 교사 PC Claude Code 가 처리). 실행 bat 하나(스킬 실행기에 보이게) | `skills/util-pc-checkup/`(SKILL.md·ISSUES.md·코드·`tests/`) | 가짜 폴더(tmp)·가짜 레지스트리 읽기 함수로 시험: 오래된 큰 저장소·tmp pack 조각·없는 실행 파일 가리키는 시작 항목이 보고서에 나옴, `--clean` 없이는 파일이 하나도 안 지워짐, `python tools/build_catalog.py --check` 통과. 레지스트리 읽기는 함수로 빼서 윈도우 아닌 CI 에서도 시험이 돎 | R · 열림 |
+| T125 | T124 합친 뒤 교사 PC 에서 처음 실제 실행 → 보고서를 교사에게 보여 주고 고른 것 정리, 한 달에 한 번 돌릴 방법(스킬 실행기 '아침 묶음'에 월 1회 조건 등) 정하기 | — | 첫 보고서 + 교사가 고른 처리 결과가 util-pc-checkup ISSUES 에 | P · T124 뒤 |
+
+## M. 2026-12-15 채움 — 학기말 성적처리: 행발을 학생에게 더 맞게 (선생님 아이디어 2026-12-15, `classmanage-semester-grading` ISSUE-012)
+
+> 배경: 2학기 생활 기록이 적어 행발 2학기 문장이 수업 모습에 기울었다. 선생님: "나이스로 학생들의 1~2학년 행발기록을 보거나 혹시 학생들에게 설문을 받아 성격을 참고해서 기록을 좀 더 맞게 할 수 있을 것 같다." 두 자료는 **초안 쓸 때 참고만** — 지난 담임의 글이나 학생 말을 옮겨 쓰지 않는다(그 해 담임 관찰이 원칙).
+> 자료 약속(두 일이 함께 지킴, 작업 폴더 = 스킬 `work_dir()`, 저장소에 넣지 않음): 지난 학년 행발 `참고/지난학년_행발.json` = `{"<반 번호>": [{"학년도": 2025, "학년": 2, "글": "…"}]}`. 학생 자기소개 설문 = HomePage 단원평가 제출 표(`unit_test_submissions`)의 시험 id `survey-3-2-self`(HomePage T123), `grading_answers.py fetch survey-3-2-self` 로 `채점/survey-3-2-self_답안.json`.
+
+| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
+|---|---|---|---|---|
+| T126 | `collect.py` 가 위 두 자료가 작업 폴더에 있으면 `학생별/NN_이름.md` 에 `## 참고 — 지난 학년 행발`·`## 참고 — 학생 자기소개(설문)` 절을 붙임(없으면 조용히 건너뜀). `check.py` 는 행발 초안 한 문장이 지난 학년 글과 거의 같으면(낱말 겹침 등) '지난 학년 글 옮김?' 경고. 가짜 자료(이름 없는 예시 번호)로 시험 | `skills/classmanage-semester-grading/scripts/collect.py` `check.py` `tests/`(새로) `SKILL.md`(5단계 한 줄) `ISSUES.md`(ISSUE-012 진행) | 가짜 자료로 학생별 파일에 두 절이 생기고, 자료가 없으면 예전과 같은 결과, 옮김 경고 시험 통과. 실제 학생 자료·나이스 접속 없이 | R · 취소(선생님 12-15 "t126은 필요없는 기능 같다. 완전 다른데" — 지난 학년 행발은 지금 글과 전혀 달라 옮김 경고가 쓸모없음. 참고 자료 `참고/지난학년_행발.json` 은 행발 쓸 때 Claude 가 직접 읽음) |
+| T127 | 나이스에서 반 학생들의 1·2학년 '행동특성 및 종합의견'을 **읽기만** 해서 위 `지난학년_행발.json` 으로 저장하는 `neis_grading.py` 명령(예: `read history`). 먼저 화면 찾기(학생부 조회 등, 담임 권한으로 지난 학년이 보이는 곳) — `docs/knowhow/neis.md` §0 부터. 출력·보고에는 열 이름·행 수만, 값은 작업 폴더 파일에만. 저장 단추는 누르지 않음 | `skills/classmanage-semester-grading/scripts/neis_grading.py` `SKILL.md`(나이스 화면 표 한 줄) `docs/knowhow/neis.md`(화면 카드) | 19명 중 몇 명의 몇 학년 글을 받았는지 숫자로 보고, 화면 앱 ID·데이터셋·칸 이름을 SKILL.md 표에 | P · 완료 12-15 — 선생님 [전체출력] → PDF로 저장 → Privacy-i 풀기, 총괄 `scripts/prev_behavior.py` 로 19명 × 1·2학년 글 → 작업 폴더 `참고/지난학년_행발.json`(AI 는 PDF 를 읽지 않음, 짜임은 한글을 '가'로 가려 확인). PDF 짜임 함정 셋(쪽 머리의 숫자 줄, 다음 쪽 칸 머리 되풀이, 학년 줄이 새 쪽에서 시작)은 스크립트 설명에. T126 이 이 파일을 학생별에 붙임 |
+
+## N. 2026-12-15 채움 — 작업자 '잘하는 일' 스킬 나눠 쓰기 (선생님 아이디어 2026-12-15, `util-worker-foreman` ISSUE-053)
+
+> 배경: 한 일을 잘하는 작업자가 바쁘면 그 요령(스킬)만 뽑아 다른 작업자에게 맡기고, 나중엔 스킬 목록에서 골라 맡기기. 선생님: 저장소에 두고 함께 쓰는 길과 claude.ai 설정 > 플러그인 > Skills 에 내려받아 올리는 길 "둘 다 일단 기능은 있으면 좋겠네".
+
+| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
+|---|---|---|---|---|
+| T128 | **저장소 길**: 그룹 저장소의 작업자 스킬 목록 — `foreman.py skills <그룹>` 이 그 저장소 `skills/*/SKILL.md` 앞머리(name·description)를 읽어 한 장으로 보여 주고(HomePage 에 이미 `skills/unit-test-html-builder-light` 등), `drafts --new` 칸에 `스킬:` 줄(예: `skills/unit-test-html-builder-light`)을 적으면 보낼 글 맨 앞에 "먼저 이 SKILL.md 를 읽고" 한 줄을 붙임. `finish` 끝에 그 일 요령을 스킬 파일에 덧붙이라는 안내 한 줄 | `skills/util-worker-foreman/foreman.py` `handoff.py` `test_foreman.py` `SKILL.md` | 가짜 저장소로 목록·글 앞 줄 시험 통과, 스킬 없는 그룹은 예전과 같음 | R · 열림 |
+| T129 | **계정 길**: claude.ai 설정 > 플러그인 > Skills 의 스킬을 원본 계정에서 zip 으로 받아 다른 작업자 계정에 올리기(없으면 새로, 있으면 [새 버전 업로드]). 먼저 조사: 그 화면이 부르는 claude.ai 내부 요청(목록·다운로드·업로드)을 한 계정에서 개발자 도구로 보고, 클릭 자동화보다 그 요청을 각 프로필 로그인으로 부르는 길이 되는지. 계정 목록·그룹은 크롬 프로필 매니저 공유 config. 올리기는 계정마다 한 번에 하나, 결과 표(계정·스킬·버전) | `skills/util-chrome-profiles/`(새 `skill_sync.py`) `SKILL.md` `ISSUES.md` | 시험 계정 하나에 스킬 하나를 받아 올리고 그 계정 설정에 보임(선생님 눈 확인), 나머지 계정은 목록만 미리보기 | P(교사 PC 크롬 프로필) · 대기 — 12-15 1차 Codex 는 CDP 길이 막혀 멈춤(ISSUE-111). 선생님 결정: **화면 조작**(이름 → 설정 → 플러그인 → Skills → ⋯)으로. 고친 지시문 `내 문서\my-skills-data\util-ai-delegate\맡김_T129_지시문.md` 로 집에서 다시 맡김 |
 
 ## S. 상시 일 — 고를 일이 없을 때 (번호를 브랜치에 넣고, 대상 스킬은 `--skill` 로. S8 은 `--next` 가 스킬까지 골라 줌)
 

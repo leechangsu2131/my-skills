@@ -17,6 +17,7 @@ Use this project guide when you need to change exam grading behavior without re-
 - For Korean exam layout conventions that should guide parsing and answer-region decisions, read `docs/00-pm/2026-04-25-korean-exam-paper-structure-reference.md`.
 - For actual implementation, prefer `packages/*`, `webapp/services/*`, and `webapp/templates/*`.
 - Avoid starting from top-level compatibility files unless you are preserving legacy imports.
+- 답안지(OMR 용지) 스캔을 반 PDF 하나로 받아 LLM 두 번 읽기로 판독하는 일은 `answer_sheets/ssukssuk1/README.md` 'LLM 이중 판독' 과 `ISSUES.md` ISSUE-003 부터.
 
 ## Canonical Boundaries
 

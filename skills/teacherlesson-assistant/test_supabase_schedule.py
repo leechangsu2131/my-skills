@@ -505,7 +505,7 @@ class CatchUpTest(FakeServerCase):
                 self.catch_up("lesson-0003", "2026-11-23", push_rest=push)
                 self.assertEqual(self.math_day("2026-11-23"), [("lesson-0003", "planned")])
                 self.assertEqual(self.math_day("2026-11-25"), [("lesson-0004", "planned")])
-                self.assertEqual(self.math_day("2026-11-30"), [])
+                self.assertEqual(self.math_day("2026-11-30"), [("lesson-0005", "planned")])
                 self.assertEqual((self.slot("sB")["status"], self.slot("sB")["slot_date"]), ("done", None))
 
     def test_choosing_again_repairs_a_timetable_left_by_the_old_behaviour(self):
@@ -519,6 +519,36 @@ class CatchUpTest(FakeServerCase):
                                                "slot_order": 1, "status": "planned"})
         self.catch_up("lesson-0003", "2026-11-23")
         self.assertEqual(self.math_day("2026-11-30"), [("lesson-0005", "planned")])
+
+    def lesson_rows(self):
+        return self.db.tables["lesson_lessons"]
+
+    def test_later_lesson_without_any_slot_fills_the_freed_cell(self):
+        """ISSUE-059: 시간표 행이 없는 뒤 차시도 빈칸에 들어가야 다음 시간이 사라지지 않는다."""
+        self.assertFalse([x for x in self.db.tables["lesson_slots"] if x["lesson_id"] == "L5"])
+        self.catch_up("lesson-0003", "2026-11-23")
+        self.assertEqual(self.math_day("2026-11-30"), [("lesson-0005", "planned")])
+
+    def test_fill_blank_slots_previews_then_applies(self):
+        import fill_blank_slots as fb
+        lessons = [x for x in self.lesson_rows() if x["id"] in ("L1", "L2", "L3", "L4", "L5")]
+        slots = [dict(x) for x in self.db.tables["lesson_slots"] if x["lesson_id"] != "L4"]
+        plan = fb.plan_fill(lessons, slots, fb.parse_pattern("월4,수4"), sm.date(2026, 12, 2),
+                            sm.date(2026, 12, 31), {"2026-12-02"})
+        self.assertEqual([(p["lesson"]["id"], p["slot_date"], p["slot_period"]) for p in plan],
+                         [("L4", "2026-12-07", 4), ("L5", "2026-12-09", 4)])
+        self.assertEqual(self.writes(), [])
+
+    def test_fill_pattern_rejects_bad_text(self):
+        import fill_blank_slots as fb
+        self.assertEqual(fb.parse_pattern("월2,목12"), {0: [2], 3: [1, 2]})
+        with self.assertRaises(ValueError):
+            fb.parse_pattern("토1")
+
+    def test_failed_add_puts_moved_slots_back(self):
+        with mock.patch.object(sm, "_post", side_effect=RuntimeError("x")), self.assertRaises(RuntimeError):
+            self.catch_up("lesson-0003", "2026-11-23")
+        self.assertEqual([self.slot(i)["slot_date"] for i in ("sB", "sD")], ["2026-11-25", "2026-12-02"])
 
     def test_done_lessons_on_past_days_keep_their_date(self):
         self.slot("sA")["status"] = self.slot("sB")["status"] = "done"
@@ -626,7 +656,7 @@ class CatchUpTest(FakeServerCase):
     def test_push_rest_leaves_completed_lessons_and_completes_earlier_ones_first(self):
         """L3 를 11/25 로 따라잡으면 앞 L1·L2 는 완료되고, 그 칸에서 밀려날 예정 차시가 없다."""
         res = self.catch_up("lesson-0003", "2026-11-25", push_rest=True)
-        self.assertEqual((res["status"], res["completed"], res["pushed"]), ("success", 2, 1))
+        self.assertEqual((res["status"], res["completed"], res["pushed"]), ("success", 2, 2))  # L4 당김 + 행 없던 L5 추가
         self.assertEqual(self.where("sA", "sB"), [("2026-11-23", 4, 1, "done"), ("2026-11-25", 4, 1, "done")])
         self.assertEqual(self.where("sC", "sD"), [("2026-11-25", 4, 2, "planned"), ("2026-11-30", 4, 1, "planned")])
 
@@ -761,7 +791,7 @@ class CatchUpTest(FakeServerCase):
         # 고른 차시 L3 을 11/25 로 당긴 뒤: 남은 예정 차시는 L3 → L4 순서이고, 같은 날·교시·칸에 겹친 슬롯이 없다.
         self.catch_up("lesson-0003", "2026-11-25")
         planned = [s["lesson_id"] for s in self.math_slots() if s["status"] == "planned"]
-        self.assertEqual(planned, ["L3", "L4"])
+        self.assertEqual(planned, ["L3", "L4", "L5"])  # 행 없던 L5 가 빈칸에 들어감(ISSUE-059)
         places = [(s["slot_date"], s["slot_period"], s["slot_order"]) for s in self.math_slots()]
         self.assertEqual(len(places), len(set(places)))
 

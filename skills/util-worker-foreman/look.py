@@ -35,6 +35,7 @@ WRITE_WORDS = ("제출", "삭제", "지우기", "보내기", "배포하기", "�
 NEVER_WORDS = ("미배포", "시험 배포", "완전 배포", "배포하기", "공개", "수업방 열기", "수업방 닫기", "알리기", "공지")
 STUDENT_REPORT_BTNS = ("선생님께 알리기", "문제 알리기")
 TEACHER_LOGIN = "Google로 교사 로그인"
+TEACHER_LOGINS = (TEACHER_LOGIN, "구글 교사 로그인")
 
 
 def is_never(label: str, student: bool = False) -> bool:
@@ -174,7 +175,8 @@ def teacher_login(t, url: str, account: str = "", wait: float = 2.0, choose: boo
     if account and choose:
         t.call("Fetch.enable", {"patterns": [{"urlPattern": "*auth/v1/authorize*", "requestStage": "Request"}]})
     # 누르기는 조금 뒤에 — 식의 답이 먼저 오고, 그다음 로그인 주소 요청을 잡는다
-    t.js(f"setTimeout(() => {{ {click_js(TEACHER_LOGIN)}; }}, 300); true")
+    login_btn = next((lbl for lbl in TEACHER_LOGINS if t.js(f"[...document.querySelectorAll('button')].some(b => b.offsetParent && b.innerText.includes({json.dumps(lbl)}))")), TEACHER_LOGIN)
+    t.js(f"setTimeout(() => {{ {click_js(login_btn)}; }}, 300); true")
     if account and choose:
         paused = _wait_event(t, "Fetch.requestPaused", 15)
         if paused:
@@ -375,7 +377,7 @@ def look(url: str, device: str = "tablet", teacher: bool = False, clicks: list[s
     t.call("Page.addScriptToEvaluateOnNewDocument", {"source": CATCH_ERRORS})
     t.goto(url, extra=wait)
     warn, did = [], []
-    if teacher and t.js(f"[...document.querySelectorAll('button')].some(b => b.offsetParent && b.innerText.includes({json.dumps(TEACHER_LOGIN)}))"):
+    if teacher and t.js(f"[...document.querySelectorAll('button')].some(b => b.offsetParent && {json.dumps(list(TEACHER_LOGINS))}.some(w => b.innerText.includes(w)))"):
         d, w_ = teacher_login(t, url, account, wait, choose=not in_profile)
         did += d
         warn += w_
@@ -427,6 +429,11 @@ def mask_names(text: str) -> str:
     return re.sub(r"(^|\n)(\d+번)\n[ \t]*[●○•]?[ \t]*[가-힣]{2,4}(?=\n|$)", r"\1\2\n○○", text)
 
 
+def _clean_utf8(s: str) -> str:
+    """JS slice(0, 1500) 가 UTF-16 서로게이트 쌍을 반으로 잘라 생긴 홀로 서로게이트(\\ud83d 등)를 제거한다."""
+    return s.encode("utf-8", "replace").decode("utf-8")
+
+
 def report(r: dict) -> str:
     lines = [f"# 대리 확인 — {r['device']} · {r['url']}", f"- 제목: {r['title']}"]
     lines += [f"- 한 것: {d}" for d in r["did"]]
@@ -440,4 +447,4 @@ def report(r: dict) -> str:
               mask_names(r["text"]), "```"]
     for q, snippet in r.get("matches") or []:
         lines += ["", f"```찾은 글: {q}", mask_names(snippet), "```"]
-    return "\n".join(lines)
+    return _clean_utf8("\n".join(lines))

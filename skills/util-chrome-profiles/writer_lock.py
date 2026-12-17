@@ -21,6 +21,7 @@ from pathlib import Path
 
 TAKEOVER_INPUT_SEC = 60   # 이 초 안에 사람 입력이 있으면 '지금 이 PC 를 쓰는 중'
 SYNC_WAIT_SEC = 180       # 앞 담당의 마지막 저장이 내려오기를 기다리는 최대 초
+PENDING_MAX_DAYS = 3
 
 
 def this_pc() -> str:
@@ -70,3 +71,38 @@ def decide(writer: dict | None, writer_exists: bool, me: str, idle_sec: float, l
     if not writer.get("config_hash") or writer.get("config_hash") == local_hash or waited_sec >= SYNC_WAIT_SEC:
         return "take"
     return "wait"
+
+
+# Reader handoff files use pending-, never config-, to avoid conflict-copy matching.
+def pending_path(config: Path, pc: str) -> Path:
+    return Path(config).with_name(f"pending-{pc}.json")
+
+
+def pending_files(config: Path) -> list[Path]:
+    try:
+        return sorted(p for p in Path(config).parent.glob("pending-*.json") if p.is_file())
+    except OSError:
+        return []
+
+
+def write_pending(path: Path, pc: str, base: dict, ours: dict, at: str | None = None) -> dict:
+    data = {"pc": pc, "at": at or datetime.now().isoformat(timespec="microseconds"),
+            "base": base, "ours": ours}
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+    return data
+
+
+def read_pending(path: Path) -> dict | None:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(data, dict) or not isinstance(data.get("pc"), str)
+            or not isinstance(data.get("at"), str) or not isinstance(data.get("base"), dict)
+            or not isinstance(data.get("ours"), dict)):
+        return None
+    return data

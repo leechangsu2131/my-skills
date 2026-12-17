@@ -37,6 +37,7 @@ python skills/util-ai-delegate/delegate.py accounts [--refresh]   # --refresh: �
 python skills/util-ai-delegate/delegate.py add-all agy     # 크롬 프로필 중 매니저에서 x 안 된·미등록 계정을 차례로 로그인+시험
 python skills/util-ai-delegate/delegate.py add-all codex
 python skills/util-ai-delegate/delegate.py add codex a2 --email user@example.com
+python skills/util-ai-delegate/delegate.py add agy 262a177 --email …   # 안티그래비티 하나 — add-all 처럼 남은 %·매니저 칸까지(12-15). 새 크롬 프로필부터면 util-chrome-profiles new_profile.py
 python skills/util-ai-delegate/delegate.py pause codex a2 --hours 24
 python skills/util-ai-delegate/delegate.py resume codex a2
 python skills/util-ai-delegate/delegate.py remove codex a2
@@ -48,7 +49,20 @@ python skills/util-ai-delegate/delegate.py remove codex a2
 python skills/util-ai-delegate/delegate.py run --cd C:\경로\my-skills --write "긴 작업 지시"
 ```
 
-`--full` 은 보호 장치 없이 돌린다(9222 Chrome 조작·공유기 설정·PC 명령이 필요한 일). `--write`를 생략하면 Codex는 읽기 전용으로 실행한다. 계정 추가(`add`·`add-all`) 때 로그인은 그 계정의 크롬 프로필 창에서 `login_clicker.py`가 대신 누른다. Codex와 Antigravity 모두 사람 손이 필요 없다(12-12 확인).
+`--full` 은 보호 장치 없이 돌린다(9222 Chrome 조작·공유기 설정·PC 명령이 필요한 일). **저장소 코드를 고치고 시험을 돌리는 일도 `--full`** — `--write` 만으로는 이 PC 에서 Codex 가 파일 읽는 명령부터 `approval request failed`, 안티그래비티는 명령 권한 자동 거절로 아무것도 못 한다(12-13). 그래서 따로 만든 작업 폴더(`git worktree`)에서 돌리고 커밋은 총괄이 검토 뒤에. `--write`를 생략하면 Codex는 읽기 전용으로 실행한다. 계정 추가(`add`·`add-all`) 때 로그인은 그 계정의 크롬 프로필 창에서 `login_clicker.py`가 대신 누른다. Codex와 Antigravity 모두 사람 손이 필요 없다(12-12 확인).
+
+## Codex 앱 대화 이어 쓰기 — `continue` (ISSUE-011)
+선생님이 Codex 앱에서 돌리던 대화(작업반장 바퀴 등)가 사용량으로 끊겼을 때, 앱의 **같은 대화**에 이어 쓴다. 선생님은 나중에 앱에서 그 대화를 읽고 이어 말할 수 있다.
+```
+python skills/util-ai-delegate/delegate.py continue --prompt "이어서" --switch --dry-run   # 고른 대화·상태·쓸 계정 순서만
+python skills/util-ai-delegate/delegate.py continue --prompt "이어서" --switch --restart-app   # 앱 끄기 → (끊겼으면 다음 계정 끼우고) 이어 씀 → 앱 다시 켜기
+python skills/util-ai-delegate/delegate.py continue --thread 2 --prompt-file 지시.md        # 다른 대화(목록 번호·id)
+python skills/util-ai-delegate/delegate.py app-account [이름|--next|--restore]             # 앱 로그인 계정 보기·바꾸기·원래대로
+```
+- 앱이 그 대화를 **도는 중**이면 손대지 않는다(겹치면 대화가 깨짐).
+- **Codex 앱이 켜져 있으면 앱 대화는 모두 앱이 붙잡고 있어(active writer) 밖에서 못 쓴다** — 창을 닫아도 트레이에 남음. `--restart-app` 이 앱을 완전히 끄고 이어 쓴 뒤 다시 켠다(실패해도 다시 켬). 앱에서 다른 대화가 도는 중이면 끄지 않고 멈춘다. 앱을 다시 열면 이어 쓴 내용이 그 대화에 보인다(12-15 선생님 확인).
+- 계정을 바꾸면 열려 있는 Codex 앱은 다시 열어야 바뀐 계정을 쓴다. 원래 앱 계정은 `app-auth/original.json` 에 한 번만 백업 — `--restore` 로 되돌림.
+- 대화 읽기·평가는 작업반장 `codex_log.py`.
 
 ## 외출 중 돌리기 (12-12 첫 시험)
 
@@ -63,16 +77,18 @@ python skills/util-ai-delegate/away_loop.py 12   # 한 시간마다 작업반장
 
 ## 엔진과 계정
 
-- **Antigravity를 먼저 쓴다**(교사 결정 12-12). 주 단위라 그 주에 안 쓰면 버려진다. 계정이 막히면 다음 Antigravity 계정으로, 다 막히면 Codex로 넘어간다.
+- **일의 종류로 엔진을 고른다**(교사 결정 12-13): **고치는 일(`--write`) — 코드 고치고 시험하며 부리기 — 는 Codex 먼저**(월 단위로 넉넉). **가벼운 일·반복·이미 만든 것 실행(작업반장 바퀴·외출 반복 등, `--write` 없음)은 Antigravity 먼저**(주 단위라 그 주에 안 쓰면 버려짐, 12-12). 한 엔진의 계정이 다 막히면 다른 엔진으로 넘어간다.
 - ChatGPT(Codex) 무료 계정은 월 단위로 넉넉해서 Antigravity가 다 막혔을 때 받는다.
 - **메모 계정(📝, 구글 아닌 ChatGPT 계정)**: 구글 계정을 만들 필요 없다. `add-all codex` 가 크롬 프로필 매니저 `memo_accounts` 의 이메일도 차례로 하며, 로그인 링크를 **크롬 게스트 창**으로 연다(다른 로그인이 안 섞임). 이메일·비밀번호·메일 코드는 클리커(`--memo`)가 사람이 하던 순서대로 넣는다(아래 '매달 다시 로그인'). `.env` 에 값이 없으면 `NEED_…` 한 줄을 남기고 사람이 넣을 때까지 기다린다. 매니저 칸은 `memo:N` 키로 맞춘다(12-13).
 - **학교 PC**: 로그인은 PC 마다 따로 — `git pull` 뒤 `add-all agy`·`add-all codex` 한 번(비밀번호는 OneDrive `.env` 공유). 하루 몫 세기는 PC 마다 따로라 외출 반복(away_loop)은 집 PC 에서만 돌린다.
 - **ChatGPT 30일 창은 처음 쓰는 순간 시작한다**(기록의 `window_minutes` 43200, 12-13 확인: hansoyeon080 첫 'OK' 02:27 → 다시 참 1/12 02:27, 166 은 매니저 예상 1/08 → 실제 첫 사용 뒤 1/11). 한 번도 안 쓴 계정은 다시 차는 날이 계속 뒤로 밀리므로, 등록하자마자 한 줄 시험(`Reply with exactly: OK`)을 보내 창을 시작시킨다 — `add`/`add-all codex` 가 이미 한다(교사 12-13).
-- 자동 선택 순서: Antigravity → Codex. 각 엔진 안에서는 마지막 사용이 오래된 계정부터 고른다. 동률이면 `default`가 먼저다.
+- 자동 선택 순서: `--write` 면 Codex → Antigravity, 아니면 Antigravity → Codex. 각 엔진 안에서는 마지막 사용이 오래된 계정부터 고른다. 동률이면 `default`가 먼저다.
+- **역할 비유(교사 12-13)**: Claude Code = 비서(총괄 — 기록 보기·원인·설계·검토·기록), Codex = 부장(연구부장 — 고쳐 가며 부리는 일), Antigravity = 교무실무사(가벼운 일·반복·만든 것 실행), 크롬 프로필 Claude 웹 작업자 = 일용직 지식근로자(저장소 일 한 건씩, 작업반장이 나눠 줌).
 - Antigravity 남은 %는 `agy usage`(계정별 가짜 홈에서 실행)로 읽는다. 실행할 때마다 갱신되고, `accounts --refresh`로 실행 없이도 다시 읽는다. 1% 이하면 다 쓴 것으로 보고 다시 찰 시각까지 건너뛴다.
-- **Antigravity 하루 몫**(교사 결정 12-12): 계정 하나의 주간 양이 적어서 계정마다 나눠 쓰지 않는다. **계정을 통째로 쓰되 하루에 새로 여는 계정 수를 묶는다** — 쓸 수 있는 계정 N개면 평일 N/9개·주말 2N/9개(내림, 최소 1). 10개면 평일 1·주말 2로 주 9개, 남는 1개는 학교 PC 가벼운 일 몫. 오늘 이미 연 계정을 먼저 마저 쓰고, 몫을 채우면 새 계정은 내일로 미루고 Codex로 넘어간다. 오늘 연 계정 = 오늘 돌렸거나 오늘 쓴 %가 있는 계정. `accounts` 첫 줄에 '연 계정 x개 / 하루 몫 y개'. 고정하려면 .env `UTIL_AI_DELEGATE__AGY_ACCOUNTS_PER_DAY` / `..._WEEKEND` (→ ISSUE-006).
+- **Antigravity 하루 몫**(교사 결정 12-12): 계정 하나의 주간 양이 적어서 계정마다 나눠 쓰지 않는다. **계정을 통째로 쓰되 하루에 새로 여는 계정 수를 묶는다** — 쓸 수 있는 계정 N개면 평일 N/9개·주말 2N/9개(내림, 최소 1). 10개면 평일 1·주말 2로 주 9개, 남는 1개는 학교 PC 가벼운 일 몫. 오늘 이미 연 계정을 먼저 마저 쓰고, 몫을 채우면 새 계정은 내일로 미루고 Codex로 넘어간다. **몫은 벽이 아니라 경고다**(교사 결정 12-15 "경고 정도만 하고 내가 괜찮다 하면 더 써도 된다"): 몫을 채우면 `⚠ … 다 씀 — 선생님께 여쭤 괜찮다 하시면 --over-daily` 를 띄우고 그 계정을 건너뛴다 → 선생님께 여쭙고, 괜찮다 하시면 `run … --over-daily`. 오늘 연 계정 = 오늘 돌렸거나 오늘 쓴 %가 있는 계정. `accounts` 첫 줄에 '연 계정 x개 / 하루 몫 y개'. 고정하려면 .env `UTIL_AI_DELEGATE__AGY_ACCOUNTS_PER_DAY` / `..._WEEKEND` (→ ISSUE-006).
 - **크롬 프로필 매니저 칸은 쓸 때마다 맞춘다**(12-12): 실행·`accounts --refresh` 때 그 계정 이메일(`acct:<메일>`) 칸에 적는다. 코덱스 = 수치(남은 %) + 다시 차는 날짜, 안티그래비티 = 날짜 앞 작은 네모 아이콘 — 회색 ⏸ `MM/DD HH시`(다 씀) 또는 파랑 ▶ `MM/DD HH시`(남음, 날짜는 다시 차는 시각; 남은 %는 풍선 도움말; 다 씀은 `quota_pauses`, 남음은 새 키 `quota_left`). 매니저는 delegate 가 맞추는 안티그래비티 계정에 대해 '로그인 화면을 봤으니 다 씀' 짐작을 하지 않는다. `×`(사용 불가) 표시한 계정은 건드리지 않는다. 매니저는 바뀐 설정 파일을 다른 PC 변경처럼 합쳐 받아들인다.
 - 남은 사용량은 Codex 가 실행마다 남기는 기록(`rate_limits`)에서 읽는다 — `accounts` 에 '남은 %·다시 참'. 앱 표시와 같다. 크롬 프로필 매니저 `quota_pauses` 는 손으로 적어 틀릴 수 있어 막는 데 쓰지 않고, 거꾸로 이쪽 값으로 매니저를 맞춘다 (→ ISSUE-003, ISSUE-006).
+- **지식은 계정이 달라도 함께**(교사 12-13): 실행 전마다 그 계정의 전역 지침(Codex `<CODEX_HOME>\AGENTS.md`, Antigravity `<홈>\.gemini\GEMINI.md`, 기본 계정은 `~\.codex`·`~\.gemini`)에 [SHARED_AGENTS.md](SHARED_AGENTS.md) 묶음을 넣는다 — 저장소 문서·KNOWHOW·공용 기억을 읽고 배운 것은 제자리에 적으라는 안내. 묶음 밖에 사람이 쓴 지침은 그대로. 대화 기록은 계정 폴더마다 따로 남는다(`accounts\<엔진>\<계정>\…`, 결과는 `runs\`). 기본 계정(`--account default`)으로 돌리면 ChatGPT 데스크톱 Codex 쪽 기록 폴더(`~\.codex`)에 남는다 (→ ISSUE-009).
 - 성공하면 최종 답과 마지막 줄의 엔진·계정·걸린 시간을 출력한다. 전체 CLI 출력은 데이터 폴더의 `runs`에 기록한다.
 - Codex 프롬프트가 길면 설치된 CLI 도움말에서 표준 입력 지원을 확인한 뒤 stdin으로 보낸다.
 
@@ -120,18 +136,33 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 ```
 `요청.md`: 고칠 파일, 지금 증상(로그 줄), 바라는 동작, 시험 명령(예: `relogin codex yi2131-21`), 끝나면 테스트 통과·커밋까지. 비밀값은 적지 않는다(.env 에서 읽게).
 
+## 보고서·서식 일 맡기기 (12-15 AI 배움터 결과보고서)
+**어디에**: 학교 보고서·서식(hwpx) 일은 Edge 네이버(yi2131@naver.com) 계정의 **'보고서 작성' 프로젝트**에 맡긴다. 이 계정에 hwpx 스킬이 있고, 선생님이 이 일을 위해 따로 만든 프로젝트다. 현황판 `new_chat` 에 `"project": "보고서 작성"` 과 files 를 준다(util-chrome-profiles ISSUE-110).
+작업자(claude.ai 대화)가 서식을 채우면, 모르는 칸은 【 】로 남긴다. 지어내지 않게 한 것은 맞다. 다만 그 뒤에 이 순서를 이어야 선생님 몫이 준다.
+1. **증빙·자료 붙이기**: 안티그래비티에 맡긴다(`run --engine agy --full`). 대화 읽기(`dashboard.py chat`) → 파일 찾기 → 현황판 `reply`+files 로 보낸다. 학생 이름·성적 파일은 빼게 한다.
+2. **【 】 목록 → 찾을 곳 정하기**: 지출은 에듀파인(admin-edufine 트랙 8 CSV), 활동은 사진·업무기록, 일정은 공문에서 찾는다. 찾을 곳에 그 칸이 없으면 **봇에 칸을 더하는 일**을 작업자에게 맡긴다. 에듀파인 값은 작업자가 읽지 않게 하고, 열 이름·행 수만 보게 한다.
+3. **채우기**: 총괄은 CSV 에서 필요한 줄만 읽어 대화에 `reply` 로 넣는다.
+4. 그래도 남은 칸만 선생님께 한 번에 묶어 여쭙는다.
+- **평가·의견 문서(협의회 자료·업무 평가·의견서)는 공문만 보고 맡기지 않는다**(12-17 선생님 "노션 일지 등과 연계해서 보내줘야 품질이 좋아질듯"). 맡기기 전에 ① 노션: 검색 API 를 업무 낱말(운동회·수영·대회 등)로 → 프로젝트 DB 페이지 본문, '2026 업무일지' 페이지 안 `업무일지` DB ② 옵시디언 `Documents\obsidian-vault\daily` 를 같은 낱말로 grep ③ 공문(문서등록대장)은 날짜·건수 확인용. 지시문에는 사실(날짜·경위)과 선생님 의견을 넣고 감정 표현은 뺀다. 표는 **비슷한 것을 한 칸으로 묶고**(대회 참가+수상 게시, 교구 관리+시설 사업), '내년에 반영할 행사' 칸에는 **실제로 할 행사·활동만**(운동회·생존수영 등), 방향·제안은 ◆ 칸에. 기록에 없는 평가 문장은 지어내지 말고 【확인】 (→ ISSUE-016).
+- 지시문 끝에는 늘 보고 양식을 넣는다: 한 것 / 안 한 것·까닭 / 막힌 곳 / 다음에 더 쉽게 하려면.
+- **안티그래비티 계정 하나의 주간 몫 ≈ 일 하나**(12-15): 증빙 붙이기에 99%, 봇 칸 더하기에 65%를 썼다. 지시문에 두 가지를 넣는다. ① '보내기·실행이 실패하면 다시 하지 말고 바로 멈춰 보고'(첫 일은 실패 뒤 10분 넘게 더 돌았다) ② '고칠 범위: 이 함수·이 파일만, 새 기능은 제안으로'(두 번째 일은 670줄을 고쳤다).
+
 ## 고칠 때
 
+- 총괄이 정해 준 일(TASKS 번호)을 맡길 때는 지시문 맨 위에 "`claim_task.py` 는 쓰지 말고 이 작업 폴더에서 바로" — 안 쓰면 Codex 가 스스로 잡은 가지를 남의 일로 보고 멈춘다 (→ ISSUE-015).
+- 앱(ChatGPT 데스크톱) 계정을 바꾸면 `codex default` 의 '막힘 ~날짜'는 옛 계정 것이 남는다 — 앱 계정에 사용량이 있으면 `resume codex default` 뒤 `run --account default` (→ ISSUE-014).
 - CLI 호출은 `_run_process`로 모으고 시험에서는 이 함수를 흉내 내 실제 CLI를 부르지 않는다 (→ ISSUE-001).
 - 입력이 없을 때 자식 프로세스의 stdin 은 꼭 닫는다(DEVNULL) — 열려 있으면 `codex exec` 가 표준 입력을 기다리며 멈춘다 (→ ISSUE-002).
 - Codex 실행 파일은 `WindowsApps` 목록 보기로 못 찾는다(일반 권한 거부) — `Get-AppxPackage OpenAI.Codex` 설치 위치 → 실행 중 프로세스 순 (→ ISSUE-002).
 - 정상 종료 + 답이 있으면 성공 — 답 글 안의 '429'·'rate limit' 으로 막힘 판정하지 않는다 (→ ISSUE-002).
+- 정상 종료라도 **답이 비면 실패**. 안티그래비티 `no output produced — … headless mode cannot prompt … auto-denied` 는 `denied` 로 보고 그 엔진의 다른 계정은 건너뛴다(다 똑같이 막힘) (→ ISSUE-008).
 - `default` = 지금 ChatGPT 데스크톱에 로그인된 계정(바뀔 수 있음). 같은 계정을 이름으로도 등록하면 남은 %가 둘에 똑같이 보인다.
 - 계정 추가는 `add codex a2 --email 메일` — 기기 코드 로그인은 계정마다 ChatGPT 보안 설정을 켜야 해서 막히므로(12-12), 브라우저 로그인 링크를 그 이메일의 크롬 프로필(Local State)로 연다. 사람은 '계속'만. 로그인은 계정 폴더에 남아 밖에서 다시 할 일 없음.
 - 로그인 자동 클릭(`login_clicker.py`): 창은 그 프로필의 AppUserModelID(`Chrome.UserData.ProfileN`, Default=`Chrome`)로 골라야 다른 프로필의 묵은 로그인 탭을 안 누른다. 클릭은 InvokePattern 먼저(백그라운드 창도 됨), 문서는 주소(ValuePattern)가 openai·google·1455 인 것. 구글 동의 화면은 이메일보다 '계속'을 먼저 본다. 비밀번호는 `.env` `UTIL_AI_DELEGATE__PW_<로컬파트>` 또는 `__GOOGLE_PW` 에서만, 출력·로그 금지. 전화번호 요구 → 종료 2 → 매니저에 x 표시 (→ ISSUE-001).
 - Antigravity 계정 나누기: 등록 계정은 `accounts\agy\<이름>\home`을 `USERPROFILE`·`HOME`으로 삼고 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`을 준다. 그 폴더에서는 '로그인 안 됨'으로 따로 보이는 것을 확인했다(12-12).
 - Antigravity 로그인은 `agy login --no-browser`로 한다. 그냥 `agy login`은 아무 크롬 프로필에나 탭을 연다. 흐름: 링크를 그 계정 프로필에서 연다 → 구글 계정 고르기 → 구글 '앱 확인' 화면에서 **'로그인'** 단추 → `antigravity.google/oauth-callback` 화면. 이 화면은 주소창에서 code를 지우고 **화면 글자로 `4/0…` 코드**를 보여 준다. 클리커가 그 글자를 읽어 `CALLBACK <코드>`로 넘기면 delegate가 agy 표준 입력에 넣는다. 코드는 출력하지 않는다. 시작 전부터 열려 있던 탭의 옛 코드는 쓰지 않는다 (→ ISSUE-005).
 - 클리커: 누른 뒤에는 페이지가 바뀌어 요소 이름을 못 읽는다. 그래서 이름은 **누르기 전에** 읽는다. COM 오류 `-2147220991`은 눌린 뒤에 나는 것이라 성공으로 본다. 같은 곳을 6번 거듭 누르면 모르는 화면으로 보고 종료 4로 끝낸다. 클리커가 0이 아닌 코드로 끝나면 로그인 대기도 바로 끊는다(전에는 agy가 5분을 기다렸다).
+- 클리커는 uiautomation 이 든 Python 으로 돈다 — PC 마다 위치가 달라 `_uia_python()` 이 찾는다(.env `UIA_PYTHON` → C:\Python313 → `%LOCALAPPDATA%\Programs\Python\Python3*`). 로그인 창이 안 눌리면 출력에 '클리커를 못 띄움' 이 있나 먼저 본다 (→ ISSUE-012).
 - 로그인 링크는 **새 창**(`--new-window`)으로 연다. 기존 창의 뒤 탭으로 열리면 클리커가 못 본다(UI 자동화는 창마다 보이는 탭만 읽음). 작업자 탭도 건드리지 않는다. 클리커는 화면이 바뀌는 중 COM 오류가 나도 죽지 않고 다음 번에 다시 본다. 로그인 안 된 계정(status login)은 자동 선택에서 뺀다 (→ ISSUE-005).
 - 안티그래비티 `default`는 안티그래비티 앱(IDE)에 지금 로그인된 계정이다. 앱과 CLI가 같은 로그인을 쓴다. 앱에서 로그아웃했다가 다른 계정으로 로그인하면 default가 바뀐다(12-12: 168 → 176). 그러면 state의 default 이메일을 고치고, 원래 계정은 `add agy`로 따로 등록한다.
 - 실행 결과는 `_save_entry`로 **그 계정 한 줄만** 새로 읽은 상태에 넣어 저장한다. 처음 읽은 상태를 통째로 저장하면 동시에 돌던 add·remove 결과를 지운다 (→ ISSUE-005).

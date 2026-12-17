@@ -9,6 +9,178 @@
 
 ## 🔵 진행 중
 
+### ISSUE-117: ChatGPT 262 학교 구글 계정 로그인·돌리기 — '다시 만나 반갑습니다' 창·구글 계정 고르기 (2026-12-17)
+- **경위**: 선생님 결정(12-17) "262 로 시작하는 계정은 ChatGPT 다 될 것" — 메모 계정은 자동 로그인(IMAP)이 Nate 하나뿐이라 하루 약 3장에 묶였음. 9224 크롬에 구글 로그인(`accounts.google.com/AddSession` → `#identifierId` 가 **보인 뒤** `Input.insertText` → `다음` → 보이는 `input[name=Passwd]` → `다음` → `myaccount.google.com`, 비밀번호 중앙 .env `UTIL_AI_DELEGATE__GOOGLE_PW`)을 해 두면 `login --google --account <메일>` 이 들어감. 구글은 자동화 크롬을 막지 않았음.
+- **증상**: 두 번째 계정부터 `NEED_LOGIN: Google 로 계속하기 단추를 찾지 못했습니다` / `NEED_LOGIN: Google 로그인 시간 초과`.
+- **원인**: ① 앞 계정을 기억한 `다시 만나 반갑습니다 — 계속하려면 계정을 선택하세요` 창이 떠서 `Google 계정으로 계속` 단추가 안 보임 ② 구글 `계정을 선택하세요` 화면에서 바깥 `li` 를 눌러 안 넘어감 — 눌리는 칸은 `[data-identifier]`.
+- **해결**: `_try_google_login` 이 12초 동안 `Google 계정으로 계속` 을 찾으며 그 사이 기억 카드가 요청 계정이면 그것, 아니면 `다른 계정으로 로그인`(`_pick_saved_or_other_account`), 구글 고르기는 `[data-identifier]` 값이 요청 메일과 같은 것만. 실측: 262a165(그림 4장 뒤 한도 `내일 AM 11:15`) → 262a166 로그인 완료.
+- **알게 된 것**: 학교 계정은 무료라도 한 번에 4장쯤(약 20초/장) 만들고 한도 글이 `지금은 이미지 생성 한도를 모두 사용했습니다 … 내일 AM 11:15에까지` 로 다름(한도 규칙에 걸림).
+- **남은 것**: 구글 로그인·`--accounts 262` 돌리기를 도구 안으로(지금은 총괄 scratchpad `google_signin.py`·`rotate_262.py`) — 브랜치 `fix/chatgpt-google-login` 지시문.
+- → 노하우: KNOWHOW.md `웹 CDP 자동화` ChatGPT 그림 일괄 줄
+
+### ISSUE-116: ChatGPT 웹 그림 한도 판별·견본 그림 오인·계정 전환 및 순환(chatgpt_web.py) (2026-12-17)
+- **증상(12-16 `yi2131`, 무료 계정)**: 3장 생성 뒤 입력칸 아래에 `이미지 0장을 더 생성할 수 있습니다. 사용량이 재설정되는 오후 2:58까지 기다리거나 업그레이드해 더 많이 생성하세요.`가 떴으나 도구(`chatgpt_web.py`)가 한도로 알아보지 못하고 600초 대기 후 코드 `2`로 종료(`chatgpt-20261216-151636-failure.png`), 다른 시도는 `/images/` '인기' 모음의 꽃·벌 견본 그림(`97559 bytes, 1024x737`)을 4번 연속 저장(코드 `0`).
+- **원인**:
+  - 한도 정규식이 최신 한국어·영어 문구(`이미지 0장을 더 생성할 수 있습니다`·`사용량이 재설정되는`·`0 images remaining`·`limit resets`)를 못 잡았고, 반대로 `\blimit\b`·`한도`가 너무 넓어 지시문에 섞이면 오판할 위험이 있었으며, 대화가 시작되지 않아도 600초를 다 기다렸다.
+  - 이미지 후보 필터가 `main`을 허용해 `/images/`의 `promptworks` 견본 카드를 잡았고 `/c/...` 전환 확인·이전 저장 중복 차단이 없었다.
+  - 12-17 실측에서 ChatGPT `/images/`→`/c/...` 생성 결과 화면은 `[data-message-author-role="assistant"]`가 아니라 `BUTTON[data-testid="generated-image-preview"]`·`DIV[data-testid="generated-image-gallery"]`(`blob:` URL)를 쓰며, 로그아웃 후 재로그인 시 `"다시 만나 반갑습니다 / 다른 계정으로 로그인"` 모달이 뜬다.
+- **한 것**:
+  - 한도 판별: 한국어·영어 한도·재설정 시각 문구를 추가하고 넓은 `\blimit\b`·`한도`는 제거, 입력칸 둘레·알림 영역(`_COLLECT_NOTICE_JS`)과 지시문을 뺀 답글(`check_page_errors`)만 검사해 재설정 시각을 포함한 코드 `4`로 즉시 종료. 보내기 뒤 `START_TIMEOUT=30초` 안에 `/c/...`나 말풍선이 안 생기면 단축 종료.
+  - 결과 그림 고르기: `/c/...` 주소 확인 + `assistant`·`generated-image-preview`·`generated-image-gallery` 안의 그림만 선택(`promptworks` 견본·`sidebar`·`explore`·`template` 제외) + `validate_downloaded_image`로 10KB 미만·256px 미만·이전 실행(`chatgpt-image-history.json`)과 같은 URL/SHA-256 차단.
+  - 계정 전환·순환: `login --account`가 현재 계정과 다르면 `chatgpt.com`/`openai.com` 쿠키·스토리지를 지우고 재로그인(`다시 만나 반갑습니다` 모달·재전송·비밀번호 전환 대비). `image --accounts a,b,c|memo`로 한도 시 다음 계정으로 전환하며 `chatgpt-quota.json`에 재설정 시각을 저장해 그 전에는 건너뜀.
+- **시험·실제 확인**:
+  - `test_chatgpt_web.py`(15건) + `test_gemini_web.py`(6건) = 21 passed.
+  - 12-17 아침 기준 `yi2131` 한도는 이미 풀려 있어 `yi2131` 재로그인(`18s`) 후 `dictionary.png`(`1,644,105 bytes, 1733x907 PNG`, 24.78초) 생성·눈으로 확인 완료.
+  - 메모 계정 5개 중 `yi2131@nate.com`만 IMAP이 동작하고, `lee2131m@naver.com`·`makemusicals@naver.com`·`lee2131@gyo6.net`·`yi2131@hotmail.com`은 `util-ai-delegate` 규격대로 IMAP 미지원(웹메일 필요)이며 `lee2131m` 전환 시 `"비밀번호로 계속하기"` 쪽이 `auth.openai.com HTTP ERROR 500`으로 막혀 다른 계정 자동 전환 실측은 미완료.
+- **이어서(12-17 11:00)**: 합친 뒤 일괄 9번이 모두 `코드 2 — 보내기 후 대화가 시작되지 않았습니다: Think Think` — 한도 글이 입력칸 상자 **여러 겹 바깥**(견본 그림 위)에 있어 `_COLLECT_NOTICE_JS` 가 못 읽음. 코드 2라 일괄이 멈추지 않고 그림마다 30초씩 헛돎(보내지는 않아 한도 낭비 없음). 고침: 입력칸 조상을 위로 20겹까지 올라가며(대화·큰 그림이 나오면 멈춤) 글과 이웃 글을 모음 + 시작 안 됨 판정 때 입력칸 뺀 본문 전체를 한 번 더 한도 규칙으로 → 코드 4. 실제 확인: yi2131 한도 상태에서 **3초, 보내기 전 코드 4**(`오후 2:58까지`). 시험 25 passed.
+- **남은 것**: 비IMAP 메모 계정(네이버·교육넷·핫메일)용 9224 CDP 웹메일 코드 읽기 연동 여부 결정.
+- → 노하우: KNOWHOW.md `웹 CDP 자동화` 줄
+
+### ISSUE-115: ChatGPT 웹 CDP 그림 생성 — 9224 전용 프로필·메모 로그인·원본 PNG 받기 (2026-12-16)
+- **경위**: AIEP 3학년 도구 24개 `og:image` 제작 첫 단계로 `chatgpt.com`에 그림 지시문을 보내 원본 PNG로 저장하는 `chatgpt_web.py`(`login`·`image`·`generate_image`) 작성.
+- **알아낸 것·막힌 곳**:
+  - **Chrome 9224 디버깅 포트 거부**: `util-ai-delegate` 하위 환경처럼 `USERPROFILE`이 다른 경로로 덮어써져 있으면 Chrome 136+이 `--user-data-dir`를 주어도 `DevTools remote debugging requires a non-default data directory`로 9224 포트를 열지 않았다. `_chrome_env()`에서 `HOMEDRIVE+HOMEPATH`로 `USERPROFILE`/`HOME`을 복원해 해결.
+  - **비로그인 판별과 모달 구조**: `chatgpt.com`은 비로그인 상태에서도 `textarea#mobile-composer-prompt`가 떠 있고, 상단 `로그인` 단추를 누르면 페이지 내 모달(`input#mobile-auth-email`, `계속`)이 열린다. `generate_image` 첫 폴링에서 페이지 로딩 중(`about:blank`) `_session_info()` 실패를 비로그인으로 오판해 `readyState === "complete"` + `chatgpt.com` 확인 후 판별하게 고침.
+  - **메모 계정 IMAP 메일 코드**: `yi2131@nate.com` 로그인 시 비밀번호 대신 `auth.openai.com/email-verification`(`받은 편지함을 확인하세요`)이 먼저 떴고, Nate IMAP은 `fetch(..., '(RFC822)')`에 크기 정보만 돌려주어 `(BODY.PEEK[])`로 받아 `mail_code.code_in`으로 추출함. 로그인 직후 프로세스 강제 종료 시 쿠키가 디스크에 안 남아 `Browser.close`로 정상 종료해 유지.
+  - **그림 생성 경로·원본 저장**: 일반 채팅 대신 `chatgpt.com/images/`(`div[contenteditable=true][aria-label="새 이미지 설명"]`)에서 전송해 확실히 그림 생성으로 들어가며, 기존 템플릿 썸네일(`baseline_srcs`)과 `blur(` 필터·`stop-button` 진행 중 상태를 제외한 뒤 `fetch(src, {credentials:'include'})` → base64 → PNG 저장.
+- **시험**: `test_chatgpt_web.py` 8건 + `test_gemini_web.py` 6건 = 14 passed. `yi2131@nate.com` 계정으로 실제 1장 생성 확인(`test-multiply.png`, 1,872,953 bytes, 1733×907 PNG, 32초).
+- **남은 것**: 무료 계정 일일/시간당 그림 생성 한도 실측(이번은 1장만 시험해 미확인), 24개 일괄 생성 시 계정 순환 연동.
+- → 노하우: KNOWHOW `웹 CDP 자동화` 줄
+
+### ISSUE-114: Gemini 웹 CDP 판독 — 화면 조작 없이 그림·PDF 맡기기 (2026-12-16)
+- **경위**: 학생 답안지 스캔(반·번호만, 이름 없음)을 여러 LLM 에 읽혀 맞춰 보기로 함(선생님 결정 12-16 — 답안 그림을 제미나이 웹에 올려도 됨, 저장소에는 안 넣음). Codex·Antigravity CLI 는 다른 일에 아끼고 제미나이 웹을 주력으로. 화면 조작(마우스·포커스·클립보드)은 다른 작업자를 막으므로 9223 판독 전용 크롬을 CDP 로 뒤에서 다룬다(9222 는 나이스용).
+- **한 것**: `gemini_web.py` `login`·`ask`(+ `ask()` 함수). 학교 계정 CDP 자동 로그인 됨(로그인 뒤 그 크롬은 '조직 관리 프로필'이 됨). 파일은 `Page.setInterceptFileChooserDialog` + `userGesture` 클릭 → `DOM.setFileInputFiles`(운영체제 파일 창 안 뜸).
+- **마무리 시험(2026-12-16, Antigravity)**: `262a160`(`u/0`) 시작 화면 복귀는 정책 차단이 아니라 첫 사용 동의(`Gemini와 채팅하기`→`Gemini 사용`→`확인`) 미완료였으며, 동의 뒤 `/u/0/app` 입력칸 유지를 확인했다. `gemini_web.py` 에 `업로드 및 도구` 인식·`userGesture=True` `input[type=file]` 클릭·`uploader-file-preview` 첨부 확인을 보완한 뒤 `ask --account 0` 실제 판독을 20.2초에 완료했다(CSV 2줄·25문항 온전, 다른 엔진 결과와 일치, OS 파일 창·창 전환 없음; 두 번째 계정 추가는 미진행).
+- **여러 계정(2026-12-16, Antigravity 262a177 — 중간에 사용량 끝, 커밋 cf47da0c 까지)**: `login --account <메일앞부분>` 이 `google.env` 계정으로 `accounts.google.com/AddSession` 을 열어 다중 로그인을 더하고 첫 사용 동의까지 자동 처리. 계정↔순번 짝은 `%LOCALAPPDATA%\my-skills\chrome-gemini-accounts.json`(지금 262a160·161·162 = u/0·1·2). `ask --account` 는 메일앞부분이나 순번 둘 다 받음. 반 PDF 묶음 판독(classmanage-exam-grader ISSUE-003)에서 계정 3개로 4번 읽기 오류 0.
+- **남은 일**: 계정 더 넣기(필요할 때 `login --account`), 계정별 하루 판독 한도 실측(60쪽 반 여러 개를 하루에 돌릴 때).
+- → 노하우: KNOWHOW `웹 CDP 자동화` 줄
+
+### ISSUE-111: claude.ai Skills 계정 복사(T129) — 브라우저에 붙을 길이 없어 조사 보류 (2026-12-15)
+- **상태**: 🔵 대기 — 화면 조작 길로 다시 맡길 준비(집에서)
+- **경위**: 선생님 "T129 지금 코덱스 한나에 맡겨" → Codex(앱 계정) `delegate.py run --full`. 1회차는 자기 claim_task 가지에 막힘(util-ai-delegate ISSUE-015), 2회차(141초)는 브라우저 접근 호스트가 unavailable 이고 열린 Chrome·Edge 창이 NEIS·교사 화면이라 손대지 않고 멈춤(옳은 판단). 맡길 수 있는 후보 계정은 `pick` 으로 찾음.
+- **원인(총괄 확인)**: 작업자 프로필은 모두 크롬 **기본 사용자 폴더** 안의 `--profile-directory=Profile N` 이다. 크롬은 기본 폴더에 원격 디버깅(CDP)을 허락하지 않으므로, 로그인된 프로필에 붙어 Skills 화면의 내부 요청을 볼 길이 지금은 없다. 매니저의 창 조작은 UIA(+3초 입력 보호)뿐이다.
+- **다음 길(둘 중 하나)**: ① NEIS 9222 처럼 **따로 사용자 폴더 + 디버깅 포트**로 크롬을 하나 띄워 원본 계정을 한 번만 로그인해 두고, 거기서 요청 관찰·내려받기·올리기(대상 계정마다 그 창에서 로그인 전환은 번거로움 — 계정별 폴더가 필요할 수 있음). ② UIA 로 Skills 메뉴·파일 대화상자를 누르기(요청 규격 없이 되지만 화면이 바뀌면 깨지기 쉬움). 요청 경로를 확인하기 전에는 API 를 추측해 부르거나 계정을 가정해 올리지 않는다.
+- **결정(12-15 선생님)**: ② 화면 조작으로 간다 — "왼쪽 하단 자기 이름 설정 누르고 거기서 플러그인 누르고". 막힌 건 내부 요청 엿보기(CDP)뿐이고 버튼 누르기는 막히지 않는다. 지시문을 이 길로 고쳐 둠, 집에서 다시 맡김.
+- **덧**: Codex 가 SKILL.md 에 아직 없는 `skill_sync.py` 사용법을 적었으나 총괄이 뺐다(없는 명령을 쓰는 법에 두지 않음).
+- → 노하우: 없음(KNOWHOW 60줄 꽉 참 — 길을 정해 실제로 되면 그때 §3 한 줄로)
+
+### ISSUE-110: 새 대화 맡기기가 엉뚱한 프로젝트로 — 학교 보고서 일이 '깃허브 관리'에 (2026-12-15, 선생님 "프로젝트 중에 보고서 작성 프로젝트로 보내야 한다, 특화된 프로젝트를 따로 만들었다")
+- **증상**: 총괄이 Edge 네이버(yi2131@naver.com)에 다면평가 자료 작성을 `new_chat`+files 로 맡김 → 그 창 그룹(깃허브)의 '깃허브 관리' 프로젝트에 새 대화가 열림. 선생님은 학교 보고서 일을 위해 '보고서 작성' 프로젝트를 따로 만들어 둠.
+- **원인**: `new_chat` 은 프로젝트를 고를 수 없고, 그룹 프로젝트나 그 계정이 일하던 프로젝트(ISSUE-095)로만 간다.
+- **해결**: 현황판 `new_chat` 에 `project`(이름) 칸을 더했다. 매니저는 있으면 그 프로젝트로, 없으면 전처럼 간다. 프로젝트 id 는 공유 config `project_ids[계정]` 에 있다. 그날 건은 총괄이 `navigate`(프로젝트 주소)+`type_and_send(files=)` 로 다시 보냄. 잘못 간 대화(깃허브 관리)는 남아 있음. `test_dashboard.py` 에 칸 시험.
+- **덧**: 처음 보낼 때 파일은 붙었는데 글이 안 들어감(automation.log 에 '파일 첨부' 줄 없음 = 첨부는 됨, 그 뒤 초점·보내기 확인에서 실패). 다시 넣으니 됨 — 원인 못 찾음, 또 나면 볼 것.
+- → 노하우: KNOWHOW §3 '글 보내기' 줄
+
+### ISSUE-109: 번호로 새 크롬 프로필 만들기 — 로그인·계정 사진·안티그래비티 등록을 한 명령으로 (2026-12-15, 선생님 "크롬프로필 제작 기능 추가 원함 기존의 관련 스킬을 활용하고 통합하여 177과 178로 제작하고 안티그래비티 등록도 연결지어 하고 아바타는 Downloads\profile_numbers에 있는 번호로")
+- **상태**: 🟢 완료 — 177(Profile 31)·178(Profile 32) 만들고 사진·안티그래비티 등록까지 확인
+- **한 일**: `new_profile.py` — 계정은 admin-google-profile-picture 의 `google.env`(별칭 '학생N'), 화면 누르기는 util-ai-delegate `login_clicker.py` 방식(UIA, 프로필 앱 ID 로 창 고르기, 비밀번호는 SetValue 만)을 가져와 고쳐 씀(공용 코드 안 만듦), 안티그래비티는 `delegate.py add agy` 를 부름. 177 은 화면을 하나씩 읽으며 손으로 진행해 흐름을 찾고, 178 은 스크립트 한 번으로 끝까지(프로필 단추 → Chrome에 로그인 → 이메일·비밀번호 → 관리 안내 계속 → 새 직장 프로필 확인 → 방문 기록 동기화 나중에 → 사진 → 등록).
+- **시행착오**: ① 177 때 '이 프로필에서 계속 작업' 라디오를 골랐는데 Select 가 안 먹고 기본값(새 직장 프로필)으로 확인됨 → Profile 31 이 따로 생기고 시작용 Profile 30 이 빈 채 남음. 오히려 이름이 기존 160~176 과 같아(`262a177 (sc.gyo6.net)`) 이 길을 정식으로 삼고 시작용은 끝에 지우게 함. ② 177 은 로그인 뒤 사진을 바꿔 Chrome 아이콘이 기본 글자로 남음 → 177 창을 닫고 다시 여니 받아 옴. 스크립트는 사진 저장 뒤 그 프로필 창을 닫고, 안티그래비티 등록이 새로 열 때 받아 옴(178 은 바로 바뀜). ③ 시작용 지우기를 `chrome://profile-picker/` 명령줄로 열려 했으나 새 탭만 뜸(076 과 같음) → 프로필 단추 메뉴의 'Chrome 프로필 관리'로. 빈 시험 프로필(Profile 33)을 만들었다 지워 확인. ④ 단건 `add agy` 는 남은 %를 안 읽어 매니저 칸이 빔 → util-ai-delegate 에서 `add` 도 `add-all` 처럼 읽게 고침(`_fill_agy_limits`).
+- **안전**: 로그인된 프로필·이름이 겹치는 프로필은 지우지 않음, 확인 창에 시작용 이름이 보일 때만 '삭제'. 이메일·비밀번호는 출력하지 않음. 전화번호·본인 확인·비밀번호 틀림이면 그 번호만 멈춤.
+- **시험**: `test_new_profile.py`(계정 찾기·다음 폴더 번호·앱 ID) 5 passed, util-ai-delegate 35 passed.
+- → 노하우: KNOWHOW §3 '새 프로필 만들기' 줄
+- **관련 파일**: `new_profile.py`, `test_new_profile.py`, `SKILL.md`, `../util-ai-delegate/delegate.py`, `../admin-google-profile-picture/SKILL.md`
+
+### ISSUE-108: 복원 작은 창이 뜬 새 탭 창을 '로그인 안 됨'으로 오판 — 작업반장이 멀쩡한 164 를 건너뜀 (2026-12-15, 선생님 캡처)
+- **상태**: 🟡 코드·시험 끝, 매니저 새 판(저절로 다시 켜짐) 뒤 적용
+- **증상**: 작업반장 `send 164`(T122 새 대화) → `📌 164: 'T122 …' 맡기지 못함 — claude.ai 를 열지 못함(로그인이 안 된 프로필일 수 있음)`. 작업반장은 로그인 안 된 계정으로 보고 167(바로 소진)·168 에 다시 맡김, 보고에도 "164는 로그인되지 않은 프로필". 선생님 캡처: 164 창이 '새 탭' + "페이지를 복원하시겠습니까? Chrome이 제대로 종료되지 않았습니다 [복구][취소]". 선생님: 복구를 누르거나 claude.ai 로 가면 로그인돼 있다.
+- **본 것**: automation.log `09:39:01 페이지 복원 작은 창 → 복구 164` — 작업반장 `open 164` 로 창이 뜬 지 1초 만에 눌렀고 성공으로 기록, 작은 창마다 3번 중 남은 횟수를 0으로 만들어 다시 안 누름. 10:30 에도 작은 창·탭 1개 그대로(30분 넘게). 그때 `click_restore` 를 다시 부르니 바로 닫히고 T120 대화 탭이 돌아옴 → **막 뜬 작은 창의 단추는 Chrome 이 무시(실수 누름 막기)하는데 UIA Invoke 는 성공으로 돌아옴**. 같은 창에서 작은 창이 있는 채 `navigate(claude.ai/projects)` 도 1.5초에 성공(로그인 돼 있음) → 10:04 실패는 주소창 조작이 한 번 안 된 것(3.7초, Enter 전에 멈춤)인데 문구가 '로그인'이었다.
+- **해결**: ① `restore_due` — 작은 창이 뜬 뒤 `RESTORE_MIN_AGE`(2.5초) 지나서 누름, 누른 뒤 `RESTORE_VERIFY`(8초)에도 작은 창이 있으면 탭 수를 봐서 그대로면 다시(3번까지, log '…(앞서 누른 것이 안 먹어 다시)'), 늘었으면 안 누름(ISSUE-060 두 벌 막기 유지). ② `reach_project`(맡기기·대화 옮기기가 다 지나는 한 곳) 맨 앞 `settle_restore` — 그 창에 작은 창이 있으면 먼저 복구. ③ 주소를 넣지도 못했으면 1.5초 뒤 한 번 더, 그래도 안 되면 `not_reached_reason`: `claude.ai/login` 을 실제로 봤을 때만 '로그인이 필요함', 아니면 '주소창 조작 실패 … 로그인 문제 아님 · 글은 안 넣음, 잠시 뒤 다시'. ④ `run_assign` 이 입력칸 전에 멈춘 실패엔 '글은 안 넣음' 을 붙임 → 작업반장 `send` 가 다시 보낼 수 있음(작업반장 ISSUE-048).
+- **안 고른 길**: 띄우기 전 Preferences `exit_type` 을 Normal 로·`--hide-crash-restore-bubble` — 둘 다 복구할 이전 탭(작업자의 지난 대화)을 버린다. 선생님이 12-03 '복구 자동으로 눌러 주면' 이라 한 것(ISSUE-047)과 어긋나고, 플래그는 브라우저 본체가 처음 켜질 때만 먹음.
+- **시험**: `test_restore_bubble.py` — 막 뜬 작은 창은 기다림, 안 먹은 누름은 다시(3번), 탭이 늘면 안 누름, `reach_project` 가 먼저 복구하고 UI 실패를 '로그인'이라 안 함·로그인 화면이면 '로그인이 필요함'. 전체 243 passed, 실패 1(`test_config_path…merges_local_only…`) 원래부터.
+- **남은 것**: 10:30 에 about:blank 창(현황판 카드 아님)에도 복원 작은 창이 남아 있었음 — 기타 창이라 손대지 않음.
+- → 노하우: KNOWHOW §2 표 '새 탭 + 페이지를 복원하시겠습니까?' 줄
+- **관련 파일**: `chrome_profiles.py`(`RESTORE_MIN_AGE`·`RESTORE_VERIFY`·`tab_count`·`not_reached_reason`·`restore_due`·`press_restore`·`settle_restore`·`reach_project`·`run_assign`), `test_restore_bubble.py`
+
+### ISSUE-107: 파일은 다 붙었는데 '첨부 안 됨'으로 보고 글을 안 넣음 — claude.ai 가 붙인 파일 이름을 바꿈 (2026-12-15, 선생님 "사진까지 첨부하고 엔터는 못 누른 것 같다")
+- **증상**: 안티그래비티(총괄이 맡김)가 Edge 한멜 대화에 증빙 8개를 `reply`+files 로 보냄 → 90초 뒤 automation.log '파일 첨부 실패 — 첨부 안 됨: (7개)', '현황판 답 보내기 실패 … 입력칸에 못 넣음'. 화면엔 칩 8개가 다 떠 있고 글·Enter 만 없음.
+- **원인**: 칩 이름이 파일 이름과 다르다 — 사진은 `1797297606277_클래스툴_….jpg`(붙인 시각 숫자가 앞에), 괄호는 빠짐(`(화천…(첨부)…) 붙임3_(서식2)2026…` → `화천… 첨부 … 붙임3_서식22026…`). `attached_names` 는 `'<이름> 삭제'` 를 그대로만 찾았다(12-14 시험은 괄호 없는 PDF 라 통과).
+- **해결**: 그대로 못 찾은 이름만 창을 한 번 훑어 칩 이름(`… 삭제`·`… 추가됨`)을 모아 `chip_matches` — 글자·숫자만 남겨 같거나, 앞에 숫자만 더 붙은 것. `test_attach_files.py` 에 이번 이름들. 241 passed(원래 실패 1 그대로). 그날 보낼 글은 총괄이 `dashboard.py reply`(파일 없이)로 넣어 보냄 — 입력칸의 칩은 남아 같이 감.
+- → 노하우: KNOWHOW §3 '글 보내기' 줄
+
+### ISSUE-106: '이 세션에 리포지토리를 추가하려고 합니다' 창에서 작업자가 멈춤 — 자동 허용이 못 알아봄 (2026-12-14, 176 T123)
+- **증상**: 176 이 T123 을 받자마자 '입력이 필요합니다'로 멈춤. 화면: `Claude가 이 세션에 리포지토리를 추가하려고 합니다 · Owner leechangsu2131 · Repo my-skills · Access push — 거부 / 한 번 허용`. 매니저는 '모두 허용'인데 안 누름.
+- **원인**: ① 자동 허용은 '…에서 <도구>을(를) 사용하려고' 모양만 읽음(`permission_prompt`). ② 이 창엔 '항상 허용'이 없어 '모두 허용'(= 항상 허용 누르기)이어도 누를 단추가 없다.
+- **해결**: `REPO_ADD` 모양을 읽어 (`repo-add`, `주인/저장소 접근`) — 선생님 저장소 주인(`REPO_OWNERS_OK`)이고 접근이 읽기·push 면 **한 번 허용**, 다른 주인·관리자 권한은 직접 확인. 단계가 '모두 허용'이어도 이 창은 한 번 허용 단추로. 그때는 총괄이 UIA 로 '한 번 허용' Invoke(내용 확인 뒤).
+- **시험**: `test_attach_files.py::test_repo_add_prompt_allowed_once_only_for_teacher_repos`. 전체 239 passed · 실패 2(`test_config_path` 원래부터, `test_read_bg_claude_tab_peek_and_restore` 는 고치기 전에도 가끔 실패하는 흔들리는 시험 — 혼자 3번 중 1번 실패).
+- → 노하우: KNOWHOW §2 표에 한 줄
+- **관련 파일**: `chrome_profiles.py`(`REPO_ADD`·`permission_prompt`·`permission_choice`·`try_allow`), `test_attach_files.py`
+
+### ISSUE-105: 작업자 대화에 파일(PDF) 첨부 — 파일 선택 창·컴퓨터 유스 없이 클립보드로 (2026-12-14, 교사 "ChatGPT 앱이 파일 선택 창을 열고 나보고 고르라 함 — 자동화 연구, 컴퓨터 유스 없이")
+- **증상**: ChatGPT 데스크톱(작업반장)이 검사지 PDF 3개를 작업자에게 맡기려다 claude.ai 첨부 단추 → Windows 파일 선택 창에서 막혀 선생님께 골라 달라고 함. 매니저도 '바로 보내기 끄면 입력칸에만 넣어 두기 — 파일은 직접 첨부'(ISSUE-048)뿐이었다.
+- **원인**: 파일을 넣는 길이 파일 선택 창(사람·화면 조작)밖에 없다고 봄.
+- **해결**: 탐색기 '복사'와 같은 **파일 목록(CF_HDROP)을 클립보드에 넣고 입력칸에 Ctrl+V** 하면 claude.ai 가 첨부한다 — 글을 넣는 방식(클립보드+Ctrl+V)과 같은 길. `set_clipboard_files` · `attach_files`(칩 `'<이름> 삭제'`·`'<이름> 추가됨'`이 다 뜰 때까지 90초) · `type_and_send(files=)`. 현황판 `reply`·`new_chat` 이 `files`(절대 경로, 10개까지)를 받고, 작업반장 초안에 `- 첨부: 경로; 경로` 줄.
+- **시험**: Edge·네이버 창에서 실제로 — 작은 글 파일, 검사지 PDF 3개(5.7MB) 3.7초에 첨부 → `'<이름> 삭제'` 단추 Invoke 로 다시 지움. `test_attach_files.py`(요청 files 거르기·없는 파일), 작업반장 `test_handoff.py`(첨부 줄 읽기·없는 파일·상대 경로 막음). util-chrome-profiles 238 passed(원래 실패 1 그대로), 작업반장 60 passed.
+- **첫 실제 사용에서 빠짐(12-14 14:44, 176 T123)**: 글만 가고 파일은 안 감 — 현황판 `dashboard.py` 가 요청에서 **아는 칸만 골라** 큐에 넣어 `files` 를 버렸다(매니저 쪽 `_req_files` 는 빈 목록). `dashboard._files`(있는 절대 경로만, 10개)로 `reply`·`new_chat` 에 넘김, `test_dashboard.py` 더함. 매니저 로그 '맡기기 … · 파일 N개' 가 없으면 파일이 안 간 것.
+- **주의**: 선생님이 키보드·마우스를 쓰는 중이면 창을 앞으로 못 가져와 '입력칸에 초점을 못 줌' — 매니저는 `when_idle` 로 손 뗄 때를 기다리니 현황판 경로로 보낼 것(직접 스크립트로 부르지 말 것).
+- → 노하우: KNOWHOW §3 '글 보내기' 줄에 합침, 작업반장 SKILL.md '초안 쓰는 기준'
+- **관련 파일**: `chrome_profiles.py`, `test_attach_files.py`, `test_chrome_profiles_ui.py`(가짜 함수 인자), 작업반장 `foreman.py`·`test_handoff.py`
+
+### ISSUE-104: 새 대화 맡기기가 '첫 메시지를 보냈습니다'인데 글만 입력칸에 남고 안 보내짐 (2026-12-14, 교사 캡처)
+- **상태**: 🟡 코드·시험 끝, 매니저 새 판 뒤 적용
+- **증상**: 작업반장 `send 167`(새 대화로 맡기기, 글 약 1,600자) → automation.log '맡기기 성공'·현황판 '첫 메시지를 보냈습니다'. 교사 캡처: 167 창 프로젝트 페이지 입력칸에 글이 그대로, 보내기 단추(주황) 남음 — "일하지 않고 있다".
+- **원인**: `type_and_send` 가 붙여넣고 0.6초 뒤 Enter 를 누르고 끝 — 보내졌는지 안 봄. 긴 글은 claude.ai 입력칸이 붙여넣기를 처리하는 동안 Enter 가 먹히지 않을 수 있음.
+- **해결**: `confirm_sent` — Enter 뒤 1.5초, '메시지 보내기'(Edge·영문 'Send message') 단추가 아직 켜져 있으면 UIA Invoke 로 한 번 누르고(창을 앞으로 안 가져옴), 그래도 남으면 실패로 돌려 맡기기·답 보내기가 '못 보냄'으로 알린다. 이번 167 은 총괄이 같은 방법(단추 Invoke)으로 보냄.
+- **시험**: `test_confirm_sent_presses_send_button_when_enter_did_not_send`. 전체 236 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
+- **같이 본 것**: 프로젝트 페이지 '최근 항목'에 대화마다 '15시간 전'·'그저께' 처럼 **마지막 활동 시각**이 보임 — 교사 기준(마지막 대화 5시간 안이면 쓰는 중) 판단에 쓸 수 있는 자리(현황판 카드의 `seen` 은 매니저가 본 시각이라 활동 시각이 아님).
+- → 노하우: KNOWHOW §3 마지막 줄
+
+### ISSUE-103: 창 수 제한이 하나씩 직접 여는 것까지 막음 — 제한은 일괄 열기만 (2026-12-14, 교사 결정)
+- **상태**: 🟡 코드·시험 끝, 매니저 새 판(저절로 다시 켜짐) 뒤 적용
+- **증상**: 총괄(Claude Code)이 작업반장 `send 167`(새 대화로 맡기기)을 했는데 '60초 안에 창이 안 떴습니다'가 세 번. automation.log 에 아무 줄도 없음.
+- **원인**: 이 PC `pc_limits` 창 최대 6개(ISSUE-098)인데 매니저가 세는 창(`self.windows`, 교사가 쓰는 일반 브라우저 창 포함)이 7개 → `launch_next` 가 현황판 '열기'(한 계정)도 일괄과 똑같이 줄 세워 10초마다 기다림. 상태 줄 글만 잠깐 뜨고 기록이 없어 작업반장은 까닭을 모름. 세 번 누른 만큼 줄에 같은 계정이 세 번 서서, 창이 닫히면 같은 창이 여러 개 뜰 뻔함.
+- **교사 결정(말 그대로)**: "일괄 여는 것만 제한을 두고 직접 하나씩 열때는 그 제한을 두지 말자"
+- **해결**: `solo_launch`(하나씩 직접 연 프로필) — `open_profiles` 에 하나만 준 것(트리 열기·현황판 '열기'), `resume_accounts` 한 계정, `open_chat_url`(대화 하나)은 `launch_next` 가 창 수 제한 없이 먼저 띄운다. 여러 개 고르기·켤 때 열기·'소진된 것 모두 이어서'·'열고 최근 대화로'는 그대로 제한. 같은 프로필이 줄에 있거나 20초 안에 띄웠으면 다시 줄 세우지 않음(여러 번 눌러도 창 하나).
+- **시험**: `test_single_open_ignores_window_limit_bulk_waits`. 전체 235 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
+- **같이 본 것 — 새 판으로 저절로 다시 켜기가 안 됨**: 12:09:30 '새 판 있음' 뒤 12:14 교사가 단추로 다시 켬(교사: "난 안 썼는데"). `restart_blocker` 가 '하던 일'(`busy_work` — `launch_queue` 가 비지 않음)을 냄: 창 수 제한에 막혀 줄 선 167 열기 3개가 빠지지 않아, 창이 닫히길 기다리는 줄 ↔ 줄이 비길 기다리는 다시 켜기가 서로 막음. 하나씩 열기는 이제 줄에 오래 안 남지만, **일괄 열기가 제한에 막혀 줄에 남아 있으면 같은 일이 생길 수 있음** — 다시 켜기를 미룬 까닭은 기록에 안 남아 안 보였음(다음에 고칠 것: 미룬 까닭이 5분 넘게 같으면 automation.log 에 한 줄).
+- → 노하우: 없음 (ISSUE-098 쓰는 법이 바뀐 것뿐, SKILL.md 창 수 제한 줄에 반영)
+
+### ISSUE-102: 풀로 둔 모드가 새 판을 깔면 또 표준으로 — 사람 손이 아니면 모드를 파일에 안 씀 + 누가 썼는지 기록 (2026-12-14, 교사)
+- **상태**: 🟡 막기·기록 넣음, 원인 프로세스는 다음에 또 생기면 log 로 확정
+- **증상(말 그대로)**: "어제 고친 걸로 모드가 풀에서 설정해두었다가 새판을 깔면 다시 표준으로 바뀌는 데 고쳤는데 또그러네"
+- **본 것(이 PC automation.log)**: 08:47:21 '새 판 있음'(ISSUE-101 코드 고침) → **08:47:53 '설정 바뀜 — 설정 파일에서 받아들임'** 풀 → 표준(표준 프리셋 칸만), 쓴 곳 writer.json `{'pc': 'DESKTOP-75CHOPF', 'since': '08:47:41'}` → 08:48:21 새 판으로 다시 켬 → 켤 때 이미 표준 → 08:52 교사가 다시 풀.
+- **좁힌 것**: 이 PC 매니저가 쓴 것이면 save() 가 '설정 바뀜 — 이 PC 화면에서' 를 남겼어야 하는데 없음, 담당을 넘겨받은 기록('설정 저장 담당 넘겨받음')도 없음 → 기록을 안 남기는 쓰기. 08:47 에 돌린 pytest 를 의심해 같은 명령(부분·전체·파일마다·가짜 설정 경로)으로 다시 돌렸지만 실제 설정·writer.json 은 안 바뀜 → **시험은 아님**. 다른 스킬 중 모드 칸을 쓰는 코드 없음(util-ai-delegate 는 quota 칸만). 그 시각 다른 에이전트 세션도 없었음. 어제 바뀐 것은 집 PC 라 이 PC 기록엔 없음.
+- **한 것**:
+  - `keep_mode_unless_touched`: 이 프로세스에서 사람이 모드·자동화 칸을 바꾸지 않았는데(`_mode_touched` — `on_mode_changed`·`on_mode_option_changed` 에서만 켜짐) 모드가 파일과 달라졌으면 파일 값으로 되돌리고 화면 칸도 맞춘다. log '설정 모드 바뀜 막음 — 사람이 안 바꿨는데 파일과 다름'.
+  - 파일의 모드를 바꿔 쓸 때마다 log '설정 모드를 공유 파일에 바꿔 씀' + `pid·켠 때·인자·부른 길`(`process_note`). 다음에 또 바뀌면 이 줄로 어느 프로세스·어느 코드 길인지 바로 나온다. 옛 판(집 PC 가 안 받은 코드)이 쓴 것이면 이 줄이 없다 = 그 PC 를 의심.
+- **시험**: `test_mode_not_pushed_to_file_unless_person_changed_it`. 전체 234 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
+- → 노하우: KNOWHOW §2 '설정 칸이 되돌아감' 줄
+
+### ISSUE-101: 아침 시작에 Claude 프로필 27개가 한꺼번에 떠 PC 가 느려짐 + 🐢 창 수 제한을 못 찾음 (2026-12-14, 교사)
+- **상태**: 🟡 코드·시험 끝, 매니저 새 판(저절로 다시 켜짐) 뒤 내일 아침 시작에서 확인
+- **증상(말 그대로)**: "스킬 실행기 아침시작 눌렀더니 모든 크롬창이 켜져서 엄청 느려졌다. 모든 크롬프로필을 띄우라는 걸 원한건 아니었다. 그리고 크롬프로필에 여기 pc는 느려서 그룹 별 혹은 몇개씩만 띄워서 작업하는 것을 만들었던것 같은데 안보인다"
+- **원인**: 아침 묶음(util-bat-launcher ISSUE-004)이 매니저를 켬 → 공유 설정이 '풀' 모드(ISSUE-099, 교사 선택)라 `startup_open_claude=True` → 켤 때 닫힌 Claude 프로필 27개를 모두 줄 세워 엶. ISSUE-098 의 '🐢 이 PC 창 수 제한'은 🛠 도구 ▾ → ⚙ 설정 안쪽에만 있었고, 이 PC(DESKTOP-75CHOPF, 램 16GB) 값은 아직 안 정해 제한 없음이었다.
+- **해결**:
+  - `pc_limits[PC].startup_open` — 켤 때 저절로 열 Claude 창 수를 **이 PC 만** 정한다(0 = 안 엶, n = 앞의 n개, -1/없음 = 공유 설정대로 모두). 공유 모드(풀)는 그대로라 다른 PC 동작은 안 바뀜.
+  - 🐢 대화 상자에 세 번째 칸으로 넣고, **'열기 ▾' 메뉴 맨 아래**에 `🐢 이 PC: 창 최대 n개 · 간격 x초 · 켤 때 자동 열기 … — 바꾸기…` 로 지금 값을 보여 준다.
+  - 이 PC 값: 창 최대 6개 · 간격 2초 · 켤 때 자동 열기 안 함 (설정 백업 `내 문서\my-skills-data\_backup\chrome-profiles-config-20261214-*.json`).
+  - 그룹째 열기는 원래 있음: 트리에서 그룹 줄을 고르고 '열기 ▾ → 고른 프로필 열기'. 창 최대에 닿으면 나머지는 줄 서서 창이 닫히길 기다린다.
+- **시험**: `test_startup_open_respects_this_pc_cap`. 전체 233 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
+- → 노하우: 없음 (SKILL.md 표에 쓰는 법)
+
+### ISSUE-100: 설정 칸을 바꿔도 되돌아감 — 원인: 화면을 굴리다 선택 상자·숫자 칸 위를 지나면 휠로 값이 바뀌어 곧바로 저장 (2026-12-13, 교사 "이 부분은 저장이 안 되는 것 같은데? 오늘도 세 번 바꿨는데")
+- **증상**: 설정 줄(읽기·알림 / 자동 처리 / 창·미리보기 / 매니저 칸)을 오늘 세 번 바꿨는데 되돌아간다. 앞서 "설정이 저장되어도 새 판이 되면 바뀌는 것 같다"(같은 날).
+- **본 것(원인 못 찾음)**: 07:37 공유 config.json 은 화면과 같았다(풀 모드). 저장 담당은 이 PC(`writer.json` pc=PC, 12-11 부터) — 읽기만 상태 아님. OneDrive 충돌 사본(`config-DESKTOP-75CHOPF-N`·`config-pc-N`)은 모두 12-11 이전. 오늘 다시 켬은 02:43(새 판)·07:36(단추) 두 번. 시험(pytest)은 진짜 config 를 안 건드림(전후 수정 시각 같음). 바깥에서 config 를 쓰는 것은 util-ai-delegate `_sync_manager` 뿐(읽고 곧바로 씀 — 그 몇 ms 사이 화면 저장이 끼면 되돌릴 수 있으나 세 번은 어려움). 켤 때 읽기 실패는 `config.broken-*` 로 남는데 없음.
+- **한 것**: automation.log 에 남김 — '설정 바뀜 — 이 PC 화면에서'(save), '설정 바뀜 — 설정 파일에서 받아들임'(adopt, writer.json 같이), '설정 읽음 — 켤 때'(값 한 줄). 다음에 되돌아가면 이 세 줄을 시각순으로 보면 누가 언제 바꿨는지 나온다. 모드(ISSUE-099)를 풀·표준으로 두면 켤 때마다 그 값을 다시 적용하므로 '새 판에서 바뀜'은 모드 칸에 대해선 없어진다.
+- **시험**: `python -m pytest -q skills/util-chrome-profiles` (231 passed, 1 failed — `test_config_path` 그룹 합치기는 원래 실패).
+- **원인 확정(같은 날 07:5x, 교사 "또 바뀌어 있네")**: 07:43 새 판이 켤 때 읽은 값이 이미 표준(`설정 읽음 — 켤 때` automation_mode=standard). 07:37 백업과 견주니 **표준 모드 칸 값만** 바뀌어 있었다 = '모드' 선택 상자가 풀 → 표준으로 한 칸 내려간 것. Qt 선택 상자·숫자 칸은 초점이 없어도 마우스 휠로 값이 바뀐다(막기 없는 QComboBox 에 휠 한 칸 → '풀'이 '표준', 재현). 매니저 화면을 휠로 내리다 그 칸 위를 지나면 바뀌고 `currentIndexChanged → save` 로 곧바로 저장됨. 모드가 생기기 전 '세 번 바꿨는데 안 됨'도 같은 길(권한 요청 칸·변화 감시·타이머 숫자 칸)으로 본다 — 코덱스 막대 휠(ISSUE-099)과 같은 종류.
+- **고침**: `WheelGuard`·`guard_wheel` — 모드·권한 요청 선택 상자, 변화 감시·타이머·작업 알림 숫자 칸은 눌러서 초점이 있을 때만 휠로 바뀐다(`StrongFocus`). 시험 `test_settings_combos_ignore_wheel_unless_focused`.
+- → 노하우: `KNOWHOW.md` §2 '설정 칸이 되돌아감' (기존 줄에 합침)
+- **관련 파일**: `chrome_profiles.py`(`SETTING_KEYS`·`setting_changes`·`save`·`adopt_config`·`Manager.__init__`), `test_chrome_profiles_ui.py`.
+
+### ISSUE-099: 코덱스 휠은 Ctrl+휠로만 + 자동화 설정 모드(풀·표준·사용자 지정) (2026-12-13, 교사 요청)
+- **증상(말 그대로)**:
+  - "스크롤하다 보면 ChatGPT 사용량 열에서 값이 바뀌는 게 싫다."
+  - "누를 게 많아졌는데 손쉽게 세 가지 모드 — 풀·사용자 지정·표준 — 를 만들면 좋겠고 나는 풀 모드 쓰겠다."
+- **원인**:
+  - `Tree.wheelEvent` 가 수정자 키 확인 없이 코덱스 막대 위 휠이면 무조건 `SCORE_ROLE` 을 바꿨다.
+  - 자동화 관련 체크 칸(12개)과 권한 요청 단계(`allow_combo`)가 각각 따로 저장돼 한꺼번에 켜거나 끄기 번거로웠다.
+- **해결**:
+  - `Tree.wheelEvent` 에서 `Ctrl` 을 누른 채 막대 위에서 굴릴 때만 1씩 바꾸고, 그냥 휠은 언제나 `super().wheelEvent` 로 트리를 스크롤한다(풍선 도움말·`SKILL.md` 도 'Ctrl+휠은 1씩'으로 맞춤).
+  - 설정 줄 맨 앞에 `모드: 풀` / `모드: 표준` / `모드: 사용자 지정` (`automation_mode`) 콤보 상자와 `MODE_PRESETS`·`preset_values`·`mode_of` 를 추가했다. 풀·표준 선택 시 `self.building` 으로 한꺼번에 칸을 바꾸고 저장은 한 번만 호출하며, 칸 하나를 손으로 바꾸면 `mode_of` 가 맞지 않을 때 저절로 `사용자 지정` 으로 바뀐다. 켤 때(`_sync_mode_on_load`·`apply_widget_settings`) `automation_mode` 가 풀·표준이면 프리셋 값을 칸에 적용한다. `auto_allow` 호환 저장과 `idle_sec`·`timer_min`·`filter`·`work_alert_hours` 독립성은 유지했다.
+- **시험**: `test_codex_score_scrubber_drag_wheel_and_date`(그냥 휠 불변 · Ctrl+휠 1 증가), `test_mode_of_full_standard_custom`, `test_automation_mode_switch_save_and_startup_apply`.
+- → 노하우: 없음
+- **관련 파일**: `chrome_profiles.py`(`MODE_PRESETS`·`preset_values`·`mode_of`·`Tree.wheelEvent`·`Manager`), `test_chrome_profiles_ui.py`, `SKILL.md`.
+
 ### ISSUE-098: 이 PC 창 수 제한 — 램 적은 학교 PC 에서 '이어서' 때 창이 한꺼번에 뜨지 않게 (2026-12-13, 교사 요청)
 - **상태**: 🟡 코드·시험 끝, 학교 PC 에서 값 정하기
 - **요청(말 그대로)**: "학교 pc는 램이 안좋아서 이어서할 때 등 최대 n개 이상은 켜지 않거나 한번에 x개 정도만 켜면서 하는 기능이 있거나 하며 램이나 cpu사용에 무리가 안가게 하면 좋을 것 같다"
@@ -746,6 +918,26 @@
 - 백그라운드 입력: 프로필마다 별도 user-data-dir 을 쓰면 CDP 로 창 전환 없이 입력 가능. 단 Chrome 136+ 는 기본 User Data 에 원격 디버깅을 막으므로 기존 프로필 로그인은 새로 해야 한다.
 
 ## 🟢 해결됨
+
+### ISSUE-113: 작업하다 한 번씩 다른 창으로 왔다갔다 — 뒤 탭 엿보기가 20초마다 (2026-12-16, 선생님 "크롬프로필 때문인지 작업하다 한번씩 다른 창으로 왔다갔다")
+- **원인(진단 로그로 확인)**: 공유 설정에 `백그라운드 Claude 탭 읽기`·`자동 클릭`이 켜져 있음. 20초 읽기가 뒤쪽 창의 비활성 Claude 탭을 UIA `Select` 로 골라 읽고 원래 탭으로 되돌리는데, `Select` 순간 Chrome 이 그 창을 앞으로 가져오고 `keep_foreground` 가 되돌림 → 화면이 왔다갔다(ISSUE-014·015 와 같은 뿌리). 12-16 `background_tab_read` 8시 4·9시 7·10시 19번. 10:00~10:03 은 20초마다 같은 창 — 앞 탭이 내 PC 파일(file:// 수업 페이지), 뒤 탭은 **빈 '새 채팅'**(메시지 0)이라 읽을 것도 없는데 계속 골랐다. `Claude 탭 앞에 두기`는 일 그룹 창만이라 이 창엔 안 먹음.
+- **선생님 말**: "켜고 싶은데 아니면 탭을 자동으로 맨 앞으로 옮겨주면 안되나", "내가 그 창에서 뭔가 확인하고 조작할 때에는 맨앞으로 두면 안되겠지만 그 조작이 끝났다면 클로드를 맨앞에 두면 될것 같은데".
+- **해결**: ① `_read_bg_claude_tab(settled=…)` — 답이 끝났고(답하는 중 아님, 가려져 빈 읽기 아님, 누른 단추 없음) 읽은 탭은 창 → 대화 이름(`chat_title_from_window`, 탭 이름 끝 '메모리 사용량 …' 은 빠짐)으로 기억, 같은 이름이면 다시 고르지 않음(diag `reason=settled`). 기억은 그 창이 앞이거나 앞 탭이 Claude 일 때, 사람이 그 창을 쓸 때(`monitor` — 앞 창 + 3초 안 입력), 매니저가 `activate` 할 때(글 보내기 등) 지움(`_touched_windows`). ② `Claude 탭 앞에 두기` 대상을 뒤 탭 읽기를 켰으면 미분류 창까지 넓힘(메모 계정 빼고) — 그 창을 1분 안 쓰면 Claude 탭으로 한 번 바꿔 두고 되돌리지 않으니 엿볼 일이 없어짐. ③ 내 PC 파일(`file:`) 탭은 현황판처럼 안 바꿈 — 띄워 둔 수업 자료가 Claude 로 바뀌지 않게.
+- **남는 것**: 엿보기·앞에 두기 모두 탭을 고르는 순간 한 번은 창이 깜빡인다(UIA 로는 피할 길 없음, 없애려면 CDP — ISSUES 백로그 '백그라운드 입력'). 이제는 창마다 대화가 바뀔 때 한 번꼴. file:// 창은 앞에 두기에서 빠지므로 엿보기로 한 번 읽고 끝.
+- **시험**: `test_read_bg_claude_tab_skips_settled_tab_until_name_changes`, `test_start_scan_fronts_ungrouped_windows_when_peek_on`, `test_front_due_…`(file://). 259 통과(사람 입력에 흔들리는 `peek_and_restore` 는 따로 3번 통과). 시험은 꼭 `QT_QPA_PLATFORM=offscreen` — 빼고 돌렸다가 전체 시험이 멈춰 끔.
+- **관련 파일**: `chrome_profiles.py`(`_touched_windows`·`activate`·`_read_bg_claude_tab`·`TextScanner.peek_settled`·`monitor`·`start_scan`·`LOCAL_PAGE`·`front_box` 설명), `test_chrome_profiles_ui.py`, `SKILL.md`, `KNOWHOW.md`.
+→ 노하우: KNOWHOW.md §2 표·§3 첫 줄
+
+### ISSUE-112: 학교 PC 를 켜 두고 오면 그날 기록이 안 넘어옴 — 읽기만 PC 변경을 pending-<PC>.json 으로 (2026-12-15, 교사 보고)
+- **증상**: 학교 PC 매니저가 저장 담당이 아닌 채 하루 종일 돌아 그날 `closed_states`·`chat_history` 등 변경이 집 PC로 넘어오지 않았다. 저절로 다시 켜질 때는 `closeEvent` 가 담당을 넘겨받지 않아 메모리 변경도 사라졌다.
+- **원인**: ISSUE-066 에서 읽기만 PC 변경을 메모리에만 들고 있었고, 자동 재시작은 담당 넘겨받기를 건너뛰었다.
+- **본 것(12-15 집 PC 기록)**: 공유 `config.json` 에 학교 PC(`DESKTOP-75CHOPF`) 기록은 12-14 11:23 이 마지막, `writer.json` 은 12-14 16:48 부터 집 `PC`. 그런데 `pauses.json`(담당 구분 없음)은 17:10 학교에서 올라옴 → 학교 OneDrive 는 정상, 매니저가 '읽기만'으로 들고만 있었음. 학교 PC 가 왜 낮에 담당을 못 넘겨받았는지는 그 PC `automation.log`('설정 저장 담당 넘겨받음')로 확인할 것.
+- **해결**: 읽기만 PC 는 `pending-<PC>.json` 에 (디스크 config, 병합 결과)를 통째로 적고, 저장 담당은 5초 점검에서 pending 목록이 바뀌었을 때만 읽어 `pending_applied` 시각으로 PC 별 한 번만 병합한다. 3일 넘은 남의 파일은 건너뛰고 남의 파일은 지우지 않는다(그 PC 만 씀). 같은 변경을 다시 저장해도 파일을 다시 쓰지 않는다.
+- **총괄 검토에서 고친 것(Codex 첫 판)**: ① 담당이 pending 을 `self.cfg`(메모리 형식)에 섞고 `save()` → save 가 그룹·설정 칸을 화면에서 다시 만들어 합친 그룹 변경을 덮음 → 파일끼리 합쳐 config.json 에 쓰고 다음 점검이 다른 PC 변경처럼 받아들이게. ② 디스크를 못 읽은 순간 빈 base 로 전체 설정을 pending 에 적음 → 담당 설정을 통째로 덮을 수 있어 그때는 안 적음. ③ 담당을 넘겨받을 때 자기 pending 을 바로 지움 → 저절로 다시 켜진 프로세스는 메모리에 없으니 사라짐 → 합친 뒤(또는 이미 합쳐졌으면) 지움.
+- **시험**: pending 경로 충돌 사본 제외·변경 경로 비교, 읽기 전용 저장·중복 방지·담당 병합·나중 값 보존·디스크 반영 시 지우기·저절로 다시 켜기 종료, 그룹 변경이 save 뒤에도 남음, 자기 남은 pending 합친 뒤 지움, 디스크 못 읽으면 안 적음. `test_config_path` 의 옛 기대(로컬 전용 항목 합침)는 main 에서도 실패하던 것 — 지금 규칙(공유본 우선, ISSUES '기준 정리')에 맞춤. 258 통과.
+- **관련 파일**: `writer_lock.py`, `config_merge.py`, `chrome_profiles.py`, `test_writer_lock.py`, `test_config_merge.py`, `test_chrome_profiles_ui.py`.
+→ 노하우: KNOWHOW.md §4
+
 
 ### ISSUE-015: 창 넘어감 다시 생김·엿보기가 실제로는 안 읽던 것 (2026-11-30)
 - **원인**: 다른 세션이 idle·keep_foreground 를 빼고 '대상 창이 앞이면 건너뛰기' + LockSetForegroundWindow 로 바꿈. 시험해 보니 ① 엿보기·자동 누르기 뒤 뒤에 있던 창이 여전히 앞으로 넘어옴, ② 탭 Select 직후 그 창이 앞에 오니 '사용자가 가져왔다'로 보고 읽기를 건너뜀 → 엿보기가 창만 깜빡이고 읽지 못함, 원래 탭 복귀도 건너뜀.

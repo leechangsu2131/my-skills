@@ -4494,8 +4494,8 @@ FOREIGN_ROLE = Qt.ItemDataRole.UserRole + 3
 SCORE_ROLE = Qt.ItemDataRole.UserRole + 4   # 코덱스 칸: 0~100 수치(없으면 None, 사용 불가면 칸 글이 '×')
 SPENT_ROLE = Qt.ItemDataRole.UserRole + 5   # 0열: 소진됐다 풀렸는데 아직 안 이어 감 → 이름 칸 빨간 점(ISSUE-081)
 LIFTED_COLOR = QColor("#4fc1b0")
-DEFAULT_HOTKEYS = {"show": "Ctrl+Alt+T", "toggle": "Ctrl+Alt+S"}
-HOTKEY_IDS = {"show": 0xB001, "toggle": 0xB002}
+DEFAULT_HOTKEYS = {"show": "Ctrl+Alt+T", "toggle": "Ctrl+Alt+S", "sidebar": "Ctrl+Alt+B"}
+HOTKEY_IDS = {"show": 0xB001, "toggle": 0xB002, "sidebar": 0xB003}
 WORK_ALERT_COLOR = QColor("#ff6b6b")
 DRAG = Qt.ItemFlag.ItemIsDragEnabled
 DROP = Qt.ItemFlag.ItemIsDropEnabled
@@ -5024,6 +5024,12 @@ class Manager(QMainWindow):
             "사용량 대기 중·스캔 제외 프로필은 건너뜁니다. 새 Chrome 창이 앞으로 올 수 있습니다. 기본은 끔.")
         self.startup_claude_box.setChecked(self.cfg.get("startup_open_claude", False))
         self.startup_claude_box.toggled.connect(self.on_mode_option_changed)
+        self.side_bar_box = QCheckBox("오른쪽 세로 띠")
+        self.side_bar_box.setToolTip("오른쪽에 프로필·할 일을 표시합니다. 어디서든 Ctrl+Alt+B 로 보이기·숨기기")
+        from PySide6.QtCore import QSettings
+        self._side_bar_settings = QSettings("MySkills", "ChromeProfilesSideBar")
+        self.side_bar_box.setChecked(self._side_bar_settings.value("enabled", True, type=bool))
+        self.side_bar_box.toggled.connect(self.toggle_side_bar_setting)
 
         self._mode_boxes = {
             "pause_scan": self.pause_box,
@@ -5181,6 +5187,10 @@ class Manager(QMainWindow):
         self.build_tree()
         self.monitor()
         self.on_thumb_selection()
+        from side_bar import SideBar
+        self.side_bar = SideBar(self)
+        if self.side_bar_box.isChecked():
+            self.side_bar.show()
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.tree_menu)
         self.register_hotkeys()
@@ -10775,6 +10785,25 @@ class Manager(QMainWindow):
             menu.addAction("이 그룹 창 최소화", lambda: self.arrange("min", self.work_windows(f"group:{group}")))
         menu.exec(self.tree.viewport().mapToGlobal(pos))
 
+    def toggle_side_bar_setting(self, enabled: bool) -> None:
+        self._side_bar_settings.setValue("enabled", enabled)
+        if not hasattr(self, "side_bar"):
+            return
+        if enabled:
+            self.side_bar.show()
+        else:
+            self.side_bar.hide()  # hideEvent 에서 ABM_REMOVE
+
+    def side_bar_activate(self, item: dict) -> None:
+        """띠 클릭은 현황판과 같은 focus/open 처리를 쓴다."""
+        hwnd, key = int(item.get("hwnd") or 0), item.get("key") or ""
+        if hwnd and hwnd in self.windows:
+            activate(hwnd)
+        elif key in self.profile_info and not self.is_memo(key):
+            self.open_profiles([key])
+        else:
+            self.open_dashboard()
+
     # ───── 어디서든 쓰는 단축키(RegisterHotKey) ─────
     def register_hotkeys(self):
         hwnd = int(self.winId())
@@ -10811,6 +10840,10 @@ class Manager(QMainWindow):
     def on_hotkey(self, hid: int):
         now = time.time()
         key = self.foreground_key()
+        if hid == HOTKEY_IDS["sidebar"]:
+            if self.side_bar.isVisible(): self.side_bar.hide()
+            else: self.side_bar.show()
+            return
         if hid == HOTKEY_IDS["toggle"]:
             if not key:
                 self.popup.show_text("Chrome·Edge 창을 앞에 두고 누르세요.\n그 창 프로필의 작업 시간을 시작하거나 멈춥니다.", 4)
@@ -12064,6 +12097,8 @@ class Manager(QMainWindow):
             self.run_steps(windows, steps, "주소를 넣었습니다")
 
     def closeEvent(self, event):
+        if hasattr(self, "side_bar"):
+            self.side_bar.close()  # ABM_REMOVE 전에 매니저가 끝나도 자리 반환
         if not self._auto_restarting:   # 저절로 다시 켤 때는 사람이 앞에 있다고 보지 않음 — 담당은 그대로(ISSUE-084)
             self.check_writer()   # 끄는 사람이 이 PC 앞에 있으니 담당을 넘겨받아 저장(ISSUE-066)
         self.save()

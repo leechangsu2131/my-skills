@@ -30,6 +30,7 @@
 - [ ] 3-1 국어 독서·매체 PDF 받아 두기, 실제 PDF 이름으로 이름 읽는 규칙 확인(PR #213).
 - [ ] gemini 화면에서 북마클릿을 눌러 정리본이 내려받아지는지, 단추 글자가 어떻게 섞이는지(PR #214).
 - [ ] 다시 분할할 때 예전 조각이 `교체된_분할/` 로 옮겨지는지, 3-1 지도서 PDF 가 없으면 빈 칸이 나오는지(teacherlesson-guide ISSUE-003).
+- [ ] 학기말 성적처리 폴더에서 `python scripts/find_materials.py find --subject 사회 --sem 2` → `D:\지도서\사회 3-2` 파일이 '[지도서 폴더]' 아래 나오면 정상 (S8 classmanage-semester-grading)
 
 ## 4. 나이스·NotebookLM
 - [ ] admin-neis-bot: 학급시간표관리를 열고 `python neis_collect_semester_timetable.py --hours-only` → 화면의 편차 줄과 같게 나오면 정상(ISSUE-014). 다음 출장 때 `--apply` 로 승인요청 단추가 눌리고 기안창이 뜨는지, 상신 전 결재선·부재 확인(ISSUE-009 ②) (S8, claude-web-176)
@@ -46,6 +47,7 @@
 - [ ] util-chrome-profiles ISSUE-032: 로컬 앱을 다시 켜고 계정 우클릭에서 코덱스 수치 0·100과 날짜가 함께 보이는지 확인. 계정별 대화 목록 2개를 만들고, 대화 이름 직접 추가·열린 Claude 프로젝트에서 가져오기·저장 후 재실행해도 유지되는지 확인.
 
 ## 5. 교사만 정할 수 있는 것
+- [ ] 맡기기(util-ai-delegate): `accounts --refresh` 가 손으로 건 안티그래비티 `pause` 를 푸는데, 남겨 둘지 정하기. 그리고 다음에 사용량이 막히면 그 계정이 '막힘'으로 표시되는지 보기 — '실행 실패'로만 뜨면 `runs\` 기록 끝부분을 작업자에게 (PR #281)
 - [ ] `docs/TASKS.md` 의 완료된 일(T57·T113·T117 등)을 '완료'로 바꾸기(오케스트레이터 일).
 - [ ] 공개 저장소 기록에 남은 출판사 지도서 분할 PDF 를 지울지(기록 다시 쓰기+강제 푸시, teacherlesson-guide ISSUE-002).
 - [ ] 보류 중인 `S5-repo-root-requests` 브랜치(시험 파일 충돌) 처리 방법.

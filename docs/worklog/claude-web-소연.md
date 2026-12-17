@@ -68,3 +68,4 @@
 - 2026-12-13 11:00 S8 (classmanage-semester-grading) PR 올림 — #280 검토(claude-web-176) 반영: 여러 학생 기록을 (추정) 계산에서 빼고 평어자료·확인표에 경고(시험 2개 추가, 고치기 전 실패 확인). 다시 검토 필요. 다음: 없음
 - 2026-12-17 18:07 S8 (classmanage-semester-grading) 진행 — #280 main 병합, plan.py import·일지 충돌 해결. 시험 671개 통과, build_catalog --check 통과. 다음: 재검토 대기
 - 2026-12-18 07:42 S8 (util-worker-foreman) 시작 (브랜치 task/S8-util-worker-foreman-2)
+- 2026-12-18 07:43 S8 (util-worker-foreman) 그만둠 — 시험 114개 통과, 열린 이슈(053·057·058 등)는 선생님 결정이나 교사 PC 실사용 확인이 필요해 작업자가 할 수 있는 고칠 것이 없음. 다음: 교사 결정 뒤

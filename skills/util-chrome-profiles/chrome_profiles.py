@@ -5095,7 +5095,7 @@ class Manager(QMainWindow):
             ("읽기·알림", (self.pause_box, self.reply_box, self.reply_toast_box, self.peek_bg_box)),
             ("자동 처리", (self.auto_close_box, self.click_box, self.allow_combo, self.front_box)),
             ("창·미리보기", (self.max_box, self.unminimize_box, self.render_box, self.filter_box)),
-            ("매니저", (self.startup_claude_box, self.auto_restart_box, self.restart_button)),
+            ("매니저", (self.startup_claude_box, self.auto_restart_box, self.restart_button, self.side_bar_box)),
         )):
             head = QLabel(title)
             head.setStyleSheet("color: gray; font-weight: bold")
@@ -5189,7 +5189,7 @@ class Manager(QMainWindow):
         self.on_thumb_selection()
         from side_bar import SideBar
         self.side_bar = SideBar(self)
-        if self.side_bar_box.isChecked():
+        if self.side_bar_box.isChecked() and QApplication.platformName() != "offscreen":   # 시험에서는 안 띄움
             self.side_bar.show()
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.tree_menu)
@@ -10794,6 +10794,13 @@ class Manager(QMainWindow):
         else:
             self.side_bar.hide()  # hideEvent 에서 ABM_REMOVE
 
+    def side_bar_icon(self, key: str):
+        """띠 줄에 쓸 트리 항목 아이콘(프로필 번호 사진)."""
+        for it in self.profile_items():
+            if it.data(0, ROLE) == key:
+                return it.icon(0)
+        return None
+
     def side_bar_activate(self, item: dict) -> None:
         """띠 클릭은 현황판과 같은 focus/open 처리를 쓴다."""
         hwnd, key = int(item.get("hwnd") or 0), item.get("key") or ""
@@ -10840,9 +10847,8 @@ class Manager(QMainWindow):
     def on_hotkey(self, hid: int):
         now = time.time()
         key = self.foreground_key()
-        if hid == HOTKEY_IDS["sidebar"]:
-            if self.side_bar.isVisible(): self.side_bar.hide()
-            else: self.side_bar.show()
+        if hid == HOTKEY_IDS["sidebar"]:   # 체크 칸과 함께 바뀌게(toggle_side_bar_setting 이 보이기·숨기기·저장)
+            self.side_bar_box.setChecked(not self.side_bar.isVisible())
             return
         if hid == HOTKEY_IDS["toggle"]:
             if not key:

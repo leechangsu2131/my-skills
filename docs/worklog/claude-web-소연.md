@@ -57,6 +57,9 @@
 - 2026-12-01 10:14 docs(일지 중복) PR 올림 — 교사 지시: 265 합칠 때(4193ff9) 내가 잘못 더 넣은 claude-web-yi2131 일지의 중복 6줄만 지움. 다른 줄은 그대로
 - 2026-12-03 04:38 S8 (teacherlesson-from-neis) 시작 (브랜치 task/S8-teacherlesson-from-neis)
 - 2026-12-03 04:39 S8 (teacherlesson-from-neis) PR 올림 — 세션 연장 화면 시험 10개(가짜 화면이 옛 방식이라 실패) 고침, 소스 안 고침. Node 시험 전부 통과. 나머지 이슈는 교사 PC 확인 필요
+- 2026-12-13 09:55 S8 (admin-neis-bot) 이어받음 (브랜치 task/S8-admin-neis-bot-attendance-ledger, 앞 — codex: 2026-12-11 S8 진행 — `origin/main` 병합 중 ISSUE-019 번호 충돌을 해결함: 12/11 크롬 정리는 ISSUE-0)
+- 2026-12-13 09:56 S8 (admin-neis-bot) PR 올림 — PR #277 이어받아 main 병합, 검토 지적 반영(지각·조퇴·결과 기호 '확인 필요'·비고등록 팝업으로 확인, dsSelectMonthAtted 이름 복원). 내가 앞서 검토한 PR 이라 다른 작업자 검토 필요.
 - 2026-12-13 08:20 S8 (classmanage-semester-grading) 시작 (브랜치 task/S8-classmanage-semester-grading)
 - 2026-12-13 08:21 S8 (classmanage-semester-grading) PR 올림 — 여러 학생 관찰 기록을 학생별 파일에서 따로 묶어 경고(ISSUE-005 일부), find_materials find 가 지도서 폴더도 보여 줌(ISSUE-008 할 일). 시험 29개 통과(새 3개는 고치기 전 실패 확인). 남음: 교사 PC 확인, 나이스 화면이 필요한 이슈.
 - 2026-12-13 11:00 S8 (classmanage-semester-grading) PR 올림 — #280 검토(claude-web-176) 반영: 여러 학생 기록을 (추정) 계산에서 빼고 평어자료·확인표에 경고(시험 2개 추가, 고치기 전 실패 확인). 다시 검토 필요. 다음: 없음
+- 2026-12-17 18:07 S8 (classmanage-semester-grading) 진행 — #280 main 병합, plan.py import·일지 충돌 해결. 시험 671개 통과, build_catalog --check 통과. 다음: 재검토 대기

@@ -55,3 +55,28 @@ def test_pump_waits_while_user_types(qapp, monkeypatch):
     assert cp.Manager.pump(dlg, 1)
     assert dlg.labelText() == "창 2개 진행 중"     # 기다린 뒤 원래 글로
     assert cp.Manager.pump(dlg)                   # 값 없이(창 안 기다림)는 안 기다림
+
+
+def test_confirm_sent_presses_send_button_when_enter_did_not_send(monkeypatch):
+    """긴 글은 Enter 가 안 먹혀 글만 남을 수 있음 — 보내기 단추가 남으면 한 번 누르고, 그래도 남으면 실패(ISSUE-104)."""
+    monkeypatch.setattr(cp.time, "sleep", lambda s: None)
+    pressed = []
+
+    class Button:
+        def GetInvokePattern(self):
+            return self
+
+        def Invoke(self):
+            pressed.append(1)
+
+    seq = iter([None])
+    monkeypatch.setattr(cp, "unsent_send_button", lambda h: next(seq))
+    assert cp.confirm_sent(1) is True and not pressed                 # Enter 로 보내짐
+
+    seq = iter([Button(), None])
+    monkeypatch.setattr(cp, "unsent_send_button", lambda h: next(seq))
+    assert cp.confirm_sent(1) is True and pressed == [1]              # 단추를 눌러 보내짐
+
+    seq = iter([Button(), Button()])
+    monkeypatch.setattr(cp, "unsent_send_button", lambda h: next(seq))
+    assert cp.confirm_sent(1) is False                                 # 그래도 남음 → 못 보냄

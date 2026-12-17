@@ -4,6 +4,15 @@
 
 ## 🔵 진행 중
 
+### ISSUE-017: 작업 출력 속 '401'·'429' 로 계정이 로그인 안 됨·막힘 처리, `accounts --refresh` 가 상태를 통째로 덮어씀 (2026-12-13)
+- **증상**: 가짜 실행으로 재현(실제 PC 에서 일어난 것을 본 것은 아님). ① 시간 초과로 끝난 일의 출력에 `파일.py:401` 이 있으면 그 계정이 '로그인 안 됨'이 되어 자동 선택에서 빠짐. 'rate limit'·'auto-denied' 같은 글도 막힘·권한 거절로 읽힘. ② `accounts --refresh` 가 처음 읽은 상태를 통째로 저장해, 읽는 동안 다른 실행이 한 add·remove·마지막 사용이 지워짐.
+- **원인**: ① `_failure_kind` 가 전체 출력에서 글자만 찾음(Codex 는 작업 과정을 모두 출력). ② `_accounts` 가 `_save(state)` 를 씀('고칠 때'의 `_save_entry` 규칙과 다름).
+- **해결**: ① 출력·오류 각각의 마지막 20줄(`_error_tail`)에서만 찾고, 401·429 는 상태 번호 모양일 때만(`_has_status`). ② 계정마다 새로 읽어 그 줄만 저장.
+- **시험**: `test_words_in_work_output_are_not_login_or_quota`, `test_real_cli_errors_at_end_are_still_detected`, `test_refresh_keeps_changes_made_while_reading` (26 passed, 1 skipped — 실제 CLI 는 부르지 않음).
+- **남은 일**: 실제 CLI 의 오류 문구가 끝 20줄 안에 나오는지는 교사 PC 에서 막힘이 생길 때 `runs\` 기록으로 확인. `--refresh` 가 손으로 건 안티그래비티 `pause` 를 푸는 것은 그대로 둠(의도 확인 필요).
+- → 노하우: `SKILL.md` '고칠 때'
+- **관련 파일**: `delegate.py`(`_error_tail`·`_has_status`·`_failure_kind`·`_accounts`), `test_delegate.py`.
+
 ### ISSUE-016: 부서별 교육활동 평가 자료를 공문만 보고 맡겨 사실·묶음이 틀림 (2026-12-17, 선생님 확인)
 - **증상**: 체육 업무 평가표(서식5)를 문서등록대장 공문 199건만 보고 보완해 맡김 → 선생님: 대회 수상은 없었음(다른 교사 지도 학생의 1위를 수상처럼 둠), 운동회는 2월에 협의했음('늦게 정해짐'은 틀림), 노션에 적은 이야기(스포츠클럽 운영 규정과 수당 규정이 함께 있는데 수당은 안 줌 등)가 빠짐, 비슷한 칸은 묶을 것, '2027 반영 행사'에는 할 행사만.
 - **원인**: 공문은 '무엇을 언제 냈나'만 있고 경위·문제·선생님 의견은 노션 프로젝트 DB·업무일지와 옵시디언 일기에 있음. 총괄이 그것을 읽지 않고 공문 제목으로 평가 문장을 지어 넣음.
@@ -92,6 +101,7 @@
 - **적용**: `accounts --refresh`로 매니저 칸 23개를 맞췄다. 지금 남은 안티그래비티는 176(100%, 12-19 19:06 다시 참) 하나다. 12-12(토)는 쓸 수 있는 19개 → 하루 몫 4개인데 이미 17개를 열어 176은 다음 날부터 쓴다.
 - **시험**: `test_agy_accounts_per_day_follows_pool_size`, `test_agy_new_account_waits_when_todays_accounts_used`, `test_agy_account_opened_today_is_finished_first`, `test_manager_sync_codex_score_and_agy_spent` — 전체 15 통과.
 - **관련 파일**: `delegate.py`, `test_delegate.py`, `SKILL.md`
+- → 노하우: `SKILL.md` '엔진과 계정'
 
 ### ISSUE-005: Antigravity 먼저 쓰기·여러 계정 자동 로그인 (2026-12-12, 교사 요청)
 - **요청**: Antigravity는 주 단위라 먼저 다 쓰는 것이 이득이다. ChatGPT처럼 계정을 돌려 가며 쓴다.

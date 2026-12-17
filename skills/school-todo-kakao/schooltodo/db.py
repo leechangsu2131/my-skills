@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+from pathlib import Path
 
 from .envload import resolve_path
 
@@ -46,9 +47,10 @@ class CsvDb(MemoryDb):
 
 
 class SheetsDb:
-    def __init__(self, worksheet, spreadsheet=None):
+    def __init__(self, worksheet, spreadsheet=None, inbox_tab: str | None = None):
         self._ws = worksheet
         self._sh = spreadsheet
+        self._inbox_tab = inbox_tab  # from_settings 로 열었을 때만 값이 있다. 없으면 환경변수 INBOX_TAB.
 
     def inbox(self):
         """'빠른입력' 탭이 있으면 그 탭을, 없으면 None (탭 이름은 INBOX_TAB로 바꿀 수 있다)."""
@@ -59,7 +61,7 @@ class SheetsDb:
         from .inbox import InboxSheet
 
         try:
-            return InboxSheet(self._sh.worksheet(os.environ.get("INBOX_TAB", "빠른입력")))
+            return InboxSheet(self._sh.worksheet(self._inbox_tab or os.environ.get("INBOX_TAB", "빠른입력")))
         except gspread.exceptions.WorksheetNotFound:
             return None
 
@@ -92,21 +94,48 @@ class SheetsDb:
 
     @classmethod
     def from_env(cls) -> "SheetsDb":
+        """환경변수(.env 포함)에서 설정을 읽어 시트를 연다."""
+        db = cls.from_settings(os.environ)
+        db._inbox_tab = None  # 예전처럼 INBOX_TAB 은 inbox() 를 부르는 때 읽는다(수업 비서가 그때 설정을 둔다)
+        return db
+
+    @classmethod
+    def from_settings(cls, settings, env_dir=None) -> "SheetsDb":
+        """설정 사전으로 시트를 연다. 환경변수는 건드리지도 읽지도 않는다.
+
+        쓰는 키: GOOGLE_SERVICE_ACCOUNT_JSON 또는 GOOGLE_SERVICE_ACCOUNT_FILE, DB_SHEET_ID,
+        DB_TAB(기본 '일정DB'), INBOX_TAB(기본 '빠른입력'). 키 파일을 상대 경로로 적었으면
+        env_dir(있으면) 폴더에서 먼저 찾는다. 환경변수와 섞어 쓸 때는 부르는 쪽이 먼저 합쳐서 넘긴다.
+        """
         import gspread  # 드라이런·테스트에는 필요 없으니 늦게 불러온다
 
-        raw = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
+        def get(name: str) -> str:
+            return str(settings.get(name) or "").strip()
+
+        def need_setting(name: str) -> str:
+            v = get(name)
+            if not v:
+                raise SystemExit(f"환경변수 {name}가 필요합니다 (.env 또는 GitHub Secrets).")
+            return v
+
+        raw = get("GOOGLE_SERVICE_ACCOUNT_JSON")
         if raw:
             info = json.loads(raw)
         else:
-            path = resolve_path(need("GOOGLE_SERVICE_ACCOUNT_FILE"))
+            value = need_setting("GOOGLE_SERVICE_ACCOUNT_FILE")
+            path = resolve_path(value)
+            if env_dir is not None and not Path(value).expanduser().is_absolute():
+                near = Path(env_dir) / value
+                if near.is_file():
+                    path = near
             if not path.is_file():
                 raise SystemExit(f"서비스 계정 키 파일을 찾을 수 없습니다: {path}")
             info = json.loads(path.read_text(encoding="utf-8"))
         gc = gspread.service_account_from_dict(info)
         email = info.get("client_email", "(키 파일에 client_email 없음)")  # 공유 대상 안내용: 비밀이 아님
-        tab = os.environ.get("DB_TAB", "일정DB")
+        tab = get("DB_TAB") or "일정DB"
         try:
-            sh = gc.open_by_key(need("DB_SHEET_ID"))
+            sh = gc.open_by_key(need_setting("DB_SHEET_ID"))
         except PermissionError:
             raise SystemExit(
                 "일정DB 시트에 접근할 수 없습니다(403). 시트 '공유'에 아래 계정을 편집자로 추가했는지, "
@@ -115,7 +144,7 @@ class SheetsDb:
         except gspread.exceptions.SpreadsheetNotFound:
             raise SystemExit("DB_SHEET_ID에 해당하는 시트가 없습니다. 주소의 /d/ 뒤 ID인지 확인하세요.") from None
         try:
-            return cls(sh.worksheet(tab), sh)
+            return cls(sh.worksheet(tab), sh, inbox_tab=get("INBOX_TAB") or "빠른입력")
         except gspread.exceptions.WorksheetNotFound:
             raise SystemExit(f"일정DB 시트에 '{tab}' 탭이 없습니다. 탭 이름을 맞추거나 .env에 DB_TAB을 지정하세요.") from None
 

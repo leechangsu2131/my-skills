@@ -580,3 +580,40 @@ def test_main_falls_back_to_header_rule_when_gemini_result_fails(cli, capsys):
     rows = json.loads((cli.out / "page_ranges.json").read_text(encoding="utf-8"))
     assert [(r["시작페이지"], r["끝페이지"]) for r in rows] == [(2, 3), (4, 5), (6, 6)]
     assert "대신했습니다" in capsys.readouterr().out
+
+
+def _gemini_raises(*a, **k):
+    raise RuntimeError("Gemini 실패 — 가짜 시간 초과")
+
+
+BAD_GEMINI = [
+    _gemini_raises,
+    lambda *a, **k: ("죄송합니다. 표를 만들 수 없습니다.", "가짜"),
+    lambda *a, **k: ('{"lessons": [2, 4, 6]}', "가짜"),
+]
+
+
+@pytest.mark.parametrize("fake", BAD_GEMINI, ids=["call-fails", "not-json", "rows-not-objects"])
+def test_main_uses_header_rule_when_gemini_gives_nothing_usable(cli, monkeypatch, capsys, fake):
+    make_pdf(cli.pdf, rule_pages())
+    monkeypatch.setattr(az.nlm, "gemini_ask", fake)
+    assert cli() == 0
+    report = json.loads((cli.out / "analysis.json").read_text(encoding="utf-8"))
+    assert report["method"] == "header_rule" and report["validation_issues"] == []
+    assert report["rejected_gemini"]["analysis"] is None
+    assert "Gemini 분석 실패" in report["rejected_gemini"]["validation_issues"][0]
+    rows = json.loads((cli.out / "page_ranges.json").read_text(encoding="utf-8"))
+    assert [(r["시작페이지"], r["끝페이지"]) for r in rows] == [(2, 3), (4, 5), (6, 6)]
+    assert "대신했습니다" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("fake", BAD_GEMINI, ids=["call-fails", "not-json", "rows-not-objects"])
+def test_main_gemini_failure_without_header_marks_returns_2_and_keeps_old_report(cli, monkeypatch, capsys, fake):
+    save_analysis(cli.out, detected())
+    before = (cli.out / "analysis.json").read_text(encoding="utf-8")
+    monkeypatch.setattr(az.nlm, "gemini_ask", fake)
+    assert cli() == 2
+    assert (cli.out / "analysis.json").read_text(encoding="utf-8") == before
+    assert not (cli.out / "page_ranges.json").exists()
+    assert "Gemini 분석 실패" in capsys.readouterr().out
+

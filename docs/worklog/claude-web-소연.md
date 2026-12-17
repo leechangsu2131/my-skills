@@ -57,5 +57,7 @@
 - 2026-12-01 10:14 docs(일지 중복) PR 올림 — 교사 지시: 265 합칠 때(4193ff9) 내가 잘못 더 넣은 claude-web-yi2131 일지의 중복 6줄만 지움. 다른 줄은 그대로
 - 2026-12-03 04:38 S8 (teacherlesson-from-neis) 시작 (브랜치 task/S8-teacherlesson-from-neis)
 - 2026-12-03 04:39 S8 (teacherlesson-from-neis) PR 올림 — 세션 연장 화면 시험 10개(가짜 화면이 옛 방식이라 실패) 고침, 소스 안 고침. Node 시험 전부 통과. 나머지 이슈는 교사 PC 확인 필요
+- 2026-12-13 04:39 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide)
+- 2026-12-13 04:40 S8 PR 올림 — auto_split: Gemini 호출 실패·JSON 아님이어도 쪽 머리 차시 표시 규칙으로 대신(검증 통과 때만), 아니면 종료 코드 2·앞 analysis.json 유지. 시험 93개 통과(새 6개는 고치기 전 실패 확인). 남음: 국어 모양 대체, 실제 지도서 확인.
 - 2026-12-13 09:55 S8 (admin-neis-bot) 이어받음 (브랜치 task/S8-admin-neis-bot-attendance-ledger, 앞 — codex: 2026-12-11 S8 진행 — `origin/main` 병합 중 ISSUE-019 번호 충돌을 해결함: 12/11 크롬 정리는 ISSUE-0)
 - 2026-12-13 09:56 S8 (admin-neis-bot) PR 올림 — PR #277 이어받아 main 병합, 검토 지적 반영(지각·조퇴·결과 기호 '확인 필요'·비고등록 팝업으로 확인, dsSelectMonthAtted 이름 복원). 내가 앞서 검토한 PR 이라 다른 작업자 검토 필요.

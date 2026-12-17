@@ -2293,13 +2293,13 @@ import work_board  # noqa: E402  같은 폴더: 작업판 상태 줄·할 일 �
 import chat_watch  # noqa: E402  같은 폴더: 계정별 대화 기록·자동감시(ISSUE-067)  같은 폴더: 공유 설정 저장은 한 PC 만(ISSUE-066)
 import usage_pause  # noqa: E402  같은 폴더: 일시 중지 문구 → 다시 쓸 시각 (pauses.json)
 import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.csv 에 한 줄 (ISSUE-006)
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Signal  # noqa: E402
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, QSettings, Signal  # noqa: E402
 from PySide6.QtGui import QBrush, QColor, QCursor, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGridLayout,
     QLineEdit, QTableWidget, QTableWidgetItem,
     QHBoxLayout, QInputDialog, QLabel, QListView, QListWidget, QListWidgetItem, QMainWindow, QMenu,
-    QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton, QRadioButton, QSpinBox, QSplitter, QStyle,
+    QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton, QRadioButton, QSpinBox, QSplitter, QStyle, QTabWidget,
     QStyleOptionViewItem, QStyledItemDelegate,
     QSystemTrayIcon, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -5100,7 +5100,7 @@ class Manager(QMainWindow):
         box.addLayout(checks)
         box.addWidget(help_text)
 
-        # 오른쪽: 미리보기
+        # 오른쪽 탭: 작업·할 일·창 미리보기
         self.thumbs = QListWidget()
         self.thumbs.setViewMode(QListView.ViewMode.IconMode)
         self.thumbs.setResizeMode(QListView.ResizeMode.Adjust)
@@ -5152,17 +5152,51 @@ class Manager(QMainWindow):
         self.pause_summary.setStyleSheet("QLabel { background: #2b3a55; color: #f0f0f0; padding: 6px 8px; border-radius: 4px; }")
         self.pause_summary.setToolTip("페이지 끝의 '…까지 무료 메시지를 모두 사용했습니다', '오후 6:00에 다시 제공' 같은 안내를 20초마다 읽어 적은 것")
         self.pause_summary.hide()
-        right = QWidget()
-        right_box = QVBoxLayout(right)
-        right_box.setContentsMargins(0, 0, 0, 0)
-        right_box.addWidget(self.pause_summary)
+        self.right_tabs = QTabWidget()
+        self.task_tree = QTreeWidget()
+        self.task_tree.setHeaderHidden(True)
+        self.task_tree.setIndentation(16)
+        self.task_tree.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.task_tree.itemClicked.connect(self.on_task_tree_click)
+        self.todo_tree = QTreeWidget()
+        self.todo_tree.setHeaderHidden(True)
+        self.todo_tree.setIndentation(16)
+        self.todo_tree.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.todo_tree.itemClicked.connect(self.on_task_tree_click)
+        self.task_tab = QWidget()
+        task_layout = QVBoxLayout(self.task_tab)
+        task_layout.setContentsMargins(4, 4, 4, 4)
+        task_layout.addWidget(self.task_tree)
+        self.todo_tab = QWidget()
+        todo_layout = QVBoxLayout(self.todo_tab)
+        todo_layout.setContentsMargins(4, 4, 4, 4)
+        todo_layout.addWidget(self.todo_tree)
+        dashboard_button = QPushButton("브라우저 현황판 열기")
+        dashboard_button.clicked.connect(self.open_dashboard)
+        todo_layout.addWidget(dashboard_button)
+        self.right_tabs.addTab(self.task_tab, "작업")
+        self.right_tabs.addTab(self.todo_tab, "할 일")
+        preview_page = QWidget()
+        preview_layout = QVBoxLayout(preview_page)
+        preview_layout.setContentsMargins(0, 0, 0, 0)
+        preview_layout.addWidget(self.pause_summary)
         self.render_hint = QLabel()
         self.render_hint.setWordWrap(True)
         self.render_hint.setStyleSheet("QLabel { background: #4a3b20; color: #f0e0c0; padding: 6px 8px; border-radius: 4px; }")
         self.render_hint.hide()
-        right_box.addWidget(self.render_hint)
-        right_box.addLayout(thumb_bar)
-        right_box.addWidget(self.thumbs)
+        preview_layout.addWidget(self.render_hint)
+        preview_layout.addLayout(thumb_bar)
+        preview_layout.addWidget(self.thumbs)
+        self.right_tabs.addTab(preview_page, "미리보기")
+        saved_tab = QSettings("MySkills", "ChromeProfilesManager").value("right_tab", 0, type=int)
+        self.right_tabs.setCurrentIndex(saved_tab if 0 <= saved_tab < self.right_tabs.count() else 0)
+        self.right_tabs.currentChanged.connect(self.on_right_tab_changed)
+        self.task_view_timer = QTimer(self)
+        self.task_view_timer.setInterval(3000)
+        self.task_view_timer.timeout.connect(self.refresh_task_tabs)
+        self.on_right_tab_changed(self.right_tabs.currentIndex())
+
+        right = self.right_tabs
 
         splitter = QSplitter()
         splitter.addWidget(left)
@@ -10789,6 +10823,101 @@ class Manager(QMainWindow):
                 return it.icon(0)
         return None
 
+    def on_right_tab_changed(self, index: int) -> None:
+        QSettings("MySkills", "ChromeProfilesManager").setValue("right_tab", index)
+        if index in (0, 1) and self.isVisible():
+            self.refresh_task_tabs()
+            self.task_view_timer.start()
+        else:
+            self.task_view_timer.stop()
+
+    def on_task_tree_click(self, item: QTreeWidgetItem, _column: int) -> None:
+        target = item.data(0, Qt.ItemDataRole.UserRole)
+        if isinstance(target, dict) and (target.get("key") or target.get("hwnd")):
+            self.side_bar_activate(target)
+
+    def refresh_task_tabs(self) -> None:
+        """이미 읽은 현황판 자료만 Qt 목록으로 그린다. 활성 탭에서만 3초마다 호출."""
+        if not self.isVisible() or self.right_tabs.currentIndex() not in (0, 1):
+            self.task_view_timer.stop()
+            return
+        from side_bar import KIND, card_line
+        state = self.dashboard_state()
+        expanded = {self.task_tree.topLevelItem(i).text(0): self.task_tree.topLevelItem(i).isExpanded()
+                    for i in range(self.task_tree.topLevelItemCount())}
+        scroll = self.task_tree.verticalScrollBar().value()
+        self.task_tree.clear()
+        for group in state.get("groups", []):
+            root = QTreeWidgetItem([group.get("name", "")])
+            root.setData(0, Qt.ItemDataRole.UserRole, {})
+            self.task_tree.addTopLevelItem(root)
+            cards = []
+            for card in group.get("cards", []):
+                info = card_line(card, state.get("todo") or [])
+                work = card.get("work") or {}
+                labels = card.get("tasks") or []
+                desc = work.get("doing") or (labels[0] if labels else "") or card.get("chat_title") or card.get("kind_note", "")
+                found = re.search(r"\bT\d+\b", " ".join([str(desc), " ".join(map(str, labels))]))
+                task_no = found.group(0) if found else ""
+                rank = {"ask": 0, "review": 1, "commands": 2, "run": 3, "idle": 4, "unread": 4, "stopped": 0, "done": 5}.get(
+                    next((k for k, v in KIND.items() if v[0] == info["icon"]), "idle"), 4)
+                if rank == 5:
+                    at = (card.get("closed") or {}).get("at", "")
+                    try:
+                        closed_at = datetime.fromisoformat(at)
+                        if datetime.now() - closed_at > timedelta(days=5):
+                            continue
+                    except (TypeError, ValueError):
+                        continue
+                who = card.get("worker") or card.get("name", "")
+                label = " · ".join(x for x in (task_no, desc, f"👤 {who}" if who else "", info["icon"], info["label"]) if x)
+                match = re.search(r"\d+", task_no)
+                cards.append(((rank, int(match.group()) if match else 10**9), label, card, info))
+            for _order, label, card, info in sorted(cards, key=lambda row: row[0]):
+                child = QTreeWidgetItem([label])
+                child.setForeground(0, QBrush(QColor(info["color"])))
+                child.setToolTip(0, info["tooltip"])
+                child.setData(0, Qt.ItemDataRole.UserRole, {"key": card.get("key"), "hwnd": card.get("hwnd")})
+                root.addChild(child)
+            root.setExpanded(expanded.get(root.text(0), True))
+        self.task_tree.verticalScrollBar().setValue(scroll)
+
+        self.todo_tree.clear()
+        buckets = [("내가 할 일", state.get("todo") or []), ("⏸ 멈춤", []), ("❓ 내 답 필요", []), ("✅ 끝남", [])]
+        for group in state.get("groups", []):
+            for card in group.get("cards", []):
+                kind = card.get("kind")
+                if kind in ("paused", "stopped"):
+                    buckets[1][1].append({"text": f"{card.get('name', '')} · {card.get('pause', '')}", **card})
+                elif kind == "ask":
+                    buckets[2][1].append({"text": f"{card.get('name', '')} · {card.get('kind_note', '')}", **card})
+                elif kind == "done":
+                    buckets[3][1].append({"text": f"{card.get('name', '')} · {card.get('chat_title', '')}", **card})
+        for title, rows in buckets:
+            root = QTreeWidgetItem([title])
+            self.todo_tree.addTopLevelItem(root)
+            for row in rows:
+                child = QTreeWidgetItem([" ".join(str(row.get("text", "")).split())])
+                child.setData(0, Qt.ItemDataRole.UserRole, {"key": row.get("key"), "hwnd": row.get("hwnd")})
+                child.setToolTip(0, str(row.get("text", "")))
+                root.addChild(child)
+            root.setExpanded(True)
+        todo_rows = state.get("todos") or []
+        for row in todo_rows:
+            if row.get("state") == "done":
+                bucket = buckets[3][0]
+            elif row.get("state") == "doing":
+                bucket = buckets[2][0] if row.get("kind") == "ask" else buckets[1][0] if row.get("kind") in ("paused", "stopped") else buckets[0][0]
+            else:
+                bucket = buckets[0][0]
+            parent = next((self.todo_tree.topLevelItem(i) for i in range(self.todo_tree.topLevelItemCount())
+                           if self.todo_tree.topLevelItem(i).text(0) == bucket), None)
+            if parent:
+                task = QTreeWidgetItem([f"{row.get('id', '')} · {row.get('text', '')}"])
+                task.setData(0, Qt.ItemDataRole.UserRole, {"key": row.get("key"), "hwnd": row.get("hwnd")})
+                task.setToolTip(0, str(row.get("doing") or row.get("next") or row.get("text", "")))
+                parent.addChild(task)
+
     def side_bar_activate(self, item: dict) -> None:
         """띠 클릭은 현황판과 같은 focus/open 처리를 쓴다."""
         hwnd, key = int(item.get("hwnd") or 0), item.get("key") or ""
@@ -12090,7 +12219,20 @@ class Manager(QMainWindow):
                      ("keys", [], win32con.VK_RETURN, "Enter")]
             self.run_steps(windows, steps, "주소를 넣었습니다")
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if hasattr(self, "right_tabs") and self.right_tabs.currentIndex() in (0, 1):
+            self.refresh_task_tabs()
+            self.task_view_timer.start()
+
+    def hideEvent(self, event):
+        if hasattr(self, "task_view_timer"):
+            self.task_view_timer.stop()
+        super().hideEvent(event)
+
     def closeEvent(self, event):
+        if hasattr(self, "task_view_timer"):
+            self.task_view_timer.stop()
         if hasattr(self, "side_bar"):
             self.side_bar.close()  # ABM_REMOVE 전에 매니저가 끝나도 자리 반환
         if not self._auto_restarting:   # 저절로 다시 켤 때는 사람이 앞에 있다고 보지 않음 — 담당은 그대로(ISSUE-084)

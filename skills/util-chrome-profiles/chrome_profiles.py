@@ -191,6 +191,15 @@ def browser_has_window(exe: str) -> bool:
 
 def window_aumid(hwnd: int) -> str | None:
     try:
+        _user32.GetPropW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+        _user32.GetPropW.restype = ctypes.c_void_p
+        _kernel32.GlobalGetAtomNameW.argtypes = [ctypes.c_ushort, ctypes.c_wchar_p, ctypes.c_int]
+        _kernel32.GlobalGetAtomNameW.restype = ctypes.c_uint
+        atom = _user32.GetPropW(int(hwnd), "MySkills.OrigAppId")
+        if atom:
+            name = ctypes.create_unicode_buffer(512)
+            if _kernel32.GlobalGetAtomNameW(int(atom), name, len(name)):
+                return name.value or None
         store = propsys.SHGetPropertyStoreForWindow(hwnd, propsys.IID_IPropertyStore)
         return store.GetValue(pscon.PKEY_AppUserModel_ID).GetValue() or None
     except Exception:
@@ -227,6 +236,7 @@ def chat_title_from_window(title: str) -> str:
 
 
 _user32 = ctypes.windll.user32
+_kernel32 = ctypes.windll.kernel32
 # 사람이 쓰거나 매니저가 앞으로 가져온 창 — 백그라운드 Claude 탭 '다 읽음' 기억을 지운다(ISSUE-113).
 # 화면 스레드(monitor·activate)가 넣고 읽기 스레드(TextScanner)가 뺀다.
 _touched_windows: set[int] = set()
@@ -2267,6 +2277,7 @@ import threading  # noqa: E402
 import writer_lock  # noqa: E402
 import work_board  # noqa: E402  같은 폴더: 작업판 상태 줄·할 일 목록(ISSUE-069)
 import chat_watch  # noqa: E402  같은 폴더: 계정별 대화 기록·자동감시(ISSUE-067)  같은 폴더: 공유 설정 저장은 한 PC 만(ISSUE-066)
+import work_chats  # noqa: E402  PC별 작업 대화 기록(ISSUE-131)
 import usage_pause  # noqa: E402  같은 폴더: 일시 중지 문구 → 다시 쓸 시각 (pauses.json)
 import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.csv 에 한 줄 (ISSUE-006)
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, QSettings, Signal  # noqa: E402
@@ -4785,6 +4796,9 @@ class Manager(QMainWindow):
                 pass
             self.cfg = {}
             self.config_warning = f"설정 파일이 깨져 있어 빈 설정으로 시작했습니다. 원래 파일: {broken.name}"
+        self.work_chats_dir = CONFIG.parent
+        self.work_chats_records = work_chats.merge_files(self.work_chats_dir)
+        self._last_work_chat_write = 0.0
         self.cfg_base = copy.deepcopy(self.cfg)   # 마지막으로 읽거나 쓴 파일 내용(저장 때 '이 PC 가 바꾼 것'만 가리려고)
         automation_log("설정 읽음 — 켤 때", [", ".join(f"{k}={self.cfg.get(k, '<없음>')}" for k in SETTING_KEYS)])   # ISSUE-100
         self.cfg_mtime = self.config_mtime()
@@ -5001,6 +5015,10 @@ class Manager(QMainWindow):
         self._side_bar_settings = QSettings("MySkills", "ChromeProfilesSideBar")
         self.side_bar_box.setChecked(self._side_bar_settings.value("enabled", True, type=bool))
         self.side_bar_box.toggled.connect(self.toggle_side_bar_setting)
+        self._taskbar_group_settings = QSettings("MySkills", "ChromeProfilesTaskbarGroups")
+        self.taskbar_group_box = QCheckBox("작업표시줄에서 그룹별로 묶기")
+        self.taskbar_group_box.setChecked(self._taskbar_group_settings.value("enabled", False, type=bool))
+        self.taskbar_group_box.toggled.connect(self.toggle_taskbar_grouping)
         self.auto_task_title_box = QCheckBox("대화 제목에 작업 번호 저절로")
         self.auto_task_title_box.setToolTip("대화에 T 번호·MR·PR 번호가 있으면 제목 앞에 붙입니다. 사람이 ✎ 바꾼 대화는 건너뜁니다.")
         self.auto_task_title_box.setChecked(self.cfg.get("auto_task_title", True))
@@ -5070,7 +5088,7 @@ class Manager(QMainWindow):
             ("읽기·알림", (self.pause_box, self.reply_box, self.reply_toast_box, self.peek_bg_box)),
             ("자동 처리", (self.auto_close_box, self.click_box, self.allow_combo, self.front_box)),
             ("창·미리보기", (self.max_box, self.unminimize_box, self.render_box, self.filter_box)),
-            ("매니저", (self.startup_claude_box, self.auto_restart_box, self.restart_button, self.side_bar_box, self.auto_task_title_box)),
+            ("매니저", (self.startup_claude_box, self.auto_restart_box, self.restart_button, self.side_bar_box, self.auto_task_title_box, self.taskbar_group_box)),
         )):
             head = QLabel(title)
             head.setStyleSheet("color: gray; font-weight: bold")
@@ -5229,6 +5247,9 @@ class Manager(QMainWindow):
         self.config_timer = QTimer(self)   # 다른 PC 가 OneDrive 설정을 바꿨는지 5초마다 본다
         self.config_timer.timeout.connect(self.sync_config_from_disk)
         self.config_timer.start(5000)
+        self.work_chat_timer = QTimer(self)
+        self.work_chat_timer.timeout.connect(self.reload_work_chats)
+        self.work_chat_timer.start(180000)
         self.watch_timer = QTimer(self)   # 자동감시: 풀린 계정을 30초마다 본다(ISSUE-067)
         self.watch_timer.timeout.connect(self.run_watches)
         self.watch_timer.timeout.connect(self.run_spent_schedule)   # 시각 예약 열고 이어서(ISSUE-068)
@@ -7191,6 +7212,9 @@ class Manager(QMainWindow):
                                   "alerted": False, "deadline": None,
                                   "text_watch": [], "text_seen": set()}   # 글자 감시: 찾을 글, 지금 보이는 것
             changed = True
+        if self.taskbar_group_box.isChecked():
+            for hwnd in live:
+                self.attach_taskbar_group(hwnd)
         if changed:
             self.building = True
             try:
@@ -7209,6 +7233,43 @@ class Manager(QMainWindow):
             finally:
                 self.building = False
         return changed
+
+    def attach_taskbar_group(self, hwnd: int) -> None:
+        """일반 Chrome 프로필 창만 그룹 앱 ID 를 지정한다. Edge·기타 창은 제외."""
+        import taskbar_id
+        aumid = window_aumid(hwnd)  # 원래 ID 속성을 우선해 그룹을 다시 찾지 않는다.
+        key = self.aumids.get(aumid or "")
+        if not key or key.startswith("edge:") or key not in self.profile_info or self.is_claude_excluded(key):
+            return
+        info = self.profile_info[key]
+        if info.get("browser", {}).get("prefix") or os.environ.get("CHROME_USER_DATA_DIR"):
+            return
+        group = self.group_of_key(key)
+        groups = self.cfg.get("groups") or []
+        number = next((i + 1 for i, row in enumerate(groups) if row.get("name") == group), 0)
+        if not number or group == UNGROUPED:
+            return
+        profile = (groups[number - 1].get("profiles") or [])
+        first_key = next((k for k in profile if k in self.profile_info), key)
+        first_info = self.profile_info[first_key]
+        browser = first_info["browser"]
+        exe = first_info["exe"]
+        first_folder = first_info.get("folder", first_key)
+        command = f'"{exe}" --profile-directory="{first_folder}"'
+        colors = ["#4285f4", "#34a853", "#fbbc04", "#ea4335", "#a142f4", "#00acc1"]
+        icon = data_dir(SKILL) / "group_icons" / f"{number}.ico"
+        taskbar_id.make_icon(icon, group[:1] or "G", colors[(number - 1) % len(colors)])
+        taskbar_id.mark_group(hwnd, group, number, command, icon)
+
+    def toggle_taskbar_grouping(self, enabled: bool) -> None:
+        import taskbar_id
+        self._taskbar_group_settings.setValue("enabled", enabled)
+        if enabled:
+            for hwnd in list(self.windows):
+                self.attach_taskbar_group(hwnd)
+        else:
+            for hwnd in list(self.windows):
+                taskbar_id.restore_window(hwnd)
 
     def capture_some(self, now: float):
         """창을 돌아가며 찍는다. 한 번에 CAPTURE_BUDGET 초까지만."""
@@ -7438,6 +7499,8 @@ class Manager(QMainWindow):
             hwnd = hwnds[0]
             st = self.windows[hwnd]
             menu.addAction("창 앞으로", lambda: activate(hwnd))
+            if st.get("chat_url") and st.get("key"):
+                menu.addAction("이 대화를 작업으로", lambda h=hwnd: self.set_work_chat(h))
             menu.addAction(f"변화 감시 {'끄기' if st['watch'] else '켜기'} ({idle}초)",
                            lambda: self.toggle_watch(hwnds))
             menu.addAction(f"타이머 {'취소' if st['deadline'] else '시작'} ({minutes}분)",
@@ -7927,7 +7990,7 @@ class Manager(QMainWindow):
                 self.note_recent_chats(key, result["recents"])
             if key and st["folder"]:
                 self.note_history(hwnd, key, result.get("url"), chat_url, result.get("recents") or [],
-                                  result.get("project"))
+                                  result.get("project"), result.get("chat"))
             if self.pending_assign:
                 self.check_pending_assign(hwnd)
             if chat_url and key:
@@ -8435,6 +8498,11 @@ class Manager(QMainWindow):
     def note_recent_chats(self, key: str, recents: list[dict]) -> None:
         """창 대화 목록 위쪽을 프로필별로 기억하고(창을 닫아도 매니저를 끄기 전까지 카드에 남음), 대화 이름에
         맡김표 항목이 있으면 열어 보지 않은 대화도 맡김표에 묶는다(대화 이름 기준 관리, ISSUE-049)."""
+        sid = self.sid(key)
+        work_url = (self.work_chats_records.get(sid) or {}).get("url")
+        history = self.cfg.get("chat_history", {}).get(sid, {}) or {}
+        recents = sorted(recents, key=lambda r: str((history.get(r.get("url")) or {}).get("seen") or ""), reverse=True)
+        recents.sort(key=lambda r: r.get("url") != work_url)
         if self.recent_chats.get(key) != recents:
             self.recent_chats[key] = recents
             self._dashboard_at = 0.0
@@ -8787,6 +8855,8 @@ class Manager(QMainWindow):
             keep_foreground(previous)
         automation_log("현황판 답 보내기", [f"{'성공' if ok else '실패'} {label} — {len(text)}자" + (f" · 파일 {len(files)}개" if files else "")
                                          + (f" ({err})" if err else "")])
+        if ok:
+            self.set_work_chat(hwnd)
         self.dashboard_note(hwnd, f"✉ {label}: " + ("답을 보냈습니다" if ok else f"보내지 못했습니다 — {err}"))
 
     def run_command_from_dashboard(self, hwnd: int, cmd: str) -> None:
@@ -9173,6 +9243,8 @@ class Manager(QMainWindow):
             self.notify(f"📌 {label}", f"'{item_key}' 을(를) 맡기지 못했습니다: {why}")
             self.dashboard_note(hwnd, f"📌 {label}: '{item_key}' 맡기지 못함 — {why}")
             return
+        if send:
+            self.set_work_chat(hwnd)
         self.pending_assign[hwnd] = {"item": item_key, "group": group, "title": title, "sent": send,
                                      "until": time.time() + (15 if send else 60) * 60, "url": "", "seen": 0.0,
                                      "tries": 0, "busy": 0.0, "before": before}
@@ -9643,11 +9715,28 @@ class Manager(QMainWindow):
             self._dashboard_at = 0.0
 
     def note_history(self, hwnd: int, key: str, page: str | None, chat_url: str | None, recents: list[dict],
-                     chat_project: str | None = None) -> None:
+                     chat_project: str | None = None, chat: dict | None = None) -> None:
         """창에서 읽은 대화(지금 대화 + 목록 위쪽)를 계정 작업 기록에 쌓는다. 바뀐 게 있으면 저장(같은 대화는 30분에 한 번).
         chat_project = 대화 화면 머리글의 프로젝트 이름(current_project). 대화 화면의 목록은 그 프로젝트 사이드바만
         읽으므로(project_sidebar_chats) 목록 대화도 같은 프로젝트다."""
         self.link_todo_chats(hwnd, key, chat_url)
+        # 대화 열기만으로는 작업 대화를 바꾸지 않는다. 답하는 중이거나 답 글 수/길이가 늘었을 때만 활동.
+        if chat_url and key and (not self.is_memo(key)):
+            sid = self.sid(key)
+            messages = (chat or {}).get("messages") or []
+            fingerprint = (len(messages), sum(len(str(m.get("text") or "")) for m in messages if isinstance(m, dict)))
+            fingerprints = getattr(self, "_work_chat_fingerprints", None)
+            if fingerprints is None:
+                fingerprints = self._work_chat_fingerprints = {}
+            old_fp = fingerprints.get(chat_url)
+            status = (self.replies.get(hwnd) or {}).get("status", "")
+            if status == "답하는 중" or (old_fp is not None and fingerprint > old_fp):
+                rec_title = chat_title_from_window(win_title(hwnd)) if is_claude_title(win_title(hwnd)) else ""
+                self.work_chats_records[sid] = {"url": chat_url, "title": rec_title,
+                    "active_at": datetime.now().astimezone().isoformat(timespec="seconds"), "pc": writer_lock.this_pc()}
+            fingerprints[chat_url] = fingerprint
+            if status == "답하는 중" or (old_fp is not None and fingerprint > old_fp):
+                self.write_work_chats()
         chats = [{"url": r["url"], "title": r.get("title", "")} for r in recents if r.get("url")]
         if chat_url:
             title = win_title(hwnd)
@@ -9662,6 +9751,31 @@ class Manager(QMainWindow):
             changed = chat_watch.note_chats(history, sid, chats)
         if changed:
             self.save()
+
+    def set_work_chat(self, hwnd: int) -> None:
+        """현재 창의 대화를 계정 작업 대화로 지정한다(ISSUE-131)."""
+        st = self.windows.get(hwnd) or {}
+        url, key = st.get("chat_url"), st.get("key")
+        if not url or not key:
+            return
+        sid = self.sid(key)
+        title = chat_title_from_window(win_title(hwnd)) if is_claude_title(win_title(hwnd)) else ""
+        self.work_chats_records[sid] = {"url": url, "title": title,
+            "active_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "pc": writer_lock.this_pc()}
+        self.write_work_chats()
+        self._dashboard_at = 0.0
+
+    def write_work_chats(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now - self._last_work_chat_write < 30:
+            return
+        work_chats.write_own(self.work_chats_dir, self.work_chats_records)
+        self._last_work_chat_write = now
+
+    def reload_work_chats(self) -> None:
+        self.work_chats_records = work_chats.merge_files(self.work_chats_dir)
+        self._dashboard_at = 0.0
 
     def watch_lift(self, key: str, now_dt: datetime) -> datetime | None:
         """그 계정이 일시 중지·소진에서 풀린 시각(아직 안 풀렸거나 멈춘 적 없으면 None)."""
@@ -10259,7 +10373,8 @@ class Manager(QMainWindow):
 
     def card_recent(self, sid: str) -> dict | None:
         """그 계정이 마지막으로 연 대화(공유 설정 — 닫힌 계정·다른 PC 것도): 현황판·작업반장용(ISSUE-087)."""
-        url = self.cfg.get("last_chat_urls", {}).get(sid)
+        work = self.work_chats_records.get(sid) or {}
+        url = work.get("url") or self.cfg.get("last_chat_urls", {}).get(sid)
         if not url:
             return None
         rec = (self.cfg.get("chat_history", {}).get(sid) or {}).get(url) or {}
@@ -10270,7 +10385,8 @@ class Manager(QMainWindow):
         """매니저 '작업·상태' 칸의 최근 대화(소진 표시가 없을 때, ISSUE-083): (짧은 글, 말풍선).
         그 계정이 마지막으로 연 대화(last_chat_urls — 공유 설정이라 닫힌 계정·다른 PC 것도)의 제목을 대화 기록에서 찾는다."""
         sid = self.sid(key)
-        url = self.cfg.get("last_chat_urls", {}).get(sid)
+        work = self.work_chats_records.get(sid) or {}
+        url = work.get("url") or self.cfg.get("last_chat_urls", {}).get(sid)
         if not url:
             return None
         rec = (self.cfg.get("chat_history", {}).get(sid) or {}).get(url) or {}
@@ -10287,6 +10403,18 @@ class Manager(QMainWindow):
         tip = f"최근 대화: {title}" + (f" (프로젝트 {project})" if project else "") + (
             f" · {seen[5:10].replace('-', '/')} {seen[11:16]} 봄" if len(seen) >= 16 else "")
         return f"「{title[:18].rstrip()}{'…' if len(title) > 18 else ''}」", tip
+
+    def viewing_chat_mark(self, key: str) -> str:
+        sid = self.sid(key)
+        active_url = (self.work_chats_records.get(sid) or {}).get("url")
+        for hwnd, st in self.windows.items():
+            url = st.get("chat_url")
+            if st.get("key") != key or not url or url == active_url:
+                continue
+            rec = (self.cfg.get("chat_history", {}).get(sid) or {}).get(url) or {}
+            title = str(rec.get("title") or chat_title_from_window(win_title(hwnd)) or "다른 대화")
+            return f"👁 보는 중: {title[:20]}{'…' if len(title) > 20 else ''}"
+        return ""
 
     def pause_text(self, key: str, now_dt: datetime) -> str | None:
         resume = self.pause_of(key)
@@ -10583,16 +10711,17 @@ class Manager(QMainWindow):
                 if mark and (not pause_badge or pause_badge.startswith("⏸")):   # 멈춘 대화 이름까지(ISSUE-081)
                     pause_badge = mark[0]
                 recent = self.recent_chat_mark(wkey) if profile and not mark and not self.is_memo(wkey) else None
+                viewing = self.viewing_chat_mark(wkey) if profile and not self.is_memo(wkey) else ""
                 state, state_tip = self.column_state(item, wkey)
                 worker_text, worker_tip, blocked = self.worker_column(item)
                 status_icon = state.split(" ", 1)[0] if state else "💤"
                 if pause_badge and pause_badge.startswith("⏸"):
                     status_icon = "⏸"
                 item.setText(WORK_COL, " · ".join(t for t in (f"{status_icon} {worker_text}", fmt_hm(now - w["start"]) if w else "",
-                                                               state, pause_badge or "", recent[0] if recent else "") if t))
+                                                                state, pause_badge or "", recent[0] if recent else "", viewing) if t))
                 item.setToolTip(WORK_COL, "\n".join(t for t in (worker_tip, self.work_text(wkey, now) if w else "", state_tip,
                                                                   pause or "", mark[1] if mark else "",
-                                                                  recent[1] if recent else "") if t))
+                                                                   recent[1] if recent else "", viewing) if t))
                 lifted = bool(mark and mark[2])   # 소진됐다 풀렸는데 아직 안 이어 감 — 청록 글 + 이름 칸 빨간 점
                 item.setForeground(WORK_COL, QBrush(WORK_ALERT_COLOR) if (w and w.get("alerted")) or blocked else
                                    QBrush(LIFTED_COLOR) if lifted else
@@ -12309,6 +12438,10 @@ class Manager(QMainWindow):
         if not self._auto_restarting:   # 저절로 다시 켤 때는 사람이 앞에 있다고 보지 않음 — 담당은 그대로(ISSUE-084)
             self.check_writer()   # 끄는 사람이 이 PC 앞에 있으니 담당을 넘겨받아 저장(ISSUE-066)
         self.save()
+        self.write_work_chats(force=True)
+        import taskbar_id
+        for hwnd in list(self.windows):
+            taskbar_id.restore_window(hwnd)
         if self.dashboard:
             self.dashboard.stop()
         for hid in HOTKEY_IDS.values():

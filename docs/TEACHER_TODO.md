@@ -30,6 +30,7 @@
 - [ ] 3-1 국어 독서·매체 PDF 받아 두기, 실제 PDF 이름으로 이름 읽는 규칙 확인(PR #213).
 - [ ] gemini 화면에서 북마클릿을 눌러 정리본이 내려받아지는지, 단추 글자가 어떻게 섞이는지(PR #214).
 - [ ] 다시 분할할 때 예전 조각이 `교체된_분할/` 로 옮겨지는지, 3-1 지도서 PDF 가 없으면 빈 칸이 나오는지(teacherlesson-guide ISSUE-003).
+- [ ] 국어 지도서 한 단원으로 `auto_split.py` 를 돌려(Gemini 가 실패하거나 `--reuse-analysis` 에 틀린 분석을 두고) "규칙으로 대신했습니다"가 뜨며 `page_ranges.json` 의 쪽이 실제 차시와 맞으면 정상 — `3~4차시 / 14차시` 표시가 있는 단원, 매체 단원 둘 다 (S8 teacherlesson-guide)
 - [ ] 학기말 성적처리 폴더에서 `python scripts/find_materials.py find --subject 사회 --sem 2` → `D:\지도서\사회 3-2` 파일이 '[지도서 폴더]' 아래 나오면 정상 (S8 classmanage-semester-grading)
 
 ## 4. 나이스·NotebookLM

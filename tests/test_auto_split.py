@@ -617,3 +617,58 @@ def test_main_gemini_failure_without_header_marks_returns_2_and_keeps_old_report
     assert not (cli.out / "page_ranges.json").exists()
     assert "Gemini 분석 실패" in capsys.readouterr().out
 
+
+
+# ---------- 국어 모양 대체 규칙(S8 teacherlesson-guide) ----------
+
+KOREAN_HEADS = ["단원 개관 곱셈 단원을 시작합니다", "1차시 / 4차시 곱셈의 뜻 알아보기", "활동 책 풀어 보기",
+                "2~3차시 / 4차시 곱셈구구 익히기", "곱셈구구표 만들기", "4차시 / 4차시 문제 풀이"]
+STAGE_HEADS = ["단원 개관 곱셈 단원을 시작합니다", "이 차시는 ‘다가가기’ 학습으로 곱셈의 뜻 알아보기", "활동 책 풀어 보기",
+               "이 차시는 ‘살펴보기’ 학습으로 곱셈구구 익히기", "이 차시는 ‘살펴보기’ 학습으로 곱셈구구표 만들기",
+               "이 차시는 ‘나누기’ 학습으로 문제 풀이"]
+
+
+def test_splitter_rule_does_not_read_korean_marks_but_fallback_does():
+    """'3~4차시 / 14차시' 모양은 splitter 규칙이 못 읽는다 → 대체 규칙이 읽고 같은 검증을 통과한다."""
+    pages = rule_pages(KOREAN_HEADS)
+    assert az.starts_from_texts([" ".join(p.split()) for p in pages]) == (0, {})
+    data = az.rule_analysis(pages, 10, MAP)
+    assert [(x["start_page"], x["from"], x["to"], x["title"]) for x in data["lessons"]] == [
+        (12, 1, 1, "곱셈의 뜻"), (14, 2, 3, "곱셈구구 익히기"), (16, 4, 4, "문제 풀이")]
+    assert data["overview"] == {"start_page": 11, "end_page": 11}
+    assert problems(data, pages, offset=10) == []
+
+
+def test_korean_starts_ignores_bad_marks_and_repeats():
+    heads = ["도입", "5차시 / 4차시 번호가 전체보다 큼", "1차시 / 4차시 처음", "1차시 / 4차시 되풀이 머리글", "3~2차시 / 4차시 거꾸로"]
+    assert az.korean_starts(rule_pages(heads)) == {1: (2, 1)}
+    assert az.korean_starts(rule_pages(["도입 글만", "차시 표시 없음"])) == {}
+    long_tail = ["가" * 300 + " 1차시 / 4차시"]   # 쪽 앞 240자 밖의 글은 보지 않음
+    assert az.korean_starts(rule_pages(long_tail)) == {}
+
+
+def test_stage_starts_pair_in_order_only_when_count_matches_schedule():
+    pages = rule_pages(STAGE_HEADS)
+    assert az.stage_starts(pages, MAP) == {1: (1, 1), 2: (3, 2), 4: (5, 1)}   # 같은 단계가 이어지면 한 번만 셈
+    assert az.stage_starts(pages, MAP[:2]) == {} and az.stage_starts(pages, []) == {}
+    assert az.stage_starts(rule_pages(KOREAN_HEADS), MAP) == {}
+
+
+def test_rule_analysis_uses_stage_marks_and_validation_still_guards_titles():
+    pages = rule_pages(STAGE_HEADS)
+    data = az.rule_analysis(pages, 0, MAP)
+    assert [(x["start_page"], x["from"], x["to"]) for x in data["lessons"]] == [(2, 1, 1), (4, 2, 3), (6, 4, 4)]
+    assert problems(data, pages) == []
+    wrong = [*STAGE_HEADS[:3], "이 차시는 ‘살펴보기’ 학습으로 전혀 다른 글", "활동 책", "이 차시는 ‘나누기’ 학습으로 문제 풀이"]
+    assert problems(az.rule_analysis(rule_pages(wrong), 0, MAP), rule_pages(wrong)) != []   # 제목이 쪽 글에 없으면 검증이 잡음
+
+
+def test_main_falls_back_to_korean_marks_when_gemini_result_fails(cli, capsys):
+    make_pdf(cli.pdf, rule_pages(KOREAN_HEADS))
+    save_analysis(cli.out, detected(starts=(2, 3, 6)))
+    assert cli("--reuse-analysis") == 0
+    report = json.loads((cli.out / "analysis.json").read_text(encoding="utf-8"))
+    assert report["method"] == "header_rule" and report["validation_issues"] == []
+    rows = json.loads((cli.out / "page_ranges.json").read_text(encoding="utf-8"))
+    assert [(r["시작페이지"], r["끝페이지"]) for r in rows] == [(2, 3), (4, 5), (6, 6)]
+    assert "대신했습니다" in capsys.readouterr().out

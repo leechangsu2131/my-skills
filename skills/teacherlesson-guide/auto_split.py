@@ -31,6 +31,10 @@ from split_by_lesson_headers import starts_from_texts  # noqa: E402
 
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\u200b-\u200d\ufeff]")
 TITLE_WORD = re.compile(r"[가-힣]{2,}|[A-Za-z0-9]{2,}")
+# 국어 지도서 모양(수업 비서 notebook_sources 의 KOREAN_LESSON·STAGE 와 같은 글) — 쪽 앞 240자(build_units.head)에서 찾는다
+KOREAN_LESSON = re.compile(r"(\d{1,2})(?:\s*[~∼]\s*(\d{1,2}))?\s*차시\s*/\s*(\d{1,2})\s*차시")
+STAGE = re.compile(r"이 차시는\s*[‘'\"“]([^’'\"”]{1,12})[’'\"”]\s*학습")
+HEAD_CHARS = 240
 
 PROMPT = """@{file}
 이 파일은 교사용 지도서 PDF의 페이지별 앞부분을 뽑은 색인입니다.
@@ -222,13 +226,54 @@ def validate(data: dict, pages: list[str], expected: int | None, page_offset: in
     return issues
 
 
+def korean_starts(pages: list[str]) -> dict[int, tuple[int, int]]:
+    """국어 지도서 '3~4차시 / 14차시' 가 처음 나오는 쪽을 그 차시 시작으로 — {첫 차시: (쪽 0-based, 차시 수)}.
+    splitter 의 `starts_from_texts` 와 같은 모양이라 그 규칙이 못 읽을 때 대신 쓴다(차시 번호는 쪽에서 읽은 값 그대로)."""
+    starts: dict[int, tuple[int, int]] = {}
+    totals: dict[int, int] = {}
+    covered: set[int] = set()
+    for index, text in enumerate(pages):
+        m = KOREAN_LESSON.search(" ".join(text.split())[:HEAD_CHARS])
+        if not m:
+            continue
+        first, last, total = int(m.group(1)), int(m.group(2) or m.group(1)), int(m.group(3))
+        if 1 <= first <= last <= total and first not in covered:
+            starts[first] = (index, last - first + 1)
+            covered.update(range(first, last + 1))
+            totals[total] = totals.get(total, 0) + 1
+    total = max(totals, key=totals.get) if totals else 0
+    return {first: value for first, value in starts.items() if first <= total}
+
+
+def stage_starts(pages: list[str], lesson_map: list[dict]) -> dict[int, tuple[int, int]]:
+    """국어 매체 단원처럼 차시 번호 없이 "이 차시는 '다가가기' 학습으로" 로 나뉜 쪽 — 단계가 바뀌는 쪽 수가
+    진도표 차시 행 수와 같을 때만 차례대로 짝짓는다(다르면 빈 결과). 번호는 진도표 값을 쓰므로 `validate` 의 제목 확인이 마지막 보증이다."""
+    pages_at: list[int] = []
+    previous = None
+    for index, text in enumerate(pages):
+        m = STAGE.search(" ".join(text.split()))
+        if m and m.group(1) != previous:
+            pages_at.append(index)
+        if m:
+            previous = m.group(1)
+    if not lesson_map or len(pages_at) != len(lesson_map):
+        return {}
+    out = {}
+    for index, row in zip(pages_at, lesson_map):
+        first = int(row["from"])
+        out[first] = (index, int(row.get("to", first)) - first + 1)
+    return out
+
+
 def rule_analysis(pages: list[str], page_offset: int, lesson_map: list[dict]) -> dict | None:
     """Gemini 결과가 검증에 걸릴 때 대신 써 볼 분석 — splitter 의 '쪽 머리 차시 표시' 규칙(토큰 0).
 
     차시 번호는 쪽 머리에서 읽은 값을 그대로 둔다(진도표 번호로 덮어쓰지 않음 → validate 가 어긋남을 잡음).
-    제목만 번호가 같은 진도표 행에서 가져온다. 머리 표시가 없으면 None.
+    제목만 번호가 같은 진도표 행에서 가져온다. 머리 표시가 없으면 국어 모양('3~4차시 / 14차시'·'이 차시는 ‘…’ 학습')도 본다. 어느 쪽도 없으면 None.
     """
     _, starts = starts_from_texts([" ".join(text.split()) for text in pages])
+    if not starts:
+        starts = korean_starts(pages) or stage_starts(pages, lesson_map)   # 국어 모양(ISSUE-001 이어서)
     if not starts:
         return None
     titles = {(int(row["from"]), int(row.get("to", row["from"]))): str(row.get("title", "")) for row in lesson_map}

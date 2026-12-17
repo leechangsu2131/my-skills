@@ -10881,7 +10881,7 @@ class Manager(QMainWindow):
         if not self.isVisible() or self.right_tabs.currentIndex() not in (0, 1):
             self.task_view_timer.stop()
             return
-        from side_bar import KIND, card_line
+        from side_bar import KIND, card_line, short_name
         state = self.dashboard_state()
         expanded = {self.task_tree.topLevelItem(i).text(0): self.task_tree.topLevelItem(i).isExpanded()
                     for i in range(self.task_tree.topLevelItemCount())}
@@ -10911,7 +10911,8 @@ class Manager(QMainWindow):
                 info = card_line(pseudo, state.get("todo") or [])
                 rank = {"ask": 0, "review": 1, "merge": 2, "commands": 3, "run": 4, "idle": 5, "unread": 5,
                         "stopped": 0, "done": 6}.get(next((k for k, v in KIND.items() if v[0] == info["icon"]), "idle"), 5)
-                who = row.get("who", "")
+                who = short_name(row.get("who", ""))   # 이름은 6자 — 엣지 긴 이름도(ISSUE-130)
+                desc = re.sub(rf"^{re.escape(task_no)}\s*[·:-]?\s*", "", str(desc)) if task_no else desc   # 'T123 · T123 …' 겹침 없앰
                 label = " · ".join(x for x in (task_no, desc, status_note, f"👤 {who}" if who else "", info["icon"], info["label"]) if x)
                 match = re.search(r"\d+", task_no)
                 cards.append(((rank, int(match.group()) if match else 10**9), label, row, info))
@@ -10935,7 +10936,8 @@ class Manager(QMainWindow):
                             continue
                     except (TypeError, ValueError):
                         continue
-                who = card.get("worker") or card.get("name", "")
+                who = short_name(card.get("worker") or card.get("name", ""))
+                desc = re.sub(rf"^{re.escape(task_no)}\s*[·:-]?\s*", "", str(desc)) if task_no else desc
                 label = " · ".join(x for x in (task_no, desc, f"👤 {who}" if who else "", info["icon"], info["label"]) if x)
                 match = re.search(r"\d+", task_no)
                 cards.append(((rank, int(match.group()) if match else 10**9), label, card, info))

@@ -157,6 +157,30 @@ class ChatGPTWebPureTests(unittest.TestCase):
             self.assertEqual(ctx.exception.exit_code, 4)
             self.assertIn("오후 2:58", str(ctx.exception))
 
+        # 보낸 뒤 대화가 안 생기고 noticeText 가 비어 있어도 화면 본문 한도 글로 코드 4
+        class BodyFallbackLimitTab(FakeTab):
+            def js(self, expr, **kwargs):
+                if "cloneNode(true)" in expr:
+                    return "이미지 0장을 더 생성할 수 있습니다. 사용량이 재설정되는 오후 3:10까지 기다리거나 업그레이드해 더 많이 생성하세요."
+                return super().js(expr, **kwargs)
+
+        with (
+            mock.patch.object(chatgpt_web, "start_chrome", return_value=False),
+            mock.patch.object(chatgpt_web.urllib.request, "urlopen", return_value=fake_resp),
+            mock.patch.object(chatgpt_web, "CDP", return_value=BodyFallbackLimitTab([])),
+            mock.patch.object(chatgpt_web, "START_TIMEOUT", 0.05),
+            mock.patch.object(chatgpt_web.time, "sleep"),
+            mock.patch.object(chatgpt_web, "_save_debug", return_value=None),
+        ):
+            with self.assertRaises(chatgpt_web.RateLimitError) as ctx:
+                chatgpt_web.generate_image("사과 그림", Path("out.png"), timeout=10)
+            self.assertEqual(ctx.exception.exit_code, 4)
+            self.assertIn("오후 3:10", str(ctx.exception))
+
+        # 10겹 이상 감싼 입력칸 바깥 한도 글도 _COLLECT_NOTICE_JS 가 읽도록 조상 순회를 포함한다
+        self.assertIn("cur.parentElement", chatgpt_web._COLLECT_NOTICE_JS)
+        self.assertIn("seenNodes", chatgpt_web._COLLECT_NOTICE_JS)
+
     def test_select_generated_image_excludes_gallery_sidebar_and_requires_chat_url(self):
         cands = [
             # 꽃과 벌 견본 그림처럼 assistant 밖의 /images 인기 모음 그림

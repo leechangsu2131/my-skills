@@ -448,6 +448,20 @@ def test_is_test_or_doc_and_finish_test_only_mr(monkeypatch, tmp_path):
     _, normal_status, _ = recorded[-1]
     assert normal_status.startswith("선생님(") and "선생님 실기기 확인 ⏳" in normal_status
 
+    # 운영 주소가 main 과 같고 CI 성공이면 선생님 확인 없이 완료(교사 결정 12-18)
+    monkeypatch.setattr(ho, "site_of", lambda g: "https://site.test")
+    monkeypatch.setattr(ho, "live_matches", lambda *a: [])
+    ho.cmd_finish(["홈페이지", "76"])
+    _, ok_status, _ = recorded[-1]
+    assert ok_status.startswith("완료(") and "운영(https://site.test)" in ok_status and "⏳" not in ok_status
+    # MR 에 '선생님 확인'·👀 이 있으면 그래도 선생님
+    monkeypatch.setattr(ho, "get_mr", lambda k, p, i: {
+        "iid": 76, "state": "merged", "sha": "head1234", "merge_sha": "abcdef123456", "branch": "task/T127-x",
+        "url": "u", "title": "[claude-web-167] T127 화면 👀", "body": ""})
+    ho.cmd_finish(["홈페이지", "76"])
+    _, ask_status, _ = recorded[-1]
+    assert ask_status.startswith("선생님(") and "MR 에 선생님 확인 표시" in ask_status
+
 
 # ---------- T128: finish 끝 — 요령을 스킬 파일에 덧붙이라는 안내 ----------
 

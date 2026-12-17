@@ -916,9 +916,37 @@ def _insert_into_input(tab: CDP, selector: str, value: str) -> bool:
     return True
 
 
+def _pick_saved_or_other_account(tab: CDP, account_hint: str = "") -> str:
+    """ChatGPT '다시 만나 반갑습니다' 창: 기억된 카드가 요청 계정이면 그것, 아니면 '다른 계정으로 로그인'."""
+    return tab.js(
+        f"""(() => {{
+            const hint = {json.dumps((account_hint or "").casefold())};
+            const vis = x => {{ const r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0; }};
+            const btns = [...document.querySelectorAll('button, [role=button], a')].filter(vis);
+            if (hint) {{
+                const m = btns.find(x => (x.innerText || '').toLowerCase().includes(hint));
+                if (m) {{ m.click(); return 'matched'; }}
+            }}
+            const other = btns.find(x => /(다른 계정으로 로그인|Log in with another account|Use another account)/i.test((x.innerText || '').trim()));
+            if (other) {{ other.click(); return 'other'; }}
+            return '';
+        }})()""",
+        user_gesture=True,
+    ) or ""
+
+
 def _try_google_login(tab: CDP, account_hint: str = "") -> tuple[bool, str]:
     """전용 프로필에 이미 로그인된 Google 계정이 있으면 Google 로 계속하기를 시도한다."""
-    if not _click_button_by_text(tab, r"(Google 계정으로 계속|Continue with Google)"):
+    # '다시 만나 반갑습니다'(앞 계정 기억) 창이면 같은 계정 카드나 '다른 계정으로 로그인'을 먼저 누른다
+    clicked = False
+    end_btn = time.monotonic() + 12
+    while time.monotonic() < end_btn:
+        if _click_button_by_text(tab, r"(Google 계정으로 계속|Continue with Google)"):
+            clicked = True
+            break
+        _pick_saved_or_other_account(tab, account_hint)
+        time.sleep(1.0)
+    if not clicked:
         return False, "Google 로 계속하기 단추를 찾지 못했습니다"
     end = time.monotonic() + 30
     while time.monotonic() < end:
@@ -938,12 +966,12 @@ def _try_google_login(tab: CDP, account_hint: str = "") -> tuple[bool, str]:
                     return False, "Google 로그인(계정/비밀번호/본인확인)이 필요합니다"
             # Try clicking matching saved Google account or consent button
             if account_hint:
+                # 계정 고르기: 실제 눌리는 칸은 [data-identifier](role=link). 바깥 li 를 누르면 안 넘어간다
                 tab.js(
                     f"""(() => {{
                         const hint = {json.dumps(account_hint.casefold())};
-                        const el = [...document.querySelectorAll('[data-identifier], li, button, a')].find(x =>
-                            ((x.getAttribute('data-identifier') || x.innerText || '').toLowerCase()).includes(hint)
-                        );
+                        const ok = v => {{ v = (v || '').toLowerCase(); return hint.includes('@') ? v === hint : v.split('@')[0] === hint; }};
+                        const el = [...document.querySelectorAll('[data-identifier]')].find(x => ok(x.getAttribute('data-identifier')));
                         if (el) el.click();
                     }})()""",
                     user_gesture=True,

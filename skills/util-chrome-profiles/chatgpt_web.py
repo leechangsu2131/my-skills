@@ -953,24 +953,56 @@ def _try_memo_login(tab: CDP, email_addr: str, vals: dict) -> tuple[bool, str]:
         mail_code._setting("PW_" + mail_code.key(email_addr), vals)
         or mail_code._setting("PW", vals)
     )
+    box, host, mail_pw = mail_code.mailbox_for(email_addr, vals)
+    imap_ok = bool(host and mail_pw and mail_code._imap_works(box, host, mail_pw))
     started = datetime.now(timezone.utc) - timedelta(seconds=15)
 
     # Open login modal if on chatgpt.com landing
     if _has_login_button(tab):
         _click_button_by_text(tab, r"^(로그인|Log in)$")
 
-    email_ready = False
-    wait_email_end = time.monotonic() + 12
+    email_submitted = False
+    wait_email_end = time.monotonic() + 15
     while time.monotonic() < wait_email_end:
         if _insert_into_input(tab, "input[type=email], input[name=email], input[name=login_hint]", email_addr):
-            email_ready = True
+            time.sleep(0.4)
+            if not _click_button_by_text(tab, r"^(계속|Continue)$"):
+                return False, "이메일 계속 단추를 찾지 못했습니다"
+            email_submitted = True
+            break
+        # "다시 만나 반갑습니다 / 계속하려면 계정을 선택하세요" 모달 처리
+        picked_saved = tab.js(
+            f"""(() => {{
+                const target = {json.dumps(email_addr.casefold())};
+                const btns = [...document.querySelectorAll('button, [role=button], a')];
+                const match = btns.find(x => {{
+                    const r = x.getBoundingClientRect();
+                    const txt = (x.innerText || '').toLowerCase();
+                    return r.width > 0 && r.height > 0 && txt.includes(target);
+                }});
+                if (match) {{
+                    match.click();
+                    return 'matched';
+                }}
+                const other = btns.find(x => {{
+                    const r = x.getBoundingClientRect();
+                    const txt = (x.innerText || '').trim();
+                    return r.width > 0 && r.height > 0 && /(다른 계정으로 로그인|Log in with another account|Use another account)/i.test(txt);
+                }});
+                if (other) {{
+                    other.click();
+                    return 'other';
+                }}
+                return '';
+            }})()""",
+            user_gesture=True,
+        )
+        if picked_saved == "matched":
+            email_submitted = True
             break
         time.sleep(0.5)
-    if not email_ready:
+    if not email_submitted:
         return False, "이메일 입력칸을 찾지 못했습니다"
-    time.sleep(0.4)
-    if not _click_button_by_text(tab, r"^(계속|Continue)$"):
-        return False, "이메일 계속 단추를 찾지 못했습니다"
 
     did_pw = False
     did_code = False
@@ -990,24 +1022,32 @@ def _try_memo_login(tab: CDP, email_addr: str, vals: dict) -> tuple[bool, str]:
             sess = _session_info(tab)
             if sess.get("hasToken") or sess.get("email"):
                 return True, ""
-        if ("/log-in/password" in url or "password" in url) and not did_pw:
-            has_pw_box = tab.js(
-                "!![...document.querySelectorAll('input[type=password],input[name=password]')].find(x=>x.getBoundingClientRect().width>0)"
-            )
-            if has_pw_box:
-                if not pw:
-                    return False, ".env 에 ChatGPT 비밀번호가 없습니다"
-                did_pw = True
-                _insert_into_input(tab, "input[type=password], input[name=password]", pw)
-                time.sleep(0.4)
-                _click_button_by_text(tab, r"^(계속|Continue)$")
+        has_pw_box = tab.js(
+            "!![...document.querySelectorAll('input[type=password],input[name=password]')].find(x=>x.getBoundingClientRect().width>0)"
+        )
+        if has_pw_box and not did_pw:
+            if not pw:
+                return False, ".env 에 ChatGPT 비밀번호가 없습니다"
+            did_pw = True
+            _insert_into_input(tab, "input[type=password], input[name=password]", pw)
+            time.sleep(0.4)
+            _click_button_by_text(tab, r"^(계속|Continue)$")
+            continue
         if ("email-verification" in url or "인증 코드" in text or "verification code" in text.lower()) and not did_code:
+            if not imap_ok and pw and not did_pw:
+                if _click_button_by_text(tab, r"^(비밀번호로 계속하기|Continue with password)$"):
+                    continue
             has_code_box = tab.js(
                 "!![...document.querySelectorAll('input')].find(x=>x.type!=='hidden'&&x.getBoundingClientRect().width>0)"
             )
             if has_code_box:
                 did_code = True
-                code, why = _fetch_openai_code_imap(email_addr, vals, started, wait=90)
+                code, why = _fetch_openai_code_imap(email_addr, vals, started, wait=30)
+                if not code and _click_button_by_text(tab, r"(이메일 다시 보내기|Resend email)"):
+                    code, why = _fetch_openai_code_imap(email_addr, vals, started, wait=60)
+                if not code and pw and not did_pw and _click_button_by_text(tab, r"^(비밀번호로 계속하기|Continue with password)$"):
+                    did_code = False
+                    continue
                 if not code:
                     return False, why or "인증 코드를 받지 못했습니다"
                 _insert_into_input(tab, "input[name=code], input[type=text], input[inputmode=numeric], input", code)

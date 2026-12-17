@@ -4,7 +4,7 @@
 
 ## 🔵 진행 중
 
-### ISSUE-010: 작업 출력 속 '401'·'429' 로 계정이 로그인 안 됨·막힘 처리, `accounts --refresh` 가 상태를 통째로 덮어씀 (2026-12-13)
+### ISSUE-017: 작업 출력 속 '401'·'429' 로 계정이 로그인 안 됨·막힘 처리, `accounts --refresh` 가 상태를 통째로 덮어씀 (2026-12-13)
 - **증상**: 가짜 실행으로 재현(실제 PC 에서 일어난 것을 본 것은 아님). ① 시간 초과로 끝난 일의 출력에 `파일.py:401` 이 있으면 그 계정이 '로그인 안 됨'이 되어 자동 선택에서 빠짐. 'rate limit'·'auto-denied' 같은 글도 막힘·권한 거절로 읽힘. ② `accounts --refresh` 가 처음 읽은 상태를 통째로 저장해, 읽는 동안 다른 실행이 한 add·remove·마지막 사용이 지워짐.
 - **원인**: ① `_failure_kind` 가 전체 출력에서 글자만 찾음(Codex 는 작업 과정을 모두 출력). ② `_accounts` 가 `_save(state)` 를 씀('고칠 때'의 `_save_entry` 규칙과 다름).
 - **해결**: ① 출력·오류 각각의 마지막 20줄(`_error_tail`)에서만 찾고, 401·429 는 상태 번호 모양일 때만(`_has_status`). ② 계정마다 새로 읽어 그 줄만 저장.
@@ -12,6 +12,54 @@
 - **남은 일**: 실제 CLI 의 오류 문구가 끝 20줄 안에 나오는지는 교사 PC 에서 막힘이 생길 때 `runs\` 기록으로 확인. `--refresh` 가 손으로 건 안티그래비티 `pause` 를 푸는 것은 그대로 둠(의도 확인 필요).
 - → 노하우: `SKILL.md` '고칠 때'
 - **관련 파일**: `delegate.py`(`_error_tail`·`_has_status`·`_failure_kind`·`_accounts`), `test_delegate.py`.
+
+### ISSUE-016: 부서별 교육활동 평가 자료를 공문만 보고 맡겨 사실·묶음이 틀림 (2026-12-17, 선생님 확인)
+- **증상**: 체육 업무 평가표(서식5)를 문서등록대장 공문 199건만 보고 보완해 맡김 → 선생님: 대회 수상은 없었음(다른 교사 지도 학생의 1위를 수상처럼 둠), 운동회는 2월에 협의했음('늦게 정해짐'은 틀림), 노션에 적은 이야기(스포츠클럽 운영 규정과 수당 규정이 함께 있는데 수당은 안 줌 등)가 빠짐, 비슷한 칸은 묶을 것, '2027 반영 행사'에는 할 행사만.
+- **원인**: 공문은 '무엇을 언제 냈나'만 있고 경위·문제·선생님 의견은 노션 프로젝트 DB·업무일지와 옵시디언 일기에 있음. 총괄이 그것을 읽지 않고 공문 제목으로 평가 문장을 지어 넣음.
+- **해결**: 노션 검색 API(낱말별) + 프로젝트 DB 페이지 본문 + 업무일지 DB, 옵시디언 daily grep 으로 사실을 모아 5칸으로 다시 묶어 보냄(보완2). 평가 문장은 기록에 있는 것만, 없으면 【확인】.
+- → 노하우: SKILL.md '보고서·서식 일 맡기기'(평가·의견 문서는 노션·일기 먼저)
+
+### ISSUE-015: 맡긴 Codex 가 claim_task 로 스스로 잡은 가지를 남의 일로 보고 멈춤 (2026-12-15, 총괄)
+- **상태**: 🟢 해결(지시문 한 줄)
+- **증상**: my-skills T129 를 `run --full` 로 맡겼더니 55초 만에 "T129 를 이미 `task/T129-claude-skill-sync` 로 leechangsu2131 이 진행 중 — 중복 작업 안 함"으로 끝남. 그 가지는 Codex 자신이 `claim_task.py` 로 방금 만든 것(작업 폴더 worktree 가 그 가지로 바뀜), 커밋 작성자 이름이 모두 같아 자기 것을 못 알아봄.
+- **해결**: 총괄이 이미 정해 준 일이면 지시문 맨 위에 "`claim_task.py` 는 쓰지 말고 이 작업 폴더에서 바로" 를 넣는다(다시 맡겨 진행).
+- → 노하우: SKILL.md '고칠 때'
+- **관련 파일**: (지시문), `tools/claim_task.py`
+
+### ISSUE-014: 안티그래비티 하루 몫에 막혀 일을 못 맡김, Codex default 는 옛 계정의 '막힘'이 남음 (2026-12-15, 총괄)
+- **상태**: 🟢 해결(같은 날)
+- **증상**: 총괄이 나이스 읽기 일(my-skills T127)을 `run --engine agy` 로 맡겼는데 `오늘 안티그래비티 몫(계정 2개) 다 씀 — 내일 다시` 로 끝남(쓸 수 있는 계정 2개는 남은 % 41·100). Codex 는 `codex/default: 2026-12-24…까지 막힘` 이라 미뤘는데, 선생님: "코덱스 한나 73% 남아있다" — 앱이 다른 계정으로 바뀌어 있었다.
+- **원인**: ① 하루 몫(ISSUE-006)이 막는 벽이라 선생님이 괜찮다 해도 넘을 길이 없었다. ② `default` 계정의 막힘 표시는 그 전 앱 계정의 사용량 기록이라, 앱 계정이 바뀌어도 그대로 남는다.
+- **해결**: 선생님 결정 "안티그래비티의 경우 이렇게 경고 정도만 하고 내가 괜찮다 하면 더 써도 된다고 하자" → 몫을 넘기면 `⚠` 경고와 함께 건너뛰고, `run --over-daily` 면 넘겨서 씀. ②는 `resume codex default` 로 풀고 맡김.
+- → 노하우: SKILL.md '엔진과 계정' 하루 몫 줄, '고칠 때' 첫 줄
+- **관련 파일**: `delegate.py`(`_run`, `run --over-daily`)
+
+### ISSUE-013: 단건 `add agy` 는 남은 %를 안 읽어 매니저 안티그래비티 칸이 빔 (2026-12-15, 새 프로필 만들기)
+- **상태**: 🟢 완료
+- **증상**: util-chrome-profiles `new_profile.py` 가 177·178 을 `add agy` 로 등록 → 상태 `ok` 인데 `used_percent`·`resets_at` 이 비고 매니저 칸도 빔. `add-all` 은 로그인 뒤 `agy usage` 로 읽어 적었음.
+- **해결**: 그 부분을 `_fill_agy_limits(name)` 로 빼서 `add`(agy, 성공 때)와 `add-all` 이 함께 씀. 177·178 다시 읽어 0% 사용·12-22 다시 참 기록. 35 passed.
+- → 노하우: SKILL.md 사용법 `add agy` 줄
+- **관련 파일**: `delegate.py` (→ util-chrome-profiles ISSUE-109)
+
+### ISSUE-012: 학교 PC 에서 `add-all agy` 가 로그인 단추를 안 누름 — 클리커가 조용히 안 뜸 (2026-12-15, 선생님 "자동으로 못 누른 것 같다")
+- **증상**: `add-all agy` 가 `agy login --no-browser` 만 띄우고 멈춤. login_clicker 프로세스가 없음, 아무 글도 없음.
+- **원인**: `_start_clicker` 가 `.env UIA_PYTHON` 이 없으면 `C:\Python313\python.exe` 만 보고, 없으면 말없이 None. 학교 PC(DESKTOP-75CHOPF)에는 Python313 이 없고 uiautomation 은 `%LOCALAPPDATA%\Programs\Python\Python311` 에 있다. `.env` 는 두 PC 공용이라 경로를 박을 수 없다.
+- **해결**: `_uia_python()` — .env → C:\Python313 → `%LOCALAPPDATA%\Programs\Python\Python3*` → `C:\Python3*` 중 `import uiautomation` 되는 첫 것. 못 찾으면 '클리커를 못 띄움' 을 찍는다. 시험 34 passed.
+- → 노하우: SKILL.md '## 고칠 때' 클리커 줄
+
+### ISSUE-011: Codex 앱 대화를 총괄이 이어 쓰기 — 사용량 끊기면 앱 계정 바꿔서 (`continue`·`app-account`, 2026-12-15, 선생님)
+- **까닭**: 작업반장은 선생님이 Codex 앱(데스크톱·VS Code)에서 돌린다. 무료 계정이 바퀴 도중 끊기면 선생님은 앱에서 다른 계정으로 로그인해 같은 대화를 잇는다 — 맥락이 남고 선생님이 나중에 앱에서 읽고 이어 말할 수 있다. 총괄은 앱 화면을 누를 수 없어 같은 일을 CLI 로: `codex exec resume <대화 id> "<글>"` 를 `CODEX_HOME=~/.codex`(앱과 같은 곳)로 돌리면 같은 대화에 이어 쓰인다.
+- **만든 것**: `continue`(대화는 `~/.codex/state_*.sqlite` threads 에서 최근 작업반장 것, 앱이 도는 중이면 손대지 않음 — 30분 넘게 그대로면 멈춘 것으로) · 끊기면 그 계정 `paused_until` → `--switch` 면 `accounts/codex/<이름>/auth.json` 을 `~/.codex/auth.json` 에 끼워 같은 글로 다시(계정 5개까지, 지금 앱 계정과 같은 이메일은 뺌) · `app-account [이름|--next|--restore]` · 원래 앱 계정은 `app-auth/original.json` 에 한 번만 백업. 토큰은 안 찍고 이메일만. 상태 파일에 `app_account` 칸을 남김(전에는 `_state()` 가 엔진 칸만 남겨 버려졌음).
+- **덧(총괄)**: 지시를 받은 Codex 계정이 만들다 사용량으로 끊겨(60k 토큰) 총괄이 마무리했다. 계정들이 12-22 무렵 같이 풀리는 것을 보면 무료 Codex 몫은 주 단위로 보임.
+- **첫 실제 시험(12-15 08:0x)**: 다섯 계정을 차례로 바꿨지만 모두 '끊김'으로 처리 — 버그: 실행 뒤 대화 상태를 볼 때 실행 전의 07:42 끊김 기록을 다시 읽음(그래서 다섯 계정에 같은 22일 13:21 이 적힘). 고침: 실행 뒤에 새로 쓴 줄만 봄(`_thread_state(skip=)`), 새 줄이 없으면 진짜 오류 글을 보이고 멈춤. 진짜 까닭은 `thread … already has an active writer` — **VS Code Codex 패널(대화 source=vscode)이 그 대화를 열어 두면 CLI 는 이어 쓸 수 없다.** `--remote` 로 앱에 붙는 길은 `~/.codex/app-server-control/app-server-control.sock` 이 없어(os error 10050) 막힘. → active writer 면 계정을 더 바꾸지 않고 "앱에서 다른 대화로 옮기거나 닫은 뒤 다시"(종료 4). 잘못 막힘 적힌 다섯 계정은 `resume` 으로 풂.
+- **앱 끄고 켜기(12-15 선생님 "보인다. 자동으로 끄고 켜는 것도 넣어라")**: 데스크톱 앱(작업표시줄 ChatGPT, `OpenAI.Codex_…\app\ChatGPT.exe`, 대화 source 는 vscode 로 적힘)이 켜져 있으면 선택 안 한 대화도 active writer. 창 닫기는 트레이로 가 소용없고 프로세스를 다 꺼야 함 → 앱 끈 채 07:16 대화에 시험 글 → 한나 계정으로 '이어짐' → 앱 다시 켜니 그 대화 끝에 보임(선생님 확인). `--restart-app`(끄기 → 이어 쓰기 → `shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App` 다시 켜기, 실패해도 켬, 다른 대화가 도는 중이면 안 끔) 실제로 한 번 돌려 '자동 이어짐' 확인. 지금 앱 계정은 로그인 파일 이메일로 알아봄(선생님이 앱에서 바꿔도 맞게).
+- **남은 것**: 계정을 바꾸면 열려 있는 앱은 다시 열어야 바뀐 계정을 씀(`--restart-app` 이면 저절로). 앱이 열린 채 자기 토큰을 새로 고치면 auth.json 을 덮을 수 있음 — 실제로 쓰며 확인.
+
+### ISSUE-010: 학교 PC 에서 맡기기가 '모든 계정이 막혔거나 로그인되지 않았습니다' (2026-12-14, 총괄)
+- **증상**: 지도서 요약을 `run --engine codex` → exit 3 `codex/default: 2026-12-24`, `--engine agy` → exit 3 `agy/default: 2026-12-17`. `accounts` 에 기본 계정 하나씩뿐.
+- **원인**: 계정 등록(`add-all`)은 PC 마다 따로인데 이 PC(DESKTOP-75CHOPF, 학교)는 아직 안 함 — 여러 계정은 집 PC 에만. 기본 계정은 둘 다 사용량 소진.
+- **한 것**: 이번 일은 총괄이 지도서에서 필요한 쪽만 골라 읽어 직접 정리. 학교 PC 에서 쓰려면 선생님이 한 번 `python skills/util-ai-delegate/delegate.py add-all codex`·`add-all agy`(로그인은 클리커가 대신 누름).
+- → 노하우: 없음 (SKILL.md '학교 PC' 줄에 이미 있음)
 
 ### ISSUE-009: 계정 폴더가 나뉘어 지식이 따로 쌓임 — 모든 계정이 같은 공용 지식 안내를 읽게 (2026-12-13, 교사 "로그인 때문에 폴더를 둔 것은 이해하지만 최대한 지식은 함께 쌓이길 바란다")
 - **증상**: 맡긴 Codex·Antigravity 대화는 계정마다 가짜 홈(`accounts\<엔진>\<계정>`)에 남아 ChatGPT 데스크톱·Antigravity 앱에서 안 보이고, 계정마다 따로 논다.

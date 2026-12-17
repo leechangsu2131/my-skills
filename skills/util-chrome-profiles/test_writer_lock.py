@@ -22,3 +22,20 @@ def test_writer_file_roundtrip(tmp_path):
     data = wl.read_writer(path)
     assert data["pc"] == "PC" and data["config_hash"] == wl.file_hash(cfg) != ""
     assert wl.file_hash(tmp_path / "없음.json") == ""
+
+
+def test_pending_path_is_not_a_conflict_copy(tmp_path):
+    import config_merge
+    cfg = tmp_path / "config.json"
+    path = wl.pending_path(cfg, "SCHOOL-PC")
+    path.write_text("{}", encoding="utf-8")
+    assert path.name == "pending-SCHOOL-PC.json"
+    assert not path.name.startswith("config-")
+    assert config_merge.conflict_copies(cfg) == []
+    assert wl.pending_files(cfg) == [path]
+
+
+def test_pending_file_roundtrip(tmp_path):
+    path = wl.pending_path(tmp_path / "config.json", "PC")
+    data = wl.write_pending(path, "PC", {"a": 1}, {"a": 2}, at="2026-12-15T12:00:00.123456")
+    assert wl.read_pending(path) == data

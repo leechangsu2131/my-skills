@@ -17,7 +17,7 @@ def test_uses_onedrive_shared_data_and_migrates_local_config(tmp_path):
     assert path.read_text(encoding="utf-8") == legacy.read_text(encoding="utf-8")
 
 
-def test_existing_shared_config_merges_local_only_settings_and_keeps_local_copy(tmp_path):
+def test_existing_shared_config_is_authoritative_and_keeps_local_copy(tmp_path):
     local = tmp_path / "local"
     shared = tmp_path / "OneDrive" / "95. 개인" / "my-skills-data" / "util-chrome-profiles"
     local.mkdir()
@@ -31,11 +31,11 @@ def test_existing_shared_config_merges_local_only_settings_and_keeps_local_copy(
 
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["groups"] == [
-        {"name": "수업", "profiles": ["acct:a@example.com", "acct:b@example.com"]},
+        {"name": "수업", "profiles": ["acct:a@example.com"]},
         {"name": "개인", "profiles": []},
     ]
     assert data["quota_pauses"]["codex"]["acct:a@example.com"] == "2030-01-01T12:00"  # shared wins conflicts
-    assert data["old_only"] is True and data["shared_only"] is True
+    assert data["shared_only"] is True and "old_only" not in data
     assert (local / "config.json").read_text(encoding="utf-8") == local_config
 
 

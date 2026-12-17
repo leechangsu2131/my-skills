@@ -453,7 +453,8 @@ def get_mr(kind: str, path: str, iid: int) -> dict:
     if kind == "gitlab":
         r = api_get(kind, path, f"/merge_requests/{iid}")
         return {"iid": iid, "state": r["state"], "sha": r.get("sha"), "branch": r.get("source_branch"), "url": r.get("web_url"),
-                "title": r.get("title", ""), "merge_sha": r.get("merge_commit_sha"), "mergeable": r.get("detailed_merge_status")}
+                "title": r.get("title", ""), "body": r.get("description") or "",
+                "merge_sha": r.get("merge_commit_sha"), "mergeable": r.get("detailed_merge_status")}
     r = api_get(kind, path, f"/pulls/{iid}")
     return {"iid": iid, "state": "merged" if r.get("merged_at") else ("opened" if r["state"] == "open" else "closed"),
             "sha": r["head"]["sha"], "branch": r["head"]["ref"], "url": r.get("html_url"), "title": r.get("title", ""),
@@ -870,12 +871,23 @@ def cmd_finish(args: list[str]) -> None:
     now = datetime.now()
     sha7 = str(mr.get("merge_sha") or "")[:7]
     detail_txt = detail or "합친 뒤 확인"
-    if test_only:
+    # 선생님 확인은 꼭 필요할 때만(교사 결정 2026-12-18): MR 제목·설명에 '선생님 확인'·👀 이 있거나 --teacher,
+    # 또는 배포를 확인하지 못했을 때(운영 주소 모름·운영이 main 과 다름·CI 실패). 아니면 합친 사람이 바로 완료.
+    mr_text = f"{mr.get('title') or ''}\n{mr.get('body') or ''}"
+    asked = "--teacher" in args or "선생님 확인" in mr_text or "👀" in mr_text
+    ci_bad = "failed" in ci and "CI 분 소진" not in ci
+    verified = deploy.startswith("운영(") and not ci_bad
+    if test_only and not asked:
         status = f"완료({now:%m-%d} 합침 MR !{iid} → {sha7}, 시험 전용 — 실기기 확인 없음. 공통 시험 🧪 {detail_txt})"
         tail_log = f"- {now:%Y-%m-%d %H:%M} {tid} 마무리 — {deploy} · {ci}"
         tag = "완료"
+    elif verified and not asked:
+        status = f"완료({now:%m-%d} 합침 MR !{iid} → {sha7}, {deploy}. 공통 시험 🧪 {detail_txt})"
+        tail_log = f"- {now:%Y-%m-%d %H:%M} {tid} 배포 확인 — {deploy} · {ci}"
+        tag = "완료"
     else:
-        status = f"선생님({now:%m-%d} 합침 MR !{iid} → {sha7}, {deploy}. 공통 시험 🧪 {detail_txt}. 선생님 실기기 확인 ⏳)"
+        why = "MR 에 선생님 확인 표시" if asked else "배포를 확인 못 함"
+        status = f"선생님({now:%m-%d} 합침 MR !{iid} → {sha7}, {deploy}. 공통 시험 🧪 {detail_txt}. 선생님 실기기 확인 ⏳ — {why})"
         tail_log = f"- {now:%Y-%m-%d %H:%M} {tid} 배포 확인 — {deploy} · {ci}. 남은 것: 선생님 실기기 확인 ⏳"
         tag = "선생님"
     lines = [f"- {now:%Y-%m-%d %H:%M} {tid} 합침 (MR !{iid}, 가지 마지막 커밋 {str(mr.get('sha') or '')[:8]}, 합친 커밋 {str(mr.get('merge_sha') or '')[:8]}) — finish",

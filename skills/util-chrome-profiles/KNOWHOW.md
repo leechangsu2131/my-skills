@@ -56,5 +56,5 @@
 - `closed_states` 의 `opened` 는 실제로 이어 간 뒤에만, 읽기만으로 '다시 열림' 금지 (→ 070·077).
 ## 5. 시험·확인
 - `python -m pytest -q`. 매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit` 은 대역으로. 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(사람이 치는 중이면).
-- 매니저 모양: offscreen `grab()`, `QT_QPA_FONTDIR=C:/Windows/Fonts` 없으면 한글이 네모 (→ 085). 현황판 모양: 헤드리스 Chrome 캡처 (→ 078). 트리 열 번호는 `WORK_COL`/`WORKER_COL`·`QUOTA_SERVICES`, 열 구성 변경은 `tree_columns.version`을 올려 옛 폭·순서를 초기화 (→ ISSUE-129).
+- 매니저 모양: offscreen `grab()`, `QT_QPA_FONTDIR=C:/Windows/Fonts` 없으면 한글이 네모 (→ 085). 현황판 모양: 헤드리스 Chrome 캡처 (→ 078). 트리 열 번호는 `WORK_COL`/`WORKER_COL`·`QUOTA_SERVICES`, 열 구성 변경은 `tree_columns.version`을 올려 옛 폭·순서를 초기화 (→ ISSUE-129). 제목 자동 변경은 `when_idle`→`rename_chat_from_dashboard` 경로와 대화 주소별 `auto_title_done`/`manual_title_chats` 보호 (→ ISSUE-130).
 - 셸 here-doc 으로 고치면 역슬래시가 깨짐 → `py_compile` 로 확인. 오른쪽 AppBar 는 `ABM_NEW` 뒤 `ABM_QUERYPOS`/`ABM_SETPOS`, 숨김·종료 때 `ABM_REMOVE` (→ ISSUE-126).

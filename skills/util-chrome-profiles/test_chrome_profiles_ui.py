@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip("PySide6")
 pytest.importorskip("win32gui")
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, Qt, QSettings
 from PySide6.QtWidgets import QApplication, QListWidgetItem, QMenu, QMessageBox
 
 import chrome_profiles as cp
@@ -46,16 +46,16 @@ def test_profile_service_and_tab_preferences_persist_by_account(qapp, tmp_path, 
         mgr.set_keep_all_tabs(["Profile 1"], True)
 
         item = next(it for it in mgr.profile_items() if it.data(0, cp.ROLE) == "Profile 1")
+        assert item.text(3) == "×"
         assert item.text(4) == "×"
-        assert item.text(5) == "×"
-        assert "사용 불가" in item.toolTip(4)
+        assert "사용 불가" in item.toolTip(3)
         assert mgr.keep_all_tabs("Profile 1")
         saved = mgr.cfg_to_file()["profile_options"]["acct:a@example.com"]
         assert saved == {"unavailable_services": ["antigravity", "codex"], "keep_all_tabs": True}
 
         mgr.set_service_unavailable(["Profile 1"], "codex", False)
-        assert item.text(4) == ""
-        assert item.text(5) == "×"
+        assert item.text(3) == ""
+        assert item.text(4) == "×"
     finally:
         mgr.close()
 
@@ -338,10 +338,12 @@ def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
 
 
 def test_manager_task_tabs_render_order_and_todo_buckets(qapp, tmp_path, monkeypatch):
+    settings = QSettings("MySkills", "ChromeProfilesManager")
+    previous_tab = settings.value("right_tab")
+    settings.setValue("right_tab", 0)
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
-        mgr.right_tabs.setCurrentIndex(0)
-        mgr.show()
+        monkeypatch.setattr(mgr, "isVisible", lambda: True)
         cards = [
             {"key": "Profile 1", "hwnd": 0, "name": "Profile 1", "worker": "소연", "kind": "idle", "work": {"doing": "T140 기능 작업"}},
             {"key": "Profile 2", "hwnd": 0, "name": "Profile 2", "worker": "지민", "kind": "ask", "kind_note": "답 필요", "work": {"doing": "T129 화면 개편"}},
@@ -350,6 +352,7 @@ def test_manager_task_tabs_render_order_and_todo_buckets(qapp, tmp_path, monkeyp
         monkeypatch.setattr(mgr, "dashboard_state", lambda: {
             "groups": [{"name": "수업", "cards": cards}], "todo": [], "todos": [],
         })
+        mgr.right_tabs.setCurrentIndex(0)
         mgr.refresh_task_tabs()
         group = mgr.task_tree.topLevelItem(0)
         assert group.text(0) == "수업"
@@ -366,6 +369,64 @@ def test_manager_task_tabs_render_order_and_todo_buckets(qapp, tmp_path, monkeyp
         assert not mgr.task_view_timer.isActive()
     finally:
         mgr.close()
+        if previous_tab is None:
+            settings.remove("right_tab")
+        else:
+            settings.setValue("right_tab", previous_tab)
+
+
+def test_task_title_extract_and_auto_rename_guards(qapp, tmp_path, monkeypatch):
+    assert cp.extract_task_title([{"text": "작업 T129 진행"}]) == "T129"
+    assert cp.extract_task_title([{"text": "T123 자기소개"}, {"text": "MR !80 검토"}]) == "MR80 검토 · T123"
+    assert cp.extract_task_title([{"text": "PR #81 준비"}]) == "PR81 검토"
+    assert cp.extract_task_title([{"text": "task/t129-title"}]) == "T129-title"
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.cfg["auto_task_title"] = True
+        mgr.cfg["auto_title_done"] = {}
+        mgr.cfg["manual_title_chats"] = {}
+        mgr.windows = {11: {"key": "Profile 1", "chat_url": "https://claude.ai/chat/auto"},
+                       12: {"key": "Profile 1", "chat_url": "https://claude.ai/chat/manual"},
+                       13: {"key": "Profile 1", "chat_url": "https://claude.ai/chat/numbered"}}
+        monkeypatch.setattr(cp, "win_title", lambda _h: "Untitled - Claude")
+        monkeypatch.setattr(mgr, "save", lambda *_a, **_kw: None)
+        deferred = []
+        monkeypatch.setattr(mgr, "when_idle", lambda _h, fn: deferred.append(fn))
+        mgr.maybe_auto_task_title(11, {"messages": [{"text": "T129 스킬 개편"}]})
+        mgr.maybe_auto_task_title(11, {"messages": [{"text": "T129 다시"}]})
+        assert len(deferred) == 1
+        assert mgr.cfg["auto_title_done"]["https://claude.ai/chat/auto"]
+        mgr.cfg["manual_title_chats"]["https://claude.ai/chat/manual"] = True
+        mgr.maybe_auto_task_title(12, {"messages": [{"text": "T129"}]})
+        assert len(deferred) == 1
+        monkeypatch.setattr(cp, "win_title", lambda _h: "T123 직접 정한 제목 - Claude")
+        mgr.maybe_auto_task_title(13, {"messages": [{"text": "T129"}]})
+        assert len(deferred) == 1
+        assigned = []
+        monkeypatch.setattr(mgr, "schedule_auto_chat_title", lambda hwnd, url, title: assigned.append((hwnd, url, title)))
+        mgr.cfg["todo_items"] = {"item-1": {"text": "T129 화면 개편", "await": {"hwnd": 11, "before": ""}}}
+        mgr.link_todo_chats(11, "Profile 1", "https://claude.ai/chat/assigned")
+        assert assigned == [(11, "https://claude.ai/chat/assigned", "T129 화면 개편")]
+        monkeypatch.setattr(mgr, "worker_name", lambda _key: "소연작업자너무긴이름")
+        monkeypatch.setattr(mgr, "key_recommend", lambda _key: ("", ""))
+        worker_text, _tip, _blocked = mgr.worker_column(mgr.profile_items()[0])
+        assert worker_text.startswith("소연작업자")
+        assert len(worker_text.split(" │", 1)[0]) == 6
+    finally:
+        mgr.close()
+
+
+def test_side_bar_short_name_and_recent_tooltip():
+    from side_bar import card_line, short_name
+    assert short_name("소연작업자 (s@example.com)") == "소연작업자"
+    assert short_name("lee.long@example.com") == "lee.lo"
+    info = card_line({"name": "프로필 123 (s@example.com)", "worker": "", "kind": "run",
+                      "chat_title": "T129 작업", "recents": [{"title": f"T{i} 제목"} for i in range(1, 5)]})
+    assert "프로필" in info["text"]
+    assert "T3 제목" in info["tooltip"] and "T4 제목" not in info["tooltip"]
+    assert card_line({"kind": "working", "work": {"blocked": "PR 올림"}})["icon"] == "🔀"
+    assert card_line({"kind": "working", "work": {"doing": "검토 부탁"}})["icon"] == "🔍"
 
 
 def test_90_percent_warning_excluded_from_paused_close(qapp, tmp_path, monkeypatch):
@@ -574,7 +635,7 @@ def test_quota_hour_display_and_edit(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: (future_str, True))
         mgr.edit_quota_pause(["Profile 1"], "codex")
         p1 = mgr.profile_items()[0]
-        assert p1.text(4).endswith(" 18시")
+        assert p1.text(3).endswith(" 18시")
     finally:
         mgr.close()
 
@@ -950,7 +1011,7 @@ def test_antigravity_auth_url_records_once_when_not_paused(qapp, tmp_path, monke
         # 1) 안티그래비티 일시 중지 기록이 없으면 1주일 후 갱신 자동 기록
         mgr.on_texts({951: {"text": "Success", "chat": None, "clicked": None, "claude_tab": None, "url": auth_url}})
         p1 = mgr.profile_items()[0]
-        assert not p1.icon(5).isNull() and p1.text(5)[:2].isdigit()   # 회색 ⏸ 아이콘 + 날짜(12-13)
+        assert not p1.icon(4).isNull() and p1.text(4)[:2].isdigit()   # 회색 ⏸ 아이콘 + 날짜(12-13)
         recorded_iso = mgr.cfg["quota_pauses"]["antigravity"]["Profile 1"]
 
         # 2) 이미 더 빠른/유효한 기록이 있으면 덮어쓰지 않음
@@ -1067,29 +1128,29 @@ def test_inline_quota_edit_and_drag_fill(qapp, tmp_path, monkeypatch):
         p1, p2, p3 = items[0], items[1], items[2]
 
         # 1) 인라인 편집기로 날짜·시간 입력 후 Enter -> 저장
-        mgr.open_inline_quota_edit(p1, 4)
+        mgr.open_inline_quota_edit(p1, 3)
         ed = mgr._inline_editor
         assert ed is not None
         future_str = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d 16:00")
         ed.setText(future_str)
         ed.returnPressed.emit()
-        assert p1.text(4).endswith(" 16시")
+        assert p1.text(3).endswith(" 16시")
 
         # 2) 구글 시트식 드래그 일괄 채우기(p1 -> p3)
         between = mgr.tree._items_between(p1, p3)
         assert between == [p1, p2, p3]
-        mgr.apply_quota_fill(p1, between, 4)
-        assert p2.text(4) == p1.text(4)
-        assert p3.text(4) == p1.text(4)
+        mgr.apply_quota_fill(p1, between, 3)
+        assert p2.text(3) == p1.text(3)
+        assert p3.text(3) == p1.text(3)
 
         # 3) 빈칸을 인라인 편집으로 해제 후 드래그 -> 일괄 해제
-        mgr.open_inline_quota_edit(p1, 4)
+        mgr.open_inline_quota_edit(p1, 3)
         mgr._inline_editor.setText("")
         mgr._inline_editor.returnPressed.emit()
-        assert p1.text(4) == ""
-        mgr.apply_quota_fill(p1, between, 4)
-        assert p2.text(4) == ""
-        assert p3.text(4) == ""
+        assert p1.text(3) == ""
+        mgr.apply_quota_fill(p1, between, 3)
+        assert p2.text(3) == ""
+        assert p3.text(3) == ""
     finally:
         mgr.close()
 
@@ -1113,8 +1174,8 @@ def test_memo_accounts_and_codex_quota(qapp, tmp_path, monkeypatch):
 
         # 메모 계정도 Alt+클릭으로 코덱스 갱신일 토글·표시 가능
         monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.KeyboardModifier.AltModifier))
-        mgr.on_tree_click(m1, 4)
-        assert m1.text(4).startswith("⏸ ")
+        mgr.on_tree_click(m1, 3)
+        assert m1.text(3).startswith("⏸ ")
 
         # 이름 수정 및 삭제
         monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("gpt1-수정@example.com", True))

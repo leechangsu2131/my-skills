@@ -9,7 +9,10 @@
     python tools/pr_queue.py --merge 260 --name <내 이름>    # 안전 확인을 모두 통과하면 합침(--check 면 확인만)
 
 규칙(자세히는 docs/WORKER_GUIDE.md "서로 검토하고 합치기"):
-- 쓴 사람 ≠ 검토한 사람 ≠ 합치는 사람. 합칠 사람이 3시간 넘게 없으면 검토한 사람이 합쳐도 된다. 쓴 사람은 절대 못 합친다.
+- 쓴 사람 ≠ 검토·합치는 사람. 검토해서 통과면 검토한 사람이 그 자리에서 합친다(교사 결정 2026-12-17 — 사람 하나로 끝).
+- PR 설명에 `합치기: <이름>`(예: 작업반장이 모아 합칠 때)이 있으면 그 사람만 합친다.
+- 쉬운 일: 제목 `[쉬운 일]` 또는 설명 첫 줄들에 `쉬운 일` + 작은 변경(한 스킬 폴더·문서, 파일 6개·80줄 안, 시험 assert 안 지움)이면
+  쓴 사람이 검토 없이 스스로 합쳐도 된다(CI·충돌·개인정보·규칙 파일 확인은 그대로).
 - 검토는 PR 댓글 한 줄로 남긴다: `[검토:<이름>] 통과|고칠 것|교사 결정 — 내용`. 남의 브랜치에는 커밋하지 않는다.
 - 검토 뒤 새 커밋이 올라오면 그 검토는 낡은 것 → 다시 검토.
 - 이 도구가 합치기를 거절하는 경우(교사 PC·교사 결정으로 넘김): CI 가 아직이거나 실패, main 과 충돌, 검토 없음,
@@ -47,7 +50,10 @@ TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 TEACHER_MARK = "🛑"
 
 CLAIM_HOURS = 2      # '검토중' 표시가 이 시간 안이면 다른 작업자는 그 PR 을 건너뜀
-RELIEF_HOURS = 3     # 검토만 하고 합칠 사람이 이 시간 넘게 없으면 검토한 사람이 합쳐도 됨
+EASY_MAX_FILES = 6   # 쉬운 일(쓴 사람이 바로 합침) 상한 — 일지 파일은 세지 않음
+EASY_MAX_LINES = 80
+EASY_RE = re.compile(r"\[쉬운 일\]|^[ \t]*쉬운 일\b", re.M)
+MERGER_RE = re.compile(r"^[ \t]*합치기[ \t]*[:：][ \t]*([^\s,]+)", re.M)
 MAX_FILES = 40       # 이보다 큰 PR 은 교사 PC 가 합침
 # 작업자끼리 합칠 수 있는 브랜치 이름(WORKER_GUIDE 4: 목록에 없는 일은 feature/·fix/·docs/). proj/(큰 프로젝트)·help/ 등은 교사 PC 가 합침
 PEER_BRANCHES = ("task/", "fix/", "docs/", "feature/", "refactor/")
@@ -352,6 +358,41 @@ def path_blockers(files: list[dict]) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def easy_claimed(pr: Pr) -> bool:
+    """제목 `[쉬운 일]` 또는 설명 첫 5줄에 `쉬운 일`."""
+    return bool(EASY_RE.search(pr.title) or EASY_RE.search("\n".join(pr.body.splitlines()[:5])))
+
+
+def easy_blockers(pr: Pr) -> list[str]:
+    """쉬운 일 조건에서 벗어난 것(비면 쓴 사람이 검토 없이 합쳐도 됨)."""
+    why = []
+    files = [f for f in pr.files if not WORKLOG_RE.match(f["filename"].replace("\\", "/"))]
+    if len(files) > EASY_MAX_FILES:
+        why.append(f"파일 {len(files)}개(쉬운 일은 {EASY_MAX_FILES}개 안)")
+    lines = sum(int(f.get("changes") or 0) for f in files)
+    if lines > EASY_MAX_LINES:
+        why.append(f"바뀐 줄 {lines}(쉬운 일은 {EASY_MAX_LINES}줄 안)")
+    skills = set()
+    for f in files:
+        name = f["filename"].replace("\\", "/")
+        parts = name.split("/")
+        if parts[0] == "skills" and len(parts) > 2:
+            skills.add(parts[1])
+        elif not name.lower().endswith(".md"):
+            why.append(f"스킬 폴더 밖 코드({name})")
+    if len(skills) > 1:
+        why.append(f"스킬 {len(skills)}곳을 고침(쉬운 일은 한 곳)")
+    removed, _ = weakened_tests("\n".join(f"+++ b/{f['filename']}\n{f.get('patch') or ''}" for f in files))
+    if removed:
+        why.append(f"시험 assert {removed}줄을 지움")
+    return list(dict.fromkeys(why))
+
+
+def named_merger(pr: Pr) -> str | None:
+    m = MERGER_RE.search(pr.body)
+    return m.group(1) if m else None
+
+
 def merge_blockers(pr: Pr, me: str | None, tasks: str, now: datetime) -> list[str]:
     """합칠 수 없는 이유들(비면 합쳐도 됨). me 가 None 이면 '누가 합치든' 기준."""
     why = []
@@ -380,24 +421,22 @@ def merge_blockers(pr: Pr, me: str | None, tasks: str, now: datetime) -> list[st
     if not pr.authors:
         why.append("작성자를 알 수 없음(일지 docs/worklog/<이름>.md 가 PR 에 없고 '작업자: <이름>' 줄도 없음)")
     state, info = review_state(pr)
+    easy = easy_claimed(pr) and not easy_blockers(pr)
     if state == "teacher":
         why.append("교사 결정이 필요(🛑 또는 검토 댓글)")
     elif state == "changes":
         why.append(f"검토에서 고칠 것이 나옴 — {info}")
-    elif state == "need_review":
+    elif state == "need_review" and not (easy and (me is None or me in pr.authors)):
         why.append(f"통과 검토가 없음({info})")
     why += path_blockers(pr.files)
     if me:
-        if me in pr.authors:
-            why.append("내가 쓴 PR 은 내가 합치지 않아요")
-        elif state == "approved":
-            oks = approvals(pr)
-            others = [r for r in oks if r.reviewer != me]
-            if not others:                     # 검토한 사람이 나뿐
-                age = now - max(r.time for r in oks)
-                if age < timedelta(hours=RELIEF_HOURS):
-                    wait = RELIEF_HOURS - age.total_seconds() / 3600
-                    why.append(f"검토한 사람과 합치는 사람은 달라야 해요(다른 작업자가 없으면 {wait:.1f}시간 뒤 내가 합쳐도 됨)")
+        if me in pr.authors and not easy:
+            extra = f" — 쉬운 일이 아님: {'; '.join(easy_blockers(pr))}" if easy_claimed(pr) else \
+                " — 작은 일이면 PR 제목에 [쉬운 일]"
+            why.append("내가 쓴 PR 은 검토한 다른 사람이 합쳐요" + extra)
+        boss = named_merger(pr)
+        if boss and boss != me:
+            why.append(f"PR 설명에 '합치기: {boss}' — {boss} 가 모아서 합쳐요(검토만 남기기)")
     return why
 
 
@@ -413,6 +452,9 @@ def next_step(pr: Pr, tasks: str, now: datetime) -> str:
         return "🛑 교사 결정"
     if state == "changes":
         return f"🔴 작성자가 고칠 것 — {info}"
+    if state == "need_review" and easy_claimed(pr) and not easy_blockers(pr):
+        blockers = merge_blockers(pr, None, tasks, now)
+        return "✅ 쉬운 일 — 쓴 사람이 바로 합침" if not blockers else "쉬운 일 · 합치기 전 확인: " + "; ".join(blockers[:2])
     if state == "need_review":
         who = review_claimed_by(pr, None, now)
         return f"👀 {who} 가 검토 중" if who else "👀 검토할 사람 필요" + (f"({info})" if info != "검토 없음" else "")
@@ -429,10 +471,13 @@ def my_actions(prs: list[Pr], me: str, tasks: str, now: datetime) -> dict[str, l
         if me in pr.authors:
             if state == "changes" or pr.mergeable is False or pr.ci == "failure":
                 fix.append(pr)
+            elif easy_claimed(pr) and not merge_blockers(pr, me, tasks, now):
+                merge.append(pr)               # 쉬운 일은 쓴 사람이 바로 합침
             continue
         if state == "approved" and not merge_blockers(pr, me, tasks, now):
             merge.append(pr)
         elif (state == "need_review" and pr.trusted and pr.ci != "failure" and pr.mergeable is not False
+              and not (easy_claimed(pr) and not easy_blockers(pr))   # 쉬운 일은 검토가 필요 없음
               and not review_claimed_by(pr, me, now)):
             review.append(pr)
     return {"fix": fix, "merge": merge, "review": review}

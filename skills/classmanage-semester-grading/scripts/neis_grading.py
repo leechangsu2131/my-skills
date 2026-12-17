@@ -9,6 +9,7 @@
   python neis_grading.py comments --in 교과평어.md   [--subjects …] [--apply --confirm APPLY_NEIS]
   python neis_grading.py behavior --in 행동특성.md   [--apply --confirm APPLY_NEIS]
   python neis_grading.py creative --in 창체.md       [--apply --confirm APPLY_NEIS]
+  python neis_grading.py cumulative [--in 누가기록.md [--show] [--apply --confirm APPLY_NEIS]]   행동특성 누가기록(학생마다 날짜별 줄 추가)
 
 먼저 교사가 9222 Chrome(admin-neis-bot/launch_chrome.bat — 저장된 프로필 %LOCALAPPDATA%\\my-skills\\chrome-9222)에서 나이스에 로그인하고 해당 화면을 연다(메뉴 경로는 status 가 알려 줌).
 스크립트는 그 화면이 떠 있는 탭에만 붙고, 다른 탭·다른 업무 창은 건드리지 않는다(같은 Chrome 에서 다른 나이스 일이 돌 수 있음).
@@ -268,7 +269,7 @@ def search_conditions(tab: Tab, kind: str) -> dict:
       return out;""") or {}
 
 
-def save(tab: Tab, kind: str, button="btnSave", wait=25, app_id=None, ds_id=None) -> list[str]:
+def save(tab: Tab, kind: str, button="btnSave", wait=25, app_id=None, ds_id=None, refuse: str | None = None) -> list[str]:
     """저장 단추 → 확인창 '확인' → 완료 알림 '확인'. 데이터셋이 '고침 없음'이 되면 끝. 받은 메시지 목록을 돌려준다.
     SCREENS 에 없는 화면(교과학습발달상황 등)은 app_id·ds_id 로."""
     app = json.dumps(app_id or SCREENS[kind]["app"])
@@ -279,10 +280,17 @@ def save(tab: Tab, kind: str, button="btnSave", wait=25, app_id=None, ds_id=None
         time.sleep(1)
         seen = tab.js("return dialogs(false);") or []
         texty = [m for m in seen if m.split(":", 1)[-1].strip()]
+        if refuse and any(m.startswith("confirm") and re.search(refuse, m) for m in texty):
+            # 경고 확인창(예: 누가기록 날짜가 그 학생 결석일 — '확인이 필요합니다 … 그래도 저장하시겠습니까?')은 누르지 않는다(2026-12-16)
+            tab.js("""apps().forEach(a => { if (!a.app || !/app\\/cmn\\/confirm/.test(a.app.id)) return;
+              kids(a.getContainer()).some(c => { const v = String(c.value || c.text || '').trim(); if (c.type === 'button' && ['취소','아니오','아니요'].includes(v)) { c.click(); return true; } }); }); return 1;""")
+            time.sleep(1.5)
+            raise RefusedSave(" | ".join(texty))
         if texty:  # 글이 채워진 창만 누른다(빈 확인창을 누르면 저장 안 됨 — 2026-12-03)
             tab.js("dialogs(true); return 1;")
             msgs += texty
-            confirmed = confirmed or any(m.startswith("confirm") for m in texty)
+            # 누가기록(btnSaveStu)은 확인창 없이 '저장되었습니다' 알림만 뜬다(2026-12-16) — 그 알림도 저장 끝으로 본다
+            confirmed = confirmed or any(m.startswith("confirm") or "저장되었습니다" in m for m in texty)
             empty_for = 0
         elif seen and confirmed:  # 확인 뒤의 완료 알림 글이 끝내 비어 있으면 3초 뒤 닫는다
             empty_for += 1
@@ -300,6 +308,10 @@ def save(tab: Tab, kind: str, button="btnSave", wait=25, app_id=None, ds_id=None
     return msgs
 
 
+class RefusedSave(RuntimeError):
+    """저장 중 경고 확인창이 떠서 '취소'를 누름."""
+
+
 def backup(term: str, kind: str, data) -> Path:
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     return write_json(work_dir(term, "나이스_백업") / f"{stamp}_{kind}.json", data)
@@ -307,6 +319,167 @@ def backup(term: str, kind: str, data) -> Path:
 
 def limit_bytes(kind: str) -> int:
     return int(setting(f"LIMIT_{kind.upper()}", setting("LIMIT_BYTES", "1500")))
+
+
+# ─────────────────────────── 행동특성 누가기록 ───────────────────────────
+# [행동특성및종합의견] 화면(AMELS40101, m00) 안 '누가기록' 탭 = 내장 화면 m01. 따로 메뉴가 없다(all_neis_menus.json 에 없음, 2026-12-16).
+# 학생 목록 dsStu(grdStu) → 학생 줄을 고르면 그 학생 기록 dsGicRecStu(ghvrDevEnfcYmd 날짜 YYYYMMDD, ghvrDevCn 글).
+# 넣기: btnAdd(행추가) → 빈 새 줄에 setValue → btnSaveStu(학생별 저장). 1학기 2026-07 Selenium 스크립트로 36건 넣은 방식(ISSUE-003).
+CUM_APP = "edu/sw/els/sdl/bg/els_sdlbg00_m01"
+CUM_LINE = re.compile(r"^\s*-?\s*\((\d{1,2})\s*/\s*(\d{1,2})\)\s*(.+?)\s*$")
+
+
+def cum_open() -> Tab:
+    tab = open_own_tab()
+    open_menu(tab, SCREENS["behavior"]["menu_id"], SCREENS["behavior"]["app"])
+    if CUM_APP not in running_apps(tab):
+        tab.js(f"""const i = appOf({json.dumps(SCREENS['behavior']['app'])}); const tf = i.lookup('tabFolder');
+          tf.setSelectedTabItem(tf.getTabItems().find(t => String(t.text).trim() === '누가기록')); return 1;""")
+        for _ in range(20):
+            time.sleep(1)
+            if CUM_APP in running_apps(tab):
+                break
+        else:
+            raise SystemExit("누가기록 탭이 열리지 않았습니다 — 나이스에서 [행동특성및종합의견] > '누가기록' 탭을 눌러 주세요.")
+        time.sleep(2)
+        tab.js("dialogs(true); return 1;")
+    return tab
+
+
+def cum_students(tab: Tab) -> list[dict]:
+    rows = tab.js(f"""const m = appOf({json.dumps(CUM_APP)}); const s = m.lookup('dsStu');
+      if (s.getRowCount() === 0) {{ m.lookup('btnSearch').click(); await sleep(3000); dialogs(true); }}
+      return rowsOf(s, ['stuInvlNo', 'clsNo', 'stuFlnm']);""") or []
+    return [{"k": r["_i"], "no": str(r["clsNo"]).strip(), "name": clean_name(str(r["stuFlnm"] or "")), "id": r["stuInvlNo"]} for r in rows]
+
+
+def cum_rows(tab: Tab, stu: dict) -> list[dict]:
+    """학생 줄을 골라 그 학생 기록을 읽는다. 다른 학생 기록이 남아 있으면(아직 안 바뀜) 기다린다."""
+    return tab.js(f"""const m = appOf({json.dumps(CUM_APP)}); const d0 = m.lookup('dsGicRecStu');
+      if (d0.isModified()) return {{err: '저장하지 않은 고침'}};
+      m.lookup('grdStu').selectRows([{stu['k']}]);
+      for (let t = 0; t < 20; t++) {{ await sleep(400); dialogs(true); const d = m.lookup('dsGicRecStu');
+        const ids = rowsOf(d, ['stuInvlNo']).map(r => String(r.stuInvlNo));
+        if (t >= 3 && ids.every(x => x === {json.dumps(str(stu['id']))})) break; }}
+      return rowsOf(m.lookup('dsGicRecStu'), ['stuInvlNo', 'ghvrDevEnfcYmd', 'ghvrDevCn', 'regSn']);""", timeout_ms=60000)
+
+
+def cum_read_all(tab: Tab) -> list[dict]:
+    out = []
+    for stu in cum_students(tab):
+        rows = cum_rows(tab, stu)
+        if isinstance(rows, dict):
+            raise SystemExit(f"누가기록 화면에 {rows['err']}이 있습니다 — 화면에서 저장하거나 다시 [조회]해 주세요.")
+        out.append({**{k: stu[k] for k in ("no", "name")},
+                    "rows": [{"ymd": str(r["ghvrDevEnfcYmd"] or ""), "text": str(r["ghvrDevCn"] or "").strip()} for r in rows]})
+    return out
+
+
+def cum_targets(path: Path, term: str) -> tuple[dict, list[str]]:
+    """초안 `**N. 이름** [확인]` 아래 `- (M/D) 글` 줄들. 학기 해(2학기 1·2월은 다음 해)를 붙여 YYYYMMDD."""
+    year = int(term[:4])
+    want, skipped = {}, []
+    for b in parse_blocks(path.read_text(encoding="utf-8"), keep_lines=True):
+        items = []
+        for line in b["text"].splitlines():
+            m = CUM_LINE.match(line)
+            if m:
+                mo, dd = int(m.group(1)), int(m.group(2))
+                # 줄 끝 〔…〕 는 교사에게 보이는 출처 표시(예: 〔행발〕 = 기록에 없는 장면) — 나이스로 보내지 않는다(2026-12-16)
+                text = re.sub(r"\s*〔[^〕]*〕\s*$", "", m.group(3)).strip()
+                ymd = f"{year + (1 if mo < 3 else 0)}{mo:02d}{dd:02d}"
+                if "⇒" in text:  # 이미 나이스에 있는 줄 고치기: `- (M/D) 옛 글 ⇒ [(M/D)] 새 글` (2026-12-16, 다른 학생 이름 빼기·결석일 날짜 바꾸기)
+                    old, new = (x.strip() for x in text.split("⇒", 1))
+                    nd = re.match(r"^\((\d{1,2})\s*/\s*(\d{1,2})\)\s*(.+)$", new)
+                    new_ymd = f"{year + (1 if int(nd.group(1)) < 3 else 0)}{int(nd.group(1)):02d}{int(nd.group(2)):02d}" if nd else ymd
+                    items.append({"ymd": new_ymd, "text": nd.group(3).strip() if nd else new, "old": old, "old_ymd": ymd})
+                else:
+                    items.append({"ymd": ymd, "text": text})
+        if not items:
+            continue
+        if b.get("confirmed"):
+            want[str(b["no"])] = {"name": b["name"], "items": items}
+        else:
+            skipped.append(f"{b['no']}번")
+    return want, skipped
+
+
+def cmd_cumulative(args, term):
+    tab = cum_open()
+    now = cum_read_all(tab)
+    if not args.input:
+        p = backup(term, "read_cumulative", now)
+        L = [f"# 나이스 행동특성 누가기록 ({datetime.now():%Y-%m-%d %H:%M} 읽음)", ""]
+        for s in now:
+            L += [f"**{s['no']}. {s['name']}**"] + [f"- ({int(r['ymd'][4:6])}/{int(r['ymd'][6:])}) {r['text']}" for r in s["rows"]] + [""]
+        p.with_suffix(".md").write_text("\n".join(L), encoding="utf-8")
+        log(f"[읽음] {len(now)}명 · {sum(len(s['rows']) for s in now)}건 → {p.with_suffix('.md')}")
+        return
+    want, skipped = cum_targets(args.input, term)
+    if skipped:
+        log(f"[건너뜀] [확인] 없는 학생: {', '.join(skipped)}")
+    plan = []
+    for s in now:
+        w = want.get(s["no"])
+        if not w or (args.nos and s["no"] not in args.nos):
+            continue
+        if clean_name(w["name"]) != s["name"]:
+            raise SystemExit(f"{s['no']}번 이름이 다릅니다(초안 {w['name']} / 나이스 {s['name']}) — 멈춤")
+        have = {(r["ymd"], r["text"]) for r in s["rows"]}
+        fixes = [i for i in w["items"] if i.get("old") and (i["ymd"], i["text"]) not in have]
+        for i in fixes:
+            if (i["old_ymd"], i["old"]) not in have:
+                raise SystemExit(f"{s['no']}번 {i['ymd']} 고칠 옛 글이 나이스에 없습니다 — 글자 그대로 적었는지 확인(멈춤)")
+        add = fixes + [i for i in w["items"] if not i.get("old") and (i["ymd"], i["text"]) not in have]
+        for i in add:
+            if i.get("old"):
+                continue
+            if any(r["ymd"] == i["ymd"] for r in s["rows"]):
+                log(f"  ⚠ {s['no']}번 {i['ymd']} 같은 날 다른 글이 이미 있음 — 그래도 한 줄 더 넣음")
+        if add:
+            plan.append((s, add))
+    log(f"[미리보기] 넣을 학생 {len(plan)}명 · {sum(len(a) for _, a in plan)}건 (이미 같은 글이 있는 줄은 건너뜀)")
+    for s, add in plan:
+        for i in add:
+            log(f"  {s['no']:>2}번 {i['ymd']} {'고침' if i.get('old') else '추가'} ({len(i['text'])}자)" + (f" {i['text']}" if args.show else ""))
+    if not args.apply or not plan:
+        return
+    backup(term, "cumulative", now)
+    studs = {st["no"]: st for st in cum_students(tab)}
+    bad = []
+    for s, add in plan:
+        st = studs[s["no"]]
+        if isinstance(cum_rows(tab, st), dict):
+            raise SystemExit("누가기록 화면에 저장하지 않은 고침이 있습니다 — 멈춤")
+        for i in [i for i in add if i.get("old")]:
+            ok = tab.js(f"""const m = appOf({json.dumps(CUM_APP)}); const d = m.lookup('dsGicRecStu'); let hit = -1;
+              for (let k = 0; k < d.getRowCount(); k++) if (String(d.getValue(k, 'ghvrDevEnfcYmd')) === {json.dumps(i['old_ymd'])} && String(d.getValue(k, 'ghvrDevCn') || '').trim() === {json.dumps(i['old'], ensure_ascii=False)}) hit = k;
+              if (hit < 0) return false; d.setValue(hit, 'ghvrDevEnfcYmd', {json.dumps(i['ymd'])}); d.setValue(hit, 'ghvrDevCn', {json.dumps(i['text'], ensure_ascii=False)}); m.lookup('grdGicRecStu').redraw(); return true;""")
+            if not ok:
+                tab.js(f"const m = appOf({json.dumps(CUM_APP)}); m.lookup('dsGicRecStu').revert(); m.lookup('grdGicRecStu').redraw(); return 1;")
+                raise SystemExit(f"{s['no']}번 고칠 줄을 화면에서 못 찾아 되돌리고 멈춥니다.")
+        for i in [i for i in add if not i.get("old")]:
+            ok = tab.js(f"""const m = appOf({json.dumps(CUM_APP)}); const d = m.lookup('dsGicRecStu'); const n0 = d.getRowCount();
+              m.lookup('btnAdd').click(); await sleep(600); dialogs(true);
+              let r = -1; for (let k = d.getRowCount() - 1; k >= 0; k--) if (!String(d.getValue(k, 'ghvrDevCn') || '') && d.getRowState(k) === 2) {{ r = k; break; }}
+              if (r < 0 || d.getRowCount() !== n0 + 1) return false;
+              d.setValue(r, 'ghvrDevEnfcYmd', {json.dumps(i['ymd'])}); d.setValue(r, 'ghvrDevCn', {json.dumps(i['text'], ensure_ascii=False)});
+              m.lookup('grdGicRecStu').redraw(); return true;""")
+            if not ok:
+                tab.js(f"const m = appOf({json.dumps(CUM_APP)}); m.lookup('dsGicRecStu').revert(); m.lookup('grdGicRecStu').redraw(); return 1;")
+                raise SystemExit(f"{s['no']}번 행 추가가 예상과 달라 되돌리고 멈춥니다.")
+        try:
+            msgs = save(tab, "behavior", button="btnSaveStu", app_id=CUM_APP, ds_id="dsGicRecStu", refuse=r"확인이 필요|그래도 저장")
+        except RefusedSave as e:
+            tab.js(f"const m = appOf({json.dumps(CUM_APP)}); m.lookup('dsGicRecStu').revert(); m.lookup('grdGicRecStu').redraw(); return 1;")
+            raise SystemExit(f"{s['no']}번 저장 중 나이스 경고 — 취소하고 되돌림(그 학생 줄은 안 들어감):\n  {e}\n  날짜를 그 학생이 출석한 날로 바꾼 뒤 다시 실행하세요.")
+        after = cum_rows(tab, st)
+        got = {(r["ghvrDevEnfcYmd"], str(r["ghvrDevCn"]).strip()) for r in (after if isinstance(after, list) else [])}
+        miss = [i for i in add if (i["ymd"], i["text"]) not in got]
+        log(f"  {s['no']:>2}번 {len(add) - len(miss)}/{len(add)} {'✅' if not miss else '❌'} {' | '.join(msgs)[:160]}")
+        if miss:
+            bad.append(s["no"])
+    log("[끝] 다시 읽어 모두 확인 ✅" if not bad else f"[끝] 다시 읽었을 때 빠진 학생: {', '.join(bad)} ❌")
 
 
 # ─────────────────────────── 과목 바꾸기 ───────────────────────────
@@ -482,8 +655,21 @@ def row_name(r: dict) -> str:
     return clean_name(next((r[c] for c in NAME_COLS if r.get(c)), ""))
 
 
+_ROSTER_NO: dict | None = None
+
+
 def row_no(r: dict):
-    return next((r[c] for c in NO_COLS if r.get(c) not in (None, "")), "")
+    """반 번호. 학기말종합의견(scres10) dsMain 에는 번호 칸이 없어(stuInvlNo 는 학생 고유 번호) 명단에서 이름으로 찾는다."""
+    no = next((r[c] for c in NO_COLS if r.get(c) not in (None, "")), "")
+    if no != "":
+        return no
+    global _ROSTER_NO
+    if _ROSTER_NO is None:
+        try:
+            _ROSTER_NO = {s["name"]: s["no"] for s in load_roster()}
+        except Exception:
+            _ROSTER_NO = {}
+    return _ROSTER_NO.get(row_name(r), "")
 
 
 def text_targets(kind: str, path: Path, unconfirmed: list | None = None) -> dict:
@@ -1060,6 +1246,12 @@ def main():
     p.add_argument("--no", required=True)
     p.add_argument("--apply", action="store_true")
     p.add_argument("--confirm", default="")
+    p = sub.add_parser("cumulative", help="행동특성 누가기록: --in 없으면 읽기(백업), --in 초안\\누가기록.md 면 [확인] 학생의 새 줄 미리보기·저장")
+    p.add_argument("--in", dest="input", type=Path)
+    p.add_argument("--nos", nargs="*", help="이 번호 학생만(처음엔 한 명으로 저장을 확인)")
+    p.add_argument("--show", action="store_true")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--confirm", default="")
     p = sub.add_parser("attendance", help="★ 성적처리 전에 먼저: 결석신고서·체험학습 vs 일일출결 대조(출결_대조.md), --apply 면 빈 칸에만 넣음")
     p.add_argument("--upto", help="이 날짜까지만(기본 오늘, YYYY-MM-DD)")
     p.add_argument("--include-pending", action="store_true", help="결재 진행 중인 신청서 날도 넣기(기본은 완결만)")
@@ -1074,7 +1266,7 @@ def main():
     except ImportError:
         raise SystemExit("먼저: python -m pip install websocket-client")
     {"status": cmd_status, "open": cmd_open, "items": cmd_items, "read": cmd_read, "levels": cmd_levels, "prev": cmd_prev,
-     "prev-report": cmd_prev_report, "attendance": cmd_attendance}.get(
+     "prev-report": cmd_prev_report, "attendance": cmd_attendance, "cumulative": cmd_cumulative}.get(
         args.cmd, lambda a, t: cmd_text(a.cmd, a, t))(args, term)
 
 

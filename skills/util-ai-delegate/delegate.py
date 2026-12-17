@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import sqlite3
+import base64
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -41,6 +43,318 @@ def _paths():
     return root, root / "state.json"
 
 
+def _app_home():
+    return Path.home() / ".codex"
+
+
+def _app_threads():
+    """Codex 앱 대화 목록(최근 것부터) — ~/.codex/state_*.sqlite 의 threads 표, 읽기만."""
+    databases = sorted(_app_home().glob("state_*.sqlite"), key=lambda p: _state_number(p), reverse=True)
+    for db in databases:
+        try:
+            conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute("SELECT id, rollout_path, cwd, title, updated_at FROM threads WHERE archived=0 ORDER BY updated_at DESC").fetchall()
+            conn.close()
+            return [{**dict(row), "rollout_path": _clean_win_path(row["rollout_path"]), "cwd": _clean_win_path(row["cwd"])} for row in rows]
+        except (sqlite3.Error, OSError):
+            continue
+    return []
+
+
+def _state_number(path):
+    match = re.search(r"state_(\d+)", path.name)
+    return int(match.group(1)) if match else -1
+
+
+def _clean_win_path(value):
+    return value[4:] if isinstance(value, str) and value.startswith("\\\\?\\") else value
+
+
+def _rollout_len(rollout):
+    try:
+        return len(Path(rollout).read_text(encoding="utf-8", errors="replace").splitlines())
+    except OSError:
+        return 0
+
+
+def _thread_state(rollout, skip=0):
+    """대화의 마지막 모양. skip 이 있으면 그 줄 뒤(이번 실행이 새로 쓴 것)만 본다 — 앞의 끊김 기록을 다시 읽지 않게."""
+    events = []
+    try:
+        lines = Path(rollout).read_text(encoding="utf-8", errors="replace").splitlines()[skip:]
+    except OSError:
+        return "오류", "rollout 파일을 읽을 수 없습니다"
+    for line in lines:
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if obj.get("type") != "event_msg":
+            continue
+        payload = obj.get("payload") or {}
+        typ = payload.get("type")
+        if typ in ("task_started", "task_complete", "turn_aborted"):
+            err = payload.get("error") or {}
+            error = err.get("message", "") if isinstance(err, dict) else str(err)
+            events.append((typ, error, obj.get("timestamp") or obj.get("time")))
+    if not events:
+        return ("새 기록 없음" if skip else "오류"), "마지막 작업 상태를 찾을 수 없습니다"
+    typ, error, stamp = events[-1]
+    if typ == "task_started":
+        try:
+            started = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            if datetime.now(timezone.utc) - started.astimezone(timezone.utc) > timedelta(minutes=30):
+                return "멈춤", ""
+        except (ValueError, TypeError, AttributeError):
+            pass
+        return "도는 중", ""
+    if typ == "turn_aborted":
+        return "오류", error
+    if any(term in error.lower() for term in ("usage limit", "try again", "rate limit", "429")):
+        return "사용량 끊김", error
+    return "끝남", error
+
+
+def _id_email(auth_path):
+    try:
+        token = json.loads(Path(auth_path).read_text(encoding="utf-8")).get("tokens", {}).get("id_token", "")
+        part = token.split(".")[1]
+        payload = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        return payload.get("email") or "이메일 모름"
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return "이메일 모름"
+
+
+def _switch_app_account(name):
+    root, _ = _paths()
+    app = _app_home()
+    source = root / "accounts" / "codex" / name / "auth.json"
+    target = app / "auth.json"
+    if not source.is_file():
+        raise ValueError(f"계정 인증 파일이 없습니다: {name}")
+    backup = root / "app-auth"
+    backup.mkdir(parents=True, exist_ok=True)
+    original = backup / "original.json"
+    if not original.exists() and target.exists():
+        shutil.copy2(target, original)
+    same = target.exists() and target.read_bytes() == source.read_bytes()
+    if not same and target.exists():
+        shutil.copy2(target, backup / f"before-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.json")
+    old = target.read_bytes() if target.exists() else None
+    try:
+        if not same:
+            shutil.copy2(source, target)
+    except OSError:
+        if old is not None:
+            target.write_bytes(old)
+        raise
+    state = _state()
+    state["app_account"] = name
+    _save(state)
+    print(f"앱 계정: {name}({_id_email(target)}) — 열려 있는 Codex 앱은 다시 열어야 바뀐 계정을 쓸 수 있음")
+    return 0
+
+
+def _app_continue(args):
+    threads = _app_threads()
+    thread = None
+    if args.thread:
+        thread = next((t for i, t in enumerate(threads, 1) if t["id"] == args.thread or str(i) == args.thread), None)
+    else:
+        for t in threads:
+            text = (str(t.get("title") or "") + " " + _first_user_text(t.get("rollout_path"))).lower()
+            if any(word in text for word in ("foreman", "작업반장", "한바퀴")):
+                thread = t
+                break
+    if not thread:
+        raise ValueError("이어갈 대화를 찾을 수 없습니다.")
+    state_name, err = _thread_state(thread["rollout_path"])
+    if state_name == "도는 중":
+        print("앱에서 대화가 도는 중이라 이어 쓰지 않았습니다.")
+        return 2
+    if state_name not in ("사용량 끊김", "끝남", "멈춤"):
+        raise ValueError(f"대화 상태를 확인할 수 없습니다: {state_name}")
+    prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig") if args.prompt_file else args.prompt
+    if not prompt:
+        raise ValueError("프롬프트가 비어 있습니다.")
+    state = _state()
+    current = _current_app_account(state)
+    name = args.account or current
+    app_auth = _app_home() / "auth.json"
+    if state_name == "사용량 끊김" and not args.account and not args.dry_run:   # 지금 앱 계정이 막힌 것 — 언제 풀리는지 적어 둠
+        entry = state["codex"].get(current) or {}
+        entry["paused_until"] = _resume_time(err, "codex").isoformat(timespec="seconds")
+        _save_entry("codex", current, entry)
+        state = _state()
+    candidates = [name] if args.account or state_name != "사용량 끊김" else []
+    if args.switch and not args.account:
+        candidates += _next_accounts(state, current, exclude=candidates)[:5]
+    if not candidates:
+        print("사용량 끊김 — 지금 앱 계정은 막힘. --switch 로 다음 계정, 또는 --account 이름")
+        return 3
+    if args.dry_run:
+        print(f"대화: {thread.get('title') or thread['id']} / 상태: {state_name} / 지금 앱 계정: {current} / 쓸 계정 순서: {', '.join(candidates)}")
+        print(f"명령: codex exec resume {thread['id']} {prompt[:80]}")
+        if args.restart_app:
+            print("앱: 켜져 있으면 끄고 이어 쓴 뒤 다시 켬")
+        return 0
+    cwd = Path(thread.get("cwd") or "")
+    if not cwd.is_dir():
+        cwd = Path(__file__).resolve().parents[2]
+    if args.restart_app:
+        busy = [t for t in threads[:15] if t["id"] != thread["id"] and _thread_state(t["rollout_path"])[0] == "도는 중"]
+        if busy:   # 앱을 끄면 그 일이 끊긴다
+            print(f"앱에서 다른 대화가 도는 중이라 앱을 끄지 않음: {busy[0].get('title') or busy[0]['id']}")
+            return 2
+        closed = _quit_app()
+        try:
+            return _continue_loop(args, thread, candidates, current, prompt, cwd)
+        finally:
+            if closed:
+                _start_app()
+    return _continue_loop(args, thread, candidates, current, prompt, cwd)
+
+
+def _continue_loop(args, thread, candidates, current, prompt, cwd):
+    for account in candidates:
+        if account != current:
+            _switch_app_account(account)
+        env = os.environ.copy()
+        env["CODEX_HOME"] = str(_app_home())
+        before = _rollout_len(thread["rollout_path"])
+        out = tempfile.NamedTemporaryFile(prefix="delegate-continue-", delete=False)
+        out.close()
+        cmd = [_exe("codex", _env_values()), "exec", "resume", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-o", out.name, thread["id"], "-" if len(prompt) > 7000 else prompt]
+        code, stdout, stderr = _run_process("codex", cmd, env, cwd, args.timeout, prompt if len(prompt) > 7000 else None)
+        try:
+            answer = Path(out.name).read_text(encoding="utf-8", errors="replace")
+        finally:
+            Path(out.name).unlink(missing_ok=True)
+        kind = _failure_kind("codex", code, stderr + stdout, answer)
+        latest_state, latest_error = _thread_state(thread["rollout_path"], skip=before)
+        if "active writer" in (stderr + stdout):   # 앱(VS Code Codex 패널·데스크톱)이 이 대화를 열어 두고 있음 — 계정 탓 아님
+            print("이어 쓰지 못함: Codex 앱이 이 대화를 열어 두고 있음(active writer). 앱에서 다른 대화로 옮기거나 "
+                  "Codex 패널·앱을 닫은 뒤 다시 — 또는 앱에서 직접 '이어서'(계정은 이미 바꿔 둠, 앱을 다시 열면 그 계정).")
+            return 4
+        if latest_state == "새 기록 없음" and kind != "quota":   # 대화에 한 줄도 못 씀 — 계정 탓이 아닐 수 있으니 까닭을 보이고 멈춤
+            print(f"이어 쓰지 못함(계정 {account}, 종료 {code}): {(stderr or stdout).strip()[-400:]}")
+            return code or 1
+        if kind == "quota" or latest_state == "사용량 끊김":
+            entry = _state()["codex"].get(account, {})
+            entry["paused_until"] = _resume_time(latest_error or stderr + stdout, "codex").isoformat(timespec="seconds")
+            print(f"계정 {account}: 사용량 끊김 — {(latest_error or stderr).strip()[-160:]}")
+            _save_entry("codex", account, entry)
+            if not args.switch:
+                print("사용량 끊김 — --switch 로 다음 계정")
+                return 3
+            continue
+        entry = _state()["codex"].get(account) or {}
+        entry["last_used"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        _save_entry("codex", account, entry)
+        print(f"끝 — {thread.get('title') or thread['id']} / 계정 {account} / {latest_state}\n{answer.strip()[-300:]}")
+        return code
+    print("사용 가능한 다음 계정이 없습니다.")
+    return 3
+
+
+CODEX_APP_ID = "OpenAI.Codex_2p2nqsd0c76g0!App"
+
+
+def _ps(command, timeout=30):
+    try:
+        return subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout, creationflags=0x08000000 if os.name == "nt" else 0).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _quit_app():
+    """Codex 데스크톱 앱을 완전히 끈다 — 창만 닫으면 트레이에 남아 대화를 붙잡는다(active writer). 켜져 있었으면 True."""
+    pids = _ps("Get-Process | Where-Object { $_.Path -like '*\\WindowsApps\\OpenAI.Codex_*' } | ForEach-Object { $_.Id }").split()
+    if not pids:
+        return False
+    _ps("Get-Process | Where-Object { $_.Path -like '*\\WindowsApps\\OpenAI.Codex_*' } | Stop-Process -Force")
+    for _ in range(20):
+        if not _ps("Get-Process | Where-Object { $_.Path -like '*\\WindowsApps\\OpenAI.Codex_*' } | Select-Object -First 1 -ExpandProperty Id").strip():
+            break
+        time.sleep(0.5)
+    print("앱: Codex 앱을 껐음(이어 쓴 뒤 다시 켬)")
+    return True
+
+
+def _start_app():
+    app_id = _ps("(Get-StartApps | Where-Object { $_.AppID -like 'OpenAI.Codex_*!App' } | Select-Object -First 1).AppID").strip() or CODEX_APP_ID
+    _ps(f"Start-Process 'shell:AppsFolder\\{app_id}'")
+    print("앱: Codex 앱을 다시 켰음 — 그 대화에 이어 쓴 내용이 보임")
+
+
+def _current_app_account(state):
+    """지금 앱(~/.codex)에 로그인된 계정 이름 — 로그인 파일의 이메일로 찾는다(선생님이 앱에서 직접 바꿔도 맞게). 못 찾으면 'default'."""
+    root, _ = _paths()
+    email = _id_email(_app_home() / "auth.json")
+    if email != "이메일 모름":
+        for n in state["codex"]:
+            if n != "default" and _id_email(root / "accounts" / "codex" / n / "auth.json") == email:
+                return n
+    return "default"
+
+
+def _next_accounts(state, current, exclude=()):
+    """앱 계정으로 바꿔 쓸 Codex 계정(막힘·로그인 필요·지금 앱 계정과 같은 이메일 빼고, 오래 안 쓴 것부터)."""
+    root, _ = _paths()
+    now_email = _id_email(_app_home() / "auth.json")
+    out = []
+    for n, e in state["codex"].items():
+        if n in ("default", current) or n in exclude or e.get("status") == "login" or _is_paused("codex", n, e):
+            continue
+        auth = root / "accounts" / "codex" / n / "auth.json"
+        if not auth.is_file() or (now_email != "이메일 모름" and _id_email(auth) == now_email):
+            continue
+        out.append(n)
+    return sorted(out, key=lambda n: state["codex"][n].get("last_used") or "")
+
+
+def _app_account(args):
+    """앱 계정 보기·바꾸기·되돌리기."""
+    root, _ = _paths()
+    state = _state()
+    if args.restore:
+        original = root / "app-auth" / "original.json"
+        if not original.is_file():
+            raise ValueError("되돌릴 원래 앱 계정 백업이 없습니다(바꾼 적 없음).")
+        shutil.copy2(original, _app_home() / "auth.json")
+        state["app_account"] = "default"
+        _save(state)
+        print(f"앱 계정: 원래대로({_id_email(_app_home() / 'auth.json')}) — 열려 있는 Codex 앱은 다시 열어야 함")
+        return 0
+    if args.next or args.name:
+        name = args.name
+        if args.next:
+            current = _current_app_account(state)
+            usable = _next_accounts(state, current)
+            if not usable:
+                raise ValueError("바꿀 수 있는 Codex 계정이 없습니다(모두 막힘·로그인 필요).")
+            name = usable[0]
+        if name not in state["codex"]:
+            raise ValueError(f"등록되지 않은 계정입니다: codex/{name}")
+        return _switch_app_account(name)
+    print(f"앱 계정: {_current_app_account(state)}({_id_email(_app_home() / 'auth.json')})")
+    return 0
+
+
+def _first_user_text(rollout):
+    try:
+        for line in Path(rollout).read_text(encoding="utf-8", errors="replace").splitlines():
+            obj = json.loads(line)
+            payload = obj.get("payload") or {}
+            if obj.get("type") == "event_msg" and payload.get("type") == "user_message":
+                return str(payload.get("message", ""))[:500]
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
 def _env_values():
     try:
         return env_values(SKILL)
@@ -61,6 +375,9 @@ def _state():
             state[engine].update({name: _account_entry(value) for name, value in entries.items()
                                   if isinstance(name, str) and isinstance(value, dict)})
         state[engine].setdefault("default", dict(DEFAULT_STATE[engine]["default"]))
+    app = raw.get("app_account") if isinstance(raw, dict) else None   # Codex 앱(~/.codex)에 지금 끼운 계정(continue·app-account)
+    if isinstance(app, str) and app:
+        state["app_account"] = app
     return state
 
 
@@ -536,8 +853,11 @@ def _run(args):
             if not _agy_started_today(entry):   # 새 계정을 여는 것은 오늘 몫 안에서만
                 opened_today = sum(_agy_started_today(state["agy"][n]) for n in usable)
                 if opened_today >= per_day:
-                    print(f"agy/{name}: 오늘 안티그래비티 몫(계정 {per_day}개) 다 씀 — 내일 다시", file=sys.stderr)
-                    continue
+                    # 하루 몫은 막는 벽이 아니라 경고(교사 결정 2026-12-15 "경고 정도만 하고 내가 괜찮다 하면 더 써도 된다")
+                    if not getattr(args, "over_daily", False):
+                        print(f"⚠ agy/{name}: 오늘 안티그래비티 몫(계정 {per_day}개) 다 씀 — 선생님께 여쭤 괜찮다 하시면 --over-daily 를 붙여 다시", file=sys.stderr)
+                        continue
+                    print(f"⚠ agy/{name}: 오늘 몫(계정 {per_day}개)을 넘겨 새 계정을 엶(--over-daily, 선생님 허락)", file=sys.stderr)
             limits = _read_agy_limits(name)   # 쓰기 전에 남은 양을 본다
             if limits:
                 entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
@@ -767,13 +1087,34 @@ def _chrome_profile_for(email):
     return None
 
 
+def _uia_python(vals):
+    """클리커를 돌릴 Python — .env UIA_PYTHON, C:\\Python313, 이 PC 에 깔린 Python 중 uiautomation 이 들어 있는 첫 것.
+    PC 마다 Python 위치가 달라 C:\\Python313 이 없는 PC 에선 클리커가 조용히 안 떴다(ISSUE-012)."""
+    local = Path(os.environ.get("LOCALAPPDATA", ""))
+    cands = [_setting("UIA_PYTHON", vals), r"C:\Python313\python.exe",
+             *sorted(map(str, local.glob("Programs/Python/Python3*/python.exe")), reverse=True),
+             *sorted(map(str, Path("C:/").glob("Python3*/python.exe")), reverse=True)]
+    for py in dict.fromkeys(c for c in cands if c):
+        if not Path(py).is_file():
+            continue
+        try:
+            ok = subprocess.run([py, "-c", "import uiautomation"], capture_output=True, timeout=30).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        if ok:
+            return py
+    return None
+
+
 def _start_clicker(email, profile, login_proc):
     """login_clicker.py 를 uiautomation 있는 Python 으로 띄워 '계속'·계정 고르기·비밀번호를 대신 누른다.
     profile 이 None 이면 메모 계정(게스트 창): 이메일·비밀번호·메일 코드까지(--memo).
     전화번호 화면이면 로그인 대기를 끊는다(clicker 종료 코드 2)."""
     vals = _env_values()
-    py = _setting("UIA_PYTHON", vals) or r"C:\Python313\python.exe"
-    if not Path(py).is_file():
+    py = _uia_python(vals)
+    if not py:
+        print("클리커를 못 띄움: uiautomation 이 든 Python 을 이 PC 에서 못 찾음 — 로그인 단추를 사람이 눌러야 함"
+              "(`pip install uiautomation` 또는 .env UTIL_AI_DELEGATE__UIA_PYTHON)", flush=True)
         return None
     env = os.environ.copy()
     local = email.split("@")[0].upper().replace(".", "_").replace("-", "_")
@@ -883,6 +1224,19 @@ def _unavailable(engine, email, folder):
     return any(service in (options.get(k) or {}).get("unavailable_services", []) for k in keys)
 
 
+def _fill_agy_limits(name):
+    """새로 등록한 안티그래비티 계정의 남은 %를 읽어 적고 크롬 프로필 매니저 칸도 맞춘다(add·add-all 공통)."""
+    limits = _read_agy_limits(name)
+    if not limits:
+        return
+    entry = _state()["agy"][name]
+    entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
+    if limits["used_percent"] >= AGY_SPENT:
+        entry["paused_until"] = limits["resets_at"]
+    _save_entry("agy", name, entry)
+    _sync_manager("agy", entry)
+
+
 def _add_all(engine):
     """x 안 된, 아직 등록 안 된 크롬 계정을 하나씩 로그인시키고 짧게 시험해 남은 %를 채운다."""
     if engine == "agy":  # default(지금 로그인된 계정)의 이메일을 채워 같은 계정을 또 등록하지 않게
@@ -916,14 +1270,7 @@ def _add_all(engine):
         if code != 0:
             continue
         if engine == "agy":   # 시험 실행은 '오늘 연 계정'으로 세어지고 양도 쓴다 → 남은 %만 읽는다
-            limits = _read_agy_limits(name)
-            if limits:
-                entry = _state()["agy"][name]
-                entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
-                if limits["used_percent"] >= AGY_SPENT:
-                    entry["paused_until"] = limits["resets_at"]
-                _save_entry("agy", name, entry)
-                _sync_manager("agy", entry)
+            _fill_agy_limits(name)
         else:
             main(["run", "--engine", engine, "--account", name, "--timeout", "180", "Reply with exactly: OK"])
     _accounts()
@@ -996,6 +1343,20 @@ def main(argv=None):
     run.add_argument("--full", action="store_true", help="보호 장치 없이 실행(9222 Chrome·네트워크·PC 명령)")
     run.add_argument("--timeout", type=int, default=1800)
     run.add_argument("--prompt-file")
+    run.add_argument("--over-daily", action="store_true", help="안티그래비티 하루 몫(새로 여는 계정 수)을 넘겨도 씀 — 선생님이 괜찮다 한 때만")
+    cont = sub.add_parser("continue", help="Codex 앱 대화(기본: 최근 작업반장)에 이어 쓰기 — 사용량 끊기면 --switch 로 앱 계정 바꿔 다시")
+    cont.add_argument("--thread", help="대화 id 또는 목록 번호")
+    cont.add_argument("--prompt")
+    cont.add_argument("--prompt-file")
+    cont.add_argument("--switch", action="store_true")
+    cont.add_argument("--account")
+    cont.add_argument("--timeout", type=int, default=3600)
+    cont.add_argument("--dry-run", action="store_true")
+    cont.add_argument("--restart-app", action="store_true", help="Codex 앱이 대화를 붙잡고 있으면(active writer) 앱을 끄고 이어 쓴 뒤 다시 켬")
+    appacc = sub.add_parser("app-account", help="Codex 앱 로그인 계정 보기·바꾸기(--next)·되돌리기(--restore)")
+    appacc.add_argument("name", nargs="?")
+    appacc.add_argument("--next", action="store_true")
+    appacc.add_argument("--restore", action="store_true")
     acc = sub.add_parser("accounts")
     acc.add_argument("--refresh", action="store_true", help="안티그래비티 계정마다 `agy usage` 로 남은 % 새로 읽기")
     add = sub.add_parser("add")
@@ -1028,11 +1389,20 @@ def main(argv=None):
             if args.timeout < 1:
                 raise ValueError("--timeout은 1 이상이어야 합니다.")
             return _run(args)
+        if args.command == "continue":
+            if not args.prompt and not args.prompt_file:
+                raise ValueError("--prompt 또는 --prompt-file 이 필요합니다(예: --prompt 이어서).")
+            return _app_continue(args)
+        if args.command == "app-account":
+            return _app_account(args)
         if args.command == "accounts":
             _accounts(args.refresh)
             return 0
         if args.command == "add":
-            return _login(args.engine, args.name, args.email)
+            code = _login(args.engine, args.name, args.email)
+            if code == 0 and args.engine == "agy":   # add-all 처럼 남은 %·매니저 칸까지(12-15 새 프로필 만들기)
+                _fill_agy_limits(args.name)
+            return code
         if args.command == "add-all":
             return _add_all(args.engine)
         if args.command == "relogin":

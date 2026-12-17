@@ -10,6 +10,8 @@ metadata:
 
 # Google 계정 프로필 사진과 Chrome 프로필 관리
 
+> **이 PC 의 일상 Chrome 에 학교 계정(google.env '학생<번호>') 프로필을 새로 만들 때는** util-chrome-profiles 의 `python new_profile.py <번호>` 를 쓴다 — 같은 `google.env` 로 Chrome 로그인, 이 스킬의 사진 바꾸기(개인 정보 → 프로필 사진 → 기기에서 업로드 → 프로필 사진으로 저장), util-ai-delegate 안티그래비티 등록까지 한 번에 한다(2026-12-15, util-chrome-profiles ISSUE-109). 아래 절차는 따로 만든 사용자 데이터 폴더에서 한 계정씩 다룰 때.
+
 학생 Google 계정마다 Chrome 프로필을 별도로 만들고, 선택한 사진을 해당 Google 계정의 프로필 사진으로 설정한다. Google 계정 사진과 Chrome 프로필 아이콘은 서로 다른 설정이다. Google 계정 사진은 Google 서비스 여러 곳에 표시되고, Chrome 프로필 아이콘은 이 컴퓨터의 해당 Chrome 프로필에 표시된다.
 
 ## 작업 흐름

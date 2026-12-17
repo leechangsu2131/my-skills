@@ -32,7 +32,7 @@
 ## 📌 백로그
 
 ### ISSUE-008: 수업 비서가 일정 시트를 쓰는 곳에 공개 함수가 필요함 (2026-11-28)
-- **상태**: 📌 백로그 — `teacherlesson-assistant/schedule_panel.py`(PR #183)가 `inbox._ws.append_row` 를 직접 부르고, `SheetsDb.from_env` 에 설정을 주려고 환경변수를 잠깐 바꾼다. `InboxSheet` 에 한 줄 덧붙이기 함수와, 설정 값 사전을 받는 열기 함수를 두면 둘 다 없앨 수 있다. **절반 됨(2026-11-28 S8)**: `InboxSheet.append(line)` 추가(시험 `tests/test_inbox_append.py` 3개), `schedule_panel.py` 는 이제 `_ws` 를 안 건드림. **남은 것**: 설정 사전을 받는 `SheetsDb` 열기 함수(`from_env` 가 환경변수를 읽어서 수업 비서 쪽이 환경변수를 잠깐 바꿈).
+- **상태**: 📌 백로그 — `teacherlesson-assistant/schedule_panel.py`(PR #183)가 `inbox._ws.append_row` 를 직접 부르고, `SheetsDb.from_env` 에 설정을 주려고 환경변수를 잠깐 바꾼다. `InboxSheet` 에 한 줄 덧붙이기 함수와, 설정 값 사전을 받는 열기 함수를 두면 둘 다 없앨 수 있다. **절반 됨(2026-11-28 S8)**: `InboxSheet.append(line)` 추가(시험 `tests/test_inbox_append.py` 3개), `schedule_panel.py` 는 이제 `_ws` 를 안 건드림. **거의 됨(2026-12-13 S8 claude-web-샤한)**: `SheetsDb.from_settings(설정 사전, env_dir=None)` 추가 — 환경변수를 읽지도 쓰지도 않고 사전만 본다(`GOOGLE_SERVICE_ACCOUNT_JSON`·`_FILE`, `DB_SHEET_ID`, `DB_TAB`, `INBOX_TAB`; 상대 키 파일은 env_dir 에서 먼저 찾음). `from_env()` 는 그것을 `os.environ` 으로 부르며 `INBOX_TAB` 을 `inbox()` 부를 때 읽는 예전 동작 그대로. 시험 `tests/test_db_from_settings.py` 14개(가짜 gspread, 변이 7개 모두 잡음), school-todo-kakao 78 통과, 수업 비서 `test_schedule_panel` 34·지비톡 `test_quick_save` 28·`personal-daily-intake` 17 통과. **남은 것**: 수업 비서 `schedule_panel.py` 가 `sheet_settings`(환경변수 잠깐 바꾸기) 대신 이 함수를 쓰게 바꾸기 — 다른 스킬이라 여기서는 안 함(teacherlesson-assistant ISSUES 에 한 줄). 그러면 이 항목을 🟢 로 옮긴다.
 
 ### ISSUE-003: 할 일을 안 한 사람에게만 이메일 알림 (2026-11-20)
 - **상태**: 📌 백로그

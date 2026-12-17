@@ -19,28 +19,6 @@
 - **해결**: 노션 검색 API(낱말별) + 프로젝트 DB 페이지 본문 + 업무일지 DB, 옵시디언 daily grep 으로 사실을 모아 5칸으로 다시 묶어 보냄(보완2). 평가 문장은 기록에 있는 것만, 없으면 【확인】.
 - → 노하우: SKILL.md '보고서·서식 일 맡기기'(평가·의견 문서는 노션·일기 먼저)
 
-### ISSUE-015: 맡긴 Codex 가 claim_task 로 스스로 잡은 가지를 남의 일로 보고 멈춤 (2026-12-15, 총괄)
-- **상태**: 🟢 해결(지시문 한 줄)
-- **증상**: my-skills T129 를 `run --full` 로 맡겼더니 55초 만에 "T129 를 이미 `task/T129-claude-skill-sync` 로 leechangsu2131 이 진행 중 — 중복 작업 안 함"으로 끝남. 그 가지는 Codex 자신이 `claim_task.py` 로 방금 만든 것(작업 폴더 worktree 가 그 가지로 바뀜), 커밋 작성자 이름이 모두 같아 자기 것을 못 알아봄.
-- **해결**: 총괄이 이미 정해 준 일이면 지시문 맨 위에 "`claim_task.py` 는 쓰지 말고 이 작업 폴더에서 바로" 를 넣는다(다시 맡겨 진행).
-- → 노하우: SKILL.md '고칠 때'
-- **관련 파일**: (지시문), `tools/claim_task.py`
-
-### ISSUE-014: 안티그래비티 하루 몫에 막혀 일을 못 맡김, Codex default 는 옛 계정의 '막힘'이 남음 (2026-12-15, 총괄)
-- **상태**: 🟢 해결(같은 날)
-- **증상**: 총괄이 나이스 읽기 일(my-skills T127)을 `run --engine agy` 로 맡겼는데 `오늘 안티그래비티 몫(계정 2개) 다 씀 — 내일 다시` 로 끝남(쓸 수 있는 계정 2개는 남은 % 41·100). Codex 는 `codex/default: 2026-12-24…까지 막힘` 이라 미뤘는데, 선생님: "코덱스 한나 73% 남아있다" — 앱이 다른 계정으로 바뀌어 있었다.
-- **원인**: ① 하루 몫(ISSUE-006)이 막는 벽이라 선생님이 괜찮다 해도 넘을 길이 없었다. ② `default` 계정의 막힘 표시는 그 전 앱 계정의 사용량 기록이라, 앱 계정이 바뀌어도 그대로 남는다.
-- **해결**: 선생님 결정 "안티그래비티의 경우 이렇게 경고 정도만 하고 내가 괜찮다 하면 더 써도 된다고 하자" → 몫을 넘기면 `⚠` 경고와 함께 건너뛰고, `run --over-daily` 면 넘겨서 씀. ②는 `resume codex default` 로 풀고 맡김.
-- → 노하우: SKILL.md '엔진과 계정' 하루 몫 줄, '고칠 때' 첫 줄
-- **관련 파일**: `delegate.py`(`_run`, `run --over-daily`)
-
-### ISSUE-013: 단건 `add agy` 는 남은 %를 안 읽어 매니저 안티그래비티 칸이 빔 (2026-12-15, 새 프로필 만들기)
-- **상태**: 🟢 완료
-- **증상**: util-chrome-profiles `new_profile.py` 가 177·178 을 `add agy` 로 등록 → 상태 `ok` 인데 `used_percent`·`resets_at` 이 비고 매니저 칸도 빔. `add-all` 은 로그인 뒤 `agy usage` 로 읽어 적었음.
-- **해결**: 그 부분을 `_fill_agy_limits(name)` 로 빼서 `add`(agy, 성공 때)와 `add-all` 이 함께 씀. 177·178 다시 읽어 0% 사용·12-22 다시 참 기록. 35 passed.
-- → 노하우: SKILL.md 사용법 `add agy` 줄
-- **관련 파일**: `delegate.py` (→ util-chrome-profiles ISSUE-109)
-
 ### ISSUE-012: 학교 PC 에서 `add-all agy` 가 로그인 단추를 안 누름 — 클리커가 조용히 안 뜸 (2026-12-15, 선생님 "자동으로 못 누른 것 같다")
 - **증상**: `add-all agy` 가 `agy login --no-browser` 만 띄우고 멈춤. login_clicker 프로세스가 없음, 아무 글도 없음.
 - **원인**: `_start_clicker` 가 `.env UIA_PYTHON` 이 없으면 `C:\Python313\python.exe` 만 보고, 없으면 말없이 None. 학교 PC(DESKTOP-75CHOPF)에는 Python313 이 없고 uiautomation 은 `%LOCALAPPDATA%\Programs\Python\Python311` 에 있다. `.env` 는 두 PC 공용이라 경로를 박을 수 없다.
@@ -127,6 +105,28 @@
 _없음_
 
 ## 🟢 해결됨
+
+### ISSUE-015: 맡긴 Codex 가 claim_task 로 스스로 잡은 가지를 남의 일로 보고 멈춤 (2026-12-15, 총괄)
+- **상태**: 🟢 해결(지시문 한 줄)
+- **증상**: my-skills T129 를 `run --full` 로 맡겼더니 55초 만에 "T129 를 이미 `task/T129-claude-skill-sync` 로 leechangsu2131 이 진행 중 — 중복 작업 안 함"으로 끝남. 그 가지는 Codex 자신이 `claim_task.py` 로 방금 만든 것(작업 폴더 worktree 가 그 가지로 바뀜), 커밋 작성자 이름이 모두 같아 자기 것을 못 알아봄.
+- **해결**: 총괄이 이미 정해 준 일이면 지시문 맨 위에 "`claim_task.py` 는 쓰지 말고 이 작업 폴더에서 바로" 를 넣는다(다시 맡겨 진행).
+- → 노하우: SKILL.md '고칠 때'
+- **관련 파일**: (지시문), `tools/claim_task.py`
+
+### ISSUE-014: 안티그래비티 하루 몫에 막혀 일을 못 맡김, Codex default 는 옛 계정의 '막힘'이 남음 (2026-12-15, 총괄)
+- **상태**: 🟢 해결(같은 날)
+- **증상**: 총괄이 나이스 읽기 일(my-skills T127)을 `run --engine agy` 로 맡겼는데 `오늘 안티그래비티 몫(계정 2개) 다 씀 — 내일 다시` 로 끝남(쓸 수 있는 계정 2개는 남은 % 41·100). Codex 는 `codex/default: 2026-12-24…까지 막힘` 이라 미뤘는데, 선생님: "코덱스 한나 73% 남아있다" — 앱이 다른 계정으로 바뀌어 있었다.
+- **원인**: ① 하루 몫(ISSUE-006)이 막는 벽이라 선생님이 괜찮다 해도 넘을 길이 없었다. ② `default` 계정의 막힘 표시는 그 전 앱 계정의 사용량 기록이라, 앱 계정이 바뀌어도 그대로 남는다.
+- **해결**: 선생님 결정 "안티그래비티의 경우 이렇게 경고 정도만 하고 내가 괜찮다 하면 더 써도 된다고 하자" → 몫을 넘기면 `⚠` 경고와 함께 건너뛰고, `run --over-daily` 면 넘겨서 씀. ②는 `resume codex default` 로 풀고 맡김.
+- → 노하우: SKILL.md '엔진과 계정' 하루 몫 줄, '고칠 때' 첫 줄
+- **관련 파일**: `delegate.py`(`_run`, `run --over-daily`)
+
+### ISSUE-013: 단건 `add agy` 는 남은 %를 안 읽어 매니저 안티그래비티 칸이 빔 (2026-12-15, 새 프로필 만들기)
+- **상태**: 🟢 완료
+- **증상**: util-chrome-profiles `new_profile.py` 가 177·178 을 `add agy` 로 등록 → 상태 `ok` 인데 `used_percent`·`resets_at` 이 비고 매니저 칸도 빔. `add-all` 은 로그인 뒤 `agy usage` 로 읽어 적었음.
+- **해결**: 그 부분을 `_fill_agy_limits(name)` 로 빼서 `add`(agy, 성공 때)와 `add-all` 이 함께 씀. 177·178 다시 읽어 0% 사용·12-22 다시 참 기록. 35 passed.
+- → 노하우: SKILL.md 사용법 `add agy` 줄
+- **관련 파일**: `delegate.py` (→ util-chrome-profiles ISSUE-109)
 
 ### ISSUE-003: 크롬 프로필 매니저 막힘 기록이 틀려 멀쩡한 계정을 건너뜀 (2026-12-12, 교사 지적)
 - **증상**: 262a168 이 매니저 기록상 12-30 까지 막힘이라 건너뛰었지만 앱에는 '1개월 69% 남음, 12-29'. 교사가 기록을 잘못 적은 것.

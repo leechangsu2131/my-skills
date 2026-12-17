@@ -16,7 +16,7 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
-from common import subject_in, load_roster, neis_size, parse_blocks, resolve_term, setting, term_label, work_dir
+from common import subject_in, load_roster, neis_size, parse_blocks, resolve_term, setting, shared_note, term_label, work_dir
 
 DRAFTS = {"comments": "교과평어.md", "behavior": "행동특성.md", "creative": "창체.md"}
 BANNED = {
@@ -205,7 +205,7 @@ def review_sheet(path: Path, kind: str, term: str, roster: list[dict]) -> Path:
             recs = [r for r in ev.get("records", {}).get(name, []) if r["subject"] == g]
         else:
             recs = [r for r in ev.get("records", {}).get(name, []) if not r["subject"] or kind == "behavior"]
-        L += [f"- 관찰 {r['date']} [{r['field']}/{r['tone']}] {r['text']}" for r in recs[-8:]]
+        L += [f"- 관찰 {r['date']} [{r['field']}/{r['tone']}] {r['text']}{shared_note(r)}" for r in recs[-8:]]
         if len(recs) > 8:
             L.append(f"- (관찰 기록 {len(recs) - 8}건 더 — 학생별/{b['no']:02d}_{name}.md)")
         prev = (ev.get("previous", {}).get("students", {}).get(name, {}))

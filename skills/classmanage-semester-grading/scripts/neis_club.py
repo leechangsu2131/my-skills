@@ -1,6 +1,7 @@
 """동아리(봉사)·학교스포츠클럽 나이스 처리 — 학기말에 담임이 넣는 창체 곁가지 일.
 
   python neis_club.py read                                   동아리 부서배정·동아리 날 누가기록(봉사)·스포츠클럽 활동/참가자·창체 스포츠클럽 칸 읽기(백업)
+  python neis_club.py read-ce [--kinds 자율 진로] [--inspect]  자율·자치 / 진로활동 누가기록 날짜별 읽기 — 학기별 0건 학생(학교 규정: 자율·동아리 학기당 1회, 진로 연 1회)
   python neis_club.py assign --nos 19 [--apply --confirm APPLY_NEIS]           학생을 우리 반 동아리 부서에 배정(학급담임 [부서배정])
   python neis_club.py volunteer --date 2027-01-04 --hours 1 --text "봉사활동 소양교육" [--apply …]
                                                              동아리 누가기록 {일괄등록} + 봉사활동실적입력(동아리담임 화면)
@@ -39,6 +40,8 @@ MENUS = {
     "sports": ("AMPHE40017", SPORTS, "스포츠클럽 >"),
     "members": ("AMPHE40016", MEMBERS, "스포츠클럽 >"),
     "creative": ("AMELS40093", CREATIVE, None),
+    "ce_자율": ("AMELS40085", "edu/sw/els/sdl/ce/els_sdlce00_m00", "학급담임"),   # 자율·자치활동관리 — '누가기록' 탭 = 내장 els_sdlce00_m01
+    "ce_진로": ("AMELS40090", "edu/sw/els/sdl/ce/els_sdlce04_m00", "학급담임"),   # 진로활동관리
 }
 
 JS_FN = r"""
@@ -197,6 +200,211 @@ def cmd_read(args, term):
     if args.club:
         log(f"[스포츠클럽 {args.club}] 활동 {len(sp.get('acts') or [])}회")
     log(f"→ 백업 {p}")
+
+
+# ─────────────────────── 자율·진로 누가기록 읽기 ───────────────────────
+def ce_cumulative_app(tab, kind: str) -> dict:
+    """자율·자치/진로 활동관리 화면을 열고 '누가기록' 탭(내장 화면)으로 — 날짜 목록 dsActYmd 가 있는 앱 id 를 돌려준다."""
+    key = f"ce_{kind}"
+    open_screen(tab, key)
+    main = MENUS[key][1]
+    prefix = main.rsplit("_", 1)[0]
+    return js(tab, f"""const main = {json.dumps(main)}, a = appOf(main); if (!a) return {{err: 'no main'}};
+      const ks = kids(a.getContainer()); const tfs = ks.filter(c => c.getTabItems);
+      const tf = tfs.find(c => c.getTabItems().some(t => String(t.text).trim() === '누가기록'));
+      if (!tf) return {{err: 'no 누가기록 tab', tabs: tfs.map(c => c.getTabItems().map(t => String(t.text))), btns: ks.filter(c => c.type === 'button').map(c => c.id + ':' + String(c.text || c.value || '').trim()).slice(0, 40)}};
+      const t = tf.getTabItems().find(t => String(t.text).trim() === '누가기록');
+      if (tf.getSelectedTabItem() !== t) {{ tf.setSelectedTabItem(t); await sleep(4500); dialogs(true); }}
+      const sub = apps().filter(x => x.app && x.app.id !== main && x.app.id.startsWith({json.dumps(prefix)}) && x.lookup('dsActYmd'));
+      return {{ids: sub.map(x => x.app.id)}};""")
+
+
+def read_ce_days(tab, kind: str, inspect=False):
+    """날짜마다 학생 누가기록 — 번호와 글 유무·글 앞부분만(이름은 읽지 않음)."""
+    info = ce_cumulative_app(tab, kind)
+    if info.get("err") or not info.get("ids"):
+        raise SystemExit(f"[{kind}] 누가기록 화면을 못 찾음: {info}")
+    app = info["ids"][-1]
+    if inspect:
+        return js(tab, f"""const b = appOf({json.dumps(app)}); const d = b.lookup('dsActYmd'); const ks = kids(b.getContainer());
+          return {{app: {json.dumps(app)}, cols: colsOf(d), rows: rowsOf(d).slice(0, 5), n: d.getRowCount(),
+                  combos: ks.filter(c => c.type === 'combobox').map(c => c.id + '=' + (c.getSelectionFirst() ? c.getSelectionFirst().label : '')),
+                  btns: ks.filter(c => c.type === 'button').map(c => c.id + ':' + String(c.text || c.value || '').trim())}};""")
+    ymds = js(tab, f"""const d = appOf({json.dumps(app)}).lookup('dsActYmd'); return [...Array(d.getRowCount()).keys()].map(i => d.getValue(i, 'actYmd'));""")
+    out = []
+    # 날짜마다 따로 부른다 — 한 번에 86일을 돌리면 CDP 응답 시간을 넘긴다(2026-12-17). 학생 표의 speclActYmd 가 그 날짜가 될 때까지 기다림.
+    for i, ymd in enumerate(ymds):
+        r = js(tab, f"""const b = appOf({json.dumps(app)}); const gr = b.lookup('grdActYmd'), gm = b.lookup('grdMain');
+          gr.selectRows([{i}], true); let s;
+          for (let w = 0; w < 40; w++) {{ await sleep(250); s = gm.dataSet || gm._dataSet; if (s && s.getRowCount() && s.getValue(0, 'speclActYmd') === {json.dumps(ymd)}) break; }}
+          dialogs(true); const recs = [];
+          for (let k = 0; k < s.getRowCount(); k++) {{ const t = String(s.getValue(k, 'speclActSpablMteCn') || '').trim(); if (t) recs.push({{no: +s.getValue(k, 'clsNo') || (k + 1), text: t.slice(0, 40)}}); }}
+          return {{ymd: {json.dumps(ymd)}, got: s.getRowCount() ? s.getValue(0, 'speclActYmd') : '', students: s.getRowCount(), recs}};""")
+        if r["got"] != ymd:
+            log(f"  ⚠ {ymd}: 학생 표가 그 날짜로 안 바뀜({r['got']}) — 건너뜀")
+        out.append(r)
+    return {"app": app, "days": out}
+
+
+WEEKLY = "edu/sw/els/edc/tm/els_edctm06_m00"   # 주간학습안내작성 — 읽기 방식은 teacherlesson-from-neis/extension/neis-reader.js
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat"]
+
+
+def cmd_read_weekly(args, term):
+    """주간학습안내에서 학기 주마다 창체(자율·진로·동아리) 교시의 단원·학습내용 — 누가기록 근거(읽기만, 저장 안 함)."""
+    tab = g.open_own_tab()
+    g.open_menu(tab, "AMELS40031", WEEKLY)
+    for _ in range(20):
+        if WEEKLY in g.running_apps(tab):
+            break
+        time.sleep(1)
+    time.sleep(3)
+    tab.js("dialogs(true); return 1;")
+    weeks = js(tab, f"""const a = appOf({json.dumps(WEEKLY)}); const d = a.lookup('dsWeekList'); const o = [];
+      for (let i = 0; i < d.getRowCount(); i++) o.push({{i, cnt: d.getValue(i, 'weekCnt'), b: d.getValue(i, 'weekBgngYmd'), e: d.getValue(i, 'weekEndYmd')}}); return o;""")
+    lo, hi = args.since.replace("-", ""), args.until.replace("-", "")
+    weeks = [w for w in weeks if w["e"] >= lo and w["b"] <= hi]
+    log(f"[주간학습] {len(weeks)}주 읽기")
+    out, pat = [], args.subjects
+    for w in weeks:
+        r = js(tab, f"""const a = appOf({json.dumps(WEEKLY)}); const s = a.lookup('dmSearch'), c = a.lookup('cmbWeek'), sub = a.lookup('subSelectWikInfo'), L = a.lookup('dsWikLrn');
+          if (L.isModified && L.isModified()) return {{err: '수업내용에 저장 안 한 고침이 있음'}};
+          c.selectItem({w['i']}, true); s.setValue('weekCnt', {json.dumps(w['cnt'])}); s.setValue('weekBgngYmd', {json.dumps(w['b'])}); s.setValue('weekEndYmd', {json.dumps(w['e'])});
+          await sub.send(); await sleep(400); dialogs(true);
+          const days = {json.dumps(DAYS)}, re = new RegExp({json.dumps(pat)}), o = [];
+          for (let k = 0; k < L.getRowCount(); k++) for (const d of days) {{ const sj = String(L.getValue(k, d + 'EtbSbjtNm') || ''); if (!re.test(sj)) continue;
+            o.push({{ymd: L.getValue(k, d + 'AllTiYmd'), pir: String(L.getValue(k, 'pirNm') || L.getValue(k, 'pir') || ''), sbjt: sj, unit: String(L.getValue(k, d + 'WikLrnUitNm') || ''), cn: String(L.getValue(k, d + 'WikLrnCn') || '')}}); }}
+          return {{rows: o}};""")
+        if r.get("err"):
+            raise SystemExit(r["err"] + " — 멈춤")
+        out += r["rows"]
+    out.sort(key=lambda x: (x["ymd"], x["pir"]))
+    p = g.write_json(g.work_dir(term, "참고") / "주간학습_창체.json", out)
+    for x in out:
+        log(f"  {x['ymd']} {x['pir']} {x['sbjt']} | {x['unit'][:30]} | {x['cn'][:50]}")
+    log(f"→ {p} ({len(out)}교시)")
+
+
+def parse_ce_draft(path, term: str) -> tuple[list[dict], list[int]]:
+    """`**번호. 이름** [확인]` + `- (M/D) 한 문장` → [{no, name, ymd, text}], 확인 안 된 번호들. '## 교사 참고' 아래는 읽지 않음."""
+    import re
+    from pathlib import Path
+    y0 = int(term.split("-")[0])
+    sem = term.split("-")[1]
+    out, unconfirmed, cur = [], [], None
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if re.match(r"##\s*(교사 참고|작성 기준|메모|요약)", line):
+            cur = None
+            continue
+        m = re.match(r"\*\*(\d+)\.\s*(\S+?)\*\*(.*)", line)
+        if m:
+            cur = {"no": int(m.group(1)), "name": m.group(2), "ok": "[확인]" in m.group(3)}
+            if not cur["ok"]:
+                unconfirmed.append(cur["no"])
+            continue
+        m = re.match(r"-\s*\((\d{1,2})/(\d{1,2})\)\s*(.+)", line)
+        if m and cur:
+            mo, d = int(m.group(1)), int(m.group(2))
+            yr = y0 + 1 if (sem == "2" and mo <= 2) else y0
+            out.append({"no": cur["no"], "name": cur["name"], "ok": cur["ok"], "ymd": f"{yr}{mo:02d}{d:02d}", "text": m.group(3).strip()})
+    return out, unconfirmed
+
+
+def cmd_ce_write(args, term):
+    """자율·진로 누가기록 넣기 — 날짜마다 그 학생 줄의 글 칸만. 결석·이미 글 있음·이름 다름이면 그 줄은 넣지 않음."""
+    items, unconfirmed = parse_ce_draft(args.input, term)
+    log(f"[{args.kind} 누가기록] 글 {len(items)}줄, 확인 전 학생 {unconfirmed or '없음'} — 미리보기는 모두, 저장은 [확인] 학생만")
+    if args.nos:
+        keep = parse_nos(args.nos)
+        items = [x for x in items if x["no"] in keep]
+    if not items:
+        return
+    tab = g.open_own_tab()
+    info = ce_cumulative_app(tab, args.kind)
+    app = info["ids"][-1]
+    ymds = js(tab, f"""const d = appOf({json.dumps(app)}).lookup('dsActYmd'); return [...Array(d.getRowCount()).keys()].map(i => d.getValue(i, 'actYmd'));""")
+    bad = [x for x in items if x["ymd"] not in ymds]
+    if bad:
+        raise SystemExit(f"그 활동 날(시간표)이 아님: {[(x['no'], x['ymd']) for x in bad]}")
+    by_day: dict[str, list[dict]] = {}
+    for x in items:
+        by_day.setdefault(x["ymd"], []).append(x)
+
+    def select(ymd):
+        i = ymds.index(ymd)
+        return js(tab, f"""const b = appOf({json.dumps(app)}); const gr = b.lookup('grdActYmd'), gm = b.lookup('grdMain'); gr.selectRows([{i}], true); let s;
+          for (let w = 0; w < 40; w++) {{ await sleep(250); s = gm.dataSet || gm._dataSet; if (s && s.getRowCount() && s.getValue(0, 'speclActYmd') === {json.dumps(ymd)}) break; }}
+          dialogs(true); return s.getValue(0, 'speclActYmd');""")
+
+    def rows_state(ymd, want):
+        return js(tab, f"""const s = appOf({json.dumps(app)}).lookup('grdMain').dataSet; const want = {json.dumps([{'no': x['no'], 'name': x['name']} for x in want], ensure_ascii=False)}; const o = [];
+          for (const w of want) {{ let k = -1; for (let r = 0; r < s.getRowCount(); r++) if (+s.getValue(r, 'clsNo') === w.no) k = r;
+            if (k < 0) {{ o.push({{no: w.no, k}}); continue; }}
+            o.push({{no: w.no, k, nameOk: String(s.getValue(k, 'stuFlnm') || '').replace(/\\(.*\\)/, '').trim() === w.name, absent: +s.getValue(k, 'atteAbeHr') >= +s.getValue(k, 'atteComptHr') && +s.getValue(k, 'atteComptHr') > 0,
+                    abeHr: +s.getValue(k, 'atteAbeHr'), atte: String(s.getValue(k, 'atteScNm') || ''), text: String(s.getValue(k, 'speclActSpablMteCn') || ''), hr: +s.getValue(k, 'comptHr')}}); }}
+          return o;""")
+
+    plan = []
+    for ymd, want in sorted(by_day.items()):
+        if select(ymd) != ymd:
+            raise SystemExit(f"{ymd}: 학생 표가 그 날짜로 안 바뀜 — 멈춤")
+        st = {r["no"]: r for r in rows_state(ymd, want)}
+        for x in want:
+            r = st[x["no"]]
+            why = ("명단에 없음" if r["k"] < 0 else "이름 다름" if not r["nameOk"] else f"결석({r['atte'] or r['abeHr']})" if r["absent"]
+                   else "이미 같은 글" if r["text"].strip() == x["text"] else "이미 다른 글 있음" if r["text"].strip() else "")
+            why = why or ("" if x["ok"] else "확인 전")
+            plan.append({**x, "skip": why, "hr": r.get("hr")})
+            log(f"  {ymd} {x['no']}번 {'→ 넣음' if not why else '✗ ' + why} ({len(x['text'])}자)")
+    todo = [p for p in plan if not p["skip"]]
+    log(f"[미리보기] 넣을 줄 {len(todo)}, 건너뜀 {len(plan) - len(todo)}")
+    if not todo or not need_apply(args):
+        return
+    g.backup(term, f"ce_write_{args.kind}", plan)
+    for ymd in sorted({p["ymd"] for p in todo}):
+        day = [p for p in todo if p["ymd"] == ymd]
+        if select(ymd) != ymd:
+            raise SystemExit(f"{ymd}: 학생 표가 그 날짜로 안 바뀜 — 멈춤")
+        r = js(tab, f"""const gm = appOf({json.dumps(app)}).lookup('grdMain'), s = gm.dataSet; const put = {json.dumps({p['no']: p['text'] for p in day}, ensure_ascii=False)}; let n = 0;
+          for (let k = 0; k < s.getRowCount(); k++) {{ const t = put[String(+s.getValue(k, 'clsNo'))]; if (t === undefined) continue; if (String(s.getValue(k, 'speclActSpablMteCn') || '').trim()) return {{err: '이미 글 있음 ' + s.getValue(k, 'clsNo')}}; s.setValue(k, 'speclActSpablMteCn', t); n++; }}
+          gm.redraw(); return {{n}};""")
+        if r.get("err") or r["n"] != len(day):
+            raise SystemExit(f"{ymd}: 값 넣기 실패 {r} — 저장하지 않음(화면에서 [조회]로 되돌려 주세요)")
+        msgs = confirm_flow(tab, f"appOf({json.dumps(app)}).lookup('btnSave').click();", refuse=r"확인이 필요|그래도")
+        select(ymd)
+        st = {x["no"]: x for x in rows_state(ymd, day)}
+        ok = [p["no"] for p in day if st[p["no"]]["text"].strip() == p["text"]]
+        log(f"  {ymd} {'✅' if len(ok) == len(day) else '❌'} {ok} | " + " | ".join(m[:60] for m in msgs))
+        if len(ok) != len(day):
+            raise SystemExit("다시 읽은 글이 다름 — 멈춤")
+
+
+def cmd_read_ce(args, term):
+    """학교 학업성적관리규정(2026-12-17 연구부 안내): 자율자치·동아리 학기당 1회 이상, 진로 연 1회 이상 누가기록."""
+    tab = g.open_own_tab()
+    data = {}
+    for kind in args.kinds:
+        r = read_ce_days(tab, kind, args.inspect)
+        data[kind] = r
+        if args.inspect:
+            log(f"[{kind}] {json.dumps(r, ensure_ascii=False)[:1500]}")
+            continue
+        per = {}
+        for d in r["days"]:
+            sem = 1 if "0301" <= d["ymd"][4:] <= "0731" else 2
+            for x in d["recs"]:
+                per.setdefault(x["no"], [0, 0])[sem - 1] += 1
+        filled = [d for d in r["days"] if d["recs"]]
+        n = max((d["students"] for d in r["days"]), default=0)
+        log(f"[{kind} 누가기록] 날짜 {len(r['days'])}개 중 기록 있는 날 {len(filled)}개, 학생 {n}명")
+        for d in filled:
+            kinds_ = {}
+            for x in d["recs"]:
+                kinds_.setdefault(x["text"][:25], []).append(x["no"])
+            log(f"  {d['ymd']}: " + " / ".join(f"'{t}…' {len(v)}명" for t, v in kinds_.items()))
+        log(f"  1학기 0건 학생 {[k for k in range(1, n + 1) if per.get(k, [0, 0])[0] == 0]}, 2학기 0건 학생 {[k for k in range(1, n + 1) if per.get(k, [0, 0])[1] == 0]}")
+    if not args.inspect:
+        log(f"→ 백업 {g.backup(term, 'read_ce', data)}")
 
 
 # ─────────────────────────── 부서배정 ───────────────────────────
@@ -431,6 +639,9 @@ def main():
     ap.add_argument("--term")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("read"); p.add_argument("--club")
+    p = sub.add_parser("read-ce"); p.add_argument("--kinds", nargs="+", default=["자율", "진로"], choices=["자율", "진로"]); p.add_argument("--inspect", action="store_true")
+    p = sub.add_parser("ce-write"); p.add_argument("--kind", required=True, choices=["자율", "진로"]); p.add_argument("--in", dest="input", required=True); p.add_argument("--nos")
+    p = sub.add_parser("read-weekly"); p.add_argument("--since", default="2026-08-01"); p.add_argument("--until", default="2027-02-28"); p.add_argument("--subjects", default="자율|진로|동아리|창체")
     p = sub.add_parser("assign"); p.add_argument("--nos", required=True); p.add_argument("--dept")
     p = sub.add_parser("volunteer"); p.add_argument("--date", required=True); p.add_argument("--hours", type=int, default=1); p.add_argument("--text", required=True)
     p = sub.add_parser("sports-add"); p.add_argument("--nos", required=True); p.add_argument("--club", required=True); p.add_argument("--one", action="store_true", help="활동 하나만 고치고 멈춤(처음 확인용)")
@@ -440,7 +651,7 @@ def main():
         p.add_argument("--apply", action="store_true"); p.add_argument("--confirm")
     args = ap.parse_args()
     term = resolve_term(args.term)
-    {"read": cmd_read, "assign": cmd_assign, "volunteer": cmd_volunteer, "sports-add": cmd_sports_add, "sports-member": cmd_sports_member,
+    {"read": cmd_read, "read-ce": cmd_read_ce, "read-weekly": cmd_read_weekly, "ce-write": cmd_ce_write, "assign": cmd_assign, "volunteer": cmd_volunteer, "sports-add": cmd_sports_add, "sports-member": cmd_sports_member,
      "sports-import": cmd_sports_import}[args.cmd](args, term)
 
 

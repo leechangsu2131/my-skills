@@ -38,13 +38,14 @@ Edge 프로필은 트리에 `Edge · 이름` 으로 보이고 Chrome 프로필�
 전용 `%LOCALAPPDATA%\my-skills\chrome-chatgpt` 프로필과 포트 `9224`를 쓴다(9222·9223과 분리, 화면·키보드·마우스·클립보드 미사용).
 
 ```powershell
-python chatgpt_web.py login
-python chatgpt_web.py image --prompt-file 지시문.txt --out out.png [--timeout 600]
+python chatgpt_web.py login [--account 메일또는앞부분]
+python chatgpt_web.py image --prompt-file 지시문.txt --out out.png [--accounts a,b,c|memo] [--timeout 600]
 ```
 
-- `login`: 로그인 여부를 판별해 출력하고, 미로그인 시 `util-ai-delegate` 메모 계정(이메일·비밀번호·IMAP 메일 코드) 또는 Google 로그인을 시도한다. 사람 확인이 필요하면 `NEED_LOGIN: <까닭>`을 출력하고 종료 코드 `3`으로 끝낸다(비밀번호·코드 출력 금지).
-- `image`: 새 그림 대화(`chatgpt.com/images/`)에서 지시문을 보내 완성된 원본 그림을 PNG로 저장하고 파일 크기·픽셀을 출력한다. `generate_image(prompt, out, timeout)` 함수도 제공한다.
-- 한도·오류 구분: 사용량 한도(`limit`·`한도`·`try again later` 등)는 종료 코드 `4`, 로그인 필요는 `3`, 생성 실패는 `2`와 한 줄 안내를 출력한다.
+- `login`: 로그인 여부를 판별해 출력하고, `--account`가 현재 로그인 계정과 다르면 로그아웃한 뒤 해당 계정으로 로그인한다. 미로그인 시 `util-ai-delegate` 메모 계정(이메일·비밀번호·IMAP 메일 코드) 또는 Google 로그인을 시도한다. 사람 확인이 필요하면 `NEED_LOGIN: <까닭>`을 출력하고 종료 코드 `3`으로 끝낸다(비밀번호·코드 출력 금지).
+- `image`: 새 그림 대화(`chatgpt.com/images/` → `/c/...`)에서 지시문을 보내 결과 영역(`assistant`·`generated-image-preview`)에서 새로 만든 원본 그림만 골라 PNG로 저장하고 파일 크기·픽셀을 출력한다(`chatgpt-image-history.json`으로 이전 실행과 같은 주소·해시·10KB 미만 차단). `generate_image(prompt, out, timeout)` 함수도 제공한다.
+- `--accounts`: `a,b,c`처럼 쉼표로 계정을 주거나 `memo`(크롬 프로필 매니저 `memo_accounts` 전체)를 주면 한도(코드 `4`)일 때 다음 계정으로 바꿔 재시도한다. 계정별 재설정 시각은 `내 문서\my-skills-data\util-chrome-profiles\chatgpt-quota.json`에 기록해 그 시각 전에는 건너뛴다.
+- 한도·오류 구분: 입력칸 둘레·알림 영역의 한도 문구(`이미지 0장을 더 생성할 수 있습니다`·`사용량이 재설정되는`·`0 images remaining`·`limit resets` 등)는 즉시 종료 코드 `4`(재설정 시각 문구 포함), 보내기 뒤 30초 안에 새 대화(`/c/...`·말풍선)가 시작되지 않으면 단축 종료(코드 `2`), 로그인 필요는 `3`, 생성 실패는 `2`와 한 줄 안내를 출력한다.
 ```powershell
 # 실행 (콘솔 창 없이)
 .\실행.bat

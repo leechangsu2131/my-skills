@@ -43,6 +43,7 @@
   5. 같은 표로 차시별 글 md(NotebookLM 소스·🌙 수업 준비 입력)를 만들어 OneDrive 에 둠 → 학교 PC 는 PDF 없이 준비 가능
 - **진행(2026-11-29, S8 claude-web-한멜)**: 만들 것 4번의 앞부분 — 검증을 통과하면 `auto_split.py` 가 `page_ranges.json`(차시별 `pdf파일`·`시작페이지`·`끝페이지`, 끝 쪽 = 다음 차시 시작 − 1·마지막은 분석 끝 쪽)을 같이 만든다. PDF 가 `GUIDE_ROOT` 아래면 `%GUIDE_ROOT%\\…` 로 적음. 시험 4개 추가(83개 통과). **남음**: 이 값을 진도표 행에 실제로 채우는 단계(진도표 쪽 도구, 교사 PC 에서 진도표 시트로 확인).
 - **진행(2026-12-03, S8 claude-web-176)**: 만들 것 3번의 대체 규칙 — Gemini 결과가 검증에 걸리면 splitter 의 쪽 머리 차시 표시 규칙(`starts_from_texts`)으로 다시 읽고, 같은 검증을 통과할 때만 대신 쓴다(차시 번호는 진도표 값으로 덮어쓰지 않음). 시험 4개 추가(`tests/test_auto_split.py` 87개, splitter 57개, mapper 42개 통과). 국어 모양(`KOREAN_LESSON`/`STAGE`) 대체와, Gemini 답이 JSON 이 아니거나 호출이 실패한 경우는 아직. 실제 지도서로는 확인 안 함.
+- **진행(2026-12-13, S8 claude-web-소연)**: Gemini 호출이 실패하거나 답이 JSON 모양이 아닐 때도 쪽 머리 차시 표시 규칙으로 대신(같은 검증 통과 때만). 그것도 안 되면 '검토 필요'와 종료 코드 2, 앞서 만든 `analysis.json` 은 그대로 둠. 전에는 오류 화면이 뜨며 멈췄음. 가짜 시험 6개 추가(`tests/test_auto_split.py` 93개 통과). 국어 모양(`KOREAN_LESSON`/`STAGE`) 대체는 아직, 실제 지도서·Gemini 로는 확인 안 함.
 - **경로**: 진도표 PDF 경로를 PC 마다 다른 지도서 위치에서도 맞게 (`%GUIDE_ROOT%\수학 3-2\…` 처럼 적고 PC 마다 기본값 `D:\지도서`) — 서버는 이미 `os.path.expandvars` 로 읽음
 - 무료 Gemini 붐빔 대비: 학기 초 한 번 뒤에서 돌리면 되므로 시간은 중요하지 않음. `gemini_ask` 에 모델별 대기 시간 인자 추가
 

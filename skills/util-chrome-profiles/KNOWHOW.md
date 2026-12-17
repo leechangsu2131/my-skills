@@ -7,7 +7,7 @@
 - 로컬 PC 작업자만 고친다(`claim_task.py` `LOCAL_ONLY_SKILLS`). 클로드 웹 안 됨.
 - 교사가 매니저를 켜 둔 채 쓴다 — 20초마다 모든 창을 읽으니 시험 페이지에 '…이후 다시 제공' 문구를 띄우지 말 것, 교사 창은 읽기만.
 - 코드: `chrome_profiles.py`(위 도우미 함수, 아래 `Manager`) · `usage_pause`·`dashboard`·`config_merge`·`config_path`·`code_update`·`state_log`.
-- 고친 뒤 켜진 매니저는 30초 손 안 쓰면 새 판으로 다시 켜짐, 바로는 `🔄 다시 켜기` (→ ISSUE-084·086).
+- 고친 뒤 켜진 매니저는 30초 손 안 쓰면 새 판으로 다시 켜짐, 바로는 `🔄 다시 켜기` (→ ISSUE-084·086). 작업표시줄 단추 = 앱 ID: `taskbar_id.use_own_button()` 은 QApplication 전, `mark_window` 는 창 띄운 뒤(ID 를 마지막에). 빼면 스킬 실행기와 한 Python 단추로 묶임 (→ 127)
 ## 웹 CDP 자동화 (Gemini 9223 · ChatGPT 9224, 2026-12-16)
 - Gemini: Chrome 136+ 자동화는 `%LOCALAPPDATA%\my-skills\chrome-gemini`·9223 포트, `/json/new` 는 PUT. `/u/N/app` 이 `/u/N/` 으로 튕기면 첫 동의(`Gemini와 채팅하기`→`Gemini 사용`→`확인`) 미완료. 첨부는 `+`(`업로드 및 도구`) 뒤 `userGesture=True` 로 `input[type=file].click()` 해야 `Page.fileChooserOpened` 발생(`gem-menu-item` 만으로는 안 뜸) → `DOM.setFileInputFiles`. 그림 첨부는 `uploader-file-preview`·`첨부파일 삭제` 개수로 확인(화면·포커스 조작 금지). 계정 더하기는 `AddSession` 다중 로그인 → `/u/N/app`, 짝은 `chrome-gemini-accounts.json`(같은 폴더). 처음 판독이 1초 만에 '계정 없음'이면 그 venv 에 `websocket-client` 가 있는지부터. (→ 114)
 - ChatGPT(`chatgpt_web.py`): `%LOCALAPPDATA%\my-skills\chrome-chatgpt`·9224 포트. `USERPROFILE`이 덮어써지면 Chrome 136+이 디버깅 포트를 거부하므로 `HOMEDRIVE+HOMEPATH`로 복원해 띄움. `chatgpt.com`은 비로그인에도 입력칸이 떠 `/api/auth/session`·로그인 단추로 판별(`about:blank` 로딩 중 오판 금지), Nate IMAP은 `(BODY.PEEK[])`로 코드 수신, 로그인 후 `Browser.close`로 쿠키 저장. 그림은 `/images/`(`새 이미지 설명`)에서 기준선 `img`·`blur(`·`stop-button` 제외 후 `fetch(..., {credentials:'include'})`로 원본 저장. (→ 115)

@@ -5170,7 +5170,8 @@ class Manager(QMainWindow):
         splitter.setSizes([500, 700])
         self.setCentralWidget(splitter)
 
-        icon = self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
+        import taskbar_id   # 작업표시줄 단추를 스킬 실행기와 따로(ISSUE-127)
+        icon = taskbar_id.make_icon(data_dir(SKILL) / "app_icon.ico")
         self.setWindowIcon(icon)
         self.tray = QSystemTrayIcon(icon, self)
         self.tray.setToolTip("Chrome·Edge 프로필 매니저")
@@ -12076,6 +12077,8 @@ class Manager(QMainWindow):
 
 
 def main():
+    import taskbar_id
+    taskbar_id.use_own_button()     # QApplication 전에 — pythonw 로 도는 스킬 실행기와 한 단추로 묶이지 않게(ISSUE-127)
     app = QApplication(sys.argv)
 
     def log_exception(kind, value, tb):  # pythonw 는 콘솔이 없어 오류가 안 보이므로 파일과 상태 표시줄에 남긴다
@@ -12109,6 +12112,7 @@ def main():
     elif state != "hidden":
         window.show()
     QTimer.singleShot(3000, window.start_dashboard_server)   # 현황판 서버는 늘 켜 둠(탭은 안 엶, ISSUE-073)
+    taskbar_id.mark_window(int(window.winId()), __file__, data_dir(SKILL) / "app_icon.ico")
     sys.exit(app.exec())
 
 

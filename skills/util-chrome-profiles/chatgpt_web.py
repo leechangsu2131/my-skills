@@ -216,6 +216,7 @@ def start_timeout_message(notice_text: str = "", composer_has_text: bool = False
 _COLLECT_NOTICE_JS = """(() => {
     const parts = [];
     const seen = new Set();
+    const seenNodes = new Set();
     const skipSel = '#prompt-textarea, [contenteditable="true"], textarea, [data-message-author-role="user"], nav, aside, script, style';
     const addText = (root) => {
         if (!root || seen.has(root)) return;
@@ -224,8 +225,10 @@ _COLLECT_NOTICE_JS = """(() => {
         let buf = [];
         let node;
         while ((node = w.nextNode())) {
+            if (seenNodes.has(node)) continue;
             const p = node.parentElement;
             if (!p || p.closest(skipSel)) continue;
+            seenNodes.add(node);
             const t = (node.nodeValue || '').trim();
             if (t) buf.push(t);
         }
@@ -239,15 +242,20 @@ _COLLECT_NOTICE_JS = """(() => {
         addText(form);
         if (form.nextElementSibling) addText(form.nextElementSibling);
         if (form.previousElementSibling) addText(form.previousElementSibling);
-        const p = form.parentElement;
-        if (p && !p.querySelector('[data-message-author-role], article')) {
-            const bigImgs = [...p.querySelectorAll('img')].filter(i => (i.naturalWidth || 0) >= 120);
-            if (bigImgs.length === 0) {
-                addText(p);
-                if (p.nextElementSibling && (p.nextElementSibling.innerText || '').length < 600) {
-                    addText(p.nextElementSibling);
+        let cur = form.parentElement;
+        for (let depth = 0; depth < 20 && cur && cur !== document.body && cur.tagName !== 'MAIN'; depth++) {
+            if (cur.querySelector('[data-message-author-role], article')) break;
+            const bigImgs = [...cur.querySelectorAll('img')].filter(i => (i.naturalWidth || 0) >= 120);
+            if (bigImgs.length > 0) break;
+            addText(cur);
+            for (const sib of [cur.previousElementSibling, cur.nextElementSibling]) {
+                if (!sib || sib.querySelector('[data-message-author-role], article')) continue;
+                const sibImgs = [...sib.querySelectorAll('img')].filter(i => (i.naturalWidth || 0) >= 120);
+                if (sibImgs.length === 0 && (sib.innerText || '').length < 600) {
+                    addText(sib);
                 }
             }
+            cur = cur.parentElement;
         }
     }
     for (const el of document.querySelectorAll('[role="alert"], [role="status"], [data-testid*="toast"], [class*="toast"], [class*="error"], [class*="limit"]')) {
@@ -1380,6 +1388,19 @@ def generate_image(
             ):
                 started_chat = True
             elif not started_chat and time.monotonic() >= start_deadline:
+                body_text = tab.js(
+                    "(() => {"
+                    "const clone = document.body ? document.body.cloneNode(true) : null;"
+                    "if (!clone) return '';"
+                    "for (const el of clone.querySelectorAll('textarea, [contenteditable=\"true\"], #prompt-textarea, script, style')) el.remove();"
+                    "return clone.innerText || '';"
+                    "})()"
+                )
+                if isinstance(body_text, str) and body_text.strip():
+                    clean_body = strip_prompt_text(body_text, prompt)
+                    found = classify_error_kind(clean_body)
+                    if found and found[0] == "limit":
+                        raise RateLimitError(found[1], raw_text=clean_body, account=current_email)
                 raise GenerationFailedError(
                     start_timeout_message(state.get("noticeText", ""), bool(state.get("composerHasText")))
                 )

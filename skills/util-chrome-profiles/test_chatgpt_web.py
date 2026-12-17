@@ -160,15 +160,17 @@ class ChatGPTWebPureTests(unittest.TestCase):
     def test_select_generated_image_excludes_gallery_sidebar_and_requires_chat_url(self):
         cands = [
             # 꽃과 벌 견본 그림처럼 assistant 밖의 /images 인기 모음 그림
-            {"src": "https://cdn.example/flower.png", "w": 1024, "h": 737, "inAssistant": False, "inExcluded": False},
+            {"src": "https://persistent.oaistatic.com/images-app/promptworks/2026-10-16/flower.png", "w": 1024, "h": 737, "inAssistant": False, "inExcluded": False},
+            # 설령 inAssistant로 오인돼도 promptworks 견본 주소는 제외
+            {"src": "https://persistent.oaistatic.com/images-app/promptworks/2026-10-16/flower2.png", "w": 1024, "h": 737, "inAssistant": True, "inExcluded": False},
             # 사이드바/제외 영역
             {"src": "https://cdn.example/side.png", "w": 1024, "h": 1024, "inAssistant": True, "inExcluded": True},
             # 보내기 전 기준선에 있던 그림
             {"src": "https://cdn.example/base.png", "w": 1024, "h": 1024, "inAssistant": True, "inExcluded": False},
             # 너무 작은 아이콘
             {"src": "https://cdn.example/small.png", "w": 128, "h": 128, "inAssistant": True, "inExcluded": False},
-            # 정상 생성 그림
-            {"src": "https://cdn.example/gen.png", "w": 1024, "h": 1024, "inAssistant": True, "inExcluded": False},
+            # 정상 생성 그림 (generated-image-preview / assistant)
+            {"src": "blob:https://chatgpt.com/99bd1027-044b-41c7-8e83-32151b5e5ed2", "alt": "생성된 이미지 1", "w": 1733, "h": 908, "inAssistant": True, "inExcluded": False},
         ]
         # 대화 주소(/c/...)로 바뀌기 전이면 어떤 그림도 고르지 않는다
         self.assertIsNone(
@@ -184,7 +186,7 @@ class ChatGPTWebPureTests(unittest.TestCase):
             baseline_srcs={"https://cdn.example/base.png"},
         )
         self.assertIsNotNone(picked)
-        self.assertEqual(picked["src"], "https://cdn.example/gen.png")
+        self.assertEqual(picked["src"], "blob:https://chatgpt.com/99bd1027-044b-41c7-8e83-32151b5e5ed2")
 
     def test_validate_downloaded_image_rejects_small_and_duplicates(self):
         import tempfile

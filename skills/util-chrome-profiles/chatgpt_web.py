@@ -449,7 +449,7 @@ def select_generated_image(
             continue
         if src.casefold().startswith("data:image/svg"):
             continue
-        if re.search(r"(avatar|profile|favicon|emoji|logo)", f"{src} {alt}", re.I):
+        if re.search(r"(avatar|profile|favicon|emoji|logo|/images-app/promptworks/)", f"{src} {alt}", re.I):
             continue
         w = int(item.get("w") or 0)
         h = int(item.get("h") or 0)
@@ -812,7 +812,7 @@ def resolve_account_list(accounts_spec: str) -> list[str]:
                     out.append(em)
             continue
         matched = _memo_candidates(token)
-        resolved = matched[0] if matched else token
+        resolved = matched[0] if len(matched) == 1 else token
         if resolved not in out:
             out.append(resolved)
     return out
@@ -1267,7 +1267,22 @@ def generate_image(
                     const turns = assistantTurns.length
                         ? assistantTurns
                         : [...document.querySelectorAll('article')].filter(a => !a.querySelector('[data-message-author-role="user"]') && !(a.innerText || '').startsWith('나의 말'));
-                    const assistantText = turns.map(t => t.innerText || '').join('\\n');
+                    let assistantText = turns.map(t => t.innerText || '').join('\\n');
+                    if (!assistantText && location.href.includes('/c/')) {
+                        const mainEl = document.querySelector('main');
+                        if (mainEl) {
+                            const w = document.createTreeWalker(mainEl, NodeFilter.SHOW_TEXT);
+                            const buf = [];
+                            let node;
+                            while ((node = w.nextNode())) {
+                                const p = node.parentElement;
+                                if (!p || p.closest('form, nav, aside, header, #prompt-textarea, [contenteditable="true"], textarea, [data-message-author-role="user"], script, style')) continue;
+                                const t = (node.nodeValue || '').trim();
+                                if (t) buf.push(t);
+                            }
+                            assistantText = buf.join('\\n');
+                        }
+                    }
                     const noticeText = collectNotice();
                     const inputEl = [...document.querySelectorAll('#prompt-textarea, [contenteditable="true"], textarea')]
                         .find(e => e.getBoundingClientRect().width > 0);
@@ -1289,8 +1304,8 @@ def generate_image(
                             alt: img.alt || '',
                             w: img.naturalWidth,
                             h: img.naturalHeight,
-                            inAssistant: !!img.closest('[data-message-author-role="assistant"]'),
-                            inExcluded: !!img.closest('nav, aside, header, [data-testid*="sidebar"], [data-testid*="gallery"], [data-testid*="explore"], [data-testid*="template"], [data-message-author-role="user"]'),
+                            inAssistant: !!img.closest('[data-message-author-role="assistant"], [data-testid="generated-image-preview"], [data-testid="generated-image-gallery"]'),
+                            inExcluded: !!img.closest('nav, aside, header, [data-testid*="sidebar"], [data-testid*="explore"], [data-testid*="template"], [data-message-author-role="user"]'),
                         }));
 
                     return {

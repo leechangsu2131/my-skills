@@ -612,11 +612,16 @@ def main():
         (data_dir(SKILL) / "morning_last.txt").write_text("\n".join(lines), encoding="utf-8")
         if raise_other_window():   # 실행기가 이미 떠 있으면 새 창 대신 그 창을 앞으로
             return
+    import taskbar_id
+    taskbar_id.use_own_button()     # 크롬 프로필 매니저(같은 pythonw)와 작업표시줄 단추를 따로
     app = QApplication(sys.argv)
     window = Launcher()
+    icon_path = data_dir(SKILL) / "app_icon.ico"
+    window.setWindowIcon(taskbar_id.make_icon(icon_path))
     if lines is not None:
         window.show_morning(lines)
     window.show()
+    taskbar_id.mark_window(int(window.winId()), __file__, icon_path)
     sys.exit(app.exec())
 
 

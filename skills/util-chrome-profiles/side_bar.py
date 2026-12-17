@@ -42,9 +42,10 @@ def card_line(card: dict, todos: list[dict] | None = None) -> dict:
     note = card.get("kind_note", "")
     if key == "stopped": task = card.get("pause") or task or note
     task = " ".join(str(task).split())[:46]
-    text = " · ".join(x for x in (who, task, f"{icon} {label}") if x)
+    text = f"{icon} " + " · ".join(x for x in (who, task) if x)   # 요청 아이콘을 맨 앞에 — 좁은 띠에서 잘리지 않게
+    full = f"{text} · {label}"
     return {"text": text, "icon": icon, "label": label, "color": color,
-            "tooltip": text + (f" — {note}" if note and note not in text else "")}
+            "tooltip": full + (f" — {note}" if note and note not in full else "")}
 
 
 def visible_todos(state: dict, limit: int = 6) -> tuple[list[dict], int]:
@@ -63,11 +64,13 @@ class AppBar:
     def __init__(self, hwnd: int, api=None, callback_message: int = WM_APP + 71):
         self.hwnd, self.api, self.callback_message = hwnd, api or self._shell_api(), callback_message
         self.registered = False
+        self.last_rect = None
 
     @staticmethod
     def _shell_api():
-        if not hasattr(ctypes, "windll"):
-            return lambda *_: 0
+        from PySide6.QtGui import QGuiApplication
+        if not hasattr(ctypes, "windll") or QGuiApplication.platformName() == "offscreen":
+            return lambda *_: 0   # 시험(화면 없음)에서 진짜 바탕화면 자리를 잡지 않게
         return ctypes.windll.shell32.SHAppBarMessage
 
     def _data(self):
@@ -95,7 +98,8 @@ class AppBar:
         data.rc.left = data.rc.right - width
         data.rc.bottom = min(data.rc.bottom, top + height)
         self.api(ABM_SETPOS, ctypes.byref(data))
-        return data.rc.left, data.rc.top, data.rc.right, data.rc.bottom
+        self.last_rect = (data.rc.left, data.rc.top, data.rc.right, data.rc.bottom)
+        return self.last_rect
 
     def remove(self):
         if self.registered:
@@ -123,13 +127,14 @@ class SideBar(QWidget):
         self.extra = QPushButton(); self.extra.clicked.connect(manager.open_dashboard); self.layout.addWidget(self.extra)
         self.appbar = AppBar(int(self.winId()))
         self.setFixedWidth(appbar_width(self.collapsed))
-        self.timer = QTimer(self); self.timer.timeout.connect(self.refresh); self.timer.start(3000)
-        self.refresh()
+        self.timer = QTimer(self); self.timer.timeout.connect(self.refresh)   # 보일 때만 돎(showEvent)
 
     def showEvent(self, event):
         super().showEvent(event)
         self._set_noactivate()
         self.place()
+        self.refresh()
+        self.timer.start(3000)
 
     def _set_noactivate(self):
         if hasattr(ctypes, "windll"):
@@ -139,16 +144,22 @@ class SideBar(QWidget):
             u.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE)
 
     def place(self):
-        screen = self.screen().geometry()
-        self.appbar.register(self.width(), screen.height(), screen.top(), screen.left(), screen.right())
-        rect = self.appbar.position(self.width(), screen.height(), screen.top(), screen.left(), screen.right())
-        if rect: self.setGeometry(*rect)
+        screen = self.screen()
+        full, avail = screen.geometry(), screen.availableGeometry()
+        right = full.left() + full.width()                       # 오른쪽 끝은 화면 끝(availableGeometry 는 띠 자신을 빼므로 안 씀)
+        top, height = avail.top(), avail.height()                # 위아래는 윈도우 작업표시줄을 피함
+        self.appbar.register(self.width(), height, top, full.left(), right)   # register 가 자리도 잡음
+        rect = self.appbar.last_rect
+        if rect:
+            left, top_, right_, bottom = rect
+            self.setGeometry(left, top_, right_ - left, bottom - top_)
 
     def nativeEvent(self, event_type, message):
         kind = event_type.data() if hasattr(event_type, "data") else event_type
         if bytes(kind) == b"windows_generic_MSG":
             msg = ctypes.wintypes.MSG.from_address(int(message))
-            if msg.message == self.appbar.callback_message and msg.wParam == ABN_POSCHANGED:
+            appbar = getattr(self, "appbar", None)   # winId() 를 만드는 동안(appbar 전)에도 메시지가 옴
+            if appbar and msg.message == appbar.callback_message and msg.wParam == ABN_POSCHANGED:
                 QTimer.singleShot(0, self.place)
         return super().nativeEvent(event_type, message)
 
@@ -159,6 +170,7 @@ class SideBar(QWidget):
         self.place(); self.refresh()
 
     def hideEvent(self, event):
+        self.timer.stop()
         self.appbar.remove()
         super().hideEvent(event)
 
@@ -183,12 +195,9 @@ class SideBar(QWidget):
                 button = QPushButton(info["icon"] if self.collapsed else info["text"])
                 button.setToolTip(info["tooltip"]); button.setStyleSheet(f"text-align:left;border-left:4px solid {info['color']}")
                 key = card.get("key")
-                try:
-                    from chrome_profiles import ROLE
-                    tree_item = next(it for it in self.manager.profile_items() if it.data(0, ROLE) == key)
-                    button.setIcon(tree_item.icon(0))
-                except (StopIteration, AttributeError):
-                    pass
+                icon = self.manager.side_bar_icon(key) if hasattr(self.manager, "side_bar_icon") else None
+                if icon is not None:   # chrome_profiles 를 다시 import 하지 않음(스크립트로 돌면 __main__ 이라 통째로 두 번 읽힘)
+                    button.setIcon(icon)
                 button.clicked.connect(lambda checked=False, c=card: self.manager.side_bar_activate(c))
                 self.rows.addWidget(button)
         rows, more = visible_todos(state)
@@ -198,7 +207,7 @@ class SideBar(QWidget):
         self.todo_title.setVisible(not self.collapsed)
         for row in rows:
             label = "·" if self.collapsed else " ".join(str(row.get("text", "")).split())[:48]
-            button = QPushButton(label); button.setToolTip(row.get("text", ""))
+            button = QPushButton(label); button.setToolTip(row.get("text", "")); button.setStyleSheet("text-align:left")
             button.clicked.connect(lambda checked=False, r=row: self.manager.side_bar_activate(r))
             self.todo_rows.addWidget(button)
         self.extra.setText(f"+{more}" if more else ("현황판" if self.collapsed else "현황판 열기"))

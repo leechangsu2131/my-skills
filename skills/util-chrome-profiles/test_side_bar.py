@@ -20,6 +20,8 @@ def test_card_line_kinds_and_priority():
     assert card_line({"kind": "done"})["color"] == "#63b883"
     assert card_line({"kind": "idle"})["icon"] == "💤"
     assert card_line({"kind": "idle"})["color"] == "#76808b"
+    line = card_line({"kind": "ask", "worker": "소연", "chat_title": "3D 공작소 고치기"})
+    assert line["text"].startswith("❓ 소연 · 3D") and "답변 필요" in line["tooltip"]   # 아이콘이 앞(좁은 띠에서 안 잘림)
 
 
 def test_width_and_todo_limit():

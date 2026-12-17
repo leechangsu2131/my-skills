@@ -158,6 +158,29 @@ def absorb_conflict_closed(closed: dict | None, copies, now: datetime | None = N
     return merged, [sid for sid in merged if merged[sid] != closed.get(sid)]
 
 
+def changed_paths(base: dict | None, ours: dict) -> dict[str, tuple[bool, object]]:
+    """Return changed paths and their values (present=False represents deletion)."""
+    base = base if isinstance(base, dict) else {}
+    ours = ours if isinstance(ours, dict) else {}
+    changes: dict[str, tuple[bool, object]] = {}
+
+    def walk(old, new, prefix=""):
+        if isinstance(old, dict) and isinstance(new, dict):
+            for key in sorted(set(old) | set(new), key=str):
+                path = f"{prefix}.{key}" if prefix else str(key)
+                if key not in new:
+                    changes[path] = (False, None)
+                elif key not in old:
+                    changes[path] = (True, new[key])
+                else:
+                    walk(old[key], new[key], path)
+        elif old != new:
+            changes[prefix] = (True, new)
+
+    walk(base, ours)
+    return changes
+
+
 def merge_config(base: dict | None, ours: dict, disk: dict | None) -> dict:
     """파일에 쓸 최종 설정. disk 를 읽지 못했으면 ours 를 그대로 쓴다."""
     if not isinstance(disk, dict):

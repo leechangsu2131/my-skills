@@ -10,6 +10,12 @@ URL_A = "https://claude.ai/chat/aaaa"
 URL_B = "https://claude.ai/chat/bbbb"
 
 
+@pytest.fixture(autouse=True)
+def _own_plans_dir(tmp_path, monkeypatch):
+    """시험이 이 PC 의 진짜 OneDrive 작전판을 읽지 않게(ISSUE-041)."""
+    monkeypatch.setenv("UTIL_WORKER_FOREMAN__PLANS_DIR", str(tmp_path / "groups"))
+
+
 def state():
     return {
         "groups": [
@@ -423,6 +429,48 @@ def test_send_unconfirmed_skips_mark_sent_and_decision(tmp_path, monkeypatch, ca
     fm.cmd_send(["--judged"])
     assert not fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
     assert "은정:" not in plan.read_text(encoding="utf-8")
+
+
+def _log_sent(folder, title, url, text, result="결과 확인 못 함(대기)"):
+    with open(folder / "sent.log", "a", encoding="utf-8") as f:
+        f.write(f"[{datetime.now():%Y-%m-%d %H:%M}] {title} {url}\n{text}\n→ {result}\n\n")
+
+
+def test_repeat_guard_compares_whole_message(tmp_path, monkeypatch):
+    """ISSUE-041: 빈 줄이 있는 글도 막고, 긴 글의 일부일 뿐인 짧은 글은 막지 않는다."""
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    long = "T2 를 해 주세요.\n\n→ 순서: 시험 먼저.\n\n끝에 [상태] 줄."
+    _log_sent(tmp_path, "169", URL_B, long)
+    _log_sent(tmp_path, "Edge · 개인", fm.NEW_CHAT, "이어서 계속 해 주세요", "✉ 보냄\n\n덧붙은 결과 줄")
+    assert fm._recently_sent("169", long)
+    assert fm._recently_sent("Edge · 개인", "이어서 계속 해 주세요")
+    assert not fm._recently_sent("169", "T2 를 해 주세요.")
+    assert not fm._recently_sent("Edge · 개인", "계속")
+    assert not fm._recently_sent("Edge", "이어서 계속 해 주세요")   # 이름 앞부분만 같은 다른 작업자
+    # 7일 막이(ISSUE-037)는 여러 문단 긴 지시에도 듣는다
+    from datetime import timedelta
+    two = "PC에서 읽기 전용으로 확인했습니다. 드라이브가 연결되어 있습니다.\n\n일지에 적고 끝에 [상태] 줄을 붙여 주세요."
+    with open(tmp_path / "sent.log", "a", encoding="utf-8") as f:
+        f.write(f"[{datetime.now() - timedelta(hours=5):%Y-%m-%d %H:%M}] 170 {URL_B}\n{two}\n→ ✉ 보냄\n\n")
+    assert fm._recently_sent("170", two)
+
+
+def test_send_does_not_fall_back_to_older_draft(tmp_path, monkeypatch, capsys):
+    """ISSUE-041: 맨 새 초안이 이미 보낸 글이면, 같은 작업자의 옛 초안을 대신 보내지 않는다."""
+    block = "## 162\n- 프로필: Profile 2\n- 대화: {url}\n- 까닭: x\n- 승인: [x]\n\n```글\n{msg}\n```\n"
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text("# 작업반장 답 초안\n\n" + block.format(url=URL_B, msg="옛 지시") + "\n"
+                      + block.format(url=URL_B, msg="새 지시"), encoding="utf-8")
+    _log_sent(tmp_path, "162", URL_B, "새 지시")
+    posted = []
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: state() if m == "GET" else posted.append(body))
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "✉ 보냄")
+    for args in ([], ["--dry-run"]):
+        fm.cmd_send(args)
+        out = capsys.readouterr().out
+        assert posted == [] and "보낼 수 있음" not in out and "이미 하나" in out
 
 
 def test_look_starts_9222_chrome_only_when_off(monkeypatch, tmp_path):

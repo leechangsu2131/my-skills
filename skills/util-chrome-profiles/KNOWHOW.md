@@ -1,5 +1,4 @@
 # util-chrome-profiles 노하우
-
 > 고치거나 문제를 볼 때 먼저 읽는다. 한 줄 = 규칙 + (→ 자세히 볼 이슈). 왜·경위는 [ISSUES.md](ISSUES.md) 그 번호에서 찾는다. 쓰는 법은 [SKILL.md](SKILL.md).
 > 고쳐 쓴다(같은 것은 합치고 틀린 것은 지움). 60줄 안.
 
@@ -51,6 +50,7 @@
 - 계정(이메일 sid) 기준, 로그인 안 한 프로필은 `profile_links.json` (→ 008·033·043).
 - 현황판 상태(`/api/state`)는 작업반장·군영이 읽는다 — 카드·그룹 필드(그룹 `board` 작업표 요약 포함, → 089) 이름을 바꾸면 `util-worker-foreman`·`personal-samguk-camp` 도. 90% 경고(`pause_of`)는 일시 중지가 아님(`is_hard_pause` 로 구분) (→ 087).
 - 저장은 `writer.json` 의 PC 만, 끄는 PC 가 넘겨받음(저절로 다시 켤 땐 안 받음) (→ 066·084).
+- 지금 하는 대화가 엉뚱함: 열기만 한 것은 작업 변경이 아님. 답하는 중·메시지 증가·직접 지정만 `work_chat` 활동으로 기록하고 PC별 JSON을 합친다 (→ 131).
 - 읽기만 PC 변경은 `pending-<PC>.json`(그 PC 만 씀) → 담당이 `pending_applied` 로 한 번만 합침 (→ 112).
 - 통째로 덮어쓰지 말고 `config_merge` 로 합쳐 씀, 충돌 사본은 흡수 (→ 033·065). 옛 판이 오래 돌면 공유 설정을 망침 (→ 075).
 - `closed_states` 의 `opened` 는 실제로 이어 간 뒤에만, 읽기만으로 '다시 열림' 금지 (→ 070·077).

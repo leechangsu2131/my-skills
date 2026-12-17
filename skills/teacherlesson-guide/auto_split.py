@@ -353,21 +353,36 @@ def main() -> int:
         except (OSError, ValueError, KeyError, TypeError) as exc:
             ap.error(f"기존 analysis.json을 읽을 수 없습니다: {exc}")
     else:
-        answer, gemini_model = nlm.gemini_ask(index_path, prompt, model=a.model, timeout=a.timeout,
-                                              model_timeout=a.model_timeout, work=out / "gemini_work")
-        data = json_object(answer)
-    merge_lesson_map(data, lesson_map)
+        data = None
+        try:
+            answer, gemini_model = nlm.gemini_ask(index_path, prompt, model=a.model, timeout=a.timeout,
+                                                  model_timeout=a.model_timeout, work=out / "gemini_work")
+            data = json_object(answer)
+            if not all(isinstance(row, dict) for row in data["lessons"]):
+                raise ValueError("lessons 항목이 {…} 모양이 아닙니다.")
+        except (RuntimeError, OSError, ValueError) as exc:  # 호출 실패·시간 초과·JSON 아님
+            data, failure = None, f"Gemini 분석 실패: {exc}"
     expected_count = len(lesson_map) if lesson_map is not None else a.expected_lessons
-    issues = validate(data, pages, expected_count, page_offset, lesson_map)
+    if data is None:
+        # 검증할 Gemini 결과가 없다 → 아래에서 쪽 머리 규칙만 써 본다
+        gemini_model, issues = "", [failure]
+    else:
+        merge_lesson_map(data, lesson_map)
+        issues = validate(data, pages, expected_count, page_offset, lesson_map)
     rejected = None
     if issues and lesson_map is not None:
         fallback = rule_analysis(pages, page_offset, lesson_map)
         if fallback is not None and not validate(fallback, pages, expected_count, page_offset, lesson_map):
-            print("Gemini 결과가 검증에 걸려, 쪽 머리 차시 표시 규칙으로 대신했습니다(검증 통과).")
+            print("Gemini 결과를 쓸 수 없어, 쪽 머리 차시 표시 규칙으로 대신했습니다(검증 통과).")
             for issue in issues:
                 print(f"  (Gemini 결과의 문제) {issue}")
             rejected = {"analysis": data, "validation_issues": issues}
             data, issues = fallback, []
+    if data is None:
+        # 앞서 만든 analysis.json 은 덮어쓰지 않는다
+        print(f"검토 필요: {issues[0]}")
+        print("쪽 머리 차시 표시로도 확인하지 못해 수업 비서 소스는 만들지 않았습니다. 잠시 뒤 다시 실행하세요.")
+        return 2
     report = {"source_pdf": str(pdf), "subject": a.subject, "unit": a.unit,
               "page_range": [a.from_page, end_page],
               "page_count": len(pages), "text_page_count": text_pages,

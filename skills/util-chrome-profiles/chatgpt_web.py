@@ -79,9 +79,10 @@ class RateLimitError(ChatGPTWebError):
 
     exit_code = 4
 
-    def __init__(self, message: str, *, raw_text: str = "") -> None:
+    def __init__(self, message: str, *, raw_text: str = "", account: str = "") -> None:
         super().__init__(message)
         self.raw_text = raw_text or message
+        self.account = account
 
 
 class GenerationFailedError(ChatGPTWebError):
@@ -583,11 +584,179 @@ def _load_mail_code():
     return mail_code
 
 
+def account_matches(current_email: str, target_account: str) -> bool:
+    """현재 로그인된 이메일이 지정한 계정(이메일 또는 앞부분)과 같은지 확인한다."""
+    tgt = (target_account or "").strip().casefold()
+    if not tgt:
+        return True
+    cur = (current_email or "").strip().casefold()
+    if not cur:
+        return False
+    if "@" in tgt:
+        return cur == tgt
+    return cur.split("@", 1)[0] == tgt
+
+
+def parse_reset_time(text: str, *, now: datetime | None = None) -> datetime:
+    """한도 안내 문구에서 다시 찰 시각(로컬 타임존)을 읽는다. 못 읽으면 1시간 뒤."""
+    cur = now or datetime.now().astimezone()
+    if cur.tzinfo is None:
+        cur = cur.astimezone()
+    raw = re.sub(r"\s+", " ", text or "").strip()
+
+    # 1. 상대 시간: "2시간 30분 후", "45분 후", "in 2 hours 15 minutes"
+    rel_ko = re.search(r"(?:(\d+)\s*시간)?\s*(?:(\d+)\s*분)?\s*(?:후|뒤)", raw)
+    if rel_ko and (rel_ko.group(1) or rel_ko.group(2)):
+        hrs = int(rel_ko.group(1) or 0)
+        mins = int(rel_ko.group(2) or 0)
+        if hrs or mins:
+            return cur + timedelta(hours=hrs, minutes=mins)
+
+    rel_en = re.search(
+        r"\bin\s+(?:(\d+)\s*hours?)?\s*(?:and\s+)?(?:(\d+)\s*(?:minutes?|mins?))?",
+        raw,
+        re.I,
+    )
+    if rel_en and (rel_en.group(1) or rel_en.group(2)):
+        hrs = int(rel_en.group(1) or 0)
+        mins = int(rel_en.group(2) or 0)
+        if hrs or mins:
+            return cur + timedelta(hours=hrs, minutes=mins)
+
+    is_tomorrow = bool(re.search(r"(내일|tomorrow)", raw, re.I))
+
+    # 2. 한국어 오전/오후 시각: "오후 2:58", "오전 9시 5분", "14:30"
+    m_ko = re.search(r"(오전|오후)\s*(\d{1,2})\s*(?::|시)\s*(\d{1,2})?\s*분?", raw)
+    if m_ko:
+        ampm, h_str, min_str = m_ko.group(1), m_ko.group(2), m_ko.group(3)
+        hour = int(h_str) % 12
+        if ampm == "오후":
+            hour += 12
+        minute = int(min_str or 0)
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            target = cur.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if is_tomorrow or target <= cur:
+                target += timedelta(days=1)
+            return target
+
+    # 3. 영어 AM/PM 시각: "2:58 PM", "12:00 AM", "3 PM"
+    m_en = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(AM|PM)\b", raw, re.I)
+    if m_en:
+        hour = int(m_en.group(1)) % 12
+        if m_en.group(3).upper() == "PM":
+            hour += 12
+        minute = int(m_en.group(2) or 0)
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            target = cur.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if is_tomorrow or target <= cur:
+                target += timedelta(days=1)
+            return target
+
+    # 4. 24시간 HH:MM
+    m_24 = re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", raw)
+    if m_24:
+        hour, minute = int(m_24.group(1)), int(m_24.group(2))
+        target = cur.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if is_tomorrow or target <= cur:
+            target += timedelta(days=1)
+        return target
+
+    return cur + timedelta(hours=1)
+
+
+def _load_quota(quota_path: Path = QUOTA_PATH) -> dict[str, dict]:
+    if not quota_path or not quota_path.is_file():
+        return {}
+    try:
+        data = json.loads(quota_path.read_text(encoding="utf-8"))
+        accts = data.get("accounts") if isinstance(data, dict) else {}
+        return dict(accts) if isinstance(accts, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _save_quota(accounts_map: dict[str, dict], quota_path: Path = QUOTA_PATH) -> None:
+    if not quota_path:
+        return
+    quota_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = quota_path.with_suffix(quota_path.suffix + ".tmp")
+    tmp.write_text(
+        json.dumps({"accounts": accounts_map}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    os.replace(tmp, quota_path)
+
+
+def _quota_entry_for(account: str, accounts_map: dict[str, dict]) -> dict | None:
+    low = (account or "").strip().casefold()
+    if not low:
+        return None
+    if low in accounts_map:
+        return accounts_map[low]
+    if "@" not in low:
+        for k, v in accounts_map.items():
+            if k.casefold().split("@", 1)[0] == low:
+                return v
+    else:
+        head = low.split("@", 1)[0]
+        if head in accounts_map:
+            return accounts_map[head]
+    return None
+
+
+def quota_reset_for(
+    account: str,
+    *,
+    quota_path: Path = QUOTA_PATH,
+    now: datetime | None = None,
+) -> datetime | None:
+    """계정이 아직 한도 대기 중이면 다시 찰 시각을, 쓸 수 있으면 None 을 돌려준다."""
+    cur = now or datetime.now().astimezone()
+    if cur.tzinfo is None:
+        cur = cur.astimezone()
+    entry = _quota_entry_for(account, _load_quota(quota_path))
+    if not isinstance(entry, dict):
+        return None
+    raw_ts = entry.get("reset_at")
+    if not raw_ts:
+        return None
+    try:
+        reset_dt = datetime.fromisoformat(str(raw_ts))
+        if reset_dt.tzinfo is None:
+            reset_dt = reset_dt.replace(tzinfo=cur.tzinfo)
+    except ValueError:
+        return None
+    return reset_dt if cur < reset_dt else None
+
+
+def record_account_quota(
+    account: str,
+    raw_text: str,
+    *,
+    quota_path: Path = QUOTA_PATH,
+    now: datetime | None = None,
+) -> datetime | None:
+    """한도에 걸린 계정의 다시 찰 시각을 quota 파일에 기록한다."""
+    key = (account or "").strip().casefold()
+    if not key or not quota_path:
+        return None
+    cur = now or datetime.now().astimezone()
+    if cur.tzinfo is None:
+        cur = cur.astimezone()
+    reset_dt = parse_reset_time(raw_text, now=cur)
+    accounts_map = _load_quota(quota_path)
+    accounts_map[key] = {
+        "reset_at": reset_dt.isoformat(),
+        "raw": re.sub(r"\s+", " ", raw_text or "").strip()[:240],
+        "updated_at": cur.isoformat(),
+    }
+    _save_quota(accounts_map, quota_path)
+    return reset_dt
+
+
 def _memo_candidates(account_hint: str = "") -> list[str]:
-    """공유 config.json 과 .env 에서 메모 계정 이메일 후보를 모은다."""
+    """공유 config.json 과 로컬 config.json 에서 메모 계정 이메일 후보를 모은다."""
     emails: list[str] = []
-    # Check shared OneDrive config.json and local config.json
-    real = _real_home()
     candidates = [
         _real_home() / "Documents" / "my-skills-data" / "util-chrome-profiles" / "config.json",
     ]
@@ -615,10 +784,38 @@ def _memo_candidates(account_hint: str = "") -> list[str]:
         low = account_hint.strip().casefold()
         if "@" in low:
             return [account_hint.strip()]
-        matched = [em for em in emails if em.casefold().startswith(low)]
-        if matched:
-            return matched
+        exact_head = [em for em in emails if em.split("@", 1)[0].casefold() == low]
+        if exact_head:
+            return exact_head
+        return [em for em in emails if em.casefold().startswith(low)]
     return emails
+
+
+def resolve_account_list(accounts_spec: str) -> list[str]:
+    """--accounts 문자열(쉼표 구분 또는 'memo')을 순서대로 계정 목록으로 푼다."""
+    raw = (accounts_spec or "").strip()
+    if not raw:
+        return []
+    if raw.casefold() == "memo":
+        memo = _memo_candidates()
+        if not memo:
+            raise ChatGPTWebError("크롬 프로필 매니저 config.json 에서 메모 계정(memo_accounts)을 찾지 못했습니다.")
+        return memo
+    out: list[str] = []
+    for part in raw.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        if token.casefold() == "memo":
+            for em in _memo_candidates():
+                if em not in out:
+                    out.append(em)
+            continue
+        matched = _memo_candidates(token)
+        resolved = matched[0] if matched else token
+        if resolved not in out:
+            out.append(resolved)
+    return out
 
 
 def _pick_imap_memo(account_hint: str = "") -> tuple[str, dict] | tuple[None, dict]:
@@ -761,9 +958,15 @@ def _try_memo_login(tab: CDP, email_addr: str, vals: dict) -> tuple[bool, str]:
     # Open login modal if on chatgpt.com landing
     if _has_login_button(tab):
         _click_button_by_text(tab, r"^(로그인|Log in)$")
-        time.sleep(1.5)
 
-    if not _insert_into_input(tab, "input[type=email], input[name=email], input[name=login_hint]", email_addr):
+    email_ready = False
+    wait_email_end = time.monotonic() + 12
+    while time.monotonic() < wait_email_end:
+        if _insert_into_input(tab, "input[type=email], input[name=email], input[name=login_hint]", email_addr):
+            email_ready = True
+            break
+        time.sleep(0.5)
+    if not email_ready:
         return False, "이메일 입력칸을 찾지 못했습니다"
     time.sleep(0.4)
     if not _click_button_by_text(tab, r"^(계속|Continue)$"):
@@ -813,6 +1016,45 @@ def _try_memo_login(tab: CDP, email_addr: str, vals: dict) -> tuple[bool, str]:
     return False, "로그인 완료 대기 시간 초과"
 
 
+def _logout_current_session(tab: CDP) -> None:
+    """현재 ChatGPT/OpenAI 세션을 CDP 쿠키·스토리지 정리로 로그아웃한다."""
+    try:
+        tab.call("Network.enable")
+        cookies = tab.call("Network.getAllCookies").get("cookies", [])
+        for c in cookies:
+            domain = str(c.get("domain") or "").casefold()
+            if "chatgpt.com" in domain or "openai.com" in domain:
+                tab.call(
+                    "Network.deleteCookies",
+                    {
+                        "name": c["name"],
+                        "domain": c["domain"],
+                        "path": c.get("path", "/"),
+                    },
+                )
+    except ChatGPTWebError:
+        pass
+    try:
+        tab.js("try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}")
+    except ChatGPTWebError:
+        pass
+    tab.call("Page.navigate", {"url": CHATGPT})
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        time.sleep(0.5)
+        try:
+            url = tab.js("location.href") or ""
+            ready_state = tab.js("document.readyState") or ""
+            if "auth.openai.com" in url or _has_login_button(tab):
+                return
+            if "chatgpt.com" in url and ready_state == "complete":
+                sess = _session_info(tab)
+                if not sess.get("hasToken") and not sess.get("email"):
+                    return
+        except ChatGPTWebError:
+            continue
+
+
 def login(*, account: str = "", use_google: bool = False, visible: bool = False) -> str:
     """전용 Chrome(9224) 으로 chatgpt.com 로그인 상태를 확인하고, 필요 시 자동 로그인한다."""
     started_here = start_chrome(visible=visible, url=CHATGPT)
@@ -833,8 +1075,11 @@ def login(*, account: str = "", use_google: bool = False, visible: bool = False)
             if sess.get("hasToken") or (sess.get("email") and not _has_login_button(tab)):
                 email_shown = sess.get("email", "")
                 head = email_shown.split("@")[0] if "@" in email_shown else (sess.get("name") or "계정")
-                logged_in_ok = True
-                return f"이미 로그인됨: {head}"
+                if not account or account_matches(email_shown, account):
+                    logged_in_ok = True
+                    return f"이미 로그인됨: {head}"
+                _logout_current_session(tab)
+                break
             if _has_login_button(tab) or "auth.openai.com" in url or len(body.strip()) > 30:
                 break
             time.sleep(0.5)
@@ -860,6 +1105,9 @@ def login(*, account: str = "", use_google: bool = False, visible: bool = False)
         time.sleep(2.5)
         sess = _session_info(tab)
         email_shown = sess.get("email", "")
+        if account and email_shown and not account_matches(email_shown, account):
+            _save_debug(tab, "login-mismatch")
+            raise LoginRequiredError("NEED_LOGIN: 요청한 계정과 다른 계정으로 로그인되었습니다")
         head = email_shown.split("@")[0] if "@" in email_shown else (sess.get("name") or "계정")
         logged_in_ok = True
         return f"로그인 완료: {head}"
@@ -886,6 +1134,7 @@ def generate_image(
     timeout: float = DEFAULT_TIMEOUT,
     *,
     history_path: Path | None = HISTORY_PATH,
+    quota_path: Path | None = QUOTA_PATH,
 ) -> Path:
     """새 대화에서 그림 지시문을 보내고, 완성된 원본 해상도 그림을 PNG 로 저장한다."""
     if not (prompt or "").strip():
@@ -900,6 +1149,7 @@ def generate_image(
         raise ChatGPTWebError(f"전용 Chrome 탭을 열지 못했습니다: {exc}") from exc
 
     tab = CDP(target["webSocketDebuggerUrl"], timeout=20)
+    current_email = ""
     try:
         tab.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
         tab.call("Page.enable")
@@ -912,6 +1162,8 @@ def generate_image(
             ready_state = tab.js("document.readyState") or ""
             body = tab.js("document.body?.innerText || ''") or ""
             sess = _session_info(tab) if "chatgpt.com" in url else {}
+            if sess.get("email"):
+                current_email = str(sess["email"])
             has_sess = bool(sess.get("hasToken") or sess.get("email"))
             sess_known_empty = False if (sess.get("ok") and not has_sess and ready_state == "complete") else None
             has_login_btn = _has_login_button(tab)
@@ -1133,6 +1385,12 @@ def generate_image(
             time.sleep(1.0)
 
         raise GenerationFailedError(f"{timeout:g}초 안에 그림 생성이 끝나지 않았습니다.")
+    except RateLimitError as exc:
+        if current_email and quota_path is not None:
+            record_account_quota(current_email, exc.raw_text, quota_path=quota_path)
+        shot = _save_debug(tab, "failure") if "진단 그림:" not in str(exc) else None
+        detail = f" 진단 그림: {shot}" if shot else ""
+        raise RateLimitError(f"{exc}{detail}", raw_text=exc.raw_text, account=current_email) from exc
     except ChatGPTWebError as exc:
         if "진단 그림:" in str(exc):
             raise
@@ -1150,6 +1408,80 @@ def generate_image(
             pass
 
 
+def generate_image_with_accounts(
+    prompt: str,
+    out: str | Path,
+    accounts: str | list[str],
+    timeout: float = DEFAULT_TIMEOUT,
+    *,
+    quota_path: Path = QUOTA_PATH,
+    history_path: Path | None = HISTORY_PATH,
+    now: datetime | None = None,
+) -> tuple[Path, str]:
+    """여러 계정을 순서대로 시도하며 한도(코드 4)인 계정은 건너뛰고 다음 계정으로 전환한다."""
+    account_list = resolve_account_list(accounts) if isinstance(accounts, str) else [a.strip() for a in accounts if a.strip()]
+    if not account_list:
+        raise ValueError("시도할 계정 목록이 비어 있습니다.")
+
+    cur_now = now or datetime.now().astimezone()
+    if cur_now.tzinfo is None:
+        cur_now = cur_now.astimezone()
+
+    skipped_resets: list[tuple[str, datetime]] = []
+    eligible: list[str] = []
+    for acct in account_list:
+        reset_dt = quota_reset_for(acct, quota_path=quota_path, now=cur_now)
+        if reset_dt is not None:
+            skipped_resets.append((acct, reset_dt))
+        else:
+            eligible.append(acct)
+
+    if not eligible:
+        earliest_acct, earliest_dt = min(skipped_resets, key=lambda pair: pair[1])
+        head = earliest_acct.split("@", 1)[0]
+        raise RateLimitError(
+            f"지정한 모든 계정이 한도 대기 중입니다({len(skipped_resets)}개 건너뜀, 가장 빠른 재설정: {head} {earliest_dt.strftime('%m-%d %H:%M')}).",
+            account=earliest_acct,
+        )
+
+    last_rate_error: RateLimitError | None = None
+    last_login_error: LoginRequiredError | None = None
+    for idx, acct in enumerate(eligible):
+        head = acct.split("@", 1)[0]
+        try:
+            login(account=acct)
+        except LoginRequiredError as exc:
+            last_login_error = exc
+            if idx + 1 < len(eligible):
+                print(f"계정 로그인 건너뜀({head}): 다음 계정 시도", file=sys.stderr)
+                continue
+            break
+
+        try:
+            saved = generate_image(
+                prompt,
+                out,
+                timeout=timeout,
+                history_path=history_path,
+                quota_path=quota_path,
+            )
+            return saved, acct
+        except RateLimitError as exc:
+            record_account_quota(acct, exc.raw_text, quota_path=quota_path, now=cur_now)
+            if exc.account and exc.account.casefold() != acct.casefold():
+                record_account_quota(exc.account, exc.raw_text, quota_path=quota_path, now=cur_now)
+            last_rate_error = exc
+            if idx + 1 < len(eligible):
+                print(f"사용량 한도 도달({head}): 다음 계정으로 전환합니다.", file=sys.stderr)
+                continue
+
+    if last_rate_error is not None:
+        raise last_rate_error
+    if last_login_error is not None:
+        raise last_login_error
+    raise RateLimitError("사용 가능한 계정이 없습니다.")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="ChatGPT 웹 CDP 그림 생성")
     subs = parser.add_subparsers(dest="cmd", required=True)
@@ -1163,6 +1495,7 @@ def main(argv=None) -> int:
     img_p.add_argument("--prompt-file", required=True, help="UTF-8 그림 지시문 파일")
     img_p.add_argument("--out", required=True, help="저장할 PNG 파일 경로")
     img_p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="대기 제한(초)")
+    img_p.add_argument("--accounts", default="", help="한도 시 바꿀 계정 목록(쉼표 구분 또는 memo)")
 
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
@@ -1175,10 +1508,18 @@ def main(argv=None) -> int:
             print(msg)
             return 0
         prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig")
-        saved = generate_image(prompt, args.out, timeout=args.timeout)
+        if args.accounts:
+            saved, used_acct = generate_image_with_accounts(
+                prompt, args.out, accounts=args.accounts, timeout=args.timeout
+            )
+            used_head = used_acct.split("@", 1)[0]
+        else:
+            saved = generate_image(prompt, args.out, timeout=args.timeout)
+            used_head = ""
         fmt, width, height = inspect_image_bytes(saved.read_bytes())
         size_bytes = saved.stat().st_size
-        print(f"저장 완료: {saved} ({size_bytes} bytes, {width}x{height}, {fmt})")
+        acct_note = f" [계정: {used_head}]" if used_head else ""
+        print(f"저장 완료: {saved} ({size_bytes} bytes, {width}x{height}, {fmt}){acct_note}")
         return 0
     except LoginRequiredError as exc:
         msg = str(exc)

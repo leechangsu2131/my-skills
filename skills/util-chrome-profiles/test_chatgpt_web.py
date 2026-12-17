@@ -225,6 +225,166 @@ class ChatGPTWebPureTests(unittest.TestCase):
             with self.assertRaises(chatgpt_web.GenerationFailedError):
                 chatgpt_web.validate_downloaded_image(valid_png, "https://cdn.example/2.png", history_path=hist)
 
+    def test_account_order_skipping_and_quota_persistence(self):
+        import json
+        import tempfile
+        from datetime import datetime, timedelta, timezone
+
+        tz = timezone(timedelta(hours=9))
+        now = datetime(2026, 12, 16, 15, 10, tzinfo=tz)
+
+        # 한국어/영어 시각 파싱: 15:10 기준 "오후 2:58" 은 다음 날 14:58
+        dt_ko = chatgpt_web.parse_reset_time("사용량이 재설정되는 오후 2:58까지", now=now)
+        self.assertEqual(dt_ko, datetime(2026, 12, 17, 14, 58, tzinfo=tz))
+        dt_same = chatgpt_web.parse_reset_time(
+            "Limit resets at 4:15 PM",
+            now=datetime(2026, 12, 16, 10, 0, tzinfo=tz),
+        )
+        self.assertEqual(dt_same, datetime(2026, 12, 16, 16, 15, tzinfo=tz))
+
+        self.assertTrue(chatgpt_web.account_matches("yi2131@nate.com", "yi2131"))
+        self.assertFalse(chatgpt_web.account_matches("yi2131@nate.com", "lee2131m"))
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            quota_path = root / "chatgpt-quota.json"
+            # a@x.com 은 아직 재설정 전이라 건너뛰어야 함
+            chatgpt_web.record_account_quota(
+                "a@x.com",
+                "사용량이 재설정되는 오후 5:00까지",
+                quota_path=quota_path,
+                now=now,
+            )
+
+            login_calls = []
+            gen_calls = []
+
+            def fake_login(*, account="", **kwargs):
+                login_calls.append(account)
+                return f"로그인 완료: {account}"
+
+            def fake_gen(prompt, out, timeout=600, **kwargs):
+                current = login_calls[-1]
+                gen_calls.append(current)
+                if current == "b@x.com":
+                    raise chatgpt_web.RateLimitError(
+                        "ChatGPT 사용량 한도에 걸렸습니다.",
+                        raw_text="사용량이 재설정되는 오후 6:30까지",
+                        account="b@x.com",
+                    )
+                p = Path(out)
+                p.write_bytes(_minimal_png())
+                return p
+
+            with (
+                mock.patch.object(chatgpt_web, "login", side_effect=fake_login),
+                mock.patch.object(chatgpt_web, "generate_image", side_effect=fake_gen),
+            ):
+                saved, used = chatgpt_web.generate_image_with_accounts(
+                    "사과 그림",
+                    root / "out.png",
+                    ["a@x.com", "b@x.com", "c@x.com"],
+                    quota_path=quota_path,
+                    history_path=None,
+                    now=now,
+                )
+                self.assertEqual(used, "c@x.com")
+                self.assertTrue(saved.is_file())
+                self.assertEqual(login_calls, ["b@x.com", "c@x.com"])
+                self.assertEqual(gen_calls, ["b@x.com", "c@x.com"])
+
+            saved_quota = json.loads(quota_path.read_text(encoding="utf-8"))
+            self.assertIn("b@x.com", saved_quota["accounts"])
+            self.assertIsNotNone(chatgpt_web.quota_reset_for("b@x.com", quota_path=quota_path, now=now))
+
+            # 모든 계정이 대기 중이면 login 도 부르지 않고 바로 코드 4
+            chatgpt_web.record_account_quota("c@x.com", "오후 7:00까지", quota_path=quota_path, now=now)
+            with mock.patch.object(chatgpt_web, "login") as m_login:
+                with self.assertRaises(chatgpt_web.RateLimitError):
+                    chatgpt_web.generate_image_with_accounts(
+                        "사과 그림",
+                        root / "out2.png",
+                        ["a@x.com", "b@x.com", "c@x.com"],
+                        quota_path=quota_path,
+                        now=now,
+                    )
+                m_login.assert_not_called()
+
+    def test_login_switches_account_when_different_from_current(self):
+        fake_resp = mock.MagicMock()
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.read.return_value = b'{"id":"t1","webSocketDebuggerUrl":"ws://127.0.0.1:9224/x"}'
+
+        class SwitchTab:
+            def __init__(self):
+                self.logged_in_email = "yi2131@nate.com"
+                self.ws = mock.MagicMock()
+
+            def call(self, method, params=None):
+                return {}
+
+            def js(self, expr, **kwargs):
+                if "location.href" in expr:
+                    return "https://chatgpt.com/"
+                if "document.readyState" in expr:
+                    return "complete"
+                if "/api/auth/session" in expr:
+                    return {"ok": True, "email": self.logged_in_email, "hasToken": bool(self.logged_in_email)}
+                if "로그인|Log in" in expr:
+                    return not bool(self.logged_in_email)
+                return ""
+
+        tab = SwitchTab()
+
+        def fake_logout(t):
+            t.logged_in_email = ""
+
+        def fake_memo_login(t, email_addr, vals):
+            t.logged_in_email = email_addr
+            return True, ""
+
+        with (
+            mock.patch.object(chatgpt_web, "start_chrome", return_value=False),
+            mock.patch.object(chatgpt_web.urllib.request, "urlopen", return_value=fake_resp),
+            mock.patch.object(chatgpt_web, "CDP", return_value=tab),
+            mock.patch.object(chatgpt_web, "_logout_current_session", side_effect=fake_logout) as m_out,
+            mock.patch.object(chatgpt_web, "_pick_imap_memo", return_value=("lee2131m@naver.com", {})),
+            mock.patch.object(chatgpt_web, "_try_memo_login", side_effect=fake_memo_login),
+            mock.patch.object(chatgpt_web.time, "sleep"),
+        ):
+            # 같은 계정이면 로그아웃 안 함
+            same_msg = chatgpt_web.login(account="yi2131")
+            self.assertEqual(same_msg, "이미 로그인됨: yi2131")
+            m_out.assert_not_called()
+
+            # 다른 계정이면 로그아웃 후 재로그인
+            switched_msg = chatgpt_web.login(account="lee2131m")
+            self.assertEqual(switched_msg, "로그인 완료: lee2131m")
+            m_out.assert_called_once()
+
+    def test_memo_candidates_does_not_fallback_on_unknown_hint(self):
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_home = Path(td)
+            cfg = fake_home / "Documents" / "my-skills-data" / "util-chrome-profiles" / "config.json"
+            cfg.parent.mkdir(parents=True, exist_ok=True)
+            cfg.write_text(
+                json.dumps({"memo_accounts": {"memo:1": "yi2131@nate.com", "memo:2": "lee2131m@naver.com"}}),
+                encoding="utf-8",
+            )
+            with (
+                mock.patch.object(chatgpt_web, "_real_home", return_value=fake_home),
+                mock.patch.dict(chatgpt_web.os.environ, {}, clear=True),
+            ):
+                self.assertEqual(chatgpt_web._memo_candidates("yi2131"), ["yi2131@nate.com"])
+                self.assertEqual(chatgpt_web._memo_candidates("unknown"), [])
+                self.assertEqual(
+                    chatgpt_web.resolve_account_list("memo"),
+                    ["yi2131@nate.com", "lee2131m@naver.com"],
+                )
+
     def test_resolve_out_path_and_save_png(self):
         with self.assertRaises(ValueError):
             chatgpt_web.resolve_out_path("  ")

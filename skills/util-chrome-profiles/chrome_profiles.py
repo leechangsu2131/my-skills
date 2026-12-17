@@ -9724,18 +9724,24 @@ class Manager(QMainWindow):
         if chat_url and key and (not self.is_memo(key)):
             sid = self.sid(key)
             messages = (chat or {}).get("messages") or []
-            fingerprint = (len(messages), sum(len(str(m.get("text") or "")) for m in messages if isinstance(m, dict)))
+            # 마지막 글만 본다 — 옛 대화를 열고 위로 굴려 앞 글이 더 읽혀도(글 수·총 길이 늘어남) 활동이 아님
+            last = messages[-1] if messages and isinstance(messages[-1], dict) else {}
+            fingerprint = (str(last.get("who") or ""), str(last.get("text") or ""))
             fingerprints = getattr(self, "_work_chat_fingerprints", None)
             if fingerprints is None:
                 fingerprints = self._work_chat_fingerprints = {}
             old_fp = fingerprints.get(chat_url)
             status = (self.replies.get(hwnd) or {}).get("status", "")
-            if status == "답하는 중" or (old_fp is not None and fingerprint > old_fp):
+            grew = old_fp is not None and fingerprint != old_fp and fingerprint[1] and (
+                fingerprint[1].startswith(old_fp[1])          # 마지막 답이 길어짐(쓰는 중)
+                or any(isinstance(m, dict) and (str(m.get("who") or ""), str(m.get("text") or "")) == old_fp
+                       for m in messages[:-1]))              # 예전 마지막 글 뒤에 새 글
+            if status == "답하는 중" or grew:
                 rec_title = chat_title_from_window(win_title(hwnd)) if is_claude_title(win_title(hwnd)) else ""
                 self.work_chats_records[sid] = {"url": chat_url, "title": rec_title,
                     "active_at": datetime.now().astimezone().isoformat(timespec="seconds"), "pc": writer_lock.this_pc()}
             fingerprints[chat_url] = fingerprint
-            if status == "답하는 중" or (old_fp is not None and fingerprint > old_fp):
+            if status == "답하는 중" or grew:
                 self.write_work_chats()
         chats = [{"url": r["url"], "title": r.get("title", "")} for r in recents if r.get("url")]
         if chat_url:
@@ -10407,6 +10413,8 @@ class Manager(QMainWindow):
     def viewing_chat_mark(self, key: str) -> str:
         sid = self.sid(key)
         active_url = (self.work_chats_records.get(sid) or {}).get("url")
+        if not active_url:   # 아직 작업 대화를 모르면 '보는 중'이라 할 수 없음
+            return ""
         for hwnd, st in self.windows.items():
             url = st.get("chat_url")
             if st.get("key") != key or not url or url == active_url:

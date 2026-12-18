@@ -64,7 +64,13 @@ def test_one_by_one_sequence_close_skip_and_menu(qapp, tmp_path, monkeypatch):
 
         # 메뉴 확인: '소진된 것 모두 이어서' 옆에 '하나씩 이어서'가 있다
         menu_actions = []
-        monkeypatch.setattr(QMenu, "exec", lambda self, *_a: menu_actions.extend(a.text() for a in self.actions()))
+
+        class FakeOpenMenu(QMenu):
+            def exec(self_menu, *_args):
+                menu_actions.extend(a.text() for a in self_menu.actions())
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeOpenMenu)
         mgr.open_menu()
         idx_spent = next(i for i, t in enumerate(menu_actions) if "소진된 것 모두 이어서" in t)
         assert "하나씩 이어서" in menu_actions[idx_spent + 1]
@@ -95,11 +101,21 @@ def test_one_by_one_sequence_close_skip_and_menu(qapp, tmp_path, monkeypatch):
         assert launched == [("Profile 1", chat1, True)]     # 첫 계정(Profile 1)만 먼저 연다
         assert list(mgr.one_by_one["active"]) == ["Profile 1"]
         assert "1/3" in mgr.dashboard_state()["todo"][0]["text"]
+        menu_actions.clear()
+        mgr.open_menu()
+        assert any("멈추기 (1/3)" in t for t in menu_actions)
 
-        # 1번 계정 창 901 이 뜨고 읽힘 → 단추('다시 시도') 누르고 대기 상태로
+        # continue_by_typing=True 여도 하나씩 이어서에서는 글 입력을 하지 않는다
+        mgr.cfg["continue_by_typing"] = True
+
+        # 1번 계정 창 901 이 뜨고 읽힘(now=False 비동기 예약 직후 step 이 돌아도 닫히지 않아야 함) → 단추 누르고 대기
         mgr.windows[901] = {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat1}
         mgr.replies[901] = {"status": "보낸 뒤 대기", "seen": 100.0, "chat": {"messages": [{"who": "나", "text": "해 줘"}]}}
-        mgr.check_pending_continue(901, now=True)
+        mgr.check_pending_continue(901, now=False)
+        mgr.step_one_by_one(now=100.5)
+        assert 901 not in closed
+        assert "Profile 1" in mgr.one_by_one["active"]
+        qapp.processEvents()
         mgr.step_one_by_one(now=101.0)
         assert mgr.one_by_one["active"]["Profile 1"]["phase"] == "waiting"
         assert len(launched) == 1                           # 아직 2번 계정은 안 염

@@ -4936,6 +4936,7 @@ class Manager(QMainWindow):
         self.one_by_one: dict | None = None          # '하나씩 이어서' 진행 상태(ISSUE-120)
         self._window_touched_at: dict[int, float] = {}   # hwnd → 사람이 마지막으로 그 창에서 입력한 시각
         self._last_continue_result: dict[str, tuple[str, float]] = {}   # key → (clicked|typed|none|error, 시각)
+        self._continue_dispatched: set[str] = set()   # check_pending_continue → singleShot 대기 중인 계정
         self.state_log = state_log.StateLog()   # 1분마다 창별 상태, 10분마다 미리보기 모음(ISSUE-064)
         self._state_log_at = 0.0
         self._preview_at = 0.0
@@ -7891,11 +7892,13 @@ class Manager(QMainWindow):
                 if cancelled:
                     break
         finally:
-            progress.close()
-            time.sleep(0.2)
+            if progress is not None:
+                progress.close()
+                time.sleep(0.2)
             if old_clip is not None:
                 set_clipboard(old_clip)
-            activate(int(self.winId()))
+            if progress is not None:
+                activate(int(self.winId()))
         note = ""
         if failed:
             note += f" / 앞으로 못 가져와 건너뜀: {', '.join(failed)}"
@@ -10233,33 +10236,35 @@ class Manager(QMainWindow):
             automation_log("하나씩 이어서 — 안 쓰는 창 닫기", [f"{self.label(h)}" for h in idle_hwnds])
             self.close_now(idle_hwnds)
         conc = max(1, min(3, int(self.cfg.get("one_by_one_concurrency", 1) or 1)))
+        total = len(queue)
         self.one_by_one = {
             "queue": queue,
-            "total": len(queue),
+            "total": total,
             "done": 0,
             "active": {},
             "closing": set(idle_hwnds),
             "concurrency": conc,
             "started_at": time.time(),
         }
-        automation_log("하나씩 이어서 시작", [f"총 {len(queue)}개 (동시 {conc}개) · 안 쓰는 창 {len(idle_hwnds)}개 닫음"])
+        automation_log("하나씩 이어서 시작", [f"총 {total}개 (동시 {conc}개) · 안 쓰는 창 {len(idle_hwnds)}개 닫음"])
         self.step_one_by_one()
         self.update_pause_summary(datetime.now())
         self._dashboard_at = 0.0
-        return len(queue)
+        return total
 
     def stop_one_by_one(self) -> None:
         if not self.one_by_one:
             return
         done, total = self.one_by_one["done"], self.one_by_one["total"]
         self.one_by_one = None
+        self._continue_dispatched.clear()
         automation_log("하나씩 이어서 멈춤", [f"{done}/{total} 처리 후 멈춤"])
         self.statusBar().showMessage(f"하나씩 이어서 멈춤 ({done}/{total})", 8000)
         self.update_pause_summary(datetime.now())
         self._dashboard_at = 0.0
 
     def _wake_one_by_one(self, hwnd: int) -> None:
-        if hwnd not in self.windows:
+        if not self.one_by_one or hwnd not in self.windows:
             return
         previous = win32gui.GetForegroundWindow()
         chat = None
@@ -10299,6 +10304,7 @@ class Manager(QMainWindow):
         if not state:
             return
         if state["active"].pop(key, None) is not None:
+            self._continue_dispatched.discard(key)
             state["done"] += 1
             automation_log("하나씩 이어서 — 계정 끝", [f"{self.work_label(key)} — {reason} ({state['done']}/{state['total']})"])
             self._dashboard_at = 0.0
@@ -10343,7 +10349,7 @@ class Manager(QMainWindow):
                     info["pressed_at"] = now
                     info["before_sig"] = (status, reply.get("last_text", ""))
                     continue
-                if key in self.pending_continue:
+                if key in self.pending_continue or key in self._continue_dispatched:
                     continue
                 res, res_at = self._last_continue_result.get(key, ("none", now))
                 if key in self.manual_continue or res in ("none", "error"):
@@ -10351,7 +10357,7 @@ class Manager(QMainWindow):
                     self._finish_one_by_one(key, "단추 없음(건너뜀)")
                 else:
                     info["phase"] = "waiting"
-                    info["pressed_at"] = res_at
+                    info["pressed_at"] = min(res_at, now)
                     info["before_sig"] = (status, reply.get("last_text", ""))
             elif info["phase"] == "waiting":
                 seen = reply.get("seen")
@@ -10386,6 +10392,8 @@ class Manager(QMainWindow):
                 automation_log("하나씩 이어서 — 건너뜀", [f"{self.work_label(key)} — 아직 일시 중지 중"])
                 continue
             existing = [h for h, st in self.windows.items() if st.get("key") == key and h not in state["closing"]]
+            self._last_continue_result.pop(key, None)
+            self._continue_dispatched.discard(key)
             state["active"][key] = {
                 "url": url, "hwnd": existing[0] if existing else None, "phase": "opening",
                 "started_at": now, "pressed_at": 0.0, "woken": False, "before_sig": None,
@@ -10648,6 +10656,8 @@ class Manager(QMainWindow):
         if now:   # 깨운 창이 앞에 있는 동안 바로(단추는 그려진 페이지에서만 보임)
             self.continue_interrupted(hwnd, send=send)
         else:
+            if key:
+                self._continue_dispatched.add(key)
             QTimer.singleShot(0, lambda h=hwnd, s=send: self.continue_interrupted(h, send=s))
 
     def wake_and_continue(self, hwnd: int) -> None:
@@ -10706,45 +10716,52 @@ class Manager(QMainWindow):
         send=True여도 기본은 단추만 누르고(ISSUE-125), 단추가 없으면 입력하지 않고 '직접 이어서 필요' 알림·할 일을 남긴다."""
         if hwnd not in self.windows:
             return
-        label = self.label(hwnd)
-        if not send:
-            try:
-                clicked = auto_click_once(hwnd, self.continue_button_names())
-            except Exception:
-                clicked = None
-            if clicked:
+        key = (self.windows.get(hwnd) or {}).get("key")
+        try:
+            label = self.label(hwnd)
+            if not send:
+                try:
+                    clicked = auto_click_once(hwnd, self.continue_button_names())
+                except Exception:
+                    clicked = None
+                if clicked:
+                    self.clear_manual_continue(hwnd)
+                    self.notify(f"▶ {label}", f"다시 연 대화에서 '{clicked}' 눌렀습니다.")
+                automation_log("소진으로 연 창 단추", [f"{label} — " + (f"'{clicked}' 누름" if clicked else "누를 단추 없음(그대로 둠)")])
+                self.note_watch_result(hwnd, f"'{clicked}' 누름" if clicked else "누를 단추 없음")
+                self.spent_handled(hwnd)
+                if key:
+                    self._last_continue_result[key] = ("clicked" if clicked else "none", time.time())
+                    if self.one_by_one and key in self.one_by_one["active"]:
+                        QTimer.singleShot(0, self.step_one_by_one)
+                return
+            one_by_one_active = bool(self.one_by_one and key and key in self.one_by_one["active"])
+            done, failed = (self.run_group_mode("continue", [hwnd], quiet=True, buttons_only=True)
+                            if one_by_one_active else self.run_group_mode("continue", [hwnd], quiet=True)) or ([], [])
+            if done:   # 못 보냈으면 기록을 남겨 다음 '이어서'에 다시(ISSUE-077)
+                self.spent_handled(hwnd)
                 self.clear_manual_continue(hwnd)
-                self.notify(f"▶ {label}", f"다시 연 대화에서 '{clicked}' 눌렀습니다.")
-            automation_log("소진으로 연 창 단추", [f"{label} — " + (f"'{clicked}' 누름" if clicked else "누를 단추 없음(그대로 둠)")])
-            self.note_watch_result(hwnd, f"'{clicked}' 누름" if clicked else "누를 단추 없음")
-            self.spent_handled(hwnd)
-            if (key := (self.windows.get(hwnd) or {}).get("key")):
-                self._last_continue_result[key] = ("clicked" if clicked else "none", time.time())
-                if self.one_by_one and key in self.one_by_one["active"]:
+            need_manual = any("누를 단추 없음" in f for f in failed)
+            if key:
+                res = "none" if need_manual else ("clicked" if done else "error")
+                self._last_continue_result[key] = (res, time.time())
+            if need_manual:
+                self.mark_manual_continue(hwnd)
+                self.note_watch_result(hwnd, "누를 단추 없음(입력 안 함)")
+                self.notify(f"▶ {label}", f"직접 이어서 필요 — {failed[0]}")
+                if one_by_one_active:
                     QTimer.singleShot(0, self.step_one_by_one)
-            return
-        done, failed = self.run_group_mode("continue", [hwnd], quiet=True) or ([], [])
-        if done:   # 못 보냈으면 기록을 남겨 다음 '이어서'에 다시(ISSUE-077)
-            self.spent_handled(hwnd)
-            self.clear_manual_continue(hwnd)
-        need_manual = any("누를 단추 없음" in f for f in failed)
-        if (key := (self.windows.get(hwnd) or {}).get("key")):
-            res = "none" if need_manual else ("clicked" if done else "error")
-            self._last_continue_result[key] = (res, time.time())
-        if need_manual:
-            self.mark_manual_continue(hwnd)
-            self.note_watch_result(hwnd, "누를 단추 없음(입력 안 함)")
-            self.notify(f"▶ {label}", f"직접 이어서 필요 — {failed[0]}")
-            if self.one_by_one and (key := (self.windows.get(hwnd) or {}).get("key")) in self.one_by_one["active"]:
+                return
+            self.note_watch_result(hwnd, "'계속' 보냄" if done else f"이어서 못 함 — {failed[0] if failed else '대상 아님'}")
+            if done:
+                self.notify(f"▶ {label}", f"중단됐던 작업을 이어서 시켰습니다: {done[0]}")
+            else:
+                self.notify(f"▶ {label}", f"이어서 시키지 못했습니다: {failed[0] if failed else '대상 아님'}")
+            if one_by_one_active:
                 QTimer.singleShot(0, self.step_one_by_one)
-            return
-        self.note_watch_result(hwnd, "'계속' 보냄" if done else f"이어서 못 함 — {failed[0] if failed else '대상 아님'}")
-        if done:
-            self.notify(f"▶ {label}", f"중단됐던 작업을 이어서 시켰습니다: {done[0]}")
-        else:
-            self.notify(f"▶ {label}", f"이어서 시키지 못했습니다: {failed[0] if failed else '대상 아님'}")
-        if self.one_by_one and (key := (self.windows.get(hwnd) or {}).get("key")) in self.one_by_one["active"]:
-            QTimer.singleShot(0, self.step_one_by_one)
+        finally:
+            if key:
+                self._continue_dispatched.discard(key)
 
     def update_pause_summary(self, now_dt: datetime):
         paused_hwnds = self.paused_windows(now_dt)
@@ -11927,11 +11944,13 @@ class Manager(QMainWindow):
                 except Exception as e:
                     failed.append(f"{label} — 오류 {e.__class__.__name__}")
         finally:
-            progress.close()
-            time.sleep(0.2)
+            if progress is not None:
+                progress.close()
+                time.sleep(0.2)
             if old_clip is not None:
                 set_clipboard(old_clip)
-            activate(int(self.winId()))
+            if progress is not None:
+                activate(int(self.winId()))
         automation_log(f"대화 들어가기({which})", [f"성공 {x}" for x in done] + [f"실패 {x}" for x in failed])
         suffix = (f"\n닫은 다른 탭: {closed_tabs}개" +
                   (f" / 닫지 못함: {failed_tabs}개" if failed_tabs else "")) if close_other_tabs else ""
@@ -11964,7 +11983,7 @@ class Manager(QMainWindow):
         self.replace_instructions(targets=self.work_windows(f"group:{group}"),
                                   initial_body=body, initial_project=values.get("project_name", ""))
 
-    def run_group_mode(self, mode: str, targets: list[int] | None = None, quiet: bool = False):
+    def run_group_mode(self, mode: str, targets: list[int] | None = None, quiet: bool = False, buttons_only: bool = False):
         """일시 중지·제외 프로필을 건너뛰고 3가지 일괄 진행:
         mode='new': 그룹 설정 프로젝트에서 새 채팅을 열어 시작 프롬프트 붙여넣기+전송
         mode='continue': 기존 프로젝트의 가장 최근 대화에서 '계속'·'다시 시도' 또는 이어서 보낼 말
@@ -12019,7 +12038,7 @@ class Manager(QMainWindow):
         is_new_mode = mode == "new" or mode in DEFAULT_NEW_PRESETS
         titles = {"new": "① 새 채팅 일괄 진행", "continue": "② 계속 일괄 진행", "recommend": "③ 추천대로 일괄 진행",
                   **{k: f"① {lbl}" for k, (lbl, _) in DEFAULT_NEW_PRESETS.items()}}
-        by_typing = bool(self.cfg.get("continue_by_typing", False))
+        by_typing = False if buttons_only else bool(self.cfg.get("continue_by_typing", False))
         whats = {
             "new": "그룹 설정 프로젝트에서 새 채팅을 열며 시작 프롬프트를 보냅니다.",
             "continue": ("기존 프로젝트의 가장 최근 대화로 들어가 '" + "'·'".join(self.continue_button_names())
@@ -12036,10 +12055,10 @@ class Manager(QMainWindow):
             return
         old_clip = get_clipboard() if (mode != "continue" or by_typing) else None
         done, failed = [], []
-        progress = self.progress(f"창 {len(windows)}개 진행 중… (멈추려면 '멈추기')", len(windows))
+        progress = None if (quiet and buttons_only) else self.progress(f"창 {len(windows)}개 진행 중… (멈추려면 '멈추기')", len(windows))
         try:
             for index, hwnd in enumerate(windows):
-                if not self.pump(progress, index):
+                if progress is not None and not self.pump(progress, index):
                     break
                 label = self.label(hwnd)
                 try:
@@ -12126,11 +12145,13 @@ class Manager(QMainWindow):
                 except Exception as e:
                     failed.append(f"{label} — 오류 {e.__class__.__name__}")
         finally:
-            progress.close()
-            time.sleep(0.2)
+            if progress is not None:
+                progress.close()
+                time.sleep(0.2)
             if old_clip is not None:
                 set_clipboard(old_clip)
-            activate(int(self.winId()))
+            if progress is not None:
+                activate(int(self.winId()))
         failed += failed_missing
         automation_log(titles.get(mode, mode),
                        [f"성공 {x}" for x in done] + [f"실패 {x}" for x in failed])

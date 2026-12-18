@@ -147,20 +147,11 @@ def test_vscode_windows_z_order_and_switch_app_focus(qapp, tmp_path, monkeypatch
         assert shown == [True]
         assert activated == []
 
-        # 매니저가 앞이면 → 가장 최근 VS Code 창(Z 순서 50)으로
+        # 매니저가 이미 앞이어도 → VS Code 로 가지 않고 매니저만(12-18 선생님 "매니저만 하자")
         fg_state["front"] = True
-        picked = []
-        monkeypatch.setattr(cp, "recent_vscode_window", lambda: picked.append(True) or 50)
         mgr.switch_app_focus()
-        assert picked == [True]
-        assert activated == [50]
-
-        # VS Code 창이 없으면 → 상태 표시줄 안내
-        activated.clear()
-        monkeypatch.setattr(cp, "recent_vscode_window", lambda: None)
-        mgr.switch_app_focus()
+        assert shown == [True, True]
         assert activated == []
-        assert "VS Code" in mgr.statusBar().currentMessage()
     finally:
         cp.Manager.register_hotkeys = orig_register
         mgr.close()
@@ -219,8 +210,8 @@ def test_app_switch_config_hook_disabled_and_fallback_register_hotkey(qapp, tmp_
 
 def test_hotkey_sheet_lines_includes_app_switch_and_hides_when_empty():
     lines = sb.hotkey_sheet_lines({"app_switch": "RCtrl+Shift+`"})
-    assert "오른쪽 Ctrl+Shift+`  매니저 ↔ VS Code" in lines
-    assert "한자+오른쪽 Shift+`  매니저 ↔ VS Code" in sb.hotkey_sheet_lines({"app_switch": "Hanja+RShift+`"})
+    assert "오른쪽 Ctrl+Shift+`  매니저 앞으로" in lines
+    assert "한자+오른쪽 Shift+`  매니저 앞으로" in sb.hotkey_sheet_lines({"app_switch": "Hanja+RShift+`"})
 
     lines_off = sb.hotkey_sheet_lines({"app_switch": ""})
-    assert not any("VS Code" in line for line in lines_off)
+    assert not any("매니저 앞으로" in line for line in lines_off)

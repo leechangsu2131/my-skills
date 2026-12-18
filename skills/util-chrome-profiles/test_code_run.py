@@ -81,14 +81,28 @@ def test_build_prompt_includes_repo_rules_and_summary():
 
 
 def test_cli_argv_default_and_custom():
-    prompt = "실행해 줘"
-    assert code_run.cli_argv({}, prompt) == ["gemini", "-y", "-p", prompt]
+    prompt = "실행해 줘\n```\necho a & echo b | x %PATH% \"q\"\n```"
+    hint = code_run.STDIN_HINT
+    assert code_run.cli_argv({}, prompt) == ["claude", "-p", hint, "--allowedTools", "Bash,Read,Glob,Grep"]   # 지시문은 표준 입력으로
     assert code_run.cli_argv({"code_run_cli": "claude -p --allowedTools Bash,Read"}, prompt) == [
-        "claude", "-p", "--allowedTools", "Bash,Read", prompt
+        "claude", "-p", "--allowedTools", "Bash,Read"
     ]
     assert code_run.cli_argv({"code_run_cli": ["claude", "-p", "{prompt}", "--allowedTools", "Bash,Read"]}, prompt) == [
-        "claude", "-p", prompt, "--allowedTools", "Bash,Read"
+        "claude", "-p", hint, "--allowedTools", "Bash,Read"
     ]
+    assert all(prompt not in a for a in code_run.cli_argv({}, prompt))
+    assert code_run.cli_display_name(code_run.cli_argv({"code_run_cli": "gemini -y -p {prompt}"}, prompt), prompt) == "gemini -y -p"
+
+
+def test_resolve_exe_finds_newest_vscode_claude(tmp_path, monkeypatch):
+    monkeypatch.setattr(code_run.shutil, "which", lambda name: None)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    for v in ("2.1.9", "2.1.350", "2.1.42"):
+        exe = tmp_path / ".vscode" / "extensions" / f"anthropic.claude-code-{v}-win32-x64" / "resources" / "native-binary" / "claude.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("")
+    assert "2.1.350" in code_run.resolve_exe("claude")
+    assert code_run.resolve_exe("gemini") is None
 
 
 def test_run_cli_mocks_subprocess_and_keeps_last_60_lines(tmp_path, monkeypatch):
@@ -101,8 +115,9 @@ def test_run_cli_mocks_subprocess_and_keeps_last_60_lines(tmp_path, monkeypatch)
         return SimpleNamespace(returncode=0, stdout="\n".join(lines), stderr="")
 
     monkeypatch.setattr(code_run.subprocess, "run", fake_run)
-    code, out = code_run.run_cli(["gemini", "-y", "-p", "hi"], tmp_path, timeout=123)
+    code, out = code_run.run_cli(["gemini", "-y", "-p", "hi"], tmp_path, timeout=123, input_text="지시문")
     assert code == 0
+    assert seen["kwargs"]["input"] == "지시문"
     assert seen["argv"] == ["gemini", "-y", "-p", "hi"]
     assert seen["kwargs"]["shell"] is False
     assert seen["kwargs"]["encoding"] == "utf-8"
@@ -231,8 +246,9 @@ def test_manager_code_run_hotkey_executes_and_sends_reply(qapp, tmp_path, monkey
 
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
-        mgr.cfg["groups"] = [{"name": "테스트", "profiles": ["acct:a@example.com"]}]
+        mgr.cfg["groups"] = [{"name": "테스트", "profiles": ["Profile 1"]}]   # 그룹 profiles 는 프로필 키
         mgr.cfg["group_repos"] = {"테스트": str(repo_dir)}
+        mgr.rebuild_tree()
         mgr.cfg["code_run_cli"] = "claude -p --allowedTools Bash,Read"
 
         hwnd = 4321
@@ -255,8 +271,8 @@ def test_manager_code_run_hotkey_executes_and_sends_reply(qapp, tmp_path, monkey
         monkeypatch.setattr(cp, "automation_log", lambda title, lines: logged.append((title, list(lines))))
 
         cli_calls = []
-        monkeypatch.setattr(code_run, "run_cli", lambda argv, cwd, timeout=600: (
-            cli_calls.append((argv, cwd)) or (0, "ok-line-1\nok-line-2")
+        monkeypatch.setattr(code_run, "run_cli", lambda argv, cwd, timeout=600, input_text=None: (
+            cli_calls.append((argv, cwd, input_text)) or (0, "ok-line-1\nok-line-2")
         ))
 
         sent = []
@@ -287,10 +303,10 @@ def test_manager_code_run_hotkey_executes_and_sends_reply(qapp, tmp_path, monkey
         qapp.processEvents()
 
         assert len(cli_calls) == 1
-        argv, cwd = cli_calls[0]
-        assert argv[:4] == ["claude", "-p", "--allowedTools", "Bash,Read"]
-        assert "print(2)" in argv[4]
-        assert str(repo_dir) in argv[4]
+        argv, cwd, stdin = cli_calls[0]
+        assert argv == ["claude", "-p", "--allowedTools", "Bash,Read"]
+        assert "print(2)" in stdin
+        assert str(repo_dir) in stdin
         assert Path(cwd) == repo_dir
 
         assert len(sent) == 1
@@ -320,7 +336,7 @@ def test_manager_code_run_danger_requires_second_enter_and_empty_shows_popup(qap
             "streaming": False,
         })
         cli_calls = []
-        monkeypatch.setattr(code_run, "run_cli", lambda argv, cwd, timeout=600: cli_calls.append(argv) or (0, "ok"))
+        monkeypatch.setattr(code_run, "run_cli", lambda argv, cwd, timeout=600, input_text=None: cli_calls.append(argv) or (0, "ok"))
 
         mgr.on_hotkey(cp.HOTKEY_IDS["code_run"])
         assert popups[-1] == "코드 블록 없음"
@@ -361,6 +377,6 @@ def test_manager_code_run_danger_requires_second_enter_and_empty_shows_popup(qap
         mgr._code_run_thread.join(timeout=3)
         qapp.processEvents()
         assert len(cli_calls) == 1
-        assert cli_calls[0][:3] == ["gemini", "-y", "-p"]
+        assert cli_calls[0][:2] == ["claude", "-p"]
     finally:
         mgr.close()

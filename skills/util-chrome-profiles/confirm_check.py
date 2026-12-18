@@ -1,0 +1,579 @@
+"""util-chrome-profiles 실제 확인을 기록(로그)으로 판정하는 읽기 전용 도구 (ISSUE-150).
+
+읽는 파일 (모두 읽기만 함, 아무 파일도 고치지 않음):
+  - <data_dir>/automation.log  (`[YYYY-MM-DD HH:MM:SS] 제목` + 이어지는 줄)
+  - <data_dir>/error.log       (`[YYYY-MM-DD HH:MM:SS]` + 이어지는 줄)
+  - <data_dir>/diagnostics/events.jsonl*
+
+사용법:
+    python confirm_check.py                  # 표 출력
+    python confirm_check.py --md             # ISSUES.md 에 붙이기 좋은 마크다운 표
+    python confirm_check.py --json           # JSON 출력
+    python confirm_check.py --issue 125      # 한 이슈만 보기
+    python confirm_check.py --data-dir PATH  # 다른 로그 폴더 지정
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+SKILL = "util-chrome-profiles"
+HEADER_RE = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s*(.*)$")
+SAMPLE_LIMIT = 40
+
+STATUS_OK = "확인됨"
+STATUS_BAD = "오류"
+STATUS_NONE = "신호 없음"
+STATUS_UNDEF = "신호 미정"
+
+# 순서표 17번(137~144·136·134·132·131·130·129·128·126·127·125·122·121·120·119·108·104·103·101·097·133) + 147·148.
+# ok/bad 정규식은 실제 코드의 automation_log·record_event 문구에서만 가져온다(추측 금지).
+# ok 가 비어 있으면 로그를 남기지 않는 기능 = '신호 미정'(총괄·선생님이 화면으로 확인).
+SIGNALS: dict[int, dict[str, object]] = {
+    97: {
+        "what": "화면 확인: 다시 연 창이 답을 쓰는 중이었을 때 끝난 뒤 '다음'을 안 보내는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-12",
+    },
+    101: {
+        "what": "화면 확인: 켤 때 pc_limits.startup_open 개수만큼만 Claude 창이 열리는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-14",
+    },
+    103: {
+        "what": "화면 확인: 창 수 제한에 걸려도 하나씩 직접 열기는 바로 뜨는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-14",
+    },
+    104: {
+        "what": "긴 글 전송 뒤 confirm_sent 확인(현황판 답 보내기·맡기기 성공/실패)",
+        "ok": [
+            r"^현황판 답 보내기\n[\s\S]*?성공 ",
+            r"^맡기기\n[\s\S]*?성공 ",
+        ],
+        "bad": [
+            r"^현황판 답 보내기\n[\s\S]*?실패 ",
+            r"^맡기기\n[\s\S]*?프로젝트 입력칸에 글을 못 넣음",
+        ],
+        "since": "2026-12-14",
+    },
+    108: {
+        "what": "복원 작은 창 '복구' 클릭 후 탭 수 확인",
+        "ok": [
+            r"^페이지 복원 작은 창 → 복구",
+        ],
+        "bad": [],
+        "since": "2026-12-15",
+    },
+    119: {
+        "what": "화면 확인: 현황판 작업별 이력 표에 안 끝난 일·5일 안 끝난 일·지나온 작업자·선행이 보이는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    120: {
+        "what": "'하나씩 이어서' 시작·계정 끝·완료 기록",
+        "ok": [
+            r"^하나씩 이어서 시작\b",
+            r"^하나씩 이어서 — 계정 끝\b",
+            r"^하나씩 이어서 완료\b",
+        ],
+        "bad": [
+            r"^하나씩 이어서 — 계정 끝\n[\s\S]*?(?:창이 안 뜸|30분 초과)",
+        ],
+        "since": "2026-12-18",
+    },
+    121: {
+        "what": "단축키(Ctrl+Alt+R) 코드 블록 CLI 실행 결과",
+        "ok": [
+            r"^코드 블록 실행\n[\s\S]*?→ 종료 0\b",
+        ],
+        "bad": [
+            r"^코드 블록 실행\n[\s\S]*?→ (?:시간 초과|종료 [1-9]\d*)",
+        ],
+        "since": "2026-12-18",
+    },
+    122: {
+        "what": "화면 확인: Alt+Shift+1~8·0 으로 맨 앞 창이 모니터 칸·최대화 자리로 이동하는지",
+        "ok": [],
+        "bad": [r"^단축키 등록 실패\n[\s\S]*?slot_"],
+        "since": "2026-12-18",
+    },
+    125: {
+        "what": "이어서 때 입력 없이 단추만 누름(없으면 '누를 단추 없음(입력 안 함)')",
+        "ok": [
+            r"^② 계속 일괄 진행\n[\s\S]*?성공 [^\n]*누름",
+            r"^② 계속 일괄 진행\n[\s\S]*?누를 단추 없음\(입력 안 함\)",
+            r"^소진으로 연 창 단추\n[\s\S]*?누름",
+        ],
+        "bad": [
+            r"^② 계속 일괄 진행\n[\s\S]*?입력칸에 못 넣음",
+        ],
+        "since": "2026-12-18",
+    },
+    126: {
+        "what": "화면 확인: 오른쪽 세로 띠(Ctrl+Alt+B)와 설정 켜기 시 Chrome 그룹 작업표시줄 묶기가 되는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    127: {
+        "what": "화면 확인: 작업표시줄에서 매니저와 스킬 실행기가 Python 묶임 없이 따로 뜨고 고정되는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    128: {
+        "what": "화면 확인: 오른쪽 띠 한 줄에 번호·작업자·일·요청 아이콘(🔍🔀⌨❓⏸✍✅)이 보이는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    129: {
+        "what": "화면 확인: 오른쪽 [작업][할 일][미리보기] 탭 전환·트리 작업자·상태 합침·시작 URL 숨김이 맞는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    130: {
+        "what": "화면 확인: T·MR·PR 번호로 대화 제목이 자동 변경되고 이름 칸이 줄어 제목이 보이는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    131: {
+        "what": "화면 확인: 옛 대화를 열어도 띠·트리·현황판에 작업 대화와 👁 표시가 유지되는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    132: {
+        "what": "화면 확인: 엣지가 E(이름) 꼴로 보이고 멈춘 계정은 시각·멈춘 대화 제목이 보이는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    133: {
+        "what": "화면 확인: 전원(절전) 관리 대화상자·관리자 작업 설치(UAC)·잠 막는 것 목록이 뜨는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    134: {
+        "what": "화면 확인: 매니저를 다른 모니터로 옮기면 띠가 따라오고 닫힌 계정도 작업 대화 제목이 보이는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    136: {
+        "what": "화면 확인: 띠 전체보기/그룹별보기·Alt 단축키 안내·그룹 순서·우클릭 열기/닫기가 되는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    137: {
+        "what": "화면 확인: '작업' 탭에서 안 잡음·끝남·선생님 확인 칸과 3초 갱신 반응이 괜찮은지",
+        "ok": [],
+        "bad": [r"^작업 탭 계산 느림\b"],
+        "since": "2026-12-18",
+    },
+    138: {
+        "what": "'작업' 탭 '완료로 적기' 저장소 작업표 반영·커밋",
+        "ok": [
+            r"^완료로 적기\n[\s\S]*?완료: ",
+        ],
+        "bad": [
+            r"^완료로 적기\n[\s\S]*?오류: ",
+        ],
+        "since": "2026-12-18",
+    },
+    139: {
+        "what": "화면 확인: 트리 '창' 칸 숫자·그룹 합계·나눔 막대 이동/저장·스크롤 렉이 없는지",
+        "ok": [],
+        "bad": [r"^UI 멈춤\b"],
+        "since": "2026-12-18",
+    },
+    140: {
+        "what": "화면 확인: 같은 대화에서 번호가 바뀌면 작업 칸·띠·자동 제목과 ❓ 물음 한 줄이 따라가는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    141: {
+        "what": "화면 확인: 끝낸 계정이 추천 새로·✅·일 없는 계정·제목 끝 ✅ 로 표시되는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    142: {
+        "what": "작업 탭 우클릭 '할 일 없는 계정에게 시키기' 맡기기 기록",
+        "ok": [
+            r"^맡기기\n[\s\S]*?성공 ",
+        ],
+        "bad": [
+            r"^맡기기\n[\s\S]*?실패 ",
+        ],
+        "since": "2026-12-18",
+    },
+    143: {
+        "what": "화면 확인: 작업 탭 머리줄=칸 숫자·💻/👀/🔀 분류·마우스 올릴 때 색 설명 풍선이 맞는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-18",
+    },
+    144: {
+        "what": "화면 확인: 한자+오른쪽 Shift+~ 를 누르면 매니저 창이 앞으로 오는지",
+        "ok": [],
+        "bad": [r"^단축키 등록 실패\n[\s\S]*?app_switch"],
+        "since": "2026-12-18",
+    },
+    147: {
+        "what": "화면 확인: (코드 전) 프로젝트 ID 고정·이름 정확히 일치 우선·겹치면 건너뜀·확인 창 프로젝트 이름 표시",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-19",
+    },
+    148: {
+        "what": "화면 확인: 작업표시줄에서 Chrome+Edge 같은 단추(또는 Edge 끼리)·자동화 창 회색 '기' 묶임·흰 아이콘 없는지",
+        "ok": [],
+        "bad": [],
+        "since": "2026-12-19",
+    },
+}
+
+
+@dataclass(frozen=True)
+class LogEntry:
+    source: str
+    time: str  # "YYYY-MM-DD HH:MM:SS"
+    text: str
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    issue: int
+    what: str
+    status: str
+    since: str
+    ok_count: int
+    bad_count: int
+    last_time: str
+    last_sample: str
+    last_bad_time: str = ""
+    last_bad_sample: str = ""
+
+
+def default_data_dir() -> Path:
+    """skill_env.data_dir 기준 데이터 폴더. 위임 계정 환경에서 USERPROFILE 이 바뀐 경우만 실제 홈 폴백."""
+    shared = next(
+        p / "_shared" for p in Path(__file__).resolve().parents
+        if (p / "_shared" / "skill_env.py").is_file()
+    )
+    if str(shared) not in sys.path:
+        sys.path.insert(0, str(shared))
+    from skill_env import data_dir
+
+    primary = data_dir(SKILL)
+    if (primary / "automation.log").is_file() or (primary / "error.log").is_file():
+        return primary
+    home_drive = os.environ.get("HOMEDRIVE", "")
+    home_path = os.environ.get("HOMEPATH", "")
+    if home_drive and home_path and not os.environ.get("MY_SKILLS_DATA_DIR"):
+        fallback = Path(home_drive + home_path) / "Documents" / "my-skills-data" / SKILL
+        if (fallback / "automation.log").is_file() or (fallback / "error.log").is_file():
+            return fallback
+    return primary
+
+
+def _short_snippet(text: str, limit: int = SAMPLE_LIMIT) -> str:
+    """개인정보·긴 로그 노출을 막기 위해 이메일을 가리고 앞부분 짧은 문자열만 남긴다."""
+    clean = re.sub(r"[\w.+-]+@[\w.-]+\.\w+", "<계정>", text)
+    clean = re.sub(r"[\r\n\t|]+", " ", clean).strip()
+    clean = re.sub(r"\s{2,}", " ", clean)
+    if len(clean) <= limit:
+        return clean
+    return clean[:limit]
+
+
+def _normalize_iso_time(value: str) -> str:
+    if not value:
+        return ""
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})", value.strip())
+    if m:
+        return f"{m.group(1)} {m.group(2)}"
+    return value.strip()[:19]
+
+
+def parse_bracket_log(path: Path, source: str) -> list[LogEntry]:
+    """`[YYYY-MM-DD HH:MM:SS] 제목` + 이어지는 줄 형식의 로그를 항목별로 묶는다."""
+    if not path.is_file():
+        return []
+    entries: list[LogEntry] = []
+    cur_time = ""
+    cur_lines: list[str] = []
+
+    def flush() -> None:
+        if cur_time:
+            entries.append(LogEntry(source=source, time=cur_time, text="\n".join(cur_lines).strip()))
+
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    for line in raw.splitlines():
+        m = HEADER_RE.match(line)
+        if m:
+            flush()
+            cur_time = m.group(1)
+            cur_lines = [m.group(2)] if m.group(2) else []
+        elif cur_time:
+            cur_lines.append(line)
+    flush()
+    return entries
+
+
+def parse_events_jsonl(diag_dir: Path) -> list[LogEntry]:
+    """diagnostics/events.jsonl* 파일을 시간순에 가깝게 읽어 LogEntry 목록으로 돌려준다."""
+    if not diag_dir.is_dir():
+        return []
+    files = sorted(diag_dir.glob("events*.jsonl*"), key=lambda p: p.name, reverse=True)
+    entries: list[LogEntry] = []
+    for path in files:
+        if not path.is_file():
+            continue
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            t = _normalize_iso_time(str(rec.get("time") or ""))
+            event = str(rec.get("event") or "")
+            if not t or not event:
+                continue
+            rest = {k: v for k, v in rec.items() if k != "time"}
+            text = f"{event} {json.dumps(rest, ensure_ascii=False, separators=(',', ':'))}"
+            entries.append(LogEntry(source=f"diagnostics/{path.name}", time=t, text=text))
+    return entries
+
+
+def load_entries(root: Path) -> list[LogEntry]:
+    """automation.log, error.log, diagnostics/events.jsonl* 를 읽어 시각순 정렬한다."""
+    entries = (
+        parse_bracket_log(root / "automation.log", "automation.log")
+        + parse_bracket_log(root / "error.log", "error.log")
+        + parse_events_jsonl(root / "diagnostics")
+    )
+    entries.sort(key=lambda e: e.time)
+    return entries
+
+
+def _match_any(patterns: list[re.Pattern[str]], text: str) -> bool:
+    return any(p.search(text) for p in patterns)
+
+
+def _match_snippet(patterns: list[re.Pattern[str]], entry: LogEntry) -> str:
+    for p in patterns:
+        m = p.search(entry.text)
+        if m:
+            matched = m.group(0)
+            lines = [ln.strip() for ln in matched.splitlines() if ln.strip()]
+            if len(lines) >= 2:
+                title = lines[0]
+                tail = lines[-1]
+                # ' — ' 뒤 핵심 결과 문구가 있으면 우선 보여 주고 계정 이름은 가린다.
+                if " — " in tail:
+                    tail = tail.split(" — ", 1)[1]
+                return _short_snippet(f"{title}: {tail}")
+            return _short_snippet(matched)
+    return _short_snippet(entry.text)
+
+
+def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry]) -> CheckResult:
+    what = str(spec.get("what") or "")
+    since = str(spec.get("since") or "")
+    ok_raw = list(spec.get("ok") or [])
+    bad_raw = list(spec.get("bad") or [])
+    ok_pats = [re.compile(str(x)) for x in ok_raw]
+    bad_pats = [re.compile(str(x)) for x in bad_raw]
+
+    if not ok_pats:
+        bad_hits = [e for e in entries if e.time[:10] >= since and _match_any(bad_pats, e.text)]
+        last_bad = bad_hits[-1] if bad_hits else None
+        return CheckResult(
+            issue=issue,
+            what=what,
+            status=STATUS_UNDEF,
+            since=since,
+            ok_count=0,
+            bad_count=len(bad_hits),
+            last_time=last_bad.time if last_bad else "",
+            last_sample=_match_snippet(bad_pats, last_bad) if last_bad else "",
+            last_bad_time=last_bad.time if last_bad else "",
+            last_bad_sample=_match_snippet(bad_pats, last_bad) if last_bad else "",
+        )
+
+    ok_hits: list[LogEntry] = []
+    bad_hits: list[LogEntry] = []
+    for entry in entries:
+        if since and entry.time[:10] < since:
+            continue
+        if bad_pats and _match_any(bad_pats, entry.text):
+            bad_hits.append(entry)
+        elif _match_any(ok_pats, entry.text):
+            ok_hits.append(entry)
+
+    if bad_hits:
+        last_bad = bad_hits[-1]
+        return CheckResult(
+            issue=issue,
+            what=what,
+            status=STATUS_BAD,
+            since=since,
+            ok_count=len(ok_hits),
+            bad_count=len(bad_hits),
+            last_time=last_bad.time,
+            last_sample=_match_snippet(bad_pats, last_bad),
+            last_bad_time=last_bad.time,
+            last_bad_sample=_match_snippet(bad_pats, last_bad),
+        )
+    if ok_hits:
+        last_ok = ok_hits[-1]
+        return CheckResult(
+            issue=issue,
+            what=what,
+            status=STATUS_OK,
+            since=since,
+            ok_count=len(ok_hits),
+            bad_count=0,
+            last_time=last_ok.time,
+            last_sample=_match_snippet(ok_pats, last_ok),
+        )
+    return CheckResult(
+        issue=issue,
+        what=what,
+        status=STATUS_NONE,
+        since=since,
+        ok_count=0,
+        bad_count=0,
+        last_time="",
+        last_sample="",
+    )
+
+
+def run_checks(root: Path, issues: list[int] | None = None,
+               signals: dict[int, dict[str, object]] | None = None) -> list[CheckResult]:
+    table = SIGNALS if signals is None else signals
+    entries = load_entries(root)
+    keys = sorted(table) if not issues else [i for i in issues if i in table]
+    return [evaluate_issue(i, table[i], entries) for i in keys]
+
+
+def summarize(results: list[CheckResult]) -> dict[str, int]:
+    counts = {STATUS_OK: 0, STATUS_BAD: 0, STATUS_NONE: 0, STATUS_UNDEF: 0}
+    for r in results:
+        counts[r.status] = counts.get(r.status, 0) + 1
+    return counts
+
+
+def format_count(r: CheckResult) -> str:
+    if r.status == STATUS_UNDEF:
+        return f"bad {r.bad_count}" if r.bad_count else "-"
+    if r.bad_count:
+        return f"ok {r.ok_count} / bad {r.bad_count}"
+    return str(r.ok_count)
+
+
+def format_table(results: list[CheckResult]) -> str:
+    s = summarize(results)
+    lines = [
+        f"요약: {STATUS_OK} {s[STATUS_OK]} · {STATUS_BAD} {s[STATUS_BAD]} · {STATUS_NONE} {s[STATUS_NONE]} · {STATUS_UNDEF} {s[STATUS_UNDEF]}",
+        f"{'이슈':<10} {'판정':<6} {'횟수':<14} {'마지막 시각':<19} {'설명 / 앞 40자'}",
+        "-" * 96,
+    ]
+    for r in results:
+        note = r.what
+        if r.status == STATUS_BAD and r.last_bad_sample:
+            note += f" [오류: {r.last_bad_sample}]"
+        elif r.status == STATUS_UNDEF and r.last_bad_sample:
+            note += f" [경고: {r.last_bad_sample}]"
+        lines.append(
+            f"ISSUE-{r.issue:03d}  {r.status:<6} {format_count(r):<14} {(r.last_time or '-'):<19} {note}"
+        )
+    return "\n".join(lines)
+
+
+def format_markdown(results: list[CheckResult]) -> str:
+    s = summarize(results)
+    lines = [
+        f"# 실제 확인 기록 판정 (ISSUE-150)",
+        "",
+        f"요약: **{STATUS_OK} {s[STATUS_OK]} · {STATUS_BAD} {s[STATUS_BAD]} · {STATUS_NONE} {s[STATUS_NONE]} · {STATUS_UNDEF} {s[STATUS_UNDEF]}**",
+        "",
+        "| 이슈 | 설명 | 판정 | 횟수 | 마지막 시각 | 비고(앞 40자) |",
+        "|---|---|---|---|---|---|",
+    ]
+    for r in results:
+        note = r.last_bad_sample if r.bad_count else r.last_sample
+        note = _short_snippet(note) if note else "-"
+        what = _short_snippet(r.what, limit=120)
+        lines.append(
+            f"| ISSUE-{r.issue:03d} | {what} | {r.status} | {format_count(r)} | {r.last_time or '-'} | {note} |"
+        )
+    return "\n".join(lines)
+
+
+def parse_issue_arg(value: str) -> int:
+    m = re.search(r"(\d+)", value)
+    if not m:
+        raise argparse.ArgumentTypeError(f"이슈 번호를 알 수 없습니다: {value}")
+    return int(m.group(1))
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--data-dir", type=Path, default=None, help="로그가 있는 데이터 폴더")
+    ap.add_argument("--issue", type=parse_issue_arg, default=None, help="이슈 번호 하나만 검사")
+    ap.add_argument("--json", action="store_true", help="JSON 으로 출력")
+    ap.add_argument("--md", action="store_true", help="마크다운 표로 출력")
+    args = ap.parse_args(argv)
+
+    root = args.data_dir if args.data_dir is not None else default_data_dir()
+    issues = [args.issue] if args.issue is not None else None
+    if args.issue is not None and args.issue not in SIGNALS:
+        print(f"SIGNALS 에 없는 이슈입니다: ISSUE-{args.issue:03d}", file=sys.stderr)
+        return 2
+    results = run_checks(root, issues=issues)
+    if args.json:
+        payload = {
+            "summary": summarize(results),
+            "results": [asdict(r) for r in results],
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    elif args.md:
+        print(format_markdown(results))
+    else:
+        print(format_table(results))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

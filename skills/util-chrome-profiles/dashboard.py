@@ -334,6 +334,19 @@ min-width:220px;max-width:420px;max-height:70vh;overflow:auto;box-shadow:0 6px 1
 #tasktbl td.blk{color:var(--bad)}#tasktbl td.at,#tasktbl td.trail{color:var(--dim);white-space:nowrap}
 #tasktbl td.ops{white-space:nowrap}#tasktbl td.ops button,#tasktbl td.ops select{margin:1px 2px}#tasktbl select{max-width:200px}
 #unlinked{margin-top:10px;font-size:12.5px}#unlinked summary{font-size:13px;color:var(--dim);cursor:pointer}#unlinked .u{margin:2px 0}
+#taskhistory{margin-top:10px}
+.hist-grp{margin-top:6px;border-top:1px solid #262e3b;padding-top:4px}
+.hist-grp summary{cursor:pointer;color:var(--dim);font-size:13px;font-weight:600}
+.hist-tbl{border-collapse:collapse;width:100%;font-size:12px;margin-top:4px}
+.hist-tbl th{text-align:left;color:var(--dim);font-weight:600;border-bottom:1px solid var(--line);padding:3px 6px}
+.hist-tbl td{border-bottom:1px solid #262e3b;padding:3px 6px;vertical-align:top}
+.hist-tbl td.hid{white-space:nowrap;font-weight:700;color:var(--run)}
+.hist-tbl td.who.link{color:var(--run);cursor:pointer}
+.hist-tbl td.trail,.hist-tbl td.hmerge,.hist-tbl td.hnews{color:var(--dim)}
+.hist-tbl tr.done td{color:var(--dim)}
+.hist-tbl tr.locked td{opacity:.58}
+.hist-tbl .lock-ref{padding:0 5px;font-size:11px;border-color:#5c4a1c;color:var(--ask);background:#262013}
+.hist-tbl tr.flash td{background:#35445e;transition:background .3s}
 #workers{margin-top:10px}#workers summary{cursor:pointer;color:var(--dim);font-size:13px}
 .todoadd{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.todoadd input{flex:1;min-width:220px}
 .watchline{font-size:12px;margin-top:3px;color:var(--run);word-break:break-all}
@@ -347,6 +360,7 @@ cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.render
 <div class="todoadd"><select id="todogroup"></select><input id="todotext" placeholder="새 작업 적기 (Enter 더하기)" maxlength="300">
 <button id="todoaddbtn">더하기</button><button id="hintcopy" title="프로젝트 지침에 붙여 넣을 문장">상태 줄 지침 복사</button></div>
 <div id="unlinked"></div>
+<div id="taskhistory"></div>
 <details id="workers"><summary>👥 작업자별 한 줄</summary><table id="boardtbl"></table></details>
 </section><section id="watches" hidden></section><section class="kinds" id="kinds"></section><section class="groups" id="groups"></section></main>
 <script>
@@ -619,6 +633,89 @@ function tasks(s) {   // 작업 기준 현황(ISSUE-071) — 바뀌었을 때만
   }
 }
 let unlinkedOpen = false;
+let historySig = "";
+const historyOpen = {};
+function jumpHistoryRow(group, tid) {
+  for (const det of document.querySelectorAll(".hist-grp")) {
+    if (det.dataset.group === group && !det.open) { det.open = true; historyOpen[group] = true; }
+  }
+  const target = group + ":" + tid;
+  const row = Array.from(document.querySelectorAll(".hist-tbl tr")).find(r => r.dataset.historyId === target);
+  if (!row) return;
+  row.scrollIntoView({behavior: "smooth", block: "center"});
+  row.classList.remove("flash"); void row.offsetWidth; row.classList.add("flash");
+  setTimeout(() => row.classList.remove("flash"), 1800);
+}
+function formatMerge(m) {
+  if (!m) return "";
+  const parts = [m.ref || ((m.kind || "PR") + " #" + m.number)];
+  if ((m.authors || []).length) parts.push("작성 " + m.authors.join(", "));
+  if (m.reviewer) parts.push("검토 " + m.reviewer);
+  if (m.merger) parts.push("합침 " + m.merger);
+  return parts.join(" · ");
+}
+function taskHistory(s) {   // 저장소 작업별 이력(ISSUE-119 1단계)
+  const box = document.getElementById("taskhistory");
+  const groups = s.task_history || [];
+  const sig = JSON.stringify(groups);
+  if (sig === historySig) return;
+  historySig = sig;
+  box.replaceChildren();
+  if (!groups.length) return;
+  for (const g of groups) {
+    const det = el("details", "hist-grp");
+    const gname = g.group || "";
+    det.dataset.group = gname;
+    det.open = (gname in historyOpen) ? historyOpen[gname] : true;
+    det.ontoggle = () => { historyOpen[gname] = det.open; };
+    const rows = g.rows || [];
+    const openN = rows.filter(r => !r.done).length;
+    const doneN = rows.length - openN;
+    const sum = g.error ? ("📋 작업별 이력 · " + gname + " — " + g.error)
+      : ("📋 작업별 이력 · " + gname + " (남은 " + openN + " · 최근 " + (g.days || 5) + "일 완료 " + doneN
+         + (g.older_done ? " · +" + g.older_done : "") + ")");
+    det.append(el("summary", "", sum));
+    if (!g.error) {
+      const tbl = el("table", "hist-tbl");
+      const head = el("tr");
+      for (const h of ["번호", "할 일", "상태", "지금", "지나온 작업자", "합침", "마지막 소식"]) head.append(el("th", "", h));
+      tbl.append(head);
+      if (!rows.length && !g.older_done) {
+        const r = el("tr"); const d = el("td", "guess", "작업이 없습니다"); d.colSpan = 7; r.append(d); tbl.append(r);
+      }
+      for (const r of rows) {
+        const tr = el("tr", (r.done ? "done" : "") + ((r.locked_by || []).length ? " locked" : ""));
+        tr.dataset.historyId = gname + ":" + r.id;
+        tr.append(el("td", "hid", r.id));
+        const tdTitle = el("td", "htitle");
+        for (const ref of r.locked_by || []) {
+          const b = el("button", "lock-ref", "🔒" + ref);
+          b.type = "button";
+          b.title = ref + " 끝난 뒤 진행 (누르면 이동)";
+          b.onclick = () => jumpHistoryRow(gname, ref);
+          tdTitle.append(b, document.createTextNode(" "));
+        }
+        tdTitle.append(document.createTextNode(r.title || ""));
+        tr.append(tdTitle);
+        tr.append(el("td", "hstatus", r.status || ""));
+        const tdWho = el("td", "who" + (r.open && r.hwnd ? " link" : ""), r.worker || "");
+        if (r.open && r.hwnd) { tdWho.title = "누르면 창 앞으로"; tdWho.onclick = () => act("focus", r.key, r.hwnd); }
+        tr.append(tdWho);
+        tr.append(el("td", "trail", (r.trail || []).join(" → ")));
+        tr.append(el("td", "hmerge", formatMerge(r.merge)));
+        tr.append(el("td", "hnews", r.last_news || ""));
+        tbl.append(tr);
+      }
+      if (g.older_done > 0) {
+        const tr = el("tr", "older-done");
+        const td = el("td", "guess", "끝난 일 " + g.older_done + "개 더(" + (g.days || 5) + "일 지남)");
+        td.colSpan = 7; tr.append(td); tbl.append(tr);
+      }
+      det.append(tbl);
+    }
+    box.append(det);
+  }
+}
 function todoAdd() {
   const t = document.getElementById("todotext"); const text = t.value.trim(); if (!text) return;
   act("todo_add", "", 0, "", {text, group: document.getElementById("todogroup").value}); t.value = ""; todoSig = "";
@@ -849,6 +946,7 @@ function renderInner(s) {
   }
   board(s);
   tasks(s);
+  taskHistory(s);
   watches(s);
   kinds(s);
   const g = document.getElementById("groups"); g.replaceChildren();

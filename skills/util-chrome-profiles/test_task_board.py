@@ -96,3 +96,77 @@ def test_gdoc_board_from_markdown_export():
     url = "https://docs.google.com/document/d/1uSoI1XOZGX37kZr7Dn_sa4eGL0qhGFKW7_8bG7szf7A/edit?usp=drivesdk"
     assert tb.gdoc_id(url) == "1uSoI1XOZGX37kZr7Dn_sa4eGL0qhGFKW7_8bG7szf7A" == tb.gdoc_id("gdoc:" + tb.gdoc_id(url))
     assert tb.gdoc_id("HomePage") == "" and tb.gdoc_id(r"%USERPROFILE%\Documents\obsidian-vault") == ""
+
+
+def test_parse_merge_subject():
+    got = tb.parse_merge_subject(
+        "merge: task/S8-… (PR #277, 작성 claude-web-소연, codex, 검토 claude-web-176, 합침 claude-web-176)"
+    )
+    assert got == {
+        "branch": "task/S8-…",
+        "kind": "PR",
+        "number": 277,
+        "ref": "PR #277",
+        "authors": ["claude-web-소연", "codex"],
+        "reviewer": "claude-web-176",
+        "merger": "claude-web-176",
+    }
+    mr = tb.parse_merge_subject("merge: task/T12 (MR !45, 작성 claude-web-163, 검토 , 합침 claude-web-175)")
+    assert mr["kind"] == "MR" and mr["number"] == 45 and mr["reviewer"] == "" and mr["merger"] == "claude-web-175"
+    assert tb.parse_merge_subject("Merge pull request #289 from leechangsu2131/task/T128-work") is None
+    assert tb.parse_merge_subject("fix: something") is None
+    assert tb.parse_merge_subject("merge: task/cp-121 — 코드 블록") is None
+
+
+def test_lock_refs():
+    assert tb.lock_refs("🔒T129 🔒T12 먼저") == ["T129", "T12"]
+    assert tb.lock_refs("🔒T129 중복 🔒T129") == ["T129"]
+    assert tb.lock_refs("선행 없음") == []
+
+
+def test_task_history():
+    from datetime import datetime
+    now = datetime(2026, 12, 18, 12, 0)
+    md = "\n".join([
+        "| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 상태 |",
+        "|---|---|---|---|---|",
+        "| T130 | 나중 일 🔒T53 🔒T40 | a.py | 됨 | 열림 |",
+        "| T9 | 작은 번호 일 | b.py | 됨 | 진행(claude-web-164) |",
+        "| T53 | 선행 일 | c.py | 됨 | 진행 |",
+        "| T40 | 4일 전 끝남 | d.py | 됨 | 완료 |",
+        "| T30 | 6일 전 끝남 | e.py | 됨 | 완료 |",
+        "| T10 | 날짜 없는 옛 완료 | f.py | 됨 | 완료 |",
+    ])
+    tasks = tb.parse_tasks(md)
+    merges = [
+        {"at": "2026-12-14T10:00:00+09:00",
+         "subject": "merge: task/T40-done (PR #277, 작성 claude-web-소연, codex, 검토 claude-web-176, 합침 claude-web-176)"},
+        {"at": "2026-12-12T10:00:00+09:00",
+         "subject": "merge: task/T30-old (PR #260, 작성 claude-web-170, 검토 claude-web-175, 합침 claude-web-175)"},
+    ]
+    worklog = {
+        "claude-web-163": [
+            "- 2026-12-17 09:00 T53 시작 (브랜치 task/T53-a)",
+            "- 2026-12-17 11:00 T53 진행 — 1차 구현",
+        ],
+        "claude-web-164": [
+            "- 2026-12-17 15:00 T53 이어받음 — 시험 통과",
+        ],
+        "claude-web-소연": [
+            "- 2026-12-14 09:30 T40 PR 올림 — 완료",
+        ],
+    }
+    chats = {"T53": ["claude-web-163", "claude-web-165"]}
+    hist = tb.task_history(tasks, merges, worklog, now=now, days=5, chats=chats)
+    rows = {r["id"]: r for r in hist["rows"]}
+    # 안 끝난 일은 숫자 번호 순서로 모두(T9 -> T53 -> T130), 끝난 일은 4일 전 T40 포함 · 6일 전 T30 및 날짜 없는 T10 은 빠짐
+    assert [r["id"] for r in hist["rows"]] == ["T9", "T53", "T130", "T40"]
+    assert hist["older_done"] == 2
+    # 선행: T53(안 끝남) → 잠김, T40(완료) → 안 잠김
+    assert rows["T130"]["locked_by"] == ["T53"]
+    # 지나온 작업자: 중복 없이 처음 순서(일지 163 → 164, 대화 165; T40 일지 소연 → merge codex)
+    assert rows["T53"]["trail"] == ["claude-web-163", "claude-web-164", "claude-web-165"]
+    assert rows["T53"]["worker"] == "claude-web-164"
+    assert "시험 통과" in rows["T53"]["last_news"]
+    assert rows["T40"]["trail"] == ["claude-web-소연", "codex"]
+    assert rows["T40"]["merge"]["number"] == 277 and rows["T40"]["merge"]["reviewer"] == "claude-web-176"

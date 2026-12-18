@@ -8782,6 +8782,7 @@ class Manager(QMainWindow):
         return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log),
                 "watches": watch_rows,
                 "todos": todo_rows, "todo_cands": cands, "unlinked": self.unlinked_chats(groups, todos), "group_names": [g["name"] for g in groups],
+                "task_history": self.board_task_history(groups, todos, names, now_dt),
                 "status_hint": work_board.STATUS_HINT, "ask_status": work_board.ASK_STATUS,
                 "spent": len(spent), "auto_close": self.auto_close_box.isChecked(),
                 "spent_schedule": (lambda sc: f"{sc['date'][5:]} {sc['time']}" + (" · PC 안 잠듦" if self._awake else "")
@@ -10862,6 +10863,76 @@ class Manager(QMainWindow):
         return {"error": "", "counts": counts, "open": [
             {"id": t["id"], "status": t["status"][:40], "worker": (owners.get(t["id"]) or [t.get("worker", "")])[0],
              "text": re.sub(r"\s+", " ", t["text"])[:140]} for t in open_rows[:20]]}
+
+    def board_task_history(self, groups: list[dict], todos: dict | None = None,
+                           names: dict[str, str] | None = None, now_dt: datetime | None = None) -> list[dict]:
+        """그룹(저장소)별 작업 이력(ISSUE-119 1단계): 이미 읽은 task_boards·매니저 대화 묶음만 쓴다."""
+        boards = getattr(self, "task_boards", {}) or {}
+        if not boards:
+            return []
+        names = names or {}
+        todos = todos or {}
+        chat_items = getattr(self, "chat_items", {}) or {}
+        tid_pat = re.compile(r"\b([A-Z]{1,2}\d+(?:-\d+)?)\b", re.I)
+        out: list[dict] = []
+        for g in groups:
+            gname = g.get("name", "")
+            board = boards.get(gname)
+            if not board:
+                continue
+            if board.get("error"):
+                out.append({"group": gname, "error": board["error"], "rows": [], "older_done": 0, "days": 5})
+                continue
+            raw_tasks = board.get("tasks") or {}
+            done_dates = board.get("done_dates") or {}
+            tasks = {tid: ({**t, "done_at": done_dates[tid]} if tid in done_dates and "done_at" not in t else dict(t))
+                     for tid, t in raw_tasks.items()}
+            by_upper = {tid.upper(): tid for tid in tasks}
+            chats_by_tid: dict[str, list[str]] = {}
+
+            def add_chat_worker(tid_raw: str, who: str) -> None:
+                tid = by_upper.get(tid_raw.upper())
+                if tid and who:
+                    lst = chats_by_tid.setdefault(tid, [])
+                    if who not in lst:
+                        lst.append(who)
+
+            for item in todos.values():
+                if not isinstance(item, dict) or (item.get("group") and item.get("group") != gname):
+                    continue
+                tids = tid_pat.findall(item.get("text") or "")
+                if not tids:
+                    continue
+                sids = [c.get("sid", "") for c in (item.get("chats") or []) if isinstance(c, dict) and c.get("sid")]
+                if item.get("sid"):
+                    sids.append(item["sid"])
+                for sid in sids:
+                    who = names.get(sid) or sid.split(":")[-1].split("@")[0]
+                    for t_raw in tids:
+                        add_chat_worker(t_raw, who)
+            for entry in chat_items.values():
+                if not isinstance(entry, dict) or (entry.get("group") and entry.get("group") != gname):
+                    continue
+                for k in entry.get("keys") or []:
+                    add_chat_worker(str(k), str(entry.get("name") or ""))
+            cards = g.get("cards") or []
+            for c in cards:
+                who = c.get("worker") or c.get("name") or ""
+                for label in [*(c.get("tasks") or []), c.get("chat_title") or ""]:
+                    for t_raw in tid_pat.findall(str(label)):
+                        add_chat_worker(t_raw, who)
+
+            res = task_board.task_history(
+                tasks, board.get("merges"), board.get("worklog"),
+                now=now_dt or datetime.now(), days=5, chats=chats_by_tid,
+            )
+            for r in res["rows"]:
+                card = next((c for c in cards if r["worker"] and
+                             task_board.same_worker(r["worker"], c.get("worker", ""), c.get("name", ""))), None)
+                if card and card.get("open") and card.get("hwnd"):
+                    r.update(key=card["key"], hwnd=card["hwnd"], open=True)
+            out.append({"group": gname, "error": "", **res})
+        return out
 
     def card_recent(self, sid: str) -> dict | None:
         """그 계정이 마지막으로 연 대화(공유 설정 — 닫힌 계정·다른 PC 것도): 현황판·작업반장용(ISSUE-087)."""

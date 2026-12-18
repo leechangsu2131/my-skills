@@ -67,3 +67,18 @@ def test_no_guess_when_accounts_differ(tmp_path):
     with pytest.raises(n.Stop):
         n.account("179", env)
     assert "학생179" not in env.read_text(encoding="utf-8")
+
+
+def test_startup_urls_reads_secure_preferences_first(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(n, "USER_DATA", tmp_path)
+    d = tmp_path / "Profile 9"
+    d.mkdir()
+    (d / "Preferences").write_text(json.dumps({"session": {"restore_on_startup": 4, "startup_urls": ["https://x"]}}), encoding="utf-8")
+    (d / "Secure Preferences").write_text(json.dumps({"session": {"restore_on_startup": 4, "startup_urls": ["https://claude.ai/new"]}}), encoding="utf-8")
+    assert n.startup_urls("Profile 9") == ["https://claude.ai/new"]
+    (d / "Secure Preferences").write_text(json.dumps({"session": {"restore_on_startup": 1}}), encoding="utf-8")
+    assert n.startup_urls("Profile 9") is None       # '중단한 위치에서 계속'
+    (d / "Secure Preferences").write_text("{}", encoding="utf-8")
+    assert n.startup_urls("Profile 9") == ["https://x"]
+    assert n.startup_urls("Profile 99") is None

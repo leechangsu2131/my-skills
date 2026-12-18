@@ -965,7 +965,8 @@ def bulk_rows(tab: Tab) -> list[dict]:
 def cmd_bulk(args, term):
     """[교과학습발달상황] {일괄저장} — 학생별 '2학기'만 체크(1학기는 1학기 말에 이미 일괄저장해 둠, 12-16 실측).
     체크하면 줄마다 지금 학생부 글 뒤에 ' ' + 2학기 글을 붙인다(2학기 글이 없는 줄도 빈칸이 붙어 → 원래대로 되돌림).
-    [일괄저장]은 학생별 모드에서 글이 있는 모든 줄을 다시 쓴다. 이미 2학기 글이 들어간 줄이 하나라도 있으면 겹치므로 멈춘다."""
+    [일괄저장]은 학생별 모드에서 글이 있는 모든 줄을 다시 쓴다. 이미 2학기 글이 들어간 줄이 있으면 체크는 겹치므로
+    아직 안 붙은 줄만 같은 모양으로 직접 넣는다(늦게 들어온 전담 평어 등 — 다시 돌려도 겹치지 않음)."""
     tab = open_own_tab()
     n = bulk_popup(tab)
     if n == -1:
@@ -984,16 +985,27 @@ def cmd_bulk(args, term):
     empty2 = [f"{r['sbjtNm']} {r['stdntCd']}번" for r in before if not s(r["gnrlzOpiCn2"])]
     if empty2:
         log(f"  2학기 글 없음(1학기 글 그대로 둠): {', '.join(empty2)}")
+    todo = [i for i, r in enumerate(before) if s(r["gnrlzOpiCn2"]) and r not in merged]
+    want = {i: (f"{s(r['gnrlzOpiCn'])} {s(r['gnrlzOpiCn2'])}" if i in todo else s(r["gnrlzOpiCn"])) for i, r in enumerate(before)}
     if merged:
-        tab.js(BULK_JS + f"bulkApp().lookup('btnCancel').click(); return 1;")
-        raise SystemExit(f"이미 2학기 글이 붙은 줄 {len(merged)}개 — 학생별로 또 하면 겹칩니다. 과목별 모드로 그 과목만(아직 명령 없음, 화면에서).")
-    want = {i: (f"{s(r['gnrlzOpiCn'])} {s(r['gnrlzOpiCn2'])}" if s(r["gnrlzOpiCn2"]) else s(r["gnrlzOpiCn"])) for i, r in enumerate(before)}
-    got = tab.js(BULK_JS + f"""const p = bulkApp(), d = p.lookup({json.dumps(BULK_DS)});
-      p.lookup('cbx2').checked = true; await sleep(1500);
-      const keep = {json.dumps([i for i, r in enumerate(before) if not s(r['gnrlzOpiCn2'])])};
-      keep.forEach(r => d.revertRow(r)); p.lookup('grdCurrLrnDevSittnByStu').redraw();
+        # 이미 붙은 줄이 있으면 '2학기' 전체 체크는 겹친다 → 아직 안 붙은 줄만 같은 모양(지금 글 + ' ' + 2학기 글)으로 직접 넣는다(2026-12-18 영어 1줄)
+        log(f"  이미 2학기 글이 붙은 줄 {len(merged)}개는 그대로 — 안 붙은 줄만: "
+            + (", ".join(f"{before[i]['sbjtNm']} {before[i]['stdntCd']}번" for i in todo) or "없음"))
+        if not todo:
+            tab.js(BULK_JS + "bulkApp().lookup('btnCancel').click(); return 1;")
+            log("[끝] 붙일 줄 없음 — 팝업 닫음")
+            return
+        js = f"""const p = bulkApp(), d = p.lookup({json.dumps(BULK_DS)});
+          const W ={json.dumps({str(i): want[i] for i in todo}, ensure_ascii=False)};
+          Object.keys(W).forEach(k => d.setValue(Number(k), 'gnrlzOpiCn', W[k])); p.lookup('grdCurrLrnDevSittnByStu').redraw();"""
+    else:
+        js = f"""const p = bulkApp(), d = p.lookup({json.dumps(BULK_DS)});
+          p.lookup('cbx2').checked = true; await sleep(1500);
+          const keep = {json.dumps([i for i, r in enumerate(before) if not s(r['gnrlzOpiCn2'])])};
+          keep.forEach(r => d.revertRow(r)); p.lookup('grdCurrLrnDevSittnByStu').redraw();"""
+    got = tab.js(BULK_JS + js + """
       const out = []; for (let r = 0; r < d.getRowCount(); r++) out.push(String(d.getValue(r, 'gnrlzOpiCn') || ''));
-      return {{out, msgs: dialogs(false)}};""")
+      return {out, msgs: dialogs(false)};""")
     bad = [i for i, t in enumerate(got["out"]) if s(t) != want[i]]
     sizes = [neis_size(t) for t in got["out"]]
     big = max(sizes, key=lambda x: x[1]) if sizes else (0, 0)

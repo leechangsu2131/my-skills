@@ -3550,6 +3550,9 @@ def test_reader_saves_changed_closed_state_to_pending_once(qapp, tmp_path, monke
         mgr.close()
 
 
+_RECENT_DAY = (datetime.now() - timedelta(hours=12)).strftime("%Y-%m-%d")   # pending 은 3일 지나면 버림(ISSUE-112) — 고정 날짜는 만료됨
+
+
 def test_writer_absorbs_pending_once_without_reverting_later_value(qapp, tmp_path, monkeypatch):
     import json
     import writer_lock as wl
@@ -3559,14 +3562,14 @@ def test_writer_absorbs_pending_once_without_reverting_later_value(qapp, tmp_pat
         pending = wl.pending_path(cp.CONFIG, "OTHER-PC")
         base = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
         ours = copy.deepcopy(base)
-        ours["closed_states"]["acct:a@example.com"] = {"state": "done", "at": "2026-12-15T10:00:00"}
-        wl.write_pending(pending, "OTHER-PC", base, ours, at="2026-12-15T10:01:00.123456")
+        ours["closed_states"]["acct:a@example.com"] = {"state": "done", "at": f"{_RECENT_DAY}T10:00:00"}
+        wl.write_pending(pending, "OTHER-PC", base, ours, at=f"{_RECENT_DAY}T10:01:00.123456")
         assert mgr.absorb_pending_files() is True
         on_disk = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
         assert on_disk["closed_states"]["acct:a@example.com"]["state"] == "done"
-        assert on_disk["pending_applied"]["OTHER-PC"] == "2026-12-15T10:01:00.123456"
+        assert on_disk["pending_applied"]["OTHER-PC"] == f"{_RECENT_DAY}T10:01:00.123456"
         assert pending.exists()  # The writer never deletes another PC's file.
-        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "interrupted", "at": "2026-12-15T11:00:00"}
+        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "interrupted", "at": f"{_RECENT_DAY}T11:00:00"}
         mgr.save()
         assert mgr.absorb_pending_files() is False
         reread = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
@@ -3581,7 +3584,7 @@ def test_auto_restart_close_keeps_reader_pending_file(qapp, tmp_path, monkeypatc
     mgr.save()
     wl.write_writer(wl.writer_path(cp.CONFIG), "OTHER-PC", "other-hash")
     mgr.check_writer(flush=False)
-    mgr.cfg["closed_states"]["acct:b@example.com"] = {"state": "done", "at": "2026-12-15T12:00:00"}
+    mgr.cfg["closed_states"]["acct:b@example.com"] = {"state": "done", "at": f"{_RECENT_DAY}T12:00:00"}
     mgr._auto_restarting = True
     mgr.close()
     pending = wl.read_pending(wl.pending_path(cp.CONFIG, wl.this_pc()))
@@ -3598,7 +3601,7 @@ def test_writer_absorbs_pending_group_change_into_file_and_memory(qapp, tmp_path
         base = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
         ours = copy.deepcopy(base)
         ours["groups"] = ours["groups"] + [{"name": "학교에서 만든 그룹", "profiles": []}]
-        wl.write_pending(wl.pending_path(cp.CONFIG, "OTHER-PC"), "OTHER-PC", base, ours, at="2026-12-15T10:00:00.000001")
+        wl.write_pending(wl.pending_path(cp.CONFIG, "OTHER-PC"), "OTHER-PC", base, ours, at=f"{_RECENT_DAY}T10:00:00.000001")
         assert mgr.absorb_pending_files() is True
         names = [g["name"] for g in json.loads(cp.CONFIG.read_text(encoding="utf-8"))["groups"]]
         assert "학교에서 만든 그룹" in names
@@ -3622,9 +3625,9 @@ def test_writer_merges_and_removes_own_leftover_pending(qapp, tmp_path, monkeypa
         mgr.check_writer()   # 담당을 넘겨받아도 자기 파일은 지우지 않음
         base = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
         ours = copy.deepcopy(base)
-        ours["closed_states"]["acct:c@example.com"] = {"state": "done", "at": "2026-12-15T09:00:00"}
+        ours["closed_states"]["acct:c@example.com"] = {"state": "done", "at": f"{_RECENT_DAY}T09:00:00"}
         own = wl.pending_path(cp.CONFIG, wl.this_pc())
-        wl.write_pending(own, wl.this_pc(), base, ours, at="2026-12-15T09:00:01.000000")
+        wl.write_pending(own, wl.this_pc(), base, ours, at=f"{_RECENT_DAY}T09:00:01.000000")
         mgr.check_writer()
         assert own.exists()
         assert mgr.absorb_pending_files() is True

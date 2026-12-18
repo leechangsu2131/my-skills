@@ -57,8 +57,10 @@ python chrome_profiles.py --check
 ```powershell
 python new_profile.py 177 178            # 번호 = google.env 별칭 '학생<번호>'
 python new_profile.py 179 --skip-agy     # 안티그래비티 등록은 빼고
+python new_profile.py setup 180 181 --group 홈페이지 [--dry-run] [--steps login,project,group,connect]
 ```
 번호마다 사람 손 없이: ① 로그인 안 된 '시작용' 프로필에서 **Chrome에 로그인**(이메일·비밀번호는 `google.env` 에서 접근성으로 넣고 출력 안 함) → 학교 관리 계정이라 Chrome 이 **새 직장 프로필**을 따로 만든다(이름 `262aNNN (sc.gyo6.net)`, 기존 160~176 과 같음) ② myaccount 에서 **구글 계정 사진**을 `<사진 폴더>\<번호>.png` 로 — 크롬 프로필 아이콘이 이 사진을 따라간다. 사진 폴더 기본은 `다운로드\profile_numbers`, 바꾸려면 `--photo-dir` 또는 .env `UTIL_CHROME_PROFILES__PHOTO_DIR` ③ `util-ai-delegate add agy <아이디> --email …` 로 **안티그래비티 등록**(남은 %·매니저 칸까지) ④ 끝나면 시작용 프로필을 Chrome '프로필 관리'에서 지운다(`--keep-starter` 면 남김). 이미 그 계정 프로필이 있으면 ①을 건너뛰고, 이미 등록된 계정은 ③을 건너뛴다. 전화번호·본인 확인·비밀번호 틀림이 뜨면 그 번호만 멈춘다. 매니저에는 다음에 켤 때 '미분류'로 보인다. uiautomation 이 없는 Python 으로 부르면 util-ai-delegate 가 찾는 Python 으로 다시 띄운다. 화면 흐름은 KNOWHOW §3 '새 프로필 만들기'.
+- **첫 설정(`setup`, ISSUE-124)**: 이미 만든 프로필을 그룹에 맞게 ① `login`(claude.ai 구글 로그인) ② `project`(매니저 그룹 설정의 프로젝트 만들기·`[claude-web-번호]` 지침 붙여넣기·새로 고쳐 확인) ③ `group`(켜진 매니저 명령 큐로 그룹 이동, 꺼져 있으면 안내) ④ `connect`(그룹별 커넥터 화면 열어 두고 👀 안내, 창은 열어 둠)까지 차례로 돌리고 `✔/✗/⏭/👀` 표를 출력한다. `--dry-run` 으로 단계표를 미리 보고, 이미 된 단계는 `⏭` 로 건너뛰므로 실패한 단계만 다시 돌릴 수 있다.
 
 | 하고 싶은 일 | 방법 |
 |---|---|

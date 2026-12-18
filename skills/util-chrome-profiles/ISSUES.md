@@ -1091,7 +1091,16 @@
 - **관련 파일**: `chrome_profiles.py`(`continue_interrupted`·`auto_click_once`·`AUTO_CLICK_DEFAULT`·`run_group_mode`·`dashboard_card`), `test_continue_buttons.py`, `test_worker_tags.py`
 
 ### ISSUE-124: 새 프로필 첫 설정 — 프로젝트 지침·커넥터 연결·기본 설정까지 (2026-12-17, 선생님 "크롬프로필 설정 처음 만들었을 때 설정들 - 프로젝트 지침, 연결, ...")
-- **상태**: 📌 백로그 — 체크 목록을 선생님이 정하면 시작
+- **상태**: 🟡 1단계 코드(12-18 밤, 안티그래비티) — 실제 계정으로는 선생님과 처음 돌려 봄
+- **1단계(12-18)**:
+  - **한 일**: `new_profile.py setup <번호...> --group <그룹> [--dry-run] [--steps login,project,group,connect]` 구현.
+    - `login`: `claude.ai` 열기 → 이미 로그인됐으면 `⏭`, 아니면 Google 로 계속 → `[data-identifier]`(`HyperlinkControl` 우선, ISSUE-117) 계정 고르기 → 동의·로그인 확인(전화번호·본인 확인은 멈춤, 이메일·비밀번호 출력 금지·마스킹).
+    - `project`: 공유 `config.json` 의 `group_prompts[그룹]`(읽기만)에서 프로젝트 이름·지침을 읽어 없으면 만들고, `[claude-web-<번호>]` 첫 줄 규칙(ISSUE-007)으로 전체 선택·붙여넣기·저장·F5 새로 고침 뒤 재확인(이미 같으면 `⏭`, 그룹 지침 비어 있거나 재읽기 다르면 `✗`).
+    - `group`: 켜진 매니저가 있으면 현황판 명령 큐(`dashboard.py` `move_group` 액션 + `chrome_profiles.py` `handle_dashboard_actions`, 새 프로필이면 `load_profiles()` 재조회 포함)로 그룹 이동(공유 `config.json` 직접 쓰기 금지), 꺼져 있으면 `👀 매니저를 켜고 다시`.
+    - `connect`: `GROUP_CONNECTORS`(홈페이지 `GitLab·Supabase`, 투자 `GitLab·Google Drive`, 깃허브 `GitHub`, 옵시디언 `GitLab`, 모르는 그룹 빈 목록)에 따라 `claude.ai/settings/connectors` 를 열어 두고 `👀` 안내(창은 열어 둠, 모두 연결됨이 읽히면 `⏭`).
+    - 끝에 번호별 `✔ / ✗(이유) / ⏭(이미 됨) / 👀(선생님 손)` 표 출력, 이미 된 단계는 건너뛰어 실패한 단계만 재실행 가능.
+  - **안 된 것**: 실제 Chrome·매니저·계정으로 화면을 보며 처음 돌리기(OAuth·커넥터·새 프로젝트 생성 UIA 문구 실측 확인은 선생님과 함께 남은 일).
+  - **시험**: `test_new_profile.py`(6건 추가)·`test_dashboard.py`(1건 추가)·`test_chrome_profiles_ui.py`(1건 추가) 대역 시험 통과.
 - **지금**: `new_profile.py`(ISSUE-109)는 구글 로그인·계정 사진·안티그래비티 등록까지. claude.ai 쪽(로그인·프로젝트·지침·커넥터·설정)은 손으로 한다.
 - **안**: 만든 뒤 '첫 설정' 단계(따로도 돌림: `new_profile.py setup <번호>`)
   1. claude.ai 로그인(Google 로 계속 — 계정 고르기는 `[data-identifier]`, ISSUE-117 요령)
@@ -1109,8 +1118,8 @@
   | 깃허브 | GitHub(my-skills) | PC 에서 돌리는 프로그램(스킬) 만드는 곳, 검토·합치기는 다른 계정이 따로 | 프로젝트·지침, GitHub |
   | 옵시디언 | GitLab(obsidian-vault) | 메모 기록, PC 의 Obsidian 으로 봄 | 프로젝트·지침, GitLab |
   - 공통: 검토·합치기 전담 계정(ISSUE-118 `worker_roles`)은 그룹마다 따로 둔다.
-- → 노하우: 없음(아직 안 함)
-- **관련 파일**: `new_profile.py`, `chrome_profiles.py`(지침 일괄 바꾸기)
+- → 노하우: KNOWHOW §3 '새 프로필 만들기' 줄
+- **관련 파일**: `new_profile.py`, `dashboard.py`, `chrome_profiles.py`(지침 일괄 바꾸기·`handle_dashboard_actions`), `test_new_profile.py`, `test_dashboard.py`, `test_chrome_profiles_ui.py`
 
 ### ISSUE-123: 항상 위에 뜨는 반투명 관제 창 — 검토·합치기·칠 명령이 한눈에, 누르면 바로 그 창 (2026-12-17, 선생님 "크롬프로필이 계속 맨위에 떠있되 살짝 흐리게 보이면서 … 어디검토하고 어디 병합하고 무슨 명령어 쳐야하고 등등이 잘 보이게 … 해당하는 곳을 누르면 바로 열리고 단축키로 빨리빨리 옮겨가고")
 - **상태**: 📌 백로그

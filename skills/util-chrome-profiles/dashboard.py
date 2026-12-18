@@ -28,7 +28,8 @@ ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume
            "spent_schedule",   # 소진 풀린 것 시각 예약(ISSUE-068)
            "auto_close",   # 일시 중지 창 자동 닫기 켜고 끄기(ISSUE-079)
            "todo_add", "todo_set", "todo_assign", "todo_adopt",   # 할 일 목록(ISSUE-069)·작업 기준(ISSUE-071)
-           "new_chat")   # 작업반장이 그 창 그룹 프로젝트에 새 대화로 일 맡기기(ISSUE-094)
+           "new_chat",   # 작업반장이 그 창 그룹 프로젝트에 새 대화로 일 맡기기(ISSUE-094)
+           "move_group")   # 새 프로필 첫 설정에서 계정을 그룹으로 옮기기(ISSUE-124)
 TODO_ID = re.compile(r"^[0-9a-f]{12}$")
 MAX_TODO = 300
 CHAT_URL = re.compile(r"^https://claude\.ai/chat/[0-9a-f-]{36}$")   # 카드 대화 목록의 대화 주소만 받는다(ISSUE-049)
@@ -251,6 +252,11 @@ def _make_handler(server: DashboardServer):
                 if not (group and item):
                     return self._send(400, b'{"ok":false}', "application/json")
                 req.update(group=group, item=item)
+            if data["action"] == "move_group":   # 프로필을 지정한 그룹으로(ISSUE-124)
+                group = " ".join(str(data.get("group") or "").split())[:MAX_TITLE]
+                if not req["key"] or not group:
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req["group"] = group
             server.actions.put(req)
             return self._send(200, b'{"ok":true}', "application/json")
 

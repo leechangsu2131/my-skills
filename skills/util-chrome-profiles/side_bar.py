@@ -146,7 +146,7 @@ HOTKEY_LABELS = {
     "sidebar_next": "다음 그룹 / 한 화면 아래",
     "sidebar_prev": "이전 그룹 / 한 화면 위",
     "code_run": "마지막 답 코드 블록 실행",
-    "app_switch": "매니저 ↔ VS Code",
+    "app_switch": "매니저 앞으로",
 }
 
 

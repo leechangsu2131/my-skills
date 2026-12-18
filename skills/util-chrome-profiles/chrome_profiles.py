@@ -13786,14 +13786,8 @@ class Manager(QMainWindow):
         activate(int(self.winId()))
 
     def switch_app_focus(self) -> None:
-        """매니저가 맨 앞이면 가장 최근 VS Code 창으로, 아니면 매니저를 앞으로(ISSUE-144)."""
-        if self.is_manager_foreground():
-            hwnd = recent_vscode_window()
-            if not hwnd:
-                self.statusBar().showMessage("열려 있는 VS Code 창이 없습니다.", 5000)
-                return
-            activate(hwnd)
-            return
+        """매니저를 앞으로(ISSUE-144). 12-18 선생님 "단축키는 하나씩 — 한자 시프트 물결은 매니저만":
+        VS Code 로 돌아가는 쪽은 넣지 않음(VS Code 쪽 키는 따로 정할 때 `recent_vscode_window` 를 쓰면 됨)."""
         self.show_manager()
 
     def register_hotkeys(self):

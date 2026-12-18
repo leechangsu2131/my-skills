@@ -40,6 +40,7 @@ python skills/util-ai-delegate/delegate.py add codex a2 --email user@example.com
 python skills/util-ai-delegate/delegate.py add agy 262a177 --email …   # 안티그래비티 하나 — add-all 처럼 남은 %·매니저 칸까지(12-15). 새 크롬 프로필부터면 util-chrome-profiles new_profile.py
 python skills/util-ai-delegate/delegate.py pause codex a2 --hours 24
 python skills/util-ai-delegate/delegate.py resume codex a2
+python skills/util-ai-delegate/delegate.py pin-pc codex a2 [--pc 이름] [--clear]   # 또는 --email 주소 (이 PC 에선 맨 앞, 다른 PC 자동 선택 제외)
 python skills/util-ai-delegate/delegate.py remove codex a2
 ```
 
@@ -152,6 +153,7 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 - 실패 까닭(로그인·사용량·거절)은 **출력 끝 줄에서만** 찾는다 — 전체 출력에는 맡긴 일에서 읽은 코드 글이 섞인다. 상태 번호는 `401 Unauthorized`·`error 429` 모양만 (→ ISSUE-017).
 - 총괄이 정해 준 일(TASKS 번호)을 맡길 때는 지시문 맨 위에 "`claim_task.py` 는 쓰지 말고 이 작업 폴더에서 바로" — 안 쓰면 Codex 가 스스로 잡은 가지를 남의 일로 보고 멈춘다 (→ ISSUE-015).
 - 앱(ChatGPT 데스크톱) 계정을 바꾸면 `codex default` 의 '막힘 ~날짜'는 옛 계정 것이 남는다 — 앱 계정에 사용량이 있으면 `resume codex default` 뒤 `run --account default` (→ ISSUE-014).
+- 계정 줄의 `only_pc` 는 대문자 `COMPUTERNAME` 으로 보존한다. 자동 선택에선 다른 PC 전용을 빼고 이 PC 전용을 같은 엔진 맨 앞에 두되, `--account` 로 직접 주면 쓴다. `_run`·`_accounts` 앞에서는 `_sync_default_email(state)` 로 Codex `default` 줄 이메일을 `~/.codex/auth.json` 에 맞추고, 바뀌었으면 옛 `paused_until`·`used_percent`·`resets_at`·`day` 를 비운다 (→ ISSUE-110).
 - CLI 호출은 `_run_process`로 모으고 시험에서는 이 함수를 흉내 내 실제 CLI를 부르지 않는다 (→ ISSUE-001).
 - 입력이 없을 때 자식 프로세스의 stdin 은 꼭 닫는다(DEVNULL) — 열려 있으면 `codex exec` 가 표준 입력을 기다리며 멈춘다 (→ ISSUE-002).
 - Codex 실행 파일은 `WindowsApps` 목록 보기로 못 찾는다(일반 권한 거부) — `Get-AppxPackage OpenAI.Codex` 설치 위치 → 실행 중 프로세스 순 (→ ISSUE-002).

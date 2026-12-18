@@ -896,6 +896,17 @@
 > | 11 | 코드 블록 단축키 실행 | 121 | 📌 | 🤖 맡김 | (가) 직접 / (나) CLI 에 넘김 |
 > | 12 | 새 프로필 첫 설정(지침·커넥터·설정) | 124 | 📌 | 👀 함께(로그인·허용 창) | 본보기 계정 · 설정 목록 |
 
+### ISSUE-135: 새 프로필 시작 페이지를 claude.ai 로 — 만들 때 저절로 + 빠진 프로필 채우기 (2026-12-18, 선생님 "한 5개 만들어 놓고 그걸로 시작 페이지 설정까지 하자 클로드페이지로")
+- **상태**: 🟢 됨(12-18 14:17) — 167·174·176·177·178·179 에 넣음 + 180~184 새로 만들며 함께(Profile 36~40, 로그인·사진·시작 페이지·안티그래비티 Starter, 5개 약 20분, 모두 성공)
+- **알아낸 것**
+  - '시작 시 설정'(`session.restore_on_startup=4`·`startup_urls`)은 **Secure Preferences** 에 있다(보호된 설정, `protection.macs.session` 에 해시). 그래서 `Preferences` 만 보면 모든 프로필이 비어 보이고, 매니저 `write_startup_preferences`(ISSUE-019)처럼 `Preferences` 에 써도 Chrome 이 무시·되돌린다 → **설정 화면으로만** 바꾼다.
+  - 선생님이 손으로 대부분 claude.ai 로 맞춰 두셨고 167·174·176·177·178 만 비어 있었다(1427·160 은 '중단한 위치에서 계속'=1, 그대로 둠).
+  - 화면: 명령줄 `chrome://settings/onStartup` 은 새 탭만 → 주소창 `EditControl '주소창 및 검색창'` SetValue + Enter. 라디오 `'특정 페이지 또는 페이지 모음 열기'` 는 `SelectionItem.Select`·`Invoke`·`DoDefaultAction` 이 **안 먹고 Click 만** 됨. `'새 페이지 추가'` 는 `HyperlinkControl`(Invoke 됨). 대화상자 `EditControl '사이트 URL'(input)` + `ButtonControl '추가'(actionButton)` — **칸에 포커스를 줘야** SetValue 뒤 '추가'가 켜짐. **대화상자가 뜨면 뒤 라디오가 접근성 목록에서 사라짐**(처음 판이 라디오를 기다리다 60초 멈춤).
+- **한 것**: `new_profile.py` `set_startup(folder, url)` — 새 창 하나 열고 그 창에서만 하고 닫음(켜져 있던 창 그대로), 이미 있으면 건너뜀(`startup_urls` 가 Secure Preferences 를 읽음). 만들기 순서 사진 다음에 넣고(`--skip-startup`, `--startup-url`), 있는 프로필엔 `--startup-only`.
+- **남은 것**: 매니저 '시작 페이지·테마 일괄 설정'의 `Preferences` 쓰기는 효과 없음 — 이 `set_startup` 을 부르게 바꾸거나 빼기.
+- **관련 파일**: `new_profile.py`, `test_new_profile.py`
+- → 노하우: KNOWHOW.md §3 '새 프로필 만들기' 줄
+
 ### ISSUE-134: 띠가 다른 모니터로 넘어가 매니저를 옮겨도 그대로 · 띠에 작업(대화 제목)이 안 나옴 (2026-12-18 09:08, 선생님 캡처 "오른쪽 세로줄이 화살표 위에꺼 누르다가 다른 모니터로 넘어갔는데 크롬프로필이 왼쪽모니터에 있어도 계속 오른쪽에 남아있고 세로줄에는 작업이 안나온다")
 - **상태**: 🟡 고침 — 선생님 실제 화면 확인 대기
 - **원인**: ① `SideBar.place` 가 띠 **자신이 있는** 모니터(`self.screen()`)에 자리를 잡아, 접기·펴기(◀) 때 한 번 옆 모니터로 밀리면 거기 계속 남음. ② 띠 줄의 대화 칸은 열린 창 제목(`chat_title`)·상태 줄(`work.doing`)만 써서 **창이 닫힌 계정은 빈 칸**(캡처의 💤 줄 모두 `|` 뒤가 비었음). 엣지 이름 `Edge · 한멜` 은 6자로 잘려 `Edge ·`.

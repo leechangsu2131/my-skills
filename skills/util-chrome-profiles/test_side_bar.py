@@ -496,3 +496,151 @@ def test_sidebar_prefers_recent_dashboard_state_when_server_off(qapp, tmp_path, 
         bar.close()
         qapp.processEvents()
 
+
+def test_sidebar_group_header_menu_open_recent_and_close(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QMenu
+
+    class FakeManager:
+        def __init__(self):
+            self.calls = []
+            self._state = {
+                "groups": [
+                    {"name": "깃허브", "cards": [{"key": "Profile 1", "name": "165", "kind": "run"},
+                                                   {"key": "Profile 2", "name": "166", "kind": "idle"}]},
+                    {"name": "빈그룹", "cards": []},
+                    {"name": "홈페이지", "cards": [{"key": "Profile 3", "name": "167", "kind": "done"}]},
+                ],
+                "todo": [],
+            }
+            self._keys = {"깃허브": ["Profile 1", "Profile 2"], "빈그룹": [], "홈페이지": ["Profile 3"]}
+            self._hwnds = {"group:깃허브": [101, 102], "group:빈그룹": [], "group:홈페이지": []}
+
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self): return self._state
+        def side_bar_activate(self, item): pass
+        def open_dashboard(self): pass
+        def group_profile_keys(self, name: str): return list(self._keys.get(name, []))
+        def work_windows(self, wkey: str): return list(self._hwnds.get(wkey, []))
+        def open_profiles(self, keys): self.calls.append(("open_profiles", list(keys)))
+        def open_and_enter_recent(self, keys): self.calls.append(("open_and_enter_recent", list(keys)))
+        def confirm_close(self, hwnds, scope): self.calls.append(("confirm_close", list(hwnds), scope))
+        def move_group_order(self, name: str, where: str): self.calls.append(("move", name, where))
+
+    mgr = FakeManager()
+    bar = SideBar(mgr)
+    try:
+        bar.show()
+        qapp.processEvents()
+
+        captured = []
+        trigger_text = None
+
+        class FakeMenu(QMenu):
+            def exec(self_menu, *_args):
+                captured.append([(("<sep>" if a.isSeparator() else a.text()), a.isEnabled()) for a in self_menu.actions()])
+                if trigger_text:
+                    for a in self_menu.actions():
+                        if a.text() == trigger_text:
+                            a.trigger()
+                            break
+                return None
+
+        monkeypatch.setattr(side_bar, "QMenu", FakeMenu)
+
+        # 전체보기(펼친 헤더): 순서·글·숫자·실행 확인
+        headers = [w for w in _row_widgets(bar) if isinstance(w, GroupHeader)]
+        for text in ("▶ 그룹 열기 (2개)", "▶ 그룹 열고 최근 대화로 (2개)", "✕ 그룹 창 모두 닫기 (2개)"):
+            trigger_text = text
+            headers[0].customContextMenuRequested.emit(QPoint(4, 4))
+            qapp.processEvents()
+
+        assert captured[0] == [
+            ("▶ 그룹 열기 (2개)", True),
+            ("▶ 그룹 열고 최근 대화로 (2개)", True),
+            ("✕ 그룹 창 모두 닫기 (2개)", True),
+            ("<sep>", True),
+            ("위로", False),
+            ("아래로", True),
+            ("맨 위로", False),
+            ("맨 아래로", True),
+        ]
+        assert mgr.calls == [
+            ("open_profiles", ["Profile 1", "Profile 2"]),
+            ("open_and_enter_recent", ["Profile 1", "Profile 2"]),
+            ("confirm_close", [101, 102], "'깃허브' 그룹의 창"),
+        ]
+
+        # 빈 그룹: n=0, m=0 이면 열기·닫기 모두 흐림
+        captured.clear()
+        trigger_text = None
+        headers[1].customContextMenuRequested.emit(QPoint(4, 4))
+        qapp.processEvents()
+        assert captured[0][:4] == [
+            ("▶ 그룹 열기 (0개)", False),
+            ("▶ 그룹 열고 최근 대화로 (0개)", False),
+            ("✕ 그룹 창 모두 닫기 (0개)", False),
+            ("<sep>", True),
+        ]
+
+        # 그룹별보기에서 접힌 헤더(▸ 깃허브)에도 같은 메뉴·동작, 열린 그룹(▾ 홈페이지)은 닫기만 흐림
+        bar.select_group("홈페이지")
+        qapp.processEvents()
+        headers = [w for w in _row_widgets(bar) if isinstance(w, GroupHeader)]
+        assert headers[0].opened is False and headers[2].opened is True
+        captured.clear()
+        mgr.calls.clear()
+        trigger_text = "▶ 그룹 열기 (2개)"
+        headers[0].customContextMenuRequested.emit(QPoint(4, 4))
+        qapp.processEvents()
+        assert captured[0][:3] == [
+            ("▶ 그룹 열기 (2개)", True),
+            ("▶ 그룹 열고 최근 대화로 (2개)", True),
+            ("✕ 그룹 창 모두 닫기 (2개)", True),
+        ]
+        assert mgr.calls == [("open_profiles", ["Profile 1", "Profile 2"])]
+
+        captured.clear()
+        trigger_text = None
+        headers[2].customContextMenuRequested.emit(QPoint(4, 4))
+        qapp.processEvents()
+        assert captured[0][:3] == [
+            ("▶ 그룹 열기 (1개)", True),
+            ("▶ 그룹 열고 최근 대화로 (1개)", True),
+            ("✕ 그룹 창 모두 닫기 (0개)", False),
+        ]
+
+        # 52px 접힌 폭에서는 그룹 제목 줄 자체가 없어 메뉴도 없음
+        bar.toggle_width()
+        qapp.processEvents()
+        assert [w for w in _row_widgets(bar) if isinstance(w, GroupHeader)] == []
+        bar.toggle_width()
+        qapp.processEvents()
+
+        # 매니저에 일부 메서드만 있으면 있는 항목만 보이고 구분선도 안 붙음
+        class PartialManager:
+            def screen(self): return qapp.primaryScreen()
+            def dashboard_state(self): return {"groups": [{"name": "G1", "cards": []}], "todo": []}
+            def side_bar_activate(self, item): pass
+            def open_dashboard(self): pass
+            def group_profile_keys(self, name: str): return ["Profile 1"]
+            def open_profiles(self, keys): pass
+
+        bar2 = SideBar(PartialManager())
+        try:
+            bar2.show()
+            qapp.processEvents()
+            captured.clear()
+            h2 = [w for w in _row_widgets(bar2) if isinstance(w, GroupHeader)][0]
+            h2.customContextMenuRequested.emit(QPoint(4, 4))
+            qapp.processEvents()
+            assert captured == [[("▶ 그룹 열기 (1개)", True)]]
+        finally:
+            bar2.close()
+            qapp.processEvents()
+    finally:
+        bar.close()
+        qapp.processEvents()
+
+

@@ -37,6 +37,7 @@ import chat_summary  # noqa: E402
 import config_merge  # noqa: E402
 import dashboard  # noqa: E402
 import task_board  # noqa: E402
+import task_done  # noqa: E402
 import item_links  # noqa: E402
 import command_queue  # noqa: E402
 import state_log  # noqa: E402
@@ -3255,6 +3256,42 @@ class TaskBoardReader(QObject):
             self.done.emit(result)
 
 
+class TaskDoneWorker(QObject):
+    """'완료로 적기'를 뒤 스레드에서 실행해 UI 를 막지 않는다(ISSUE-138)."""
+    done = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.busy = False
+
+    def start(self, group: str, repo_label: str, repo_path: Path, tids: list[str], stamp: str,
+              tasks_path: str = "", expected: dict[str, str] | None = None) -> bool:
+        if self.busy:
+            return False
+        self.busy = True
+        threading.Thread(
+            target=self._run,
+            args=(group, repo_label, Path(repo_path), list(tids), stamp, tasks_path, dict(expected or {})),
+            daemon=True,
+        ).start()
+        return True
+
+    def _run(self, group: str, repo_label: str, repo_path: Path, tids: list[str], stamp: str,
+             tasks_path: str, expected: dict[str, str] | None = None) -> None:
+        try:
+            res = task_done.mark_done(repo_path, tids, stamp, tasks_path, expected=expected)
+        except Exception as exc:
+            res = {"done": [], "skipped": {}, "commit": "", "error": f"{type(exc).__name__}: {exc}"}
+        finally:
+            self.busy = False
+        self.done.emit({
+            "group": group,
+            "repo_label": repo_label,
+            "tids": tids,
+            "result": res,
+        })
+
+
 class TextScanner(QObject):
     """창들의 페이지 글을 다른 스레드에서 읽어 {hwnd: 글} 로 알려 준다(화면이 멈추지 않게)."""
     done = Signal(object)
@@ -4091,6 +4128,55 @@ class AssignDialog(QDialog):
         return text.replace(self.item["key"], "{항목}")
 
 
+class MarkDoneSelectDialog(QDialog):
+    """접힌 칸 전체 '완료로 적기' 전 체크 목록(ISSUE-138)."""
+
+    def __init__(self, parent, group: str, section_title: str, rows: list[tuple[str, str]]):
+        super().__init__(parent)
+        self.setWindowTitle(f"{group}: 완료로 적을 일 고르기")
+        self.resize(520, 420)
+        layout = QVBoxLayout(self)
+        head = section_title or group
+        layout.addWidget(QLabel(f"{head} — 완료로 바꿀 일을 고르세요 ({len(rows)}개):"))
+        self.list_widget = QListWidget()
+        for tid, title in rows:
+            label = f"{tid} · {title[:40]}" if title else tid
+            it = QListWidgetItem(label)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Checked)
+            it.setData(Qt.ItemDataRole.UserRole, tid)
+            self.list_widget.addItem(it)
+        layout.addWidget(self.list_widget, 1)
+        pick_bar = QHBoxLayout()
+        all_btn = QPushButton("모두 선택")
+        none_btn = QPushButton("모두 해제")
+        all_btn.clicked.connect(lambda: self._set_all(Qt.CheckState.Checked))
+        none_btn.clicked.connect(lambda: self._set_all(Qt.CheckState.Unchecked))
+        pick_bar.addWidget(all_btn)
+        pick_bar.addWidget(none_btn)
+        pick_bar.addStretch()
+        layout.addLayout(pick_bar)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("완료로 적기…")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _set_all(self, state: Qt.CheckState) -> None:
+        for i in range(self.list_widget.count()):
+            self.list_widget.item(i).setCheckState(state)
+
+    def selected_tids(self) -> list[str]:
+        out: list[str] = []
+        for i in range(self.list_widget.count()):
+            it = self.list_widget.item(i)
+            if it.checkState() == Qt.CheckState.Checked:
+                tid = str(it.data(Qt.ItemDataRole.UserRole) or "").strip()
+                if tid:
+                    out.append(tid)
+        return out
+
+
 class InstructionsDialog(QDialog):
     """프로젝트 지침 일괄 바꾸기: 새 글 + 남길 줄 수 + 안전 설정."""
 
@@ -4705,15 +4791,48 @@ class _WheelActivityWatch(QObject):
         return False
 
 
+class _PowerRequestsReader(QObject):
+    """관리자 작업 실행·결과 파일 읽기를 뒤 스레드에서 수행한다(ISSUE-133 2단계)."""
+    done = Signal(int, object, object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.busy = False
+
+    def start(self, seq: int) -> None:
+        self.busy = True
+        threading.Thread(
+            target=self._run, args=(seq,), name="power-requests-reader", daemon=True
+        ).start()
+
+    def _run(self, seq: int) -> None:
+        try:
+            req_res = power.run_requests_task()
+            overrides = power.read_requests_override() if req_res[0] is not None else []
+        except Exception as exc:
+            req_res = (None, f"잠을 막는 목록 읽기 오류: {exc}")
+            overrides = []
+        finally:
+            self.busy = False
+        try:
+            self.done.emit(seq, req_res, overrides)
+        except RuntimeError:
+            pass
+
+
 class PowerDialog(QDialog):
-    """PC 전원(절전) 설정 보기·절전 시간 바꾸기 대화 상자(ISSUE-133 1단계)."""
+    """PC 전원(절전) 설정 보기·절전 시간 바꾸기 대화 상자(ISSUE-133 1·2단계)."""
 
     def __init__(self, parent, awake_status_fn=None):
         super().__init__(parent)
         self.setWindowTitle("전원(절전) 관리")
-        self.resize(500, 430)
+        self.resize(520, 540)
         self._awake_status_fn = awake_status_fn
         self._power_data: dict[str, dict[str, int | None]] = {}
+        self._req_seq = 0
+        self._closed = False
+        self._requests_reader = _PowerRequestsReader(self)
+        self._requests_reader.done.connect(self._on_requests_loaded)
 
         layout = QVBoxLayout(self)
 
@@ -4733,12 +4852,29 @@ class PowerDialog(QDialog):
         self.awake_label.setWordWrap(True)
         layout.addWidget(self.awake_label)
 
-        layout.addWidget(QLabel("지금 잠을 막는 것 (powercfg /requests):"))
+        req_hdr = QHBoxLayout()
+        req_hdr.addWidget(QLabel("지금 잠을 막는 것 (powercfg /requests):"))
+        req_hdr.addStretch()
+        self.install_task_btn = QPushButton("관리자 작업 설치…")
+        self.install_task_btn.setToolTip(
+            f"작업 스케줄러에 관리자 작업({power.REQUESTS_TASK_NAME})을 한 번 등록합니다."
+        )
+        self.install_task_btn.clicked.connect(self.install_requests_task)
+        req_hdr.addWidget(self.install_task_btn)
+        layout.addLayout(req_hdr)
+
         self.requests_box = QPlainTextEdit()
         self.requests_box.setReadOnly(True)
-        self.requests_box.setMinimumHeight(80)
-        self.requests_box.setMaximumHeight(120)
+        self.requests_box.setMinimumHeight(75)
+        self.requests_box.setMaximumHeight(115)
         layout.addWidget(self.requests_box)
+
+        layout.addWidget(QLabel("무시 목록 (powercfg /requestsoverride):"))
+        self.override_box = QPlainTextEdit()
+        self.override_box.setReadOnly(True)
+        self.override_box.setMinimumHeight(60)
+        self.override_box.setMaximumHeight(95)
+        layout.addWidget(self.override_box)
 
         change_row = QHBoxLayout()
         change_row.addWidget(QLabel("절전 시간 바꾸기:"))
@@ -4777,11 +4913,40 @@ class PowerDialog(QDialog):
         self._sync_spin_from_table()
         self.power_source.currentIndexChanged.connect(self._sync_spin_from_table)
 
+    def done(self, result: int) -> None:
+        self._closed = True
+        super().done(result)
+
+    def closeEvent(self, event) -> None:
+        self._closed = True
+        super().closeEvent(event)
+
     def _sync_spin_from_table(self):
         ac = bool(self.power_source.currentData())
         val = (self._power_data.get("standby") or {}).get("ac" if ac else "dc")
         if isinstance(val, int):
             self.minutes_spin.setValue(val)
+
+    def _apply_requests_text(self, items: list[str] | None, note: str) -> None:
+        if items is None:
+            self.requests_box.setPlainText(note)
+        elif not items:
+            self.requests_box.setPlainText("없음 (잠을 막는 요청이 없습니다)")
+        else:
+            self.requests_box.setPlainText("\n".join(items))
+
+    def _on_requests_loaded(self, seq: int, req_res, overrides) -> None:
+        if self._closed or seq != self._req_seq:
+            return
+        self.refresh_btn.setEnabled(True)
+        items, note = req_res
+        self._apply_requests_text(items, note)
+        if items is None:
+            self.override_box.setPlainText(note)
+        elif not overrides:
+            self.override_box.setPlainText("없음 (무시 등록된 항목이 없습니다)")
+        else:
+            self.override_box.setPlainText("\n".join(overrides))
 
     def refresh(self):
         self._power_data = power.read_power()
@@ -4795,13 +4960,45 @@ class PowerDialog(QDialog):
         awake_text = self._awake_status_fn() if callable(self._awake_status_fn) else "안 막음"
         self.awake_label.setText(f"매니저가 잠을 막는 중?: {awake_text}")
 
-        items, note = power.read_requests()
-        if items is None:
-            self.requests_box.setPlainText(note)
-        elif not items:
-            self.requests_box.setPlainText("없음 (잠을 막는 요청이 없습니다)")
+        if not power.requests_task_installed():
+            self._req_seq += 1
+            self.install_task_btn.setVisible(True)
+            self.refresh_btn.setEnabled(True)
+            items, note = power.read_requests()
+            self._apply_requests_text(items, note)
+            if items is None:
+                self.override_box.setPlainText(power.ADMIN_REQUIRED_MSG)
+            else:
+                self.override_box.setPlainText("관리자 작업 설치 후 확인할 수 있습니다.")
+            return
+
+        self.install_task_btn.setVisible(False)
+        if self._requests_reader.busy:
+            return
+        self._req_seq += 1
+        self.refresh_btn.setEnabled(False)
+        self.requests_box.setPlainText("관리자 작업으로 읽는 중…")
+        self.override_box.setPlainText("관리자 작업으로 읽는 중…")
+        self._requests_reader.start(self._req_seq)
+
+    def install_requests_task(self):
+        answer = QMessageBox.question(
+            self,
+            "관리자 작업 설치",
+            "잠을 막는 목록과 무시 목록을 읽으려면 작업 스케줄러에\n"
+            f"관리자 권한 작업({power.REQUESTS_TASK_NAME})을 한 번 등록해야 합니다.\n\n"
+            "Windows 가 관리자 허용 창(UAC)을 한 번 띄웁니다.\n"
+            "계속할까요?",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        ok, msg = power.install_requests_task()
+        if ok:
+            self.status_label.setText(msg)
+            self.refresh()
         else:
-            self.requests_box.setPlainText("\n".join(items))
+            self.status_label.setText(msg)
+            QMessageBox.warning(self, "관리자 작업 설치 실패", msg)
 
     def apply_standby(self):
         ac = bool(self.power_source.currentData())
@@ -5073,6 +5270,10 @@ class Manager(QMainWindow):
         self.chat_items: dict[str, dict] = self.load_chat_items()   # 대화 주소 → 맡김표 항목
         self.board_reader = TaskBoardReader()
         self.board_reader.done.connect(self.on_task_boards)
+        self._single_board_reader = TaskBoardReader()
+        self._single_board_reader.done.connect(self._on_single_task_board)
+        self.task_done_worker = TaskDoneWorker()
+        self.task_done_worker.done.connect(self._on_task_done_finished)
         self._code_run_signals = _CodeRunSignals(self)
         self._code_run_signals.done.connect(self._on_code_run_done)
         self._code_run_thread: threading.Thread | None = None
@@ -5424,6 +5625,7 @@ class Manager(QMainWindow):
         self.task_tree.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.task_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.task_tree.itemClicked.connect(self.on_task_tree_click)
+        self.task_tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.task_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.task_tree.customContextMenuRequested.connect(self.on_task_tree_menu)
         self._task_scroll_at: float | None = None
@@ -8715,6 +8917,19 @@ class Manager(QMainWindow):
         self._dashboard_at = 0.0
         self._state_cache = None
 
+    def read_task_board(self, group: str) -> None:
+        """완료로 적기 직후 해당 그룹 작업표만 바로 다시 읽는다(ISSUE-138)."""
+        repo_text = self.cfg.get("group_repos", {}).get(group, "")
+        if repo_text and group in self.group_names():
+            self._single_board_reader.start({group: repo_text})
+
+    def _on_single_task_board(self, result: dict) -> None:
+        if result:
+            self.task_boards.update(result)
+            self._dashboard_at = 0.0
+            if self.isVisible() and self.right_tabs.currentIndex() in (0, 1):
+                self.refresh_task_tabs()
+
     def edit_group_repo(self, group: str) -> None:
         repos = self.cfg.setdefault("group_repos", {})
         text, ok = QInputDialog.getText(
@@ -11824,7 +12039,6 @@ class Manager(QMainWindow):
                 menu.addAction(f"'{tag}' 태그 프로필 모두 고르기", lambda t=tag: self.select_by_tag(t))
         elif item is not self.other_group:   # 그룹
             group = item.text(0)
-            hwnds = self.work_windows(f"group:{group}")
             menu.addSeparator()
             ren_act = menu.addAction("그룹 이름 바꾸기… (F2)", lambda it=item: self.rename_group(it))
             ren_act.setEnabled(group != UNGROUPED)
@@ -11840,16 +12054,8 @@ class Manager(QMainWindow):
                 act = order_sub.addAction(label, lambda g=group, w=where: self.move_group_order(g, w))
                 act.setEnabled(enabled)
             menu.addAction("이 그룹에 메모 계정 추가… (크롬 없는 ChatGPT 등)", lambda g=group: self.add_memo_account(group=g))
-            close_act = menu.addAction(
-                f"이 그룹 창 닫기 ({len(hwnds)}개)",
-                lambda hs=hwnds, g=group: self.confirm_close(hs, f"그룹 '{g}'의 창"),
-            )
-            close_act.setEnabled(bool(hwnds))
-            group_keys = [item.child(i).data(0, ROLE) for i in range(item.childCount())
-                          if item.child(i).data(0, FOREIGN_ROLE) is None and not self.is_memo(item.child(i).data(0, ROLE))]
-            open_recent = menu.addAction(f"이 그룹 열고 최근 대화로 ({len(group_keys)}개)",
-                                         lambda ks=group_keys: self.open_and_enter_recent(ks))
-            open_recent.setEnabled(bool(group_keys))
+            from side_bar import add_group_window_actions
+            add_group_window_actions(menu, self, group)
             menu.addSeparator()
             menu.addAction("이 그룹: ① 새 채팅 (프롬프트)",
                            lambda g=group: self.run_group_mode("new", targets=self.work_windows(f"group:{g}")))
@@ -11919,21 +12125,218 @@ class Manager(QMainWindow):
             aliases = [title] if title and title != item_key else []
             self.assign_item(group, item_key, fallback_item={"key": item_key, "aliases": aliases})
 
+    def _task_item_group(self, item: QTreeWidgetItem) -> str:
+        cur = item
+        while cur is not None:
+            data = cur.data(0, Qt.ItemDataRole.UserRole)
+            if isinstance(data, dict) and data.get("group"):
+                return str(data["group"])
+            skey = cur.data(0, Qt.ItemDataRole.UserRole + 1)
+            if isinstance(skey, str) and ":" in skey:
+                return skey.split(":", 1)[1]
+            if cur.parent() is None:
+                return cur.text(0).strip().split("  ", 1)[0].strip()
+            cur = cur.parent()
+        return ""
+
+    def _task_item_info(self, item: QTreeWidgetItem) -> tuple[str, str] | None:
+        if item.parent() is None or item.childCount() > 0:
+            return None
+        parent = item.parent()
+        pdata = parent.data(0, Qt.ItemDataRole.UserRole) if parent else None
+        pskey = parent.data(0, Qt.ItemDataRole.UserRole + 1) if parent else None
+        if isinstance(pdata, dict) and pdata.get("section") in ("done", "idle"):
+            return None
+        if isinstance(pskey, str) and (pskey.startswith("done:") or pskey.startswith("idle:")):
+            return None
+        data = item.data(0, Qt.ItemDataRole.UserRole)
+        if isinstance(data, dict):
+            if data.get("done") or data.get("section") in ("done", "idle"):
+                return None
+            st = str(data.get("state") or "")
+            if st and task_board.is_done(st):
+                return None
+        raw_text = item.text(0).strip()
+        if " · ✅ " in raw_text or raw_text.startswith("✅") or raw_text.startswith("…"):
+            return None
+
+        tid = ""
+        if isinstance(data, dict):
+            tid = str(data.get("no") or data.get("id") or data.get("tid") or "").strip()
+            if not tid:
+                ak = str(data.get("assign_key") or "").strip()
+                if ak and (re.fullmatch(r"T\d+(?:-\d+)?", ak, re.I) or (
+                    re.fullmatch(r"[A-Z]{1,2}\d+(?:-\d+)?", ak, re.I)
+                    and (raw_text == ak or raw_text.startswith(f"{ak} ·"))
+                )):
+                    tid = ak
+        if not tid:
+            m = re.search(r"\b(T\d+(?:-\d+)?)\b", raw_text)
+            tid = m.group(1).upper() if m else ""
+        if not tid:
+            return None
+
+        title = ""
+        if isinstance(data, dict):
+            title = str(data.get("assign_title") or data.get("title") or "").strip()
+        if not title:
+            parts = [p.strip() for p in raw_text.split(" · ")]
+            if len(parts) > 1 and parts[0].upper() == tid.upper():
+                title = parts[1]
+            else:
+                title = raw_text
+        return tid, title
+
+    def _task_section_rows(self, item: QTreeWidgetItem) -> list[tuple[str, str]]:
+        if item.parent() is None or item.childCount() == 0:
+            return []
+        data = item.data(0, Qt.ItemDataRole.UserRole)
+        skey = item.data(0, Qt.ItemDataRole.UserRole + 1)
+        if isinstance(data, dict) and data.get("section") in ("done", "idle"):
+            return []
+        if isinstance(skey, str) and (skey.startswith("done:") or skey.startswith("idle:")):
+            return []
+        rows: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for i in range(item.childCount()):
+            info = self._task_item_info(item.child(i))
+            if info and info[0] not in seen:
+                seen.add(info[0])
+                rows.append(info)
+        return rows
+
+    def _mark_done_repo(self, group: str) -> tuple[str, Path] | None:
+        repo_text = str(self.cfg.get("group_repos", {}).get(group, "") or "").strip()
+        if not repo_text or task_board.gdoc_id(repo_text):
+            return None
+        repo_path = group_repo_path(repo_text)
+        return (repo_path.name or repo_text), repo_path
+
+    def confirm_and_mark_done(self, group: str, tids: list[str]) -> None:
+        repo_info = self._mark_done_repo(group)
+        if not repo_info or not tids:
+            return
+        repo_label, repo_path = repo_info
+        if not (repo_path / ".git").exists():
+            QMessageBox.warning(self, "완료로 적기", f"이 PC 에서 git 저장소를 찾지 못했습니다:\n{repo_path}")
+            return
+        if self.task_done_worker.busy:
+            self.statusBar().showMessage("이미 '완료로 적기'를 올리는 중입니다…", 5000)
+            return
+        stamp = datetime.now().strftime("%m-%d %H:%M")
+        new_status = f"완료(선생님 확인 {stamp})"
+        clean_tids = list(dict.fromkeys(str(t).strip() for t in tids if str(t).strip()))
+        msg = "\n".join([
+            f"저장소: {repo_label}",
+            f"대상 ({len(clean_tids)}개): {', '.join(clean_tids)}",
+            f"새 상태: {new_status}",
+            "",
+            "저장소 main 에 바로 올립니다. 진행할까요?",
+        ])
+        ans = QMessageBox.question(
+            self, "완료로 적기", msg,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        self.statusBar().showMessage(f"완료로 적기 올리는 중… ({'·'.join(clean_tids)})", 15000)
+        # 선생님이 본 상태(마지막으로 읽은 작업표) — 그사이 누가 잡거나 바꿨으면 그 번호는 건너뜀
+        seen = ((getattr(self, "task_boards", {}) or {}).get(group) or {}).get("tasks") or {}
+        expected = {tid: str(seen[tid].get("status", "")) for tid in clean_tids if isinstance(seen.get(tid), dict)}
+        self.task_done_worker.start(group, repo_label, repo_path, clean_tids, stamp, expected=expected)
+
+    def mark_section_tasks_done(self, group: str, rows: list[tuple[str, str]], section_title: str = "") -> None:
+        if not rows:
+            return
+        dlg = MarkDoneSelectDialog(self, group, section_title, rows)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            tids = dlg.selected_tids()
+            if tids:
+                self.confirm_and_mark_done(group, tids)
+
+    def _on_task_done_finished(self, payload: dict) -> None:
+        group = str(payload.get("group") or "")
+        repo_label = str(payload.get("repo_label") or "")
+        tids = list(payload.get("tids") or [])
+        res = payload.get("result") or {}
+        done_list = list(res.get("done") or [])
+        skipped = dict(res.get("skipped") or {})
+        commit = str(res.get("commit") or "")[:7]
+        error = str(res.get("error") or "")
+
+        parts: list[str] = []
+        if done_list:
+            part = f"{'·'.join(done_list)} 완료로 올림"
+            if commit:
+                part += f"(커밋 {commit})"
+            parts.append(part)
+        if skipped:
+            parts.append("건너뜀: " + ", ".join(f"{tid}({reason})" for tid, reason in skipped.items()))
+        if error:
+            parts.append(f"실패: {error}")
+        summary = ", ".join(parts) or "변경 없음"
+
+        self.statusBar().showMessage(summary, 10000)
+        self.popup.show_text(f"✅ 완료로 적기 ({repo_label})\n{summary}", 6)
+
+        log_lines = [f"저장소: {repo_label} ({group})", f"요청: {', '.join(tids)}"]
+        if done_list:
+            log_lines.append(f"완료: {'·'.join(done_list)} · 커밋 {commit or '-'}")
+        if skipped:
+            log_lines.append("건너뜀: " + ", ".join(f"{tid}({reason})" for tid, reason in skipped.items()))
+        if error:
+            log_lines.append(f"오류: {error}")
+        automation_log("완료로 적기", log_lines)
+
+        if done_list or skipped:
+            self.read_task_board(group)
+
     def on_task_tree_menu(self, pos) -> None:
         item = self.task_tree.itemAt(pos)
         if not item:
             return
-        target = item.data(0, Qt.ItemDataRole.UserRole)
-        if not isinstance(target, dict) or not target.get("unassigned"):
-            return
-        group = target.get("group") or ""
-        assign_key = target.get("assign_key") or ""
-        if not group or not assign_key:
-            return
         menu = QMenu(self)
-        menu.addAction("맡기기…", lambda g=group, k=assign_key, t=target.get("assign_title", ""):
-                       self.assign_task_row(g, k, t))
-        menu.exec(self.task_tree.viewport().mapToGlobal(pos))
+        target = item.data(0, Qt.ItemDataRole.UserRole)
+        if isinstance(target, dict) and target.get("unassigned"):
+            group = target.get("group") or ""
+            assign_key = target.get("assign_key") or ""
+            if group and assign_key:
+                menu.addAction("맡기기…", lambda g=group, k=assign_key, t=target.get("assign_title", ""):
+                               self.assign_task_row(g, k, t))
+
+        group = self._task_item_group(item)
+        if group and self._mark_done_repo(group):
+            sec_rows = self._task_section_rows(item)
+            if sec_rows:
+                menu.addAction(
+                    "✅ 이 칸 모두 완료로 적기…",
+                    lambda g=group, rows=sec_rows, title=item.text(0): self.mark_section_tasks_done(g, rows, title),
+                )
+            else:
+                clicked_info = self._task_item_info(item)
+                if clicked_info:
+                    sel = self.task_tree.selectedItems()
+                    pool = sel if item in sel else [item]
+                    tids: list[str] = []
+                    seen: set[str] = set()
+                    for it in pool:
+                        if self._task_item_group(it) != group:
+                            continue
+                        info = self._task_item_info(it)
+                        if info and info[0] not in seen:
+                            seen.add(info[0])
+                            tids.append(info[0])
+                    if clicked_info[0] not in seen:
+                        tids.append(clicked_info[0])
+                    if tids:
+                        menu.addAction(
+                            "✅ 완료로 적기…",
+                            lambda g=group, ids=tids: self.confirm_and_mark_done(g, ids),
+                        )
+
+        if not menu.isEmpty():
+            menu.exec(self.task_tree.viewport().mapToGlobal(pos))
 
     def _mark_task_tree_scroll(self, *_args) -> None:
         if not getattr(self, "_updating_task_tree", False):
@@ -12744,6 +13147,21 @@ class Manager(QMainWindow):
     def group_names(self) -> list[str]:
         return [self.tree.topLevelItem(i).text(0) for i in range(self.tree.topLevelItemCount())
                 if self.tree.topLevelItem(i) is not self.other_group]
+
+    def group_profile_keys(self, name: str) -> list[str]:
+        """그 그룹 안 이 PC 에 있는 프로필 키 목록(트리 순서, 다른 PC 회색 줄·메모 제외)."""
+        for i in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(i)
+            if not item.data(0, ROLE) and item is not self.other_group and item.text(0) == name:
+                return [
+                    k for k in (
+                        item.child(j).data(0, ROLE)
+                        for j in range(item.childCount())
+                        if item.child(j).data(0, FOREIGN_ROLE) is None
+                    )
+                    if k and not self.is_memo(k)
+                ]
+        return []
 
     def edit_group_prompts(self, *_, current: str | None = None) -> bool:
         dialog = GroupPromptDialog(self, self.group_names(), self.cfg.get("group_prompts", {}), current)

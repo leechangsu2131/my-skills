@@ -4046,3 +4046,73 @@ def test_dashboard_move_group_action(tmp_path, monkeypatch, qapp):
     finally:
         mgr.dashboard = None
         mgr.close()
+
+
+def test_group_profile_keys_and_tree_group_menu_open_close(qapp, tmp_path, monkeypatch):
+    config_file = tmp_path / "config.json"
+    config_file.write_text(json.dumps({
+        "id_version": 2,
+        "groups": [
+            {"name": "홈페이지", "profiles": ["acct:a@example.com", "acct:other_pc@example.com", "acct:b@example.com", "memo:gpt1"]},
+            {"name": "빈그룹", "profiles": ["acct:only_other@example.com"]},
+            {"name": "미분류", "profiles": ["acct:c@example.com"]},
+        ],
+        "memo_accounts": {"memo:gpt1": "메모계정"},
+    }, ensure_ascii=False), encoding="utf-8")
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        # group_profile_keys: 이 PC 프로필만 트리 순서로(다른 PC 회색 줄·메모 제외), 없는 그룹 조회로 그룹이 생기지 않음
+        assert mgr.group_profile_keys("홈페이지") == ["Profile 1", "Profile 2"]
+        assert mgr.group_profile_keys("빈그룹") == []
+        assert mgr.group_profile_keys("없는그룹") == []
+        assert "없는그룹" not in mgr.group_names()
+
+        mgr.windows = {
+            901: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome",
+                  "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        calls = []
+        monkeypatch.setattr(mgr, "open_profiles", lambda ks: calls.append(("open", list(ks))))
+        monkeypatch.setattr(mgr, "open_and_enter_recent", lambda ks: calls.append(("recent", list(ks))))
+        monkeypatch.setattr(mgr, "confirm_close", lambda hs, scope: calls.append(("close", list(hs), scope)) or True)
+
+        captured = []
+        trigger_text = None
+
+        class FakeMenu(QMenu):
+            def exec(self_menu, *_args):
+                captured.append([(a.text(), a.isEnabled()) for a in self_menu.actions() if not a.isSeparator()])
+                if trigger_text:
+                    for a in self_menu.actions():
+                        if a.text() == trigger_text:
+                            a.trigger()
+                            break
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeMenu)
+
+        home_rect = mgr.tree.visualItemRect(mgr.group_item("홈페이지"))
+        for text in ("▶ 그룹 열기 (2개)", "▶ 그룹 열고 최근 대화로 (2개)", "✕ 그룹 창 모두 닫기 (1개)"):
+            trigger_text = text
+            mgr.tree_menu(home_rect.center())
+
+        assert ("▶ 그룹 열기 (2개)", True) in captured[0]
+        assert ("▶ 그룹 열고 최근 대화로 (2개)", True) in captured[0]
+        assert ("✕ 그룹 창 모두 닫기 (1개)", True) in captured[0]
+        assert calls == [
+            ("open", ["Profile 1", "Profile 2"]),
+            ("recent", ["Profile 1", "Profile 2"]),
+            ("close", [901], "'홈페이지' 그룹의 창"),
+        ]
+
+        captured.clear()
+        trigger_text = None
+        empty_rect = mgr.tree.visualItemRect(mgr.group_item("빈그룹"))
+        mgr.tree_menu(empty_rect.center())
+        assert ("▶ 그룹 열기 (0개)", False) in captured[0]
+        assert ("▶ 그룹 열고 최근 대화로 (0개)", False) in captured[0]
+        assert ("✕ 그룹 창 모두 닫기 (0개)", False) in captured[0]
+    finally:
+        mgr.close()
+

@@ -181,3 +181,46 @@ def test_parse_tasks_row_with_pipe_inside_text_reads_status_from_right():
     assert tasks["T98"]["status"] == "R · 완료"
     assert tasks["T116"]["status"] == "R · 완료"
     assert tasks["T116"]["text"].startswith("표 {구간") and tasks["T116"]["files"] == "새 `day_split.py`"
+
+
+def test_parse_tasks_grade_from_status_and_section_and_merge_refs():
+    """ISSUE-143: 상태 칸 머리(R·/P·/P() 우선, 없으면 ## 절 제목 (P)/(R)/교사 PC 에서만/Codex·Antigravity 로 grade 채움."""
+    md = "\n".join([
+        "## ★ 큰 프로젝트 — Codex·Antigravity (교사 결정 2026-11-26)",
+        "| 번호 | 맡은 작업자 | 큰 그림 | 관련 | 고칠 파일 | 상태 |",
+        "|---|---|---|---|---|---|",
+        "| P1 | 로컬 IDE — Antigravity | 도구 | T70 | a.js | 진행 중 — 1차 합침 |",
+        "| P3 | (비어 있음) | 차시 | T87 | sites/ | 열림 |",
+        "",
+        "## D. 교사 PC 에서만 (P) — 교사 PC 데이터",
+        "| 번호 | 할 일 | 상태 |",
+        "|---|---|---|",
+        "| T41 | 메모 후보 | 열림 |",
+        "| T42 | R 강제 | R · 열림 |",
+        "",
+        "## B. 작은 기능·정리 코드 (R) — 각자 파일만",
+        "| 번호 | 할 일 | 상태 |",
+        "|---|---|---|",
+        "| T49 | 메모 동기화 | 교사 결정 대기 |",
+        "| T125 | 첫 실행 | P · T124 뒤 |",
+        "| T129 | 계정 길 | P(교사 PC 크롬 프로필) · 대기 |",
+        "| T124 | PC 점검 | R · 완료(2026-12-18 합침 — PR #286) |",
+    ])
+    tasks = tb.parse_tasks(md)
+    assert tasks["P1"]["grade"] == "P" and tasks["P3"]["grade"] == "P"
+    assert tasks["T41"]["grade"] == "P" and tasks["T42"]["grade"] == "R"
+    assert tasks["T49"]["grade"] == "R"
+    assert tasks["T125"]["grade"] == "P"
+    assert tasks["T129"]["grade"] == "P" and tb.status_head(tasks["T129"]["status"]) == "대기"
+    assert tasks["T124"]["grade"] == "R"
+
+    hist = tb.task_history(
+        {"T124": tasks["T124"], "T129": tasks["T129"]},
+        merges=[{"at": "2026-12-18T07:41:50+09:00",
+                 "subject": "merge: docs/tasks-done-t124-t128 (PR #292, 작성 claude-web-175, 합침 claude-web-175)"}],
+        now="2026-12-18T12:00:00",
+    )
+    by_id = {r["id"]: r for r in hist["rows"]}
+    assert by_id["T124"]["merge_refs"] == ["PR #292", "PR #286"]
+    assert by_id["T129"]["grade"] == "P"
+

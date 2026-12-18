@@ -35,7 +35,13 @@ def git(repo: Path, *args: str, timeout: int = 60) -> tuple[int, str]:
         return 1, ""
 
 
-GRADE = re.compile(r"^[A-Z]{1,2}\s*·\s*")   # my-skills '등급·상태' 칸: 'P · 열림' → '열림'
+GRADE = re.compile(r"^[A-Z]{1,2}(?:\([^)]*\))?\s*·\s*")   # my-skills '등급·상태' 칸: 'P · 열림', 'P(교사 PC) · 대기' → '열림', '대기'
+_SEC_P_RE = re.compile(r"\(\s*P\s*(?:\)|,)|교사\s*PC\s*(?:에서만|전용|의\s*Claude\s*Code)|Codex\s*[·,]\s*Antigravity", re.I)
+_SEC_R_RE = re.compile(r"\(\s*R\s*(?:\)|,)")
+_STATUS_GRADE_RE = re.compile(r"^\s*([RP])(?:\s*\([^)]*\))?\s*·|^\s*([RP])\s*\(")
+_PROJECT_P_RE = re.compile(r"^\s*프로젝트\s+P\d+", re.I)
+_STATUS_PR_MR_RE = re.compile(r"(?<![A-Z0-9])(PR|MR)\s*([#!])?\s*(\d+(?:\s*[·,]\s*[#!]\s*\d+)*)", re.I)
+_SUBJECT_PR_MR_RE = re.compile(r"(?:Merge\s+pull\s+request\s*#|(?<![A-Z0-9])PR\s*[#]?\s*|[(]#)(\d+)\b|\bMR\s*!?\s*(\d+)\b", re.I)
 _STATUS_SPLIT_RE = re.compile(r"[(\s]")
 _ANY_TID_RE = re.compile(r"(?<![A-Z0-9])([A-Z]{1,2}\d+(?:-\d+)?)(?![0-9]|-\d)", re.I)
 _MULTI_SPACE_RE = re.compile(r"\s+")
@@ -56,15 +62,52 @@ def is_done(status: str) -> bool:
     return status_head(status).startswith(DONE_HEADS)
 
 
+def _section_grade(heading: str) -> str:
+    """'## D. 교사 PC 에서만 (P)'·'## ★ 큰 프로젝트 — Codex·Antigravity'·'(R)' 절 머리에서 기본 등급을 뽑는다."""
+    h = str(heading or "")
+    if _SEC_P_RE.search(h):
+        return "P"
+    if _SEC_R_RE.search(h):
+        return "R"
+    return ""
+
+
+def _status_grade(status: str) -> str:
+    """상태 칸 머리('R ·'·'P ·'·'P('·'프로젝트 P1')에서 등급을 뽑는다. 없으면 ''."""
+    s = str(status or "").strip()
+    m = _STATUS_GRADE_RE.match(s)
+    if m:
+        return (m.group(1) or m.group(2) or "").upper()
+    if _PROJECT_P_RE.match(s):
+        return "P"
+    return ""
+
+
+def _extract_status_merge_refs(status: str) -> list[tuple[str, int]]:
+    """상태 칸의 'PR #286'·'MR !91·!92' 등에서 (PR|MR, 번호) 목록을 뽑는다."""
+    out: list[tuple[str, int]] = []
+    for m in _STATUS_PR_MR_RE.finditer(str(status or "")):
+        kind = m.group(1).upper()
+        for num_s in re.findall(r"\d+", m.group(3)):
+            pair = (kind, int(num_s))
+            if pair not in out:
+                out.append(pair)
+    return out
+
+
 def parse_tasks(md: str) -> dict[str, dict]:
-    """TASKS.md 표 → {번호: {id, text, files, status, worker}}. 칸이 모자란 줄은 할 일만 채운다.
+    """TASKS.md 표 → {번호: {id, text, files, status, worker, grade}}. 칸이 모자란 줄은 할 일만 채운다.
     머리줄('| 번호 | 할 일 | … | 상태 | 작업자 |')이 있으면 '상태'·'작업자' 칸을 그 자리에서 읽는다(옵시디언 표는 상태 뒤에 작업자 칸)."""
     out: dict[str, dict] = {}
     status_at = worker_at = None
     head_cells = 0   # 머리줄 칸 수(번호 칸 뺌) — 할 일 글 안에 '|' 가 있어 칸이 늘어난 줄은 오른쪽부터 센다
     no_status = False   # 머리줄에 '상태' 칸이 없는 표(투자 '잠긴 일 | 번호 | 이유 |')는 할 일이 아님
+    section_grade = ""
     for line in md.splitlines():
         line = line.strip()
+        if line.startswith("## "):
+            section_grade = _section_grade(line)
+            continue
         head = [c.strip() for c in line.strip("|").split("|")] if line.startswith("|") else []
         if head and head[0] in ("번호", "#", "ID", "id"):
             status_at = next((i - 1 for i, c in enumerate(head) if "상태" in c), None)
@@ -81,9 +124,11 @@ def parse_tasks(md: str) -> dict[str, dict]:
             cells = [" | ".join(cells[:extra + 1]), *cells[extra + 1:]]
         status = cells[status_at] if status_at is not None and 0 < status_at < len(cells) else (cells[-1] if len(cells) > 1 else "")
         worker = cells[worker_at] if worker_at is not None and 0 < worker_at < len(cells) else ""
+        grade = _status_grade(status) or section_grade
         out[m.group(1)] = {"id": m.group(1), "text": cells[0] if cells else "",
                            "files": cells[1] if len(cells) > 2 else "", "status": status,
-                           "worker": worker.strip("` ").split(" ")[0] if worker else ""}
+                           "worker": worker.strip("` ").split(" ")[0] if worker else "",
+                           "grade": grade}
     return out
 
 
@@ -586,9 +631,31 @@ def task_history(tasks: dict, merges=None, worklog=None, now=None, days: int = 5
         if parsed_merges:
             last_m = parsed_merges[-1]
             merge_info = {**last_m["parsed"], "at": last_m["at"]}
+        merge_refs: list[str] = []
+        seen_refs: set[tuple[str, int]] = set()
+
+        def _add_ref(kind: str, num: int) -> None:
+            pair = (kind.upper(), int(num))
+            if pair not in seen_refs:
+                seen_refs.add(pair)
+                mark = "#" if pair[0] == "PR" else "!"
+                merge_refs.append(f"{pair[0]} {mark}{pair[1]}")
+
+        for m_entry in tid_merges:
+            if m_entry["parsed"]:
+                _add_ref(m_entry["parsed"]["kind"], m_entry["parsed"]["number"])
+            else:
+                for sm in _SUBJECT_PR_MR_RE.finditer(m_entry["subject"]):
+                    if sm.group(1):
+                        _add_ref("PR", int(sm.group(1)))
+                    elif sm.group(2):
+                        _add_ref("MR", int(sm.group(2)))
+        for kind, num in _extract_status_merge_refs(status):
+            _add_ref(kind, num)
 
         all_locks = lock_refs(f"{t.get('text', '')} {status}")
         locked_by = [ref for ref in all_locks if ref != tid and not (ref in tasks and is_done(tasks[ref].get("status", "")))]
+        grade = str(t.get("grade") or _status_grade(status))
 
         title = _MULTI_SPACE_RE.sub(" ", str(t.get("text") or "").replace("**", "")).strip()
         rows.append({
@@ -596,11 +663,13 @@ def task_history(tasks: dict, merges=None, worklog=None, now=None, days: int = 5
             "title": title,
             "status": status,
             "status_head": head,
+            "grade": grade,
             "done": done,
             "done_at": done_dt_info[0].strftime("%Y-%m-%d") if done_dt_info else "",
             "worker": worker,
             "trail": trail,
             "merge": merge_info,
+            "merge_refs": merge_refs,
             "last_news": tid_logs[-1]["raw"] if tid_logs else "",
             "locked_by": locked_by,
         })

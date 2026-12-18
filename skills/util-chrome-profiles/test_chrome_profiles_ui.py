@@ -419,7 +419,7 @@ def test_task_tab_shows_history_done_idle_sections_and_assign_menu(qapp, tmp_pat
         mgr.refresh_task_tabs()
 
         home = mgr.task_tree.topLevelItem(0)
-        assert home.text(0) == "홈페이지  ❓1 ❗1 · ✅1"
+        assert home.text(0) == "홈페이지  ❓1 ❗1 · ✅1 💤1"
         children = [home.child(i) for i in range(home.childCount())]
         assert [c.text(0).split(" · ")[0] for c in children[:2]] == ["T129", "T135"]
         assert "❗ 안 잡음" in children[1].text(0)
@@ -427,7 +427,7 @@ def test_task_tab_shows_history_done_idle_sections_and_assign_menu(qapp, tmp_pat
         assert done_node.text(0) == "✅ 끝남 1개"
         assert not done_node.isExpanded()
         assert done_node.childCount() == 2 and "더 지난 4개" in done_node.child(1).text(0)
-        assert idle_node.text(0) == "💤 일 없는 계정 1개"
+        assert idle_node.text(0) == "💤 일 없는 계정 1개 — 181"
         assert not idle_node.isExpanded()
         assert idle_node.child(0).text(0) == "181"
 
@@ -439,8 +439,8 @@ def test_task_tab_shows_history_done_idle_sections_and_assign_menu(qapp, tmp_pat
 
         # 미분류 그룹은 '💤 일 없는 계정 n개' 한 줄만
         unassigned_grp = mgr.task_tree.topLevelItem(1)
-        assert unassigned_grp.text(0) == "미분류"
-        assert unassigned_grp.childCount() == 1 and unassigned_grp.child(0).text(0) == "💤 일 없는 계정 1개"
+        assert unassigned_grp.text(0) == "미분류  💤1"
+        assert unassigned_grp.childCount() == 1 and unassigned_grp.child(0).text(0) == "💤 일 없는 계정 1개 — 182"
 
         # 펼침 상태가 새 개수로 다시 그려도 유지됨
         idle_node.setExpanded(True)
@@ -450,7 +450,7 @@ def test_task_tab_shows_history_done_idle_sections_and_assign_menu(qapp, tmp_pat
         mgr.refresh_task_tabs()
         home2 = mgr.task_tree.topLevelItem(0)
         idle_node2 = home2.child(home2.childCount() - 1)
-        assert idle_node2.text(0) == "💤 일 없는 계정 2개" and idle_node2.isExpanded()
+        assert idle_node2.text(0) == "💤 일 없는 계정 2개 — 181·183" and idle_node2.isExpanded()
 
         # ❗ 안 잡음 줄 우클릭 → '맡기기…' → assign_item 호출
         t135_item = home2.child(1)
@@ -526,7 +526,7 @@ def test_task_tab_sections_signature_skip_and_wheel_guard(qapp, tmp_path, monkey
         mgr.refresh_task_tabs()
 
         home = mgr.task_tree.topLevelItem(0)
-        assert home.text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡1 ✅1"
+        assert home.text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡1 ⏸1 ✅1"
         child_texts = [home.child(i).text(0) for i in range(home.childCount())]
         assert child_texts[2:] == ["🧪 합침·실제 확인만 1개", "👀 선생님 결정·처리 2개", "💡 제안 1개", "⏸ 보류 1개", "✅ 끝남 1개"]
         assert all(not home.child(i).isExpanded() for i in range(2, 7))
@@ -548,7 +548,7 @@ def test_task_tab_sections_signature_skip_and_wheel_guard(qapp, tmp_path, monkey
         )
         mgr.refresh_task_tabs()
         assert rebuilt_groups == ["홈페이지"]
-        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡2 ✅1"
+        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡2 ⏸1 ✅1"
         assert id(mgr.task_tree.topLevelItem(1).child(0)) == orig_obs_child_id
 
         # 마우스 휠 직후(1.5초 안)에는 refresh_task_tabs 건너뜀
@@ -562,7 +562,7 @@ def test_task_tab_sections_signature_skip_and_wheel_guard(qapp, tmp_path, monkey
         )
         mgr.refresh_task_tabs()
         assert rebuilt_groups == []
-        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡2 ✅1"
+        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡2 ⏸1 ✅1"
 
         # 1.5초 지난 뒤에는 정상 반영 + 50ms 초과 시 단계별 ms 와 함께 automation_log 기록
         mgr._task_scroll_at -= 2.0
@@ -577,11 +577,83 @@ def test_task_tab_sections_signature_skip_and_wheel_guard(qapp, tmp_path, monkey
         monkeypatch.setattr(cp.time, "perf_counter", fake_perf)
         mgr.refresh_task_tabs()
         assert rebuilt_groups == ["홈페이지"]
-        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡3 ✅1"
+        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡3 ⏸1 ✅1"
         assert logs and logs[0][0] == "작업 탭 계산 느림"
         log_msg = logs[0][1][0]
         for part in ("state ", "history ", "rows ", "sig ", "tree "):
             assert part in log_msg
+    finally:
+        mgr.close()
+        if previous_tab is None:
+            settings.remove("right_tab")
+        else:
+            settings.setValue("right_tab", previous_tab)
+
+
+def test_task_tab_pc_only_header_idle_names_tooltips_and_card_merge_running(qapp, tmp_path, monkeypatch):
+    """ISSUE-143: PC 전용 접힘 칸·머리줄 일치·💤 이름(최대 6 + 외 N)·HTML 색 풍선·running/merge_request 카드."""
+    settings = QSettings("MySkills", "ChromeProfilesManager")
+    previous_tab = settings.value("right_tab")
+    settings.setValue("right_tab", 0)
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(mgr, "isVisible", lambda: True)
+        mgr.move_profiles_to_group(["Profile 1"], "깃허브")
+        chat = "https://claude.ai/chat/22222222-2222-2222-2222-222222222222"
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat}}
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: "#287 검토 - Claude - Chrome")
+
+        # 답하는 중이면 코드 블록이 있어도 commands 를 비우고 merge_request 도 False
+        mgr.replies = {701: {"status": "답하는 중", "chat": {"messages": [
+            {"who": "Claude", "text": "재검토 중 — python tools/pr_queue.py --merge 287 --name 176"}
+        ]}}}
+        running_card = mgr.dashboard_card("Profile 1", datetime.now(), [], "깃허브")
+        assert running_card["kind"] == "run" and running_card["commands"] == [] and running_card["merge_request"] is False
+
+        # 답이 끝났고 합치기 요청 문구면 merge_request=True
+        mgr.replies = {701: {"status": "끝남", "chat": {"messages": [
+            {"who": "Claude", "text": "재검토 통과 — 합쳐 주세요\n```bash\npython tools/pr_queue.py --merge 287 --name 176\n```"}
+        ]}}}
+        done_card = mgr.dashboard_card("Profile 1", datetime.now(), [], "깃허브")
+        assert done_card["merge_request"] is True
+
+        idle_cards = [
+            {"key": f"Profile {10 + i}", "hwnd": 0, "name": f"계정{i}", "worker": "", "kind": "idle", "work": {"doing": ""}}
+            for i in range(8)
+        ]
+        state = {
+            "groups": [{"name": "깃허브", "cards": [done_card, *idle_cards]}],
+            "todo": [], "todos": [],
+            "task_history": [{
+                "group": "깃허브", "older_done": 0,
+                "rows": [
+                    {"id": "T97", "title": "개선안", "status": "P · 결정 대기(교사가 개선안 검토)", "status_head": "결정", "grade": "P", "done": False, "worker": ""},
+                    {"id": "T77", "title": "PC 일", "status": "P · 열림", "status_head": "열림", "grade": "P", "done": False, "worker": ""},
+                    {"id": "T30", "title": "보류 일", "status": "보류", "status_head": "보류", "done": False, "worker": ""},
+                ],
+            }],
+        }
+        monkeypatch.setattr(mgr, "dashboard_state", lambda: state)
+        mgr.right_tabs.setCurrentIndex(0)
+        mgr.refresh_task_tabs()
+
+        gh = mgr.task_tree.topLevelItem(0)
+        assert gh.text(0) == "깃허브  🔀1 · 👀1 ⏸1 💻1 💤8"
+        gh_tip = gh.toolTip(0)
+        assert "<html>" in gh_tip and "#d08770" in gh_tip and "#e6a23c" in gh_tip and "#7aa2f7" in gh_tip
+        assert "답변 필요" not in gh_tip
+
+        secs = [gh.child(i) for i in range(gh.childCount())]
+        assert [s.text(0) for s in secs[1:]] == [
+            "👀 선생님 결정·처리 1개",
+            "⏸ 보류 1개",
+            "💻 교사 PC 에서 할 일 1개",
+            "💤 일 없는 계정 8개 — 계정0·계정1·계정2·계정3·계정4·계정5 외 2",
+        ]
+        pc_node = secs[3]
+        assert not pc_node.isExpanded()
+        assert "클로드 웹은 못 맡음" in pc_node.child(0).toolTip(0) and "#7aa2f7" in pc_node.child(0).toolTip(0)
+        assert "검토 끝, 합칠 차례" in secs[0].toolTip(0) and "#d08770" in secs[0].toolTip(0)
     finally:
         mgr.close()
         if previous_tab is None:

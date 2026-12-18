@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import html
 import re
 import uuid
 from datetime import datetime, timedelta
@@ -30,13 +31,14 @@ NONE_WORDS = {"", "없음", "없다", "-", "—", "x", "none", "n/a"}
 TEXT_MAX = 300
 DONE_KEEP_DAYS = 3        # 현황판에 끝난 일을 보여 주는 기간
 DONE_DROP_DAYS = 14       # 끝난 일을 목록에서 지우는 기간
-TEACHER_HEADS = ("선생님",)
+TEACHER_HEADS = ("선생님", "교사 결정", "결정 대기", "선생님 결정", "보고됨")   # 보고됨: 투자 작업판 — 작업자 끝, 선생님 확인·완료 표시만
 PROPOSAL_HEADS = ("제안",)
 HOLD_HEADS = ("보류",)
 DONE_DAYS = 3
 DONE_MAX = 10
 MERGED_CHECK_WORDS = ("합침", "합쳐", "병합", "main 직접", "배포")
 _MERGED_FUTURE_RE = re.compile(r"합쳐\s*(?:야|주|달)|(?:병합|배포)\s*(?:전|예정|필요|요청)")
+_TEACHER_STATUS_RE = re.compile(r"^(?:선생님|결정\s*대기|교사\s*결정|교사가\b[^\n]*?검토|보고됨)")
 _LINE = re.compile(r"^[\s>*_`-]*\[상태\][\s*_`]*(.+)$", re.M)
 _PART = re.compile(r"\s+[/|]\s+|\s*｜\s*")
 _NON_WORD_RE = re.compile(r"[\W_]+")
@@ -179,20 +181,26 @@ def todo_view(items: dict, names: dict | None = None, now: datetime | None = Non
     return rows
 
 
-_TAB_KIND = {
-    "ask": ("❓", "답변 필요", "#e6a23c"),
-    "review": ("🔍", "검토", "#d08770"),
-    "merge": ("🔀", "합칠 준비", "#d08770"),
-    "commands": ("⌨", "코드 실행 요청", "#b48ead"),
-    "stopped": ("⏸", "소진", "#89939e"),
-    "run": ("✍", "답하는 중", "#5e9de6"),
-    "unassigned": ("❗", "안 잡음", "#e06c75"),
-    "locked": ("🔒", "잠김", "#76808b"),
-    "done": ("✅", "끝남", "#63b883"),
-    "idle": ("💤", "빈 창·닫힘", "#76808b"),
-    "unread": ("…", "상태 읽는 중", "#89939e"),
-    "other": ("📋", "진행", "#89939e"),
+TAB_LEGEND: dict[str, tuple[str, str, str, str]] = {
+    "ask": ("❓", "답변 필요", "#e6a23c", "작업자가 선생님께 물음"),
+    "review": ("🔍", "검토", "#d08770", "다른 작업자의 검토 차례"),
+    "merge": ("🔀", "합치기", "#d08770", "검토 끝, 합칠 차례"),
+    "commands": ("⌨", "코드 실행 요청", "#b48ead", "선생님 PC 에서 칠 명령"),
+    "stopped": ("⏸", "소진", "#89939e", "토큰 소진·잠깐 멈춤"),
+    "run": ("✍", "답하는 중", "#5e9de6", "작업자가 답을 쓰는 중"),
+    "unassigned": ("❗", "안 잡음", "#e06c75", "웹 작업자가 맡을 수 있는데 아무도 안 잡음"),
+    "locked": ("🔒", "잠김", "#76808b", "앞선 일 먼저"),
+    "unread": ("…", "상태 읽는 중", "#89939e", "가려져 창 내용을 아직 못 읽음"),
+    "other": ("📋", "진행", "#89939e", "작업표에 적힌 진행 상태"),
+    "pc_only": ("💻", "교사 PC 전용", "#7aa2f7", "클로드 웹은 못 맡음 — 교사 PC 의 Codex·Antigravity·Claude Code 가 함"),
+    "teacher_check": ("🧪", "합침·실제 확인만", "#63b883", "코드는 합침 — 실제 화면·기기 확인만 남음"),
+    "teacher_decide": ("👀", "선생님 결정·처리", "#e6a23c", "선생님이 고르거나 처리할 일"),
+    "proposal": ("💡", "제안", "#b48ead", "아직 하기로 정하지 않은 제안"),
+    "hold": ("⏸", "보류", "#89939e", "지금은 하지 않고 멈춰 둔 일"),
+    "done": ("✅", "끝남", "#63b883", "최근 끝난 일"),
+    "idle": ("💤", "일 없는 계정", "#76808b", "지금 맡은 일이 없는 계정"),
 }
+_TAB_KIND = {k: v[:3] for k, v in TAB_LEGEND.items()}
 _TAB_RANK = {
     "ask": 0, "review": 0, "merge": 0, "commands": 0, "stopped": 0,
     "run": 1,
@@ -207,8 +215,101 @@ _STRIP_SEP_RE = re.compile(r"^\s*[·:\-]?\s*")
 _EDGE_PREFIX_RE = re.compile(r"^edge[\s·:|\-(]*", re.I)
 _ISO_DT_RE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T\s](\d{2}:\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:?\d{2})?)?")
 _MD_HM_RE = re.compile(r"(?<!\d)(\d{1,2})-(\d{1,2})(?:\s+(\d{2}:\d{2}))?(?!\d)")
-_MERGE_WORDS = ("PR 올림", "합칠 준비", "합칠 것", "검토 통과")
+_MERGE_WORDS = ("PR 올림", "합칠 준비", "합칠 것", "검토 통과", "병합")
+_MERGE_REQ_RE = re.compile(r"pr_queue\.py\s+--merge|합쳐\s*주|합치면\s*돼|병합")
 _REVIEW_WORDS = ("검토", "MR", "PR")
+_TEACHER_REVIEW_RE = re.compile(r"(?:교사|선생님)(?:가|는|이|의|님|께서)?\s*(?:\S+\s+){0,2}?검토")
+_PR_MR_TOKEN_RE = re.compile(
+    r"(?<![A-Z0-9])(?:(PR)\s*[#]?\s*(\d+)|(MR)\s*[!#]?\s*(\d+)|(#)(\d+)|(!)(\d+))(?!\d)", re.I
+)
+_LOCAL_SLOT_RE = re.compile(r"^P\d+$", re.I)
+
+
+def legend_line_html(kind_key: str) -> str:
+    """아이콘 뜻 한 줄(색 포함 HTML)."""
+    entry = TAB_LEGEND.get(kind_key)
+    if not entry:
+        return ""
+    icon, label, color, desc = entry
+    return f'<span style="color:{color}">{html.escape(icon)} {html.escape(label)} — {html.escape(desc)}</span>'
+
+
+def legend_tooltip_html(kind_keys: list[str] | tuple[str, ...]) -> str:
+    """여러 아이콘 뜻을 순서·중복 정리해 HTML 풍선으로 만든다."""
+    lines: list[str] = []
+    seen: set[str] = set()
+    for k in kind_keys:
+        if k in seen or k not in TAB_LEGEND:
+            continue
+        seen.add(k)
+        lines.append(legend_line_html(k))
+    return f"<html>{'<br>'.join(lines)}</html>" if lines else ""
+
+
+def row_tooltip_html(kind_key: str, lines: list[str]) -> str:
+    """줄 풍선 첫 줄에 그 줄 아이콘의 뜻 한 줄(색 포함)을 넣고 나머지 줄을 이어 붙인다."""
+    parts: list[str] = []
+    head = legend_line_html(kind_key)
+    if head:
+        parts.append(head)
+    for ln in lines:
+        s = str(ln or "").strip()
+        if s:
+            parts.append(html.escape(s))
+    return f"<html>{'<br>'.join(parts)}</html>" if parts else ""
+
+
+def is_merge_request(text: str, commands: list | None = None) -> bool:
+    """글이나 명령 목록이 합치기 요청(pr_queue.py --merge·합쳐 주·합치면 돼·병합 등)인지."""
+    cmd_text = " ".join(str(c.get("cmd") if isinstance(c, dict) else c) for c in (commands or []))
+    joined = f"{text or ''} {cmd_text}"
+    return bool(_MERGE_REQ_RE.search(joined) or any(w in joined for w in _MERGE_WORDS))
+
+
+def _card_is_merge_request(card: dict) -> bool:
+    if card.get("merge_request"):
+        return True
+    work_text = f"{card.get('work') or {}} {card.get('chat_title') or ''} {card.get('last') or ''} {card.get('kind_note') or ''}"
+    return is_merge_request(work_text, card.get("commands"))
+
+
+def _has_review_word(text: str) -> bool:
+    cleaned = _TEACHER_REVIEW_RE.sub("", str(text or ""))
+    return any(w in cleaned for w in _REVIEW_WORDS)
+
+
+def _is_teacher_status(raw_status: str, head: str) -> bool:
+    if head.startswith("선생님"):
+        return True
+    body = task_board.GRADE.sub("", str(raw_status or "").strip())
+    return bool(_TEACHER_STATUS_RE.match(body))
+
+
+def _extract_pr_refs(text: str) -> list[tuple[str, int]]:
+    out: list[tuple[str, int]] = []
+    for m in _PR_MR_TOKEN_RE.finditer(str(text or "")):
+        if m.group(1):
+            out.append(("PR", int(m.group(2))))
+        elif m.group(3):
+            out.append(("MR", int(m.group(4))))
+        elif m.group(5):
+            out.append(("", int(m.group(6))))
+        elif m.group(7):
+            out.append(("MR", int(m.group(8))))
+    return out
+
+
+def _lookup_pr_tid(text: str, pr_to_tid: dict[tuple[str, int], str] | None) -> str:
+    if not pr_to_tid or not text:
+        return ""
+    for kind, num in _extract_pr_refs(text):
+        if kind:
+            tid = pr_to_tid.get((kind, num)) or pr_to_tid.get(("", num))
+        else:
+            tid = pr_to_tid.get(("PR", num)) or pr_to_tid.get(("MR", num)) or pr_to_tid.get(("", num))
+        if tid:
+            return tid
+    return ""
 
 
 def merged_waiting_check(status: str) -> bool:
@@ -323,7 +424,8 @@ def _compile_extra_ids(known_ids: dict[str, str] | None) -> re.Pattern | None:
 
 
 def _extract_task_no(text: str, known_ids: dict[str, str] | None = None,
-                     extra_re: re.Pattern | None = None) -> str:
+                     extra_re: re.Pattern | None = None,
+                     pr_to_tid: dict[tuple[str, int], str] | None = None) -> str:
     s = str(text or "")
     if known_ids:
         for m in _KNOWN_ID_TOKEN_RE.finditer(s):
@@ -335,7 +437,9 @@ def _extract_task_no(text: str, known_ids: dict[str, str] | None = None,
             if em:
                 return known_ids[em.group(1).upper()]
     m = _TASK_NO_RE.search(s)
-    return m.group(1).upper() if m else ""
+    if m:
+        return m.group(1).upper()
+    return _lookup_pr_tid(s, pr_to_tid)
 
 
 def _strip_task_no(no: str, text: str) -> str:
@@ -394,17 +498,18 @@ def _same_worker_card(worker: str, card: dict) -> bool:
 def _card_kind_key(card: dict) -> str:
     kind = str(card.get("kind") or "idle")
     work_text = f"{card.get('work') or {}} {card.get('chat_title') or ''}"
+    reply_text = f"{work_text} {card.get('last') or ''} {card.get('kind_note') or ''}"   # 마지막 답은 합치기 요청 찾기에만(검토 낱말은 답에 흔함)
     if kind == "ask":
         return "ask"
     if kind in ("paused", "stopped") or (card.get("closed") or {}).get("state") == "spent" or card.get("pause"):
         return "stopped"
-    if kind in ("working", "run"):
+    if kind in ("working", "run", "running"):
         return "run"
     if card.get("finished") and kind in ("done", "idle", ""):
         return "done"
-    if kind == "merge" or any(t in work_text for t in _MERGE_WORDS):
+    if kind == "merge" or card.get("merge_request") or is_merge_request(reply_text, card.get("commands")):
         return "merge"
-    if kind == "review" or any(t in work_text for t in _REVIEW_WORDS):
+    if kind == "review" or _has_review_word(work_text):
         return "review"
     if kind == "commands" or card.get("commands"):
         return "commands"
@@ -424,6 +529,28 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
     h_rows = [r for r in ((history or {}).get("rows") or []) if isinstance(r, dict)]
     known_ids = {str(r["id"]).upper(): str(r["id"]) for r in h_rows if r.get("id")}
     extra_id_re = _compile_extra_ids(known_ids)
+    pr_to_tid: dict[tuple[str, int], str] = {}
+    for k_raw, v_tid in ((history or {}).get("pr_map") or {}).items():
+        for kind, num in _extract_pr_refs(str(k_raw)):
+            pr_to_tid[(kind or "PR", num)] = str(v_tid)
+            pr_to_tid.setdefault(("", num), str(v_tid))
+    for r in h_rows:   # 실제 합침 기록이 먼저 — 다른 일 상태 글의 'PR #286 뒤' 가 덮어쓰지 않게
+        tid = str(r.get("id") or "")
+        m = r.get("merge")
+        if tid and isinstance(m, dict) and m.get("number"):
+            mk = str(m.get("kind") or "PR").upper()
+            mn = int(m["number"])
+            pr_to_tid[(mk, mn)] = tid
+            pr_to_tid.setdefault(("", mn), tid)
+    for r in h_rows:   # 그다음 합침 제목·상태 글에서 찾은 번호는 빈자리만
+        tid = str(r.get("id") or "")
+        if not tid:
+            continue
+        refs = [p for ref_s in (r.get("merge_refs") or ()) for p in _extract_pr_refs(str(ref_s))]
+        refs += list(task_board._extract_status_merge_refs(str(r.get("status") or "")))
+        for kind, num in refs:
+            pr_to_tid.setdefault((kind or "PR", num), tid)
+            pr_to_tid.setdefault(("", num), tid)
 
     group_todos: list[dict] = []
     for r in todos or []:
@@ -436,7 +563,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
     todos_by_no: dict[str, list[dict]] = {}
     free_todos: list[dict] = []
     for r in group_todos:
-        no = _extract_task_no(f"{r.get('text', '')} {r.get('doing', '')}", known_ids, extra_id_re)
+        no = _extract_task_no(f"{r.get('text', '')} {r.get('doing', '')}", known_ids, extra_id_re, pr_to_tid)
         if no:
             todos_by_no.setdefault(no.upper(), []).append(r)
         else:
@@ -450,7 +577,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
     for c in cards:
         ckey = _card_kind_key(c)
         c_no = _extract_task_no(f"{c.get('chat_title', '')} {(c.get('work') or {}).get('doing', '')}",
-                                known_ids, extra_id_re).upper()
+                                known_ids, extra_id_re, pr_to_tid).upper()
         cw = str(c.get("worker") or "").strip()
         cn = str(c.get("name") or "").strip()
         card_info[id(c)] = (ckey, c_no, cw, cn, _short_who(cw), _short_who(cn))
@@ -493,7 +620,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
             if no:
                 c_no = info[1] if info else _extract_task_no(
                     f"{card.get('chat_title', '')} {(card.get('work') or {}).get('doing', '')}",
-                    known_ids, extra_id_re).upper()
+                    known_ids, extra_id_re, pr_to_tid).upper()
                 if c_no and c_no != no.upper() and not (todo and todo.get("own")):
                     card_ok = False
                     c_kind = ""
@@ -504,19 +631,23 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
         signal_text = " ".join(x for x in (state, news, (todo or {}).get("next", ""),
                                            (card.get("work") or {}).get("doing", "") if card_ok else "",
                                            title if not no and todo else "") if x)
+        merge_text = f"{signal_text} {(card.get('last') or '') if card_ok else ''}"   # 마지막 답은 합치기 요청 찾기에만
+        is_running = t_kind in ("run", "working", "running") or c_kind == "run"
 
         if t_kind == "ask" or c_kind == "ask" or state_head == "막힘" or blocked_txt:
             k = "ask"
-        elif t_kind == "merge" or c_kind == "merge" or any(w in signal_text for w in _MERGE_WORDS):
+        elif t_kind in ("stopped", "paused") or c_kind == "stopped":
+            k = "stopped"
+        elif is_running:
+            k = "run"
+        elif (t_kind == "merge" or c_kind == "merge"
+              or (card_ok and card.get("merge_request"))
+              or is_merge_request(merge_text, t_cmds or (card.get("commands") if card_ok else None))):
             k = "merge"
-        elif t_kind == "review" or c_kind == "review" or state_head == "검토" or any(w in signal_text for w in _REVIEW_WORDS):
+        elif t_kind == "review" or c_kind == "review" or state_head == "검토" or _has_review_word(signal_text):
             k = "review"
         elif t_kind == "commands" or c_kind == "commands" or t_cmds or (card_ok and card.get("commands")):
             k = "commands"
-        elif t_kind in ("stopped", "paused") or c_kind == "stopped":
-            k = "stopped"
-        elif t_kind in ("run", "working") or c_kind == "run":
-            k = "run"
         elif locked_by:
             k = "locked"
         elif not who:
@@ -554,10 +685,10 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
             tip_lines.append(f"선행: {', '.join(locked_by)}")
         return {
             "no": no, "title": clean_title, "who": who, "state": state,
-            "icon": icon, "label": label, "color": color, "news": news,
+            "kind": k, "icon": icon, "label": label, "color": color, "news": news,
             "locked_by": list(locked_by), "key": key, "hwnd": hwnd,
             "unassigned": (k == "unassigned"), "rank": rank,
-            "text": text, "tooltip": "\n".join(tip_lines),
+            "text": text, "tooltip": row_tooltip_html(k, tip_lines),
             "assign_key": no or clean_title, "assign_title": clean_title,
             "_sort": (rank, *_no_sort_key(no, clean_title)),
         }
@@ -581,11 +712,11 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
             tip_lines.append(f"소식: {news}")
         return {
             "no": no, "title": clean_title, "who": who, "state": state,
-            "section": section, "icon": icon, "color": color, "news": news,
+            "kind": section, "section": section, "icon": icon, "color": color, "news": news,
             "key": (todo.get("key") if todo else "") or (card.get("key") if card else "") or "",
             "hwnd": int((todo.get("hwnd") if todo else 0) or (card.get("hwnd") if card else 0) or 0),
             "unassigned": False,
-            "text": text, "tooltip": "\n".join(tip_lines),
+            "text": text, "tooltip": row_tooltip_html(section, tip_lines),
             "assign_key": no or clean_title, "assign_title": clean_title,
             "_sort": sort_key,
         }
@@ -595,6 +726,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
     teacher_decide_rows: list[dict] = []
     proposal_rows: list[dict] = []
     hold_rows: list[dict] = []
+    pc_only_rows: list[dict] = []
     done_rows: list[dict] = []
     handled_nos: set[str] = set()
     done_nos: set[str] = set()   # 작업표·할 일에서 끝난 번호 — 그 번호를 제목에 단 대화가 줄을 다시 열지 않게(ISSUE-140)
@@ -629,7 +761,8 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
                 "no": no, "title": clean_title, "who": who, "when": when,
                 "key": (h.get("key") or (todo.get("key") if todo else "") or (card.get("key") if card else "") or ""),
                 "hwnd": int(h.get("hwnd") or (todo.get("hwnd") if todo else 0) or (card.get("hwnd") if card else 0) or 0),
-                "text": text, "_dt": dt_info[0] if dt_info else datetime.min,
+                "text": text, "tooltip": row_tooltip_html("done", [text]),
+                "_dt": dt_info[0] if dt_info else datetime.min,
             })
             continue
 
@@ -648,21 +781,21 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
             if no:
                 c_no = info[1] if info else _extract_task_no(
                     f"{card.get('chat_title', '')} {(card.get('work') or {}).get('doing', '')}",
-                    known_ids, extra_id_re).upper()
+                    known_ids, extra_id_re, pr_to_tid).upper()
                 if c_no and c_no != no.upper() and not (todo and todo.get("own")):
                     card_ok = False
                     c_kind = ""
         t_kind = str((todo or {}).get("kind") or "")
         t_cmds = (todo or {}).get("commands") or []
         has_live_active = (
-            t_kind in ("ask", "review", "merge", "commands", "stopped", "paused", "run", "working")
+            t_kind in ("ask", "review", "merge", "commands", "stopped", "paused", "run", "working", "running")
             or c_kind in ("ask", "review", "merge", "commands", "stopped", "run")
             or bool(t_cmds)
             or bool(card_ok and card.get("commands"))
             or bool((todo or {}).get("blocked") or (card.get("blocked") if card_ok else ""))
         )
 
-        if not has_live_active and head.startswith(TEACHER_HEADS):
+        if not has_live_active and _is_teacher_status(raw_status, head):
             if no:
                 handled_nos.add(no.upper())
             dt_info = _pick_latest_dt(
@@ -675,7 +808,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
             is_check = merged_waiting_check(raw_status)
             sec_name = "teacher_check" if is_check else "teacher_decide"
             sec_icon = "🧪" if is_check else "👀"
-            sec_color = "#63b883" if is_check else "#e6a23c"
+            sec_color = TAB_LEGEND[sec_name][2]
             row = _build_section_row(
                 sec_name, sec_icon, no, title, raw_status, head, worker_raw, news, dt_info,
                 todo, card if card_ok else None, _teacher_sort_key(dt_info, no, clean_title), color=sec_color,
@@ -691,7 +824,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
             clean_title = _strip_task_no(no, title)
             proposal_rows.append(_build_section_row(
                 "proposal", "💡", no, title, raw_status, head, worker_raw, news, None,
-                todo, card if card_ok else None, _no_desc_key(no, clean_title), color="#b48ead",
+                todo, card if card_ok else None, _no_desc_key(no, clean_title), color=TAB_LEGEND["proposal"][2],
             ))
             continue
         if not has_live_active and head.startswith(HOLD_HEADS):
@@ -700,7 +833,19 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
             clean_title = _strip_task_no(no, title)
             hold_rows.append(_build_section_row(
                 "hold", "⏸", no, title, raw_status, head, worker_raw, news, None,
-                todo, card if card_ok else None, _no_desc_key(no, clean_title), color="#89939e",
+                todo, card if card_ok else None, _no_desc_key(no, clean_title), color=TAB_LEGEND["hold"][2],
+            ))
+            continue
+        grade = str(h.get("grade") or "").strip().upper() or task_board._status_grade(raw_status)
+        is_local_slot = bool(no and _LOCAL_SLOT_RE.fullmatch(no)) and ("로컬 IDE" in title or title.strip() == "(비어 있음)")
+        is_pc = (grade == "P") or is_local_slot
+        if not has_live_active and not worker_raw and not todo and not card_ok and is_pc:
+            if no:
+                handled_nos.add(no.upper())
+            clean_title = _strip_task_no(no, title)
+            pc_only_rows.append(_build_section_row(
+                "pc_only", "💻", no, title, raw_status, head, worker_raw, news, None,
+                todo, None, _no_sort_key(no, clean_title), color=TAB_LEGEND["pc_only"][2],
             ))
             continue
 
@@ -715,7 +860,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
 
     remaining_todos = [r for lst in todos_by_no.values() for r in lst] + free_todos
     for todo in remaining_todos:
-        no = _extract_task_no(f"{todo.get('text', '')} {todo.get('doing', '')}", known_ids, extra_id_re)
+        no = _extract_task_no(f"{todo.get('text', '')} {todo.get('doing', '')}", known_ids, extra_id_re, pr_to_tid)
         if todo.get("state") == "done":
             if no:
                 done_nos.add(no.upper())
@@ -731,7 +876,8 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
             done_rows.append({
                 "no": no, "title": clean_title, "who": who, "when": when,
                 "key": str(todo.get("key") or ""), "hwnd": int(todo.get("hwnd") or 0),
-                "text": text, "_dt": dt_info[0] if dt_info else datetime.min,
+                "text": text, "tooltip": row_tooltip_html("done", [text]),
+                "_dt": dt_info[0] if dt_info else datetime.min,
             })
             continue
         card = _find_card_for(todo, todo.get("who") or "", no)
@@ -753,14 +899,14 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
         work = card.get("work") or {}
         labels = card.get("tasks") or []
         doing = str(work.get("doing") or (labels[0] if labels else "") or card.get("chat_title") or "").strip()
-        no = info[1] or _extract_task_no(f"{doing} {' '.join(map(str, labels))}", known_ids, extra_id_re)
+        no = info[1] or _extract_task_no(f"{doing} {' '.join(map(str, labels))}", known_ids, extra_id_re, pr_to_tid)
         if no and no.upper() in handled_nos and kind in ("idle", "done"):
             kind = "done"
         if no and no.upper() in done_nos:
             # 끝난 일을 제목에 단 대화(ISSUE-140): 제목 낱말('검토'·'합치기')로 잡힌 검토·합치기는 끝난 것으로 보고,
             # 그 대화에 실제로 살아 있는 일(질문·명령·답하는 중)이 있을 때만 끝난 번호를 떼고 따로 보여 준다.
             live = str(card.get("kind") or "")
-            if live in ("ask", "commands", "working", "run") or card.get("commands"):
+            if live in ("ask", "commands", "working", "run", "running") or (card.get("commands") and not _card_is_merge_request(card)):
                 done_no = no
                 open_rows.append(_build_open(
                     no="", title=f"{done_no} 끝남 · 같은 대화에서 이어진 일",
@@ -791,11 +937,12 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
     teacher_decide_rows.sort(key=lambda r: r["_sort"])
     proposal_rows.sort(key=lambda r: r["_sort"])
     hold_rows.sort(key=lambda r: r["_sort"])
+    pc_only_rows.sort(key=lambda r: r["_sort"])
     done_rows.sort(key=lambda r: r["_dt"], reverse=True)
     if len(done_rows) > DONE_MAX:
         extra_older_done += len(done_rows) - DONE_MAX
         done_rows = done_rows[:DONE_MAX]
-    for lst in (open_rows, teacher_check_rows, teacher_decide_rows, proposal_rows, hold_rows):
+    for lst in (open_rows, teacher_check_rows, teacher_decide_rows, proposal_rows, hold_rows, pc_only_rows):
         for r in lst:
             r.pop("_sort", None)
     for r in done_rows:
@@ -809,6 +956,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
         "teacher": [*teacher_check_rows, *teacher_decide_rows],
         "proposal": proposal_rows,
         "hold": hold_rows,
+        "pc_only": pc_only_rows,
         "done": done_rows,
         "older_done": older_done,
         "idle_accounts": idle_accounts,

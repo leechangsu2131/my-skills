@@ -203,7 +203,7 @@ def test_task_tab_rows_splits_teacher_proposal_hold_and_my_skills():
     assert [r["no"] for r in res["hold"]] == ["T30"]
     assert [r["no"] for r in res["done"]] == ["T92"] and res["older_done"] == 3
 
-    # my-skills 꼴('P · 열림' · 'P · 진행') → 펼친 줄로 유지
+    # my-skills 꼴('P · 열림' → 접힘 💻 교사 PC 에서 할 일, 누가 잡은 'P · 진행' → 펼친 줄 유지)
     ms_hist = {
         "group": "my-skills",
         "older_done": 0,
@@ -213,7 +213,8 @@ def test_task_tab_rows_splits_teacher_proposal_hold_and_my_skills():
         ],
     }
     ms = wb.task_tab_rows({"name": "my-skills", "cards": []}, [], ms_hist, now=now)
-    assert [(r["no"], r["icon"]) for r in ms["open"]] == [("T120", "❗"), ("T121", "📋")]
+    assert [(r["no"], r["icon"]) for r in ms["open"]] == [("T121", "📋")]
+    assert [r["no"] for r in ms["pc_only"]] == ["T120"]
     assert ms["teacher"] == [] and ms["proposal"] == [] and ms["hold"] == []
 
 
@@ -307,3 +308,87 @@ def test_task_tab_rows_finished_review_card_goes_to_idle():
     assert res["idle_accounts"] == ["175"]
     assert res["open"] == []
 
+
+def test_task_tab_rows_pc_only_teacher_decisions_pr_map_and_merge_vs_run():
+    """ISSUE-143: ① 미배정 P 일·P1~P5 → pc_only(잡은 P 일은 open) ② 교사 결정/교사 검토 → teacher_decide
+    ③ PR/MR 번호 → 작업 번호(done_nos 태움) ④ 합치기 요청+명령 → 🔀, running 중엔 ⌨·🔀 안 붙음 ⑤ HTML 색 풍선."""
+    now = datetime(2026, 12, 18, 21, 30)
+    rows = [
+        {"id": "P1", "title": "로컬 IDE — Antigravity (ag-1)", "status": "진행 중 — 1차 합침", "grade": "P", "done": False, "worker": ""},
+        {"id": "P2", "title": "로컬 IDE — Codex", "status": "진행 중", "grade": "P", "done": False, "worker": "claude-web-162",
+         "last_news": "2026-11-30 CI 고치기 PR 올림"},
+        {"id": "T41", "title": "메모 특징 후보", "status": "열림", "grade": "P", "done": False, "worker": ""},
+        {"id": "T77", "title": "잠금 감싸기", "status": "P · 열림", "done": False, "worker": ""},
+        {"id": "T120", "title": "알림장", "status": "P · 열림", "done": False, "worker": "",
+         "last_news": "2026-12-01 합치기 끝 — S2 PR#262 검토"},
+        {"id": "T125", "title": "첫 실행", "status": "P · T124 뒤", "done": False, "worker": ""},
+        {"id": "T97", "title": "T52 개선안", "status": "P · 결정 대기(교사가 개선안 검토)", "status_head": "결정", "grade": "P", "done": False, "worker": "orchestrator"},
+        {"id": "T49", "title": "메모 동기화", "status": "교사 결정 대기", "status_head": "교사", "done": False, "worker": ""},
+        {"id": "T130", "title": "R 열린 일", "status": "열림", "grade": "R", "done": False, "worker": ""},
+        {"id": "T124", "title": "PC 점검", "status": "R · 완료(2026-12-18 합침 — PR #286)", "done": True,
+         "merge": {"kind": "PR", "number": 292, "merger": "175", "at": "2026-12-18T07:41:00"}, "worker": "177"},
+    ]
+    cards = [
+        # PR #286(→T124 끝남) 에 대해 pr_queue.py --merge 명령이 남아 있어도 끝난 PR 이므로 idle 로
+        {"key": "Profile 176", "sid": "acct:176", "hwnd": 11, "name": "176", "kind": "done", "status": "끝남",
+         "chat_title": "#286 병합", "work": {"doing": "#286 병합"},
+         "commands": [{"cmd": "python tools/pr_queue.py --merge 286 --name 176", "ok": True}]},
+        # 살아 있는 합치기 요청 + 코드 블록(아직 안 끝난 #287) → ⌨ 대신 🔀
+        {"key": "Profile 177", "sid": "acct:177", "hwnd": 12, "name": "177", "kind": "done", "status": "끝남",
+         "chat_title": "#287 확인", "work": {"doing": "#287 확인"},
+         "last": "재검토 통과 — 합쳐 주세요",
+         "commands": [{"cmd": "python tools/pr_queue.py --merge 287 --name 177", "ok": True}]},
+        # 답하는 중(run) 이면 commands·합치기 문구가 있어도 ✍ 답하는 중 (⌨·🔀 안 붙음)
+        {"key": "Profile 178", "sid": "acct:178", "hwnd": 13, "name": "178", "kind": "run", "status": "답하는 중",
+         "chat_title": "T131 작업", "work": {"doing": "T131 작업"},
+         "last": "합쳐 주세요", "commands": [{"cmd": "python tools/pr_queue.py --merge 288 --name 178", "ok": True}]},
+        # 교사 검토 문구는 🔍 검토로 잡지 않음
+        {"key": "Profile 179", "sid": "acct:179", "hwnd": 14, "name": "179", "kind": "done", "status": "끝남",
+         "chat_title": "교사 검토 자료 정리", "work": {"doing": "교사 검토 자료 정리"}},
+    ]
+    assert wb._card_kind_key(cards[3]) == "done"
+    res = wb.task_tab_rows({"name": "깃허브", "cards": cards}, [], {"group": "깃허브", "older_done": 0, "rows": rows}, now=now)
+
+    assert [r["no"] for r in res["pc_only"]] == ["P1", "T41", "T77", "T120", "T125"]
+    assert "클로드 웹은 못 맡음" in res["pc_only"][0]["tooltip"]
+    assert "#7aa2f7" in res["pc_only"][0]["tooltip"]
+    assert [r["no"] for r in res["teacher_decide"]] == ["T97", "T49"]
+    assert [(r["no"], r["icon"]) for r in res["open"]] == [("P2", "🔀"), ("", "🔀"), ("T131", "✍"), ("T130", "❗")]
+    assert res["open"][1]["who"] == "177" and "검토 끝, 합칠 차례" in res["open"][1]["tooltip"]
+    assert res["open"][2]["who"] == "178" and res["open"][2]["icon"] == "✍"
+    assert set(res["idle_accounts"]) == {"176", "179"}
+
+    # 끝난 PR #286 대화에 질문(ask)이 뜨면 T124 끝남 · 같은 대화에서 이어진 일로
+    cards[0]["kind"] = "ask"
+    cards[0]["status"] = "내 답 필요"
+    res2 = wb.task_tab_rows({"name": "깃허브", "cards": cards[:1]}, [], {"group": "깃허브", "older_done": 0, "rows": rows}, now=now)
+    ask_row = next(r for r in res2["open"] if r["who"] == "176")
+    assert ask_row["no"] == "" and ask_row["title"].startswith("T124 끝남") and ask_row["icon"] == "❓"
+    assert "#e6a23c" in ask_row["tooltip"] and "작업자가 선생님께 물음" in ask_row["tooltip"]
+
+    # _TAB_KIND 모든 키가 TAB_LEGEND 에 색·뜻을 가짐
+    assert set(wb._TAB_KIND).issubset(wb.TAB_LEGEND)
+    legend = wb.legend_tooltip_html(["ask", "pc_only", "hold"])
+    assert "<html>" in legend and "#e6a23c" in legend and "#7aa2f7" in legend and "#89939e" in legend
+
+
+
+
+def test_task_tab_rows_reported_rows_go_to_teacher_sections_and_last_reply_is_not_review():
+    """12-18 선생님(투자 U1128-5): '보고됨 (MR !10 합쳐짐 …, 실제 KRX 실행 확인은 사용자 PC에서 남음)' 이
+    상태 글 속 'MR' 때문에 🔍 검토로 뜸 → 보고됨은 작업자 끝·선생님 몫: 합침이면 🧪, 아니면 👀.
+    또 대화의 마지막 답에 'PR'·'검토' 낱말만 있다고 🔍 가 되지 않음(마지막 답은 합치기 요청 찾기에만)."""
+    now = datetime(2026, 12, 18, 22, 0)
+    rows = [
+        {"id": "U1128-5", "title": "KRX VKOSPI 확인", "status": "보고됨 (MR !10 합쳐짐 2026-11-30, 실제 KRX 실행 확인은 사용자 PC에서 남음)",
+         "done": False, "worker": "claude-web-170"},
+        {"id": "U1204-6", "title": "UNH 하방", "status": "보고됨", "done": False, "worker": "claude-web-172"},
+    ]
+    res = wb.task_tab_rows({"name": "투자", "cards": []}, [], {"group": "투자", "older_done": 0, "rows": rows}, now=now)
+    assert [r["no"] for r in res["teacher_check"]] == ["U1128-5"]
+    assert [r["no"] for r in res["teacher_decide"]] == ["U1204-6"]
+    assert not any(r.get("no") in ("U1128-5", "U1204-6") for r in res["open"])
+
+    card = {"key": "Profile 9", "name": "9", "kind": "done", "status": "끝남", "chat_title": "T200 작업",
+            "work": {"doing": "T200 작업"}, "last": "PR #300 을 검토해 보니 고칠 것이 없었습니다."}
+    assert wb._card_kind_key(card) != "review"

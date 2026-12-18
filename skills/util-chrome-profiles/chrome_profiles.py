@@ -9902,10 +9902,12 @@ class Manager(QMainWindow):
         f_state, f_note = reply_finish_state(reply_text) if (kind == "done" and status == "끝남" and reply_text) else ("", "")
         finished = f_state == "finished"
         finish_note = f_note if finished else ""
+        cmds = self.card_commands(hwnd, reply) if hwnd and reply and status != "답하는 중" else []
+        merge_req = bool(status != "답하는 중" and (reply_text or cmds) and work_board.is_merge_request(reply_text, cmds))
         return {
             "kind": kind, "kind_note": kind_note, "blocked": blocked, "viewing": other["viewing"] if other else "",
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
-            "commands": self.card_commands(hwnd, reply) if hwnd and reply else [],
+            "commands": cmds, "merge_request": merge_req,
             "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "role": self.worker_role(key), "open": bool(hwnds), "name": name, "worker": worker,
             "chat_title": display_title, "first_title": first_title, "ask_text": ask_text,
             "finished": finished, "finish_note": finish_note,
@@ -13273,16 +13275,19 @@ class Manager(QMainWindow):
             root.addChild(child)
         t_check = data.get("teacher_check", [])
         t_decide = data.get("teacher_decide", data.get("teacher", []))
+        pc_only = data.get("pc_only", [])
         for sec_key, sec_title, sec_color, rows in (
-            ("teacher_check", f"🧪 합침·실제 확인만 {len(t_check)}개", "#63b883", t_check),
-            ("teacher_decide", f"👀 선생님 결정·처리 {len(t_decide)}개", "#e6a23c", t_decide),
-            ("proposal", f"💡 제안 {len(data['proposal'])}개", "#b48ead", data["proposal"]),
-            ("hold", f"⏸ 보류 {len(data['hold'])}개", "#89939e", data["hold"]),
+            ("teacher_check", f"🧪 합침·실제 확인만 {len(t_check)}개", work_board.TAB_LEGEND["teacher_check"][2], t_check),
+            ("teacher_decide", f"👀 선생님 결정·처리 {len(t_decide)}개", work_board.TAB_LEGEND["teacher_decide"][2], t_decide),
+            ("proposal", f"💡 제안 {len(data['proposal'])}개", work_board.TAB_LEGEND["proposal"][2], data["proposal"]),
+            ("hold", f"⏸ 보류 {len(data['hold'])}개", work_board.TAB_LEGEND["hold"][2], data["hold"]),
+            ("pc_only", f"💻 교사 PC 에서 할 일 {len(pc_only)}개", work_board.TAB_LEGEND["pc_only"][2], pc_only),
         ):
             if not rows:
                 continue
             sec_node = QTreeWidgetItem([sec_title])
             sec_node.setForeground(0, QBrush(QColor(sec_color)))
+            sec_node.setToolTip(0, work_board.legend_tooltip_html([sec_key]))
             sec_node.setData(0, Qt.ItemDataRole.UserRole, {"section": sec_key})
             sec_node.setData(0, state_role, f"{sec_key}:{gname}")
             for srow in rows:
@@ -13295,13 +13300,14 @@ class Manager(QMainWindow):
             sec_node.setExpanded(expanded.get(f"{sec_key}:{gname}", False))
         if data["done"] or data["older_done"]:
             done_node = QTreeWidgetItem([f"✅ 끝남 {len(data['done'])}개"])
-            done_node.setForeground(0, QBrush(QColor("#63b883")))
+            done_node.setForeground(0, QBrush(QColor(work_board.TAB_LEGEND["done"][2])))
+            done_node.setToolTip(0, work_board.legend_tooltip_html(["done"]))
             done_node.setData(0, Qt.ItemDataRole.UserRole, {"section": "done"})
             done_node.setData(0, state_role, f"done:{gname}")
             for drow in data["done"]:
                 dchild = QTreeWidgetItem([drow["text"]])
                 dchild.setForeground(0, QBrush(QColor("#76808b")))
-                dchild.setToolTip(0, drow["text"])
+                dchild.setToolTip(0, drow.get("tooltip") or work_board.row_tooltip_html("done", [drow["text"]]))
                 dchild.setData(0, Qt.ItemDataRole.UserRole, {"key": drow.get("key", ""), "hwnd": drow.get("hwnd", 0)})
                 done_node.addChild(dchild)
             if data["older_done"]:
@@ -13312,14 +13318,18 @@ class Manager(QMainWindow):
             root.addChild(done_node)
             done_node.setExpanded(expanded.get(f"done:{gname}", False))
         if data["idle_cards"]:
-            idle_node = QTreeWidgetItem([f"💤 일 없는 계정 {len(data['idle_cards'])}개"])
-            idle_node.setForeground(0, QBrush(QColor("#76808b")))
+            idle_names = [c["name"] for c in data["idle_cards"] if c.get("name")]
+            shown = "·".join(idle_names[:6]) + (f" 외 {len(idle_names) - 6}" if len(idle_names) > 6 else "")
+            idle_title = f"💤 일 없는 계정 {len(data['idle_cards'])}개" + (f" — {shown}" if shown else "")
+            idle_node = QTreeWidgetItem([idle_title])
+            idle_node.setForeground(0, QBrush(QColor(work_board.TAB_LEGEND["idle"][2])))
+            idle_node.setToolTip(0, work_board.legend_tooltip_html(["idle"]))
             idle_node.setData(0, Qt.ItemDataRole.UserRole, {"section": "idle"})
             idle_node.setData(0, state_role, f"idle:{gname}")
             for icard in data["idle_cards"]:
                 ichild = QTreeWidgetItem([icard["name"]])
                 ichild.setForeground(0, QBrush(QColor("#76808b")))
-                ichild.setToolTip(0, f"{icard['name']} — 누르면 프로필 열기")
+                ichild.setToolTip(0, work_board.row_tooltip_html("idle", [f"{icard['name']} — 누르면 프로필 열기"]))
                 ichild.setData(0, Qt.ItemDataRole.UserRole, {"key": icard["key"], "hwnd": icard.get("hwnd", 0)})
                 idle_node.addChild(ichild)
             root.addChild(idle_node)
@@ -13369,7 +13379,7 @@ class Manager(QMainWindow):
 
         rows_ms = 0.0
         sig_ms = 0.0
-        group_entries: list[tuple[str, str, dict, int]] = []
+        group_entries: list[tuple[str, str, str, dict, int]] = []
         for group in state.get("groups", []):
             gname = group.get("name", "")
             hist = history_by_group.get(gname)
@@ -13378,7 +13388,7 @@ class Manager(QMainWindow):
                  c.get("worker"), c.get("name"), c.get("kind"), c.get("kind_note"),
                  c.get("chat_title"), c.get("blocked"), c.get("status"),
                  tuple(c.get("tasks") or ()), (c.get("closed") or {}).get("state"),
-                 c.get("pause"), bool(c.get("commands")),
+                 c.get("pause"), bool(c.get("commands")), bool(c.get("merge_request")), bool(c.get("finished")),
                  (lambda w: (w.get("doing"), w.get("next"), w.get("blocked"), w.get("guess")))(c.get("work") or {}))
                 for c in (group.get("cards") or ())
                 if isinstance(c, dict)
@@ -13390,9 +13400,10 @@ class Manager(QMainWindow):
                     boards_ver, int(hist.get("older_done") or 0), hist.get("error", ""),
                     tuple(
                         (r.get("id"), r.get("title"), r.get("status"), r.get("status_head"),
-                         bool(r.get("done")), r.get("done_at"), r.get("worker"), r.get("last_news"),
-                         tuple(r.get("locked_by") or ()), (r.get("merge") or {}).get("at"),
-                         (r.get("merge") or {}).get("merger"),
+                         r.get("grade"), bool(r.get("done")), r.get("done_at"), r.get("worker"), r.get("last_news"),
+                         tuple(r.get("locked_by") or ()), tuple(r.get("merge_refs") or ()),
+                         (r.get("merge") or {}).get("kind"), (r.get("merge") or {}).get("number"),
+                         (r.get("merge") or {}).get("at"), (r.get("merge") or {}).get("merger"),
                          tuple((r.get("merge") or {}).get("authors") or ()),
                          tuple(r.get("trail") or ()), r.get("key"), int(r.get("hwnd") or 0))
                         for r in (hist.get("rows") or ())
@@ -13403,7 +13414,7 @@ class Manager(QMainWindow):
             cache_key = (boards_ver, card_sig, todo_sig, hist_sig, now_min)
             cached = tab_cache.get(gname)
             if cached is not None and cached[0] == cache_key:
-                _ck, root_title, data, gsig = cached
+                _ck, root_title, root_tip, data, gsig = cached
             else:
                 tr0 = time.perf_counter()
                 data = work_board.task_tab_rows(group, todos, hist, now=now_dt)
@@ -13412,17 +13423,36 @@ class Manager(QMainWindow):
                 icon_counts: dict[str, int] = {}
                 for row in data["open"]:
                     icon_counts[row["icon"]] = icon_counts.get(row["icon"], 0) + 1
-                open_parts = [f"{ic}{icon_counts[ic]}" for ic in ("❓", "🔍", "🔀", "⌨", "⏸", "✍", "❗", "🔒") if icon_counts.get(ic)]
+                open_parts = [f"{ic}{icon_counts[ic]}" for ic in ("❓", "🔍", "🔀", "⌨", "⏸", "✍", "❗", "🔒", "📋", "…") if icon_counts.get(ic)]
                 extra_parts = [f"{ic}{cnt}" for ic, cnt in (
                     ("🧪", len(data["teacher_check"])),
                     ("👀", len(data["teacher_decide"])),
                     ("💡", len(data["proposal"])),
+                    ("⏸", len(data["hold"])),
+                    ("💻", len(data.get("pc_only", []))),
                     ("✅", len(data["done"])),
+                    ("💤", len(data["idle_cards"])),
                 ) if cnt]
                 summary = " · ".join(x for x in (" ".join(open_parts), " ".join(extra_parts)) if x)
                 root_title = f"{gname}  {summary}" if summary else gname
+                open_kinds_present = {row.get("kind") for row in data["open"] if row.get("kind")}
+                present_kinds = [k for k in ("ask", "review", "merge", "commands", "stopped", "run",
+                                            "unassigned", "locked", "other", "unread")
+                                 if k in open_kinds_present]
+                for sk, lst in (
+                    ("teacher_check", data["teacher_check"]),
+                    ("teacher_decide", data["teacher_decide"]),
+                    ("proposal", data["proposal"]),
+                    ("hold", data["hold"]),
+                    ("pc_only", data.get("pc_only", ())),
+                    ("done", data["done"]),
+                    ("idle", data["idle_cards"]),
+                ):
+                    if lst:
+                        present_kinds.append(sk)
+                root_tip = work_board.legend_tooltip_html(present_kinds)
                 gsig = hash((
-                    gname, root_title,
+                    gname, root_title, root_tip,
                     tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0),
                            bool(r.get("unassigned")), r.get("assign_key", ""), r.get("assign_title", "")) for r in data["open"]),
                     tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
@@ -13433,15 +13463,17 @@ class Manager(QMainWindow):
                           for r in data["proposal"]),
                     tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
                           for r in data["hold"]),
-                    (tuple((r["text"], r.get("key", ""), int(r.get("hwnd") or 0)) for r in data["done"]), int(data["older_done"])),
+                    tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
+                          for r in data.get("pc_only", ())),
+                    (tuple((r["text"], r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0)) for r in data["done"]), int(data["older_done"])),
                     tuple((c["name"], c.get("key", ""), int(c.get("hwnd") or 0)) for c in data["idle_cards"]),
                 ))
                 sig_ms += (time.perf_counter() - tr1) * 1000.0
-                tab_cache[gname] = (cache_key, root_title, data, gsig)
-            group_entries.append((gname, root_title, data, gsig))
+                tab_cache[gname] = (cache_key, root_title, root_tip, data, gsig)
+            group_entries.append((gname, root_title, root_tip, data, gsig))
 
         t_tree0 = time.perf_counter()
-        new_sigs = [(gname, gsig) for gname, _rt, _d, gsig in group_entries]
+        new_sigs = [(gname, gsig) for gname, _rt, _tip, _d, gsig in group_entries]
         prev_sigs = getattr(self, "_task_tree_sigs", None)
         changed_groups = 0
         if new_sigs != prev_sigs:
@@ -13456,7 +13488,7 @@ class Manager(QMainWindow):
             try:
                 scroll = self.task_tree.verticalScrollBar().value()
                 if same_groups:
-                    for idx, (gname, root_title, data, gsig) in enumerate(group_entries):
+                    for idx, (gname, root_title, root_tip, data, gsig) in enumerate(group_entries):
                         if prev_sigs[idx][1] == gsig:
                             continue
                         changed_groups += 1
@@ -13469,6 +13501,7 @@ class Manager(QMainWindow):
                             if skey:
                                 expanded[skey] = sub.isExpanded()
                         root.setText(0, root_title)
+                        root.setToolTip(0, root_tip)
                         root.takeChildren()
                         self._task_tree_build_group(root, gname, data, expanded, state_role)
                         root.setExpanded(was_expanded)
@@ -13485,8 +13518,9 @@ class Manager(QMainWindow):
                             if skey:
                                 expanded[skey] = sub.isExpanded()
                     self.task_tree.clear()
-                    for gname, root_title, data, _gsig in group_entries:
+                    for gname, root_title, root_tip, data, _gsig in group_entries:
                         root = QTreeWidgetItem([root_title])
+                        root.setToolTip(0, root_tip)
                         root.setData(0, Qt.ItemDataRole.UserRole, {})
                         root.setData(0, state_role, f"group:{gname}")
                         self.task_tree.addTopLevelItem(root)

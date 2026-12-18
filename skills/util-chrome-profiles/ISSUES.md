@@ -1021,7 +1021,7 @@
 - **그룹 단추 구현(2026-12-18)**: PC 설정 체크(기본 끔), Chrome 그룹 프로필 창에만 그룹 ID·표시 이름·아이콘·첫 프로필 실행 명령을 붙인다. 원래 ID 는 창 atom 속성에 보관해 매니저 재실행 뒤에도 읽고, 끄거나 종료하면 ID 를 복원한다. Edge·제외·미분류는 건너뜀. 모의 Win32 API 순서 시험과 실제 Chrome 창 시험은 남음.
 
 ### ISSUE-125: 이어서 할 때 '다음'을 입력해 보내다 가끔 실패 — 글자 입력 없이 '계속'·'다시 시도'·'다음' 단추만 찾아 누르기 (2026-12-18, 선생님 "이어하기 할때 다음을 복사해서 치니 가끔 오류 발생. 다음이나 계속시도를 찾아서 클릭하기")
-- **상태**: 🐞 다음 차례
+- **상태**: ✅ 구현 (2026-12-18) — 실제 Chrome 창 확인은 총괄·선생님 몫
 - **기록(12-18 automation.log)**: `② 계속 일괄 진행` 06:01 `성공 166 — '다음' 보냄`, 06:03:53 `성공 1427 — '다음' 보냄` · **`실패 164 — 입력칸에 못 넣음`**. 같은 시각 `소진으로 연 창 단추` 163·168 `누를 단추 없음(그대로 둠)`. 12-14 에도 '다음' 보냄이 여러 번. 오류 로그(error.log) 끝에는 `page_url` 의 UIA `COMError(-2147220991, '이벤트에서 가입자를 불러낼 수 없습니다.')` — 창을 읽는 중 끊기는 것도 섞여 있음.
 - **원인(지금 판단)**: 중단된 대화(내 메시지로 끝남)는 단추가 없으면 `continue_interrupted(send=)` 가 클립보드로 '다음'(그룹 설정, 없으면 '다음')을 붙여 넣고 보냄(ISSUE-053·097). 붙여 넣기는 포커스·클립보드·입력칸 찾기에 기대 가끔 실패하거나 엉뚱하게 들어간다.
 - **안**: 이어서는 **기본이 단추만** — 입력 방식은 설정에서 켤 때만.
@@ -1029,8 +1029,10 @@
   2. `auto_click_names` 에 찾은 이름을 더하고, 중단된 대화도 `auto_click_once` 로. 마지막 답 근처 단추만(대화 위쪽 옛 단추 누르지 않게).
   3. 단추가 없으면 입력하지 않고 '누를 단추 없음'으로 현황판 ❓ 칸·알림.
   4. ISSUE-120(하나씩 이어서)이 이 길을 그대로 씀.
-- → 노하우: 고치면 KNOWHOW §2 표에 '이어서 실패' 줄
-- **관련 파일**: `chrome_profiles.py`(`continue_interrupted`·`auto_click_once`·`auto_click_names`·`check_pending_continue`)
+- **구현(12-18, 안티그래비티)**: `AUTO_CLICK_DEFAULT` 를 `["계속", "다시 시도", "Retry", "Continue", "다음", "다시 보내기"]` 로 넓히고 `auto_click_once` 가 기본(`near_last=True`)에서 마지막 `article` 하단(아래 60px 이내 포함)·채팅 입력칸 위쪽 범위만 찾아 아래쪽 단추부터 Invoke 하도록 제한(위쪽 옛 단추·입력칸 아래·사이드바 제외). `continue_interrupted`·`run_group_mode("continue")` 는 단추가 없으면 기본(`continue_by_typing=False`)에서 입력하지 않고 `automation.log` 에 `'누를 단추 없음(입력 안 함)'`, 현황판 ❓ 할 일과 알림에 `'직접 이어서 필요'` 를 띄운다. 예전 글 입력 방식은 설정 칸 `continue_by_typing`(`guard_wheel` 적용, 자동 처리 묶음 및 ⚙ 설정 메뉴)을 켠 때만 동작.
+- **시험 결과(12-18)**: `python -m pytest -q test_continue_buttons.py test_worker_tags.py` 9 passed, 전체 `python -m pytest -q` 302 passed / 3 failed(선행 실패 `test_closed_states_survive_onedrive_revert`, `test_writer_absorbs_pending_once_without_reverting_later_value`, `test_writer_absorbs_pending_group_change_into_file_and_memory`).
+- → 노하우: KNOWHOW §2 표 '이어서 실패'
+- **관련 파일**: `chrome_profiles.py`(`continue_interrupted`·`auto_click_once`·`AUTO_CLICK_DEFAULT`·`run_group_mode`·`dashboard_card`), `test_continue_buttons.py`, `test_worker_tags.py`
 
 ### ISSUE-124: 새 프로필 첫 설정 — 프로젝트 지침·커넥터 연결·기본 설정까지 (2026-12-17, 선생님 "크롬프로필 설정 처음 만들었을 때 설정들 - 프로젝트 지침, 연결, ...")
 - **상태**: 📌 백로그 — 체크 목록을 선생님이 정하면 시작

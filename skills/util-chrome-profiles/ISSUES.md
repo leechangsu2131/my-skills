@@ -9,6 +9,18 @@
 
 ## 🔵 진행 중
 
+### ISSUE-140: 같은 대화에서 다음 일로 넘어가도 작업 칸·제목이 첫 일에 머묾 · 무엇을 물었는지 안 보임 (2026-12-18, 선생님 "178과의 대화에서 클로드웹은 이렇게 답하는데 크롬프로필에는 이미지처럼 표시된다")
+- **상태**: 🟡 코드·시험 끝 — 매니저·띠 실제 확인 대기
+- **증상**: 깃허브 그룹 178 의 대화 제목이 처음 맡긴 `PR289 검토 · T128 GitHub 레포지토리 충돌 확인` 에 머물러 있고, 같은 대화에서 PR `#293` 검토·`#294` 올림·`ISSUE-017` 점검 뒤 질문으로 끝나도 띠·트리에는 여전히 `T128 · PR289 검토 … · 질문으로 끝남 · ❓ 답변 필요` 만 보여 지금 하는 일과 물은 내용을 알 수 없음.
+- **까닭**: ISSUE-130 자동 제목이 `auto_title_done[url] = True` 로 한 대화에 한 번만 바꾸고 번호로 시작하면 건너뛰며, 작업 칸(`worker_column`)·카드(`dashboard_card`)·띠(`card_line`)도 창 제목을 그대로 표시하고 `kind == "ask"` 의 물음 문장을 뽑지 않았음.
+- **한 일**:
+  - `latest_work_refs` · `format_work_refs` · `work_display_title`: 마지막 답(`replies`) 끝부분에서 `PR #293`·`#294`·`MR !80`·`T129`·`ISSUE-017` 꼴 번호를 중복 없이 최대 3개 뽑아, 대화 제목 번호와 다르면 `worker_column`·`dashboard_card`·띠(`side_bar.card_line`)를 최근 번호 중심(`#293 검토 · #294 · ISSUE-017`)으로 바꾸고 풍선 도움말에 `처음 일: <원래 제목>` 을 남김(같으면 그대로, `_work_row_sigs` 자연 반영).
+  - `maybe_auto_task_title` · `schedule_auto_chat_title` · `rename_chat_from_dashboard`: `auto_title_done` 에 마지막으로 붙인 번호 문자열을 저장(옛 `True` 값은 '번호 모름'으로 취급해 번호가 바뀌면 한 번 다시 붙임)하고, 번호가 달라지면 기존 유휴 대기(`when_idle`)·가려진 창 안전 경로로 다시 바꿈. `manual_title_chats` 는 절대 건드리지 않고 같은 대화는 `AUTO_TITLE_COOLDOWN`(10분)에 한 번까지.
+  - `extract_ask_sentence`: `kind == "ask"`(`내 답 필요`)일 때 마지막 답 끝부분의 물음 문장 하나(80자)를 뽑아 트리·띠 풍선 도움말 둘째 줄 `물음: …` 과 `/api/state` 카드 새 필드 `ask_text`·현황판 카드에 표시(기존 카드 필드 유지).
+- **시험**: `test_chrome_profiles_ui.py`(`test_latest_work_refs_and_ask_sentence`·`test_work_column_and_card_follow_latest_work_and_ask_text`·`test_auto_retitle_on_work_change_legacy_true_manual_and_cooldown`)·`test_side_bar.py`(`test_card_line_ask_text_and_first_title_tooltip`) 추가 및 기존 UI·띠·현황판 시험 통과.
+- **→ 노하우**: `KNOWHOW.md` §5 제목 자동 변경 줄에 합침.
+- **관련 파일**: `chrome_profiles.py`, `side_bar.py`, `dashboard.py`, `test_chrome_profiles_ui.py`, `test_side_bar.py`
+
 ### ISSUE-139: 메인 화면 — 창 수 칸이 안 보임·오른쪽 패널을 왼쪽으로 못 끎·메인 트리 스크롤 렉 (2026-12-18, 선생님 "크롬프로필 창 수가 표시가 안 되며, 작업 쪽 열이 있는 창이 왼쪽으로 더 가지질 않으며, 메인 쪽에서 스크롤할 때도 버벅인다.")
 - **상태**: 🟡 코드·시험 끝 — 매니저 실제 확인 대기
 - **원인(잰 수치)**:

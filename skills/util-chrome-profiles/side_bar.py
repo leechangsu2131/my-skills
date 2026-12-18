@@ -86,14 +86,24 @@ def card_line(card: dict, todos: list[dict] | None = None) -> dict:
     task = " ".join(str(task).split())[:46]
     text = f"{icon} " + " · ".join(x for x in (who, task) if x)   # 요청 아이콘을 맨 앞에 — 좁은 띠에서 잘리지 않게
     recents = [str(r.get("title") or "") for r in card.get("recents", [])[:3] if r.get("title")]
-    full = f"{text} · {label}" + (f" · {card['pause']}" if card.get("pause") else "") + (
-        ("\n최근 대화:\n" + "\n".join(recents)) if recents else "")
+    header = f"{text} · {label}" + (f" · {card['pause']}" if card.get("pause") else "")
+    if note and note not in header:
+        header += f" — {note}"
+    tip_lines = [header]
+    ask_text = str(card.get("ask_text") or "").strip()
+    if ask_text:
+        tip_lines.append(f"물음: {ask_text}")
+    first_title = str(card.get("first_title") or "").strip()
+    if first_title and first_title != task:
+        tip_lines.append(f"처음 일: {first_title}")
+    if recents:
+        tip_lines.append("최근 대화:\n" + "\n".join(recents))
     role = card.get("role") or {}
     if role:   # 역할·전문 주제(ISSUE-118) — 줄에는 꼬리표 아이콘만, 풍선 도움말에 전체
-        full += f"\n역할: {role.get('role', '')}" + (f" · 전문: {', '.join(role.get('topics') or [])}" if role.get("topics") else "")
+        tip_lines.append(f"역할: {role.get('role', '')}" + (f" · 전문: {', '.join(role.get('topics') or [])}" if role.get("topics") else ""))
     tag = str(role.get("tag") or "")
     return {"text": text, "kind": key, "icon": icon, "label": label, "color": color, "name": who, "task": task, "hour": hour,
-            "tag": (_TAG_ICON_RE.match(tag) or [""])[0], "tooltip": full + (f" — {note}" if note and note not in full else "")}
+            "tag": (_TAG_ICON_RE.match(tag) or [""])[0], "tooltip": "\n".join(tip_lines)}
 
 
 def _todos_by_key(todos: list[dict] | None) -> dict[str, list[dict]]:

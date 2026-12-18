@@ -272,6 +272,48 @@ class GroupHeader(QPushButton):
         self.clicked.connect(lambda _=False: callback())
 
 
+def _group_open_hwnds(manager, name: str, keys: list[str] | None = None) -> list[int] | None:
+    if hasattr(manager, "work_windows"):
+        return manager.work_windows(f"group:{name}")
+    if hasattr(manager, "windows") and hasattr(manager, "group_profile_keys"):
+        key_set = set(manager.group_profile_keys(name) if keys is None else keys)
+        return [h for h, st in manager.windows.items() if st.get("key") in key_set]
+    return None
+
+
+def add_group_window_actions(menu: QMenu, manager, name: str) -> bool:
+    """그룹 열기·열고 최근 대화로·창 모두 닫기 메뉴 항목을 붙인다."""
+    has_keys = hasattr(manager, "group_profile_keys")
+    has_open = has_keys and hasattr(manager, "open_profiles")
+    has_recent = has_keys and hasattr(manager, "open_and_enter_recent")
+    has_close = hasattr(manager, "confirm_close") and (
+        hasattr(manager, "work_windows") or (has_keys and hasattr(manager, "windows"))
+    )
+    if not (has_open or has_recent or has_close):
+        return False
+    keys = manager.group_profile_keys(name) if has_keys else []
+    if has_open:
+        act = menu.addAction(
+            f"▶ 그룹 열기 ({len(keys)}개)",
+            lambda _=False, ks=keys: manager.open_profiles(ks),
+        )
+        act.setEnabled(bool(keys))
+    if has_recent:
+        act = menu.addAction(
+            f"▶ 그룹 열고 최근 대화로 ({len(keys)}개)",
+            lambda _=False, ks=keys: manager.open_and_enter_recent(ks),
+        )
+        act.setEnabled(bool(keys))
+    if has_close:
+        hwnds = _group_open_hwnds(manager, name, keys) or []
+        act = menu.addAction(
+            f"✕ 그룹 창 모두 닫기 ({len(hwnds)}개)",
+            lambda _=False, hs=hwnds, n=name: manager.confirm_close(hs, f"'{n}' 그룹의 창"),
+        )
+        act.setEnabled(bool(hwnds))
+    return True
+
+
 class CardRow(QFrame):
     def __init__(self, info: dict, profile_icon, callback, collapsed: bool = False):
         super().__init__()
@@ -500,19 +542,25 @@ class SideBar(QWidget):
         self.refresh()
 
     def _show_group_menu(self, name: str, header: GroupHeader, pos):
-        if not hasattr(self.manager, "move_group_order"):
-            return
-        names = [g.get("name", "") for g in self._read_state().get("groups", [])]
-        idx = names.index(name) if name in names else -1
+        has_order = hasattr(self.manager, "move_group_order")
         menu = QMenu(self)
-        for where, label, enabled in (
-            ("up", "위로", idx > 0),
-            ("down", "아래로", 0 <= idx < len(names) - 1),
-            ("top", "맨 위로", idx > 0),
-            ("bottom", "맨 아래로", 0 <= idx < len(names) - 1),
-        ):
-            act = menu.addAction(label, lambda _=False, n=name, w=where: self._move_group_order(n, w))
-            act.setEnabled(enabled)
+        added_actions = add_group_window_actions(menu, self.manager, name)
+        if not added_actions and not has_order:
+            menu.deleteLater()
+            return
+        if added_actions and has_order:
+            menu.addSeparator()
+        if has_order:
+            names = [g.get("name", "") for g in self._read_state().get("groups", [])]
+            idx = names.index(name) if name in names else -1
+            for where, label, enabled in (
+                ("up", "위로", idx > 0),
+                ("down", "아래로", 0 <= idx < len(names) - 1),
+                ("top", "맨 위로", idx > 0),
+                ("bottom", "맨 아래로", 0 <= idx < len(names) - 1),
+            ):
+                act = menu.addAction(label, lambda _=False, n=name, w=where: self._move_group_order(n, w))
+                act.setEnabled(enabled)
         menu.exec(header.mapToGlobal(pos))
 
     def toggle_width(self):

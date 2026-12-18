@@ -11801,7 +11801,6 @@ class Manager(QMainWindow):
                 menu.addAction(f"'{tag}' 태그 프로필 모두 고르기", lambda t=tag: self.select_by_tag(t))
         elif item is not self.other_group:   # 그룹
             group = item.text(0)
-            hwnds = self.work_windows(f"group:{group}")
             menu.addSeparator()
             ren_act = menu.addAction("그룹 이름 바꾸기… (F2)", lambda it=item: self.rename_group(it))
             ren_act.setEnabled(group != UNGROUPED)
@@ -11817,16 +11816,8 @@ class Manager(QMainWindow):
                 act = order_sub.addAction(label, lambda g=group, w=where: self.move_group_order(g, w))
                 act.setEnabled(enabled)
             menu.addAction("이 그룹에 메모 계정 추가… (크롬 없는 ChatGPT 등)", lambda g=group: self.add_memo_account(group=g))
-            close_act = menu.addAction(
-                f"이 그룹 창 닫기 ({len(hwnds)}개)",
-                lambda hs=hwnds, g=group: self.confirm_close(hs, f"그룹 '{g}'의 창"),
-            )
-            close_act.setEnabled(bool(hwnds))
-            group_keys = [item.child(i).data(0, ROLE) for i in range(item.childCount())
-                          if item.child(i).data(0, FOREIGN_ROLE) is None and not self.is_memo(item.child(i).data(0, ROLE))]
-            open_recent = menu.addAction(f"이 그룹 열고 최근 대화로 ({len(group_keys)}개)",
-                                         lambda ks=group_keys: self.open_and_enter_recent(ks))
-            open_recent.setEnabled(bool(group_keys))
+            from side_bar import add_group_window_actions
+            add_group_window_actions(menu, self, group)
             menu.addSeparator()
             menu.addAction("이 그룹: ① 새 채팅 (프롬프트)",
                            lambda g=group: self.run_group_mode("new", targets=self.work_windows(f"group:{g}")))
@@ -12721,6 +12712,21 @@ class Manager(QMainWindow):
     def group_names(self) -> list[str]:
         return [self.tree.topLevelItem(i).text(0) for i in range(self.tree.topLevelItemCount())
                 if self.tree.topLevelItem(i) is not self.other_group]
+
+    def group_profile_keys(self, name: str) -> list[str]:
+        """그 그룹 안 이 PC 에 있는 프로필 키 목록(트리 순서, 다른 PC 회색 줄·메모 제외)."""
+        for i in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(i)
+            if not item.data(0, ROLE) and item is not self.other_group and item.text(0) == name:
+                return [
+                    k for k in (
+                        item.child(j).data(0, ROLE)
+                        for j in range(item.childCount())
+                        if item.child(j).data(0, FOREIGN_ROLE) is None
+                    )
+                    if k and not self.is_memo(k)
+                ]
+        return []
 
     def edit_group_prompts(self, *_, current: str | None = None) -> bool:
         dialog = GroupPromptDialog(self, self.group_names(), self.cfg.get("group_prompts", {}), current)

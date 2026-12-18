@@ -266,3 +266,29 @@ def test_merged_waiting_check_and_teacher_split_and_ask_badge():
     assert "합침됨" not in t143["text"]
 
 
+
+
+def test_task_tab_rows_done_task_chat_does_not_reopen_row():
+    """ISSUE-140(12-18 178): 작업표에서 끝난 T128 을 제목에 단 대화가 '질문으로 끝남'이어도 T128 을 진행 줄로 다시 열지 않음.
+    T124 처럼 제목에 '검토'·'합치기'가 있어 검토 중으로 잡히던 끝난 대화는 할 일 없는 계정으로."""
+    now = datetime(2026, 12, 18, 21, 0)
+    rows = [
+        {"id": "T128", "title": "저장소 길", "status": "완료(2026-12-17 합침 — PR #289)", "done": True,
+         "merge": {"merger": "175", "at": "2026-12-18T07:40:00"}, "worker": "claude-web-178"},
+        {"id": "T124", "title": "PC 점검", "status": "완료(2026-12-18 합침 — PR #286)", "done": True,
+         "merge": {"merger": "175", "at": "2026-12-18T07:40:00"}, "worker": "claude-web-175"},
+    ]
+    cards = [
+        {"key": "Profile 30", "sid": "acct:178", "name": "178", "hwnd": 11, "kind": "ask", "kind_note": "질문으로 끝남",
+         "status": "내 답 필요", "chat_title": "PR289 검토 · T128 GitHub 레포지토리 충돌 확인",
+         "work": {"doing": "PR289 검토 · T128 GitHub 레포지토리 충돌 확인"}},
+        {"key": "Profile 27", "sid": "acct:175", "name": "175", "hwnd": 12, "kind": "idle", "status": "끝남",
+         "chat_title": "T124 287 검토 내용 합치기", "work": {"doing": "T124 287 검토 내용 합치기"}},
+    ]
+    res = wb.task_tab_rows({"name": "깃허브", "cards": cards}, [], {"group": "깃허브", "older_done": 0, "rows": rows}, now=now)
+    assert {r["no"] for r in res["done"]} == {"T128", "T124"}
+    assert all(r["no"] not in ("T128", "T124") for r in res["open"])
+    ask = [r for r in res["open"] if r["who"] == "178"]
+    assert len(ask) == 1 and ask[0]["no"] == "" and ask[0]["title"].startswith("T128 끝남")
+    assert ask[0]["label"] == "답변 필요" and ask[0]["hwnd"] == 11
+    assert "175" in res["idle_accounts"]

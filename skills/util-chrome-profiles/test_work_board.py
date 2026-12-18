@@ -216,3 +216,53 @@ def test_task_tab_rows_splits_teacher_proposal_hold_and_my_skills():
     assert [(r["no"], r["icon"]) for r in ms["open"]] == [("T120", "❗"), ("T121", "📋")]
     assert ms["teacher"] == [] and ms["proposal"] == [] and ms["hold"] == []
 
+
+def test_merged_waiting_check_and_teacher_split_and_ask_badge():
+    assert wb.merged_waiting_check("선생님 — MR !91·!92·!93 모두 12-18 선생님 승인으로 합침 → 이 줄의 코드 작업은 끝, 남은 것은 운영 주소 실제 기기 확인 ⏳") is True
+    assert wb.merged_waiting_check("MR 올림, 합치기만 남음") is False
+    assert wb.merged_waiting_check("합칠 것") is False
+    assert wb.merged_waiting_check("합치기 요청") is False
+    assert wb.merged_waiting_check("main 직접 20a4ac31, 운영 반영 확인") is True
+    assert wb.merged_waiting_check("선생님 결정 필요") is False
+    assert wb.merged_waiting_check("병합(MR !12)") is True
+    assert wb.merged_waiting_check("배포 확인만 남음") is True
+    assert wb.merged_waiting_check("합쳐 주세요") is False
+
+    now = datetime(2026, 12, 18, 20, 0)
+    group = {
+        "name": "홈페이지",
+        "cards": [
+            {"key": "Profile 1", "sid": "acct:1", "hwnd": 11, "name": "163", "worker": "163",
+             "kind": "ask", "work": {"doing": "T142 기기 확인"}},
+            {"key": "Profile 2", "sid": "acct:2", "hwnd": 12, "name": "164", "worker": "164",
+             "kind": "ask", "work": {"doing": "T143 방향 질문"}},
+        ],
+    }
+    history = {
+        "group": "홈페이지",
+        "older_done": 0,
+        "rows": [
+            {"id": "T142", "title": "운영 확인", "status": "선생님 — MR !91 합침 → 운영 주소 확인", "status_head": "선생님",
+             "done": False, "worker": "163", "locked_by": []},
+            {"id": "T143", "title": "질문 일", "status": "선생님 결정 필요", "status_head": "선생님",
+             "done": False, "worker": "164", "locked_by": []},
+            {"id": "T140", "title": "합침 확인1", "status": "선생님(12-18 main 직접 20a4ac31)", "status_head": "선생님",
+             "done": False, "worker": "", "locked_by": []},
+            {"id": "T139", "title": "합침 확인2", "status": "선생님(12-17 배포 확인)", "status_head": "선생님",
+             "done": False, "worker": "", "locked_by": []},
+            {"id": "T141", "title": "결정1", "status": "선생님(12-18 방향 결정)", "status_head": "선생님",
+             "done": False, "worker": "", "locked_by": []},
+            {"id": "T138", "title": "결정2", "status": "선생님(합치기만 남음)", "status_head": "선생님",
+             "done": False, "worker": "", "locked_by": []},
+        ],
+    }
+    res = wb.task_tab_rows(group, [], history, now=now)
+    assert [r["no"] for r in res["teacher_check"]] == ["T140", "T139"]
+    assert [r["no"] for r in res["teacher_decide"]] == ["T141", "T138"]
+    t142 = next(r for r in res["open"] if r["no"] == "T142")
+    t143 = next(r for r in res["open"] if r["no"] == "T143")
+    assert t142["text"].endswith("· ❓ 답변 필요 · 🧪 합침됨")
+    assert t143["text"].endswith("· ❓ 답변 필요")
+    assert "합침됨" not in t143["text"]
+
+

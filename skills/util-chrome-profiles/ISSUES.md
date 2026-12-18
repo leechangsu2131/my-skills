@@ -25,7 +25,8 @@
 - **관련 파일**: `chrome_profiles.py`(`attach_taskbar_group`·`toggle_taskbar_grouping`), `taskbar_id.py`, `test_chrome_profiles_ui.py`
 
 ### ISSUE-149: 🔵 진행 중에 남은 옛 항목(001~108) 정리 (2026-12-19, 총괄 — 선생님 '할 일 목록 확인' 때)
-- **상태**: 📌 안티그래비티 — 문서만
+- **상태**: 🟢 해결됨
+- **한 것**: 옮김 75개(108, 107, 106, 105, 104, 103, 101, 100, 099, 098, 097, 094, 093, 092, 091, 090, 089, 087, 086, 085, 084, 083, 082, 081, 080, 079, 078, 077, 075, 073, 072, 071, 070, 069, 068, 067, 064, 063, 062, 061, 060, 059, 058, 057, 056, 055, 054, 053, 052, 051, 050, 049, 048, 045, 043, 042, 041, 040, 039, 038, 037, 036, 035, 034, 033, 032, 031, 029, 028, 새, 026, 021, 013, 012, 010) · 남김 13개(102, 096, 095, 088, 076, 074, 066, 065, 047, 046, 044, 007, 001)
 - **까닭**: '매니저를 다시 켜면 적용'·'코드·시험 끝'에서 멈춘 옛 항목 60여 개가 진행 중에 남아 정말 남은 일이 안 보임. 그 뒤 매니저를 여러 번 새 판으로 켬.
 
 ### ISSUE-143: 작업 탭 분류가 실제와 다름 — 교사 PC 전용이 ❗ 안 잡음, 선생님 결정이 🔍, 합친 PR 이 ⌨ 진행, 머리줄과 칸 숫자 다름 · 아이콘 뜻을 모름 (2026-12-18, 선생님 캡처 "안잡음 표시가 깃허브에 많은데 클로드웹에 물어보면 일없다고 그러는게 왜일까? … 물음표가 뭔지 돋보기가 뭔지 그냥 봐서는 모르니 마우스 커서 위에 올렸을 때 설명 … 그때 색깔도")
@@ -232,62 +233,8 @@
 - → 노하우: KNOWHOW §3 '새 프로필 만들기' 줄
 - **관련 파일**: `new_profile.py`, `test_new_profile.py`, `SKILL.md`, `../util-ai-delegate/delegate.py`, `../admin-google-profile-picture/SKILL.md`
 
-### ISSUE-108: 복원 작은 창이 뜬 새 탭 창을 '로그인 안 됨'으로 오판 — 작업반장이 멀쩡한 164 를 건너뜀 (2026-12-15, 선생님 캡처)
-- **상태**: 🟡 코드·시험 끝, 매니저 새 판(저절로 다시 켜짐) 뒤 적용
-- **증상**: 작업반장 `send 164`(T122 새 대화) → `📌 164: 'T122 …' 맡기지 못함 — claude.ai 를 열지 못함(로그인이 안 된 프로필일 수 있음)`. 작업반장은 로그인 안 된 계정으로 보고 167(바로 소진)·168 에 다시 맡김, 보고에도 "164는 로그인되지 않은 프로필". 선생님 캡처: 164 창이 '새 탭' + "페이지를 복원하시겠습니까? Chrome이 제대로 종료되지 않았습니다 [복구][취소]". 선생님: 복구를 누르거나 claude.ai 로 가면 로그인돼 있다.
-- **본 것**: automation.log `09:39:01 페이지 복원 작은 창 → 복구 164` — 작업반장 `open 164` 로 창이 뜬 지 1초 만에 눌렀고 성공으로 기록, 작은 창마다 3번 중 남은 횟수를 0으로 만들어 다시 안 누름. 10:30 에도 작은 창·탭 1개 그대로(30분 넘게). 그때 `click_restore` 를 다시 부르니 바로 닫히고 T120 대화 탭이 돌아옴 → **막 뜬 작은 창의 단추는 Chrome 이 무시(실수 누름 막기)하는데 UIA Invoke 는 성공으로 돌아옴**. 같은 창에서 작은 창이 있는 채 `navigate(claude.ai/projects)` 도 1.5초에 성공(로그인 돼 있음) → 10:04 실패는 주소창 조작이 한 번 안 된 것(3.7초, Enter 전에 멈춤)인데 문구가 '로그인'이었다.
-- **해결**: ① `restore_due` — 작은 창이 뜬 뒤 `RESTORE_MIN_AGE`(2.5초) 지나서 누름, 누른 뒤 `RESTORE_VERIFY`(8초)에도 작은 창이 있으면 탭 수를 봐서 그대로면 다시(3번까지, log '…(앞서 누른 것이 안 먹어 다시)'), 늘었으면 안 누름(ISSUE-060 두 벌 막기 유지). ② `reach_project`(맡기기·대화 옮기기가 다 지나는 한 곳) 맨 앞 `settle_restore` — 그 창에 작은 창이 있으면 먼저 복구. ③ 주소를 넣지도 못했으면 1.5초 뒤 한 번 더, 그래도 안 되면 `not_reached_reason`: `claude.ai/login` 을 실제로 봤을 때만 '로그인이 필요함', 아니면 '주소창 조작 실패 … 로그인 문제 아님 · 글은 안 넣음, 잠시 뒤 다시'. ④ `run_assign` 이 입력칸 전에 멈춘 실패엔 '글은 안 넣음' 을 붙임 → 작업반장 `send` 가 다시 보낼 수 있음(작업반장 ISSUE-048).
-- **안 고른 길**: 띄우기 전 Preferences `exit_type` 을 Normal 로·`--hide-crash-restore-bubble` — 둘 다 복구할 이전 탭(작업자의 지난 대화)을 버린다. 선생님이 12-03 '복구 자동으로 눌러 주면' 이라 한 것(ISSUE-047)과 어긋나고, 플래그는 브라우저 본체가 처음 켜질 때만 먹음.
-- **시험**: `test_restore_bubble.py` — 막 뜬 작은 창은 기다림, 안 먹은 누름은 다시(3번), 탭이 늘면 안 누름, `reach_project` 가 먼저 복구하고 UI 실패를 '로그인'이라 안 함·로그인 화면이면 '로그인이 필요함'. 전체 243 passed, 실패 1(`test_config_path…merges_local_only…`) 원래부터.
-- **남은 것**: 10:30 에 about:blank 창(현황판 카드 아님)에도 복원 작은 창이 남아 있었음 — 기타 창이라 손대지 않음.
-- → 노하우: KNOWHOW §2 표 '새 탭 + 페이지를 복원하시겠습니까?' 줄
-- **관련 파일**: `chrome_profiles.py`(`RESTORE_MIN_AGE`·`RESTORE_VERIFY`·`tab_count`·`not_reached_reason`·`restore_due`·`press_restore`·`settle_restore`·`reach_project`·`run_assign`), `test_restore_bubble.py`
-
-### ISSUE-107: 파일은 다 붙었는데 '첨부 안 됨'으로 보고 글을 안 넣음 — claude.ai 가 붙인 파일 이름을 바꿈 (2026-12-15, 선생님 "사진까지 첨부하고 엔터는 못 누른 것 같다")
-- **증상**: 안티그래비티(총괄이 맡김)가 Edge 한멜 대화에 증빙 8개를 `reply`+files 로 보냄 → 90초 뒤 automation.log '파일 첨부 실패 — 첨부 안 됨: (7개)', '현황판 답 보내기 실패 … 입력칸에 못 넣음'. 화면엔 칩 8개가 다 떠 있고 글·Enter 만 없음.
-- **원인**: 칩 이름이 파일 이름과 다르다 — 사진은 `1797297606277_클래스툴_….jpg`(붙인 시각 숫자가 앞에), 괄호는 빠짐(`(화천…(첨부)…) 붙임3_(서식2)2026…` → `화천… 첨부 … 붙임3_서식22026…`). `attached_names` 는 `'<이름> 삭제'` 를 그대로만 찾았다(12-14 시험은 괄호 없는 PDF 라 통과).
-- **해결**: 그대로 못 찾은 이름만 창을 한 번 훑어 칩 이름(`… 삭제`·`… 추가됨`)을 모아 `chip_matches` — 글자·숫자만 남겨 같거나, 앞에 숫자만 더 붙은 것. `test_attach_files.py` 에 이번 이름들. 241 passed(원래 실패 1 그대로). 그날 보낼 글은 총괄이 `dashboard.py reply`(파일 없이)로 넣어 보냄 — 입력칸의 칩은 남아 같이 감.
-- → 노하우: KNOWHOW §3 '글 보내기' 줄
-
-### ISSUE-106: '이 세션에 리포지토리를 추가하려고 합니다' 창에서 작업자가 멈춤 — 자동 허용이 못 알아봄 (2026-12-14, 176 T123)
-- **증상**: 176 이 T123 을 받자마자 '입력이 필요합니다'로 멈춤. 화면: `Claude가 이 세션에 리포지토리를 추가하려고 합니다 · Owner leechangsu2131 · Repo my-skills · Access push — 거부 / 한 번 허용`. 매니저는 '모두 허용'인데 안 누름.
-- **원인**: ① 자동 허용은 '…에서 <도구>을(를) 사용하려고' 모양만 읽음(`permission_prompt`). ② 이 창엔 '항상 허용'이 없어 '모두 허용'(= 항상 허용 누르기)이어도 누를 단추가 없다.
-- **해결**: `REPO_ADD` 모양을 읽어 (`repo-add`, `주인/저장소 접근`) — 선생님 저장소 주인(`REPO_OWNERS_OK`)이고 접근이 읽기·push 면 **한 번 허용**, 다른 주인·관리자 권한은 직접 확인. 단계가 '모두 허용'이어도 이 창은 한 번 허용 단추로. 그때는 총괄이 UIA 로 '한 번 허용' Invoke(내용 확인 뒤).
-- **시험**: `test_attach_files.py::test_repo_add_prompt_allowed_once_only_for_teacher_repos`. 전체 239 passed · 실패 2(`test_config_path` 원래부터, `test_read_bg_claude_tab_peek_and_restore` 는 고치기 전에도 가끔 실패하는 흔들리는 시험 — 혼자 3번 중 1번 실패).
-- → 노하우: KNOWHOW §2 표에 한 줄
-- **관련 파일**: `chrome_profiles.py`(`REPO_ADD`·`permission_prompt`·`permission_choice`·`try_allow`), `test_attach_files.py`
-
-### ISSUE-105: 작업자 대화에 파일(PDF) 첨부 — 파일 선택 창·컴퓨터 유스 없이 클립보드로 (2026-12-14, 교사 "ChatGPT 앱이 파일 선택 창을 열고 나보고 고르라 함 — 자동화 연구, 컴퓨터 유스 없이")
-- **증상**: ChatGPT 데스크톱(작업반장)이 검사지 PDF 3개를 작업자에게 맡기려다 claude.ai 첨부 단추 → Windows 파일 선택 창에서 막혀 선생님께 골라 달라고 함. 매니저도 '바로 보내기 끄면 입력칸에만 넣어 두기 — 파일은 직접 첨부'(ISSUE-048)뿐이었다.
-- **원인**: 파일을 넣는 길이 파일 선택 창(사람·화면 조작)밖에 없다고 봄.
-- **해결**: 탐색기 '복사'와 같은 **파일 목록(CF_HDROP)을 클립보드에 넣고 입력칸에 Ctrl+V** 하면 claude.ai 가 첨부한다 — 글을 넣는 방식(클립보드+Ctrl+V)과 같은 길. `set_clipboard_files` · `attach_files`(칩 `'<이름> 삭제'`·`'<이름> 추가됨'`이 다 뜰 때까지 90초) · `type_and_send(files=)`. 현황판 `reply`·`new_chat` 이 `files`(절대 경로, 10개까지)를 받고, 작업반장 초안에 `- 첨부: 경로; 경로` 줄.
-- **시험**: Edge·네이버 창에서 실제로 — 작은 글 파일, 검사지 PDF 3개(5.7MB) 3.7초에 첨부 → `'<이름> 삭제'` 단추 Invoke 로 다시 지움. `test_attach_files.py`(요청 files 거르기·없는 파일), 작업반장 `test_handoff.py`(첨부 줄 읽기·없는 파일·상대 경로 막음). util-chrome-profiles 238 passed(원래 실패 1 그대로), 작업반장 60 passed.
-- **첫 실제 사용에서 빠짐(12-14 14:44, 176 T123)**: 글만 가고 파일은 안 감 — 현황판 `dashboard.py` 가 요청에서 **아는 칸만 골라** 큐에 넣어 `files` 를 버렸다(매니저 쪽 `_req_files` 는 빈 목록). `dashboard._files`(있는 절대 경로만, 10개)로 `reply`·`new_chat` 에 넘김, `test_dashboard.py` 더함. 매니저 로그 '맡기기 … · 파일 N개' 가 없으면 파일이 안 간 것.
-- **주의**: 선생님이 키보드·마우스를 쓰는 중이면 창을 앞으로 못 가져와 '입력칸에 초점을 못 줌' — 매니저는 `when_idle` 로 손 뗄 때를 기다리니 현황판 경로로 보낼 것(직접 스크립트로 부르지 말 것).
-- → 노하우: KNOWHOW §3 '글 보내기' 줄에 합침, 작업반장 SKILL.md '초안 쓰는 기준'
-- **관련 파일**: `chrome_profiles.py`, `test_attach_files.py`, `test_chrome_profiles_ui.py`(가짜 함수 인자), 작업반장 `foreman.py`·`test_handoff.py`
-
-### ISSUE-104: 새 대화 맡기기가 '첫 메시지를 보냈습니다'인데 글만 입력칸에 남고 안 보내짐 (2026-12-14, 교사 캡처)
-- **상태**: 🟡 코드·시험 끝, 매니저 새 판 뒤 적용
-- **증상**: 작업반장 `send 167`(새 대화로 맡기기, 글 약 1,600자) → automation.log '맡기기 성공'·현황판 '첫 메시지를 보냈습니다'. 교사 캡처: 167 창 프로젝트 페이지 입력칸에 글이 그대로, 보내기 단추(주황) 남음 — "일하지 않고 있다".
-- **원인**: `type_and_send` 가 붙여넣고 0.6초 뒤 Enter 를 누르고 끝 — 보내졌는지 안 봄. 긴 글은 claude.ai 입력칸이 붙여넣기를 처리하는 동안 Enter 가 먹히지 않을 수 있음.
-- **해결**: `confirm_sent` — Enter 뒤 1.5초, '메시지 보내기'(Edge·영문 'Send message') 단추가 아직 켜져 있으면 UIA Invoke 로 한 번 누르고(창을 앞으로 안 가져옴), 그래도 남으면 실패로 돌려 맡기기·답 보내기가 '못 보냄'으로 알린다. 이번 167 은 총괄이 같은 방법(단추 Invoke)으로 보냄.
-- **시험**: `test_confirm_sent_presses_send_button_when_enter_did_not_send`. 전체 236 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
-- **같이 본 것**: 프로젝트 페이지 '최근 항목'에 대화마다 '15시간 전'·'그저께' 처럼 **마지막 활동 시각**이 보임 — 교사 기준(마지막 대화 5시간 안이면 쓰는 중) 판단에 쓸 수 있는 자리(현황판 카드의 `seen` 은 매니저가 본 시각이라 활동 시각이 아님).
-- → 노하우: KNOWHOW §3 마지막 줄
-
-### ISSUE-103: 창 수 제한이 하나씩 직접 여는 것까지 막음 — 제한은 일괄 열기만 (2026-12-14, 교사 결정)
-- **상태**: 🟡 코드·시험 끝, 매니저 새 판(저절로 다시 켜짐) 뒤 적용
-- **증상**: 총괄(Claude Code)이 작업반장 `send 167`(새 대화로 맡기기)을 했는데 '60초 안에 창이 안 떴습니다'가 세 번. automation.log 에 아무 줄도 없음.
-- **원인**: 이 PC `pc_limits` 창 최대 6개(ISSUE-098)인데 매니저가 세는 창(`self.windows`, 교사가 쓰는 일반 브라우저 창 포함)이 7개 → `launch_next` 가 현황판 '열기'(한 계정)도 일괄과 똑같이 줄 세워 10초마다 기다림. 상태 줄 글만 잠깐 뜨고 기록이 없어 작업반장은 까닭을 모름. 세 번 누른 만큼 줄에 같은 계정이 세 번 서서, 창이 닫히면 같은 창이 여러 개 뜰 뻔함.
-- **교사 결정(말 그대로)**: "일괄 여는 것만 제한을 두고 직접 하나씩 열때는 그 제한을 두지 말자"
-- **해결**: `solo_launch`(하나씩 직접 연 프로필) — `open_profiles` 에 하나만 준 것(트리 열기·현황판 '열기'), `resume_accounts` 한 계정, `open_chat_url`(대화 하나)은 `launch_next` 가 창 수 제한 없이 먼저 띄운다. 여러 개 고르기·켤 때 열기·'소진된 것 모두 이어서'·'열고 최근 대화로'는 그대로 제한. 같은 프로필이 줄에 있거나 20초 안에 띄웠으면 다시 줄 세우지 않음(여러 번 눌러도 창 하나).
-- **시험**: `test_single_open_ignores_window_limit_bulk_waits`. 전체 235 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
-- **같이 본 것 — 새 판으로 저절로 다시 켜기가 안 됨**: 12:09:30 '새 판 있음' 뒤 12:14 교사가 단추로 다시 켬(교사: "난 안 썼는데"). `restart_blocker` 가 '하던 일'(`busy_work` — `launch_queue` 가 비지 않음)을 냄: 창 수 제한에 막혀 줄 선 167 열기 3개가 빠지지 않아, 창이 닫히길 기다리는 줄 ↔ 줄이 비길 기다리는 다시 켜기가 서로 막음. 하나씩 열기는 이제 줄에 오래 안 남지만, **일괄 열기가 제한에 막혀 줄에 남아 있으면 같은 일이 생길 수 있음** — 다시 켜기를 미룬 까닭은 기록에 안 남아 안 보였음(다음에 고칠 것: 미룬 까닭이 5분 넘게 같으면 automation.log 에 한 줄).
-- → 노하우: 없음 (ISSUE-098 쓰는 법이 바뀐 것뿐, SKILL.md 창 수 제한 줄에 반영)
-
 ### ISSUE-102: 풀로 둔 모드가 새 판을 깔면 또 표준으로 — 사람 손이 아니면 모드를 파일에 안 씀 + 누가 썼는지 기록 (2026-12-14, 교사)
-- **상태**: 🟡 막기·기록 넣음, 원인 프로세스는 다음에 또 생기면 log 로 확정
+- **상태**: 🟡 막기·기록 넣음, 원인 프로세스는 다음에 또 생기면 log 로 확정 (12-19 정리: 남김 — 원인 프로세스 미확정(재발 시 log 로 확정))
 - **증상(말 그대로)**: "어제 고친 걸로 모드가 풀에서 설정해두었다가 새판을 깔면 다시 표준으로 바뀌는 데 고쳤는데 또그러네"
 - **본 것(이 PC automation.log)**: 08:47:21 '새 판 있음'(ISSUE-101 코드 고침) → **08:47:53 '설정 바뀜 — 설정 파일에서 받아들임'** 풀 → 표준(표준 프리셋 칸만), 쓴 곳 writer.json `{'pc': 'DESKTOP-75CHOPF', 'since': '08:47:41'}` → 08:48:21 새 판으로 다시 켬 → 켤 때 이미 표준 → 08:52 교사가 다시 풀.
 - **좁힌 것**: 이 PC 매니저가 쓴 것이면 save() 가 '설정 바뀜 — 이 PC 화면에서' 를 남겼어야 하는데 없음, 담당을 넘겨받은 기록('설정 저장 담당 넘겨받음')도 없음 → 기록을 안 남기는 쓰기. 08:47 에 돌린 pytest 를 의심해 같은 명령(부분·전체·파일마다·가짜 설정 경로)으로 다시 돌렸지만 실제 설정·writer.json 은 안 바뀜 → **시험은 아님**. 다른 스킬 중 모드 칸을 쓰는 코드 없음(util-ai-delegate 는 quota 칸만). 그 시각 다른 에이전트 세션도 없었음. 어제 바뀐 것은 집 PC 라 이 PC 기록엔 없음.
@@ -297,57 +244,8 @@
 - **시험**: `test_mode_not_pushed_to_file_unless_person_changed_it`. 전체 234 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
 - → 노하우: KNOWHOW §2 '설정 칸이 되돌아감' 줄
 
-### ISSUE-101: 아침 시작에 Claude 프로필 27개가 한꺼번에 떠 PC 가 느려짐 + 🐢 창 수 제한을 못 찾음 (2026-12-14, 교사)
-- **상태**: 🟡 코드·시험 끝, 매니저 새 판(저절로 다시 켜짐) 뒤 내일 아침 시작에서 확인
-- **증상(말 그대로)**: "스킬 실행기 아침시작 눌렀더니 모든 크롬창이 켜져서 엄청 느려졌다. 모든 크롬프로필을 띄우라는 걸 원한건 아니었다. 그리고 크롬프로필에 여기 pc는 느려서 그룹 별 혹은 몇개씩만 띄워서 작업하는 것을 만들었던것 같은데 안보인다"
-- **원인**: 아침 묶음(util-bat-launcher ISSUE-004)이 매니저를 켬 → 공유 설정이 '풀' 모드(ISSUE-099, 교사 선택)라 `startup_open_claude=True` → 켤 때 닫힌 Claude 프로필 27개를 모두 줄 세워 엶. ISSUE-098 의 '🐢 이 PC 창 수 제한'은 🛠 도구 ▾ → ⚙ 설정 안쪽에만 있었고, 이 PC(DESKTOP-75CHOPF, 램 16GB) 값은 아직 안 정해 제한 없음이었다.
-- **해결**:
-  - `pc_limits[PC].startup_open` — 켤 때 저절로 열 Claude 창 수를 **이 PC 만** 정한다(0 = 안 엶, n = 앞의 n개, -1/없음 = 공유 설정대로 모두). 공유 모드(풀)는 그대로라 다른 PC 동작은 안 바뀜.
-  - 🐢 대화 상자에 세 번째 칸으로 넣고, **'열기 ▾' 메뉴 맨 아래**에 `🐢 이 PC: 창 최대 n개 · 간격 x초 · 켤 때 자동 열기 … — 바꾸기…` 로 지금 값을 보여 준다.
-  - 이 PC 값: 창 최대 6개 · 간격 2초 · 켤 때 자동 열기 안 함 (설정 백업 `내 문서\my-skills-data\_backup\chrome-profiles-config-20261214-*.json`).
-  - 그룹째 열기는 원래 있음: 트리에서 그룹 줄을 고르고 '열기 ▾ → 고른 프로필 열기'. 창 최대에 닿으면 나머지는 줄 서서 창이 닫히길 기다린다.
-- **시험**: `test_startup_open_respects_this_pc_cap`. 전체 233 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
-- → 노하우: 없음 (SKILL.md 표에 쓰는 법)
-
-### ISSUE-100: 설정 칸을 바꿔도 되돌아감 — 원인: 화면을 굴리다 선택 상자·숫자 칸 위를 지나면 휠로 값이 바뀌어 곧바로 저장 (2026-12-13, 교사 "이 부분은 저장이 안 되는 것 같은데? 오늘도 세 번 바꿨는데")
-- **증상**: 설정 줄(읽기·알림 / 자동 처리 / 창·미리보기 / 매니저 칸)을 오늘 세 번 바꿨는데 되돌아간다. 앞서 "설정이 저장되어도 새 판이 되면 바뀌는 것 같다"(같은 날).
-- **본 것(원인 못 찾음)**: 07:37 공유 config.json 은 화면과 같았다(풀 모드). 저장 담당은 이 PC(`writer.json` pc=PC, 12-11 부터) — 읽기만 상태 아님. OneDrive 충돌 사본(`config-DESKTOP-75CHOPF-N`·`config-pc-N`)은 모두 12-11 이전. 오늘 다시 켬은 02:43(새 판)·07:36(단추) 두 번. 시험(pytest)은 진짜 config 를 안 건드림(전후 수정 시각 같음). 바깥에서 config 를 쓰는 것은 util-ai-delegate `_sync_manager` 뿐(읽고 곧바로 씀 — 그 몇 ms 사이 화면 저장이 끼면 되돌릴 수 있으나 세 번은 어려움). 켤 때 읽기 실패는 `config.broken-*` 로 남는데 없음.
-- **한 것**: automation.log 에 남김 — '설정 바뀜 — 이 PC 화면에서'(save), '설정 바뀜 — 설정 파일에서 받아들임'(adopt, writer.json 같이), '설정 읽음 — 켤 때'(값 한 줄). 다음에 되돌아가면 이 세 줄을 시각순으로 보면 누가 언제 바꿨는지 나온다. 모드(ISSUE-099)를 풀·표준으로 두면 켤 때마다 그 값을 다시 적용하므로 '새 판에서 바뀜'은 모드 칸에 대해선 없어진다.
-- **시험**: `python -m pytest -q skills/util-chrome-profiles` (231 passed, 1 failed — `test_config_path` 그룹 합치기는 원래 실패).
-- **원인 확정(같은 날 07:5x, 교사 "또 바뀌어 있네")**: 07:43 새 판이 켤 때 읽은 값이 이미 표준(`설정 읽음 — 켤 때` automation_mode=standard). 07:37 백업과 견주니 **표준 모드 칸 값만** 바뀌어 있었다 = '모드' 선택 상자가 풀 → 표준으로 한 칸 내려간 것. Qt 선택 상자·숫자 칸은 초점이 없어도 마우스 휠로 값이 바뀐다(막기 없는 QComboBox 에 휠 한 칸 → '풀'이 '표준', 재현). 매니저 화면을 휠로 내리다 그 칸 위를 지나면 바뀌고 `currentIndexChanged → save` 로 곧바로 저장됨. 모드가 생기기 전 '세 번 바꿨는데 안 됨'도 같은 길(권한 요청 칸·변화 감시·타이머 숫자 칸)으로 본다 — 코덱스 막대 휠(ISSUE-099)과 같은 종류.
-- **고침**: `WheelGuard`·`guard_wheel` — 모드·권한 요청 선택 상자, 변화 감시·타이머·작업 알림 숫자 칸은 눌러서 초점이 있을 때만 휠로 바뀐다(`StrongFocus`). 시험 `test_settings_combos_ignore_wheel_unless_focused`.
-- → 노하우: `KNOWHOW.md` §2 '설정 칸이 되돌아감' (기존 줄에 합침)
-- **관련 파일**: `chrome_profiles.py`(`SETTING_KEYS`·`setting_changes`·`save`·`adopt_config`·`Manager.__init__`), `test_chrome_profiles_ui.py`.
-
-### ISSUE-099: 코덱스 휠은 Ctrl+휠로만 + 자동화 설정 모드(풀·표준·사용자 지정) (2026-12-13, 교사 요청)
-- **증상(말 그대로)**:
-  - "스크롤하다 보면 ChatGPT 사용량 열에서 값이 바뀌는 게 싫다."
-  - "누를 게 많아졌는데 손쉽게 세 가지 모드 — 풀·사용자 지정·표준 — 를 만들면 좋겠고 나는 풀 모드 쓰겠다."
-- **원인**:
-  - `Tree.wheelEvent` 가 수정자 키 확인 없이 코덱스 막대 위 휠이면 무조건 `SCORE_ROLE` 을 바꿨다.
-  - 자동화 관련 체크 칸(12개)과 권한 요청 단계(`allow_combo`)가 각각 따로 저장돼 한꺼번에 켜거나 끄기 번거로웠다.
-- **해결**:
-  - `Tree.wheelEvent` 에서 `Ctrl` 을 누른 채 막대 위에서 굴릴 때만 1씩 바꾸고, 그냥 휠은 언제나 `super().wheelEvent` 로 트리를 스크롤한다(풍선 도움말·`SKILL.md` 도 'Ctrl+휠은 1씩'으로 맞춤).
-  - 설정 줄 맨 앞에 `모드: 풀` / `모드: 표준` / `모드: 사용자 지정` (`automation_mode`) 콤보 상자와 `MODE_PRESETS`·`preset_values`·`mode_of` 를 추가했다. 풀·표준 선택 시 `self.building` 으로 한꺼번에 칸을 바꾸고 저장은 한 번만 호출하며, 칸 하나를 손으로 바꾸면 `mode_of` 가 맞지 않을 때 저절로 `사용자 지정` 으로 바뀐다. 켤 때(`_sync_mode_on_load`·`apply_widget_settings`) `automation_mode` 가 풀·표준이면 프리셋 값을 칸에 적용한다. `auto_allow` 호환 저장과 `idle_sec`·`timer_min`·`filter`·`work_alert_hours` 독립성은 유지했다.
-- **시험**: `test_codex_score_scrubber_drag_wheel_and_date`(그냥 휠 불변 · Ctrl+휠 1 증가), `test_mode_of_full_standard_custom`, `test_automation_mode_switch_save_and_startup_apply`.
-- → 노하우: 없음
-- **관련 파일**: `chrome_profiles.py`(`MODE_PRESETS`·`preset_values`·`mode_of`·`Tree.wheelEvent`·`Manager`), `test_chrome_profiles_ui.py`, `SKILL.md`.
-
-### ISSUE-098: 이 PC 창 수 제한 — 램 적은 학교 PC 에서 '이어서' 때 창이 한꺼번에 뜨지 않게 (2026-12-13, 교사 요청)
-- **상태**: 🟡 코드·시험 끝, 학교 PC 에서 값 정하기
-- **요청(말 그대로)**: "학교 pc는 램이 안좋아서 이어서할 때 등 최대 n개 이상은 켜지 않거나 한번에 x개 정도만 켜면서 하는 기능이 있거나 하며 램이나 cpu사용에 무리가 안가게 하면 좋을 것 같다"
-- **해결**: 🛠 도구 ▾ → ⚙ 설정 → '🐢 이 PC 창 수 제한'. 공유 설정 `pc_limits[PC 이름] = {max_windows, launch_gap}` — PC 마다 따로. `launch_next` 가 새 창을 띄우기 전 (열린 창 + 20초 안에 띄운 창) ≥ 최대면 띄우지 않고 10초마다 다시 본다(그동안 새 탭 요청은 먼저). 창 사이 간격도 이 값(기본 0.4초). 줄 서서 기다린 '이어서' 계정은 띄운 때부터 5분 기한을 다시 잰다.
-- **시험**: `test_launch_respects_this_pc_window_limit_and_gap`. 전체 227 통과, 1 실패는 원래부터.
-
-### ISSUE-097: 다시 연 창이 답을 다 썼는데 '다음'을 보냄 (2026-12-12, 교사 지적)
-- **상태**: 🟡 코드·시험 끝, 매니저를 다시 켜면 적용
-- **본 것(교사)**: "이 답변만 받았는데 중단되고 다음이라고 인식하고 크롬프로필이 다음이란 말을 쳤음." — 171 '투자 그룹 T2 작업 확인' 대화, 답 끝은 `[상태] … 다음: PC Claude Code에서 읽기 시험`.
-- **기록**: 17:47 일시 중지 자동 닫기 때 대화를 못 읽어 `how: 읽은 대화 없음 → 앞 기록 이어받음`으로 `interrupted`. 19:35 '소진된 것 모두 이어서'로 열었더니 state_log `답하는 중`. 19:39 '② 계속 일괄 진행 — 성공 171 '다음' 보냄'.
-- **원인**: `check_pending_continue` 가 `pending_send`(닫을 때 기록, 짐작일 수 있음)만 보고 보냈다. 다시 연 뒤 답을 쓰는 것을 봤다는 것은 일이 이어졌다는 뜻인데 그걸 무시했다.
-- **해결**: 다시 연 뒤 `답하는 중`을 본 계정은 `pending_alive` 에 넣고, 답이 끝나면 말은 보내지 않고 '계속'·'다시 시도' 단추만 본다. 지금 화면이 내 메시지로 끝났으면(답 없음) 예전처럼 보낸다.
-- **시험**: `test_reopened_chat_seen_answering_is_not_sent_next`. 전체 225 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
-
 ### ISSUE-096: 새 대화 맡기기 '프로젝트 입력칸에 못 넣음' — 입력칸을 8초까지 기다리고 까닭을 나눠 적음 (2026-12-12, 작업반장 바퀴 07시)
+- **상태**: 🔵 진행 중 (12-19 정리: 남김 — 168 진짜 원인 미확정(재발 시 문구 주소 확인))
 - **증상**: ISSUE-095 뒤 `new_chat` 4건 중 162·173·은정은 성공, 168 만 `맡기지 못함 — 프로젝트 입력칸에 못 넣음`(automation.log 06:58). 프로젝트 페이지까지는 갔는데 입력칸을 못 찾았는지 글을 못 넣었는지 한 문구라 모름.
 - **해결**: `run_assign` 에서 입력칸이 없으면 0.5초마다 팝업 닫고 다시 찾기(8초까지). 못 찾으면 `프로젝트 입력칸을 못 찾음(주소)`, 찾았는데 실패면 `프로젝트 입력칸에 글을 못 넣음`.
 - **아직 모름**: 168 의 진짜 원인(페이지 늦게 뜸 짐작). 다음에 또 나면 문구의 주소로 가린다.
@@ -355,59 +253,15 @@
 - **관련 파일**: `chrome_profiles.py`(run_assign).
 
 ### ISSUE-095: 작업반장 `new_chat` 이 세 그룹 모두에서 '프로젝트를 못 찾음' — 그 계정이 일하던 프로젝트로 (2026-12-12, 작업반장 바퀴 보고 12-12 06시)
+- **상태**: 🔵 진행 중 (12-19 정리: 남김 — ISSUE-147 로 묶임)
 - **증상**: `drafts <이름> --new` → `send` 가 160(옵시디언)·169·170(투자)에서 실패. 매니저가 그룹 프롬프트의 프로젝트 이름(옵시디언 `메모` 등) 하나로만 찾는데, 계정마다 실제 프로젝트 이름이 다름(`깃랩 볼트 수정`·`깃랩관리`·`깃랩투자`). 그래서 작업반장이 쉬는 작업자 10여 명에게 새 일을 못 맡기고 기존 대화로 이어 보냄.
 - **해결**: `chat_watch.work_project` — 그룹 프로젝트 이름이 그 계정의 저장된 프로젝트(`project_ids`)에 있으면 그대로, 없으면 그 계정 마지막 대화(`last_chat_urls`)의 프로젝트 → 최근 본 대화의 프로젝트(`chat_history`) → 그래도 모르면 그룹 이름. 매니저 `assign_project_of` 가 `new_chat` 때 골라 `run_assign(project=)` 로 넘김(사람이 누르는 '맡기기'는 그대로).
 - **시험**: `test_chat_watch.py::test_work_project_prefers_group_project_only_if_account_has_it`. (`test_config_path::test_existing_shared_config_merges_local_only_settings_and_keeps_local_copy` 는 바꾸기 전에도 실패 — 따로 볼 것)
 - → 노하우: 없음(작업반장 쪽 '--new 실패 시 open 후 이어 보내기' 요령은 이제 대비책)
 - **관련 파일**: `chat_watch.py`(work_project), `chrome_profiles.py`(new_chat 처리·assign_project_of·run_assign).
 
-### ISSUE-094: 현황판 동작 `new_chat` — 작업반장이 그 창 그룹 프로젝트에 새 대화로 일 맡기기 (2026-12-11, 작업반장 ISSUE-029)
-- **해결**: `dashboard.py` ACTIONS 에 `new_chat`(hwnd·글 필수, 제목 선택). 매니저는 손을 안 쓸 때(`when_idle`) 기존 `run_assign`(그룹 프롬프트의 프로젝트로 가서 입력칸에 첫 메시지 보냄, 대화 주소가 생기면 이름을 제목으로)을 부름. 결과는 현황판 처리 줄 '📌 …첫 메시지를 보냈습니다' / '맡기지 못함 — 까닭'.
-- **시험**: `test_dashboard.py::test_new_chat_action_needs_window_and_text`.
-- 같이 봄: `test_stale_manager_save_keeps_other_pc_group_moves` 가 전체로 돌릴 때 한 번 실패, 따로 세 번은 통과(변경 전 코드도 통과) — 가끔 실패.
-- → 노하우: 없음
-- **관련 파일**: `dashboard.py`(ACTIONS·new_chat 검사), `chrome_profiles.py`(handle_dashboard_actions).
-
-### ISSUE-093: 권한 요청 — 체크 칸 대신 세 단계(모두 허용 · 범위대로 · 알림만) (2026-12-11, 교사 요청 "싹 다 허용하거나, 완전 허용·중간·모두 알림으로 나눠 위아래로 고르기 쉽게")
-- **해결**: '자동 처리' 줄의 `권한 요청 자동 허용` 체크 칸을 위아래로 고르는 칸(`allow_combo`)으로. 설정 `allow_level`(all·scope·notify), `level_choice`: 모두 허용 → 무엇이든 '항상 허용'(교사 결정 12-11: "모두 허용은 앞으로도 묻지 말고 다 허용하라는 뜻" — 처음엔 범위 밖을 '한 번 허용'으로 짰다가 고침), 범위대로 → ISSUE-092 그대로, 알림만 → 안 누르고 (창, 도구)마다 한 번 알림.
-- **옮김**: 옛 `auto_allow` 참 → 범위대로, 거짓·없음 → 알림만(전엔 꺼지면 알림도 없었음 — 이제 알림은 뜸). 저장할 때 `auto_allow`(알림만이 아니면 참)도 같이 적어 옛 판 매니저(다른 PC)는 범위대로 동작.
-- **시험**: `test_allow_level_from_old_checkbox_and_choice_by_level`, `test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope`(세 단계로 고침).
-- → 노하우: `KNOWHOW.md` §2('권한 요청에서 멈춤' 줄 고침)
-- **관련 파일**: `chrome_profiles.py`(ALLOW_LEVELS·allow_level_of·level_choice·TextScanner.try_allow·allow_combo·allow_level·apply_widget_settings·save·start_scan), 작업반장 `SKILL.md`.
-
-### ISSUE-092: 커넥터 권한 요청 자동 허용 토글 (2026-12-11, 교사 요청 "권한요청 승인 기다리다 끝나버리는 경우가 종종")
-- **증상**: 작업자 창이 'Claude가 gitlab에서 List merge requests을(를) 사용하려고 합니다 — 거부 / 항상 허용 / 한 번 허용'에서 멈춘 채 끝남(계정·도구마다 처음 한 번).
-- **해결**: '자동 처리' 줄에 `권한 요청 자동 허용`(설정 `auto_allow`, 기본 꺼짐). 20초 감시에서 페이지 글로 (커넥터, 도구)를 읽어(`permission_prompt`) 범위대로(`permission_choice`, 작업반장 ISSUE-017 교사 결정): 첫 낱말이 읽기 도구(List·Get·Search …) → '항상 허용', GitLab·GitHub 쓰기 → '한 번 허용', 지우기·보내기·공유·배포·권한·키, 다른 서비스 쓰기, 못 읽은 도구 → 안 누르고 알림 한 번. 답을 쓰는 중에 뜨므로 `auto_click_once(skip_if_streaming=False)`. 사람이 그 창을 쓰는 중(앞 창 + 30초 안 입력)이면 미룸. automation.log '권한 요청 자동 허용'/'권한 요청 — 직접 확인'.
-- **12-11 20시 실제로 봄**: 토글이 꺼져 있었고(기본), 켠 뒤에도 못 알아봄 — 실제 화면 글은 `Claude가 \ngitlab\n에서 \nList merge requests, 설명\n을(를) 사용하려고`(커넥터와 '에서' 사이 띄움 + 도구 이름 뒤 설명 풍선 이름표). `_PERM_KO` 고침 → 164·은정 '항상 허용', 173 Drive Create file '직접 확인'.
-- **아직 모름**: 실제 문구는 12-10 한 번 본 한국어 줄뿐 — 영어 화면(`wants to use … from …`)·단추 이름은 짐작. 처음 실제로 뜰 때 log 와 `events.jsonl` `auto_allow_*` 로 확인할 것. 다른 저장소인지는 못 가림.
-- **시험**: `test_permission_prompt_parsed_and_choice_follows_teacher_scope`, `test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope`.
-- → 노하우: `KNOWHOW.md` §2('권한 요청에서 멈춤' 줄)
-- **관련 파일**: `chrome_profiles.py`(permission_prompt·permission_choice·TextScanner.try_allow·on_texts·allow_box), 작업반장 `SKILL.md`·ISSUE-017.
-
-### ISSUE-091: 소진된 것 모두 이어서 — Chrome 이 꺼져 있으면 첫 프로필만 뜸 (2026-12-11, 교사 보고 "6개 프로필에서 안 한다")
-- **본 것**: 12-11 00:39:41 '소진된 것 모두 이어서' 8개(171·163·172·164·165·166·174·Edge 개인). 창이 뜬 것은 171(첫 Chrome)·Edge 둘뿐(events.jsonl `target_count` 2), 나머지 6개는 00:44:42 '소진으로 연 창 이어서 못 함 — 기한 지남'. 그때 Chrome 창이 하나도 없었음(state_log 00:39:21 모두 닫힘). 12-10 07:44 때는 Chrome 창이 여럿 열려 있어 4개 모두 뜸.
-- **원인**: `launch_next` 가 0.4초 간격으로 Popen — 꺼진 Chrome 이 첫 요청으로 켜지는 몇 초 동안 들어온 다른 프로필 요청을 Chrome 이 버림. Edge 는 다른 브라우저라 영향 없음.
-- **해결**: 띄울 때 그 브라우저(exe 이름) 창이 없으면 첫 창이 뜰 때까지(최대 15초, `COLD_START_WAIT`) 같은 브라우저 것은 미루고 다른 브라우저 것은 먼저, 모두 미뤄지면 1초 뒤 다시(`browser_has_window`).
-- 같이 본 것: 171·Edge 는 '다음'을 보냈으나 곧 다시 소진(05:40 풀림) — ISSUE-088 과 같은 증상, 따로.
-- **시험**: `test_chrome_profiles_ui.py::test_launch_next_waits_for_cold_browser_first_window`.
-- → 노하우: `KNOWHOW.md` §2('소진된 것 모두 이어서'에서 몇 개만 뜸)
-- **관련 파일**: `chrome_profiles.py`(browser_has_window·launch_next).
-
-### ISSUE-090: 그룹 저장소가 PC 마다 다른 폴더 — ';' 후보 (2026-12-10, 작업반장 옵시디언 그룹)
-- **증상**: 옵시디언 그룹 작업표가 `못 읽음 — git 저장소가 아님: …\Documents\GitHub\leechangsu`. 이 PC 의 볼트는 `Documents\obsidian-vault`. 그룹 저장소는 공유 config 에 그룹마다 경로 하나라, 다른 PC 의 볼트 위치일 수 있는 값을 바꾸면 그 PC 가 깨짐.
-- **해결**: `group_repo_path` 가 `;` 로 나눈 후보 중 이 PC 에 `.git` 이 있는 첫 후보를 씀(없으면 첫 후보). 연결 창 안내에 한 줄. 옵시디언 값은 `%USERPROFILE%\Documents\obsidian-vault;%USERPROFILE%\Documents\GitHub\leechangsu`.
-- 시험: 이 PC 에서 `test_read_bg_claude_tab_peek_and_restore`(사람이 PC 를 쓰는 중이면 user_typing)·`test_existing_shared_config_merges_local_only_settings_and_keeps_local_copy` 가 고치기 전에도 실패 — 이번 변경과 무관, 따로 볼 것.
-- → 노하우: 없음(연결 창 안내 문구에 있음)
-- **관련 파일**: `chrome_profiles.py`(group_repo_path·edit_group_repo), `test_board_cards.py`.
-
-### ISSUE-089: 현황판 그룹에 작업표 요약 — 작업반장이 그룹의 '다음 할 일'을 보게 (2026-12-10, 작업반장 ISSUE-004)
-- **까닭**: 작업반장이 끝난 작업자(170)에게 다음 일을 못 줌 — 투자 그룹 할 일 목록이 구글 문서라 중간 관리자가 못 읽었다. 매니저는 이미 그룹마다 TASKS(저장소·구글 문서)를 읽어 `task_boards` 에 들고 있었다.
-- **해결**: `board_summary(group)` → 현황판 그룹에 `board`: `counts`(상태 첫 낱말별 개수), `open`(진행·MR중·막힘·검토·대기 차례로 20개: 번호·상태 40자·작업자·할 일 140자), 못 읽으면 `error`. 새로 읽지 않고 들고 있던 것만.
-- **시험**: `test_board_cards.py::test_board_summary_for_foreman`.
-- → 노하우: `KNOWHOW.md` §4(현황판 상태를 작업반장·군영이 읽음 — 이미 있는 줄에 board 더함)
-- **관련 파일**: `chrome_profiles.py`(BOARD_OPEN_HEADS·board_summary·dashboard_state).
-
 ### ISSUE-088: 이어서 시키자마자 다시 소진되는 계정(1427) · 닫을 때 상태를 옛 읽기로 적음(171) (2026-12-10, 작업반장 실사용에서 — 교사 확인 대기)
+- **상태**: 🔵 진행 중 (12-19 정리: 남김 — ② 171 옛 읽기 남음)
 - **본 것**: 작업반장(util-worker-foreman ISSUE-003)을 돌린 Antigravity 가 창을 열어 읽고 찾음.
   - **1427**: 대화에 '계속'만 다섯 번, Claude 답이 없음. automation.log 에도 '계속' 누름 → 1~2분 뒤 다시 '소진 기록'이 며칠째 되풀이(예: 12-09 19:24:42 '계속' 누름 → 19:26 소진 기록 · 00:20 풀림). 5시간 한도가 아니라 더 긴 한도(주간 등)에 걸린 듯 — 매니저의 '풀림' 시각이 맞지 않아 '소진된 것 모두 이어서'가 매번 헛수고를 한다.
   - **171**: `closed_states` 는 '중단됨'(12-09 19:26 자동 닫기, `앞서 읽은 대화(지금은 안 그려짐)`)인데 열어 보니 분석을 끝내고 질문으로 끝나 있었음 — 가려진 창의 옛 읽기로 상태를 적은 것(ISSUE-082 의 남은 틈).
@@ -416,110 +270,8 @@
 - → 노하우: 작업반장 `KNOWHOW.md` §2('이어서 시켜도 1~2분 만에 다시 소진' 줄)
 - **관련 파일**: `chrome_profiles.py`(resume_spent·spent_targets·note_spent·auto_close_paused·window_close_record).
 
-### ISSUE-087: '두 곳에서 맡음' 오탐 · 90% 경고를 '일시 중지 중'으로 추천 · 작업반장용 카드 정보 (2026-12-10, 작업반장 실사용에서)
-- **본 것**: 작업반장(util-worker-foreman ISSUE-002)을 돌린 Antigravity 가 짚음. ① '내가 할 일'의 `⚠ 홈페이지: mor-3-2-6-perf — 두 곳에서 맡음 T53(164)·T58(164)·💬164` — HomePage `TASKS.md` 에서 T53·T58·T62 상태는 모두 `선생님`(작업자는 끝냄, 선생님 확인 대기)이고 T53·T58 은 같은 164. ② 166 카드 추천이 `기다림 — ⏸ 사용량 일시 중지 중` 인데 실은 `⚠ 90% 사용` 경고 → 중간 관리자가 멈춘 것으로 보고 질문을 건너뜀.
-- **원인**: ① `item_links.rows` 가 '완료'가 아닌 일이 둘 이상이면 겹침 — 확인 대기·보류·제안·대기도, 같은 작업자도 셈. ② `recommend_action` 이 완전 일시 중지를 거른 뒤 `pause_of`(경고도 시각이 있음)를 다시 '일시 중지 중'으로.
-- **해결**: ① 겹침은 실제로 붙잡은 일(상태 첫 낱말이 `선생님`·`보류`·`제안`·`대기`가 아닌 것)의 작업자(없으면 번호)가 둘 이상이거나, 48시간 안 대화가 서로 다른 창에 있을 때만(`IDLE_HEADS`). ② 경고면 답 상태대로 추천하고 까닭 끝에 `⚠ 사용량 90% — 00:20 초기화, 큰 일은 그 뒤에`. ③ 현황판 카드에 `sid`·`recent`(마지막으로 연 대화: 주소·제목·프로젝트·상태·본 시각 — 닫힌 계정·다른 PC 것도), 그룹에 `repo`(group_repos) — 작업반장이 그룹별로 보게.
-- **시험**: `test_item_links.py`(확인 대기 둘·같은 작업자는 겹침 아님, 진행·막힘 서로 다른 작업자는 겹침), `test_board_cards.py`(예전엔 이 오탐을 '맞음'으로 기대 — 고침), `test_worker_tags.py::test_recommend_actions`(경고·진짜 일시 중지). 전체 217 통과, 실패 1(원래부터 `test_config_path…keeps_local_copy`).
-- → 노하우: `KNOWHOW.md` §2 표·§3
-- **관련 파일**: `item_links.py`, `chrome_profiles.py`(recommend_action·card_recent·dashboard_card·dashboard_state).
-
-### ISSUE-086: 단추 하나로 매니저 껐다 켜기 (2026-12-09, 교사 요청)
-- **요청(말 그대로)**: "버튼을 눌렀을 때 자동으로 새로고침? 껐다켜기 되게 하면 좋겠다. 그런 버튼이 있으면 좋겠다"
-- **전에는**: 새 판은 사람이 30초 손을 안 써야 저절로 다시 켜짐(ISSUE-084). 바로 켜려면 트레이에서 끄고 다시 실행.
-- **해결**: 설정의 '매니저' 줄에 `🔄 다시 켜기` 단추(`restart_now`) → ISSUE-084 의 `auto_restart(manual=True)` 그대로(창 자리·최소화 유지, 켤 때 Claude 창 자동 열기 안 함). 새 판을 받으면 단추 글이 `🔄 새 판으로 다시 켜기`.
-  - 막는 것: `code_update.broken_files`(문법 오류)면 안 켬 — 새 판이 못 떠 매니저가 사라지므로. 하던 일(`busy_work` — restart_blocker 와 같은 목록)이 있으면 '그래도 다시 켤까요?'.
-  - 자동과 다른 점: 사람이 눌렀으니 끌 때 설정 저장 담당을 넘겨받음(`_auto_restarting` 안 켬, ISSUE-066 과 같음). `automation.log` '단추로 다시 켜기'.
-- **시험**: `test_chrome_profiles_ui.py::test_restart_button_restarts_now_with_guards`. 88 통과.
-- **관련 파일**: `chrome_profiles.py`(restart_button·busy_work·restart_now·auto_restart·check_code_update).
-- → 노하우: `SKILL.md` 사용법 표 '🔄 다시 켜기 단추', `KNOWHOW.md` §0
-
-### ISSUE-085: 설정 체크박스 묶어서 정렬 (2026-12-09, 교사 요청)
-- **요청(말 그대로)**: "체크박스 설정 정렬이 필요하다 첫줄에 너무 많고 유목화도 필요하다"
-- **전에는**: 첫 줄 8개 · 둘째 줄 4개 · 셋째 줄 1개를 만든 순서대로 이어 붙임(`QHBoxLayout` 셋).
-- **해결**: `QGridLayout` 네 줄, 줄마다 왼쪽에 회색 굵은 묶음 이름, 한 줄에 넷까지 칸 맞춤 — 읽기·알림(일시 중지 시각 찾기·답글 모으기·미니 팝업·백그라운드 탭 읽기) / 자동 처리(일시 중지 창 자동 닫기·'계속' 자동 클릭·Claude 탭 앞에 두기) / 창·미리보기(작은 창 최대화·최소화 창 펼치기·가려진 창 그리기·고른 것만 미리보기) / 매니저(시작 때 Claude 창 열기·새 판이면 다시 켜기). 체크박스 자체·설정 키는 그대로.
-- **확인**: 화면 밖(offscreen, `QT_QPA_FONTDIR=C:/Windows/Fonts`)에서 매니저를 그려 캡처. `test_chrome_profiles_ui.py` 85 통과.
-- **관련 파일**: `chrome_profiles.py`(Manager 설정 줄 배치).
-- → 노하우: `SKILL.md` 사용법 표 '설정 체크 묶음', `KNOWHOW.md` §5 매니저 화면 모양(offscreen 글꼴)
-
-### ISSUE-084: 새 판이면 매니저를 저절로 껐다 켜기 (2026-12-09, 교사 요청)
-- **요청(말 그대로)**: "자꾸 껐다 켜려니 귀찮네 자동 껐다켜기 만들어줘"
-- **전에는**: ISSUE-075 '새 판 있음 — 다시 켜 주세요' 알림만. 하던 일·메모리 상태가 끊길까 봐 저절로는 안 켰음.
-- **해결**: `check_code_update`(1분마다) → `try_auto_restart` → `restart_blocker` 가 '' 일 때만 `auto_restart`.
-  - 미루는 까닭: 꺼 둠 · 코드가 앞 차례(1분 전)와 다름(받는 중·고치는 중) · `code_update.broken_files`(문법 오류) · 사람이 `RESTART_IDLE`=30초 안에 씀 · 대화 상자·메뉴·진행 창 · `launch_queue`·`pending_continue`·`pending_send`·`pending_assign`·`pending_url`·`project_start_keys`. 앞의 셋 말고는 상태 표시줄에 '🔄 새 판으로 다시 켜기를 미룸 — 까닭'.
-  - 다시 켜기: `sys.executable chrome_profiles.py --restarted --wait-pid <이 판> --window-state normal|max|min|hidden --geometry x,y,w,h` 를 떼어 띄우고(DETACHED), 이 판은 `closeEvent`(저장, 저절로 켤 때는 `check_writer` 넘겨받기 안 함) 뒤 `QApplication.quit`. 새 판 `main` 은 `code_update.wait_for_exit` 로 앞 판이 끝나길(최대 30초) 기다린 뒤 창 자리·상태를 맞추고 `WA_ShowWithoutActivating` 으로 앞으로 안 뺏음. `--restarted` 면 켤 때 Claude 창 자동 열기 안 함.
-  - 체크 `새 판이면 저절로 다시 켜기`(공유 설정 `auto_restart`, 기본 켬).
-- **망설인 것**: 다시 켜면 메모리에만 있던 20초 읽기 결과·자동 닫기 1분 기다림·최근 대화 목록이 처음부터 — 몇십 초 안에 다시 읽히므로 받아들임. 하던 일 중에는 미룸.
-- **한계**: 지금 켜진 매니저는 이 기능이 없는 옛 판이라 **이번 한 번은 손으로** 다시 켜야 함. 새 판이 켜지다 실패하면(모듈 없음 등) 예전처럼 '시작하지 못했습니다' 창과 error.log.
-- **시험**: `test_chrome_profiles_ui.py::test_code_update_restarts_itself_when_stable_and_idle`(바뀌는 중·문법 오류·사용 중·하던 일·꺼 둠이면 안 켬, 켜면 인자·담당 안 넘겨받음), `test_code_update.py::test_broken_files_and_restart_args`. `test_code_update_shows_new_version_note` 는 자동 켜기를 꺼서(진짜 매니저를 띄우지 않게). 전체 215 통과, 실패 2(원래부터).
-- **관련 파일**: `chrome_profiles.py`(RESTART_IDLE·auto_restart_box·check_code_update·restart_blocker·try_auto_restart·auto_restart·closeEvent·main), `code_update.py`(broken_files·wait_for_exit·restart_args·arg_value).
-
-### ISSUE-083: 소진이 아니어도 매니저에 최근 대화 이름 (2026-12-09, 교사 요청)
-- **요청(말 그대로)**: "소진된 것이 아니더라도 최근대화가 보이면 도움이 될것 같다"
-- **전에는**: '작업·상태' 칸의 대화 제목은 소진 기록이 있을 때만(ISSUE-081).
-- **해결**: `recent_chat_mark` — 소진 표시가 없는 프로필 줄에 그 계정이 마지막으로 연 대화(`last_chat_urls`)의 제목을 대화 기록(`chat_history`)에서 찾아 `「제목」`(18자 넘으면 …), 기록에 제목이 없으면 열린 창 제목. 말풍선 `최근 대화: 제목 (프로젝트 …) · 12/09 10:20 봄`. 둘 다 공유 설정이라 닫힌 계정·다른 PC 에서 연 대화도 나옴. 메모 계정·그룹 줄은 빼고, 소진 표시가 있으면 그쪽 제목만(한 칸에 제목 둘 안 붙임). 실제 공유 설정에서 30계정 중 26계정에 제목이 있었음.
-- **시험**: `test_chrome_profiles_ui.py::test_tree_shows_recent_chat_when_not_spent`. 전체 214 통과, 실패 1(원래부터 `test_config_path…keeps_local_copy`).
-- **관련 파일**: `chrome_profiles.py`(recent_chat_mark·refresh_work), `SKILL.md` 표.
-
-### ISSUE-082: 일시 중지 일괄 닫기·자동 닫기가 모두 '모름' · 163·172 는 늦게 닫힘 (2026-12-09, 교사 보고)
-- **증상(말 그대로)**: "크롬프로필 일시중지 일괄닫기 그런데 왜 모름이 뜰까? 163과 172 자동으로 안닫아지고..."
-- **본 것(기록)**: 10:26~10:35 자동 닫기한 166·171·172·1427·163·174 가 모두 '모름'. 공유 설정 `closed_states` 의 `how` 는 166·171·172·1427 '대화 비어 있음 → 앞 기록 이어받음', 163 '소진 감지'. 앞 기록(일시 중지를 본 순간의 `note_spent`)도 '모름'이라 끝까지 '모름'. 읽기만 해서 174 '정기작업' 창을 보니 article 10개(`130개 메시지 중 121번째`…)에 글 조각 0 — Chrome 은 RENDER_FLAGS 로 켜져 있었는데도 가려진 창의 메시지 글이 비어 있음. 같은 크기의 앞쪽 창(150개 메시지)은 잘 읽힘. 163·172 는 결국 닫힘(10:33:47·10:30:34) — 다른 창(10:28)보다 늦은 것은 자동 닫기의 '사람이 치는 중·앞 창은 미룸' 때문(10:30~10:33 진단 기록에 `user_typing` 92번, `target_window_foreground` 18번).
-- **원인**: ① 20초 읽기가 안 그려진 창에서 '메시지 0개'를 읽으면 `update_reply` 가 앞서 읽은 대화를 덮어씀 → `note_spent`·`window_close_record` 가 빈 대화로 '모름'. ② 닫기 직전 다시 읽어도 가려진 채라 또 빈 것. ③ 닫은 뒤 확인 진단(`bulk_close_check`)은 필드가 `diagnostic_log` 허용 목록에 없어 이름만 남아, 몇 개가 남았는지 알 수 없었음.
-- **해결**:
-  - `read_messages` 가 글 없는 메시지 칸 수(`blank`)를 돌려주고, `unpainted_chat` = 메시지 0·답하는 중 아님·빈 칸 있음.
-  - `update_reply`: 안 그려진 빈 읽기는 앞서 읽은 대화를 덮지 않고 '💤'(sleeping)로 둠.
-  - `needs_close_wake`·`wake_for_close`: 닫을 창이 대화 창인데 '모름'이고 이어받을 앞 기록도 '모름'·없으면, 닫기 전에 그 창을 잠깐 앞으로 → 최대 8초 읽기 → 쓰던 창으로(ISSUE-056 깨우기와 같음). 창마다 한 번. 자동 닫기는 사람이 3초 안 쓸 때 한 차례에 하나만 깨우고 다음 차례에 닫음, '일시 중지 일괄 닫기'(사람이 누름)는 확인 창 전에 바로 하나씩. `automation.log` '닫기 전 깨워 읽기', 자동 닫기 줄에 `(어떻게 읽었나)`.
-  - `bulk_close_check` 진단: `target_count`·`left_count`·`dialog_count`(숫자만, 허용 목록에 더함).
-- **시험**: `test_chrome_profiles_ui.py::test_unpainted_window_keeps_last_read_and_is_woken_before_close`. 실제 창에서 새 `read_messages` 로 열린 Claude 창 9개를 읽어 잘못 '안 그려짐'으로 보는 것이 없음을 확인(앞서 못 읽던 174 창은 `blank` 9). 전체 시험 212 통과, 실패 2(원래부터: `test_read_bg_claude_tab_peek_and_restore` 는 사람이 치는 중이면 실패, `test_config_path…keeps_local_copy`).
-- **노하우로 옮김**: `SKILL.md` '주의' 미리보기 줄(가려진 창은 글이 빌 수 있음)·'이 스킬을 고칠 때' 화면 구조 줄.
-- **관련 파일**: `chrome_profiles.py`(read_messages·unpainted_chat·update_reply·auto_close_paused·close_paused_windows·needs_close_wake·wake_for_close·window_close_record·report_unclosed), `diagnostic_log.py`.
-
-### ISSUE-081: 소진됐다 풀린 것 표시를 바로 지우지 말고, 어느 대화에서 멈췄는지 (2026-12-09, 교사 요청)
-- **요청(말 그대로)**: "소진이 된것이 돌아온 경우 표시를 바로 지우지 말고...살짝 흐림처리? 혹은 색깔에 회색검정색음영?혹은 우측상단에 빨간 점표시? … 아 이게 그전에 00시에 소진됬다가 이제 풀린거구나? 하고 내가 알수 있으면" + "어느 대화이름에서 중지되었는지도 프로필 매니저에서 보이면 좋겠네"
-- **전에는**: '작업·상태' 칸의 `⏸09:20` 은 pauses.json 기록이 풀리는 순간 지워져 흔적이 없었음.
-- **해결**: 소진 기록(`closed_states`, ISSUE-077)으로 `spent_mark` — 멈춘 동안 `⏸09:20 「대화 제목」`, 풀린 뒤 이어 갈 때까지 청록 글 `↺04:34 소진→09:20 풀림 「대화 제목」` + 이름 칸 오른쪽 위 빨간 점(`SPENT_ROLE`, `ProfileNameDelegate`). 이어 가면('다시 열림') 사라짐. 말풍선에 멈출 때 상태.
-- **고른 까닭**: 흐림은 닫힌 창(현황판 흐린 카드)과 헷갈리고, 회색은 '없음'처럼 보임 — 빨간 점은 '할 일 남음', 청록 글은 '풀림'으로 읽힘.
-- **시험**: `test_tree_shows_spent_chat_then_lifted_mark_until_continued`.
-
-### ISSUE-080: 코덱스 수치를 끌어서 바로 — 한 줄 스크러버 + 날짜 (2026-12-09, 교사 요청)
-- **요청(말 그대로)**: "코덱스 수치를 0~100까지 적는 것을 쉽게 그걸 드래그해서 바로 적는 그 스크러버로 하고 그렇다고 두줄로 만들진 말고 한줄에서 왼쪽은 스크러버 오른쪽은 날짜 표시"
-- **해결**: `CodexScoreDelegate` — 코덱스 칸 왼쪽 막대(칸 폭 절반, 40~64px)에 채움·숫자, 오른쪽 갱신 날짜. `Tree` 가 막대 위 누르기·끌기를 가로채 값(5 단위)을 바로 보이고, 놓으면 `on_codex_scrub` 가 저장(0.7초 모아서). 막대 위 휠 = 1씩. 여러 줄 고른 채 그중 하나를 끌면 모두. 막대 누르기는 선택·끌어 옮기기·날짜 칸 바로 고치기를 안 일으킴. 날짜 쪽 끌기(아래 칸으로 채우기)는 그대로. 칸 글은 날짜만(수치는 `SCORE_ROLE`).
-- **시험**: `test_codex_score_scrubber_drag_wheel_and_date`(offscreen 에서 실제 마우스 누르기·끌기·놓기·휠).
-
-### ISSUE-079: 일시 중지 창 자동 닫기 토글 (2026-12-09, 교사 요청)
-- **요청(말 그대로)**: "일시 중지된것은 기록 저장후 자동으로 닫게하는 토글 기능도 있으면 좋겠다."
-- **해결**: 체크 `일시 중지 창 자동 닫기`(공유 설정 `auto_close_paused`, 기본 끔) + 현황판 ⏸ 칸 머리 단추(`auto_close` 동작). `monitor` 마다 `auto_close_paused` — 일시 중지 창을 처음 본 때를 적고 `AUTO_CLOSE_AFTER`=60초 뒤, 사람이 3초 안 쓸 때, 앞 창이 아니고 일 그룹(`front_target` — 미분류 개인 창·메모·Claude 제외는 빼고)이며 이어서 기다리는 계정이 아니면 `window_close_record` → `remember_close_states` → `close_now`. `automation.log` '일시 중지 자동 닫기', 알림, 현황판 결과 줄.
-- **망설인 것**: 바로 닫으면 잘려 끝난 답을 한 번 더 못 읽고 사람이 볼 틈이 없어 1분.
-- **시험**: `test_auto_close_paused_windows_toggle`(꺼짐·1분 전·치는 중·앞 창·미분류는 안 닫음, 현황판 단추로 끔).
-
-### ISSUE-078: 현황판 한눈에 — 명령 상자 세로로 길쭉·대화 제목 세 번·같은 계정 네 번 (2026-12-09, 교사 요청)
-- **요청(말 그대로)**: "코드블록 사용자가 복붙 실행 편하게 하기 위해 있는게 세로로 너무 길게나와서 수정해야할 것 같고 작업자별로 대화세개를 보여줘야 하는데 중복해서 보여주는 것 같고 … 일목요연하지 않은 것 같아서 시각화를 좀 잘해줘야할것 같다"
-- **본 것(04:50 현황판 캡처)**: 페이지 약 7000px. ① 169 카드 '답에 있는 명령'이 한 줄에 두세 글자씩 세로로 1000px 넘게 — `.cmd` 가 가로 flex 라 옆의 긴 '실행 안 됨' 까닭이 폭을 다 먹음. 게다가 명령 셋(`python fetch_market_weights.py --selftest` `--spy` `--kospi`)이 하나로 붙어 있었음 — 인자 정규식이 다음 `python` 까지 인자로 삼킴. ② 카드마다 같은 대화가 💬 제목 · ▶ 지금 대화 · 최근 목록(같은 제목의 다른 대화)으로 세 번. ③ '내가 할 일' 30줄 — `▶ 다시 쓸 수 있어요` 21줄(지금 답하는 중·또 일시 중지된 계정까지)과 ❓ 6줄(아래 ❓ 칸과 같음), 그 아래 '작업에 안 묶인 열린 대화' 16줄도 같은 계정 — 한 계정이 네 곳에.
-- **해결**:
-  - 명령: 상자 하나에 한 명령(줄바꿈·4.6em 넘으면 스크롤), 오른쪽 **[복사]**(clipboard, 안 되면 prompt) · [실행…]. 까닭이 모두 같으면 위에 한 번만. `command_queue._CMD` 인자는 다음 `python|py` 낱말 앞에서 끝(`pyfoo` 같은 낱말은 인자).
-  - 카드 대화: 💬 지금 대화 + 다른 최근 대화 2개(대화 화면이 아니면 3개) = 셋, 지금 대화·같은 제목은 한 번만.
-  - 내가 할 일: ❓·▶ 다시 쓸 수 있어요는 한 줄에 이름 단추로 묶음(`bundle`/`who` — 누르면 그 창 앞으로, 닫힌 것은 흐림). '다시 쓸 수 있어요'에서 답하는 중·또 멈춘(⏸ 칸) 계정은 뺌, 한도가 풀린 뒤 답하는 것을 보면 `returned_handled` 에 넣어 치움(`note_returned_worked`).
-  - '작업에 안 묶인 열린 대화'는 접힘(펼침 상태 유지). 브라우저 그리기 경고는 한 줄, 누르면 다 보임.
-  - 결과: 같은 데이터로 페이지 약 4600px, '내가 할 일' 4줄.
-- **시험**: `test_command_queue.py::test_glued_commands_split_at_next_python`, `test_chrome_profiles_ui.py::test_todo_returned_lines_bundle_and_skip_working_or_paused`, 페이지 스크립트 `node --check`. 화면은 켜진 매니저 상태(`/api/state`)를 받아 새 PAGE 로 띄워 헤드리스 Chrome 캡처로 확인. 전체 시험은 원래부터 실패 3개 그대로.
-- **관련 파일**: `dashboard.py`(PAGE CSS·card·commands·tasks·renderInner), `command_queue.py`, `chrome_profiles.py`(dashboard_card todo·note_returned_worked).
-
-### ISSUE-077: 소진된 것은 이 PC·저 PC, 어떻게 닫았든 놓치지 않고 버튼 하나로 이어서 (2026-12-09, 교사 보고·요청)
-- **증상(말 그대로)**: "크롬프로필 소진된것들 많은데 이어하기에 3개밖에 안뜨네?" → "어찌됐건 소진되었다는 건 다시 이어하기를 해야하는 상태이므로 그걸 한꺼번에 이pc든 저pc든 놓치지 않고 이어할수 있으면 좋겠다 버튼 하나로"
-- **본 것(기록)**: 12-08 아침 이 PC 에서 '일시 중지 일괄 닫기'로 17개 닫음 → 08:43 저장 담당이 다른 PC(DESKTOP-75CHOPF)로 → 그 PC 가 11:11·16:16 '열고 이어서'로 열어 `opened` 가 적힘 → 그 뒤 다시 닫힐 때는 일괄 닫기가 아니라 기록이 안 생김(172·166 만 16:37 일괄 닫기). 12-09 03:52 이 PC 매니저가 켜지며 1분 동안 옛 메모리로 17개 '풀림 — 열고 이어서'를 보이다 03:53 공유 설정을 받아 3개만 남음. 현황판 '▶ 다시 쓸 수 있어요(일괄 열기로 이어서)' 20여 줄은 `returned_pauses` 의 지워지지 않는 옛 표시(지금 일하는 창까지)라 '소진 많음'으로 보였음.
-- **원인**: ① 소진 기록이 '일시 중지 일괄 닫기' 때만 생김 — X·Chrome 끄기·PC 끄기·다른 PC 에서 닫으면 없음. ② '열고 이어서'가 창을 **여는 순간** `opened` 를 적음 — 실제로 이어 갔는지 모른 채 목록에서 빠짐. ③ 열린 창은 버튼 대상이 아님.
-- **해결**:
-  - 일시 중지 문구를 **처음 본 순간**(`record_pause` 뒤 진짜 일시 중지면) `note_spent` — 지금 읽은 대화로 기록(`how: 소진 감지`, 읽기는 새로 안 함). 살아 있는 기록이 있으면 풀리는 시각만 고침. `automation.log` '소진 기록'.
-  - `resume_accounts` 는 `opened` 대신 `tried`(시도 시각). `opened` 는 이어 가기를 마쳤을 때만(`spent_handled`): 단추를 눌렀거나 '단추 없음'(더 할 것 없음), '계속' 말을 보냄. 보내기 실패·기한 지남은 남김. 사람이 직접 이어 가면 전처럼 `drop_stale_close_record`(답하는 중·답 바뀜).
-  - `drop_stale_close_record`: 아직 대기 중이면 '일함'으로 안 보고, 같은 대화의 잘려 끝난 답을 `last` 로 고쳐 둠(풀린 뒤 '답 바뀜' 오인 막기).
-  - `spent_open_targets`: 기록이 살아 있는데 이 PC 에 열린 창 → `continue_spent_open`(다른 대화면 `when_idle` 로 그 대화로 옮기고 `pending_url` — 그 대화가 뜨기 전엔 안 누름). `resume_spent` 가 닫힌 것·열린 것을 함께(이름 '소진된 것 모두 이어서', 현황판 '[한꺼번에 이어서 (n)]'), 시각 예약도 같은 수(`spent_count`).
-  - 시도한 지 10분(`SPENT_RETRY_MIN`)은 목록에서 뺌 — 창이 뜨는 중·막 실패한 것을 거듭(시각 예약은 30초마다) 열지 않게. `config_merge.closed_stamp` 에 `tried` 도 넣어 두 PC 사이 늦은 쪽이 이김.
-  - 어느 PC 에서 닫았든 기록은 공유 설정이라 두 PC 어디서 눌러도 같다. 한계: 다른 PC 에 그 계정 창이 열려 있어도 이 PC 는 '닫힘'으로 보고 여기서 연다.
-- **망설인 것**: `returned_pauses`('다시 쓸 수 있어요' 줄)를 함께 목록에 넣는 것 — 지금 일하는 창(창수 개인 창 등)까지 들어 있어 그 창 대화를 옮겨 버릴 수 있어 뺌. 그 줄 정리는 따로.
-- **시험**: `test_chrome_profiles_ui.py::test_spent_recorded_when_seen_and_resumed_open_or_closed`(본 순간 기록·대기 중 잘린 답·닫힌 것 열고 열린 것 그 자리·다른 대화면 기다림·누른 뒤 빠짐), `test_paused_close_remembers_state_and_resumes_interrupted`(열기만으론 안 빠짐·10분·보낸 것만 빠짐). 전체 시험에서 원래부터 실패 3개(`test_quota_pause_calc_and_tree_columns`·`test_memo_accounts_and_codex_quota`·`test_config_path…keeps_local_copy`), `test_read_bg_claude_tab_peek_and_restore` 는 사람이 치는 중이면 실패(실제 입력을 봄).
-- **관련 파일**: `chrome_profiles.py`(note_spent·spent_handled·recently_tried·spent_targets·spent_open_targets·spent_count·continue_spent_open·resume_spent·resume_accounts·check_pending_continue·continue_interrupted·drop_stale_close_record), `config_merge.py`(closed_stamp), `dashboard.py`(단추 글).
-
 ### ISSUE-076: 모든 Chrome 프로필을 어두운 모드로 (2026-12-08, 교사 요청)
+- **상태**: 🔵 진행 중 (12-19 정리: 남김 — Edge 어두운 모드·NameError 남음(ISSUE-148 곁일))
 - **요청**: "크롬 프로필 테마들을 모두 다크테마로 자동화하고 싶다."
 - **알아낸 것**
   - 모드는 프로필 `Preferences` 의 `browser.theme.color_scheme2`(0 기기·1 밝게·2 어둡게, 값 없으면 0). 프로필마다 다른 색(`user_color2`)은 어둡게로 바꿔도 그대로다.
@@ -534,18 +286,8 @@
 - **관련 파일**: `chrome_profiles.py`(`pref_color_scheme`·`dark_pending`·`select_dark_mode`·`make_profile_dark`·`DarkModeWorker`, `Manager.make_profiles_dark`·`report_dark`), `test_chrome_profiles_ui.py`
 - → 노하우: 이 파일 '🧭 작업 노하우' 마지막 줄
 
-### ISSUE-075: 예전 판 매니저가 나흘을 돌며 공유 설정 충돌 — '새 판 있음' 안내 (2026-12-08, 교사 보고)
-- **상태**: 코드·시험 끝, **매니저를 다시 켜야 적용**(이번이 마지막 '다시 켜야' — 다음부터는 매니저가 알려 줌).
-- **증상**: 교사 "지금 일시정지된게 많은데 잘 못 읽는 듯". 공유 설정 폴더에 OneDrive 충돌 사본이 다시 쌓임 — 12-07 21:42~12-08 08:28 사이 `config-DESKTOP-75CHOPF-*` 15개·`config-pc-*` 6개.
-- **조사**: ① 13:14 열린 claude.ai 창 14개를 UIA 로 읽고 PrintWindow 그림과 대조 — 진짜 일시 중지는 1개(매니저가 맞게 읽음), 입력칸 위 회색 막대 2개는 '새해를 맞이하여 개인정보 보호 설정' 안내였음. 일시 중지 6개는 11:14~11:32 일괄 닫기로 닫혀 16:10 풀림으로 기록돼 있음 → 지금 읽기는 정상. ② 충돌 사본은 08:42 뒤로 하나도 없음.
-- **원인**: DESKTOP-75CHOPF 에서 **12-04 이전에 켠 매니저가 12-08 08:42 까지 계속 돎**. 증거: 상태 기록 폴더(ISSUE-064, 12-04)가 12-08 08:42 에 처음 생김 · '설정 저장 담당 넘겨받음'(ISSUE-066) 기록도 08:42 이 처음 · 08:42:19 일괄 닫기의 소진 기록에 `pc` 칸(ISSUE-068, 12-05)이 없음(08:42:33 새 판이 켜지기 직전 예전 판이 닫음). 예전 판은 '한 PC 만 저장'을 몰라 다른 PC 와 번갈아 덮어씀 → 소진·일시 중지 기록이 사라졌다 되살아남(ISSUE-065 와 같은 꼴). 저장소를 받아도 켜 둔 매니저는 예전 코드 그대로 돈다는 것이 근본.
-- **해결**: `code_update.py` — 켤 때 코드(.py, 시험 빼고) 시각을 기억(`CODE_AT_START`), 1분마다 비교해 새로 바뀐 파일이 있으면 창 제목에 `🔄 새 판 있음 — 다시 켜 주세요`, 상태 표시줄에 바뀐 파일, 알림·automation.log '새 판 있음'은 한 번만. 저절로 다시 켜지는 않음(하던 일·메모리 변경이 끊길 수 있어서). 창 제목은 `refresh_title()` 이 '읽기만(저장 담당)' 표시와 함께 짠다.
-- **노하우**: 공유 설정이 이상하면 먼저 두 PC 매니저가 **최신 판인지**(창 제목 '새 판 있음', 작업 관리자의 pythonw 시작 시각) 본다. 충돌 사본의 시각 범위와 '설정 저장 담당' 기록·상태 기록 폴더 생성 시각을 맞춰 보면 예전 판이 언제까지 돌았는지 나온다.
-- **시험**: `test_code_update.py`, `test_chrome_profiles_ui.py::test_code_update_shows_new_version_note`. 전체 201 통과, 4 실패 = 기존 3 + `test_read_bg_claude_tab_peek_and_restore`(시험 중 교사가 실제로 타이핑해 'user_typing' 으로 갈림 — 실제 입력 시각을 읽는 시험, 이번 변경과 무관).
-- **관련 파일**: `code_update.py`, `chrome_profiles.py`(CODE_AT_START·check_code_update·refresh_title·check_writer·code_timer)
-
 ### ISSUE-074: 모든 프로필에서 대화 찾기 — 낱말로 어느 프로필의 대화인지 (2026-12-08, 교사 요청)
-- **상태**: 1단계(제목 찾기) 코드·시험 끝, **매니저를 다시 켜야 적용**. 2단계(본문 찾기)는 교사 결정 대기.
+- **상태**: 1단계(제목 찾기) 코드·시험 끝, **매니저를 다시 켜야 적용**. 2단계(본문 찾기)는 교사 결정 대기. (12-19 정리: 남김 — 2단계(본문 찾기) 교사 결정 대기)
 - **요청**: "모든 대화를 다 받아서 저장해 놓고 있다가 어떤 단어가 들어간 내용을 검색하면 어느 크롬 프로필인지 찾기" — 어렵냐고 물음.
 - **판단**: 대화 ↔ 프로필 짝은 이미 작업 기록(`chat_history`, ISSUE-067)에 있어 검색은 쉽다. 어려운 건 **본문을 빠짐없이 받는 것** — 매니저는 화면 근처 메시지만 읽고, 그 글은 일부러 파일에 안 남긴다. 그래서 1단계 = 이미 있는 제목으로 찾기, 2단계 = 본문(교사에게 세 길 제시: ① 매니저가 볼 때 쌓기 — 화면 근처만 ② claude.ai '데이터 내보내기' 파일 가져오기 — 빠짐없음, 계정마다 손으로 ③ 내부 주소 자동 받기 — 비공식이라 깨질 수 있음. 추천은 ②, 저장은 공유 config.json 이 아닌 따로 SQLite FTS5(trigram, 한국어 부분 낱말) — 학생 정보가 섞일 수 있어 위치를 교사가 정함).
 - **해결(1단계)**: 🛠 도구 ▾ → ↪ 대화로 들어가기 → `🔎 모든 프로필에서 대화 찾기…` 또는 **Ctrl+F**. 적는 대로 걸러지고(낱말 모두 든 것, 띄어쓰기 무시, 제목·프로젝트·목록 이름), 표에 프로필·그룹·제목·프로젝트·마지막으로 본 때. 더블클릭·Enter = 그 프로필로 대화 열기(창 있으면 새 탭), 이 PC 에 없는 프로필은 '(다른 PC)' 로 보이고 주소 복사만. `chat_watch.search_chats`(작업 기록 + `account_chat_lists`, 같은 대화는 한 줄) · `ChatSearchDialog`.
@@ -553,73 +295,8 @@
 - **시험**: `test_chat_watch.py::test_search_chats_across_accounts`. 실제 설정으로 화면 없이 창을 띄워 93줄·걸러짐·열기 확인. 전체 200 통과, 3 실패는 ISSUE-073 때와 같은 기존 실패(이번 변경 전에도 실패 확인).
 - **관련 파일**: `chat_watch.py`(search_chats), `chrome_profiles.py`(ChatSearchDialog·search_chats·Ctrl+F·automation_menu), `test_chat_watch.py`
 
-### ISSUE-073: 현황판 서버를 매니저와 함께 늘 켜 두기(탭은 안 엶) (2026-12-06, 교사 보고)
-- **상태**: 코드·시험 끝, **매니저를 다시 켜야 적용**
-- **증상**: 삼국지 군영에서 'Claude 열기(마지막 대화 이어서)'를 누르면 그 대화를 띄운 창이 있는데도 새 탭이 열림.
-- **원인**: 군영은 매니저 현황판(`/api/state`·`/api/action` focus·goto)에 물어 열린 창을 찾는데, 현황판 서버는 '현황판 열기'를 눌러야만 켜졌다 — 매니저를 다시 켠 뒤(16:05) 아무도 안 눌러 꺼져 있었다. 맡기기·마지막 답·출진 연출(몇 초 단위)도 같은 까닭으로 늦거나 안 됨.
-- **해결**: `start_dashboard_server()` — 서버만 켜고 상태를 넣음(탭 안 엶). 프로그램 시작 3초 뒤 저절로(`main` 의 `QTimer.singleShot`, 시험의 매니저는 `main` 을 안 거쳐 실제 `dashboard.json` 을 안 씀). '현황판 열기'는 이것을 부른 뒤 탭을 엶. 못 켜면 `automation.log` 에 남기고 매니저는 그대로.
-- **시험**: 전체 199 통과, 3 실패는 ISSUE-072 때와 같은 기존 실패(이번 변경과 무관). 시험 뒤 실제 `dashboard.json` 이 생기지 않음을 확인.
-- **관련 파일**: `chrome_profiles.py`(start_dashboard_server·open_dashboard·main)
-
-### ISSUE-072: 작업 기록에 대화의 프로젝트 이름 남기기 (2026-12-06, 교사 요청 — 삼국지 군영 군단 묶기)
-- **상태**: 코드·시험 끝, **매니저를 다시 켜야 적용**
-- **증상**: 계정별 작업 기록(`chat_history`, ISSUE-067)의 `project` 칸이 대부분 비어 있음 — 프로젝트 화면에서 본 목록만 프로젝트를 알고, 대화 화면에서는 '모름'으로 둠.
-- **원인**: 대화 화면 머리글(예: `소설쓰기 / 합평 녹취 정리`)에 프로젝트 링크가 있고, 대화 화면 목록(`project_sidebar_chats`)도 그 프로젝트 사이드바만 읽는데, 그 프로젝트 이름을 기록에 넘기지 않았다.
-- **해결**: `current_project(hwnd)` — 머리글(사이드바 밖) `/project/<uuid>` 링크 이름(읽기만, UIA). 20초 읽기(TextScanner)가 대화 주소가 바뀔 때만 읽어(`chat_projects` 저장) 결과 `project` 로 넘기고, `note_history(…, chat_project)` 가 지금 대화와 사이드바 목록 대화에 그 프로젝트를 적는다. 프로젝트 밖 대화는 비워 두고, 못 읽은 때(None)는 아는 값을 덮지 않음.
-- **실화면 확인(읽기만)**: 열린 창 12개 — 소연 '합평 녹취 정리' → `소설쓰기`, 175 → `깃허브`, 173 → `깃랩 투자`, 172·169 → `깃랩관리`, 프로젝트 밖 대화 → ''. 같은 종류 일도 계정마다 프로젝트 이름이 다름(깃허브·깃허브 관리·깃랩관리…).
-- **시험**: `test_note_history_records_chat_project`. 전체 199 통과, 3 실패(`test_quota_pause_calc_and_tree_columns`·`test_memo_accounts_and_codex_quota`·`test_config_path…merges_local_only…`)는 이번 변경 전 코드에서도 똑같이 실패(날짜·설정 병합 관련, 이번 일과 무관).
-- **관련 파일**: `chrome_profiles.py`(current_project·TextScanner·note_history), `test_chrome_profiles_ui.py`
-
-### ISSUE-071: 작업 기준 현황판 — 할 일 하나 = 작업 한 줄 (2026-12-06, 교사 요청)
-- **요청(말 그대로)**: "그리고 작업 기준 현황판을 원하는 것 같다 나는". 교사 선택: **할 일 항목 = 작업**, 작업자별 표는 아래 **접기**.
-- **까닭**: 계정은 소진되면 바뀌지만 일은 이어진다 — 오래 남는 단위는 작업.
-- **해결**: 현황판 맨 위 '🗂 작업 현황' 표(ISSUE-069 할 일 목록을 바꿈). 줄마다 상태 표시(☐ 안 맡음 · ⋯ 맡기는 중 · ⏸❓✅▶ 지금 작업자 칸 · ✔ 끝) · 작업(그룹) · 지금 작업자(누르면 창 앞으로) · **지나온 계정**(173 → 171) · 마지막 소식 · 다음 · 막힘 · 언제 · 조작.
-  - 작업에 대화 묶기: `todo_items[id].chats` [{sid, url, at}]. [지금 대화에] 맡기면 바로, [새 대화로 맡기기]는 `await` {hwnd, before} 로 두었다가 그 창 대화 주소가 바뀌면(스캔 note_history → link_todo_chats) 묶음.
-  - 소식은 지금 작업자의 상태 줄이 **그 작업 대화에서 나온 것일 때만**(work_status 에 url 도 적음). 아니면 그 대화를 보고 있을 때 답 첫 문장(흐리게), 다른 대화를 하고 있으면 '다른 대화를 하는 중'.
-  - **이어받기**: 맡긴 작업자가 ⏸ 이거나 창이 닫혔으면 [다른 창이 이어받기] — 보내는 글에 앞 작업자 상태(끝낸 것·다음·앞 대화 주소)를 붙이고 지나온 계정에 쌓임.
-  - **작업에 안 묶인 열린 대화** 목록 → [작업으로 등록](그 대화 제목으로 진행 중 작업을 만들고 묶음). 작업자별 한 줄 표는 '👥 작업자별 한 줄' 접힌 칸.
-- **시험**: `test_chrome_profiles_ui.py::test_task_board_links_chats_handoff_and_adopt`, `test_dashboard.py::test_todo_adopt_needs_claude_chat_url`, `test_work_board.py`.
-- **관련 파일**: `work_board.py`(link_chat·task_of_url·trail), `chrome_profiles.py`(link_todo_chats·task_rows·unlinked_chats·assign_todo 이어받기·todo_adopt), `dashboard.py`(작업 현황 표).
-
-### ISSUE-070: 소진으로 닫은 계정을 다른 일로 잠깐 켰다 끄면 소진 기록을 잊음 (2026-12-06, 교사 보고)
-- **증상(말 그대로)**: "소진된 것 이어서가 잘 작동 안 하는 게 다른 할 거 있어서 다시 켰다가 내가 끄니 까먹는 것 같다".
-- **원인**: ① `drop_stale_close_record` 가 닫은 지 3분 지난 계정 창에서 대화를 **읽기만 해도** 기록을 '다시 열림'으로 표시 → 사람이 X 로 닫으면 새 기록이 안 생겨 소진 목록·이어서·시각 예약에서 빠짐. ② 다시 연 창을 '일시 중지 일괄 닫기'로 또 닫으면, 그때 대화를 못 읽은 경우(`읽은 대화 없음`) 새 기록이 앞 기록(대화 주소·제목·중단됨)을 덮음 — 12-05 17:13 171 '모름'(제목 없음)이 17:00 '매매일지 정리'를 덮음.
-- **해결**: ① '다시 열림'은 **일을 이어 간 표시가 있을 때만** — Claude 가 답하는 중이거나, 닫을 때 그 대화(같은 주소)의 마지막 답이 바뀜. 보기만·다른 대화만 보면 기록 그대로. ② 다시 닫을 때 상태 모름·마지막 답 없음이면 살아 있는 앞 기록의 상태·주소·제목·마지막 답을 이어받음(how 에 '앞 기록 이어받음').
-- **시험**: `test_chrome_profiles_ui.py::test_stale_close_record_dropped_when_account_reopened_another_way`(보기만·다른 대화·새 답·답하는 중·다시 닫기 이어받기).
-- **관련 파일**: `chrome_profiles.py`(drop_stale_close_record·remember_close_states).
-
-### ISSUE-069: 현황판 작업판(작업자마다 한 줄) · 할 일 목록 (2026-12-06, 교사 요청)
-- **요청(말 그대로)**: "할 일 목록을 띄워 주고 하면 좋겠다 내가 중구난방 시키지 않게. 각 작업자가 어떤 일을 하는지 사용자가 일목요연하게 볼 수 있으면 좋겠는데 … 지금은 내가 일일이 대화를 봐야 하는 것 같다". 교사 선택: 요약은 **작업자가 답 끝에 상태 줄**(Gemini 요약 아님), 할 일은 **현황판에 새 목록**.
-- **해결**(`work_board.py` + 매니저 + 현황판 맨 위 '🗂 작업판'):
-  - **상태 줄**: `[상태] 하는 일: … / 끝낸 것: … / 다음: … / 막힘: 없음` — 매니저가 답을 읽을 때 마지막 Claude 답의 마지막 [상태] 줄을 공유 설정 `work_status` {sid: {doing, done, next, blocked, at}} 에(바뀐 것만). 구분은 ` / `·` | `(주소 속 / 는 안 자름), '없음'·'…' 은 빈칸.
-  - **작업판 표**: 열린·닫아 둔·상태 줄 있는 작업자마다 한 줄(작업자 · 칸 표시 ⏸❓✅▶ · 하는 일 · 끝낸 것 · 다음 · 막힘(빨강) · 언제). 상태 줄이 없으면 대화 제목 + 마지막 답 첫 문장을 **흐린 글씨**로. 이름 누르면 창 앞으로. [상태 묻기]/[↻] = 그 대화에 '[상태] 줄로 알려 주고 앞으로도 붙여 달라'를 보냄(기존 카드 답 보내기 길). [상태 줄 지침 복사] = 프로젝트 지침에 붙여 넣을 문장.
-  - **할 일 목록**: 공유 설정 `todo_items` {id: {text, group, state, sid, made, assigned, finished}} (id 키 dict 라 두 PC 합치기 안전). ☐ 안 맡음 → ▶ 맡김(작업자 이름) → ✔ 끝. 안 맡은 일은 그룹의 맡길 만한 창(기존 맡기기 후보 — 답하는 중·⏸ 빼고 빈 창 먼저)을 골라 **[새 대화로 맡기기]**(그룹 프로젝트에 새 대화, 기존 run_assign) 또는 **[지금 대화에]**. 보낼 글 끝에 상태 줄 부탁이 붙음. 맡긴 작업자의 '끝낸 것'에 그 일(앞 12글자, 띄어쓰기·기호 무시)이 보이면 저절로 ✔. 끝난 일은 3일 보이고 14일 뒤 지움. 표는 바뀔 때만·고르는 중엔 다시 안 그림.
-- **남은 일**: 작업자들이 상태 줄을 붙여야 효과가 큼 — 프로젝트 지침에 넣거나 [상태 묻기] 한 번. 실제 화면 확인은 교사 PC 에서.
-- **시험**: `test_work_board.py`, `test_dashboard.py::test_todo_actions_validated`, `test_chrome_profiles_ui.py::test_work_board_status_line_and_todo_assign`.
-- **관련 파일**: `work_board.py`, `chrome_profiles.py`(note_work_status·card_work·assign_todo·dashboard_state·handle_dashboard_actions), `dashboard.py`(작업판·할 일 칸, todo_* 동작).
-
-### ISSUE-068: 소진 풀린 것 '열고 이어서' 시각 예약 (2026-12-05, 교사 요청)
-- **요청(말 그대로)**: "한 2시쯤 자동으로 이것 누르게 하고 싶은데" — '소진으로 닫은 것 열고 이어서'를 정한 시각에 저절로.
-- **해결**: 현황판 '⏸ 멈춤' 칸 머리의 **⏰ 시각 예약**(또는 매니저 '열기' 메뉴 '⏰ 소진 풀린 것 시각 예약…')에 `14:00` 처럼 적음 → 공유 설정 `spent_schedule` {date, time}. 그 시각부터 **그날 안에** 풀리는 소진 계정을 30초마다 보고 `resume_spent(confirm=False)`(확인 창 없이 열고 이어서). 이미 지난 시각을 적으면 내일. 날짜가 지나면 저절로 없어짐. 같은 단추로 취소.
-  - 두 PC 가 함께 열지 않게 **저장 담당 PC(지금 사람이 쓰는 PC, ISSUE-066)만** 연다. 사람이 키보드·마우스를 **1분 안에 썼으면** 손 뗄 때까지 미룸(창이 튀어나와 치던 글이 엉뚱한 창에 들어가지 않게 — 12-05 08:48 '이어서'가 입력 중이라 2분 늦게 시작한 것과 같은 이유).
-  - 연 계정은 닫을 때 기록이 '다시 열림'이 되어 다시 안 엶. 실행은 automation.log '시각 예약 실행'.
-  - **12-05 첫 예약이 안 됨 → 절전 막기**: 14:00 예약을 09:02 에 걸었는데 PC 가 09:22 '입력 없음' 절전(Kernel-Power 42 Reason 7) → 10:23 최대 절전 → 16:45 깨어남. 매니저도 같이 멈춰 14:00 에 아무것도 못 함. 이제 **예약이 있고 닫아 둔 소진 계정이 남아 있는 동안** 저장 담당 PC 는 `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)` 로 절전을 막음(화면은 꺼짐). 다 열었거나 예약을 취소·날짜가 지나면 풂. 현황판 단추에 '· PC 안 잠듦', 로그 '시각 예약 절전 막기'. 사람이 직접 절전·덮개 닫기·전원 끄기를 하면 못 막음.
-  - **깨우기**(교사 요청 '절전을 깨우는 건 어렵지?' → '응'): 예약이 있으면 매니저가 켜진 PC 마다 Windows 작업 스케줄러에 `my-skills-chrome-profiles-wake` 작업(예약 **2분 전**, WakeToRun, 창 없는 `conhost --headless cmd /c exit`)을 등록하고, 예약을 취소·시각이 지나면 지움. 관리자 권한 필요 없음. 이 PC 는 '절전 모드 해제 타이머 허용'이 켜져 있고 S3·최대 절전 지원(최대 절전에서 깨는지는 메인보드 따라 — 실제 확인 필요). 타이머로 깬 PC 는 원래 2분쯤 뒤 다시 자는데 매니저 절전 막기가 붙잡음. 로그 '시각 예약 깨우기'. 사람이 직접 전원을 끈 경우는 못 깨움.
-- **시험**: `test_chrome_profiles_ui.py::test_spent_schedule_opens_after_time_on_writer_pc`, `test_dashboard.py::test_spent_schedule_action_takes_hhmm_or_blank`.
-- **관련 파일**: `chrome_profiles.py`(spent_schedule·set_spent_schedule·ask_spent_schedule·run_spent_schedule), `dashboard.py`(⏰ 단추·spent_schedule 동작).
-
-### ISSUE-067: 현황판 우클릭 자동감시 · 계정별 작업 기록 · 북마크 (2026-12-04, 교사 요청)
-- **요청(말 그대로)**: "현황판에서 우클릭하고 자동감시 명령 누르면 프로젝트 목록과 프로젝트 없는 채팅 목록 주욱 나열되고 약간 윈도우 우클릭하면 눌러눌러 메뉴 더 열리고 실행하듯 … 특정 프로젝트의 대화 그렇게 고르면 자동감시 현황판에 감시해서 실행시키는 게 보이기도 하고" / "계정마다 북마크? 우선? 선호? 저장? 작업 같은 걸 넣어서 나중에 어떤 계정이 뭘 해왔는지 좀 더 잘 알면 좋긴 하겠네". 감시는 **끌 때까지 계속**(교사 결정).
-- **해결**(`chat_watch.py` + 매니저 + 현황판):
-  - **작업 기록**: 창을 읽을 때 본 대화(지금 대화 + 프로젝트 대화 목록 위쪽)를 공유 설정 `chat_history` {sid: {주소: {title, project, first, seen, status}}} 에 쌓음. 같은 대화는 30분에 한 번만 '본 시각' 고침, 계정마다 80개. 프로젝트 화면에서 본 목록만 프로젝트를 앎(대화 화면 사이드바는 어느 프로젝트인지 몰라 '프로젝트 없음·모름').
-  - **현황판 카드 우클릭**(윈도우식 ▸ 펼침 메뉴): 👁 자동감시(▶ 지금 창의 대화 · ⭐ 북마크 · 📁 프로젝트별 · 💬 프로젝트 없음·모름 · ✖ 끄기) / ⭐ 북마크 넣기·빼기 / 📒 작업 기록(최근 본 대화 — 누르면 그 대화로 감) / ↻ 대화 목록 다시 읽기(열린 창).
-  - **북마크**: 기존 '계정별 대화 목록'(account_chat_lists)의 '⭐ 북마크' 목록 — 매니저 '계정별 대화 목록 관리…'에서도 보임.
-  - **자동감시**: 공유 설정 `watches` {sid: {url, title, since, fired, last}} 계정마다 대화 하나. 30초마다 풀린 계정을 봄(일시 중지 → returned_pauses, 소진으로 닫음 → closed_states.resume). 풀린 2분 뒤 한 번: 창이 열려 있으면 그 대화로 가서(아니면 그대로) '계속'·'다시 시도', 작업 중 멈췄으면 '계속' 말(기존 pending_continue). 창이 없으면 **닫은 PC 만**(closed_states 에 `pc` 를 적음), **사람이 1분 안에 그 PC 를 썼으면 다음 차례**로 미루고 감시 대화로 염. 결과는 현황판 맨 위 '👁 자동감시' 칸·카드 줄·automation.log('자동감시 켬·끔·실행').
-- **남은 일**: Claude 전체 대화 목록을 서버에서 다 가져오지는 않음(매니저가 본 것만). 실제 창에서 펼침 메뉴·감시 실행 확인은 교사 PC 에서.
-- **시험**: `test_chat_watch.py`, `test_dashboard.py::test_watch_actions_need_claude_chat_url`, `test_chrome_profiles_ui.py::test_watch_runs_after_lift_and_menu_state`·`test_dashboard_bookmark_and_unwatch`.
-- **관련 파일**: `chat_watch.py`, `chrome_profiles.py`(note_history·watch_lift·run_watches·card_menu·set_watch·refresh_chat_lists·handle_dashboard_actions), `dashboard.py`(우클릭 메뉴·자동감시 칸).
-
 ### ISSUE-066: 공유 설정은 한 번에 한 PC 만 저장 — '쓰는 PC' 가 저장 담당 (2026-12-04, 교사 결정)
+- **상태**: 🔵 진행 중 (12-19 정리: 남김 — pauses.json 담당 구분 남음)
 - **배경**: ISSUE-065 의 근본 원인은 두 PC 매니저가 같은 config.json 을 동시에 저장한 것(12-04 06:23·06:35 두 PC 이름의 충돌 사본이 같은 시각). 교사: "애초에 원드라이브라는 하나의 기준만 쓰면 안 생길 문제는 아닌지" → OneDrive 는 PC 마다 복사본을 두고 나중에 맞추는 도구라 '저장하는 PC 가 하나'여야 하나의 기준이 된다. 교사 확인: **사람은 한 번에 한 PC 만 쓴다**.
 - **해결**(`writer_lock.py`): 공유 폴더 `writer.json` = {저장 담당 PC, 맡은 시각, 담당이 마지막으로 저장한 config.json 지문}.
   - 담당이 아닌 PC 매니저는 config.json 을 읽기만 하고(다른 PC 변경은 계속 받아들임) 이 PC 에서 바꾼 것은 메모리에 둔다. 창 제목에 '설정 읽기만(저장 담당: …)'.
@@ -631,6 +308,7 @@
 - **관련 파일**: `writer_lock.py`, `chrome_profiles.py`(check_writer·write_config·adopt_config·sync_config_from_disk·closeEvent).
 
 ### ISSUE-065: 소진으로 닫은 게 훨씬 많은데 '풀린 2개'만 — OneDrive 충돌로 소진 기록이 사라짐 (2026-12-04, 교사 보고)
+- **상태**: 🔵 진행 중 (12-19 정리: 남김 — pauses.json 충돌 남음)
 - **보고(말 그대로)**: "소진되어서 중지한게 2개보다 훨씬 많을텐데 2개만 그게 가능하네?"
 - **원인(확인)**: 12-04 '일시 중지 일괄 닫기'로 닫은 계정은 12개인데 공유 config.json 의 `closed_states` 에는 4개만 남음. 공유 폴더에 OneDrive 충돌 사본 25개(`config-pc-N.json`, `config-DESKTOP-75CHOPF-N.json`)와 `pauses-pc-4.json` — 두 PC 매니저가 같은 파일에 쓰다 부딪히면 OneDrive 가 **새 내용을 사본으로 빼고 옛 내용을 config.json 에 되돌림**. 3-way 병합은 되돌려진 파일에 없는 키를 '다른 PC 가 지움'으로 받아들여 소진 기록이 지워졌다(06:42 사본에만 1427·171·172 가 남아 있었음). 18:10 일시 중지 기록도 `pauses-pc-4.json` 으로 밀려나고 `pauses.json` 은 빈 채 — 닫을 때 적어 둔 풀리는 시각(closed_states.resume)으로 대기 표시는 맞았음.
 - **복구**: automation.log·06:42 사본으로 8개 계정(166·직장·1427·172·171·174·167·173) 기록을 되살림(백업 `config.json.before-restore-closed-20261204.bak`). 기존 충돌 사본은 `충돌사본-보관-20261204/` 로 옮김(05:09 '열고 이어서'로 이미 연 계정의 옛 기록이 들어 있어 그대로 두면 되살아남).
@@ -642,179 +320,8 @@
 - **시험**: `test_config_merge.py::test_closed_states_survive_onedrive_revert`·`test_old_opened_marks_dropped_and_old_copies_ignored`, `test_chrome_profiles_ui.py::test_conflict_copy_close_records_absorbed`, 이어서 열기 시험은 '다시 열림 표시'로 바꿈. (12-18 고침: `test_closed_states_survive_onedrive_revert` 가 `2026-12-04` 고정 시각을 써 14일(`CLOSED_KEEP_DAYS`)이 지난 12-18 에 만료 삭제로 `KeyError` 가 났음 — 코드는 맞고 시험 시각만 현재 기준 상대 시각으로 고침)
 - **관련 파일**: `config_merge.py`, `chrome_profiles.py`(closed_state·mark_close_record_opened·drop_stale_close_record·resume_accounts·absorb_conflict_copies·sync_config_from_disk).
 
-### ISSUE-064: 상태 기록(말만 해도 기록 보고 파악) · 다 껐다 켜도 '가려진 창도 그리기'가 안 먹음 (2026-12-04, 교사 요청·보고)
-- **요청(말 그대로)**: "매번 내가 너에게 설명해서 캡쳐하고 하기보다 로그를 프로그램 실행에 무리안가게 잘 기록하게 해두어서 미리보기라던지...적어도 12시간이상? ...내가 말만해도 니가 로그나 저장된 것 보고 바로 파악할수 있는 그런 다양한 기록이 있으면 좋지 않을까" / "현재 창을 닫고 다시 띄우라길래 띄웠는데 변화가 없다 미리보기에서 안읽어온다. 그리고 … 다 껐다가 다시켰는데도 저런 게 또 나온다"
-- **원인(확인)**: Chrome 본 프로세스가 **12-01 17:35 작업 표시줄로 켠 그대로** 계속 떠 있음(창을 다 닫아도 '백그라운드 앱 계속 실행'으로 남음), Edge 는 12-04 05:44 `--no-startup-window`(시작 부스트). 그래서 매니저가 새 창에 붙이는 RENDER_FLAGS 가 무시되고, 가려진 창(169·174·은정)은 미리보기·글 읽기가 멈춤.
-- **해결 1 — 안내**: `browser_main_info()`(본 프로세스 설정 여부·켠 시각·켠 방법) → `render_note()`: '본체가 Chrome 12-01 17:35부터(작업 표시줄) 계속 떠 있어 창을 다 닫아도 안 바뀝니다 — 메뉴 ⋮ → 종료(Ctrl+Shift+Q)로 완전히 끈 뒤 매니저에서 여세요 · 설정 → 시스템 → 백그라운드 앱 끄기 · Edge 시작 부스트 끄기 · 탭을 되살리려면 먼저 "중단한 위치에서 계속하기"'. 매니저 상단 안내와 현황판 맨 위에 같은 글. 자동으로 Chrome 을 끄지는 않음(교사 탭을 잃을 수 있음).
-- **해결 2 — 상태 기록**(`state_log.py`): 1분마다 창별 상태(현황판 카드에서 이름·그룹·작업자·열림·상태·칸·칸 설명·대화 제목·⏸·막힘·추천 + 최소화·맨 앞)를 `data_dir/state/날짜.jsonl` 에 — 바뀐 창만, 10분마다 전부, 맨 위에 사람 입력 쉰 초·브라우저 그리기 설정. 10분마다 미리보기 모음 그림 `state/previews/날짜-시각.jpg`(창 이름·제목·상태 글 포함, JPEG 60). 기록 3일·그림 24시간 뒤 지움. 페이지 글은 안 적음. 읽기: `python state_log.py [--hours 12] [--name 173]`(창별 바뀐 때만), `--at 05:40`(그 무렵 전체 + 가까운 그림 경로). 실패해도 매니저는 그대로(diag `state_log_error`).
-- **시험**: `test_state_log.py`(바뀐 것만·10분 전부·빠진 창·지우기·카드→줄), `test_chrome_profiles_ui.py::test_state_log_and_preview_grid`. 시험은 `conftest.py` 에서 기록 폴더를 tmp 로, 실제 브라우저 조회 안 함.
-- **관련 파일**: `state_log.py`, `chrome_profiles.py`(browser_main_info·render_note·update_render_hint·log_state·save_preview_grid·monitor), `conftest.py`.
-
-### ISSUE-063: '열고 최근 대화로' — 주소가 덧붙음 · 타이핑 중인데 창을 넘김 (2026-12-04, 교사 보고)
-- **증상(말 그대로)**: "열고 최근대화로를 눌렀는데 아마 창이 열리면서 늦게 떠서 오류가 생긴것 같기도하고 지금 타이핑을 하고 있는데 넘어 가져서 마우스조작은 없어도 타이핑을 하고 있다면 안넘기는게 맞을 것 같다." — 171 주소창 `claude.ai/projectshttps://claude.ai/project/01a2…`.
-- **원인**: ① `navigate` 가 Ctrl+L 뒤 주소창에 초점이 갔는지만 보고 붙여 넣음 — 막 뜬 창에서 '모두 고르기'가 풀려 원래 주소 뒤에 덧붙음. ② 일괄 작업은 창마다 사람이 쓰는 중인지 안 봄. 또 `user_idle_seconds` 가 매니저가 스스로 누른 키도 '사람 입력'으로 셈.
-- **해결**: ① 주소창에서 Ctrl+A → 붙여넣기 → 주소창 글(`address_text`, ValuePattern)이 그 주소와 같은지 확인(`_addr`: 앞 'https://' 하나만 뗌 — `_bare` 는 가운데 '://' 뒤만 남겨 덧붙은 주소도 같다고 봤음) → 다르면 한 번 더, 그래도 다르면 Esc 로 지우고 그 창은 실패(Enter 안 누름). ② `_key_event` 가 우리 키 시각(`_INJECT`)을 적고, 누르기 전 사람의 마지막 입력을 따로 적어 `user_idle_seconds` 는 사람 입력만 셈. ③ `pump(dialog, 창 번호)`(모든 일괄 작업이 창마다 부름): 사람이 3초 안에 쓴 적 있으면 진행 창에 '키보드·마우스를 쓰는 중이라 기다립니다'를 띄우고 손 뗄 때까지 기다림('멈추기'로 그만둠).
-- **시험**: `test_input_guard.py`(우리 키는 사람 입력 아님, 덧붙으면 다시·두 번이면 Esc, pump 기다림).
-- **관련 파일**: `chrome_profiles.py`(_INJECT·_key_event·_note_user_input·user_idle_seconds·_addr·address_text·navigate·pump).
-
-### ISSUE-062: 교사 화면에 '계정1·계정2' 알림이 뜸 — 시험용 매니저의 알림 (2026-12-04, 교사 보고)
-- **증상(말 그대로)**: "알림이 계정1, 계정2 이렇게 떠서 뭘말하는지 모르겠다." — '🔔 알림 2개 ▶ 계정1 — 06:05 이 됐습니다. 이제 다시 쓸 수 있어요.', 오른쪽 아래 '💬 계정1 · 끝남 다 했습니다.'
-- **원인**: 실제 계정이 아님. 시험(`_make_manager`)이 가짜 프로필 '계정1·계정2'로 진짜 매니저를 만들고, 그 매니저가 진짜 트레이 알림·팝업·답글 미니 팝업을 띄움. 06:05~06:06 은 Claude Code 가 시험을 돌린 시각.
-- **해결**: 폴더 공통 `conftest.py` 에서 `QT_QPA_PLATFORM=offscreen` — 시험은 화면 없는 Qt 로 돌아 알림·창이 교사 화면에 안 뜸(알림이 보이는지 확인하는 시험은 그대로 됨).
-- **관련 파일**: `conftest.py`.
-
-### ISSUE-061: 글을 보내고 한참 지났는데 '답하는 중'만 — 가려진 창은 끝난 답이 안 그려짐 (2026-12-04, 교사 보고)
-- **증상(말 그대로)**: "미리보기를 잘 보라 내가 글을 쓰고 시간이 한참 지났다. 이럴 때는 보통 답이 다시 와있을텐데 그 결과를 안읽어오는 것 같다" → "원래 그대로라기보다 내가 들어가면 이렇게 나온다." → "새로고침이 아니라 내가 화면을 보면 나온다."
-- **원인**: 읽기만 해서 보니 173(11시간 전 메시지, '정리 중 · 실행 중')·1427(12분 전 '동의 시작', 답 0자) 모두 페이지가 '응답 중'(응답 중지 단추). 그런데 교사가 창을 보면 끝난 답이 그려짐 — 다른 창에 가려진 창은 Chrome 이 화면(접근성 트리 포함)을 안 고쳐, 매니저는 옛 '응답 중' 화면을 계속 읽음. Chrome·Edge 가 `가려진 창도 그리기`(RENDER_FLAGS) 없이 켜져 있어서(ISSUE-056·058 과 같은 뿌리).
-- **해결**: `check_stalled_wake`(20초 읽기 뒤 창마다): '답하는 중'이고 `chat_still_minutes` ≥ `STALL_MIN`(10분 — 5분 지켜본 뒤 화면의 마지막 메시지 시각도 씀, ISSUE-058)이면 손 안 쓸 때(`when_idle`) `wake_stalled`: 대화 주소일 때만 그 창을 잠깐 앞으로(`activate`) → 그려질 때까지 최대 4초 다시 읽기 → `update_reply` → 쓰던 창 `keep_foreground`. **새로고침은 안 함**(처음엔 툴바 새로고침으로 만들었다가 교사 말대로 뺌). 보여도 '답하는 중'이면 정말 도는 중 — 그대로 두고 오래되면 ⏸ '먹통'(ISSUE-055). 창마다 15분에 한 번. 결과: 현황판 결과 줄 `👁 …분째 '답하는 중' 그대로 → 앞으로 가져와 다시 읽음 / 보여도 그대로 — 정말 도는 중`, `automation.log`.
-- **근본 대책**: Chrome·Edge 창을 모두 닫고 매니저에서 다시 열기(RENDER_FLAGS) — 그러면 가려진 창도 그려져 이런 깨우기가 필요 없음(현황판 맨 위 안내, ISSUE-058).
-- **시험**: `test_stalled_answer_window_is_woken_and_reread`(5분 지켜본 뒤, 보여도 그대로면 그대로·새로고침 안 함, 15분 간격, 끝난 답이 보이면 '끝남', 쓰던 창으로 돌아옴).
-- **관련 파일**: `chrome_profiles.py`(check_stalled_wake·wake_stalled·on_texts).
-
-### ISSUE-060: '열고 최근 대화로'가 '앞선 창이 준비 중'으로 막힘 · 은정·1427 에 같은 대화 탭이 둘씩 쌓임 (2026-12-04, 교사 보고)
-- **증상(말 그대로)**: "선택창 일괄열고 최근대화로 가기를 누르려고 하니 앞선 창이 준비중이라고 하며 안되었다. 고른창일괄열기를 하니 은정과 1427은 클로드 탭이 많이 쌓여있는 모습이 되었는데 왜그럴까"
-- **원인 1 (확실)**: `launch_next` 는 대기열이 빈 채로 다시 불릴 때만 '열고 최근 대화로'·프로젝트 시작 마무리(`finish_project_start_mode`)를 예약했는데, 마지막 창을 띄운 뒤엔 자기를 다시 부르지 않음 → `project_start_keys` 가 남아 다음 '열고 최근 대화로'가 '준비 중'으로 막히고, 마무리는 다른 열기(`open_profiles` 가 끝에 `launch_next()`)를 할 때 뒤늦게 돎. 시험(`test_open_and_enter_recent…`)은 `project_start_keys = None` 을 손으로 비워 이 버그를 가렸음(ISSUE-045 부터).
-- **원인 2 (가장 그럴듯함, 읽기만 해서 본 것)**: 1427(Profile 9) 탭 `작업 진행`×2·`상관계수 분석…`×2·지금 대화, 은정(Profile 8) `투자 폴더 정리 현황`×2 — 같은 대화가 정확히 두 벌. 매니저 쪽 대화 들어가기(`enter_project_chat`)는 지금 탭에서 주소만 바꿔 탭을 안 늘림. 남는 길은 Chrome '페이지를 복원하시겠습니까?' 작은 창 [복구] 자동 누르기(ISSUE-047): 작은 창이 2초 뒤에도 보이면 3번까지 다시 누름 → 첫 누름으로 이미 복원됐는데 작은 창이 늦게 닫히면 이전 탭이 한 벌 더 되살아남. 그때 복구 성공은 알림만 띄우고 로그를 안 남겨 확정은 못 함.
-- **해결**: ① `launch_next` 가 마지막 창을 띄우면 바로 `schedule_project_start()`. 시험에서 손으로 비우던 줄 빼고 '마지막 창 뒤 비워짐'을 확인. ② 복구는 성공하면 그 작은 창은 다시 안 누르고, 같은 창은 60초 안에 다른 복구 작은 창도 안 누름. 복구 성공을 `automation.log` `페이지 복원 작은 창 → 복구` 로 남김(다음에 또 쌓이면 원인 확정). ③ 폴더 공통 `conftest.py` — 모든 시험이 실제 `automation.log` 에 안 씀(12-04 05:41·05:44 `계정1` 줄은 다른 시험 파일에서 남은 것).
-- **이미 쌓인 탭**: 자동으로 닫지 않음(탭 닫기는 확인받는 원칙) — 교사가 직접 닫거나 `탭 정리 ▾`.
-- **시험**: `test_open_and_enter_recent_uses_open_windows_and_launches_rest`(고침), `test_restore_bubble.py::test_restore_clicked_once_even_if_bubble_lingers`.
-- **관련 파일**: `chrome_profiles.py`(launch_next·schedule_project_start·check_restore_bubbles), `test_chrome_profiles_ui.py`, `test_restore_bubble.py`, `conftest.py`.
-
-### ISSUE-059: claude.ai '이 페이지는 최신 버전이 아닙니다' 안내 → 새로고침 자동으로 (2026-12-04, 교사 요청)
-- **요청(말 그대로)**: "이런 게 떠있으면 새로고침해야함" — 화면: `이 페이지는 최신 버전이 아닙니다. 계속하려면 페이지를 새로고침하세요. [새로고침]`. 안 누르면 그 창은 보내기·이어서가 막힘.
-- **해결**: 20초 읽기(TextScanner)에서 Claude 창 페이지 글에 그 문구(`STALE_PAGE_TEXTS`, 영어 'This page is out of date' 포함)가 있으면 — 키보드·마우스를 3초 안 쓸 때, 창마다 2분에 한 번 — `click_reload_banner`: 웹 페이지(Document) 안의 이름이 정확히 `새로고침`(Refresh·Reload)인 단추를 Invoke, 쓰던 창은 `keep_foreground`. 문구가 있을 때만 찾으므로 다른 새로고침 단추와 안 섞임. '계속·다시 시도 자동 클릭' 설정과 따로 늘 켬(안 누르면 아무 일도 못 함). 결과: 현황판 결과 줄 `🔄 …`, `automation.log` `최신 버전 아님 → 새로고침`, diag `stale_page_reload`.
-- **망설인 것**: 새로고침하면 입력칸에 쓰던 글이 없어질 수 있음 → 손 안 쓸 때만. 가려져 못 읽는 창(ISSUE-056·058)은 문구도 못 봐서 안 눌림 — Chrome 을 매니저에서 다시 열면 해결.
-- **시험**: `test_board_cards.py::test_stale_page_banner_detected`. 실제 단추 이름은 다음에 그 안내가 뜰 때 결과 줄로 확인.
-- **관련 파일**: `chrome_profiles.py`(STALE_PAGE_TEXTS·is_stale_page·click_reload_banner·TextScanner.last_reload·on_texts).
-
-### ISSUE-058: 소진으로 멈춘 직장·161 이 표시가 안 돼 다시 열게 됨 (2026-12-04, 교사 보고)
-- **증상(말 그대로)**: "직장과 161은 소진되어서 멈춘것인데 표시가 안되서 다시 열게 되었다."
-- **원인(읽기만 해서 확인, 05:38)**: ① **직장** — 어제 18:38쯤 보낸 '계속'의 답이 11시간째 'Get merge request 실행 중'에서 멈춤(응답 중지 단추 보임, 한도 문구 없음). 매니저는 '답하는 중'으로만 봄 — ISSUE-055 먹통 감지는 매니저를 켠 뒤 10분을 직접 세야 해서, 다시 켠 직후엔 안 보임. ② **161** — 05:09 다시 연 창이 가려져 Chrome 이 페이지를 안 그려 글을 못 읽음(ISSUE-056) → '오전 10:20까지 다 씀' 문구를 교사가 창을 앞으로 가져온 뒤(05:37)에야 잡음. 그동안 현황판엔 아무 칸에도 안 나옴. Chrome·Edge 가 `가려진 창도 그리기`(RENDER_FLAGS) 없이 켜져 있음.
-- **해결**:
-  - `ago_minutes`·`chat_still_minutes`: 화면에 적힌 마지막 메시지 시각('11시간 전'·'어제')도 먹통 판단에 씀 — 매니저가 5분 지켜봐 글이 안 바뀐 뒤에만(그 전엔 오래 도는 명령일 수 있음). 켠 지 5분이면 직장 같은 창이 ⏸ `660분째 그대로 — 토큰 아님…`.
-  - 👁 **못 읽음**: Claude 창인데(대화 주소·제목) 글을 못 읽은 창은 카드 kind `unread` → 현황판 진행 중 줄 아래 `👁 못 읽음 · n (다른 창에 가려져 상태를 모름)` + 이름 단추(창 앞으로). `dashboard.py state` 에도.
-  - 현황판 맨 위 빨간 안내: Chrome·Edge 가 '가려진 창도 그리기' 없이 켜졌으면(`update_render_hint` 가 10분마다 보는 값) '창을 모두 닫고 매니저에서 다시 열면 됩니다'.
-- **시험**: `test_board_cards.py::test_message_age_counts_for_stall_after_two_minutes`, `test_stalled_streaming_window_moves_to_stopped` 에 unread·render_note.
-- **관련 파일**: `chrome_profiles.py`(ago_minutes·chat_still_minutes·is_claude_window·dashboard_card·dashboard_state render_note·update_render_hint), `dashboard.py`(못 읽음 줄·안내·CLI).
-
-### ISSUE-057: 소진 일괄 이어서는 대기시간이 돌아온 것만 (2026-12-04, 교사 요청)
-- **요청(말 그대로)**: "그 소진된것 일괄이어서할 때 당연히 대기시간이 돌아온것만 열어야 맞을듯"
-- **확인**: 05:09 에 연 9개는 모두 풀린 계정이었음(그때 pauses.json 에는 162 07:00 하나뿐, 162 는 안 열림). 다만 `spent_targets` 는 지금 일시 중지 기록(`pause_of`)만 봐서, 그 기록이 지워지거나 다른 PC 와 엇갈리면 닫을 때 적어 둔 풀리는 시각(`closed_states.resume`)이 남아 있어도 열 수 있었음.
-- **해결**: `spent_waiting(key)` = 두 시각 중 늦은 것이 지금보다 뒤면 대기 중. `spent_targets`(현황판 [한꺼번에 열고 이어서]·⏸ 칸 단추·`열기 ▾ → 소진으로 닫은 것만`), 카드 [열고 이어서](`resume` — '아직 대기시간이 안 돌아와 HH:MM 풀림' 알림), `can_resume`, ⏸ 칸 풀리는 시각 글에 모두 씀.
-- **덤**: 시험이 실제 데이터 폴더 `automation.log` 에 `계정1·계정2` 줄을 남기던 것(12-03 18:28·18:41, 12-04 05:14·05:19 줄) — 시험 공통 fixture 에서 `automation_log` 를 막음.
-- **시험**: `test_spent_resume_waits_for_close_record_resume_time`.
-- **관련 파일**: `chrome_profiles.py`(spent_waiting·spent_targets·dashboard_card·handle_dashboard_actions), `test_chrome_profiles_ui.py`.
-
-### ISSUE-056: 소진으로 다시 연 창 대부분이 이어서 안 됨 — 가려진 새 창은 글을 못 읽음 (2026-12-04, 교사 보고)
-- **증상(말 그대로)**: "소진으로 닫은 것 열고 이어서가 작동안한 듯" — 05:09:03 9개(창수·160·171·164·168 중단됨, 163 답 받음, 161·165·173 모름)를 열었는데 `automation.log` 에는 창수 '계속' 누름, 173 '단추 없음' 둘뿐.
-- **원인(읽기만 해서 확인)**: 9개 창은 모두 떴고 대화 주소도 잡혔는데(`chat_url`), 160·171 등은 UIA 에 웹 페이지(Document)가 아예 없음 → `read_messages`·`page_text` 가 None → 상태가 비어 `check_pending_continue` 가 '아직 읽기 전'으로 계속 기다리다 3분 기한에 조용히 취소(알림만, 로그 없음). Chrome·Edge 가 RENDER_FLAGS(`가려진 창도 그리기`) 없이 켜져 있어(`browser_render_status` = False) 다른 창에 가려진 새 창은 페이지를 안 그림. 화면에 보이던 173·창수만 됨.
-- **해결**: `check_pending_continue` — 주소는 잡혔는데 글을 못 읽은 창은 계정마다 한 번 `when_idle` → `wake_and_continue`: 그 창을 잠깐 앞으로(`activate`) → 그려질 때까지 최대 8초 읽기 → `update_reply` → 앞에 있는 동안 바로 이어 가기(단추 누름·중단된 것은 '계속') → 쓰던 창 `keep_foreground`. 기한 3분 → 5분. 기한 지나 못 한 것·깨워 읽기 결과도 `automation.log` 에(`소진으로 연 창 깨워 읽기`, `소진으로 연 창 이어서 못 함`).
-- **근본 대책(교사 할 일)**: Chrome 창을 모두 닫고 매니저에서 다시 열면 RENDER_FLAGS 가 먹어 가려진 창도 읽힘(매니저 상단 ⓘ 안내와 같음) — 그러면 깨우기가 필요 없음.
-- **같이 본 것**: 이 PC 에 매니저가 두 개 떠 있었음(PID 21492 = 12-02 05:14 옛 판, PID 47320 = 12-03 19:03 현황판 판). 둘이 같은 창을 읽고 누르고 같은 설정 파일을 씀 → 옛 판은 닫기를 교사에게 권함.
-- **시험**: `test_chrome_profiles_ui.py::test_reopened_window_hidden_behind_is_woken_then_continued`(깨워 읽고 이어 감·쓰던 창으로 돌아옴, 못 읽으면 한 번만). 실제 창은 매니저 다시 켠 뒤 교사.
-- **관련 파일**: `chrome_profiles.py`(pending_woken·resume_accounts 기한·check_pending_continue·wake_and_continue·기한 지남 로그).
-
-### ISSUE-055: 오래 '답하는 중'인 먹통 창을 ⏸ 칸으로 (2026-12-03, 교사 보고)
-- **증상(말 그대로)**: "어떤건 끝났는지 꽤 되었는데 소진으로 안바뀌네" — 18:38 현황판에서 167·162 가 '✍ 진행 중'.
-- **원인(읽기만 해서 확인)**: 토큰 소진이 아님. 두 창 모두 마지막이 내 메시지이고, 화면이 실제로 '응답 중'(스트리밍 메시지·`응답 중지` 단추 보임, 사용량 한도 문구 없음) — 167 은 '명령어 1개 실행하는 중' 19분째, 162 는 '이 세션을 재개하는 중' 9분째에서 멈춤(Claude 쪽 실행 먹통). 매니저는 화면대로 '답하는 중'으로만 봐서 끝없이 진행 중 칸에 있었음.
-- **해결**: `read_messages` 가 쓰는 중인 메시지의 글 길이·끝(`stream_sig`)도 읽고, `update_reply` 가 (메시지 수·마지막 글·stream_sig·상태)가 그대로인 때부터 `still_since` 를 셈. `work_kind(still_min=)`: 답하는 중·보낸 뒤 대기인데 `STALL_MIN`=10분 그대로면 ⏸ 칸 `n분째 그대로 — 토큰 아님, 응답이 멈춘 듯('응답 중지' 뒤 다시 보내기)`. 정상으로 길게 쓰는 답은 글이 늘어 다시 셈. ⏸ 칸 이름을 `⏸ 멈춤 — 토큰 끝남·먹통` 으로.
-- **망설인 것**: '응답 중지'를 자동으로 누르고 '계속'을 보내기 — 실제로 오래 도는 명령일 수 있어 사람이 보고 누르게 둠(무인 반복 없음 원칙).
-- **시험**: `test_board_cards.py::test_work_kind_stalled_streaming_goes_to_stopped`, `test_chrome_profiles_ui.py::test_stalled_streaming_window_moves_to_stopped`. 실제 창은 매니저 다시 켠 뒤 10분 지나 확인.
-- **관련 파일**: `chrome_profiles.py`(read_messages·update_reply·STALL_MIN·work_kind·dashboard_card), `dashboard.py`(칸 이름).
-
-### ISSUE-054: 현황판 다음 판 — 제외 계정으로 열기 · 카드에서 답 보내기 · 일지 막힘 · 명령 대기함 (2026-12-03, 교사 요청)
-- **요청(말 그대로)**: "저것도 다해주면 좋고 현황판을 작업상태중 항상 제외를 하는 계정우선으로 열면 좋겠다." — '저것' = ISSUE-030 ① 다음 판(카드에서 바로 답 보내기·막힘 표시)·ISSUE-013 ③·ISSUE-030 ② 명령 대기함. '항상 제외' 계정 = 트리 작업 상태 칸이 `🚫 제외`(`claude_excluded`, 클로드 안 쓰는 프로필).
-- **해결**:
-  - **여는 곳**: `dashboard_profile()` — 🚫 제외 계정 중 창이 열린 것 먼저, 없으면 트리 순서. `launch_queue` 로 그 프로필 창에 새 탭(창이 없으면 새 창). 없으면 예전처럼 기본 브라우저. 상태 표시줄에 어느 프로필로 열었는지.
-  - **답 보내기**: 카드(대화 창, 답하는 중 아님)에 글칸 + [보내기]·Ctrl+Enter. 서버는 `reply`(글 4000자, claude.ai 대화 주소 필수)를 대기열에만 → 매니저가 손 안 쓸 때(`when_idle`) `reply_from_dashboard`: `run_in_claude_tab` 으로 그 대화 탭에서, **지금 주소가 쓸 때 보던 대화와 같을 때만**, 팝업 닫고, 답하는 중이면 안 보냄, `find_input`→`type_and_send`, 클립보드 되돌림, 쓰던 창(현황판)으로 `keep_foreground`. 결과는 현황판 결과 줄·`automation.log`(글 길이만). 3초마다 다시 그려도 쓰던 글·커서 유지(drafts, 초점 되살림), 글칸을 눌러도 카드가 접히지 않음. CLI `dashboard.py reply`.
-  - **막힘**: `repo_blocked(줄)` — 작업자 마지막 일지에 `막힘`(WORKER_GUIDE 낱말, `막힘 풀림`·`막힘 해결` 은 아님) → 카드 `🚧 일지 막힘 — 까닭`(빨강), '내가 할 일' `🚧 …`, 끝남·빈 창이면 ❓ 칸으로, `recommend_action` 은 'look'(계속을 보내도 못 풂 — 추천 실행에서 빠짐).
-  - **명령 대기함**(`command_queue.py`): 마지막 Claude 답에서 `python|py <파일>.py 인자…` (화면 글이 줄바꿈 없이 이어 읽혀 낱말 단위 — 인자는 `[A-Za-z0-9_./\:@,+=-]` 만, 한글·`Copy` 등에서 끝, 최대 5개). 허용 = **그 그룹 `group_repos` 저장소(이 PC 의 git 폴더) 안의 .py**(상대 경로, `..`·절대 경로·숨은 폴더 안 됨). [실행…] → 매니저가 지금 답에 아직 있는 명령인지·허용인지 다시 보고 확인 창(스크립트에 `--dry-run` 글이 있으면 '붙여 먼저'가 기본) → 셸 없이 매니저 파이썬으로 저장소 폴더에서 5분 제한(스레드, 화면 안 멈춤) → 결과 창 [대화에 붙여 보내기](출력 끝 3000자, 답 보내기와 같은 길). `automation.log` 에 명령·종료 코드·출력 길이만.
-- **망설인 것**: ① 명령 허용 목록을 invest-sheet `scripts/*.py` 로 못 박을지 → 그룹마다 이미 연결하는 저장소를 기준으로(투자 그룹에 invest-sheet 를 연결하면 그대로 됨, 다른 그룹도 씀). ② 따옴표 인자(`"삼성전자"`)는 못 잡음 — 화면 글에서 따옴표 끝을 믿을 수 없어 안 받음. ③ 무인 반복 없음 원칙(ISSUE-013) 그대로 — 답·명령 모두 사람이 누를 때만.
-- **시험**: `test_command_queue.py`(이어 붙은 글에서 고르기·셸 기호·저장소 밖·숨은 폴더·실제 실행·결과 글), `test_dashboard.py::test_reply_and_run_cmd_actions_are_checked`, `test_chrome_profiles_ui.py::test_dashboard_reply_blocked_commands_and_excluded_profile`(막힘 카드·할 일·추천, 명령 ok/안 됨, 답 보냄·다른 대화면 안 보냄, 없는 명령은 확인 창도 안 띄움, 제외 계정 고르기), 페이지 `node --check`. 기존 `test_dashboard_state_cards_todo_and_actions` 가 실제 키보드 입력에 따라 실패하던 것 고정(`user_idle_seconds`). 원래부터 실패하던 4개(날짜·입력·설정 경로 의존 — 원래 판에서도 실패)는 그대로. **실제 창 확인은 매니저 다시 켠 뒤 교사**: 제외 계정 창에 현황판 탭이 뜨는지, 카드 답이 그 대화에 들어가는지, 명령 줄이 실제 답에서 잡히는지.
-- **관련 파일**: `chrome_profiles.py`(open_dashboard·dashboard_profile·repo_blocked·recommend_action·dashboard_card·group_repo·card_commands·reply_from_dashboard·run_command_from_dashboard·handle_dashboard_actions), `dashboard.py`(reply·run_cmd 액션·답 칸·명령 줄·막힘 줄·CLI reply), `command_queue.py`.
-
-### ISSUE-053: 소진으로 다시 연 창은 모두 '계속'·'다시 시도' 단추 누르기 (2026-12-03, 교사 요청)
-- **요청(말 그대로)**: "소진으로 연것 이어서하면 계속이나 다시시도 같은 것을 눌러주면 좋겠네"
-- **전에는(ISSUE-039·052)**: 다시 열고 이어 가기는 닫을 때 `중단됨` 인 계정만 — `run_group_mode("continue")`(단추, 없으면 '계속' 말). 질문·끝남·모름으로 닫힌 것은 대화만 열고 그대로 둬서, 토큰이 끝나며 남은 '다시 시도' 단추가 있어도 안 눌렀음.
-- **해결**: `resume_accounts(continue_interrupted=True)` 가 소진 기록이 있는 계정을 **모두** `pending_continue` 에 넣고, 중단됨만 `pending_send` 에도. 창이 뜨고 대화를 읽으면 —
-  - 보낼 것(`pending_send` 이거나 다시 읽은 대화가 `close_state` = 중단됨, 즉 내 메시지로 끝나 답이 없음 — '모름'으로 닫혔던 것도 여기서 가려짐): 예전 그대로 단추, 없으면 '계속' 말.
-  - 나머지(질문·끝남): **말은 안 보내고** `auto_click_once`('계속'·'다시 시도' 등 `auto_click_names`)만. Invoke 라 창을 앞으로 안 가져옴. 눌렀으면 알림, `automation.log` 에 `소진으로 연 창 단추`(누름/없음).
-  - 기한 지남 알림 문구도 '계속'·'다시 시도' 로. 확인 창·도움말·현황판 [열고 이어서] 안내 문구 맞춤. `열기 ▾ → 대기 없는 계정 일괄 열기`의 '열고 중단된 n개는 이어서' 도 같은 경로라 함께 적용.
-- **망설인 것**: 질문으로 끝난 대화에 '계속' 말을 보내면 Claude 가 교사 대신 답을 고를 수 있어 말은 중단된 것만 — 단추만 누름.
-- **시험**: `test_paused_close_remembers_state_and_resumes_interrupted` 늘림(둘 다 pending, 말은 중단됨만, 끝남 창은 단추만·로그, 끝남 기록이어도 다시 읽으니 내 메시지로 끝나면 말까지). 실제 창은 매니저 다시 켠 뒤 교사 확인.
-- **관련 파일**: `chrome_profiles.py`(pending_send·resume_accounts·check_pending_continue·continue_interrupted(send=)), `dashboard.py`(단추 안내).
-
-### ISSUE-052: 소진으로 닫은 계정 기록 → 풀리면 한꺼번에 열고 이어서 (2026-12-03, 교사 요청)
-- **요청(말 그대로)**: "일시정지 일괄닫기로 주로 많이 닫는데 이때 잘 정보를 저장해두고 일시정지해서 닫은 것들은 소진된 것이므로 잘 기록해두었다가 나중에 시간이 되면 한번에 불러와서 계속 이어갈수 있게 하는 것도 좋겠다"
-- **전에는(ISSUE-039)**: 닫을 때 상태(`closed_states`)는 남았지만 ① 다시 열기는 '열기 ▾ → 대기 없는 계정 일괄 열기' 뿐 — 일시 중지로 닫은 것이 아닌 **닫힌 프로필 전부**를 엶, ② 현황판 '열고 이어서'는 `중단됨` 만, 한 계정씩, ③ 다른 방법으로 다시 열어 일한 계정도 기록이 남아 나중에 옛 대화로 '계속'을 보낼 수 있었음.
-- **해결**: `closed_states` = **소진 목록**으로 다룸(일시 중지 일괄 닫기만 적음).
-  - 기록에 `resume`(풀리는 시각)·`group`·`how`(어떻게 읽었나 — ISSUE-050) 추가. 풀린 뒤 알림에 "닫아 둔 대화 '…' — 현황판 맨 위나 열기 ▾ 로 한꺼번에".
-  - `spent_targets()`: 소진 기록이 있고 이 PC 에서 닫혀 있고 풀린 계정(중단됨 → 질문 → 끝남 → 모름 순). `resume_spent()`: 닫을 때 대화로 한꺼번에 열고, 중단됐던 것만 뜬 뒤 '계속' 한 번(ISSUE-039 흐름 그대로). 연 것은 목록에서 빠짐. `automation.log` 에 `소진으로 닫은 것 열고 이어서`.
-  - 여는 곳 세 군데: 현황판 '내가 할 일' 맨 위 `▶ 소진으로 닫은 n개가 풀렸어요 — [한꺼번에 열고 이어서 (n)]`, ⏸ 칸 제목 옆 `[풀린 n개 한꺼번에 열고 이어서]`(현황판은 확인 없이 — 단추에 개수가 보임), 매니저 `열기 ▾ → ▶ 소진으로 닫은 것만 열고 이어서 (n개)`(확인 창).
-  - 현황판 ⏸ 칸: 닫힌 소진 계정은 상태와 상관없이 모두 여기(`20:40 풀림 · 닫을 때 질문으로 끝남` / `풀림 — 열고 이어서 · 닫을 때 상태 모름`). ISSUE-050 에서 ❓·✅ 칸에 넣던 '닫을 때 질문·끝남'은 ⏸ 로 옮김. 카드마다 [열고 이어서]도 중단됨뿐 아니라 풀린 소진 계정 모두.
-  - 지난 기록 지우기 `drop_stale_close_record`: 그 계정 창을 다른 방법으로 다시 열어 대화를 읽으면 지움(닫은 직후 도착한 읽기로 방금 기록을 지우지 않게 3분은 둠).
-- **12-03 16시 실제 기록(읽기만)**: 15개 — 16:06·16:11 에 교사가 일시 중지 일괄 닫기를 썼는데 매니저가 옛 코드라 대부분 `모름`(ISSUE-050 의 닫기 직전 읽기 전). 08:47 의 제목 없는 `모름` 6개도 아직 남아 있음 → 다시 켜면 그 계정 창이 안 열려 있는 한 '풀림' 목록에 들어감. 지금 열려 있는 계정(163·165 등) 기록은 다시 켠 뒤 첫 읽기 때 지워짐.
-- **시험**: `test_paused_close_remembers_state_and_resumes_interrupted`(기록 필드·⏸ 칸·현황판 resume_all → 둘 다 열고 '계속'은 중단됨만·목록 비움·로그), `test_stale_close_record_dropped_when_account_reopened_another_way`(일시 중지 중이면 안 엶·3분), `test_work_kind_splits_stopped_ask_done` 바뀐 칸.
-- **관련 파일**: `chrome_profiles.py`(SPENT_NOTE·work_kind·window_close_record·spent_targets·resume_spent·drop_stale_close_record·check_pauses 알림·dashboard_state spent·open_menu), `dashboard.py`(resume_all 액션·할 일 단추·⏸ 칸 단추).
-
-### ISSUE-051: Claude 탭을 자동으로 앞에 두기(기본 켬) (2026-12-03, 교사 요청)
-- **요청(말 그대로)**: "탭을 맨 앞으로 옮길수 있으면 좋은데 자동으로 기본으로" — ISSUE-050 에서 앞 탭이 Claude 가 아닌 창(165, 앞 탭 현황판)은 대화를 못 읽어 닫을 때 `모름` 이 된다고 보고한 뒤. '맨 앞' 은 그 창에서 **보이는 탭**으로 읽음(탭 줄 왼쪽 끝으로 자리 옮기기는 읽기에 도움이 안 되고 UIA 로 못 함).
-- **해결**: 20초 읽기(TextScanner)에서 창마다 — 앞 탭이 Claude 가 아니고(주소를 읽은 다른 사이트) 그 창을 안 쓰는 동안 `FRONT_AFTER`=60초가 지나고, 최근 3초 입력이 없으면 → `bring_claude_tab_front`: 그 창의 첫 Claude 탭을 골라 **되돌리지 않음**(peek 와 다름), 쓰던 창은 `keep_foreground` 로 다시 앞으로. 바꾼 뒤 그 탭을 바로 읽음. 현황판 결과 줄 `⇥ 165: Claude 탭을 앞으로 — '…'`, diag `claude_tab_front`.
-  - 빼는 것: 쓰는 창(앞 창 — 손 뗀 때부터 다시 셈), 현황판 등 이 PC 페이지(`127.0.0.1`·`localhost`, 주소창이 `http://` 를 떼도), 주소를 못 읽은 탭(새 탭 등), **미분류·기타 그룹 프로필**(창수처럼 평소 웹을 같이 쓰는 프로필 — 교사 개인 브라우징을 뺏지 않게), 메모·Claude 제외 프로필.
-  - 설정 `Claude 탭 앞에 두기`(체크, 기본 켬, 공유 설정 `claude_tab_front`).
-- **망설인 것**: 시간 문턱 — 바로 바꾸면 잠깐 다른 창으로 간 사이에 보던 탭(GitHub 등)이 사라짐 → 그 창을 안 쓰는 1분 뒤로. 실제 탭 바꾸기는 교사 창을 건드리므로 시험 때 실제로 돌리지 않음(가짜 시험만) — 매니저 다시 켠 뒤 교사 확인.
-- **시험**: `test_front_due_waits_a_minute_of_not_using_and_skips_dashboard`, `test_text_scanner_brings_claude_tab_front_only_for_listed_windows`, 현황판 시험의 `front_target`.
-- **관련 파일**: `chrome_profiles.py`(FRONT_AFTER·LOCAL_PAGE·bring_claude_tab_front·front_due·TextScanner front_hwnds/other_since·front_target·front_box·on_texts 결과 줄).
-
-### ISSUE-050: 현황판 '작업 상태' 세 칸 — 토큰 끝나 멈춤 · 내 답 필요 · 끝남 (2026-12-03, 교사 요청)
-- **요청(말 그대로)**: "토큰이 끝나 중지된 작업과 작업이 끝나고 나의 답변을 요청하거나 완료된 작업을 구분해서 볼수 있으면 좋겠네"
-- **전에는**: 상태가 카드 배지(`일시 중지`·`내 답 필요`·`끝남`)와 '내가 할 일' 한 줄 목록에 섞여 있었음. 12-03 15:52 '내가 할 일'은 ❓ 질문 7줄 사이에 `▶ 다시 쓸 수 있어요(일괄 열기로 이어서)` 가 20줄 가까이 끼어 있어 한눈에 안 갈림.
-- **해결**: `work_kind()` 가 카드마다 칸을 정함 → 현황판 '내가 할 일' 아래 세 칸 + 진행 중 한 줄.
-  - ⏸ **토큰 끝나 멈춤**: 진짜 일시 중지(⚠ 사용량 경고는 아님) 중인 계정 — `18:30 풀림 · 작업 중 멈춤`(답하는 중이었거나 내 메시지에 답이 없음) / `멈추기 전 일은 끝남`. 풀린 뒤에도 닫을 때 중단됐던 계정(`열고 이어서` 단추), 열린 창인데 풀린 뒤 아직 이어서 안 시켰고 내 메시지에 답이 없는 창.
-  - ❓ **내 답 필요**: 질문으로 끝난 창, 닫을 때 질문으로 끝난 계정.
-  - ✅ **끝남**: 답이 끝나고 기다리는 창, 닫을 때 끝난 계정.
-  - ✍ 진행 중(답하는 중·보낸 뒤 대기)은 아래 한 줄로 이름만. 빈 창·모름은 칸에 안 넣음.
-  - 줄마다 [창 앞으로], 멈춘 닫힌 계정은 [열고 이어서]. `dashboard.py state` 맨 위에도 네 줄.
-- **망설인 것**: '내가 할 일'의 `▶ 다시 쓸 수 있어요` 줄을 이미 다시 일하는 창(끝남·답하는 중)이면 빼려다 되돌림 — 토큰이 끝나며 답이 중간에 끊긴 창은 풀린 뒤 '끝남'으로 읽힐 수 있어 진짜 이어서 할 일을 숨길 수 있음. 같은 까닭으로 '풀린 뒤 멈춤'은 내 메시지에 답이 없는 경우만 잡음(답이 중간에 끊겨 Claude 글로 끝난 창은 ✅ 끝남으로 보일 수 있음 — 한계). 방금 보낸 메시지(보낸 뒤 대기)는 풀린 계정일 때만 멈춤으로.
-- **시험**: `test_board_cards.py::test_work_kind_splits_stopped_ask_done`(13가지), `test_chrome_profiles_ui.py` 현황판 카드 kind, 페이지 `node --check`. 실제 화면 확인은 매니저를 다시 켠 뒤 교사.
-- **12-03 16시 교사 "닫을 때 저장된 기록이 원드라이브에 있는 거 맞나?" → "응"(모름 줄이기)**: 닫을 때 상태(`closed_states`)는 공유 `config.json`, 일시 중지 시각은 같은 폴더 `pauses.json`(OneDrive `95. 개인\my-skills-data\util-chrome-profiles`) — 맞음. 그런데 15계정 중 12개가 `모름`(08:47 한꺼번에 닫은 6개는 제목도 없음) → 세 칸 어디에도 안 들어감. 까닭: 기록은 '일시 중지 일괄 닫기'에서만, 매니저가 20초마다 읽어 둔 대화(`replies`)만 썼음 — 켠 직후·읽기 전·보이는 탭이 claude 가 아니면 비어 있음. automation.log 엔 닫기를 안 적어 어느 PC·어떤 창이었는지 못 봄.
-  - 고침: `window_close_record` 가 읽어 둔 대화가 없으면 **닫기 직전에 `read_messages` 로 한 번 읽음**(보이는 탭만, 탭은 안 바꿈). 기록에 `how`(20초 읽기 / 닫기 직전 읽기 / 읽은 대화 없음 / 대화 비어 있음). 닫을 때 `automation.log` 에 `일시 중지 일괄 닫기` — 창마다 상태·제목·how 한 줄.
-  - 실제 창 17개 읽기만 확인: 대화 화면 창은 0.1~0.4초(긴 대화 1.1초)에 상태가 나옴. 프로젝트 페이지 창(소연·175, 메시지 0)·앞 탭이 claude 가 아닌 창(165, 앞 탭 현황판)은 여전히 `모름` — 뒤 탭 읽기(탭 바꾸기)는 안 함.
-  - 시험: `test_paused_close_remembers_state_and_resumes_interrupted` 에 닫기 직전 읽기·모름·로그 줄.
-  - 시행착오(또): Bash heredoc 파이썬에 `\u…` 가 든 경로를 넣었다가 유니코드 이스케이프 오류 — 역슬래시가 든 글은 Edit 도구로(ISSUE-048 과 같은 함정).
-- **관련 파일**: `chrome_profiles.py`(KIND_ORDER·work_kind·dashboard_card kind·window_close_record how·닫기 로그), `dashboard.py`(kinds 칸·CSS·CLI state).
-
-### ISSUE-049: 대화 이름 기준 관리 — 카드마다 프로젝트 대화 목록 위 3개 + [가기]·✎ (2026-12-03, 교사 요청)
-- **요청(말 그대로)**: "대화명을 기준으로 관리하는 것도 좋을 것 같다. 대화이름을 다 고칠수 있게 되었으니. 프로젝트 내의 대화목록을 세개정도만 띄워두고 보여주고 관리하면 좋을 듯" (ISSUE-046 남은 일 ② 프로젝트 안 여러 대화 목록 관리).
-- **본 것(12-03 실화면 UIA)**: 새 claude.ai 사이드바는 프로젝트가 목록 항목이고 그 안에 그 프로젝트 대화가 펼쳐짐 — `ListItem(프로젝트) > List > ListItem(대화) > Hyperlink`. 대화 화면 머리글(`페이지 도구` 툴바)에 지금 프로젝트 링크가 있음. 사이드바 대화 이름 끝에 `읽지 않은 응답` 이 붙는 것이 있음. 사이드바 전체(`include_navigation`)를 읽으면 다른 프로젝트·프로젝트 밖 대화·아티팩트(`?artifact…&frame_from=row`)가 섞임(169 창에서 엉뚱한 대화가 위에 옴) → 지금 프로젝트 항목 안만 읽게 바꿈. 창당 0.1~0.3초, 읽기만.
-- **해결**:
-  - `recent_chats(hwnd)`: 프로젝트 페이지면 가운데 대화 목록, 대화 화면이면 `project_sidebar_chats` — 머리글 프로젝트 링크의 uuid → 사이드바에서 같은 프로젝트 링크의 ListItem → 그 안의 대화 링크. `recent_chat_list` 가 주소 정리(`?from=row` 떼기)·중복 빼기·`읽지 않은 응답` → ●. 20초 읽기(TextScanner)에 붙임.
-  - 매니저 `note_recent_chats`: 프로필별 위 5개를 메모리에 기억(창을 닫아도 매니저를 끄기 전까지 카드에 남음, 못 읽은 차례엔 전 목록 유지). 대화 **이름**에 맡김표 항목이 있으면 열어 보지 않은 대화도 `chat_items` 에 `how=목록 제목` 으로 묶음(직접 읽은 기록이 있으면 그쪽 우선) → 대화 이름 기준 관리.
-  - 현황판 카드: 위 3개(`▶` 지금 대화, `●` 읽지 않은 답), 다른 대화에 **[가기]**(그 창을 그 대화로 — 손 안 쓸 때, 주소창 붙여넣기, 클립보드 되돌림)·**✎**(그 대화로 가서 이름 바꿈, 창은 그 대화에 남음). 지금 대화의 ✎·🪄 는 위 💬 줄 그대로. 서버는 `goto`·`rename` 의 주소를 `https://claude.ai/chat/<uuid>` 만 받음. `dashboard.py state` 에 카드마다 목록 줄(주소 포함), `goto <key> <hwnd> <주소>`, `rename <key> <hwnd> [주소] <제목>`.
-- **한계**: 사이드바에서 그 프로젝트가 **접혀 있으면** 대화 화면에선 못 읽음(펼치지 않음) — 12-03 162·169 창. 그 창 사이드바에서 프로젝트를 한 번 펼치거나 프로젝트 페이지를 한 번 열면 그 뒤엔 기억된 목록이 남음. 사이드바엔 화면에 그려진 몇 개만 나옴(전체 목록 아님).
-- **시험**: `test_board_cards.py`(목록 정리·읽지 않음·5개, 목록 제목으로 맡김표 묶기·직접 읽은 기록 우선), `test_dashboard.py`(goto 는 claude.ai 대화 주소만, rename 주소 검사), 페이지 `node --check`. 실제 창 6개에서 읽기만 확인(167·2131·소연·Edge 내 Chrome 은 프로젝트 대화 3~4개, 162·169 는 접혀 있어 빈 목록). [가기]·목록 ✎ 실제 누르기는 교사 확인(매니저 다시 켜야 적용).
-- **12-03 15:50 교사 "대화목록이 그거 맞나? 아닌 것 같은데 … 왼쪽 사이드바의 서로 다른 대화들 중 위의 3개를 말했는데"(사이드바 '깃랩 관리' 프로젝트 아래 4개 스크린숏)**: 다시 읽어 보니 163 창은 스크린숏의 4개 그대로(`에이전트 프롬프트 실행`·`3D 공작소 신청자 관리 기능`·`작업 시작 절차 확인`·`GitLab 홈페이지 레포지토리 연결 확인`) — 만든 것이 교사가 말한 그 목록이 맞음. 어긋나 보인 까닭: ① 매니저를 아직 다시 켜지 않아 현황판엔 목록이 없었음(`dashboard.py state` 에 목록 줄 없음), ② 앞선 보고의 카드 예시를 실제로 읽은 것이 아니라 **여러 창 대화를 섞어 지어 냄**(164 실제는 `1 도덕 6단원 수행평가`·`웹제작 스킬 제안`) — 교훈: 보고 예시는 실제로 읽은 값으로. 덤으로 찾은 것: 답하는 중인 대화는 사이드바 제목 끝에 `실행 중` 이 붙음 → `읽지 않은 응답` 처럼 떼고 `running` → 카드에 `⏳`.
-- **관련 파일**: `chrome_profiles.py`(recent_chat_list·recent_chats·project_sidebar_chats·TextScanner·note_recent_chats·dashboard_card recents·goto_chat_from_dashboard·open_chat_in_tab·rename_chat_from_dashboard(url)), `dashboard.py`(goto·주소 검사·카드 목록·CLI).
-
-### ISSUE-048: 맡김표 ❗ 줄에서 바로 [맡기기] — 빈 창 → 새 대화 → 첫 메시지 → 대화 이름 (2026-12-03, ISSUE-046 남은 일 ①, 교사 선택)
-- **요청**: ISSUE-046 남은 일 중 교사가 첫째로 고름("맡김표 [맡기기] 단추"). 아무도 안 맡은 항목을 보고 → 어느 창이 비었는지 찾고 → 새 대화 → 첫 메시지 → 나중에 ✎ 로 이름 바꾸기를 손으로 하던 것을 한 번에.
-- **해결**:
-  - 현황판 맡김표 `❗` 줄과 '내가 할 일' `❗` 줄에 **[맡기기]**(`assign` 액션: 그룹·항목만 보냄) → 매니저 창이 앞으로 와서 `AssignDialog`: 맡길 창(`item_links.assign_candidates` — 빈 창·일 하나 끝난 창 > 끝나고 기다리는 창 > 이미 다른 항목을 맡은 창 > 질문으로 끝난 창, 답하는 중·보낸 뒤 대기·⏸ 는 뺌), 대화 이름(틀 `{항목} {별칭}`), 첫 메시지(틀 — "이 대화는 `{항목}` 하나만… 이미 누가 맡았으면 알려 주세요… 다른 일을 제안하지 말고"), **바로 보내기** 체크(기본 끔 = 입력칸에 넣어 두기만, 그 창을 앞에 둠 → 교사가 zip 첨부 후 보냄). 틀 자리: `{항목}` `{별칭}` `{별칭들}` `{별칭괄호}`. '틀로 저장' 을 켜면 고친 글을 그 항목·별칭 자리로 되돌려 그룹 틀(공유 설정 `group_assign`)에, 바로 보내기 선택도 그룹마다 기억.
-  - 실행 `run_assign`: `reach_project`(그룹 `시작 프롬프트`의 프로젝트 이름, 없으면 프로젝트 목록 맨 위) → `find_input` → `type_and_send(send=…)`(넣어 두기는 Enter 만 안 누름). 결과는 알림·현황판 결과 줄·`automation.log`.
-  - 뒤따라 보기 `check_pending_assign`(20초 읽기마다): 그 창에 대화 주소가 생기면 그 대화를 `chat_items` 에 `how=맡기기` 로 그 항목에 묶고(글에서 못 찾아도 유지), **첫 답이 끝난 뒤(또는 90초 뒤)** 손 안 쓸 때 `rename_chat_from_dashboard` 로 이름 바꿈 — claude.ai 가 첫 답 뒤 제목을 스스로 짓기 때문에 먼저 바꾸면 덮일 수 있어서. 이름이 다르면 3번까지 다시, 바뀐 이름이 3분 그대로면 끝. 기다림: 넣어 두기 1시간·보냄 15분 안에 대화가 안 생기면 그만, 창이 다른 대화로 가면 그만.
-  - 맡기는 중(주소 생기기 전)엔 맡김표 그 줄에 `⏳ 💬 창 '대화 이름' 첨부·보내기 기다림`, ❗ 는 사라짐. 같은 항목을 또 맡기려 하면 한 번 묻는다.
-  - Claude Code 용 `python dashboard.py assign <그룹> <항목>` — 확인 창만 띄움(창 고르기·보내기는 사람이).
-- **12-03 13시 교사 "현황판 맡김표? 없는데"**: 맡김표는 그룹에 항목이 있어야만 나오는데 공유 설정에 아무 그룹도 항목이 없었음(ISSUE-046 때 기능만 만들고 항목은 안 넣음). → 홈페이지 그룹에 수행평가 7개(`00_현황.md` 의 새로 만들기 시험 id + 과목 단원 별칭)와 저장소 `HomePage` 를 공유 설정에 넣음(바꾸기 전 `config.json.before-checklist.json`). 항목이 없는 그룹엔 현황판에 "맡김표 없음 — 그룹 오른쪽 클릭 → '맡김표 항목…'" 안내 줄. 넣은 직후 결과: ❗ math-3-2-5-perf(수학 무게) 하나, ⚠ mor-3-2-6-perf(T53·T58 둘 다 164).
-- **첫 실사용(12-03 13:16)**: 교사가 수학 무게(math-3-2-5-perf)를 168 에 넣어 두기로 맡기고 직접 보냄 → 13:16:34 이름 바꿈, 13:17:01 한 번 더(claude.ai 가 첫 답 뒤 제목을 다시 지어 덮은 것을 다시 맞춤 — 예상한 대로).
-- **다른 그룹도 현황판(12-03 교사: "이렇게 다른 프로젝트도 현황판을 만들어볼까?" → "저장소 연결만, 항목은 그때그때")**: 깃허브 → `my-skills`, 옵시디언 → `%USERPROFILE%\Documents\obsidian-vault` 를 공유 설정 `group_repos` 에. 투자는 작업판이 구글 문서(`TASKS_작업판.gdoc`)라 저장소로 못 읽어 연결 안 함(맡김표 항목을 넣으면 대화만으로는 됨). 작업표 읽기(`task_board.py`)를 다른 표에도 맞춤: 머리줄(`| 번호 | … | 상태 | 작업자 |`)로 상태·작업자 칸 자리를 찾음(옵시디언은 상태 뒤에 작업자 칸 — 예전엔 마지막 칸을 상태로 읽어 작업자 이름을 상태로 봤을 것), my-skills `등급·상태` 칸의 `P · ` 떼기, `병합` = 끝, 옵시디언 표 위치 `reports/작업관리/TASKS.md`·일지 `reports/작업관리/worklog/`, `진행 (1차: …)` 처럼 괄호 안이 이름이 아니면 주인으로 안 침(영문으로 시작하는 이름만).
-- **구글 문서 작업표(12-03 교사: "구글 문서도 읽고 싶은데 방법 없을까?" / ".env에 구글 드라이브 문서 접근할 수 있는 api가 있지 싶은데")**: 드라이브 데스크톱의 `.gdoc` 파일은 문서 ID 만 든 바로가기라 직접 열면 OSError(내용 없음). 중앙 .env 의 서비스 계정(`GOOGLE_SERVICE_ACCOUNT_FILE`)으로 Drive API `files/<ID>/export?mimeType=text/markdown` 을 부르면 표가 마크다운으로 나옴 — 처음엔 404(문서가 그 계정에 공유 안 됨) → 교사 승인 받아 투자 `TASKS_작업판` 을 서비스 계정에 **뷰어**로 공유(드라이브 커넥터) → 읽힘(일 39개, 진행·보고됨 주인 170·172·1714·1427·은정). 그룹 저장소 칸에 문서 주소(또는 `gdoc:<ID>`)를 적으면 `read_gdoc_board`(읽은 글은 메모리에만), 투자 그룹에 연결함. 커밋·일지가 없으니 주인은 상태 칸 `진행(이름)`·`작업자` 칸으로만. 같이 고친 것: 번호 `U1203-1` 꼴도 인식, 마크다운 이스케이프(`\_`·`\[`) 풀기, 머리줄에 `상태` 칸이 없는 표(투자 '잠긴 일', my-skills 상시 일 S1~S8)는 할 일에서 뺌. 투자 작업판의 T2("Claude Code에서 구글 문서(.gdoc)를 읽는 방법")도 이 방법이 답 — 반영은 투자 쪽 작업자가.
-- **시행착오**: Bash 의 python heredoc 으로 고칠 때 역슬래시가 반으로 줄어 정규식·`
-` 이 깨짐(문자열 안에 실제 줄바꿈이 들어가 문법 오류) → 역슬래시가 든 줄은 Edit 도구나 `chr(92)` 로 고치고 py_compile 로 확인.
-- **안 한 것·한계**: 대화 이름 바꾸기 확인은 창 제목으로만(사이드바 이름은 안 봄). '맡기는 중' 기억은 메모리에만(매니저를 다시 켜면 잊음 — 대화가 이미 시작됐으면 첫 메시지의 항목 글자로 맡김표에 잡힘). 실제 claude.ai 화면에서 넣어 두기·보내기·자동 이름 바꾸기는 아직 안 해 봄(교사 확인, 매니저 다시 켜야 적용).
-- **시험**: `test_item_links.py`(틀 채우기·창 고르기 순서), `test_board_cards.py`(⏳ 표시·❗ 의 맡기기 정보, 주소 생기면 묶고 이름 바꾸기, 답하는 중엔 기다림·3번 넘으면 그만, 맡기기로 묶은 대화 유지), `test_dashboard.py`(assign 액션은 그룹·항목이 있어야), 페이지 스크립트 `node --check`. 전체 146 통과, 실패 5개는 이전부터(ISSUE-046 참고).
-- **관련 파일**: `chrome_profiles.py`(AssignDialog·assign_windows·assign_item·run_assign·check_pending_assign·save_chat_items, type_and_send 의 send), `item_links.py`(fill·assign_candidates·ASSIGN_NAME/MESSAGE), `dashboard.py`(assign 액션·[맡기기] 단추·CLI).
-
 ### ISSUE-047: 비정상 종료 뒤 '페이지를 복원하시겠습니까?' — 복구 자동 누르기 + 열고 최근 대화로 이어 가기 (2026-12-03, 교사 요청)
+- **상태**: 🔵 진행 중 (12-19 정리: 남김 — 그냥 열기 시 최근 대화 이동 교사 선택 대기)
 - **요청**: "실패한 애들은 새롭게 크롬 창 열었는데 이전에 잘못 종료돼 가지고 165 창처럼 크롬 첫 화면 + 복구 대기 떠 있는 상황인데 복구 자동으로 눌러 주면 좋겠네. 보통 이전 클로드가 뜨긴 할 텐데, 자동으로 해당 프로젝트 가장 최근 대화로 가면 좋긴 한데".
 - **원인**: Chrome 이 제대로 안 꺼진 뒤(PC 재시작·강제 종료 — 매니저의 닫기는 WM_CLOSE 라 정상 종료) 프로필을 열면 '새 탭' + 작은 창 '페이지를 복원하시겠습니까? / Chrome이 제대로 종료되지 않았습니다 [복구][취소]'. `열고 최근 대화로`(ISSUE-045)는 새 창이 30초 안에 claude.ai 주소가 되길 기다리다 '새 탭' 이라 "준비되지 않아 건너뜀".
 - **UI 구조(12-03 165 창에서 읽음)**: 작은 창은 브라우저 창에 딸린(GW_OWNER) 최상위 창 `Chrome_WidgetWin_1`, 창 제목이 `페이지를 복원하시겠습니까?`(영문 `Restore pages?`), 안에 `ButtonControl '복구'`(MdTextButton)·'취소'·'닫기'. → 창 제목만으로 싸게 찾고, 찾았을 때만 UIA.
@@ -824,6 +331,7 @@
 - **관련 파일**: `chrome_profiles.py`(restore_bubbles·click_restore·switch_to_claude_tab·has_claude_tab·check_restore_bubbles·finish_project_start_mode).
 
 ### ISSUE-046: 어느 창에 무슨 일을 맡겼는지 헷갈림·중복 — 현황판에 저장소 작업표·맡김표 (2026-12-03, 교사 요청)
+- **상태**: 🔵 진행 중 (12-19 정리: 남김 — ④ 기록 뒤처진 창 알리기 등 남음)
 - **요청(말 그대로)**: "어떤 수행평가 제작을 맡겼는지 헷갈린다. 중복도 되는 것 같고 어떻게 개선하지? … 같은 깃랩 레포지토리를 공유하므로 작업을 시작할 때 어떤 곳에 나는 뭘 한다~ 적어 놓고 다른 작업자는 그걸 보고 안 하는 방법, 두 번째는 우리가 작업을 잘 나눠서 맡기는 방법, 대화를 알맞게 열어 주거나, 대화 내용을 잘 요약하여 현황판에 기록하거나…" → 홈페이지 그룹 창들을 같이 본 뒤 "그래도 현황판이 있었으면 한다. **요약을 안 하는 방향이 좋은 것 같다.** 맡기면서 채팅방 이름을 지정하는 것도 보완책이 되고… 프로젝트 안에 여러 대화 목록이 있는데 이것도 관리할 수 있게 되면 좋을 것 같다".
 - **본 것(12-03 09:40)**: 첫 번째 방법(시작할 때 적기)은 홈페이지 저장소 `docs/TASKS.md` 로 이미 돌고 있었음(작업자가 T 번호를 잡고 커밋 제목 `[claude-web-167] T54 …`, 일지 `docs/worklog/claude-web-167-T54.md`). 헷갈린 까닭은 ① 대화마다 같은 zip(시험 7개 목록)을 받아 하나 끝나면 **자기 목록에서 다음 시험을 제안**(167 이 164 가 이미 T58 로 다시 만든 도덕 6단원 T53 을 "이어받을까요?") ② 교사는 "세 번째를 먼저"처럼 번호로 기억에 의지 ③ 현황판 카드에는 작업 번호가 없고 대화 제목도 대부분 비어 있음. 7개 중 수학 무게(`math-3-2-5-perf`)는 아무도 안 맡았고, 도덕 6단원은 T53·T58 두 번호가 열려 있었음.
 - **방향(교사와 정함)**: 기록 원본은 **저장소 작업표 한 곳**, 현황판은 그것을 비춰 보이기만(대화 요약·Gemini 안 씀 — 두 곳에 적으면 다시 어긋나고 학생 정보 위험). 맡길 때 대화 이름을 정해 두기.
@@ -842,163 +350,15 @@
 - **참고**: `test_chrome_profiles_ui.py` 4개·`test_config_path.py` 1개는 이 변경 전부터 실패(3초 대기 실행 ISSUE-042 등 뒤로 시험이 안 따라옴) — 따로 고칠 일. 시험은 매니저와 같은 Python 3.11 + `QT_QPA_PLATFORM=offscreen` 으로.
 - **관련 파일**: `task_board.py`, `item_links.py`, `chrome_profiles.py`(TaskBoardReader·board_card_extras·note_chat_items·그룹 메뉴), `dashboard.py`(맡김표·📋), `../classmanage-semester-grading/scripts/assess_pack.py`.
 
-### ISSUE-045: 일괄 열기 + 프로젝트 최근 대화 들어가기를 한 번에 (2026-12-03, 교사 요청)
-- **요청**: "일괄 열고 클로드 프로젝트 중 가장 최근 대화(왼쪽 사이드바 프로젝트의 맨 위) 열기가 한 번에 되는 기능".
-- **있던 것의 한계**: '저장 프로젝트 최근 대화로 열기 + 탭 정리'(ISSUE-026 무렵)는 저장 프로젝트 ID 가 있는 프로필만, 늘 새 창, 다른 탭 닫기까지 함.
-- **해결**: **열고 최근 대화로** — `열기 ▾`, 프로필 우클릭, 여러 개 고른 우클릭, 그룹 우클릭(`이 그룹 열고 최근 대화로`). 확인 한 번 → claude.ai 창이 이미 열린 프로필은 그 창, 없으면 새 창(저장 프로젝트 있으면 그 프로젝트, 없으면 `claude.ai/projects`) → 창이 준비되면(6초 뒤부터 2초마다, 최대 30초) `enter_project_chat("top", close_other_tabs=False, project_name="")` 로 모두 대화 목록 맨 위로. 프로젝트 페이지가 아니면 `reach_project` 가 저장 프로젝트 → 프로젝트 목록 맨 위(최근에 쓴 프로젝트)로 들어감. 탭은 닫지 않음. 기존 시작 모드와 마무리 함수(`finish_project_start_mode`)를 같이 씀(`project_start_opts`).
-- **한계**: '최근 대화'는 프로젝트 대화 목록의 맨 위 = 그 프로젝트에서 가장 최근. 프로젝트 밖 대화(사이드바 '최근 항목'에만 있는 것)는 대상이 아님.
-- **확인**: `test_open_and_enter_recent_uses_open_windows_and_launches_rest`(열린 창 재사용·새 창 주소·마무리 호출 인자). 실제 화면 확인은 교사.
-
 ### ISSUE-044: 모니터 2개에서 일괄 닫기가 한쪽 모니터 창만 닫는 것 같음 (2026-12-03, 교사 보고)
+- **상태**: 🔵 진행 중 (12-19 정리: 남김 — 재현 못 함·재발 기록 대기)
 - **증상**: 이 PC 는 모니터 2개, Windows 설정 '작업 표시줄 앱 표시 = 창이 열려 있는 작업 표시줄'. 일괄 닫기 때 한쪽 모니터 쪽만 닫히는 것 같다고 함.
 - **조사**: 닫기는 작업 표시줄과 무관 — `chrome_windows()`(EnumWindows) 로 찾은 창에 `WM_CLOSE` 를 보낸다. 모니터로 거르는 코드 없음. 그때 이 PC 창 9개 모두 프로필로 제대로 인식됨(오른쪽 모니터 8개는 모두 '새 탭' + '페이지를 복원하시겠습니까?' 풍선 = 비정상 종료 뒤 다시 열린 창). 시험용 Chrome(별도 user-data-dir)을 오른쪽 모니터에 띄워 닫기 → 닫힘, 복원 풍선을 강제로 띄운 상태에서도 닫힘. **재현 못 함.** 남은 의심: 트리에서 그룹·프로필을 고른 상태라 '고른 프로필 창 닫기'만 됐거나, 작성 중 글 때문에 '사이트에서 나가시겠습니까?'가 떠 멈춘 창.
 - **조치**: 일괄 닫기 4초 뒤 남은 창을 확인해 상태 표시줄에 `이름 [모니터 N] — '확인 창 제목'` 으로 알리고, 진단 기록(`diagnostics/events.jsonl`)에 `bulk_close_check`(보낸 창·남은 창의 모니터, 떠 있는 확인 창 제목)를 남긴다(`report_unclosed`, `monitor_of`, `owned_popup_titles`). 다시 일어나면 이 기록으로 원인을 가린다.
 - **확인**: `test_report_unclosed_windows`. 실제 재발 기록 대기.
 
-### ISSUE-043: 로그인 이메일이 맞지 않는 Edge 프로필의 계정(이메일)을 바꿀 수 없음 (2026-12-03, 교사 보고)
-- **증상**: Edge 프로필 중 브라우저에 로그인된 이메일이 실제 쓰는 계정(Claude 등)과 다른 것이 있어 이메일을 바꾸려 했으나 메뉴가 없었다.
-- **원인**: ISSUE-033 의 '계정 연결'은 로그인 안 한 프로필(sid == 폴더 키)에만 메뉴가 뜨고, `apply_links` 도 그런 프로필에만 연결을 붙였다. 로그인 이메일이 있으면 `Local State` 의 이메일이 그대로 sid 가 됐다.
-- **1차(잘못 이해)**: 이 PC `profile_links.json` 에 적게 했더니 교사: "로컬마다 새로 설정하면 혼선. 이메일(Claude 계정) 기준 하나로 맞춰야" → 공유 설정으로 바꿈.
-- **해결**: 계정 기준은 **Claude 계정 이메일 하나**. 로그인된 프로필 우클릭 → **Claude 계정(이메일) 바꾸기…** 는 OneDrive 공유 `config.json` 의 `account_links` `{브라우저 로그인 sid: Claude 이메일}` 에 적는다. 로그인 이메일은 어느 PC 에서나 같으므로 폴더 이름이 달라도 모든 PC 가 같은 계정으로 맞춰지고, 켜 둔 다른 PC 도 5초 안에 받아들인다(`adopt_config` 에서 다시 적용). 원래 로그인 sid 는 `own_sid` 에 남아 해제(또는 빈칸)하면 돌아간다. 트리 이름의 이메일 자리에 `🔗 Claude 이메일`, 툴팁에 로그인 이메일. 이 PC 다른 프로필이 이미 쓰는 계정이면 막는다.
-- **'이 PC에 없음' 회색 행(같은 날 교사 보고)**: 다른 PC 계정 행은 우클릭해도 그룹 메뉴만 떠 이메일을 못 바꿨다. → 회색 행 우클릭 = **Claude 계정(이메일) 정하기…** / **공유 설정에서 이 항목 지우기…**. 로그인 이메일 행(`edge:acct:…`)은 공유 `account_links` 에 적고(이미 바꾼 행이면 원래 로그인 sid 를 찾아 고침) 공유본의 그 sid 를 새 sid 로 바꾼다(`rename_foreign_sid` — 그룹·시작 주소·작업·쿼터·태그 등). 폴더 이름만 남은 행(`계정 확인 필요`)은 연결 표 없이 sid 만 바꾼다. 새 sid 가 이 PC 프로필 계정이면 회색 행은 없어지고 이 PC 프로필 설정이 우선(예: 옛 `edge:애플` 행 → 이 PC 네이버 프로필로 합치기).
-- **PC 마다 다른 Edge(MS) 계정 → 같은 Claude 계정**(교사 질문): `account_links` 는 Edge 로그인 계정마다 한 줄이라 여러 줄이 같은 Claude 이메일을 가리켜도 된다(N:1). 이 PC 프로필은 우클릭으로, 저 PC 의 Edge 는 회색 행 우클릭으로(또는 저 PC 에서 자기 프로필 우클릭으로) 같은 Claude 이메일을 적으면 두 PC 모두 그 계정 하나로 합쳐짐(`test_two_pcs_different_edge_logins_same_claude_account`). 어느 회색 행이 저 PC 의 그 Edge 인지는 행에 보이는 로그인 이메일로 구분. 백로그: claude.ai 화면에서 로그인한 Claude 이메일을 읽어 자동 연결.
-- **로그인 안 한 프로필**은 PC 마다 폴더가 달라 공유할 기준이 없어 예전처럼 이 PC `profile_links.json` 에만(ISSUE-033). 모든 PC 에서 맞추려면 브라우저에 로그인하는 것을 권함.
-- **확인**: `test_apply_links_shared_account_links_for_signed_in`, `test_change_claude_email_of_signed_in_profile_is_shared`(다른 폴더 이름 PC 에서 같은 계정·그룹), `test_other_pc_account_link_is_adopted` 통과. UI 시험 쿼터 2개 실패는 변경 전에도 같음. 실제 앱 확인은 교사(매니저 다시 켜야 적용, 다른 PC 도 pull 후 다시 켜야 함).
-- **관련 파일**: `config_merge.py`(`apply_links`), `chrome_profiles.py`(`linked_account`, `ask_profile_link`, `relink_profile`, `adopt_config`, `profile_display_name`, 우클릭 메뉴)
-
-### ISSUE-042: 다른 탭이 보이는 창도 — 손 안 대면(3초) 탭 바꿔 실행하고 되돌리기 + 이름 바꾸기 안전장치 (2026-12-02, 교사 요청)
-- **증상**: 168 창에 현황판을 띄워 두어 그 창의 보이는 탭이 현황판 → 대화 이름 바꾸기·최근 대화로 들어가기가 '대화(/chat/) 창이 아님'으로 못 함. 교사: "다른 탭 열었을 때 내가 조작 없다면(3초 이상) 탭 바꿔서 실행하고 다시 돌려놓는 것도 기능으로".
-- **해결**: `run_in_claude_tab(hwnd, fn, need)` — 보이는 탭이 need 주소(`claude.ai/chat/`, 들어가기는 `claude.ai`)가 아니면 그 창의 Claude 탭을 차례로 골라 맞는 탭에서 fn() → **원래 탭으로 되돌리고 쓰던 창을 다시 앞으로**(keep_foreground). 매니저 `when_idle()` 이 키보드·마우스를 `TYPING_IDLE`(3초) 안 쓸 때까지 1초마다 보고(최대 1분, 화면 안 멈춤) 실행 — 현황판 ✎·[최근 대화로]·`dashboard.py rename/enter` 에 적용. 결과 줄에 '3초 안 쓰면 시작' → 결과.
-- **사고 날 뻔한 것(실제 화면 시험)**: 168 은 단추 낱말이 `<제목>, **채팅** 이름 바꾸기`(167 은 `세션`)라 못 찾고, 대신 `…에 대한 더 많은 옵션` 첫 것 = **프로젝트 '홈페이지' 메뉴(고정 해제·세부사항 수정·보관·삭제)**를 열어 둔 채 실패함(아무것도 누르지 않음, Esc 로 닫음). → `RENAME_BTN_RE` 로 `<제목>, … 이름 바꾸기` 모두 인식, 옵션 단추는 **지금 제목(이름 바꾸기 단추나 창 제목)과 맞을 때만**, 제목을 모르면 정확히 '옵션 더보기' 류만. 메뉴를 연 뒤 실패하면 Esc. 입력칸도 지금 제목이 든 칸에만(ISSUE-041).
-- **확인**: `test_run_in_claude_tab_switches_and_restores`, `test_pick_rename_buttons_new_claude_labels`(채팅/세션, 프로젝트 메뉴 안 고름). 실제: 167·168 이름 바꾸기 성공, 168 은 현황판 탭 → 대화 탭 → 이름 바꿈 → 현황판 탭으로 복귀 확인.
-
-### ISSUE-041: 자동화·일괄 입력 메뉴가 헷갈림 + 현황판 단추 결과가 안 보임 + 최근 대화로 들어가기 (2026-12-02, 교사 요청)
-- **증상**: ① 교사 "자동화와 일괄 입력 메뉴가 헷갈린다" — '자동화 ▾' 에도 ① 새 채팅·② 계속·③ 추천대로·✨ 가 그대로 겹쳐 있었고 설정·지침·현황판이 한 줄로 섞여 있었음. ② Claude Code 가 `dashboard.py rename` 으로 대화 이름을 보냈으나(ok) 제목이 그대로 — 결과가 트레이 알림으로만 나가 확인할 길이 없었음. ③ 교사 "작업 프로젝트의 최신 대화로 들어가서 읽어 오면 좋겠다" — 일시 중지·새 창은 대화가 아니라 읽을 게 없음.
-- **해결**: ① 툴바 '일괄 입력 ▾' → **💬 보내기 ▾**(글을 보내는 일만), '자동화 ▾' → **🛠 도구 ▾**(글을 안 보내는 일, 하위 메뉴 📊·↪·✎·📄·👷·⚙). 겹친 진행 항목은 💬 에만. ② 매니저 `dashboard_note()` 가 현황판 단추(rename·enter) 처리 결과를 메모리에 20개까지 남겨 state `log` 로 보냄 → 현황판 '내가 할 일' 아래 회색 줄, `dashboard.py state` 의 '처리:' 줄, `rename`/`enter` 명령은 결과를 20초까지 기다려 출력. ③ 현황판 액션 `enter`(카드 **[최근 대화로]**, `dashboard.py enter <key> <hwnd>`) → 그 창 하나만 `enter_project_chat("top", project_name="")`(다른 탭은 안 닫음). 들어가면 20초 읽기가 대화를 읽어 카드·`chat` 에 나온다.
-- **원칙**: 사람이(또는 사람이 시킨 Claude Code 가) 누른 단추일 때만 창을 앞으로 가져옴 — 무인 자동 이동은 하지 않음(창 전환 원칙). 메시지 보내기는 여전히 매니저 창 확인.
-- **확인**: `test_enter_action_is_queued`, 페이지 스크립트 `node --check`. 
-- **이름 바꾸기 실패 원인(결과 줄로 바로 확인됨)**: `옵션(...) 단추를 찾지 못함` — 2026-12 claude.ai 가 단추 이름을 바꿈: 머리글에 **`<제목>, 세션 이름 바꾸기`** 단추가 생기고 옵션은 **`<제목>에 대한 더 많은 옵션`**(사이드바에도 같은 이름). `pick_rename_buttons()` 로 머리글 이름 바꾸기 단추(없으면 지금 제목과 맞는 마지막 옵션 단추)를 고르고, **지금 제목이 든 입력칸에만** 붙여 넣은 뒤(못 찾으면 Esc 하고 실패 — 예전엔 첫 입력칸에 넣어 채팅 입력칸에 쓰고 Enter 로 보낼 위험이 있었음) 단추 이름으로 바뀐 것까지 확인. 같은 `rename_claude_chat` 정의가 파일에 두 번 있던 것도 하나로(`test_pick_rename_buttons_new_claude_labels`).
-
-### ISSUE-040: 현황판을 같은 PC 의 Claude Code 도 쓰기 — 주소 파일 + 작은 명령 (2026-12-02, 교사 요청)
-- **증상**: 교사가 "현황판도 클로드 코드로 만든 건데 포트를 읽으면 되지 않나" — Claude Code 가 맡긴 대화(예: 수행평가 HTML 제작) 진행을 보고 대화 제목을 붙이려 했으나, 열쇠(`?t=`)가 매니저 메모리에만 있어 `/api/state` 가 403.
-- **해결**: `DashboardServer(port, info_path=INFO_PATH)` 가 켤 때 `{url, port, token, pid, started}` 를 `%LOCALAPPDATA%\my-skills\util-chrome-profiles\dashboard.json`(이 PC 로컬, OneDrive 아님 — 열쇠가 다른 PC 로 퍼지지 않게)에 적고, 끌 때 자기 열쇠일 때만 지움. `python dashboard.py state`(카드: 이름·작업자·대화 제목·상태·key·hwnd) / `state --json` / `chat <hwnd>` / `rename <key> <hwnd> <제목>`(현황판 ✎ 와 같은 대기열 → 매니저가 claude.ai 제목까지 바꿈).
-- **원칙**: 같은 Windows 사용자 프로그램만 읽는 곳 — 그 정도 프로그램은 원래 매니저 창도 다룰 수 있어 새 위험은 작음. 메시지 보내기(추천 실행)는 여전히 매니저 창 확인을 거침. 대화 내용에 학생 정보가 있을 수 있으니 Claude Code 는 읽은 내용을 저장소·메모리에 옮기지 않는다.
-- **적용**: 매니저를 **다시 켠 뒤** `현황판 열기` 를 한 번 눌러야 파일이 생긴다(현황판 서버는 처음 열 때 켜짐).
-- **확인**: `test_info_file_written_on_start_and_removed_on_stop`, `test_stop_keeps_info_file_of_another_manager`.
-
-### ISSUE-039: 일시 중지 일괄 닫기 때 '답 받음/중단됨' 기억 → 풀리면 중단된 것만 바로 이어서 (2026-12-02, 교사 아이디어)
-- **해결**: `⏸ 일시 중지된 창만 닫기` 직전에 창마다 `close_state`(답하는 중이었거나 내가 보낸 뒤 답이 없으면 **중단됨**, 질문으로 끝나면 **질문**, 아니면 **답 받음**, 못 읽었으면 **모름**)를 읽어 확인 창 이름 옆에 보여 주고, 닫으면 공유 설정 `closed_states[sid]`(상태·대화 주소·제목·마지막 답 120자·시각)에 적음(한 계정 창이 여럿이면 '중단됨' 우선). 풀린 뒤 `열기 ▾ → 대기 없는 계정 일괄 열기` 확인 창에 상태가 보이고(중단됨 먼저) **열고 중단된 N개는 이어서** / **열기만** 고름. 이어서를 고르면 닫을 때 대화 주소로 열고 `pending_continue` 에 3분 기한으로 적어 두었다가, 다시 뜬 창을 20초 읽기가 읽으면 `run_group_mode("continue", [창], quiet=True)`(그 대화에서 '계속'·'다시 시도' 단추, 없으면 그룹 '이어서 할 말' 또는 '다음')를 한 번 보내고 결과 알림. 기한이 지나면 알리고 치움. 현황판: 닫힌 카드에 '⏹ 닫을 때 …', 중단됨이고 일시 중지가 풀렸으면 [열고 이어서] 단추·내가 할 일 줄.
-- **원칙**: 사람이 '열고 이어서'를 고른 계정에만 한 번 보냄(무인 반복 아님, ISSUE-013).
-- **확인**: `test_close_state_classification`, `test_paused_close_remembers_state_and_resumes_interrupted`, 기존 열기 시험은 단추 이름('열기만')에 맞춤. 실제 화면 확인 필요.
-
-### ISSUE-038: 현황판 카드를 누르면 최근 대화 전체 펼치기 (2026-12-01, 교사 요청)
-- **해결**: 열린 창 카드를 누르면 카드 안에 대화 칸이 펼쳐져 읽어 둔 최근 메시지 전체(나/Claude, 줄바꿈 그대로)를 보여 줌, 다시 누르면 접힘. 매니저는 2초마다 `dashboard_chats()`(20초 읽기로 이미 읽은 `replies`, 메모리에만)를 `DashboardServer.set_chats` 로 넘기고, 페이지는 펼친 카드만 `/api/chat?hwnd=` 로 받아 감(모든 카드 전문을 3초마다 보내지 않게). 3초마다 다시 그려도 펼침·읽던 위치 유지, 처음 펼치면 맨 아래(가장 최근), 맨 아래를 보고 있으면 새 답이 와도 따라감.
-- **한계**: 매니저가 읽는 건 claude.ai 화면 아래쪽 메시지 몇 개라 대화 처음부터는 아님. 아주 긴 답이 다 읽히는지는 실제 화면 확인 필요.
-- **확인**: `test_chat_endpoint_returns_one_window_conversation`, `test_dashboard_state_cards_todo_and_actions`(dashboard_chats), 페이지 스크립트 `node --check`.
-
-### ISSUE-037: 대화를 읽고 요약한 제목 제안 — Google AI Studio 무료 키(Gemini flash) (2026-12-01, 교사 선택)
-- **결정**: NotebookLM(공식 API 없음)·Gemini CLI(느림) 대신 Gemini REST API 를 표준 라이브러리로 직접 호출(`chat_summary.py`). 키·모델 순서는 util-notebooklm 과 같게(`UTIL_CHROME_PROFILES__GEMINI_API_KEY` → `GEMINI_API_KEY` → `GEMINI_API_KEY_FROM_VAULT_NOTE`, flash 계열, 404·429·5xx 면 다음 모델).
-- **개인정보**: 무료 등급은 보낸 글을 구글이 서비스 개선에 쓸 수 있음 → 그룹 우클릭 `대화 요약 제목 허용 (Gemini로 보냄)` 을 켠 그룹만(기본 꺼짐, 켤 때 경고 확인, 공유 설정 `summary_groups`, 그룹 이름 바꾸면 따라감). 보내기 전 이메일·전화번호·주민번호 꼴 가림, 최근 메시지 6개·2000자까지만. 받은 제목은 제안만 — 사람이 확인하고 바꿈.
-- **쓰는 곳**: 이름 바꾸기 입력 칸의 미리 채움(`suggest_chat_title`, 허용 안 됐거나 실패하면 지금 이름), 현황판 카드 🪄 → 뒤 스레드에서 받아 '🪄 제안: …' [적용]/[버리기](`request_title_suggestion`, `title_suggestions` 메모리에만).
-- **확인**: `test_chat_summary.py`(가리기·줄이기·모델 넘기기·까닭), `test_summary_title_only_for_allowed_groups`. 개인정보 없는 가짜 대화로 실제 호출 1회 성공(2026-12-01, 첫 모델).
-- **한계**: 매니저가 읽는 글은 화면 아래 최근 메시지 몇 개라 '최근 흐름' 기준 제목.
-
-### ISSUE-036: 현황판 카드에 대화 제목 + 거기서 고치면 claude.ai 에도 (2026-12-01, 교사 요청)
-- **해결**: 카드에 '💬 대화 제목'(대화 창일 때만) + ✎ 단추. 대화 창인지는 20초 읽기(TextScanner)가 읽은 주소를 창 상태 `chat_url` 에 남겨 판단(현황판 갱신 때 주소창을 다시 읽지 않음), 제목은 창 제목에서(`chat_title_from_window`). ✎ → 새 이름 입력 → 서버 대기열 `rename`(빈칸 정리·120자까지) → 매니저가 `rename_chat_from_dashboard` = `rename_claude_chat`(그 창이 앞으로 나옴) + 계정별 대화 목록 이름 맞춤 + 결과 알림.
-- **확인**: `test_rename_action_carries_cleaned_title`, `test_dashboard_state_cards_todo_and_actions`. 실제 화면 확인 필요.
-
-### ISSUE-035: 지금 대화 이름을 내가 정한 이름으로 바꾸기 (2026-12-01, 교사 요청)
-- **요청**: 대화 중인 채팅창 이름을 내가 지정한 것으로 바꾸기. 나중에는 대화를 읽고 요약한 내용 등으로.
-- **해결**: 미리보기 우클릭 `지금 대화 이름 바꾸기…`(여러 창이면 `대화 이름 하나씩 바꾸기…`), 자동화 ▾ `지금 대화 이름 바꾸기(직접 적기)…`. claude.ai 대화(/chat/) 창마다 지금 이름을 미리 채운 입력 칸을 띄우고(취소 = 그 창 건너뜀), 기존 `rename_claude_chat`(옵션 … → 이름 바꾸기)으로 바꾼다. 계정별 대화 목록에 같은 대화가 있으면 그 이름도 맞춘다(`rename_saved_chat`). 창 제목에서 대화 이름 떼기는 `chat_title_from_window` 하나로.
-- **남은 것**: 요약으로 이름 붙이기 — 입력 칸에 미리 넣는 말은 `Manager.suggest_chat_title(hwnd)` 한 곳에서 정한다. 대화 본문은 `read_messages(hwnd)`/`self.replies[hwnd]["chat"]` 로 읽을 수 있으니, 요약 방법(규칙 기반·다른 AI 호출 등)을 정하면 여기만 바꾸면 된다. `rename_claude_chat` 이 831줄·1267줄 두 번 정의돼 있음(뒤의 것이 쓰임) — 정리 필요.
-- **확인**: `test_rename_current_chat_to_my_title`. 실제 claude.ai 화면 확인 필요(이름 바꾸기 메뉴 이름이 바뀌면 `RENAME_MENU_NAMES`).
-- **관련 파일**: `chrome_profiles.py` (`rename_current_chats`, `suggest_chat_title`, `rename_saved_chat`, `chat_title_from_window`)
-
-### ISSUE-034: 대화 이름으로 들어가기·대화 이름 읽기 + 알림 모아 띄우기 (2026-12-01, 교사 요청)
-- **요청**: 지정한 채팅 대화 이름으로 바로 들어가거나 대화 이름을 읽어 오면 좋겠다. 알림이 한꺼번에 많이 뜰 때는 한 번만 모아서.
-- **대화**: 트리 우클릭 → **대화로 들어가기**(계정별 대화 목록에 저장된 대화 + '대화 이름으로 찾아 들어가기…'). 대화 목록 창에 '고른 대화 열기'(더블클릭). 주소 없이 이름만 적은 대화는 그 계정의 열린 claude.ai 창에서 이름으로 찾는다(똑같은 이름 우선, 없으면 이름이 들어 있는 것) — 왼쪽 최근 항목·프로젝트 대화 목록·지금 보는 대화(창 제목). 찾은 주소는 목록에 붙여 다음엔 바로 연다. 못 찾으면 그 계정으로 `claude.ai/recents` 를 열어 줄지 묻는다. 여는 방식은 기존과 같음(열린 창이 있으면 새 탭, 없으면 새 창). '열린 창에서 대화 가져오기'도 프로젝트 페이지뿐 아니라 최근 항목·지금 대화까지 읽는다(`collect_project_chat_links(include_navigation=True)`, `Manager.read_open_chats`).
-- **알림**: 트레이 알림·마우스 옆 팝업·삐 소리·답변 미니 팝업을 모두 `notify`/`notify_reply` 로 보내 1.5초 모았다가 띄운다. 1개면 예전 그대로, 여러 개면 '🔔 알림 N개'(최대 8줄 + 외 N개) 한 번, 소리도 한 번, 답변은 '💬 답변 N개' 목록(누르면 가장 최근 답변 창).
-- **확인**: `test_many_notices_are_shown_once`, `test_open_chat_by_name_uses_saved_or_open_window_chats`, 기존 답변 팝업 시험은 모아 띄우기에 맞춤. 실제 Chrome 에서 왼쪽 최근 항목이 접혀 있을 때 읽히는지는 확인 필요.
-- **관련 파일**: `chrome_profiles.py` (`notify`, `flush_notices`, `read_open_chats`, `find_chat_url`, `open_chat_by_title`, `ask_open_chat`, `AccountChatListsDialog.open_item`)
-
-### ISSUE-033: 다른 PC 가 그룹 배치를 통째로 덮어씀 + 로그인 안 한 프로필 계정 연결 (2026-12-01, 교사 보고)
-- **증상**: 이 PC 의 그룹 나눔(깃허브 9·홈페이지 6·옵시디언 2·투자 5)이 다른 PC 의 것으로 바뀌어 대부분 미분류가 됨. 이 PC 의 `config.json.local.bak`(11/30)으로 그룹 소속만 손으로 되돌림(복구 직전 공유본은 OneDrive 폴더 `config.json.before-restore-20261201-173044.bak`).
-- **원인**: 계정 키(이메일 sid)는 문제없었다. 매니저는 켤 때 읽은 설정을 메모리에 들고 있다가 `save()` 때 파일 전체를 덮어써서, 오래 켜 둔 PC 가 저장(끌 때 포함)하면 다른 PC 의 변경이 사라졌다(마지막에 저장한 쪽이 이김). 로그인 안 한 프로필(Edge `Profile 1`, `애플` 등)은 폴더 이름으로 저장돼 PC 가 바뀌면 맞지 않았다(ISSUE-008 남은 것).
-- **해결**: ① `config_merge.py` — 저장 직전 파일을 다시 읽어 3-way 병합(마지막으로 읽은 파일 `cfg_base` · 이 PC 값 · 지금 파일). 이 PC 가 안 바꾼 값은 파일 쪽을 따르고, 그룹은 계정마다 비교. 이 PC 에 새로 보여 미분류에 들어간 계정은 다른 PC 가 정한 그룹을 따른다. 5초마다 파일 시각을 보고 다른 PC 변경을 화면에 들임(`sync_config_from_disk`·`adopt_config`·`rebuild_tree`). 열 너비는 PC 마다 다를 수 있어 사용자가 바꿨을 때만 저장(두 PC 가 번갈아 쓰지 않게). ② 로그인 안 한 프로필에 ❓ 아이콘, 우클릭 '계정 연결…' 로 아이디를 받아 `edge:acct:아이디` sid 로 저장 → 공유본에서 그 아이디가 있던 그룹으로 옮김. 연결은 이 PC `profile_links.json`(로컬). 옛 폴더 이름으로 적힌 태그·프로젝트 ID 등은 새 이름으로 옮기되, 공유본에 새 이름 값이 있으면 그쪽 우선.
-- **확인**: `test_config_merge.py`(병합 규칙·연결), `test_chrome_profiles_ui.py` 의 오래 켠 PC 저장·다른 PC 변경 받아들이기·계정 연결/해제 시험 통과. 남은 실패 4개(쿼터 표시 2·`test_config_path` 1·엿보기 1)는 변경 전 커밋에서도 같은 실패.
-- **남은 것**: 다른 PC 들이 최신 코드를 pull 하고 매니저를 다시 켜야 적용됨(옛 코드가 켜져 있으면 여전히 통째로 덮어씀). 두 PC 동시 사용 실제 확인. Claude 화면에서 로그인 이메일 자동 인식은 화면에서 안정적으로 읽히는지 시험 뒤(백로그).
-- **관련 파일**: `config_merge.py`, `chrome_profiles.py` (`write_config`, `sync_config_from_disk`, `adopt_config`, `rebuild_tree`, `needs_link`, `relink_profile`)
-
-### ISSUE-032: 계정별 코덱스 수치와 대화 목록 (2026-12-01, 교사 요청)
-- **상태**: 🟡 로컬 코드 반영. 앱 재실행 후 우클릭 입력·표시와 열린 프로젝트 대화 가져오기 확인 필요.
-- **코덱스 수치**: 계정 우클릭 메뉴에서 0~100 수치를 입력한다. 코덱스 열은 `수치 · MM/DD HH시` 순서로 보이며, 갱신 날짜가 지나면 날짜만 지우고 수치는 유지한다. 기존 Alt+클릭 일시 중지 날짜와 날짜 직접 수정은 유지한다. 계정 설정은 SID 기준으로 OneDrive `config.json`에 저장한다.
-- **대화 목록**: 프로필·메모 계정마다 목록 이름과 대화 항목을 여러 개 저장한다. 항목은 직접 적거나, 그 계정의 열린 Claude 프로젝트 페이지에서 보이는 대화 제목·주소를 가져올 수 있다. UIA 읽기는 창·탭을 전환하지 않고 제목과 링크만 읽는다.
-- **교사 PC 확인**: 계정 우클릭 → 코덱스 수치 입력 후 0, 100 및 날짜 병기 표시 확인. 대화 목록에서 목록 2개 생성·수동 대화 추가, 프로젝트 페이지에서 가져오기 후 저장·재실행해 항목 유지 확인.
-- **관련 파일**: `chrome_profiles.py`, `SKILL.md`
-
-### ISSUE-031: 다른 PC에 있는 계정의 그룹 배치도 트리에 표시 (2026-12-01, 교사 보고)
-- **상태**: 🟡 로컬 코드 반영. 교사 PC에서 앱을 다시 열어 그룹 트리 표시 확인 필요.
-- **관찰**: OneDrive 공유 `config.json`에는 6개 그룹·32개 계정 연결이 남아 있었지만, 새 PC에 프로필이 없는 계정은 트리에서 숨겨져 그룹 설정이 빠진 것처럼 보였다. 확인 시 `깃허브`에 이메일 계정 2개와 Edge의 예전 폴더 키 2개, `투자`에 이메일 계정 1개가 현재 PC 프로필 목록에 없었다. 예전 Edge 폴더 키는 이 PC 정보만으로 계정을 알아낼 수 없다.
-- **수정**: 다른 PC 계정은 그룹 아래 회색 읽기 전용 행으로 보인다. 저장된 이메일 계정 ID는 이메일을 표시하고, `edge:Profile N` 같은 폴더 키는 `계정 확인 필요`를 표시한다. 행을 그룹 프로필처럼 선택·실행·저장하지 않으며, 기존 foreign 설정 보존 경로를 그대로 쓴다.
-- **기준 정리(교사 요청)**: 그룹·계정 배치는 OneDrive 공유 `config.json`을 기준으로 한다. 공유본이 이미 있으면 이 PC의 오래된 `Documents` 설정을 다시 합쳐 그룹 배치를 섞지 않는다. 공유 설정에 계정이 있어도 이 PC에 해당 브라우저 프로필이 없으면 그룹에는 보이되 창 작업 대상은 아니다.
-- **확인 필요**: 앱을 다시 열어 `깃허브` 2개와 `투자` 1개 이메일 행, Edge 계정 확인 필요 행이 나타나는지 본다. 예전 폴더 키 계정의 실제 이름은 이전 PC의 `Local State`가 있어야 안전하게 복원할 수 있다.
-- **관련 파일**: `chrome_profiles.py`, `config_path.py`, `SKILL.md`
-
-### ISSUE-028: 앱 시작 때 Claude 프로필 창을 모아 보기 (2026-11-30, 교사 아이디어)
-- **상태**: 🟡 로컬 코드 준비. 전용 worktree에서 실행해 실제 프로필 창과 사용자 작업 창이 예상대로 동작하는지 확인 필요.
-- **필요**: 앱을 켤 때 Claude를 쓰는 프로필 창들을 한눈에 훑어보고 싶다. 매번 프로필을 하나씩 찾고 열 필요가 없도록 한다.
-- **구현**: 설정 `앱 시작 때 Claude 프로필 창 열기`(기본 끔)를 추가했다. 켜면 다음 실행부터 Claude 사용 기록이 있는 닫힌 프로필을 순서대로 연다. 이미 열린 창, 사용량 대기 중인 프로필, 스캔 제외 계정, Claude 사용 기록이 없는 계정은 건너뛴다. 마지막 대화 URL이 있으면 그 주소를, 없으면 Claude 프로젝트 목록을 연다. 기존 창·탭은 건드리지 않는다.
-- **주의**: 새 창을 여는 과정에서 Chrome 창이 앞으로 올 수 있음을 설정 설명에 적었다. 실제 창이 열리는지와 실행 중 다른 창으로 초점이 이동하는 정도는 교사 PC에서 확인한다.
-- **관련 파일**: `chrome_profiles.py`, `SKILL.md`, `test_chrome_profiles_ui.py`
-
-### ISSUE-새: 그룹·갱신 시각·다시 쓸 시각이 다른 PC에 보이지 않음 (2026-11-30, 교사 보고)
-- **상태**: 🔵 코드·단위 시험 완료. 다른 PC 두 대에서 OneDrive 반영을 확인해야 마무리.
-- **원인**: 그룹·작업 시간·코덱스/안티그래비티 갱신은 `config.json`, 다시 쓸 시각은 `pauses.json`에 따로 저장됐다. 전자는 공유 경로로 바뀌었지만 후자는 PC별 데이터 폴더에 남아 있었음.
-- **해결**: 두 파일 모두 현재 Windows 계정의 OneDrive 환경 변수 아래 `95. 개인\my-skills-data\util-chrome-profiles`를 기본으로 사용. 사용자 폴더명은 고정하지 않는다. 각 PC의 로컬 원본을 그대로 보존하고, 해당 PC에서 한 번만 공유 파일에 없는 항목을 합친다. 같은 항목이 다르면 공유 값 우선. 중앙 `.env`의 `MY_SKILLS_DATA_DIR` 설정과 OneDrive 미설치 PC의 로컬 경로는 유지.
-- **확인**: `test_config_path.py`에서 최초 복사, 다른 PC 로컬 전용 항목 병합, 같은 그룹의 프로필 합치기, 충돌 시 공유 값 유지, 로컬 원본 보존, 한 번 병합 후 삭제한 항목이 되살아나지 않음, 사용자 지정·대체 경로를 확인.
-- **관련 파일**: `config_path.py`, `chrome_profiles.py`, `usage_pause.py`, `SKILL.md`, `test_config_path.py`
-
-### ISSUE-026: Claude 답글 완료 감지 누락 원인 확인이 어려움 (2026-11-30, 교사 보고)
-- **상태**: 🔵 백그라운드 읽기·자동 클릭 복구. 교사가 실제 창에서 동작과 포커스가 그대로인지 확인할 예정.
-- **관찰**: 설정 상자를 켜도 비활성 Claude 탭의 답글이 늦게 반영되고 `계속`·`다시 시도` 자동 클릭이 동작하지 않았다.
-- **원인·수정**: 이전 안전 수정이 감시 루프에서 비활성 Claude 탭 읽기와 자동 클릭을 항상 건너뛰도록 고정하고 설정 상자도 비활성화했다. 설정 상자를 다시 켜고 저장한 값을 읽는다. 20초 스캔은 맨 앞 Chrome 창의 UIA 선택·클릭을 건너뛰며, 옵션을 켠 경우에만 뒤쪽 창의 비활성 Claude 탭을 잠시 선택해 읽고 원래 탭으로 돌아온다. 자동 클릭도 옵션을 켰을 때 뒤쪽 Claude 창에서만 실행한다. `LockSetForegroundWindow`가 백그라운드에서 항상 유효하지 않으므로 창 앞으로 복구하려고 `activate()`하지 않는다. 사용자가 읽는 중 대상 창을 앞으로 가져오면 탭 복원·추가 클릭을 건너뛴다.
-- **추가**: `diagnostic_log.py`와 20초 스캔에 안전한 구조화 로그를 연결했다. 스캔 설정, 페이지 유형, 읽은 글자 수·메시지 수, 스트리밍 여부, 백그라운드 읽기 건너뜀·예외 이유, 상태 전환을 기록하며 페이지 내용·제목·URL·계정 정보는 저장하지 않는다. `자동화 ▾ → 진단 로그 폴더 열기`, 순환 512KB×4 파일.
-- **실험**: 뒤쪽 Chrome 창에 일반 탭과 Claude 탭을 열고 두 옵션을 켠다. 앞 창에서 1~2분 작업하며 창 포커스와 탭이 유지되는지, 답글 상태 및 `계속`·`다시 시도`가 갱신되는지 확인한다. `background_tab_read`, `auto_click_skipped`·`auto_click_error`, `reply_status_change` 로그를 본다. 로그 전문은 저장소에 올리지 않는다.
-- **관련 파일**: `diagnostic_log.py`, `chrome_profiles.py`, `test_diagnostic_log.py`
-
-### ISSUE-029: 메인 탭 정리가 선택한 프로필에만 적용됨 (2026-11-30, 교사 보고)
-- **상태**: 🔵 로컬 수정 완료. 모든 열린 프로필 창을 대상으로 하는지 실제 앱에서 확인 필요.
-- **원인**: 메인 `탭 정리 ▾`도 공통 대상 선택 함수를 써서 트리에서 프로필을 고르면 그 프로필의 창만 처리했다.
-- **수정**: 메인 메뉴는 트리 선택과 관계없이 모든 열린 프로필 창을 대상으로 한다. 미리보기 오른쪽 클릭은 고른 창만 대상으로 한다. 사용 중인 맨 앞 창과 `모든 탭 보존` 프로필은 두 경우 모두 건너뛴다.
-- **관련 파일**: `chrome_profiles.py`, `SKILL.md`
-
-### ISSUE-013: 오케스트레이션 1단계 — 작업자 이름표·저장소 현황 (2026-11-29, 교사 요청)
-- **상태**: 🔵 진행 중 — 1·2·3단계 됨(③ 현황판에서 답 필요·막힘을 보고 카드에서 답 보내기 — ISSUE-054). 남은 것: 실제 창 확인.
-- **2단계(2026-11-30)**: recommend_action(창) = 화면 상태 + 작업자 일지(DONE_WORDS·12시간) → continue/new/look/wait. 트리 작업자 칸 끝 화살표, 그룹은 개수. run_recommended = 계획 한 번 확인 → run_group_mode(quiet=True) 로 continue·new 묶음 실행(다른 세션이 만든 일괄 진행을 그대로 씀, quiet 만 더함). 시험 test_worker_tags.py::test_recommend_actions.
-- **원칙**: 매니저는 교사가 보고 누르는 관제판. 사람 없이 타이머로 메시지를 계속 보내는 무인 반복은 넣지 않는다(claude.ai 이용 약관의 자동 접속 금지·계정 정지 위험) — 무인 반복은 Claude Code·API 쪽.
-- **한 것**: 칸은 논리 번호 6(WORKER_COL, 코덱스·안티그래비티 칸 번호 안 바꿈)·화면 위치만 '창' 뒤(header.moveSection). 이름 = 지침 첫 줄 [이름]: 프로젝트 페이지 글의 '지침' 줄 다음 줄(20초 읽기), 지침 바꾸기 1단계, '작업자 이름 읽어 오기'(reach_project→지침 열어 첫 줄→취소→go_back), 직접 입력. config 의 worker_names{sid: 이름}. 저장소 = RepoStatusReader 스레드가 work_status.py --md(약 40초) → '작업자 일지 마지막 줄' 파싱, 10분마다. 시험 test_worker_tags.py.
-
-### ISSUE-021: claude.ai 대화 제목을 현재 작업 이름(예: T19)으로 자동·일괄 바꾸기 (2026-11-29, 교사 아이디어)
-- **상태**: 🔵 진행 중 — 1차 구현·단위/UI 시험 완료(`extract_task_title`, `rename_claude_chat`, `rename_chats_by_task`, `ProjectIdsDialog` '열린 창에서 불러오기'). **실제 `claude.ai/chat/` 창에서 옵션(`...`)→`이름 바꾸기` UIA 이름 확인 남음**
-- **바꾼 것**:
-  - `ProjectIdsDialog`에 '열린 창에서 불러오기' 버튼 추가(`collect_project_links`, `scan_projects_from_windows`).
-  - `자동화 ▾` → '현재 작업 이름(T19 등)으로 대화 제목 바꾸기…' 추가.
-- **시험**: `test_chrome_profiles_ui.py::test_scan_projects_and_rename_task_title` 포함 14 passed.
-
-### ISSUE-012: 그룹 진행 — 이전 작업 이어서 / 새로 진행 (2026-11-28, 교사 요청)
-- **상태**: 🔵 진행 중 — 보내기 직전까지 시험함(보내기는 대역), 실제 보내기는 교사가 처음 써 볼 때 확인
-- **하는 일**: 이어서 = 목록 맨 위 프로젝트(reach_project force_list) → 프로젝트 대화 목록 맨 위(가장 최근) → 답하는 중이면 둠, 자동 누를 단추가 있으면 누름, 아니면 그룹 '이어서 보낼 말' + Enter. 새로 = 맨 위 프로젝트 페이지 입력칸에 그룹 시작 프롬프트 + Enter, /chat/ 로 넘어가면 성공. 그룹 프롬프트는 config 의 group_prompts(그룹 이름 기준). 입력칸 글은 Ctrl+A 로 바꿔 넣음(남은 초안 지움).
-- **시험**: Profile 10 새 창에서 이어서 → 맨 위 프로젝트 최근 대화 입력칸에 '다음', 새로 → 프로젝트 페이지 입력칸에 그룹 시작 프롬프트(보내기만 대역).
-
-### ISSUE-010: 답글 모아보기·대화 들어가기·자동 누르기·최대화 (2026-11-28, 교사 요청)
-- **상태**: 🔵 진행 중 — 시험 페이지·별도 창으로 확인, 실사용 확인 남음
-- **화면 구조(UIA, claude.ai 한국어)**: 메시지마다 role=article(이름 'N개 메시지 중 M번째'), 글 조각(TextControl)이 '입력 내용:'(나) / 'Claude 응답:'(Claude)로 시작, 끝에 'N분 전'. 쓰는 중이면 article 이름 '현재 스트리밍 중인 메시지' 와 단추 '응답 중지'. 화면 근처 몇 개만 보임(가상 목록). 같은 글이 조각으로 겹쳐 잡혀 띄어쓰기 정리 후 겹친 조각 빼기. 프로젝트 페이지 대화 목록은 /chat/ 링크, 사이드바는 navigation 영역이라 거기 든 링크는 뺌.
-- **자동 누르기 안전**: 정확히 같은 이름만(답마다 있는 '재시도' 안 누름), 답 쓰는 중 안 누름, 창마다 2분에 한 번, 기본 끔, 누를 때마다 알림.
-- **시험**: 실제 창 11개 읽기 1.5초·메시지 47개 겹침 0, 상태 단위 시험, 시험 페이지에서 '계속'만 눌리고 '재시도'는 안 눌림·2분 안 다시 안 누름, 새 채팅 창 → 최대화 → 프로젝트 → 맨 아래 대화 들어감.
-- **남은 것**: '계속'·'다시 시도'가 실제로 뜨는 화면에서 이름이 맞는지(다르면 이름 설정에 더함), 내 답 필요 판단이 너무 많거나 적은지.
-
 ### ISSUE-007: 자동화 — claude.ai 프로젝트 지침 일괄 바꾸기 (2026-11-28, 교사 요청)
-- **상태**: 🔵 진행 중 — 미리보기 모드는 시험 끝, **실제 저장은 아직 안 해 봄**
+- **상태**: 🔵 진행 중 — 미리보기 모드는 시험 끝, **실제 저장은 아직 안 해 봄** (12-19 정리: 남김 — 164 재시도·실제 저장 확인 남음(ISSUE-147 과 이어짐))
 - **화면 구조(UIA, 한국어 UI)**: 프로젝트 페이지 단추 `지침 편집` → 대화상자 `프로젝트 지침 설정`(글칸 이름도 같음, ValuePattern 으로 읽힘) → 단추 `지침 저장` / `취소`. 주소는 첫 Edit(주소창) 값 `claude.ai/project/…`. 영어 UI 면 이름이 다르니 `INSTR_*` 상수에 더해야 함.
 - **함정**: 편집 창에서 취소해도 쓴 글이 그 페이지(새로 고침 전까지)에 남는다 → 미리보기·실패 때 원래 글을 다시 붙여 넣고 취소. 같은 까닭으로 1단계 '읽기'도 그 페이지에 누가 써 두고 취소한 글이 있으면 그 글을 읽는다(새로 고친 페이지에서 쓰면 안전).
 - **시험(2026-11-28)**: 별도 새 창(Profile 10 프로젝트)에서 미리보기 → 원래 글로 되돌림 확인, 새로 연 페이지의 저장된 지침 그대로(1019자).
@@ -1011,7 +371,7 @@
 - **남은 것**: 164 다시 해 보기, 실제 저장 → F5 뒤 다시 읽어 확인. 다음 자동화 후보: 순서(주소 이동·대기·문구 누르기·글칸 채우기)를 저장해 두고 여러 창에 돌리는 일반 레시피.
 
 ### ISSUE-001: 실제 사용 시험 (2026-11-27)
-- **상태**: 🔵 진행 중
+- **상태**: 🔵 진행 중 (12-19 정리: 남김 — 실제 일괄 입력·Edge 탭 정리 등 미확인)
 - **확인됨**: `--check` 로 프로필 20개와 열린 창 ↔ 프로필 짝이 맞음. 앱을 띄워 열린 창 9개 미리보기가 모두 찍힘(1초 캡처 약 0.3초 → 예산 0.15초로 줄여 돌아가며 찍게 함).
 - **아직 안 해 본 것**: 열기(새 창 띄우기), 실제 Chrome 창에 일괄 입력(창 전환 + Ctrl+V + 특수 키), 타이머·변화 감시 알림, 실제 일괄 닫기. 일괄 입력이 Windows 포그라운드 제한에 막히는지가 가장 불확실하다.
 - **작업 시간(2026-11-28)**: 5시간 지난 것처럼 꾸민 그룹 작업에서 알림 1번, 트리 칸 빨강, 실제 Ctrl+Alt+T 로 안내 창 확인. 아직: 실제 몇 시간 켜 두고 쓰기, Ctrl+Alt+S(Chrome 창 앞에서).
@@ -1395,6 +755,712 @@
 - 백그라운드 입력: 프로필마다 별도 user-data-dir 을 쓰면 CDP 로 창 전환 없이 입력 가능. 단 Chrome 136+ 는 기본 User Data 에 원격 디버깅을 막으므로 기존 프로필 로그인은 새로 해야 한다.
 
 ## 🟢 해결됨
+
+### ISSUE-108: 복원 작은 창이 뜬 새 탭 창을 '로그인 안 됨'으로 오판 — 작업반장이 멀쩡한 164 를 건너뜀 (2026-12-15, 선생님 캡처)
+- **상태**: 🟢 해결됨(12-19 정리 — 코드·시험 끝, 매니저 새 판(저절로 다시 켜짐) 뒤 적용)
+- **증상**: 작업반장 `send 164`(T122 새 대화) → `📌 164: 'T122 …' 맡기지 못함 — claude.ai 를 열지 못함(로그인이 안 된 프로필일 수 있음)`. 작업반장은 로그인 안 된 계정으로 보고 167(바로 소진)·168 에 다시 맡김, 보고에도 "164는 로그인되지 않은 프로필". 선생님 캡처: 164 창이 '새 탭' + "페이지를 복원하시겠습니까? Chrome이 제대로 종료되지 않았습니다 [복구][취소]". 선생님: 복구를 누르거나 claude.ai 로 가면 로그인돼 있다.
+- **본 것**: automation.log `09:39:01 페이지 복원 작은 창 → 복구 164` — 작업반장 `open 164` 로 창이 뜬 지 1초 만에 눌렀고 성공으로 기록, 작은 창마다 3번 중 남은 횟수를 0으로 만들어 다시 안 누름. 10:30 에도 작은 창·탭 1개 그대로(30분 넘게). 그때 `click_restore` 를 다시 부르니 바로 닫히고 T120 대화 탭이 돌아옴 → **막 뜬 작은 창의 단추는 Chrome 이 무시(실수 누름 막기)하는데 UIA Invoke 는 성공으로 돌아옴**. 같은 창에서 작은 창이 있는 채 `navigate(claude.ai/projects)` 도 1.5초에 성공(로그인 돼 있음) → 10:04 실패는 주소창 조작이 한 번 안 된 것(3.7초, Enter 전에 멈춤)인데 문구가 '로그인'이었다.
+- **해결**: ① `restore_due` — 작은 창이 뜬 뒤 `RESTORE_MIN_AGE`(2.5초) 지나서 누름, 누른 뒤 `RESTORE_VERIFY`(8초)에도 작은 창이 있으면 탭 수를 봐서 그대로면 다시(3번까지, log '…(앞서 누른 것이 안 먹어 다시)'), 늘었으면 안 누름(ISSUE-060 두 벌 막기 유지). ② `reach_project`(맡기기·대화 옮기기가 다 지나는 한 곳) 맨 앞 `settle_restore` — 그 창에 작은 창이 있으면 먼저 복구. ③ 주소를 넣지도 못했으면 1.5초 뒤 한 번 더, 그래도 안 되면 `not_reached_reason`: `claude.ai/login` 을 실제로 봤을 때만 '로그인이 필요함', 아니면 '주소창 조작 실패 … 로그인 문제 아님 · 글은 안 넣음, 잠시 뒤 다시'. ④ `run_assign` 이 입력칸 전에 멈춘 실패엔 '글은 안 넣음' 을 붙임 → 작업반장 `send` 가 다시 보낼 수 있음(작업반장 ISSUE-048).
+- **안 고른 길**: 띄우기 전 Preferences `exit_type` 을 Normal 로·`--hide-crash-restore-bubble` — 둘 다 복구할 이전 탭(작업자의 지난 대화)을 버린다. 선생님이 12-03 '복구 자동으로 눌러 주면' 이라 한 것(ISSUE-047)과 어긋나고, 플래그는 브라우저 본체가 처음 켜질 때만 먹음.
+- **시험**: `test_restore_bubble.py` — 막 뜬 작은 창은 기다림, 안 먹은 누름은 다시(3번), 탭이 늘면 안 누름, `reach_project` 가 먼저 복구하고 UI 실패를 '로그인'이라 안 함·로그인 화면이면 '로그인이 필요함'. 전체 243 passed, 실패 1(`test_config_path…merges_local_only…`) 원래부터.
+- **남은 것**: 10:30 에 about:blank 창(현황판 카드 아님)에도 복원 작은 창이 남아 있었음 — 기타 창이라 손대지 않음.
+- → 노하우: KNOWHOW §2 표 '새 탭 + 페이지를 복원하시겠습니까?' 줄
+- **관련 파일**: `chrome_profiles.py`(`RESTORE_MIN_AGE`·`RESTORE_VERIFY`·`tab_count`·`not_reached_reason`·`restore_due`·`press_restore`·`settle_restore`·`reach_project`·`run_assign`), `test_restore_bubble.py`
+
+### ISSUE-107: 파일은 다 붙었는데 '첨부 안 됨'으로 보고 글을 안 넣음 — claude.ai 가 붙인 파일 이름을 바꿈 (2026-12-15, 선생님 "사진까지 첨부하고 엔터는 못 누른 것 같다")
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(241 passed))
+- **증상**: 안티그래비티(총괄이 맡김)가 Edge 한멜 대화에 증빙 8개를 `reply`+files 로 보냄 → 90초 뒤 automation.log '파일 첨부 실패 — 첨부 안 됨: (7개)', '현황판 답 보내기 실패 … 입력칸에 못 넣음'. 화면엔 칩 8개가 다 떠 있고 글·Enter 만 없음.
+- **원인**: 칩 이름이 파일 이름과 다르다 — 사진은 `1797297606277_클래스툴_….jpg`(붙인 시각 숫자가 앞에), 괄호는 빠짐(`(화천…(첨부)…) 붙임3_(서식2)2026…` → `화천… 첨부 … 붙임3_서식22026…`). `attached_names` 는 `'<이름> 삭제'` 를 그대로만 찾았다(12-14 시험은 괄호 없는 PDF 라 통과).
+- **해결**: 그대로 못 찾은 이름만 창을 한 번 훑어 칩 이름(`… 삭제`·`… 추가됨`)을 모아 `chip_matches` — 글자·숫자만 남겨 같거나, 앞에 숫자만 더 붙은 것. `test_attach_files.py` 에 이번 이름들. 241 passed(원래 실패 1 그대로). 그날 보낼 글은 총괄이 `dashboard.py reply`(파일 없이)로 넣어 보냄 — 입력칸의 칩은 남아 같이 감.
+- → 노하우: KNOWHOW §3 '글 보내기' 줄
+
+### ISSUE-106: '이 세션에 리포지토리를 추가하려고 합니다' 창에서 작업자가 멈춤 — 자동 허용이 못 알아봄 (2026-12-14, 176 T123)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(239 passed))
+- **증상**: 176 이 T123 을 받자마자 '입력이 필요합니다'로 멈춤. 화면: `Claude가 이 세션에 리포지토리를 추가하려고 합니다 · Owner leechangsu2131 · Repo my-skills · Access push — 거부 / 한 번 허용`. 매니저는 '모두 허용'인데 안 누름.
+- **원인**: ① 자동 허용은 '…에서 <도구>을(를) 사용하려고' 모양만 읽음(`permission_prompt`). ② 이 창엔 '항상 허용'이 없어 '모두 허용'(= 항상 허용 누르기)이어도 누를 단추가 없다.
+- **해결**: `REPO_ADD` 모양을 읽어 (`repo-add`, `주인/저장소 접근`) — 선생님 저장소 주인(`REPO_OWNERS_OK`)이고 접근이 읽기·push 면 **한 번 허용**, 다른 주인·관리자 권한은 직접 확인. 단계가 '모두 허용'이어도 이 창은 한 번 허용 단추로. 그때는 총괄이 UIA 로 '한 번 허용' Invoke(내용 확인 뒤).
+- **시험**: `test_attach_files.py::test_repo_add_prompt_allowed_once_only_for_teacher_repos`. 전체 239 passed · 실패 2(`test_config_path` 원래부터, `test_read_bg_claude_tab_peek_and_restore` 는 고치기 전에도 가끔 실패하는 흔들리는 시험 — 혼자 3번 중 1번 실패).
+- → 노하우: KNOWHOW §2 표에 한 줄
+- **관련 파일**: `chrome_profiles.py`(`REPO_ADD`·`permission_prompt`·`permission_choice`·`try_allow`), `test_attach_files.py`
+
+### ISSUE-105: 작업자 대화에 파일(PDF) 첨부 — 파일 선택 창·컴퓨터 유스 없이 클립보드로 (2026-12-14, 교사 "ChatGPT 앱이 파일 선택 창을 열고 나보고 고르라 함 — 자동화 연구, 컴퓨터 유스 없이")
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험·실사용 보완 완료)
+- **증상**: ChatGPT 데스크톱(작업반장)이 검사지 PDF 3개를 작업자에게 맡기려다 claude.ai 첨부 단추 → Windows 파일 선택 창에서 막혀 선생님께 골라 달라고 함. 매니저도 '바로 보내기 끄면 입력칸에만 넣어 두기 — 파일은 직접 첨부'(ISSUE-048)뿐이었다.
+- **원인**: 파일을 넣는 길이 파일 선택 창(사람·화면 조작)밖에 없다고 봄.
+- **해결**: 탐색기 '복사'와 같은 **파일 목록(CF_HDROP)을 클립보드에 넣고 입력칸에 Ctrl+V** 하면 claude.ai 가 첨부한다 — 글을 넣는 방식(클립보드+Ctrl+V)과 같은 길. `set_clipboard_files` · `attach_files`(칩 `'<이름> 삭제'`·`'<이름> 추가됨'`이 다 뜰 때까지 90초) · `type_and_send(files=)`. 현황판 `reply`·`new_chat` 이 `files`(절대 경로, 10개까지)를 받고, 작업반장 초안에 `- 첨부: 경로; 경로` 줄.
+- **시험**: Edge·네이버 창에서 실제로 — 작은 글 파일, 검사지 PDF 3개(5.7MB) 3.7초에 첨부 → `'<이름> 삭제'` 단추 Invoke 로 다시 지움. `test_attach_files.py`(요청 files 거르기·없는 파일), 작업반장 `test_handoff.py`(첨부 줄 읽기·없는 파일·상대 경로 막음). util-chrome-profiles 238 passed(원래 실패 1 그대로), 작업반장 60 passed.
+- **첫 실제 사용에서 빠짐(12-14 14:44, 176 T123)**: 글만 가고 파일은 안 감 — 현황판 `dashboard.py` 가 요청에서 **아는 칸만 골라** 큐에 넣어 `files` 를 버렸다(매니저 쪽 `_req_files` 는 빈 목록). `dashboard._files`(있는 절대 경로만, 10개)로 `reply`·`new_chat` 에 넘김, `test_dashboard.py` 더함. 매니저 로그 '맡기기 … · 파일 N개' 가 없으면 파일이 안 간 것.
+- **주의**: 선생님이 키보드·마우스를 쓰는 중이면 창을 앞으로 못 가져와 '입력칸에 초점을 못 줌' — 매니저는 `when_idle` 로 손 뗄 때를 기다리니 현황판 경로로 보낼 것(직접 스크립트로 부르지 말 것).
+- → 노하우: KNOWHOW §3 '글 보내기' 줄에 합침, 작업반장 SKILL.md '초안 쓰는 기준'
+- **관련 파일**: `chrome_profiles.py`, `test_attach_files.py`, `test_chrome_profiles_ui.py`(가짜 함수 인자), 작업반장 `foreman.py`·`test_handoff.py`
+
+### ISSUE-104: 새 대화 맡기기가 '첫 메시지를 보냈습니다'인데 글만 입력칸에 남고 안 보내짐 (2026-12-14, 교사 캡처)
+- **상태**: 🟢 해결됨(12-19 정리 — 코드·시험 끝, 매니저 새 판 뒤 적용)
+- **증상**: 작업반장 `send 167`(새 대화로 맡기기, 글 약 1,600자) → automation.log '맡기기 성공'·현황판 '첫 메시지를 보냈습니다'. 교사 캡처: 167 창 프로젝트 페이지 입력칸에 글이 그대로, 보내기 단추(주황) 남음 — "일하지 않고 있다".
+- **원인**: `type_and_send` 가 붙여넣고 0.6초 뒤 Enter 를 누르고 끝 — 보내졌는지 안 봄. 긴 글은 claude.ai 입력칸이 붙여넣기를 처리하는 동안 Enter 가 먹히지 않을 수 있음.
+- **해결**: `confirm_sent` — Enter 뒤 1.5초, '메시지 보내기'(Edge·영문 'Send message') 단추가 아직 켜져 있으면 UIA Invoke 로 한 번 누르고(창을 앞으로 안 가져옴), 그래도 남으면 실패로 돌려 맡기기·답 보내기가 '못 보냄'으로 알린다. 이번 167 은 총괄이 같은 방법(단추 Invoke)으로 보냄.
+- **시험**: `test_confirm_sent_presses_send_button_when_enter_did_not_send`. 전체 236 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
+- **같이 본 것**: 프로젝트 페이지 '최근 항목'에 대화마다 '15시간 전'·'그저께' 처럼 **마지막 활동 시각**이 보임 — 교사 기준(마지막 대화 5시간 안이면 쓰는 중) 판단에 쓸 수 있는 자리(현황판 카드의 `seen` 은 매니저가 본 시각이라 활동 시각이 아님).
+- → 노하우: KNOWHOW §3 마지막 줄
+
+### ISSUE-103: 창 수 제한이 하나씩 직접 여는 것까지 막음 — 제한은 일괄 열기만 (2026-12-14, 교사 결정)
+- **상태**: 🟢 해결됨(12-19 정리 — 코드·시험 끝, 매니저 새 판(저절로 다시 켜짐) 뒤 적용)
+- **증상**: 총괄(Claude Code)이 작업반장 `send 167`(새 대화로 맡기기)을 했는데 '60초 안에 창이 안 떴습니다'가 세 번. automation.log 에 아무 줄도 없음.
+- **원인**: 이 PC `pc_limits` 창 최대 6개(ISSUE-098)인데 매니저가 세는 창(`self.windows`, 교사가 쓰는 일반 브라우저 창 포함)이 7개 → `launch_next` 가 현황판 '열기'(한 계정)도 일괄과 똑같이 줄 세워 10초마다 기다림. 상태 줄 글만 잠깐 뜨고 기록이 없어 작업반장은 까닭을 모름. 세 번 누른 만큼 줄에 같은 계정이 세 번 서서, 창이 닫히면 같은 창이 여러 개 뜰 뻔함.
+- **교사 결정(말 그대로)**: "일괄 여는 것만 제한을 두고 직접 하나씩 열때는 그 제한을 두지 말자"
+- **해결**: `solo_launch`(하나씩 직접 연 프로필) — `open_profiles` 에 하나만 준 것(트리 열기·현황판 '열기'), `resume_accounts` 한 계정, `open_chat_url`(대화 하나)은 `launch_next` 가 창 수 제한 없이 먼저 띄운다. 여러 개 고르기·켤 때 열기·'소진된 것 모두 이어서'·'열고 최근 대화로'는 그대로 제한. 같은 프로필이 줄에 있거나 20초 안에 띄웠으면 다시 줄 세우지 않음(여러 번 눌러도 창 하나).
+- **시험**: `test_single_open_ignores_window_limit_bulk_waits`. 전체 235 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
+- **같이 본 것 — 새 판으로 저절로 다시 켜기가 안 됨**: 12:09:30 '새 판 있음' 뒤 12:14 교사가 단추로 다시 켬(교사: "난 안 썼는데"). `restart_blocker` 가 '하던 일'(`busy_work` — `launch_queue` 가 비지 않음)을 냄: 창 수 제한에 막혀 줄 선 167 열기 3개가 빠지지 않아, 창이 닫히길 기다리는 줄 ↔ 줄이 비길 기다리는 다시 켜기가 서로 막음. 하나씩 열기는 이제 줄에 오래 안 남지만, **일괄 열기가 제한에 막혀 줄에 남아 있으면 같은 일이 생길 수 있음** — 다시 켜기를 미룬 까닭은 기록에 안 남아 안 보였음(다음에 고칠 것: 미룬 까닭이 5분 넘게 같으면 automation.log 에 한 줄).
+- → 노하우: 없음 (ISSUE-098 쓰는 법이 바뀐 것뿐, SKILL.md 창 수 제한 줄에 반영)
+
+### ISSUE-101: 아침 시작에 Claude 프로필 27개가 한꺼번에 떠 PC 가 느려짐 + 🐢 창 수 제한을 못 찾음 (2026-12-14, 교사)
+- **상태**: 🟢 해결됨(12-19 정리 — 코드·시험 끝, 매니저 새 판 뒤 적용·아침 시작 확인)
+- **증상(말 그대로)**: "스킬 실행기 아침시작 눌렀더니 모든 크롬창이 켜져서 엄청 느려졌다. 모든 크롬프로필을 띄우라는 걸 원한건 아니었다. 그리고 크롬프로필에 여기 pc는 느려서 그룹 별 혹은 몇개씩만 띄워서 작업하는 것을 만들었던것 같은데 안보인다"
+- **원인**: 아침 묶음(util-bat-launcher ISSUE-004)이 매니저를 켬 → 공유 설정이 '풀' 모드(ISSUE-099, 교사 선택)라 `startup_open_claude=True` → 켤 때 닫힌 Claude 프로필 27개를 모두 줄 세워 엶. ISSUE-098 의 '🐢 이 PC 창 수 제한'은 🛠 도구 ▾ → ⚙ 설정 안쪽에만 있었고, 이 PC(DESKTOP-75CHOPF, 램 16GB) 값은 아직 안 정해 제한 없음이었다.
+- **해결**:
+  - `pc_limits[PC].startup_open` — 켤 때 저절로 열 Claude 창 수를 **이 PC 만** 정한다(0 = 안 엶, n = 앞의 n개, -1/없음 = 공유 설정대로 모두). 공유 모드(풀)는 그대로라 다른 PC 동작은 안 바뀜.
+  - 🐢 대화 상자에 세 번째 칸으로 넣고, **'열기 ▾' 메뉴 맨 아래**에 `🐢 이 PC: 창 최대 n개 · 간격 x초 · 켤 때 자동 열기 … — 바꾸기…` 로 지금 값을 보여 준다.
+  - 이 PC 값: 창 최대 6개 · 간격 2초 · 켤 때 자동 열기 안 함 (설정 백업 `내 문서\my-skills-data\_backup\chrome-profiles-config-20261214-*.json`).
+  - 그룹째 열기는 원래 있음: 트리에서 그룹 줄을 고르고 '열기 ▾ → 고른 프로필 열기'. 창 최대에 닿으면 나머지는 줄 서서 창이 닫히길 기다린다.
+- **시험**: `test_startup_open_respects_this_pc_cap`. 전체 233 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
+- → 노하우: 없음 (SKILL.md 표에 쓰는 법)
+
+### ISSUE-100: 설정 칸을 바꿔도 되돌아감 — 원인: 화면을 굴리다 선택 상자·숫자 칸 위를 지나면 휠로 값이 바뀌어 곧바로 저장 (2026-12-13, 교사 "이 부분은 저장이 안 되는 것 같은데? 오늘도 세 번 바꿨는데")
+- **상태**: 🟢 해결됨(12-19 정리 — 원인 확정·수정·시험 완료)
+- **증상**: 설정 줄(읽기·알림 / 자동 처리 / 창·미리보기 / 매니저 칸)을 오늘 세 번 바꿨는데 되돌아간다. 앞서 "설정이 저장되어도 새 판이 되면 바뀌는 것 같다"(같은 날).
+- **본 것(원인 못 찾음)**: 07:37 공유 config.json 은 화면과 같았다(풀 모드). 저장 담당은 이 PC(`writer.json` pc=PC, 12-11 부터) — 읽기만 상태 아님. OneDrive 충돌 사본(`config-DESKTOP-75CHOPF-N`·`config-pc-N`)은 모두 12-11 이전. 오늘 다시 켬은 02:43(새 판)·07:36(단추) 두 번. 시험(pytest)은 진짜 config 를 안 건드림(전후 수정 시각 같음). 바깥에서 config 를 쓰는 것은 util-ai-delegate `_sync_manager` 뿐(읽고 곧바로 씀 — 그 몇 ms 사이 화면 저장이 끼면 되돌릴 수 있으나 세 번은 어려움). 켤 때 읽기 실패는 `config.broken-*` 로 남는데 없음.
+- **한 것**: automation.log 에 남김 — '설정 바뀜 — 이 PC 화면에서'(save), '설정 바뀜 — 설정 파일에서 받아들임'(adopt, writer.json 같이), '설정 읽음 — 켤 때'(값 한 줄). 다음에 되돌아가면 이 세 줄을 시각순으로 보면 누가 언제 바꿨는지 나온다. 모드(ISSUE-099)를 풀·표준으로 두면 켤 때마다 그 값을 다시 적용하므로 '새 판에서 바뀜'은 모드 칸에 대해선 없어진다.
+- **시험**: `python -m pytest -q skills/util-chrome-profiles` (231 passed, 1 failed — `test_config_path` 그룹 합치기는 원래 실패).
+- **원인 확정(같은 날 07:5x, 교사 "또 바뀌어 있네")**: 07:43 새 판이 켤 때 읽은 값이 이미 표준(`설정 읽음 — 켤 때` automation_mode=standard). 07:37 백업과 견주니 **표준 모드 칸 값만** 바뀌어 있었다 = '모드' 선택 상자가 풀 → 표준으로 한 칸 내려간 것. Qt 선택 상자·숫자 칸은 초점이 없어도 마우스 휠로 값이 바뀐다(막기 없는 QComboBox 에 휠 한 칸 → '풀'이 '표준', 재현). 매니저 화면을 휠로 내리다 그 칸 위를 지나면 바뀌고 `currentIndexChanged → save` 로 곧바로 저장됨. 모드가 생기기 전 '세 번 바꿨는데 안 됨'도 같은 길(권한 요청 칸·변화 감시·타이머 숫자 칸)으로 본다 — 코덱스 막대 휠(ISSUE-099)과 같은 종류.
+- **고침**: `WheelGuard`·`guard_wheel` — 모드·권한 요청 선택 상자, 변화 감시·타이머·작업 알림 숫자 칸은 눌러서 초점이 있을 때만 휠로 바뀐다(`StrongFocus`). 시험 `test_settings_combos_ignore_wheel_unless_focused`.
+- → 노하우: `KNOWHOW.md` §2 '설정 칸이 되돌아감' (기존 줄에 합침)
+- **관련 파일**: `chrome_profiles.py`(`SETTING_KEYS`·`setting_changes`·`save`·`adopt_config`·`Manager.__init__`), `test_chrome_profiles_ui.py`.
+
+### ISSUE-099: 코덱스 휠은 Ctrl+휠로만 + 자동화 설정 모드(풀·표준·사용자 지정) (2026-12-13, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **증상(말 그대로)**:
+  - "스크롤하다 보면 ChatGPT 사용량 열에서 값이 바뀌는 게 싫다."
+  - "누를 게 많아졌는데 손쉽게 세 가지 모드 — 풀·사용자 지정·표준 — 를 만들면 좋겠고 나는 풀 모드 쓰겠다."
+- **원인**:
+  - `Tree.wheelEvent` 가 수정자 키 확인 없이 코덱스 막대 위 휠이면 무조건 `SCORE_ROLE` 을 바꿨다.
+  - 자동화 관련 체크 칸(12개)과 권한 요청 단계(`allow_combo`)가 각각 따로 저장돼 한꺼번에 켜거나 끄기 번거로웠다.
+- **해결**:
+  - `Tree.wheelEvent` 에서 `Ctrl` 을 누른 채 막대 위에서 굴릴 때만 1씩 바꾸고, 그냥 휠은 언제나 `super().wheelEvent` 로 트리를 스크롤한다(풍선 도움말·`SKILL.md` 도 'Ctrl+휠은 1씩'으로 맞춤).
+  - 설정 줄 맨 앞에 `모드: 풀` / `모드: 표준` / `모드: 사용자 지정` (`automation_mode`) 콤보 상자와 `MODE_PRESETS`·`preset_values`·`mode_of` 를 추가했다. 풀·표준 선택 시 `self.building` 으로 한꺼번에 칸을 바꾸고 저장은 한 번만 호출하며, 칸 하나를 손으로 바꾸면 `mode_of` 가 맞지 않을 때 저절로 `사용자 지정` 으로 바뀐다. 켤 때(`_sync_mode_on_load`·`apply_widget_settings`) `automation_mode` 가 풀·표준이면 프리셋 값을 칸에 적용한다. `auto_allow` 호환 저장과 `idle_sec`·`timer_min`·`filter`·`work_alert_hours` 독립성은 유지했다.
+- **시험**: `test_codex_score_scrubber_drag_wheel_and_date`(그냥 휠 불변 · Ctrl+휠 1 증가), `test_mode_of_full_standard_custom`, `test_automation_mode_switch_save_and_startup_apply`.
+- → 노하우: 없음
+- **관련 파일**: `chrome_profiles.py`(`MODE_PRESETS`·`preset_values`·`mode_of`·`Tree.wheelEvent`·`Manager`), `test_chrome_profiles_ui.py`, `SKILL.md`.
+
+### ISSUE-098: 이 PC 창 수 제한 — 램 적은 학교 PC 에서 '이어서' 때 창이 한꺼번에 뜨지 않게 (2026-12-13, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 코드·시험 끝, 학교 PC 값은 ISSUE-101 에서 정함)
+- **요청(말 그대로)**: "학교 pc는 램이 안좋아서 이어서할 때 등 최대 n개 이상은 켜지 않거나 한번에 x개 정도만 켜면서 하는 기능이 있거나 하며 램이나 cpu사용에 무리가 안가게 하면 좋을 것 같다"
+- **해결**: 🛠 도구 ▾ → ⚙ 설정 → '🐢 이 PC 창 수 제한'. 공유 설정 `pc_limits[PC 이름] = {max_windows, launch_gap}` — PC 마다 따로. `launch_next` 가 새 창을 띄우기 전 (열린 창 + 20초 안에 띄운 창) ≥ 최대면 띄우지 않고 10초마다 다시 본다(그동안 새 탭 요청은 먼저). 창 사이 간격도 이 값(기본 0.4초). 줄 서서 기다린 '이어서' 계정은 띄운 때부터 5분 기한을 다시 잰다.
+- **시험**: `test_launch_respects_this_pc_window_limit_and_gap`. 전체 227 통과, 1 실패는 원래부터.
+
+### ISSUE-097: 다시 연 창이 답을 다 썼는데 '다음'을 보냄 (2026-12-12, 교사 지적)
+- **상태**: 🟢 해결됨(12-19 정리 — 코드·시험 끝, 매니저를 다시 켜면 적용)
+- **본 것(교사)**: "이 답변만 받았는데 중단되고 다음이라고 인식하고 크롬프로필이 다음이란 말을 쳤음." — 171 '투자 그룹 T2 작업 확인' 대화, 답 끝은 `[상태] … 다음: PC Claude Code에서 읽기 시험`.
+- **기록**: 17:47 일시 중지 자동 닫기 때 대화를 못 읽어 `how: 읽은 대화 없음 → 앞 기록 이어받음`으로 `interrupted`. 19:35 '소진된 것 모두 이어서'로 열었더니 state_log `답하는 중`. 19:39 '② 계속 일괄 진행 — 성공 171 '다음' 보냄'.
+- **원인**: `check_pending_continue` 가 `pending_send`(닫을 때 기록, 짐작일 수 있음)만 보고 보냈다. 다시 연 뒤 답을 쓰는 것을 봤다는 것은 일이 이어졌다는 뜻인데 그걸 무시했다.
+- **해결**: 다시 연 뒤 `답하는 중`을 본 계정은 `pending_alive` 에 넣고, 답이 끝나면 말은 보내지 않고 '계속'·'다시 시도' 단추만 본다. 지금 화면이 내 메시지로 끝났으면(답 없음) 예전처럼 보낸다.
+- **시험**: `test_reopened_chat_seen_answering_is_not_sent_next`. 전체 225 통과, 1 실패(`test_config_path…merges_local_only…`)는 원래부터.
+
+### ISSUE-094: 현황판 동작 `new_chat` — 작업반장이 그 창 그룹 프로젝트에 새 대화로 일 맡기기 (2026-12-11, 작업반장 ISSUE-029)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **해결**: `dashboard.py` ACTIONS 에 `new_chat`(hwnd·글 필수, 제목 선택). 매니저는 손을 안 쓸 때(`when_idle`) 기존 `run_assign`(그룹 프롬프트의 프로젝트로 가서 입력칸에 첫 메시지 보냄, 대화 주소가 생기면 이름을 제목으로)을 부름. 결과는 현황판 처리 줄 '📌 …첫 메시지를 보냈습니다' / '맡기지 못함 — 까닭'.
+- **시험**: `test_dashboard.py::test_new_chat_action_needs_window_and_text`.
+- 같이 봄: `test_stale_manager_save_keeps_other_pc_group_moves` 가 전체로 돌릴 때 한 번 실패, 따로 세 번은 통과(변경 전 코드도 통과) — 가끔 실패.
+- → 노하우: 없음
+- **관련 파일**: `dashboard.py`(ACTIONS·new_chat 검사), `chrome_profiles.py`(handle_dashboard_actions).
+
+### ISSUE-093: 권한 요청 — 체크 칸 대신 세 단계(모두 허용 · 범위대로 · 알림만) (2026-12-11, 교사 요청 "싹 다 허용하거나, 완전 허용·중간·모두 알림으로 나눠 위아래로 고르기 쉽게")
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **해결**: '자동 처리' 줄의 `권한 요청 자동 허용` 체크 칸을 위아래로 고르는 칸(`allow_combo`)으로. 설정 `allow_level`(all·scope·notify), `level_choice`: 모두 허용 → 무엇이든 '항상 허용'(교사 결정 12-11: "모두 허용은 앞으로도 묻지 말고 다 허용하라는 뜻" — 처음엔 범위 밖을 '한 번 허용'으로 짰다가 고침), 범위대로 → ISSUE-092 그대로, 알림만 → 안 누르고 (창, 도구)마다 한 번 알림.
+- **옮김**: 옛 `auto_allow` 참 → 범위대로, 거짓·없음 → 알림만(전엔 꺼지면 알림도 없었음 — 이제 알림은 뜸). 저장할 때 `auto_allow`(알림만이 아니면 참)도 같이 적어 옛 판 매니저(다른 PC)는 범위대로 동작.
+- **시험**: `test_allow_level_from_old_checkbox_and_choice_by_level`, `test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope`(세 단계로 고침).
+- → 노하우: `KNOWHOW.md` §2('권한 요청에서 멈춤' 줄 고침)
+- **관련 파일**: `chrome_profiles.py`(ALLOW_LEVELS·allow_level_of·level_choice·TextScanner.try_allow·allow_combo·allow_level·apply_widget_settings·save·start_scan), 작업반장 `SKILL.md`.
+
+### ISSUE-092: 커넥터 권한 요청 자동 허용 토글 (2026-12-11, 교사 요청 "권한요청 승인 기다리다 끝나버리는 경우가 종종")
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험·한국어 실사용 확인(영어 문구 미확인))
+- **증상**: 작업자 창이 'Claude가 gitlab에서 List merge requests을(를) 사용하려고 합니다 — 거부 / 항상 허용 / 한 번 허용'에서 멈춘 채 끝남(계정·도구마다 처음 한 번).
+- **해결**: '자동 처리' 줄에 `권한 요청 자동 허용`(설정 `auto_allow`, 기본 꺼짐). 20초 감시에서 페이지 글로 (커넥터, 도구)를 읽어(`permission_prompt`) 범위대로(`permission_choice`, 작업반장 ISSUE-017 교사 결정): 첫 낱말이 읽기 도구(List·Get·Search …) → '항상 허용', GitLab·GitHub 쓰기 → '한 번 허용', 지우기·보내기·공유·배포·권한·키, 다른 서비스 쓰기, 못 읽은 도구 → 안 누르고 알림 한 번. 답을 쓰는 중에 뜨므로 `auto_click_once(skip_if_streaming=False)`. 사람이 그 창을 쓰는 중(앞 창 + 30초 안 입력)이면 미룸. automation.log '권한 요청 자동 허용'/'권한 요청 — 직접 확인'.
+- **12-11 20시 실제로 봄**: 토글이 꺼져 있었고(기본), 켠 뒤에도 못 알아봄 — 실제 화면 글은 `Claude가 \ngitlab\n에서 \nList merge requests, 설명\n을(를) 사용하려고`(커넥터와 '에서' 사이 띄움 + 도구 이름 뒤 설명 풍선 이름표). `_PERM_KO` 고침 → 164·은정 '항상 허용', 173 Drive Create file '직접 확인'.
+- **아직 모름**: 실제 문구는 12-10 한 번 본 한국어 줄뿐 — 영어 화면(`wants to use … from …`)·단추 이름은 짐작. 처음 실제로 뜰 때 log 와 `events.jsonl` `auto_allow_*` 로 확인할 것. 다른 저장소인지는 못 가림.
+- **시험**: `test_permission_prompt_parsed_and_choice_follows_teacher_scope`, `test_text_scanner_auto_allow_presses_in_scope_and_only_notifies_out_of_scope`.
+- → 노하우: `KNOWHOW.md` §2('권한 요청에서 멈춤' 줄)
+- **관련 파일**: `chrome_profiles.py`(permission_prompt·permission_choice·TextScanner.try_allow·on_texts·allow_box), 작업반장 `SKILL.md`·ISSUE-017.
+
+### ISSUE-091: 소진된 것 모두 이어서 — Chrome 이 꺼져 있으면 첫 프로필만 뜸 (2026-12-11, 교사 보고 "6개 프로필에서 안 한다")
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **본 것**: 12-11 00:39:41 '소진된 것 모두 이어서' 8개(171·163·172·164·165·166·174·Edge 개인). 창이 뜬 것은 171(첫 Chrome)·Edge 둘뿐(events.jsonl `target_count` 2), 나머지 6개는 00:44:42 '소진으로 연 창 이어서 못 함 — 기한 지남'. 그때 Chrome 창이 하나도 없었음(state_log 00:39:21 모두 닫힘). 12-10 07:44 때는 Chrome 창이 여럿 열려 있어 4개 모두 뜸.
+- **원인**: `launch_next` 가 0.4초 간격으로 Popen — 꺼진 Chrome 이 첫 요청으로 켜지는 몇 초 동안 들어온 다른 프로필 요청을 Chrome 이 버림. Edge 는 다른 브라우저라 영향 없음.
+- **해결**: 띄울 때 그 브라우저(exe 이름) 창이 없으면 첫 창이 뜰 때까지(최대 15초, `COLD_START_WAIT`) 같은 브라우저 것은 미루고 다른 브라우저 것은 먼저, 모두 미뤄지면 1초 뒤 다시(`browser_has_window`).
+- 같이 본 것: 171·Edge 는 '다음'을 보냈으나 곧 다시 소진(05:40 풀림) — ISSUE-088 과 같은 증상, 따로.
+- **시험**: `test_chrome_profiles_ui.py::test_launch_next_waits_for_cold_browser_first_window`.
+- → 노하우: `KNOWHOW.md` §2('소진된 것 모두 이어서'에서 몇 개만 뜸)
+- **관련 파일**: `chrome_profiles.py`(browser_has_window·launch_next).
+
+### ISSUE-090: 그룹 저장소가 PC 마다 다른 폴더 — ';' 후보 (2026-12-10, 작업반장 옵시디언 그룹)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·적용 완료)
+- **증상**: 옵시디언 그룹 작업표가 `못 읽음 — git 저장소가 아님: …\Documents\GitHub\leechangsu`. 이 PC 의 볼트는 `Documents\obsidian-vault`. 그룹 저장소는 공유 config 에 그룹마다 경로 하나라, 다른 PC 의 볼트 위치일 수 있는 값을 바꾸면 그 PC 가 깨짐.
+- **해결**: `group_repo_path` 가 `;` 로 나눈 후보 중 이 PC 에 `.git` 이 있는 첫 후보를 씀(없으면 첫 후보). 연결 창 안내에 한 줄. 옵시디언 값은 `%USERPROFILE%\Documents\obsidian-vault;%USERPROFILE%\Documents\GitHub\leechangsu`.
+- 시험: 이 PC 에서 `test_read_bg_claude_tab_peek_and_restore`(사람이 PC 를 쓰는 중이면 user_typing)·`test_existing_shared_config_merges_local_only_settings_and_keeps_local_copy` 가 고치기 전에도 실패 — 이번 변경과 무관, 따로 볼 것.
+- → 노하우: 없음(연결 창 안내 문구에 있음)
+- **관련 파일**: `chrome_profiles.py`(group_repo_path·edit_group_repo), `test_board_cards.py`.
+
+### ISSUE-089: 현황판 그룹에 작업표 요약 — 작업반장이 그룹의 '다음 할 일'을 보게 (2026-12-10, 작업반장 ISSUE-004)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **까닭**: 작업반장이 끝난 작업자(170)에게 다음 일을 못 줌 — 투자 그룹 할 일 목록이 구글 문서라 중간 관리자가 못 읽었다. 매니저는 이미 그룹마다 TASKS(저장소·구글 문서)를 읽어 `task_boards` 에 들고 있었다.
+- **해결**: `board_summary(group)` → 현황판 그룹에 `board`: `counts`(상태 첫 낱말별 개수), `open`(진행·MR중·막힘·검토·대기 차례로 20개: 번호·상태 40자·작업자·할 일 140자), 못 읽으면 `error`. 새로 읽지 않고 들고 있던 것만.
+- **시험**: `test_board_cards.py::test_board_summary_for_foreman`.
+- → 노하우: `KNOWHOW.md` §4(현황판 상태를 작업반장·군영이 읽음 — 이미 있는 줄에 board 더함)
+- **관련 파일**: `chrome_profiles.py`(BOARD_OPEN_HEADS·board_summary·dashboard_state).
+
+### ISSUE-087: '두 곳에서 맡음' 오탐 · 90% 경고를 '일시 중지 중'으로 추천 · 작업반장용 카드 정보 (2026-12-10, 작업반장 실사용에서)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **본 것**: 작업반장(util-worker-foreman ISSUE-002)을 돌린 Antigravity 가 짚음. ① '내가 할 일'의 `⚠ 홈페이지: mor-3-2-6-perf — 두 곳에서 맡음 T53(164)·T58(164)·💬164` — HomePage `TASKS.md` 에서 T53·T58·T62 상태는 모두 `선생님`(작업자는 끝냄, 선생님 확인 대기)이고 T53·T58 은 같은 164. ② 166 카드 추천이 `기다림 — ⏸ 사용량 일시 중지 중` 인데 실은 `⚠ 90% 사용` 경고 → 중간 관리자가 멈춘 것으로 보고 질문을 건너뜀.
+- **원인**: ① `item_links.rows` 가 '완료'가 아닌 일이 둘 이상이면 겹침 — 확인 대기·보류·제안·대기도, 같은 작업자도 셈. ② `recommend_action` 이 완전 일시 중지를 거른 뒤 `pause_of`(경고도 시각이 있음)를 다시 '일시 중지 중'으로.
+- **해결**: ① 겹침은 실제로 붙잡은 일(상태 첫 낱말이 `선생님`·`보류`·`제안`·`대기`가 아닌 것)의 작업자(없으면 번호)가 둘 이상이거나, 48시간 안 대화가 서로 다른 창에 있을 때만(`IDLE_HEADS`). ② 경고면 답 상태대로 추천하고 까닭 끝에 `⚠ 사용량 90% — 00:20 초기화, 큰 일은 그 뒤에`. ③ 현황판 카드에 `sid`·`recent`(마지막으로 연 대화: 주소·제목·프로젝트·상태·본 시각 — 닫힌 계정·다른 PC 것도), 그룹에 `repo`(group_repos) — 작업반장이 그룹별로 보게.
+- **시험**: `test_item_links.py`(확인 대기 둘·같은 작업자는 겹침 아님, 진행·막힘 서로 다른 작업자는 겹침), `test_board_cards.py`(예전엔 이 오탐을 '맞음'으로 기대 — 고침), `test_worker_tags.py::test_recommend_actions`(경고·진짜 일시 중지). 전체 217 통과, 실패 1(원래부터 `test_config_path…keeps_local_copy`).
+- → 노하우: `KNOWHOW.md` §2 표·§3
+- **관련 파일**: `item_links.py`, `chrome_profiles.py`(recommend_action·card_recent·dashboard_card·dashboard_state).
+
+### ISSUE-086: 단추 하나로 매니저 껐다 켜기 (2026-12-09, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **요청(말 그대로)**: "버튼을 눌렀을 때 자동으로 새로고침? 껐다켜기 되게 하면 좋겠다. 그런 버튼이 있으면 좋겠다"
+- **전에는**: 새 판은 사람이 30초 손을 안 써야 저절로 다시 켜짐(ISSUE-084). 바로 켜려면 트레이에서 끄고 다시 실행.
+- **해결**: 설정의 '매니저' 줄에 `🔄 다시 켜기` 단추(`restart_now`) → ISSUE-084 의 `auto_restart(manual=True)` 그대로(창 자리·최소화 유지, 켤 때 Claude 창 자동 열기 안 함). 새 판을 받으면 단추 글이 `🔄 새 판으로 다시 켜기`.
+  - 막는 것: `code_update.broken_files`(문법 오류)면 안 켬 — 새 판이 못 떠 매니저가 사라지므로. 하던 일(`busy_work` — restart_blocker 와 같은 목록)이 있으면 '그래도 다시 켤까요?'.
+  - 자동과 다른 점: 사람이 눌렀으니 끌 때 설정 저장 담당을 넘겨받음(`_auto_restarting` 안 켬, ISSUE-066 과 같음). `automation.log` '단추로 다시 켜기'.
+- **시험**: `test_chrome_profiles_ui.py::test_restart_button_restarts_now_with_guards`. 88 통과.
+- **관련 파일**: `chrome_profiles.py`(restart_button·busy_work·restart_now·auto_restart·check_code_update).
+- → 노하우: `SKILL.md` 사용법 표 '🔄 다시 켜기 단추', `KNOWHOW.md` §0
+
+### ISSUE-085: 설정 체크박스 묶어서 정렬 (2026-12-09, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험·캡처 확인 완료)
+- **요청(말 그대로)**: "체크박스 설정 정렬이 필요하다 첫줄에 너무 많고 유목화도 필요하다"
+- **전에는**: 첫 줄 8개 · 둘째 줄 4개 · 셋째 줄 1개를 만든 순서대로 이어 붙임(`QHBoxLayout` 셋).
+- **해결**: `QGridLayout` 네 줄, 줄마다 왼쪽에 회색 굵은 묶음 이름, 한 줄에 넷까지 칸 맞춤 — 읽기·알림(일시 중지 시각 찾기·답글 모으기·미니 팝업·백그라운드 탭 읽기) / 자동 처리(일시 중지 창 자동 닫기·'계속' 자동 클릭·Claude 탭 앞에 두기) / 창·미리보기(작은 창 최대화·최소화 창 펼치기·가려진 창 그리기·고른 것만 미리보기) / 매니저(시작 때 Claude 창 열기·새 판이면 다시 켜기). 체크박스 자체·설정 키는 그대로.
+- **확인**: 화면 밖(offscreen, `QT_QPA_FONTDIR=C:/Windows/Fonts`)에서 매니저를 그려 캡처. `test_chrome_profiles_ui.py` 85 통과.
+- **관련 파일**: `chrome_profiles.py`(Manager 설정 줄 배치).
+- → 노하우: `SKILL.md` 사용법 표 '설정 체크 묶음', `KNOWHOW.md` §5 매니저 화면 모양(offscreen 글꼴)
+
+### ISSUE-084: 새 판이면 매니저를 저절로 껐다 켜기 (2026-12-09, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(최초 1회 수동 재시작))
+- **요청(말 그대로)**: "자꾸 껐다 켜려니 귀찮네 자동 껐다켜기 만들어줘"
+- **전에는**: ISSUE-075 '새 판 있음 — 다시 켜 주세요' 알림만. 하던 일·메모리 상태가 끊길까 봐 저절로는 안 켰음.
+- **해결**: `check_code_update`(1분마다) → `try_auto_restart` → `restart_blocker` 가 '' 일 때만 `auto_restart`.
+  - 미루는 까닭: 꺼 둠 · 코드가 앞 차례(1분 전)와 다름(받는 중·고치는 중) · `code_update.broken_files`(문법 오류) · 사람이 `RESTART_IDLE`=30초 안에 씀 · 대화 상자·메뉴·진행 창 · `launch_queue`·`pending_continue`·`pending_send`·`pending_assign`·`pending_url`·`project_start_keys`. 앞의 셋 말고는 상태 표시줄에 '🔄 새 판으로 다시 켜기를 미룸 — 까닭'.
+  - 다시 켜기: `sys.executable chrome_profiles.py --restarted --wait-pid <이 판> --window-state normal|max|min|hidden --geometry x,y,w,h` 를 떼어 띄우고(DETACHED), 이 판은 `closeEvent`(저장, 저절로 켤 때는 `check_writer` 넘겨받기 안 함) 뒤 `QApplication.quit`. 새 판 `main` 은 `code_update.wait_for_exit` 로 앞 판이 끝나길(최대 30초) 기다린 뒤 창 자리·상태를 맞추고 `WA_ShowWithoutActivating` 으로 앞으로 안 뺏음. `--restarted` 면 켤 때 Claude 창 자동 열기 안 함.
+  - 체크 `새 판이면 저절로 다시 켜기`(공유 설정 `auto_restart`, 기본 켬).
+- **망설인 것**: 다시 켜면 메모리에만 있던 20초 읽기 결과·자동 닫기 1분 기다림·최근 대화 목록이 처음부터 — 몇십 초 안에 다시 읽히므로 받아들임. 하던 일 중에는 미룸.
+- **한계**: 지금 켜진 매니저는 이 기능이 없는 옛 판이라 **이번 한 번은 손으로** 다시 켜야 함. 새 판이 켜지다 실패하면(모듈 없음 등) 예전처럼 '시작하지 못했습니다' 창과 error.log.
+- **시험**: `test_chrome_profiles_ui.py::test_code_update_restarts_itself_when_stable_and_idle`(바뀌는 중·문법 오류·사용 중·하던 일·꺼 둠이면 안 켬, 켜면 인자·담당 안 넘겨받음), `test_code_update.py::test_broken_files_and_restart_args`. `test_code_update_shows_new_version_note` 는 자동 켜기를 꺼서(진짜 매니저를 띄우지 않게). 전체 215 통과, 실패 2(원래부터).
+- **관련 파일**: `chrome_profiles.py`(RESTART_IDLE·auto_restart_box·check_code_update·restart_blocker·try_auto_restart·auto_restart·closeEvent·main), `code_update.py`(broken_files·wait_for_exit·restart_args·arg_value).
+
+### ISSUE-083: 소진이 아니어도 매니저에 최근 대화 이름 (2026-12-09, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **요청(말 그대로)**: "소진된 것이 아니더라도 최근대화가 보이면 도움이 될것 같다"
+- **전에는**: '작업·상태' 칸의 대화 제목은 소진 기록이 있을 때만(ISSUE-081).
+- **해결**: `recent_chat_mark` — 소진 표시가 없는 프로필 줄에 그 계정이 마지막으로 연 대화(`last_chat_urls`)의 제목을 대화 기록(`chat_history`)에서 찾아 `「제목」`(18자 넘으면 …), 기록에 제목이 없으면 열린 창 제목. 말풍선 `최근 대화: 제목 (프로젝트 …) · 12/09 10:20 봄`. 둘 다 공유 설정이라 닫힌 계정·다른 PC 에서 연 대화도 나옴. 메모 계정·그룹 줄은 빼고, 소진 표시가 있으면 그쪽 제목만(한 칸에 제목 둘 안 붙임). 실제 공유 설정에서 30계정 중 26계정에 제목이 있었음.
+- **시험**: `test_chrome_profiles_ui.py::test_tree_shows_recent_chat_when_not_spent`. 전체 214 통과, 실패 1(원래부터 `test_config_path…keeps_local_copy`).
+- **관련 파일**: `chrome_profiles.py`(recent_chat_mark·refresh_work), `SKILL.md` 표.
+
+### ISSUE-082: 일시 중지 일괄 닫기·자동 닫기가 모두 '모름' · 163·172 는 늦게 닫힘 (2026-12-09, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험·실창 읽기 확인 완료)
+- **증상(말 그대로)**: "크롬프로필 일시중지 일괄닫기 그런데 왜 모름이 뜰까? 163과 172 자동으로 안닫아지고..."
+- **본 것(기록)**: 10:26~10:35 자동 닫기한 166·171·172·1427·163·174 가 모두 '모름'. 공유 설정 `closed_states` 의 `how` 는 166·171·172·1427 '대화 비어 있음 → 앞 기록 이어받음', 163 '소진 감지'. 앞 기록(일시 중지를 본 순간의 `note_spent`)도 '모름'이라 끝까지 '모름'. 읽기만 해서 174 '정기작업' 창을 보니 article 10개(`130개 메시지 중 121번째`…)에 글 조각 0 — Chrome 은 RENDER_FLAGS 로 켜져 있었는데도 가려진 창의 메시지 글이 비어 있음. 같은 크기의 앞쪽 창(150개 메시지)은 잘 읽힘. 163·172 는 결국 닫힘(10:33:47·10:30:34) — 다른 창(10:28)보다 늦은 것은 자동 닫기의 '사람이 치는 중·앞 창은 미룸' 때문(10:30~10:33 진단 기록에 `user_typing` 92번, `target_window_foreground` 18번).
+- **원인**: ① 20초 읽기가 안 그려진 창에서 '메시지 0개'를 읽으면 `update_reply` 가 앞서 읽은 대화를 덮어씀 → `note_spent`·`window_close_record` 가 빈 대화로 '모름'. ② 닫기 직전 다시 읽어도 가려진 채라 또 빈 것. ③ 닫은 뒤 확인 진단(`bulk_close_check`)은 필드가 `diagnostic_log` 허용 목록에 없어 이름만 남아, 몇 개가 남았는지 알 수 없었음.
+- **해결**:
+  - `read_messages` 가 글 없는 메시지 칸 수(`blank`)를 돌려주고, `unpainted_chat` = 메시지 0·답하는 중 아님·빈 칸 있음.
+  - `update_reply`: 안 그려진 빈 읽기는 앞서 읽은 대화를 덮지 않고 '💤'(sleeping)로 둠.
+  - `needs_close_wake`·`wake_for_close`: 닫을 창이 대화 창인데 '모름'이고 이어받을 앞 기록도 '모름'·없으면, 닫기 전에 그 창을 잠깐 앞으로 → 최대 8초 읽기 → 쓰던 창으로(ISSUE-056 깨우기와 같음). 창마다 한 번. 자동 닫기는 사람이 3초 안 쓸 때 한 차례에 하나만 깨우고 다음 차례에 닫음, '일시 중지 일괄 닫기'(사람이 누름)는 확인 창 전에 바로 하나씩. `automation.log` '닫기 전 깨워 읽기', 자동 닫기 줄에 `(어떻게 읽었나)`.
+  - `bulk_close_check` 진단: `target_count`·`left_count`·`dialog_count`(숫자만, 허용 목록에 더함).
+- **시험**: `test_chrome_profiles_ui.py::test_unpainted_window_keeps_last_read_and_is_woken_before_close`. 실제 창에서 새 `read_messages` 로 열린 Claude 창 9개를 읽어 잘못 '안 그려짐'으로 보는 것이 없음을 확인(앞서 못 읽던 174 창은 `blank` 9). 전체 시험 212 통과, 실패 2(원래부터: `test_read_bg_claude_tab_peek_and_restore` 는 사람이 치는 중이면 실패, `test_config_path…keeps_local_copy`).
+- **노하우로 옮김**: `SKILL.md` '주의' 미리보기 줄(가려진 창은 글이 빌 수 있음)·'이 스킬을 고칠 때' 화면 구조 줄.
+- **관련 파일**: `chrome_profiles.py`(read_messages·unpainted_chat·update_reply·auto_close_paused·close_paused_windows·needs_close_wake·wake_for_close·window_close_record·report_unclosed), `diagnostic_log.py`.
+
+### ISSUE-081: 소진됐다 풀린 것 표시를 바로 지우지 말고, 어느 대화에서 멈췄는지 (2026-12-09, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **요청(말 그대로)**: "소진이 된것이 돌아온 경우 표시를 바로 지우지 말고...살짝 흐림처리? 혹은 색깔에 회색검정색음영?혹은 우측상단에 빨간 점표시? … 아 이게 그전에 00시에 소진됬다가 이제 풀린거구나? 하고 내가 알수 있으면" + "어느 대화이름에서 중지되었는지도 프로필 매니저에서 보이면 좋겠네"
+- **전에는**: '작업·상태' 칸의 `⏸09:20` 은 pauses.json 기록이 풀리는 순간 지워져 흔적이 없었음.
+- **해결**: 소진 기록(`closed_states`, ISSUE-077)으로 `spent_mark` — 멈춘 동안 `⏸09:20 「대화 제목」`, 풀린 뒤 이어 갈 때까지 청록 글 `↺04:34 소진→09:20 풀림 「대화 제목」` + 이름 칸 오른쪽 위 빨간 점(`SPENT_ROLE`, `ProfileNameDelegate`). 이어 가면('다시 열림') 사라짐. 말풍선에 멈출 때 상태.
+- **고른 까닭**: 흐림은 닫힌 창(현황판 흐린 카드)과 헷갈리고, 회색은 '없음'처럼 보임 — 빨간 점은 '할 일 남음', 청록 글은 '풀림'으로 읽힘.
+- **시험**: `test_tree_shows_spent_chat_then_lifted_mark_until_continued`.
+
+### ISSUE-080: 코덱스 수치를 끌어서 바로 — 한 줄 스크러버 + 날짜 (2026-12-09, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **요청(말 그대로)**: "코덱스 수치를 0~100까지 적는 것을 쉽게 그걸 드래그해서 바로 적는 그 스크러버로 하고 그렇다고 두줄로 만들진 말고 한줄에서 왼쪽은 스크러버 오른쪽은 날짜 표시"
+- **해결**: `CodexScoreDelegate` — 코덱스 칸 왼쪽 막대(칸 폭 절반, 40~64px)에 채움·숫자, 오른쪽 갱신 날짜. `Tree` 가 막대 위 누르기·끌기를 가로채 값(5 단위)을 바로 보이고, 놓으면 `on_codex_scrub` 가 저장(0.7초 모아서). 막대 위 휠 = 1씩. 여러 줄 고른 채 그중 하나를 끌면 모두. 막대 누르기는 선택·끌어 옮기기·날짜 칸 바로 고치기를 안 일으킴. 날짜 쪽 끌기(아래 칸으로 채우기)는 그대로. 칸 글은 날짜만(수치는 `SCORE_ROLE`).
+- **시험**: `test_codex_score_scrubber_drag_wheel_and_date`(offscreen 에서 실제 마우스 누르기·끌기·놓기·휠).
+
+### ISSUE-079: 일시 중지 창 자동 닫기 토글 (2026-12-09, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **요청(말 그대로)**: "일시 중지된것은 기록 저장후 자동으로 닫게하는 토글 기능도 있으면 좋겠다."
+- **해결**: 체크 `일시 중지 창 자동 닫기`(공유 설정 `auto_close_paused`, 기본 끔) + 현황판 ⏸ 칸 머리 단추(`auto_close` 동작). `monitor` 마다 `auto_close_paused` — 일시 중지 창을 처음 본 때를 적고 `AUTO_CLOSE_AFTER`=60초 뒤, 사람이 3초 안 쓸 때, 앞 창이 아니고 일 그룹(`front_target` — 미분류 개인 창·메모·Claude 제외는 빼고)이며 이어서 기다리는 계정이 아니면 `window_close_record` → `remember_close_states` → `close_now`. `automation.log` '일시 중지 자동 닫기', 알림, 현황판 결과 줄.
+- **망설인 것**: 바로 닫으면 잘려 끝난 답을 한 번 더 못 읽고 사람이 볼 틈이 없어 1분.
+- **시험**: `test_auto_close_paused_windows_toggle`(꺼짐·1분 전·치는 중·앞 창·미분류는 안 닫음, 현황판 단추로 끔).
+
+### ISSUE-078: 현황판 한눈에 — 명령 상자 세로로 길쭉·대화 제목 세 번·같은 계정 네 번 (2026-12-09, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험·캡처 확인 완료)
+- **요청(말 그대로)**: "코드블록 사용자가 복붙 실행 편하게 하기 위해 있는게 세로로 너무 길게나와서 수정해야할 것 같고 작업자별로 대화세개를 보여줘야 하는데 중복해서 보여주는 것 같고 … 일목요연하지 않은 것 같아서 시각화를 좀 잘해줘야할것 같다"
+- **본 것(04:50 현황판 캡처)**: 페이지 약 7000px. ① 169 카드 '답에 있는 명령'이 한 줄에 두세 글자씩 세로로 1000px 넘게 — `.cmd` 가 가로 flex 라 옆의 긴 '실행 안 됨' 까닭이 폭을 다 먹음. 게다가 명령 셋(`python fetch_market_weights.py --selftest` `--spy` `--kospi`)이 하나로 붙어 있었음 — 인자 정규식이 다음 `python` 까지 인자로 삼킴. ② 카드마다 같은 대화가 💬 제목 · ▶ 지금 대화 · 최근 목록(같은 제목의 다른 대화)으로 세 번. ③ '내가 할 일' 30줄 — `▶ 다시 쓸 수 있어요` 21줄(지금 답하는 중·또 일시 중지된 계정까지)과 ❓ 6줄(아래 ❓ 칸과 같음), 그 아래 '작업에 안 묶인 열린 대화' 16줄도 같은 계정 — 한 계정이 네 곳에.
+- **해결**:
+  - 명령: 상자 하나에 한 명령(줄바꿈·4.6em 넘으면 스크롤), 오른쪽 **[복사]**(clipboard, 안 되면 prompt) · [실행…]. 까닭이 모두 같으면 위에 한 번만. `command_queue._CMD` 인자는 다음 `python|py` 낱말 앞에서 끝(`pyfoo` 같은 낱말은 인자).
+  - 카드 대화: 💬 지금 대화 + 다른 최근 대화 2개(대화 화면이 아니면 3개) = 셋, 지금 대화·같은 제목은 한 번만.
+  - 내가 할 일: ❓·▶ 다시 쓸 수 있어요는 한 줄에 이름 단추로 묶음(`bundle`/`who` — 누르면 그 창 앞으로, 닫힌 것은 흐림). '다시 쓸 수 있어요'에서 답하는 중·또 멈춘(⏸ 칸) 계정은 뺌, 한도가 풀린 뒤 답하는 것을 보면 `returned_handled` 에 넣어 치움(`note_returned_worked`).
+  - '작업에 안 묶인 열린 대화'는 접힘(펼침 상태 유지). 브라우저 그리기 경고는 한 줄, 누르면 다 보임.
+  - 결과: 같은 데이터로 페이지 약 4600px, '내가 할 일' 4줄.
+- **시험**: `test_command_queue.py::test_glued_commands_split_at_next_python`, `test_chrome_profiles_ui.py::test_todo_returned_lines_bundle_and_skip_working_or_paused`, 페이지 스크립트 `node --check`. 화면은 켜진 매니저 상태(`/api/state`)를 받아 새 PAGE 로 띄워 헤드리스 Chrome 캡처로 확인. 전체 시험은 원래부터 실패 3개 그대로.
+- **관련 파일**: `dashboard.py`(PAGE CSS·card·commands·tasks·renderInner), `command_queue.py`, `chrome_profiles.py`(dashboard_card todo·note_returned_worked).
+
+### ISSUE-077: 소진된 것은 이 PC·저 PC, 어떻게 닫았든 놓치지 않고 버튼 하나로 이어서 (2026-12-09, 교사 보고·요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **증상(말 그대로)**: "크롬프로필 소진된것들 많은데 이어하기에 3개밖에 안뜨네?" → "어찌됐건 소진되었다는 건 다시 이어하기를 해야하는 상태이므로 그걸 한꺼번에 이pc든 저pc든 놓치지 않고 이어할수 있으면 좋겠다 버튼 하나로"
+- **본 것(기록)**: 12-08 아침 이 PC 에서 '일시 중지 일괄 닫기'로 17개 닫음 → 08:43 저장 담당이 다른 PC(DESKTOP-75CHOPF)로 → 그 PC 가 11:11·16:16 '열고 이어서'로 열어 `opened` 가 적힘 → 그 뒤 다시 닫힐 때는 일괄 닫기가 아니라 기록이 안 생김(172·166 만 16:37 일괄 닫기). 12-09 03:52 이 PC 매니저가 켜지며 1분 동안 옛 메모리로 17개 '풀림 — 열고 이어서'를 보이다 03:53 공유 설정을 받아 3개만 남음. 현황판 '▶ 다시 쓸 수 있어요(일괄 열기로 이어서)' 20여 줄은 `returned_pauses` 의 지워지지 않는 옛 표시(지금 일하는 창까지)라 '소진 많음'으로 보였음.
+- **원인**: ① 소진 기록이 '일시 중지 일괄 닫기' 때만 생김 — X·Chrome 끄기·PC 끄기·다른 PC 에서 닫으면 없음. ② '열고 이어서'가 창을 **여는 순간** `opened` 를 적음 — 실제로 이어 갔는지 모른 채 목록에서 빠짐. ③ 열린 창은 버튼 대상이 아님.
+- **해결**:
+  - 일시 중지 문구를 **처음 본 순간**(`record_pause` 뒤 진짜 일시 중지면) `note_spent` — 지금 읽은 대화로 기록(`how: 소진 감지`, 읽기는 새로 안 함). 살아 있는 기록이 있으면 풀리는 시각만 고침. `automation.log` '소진 기록'.
+  - `resume_accounts` 는 `opened` 대신 `tried`(시도 시각). `opened` 는 이어 가기를 마쳤을 때만(`spent_handled`): 단추를 눌렀거나 '단추 없음'(더 할 것 없음), '계속' 말을 보냄. 보내기 실패·기한 지남은 남김. 사람이 직접 이어 가면 전처럼 `drop_stale_close_record`(답하는 중·답 바뀜).
+  - `drop_stale_close_record`: 아직 대기 중이면 '일함'으로 안 보고, 같은 대화의 잘려 끝난 답을 `last` 로 고쳐 둠(풀린 뒤 '답 바뀜' 오인 막기).
+  - `spent_open_targets`: 기록이 살아 있는데 이 PC 에 열린 창 → `continue_spent_open`(다른 대화면 `when_idle` 로 그 대화로 옮기고 `pending_url` — 그 대화가 뜨기 전엔 안 누름). `resume_spent` 가 닫힌 것·열린 것을 함께(이름 '소진된 것 모두 이어서', 현황판 '[한꺼번에 이어서 (n)]'), 시각 예약도 같은 수(`spent_count`).
+  - 시도한 지 10분(`SPENT_RETRY_MIN`)은 목록에서 뺌 — 창이 뜨는 중·막 실패한 것을 거듭(시각 예약은 30초마다) 열지 않게. `config_merge.closed_stamp` 에 `tried` 도 넣어 두 PC 사이 늦은 쪽이 이김.
+  - 어느 PC 에서 닫았든 기록은 공유 설정이라 두 PC 어디서 눌러도 같다. 한계: 다른 PC 에 그 계정 창이 열려 있어도 이 PC 는 '닫힘'으로 보고 여기서 연다.
+- **망설인 것**: `returned_pauses`('다시 쓸 수 있어요' 줄)를 함께 목록에 넣는 것 — 지금 일하는 창(창수 개인 창 등)까지 들어 있어 그 창 대화를 옮겨 버릴 수 있어 뺌. 그 줄 정리는 따로.
+- **시험**: `test_chrome_profiles_ui.py::test_spent_recorded_when_seen_and_resumed_open_or_closed`(본 순간 기록·대기 중 잘린 답·닫힌 것 열고 열린 것 그 자리·다른 대화면 기다림·누른 뒤 빠짐), `test_paused_close_remembers_state_and_resumes_interrupted`(열기만으론 안 빠짐·10분·보낸 것만 빠짐). 전체 시험에서 원래부터 실패 3개(`test_quota_pause_calc_and_tree_columns`·`test_memo_accounts_and_codex_quota`·`test_config_path…keeps_local_copy`), `test_read_bg_claude_tab_peek_and_restore` 는 사람이 치는 중이면 실패(실제 입력을 봄).
+- **관련 파일**: `chrome_profiles.py`(note_spent·spent_handled·recently_tried·spent_targets·spent_open_targets·spent_count·continue_spent_open·resume_spent·resume_accounts·check_pending_continue·continue_interrupted·drop_stale_close_record), `config_merge.py`(closed_stamp), `dashboard.py`(단추 글).
+
+### ISSUE-075: 예전 판 매니저가 나흘을 돌며 공유 설정 충돌 — '새 판 있음' 안내 (2026-12-08, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 코드·시험 끝, 매니저를 다시 켜야 적용)
+- **증상**: 교사 "지금 일시정지된게 많은데 잘 못 읽는 듯". 공유 설정 폴더에 OneDrive 충돌 사본이 다시 쌓임 — 12-07 21:42~12-08 08:28 사이 `config-DESKTOP-75CHOPF-*` 15개·`config-pc-*` 6개.
+- **조사**: ① 13:14 열린 claude.ai 창 14개를 UIA 로 읽고 PrintWindow 그림과 대조 — 진짜 일시 중지는 1개(매니저가 맞게 읽음), 입력칸 위 회색 막대 2개는 '새해를 맞이하여 개인정보 보호 설정' 안내였음. 일시 중지 6개는 11:14~11:32 일괄 닫기로 닫혀 16:10 풀림으로 기록돼 있음 → 지금 읽기는 정상. ② 충돌 사본은 08:42 뒤로 하나도 없음.
+- **원인**: DESKTOP-75CHOPF 에서 **12-04 이전에 켠 매니저가 12-08 08:42 까지 계속 돎**. 증거: 상태 기록 폴더(ISSUE-064, 12-04)가 12-08 08:42 에 처음 생김 · '설정 저장 담당 넘겨받음'(ISSUE-066) 기록도 08:42 이 처음 · 08:42:19 일괄 닫기의 소진 기록에 `pc` 칸(ISSUE-068, 12-05)이 없음(08:42:33 새 판이 켜지기 직전 예전 판이 닫음). 예전 판은 '한 PC 만 저장'을 몰라 다른 PC 와 번갈아 덮어씀 → 소진·일시 중지 기록이 사라졌다 되살아남(ISSUE-065 와 같은 꼴). 저장소를 받아도 켜 둔 매니저는 예전 코드 그대로 돈다는 것이 근본.
+- **해결**: `code_update.py` — 켤 때 코드(.py, 시험 빼고) 시각을 기억(`CODE_AT_START`), 1분마다 비교해 새로 바뀐 파일이 있으면 창 제목에 `🔄 새 판 있음 — 다시 켜 주세요`, 상태 표시줄에 바뀐 파일, 알림·automation.log '새 판 있음'은 한 번만. 저절로 다시 켜지는 않음(하던 일·메모리 변경이 끊길 수 있어서). 창 제목은 `refresh_title()` 이 '읽기만(저장 담당)' 표시와 함께 짠다.
+- **노하우**: 공유 설정이 이상하면 먼저 두 PC 매니저가 **최신 판인지**(창 제목 '새 판 있음', 작업 관리자의 pythonw 시작 시각) 본다. 충돌 사본의 시각 범위와 '설정 저장 담당' 기록·상태 기록 폴더 생성 시각을 맞춰 보면 예전 판이 언제까지 돌았는지 나온다.
+- **시험**: `test_code_update.py`, `test_chrome_profiles_ui.py::test_code_update_shows_new_version_note`. 전체 201 통과, 4 실패 = 기존 3 + `test_read_bg_claude_tab_peek_and_restore`(시험 중 교사가 실제로 타이핑해 'user_typing' 으로 갈림 — 실제 입력 시각을 읽는 시험, 이번 변경과 무관).
+- **관련 파일**: `code_update.py`, `chrome_profiles.py`(CODE_AT_START·check_code_update·refresh_title·check_writer·code_timer)
+
+### ISSUE-073: 현황판 서버를 매니저와 함께 늘 켜 두기(탭은 안 엶) (2026-12-06, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 코드·시험 끝, 매니저를 다시 켜야 적용)
+- **증상**: 삼국지 군영에서 'Claude 열기(마지막 대화 이어서)'를 누르면 그 대화를 띄운 창이 있는데도 새 탭이 열림.
+- **원인**: 군영은 매니저 현황판(`/api/state`·`/api/action` focus·goto)에 물어 열린 창을 찾는데, 현황판 서버는 '현황판 열기'를 눌러야만 켜졌다 — 매니저를 다시 켠 뒤(16:05) 아무도 안 눌러 꺼져 있었다. 맡기기·마지막 답·출진 연출(몇 초 단위)도 같은 까닭으로 늦거나 안 됨.
+- **해결**: `start_dashboard_server()` — 서버만 켜고 상태를 넣음(탭 안 엶). 프로그램 시작 3초 뒤 저절로(`main` 의 `QTimer.singleShot`, 시험의 매니저는 `main` 을 안 거쳐 실제 `dashboard.json` 을 안 씀). '현황판 열기'는 이것을 부른 뒤 탭을 엶. 못 켜면 `automation.log` 에 남기고 매니저는 그대로.
+- **시험**: 전체 199 통과, 3 실패는 ISSUE-072 때와 같은 기존 실패(이번 변경과 무관). 시험 뒤 실제 `dashboard.json` 이 생기지 않음을 확인.
+- **관련 파일**: `chrome_profiles.py`(start_dashboard_server·open_dashboard·main)
+
+### ISSUE-072: 작업 기록에 대화의 프로젝트 이름 남기기 (2026-12-06, 교사 요청 — 삼국지 군영 군단 묶기)
+- **상태**: 🟢 해결됨(12-19 정리 — 코드·시험 끝, 매니저를 다시 켜야 적용)
+- **증상**: 계정별 작업 기록(`chat_history`, ISSUE-067)의 `project` 칸이 대부분 비어 있음 — 프로젝트 화면에서 본 목록만 프로젝트를 알고, 대화 화면에서는 '모름'으로 둠.
+- **원인**: 대화 화면 머리글(예: `소설쓰기 / 합평 녹취 정리`)에 프로젝트 링크가 있고, 대화 화면 목록(`project_sidebar_chats`)도 그 프로젝트 사이드바만 읽는데, 그 프로젝트 이름을 기록에 넘기지 않았다.
+- **해결**: `current_project(hwnd)` — 머리글(사이드바 밖) `/project/<uuid>` 링크 이름(읽기만, UIA). 20초 읽기(TextScanner)가 대화 주소가 바뀔 때만 읽어(`chat_projects` 저장) 결과 `project` 로 넘기고, `note_history(…, chat_project)` 가 지금 대화와 사이드바 목록 대화에 그 프로젝트를 적는다. 프로젝트 밖 대화는 비워 두고, 못 읽은 때(None)는 아는 값을 덮지 않음.
+- **실화면 확인(읽기만)**: 열린 창 12개 — 소연 '합평 녹취 정리' → `소설쓰기`, 175 → `깃허브`, 173 → `깃랩 투자`, 172·169 → `깃랩관리`, 프로젝트 밖 대화 → ''. 같은 종류 일도 계정마다 프로젝트 이름이 다름(깃허브·깃허브 관리·깃랩관리…).
+- **시험**: `test_note_history_records_chat_project`. 전체 199 통과, 3 실패(`test_quota_pause_calc_and_tree_columns`·`test_memo_accounts_and_codex_quota`·`test_config_path…merges_local_only…`)는 이번 변경 전 코드에서도 똑같이 실패(날짜·설정 병합 관련, 이번 일과 무관).
+- **관련 파일**: `chrome_profiles.py`(current_project·TextScanner·note_history), `test_chrome_profiles_ui.py`
+
+### ISSUE-071: 작업 기준 현황판 — 할 일 하나 = 작업 한 줄 (2026-12-06, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **요청(말 그대로)**: "그리고 작업 기준 현황판을 원하는 것 같다 나는". 교사 선택: **할 일 항목 = 작업**, 작업자별 표는 아래 **접기**.
+- **까닭**: 계정은 소진되면 바뀌지만 일은 이어진다 — 오래 남는 단위는 작업.
+- **해결**: 현황판 맨 위 '🗂 작업 현황' 표(ISSUE-069 할 일 목록을 바꿈). 줄마다 상태 표시(☐ 안 맡음 · ⋯ 맡기는 중 · ⏸❓✅▶ 지금 작업자 칸 · ✔ 끝) · 작업(그룹) · 지금 작업자(누르면 창 앞으로) · **지나온 계정**(173 → 171) · 마지막 소식 · 다음 · 막힘 · 언제 · 조작.
+  - 작업에 대화 묶기: `todo_items[id].chats` [{sid, url, at}]. [지금 대화에] 맡기면 바로, [새 대화로 맡기기]는 `await` {hwnd, before} 로 두었다가 그 창 대화 주소가 바뀌면(스캔 note_history → link_todo_chats) 묶음.
+  - 소식은 지금 작업자의 상태 줄이 **그 작업 대화에서 나온 것일 때만**(work_status 에 url 도 적음). 아니면 그 대화를 보고 있을 때 답 첫 문장(흐리게), 다른 대화를 하고 있으면 '다른 대화를 하는 중'.
+  - **이어받기**: 맡긴 작업자가 ⏸ 이거나 창이 닫혔으면 [다른 창이 이어받기] — 보내는 글에 앞 작업자 상태(끝낸 것·다음·앞 대화 주소)를 붙이고 지나온 계정에 쌓임.
+  - **작업에 안 묶인 열린 대화** 목록 → [작업으로 등록](그 대화 제목으로 진행 중 작업을 만들고 묶음). 작업자별 한 줄 표는 '👥 작업자별 한 줄' 접힌 칸.
+- **시험**: `test_chrome_profiles_ui.py::test_task_board_links_chats_handoff_and_adopt`, `test_dashboard.py::test_todo_adopt_needs_claude_chat_url`, `test_work_board.py`.
+- **관련 파일**: `work_board.py`(link_chat·task_of_url·trail), `chrome_profiles.py`(link_todo_chats·task_rows·unlinked_chats·assign_todo 이어받기·todo_adopt), `dashboard.py`(작업 현황 표).
+
+### ISSUE-070: 소진으로 닫은 계정을 다른 일로 잠깐 켰다 끄면 소진 기록을 잊음 (2026-12-06, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **증상(말 그대로)**: "소진된 것 이어서가 잘 작동 안 하는 게 다른 할 거 있어서 다시 켰다가 내가 끄니 까먹는 것 같다".
+- **원인**: ① `drop_stale_close_record` 가 닫은 지 3분 지난 계정 창에서 대화를 **읽기만 해도** 기록을 '다시 열림'으로 표시 → 사람이 X 로 닫으면 새 기록이 안 생겨 소진 목록·이어서·시각 예약에서 빠짐. ② 다시 연 창을 '일시 중지 일괄 닫기'로 또 닫으면, 그때 대화를 못 읽은 경우(`읽은 대화 없음`) 새 기록이 앞 기록(대화 주소·제목·중단됨)을 덮음 — 12-05 17:13 171 '모름'(제목 없음)이 17:00 '매매일지 정리'를 덮음.
+- **해결**: ① '다시 열림'은 **일을 이어 간 표시가 있을 때만** — Claude 가 답하는 중이거나, 닫을 때 그 대화(같은 주소)의 마지막 답이 바뀜. 보기만·다른 대화만 보면 기록 그대로. ② 다시 닫을 때 상태 모름·마지막 답 없음이면 살아 있는 앞 기록의 상태·주소·제목·마지막 답을 이어받음(how 에 '앞 기록 이어받음').
+- **시험**: `test_chrome_profiles_ui.py::test_stale_close_record_dropped_when_account_reopened_another_way`(보기만·다른 대화·새 답·답하는 중·다시 닫기 이어받기).
+- **관련 파일**: `chrome_profiles.py`(drop_stale_close_record·remember_close_states).
+
+### ISSUE-069: 현황판 작업판(작업자마다 한 줄) · 할 일 목록 (2026-12-06, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(ISSUE-071 로 이어짐))
+- **요청(말 그대로)**: "할 일 목록을 띄워 주고 하면 좋겠다 내가 중구난방 시키지 않게. 각 작업자가 어떤 일을 하는지 사용자가 일목요연하게 볼 수 있으면 좋겠는데 … 지금은 내가 일일이 대화를 봐야 하는 것 같다". 교사 선택: 요약은 **작업자가 답 끝에 상태 줄**(Gemini 요약 아님), 할 일은 **현황판에 새 목록**.
+- **해결**(`work_board.py` + 매니저 + 현황판 맨 위 '🗂 작업판'):
+  - **상태 줄**: `[상태] 하는 일: … / 끝낸 것: … / 다음: … / 막힘: 없음` — 매니저가 답을 읽을 때 마지막 Claude 답의 마지막 [상태] 줄을 공유 설정 `work_status` {sid: {doing, done, next, blocked, at}} 에(바뀐 것만). 구분은 ` / `·` | `(주소 속 / 는 안 자름), '없음'·'…' 은 빈칸.
+  - **작업판 표**: 열린·닫아 둔·상태 줄 있는 작업자마다 한 줄(작업자 · 칸 표시 ⏸❓✅▶ · 하는 일 · 끝낸 것 · 다음 · 막힘(빨강) · 언제). 상태 줄이 없으면 대화 제목 + 마지막 답 첫 문장을 **흐린 글씨**로. 이름 누르면 창 앞으로. [상태 묻기]/[↻] = 그 대화에 '[상태] 줄로 알려 주고 앞으로도 붙여 달라'를 보냄(기존 카드 답 보내기 길). [상태 줄 지침 복사] = 프로젝트 지침에 붙여 넣을 문장.
+  - **할 일 목록**: 공유 설정 `todo_items` {id: {text, group, state, sid, made, assigned, finished}} (id 키 dict 라 두 PC 합치기 안전). ☐ 안 맡음 → ▶ 맡김(작업자 이름) → ✔ 끝. 안 맡은 일은 그룹의 맡길 만한 창(기존 맡기기 후보 — 답하는 중·⏸ 빼고 빈 창 먼저)을 골라 **[새 대화로 맡기기]**(그룹 프로젝트에 새 대화, 기존 run_assign) 또는 **[지금 대화에]**. 보낼 글 끝에 상태 줄 부탁이 붙음. 맡긴 작업자의 '끝낸 것'에 그 일(앞 12글자, 띄어쓰기·기호 무시)이 보이면 저절로 ✔. 끝난 일은 3일 보이고 14일 뒤 지움. 표는 바뀔 때만·고르는 중엔 다시 안 그림.
+- **남은 일**: 작업자들이 상태 줄을 붙여야 효과가 큼 — 프로젝트 지침에 넣거나 [상태 묻기] 한 번. 실제 화면 확인은 교사 PC 에서.
+- **시험**: `test_work_board.py`, `test_dashboard.py::test_todo_actions_validated`, `test_chrome_profiles_ui.py::test_work_board_status_line_and_todo_assign`.
+- **관련 파일**: `work_board.py`, `chrome_profiles.py`(note_work_status·card_work·assign_todo·dashboard_state·handle_dashboard_actions), `dashboard.py`(작업판·할 일 칸, todo_* 동작).
+
+### ISSUE-068: 소진 풀린 것 '열고 이어서' 시각 예약 (2026-12-05, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(최대 절전 깨우기는 실제 확인))
+- **요청(말 그대로)**: "한 2시쯤 자동으로 이것 누르게 하고 싶은데" — '소진으로 닫은 것 열고 이어서'를 정한 시각에 저절로.
+- **해결**: 현황판 '⏸ 멈춤' 칸 머리의 **⏰ 시각 예약**(또는 매니저 '열기' 메뉴 '⏰ 소진 풀린 것 시각 예약…')에 `14:00` 처럼 적음 → 공유 설정 `spent_schedule` {date, time}. 그 시각부터 **그날 안에** 풀리는 소진 계정을 30초마다 보고 `resume_spent(confirm=False)`(확인 창 없이 열고 이어서). 이미 지난 시각을 적으면 내일. 날짜가 지나면 저절로 없어짐. 같은 단추로 취소.
+  - 두 PC 가 함께 열지 않게 **저장 담당 PC(지금 사람이 쓰는 PC, ISSUE-066)만** 연다. 사람이 키보드·마우스를 **1분 안에 썼으면** 손 뗄 때까지 미룸(창이 튀어나와 치던 글이 엉뚱한 창에 들어가지 않게 — 12-05 08:48 '이어서'가 입력 중이라 2분 늦게 시작한 것과 같은 이유).
+  - 연 계정은 닫을 때 기록이 '다시 열림'이 되어 다시 안 엶. 실행은 automation.log '시각 예약 실행'.
+  - **12-05 첫 예약이 안 됨 → 절전 막기**: 14:00 예약을 09:02 에 걸었는데 PC 가 09:22 '입력 없음' 절전(Kernel-Power 42 Reason 7) → 10:23 최대 절전 → 16:45 깨어남. 매니저도 같이 멈춰 14:00 에 아무것도 못 함. 이제 **예약이 있고 닫아 둔 소진 계정이 남아 있는 동안** 저장 담당 PC 는 `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)` 로 절전을 막음(화면은 꺼짐). 다 열었거나 예약을 취소·날짜가 지나면 풂. 현황판 단추에 '· PC 안 잠듦', 로그 '시각 예약 절전 막기'. 사람이 직접 절전·덮개 닫기·전원 끄기를 하면 못 막음.
+  - **깨우기**(교사 요청 '절전을 깨우는 건 어렵지?' → '응'): 예약이 있으면 매니저가 켜진 PC 마다 Windows 작업 스케줄러에 `my-skills-chrome-profiles-wake` 작업(예약 **2분 전**, WakeToRun, 창 없는 `conhost --headless cmd /c exit`)을 등록하고, 예약을 취소·시각이 지나면 지움. 관리자 권한 필요 없음. 이 PC 는 '절전 모드 해제 타이머 허용'이 켜져 있고 S3·최대 절전 지원(최대 절전에서 깨는지는 메인보드 따라 — 실제 확인 필요). 타이머로 깬 PC 는 원래 2분쯤 뒤 다시 자는데 매니저 절전 막기가 붙잡음. 로그 '시각 예약 깨우기'. 사람이 직접 전원을 끈 경우는 못 깨움.
+- **시험**: `test_chrome_profiles_ui.py::test_spent_schedule_opens_after_time_on_writer_pc`, `test_dashboard.py::test_spent_schedule_action_takes_hhmm_or_blank`.
+- **관련 파일**: `chrome_profiles.py`(spent_schedule·set_spent_schedule·ask_spent_schedule·run_spent_schedule), `dashboard.py`(⏰ 단추·spent_schedule 동작).
+
+### ISSUE-067: 현황판 우클릭 자동감시 · 계정별 작업 기록 · 북마크 (2026-12-04, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료, 실제 화면 확인 남음)
+- **요청(말 그대로)**: "현황판에서 우클릭하고 자동감시 명령 누르면 프로젝트 목록과 프로젝트 없는 채팅 목록 주욱 나열되고 약간 윈도우 우클릭하면 눌러눌러 메뉴 더 열리고 실행하듯 … 특정 프로젝트의 대화 그렇게 고르면 자동감시 현황판에 감시해서 실행시키는 게 보이기도 하고" / "계정마다 북마크? 우선? 선호? 저장? 작업 같은 걸 넣어서 나중에 어떤 계정이 뭘 해왔는지 좀 더 잘 알면 좋긴 하겠네". 감시는 **끌 때까지 계속**(교사 결정).
+- **해결**(`chat_watch.py` + 매니저 + 현황판):
+  - **작업 기록**: 창을 읽을 때 본 대화(지금 대화 + 프로젝트 대화 목록 위쪽)를 공유 설정 `chat_history` {sid: {주소: {title, project, first, seen, status}}} 에 쌓음. 같은 대화는 30분에 한 번만 '본 시각' 고침, 계정마다 80개. 프로젝트 화면에서 본 목록만 프로젝트를 앎(대화 화면 사이드바는 어느 프로젝트인지 몰라 '프로젝트 없음·모름').
+  - **현황판 카드 우클릭**(윈도우식 ▸ 펼침 메뉴): 👁 자동감시(▶ 지금 창의 대화 · ⭐ 북마크 · 📁 프로젝트별 · 💬 프로젝트 없음·모름 · ✖ 끄기) / ⭐ 북마크 넣기·빼기 / 📒 작업 기록(최근 본 대화 — 누르면 그 대화로 감) / ↻ 대화 목록 다시 읽기(열린 창).
+  - **북마크**: 기존 '계정별 대화 목록'(account_chat_lists)의 '⭐ 북마크' 목록 — 매니저 '계정별 대화 목록 관리…'에서도 보임.
+  - **자동감시**: 공유 설정 `watches` {sid: {url, title, since, fired, last}} 계정마다 대화 하나. 30초마다 풀린 계정을 봄(일시 중지 → returned_pauses, 소진으로 닫음 → closed_states.resume). 풀린 2분 뒤 한 번: 창이 열려 있으면 그 대화로 가서(아니면 그대로) '계속'·'다시 시도', 작업 중 멈췄으면 '계속' 말(기존 pending_continue). 창이 없으면 **닫은 PC 만**(closed_states 에 `pc` 를 적음), **사람이 1분 안에 그 PC 를 썼으면 다음 차례**로 미루고 감시 대화로 염. 결과는 현황판 맨 위 '👁 자동감시' 칸·카드 줄·automation.log('자동감시 켬·끔·실행').
+- **남은 일**: Claude 전체 대화 목록을 서버에서 다 가져오지는 않음(매니저가 본 것만). 실제 창에서 펼침 메뉴·감시 실행 확인은 교사 PC 에서.
+- **시험**: `test_chat_watch.py`, `test_dashboard.py::test_watch_actions_need_claude_chat_url`, `test_chrome_profiles_ui.py::test_watch_runs_after_lift_and_menu_state`·`test_dashboard_bookmark_and_unwatch`.
+- **관련 파일**: `chat_watch.py`, `chrome_profiles.py`(note_history·watch_lift·run_watches·card_menu·set_watch·refresh_chat_lists·handle_dashboard_actions), `dashboard.py`(우클릭 메뉴·자동감시 칸).
+
+### ISSUE-064: 상태 기록(말만 해도 기록 보고 파악) · 다 껐다 켜도 '가려진 창도 그리기'가 안 먹음 (2026-12-04, 교사 요청·보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **요청(말 그대로)**: "매번 내가 너에게 설명해서 캡쳐하고 하기보다 로그를 프로그램 실행에 무리안가게 잘 기록하게 해두어서 미리보기라던지...적어도 12시간이상? ...내가 말만해도 니가 로그나 저장된 것 보고 바로 파악할수 있는 그런 다양한 기록이 있으면 좋지 않을까" / "현재 창을 닫고 다시 띄우라길래 띄웠는데 변화가 없다 미리보기에서 안읽어온다. 그리고 … 다 껐다가 다시켰는데도 저런 게 또 나온다"
+- **원인(확인)**: Chrome 본 프로세스가 **12-01 17:35 작업 표시줄로 켠 그대로** 계속 떠 있음(창을 다 닫아도 '백그라운드 앱 계속 실행'으로 남음), Edge 는 12-04 05:44 `--no-startup-window`(시작 부스트). 그래서 매니저가 새 창에 붙이는 RENDER_FLAGS 가 무시되고, 가려진 창(169·174·은정)은 미리보기·글 읽기가 멈춤.
+- **해결 1 — 안내**: `browser_main_info()`(본 프로세스 설정 여부·켠 시각·켠 방법) → `render_note()`: '본체가 Chrome 12-01 17:35부터(작업 표시줄) 계속 떠 있어 창을 다 닫아도 안 바뀝니다 — 메뉴 ⋮ → 종료(Ctrl+Shift+Q)로 완전히 끈 뒤 매니저에서 여세요 · 설정 → 시스템 → 백그라운드 앱 끄기 · Edge 시작 부스트 끄기 · 탭을 되살리려면 먼저 "중단한 위치에서 계속하기"'. 매니저 상단 안내와 현황판 맨 위에 같은 글. 자동으로 Chrome 을 끄지는 않음(교사 탭을 잃을 수 있음).
+- **해결 2 — 상태 기록**(`state_log.py`): 1분마다 창별 상태(현황판 카드에서 이름·그룹·작업자·열림·상태·칸·칸 설명·대화 제목·⏸·막힘·추천 + 최소화·맨 앞)를 `data_dir/state/날짜.jsonl` 에 — 바뀐 창만, 10분마다 전부, 맨 위에 사람 입력 쉰 초·브라우저 그리기 설정. 10분마다 미리보기 모음 그림 `state/previews/날짜-시각.jpg`(창 이름·제목·상태 글 포함, JPEG 60). 기록 3일·그림 24시간 뒤 지움. 페이지 글은 안 적음. 읽기: `python state_log.py [--hours 12] [--name 173]`(창별 바뀐 때만), `--at 05:40`(그 무렵 전체 + 가까운 그림 경로). 실패해도 매니저는 그대로(diag `state_log_error`).
+- **시험**: `test_state_log.py`(바뀐 것만·10분 전부·빠진 창·지우기·카드→줄), `test_chrome_profiles_ui.py::test_state_log_and_preview_grid`. 시험은 `conftest.py` 에서 기록 폴더를 tmp 로, 실제 브라우저 조회 안 함.
+- **관련 파일**: `state_log.py`, `chrome_profiles.py`(browser_main_info·render_note·update_render_hint·log_state·save_preview_grid·monitor), `conftest.py`.
+
+### ISSUE-063: '열고 최근 대화로' — 주소가 덧붙음 · 타이핑 중인데 창을 넘김 (2026-12-04, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **증상(말 그대로)**: "열고 최근대화로를 눌렀는데 아마 창이 열리면서 늦게 떠서 오류가 생긴것 같기도하고 지금 타이핑을 하고 있는데 넘어 가져서 마우스조작은 없어도 타이핑을 하고 있다면 안넘기는게 맞을 것 같다." — 171 주소창 `claude.ai/projectshttps://claude.ai/project/01a2…`.
+- **원인**: ① `navigate` 가 Ctrl+L 뒤 주소창에 초점이 갔는지만 보고 붙여 넣음 — 막 뜬 창에서 '모두 고르기'가 풀려 원래 주소 뒤에 덧붙음. ② 일괄 작업은 창마다 사람이 쓰는 중인지 안 봄. 또 `user_idle_seconds` 가 매니저가 스스로 누른 키도 '사람 입력'으로 셈.
+- **해결**: ① 주소창에서 Ctrl+A → 붙여넣기 → 주소창 글(`address_text`, ValuePattern)이 그 주소와 같은지 확인(`_addr`: 앞 'https://' 하나만 뗌 — `_bare` 는 가운데 '://' 뒤만 남겨 덧붙은 주소도 같다고 봤음) → 다르면 한 번 더, 그래도 다르면 Esc 로 지우고 그 창은 실패(Enter 안 누름). ② `_key_event` 가 우리 키 시각(`_INJECT`)을 적고, 누르기 전 사람의 마지막 입력을 따로 적어 `user_idle_seconds` 는 사람 입력만 셈. ③ `pump(dialog, 창 번호)`(모든 일괄 작업이 창마다 부름): 사람이 3초 안에 쓴 적 있으면 진행 창에 '키보드·마우스를 쓰는 중이라 기다립니다'를 띄우고 손 뗄 때까지 기다림('멈추기'로 그만둠).
+- **시험**: `test_input_guard.py`(우리 키는 사람 입력 아님, 덧붙으면 다시·두 번이면 Esc, pump 기다림).
+- **관련 파일**: `chrome_profiles.py`(_INJECT·_key_event·_note_user_input·user_idle_seconds·_addr·address_text·navigate·pump).
+
+### ISSUE-062: 교사 화면에 '계정1·계정2' 알림이 뜸 — 시험용 매니저의 알림 (2026-12-04, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·해결 완료)
+- **증상(말 그대로)**: "알림이 계정1, 계정2 이렇게 떠서 뭘말하는지 모르겠다." — '🔔 알림 2개 ▶ 계정1 — 06:05 이 됐습니다. 이제 다시 쓸 수 있어요.', 오른쪽 아래 '💬 계정1 · 끝남 다 했습니다.'
+- **원인**: 실제 계정이 아님. 시험(`_make_manager`)이 가짜 프로필 '계정1·계정2'로 진짜 매니저를 만들고, 그 매니저가 진짜 트레이 알림·팝업·답글 미니 팝업을 띄움. 06:05~06:06 은 Claude Code 가 시험을 돌린 시각.
+- **해결**: 폴더 공통 `conftest.py` 에서 `QT_QPA_PLATFORM=offscreen` — 시험은 화면 없는 Qt 로 돌아 알림·창이 교사 화면에 안 뜸(알림이 보이는지 확인하는 시험은 그대로 됨).
+- **관련 파일**: `conftest.py`.
+
+### ISSUE-061: 글을 보내고 한참 지났는데 '답하는 중'만 — 가려진 창은 끝난 답이 안 그려짐 (2026-12-04, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **증상(말 그대로)**: "미리보기를 잘 보라 내가 글을 쓰고 시간이 한참 지났다. 이럴 때는 보통 답이 다시 와있을텐데 그 결과를 안읽어오는 것 같다" → "원래 그대로라기보다 내가 들어가면 이렇게 나온다." → "새로고침이 아니라 내가 화면을 보면 나온다."
+- **원인**: 읽기만 해서 보니 173(11시간 전 메시지, '정리 중 · 실행 중')·1427(12분 전 '동의 시작', 답 0자) 모두 페이지가 '응답 중'(응답 중지 단추). 그런데 교사가 창을 보면 끝난 답이 그려짐 — 다른 창에 가려진 창은 Chrome 이 화면(접근성 트리 포함)을 안 고쳐, 매니저는 옛 '응답 중' 화면을 계속 읽음. Chrome·Edge 가 `가려진 창도 그리기`(RENDER_FLAGS) 없이 켜져 있어서(ISSUE-056·058 과 같은 뿌리).
+- **해결**: `check_stalled_wake`(20초 읽기 뒤 창마다): '답하는 중'이고 `chat_still_minutes` ≥ `STALL_MIN`(10분 — 5분 지켜본 뒤 화면의 마지막 메시지 시각도 씀, ISSUE-058)이면 손 안 쓸 때(`when_idle`) `wake_stalled`: 대화 주소일 때만 그 창을 잠깐 앞으로(`activate`) → 그려질 때까지 최대 4초 다시 읽기 → `update_reply` → 쓰던 창 `keep_foreground`. **새로고침은 안 함**(처음엔 툴바 새로고침으로 만들었다가 교사 말대로 뺌). 보여도 '답하는 중'이면 정말 도는 중 — 그대로 두고 오래되면 ⏸ '먹통'(ISSUE-055). 창마다 15분에 한 번. 결과: 현황판 결과 줄 `👁 …분째 '답하는 중' 그대로 → 앞으로 가져와 다시 읽음 / 보여도 그대로 — 정말 도는 중`, `automation.log`.
+- **근본 대책**: Chrome·Edge 창을 모두 닫고 매니저에서 다시 열기(RENDER_FLAGS) — 그러면 가려진 창도 그려져 이런 깨우기가 필요 없음(현황판 맨 위 안내, ISSUE-058).
+- **시험**: `test_stalled_answer_window_is_woken_and_reread`(5분 지켜본 뒤, 보여도 그대로면 그대로·새로고침 안 함, 15분 간격, 끝난 답이 보이면 '끝남', 쓰던 창으로 돌아옴).
+- **관련 파일**: `chrome_profiles.py`(check_stalled_wake·wake_stalled·on_texts).
+
+### ISSUE-060: '열고 최근 대화로'가 '앞선 창이 준비 중'으로 막힘 · 은정·1427 에 같은 대화 탭이 둘씩 쌓임 (2026-12-04, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **증상(말 그대로)**: "선택창 일괄열고 최근대화로 가기를 누르려고 하니 앞선 창이 준비중이라고 하며 안되었다. 고른창일괄열기를 하니 은정과 1427은 클로드 탭이 많이 쌓여있는 모습이 되었는데 왜그럴까"
+- **원인 1 (확실)**: `launch_next` 는 대기열이 빈 채로 다시 불릴 때만 '열고 최근 대화로'·프로젝트 시작 마무리(`finish_project_start_mode`)를 예약했는데, 마지막 창을 띄운 뒤엔 자기를 다시 부르지 않음 → `project_start_keys` 가 남아 다음 '열고 최근 대화로'가 '준비 중'으로 막히고, 마무리는 다른 열기(`open_profiles` 가 끝에 `launch_next()`)를 할 때 뒤늦게 돎. 시험(`test_open_and_enter_recent…`)은 `project_start_keys = None` 을 손으로 비워 이 버그를 가렸음(ISSUE-045 부터).
+- **원인 2 (가장 그럴듯함, 읽기만 해서 본 것)**: 1427(Profile 9) 탭 `작업 진행`×2·`상관계수 분석…`×2·지금 대화, 은정(Profile 8) `투자 폴더 정리 현황`×2 — 같은 대화가 정확히 두 벌. 매니저 쪽 대화 들어가기(`enter_project_chat`)는 지금 탭에서 주소만 바꿔 탭을 안 늘림. 남는 길은 Chrome '페이지를 복원하시겠습니까?' 작은 창 [복구] 자동 누르기(ISSUE-047): 작은 창이 2초 뒤에도 보이면 3번까지 다시 누름 → 첫 누름으로 이미 복원됐는데 작은 창이 늦게 닫히면 이전 탭이 한 벌 더 되살아남. 그때 복구 성공은 알림만 띄우고 로그를 안 남겨 확정은 못 함.
+- **해결**: ① `launch_next` 가 마지막 창을 띄우면 바로 `schedule_project_start()`. 시험에서 손으로 비우던 줄 빼고 '마지막 창 뒤 비워짐'을 확인. ② 복구는 성공하면 그 작은 창은 다시 안 누르고, 같은 창은 60초 안에 다른 복구 작은 창도 안 누름. 복구 성공을 `automation.log` `페이지 복원 작은 창 → 복구` 로 남김(다음에 또 쌓이면 원인 확정). ③ 폴더 공통 `conftest.py` — 모든 시험이 실제 `automation.log` 에 안 씀(12-04 05:41·05:44 `계정1` 줄은 다른 시험 파일에서 남은 것).
+- **이미 쌓인 탭**: 자동으로 닫지 않음(탭 닫기는 확인받는 원칙) — 교사가 직접 닫거나 `탭 정리 ▾`.
+- **시험**: `test_open_and_enter_recent_uses_open_windows_and_launches_rest`(고침), `test_restore_bubble.py::test_restore_clicked_once_even_if_bubble_lingers`.
+- **관련 파일**: `chrome_profiles.py`(launch_next·schedule_project_start·check_restore_bubbles), `test_chrome_profiles_ui.py`, `test_restore_bubble.py`, `conftest.py`.
+
+### ISSUE-059: claude.ai '이 페이지는 최신 버전이 아닙니다' 안내 → 새로고침 자동으로 (2026-12-04, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(실제 안내 뜰 때 단추 확인))
+- **요청(말 그대로)**: "이런 게 떠있으면 새로고침해야함" — 화면: `이 페이지는 최신 버전이 아닙니다. 계속하려면 페이지를 새로고침하세요. [새로고침]`. 안 누르면 그 창은 보내기·이어서가 막힘.
+- **해결**: 20초 읽기(TextScanner)에서 Claude 창 페이지 글에 그 문구(`STALE_PAGE_TEXTS`, 영어 'This page is out of date' 포함)가 있으면 — 키보드·마우스를 3초 안 쓸 때, 창마다 2분에 한 번 — `click_reload_banner`: 웹 페이지(Document) 안의 이름이 정확히 `새로고침`(Refresh·Reload)인 단추를 Invoke, 쓰던 창은 `keep_foreground`. 문구가 있을 때만 찾으므로 다른 새로고침 단추와 안 섞임. '계속·다시 시도 자동 클릭' 설정과 따로 늘 켬(안 누르면 아무 일도 못 함). 결과: 현황판 결과 줄 `🔄 …`, `automation.log` `최신 버전 아님 → 새로고침`, diag `stale_page_reload`.
+- **망설인 것**: 새로고침하면 입력칸에 쓰던 글이 없어질 수 있음 → 손 안 쓸 때만. 가려져 못 읽는 창(ISSUE-056·058)은 문구도 못 봐서 안 눌림 — Chrome 을 매니저에서 다시 열면 해결.
+- **시험**: `test_board_cards.py::test_stale_page_banner_detected`. 실제 단추 이름은 다음에 그 안내가 뜰 때 결과 줄로 확인.
+- **관련 파일**: `chrome_profiles.py`(STALE_PAGE_TEXTS·is_stale_page·click_reload_banner·TextScanner.last_reload·on_texts).
+
+### ISSUE-058: 소진으로 멈춘 직장·161 이 표시가 안 돼 다시 열게 됨 (2026-12-04, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **증상(말 그대로)**: "직장과 161은 소진되어서 멈춘것인데 표시가 안되서 다시 열게 되었다."
+- **원인(읽기만 해서 확인, 05:38)**: ① **직장** — 어제 18:38쯤 보낸 '계속'의 답이 11시간째 'Get merge request 실행 중'에서 멈춤(응답 중지 단추 보임, 한도 문구 없음). 매니저는 '답하는 중'으로만 봄 — ISSUE-055 먹통 감지는 매니저를 켠 뒤 10분을 직접 세야 해서, 다시 켠 직후엔 안 보임. ② **161** — 05:09 다시 연 창이 가려져 Chrome 이 페이지를 안 그려 글을 못 읽음(ISSUE-056) → '오전 10:20까지 다 씀' 문구를 교사가 창을 앞으로 가져온 뒤(05:37)에야 잡음. 그동안 현황판엔 아무 칸에도 안 나옴. Chrome·Edge 가 `가려진 창도 그리기`(RENDER_FLAGS) 없이 켜져 있음.
+- **해결**:
+  - `ago_minutes`·`chat_still_minutes`: 화면에 적힌 마지막 메시지 시각('11시간 전'·'어제')도 먹통 판단에 씀 — 매니저가 5분 지켜봐 글이 안 바뀐 뒤에만(그 전엔 오래 도는 명령일 수 있음). 켠 지 5분이면 직장 같은 창이 ⏸ `660분째 그대로 — 토큰 아님…`.
+  - 👁 **못 읽음**: Claude 창인데(대화 주소·제목) 글을 못 읽은 창은 카드 kind `unread` → 현황판 진행 중 줄 아래 `👁 못 읽음 · n (다른 창에 가려져 상태를 모름)` + 이름 단추(창 앞으로). `dashboard.py state` 에도.
+  - 현황판 맨 위 빨간 안내: Chrome·Edge 가 '가려진 창도 그리기' 없이 켜졌으면(`update_render_hint` 가 10분마다 보는 값) '창을 모두 닫고 매니저에서 다시 열면 됩니다'.
+- **시험**: `test_board_cards.py::test_message_age_counts_for_stall_after_two_minutes`, `test_stalled_streaming_window_moves_to_stopped` 에 unread·render_note.
+- **관련 파일**: `chrome_profiles.py`(ago_minutes·chat_still_minutes·is_claude_window·dashboard_card·dashboard_state render_note·update_render_hint), `dashboard.py`(못 읽음 줄·안내·CLI).
+
+### ISSUE-057: 소진 일괄 이어서는 대기시간이 돌아온 것만 (2026-12-04, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **요청(말 그대로)**: "그 소진된것 일괄이어서할 때 당연히 대기시간이 돌아온것만 열어야 맞을듯"
+- **확인**: 05:09 에 연 9개는 모두 풀린 계정이었음(그때 pauses.json 에는 162 07:00 하나뿐, 162 는 안 열림). 다만 `spent_targets` 는 지금 일시 중지 기록(`pause_of`)만 봐서, 그 기록이 지워지거나 다른 PC 와 엇갈리면 닫을 때 적어 둔 풀리는 시각(`closed_states.resume`)이 남아 있어도 열 수 있었음.
+- **해결**: `spent_waiting(key)` = 두 시각 중 늦은 것이 지금보다 뒤면 대기 중. `spent_targets`(현황판 [한꺼번에 열고 이어서]·⏸ 칸 단추·`열기 ▾ → 소진으로 닫은 것만`), 카드 [열고 이어서](`resume` — '아직 대기시간이 안 돌아와 HH:MM 풀림' 알림), `can_resume`, ⏸ 칸 풀리는 시각 글에 모두 씀.
+- **덤**: 시험이 실제 데이터 폴더 `automation.log` 에 `계정1·계정2` 줄을 남기던 것(12-03 18:28·18:41, 12-04 05:14·05:19 줄) — 시험 공통 fixture 에서 `automation_log` 를 막음.
+- **시험**: `test_spent_resume_waits_for_close_record_resume_time`.
+- **관련 파일**: `chrome_profiles.py`(spent_waiting·spent_targets·dashboard_card·handle_dashboard_actions), `test_chrome_profiles_ui.py`.
+
+### ISSUE-056: 소진으로 다시 연 창 대부분이 이어서 안 됨 — 가려진 새 창은 글을 못 읽음 (2026-12-04, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(매니저 다시 켠 뒤 실제 창 확인))
+- **증상(말 그대로)**: "소진으로 닫은 것 열고 이어서가 작동안한 듯" — 05:09:03 9개(창수·160·171·164·168 중단됨, 163 답 받음, 161·165·173 모름)를 열었는데 `automation.log` 에는 창수 '계속' 누름, 173 '단추 없음' 둘뿐.
+- **원인(읽기만 해서 확인)**: 9개 창은 모두 떴고 대화 주소도 잡혔는데(`chat_url`), 160·171 등은 UIA 에 웹 페이지(Document)가 아예 없음 → `read_messages`·`page_text` 가 None → 상태가 비어 `check_pending_continue` 가 '아직 읽기 전'으로 계속 기다리다 3분 기한에 조용히 취소(알림만, 로그 없음). Chrome·Edge 가 RENDER_FLAGS(`가려진 창도 그리기`) 없이 켜져 있어(`browser_render_status` = False) 다른 창에 가려진 새 창은 페이지를 안 그림. 화면에 보이던 173·창수만 됨.
+- **해결**: `check_pending_continue` — 주소는 잡혔는데 글을 못 읽은 창은 계정마다 한 번 `when_idle` → `wake_and_continue`: 그 창을 잠깐 앞으로(`activate`) → 그려질 때까지 최대 8초 읽기 → `update_reply` → 앞에 있는 동안 바로 이어 가기(단추 누름·중단된 것은 '계속') → 쓰던 창 `keep_foreground`. 기한 3분 → 5분. 기한 지나 못 한 것·깨워 읽기 결과도 `automation.log` 에(`소진으로 연 창 깨워 읽기`, `소진으로 연 창 이어서 못 함`).
+- **근본 대책(교사 할 일)**: Chrome 창을 모두 닫고 매니저에서 다시 열면 RENDER_FLAGS 가 먹어 가려진 창도 읽힘(매니저 상단 ⓘ 안내와 같음) — 그러면 깨우기가 필요 없음.
+- **같이 본 것**: 이 PC 에 매니저가 두 개 떠 있었음(PID 21492 = 12-02 05:14 옛 판, PID 47320 = 12-03 19:03 현황판 판). 둘이 같은 창을 읽고 누르고 같은 설정 파일을 씀 → 옛 판은 닫기를 교사에게 권함.
+- **시험**: `test_chrome_profiles_ui.py::test_reopened_window_hidden_behind_is_woken_then_continued`(깨워 읽고 이어 감·쓰던 창으로 돌아옴, 못 읽으면 한 번만). 실제 창은 매니저 다시 켠 뒤 교사.
+- **관련 파일**: `chrome_profiles.py`(pending_woken·resume_accounts 기한·check_pending_continue·wake_and_continue·기한 지남 로그).
+
+### ISSUE-055: 오래 '답하는 중'인 먹통 창을 ⏸ 칸으로 (2026-12-03, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(실제 창 확인))
+- **증상(말 그대로)**: "어떤건 끝났는지 꽤 되었는데 소진으로 안바뀌네" — 18:38 현황판에서 167·162 가 '✍ 진행 중'.
+- **원인(읽기만 해서 확인)**: 토큰 소진이 아님. 두 창 모두 마지막이 내 메시지이고, 화면이 실제로 '응답 중'(스트리밍 메시지·`응답 중지` 단추 보임, 사용량 한도 문구 없음) — 167 은 '명령어 1개 실행하는 중' 19분째, 162 는 '이 세션을 재개하는 중' 9분째에서 멈춤(Claude 쪽 실행 먹통). 매니저는 화면대로 '답하는 중'으로만 봐서 끝없이 진행 중 칸에 있었음.
+- **해결**: `read_messages` 가 쓰는 중인 메시지의 글 길이·끝(`stream_sig`)도 읽고, `update_reply` 가 (메시지 수·마지막 글·stream_sig·상태)가 그대로인 때부터 `still_since` 를 셈. `work_kind(still_min=)`: 답하는 중·보낸 뒤 대기인데 `STALL_MIN`=10분 그대로면 ⏸ 칸 `n분째 그대로 — 토큰 아님, 응답이 멈춘 듯('응답 중지' 뒤 다시 보내기)`. 정상으로 길게 쓰는 답은 글이 늘어 다시 셈. ⏸ 칸 이름을 `⏸ 멈춤 — 토큰 끝남·먹통` 으로.
+- **망설인 것**: '응답 중지'를 자동으로 누르고 '계속'을 보내기 — 실제로 오래 도는 명령일 수 있어 사람이 보고 누르게 둠(무인 반복 없음 원칙).
+- **시험**: `test_board_cards.py::test_work_kind_stalled_streaming_goes_to_stopped`, `test_chrome_profiles_ui.py::test_stalled_streaming_window_moves_to_stopped`. 실제 창은 매니저 다시 켠 뒤 10분 지나 확인.
+- **관련 파일**: `chrome_profiles.py`(read_messages·update_reply·STALL_MIN·work_kind·dashboard_card), `dashboard.py`(칸 이름).
+
+### ISSUE-054: 현황판 다음 판 — 제외 계정으로 열기 · 카드에서 답 보내기 · 일지 막힘 · 명령 대기함 (2026-12-03, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(실제 창 확인))
+- **요청(말 그대로)**: "저것도 다해주면 좋고 현황판을 작업상태중 항상 제외를 하는 계정우선으로 열면 좋겠다." — '저것' = ISSUE-030 ① 다음 판(카드에서 바로 답 보내기·막힘 표시)·ISSUE-013 ③·ISSUE-030 ② 명령 대기함. '항상 제외' 계정 = 트리 작업 상태 칸이 `🚫 제외`(`claude_excluded`, 클로드 안 쓰는 프로필).
+- **해결**:
+  - **여는 곳**: `dashboard_profile()` — 🚫 제외 계정 중 창이 열린 것 먼저, 없으면 트리 순서. `launch_queue` 로 그 프로필 창에 새 탭(창이 없으면 새 창). 없으면 예전처럼 기본 브라우저. 상태 표시줄에 어느 프로필로 열었는지.
+  - **답 보내기**: 카드(대화 창, 답하는 중 아님)에 글칸 + [보내기]·Ctrl+Enter. 서버는 `reply`(글 4000자, claude.ai 대화 주소 필수)를 대기열에만 → 매니저가 손 안 쓸 때(`when_idle`) `reply_from_dashboard`: `run_in_claude_tab` 으로 그 대화 탭에서, **지금 주소가 쓸 때 보던 대화와 같을 때만**, 팝업 닫고, 답하는 중이면 안 보냄, `find_input`→`type_and_send`, 클립보드 되돌림, 쓰던 창(현황판)으로 `keep_foreground`. 결과는 현황판 결과 줄·`automation.log`(글 길이만). 3초마다 다시 그려도 쓰던 글·커서 유지(drafts, 초점 되살림), 글칸을 눌러도 카드가 접히지 않음. CLI `dashboard.py reply`.
+  - **막힘**: `repo_blocked(줄)` — 작업자 마지막 일지에 `막힘`(WORKER_GUIDE 낱말, `막힘 풀림`·`막힘 해결` 은 아님) → 카드 `🚧 일지 막힘 — 까닭`(빨강), '내가 할 일' `🚧 …`, 끝남·빈 창이면 ❓ 칸으로, `recommend_action` 은 'look'(계속을 보내도 못 풂 — 추천 실행에서 빠짐).
+  - **명령 대기함**(`command_queue.py`): 마지막 Claude 답에서 `python|py <파일>.py 인자…` (화면 글이 줄바꿈 없이 이어 읽혀 낱말 단위 — 인자는 `[A-Za-z0-9_./\:@,+=-]` 만, 한글·`Copy` 등에서 끝, 최대 5개). 허용 = **그 그룹 `group_repos` 저장소(이 PC 의 git 폴더) 안의 .py**(상대 경로, `..`·절대 경로·숨은 폴더 안 됨). [실행…] → 매니저가 지금 답에 아직 있는 명령인지·허용인지 다시 보고 확인 창(스크립트에 `--dry-run` 글이 있으면 '붙여 먼저'가 기본) → 셸 없이 매니저 파이썬으로 저장소 폴더에서 5분 제한(스레드, 화면 안 멈춤) → 결과 창 [대화에 붙여 보내기](출력 끝 3000자, 답 보내기와 같은 길). `automation.log` 에 명령·종료 코드·출력 길이만.
+- **망설인 것**: ① 명령 허용 목록을 invest-sheet `scripts/*.py` 로 못 박을지 → 그룹마다 이미 연결하는 저장소를 기준으로(투자 그룹에 invest-sheet 를 연결하면 그대로 됨, 다른 그룹도 씀). ② 따옴표 인자(`"삼성전자"`)는 못 잡음 — 화면 글에서 따옴표 끝을 믿을 수 없어 안 받음. ③ 무인 반복 없음 원칙(ISSUE-013) 그대로 — 답·명령 모두 사람이 누를 때만.
+- **시험**: `test_command_queue.py`(이어 붙은 글에서 고르기·셸 기호·저장소 밖·숨은 폴더·실제 실행·결과 글), `test_dashboard.py::test_reply_and_run_cmd_actions_are_checked`, `test_chrome_profiles_ui.py::test_dashboard_reply_blocked_commands_and_excluded_profile`(막힘 카드·할 일·추천, 명령 ok/안 됨, 답 보냄·다른 대화면 안 보냄, 없는 명령은 확인 창도 안 띄움, 제외 계정 고르기), 페이지 `node --check`. 기존 `test_dashboard_state_cards_todo_and_actions` 가 실제 키보드 입력에 따라 실패하던 것 고정(`user_idle_seconds`). 원래부터 실패하던 4개(날짜·입력·설정 경로 의존 — 원래 판에서도 실패)는 그대로. **실제 창 확인은 매니저 다시 켠 뒤 교사**: 제외 계정 창에 현황판 탭이 뜨는지, 카드 답이 그 대화에 들어가는지, 명령 줄이 실제 답에서 잡히는지.
+- **관련 파일**: `chrome_profiles.py`(open_dashboard·dashboard_profile·repo_blocked·recommend_action·dashboard_card·group_repo·card_commands·reply_from_dashboard·run_command_from_dashboard·handle_dashboard_actions), `dashboard.py`(reply·run_cmd 액션·답 칸·명령 줄·막힘 줄·CLI reply), `command_queue.py`.
+
+### ISSUE-053: 소진으로 다시 연 창은 모두 '계속'·'다시 시도' 단추 누르기 (2026-12-03, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(실제 창 확인))
+- **요청(말 그대로)**: "소진으로 연것 이어서하면 계속이나 다시시도 같은 것을 눌러주면 좋겠네"
+- **전에는(ISSUE-039·052)**: 다시 열고 이어 가기는 닫을 때 `중단됨` 인 계정만 — `run_group_mode("continue")`(단추, 없으면 '계속' 말). 질문·끝남·모름으로 닫힌 것은 대화만 열고 그대로 둬서, 토큰이 끝나며 남은 '다시 시도' 단추가 있어도 안 눌렀음.
+- **해결**: `resume_accounts(continue_interrupted=True)` 가 소진 기록이 있는 계정을 **모두** `pending_continue` 에 넣고, 중단됨만 `pending_send` 에도. 창이 뜨고 대화를 읽으면 —
+  - 보낼 것(`pending_send` 이거나 다시 읽은 대화가 `close_state` = 중단됨, 즉 내 메시지로 끝나 답이 없음 — '모름'으로 닫혔던 것도 여기서 가려짐): 예전 그대로 단추, 없으면 '계속' 말.
+  - 나머지(질문·끝남): **말은 안 보내고** `auto_click_once`('계속'·'다시 시도' 등 `auto_click_names`)만. Invoke 라 창을 앞으로 안 가져옴. 눌렀으면 알림, `automation.log` 에 `소진으로 연 창 단추`(누름/없음).
+  - 기한 지남 알림 문구도 '계속'·'다시 시도' 로. 확인 창·도움말·현황판 [열고 이어서] 안내 문구 맞춤. `열기 ▾ → 대기 없는 계정 일괄 열기`의 '열고 중단된 n개는 이어서' 도 같은 경로라 함께 적용.
+- **망설인 것**: 질문으로 끝난 대화에 '계속' 말을 보내면 Claude 가 교사 대신 답을 고를 수 있어 말은 중단된 것만 — 단추만 누름.
+- **시험**: `test_paused_close_remembers_state_and_resumes_interrupted` 늘림(둘 다 pending, 말은 중단됨만, 끝남 창은 단추만·로그, 끝남 기록이어도 다시 읽으니 내 메시지로 끝나면 말까지). 실제 창은 매니저 다시 켠 뒤 교사 확인.
+- **관련 파일**: `chrome_profiles.py`(pending_send·resume_accounts·check_pending_continue·continue_interrupted(send=)), `dashboard.py`(단추 안내).
+
+### ISSUE-052: 소진으로 닫은 계정 기록 → 풀리면 한꺼번에 열고 이어서 (2026-12-03, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료)
+- **요청(말 그대로)**: "일시정지 일괄닫기로 주로 많이 닫는데 이때 잘 정보를 저장해두고 일시정지해서 닫은 것들은 소진된 것이므로 잘 기록해두었다가 나중에 시간이 되면 한번에 불러와서 계속 이어갈수 있게 하는 것도 좋겠다"
+- **전에는(ISSUE-039)**: 닫을 때 상태(`closed_states`)는 남았지만 ① 다시 열기는 '열기 ▾ → 대기 없는 계정 일괄 열기' 뿐 — 일시 중지로 닫은 것이 아닌 **닫힌 프로필 전부**를 엶, ② 현황판 '열고 이어서'는 `중단됨` 만, 한 계정씩, ③ 다른 방법으로 다시 열어 일한 계정도 기록이 남아 나중에 옛 대화로 '계속'을 보낼 수 있었음.
+- **해결**: `closed_states` = **소진 목록**으로 다룸(일시 중지 일괄 닫기만 적음).
+  - 기록에 `resume`(풀리는 시각)·`group`·`how`(어떻게 읽었나 — ISSUE-050) 추가. 풀린 뒤 알림에 "닫아 둔 대화 '…' — 현황판 맨 위나 열기 ▾ 로 한꺼번에".
+  - `spent_targets()`: 소진 기록이 있고 이 PC 에서 닫혀 있고 풀린 계정(중단됨 → 질문 → 끝남 → 모름 순). `resume_spent()`: 닫을 때 대화로 한꺼번에 열고, 중단됐던 것만 뜬 뒤 '계속' 한 번(ISSUE-039 흐름 그대로). 연 것은 목록에서 빠짐. `automation.log` 에 `소진으로 닫은 것 열고 이어서`.
+  - 여는 곳 세 군데: 현황판 '내가 할 일' 맨 위 `▶ 소진으로 닫은 n개가 풀렸어요 — [한꺼번에 열고 이어서 (n)]`, ⏸ 칸 제목 옆 `[풀린 n개 한꺼번에 열고 이어서]`(현황판은 확인 없이 — 단추에 개수가 보임), 매니저 `열기 ▾ → ▶ 소진으로 닫은 것만 열고 이어서 (n개)`(확인 창).
+  - 현황판 ⏸ 칸: 닫힌 소진 계정은 상태와 상관없이 모두 여기(`20:40 풀림 · 닫을 때 질문으로 끝남` / `풀림 — 열고 이어서 · 닫을 때 상태 모름`). ISSUE-050 에서 ❓·✅ 칸에 넣던 '닫을 때 질문·끝남'은 ⏸ 로 옮김. 카드마다 [열고 이어서]도 중단됨뿐 아니라 풀린 소진 계정 모두.
+  - 지난 기록 지우기 `drop_stale_close_record`: 그 계정 창을 다른 방법으로 다시 열어 대화를 읽으면 지움(닫은 직후 도착한 읽기로 방금 기록을 지우지 않게 3분은 둠).
+- **12-03 16시 실제 기록(읽기만)**: 15개 — 16:06·16:11 에 교사가 일시 중지 일괄 닫기를 썼는데 매니저가 옛 코드라 대부분 `모름`(ISSUE-050 의 닫기 직전 읽기 전). 08:47 의 제목 없는 `모름` 6개도 아직 남아 있음 → 다시 켜면 그 계정 창이 안 열려 있는 한 '풀림' 목록에 들어감. 지금 열려 있는 계정(163·165 등) 기록은 다시 켠 뒤 첫 읽기 때 지워짐.
+- **시험**: `test_paused_close_remembers_state_and_resumes_interrupted`(기록 필드·⏸ 칸·현황판 resume_all → 둘 다 열고 '계속'은 중단됨만·목록 비움·로그), `test_stale_close_record_dropped_when_account_reopened_another_way`(일시 중지 중이면 안 엶·3분), `test_work_kind_splits_stopped_ask_done` 바뀐 칸.
+- **관련 파일**: `chrome_profiles.py`(SPENT_NOTE·work_kind·window_close_record·spent_targets·resume_spent·drop_stale_close_record·check_pauses 알림·dashboard_state spent·open_menu), `dashboard.py`(resume_all 액션·할 일 단추·⏸ 칸 단추).
+
+### ISSUE-051: Claude 탭을 자동으로 앞에 두기(기본 켬) (2026-12-03, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(실제 창 확인))
+- **요청(말 그대로)**: "탭을 맨 앞으로 옮길수 있으면 좋은데 자동으로 기본으로" — ISSUE-050 에서 앞 탭이 Claude 가 아닌 창(165, 앞 탭 현황판)은 대화를 못 읽어 닫을 때 `모름` 이 된다고 보고한 뒤. '맨 앞' 은 그 창에서 **보이는 탭**으로 읽음(탭 줄 왼쪽 끝으로 자리 옮기기는 읽기에 도움이 안 되고 UIA 로 못 함).
+- **해결**: 20초 읽기(TextScanner)에서 창마다 — 앞 탭이 Claude 가 아니고(주소를 읽은 다른 사이트) 그 창을 안 쓰는 동안 `FRONT_AFTER`=60초가 지나고, 최근 3초 입력이 없으면 → `bring_claude_tab_front`: 그 창의 첫 Claude 탭을 골라 **되돌리지 않음**(peek 와 다름), 쓰던 창은 `keep_foreground` 로 다시 앞으로. 바꾼 뒤 그 탭을 바로 읽음. 현황판 결과 줄 `⇥ 165: Claude 탭을 앞으로 — '…'`, diag `claude_tab_front`.
+  - 빼는 것: 쓰는 창(앞 창 — 손 뗀 때부터 다시 셈), 현황판 등 이 PC 페이지(`127.0.0.1`·`localhost`, 주소창이 `http://` 를 떼도), 주소를 못 읽은 탭(새 탭 등), **미분류·기타 그룹 프로필**(창수처럼 평소 웹을 같이 쓰는 프로필 — 교사 개인 브라우징을 뺏지 않게), 메모·Claude 제외 프로필.
+  - 설정 `Claude 탭 앞에 두기`(체크, 기본 켬, 공유 설정 `claude_tab_front`).
+- **망설인 것**: 시간 문턱 — 바로 바꾸면 잠깐 다른 창으로 간 사이에 보던 탭(GitHub 등)이 사라짐 → 그 창을 안 쓰는 1분 뒤로. 실제 탭 바꾸기는 교사 창을 건드리므로 시험 때 실제로 돌리지 않음(가짜 시험만) — 매니저 다시 켠 뒤 교사 확인.
+- **시험**: `test_front_due_waits_a_minute_of_not_using_and_skips_dashboard`, `test_text_scanner_brings_claude_tab_front_only_for_listed_windows`, 현황판 시험의 `front_target`.
+- **관련 파일**: `chrome_profiles.py`(FRONT_AFTER·LOCAL_PAGE·bring_claude_tab_front·front_due·TextScanner front_hwnds/other_since·front_target·front_box·on_texts 결과 줄).
+
+### ISSUE-050: 현황판 '작업 상태' 세 칸 — 토큰 끝나 멈춤 · 내 답 필요 · 끝남 (2026-12-03, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(실제 화면 확인))
+- **요청(말 그대로)**: "토큰이 끝나 중지된 작업과 작업이 끝나고 나의 답변을 요청하거나 완료된 작업을 구분해서 볼수 있으면 좋겠네"
+- **전에는**: 상태가 카드 배지(`일시 중지`·`내 답 필요`·`끝남`)와 '내가 할 일' 한 줄 목록에 섞여 있었음. 12-03 15:52 '내가 할 일'은 ❓ 질문 7줄 사이에 `▶ 다시 쓸 수 있어요(일괄 열기로 이어서)` 가 20줄 가까이 끼어 있어 한눈에 안 갈림.
+- **해결**: `work_kind()` 가 카드마다 칸을 정함 → 현황판 '내가 할 일' 아래 세 칸 + 진행 중 한 줄.
+  - ⏸ **토큰 끝나 멈춤**: 진짜 일시 중지(⚠ 사용량 경고는 아님) 중인 계정 — `18:30 풀림 · 작업 중 멈춤`(답하는 중이었거나 내 메시지에 답이 없음) / `멈추기 전 일은 끝남`. 풀린 뒤에도 닫을 때 중단됐던 계정(`열고 이어서` 단추), 열린 창인데 풀린 뒤 아직 이어서 안 시켰고 내 메시지에 답이 없는 창.
+  - ❓ **내 답 필요**: 질문으로 끝난 창, 닫을 때 질문으로 끝난 계정.
+  - ✅ **끝남**: 답이 끝나고 기다리는 창, 닫을 때 끝난 계정.
+  - ✍ 진행 중(답하는 중·보낸 뒤 대기)은 아래 한 줄로 이름만. 빈 창·모름은 칸에 안 넣음.
+  - 줄마다 [창 앞으로], 멈춘 닫힌 계정은 [열고 이어서]. `dashboard.py state` 맨 위에도 네 줄.
+- **망설인 것**: '내가 할 일'의 `▶ 다시 쓸 수 있어요` 줄을 이미 다시 일하는 창(끝남·답하는 중)이면 빼려다 되돌림 — 토큰이 끝나며 답이 중간에 끊긴 창은 풀린 뒤 '끝남'으로 읽힐 수 있어 진짜 이어서 할 일을 숨길 수 있음. 같은 까닭으로 '풀린 뒤 멈춤'은 내 메시지에 답이 없는 경우만 잡음(답이 중간에 끊겨 Claude 글로 끝난 창은 ✅ 끝남으로 보일 수 있음 — 한계). 방금 보낸 메시지(보낸 뒤 대기)는 풀린 계정일 때만 멈춤으로.
+- **시험**: `test_board_cards.py::test_work_kind_splits_stopped_ask_done`(13가지), `test_chrome_profiles_ui.py` 현황판 카드 kind, 페이지 `node --check`. 실제 화면 확인은 매니저를 다시 켠 뒤 교사.
+- **12-03 16시 교사 "닫을 때 저장된 기록이 원드라이브에 있는 거 맞나?" → "응"(모름 줄이기)**: 닫을 때 상태(`closed_states`)는 공유 `config.json`, 일시 중지 시각은 같은 폴더 `pauses.json`(OneDrive `95. 개인\my-skills-data\util-chrome-profiles`) — 맞음. 그런데 15계정 중 12개가 `모름`(08:47 한꺼번에 닫은 6개는 제목도 없음) → 세 칸 어디에도 안 들어감. 까닭: 기록은 '일시 중지 일괄 닫기'에서만, 매니저가 20초마다 읽어 둔 대화(`replies`)만 썼음 — 켠 직후·읽기 전·보이는 탭이 claude 가 아니면 비어 있음. automation.log 엔 닫기를 안 적어 어느 PC·어떤 창이었는지 못 봄.
+  - 고침: `window_close_record` 가 읽어 둔 대화가 없으면 **닫기 직전에 `read_messages` 로 한 번 읽음**(보이는 탭만, 탭은 안 바꿈). 기록에 `how`(20초 읽기 / 닫기 직전 읽기 / 읽은 대화 없음 / 대화 비어 있음). 닫을 때 `automation.log` 에 `일시 중지 일괄 닫기` — 창마다 상태·제목·how 한 줄.
+  - 실제 창 17개 읽기만 확인: 대화 화면 창은 0.1~0.4초(긴 대화 1.1초)에 상태가 나옴. 프로젝트 페이지 창(소연·175, 메시지 0)·앞 탭이 claude 가 아닌 창(165, 앞 탭 현황판)은 여전히 `모름` — 뒤 탭 읽기(탭 바꾸기)는 안 함.
+  - 시험: `test_paused_close_remembers_state_and_resumes_interrupted` 에 닫기 직전 읽기·모름·로그 줄.
+  - 시행착오(또): Bash heredoc 파이썬에 `\u…` 가 든 경로를 넣었다가 유니코드 이스케이프 오류 — 역슬래시가 든 글은 Edit 도구로(ISSUE-048 과 같은 함정).
+- **관련 파일**: `chrome_profiles.py`(KIND_ORDER·work_kind·dashboard_card kind·window_close_record how·닫기 로그), `dashboard.py`(kinds 칸·CSS·CLI state).
+
+### ISSUE-049: 대화 이름 기준 관리 — 카드마다 프로젝트 대화 목록 위 3개 + [가기]·✎ (2026-12-03, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험·읽기 확인 완료(매니저 다시 켜야 적용))
+- **요청(말 그대로)**: "대화명을 기준으로 관리하는 것도 좋을 것 같다. 대화이름을 다 고칠수 있게 되었으니. 프로젝트 내의 대화목록을 세개정도만 띄워두고 보여주고 관리하면 좋을 듯" (ISSUE-046 남은 일 ② 프로젝트 안 여러 대화 목록 관리).
+- **본 것(12-03 실화면 UIA)**: 새 claude.ai 사이드바는 프로젝트가 목록 항목이고 그 안에 그 프로젝트 대화가 펼쳐짐 — `ListItem(프로젝트) > List > ListItem(대화) > Hyperlink`. 대화 화면 머리글(`페이지 도구` 툴바)에 지금 프로젝트 링크가 있음. 사이드바 대화 이름 끝에 `읽지 않은 응답` 이 붙는 것이 있음. 사이드바 전체(`include_navigation`)를 읽으면 다른 프로젝트·프로젝트 밖 대화·아티팩트(`?artifact…&frame_from=row`)가 섞임(169 창에서 엉뚱한 대화가 위에 옴) → 지금 프로젝트 항목 안만 읽게 바꿈. 창당 0.1~0.3초, 읽기만.
+- **해결**:
+  - `recent_chats(hwnd)`: 프로젝트 페이지면 가운데 대화 목록, 대화 화면이면 `project_sidebar_chats` — 머리글 프로젝트 링크의 uuid → 사이드바에서 같은 프로젝트 링크의 ListItem → 그 안의 대화 링크. `recent_chat_list` 가 주소 정리(`?from=row` 떼기)·중복 빼기·`읽지 않은 응답` → ●. 20초 읽기(TextScanner)에 붙임.
+  - 매니저 `note_recent_chats`: 프로필별 위 5개를 메모리에 기억(창을 닫아도 매니저를 끄기 전까지 카드에 남음, 못 읽은 차례엔 전 목록 유지). 대화 **이름**에 맡김표 항목이 있으면 열어 보지 않은 대화도 `chat_items` 에 `how=목록 제목` 으로 묶음(직접 읽은 기록이 있으면 그쪽 우선) → 대화 이름 기준 관리.
+  - 현황판 카드: 위 3개(`▶` 지금 대화, `●` 읽지 않은 답), 다른 대화에 **[가기]**(그 창을 그 대화로 — 손 안 쓸 때, 주소창 붙여넣기, 클립보드 되돌림)·**✎**(그 대화로 가서 이름 바꿈, 창은 그 대화에 남음). 지금 대화의 ✎·🪄 는 위 💬 줄 그대로. 서버는 `goto`·`rename` 의 주소를 `https://claude.ai/chat/<uuid>` 만 받음. `dashboard.py state` 에 카드마다 목록 줄(주소 포함), `goto <key> <hwnd> <주소>`, `rename <key> <hwnd> [주소] <제목>`.
+- **한계**: 사이드바에서 그 프로젝트가 **접혀 있으면** 대화 화면에선 못 읽음(펼치지 않음) — 12-03 162·169 창. 그 창 사이드바에서 프로젝트를 한 번 펼치거나 프로젝트 페이지를 한 번 열면 그 뒤엔 기억된 목록이 남음. 사이드바엔 화면에 그려진 몇 개만 나옴(전체 목록 아님).
+- **시험**: `test_board_cards.py`(목록 정리·읽지 않음·5개, 목록 제목으로 맡김표 묶기·직접 읽은 기록 우선), `test_dashboard.py`(goto 는 claude.ai 대화 주소만, rename 주소 검사), 페이지 `node --check`. 실제 창 6개에서 읽기만 확인(167·2131·소연·Edge 내 Chrome 은 프로젝트 대화 3~4개, 162·169 는 접혀 있어 빈 목록). [가기]·목록 ✎ 실제 누르기는 교사 확인(매니저 다시 켜야 적용).
+- **12-03 15:50 교사 "대화목록이 그거 맞나? 아닌 것 같은데 … 왼쪽 사이드바의 서로 다른 대화들 중 위의 3개를 말했는데"(사이드바 '깃랩 관리' 프로젝트 아래 4개 스크린숏)**: 다시 읽어 보니 163 창은 스크린숏의 4개 그대로(`에이전트 프롬프트 실행`·`3D 공작소 신청자 관리 기능`·`작업 시작 절차 확인`·`GitLab 홈페이지 레포지토리 연결 확인`) — 만든 것이 교사가 말한 그 목록이 맞음. 어긋나 보인 까닭: ① 매니저를 아직 다시 켜지 않아 현황판엔 목록이 없었음(`dashboard.py state` 에 목록 줄 없음), ② 앞선 보고의 카드 예시를 실제로 읽은 것이 아니라 **여러 창 대화를 섞어 지어 냄**(164 실제는 `1 도덕 6단원 수행평가`·`웹제작 스킬 제안`) — 교훈: 보고 예시는 실제로 읽은 값으로. 덤으로 찾은 것: 답하는 중인 대화는 사이드바 제목 끝에 `실행 중` 이 붙음 → `읽지 않은 응답` 처럼 떼고 `running` → 카드에 `⏳`.
+- **관련 파일**: `chrome_profiles.py`(recent_chat_list·recent_chats·project_sidebar_chats·TextScanner·note_recent_chats·dashboard_card recents·goto_chat_from_dashboard·open_chat_in_tab·rename_chat_from_dashboard(url)), `dashboard.py`(goto·주소 검사·카드 목록·CLI).
+
+### ISSUE-048: 맡김표 ❗ 줄에서 바로 [맡기기] — 빈 창 → 새 대화 → 첫 메시지 → 대화 이름 (2026-12-03, ISSUE-046 남은 일 ①, 교사 선택)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험·첫 실사용 확인(매니저 다시 켜야 적용))
+- **요청**: ISSUE-046 남은 일 중 교사가 첫째로 고름("맡김표 [맡기기] 단추"). 아무도 안 맡은 항목을 보고 → 어느 창이 비었는지 찾고 → 새 대화 → 첫 메시지 → 나중에 ✎ 로 이름 바꾸기를 손으로 하던 것을 한 번에.
+- **해결**:
+  - 현황판 맡김표 `❗` 줄과 '내가 할 일' `❗` 줄에 **[맡기기]**(`assign` 액션: 그룹·항목만 보냄) → 매니저 창이 앞으로 와서 `AssignDialog`: 맡길 창(`item_links.assign_candidates` — 빈 창·일 하나 끝난 창 > 끝나고 기다리는 창 > 이미 다른 항목을 맡은 창 > 질문으로 끝난 창, 답하는 중·보낸 뒤 대기·⏸ 는 뺌), 대화 이름(틀 `{항목} {별칭}`), 첫 메시지(틀 — "이 대화는 `{항목}` 하나만… 이미 누가 맡았으면 알려 주세요… 다른 일을 제안하지 말고"), **바로 보내기** 체크(기본 끔 = 입력칸에 넣어 두기만, 그 창을 앞에 둠 → 교사가 zip 첨부 후 보냄). 틀 자리: `{항목}` `{별칭}` `{별칭들}` `{별칭괄호}`. '틀로 저장' 을 켜면 고친 글을 그 항목·별칭 자리로 되돌려 그룹 틀(공유 설정 `group_assign`)에, 바로 보내기 선택도 그룹마다 기억.
+  - 실행 `run_assign`: `reach_project`(그룹 `시작 프롬프트`의 프로젝트 이름, 없으면 프로젝트 목록 맨 위) → `find_input` → `type_and_send(send=…)`(넣어 두기는 Enter 만 안 누름). 결과는 알림·현황판 결과 줄·`automation.log`.
+  - 뒤따라 보기 `check_pending_assign`(20초 읽기마다): 그 창에 대화 주소가 생기면 그 대화를 `chat_items` 에 `how=맡기기` 로 그 항목에 묶고(글에서 못 찾아도 유지), **첫 답이 끝난 뒤(또는 90초 뒤)** 손 안 쓸 때 `rename_chat_from_dashboard` 로 이름 바꿈 — claude.ai 가 첫 답 뒤 제목을 스스로 짓기 때문에 먼저 바꾸면 덮일 수 있어서. 이름이 다르면 3번까지 다시, 바뀐 이름이 3분 그대로면 끝. 기다림: 넣어 두기 1시간·보냄 15분 안에 대화가 안 생기면 그만, 창이 다른 대화로 가면 그만.
+  - 맡기는 중(주소 생기기 전)엔 맡김표 그 줄에 `⏳ 💬 창 '대화 이름' 첨부·보내기 기다림`, ❗ 는 사라짐. 같은 항목을 또 맡기려 하면 한 번 묻는다.
+  - Claude Code 용 `python dashboard.py assign <그룹> <항목>` — 확인 창만 띄움(창 고르기·보내기는 사람이).
+- **12-03 13시 교사 "현황판 맡김표? 없는데"**: 맡김표는 그룹에 항목이 있어야만 나오는데 공유 설정에 아무 그룹도 항목이 없었음(ISSUE-046 때 기능만 만들고 항목은 안 넣음). → 홈페이지 그룹에 수행평가 7개(`00_현황.md` 의 새로 만들기 시험 id + 과목 단원 별칭)와 저장소 `HomePage` 를 공유 설정에 넣음(바꾸기 전 `config.json.before-checklist.json`). 항목이 없는 그룹엔 현황판에 "맡김표 없음 — 그룹 오른쪽 클릭 → '맡김표 항목…'" 안내 줄. 넣은 직후 결과: ❗ math-3-2-5-perf(수학 무게) 하나, ⚠ mor-3-2-6-perf(T53·T58 둘 다 164).
+- **첫 실사용(12-03 13:16)**: 교사가 수학 무게(math-3-2-5-perf)를 168 에 넣어 두기로 맡기고 직접 보냄 → 13:16:34 이름 바꿈, 13:17:01 한 번 더(claude.ai 가 첫 답 뒤 제목을 다시 지어 덮은 것을 다시 맞춤 — 예상한 대로).
+- **다른 그룹도 현황판(12-03 교사: "이렇게 다른 프로젝트도 현황판을 만들어볼까?" → "저장소 연결만, 항목은 그때그때")**: 깃허브 → `my-skills`, 옵시디언 → `%USERPROFILE%\Documents\obsidian-vault` 를 공유 설정 `group_repos` 에. 투자는 작업판이 구글 문서(`TASKS_작업판.gdoc`)라 저장소로 못 읽어 연결 안 함(맡김표 항목을 넣으면 대화만으로는 됨). 작업표 읽기(`task_board.py`)를 다른 표에도 맞춤: 머리줄(`| 번호 | … | 상태 | 작업자 |`)로 상태·작업자 칸 자리를 찾음(옵시디언은 상태 뒤에 작업자 칸 — 예전엔 마지막 칸을 상태로 읽어 작업자 이름을 상태로 봤을 것), my-skills `등급·상태` 칸의 `P · ` 떼기, `병합` = 끝, 옵시디언 표 위치 `reports/작업관리/TASKS.md`·일지 `reports/작업관리/worklog/`, `진행 (1차: …)` 처럼 괄호 안이 이름이 아니면 주인으로 안 침(영문으로 시작하는 이름만).
+- **구글 문서 작업표(12-03 교사: "구글 문서도 읽고 싶은데 방법 없을까?" / ".env에 구글 드라이브 문서 접근할 수 있는 api가 있지 싶은데")**: 드라이브 데스크톱의 `.gdoc` 파일은 문서 ID 만 든 바로가기라 직접 열면 OSError(내용 없음). 중앙 .env 의 서비스 계정(`GOOGLE_SERVICE_ACCOUNT_FILE`)으로 Drive API `files/<ID>/export?mimeType=text/markdown` 을 부르면 표가 마크다운으로 나옴 — 처음엔 404(문서가 그 계정에 공유 안 됨) → 교사 승인 받아 투자 `TASKS_작업판` 을 서비스 계정에 **뷰어**로 공유(드라이브 커넥터) → 읽힘(일 39개, 진행·보고됨 주인 170·172·1714·1427·은정). 그룹 저장소 칸에 문서 주소(또는 `gdoc:<ID>`)를 적으면 `read_gdoc_board`(읽은 글은 메모리에만), 투자 그룹에 연결함. 커밋·일지가 없으니 주인은 상태 칸 `진행(이름)`·`작업자` 칸으로만. 같이 고친 것: 번호 `U1203-1` 꼴도 인식, 마크다운 이스케이프(`\_`·`\[`) 풀기, 머리줄에 `상태` 칸이 없는 표(투자 '잠긴 일', my-skills 상시 일 S1~S8)는 할 일에서 뺌. 투자 작업판의 T2("Claude Code에서 구글 문서(.gdoc)를 읽는 방법")도 이 방법이 답 — 반영은 투자 쪽 작업자가.
+- **시행착오**: Bash 의 python heredoc 으로 고칠 때 역슬래시가 반으로 줄어 정규식·`
+` 이 깨짐(문자열 안에 실제 줄바꿈이 들어가 문법 오류) → 역슬래시가 든 줄은 Edit 도구나 `chr(92)` 로 고치고 py_compile 로 확인.
+- **안 한 것·한계**: 대화 이름 바꾸기 확인은 창 제목으로만(사이드바 이름은 안 봄). '맡기는 중' 기억은 메모리에만(매니저를 다시 켜면 잊음 — 대화가 이미 시작됐으면 첫 메시지의 항목 글자로 맡김표에 잡힘). 실제 claude.ai 화면에서 넣어 두기·보내기·자동 이름 바꾸기는 아직 안 해 봄(교사 확인, 매니저 다시 켜야 적용).
+- **시험**: `test_item_links.py`(틀 채우기·창 고르기 순서), `test_board_cards.py`(⏳ 표시·❗ 의 맡기기 정보, 주소 생기면 묶고 이름 바꾸기, 답하는 중엔 기다림·3번 넘으면 그만, 맡기기로 묶은 대화 유지), `test_dashboard.py`(assign 액션은 그룹·항목이 있어야), 페이지 스크립트 `node --check`. 전체 146 통과, 실패 5개는 이전부터(ISSUE-046 참고).
+- **관련 파일**: `chrome_profiles.py`(AssignDialog·assign_windows·assign_item·run_assign·check_pending_assign·save_chat_items, type_and_send 의 send), `item_links.py`(fill·assign_candidates·ASSIGN_NAME/MESSAGE), `dashboard.py`(assign 액션·[맡기기] 단추·CLI).
+
+### ISSUE-045: 일괄 열기 + 프로젝트 최근 대화 들어가기를 한 번에 (2026-12-03, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(실제 화면 확인))
+- **요청**: "일괄 열고 클로드 프로젝트 중 가장 최근 대화(왼쪽 사이드바 프로젝트의 맨 위) 열기가 한 번에 되는 기능".
+- **있던 것의 한계**: '저장 프로젝트 최근 대화로 열기 + 탭 정리'(ISSUE-026 무렵)는 저장 프로젝트 ID 가 있는 프로필만, 늘 새 창, 다른 탭 닫기까지 함.
+- **해결**: **열고 최근 대화로** — `열기 ▾`, 프로필 우클릭, 여러 개 고른 우클릭, 그룹 우클릭(`이 그룹 열고 최근 대화로`). 확인 한 번 → claude.ai 창이 이미 열린 프로필은 그 창, 없으면 새 창(저장 프로젝트 있으면 그 프로젝트, 없으면 `claude.ai/projects`) → 창이 준비되면(6초 뒤부터 2초마다, 최대 30초) `enter_project_chat("top", close_other_tabs=False, project_name="")` 로 모두 대화 목록 맨 위로. 프로젝트 페이지가 아니면 `reach_project` 가 저장 프로젝트 → 프로젝트 목록 맨 위(최근에 쓴 프로젝트)로 들어감. 탭은 닫지 않음. 기존 시작 모드와 마무리 함수(`finish_project_start_mode`)를 같이 씀(`project_start_opts`).
+- **한계**: '최근 대화'는 프로젝트 대화 목록의 맨 위 = 그 프로젝트에서 가장 최근. 프로젝트 밖 대화(사이드바 '최근 항목'에만 있는 것)는 대상이 아님.
+- **확인**: `test_open_and_enter_recent_uses_open_windows_and_launches_rest`(열린 창 재사용·새 창 주소·마무리 호출 인자). 실제 화면 확인은 교사.
+
+### ISSUE-043: 로그인 이메일이 맞지 않는 Edge 프로필의 계정(이메일)을 바꿀 수 없음 (2026-12-03, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(매니저·다른 PC 다시 켜기 뒤 적용))
+- **증상**: Edge 프로필 중 브라우저에 로그인된 이메일이 실제 쓰는 계정(Claude 등)과 다른 것이 있어 이메일을 바꾸려 했으나 메뉴가 없었다.
+- **원인**: ISSUE-033 의 '계정 연결'은 로그인 안 한 프로필(sid == 폴더 키)에만 메뉴가 뜨고, `apply_links` 도 그런 프로필에만 연결을 붙였다. 로그인 이메일이 있으면 `Local State` 의 이메일이 그대로 sid 가 됐다.
+- **1차(잘못 이해)**: 이 PC `profile_links.json` 에 적게 했더니 교사: "로컬마다 새로 설정하면 혼선. 이메일(Claude 계정) 기준 하나로 맞춰야" → 공유 설정으로 바꿈.
+- **해결**: 계정 기준은 **Claude 계정 이메일 하나**. 로그인된 프로필 우클릭 → **Claude 계정(이메일) 바꾸기…** 는 OneDrive 공유 `config.json` 의 `account_links` `{브라우저 로그인 sid: Claude 이메일}` 에 적는다. 로그인 이메일은 어느 PC 에서나 같으므로 폴더 이름이 달라도 모든 PC 가 같은 계정으로 맞춰지고, 켜 둔 다른 PC 도 5초 안에 받아들인다(`adopt_config` 에서 다시 적용). 원래 로그인 sid 는 `own_sid` 에 남아 해제(또는 빈칸)하면 돌아간다. 트리 이름의 이메일 자리에 `🔗 Claude 이메일`, 툴팁에 로그인 이메일. 이 PC 다른 프로필이 이미 쓰는 계정이면 막는다.
+- **'이 PC에 없음' 회색 행(같은 날 교사 보고)**: 다른 PC 계정 행은 우클릭해도 그룹 메뉴만 떠 이메일을 못 바꿨다. → 회색 행 우클릭 = **Claude 계정(이메일) 정하기…** / **공유 설정에서 이 항목 지우기…**. 로그인 이메일 행(`edge:acct:…`)은 공유 `account_links` 에 적고(이미 바꾼 행이면 원래 로그인 sid 를 찾아 고침) 공유본의 그 sid 를 새 sid 로 바꾼다(`rename_foreign_sid` — 그룹·시작 주소·작업·쿼터·태그 등). 폴더 이름만 남은 행(`계정 확인 필요`)은 연결 표 없이 sid 만 바꾼다. 새 sid 가 이 PC 프로필 계정이면 회색 행은 없어지고 이 PC 프로필 설정이 우선(예: 옛 `edge:애플` 행 → 이 PC 네이버 프로필로 합치기).
+- **PC 마다 다른 Edge(MS) 계정 → 같은 Claude 계정**(교사 질문): `account_links` 는 Edge 로그인 계정마다 한 줄이라 여러 줄이 같은 Claude 이메일을 가리켜도 된다(N:1). 이 PC 프로필은 우클릭으로, 저 PC 의 Edge 는 회색 행 우클릭으로(또는 저 PC 에서 자기 프로필 우클릭으로) 같은 Claude 이메일을 적으면 두 PC 모두 그 계정 하나로 합쳐짐(`test_two_pcs_different_edge_logins_same_claude_account`). 어느 회색 행이 저 PC 의 그 Edge 인지는 행에 보이는 로그인 이메일로 구분. 백로그: claude.ai 화면에서 로그인한 Claude 이메일을 읽어 자동 연결.
+- **로그인 안 한 프로필**은 PC 마다 폴더가 달라 공유할 기준이 없어 예전처럼 이 PC `profile_links.json` 에만(ISSUE-033). 모든 PC 에서 맞추려면 브라우저에 로그인하는 것을 권함.
+- **확인**: `test_apply_links_shared_account_links_for_signed_in`, `test_change_claude_email_of_signed_in_profile_is_shared`(다른 폴더 이름 PC 에서 같은 계정·그룹), `test_other_pc_account_link_is_adopted` 통과. UI 시험 쿼터 2개 실패는 변경 전에도 같음. 실제 앱 확인은 교사(매니저 다시 켜야 적용, 다른 PC 도 pull 후 다시 켜야 함).
+- **관련 파일**: `config_merge.py`(`apply_links`), `chrome_profiles.py`(`linked_account`, `ask_profile_link`, `relink_profile`, `adopt_config`, `profile_display_name`, 우클릭 메뉴)
+
+### ISSUE-042: 다른 탭이 보이는 창도 — 손 안 대면(3초) 탭 바꿔 실행하고 되돌리기 + 이름 바꾸기 안전장치 (2026-12-02, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험·실제 창 확인 완료)
+- **증상**: 168 창에 현황판을 띄워 두어 그 창의 보이는 탭이 현황판 → 대화 이름 바꾸기·최근 대화로 들어가기가 '대화(/chat/) 창이 아님'으로 못 함. 교사: "다른 탭 열었을 때 내가 조작 없다면(3초 이상) 탭 바꿔서 실행하고 다시 돌려놓는 것도 기능으로".
+- **해결**: `run_in_claude_tab(hwnd, fn, need)` — 보이는 탭이 need 주소(`claude.ai/chat/`, 들어가기는 `claude.ai`)가 아니면 그 창의 Claude 탭을 차례로 골라 맞는 탭에서 fn() → **원래 탭으로 되돌리고 쓰던 창을 다시 앞으로**(keep_foreground). 매니저 `when_idle()` 이 키보드·마우스를 `TYPING_IDLE`(3초) 안 쓸 때까지 1초마다 보고(최대 1분, 화면 안 멈춤) 실행 — 현황판 ✎·[최근 대화로]·`dashboard.py rename/enter` 에 적용. 결과 줄에 '3초 안 쓰면 시작' → 결과.
+- **사고 날 뻔한 것(실제 화면 시험)**: 168 은 단추 낱말이 `<제목>, **채팅** 이름 바꾸기`(167 은 `세션`)라 못 찾고, 대신 `…에 대한 더 많은 옵션` 첫 것 = **프로젝트 '홈페이지' 메뉴(고정 해제·세부사항 수정·보관·삭제)**를 열어 둔 채 실패함(아무것도 누르지 않음, Esc 로 닫음). → `RENAME_BTN_RE` 로 `<제목>, … 이름 바꾸기` 모두 인식, 옵션 단추는 **지금 제목(이름 바꾸기 단추나 창 제목)과 맞을 때만**, 제목을 모르면 정확히 '옵션 더보기' 류만. 메뉴를 연 뒤 실패하면 Esc. 입력칸도 지금 제목이 든 칸에만(ISSUE-041).
+- **확인**: `test_run_in_claude_tab_switches_and_restores`, `test_pick_rename_buttons_new_claude_labels`(채팅/세션, 프로젝트 메뉴 안 고름). 실제: 167·168 이름 바꾸기 성공, 168 은 현황판 탭 → 대화 탭 → 이름 바꿈 → 현황판 탭으로 복귀 확인.
+
+### ISSUE-041: 자동화·일괄 입력 메뉴가 헷갈림 + 현황판 단추 결과가 안 보임 + 최근 대화로 들어가기 (2026-12-02, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험·실제 확인 완료)
+- **증상**: ① 교사 "자동화와 일괄 입력 메뉴가 헷갈린다" — '자동화 ▾' 에도 ① 새 채팅·② 계속·③ 추천대로·✨ 가 그대로 겹쳐 있었고 설정·지침·현황판이 한 줄로 섞여 있었음. ② Claude Code 가 `dashboard.py rename` 으로 대화 이름을 보냈으나(ok) 제목이 그대로 — 결과가 트레이 알림으로만 나가 확인할 길이 없었음. ③ 교사 "작업 프로젝트의 최신 대화로 들어가서 읽어 오면 좋겠다" — 일시 중지·새 창은 대화가 아니라 읽을 게 없음.
+- **해결**: ① 툴바 '일괄 입력 ▾' → **💬 보내기 ▾**(글을 보내는 일만), '자동화 ▾' → **🛠 도구 ▾**(글을 안 보내는 일, 하위 메뉴 📊·↪·✎·📄·👷·⚙). 겹친 진행 항목은 💬 에만. ② 매니저 `dashboard_note()` 가 현황판 단추(rename·enter) 처리 결과를 메모리에 20개까지 남겨 state `log` 로 보냄 → 현황판 '내가 할 일' 아래 회색 줄, `dashboard.py state` 의 '처리:' 줄, `rename`/`enter` 명령은 결과를 20초까지 기다려 출력. ③ 현황판 액션 `enter`(카드 **[최근 대화로]**, `dashboard.py enter <key> <hwnd>`) → 그 창 하나만 `enter_project_chat("top", project_name="")`(다른 탭은 안 닫음). 들어가면 20초 읽기가 대화를 읽어 카드·`chat` 에 나온다.
+- **원칙**: 사람이(또는 사람이 시킨 Claude Code 가) 누른 단추일 때만 창을 앞으로 가져옴 — 무인 자동 이동은 하지 않음(창 전환 원칙). 메시지 보내기는 여전히 매니저 창 확인.
+- **확인**: `test_enter_action_is_queued`, 페이지 스크립트 `node --check`. 
+- **이름 바꾸기 실패 원인(결과 줄로 바로 확인됨)**: `옵션(...) 단추를 찾지 못함` — 2026-12 claude.ai 가 단추 이름을 바꿈: 머리글에 **`<제목>, 세션 이름 바꾸기`** 단추가 생기고 옵션은 **`<제목>에 대한 더 많은 옵션`**(사이드바에도 같은 이름). `pick_rename_buttons()` 로 머리글 이름 바꾸기 단추(없으면 지금 제목과 맞는 마지막 옵션 단추)를 고르고, **지금 제목이 든 입력칸에만** 붙여 넣은 뒤(못 찾으면 Esc 하고 실패 — 예전엔 첫 입력칸에 넣어 채팅 입력칸에 쓰고 Enter 로 보낼 위험이 있었음) 단추 이름으로 바뀐 것까지 확인. 같은 `rename_claude_chat` 정의가 파일에 두 번 있던 것도 하나로(`test_pick_rename_buttons_new_claude_labels`).
+
+### ISSUE-040: 현황판을 같은 PC 의 Claude Code 도 쓰기 — 주소 파일 + 작은 명령 (2026-12-02, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(ISSUE-073 으로 자동 시작))
+- **증상**: 교사가 "현황판도 클로드 코드로 만든 건데 포트를 읽으면 되지 않나" — Claude Code 가 맡긴 대화(예: 수행평가 HTML 제작) 진행을 보고 대화 제목을 붙이려 했으나, 열쇠(`?t=`)가 매니저 메모리에만 있어 `/api/state` 가 403.
+- **해결**: `DashboardServer(port, info_path=INFO_PATH)` 가 켤 때 `{url, port, token, pid, started}` 를 `%LOCALAPPDATA%\my-skills\util-chrome-profiles\dashboard.json`(이 PC 로컬, OneDrive 아님 — 열쇠가 다른 PC 로 퍼지지 않게)에 적고, 끌 때 자기 열쇠일 때만 지움. `python dashboard.py state`(카드: 이름·작업자·대화 제목·상태·key·hwnd) / `state --json` / `chat <hwnd>` / `rename <key> <hwnd> <제목>`(현황판 ✎ 와 같은 대기열 → 매니저가 claude.ai 제목까지 바꿈).
+- **원칙**: 같은 Windows 사용자 프로그램만 읽는 곳 — 그 정도 프로그램은 원래 매니저 창도 다룰 수 있어 새 위험은 작음. 메시지 보내기(추천 실행)는 여전히 매니저 창 확인을 거침. 대화 내용에 학생 정보가 있을 수 있으니 Claude Code 는 읽은 내용을 저장소·메모리에 옮기지 않는다.
+- **적용**: 매니저를 **다시 켠 뒤** `현황판 열기` 를 한 번 눌러야 파일이 생긴다(현황판 서버는 처음 열 때 켜짐).
+- **확인**: `test_info_file_written_on_start_and_removed_on_stop`, `test_stop_keeps_info_file_of_another_manager`.
+
+### ISSUE-039: 일시 중지 일괄 닫기 때 '답 받음/중단됨' 기억 → 풀리면 중단된 것만 바로 이어서 (2026-12-02, 교사 아이디어)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(실제 화면 확인))
+- **해결**: `⏸ 일시 중지된 창만 닫기` 직전에 창마다 `close_state`(답하는 중이었거나 내가 보낸 뒤 답이 없으면 **중단됨**, 질문으로 끝나면 **질문**, 아니면 **답 받음**, 못 읽었으면 **모름**)를 읽어 확인 창 이름 옆에 보여 주고, 닫으면 공유 설정 `closed_states[sid]`(상태·대화 주소·제목·마지막 답 120자·시각)에 적음(한 계정 창이 여럿이면 '중단됨' 우선). 풀린 뒤 `열기 ▾ → 대기 없는 계정 일괄 열기` 확인 창에 상태가 보이고(중단됨 먼저) **열고 중단된 N개는 이어서** / **열기만** 고름. 이어서를 고르면 닫을 때 대화 주소로 열고 `pending_continue` 에 3분 기한으로 적어 두었다가, 다시 뜬 창을 20초 읽기가 읽으면 `run_group_mode("continue", [창], quiet=True)`(그 대화에서 '계속'·'다시 시도' 단추, 없으면 그룹 '이어서 할 말' 또는 '다음')를 한 번 보내고 결과 알림. 기한이 지나면 알리고 치움. 현황판: 닫힌 카드에 '⏹ 닫을 때 …', 중단됨이고 일시 중지가 풀렸으면 [열고 이어서] 단추·내가 할 일 줄.
+- **원칙**: 사람이 '열고 이어서'를 고른 계정에만 한 번 보냄(무인 반복 아님, ISSUE-013).
+- **확인**: `test_close_state_classification`, `test_paused_close_remembers_state_and_resumes_interrupted`, 기존 열기 시험은 단추 이름('열기만')에 맞춤. 실제 화면 확인 필요.
+
+### ISSUE-038: 현황판 카드를 누르면 최근 대화 전체 펼치기 (2026-12-01, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(실제 화면 확인))
+- **해결**: 열린 창 카드를 누르면 카드 안에 대화 칸이 펼쳐져 읽어 둔 최근 메시지 전체(나/Claude, 줄바꿈 그대로)를 보여 줌, 다시 누르면 접힘. 매니저는 2초마다 `dashboard_chats()`(20초 읽기로 이미 읽은 `replies`, 메모리에만)를 `DashboardServer.set_chats` 로 넘기고, 페이지는 펼친 카드만 `/api/chat?hwnd=` 로 받아 감(모든 카드 전문을 3초마다 보내지 않게). 3초마다 다시 그려도 펼침·읽던 위치 유지, 처음 펼치면 맨 아래(가장 최근), 맨 아래를 보고 있으면 새 답이 와도 따라감.
+- **한계**: 매니저가 읽는 건 claude.ai 화면 아래쪽 메시지 몇 개라 대화 처음부터는 아님. 아주 긴 답이 다 읽히는지는 실제 화면 확인 필요.
+- **확인**: `test_chat_endpoint_returns_one_window_conversation`, `test_dashboard_state_cards_todo_and_actions`(dashboard_chats), 페이지 스크립트 `node --check`.
+
+### ISSUE-037: 대화를 읽고 요약한 제목 제안 — Google AI Studio 무료 키(Gemini flash) (2026-12-01, 교사 선택)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험·실제 호출 1회 확인 완료)
+- **결정**: NotebookLM(공식 API 없음)·Gemini CLI(느림) 대신 Gemini REST API 를 표준 라이브러리로 직접 호출(`chat_summary.py`). 키·모델 순서는 util-notebooklm 과 같게(`UTIL_CHROME_PROFILES__GEMINI_API_KEY` → `GEMINI_API_KEY` → `GEMINI_API_KEY_FROM_VAULT_NOTE`, flash 계열, 404·429·5xx 면 다음 모델).
+- **개인정보**: 무료 등급은 보낸 글을 구글이 서비스 개선에 쓸 수 있음 → 그룹 우클릭 `대화 요약 제목 허용 (Gemini로 보냄)` 을 켠 그룹만(기본 꺼짐, 켤 때 경고 확인, 공유 설정 `summary_groups`, 그룹 이름 바꾸면 따라감). 보내기 전 이메일·전화번호·주민번호 꼴 가림, 최근 메시지 6개·2000자까지만. 받은 제목은 제안만 — 사람이 확인하고 바꿈.
+- **쓰는 곳**: 이름 바꾸기 입력 칸의 미리 채움(`suggest_chat_title`, 허용 안 됐거나 실패하면 지금 이름), 현황판 카드 🪄 → 뒤 스레드에서 받아 '🪄 제안: …' [적용]/[버리기](`request_title_suggestion`, `title_suggestions` 메모리에만).
+- **확인**: `test_chat_summary.py`(가리기·줄이기·모델 넘기기·까닭), `test_summary_title_only_for_allowed_groups`. 개인정보 없는 가짜 대화로 실제 호출 1회 성공(2026-12-01, 첫 모델).
+- **한계**: 매니저가 읽는 글은 화면 아래 최근 메시지 몇 개라 '최근 흐름' 기준 제목.
+
+### ISSUE-036: 현황판 카드에 대화 제목 + 거기서 고치면 claude.ai 에도 (2026-12-01, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(실제 화면 확인))
+- **해결**: 카드에 '💬 대화 제목'(대화 창일 때만) + ✎ 단추. 대화 창인지는 20초 읽기(TextScanner)가 읽은 주소를 창 상태 `chat_url` 에 남겨 판단(현황판 갱신 때 주소창을 다시 읽지 않음), 제목은 창 제목에서(`chat_title_from_window`). ✎ → 새 이름 입력 → 서버 대기열 `rename`(빈칸 정리·120자까지) → 매니저가 `rename_chat_from_dashboard` = `rename_claude_chat`(그 창이 앞으로 나옴) + 계정별 대화 목록 이름 맞춤 + 결과 알림.
+- **확인**: `test_rename_action_carries_cleaned_title`, `test_dashboard_state_cards_todo_and_actions`. 실제 화면 확인 필요.
+
+### ISSUE-035: 지금 대화 이름을 내가 정한 이름으로 바꾸기 (2026-12-01, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(요약은 037·중복 정리는 041))
+- **요청**: 대화 중인 채팅창 이름을 내가 지정한 것으로 바꾸기. 나중에는 대화를 읽고 요약한 내용 등으로.
+- **해결**: 미리보기 우클릭 `지금 대화 이름 바꾸기…`(여러 창이면 `대화 이름 하나씩 바꾸기…`), 자동화 ▾ `지금 대화 이름 바꾸기(직접 적기)…`. claude.ai 대화(/chat/) 창마다 지금 이름을 미리 채운 입력 칸을 띄우고(취소 = 그 창 건너뜀), 기존 `rename_claude_chat`(옵션 … → 이름 바꾸기)으로 바꾼다. 계정별 대화 목록에 같은 대화가 있으면 그 이름도 맞춘다(`rename_saved_chat`). 창 제목에서 대화 이름 떼기는 `chat_title_from_window` 하나로.
+- **남은 것**: 요약으로 이름 붙이기 — 입력 칸에 미리 넣는 말은 `Manager.suggest_chat_title(hwnd)` 한 곳에서 정한다. 대화 본문은 `read_messages(hwnd)`/`self.replies[hwnd]["chat"]` 로 읽을 수 있으니, 요약 방법(규칙 기반·다른 AI 호출 등)을 정하면 여기만 바꾸면 된다. `rename_claude_chat` 이 831줄·1267줄 두 번 정의돼 있음(뒤의 것이 쓰임) — 정리 필요.
+- **확인**: `test_rename_current_chat_to_my_title`. 실제 claude.ai 화면 확인 필요(이름 바꾸기 메뉴 이름이 바뀌면 `RENAME_MENU_NAMES`).
+- **관련 파일**: `chrome_profiles.py` (`rename_current_chats`, `suggest_chat_title`, `rename_saved_chat`, `chat_title_from_window`)
+
+### ISSUE-034: 대화 이름으로 들어가기·대화 이름 읽기 + 알림 모아 띄우기 (2026-12-01, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(실제 Chrome 확인))
+- **요청**: 지정한 채팅 대화 이름으로 바로 들어가거나 대화 이름을 읽어 오면 좋겠다. 알림이 한꺼번에 많이 뜰 때는 한 번만 모아서.
+- **대화**: 트리 우클릭 → **대화로 들어가기**(계정별 대화 목록에 저장된 대화 + '대화 이름으로 찾아 들어가기…'). 대화 목록 창에 '고른 대화 열기'(더블클릭). 주소 없이 이름만 적은 대화는 그 계정의 열린 claude.ai 창에서 이름으로 찾는다(똑같은 이름 우선, 없으면 이름이 들어 있는 것) — 왼쪽 최근 항목·프로젝트 대화 목록·지금 보는 대화(창 제목). 찾은 주소는 목록에 붙여 다음엔 바로 연다. 못 찾으면 그 계정으로 `claude.ai/recents` 를 열어 줄지 묻는다. 여는 방식은 기존과 같음(열린 창이 있으면 새 탭, 없으면 새 창). '열린 창에서 대화 가져오기'도 프로젝트 페이지뿐 아니라 최근 항목·지금 대화까지 읽는다(`collect_project_chat_links(include_navigation=True)`, `Manager.read_open_chats`).
+- **알림**: 트레이 알림·마우스 옆 팝업·삐 소리·답변 미니 팝업을 모두 `notify`/`notify_reply` 로 보내 1.5초 모았다가 띄운다. 1개면 예전 그대로, 여러 개면 '🔔 알림 N개'(최대 8줄 + 외 N개) 한 번, 소리도 한 번, 답변은 '💬 답변 N개' 목록(누르면 가장 최근 답변 창).
+- **확인**: `test_many_notices_are_shown_once`, `test_open_chat_by_name_uses_saved_or_open_window_chats`, 기존 답변 팝업 시험은 모아 띄우기에 맞춤. 실제 Chrome 에서 왼쪽 최근 항목이 접혀 있을 때 읽히는지는 확인 필요.
+- **관련 파일**: `chrome_profiles.py` (`notify`, `flush_notices`, `read_open_chats`, `find_chat_url`, `open_chat_by_title`, `ask_open_chat`, `AccountChatListsDialog.open_item`)
+
+### ISSUE-033: 다른 PC 가 그룹 배치를 통째로 덮어씀 + 로그인 안 한 프로필 계정 연결 (2026-12-01, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 구현·시험 완료(다른 PC pull·다시 켜기 뒤 적용))
+- **증상**: 이 PC 의 그룹 나눔(깃허브 9·홈페이지 6·옵시디언 2·투자 5)이 다른 PC 의 것으로 바뀌어 대부분 미분류가 됨. 이 PC 의 `config.json.local.bak`(11/30)으로 그룹 소속만 손으로 되돌림(복구 직전 공유본은 OneDrive 폴더 `config.json.before-restore-20261201-173044.bak`).
+- **원인**: 계정 키(이메일 sid)는 문제없었다. 매니저는 켤 때 읽은 설정을 메모리에 들고 있다가 `save()` 때 파일 전체를 덮어써서, 오래 켜 둔 PC 가 저장(끌 때 포함)하면 다른 PC 의 변경이 사라졌다(마지막에 저장한 쪽이 이김). 로그인 안 한 프로필(Edge `Profile 1`, `애플` 등)은 폴더 이름으로 저장돼 PC 가 바뀌면 맞지 않았다(ISSUE-008 남은 것).
+- **해결**: ① `config_merge.py` — 저장 직전 파일을 다시 읽어 3-way 병합(마지막으로 읽은 파일 `cfg_base` · 이 PC 값 · 지금 파일). 이 PC 가 안 바꾼 값은 파일 쪽을 따르고, 그룹은 계정마다 비교. 이 PC 에 새로 보여 미분류에 들어간 계정은 다른 PC 가 정한 그룹을 따른다. 5초마다 파일 시각을 보고 다른 PC 변경을 화면에 들임(`sync_config_from_disk`·`adopt_config`·`rebuild_tree`). 열 너비는 PC 마다 다를 수 있어 사용자가 바꿨을 때만 저장(두 PC 가 번갈아 쓰지 않게). ② 로그인 안 한 프로필에 ❓ 아이콘, 우클릭 '계정 연결…' 로 아이디를 받아 `edge:acct:아이디` sid 로 저장 → 공유본에서 그 아이디가 있던 그룹으로 옮김. 연결은 이 PC `profile_links.json`(로컬). 옛 폴더 이름으로 적힌 태그·프로젝트 ID 등은 새 이름으로 옮기되, 공유본에 새 이름 값이 있으면 그쪽 우선.
+- **확인**: `test_config_merge.py`(병합 규칙·연결), `test_chrome_profiles_ui.py` 의 오래 켠 PC 저장·다른 PC 변경 받아들이기·계정 연결/해제 시험 통과. 남은 실패 4개(쿼터 표시 2·`test_config_path` 1·엿보기 1)는 변경 전 커밋에서도 같은 실패.
+- **남은 것**: 다른 PC 들이 최신 코드를 pull 하고 매니저를 다시 켜야 적용됨(옛 코드가 켜져 있으면 여전히 통째로 덮어씀). 두 PC 동시 사용 실제 확인. Claude 화면에서 로그인 이메일 자동 인식은 화면에서 안정적으로 읽히는지 시험 뒤(백로그).
+- **관련 파일**: `config_merge.py`, `chrome_profiles.py` (`write_config`, `sync_config_from_disk`, `adopt_config`, `rebuild_tree`, `needs_link`, `relink_profile`)
+
+### ISSUE-032: 계정별 코덱스 수치와 대화 목록 (2026-12-01, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 로컬 코드 반영, 앱 재실행 후 실제 확인 필요)
+- **코덱스 수치**: 계정 우클릭 메뉴에서 0~100 수치를 입력한다. 코덱스 열은 `수치 · MM/DD HH시` 순서로 보이며, 갱신 날짜가 지나면 날짜만 지우고 수치는 유지한다. 기존 Alt+클릭 일시 중지 날짜와 날짜 직접 수정은 유지한다. 계정 설정은 SID 기준으로 OneDrive `config.json`에 저장한다.
+- **대화 목록**: 프로필·메모 계정마다 목록 이름과 대화 항목을 여러 개 저장한다. 항목은 직접 적거나, 그 계정의 열린 Claude 프로젝트 페이지에서 보이는 대화 제목·주소를 가져올 수 있다. UIA 읽기는 창·탭을 전환하지 않고 제목과 링크만 읽는다.
+- **교사 PC 확인**: 계정 우클릭 → 코덱스 수치 입력 후 0, 100 및 날짜 병기 표시 확인. 대화 목록에서 목록 2개 생성·수동 대화 추가, 프로젝트 페이지에서 가져오기 후 저장·재실행해 항목 유지 확인.
+- **관련 파일**: `chrome_profiles.py`, `SKILL.md`
+
+### ISSUE-031: 다른 PC에 있는 계정의 그룹 배치도 트리에 표시 (2026-12-01, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 로컬 코드 반영, 앱 다시 열어 확인 필요)
+- **관찰**: OneDrive 공유 `config.json`에는 6개 그룹·32개 계정 연결이 남아 있었지만, 새 PC에 프로필이 없는 계정은 트리에서 숨겨져 그룹 설정이 빠진 것처럼 보였다. 확인 시 `깃허브`에 이메일 계정 2개와 Edge의 예전 폴더 키 2개, `투자`에 이메일 계정 1개가 현재 PC 프로필 목록에 없었다. 예전 Edge 폴더 키는 이 PC 정보만으로 계정을 알아낼 수 없다.
+- **수정**: 다른 PC 계정은 그룹 아래 회색 읽기 전용 행으로 보인다. 저장된 이메일 계정 ID는 이메일을 표시하고, `edge:Profile N` 같은 폴더 키는 `계정 확인 필요`를 표시한다. 행을 그룹 프로필처럼 선택·실행·저장하지 않으며, 기존 foreign 설정 보존 경로를 그대로 쓴다.
+- **기준 정리(교사 요청)**: 그룹·계정 배치는 OneDrive 공유 `config.json`을 기준으로 한다. 공유본이 이미 있으면 이 PC의 오래된 `Documents` 설정을 다시 합쳐 그룹 배치를 섞지 않는다. 공유 설정에 계정이 있어도 이 PC에 해당 브라우저 프로필이 없으면 그룹에는 보이되 창 작업 대상은 아니다.
+- **확인 필요**: 앱을 다시 열어 `깃허브` 2개와 `투자` 1개 이메일 행, Edge 계정 확인 필요 행이 나타나는지 본다. 예전 폴더 키 계정의 실제 이름은 이전 PC의 `Local State`가 있어야 안전하게 복원할 수 있다.
+- **관련 파일**: `chrome_profiles.py`, `config_path.py`, `SKILL.md`
+
+### ISSUE-029: 메인 탭 정리가 선택한 프로필에만 적용됨 (2026-11-30, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 로컬 수정 완료, 실제 앱 확인 필요)
+- **원인**: 메인 `탭 정리 ▾`도 공통 대상 선택 함수를 써서 트리에서 프로필을 고르면 그 프로필의 창만 처리했다.
+- **수정**: 메인 메뉴는 트리 선택과 관계없이 모든 열린 프로필 창을 대상으로 한다. 미리보기 오른쪽 클릭은 고른 창만 대상으로 한다. 사용 중인 맨 앞 창과 `모든 탭 보존` 프로필은 두 경우 모두 건너뛴다.
+- **관련 파일**: `chrome_profiles.py`, `SKILL.md`
+
+### ISSUE-028: 앱 시작 때 Claude 프로필 창을 모아 보기 (2026-11-30, 교사 아이디어)
+- **상태**: 🟢 해결됨(12-19 정리 — 로컬 코드 준비, 실제 창 확인 필요)
+- **필요**: 앱을 켤 때 Claude를 쓰는 프로필 창들을 한눈에 훑어보고 싶다. 매번 프로필을 하나씩 찾고 열 필요가 없도록 한다.
+- **구현**: 설정 `앱 시작 때 Claude 프로필 창 열기`(기본 끔)를 추가했다. 켜면 다음 실행부터 Claude 사용 기록이 있는 닫힌 프로필을 순서대로 연다. 이미 열린 창, 사용량 대기 중인 프로필, 스캔 제외 계정, Claude 사용 기록이 없는 계정은 건너뛴다. 마지막 대화 URL이 있으면 그 주소를, 없으면 Claude 프로젝트 목록을 연다. 기존 창·탭은 건드리지 않는다.
+- **주의**: 새 창을 여는 과정에서 Chrome 창이 앞으로 올 수 있음을 설정 설명에 적었다. 실제 창이 열리는지와 실행 중 다른 창으로 초점이 이동하는 정도는 교사 PC에서 확인한다.
+- **관련 파일**: `chrome_profiles.py`, `SKILL.md`, `test_chrome_profiles_ui.py`
+
+### ISSUE-새: 그룹·갱신 시각·다시 쓸 시각이 다른 PC에 보이지 않음 (2026-11-30, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 코드·단위 시험 완료, 다른 PC OneDrive 반영 확인)
+- **원인**: 그룹·작업 시간·코덱스/안티그래비티 갱신은 `config.json`, 다시 쓸 시각은 `pauses.json`에 따로 저장됐다. 전자는 공유 경로로 바뀌었지만 후자는 PC별 데이터 폴더에 남아 있었음.
+- **해결**: 두 파일 모두 현재 Windows 계정의 OneDrive 환경 변수 아래 `95. 개인\my-skills-data\util-chrome-profiles`를 기본으로 사용. 사용자 폴더명은 고정하지 않는다. 각 PC의 로컬 원본을 그대로 보존하고, 해당 PC에서 한 번만 공유 파일에 없는 항목을 합친다. 같은 항목이 다르면 공유 값 우선. 중앙 `.env`의 `MY_SKILLS_DATA_DIR` 설정과 OneDrive 미설치 PC의 로컬 경로는 유지.
+- **확인**: `test_config_path.py`에서 최초 복사, 다른 PC 로컬 전용 항목 병합, 같은 그룹의 프로필 합치기, 충돌 시 공유 값 유지, 로컬 원본 보존, 한 번 병합 후 삭제한 항목이 되살아나지 않음, 사용자 지정·대체 경로를 확인.
+- **관련 파일**: `config_path.py`, `chrome_profiles.py`, `usage_pause.py`, `SKILL.md`, `test_config_path.py`
+
+### ISSUE-026: Claude 답글 완료 감지 누락 원인 확인이 어려움 (2026-11-30, 교사 보고)
+- **상태**: 🟢 해결됨(12-19 정리 — 백그라운드 읽기·자동 클릭 복구, 실제 창 확인 예정)
+- **관찰**: 설정 상자를 켜도 비활성 Claude 탭의 답글이 늦게 반영되고 `계속`·`다시 시도` 자동 클릭이 동작하지 않았다.
+- **원인·수정**: 이전 안전 수정이 감시 루프에서 비활성 Claude 탭 읽기와 자동 클릭을 항상 건너뛰도록 고정하고 설정 상자도 비활성화했다. 설정 상자를 다시 켜고 저장한 값을 읽는다. 20초 스캔은 맨 앞 Chrome 창의 UIA 선택·클릭을 건너뛰며, 옵션을 켠 경우에만 뒤쪽 창의 비활성 Claude 탭을 잠시 선택해 읽고 원래 탭으로 돌아온다. 자동 클릭도 옵션을 켰을 때 뒤쪽 Claude 창에서만 실행한다. `LockSetForegroundWindow`가 백그라운드에서 항상 유효하지 않으므로 창 앞으로 복구하려고 `activate()`하지 않는다. 사용자가 읽는 중 대상 창을 앞으로 가져오면 탭 복원·추가 클릭을 건너뛴다.
+- **추가**: `diagnostic_log.py`와 20초 스캔에 안전한 구조화 로그를 연결했다. 스캔 설정, 페이지 유형, 읽은 글자 수·메시지 수, 스트리밍 여부, 백그라운드 읽기 건너뜀·예외 이유, 상태 전환을 기록하며 페이지 내용·제목·URL·계정 정보는 저장하지 않는다. `자동화 ▾ → 진단 로그 폴더 열기`, 순환 512KB×4 파일.
+- **실험**: 뒤쪽 Chrome 창에 일반 탭과 Claude 탭을 열고 두 옵션을 켠다. 앞 창에서 1~2분 작업하며 창 포커스와 탭이 유지되는지, 답글 상태 및 `계속`·`다시 시도`가 갱신되는지 확인한다. `background_tab_read`, `auto_click_skipped`·`auto_click_error`, `reply_status_change` 로그를 본다. 로그 전문은 저장소에 올리지 않는다.
+- **관련 파일**: `diagnostic_log.py`, `chrome_profiles.py`, `test_diagnostic_log.py`
+
+### ISSUE-021: claude.ai 대화 제목을 현재 작업 이름(예: T19)으로 자동·일괄 바꾸기 (2026-11-29, 교사 아이디어)
+- **상태**: 🟢 해결됨(12-19 정리 — 1차 구현·시험 완료(UIA 이름 확인은 041·042))
+- **바꾼 것**:
+  - `ProjectIdsDialog`에 '열린 창에서 불러오기' 버튼 추가(`collect_project_links`, `scan_projects_from_windows`).
+  - `자동화 ▾` → '현재 작업 이름(T19 등)으로 대화 제목 바꾸기…' 추가.
+- **시험**: `test_chrome_profiles_ui.py::test_scan_projects_and_rename_task_title` 포함 14 passed.
+
+### ISSUE-013: 오케스트레이션 1단계 — 작업자 이름표·저장소 현황 (2026-11-29, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 1·2·3단계 완료, 실제 창 확인 남음)
+- **2단계(2026-11-30)**: recommend_action(창) = 화면 상태 + 작업자 일지(DONE_WORDS·12시간) → continue/new/look/wait. 트리 작업자 칸 끝 화살표, 그룹은 개수. run_recommended = 계획 한 번 확인 → run_group_mode(quiet=True) 로 continue·new 묶음 실행(다른 세션이 만든 일괄 진행을 그대로 씀, quiet 만 더함). 시험 test_worker_tags.py::test_recommend_actions.
+- **원칙**: 매니저는 교사가 보고 누르는 관제판. 사람 없이 타이머로 메시지를 계속 보내는 무인 반복은 넣지 않는다(claude.ai 이용 약관의 자동 접속 금지·계정 정지 위험) — 무인 반복은 Claude Code·API 쪽.
+- **한 것**: 칸은 논리 번호 6(WORKER_COL, 코덱스·안티그래비티 칸 번호 안 바꿈)·화면 위치만 '창' 뒤(header.moveSection). 이름 = 지침 첫 줄 [이름]: 프로젝트 페이지 글의 '지침' 줄 다음 줄(20초 읽기), 지침 바꾸기 1단계, '작업자 이름 읽어 오기'(reach_project→지침 열어 첫 줄→취소→go_back), 직접 입력. config 의 worker_names{sid: 이름}. 저장소 = RepoStatusReader 스레드가 work_status.py --md(약 40초) → '작업자 일지 마지막 줄' 파싱, 10분마다. 시험 test_worker_tags.py.
+
+### ISSUE-012: 그룹 진행 — 이전 작업 이어서 / 새로 진행 (2026-11-28, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 보내기 직전까지 시험, 실제 보내기 확인 남음)
+- **하는 일**: 이어서 = 목록 맨 위 프로젝트(reach_project force_list) → 프로젝트 대화 목록 맨 위(가장 최근) → 답하는 중이면 둠, 자동 누를 단추가 있으면 누름, 아니면 그룹 '이어서 보낼 말' + Enter. 새로 = 맨 위 프로젝트 페이지 입력칸에 그룹 시작 프롬프트 + Enter, /chat/ 로 넘어가면 성공. 그룹 프롬프트는 config 의 group_prompts(그룹 이름 기준). 입력칸 글은 Ctrl+A 로 바꿔 넣음(남은 초안 지움).
+- **시험**: Profile 10 새 창에서 이어서 → 맨 위 프로젝트 최근 대화 입력칸에 '다음', 새로 → 프로젝트 페이지 입력칸에 그룹 시작 프롬프트(보내기만 대역).
+
+### ISSUE-010: 답글 모아보기·대화 들어가기·자동 누르기·최대화 (2026-11-28, 교사 요청)
+- **상태**: 🟢 해결됨(12-19 정리 — 시험 페이지·별도 창 확인, 실사용 확인 남음)
+- **화면 구조(UIA, claude.ai 한국어)**: 메시지마다 role=article(이름 'N개 메시지 중 M번째'), 글 조각(TextControl)이 '입력 내용:'(나) / 'Claude 응답:'(Claude)로 시작, 끝에 'N분 전'. 쓰는 중이면 article 이름 '현재 스트리밍 중인 메시지' 와 단추 '응답 중지'. 화면 근처 몇 개만 보임(가상 목록). 같은 글이 조각으로 겹쳐 잡혀 띄어쓰기 정리 후 겹친 조각 빼기. 프로젝트 페이지 대화 목록은 /chat/ 링크, 사이드바는 navigation 영역이라 거기 든 링크는 뺌.
+- **자동 누르기 안전**: 정확히 같은 이름만(답마다 있는 '재시도' 안 누름), 답 쓰는 중 안 누름, 창마다 2분에 한 번, 기본 끔, 누를 때마다 알림.
+- **시험**: 실제 창 11개 읽기 1.5초·메시지 47개 겹침 0, 상태 단위 시험, 시험 페이지에서 '계속'만 눌리고 '재시도'는 안 눌림·2분 안 다시 안 누름, 새 채팅 창 → 최대화 → 프로젝트 → 맨 아래 대화 들어감.
+- **남은 것**: '계속'·'다시 시도'가 실제로 뜨는 화면에서 이름이 맞는지(다르면 이름 설정에 더함), 내 답 필요 판단이 너무 많거나 적은지.
 
 ### ISSUE-113: 작업하다 한 번씩 다른 창으로 왔다갔다 — 뒤 탭 엿보기가 20초마다 (2026-12-16, 선생님 "크롬프로필 때문인지 작업하다 한번씩 다른 창으로 왔다갔다")
 - **원인(진단 로그로 확인)**: 공유 설정에 `백그라운드 Claude 탭 읽기`·`자동 클릭`이 켜져 있음. 20초 읽기가 뒤쪽 창의 비활성 Claude 탭을 UIA `Select` 로 골라 읽고 원래 탭으로 되돌리는데, `Select` 순간 Chrome 이 그 창을 앞으로 가져오고 `keep_foreground` 가 되돌림 → 화면이 왔다갔다(ISSUE-014·015 와 같은 뿌리). 12-16 `background_tab_read` 8시 4·9시 7·10시 19번. 10:00~10:03 은 20초마다 같은 창 — 앞 탭이 내 PC 파일(file:// 수업 페이지), 뒤 탭은 **빈 '새 채팅'**(메시지 0)이라 읽을 것도 없는데 계속 골랐다. `Claude 탭 앞에 두기`는 일 그룹 창만이라 이 창엔 안 먹음.

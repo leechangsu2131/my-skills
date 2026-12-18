@@ -153,8 +153,35 @@ def restore_window(hwnd: int) -> bool:
         return False
 
 
-def mark_group(hwnd: int, name: str, number: int, command: str, icon_path: Path) -> bool:
+OTHER_APP_ID = "MySkills.Other"
+OTHER_NAME = "기타 브라우저 창"
+OTHER_LETTER, OTHER_COLOR = "기", "#808080"
+
+
+def mark_group(hwnd: int, name: str, number: int, command: str, icon_path: Path,
+               app_id: str | None = None) -> bool:
     """원래 ID 를 남긴 뒤 표시 이름·아이콘·재실행 명령·그룹 ID 순으로 지정한다."""
+    try:
+        if not remember_app_id(hwnd):
+            return False
+        from win32com.propsys import propsys, pscon
+        store = propsys.SHGetPropertyStoreForWindow(int(hwnd), propsys.IID_IPropertyStore)
+        target_id = app_id or f"MySkills.Group.{number}"
+        values = ((pscon.PKEY_AppUserModel_RelaunchDisplayNameResource, name),
+                  (pscon.PKEY_AppUserModel_RelaunchIconResource, f"{icon_path},0"),
+                  (pscon.PKEY_AppUserModel_RelaunchCommand, command),
+                  (pscon.PKEY_AppUserModel_ID, target_id))
+        for key, value in values:
+            store.SetValue(key, propsys.PROPVARIANTType(value))
+        store.Commit()
+        return True
+    except Exception:
+        return False
+
+
+def mark_other(hwnd: int, icon_path: Path, name: str = OTHER_NAME,
+               app_id: str = OTHER_APP_ID) -> bool:
+    """기타 브라우저 창을 한 단추로 묶는다(다시 켜기 명령은 빈값, ID 를 마지막에)."""
     try:
         if not remember_app_id(hwnd):
             return False
@@ -162,8 +189,8 @@ def mark_group(hwnd: int, name: str, number: int, command: str, icon_path: Path)
         store = propsys.SHGetPropertyStoreForWindow(int(hwnd), propsys.IID_IPropertyStore)
         values = ((pscon.PKEY_AppUserModel_RelaunchDisplayNameResource, name),
                   (pscon.PKEY_AppUserModel_RelaunchIconResource, f"{icon_path},0"),
-                  (pscon.PKEY_AppUserModel_RelaunchCommand, command),
-                  (pscon.PKEY_AppUserModel_ID, f"MySkills.Group.{number}"))
+                  (pscon.PKEY_AppUserModel_RelaunchCommand, ""),
+                  (pscon.PKEY_AppUserModel_ID, app_id))
         for key, value in values:
             store.SetValue(key, propsys.PROPVARIANTType(value))
         store.Commit()

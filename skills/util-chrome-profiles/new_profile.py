@@ -86,7 +86,51 @@ def account(num: str, path: Path | None = None) -> tuple[str, str]:
             if not email:
                 break
             return email, password
+    added = add_like_others(num, path, vals)
+    if added:
+        return added
     raise Stop(f"google.env 에 '학생{num}' 계정이 없음")
+
+
+def school_pattern(vals: dict) -> tuple[str, str, str] | None:
+    """google.env 의 '학생N' 줄들이 모두 '<앞글자>N@<도메인>' 꼴이고 비밀번호가 하나면 (앞글자, 도메인, 비밀번호).
+    학교가 번호로 만든 계정(262a179…)은 줄이 없어도 이 꼴로 있다(선생님 12-18 "262a179부터 있잖아")."""
+    patterns, passwords = set(), set()
+    for key, alias in vals.items():
+        m = re.fullmatch(r"GOOGLE_WALLPAPER_ACCOUNT_(\d+)_ALIAS", key)
+        n = re.fullmatch(r"학생(\d+)", alias or "")
+        if not m or not n:
+            continue
+        email = vals.get(f"GOOGLE_WALLPAPER_ACCOUNT_{m.group(1)}_EMAIL", "")
+        local, _, domain = email.partition("@")
+        if not domain or not local.endswith(n.group(1)):
+            return None
+        patterns.add((local[: -len(n.group(1))], domain))
+        passwords.add(vals.get(f"GOOGLE_WALLPAPER_ACCOUNT_{m.group(1)}_PASSWORD", ""))
+    if len(patterns) != 1 or len(passwords) != 1 or "" in passwords:
+        return None
+    (prefix, domain), = patterns
+    return prefix, domain, passwords.pop()
+
+
+def add_like_others(num: str, path: Path, vals: dict) -> tuple[str, str] | None:
+    """'학생<번호>' 줄이 없으면 다른 학생 계정과 같은 꼴로 google.env 끝에 더한다(앞뒤 내용은 그대로, 값은 출력 안 함).
+    꼴이 하나로 안 맞으면(손으로 만든 계정 등) 아무것도 안 하고 None — 그때는 사람이 줄을 적는다."""
+    if not str(num).isdigit():
+        return None
+    found = school_pattern(vals)
+    if not found:
+        return None
+    prefix, domain, password = found
+    email = f"{prefix}{num}@{domain}"
+    index = max([int(m.group(1)) for k in vals if (m := re.fullmatch(r"GOOGLE_WALLPAPER_ACCOUNT_(\d+)_ALIAS", k))] or [0]) + 1
+    text = path.read_text(encoding="utf-8-sig")
+    lines = [f"GOOGLE_WALLPAPER_ACCOUNT_{index}_ALIAS=학생{num}",
+             f"GOOGLE_WALLPAPER_ACCOUNT_{index}_EMAIL={email}",
+             f"GOOGLE_WALLPAPER_ACCOUNT_{index}_PASSWORD={password}"]
+    path.write_text(text + ("" if text.endswith("\n") else "\n") + "\n".join(lines) + "\n", encoding="utf-8")
+    print(f"google.env 에 '학생{num}' 줄을 다른 학생 계정과 같은 꼴로 더함(값은 안 보임)")
+    return email, password
 
 
 def photo_dir(given: str | None) -> Path:

@@ -36,7 +36,7 @@
 | 교사 화면에 '계정1·계정2' 알림 | 시험이 진짜 매니저를 띄움 — offscreen 으로 (→ 062) |
 | `⚠ 그룹: 항목 — 두 곳에서 맡음` 이 이상함 | 실제로 붙잡은 일(상태가 선생님·보류·제안·대기 아님)의 작업자가 둘일 때만 떠야 함 — `python task_board.py <저장소> <항목>` 으로 상태 확인 (→ 087) |
 | 다 끝난 답 뒤에 '다음'이 감 | log '② 계속 일괄 진행 — '다음' 보냄' 앞의 '소진된 것 모두 이어서' 기록이 `interrupted` 인데 `how` 가 '읽은 대화 없음 → 앞 기록 이어받음'(짐작)인가, state_log 에 다시 연 뒤 '답하는 중'이 있었나 — 있으면 안 보내야 함 (→ 097) |
-| 이어서 실패('누를 단추 없음(입력 안 함)') · '직접 이어서 필요' | 기본은 마지막 메시지 아래·입력칸 위 단추만 Invoke(위쪽 옛 단추 제외), 없으면 입력 안 함 → log '누를 단추 없음(입력 안 함)'·현황판 ❓. 글 입력은 설정 칸 `continue_by_typing` 을 켤 때만 (→ 125) |
+| 이어서 실패('누를 단추 없음(입력 안 함)') · '직접 이어서 필요' | 기본은 마지막 메시지 아래·입력칸 위 단추만 Invoke(위쪽 옛 단추 제외), 없으면 입력 안 함 → log '누를 단추 없음(입력 안 함)'·현황판 ❓. 글 입력은 설정 칸 `continue_by_typing` 을 켤 때만('하나씩 이어서'는 늘 단추만) (→ 125·120) |
 ## 3. 창·화면 읽기 (UIA)
 - **창 전환 원칙(교사 결정, 바꾸지 말 것)**: 3초 안 입력이면 건너뜀(`TYPING_IDLE`), Select·Invoke 뒤엔 쓰던 창을 다시 앞으로(`keep_foreground`). '대상 창이 앞인가'로 사람 사용을 판단하지 말 것 (→ 015). 뒤 탭 엿보기는 한 번 읽은 끝난 대화를 다시 고르지 않고(`peek_settled`, 그 창을 쓰거나 `activate` 하면 지움), 손 뗀 1분 뒤 Claude 탭을 앞에 두어 엿볼 일을 없앤다 (→ 113). `user_idle_seconds` 는 매니저가 누른 키를 빼고 셈 (→ 063).
 - 같은 User Data 프로필은 한 프로세스 — 프로세스로 창↔프로필 구분 못 함 (→ 000).
@@ -55,6 +55,6 @@
 - 통째로 덮어쓰지 말고 `config_merge` 로 합쳐 씀, 충돌 사본은 흡수 (→ 033·065). 옛 판이 오래 돌면 공유 설정을 망침 (→ 075).
 - `closed_states` 의 `opened` 는 실제로 이어 간 뒤에만, 읽기만으로 '다시 열림' 금지 (→ 070·077).
 ## 5. 시험·확인
-- `python -m pytest -q`(매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit`·`py_compile` 은 대역/문법 확인). 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(치는 중이면).
+- `python -m pytest -q`(매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit`·`py_compile` 은 대역/문법 확인, `QMenu.exec` 는 `cp.QMenu` 서브클래스 대역). 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(치는 중이면).
 - 매니저 모양: offscreen `grab()`, `QT_QPA_FONTDIR=C:/Windows/Fonts` 없으면 한글이 네모 (→ 085). 현황판 모양: 헤드리스 Chrome 캡처 (→ 078). 트리 열 번호는 `WORK_COL`/`WORKER_COL`·`QUOTA_SERVICES`, 열 구성 변경은 `tree_columns.version`을 올려 옛 폭·순서를 초기화 (→ ISSUE-129). 제목 자동 변경은 `when_idle`→`rename_chat_from_dashboard` 경로와 대화 주소별 `auto_title_done`/`manual_title_chats` 보호 (→ ISSUE-130). 오른쪽 띠는 매니저 창 모니터를 따라감(`SideBar.target_screen`, 옮길 땐 ABM_REMOVE 먼저) (→ 134).
 - 오른쪽 AppBar 는 `ABM_NEW` 뒤 `ABM_QUERYPOS`/`ABM_SETPOS`, 숨김·종료 때 `ABM_REMOVE` (→ 126). 창 자리 단축키(`window_slots.py`): `MonitorFromWindow`+`GetMonitorInfo` `rcWork` 와 DWM 테두리 보정으로 맨 앞 창을 `slot_grid`(기본 4x2) 칸에 배치, 겹침은 `automation.log`·`hotkeys` 로 변경 (→ 122).

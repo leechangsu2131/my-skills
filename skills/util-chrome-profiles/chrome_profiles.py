@@ -42,6 +42,7 @@ import command_queue  # noqa: E402
 import state_log  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
 import code_update  # noqa: E402
+import window_slots  # noqa: E402
 
 CODE_AT_START = code_update.code_stamps()   # 켤 때 읽어 들인 코드의 시각 — 뒤에 바뀌면 '새 판 있음'(ISSUE-075)
 
@@ -4478,8 +4479,21 @@ FOREIGN_ROLE = Qt.ItemDataRole.UserRole + 3
 SCORE_ROLE = Qt.ItemDataRole.UserRole + 4   # 코덱스 칸: 0~100 수치(없으면 None, 사용 불가면 칸 글이 '×')
 SPENT_ROLE = Qt.ItemDataRole.UserRole + 5   # 0열: 소진됐다 풀렸는데 아직 안 이어 감 → 이름 칸 빨간 점(ISSUE-081)
 LIFTED_COLOR = QColor("#4fc1b0")
-DEFAULT_HOTKEYS = {"show": "Ctrl+Alt+T", "toggle": "Ctrl+Alt+S", "sidebar": "Ctrl+Alt+B"}
-HOTKEY_IDS = {"show": 0xB001, "toggle": 0xB002, "sidebar": 0xB003}
+DEFAULT_HOTKEYS = {
+    "show": "Ctrl+Alt+T",
+    "toggle": "Ctrl+Alt+S",
+    "sidebar": "Ctrl+Alt+B",
+    "slot_0": "Alt+Shift+0",
+    **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
+}
+HOTKEY_IDS = {
+    "show": 0xB001,
+    "toggle": 0xB002,
+    "sidebar": 0xB003,
+    "slot_0": 0xB010,
+    **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
+}
+SLOT_HOTKEY_BY_ID = {0xB010 + i: i for i in range(9)}
 WORK_ALERT_COLOR = QColor("#ff6b6b")
 DRAG = Qt.ItemFlag.ItemIsDragEnabled
 DROP = Qt.ItemFlag.ItemIsDropEnabled
@@ -5893,6 +5907,7 @@ class Manager(QMainWindow):
                 self.cfg["quota_pauses"][svc] = {}
         self.cfg.setdefault("auto_click_names", list(AUTO_CLICK_DEFAULT))
         self.cfg.setdefault("auto_task_title", True)
+        self.cfg.setdefault("slot_grid", window_slots.DEFAULT_GRID)
 
     def reset_foreign(self):
         self.foreign = {"groups": {}, "start_url": {}, "work": {},
@@ -11181,16 +11196,20 @@ class Manager(QMainWindow):
         hwnd = int(self.winId())
         failed = []
         for name, hid in HOTKEY_IDS.items():
-            text = self.cfg["hotkeys"][name]
+            text = str(self.cfg["hotkeys"].get(name) or "").strip()
+            if not text:
+                continue
             try:
                 mods, vk = parse_hotkey(text)
                 if not _user32.RegisterHotKey(hwnd, hid, mods, vk):
-                    failed.append(text)
+                    failed.append(f"{name}={text}")
             except (ValueError, KeyError):
-                failed.append(text)
+                failed.append(f"{name}={text}")
         if failed:
-            self.statusBar().showMessage(f"단축키를 못 잡았습니다(다른 프로그램이 쓰는 중이거나 형식 오류): {', '.join(failed)}"
-                                         " — config.json 의 hotkeys 에서 바꿀 수 있습니다", 30000)
+            msg = (f"단축키를 못 잡았습니다(다른 프로그램이 쓰는 중이거나 형식 오류): {', '.join(failed)}"
+                   " — config.json 의 hotkeys 에서 바꿀 수 있습니다")
+            automation_log("단축키 등록 실패", [msg])
+            self.statusBar().showMessage(msg, 30000)
 
     def nativeEvent(self, event_type, message):
         kind = event_type.data() if hasattr(event_type, "data") else event_type
@@ -11210,6 +11229,12 @@ class Manager(QMainWindow):
         return st["key"] if st else None
 
     def on_hotkey(self, hid: int):
+        if hid in SLOT_HOTKEY_BY_ID:
+            window_slots.move_foreground_to_slot(
+                SLOT_HOTKEY_BY_ID[hid],
+                self.cfg.get("slot_grid", window_slots.DEFAULT_GRID),
+            )
+            return
         now = time.time()
         key = self.foreground_key()
         if hid == HOTKEY_IDS["sidebar"]:   # 체크 칸과 함께 바뀌게(toggle_side_bar_setting 이 보이기·숨기기·저장)

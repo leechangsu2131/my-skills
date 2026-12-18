@@ -1,7 +1,6 @@
 # util-chrome-profiles 노하우
 > 고치거나 문제를 볼 때 먼저 읽는다. 한 줄 = 규칙 + (→ 자세히 볼 이슈). 왜·경위는 [ISSUES.md](ISSUES.md) 그 번호에서 찾는다. 쓰는 법은 [SKILL.md](SKILL.md).
 > 고쳐 쓴다(같은 것은 합치고 틀린 것은 지움). 60줄 안.
-
 ## 0. 시작 전에
 - 로컬 PC 작업자만 고친다(`claim_task.py` `LOCAL_ONLY_SKILLS`). 클로드 웹 안 됨.
 - 교사가 매니저를 켜 둔 채 쓴다 — 20초마다 모든 창을 읽으니 시험 페이지에 '…이후 다시 제공' 문구를 띄우지 말 것, 교사 창은 읽기만.
@@ -48,7 +47,7 @@
 - **새 프로필 만들기(`new_profile.py`)**: 학교 계정은 빈 프로필에서 'Chrome에 로그인' → '관리됩니다·계속' → '기존 데이터 처리'에서 기본값 **새 직장 프로필** → 확인 = 따로 프로필이 생김(시작용은 빈 채로 남아 지움). '이 프로필에서 계속'은 이름이 '사용자 이름 1' 로 남아 기존과 달라 안 씀. 사진은 로그인 뒤 바꾸면 그 프로필을 껐다 켤 때 아이콘이 바뀜. `chrome://profile-picker` 는 명령줄로 안 열려 프로필 단추 → 'Chrome 프로필 관리', 카드 '<이름>의 작업 메뉴 더보기' → 삭제 → 확인 창 이름 보고 삭제. 파일 열기 창의 열기 단추는 나눔 단추라 칸에서 Enter. `google.env` 에 '학생N' 줄이 없으면 다른 학생 줄이 한 꼴·한 비밀번호일 때만 같은 꼴로 더함. 번호 그림은 선생님이 만든 묶음(160~200)에서 없는 번호만 사진 폴더에. **창을 하나씩 앞으로 가져오며 읽으니 선생님이 PC 를 안 쓸 때만** 돌림(5분쯤) (→ 109). 시작 페이지는 Secure Preferences 라 파일 말고 설정 화면(라디오는 Click 만, 대화상자 뜨면 라디오 숨음), 있는 프로필은 `--startup-only` (→ 135). 여러 번호를 이어 돌릴 때: UIA 읽기는 창마다 COMError 를 건너뛰고, 한 번호가 멈추면 시작용 창을 닫아야 다음 번호가 남은 화면(비밀번호 틀림)을 안 읽음. 번호 그림이 없는 PC 는 178 꼴(색 바탕·흰 굵은 숫자)로 그려 씀 (→ 109 '179~198')
 ## 4. 두 PC·공유 설정
 - 계정(이메일 sid) 기준, 로그인 안 한 프로필은 `profile_links.json` (→ 008·033·043).
-- 현황판 상태(`/api/state`)는 작업반장·군영이 읽는다 — 카드·그룹 필드(그룹 `board` 작업표 요약 포함, → 089) 이름을 바꾸면 `util-worker-foreman`·`personal-samguk-camp` 도. 90% 경고(`pause_of`)는 일시 중지가 아님(`is_hard_pause` 로 구분) (→ 087).
+- 현황판 상태(`/api/state`)는 작업반장·군영이 읽는다 — 카드·그룹 필드(그룹 `board` 작업표 요약 포함, → 089) 이름을 바꾸면 `util-worker-foreman`·`personal-samguk-camp` 도. 새 묶음은 `task_history` 한 필드로 분리(→ 119). 90% 경고(`pause_of`)는 일시 중지가 아님(`is_hard_pause` 로 구분) (→ 087).
 - 저장은 `writer.json` 의 PC 만, 끄는 PC 가 넘겨받음(저절로 다시 켤 땐 안 받음) (→ 066·084).
 - 지금 하는 대화가 엉뚱함: 열기만 한 것은 작업 변경이 아님. 활동 시각 = 답하는 중·새 글이면 지금, 아니면 화면 마지막 메시지 시각('1시간 전'→넉넉히 2시간 전, `work_chats.last_activity`) — 기록보다 늦을 때만 바꿈(`is_newer`). 표시는 `viewing_other`(창이 다른 대화면 작업 대화 제목·상태 + 👁). PC별 JSON 합침 (→ 131).
 - 읽기만 PC 변경은 `pending-<PC>.json`(그 PC 만 씀) → 담당이 `pending_applied` 로 한 번만 합침 (→ 112).
@@ -58,3 +57,4 @@
 - `python -m pytest -q`(매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit`·`py_compile` 은 대역/문법 확인, `QMenu.exec` 는 `cp.QMenu` 서브클래스 대역). 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(치는 중이면).
 - 매니저 모양: offscreen `grab()`, `QT_QPA_FONTDIR=C:/Windows/Fonts` 없으면 한글이 네모 (→ 085). 현황판 모양: 헤드리스 Chrome 캡처 (→ 078). 트리 열 번호는 `WORK_COL`/`WORKER_COL`·`QUOTA_SERVICES`, 열 구성 변경은 `tree_columns.version`을 올려 옛 폭·순서를 초기화 (→ ISSUE-129). 제목 자동 변경은 `when_idle`→`rename_chat_from_dashboard` 경로와 대화 주소별 `auto_title_done`/`manual_title_chats` 보호 (→ ISSUE-130). 오른쪽 띠는 매니저 창 모니터를 따라감(`SideBar.target_screen`, 옮길 땐 ABM_REMOVE 먼저) (→ 134), 3초 다시 그리기 뒤 스크롤은 레이아웃 반영 뒤(`singleShot(0)`+세대 번호) 되돌리고 `QScreen` 래퍼 무효화에 대비해 `.geometry()` 검사 (→ 136).
 - 오른쪽 AppBar 는 `ABM_NEW` 뒤 `ABM_QUERYPOS`/`ABM_SETPOS`, 숨김·종료 때 `ABM_REMOVE` (→ 126). 창 자리 단축키(`window_slots.py`): `MonitorFromWindow`+`GetMonitorInfo` `rcWork` 와 DWM 테두리 보정으로 맨 앞 창을 `slot_grid`(기본 4x2) 칸에 배치, 겹침은 `automation.log`·`hotkeys` 로 변경 (→ 122). 코드 블록 실행(`code_run.py`): 지시문은 **표준 입력으로**(npm `.cmd` 는 cmd.exe 를 거쳐 여러 줄·`& | %` 가 깨지거나 명령이 됨), 기본 `claude -p {prompt} --allowedTools …`(prompt 를 도구 목록 뒤에 두면 도구로 읽힘), 이 PC gemini 는 로그인 안 돼 인증 창을 기다리며 멈춤 (→ 121).
+- 전원(`power.py`): `powercfg /q` 는 Windows 언어마다 글이 달라 줄 끝 `0x`·들여쓰기·AC/DC 표지로 읽고, 출력은 콘솔 코드페이지에 따라 UTF-8·cp949 순으로 푼다. `/requests` 는 비관리자에서 코드 1 (→ 133).

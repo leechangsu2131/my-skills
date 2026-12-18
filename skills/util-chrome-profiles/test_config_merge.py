@@ -48,6 +48,16 @@ def test_merge_values_keeps_untouched_keys_from_disk():
     assert cm.merge_values(base, ours, disk) == {"tags": {"a": ["x2"], "b": ["y"]}, "idle_sec": 45, "new": 1}
 
 
+def test_group_project_is_merged_per_account_and_field():
+    base = {"group_project": {"a": {"group": "깃허브", "id": "old", "title": "깃허브"}}}
+    ours = {"group_project": {"a": {"group": "홈페이지", "id": "new", "title": "홈페이지"}}}
+    disk = {"group_project": {"a": {"group": "깃허브", "id": "old", "title": "깃허브"},
+                               "b": {"group": "투자", "id": "b-id", "title": "투자"}}}
+    assert cm.merge_config(base, ours, disk)["group_project"] == {
+        "a": {"group": "홈페이지", "id": "new", "title": "홈페이지"},
+        "b": {"group": "투자", "id": "b-id", "title": "투자"}}
+
+
 def test_merge_values_deletion():
     base = {"tags": {"a": ["x"], "b": ["y"]}}
     disk = {"tags": {"a": ["x"], "b": ["y"]}}

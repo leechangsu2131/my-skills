@@ -9,6 +9,26 @@
 
 ## 🔵 진행 중
 
+### ISSUE-137: 매니저 '작업' 탭을 완전히 작업 중심으로 — 안 잡은 일·끝낸 사람, 일 없는 계정은 한 줄로 (2026-12-18, 선생님 "크롬프로필 작업별로 보기를 그룹별로 한 것은 좋은데 여기는 완전 작업 우선으로 해야 하는데 미분류된 애들은 왜 프로필별로 보이는지.. 그리고 완전 작업 중심이어야 하는데 프로필이 잡은 작업만 보이는 것 같아서 아쉽네. 프로필이 안 잡았으면 안 잡았다고 뜨고, 완료되었으면 또 완료된 것들은 최근에 누가 완료되었는지 등")
+- **상태**: 🟡 코드·시험 끝 — 선생님 실제 '작업' 탭 확인 대기
+- **까닭**: `refresh_task_tabs` 가 ① 맡김표 할 일(`state["todos"]`) 줄 뒤에 ② 그 할 일에 안 나온 **프로필 카드마다 한 줄**을 붙여 미분류 179~198·178 등이 모두 `181 · 💤 · 빈 창·닫힘` 으로 나열되고, 저장소 작업표(`TASKS`)에만 있어 아무도 안 잡은 일(`❗ 안 잡음`)과 최근 완료(`✅ 끝남`)가 빠졌다.
+- **한 일**:
+  - `work_board.task_tab_rows(group, todos, history, now)`: 작업표(`task_history`)·맡김표 할 일(`todos`)·카드를 같은 T 번호로 한 줄로 합치고(제목·상태는 작업표, 잡은 사람·소식·kind 는 맡김표/카드), T 번호 없는 할 일(`투자사고`·`MR50 검토 …`)도 포함한다. 아무도 안 잡은 일은 `who=""`·`❗ 안 잡음`, 정렬은 선생님 할 것(`❓·🔍·🔀·⌨·⏸`) → `✍ 답하는 중` → `❗ 안 잡음` → `🔒 잠김` → 나머지(같은 칸 안은 T 번호 순). 끝난 지 5일 안 일은 최근 순으로 `✅ 누가 · MM-DD HH:MM`(+ 5일 지난 `older_done` 개수), 일 없는 계정은 `idle_accounts` / `idle_cards` 로 분리.
+  - `Manager.refresh_task_tabs`: 그룹 제목 요약(`홈페이지  ❓1 🔍1 ❗3 · ✅2`, 0 제외) + `open` 줄 + 기본 접힘 하위 줄 `✅ 끝남 (5일) n개`(끝에 `… 5일 지난 n개`)·`💤 일 없는 계정 n개`(클릭하면 기존 `side_bar_activate` 로 프로필 열기). 미분류·크롬프로필 미배정도 같은 규칙이며, `UserRole + 1` 키로 3초 새로고침에도 그룹·하위 줄 펼침·스크롤을 유지한다.
+  - `Manager.on_task_tree_menu` · `assign_task_row`: `❗ 안 잡음` 줄 우클릭 → `맡기기…` 로 기존 `AssignDialog`(`assign_item`, ISSUE-048) 실행.
+- **시험**: `test_work_board.py`(병합·안 잡은 일·정렬·5일 경계·합친 사람·일 없는 계정·T 번호 없는 할 일) + `test_chrome_profiles_ui.py`(offscreen `qapp` 으로 그룹 요약·하위 줄·미분류·펼침 유지·클릭·우클릭 맡기기).
+- **2차(12-18 저녁)**:
+  - **원인**: HomePage `docs/TASKS.md` 143개 상태가 `선생님` 56·`완료` 41·`제안` 30·`보류` 14·`진행` 2인데 `task_tab_rows` 가 `선생님`을 전부 ❓ `ask`, `제안`·`보류`·`대기`를 전부 `❗ 안 잡음`으로 펼쳤고(`❓58 … ❗33`), `refresh_task_tabs` 가 3초마다 트리를 통째로 비우고 ~150줄을 다시 그려 스크롤 렉이 생김.
+  - **한 일**: ① `work_board.task_tab_rows` 에 `TEACHER_HEADS`·`PROPOSAL_HEADS`·`HOLD_HEADS` 와 `DONE_DAYS=3`·`DONE_MAX=10` 을 두고 `teacher`(날짜 최신→큰 번호, 카드 ❓ 등 활성 상태면 펼친 줄)·`proposal`(큰 번호 먼저)·`hold` 칸을 분리하고 `done` 은 3일·최대 10개 초과분을 `older_done` 으로 넘김(`task_board.status_head` 사용, `P · 열림` 유지). ② `Manager.refresh_task_tabs` 는 그룹 제목 요약을 `open · 👀n 💡n ✅n`(0 제외)로, 접힌 칸(`👀 선생님 확인 n개`·`💡 제안 n개`·`⏸ 보류 n개`·`✅ 끝남 n개` + `… 더 지난 n개`·`💤 일 없는 계정 n개`)으로 나누고, 그룹·줄 서명(hash)이 같으면 트리를 건드리지 않으며 바뀐 그룹만 `takeChildren` 교체(`setUpdatesEnabled(False)...True`), 휠·스크롤바 움직임 1.5초 안에는 건너뛰고 50ms 초과 시 `automation_log` 기록.
+  - **시험**: `test_work_board.py`·`test_task_board.py`·`test_chrome_profiles_ui.py` 로 홈페이지 꼴 칸 분리·❓ `선생님` 펼친 줄·3일/10개 경계·`P · 열림`·서명 동일 시 미재생성·바뀐 그룹만 교체·휠 1.5초 건너뛰기·50ms 초과 로그 확인.
+- **3차(12-18 밤)**:
+  - **실제 기록·cProfile**: 선생님 PC `automation.log` 에 `작업 탭 계산 느림 414.6ms (그룹 6개, 갱신 0개)` 가 3초마다 144번 기록됨. 큰 견본(그룹 6개·작업 150개·카드 40개·할 일 30개·열린 창 20개) `cProfile`(10회) 결과 첫 호출 140.15ms, 변화 없음 평균 **196.76ms** — 상위 무거운 곳은 `work_board.task_tab_rows` 1.139s(`_find_card_for` 0.857s·`_extract_task_no` 0.770s, `known_ids` 마다 `re.search`+`re._compile`), `dashboard_state` 0.812s(`board_task_history` 0.609s → `task_board.task_history` 0.582s → `_tid_match` 0.391s, 73,500회 `re.search`+`re._compile`).
+  - **한 일**: ① **선제 계측·최적화**: `refresh_task_tabs` 50ms 초과 로그에 단계별 ms(`state / history / rows / sig / tree`) 함께 기록. `work_board._extract_task_no`·`task_tab_rows` 와 `task_board.task_history` 가 모듈 수준 컴파일 정규식 + 카드/이력/일지 사전 색인(O(1) 조회)을 쓰게 바꾸고, `side_bar.py` 도 정규식 모듈 컴파일 + `todos_by_key` 사전 색인 적용. ② **판 번호·캐시**: `Manager.task_boards_ver`(읽기·연결 해제 시 +1) + 그룹별 카드·할 일·이력 요약으로 `board_task_history`·`task_tab_rows` 결과 캐시, `Manager.recent_dashboard_state(2.0초)` 를 `refresh_task_tabs` 와 `SideBar._read_state`(서버 꺼짐 시)가 함께 재사용. ③ **'선생님' 칸 나누기**: `work_board.merged_waiting_check`(상수 `MERGED_CHECK_WORDS`: `합침`·`합쳐`·`병합`·`main 직접`·`배포`, `합쳐야/주/달`·`병합/배포 전/예정/필요/요청` 등 미래형 제외, `합칠`·`합치기`는 False) 로 `teacher_check`(`🧪 합침·실제 확인만 n개`)와 `teacher_decide`(`👀 선생님 결정·처리 n개`) 분리, 그룹 제목 요약 `🧪n 👀n`, ❓ 카드 합침 일은 줄 끝에 `· 🧪 합침됨` 부착.
+  - **전후 시간(큰 견본)**: 첫 생성 140.15ms → **14.98ms**(판 변경 재계산 평균 **11.83ms**), 변화 없음 196.76ms → **2.90ms**(state 만료·이력/줄 캐시) / **1.39ms**(state 캐시 히트).
+  - **시험**: `test_work_board.py`·`test_task_board.py`·`test_side_bar.py`·`test_chrome_profiles_ui.py` 147 passed(단계별 ms 로그, 캐시 미호출·`task_boards_ver` 변경 재계산, 큰 견본 <100ms/<20ms 및 ≤1/5, `merged_waiting_check`, 칸 분리·`· 🧪 합침됨`, 띠 `recent_dashboard_state`).
+- → 노하우: `KNOWHOW.md` §5 '작업 탭' 줄
+- **관련 파일**: `work_board.py`(`task_tab_rows`·`merged_waiting_check`·`MERGED_CHECK_WORDS`), `task_board.py`(`task_history` 사전 색인), `side_bar.py`(`_read_state`·`group_summary`), `chrome_profiles.py`(`recent_dashboard_state`·`board_task_history`·`refresh_task_tabs`·`_task_tree_build_group`·`task_boards_ver`), `test_work_board.py`, `test_side_bar.py`, `test_chrome_profiles_ui.py`
+
 ### ISSUE-117: ChatGPT 262 학교 구글 계정 로그인·돌리기 — '다시 만나 반갑습니다' 창·구글 계정 고르기 (2026-12-17)
 - **경위**: 선생님 결정(12-17) "262 로 시작하는 계정은 ChatGPT 다 될 것" — 메모 계정은 자동 로그인(IMAP)이 Nate 하나뿐이라 하루 약 3장에 묶였음. 9224 크롬에 구글 로그인(`accounts.google.com/AddSession` → `#identifierId` 가 **보인 뒤** `Input.insertText` → `다음` → 보이는 `input[name=Passwd]` → `다음` → `myaccount.google.com`, 비밀번호 중앙 .env `UTIL_AI_DELEGATE__GOOGLE_PW`)을 해 두면 `login --google --account <메일>` 이 들어감. 구글은 자동화 크롬을 막지 않았음.
 - **증상**: 두 번째 계정부터 `NEED_LOGIN: Google 로 계속하기 단추를 찾지 못했습니다` / `NEED_LOGIN: Google 로그인 시간 초과`.
@@ -77,6 +97,8 @@
 - **시행착오**: ① 177 때 '이 프로필에서 계속 작업' 라디오를 골랐는데 Select 가 안 먹고 기본값(새 직장 프로필)으로 확인됨 → Profile 31 이 따로 생기고 시작용 Profile 30 이 빈 채 남음. 오히려 이름이 기존 160~176 과 같아(`262a177 (sc.gyo6.net)`) 이 길을 정식으로 삼고 시작용은 끝에 지우게 함. ② 177 은 로그인 뒤 사진을 바꿔 Chrome 아이콘이 기본 글자로 남음 → 177 창을 닫고 다시 여니 받아 옴. 스크립트는 사진 저장 뒤 그 프로필 창을 닫고, 안티그래비티 등록이 새로 열 때 받아 옴(178 은 바로 바뀜). ③ 시작용 지우기를 `chrome://profile-picker/` 명령줄로 열려 했으나 새 탭만 뜸(076 과 같음) → 프로필 단추 메뉴의 'Chrome 프로필 관리'로. 빈 시험 프로필(Profile 33)을 만들었다 지워 확인. ④ 단건 `add agy` 는 남은 %를 안 읽어 매니저 칸이 빔 → util-ai-delegate 에서 `add` 도 `add-all` 처럼 읽게 고침(`_fill_agy_limits`).
 - **안전**: 로그인된 프로필·이름이 겹치는 프로필은 지우지 않음, 확인 창에 시작용 이름이 보일 때만 '삭제'. 이메일·비밀번호는 출력하지 않음. 전화번호·본인 확인·비밀번호 틀림이면 그 번호만 멈춤.
 - **시험**: `test_new_profile.py`(계정 찾기·다음 폴더 번호·앱 ID) 5 passed, util-ai-delegate 35 passed.
+- **179(12-18, 총괄)**: 선생님 "262a179부터 크롬프로필 만드는 것 시험하며 만들면서 그걸로 해보는 것" — 막힌 것 둘: ① `google.env` 에 '학생179' 줄이 없음(계정은 학교에 있음, 선생님 "262a179부터 있잖아") → `account()` 가 다른 학생 줄이 모두 '<앞글자>N@<도메인>'·비밀번호 하나면 같은 꼴로 끝에 더하게(`school_pattern`·`add_like_others`, 꼴이 안 맞으면 안 더하고 멈춤, 값은 출력 안 함, 시험 2개). ② 번호 그림이 178까지 → 선생님이 만든 `chrome_profile_160_200_dark_bg.zip`(밝은 배경 묶음도 있음)에서 179~200 만 사진 폴더에 더함(160~178 은 쓰는 중이라 그대로). 첫 실행을 선생님이 PC 를 쓰는 중에 돌려 창이 앞으로 오며 방해 → 멈추고 시작용 창 닫음, 선생님 "지금 해봐 안쓸게" 뒤 다시 돌려 **한 번에 성공**(Profile 34, 로그인·사진·안티그래비티 Starter Quota, 시작용 Profile 33 지움, 약 5분). 남은 것: 창을 앞으로 안 가져오고 읽는 길(가려진 창 그리기) — 그때까지는 선생님이 안 쓰실 때만.
+- **179~198(12-18 저녁, 집 PC `pc`, 총괄)**: 선생님 "198번까지 만들 수 있는데 안티그래비티 시켜서 만들고 시작 설정" — 이 PC 엔 178까지만 있어(179 는 다른 PC 에서 만듦) 179~198 을 이 PC 에 만듦. 이 PC 엔 사진 폴더·번호 그림 묶음이 없어 기존 178 사진 꼴(색 바탕·흰 굵은 숫자, 256px)로 179~198 을 PowerShell System.Drawing 으로 그려 `다운로드\profile_numbers` 에 둠(179 는 계정 사진이 이미 있어 `--skip-photo`). 결과: **179~196·198 성공**(Profile 32~50, 사진·시작 페이지 claude.ai/new·안티그래비티 Starter Quota), **197 멈춤**(google.env 에 같은 꼴로 더한 비밀번호가 틀림 — 계정 비밀번호가 다른 듯, 잠김 막으려 다시 안 함). 고친 것 둘: ① 186 에서 `windows()` 가 창 목록을 읽는 사이 창이 닫혀 `COMError(-2147220991 '이벤트에서 가입자를 불러낼 수 없습니다')` 로 **전체 실행이 죽음** → 창마다 try 로 그 창만 건너뜀. ② 197 이 멈춘 뒤 시작용 창이 열린 채라 **198 이 남은 화면을 읽고 아무것도 안 누른 채 '비밀번호 틀림'으로 멈춤** → `make_one` 이 멈출 때 시작용 창을 닫음, 다시 돌리니 198 성공. 남은 것: 시작용 Profile 31('내 Chrome')을 매번 '못 지움'(179·186·198 모두) — 197 다시 할 때 쓰도록 둠.
 - → 노하우: KNOWHOW §3 '새 프로필 만들기' 줄
 - **관련 파일**: `new_profile.py`, `test_new_profile.py`, `SKILL.md`, `../util-ai-delegate/delegate.py`, `../admin-google-profile-picture/SKILL.md`
 
@@ -487,7 +509,7 @@
   - 병합에서 `closed_states` 만 base 를 보지 않고 ours·disk 를 모아 계정마다 시각(at·opened 중 늦은 것)이 늦은 쪽을 고름(`config_merge.merge_closed_states`). 키가 빠진 쪽은 '모름' — 되돌려진 파일이 와도 켜진 매니저가 다시 채움. `opened` 표시는 14일 뒤 지움.
   - 5초 점검 때 충돌 사본 목록이 바뀌었으면 사본을 읽어 3일 안의 기록·표시를 합침(`absorb_conflict_copies`, `config_merge.absorb_conflict_closed`). 되살리면 automation.log '충돌 사본에서 소진 기록 되살림'.
 - **남은 일**: 다른 PC(DESKTOP-75CHOPF)도 이 판으로 받아야 함. 충돌 자체는 ISSUE-066(저장은 한 PC 만)으로 막고, 이 항목은 넘겨받는 순간의 안전망으로 남김. `pauses.json` 충돌은 아직 그대로(열린 창은 20초 읽기로 다시 찾고, 닫은 창은 closed_states.resume 로 버팀).
-- **시험**: `test_config_merge.py::test_closed_states_survive_onedrive_revert`·`test_old_opened_marks_dropped_and_old_copies_ignored`, `test_chrome_profiles_ui.py::test_conflict_copy_close_records_absorbed`, 이어서 열기 시험은 '다시 열림 표시'로 바꿈.
+- **시험**: `test_config_merge.py::test_closed_states_survive_onedrive_revert`·`test_old_opened_marks_dropped_and_old_copies_ignored`, `test_chrome_profiles_ui.py::test_conflict_copy_close_records_absorbed`, 이어서 열기 시험은 '다시 열림 표시'로 바꿈. (12-18 고침: `test_closed_states_survive_onedrive_revert` 가 `2026-12-04` 고정 시각을 써 14일(`CLOSED_KEEP_DAYS`)이 지난 12-18 에 만료 삭제로 `KeyError` 가 났음 — 코드는 맞고 시험 시각만 현재 기준 상대 시각으로 고침)
 - **관련 파일**: `config_merge.py`, `chrome_profiles.py`(closed_state·mark_close_record_opened·drop_stale_close_record·resume_accounts·absorb_conflict_copies·sync_config_from_disk).
 
 ### ISSUE-064: 상태 기록(말만 해도 기록 보고 파악) · 다 껐다 켜도 '가려진 창도 그리기'가 안 먹음 (2026-12-04, 교사 요청·보고)
@@ -874,27 +896,105 @@
 > | 순서 | 할 일 | 이슈 | 상태 | 어떻게 | 먼저 필요한 것 |
 > |---|---|---|---|---|---|
 > | ✔ | 검토한 사람이 바로 합치기 · `[쉬운 일]` 은 쓴 사람이 · `합치기: <이름>` 모아 합치기 | foreman 056 | 🟡 고침(87b380f5), 실사용 확인 | — | — |
-> | 1 | 위 변경(`pr_queue.py`·규칙 문서) 독립 검토 | foreman 056 | 다음 | reviewer 에이전트 | — |
-> | 2 | **이어서 때 글자 입력 없이 단추만** — 오류(12-18 `입력칸에 못 넣음`) | 125 | 🐞 다음 | 🤖 맡김 → 👀 실제 창 확인 | 중단된 대화의 단추 목록 조사 |
-> | 3 | 계정별 역할·전문 주제 **제안 표** | 118 | 다음 | 👀 함께(고르기) | — |
-> | 4 | 창 자리 단축키 `Alt+Shift+1~8` | 122 | 📌 | 🤖 맡김 | — |
-> | 5 | 하나씩 이어서(안 쓰는 창 닫고, 답 오면 닫고 다음) | 120 | 📌 | 🤖 맡김 | 2번(단추만 길) |
+> | ✔ | 위 변경(`pr_queue.py`·규칙 문서) 독립 검토 | foreman 056 | ✅ 검토·고침(12-18, 쉬운 일 우회 🔴3 막음) | reviewer 에이전트 | — |
+> | ✔ | **이어서 때 글자 입력 없이 단추만** — 오류(12-18 `입력칸에 못 넣음`) | 125 | 🟡 합침(12-18, 안티그래비티 hansoyeon080) — 실제 중단 대화에서 확인 | 🤖 맡김 → 👀 실제 창 확인 | — |
+> | ✔ | 계정별 역할·전문 주제 **제안 표** | 118 | 🟡 제안대로 적용(12-18, 선생님 "저대로 하고 추후에 좀더 생각") — 일 이름 꼴(`T홈123` 등)은 추후 | 👀 함께(고르기) | — |
+> | ✔ | 창 자리 단축키 `Alt+Shift+1~8` | 122 | 🟡 합침(12-18, 안티그래비티 262a167) — 선생님 실제 키 확인 | 🤖 맡김 | — |
+> | ✔ | 하나씩 이어서(안 쓰는 창 닫고, 답 오면 닫고 다음) | 120 | 🟡 합침(12-18, 안티그래비티 hansoyeon080→262a179) — 닫는 창은 Claude 작업 계정의 Claude 창만(❓·맨 앞 빼고), 실제 창 👀 확인 | 🤖 맡김 | 2번 ✔ |
 > | ✔ | 작업표시줄에 크롬 프로필·스킬 실행기 단추 따로(한 번 더 고르기 없앰) | 127 | 🟡 코드 됨, 고정·Win+숫자 확인 | 👀 짧게 | — |
 > | 6 | **오른쪽 세로 띠 = 크롬 프로필 전용 작업표시줄 + 관제 창**(그룹·프로필 줄, 아래 할 일) — 1단계 좁은 띠 | 126·123 | 🔵 결정됨(12-18) | 🤖 1단계 → 👀 모양 잡기 | — |
 > | 6-1 | 미리보기 대신 한 줄: 누가 · 무슨 일 · 요청 종류(🔍 검토·🔀 합치기 · ⌨ 코드 실행 · ❓ 답변) | 128 | 🟡 띠에 1단계 | 👀 함께 | 6번 |
-> | 6-3 | **대화 제목을 작업 중심으로**(`T129 …`·`MR80 …` 를 제목 앞에, 맡길 때·MR 올라올 때 저절로) + 띠·트리에서 **이름 칸 줄이고 대화 제목이 보이게**(엣지 긴 이름) | 130 | 📌 | 🤖 | — |
-> | 6-4 | 🐞 **'지금 하는 대화'를 연 순서가 아니라 작업 활동으로** — 선생님이 확인차 옛 대화를 열면 그게 작업 중으로 보여 할 일을 놓침 + **PC 가 바뀌면 옛 대화로 남음** | 131 | 🐞 다음(6-2·6-3 합친 뒤) | 🤖 | — |
-> | 6-5 | 아래 작업표시줄에서 **같은 그룹 크롬 창을 단추 하나로 묶기**(126 (가)) — 설정 칸으로 켜고 끔 | 126 | 📌 다음(131 과 같은 지시서) | 🤖 → 👀 실제 작업표시줄 | — |
+> | 6-3 | **대화 제목을 작업 중심으로**(`T129 …`·`MR80 …` 를 제목 앞에, 맡길 때·MR 올라올 때 저절로) + 띠·트리에서 **이름 칸 줄이고 대화 제목이 보이게**(엣지 긴 이름) | 130 | 🟡 코드 됨(12-18 07:46, 81618fa0 — 순서표만 늦게 고침) — 제목 자동 T·MR·PR·이름 6자 | 👀 실제 띠·제목 확인 | — |
+> | 6-7 | **전원 관리** — 절전 설정·지금 무엇이 잠을 막는지 보이고 매니저에서 바로 바꾸기 | 133 | 🟡 1단계 됨(12-18, 안티그래비티) — 보기·절전 시간 바꾸기, 잠 막는 것 목록(2단계) | 🤖 → 👀 | — |
+> | 6-6 | 띠·트리 이름·멈춤 다듬기 — 엣지는 `E(한멜)` 꼴, 멈춘 것은 이름 옆에 작게 시각(`11시`)만 + 대화 칸에 **멈춘 대화 제목** | 132·134 | 🟡 고침(12-18 09:20) — 닫힌 계정도 작업 대화 제목, 띠는 매니저 모니터를 따라감(134) | 👀 확인 | — |
+> | 6-4 | 🐞 **'지금 하는 대화'를 연 순서가 아니라 작업 활동으로** — 선생님이 확인차 옛 대화를 열면 그게 작업 중으로 보여 할 일을 놓침 + **PC 가 바뀌면 옛 대화로 남음** | 131 | 🟡 **다시 고침(12-18 오전)** — 마지막 메시지 시각으로 판정·띠/트리/현황판이 작업 대화 기준 — **선생님 실제 창 확인 대기** | 👀 확인 | — |
+> | 6-5 | 아래 작업표시줄에서 **같은 그룹 크롬 창을 단추 하나로 묶기**(126 (가)) — 설정 칸으로 켜고 끔 | 126 | 🟡 코드 됨(12-18, PC 설정 칸 기본 끔) | 👀 설정 켜고 실제 작업표시줄 | — |
 > | 6-2 | **매니저 화면 개편** — 오른쪽 미리보기 그림 → 그룹별 **작업 목록**(T129 누가 맡음·🔍 검토·🔀 합치기 필요 순서대로), 현황판을 매니저 안 탭으로, 트리 '작업자·저장소'+'작업·상태' 한 칸, '시작 URL' 칸 빼기 | 129 | 📌 | 🤖 1단계 → 👀 모양 | 9번 데이터(119)와 함께 |
+> | 6-8 | '작업' 탭 작업 중심 | 137 | 🟡 코드 됨 | 🤖 → 👀 실제 탭 | — |
 > | 7 | T·분야·번호 표시 + 역할·주제 꼬리표 | 118 | 📌 | 🤖 맡김 | 3번 · 꼴·약칭 |
-> | 8 | 검토할 MR 을 '검토·합치기 전담' 계정에 먼저 · 👀 함께 일은 작업반장이 혼자 안 맡김 | foreman 056·057 | 📌 | 🤖 맡김 | 7번 |
-> | 9 | 현황판 작업별 이력(5일·지나온 작업자·MR·선행 🔒) | 119 | 📌 | 👀 함께(화면) | 선행 표기 방법 |
+> | 8 | 검토할 MR 을 '검토·합치기 전담' 계정에 먼저 · 👀 함께 일은 작업반장이 혼자 안 맡김 | foreman 056·057 | 🟡 합침(12-18 14:40, 안티그래비티 262a179 5분) — idle: 검토 곁일 → 🔍 전담, 대기 일 → 주제 맞는 계정, 👀 줄은 따로 · pick: 전문 +2·검토 +3 | 🤖 → 작업반장 실사용 | — |
+> | 9 | 현황판 작업별 이력(5일·지나온 작업자·MR·선행 🔒) | 119 | 🟡 1단계 됨(12-18, 안티그래비티) — 파서·이력 표·5일·🔒 이동, 실제 화면 👀 확인 | 🤖 1단계 데이터·표 → 👀 화면 | — |
 > | 10 | 관제 기능(검토·합치기·명령·단축키 이동) — 6번 띠 안에 | 123 | 📌 | 👀 함께(화면) | 6번 · 9번(같은 데이터) |
-> | 11 | 코드 블록 단축키 실행 | 121 | 📌 | 🤖 맡김 | (가) 직접 / (나) CLI 에 넘김 |
-> | 12 | 새 프로필 첫 설정(지침·커넥터·설정) | 124 | 📌 | 👀 함께(로그인·허용 창) | 본보기 계정 · 설정 목록 |
+> | 11 | 코드 블록 단축키 실행 | 121 | 🟡 합침(12-18 오후, (나) — 179 사용량 끊겨 총괄 마무리, 기본 claude CLI) | 👀 실제 Ctrl+Alt+R | — |
+> | 12 | 새 프로필 첫 설정(지침·커넥터·설정) | 124 | 📌 — 180~184 claude.ai 로그인은 자동으로(선생님 12-18, PC 비울 때 — 이 PC(프로필 36~40 있는 곳)에서만, 아직 안 함) | 👀 함께(로그인·허용 창) | 본보기 계정 · 설정 목록 |
+> | ✔ | 새 프로필 시작 페이지 claude.ai — 만들 때 저절로·빠진 것 채움·매니저 메뉴 | 135 | 🟢 됨(12-18) — 180~184 만듦 | 🤖 | — |
+
+### ISSUE-136: 띠를 그룹별로 — 전체보기(스크롤)·그룹별보기(한 그룹만)·단축키·Alt 안내 (2026-12-18, 선생님 "그룹 접기·펼치기로 하되 전체보기/그룹별보기 선택해서… 스크롤로… 그룹별보기 선택 때는 선택된 그룹 외에는 무조건 접히게… 단축키로… 알트 눌렀을 때 단축키들이 좌악 뜨면 좋겠다")
+- **상태**: 🟡 코드·시험 끝 — 선생님 실제 띠 확인 대기
+- **원인**: 띠가 모든 그룹의 모든 카드를 세로 한 줄씩 그려 그룹·프로필이 많아지면(미분류 20개 등) 아래 그룹이 화면 밖으로 잘려 보이지 않았고, 전체보기/그룹별보기 전환·단축키 안내가 없었다.
+- **한 일**:
+  - `side_bar.py`: 보기 방식 `view_mode`(`"all"`/`"group"`)·`open_group` 을 `QSettings("MySkills","ChromeProfilesSideBar")` 에 저장. 맨 위 `전체`/`그룹`(접힌 폭 52px 은 `≡`/`▤`) 단추 추가(우클릭 'Alt 단축키 안내 켜기/끄기'). 카드 줄(`self.rows`)을 `QScrollArea` 안에 넣고 3초 `refresh()` 뒤 스크롤 위치를 세대 번호·`QTimer.singleShot(0)` 으로 복원(아래 '할 일'·'현황판 열기'는 스크롤 밖에 고정).
+  - 그룹 제목을 누를 수 있는 `GroupHeader` 로 바꾸고 접힌 그룹은 `▸ 이름  n  아이콘개수` (`group_summary`) 표시, 그룹별보기에서는 `open_group` 하나만 카드를 그림(없으면 첫 그룹). `step_group`·`select_group`·`move_group`·`toggle_view_mode` 구현.
+  - `HotkeySheet`·`AltHold`: 100ms `QTimer` 로 `GetAsyncKeyState` 를 읽어 Alt 만 0.7초 이상 눌리면(다른 키 동시 입력 시 미표시, 손 떼면 즉시 숨김, 띠 숨김 시에도 동작) 포커스 없이 단축키 안내(`hotkey_sheet_lines`, `slot_0~8` 묶음) 표시.
+  - `chrome_profiles.py`: `DEFAULT_HOTKEYS`·`HOTKEY_IDS` 에 `sidebar_view`(`Ctrl+Alt+V`)·`sidebar_next`(`Ctrl+Alt+PageDown`)·`sidebar_prev`(`Ctrl+Alt+PageUp`) 추가, `on_hotkey` 에서 숨겨진 띠를 먼저 보인 뒤 동작.
+- **시험**: `test_side_bar.py` 13 passed(화면 없이 `group_summary`, `step_group`, `AltHold`, `hotkey_sheet_lines`, `SideBar` 보기 전환·스크롤 복원·접힌 폭·`HotkeySheet`·`parse_hotkey("Ctrl+Alt+PageDown")`·`apply_cfg_defaults`·`on_hotkey`), 함께 돌린 결과 `124 passed, 1 failed`(`test_chrome_profiles_ui.py::test_read_bg_claude_tab_peek_and_restore` — `user_typing`, PC 사용 중 발생하는 기존 무관 실패).
+- **그룹 순서(12-18)**:
+  - **본 것**: ① `group_item()` 이 `~DRAG` 로 그룹 줄 드래그를 막아 두었으나 `save()`·`build_tree()`·`dashboard_state()` 는 모두 트리 맨 위 줄 순서대로 `cfg["groups"]` 를 읽고 쓴다. ② `미분류`(`UNGROUPED`)도 따로 두지 않고 `cfg["groups"]` 안에 일반 그룹과 똑같이 들어 있다. ③ `config_merge.merge_groups()` 는 `our_names == base_names` 비교에 리스트 순서가 포함돼 이 PC 에서 순서만 바꿔도 바뀐 순서를 유지한다(다른 PC 가 지운 그룹만 빼고 새 그룹은 뒤에 붙임).
+  - **한 일**: `chrome_profiles.py` 에 순수 함수 `reorder(names, name, where)`·`Manager.move_group_order(name, where)` 추가(`other_group` 은 늘 맨 아래 유지, 트리·`cfg["groups"]`·미리보기·현황판·띠 함께 갱신, 기존 `save()`→`write_config()` 로 저장 담당/`pending` 규칙 유지, `adopt_config` 에서도 띠·현황판 갱신), 트리 그룹 오른쪽 클릭 `그룹 순서 ▸ 위로/아래로/맨 위로/맨 아래로` 추가(`미분류` 포함). `side_bar.py` `GroupHeader` 오른쪽 클릭 메뉴(위로/아래로/맨 위로/맨 아래로 → `move_group_order` + `refresh()`) 추가 — 전체보기·그룹별보기·`step_group` 모두 이 순서를 따름.
+  - **시험**: `test_side_bar.py` + `test_config_merge.py` `29 passed`(새 시험 `test_group_reorder_only_keeps_new_order_and_other_pc_profile_additions`, `test_sidebar_group_header_menu_reorders_and_follows_order`), `test_chrome_profiles_ui.py` `113 passed, 1 failed`(새 시험 `test_reorder_group_names`, `test_move_group_order_updates_tree_config_dashboard_and_menu` 통과; 실패 1은 `test_read_bg_claude_tab_peek_and_restore` — `user_typing` 기존 무관 실패). `python tools/build_catalog.py --check` 통과.
+- → 노하우: KNOWHOW.md §5 '오른쪽 띠' 줄
+- **관련 파일**: `side_bar.py`(`group_summary`·`step_group`·`hotkey_sheet_lines`·`AltHold`·`HotkeySheet`·`GroupHeader`·`SideBar`), `chrome_profiles.py`(`DEFAULT_HOTKEYS`·`HOTKEY_IDS`·`on_hotkey`), `test_side_bar.py`, `SKILL.md`.
+
+### ISSUE-135: 새 프로필 시작 페이지를 claude.ai 로 — 만들 때 저절로 + 빠진 프로필 채우기 (2026-12-18, 선생님 "한 5개 만들어 놓고 그걸로 시작 페이지 설정까지 하자 클로드페이지로")
+- **상태**: 🟢 됨(12-18 14:17) — 167·174·176·177·178·179 에 넣음 + 180~184 새로 만들며 함께(Profile 36~40, 로그인·사진·시작 페이지·안티그래비티 Starter, 5개 약 20분, 모두 성공)
+- **알아낸 것**
+  - '시작 시 설정'(`session.restore_on_startup=4`·`startup_urls`)은 **Secure Preferences** 에 있다(보호된 설정, `protection.macs.session` 에 해시). 그래서 `Preferences` 만 보면 모든 프로필이 비어 보이고, 매니저 `write_startup_preferences`(ISSUE-019)처럼 `Preferences` 에 써도 Chrome 이 무시·되돌린다 → **설정 화면으로만** 바꾼다.
+  - 선생님이 손으로 대부분 claude.ai 로 맞춰 두셨고 167·174·176·177·178 만 비어 있었다(1427·160 은 '중단한 위치에서 계속'=1, 그대로 둠).
+  - 화면: 명령줄 `chrome://settings/onStartup` 은 새 탭만 → 주소창 `EditControl '주소창 및 검색창'` SetValue + Enter. 라디오 `'특정 페이지 또는 페이지 모음 열기'` 는 `SelectionItem.Select`·`Invoke`·`DoDefaultAction` 이 **안 먹고 Click 만** 됨. `'새 페이지 추가'` 는 `HyperlinkControl`(Invoke 됨). 대화상자 `EditControl '사이트 URL'(input)` + `ButtonControl '추가'(actionButton)` — **칸에 포커스를 줘야** SetValue 뒤 '추가'가 켜짐. **대화상자가 뜨면 뒤 라디오가 접근성 목록에서 사라짐**(처음 판이 라디오를 기다리다 60초 멈춤).
+- **한 것**: `new_profile.py` `set_startup(folder, url)` — 새 창 하나 열고 그 창에서만 하고 닫음(켜져 있던 창 그대로), 이미 있으면 건너뜀(`startup_urls` 가 Secure Preferences 를 읽음). 만들기 순서 사진 다음에 넣고(`--skip-startup`, `--startup-url`), 있는 프로필엔 `--startup-only`.
+- **매니저 메뉴도 고침(12-18 오후)**: '🛠 → 시작 페이지 일괄 설정(claude.ai)…' — 효과 없던 `Preferences` 쓰기(`write_startup_preferences`)와 정의 안 된 `open_url_in_window`(NameError, ISSUE-076 곁에서 본 것)·테마 탭 칸을 빼고, 고른 프로필(없으면 Claude 작업 계정 `claude_sids` — 미배정·제외·엣지 빼고) 중 주소가 없는 폴더만(`startup_pending`) `new_profile.py --folder <폴더> --startup-url <주소>` 를 창 없이 띄움. 결과 `startup_pages.log`, automation.log 한 줄. 1427·160 처럼 '계속하기'인 계정도 고르면 특정 페이지로 바뀜.
+- **180~184 쓰임(선생님 12-18)**: **안티그래비티 전용** — 매니저 그룹은 '미분류' 그대로(Claude 웹 작업자로 안 씀). claude.ai 로그인은 그래도 자동으로 해 둠(PC 비울 때, `new_profile.py` 에 단계 추가 예정).
+- **관련 파일**: `new_profile.py`(`set_startup`·`startup_urls`·`--folder`), `chrome_profiles.py`(`startup_pending`·`StartupSettingsDialog`·`startup_scope`·`open_startup_settings`), `test_new_profile.py`, `test_chrome_profiles_ui.py`
+- → 노하우: KNOWHOW.md §3 '새 프로필 만들기' 줄
+
+### ISSUE-134: 띠가 다른 모니터로 넘어가 매니저를 옮겨도 그대로 · 띠에 작업(대화 제목)이 안 나옴 (2026-12-18 09:08, 선생님 캡처 "오른쪽 세로줄이 화살표 위에꺼 누르다가 다른 모니터로 넘어갔는데 크롬프로필이 왼쪽모니터에 있어도 계속 오른쪽에 남아있고 세로줄에는 작업이 안나온다")
+- **상태**: 🟡 고침 — 선생님 실제 화면 확인 대기
+- **원인**: ① `SideBar.place` 가 띠 **자신이 있는** 모니터(`self.screen()`)에 자리를 잡아, 접기·펴기(◀) 때 한 번 옆 모니터로 밀리면 거기 계속 남음. ② 띠 줄의 대화 칸은 열린 창 제목(`chat_title`)·상태 줄(`work.doing`)만 써서 **창이 닫힌 계정은 빈 칸**(캡처의 💤 줄 모두 `|` 뒤가 비었음). 엣지 이름 `Edge · 한멜` 은 6자로 잘려 `Edge ·`.
+- **고침**: ① `target_screen()` = 매니저 창의 모니터. 3초 새로 고침마다 다르면 옛 모니터 AppBar 자리를 돌려주고(`ABM_REMOVE`) 새 모니터에 다시 잡음. ② `card_line` 대화 칸: 열린 창 제목 → 상태 줄 → 닫을 때 적은 제목(`closed.title`) → 기억한 작업 대화(`recent.title`, ISSUE-131 기록 제목까지). 멈춘 것은 멈춘 대화 제목 + 이름 옆 작은 `11시`/`11시반`(ISSUE-132), 전체 시각은 풍선 도움말. ③ 엣지는 `E(한멜)`·`E(lee)`(이메일 앞부분). 트리·작업 탭도 같은 `short_name`·`card_line` 을 써서 함께 바뀜.
+- **시험**: `test_side_bar.py` 2개 더. 전체 301 중 실패 1 = `test_config_merge.py::test_closed_states_survive_onedrive_revert`(고치기 전부터, 무관).
+- → 노하우: KNOWHOW §5 한 줄(띠 모니터)
+- **관련 파일**: `side_bar.py`(`target_screen`·`place`·`short_name`·`resume_hour`·`card_line`), `chrome_profiles.py`(`card_recent` 제목)
+
+### ISSUE-133: 매니저에서 PC 전원(절전) 관리 — 윈도우에서 절전을 켜 놨는데 안 잠드는 것 같음 (2026-12-18, 선생님 "지금 절전모드가 꺼져있는 것 같던데 크롬프로필이 전원관리도 되면 좋겠네 내가 윈도우에서 절전모드다 켜놨는데 전에 클로드코드로 꺼놔서인지 안켜지는듯 … 이것도 추후에")
+- **상태**: 🟡 1단계 됨(12-18, 안티그래비티) — 보기·절전 시간 바꾸기, 잠 막는 것 목록은 관리자 권한(2단계)
+- **본 것(12-18, 집 PC, 읽기만)**: 전원 설정은 살아 있음 — `powercfg /q` 절전(STANDBYIDLE) AC **60분**(0xe10)·DC 10분, 화면 끄기 AC 5분·DC 2분. `powercfg /requests`(무엇이 잠을 막는지)는 관리자 권한이 없어 빈 결과. 매니저에는 `keep_system_awake`(ISSUE-068 — 소진 계정 '시각 예약'을 기다리는 동안 `SetThreadExecutionState(ES_SYSTEM_REQUIRED)`)가 있으나 이 PC automation.log 에 '시각 예약 절전 막기' 줄이 없어 이번 원인은 아닌 듯. 다른 후보: 크롬 탭의 소리·영상, 켜 둔 서버·Codex/작업반장 실행, 예전에 Claude Code 가 바꾼 설정(`powercfg /requestsoverride`·최대 절전 끔 등).
+- **안**
+  1. 매니저 🛠 ▾ '전원' 칸: 지금 절전·화면 끄기 시간(AC/DC), **지금 잠을 막는 것 목록**(`powercfg /requests` — 관리자 권한이 필요하니 처음 한 번 '관리자로 실행' 작업 스케줄러 작업을 만들어 결과 파일만 읽음), 매니저 자신이 막는 중이면 그 까닭(시각 예약 n분 남음).
+  2. 단추: 절전 시간 바꾸기(`powercfg /change standby-timeout-ac N`), 막는 프로그램 무시 목록(`/requestsoverride`) 보기·지우기, '오늘 밤만 깨어 있기'·'지금 잠들기'.
+  3. 세로 띠 아래에 작은 표시(🌙 60분 · ☕ 막는 중: Chrome 소리).
+- **1단계(12-18)**:
+  - **한 일**: `power.py`(`parse_powercfg_q`·`read_power`·`parse_powercfg_requests`·`read_requests`·`standby_command`·`set_standby`·`format_minutes`) 추가, `chrome_profiles.py` `🛠 도구 ▾ → 💤 전원(절전) 관리…`(`PowerDialog`·`Manager.power_awake_status`·`Manager.manage_power`) 추가. 절전·화면 끄기·최대 절전 AC/DC 표('안 함' 표시), 매니저 절전 막기 상태(시각 예약 남은 분), `powercfg /requests` 목록/권한 안내, 확인 창 후 절전 시간 변경(`0=안 함`) 및 표 갱신.
+  - **이 PC `powercfg /q` 출력 꼴(실측)**: 한국어 Windows(`ConsoleCP=65001`, 바이트 **UTF-8**, 다른 PC 는 `cp949` 가능 → UTF-8 먼저 후 `cp949` 폴백), `가능한 최소/최대/증가: 0x...`(6칸 들여쓰기) 뒤에 `현재 AC 전원 설정 색인: 0x00000e10`(4칸)·`현재 DC 전원 설정 색인: 0x00000258`(4칸). 현재 읽은 값: 절전 AC 60분·DC 10분, 화면 끄기 AC 5분·DC 2분, 최대 절전 AC·DC 안 함(0). `powercfg /requests` 는 비관리자 환경에서 종료 코드 1(UTF-8 stderr `이 명령에는 관리자 권한이 필요하며…`), 4건 조회 총 0.188초.
+  - **시험**: `test_power.py` (`parse_powercfg_q` 한/영/타언어·0·오류, `read_power` UTF-8/cp949, `/requests` 혼합·빈·권한 오류, `standby_command`, `set_standby` 가짜 subprocess 0/1, `PowerDialog` offscreen 생성·변경·실패 경고·메뉴 항목).
+- → 노하우: KNOWHOW.md `전원(power.py)` 줄
+- **관련 파일**: `power.py`, `chrome_profiles.py`(`PowerDialog`·`power_awake_status`·`manage_power`·`automation_menu`), `test_power.py`, `side_bar.py`(2단계)
+
+### ISSUE-132: 띠·트리에서 엣지는 'Edge'만 보여 누군지 모름 · 멈춘 것은 시각만 작게, 대화 칸엔 멈춘 대화 제목 (2026-12-18, 선생님 캡처 — 띠 `✅ Edge | 교육과정 협…`·`❓ Edge | 교사 다면평…`·`⏸ 163 | ⏸ 11:10까지…`)
+- **상태**: 🟡 고침(12-18, ISSUE-134 와 함께) — 선생님 확인 대기
+- **선생님 말씀**: "엣지의 경우 엣지의 뭔지 알 수 있으려면 다르게 표시해야 할 듯 E(한멜) 이런 형태가 나을 듯. 멈춘 것들 시간 표시도 되고 뭐 하다 멈췄는지도 보이면 좋겠음. 시간 표시는 살짝 이름 나오는 곳 옆에 분 필요 없이 시각 9시나 뭐 그 정도만 살짝, 어차피 정지 표시는 아이디 옆에 있으니 대화가 멈춘 것도 옆에 나오면 좋겠음."
+- **원인**: `short_name` 이 엣지 프로필 이름 `Edge (…)` 의 괄호 앞만 써서 모두 'Edge'. 멈춘 카드는 대화 칸에 `⏸ 11:10까지 …`(kind_note)를 넣어 무슨 대화였는지가 밀려남.
+- **안**
+  1. 엣지 이름: `E(<짧은 이름>)` — 괄호 안은 엣지 프로필 이름·이메일 앞부분에서(예: `E(한멜)`), 이름 칸 6자 규칙 안에서. 크롬은 그대로(작업자 이름 → 번호).
+  2. 멈춤: 이름 칸 옆에 작게 흐린 글씨로 **풀리는 시각의 '시'만**(`11시`, 30분 넘으면 `11시반` 정도 — 분 단위·'까지'·남은 분 없음). ⏸ 아이콘은 이미 줄 앞에 있음.
+  3. 대화 칸: 멈춘 것도 **멈춘 대화 제목**(닫을 때 적은 `closed_state.title` 또는 작업 대화 `work_chat.title`, ISSUE-131) — 풀리는 시각 글은 풍선 도움말로.
+  4. 띠·트리 '작업자 · 작업 · 상태'·작업 탭 모두 같은 규칙.
+- → 노하우: 없음(아직 안 함)
+- **관련 파일**: `side_bar.py`(`short_name`·`card_line`), `chrome_profiles.py`(트리 칸·작업 탭)
 
 ### ISSUE-131: 확인차 옛 대화를 열면 '지금 하는 대화'가 바뀌어 할 일을 놓침 + PC 가 바뀌면 옛 대화로 남음 (2026-12-18, 선생님 "확인차 크롬프로필 대화를 이것저것 열다보면 최근 대화가 바뀌게 되어 지금 크롬프로필에 이전 대화를 작업하고 있다고 착각하게 되어 내가 해야할일을 못보고 놓치는게 확인이 되니 … 클로드는 언제 만들었냐에 상관없이 내가 언제 열어봤냐를 기준으로 위에서 아래로 표시해주기 때문 … pc가 바뀔때도 작업하고 최신화된 내용이 안넘어가면 그전 기록으로 남아 있어서 또 지금 하고 있는 대화로 최신화 안되는 것도 있다")
-- **상태**: 🐞 다음 차례(ISSUE-129·130 을 합친 뒤 — 같은 표시 코드를 만짐)
+- **상태**: 🟡 다시 고침(12-18) — 선생님 실제 창 확인 대기
+- **총괄 검토(12-18)**: Codex 16분, 세 단계를 한 커밋으로. 고친 것: ① 작업 활동을 '글 수·총 길이 늘어남'으로 봐서 옛 대화를 열고 위로 굴려 앞 글이 더 읽혀도 활동으로 셈 → **마지막 글만** 비교(마지막 답이 길어짐·예전 마지막 글 뒤에 새 글) ② 작업 대화를 아직 모르는 계정은 모든 대화에 `👁 보는 중` → 모르면 안 붙임 ③ 그룹 묶기를 끌 때 앱 ID 만 되돌리고 Chrome 이 붙여 둔 다시 켜기 속성(고정 단추용)은 그룹 값으로 남음 → 원래 값도 창 속성에 보관했다 되돌림. 실제 창 시험: 묶음 `MySkills.Group.1` → 매니저는 원래 ID 로 읽음 → 풀면 ID·다시 켜기 속성 모두 원래대로. 남은 것(Codex 보고): 모든 자동 보내기 경로가 활동으로 연결되진 않음(답하는 중·새 글로 대부분 잡힘), 작업반장 `pick` 연결.
+- **선생님 확인(12-18 08:10 무렵, 새 판 08:09 켜짐)**: "그대로라는 말은 계속 바뀐다는" — 옛 대화를 열면 여전히 '지금 하는 대화'가 바뀜. PC 를 바꿔야 해서 기록만.
+- **총괄 첫 진단(같은 때, 기록만 봄)**: 이 PC 데이터 폴더·공유 폴더 어디에도 `work_chats.*.json` 이 아직 없음 → `work_chats_records` 가 비어 **모든 표시가 예전처럼 `last_chat_urls`(마지막으로 연 대화)로 되돌아감**. 고친 코드는 '작업 활동을 한 번 본 뒤'에만 효과가 있고, 그 전엔 옛 동작 그대로. 다음에 고칠 것:
+  1. 작업 대화를 모를 때 `last_chat_urls` 로 되돌아가지 말 것 — 켤 때 이미 있는 기록에서 채움: automation.log 의 보냄·'계속'·맡기기 줄, `chat_history` 의 상태(답하는 중·끝남), 소진으로 닫을 때 적은 `closed_states` title·url, 작업 현황 `todo_items[].chats`. 그래도 없으면 '작업 대화 모름'(흐리게), 열린 대화는 `👁` 로만.
+  2. `write_work_chats` 가 실제로 불리는지(30초 묶음·처음 쓰기) — 파일이 안 생긴 까닭(활동 판정이 한 번도 참이 안 됐는지, 쓰기 위치 `CONFIG.parent` 가 공유 폴더인지).
+  3. 트리 '작업자 · 작업 · 상태'·띠·작업 탭·현황판 카드가 모두 작업 대화 우선 함수를 쓰는지 — 한 곳이라도 `recent_chats`(사이드바 목록 위쪽 = 연 순서)를 '지금 하는 일'로 쓰면 그대로 바뀜. 먼저 `python state_log.py --hours 1 --name <창>` 으로 어느 칸이 바뀌는지.
+- **다시 고침(12-18 08:55~, 총괄 Claude Code, DESKTOP-75CHOPF)**: 진단 — 기록 파일은 생겼지만(`work_chats.PC.json` 08:21, 계정 1개뿐) ① 활동 판정이 '답하는 중을 마침 봄·매니저가 켜진 뒤 글이 늘어남'뿐이라 거의 안 잡힘(켤 때·PC 바꿀 때는 지문이 비어 늘어남을 못 봄), ② **띠·현황판 카드(`dashboard_card`)·트리 상태(`key_states`)는 작업 대화를 아예 안 쓰고 열린 창이 보는 대화의 제목·상태를 그대로 씀** — 작업 대화는 툴팁용 `card_recent`·`recent_chat_mark` 에만 쓰였음. 고침:
+  1. 활동 시각을 화면의 **마지막 메시지 시각 글**('5분 전'·'1시간 전'·'어제'·'3일 전', `_WHEN`)로도 잡음 — 단위만큼 넉넉히 옛쪽으로(`1시간 전` = 2시간 전으로 셈, `work_chats.age_upper_minutes`). 다른 대화는 **지금 기록보다 늦을 때만** 바꾸고(`is_newer`), 같은 대화는 2분 넘게 늦을 때만 다시 씀. → 확인차 연 옛 대화는 시각이 이르므로 안 바뀌고, 켜자마자·다른 PC 에서도 첫 읽기부터 기록이 채워짐. 선생님이 옛 대화에 글을 보내면 그게 작업 대화가 됨(맞는 동작).
+  2. `viewing_other(hwnd)`: 창이 작업 대화가 아닌 대화를 보면 카드·트리는 **작업 대화 제목 + chat_history 에 남은 마지막 상태**, 설명에 `👁 보는 중: …`. 그 창의 답 보내기·명령 단추는 끔(보는 대화에 잘못 보내지 않게), 카드 대화 주소는 작업 대화.
+  3. 3분마다 다시 읽을 때 30초 묶음으로 아직 안 쓴 이 PC 기록을 잃지 않게 메모리 쪽과 합침(`merge_rows`).
+  - 시험: `test_work_chats.py` 4개 더(시각 글 넉넉히·옛 대화는 안 바뀜·모를 땐 기록·안 쓴 기록 보존). 전체 299 중 `test_config_merge.py::test_closed_states_survive_onedrive_revert` 1개는 **고치기 전 코드에서도 실패**(이번 일과 무관, 남김), 포그라운드 타이밍 시험 1개는 따로 돌리면 통과. `test_board_cards` 의 가짜 객체에 `sid`·`work_chats_records` 를 더해 131 첫 판 뒤 깨져 있던 시험을 고침.
+  - 남은 것: 선생님 실제 창 확인(옛 대화를 열어도 띠 제목이 그대로인지, 👁 표시), 작업반장 `pick`·`track` 연결, 화면에 시각 글이 안 읽히는 대화는 예전처럼 '답하는 중·새 글'로만 잡힘.
 - **원인(코드로 확인)**
   1. **'마지막으로 연 대화' = 작업 대화로 봄**: `card_recent`·`recent_chat_mark` 가 공유 설정 `last_chat_urls[계정]`(그 계정 창이 **마지막으로 연** 대화)을 '지금 하는 일'로 보여 줌. claude.ai 사이드바 대화 목록(`recent_chats`, ISSUE-049)도 **연 순서**라 선생님이 확인하려고 옛 대화를 열면 맨 위로 올라옴 → 매니저·띠·현황판이 옛 대화를 작업 중으로 보여 주고, 진짜 작업 대화의 ❓·끝남을 놓침.
   2. **PC 사이**: `last_chat_urls`·`chat_history` 는 공유 설정이지만 공유 설정은 '쓰는 PC' 한 곳만 저장(ISSUE-066) → 다른 PC 에서 일한 대화가 안 넘어오거나, 늦게 저장된 옛 값이 덮음.
@@ -903,23 +1003,29 @@
   2. **표시**: 띠·트리 '작업자 · 작업 · 상태'·작업 탭·현황판은 작업 대화 기준. 지금 창이 다른 대화를 보고 있으면 옆에 흐리게 `👁 보는 중: …`(그 대화를 작업으로 바꾸려면 [이걸로 작업] 한 번). 사이드바 목록은 순서를 믿지 않고 우리가 적은 `active_at` 으로 정렬해 보여 줌.
   3. **PC 사이 넘기기**: 작업 대화 기록은 공유 폴더에 **PC 마다 자기 파일**(`work_chats.<PC 이름>.json`, 그 PC 만 씀 — 쓰는 PC 제한·OneDrive 충돌 없음) → 읽을 때 모든 PC 파일을 합쳐 계정마다 `active_at` 가 가장 늦은 것. 매니저를 켤 때·3분마다 다시 읽음.
   4. 작업반장 `pick`·`track`(util-worker-foreman)도 같은 작업 대화를 보게(대화 제목·연 순서 대신).
-- **시험(안)**: 옛 대화를 열기만 함 → 작업 대화 그대로·👁 표시 / 그 옛 대화에 답이 옴 → 작업 대화가 바뀜 / 두 PC 파일 합치기에서 늦은 `active_at` 이 이김·한쪽 파일 깨짐 무시.
+- **구현(2026-12-18)**: 창에서 답하는 중이거나 메시지 수·총 길이가 증가할 때 `work_chat` 을 갱신하고, 미리보기 우클릭으로 직접 지정 가능. 카드·작업 표시는 작업 대화를 우선한다. PC별 파일을 합쳐 늦은 기록을 택하며 손상 파일은 건너뛴다. 작업반장·현황판의 보는 중 표시와 매니저 발신 동작 연결은 남음.
+- **시험**: `test_work_chats.py` 는 PC 파일 병합·손상 파일·변경 없는 쓰기·그룹 ID 지정 순서를 확인. 지정 UI 회귀 묶음과 새 시험 137개 통과(첫 실행의 포그라운드 타이밍·설정 동기화 세 시험은 재실행 시 통과). 실제 Chrome 작업표시줄은 확인 필요.
 - → 노하우: 고치면 KNOWHOW §2 표 '지금 하는 대화가 엉뚱함' 줄
 - **관련 파일**: `chrome_profiles.py`(`card_recent`·`recent_chat_mark`·`note_history`·`note_recent_chats`·`last_chat_urls`), `chat_watch.py`, `config_merge.py`·`config_path.py`(공유 폴더), `side_bar.py`, `../util-worker-foreman/handoff.py`
 
 ### ISSUE-130: 대화 제목을 작업 중심으로(T129·MR80 포함) + 이름이 길어 대화 제목이 안 보이는 것 (2026-12-18, 선생님 "채팅 제목도 작업위주로 바꾸면 보기 좋을것 같다. 오른쪽 세로줄에는 최근 작업한 대화가 뜨는데 이름이 길면 대화가 안뜨는게 아쉬워서 특히 엣지의 경우 이런건 이름칸을 줄이고 옆에 대화 목록 보이게 그리고 대화제목에는 mr80이나 t129같은 것도 포함되게")
-- **상태**: 📌 백로그
+- **상태**: 🟡 코드 완료 — 교사 실제 화면 확인 남음
 - **지금**: `rename_chats_by_task`(🛠 메뉴 '작업 이름으로 대화 제목 바꾸기')가 있으나 **손으로** 부르고, 본문에서 `T19` 꼴만 찾는다(MR·PR 번호 없음). 맡김표 [맡기기]·작업반장 `drafts --new` 로 새 대화를 열어도 제목은 claude.ai 가 지은 것(예: '홈페이지 관리 이관 작업')이라 현황판·띠·트리에서 무슨 일인지 번호로 안 맞음.
 - **안**
   1. **제목 꼴**: `T129 스킬 계정 복사` · 검토·합치기 대화는 `MR80 검토 · T123 자기소개` (분야 꼴은 ISSUE-118 이 정해지면 `T홈129`). 맨 앞이 번호라 좁은 칸에서도 번호는 보임.
   2. **저절로 붙이기**: (가) 맡김표·현황판 [맡기기]/[새 대화로 맡기기]·작업반장 맡김 글에 T 번호가 있으면 새 대화가 생기는 순간(`link_todo_chats`) 그 제목으로, (나) 대화 본문(작업자 답)에 `MR !80`·`PR #80`·`T129` 가 처음 나오면 20초 읽기 때 앞에 붙임 — 이미 번호로 시작하면 안 바꿈, 손으로 바꾼 제목(✎)은 건드리지 않음, 창이 가려져 있어도 되는 방식만(이름 바꾸기 안전장치 ISSUE-042 그대로), 한 대화에 한 번.
   3. **이름 칸 줄이기**: 띠 줄은 `[번호 아이콘] 짧은 이름(최대 6자 — 작업자 이름, 없으면 프로필 이름의 앞부분·이메일 앞부분) │ 대화 제목` 두 칸으로, 대화 제목이 남은 폭 전부(넘치면 끝을 …). 엣지처럼 프로필 이름이 긴 것('프로필 1 (lee…@…)')도 이름 칸은 고정 폭. 트리의 '작업자 · 작업 · 상태' 칸(ISSUE-129)도 같은 규칙 — 이름 칸은 좁게, 옆에 대화 제목.
   4. 대화 목록(최근 3개, ISSUE-049)도 번호가 앞에 오니 띠 풍선 도움말·트리 펼침에서 번호로 찾기 쉬움.
-- → 노하우: 없음(아직 안 함)
+- → 노하우: KNOWHOW.md §5 — 제목 자동 변경은 유휴 대기·주소별 보호
+- **구현·시험 기록**: 제목 자동화 설정 기본 켬. 맡김표 연결·20초 읽기에서 기존 이름 변경 안전 경로에 유휴 대기 후 연결하고, 이미 번호로 시작하거나 직접 ✎ 바꾼 주소는 건너뛴다. 제목 추출 T·MR·PR, 맡김표 제목, 한 번만, 수동 제목 보호, 이름 6자·최근 대화 말풍선 시험 추가.
 - **관련 파일**: `chrome_profiles.py`(`rename_chats_by_task`·`extract_task_title`·`link_todo_chats`·`rename_chat_from_dashboard`), `side_bar.py`(`card_line`), `../util-worker-foreman/handoff.py`(`drafts --new`)
 
 ### ISSUE-129: 매니저 화면 개편 — 오른쪽은 그룹별 작업 목록, 현황판은 매니저 탭, 트리 칸 합치기·시작 URL 빼기 (2026-12-18, 선생님 "현황판은 다시 열어서 확인해야되니 잘안보게되니 크롬프로필 프로그램 새탭으로 하던지 … 작업자/저장소, 작업/상태를 통합해서 그 작업자가 무슨 작업을 하고 있고 상태가 뭔지 … 시작 url은 필요가 없을것 같다. 미리보기 또한 창의 크기가 너무 작아 글자가 어차피 안 읽히므로 오른쪽은 그룹별로 작업 중심으로 … t129는 누가 맡아서 하고 있고 혹은 검토나 병합이 필요하고 등을 순서대로 주욱 그룹별로")
-- **상태**: 📌 백로그
+- **상태**: 🟡 1–3단계 코드 완료 — 교사 실제 화면 확인 남음
+- **1단계 한 일·시험·남은 것**: 트리에서 시작 URL 표시를 빼고 우클릭·시작 URL 설정은 유지. 작업자·저장소와 작업·상태를 한 칸으로 합쳤고 코덱스·안티그래비티 열 인덱스를 당김. 옛 열 설정은 새 기본 배치로 초기화. 트리 헤더·일괄 시작 URL·quota 인덱스 관련 시험 2개 통과. 남음: 오른쪽 작업·할 일 탭과 제목 기능.
+- **2단계 한 일·시험·남은 것**: 오른쪽을 작업·할 일·미리보기 탭으로 나누고 작업/할 일 위젯은 `dashboard_state()` 자료만 사용. 작업 그룹 접기·스크롤을 유지하고 활성 탭에서만 3초 갱신. 작업자 창 활성화는 `side_bar_activate` 경로. 합성 카드 정렬·할 일 칸·클릭·비활성 타이머 시험 추가(1 passed). 남음: 제목 자동화와 가짜 상태 화면 캡처.
+- **3단계 한 일·시험·남은 것**: `extract_task_title`을 하나로 합쳐 T/MR/PR 꼴을 추출. 맡김표 연결 및 20초 읽기는 `when_idle`→기존 이름 변경 길로 제목을 바꾸며 주소별 1회·사람 ✎ 수정 보호 설정을 둠. 공유 설정 체크 기본 켬. 띠·트리 이름 6자, 말풍선 최근 대화 3개. 제목·보호·맡김표 제목 시험 통과. 가짜 상태 작업/할 일 탭 그림을 작업 폴더 밖 임시 폴더에 저장해 확인. 전체 지정 시험 134 passed, 8 warnings (69.11초); 간헐 시험 `test_read_bg_claude_tab_peek_and_restore`는 이 실행에서 통과.
+- **총괄 검토(12-18)**: Codex 가 세 단계를 단계별 커밋으로 끝냄(38분). 고친 것: 이번 일에 TASKS 의 엉뚱한 번호 T129(Skills 계정 복사)로 `task/T129-chrome-manager-1` 시작 가지를 원격에 올림 → 지움·그 일지 커밋 뺌(다른 작업자가 T129 를 '하는 중'으로 볼 뻔) / 작업 탭 이름이 6자로 안 줄고 `T123 · T123 …` 겹침 → `short_name`·번호 겹침 제거. 시험 133 passed(+가끔 실패 1).
 - **지금**: 매니저 = 왼쪽 트리(칸: 그룹/프로필 · 창 · 작업·상태 · 시작 URL · 코덱스 · 안티그래비티 · 작업자·저장소) + 오른쪽 창 미리보기 그림. 현황판은 브라우저 탭(127.0.0.1:8765)이라 따로 열어야 해서 잘 안 보게 됨. 미리보기 그림은 너무 작아 글이 안 읽힘.
 - **안**
   1. **오른쪽 = 그룹별 작업 목록**(미리보기 그림 대신, 그림은 탭 하나로 남기거나 마우스 올릴 때만): 그룹 제목 아래 **T 번호 순서**로 한 줄씩 — `T129 · 스킬 계정 복사 · 👤 176 맡음 · ✍ 진행` / `T123 · 자기소개 설문 · 🔀 합치기 필요(MR !45 검토 통과)` / `T140 · 3D 공작소 · 🔍 검토 필요`. 안 끝난 일 먼저(🔍·🔀·❓ 처럼 선생님·작업자 손이 필요한 것 위), 끝난 일은 5일 안만 흐리게(ISSUE-119 와 같은 규칙). 줄 클릭 = 그 작업자 창 앞으로 / 맡은 사람 없으면 [맡기기] / MR 은 주소 열기. 데이터는 이미 읽는 저장소 작업표(TASKS·일지·커밋)·맡김표·작업 현황(ISSUE-071) + MR/PR 상태(119).
@@ -927,7 +1033,7 @@
   3. **트리 칸 합치기**: '작업자 · 저장소' + '작업·상태' → 한 칸 **'작업자 · 작업 · 상태'**(예: `소연 · T129 스킬 복사 · ✍ 답하는 중`, ⏸ 시각·❓ 는 색). 저장소 일지 줄은 풍선 도움말로.
   4. **'시작 URL' 칸 빼기**(기능은 오른쪽 클릭 메뉴에 그대로 — 지울 일 없음). 칸 순서·너비는 저장된 값이 있어도 새 판에서 한 번 맞춤.
 - **띠(126)와 관계**: 띠는 늘 보이는 요약(프로필마다 한 줄, 할 일 6줄), 매니저 오른쪽은 작업 전체 목록. 같은 데이터·같은 아이콘·색.
-- → 노하우: 없음(아직 안 함)
+- → 노하우: KNOWHOW.md §5 — 트리 열 배치 버전
 - **관련 파일**: `chrome_profiles.py`(트리 헤더·`dashboard_state`·`task_rows`·미리보기 칸), `task_board.py`, `work_board.py`
 
 ### ISSUE-128: 미리보기 그림 대신 '누가 · 무슨 일 · 무슨 요청' 한 줄 (2026-12-18, 선생님 "크롬프로필 미리보기 대신에 간단하게 누가 무슨 작업하고 있고 검토/병합요청인지 코드실행요청인지 답변요청인지 뭐 그런 정보들이 내눈에 보기 쉽게")
@@ -951,7 +1057,7 @@
 - **관련 파일**: `taskbar_id.py`, `chrome_profiles.py`(`main`·창 아이콘), `../util-bat-launcher/taskbar_id.py`·`launcher.py`
 
 ### ISSUE-126: 작업표시줄에서 크롬 창을 그룹별로 모으기 (2026-12-18, 선생님 "크롬프로필 작업표시줄 위에 그룹별로 크롬이 모여있으면 어떤가")
-- **상태**: 🟡 오른쪽 세로 띠 1단계 코드 됨 — ISSUE-128 기록 참고
+- **상태**: 🟡 오른쪽 띠 1단계 + Chrome 그룹 단추 코드 — 실제 화면 확인 남음
 - **총괄 검토에서 고친 것(12-18)**: ① `nativeEvent` 가 `winId()` 만드는 중(appbar 전)에 불려 **실제 화면에서 띠를 만들자마자 예외** — 가짜 API 시험으론 안 잡힘 ② `setGeometry(*rect)` 에 (왼·위·오른·아래)를 넣어 폭이 화면 너비가 됨 ③ 설정 체크 칸이 화면 어디에도 안 붙음(매니저 줄에 넣음)·단축키가 체크 칸과 따로 놂 ④ 시험(offscreen)에서도 진짜 `SHAppBarMessage` 를 불러 바탕화면 자리를 잡고 3초마다 상태를 만들어 ui 시험이 10초→2분·하나 실패 → offscreen 이면 API 안 부르고 띠도 안 띄움, 타이머는 보일 때만 ⑤ `from chrome_profiles import ROLE`(스크립트로 돌면 12k 줄을 두 번 읽음) → `Manager.side_bar_icon` ⑥ 요청 아이콘을 줄 맨 앞으로(뒤에 두니 240px 에서 잘림). 실제 화면 시험: 작업 영역 2560→2320 으로 줄고 닫으면 2560 으로 돌아옴, 앞 창 포커스 그대로.
 - **지금**: Chrome 은 프로필마다 작업표시줄 단추가 따로(프로필마다 앱 ID) — 20개 넘게 늘어서 어느 그룹 창인지 모른다. 매니저 그룹은 매니저 트리 안에만 있다.
 - **안 두 길**
@@ -968,9 +1074,10 @@
 - **옛 정할 것**: (가)/(나)/(다). 총괄 생각: **(다) + 관제 창(123) 합치기**가 요구를 한 번에 채움 — 처음엔 그룹·프로필 단추만 있는 좁은 띠(👀 함께 모양 잡기) → 할 일 줄 → 관제 기능 순.
 - → 노하우: `KNOWHOW.md` §5 — AppBar 숨김·종료 때 자리 반환
 - **관련 파일**: `chrome_profiles.py`, `side_bar.py`, `test_side_bar.py`
+- **그룹 단추 구현(2026-12-18)**: PC 설정 체크(기본 끔), Chrome 그룹 프로필 창에만 그룹 ID·표시 이름·아이콘·첫 프로필 실행 명령을 붙인다. 원래 ID 는 창 atom 속성에 보관해 매니저 재실행 뒤에도 읽고, 끄거나 종료하면 ID 를 복원한다. Edge·제외·미분류는 건너뜀. 모의 Win32 API 순서 시험과 실제 Chrome 창 시험은 남음.
 
 ### ISSUE-125: 이어서 할 때 '다음'을 입력해 보내다 가끔 실패 — 글자 입력 없이 '계속'·'다시 시도'·'다음' 단추만 찾아 누르기 (2026-12-18, 선생님 "이어하기 할때 다음을 복사해서 치니 가끔 오류 발생. 다음이나 계속시도를 찾아서 클릭하기")
-- **상태**: 🐞 다음 차례
+- **상태**: ✅ 구현 (2026-12-18) — 실제 Chrome 창 확인은 총괄·선생님 몫
 - **기록(12-18 automation.log)**: `② 계속 일괄 진행` 06:01 `성공 166 — '다음' 보냄`, 06:03:53 `성공 1427 — '다음' 보냄` · **`실패 164 — 입력칸에 못 넣음`**. 같은 시각 `소진으로 연 창 단추` 163·168 `누를 단추 없음(그대로 둠)`. 12-14 에도 '다음' 보냄이 여러 번. 오류 로그(error.log) 끝에는 `page_url` 의 UIA `COMError(-2147220991, '이벤트에서 가입자를 불러낼 수 없습니다.')` — 창을 읽는 중 끊기는 것도 섞여 있음.
 - **원인(지금 판단)**: 중단된 대화(내 메시지로 끝남)는 단추가 없으면 `continue_interrupted(send=)` 가 클립보드로 '다음'(그룹 설정, 없으면 '다음')을 붙여 넣고 보냄(ISSUE-053·097). 붙여 넣기는 포커스·클립보드·입력칸 찾기에 기대 가끔 실패하거나 엉뚱하게 들어간다.
 - **안**: 이어서는 **기본이 단추만** — 입력 방식은 설정에서 켤 때만.
@@ -978,8 +1085,10 @@
   2. `auto_click_names` 에 찾은 이름을 더하고, 중단된 대화도 `auto_click_once` 로. 마지막 답 근처 단추만(대화 위쪽 옛 단추 누르지 않게).
   3. 단추가 없으면 입력하지 않고 '누를 단추 없음'으로 현황판 ❓ 칸·알림.
   4. ISSUE-120(하나씩 이어서)이 이 길을 그대로 씀.
-- → 노하우: 고치면 KNOWHOW §2 표에 '이어서 실패' 줄
-- **관련 파일**: `chrome_profiles.py`(`continue_interrupted`·`auto_click_once`·`auto_click_names`·`check_pending_continue`)
+- **구현(12-18, 안티그래비티)**: `AUTO_CLICK_DEFAULT` 를 `["계속", "다시 시도", "Retry", "Continue", "다음", "다시 보내기"]` 로 넓히고 `auto_click_once` 가 기본(`near_last=True`)에서 마지막 `article` 하단(아래 60px 이내 포함)·채팅 입력칸 위쪽 범위만 찾아 아래쪽 단추부터 Invoke 하도록 제한(위쪽 옛 단추·입력칸 아래·사이드바 제외). `continue_interrupted`·`run_group_mode("continue")` 는 단추가 없으면 기본(`continue_by_typing=False`)에서 입력하지 않고 `automation.log` 에 `'누를 단추 없음(입력 안 함)'`, 현황판 ❓ 할 일과 알림에 `'직접 이어서 필요'` 를 띄운다. 예전 글 입력 방식은 설정 칸 `continue_by_typing`(`guard_wheel` 적용, 자동 처리 묶음 및 ⚙ 설정 메뉴)을 켠 때만 동작.
+- **시험 결과(12-18)**: `python -m pytest -q test_continue_buttons.py test_worker_tags.py` 9 passed, 전체 `python -m pytest -q` 302 passed / 3 failed(선행 실패 `test_closed_states_survive_onedrive_revert`, `test_writer_absorbs_pending_once_without_reverting_later_value`, `test_writer_absorbs_pending_group_change_into_file_and_memory`).
+- → 노하우: KNOWHOW §2 표 '이어서 실패'
+- **관련 파일**: `chrome_profiles.py`(`continue_interrupted`·`auto_click_once`·`AUTO_CLICK_DEFAULT`·`run_group_mode`·`dashboard_card`), `test_continue_buttons.py`, `test_worker_tags.py`
 
 ### ISSUE-124: 새 프로필 첫 설정 — 프로젝트 지침·커넥터 연결·기본 설정까지 (2026-12-17, 선생님 "크롬프로필 설정 처음 만들었을 때 설정들 - 프로젝트 지침, 연결, ...")
 - **상태**: 📌 백로그 — 체크 목록을 선생님이 정하면 시작
@@ -992,6 +1101,14 @@
   5. 매니저 쪽: 그룹에 넣기, 작업자 이름, 특화 분야(ISSUE-118)
   - 끝나면 ✔/✗ 체크 표로 보고, 실패한 것만 다시.
 - **정할 것**: 본보기 계정 하나, 기본으로 할 프로젝트·커넥터·설정 목록.
+- **그룹마다 일하는 방식(선생님 12-18 저녁 — 미분류 179~198 을 그룹에 넣을 때 체크 목록의 바탕)**: 그룹에 넣는 것 = claude.ai 프로젝트·지침 + 그 그룹이 쓰는 곳에 **같은 계정**으로 연결까지.
+  | 그룹 | 저장소·도구 | 일 흐름 | 새 계정에 해 줄 것 |
+  |---|---|---|---|
+  | 홈페이지 | GitLab, Supabase | 만드는 계정과 검토·합치는 계정이 따로, Supabase 에 함수 등록 | 프로젝트·지침, GitLab, Supabase |
+  | 투자 | GitLab(invest-sheet), Google 시트·Drive·Docs | 구글 시트 고치기, Drive 에 '일 잡기' 파일(개인정보 보호), gdoc 쓰기, PC 프로그램이 Drive 에 생긴 파일을 읽어 시트에 넣거나 분석, 지침·투자 사고 체계는 Drive 에 | 프로젝트·지침, GitLab, Google Drive(시트·문서) |
+  | 깃허브 | GitHub(my-skills) | PC 에서 돌리는 프로그램(스킬) 만드는 곳, 검토·합치기는 다른 계정이 따로 | 프로젝트·지침, GitHub |
+  | 옵시디언 | GitLab(obsidian-vault) | 메모 기록, PC 의 Obsidian 으로 봄 | 프로젝트·지침, GitLab |
+  - 공통: 검토·합치기 전담 계정(ISSUE-118 `worker_roles`)은 그룹마다 따로 둔다.
 - → 노하우: 없음(아직 안 함)
 - **관련 파일**: `new_profile.py`, `chrome_profiles.py`(지침 일괄 바꾸기)
 
@@ -1008,14 +1125,18 @@
 - **관련 파일**: `chrome_profiles.py`(새 창·단축키), `dashboard.py`(상태 재사용)
 
 ### ISSUE-122: 창 자리 단축키 — 4×2 여덟 칸, Alt+Shift+1~8 로 맨 앞 창을 그 칸에 (2026-12-17, 선생님 "단축키 누르면 특정 창은 1/8분할해서 순서대로 1,2,3,4가 위에 밑에 5,6,7,8위치 … 알트시프트1 누르면 1 위치에 두고")
-- **상태**: 📌 백로그 — 작은 일, 먼저 하기 좋음
+- **상태**: ✅ 구현(12-18, 안티그래비티) — 실제 창·단축키 동작은 총괄이 선생님과 확인
 - **지금**: 창 배치 ▾ 8분할(4×2)은 고른 창들을 한꺼번에 차례로 놓는다. 창 하나를 원하는 칸으로 보내는 단축키는 없다.
-- **안**: 어디서든 `Alt+Shift+1~8` → 맨 앞 창(Chrome·Edge 말고 VS Code 등도)을 그 모니터 작업 영역 4×2 의 그 칸으로(바둑판 배열과 같은 계산 — 테두리 없이 딱). 위 줄 1·2·3·4, 아래 줄 5·6·7·8. `Alt+Shift+0` = 최대화/되돌리기. 칸 모양(4×2·3×2·2×2)은 설정, 다른 프로그램과 겹치면 config `hotkeys` 로 바꿈.
-- → 노하우: 없음(아직 안 함)
-- **관련 파일**: `chrome_profiles.py`(`arrange`·RegisterHotKey 부분)
+- **구현**: `window_slots.py` 에 순수 칸 계산(`slot_rect`·`parse_grid`·`compensate_frame`)과 창 이동(`move_window_to_slot`·`move_foreground_to_slot`)을 분리해 `MonitorFromWindow`+`GetMonitorInfo` 의 `rcWork`(AppBar 제외)와 DWM 보이지 않는 테두리 보정(`arrange` 와 동일)을 적용했다. `chrome_profiles.py` 에는 `DEFAULT_HOTKEYS`/`HOTKEY_IDS`(`slot_0`=`Alt+Shift+0` 최대화/되돌리기, `slot_1`~`slot_8`=`Alt+Shift+1~8`), 공유 설정 `slot_grid`(기본 `"4x2"`, `"3x2"`·`"2x2"` 지원, 범위 밖 칸 무시), 등록 실패 시 `automation.log` + 상태 표시줄 안내를 연결했다.
+- **시험**: `test_window_slots.py` 7건 통과(1·4·5·8 좌표, 3×2 에서 7·8 무시, 음수 좌표·상단 작업표시줄 모니터, DWM 보정·최대화 토글 대역, 단축키 실패 로그·`on_hotkey` 대역 — 실제 창·단축키 등록 미사용).
+- → 노하우: `KNOWHOW.md` §5 창 자리 단축키(`window_slots.py`) 줄
+- **관련 파일**: `window_slots.py`, `test_window_slots.py`, `chrome_profiles.py`(`DEFAULT_HOTKEYS`·`HOTKEY_IDS`·`register_hotkeys`·`on_hotkey`)
 
 ### ISSUE-121: 단축키로 답의 코드 블록 바로 실행 (2026-12-17, 선생님 "간단한 코드 실행은 단축키로 바로 알맞게 하면 좋겠네? 코드블럭을 제미나이 cli같은걸로 인식해서 바로")
-- **상태**: 📌 백로그 — 기본 길(가·나)을 정하면 시작
+- **상태**: 🟡 구현(12-18, 선생님 결정 (나) CLI 에 넘김) — 선생님 실제 단축키 확인
+- **구현(12-18)**: 안티그래비티 262a179 가 `code_run.py`·매니저 연결·시험을 만들다 사용량이 끊겨(wip) 총괄이 마무리. `Ctrl+Alt+R`(`hotkeys.code_run`) → 맨 앞 Claude 창 마지막 답의 코드 블록(메시지 `code_blocks` → 글 속 ``` → UIA code/pre) 중 마지막 것 → 미리보기(Enter 실행·Esc 취소·위험 낱말 `rm -rf`·`Remove-Item -Recurse`·`format`·`push --force`·`reg delete`·`del /s`·`rmdir /s`·`git reset --hard`·`git clean` 이면 Enter 한 번 더) → 다른 스레드에서 CLI → 결과 창(끝 60줄) [대화에 붙여 보내기]. 실행 위치 = 그 창 그룹의 `group_repos`, 없으면 my-skills.
+- **총괄 검토에서 고친 것**: ① 지시문(코드 포함)을 명령줄 인자로 넘기던 것을 **표준 입력으로** — `gemini`·`claude`(npm) 는 `.cmd` 라 cmd.exe 를 거쳐 여러 줄이 잘리고 `& | % "` 가 명령으로 읽힐 수 있음. 명령줄엔 `{prompt}` 자리에 영문 한 줄(`STDIN_HINT`)만. ② 기본 CLI 를 gemini → **Claude Code** — 이 PC gemini 는 로그인이 안 돼 'Opening authentication page… [Y/n]' 에서 2분 멈춤. `claude` 가 PATH 에 없어 VS Code 확장의 `claude.exe`(가장 새 판)를 찾음(`resolve_exe`). `claude -p {prompt} --allowedTools Bash,Read,Glob,Grep` — prompt 를 `--allowedTools` 뒤에 두면 도구 목록으로 읽혀 거부됨. 실제로 `print(6*7)` → 42·5줄 요약 7초. ③ 요약을 한국어로. ④ 매니저 시험이 그룹에 sid 를 넣고 트리를 안 다시 그려 실패 → 프로필 키 + `rebuild_tree()`.
+- **시험**: `test_code_run.py` 10, 전체 329 passed.
 - **지금**: 명령 대기함(ISSUE-054)은 마지막 답의 `python <파일>.py` 꼴만, 그룹 저장소 안 .py 만, 현황판 [실행…] → 확인 창. 여러 줄 코드 블록(파워셸·파이썬 조각)은 못 돌린다.
 - **안**: 맨 앞 AI 창(Claude·ChatGPT·Gemini)에서 단축키(예: `Ctrl+Alt+R`) →
   1. 마지막 답의 코드 블록을 읽음(UIA 코드 요소, 여럿이면 마지막 것, 또는 고르는 작은 창). 언어 꼬리표(powershell·python·bash·bat)로 실행기를 정하고, 없으면 내용으로 짐작.
@@ -1023,32 +1144,28 @@
   3. 결과(끝 40줄·오류)를 그 대화에 붙여 보내기 선택.
   - '제미나이 CLI 처럼'의 두 길: **(가)** 매니저가 직접 실행 — 빠름. **(나)** 코드 블록을 Gemini CLI / Claude Code 비대화 모드(`gemini -p`, `claude -p`)에 "이 저장소에서 알맞게 실행하고 결과 요약"으로 넘김 — 경로 고치기·빠진 패키지까지 알아서 하지만 느리고 사용량이 든다.
 - **안전**: 웹 글을 그대로 돌리므로 사람이 단축키를 누르고 미리보기를 본 뒤 Enter 하는 것을 확인으로 삼는다. 지우기·강제 푸시 낱말(`rm -rf`·`Remove-Item -Recurse`·`format`·`push --force`·`reg delete`)이 있으면 빨간 경고 + 한 번 더. 무인 반복 없음(ISSUE-013) 그대로.
-- → 노하우: 없음(아직 안 함)
-- **관련 파일**: `command_queue.py`, `chrome_profiles.py`
+- → 노하우: KNOWHOW.md §5 AppBar·창 자리 줄 끝(코드 블록 실행)
+- **관련 파일**: `code_run.py`, `chrome_profiles.py`(`run_foreground_code_block`·`read_last_code_blocks`·`_on_code_run_done`), `test_code_run.py`
 
 ### ISSUE-120: '하나씩 이어서' 모드 — 단추만 누르고(타이핑 없음), 답이 오면 닫고 다음 (2026-12-17, 선생님 "계속이나 다시시도만 누르기 타이핑 하지 않기. 일괄이어서 할 때 안쓰는 창 닫고 계속이나 다시시도를 누르고 답변 오면 닫고 하면서 하나씩 보내는 모드")
-- **상태**: 📌 백로그
-- **지금**: '소진된 것 모두 이어서'는 한꺼번에 연다(창 수 제한 ISSUE-098 만큼). 중단된 대화는 단추가 없으면 '계속' 말을 입력해 보낸다(ISSUE-053). 답이 끝나도 창은 그대로 남는다.
-- **안**: 이어서 방식에 '하나씩(단추만)' 추가 —
-  1. 시작할 때 일 안 하는 창(답하는 중 아님·🚫 제외 아님·사람이 30초 안에 만지지 않음)을 닫는다 — 상태 기억은 지금 닫기와 같은 길.
-  2. 풀린 계정 하나 열기 → 그 대화로 → '계속'·'다시 시도' **단추만** 누름(Invoke, 창을 앞으로 안 가져옴). 글자 입력은 안 함 — 단추가 없으면 건너뛰고 '단추 없음'으로 현황판 ❓ 칸에.
-  3. 답이 끝나면(끝남·질문·중단) 그 창을 닫고 다음 계정. 다시 소진되면 기록하고 다음.
-  4. 한 번에 1개(설정으로 2~3), 진행은 상태 표시줄·현황판 '하나씩 이어서 3/9', 멈춤 단추. 한 계정 최대 30분.
-- **조심**: 가려진 창은 끝난 답이 늦게 그려진다(ISSUE-061) → 닫기 전 깨워 읽기(ISSUE-082) 그대로. 학교 PC 램 문제(ISSUE-098)도 함께 풀린다.
-- → 노하우: 없음(아직 안 함)
-- **관련 파일**: `chrome_profiles.py`(`resume_accounts`·`check_pending_continue`·`auto_click_once`·`launch_next`)
+- **상태**: ✅ 구현됨
+- **구현(12-18, 안티그래비티 262a179 이어받음)**: 앞사람 WIP(`bdade44a`: `one_by_one_idle_windows`·`start_one_by_one`·`stop_one_by_one`·`step_one_by_one`·메뉴·현황판)를 이어받아 마무리. ① `start_one_by_one` 이 `step_one_by_one()` 호출 뒤 줄어든 `len(queue)` 를 반환하던 문제(`total` 저장·반환으로 수정) ② `check_pending_continue(..., now=False)` 가 `QTimer.singleShot(0, continue_interrupted)` 만 걸고 바로 도는 `step_one_by_one()` 이 아직 안 눌린 계정을 '단추 없음'으로 닫아 버리던 경합(`_continue_dispatched` 집합으로 대기) ③ `continue_by_typing=True` 여도 '하나씩 이어서' 활성 계정은 `run_group_mode(..., buttons_only=True)` 로 진행창·포그라운드 전환·타이핑 없이 단추만 누르게 보완 ④ `dashboard.py` 할 일 줄에 `하나씩 이어서` 단추 추가 ⑤ `test_one_by_one.py` 의 `QMenu.exec` 몽키패치가 PySide6 에서 안 먹어 실제 메뉴가 떠 멈추던 문제를 `FakeOpenMenu(QMenu)` 서브클래스 대역으로 고침.
+- **시험**: `skills/util-chrome-profiles` 전체 `python -m pytest -q` → `318 passed` (`test_one_by_one.py` 3개 포함, 대역 시험; 실제 Chrome 창 조작 없음).
+- → 노하우: `KNOWHOW.md` §2('하나씩 이어서'는 `continue_by_typing` 무시하고 단추만) · §5(`QMenu.exec` 는 `cp.QMenu` 서브클래스로 대역).
+- **관련 파일**: `chrome_profiles.py`(`one_by_one_idle_windows`·`start_one_by_one`·`stop_one_by_one`·`step_one_by_one`·`continue_interrupted`·`run_group_mode`), `dashboard.py`, `test_one_by_one.py`
 
 ### ISSUE-119: 현황판 작업별 이력 — 안 끝난 일은 번호마다, 끝난 일은 5일 안만, 누가 해 왔고 지금 누가, 합치기·선행 연결 (2026-12-17, 선생님 "현황판에 task별로 완료된 것은 5일이내것만 완료안된것 숫자별로 누가 작업해왔고 지금누가 잡고 있고 ...병합이나 그런것도주욱.. 연결된 합치기와 선행작업이 필요한 것이 있으면 시각화도")
-- **상태**: 📌 백로그 — 선행 표기 방법을 정하면 시작
+- **상태**: 🟡 1단계 됨(12-18, 안티그래비티)
+- **1단계(12-18)**: `task_board.py` 에 `parse_merge_subject`·`lock_refs`·`task_history` 추가 및 `read_board` 에서 로컬 `git log --merges`·일지(`git grep`)·최근 완료일 수집(새 네트워크 호출 없음). `chrome_profiles.py` `Manager.board_task_history` 로 `dashboard_state()["task_history"]` 한 필드로 묶음(기존 필드 유지). `dashboard.py` '🗂 작업 현황' 절 안에 그룹별 접히는 '작업별 이력' 표 추가(안 끝난 일 숫자순 모두, 끝난 일 5일 안 + `끝난 일 n개 더(5일 지남)`, `🔒T번호` 흐림 표시 및 클릭 시 앞 일로 스크롤·강조). 시험: `test_task_board.py`(3개)·`test_dashboard.py`(1개)·`test_board_cards.py`(1개) 추가.
 - **지금**: '🗂 작업 현황'(ISSUE-071)은 맡김표 항목 단위이고, 지나온 계정은 이 PC 매니저가 묶은 대화만 센다. 저장소 작업표(TASKS)·MR·합침 기록은 카드의 `📋` 한 줄뿐이다.
 - **안**: 작업 현황을 **T 번호 기준**으로
   1. 안 끝난 일은 번호 순서로 모두, 끝난 일은 5일 안 것만(나머지는 접기).
   2. 한 줄: 상태 · 지금 잡은 작업자 · 지나온 작업자 · 가지/MR 상태(열림·검토 대기·검토 끝·합침·충돌) · 마지막 소식. 지나온 작업자는 브랜치 `task/<번호>` 커밋 작성자·일지·합침 줄(`merge: task/S8-… (PR #277, 작성 claude-web-소연, codex, 검토 claude-web-176, 합침 claude-web-176)`) + 매니저가 묶은 대화.
   3. 연결: TASKS 의 `선행: T12`(또는 MR 설명의 `T12 뒤`)를 읽어 선행이 안 끝난 일은 🔒 흐리게, 누르면 앞뒤 일 줄을 강조. 같은 파일을 고치는 MR 끼리는 '같이 합칠 것' 묶음 표시. 화살표 그림은 2단계 — 먼저 표 안 들여쓰기·🔒 로.
 - **데이터**: 이미 3분마다 읽는 저장소 TASKS·커밋 제목·일지 + `git log origin/main --merges`, MR 상태는 `GITLAB_TOKEN`·`gh` 가 있으면.
-- **정할 것**: 선행 표기 — TASKS 표에 칸 추가 vs 글 속 `선행:` 낱말.
-- → 노하우: 없음(아직 안 함)
-- **관련 파일**: `task_board.py`, `work_board.py`, `dashboard.py`, `chrome_profiles.py`(`task_rows`)
+- **선생님 결정(12-18 오후)**: 선행은 **작업표 줄 글 안에 `🔒T129`** — 그 번호가 끝날 때까지 잠김으로 보임(칸 추가 안 함).
+- → 노하우: `KNOWHOW.md` §4 (`task_history` 한 필드로 분리)
+- **관련 파일**: `task_board.py`, `work_board.py`, `dashboard.py`, `chrome_profiles.py`(`task_rows`·`board_task_history`)
 
 ### ISSUE-118: 일 이름에 분야 붙이기(T·분야·번호) + 작업자(계정)마다 역할·전문 주제 (2026-12-17, 선생님 "일잡을 때 t (분야) (숫자) 이렇게 붙이면 보기 쉬울듯 , 사용자 가시성도 고려. 작업자를 특화시킬 분야 골라보기")
 - **상태**: 📌 백로그 — 꼴과 분야 약칭을 정하면 시작
@@ -1060,6 +1177,7 @@
   - 자리: 공유 설정 `worker_roles[계정] = {role, topics:[…]}` 하나 — 매니저 트리·현황판 카드·관제 창(ISSUE-123)에 꼬리표(`🔍합침`·`🧊3D`), 작업반장 `pick`·`idle` 이 이것부터 본다(검토할 MR 이 있으면 전담 계정에, 주제 낱말이 맞으면 그 계정에).
   - 첫 값: 작업 기록(대화 제목·프로젝트·지나온 계정·합침 줄의 검토/합침 이름)에서 많이 한 주제·역할을 뽑아 제안 → 선생님이 고름.
 - **정할 것**: 꼴(`T홈123` / `T-홈-123` / `홈T123`), 분야 약칭 목록, 검토·합치기 전담 계정과 주제 전문 계정(제안 표를 만들어 드림).
+- **적용(12-18, 총괄)**: 계정별 최근 대화 제목으로 제안 표를 만들어 드림 → 선생님 "전문가 분류는 저대로 하고 추후에 좀더 생각해보자". 공유 설정 `worker_roles`(23계정, `{role, tag, topics}`)에 넣음(넣기 전 `config.json.before-worker-roles-20261218.bak`). 🔍합침 전담 = 홈페이지 163·투자 169·옵시디언 162·깃허브 176. 전문 — 홈 165·164 🧊3D, 166 🔐교실, 167 📚학습, 168 🚀배포 / 투자 1427 📈비중, 173·170 💹DCF, 172 🛡하방, 171 📋작업판, 174 🌐업종, a0105 🧠규칙 / 옵 160 📥인박스, 161 📖점검 / 깃 177 ⚔충돌, hansoyeon080 🧑‍🏫수업, tlsgks 🏫기물, 엣지 lee2131 📄보고서·yi2131 📄공문. 표시: 띠 줄 이름 옆 아이콘(`card_line` tag), 트리 '작업자' 칸 이름 옆 꼬리표, 풍선 도움말에 역할·전문. 고치려면 공유 설정 `worker_roles` 값만. 같은 커밋에 트리 '작업자' 칸 대화 제목도 작업 대화 기준(`viewing_other`, ISSUE-131 빠진 곳). **남은 것**: 일 이름 꼴(추후), 작업반장 `pick`·`idle` 이 `worker_roles` 를 먼저 보게(순서표 8번).
 - → 노하우: 없음(아직 안 함)
 - **관련 파일**: `task_board.py`, `item_links.py`, `chrome_profiles.py`, `../util-worker-foreman/handoff.py`(`pick`)
 

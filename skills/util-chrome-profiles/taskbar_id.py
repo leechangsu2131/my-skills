@@ -65,3 +65,108 @@ def mark_window(hwnd: int, script: str | Path, icon_path: Path, name: str = NAME
         return True
     except Exception:
         return False
+
+
+RELAUNCH_PROPS = (("MySkills.OrigRelaunchCommand", "PKEY_AppUserModel_RelaunchCommand"),
+                  ("MySkills.OrigRelaunchName", "PKEY_AppUserModel_RelaunchDisplayNameResource"),
+                  ("MySkills.OrigRelaunchIcon", "PKEY_AppUserModel_RelaunchIconResource"))
+
+
+def remember_app_id(hwnd: int) -> str | None:
+    """그룹 앱 ID 를 붙이기 전에 Chrome 원래 ID 를 창 속성에 보관한다."""
+    import ctypes
+    from win32com.propsys import propsys, pscon
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    user32.GetPropW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    user32.GetPropW.restype = ctypes.c_void_p
+    user32.SetPropW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_void_p]
+    user32.SetPropW.restype = ctypes.c_bool
+    user32.RemovePropW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    kernel32.GlobalAddAtomW.argtypes = [ctypes.c_wchar_p]
+    kernel32.GlobalAddAtomW.restype = ctypes.c_ushort
+    kernel32.GlobalGetAtomNameW.argtypes = [ctypes.c_ushort, ctypes.c_wchar_p, ctypes.c_int]
+    kernel32.GlobalGetAtomNameW.restype = ctypes.c_uint
+    kernel32.GlobalDeleteAtom.argtypes = [ctypes.c_ushort]
+    atom = user32.GetPropW(int(hwnd), "MySkills.OrigAppId")
+    if atom:
+        buf = ctypes.create_unicode_buffer(512)
+        return buf.value if kernel32.GlobalGetAtomNameW(atom, buf, len(buf)) else None
+    store = propsys.SHGetPropertyStoreForWindow(int(hwnd), propsys.IID_IPropertyStore)
+    original = store.GetValue(pscon.PKEY_AppUserModel_ID).GetValue()
+    if not original:
+        return None
+    atom = kernel32.GlobalAddAtomW(str(original))
+    if not atom:
+        return None
+    if not user32.SetPropW(int(hwnd), "MySkills.OrigAppId", atom):
+        kernel32.GlobalDeleteAtom(atom)
+        return None
+    # Chrome 이 붙여 둔 다시 켜기 속성(고정 단추용)도 보관 — 끌 때 그대로 되돌림
+    for prop, key in RELAUNCH_PROPS:
+        try:
+            value = store.GetValue(getattr(pscon, key)).GetValue()
+        except Exception:
+            value = None
+        if value and len(str(value)) < 250:
+            a = kernel32.GlobalAddAtomW(str(value))
+            if a and not user32.SetPropW(int(hwnd), prop, a):
+                kernel32.GlobalDeleteAtom(a)
+    return str(original)
+
+
+def restore_window(hwnd: int) -> bool:
+    """보관한 원래 앱 ID 를 마지막에 복원하고 창 속성·atom 을 정리한다."""
+    import ctypes
+    from win32com.propsys import propsys, pscon
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    user32.GetPropW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    user32.GetPropW.restype = ctypes.c_void_p
+    user32.RemovePropW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    kernel32.GlobalGetAtomNameW.argtypes = [ctypes.c_ushort, ctypes.c_wchar_p, ctypes.c_int]
+    kernel32.GlobalGetAtomNameW.restype = ctypes.c_uint
+    kernel32.GlobalDeleteAtom.argtypes = [ctypes.c_ushort]
+    atom = user32.GetPropW(int(hwnd), "MySkills.OrigAppId")
+    if not atom:
+        return False
+    buf = ctypes.create_unicode_buffer(512)
+    if not kernel32.GlobalGetAtomNameW(atom, buf, len(buf)):
+        return False
+    try:
+        store = propsys.SHGetPropertyStoreForWindow(int(hwnd), propsys.IID_IPropertyStore)
+        import pythoncom
+        for prop, key in RELAUNCH_PROPS:   # 다시 켜기 속성: 보관한 원래 값, 없었으면 비움
+            a = user32.GetPropW(int(hwnd), prop)
+            old = ctypes.create_unicode_buffer(512)
+            if a and kernel32.GlobalGetAtomNameW(a, old, len(old)):
+                store.SetValue(getattr(pscon, key), propsys.PROPVARIANTType(old.value))
+            else:
+                store.SetValue(getattr(pscon, key), propsys.PROPVARIANTType(None, pythoncom.VT_EMPTY))
+            if a:
+                user32.RemovePropW(int(hwnd), prop)
+                kernel32.GlobalDeleteAtom(a)
+        store.SetValue(pscon.PKEY_AppUserModel_ID, propsys.PROPVARIANTType(buf.value))   # ID 는 마지막
+        store.Commit()
+        user32.RemovePropW(int(hwnd), "MySkills.OrigAppId")
+        kernel32.GlobalDeleteAtom(atom)
+        return True
+    except Exception:
+        return False
+
+
+def mark_group(hwnd: int, name: str, number: int, command: str, icon_path: Path) -> bool:
+    """원래 ID 를 남긴 뒤 표시 이름·아이콘·재실행 명령·그룹 ID 순으로 지정한다."""
+    try:
+        if not remember_app_id(hwnd):
+            return False
+        from win32com.propsys import propsys, pscon
+        store = propsys.SHGetPropertyStoreForWindow(int(hwnd), propsys.IID_IPropertyStore)
+        values = ((pscon.PKEY_AppUserModel_RelaunchDisplayNameResource, name),
+                  (pscon.PKEY_AppUserModel_RelaunchIconResource, f"{icon_path},0"),
+                  (pscon.PKEY_AppUserModel_RelaunchCommand, command),
+                  (pscon.PKEY_AppUserModel_ID, f"MySkills.Group.{number}"))
+        for key, value in values:
+            store.SetValue(key, propsys.PROPVARIANTType(value))
+        store.Commit()
+        return True
+    except Exception:
+        return False

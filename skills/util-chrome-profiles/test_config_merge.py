@@ -99,14 +99,16 @@ def test_links_file_roundtrip(tmp_path):
 
 def test_closed_states_survive_onedrive_revert():
     """ISSUE-065: OneDrive 가 옛 파일을 되돌려도(disk 에 키가 없음) 소진 기록은 지워지지 않는다. 늦은 쪽이 이긴다."""
-    rec = {"state": "interrupted", "at": "2026-12-04T06:39"}
+    from datetime import datetime, timedelta
+    t0 = datetime.now() - timedelta(hours=3)
+    rec = {"state": "interrupted", "at": t0.isoformat(timespec="minutes")}
     base = {"closed_states": {"acct:a": rec}}
     ours = {"closed_states": {"acct:a": rec}}           # 이 PC 는 그대로
     disk = {"closed_states": {}}                         # 되돌려진 옛 파일
     assert cm.merge_config(base, ours, disk)["closed_states"] == {"acct:a": rec}
-    opened = dict(rec, opened="2026-12-04T07:00")       # 다른 PC 가 다시 열었음 → 늦은 표시가 이김
+    opened = dict(rec, opened=(t0 + timedelta(minutes=21)).isoformat(timespec="minutes"))   # 다른 PC 가 다시 열었음 → 늦은 표시가 이김
     assert cm.merge_config(base, ours, {"closed_states": {"acct:a": opened}})["closed_states"]["acct:a"] == opened
-    again = {"state": "done", "at": "2026-12-04T08:00"}  # 그 뒤 다시 소진으로 닫음 → 새 기록이 이김
+    again = {"state": "done", "at": (t0 + timedelta(minutes=81)).isoformat(timespec="minutes")}   # 그 뒤 다시 소진으로 닫음 → 새 기록이 이김
     assert cm.merge_closed_states({"acct:a": opened}, {"acct:a": again})["acct:a"] == again
 
 
@@ -134,3 +136,16 @@ def test_changed_paths_ignores_base_only_changes():
     later_base = {"closed_states": {"a": {"state": "open"}}, "other": 2}
     later_ours = {"closed_states": {"a": {"state": "done"}}, "other": 2}
     assert cm.changed_paths(before_base, before_ours) == cm.changed_paths(later_base, later_ours)
+
+
+def test_group_reorder_only_keeps_new_order_and_other_pc_profile_additions():
+    base = {"groups": _groups(미분류=["a"], 깃허브=["b"], 홈페이지=["c"])}
+    ours = {"groups": _groups(깃허브=["b"], 홈페이지=["c"], 미분류=["a"])}
+    disk = {"groups": _groups(미분류=["a"], 깃허브=["b", "d"], 홈페이지=["c"])}
+
+    merged = cm.merge_config(base, ours, disk)
+    assert merged["groups"] == _groups(깃허브=["b", "d"], 홈페이지=["c"], 미분류=["a"])
+    assert cm.changed_paths(base, ours) != {}
+
+    # 이 PC 는 순서를 안 바꿨으면 다른 PC 가 바꾼 순서를 따른다
+    assert cm.merge_groups(base["groups"], base["groups"], ours["groups"]) == ours["groups"]

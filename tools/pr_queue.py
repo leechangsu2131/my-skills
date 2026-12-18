@@ -52,7 +52,7 @@ TEACHER_MARK = "🛑"
 CLAIM_HOURS = 2      # '검토중' 표시가 이 시간 안이면 다른 작업자는 그 PR 을 건너뜀
 EASY_MAX_FILES = 6   # 쉬운 일(쓴 사람이 바로 합침) 상한 — 일지 파일은 세지 않음
 EASY_MAX_LINES = 80
-EASY_RE = re.compile(r"\[쉬운 일\]|^[ \t]*쉬운 일\b", re.M)
+EASY_RE = re.compile(r"\[쉬운 일\]|^[ \t]*쉬운 일[ \t]*(?:$|[—–:：-])", re.M)   # '쉬운 일 — …'·'쉬운 일:' 만, '쉬운 일 아님'은 아님
 MERGER_RE = re.compile(r"^[ \t]*합치기[ \t]*[:：][ \t]*([^\s,]+)", re.M)
 MAX_FILES = 40       # 이보다 큰 PR 은 교사 PC 가 합침
 # 작업자끼리 합칠 수 있는 브랜치 이름(WORKER_GUIDE 4: 목록에 없는 일은 feature/·fix/·docs/). proj/(큰 프로젝트)·help/ 등은 교사 PC 가 합침
@@ -64,7 +64,7 @@ RULE_FILES = (".github/", ".claude/", "CLAUDE.md", "AGENTS.md", "GEMINI.md", "CO
               "tools/claim_task.py", "tools/pr_queue.py", "tools/merge_ready.py", "tools/check_privacy.py",
               "tools/sync_work.py", "tools/start_worker.ps1", "tools/resolve_conflicts.py",
               "tools/build_catalog.py")  # build_catalog 는 CI 와 --review 가 실행함
-RULE_NAMES = ("conftest.py", "pytest.ini")  # 어느 폴더에 있든 시험 전체를 건너뛰게 만들 수 있음
+RULE_NAMES = ("conftest.py", "pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini")  # 어느 폴더에 있든 시험 전체를 건너뛰게 만들 수 있음
 RISKY_EXT = (".pdf", ".hwp", ".hwpx", ".xlsx", ".xls", ".xlsm", ".docx", ".doc", ".pptx", ".zip", ".7z", ".sqlite", ".db",
              ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".mp3", ".wav", ".m4a", ".mp4", ".mov")
 ENV_FILE = re.compile(r"(^|/)\.env($|\.(?!example$))")
@@ -248,6 +248,11 @@ def load_open(api, sleep=time.sleep) -> list[Pr]:
 
 # ───────────────────────── 판단 (순수 함수 — 시험하기 쉽게) ─────────────────────────
 
+def is_author(pr: Pr, name: str | None) -> bool:
+    """이름은 대소문자를 가리지 않는다(일지 Codex ↔ --name codex)."""
+    return bool(name) and name.casefold() in {a.casefold() for a in pr.authors}
+
+
 def is_fresh(pr: Pr, r: Review) -> bool:
     """검토가 지금 마지막 커밋에 대한 것인가: 마지막 커밋 뒤에 남겼고, 커밋 번호가 적혀 있으면 그것이 마지막 커밋이어야 한다."""
     return r.time >= pr.head_time and (r.commit is None or pr.head_sha.startswith(r.commit))
@@ -255,7 +260,7 @@ def is_fresh(pr: Pr, r: Review) -> bool:
 
 def review_state(pr: Pr) -> tuple[str, str]:
     """('teacher'|'changes'|'approved'|'need_review', 설명). 작성자 본인 검토는 세지 않는다."""
-    valid = [r for r in pr.reviews if r.reviewer not in pr.authors]
+    valid = [r for r in pr.reviews if not is_author(pr, r.reviewer)]
     if pr.teacher_flag or any(r.verdict == "교사 결정" for r in valid):
         return "teacher", "교사 결정 표시"
     fresh = [r for r in valid if is_fresh(pr, r)]
@@ -275,7 +280,7 @@ def review_state(pr: Pr) -> tuple[str, str]:
 
 
 def approvals(pr: Pr) -> list[Review]:
-    return [r for r in pr.reviews if r.verdict == "통과" and r.reviewer not in pr.authors and is_fresh(pr, r)]
+    return [r for r in pr.reviews if r.verdict == "통과" and not is_author(pr, r.reviewer) and is_fresh(pr, r)]
 
 
 def review_claimed_by(pr: Pr, me: str | None, now: datetime) -> str | None:
@@ -374,18 +379,34 @@ def easy_blockers(pr: Pr) -> list[str]:
         why.append(f"바뀐 줄 {lines}(쉬운 일은 {EASY_MAX_LINES}줄 안)")
     skills = set()
     for f in files:
-        name = f["filename"].replace("\\", "/")
-        parts = name.split("/")
-        if parts[0] == "skills" and len(parts) > 2:
-            skills.add(parts[1])
-        elif not name.lower().endswith(".md"):
-            why.append(f"스킬 폴더 밖 코드({name})")
+        # 이름 바꾸기는 옛 자리도 본다 — 다른 폴더에서 옮겨 오거나 시험 파일을 다른 이름으로 치워 끄는 것(검토 87b380f5)
+        names = [f["filename"]] + ([f["previous_filename"]] if f.get("previous_filename") else [])
+        for name in (n.replace("\\", "/") for n in names):
+            parts = name.split("/")
+            if parts[0] == "skills" and len(parts) > 2 and parts[1] == "_shared":
+                why.append(f"공용 코드({name}) — 모든 스킬이 씀")
+            elif parts[0] == "skills" and len(parts) > 2:
+                skills.add(parts[1])
+            elif not name.lower().endswith(".md"):
+                why.append(f"스킬 폴더 밖 코드({name})")
+        if TEST_FILE_RE.search(f.get("previous_filename") or f["filename"]) and f.get("status") in ("removed", "renamed"):
+            why.append(f"시험 파일을 지우거나 이름을 바꿈({f.get('previous_filename') or f['filename']})")
+        added_skip = [ln for ln in (f.get("patch") or "").splitlines()
+                      if ln.startswith("+") and not ln.startswith("+++") and SKIP_RE.search(ln)]
+        if TEST_FILE_RE.search(f["filename"]) and added_skip:
+            why.append(f"시험 건너뛰기(skip·xfail)를 더함({f['filename']})")
     if len(skills) > 1:
         why.append(f"스킬 {len(skills)}곳을 고침(쉬운 일은 한 곳)")
     removed, _ = weakened_tests("\n".join(f"+++ b/{f['filename']}\n{f.get('patch') or ''}" for f in files))
     if removed:
         why.append(f"시험 assert {removed}줄을 지움")
+    if any(r.verdict == "고칠 것" and not is_author(pr, r.reviewer) for r in pr.reviews):
+        why.append("'고칠 것' 검토를 받은 적 있음 — 다시 검토받아 합침")
     return list(dict.fromkeys(why))
+
+
+def same_name(a: str | None, b: str | None) -> bool:
+    return bool(a) and bool(b) and a.casefold() == b.casefold()
 
 
 def named_merger(pr: Pr) -> str | None:
@@ -426,16 +447,16 @@ def merge_blockers(pr: Pr, me: str | None, tasks: str, now: datetime) -> list[st
         why.append("교사 결정이 필요(🛑 또는 검토 댓글)")
     elif state == "changes":
         why.append(f"검토에서 고칠 것이 나옴 — {info}")
-    elif state == "need_review" and not (easy and (me is None or me in pr.authors)):
+    elif state == "need_review" and not (easy and (me is None or is_author(pr, me) or same_name(named_merger(pr), me))):
         why.append(f"통과 검토가 없음({info})")
     why += path_blockers(pr.files)
     if me:
-        if me in pr.authors and not easy:
+        if is_author(pr, me) and not easy:
             extra = f" — 쉬운 일이 아님: {'; '.join(easy_blockers(pr))}" if easy_claimed(pr) else \
                 " — 작은 일이면 PR 제목에 [쉬운 일]"
             why.append("내가 쓴 PR 은 검토한 다른 사람이 합쳐요" + extra)
         boss = named_merger(pr)
-        if boss and boss != me:
+        if boss and not same_name(boss, me):
             why.append(f"PR 설명에 '합치기: {boss}' — {boss} 가 모아서 합쳐요(검토만 남기기)")
     return why
 
@@ -454,11 +475,17 @@ def next_step(pr: Pr, tasks: str, now: datetime) -> str:
         return f"🔴 작성자가 고칠 것 — {info}"
     if state == "need_review" and easy_claimed(pr) and not easy_blockers(pr):
         blockers = merge_blockers(pr, None, tasks, now)
+        boss = named_merger(pr)
+        if boss and not blockers:
+            return f"✅ 쉬운 일 — {boss} 가 모아 합침"
         return "✅ 쉬운 일 — 쓴 사람이 바로 합침" if not blockers else "쉬운 일 · 합치기 전 확인: " + "; ".join(blockers[:2])
     if state == "need_review":
         who = review_claimed_by(pr, None, now)
         return f"👀 {who} 가 검토 중" if who else "👀 검토할 사람 필요" + (f"({info})" if info != "검토 없음" else "")
     blockers = merge_blockers(pr, None, tasks, now)
+    boss = named_merger(pr)
+    if boss and not blockers:
+        return f"✅ 검토 통과({info}) — {boss} 가 모아 합침"
     return "✅ 합칠 수 있음(검토 " + info + ")" if not blockers else "검토 통과 · 합치기 전 확인: " + "; ".join(blockers[:2])
 
 
@@ -468,7 +495,7 @@ def my_actions(prs: list[Pr], me: str, tasks: str, now: datetime) -> dict[str, l
         if pr.draft:
             continue
         state, _ = review_state(pr)
-        if me in pr.authors:
+        if is_author(pr, me):
             if state == "changes" or pr.mergeable is False or pr.ci == "failure":
                 fix.append(pr)
             elif easy_claimed(pr) and not merge_blockers(pr, me, tasks, now):
@@ -529,6 +556,10 @@ def privacy_check(files: list[dict]) -> tuple[bool, str]:
     return r.returncode == 0, (r.stdout.strip().splitlines() or [""])[-1]
 
 
+TEST_FILE_RE = re.compile(r"(^|/)(tests?/|test_[^/]*\.(py|js)$|[^/]*_test\.py$|[^/]*\.test\.js$)")
+SKIP_RE = re.compile(r"\bskip\b|\bxfail\b|\.skip\(|\bxit\(|\bxdescribe\(", re.I)
+
+
 def weakened_tests(diff: str) -> tuple[int, int]:
     """시험 파일에서 지운 assert/expect 줄 수와 더한 줄 수 — 시험을 약하게 바꿨는지 보는 신호."""
     removed = added = 0
@@ -536,7 +567,7 @@ def weakened_tests(diff: str) -> tuple[int, int]:
     for line in diff.splitlines():
         if line.startswith("+++ b/"):
             current = line[6:]
-        elif re.search(r"(^|/)(tests?/|test_[^/]*\.py$|[^/]*\.test\.js$)", current):
+        elif TEST_FILE_RE.search(current):
             if line.startswith("-") and not line.startswith("---") and re.search(r"\bassert|expect\(|assert\.", line):
                 removed += 1
             elif line.startswith("+") and not line.startswith("+++") and re.search(r"\bassert|expect\(|assert\.", line):
@@ -563,7 +594,7 @@ def review(api, pr: Pr, me: str, tasks: str, now: datetime, repo_dir: Path = ROO
     if not pr.trusted:  # --force 로도 넘지 않음: 남의 저장소 코드를 비밀값이 있는 이 PC 에서 돌리지 않는다
         print(f"❌ #{pr.number} 은 외부 사람(또는 다른 저장소 브랜치)이 올린 PR 이라 이 PC 에서 받아 돌리지 않아요 — 교사 PC 가 봐요.")
         return 2
-    if me in pr.authors:
+    if is_author(pr, me):
         print(f"❌ #{pr.number} 은 {me} 가 쓴 PR 이라 검토할 수 없어요(쓴 사람 ≠ 검토한 사람).")
         return 2
     other = review_claimed_by(pr, me, now)
@@ -667,7 +698,7 @@ def comment(api, pr: Pr, me: str, verdict: str, text: str) -> int:
     if verdict not in VERDICTS:
         print(f"❌ --verdict 는 {' / '.join(VERDICTS)} 중 하나예요.")
         return 2
-    if me in pr.authors:
+    if is_author(pr, me):
         print(f"❌ #{pr.number} 은 {me} 가 쓴 PR — 자기 PR 에는 검토를 남길 수 없어요.")
         return 2
     if len(text.strip()) < 5:
@@ -694,7 +725,8 @@ def merge(api, pr: Pr, me: str, tasks: str, now: datetime, check_only: bool = Fa
         print(f"✅ #{pr.number} 는 합칠 수 있어요(확인만 함). 합치려면 --check 를 빼고 다시.")
         return 0
     authors = ", ".join(sorted(pr.authors))
-    title = f"merge: {pr.branch} (PR #{pr.number}, 작성 {authors}, 검토 {', '.join(sorted({r.reviewer for r in approvals(pr)}))}, 합침 {me})"
+    reviewers = ", ".join(sorted({r.reviewer for r in approvals(pr)})) or "없음(쉬운 일)"
+    title = f"merge: {pr.branch} (PR #{pr.number}, 작성 {authors}, 검토 {reviewers}, 합침 {me})"
     try:
         api.put(f"pulls/{pr.number}/merge", merge_method="merge", sha=pr.head_sha, commit_title=title)
     except ApiError as e:

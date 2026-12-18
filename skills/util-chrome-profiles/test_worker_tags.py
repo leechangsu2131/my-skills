@@ -103,6 +103,9 @@ def test_is_asking_reply_and_continue_in_chat(tmp_path, monkeypatch):
         monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
         monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
         mgr.run_group_mode("continue", targets=[201], quiet=True)
+        assert sent == []   # 기본은 단추만 — 단추 없으면 입력 안 함(ISSUE-125)
+        mgr.cfg["continue_by_typing"] = True
+        mgr.run_group_mode("continue", targets=[201], quiet=True)
         assert sent == [(201, "다음")]
     finally:
         mgr.close()

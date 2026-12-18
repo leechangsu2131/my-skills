@@ -162,7 +162,7 @@ run_studio.bat
 | [`edufine_auto_approve.py`](edufine_auto_approve.py) | 결재대기 / 공람대기 문서 목록 자동 수집 및 결재창 열기 |
 | [`app.py`](app.py) | Edufine Flow V5 백엔드 서버 (파싱 API, 비동기 RPA 큐, SSE 스트림) |
 | [`templates/index.html`](templates/index.html) | Edufine Flow V5 프론트엔드 대시보드 (드롭존, 기안문 편집기, 트랙1/2/3 검색 버튼) |
-| [`launch_chrome_only.bat`](launch_chrome_only.bat) | 9222 공용 크롬만 켜기(사이트 안 엶·봇 서버 없이, 이미 켜져 있으면 그냥 끝) — 나이스·에듀파인·작업반장 공용, 스킬 실행기 아침 묶음이 씀 |
+| [`launch_chrome_only.bat`](launch_chrome_only.bat) | 9222 공용 크롬만 켜기(사이트 안 엶·봇 서버 없이, 이미 켜져 있으면 그 창을 앞으로 — `focus_chrome_9222.ps1`) — 나이스·에듀파인·작업반장 공용, 스킬 실행기 아침 묶음이 씀 |
 | [`run_studio.bat`](run_studio.bat) | 스튜디오 웹 서버 및 브라우저 기동 배치 |
 | [`ISSUES.md`](ISSUES.md) | **[필독]** 에듀파인 자동화 개발/오류수정 일지 및 실전 극복 수칙 누적 문서 |
 | [`ISSUES.md`](ISSUES.md) | 넥사크로17 좌표 타격, 유령 노드, 프레임 우회 등 기술적 트러블슈팅 백서 |

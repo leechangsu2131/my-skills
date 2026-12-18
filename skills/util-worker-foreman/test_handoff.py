@@ -540,3 +540,54 @@ def test_rank_accounts_and_pick_use_roles_topics_and_review_bonus(tmp_path, monk
     assert "B (옵시디언) — 경험 없음 · 역할 +3" in out
     assert "역할: 검토·합치기" in out
     assert "추천: B" in out
+    assert "👀 같아 보임" not in out
+
+    # ISSUE-057 1번: pick 낱말에 디자인·화면배치 같은 말이 있으면 맨 아래 👀 안내
+    ho.cmd_pick(["홈페이지", "화면배치", "디자인"])
+    eye_out = capsys.readouterr().out.strip().splitlines()
+    assert eye_out[-1] == "👀 같아 보임 — 혼자 맡기기보다 '선생님 할 일'에 같이 볼 것으로"
+
+
+def test_finish_teacher_check_note_in_mr_body(monkeypatch, tmp_path):
+    """ISSUE-057 3번: MR 설명의 '선생님 확인: 없음' 은 지금처럼, '<무언가>' 는 완료 상태 끝에 '— 볼 것:' 추가."""
+    recorded = []
+    monkeypatch.setattr(ho, "group_repo", lambda _g: tmp_path)
+    monkeypatch.setattr(ho, "git", lambda repo, *args, **kw: (
+        "git@gitlab.com-homepage:changsu423/homepage.git" if args[:2] == ("remote", "get-url")
+        else ("M\tapp.js\n" if args[:2] == ("diff", "--name-status") else "")
+    ))
+    monkeypatch.setattr(ho, "api_get", lambda k, p, rest: [{"id": 9, "status": "success"}] if rest.startswith("/pipelines?") else {})
+    monkeypatch.setattr(ho, "site_of", lambda _g: "https://site.test")
+    monkeypatch.setattr(ho, "live_matches", lambda *_a: [])
+    monkeypatch.setattr(ho, "record", lambda repo, tid, status, lines: (recorded.append((tid, status, lines)) or "c123456"))
+
+    # 1) 선생님 확인: 없음 → 지금처럼 '완료(...)' (볼 것 없음, '선생님' 으로 안 바뀜)
+    monkeypatch.setattr(ho, "get_mr", lambda k, p, i: {
+        "iid": 81, "state": "merged", "sha": "head1234", "merge_sha": "abcdef123456",
+        "branch": "task/T130-fix", "url": "u", "title": "[167] T130 정리",
+        "body": "요약\n\n선생님 확인: 없음",
+    })
+    ho.cmd_finish(["홈페이지", "81"])
+    _, st_none, _ = recorded[-1]
+    assert st_none.startswith("완료(") and "볼 것:" not in st_none and "⏳" not in st_none
+
+    # 2) 선생님 확인: 홈 화면 단추 색 → '완료(...) — 볼 것: 홈 화면 단추 색'
+    monkeypatch.setattr(ho, "get_mr", lambda k, p, i: {
+        "iid": 82, "state": "merged", "sha": "head1234", "merge_sha": "abcdef123456",
+        "branch": "task/T131-btn", "url": "u", "title": "[167] T131 단추",
+        "body": "요약\n\n- 선생님 확인: 홈 화면 단추 색",
+    })
+    ho.cmd_finish(["홈페이지", "82"])
+    _, st_note, _ = recorded[-1]
+    assert st_note.startswith("완료(") and st_note.endswith(" — 볼 것: 홈 화면 단추 색") and "⏳" not in st_note
+
+    # 3) 60자 넘는 볼 것 → 60자로 줄임
+    long_note = "가" * 75
+    monkeypatch.setattr(ho, "get_mr", lambda k, p, i: {
+        "iid": 83, "state": "merged", "sha": "head1234", "merge_sha": "abcdef123456",
+        "branch": "task/T132-long", "url": "u", "title": "[167] T132 긴 확인",
+        "body": f"선생님 확인: {long_note}",
+    })
+    ho.cmd_finish(["홈페이지", "83"])
+    _, st_long, _ = recorded[-1]
+    assert st_long.startswith("완료(") and st_long.endswith(f" — 볼 것: {'가' * 59}…")

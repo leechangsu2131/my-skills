@@ -240,6 +240,8 @@ def cmd_pick(args: list[str]) -> None:
     if best:
         print(f"\n추천: {best['name']} → python foreman.py drafts {best['name']} --new (원하는 프로젝트가 아니면 먼저 open 으로 그 프로젝트 대화에)"
               " → 글: 읽을 문서 하나·작은 단계마다 가지에 저장·끝나면 MR·[상태] 한 줄 → send → track")
+    if fm.eye_word_hits(" ".join(words)):
+        print("👀 같아 보임 — 혼자 맡기기보다 '선생님 할 일'에 같이 볼 것으로")
 
 
 # ---------- 저장소·GitLab/GitHub ----------
@@ -503,7 +505,7 @@ def get_mr(kind: str, path: str, iid: int) -> dict:
     r = api_get(kind, path, f"/pulls/{iid}")
     return {"iid": iid, "state": "merged" if r.get("merged_at") else ("opened" if r["state"] == "open" else "closed"),
             "sha": r["head"]["sha"], "branch": r["head"]["ref"], "url": r.get("html_url"), "title": r.get("title", ""),
-            "merge_sha": r.get("merge_commit_sha"), "mergeable": r.get("mergeable_state")}
+            "body": r.get("body") or "", "merge_sha": r.get("merge_commit_sha"), "mergeable": r.get("mergeable_state")}
 
 
 def tasks_status(text: str, tid: str) -> str:
@@ -810,6 +812,20 @@ def skill_note(has_skills: bool, tid: str = "") -> str:
             f"덧붙이라고 한 줄 전하기 — 다음 작업자가 `스킬:` 줄로 읽고 시작한다")
 
 
+def _teacher_check_note(body: str) -> tuple[bool, str]:
+    """MR 설명의 '선생님 확인: …' 보고 줄을 읽는다 → (있나, '없음'이 아닌 볼 것 60자)."""
+    for raw in (body or "").splitlines():
+        line = re.sub(r"^[\s>*-]+", "", raw).replace("**", "").replace("__", "").strip()
+        m = re.match(r"^선생님\s*확인\s*[:：]\s*(.+)$", line)
+        if m:
+            val = re.sub(r"\s*\|\s*", " ", m.group(1)).strip().strip("`")
+            val = re.sub(r"\s+", " ", val)
+            if re.fullmatch(r"['\"<]*없음['\">.]*", val):
+                return True, ""
+            return True, val if len(val) <= 60 else val[:59] + "…"
+    return False, ""
+
+
 def cmd_finish(args: list[str]) -> None:
     vals = ("--worker", "--site", "--page")
     pos = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in vals)]
@@ -918,7 +934,9 @@ def cmd_finish(args: list[str]) -> None:
     detail_txt = detail or "합친 뒤 확인"
     # 선생님 확인은 꼭 필요할 때만(교사 결정 2026-12-18): MR 제목·설명에 '선생님 확인'·👀 이 있거나 --teacher,
     # 또는 배포를 확인하지 못했을 때(운영 주소 모름·운영이 main 과 다름·CI 실패). 아니면 합친 사람이 바로 완료.
-    mr_text = f"{mr.get('title') or ''}\n{mr.get('body') or ''}"
+    mr_body = mr.get("body") or ""
+    _, check_note = _teacher_check_note(mr_body)
+    mr_text = f"{mr.get('title') or ''}\n" + re.sub(r"(?m)^[^\n]*선생님\s*확인\s*[:：][^\n]*$", "", mr_body)
     asked = "--teacher" in args or "선생님 확인" in mr_text or "👀" in mr_text
     ci_bad = "failed" in ci and "CI 분 소진" not in ci
     verified = deploy.startswith("운영(") and not ci_bad
@@ -935,6 +953,8 @@ def cmd_finish(args: list[str]) -> None:
         status = f"선생님({now:%m-%d} 합침 MR !{iid} → {sha7}, {deploy}. 공통 시험 🧪 {detail_txt}. 선생님 실기기 확인 ⏳ — {why})"
         tail_log = f"- {now:%Y-%m-%d %H:%M} {tid} 배포 확인 — {deploy} · {ci}. 남은 것: 선생님 실기기 확인 ⏳"
         tag = "선생님"
+    if tag == "완료" and check_note:
+        status += f" — 볼 것: {check_note}"
     lines = [f"- {now:%Y-%m-%d %H:%M} {tid} 합침 (MR !{iid}, 가지 마지막 커밋 {str(mr.get('sha') or '')[:8]}, 합친 커밋 {str(mr.get('merge_sha') or '')[:8]}) — finish",
              tail_log]
     try:

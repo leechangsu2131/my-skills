@@ -34,69 +34,81 @@ def _make_manager(tmp_path, monkeypatch):
 
 
 def test_is_app_switch_key_predicate():
-    assert cp.is_app_switch_key(cp.VK_OEM_3, rctrl=True, shift=True, alt=False) is True
-    assert cp.is_app_switch_key(cp.VK_OEM_3, rctrl=False, shift=True, alt=False) is False  # 왼쪽 Ctrl 만
-    assert cp.is_app_switch_key(cp._VK.VK_TAB, rctrl=True, shift=True, alt=False) is False  # Ctrl+Shift+Tab
-    assert cp.is_app_switch_key(cp.VK_OEM_3, rctrl=True, shift=True, alt=True) is False    # Alt 함께
-    assert cp.is_app_switch_key(cp.VK_OEM_3, rctrl=True, shift=False, alt=False) is False  # Shift 없음
+    need = cp.app_switch_spec("Hanja+RShift+`")
+    assert need == frozenset({"hanja", "rshift"})
+    assert cp.app_switch_spec("한자+RShift+~") == need
+    assert cp.app_switch_spec("RCtrl+Shift+`") == frozenset({"hanja", "shift"})   # 옛 기본값 — 한자·오른쪽 Ctrl 같은 자리
+    assert cp.app_switch_spec("Ctrl+Alt+Q") is None and cp.app_switch_spec("") is None
+    assert cp.is_app_switch_key(cp.VK_OEM_3, {"hanja", "rshift", "shift"}, need, alt=False) is True
+    assert cp.is_app_switch_key(cp.VK_OEM_3, {"hanja", "shift"}, need, alt=False) is False      # 왼쪽 Shift 만
+    assert cp.is_app_switch_key(cp.VK_OEM_3, {"rshift", "shift"}, need, alt=False) is False     # 한자 없음(왼쪽 Ctrl+Shift+` = VS Code 터미널)
+    assert cp.is_app_switch_key(cp._VK.VK_TAB, {"hanja", "rshift"}, need, alt=False) is False   # Tab
+    assert cp.is_app_switch_key(cp.VK_OEM_3, {"hanja", "rshift"}, need, alt=True) is False      # Alt 함께
 
 
-def test_low_level_hook_callback_swallows_only_rctrl_shift_backtick(qapp, monkeypatch):
+def test_low_level_hook_callback_hanja_rshift_backtick(qapp, monkeypatch):
     triggered = []
     next_calls = []
     key_calls = []
-    state = {cp.VK_RCONTROL: 0, cp.VK_SHIFT: 0, cp.VK_MENU: 0}
+    state = {}
+    clock = {"t": 100.0}
 
-    monkeypatch.setattr(cp._user32, "GetAsyncKeyState", lambda vk: key_calls.append(vk) or state.get(vk, 0))
     monkeypatch.setattr(cp._user32, "CallNextHookEx",
                         lambda hook, code, wp, lp: next_calls.append((code, wp, lp)) or 42)
     monkeypatch.setattr(cp.QTimer, "singleShot", lambda _ms, fn: triggered.append(fn))
 
-    proc = cp._make_app_switch_hook_proc(lambda: triggered.append("ran"))
+    proc = cp._make_app_switch_hook_proc(lambda: triggered.append("ran"), cp.app_switch_spec("Hanja+RShift+`"),
+                                         key_down=lambda vk: key_calls.append(vk) or state.get(vk, 0),
+                                         clock=lambda: clock["t"])
     kb = cp._KBDLLHOOKSTRUCT()
     ptr = ctypes.addressof(kb)
+    down, up = cp.WM_KEYDOWN, 0x0101
+    on = -32768
 
-    # 1) 다른 키(Tab) → GetAsyncKeyState 조차 안 부르고 즉시 CallNextHookEx
+    # 1) 다른 키(Tab) → 키 상태도 안 읽고 그대로 넘김
     kb.vkCode = cp._VK.VK_TAB
-    kb.flags = 0
-    state[cp.VK_RCONTROL] = -32768
-    state[cp.VK_SHIFT] = -32768
-    assert proc(0, cp.WM_KEYDOWN, ptr) == 42
-    assert key_calls == []
-    assert len(next_calls) == 1
-    assert triggered == []
+    state.update({cp.VK_RSHIFT: on, cp.VK_SHIFT: on, cp.VK_RCONTROL: on})
+    assert proc(0, down, ptr) == 42 and key_calls == [] and triggered == []
 
-    # 2) 왼쪽 Ctrl+Shift+` (VK_RCONTROL 안 눌림) → 통과
+    # 2) 왼쪽 Ctrl+Shift+` (한자·오른쪽 Ctrl 없음) → 그대로 넘김
+    state.clear(); state.update({cp.VK_SHIFT: on, cp.VK_RSHIFT: on})
     kb.vkCode = cp.VK_OEM_3
-    state[cp.VK_RCONTROL] = 0
-    state[cp.VK_SHIFT] = -32768
-    assert proc(0, cp.WM_KEYDOWN, ptr) == 42
-    assert len(next_calls) == 2
-    assert triggered == []
+    assert proc(0, down, ptr) == 42 and triggered == []
 
-    # 3) Alt 같이 눌림 → 통과
-    state[cp.VK_RCONTROL] = -32768
-    kb.flags = cp.LLKHF_ALTDOWN
-    assert proc(0, cp.WM_KEYDOWN, ptr) == 42
-    assert len(next_calls) == 3
-    assert triggered == []
+    # 3) 한자 누르고 있음 + 왼쪽 Shift 만 → 넘김(오른쪽 Shift 필요)
+    state.clear(); state.update({cp.VK_HANJA: on, cp.VK_SHIFT: on})
+    assert proc(0, down, ptr) == 42 and triggered == []
 
-    # 4) 오른쪽 Ctrl+Shift+` → 삼키고(1) QTimer.singleShot 예약
-    kb.flags = 0
-    assert proc(0, cp.WM_KEYDOWN, ptr) == 1
-    assert len(next_calls) == 3
+    # 4) 한자 키 신호는 그대로 넘기되 시각을 적음 → 0.5초 뒤 오른쪽 Shift+` → 삼키고 한 번
+    state.clear()
+    kb.vkCode = cp.VK_HANJA
+    assert proc(0, down, ptr) == 42
+    assert proc(0, up, ptr) == 42
+    clock["t"] += 0.5
+    state.update({cp.VK_RSHIFT: on, cp.VK_SHIFT: on})
+    kb.vkCode = cp.VK_OEM_3
+    assert proc(0, down, ptr) == 1
     assert len(triggered) == 1
     triggered[0]()
     assert triggered[-1] == "ran"
 
-    # 5) 누르고 있어 자동 반복된 keydown → 다시 부르지 않고 삼킴(창이 번갈아 튀지 않게)
-    assert proc(0, cp.WM_KEYDOWN, ptr) == 1
-    assert len(triggered) == 2 and len(next_calls) == 3
-    # 6) 뗌 → keyup 도 삼켜 앞으로 온 창에 ` 가 가지 않게, 그다음 누름은 다시 동작
-    assert proc(0, 0x0101, ptr) == 1
-    assert proc(0, 0x0101, ptr) == 42   # 이미 뗀 뒤의 keyup 은 그대로 넘김
-    assert proc(0, cp.WM_KEYDOWN, ptr) == 1
-    assert len(triggered) == 3
+    # 5) 누르고 있어 반복된 keydown → 삼키기만, 6) 뗌도 삼키고 그 뒤 keyup 은 넘김
+    assert proc(0, down, ptr) == 1 and len(triggered) == 2
+    assert proc(0, up, ptr) == 1
+    assert proc(0, up, ptr) == 42
+
+    # 7) 한자 누른 지 1초 넘음 → 넘김(그냥 오른쪽 Shift+~ = 물결표 입력)
+    clock["t"] += 2
+    assert proc(0, down, ptr) == 42 and len(triggered) == 2
+
+    # 8) 한자 대신 오른쪽 Ctrl 로 잡히는 키보드 → 동작
+    state[cp.VK_RCONTROL] = on
+    assert proc(0, down, ptr) == 1 and len(triggered) == 3
+
+    # 9) Alt 같이 → 넘김
+    assert proc(0, up, ptr) == 1
+    kb.flags = cp.LLKHF_ALTDOWN
+    assert proc(0, down, ptr) == 42 and len(triggered) == 3
 
 
 def test_vscode_windows_z_order_and_switch_app_focus(qapp, tmp_path, monkeypatch):
@@ -155,7 +167,7 @@ def test_vscode_windows_z_order_and_switch_app_focus(qapp, tmp_path, monkeypatch
 
 
 def test_app_switch_config_hook_disabled_and_fallback_register_hotkey(qapp, tmp_path, monkeypatch):
-    assert cp.DEFAULT_HOTKEYS["app_switch"] == "RCtrl+Shift+`"
+    assert cp.DEFAULT_HOTKEYS["app_switch"] == "Hanja+RShift+`"
     orig_register = cp.Manager.register_hotkeys
     mgr = _make_manager(tmp_path, monkeypatch)
 
@@ -169,7 +181,7 @@ def test_app_switch_config_hook_disabled_and_fallback_register_hotkey(qapp, tmp_
     monkeypatch.setattr(cp._user32, "UnregisterHotKey", lambda _hwnd, _hid: 1)
 
     try:
-        # 1) 기본값 "RCtrl+Shift+`" → 저수준 훅만 걸고 RegisterHotKey 는 안 씀
+        # 1) 기본값 "Hanja+RShift+`" → 저수준 훅만 걸고 RegisterHotKey 는 안 씀
         orig_register(mgr)
         assert len(hooks) == 1
         assert all(hid != cp.HOTKEY_IDS["app_switch"] for hid, _, _ in reg_calls)
@@ -208,6 +220,7 @@ def test_app_switch_config_hook_disabled_and_fallback_register_hotkey(qapp, tmp_
 def test_hotkey_sheet_lines_includes_app_switch_and_hides_when_empty():
     lines = sb.hotkey_sheet_lines({"app_switch": "RCtrl+Shift+`"})
     assert "오른쪽 Ctrl+Shift+`  매니저 ↔ VS Code" in lines
+    assert "한자+오른쪽 Shift+`  매니저 ↔ VS Code" in sb.hotkey_sheet_lines({"app_switch": "Hanja+RShift+`"})
 
     lines_off = sb.hotkey_sheet_lines({"app_switch": ""})
     assert not any("VS Code" in line for line in lines_off)

@@ -151,7 +151,9 @@ HOTKEY_LABELS = {
 
 
 def _display_hotkey(key: str) -> str:
-    return re.sub(r"(?i)\brctrl\b", "오른쪽 Ctrl", key)
+    key = re.sub(r"(?i)\brctrl\b", "오른쪽 Ctrl", key)
+    key = re.sub(r"(?i)\brshift\b", "오른쪽 Shift", key)
+    return re.sub(r"(?i)\bhanja\b", "한자", key)
 
 
 def hotkey_sheet_lines(hotkeys: dict) -> list[str]:

@@ -62,7 +62,7 @@ python foreman.py plan 투자          # 그룹 작전판 보기(없으면 빈 �
 python foreman.py drafts --group 투자 # 살펴볼 열린 창(❓⏸✅)과 사용량 대기가 아닌 닫힌 계정(❓✅)마다 빈 초안 칸 — 있는 칸은 그대로
 python foreman.py drafts 160 173    # 이름을 준 작업자 칸(닫힌 계정도 — 마지막 대화 주소로, send 가 열고 보냄)
 python foreman.py drafts 168 --why "작전판 다음 일" --text - --approve  # 한 명령으로 칸 채우기·승인·보냄 확인(drafts.md 손편집 금지)
-python foreman.py skills 홈페이지    # 그 그룹 저장소의 작업자 스킬 목록(skills/*/SKILL.md 의 name·description) — 맡길 일에 맞는 스킬 고르기
+python foreman.py skills 홈페이지    # 그 그룹 저장소의 작업자 스킬 목록(skills/*/SKILL.md 의 name·description, sent.log 에서 써 본 작업자·마지막 날짜) — 맡길 일에 맞는 스킬 고르기
 python foreman.py drafts 165 --new --skill skills/unit-test-html-builder-light --subject … --text - --approve   # 칸 '- 스킬:' 줄 — send 가 글 맨 앞에 "먼저 그 SKILL.md 를 읽고" 한 줄을 붙임(스킬 없으면 그대로)
 python foreman.py send --dry-run    # 승인된 것 중 보낼 수 있는지만 봄
 python foreman.py send              # 승인 [x] 이고 '보냄' 줄이 없는 초안만 보냄('선생님 판단' 칸은 막음). 닫힌 창은 매니저로 열고 그 대화로 옮겨 보냄(사용량 대기면 안 엶)
@@ -132,12 +132,12 @@ python foreman.py inbox               # 총괄(Claude Code)이 남긴 안 읽은
 ## 한 건 맡기기 — 선생님 요청 하나를 해 본 계정에 맡겨 합치기·배포 확인까지 (ISSUE-044, `handoff.py`)
 - **대화 이어 가기 / 새 대화**(선생님 12-15): **대화 크기가 40%를 넘으면 이어 가지 않고 새 대화**(선생님 12-15 — 57% 대화에서 자기가 보낸 것도 놓침, ISSUE-053). 인계는 보고서 '다음 바퀴에 넘길 것'·brief·report. 40% 아래에서 바퀴 도중 사용량으로 끊기면 Codex 앱에서 다른 계정으로 로그인해 **같은 대화에서 "이어서"**(맥락 그대로). 날이 바뀌면 새 대화. 판단은 `python codex_log.py`(목록: 끝난 모양·크기·입력 누적) → `show <번호>`(선생님 말·작업반장 명령·끝 까닭·이어 갈지 한 줄). (ISSUE-045·047) 끊긴 바퀴는 총괄이 `delegate.py continue --switch --restart-app --prompt "이어서"` 로 다른 계정에서 같은 대화를 잇는다(앱을 끄고 이어 쓴 뒤 다시 켬 — 선생님은 앱에서 그대로 이어 말함).
 총괄(Claude Code)이든 작업반장이든 이 순서로 돈다. ⚠ 는 판단이라 사람(총괄)이 한다.
-1. `python foreman.py pick <낱말 …> [--group 그룹]` — 대화 기록(제목·프로젝트)과 계정 역할(전문 topics 낱말마다 +2, 검토·합치기·MR·리뷰면 검토 전담 +3)으로 알맞은 계정을 찾고 **마지막 활동 5시간 안**(선생님 일·한도 덜 참)·사용량 대기·일하는 중은 뒤로. 활동 근거는 매니저 automation.log(보냄·'계속'·'다시 시도'), 새 대화가 생긴 시각, 한도가 다시 찬 시각(그 앞 활동은 안 셈).
+1. `python foreman.py pick <낱말 …> [--group 그룹]` — 대화 기록(제목·프로젝트)과 계정 역할(전문 topics 낱말마다 +2, 검토·합치기·MR·리뷰면 검토 전담 +3)으로 알맞은 계정을 찾고 **마지막 활동 5시간 안**(선생님 일·한도 덜 참)·사용량 대기·일하는 중은 뒤로. 활동 근거는 매니저 automation.log(보냄·'계속'·'다시 시도'), 새 대화가 생긴 시각, 한도가 다시 찬 시각(그 앞 활동은 안 셈). 가장 경험 많은 계정이 ✅ 가 아니면(⏳·🔄·⏸) 맡길 수 있는 최선 계정 + '해 봤음' 한 줄 + 저장소(`skills`)에서 낱말과 맞는 `--skill` 명령(최대 2개, 없으면 안내)을 함께 보여 준다.
 2. ⚠ 일 정리 — 자료를 읽어 그 저장소에 정리 문서(`docs/…_PLAN.md`)와 TASKS 줄(「대기」). 지도서·교과서 문장은 옮기지 않는다.
 3. 맡기기 — 원하는 프로젝트 대화로 먼저 옮긴 뒤 `drafts <이름> --new` → 글(읽을 문서 하나 · 작은 단계마다 가지에 저장·일지 · 끝나면 다른 작업자가 검토하고 **검토한 작업자가 그 자리에서 합침**(쓴 사람 ≠ 합치는 사람, 교사 결정 12-17), 작은 일(`[쉬운 일]`)만 쓴 사람이 시험 통과면 스스로 합침 · 작업반장이 모아 합칠 때만 'MR 설명에 `합치기: 작업반장`, 합치지 말 것' · 작은 일은 MR 제목 `[쉬운 일]` · `[상태]` 한 줄, 4000자 안) → `send <이름>`.
 4. `python foreman.py track <그룹> <T번호> --worker <이름>` — 채팅 말고 **가지 커밋·MR·TASKS·작업자 사용량**을 40초마다(`--every`) 보고 바뀔 때마다 한 줄. 'MR 올라옴 / 합쳐짐 / 소진으로 멈춤(→ pick 으로 다른 계정, 가지에서 이어받기) / 답은 끝났는데 MR 없음 / 시간 다 됨'에서 끝난다. Claude Code 는 Monitor 로 돌리면 한 줄마다 알림.
 5. ⚠ 그 페이지만의 시험(정답 흐름 등) — 총괄이 Playwright 로.
-6. (작업반장이 `합치기: 작업반장` 으로 모아 둔 MR, 또는 작업자가 브라우저 시험을 못 해 남긴 MR 만) `python foreman.py finish <그룹> <MR번호>` — 공통 시험(새·바뀐 화면을 390·820px 로 열어 가로 넘침·스크립트 오류, 새 페이지의 허브 링크; 사진은 data_dir `finish/`) → 통과하면 깃허브는 `gh pr merge --match-head-commit` 으로 바로 합치고, GitLab 은 `.env` `GITLAB_TOKEN`(api, 12-15)으로 직접 합침(키가 없으면 MR 제목의 작업자 또는 `--worker` 에게 sha 넣은 **'합치기만'** 글을 보냄) → 합쳐질 때까지(20분) → 운영 주소 파일 = main · CI 상태(`ci_quota_exceeded` 구분) → TASKS 「완료」(운영 = main·CI 성공이면 — 선생님 확인은 MR 에 `선생님 확인`·👀 이 있거나 `--teacher`, 또는 배포를 확인 못 했을 때만 「선생님(… 실기기 확인 ⏳)」, 교사 결정 12-18)·`docs/worklog/claude-code-T번호.md` 「합침」을 임시 작업 폴더에서 `[skip ci]` 로 main 에. TASKS 가 「검토」가 아니면 멈춘다. 이미 합쳐졌으면 배포 확인·기록만, `--no-merge`·`--no-record` 로 끈다.
+6. (작업반장이 `합치기: 작업반장` 으로 모아 둔 MR, 또는 작업자가 브라우저 시험을 못 해 남긴 MR 만) `python foreman.py finish <그룹> <MR번호>` — 공통 시험(새·바뀐 화면을 390·820px 로 열어 가로 넘침·스크립트 오류, 새 페이지의 허브 링크; 사진은 data_dir `finish/`) → 통과하면 깃허브는 `gh pr merge --match-head-commit` 으로 바로 합치고, GitLab 은 `.env` `GITLAB_TOKEN`(api, 12-15)으로 직접 합침(키가 없으면 MR 제목의 작업자 또는 `--worker` 에게 sha 넣은 **'합치기만'** 글을 보냄) → 합쳐질 때까지(20분) → 운영 주소 파일 = main · CI 상태(`ci_quota_exceeded` 구분) → TASKS 「완료」(운영 = main·CI 성공이면 — 선생님 확인은 MR 에 `선생님 확인`·👀 이 있거나 `--teacher`, 또는 배포를 확인 못 했을 때만 「선생님(… 실기기 확인 ⏳)」, 교사 결정 12-18)·`docs/worklog/claude-code-T번호.md` 「합침」을 임시 작업 폴더에서 `[skip ci]` 로 main 에. TASKS 가 「검토」가 아니면 멈춘다. 이미 합쳐졌으면 배포 확인·기록만, `--no-merge`·`--no-record` 로 끈다. 끝에는 `sent.log`·`drafts` 로 스킬 사용 여부를 찾아, 스킬로 맡긴 일이면 해당 경로를 넣은 `drafts <이름> --text "…"` 요령 남기기 안내를, 스킬 없이 맡긴 일이면 `skills/<새 이름>/SKILL.md` 제안을 한 줄로 출력한다(실제 전송 안 함).
 7. 선생님께: 만든 것 · 시험 결과 · 할 일(실기기 확인) 짧게.
 
 ## 상위(선생님·Claude Code)

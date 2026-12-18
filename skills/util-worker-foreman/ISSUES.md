@@ -54,7 +54,7 @@
 - → 노하우: `KNOWHOW.md` §2 표(`send`·`drafts` 줄)
 
 ### ISSUE-053: 작업자 '잘하는 일' 스킬 — 바쁜 작업자의 요령을 뽑아 다른 작업자에게, 나중엔 목록으로 (2026-12-15, 선생님 아이디어)
-- **상태**: 🔵 진행 중(아이디어 — 아직 만들지 않음)
+- **상태**: 🟡 저장소 길 + 요령 붙이기(12-18 밤, 안티그래비티) — 남음: 계정 길(T129)
 - **선생님 말씀**: "한 명한테 맡기는 그런 스킬로? 그 기능 업그레이드하며 이걸 잘하는 애들도 있지만 걔네들이 바쁠 때 걔네들의 스킬만 뽑아와서 맡기는 것도 좋겠다. 추후에는 특화된 자신의 잘하는 일을 스킬화하고 그런 스킬들을 목록화해서 우리가 맡기기 좋게 하는 것도 좋겠고."
 - **지금**: `pick` 은 대화 제목 낱말로 '해 본 계정'만 찾는다(경험 1: '수행평가 HTML 제작…'). 그 계정이 바쁘면(5시간 안) 경험 없는 계정에 맡기고, 그 계정은 처음부터 다시 배운다.
 - **할 일(안)**:
@@ -65,6 +65,7 @@
   - **저장소 길**(my-skills TASKS T128): 그룹 저장소의 `skills/<이름>/`(HomePage 는 이미 `skills/unit-test-html-builder-light` 등 사본이 있음)에 '작업자 스킬'을 두고 목록 한 장 → `drafts --new` 글이 일 종류에 맞는 스킬 경로를 붙임. 웹 작업자는 저장소를 읽으니 계정마다 올릴 필요 없음.
   - **계정 길**(T129): claude.ai 설정 > 플러그인 > Skills 의 ⋯ > [다운로드](zip)·[새 버전 업로드]를 크롬 프로필 매니저 계정들에 나눠 줌 — 원본 계정에서 받아 다른 작업자 계정에 올리기. 대화가 시작부터 그 스킬을 씀(저장소 길보다 토큰이 적게 듦).
 - **12-17 저장소 길 만듦(T128, claude-web-178)**: `foreman.py skills <그룹>`(그 저장소 `skills/*/SKILL.md` 앞머리 name·description 한 장, origin/main 우선·못 읽으면 작업 폴더), 새 대화 칸의 `- 스킬: skills/<이름>` 줄(`drafts <이름> --new --skill skills/<이름>`)을 `send` 가 글 맨 앞 "먼저 저장소의 `skills/<이름>/SKILL.md` 를 읽고…" 한 줄로 붙임(sent.log 에도 같은 글), `finish` 끝에 "배운 요령을 그 스킬 파일에 덧붙이라고 전하기" 한 줄(저장소에 `skills/*/SKILL.md` 가 있을 때만). 스킬이 없는 그룹·`스킬:` 줄이 없는 칸은 예전과 같음. 시험 12개 추가(가짜 저장소·가짜 현황판). 남음: 계정 길(T129), 일 종류별 요령 모음·`pick` 이 요령 붙이기(위 1·2번), 진짜 매니저로 `send` 확인은 교사 PC. `test_foreman.py` 의 `test_wait_returns_when_a_sent_worker_finishes_and_not_twice`·`test_send_sends_teacher_decision_before_new_chat_and_defers_new_chat` 는 main 에서도 실패(가짜 함수 인자 개수 `lambda() takes 1 positional argument but 2 were given`) — 이 일과 무관, 원인 확인 필요
+- **12-18 요령 붙이기**: ① `pick` — 경험 점수 최고 계정이 ✅ 가 아니면(⏳·🔄·⏸) 맡길 수 있는 최선 계정 + `"이 일은 <계정> 이 해 봤음(대화 '<제목 28자>') — 지금 <상태>"` + `repo_skills` 로 낱말 일치 스킬 최대 2개의 `drafts <추천> --new --skill … --subject "…"` 명령(없으면 '해 본 계정·대화 제목' 넣기 안내). ② `skills <그룹>` — `sent.log`(`먼저 저장소의 skills/<이름>/SKILL.md`·`스킬:`)의 성공 기록에서 스킬별 최근 써 본 작업자 최대 3명(`· 써 본 작업자: 이름(MM-DD)`). ③ `finish` — `drafts.md`·`sent.log` 로 그 작업자(가능하면 작업 번호 일치)의 마지막 칸 스킬을 찾아, 스킬로 맡긴 일이면 해당 경로가 든 `drafts <이름> --text "…"` 안내 한 줄, 스킬 없이 맡긴 일이면 `skills/<새 이름>/SKILL.md` 생성 제안 한 줄(보내지 않고 안내만). 시험 3개 추가(`test_handoff.py` 2, `test_foreman.py` 1 — `pytest -q` 120 passed).
 - **첫 사례**: HomePage T123(학생 자기소개 설문 페이지, 수행평가 HTML 과 같은 방식)을 167 에 `pick`→`drafts --new`→`send` 로 맡김(12-15). 끝나면 1번을 이 일로 시험.
 - → 노하우: `KNOWHOW.md` §3(역할 추천·👀 함께 일)
 - **관련 파일**: `handoff.py`(`pick`·`finish`), `foreman.py`(`knowhow`)

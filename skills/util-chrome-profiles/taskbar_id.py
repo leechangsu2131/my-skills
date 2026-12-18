@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 from pathlib import Path
 
@@ -40,12 +41,32 @@ def make_icon(path: Path, letter: str = LETTER, color: str = COLOR):
     p.setFont(font)
     p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, letter)
     p.end()
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        pm.save(str(path), "ICO")
-    except Exception:
-        pass
+    save_icon_file(path, pm)
     return QIcon(pm)
+
+
+def save_icon_file(path: Path, pm) -> bool:
+    """그림이 같으면 안 쓰고, 다르면 임시 파일에 다 쓴 뒤 한 번에 바꿔 넣는다.
+    창이 묶일 때마다 같은 .ico 를 다시 쓰면 탐색기가 쓰는 도중의 파일을 읽어 흰 문서 아이콘이 됨(ISSUE-148)."""
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    try:
+        data = QByteArray()
+        buf = QBuffer(data)
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        pm.save(buf, "ICO")
+        buf.close()
+        raw = bytes(data)
+        if not raw:
+            return False
+        if path.is_file() and path.read_bytes() == raw:
+            return False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(raw)
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        return False
 
 
 def mark_window(hwnd: int, script: str | Path, icon_path: Path, name: str = NAME, app_id: str = APP_ID) -> bool:

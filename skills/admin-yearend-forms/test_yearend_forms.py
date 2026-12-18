@@ -94,3 +94,14 @@ def test_counsel_count_rules():
     assert [x["날짜"] for x in s["목록"]] == ["2026-03-25", "2026-04-03", "2026-05-10", "2026-11-05"]
     assert s["뺀것"] == {"학생직접제출": 1, "수업관찰": 1, "부모님제공(종이)": 1}
     assert cc.summarize(rows, *cc.school_year(dt.date(2027, 3, 1)), target=1)["합계"] == 2   # 학부모가 목표보다 많으면 학생은 0
+
+
+def test_class_assign_snake_and_plan():
+    import class_assign as ca
+    assert ca.snake(9, 3) == [0, 1, 2, 2, 1, 0, 0, 1, 2]          # 계획서 예: 1→2→3→3→2→1→1→2→3
+    assert ca.snake(4, 3, start=1) == [1, 2, 2, 1]
+    assert ca.yymmdd("2017.05.03.") == 170503
+    st = [{"번호": i + 1, "성명": f"학생{i}", "생년월일": 170101 + i, "성별": "남" if i % 2 else "여"} for i in range(6)]
+    out = ca.plan(st, 3, 0, {"학생0": {"반": "C", "비고": "전출 예정"}})
+    assert [s["반"] for s in out if s["성별"] == "남"] == ["A", "B", "C"]
+    assert out[0]["반"] == "C" and out[0]["손으로"] and out[0]["비고"] == "전출 예정"

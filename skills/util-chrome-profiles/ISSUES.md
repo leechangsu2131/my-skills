@@ -19,10 +19,15 @@
 - **관련 파일**: `chrome_profiles.py`(`find_saved_project_id`·`pick_project`·`reach_project`·`run_replace_instructions`·`save_project_id`·`remember_claude`), `test_saved_instructions.py`
 
 ### ISSUE-148: 작업표시줄 그룹 단추에 Edge 도 · 포트로 연 자동화 크롬은 '기타 브라우저 창' 단추 하나로 (2026-12-19, 선생님 "홈페이지 크롬그룹 작업표시줄 아이콘이 어제는 흰것만 나왔는데 지금은 괜찮음. 엣지는 그 그룹에 안들어감 넣어주면 좋겠음 안되면 엣지끼리라도. 포트로 열린 크롬은 따로 기타브라우저창")
-- **상태**: 📌 지시서 준비 — 묶음 B(순서표 14), 안티그래비티
-- **지금**: ISSUE-126 (가) `attach_taskbar_group` 이 `edge:` 키·기타 창(`@앱ID`)은 건너뜀. 그룹 단추 아이콘은 12-19 정상(어제 흰 것만 → 지금 괜찮음).
-- **안**: Edge 그룹 프로필 창도 같은 `MySkills.Group.<n>` — 실제로 Chrome 단추와 한 단추로 안 묶이면 `MySkills.Group.<n>.Edge`(Edge 끼리, 이름 `<그룹> (Edge)`). 9223·9224 등 다른 데이터 폴더 Chrome(트리 '기타 브라우저 창')은 `MySkills.Other` 하나(회색 '기'). 끌 때·종료 때 원래 ID 복원은 그대로. 곁일: ISSUE-076 Edge 어두운 모드 남은 것.
-- **관련 파일**: `chrome_profiles.py`(`attach_taskbar_group`·`toggle_taskbar_grouping`), `taskbar_id.py`, `test_chrome_profiles_ui.py`
+- **상태**: 🟡 코드·단위 시험 끝 — 실제 작업표시줄 확인 남음
+- **한 것(12-19, 안티그래비티)**:
+  1. `taskbar_id.py`: `mark_group(..., app_id=None)` 선택 인자 추가, `mark_other(hwnd, icon_path)`(`MySkills.Other`·`기타 브라우저 창`·다시 켜기 명령 빈값 `""`·ID 마지막, `remember_app_id` 재사용) 및 `OTHER_APP_ID`/`OTHER_NAME`/`OTHER_LETTER`/`OTHER_COLOR` 추가.
+  2. `chrome_profiles.py`: `attach_taskbar_group` 가 `edge:` 그룹 프로필도 묶도록 확장(`QSettings ChromeProfilesTaskbarGroups` `edge_mode`: `"same"` 기본 `MySkills.Group.<n>`·명령은 첫 Chrome 없으면 첫 Edge / `"edge"` `MySkills.Group.<n>.Edge`·`<그룹> (Edge)`·명령은 첫 Edge; `group_profile_keys` 로 이 PC 실제 프로필 키 기준 계산). 기타 창(`folder=None`, 키 `@…`)은 `group_icons/other.ico`(회색 `#808080` `'기'`) + `mark_other`. 원래 ID 없는 `MySkills.*`·제외(`is_claude_excluded`)·미분류·그룹 없음은 건너뜀.
+  3. 설정 줄 `작업표시줄에서 그룹별로 묶기` 옆에 선택 상자 `Edge: 같은 단추 / Edge: Edge 끼리`(`guard_wheel`, 바꾸면 열린 창 즉시 재적용). `toggle_taskbar_grouping(False)`·`closeEvent` 는 기존 `restore_window` 로 Chrome·Edge·기타 창 모두 복원, `window_aumid` 는 보관 속성(`MySkills.OrigAppId`) 우선이라 재시작 뒤에도 기타 창 키가 `@MySkills.Other` 가 아니라 원래 앱 ID 유지.
+- **시험**: `test_chrome_profiles_ui.py` 에 `test_taskbar_id_mark_group_and_mark_other`·`test_taskbar_grouping_edge_modes_other_skips_and_restore` 추가(모의 `taskbar_id`·`propsys`·인메모리 QSettings, 실제 Win32·레지스트리 미접촉). `pytest -q skills/util-chrome-profiles/test_chrome_profiles_ui.py -k taskbar` → `2 passed`. 전체 `pytest -q skills/util-chrome-profiles`(수정 전) `403 passed / 5 failed`(선행 실패: `test_chatgpt_web.py` 3건 `PIL` 없음, `test_task_done.py` 1건 메뉴 문구 불일치; 수정한 taskbar 1건은 재실행 통과).
+- **남은 것(👀)**: 실제 작업표시줄에서 Chrome+Edge 가 `same` 모드로 한 단추로 묶이는지, 안 묶이면 `Edge: Edge 끼리` 로 따로 묶이는지, 9223·9224 자동화 창이 회색 `'기'` `기타 브라우저 창` 한 단추로 모이는지, 매니저 끄기·재시작 뒤 원래 ID·기타 창 키가 유지되는지 확인. 곁일: ISSUE-076 Edge 어두운 모드 남은 것.
+- → 노하우: KNOWHOW.md §5 — 작업표시줄 그룹 묶기(Edge same/edge·기타 창)
+- **관련 파일**: `chrome_profiles.py`(`attach_taskbar_group`·`taskbar_edge_mode`·`on_taskbar_edge_mode_changed`·`toggle_taskbar_grouping`), `taskbar_id.py`, `test_chrome_profiles_ui.py`
 
 ### ISSUE-149: 🔵 진행 중에 남은 옛 항목(001~108) 정리 (2026-12-19, 총괄 — 선생님 '할 일 목록 확인' 때)
 - **상태**: 📌 안티그래비티 — 문서만

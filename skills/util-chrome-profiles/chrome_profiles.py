@@ -10349,10 +10349,8 @@ class Manager(QMainWindow):
                 project = req.get("project")
                 explicit_ambiguous = False
                 sid = self.sid(self.windows[hwnd]["key"])
-                pinned = self.group_project_of(sid, group)
-                if pinned:
-                    project = pinned[1]
-                elif project:
+                why = ""
+                if project:   # 총괄이 지정한 프로젝트가 그룹 고정보다 먼저(ISSUE-110 '보고서 작성')
                     _picked, why = find_saved_project(
                         self.cfg.get("project_ids", {}).get(sid, {}), project)
                     explicit_ambiguous = not _picked and ("여럿" in why or "여러" in why)
@@ -10716,12 +10714,15 @@ class Manager(QMainWindow):
         if pinned:
             return pinned[1], ""
         name = clean_project_title(self.cfg.get("group_prompts", {}).get(group, {}).get("project_name", ""))
-        saved, why = find_saved_project(self.cfg.get("project_ids", {}).get(sid, {}), name)
+        saved_map = self.cfg.get("project_ids", {}).get(sid, {})
+        saved, why = find_saved_project(saved_map, name)
         if saved:
             return saved[0], ""
         if "여럿" in why or "여러" in why:
             return None, why
-        return name, ""
+        # 그룹 이름이 그 계정에 없으면 그 계정이 일하던 프로젝트(ISSUE-095)
+        return chat_watch.work_project(self.cfg.get("chat_history", {}).get(sid), self.cfg.get("last_chat_urls", {}).get(sid),
+                                       name, list(saved_map)) or name, ""
 
     def run_assign(self, hwnd: int, group: str, item_key: str, title: str, message: str, send: bool,
                    project: str | None = None, files: list[str] | None = None) -> None:
@@ -15038,7 +15039,32 @@ class Manager(QMainWindow):
         pinned = self.group_project_of(sid, group)
         if pinned:
             return (pinned[1], pinned[0]), ""
-        return find_saved_project(self.cfg.get("project_ids", {}).get(sid, {}), "")
+        saved_map = self.cfg.get("project_ids", {}).get(sid, {})
+        result, why = find_saved_project(saved_map, "")
+        if result or not ("여럿" in why or "여러" in why):
+            return result, why
+        # 여는 것만 하는 길이라 건너뛰지 않고 그룹 이름 → 그 계정이 일하던 프로젝트 순으로(ISSUE-095·147)
+        name = clean_project_title(self.cfg.get("group_prompts", {}).get(group, {}).get("project_name", ""))
+        for candidate in (name, chat_watch.work_project(self.cfg.get("chat_history", {}).get(sid),
+                                                       self.cfg.get("last_chat_urls", {}).get(sid), "",
+                                                       list(saved_map))):
+            if candidate:
+                found, _ = find_saved_project(saved_map, candidate)
+                if found:
+                    return found, ""
+        return None, why
+
+    def pin_for(self, sid: str, group: str | None, name: str = "") -> tuple[str, str] | None:
+        """그룹 고정 프로젝트를 쓸지: 이름이 없거나, 그룹 프로젝트 이름·고정 이름과 같을 때만.
+        다른 이름을 직접 주면(총괄 지정·선생님 입력) 그 이름이 먼저."""
+        pinned = self.group_project_of(sid, group) if sid and group else None
+        if not pinned:
+            return None
+        want = _project_name_key(name)
+        if not want:
+            return pinned
+        group_name = (self.cfg.get("group_prompts", {}).get(group, {}) or {}).get("project_name", "")
+        return pinned if want in (_project_name_key(group_name), _project_name_key(pinned[1])) else None
 
     def pin_group_project(self, key_or_sid: str, group: str, title: str, project_id: str) -> bool:
         sid = self.sid(key_or_sid) if key_or_sid in self.profile_info else key_or_sid
@@ -15174,7 +15200,7 @@ class Manager(QMainWindow):
         st = self.windows.get(hwnd)
         sid = self.sid(st["key"]) if st else ""
         saved_map = self.cfg.get("project_ids", {}).get(sid, {}) if sid else {}
-        fixed = self.group_project_of(sid, group) if sid and group else None
+        fixed = self.pin_for(sid, group, name)
         wanted = clean_project_title(name)
         selected = (fixed[1], fixed[0]) if fixed else None
         if not selected and not wanted and "claude.ai/project/" in url and not force_list:

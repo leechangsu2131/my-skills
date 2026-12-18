@@ -4312,3 +4312,135 @@ def test_group_profile_keys_and_tree_group_menu_open_close(qapp, tmp_path, monke
     finally:
         mgr.close()
 
+
+def test_latest_work_refs_and_ask_sentence():
+    # 나온 순서(중복 없이 최대 3개): PR #293 → '#293', '#294', 'ISSUE-017'
+    reply_178 = (
+        "남의 PR #293 검토, #294 올림. util-ai-delegate 점검까지 했습니다.\n"
+        "선생님 결정이 필요한 것은 하나입니다. accounts --refresh 가 손으로 건 "
+        "안티그래비티 pause 를 풀어 버리는데, 이게 의도한 동작인지 알려 주세요(util-ai-delegate ISSUE-017)."
+    )
+    assert cp.latest_work_refs(reply_178) == ["#293", "#294", "ISSUE-017"]
+    assert cp.latest_work_refs("MR !80 검토 후 T129 작업 시작, T129 재확인") == ["MR !80", "T129"]
+    assert cp.latest_work_refs("T128 끝내고 PR #293, #294, ISSUE-017 진행") == ["#293", "#294", "ISSUE-017"]
+    assert cp.latest_work_refs("색상 #5e9de6 와 시각 2026-12-18T20:10 은 번호 아님") == []
+    assert cp.latest_work_refs("일반 안내 문장만 있습니다.") == []
+
+    ask = cp.extract_ask_sentence(reply_178)
+    assert ask.startswith("accounts --refresh 가 손으로 건 안티그래비티 pause 를 풀어 버리는데, 이게 의도한 동작인지 알려 주세요")
+    assert len(ask) <= 80
+    assert cp.extract_ask_sentence("모든 작업이 끝났습니다.") == ""
+
+
+def test_work_column_and_card_follow_latest_work_and_ask_text(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {
+            951: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome",
+                  "item": QListWidgetItem(), "watch": False, "last_change": 0.0,
+                  "alerted": False, "last_read": 0.0, "chat_url": "https://claude.ai/chat/c178"},
+        }
+        monkeypatch.setattr(cp, "win_title", lambda _h: "PR289 검토 · T128 GitHub 레포지토리 충돌 확인 - Claude")
+        item = next(it for it in mgr.profile_items() if it.data(0, cp.ROLE) == "Profile 1")
+
+        # 1) 제목 번호와 최근 답 번호가 같으면 그대로
+        mgr.replies[951] = {
+            "status": "끝남",
+            "chat": {"messages": [{"who": "Claude", "text": "PR #289 검토 완료했습니다."}], "streaming": False},
+            "seen": time.time(), "sleeping": False, "still_since": time.time(),
+        }
+        text, tip, _ = mgr.worker_column(item)
+        assert "PR289 검토 · T128 GitHub 레포지토리 충돌 확인" in text
+        assert "처음 일:" not in tip
+        card = mgr.dashboard_card("Profile 1", datetime.now(), [])
+        assert card["chat_title"] == "PR289 검토 · T128 GitHub 레포지토리 충돌 확인"
+        assert card["ask_text"] == ""
+
+        # 2) 다른 일로 넘어가 질문으로 끝나면 최근 번호 중심 + 풍선 '물음:'(둘째 줄)·'처음 일:' + ask_text
+        reply_178 = (
+            "남의 PR #293 검토, #294 올림.\n"
+            "선생님 결정이 필요한 것은 하나입니다. accounts --refresh 가 손으로 건 "
+            "안티그래비티 pause 를 풀어 버리는데, 이게 의도한 동작인지 알려 주세요(util-ai-delegate ISSUE-017)."
+        )
+        mgr.replies[951] = {
+            "status": "내 답 필요",
+            "chat": {"messages": [{"who": "Claude", "text": reply_178}], "streaming": False},
+            "seen": time.time(), "sleeping": False, "still_since": time.time(),
+        }
+        mgr.refresh_work(time.time())
+        work_txt = item.text(cp.WORK_COL)
+        work_tip = item.toolTip(cp.WORK_COL)
+        assert "#293 검토 · #294 · ISSUE-017" in work_txt
+        assert "PR289" not in work_txt
+        assert work_tip.splitlines()[1].startswith("물음: accounts --refresh")
+        assert "처음 일: PR289 검토 · T128 GitHub 레포지토리 충돌 확인" in work_tip
+
+        card2 = mgr.dashboard_card("Profile 1", datetime.now(), [])
+        assert card2["kind"] == "ask" and card2["kind_note"] == "질문으로 끝남"
+        assert card2["chat_title"] == "#293 검토 · #294 · ISSUE-017"
+        assert card2["first_title"] == "PR289 검토 · T128 GitHub 레포지토리 충돌 확인"
+        assert card2["ask_text"].startswith("accounts --refresh") and len(card2["ask_text"]) <= 80
+    finally:
+        mgr.close()
+
+
+def test_auto_retitle_on_work_change_legacy_true_manual_and_cooldown(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        now_t = [1000.0]
+        monkeypatch.setattr(cp.time, "time", lambda: now_t[0])
+        monkeypatch.setattr(mgr, "save", lambda *_a, **_kw: None)
+        deferred = []
+        monkeypatch.setattr(mgr, "when_idle", lambda _h, fn: deferred.append(fn))
+
+        url_legacy = "https://claude.ai/chat/legacy178"
+        url_manual = "https://claude.ai/chat/manual178"
+        mgr.windows = {
+            21: {"key": "Profile 1", "folder": "Profile 1", "chat_url": url_legacy},
+            22: {"key": "Profile 2", "folder": "Profile 2", "chat_url": url_manual},
+        }
+        monkeypatch.setattr(mgr, "notify", lambda *_a, **_kw: None)
+        mgr.cfg["auto_task_title"] = True
+        mgr.cfg["auto_title_done"] = {url_legacy: True}   # 옛 True 값 = 번호 모름
+        mgr.cfg["manual_title_chats"] = {url_manual: True}
+
+        titles = {
+            21: "PR289 검토 · T128 GitHub 레포지토리 충돌 확인 - Claude",
+            22: "PR289 직접 정한 제목 - Claude",
+        }
+        monkeypatch.setattr(cp, "win_title", lambda h: titles.get(h, ""))
+
+        # 같은 번호(#289)면 다시 바꾸지 않고 번호 문자열로 정규화
+        mgr.maybe_auto_task_title(21, {"messages": [{"who": "Claude", "text": "PR #289 확인 중"}]})
+        assert len(deferred) == 0
+        assert isinstance(mgr.cfg["auto_title_done"][url_legacy], str)
+
+        # 옛 True 값도 번호가 바뀌면 한 번 다시 바꿈
+        mgr.cfg["auto_title_done"][url_legacy] = True
+        renamed = []
+        monkeypatch.setattr(cp, "run_in_claude_tab", lambda h, fn, **_kw: fn())
+        monkeypatch.setattr(cp, "page_url", lambda h: url_legacy if h == 21 else url_manual)
+        monkeypatch.setattr(cp, "rename_claude_chat", lambda h, t: renamed.append((h, t)) or (True, ""))
+        mgr.maybe_auto_task_title(21, {"messages": [{"who": "Claude", "text": "PR #293 검토, #294 올림, ISSUE-017"}]})
+        assert len(deferred) == 1
+        deferred[-1]()
+        assert renamed == [(21, "#293 검토 · #294 · ISSUE-017")]
+        assert mgr.cfg["auto_title_done"][url_legacy] == "#293 · #294 · ISSUE-017"
+
+        # 10분 안에는 번호가 또 바뀌어도 두 번 안 함
+        now_t[0] += 300
+        mgr.maybe_auto_task_title(21, {"messages": [{"who": "Claude", "text": "T130 새 일"}]})
+        assert len(deferred) == 1
+
+        # 10분 지나면 다시 바꿈
+        now_t[0] += 301
+        mgr.maybe_auto_task_title(21, {"messages": [{"who": "Claude", "text": "T130 새 일"}]})
+        assert len(deferred) == 2
+
+        # 손으로 바꾼 제목(manual_title_chats)은 절대 안 건드림
+        mgr.maybe_auto_task_title(22, {"messages": [{"who": "Claude", "text": "PR #293 검토, #294 올림"}]})
+        assert len(deferred) == 2
+    finally:
+        mgr.close()
+
+

@@ -9,6 +9,21 @@
 
 ## 🔵 진행 중
 
+### ISSUE-144: 크롬 프로필 매니저 ↔ VS Code 오가는 단축키 (2026-12-18, 선생님 "크롬프로필과 vscode의 단축키도 있으면 좋겠다 … 오른쪽 컨트롤 시프트 ~ 과 컨트롤 시프트 탭은 어떤가")
+- **상태**: 🟡 코드·시험 끝 — 선생님 실제 단축키 확인 대기
+- **정한 것**:
+  - **기본 단축키 `RCtrl+Shift+` (`오른쪽 Ctrl + Shift + ~`)** 하나로 오감. 매니저가 맨 앞이면 가장 최근에 쓴 VS Code(`Code.exe`, Z 순서 첫 번째, 최소화면 되살림) 창을 앞으로, 아니면 매니저를 앞으로(`showNormal`·`raise_`·`activateWindow`·`activate`).
+  - **`Ctrl+Shift+Tab` 은 쓰지 않음**: Chrome·VS Code 모두 '이전 탭' 단축키라 전역으로 가로채면 두 프로그램에서 탭 이동이 막힘. 왼쪽 `Ctrl+Shift+\`` 도 VS Code '새 터미널' 단축키라 **오른쪽 Ctrl** 일 때만 가로챔.
+  - 설정 `hotkeys["app_switch"]`(기본 `"RCtrl+Shift+\`"`): 빈 값이면 끔, `RCtrl` 이 아닌 일반 조합(예: `"Ctrl+Alt+Q"`)을 적으면 기존 `RegisterHotKey` 길로 등록.
+- **한 일**:
+  - `chrome_profiles.py`: `DEFAULT_HOTKEYS["app_switch"]`, `HOTKEY_IDS["app_switch"]`, `parse_hotkey` 백틱/물결(`VK_OEM_3`) 지원, 순수 판정 `is_app_switch_key(vk, rctrl, shift, alt)`·`is_rctrl_app_switch_hotkey`, 저수준 키보드 훅(`SetWindowsHookExW(WH_KEYBOARD_LL)` — `VK_OEM_3` 눌림 + `GetKeyState(VK_RCONTROL)` + Shift + Alt 안 눌림일 때만 1 반환으로 삼키고 `QTimer.singleShot(0, switch_app_focus)` 예약, 나머지 키는 즉시 `CallNextHookEx`, 끌 때·`closeEvent` 에 `UnhookWindowsHookEx`), `vscode_windows()`·`recent_vscode_window()`·`switch_app_focus()`(VS Code 없으면 상태 표시줄 안내)·`show_manager()` 구현.
+  - `conftest.py`: `offscreen` 시험에서 실제 저수준 훅이 걸리지 않게 `_install_keyboard_hook`·`_uninstall_keyboard_hook` 자동 대역.
+  - `side_bar.py`·`SKILL.md`: `HOTKEY_LABELS`·`hotkey_sheet_lines`(Alt 안내 표)와 단축키 표에 `오른쪽 Ctrl+Shift+\` — 매니저 ↔ VS Code` 추가.
+- **시험**: `test_app_switch.py` 5 passed(`is_app_switch_key` 5경우, 훅 콜백 비대상 키 즉시 통과·삼킴, Z 순서 VS Code 선택·상태 표시줄 안내·매니저 보이기, 빈 값/`Ctrl+Alt+Q`/`UnhookWindowsHookEx`, `hotkey_sheet_lines`), `test_side_bar.py` 18 passed, `test_window_slots.py` 7 passed, `test_code_run.py` 10 passed(`offscreen`, 실제 훅·창 미실행).
+- **총괄 검토(12-18)**: 훅 안에서 `GetKeyState` 는 다른 프로그램이 앞일 때 낡은 값을 줌 → `GetAsyncKeyState`. 누르고 있으면 자동 반복 keydown 으로 창이 번갈아 튐 → 뗄 때까지 한 번만(반복·keyup 삼킴). 시험 5·6단계 추가.
+- **→ 노하우**: `KNOWHOW.md` §5 단축키 줄에 합침.
+- **관련 파일**: `chrome_profiles.py`, `side_bar.py`, `conftest.py`, `test_app_switch.py`, `SKILL.md`
+
 ### ISSUE-142: '작업' 탭에서 할 일 없는 계정에게 시키기 — 아무나·골라서, 없으면 미분류 계정을 준비해서 (2026-12-18, 선생님 "추후에 할일 별로 보기에서 우클릭해서 대기계정에게시키기-골라서 혹은 아무나 - 메뉴가 되고 그러면 같은 그룹의 할일 없는 계정에게 그 일을 시키면 좋겠다. 혹은 미분류된 계정에게 그그룹에 프로젝트 만들고 지침복붙해넣고 알맞은 커넥터 연결시키는 것까지 해서 자동화해서 시키는 것도 좋겠고")
 - **상태**: 🟡 1단계 코드(12-18 밤, 안티그래비티) — 선생님 실제 확인 · 2단계(미분류 준비)는 ISSUE-124 실제 실행 뒤
 - **지금**: 작업 탭 '❗ 안 잡음' 줄 우클릭 `맡기기…`(`assign_task_row`→`assign_item`→`AssignDialog`)는 그 그룹의 **열린** claude 창(`assign_windows`)에만 맡김. 닫혀 있거나 일이 끝나 쉬는 계정은 고를 수 없고, '누가 비었나'는 사람이 판단.

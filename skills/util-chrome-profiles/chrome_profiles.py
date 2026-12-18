@@ -178,21 +178,24 @@ _exe_name_cache: dict[int, str] = {}
 COLD_START_WAIT = 15   # 꺼진 브라우저를 켤 때 첫 창을 기다리는 최대 초(ISSUE-091)
 
 
+def _pid_exe_name(pid: int) -> str:
+    if pid not in _exe_name_cache:
+        try:
+            handle = win32api.OpenProcess(win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            try:
+                _exe_name_cache[pid] = os.path.basename(win32process.GetModuleFileNameEx(handle, 0)).lower()
+            finally:
+                win32api.CloseHandle(handle)
+        except Exception:
+            _exe_name_cache[pid] = ""
+    return _exe_name_cache[pid]
+
+
 def browser_has_window(exe: str) -> bool:
     """그 브라우저(chrome.exe·msedge.exe)의 보이는 창이 하나라도 있나 — 꺼진 브라우저를 처음 켤 때(ISSUE-091)."""
     want = os.path.basename(str(exe)).lower()
     for hwnd in chrome_windows():
-        pid = win32process.GetWindowThreadProcessId(hwnd)[1]
-        if pid not in _exe_name_cache:
-            try:
-                handle = win32api.OpenProcess(win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-                try:
-                    _exe_name_cache[pid] = os.path.basename(win32process.GetModuleFileNameEx(handle, 0)).lower()
-                finally:
-                    win32api.CloseHandle(handle)
-            except Exception:
-                _exe_name_cache[pid] = ""
-        if _exe_name_cache[pid] == want:
+        if _pid_exe_name(win32process.GetWindowThreadProcessId(hwnd)[1]) == want:
             return True
     return False
 
@@ -227,6 +230,36 @@ def chrome_windows() -> list[int]:
 
     win32gui.EnumWindows(callback, None)
     return found
+
+
+def vscode_windows() -> list[int]:
+    """보이는 VS Code(Code.exe) 최상위 창을 Z 순서(가장 최근 사용 순)로 돌려준다."""
+    found: list[int] = []
+
+    def callback(hwnd, _):
+        try:
+            if (win32gui.IsWindowVisible(hwnd)
+                    and win32gui.GetClassName(hwnd) == "Chrome_WidgetWin_1"
+                    and win32gui.GetWindowText(hwnd)
+                    and not win32gui.GetWindow(hwnd, win32con.GW_OWNER)):
+                pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+                if _pid_exe_name(pid) == "code.exe":
+                    found.append(hwnd)
+        except Exception:
+            pass
+        return True
+
+    try:
+        win32gui.EnumWindows(callback, None)
+    except Exception:
+        pass
+    return found
+
+
+def recent_vscode_window(windows: list[int] | None = None) -> int | None:
+    """가장 최근에 쓴 VS Code 창(Z 순서 첫 번째). 없으면 None."""
+    items = vscode_windows() if windows is None else list(windows)
+    return items[0] if items else None
 
 
 def win_title(hwnd: int) -> str:
@@ -3714,10 +3747,97 @@ def parse_hotkey(text: str) -> tuple[int, int]:
     bits = 0x4000  # MOD_NOREPEAT
     for m in mods:
         bits |= mod_bits[m]
-    vk = SPECIAL_KEYS.get(key) or (ord(key.upper()) if len(key) == 1 and key.isascii() and key.isalnum() else None)
+    oem_keys = {"`": VK_OEM_3, "~": VK_OEM_3, "oem_3": VK_OEM_3}
+    vk = SPECIAL_KEYS.get(key) or oem_keys.get(key) or (ord(key.upper()) if len(key) == 1 and key.isascii() and key.isalnum() else None)
     if not vk:
         raise ValueError(text)
     return bits, vk
+
+
+WH_KEYBOARD_LL = 13
+WM_KEYDOWN = 0x0100
+WM_SYSKEYDOWN = 0x0104
+VK_SHIFT = 0x10
+VK_MENU = 0x12
+VK_RCONTROL = 0xA3
+VK_OEM_3 = 0xC0
+LLKHF_ALTDOWN = 0x20
+
+
+class _KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("vkCode", ctypes.wintypes.DWORD),
+        ("scanCode", ctypes.wintypes.DWORD),
+        ("flags", ctypes.wintypes.DWORD),
+        ("time", ctypes.wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+_HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, ctypes.wintypes.WPARAM, ctypes.wintypes.LPARAM)
+try:
+    _user32.SetWindowsHookExW.argtypes = [ctypes.c_int, _HOOKPROC, ctypes.c_void_p, ctypes.wintypes.DWORD]
+    _user32.SetWindowsHookExW.restype = ctypes.c_void_p
+    _user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.wintypes.WPARAM, ctypes.wintypes.LPARAM]
+    _user32.CallNextHookEx.restype = ctypes.c_ssize_t
+    _user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+    _user32.UnhookWindowsHookEx.restype = ctypes.wintypes.BOOL
+    _user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    _user32.GetAsyncKeyState.restype = ctypes.c_short
+except AttributeError:
+    pass
+
+
+def is_app_switch_key(vk: int, rctrl: bool, shift: bool, alt: bool) -> bool:
+    """오른쪽 Ctrl+Shift+` 인지 판별(순수 함수, ISSUE-144). 왼쪽 Ctrl·Tab·Alt 동시 입력은 거짓."""
+    return bool(vk == VK_OEM_3 and rctrl and shift and not alt)
+
+
+def is_rctrl_app_switch_hotkey(text: str) -> bool:
+    """'RCtrl+Shift+`' 처럼 오른쪽 Ctrl 기반 저수준 훅을 쓸 단축키인지."""
+    parts = [p.strip().lower() for p in str(text or "").split("+") if p.strip()]
+    if len(parts) < 2:
+        return False
+    *mods, key = parts
+    return set(mods) == {"rctrl", "shift"} and key in ("`", "~", "oem_3")
+
+
+def _make_app_switch_hook_proc(on_trigger, key_down=None):
+    # 저수준 훅은 다른 프로그램이 앞일 때 불리므로 GetKeyState(이 스레드 기준, 낡음) 대신 GetAsyncKeyState.
+    # 누르고 있으면 자동 반복으로 keydown 이 계속 와 창이 번갈아 튀므로, 뗄 때까지 한 번만(반복은 삼킴).
+    held = {"down": False}
+
+    def _key(vk: int) -> bool:
+        return bool((key_down or _user32.GetAsyncKeyState)(vk) & 0x8000)
+
+    def _proc(n_code: int, w_param: int, l_param: int) -> int:
+        if n_code >= 0:
+            kb = _KBDLLHOOKSTRUCT.from_address(l_param)
+            if kb.vkCode == VK_OEM_3:
+                if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                    if held["down"]:
+                        return 1
+                    alt = bool((kb.flags & LLKHF_ALTDOWN) or _key(VK_MENU))
+                    if is_app_switch_key(kb.vkCode, _key(VK_RCONTROL), _key(VK_SHIFT), alt):
+                        held["down"] = True
+                        QTimer.singleShot(0, on_trigger)
+                        return 1
+                elif held["down"]:   # 뗌 — 그 keyup 도 삼켜 앞으로 온 창에 ` 가 가지 않게
+                    held["down"] = False
+                    return 1
+        return _user32.CallNextHookEx(None, n_code, w_param, l_param)
+
+    return _HOOKPROC(_proc)
+
+
+def _install_keyboard_hook(proc):
+    return _user32.SetWindowsHookExW(WH_KEYBOARD_LL, proc, None, 0) or None
+
+
+def _uninstall_keyboard_hook(hook) -> bool:
+    if not hook:
+        return False
+    return bool(_user32.UnhookWindowsHookEx(hook))
 
 
 class Popup(QLabel):
@@ -4862,6 +4982,7 @@ DEFAULT_HOTKEYS = {
     "sidebar_next": "Ctrl+Alt+PageDown",
     "sidebar_prev": "Ctrl+Alt+PageUp",
     "code_run": "Ctrl+Alt+R",
+    "app_switch": "RCtrl+Shift+`",
     "slot_0": "Alt+Shift+0",
     **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
 }
@@ -4873,6 +4994,7 @@ HOTKEY_IDS = {
     "sidebar_view": 0xB005,
     "sidebar_next": 0xB006,
     "sidebar_prev": 0xB007,
+    "app_switch": 0xB008,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -6055,6 +6177,8 @@ class Manager(QMainWindow):
             self.side_bar.show()
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.tree_menu)
+        self._app_switch_hook = None
+        self._app_switch_hook_proc = None
         self.register_hotkeys()
         try:
             _uia()
@@ -13571,13 +13695,56 @@ class Manager(QMainWindow):
         else:
             self.open_dashboard()
 
-    # ───── 어디서든 쓰는 단축키(RegisterHotKey) ─────
+    # ───── 어디서든 쓰는 단축키(RegisterHotKey · 저수준 훅) ─────
+    def _uninstall_app_switch_hook(self) -> None:
+        hook = getattr(self, "_app_switch_hook", None)
+        if hook:
+            _uninstall_keyboard_hook(hook)
+        self._app_switch_hook = None
+        self._app_switch_hook_proc = None
+
+    def _install_app_switch_hook(self) -> bool:
+        self._uninstall_app_switch_hook()
+        proc = _make_app_switch_hook_proc(self.switch_app_focus)
+        hook = _install_keyboard_hook(proc)
+        if not hook:
+            return False
+        self._app_switch_hook_proc = proc
+        self._app_switch_hook = hook
+        return True
+
+    def is_manager_foreground(self) -> bool:
+        return not self.isMinimized() and is_foreground_window(int(self.winId()))
+
+    def show_manager(self) -> None:
+        if self.isMinimized() or not self.isVisible():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        activate(int(self.winId()))
+
+    def switch_app_focus(self) -> None:
+        """매니저가 맨 앞이면 가장 최근 VS Code 창으로, 아니면 매니저를 앞으로(ISSUE-144)."""
+        if self.is_manager_foreground():
+            hwnd = recent_vscode_window()
+            if not hwnd:
+                self.statusBar().showMessage("열려 있는 VS Code 창이 없습니다.", 5000)
+                return
+            activate(hwnd)
+            return
+        self.show_manager()
+
     def register_hotkeys(self):
+        self._uninstall_app_switch_hook()
         hwnd = int(self.winId())
         failed = []
         for name, hid in HOTKEY_IDS.items():
             text = str(self.cfg["hotkeys"].get(name) or "").strip()
             if not text:
+                continue
+            if name == "app_switch" and is_rctrl_app_switch_hotkey(text):
+                if not self._install_app_switch_hook():
+                    failed.append(f"{name}={text}")
                 continue
             try:
                 mods, vk = parse_hotkey(text)
@@ -13609,6 +13776,9 @@ class Manager(QMainWindow):
         return st["key"] if st else None
 
     def on_hotkey(self, hid: int):
+        if hid == HOTKEY_IDS["app_switch"]:
+            self.switch_app_focus()
+            return
         if hid in SLOT_HOTKEY_BY_ID:
             window_slots.move_foreground_to_slot(
                 SLOT_HOTKEY_BY_ID[hid],
@@ -15093,6 +15263,7 @@ class Manager(QMainWindow):
             taskbar_id.restore_window(hwnd)
         if self.dashboard:
             self.dashboard.stop()
+        self._uninstall_app_switch_hook()
         for hid in HOTKEY_IDS.values():
             _user32.UnregisterHotKey(int(self.winId()), hid)
         self.popup.hide()

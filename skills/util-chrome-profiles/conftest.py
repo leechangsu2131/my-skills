@@ -21,6 +21,8 @@ def _no_real_automation_log(monkeypatch, tmp_path):
         return
     monkeypatch.setattr(cp, "automation_log", lambda *a, **kw: None)
     monkeypatch.setattr(cp, "browser_main_info", lambda: {})   # 시험마다 실제 브라우저 프로세스를 조회하지 않게
+    monkeypatch.setattr(cp, "_install_keyboard_hook", lambda _proc: 0xBEEF)   # 시험에서 실제 저수준 키보드 훅을 걸지 않게
+    monkeypatch.setattr(cp, "_uninstall_keyboard_hook", lambda _hook: True)
 
 
 @pytest.fixture(scope="session")

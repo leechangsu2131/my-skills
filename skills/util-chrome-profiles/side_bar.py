@@ -146,7 +146,14 @@ HOTKEY_LABELS = {
     "sidebar_next": "다음 그룹 / 한 화면 아래",
     "sidebar_prev": "이전 그룹 / 한 화면 위",
     "code_run": "마지막 답 코드 블록 실행",
+    "app_switch": "매니저 ↔ VS Code",
 }
+
+
+def _display_hotkey(key: str) -> str:
+    key = re.sub(r"(?i)\brctrl\b", "오른쪽 Ctrl", key)
+    key = re.sub(r"(?i)\brshift\b", "오른쪽 Shift", key)
+    return re.sub(r"(?i)\bhanja\b", "한자", key)
 
 
 def hotkey_sheet_lines(hotkeys: dict) -> list[str]:
@@ -156,7 +163,7 @@ def hotkey_sheet_lines(hotkeys: dict) -> list[str]:
     for name, label in HOTKEY_LABELS.items():
         key = str(hotkeys.get(name) or "").strip()
         if key:
-            lines.append(f"{key}  {label}")
+            lines.append(f"{_display_hotkey(key)}  {label}")
     if any(str(hotkeys.get(f"slot_{i}") or "").strip() for i in range(9)):
         lines.append("Alt+Shift+0~8  맨 앞 창을 칸으로")
     lines.append("휠(띠 위)  위아래로 넘기기")

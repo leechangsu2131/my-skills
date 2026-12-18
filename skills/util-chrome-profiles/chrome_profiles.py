@@ -5451,6 +5451,7 @@ class Manager(QMainWindow):
         self.recent_chats: dict[str, list[dict]] = {}   # 프로필 키 → 대화 목록 위쪽 [{title,url,unread}] (ISSUE-049, 메모리에만)
         self.watch_results: dict[str, str] = {}         # sid → 자동감시 마지막 결과(ISSUE-067, 메모리)
         self.pending_assign: dict[int, dict] = {}   # 맡기기(ISSUE-048): hwnd → {item, group, title, until, url, renamed, tries}
+        self.pending_idle_assign: dict[str, dict] = {}   # 닫힌 할 일 없는 계정 열어 맡기기(ISSUE-142): key → {group, item_key, title, name, deadline, confirmed_busy}
         self.pause_path = usage_pause.store_path()
         self.pauses = usage_pause.load(self.pause_path)   # {sid(또는 손으로 적은 이름): {resume, seen, text}}
         self.migrate_pause_names()
@@ -6872,7 +6873,7 @@ class Manager(QMainWindow):
     def busy_work(self) -> bool:
         """매니저가 하던 일(창 열기·이어서·보내기·맡기기·대화 옮기기·프로젝트 시작)이 남아 있나 — 다시 켜면 끊긴다."""
         return bool(self.launch_queue or self.pending_continue or self.pending_send or self.pending_assign
-                    or self.pending_url or self.project_start_keys)
+                    or self.pending_url or self.project_start_keys or getattr(self, "pending_idle_assign", None))
 
     def restart_now(self, *_) -> None:
         """'🔄 다시 켜기' 단추: 지금 바로 껐다 켠다 — 저장소를 받았으면 새 판으로(ISSUE-086).
@@ -10106,6 +10107,103 @@ class Manager(QMainWindow):
                          "paused": bool(self.is_hard_pause(key) or (self.pause_of(key) and self.pause_of(key) > datetime.now()))})
         return item_links.assign_candidates(wins)
 
+    @staticmethod
+    def _idle_ts(value) -> float:
+        if isinstance(value, (int, float)):
+            return float(value)
+        if not value:
+            return 0.0
+        try:
+            return datetime.fromisoformat(str(value)).timestamp()
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _idle_experience_score(self, key: str, hwnds: list[int], item_key: str, title: str) -> tuple[int, int, int]:
+        """작업 번호·제목 낱말이 최근 대화 제목에 들었는지 (없음=1/있음=0, -번호일치, -낱말일치)."""
+        key_low = item_key.strip().lower()
+        words = [w.lower() for w in re.findall(r"[0-9A-Za-z가-힣_-]{2,}", f"{item_key} {title}")]
+        tokens = list(dict.fromkeys(([key_low] if key_low else []) + words))
+        if not tokens:
+            return (1, 0, 0)
+        sid = self.sid(key)
+        titles: list[str] = []
+        for r in getattr(self, "recent_chats", {}).get(key) or []:
+            if isinstance(r, dict) and r.get("title"):
+                titles.append(str(r["title"]))
+        for rec in (self.cfg.get("chat_history", {}).get(sid) or {}).values():
+            if isinstance(rec, dict) and rec.get("title"):
+                titles.append(str(rec["title"]))
+        work_rec = getattr(self, "work_chats_records", {}).get(sid) or {}
+        if isinstance(work_rec, dict) and work_rec.get("title"):
+            titles.append(str(work_rec["title"]))
+        for h in hwnds:
+            wt = win_title(h)
+            if is_claude_title(wt):
+                ct = chat_title_from_window(wt)
+                if ct:
+                    titles.append(ct)
+            elif wt:
+                titles.append(wt)
+        blob = " ".join(titles).lower()
+        key_hit = 1 if key_low and key_low in blob else 0
+        word_hits = sum(1 for tok in tokens if tok in blob)
+        return (0 if (key_hit or word_hits) else 1, -key_hit, -word_hits)
+
+    def _idle_last_activity(self, key: str, hwnds: list[int]) -> float:
+        """계정의 마지막 활동 시각(epoch 초). 기록 없으면 0.0(가장 오래 쉼)."""
+        sid = self.sid(key)
+        stamps: list[float] = []
+        work_rec = getattr(self, "work_chats_records", {}).get(sid) or {}
+        if isinstance(work_rec, dict):
+            stamps.append(self._idle_ts(work_rec.get("active_at")))
+        for rec in (self.cfg.get("chat_history", {}).get(sid) or {}).values():
+            if isinstance(rec, dict):
+                stamps.append(self._idle_ts(rec.get("seen")))
+        closed = (self.cfg.get("closed_states") or {}).get(sid) or {}
+        if isinstance(closed, dict):
+            stamps.append(self._idle_ts(closed.get("at")))
+        for h in hwnds:
+            rep = self.replies.get(h) or {}
+            stamps.append(self._idle_ts(rep.get("seen")))
+            stamps.append(self._idle_ts(rep.get("still_since")))
+        return max(stamps, default=0.0)
+
+    def idle_accounts(self, group: str, item_key: str = "", title: str = "") -> list[dict]:
+        """그 그룹에서 지금 할 일 없는 계정 목록(추천 순, ISSUE-142).
+        일시 중지·사용량 대기·질문으로 끝난 창(❓)·답하는 중은 빼고, 열린 끝남 > 닫힘, 경험 낱말 우선, 오래 쉰 순."""
+        now_dt = datetime.now()
+        rows: list[tuple[tuple, dict]] = []
+        for idx, key in enumerate(self.group_profile_keys(group)):
+            if not key or self.is_memo(key) or self.is_claude_excluded(key):
+                continue
+            if self.is_hard_pause(key):
+                continue
+            resume = self.pause_of(key)
+            if resume and resume > now_dt:
+                continue
+            hwnds = prioritize_claude_hwnds([h for h, st in self.windows.items() if st.get("key") == key])
+            open_ = bool(hwnds)
+            if open_:
+                rec, _ = self.key_recommend(key)
+                statuses = {(self.replies.get(h) or {}).get("status", "") for h in hwnds}
+                if rec in ("wait", "look") or (statuses & {"답하는 중", "보낸 뒤 대기", "일시 중지", "내 답 필요"}):
+                    continue
+                hwnd = hwnds[0]
+                # 'new' = 일이 끝남(일지·ISSUE-141 끝맺음), 'continue' = 답이 멈춰 기다림 — 하던 일이 남았을 수 있어 뒤로
+                done_rank = 0 if rec == "new" else 1
+                why = "끝남 — 새 대화로" if rec == "new" else "멈춰 기다림 — 하던 일 남았는지 확인"
+            else:
+                hwnd = 0
+                done_rank = 2
+                why = "창 닫힘 — 열어서"
+            name = self.worker_name(key) or self.profiles.get(key, key).partition(" (")[0] or key
+            exp = self._idle_experience_score(key, hwnds, item_key, title)
+            last_ts = self._idle_last_activity(key, hwnds)
+            sort_key = (done_rank, *exp, last_ts, idx)
+            rows.append((sort_key, {"key": key, "name": name, "open": open_, "hwnd": hwnd, "why": why}))
+        rows.sort(key=lambda pair: pair[0])
+        return [item for _sort, item in rows]
+
     def pick_and_assign(self, group: str) -> None:
         """그룹 우클릭 '맡김표 항목 맡기기…': 항목을 고르면 assign_item(현황판 없이도). ❗ 항목이 위."""
         items = item_links.parse_items(self.cfg.get("group_checklists", {}).get(group, []))
@@ -10117,21 +10215,38 @@ class Manager(QMainWindow):
         if ok and choice:
             self.assign_item(group, keys[labels.index(choice)])
 
-    def assign_item(self, group: str, item_key: str, fallback_item: dict | None = None) -> None:
+    def _pending_assign_busy(self, group: str, item_key: str) -> list[int]:
+        return [h for h, p in self.pending_assign.items() if p["item"] == item_key and p["group"] == group]
+
+    def _confirm_assign_if_busy(self, group: str, item_key: str) -> bool:
+        busy = self._pending_assign_busy(group, item_key)
+        if busy and QMessageBox.question(self, "맡기기", f"'{item_key}' 은(는) 방금 {self.label(busy[0])} 에 맡기는 중입니다. 또 맡길까요?") \
+                != QMessageBox.StandardButton.Yes:
+            return False
+        return True
+
+    def assign_item(self, group: str, item_key: str, fallback_item: dict | None = None,
+                    target_hwnd: int | None = None, confirm_busy: bool = True) -> None:
         items = {i["key"]: i for i in item_links.parse_items(self.cfg.get("group_checklists", {}).get(group, []))}
         item = items.get(item_key) or fallback_item
         if not item:
             QMessageBox.information(self, "맡기기", f"'{group}' 맡김표에 '{item_key}' 항목이 없습니다.")
             return
-        busy = [h for h, p in self.pending_assign.items() if p["item"] == item_key and p["group"] == group]
-        if busy and QMessageBox.question(self, "맡기기", f"'{item_key}' 은(는) 방금 {self.label(busy[0])} 에 맡기는 중입니다. 또 맡길까요?") \
-                != QMessageBox.StandardButton.Yes:
+        if confirm_busy and not self._confirm_assign_if_busy(group, item_key):
             return
-        cands = self.assign_windows(group)
-        if not cands:
-            QMessageBox.information(self, "맡기기", f"'{group}' 그룹에 맡길 수 있는 열린 창이 없습니다\n"
-                                    "(답하는 중·일시 중지 창은 뺍니다). 그룹 창을 먼저 열어 주세요.")
-            return
+        if target_hwnd is not None:
+            if target_hwnd not in self.windows:
+                QMessageBox.information(self, "맡기기", "고른 창이 닫혔습니다.")
+                return
+            cands = [c for c in self.assign_windows(group) if c["hwnd"] == target_hwnd]
+            if not cands:
+                cands = [{"hwnd": target_hwnd, "name": self.label(target_hwnd), "why": "끝남 — 새 대화로", "title": ""}]
+        else:
+            cands = self.assign_windows(group)
+            if not cands:
+                QMessageBox.information(self, "맡기기", f"'{group}' 그룹에 맡길 수 있는 열린 창이 없습니다\n"
+                                        "(답하는 중·일시 중지 창은 뺍니다). 그룹 창을 먼저 열어 주세요.")
+                return
         tpl = self.cfg.setdefault("group_assign", {}).get(group, {})
         dlg = AssignDialog(self, group, item, cands, tpl.get("name") or item_links.ASSIGN_NAME,
                            tpl.get("message") or item_links.ASSIGN_MESSAGE, bool(tpl.get("send")))
@@ -12495,15 +12610,70 @@ class Manager(QMainWindow):
         elif isinstance(target, dict) and target.get("section"):
             item.setExpanded(not item.isExpanded())
 
-    def assign_task_row(self, group: str, item_key: str, title: str = "") -> None:
+    def assign_task_row(self, group: str, item_key: str, title: str = "",
+                        target_hwnd: int | None = None, confirm_busy: bool = True) -> None:
         """작업 탭 '❗ 안 잡음' 줄 우클릭 맡기기: 맡김표 항목이면 그대로, 아니면 작업 번호/제목으로 AssignDialog."""
         checklist = item_links.parse_items(self.cfg.get("group_checklists", {}).get(group, []))
         matched = next((i["key"] for i in checklist if i["key"] in (item_key, title)), "")
+        kwargs = {}
+        if target_hwnd is not None:
+            kwargs["target_hwnd"] = target_hwnd
+        if not confirm_busy:
+            kwargs["confirm_busy"] = False
         if matched:
-            self.assign_item(group, matched)
+            self.assign_item(group, matched, **kwargs)
         else:
             aliases = [title] if title and title != item_key else []
-            self.assign_item(group, item_key, fallback_item={"key": item_key, "aliases": aliases})
+            self.assign_item(group, item_key, fallback_item={"key": item_key, "aliases": aliases}, **kwargs)
+
+    def assign_to_idle_account(self, group: str, item_key: str, title: str, cand: dict) -> None:
+        """할 일 없는 계정(열린 끝남 또는 닫힘)에게 작업을 맡긴다(ISSUE-142)."""
+        key = str(cand.get("key") or "").strip()
+        if not key:
+            return
+        hwnd = int(cand.get("hwnd") or 0)
+        if hwnd not in self.windows:
+            open_hwnds = prioritize_claude_hwnds([h for h, st in self.windows.items() if st.get("key") == key])
+            hwnd = open_hwnds[0] if open_hwnds else 0
+        if hwnd:
+            self.assign_task_row(group, item_key, title, target_hwnd=hwnd)
+            return
+        had_busy = bool(self._pending_assign_busy(group, item_key))
+        if not self._confirm_assign_if_busy(group, item_key):
+            return
+        name = str(cand.get("name") or self.worker_name(key) or self.profiles.get(key, key).partition(" (")[0] or key)
+        already = key in self.pending_idle_assign
+        self.pending_idle_assign[key] = {
+            "group": group, "item_key": item_key, "title": title, "name": name,
+            "deadline": time.time() + 60.0, "confirmed_busy": had_busy,
+        }
+        self.statusBar().showMessage(f"{name}: 창을 여는 중… 뜨면 '{item_key}' 맡기기 창을 띄웁니다.", 15000)
+        self.open_profiles([key])
+        if not already:
+            QTimer.singleShot(1000, lambda k=key: self._check_pending_idle_assign(k))
+
+    def _check_pending_idle_assign(self, key: str) -> None:
+        info = self.pending_idle_assign.get(key)
+        if not info:
+            return
+        hwnds = [h for h, st in self.windows.items() if st.get("key") == key]
+        if not hwnds and chrome_windows():
+            self.sync_windows(time.time())
+            hwnds = [h for h, st in self.windows.items() if st.get("key") == key]
+        if hwnds:
+            self.pending_idle_assign.pop(key, None)
+            hwnd = prioritize_claude_hwnds(hwnds)[0]
+            self.assign_task_row(
+                info["group"], info["item_key"], info["title"],
+                target_hwnd=hwnd, confirm_busy=not info.get("confirmed_busy"),
+            )
+            return
+        if time.time() > info["deadline"]:
+            self.pending_idle_assign.pop(key, None)
+            self.statusBar().showMessage(f"{info['name']}: 창이 안 떠 못 맡김 ({info['item_key']})", 10000)
+            automation_log("맡기기", [f"실패 {info['name']} — {info['item_key']} (창이 안 떠 못 맡김)"])
+            return
+        QTimer.singleShot(1000, lambda k=key: self._check_pending_idle_assign(k))
 
     def _task_item_group(self, item: QTreeWidgetItem) -> str:
         cur = item
@@ -12681,9 +12851,29 @@ class Manager(QMainWindow):
         if isinstance(target, dict) and target.get("unassigned"):
             group = target.get("group") or ""
             assign_key = target.get("assign_key") or ""
+            assign_title = target.get("assign_title", "")
             if group and assign_key:
-                menu.addAction("맡기기…", lambda g=group, k=assign_key, t=target.get("assign_title", ""):
+                menu.addAction("맡기기…", lambda g=group, k=assign_key, t=assign_title:
                                self.assign_task_row(g, k, t))
+                idle_menu = menu.addMenu("🙋 할 일 없는 계정에게 시키기")
+                idle_cands = self.idle_accounts(group, assign_key, assign_title)
+                if idle_cands:
+                    first = idle_cands[0]
+                    idle_menu.addAction(
+                        f"아무나 (추천: {first['name']} — {first['why']})",
+                        lambda g=group, k=assign_key, t=assign_title, c=first:
+                        self.assign_to_idle_account(g, k, t, c),
+                    )
+                    idle_menu.addSeparator()
+                    for cand in idle_cands:
+                        idle_menu.addAction(
+                            f"{cand['name']} — {cand['why']}",
+                            lambda g=group, k=assign_key, t=assign_title, c=cand:
+                            self.assign_to_idle_account(g, k, t, c),
+                        )
+                else:
+                    empty_act = idle_menu.addAction("할 일 없는 계정 없음 — 미분류 계정 준비는 다음 단계(ISSUE-142 2단계)")
+                    empty_act.setEnabled(False)
 
         group = self._task_item_group(item)
         if group and self._mark_done_repo(group):

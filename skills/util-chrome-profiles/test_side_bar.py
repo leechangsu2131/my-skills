@@ -254,6 +254,40 @@ def test_sidebar_view_modes_group_select_and_scroll(qapp, tmp_path, monkeypatch)
         qapp.processEvents()
 
 
+def test_sidebar_prefers_recent_dashboard_state_when_server_off(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+    calls = {"recent": 0, "full": 0}
+
+    class FakeManager:
+        dashboard = None
+
+        def screen(self):
+            return qapp.primaryScreen()
+
+        def recent_dashboard_state(self):
+            calls["recent"] += 1
+            return {"groups": [{"name": "G1", "cards": [{"key": "P1", "name": "161", "kind": "run"}]}], "todo": []}
+
+        def dashboard_state(self):
+            calls["full"] += 1
+            return {"groups": [], "todo": []}
+
+        def side_bar_activate(self, item):
+            pass
+
+        def open_dashboard(self):
+            pass
+
+    bar = SideBar(FakeManager())
+    try:
+        bar.refresh()
+        assert calls["recent"] >= 1 and calls["full"] == 0
+    finally:
+        bar.close()
+        qapp.processEvents()
+
+
+
 def test_hotkey_sheet_poll_and_chrome_profiles_hotkeys(qapp, tmp_path, monkeypatch):
     _isolated_settings(monkeypatch, tmp_path)
     import chrome_profiles as cp
@@ -315,6 +349,40 @@ def test_hotkey_sheet_poll_and_chrome_profiles_hotkeys(qapp, tmp_path, monkeypat
     finally:
         bar.close()
         qapp.processEvents()
+
+
+def test_sidebar_prefers_recent_dashboard_state_when_server_off(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+    calls = {"recent": 0, "full": 0}
+
+    class FakeManager:
+        dashboard = None
+
+        def screen(self):
+            return qapp.primaryScreen()
+
+        def recent_dashboard_state(self):
+            calls["recent"] += 1
+            return {"groups": [{"name": "G1", "cards": [{"key": "P1", "name": "161", "kind": "run"}]}], "todo": []}
+
+        def dashboard_state(self):
+            calls["full"] += 1
+            return {"groups": [], "todo": []}
+
+        def side_bar_activate(self, item):
+            pass
+
+        def open_dashboard(self):
+            pass
+
+    bar = SideBar(FakeManager())
+    try:
+        bar.refresh()
+        assert calls["recent"] >= 1 and calls["full"] == 0
+    finally:
+        bar.close()
+        qapp.processEvents()
+
 
 
 def test_sidebar_group_header_menu_reorders_and_follows_order(qapp, tmp_path, monkeypatch):
@@ -394,3 +462,37 @@ def test_sidebar_group_header_menu_reorders_and_follows_order(qapp, tmp_path, mo
     finally:
         bar.close()
         qapp.processEvents()
+
+
+def test_sidebar_prefers_recent_dashboard_state_when_server_off(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+    calls = {"recent": 0, "full": 0}
+
+    class FakeManager:
+        dashboard = None
+
+        def screen(self):
+            return qapp.primaryScreen()
+
+        def recent_dashboard_state(self):
+            calls["recent"] += 1
+            return {"groups": [{"name": "G1", "cards": [{"key": "P1", "name": "161", "kind": "run"}]}], "todo": []}
+
+        def dashboard_state(self):
+            calls["full"] += 1
+            return {"groups": [], "todo": []}
+
+        def side_bar_activate(self, item):
+            pass
+
+        def open_dashboard(self):
+            pass
+
+    bar = SideBar(FakeManager())
+    try:
+        bar.refresh()
+        assert calls["recent"] >= 1 and calls["full"] == 0
+    finally:
+        bar.close()
+        qapp.processEvents()
+

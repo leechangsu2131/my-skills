@@ -30,6 +30,9 @@ KIND = {
     "run": ("✍", "답하는 중", "#5e9de6"), "done": ("✅", "끝남", "#63b883"),
     "idle": ("💤", "빈 창·닫힘", "#76808b"), "unread": ("…", "상태 읽는 중", "#89939e"),
 }
+_EDGE_PREFIX_RE = re.compile(r"^edge[\s·:|\-(]*", re.I)
+_RESUME_HHMM_RE = re.compile(r"(\d{1,2}):(\d{2})")
+_TAG_ICON_RE = re.compile(r"[^\w\s]+")
 
 
 def short_name(value: str) -> str:
@@ -37,7 +40,7 @@ def short_name(value: str) -> str:
     엣지는 모두 'Edge' 로 보여 누군지 몰라 `E(한멜)` 꼴로(ISSUE-132)."""
     raw = str(value or "").strip()
     if raw.lower().startswith("edge"):
-        rest = re.sub(r"^edge[\s·:|\-(]*", "", raw, flags=re.I).strip(" )·-")
+        rest = _EDGE_PREFIX_RE.sub("", raw).strip(" )·-")
         rest = rest.split("(", 1)[0].split("@", 1)[0].strip()
         return f"E({rest[:3]})" if rest else "Edge"
     name = raw.split("(", 1)[0].strip()
@@ -48,7 +51,7 @@ def short_name(value: str) -> str:
 
 def resume_hour(text: str) -> str:
     """'⏸ 11:10까지 (2시간…)'·'11:40 풀림' → '11시'·'11시반'(분은 안 씀, ISSUE-132). 시각이 없으면 ''."""
-    m = re.search(r"(\d{1,2}):(\d{2})", str(text or ""))
+    m = _RESUME_HHMM_RE.search(str(text or ""))
     if not m:
         return ""
     return f"{int(m.group(1))}시" + ("반" if int(m.group(2)) >= 30 else "")
@@ -90,14 +93,25 @@ def card_line(card: dict, todos: list[dict] | None = None) -> dict:
         full += f"\n역할: {role.get('role', '')}" + (f" · 전문: {', '.join(role.get('topics') or [])}" if role.get("topics") else "")
     tag = str(role.get("tag") or "")
     return {"text": text, "kind": key, "icon": icon, "label": label, "color": color, "name": who, "task": task, "hour": hour,
-            "tag": (re.match(r"[^\w\s]+", tag) or [""])[0], "tooltip": full + (f" — {note}" if note and note not in full else "")}
+            "tag": (_TAG_ICON_RE.match(tag) or [""])[0], "tooltip": full + (f" — {note}" if note and note not in full else "")}
 
 
-def group_summary(cards: list[dict], todos: list[dict] | None = None) -> str:
+def _todos_by_key(todos: list[dict] | None) -> dict[str, list[dict]]:
+    by_key: dict[str, list[dict]] = {}
+    for r in todos or ():
+        k = r.get("key")
+        if k:
+            by_key.setdefault(k, []).append(r)
+    return by_key
+
+
+def group_summary(cards: list[dict], todos: list[dict] | None = None,
+                  todos_by_key: dict[str, list[dict]] | None = None) -> str:
     """접힌 그룹 제목에 쓸 요약: 'n  ✍1 🔍2 💤18' 꼴(KIND 순서, 0 아닌 것만)."""
+    by_key = todos_by_key if todos_by_key is not None else (_todos_by_key(todos) if todos else {})
     counts = {k: 0 for k in KIND}
     for card in cards:
-        counts[card_line(card, todos)["kind"]] += 1
+        counts[card_line(card, by_key.get(card.get("key")))["kind"]] += 1
     icons = " ".join(f"{icon}{counts[k]}" for k, (icon, _, _) in KIND.items() if counts[k])
     return f"{len(cards)}  {icons}" if icons else str(len(cards))
 
@@ -548,9 +562,13 @@ class SideBar(QWidget):
     def _read_state(self) -> dict:
         dashboard = getattr(self.manager, "dashboard", None)
         try:
-            return json.loads(dashboard.state_bytes().decode("utf-8")) if dashboard and dashboard.running else self.manager.dashboard_state()
+            if dashboard and dashboard.running:
+                return json.loads(dashboard.state_bytes().decode("utf-8"))
         except (ValueError, AttributeError):
-            return self.manager.dashboard_state()
+            pass
+        if hasattr(self.manager, "recent_dashboard_state"):
+            return self.manager.recent_dashboard_state()
+        return self.manager.dashboard_state()
 
     def _restore_scroll(self, value: int, gen: int | None = None):
         if gen is not None and gen != getattr(self, "_scroll_gen", 0):
@@ -575,6 +593,7 @@ class SideBar(QWidget):
                     w.hide(); w.setParent(None); w.deleteLater()
             groups = state.get("groups", [])
             todos = state.get("todo") or []
+            todos_by_key = _todos_by_key(todos) if todos else {}
             names = [g.get("name", "") for g in groups]
             if self.view_mode == "group" and names and self.open_group not in names:
                 self.open_group = names[0]
@@ -584,7 +603,7 @@ class SideBar(QWidget):
                 cards = group.get("cards", [])
                 is_open = (self.view_mode == "all") or (g_name == self.open_group)
                 if not self.collapsed:
-                    summary = "" if is_open else group_summary(cards, todos)
+                    summary = "" if is_open else group_summary(cards, todos_by_key=todos_by_key)
                     header = GroupHeader(g_name, is_open, summary, lambda n=g_name: self.select_group(n))
                     header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
                     header.customContextMenuRequested.connect(
@@ -593,7 +612,7 @@ class SideBar(QWidget):
                     self.rows.addWidget(header)
                 if is_open:
                     for card in cards:
-                        info = card_line(card, todos)
+                        info = card_line(card, todos_by_key.get(card.get("key")))
                         key = card.get("key")
                         icon = self.manager.side_bar_icon(key) if hasattr(self.manager, "side_bar_icon") else None
                         row = CardRow(info, icon, lambda c=card: self.manager.side_bar_activate(c), self.collapsed)

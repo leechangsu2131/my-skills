@@ -36,11 +36,20 @@ def git(repo: Path, *args: str, timeout: int = 60) -> tuple[int, str]:
 
 
 GRADE = re.compile(r"^[A-Z]{1,2}\s*·\s*")   # my-skills '등급·상태' 칸: 'P · 열림' → '열림'
+_STATUS_SPLIT_RE = re.compile(r"[(\s]")
+_ANY_TID_RE = re.compile(r"(?<![A-Z0-9])([A-Z]{1,2}\d+(?:-\d+)?)(?![0-9]|-\d)", re.I)
+_MULTI_SPACE_RE = re.compile(r"\s+")
+_OWNER_FULL_RE = re.compile(r"[^\s|]{2,60}")
+_WL_BULLET_RE = re.compile(r"^-\s*")
+_WL_COLON_RE = re.compile(r"^([^:\s]+)\s*:\s*(.+)$")
+_WL_DATE_PREFIX_RE = re.compile(r"^\d{4}-")
+_WL_HEAD_SPLIT_RE = re.compile(r"\s+[—-]\s+|\s*\(")
+_WL_TID_RE = re.compile(r"\b([A-Z]{1,2}\d+(?:-\d+)?)\b", re.I)
 
 
 def status_head(status: str) -> str:
     """'막힘(시험지 … 끝남)' → '막힘'. 괄호 안 낱말로 끝났다고 오해하지 않게 첫 낱말만."""
-    return re.split(r"[(\s(]", GRADE.sub("", status.strip()), maxsplit=1)[0]
+    return _STATUS_SPLIT_RE.split(GRADE.sub("", status.strip()), maxsplit=1)[0]
 
 
 def is_done(status: str) -> bool:
@@ -396,7 +405,7 @@ def _explicit_worker(task: dict) -> str:
     if m:
         return m.group(1)
     w = (task.get("worker") or "").strip()
-    return w if re.fullmatch(r"[^\s|]{2,60}", w) else ""
+    return w if _OWNER_FULL_RE.fullmatch(w) else ""
 
 
 def _normalize_merges(merges, now_dt: datetime) -> list[dict]:
@@ -442,21 +451,21 @@ def _normalize_worklog(worklog, now_dt: datetime) -> list[dict]:
                 if s.startswith("- "):
                     raw_items.append(("", s, "", ""))
                 else:
-                    m = re.match(r"^([^:\s]+)\s*:\s*(.+)$", s)
-                    if m and not re.match(r"^\d{4}-", m.group(1)):
+                    m = _WL_COLON_RE.match(s)
+                    if m and not _WL_DATE_PREFIX_RE.match(m.group(1)):
                         raw_items.append((m.group(1).strip(), m.group(2).strip(), "", ""))
                     else:
                         raw_items.append(("", s, "", ""))
     entries = []
     for idx, (worker, text, at, hint_tid) in enumerate(raw_items):
-        clean = " ".join(re.sub(r"^-\s*", "", text.strip()).split())
+        clean = " ".join(_WL_BULLET_RE.sub("", text.strip()).split())
         if not clean:
             continue
         dm = WORKLOG_DATE.match(clean)
         at_val = at or (dm.group(1) if dm else "")
         body = dm.group(2).strip() if dm else clean
-        head = re.split(r"\s+[—-]\s+|\s*\(", body, maxsplit=1)[0][:48]
-        head_ids = [x.upper() for x in re.findall(r"\b([A-Z]{1,2}\d+(?:-\d+)?)\b", head, re.I)]
+        head = _WL_HEAD_SPLIT_RE.split(body, maxsplit=1)[0][:48]
+        head_ids = [x.upper() for x in _WL_TID_RE.findall(head)]
         if hint_tid and hint_tid.upper() not in head_ids:
             head_ids.append(hint_tid.upper())
         entries.append({
@@ -487,6 +496,23 @@ def task_history(tasks: dict, merges=None, worklog=None, now=None, days: int = 5
     tasks = tasks or {}
     chats = chats or {}
 
+    merges_by_tid: dict[str, list[dict]] = {}
+    for m in merge_entries:
+        seen_tids = {t.upper() for t in _ANY_TID_RE.findall(m["subject"])}
+        if m["parsed"]:
+            seen_tids.update(t.upper() for t in _ANY_TID_RE.findall(m["parsed"].get("branch", "")))
+        for tu in seen_tids:
+            merges_by_tid.setdefault(tu, []).append(m)
+
+    logs_by_tid: dict[str, list[dict]] = {}
+    for e in log_entries:
+        if e["head_ids"]:
+            for hid in dict.fromkeys(e["head_ids"]):
+                logs_by_tid.setdefault(hid, []).append(e)
+        else:
+            for hid in dict.fromkeys(t.upper() for t in _ANY_TID_RE.findall(e["body"])):
+                logs_by_tid.setdefault(hid, []).append(e)
+
     rows: list[dict] = []
     older_done = 0
 
@@ -495,11 +521,15 @@ def task_history(tasks: dict, merges=None, worklog=None, now=None, days: int = 5
         done = is_done(status)
         tid_upper = tid.upper()
 
-        tid_merges = [m for m in merge_entries if _tid_match(tid, m["subject"]) or
-                      (m["parsed"] and _tid_match(tid, m["parsed"].get("branch", "")))]
+        if ID_TOKEN.fullmatch(tid_upper):
+            tid_merges = merges_by_tid.get(tid_upper, ())
+            tid_logs = logs_by_tid.get(tid_upper, ())
+        else:
+            tid_merges = [m for m in merge_entries if _tid_match(tid, m["subject"]) or
+                          (m["parsed"] and _tid_match(tid, m["parsed"].get("branch", "")))]
+            tid_logs = [e for e in log_entries if tid_upper in e["head_ids"] or
+                        (not e["head_ids"] and _tid_match(tid, e["body"]))]
         parsed_merges = [m for m in tid_merges if m["parsed"]]
-        tid_logs = [e for e in log_entries if tid_upper in e["head_ids"] or
-                    (not e["head_ids"] and _tid_match(tid, e["body"]))]
 
         done_dt_info = None
         if done:
@@ -555,7 +585,7 @@ def task_history(tasks: dict, merges=None, worklog=None, now=None, days: int = 5
         all_locks = lock_refs(f"{t.get('text', '')} {status}")
         locked_by = [ref for ref in all_locks if ref != tid and not (ref in tasks and is_done(tasks[ref].get("status", "")))]
 
-        title = re.sub(r"\s+", " ", str(t.get("text") or "").replace("**", "")).strip()
+        title = _MULTI_SPACE_RE.sub(" ", str(t.get("text") or "").replace("**", "")).strip()
         rows.append({
             "id": tid,
             "title": title,

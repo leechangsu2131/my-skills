@@ -60,6 +60,10 @@ from win32com.propsys import propsys, pscon  # noqa: E402
 SKILL = "util-chrome-profiles"
 load_env(skill=SKILL)
 
+_BOARD_TID_RE = re.compile(r"\b([A-Z]{1,2}\d+(?:-\d+)?)\b", re.I)
+_MULTI_WS_RE = re.compile(r"\s+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?다요])\s")
+
 LOCAL = Path(os.environ["LOCALAPPDATA"])
 # prefix=프로필 키 앞머리, aumid=앱 ID 바탕, install=설치 폴더(Application 의 상위), env=User Data 덮어쓰기 설정 키
 BROWSERS = [
@@ -5151,6 +5155,7 @@ class Manager(QMainWindow):
         self.dark_worker.progress.connect(lambda text: self.statusBar().showMessage(text, 15000))
         self.dark_worker.done.connect(self.on_dark_done)
         self.task_boards: dict[str, dict] = {}   # 그룹 → 저장소 작업표(ISSUE-046)
+        self.task_boards_ver: int = 0
         self.chat_items: dict[str, dict] = self.load_chat_items()   # 대화 주소 → 맡김표 항목
         self.board_reader = TaskBoardReader()
         self.board_reader.done.connect(self.on_task_boards)
@@ -5173,6 +5178,10 @@ class Manager(QMainWindow):
         self._notice_timer.timeout.connect(self.flush_notices)
         self.dashboard: dashboard.DashboardServer | None = None   # 현황판(켤 때 만든다)
         self._dashboard_at = 0.0
+        self._state_cache: tuple[float, float, int, dict] | None = None
+        self._history_cache: dict[str, tuple[tuple, dict]] = {}
+        self._tab_rows_cache: dict[str, tuple[tuple, str, dict, int]] = {}
+        self._last_history_ms: float = 0.0
         self.dashboard_log: list[dict] = []   # 현황판 단추를 처리한 결과(메모리에만) — 현황판·Claude Code 가 확인
         self._dashboard_seq = 0
         self.title_suggestions: dict[int, dict] = {}   # hwnd → {"title"|"error"|"busy"} (Gemini 요약 제목 제안, 메모리에만)
@@ -6832,6 +6841,7 @@ class Manager(QMainWindow):
             self.building = False
         self.save()
         self.reorder_thumbs()
+        self._state_cache = None
         if self.dashboard and self.dashboard.running:
             self.dashboard.set_state(self.dashboard_state())
         if hasattr(self, "side_bar") and self.side_bar.isVisible():
@@ -8567,6 +8577,7 @@ class Manager(QMainWindow):
             automation_log("할 일 끝(상태 줄)", [f"{self.short_name(sid)} — {self.cfg['todo_items'][t]['text'][:60]}" for t in done])
         self.save()
         self._dashboard_at = 0.0
+        self._state_cache = None
 
     def pending_body_windows(self) -> list[int]:
         """본문 읽기 대기중이거나 절전 탭이라 새 상태 확인이 필요한 열린 Claude 관련 창 목록."""
@@ -8791,7 +8802,9 @@ class Manager(QMainWindow):
 
     def on_task_boards(self, result: dict):
         self.task_boards = result or {}
+        self.task_boards_ver += 1
         self._dashboard_at = 0.0
+        self._state_cache = None
 
     def read_task_board(self, group: str) -> None:
         """완료로 적기 직후 해당 그룹 작업표만 바로 다시 읽는다(ISSUE-138)."""
@@ -8827,6 +8840,8 @@ class Manager(QMainWindow):
         else:
             repos.pop(group, None)
             self.task_boards.pop(group, None)
+            self.task_boards_ver += 1
+            self._state_cache = None
         self.save()
         self.read_task_boards()
 
@@ -8848,6 +8863,7 @@ class Manager(QMainWindow):
             lists.pop(group, None)
         self.save()
         self._dashboard_at = 0.0
+        self._state_cache = None
 
     def board_card_extras(self, group: str, cards: list[dict], todo: list[dict]) -> dict:
         """카드마다 맡은 번호, 그룹 맡김표(항목 → 📝 대화들 + 📋 저장소 일), 이상한 줄은 '내가 할 일'에.
@@ -9044,14 +9060,37 @@ class Manager(QMainWindow):
         open_keys = {st["key"] for st in self.windows.values()}
         return next((k for k in keys if k in open_keys), keys[0] if keys else None)
 
+    def recent_dashboard_state(self, max_age: float = 2.0) -> dict:
+        """최근에 만든 dashboard_state 를 max_age 초 동안 재사용(작업 탭·세로 띠 3초 갱신 렉 완화)."""
+        cached = getattr(self, "_state_cache", None)
+        boards = getattr(self, "task_boards", None)
+        sig = (
+            getattr(self, "task_boards_ver", 0),
+            id(boards),
+            len(boards) if boards is not None else 0,
+            len(getattr(self, "windows", ())),
+            self.__dict__.get("dashboard_state"),
+        )
+        if (cached is not None and (time.monotonic() - cached[0]) < max_age
+                and (cached[1] == 0.0 or getattr(self, "_dashboard_at", 0.0) != 0.0)
+                and cached[2] == sig):
+            self._last_history_ms = 0.0
+            return cached[3]
+        state = self.dashboard_state()
+        self._state_cache = (time.monotonic(), getattr(self, "_dashboard_at", 0.0), sig, state)
+        return state
+
     def dashboard_state(self) -> dict:
         """현황판에 보낼 내용: 그룹별 카드 + 맨 위 '내가 할 일'. 매니저가 이미 가진 정보만 쓴다."""
         now_dt = datetime.now()
         groups, todo = [], []
+        group_keys_map: dict[str, set[str]] = {}
         for i in range(self.tree.topLevelItemCount()):
             group = self.tree.topLevelItem(i)
             if group is self.other_group:
                 continue
+            gname = group.text(0)
+            gkeys: set[str] = set()
             cards = []
             for j in range(group.childCount()):
                 item = group.child(j)
@@ -9059,10 +9098,12 @@ class Manager(QMainWindow):
                 if (not key or item.data(0, FOREIGN_ROLE) is not None or self.is_memo(key)
                         or key not in self.profile_info or self.is_claude_excluded(key)):
                     continue
-                cards.append(self.dashboard_card(key, now_dt, todo))
-            groups.append({"name": group.text(0), "cards": cards, "repo": self.cfg.get("group_repos", {}).get(group.text(0), ""),
-                           "board": self.board_summary(group.text(0)),
-                           **self.board_card_extras(group.text(0), cards, todo)})
+                gkeys.add(key)
+                cards.append(self.dashboard_card(key, now_dt, todo, group_name=gname))
+            group_keys_map[gname] = gkeys
+            groups.append({"name": gname, "cards": cards, "repo": self.cfg.get("group_repos", {}).get(gname, ""),
+                           "board": self.board_summary(gname),
+                           **self.board_card_extras(gname, cards, todo)})
         spent = [r for _k, _u, r in self.spent_targets(now_dt)] + [r for _k, _h, _u, r in self.spent_open_targets(now_dt)]
         if spent:   # 소진됐다가 풀린 계정(ISSUE-052·077) — 닫힌 것·열린 창 모두 한꺼번에 이어서
             n_int = sum(1 for r in spent if r["state"] == "interrupted")
@@ -9084,19 +9125,32 @@ class Manager(QMainWindow):
         cand_groups = {r["group"] for r in todo_rows if r["state"] in ("todo", "doing")}
         cands = {}
         for gname in cand_groups:
-            pool = [self.assign_windows(gname)] if gname else [self.assign_windows(g["name"]) for g in groups]
+            if gname:
+                pool = [self.assign_windows(gname, group_keys=group_keys_map.get(gname))]
+            else:
+                pool = [self.assign_windows(g["name"], group_keys=group_keys_map.get(g["name"])) for g in groups]
             cands[gname] = [{"hwnd": w["hwnd"], "name": self.label(w["hwnd"]), "url": self.windows[w["hwnd"]].get("chat_url") or "",
                              "why": w.get("why", "")}
                             for ws in pool for w in ws if w["hwnd"] in self.windows]
-        return {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log),
-                "watches": watch_rows,
-                "todos": todo_rows, "todo_cands": cands, "unlinked": self.unlinked_chats(groups, todos), "group_names": [g["name"] for g in groups],
-                "task_history": self.board_task_history(groups, todos, names, now_dt),
-                "status_hint": work_board.STATUS_HINT, "ask_status": work_board.ASK_STATUS,
-                "spent": len(spent), "auto_close": self.auto_close_box.isChecked(),
-                "spent_schedule": (lambda sc: f"{sc['date'][5:]} {sc['time']}" + (" · PC 안 잠듦" if self._awake else "")
-                                   if sc else "")(self.spent_schedule(now_dt)),
-                "render_note": render_note(getattr(self, "browser_info", {})) if missing else ""}
+        result = {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log),
+                  "watches": watch_rows,
+                  "todos": todo_rows, "todo_cands": cands, "unlinked": self.unlinked_chats(groups, todos), "group_names": [g["name"] for g in groups],
+                  "task_history": self.board_task_history(groups, todos, names, now_dt),
+                  "status_hint": work_board.STATUS_HINT, "ask_status": work_board.ASK_STATUS,
+                  "spent": len(spent), "auto_close": self.auto_close_box.isChecked(),
+                  "spent_schedule": (lambda sc: f"{sc['date'][5:]} {sc['time']}" + (" · PC 안 잠듦" if self._awake else "")
+                                     if sc else "")(self.spent_schedule(now_dt)),
+                  "render_note": render_note(getattr(self, "browser_info", {})) if missing else ""}
+        boards = getattr(self, "task_boards", None)
+        sig = (
+            getattr(self, "task_boards_ver", 0),
+            id(boards),
+            len(boards) if boards is not None else 0,
+            len(getattr(self, "windows", ())),
+            self.__dict__.get("dashboard_state"),
+        )
+        self._state_cache = (time.monotonic(), getattr(self, "_dashboard_at", 0.0), sig, result)
+        return result
 
     def log_state(self, now: float) -> None:
         """상태 기록(ISSUE-064): 1분마다 창별 상태(바뀐 것만, 10분마다 전부), 10분마다 미리보기 모음 그림. 실패해도 매니저는 그대로."""
@@ -9158,7 +9212,7 @@ class Manager(QMainWindow):
         st = self.windows.get(hwnd) or {}
         return bool(st.get("chat_url") or st.get("claude_tab") or is_claude_title(win_title(hwnd)))
 
-    def dashboard_card(self, key: str, now_dt: datetime, todo: list[dict]) -> dict:
+    def dashboard_card(self, key: str, now_dt: datetime, todo: list[dict], group_name: str | None = None) -> dict:
         order = {"new": 0, "continue": 0, "look": 1, "wait": 2, "": 3}
         hwnds = [h for h, st in self.windows.items() if st["key"] == key]
         hwnd, rec = 0, ("", "")
@@ -9231,7 +9285,7 @@ class Manager(QMainWindow):
             "chat_title": chat_title, "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
             "recents": [{**r, "current": bool(hwnd) and r["url"] == self.windows[hwnd].get("chat_url")}
                         for r in getattr(self, "recent_chats", {}).get(key, [])[:3]],
-            "can_suggest": bool(hwnd and self.windows[hwnd].get("chat_url")) and self.summary_allowed(key),
+            "can_suggest": bool(hwnd and self.windows[hwnd].get("chat_url")) and self.summary_allowed(key, group=group_name),
             "suggestion": dict(self.title_suggestions.get(hwnd) or {}),
             "closed": ({"state": closed["state"], "label": CLOSE_STATE_LABEL[closed["state"]],
                         "title": closed.get("title", ""), "at": str(closed.get("at", ""))[11:16]} if closed else None),
@@ -9251,7 +9305,7 @@ class Manager(QMainWindow):
         if isinstance(w, dict) and any(w.get(f) for f in work_board.FIELDS):
             return {**{f: w.get(f, "") for f in work_board.FIELDS},
                     "at": str(w.get("at", ""))[5:16].replace("T", " "), "own": True}
-        guess = re.split(r"(?<=[.!?다요])\s", last.strip(), maxsplit=1)[0][:100] if last else ""
+        guess = _SENTENCE_SPLIT_RE.split(last.strip(), maxsplit=1)[0][:100] if last else ""
         return {"doing": chat_title or (closed or {}).get("title", ""), "done": "", "next": "", "blocked": "",
                 "guess": guess, "at": "", "own": False}
 
@@ -9589,12 +9643,13 @@ class Manager(QMainWindow):
             group = item.get("group") or self.group_of_key(key) or ""
             self.when_idle(hwnd, lambda h=hwnd, g=group, t=item["text"]: self.run_assign(h, g, t[:40], t[:100], message, True))
 
-    def assign_windows(self, group: str) -> list[dict]:
+    def assign_windows(self, group: str, group_keys: set[str] | None = None) -> list[dict]:
         """그룹의 열린 claude 창들을 맡길 만한 순서로(item_links.assign_candidates)."""
         wins = []
         for hwnd, st in self.windows.items():
             key = st.get("key")
-            if not (st.get("folder") and key and self.group_of_key(key) == group) or self.is_claude_excluded(key):
+            in_group = (key in group_keys) if group_keys is not None else (self.group_of_key(key) == group)
+            if not (st.get("folder") and key and in_group) or self.is_claude_excluded(key):
                 continue
             reply = self.replies.get(hwnd) or {}
             entry = self.chat_items.get(st.get("chat_url") or "") or {}
@@ -10756,6 +10811,7 @@ class Manager(QMainWindow):
         automation_log("소진 풀린 것 시각 예약", [note])
         self.save()
         self._dashboard_at = 0.0
+        self._state_cache = None
         return note
 
     def ask_spent_schedule(self) -> None:
@@ -11171,18 +11227,26 @@ class Manager(QMainWindow):
         owners = board.get("owners") or {}
         return {"error": "", "counts": counts, "open": [
             {"id": t["id"], "status": t["status"][:40], "worker": (owners.get(t["id"]) or [t.get("worker", "")])[0],
-             "text": re.sub(r"\s+", " ", t["text"])[:140]} for t in open_rows[:20]]}
+             "text": _MULTI_WS_RE.sub(" ", t["text"])[:140]} for t in open_rows[:20]]}
 
     def board_task_history(self, groups: list[dict], todos: dict | None = None,
                            names: dict[str, str] | None = None, now_dt: datetime | None = None) -> list[dict]:
         """그룹(저장소)별 작업 이력(ISSUE-119 1단계): 이미 읽은 task_boards·매니저 대화 묶음만 쓴다."""
+        th0 = time.perf_counter()
         boards = getattr(self, "task_boards", {}) or {}
         if not boards:
+            self._last_history_ms = 0.0
             return []
         names = names or {}
         todos = todos or {}
         chat_items = getattr(self, "chat_items", {}) or {}
-        tid_pat = re.compile(r"\b([A-Z]{1,2}\d+(?:-\d+)?)\b", re.I)
+        boards_ver = getattr(self, "task_boards_ver", 0)
+        ref_dt = now_dt or datetime.now()
+        now_key = ref_dt.strftime("%Y-%m-%d %H:%M")
+        cache = getattr(self, "_history_cache", None)
+        if cache is None:
+            cache = {}
+            self._history_cache = cache
         out: list[dict] = []
         for g in groups:
             gname = g.get("name", "")
@@ -11193,6 +11257,47 @@ class Manager(QMainWindow):
                 out.append({"group": gname, "error": board["error"], "rows": [], "older_done": 0, "days": 5})
                 continue
             raw_tasks = board.get("tasks") or {}
+            todo_pairs: list[tuple[str, str]] = []
+            for item in todos.values():
+                if not isinstance(item, dict) or (item.get("group") and item.get("group") != gname):
+                    continue
+                tids = _BOARD_TID_RE.findall(item.get("text") or "")
+                if not tids:
+                    continue
+                sids = [c.get("sid", "") for c in (item.get("chats") or ()) if isinstance(c, dict) and c.get("sid")]
+                if item.get("sid"):
+                    sids.append(item["sid"])
+                for sid in sids:
+                    who = names.get(sid) or sid.split(":")[-1].split("@")[0]
+                    for t_raw in tids:
+                        todo_pairs.append((t_raw.upper(), who))
+            chat_pairs: list[tuple[str, str]] = []
+            for entry in chat_items.values():
+                if not isinstance(entry, dict) or (entry.get("group") and entry.get("group") != gname):
+                    continue
+                who = str(entry.get("name") or "")
+                for k in entry.get("keys") or ():
+                    chat_pairs.append((str(k).upper(), who))
+            cards = g.get("cards") or []
+            card_pairs: list[tuple[str, str]] = []
+            card_meta_sig = []
+            for c in cards:
+                who = c.get("worker") or c.get("name") or ""
+                card_meta_sig.append((c.get("key"), int(c.get("hwnd") or 0), bool(c.get("open")), who))
+                for label in [*(c.get("tasks") or ()), c.get("chat_title") or ""]:
+                    for t_raw in _BOARD_TID_RE.findall(str(label)):
+                        card_pairs.append((t_raw.upper(), who))
+
+            cache_key = (
+                boards_ver, id(board), len(raw_tasks), len(board.get("merges") or ()),
+                len(board.get("worklog") or ()), tuple(todo_pairs), tuple(chat_pairs),
+                (tuple(card_meta_sig), tuple(card_pairs)), now_key,
+            )
+            cached = cache.get(gname)
+            if cached is not None and cached[0] == cache_key:
+                out.append(cached[1])
+                continue
+
             done_dates = board.get("done_dates") or {}
             tasks = {tid: ({**t, "done_at": done_dates[tid]} if tid in done_dates and "done_at" not in t else dict(t))
                      for tid, t in raw_tasks.items()}
@@ -11206,41 +11311,26 @@ class Manager(QMainWindow):
                     if who not in lst:
                         lst.append(who)
 
-            for item in todos.values():
-                if not isinstance(item, dict) or (item.get("group") and item.get("group") != gname):
-                    continue
-                tids = tid_pat.findall(item.get("text") or "")
-                if not tids:
-                    continue
-                sids = [c.get("sid", "") for c in (item.get("chats") or []) if isinstance(c, dict) and c.get("sid")]
-                if item.get("sid"):
-                    sids.append(item["sid"])
-                for sid in sids:
-                    who = names.get(sid) or sid.split(":")[-1].split("@")[0]
-                    for t_raw in tids:
-                        add_chat_worker(t_raw, who)
-            for entry in chat_items.values():
-                if not isinstance(entry, dict) or (entry.get("group") and entry.get("group") != gname):
-                    continue
-                for k in entry.get("keys") or []:
-                    add_chat_worker(str(k), str(entry.get("name") or ""))
-            cards = g.get("cards") or []
-            for c in cards:
-                who = c.get("worker") or c.get("name") or ""
-                for label in [*(c.get("tasks") or []), c.get("chat_title") or ""]:
-                    for t_raw in tid_pat.findall(str(label)):
-                        add_chat_worker(t_raw, who)
+            for t_up, who in todo_pairs:
+                add_chat_worker(t_up, who)
+            for t_up, who in chat_pairs:
+                add_chat_worker(t_up, who)
+            for t_up, who in card_pairs:
+                add_chat_worker(t_up, who)
 
             res = task_board.task_history(
                 tasks, board.get("merges"), board.get("worklog"),
-                now=now_dt or datetime.now(), days=5, chats=chats_by_tid,
+                now=ref_dt, days=5, chats=chats_by_tid,
             )
             for r in res["rows"]:
                 card = next((c for c in cards if r["worker"] and
                              task_board.same_worker(r["worker"], c.get("worker", ""), c.get("name", ""))), None)
                 if card and card.get("open") and card.get("hwnd"):
                     r.update(key=card["key"], hwnd=card["hwnd"], open=True)
-            out.append({"group": gname, "error": "", **res})
+            entry_out = {"group": gname, "error": "", **res}
+            cache[gname] = (cache_key, entry_out)
+            out.append(entry_out)
+        self._last_history_ms = (time.perf_counter() - th0) * 1000.0
         return out
 
     def card_recent(self, sid: str) -> dict | None:
@@ -12140,8 +12230,11 @@ class Manager(QMainWindow):
                 "assign_key": row.get("assign_key", ""), "assign_title": row.get("assign_title", ""),
             })
             root.addChild(child)
+        t_check = data.get("teacher_check", [])
+        t_decide = data.get("teacher_decide", data.get("teacher", []))
         for sec_key, sec_title, sec_color, rows in (
-            ("teacher", f"👀 선생님 확인 {len(data['teacher'])}개", "#e6a23c", data["teacher"]),
+            ("teacher_check", f"🧪 합침·실제 확인만 {len(t_check)}개", "#63b883", t_check),
+            ("teacher_decide", f"👀 선생님 결정·처리 {len(t_decide)}개", "#e6a23c", t_decide),
             ("proposal", f"💡 제안 {len(data['proposal'])}개", "#b48ead", data["proposal"]),
             ("hold", f"⏸ 보류 {len(data['hold'])}개", "#89939e", data["hold"]),
         ):
@@ -12200,40 +12293,113 @@ class Manager(QMainWindow):
         if last_scroll is not None and (time.monotonic() - last_scroll) < 1.5:
             return
         t0 = time.perf_counter()
-        state = self.dashboard_state()
+        state = self.recent_dashboard_state()
+        t_state = time.perf_counter()
+        state_ms = (t_state - t0) * 1000.0
+        hist_ms = float(getattr(self, "_last_history_ms", 0.0))
         state_role = Qt.ItemDataRole.UserRole + 1
         history_by_group = {h.get("group", ""): h for h in (state.get("task_history") or []) if isinstance(h, dict)}
         now_dt = datetime.now()
+        now_min = (now_dt.year, now_dt.month, now_dt.day, now_dt.hour, now_dt.minute)
         todos = state.get("todos") or []
+        boards_ver = getattr(self, "task_boards_ver", 0)
+        tab_cache = getattr(self, "_tab_rows_cache", None)
+        if tab_cache is None:
+            tab_cache = {}
+            self._tab_rows_cache = tab_cache
 
+        todos_common_sig: list[tuple] = []
+        todos_group_sig: dict[str, list[tuple]] = {}
+        for r in todos:
+            if not isinstance(r, dict):
+                continue
+            rsig = (
+                r.get("id"), r.get("text"), r.get("doing"), r.get("state"), r.get("who"),
+                r.get("key"), r.get("sid"), int(r.get("hwnd") or 0), r.get("kind"),
+                r.get("blocked"), r.get("news"), r.get("next"), r.get("finished"),
+                r.get("when"), r.get("at"), bool(r.get("own")), bool(r.get("commands")),
+                tuple(r.get("trail") or ()),
+            )
+            if "group" in r:
+                todos_group_sig.setdefault(r["group"], []).append(rsig)
+            else:
+                todos_common_sig.append(rsig)
+        todos_common_t = tuple(todos_common_sig)
+
+        rows_ms = 0.0
+        sig_ms = 0.0
         group_entries: list[tuple[str, str, dict, int]] = []
         for group in state.get("groups", []):
             gname = group.get("name", "")
-            data = work_board.task_tab_rows(group, todos, history_by_group.get(gname), now=now_dt)
-            icon_counts: dict[str, int] = {}
-            for row in data["open"]:
-                icon_counts[row["icon"]] = icon_counts.get(row["icon"], 0) + 1
-            open_parts = [f"{ic}{icon_counts[ic]}" for ic in ("❓", "🔍", "🔀", "⌨", "⏸", "✍", "❗", "🔒") if icon_counts.get(ic)]
-            extra_parts = [f"{ic}{cnt}" for ic, cnt in (
-                ("👀", len(data["teacher"])), ("💡", len(data["proposal"])), ("✅", len(data["done"]))
-            ) if cnt]
-            summary = " · ".join(x for x in (" ".join(open_parts), " ".join(extra_parts)) if x)
-            root_title = f"{gname}  {summary}" if summary else gname
-            gsig = hash((
-                gname, root_title,
-                tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0),
-                       bool(r.get("unassigned")), r.get("assign_key", ""), r.get("assign_title", "")) for r in data["open"]),
-                tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
-                      for r in data["teacher"]),
-                tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
-                      for r in data["proposal"]),
-                tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
-                      for r in data["hold"]),
-                (tuple((r["text"], r.get("key", ""), int(r.get("hwnd") or 0)) for r in data["done"]), int(data["older_done"])),
-                tuple((c["name"], c.get("key", ""), int(c.get("hwnd") or 0)) for c in data["idle_cards"]),
-            ))
+            hist = history_by_group.get(gname)
+            card_sig = tuple(
+                (c.get("key"), c.get("sid"), int(c.get("hwnd") or 0),
+                 c.get("worker"), c.get("name"), c.get("kind"), c.get("kind_note"),
+                 c.get("chat_title"), c.get("blocked"), c.get("status"),
+                 tuple(c.get("tasks") or ()), (c.get("closed") or {}).get("state"),
+                 c.get("pause"), bool(c.get("commands")),
+                 (lambda w: (w.get("doing"), w.get("next"), w.get("blocked"), w.get("guess")))(c.get("work") or {}))
+                for c in (group.get("cards") or ())
+                if isinstance(c, dict)
+            )
+            if hist is None:
+                hist_sig = None
+            else:
+                hist_sig = (
+                    boards_ver, int(hist.get("older_done") or 0), hist.get("error", ""),
+                    tuple(
+                        (r.get("id"), r.get("title"), r.get("status"), r.get("status_head"),
+                         bool(r.get("done")), r.get("done_at"), r.get("worker"), r.get("last_news"),
+                         tuple(r.get("locked_by") or ()), (r.get("merge") or {}).get("at"),
+                         (r.get("merge") or {}).get("merger"),
+                         tuple((r.get("merge") or {}).get("authors") or ()),
+                         tuple(r.get("trail") or ()), r.get("key"), int(r.get("hwnd") or 0))
+                        for r in (hist.get("rows") or ())
+                        if isinstance(r, dict)
+                    ),
+                )
+            todo_sig = (todos_common_t, tuple(todos_group_sig.get(gname, ())))
+            cache_key = (boards_ver, card_sig, todo_sig, hist_sig, now_min)
+            cached = tab_cache.get(gname)
+            if cached is not None and cached[0] == cache_key:
+                _ck, root_title, data, gsig = cached
+            else:
+                tr0 = time.perf_counter()
+                data = work_board.task_tab_rows(group, todos, hist, now=now_dt)
+                tr1 = time.perf_counter()
+                rows_ms += (tr1 - tr0) * 1000.0
+                icon_counts: dict[str, int] = {}
+                for row in data["open"]:
+                    icon_counts[row["icon"]] = icon_counts.get(row["icon"], 0) + 1
+                open_parts = [f"{ic}{icon_counts[ic]}" for ic in ("❓", "🔍", "🔀", "⌨", "⏸", "✍", "❗", "🔒") if icon_counts.get(ic)]
+                extra_parts = [f"{ic}{cnt}" for ic, cnt in (
+                    ("🧪", len(data["teacher_check"])),
+                    ("👀", len(data["teacher_decide"])),
+                    ("💡", len(data["proposal"])),
+                    ("✅", len(data["done"])),
+                ) if cnt]
+                summary = " · ".join(x for x in (" ".join(open_parts), " ".join(extra_parts)) if x)
+                root_title = f"{gname}  {summary}" if summary else gname
+                gsig = hash((
+                    gname, root_title,
+                    tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0),
+                           bool(r.get("unassigned")), r.get("assign_key", ""), r.get("assign_title", "")) for r in data["open"]),
+                    tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
+                          for r in data["teacher_check"]),
+                    tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
+                          for r in data["teacher_decide"]),
+                    tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
+                          for r in data["proposal"]),
+                    tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
+                          for r in data["hold"]),
+                    (tuple((r["text"], r.get("key", ""), int(r.get("hwnd") or 0)) for r in data["done"]), int(data["older_done"])),
+                    tuple((c["name"], c.get("key", ""), int(c.get("hwnd") or 0)) for c in data["idle_cards"]),
+                ))
+                sig_ms += (time.perf_counter() - tr1) * 1000.0
+                tab_cache[gname] = (cache_key, root_title, data, gsig)
             group_entries.append((gname, root_title, data, gsig))
 
+        t_tree0 = time.perf_counter()
         new_sigs = [(gname, gsig) for gname, _rt, _d, gsig in group_entries]
         prev_sigs = getattr(self, "_task_tree_sigs", None)
         changed_groups = 0
@@ -12344,9 +12510,15 @@ class Manager(QMainWindow):
                 self.todo_tree.setUpdatesEnabled(True)
             self._todo_tree_sig = todo_sig
 
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        t_end = time.perf_counter()
+        tree_ms = (t_end - t_tree0) * 1000.0
+        elapsed_ms = (t_end - t0) * 1000.0
         if elapsed_ms > 50.0:
-            automation_log("작업 탭 계산 느림", [f"{elapsed_ms:.1f}ms (그룹 {len(group_entries)}개, 갱신 {changed_groups}개)"])
+            automation_log(
+                "작업 탭 계산 느림",
+                [f"{elapsed_ms:.1f}ms (그룹 {len(group_entries)}개, 갱신 {changed_groups}개 | "
+                 f"state {state_ms:.1f} / history {hist_ms:.1f} / rows {rows_ms:.1f} / sig {sig_ms:.1f} / tree {tree_ms:.1f}ms)"],
+            )
 
     def side_bar_activate(self, item: dict) -> None:
         """띠 클릭은 현황판과 같은 focus/open 처리를 쓴다."""
@@ -13348,11 +13520,12 @@ class Manager(QMainWindow):
                 return item.parent().text(0)
         return None
 
-    def summary_allowed(self, key: str | None) -> bool:
+    def summary_allowed(self, key: str | None, group: str | None = None) -> bool:
         """대화 글을 Gemini(구글 서버)로 보내도 되는지: 그 프로필 그룹에 '요약 허용'을 켰을 때만."""
-        if not key or self.is_memo(key) or key not in self.profile_info:
+        groups = self.cfg.get("summary_groups", [])
+        if not groups or not key or self.is_memo(key) or key not in self.profile_info:
             return False
-        return self.group_of_key(key) in self.cfg.get("summary_groups", [])
+        return (group if group is not None else self.group_of_key(key)) in groups
 
     def set_summary_group(self, group: str, allowed: bool) -> None:
         groups = [g for g in self.cfg.get("summary_groups", []) if g != group]

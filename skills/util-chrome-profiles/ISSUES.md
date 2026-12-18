@@ -487,7 +487,7 @@
   - 병합에서 `closed_states` 만 base 를 보지 않고 ours·disk 를 모아 계정마다 시각(at·opened 중 늦은 것)이 늦은 쪽을 고름(`config_merge.merge_closed_states`). 키가 빠진 쪽은 '모름' — 되돌려진 파일이 와도 켜진 매니저가 다시 채움. `opened` 표시는 14일 뒤 지움.
   - 5초 점검 때 충돌 사본 목록이 바뀌었으면 사본을 읽어 3일 안의 기록·표시를 합침(`absorb_conflict_copies`, `config_merge.absorb_conflict_closed`). 되살리면 automation.log '충돌 사본에서 소진 기록 되살림'.
 - **남은 일**: 다른 PC(DESKTOP-75CHOPF)도 이 판으로 받아야 함. 충돌 자체는 ISSUE-066(저장은 한 PC 만)으로 막고, 이 항목은 넘겨받는 순간의 안전망으로 남김. `pauses.json` 충돌은 아직 그대로(열린 창은 20초 읽기로 다시 찾고, 닫은 창은 closed_states.resume 로 버팀).
-- **시험**: `test_config_merge.py::test_closed_states_survive_onedrive_revert`·`test_old_opened_marks_dropped_and_old_copies_ignored`, `test_chrome_profiles_ui.py::test_conflict_copy_close_records_absorbed`, 이어서 열기 시험은 '다시 열림 표시'로 바꿈.
+- **시험**: `test_config_merge.py::test_closed_states_survive_onedrive_revert`·`test_old_opened_marks_dropped_and_old_copies_ignored`, `test_chrome_profiles_ui.py::test_conflict_copy_close_records_absorbed`, 이어서 열기 시험은 '다시 열림 표시'로 바꿈. (12-18 고침: `test_closed_states_survive_onedrive_revert` 가 `2026-12-04` 고정 시각을 써 14일(`CLOSED_KEEP_DAYS`)이 지난 12-18 에 만료 삭제로 `KeyError` 가 났음 — 코드는 맞고 시험 시각만 현재 기준 상대 시각으로 고침)
 - **관련 파일**: `config_merge.py`, `chrome_profiles.py`(closed_state·mark_close_record_opened·drop_stale_close_record·resume_accounts·absorb_conflict_copies·sync_config_from_disk).
 
 ### ISSUE-064: 상태 기록(말만 해도 기록 보고 파악) · 다 껐다 켜도 '가려진 창도 그리기'가 안 먹음 (2026-12-04, 교사 요청·보고)
@@ -1059,11 +1059,12 @@
 - **관련 파일**: `chrome_profiles.py`(새 창·단축키), `dashboard.py`(상태 재사용)
 
 ### ISSUE-122: 창 자리 단축키 — 4×2 여덟 칸, Alt+Shift+1~8 로 맨 앞 창을 그 칸에 (2026-12-17, 선생님 "단축키 누르면 특정 창은 1/8분할해서 순서대로 1,2,3,4가 위에 밑에 5,6,7,8위치 … 알트시프트1 누르면 1 위치에 두고")
-- **상태**: 📌 백로그 — 작은 일, 먼저 하기 좋음
+- **상태**: ✅ 구현(12-18, 안티그래비티) — 실제 창·단축키 동작은 총괄이 선생님과 확인
 - **지금**: 창 배치 ▾ 8분할(4×2)은 고른 창들을 한꺼번에 차례로 놓는다. 창 하나를 원하는 칸으로 보내는 단축키는 없다.
-- **안**: 어디서든 `Alt+Shift+1~8` → 맨 앞 창(Chrome·Edge 말고 VS Code 등도)을 그 모니터 작업 영역 4×2 의 그 칸으로(바둑판 배열과 같은 계산 — 테두리 없이 딱). 위 줄 1·2·3·4, 아래 줄 5·6·7·8. `Alt+Shift+0` = 최대화/되돌리기. 칸 모양(4×2·3×2·2×2)은 설정, 다른 프로그램과 겹치면 config `hotkeys` 로 바꿈.
-- → 노하우: 없음(아직 안 함)
-- **관련 파일**: `chrome_profiles.py`(`arrange`·RegisterHotKey 부분)
+- **구현**: `window_slots.py` 에 순수 칸 계산(`slot_rect`·`parse_grid`·`compensate_frame`)과 창 이동(`move_window_to_slot`·`move_foreground_to_slot`)을 분리해 `MonitorFromWindow`+`GetMonitorInfo` 의 `rcWork`(AppBar 제외)와 DWM 보이지 않는 테두리 보정(`arrange` 와 동일)을 적용했다. `chrome_profiles.py` 에는 `DEFAULT_HOTKEYS`/`HOTKEY_IDS`(`slot_0`=`Alt+Shift+0` 최대화/되돌리기, `slot_1`~`slot_8`=`Alt+Shift+1~8`), 공유 설정 `slot_grid`(기본 `"4x2"`, `"3x2"`·`"2x2"` 지원, 범위 밖 칸 무시), 등록 실패 시 `automation.log` + 상태 표시줄 안내를 연결했다.
+- **시험**: `test_window_slots.py` 7건 통과(1·4·5·8 좌표, 3×2 에서 7·8 무시, 음수 좌표·상단 작업표시줄 모니터, DWM 보정·최대화 토글 대역, 단축키 실패 로그·`on_hotkey` 대역 — 실제 창·단축키 등록 미사용).
+- → 노하우: `KNOWHOW.md` §5 창 자리 단축키(`window_slots.py`) 줄
+- **관련 파일**: `window_slots.py`, `test_window_slots.py`, `chrome_profiles.py`(`DEFAULT_HOTKEYS`·`HOTKEY_IDS`·`register_hotkeys`·`on_hotkey`)
 
 ### ISSUE-121: 단축키로 답의 코드 블록 바로 실행 (2026-12-17, 선생님 "간단한 코드 실행은 단축키로 바로 알맞게 하면 좋겠네? 코드블럭을 제미나이 cli같은걸로 인식해서 바로")
 - **상태**: 📌 백로그 — 기본 길(가·나)을 정하면 시작

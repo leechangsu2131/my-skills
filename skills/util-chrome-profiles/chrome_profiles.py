@@ -9434,6 +9434,29 @@ class Manager(QMainWindow):
                 self.raise_()
                 self.activateWindow()   # 메시지를 실제로 보내므로 매니저 창에서 한 번 더 확인
                 QTimer.singleShot(0, lambda h=hwnd: self.run_recommended(targets=[h]))
+            elif action == "move_group" and req.get("group"):
+                target_key = key if key in self.profile_info else self.local_key(key)
+                if not target_key:
+                    try:
+                        fresh = load_profiles()
+                    except Exception:
+                        fresh = {}
+                    fresh_sids = {info["sid"]: k for k, info in fresh.items()}
+                    cand = key if key in fresh else fresh_sids.get(key)
+                    if cand:
+                        for k, info in fresh.items():
+                            self.profile_info.setdefault(k, info)
+                        self.profiles = {k: info["name"] for k, info in self.profile_info.items()}
+                        self.aumids = aumid_table(self.profile_info)
+                        self.key_of_sid = {info["sid"]: k for k, info in self.profile_info.items()}
+                        self.rebuild_tree()
+                        target_key = cand
+                if target_key and target_key in self.profile_info and not self.is_memo(target_key):
+                    self.move_profiles_to_group([target_key], req["group"])
+                    self.dashboard_note(0, f"📁 {self.work_label(target_key)}: '{req['group']}' 그룹으로 옮김")
+                    self._dashboard_at = 0.0
+                else:
+                    self.dashboard_note(0, f"move_group: 프로필을 찾지 못했습니다 ({key})")
 
     def dashboard_note(self, hwnd: int, text: str, done: bool = True) -> None:
         """현황판 단추 처리 결과를 남긴다(최근 20개, 메모리에만). 트레이 알림을 못 보는 Claude Code 도 state 로 확인."""

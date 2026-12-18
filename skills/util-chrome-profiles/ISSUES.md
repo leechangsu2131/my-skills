@@ -9,6 +9,16 @@
 
 ## 🔵 진행 중
 
+### ISSUE-138: '작업' 탭에서 완료로 적기 — 저장소 작업표 그 줄만 바꿔 main 에 (2026-12-18, 선생님 "응 완료로 적기도")
+- **상태**: 🟡 코드·시험 끝 — 매니저 실제 확인 대기
+- **한 일**:
+  - `task_done.py`: `mark_done_line(md, tid, stamp)` 로 `parse_tasks` 와 같은 머리줄 위치 탐색으로 해당 번호 줄의 '상태' 칸만 `완료(선생님 확인 MM-DD HH:MM)` 로 바꾼다(my-skills `P · 열림` 은 등급 유지, 옵시디언 상태 뒤 '작업자' 칸도 유지, 없거나 이미 끝난 상태면 `ValueError`). `mark_done(repo, tids, stamp, tasks_path, retries=3)` 은 `data_dir()` 아래 임시 detached worktree(`origin/main`)에서 해당 줄만 교체하고 한 커밋(`docs: … 완료 (선생님 확인, 크롬 프로필 매니저)`)으로 `origin/main` 에 push 한다.
+  - `chrome_profiles.py`: `task_tree` 에 `ExtendedSelection`(기존 클릭·펼침 동작 유지)을 켜고, `on_task_tree_menu` 에서 저장소 연결 그룹의 T 번호·미완료 줄에 `✅ 완료로 적기…`(여러 줄 고르면 모두), 접힌 칸 줄(`🧪 합침·실제 확인만`·`👀 선생님 확인` 등)에 `✅ 이 칸 모두 완료로 적기…`(`MarkDoneSelectDialog` 모두 체크 상태로 열어 제외 가능)을 띄운다. 확인 창(저장소·번호·새 상태·"저장소 main 에 바로 올립니다") 뒤 `TaskDoneWorker` 스레드에서 실행하고, 끝나면 상태 표시줄·`Popup`·`automation_log("완료로 적기", ...)` 와 `read_task_board(group)` 으로 그 그룹 작업표만 즉시 다시 읽는다.
+- **안전**: 선생님 작업 폴더(`repo`)의 현재 브랜치·미커밋·추적 안 된 파일은 건드리지 않음. 파일을 통째로 다시 쓰지 않고 대상 줄의 상태 칸만 바이트·CRLF/LF 그대로 교체. push 거절 시 `fetch` + `reset --hard origin/main` 뒤 최대 3회 재시도(그사이 이미 완료된 번호는 `skipped` 로 빼고 계속). 성공·실패 모두 `finally` 에서 `worktree remove --force` + `prune`.
+- **시험**: `test_task_done.py` 6 passed (`mark_done_line` HomePage·my-skills 등급·옵시디언·예외, `mark_done` 바이트/CRLF/LF/작업폴더 무변경/원격 push 충돌·같은 줄 경합/실패 시 worktree 정리, offscreen 매니저 메뉴·다중선택·칸 체크목록·확인 창 거절·비동기 실행·즉시 다시 읽기·기존 클릭 유지).
+- → 노하우: `KNOWHOW.md` §5 '작업 탭' 줄
+- **관련 파일**: `task_done.py`, `chrome_profiles.py`(`TaskDoneWorker`·`MarkDoneSelectDialog`·`on_task_tree_menu`·`confirm_and_mark_done`·`read_task_board`), `test_task_done.py`
+
 ### ISSUE-137: 매니저 '작업' 탭을 완전히 작업 중심으로 — 안 잡은 일·끝낸 사람, 일 없는 계정은 한 줄로 (2026-12-18, 선생님 "크롬프로필 작업별로 보기를 그룹별로 한 것은 좋은데 여기는 완전 작업 우선으로 해야 하는데 미분류된 애들은 왜 프로필별로 보이는지.. 그리고 완전 작업 중심이어야 하는데 프로필이 잡은 작업만 보이는 것 같아서 아쉽네. 프로필이 안 잡았으면 안 잡았다고 뜨고, 완료되었으면 또 완료된 것들은 최근에 누가 완료되었는지 등")
 - **상태**: 🟡 코드·시험 끝 — 선생님 실제 '작업' 탭 확인 대기
 - **까닭**: `refresh_task_tabs` 가 ① 맡김표 할 일(`state["todos"]`) 줄 뒤에 ② 그 할 일에 안 나온 **프로필 카드마다 한 줄**을 붙여 미분류 179~198·178 등이 모두 `181 · 💤 · 빈 창·닫힘` 으로 나열되고, 저장소 작업표(`TASKS`)에만 있어 아무도 안 잡은 일(`❗ 안 잡음`)과 최근 완료(`✅ 끝남`)가 빠졌다.
@@ -932,6 +942,9 @@
   - **본 것**: ① `group_item()` 이 `~DRAG` 로 그룹 줄 드래그를 막아 두었으나 `save()`·`build_tree()`·`dashboard_state()` 는 모두 트리 맨 위 줄 순서대로 `cfg["groups"]` 를 읽고 쓴다. ② `미분류`(`UNGROUPED`)도 따로 두지 않고 `cfg["groups"]` 안에 일반 그룹과 똑같이 들어 있다. ③ `config_merge.merge_groups()` 는 `our_names == base_names` 비교에 리스트 순서가 포함돼 이 PC 에서 순서만 바꿔도 바뀐 순서를 유지한다(다른 PC 가 지운 그룹만 빼고 새 그룹은 뒤에 붙임).
   - **한 일**: `chrome_profiles.py` 에 순수 함수 `reorder(names, name, where)`·`Manager.move_group_order(name, where)` 추가(`other_group` 은 늘 맨 아래 유지, 트리·`cfg["groups"]`·미리보기·현황판·띠 함께 갱신, 기존 `save()`→`write_config()` 로 저장 담당/`pending` 규칙 유지, `adopt_config` 에서도 띠·현황판 갱신), 트리 그룹 오른쪽 클릭 `그룹 순서 ▸ 위로/아래로/맨 위로/맨 아래로` 추가(`미분류` 포함). `side_bar.py` `GroupHeader` 오른쪽 클릭 메뉴(위로/아래로/맨 위로/맨 아래로 → `move_group_order` + `refresh()`) 추가 — 전체보기·그룹별보기·`step_group` 모두 이 순서를 따름.
   - **시험**: `test_side_bar.py` + `test_config_merge.py` `29 passed`(새 시험 `test_group_reorder_only_keeps_new_order_and_other_pc_profile_additions`, `test_sidebar_group_header_menu_reorders_and_follows_order`), `test_chrome_profiles_ui.py` `113 passed, 1 failed`(새 시험 `test_reorder_group_names`, `test_move_group_order_updates_tree_config_dashboard_and_menu` 통과; 실패 1은 `test_read_bg_claude_tab_peek_and_restore` — `user_typing` 기존 무관 실패). `python tools/build_catalog.py --check` 통과.
+- **그룹 열기·닫기 메뉴(12-18 밤)**:
+  - **한 일**: `chrome_profiles.py` 에 `Manager.group_profile_keys(name)`(트리 순서로 이 PC 프로필 키만 반환, 다른 PC 회색 줄·메모 제외)을 추가하고, `side_bar.py` 에 공용 `add_group_window_actions(menu, manager, name)` 을 두어 띠 `GroupHeader` 오른쪽 클릭 메뉴 맨 위(접힘 상태 무관, 52px 접힌 폭 제외, `hasattr` 있는 항목만)와 매니저 트리 그룹 오른쪽 클릭(`tree_menu`)이 함께 `▶ 그룹 열기 (n개)`(`open_profiles`, 창 수 제한·간격 규칙 그대로)·`▶ 그룹 열고 최근 대화로 (n개)`(`open_and_enter_recent`)·`✕ 그룹 창 모두 닫기 (m개)`(`confirm_close(hwnds, f"'{name}' 그룹의 창")`)를 쓰게 통일(n·m=0이면 흐림, 띠는 아래에 구분선 + 순서 메뉴).
+  - **시험**: `test_side_bar.py`(`test_sidebar_group_header_menu_open_recent_and_close` — 메뉴 순서·문구·흐림·접힌 헤더·52px 폭·일부 메서드만 있는 가짜 매니저) + `test_chrome_profiles_ui.py`(`test_group_profile_keys_and_tree_group_menu_open_close`) 돌려 `133 passed, 1 failed`(실패 1은 `test_read_bg_claude_tab_peek_and_restore` — `user_typing` 기존 무관 실패).
 - → 노하우: KNOWHOW.md §5 '오른쪽 띠' 줄
 - **관련 파일**: `side_bar.py`(`group_summary`·`step_group`·`hotkey_sheet_lines`·`AltHold`·`HotkeySheet`·`GroupHeader`·`SideBar`), `chrome_profiles.py`(`DEFAULT_HOTKEYS`·`HOTKEY_IDS`·`on_hotkey`), `test_side_bar.py`, `SKILL.md`.
 

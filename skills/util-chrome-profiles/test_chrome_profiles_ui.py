@@ -4033,6 +4033,21 @@ def test_move_group_order_updates_tree_config_dashboard_and_menu(qapp, tmp_path,
         mgr.close()
 
 
+def test_dashboard_move_group_action(tmp_path, monkeypatch, qapp):
+    """ISSUE-124: 명령 큐 move_group 으로 새 프로필을 지정한 그룹으로 옮기고 저장한다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.dashboard = cp.dashboard.DashboardServer(port=0)
+        assert mgr.group_of("Profile 1") == "미분류"
+        mgr.dashboard.actions.put({"action": "move_group", "key": "Profile 1", "hwnd": 0, "group": "홈페이지"})
+        mgr.handle_dashboard_actions()
+        assert mgr.group_of("Profile 1") == "홈페이지"
+        assert any("홈페이지" in n["text"] for n in mgr.dashboard_log)
+    finally:
+        mgr.dashboard = None
+        mgr.close()
+
+
 def test_group_profile_keys_and_tree_group_menu_open_close(qapp, tmp_path, monkeypatch):
     config_file = tmp_path / "config.json"
     config_file.write_text(json.dumps({

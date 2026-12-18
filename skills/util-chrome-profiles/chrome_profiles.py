@@ -4552,6 +4552,9 @@ DEFAULT_HOTKEYS = {
     "show": "Ctrl+Alt+T",
     "toggle": "Ctrl+Alt+S",
     "sidebar": "Ctrl+Alt+B",
+    "sidebar_view": "Ctrl+Alt+V",
+    "sidebar_next": "Ctrl+Alt+PageDown",
+    "sidebar_prev": "Ctrl+Alt+PageUp",
     "code_run": "Ctrl+Alt+R",
     "slot_0": "Alt+Shift+0",
     **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
@@ -4561,6 +4564,9 @@ HOTKEY_IDS = {
     "toggle": 0xB002,
     "sidebar": 0xB003,
     "code_run": 0xB004,
+    "sidebar_view": 0xB005,
+    "sidebar_next": 0xB006,
+    "sidebar_prev": 0xB007,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -11678,6 +11684,19 @@ class Manager(QMainWindow):
         key = self.foreground_key()
         if hid == HOTKEY_IDS["sidebar"]:   # 체크 칸과 함께 바뀌게(toggle_side_bar_setting 이 보이기·숨기기·저장)
             self.side_bar_box.setChecked(not self.side_bar.isVisible())
+            return
+        if hid in (HOTKEY_IDS["sidebar_view"], HOTKEY_IDS["sidebar_next"], HOTKEY_IDS["sidebar_prev"]):
+            if not self.side_bar.isVisible():
+                if not self.side_bar_box.isChecked():
+                    self.side_bar_box.setChecked(True)
+                else:
+                    self.side_bar.show()
+            if hid == HOTKEY_IDS["sidebar_view"]:
+                self.side_bar.toggle_view_mode()
+            elif hid == HOTKEY_IDS["sidebar_next"]:
+                self.side_bar.move_group(1)
+            else:
+                self.side_bar.move_group(-1)
             return
         if hid == HOTKEY_IDS["code_run"]:
             self.run_foreground_code_block()

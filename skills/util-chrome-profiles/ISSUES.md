@@ -898,6 +898,18 @@
 > | 12 | 새 프로필 첫 설정(지침·커넥터·설정) | 124 | 📌 — 180~184 claude.ai 로그인은 자동으로(선생님 12-18, PC 비울 때 — 이 PC(프로필 36~40 있는 곳)에서만, 아직 안 함) | 👀 함께(로그인·허용 창) | 본보기 계정 · 설정 목록 |
 > | ✔ | 새 프로필 시작 페이지 claude.ai — 만들 때 저절로·빠진 것 채움·매니저 메뉴 | 135 | 🟢 됨(12-18) — 180~184 만듦 | 🤖 | — |
 
+### ISSUE-136: 띠를 그룹별로 — 전체보기(스크롤)·그룹별보기(한 그룹만)·단축키·Alt 안내 (2026-12-18, 선생님 "그룹 접기·펼치기로 하되 전체보기/그룹별보기 선택해서… 스크롤로… 그룹별보기 선택 때는 선택된 그룹 외에는 무조건 접히게… 단축키로… 알트 눌렀을 때 단축키들이 좌악 뜨면 좋겠다")
+- **상태**: 🟡 코드·시험 끝 — 선생님 실제 띠 확인 대기
+- **원인**: 띠가 모든 그룹의 모든 카드를 세로 한 줄씩 그려 그룹·프로필이 많아지면(미분류 20개 등) 아래 그룹이 화면 밖으로 잘려 보이지 않았고, 전체보기/그룹별보기 전환·단축키 안내가 없었다.
+- **한 일**:
+  - `side_bar.py`: 보기 방식 `view_mode`(`"all"`/`"group"`)·`open_group` 을 `QSettings("MySkills","ChromeProfilesSideBar")` 에 저장. 맨 위 `전체`/`그룹`(접힌 폭 52px 은 `≡`/`▤`) 단추 추가(우클릭 'Alt 단축키 안내 켜기/끄기'). 카드 줄(`self.rows`)을 `QScrollArea` 안에 넣고 3초 `refresh()` 뒤 스크롤 위치를 세대 번호·`QTimer.singleShot(0)` 으로 복원(아래 '할 일'·'현황판 열기'는 스크롤 밖에 고정).
+  - 그룹 제목을 누를 수 있는 `GroupHeader` 로 바꾸고 접힌 그룹은 `▸ 이름  n  아이콘개수` (`group_summary`) 표시, 그룹별보기에서는 `open_group` 하나만 카드를 그림(없으면 첫 그룹). `step_group`·`select_group`·`move_group`·`toggle_view_mode` 구현.
+  - `HotkeySheet`·`AltHold`: 100ms `QTimer` 로 `GetAsyncKeyState` 를 읽어 Alt 만 0.7초 이상 눌리면(다른 키 동시 입력 시 미표시, 손 떼면 즉시 숨김, 띠 숨김 시에도 동작) 포커스 없이 단축키 안내(`hotkey_sheet_lines`, `slot_0~8` 묶음) 표시.
+  - `chrome_profiles.py`: `DEFAULT_HOTKEYS`·`HOTKEY_IDS` 에 `sidebar_view`(`Ctrl+Alt+V`)·`sidebar_next`(`Ctrl+Alt+PageDown`)·`sidebar_prev`(`Ctrl+Alt+PageUp`) 추가, `on_hotkey` 에서 숨겨진 띠를 먼저 보인 뒤 동작.
+- **시험**: `test_side_bar.py` 13 passed(화면 없이 `group_summary`, `step_group`, `AltHold`, `hotkey_sheet_lines`, `SideBar` 보기 전환·스크롤 복원·접힌 폭·`HotkeySheet`·`parse_hotkey("Ctrl+Alt+PageDown")`·`apply_cfg_defaults`·`on_hotkey`), 함께 돌린 결과 `124 passed, 1 failed`(`test_chrome_profiles_ui.py::test_read_bg_claude_tab_peek_and_restore` — `user_typing`, PC 사용 중 발생하는 기존 무관 실패).
+- → 노하우: KNOWHOW.md §5 '오른쪽 띠' 줄
+- **관련 파일**: `side_bar.py`(`group_summary`·`step_group`·`hotkey_sheet_lines`·`AltHold`·`HotkeySheet`·`GroupHeader`·`SideBar`), `chrome_profiles.py`(`DEFAULT_HOTKEYS`·`HOTKEY_IDS`·`on_hotkey`), `test_side_bar.py`, `SKILL.md`.
+
 ### ISSUE-135: 새 프로필 시작 페이지를 claude.ai 로 — 만들 때 저절로 + 빠진 프로필 채우기 (2026-12-18, 선생님 "한 5개 만들어 놓고 그걸로 시작 페이지 설정까지 하자 클로드페이지로")
 - **상태**: 🟢 됨(12-18 14:17) — 167·174·176·177·178·179 에 넣음 + 180~184 새로 만들며 함께(Profile 36~40, 로그인·사진·시작 페이지·안티그래비티 Starter, 5개 약 20분, 모두 성공)
 - **알아낸 것**

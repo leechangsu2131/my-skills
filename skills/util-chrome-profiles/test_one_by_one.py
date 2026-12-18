@@ -16,16 +16,24 @@ def test_one_by_one_idle_windows_filters_active_excluded_and_recent(qapp, tmp_pa
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
         mgr.set_claude_excluded(["Profile 2"], True)
+        chat = "https://claude.ai/chat/13000000-0000-0000-0000-000000000001"
+        mgr.cfg["claude_sids"] = [mgr.sid(k) for k in ("Profile 1", "Profile 2", "Profile 3", "Profile 6")]
         mgr.windows = {
-            101: {"key": "Profile 1", "folder": "Profile 1"},   # 답하는 중 → 유지
-            102: {"key": "Profile 2", "folder": "Profile 2"},   # 🚫 제외 → 유지
-            103: {"key": "Profile 3", "folder": "Profile 3"},   # 안 쓰는 창 → 닫기 대상
+            101: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat},   # 답하는 중 → 유지
+            102: {"key": "Profile 2", "folder": "Profile 2", "chat_url": chat},   # 🚫 제외 → 유지
+            103: {"key": "Profile 3", "folder": "Profile 3", "chat_url": chat},   # 안 쓰는 Claude 창 → 닫기 대상
             104: {"key": "@CodeApp", "folder": ""},             # 기타 앱 → 유지
+            105: {"key": "Profile 5", "folder": "Profile 5", "chat_url": chat},   # Claude 작업 계정 아님(선생님 개인) → 유지
+            106: {"key": "Profile 6", "folder": "Profile 6", "chat_url": chat},   # ❓ 내 답 필요 → 유지
+            107: {"key": "Profile 3", "folder": "Profile 3"},   # 작업 계정이지만 Claude 를 안 띄운 창 → 유지
         }
         mgr.replies = {
             101: {"status": "답하는 중"},
             103: {"status": "끝남"},
+            105: {"status": "끝남"},
+            106: {"status": "내 답 필요"},
         }
+        monkeypatch.setattr(cp, "win_title", lambda _h: "새 탭 - Chrome")
         monkeypatch.setattr(cp, "is_foreground_window", lambda _h: False)
         monkeypatch.setattr(cp, "user_idle_seconds", lambda: 60.0)
 
@@ -36,10 +44,9 @@ def test_one_by_one_idle_windows_filters_active_excluded_and_recent(qapp, tmp_pa
         mgr._window_touched_at[103] = 980.0
         assert mgr.one_by_one_idle_windows(now) == []
 
-        # 포그라운드 창에서 30초 안 입력 중이어도 닫지 않는다
+        # 맨 앞 창은 늘 닫지 않는다(선생님이 보고 있을 수 있음)
         mgr._window_touched_at.clear()
         monkeypatch.setattr(cp, "is_foreground_window", lambda h: h == 103)
-        monkeypatch.setattr(cp, "user_idle_seconds", lambda: 12.0)
         assert mgr.one_by_one_idle_windows(now) == []
     finally:
         mgr.close()
@@ -60,6 +67,7 @@ def test_one_by_one_sequence_close_skip_and_menu(qapp, tmp_path, monkeypatch):
         }
         # 시작 전: Profile 3 의 안 쓰는 창(900)과 작업 제외 아닌 다른 안 쓰는 창(909)이 열려 있음
         mgr.windows = {900: {"key": "Profile 3", "folder": "Profile 3", "chat_url": chat3}}
+        mgr.cfg["claude_sids"] = [mgr.sid(k) for k in ("Profile 1", "Profile 2", "Profile 3")]
         mgr.replies = {900: {"status": "끝남", "chat": {"messages": [{"who": "Claude", "text": "끝"}]}}}
 
         # 메뉴 확인: '소진된 것 모두 이어서' 옆에 '하나씩 이어서'가 있다

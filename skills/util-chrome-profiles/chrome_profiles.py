@@ -10178,18 +10178,21 @@ class Manager(QMainWindow):
 
     # ───── 하나씩 이어서 모드: 안 쓰는 창 닫고 한 계정씩 단추만 눌러 답이 오면 닫고 다음 (ISSUE-120) ─────
     def one_by_one_idle_windows(self, now: float | None = None) -> list[int]:
-        """시작할 때 닫을 '일 안 하는 창': 답하는 중 아님 · 🚫 제외 아님 · 사람이 30초 안에 만지지 않음."""
+        """시작할 때 닫을 '일 안 하는 창': Claude 작업 계정(claude_sids)이 Claude 를 띄운 창만 · 답하는 중·❓ 내 답 필요 아님 ·
+        🚫 제외·메모 아님 · 맨 앞 창 아님 · 사람이 30초 안에 만지지 않음. 선생님 개인 창·일반 웹 창은 닫지 않는다(총괄 검토 12-18)."""
         now = time.time() if now is None else now
-        idle_s = user_idle_seconds()
+        claude_sids = set(self.cfg.get("claude_sids", []))
         out = []
         for hwnd in sorted(self.windows, key=self.sort_key):
             st = self.windows[hwnd]
             key = st.get("key")
-            if not st.get("folder") or not key or self.is_claude_excluded(key):
+            if not st.get("folder") or not key or self.is_claude_excluded(key) or self.is_memo(key):
                 continue
-            if (self.replies.get(hwnd) or {}).get("status") == "답하는 중":
+            if self.sid(key) not in claude_sids or not self.is_claude_window(hwnd):
                 continue
-            if is_foreground_window(hwnd) and idle_s < 30:
+            if (self.replies.get(hwnd) or {}).get("status") in ("답하는 중", "내 답 필요"):
+                continue
+            if is_foreground_window(hwnd):
                 continue
             if now - self._window_touched_at.get(hwnd, 0.0) < 30:
                 continue
@@ -10221,6 +10224,8 @@ class Manager(QMainWindow):
             answer = QMessageBox.question(
                 self, "하나씩 이어서",
                 f"안 쓰는 창 {len(idle_hwnds)}개를 닫고, 풀린 계정 {len(queue)}개를 한 번에 하나씩 이어서 할까요?\n\n"
+                + (("닫을 창: " + ", ".join(self.label(h) for h in idle_hwnds[:12])
+                    + (f" 외 {len(idle_hwnds) - 12}개" if len(idle_hwnds) > 12 else "") + "\n\n") if idle_hwnds else "")
                 + "\n".join(lines)
                 + "\n\n1단계 단추 길('계속'·'다시 시도' 등)만 누르고 글자는 입력하지 않습니다. 답이 끝나면 창을 닫고 다음 계정으로 넘어갑니다.")
             if answer != QMessageBox.StandardButton.Yes:

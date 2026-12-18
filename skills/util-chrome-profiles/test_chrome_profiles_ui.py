@@ -505,6 +505,7 @@ def test_task_tab_sections_signature_skip_and_wheel_guard(qapp, tmp_path, monkey
                         {"id": "T91", "title": "대기 일", "status": "대기", "status_head": "대기", "done": False, "worker": "", "locked_by": []},
                         {"id": "T10", "title": "선생님1", "status": "선생님", "status_head": "선생님", "done": False, "worker": "", "locked_by": []},
                         {"id": "T11", "title": "선생님2", "status": "선생님", "status_head": "선생님", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T12", "title": "합침확인1", "status": "선생님 — MR !91 합침 확인", "status_head": "선생님", "done": False, "worker": "", "locked_by": []},
                         {"id": "T20", "title": "제안1", "status": "제안", "status_head": "제안", "done": False, "worker": "", "locked_by": []},
                         {"id": "T30", "title": "보류1", "status": "보류", "status_head": "보류", "done": False, "worker": "", "locked_by": []},
                         {"id": "T40", "title": "완료1", "status": "완료", "status_head": "완료", "done": True,
@@ -525,10 +526,10 @@ def test_task_tab_sections_signature_skip_and_wheel_guard(qapp, tmp_path, monkey
         mgr.refresh_task_tabs()
 
         home = mgr.task_tree.topLevelItem(0)
-        assert home.text(0) == "홈페이지  🔍1 ❗1 · 👀2 💡1 ✅1"
+        assert home.text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡1 ✅1"
         child_texts = [home.child(i).text(0) for i in range(home.childCount())]
-        assert child_texts[2:] == ["👀 선생님 확인 2개", "💡 제안 1개", "⏸ 보류 1개", "✅ 끝남 1개"]
-        assert all(not home.child(i).isExpanded() for i in range(2, 6))
+        assert child_texts[2:] == ["🧪 합침·실제 확인만 1개", "👀 선생님 결정·처리 2개", "💡 제안 1개", "⏸ 보류 1개", "✅ 끝남 1개"]
+        assert all(not home.child(i).isExpanded() for i in range(2, 7))
 
         # 서명이 같으면 트리를 다시 만들지 않음
         rebuilt_groups = []
@@ -547,7 +548,7 @@ def test_task_tab_sections_signature_skip_and_wheel_guard(qapp, tmp_path, monkey
         )
         mgr.refresh_task_tabs()
         assert rebuilt_groups == ["홈페이지"]
-        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 👀2 💡2 ✅1"
+        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡2 ✅1"
         assert id(mgr.task_tree.topLevelItem(1).child(0)) == orig_obs_child_id
 
         # 마우스 휠 직후(1.5초 안)에는 refresh_task_tabs 건너뜀
@@ -561,18 +562,112 @@ def test_task_tab_sections_signature_skip_and_wheel_guard(qapp, tmp_path, monkey
         )
         mgr.refresh_task_tabs()
         assert rebuilt_groups == []
-        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 👀2 💡2 ✅1"
+        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡2 ✅1"
 
-        # 1.5초 지난 뒤에는 정상 반영 + 50ms 초과 시 automation_log 기록
+        # 1.5초 지난 뒤에는 정상 반영 + 50ms 초과 시 단계별 ms 와 함께 automation_log 기록
         mgr._task_scroll_at -= 2.0
         logs = []
         monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
-        ticks = iter([10.0, 10.08])
-        monkeypatch.setattr(cp.time, "perf_counter", lambda: next(ticks))
+        tick = [10.0, 10.02, 10.03, 10.05, 10.06, 10.07, 10.08]
+        tick_idx = [0]
+        def fake_perf():
+            i = tick_idx[0]
+            tick_idx[0] += 1
+            return tick[i] if i < len(tick) else tick[-1]
+        monkeypatch.setattr(cp.time, "perf_counter", fake_perf)
         mgr.refresh_task_tabs()
         assert rebuilt_groups == ["홈페이지"]
-        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 👀2 💡3 ✅1"
+        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡3 ✅1"
         assert logs and logs[0][0] == "작업 탭 계산 느림"
+        log_msg = logs[0][1][0]
+        for part in ("state ", "history ", "rows ", "sig ", "tree "):
+            assert part in log_msg
+    finally:
+        mgr.close()
+        if previous_tab is None:
+            settings.remove("right_tab")
+        else:
+            settings.setValue("right_tab", previous_tab)
+
+
+def test_task_tab_cache_board_version_and_large_sample_speed(qapp, tmp_path, monkeypatch):
+    settings = QSettings("MySkills", "ChromeProfilesManager")
+    previous_tab = settings.value("right_tab")
+    settings.setValue("right_tab", 0)
+    browser = cp.BROWSERS[0]
+    profiles = {}
+    groups_cfg = []
+    group_repos = {}
+    task_boards = {}
+    todo_items = {}
+    now_dt = datetime.now()
+    g_sizes = [7, 7, 7, 7, 6, 6]
+    p_idx = 0
+    for gi, cnt in enumerate(g_sizes):
+        gname = f"그룹{gi + 1}"
+        sids = []
+        for _ in range(cnt):
+            p_idx += 1
+            key = f"Profile {p_idx}"
+            sid = f"acct:user{p_idx}@example.com"
+            profiles[key] = {"name": f"16{p_idx}", "folder": key, "browser": browser, "sid": sid}
+            sids.append(sid)
+        groups_cfg.append({"name": gname, "profiles": sids})
+        group_repos[gname] = f"Repo{gi + 1}"
+        tasks = {}
+        merges = []
+        worklog = {}
+        for ti in range(25):
+            tno = f"T{gi * 25 + ti + 1}"
+            status = "완료" if ti < 5 else ("선생님 — MR !91 합침" if ti < 10 else ("선생님" if ti < 14 else ("제안" if ti < 18 else "열림")))
+            tasks[tno] = {"id": tno, "text": f"{tno} 할 일 {ti}", "files": "a.py", "status": status, "worker": ""}
+            merges.append({"at": now_dt.isoformat(timespec="seconds"), "subject": f"merge: task/{tno} (PR #{10 + ti}, 작성 a, 합침 b)"})
+            worklog[f"w{ti % 5}"] = worklog.get(f"w{ti % 5}", []) + [f"- {now_dt:%Y-%m-%d %H:%M} {tno} 진행"]
+        task_boards[gname] = {"error": "", "tasks": tasks, "owners": {}, "merges": merges, "worklog": worklog, "done_dates": {}}
+    for i in range(30):
+        gi = i % 6
+        todo_items[f"td{i}"] = {"text": f"T{gi * 25 + (i % 15) + 1} 할 일", "group": f"그룹{gi + 1}",
+                                "state": "doing" if i % 2 else "todo", "sid": f"acct:user{(i % 40) + 1}@example.com" if i % 2 else ""}
+
+    (tmp_path / "config.json").write_text(json.dumps({
+        "id_version": 2, "groups": groups_cfg, "group_repos": group_repos, "todo_items": todo_items,
+    }, ensure_ascii=False), encoding="utf-8")
+
+    mgr = _make_manager(tmp_path, monkeypatch, profiles=lambda _b, _e: profiles)
+    try:
+        monkeypatch.setattr(mgr, "isVisible", lambda: True)
+        mgr.task_boards = task_boards
+        mgr.right_tabs.setCurrentIndex(0)
+
+        calls = {"history": 0, "rows": 0}
+        orig_history = cp.task_board.task_history
+        orig_rows = cp.work_board.task_tab_rows
+        monkeypatch.setattr(cp.task_board, "task_history",
+                            lambda *a, **kw: (calls.__setitem__("history", calls["history"] + 1), orig_history(*a, **kw))[1])
+        monkeypatch.setattr(cp.work_board, "task_tab_rows",
+                            lambda *a, **kw: (calls.__setitem__("rows", calls["rows"] + 1), orig_rows(*a, **kw))[1])
+
+        t0 = time.perf_counter()
+        mgr.refresh_task_tabs()
+        first_s = time.perf_counter() - t0
+        assert calls == {"history": 6, "rows": 6}
+        assert first_s < 0.1
+
+        # 같은 입력 두 번째 + state 캐시 만료 시뮬레이션: task_history·task_tab_rows 모두 재계산 안 함
+        mgr._state_cache = None
+        t1 = time.perf_counter()
+        mgr.refresh_task_tabs()
+        second_s = time.perf_counter() - t1
+        assert calls == {"history": 6, "rows": 6}
+        assert second_s < 0.02
+        assert second_s <= max(first_s / 5.0, 0.005)
+
+        # 작업표 판 번호가 바뀌면(on_task_boards) 다시 계산
+        ver_before = mgr.task_boards_ver
+        mgr.on_task_boards(task_boards)
+        assert mgr.task_boards_ver == ver_before + 1
+        mgr.refresh_task_tabs()
+        assert calls == {"history": 12, "rows": 12}
     finally:
         mgr.close()
         if previous_tab is None:

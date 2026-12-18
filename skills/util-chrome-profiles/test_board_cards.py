@@ -166,7 +166,7 @@ def test_note_recent_chats_links_items_by_title(tmp_path, monkeypatch):
     fake = SimpleNamespace(recent_chats={}, _dashboard_at=9.0, profiles={"Profile 9": "168 (a@b)"},
                            chat_items={B: {"keys": ["기능 A"], "how": "내 메시지", "at": "2026-12-03 12:00"}},
                            cfg={"group_checklists": {"g": ["math-3-2-5-perf = 수학 무게", "기능 A"]}},
-                           group_of_key=lambda key: "g")
+                           group_of_key=lambda key: "g", sid=lambda key: key, work_chats_records={})
     fake.save_chat_items = lambda: cp.Manager.save_chat_items(fake)
     recents = [{"title": "math-3-2-5-perf 수학 무게", "url": A, "unread": False},
                {"title": "기능 A 말고 다른 것", "url": B, "unread": False}]

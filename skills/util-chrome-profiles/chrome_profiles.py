@@ -8798,7 +8798,7 @@ class Manager(QMainWindow):
             "kind": kind, "kind_note": kind_note, "blocked": blocked, "viewing": other["viewing"] if other else "",
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
             "commands": self.card_commands(hwnd, reply) if hwnd and reply else [],
-            "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "open": bool(hwnds), "name": name, "worker": worker,
+            "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "role": self.worker_role(key), "open": bool(hwnds), "name": name, "worker": worker,
             "chat_title": chat_title, "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
             "recents": [{**r, "current": bool(hwnd) and r["url"] == self.windows[hwnd].get("chat_url")}
                         for r in getattr(self, "recent_chats", {}).get(key, [])[:3]],
@@ -9431,6 +9431,13 @@ class Manager(QMainWindow):
                                 (f"\n\n안 된 곳:\n" + "\n".join(failed) if failed else "") +
                                 (f"\n\n건드리지 않음: {skipped_text}" if skipped_text else ""))
 
+    def worker_role(self, key: str | None) -> dict:
+        """공유 설정 worker_roles 의 그 계정 역할 {role, tag, topics}(ISSUE-118). 없으면 {}."""
+        if not key or key.startswith("group:"):
+            return {}
+        row = (self.cfg.get("worker_roles") or {}).get(self.sid(key))
+        return row if isinstance(row, dict) else {}
+
     def worker_column(self, item: QTreeWidgetItem) -> tuple[str, str, bool]:
         """'작업자 · 저장소' 칸: 프로필은 '이름 · PR 올림 21:41', 그룹은 '작업자 n명'. (글, 말풍선, 막힘?)"""
         key = item.data(0, ROLE)
@@ -9462,15 +9469,22 @@ class Manager(QMainWindow):
         title = ""
         if hwnds:
             h = hwnds[0]
-            title = chat_title_from_window(win_title(h)) if is_claude_title(win_title(h)) else ""
+            other = self.viewing_other(h)   # 옛 대화를 보는 중이면 작업 대화 제목(ISSUE-131)
+            title = other["title"] if other and other["title"] else (
+                chat_title_from_window(win_title(h)) if is_claude_title(win_title(h)) else "")
         recents = getattr(self, "recent_chats", {}).get(key, [])[:3]
         if not title and recents:
             title = str(recents[0].get("title") or "")
         title = " ".join(title.split())
+        role = self.worker_role(key)
+        if role.get("tag"):   # 역할·전문 주제 꼬리표(ISSUE-118)
+            name = f"{name} {role['tag']}"
         text = f"{name} │ {title}" if title else " · ".join(t for t in (name, short) if t)
         if arrow:
             text += f" {arrow}"
-        recent_tip = "\n최근 대화:\n" + "\n".join(str(r.get("title") or "") for r in recents if r.get("title")) if recents else ""
+        role_tip = (f"\n역할: {role.get('role', '')}" + (f" · 전문: {', '.join(role['topics'])}" if role.get("topics") else "")
+                    if role else "")
+        recent_tip = role_tip + "\n최근 대화:\n" + "\n".join(str(r.get("title") or "") for r in recents if r.get("title")) if recents else ""
         return text, (line or f"{worker or name} — 일지 없음(아직 저장소 일 안 함)") + recent_tip + rec_tip, "막힘" in line
 
     def ask_worker_name(self, key: str):

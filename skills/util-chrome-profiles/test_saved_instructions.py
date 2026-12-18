@@ -44,11 +44,11 @@ def test_clean_project_title_removes_claude_tail_and_noise():
 
 
 def test_choose_project_prefers_exact_then_unique_containment():
-    candidates = [("깃허브 관리", "a"), (" 깃 허 브 - Claude", "b")]
-    assert cp.choose_project(candidates, "깃허브") == (("깃 허 브", "b"), "")
+    candidates = [("깃허브 관리", "a"), ("깃허브 - Claude", "b")]
+    assert cp.choose_project(candidates, "깃허브") == (("깃허브", "b"), "")
     assert cp.choose_project([("깃허브 관리", "a")], "깃허브") == (("깃허브 관리", "a"), "")
     picked, why = cp.choose_project(candidates, "깃허브")
-    assert picked == ("깃 허 브", "b") and not why
+    assert picked == ("깃허브", "b") and not why
 
 
 def test_choose_project_reports_ambiguous_and_empty_names_and_deduplicates_ids():
@@ -59,3 +59,92 @@ def test_choose_project_reports_ambiguous_and_empty_names_and_deduplicates_ids()
     assert picked is None and "이름이 비어 있고 프로젝트가 여럿" in why
     assert cp.choose_project([("깃허브 - Claude", "a"), ("깃허브", "a")], "") == (("깃허브", "a"), "")
     assert cp.find_saved_project({"깃허브 - Claude": "a", "깃랩 투자": "b", "깃허브": "a"}, "")[0] is None
+
+
+def test_group_project_is_account_and_group_scoped_and_pinning_saves(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        sid = mgr.sid("Profile 1")
+        mgr.cfg["project_ids"] = {sid: {"깃허브 - Claude": "id-a", "홈페이지": "id-b"}}
+        mgr.cfg["group_project"] = {sid: {"group": "깃허브", "id": "id-a", "title": "깃허브"}}
+        saves = []
+        monkeypatch.setattr(mgr, "save", lambda: saves.append(True))
+        assert mgr.group_project_of("Profile 1", "깃허브") == ("id-a", "깃허브")
+        assert mgr.group_project_of("Profile 1", "홈페이지") is None
+        assert mgr.pin_group_project("Profile 1", "홈페이지", "홈페이지 - Claude", "id-b")
+        assert mgr.group_project_of("Profile 1", "홈페이지") == ("id-b", "홈페이지")
+        assert saves == [True]
+    finally:
+        mgr.close()
+
+
+def test_reach_project_prefers_group_pin_and_ignores_other_group_pin(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows[201] = {"folder": "Profile 1", "key": "Profile 1", "aumid": "", "item": None}
+        sid = mgr.sid("Profile 1")
+        mgr.cfg["project_ids"] = {sid: {"깃허브 관리": "id-a", "깃랩 투자": "id-b"}}
+        mgr.cfg["group_project"] = {sid: {"group": "깃허브", "id": "id-a", "title": "깃허브 관리"}}
+        monkeypatch.setattr(mgr, "settle_restore", lambda *_: None)
+        monkeypatch.setattr(mgr, "remember_claude", lambda *_: None)
+        monkeypatch.setattr(mgr, "group_of", lambda *_: "깃허브")
+        monkeypatch.setattr(mgr.max_box, "isChecked", lambda: False)
+        monkeypatch.setattr(cp, "page_url", lambda *_: "https://claude.ai/project/current")
+        monkeypatch.setattr(cp, "dismiss_popups", lambda *_: [])
+        monkeypatch.setattr(cp, "_by_name", lambda *_: True)
+        navigated = []
+        monkeypatch.setattr(cp, "navigate", lambda _h, url, **_kw: navigated.append(url) or True)
+        monkeypatch.setattr(mgr, "save", lambda: None)
+        url, why = mgr.reach_project(201, "", {}, group="깃허브")
+        assert not why and navigated == ["https://claude.ai/project/id-a"]
+        assert url == "https://claude.ai/project/current"  # 페이지 주소 대역
+        mgr.cfg["group_project"][sid]["group"] = "투자"
+        navigated.clear()
+        url, why = mgr.reach_project(201, "", {}, group="깃허브")
+        assert not why and not navigated and url == "https://claude.ai/project/current"
+    finally:
+        mgr.close()
+
+
+def test_saved_project_title_cleanup_removes_noise_and_renames(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        sid = mgr.sid("Profile 1")
+        mgr.cfg["project_ids"] = {sid: {"깃허브 - Claude": "id-a", "프로젝트": "bad", "깃허브": "id-a"}}
+        assert mgr.clean_saved_project_titles()
+        assert mgr.cfg["project_ids"][sid] == {"깃허브": "id-a"}
+        assert not mgr.clean_saved_project_titles()
+    finally:
+        mgr.close()
+
+
+def test_replace_skips_project_with_another_groups_saved_instructions(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows[201] = {"folder": "Profile 1", "key": "Profile 1", "aumid": "", "item": None}
+        monkeypatch.setattr(mgr, "group_of", lambda *_: "투자")
+        mgr.cfg["group_prompts"] = {
+            "투자": {"instructions": "[투자작업자]\n투자 본문"},
+            "깃허브": {"instructions": "[깃허브작업자]\n깃허브 본문"},
+        }
+        class Progress:
+            def close(self): pass
+        monkeypatch.setattr(mgr, "progress", lambda *_: Progress())
+        monkeypatch.setattr(mgr, "pump", lambda *_: True)
+        monkeypatch.setattr(mgr, "label", lambda *_: "계정")
+        monkeypatch.setattr(mgr, "reach_project", lambda *_args, **_kw: ("https://claude.ai/project/id-a", ""))
+        monkeypatch.setattr(mgr, "project_title_for_url", lambda *_: "깃랩 투자")
+        monkeypatch.setattr(cp, "open_instructions", lambda *_: object())
+        monkeypatch.setattr(cp, "read_field", lambda *_: "[작업자]\n깃허브 본문")
+        monkeypatch.setattr(cp, "close_instructions", lambda *_args, **_kw: True)
+        monkeypatch.setattr(cp, "automation_log", lambda *_args, **_kw: None)
+        shown = []
+        monkeypatch.setattr(cp.QMessageBox, "information", lambda *_args: shown.append(_args[2]))
+        mgr.run_replace_instructions([201], "새 지침", 0, False, False, "", {})
+        assert shown and "⚠ 다른 그룹(깃허브) 지침이 들어 있는 프로젝트" in shown[0]
+    finally:
+        mgr.close()

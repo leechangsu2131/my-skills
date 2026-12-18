@@ -15,7 +15,7 @@
 - **관련 파일**: `handoff.py`(`cmd_finish`·`get_mr`), `test_handoff.py`, `SKILL.md`, `../../docs/TASKS.md`·`WORKER_GUIDE.md`·`ORCHESTRATION.md`·`WORKER_INSTRUCTIONS.md`
 
 ### ISSUE-057: 맡길 때 '알아서'보다 선생님과 보면서 하면 좋은 일이 많음 — 일마다 👀 함께 / 🤖 맡김 (2026-12-18, 선생님 "작업을 맡길 때 그냥 알아서 하기보다 사용자와 보면서 하면 좋은 것들이 많은 것 같다")
-- **상태**: 📌 아이디어
+- **상태**: 🟡 2번(👀 혼자 안 맡김) 구현
 - **까닭**: 화면 디자인·여러 안 중 고르기·로그인·허용 창·실제 창에서만 보이는 동작은 작업자가 혼자 끝까지 하면 다시 고치게 된다. 반대로 정해진 고치기·시험은 맡기는 게 낫다.
 - **안**:
   1. 일(TASKS 줄·맡김 글)에 `👀 함께` / `🤖 맡김` 표시. 정하는 기준: 화면·모양을 고름 · 선생님 계정 로그인·허용 · 실제 창 확인 · 안이 여럿 → 👀, 나머지 🤖.
@@ -23,7 +23,7 @@
   3. 🤖 일도 끝에 선생님 확인 한 줄(무엇을 보면 되는지)을 남긴다.
   4. 크롬 프로필 현황판·관제 창에 👀 일만 모은 줄(util-chrome-profiles ISSUE-119·123).
 - **첫 적용**: util-chrome-profiles 할 일 순서표에 '어떻게' 칸을 넣음(12-18).
-- → 노하우: 없음(아직 안 함)
+- → 노하우: `KNOWHOW.md` §3(역할 추천·👀 함께 일)
 - **관련 파일**: `foreman.py`(브리핑·`idle`), `handoff.py`(`drafts`), workflows
 
 ### ISSUE-056: 검토 따로·합치기 따로라 힘듦 — 검토한 사람이 그 자리에서 합치기, 쉬운 일은 쓴 사람이 바로 (2026-12-17, 선생님 "검토 따로 병합따로 이니 힘든듯...")
@@ -33,8 +33,8 @@
 - **고친 것**: ① WORKER_GUIDE 4-1·ORCHESTRATION·WORKER_INSTRUCTIONS·claim_task 안내 — '쓴 사람 ≠ 검토·합치는 사람', 검토 통과면 그 자리에서 `--merge`. ② 예외: PR 설명 `합치기: <이름>` 이면 그 사람만 합침(작업반장 모아 합치기). ③ `[쉬운 일]`(한 스킬 폴더·문서, 파일 6개·80줄 안, 시험 assert 안 지움)은 쓴 사람이 검토 없이 `--merge`, 남의 검토 목록에도 안 뜸. ④ 이 SKILL 3번 맡김 글 = 스스로 합치기 기본, `합치기: 작업반장` 일 때만 합치지 말 것 / 6번 `finish` 는 모아 둔 MR·브라우저 시험 못 한 MR 만.
 - **시험**: `tests/test_pr_queue.py` 97 passed(검토자 바로 합치기·`합치기:` 지정·쉬운 일 조건 5가지 새로).
 - **독립 검토(12-18, reviewer 에이전트)·고침(총괄)**: 쓴 사람이 일반 PR 을 합치는 구멍은 없었으나 `[쉬운 일]` 우회 길 🔴 3 — ① `skills/_shared`(모든 스킬이 쓰는 로더)를 '한 스킬'로 셈 ② 이름 바꾸기의 옛 경로(`previous_filename`)를 안 봐 시험 파일을 `.txt` 로 치우거나 `tools/` 파일을 스킬로 옮겨도 통과 ③ `*_test.py`·`test_*.js` 의 assert 지움, `pytest.mark.skip` 더함을 못 봄. 🟡 — 이름 대소문자(`Codex`↔`codex` 자기 검토가 통과로 셈), `[쉬운 일]`+`합치기: 작업반장` 이면 아무도 못 합침, `next_step` 이 '합치기' 지정 무시, 낡은 '고칠 것' 뒤 쉬운 일로 바로 합침, '쉬운 일 아님'을 선언으로 읽음, pytest 설정(`pyproject.toml`·`setup.cfg`·`tox.ini`) 감시 밖, 합침 커밋 제목 검토 칸 빔, SKILL 3번 '스스로 합치기' 문구. **모두 고침**(`is_author`·`same_name` casefold, `TEST_FILE_RE`·`SKIP_RE`, `RULE_NAMES` 3개 더, 지정 합치는 사람은 쉬운 일 검토 없이) — `tests/test_pr_queue.py` 98 passed(새 시험 1개에 우회 경우 묶음), 검토자 재현 스크립트 18경우 다시 돌려 확인. 실제 GitHub 가 이름만 바꾼 파일에 주는 `changes`·`patch` 값은 가정값 그대로.
-- **남은 것**: 역할 특화 — '검토·합치기 전담' 계정(util-chrome-profiles ISSUE-118)이 생기면 `idle`·`pick` 이 검토할 MR 을 그 계정에 먼저.
-- → 노하우: 없음(규칙은 WORKER_GUIDE 4-1 에 적음)
+- **남은 것**: 구현(12-18, 안티그래비티) — `idle`·`pick` 에 역할(`role`·`worker_roles`) 추천·검토 전담(🔍) 우선·전문 topics 가산 반영.
+- → 노하우: `KNOWHOW.md` §3(역할 추천·👀 함께 일), 규칙은 WORKER_GUIDE 4-1
 - **관련 파일**: `../../docs/WORKER_GUIDE.md`, `../../tools/pr_queue.py`, `../../tests/test_pr_queue.py`, `SKILL.md`
 
 ### ISSUE-055: 바퀴 시작 때 문서 통째 읽기·전체 검색 출력 누적 + 시험 전용 MR finish 오기 (2026-12-16, 12-16 09:17~09:38 Codex 홈페이지 바퀴 점검)
@@ -64,7 +64,7 @@
   - **계정 길**(T129): claude.ai 설정 > 플러그인 > Skills 의 ⋯ > [다운로드](zip)·[새 버전 업로드]를 크롬 프로필 매니저 계정들에 나눠 줌 — 원본 계정에서 받아 다른 작업자 계정에 올리기. 대화가 시작부터 그 스킬을 씀(저장소 길보다 토큰이 적게 듦).
 - **12-17 저장소 길 만듦(T128, claude-web-178)**: `foreman.py skills <그룹>`(그 저장소 `skills/*/SKILL.md` 앞머리 name·description 한 장, origin/main 우선·못 읽으면 작업 폴더), 새 대화 칸의 `- 스킬: skills/<이름>` 줄(`drafts <이름> --new --skill skills/<이름>`)을 `send` 가 글 맨 앞 "먼저 저장소의 `skills/<이름>/SKILL.md` 를 읽고…" 한 줄로 붙임(sent.log 에도 같은 글), `finish` 끝에 "배운 요령을 그 스킬 파일에 덧붙이라고 전하기" 한 줄(저장소에 `skills/*/SKILL.md` 가 있을 때만). 스킬이 없는 그룹·`스킬:` 줄이 없는 칸은 예전과 같음. 시험 12개 추가(가짜 저장소·가짜 현황판). 남음: 계정 길(T129), 일 종류별 요령 모음·`pick` 이 요령 붙이기(위 1·2번), 진짜 매니저로 `send` 확인은 교사 PC. `test_foreman.py` 의 `test_wait_returns_when_a_sent_worker_finishes_and_not_twice`·`test_send_sends_teacher_decision_before_new_chat_and_defers_new_chat` 는 main 에서도 실패(가짜 함수 인자 개수 `lambda() takes 1 positional argument but 2 were given`) — 이 일과 무관, 원인 확인 필요
 - **첫 사례**: HomePage T123(학생 자기소개 설문 페이지, 수행평가 HTML 과 같은 방식)을 167 에 `pick`→`drafts --new`→`send` 로 맡김(12-15). 끝나면 1번을 이 일로 시험.
-- → 노하우: 없음(아직 안 함)
+- → 노하우: `KNOWHOW.md` §3(역할 추천·👀 함께 일)
 - **관련 파일**: `handoff.py`(`pick`·`finish`), `foreman.py`(`knowhow`)
 
 ### ISSUE-053: 오후 바퀴 23분 동안 전한 것이 없음 — 선생님 결정(T101)이 5시간 넘게 안 감, 내가 보낸 T123 을 남 일로 봄 (2026-12-15, 선생님 "오후 3시 이후 너무 일을 못하지 않나?")

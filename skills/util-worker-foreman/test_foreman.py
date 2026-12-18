@@ -1305,3 +1305,55 @@ def test_send_puts_skill_line_in_front_of_new_chat_text_and_log(monkeypatch, tmp
     assert posts[0]["text"] == "먼저 저장소의 `skills/dividend-notes/SKILL.md` 를 읽고 그 안내대로 시작해 주세요.\n\nU7 배당 기록 정리를 맡아 주세요."
     assert posts[0]["text"] in (tmp_path / "sent.log").read_text(encoding="utf-8")
     assert fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
+
+
+def test_idle_recommends_reviewer_and_topics_and_excludes_reviewer_when_side_exists(tmp_path, monkeypatch):
+    """ISSUE-056: idle 이 역할 tag·검토 전담(🔍)·topics 일치를 추천하고, 곁일 있으면 전담을 맡길 일에서 뺌."""
+    monkeypatch.setattr(fm, "plan_path", lambda _g: tmp_path / "옵시디언.md")
+    (tmp_path / "옵시디언.md").write_text("# 옵시디언", encoding="utf-8")
+    cards = [
+        {"name": "161", "key": "P1", "kind": "done", "hwnd": 1,
+         "role": {"role": "검토·합치기", "tag": "🔍합침", "topics": ["MOC"]}},
+        {"name": "162", "key": "P2", "kind": "idle", "hwnd": 0,
+         "role": {"role": "노트 정리", "tag": "🗂️정리", "topics": ["MOC", "노트 연결"]}},
+        {"name": "163", "key": "P3", "kind": "idle", "hwnd": 0, "role": None},
+    ]
+    s = {"groups": [{"name": "옵시디언", "cards": cards, "board": {"open": [
+        {"id": "O1", "status": "대기", "worker": "", "text": "🤖 MOC 노트 연결 정리"},
+        {"id": "O2", "status": "대기", "worker": "", "text": "일반 문서 오타"},
+        {"id": "O9", "status": "검토 !11", "worker": "", "text": "MR 검토"},
+    ]}}]}
+    lines = fm.idle_section(s)
+    assert lines[0] == "### 옵시디언 — 놀고 있는 3: 161 🔍합침, 162 🗂️정리(닫힘), 163(닫힘)"
+    o1 = next(ln for ln in lines if "맡길 일 O1" in ln)
+    o2 = next(ln for ln in lines if "맡길 일 O2" in ln)
+    o9 = next(ln for ln in lines if "곁일(검토) O9" in ln)
+    assert o1.endswith("→ 162(전문: MOC, 노트 연결)")   # 곁일 O9 가 있어 161 은 빠지고 162 추천
+    assert "→" not in o2
+    assert o9.endswith("→ 🔍 161")
+
+    # 곁일이 없으면 검토·합치기 전담도 topics 일치 시 맡길 일 추천 대상에 들어감
+    s_no_side = {"groups": [{"name": "옵시디언", "cards": [cards[0], cards[2]], "board": {"open": [
+        {"id": "O3", "status": "대기", "worker": "", "text": "MOC 인덱스 고치기"},
+    ]}}]}
+    lines2 = fm.idle_section(s_no_side)
+    assert next(ln for ln in lines2 if "맡길 일 O3" in ln).endswith("→ 161(전문: MOC)")
+
+
+def test_idle_separates_eye_together_tasks_from_todo(tmp_path, monkeypatch):
+    """ISSUE-057 안 2: 👀 함께 일은 맡길 일에서 빼고 따로 보이며, 🤖 표시는 그대로 맡길 일에 남김."""
+    monkeypatch.setattr(fm, "plan_path", lambda _g: tmp_path / "홈페이지.md")
+    (tmp_path / "홈페이지.md").write_text("# 홈페이지", encoding="utf-8")
+    s = {"groups": [{"name": "홈페이지", "cards": [{"name": "164", "key": "P4", "kind": "done", "hwnd": 1}],
+                     "board": {"open": [
+                         {"id": "T10", "status": "대기", "worker": "", "text": "👀 화면 디자인 고르기"},
+                         {"id": "T11", "status": "대기", "worker": "", "text": "🤖 단위 시험 추가"},
+                         {"id": "T12", "status": "제안", "worker": "", "text": "👀 색상 안 고르기"},
+                     ]}}]}
+    lines = fm.idle_section(s)
+    assert not any("맡길 일 T10" in ln for ln in lines)
+    assert not any("올릴 만한 제안 T12" in ln for ln in lines)
+    assert any("맡길 일 T11 [대기] 🤖 단위 시험 추가" in ln for ln in lines)
+    assert any(ln == "- 👀 선생님과 같이 볼 일 T10 👀 화면 디자인 고르기" for ln in lines)
+    assert any(ln == "- 👀 선생님과 같이 볼 일 T12 👀 색상 안 고르기" for ln in lines)
+    assert any("선생님 할 일" in ln and "혼자 맡기지 말고" in ln for ln in lines)

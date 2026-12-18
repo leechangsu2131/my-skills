@@ -494,3 +494,49 @@ def test_repo_has_skills_reads_origin_main(tmp_path):
     _git("fetch", "-q", "origin", cwd=work)
     assert ho.repo_has_skills(work) is True
     assert ho.repo_has_skills(tmp_path / "없음") is False
+
+
+def test_rank_accounts_and_pick_use_roles_topics_and_review_bonus(tmp_path, monkeypatch, capsys):
+    """ISSUE-056: pick 이 카드 role·config worker_roles(sid→key)에서 전문(+2/낱말)·검토(+3)를 더해 순위·why 를 낸다."""
+    cfg = {
+        "chat_history": {
+            "acct:d@x": {"1": {"title": "MOC 옛 대화", "project": "", "seen": "2026-12-01T10:00"}},
+        },
+        "worker_roles": {
+            "acct:b@x": {"role": "검토·합치기", "tag": "🔍합침", "topics": []},
+            "P-C": {"role": "시각화", "tag": "📊차트", "topics": ["차트"]},
+        },
+    }
+    state = {"groups": [{"name": "옵시디언", "cards": [
+        card("A", "acct:a@x", role={"role": "노트 정리", "tag": "🗂️정리", "topics": ["MOC", "노트 연결"]}),
+        card("B", "acct:b@x", role={}),   # 빈 role dict → cfg.worker_roles[sid] 사용
+        card("C", "", role=None),         # sid 없음 → cfg.worker_roles[key] 사용
+        card("D", "acct:d@x"),            # role 없음 — 예전과 같음
+    ]}]}
+
+    rows_topic = ho.rank_accounts(state, cfg, {}, {}, ["MOC", "노트"], NOW)
+    by_name = {r["name"]: r for r in rows_topic}
+    assert [r["name"] for r in rows_topic[:2]] == ["A", "D"]
+    assert by_name["A"]["role_hit"] == 4 and by_name["A"]["exp_score"] == 0 and by_name["A"]["score"] == 4
+    assert "전문: MOC, 노트 연결" in by_name["A"]["why"]
+    assert by_name["D"]["role_hit"] == 0 and by_name["D"]["score"] == 1 and "전문:" not in by_name["D"]["why"]
+
+    rows_chart = ho.rank_accounts(state, cfg, {}, {}, ["차트"], NOW)
+    assert rows_chart[0]["name"] == "C" and rows_chart[0]["role_hit"] == 2 and "전문: 차트" in rows_chart[0]["why"]
+
+    rows_rev = ho.rank_accounts(state, cfg, {}, {}, ["MR", "검토"], NOW)
+    assert rows_rev[0]["name"] == "B" and rows_rev[0]["role_hit"] == 3 and "검토·합치기" in rows_rev[0]["why"]
+
+    # cmd_pick 출력에도 경험과 따로 역할 점수가 보이고 추천이 B 로 나옴
+    mgr_dir = tmp_path / "mgr"
+    mgr_dir.mkdir()
+    import json
+    (mgr_dir / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(ho, "manager_shared_dir", lambda: mgr_dir)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path / "none")
+    monkeypatch.setattr(fm, "call", lambda m, p: state)
+    ho.cmd_pick(["옵시디언", "MR", "검토"])
+    out = capsys.readouterr().out
+    assert "B (옵시디언) — 경험 없음 · 역할 +3" in out
+    assert "역할: 검토·합치기" in out
+    assert "추천: B" in out

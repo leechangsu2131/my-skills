@@ -4861,4 +4861,208 @@ def test_recommend_action_card_tree_and_done_title(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_taskbar_id_mark_group_and_mark_other(monkeypatch, tmp_path):
+    import taskbar_id
+
+    calls = []
+
+    class Store:
+        def SetValue(self, key, value):
+            calls.append((key, value))
+
+        def Commit(self):
+            calls.append(("commit", None))
+
+    keys = SimpleNamespace(
+        PKEY_AppUserModel_RelaunchDisplayNameResource="name",
+        PKEY_AppUserModel_RelaunchIconResource="icon",
+        PKEY_AppUserModel_RelaunchCommand="command",
+        PKEY_AppUserModel_ID="id",
+    )
+    ps = SimpleNamespace(SHGetPropertyStoreForWindow=lambda *_: Store(), IID_IPropertyStore=object(),
+                         PROPVARIANTType=lambda value: value)
+    pkg = type(sys)("win32com.propsys")
+    pkg.propsys, pkg.pscon = ps, keys
+    monkeypatch.setitem(sys.modules, "win32com.propsys", pkg)
+    monkeypatch.setattr(taskbar_id, "remember_app_id", lambda _hwnd: "MSEdge.UserData.Profile1")
+
+    group_ico = tmp_path / "group.ico"
+    assert taskbar_id.mark_group(123, "홈페이지 (Edge)", 2, '"msedge.exe" --profile-directory="Profile 1"',
+                                 group_ico, app_id="MySkills.Group.2.Edge")
+    assert calls == [
+        ("name", "홈페이지 (Edge)"),
+        ("icon", f"{group_ico},0"),
+        ("command", '"msedge.exe" --profile-directory="Profile 1"'),
+        ("id", "MySkills.Group.2.Edge"),
+        ("commit", None),
+    ]
+
+    calls.clear()
+    monkeypatch.setattr(taskbar_id, "remember_app_id", lambda _hwnd: "Chrome.chromegemini")
+    other_ico = tmp_path / "other.ico"
+    assert taskbar_id.mark_other(456, other_ico)
+    assert calls == [
+        ("name", "기타 브라우저 창"),
+        ("icon", f"{other_ico},0"),
+        ("command", ""),
+        ("id", "MySkills.Other"),
+        ("commit", None),
+    ]
+
+
+def test_taskbar_grouping_edge_modes_other_skips_and_restore(qapp, tmp_path, monkeypatch):
+    import PySide6.QtCore as qt_core
+    import taskbar_id
+
+    real_qsettings = qt_core.QSettings
+    tb_store: dict[str, object] = {}
+
+    class FakeTaskbarSettings:
+        def value(self, key, default=None, type=None):
+            val = tb_store.get(key, default)
+            if type is bool:
+                return bool(val)
+            if type is str:
+                return "" if val is None else str(val)
+            return val
+
+        def setValue(self, key, val):
+            tb_store[key] = val
+
+        def remove(self, key):
+            tb_store.pop(key, None)
+
+    def fake_qsettings(org, app):
+        if (org, app) == ("MySkills", "ChromeProfilesTaskbarGroups"):
+            return FakeTaskbarSettings()
+        return real_qsettings(org, app)
+
+    monkeypatch.setattr(qt_core, "QSettings", fake_qsettings)
+    monkeypatch.setattr(cp, "data_dir", lambda _skill: tmp_path)
+    monkeypatch.delenv("CHROME_USER_DATA_DIR", raising=False)
+    monkeypatch.delenv("EDGE_USER_DATA_DIR", raising=False)
+
+    (tmp_path / "config.json").write_text(json.dumps({
+        "id_version": 2,
+        "groups": [
+            {"name": "홈페이지", "profiles": ["acct:a@example.com", "edge:acct:ea@example.com",
+                                          "edge:acct:eb@example.com", "acct:b@example.com"]},
+            {"name": "엣지전용", "profiles": ["edge:acct:eo@example.com"]},
+            {"name": "미분류", "profiles": ["acct:c@example.com", "edge:acct:eu@example.com"]},
+        ],
+        "claude_excluded": ["acct:b@example.com"],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    def make_profiles(chrome, edge):
+        return {
+            "Profile 1": {"name": "크롬1", "folder": "Profile 1", "exe": r"C:\Chrome\chrome.exe",
+                          "browser": chrome, "sid": "acct:a@example.com"},
+            "Profile 2": {"name": "제외크롬", "folder": "Profile 2", "exe": r"C:\Chrome\chrome.exe",
+                          "browser": chrome, "sid": "acct:b@example.com"},
+            "Profile 3": {"name": "미분류크롬", "folder": "Profile 3", "exe": r"C:\Chrome\chrome.exe",
+                          "browser": chrome, "sid": "acct:c@example.com"},
+            "edge:Profile 1": {"name": "Edge · 엣지1", "folder": "Profile 1", "exe": r"C:\Edge\msedge.exe",
+                               "browser": edge, "sid": "edge:acct:ea@example.com"},
+            "edge:Profile 2": {"name": "Edge · 엣지2", "folder": "Profile 2", "exe": r"C:\Edge\msedge.exe",
+                               "browser": edge, "sid": "edge:acct:eb@example.com"},
+            "edge:Profile 3": {"name": "Edge · 전용", "folder": "Profile 3", "exe": r"C:\Edge\msedge.exe",
+                               "browser": edge, "sid": "edge:acct:eo@example.com"},
+            "edge:Profile 4": {"name": "Edge · 미분류", "folder": "Profile 4", "exe": r"C:\Edge\msedge.exe",
+                               "browser": edge, "sid": "edge:acct:eu@example.com"},
+        }
+
+    icon_calls = []
+    group_calls = {}
+    other_calls = {}
+    restored = []
+    from PySide6.QtGui import QIcon
+    monkeypatch.setattr(taskbar_id, "make_icon", lambda path, letter="C", color="#1a73e8": (icon_calls.append((path, letter, color)), QIcon())[1])
+    monkeypatch.setattr(taskbar_id, "mark_group",
+                        lambda hwnd, name, number, command, icon, app_id=None: group_calls.__setitem__(
+                            hwnd, {"name": name, "number": number, "command": command, "icon": icon, "app_id": app_id}) or True)
+    monkeypatch.setattr(taskbar_id, "mark_other",
+                        lambda hwnd, icon, name="기타 브라우저 창", app_id="MySkills.Other": other_calls.__setitem__(
+                            hwnd, {"icon": icon, "name": name, "app_id": app_id}) or True)
+    monkeypatch.setattr(taskbar_id, "restore_window", lambda hwnd: restored.append(hwnd) or True)
+
+    mgr = _make_manager(tmp_path, monkeypatch, profiles=make_profiles)
+    try:
+        rev_aumid = {v: k for k, v in cp.aumid_table(mgr.profile_info).items()}
+        fake_map = {
+            101: rev_aumid["Profile 1"],
+            102: rev_aumid["edge:Profile 1"],
+            103: rev_aumid["Profile 2"],       # 제외
+            104: rev_aumid["Profile 3"],       # 미분류 Chrome
+            105: rev_aumid["edge:Profile 4"],  # 미분류 Edge
+            106: rev_aumid["edge:Profile 3"],  # Edge 전용 그룹
+            201: "Chrome.chromegemini",        # 기타 창
+            202: "Chrome.chromechatgpt",       # 기타 창
+            203: "MySkills.Other",             # 원래 ID 없는 기타 창 — 건너뜀
+        }
+        monkeypatch.setattr(cp, "chrome_windows", lambda: list(fake_map))
+        monkeypatch.setattr(cp, "window_aumid", lambda h: fake_map.get(h))
+        monkeypatch.setattr(cp.win32gui, "GetWindowText", lambda _h: "Browser")
+        monkeypatch.setattr(cp.win32gui, "IsIconic", lambda _h: False)
+
+        assert mgr.taskbar_edge_combo.currentData() == "same"
+        assert mgr.sync_windows(time.time()) is True
+        mgr.taskbar_group_box.setChecked(True)
+
+        # 1) same 모드: Chrome·Edge 가 같은 단추, 명령은 첫 Chrome(없으면 첫 Edge)
+        assert group_calls[101]["app_id"] == "MySkills.Group.1"
+        assert group_calls[101]["name"] == "홈페이지"
+        assert group_calls[101]["command"] == r'"C:\Chrome\chrome.exe" --profile-directory="Profile 1"'
+        assert group_calls[102]["app_id"] == "MySkills.Group.1"
+        assert group_calls[102]["name"] == "홈페이지"
+        assert group_calls[102]["command"] == r'"C:\Chrome\chrome.exe" --profile-directory="Profile 1"'
+        assert group_calls[106]["app_id"] == "MySkills.Group.2"
+        assert group_calls[106]["name"] == "엣지전용"
+        assert group_calls[106]["command"] == r'"C:\Edge\msedge.exe" --profile-directory="Profile 3"'
+
+        # 제외·미분류·원래 ID 없는 MySkills.Other 는 건너뜀
+        assert set(group_calls) == {101, 102, 106}
+        assert set(other_calls) == {201, 202}
+        other_icon = tmp_path / "group_icons" / "other.ico"
+        assert (other_icon, "기", "#808080") in icon_calls
+        assert other_calls[201] == {"icon": other_icon, "name": "기타 브라우저 창", "app_id": "MySkills.Other"}
+        assert mgr.windows[201]["key"] == "@Chrome.chromegemini"
+
+        # 2) guard_wheel: 휠 이벤트로 선택이 바뀌지 않음
+        mgr.taskbar_edge_combo.clearFocus()
+        wheel = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, 120), QPoint(0, 120),
+                            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                            Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(mgr.taskbar_edge_combo, wheel)
+        assert mgr.taskbar_edge_combo.currentData() == "same"
+
+        # 3) edge 모드로 바꾸면 즉시 다시 붙임
+        group_calls.clear()
+        other_calls.clear()
+        mgr.taskbar_edge_combo.setCurrentIndex(mgr.taskbar_edge_combo.findData("edge"))
+        assert tb_store["edge_mode"] == "edge"
+        assert group_calls[101]["app_id"] == "MySkills.Group.1"
+        assert group_calls[101]["name"] == "홈페이지"
+        assert group_calls[101]["command"] == r'"C:\Chrome\chrome.exe" --profile-directory="Profile 1"'
+        assert group_calls[102]["app_id"] == "MySkills.Group.1.Edge"
+        assert group_calls[102]["name"] == "홈페이지 (Edge)"
+        assert group_calls[102]["command"] == r'"C:\Edge\msedge.exe" --profile-directory="Profile 1"'
+        assert group_calls[106]["app_id"] == "MySkills.Group.2.Edge"
+        assert group_calls[106]["name"] == "엣지전용 (Edge)"
+        assert group_calls[106]["command"] == r'"C:\Edge\msedge.exe" --profile-directory="Profile 3"'
+        assert set(group_calls) == {101, 102, 106}
+        assert set(other_calls) == {201, 202}
+
+        # 4) 끄면 Chrome·Edge·기타 창 모두 restore_window
+        restored.clear()
+        mgr.taskbar_group_box.setChecked(False)
+        assert set(restored) == set(mgr.windows)
+        assert {101, 102, 106, 201, 202}.issubset(set(restored))
+        assert tb_store["enabled"] is False
+    finally:
+        restored.clear()
+        win_ids = set(mgr.windows)
+        mgr.close()
+        assert set(restored) == win_ids
+
+
 

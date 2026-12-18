@@ -1255,6 +1255,32 @@ def test_cmd_skills_lists_and_says_none(monkeypatch, tmp_path, capsys):
         fm.cmd_skills([])
 
 
+def test_cmd_skills_shows_used_workers_from_sent_log_and_omits_when_none(monkeypatch, tmp_path, capsys):
+    import handoff
+    repo = tmp_path / "repo"
+    for sk, desc in (("a-skill", "에이 일"), ("b-skill", "비 일")):
+        (repo / "skills" / sk).mkdir(parents=True)
+        (repo / "skills" / sk / "SKILL.md").write_text(_skill_md(sk, desc), encoding="utf-8")
+    monkeypatch.setattr(handoff, "group_repo", lambda g, cfg=None: repo)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    (tmp_path / "sent.log").write_text(
+        "[2026-12-10 09:00] 167 새 채팅\n먼저 저장소의 `skills/a-skill/SKILL.md` 를 읽고\n\n일\n→ ✉ 보냄\n\n"
+        "[2026-12-12 09:00] 161 새 채팅\n먼저 저장소의 `skills/a-skill/SKILL.md` 를 읽고\n\n일\n→ ✉ 보냄\n\n"
+        "[2026-12-14 09:00] 162 새 채팅\n- 스킬: skills/a-skill\n일\n→ ✉ 보냄\n\n"
+        "[2026-12-15 11:00] 167 새 채팅\n먼저 저장소의 `skills/a-skill/SKILL.md` 를 읽고\n\n일\n→ ✉ 보냄\n\n"
+        "[2026-12-17 15:00] 178 새 채팅\n먼저 저장소의 `skills/a-skill/SKILL.md` 를 읽고\n\n일\n→ ✉ 보냄\n\n"
+        "[2026-12-16 10:00] 169 새 채팅\n먼저 저장소의 `skills/b-skill/SKILL.md` 를 읽고\n\n일\n→ 확인 못 함\n\n",
+        encoding="utf-8",
+    )
+    fm.cmd_skills(["홈페이지"])
+    lines = capsys.readouterr().out.splitlines()
+    line_a = next(ln for ln in lines if "skills/a-skill" in ln)
+    line_b = next(ln for ln in lines if "skills/b-skill" in ln)
+    assert line_a.endswith("· 써 본 작업자: 178(12-17), 167(12-15), 162(12-14)")
+    assert "161(" not in line_a   # 최근 3명만
+    assert "써 본 작업자" not in line_b   # 실패한 전송은 제외 → 기록 없으면 붙이지 않음
+
+
 def test_skill_ref_only_skills_dir_shape():
     assert fm.skill_ref_bad("") == "" and fm.skill_ref_bad("skills/a-b_c.1") == "" and fm.skill_ref_bad("`skills/a/SKILL.md`") == ""
     for bad in ("../skills/a", "skills/a/../b", "/etc/passwd", "docs/x", "skills/a b", "skills/a/notes.md"):

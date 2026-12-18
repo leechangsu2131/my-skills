@@ -532,6 +532,67 @@ def repo_skills(repo: Path) -> tuple[list[dict], str]:
     return out, source
 
 
+_SKILL_LOG_PATTERNS = (
+    re.compile(r"먼저 저장소의\s+`?(skills/[A-Za-z0-9._-]+)(?:/SKILL\.md)?`?"),
+    re.compile(r"(?m)^(?:-\s*)?스킬:\s*`?(skills/[A-Za-z0-9._-]+)(?:/SKILL\.md)?`?"),
+)
+
+
+def parse_sent_blocks() -> list[dict]:
+    """sent.log 의 모든 블록 → [{time, dt, name, url, text, ok, skills}]."""
+    path = data_dir(SKILL) / "sent.log"
+    if not path.is_file():
+        return []
+    raw = path.read_text(encoding="utf-8", errors="replace").strip()
+    out = []
+    for block in re.split(r"\n{2,}(?=\[\d{4}-\d\d-\d\d \d\d:\d\d\] )", raw):
+        lines = block.lstrip().splitlines()
+        if not lines:
+            continue
+        m = re.match(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d)\]\s+(.+)$", lines[0])
+        if not m:
+            continue
+        try:
+            dt = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+        rest = m.group(2).strip()
+        url_m = re.search(rf"\s+(https?://\S+|{re.escape(NEW_CHAT)})\s*$", rest)
+        url = url_m.group(1) if url_m else ""
+        name = rest[:url_m.start()].strip() if url_m else rest
+        if not name:
+            continue
+        arrow_idx = next((i for i in range(len(lines) - 1, 0, -1) if lines[i].startswith("→")), len(lines))
+        res = lines[arrow_idx][1:].strip() if arrow_idx < len(lines) else ""
+        ok = res.startswith("✉") and "보내지 못했습니다" not in res
+        text = "\n".join(lines[1:arrow_idx]).strip()
+        skills: list[str] = []
+        for pat in _SKILL_LOG_PATTERNS:
+            for sk in pat.findall(text):
+                if sk not in skills and not skill_ref_bad(sk):
+                    skills.append(sk)
+        out.append({"time": m.group(1), "dt": dt, "name": name, "url": url, "text": text, "ok": ok, "skills": skills})
+    return out
+
+
+def skill_workers(limit: int = 3) -> dict[str, list[tuple[str, str]]]:
+    """sent.log 에서 스킬별 써 본 작업자와 마지막 날짜(MM-DD, 최근 limit 명)를 뽑는다."""
+    latest: dict[str, dict[str, datetime]] = {}
+    for b in parse_sent_blocks():
+        if not b["ok"] or not b["skills"]:
+            continue
+        for sk in b["skills"]:
+            by_who = latest.setdefault(sk, {})
+            prev = by_who.get(b["name"])
+            if prev is None or b["dt"] > prev:
+                by_who[b["name"]] = b["dt"]
+    out: dict[str, list[tuple[str, str]]] = {}
+    for sk, by_who in latest.items():
+        ranked = sorted(by_who.items(), key=lambda kv: (kv[1], kv[0]), reverse=True)[:limit]
+        out[sk] = [(name, f"{dt:%m-%d}") for name, dt in ranked]
+    return out
+
+
 def cmd_skills(args: list[str]) -> None:
     pos = [a for a in args if not a.startswith("-")]
     if len(pos) != 1:
@@ -542,10 +603,13 @@ def cmd_skills(args: list[str]) -> None:
     if not found:
         print(f"{pos[0]}: 저장소에 작업자 스킬(skills/*/SKILL.md)이 없음 — 예전처럼 글만 보내면 됨")
         return
+    used = skill_workers()
     print(f"{pos[0]} 저장소 스킬 {len(found)}개 ({source} 기준)")
     for s in found:
         label_ = f"{s['dir']}" + (f" ({s['name']})" if s["name"] and s["name"] != s["dir"].split("/")[-1] else "")
-        print(f"- {label_} — {short(s['description'] or '(설명 없음)', 110)}")
+        who = used.get(s["dir"], [])
+        used_s = f" · 써 본 작업자: {', '.join(f'{w}({d})' for w, d in who)}" if who else ""
+        print(f"- {label_} — {short(s['description'] or '(설명 없음)', 110)}{used_s}")
     print("쓰는 법: 새 대화로 맡길 때 `python foreman.py drafts <이름> --new --skill skills/<이름> …` (또는 drafts.md 칸의 '- 스킬:' 줄) — "
           "보낼 글 맨 앞에 그 SKILL.md 를 먼저 읽으라는 한 줄이 붙는다.")
 

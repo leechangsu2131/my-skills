@@ -8,7 +8,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
-DEFAULT_CLI = "gemini -y -p {prompt}"
+# 기본은 Claude Code — 이 PC 의 gemini CLI 는 로그인이 안 돼 인증 창을 기다리며 멈췄다(12-18 총괄 시험).
+# claude 가 PATH 에 없으면 VS Code 확장의 claude.exe(가장 새 판)를 쓴다. {prompt} 는 --allowedTools 앞에(뒤면 도구 목록으로 읽힘).
+DEFAULT_CLI = "claude -p {prompt} --allowedTools Bash,Read,Glob,Grep"
+# 지시문(코드 포함)은 명령줄이 아니라 표준 입력으로 넘긴다 — 윈도우의 gemini·claude 는 npm .cmd 라 cmd.exe 를
+# 거치는데, 여러 줄 글은 잘리고 & | % " 같은 글자는 명령으로 읽힐 수 있다(총괄 검토 12-18). 명령줄엔 영문 한 줄만.
+STDIN_HINT = "Follow the instructions given on standard input."
 TIMEOUT = 600
 PREVIEW_LINES = 20
 OUTPUT_LINES = 60
@@ -92,7 +97,7 @@ def build_prompt(code: str, lang: str = "", repo: Path | str | None = None) -> s
         "이 저장소에서 아래 코드를 알맞게 실행하고 결과를 짧게 요약해 줘.\n"
         "- 경로 고치기·빠진 패키지 확인은 알아서 처리해도 됨.\n"
         "- 단, 파일·폴더 지우기, git push, 바깥 발송(메시지·메일·제출)은 하지 말 것.\n"
-        "- 끝에 실행 결과를 5줄로 요약해 줘.\n\n"
+        "- 끝에 실행 결과를 한국어 5줄로 요약해 줘.\n\n"
         f"```{fence}\n{code}\n```"
     )
 
@@ -108,7 +113,7 @@ def _split_cli_tokens(raw: str) -> list[str]:
     return cleaned
 
 
-def cli_argv(cfg: dict | None, prompt: str) -> list[str]:
+def cli_argv(cfg: dict | None, prompt: str = "") -> list[str]:
     """공유 설정 `code_run_cli` 로 CLI 인자 목록을 만든다."""
     raw = (cfg or {}).get("code_run_cli") or DEFAULT_CLI
     if isinstance(raw, str):
@@ -120,27 +125,35 @@ def cli_argv(cfg: dict | None, prompt: str) -> list[str]:
     if not tokens:
         tokens = _split_cli_tokens(DEFAULT_CLI)
 
-    replaced = False
-    argv: list[str] = []
-    for tok in tokens:
-        if "{prompt}" in tok:
-            argv.append(tok.replace("{prompt}", prompt))
-            replaced = True
-        else:
-            argv.append(tok)
-    if not replaced:
-        argv.append(prompt)
-    return argv
+    # {prompt} 자리에는 짧은 영문 안내만, 실제 지시문은 run_cli(input_text=prompt) 로 표준 입력에
+    return [tok.replace("{prompt}", STDIN_HINT) for tok in tokens]
 
 
 def cli_display_name(argv: list[str], prompt: str) -> str:
     """미리보기·로그에 표시할 CLI 명령 이름(프롬프트 본문 제외)."""
-    shown = [a for a in argv if a != prompt]
+    shown = [a for a in argv if a not in (prompt, STDIN_HINT)]
     return " ".join(shown) if shown else (argv[0] if argv else "gemini")
 
 
-def run_cli(argv: list[str], cwd: Path | str, timeout: int = TIMEOUT) -> tuple[int | None, str]:
-    """셸 없이·창 없이 CLI 를 실행하고 (종료 코드 — 시간 초과면 None, 끝 60줄) 을 돌려준다."""
+def resolve_exe(name: str) -> str | None:
+    """실행 파일 경로 — PATH, 없고 이름이 claude 면 VS Code 확장 안 claude.exe(판 번호가 가장 큰 것)."""
+    found = shutil.which(name)
+    if found:
+        return found
+    if Path(name).stem.lower() != "claude":
+        return None
+    ext = Path(os.environ.get("USERPROFILE", str(Path.home()))) / ".vscode" / "extensions"
+
+    def version(p: Path) -> tuple:
+        m = re.search(r"claude-code-(\d+(?:\.\d+)*)", str(p))
+        return tuple(int(x) for x in m.group(1).split(".")) if m else ()
+
+    exes = sorted(ext.glob("anthropic.claude-code-*/resources/native-binary/claude.exe"), key=version)
+    return str(exes[-1]) if exes else None
+
+
+def run_cli(argv: list[str], cwd: Path | str, timeout: int = TIMEOUT, input_text: str | None = None) -> tuple[int | None, str]:
+    """셸 없이·창 없이 CLI 를 실행하고 (종료 코드 — 시간 초과면 None, 끝 60줄) 을 돌려준다. 지시문은 input_text(표준 입력)."""
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     kwargs = {
         "capture_output": True,
@@ -152,12 +165,13 @@ def run_cli(argv: list[str], cwd: Path | str, timeout: int = TIMEOUT) -> tuple[i
         "env": env,
         "shell": False,
         "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        "input": input_text if input_text is not None else "",
     }
     try:
         try:
             out = subprocess.run(argv, **kwargs)
         except FileNotFoundError:
-            resolved = shutil.which(argv[0]) if argv else None
+            resolved = resolve_exe(argv[0]) if argv else None
             if not resolved or resolved == argv[0]:
                 raise
             out = subprocess.run([resolved, *argv[1:]], **kwargs)

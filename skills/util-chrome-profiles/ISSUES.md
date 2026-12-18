@@ -1082,7 +1082,10 @@
 - **관련 파일**: `window_slots.py`, `test_window_slots.py`, `chrome_profiles.py`(`DEFAULT_HOTKEYS`·`HOTKEY_IDS`·`register_hotkeys`·`on_hotkey`)
 
 ### ISSUE-121: 단축키로 답의 코드 블록 바로 실행 (2026-12-17, 선생님 "간단한 코드 실행은 단축키로 바로 알맞게 하면 좋겠네? 코드블럭을 제미나이 cli같은걸로 인식해서 바로")
-- **상태**: 📌 백로그 — 기본 길(가·나)을 정하면 시작
+- **상태**: 🟡 구현(12-18, 선생님 결정 (나) CLI 에 넘김) — 선생님 실제 단축키 확인
+- **구현(12-18)**: 안티그래비티 262a179 가 `code_run.py`·매니저 연결·시험을 만들다 사용량이 끊겨(wip) 총괄이 마무리. `Ctrl+Alt+R`(`hotkeys.code_run`) → 맨 앞 Claude 창 마지막 답의 코드 블록(메시지 `code_blocks` → 글 속 ``` → UIA code/pre) 중 마지막 것 → 미리보기(Enter 실행·Esc 취소·위험 낱말 `rm -rf`·`Remove-Item -Recurse`·`format`·`push --force`·`reg delete`·`del /s`·`rmdir /s`·`git reset --hard`·`git clean` 이면 Enter 한 번 더) → 다른 스레드에서 CLI → 결과 창(끝 60줄) [대화에 붙여 보내기]. 실행 위치 = 그 창 그룹의 `group_repos`, 없으면 my-skills.
+- **총괄 검토에서 고친 것**: ① 지시문(코드 포함)을 명령줄 인자로 넘기던 것을 **표준 입력으로** — `gemini`·`claude`(npm) 는 `.cmd` 라 cmd.exe 를 거쳐 여러 줄이 잘리고 `& | % "` 가 명령으로 읽힐 수 있음. 명령줄엔 `{prompt}` 자리에 영문 한 줄(`STDIN_HINT`)만. ② 기본 CLI 를 gemini → **Claude Code** — 이 PC gemini 는 로그인이 안 돼 'Opening authentication page… [Y/n]' 에서 2분 멈춤. `claude` 가 PATH 에 없어 VS Code 확장의 `claude.exe`(가장 새 판)를 찾음(`resolve_exe`). `claude -p {prompt} --allowedTools Bash,Read,Glob,Grep` — prompt 를 `--allowedTools` 뒤에 두면 도구 목록으로 읽혀 거부됨. 실제로 `print(6*7)` → 42·5줄 요약 7초. ③ 요약을 한국어로. ④ 매니저 시험이 그룹에 sid 를 넣고 트리를 안 다시 그려 실패 → 프로필 키 + `rebuild_tree()`.
+- **시험**: `test_code_run.py` 10, 전체 329 passed.
 - **지금**: 명령 대기함(ISSUE-054)은 마지막 답의 `python <파일>.py` 꼴만, 그룹 저장소 안 .py 만, 현황판 [실행…] → 확인 창. 여러 줄 코드 블록(파워셸·파이썬 조각)은 못 돌린다.
 - **안**: 맨 앞 AI 창(Claude·ChatGPT·Gemini)에서 단축키(예: `Ctrl+Alt+R`) →
   1. 마지막 답의 코드 블록을 읽음(UIA 코드 요소, 여럿이면 마지막 것, 또는 고르는 작은 창). 언어 꼬리표(powershell·python·bash·bat)로 실행기를 정하고, 없으면 내용으로 짐작.
@@ -1090,8 +1093,8 @@
   3. 결과(끝 40줄·오류)를 그 대화에 붙여 보내기 선택.
   - '제미나이 CLI 처럼'의 두 길: **(가)** 매니저가 직접 실행 — 빠름. **(나)** 코드 블록을 Gemini CLI / Claude Code 비대화 모드(`gemini -p`, `claude -p`)에 "이 저장소에서 알맞게 실행하고 결과 요약"으로 넘김 — 경로 고치기·빠진 패키지까지 알아서 하지만 느리고 사용량이 든다.
 - **안전**: 웹 글을 그대로 돌리므로 사람이 단축키를 누르고 미리보기를 본 뒤 Enter 하는 것을 확인으로 삼는다. 지우기·강제 푸시 낱말(`rm -rf`·`Remove-Item -Recurse`·`format`·`push --force`·`reg delete`)이 있으면 빨간 경고 + 한 번 더. 무인 반복 없음(ISSUE-013) 그대로.
-- → 노하우: 없음(아직 안 함)
-- **관련 파일**: `command_queue.py`, `chrome_profiles.py`
+- → 노하우: KNOWHOW.md §5 AppBar·창 자리 줄 끝(코드 블록 실행)
+- **관련 파일**: `code_run.py`, `chrome_profiles.py`(`run_foreground_code_block`·`read_last_code_blocks`·`_on_code_run_done`), `test_code_run.py`
 
 ### ISSUE-120: '하나씩 이어서' 모드 — 단추만 누르고(타이핑 없음), 답이 오면 닫고 다음 (2026-12-17, 선생님 "계속이나 다시시도만 누르기 타이핑 하지 않기. 일괄이어서 할 때 안쓰는 창 닫고 계속이나 다시시도를 누르고 답변 오면 닫고 하면서 하나씩 보내는 모드")
 - **상태**: ✅ 구현됨

@@ -11798,7 +11798,7 @@ class Manager(QMainWindow):
         self.popup.show_text(f"⚙ 실행 중: {cli_label}\n위치: {repo}", 4)
 
         def worker():
-            code, out = code_run.run_cli(argv, repo)
+            code, out = code_run.run_cli(argv, repo, input_text=prompt)   # 지시문은 표준 입력으로
             self._code_run_signals.done.emit({
                 "hwnd": fg, "label": label, "chat_url": chat_url,
                 "cli_label": cli_label, "repo": repo, "code": code, "out": out,

@@ -213,6 +213,39 @@ def rank_accounts(state: dict, cfg: dict, pauses: dict, log_act: dict, words: li
     return rows
 
 
+def match_repo_skills(group: str, words: list[str], cfg: dict, limit: int = 2) -> list[dict]:
+    """그룹 저장소 스킬 목록(`repo_skills`)에서 낱말이 이름·description 에 드는 것을 점수 순 최대 limit 개."""
+    keys: list[str] = []
+    for w in words:
+        wl = w.strip().lower()
+        if wl and wl not in keys:
+            keys.append(wl)
+    if not group or not keys:
+        return []
+    try:
+        repo = group_repo(group, cfg)
+    except SystemExit:
+        return []
+    skills, _ = fm.repo_skills(repo)
+    scored: list[tuple[int, int, dict]] = []
+    for s in skills:
+        name_hay = f"{s['dir'].rsplit('/', 1)[-1]} {s.get('name', '')}".lower()
+        desc_hay = (s.get("description") or "").lower()
+        word_hits = 0
+        name_hits = 0
+        for k in keys:
+            in_name = k in name_hay
+            in_desc = k in desc_hay
+            if in_name or in_desc:
+                word_hits += 1
+                if in_name:
+                    name_hits += 1
+        if word_hits:
+            scored.append((word_hits, name_hits, s))
+    scored.sort(key=lambda item: (-item[0], -item[1], item[2]["dir"]))
+    return [item[2] for item in scored[:limit]]
+
+
 def cmd_pick(args: list[str]) -> None:
     groups, rest = fm.group_args(args)
     words = [a for a in rest if not a.startswith("--")]
@@ -236,10 +269,30 @@ def cmd_pick(args: list[str]) -> None:
             role_s = f" · 역할 +{r['role_hit']}" if r.get("role_hit") else ""
             print(f"- {r['name']} ({r['group']}) — {exp}{role_s} · {r['why']}" if state in ("free", "recent")
                   else f"- {r['name']} ({r['group']}) — {r['why']}")
-    best = next((r for r in rows if r["state"] == "free" and (r["score"] or not words)), None)
+    order = {"free": 0, "recent": 1, "busy": 2, "paused": 3}
+    exp_rows = [r for r in rows if r.get("exp_score", 0) > 0]
+    exp_top = (min(exp_rows, key=lambda r: (-r["exp_score"], order[r["state"]], -r["score"], r["last"] or datetime.min))
+               if exp_rows else None)
+    need_knack = bool(exp_top and exp_top["state"] != "free")
+    best = next((r for r in rows if r["state"] == "free" and (r["score"] or not words or need_knack)), None)
     if best:
         print(f"\n추천: {best['name']} → python foreman.py drafts {best['name']} --new (원하는 프로젝트가 아니면 먼저 open 으로 그 프로젝트 대화에)"
               " → 글: 읽을 문서 하나·작은 단계마다 가지에 저장·끝나면 MR·[상태] 한 줄 → send → track")
+    elif need_knack:
+        print("\n추천: 맡길 수 있는 계정 없음")
+    if need_knack and exp_top:
+        state_icon = {"recent": "⏳", "busy": "🔄", "paused": "⏸"}.get(exp_top["state"], "")
+        seen_title = fm.short(exp_top["titles"][0], 28) if exp_top.get("titles") else ""
+        print(f"이 일은 {exp_top['name']} 이 해 봤음(대화 '{seen_title}') — 지금 {state_icon} {exp_top['why']}")
+        target_group = groups[0] if len(groups) == 1 else (best["group"] if best else exp_top["group"])
+        matched = match_repo_skills(target_group, words, cfg)
+        rec_name = best["name"] if best else "<추천>"
+        if matched:
+            for s in matched:
+                desc = fm.short(s.get("description") or s.get("name") or "", 60)
+                print(f"  맞는 스킬({desc}): python foreman.py drafts {rec_name} --new --skill {s['dir']} --subject \"…\"")
+        else:
+            print("  맞는 저장소 스킬 없음 — 맡김 글에 '해 본 계정·대화 제목' 한 줄을 넣고, 끝나면 finish 가 요령을 스킬로 남기게")
 
 
 # ---------- 저장소·GitLab/GitHub ----------
@@ -810,6 +863,52 @@ def skill_note(has_skills: bool, tid: str = "") -> str:
             f"덧붙이라고 한 줄 전하기 — 다음 작업자가 `스킬:` 줄로 읽고 시작한다")
 
 
+def _same_worker(entry_name: str, worker: str) -> bool:
+    if not worker:
+        return False
+    base = re.sub(r"\s*\([^)]*\)\s*$", "", entry_name or "").strip()
+    return worker in (entry_name, base) or bool(re.search(rf"(?:^|[·\s-]){re.escape(worker)}$", base))
+
+
+def assigned_skill(worker: str, tid: str = "") -> str:
+    """sent.log·drafts.md 에서 그 작업자(가능하면 tid 일치)의 마지막 칸 스킬 경로(`skills/<이름>/SKILL.md`)를 찾는다."""
+    if not worker:
+        return ""
+    dp = fm.drafts_path()
+    drafts = fm.parse_drafts(dp.read_text(encoding="utf-8", errors="replace")) if dp.is_file() else []
+    d_hits = [d for d in drafts if _same_worker(d["title"], worker) and (d["text"].strip() or d["skill"].strip())]
+    l_hits = [b for b in fm.parse_sent_blocks() if b["ok"] and _same_worker(b["name"], worker)]
+    if tid:
+        d_tid = [d for d in d_hits if tid in fm.task_ids(" ".join((d["subject"], d["why"], d["status_line"], d["text"])))]
+        l_tid = [b for b in l_hits if tid in fm.task_ids(b["text"])]
+        if d_tid or l_tid:
+            for d in reversed(d_tid):
+                sk = (d.get("skill") or "").strip().strip("`")
+                if sk and not fm.skill_ref_bad(sk):
+                    return fm.skill_md_path(sk)
+            for b in reversed(l_tid):
+                if b["skills"]:
+                    return fm.skill_md_path(b["skills"][0])
+            return ""
+    if d_hits:
+        sk = (d_hits[-1].get("skill") or "").strip().strip("`")
+        if sk and not fm.skill_ref_bad(sk):
+            return fm.skill_md_path(sk)
+    if l_hits and l_hits[-1]["skills"]:
+        return fm.skill_md_path(l_hits[-1]["skills"][0])
+    return ""
+
+
+def finish_skill_note(tid: str = "", worker: str = "", skill_path: str = "") -> str:
+    """finish 끝 요령 안내 한 줄 — 스킬로 맡긴 일이면 drafts 명령, 스킬 없이 맡긴 일이면 새 스킬 제안을 보여 준다."""
+    who_label = f"{tid} 일" if tid else "이번 일"
+    if skill_path:
+        rec = worker or "<작업자>"
+        return (f'➡ 요령 남기기({skill_path}): python foreman.py drafts {rec} '
+                f'--text "{who_label}에서 배운 요령(막힌 곳·확인 방법)을 {skill_path} 에 한두 줄 덧붙여 주세요."')
+    return f"➡ {who_label}은 스킬 없이 맡김 — 이 일 요령을 `skills/<새 이름>/SKILL.md` 로 만들어 달라고 할지 — 같은 종류 일이 또 오면"
+
+
 def cmd_finish(args: list[str]) -> None:
     vals = ("--worker", "--site", "--page")
     pos = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in vals)]
@@ -941,9 +1040,11 @@ def cmd_finish(args: list[str]) -> None:
         print(f"기록: TASKS {tid} 「{tag}」·일지 — main 커밋 {record(repo, tid, status, lines)}")
     except (RuntimeError, ValueError) as exc:
         print(f"⚠ 기록 못 함: {exc} — 손으로 TASKS·일지")
+    worker = opt("--worker") or worker_of_title(mr.get("title") or "")
     try:
-        note = skill_note(repo_has_skills(repo), tid)
-    except (RuntimeError, OSError):
-        note = ""
+        skill_used = assigned_skill(worker, tid)
+    except (OSError, ValueError):
+        skill_used = ""
+    note = finish_skill_note(tid, worker, skill_used)
     if note:
         print(note)

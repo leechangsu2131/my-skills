@@ -382,13 +382,36 @@ def _state():
 
 
 def _account_entry(value):
+    only_pc = value.get("only_pc")
     return {"email": str(value.get("email", "")),
             "paused_until": value.get("paused_until"),
             "last_used": value.get("last_used"),
             "status": value.get("status", "ok"),
             "used_percent": value.get("used_percent"),
             "resets_at": value.get("resets_at"),
-            "day": value.get("day") if isinstance(value.get("day"), dict) else None}
+            "day": value.get("day") if isinstance(value.get("day"), dict) else None,
+            "only_pc": only_pc.strip().upper() if isinstance(only_pc, str) and only_pc.strip() else None}
+
+
+def _this_pc():
+    return os.environ.get("COMPUTERNAME", "").strip().upper()
+
+
+def _sync_default_email(state):
+    """Codex 앱(~/.codex/auth.json) 이메일이 default 줄과 다르면 이메일을 맞추고 옛 사용량·막힘을 비운다(ISSUE-110)."""
+    email = _id_email(_app_home() / "auth.json")
+    if not email or email == "이메일 모름":
+        return False
+    entry = state["codex"].get("default")
+    if not entry or (entry.get("email") or "").strip().lower() == email.strip().lower():
+        return False
+    entry["email"] = email
+    entry["paused_until"] = None
+    entry["used_percent"] = None
+    entry["resets_at"] = None
+    entry["day"] = None
+    _save_entry("codex", "default", entry)
+    return True
 
 
 def _save_entry(engine, name, entry):
@@ -821,6 +844,7 @@ def _resume_time(text, engine, now=None):
 
 def _run(args):
     state = _state()
+    _sync_default_email(state)
     prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig") if args.prompt_file else args.prompt
     if not prompt:
         raise ValueError("프롬프트가 비어 있습니다.")
@@ -829,6 +853,7 @@ def _run(args):
     # 고치는 일(--write)은 Codex 먼저(월 단위로 넉넉, 고쳐 가며 부리기), 가벼운·반복·실행 일은 Antigravity 먼저(주 단위라 안 쓰면 버려짐) — 교사 결정 12-13
     engines = [args.engine] if args.engine != "auto" else (["codex", "agy"] if args.write else ["agy", "codex"])
     now = datetime.now(timezone.utc)
+    this_pc = _this_pc()
     choices = []
     pauses = {}
     for engine in engines:
@@ -837,6 +862,9 @@ def _run(args):
         for name in names:
             if name not in entries:
                 continue
+            only_pc = (entries[name].get("only_pc") or "").strip().upper()
+            if only_pc and only_pc != this_pc and not args.account:
+                continue  # 다른 PC 전용 계정은 자동 선택에서 뺀다(ISSUE-110) — --account 로 직접 주면 씀
             until = _is_paused(engine, name, entries[name], now)
             if until:
                 pauses[f"{engine}/{name}"] = until
@@ -844,8 +872,9 @@ def _run(args):
             if entries[name].get("status") == "login" and not args.account:
                 continue  # 로그인 안 된 계정은 자동 선택에서 뺀다(안 쓴 계정이라 맨 앞에 와서 매번 헛돎) — add 로 다시 로그인
             opened = 0 if engine == "agy" and _agy_started_today(entries[name]) else 1   # 오늘 연 계정부터 마저 쓴다
-            choices.append((engine, name, entries[name].get("last_used") or "", 0 if name == "default" else 1, opened))
-    choices.sort(key=lambda row: (engines.index(row[0]), row[4], row[2], row[3]))
+            pinned = 0 if only_pc and only_pc == this_pc else 1   # 이 PC 전용 계정은 같은 엔진 안에서 맨 앞(ISSUE-110)
+            choices.append((engine, name, entries[name].get("last_used") or "", 0 if name == "default" else 1, opened, pinned))
+    choices.sort(key=lambda row: (engines.index(row[0]), row[5], row[4], row[2], row[3]))
     if not choices:
         print("사용 가능한 계정이 없습니다.", file=sys.stderr)
         if pauses:
@@ -993,6 +1022,7 @@ def _run(args):
 
 def _accounts(refresh=False):
     state = _state()
+    _sync_default_email(state)
     now = datetime.now(timezone.utc)
     if refresh:  # 안티그래비티는 실행 없이도 `agy usage` 로 남은 %를 알 수 있다
         for name in list(state["agy"]):
@@ -1021,6 +1051,9 @@ def _accounts(refresh=False):
                 status = "로그인 안 됨"
             else:
                 status = "사용 가능"
+            only_pc = (entry.get("only_pc") or "").strip().upper()
+            if only_pc:
+                status += f" [{only_pc} 전용]"
             used = entry.get("used_percent")
             left = f"남은 {100 - used:.0f}%" if used is not None else "남은 % 모름"
             day = entry.get("day") or {}
@@ -1328,6 +1361,35 @@ def _relogin(engine, names, memo_only):
     return 1 if failed else 0
 
 
+def _pin_pc(engine, name, email, pc, clear):
+    if bool(name) == bool(email):
+        raise ValueError("계정 이름 또는 --email 중 하나를 지정하세요.")
+    state = _state()
+    if engine == "codex":
+        _sync_default_email(state)
+    if email:
+        target = email.strip().lower()
+        matches = [n for n, e in state[engine].items() if (e.get("email") or "").strip().lower() == target]
+        if not matches:
+            raise ValueError(f"이 이메일의 계정이 없습니다: {engine}/{email}")
+    else:
+        if name not in state[engine]:
+            raise ValueError(f"등록되지 않은 계정입니다: {engine}/{name}")
+        matches = [name]
+    pc_name = (pc or _this_pc()).strip().upper()
+    if not clear and not pc_name:
+        raise ValueError("PC 이름을 알 수 없습니다. --pc 로 지정하세요.")
+    for target_name in matches:
+        entry = state[engine][target_name]
+        entry["only_pc"] = None if clear else pc_name
+        _save_entry(engine, target_name, entry)
+        if clear:
+            print(f"{engine}/{target_name}: 전용 PC 해제")
+        else:
+            print(f"{engine}/{target_name}: {pc_name} 전용")
+    return 0
+
+
 def _pause(engine, name, until, hours):
     state = _state()
     if name not in state[engine]:
@@ -1394,6 +1456,12 @@ def main(argv=None):
     resume = sub.add_parser("resume")
     resume.add_argument("engine", choices=ENGINES)
     resume.add_argument("name")
+    pin = sub.add_parser("pin-pc", help="특정 PC 전용 계정 지정·해제(그 PC 에선 맨 앞, 다른 PC 에선 자동 선택 제외)")
+    pin.add_argument("engine", choices=ENGINES)
+    pin.add_argument("name", nargs="?")
+    pin.add_argument("--email", help="계정 이름 대신 이메일로 줄 찾기(default 포함)")
+    pin.add_argument("--pc", help="PC 이름(기본: 이 PC 의 COMPUTERNAME 대문자)")
+    pin.add_argument("--clear", action="store_true", help="전용 PC 설정 해제")
     remove = sub.add_parser("remove")
     remove.add_argument("engine", choices=ENGINES)
     remove.add_argument("name")
@@ -1434,6 +1502,8 @@ def main(argv=None):
             _save(state)
             print(f"{args.engine}/{args.name}: 다시 사용 가능")
             return 0
+        if args.command == "pin-pc":
+            return _pin_pc(args.engine, args.name, args.email, args.pc, args.clear)
         if args.command == "remove":
             state = _state()
             if args.name == "default":

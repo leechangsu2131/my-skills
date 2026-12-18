@@ -542,17 +542,18 @@ def test_select_claude_tab_and_startup_prefs(qapp, tmp_path, monkeypatch):
     assert cp.select_claude_tab(101) == "Claude - 대화"
     assert selected == ["ok"]
 
-    pref = tmp_path / "Preferences"
-    pref.write_text('{"profile": {"name": "Test"}}', encoding="utf-8")
-    assert cp.write_startup_preferences(pref, ["https://claude.ai"]) is True
     import json
-    saved = json.loads(pref.read_text(encoding="utf-8"))
-    assert saved["session"]["restore_on_startup"] == 4
-    assert saved["session"]["startup_urls"] == ["https://claude.ai"]
+    for folder, sess in (("Profile 1", {"restore_on_startup": 4, "startup_urls": ["https://claude.ai/new"]}),
+                         ("Profile 2", {"restore_on_startup": 1}), ("Profile 3", None)):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "Secure Preferences").write_text(json.dumps({"session": sess} if sess else {}), encoding="utf-8")
+    chrome = {"user_data": tmp_path}
+    infos = {f"k{i}": {"folder": f"Profile {i}", "browser": chrome} for i in (1, 2, 3)}
+    infos["edge:x"] = {"folder": "Profile 9", "browser": chrome}
+    assert cp.startup_pending(infos, "https://claude.ai/new") == ["Profile 2", "Profile 3"]   # 엣지는 뺌
 
-    dlg = cp.StartupSettingsDialog(None, "테스트 1개")
-    assert dlg.urls.text() == "https://claude.ai"
-    assert dlg.open_startup_tab.isChecked() is True
+    dlg = cp.StartupSettingsDialog(None, "테스트 1개", 2)
+    assert dlg.urls.text() == "https://claude.ai/new"
     dlg.close()
 
 

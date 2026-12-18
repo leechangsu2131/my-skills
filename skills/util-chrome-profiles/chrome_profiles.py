@@ -8741,6 +8741,9 @@ class Manager(QMainWindow):
         if hwnd and self.windows[hwnd].get("chat_url"):
             title = win_title(hwnd)
             chat_title = chat_title_from_window(title) if is_claude_title(title) else ""
+        other = self.viewing_other(hwnd) if hwnd else None
+        if other:   # 확인차 옛 대화를 보는 중 — 카드는 작업 대화 기준(ISSUE-131), 보는 대화는 옆에 흐리게
+            status, last, chat_title, reply = other["status"], "", other["title"] or chat_title, None
         if status == "내 답 필요":
             todo.append({"text": f"❓ {who}: 질문으로 끝남 — 답이 필요해요(카드에서 바로 답 보내기)", "key": key, "hwnd": hwnd,
                          "bundle": "ask", "who": who})   # 현황판은 한 줄에 이름만 모아 보임(ISSUE-078)
@@ -8768,15 +8771,18 @@ class Manager(QMainWindow):
                                     closed["state"] if closed else None, now_dt, returned,
                                     chat_still_minutes((reply or {}).get("chat"),
                                                        int((time.time() - (reply or {}).get("still_since", time.time())) // 60)))
-        if (not kind or kind == "idle") and hwnds and not reply and self.is_claude_window(hwnd):   # 가려져 못 읽는 Claude 창
+        if (not kind or kind == "idle") and hwnds and not reply and not other and self.is_claude_window(hwnd):   # 가려져 못 읽는 Claude 창
             kind, kind_note = "unread", "못 읽음 — 다른 창에 가려져 Chrome 이 페이지를 안 그림, [창 앞으로]로 확인"
         if blocked and kind in ("done", "idle"):   # 막힘은 교사가 풀 일 → ❓ 칸
             kind, kind_note = "ask", "🚧 일지 막힘"
         chat_url = self.windows[hwnd].get("chat_url") or "" if hwnd else ""
+        if other:
+            chat_url = other["url"]
+            kind_note = " · ".join(x for x in (kind_note, f"👁 보는 중: {other['viewing'][:30]}") if x)
         return {
-            "kind": kind, "kind_note": kind_note, "blocked": blocked,
-            "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중",
-            "commands": self.card_commands(hwnd, reply) if hwnd else [],
+            "kind": kind, "kind_note": kind_note, "blocked": blocked, "viewing": other["viewing"] if other else "",
+            "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
+            "commands": self.card_commands(hwnd, reply) if hwnd and reply else [],
             "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "open": bool(hwnds), "name": name, "worker": worker,
             "chat_title": chat_title, "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
             "recents": [{**r, "current": bool(hwnd) and r["url"] == self.windows[hwnd].get("chat_url")}
@@ -9736,12 +9742,18 @@ class Manager(QMainWindow):
                 fingerprint[1].startswith(old_fp[1])          # 마지막 답이 길어짐(쓰는 중)
                 or any(isinstance(m, dict) and (str(m.get("who") or ""), str(m.get("text") or "")) == old_fp
                        for m in messages[:-1]))              # 예전 마지막 글 뒤에 새 글
-            if status == "답하는 중" or grew:
-                rec_title = chat_title_from_window(win_title(hwnd)) if is_claude_title(win_title(hwnd)) else ""
-                self.work_chats_records[sid] = {"url": chat_url, "title": rec_title,
-                    "active_at": datetime.now().astimezone().isoformat(timespec="seconds"), "pc": writer_lock.this_pc()}
+            now_dt = datetime.now().astimezone()
+            # 활동 시각: 지금 쓰는 중·새 글이면 지금, 아니면 화면에 적힌 마지막 메시지 시각('5분 전'·'3일 전', 넉넉히 옛쪽).
+            # 옛 대화를 열어 보기만 하면 그 시각이 지금 작업 대화보다 이르므로 바뀌지 않는다. 켜자마자·다른 PC 에서도 같은 기준.
+            at = now_dt if (status == "답하는 중" or grew) else work_chats.last_activity(messages, now_dt)
             fingerprints[chat_url] = fingerprint
-            if status == "답하는 중" or grew:
+            if at and work_chats.is_newer(self.work_chats_records.get(sid), chat_url, at):
+                rec_title = chat_title_from_window(win_title(hwnd)) if is_claude_title(win_title(hwnd)) else ""
+                old_rec = self.work_chats_records.get(sid) or {}
+                if not rec_title and old_rec.get("url") == chat_url:
+                    rec_title = str(old_rec.get("title") or "")
+                self.work_chats_records[sid] = {"url": chat_url, "title": rec_title,
+                    "active_at": at.isoformat(timespec="seconds"), "pc": writer_lock.this_pc()}
                 self.write_work_chats()
         chats = [{"url": r["url"], "title": r.get("title", "")} for r in recents if r.get("url")]
         if chat_url:
@@ -9780,8 +9792,28 @@ class Manager(QMainWindow):
         self._last_work_chat_write = now
 
     def reload_work_chats(self) -> None:
-        self.work_chats_records = work_chats.merge_files(self.work_chats_dir)
+        # 30초 묶음 쓰기로 아직 파일에 안 간 이 PC 기록이 지워지지 않게 메모리 쪽과 합친다(늦은 것)
+        self.work_chats_records = work_chats.merge_rows(work_chats.merge_files(self.work_chats_dir),
+                                                        self.work_chats_records)
         self._dashboard_at = 0.0
+
+    def viewing_other(self, hwnd: int) -> dict | None:
+        """창이 작업 대화가 아닌 다른 대화를 보고 있으면 작업 대화 {url, title, status, viewing}(ISSUE-131).
+        선생님이 확인차 옛 대화를 열어도 띠·트리·현황판은 작업 대화의 제목·마지막으로 본 상태를 보인다."""
+        st = self.windows.get(hwnd) or {}
+        url, key = st.get("chat_url"), st.get("key")
+        if not url or not key or self.is_memo(key):
+            return None
+        sid = self.sid(key)
+        work = self.work_chats_records.get(sid) or {}
+        if not work.get("url") or work["url"] == url:
+            return None
+        history = self.cfg.get("chat_history", {}).get(sid) or {}
+        rec = history.get(work["url"]) or {}
+        seen = history.get(url) or {}
+        viewing = str(seen.get("title") or (chat_title_from_window(win_title(hwnd)) if is_claude_title(win_title(hwnd)) else ""))
+        return {"url": work["url"], "title": str(rec.get("title") or work.get("title") or ""),
+                "status": str(rec.get("status") or ""), "viewing": viewing or "다른 대화"}
 
     def watch_lift(self, key: str, now_dt: datetime) -> datetime | None:
         """그 계정이 일시 중지·소진에서 풀린 시각(아직 안 풀렸거나 멈춘 적 없으면 None)."""
@@ -10622,8 +10654,15 @@ class Manager(QMainWindow):
     def key_states(self, key: str) -> list[str]:
         """프로필(또는 기타 창) 키의 열린 창들 답글 상태(클로드 창 우선, 일시 중지는 ⏸ 시각으로 따로 보임)."""
         hwnds = prioritize_claude_hwnds([h for h, st in self.windows.items() if st["key"] == key])
-        return [self.replies[h]["status"] for h in hwnds
-                if h in self.replies and self.replies[h]["status"] in STATE_SHORT]
+        out = []
+        for h in hwnds:
+            if h not in self.replies:
+                continue
+            other = self.viewing_other(h)   # 옛 대화를 보는 중이면 작업 대화의 마지막 상태(ISSUE-131)
+            status = other["status"] if other else self.replies[h]["status"]
+            if status in STATE_SHORT:
+                out.append(status)
+        return out
 
     def column_state(self, item: QTreeWidgetItem, wkey: str | None) -> tuple[str, str]:
         """'작업' 칸에 붙일 상태 글과 말풍선. 프로필: 가장 급한 상태 하나, 그룹: 상태별 개수."""

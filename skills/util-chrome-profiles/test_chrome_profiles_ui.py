@@ -11,7 +11,8 @@ import pytest
 pytest.importorskip("PySide6")
 pytest.importorskip("win32gui")
 
-from PySide6.QtCore import QPoint, Qt, QSettings
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QSettings
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication, QListWidgetItem, QMenu, QMessageBox
 
 import chrome_profiles as cp
@@ -423,9 +424,9 @@ def test_task_tab_shows_history_done_idle_sections_and_assign_menu(qapp, tmp_pat
         assert [c.text(0).split(" · ")[0] for c in children[:2]] == ["T129", "T135"]
         assert "❗ 안 잡음" in children[1].text(0)
         done_node, idle_node = children[2], children[3]
-        assert done_node.text(0) == "✅ 끝남 (5일) 1개"
+        assert done_node.text(0) == "✅ 끝남 1개"
         assert not done_node.isExpanded()
-        assert done_node.childCount() == 2 and "5일 지난 4개" in done_node.child(1).text(0)
+        assert done_node.childCount() == 2 and "더 지난 4개" in done_node.child(1).text(0)
         assert idle_node.text(0) == "💤 일 없는 계정 1개"
         assert not idle_node.isExpanded()
         assert idle_node.child(0).text(0) == "181"
@@ -467,6 +468,111 @@ def test_task_tab_shows_history_done_idle_sections_and_assign_menu(qapp, tmp_pat
         monkeypatch.setattr(cp, "QMenu", FakeMenu)
         mgr.on_task_tree_menu(mgr.task_tree.visualItemRect(t135_item).center())
         assert assigned == [("홈페이지", "T135", {"key": "T135", "aliases": ["안 잡은 일"]})]
+    finally:
+        mgr.close()
+        if previous_tab is None:
+            settings.remove("right_tab")
+        else:
+            settings.setValue("right_tab", previous_tab)
+
+
+def test_task_tab_sections_signature_skip_and_wheel_guard(qapp, tmp_path, monkeypatch):
+    settings = QSettings("MySkills", "ChromeProfilesManager")
+    previous_tab = settings.value("right_tab")
+    settings.setValue("right_tab", 0)
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(mgr, "isVisible", lambda: True)
+        state = {
+            "groups": [
+                {
+                    "name": "홈페이지",
+                    "cards": [
+                        {"key": "Profile 1", "hwnd": 101, "name": "164", "worker": "164",
+                         "kind": "review", "work": {"doing": "T90 검토"}},
+                    ],
+                },
+                {"name": "옵시디언", "cards": []},
+            ],
+            "todo": [],
+            "todos": [],
+            "task_history": [
+                {
+                    "group": "홈페이지",
+                    "older_done": 5,
+                    "rows": [
+                        {"id": "T90", "title": "검토 일", "status": "진행", "status_head": "진행", "done": False, "worker": "164", "locked_by": []},
+                        {"id": "T91", "title": "대기 일", "status": "대기", "status_head": "대기", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T10", "title": "선생님1", "status": "선생님", "status_head": "선생님", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T11", "title": "선생님2", "status": "선생님", "status_head": "선생님", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T20", "title": "제안1", "status": "제안", "status_head": "제안", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T30", "title": "보류1", "status": "보류", "status_head": "보류", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T40", "title": "완료1", "status": "완료", "status_head": "완료", "done": True,
+                         "done_at": "2026-12-18", "merge": {"merger": "176", "at": datetime.now().isoformat(timespec="minutes")}, "worker": "164", "locked_by": []},
+                    ],
+                },
+                {
+                    "group": "옵시디언",
+                    "older_done": 0,
+                    "rows": [
+                        {"id": "T1", "title": "열린 일", "status": "열림", "status_head": "열림", "done": False, "worker": "", "locked_by": []},
+                    ],
+                },
+            ],
+        }
+        monkeypatch.setattr(mgr, "dashboard_state", lambda: state)
+        mgr.right_tabs.setCurrentIndex(0)
+        mgr.refresh_task_tabs()
+
+        home = mgr.task_tree.topLevelItem(0)
+        assert home.text(0) == "홈페이지  🔍1 ❗1 · 👀2 💡1 ✅1"
+        child_texts = [home.child(i).text(0) for i in range(home.childCount())]
+        assert child_texts[2:] == ["👀 선생님 확인 2개", "💡 제안 1개", "⏸ 보류 1개", "✅ 끝남 1개"]
+        assert all(not home.child(i).isExpanded() for i in range(2, 6))
+
+        # 서명이 같으면 트리를 다시 만들지 않음
+        rebuilt_groups = []
+        orig_build = mgr._task_tree_build_group
+        monkeypatch.setattr(mgr, "_task_tree_build_group",
+                            lambda root, gname, data, expanded, role: (rebuilt_groups.append(gname), orig_build(root, gname, data, expanded, role)))
+        orig_home_id = id(mgr.task_tree.topLevelItem(0))
+        orig_obs_child_id = id(mgr.task_tree.topLevelItem(1).child(0))
+        mgr.refresh_task_tabs()
+        assert rebuilt_groups == []
+        assert id(mgr.task_tree.topLevelItem(0)) == orig_home_id
+
+        # 한 그룹만 바뀌면 바뀐 그룹 자식만 교체
+        state["task_history"][0]["rows"].append(
+            {"id": "T21", "title": "제안2", "status": "제안", "status_head": "제안", "done": False, "worker": "", "locked_by": []}
+        )
+        mgr.refresh_task_tabs()
+        assert rebuilt_groups == ["홈페이지"]
+        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 👀2 💡2 ✅1"
+        assert id(mgr.task_tree.topLevelItem(1).child(0)) == orig_obs_child_id
+
+        # 마우스 휠 직후(1.5초 안)에는 refresh_task_tabs 건너뜀
+        rebuilt_groups.clear()
+        wheel_ev = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, -120),
+                               Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                               Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(mgr.task_tree.viewport(), wheel_ev)
+        state["task_history"][0]["rows"].append(
+            {"id": "T22", "title": "제안3", "status": "제안", "status_head": "제안", "done": False, "worker": "", "locked_by": []}
+        )
+        mgr.refresh_task_tabs()
+        assert rebuilt_groups == []
+        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 👀2 💡2 ✅1"
+
+        # 1.5초 지난 뒤에는 정상 반영 + 50ms 초과 시 automation_log 기록
+        mgr._task_scroll_at -= 2.0
+        logs = []
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
+        ticks = iter([10.0, 10.08])
+        monkeypatch.setattr(cp.time, "perf_counter", lambda: next(ticks))
+        mgr.refresh_task_tabs()
+        assert rebuilt_groups == ["홈페이지"]
+        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 👀2 💡3 ✅1"
+        assert logs and logs[0][0] == "작업 탭 계산 느림"
     finally:
         mgr.close()
         if previous_tab is None:

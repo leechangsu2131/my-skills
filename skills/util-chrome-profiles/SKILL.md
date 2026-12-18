@@ -158,6 +158,8 @@ python new_profile.py setup 180 181 --group 홈페이지 [--dry-run] [--steps lo
 - `🛠 도구 ▾` → `진단 로그 폴더 열기`에서 `내 문서\\my-skills-data\\util-chrome-profiles\\diagnostics` 폴더를 연다. 로그 파일은 `events.jsonl`이다.
 - 스캔 요청·현재 페이지 읽기 결과·백그라운드 탭을 건너뛴 이유·답글 상태 전환·예외 종류를 JSON 한 줄씩 기록한다. 페이지 글, 답변, 제목, 전체 URL, 이메일은 기록하지 않는다.
 - 로그는 512KB 파일 1개와 순환 백업 3개까지만 보관한다. 분석 뒤 파일을 공유할 때는 진단 폴더의 `events*.jsonl` 파일을 전달하면 된다.
+- **실제 확인 기록 판정(`confirm_check.py`, ISSUE-150)**: `python confirm_check.py [--md|--json|--issue N]` 로 `automation.log`·`error.log`·`diagnostics/events.jsonl*` 만 읽어 이슈별 `확인됨 / 오류 / 신호 없음 / 신호 미정` 을 판정한다(읽기 전용, 이메일 가림·앞 40자만).
+- 다른 폴더의 로그를 볼 때는 `--data-dir <경로>` 를 넘기고, 로그를 남기지 않는 UI 기능은 `신호 미정`으로 표시되어 화면·캡처로 확인한다.
 
 ## 주의
 - 여러 창에 차례로 하는 일(일괄 입력·사이트 이동·지침 바꾸기)은 진행 창이 뜨고 '멈추기'로 언제든 멈출 수 있다. 오류는 `error.log`(데이터 폴더)에 남는다.

@@ -5,7 +5,7 @@
 ## 0. 시작 전에
 - 로컬 PC 작업자만 고친다(`claim_task.py` `LOCAL_ONLY_SKILLS`). 클로드 웹 안 됨.
 - 교사가 매니저를 켜 둔 채 쓴다 — 20초마다 모든 창을 읽으니 시험 페이지에 '…이후 다시 제공' 문구를 띄우지 말 것, 교사 창은 읽기만.
-- 코드: `chrome_profiles.py`(위 도우미 함수, 아래 `Manager`) · `usage_pause`·`dashboard`·`config_merge`·`config_path`·`code_update`·`state_log`.
+- 코드: `chrome_profiles.py`(위 도우미 함수, 아래 `Manager`) · `usage_pause`·`dashboard`·`config_merge`·`config_path`·`code_update`·`state_log`·`window_slots`.
 - 고친 뒤 켜진 매니저는 30초 손 안 쓰면 새 판으로 다시 켜짐, 바로는 `🔄 다시 켜기` (→ ISSUE-084·086). 작업표시줄 단추 = 앱 ID: `taskbar_id.use_own_button()` 은 QApplication 전, `mark_window` 는 창 띄운 뒤(ID 를 마지막에). 빼면 스킬 실행기와 한 Python 단추로 묶임 (→ 127)
 ## 웹 CDP 자동화 (Gemini 9223 · ChatGPT 9224, 2026-12-16)
 - Gemini: Chrome 136+ 자동화는 `%LOCALAPPDATA%\my-skills\chrome-gemini`·9223 포트, `/json/new` 는 PUT. `/u/N/app` 이 `/u/N/` 으로 튕기면 첫 동의(`Gemini와 채팅하기`→`Gemini 사용`→`확인`) 미완료. 첨부는 `+`(`업로드 및 도구`) 뒤 `userGesture=True` 로 `input[type=file].click()` 해야 `Page.fileChooserOpened` 발생(`gem-menu-item` 만으로는 안 뜸) → `DOM.setFileInputFiles`. 그림 첨부는 `uploader-file-preview`·`첨부파일 삭제` 개수로 확인(화면·포커스 조작 금지). 계정 더하기는 `AddSession` 다중 로그인 → `/u/N/app`, 짝은 `chrome-gemini-accounts.json`(같은 폴더). 처음 판독이 1초 만에 '계정 없음'이면 그 venv 에 `websocket-client` 가 있는지부터. (→ 114)
@@ -55,6 +55,6 @@
 - 통째로 덮어쓰지 말고 `config_merge` 로 합쳐 씀, 충돌 사본은 흡수 (→ 033·065). 옛 판이 오래 돌면 공유 설정을 망침 (→ 075).
 - `closed_states` 의 `opened` 는 실제로 이어 간 뒤에만, 읽기만으로 '다시 열림' 금지 (→ 070·077).
 ## 5. 시험·확인
-- `python -m pytest -q`. 매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit` 은 대역으로. 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(사람이 치는 중이면).
+- `python -m pytest -q`(매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit`·`py_compile` 은 대역/문법 확인). 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(치는 중이면).
 - 매니저 모양: offscreen `grab()`, `QT_QPA_FONTDIR=C:/Windows/Fonts` 없으면 한글이 네모 (→ 085). 현황판 모양: 헤드리스 Chrome 캡처 (→ 078). 트리 열 번호는 `WORK_COL`/`WORKER_COL`·`QUOTA_SERVICES`, 열 구성 변경은 `tree_columns.version`을 올려 옛 폭·순서를 초기화 (→ ISSUE-129). 제목 자동 변경은 `when_idle`→`rename_chat_from_dashboard` 경로와 대화 주소별 `auto_title_done`/`manual_title_chats` 보호 (→ ISSUE-130). 오른쪽 띠는 매니저 창 모니터를 따라감(`SideBar.target_screen`, 옮길 땐 ABM_REMOVE 먼저) (→ 134).
-- 셸 here-doc 으로 고치면 역슬래시가 깨짐 → `py_compile` 로 확인. 오른쪽 AppBar 는 `ABM_NEW` 뒤 `ABM_QUERYPOS`/`ABM_SETPOS`, 숨김·종료 때 `ABM_REMOVE` (→ ISSUE-126).
+- 오른쪽 AppBar 는 `ABM_NEW` 뒤 `ABM_QUERYPOS`/`ABM_SETPOS`, 숨김·종료 때 `ABM_REMOVE` (→ 126). 창 자리 단축키(`window_slots.py`): `MonitorFromWindow`+`GetMonitorInfo` `rcWork` 와 DWM 테두리 보정으로 맨 앞 창을 `slot_grid`(기본 4x2) 칸에 배치, 겹침은 `automation.log`·`hotkeys` 로 변경 (→ 122).

@@ -1059,11 +1059,12 @@
 - **관련 파일**: `chrome_profiles.py`(새 창·단축키), `dashboard.py`(상태 재사용)
 
 ### ISSUE-122: 창 자리 단축키 — 4×2 여덟 칸, Alt+Shift+1~8 로 맨 앞 창을 그 칸에 (2026-12-17, 선생님 "단축키 누르면 특정 창은 1/8분할해서 순서대로 1,2,3,4가 위에 밑에 5,6,7,8위치 … 알트시프트1 누르면 1 위치에 두고")
-- **상태**: 📌 백로그 — 작은 일, 먼저 하기 좋음
+- **상태**: ✅ 구현(12-18, 안티그래비티) — 실제 창·단축키 동작은 총괄이 선생님과 확인
 - **지금**: 창 배치 ▾ 8분할(4×2)은 고른 창들을 한꺼번에 차례로 놓는다. 창 하나를 원하는 칸으로 보내는 단축키는 없다.
-- **안**: 어디서든 `Alt+Shift+1~8` → 맨 앞 창(Chrome·Edge 말고 VS Code 등도)을 그 모니터 작업 영역 4×2 의 그 칸으로(바둑판 배열과 같은 계산 — 테두리 없이 딱). 위 줄 1·2·3·4, 아래 줄 5·6·7·8. `Alt+Shift+0` = 최대화/되돌리기. 칸 모양(4×2·3×2·2×2)은 설정, 다른 프로그램과 겹치면 config `hotkeys` 로 바꿈.
-- → 노하우: 없음(아직 안 함)
-- **관련 파일**: `chrome_profiles.py`(`arrange`·RegisterHotKey 부분)
+- **구현**: `window_slots.py` 에 순수 칸 계산(`slot_rect`·`parse_grid`·`compensate_frame`)과 창 이동(`move_window_to_slot`·`move_foreground_to_slot`)을 분리해 `MonitorFromWindow`+`GetMonitorInfo` 의 `rcWork`(AppBar 제외)와 DWM 보이지 않는 테두리 보정(`arrange` 와 동일)을 적용했다. `chrome_profiles.py` 에는 `DEFAULT_HOTKEYS`/`HOTKEY_IDS`(`slot_0`=`Alt+Shift+0` 최대화/되돌리기, `slot_1`~`slot_8`=`Alt+Shift+1~8`), 공유 설정 `slot_grid`(기본 `"4x2"`, `"3x2"`·`"2x2"` 지원, 범위 밖 칸 무시), 등록 실패 시 `automation.log` + 상태 표시줄 안내를 연결했다.
+- **시험**: `test_window_slots.py` 7건 통과(1·4·5·8 좌표, 3×2 에서 7·8 무시, 음수 좌표·상단 작업표시줄 모니터, DWM 보정·최대화 토글 대역, 단축키 실패 로그·`on_hotkey` 대역 — 실제 창·단축키 등록 미사용).
+- → 노하우: `KNOWHOW.md` §5 창 자리 단축키(`window_slots.py`) 줄
+- **관련 파일**: `window_slots.py`, `test_window_slots.py`, `chrome_profiles.py`(`DEFAULT_HOTKEYS`·`HOTKEY_IDS`·`register_hotkeys`·`on_hotkey`)
 
 ### ISSUE-121: 단축키로 답의 코드 블록 바로 실행 (2026-12-17, 선생님 "간단한 코드 실행은 단축키로 바로 알맞게 하면 좋겠네? 코드블럭을 제미나이 cli같은걸로 인식해서 바로")
 - **상태**: 📌 백로그 — 기본 길(가·나)을 정하면 시작

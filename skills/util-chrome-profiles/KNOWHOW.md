@@ -1,7 +1,6 @@
 # util-chrome-profiles 노하우
 > 고치거나 문제를 볼 때 먼저 읽는다. 한 줄 = 규칙 + (→ 자세히 볼 이슈). 왜·경위는 [ISSUES.md](ISSUES.md) 그 번호에서 찾는다. 쓰는 법은 [SKILL.md](SKILL.md).
 > 고쳐 쓴다(같은 것은 합치고 틀린 것은 지움). 60줄 안.
-
 ## 0. 시작 전에
 - 로컬 PC 작업자만 고친다(`claim_task.py` `LOCAL_ONLY_SKILLS`). 클로드 웹 안 됨.
 - 교사가 매니저를 켜 둔 채 쓴다 — 20초마다 모든 창을 읽으니 시험 페이지에 '…이후 다시 제공' 문구를 띄우지 말 것, 교사 창은 읽기만.
@@ -56,5 +55,6 @@
 - `closed_states` 의 `opened` 는 실제로 이어 간 뒤에만, 읽기만으로 '다시 열림' 금지 (→ 070·077).
 ## 5. 시험·확인
 - `python -m pytest -q`(매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit`·`py_compile` 은 대역/문법 확인, `QMenu.exec` 는 `cp.QMenu` 서브클래스 대역). 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(치는 중이면).
-- 매니저 모양: offscreen `grab()`, `QT_QPA_FONTDIR=C:/Windows/Fonts` 없으면 한글이 네모 (→ 085). 현황판 모양: 헤드리스 Chrome 캡처 (→ 078). 트리 열 번호는 `WORK_COL`/`WORKER_COL`·`QUOTA_SERVICES`, 열 구성 변경은 `tree_columns.version`을 올려 옛 폭·순서를 초기화 (→ ISSUE-129). 제목 자동 변경은 `when_idle`→`rename_chat_from_dashboard` 경로와 대화 주소별 `auto_title_done`/`manual_title_chats` 보호 (→ ISSUE-130). 오른쪽 띠는 매니저 창 모니터를 따라감(`SideBar.target_screen`, 옮길 땐 ABM_REMOVE 먼저) (→ 134).
-- 오른쪽 AppBar 는 `ABM_NEW` 뒤 `ABM_QUERYPOS`/`ABM_SETPOS`, 숨김·종료 때 `ABM_REMOVE` (→ 126). 창 자리 단축키(`window_slots.py`): `MonitorFromWindow`+`GetMonitorInfo` `rcWork` 와 DWM 테두리 보정으로 맨 앞 창을 `slot_grid`(기본 4x2) 칸에 배치, 겹침은 `automation.log`·`hotkeys` 로 변경 (→ 122). 코드 블록 실행(`code_run.py`): 지시문은 **표준 입력으로**(npm `.cmd` 는 cmd.exe 를 거쳐 여러 줄·`& | %` 가 깨지거나 명령이 됨), 기본 `claude -p {prompt} --allowedTools …`(prompt 를 도구 목록 뒤에 두면 도구로 읽힘), 이 PC gemini 는 로그인 안 돼 인증 창을 기다리며 멈춤 (→ 121).
+- 매니저 모양: offscreen `grab()`, `QT_QPA_FONTDIR=C:/Windows/Fonts` 없으면 한글이 네모 (→ 085). 현황판 모양: 헤드리스 Chrome 캡처 (→ 078). 트리 열 번호는 `WORK_COL`/`WORKER_COL`·`QUOTA_SERVICES`, 열 구성 변경은 `tree_columns.version`을 올려 옛 폭·순서를 초기화 (→ ISSUE-129). 제목 자동 변경은 `when_idle`→`rename_chat_from_dashboard` 경로와 대화 주소별 `auto_title_done`/`manual_title_chats` 보호 (→ ISSUE-130).
+- 오른쪽 AppBar 는 `ABM_NEW` 뒤 `ABM_QUERYPOS`/`ABM_SETPOS`, 숨김·종료·매니저 모니터 이동(`SideBar.target_screen`) 때 `ABM_REMOVE` (→ 126·134). 창 자리 단축키(`window_slots.py`): `MonitorFromWindow`+`GetMonitorInfo` `rcWork` 와 DWM 테두리 보정으로 맨 앞 창을 `slot_grid`(기본 4x2) 칸에 배치, 겹침은 `automation.log`·`hotkeys` 로 변경 (→ 122). 코드 블록 실행(`code_run.py`): 지시문은 **표준 입력으로**(npm `.cmd` 는 cmd.exe 를 거쳐 여러 줄·`& | %` 가 깨지거나 명령이 됨), 기본 `claude -p {prompt} --allowedTools …`(prompt 를 도구 목록 뒤에 두면 도구로 읽힘), 이 PC gemini 는 로그인 안 돼 인증 창을 기다리며 멈춤 (→ 121).
+- 전원(`power.py`): `powercfg /q` 는 Windows 언어마다 글이 달라 줄 끝 `0x`·들여쓰기·AC/DC 표지로 읽고, 출력은 콘솔 코드페이지에 따라 UTF-8·cp949 순으로 푼다. `/requests` 는 비관리자에서 코드 1 (→ 133).

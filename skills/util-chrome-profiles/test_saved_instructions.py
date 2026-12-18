@@ -34,3 +34,28 @@ def test_replace_uses_saved_group_instructions(tmp_path, monkeypatch):
         assert captured["project"] == {201: "깃랩투자", 202: "깃랩투자", 203: ""}
     finally:
         mgr.close()
+
+
+def test_clean_project_title_removes_claude_tail_and_noise():
+    assert cp.clean_project_title("  깃허브 작업 — Claude 프로젝트  ") == "깃허브 작업"
+    assert cp.clean_project_title("깃랩 - Claude") == "깃랩"
+    for noise in ("페이지를 찾을 수 없습니다", "프로젝트", "Claude", "새 탭", "   "):
+        assert cp.clean_project_title(noise) == ""
+
+
+def test_choose_project_prefers_exact_then_unique_containment():
+    candidates = [("깃허브 관리", "a"), (" 깃 허 브 - Claude", "b")]
+    assert cp.choose_project(candidates, "깃허브") == (("깃 허 브", "b"), "")
+    assert cp.choose_project([("깃허브 관리", "a")], "깃허브") == (("깃허브 관리", "a"), "")
+    picked, why = cp.choose_project(candidates, "깃허브")
+    assert picked == ("깃 허 브", "b") and not why
+
+
+def test_choose_project_reports_ambiguous_and_empty_names_and_deduplicates_ids():
+    candidates = [("깃허브 관리", "a"), ("깃허브 작업", "b")]
+    picked, why = cp.choose_project(candidates, "깃허브")
+    assert picked is None and "프로젝트가 여럿 맞음" in why and "깃허브 관리" in why and "깃허브 작업" in why
+    picked, why = cp.choose_project(candidates, "")
+    assert picked is None and "이름이 비어 있고 프로젝트가 여럿" in why
+    assert cp.choose_project([("깃허브 - Claude", "a"), ("깃허브", "a")], "") == (("깃허브", "a"), "")
+    assert cp.find_saved_project({"깃허브 - Claude": "a", "깃랩 투자": "b", "깃허브": "a"}, "")[0] is None

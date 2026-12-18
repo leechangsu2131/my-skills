@@ -1769,21 +1769,55 @@ def extract_project_id(url: str | None) -> str | None:
     return m.group(1) if m else None
 
 
+def clean_project_title(title: str) -> str:
+    """창 제목·저장 목록에서 Claude 꼬리와 페이지 잔여 문구를 걷어낸다."""
+    title = re.sub(r"\s*[-—]\s*Claude.*$", "", str(title or ""), flags=re.IGNORECASE).strip()
+    if title.casefold() in {"페이지를 찾을 수 없습니다", "프로젝트", "claude", "새 탭"}:
+        return ""
+    return title
+
+
+def _project_name_key(title: str) -> str:
+    return "".join(clean_project_title(title).split()).casefold()
+
+
+def choose_project(candidates: list[tuple[str, str]], name: str) -> tuple[tuple[str, str] | None, str]:
+    """후보 (이름, 값)을 정확한 이름 우선으로 고른다. 같은 값은 한 프로젝트로 센다."""
+    unique: list[tuple[str, str]] = []
+    seen_values = set()
+    for title, value in candidates:
+        title, value = clean_project_title(title), str(value or "")
+        if not title or not value or value in seen_values:
+            continue
+        seen_values.add(value)
+        unique.append((title, value))
+    want = _project_name_key(name)
+    if not want:
+        if len(unique) == 1:
+            return unique[0], ""
+        if len(unique) > 1:
+            return None, "프로젝트 이름이 비어 있고 프로젝트가 여럿: " + ", ".join(x[0] for x in unique)
+        return None, "못 찾음 (프로젝트 이름이 비어 있음)"
+    exact = [candidate for candidate in unique if _project_name_key(candidate[0]) == want]
+    if len(exact) == 1:
+        return exact[0], ""
+    matches = exact or [candidate for candidate in unique if want in _project_name_key(candidate[0])]
+    if len(matches) == 1:
+        return matches[0], ""
+    if len(matches) > 1:
+        return None, "프로젝트가 여럿 맞음: " + ", ".join(x[0] for x in matches) + " — 그룹 프로젝트를 정해 주세요"
+    return None, f"못 찾음: {name.strip()}"
+
+
+def find_saved_project(saved_map: dict[str, str] | None, name: str = "") -> tuple[tuple[str, str] | None, str]:
+    """저장된 {프로젝트 이름: uuid}에서 고른 결과와 실패 까닭을 돌려준다."""
+    return choose_project(list((saved_map or {}).items()), name)
+
+
 def find_saved_project_id(saved_map: dict[str, str] | None, name: str = "") -> tuple[str, str] | None:
     """저장된 {프로젝트 이름: uuid} 에서 name 에 맞는 (이름, uuid) 를 찾는다."""
-    if not saved_map:
-        return None
-    want = name.strip()
-    if want:
-        if want in saved_map:
-            return want, saved_map[want]
-        compact = "".join(want.split()).lower()
-        for title, pid in saved_map.items():
-            if compact in "".join(title.split()).lower():
-                return title, pid
-        return None
-    title, pid = next(iter(saved_map.items()))
-    return title, pid
+    result, _why = find_saved_project(saved_map, name)
+    return result
 
 
 def page_url(hwnd: int) -> str | None:
@@ -1960,9 +1994,8 @@ def dismiss_popups(hwnd: int) -> list[str]:
     return [c.Name or "이름 없는 팝업" for c in popups()]
 
 
-def pick_project(hwnd: int, name: str = "", wait: float = 15.0):
-    """claude.ai/projects 목록에서 프로젝트 하나: name 이 있으면 이름에 그 낱말이 든 것, 없으면 맨 위.
-    (주소, 이름) 또는 None. 왼쪽 사이드바보다 가운데 목록을 먼저 본다."""
+def pick_project(hwnd: int, name: str = "", wait: float = 15.0, *, with_reason: bool = False):
+    """claude.ai/projects 목록에서 정확한 이름 우선으로 고른다. 왼쪽 사이드바보다 가운데 목록을 먼저 본다."""
     auto, client = _uia()
     left, _, right, _ = win32gui.GetWindowRect(hwnd)
     end = time.time() + wait
@@ -1980,17 +2013,20 @@ def pick_project(hwnd: int, name: str = "", wait: float = 15.0):
                 continue
             if "/project/" not in value:
                 continue
-            if name and _squash(name) not in _squash(control.Name or ""):   # '깃랩 관리' = '깃랩관리'
-                continue
             rect = control.BoundingRectangle
             in_sidebar = rect.left < left + (right - left) * 0.2
             links.append(((in_sidebar, rect.top, rect.left), value, control.Name or ""))
         if links:
-            _, value, title = min(links, key=lambda x: x[0])
-            return (value if "://" in value else "https://" + value.lstrip("/")), title
+            selected, why = choose_project([(title, value) for _, value, title in links], name)
+            if selected:
+                title, value = selected
+                url = value if "://" in value else "https://" + value.lstrip("/")
+                return (url, title) if not with_reason else ((url, title), "")
+            return (None, why) if with_reason else None
         dismiss_popups(hwnd)
         time.sleep(0.5)
-    return None
+    why = f"목록에서 프로젝트를 못 찾음{f' (이름: {name})' if name else ''}"
+    return (None, why) if with_reason else None
 
 
 def collect_project_links(hwnd: int) -> list[tuple[str, str]]:

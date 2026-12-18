@@ -480,6 +480,27 @@ class SideBar(QWidget):
         self.settings.setValue("alt_sheet", bool(enabled))
         self.hotkey_sheet.set_enabled(bool(enabled))
 
+    def _move_group_order(self, name: str, where: str):
+        if hasattr(self.manager, "move_group_order"):
+            self.manager.move_group_order(name, where)
+        self.refresh()
+
+    def _show_group_menu(self, name: str, header: GroupHeader, pos):
+        if not hasattr(self.manager, "move_group_order"):
+            return
+        names = [g.get("name", "") for g in self._read_state().get("groups", [])]
+        idx = names.index(name) if name in names else -1
+        menu = QMenu(self)
+        for where, label, enabled in (
+            ("up", "위로", idx > 0),
+            ("down", "아래로", 0 <= idx < len(names) - 1),
+            ("top", "맨 위로", idx > 0),
+            ("bottom", "맨 아래로", 0 <= idx < len(names) - 1),
+        ):
+            act = menu.addAction(label, lambda _=False, n=name, w=where: self._move_group_order(n, w))
+            act.setEnabled(enabled)
+        menu.exec(header.mapToGlobal(pos))
+
     def toggle_width(self):
         self.collapsed = not self.collapsed
         self.settings.setValue("collapsed", self.collapsed)
@@ -564,7 +585,12 @@ class SideBar(QWidget):
                 is_open = (self.view_mode == "all") or (g_name == self.open_group)
                 if not self.collapsed:
                     summary = "" if is_open else group_summary(cards, todos)
-                    self.rows.addWidget(GroupHeader(g_name, is_open, summary, lambda n=g_name: self.select_group(n)))
+                    header = GroupHeader(g_name, is_open, summary, lambda n=g_name: self.select_group(n))
+                    header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                    header.customContextMenuRequested.connect(
+                        lambda pos, n=g_name, h=header: self._show_group_menu(n, h, pos)
+                    )
+                    self.rows.addWidget(header)
                 if is_open:
                     for card in cards:
                         info = card_line(card, todos)

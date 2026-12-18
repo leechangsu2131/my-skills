@@ -170,3 +170,14 @@ def test_task_history():
     assert "시험 통과" in rows["T53"]["last_news"]
     assert rows["T40"]["trail"] == ["claude-web-소연", "codex"]
     assert rows["T40"]["merge"]["number"] == 277 and rows["T40"]["merge"]["reviewer"] == "claude-web-176"
+
+
+def test_parse_tasks_row_with_pipe_inside_text_reads_status_from_right():
+    """12-18 T116: 할 일 글 안의 '|' 로 칸이 밀려 '끝난 기준'을 상태로 읽어 끝난 일이 '❗ 안 잡음'으로 뜸."""
+    md = ("| 번호 | 할 일(체크리스트) | 고칠 파일 | 끝난 기준 | 등급·상태 |\n|---|---|---|---|---|\n"
+          "| T98 | 보통 줄 | `a.py` | ①~⑤, 전체 시험 통과 | R · 완료 |\n"
+          "| T116 | 표 {구간 | 조각} 나누기 | 새 `day_split.py` | ①~⑤, 전체 시험 통과 | R · 완료 |\n")
+    tasks = tb.parse_tasks(md)
+    assert tasks["T98"]["status"] == "R · 완료"
+    assert tasks["T116"]["status"] == "R · 완료"
+    assert tasks["T116"]["text"].startswith("표 {구간") and tasks["T116"]["files"] == "새 `day_split.py`"

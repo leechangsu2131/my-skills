@@ -28,6 +28,18 @@
 - → 노하우: 없음(구현 때 정함)
 - **관련 파일**: `chrome_profiles.py`(`recommend_action`·`kind`·`rename_chat_from_dashboard`), `side_bar.py`
 
+### ISSUE-140: 같은 대화에서 다음 일로 넘어가도 작업 칸·제목이 첫 일에 머묾 · 무엇을 물었는지 안 보임 (2026-12-18, 선생님 "178과의 대화에서 클로드웹은 이렇게 답하는데 크롬프로필에는 이미지처럼 표시된다")
+- **상태**: 🟡 코드·시험 끝 — 매니저·띠 실제 확인 대기
+- **증상**: 깃허브 그룹 178 의 대화 제목이 처음 맡긴 `PR289 검토 · T128 GitHub 레포지토리 충돌 확인` 에 머물러 있고, 같은 대화에서 PR `#293` 검토·`#294` 올림·`ISSUE-017` 점검 뒤 질문으로 끝나도 띠·트리에는 여전히 `T128 · PR289 검토 … · 질문으로 끝남 · ❓ 답변 필요` 만 보여 지금 하는 일과 물은 내용을 알 수 없음.
+- **까닭**: ISSUE-130 자동 제목이 `auto_title_done[url] = True` 로 한 대화에 한 번만 바꾸고 번호로 시작하면 건너뛰며, 작업 칸(`worker_column`)·카드(`dashboard_card`)·띠(`card_line`)도 창 제목을 그대로 표시하고 `kind == "ask"` 의 물음 문장을 뽑지 않았음.
+- **한 일**:
+  - `latest_work_refs` · `format_work_refs` · `work_display_title`: 마지막 답(`replies`) 끝부분에서 `PR #293`·`#294`·`MR !80`·`T129`·`ISSUE-017` 꼴 번호를 중복 없이 최대 3개 뽑아, 대화 제목 번호와 다르면 `worker_column`·`dashboard_card`·띠(`side_bar.card_line`)를 최근 번호 중심(`#293 검토 · #294 · ISSUE-017`)으로 바꾸고 풍선 도움말에 `처음 일: <원래 제목>` 을 남김(같으면 그대로, `_work_row_sigs` 자연 반영).
+  - `maybe_auto_task_title` · `schedule_auto_chat_title` · `rename_chat_from_dashboard`: `auto_title_done` 에 마지막으로 붙인 번호 문자열을 저장(옛 `True` 값은 '번호 모름'으로 취급해 번호가 바뀌면 한 번 다시 붙임)하고, 번호가 달라지면 기존 유휴 대기(`when_idle`)·가려진 창 안전 경로로 다시 바꿈. `manual_title_chats` 는 절대 건드리지 않고 같은 대화는 `AUTO_TITLE_COOLDOWN`(10분)에 한 번까지.
+  - `extract_ask_sentence`: `kind == "ask"`(`내 답 필요`)일 때 마지막 답 끝부분의 물음 문장 하나(80자)를 뽑아 트리·띠 풍선 도움말 둘째 줄 `물음: …` 과 `/api/state` 카드 새 필드 `ask_text`·현황판 카드에 표시(기존 카드 필드 유지).
+- **시험**: `test_chrome_profiles_ui.py`(`test_latest_work_refs_and_ask_sentence`·`test_work_column_and_card_follow_latest_work_and_ask_text`·`test_auto_retitle_on_work_change_legacy_true_manual_and_cooldown`)·`test_side_bar.py`(`test_card_line_ask_text_and_first_title_tooltip`) 추가 및 기존 UI·띠·현황판 시험 통과.
+- **→ 노하우**: `KNOWHOW.md` §5 제목 자동 변경 줄에 합침.
+- **관련 파일**: `chrome_profiles.py`, `side_bar.py`, `dashboard.py`, `test_chrome_profiles_ui.py`, `test_side_bar.py`
+
 ### ISSUE-139: 메인 화면 — 창 수 칸이 안 보임·오른쪽 패널을 왼쪽으로 못 끎·메인 트리 스크롤 렉 (2026-12-18, 선생님 "크롬프로필 창 수가 표시가 안 되며, 작업 쪽 열이 있는 창이 왼쪽으로 더 가지질 않으며, 메인 쪽에서 스크롤할 때도 버벅인다.")
 - **상태**: 🟡 코드·시험 끝 — 매니저 실제 확인 대기
 - **원인(잰 수치)**:
@@ -55,6 +67,7 @@
 
 ### ISSUE-137: 매니저 '작업' 탭을 완전히 작업 중심으로 — 안 잡은 일·끝낸 사람, 일 없는 계정은 한 줄로 (2026-12-18, 선생님 "크롬프로필 작업별로 보기를 그룹별로 한 것은 좋은데 여기는 완전 작업 우선으로 해야 하는데 미분류된 애들은 왜 프로필별로 보이는지.. 그리고 완전 작업 중심이어야 하는데 프로필이 잡은 작업만 보이는 것 같아서 아쉽네. 프로필이 안 잡았으면 안 잡았다고 뜨고, 완료되었으면 또 완료된 것들은 최근에 누가 완료되었는지 등")
 - **상태**: 🟡 코드·시험 끝 — 선생님 실제 '작업' 탭 확인 대기
+- **12-18 밤 끝난 일이 진행 줄로 남음**(선생님 "할일 목록에서 끝난 일인데 잘못 표시하는 것 같아서 … 할일목록을 잘 받아오기가 안된다는 뜻", 캡처 `T128 · PR289 검토 · … · 질문으로 끝남 · 178 · ❓ 답변 필요`): 작업표는 제대로 읽음(깃허브 완료 99, T128·T124 「완료」). 까닭은 `task_tab_rows` 의 카드 줄 — 대화 제목에서 뽑은 번호가 이미 끝났어도 ① 대화가 ❓ 질문으로 끝나면 그 번호로 진행 줄을 다시 열고 ② 제목 낱말 '검토'·'합치기'만으로 검토·합치기로 잡아(`_card_kind_key`) 끝난 처리(`idle`·`done` 만)를 비켜 감. 고침: 끝난 번호(`done_nos`)를 단 카드는 살아 있는 일(질문·명령·답하는 중)이 있을 때만 번호를 떼고 `T128 끝남 · 같은 대화에서 이어진 일` 줄로, 나머지는 할 일 없는 계정으로. 시험 `test_task_tab_rows_done_task_chat_does_not_reopen_row`. 그 대화가 지금 무슨 일인지(#293·#294)·무엇을 물었는지는 ISSUE-140.
 - **까닭**: `refresh_task_tabs` 가 ① 맡김표 할 일(`state["todos"]`) 줄 뒤에 ② 그 할 일에 안 나온 **프로필 카드마다 한 줄**을 붙여 미분류 179~198·178 등이 모두 `181 · 💤 · 빈 창·닫힘` 으로 나열되고, 저장소 작업표(`TASKS`)에만 있어 아무도 안 잡은 일(`❗ 안 잡음`)과 최근 완료(`✅ 끝남`)가 빠졌다.
 - **한 일**:
   - `work_board.task_tab_rows(group, todos, history, now)`: 작업표(`task_history`)·맡김표 할 일(`todos`)·카드를 같은 T 번호로 한 줄로 합치고(제목·상태는 작업표, 잡은 사람·소식·kind 는 맡김표/카드), T 번호 없는 할 일(`투자사고`·`MR50 검토 …`)도 포함한다. 아무도 안 잡은 일은 `who=""`·`❗ 안 잡음`, 정렬은 선생님 할 것(`❓·🔍·🔀·⌨·⏸`) → `✍ 답하는 중` → `❗ 안 잡음` → `🔒 잠김` → 나머지(같은 칸 안은 T 번호 순). 끝난 지 5일 안 일은 최근 순으로 `✅ 누가 · MM-DD HH:MM`(+ 5일 지난 `older_done` 개수), 일 없는 계정은 `idle_accounts` / `idle_cards` 로 분리.

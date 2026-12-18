@@ -23,7 +23,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto", "resume_all", "reply", "run_cmd",
+ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto", "resume_all", "one_by_one", "stop_one_by_one", "reply", "run_cmd",
            "watch", "unwatch", "bookmark", "open_chat", "refresh_chats",   # 우클릭 메뉴(ISSUE-067)
            "spent_schedule",   # 소진 풀린 것 시각 예약(ISSUE-068)
            "auto_close",   # 일시 중지 창 자동 닫기 켜고 끄기(ISSUE-079)
@@ -839,7 +839,11 @@ function renderInner(s) {
     const li = el("li", "", t.text + " ");
     if (t.hwnd) { const x = el("button", "", "창 앞으로"); x.onclick = () => act("focus", t.key, t.hwnd); li.append(x); }
     if (t.resume) { const x = el("button", "go", "열고 이어서"); x.onclick = () => act("resume", t.key, 0); li.append(x); }
-    if (t.resume_all) { const x = el("button", "go", "한꺼번에 이어서 (" + t.resume_all + ")"); x.onclick = () => act("resume_all", "", 0); li.append(x); }
+    if (t.resume_all) {
+      const x = el("button", "go", "한꺼번에 이어서 (" + t.resume_all + ")"); x.onclick = () => act("resume_all", "", 0); li.append(x);
+      if (!(s.todo || []).some(r => r.stop_one_by_one)) { const o = el("button", "", "하나씩 이어서"); o.onclick = () => act("one_by_one", "", 0); li.append(o); }
+    }
+    if (t.stop_one_by_one) { const x = el("button", "", "멈춤"); x.onclick = () => act("stop_one_by_one", "", 0); li.append(x); }
     if (t.assign) li.append(assignBtn(t.assign.group, t.assign.item));
     ul.append(li);
   }

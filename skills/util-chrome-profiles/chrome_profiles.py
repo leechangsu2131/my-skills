@@ -5965,6 +5965,17 @@ class Manager(QMainWindow):
         self.taskbar_group_box = QCheckBox("작업표시줄에서 그룹별로 묶기")
         self.taskbar_group_box.setChecked(self._taskbar_group_settings.value("enabled", False, type=bool))
         self.taskbar_group_box.toggled.connect(self.toggle_taskbar_grouping)
+        self.taskbar_edge_combo = QComboBox()
+        self.taskbar_edge_combo.addItem("Edge: 같은 단추", "same")
+        self.taskbar_edge_combo.addItem("Edge: Edge 끼리", "edge")
+        self.taskbar_edge_combo.setToolTip(
+            "작업표시줄 그룹 묶기에서 Edge 창을 Chrome 과 같은 단추로 묶을지, Edge 끼리 따로 묶을지 정합니다.\n"
+            "바꾸면 지금 열린 창들에 바로 다시 적용합니다."
+        )
+        saved_edge_mode = self._taskbar_group_settings.value("edge_mode", "same", type=str)
+        edge_idx = self.taskbar_edge_combo.findData(saved_edge_mode if saved_edge_mode in ("same", "edge") else "same")
+        self.taskbar_edge_combo.setCurrentIndex(max(0, edge_idx))
+        self.taskbar_edge_combo.currentIndexChanged.connect(self.on_taskbar_edge_mode_changed)
         self.auto_task_title_box = QCheckBox("대화 제목에 작업 번호 저절로")
         self.auto_task_title_box.setToolTip("대화에 T 번호·MR·PR 번호가 있으면 제목 앞에 붙입니다. 사람이 ✎ 바꾼 대화는 건너뜁니다.")
         self.auto_task_title_box.setChecked(self.cfg.get("auto_task_title", True))
@@ -6010,7 +6021,7 @@ class Manager(QMainWindow):
         self.work_spin.setValue(self.cfg.get("work_alert_hours", 5))
         self.work_spin.setToolTip("작업 시간 재기를 시작할 때 기본으로 걸 알림. 0 = 알림 없음")
         self.work_spin.valueChanged.connect(self.save)
-        guard_wheel(self.mode_combo, self.allow_combo, self.idle_spin, self.timer_spin, self.work_spin, self.continue_by_typing_box)   # ISSUE-100
+        guard_wheel(self.mode_combo, self.allow_combo, self.idle_spin, self.timer_spin, self.work_spin, self.continue_by_typing_box, self.taskbar_edge_combo)   # ISSUE-100·148
 
         settings = QHBoxLayout()
         settings.addWidget(self.mode_combo)
@@ -6039,11 +6050,17 @@ class Manager(QMainWindow):
         checks = QGridLayout()   # 하는 일로 묶어 한 줄에 넷까지, 칸을 맞춤(ISSUE-085)
         checks.setHorizontalSpacing(14)
         checks.setVerticalSpacing(2)
+        taskbar_group_row = QWidget()
+        taskbar_group_layout = QHBoxLayout(taskbar_group_row)
+        taskbar_group_layout.setContentsMargins(0, 0, 0, 0)
+        taskbar_group_layout.setSpacing(6)
+        taskbar_group_layout.addWidget(self.taskbar_group_box)
+        taskbar_group_layout.addWidget(self.taskbar_edge_combo)
         for row, (title, boxes) in enumerate((
             ("읽기·알림", (self.pause_box, self.reply_box, self.reply_toast_box, self.peek_bg_box)),
             ("자동 처리", (self.auto_close_box, self.click_box, self.allow_combo, self.front_box, self.continue_by_typing_box)),
             ("창·미리보기", (self.max_box, self.unminimize_box, self.render_box, self.filter_box)),
-            ("매니저", (self.startup_claude_box, self.auto_restart_box, self.restart_button, self.side_bar_box, self.auto_task_title_box, self.taskbar_group_box)),
+            ("매니저", (self.startup_claude_box, self.auto_restart_box, self.restart_button, self.side_bar_box, self.auto_task_title_box, taskbar_group_row)),
         )):
             head = QLabel(title)
             head.setStyleSheet("color: gray; font-weight: bold")
@@ -8392,32 +8409,72 @@ class Manager(QMainWindow):
             self.update_window_counts()
         return changed
 
+    def taskbar_edge_mode(self) -> str:
+        mode = self.taskbar_edge_combo.currentData() if hasattr(self, "taskbar_edge_combo") else None
+        if mode not in ("same", "edge"):
+            mode = self._taskbar_group_settings.value("edge_mode", "same", type=str)
+        return mode if mode in ("same", "edge") else "same"
+
     def attach_taskbar_group(self, hwnd: int) -> None:
-        """일반 Chrome 프로필 창만 그룹 앱 ID 를 지정한다. Edge·기타 창은 제외."""
+        """그룹 프로필(Chrome·Edge)과 기타 브라우저 창에 작업표시줄 그룹 앱 ID 를 지정한다."""
         import taskbar_id
         aumid = window_aumid(hwnd)  # 원래 ID 속성을 우선해 그룹을 다시 찾지 않는다.
-        key = self.aumids.get(aumid or "")
-        if not key or key.startswith("edge:") or key not in self.profile_info or self.is_claude_excluded(key):
+        if not aumid:
+            return
+        key = self.aumids.get(aumid)
+        if not key:
+            if aumid.startswith("MySkills."):
+                return
+            st = self.windows.get(hwnd)
+            if st is not None and (st.get("folder") is not None or not str(st.get("key") or "").startswith("@")):
+                return
+            icon = data_dir(SKILL) / "group_icons" / "other.ico"
+            taskbar_id.make_icon(icon, taskbar_id.OTHER_LETTER, taskbar_id.OTHER_COLOR)
+            taskbar_id.mark_other(hwnd, icon)
+            return
+        if key not in self.profile_info or self.is_claude_excluded(key):
             return
         info = self.profile_info[key]
-        if info.get("browser", {}).get("prefix") or os.environ.get("CHROME_USER_DATA_DIR"):
+        is_edge = key.startswith("edge:") or bool(info.get("browser", {}).get("prefix"))
+        browser_env = info.get("browser", {}).get("env")
+        if browser_env and os.environ.get(browser_env):
             return
         group = self.group_of_key(key)
         groups = self.cfg.get("groups") or []
         number = next((i + 1 for i, row in enumerate(groups) if row.get("name") == group), 0)
         if not number or group == UNGROUPED:
             return
-        profile = (groups[number - 1].get("profiles") or [])
-        first_key = next((k for k in profile if k in self.profile_info), key)
+        group_keys = [k for k in self.group_profile_keys(group) if k in self.profile_info]
+        chrome_keys = [k for k in group_keys if not (k.startswith("edge:") or self.profile_info[k].get("browser", {}).get("prefix"))]
+        edge_keys = [k for k in group_keys if k.startswith("edge:") or self.profile_info[k].get("browser", {}).get("prefix")]
+        edge_mode = self.taskbar_edge_mode()
+        if is_edge and edge_mode == "edge":
+            app_id = f"MySkills.Group.{number}.Edge"
+            display_name = f"{group} (Edge)"
+            first_key = edge_keys[0] if edge_keys else key
+        else:
+            app_id = f"MySkills.Group.{number}"
+            display_name = group
+            first_key = chrome_keys[0] if chrome_keys else (edge_keys[0] if edge_keys else key)
         first_info = self.profile_info[first_key]
-        browser = first_info["browser"]
-        exe = first_info["exe"]
+        exe = first_info.get("exe") or first_info.get("browser", {}).get("exe", "chrome.exe")
         first_folder = first_info.get("folder", first_key)
         command = f'"{exe}" --profile-directory="{first_folder}"'
         colors = ["#4285f4", "#34a853", "#fbbc04", "#ea4335", "#a142f4", "#00acc1"]
         icon = data_dir(SKILL) / "group_icons" / f"{number}.ico"
         taskbar_id.make_icon(icon, group[:1] or "G", colors[(number - 1) % len(colors)])
-        taskbar_id.mark_group(hwnd, group, number, command, icon)
+        taskbar_id.mark_group(hwnd, display_name, number, command, icon, app_id=app_id)
+
+    def on_taskbar_edge_mode_changed(self, *_) -> None:
+        mode = self.taskbar_edge_combo.currentData()
+        if mode not in ("same", "edge"):
+            return
+        self._taskbar_group_settings.setValue("edge_mode", mode)
+        self._taskbar_grouped.clear()
+        if self.taskbar_group_box.isChecked():
+            for hwnd in list(self.windows):
+                self.attach_taskbar_group(hwnd)
+                self._taskbar_grouped.add(hwnd)
 
     def toggle_taskbar_grouping(self, enabled: bool) -> None:
         import taskbar_id

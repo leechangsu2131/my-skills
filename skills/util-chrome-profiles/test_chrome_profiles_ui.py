@@ -877,7 +877,7 @@ def test_project_id_memory_and_dialog(qapp, tmp_path, monkeypatch):
     assert cp.extract_project_id("https://claude.ai/new") is None
     saved = {"깃랩 관리": "uuid-1", "수업 도우미": "uuid-2"}
     assert cp.find_saved_project_id(saved, "깃랩관리") == ("깃랩 관리", "uuid-1")
-    assert cp.find_saved_project_id(saved, "") == ("깃랩 관리", "uuid-1")
+    assert cp.find_saved_project_id(saved, "") is None  # 이름 없는 요청은 여러 프로젝트 중 맨 앞을 고르지 않는다
     assert cp.find_saved_project_id(saved, "없는이름") is None
 
     mgr = _make_manager(tmp_path, monkeypatch)

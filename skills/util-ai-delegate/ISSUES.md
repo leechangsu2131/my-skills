@@ -5,9 +5,14 @@
 ## 🔵 진행 중
 
 ### ISSUE-110: 집 PC 에서는 은정·네이버엣지 Codex 를 먼저 — 그 두 계정은 집 PC 에서만 됨 · 'default' 줄이 옛 앱 계정 사용량을 들고 있음 (2026-12-19, 선생님 "코덱스 은정과 네이버엣지는 집pc에서만 코덱스 쓸수 있어서 코덱스 집에서 쓸때는 이것 먼저해주면 좋겠고")
-- **상태**: 📌 지시서 준비 — 안티그래비티(util-chrome-profiles 순서표 15)
+- **상태**: 🟡 코드 됨 (실제 계정 `pin-pc` 설정은 총괄)
 - **본 것(12-19, 집 PC `PC`)**: `accounts` 의 `codex default` = `262a168` 막힘 ~12-22(옛 값)인데 `app-account` 는 `default(yi2131@naver.com)` — 앱 계정을 바꿔도 default 줄의 이메일·사용량이 안 바뀜. 매니저 칸: 네이버엣지(`edge:acct:yi2131@naver.com`) Codex 100% ~01-18, 은정(`a01051704120`) 10% ~12-22.
 - **안**: 계정 줄에 `only_pc`(COMPUTERNAME) — 그 PC 에선 같은 엔진 안에서 맨 앞, 다른 PC 에선 자동 선택에서 뺌. `default` 는 앱 auth.json 이메일로 판단(이메일이 바뀌었으면 줄의 이메일 고치고 막힘·사용량을 비움). 명령 `pin-pc <engine> <name> [--clear]`. 이메일로도 지정(`--email`).
+- **해결**: ① `_account_entry` 에 `only_pc`(대문자 `COMPUTERNAME`) 보존. ② `pin-pc <engine> [name | --email 주소] [--pc 이름] [--clear]` 명령 추가(`_save_entry` 로 해당 줄만 저장). ③ `_run` 자동 선택에서 다른 PC 전용은 제외, 이 PC 전용은 엔진 순서 뒤 맨 앞 정렬(`--account` 직접 지정은 허용). ④ `_sync_default_email(state)` 로 `_run`·`_accounts`(및 codex `pin-pc`) 앞에서 `~/.codex/auth.json` 이메일과 `codex/default` 가 다르면 이메일을 고치고 `paused_until`·`used_percent`·`resets_at`·`day` 를 비운 뒤 `_save_entry`. ⑤ `accounts` 출력 상태 뒤에 `[PC이름 전용]` 표시.
+- **시험**: `test_delegate.py` 에 5개 추가(`test_pinned_account_for_this_pc_is_chosen_first_despite_later_last_used`, `test_account_pinned_to_other_pc_is_skipped_in_auto`, `test_explicit_account_uses_other_pc_pinned_account`, `test_sync_default_email_clears_old_pause_and_usage`, `test_pin_pc_by_email_and_clear_and_accounts_label`). `use_tmp_data` 에서 `_app_home` 도 임시 폴더로 막음. `python -m pytest -q skills/util-ai-delegate` → 42 passed, 1 skipped.
+- **남은 일**: 총괄이 실제 집 PC 에서 은정·네이버엣지 계정에 `pin-pc` 실행 및 `accounts` 확인.
+- → 노하우: `SKILL.md` 사용법(`pin-pc`)·'고칠 때'
+- **관련 파일**: `delegate.py`, `test_delegate.py`, `SKILL.md`.
 
 ### ISSUE-017: 작업 출력 속 '401'·'429' 로 계정이 로그인 안 됨·막힘 처리, `accounts --refresh` 가 상태를 통째로 덮어씀 (2026-12-13)
 - **증상**: 가짜 실행으로 재현(실제 PC 에서 일어난 것을 본 것은 아님). ① 시간 초과로 끝난 일의 출력에 `파일.py:401` 이 있으면 그 계정이 '로그인 안 됨'이 되어 자동 선택에서 빠짐. 'rate limit'·'auto-denied' 같은 글도 막힘·권한 거절로 읽힘. ② `accounts --refresh` 가 처음 읽은 상태를 통째로 저장해, 읽는 동안 다른 실행이 한 add·remove·마지막 사용이 지워짐.

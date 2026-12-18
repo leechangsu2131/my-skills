@@ -148,3 +148,21 @@ def test_replace_skips_project_with_another_groups_saved_instructions(tmp_path, 
         assert shown and "⚠ 다른 그룹(깃허브) 지침이 들어 있는 프로젝트" in shown[0]
     finally:
         mgr.close()
+
+
+def test_pin_yields_to_explicit_other_name_and_opening_falls_back(tmp_path, monkeypatch):
+    """총괄이 다른 프로젝트를 지정하면 그룹 고정보다 먼저(ISSUE-110), 여는 길은 모호해도 그룹 이름으로(ISSUE-147 검토)."""
+    from test_chrome_profiles_ui import _make_manager
+    mgr = _make_manager(tmp_path, monkeypatch)
+    sid = "acct:a@x"
+    mgr.cfg["group_prompts"] = {"투자": {"project_name": "투자 작업"}}
+    mgr.cfg["project_ids"] = {sid: {"깃허브": "u1", "투자 작업": "u2", "보고서 작성": "u3"}}
+    mgr.cfg["group_project"] = {sid: {"group": "투자", "id": "u2", "title": "투자 작업"}}
+    assert mgr.pin_for(sid, "투자", "") == ("u2", "투자 작업")
+    assert mgr.pin_for(sid, "투자", "투자작업") == ("u2", "투자 작업")
+    assert mgr.pin_for(sid, "투자", "보고서 작성") is None
+    assert mgr.pin_for(sid, "깃허브", "") is None
+    mgr.cfg["group_project"] = {}
+    monkeypatch.setattr(mgr, "sid", lambda key: key)
+    monkeypatch.setattr(mgr, "group_of", lambda key: "투자")
+    assert mgr.default_project_of(sid) == (("투자 작업", "u2"), "")

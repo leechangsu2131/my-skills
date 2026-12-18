@@ -42,6 +42,7 @@ import command_queue  # noqa: E402
 import state_log  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
 import code_update  # noqa: E402
+import code_run  # noqa: E402
 import window_slots  # noqa: E402
 
 CODE_AT_START = code_update.code_stamps()   # 켤 때 읽어 들인 코드의 시각 — 뒤에 바뀌면 '새 판 있음'(ISSUE-075)
@@ -3179,6 +3180,7 @@ class RepoStatusReader(QObject):
 
 
 REPOS_ROOT = Path(__file__).resolve().parents[3]   # my-skills 가 놓인 폴더 — 그룹 저장소의 상대 경로 기준
+MY_SKILLS_REPO = Path(__file__).resolve().parents[2]   # 기본 실행 저장소(my-skills)
 
 
 def group_repo_path(text: str) -> Path:
@@ -3193,6 +3195,11 @@ def group_repo_path(text: str) -> Path:
     if not paths:
         return REPOS_ROOT / text.strip()
     return next((p for p in paths if (p / ".git").exists()), paths[0])
+
+
+class _CodeRunSignals(QObject):
+    """코드 블록 CLI 실행 스레드 완료 신호(ISSUE-121)."""
+    done = Signal(object)
 
 
 class TaskBoardReader(QObject):
@@ -4545,6 +4552,7 @@ DEFAULT_HOTKEYS = {
     "show": "Ctrl+Alt+T",
     "toggle": "Ctrl+Alt+S",
     "sidebar": "Ctrl+Alt+B",
+    "code_run": "Ctrl+Alt+R",
     "slot_0": "Alt+Shift+0",
     **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
 }
@@ -4552,6 +4560,7 @@ HOTKEY_IDS = {
     "show": 0xB001,
     "toggle": 0xB002,
     "sidebar": 0xB003,
+    "code_run": 0xB004,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -4903,6 +4912,9 @@ class Manager(QMainWindow):
         self.chat_items: dict[str, dict] = self.load_chat_items()   # 대화 주소 → 맡김표 항목
         self.board_reader = TaskBoardReader()
         self.board_reader.done.connect(self.on_task_boards)
+        self._code_run_signals = _CodeRunSignals(self)
+        self._code_run_signals.done.connect(self._on_code_run_done)
+        self._code_run_thread: threading.Thread | None = None
         self.key_of_sid = {info["sid"]: key for key, info in self.profile_info.items()}
         self.reset_foreign()
         self.cfg_from_file()
@@ -5983,6 +5995,7 @@ class Manager(QMainWindow):
         self.cfg.setdefault("auto_click_names", list(AUTO_CLICK_DEFAULT))
         self.cfg.setdefault("auto_task_title", True)
         self.cfg.setdefault("slot_grid", window_slots.DEFAULT_GRID)
+        self.cfg.setdefault("code_run_cli", code_run.DEFAULT_CLI)
         self.cfg.setdefault("continue_by_typing", False)
         self.cfg.setdefault("one_by_one_concurrency", 1)
 
@@ -11666,6 +11679,9 @@ class Manager(QMainWindow):
         if hid == HOTKEY_IDS["sidebar"]:   # 체크 칸과 함께 바뀌게(toggle_side_bar_setting 이 보이기·숨기기·저장)
             self.side_bar_box.setChecked(not self.side_bar.isVisible())
             return
+        if hid == HOTKEY_IDS["code_run"]:
+            self.run_foreground_code_block()
+            return
         if hid == HOTKEY_IDS["toggle"]:
             if not key:
                 self.popup.show_text("Chrome·Edge 창을 앞에 두고 누르세요.\n그 창 프로필의 작업 시간을 시작하거나 멈춥니다.", 4)
@@ -11695,6 +11711,119 @@ class Manager(QMainWindow):
             lines = ["재고 있는 작업 시간이 없습니다.",
                      f"Chrome 창에서 {self.cfg['hotkeys']['toggle']} 또는 매니저 트리 오른쪽 클릭으로 시작합니다."]
         self.popup.show_text("\n".join(lines), 8)
+
+    # ───── 단축키로 마지막 답 코드 블록 실행 (ISSUE-121) ─────
+    def _foreground_hwnd(self) -> int:
+        raw = win32gui.GetForegroundWindow()
+        try:
+            fg = _user32.GetAncestor(raw, 2) or raw
+        except Exception:
+            fg = raw
+        if fg and fg not in self.windows:
+            self.sync_windows(time.time())
+        return fg
+
+    def read_last_code_blocks(self, hwnd: int) -> list[dict]:
+        """마지막 Claude 답의 코드 블록 목록([{'lang', 'code'}])을 읽는다."""
+        try:
+            chat = read_messages(hwnd)
+        except Exception:
+            chat = None
+        if not chat:
+            chat = (self.replies.get(hwnd) or {}).get("chat")
+        says = [m for m in (chat or {}).get("messages", []) if m.get("who") == "Claude"]
+        if says:
+            last = says[-1]
+            blocks = last.get("code_blocks") or last.get("blocks")
+            if isinstance(blocks, list) and blocks:
+                return [b for b in blocks if isinstance(b, dict) and str(b.get("code") or "").strip()]
+            fenced = code_run.extract_fenced_blocks(str(last.get("text") or ""))
+            if fenced:
+                return fenced
+        try:
+            auto, client = _uia()
+            doc = auto.ControlFromHandle(hwnd).Element.FindFirst(
+                4, client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl)
+            )
+            return code_run.extract_uia_code_blocks(doc, auto, client, STREAMING_NAMES)
+        except Exception:
+            return []
+
+    def run_foreground_code_block(self) -> None:
+        if self._code_run_thread and self._code_run_thread.is_alive():
+            self.popup.show_text("이미 코드 블록을 실행 중입니다.", 4)
+            return
+        fg = self._foreground_hwnd()
+        st = self.windows.get(fg)
+        if not st:
+            self.popup.show_text("매니저가 아는 Claude 창을 앞에 두고 누르세요.", 4)
+            return
+        is_claude = bool(st.get("chat_url") or is_claude_title(win_title(fg)))
+        if not is_claude:
+            try:
+                is_claude = "claude.ai" in (page_url(fg) or "")
+            except Exception:
+                is_claude = False
+        if not is_claude:
+            self.popup.show_text("Claude 창을 앞에 두고 누르세요.", 4)
+            return
+
+        block = code_run.pick_block(self.read_last_code_blocks(fg))
+        if not block:
+            self.popup.show_text("코드 블록 없음", 4)
+            automation_log("코드 블록 실행", [f"{self.label(fg)} — 코드 블록 없음"])
+            return
+
+        repo = self.group_repo(st["key"]) or MY_SKILLS_REPO
+        prompt = code_run.build_prompt(block["code"], block.get("lang", ""), repo)
+        argv = code_run.cli_argv(self.cfg, prompt)
+        cli_label = code_run.cli_display_name(argv, prompt)
+        dangers = code_run.danger_words(block["code"])
+
+        dlg = code_run.make_preview_dialog(self, block, repo, cli_label, dangers)
+        dlg.raise_()
+        dlg.activateWindow()
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            automation_log("코드 블록 실행 취소", [f"{self.label(fg)} ({cli_label})"])
+            return
+
+        chat_url = st.get("chat_url") or ""
+        if not chat_url:
+            try:
+                chat_url = extract_chat_url(page_url(fg) or "") or ""
+            except Exception:
+                chat_url = ""
+        label = self.label(fg)
+        self.statusBar().showMessage(f"⚙ 코드 블록 실행 중: {cli_label} ({repo})", 10000)
+        self.popup.show_text(f"⚙ 실행 중: {cli_label}\n위치: {repo}", 4)
+
+        def worker():
+            code, out = code_run.run_cli(argv, repo, input_text=prompt)   # 지시문은 표준 입력으로
+            self._code_run_signals.done.emit({
+                "hwnd": fg, "label": label, "chat_url": chat_url,
+                "cli_label": cli_label, "repo": repo, "code": code, "out": out,
+            })
+
+        self._code_run_thread = threading.Thread(target=worker, name="code-run-cli", daemon=True)
+        self._code_run_thread.start()
+
+    def _on_code_run_done(self, payload: dict) -> None:
+        hwnd = payload["hwnd"]
+        label = payload["label"]
+        chat_url = payload["chat_url"]
+        cli_label = payload["cli_label"]
+        repo = payload["repo"]
+        code = payload["code"]
+        out = payload["out"]
+        status = "시간 초과" if code is None else f"종료 {code}"
+        automation_log("코드 블록 실행", [f"{label} ({cli_label}) → {status} ({len(out)}자)"])
+        self.statusBar().showMessage(f"코드 블록 실행 끝: {label} → {status}", 10000)
+        res_dlg = code_run.make_result_dialog(self, label, cli_label, repo, code, out, can_send=bool(chat_url))
+        res_dlg.raise_()
+        res_dlg.activateWindow()
+        if res_dlg.exec() == QDialog.DialogCode.Accepted and getattr(res_dlg, "send_requested", False) and chat_url:
+            msg = code_run.result_message(cli_label, repo, code, out)
+            self.reply_from_dashboard(hwnd, msg, chat_url)
 
     # ───── 자동화 ─────
     def layout_menu(self, *_, targets: list[int] | None = None, anchor=None):

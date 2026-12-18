@@ -17,8 +17,12 @@
   - `Manager.refresh_task_tabs`: 그룹 제목 요약(`홈페이지  ❓1 🔍1 ❗3 · ✅2`, 0 제외) + `open` 줄 + 기본 접힘 하위 줄 `✅ 끝남 (5일) n개`(끝에 `… 5일 지난 n개`)·`💤 일 없는 계정 n개`(클릭하면 기존 `side_bar_activate` 로 프로필 열기). 미분류·크롬프로필 미배정도 같은 규칙이며, `UserRole + 1` 키로 3초 새로고침에도 그룹·하위 줄 펼침·스크롤을 유지한다.
   - `Manager.on_task_tree_menu` · `assign_task_row`: `❗ 안 잡음` 줄 우클릭 → `맡기기…` 로 기존 `AssignDialog`(`assign_item`, ISSUE-048) 실행.
 - **시험**: `test_work_board.py`(병합·안 잡은 일·정렬·5일 경계·합친 사람·일 없는 계정·T 번호 없는 할 일) + `test_chrome_profiles_ui.py`(offscreen `qapp` 으로 그룹 요약·하위 줄·미분류·펼침 유지·클릭·우클릭 맡기기).
+- **2차(12-18 저녁)**:
+  - **원인**: HomePage `docs/TASKS.md` 143개 상태가 `선생님` 56·`완료` 41·`제안` 30·`보류` 14·`진행` 2인데 `task_tab_rows` 가 `선생님`을 전부 ❓ `ask`, `제안`·`보류`·`대기`를 전부 `❗ 안 잡음`으로 펼쳤고(`❓58 … ❗33`), `refresh_task_tabs` 가 3초마다 트리를 통째로 비우고 ~150줄을 다시 그려 스크롤 렉이 생김.
+  - **한 일**: ① `work_board.task_tab_rows` 에 `TEACHER_HEADS`·`PROPOSAL_HEADS`·`HOLD_HEADS` 와 `DONE_DAYS=3`·`DONE_MAX=10` 을 두고 `teacher`(날짜 최신→큰 번호, 카드 ❓ 등 활성 상태면 펼친 줄)·`proposal`(큰 번호 먼저)·`hold` 칸을 분리하고 `done` 은 3일·최대 10개 초과분을 `older_done` 으로 넘김(`task_board.status_head` 사용, `P · 열림` 유지). ② `Manager.refresh_task_tabs` 는 그룹 제목 요약을 `open · 👀n 💡n ✅n`(0 제외)로, 접힌 칸(`👀 선생님 확인 n개`·`💡 제안 n개`·`⏸ 보류 n개`·`✅ 끝남 n개` + `… 더 지난 n개`·`💤 일 없는 계정 n개`)으로 나누고, 그룹·줄 서명(hash)이 같으면 트리를 건드리지 않으며 바뀐 그룹만 `takeChildren` 교체(`setUpdatesEnabled(False)...True`), 휠·스크롤바 움직임 1.5초 안에는 건너뛰고 50ms 초과 시 `automation_log` 기록.
+  - **시험**: `test_work_board.py`·`test_task_board.py`·`test_chrome_profiles_ui.py` 로 홈페이지 꼴 칸 분리·❓ `선생님` 펼친 줄·3일/10개 경계·`P · 열림`·서명 동일 시 미재생성·바뀐 그룹만 교체·휠 1.5초 건너뛰기·50ms 초과 로그 확인.
 - → 노하우: `KNOWHOW.md` §5 '작업 탭' 줄
-- **관련 파일**: `work_board.py`(`task_tab_rows`), `chrome_profiles.py`(`refresh_task_tabs`·`on_task_tree_click`·`on_task_tree_menu`·`assign_task_row`·`assign_item`), `test_work_board.py`, `test_chrome_profiles_ui.py`
+- **관련 파일**: `work_board.py`(`task_tab_rows`·`TEACHER_HEADS`·`PROPOSAL_HEADS`·`HOLD_HEADS`·`DONE_DAYS`·`DONE_MAX`), `chrome_profiles.py`(`refresh_task_tabs`·`_task_tree_build_group`·`_WheelActivityWatch`), `test_work_board.py`, `test_chrome_profiles_ui.py`
 
 ### ISSUE-117: ChatGPT 262 학교 구글 계정 로그인·돌리기 — '다시 만나 반갑습니다' 창·구글 계정 고르기 (2026-12-17)
 - **경위**: 선생님 결정(12-17) "262 로 시작하는 계정은 ChatGPT 다 될 것" — 메모 계정은 자동 로그인(IMAP)이 Nate 하나뿐이라 하루 약 3장에 묶였음. 9224 크롬에 구글 로그인(`accounts.google.com/AddSession` → `#identifierId` 가 **보인 뒤** `Input.insertText` → `다음` → 보이는 `input[name=Passwd]` → `다음` → `myaccount.google.com`, 비밀번호 중앙 .env `UTIL_AI_DELEGATE__GOOGLE_PW`)을 해 두면 `login --google --account <메일>` 이 들어감. 구글은 자동화 크롬을 막지 않았음.

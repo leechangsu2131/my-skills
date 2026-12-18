@@ -4671,6 +4671,19 @@ def guard_wheel(*widgets) -> None:
         w.installEventFilter(guard)
 
 
+class _WheelActivityWatch(QObject):
+    """마우스 휠 움직임 시각을 기록하되 스크롤 자체는 막지 않는다(ISSUE-137 2차)."""
+
+    def __init__(self, parent, on_wheel):
+        super().__init__(parent)
+        self._on_wheel = on_wheel
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Wheel:
+            self._on_wheel()
+        return False
+
+
 class PowerDialog(QDialog):
     """PC 전원(절전) 설정 보기·절전 시간 바꾸기 대화 상자(ISSUE-133 1단계)."""
 
@@ -5387,6 +5400,15 @@ class Manager(QMainWindow):
         self.task_tree.itemClicked.connect(self.on_task_tree_click)
         self.task_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.task_tree.customContextMenuRequested.connect(self.on_task_tree_menu)
+        self._task_scroll_at: float | None = None
+        self._updating_task_tree = False
+        self._task_tree_sigs: list[tuple[str, int]] | None = None
+        self._todo_tree_sig: int | None = None
+        wheel_watch = _WheelActivityWatch(self.task_tree, self._mark_task_tree_scroll)
+        self.task_tree.installEventFilter(wheel_watch)
+        self.task_tree.viewport().installEventFilter(wheel_watch)
+        self.task_tree.verticalScrollBar().valueChanged.connect(self._mark_task_tree_scroll)
+        self.task_tree.verticalScrollBar().sliderMoved.connect(self._mark_task_tree_scroll)
         self.todo_tree = QTreeWidget()
         self.todo_tree.setHeaderHidden(True)
         self.todo_tree.setIndentation(16)
@@ -11734,88 +11756,175 @@ class Manager(QMainWindow):
                        self.assign_task_row(g, k, t))
         menu.exec(self.task_tree.viewport().mapToGlobal(pos))
 
+    def _mark_task_tree_scroll(self, *_args) -> None:
+        if not getattr(self, "_updating_task_tree", False):
+            self._task_scroll_at = time.monotonic()
+
+    def _task_tree_build_group(self, root: QTreeWidgetItem, gname: str, data: dict,
+                               expanded: dict[str, bool], state_role: int) -> None:
+        for row in data["open"]:
+            child = QTreeWidgetItem([row["text"]])
+            if row.get("color"):
+                child.setForeground(0, QBrush(QColor(row["color"])))
+            child.setToolTip(0, row["tooltip"])
+            child.setData(0, Qt.ItemDataRole.UserRole, {
+                "key": row.get("key", ""), "hwnd": row.get("hwnd", 0),
+                "group": gname, "unassigned": bool(row.get("unassigned")),
+                "assign_key": row.get("assign_key", ""), "assign_title": row.get("assign_title", ""),
+            })
+            root.addChild(child)
+        for sec_key, sec_title, sec_color, rows in (
+            ("teacher", f"👀 선생님 확인 {len(data['teacher'])}개", "#e6a23c", data["teacher"]),
+            ("proposal", f"💡 제안 {len(data['proposal'])}개", "#b48ead", data["proposal"]),
+            ("hold", f"⏸ 보류 {len(data['hold'])}개", "#89939e", data["hold"]),
+        ):
+            if not rows:
+                continue
+            sec_node = QTreeWidgetItem([sec_title])
+            sec_node.setForeground(0, QBrush(QColor(sec_color)))
+            sec_node.setData(0, Qt.ItemDataRole.UserRole, {"section": sec_key})
+            sec_node.setData(0, state_role, f"{sec_key}:{gname}")
+            for srow in rows:
+                schild = QTreeWidgetItem([srow["text"]])
+                schild.setForeground(0, QBrush(QColor("#89939e")))
+                schild.setToolTip(0, srow.get("tooltip") or srow["text"])
+                schild.setData(0, Qt.ItemDataRole.UserRole, {"key": srow.get("key", ""), "hwnd": srow.get("hwnd", 0)})
+                sec_node.addChild(schild)
+            root.addChild(sec_node)
+            sec_node.setExpanded(expanded.get(f"{sec_key}:{gname}", False))
+        if data["done"] or data["older_done"]:
+            done_node = QTreeWidgetItem([f"✅ 끝남 {len(data['done'])}개"])
+            done_node.setForeground(0, QBrush(QColor("#63b883")))
+            done_node.setData(0, Qt.ItemDataRole.UserRole, {"section": "done"})
+            done_node.setData(0, state_role, f"done:{gname}")
+            for drow in data["done"]:
+                dchild = QTreeWidgetItem([drow["text"]])
+                dchild.setForeground(0, QBrush(QColor("#76808b")))
+                dchild.setToolTip(0, drow["text"])
+                dchild.setData(0, Qt.ItemDataRole.UserRole, {"key": drow.get("key", ""), "hwnd": drow.get("hwnd", 0)})
+                done_node.addChild(dchild)
+            if data["older_done"]:
+                older_item = QTreeWidgetItem([f"… 더 지난 {data['older_done']}개"])
+                older_item.setForeground(0, QBrush(QColor("#76808b")))
+                older_item.setData(0, Qt.ItemDataRole.UserRole, {})
+                done_node.addChild(older_item)
+            root.addChild(done_node)
+            done_node.setExpanded(expanded.get(f"done:{gname}", False))
+        if data["idle_cards"]:
+            idle_node = QTreeWidgetItem([f"💤 일 없는 계정 {len(data['idle_cards'])}개"])
+            idle_node.setForeground(0, QBrush(QColor("#76808b")))
+            idle_node.setData(0, Qt.ItemDataRole.UserRole, {"section": "idle"})
+            idle_node.setData(0, state_role, f"idle:{gname}")
+            for icard in data["idle_cards"]:
+                ichild = QTreeWidgetItem([icard["name"]])
+                ichild.setForeground(0, QBrush(QColor("#76808b")))
+                ichild.setToolTip(0, f"{icard['name']} — 누르면 프로필 열기")
+                ichild.setData(0, Qt.ItemDataRole.UserRole, {"key": icard["key"], "hwnd": icard.get("hwnd", 0)})
+                idle_node.addChild(ichild)
+            root.addChild(idle_node)
+            idle_node.setExpanded(expanded.get(f"idle:{gname}", False))
+
     def refresh_task_tabs(self) -> None:
         """이미 읽은 현황판 자료만 Qt 목록으로 그린다. 활성 탭에서만 3초마다 호출."""
         if not self.isVisible() or self.right_tabs.currentIndex() not in (0, 1):
             self.task_view_timer.stop()
             return
+        last_scroll = getattr(self, "_task_scroll_at", None)
+        if last_scroll is not None and (time.monotonic() - last_scroll) < 1.5:
+            return
+        t0 = time.perf_counter()
         state = self.dashboard_state()
         state_role = Qt.ItemDataRole.UserRole + 1
-        expanded: dict[str, bool] = {}
-        for i in range(self.task_tree.topLevelItemCount()):
-            top = self.task_tree.topLevelItem(i)
-            gkey = top.data(0, state_role) or top.text(0)
-            expanded[gkey] = top.isExpanded()
-            for j in range(top.childCount()):
-                sub = top.child(j)
-                skey = sub.data(0, state_role)
-                if skey:
-                    expanded[skey] = sub.isExpanded()
-        scroll = self.task_tree.verticalScrollBar().value()
-        self.task_tree.clear()
         history_by_group = {h.get("group", ""): h for h in (state.get("task_history") or []) if isinstance(h, dict)}
         now_dt = datetime.now()
+        todos = state.get("todos") or []
+
+        group_entries: list[tuple[str, str, dict, int]] = []
         for group in state.get("groups", []):
             gname = group.get("name", "")
-            data = work_board.task_tab_rows(group, state.get("todos") or [], history_by_group.get(gname), now=now_dt)
+            data = work_board.task_tab_rows(group, todos, history_by_group.get(gname), now=now_dt)
             icon_counts: dict[str, int] = {}
             for row in data["open"]:
                 icon_counts[row["icon"]] = icon_counts.get(row["icon"], 0) + 1
             open_parts = [f"{ic}{icon_counts[ic]}" for ic in ("❓", "🔍", "🔀", "⌨", "⏸", "✍", "❗", "🔒") if icon_counts.get(ic)]
-            done_part = f"✅{len(data['done'])}" if data["done"] else ""
-            summary = " · ".join(x for x in (" ".join(open_parts), done_part) if x)
+            extra_parts = [f"{ic}{cnt}" for ic, cnt in (
+                ("👀", len(data["teacher"])), ("💡", len(data["proposal"])), ("✅", len(data["done"]))
+            ) if cnt]
+            summary = " · ".join(x for x in (" ".join(open_parts), " ".join(extra_parts)) if x)
             root_title = f"{gname}  {summary}" if summary else gname
-            root = QTreeWidgetItem([root_title])
-            root.setData(0, Qt.ItemDataRole.UserRole, {})
-            root.setData(0, state_role, f"group:{gname}")
-            self.task_tree.addTopLevelItem(root)
-            for row in data["open"]:
-                child = QTreeWidgetItem([row["text"]])
-                if row.get("color"):
-                    child.setForeground(0, QBrush(QColor(row["color"])))
-                child.setToolTip(0, row["tooltip"])
-                child.setData(0, Qt.ItemDataRole.UserRole, {
-                    "key": row.get("key", ""), "hwnd": row.get("hwnd", 0),
-                    "group": gname, "unassigned": bool(row.get("unassigned")),
-                    "assign_key": row.get("assign_key", ""), "assign_title": row.get("assign_title", ""),
-                })
-                root.addChild(child)
-            if data["done"] or data["older_done"]:
-                done_node = QTreeWidgetItem([f"✅ 끝남 (5일) {len(data['done'])}개"])
-                done_node.setForeground(0, QBrush(QColor("#63b883")))
-                done_node.setData(0, Qt.ItemDataRole.UserRole, {"section": "done"})
-                done_node.setData(0, state_role, f"done:{gname}")
-                for drow in data["done"]:
-                    dchild = QTreeWidgetItem([drow["text"]])
-                    dchild.setForeground(0, QBrush(QColor("#76808b")))
-                    dchild.setToolTip(0, drow["text"])
-                    dchild.setData(0, Qt.ItemDataRole.UserRole, {"key": drow.get("key", ""), "hwnd": drow.get("hwnd", 0)})
-                    done_node.addChild(dchild)
-                if data["older_done"]:
-                    older_item = QTreeWidgetItem([f"… 5일 지난 {data['older_done']}개"])
-                    older_item.setForeground(0, QBrush(QColor("#76808b")))
-                    older_item.setData(0, Qt.ItemDataRole.UserRole, {})
-                    done_node.addChild(older_item)
-                root.addChild(done_node)
-                done_node.setExpanded(expanded.get(f"done:{gname}", False))
-            if data["idle_cards"]:
-                idle_node = QTreeWidgetItem([f"💤 일 없는 계정 {len(data['idle_cards'])}개"])
-                idle_node.setForeground(0, QBrush(QColor("#76808b")))
-                idle_node.setData(0, Qt.ItemDataRole.UserRole, {"section": "idle"})
-                idle_node.setData(0, state_role, f"idle:{gname}")
-                for icard in data["idle_cards"]:
-                    ichild = QTreeWidgetItem([icard["name"]])
-                    ichild.setForeground(0, QBrush(QColor("#76808b")))
-                    ichild.setToolTip(0, f"{icard['name']} — 누르면 프로필 열기")
-                    ichild.setData(0, Qt.ItemDataRole.UserRole, {"key": icard["key"], "hwnd": icard.get("hwnd", 0)})
-                    idle_node.addChild(ichild)
-                root.addChild(idle_node)
-                idle_node.setExpanded(expanded.get(f"idle:{gname}", False))
-            root.setExpanded(expanded.get(f"group:{gname}", True))
-        self.task_tree.verticalScrollBar().setValue(scroll)
+            gsig = hash((
+                gname, root_title,
+                tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0),
+                       bool(r.get("unassigned")), r.get("assign_key", ""), r.get("assign_title", "")) for r in data["open"]),
+                tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
+                      for r in data["teacher"]),
+                tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
+                      for r in data["proposal"]),
+                tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
+                      for r in data["hold"]),
+                (tuple((r["text"], r.get("key", ""), int(r.get("hwnd") or 0)) for r in data["done"]), int(data["older_done"])),
+                tuple((c["name"], c.get("key", ""), int(c.get("hwnd") or 0)) for c in data["idle_cards"]),
+            ))
+            group_entries.append((gname, root_title, data, gsig))
 
-        self.todo_tree.clear()
-        buckets = [("내가 할 일", state.get("todo") or []), ("⏸ 멈춤", []), ("❓ 내 답 필요", []), ("✅ 끝남", [])]
+        new_sigs = [(gname, gsig) for gname, _rt, _d, gsig in group_entries]
+        prev_sigs = getattr(self, "_task_tree_sigs", None)
+        changed_groups = 0
+        if new_sigs != prev_sigs:
+            same_groups = (
+                prev_sigs is not None
+                and len(prev_sigs) == len(new_sigs)
+                and [g for g, _ in prev_sigs] == [g for g, _ in new_sigs]
+                and self.task_tree.topLevelItemCount() == len(new_sigs)
+            )
+            self._updating_task_tree = True
+            self.task_tree.setUpdatesEnabled(False)
+            try:
+                scroll = self.task_tree.verticalScrollBar().value()
+                if same_groups:
+                    for idx, (gname, root_title, data, gsig) in enumerate(group_entries):
+                        if prev_sigs[idx][1] == gsig:
+                            continue
+                        changed_groups += 1
+                        root = self.task_tree.topLevelItem(idx)
+                        was_expanded = root.isExpanded()
+                        expanded: dict[str, bool] = {}
+                        for j in range(root.childCount()):
+                            sub = root.child(j)
+                            skey = sub.data(0, state_role)
+                            if skey:
+                                expanded[skey] = sub.isExpanded()
+                        root.setText(0, root_title)
+                        root.takeChildren()
+                        self._task_tree_build_group(root, gname, data, expanded, state_role)
+                        root.setExpanded(was_expanded)
+                else:
+                    changed_groups = len(group_entries)
+                    expanded = {}
+                    for i in range(self.task_tree.topLevelItemCount()):
+                        top = self.task_tree.topLevelItem(i)
+                        gkey = top.data(0, state_role) or top.text(0)
+                        expanded[gkey] = top.isExpanded()
+                        for j in range(top.childCount()):
+                            sub = top.child(j)
+                            skey = sub.data(0, state_role)
+                            if skey:
+                                expanded[skey] = sub.isExpanded()
+                    self.task_tree.clear()
+                    for gname, root_title, data, _gsig in group_entries:
+                        root = QTreeWidgetItem([root_title])
+                        root.setData(0, Qt.ItemDataRole.UserRole, {})
+                        root.setData(0, state_role, f"group:{gname}")
+                        self.task_tree.addTopLevelItem(root)
+                        self._task_tree_build_group(root, gname, data, expanded, state_role)
+                        root.setExpanded(expanded.get(f"group:{gname}", True))
+                self.task_tree.verticalScrollBar().setValue(scroll)
+            finally:
+                self.task_tree.setUpdatesEnabled(True)
+                self._updating_task_tree = False
+            self._task_tree_sigs = new_sigs
+
+        buckets = [("내가 할 일", list(state.get("todo") or [])), ("⏸ 멈춤", []), ("❓ 내 답 필요", []), ("✅ 끝남", [])]
         action_keys = {row.get("key") for row in buckets[0][1] if row.get("key")}
         for group in state.get("groups", []):
             for card in group.get("cards", []):
@@ -11828,30 +11937,49 @@ class Manager(QMainWindow):
                     buckets[2][1].append({"text": f"{card.get('name', '')} · {card.get('kind_note', '')}", **card})
                 elif kind == "done":
                     buckets[3][1].append({"text": f"{card.get('name', '')} · {card.get('chat_title', '')}", **card})
+        todo_buckets: list[tuple[str, list[tuple[str, str, int, str]]]] = []
+        bucket_map: dict[str, list[tuple[str, str, int, str]]] = {}
         for title, rows in buckets:
-            root = QTreeWidgetItem([title])
-            self.todo_tree.addTopLevelItem(root)
-            for row in rows:
-                child = QTreeWidgetItem([" ".join(str(row.get("text", "")).split())])
-                child.setData(0, Qt.ItemDataRole.UserRole, {"key": row.get("key"), "hwnd": row.get("hwnd")})
-                child.setToolTip(0, str(row.get("text", "")))
-                root.addChild(child)
-            root.setExpanded(True)
-        todo_rows = state.get("todos") or []
-        for row in todo_rows:
+            entries = [
+                (" ".join(str(r.get("text", "")).split()), str(r.get("key") or ""), int(r.get("hwnd") or 0), str(r.get("text", "")))
+                for r in rows
+            ]
+            todo_buckets.append((title, entries))
+            bucket_map[title] = entries
+        for row in todos:
             if row.get("state") == "done":
                 bucket = buckets[3][0]
             elif row.get("state") == "doing":
                 bucket = buckets[2][0] if row.get("kind") == "ask" else buckets[1][0] if row.get("kind") in ("paused", "stopped") else buckets[0][0]
             else:
                 bucket = buckets[0][0]
-            parent = next((self.todo_tree.topLevelItem(i) for i in range(self.todo_tree.topLevelItemCount())
-                           if self.todo_tree.topLevelItem(i).text(0) == bucket), None)
-            if parent:
-                task = QTreeWidgetItem([f"{row.get('id', '')} · {row.get('text', '')}"])
-                task.setData(0, Qt.ItemDataRole.UserRole, {"key": row.get("key"), "hwnd": row.get("hwnd")})
-                task.setToolTip(0, str(row.get("doing") or row.get("next") or row.get("text", "")))
-                parent.addChild(task)
+            bucket_map[bucket].append((
+                f"{row.get('id', '')} · {row.get('text', '')}",
+                str(row.get("key") or ""),
+                int(row.get("hwnd") or 0),
+                str(row.get("doing") or row.get("next") or row.get("text", "")),
+            ))
+        todo_sig = hash(tuple((t, tuple(e)) for t, e in todo_buckets))
+        if todo_sig != getattr(self, "_todo_tree_sig", None):
+            self.todo_tree.setUpdatesEnabled(False)
+            try:
+                self.todo_tree.clear()
+                for title, entries in todo_buckets:
+                    root = QTreeWidgetItem([title])
+                    self.todo_tree.addTopLevelItem(root)
+                    for text, key, hwnd, tip in entries:
+                        child = QTreeWidgetItem([text])
+                        child.setData(0, Qt.ItemDataRole.UserRole, {"key": key, "hwnd": hwnd})
+                        child.setToolTip(0, tip)
+                        root.addChild(child)
+                    root.setExpanded(True)
+            finally:
+                self.todo_tree.setUpdatesEnabled(True)
+            self._todo_tree_sig = todo_sig
+
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        if elapsed_ms > 50.0:
+            automation_log("작업 탭 계산 느림", [f"{elapsed_ms:.1f}ms (그룹 {len(group_entries)}개, 갱신 {changed_groups}개)"])
 
     def side_bar_activate(self, item: dict) -> None:
         """띠 클릭은 현황판과 같은 focus/open 처리를 쓴다."""

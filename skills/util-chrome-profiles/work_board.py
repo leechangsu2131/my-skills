@@ -16,6 +16,8 @@ import re
 import uuid
 from datetime import datetime, timedelta
 
+import task_board
+
 STATUS_HINT = ("답을 마칠 때마다 맨 끝에 이 한 줄을 붙여 주세요(현황판 작업판이 읽습니다):\n"
                "[상태] 하는 일: … / 끝낸 것: … / 다음: … / 막힘: 없음")
 ASK_STATUS = ("지금까지 한 일을 아래 한 줄로만 알려 주세요(다른 말 없이). 앞으로 답을 마칠 때마다 맨 끝에 이 줄을 붙여 주세요.\n"
@@ -28,6 +30,11 @@ NONE_WORDS = {"", "없음", "없다", "-", "—", "x", "none", "n/a"}
 TEXT_MAX = 300
 DONE_KEEP_DAYS = 3        # 현황판에 끝난 일을 보여 주는 기간
 DONE_DROP_DAYS = 14       # 끝난 일을 목록에서 지우는 기간
+TEACHER_HEADS = ("선생님",)
+PROPOSAL_HEADS = ("제안",)
+HOLD_HEADS = ("보류",)
+DONE_DAYS = 3
+DONE_MAX = 10
 _LINE = re.compile(r"^[\s>*_`-]*\[상태\][\s*_`]*(.+)$", re.M)
 _PART = re.compile(r"\s+[/|]\s+|\s*｜\s*")
 
@@ -251,7 +258,7 @@ def _parse_tab_dt(val, now_dt: datetime) -> tuple[datetime, bool] | None:
     return None
 
 
-def _within_tab_days(dt_info: tuple[datetime, bool] | None, now_dt: datetime, days: int = 5) -> bool:
+def _within_tab_days(dt_info: tuple[datetime, bool] | None, now_dt: datetime, days: int = DONE_DAYS) -> bool:
     if not dt_info:
         return True
     dt, has_time = dt_info
@@ -271,6 +278,22 @@ def _pick_done_dt(candidates: list, now_dt: datetime) -> tuple[datetime, bool] |
         if fallback is None:
             fallback = parsed
     return fallback
+
+
+def _pick_latest_dt(explicit: list, fallback: list, now_dt: datetime) -> tuple[datetime, bool] | None:
+    for cand in explicit:
+        parsed = _parse_tab_dt(cand, now_dt)
+        if parsed:
+            return parsed
+    best: tuple[datetime, bool] | None = None
+    limit = now_dt + timedelta(days=1)
+    for cand in fallback:
+        parsed = _parse_tab_dt(cand, now_dt)
+        if not parsed or parsed[0] > limit:
+            continue
+        if best is None or (parsed[0], parsed[1]) > (best[0], best[1]):
+            best = parsed
+    return best
 
 
 def _extract_task_no(text: str, known_ids: dict[str, str] | None = None) -> str:
@@ -297,6 +320,24 @@ def _no_sort_key(no: str, title: str) -> tuple:
     if m:
         return (0, m.group(1), int(m.group(2)), int(m.group(3) or 0), title)
     return (0, no.upper(), 0, 0, title)
+
+
+def _no_desc_key(no: str, title: str) -> tuple:
+    if not no:
+        return (1, "", 0, 0, title)
+    m = _ID_TOKEN_RE.fullmatch(no.upper())
+    if m:
+        return (0, m.group(1), -int(m.group(2)), -int(m.group(3) or 0), title)
+    return (0, no.upper(), 0, 0, title)
+
+
+def _teacher_sort_key(dt_info: tuple[datetime, bool] | None, no: str, title: str) -> tuple:
+    if dt_info:
+        dt = dt_info[0]
+        dt_key = (0, -dt.year, -dt.month, -dt.day, -dt.hour, -dt.minute, -dt.second)
+    else:
+        dt_key = (1, 0, 0, 0, 0, 0, 0)
+    return (*dt_key, *_no_desc_key(no, title))
 
 
 def _same_worker_card(worker: str, card: dict) -> bool:
@@ -407,7 +448,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
                                            (card.get("work") or {}).get("doing", "") if card_ok else "",
                                            title if not no and todo else "") if x)
 
-        if t_kind == "ask" or c_kind == "ask" or state_head in ("선생님", "막힘") or blocked_txt:
+        if t_kind == "ask" or c_kind == "ask" or state_head == "막힘" or blocked_txt:
             k = "ask"
         elif t_kind == "merge" or c_kind == "merge" or any(w in signal_text for w in _MERGE_WORDS):
             k = "merge"
@@ -463,21 +504,55 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
             "_sort": (rank, *_no_sort_key(no, clean_title)),
         }
 
+    def _build_section_row(section: str, icon: str, no: str, title: str, state: str, state_head: str,
+                           worker_raw: str, news: str, dt_info: tuple[datetime, bool] | None,
+                           todo: dict | None, card: dict | None, sort_key: tuple,
+                           color: str = "#89939e") -> dict:
+        who_raw = (todo.get("who") if todo else "") or worker_raw or (
+            (card.get("worker") or card.get("name")) if card else "") or ""
+        who = _short_who(who_raw)
+        clean_title = _strip_task_no(no, title)
+        when = dt_info[0].strftime("%m-%d %H:%M" if dt_info[1] else "%m-%d") if dt_info else ""
+        note = state if state and state != state_head and not when else ""
+        short_note = " ".join(str(note or "").split())[:30]
+        text = " · ".join(x for x in (no, clean_title, f"👤 {who}" if who else "", when or short_note) if x)
+        tip_lines = [text]
+        if state:
+            tip_lines.append(f"상태: {state}")
+        if news:
+            tip_lines.append(f"소식: {news}")
+        return {
+            "no": no, "title": clean_title, "who": who, "state": state,
+            "section": section, "icon": icon, "color": color, "news": news,
+            "key": (todo.get("key") if todo else "") or (card.get("key") if card else "") or "",
+            "hwnd": int((todo.get("hwnd") if todo else 0) or (card.get("hwnd") if card else 0) or 0),
+            "unassigned": False,
+            "text": text, "tooltip": "\n".join(tip_lines),
+            "assign_key": no or clean_title, "assign_title": clean_title,
+            "_sort": sort_key,
+        }
+
     open_rows: list[dict] = []
+    teacher_rows: list[dict] = []
+    proposal_rows: list[dict] = []
+    hold_rows: list[dict] = []
     done_rows: list[dict] = []
-    done_nos: set[str] = set()
+    handled_nos: set[str] = set()
     extra_older_done = 0
 
     for h in h_rows:
         no = str(h.get("id") or "")
         matched_todos = todos_by_no.pop(no.upper(), []) if no else []
         todo = next((r for r in matched_todos if r.get("state") != "done"), matched_todos[0] if matched_todos else None)
-        if h.get("done"):
-            done_nos.add(no.upper())
+        raw_status = str(h.get("status") or "")
+        head = task_board.status_head(raw_status) if raw_status else task_board.status_head(str(h.get("status_head") or ""))
+        if h.get("done") or task_board.is_done(raw_status or head):
+            if no:
+                handled_nos.add(no.upper())
             merge = h.get("merge") or {}
             dt_info = _pick_done_dt([merge.get("at"), h.get("done_at"), h.get("last_news"), h.get("status"),
                                      todo.get("finished") if todo else "", todo.get("when") if todo else ""], now_dt)
-            if not _within_tab_days(dt_info, now_dt, 5):
+            if not _within_tab_days(dt_info, now_dt, DONE_DAYS):
                 extra_older_done += 1
                 continue
             authors = merge.get("authors") or []
@@ -502,10 +577,62 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
         if not card and h.get("key") and h["key"] in cards_by_key:
             card = cards_by_key[h["key"]]
         news = ((todo.get("blocked") or todo.get("news") or todo.get("next")) if todo else "") or str(h.get("last_news") or "")
+        title = str(h.get("title") or (todo.get("text") if todo else ""))
+
+        card_ok = card is not None
+        if card and no:
+            c_no = _extract_task_no(f"{card.get('chat_title', '')} {(card.get('work') or {}).get('doing', '')}", known_ids)
+            if c_no and c_no.upper() != no.upper() and not (todo and todo.get("own")):
+                card_ok = False
+        t_kind = str((todo or {}).get("kind") or "")
+        t_cmds = (todo or {}).get("commands") or []
+        c_kind = _card_kind_key(card) if card_ok else ""
+        has_live_active = (
+            t_kind in ("ask", "review", "merge", "commands", "stopped", "paused", "run", "working")
+            or c_kind in ("ask", "review", "merge", "commands", "stopped", "run")
+            or bool(t_cmds)
+            or bool(card_ok and card.get("commands"))
+            or bool((todo or {}).get("blocked") or (card.get("blocked") if card_ok else ""))
+        )
+
+        if not has_live_active and head.startswith(TEACHER_HEADS):
+            if no:
+                handled_nos.add(no.upper())
+            dt_info = _pick_latest_dt(
+                [h.get("status_at"), h.get("changed_at"), h.get("updated_at")],
+                [raw_status, h.get("last_news"), (h.get("merge") or {}).get("at"),
+                 todo.get("at") if todo else "", todo.get("when") if todo else ""],
+                now_dt,
+            )
+            clean_title = _strip_task_no(no, title)
+            teacher_rows.append(_build_section_row(
+                "teacher", "👀", no, title, raw_status, head, worker_raw, news, dt_info,
+                todo, card if card_ok else None, _teacher_sort_key(dt_info, no, clean_title), color="#e6a23c",
+            ))
+            continue
+        if not has_live_active and head.startswith(PROPOSAL_HEADS):
+            if no:
+                handled_nos.add(no.upper())
+            clean_title = _strip_task_no(no, title)
+            proposal_rows.append(_build_section_row(
+                "proposal", "💡", no, title, raw_status, head, worker_raw, news, None,
+                todo, card if card_ok else None, _no_desc_key(no, clean_title), color="#b48ead",
+            ))
+            continue
+        if not has_live_active and head.startswith(HOLD_HEADS):
+            if no:
+                handled_nos.add(no.upper())
+            clean_title = _strip_task_no(no, title)
+            hold_rows.append(_build_section_row(
+                "hold", "⏸", no, title, raw_status, head, worker_raw, news, None,
+                todo, card if card_ok else None, _no_desc_key(no, clean_title), color="#89939e",
+            ))
+            continue
+
         open_rows.append(_build_open(
-            no=no, title=str(h.get("title") or (todo.get("text") if todo else "")),
-            state=str(h.get("status") or (todo.get("state") if todo else "") or ""),
-            state_head=str(h.get("status_head") or ""),
+            no=no, title=title,
+            state=str(raw_status or (todo.get("state") if todo else "") or ""),
+            state_head=head,
             worker_raw=worker_raw, news=news,
             locked_by=list(h.get("locked_by") or []),
             todo=todo, card=card,
@@ -516,7 +643,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
         no = _extract_task_no(f"{todo.get('text', '')} {todo.get('doing', '')}", known_ids)
         if todo.get("state") == "done":
             dt_info = _pick_done_dt([todo.get("finished"), todo.get("when")], now_dt)
-            if not _within_tab_days(dt_info, now_dt, 5):
+            if not _within_tab_days(dt_info, now_dt, DONE_DAYS):
                 extra_older_done += 1
                 continue
             trail = todo.get("trail") or []
@@ -549,7 +676,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
         labels = card.get("tasks") or []
         doing = str(work.get("doing") or (labels[0] if labels else "") or card.get("chat_title") or "").strip()
         no = _extract_task_no(f"{doing} {' '.join(map(str, labels))}", known_ids)
-        if no and no.upper() in done_nos and kind in ("idle", "done"):
+        if no and no.upper() in handled_nos and kind in ("idle", "done"):
             kind = "done"
         has_active_kind = kind in ("ask", "review", "merge", "commands", "stopped", "run")
         has_work_doing = kind == "idle" and bool(work.get("doing") or labels)
@@ -567,15 +694,25 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
             idle_cards.append({"name": short, "key": ckey, "hwnd": int(card.get("hwnd") or 0)})
 
     open_rows.sort(key=lambda r: r["_sort"])
+    teacher_rows.sort(key=lambda r: r["_sort"])
+    proposal_rows.sort(key=lambda r: r["_sort"])
+    hold_rows.sort(key=lambda r: r["_sort"])
     done_rows.sort(key=lambda r: r["_dt"], reverse=True)
-    for r in open_rows:
-        r.pop("_sort", None)
+    if len(done_rows) > DONE_MAX:
+        extra_older_done += len(done_rows) - DONE_MAX
+        done_rows = done_rows[:DONE_MAX]
+    for lst in (open_rows, teacher_rows, proposal_rows, hold_rows):
+        for r in lst:
+            r.pop("_sort", None)
     for r in done_rows:
         r.pop("_dt", None)
 
     older_done = int((history or {}).get("older_done") or 0) + extra_older_done
     return {
         "open": open_rows,
+        "teacher": teacher_rows,
+        "proposal": proposal_rows,
+        "hold": hold_rows,
         "done": done_rows,
         "older_done": older_done,
         "idle_accounts": idle_accounts,

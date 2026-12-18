@@ -124,19 +124,95 @@ def test_task_tab_rows_merges_history_and_todos_and_sorts():
     assert res["older_done"] == 3
 
 
-def test_task_tab_rows_done_five_day_boundary():
+def test_task_tab_rows_done_three_day_boundary_and_max():
     now = datetime(2026, 12, 18, 12, 0)
-    history = {
-        "group": "g",
-        "older_done": 0,
-        "rows": [
-            {"id": "T1", "title": "딱 5일", "status": "완료", "done": True, "done_at": "2026-12-13",
-             "merge": {"merger": "176", "at": "2026-12-13T12:00:00"}, "worker": "163"},
-            {"id": "T2", "title": "5일 1분 지남", "status": "완료", "done": True, "done_at": "2026-12-13",
-             "merge": {"merger": "176", "at": "2026-12-13T11:59:00"}, "worker": "163"},
-        ],
-    }
-    res = wb.task_tab_rows({"name": "g", "cards": []}, [], history, now=now)
+    rows = [
+        {"id": "T1", "title": "딱 3일", "status": "완료", "done": True, "done_at": "2026-12-15",
+         "merge": {"merger": "176", "at": "2026-12-15T12:00:00"}, "worker": "163"},
+        {"id": "T2", "title": "3일 1분 지남", "status": "완료", "done": True, "done_at": "2026-12-15",
+         "merge": {"merger": "176", "at": "2026-12-15T11:59:00"}, "worker": "163"},
+    ]
+    res = wb.task_tab_rows({"name": "g", "cards": []}, [], {"group": "g", "older_done": 0, "rows": rows}, now=now)
+    assert wb.DONE_DAYS == 3 and wb.DONE_MAX == 10
     assert [r["no"] for r in res["done"]] == ["T1"]
     assert res["older_done"] == 1
+
+    # 3일 안에 12개 완료 → 최근 10개만 남고 2개는 older_done 으로
+    many = [
+        {"id": f"T{100 + i}", "title": f"완료{i}", "status": "완료", "done": True,
+         "merge": {"merger": "176", "at": f"2026-12-18T{10 + (i // 6):02d}:{(i % 6) * 10:02d}:00"}, "worker": "163"}
+        for i in range(12)
+    ]
+    res_many = wb.task_tab_rows({"name": "g", "cards": []}, [], {"group": "g", "older_done": 4, "rows": many}, now=now)
+    assert len(res_many["done"]) == 10
+    assert res_many["done"][0]["no"] == "T111" and res_many["done"][-1]["no"] == "T102"
+    assert res_many["older_done"] == 6
+
+
+def test_task_tab_rows_splits_teacher_proposal_hold_and_my_skills():
+    now = datetime(2026, 12, 18, 19, 30)
+    group = {
+        "name": "홈페이지",
+        "cards": [
+            {"key": "Profile 163", "sid": "acct:163", "hwnd": 11, "name": "163", "worker": "claude-web-163",
+             "kind": "ask", "work": {"doing": "T53 도덕 확인"}},
+            {"key": "Profile 164", "sid": "acct:164", "hwnd": 12, "name": "164", "worker": "claude-web-164",
+             "kind": "review", "work": {"doing": "T90 수학 검토"}},
+            {"key": "Profile 165", "sid": "acct:165", "hwnd": 13, "name": "165", "worker": "claude-web-165",
+             "kind": "idle", "work": {"doing": ""}},
+        ],
+    }
+    history = {
+        "group": "홈페이지",
+        "older_done": 3,
+        "rows": [
+            {"id": "T53", "title": "카드 질문 뜬 선생님 일", "status": "선생님", "status_head": "선생님",
+             "done": False, "worker": "163", "locked_by": []},
+            {"id": "T10", "title": "최근 바뀐 선생님 일", "status": "선생님", "status_head": "선생님",
+             "done": False, "worker": "165", "last_news": "- 2026-12-18 14:00 T10 확인 요청", "locked_by": []},
+            {"id": "T11", "title": "예전 바뀐 선생님 일", "status": "선생님(12-16)", "status_head": "선생님",
+             "done": False, "worker": "", "locked_by": []},
+            {"id": "T40", "title": "날짜 없는 작은 번호", "status": "선생님", "status_head": "선생님",
+             "done": False, "worker": "", "locked_by": []},
+            {"id": "T80", "title": "날짜 없는 큰 번호", "status": "선생님", "status_head": "선생님",
+             "done": False, "worker": "", "locked_by": []},
+            {"id": "T20", "title": "작은 제안", "status": "제안", "status_head": "제안",
+             "done": False, "worker": "", "locked_by": []},
+            {"id": "T70", "title": "큰 제안", "status": "제안(PR 참고)", "status_head": "제안",
+             "done": False, "worker": "", "last_news": "PR 올림", "locked_by": []},
+            {"id": "T30", "title": "보류 일", "status": "보류", "status_head": "보류",
+             "done": False, "worker": "", "locked_by": []},
+            {"id": "T91", "title": "대기 일", "status": "대기", "status_head": "대기",
+             "done": False, "worker": "", "locked_by": []},
+            {"id": "T90", "title": "진행 중 일", "status": "진행", "status_head": "진행",
+             "done": False, "worker": "164", "locked_by": []},
+            {"id": "T92", "title": "새 완료", "status": "완료", "status_head": "완료",
+             "done": True, "done_at": "2026-12-18", "merge": {"merger": "176", "at": "2026-12-18T18:00:00"}, "worker": "164"},
+        ],
+    }
+    res = wb.task_tab_rows(group, [], history, now=now)
+    # 펼친 줄에는 선생님(❓ 제외)·제안·보류가 없어야 하고, 카드가 ❓ 인 T53 과 진행 T90, 대기 T91 만 남음
+    assert [(r["no"], r["icon"]) for r in res["open"]] == [("T53", "❓"), ("T90", "🔍"), ("T91", "❗")]
+    # 일 없는 계정 165 는 T10 이 선생님 칸으로 가더라도 idle_accounts 에 남음
+    assert res["idle_accounts"] == ["165"]
+    # 선생님 칸: 날짜 최근(T10 12-18 -> T11 12-16) 먼저, 그다음 번호 큰 것(T80 -> T40)
+    assert [r["no"] for r in res["teacher"]] == ["T10", "T11", "T80", "T40"]
+    # 제안 칸: 번호 큰 것 먼저(T70 -> T20), last_news 의 PR 문구 때문에 open 으로 새지 않음
+    assert [r["no"] for r in res["proposal"]] == ["T70", "T20"]
+    # 보류 칸
+    assert [r["no"] for r in res["hold"]] == ["T30"]
+    assert [r["no"] for r in res["done"]] == ["T92"] and res["older_done"] == 3
+
+    # my-skills 꼴('P · 열림' · 'P · 진행') → 펼친 줄로 유지
+    ms_hist = {
+        "group": "my-skills",
+        "older_done": 0,
+        "rows": [
+            {"id": "T120", "title": "알림장", "status": "P · 열림", "done": False, "worker": "", "locked_by": []},
+            {"id": "T121", "title": "창 고치기", "status": "P · 진행(claude-code)", "done": False, "worker": "claude-code", "locked_by": []},
+        ],
+    }
+    ms = wb.task_tab_rows({"name": "my-skills", "cards": []}, [], ms_hist, now=now)
+    assert [(r["no"], r["icon"]) for r in ms["open"]] == [("T120", "❗"), ("T121", "📋")]
+    assert ms["teacher"] == [] and ms["proposal"] == [] and ms["hold"] == []
 

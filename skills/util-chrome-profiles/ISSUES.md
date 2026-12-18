@@ -38,6 +38,22 @@
 - **→ 노하우**: `KNOWHOW.md` §5 '작업 탭' 줄에 합침.
 - **관련 파일**: `task_board.py`, `work_board.py`, `chrome_profiles.py`, `test_task_board.py`, `test_work_board.py`, `test_chrome_profiles_ui.py`
 
+### ISSUE-144: 크롬 프로필 매니저 ↔ VS Code 오가는 단축키 (2026-12-18, 선생님 "크롬프로필과 vscode의 단축키도 있으면 좋겠다 … 오른쪽 컨트롤 시프트 ~ 과 컨트롤 시프트 탭은 어떤가")
+- **상태**: 🟡 코드·시험 끝 — 선생님 실제 단축키 확인 대기
+- **정한 것**:
+  - **기본 단축키 `RCtrl+Shift+` (`오른쪽 Ctrl + Shift + ~`)** 하나로 오감. 매니저가 맨 앞이면 가장 최근에 쓴 VS Code(`Code.exe`, Z 순서 첫 번째, 최소화면 되살림) 창을 앞으로, 아니면 매니저를 앞으로(`showNormal`·`raise_`·`activateWindow`·`activate`).
+  - **`Ctrl+Shift+Tab` 은 쓰지 않음**: Chrome·VS Code 모두 '이전 탭' 단축키라 전역으로 가로채면 두 프로그램에서 탭 이동이 막힘. 왼쪽 `Ctrl+Shift+\`` 도 VS Code '새 터미널' 단축키라 **오른쪽 Ctrl** 일 때만 가로챔.
+  - 설정 `hotkeys["app_switch"]`(기본 `"RCtrl+Shift+\`"`): 빈 값이면 끔, `RCtrl` 이 아닌 일반 조합(예: `"Ctrl+Alt+Q"`)을 적으면 기존 `RegisterHotKey` 길로 등록.
+- **한 일**:
+  - `chrome_profiles.py`: `DEFAULT_HOTKEYS["app_switch"]`, `HOTKEY_IDS["app_switch"]`, `parse_hotkey` 백틱/물결(`VK_OEM_3`) 지원, 순수 판정 `is_app_switch_key(vk, rctrl, shift, alt)`·`is_rctrl_app_switch_hotkey`, 저수준 키보드 훅(`SetWindowsHookExW(WH_KEYBOARD_LL)` — `VK_OEM_3` 눌림 + `GetKeyState(VK_RCONTROL)` + Shift + Alt 안 눌림일 때만 1 반환으로 삼키고 `QTimer.singleShot(0, switch_app_focus)` 예약, 나머지 키는 즉시 `CallNextHookEx`, 끌 때·`closeEvent` 에 `UnhookWindowsHookEx`), `vscode_windows()`·`recent_vscode_window()`·`switch_app_focus()`(VS Code 없으면 상태 표시줄 안내)·`show_manager()` 구현.
+  - `conftest.py`: `offscreen` 시험에서 실제 저수준 훅이 걸리지 않게 `_install_keyboard_hook`·`_uninstall_keyboard_hook` 자동 대역.
+  - `side_bar.py`·`SKILL.md`: `HOTKEY_LABELS`·`hotkey_sheet_lines`(Alt 안내 표)와 단축키 표에 `오른쪽 Ctrl+Shift+\` — 매니저 ↔ VS Code` 추가.
+- **시험**: `test_app_switch.py` 5 passed(`is_app_switch_key` 5경우, 훅 콜백 비대상 키 즉시 통과·삼킴, Z 순서 VS Code 선택·상태 표시줄 안내·매니저 보이기, 빈 값/`Ctrl+Alt+Q`/`UnhookWindowsHookEx`, `hotkey_sheet_lines`), `test_side_bar.py` 18 passed, `test_window_slots.py` 7 passed, `test_code_run.py` 10 passed(`offscreen`, 실제 훅·창 미실행).
+- **12-18 밤 선생님: "키보드가 컨트롤과 한자가 같이 되어있는데 한자와 오른쪽 시프트와 ~ 이면"** → 기본값 `Hanja+RShift+`\``. 한자 키(`VK_HANJA`)는 누르자마자 뗌 신호가 같이 오는 키보드가 많아 '누르고 있음' 또는 '1초 안에 눌렀음'(`HANJA_RECENT_SEC`)을 누름으로 봄, 오른쪽 Ctrl(`VK_RCONTROL`)로 잡히는 키보드도 같은 키로. 오른쪽 Shift 는 `VK_RSHIFT`. 옛 값 `RCtrl+Shift+\`` 도 그대로 동작(`app_switch_spec`). 한자 키 자체는 삼키지 않음 — 한글 입력 중이면 한자 변환 창이 뜰 수 있음.
+- **총괄 검토(12-18)**: 훅 안에서 `GetKeyState` 는 다른 프로그램이 앞일 때 낡은 값을 줌 → `GetAsyncKeyState`. 누르고 있으면 자동 반복 keydown 으로 창이 번갈아 튐 → 뗄 때까지 한 번만(반복·keyup 삼킴). 시험 5·6단계 추가.
+- **→ 노하우**: `KNOWHOW.md` §5 단축키 줄에 합침.
+- **관련 파일**: `chrome_profiles.py`, `side_bar.py`, `conftest.py`, `test_app_switch.py`, `SKILL.md`
+
 ### ISSUE-142: '작업' 탭에서 할 일 없는 계정에게 시키기 — 아무나·골라서, 없으면 미분류 계정을 준비해서 (2026-12-18, 선생님 "추후에 할일 별로 보기에서 우클릭해서 대기계정에게시키기-골라서 혹은 아무나 - 메뉴가 되고 그러면 같은 그룹의 할일 없는 계정에게 그 일을 시키면 좋겠다. 혹은 미분류된 계정에게 그그룹에 프로젝트 만들고 지침복붙해넣고 알맞은 커넥터 연결시키는 것까지 해서 자동화해서 시키는 것도 좋겠고")
 - **상태**: 🟡 1단계 코드(12-18 밤, 안티그래비티) — 선생님 실제 확인 · 2단계(미분류 준비)는 ISSUE-124 실제 실행 뒤
 - **지금**: 작업 탭 '❗ 안 잡음' 줄 우클릭 `맡기기…`(`assign_task_row`→`assign_item`→`AssignDialog`)는 그 그룹의 **열린** claude 창(`assign_windows`)에만 맡김. 닫혀 있거나 일이 끝나 쉬는 계정은 고를 수 없고, '누가 비었나'는 사람이 판단.
@@ -191,7 +207,7 @@
 - **안전**: 로그인된 프로필·이름이 겹치는 프로필은 지우지 않음, 확인 창에 시작용 이름이 보일 때만 '삭제'. 이메일·비밀번호는 출력하지 않음. 전화번호·본인 확인·비밀번호 틀림이면 그 번호만 멈춤.
 - **시험**: `test_new_profile.py`(계정 찾기·다음 폴더 번호·앱 ID) 5 passed, util-ai-delegate 35 passed.
 - **179(12-18, 총괄)**: 선생님 "262a179부터 크롬프로필 만드는 것 시험하며 만들면서 그걸로 해보는 것" — 막힌 것 둘: ① `google.env` 에 '학생179' 줄이 없음(계정은 학교에 있음, 선생님 "262a179부터 있잖아") → `account()` 가 다른 학생 줄이 모두 '<앞글자>N@<도메인>'·비밀번호 하나면 같은 꼴로 끝에 더하게(`school_pattern`·`add_like_others`, 꼴이 안 맞으면 안 더하고 멈춤, 값은 출력 안 함, 시험 2개). ② 번호 그림이 178까지 → 선생님이 만든 `chrome_profile_160_200_dark_bg.zip`(밝은 배경 묶음도 있음)에서 179~200 만 사진 폴더에 더함(160~178 은 쓰는 중이라 그대로). 첫 실행을 선생님이 PC 를 쓰는 중에 돌려 창이 앞으로 오며 방해 → 멈추고 시작용 창 닫음, 선생님 "지금 해봐 안쓸게" 뒤 다시 돌려 **한 번에 성공**(Profile 34, 로그인·사진·안티그래비티 Starter Quota, 시작용 Profile 33 지움, 약 5분). 남은 것: 창을 앞으로 안 가져오고 읽는 길(가려진 창 그리기) — 그때까지는 선생님이 안 쓰실 때만.
-- **179~198(12-18 저녁, 집 PC `pc`, 총괄)**: 선생님 "198번까지 만들 수 있는데 안티그래비티 시켜서 만들고 시작 설정" — 이 PC 엔 178까지만 있어(179 는 다른 PC 에서 만듦) 179~198 을 이 PC 에 만듦. 이 PC 엔 사진 폴더·번호 그림 묶음이 없어 기존 178 사진 꼴(색 바탕·흰 굵은 숫자, 256px)로 179~198 을 PowerShell System.Drawing 으로 그려 `다운로드\profile_numbers` 에 둠(179 는 계정 사진이 이미 있어 `--skip-photo`). 결과: **179~196·198 성공**(Profile 32~50, 사진·시작 페이지 claude.ai/new·안티그래비티 Starter Quota), **197 멈춤**(google.env 에 같은 꼴로 더한 비밀번호가 틀림 — 계정 비밀번호가 다른 듯, 잠김 막으려 다시 안 함). 고친 것 둘: ① 186 에서 `windows()` 가 창 목록을 읽는 사이 창이 닫혀 `COMError(-2147220991 '이벤트에서 가입자를 불러낼 수 없습니다')` 로 **전체 실행이 죽음** → 창마다 try 로 그 창만 건너뜀. ② 197 이 멈춘 뒤 시작용 창이 열린 채라 **198 이 남은 화면을 읽고 아무것도 안 누른 채 '비밀번호 틀림'으로 멈춤** → `make_one` 이 멈출 때 시작용 창을 닫음, 다시 돌리니 198 성공. 남은 것: 시작용 Profile 31('내 Chrome')을 매번 '못 지움'(179·186·198 모두) — 197 다시 할 때 쓰도록 둠.
+- **179~198(12-18 저녁, 집 PC `pc`, 총괄)**: 선생님 "198번까지 만들 수 있는데 안티그래비티 시켜서 만들고 시작 설정" — 이 PC 엔 178까지만 있어(179 는 다른 PC 에서 만듦) 179~198 을 이 PC 에 만듦. 이 PC 엔 사진 폴더·번호 그림 묶음이 없어 기존 178 사진 꼴(색 바탕·흰 굵은 숫자, 256px)로 179~198 을 PowerShell System.Drawing 으로 그려 `다운로드\profile_numbers` 에 둠(179 는 계정 사진이 이미 있어 `--skip-photo`). 결과: **179~196·198 성공**(Profile 32~50, 사진·시작 페이지 claude.ai/new·안티그래비티 Starter Quota), **197 멈춤**(google.env 에 같은 꼴로 더한 비밀번호가 틀림 — 계정 비밀번호가 다른 듯, 잠김 막으려 다시 안 함). 고친 것 둘: ① 186 에서 `windows()` 가 창 목록을 읽는 사이 창이 닫혀 `COMError(-2147220991 '이벤트에서 가입자를 불러낼 수 없습니다')` 로 **전체 실행이 죽음** → 창마다 try 로 그 창만 건너뜀. ② 197 이 멈춘 뒤 시작용 창이 열린 채라 **198 이 남은 화면을 읽고 아무것도 안 누른 채 '비밀번호 틀림'으로 멈춤** → `make_one` 이 멈출 때 시작용 창을 닫음, 다시 돌리니 198 성공. 남은 것: 시작용 Profile 31('내 Chrome')을 매번 '못 지움'(179·186·198 모두) — 197 다시 할 때 쓰도록 둠. — **12-18 밤 선생님: 197 은 안 씀**(비밀번호가 다른 계정) — 다시 만들지 말 것.
 - → 노하우: KNOWHOW §3 '새 프로필 만들기' 줄
 - **관련 파일**: `new_profile.py`, `test_new_profile.py`, `SKILL.md`, `../util-ai-delegate/delegate.py`, `../admin-google-profile-picture/SKILL.md`
 

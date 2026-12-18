@@ -540,3 +540,128 @@ def test_rank_accounts_and_pick_use_roles_topics_and_review_bonus(tmp_path, monk
     assert "B (옵시디언) — 경험 없음 · 역할 +3" in out
     assert "역할: 검토·합치기" in out
     assert "추천: B" in out
+
+
+def test_pick_suggests_knack_and_matching_skills_when_experienced_busy_or_paused(tmp_path, monkeypatch, capsys):
+    """ISSUE-053: 해 본 계정이 ✅ 가 아니면(🔄/⏸) 추천 줄에 '해 봤음' + 맞는 저장소 스킬 명령(최대 2개)/없음 안내, ✅ 면 기존과 같음."""
+    import json
+    from datetime import timedelta
+
+    repo = tmp_path / "repo"
+    for folder, name, desc in (
+        ("unit-test-html-builder", "unit-test-html-builder", "단원평가 HTML 만들기"),
+        ("survey-html", "survey-html", "설문 HTML 페이지"),
+        ("other-note", "other-note", "옵시디언 노트 정리"),
+    ):
+        d = repo / "skills" / folder
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {desc}\n---\n", encoding="utf-8")
+
+    cfg = {
+        "chat_history": {
+            "acct:167@x": {"1": {"title": "수행평가 HTML 단원평가 제작 아주 긴 제목이라 잘리는 대화", "project": "", "seen": "2026-12-01T10:00"}},
+        }
+    }
+    mgr_dir = tmp_path / "mgr"
+    mgr_dir.mkdir()
+    (mgr_dir / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(ho, "manager_shared_dir", lambda: mgr_dir)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path / "none")
+    monkeypatch.setattr(ho, "group_repo", lambda g, cfg=None: repo if g == "홈페이지" else pytest.fail(f"unexpected group {g}"))
+
+    # 1) 해 본 계정(167)이 🔄 일 하는 중 → 추천 168 + '해 봤음' + 맞는 스킬 최대 2개(점수 순)
+    state_busy = {"groups": [{"name": "홈페이지", "cards": [
+        card("167", "acct:167@x", hwnd=1, status="답하는 중"),
+        card("168", "acct:168@x"),
+    ]}]}
+    monkeypatch.setattr(fm, "call", lambda m, p: state_busy)
+    ho.cmd_pick(["HTML", "단원평가"])   # --group 없이 호출해도 추천 계정(168) 그룹으로 저장소 스킬 찾음
+    out_busy = capsys.readouterr().out
+    assert "추천: 168 →" in out_busy
+    short_title = fm.short("수행평가 HTML 단원평가 제작 아주 긴 제목이라 잘리는 대화", 28)
+    assert f"이 일은 167 이 해 봤음(대화 '{short_title}') — 지금 🔄 지금 답하는 중" in out_busy
+    idx1 = out_busy.index("python foreman.py drafts 168 --new --skill skills/unit-test-html-builder --subject \"…\"")
+    idx2 = out_busy.index("python foreman.py drafts 168 --new --skill skills/survey-html --subject \"…\"")
+    assert idx1 < idx2
+    assert "skills/other-note" not in out_busy
+
+    # 2) 해 본 계정(167)이 ⏸ 사용량 대기 + 맞는 스킬 없음 → 안내 줄
+    resume_at = (datetime.now() + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M")
+    (mgr_dir / "pauses.json").write_text(json.dumps({"acct:167@x": {"resume": resume_at}}), encoding="utf-8")
+    monkeypatch.setattr(fm, "call", lambda m, p: {"groups": [{"name": "홈페이지", "cards": [
+        card("167", "acct:167@x"),
+        card("168", "acct:168@x"),
+    ]}]})
+    ho.cmd_pick(["--group", "홈페이지", "수행평가"])
+    out_paused = capsys.readouterr().out
+    assert "추천: 168 →" in out_paused
+    assert "이 일은 167 이 해 봤음" in out_paused and "— 지금 ⏸" in out_paused
+    assert "맞는 저장소 스킬 없음 — 맡김 글에 '해 본 계정·대화 제목' 한 줄을 넣고, 끝나면 finish 가 요령을 스킬로 남기게" in out_paused
+
+    # 3) 해 본 계정(167)이 ✅ 맡길 수 있음 → 기존과 같음('해 봤음'·스킬 명령 없음)
+    (mgr_dir / "pauses.json").write_text("{}", encoding="utf-8")
+    ho.cmd_pick(["--group", "홈페이지", "HTML", "단원평가"])
+    out_free = capsys.readouterr().out
+    assert "추천: 167 →" in out_free
+    assert "이 일은 " not in out_free
+    assert "--skill " not in out_free
+
+
+def test_finish_skill_guidance_with_and_without_skill(tmp_path, monkeypatch, capsys):
+    """ISSUE-053: finish 끝 요령 안내 — 스킬로 맡긴 일이면 drafts 명령, 스킬 없이 맡긴 일이면 새 스킬 제안."""
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    monkeypatch.setattr(fm, "drafts_path", lambda: tmp_path / "drafts.md")
+    monkeypatch.setattr(ho, "group_repo", lambda g: tmp_path)
+    monkeypatch.setattr(ho, "git", lambda repo, *args, **kw: (
+        "git@gitlab.com-homepage:changsu423/homepage.git" if args[:2] == ("remote", "get-url")
+        else ("M\tapp.js\n" if args[:2] == ("diff", "--name-status") else "")
+    ))
+    monkeypatch.setattr(ho, "api_get", lambda k, p, rest: [{"id": 9, "status": "success"}])
+    monkeypatch.setattr(ho, "site_of", lambda g: "https://site.test")
+    monkeypatch.setattr(ho, "live_matches", lambda *a: [])
+    monkeypatch.setattr(ho, "record", lambda repo, tid, status, lines: "c123456")
+
+    # 1) drafts.md 에서 스킬 줄로 맡긴 일(T123, 167)
+    (tmp_path / "drafts.md").write_text(
+        "## 167\n- 프로필: P1\n- 대화: 새 채팅\n- 제목: T123 단원평가\n"
+        "- 스킬: skills/unit-test-html-builder-light\n- 까닭: 새 일\n- 승인: [x]\n"
+        "- 보냄: 12-18 10:00 — ✉\n\n```글\nT123 맡아 주세요.\n```\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ho, "get_mr", lambda k, p, i: {
+        "iid": 76, "state": "merged", "sha": "head1", "merge_sha": "m1",
+        "branch": "task/T123-html", "url": "u", "title": "[claude-web-167] T123 단원평가",
+    })
+    ho.cmd_finish(["홈페이지", "76"])
+    out1 = capsys.readouterr().out
+    assert 'python foreman.py drafts 167 --text "' in out1
+    assert "skills/unit-test-html-builder-light/SKILL.md" in out1
+
+    # 2) sent.log 에서 send 가 붙인 SKILL.md 문구로 맡긴 일(T124, 168)
+    (tmp_path / "drafts.md").write_text("", encoding="utf-8")
+    (tmp_path / "sent.log").write_text(
+        "[2026-12-18 10:00] 168 새 채팅\n"
+        "먼저 저장소의 `skills/survey-html/SKILL.md` 를 읽고 그 안내대로 시작해 주세요.\n\nT124 설문\n→ ✉ 보냄\n\n"
+        "[2026-12-17 09:00] 169 새 채팅\n"
+        "먼저 저장소의 `skills/old-skill/SKILL.md` 를 읽고 그 안내대로 시작해 주세요.\n\nT100 옛 일\n→ ✉ 보냄\n\n"
+        "[2026-12-18 11:00] 169 새 채팅\nT125 스킬 없이 맡김\n→ ✉ 보냄\n\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ho, "get_mr", lambda k, p, i: {
+        "iid": 77, "state": "merged", "sha": "head2", "merge_sha": "m2",
+        "branch": "task/T124-survey", "url": "u", "title": "[claude-web-168] T124 설문",
+    })
+    ho.cmd_finish(["홈페이지", "77"])
+    out2 = capsys.readouterr().out
+    assert 'python foreman.py drafts 168 --text "' in out2
+    assert "skills/survey-html/SKILL.md" in out2
+
+    # 3) 스킬 없이 맡긴 일(T125, 169 — 169 에게 옛 T100 스킬이 있었더라도 T125 는 스킬 없음)
+    monkeypatch.setattr(ho, "get_mr", lambda k, p, i: {
+        "iid": 78, "state": "merged", "sha": "head3", "merge_sha": "m3",
+        "branch": "task/T125-other", "url": "u", "title": "[claude-web-169] T125 기타",
+    })
+    ho.cmd_finish(["홈페이지", "78"])
+    out3 = capsys.readouterr().out
+    assert "이 일 요령을 `skills/<새 이름>/SKILL.md` 로 만들어 달라고 할지 — 같은 종류 일이 또 오면" in out3
+    assert "skills/old-skill" not in out3

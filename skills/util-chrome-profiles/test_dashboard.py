@@ -165,6 +165,17 @@ def test_new_chat_action_needs_window_and_text(server):
     assert server.actions.get_nowait()["project"] == "보고서 작성"
 
 
+def test_pin_group_project_action_needs_sid_and_title(server):
+    path = f"/api/action?t={server.token}"
+    headers = {"Content-Type": "application/json"}
+    post = lambda data: _request(server, "POST", path, json.dumps(data, ensure_ascii=False).encode(), headers)[0]
+    assert post({"action": "pin_group_project", "sid": "account"}) == 400
+    assert server.actions.empty()
+    assert post({"action": "pin_group_project", "sid": "account", "title": " 깃허브  작업 "}) == 200
+    assert server.actions.get_nowait() == {"action": "pin_group_project", "key": "", "hwnd": 0,
+                                           "sid": "account", "title": "깃허브 작업"}
+
+
 def test_watch_actions_need_claude_chat_url(server):
     """ISSUE-067: 우클릭 메뉴 — 자동감시·북마크·대화 열기는 claude.ai 대화 주소만."""
     post = lambda body: _request(server, "POST", f"/api/action?t={server.token}", body=json.dumps(body),  # noqa: E731

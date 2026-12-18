@@ -1769,21 +1769,55 @@ def extract_project_id(url: str | None) -> str | None:
     return m.group(1) if m else None
 
 
+def clean_project_title(title: str) -> str:
+    """창 제목·저장 목록에서 Claude 꼬리와 페이지 잔여 문구를 걷어낸다."""
+    title = re.sub(r"\s*[-—]\s*Claude.*$", "", str(title or ""), flags=re.IGNORECASE).strip()
+    if title.casefold() in {"페이지를 찾을 수 없습니다", "프로젝트", "claude", "새 탭"}:
+        return ""
+    return title
+
+
+def _project_name_key(title: str) -> str:
+    return "".join(clean_project_title(title).split()).casefold()
+
+
+def choose_project(candidates: list[tuple[str, str]], name: str) -> tuple[tuple[str, str] | None, str]:
+    """후보 (이름, 값)을 정확한 이름 우선으로 고른다. 같은 값은 한 프로젝트로 센다."""
+    unique: list[tuple[str, str]] = []
+    seen_values = set()
+    for title, value in candidates:
+        title, value = clean_project_title(title), str(value or "")
+        if not title or not value or value in seen_values:
+            continue
+        seen_values.add(value)
+        unique.append((title, value))
+    want = _project_name_key(name)
+    if not want:
+        if len(unique) == 1:
+            return unique[0], ""
+        if len(unique) > 1:
+            return None, "프로젝트 이름이 비어 있고 프로젝트가 여럿: " + ", ".join(x[0] for x in unique)
+        return None, "못 찾음 (프로젝트 이름이 비어 있음)"
+    exact = [candidate for candidate in unique if _project_name_key(candidate[0]) == want]
+    if len(exact) == 1:
+        return exact[0], ""
+    matches = exact or [candidate for candidate in unique if want in _project_name_key(candidate[0])]
+    if len(matches) == 1:
+        return matches[0], ""
+    if len(matches) > 1:
+        return None, "프로젝트가 여럿 맞음: " + ", ".join(x[0] for x in matches) + " — 그룹 프로젝트를 정해 주세요"
+    return None, f"못 찾음: {name.strip()}"
+
+
+def find_saved_project(saved_map: dict[str, str] | None, name: str = "") -> tuple[tuple[str, str] | None, str]:
+    """저장된 {프로젝트 이름: uuid}에서 고른 결과와 실패 까닭을 돌려준다."""
+    return choose_project(list((saved_map or {}).items()), name)
+
+
 def find_saved_project_id(saved_map: dict[str, str] | None, name: str = "") -> tuple[str, str] | None:
     """저장된 {프로젝트 이름: uuid} 에서 name 에 맞는 (이름, uuid) 를 찾는다."""
-    if not saved_map:
-        return None
-    want = name.strip()
-    if want:
-        if want in saved_map:
-            return want, saved_map[want]
-        compact = "".join(want.split()).lower()
-        for title, pid in saved_map.items():
-            if compact in "".join(title.split()).lower():
-                return title, pid
-        return None
-    title, pid = next(iter(saved_map.items()))
-    return title, pid
+    result, _why = find_saved_project(saved_map, name)
+    return result
 
 
 def page_url(hwnd: int) -> str | None:
@@ -1960,9 +1994,8 @@ def dismiss_popups(hwnd: int) -> list[str]:
     return [c.Name or "이름 없는 팝업" for c in popups()]
 
 
-def pick_project(hwnd: int, name: str = "", wait: float = 15.0):
-    """claude.ai/projects 목록에서 프로젝트 하나: name 이 있으면 이름에 그 낱말이 든 것, 없으면 맨 위.
-    (주소, 이름) 또는 None. 왼쪽 사이드바보다 가운데 목록을 먼저 본다."""
+def pick_project(hwnd: int, name: str = "", wait: float = 15.0, *, with_reason: bool = False):
+    """claude.ai/projects 목록에서 정확한 이름 우선으로 고른다. 왼쪽 사이드바보다 가운데 목록을 먼저 본다."""
     auto, client = _uia()
     left, _, right, _ = win32gui.GetWindowRect(hwnd)
     end = time.time() + wait
@@ -1980,17 +2013,21 @@ def pick_project(hwnd: int, name: str = "", wait: float = 15.0):
                 continue
             if "/project/" not in value:
                 continue
-            if name and _squash(name) not in _squash(control.Name or ""):   # '깃랩 관리' = '깃랩관리'
-                continue
             rect = control.BoundingRectangle
             in_sidebar = rect.left < left + (right - left) * 0.2
             links.append(((in_sidebar, rect.top, rect.left), value, control.Name or ""))
         if links:
-            _, value, title = min(links, key=lambda x: x[0])
-            return (value if "://" in value else "https://" + value.lstrip("/")), title
+            links.sort(key=lambda x: x[0])
+            selected, why = choose_project([(title, value) for _, value, title in links], name)
+            if selected:
+                title, value = selected
+                url = value if "://" in value else "https://" + value.lstrip("/")
+                return (url, title) if not with_reason else ((url, title), "")
+            return (None, why) if with_reason else None
         dismiss_popups(hwnd)
         time.sleep(0.5)
-    return None
+    why = f"목록에서 프로젝트를 못 찾음{f' (이름: {name})' if name else ''}"
+    return (None, why) if with_reason else None
 
 
 def collect_project_links(hwnd: int) -> list[tuple[str, str]]:
@@ -6262,6 +6299,8 @@ class Manager(QMainWindow):
         self.code_timer = QTimer(self)   # 켠 뒤 코드가 바뀌었는지 1분마다(ISSUE-075)
         self.code_timer.timeout.connect(lambda: self.timed("code_check", self.check_code_update))
         self.code_timer.start(60_000)
+        if self.clean_saved_project_titles():
+            self.save()
         if self.startup_claude_box.isChecked() and "--restarted" not in sys.argv:   # 새 판으로 다시 켠 것이면 안 엶
             QTimer.singleShot(3500, self.open_startup_claude_profiles)
 
@@ -6672,7 +6711,7 @@ class Manager(QMainWindow):
                 f"{new_sid} 계정으로 연결했습니다." if new_sid != own_sid else "계정 연결을 풀었습니다.", 10000)
 
     # ───── 다른 PC 계정 행(이 PC에 없음)의 Claude 이메일 정하기·지우기 (ISSUE-043) ─────
-    SID_STORES = ("pause_done", "project_ids", "last_chat_urls", "returned_pauses", "tags", "worker_names",
+    SID_STORES = ("pause_done", "project_ids", "group_project", "last_chat_urls", "returned_pauses", "tags", "worker_names",
                   "account_chat_lists", "closed_states", "chat_history", "watches", "work_status")
     SID_LISTS = ("returned_handled", "claude_sids", "claude_excluded")
 
@@ -6921,7 +6960,7 @@ class Manager(QMainWindow):
             # group_repos: {그룹: 저장소 경로(이름만 적으면 my-skills 옆 폴더)} / group_checklists: {그룹: [맡김표 항목]} (ISSUE-046)
             # account_links: {브라우저 로그인 sid: Claude 계정 이메일} — 모든 PC 공통(ISSUE-043)
             # closed_states: {sid: 일시 중지로 닫을 때 상태(ISSUE-039)} / start_url·aliases: 시작 주소·기타 창 이름 / work: 작업 시간 {프로필 키 또는 "group:이름": {...}}
-            # pause_done: 이미 알린 일시 중지 줄 / project_ids: {sid: {프로젝트이름: uuid}} / tags: {sid: [태그]}
+            # pause_done: 이미 알린 일시 중지 줄 / project_ids: {sid: {프로젝트이름: uuid}} / group_project: {sid: {group,id,title}} / tags: {sid: [태그]}
             # worker_names: {sid: "claude-web-163"} / memo_accounts: {"memo:1": "이메일/메모"}
             # account_chat_lists: {sid: [...]} / profile_options: 계정별 미지원 서비스·모든 탭 보존
             if not isinstance(self.cfg.get(name), dict):
@@ -8027,9 +8066,9 @@ class Manager(QMainWindow):
         for key in folders:
             if self.is_memo(key) or key not in self.profile_info:
                 continue
-            saved = find_saved_project_id(self.cfg.get("project_ids", {}).get(self.sid(key), {}))
+            saved, why = self.default_project_of(key)
             if not saved:
-                skipped.append(f"{self.profiles.get(key, key)} (저장 프로젝트 없음)")
+                skipped.append(f"{self.profiles.get(key, key)} ({why})")
                 continue
             title, pid = saved
             plans.append((key, title, pid))
@@ -8092,14 +8131,22 @@ class Manager(QMainWindow):
         if not launch:
             self.enter_project_chat("top", targets=ready, project_name="", allow_foreground_targets=True)
             return
-        self.project_start_keys = launch
         self.project_start_opts = {"close": False, "need": "claude.ai", "extra": ready, "delay": 6000,
                                    "title": "열고 최근 대화로"}
         self.project_start_existing_hwnds = set(self.windows)
+        launch_ready = []
         for key in launch:
-            saved = find_saved_project_id(self.cfg.get("project_ids", {}).get(self.sid(key), {}))
+            saved, why = self.default_project_of(key)
+            if not saved and ("여럿" in why or "여러" in why):
+                automation_log("열고 최근 대화로 건너뜀", [f"{self.profiles.get(key, key)} — {why}"])
+                continue
+            launch_ready.append(key)
             self.launch_queue.append((key, f"https://claude.ai/project/{saved[1]}" if saved else DEFAULT_GOTO_URL, True))
-        self.statusBar().showMessage(f"프로필 {len(launch)}개를 여는 중… 준비되면 최근 대화로 들어갑니다.", 15000)
+        self.project_start_keys = launch_ready
+        if not launch_ready:
+            self.finish_project_start_mode([], close=False, need="claude.ai", extra=ready, title="열고 최근 대화로")
+            return
+        self.statusBar().showMessage(f"프로필 {len(launch_ready)}개를 여는 중… 준비되면 최근 대화로 들어갑니다.", 15000)
         self.launch_next()
 
     # ───── Chrome 비정상 종료 뒤 '페이지를 복원하시겠습니까?' → 복구 자동 누르기 (ISSUE-047) ─────
@@ -8189,9 +8236,12 @@ class Manager(QMainWindow):
             restored = [h for h in new if h not in bubbles and self.windows[h].get("restored_at")]
             if restored and key not in reopened and attempt >= 3:   # 복구했는데 Claude 탭이 없음 → 주소를 새 탭으로
                 reopened.add(key)
-                saved = find_saved_project_id(self.cfg.get("project_ids", {}).get(self.sid(key), {}))
-                self.launch_queue.append((key, f"https://claude.ai/project/{saved[1]}" if saved else DEFAULT_GOTO_URL, False))
-                self.launch_next()
+                saved, why = self.default_project_of(key)
+                if not saved and ("여럿" in why or "여러" in why):
+                    automation_log("복구 뒤 프로젝트 열기 건너뜀", [f"{self.profiles.get(key, key)} — {why}"])
+                else:
+                    self.launch_queue.append((key, f"https://claude.ai/project/{saved[1]}" if saved else DEFAULT_GOTO_URL, False))
+                    self.launch_next()
         if waiting and attempt < (25 if any(self.windows.get(h, {}).get("key") in waiting for h in bubbles) or reopened else 15):
             QTimer.singleShot(2000, lambda: self.finish_project_start_mode(
                 keys, attempt + 1, close=close, need=need, extra=extra, title=title))
@@ -10353,7 +10403,21 @@ class Manager(QMainWindow):
                 QTimer.singleShot(0, lambda h=hwnd, c=req["cmd"]: self.run_command_from_dashboard(h, c))
             elif action == "new_chat" and hwnd in self.windows and req.get("text"):   # 작업반장 — 새 대화로 맡기기(ISSUE-094)
                 group = self.group_of_key(self.windows[hwnd]["key"]) or ""
-                project = req.get("project") or self.assign_project_of(hwnd, group)   # 지정한 프로젝트(ISSUE-110), 없으면 그 계정이 일하던 프로젝트(ISSUE-095)
+                project = req.get("project")
+                explicit_ambiguous = False
+                sid = self.sid(self.windows[hwnd]["key"])
+                why = ""
+                if project:   # 총괄이 지정한 프로젝트가 그룹 고정보다 먼저(ISSUE-110 '보고서 작성')
+                    _picked, why = find_saved_project(
+                        self.cfg.get("project_ids", {}).get(sid, {}), project)
+                    explicit_ambiguous = not _picked and ("여럿" in why or "여러" in why)
+                else:
+                    project, why = self.assign_project_of(hwnd, group)
+                if explicit_ambiguous or not project:
+                    note = f"📌 새 대화 건너뜀 — {why}"
+                    self.dashboard_note(hwnd, note)
+                    automation_log("새 대화 건너뜀", [f"{self.label(hwnd)} — {why}"])
+                    continue
                 title = req.get("title") or " ".join(req["text"].split())[:40]
                 self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 새 대화로 맡기기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작",
                                     done=False)
@@ -10400,6 +10464,21 @@ class Manager(QMainWindow):
                     self._dashboard_at = 0.0
                 else:
                     self.dashboard_note(0, f"move_group: 프로필을 찾지 못했습니다 ({key})")
+            elif action == "pin_group_project" and req.get("sid") and req.get("title"):
+                sid = req["sid"]
+                key = self.key_of_sid.get(sid)
+                group = self.group_of(key) if key else None
+                projects = self.cfg.get("project_ids", {}).get(sid, {})
+                picked, why = find_saved_project(projects, req["title"])
+                if not key or not group:
+                    note = f"그룹 프로젝트 고정 실패 — 계정의 현재 그룹을 찾지 못함 ({sid})"
+                elif not picked:
+                    note = f"그룹 프로젝트 고정 실패 — {why}"
+                else:
+                    self.pin_group_project(sid, group, picked[0], picked[1])
+                    note = f"📌 {self.profiles.get(key, key)} / {group}: '{picked[0]}' 프로젝트 고정"
+                automation_log("현황판 그룹 프로젝트 고정", [note])
+                self.dashboard_note(0, note)
 
     def dashboard_note(self, hwnd: int, text: str, done: bool = True) -> None:
         """현황판 단추 처리 결과를 남긴다(최근 20개, 메모리에만). 트레이 알림을 못 보는 Claude Code 도 state 로 확인."""
@@ -10682,29 +10761,46 @@ class Manager(QMainWindow):
             self.save()
         self.run_assign(hwnd, group, item_key, title, message, send)
 
-    def assign_project_of(self, hwnd: int, group: str) -> str:
-        """작업반장 new_chat 이 갈 프로젝트: 그룹 프로젝트 이름이 그 계정에 없으면 그 계정이 일하던 프로젝트(ISSUE-095)."""
-        pname = self.cfg.get("group_prompts", {}).get(group, {}).get("project_name", "")
+    def assign_project_of(self, hwnd: int, group: str) -> tuple[str | None, str]:
+        """new_chat 대상: 그룹 고정 → 그룹 이름 → 유일한 저장 프로젝트. 모호하면 이유를 돌려준다."""
         st = self.windows.get(hwnd)
         if not st:
-            return pname
+            return None, "창 프로필을 찾지 못함"
         sid = self.sid(st["key"])
+        pinned = self.group_project_of(sid, group)
+        if pinned:
+            return pinned[1], ""
+        name = clean_project_title(self.cfg.get("group_prompts", {}).get(group, {}).get("project_name", ""))
+        saved_map = self.cfg.get("project_ids", {}).get(sid, {})
+        saved, why = find_saved_project(saved_map, name)
+        if saved:
+            return saved[0], ""
+        if "여럿" in why or "여러" in why:
+            return None, why
+        # 그룹 이름이 그 계정에 없으면 그 계정이 일하던 프로젝트(ISSUE-095)
         return chat_watch.work_project(self.cfg.get("chat_history", {}).get(sid), self.cfg.get("last_chat_urls", {}).get(sid),
-                                       pname, list(self.cfg.get("project_ids", {}).get(sid, {})))
+                                       name, list(saved_map)) or name, ""
 
     def run_assign(self, hwnd: int, group: str, item_key: str, title: str, message: str, send: bool,
                    project: str | None = None, files: list[str] | None = None) -> None:
         """그 창을 그룹 프로젝트 페이지로 → 입력칸에 첫 메시지(send 면 보냄). 대화 주소가 생기면 check_pending_assign 이 이름을 바꾼다.
         project 를 주면 그룹 프로젝트 이름 대신 그 프로젝트로(작업반장 new_chat, ISSUE-095)."""
         label = self.label(hwnd)
-        pname = project if project is not None else self.cfg.get("group_prompts", {}).get(group, {}).get("project_name", "")
+        if project is not None:
+            pname = clean_project_title(project)
+        else:
+            pname, project_why = self.assign_project_of(hwnd, group)
+            if pname is None:
+                self.dashboard_note(hwnd, f"새 대화 건너뜀 — {project_why}")
+                automation_log("새 대화 건너뜀", [f"{self.label(hwnd)} — {project_why}"])
+                return
         before = self.windows[hwnd].get("chat_url") or ""   # 맡기기 전에 보던 대화 — 새 대화로 잘못 잡지 않게
         old_clip = get_clipboard()
         progress = self.progress(f"{label}: 새 대화 열고 첫 메시지 넣는 중…", 1)
         why = ""
         try:
             self.pump(progress, 0)
-            url, why = self.reach_project(hwnd, pname, {}, force_list=not bool(pname))
+            url, why = self.reach_project(hwnd, pname, {}, force_list=not bool(pname), group=group)
             if not url and "글은 안 넣음" not in why:   # 입력칸 전에 멈춤 — 작업반장이 같은 초안을 다시 보낼 수 있게(ISSUE-108)
                 why += " · 글은 안 넣음"
             if url:
@@ -11012,7 +11108,8 @@ class Manager(QMainWindow):
                     break
                 label = self.label(hwnd)
                 try:
-                    url, why = self.reach_project(hwnd, "", moved)
+                    group = self.group_of(self.windows[hwnd]["key"]) or UNGROUPED
+                    url, why = self.reach_project(hwnd, "", moved, group=group)
                     if not url:
                         failed.append(f"{label} — {why}")
                         continue
@@ -13010,6 +13107,8 @@ class Manager(QMainWindow):
                     move_sub.addAction(gname, lambda ks=selected_keys, gn=gname: self.move_profiles_to_group(ks, gn))
         elif item.data(0, ROLE):
             key = item.data(0, ROLE)
+            if key in self.profile_info and not self.is_memo(key):
+                menu.addAction("그룹 프로젝트 정하기…", lambda k=key: self.choose_group_project(k))
             hwnds = [h for h in sorted(self.windows, key=self.sort_key) if self.windows[h]["key"] == key]
             menu.addSeparator()
             if self.is_memo(key):
@@ -14300,7 +14399,8 @@ class Manager(QMainWindow):
                     break
                 label = self.label(hwnd)
                 try:
-                    url, why = self.reach_project(hwnd, name, {})
+                    group = self.group_of(self.windows[hwnd]["key"]) or UNGROUPED
+                    url, why = self.reach_project(hwnd, name, {}, group=group)
                     if not url:
                         failed.append(f"{label} — {why}")
                         continue
@@ -14501,7 +14601,8 @@ class Manager(QMainWindow):
                             failed.append(f"{label} — 입력칸에 못 넣음")
                         continue
                     pname = project_of[hwnd]
-                    url, why = self.reach_project(hwnd, pname, {}, force_list=not bool(pname))
+                    group = self.group_of(self.windows[hwnd]["key"]) or UNGROUPED
+                    url, why = self.reach_project(hwnd, pname, {}, force_list=not bool(pname), group=group)
                     if not url:
                         failed.append(f"{label} — {why}")
                         continue
@@ -14957,9 +15058,117 @@ class Manager(QMainWindow):
         if changed:
             self.save()
 
+    def clean_saved_project_titles(self) -> bool:
+        """계정별 저장 프로젝트 이름에서 찌꺼기를 정리한다. 값은 ID로 비교한다."""
+        changed = False
+        for sid, projects in (self.cfg.get("project_ids") or {}).items():
+            if not isinstance(projects, dict):
+                continue
+            for old_title, pid in list(projects.items()):
+                title = clean_project_title(old_title)
+                if title == old_title:
+                    continue
+                if not title:
+                    projects.pop(old_title, None)
+                    changed = True
+                elif title in projects:
+                    if projects[title] == pid:
+                        projects.pop(old_title, None)
+                        changed = True
+                else:
+                    projects[title] = projects.pop(old_title)
+                    changed = True
+        return changed
+
+    def group_project_of(self, key_or_sid: str, group: str) -> tuple[str, str] | None:
+        """계정의 현재 그룹과 일치하는 그룹 고정 프로젝트를 돌려준다."""
+        sid = self.sid(key_or_sid) if key_or_sid in self.profile_info else key_or_sid
+        record = (self.cfg.get("group_project") or {}).get(sid)
+        if not isinstance(record, dict) or record.get("group") != group:
+            return None
+        pid, title = str(record.get("id") or ""), clean_project_title(record.get("title") or "")
+        return (pid, title) if pid and title else None
+
+    def default_project_of(self, key: str) -> tuple[tuple[str, str] | None, str]:
+        """시작 때도 그룹 고정 프로젝트를 먼저, 없으면 저장 목록의 유일한 프로젝트를 쓴다."""
+        sid = self.sid(key)
+        group = self.group_of(key) or UNGROUPED
+        pinned = self.group_project_of(sid, group)
+        if pinned:
+            return (pinned[1], pinned[0]), ""
+        saved_map = self.cfg.get("project_ids", {}).get(sid, {})
+        result, why = find_saved_project(saved_map, "")
+        if result or not ("여럿" in why or "여러" in why):
+            return result, why
+        # 여는 것만 하는 길이라 건너뛰지 않고 그룹 이름 → 그 계정이 일하던 프로젝트 순으로(ISSUE-095·147)
+        name = clean_project_title(self.cfg.get("group_prompts", {}).get(group, {}).get("project_name", ""))
+        for candidate in (name, chat_watch.work_project(self.cfg.get("chat_history", {}).get(sid),
+                                                       self.cfg.get("last_chat_urls", {}).get(sid), "",
+                                                       list(saved_map))):
+            if candidate:
+                found, _ = find_saved_project(saved_map, candidate)
+                if found:
+                    return found, ""
+        return None, why
+
+    def pin_for(self, sid: str, group: str | None, name: str = "") -> tuple[str, str] | None:
+        """그룹 고정 프로젝트를 쓸지: 이름이 없거나, 그룹 프로젝트 이름·고정 이름과 같을 때만.
+        다른 이름을 직접 주면(총괄 지정·선생님 입력) 그 이름이 먼저."""
+        pinned = self.group_project_of(sid, group) if sid and group else None
+        if not pinned:
+            return None
+        want = _project_name_key(name)
+        if not want:
+            return pinned
+        group_name = (self.cfg.get("group_prompts", {}).get(group, {}) or {}).get("project_name", "")
+        return pinned if want in (_project_name_key(group_name), _project_name_key(pinned[1])) else None
+
+    def pin_group_project(self, key_or_sid: str, group: str, title: str, project_id: str) -> bool:
+        sid = self.sid(key_or_sid) if key_or_sid in self.profile_info else key_or_sid
+        title = clean_project_title(title)
+        project_id = str(project_id or "")
+        if not sid or not group or not title or not project_id:
+            return False
+        record = {"group": group, "id": project_id, "title": title}
+        store = self.cfg.setdefault("group_project", {})
+        if store.get(sid) == record:
+            return False
+        store[sid] = record
+        self.save()
+        return True
+
+    def choose_group_project(self, key: str) -> None:
+        sid = self.sid(key)
+        group = self.group_of(key) or ""
+        projects = self.cfg.get("project_ids", {}).get(sid, {})
+        choices = []
+        for title, pid in projects.items() if isinstance(projects, dict) else []:
+            clean = clean_project_title(title)
+            if clean and pid and clean not in choices:
+                choices.append(clean)
+        if not group:
+            QMessageBox.information(self, "그룹 프로젝트", "이 프로필의 그룹을 먼저 정해 주세요.")
+            return
+        current = self.group_project_of(sid, group)
+        if current and current[1] in choices:
+            choices.remove(current[1])
+            choices.insert(0, current[1])
+        if not choices:
+            QMessageBox.information(self, "그룹 프로젝트", "저장된 프로젝트가 없습니다.")
+            return
+        title, ok = QInputDialog.getItem(self, "그룹 프로젝트 정하기", f"{group} 그룹 프로젝트:", choices, 0, False)
+        if not ok:
+            return
+        picked, why = find_saved_project(projects, title)
+        if not picked:
+            QMessageBox.information(self, "그룹 프로젝트", why)
+            return
+        self.pin_group_project(sid, group, picked[0], picked[1])
+        self.statusBar().showMessage(f"{self.profiles.get(key, key)} — {group}: '{picked[0]}' 프로젝트 고정", 10000)
+
     def save_project_id(self, key: str, title: str, url_or_id: str) -> None:
         pid = extract_project_id(url_or_id) or (url_or_id if re.fullmatch(r"[A-Za-z0-9-]+", url_or_id or "") else None)
-        title = (title or "").strip()
+        title = clean_project_title(title)
         if not pid or not title:
             return
         sid = self.sid(key)
@@ -14982,11 +15191,12 @@ class Manager(QMainWindow):
         url = page_url(hwnd) or ""
         pid = extract_project_id(url)
         if pid:
-            title = re.sub(r"\s*[-—]\s*Claude.*$", "", win_title(hwnd)).strip()
+            title = win_title(hwnd)
             for suffix in (" - Chrome", " - Microsoft​ Edge", " - Microsoft Edge"):
                 if title.endswith(suffix):
                     title = title[:-len(suffix)].strip()
-            if title and title.lower() != "claude":
+            title = clean_project_title(title)
+            if title:
                 store = self.cfg.setdefault("project_ids", {}).setdefault(sid, {})
                 if store.get(title) != pid:
                     store[title] = pid
@@ -14994,8 +15204,23 @@ class Manager(QMainWindow):
         if changed:
             self.save()
 
-    def reach_project(self, hwnd: int, name: str, moved: dict, force_list: bool = False) -> tuple[str | None, str]:
-        """창이 claude.ai 프로젝트 페이지에 있게 한다(기억한 프로젝트 ID 가 있으면 직행, 아니면 목록에서 골라 들어감)."""
+    def project_title_for_url(self, hwnd: int, url: str) -> str:
+        pid = extract_project_id(url)
+        st = self.windows.get(hwnd)
+        sid = self.sid(st["key"]) if st else ""
+        projects = self.cfg.get("project_ids", {}).get(sid, {})
+        for title, saved_id in projects.items() if isinstance(projects, dict) else []:
+            if saved_id == pid:
+                return clean_project_title(title)
+        group = self.group_of(st["key"]) if st else None
+        pinned = self.group_project_of(sid, group) if sid and group else None
+        if pinned and pinned[0] == pid:
+            return pinned[1]
+        return clean_project_title(win_title(hwnd))
+
+    def reach_project(self, hwnd: int, name: str, moved: dict, force_list: bool = False,
+                      group: str | None = None) -> tuple[str | None, str]:
+        """그룹 고정 → 저장 이름 → 프로젝트 목록 순서로 모호하지 않은 프로젝트에 들어간다."""
         self.settle_restore(hwnd)   # 비정상 종료 뒤 '새 탭 + 복원 작은 창' — 먼저 복구(ISSUE-108)
         url = page_url(hwnd) or ""
         if "claude.ai" not in url and not is_blank_page(url):
@@ -15029,36 +15254,43 @@ class Manager(QMainWindow):
         left = dismiss_popups(hwnd)
         if left:
             return None, f"팝업이 떠 있어 못 함: {', '.join(left)[:40]}"
-        if "claude.ai/project/" in url and not name and not force_list:
-            return url, ""
         st = self.windows.get(hwnd)
         sid = self.sid(st["key"]) if st else ""
         saved_map = self.cfg.get("project_ids", {}).get(sid, {}) if sid else {}
-        if saved_map and (name or not force_list):
-            saved = find_saved_project_id(saved_map, name)
-            if saved:
-                saved_title, saved_pid = saved
-                direct_url = f"https://claude.ai/project/{saved_pid}"
-                if f"/project/{saved_pid}" in url and _by_name(hwnd, INSTR_EDIT_BUTTON, "ButtonControl"):
-                    return url, ""   # 이미 목표 프로젝트 페이지에 있으면 주소 입력·새로고침 생략
-                record = moved.setdefault(hwnd, [url, 0])
-                sent: list = []
-                ok = navigate(hwnd, direct_url, sent=sent,
-                              ready=lambda: _by_name(hwnd, INSTR_EDIT_BUTTON, "ButtonControl"))
-                record[1] += len(sent)
-                if ok and not dismiss_popups(hwnd):
-                    return page_url(hwnd) or direct_url, ""
-                saved_map.pop(saved_title, None)  # 직행 실패 시 무효 ID 정리 후 목록으로 폴백
-                self.save()
+        fixed = self.pin_for(sid, group, name)
+        wanted = clean_project_title(name)
+        selected = (fixed[1], fixed[0]) if fixed else None
+        if not selected and not wanted and "claude.ai/project/" in url and not force_list:
+            return url, ""   # 이름 없는 요청은 고정이 없을 때 현재 프로젝트 페이지를 유지
+        if not selected and saved_map and (wanted or not force_list):
+            selected, why = find_saved_project(saved_map, wanted)
+            if not selected and ("여럿" in why or "여러" in why):
+                return None, why
+        if selected:
+            saved_title, saved_pid = selected
+            direct_url = f"https://claude.ai/project/{saved_pid}"
+            if f"/project/{saved_pid}" in url and _by_name(hwnd, INSTR_EDIT_BUTTON, "ButtonControl"):
+                return url, ""
+            record = moved.setdefault(hwnd, [url, 0])
+            sent: list = []
+            ok = navigate(hwnd, direct_url, sent=sent,
+                          ready=lambda: _by_name(hwnd, INSTR_EDIT_BUTTON, "ButtonControl"))
+            record[1] += len(sent)
+            if ok and not dismiss_popups(hwnd):
+                return page_url(hwnd) or direct_url, ""
+            if fixed:
+                return None, f"고정한 '{saved_title}' 프로젝트로 못 감"
+            saved_map.pop(saved_title, None)  # 무효 ID만 정리하고 목록에서 다시 고른다
+            self.save()
         record = moved.setdefault(hwnd, [url, 0])
         sent: list = []
         ok = navigate(hwnd, PROJECTS_URL, sent=sent)
         record[1] += len(sent)
         if not ok:
             return None, "프로젝트 목록으로 못 감"
-        target = pick_project(hwnd, name)
+        target, why = pick_project(hwnd, wanted, with_reason=True)
         if not target:
-            return None, f"목록에서 프로젝트를 못 찾음{f' (이름: {name})' if name else ''}"
+            return None, why
         project_url, title = target
         if st:
             self.save_project_id(st["key"], title, project_url)
@@ -15085,10 +15317,12 @@ class Manager(QMainWindow):
                     return
                 label = self.label(hwnd)
                 try:
-                    url, why = self.reach_project(hwnd, project_for(hwnd), moved)
+                    group = self.group_of(self.windows[hwnd]["key"]) or UNGROUPED
+                    url, why = self.reach_project(hwnd, project_for(hwnd), moved, group=group)
                     if not url:
                         skipped.append(f"{label} — {why}")
                         continue
+                    project_title = self.project_title_for_url(hwnd, url)
                     field = open_instructions(hwnd)
                     if not field:
                         skipped.append(f"{label} — '지침 편집'을 못 엶")
@@ -15104,19 +15338,30 @@ class Manager(QMainWindow):
                 if only_bracket and not first.startswith("["):
                     skipped.append(f"{label} — 첫 줄이 [ 로 시작하지 않음: {first[:30]}")
                     continue
+                current_body = current.replace("\r\n", "\n").split("\n", 1)[1] if "\n" in current else ""
+                group_prompts = self.cfg.get("group_prompts", {})
+                own_lines = (group_prompts.get(group, {}).get("instructions") or "").replace("\r\n", "\n").split("\n", 1)
+                own_body = own_lines[1] if len(own_lines) > 1 else ""
+                wrong_group = next((other for other, prompt in group_prompts.items()
+                                    if other != group and isinstance(prompt, dict)
+                                    and same_text(current_body, (prompt.get("instructions") or "").replace("\r\n", "\n").split("\n", 1)[-1])
+                                    and not same_text(current_body, own_body)), None)
+                if wrong_group:
+                    skipped.append(f"{label} — ⚠ 다른 그룹({wrong_group}) 지침이 들어 있는 프로젝트 — 그룹 프로젝트를 확인하세요")
+                    continue
                 new = compose_instructions(current, body_for(hwnd), keep)
                 if same_text(new, current):
                     skipped.append(f"{label} — 이미 같은 지침")
                     continue
-                plans.append((hwnd, label, current, new, url))
+                plans.append((hwnd, label, current, new, url, project_title))
         finally:
             progress.close()
         if not plans:
             automation_log("프로젝트 지침 — 바꿀 창 없음", [f"건너뜀 {x}" for x in skipped])
             QMessageBox.information(self, "프로젝트 지침", "바꿀 창이 없습니다.\n\n" + "\n".join(skipped[:15]))
             return
-        lines = [f"{label}\n    남김: {current.split(chr(10), 1)[0][:50]}\n    {len(current)}자 → {len(new)}자"
-                 for _, label, current, new, _url in plans]
+        lines = [f"{label}\n    프로젝트: {project_title}\n    남김: {current.split(chr(10), 1)[0][:50]}\n    {len(current)}자 → {len(new)}자"
+                 for _, label, current, new, _url, project_title in plans]
         what = "미리보기(글칸에 넣고 확인한 뒤 취소, 저장 안 함)" if preview_only else "바꾸고 '지침 저장'"
         message = (f"창 {len(plans)}개의 프로젝트 지침을 {what} 할까요?\n\n" + "\n".join(lines[:10]) +
                    (f"\n… 외 {len(lines) - 10}개" if len(lines) > 10 else "") +
@@ -15130,7 +15375,7 @@ class Manager(QMainWindow):
         done, failed = [], []
         progress = self.progress(f"창 {len(plans)}개의 지침을 바꾸는 중… (멈추려면 '멈추기')", len(plans))
         try:
-            for index, (hwnd, label, current, new, url) in enumerate(plans):
+            for index, (hwnd, label, current, new, url, project_title) in enumerate(plans):
                 if not self.pump(progress, index):
                     failed.append("(멈추기로 나머지는 안 함)")
                     break
@@ -15183,6 +15428,11 @@ class Manager(QMainWindow):
                     saved = reload_and_read_instructions(hwnd)
                     if saved is not None and same_text(saved, new):
                         done.append(label)
+                        st = self.windows.get(hwnd)
+                        group = self.group_of(st["key"]) if st else None
+                        pid = extract_project_id(url)
+                        if st and group and pid:
+                            self.pin_group_project(st["key"], group, project_title, pid)
                     else:
                         failed.append(f"{label} — 저장 뒤 새로 고쳐 읽은 글이 다름(확인 필요)")
                 except Exception as e:

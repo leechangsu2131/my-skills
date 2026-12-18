@@ -11,6 +11,7 @@ def fake_mgr(**kw):
     notes = []
     m = SimpleNamespace(cfg={}, windows={}, notify=lambda *a: notes.append(a), label=lambda h: f"창{h}",
                         statusBar=lambda: SimpleNamespace(showMessage=lambda *a: None), notes=notes, **kw)
+    m.default_project_of = lambda _key: (None, "못 찾음 (프로젝트 이름이 비어 있음)")
     for name in ("restore_due", "press_restore", "settle_restore"):   # 진짜 메서드를 가짜 매니저에 묶음(ISSUE-108)
         setattr(m, name, getattr(cp.Manager, name).__get__(m))
     return m

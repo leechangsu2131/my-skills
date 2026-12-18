@@ -9,6 +9,16 @@
 
 ## 🔵 진행 중
 
+### ISSUE-138: '작업' 탭에서 완료로 적기 — 저장소 작업표 그 줄만 바꿔 main 에 (2026-12-18, 선생님 "응 완료로 적기도")
+- **상태**: 🟡 코드·시험 끝 — 매니저 실제 확인 대기
+- **한 일**:
+  - `task_done.py`: `mark_done_line(md, tid, stamp)` 로 `parse_tasks` 와 같은 머리줄 위치 탐색으로 해당 번호 줄의 '상태' 칸만 `완료(선생님 확인 MM-DD HH:MM)` 로 바꾼다(my-skills `P · 열림` 은 등급 유지, 옵시디언 상태 뒤 '작업자' 칸도 유지, 없거나 이미 끝난 상태면 `ValueError`). `mark_done(repo, tids, stamp, tasks_path, retries=3)` 은 `data_dir()` 아래 임시 detached worktree(`origin/main`)에서 해당 줄만 교체하고 한 커밋(`docs: … 완료 (선생님 확인, 크롬 프로필 매니저)`)으로 `origin/main` 에 push 한다.
+  - `chrome_profiles.py`: `task_tree` 에 `ExtendedSelection`(기존 클릭·펼침 동작 유지)을 켜고, `on_task_tree_menu` 에서 저장소 연결 그룹의 T 번호·미완료 줄에 `✅ 완료로 적기…`(여러 줄 고르면 모두), 접힌 칸 줄(`🧪 합침·실제 확인만`·`👀 선생님 확인` 등)에 `✅ 이 칸 모두 완료로 적기…`(`MarkDoneSelectDialog` 모두 체크 상태로 열어 제외 가능)을 띄운다. 확인 창(저장소·번호·새 상태·"저장소 main 에 바로 올립니다") 뒤 `TaskDoneWorker` 스레드에서 실행하고, 끝나면 상태 표시줄·`Popup`·`automation_log("완료로 적기", ...)` 와 `read_task_board(group)` 으로 그 그룹 작업표만 즉시 다시 읽는다.
+- **안전**: 선생님 작업 폴더(`repo`)의 현재 브랜치·미커밋·추적 안 된 파일은 건드리지 않음. 파일을 통째로 다시 쓰지 않고 대상 줄의 상태 칸만 바이트·CRLF/LF 그대로 교체. push 거절 시 `fetch` + `reset --hard origin/main` 뒤 최대 3회 재시도(그사이 이미 완료된 번호는 `skipped` 로 빼고 계속). 성공·실패 모두 `finally` 에서 `worktree remove --force` + `prune`.
+- **시험**: `test_task_done.py` 6 passed (`mark_done_line` HomePage·my-skills 등급·옵시디언·예외, `mark_done` 바이트/CRLF/LF/작업폴더 무변경/원격 push 충돌·같은 줄 경합/실패 시 worktree 정리, offscreen 매니저 메뉴·다중선택·칸 체크목록·확인 창 거절·비동기 실행·즉시 다시 읽기·기존 클릭 유지).
+- → 노하우: `KNOWHOW.md` §5 '작업 탭' 줄
+- **관련 파일**: `task_done.py`, `chrome_profiles.py`(`TaskDoneWorker`·`MarkDoneSelectDialog`·`on_task_tree_menu`·`confirm_and_mark_done`·`read_task_board`), `test_task_done.py`
+
 ### ISSUE-137: 매니저 '작업' 탭을 완전히 작업 중심으로 — 안 잡은 일·끝낸 사람, 일 없는 계정은 한 줄로 (2026-12-18, 선생님 "크롬프로필 작업별로 보기를 그룹별로 한 것은 좋은데 여기는 완전 작업 우선으로 해야 하는데 미분류된 애들은 왜 프로필별로 보이는지.. 그리고 완전 작업 중심이어야 하는데 프로필이 잡은 작업만 보이는 것 같아서 아쉽네. 프로필이 안 잡았으면 안 잡았다고 뜨고, 완료되었으면 또 완료된 것들은 최근에 누가 완료되었는지 등")
 - **상태**: 🟡 코드·시험 끝 — 선생님 실제 '작업' 탭 확인 대기
 - **까닭**: `refresh_task_tabs` 가 ① 맡김표 할 일(`state["todos"]`) 줄 뒤에 ② 그 할 일에 안 나온 **프로필 카드마다 한 줄**을 붙여 미분류 179~198·178 등이 모두 `181 · 💤 · 빈 창·닫힘` 으로 나열되고, 저장소 작업표(`TASKS`)에만 있어 아무도 안 잡은 일(`❗ 안 잡음`)과 최근 완료(`✅ 끝남`)가 빠졌다.

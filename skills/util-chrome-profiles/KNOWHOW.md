@@ -1,6 +1,5 @@
 # util-chrome-profiles 노하우
-> 고치거나 문제를 볼 때 먼저 읽는다. 한 줄 = 규칙 + (→ 자세히 볼 이슈). 왜·경위는 [ISSUES.md](ISSUES.md) 그 번호에서 찾는다. 쓰는 법은 [SKILL.md](SKILL.md).
-> 고쳐 쓴다(같은 것은 합치고 틀린 것은 지움). 60줄 안.
+> 고치거나 문제를 볼 때 먼저 읽는다. 한 줄 = 규칙 + (→ 자세히 볼 이슈). 왜·경위는 [ISSUES.md](ISSUES.md) 그 번호에서 찾는다. 쓰는 법은 [SKILL.md](SKILL.md). 고쳐 쓴다(같은 것은 합치고 틀린 것은 지움). 60줄 안.
 ## 0. 시작 전에
 - 고치는 일 지시서엔 `확인 신호:`(실제로 돌면 남는 automation.log 한 줄) 필수 — 판정은 `confirm_check.py`, 선생님 👀 는 기록·총괄 캡처로 안 되는 것만 (→ 150)
 - 로컬 PC 작업자만 고친다(`claim_task.py` `LOCAL_ONLY_SKILLS`). 클로드 웹 안 됨.

@@ -292,3 +292,18 @@ def test_task_tab_rows_done_task_chat_does_not_reopen_row():
     assert len(ask) == 1 and ask[0]["no"] == "" and ask[0]["title"].startswith("T128 끝남")
     assert ask[0]["label"] == "답변 필요" and ask[0]["hwnd"] == 11
     assert "175" in res["idle_accounts"]
+
+
+def test_task_tab_rows_finished_review_card_goes_to_idle():
+    """ISSUE-141: finished=True 인 카드는 제목에 '검토'·'합치기'가 있어도 검토/합침이 아니라 idle_accounts 로."""
+    now = datetime(2026, 12, 18, 21, 0)
+    cards = [
+        {"key": "Profile 27", "sid": "acct:175", "name": "175", "hwnd": 12,
+         "kind": "done", "finished": True, "finish_note": "더 시키신 작업 다 끝남",
+         "status": "끝남", "chat_title": "PR #289 검토 · 합치기", "work": {"doing": "PR #289 검토"}},
+    ]
+    assert wb._card_kind_key(cards[0]) == "done"
+    res = wb.task_tab_rows({"name": "깃허브", "cards": cards}, [], {"group": "깃허브", "older_done": 0, "rows": []}, now=now)
+    assert res["idle_accounts"] == ["175"]
+    assert res["open"] == []
+

@@ -19,10 +19,16 @@
 - **관련 파일**: `chrome_profiles.py`(`on_task_tree_menu`·`assign_task_row`·`assign_item`·`assign_windows`·`run_assign`), `item_links.py`(`assign_candidates`), `new_profile.py`(`setup`)
 
 ### ISSUE-141: 시킨 일을 다 끝낸 클로드 웹 계정을 알아보기 — 대화를 읽어 '끝남'으로, 대화 제목에도 (2026-12-18, 선생님 "시킨일을 다한 클로드 웹 계정을 잘 판별하면 (대화를 분석해서 대화제목에 완료를 붙인다던지...) 좋겠다")
-- **상태**: 📌 ISSUE-140(같은 대화 다음 일 → 제목·작업 칸 따라가기)이 합쳐진 뒤 맡김 — 같은 제목 바꾸기 코드를 씀
-- **안**: 마지막 답이 끝맺음(MR·PR 합침/올림, `[상태] 완료`, '마쳤습니다', 일지 '그만둠'·'끝남', 질문 없음)이면 그 대화를 `✅ 끝남`으로 — 띠·트리·작업 탭 '할 일 없는 계정'(ISSUE-142)에 쓰고, 대화 제목 끝에 ` ✅`(손 제목은 안 건드림, 다음 일을 맡기면 떼기). 질문으로 끝나면 ❓ 그대로(ISSUE-140 `물음:`).
-- → 노하우: 없음(구현 때 정함)
-- **관련 파일**: `chrome_profiles.py`(`recommend_action`·`kind`·`rename_chat_from_dashboard`), `side_bar.py`
+- **상태**: 🟡 코드(12-18 밤, 안티그래비티) — 선생님 실제 확인
+- **한 일**:
+  - `REPLY_FINISH_MARKERS` · `reply_finish_state`: 마지막 답 끝 600자에서 질문(`is_asking_reply` → `asking`, 최우선)·진행형(`midway`)·끝맺음(`finished` — '다 끝났'·'마쳤습니다'·'완료했'·'합쳤어요/합쳤습니다'·'PR #N 올림/올렸'·'MR !N 올림/합침/완료'·'[상태] … 다음: 없음'·'그만둠'·'더 시키실/시키신 일'·'새로 맡을 수 있는 일은 지금 없')·모름(`''`)을 판별.
+  - `recommend_action` · `work_kind` · `dashboard_card`: 마지막 답이 `finished` 면 추천을 `("new", "✅ 시킨 일 끝남 — <까닭>")`, `work_kind` `kind_note` 를 `시킨 일 끝남 — <까닭>` 으로 맞추고 `/api/state` 카드에 `finished: true` · `finish_note` 추가(기존 필드 유지).
+  - `work_board._card_kind_key` · `task_tab_rows`: `finished` 카드는 제목에 '검토'·'합치기'가 있어도 `done` 으로 잡아 '할 일 없는 계정'(`idle_accounts`)에 넣음.
+  - `maybe_auto_task_title` · `schedule_auto_chat_title` · `mark_chat_active_for_title`: `finished` 대화는 기존 유휴 대기·10분 제한·`manual_title_chats` 보호 경로로 제목 끝에 ` ✅` 를 한 번 붙이고(이미 있으면 생략), 그 대화에 새 일을 보내거나 다음 답이 `finished` 가 아니면 다음 자동 제목 때 ` ✅` 를 뗌.
+  - `side_bar.card_line` · 트리 작업 칸(`worker_column`): 끝난 계정은 아이콘 `✅` + 풍선 `끝남: <까닭>`(기존 `❓`·`⏸`·`✍` 등 우선).
+- **시험**: `test_reply_finish_state_examples`·`test_recommend_action_card_tree_and_done_title`·`test_card_line_finished_icon_tooltip_and_priority`·`test_task_tab_rows_finished_review_card_goes_to_idle` 추가 및 UI·띠·현황판·작업판 시험 통과.
+- **→ 노하우**: `KNOWHOW.md` §5 제목 자동 변경·끝맺음 줄에 합침.
+- **관련 파일**: `chrome_profiles.py`, `work_board.py`, `side_bar.py`, `test_chrome_profiles_ui.py`, `test_side_bar.py`, `test_work_board.py`
 
 ### ISSUE-140: 같은 대화에서 다음 일로 넘어가도 작업 칸·제목이 첫 일에 머묾 · 무엇을 물었는지 안 보임 (2026-12-18, 선생님 "178과의 대화에서 클로드웹은 이렇게 답하는데 크롬프로필에는 이미지처럼 표시된다")
 - **상태**: 🟡 코드·시험 끝 — 매니저·띠 실제 확인 대기

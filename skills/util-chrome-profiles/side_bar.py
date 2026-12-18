@@ -63,12 +63,12 @@ def card_line(card: dict, todos: list[dict] | None = None) -> dict:
     work_text = str(card.get("work", {})) + " " + str(card.get("chat_title", "")) + " " + " ".join(
         str(r.get("text", "")) for r in (todos or []) if r.get("key") == card.get("key"))
     if kind == "ask": key = "ask"
-    elif any(t in work_text for t in ("PR 올림", "합칠 준비", "합칠 것", "검토 통과")): key = "merge"
-    elif any(t in work_text for t in ("검토", "MR", "PR")): key = "review"
+    elif not card.get("finished") and any(t in work_text for t in ("PR 올림", "합칠 준비", "합칠 것", "검토 통과")): key = "merge"
+    elif not card.get("finished") and any(t in work_text for t in ("검토", "MR", "PR")): key = "review"
     elif card.get("commands"): key = "commands"
     elif kind in ("paused", "stopped") or (card.get("closed") or {}).get("state") == "spent" or card.get("pause"): key = "stopped"
     elif kind in ("working", "run"): key = "run"
-    elif kind == "done": key = "done"
+    elif kind == "done" or card.get("finished"): key = "done"
     elif kind == "unread": key = "unread"
     else: key = "idle"
     icon, label, color = KIND[key]
@@ -93,6 +93,9 @@ def card_line(card: dict, todos: list[dict] | None = None) -> dict:
     ask_text = str(card.get("ask_text") or "").strip()
     if ask_text:
         tip_lines.append(f"물음: {ask_text}")
+    finish_note = str(card.get("finish_note") or "").strip()
+    if card.get("finished"):
+        tip_lines.append(f"끝남: {finish_note or '시킨 일 끝남'}")
     first_title = str(card.get("first_title") or "").strip()
     if first_title and first_title != task:
         tip_lines.append(f"처음 일: {first_title}")

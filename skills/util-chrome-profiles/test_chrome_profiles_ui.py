@@ -355,7 +355,7 @@ def test_manager_task_tabs_render_order_and_todo_buckets(qapp, tmp_path, monkeyp
         mgr.right_tabs.setCurrentIndex(0)
         mgr.refresh_task_tabs()
         group = mgr.task_tree.topLevelItem(0)
-        assert group.text(0) == "수업"
+        assert group.text(0).startswith("수업")
         assert "T129" in group.child(0).text(0)
         assert "T130" in group.child(1).text(0)
         assert "T140" in group.child(2).text(0)
@@ -367,6 +367,106 @@ def test_manager_task_tabs_render_order_and_todo_buckets(qapp, tmp_path, monkeyp
         assert activated == [{"key": "Profile 2", "hwnd": 0}]
         mgr.right_tabs.setCurrentIndex(2)
         assert not mgr.task_view_timer.isActive()
+    finally:
+        mgr.close()
+        if previous_tab is None:
+            settings.remove("right_tab")
+        else:
+            settings.setValue("right_tab", previous_tab)
+
+
+def test_task_tab_shows_history_done_idle_sections_and_assign_menu(qapp, tmp_path, monkeypatch):
+    settings = QSettings("MySkills", "ChromeProfilesManager")
+    previous_tab = settings.value("right_tab")
+    settings.setValue("right_tab", 0)
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(mgr, "isVisible", lambda: True)
+        state = {
+            "groups": [
+                {
+                    "name": "홈페이지",
+                    "cards": [
+                        {"key": "Profile 1", "hwnd": 101, "name": "163", "worker": "163", "kind": "ask", "work": {"doing": "T129 질문"}},
+                        {"key": "Profile 2", "hwnd": 0, "name": "181", "worker": "", "kind": "idle", "work": {"doing": ""}},
+                    ],
+                },
+                {
+                    "name": "미분류",
+                    "cards": [
+                        {"key": "Profile 3", "hwnd": 0, "name": "182", "worker": "", "kind": "idle", "work": {"doing": ""}},
+                    ],
+                },
+            ],
+            "todo": [],
+            "todos": [],
+            "task_history": [
+                {
+                    "group": "홈페이지",
+                    "older_done": 4,
+                    "rows": [
+                        {"id": "T129", "title": "질문 일", "status": "선생님", "status_head": "선생님", "done": False, "worker": "163", "locked_by": []},
+                        {"id": "T135", "title": "안 잡은 일", "status": "열림", "status_head": "열림", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T120", "title": "끝난 일", "status": "완료", "status_head": "완료", "done": True, "done_at": "2026-12-18",
+                         "merge": {"merger": "176", "at": datetime.now().isoformat(timespec="minutes")}, "worker": "163", "locked_by": []},
+                    ],
+                },
+            ],
+        }
+        monkeypatch.setattr(mgr, "dashboard_state", lambda: state)
+        mgr.right_tabs.setCurrentIndex(0)
+        mgr.refresh_task_tabs()
+
+        home = mgr.task_tree.topLevelItem(0)
+        assert home.text(0) == "홈페이지  ❓1 ❗1 · ✅1"
+        children = [home.child(i) for i in range(home.childCount())]
+        assert [c.text(0).split(" · ")[0] for c in children[:2]] == ["T129", "T135"]
+        assert "❗ 안 잡음" in children[1].text(0)
+        done_node, idle_node = children[2], children[3]
+        assert done_node.text(0) == "✅ 끝남 (5일) 1개"
+        assert not done_node.isExpanded()
+        assert done_node.childCount() == 2 and "5일 지난 4개" in done_node.child(1).text(0)
+        assert idle_node.text(0) == "💤 일 없는 계정 1개"
+        assert not idle_node.isExpanded()
+        assert idle_node.child(0).text(0) == "181"
+
+        # 일 없는 계정 클릭 → 기존 클릭 동작으로 그 프로필 열기
+        activated = []
+        monkeypatch.setattr(mgr, "side_bar_activate", lambda row: activated.append(row))
+        mgr.on_task_tree_click(idle_node.child(0), 0)
+        assert activated == [{"key": "Profile 2", "hwnd": 0}]
+
+        # 미분류 그룹은 '💤 일 없는 계정 n개' 한 줄만
+        unassigned_grp = mgr.task_tree.topLevelItem(1)
+        assert unassigned_grp.text(0) == "미분류"
+        assert unassigned_grp.childCount() == 1 and unassigned_grp.child(0).text(0) == "💤 일 없는 계정 1개"
+
+        # 펼침 상태가 새 개수로 다시 그려도 유지됨
+        idle_node.setExpanded(True)
+        state["groups"][0]["cards"].append(
+            {"key": "Profile 4", "hwnd": 0, "name": "183", "worker": "", "kind": "idle", "work": {"doing": ""}}
+        )
+        mgr.refresh_task_tabs()
+        home2 = mgr.task_tree.topLevelItem(0)
+        idle_node2 = home2.child(home2.childCount() - 1)
+        assert idle_node2.text(0) == "💤 일 없는 계정 2개" and idle_node2.isExpanded()
+
+        # ❗ 안 잡음 줄 우클릭 → '맡기기…' → assign_item 호출
+        t135_item = home2.child(1)
+        assigned = []
+        monkeypatch.setattr(mgr, "assign_item", lambda g, k, fallback_item=None: assigned.append((g, k, fallback_item)))
+
+        class FakeMenu(QMenu):
+            def exec(self, *_a, **_kw):
+                for act in self.actions():
+                    if "맡기기" in act.text():
+                        act.trigger()
+                        return act
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeMenu)
+        mgr.on_task_tree_menu(mgr.task_tree.visualItemRect(t135_item).center())
+        assert assigned == [("홈페이지", "T135", {"key": "T135", "aliases": ["안 잡은 일"]})]
     finally:
         mgr.close()
         if previous_tab is None:

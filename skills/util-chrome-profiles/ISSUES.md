@@ -1082,16 +1082,11 @@
 - **관련 파일**: `command_queue.py`, `chrome_profiles.py`
 
 ### ISSUE-120: '하나씩 이어서' 모드 — 단추만 누르고(타이핑 없음), 답이 오면 닫고 다음 (2026-12-17, 선생님 "계속이나 다시시도만 누르기 타이핑 하지 않기. 일괄이어서 할 때 안쓰는 창 닫고 계속이나 다시시도를 누르고 답변 오면 닫고 하면서 하나씩 보내는 모드")
-- **상태**: 📌 백로그
-- **지금**: '소진된 것 모두 이어서'는 한꺼번에 연다(창 수 제한 ISSUE-098 만큼). 중단된 대화는 단추가 없으면 '계속' 말을 입력해 보낸다(ISSUE-053). 답이 끝나도 창은 그대로 남는다.
-- **안**: 이어서 방식에 '하나씩(단추만)' 추가 —
-  1. 시작할 때 일 안 하는 창(답하는 중 아님·🚫 제외 아님·사람이 30초 안에 만지지 않음)을 닫는다 — 상태 기억은 지금 닫기와 같은 길.
-  2. 풀린 계정 하나 열기 → 그 대화로 → '계속'·'다시 시도' **단추만** 누름(Invoke, 창을 앞으로 안 가져옴). 글자 입력은 안 함 — 단추가 없으면 건너뛰고 '단추 없음'으로 현황판 ❓ 칸에.
-  3. 답이 끝나면(끝남·질문·중단) 그 창을 닫고 다음 계정. 다시 소진되면 기록하고 다음.
-  4. 한 번에 1개(설정으로 2~3), 진행은 상태 표시줄·현황판 '하나씩 이어서 3/9', 멈춤 단추. 한 계정 최대 30분.
-- **조심**: 가려진 창은 끝난 답이 늦게 그려진다(ISSUE-061) → 닫기 전 깨워 읽기(ISSUE-082) 그대로. 학교 PC 램 문제(ISSUE-098)도 함께 풀린다.
-- → 노하우: 없음(아직 안 함)
-- **관련 파일**: `chrome_profiles.py`(`resume_accounts`·`check_pending_continue`·`auto_click_once`·`launch_next`)
+- **상태**: ✅ 구현됨
+- **구현(12-18, 안티그래비티 262a179 이어받음)**: 앞사람 WIP(`bdade44a`: `one_by_one_idle_windows`·`start_one_by_one`·`stop_one_by_one`·`step_one_by_one`·메뉴·현황판)를 이어받아 마무리. ① `start_one_by_one` 이 `step_one_by_one()` 호출 뒤 줄어든 `len(queue)` 를 반환하던 문제(`total` 저장·반환으로 수정) ② `check_pending_continue(..., now=False)` 가 `QTimer.singleShot(0, continue_interrupted)` 만 걸고 바로 도는 `step_one_by_one()` 이 아직 안 눌린 계정을 '단추 없음'으로 닫아 버리던 경합(`_continue_dispatched` 집합으로 대기) ③ `continue_by_typing=True` 여도 '하나씩 이어서' 활성 계정은 `run_group_mode(..., buttons_only=True)` 로 진행창·포그라운드 전환·타이핑 없이 단추만 누르게 보완 ④ `dashboard.py` 할 일 줄에 `하나씩 이어서` 단추 추가 ⑤ `test_one_by_one.py` 의 `QMenu.exec` 몽키패치가 PySide6 에서 안 먹어 실제 메뉴가 떠 멈추던 문제를 `FakeOpenMenu(QMenu)` 서브클래스 대역으로 고침.
+- **시험**: `skills/util-chrome-profiles` 전체 `python -m pytest -q` → `318 passed` (`test_one_by_one.py` 3개 포함, 대역 시험; 실제 Chrome 창 조작 없음).
+- → 노하우: `KNOWHOW.md` §2('하나씩 이어서'는 `continue_by_typing` 무시하고 단추만) · §5(`QMenu.exec` 는 `cp.QMenu` 서브클래스로 대역).
+- **관련 파일**: `chrome_profiles.py`(`one_by_one_idle_windows`·`start_one_by_one`·`stop_one_by_one`·`step_one_by_one`·`continue_interrupted`·`run_group_mode`), `dashboard.py`, `test_one_by_one.py`
 
 ### ISSUE-119: 현황판 작업별 이력 — 안 끝난 일은 번호마다, 끝난 일은 5일 안만, 누가 해 왔고 지금 누가, 합치기·선행 연결 (2026-12-17, 선생님 "현황판에 task별로 완료된 것은 5일이내것만 완료안된것 숫자별로 누가 작업해왔고 지금누가 잡고 있고 ...병합이나 그런것도주욱.. 연결된 합치기와 선행작업이 필요한 것이 있으면 시각화도")
 - **상태**: 📌 백로그 — 선행 표기 방법을 정하면 시작

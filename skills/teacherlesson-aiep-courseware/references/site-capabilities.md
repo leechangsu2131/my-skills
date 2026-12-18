@@ -45,6 +45,8 @@
 
 - 등록 단계(12-16, 8개 전체공개 등록): 공개 범위는 `button[aria-label="공개 여부 선택"]` → `li[role="option"]`(`전체공개`/`소속학교만`/`비공개`). 콘텐츠가 1개인 꾸러미는 `등록하기` 뒤 **`단일 레이아웃 설정`** 창(기본 `단일 학습 플레이어`)에서 `등록`을 한 번 더 눌러야 등록된다. 2개 이상이면 바로 `등록완료`.
 - 등록된 꾸러미 고치기(12-18): 편집 화면 `/course/edit/<번호>?snb=file`("수정이 가능한 상태입니다…") → 링크 추가·캔버스 교체 → `수정하기` → (콘텐츠 1개면) `단일 레이아웃 설정` 창 `수정`. 저장하면 **학생용 courseId 가 새로 생기고** 편집 번호의 `/player/course?courseId=` 는 옛 판을 준다. 확인은 목록 카드 `a.card__cover`(학습화면 미리보기) iframe `src` 의 courseId 로 `/player/course` 를 읽어 `children[].url` 확인. 저장됐는데 링크가 옛 주소로 남은 일이 있었다(글쓰기) — 저장 뒤 꼭 이 방법으로 본다.
+- 고치기 요령(12-18 262a180): 최신 편집 화면은 목록 카드(`a.card__cover`) 모달의 `수정` 단추로 연다(옛 courseId 편집 주소는 옛 판을 연다). 미리보기 모달 닫기는 `.dialog__container.is-open button.dialog__close`. 파일/링크 서랍(`.drawer__list`)은 10개씩 — 넘으면 `.pagination__control-btn--next/--prev`. 행이 여럿이면 `.bundle-card__cells` 행 번호로 그 행의 `.dashboard-card--nodata`·`.dashboard-card--content` 를 고르고 `scrollIntoView({block:'center',inline:'center'})`. 서랍의 옛 링크는 지울 단추가 없다(캔버스에서만 뺌). 스크립트: `my-skills-data\teacherlesson-aiep-courseware\relink-1218\`(262a167 것) — 262a180 판은 그 계정 brain scratch.
+- 목록 카드 그림(표지): 저작도구엔 칸이 없고, 저장하면 **첫 콘텐츠 링크의 og:image** 가 카드 그림이 된다. 다른 그림을 쓰려면 LCMS(`aiep-lcms.gbe.kr/login` → `OAuth 로그인` → aiep-auth, 저작도구와 로그인 따로) 콘텐츠 상세 `대표 이미지`.
 - 삭제: 목록 화면에는 없고, 임시저장 카드 → 편집 화면(`/course/draft/<번호>`) 하단 `삭제` → `꾸러미 삭제` 창 `확인`.
 
 ## 제작 시 해석 원칙

@@ -410,6 +410,7 @@ def _sync_default_email(state):
     entry["used_percent"] = None
     entry["resets_at"] = None
     entry["day"] = None
+    entry["only_pc"] = None   # 앱 계정이 바뀌면 전용 표시도 그 계정 것이 아님 — 다시 pin-pc
     _save_entry("codex", "default", entry)
     return True
 

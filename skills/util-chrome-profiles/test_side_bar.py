@@ -659,4 +659,23 @@ def test_card_line_ask_text_and_first_title_tooltip():
     assert "처음 일: PR289 검토 · T128 GitHub 레포지토리 충돌 확인" in line["tooltip"]
 
 
+def test_card_line_finished_icon_tooltip_and_priority():
+    done_line = card_line({
+        "kind": "done",
+        "name": "175",
+        "chat_title": "PR #289 검토",
+        "finished": True,
+        "finish_note": "더 시키신 작업 다 끝남",
+        "kind_note": "시킨 일 끝남 — 더 시키신 작업 다 끝남",
+    })
+    assert done_line["icon"] == "✅"
+    assert done_line["kind"] == "done"
+    assert "끝남: 더 시키신 작업 다 끝남" in done_line["tooltip"]
+
+    # 기존 아이콘 규칙(❓·⏸)이 우선
+    assert card_line({"kind": "ask", "finished": True, "finish_note": "끝"})["icon"] == "❓"
+    assert card_line({"kind": "stopped", "pause": "11:00 풀림", "finished": True, "finish_note": "끝"})["icon"] == "⏸"
+
+
+
 

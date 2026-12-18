@@ -396,16 +396,18 @@ def _card_kind_key(card: dict) -> str:
     work_text = f"{card.get('work') or {}} {card.get('chat_title') or ''}"
     if kind == "ask":
         return "ask"
+    if kind in ("paused", "stopped") or (card.get("closed") or {}).get("state") == "spent" or card.get("pause"):
+        return "stopped"
+    if kind in ("working", "run"):
+        return "run"
+    if card.get("finished") and kind in ("done", "idle", ""):
+        return "done"
     if kind == "merge" or any(t in work_text for t in _MERGE_WORDS):
         return "merge"
     if kind == "review" or any(t in work_text for t in _REVIEW_WORDS):
         return "review"
     if kind == "commands" or card.get("commands"):
         return "commands"
-    if kind in ("paused", "stopped") or (card.get("closed") or {}).get("state") == "spent" or card.get("pause"):
-        return "stopped"
-    if kind in ("working", "run"):
-        return "run"
     if kind == "done":
         return "done"
     if kind == "unread":

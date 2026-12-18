@@ -4444,3 +4444,131 @@ def test_auto_retitle_on_work_change_legacy_true_manual_and_cooldown(qapp, tmp_p
         mgr.close()
 
 
+def test_reply_finish_state_examples():
+    reply_175 = "T124와 T128을 완료로 표시하고 합쳤어요. PR #289도 정리했고 더 시키신 작업은 다 끝났어요."
+    state_175, why_175 = cp.reply_finish_state(reply_175)
+    assert state_175 == "finished" and why_175
+
+    reply_178 = (
+        "남의 PR #293 검토, #294 올림. util-ai-delegate 점검까지 했습니다.\n"
+        "선생님 결정이 필요한 것은 하나입니다. accounts --refresh 가 손으로 건 "
+        "안티그래비티 pause 를 풀어 버리는데, 이게 의도한 동작인지 알려 주세요(util-ai-delegate ISSUE-017)."
+    )
+    assert cp.reply_finish_state(reply_178)[0] == "asking"
+
+    # 실제 끝맺음·진행·애매한 문장 예
+    assert cp.reply_finish_state("PR #289 검토와 테스트를 마쳤습니다.")[0] == "finished"
+    assert cp.reply_finish_state("MR !80 올림 처리 완료.\n[상태] 하는 일: T129 / 끝낸 것: MR !80 / 다음: 없음 / 막힘: 없음")[0] == "finished"
+    assert cp.reply_finish_state("새로 맡을 수 있는 일은 지금 없습니다.")[0] == "finished"
+    assert cp.reply_finish_state("지금 시험을 돌리는 중입니다.")[0] == "midway"
+    assert cp.reply_finish_state("PR #289 합쳤습니다. 이어서 하겠습니다.")[0] == "midway"
+    assert cp.reply_finish_state("다음 단계로 넘어가면 계속할까요?")[0] == "asking"
+    assert cp.reply_finish_state("안녕하세요. 반갑습니다.") == ("", "")
+
+
+def test_recommend_action_card_tree_and_done_title(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        now_t = [1000.0]
+        monkeypatch.setattr(cp.time, "time", lambda: now_t[0])
+        monkeypatch.setattr(mgr, "save", lambda *_a, **_kw: None)
+        monkeypatch.setattr(mgr, "notify", lambda *_a, **_kw: None)
+        deferred = []
+        monkeypatch.setattr(mgr, "when_idle", lambda _h, fn: deferred.append(fn))
+
+        url_175 = "https://claude.ai/chat/c175"
+        url_manual = "https://claude.ai/chat/c175manual"
+        mgr.windows = {
+            31: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome",
+                 "item": QListWidgetItem(), "watch": False, "last_change": 0.0,
+                 "alerted": False, "last_read": 0.0, "chat_url": url_175},
+            32: {"key": "Profile 2", "folder": "Profile 2", "browser": "chrome",
+                 "item": QListWidgetItem(), "watch": False, "last_change": 0.0,
+                 "alerted": False, "last_read": 0.0, "chat_url": url_manual},
+        }
+        titles = {31: "T124 · T128 - Claude", 32: "손 제목 - Claude"}
+        monkeypatch.setattr(cp, "win_title", lambda h: titles.get(h, ""))
+        monkeypatch.setattr(cp, "page_url", lambda h: url_175 if h == 31 else url_manual)
+        monkeypatch.setattr(cp, "run_in_claude_tab", lambda h, fn, **_kw: fn())
+        renamed = []
+
+        def fake_rename(h, t):
+            renamed.append((h, t))
+            titles[h] = f"{t} - Claude"
+            return True, ""
+
+        monkeypatch.setattr(cp, "rename_claude_chat", fake_rename)
+        mgr.cfg["auto_task_title"] = True
+        mgr.cfg["auto_title_done"] = {url_175: "T124 · T128"}
+        mgr.cfg["manual_title_chats"] = {url_manual: True}
+
+        # 1) finished → recommend_action == new, card finished=True, 트리 아이콘 ✅ + 풍선 끝남:
+        reply_175 = "T124와 T128을 완료로 표시하고 합쳤어요. 더 시키신 작업은 다 끝났어요."
+        mgr.replies[31] = {
+            "status": "끝남",
+            "chat": {"messages": [{"who": "Claude", "text": reply_175}], "streaming": False},
+            "seen": now_t[0], "sleeping": False, "still_since": now_t[0],
+        }
+        rec, why = mgr.recommend_action(31)
+        assert rec == "new" and "시킨 일 끝남" in why
+        card = mgr.dashboard_card("Profile 1", datetime.now(), [])
+        assert card["kind"] == "done" and card["finished"] is True and card["finish_note"]
+        assert card["rec"] == "new"
+
+        mgr.refresh_work(now_t[0])
+        item1 = next(it for it in mgr.profile_items() if it.data(0, cp.ROLE) == "Profile 1")
+        assert item1.text(cp.WORK_COL).startswith("✅ ")
+        assert "끝남: " in item1.toolTip(cp.WORK_COL)
+
+        # 2) asking → look 그대로, 모름 → continue 그대로
+        mgr.replies[31]["status"] = "내 답 필요"
+        mgr.replies[31]["chat"] = {"messages": [{"who": "Claude", "text": "이게 의도한 동작인지 알려 주세요."}], "streaming": False}
+        assert mgr.recommend_action(31)[0] == "look"
+        assert mgr.dashboard_card("Profile 1", datetime.now(), [])["finished"] is False
+
+        mgr.replies[31]["status"] = "끝남"
+        mgr.replies[31]["chat"] = {"messages": [{"who": "Claude", "text": "네, 확인했습니다."}], "streaming": False}
+        assert mgr.recommend_action(31)[0] == "continue"
+        assert mgr.dashboard_card("Profile 1", datetime.now(), [])["finished"] is False
+
+        # 3) 제목에 ✅ 1회 붙임 → 다시 안 붙임 → 손 제목 보호 → 새 일 뒤 뗌
+        chat_175 = {"messages": [{"who": "Claude", "text": reply_175}]}
+        mgr.maybe_auto_task_title(31, chat_175)
+        assert len(deferred) == 1
+        deferred[-1]()
+        assert renamed == [(31, "T124 · T128 ✅")]
+
+        # 이미 ✅ 로 끝남 → 10분 지나도 다시 안 붙임
+        now_t[0] += 700
+        mgr.maybe_auto_task_title(31, chat_175)
+        assert len(deferred) == 1
+
+        # manual_title_chats 는 절대 안 건드림
+        mgr.maybe_auto_task_title(32, chat_175)
+        assert len(deferred) == 1
+
+        # 새 일을 보내거나(내가 보낸 글 / 다음 답이 finished 아님) 다음 자동 제목 때 ✅ 뗌
+        mgr.maybe_auto_task_title(31, {"messages": [
+            {"who": "Claude", "text": reply_175},
+            {"who": "나", "text": "T124 확인 한 번 더"},
+        ]})
+        assert len(deferred) == 2
+        deferred[-1]()
+        assert renamed[-1] == (31, "T124 · T128")
+
+        # 다시 ✅ 붙인 뒤, mark_chat_active_for_title 또는 진행 중 답글로도 ✅ 뗌
+        now_t[0] += 700
+        mgr.maybe_auto_task_title(31, chat_175)
+        assert len(deferred) == 3
+        deferred[-1]()
+        assert renamed[-1] == (31, "T124 · T128 ✅")
+        now_t[0] += 700
+        mgr.maybe_auto_task_title(31, {"messages": [{"who": "Claude", "text": "T124 다시 확인 중입니다."}]})
+        assert len(deferred) == 4
+        deferred[-1]()
+        assert renamed[-1] == (31, "T124 · T128")
+    finally:
+        mgr.close()
+
+
+

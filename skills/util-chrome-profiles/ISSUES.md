@@ -905,7 +905,7 @@
 > | 6 | **오른쪽 세로 띠 = 크롬 프로필 전용 작업표시줄 + 관제 창**(그룹·프로필 줄, 아래 할 일) — 1단계 좁은 띠 | 126·123 | 🔵 결정됨(12-18) | 🤖 1단계 → 👀 모양 잡기 | — |
 > | 6-1 | 미리보기 대신 한 줄: 누가 · 무슨 일 · 요청 종류(🔍 검토·🔀 합치기 · ⌨ 코드 실행 · ❓ 답변) | 128 | 🟡 띠에 1단계 | 👀 함께 | 6번 |
 > | 6-3 | **대화 제목을 작업 중심으로**(`T129 …`·`MR80 …` 를 제목 앞에, 맡길 때·MR 올라올 때 저절로) + 띠·트리에서 **이름 칸 줄이고 대화 제목이 보이게**(엣지 긴 이름) | 130 | 🟡 코드 됨(12-18 07:46, 81618fa0 — 순서표만 늦게 고침) — 제목 자동 T·MR·PR·이름 6자 | 👀 실제 띠·제목 확인 | — |
-> | 6-7 | **전원 관리** — 절전 설정·지금 무엇이 잠을 막는지 보이고 매니저에서 바로 바꾸기 | 133 | 🟡 1단계 됨(12-18, 안티그래비티) — 보기·절전 시간 바꾸기, 잠 막는 것 목록(2단계) | 🤖 → 👀 | — |
+> | 6-7 | **전원 관리** — 절전 설정·지금 무엇이 잠을 막는지 보이고 매니저에서 바로 바꾸기 | 133 | 🟡 2단계 코드(12-18 밤, 안티그래비티) — 관리자 작업 설치·잠 막는 것·무시 목록, 선생님 설치 단추·UAC 한 번 | 🤖 → 👀 | — |
 > | 6-6 | 띠·트리 이름·멈춤 다듬기 — 엣지는 `E(한멜)` 꼴, 멈춘 것은 이름 옆에 작게 시각(`11시`)만 + 대화 칸에 **멈춘 대화 제목** | 132·134 | 🟡 고침(12-18 09:20) — 닫힌 계정도 작업 대화 제목, 띠는 매니저 모니터를 따라감(134) | 👀 확인 | — |
 > | 6-4 | 🐞 **'지금 하는 대화'를 연 순서가 아니라 작업 활동으로** — 선생님이 확인차 옛 대화를 열면 그게 작업 중으로 보여 할 일을 놓침 + **PC 가 바뀌면 옛 대화로 남음** | 131 | 🟡 **다시 고침(12-18 오전)** — 마지막 메시지 시각으로 판정·띠/트리/현황판이 작업 대화 기준 — **선생님 실제 창 확인 대기** | 👀 확인 | — |
 > | 6-5 | 아래 작업표시줄에서 **같은 그룹 크롬 창을 단추 하나로 묶기**(126 (가)) — 설정 칸으로 켜고 끔 | 126 | 🟡 코드 됨(12-18, PC 설정 칸 기본 끔) | 👀 설정 켜고 실제 작업표시줄 | — |
@@ -956,7 +956,7 @@
 - **관련 파일**: `side_bar.py`(`target_screen`·`place`·`short_name`·`resume_hour`·`card_line`), `chrome_profiles.py`(`card_recent` 제목)
 
 ### ISSUE-133: 매니저에서 PC 전원(절전) 관리 — 윈도우에서 절전을 켜 놨는데 안 잠드는 것 같음 (2026-12-18, 선생님 "지금 절전모드가 꺼져있는 것 같던데 크롬프로필이 전원관리도 되면 좋겠네 내가 윈도우에서 절전모드다 켜놨는데 전에 클로드코드로 꺼놔서인지 안켜지는듯 … 이것도 추후에")
-- **상태**: 🟡 1단계 됨(12-18, 안티그래비티) — 보기·절전 시간 바꾸기, 잠 막는 것 목록은 관리자 권한(2단계)
+- **상태**: 🟡 2단계 코드(12-18 밤, 안티그래비티) — 선생님이 설치 단추·UAC 한 번
 - **본 것(12-18, 집 PC, 읽기만)**: 전원 설정은 살아 있음 — `powercfg /q` 절전(STANDBYIDLE) AC **60분**(0xe10)·DC 10분, 화면 끄기 AC 5분·DC 2분. `powercfg /requests`(무엇이 잠을 막는지)는 관리자 권한이 없어 빈 결과. 매니저에는 `keep_system_awake`(ISSUE-068 — 소진 계정 '시각 예약'을 기다리는 동안 `SetThreadExecutionState(ES_SYSTEM_REQUIRED)`)가 있으나 이 PC automation.log 에 '시각 예약 절전 막기' 줄이 없어 이번 원인은 아닌 듯. 다른 후보: 크롬 탭의 소리·영상, 켜 둔 서버·Codex/작업반장 실행, 예전에 Claude Code 가 바꾼 설정(`powercfg /requestsoverride`·최대 절전 끔 등).
 - **안**
   1. 매니저 🛠 ▾ '전원' 칸: 지금 절전·화면 끄기 시간(AC/DC), **지금 잠을 막는 것 목록**(`powercfg /requests` — 관리자 권한이 필요하니 처음 한 번 '관리자로 실행' 작업 스케줄러 작업을 만들어 결과 파일만 읽음), 매니저 자신이 막는 중이면 그 까닭(시각 예약 n분 남음).
@@ -966,8 +966,12 @@
   - **한 일**: `power.py`(`parse_powercfg_q`·`read_power`·`parse_powercfg_requests`·`read_requests`·`standby_command`·`set_standby`·`format_minutes`) 추가, `chrome_profiles.py` `🛠 도구 ▾ → 💤 전원(절전) 관리…`(`PowerDialog`·`Manager.power_awake_status`·`Manager.manage_power`) 추가. 절전·화면 끄기·최대 절전 AC/DC 표('안 함' 표시), 매니저 절전 막기 상태(시각 예약 남은 분), `powercfg /requests` 목록/권한 안내, 확인 창 후 절전 시간 변경(`0=안 함`) 및 표 갱신.
   - **이 PC `powercfg /q` 출력 꼴(실측)**: 한국어 Windows(`ConsoleCP=65001`, 바이트 **UTF-8**, 다른 PC 는 `cp949` 가능 → UTF-8 먼저 후 `cp949` 폴백), `가능한 최소/최대/증가: 0x...`(6칸 들여쓰기) 뒤에 `현재 AC 전원 설정 색인: 0x00000e10`(4칸)·`현재 DC 전원 설정 색인: 0x00000258`(4칸). 현재 읽은 값: 절전 AC 60분·DC 10분, 화면 끄기 AC 5분·DC 2분, 최대 절전 AC·DC 안 함(0). `powercfg /requests` 는 비관리자 환경에서 종료 코드 1(UTF-8 stderr `이 명령에는 관리자 권한이 필요하며…`), 4건 조회 총 0.188초.
   - **시험**: `test_power.py` (`parse_powercfg_q` 한/영/타언어·0·오류, `read_power` UTF-8/cp949, `/requests` 혼합·빈·권한 오류, `standby_command`, `set_standby` 가짜 subprocess 0/1, `PowerDialog` offscreen 생성·변경·실패 경고·메뉴 항목).
+- **2단계(12-18)**:
+  - **한 일**: `power.py` 에 관리자 작업 `MySkills-PowerRequests`(트리거 없음, `RunLevel Highest`, 현재 사용자 Interactive) 설치·실행·삭제(`requests_task_installed`·`install_task_command`·`install_requests_task`·`uninstall_requests_task`·`run_requests_task`·`parse_requests_override`·`read_requests_override`) 추가. 작업 실행 시 `chcp 65001`+`OutputEncoding=UTF-8` 로 `powercfg /requests` 와 `/requestsoverride` 를 `TIMESTAMP:` 머리줄과 함께 `data_dir()/power_requests.txt`(UTF-8)에 저장하고, `run_requests_task` 는 `schtasks /run` 뒤 시각 머리줄이 새로워질 때까지(기본 10초) 기다려 읽는다. `PowerDialog` 에 `관리자 작업 설치…` 단추(안 됐을 때만 보임 → UAC 안내 확인 창 → `ShellExecuteW` `runas` 설치 → 바로 재조회), `무시 목록 (powercfg /requestsoverride)` 칸(보기만), 뒤 스레드·`Signal` 비동기 읽기(`_PowerRequestsReader`)를 붙임.
+  - **안전**: 실행 명령은 외부 입력을 받지 않고 `data_dir()` 고정 경로만 제어문자 검사·따옴표 감싸기로 전달, 실제 작업 등록·`runas` 는 시험에서 부르지 않음(대역).
+  - **시험**: `test_power.py` (`schtasks /query` 성공·실패·예외, 설치 명령 작업명·Highest·무트리거·경로 따옴표·제어문자 거부, `ShellExecuteW` `runas` 설치·UAC 취소·삭제 대역, 시각 머리줄 갱신·시간 초과·실패 즉시 반환, `parse_requests_override`, `PowerDialog` offscreen 설치 안 됨→단추/설치 후 즉시 목록·설치 됨→목록·무시 목록 표시).
 - → 노하우: KNOWHOW.md `전원(power.py)` 줄
-- **관련 파일**: `power.py`, `chrome_profiles.py`(`PowerDialog`·`power_awake_status`·`manage_power`·`automation_menu`), `test_power.py`, `side_bar.py`(2단계)
+- **관련 파일**: `power.py`, `chrome_profiles.py`(`_PowerRequestsReader`·`PowerDialog`·`power_awake_status`·`manage_power`·`automation_menu`), `test_power.py`, `SKILL.md`, `side_bar.py`(3단계)
 
 ### ISSUE-132: 띠·트리에서 엣지는 'Edge'만 보여 누군지 모름 · 멈춘 것은 시각만 작게, 대화 칸엔 멈춘 대화 제목 (2026-12-18, 선생님 캡처 — 띠 `✅ Edge | 교육과정 협…`·`❓ Edge | 교사 다면평…`·`⏸ 163 | ⏸ 11:10까지…`)
 - **상태**: 🟡 고침(12-18, ISSUE-134 와 함께) — 선생님 확인 대기

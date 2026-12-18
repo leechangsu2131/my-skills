@@ -467,6 +467,23 @@ def tabs_to_close(tabs: list[dict], mode: str) -> list[dict]:
     raise ValueError(mode)
 
 
+def reorder(names: list[str], name: str, where: str) -> list[str]:
+    """그룹 이름 목록에서 name 을 where('up'|'down'|'top'|'bottom') 로 옮긴 새 목록을 돌려준다."""
+    out = list(names)
+    if name not in out:
+        return out
+    idx = out.index(name)
+    if where == "up" and idx > 0:
+        out[idx - 1], out[idx] = out[idx], out[idx - 1]
+    elif where == "down" and idx < len(out) - 1:
+        out[idx], out[idx + 1] = out[idx + 1], out[idx]
+    elif where == "top" and idx > 0:
+        out.insert(0, out.pop(idx))
+    elif where == "bottom" and idx < len(out) - 1:
+        out.append(out.pop(idx))
+    return out
+
+
 def active_claude_tab(tabs: list[dict]) -> tuple[int, dict] | None:
     """선택된 탭이 정확히 하나이고 Claude 탭일 때 (위치, 탭)을 돌려준다."""
     picked = [(i, tab) for i, tab in enumerate(tabs) if tab.get("selected")]
@@ -6466,6 +6483,10 @@ class Manager(QMainWindow):
                      "quota_left")
         if relinked or any(before.get(k) != after.get(k) for k in tree_keys):
             self.rebuild_tree()
+            if self.dashboard and self.dashboard.running:
+                self.dashboard.set_state(self.dashboard_state())
+            if hasattr(self, "side_bar") and self.side_bar.isVisible():
+                self.side_bar.refresh()
         self.statusBar().showMessage("다른 PC에서 바꾼 공유 설정을 받아들였습니다.", 8000)
 
     def automation_mode(self) -> str:
@@ -6667,6 +6688,40 @@ class Manager(QMainWindow):
                 self.foreign["groups"].setdefault(UNGROUPED, []).extend(others)
         if groups:
             self.save()
+
+    def move_group_order(self, name: str, where: str) -> bool:
+        """그룹 줄 순서와 cfg['groups'] 를 함께 바꾸고 저장한다(ISSUE-136)."""
+        current = self.group_names()
+        wanted = reorder(current, name, where)
+        if wanted == current:
+            return False
+        self.building = True
+        try:
+            items: dict[str, QTreeWidgetItem] = {}
+            expanded: dict[str, bool] = {}
+            selected: dict[str, bool] = {}
+            for i in reversed(range(self.tree.topLevelItemCount())):
+                it = self.tree.topLevelItem(i)
+                if it is self.other_group:
+                    continue
+                gname = it.text(0)
+                expanded[gname] = it.isExpanded()
+                selected[gname] = it.isSelected()
+                items[gname] = self.tree.takeTopLevelItem(i)
+            for idx, gname in enumerate(wanted):
+                it = items[gname]
+                self.tree.insertTopLevelItem(idx, it)
+                it.setExpanded(expanded.get(gname, True))
+                it.setSelected(selected.get(gname, False))
+        finally:
+            self.building = False
+        self.save()
+        self.reorder_thumbs()
+        if self.dashboard and self.dashboard.running:
+            self.dashboard.set_state(self.dashboard_state())
+        if hasattr(self, "side_bar") and self.side_bar.isVisible():
+            self.side_bar.refresh()
+        return True
 
     def set_start_url(self, *_):
         folders = [k for k in self.selected_profiles() if not k.startswith("@")]
@@ -11636,6 +11691,17 @@ class Manager(QMainWindow):
             menu.addSeparator()
             ren_act = menu.addAction("그룹 이름 바꾸기… (F2)", lambda it=item: self.rename_group(it))
             ren_act.setEnabled(group != UNGROUPED)
+            order_sub = menu.addMenu("그룹 순서")
+            names = self.group_names()
+            idx = names.index(group) if group in names else -1
+            for where, label, enabled in (
+                ("up", "위로", idx > 0),
+                ("down", "아래로", 0 <= idx < len(names) - 1),
+                ("top", "맨 위로", idx > 0),
+                ("bottom", "맨 아래로", 0 <= idx < len(names) - 1),
+            ):
+                act = order_sub.addAction(label, lambda g=group, w=where: self.move_group_order(g, w))
+                act.setEnabled(enabled)
             menu.addAction("이 그룹에 메모 계정 추가… (크롬 없는 ChatGPT 등)", lambda g=group: self.add_memo_account(group=g))
             close_act = menu.addAction(
                 f"이 그룹 창 닫기 ({len(hwnds)}개)",

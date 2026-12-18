@@ -3654,3 +3654,79 @@ def test_reader_writes_no_pending_when_config_unreadable(qapp, tmp_path, monkeyp
         assert not wl.pending_path(cp.CONFIG, wl.this_pc()).exists()
     finally:
         mgr.close()
+
+
+def test_reorder_group_names():
+    names = ["미분류", "깃허브", "홈페이지"]
+    assert cp.reorder(names, "깃허브", "up") == ["깃허브", "미분류", "홈페이지"]
+    assert cp.reorder(names, "깃허브", "down") == ["미분류", "홈페이지", "깃허브"]
+    assert cp.reorder(names, "홈페이지", "top") == ["홈페이지", "미분류", "깃허브"]
+    assert cp.reorder(names, "미분류", "bottom") == ["깃허브", "홈페이지", "미분류"]
+    assert cp.reorder(names, "미분류", "up") == names
+    assert cp.reorder(names, "미분류", "top") == names
+    assert cp.reorder(names, "홈페이지", "down") == names
+    assert cp.reorder(names, "홈페이지", "bottom") == names
+    assert cp.reorder(names, "없는그룹", "up") == names
+    assert cp.reorder([], "미분류", "up") == []
+
+
+def test_move_group_order_updates_tree_config_dashboard_and_menu(qapp, tmp_path, monkeypatch):
+    import writer_lock as wl
+
+    config_file = tmp_path / "config.json"
+    config_file.write_text(json.dumps({
+        "id_version": 2,
+        "groups": [
+            {"name": "미분류", "profiles": ["acct:a@example.com"]},
+            {"name": "깃허브", "profiles": ["acct:b@example.com"]},
+            {"name": "홈페이지", "profiles": ["acct:c@example.com"]},
+        ],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        # 기타 브라우저 창 그룹이 있어도 일반 그룹 맨 아래 뒤로 밀리지 않고 항상 맨 아래를 유지한다
+        mgr.windows = {
+            901: {"key": "@Other.App", "folder": None, "aumid": "Other.App", "browser": "chrome",
+                  "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        mgr.refresh_other_group()
+        assert mgr.group_names() == ["미분류", "깃허브", "홈페이지"]
+
+        # 미분류도 맨 아래로 이동 가능
+        assert mgr.move_group_order("미분류", "bottom") is True
+        assert mgr.group_names() == ["깃허브", "홈페이지", "미분류"]
+        assert mgr.tree.topLevelItem(mgr.tree.topLevelItemCount() - 1) is mgr.other_group
+        assert [g["name"] for g in mgr.cfg["groups"]] == ["깃허브", "홈페이지", "미분류"]
+        assert [g["name"] for g in json.loads(cp.CONFIG.read_text(encoding="utf-8"))["groups"]] == ["깃허브", "홈페이지", "미분류"]
+        assert mgr.dashboard_state()["group_names"] == ["깃허브", "홈페이지", "미분류"]
+
+        # 트리 그룹 오른쪽 클릭 '그룹 순서' 하위 메뉴 확인 및 실행
+        target_item = mgr.group_item("미분류")
+        sub_actions = []
+
+        class FakeMenu(QMenu):
+            def exec(self_menu, *_args):
+                for act in self_menu.actions():
+                    if act.text() == "그룹 순서" and act.menu() is not None:
+                        for sub_act in act.menu().actions():
+                            sub_actions.append((sub_act.text(), sub_act.isEnabled()))
+                            if sub_act.text() == "맨 위로":
+                                sub_act.trigger()
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeMenu)
+        rect = mgr.tree.visualItemRect(target_item)
+        mgr.tree_menu(rect.center())
+
+        assert sub_actions == [("위로", True), ("아래로", False), ("맨 위로", True), ("맨 아래로", False)]
+        assert mgr.group_names() == ["미분류", "깃허브", "홈페이지"]
+
+        # 읽기만 PC(writer_role=False)에서도 pending 에 순서 변경이 기록된다
+        wl.write_writer(wl.writer_path(cp.CONFIG), "OTHER-PC", "other-hash")
+        mgr.check_writer(flush=False)
+        assert mgr.move_group_order("홈페이지", "up") is True
+        pending = wl.read_pending(wl.pending_path(cp.CONFIG, wl.this_pc()))
+        assert [g["name"] for g in pending["ours"]["groups"]] == ["미분류", "홈페이지", "깃허브"]
+    finally:
+        mgr.close()

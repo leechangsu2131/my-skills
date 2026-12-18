@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from datetime import datetime, timedelta
 from pathlib import Path
 
 TASK_FILES = ("docs/TASKS.md", "TASKS.md", "collab/TASKS.md", "reports/작업관리/TASKS.md")   # 마지막: 옵시디언 보관함
@@ -35,11 +36,20 @@ def git(repo: Path, *args: str, timeout: int = 60) -> tuple[int, str]:
 
 
 GRADE = re.compile(r"^[A-Z]{1,2}\s*·\s*")   # my-skills '등급·상태' 칸: 'P · 열림' → '열림'
+_STATUS_SPLIT_RE = re.compile(r"[(\s]")
+_ANY_TID_RE = re.compile(r"(?<![A-Z0-9])([A-Z]{1,2}\d+(?:-\d+)?)(?![0-9]|-\d)", re.I)
+_MULTI_SPACE_RE = re.compile(r"\s+")
+_OWNER_FULL_RE = re.compile(r"[^\s|]{2,60}")
+_WL_BULLET_RE = re.compile(r"^-\s*")
+_WL_COLON_RE = re.compile(r"^([^:\s]+)\s*:\s*(.+)$")
+_WL_DATE_PREFIX_RE = re.compile(r"^\d{4}-")
+_WL_HEAD_SPLIT_RE = re.compile(r"\s+[—-]\s+|\s*\(")
+_WL_TID_RE = re.compile(r"\b([A-Z]{1,2}\d+(?:-\d+)?)\b", re.I)
 
 
 def status_head(status: str) -> str:
     """'막힘(시험지 … 끝남)' → '막힘'. 괄호 안 낱말로 끝났다고 오해하지 않게 첫 낱말만."""
-    return re.split(r"[(\s(]", GRADE.sub("", status.strip()), maxsplit=1)[0]
+    return _STATUS_SPLIT_RE.split(GRADE.sub("", status.strip()), maxsplit=1)[0]
 
 
 def is_done(status: str) -> bool:
@@ -114,19 +124,29 @@ def read_board(repo: Path, fetch: bool = True, days: int = 30) -> dict:
         git(repo, "fetch", "--quiet", "origin", timeout=90)
     base = "origin/main" if git(repo, "rev-parse", "--verify", "--quiet", "origin/main")[0] == 0 else "HEAD"
     md = ""
+    tasks_file = ""
     for name in TASK_FILES:
         code, text = git(repo, "show", f"{base}:{name}")
         if code == 0 and text:
-            md = text
+            md, tasks_file = text, name
             break
     if not md:
         return {"tasks": {}, "owners": {}, "base": base, "error": "TASKS.md 를 찾지 못함"}
     tasks = parse_tasks(md)
     subjects = git(repo, "log", base, f"--since={days} days ago", "--format=%s")[1].splitlines()
+    merge_lines = git(repo, "log", base, "--merges", f"--since={days} days ago", "--format=%cI\t%s")[1].splitlines()
+    merges = [{"at": ln.split("\t", 1)[0], "subject": ln.split("\t", 1)[1]} for ln in merge_lines if "\t" in ln]
     logfiles: list[str] = []
+    used_dirs: list[str] = []
     for d in WORKLOG_DIRS:
-        logfiles += git(repo, "ls-tree", "--name-only", base, d)[1].splitlines()
-    return {"tasks": tasks, "owners": owners_from(tasks, subjects, logfiles), "base": base, "error": ""}
+        files = git(repo, "ls-tree", "--name-only", base, d)[1].splitlines()
+        if files:
+            logfiles += files
+            used_dirs.append(d)
+    worklog = _read_worklog_lines(repo, base, used_dirs) if used_dirs else []
+    done_dates = _read_done_dates(repo, base, tasks_file, days)
+    return {"tasks": tasks, "owners": owners_from(tasks, subjects, logfiles), "base": base, "error": "",
+            "merges": merges, "worklog": worklog, "done_dates": done_dates}
 
 
 def gdoc_id(text: str) -> str:
@@ -229,6 +249,359 @@ def short_owner(owner: str) -> str:
     """'claude-web-163' → '163'(현황판 카드 이름과 맞춤)."""
     m = re.match(r"^claude-web-(.+)$", owner)
     return m.group(1) if m else owner
+
+
+MERGE_SUBJECT = re.compile(
+    r"^merge:\s*(?P<branch>\S+)\s*\(\s*(?P<kind>PR|MR)\s*[#!](?P<number>\d+)\s*(?:,\s*(?P<rest>.*))?\)\s*$"
+)
+MERGE_SECTION = re.compile(r",\s*(?=(?:작성|검토|합침)(?:\s|,|$))")
+LOCK_REF = re.compile(r"🔒\s*([A-Z]{1,2}\d+(?:-\d+)?)")
+WORKLOG_DATE = re.compile(r"^(?:-\s*)?(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s*(.*)$")
+ISO_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T\s](\d{2}:\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:?\d{2})?)?")
+MD_DAY = re.compile(r"(?<!\d)(\d{1,2})-(\d{1,2})(?!\d)")
+ID_TOKEN = re.compile(r"([A-Z]{1,2})(\d+)(?:-(\d+))?")
+STATUS_WORKER = re.compile(r"^진행\s*[((]\s*([A-Za-z][\w.-]{1,59})(?=[\s))])")
+
+
+def parse_merge_subject(text: str) -> dict | None:
+    """합침 커밋 제목 'merge: branch (PR #277, 작성 a, b, 검토 c, 합침 d)' 을 읽는다. 꼴이 다르면 None."""
+    m = MERGE_SUBJECT.match((text or "").strip())
+    if not m:
+        return None
+    kind, number = m.group("kind"), int(m.group("number"))
+    authors: list[str] = []
+    reviewer = merger = ""
+    rest = (m.group("rest") or "").strip()
+    if rest:
+        matched_any = False
+        for part in MERGE_SECTION.split(rest):
+            part = part.strip()
+            if part.startswith("작성"):
+                matched_any = True
+                authors = [a.strip() for a in part[2:].split(",") if a.strip()]
+            elif part.startswith("검토"):
+                matched_any = True
+                reviewer = part[2:].strip().strip(",").strip()
+            elif part.startswith("합침"):
+                matched_any = True
+                merger = part[2:].strip().strip(",").strip()
+            else:
+                return None
+        if not matched_any:
+            return None
+    mark = "#" if kind == "PR" else "!"
+    return {
+        "branch": m.group("branch"),
+        "kind": kind,
+        "number": number,
+        "ref": f"{kind} {mark}{number}",
+        "authors": authors,
+        "reviewer": reviewer,
+        "merger": merger,
+    }
+
+
+def lock_refs(text: str) -> list[str]:
+    """작업표 줄 글에서 선행 번호('🔒T129')를 중복 없이 처음 순서대로 뽑는다."""
+    return list(dict.fromkeys(LOCK_REF.findall(text or "")))
+
+
+def _read_worklog_lines(repo: Path, base: str, dirs: list[str]) -> list[dict]:
+    """WORKLOG_DIRS 안 일지 파일들의 '- ' 줄을 git grep 한 번으로 읽어 [{worker, text, tid}] 로 반환."""
+    _, out = git(repo, "grep", "-n", "^- ", base, "--", *dirs)
+    entries: list[dict] = []
+    for raw in out.splitlines():
+        parts = raw.split(":", 3)
+        if len(parts) < 4:
+            continue
+        path, line = parts[1], parts[3].strip()
+        fname = Path(path).name
+        if fname.upper() == "README.MD":
+            continue
+        lm = LOGFILE.match(fname)
+        worker = lm.group(1) if lm else Path(fname).stem
+        tid = lm.group(2) if lm else ""
+        entries.append({"worker": worker, "text": line, "tid": tid})
+    return entries
+
+
+def _read_done_dates(repo: Path, base: str, tasks_file: str, days: int) -> dict[str, str]:
+    """TASKS.md 최근 diff 에서 완료 상태로 추가된 줄들의 커밋 시각을 뽑는다."""
+    if not tasks_file:
+        return {}
+    _, out = git(repo, "log", base, f"--since={days} days ago", "-p", "-U0", "--format=__COMMIT__%cI", "--", tasks_file)
+    dates: dict[str, str] = {}
+    cur_at = ""
+    for line in out.splitlines():
+        if line.startswith("__COMMIT__"):
+            cur_at = line[10:].strip()
+        elif cur_at and line.startswith("+") and not line.startswith("+++"):
+            m = ROW.match(line[1:].strip())
+            if m and m.group(1) not in dates:
+                cells = [c.strip() for c in m.group(2).split("|")]
+                status = cells[-1] if cells else ""
+                if is_done(status):
+                    dates[m.group(1)] = cur_at
+    return dates
+
+
+def _parse_dt(val, now_dt: datetime | None = None) -> tuple[datetime, bool] | None:
+    """날짜/시각 값을 (local naive datetime, has_time) 로 바꾼다. 못 읽으면 None."""
+    if isinstance(val, datetime):
+        dt = val.astimezone().replace(tzinfo=None) if val.tzinfo else val
+        return dt, True
+    text = str(val or "").strip()
+    if not text:
+        return None
+    m = ISO_DATE.search(text)
+    if m:
+        iso = m.group(1)
+        if m.group(2):
+            tz = (m.group(4) or "").replace("Z", "+00:00")
+            if tz and ":" not in tz:
+                tz = tz[:3] + ":" + tz[3:]
+            sec = m.group(3) or "00"
+            dt = datetime.fromisoformat(f"{iso}T{m.group(2)}:{sec}{tz}")
+            if dt.tzinfo:
+                dt = dt.astimezone().replace(tzinfo=None)
+            return dt, True
+        return datetime.fromisoformat(iso), False
+    if now_dt is not None:
+        mm = MD_DAY.search(text)
+        if mm:
+            month, day = int(mm.group(1)), int(mm.group(2))
+            try:
+                cand = datetime(now_dt.year, month, day)
+                if (cand.date() - now_dt.date()).days > 31:
+                    cand = datetime(now_dt.year - 1, month, day)
+                return cand, False
+            except ValueError:
+                return None
+    return None
+
+
+def _within_days(dt_info: tuple[datetime, bool] | None, now_dt: datetime, days: int) -> bool:
+    if not dt_info:
+        return False
+    dt, has_time = dt_info
+    if has_time:
+        return (now_dt - dt) <= timedelta(days=days)
+    return (now_dt.date() - dt.date()).days <= days
+
+
+def _tid_match(tid: str, text: str) -> bool:
+    return bool(re.search(rf"(?<![A-Z0-9]){re.escape(tid)}(?![0-9]|-\d)", text or "", re.I))
+
+
+def _id_sort_key(tid: str) -> tuple[str, int, int, str]:
+    m = ID_TOKEN.fullmatch(tid.upper())
+    if m:
+        return m.group(1), int(m.group(2)), int(m.group(3) or 0), tid
+    return tid, 0, 0, tid
+
+
+def _explicit_worker(task: dict) -> str:
+    m = STATUS_WORKER.match(GRADE.sub("", (task.get("status") or "").strip()))
+    if m:
+        return m.group(1)
+    w = (task.get("worker") or "").strip()
+    return w if _OWNER_FULL_RE.fullmatch(w) else ""
+
+
+def _normalize_merges(merges, now_dt: datetime) -> list[dict]:
+    out = []
+    for idx, item in enumerate(merges or []):
+        if isinstance(item, str):
+            at, subj = item.split("\t", 1) if "\t" in item else ("", item)
+            parsed = parse_merge_subject(subj)
+        elif isinstance(item, dict):
+            subj = str(item.get("subject") or "")
+            at = item.get("at") or item.get("date") or ""
+            parsed = parse_merge_subject(subj) if subj else (
+                {k: item[k] for k in ("branch", "kind", "number", "ref", "authors", "reviewer", "merger") if k in item}
+                if "kind" in item and "number" in item else None
+            )
+            if not subj and parsed:
+                subj = parsed.get("branch", "")
+        else:
+            continue
+        dt_info = _parse_dt(at, now_dt)
+        out.append({"subject": subj, "at": str(at or ""), "dt": dt_info, "parsed": parsed, "idx": idx})
+    if out and any(e["dt"] for e in out):
+        out.sort(key=lambda e: (e["dt"][0] if e["dt"] else datetime.max, e["idx"]))
+    return out
+
+
+def _normalize_worklog(worklog, now_dt: datetime) -> list[dict]:
+    raw_items: list[tuple[str, str, str, str]] = []
+    if isinstance(worklog, dict):
+        for w, val in worklog.items():
+            lines = val.splitlines() if isinstance(val, str) else list(val or [])
+            for ln in lines:
+                if isinstance(ln, dict):
+                    raw_items.append((str(ln.get("worker") or w), str(ln.get("text") or ""), str(ln.get("at") or ""), str(ln.get("tid") or "")))
+                else:
+                    raw_items.append((str(w), str(ln or ""), "", ""))
+    elif isinstance(worklog, list):
+        for item in worklog:
+            if isinstance(item, dict):
+                raw_items.append((str(item.get("worker") or ""), str(item.get("text") or ""), str(item.get("at") or ""), str(item.get("tid") or "")))
+            elif isinstance(item, str):
+                s = item.strip()
+                if s.startswith("- "):
+                    raw_items.append(("", s, "", ""))
+                else:
+                    m = _WL_COLON_RE.match(s)
+                    if m and not _WL_DATE_PREFIX_RE.match(m.group(1)):
+                        raw_items.append((m.group(1).strip(), m.group(2).strip(), "", ""))
+                    else:
+                        raw_items.append(("", s, "", ""))
+    entries = []
+    for idx, (worker, text, at, hint_tid) in enumerate(raw_items):
+        clean = " ".join(_WL_BULLET_RE.sub("", text.strip()).split())
+        if not clean:
+            continue
+        dm = WORKLOG_DATE.match(clean)
+        at_val = at or (dm.group(1) if dm else "")
+        body = dm.group(2).strip() if dm else clean
+        head = _WL_HEAD_SPLIT_RE.split(body, maxsplit=1)[0][:48]
+        head_ids = [x.upper() for x in _WL_TID_RE.findall(head)]
+        if hint_tid and hint_tid.upper() not in head_ids:
+            head_ids.append(hint_tid.upper())
+        entries.append({
+            "worker": worker.strip(),
+            "raw": clean[:140],
+            "body": body,
+            "at": at_val,
+            "dt": _parse_dt(at_val, now_dt),
+            "head_ids": head_ids,
+            "is_quit": "그만둠" in head,
+            "idx": idx,
+        })
+    if entries and any(e["dt"] for e in entries):
+        entries.sort(key=lambda e: (e["dt"][0] if e["dt"] else datetime.max, e["idx"]))
+    return entries
+
+
+def task_history(tasks: dict, merges=None, worklog=None, now=None, days: int = 5, chats: dict | None = None) -> dict:
+    """저장소 작업표(T 번호 기준) 이력 요약.
+
+    - 안 끝난 일은 번호 순서로 모두, 끝난 일은 끝난 지 days 일 안만 포함하고 나머지는 older_done 으로 센다.
+    - 각 줄은 번호·제목·상태·지금 작업자·지나온 작업자(중복 없이 처음 순서)·합침 정보·마지막 소식·locked_by 를 담는다.
+    """
+    now_info = _parse_dt(now)
+    now_dt = now_info[0] if now_info else datetime.now()
+    merge_entries = _normalize_merges(merges, now_dt)
+    log_entries = _normalize_worklog(worklog, now_dt)
+    tasks = tasks or {}
+    chats = chats or {}
+
+    merges_by_tid: dict[str, list[dict]] = {}
+    for m in merge_entries:
+        seen_tids = {t.upper() for t in _ANY_TID_RE.findall(m["subject"])}
+        if m["parsed"]:
+            seen_tids.update(t.upper() for t in _ANY_TID_RE.findall(m["parsed"].get("branch", "")))
+        for tu in seen_tids:
+            merges_by_tid.setdefault(tu, []).append(m)
+
+    logs_by_tid: dict[str, list[dict]] = {}
+    for e in log_entries:
+        if e["head_ids"]:
+            for hid in dict.fromkeys(e["head_ids"]):
+                logs_by_tid.setdefault(hid, []).append(e)
+        else:
+            for hid in dict.fromkeys(t.upper() for t in _ANY_TID_RE.findall(e["body"])):
+                logs_by_tid.setdefault(hid, []).append(e)
+
+    rows: list[dict] = []
+    older_done = 0
+
+    for tid, t in tasks.items():
+        status = str(t.get("status") or "")
+        done = is_done(status)
+        tid_upper = tid.upper()
+
+        if ID_TOKEN.fullmatch(tid_upper):
+            tid_merges = merges_by_tid.get(tid_upper, ())
+            tid_logs = logs_by_tid.get(tid_upper, ())
+        else:
+            tid_merges = [m for m in merge_entries if _tid_match(tid, m["subject"]) or
+                          (m["parsed"] and _tid_match(tid, m["parsed"].get("branch", "")))]
+            tid_logs = [e for e in log_entries if tid_upper in e["head_ids"] or
+                        (not e["head_ids"] and _tid_match(tid, e["body"]))]
+        parsed_merges = [m for m in tid_merges if m["parsed"]]
+
+        done_dt_info = None
+        if done:
+            explicit_done = t.get("done_at") or t.get("finished")
+            done_dt_info = _parse_dt(explicit_done, now_dt)
+            if not done_dt_info:
+                for m in reversed(tid_merges):
+                    if m["dt"]:
+                        done_dt_info = m["dt"]
+                        break
+            if not done_dt_info:
+                for e in reversed(tid_logs):
+                    if e["dt"]:
+                        done_dt_info = e["dt"]
+                        break
+            if not done_dt_info:
+                done_dt_info = _parse_dt(status, now_dt) or _parse_dt(t.get("text", ""), now_dt)
+            if not _within_days(done_dt_info, now_dt, days):
+                older_done += 1
+                continue
+
+        explicit_w = _explicit_worker(t)
+        trail_raw: list[str] = []
+        for e in tid_logs:
+            if e["worker"]:
+                trail_raw.append(e["worker"])
+        for m in parsed_merges:
+            trail_raw.extend(m["parsed"].get("authors") or [])
+        trail_raw.extend(chats.get(tid) or [])
+        if explicit_w:
+            trail_raw.append(explicit_w)
+        trail = list(dict.fromkeys(w for w in trail_raw if w))
+
+        head = status_head(status)
+        if explicit_w:
+            worker = explicit_w
+        elif head in ("열림", "대기"):
+            worker = ""
+        elif tid_logs:
+            worker = "" if tid_logs[-1]["is_quit"] else tid_logs[-1]["worker"]
+        elif chats.get(tid):
+            worker = chats[tid][-1]
+        elif done and parsed_merges and parsed_merges[-1]["parsed"].get("authors"):
+            worker = parsed_merges[-1]["parsed"]["authors"][-1]
+        else:
+            worker = ""
+
+        merge_info = None
+        if parsed_merges:
+            last_m = parsed_merges[-1]
+            merge_info = {**last_m["parsed"], "at": last_m["at"]}
+
+        all_locks = lock_refs(f"{t.get('text', '')} {status}")
+        locked_by = [ref for ref in all_locks if ref != tid and not (ref in tasks and is_done(tasks[ref].get("status", "")))]
+
+        title = _MULTI_SPACE_RE.sub(" ", str(t.get("text") or "").replace("**", "")).strip()
+        rows.append({
+            "id": tid,
+            "title": title,
+            "status": status,
+            "status_head": head,
+            "done": done,
+            "done_at": done_dt_info[0].strftime("%Y-%m-%d") if done_dt_info else "",
+            "worker": worker,
+            "trail": trail,
+            "merge": merge_info,
+            "last_news": tid_logs[-1]["raw"] if tid_logs else "",
+            "locked_by": locked_by,
+        })
+
+    rows.sort(key=lambda r: (r["done"], *_id_sort_key(r["id"])))
+    return {"rows": rows, "older_done": older_done, "days": days}
 
 
 if __name__ == "__main__":   # 손으로 확인: python task_board.py <저장소> [항목 …]

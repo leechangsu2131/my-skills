@@ -42,3 +42,43 @@ def test_folder_for_ignores_case():
     cache = {"Profile 31": {"user_name": "X@Y.net"}, "Profile 30": {"user_name": ""}}
     assert n.folder_for("x@y.net", cache) == "Profile 31"
     assert n.folder_for("z@y.net", cache) is None
+
+
+def test_missing_number_is_added_like_other_school_accounts(tmp_path):
+    """12-18: 학교 번호 계정(학생179…)은 줄이 없어도 다른 학생 줄과 같은 꼴로 더한다."""
+    env = tmp_path / "google.env"
+    env.write_text("GOOGLE_WALLPAPER_ACCOUNT_1_ALIAS=학생177\nGOOGLE_WALLPAPER_ACCOUNT_1_EMAIL=x177@school.example\n"
+                   "GOOGLE_WALLPAPER_ACCOUNT_1_PASSWORD=pw\nGOOGLE_WALLPAPER_ACCOUNT_2_ALIAS=학생178\n"
+                   "GOOGLE_WALLPAPER_ACCOUNT_2_EMAIL=x178@school.example\nGOOGLE_WALLPAPER_ACCOUNT_2_PASSWORD=pw\n",
+                   encoding="utf-8")
+    assert n.account("179", env) == ("x179@school.example", "pw")
+    assert "GOOGLE_WALLPAPER_ACCOUNT_3_ALIAS=학생179" in env.read_text(encoding="utf-8")
+    assert n.account("179", env) == ("x179@school.example", "pw")      # 두 번째는 더하지 않고 읽음
+    assert env.read_text(encoding="utf-8").count("학생179") == 1
+
+
+def test_no_guess_when_accounts_differ(tmp_path):
+    env = tmp_path / "google.env"
+    env.write_text("GOOGLE_WALLPAPER_ACCOUNT_1_ALIAS=학생177\nGOOGLE_WALLPAPER_ACCOUNT_1_EMAIL=x177@school.example\n"
+                   "GOOGLE_WALLPAPER_ACCOUNT_1_PASSWORD=pw\nGOOGLE_WALLPAPER_ACCOUNT_2_ALIAS=학생178\n"
+                   "GOOGLE_WALLPAPER_ACCOUNT_2_EMAIL=x178@school.example\nGOOGLE_WALLPAPER_ACCOUNT_2_PASSWORD=other\n",
+                   encoding="utf-8")
+    import pytest
+    with pytest.raises(n.Stop):
+        n.account("179", env)
+    assert "학생179" not in env.read_text(encoding="utf-8")
+
+
+def test_startup_urls_reads_secure_preferences_first(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(n, "USER_DATA", tmp_path)
+    d = tmp_path / "Profile 9"
+    d.mkdir()
+    (d / "Preferences").write_text(json.dumps({"session": {"restore_on_startup": 4, "startup_urls": ["https://x"]}}), encoding="utf-8")
+    (d / "Secure Preferences").write_text(json.dumps({"session": {"restore_on_startup": 4, "startup_urls": ["https://claude.ai/new"]}}), encoding="utf-8")
+    assert n.startup_urls("Profile 9") == ["https://claude.ai/new"]
+    (d / "Secure Preferences").write_text(json.dumps({"session": {"restore_on_startup": 1}}), encoding="utf-8")
+    assert n.startup_urls("Profile 9") is None       # '중단한 위치에서 계속'
+    (d / "Secure Preferences").write_text("{}", encoding="utf-8")
+    assert n.startup_urls("Profile 9") == ["https://x"]
+    assert n.startup_urls("Profile 99") is None

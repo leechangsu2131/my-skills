@@ -11,7 +11,8 @@ import pytest
 pytest.importorskip("PySide6")
 pytest.importorskip("win32gui")
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QSettings
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication, QListWidgetItem, QMenu, QMessageBox
 
 import chrome_profiles as cp
@@ -46,16 +47,16 @@ def test_profile_service_and_tab_preferences_persist_by_account(qapp, tmp_path, 
         mgr.set_keep_all_tabs(["Profile 1"], True)
 
         item = next(it for it in mgr.profile_items() if it.data(0, cp.ROLE) == "Profile 1")
+        assert item.text(3) == "×"
         assert item.text(4) == "×"
-        assert item.text(5) == "×"
-        assert "사용 불가" in item.toolTip(4)
+        assert "사용 불가" in item.toolTip(3)
         assert mgr.keep_all_tabs("Profile 1")
         saved = mgr.cfg_to_file()["profile_options"]["acct:a@example.com"]
         assert saved == {"unavailable_services": ["antigravity", "codex"], "keep_all_tabs": True}
 
         mgr.set_service_unavailable(["Profile 1"], "codex", False)
-        assert item.text(4) == ""
-        assert item.text(5) == "×"
+        assert item.text(3) == ""
+        assert item.text(4) == "×"
     finally:
         mgr.close()
 
@@ -294,9 +295,9 @@ def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
         headers = [mgr.tree.headerItem().text(i) for i in range(mgr.tree.columnCount())]
-        assert headers == ["그룹 / 프로필", "창", "작업·상태", "시작 URL", "코덱스", "안티그래비티", "작업자 · 저장소"]
-        # 작업자 칸은 맨 끝 번호(다른 칸 번호 그대로)지만 화면에서는 '창' 바로 뒤에 보인다
+        assert headers == ["그룹 / 프로필", "창", "작업자 · 작업 · 상태", "코덱스", "안티그래비티"]
         assert mgr.tree.header().visualIndex(cp.WORKER_COL) == 2
+        assert cp.WORKER_COL == cp.WORK_COL == 2
 
         items = mgr.profile_items()
         assert len(items) >= 2
@@ -304,37 +305,429 @@ def test_quota_pause_calc_and_tree_columns(qapp, tmp_path, monkeypatch):
 
         # Alt+클릭으로 코덱스 / 안티그래비티 토글
         monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.KeyboardModifier.AltModifier))
+        mgr.on_tree_click(p1, 3)
         mgr.on_tree_click(p1, 4)
-        mgr.on_tree_click(p1, 5)
-        assert p1.text(4).startswith("⏸ ")
-        assert not p1.icon(5).isNull() and p1.text(5)[:2].isdigit()   # 회색 ⏸ 아이콘 + 날짜(12-13)
-        assert "갱신 예정" in p1.toolTip(4)
+        assert p1.text(3).startswith("⏸ ")
+        assert not p1.icon(4).isNull() and p1.text(4)[:2].isdigit()
+        assert "갱신 예정" in p1.toolTip(3)
 
         # 다시 Alt+클릭하면 해제
-        mgr.on_tree_click(p1, 4)
-        assert p1.text(4) == ""
+        mgr.on_tree_click(p1, 3)
+        assert p1.text(3) == ""
 
         # 코덱스/안티그래비티 칸을 더블클릭해도 표시 토글이 아니라 프로필 창 열기 실행
         opened = []
         monkeypatch.setattr(mgr, "open_profiles", lambda ks, **kw: opened.append(list(ks)))
-        mgr.on_double_click(p1, 4)
+        mgr.on_double_click(p1, 3)
         assert opened == [[p1.data(0, cp.ROLE)]]
-        assert p1.text(4) == ""
+        assert p1.text(3) == ""
 
         # Alt+클릭으로 다중 선택 일괄 토글
         p1.setSelected(True)
         p2.setSelected(True)
-        mgr.on_tree_click(p1, 4)
-        assert p1.text(4).startswith("⏸ ")
-        assert p2.text(4).startswith("⏸ ")
+        mgr.on_tree_click(p1, 3)
+        assert p1.text(3).startswith("⏸ ")
+        assert p2.text(3).startswith("⏸ ")
 
         # 만료된 시각은 자동 제거
         mgr.cfg["quota_pauses"]["codex"]["Profile 1"] = (datetime.now() - timedelta(minutes=1)).isoformat(timespec="minutes")
         mgr.refresh_work(0.0)
-        assert p1.text(4) == ""
-        assert p2.text(4).startswith("⏸ ")
+        assert p1.text(3) == ""
+        assert p2.text(3).startswith("⏸ ")
     finally:
         mgr.close()
+
+
+def test_manager_task_tabs_render_order_and_todo_buckets(qapp, tmp_path, monkeypatch):
+    settings = QSettings("MySkills", "ChromeProfilesManager")
+    previous_tab = settings.value("right_tab")
+    settings.setValue("right_tab", 0)
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(mgr, "isVisible", lambda: True)
+        cards = [
+            {"key": "Profile 1", "hwnd": 0, "name": "Profile 1", "worker": "소연", "kind": "idle", "work": {"doing": "T140 기능 작업"}},
+            {"key": "Profile 2", "hwnd": 0, "name": "Profile 2", "worker": "지민", "kind": "ask", "kind_note": "답 필요", "work": {"doing": "T129 화면 개편"}},
+            {"key": "Profile 3", "hwnd": 0, "name": "Profile 3", "worker": "민수", "kind": "run", "commands": ["python"], "work": {"doing": "T130 제목"}},
+        ]
+        monkeypatch.setattr(mgr, "dashboard_state", lambda: {
+            "groups": [{"name": "수업", "cards": cards}], "todo": [], "todos": [],
+        })
+        mgr.right_tabs.setCurrentIndex(0)
+        mgr.refresh_task_tabs()
+        group = mgr.task_tree.topLevelItem(0)
+        assert group.text(0).startswith("수업")
+        assert "T129" in group.child(0).text(0)
+        assert "T130" in group.child(1).text(0)
+        assert "T140" in group.child(2).text(0)
+        todo_titles = [mgr.todo_tree.topLevelItem(i).text(0) for i in range(mgr.todo_tree.topLevelItemCount())]
+        assert todo_titles == ["내가 할 일", "⏸ 멈춤", "❓ 내 답 필요", "✅ 끝남"]
+        activated = []
+        monkeypatch.setattr(mgr, "side_bar_activate", lambda row: activated.append(row))
+        mgr.on_task_tree_click(group.child(0), 0)
+        assert activated == [{"key": "Profile 2", "hwnd": 0}]
+        mgr.right_tabs.setCurrentIndex(2)
+        assert not mgr.task_view_timer.isActive()
+    finally:
+        mgr.close()
+        if previous_tab is None:
+            settings.remove("right_tab")
+        else:
+            settings.setValue("right_tab", previous_tab)
+
+
+def test_task_tab_shows_history_done_idle_sections_and_assign_menu(qapp, tmp_path, monkeypatch):
+    settings = QSettings("MySkills", "ChromeProfilesManager")
+    previous_tab = settings.value("right_tab")
+    settings.setValue("right_tab", 0)
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(mgr, "isVisible", lambda: True)
+        state = {
+            "groups": [
+                {
+                    "name": "홈페이지",
+                    "cards": [
+                        {"key": "Profile 1", "hwnd": 101, "name": "163", "worker": "163", "kind": "ask", "work": {"doing": "T129 질문"}},
+                        {"key": "Profile 2", "hwnd": 0, "name": "181", "worker": "", "kind": "idle", "work": {"doing": ""}},
+                    ],
+                },
+                {
+                    "name": "미분류",
+                    "cards": [
+                        {"key": "Profile 3", "hwnd": 0, "name": "182", "worker": "", "kind": "idle", "work": {"doing": ""}},
+                    ],
+                },
+            ],
+            "todo": [],
+            "todos": [],
+            "task_history": [
+                {
+                    "group": "홈페이지",
+                    "older_done": 4,
+                    "rows": [
+                        {"id": "T129", "title": "질문 일", "status": "선생님", "status_head": "선생님", "done": False, "worker": "163", "locked_by": []},
+                        {"id": "T135", "title": "안 잡은 일", "status": "열림", "status_head": "열림", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T120", "title": "끝난 일", "status": "완료", "status_head": "완료", "done": True, "done_at": "2026-12-18",
+                         "merge": {"merger": "176", "at": datetime.now().isoformat(timespec="minutes")}, "worker": "163", "locked_by": []},
+                    ],
+                },
+            ],
+        }
+        monkeypatch.setattr(mgr, "dashboard_state", lambda: state)
+        mgr.right_tabs.setCurrentIndex(0)
+        mgr.refresh_task_tabs()
+
+        home = mgr.task_tree.topLevelItem(0)
+        assert home.text(0) == "홈페이지  ❓1 ❗1 · ✅1"
+        children = [home.child(i) for i in range(home.childCount())]
+        assert [c.text(0).split(" · ")[0] for c in children[:2]] == ["T129", "T135"]
+        assert "❗ 안 잡음" in children[1].text(0)
+        done_node, idle_node = children[2], children[3]
+        assert done_node.text(0) == "✅ 끝남 1개"
+        assert not done_node.isExpanded()
+        assert done_node.childCount() == 2 and "더 지난 4개" in done_node.child(1).text(0)
+        assert idle_node.text(0) == "💤 일 없는 계정 1개"
+        assert not idle_node.isExpanded()
+        assert idle_node.child(0).text(0) == "181"
+
+        # 일 없는 계정 클릭 → 기존 클릭 동작으로 그 프로필 열기
+        activated = []
+        monkeypatch.setattr(mgr, "side_bar_activate", lambda row: activated.append(row))
+        mgr.on_task_tree_click(idle_node.child(0), 0)
+        assert activated == [{"key": "Profile 2", "hwnd": 0}]
+
+        # 미분류 그룹은 '💤 일 없는 계정 n개' 한 줄만
+        unassigned_grp = mgr.task_tree.topLevelItem(1)
+        assert unassigned_grp.text(0) == "미분류"
+        assert unassigned_grp.childCount() == 1 and unassigned_grp.child(0).text(0) == "💤 일 없는 계정 1개"
+
+        # 펼침 상태가 새 개수로 다시 그려도 유지됨
+        idle_node.setExpanded(True)
+        state["groups"][0]["cards"].append(
+            {"key": "Profile 4", "hwnd": 0, "name": "183", "worker": "", "kind": "idle", "work": {"doing": ""}}
+        )
+        mgr.refresh_task_tabs()
+        home2 = mgr.task_tree.topLevelItem(0)
+        idle_node2 = home2.child(home2.childCount() - 1)
+        assert idle_node2.text(0) == "💤 일 없는 계정 2개" and idle_node2.isExpanded()
+
+        # ❗ 안 잡음 줄 우클릭 → '맡기기…' → assign_item 호출
+        t135_item = home2.child(1)
+        assigned = []
+        monkeypatch.setattr(mgr, "assign_item", lambda g, k, fallback_item=None: assigned.append((g, k, fallback_item)))
+
+        class FakeMenu(QMenu):
+            def exec(self, *_a, **_kw):
+                for act in self.actions():
+                    if "맡기기" in act.text():
+                        act.trigger()
+                        return act
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeMenu)
+        mgr.on_task_tree_menu(mgr.task_tree.visualItemRect(t135_item).center())
+        assert assigned == [("홈페이지", "T135", {"key": "T135", "aliases": ["안 잡은 일"]})]
+    finally:
+        mgr.close()
+        if previous_tab is None:
+            settings.remove("right_tab")
+        else:
+            settings.setValue("right_tab", previous_tab)
+
+
+def test_task_tab_sections_signature_skip_and_wheel_guard(qapp, tmp_path, monkeypatch):
+    settings = QSettings("MySkills", "ChromeProfilesManager")
+    previous_tab = settings.value("right_tab")
+    settings.setValue("right_tab", 0)
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(mgr, "isVisible", lambda: True)
+        state = {
+            "groups": [
+                {
+                    "name": "홈페이지",
+                    "cards": [
+                        {"key": "Profile 1", "hwnd": 101, "name": "164", "worker": "164",
+                         "kind": "review", "work": {"doing": "T90 검토"}},
+                    ],
+                },
+                {"name": "옵시디언", "cards": []},
+            ],
+            "todo": [],
+            "todos": [],
+            "task_history": [
+                {
+                    "group": "홈페이지",
+                    "older_done": 5,
+                    "rows": [
+                        {"id": "T90", "title": "검토 일", "status": "진행", "status_head": "진행", "done": False, "worker": "164", "locked_by": []},
+                        {"id": "T91", "title": "대기 일", "status": "대기", "status_head": "대기", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T10", "title": "선생님1", "status": "선생님", "status_head": "선생님", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T11", "title": "선생님2", "status": "선생님", "status_head": "선생님", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T12", "title": "합침확인1", "status": "선생님 — MR !91 합침 확인", "status_head": "선생님", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T20", "title": "제안1", "status": "제안", "status_head": "제안", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T30", "title": "보류1", "status": "보류", "status_head": "보류", "done": False, "worker": "", "locked_by": []},
+                        {"id": "T40", "title": "완료1", "status": "완료", "status_head": "완료", "done": True,
+                         "done_at": "2026-12-18", "merge": {"merger": "176", "at": datetime.now().isoformat(timespec="minutes")}, "worker": "164", "locked_by": []},
+                    ],
+                },
+                {
+                    "group": "옵시디언",
+                    "older_done": 0,
+                    "rows": [
+                        {"id": "T1", "title": "열린 일", "status": "열림", "status_head": "열림", "done": False, "worker": "", "locked_by": []},
+                    ],
+                },
+            ],
+        }
+        monkeypatch.setattr(mgr, "dashboard_state", lambda: state)
+        mgr.right_tabs.setCurrentIndex(0)
+        mgr.refresh_task_tabs()
+
+        home = mgr.task_tree.topLevelItem(0)
+        assert home.text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡1 ✅1"
+        child_texts = [home.child(i).text(0) for i in range(home.childCount())]
+        assert child_texts[2:] == ["🧪 합침·실제 확인만 1개", "👀 선생님 결정·처리 2개", "💡 제안 1개", "⏸ 보류 1개", "✅ 끝남 1개"]
+        assert all(not home.child(i).isExpanded() for i in range(2, 7))
+
+        # 서명이 같으면 트리를 다시 만들지 않음
+        rebuilt_groups = []
+        orig_build = mgr._task_tree_build_group
+        monkeypatch.setattr(mgr, "_task_tree_build_group",
+                            lambda root, gname, data, expanded, role: (rebuilt_groups.append(gname), orig_build(root, gname, data, expanded, role)))
+        orig_home_id = id(mgr.task_tree.topLevelItem(0))
+        orig_obs_child_id = id(mgr.task_tree.topLevelItem(1).child(0))
+        mgr.refresh_task_tabs()
+        assert rebuilt_groups == []
+        assert id(mgr.task_tree.topLevelItem(0)) == orig_home_id
+
+        # 한 그룹만 바뀌면 바뀐 그룹 자식만 교체
+        state["task_history"][0]["rows"].append(
+            {"id": "T21", "title": "제안2", "status": "제안", "status_head": "제안", "done": False, "worker": "", "locked_by": []}
+        )
+        mgr.refresh_task_tabs()
+        assert rebuilt_groups == ["홈페이지"]
+        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡2 ✅1"
+        assert id(mgr.task_tree.topLevelItem(1).child(0)) == orig_obs_child_id
+
+        # 마우스 휠 직후(1.5초 안)에는 refresh_task_tabs 건너뜀
+        rebuilt_groups.clear()
+        wheel_ev = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, -120),
+                               Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                               Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(mgr.task_tree.viewport(), wheel_ev)
+        state["task_history"][0]["rows"].append(
+            {"id": "T22", "title": "제안3", "status": "제안", "status_head": "제안", "done": False, "worker": "", "locked_by": []}
+        )
+        mgr.refresh_task_tabs()
+        assert rebuilt_groups == []
+        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡2 ✅1"
+
+        # 1.5초 지난 뒤에는 정상 반영 + 50ms 초과 시 단계별 ms 와 함께 automation_log 기록
+        mgr._task_scroll_at -= 2.0
+        logs = []
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
+        tick = [10.0, 10.02, 10.03, 10.05, 10.06, 10.07, 10.08]
+        tick_idx = [0]
+        def fake_perf():
+            i = tick_idx[0]
+            tick_idx[0] += 1
+            return tick[i] if i < len(tick) else tick[-1]
+        monkeypatch.setattr(cp.time, "perf_counter", fake_perf)
+        mgr.refresh_task_tabs()
+        assert rebuilt_groups == ["홈페이지"]
+        assert mgr.task_tree.topLevelItem(0).text(0) == "홈페이지  🔍1 ❗1 · 🧪1 👀2 💡3 ✅1"
+        assert logs and logs[0][0] == "작업 탭 계산 느림"
+        log_msg = logs[0][1][0]
+        for part in ("state ", "history ", "rows ", "sig ", "tree "):
+            assert part in log_msg
+    finally:
+        mgr.close()
+        if previous_tab is None:
+            settings.remove("right_tab")
+        else:
+            settings.setValue("right_tab", previous_tab)
+
+
+def test_task_tab_cache_board_version_and_large_sample_speed(qapp, tmp_path, monkeypatch):
+    settings = QSettings("MySkills", "ChromeProfilesManager")
+    previous_tab = settings.value("right_tab")
+    settings.setValue("right_tab", 0)
+    browser = cp.BROWSERS[0]
+    profiles = {}
+    groups_cfg = []
+    group_repos = {}
+    task_boards = {}
+    todo_items = {}
+    now_dt = datetime.now()
+    g_sizes = [7, 7, 7, 7, 6, 6]
+    p_idx = 0
+    for gi, cnt in enumerate(g_sizes):
+        gname = f"그룹{gi + 1}"
+        sids = []
+        for _ in range(cnt):
+            p_idx += 1
+            key = f"Profile {p_idx}"
+            sid = f"acct:user{p_idx}@example.com"
+            profiles[key] = {"name": f"16{p_idx}", "folder": key, "browser": browser, "sid": sid}
+            sids.append(sid)
+        groups_cfg.append({"name": gname, "profiles": sids})
+        group_repos[gname] = f"Repo{gi + 1}"
+        tasks = {}
+        merges = []
+        worklog = {}
+        for ti in range(25):
+            tno = f"T{gi * 25 + ti + 1}"
+            status = "완료" if ti < 5 else ("선생님 — MR !91 합침" if ti < 10 else ("선생님" if ti < 14 else ("제안" if ti < 18 else "열림")))
+            tasks[tno] = {"id": tno, "text": f"{tno} 할 일 {ti}", "files": "a.py", "status": status, "worker": ""}
+            merges.append({"at": now_dt.isoformat(timespec="seconds"), "subject": f"merge: task/{tno} (PR #{10 + ti}, 작성 a, 합침 b)"})
+            worklog[f"w{ti % 5}"] = worklog.get(f"w{ti % 5}", []) + [f"- {now_dt:%Y-%m-%d %H:%M} {tno} 진행"]
+        task_boards[gname] = {"error": "", "tasks": tasks, "owners": {}, "merges": merges, "worklog": worklog, "done_dates": {}}
+    for i in range(30):
+        gi = i % 6
+        todo_items[f"td{i}"] = {"text": f"T{gi * 25 + (i % 15) + 1} 할 일", "group": f"그룹{gi + 1}",
+                                "state": "doing" if i % 2 else "todo", "sid": f"acct:user{(i % 40) + 1}@example.com" if i % 2 else ""}
+
+    (tmp_path / "config.json").write_text(json.dumps({
+        "id_version": 2, "groups": groups_cfg, "group_repos": group_repos, "todo_items": todo_items,
+    }, ensure_ascii=False), encoding="utf-8")
+
+    mgr = _make_manager(tmp_path, monkeypatch, profiles=lambda _b, _e: profiles)
+    try:
+        monkeypatch.setattr(mgr, "isVisible", lambda: True)
+        mgr.task_boards = task_boards
+        mgr.right_tabs.setCurrentIndex(0)
+
+        calls = {"history": 0, "rows": 0}
+        orig_history = cp.task_board.task_history
+        orig_rows = cp.work_board.task_tab_rows
+        monkeypatch.setattr(cp.task_board, "task_history",
+                            lambda *a, **kw: (calls.__setitem__("history", calls["history"] + 1), orig_history(*a, **kw))[1])
+        monkeypatch.setattr(cp.work_board, "task_tab_rows",
+                            lambda *a, **kw: (calls.__setitem__("rows", calls["rows"] + 1), orig_rows(*a, **kw))[1])
+
+        t0 = time.perf_counter()
+        mgr.refresh_task_tabs()
+        first_s = time.perf_counter() - t0
+        assert calls == {"history": 6, "rows": 6}
+        assert first_s < 0.1
+
+        # 같은 입력 두 번째 + state 캐시 만료 시뮬레이션: task_history·task_tab_rows 모두 재계산 안 함
+        mgr._state_cache = None
+        t1 = time.perf_counter()
+        mgr.refresh_task_tabs()
+        second_s = time.perf_counter() - t1
+        assert calls == {"history": 6, "rows": 6}
+        assert second_s < 0.02
+        assert second_s <= max(first_s / 5.0, 0.005)
+
+        # 작업표 판 번호가 바뀌면(on_task_boards) 다시 계산
+        ver_before = mgr.task_boards_ver
+        mgr.on_task_boards(task_boards)
+        assert mgr.task_boards_ver == ver_before + 1
+        mgr.refresh_task_tabs()
+        assert calls == {"history": 12, "rows": 12}
+    finally:
+        mgr.close()
+        if previous_tab is None:
+            settings.remove("right_tab")
+        else:
+            settings.setValue("right_tab", previous_tab)
+
+
+def test_task_title_extract_and_auto_rename_guards(qapp, tmp_path, monkeypatch):
+    assert cp.extract_task_title([{"text": "작업 T129 진행"}]) == "T129"
+    assert cp.extract_task_title([{"text": "T123 자기소개"}, {"text": "MR !80 검토"}]) == "MR80 검토 · T123"
+    assert cp.extract_task_title([{"text": "PR #81 준비"}]) == "PR81 검토"
+    assert cp.extract_task_title([{"text": "task/t129-title"}]) == "T129-title"
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.cfg["auto_task_title"] = True
+        mgr.cfg["auto_title_done"] = {}
+        mgr.cfg["manual_title_chats"] = {}
+        mgr.windows = {11: {"key": "Profile 1", "chat_url": "https://claude.ai/chat/auto"},
+                       12: {"key": "Profile 1", "chat_url": "https://claude.ai/chat/manual"},
+                       13: {"key": "Profile 1", "chat_url": "https://claude.ai/chat/numbered"}}
+        monkeypatch.setattr(cp, "win_title", lambda _h: "Untitled - Claude")
+        monkeypatch.setattr(mgr, "save", lambda *_a, **_kw: None)
+        deferred = []
+        monkeypatch.setattr(mgr, "when_idle", lambda _h, fn: deferred.append(fn))
+        mgr.maybe_auto_task_title(11, {"messages": [{"text": "T129 스킬 개편"}]})
+        mgr.maybe_auto_task_title(11, {"messages": [{"text": "T129 다시"}]})
+        assert len(deferred) == 1
+        assert mgr.cfg["auto_title_done"]["https://claude.ai/chat/auto"]
+        mgr.cfg["manual_title_chats"]["https://claude.ai/chat/manual"] = True
+        mgr.maybe_auto_task_title(12, {"messages": [{"text": "T129"}]})
+        assert len(deferred) == 1
+        monkeypatch.setattr(cp, "win_title", lambda _h: "T123 직접 정한 제목 - Claude")
+        mgr.maybe_auto_task_title(13, {"messages": [{"text": "T129"}]})
+        assert len(deferred) == 1
+        assigned = []
+        monkeypatch.setattr(mgr, "schedule_auto_chat_title", lambda hwnd, url, title: assigned.append((hwnd, url, title)))
+        mgr.cfg["todo_items"] = {"item-1": {"text": "T129 화면 개편", "await": {"hwnd": 11, "before": ""}}}
+        mgr.link_todo_chats(11, "Profile 1", "https://claude.ai/chat/assigned")
+        assert assigned == [(11, "https://claude.ai/chat/assigned", "T129 화면 개편")]
+        monkeypatch.setattr(mgr, "worker_name", lambda _key: "소연작업자너무긴이름")
+        monkeypatch.setattr(mgr, "key_recommend", lambda _key: ("", ""))
+        worker_text, _tip, _blocked = mgr.worker_column(mgr.profile_items()[0])
+        assert worker_text.startswith("소연작업자")
+        assert len(worker_text.split(" │", 1)[0]) == 6
+    finally:
+        mgr.close()
+
+
+def test_side_bar_short_name_and_recent_tooltip():
+    from side_bar import card_line, short_name
+    assert short_name("소연작업자 (s@example.com)") == "소연작업자"
+    assert short_name("lee.long@example.com") == "lee.lo"
+    info = card_line({"name": "프로필 123 (s@example.com)", "worker": "", "kind": "run",
+                      "chat_title": "T129 작업", "recents": [{"title": f"T{i} 제목"} for i in range(1, 5)]})
+    assert "프로필" in info["text"]
+    assert "T3 제목" in info["tooltip"] and "T4 제목" not in info["tooltip"]
+    assert card_line({"kind": "working", "work": {"blocked": "PR 올림"}})["icon"] == "🔀"
+    assert card_line({"kind": "working", "work": {"doing": "검토 부탁"}})["icon"] == "🔍"
 
 
 def test_90_percent_warning_excluded_from_paused_close(qapp, tmp_path, monkeypatch):
@@ -450,17 +843,18 @@ def test_select_claude_tab_and_startup_prefs(qapp, tmp_path, monkeypatch):
     assert cp.select_claude_tab(101) == "Claude - 대화"
     assert selected == ["ok"]
 
-    pref = tmp_path / "Preferences"
-    pref.write_text('{"profile": {"name": "Test"}}', encoding="utf-8")
-    assert cp.write_startup_preferences(pref, ["https://claude.ai"]) is True
     import json
-    saved = json.loads(pref.read_text(encoding="utf-8"))
-    assert saved["session"]["restore_on_startup"] == 4
-    assert saved["session"]["startup_urls"] == ["https://claude.ai"]
+    for folder, sess in (("Profile 1", {"restore_on_startup": 4, "startup_urls": ["https://claude.ai/new"]}),
+                         ("Profile 2", {"restore_on_startup": 1}), ("Profile 3", None)):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "Secure Preferences").write_text(json.dumps({"session": sess} if sess else {}), encoding="utf-8")
+    chrome = {"user_data": tmp_path}
+    infos = {f"k{i}": {"folder": f"Profile {i}", "browser": chrome} for i in (1, 2, 3)}
+    infos["edge:x"] = {"folder": "Profile 9", "browser": chrome}
+    assert cp.startup_pending(infos, "https://claude.ai/new") == ["Profile 2", "Profile 3"]   # 엣지는 뺌
 
-    dlg = cp.StartupSettingsDialog(None, "테스트 1개")
-    assert dlg.urls.text() == "https://claude.ai"
-    assert dlg.open_startup_tab.isChecked() is True
+    dlg = cp.StartupSettingsDialog(None, "테스트 1개", 2)
+    assert dlg.urls.text() == "https://claude.ai/new"
     dlg.close()
 
 
@@ -543,7 +937,7 @@ def test_quota_hour_display_and_edit(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: (future_str, True))
         mgr.edit_quota_pause(["Profile 1"], "codex")
         p1 = mgr.profile_items()[0]
-        assert p1.text(4).endswith(" 18시")
+        assert p1.text(3).endswith(" 18시")
     finally:
         mgr.close()
 
@@ -919,7 +1313,7 @@ def test_antigravity_auth_url_records_once_when_not_paused(qapp, tmp_path, monke
         # 1) 안티그래비티 일시 중지 기록이 없으면 1주일 후 갱신 자동 기록
         mgr.on_texts({951: {"text": "Success", "chat": None, "clicked": None, "claude_tab": None, "url": auth_url}})
         p1 = mgr.profile_items()[0]
-        assert not p1.icon(5).isNull() and p1.text(5)[:2].isdigit()   # 회색 ⏸ 아이콘 + 날짜(12-13)
+        assert not p1.icon(4).isNull() and p1.text(4)[:2].isdigit()   # 회색 ⏸ 아이콘 + 날짜(12-13)
         recorded_iso = mgr.cfg["quota_pauses"]["antigravity"]["Profile 1"]
 
         # 2) 이미 더 빠른/유효한 기록이 있으면 덮어쓰지 않음
@@ -1036,29 +1430,29 @@ def test_inline_quota_edit_and_drag_fill(qapp, tmp_path, monkeypatch):
         p1, p2, p3 = items[0], items[1], items[2]
 
         # 1) 인라인 편집기로 날짜·시간 입력 후 Enter -> 저장
-        mgr.open_inline_quota_edit(p1, 4)
+        mgr.open_inline_quota_edit(p1, 3)
         ed = mgr._inline_editor
         assert ed is not None
         future_str = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d 16:00")
         ed.setText(future_str)
         ed.returnPressed.emit()
-        assert p1.text(4).endswith(" 16시")
+        assert p1.text(3).endswith(" 16시")
 
         # 2) 구글 시트식 드래그 일괄 채우기(p1 -> p3)
         between = mgr.tree._items_between(p1, p3)
         assert between == [p1, p2, p3]
-        mgr.apply_quota_fill(p1, between, 4)
-        assert p2.text(4) == p1.text(4)
-        assert p3.text(4) == p1.text(4)
+        mgr.apply_quota_fill(p1, between, 3)
+        assert p2.text(3) == p1.text(3)
+        assert p3.text(3) == p1.text(3)
 
         # 3) 빈칸을 인라인 편집으로 해제 후 드래그 -> 일괄 해제
-        mgr.open_inline_quota_edit(p1, 4)
+        mgr.open_inline_quota_edit(p1, 3)
         mgr._inline_editor.setText("")
         mgr._inline_editor.returnPressed.emit()
-        assert p1.text(4) == ""
-        mgr.apply_quota_fill(p1, between, 4)
-        assert p2.text(4) == ""
-        assert p3.text(4) == ""
+        assert p1.text(3) == ""
+        mgr.apply_quota_fill(p1, between, 3)
+        assert p2.text(3) == ""
+        assert p3.text(3) == ""
     finally:
         mgr.close()
 
@@ -1082,8 +1476,8 @@ def test_memo_accounts_and_codex_quota(qapp, tmp_path, monkeypatch):
 
         # 메모 계정도 Alt+클릭으로 코덱스 갱신일 토글·표시 가능
         monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.KeyboardModifier.AltModifier))
-        mgr.on_tree_click(m1, 4)
-        assert m1.text(4).startswith("⏸ ")
+        mgr.on_tree_click(m1, 3)
+        assert m1.text(3).startswith("⏸ ")
 
         # 이름 수정 및 삭제
         monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("gpt1-수정@example.com", True))
@@ -1259,13 +1653,12 @@ def test_project_ids_bulk_start_url_open_and_edge_title_cleanup(qapp, tmp_path, 
         dlg = cp.ProjectIdsDialog(mgr)
         assert dlg.table.rowCount() == 2
 
-        # 1) 선택 없이 '시작 URL로 지정' -> 전체 행의 프로필 start_url 일괄 지정 + 트리 3열 반영
+        # 1) 선택 없이 '시작 URL로 지정' -> 전체 행의 프로필 start_url 일괄 지정 (트리 칸에서는 숨김)
         dlg.apply_to_start_url()
         assert mgr.cfg["start_url"]["Profile 1"] == f"https://claude.ai/project/{pid1}"
         assert mgr.cfg["start_url"]["Profile 2"] == f"https://claude.ai/project/{pid2}"
-        tree_urls = {it.data(0, cp.ROLE): it.text(3) for it in mgr.profile_items()}
-        assert tree_urls["Profile 1"] == f"https://claude.ai/project/{pid1}"
-        assert tree_urls["Profile 2"] == f"https://claude.ai/project/{pid2}"
+        assert all(f"https://claude.ai/project/{pid}" not in " ".join(it.text(c) for c in range(it.columnCount()))
+                   for it, pid in zip(mgr.profile_items(), (pid1, pid2)))
 
         # 2) '일괄 열기' -> 이미 해당 프로젝트(pid1)를 보고 있는 Profile 1 은 activate 만 하고 새 탭/새 창 안 엶,
         # 닫힌 Profile 2 는 새 창(True)으로 launch_queue 추가
@@ -3459,6 +3852,9 @@ def test_reader_saves_changed_closed_state_to_pending_once(qapp, tmp_path, monke
         mgr.close()
 
 
+_RECENT_DAY = (datetime.now() - timedelta(hours=12)).strftime("%Y-%m-%d")   # pending 은 3일 지나면 버림(ISSUE-112) — 고정 날짜는 만료됨
+
+
 def test_writer_absorbs_pending_once_without_reverting_later_value(qapp, tmp_path, monkeypatch):
     import json
     import writer_lock as wl
@@ -3468,14 +3864,14 @@ def test_writer_absorbs_pending_once_without_reverting_later_value(qapp, tmp_pat
         pending = wl.pending_path(cp.CONFIG, "OTHER-PC")
         base = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
         ours = copy.deepcopy(base)
-        ours["closed_states"]["acct:a@example.com"] = {"state": "done", "at": "2026-12-15T10:00:00"}
-        wl.write_pending(pending, "OTHER-PC", base, ours, at="2026-12-15T10:01:00.123456")
+        ours["closed_states"]["acct:a@example.com"] = {"state": "done", "at": f"{_RECENT_DAY}T10:00:00"}
+        wl.write_pending(pending, "OTHER-PC", base, ours, at=f"{_RECENT_DAY}T10:01:00.123456")
         assert mgr.absorb_pending_files() is True
         on_disk = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
         assert on_disk["closed_states"]["acct:a@example.com"]["state"] == "done"
-        assert on_disk["pending_applied"]["OTHER-PC"] == "2026-12-15T10:01:00.123456"
+        assert on_disk["pending_applied"]["OTHER-PC"] == f"{_RECENT_DAY}T10:01:00.123456"
         assert pending.exists()  # The writer never deletes another PC's file.
-        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "interrupted", "at": "2026-12-15T11:00:00"}
+        mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "interrupted", "at": f"{_RECENT_DAY}T11:00:00"}
         mgr.save()
         assert mgr.absorb_pending_files() is False
         reread = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
@@ -3490,7 +3886,7 @@ def test_auto_restart_close_keeps_reader_pending_file(qapp, tmp_path, monkeypatc
     mgr.save()
     wl.write_writer(wl.writer_path(cp.CONFIG), "OTHER-PC", "other-hash")
     mgr.check_writer(flush=False)
-    mgr.cfg["closed_states"]["acct:b@example.com"] = {"state": "done", "at": "2026-12-15T12:00:00"}
+    mgr.cfg["closed_states"]["acct:b@example.com"] = {"state": "done", "at": f"{_RECENT_DAY}T12:00:00"}
     mgr._auto_restarting = True
     mgr.close()
     pending = wl.read_pending(wl.pending_path(cp.CONFIG, wl.this_pc()))
@@ -3507,7 +3903,7 @@ def test_writer_absorbs_pending_group_change_into_file_and_memory(qapp, tmp_path
         base = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
         ours = copy.deepcopy(base)
         ours["groups"] = ours["groups"] + [{"name": "학교에서 만든 그룹", "profiles": []}]
-        wl.write_pending(wl.pending_path(cp.CONFIG, "OTHER-PC"), "OTHER-PC", base, ours, at="2026-12-15T10:00:00.000001")
+        wl.write_pending(wl.pending_path(cp.CONFIG, "OTHER-PC"), "OTHER-PC", base, ours, at=f"{_RECENT_DAY}T10:00:00.000001")
         assert mgr.absorb_pending_files() is True
         names = [g["name"] for g in json.loads(cp.CONFIG.read_text(encoding="utf-8"))["groups"]]
         assert "학교에서 만든 그룹" in names
@@ -3531,9 +3927,9 @@ def test_writer_merges_and_removes_own_leftover_pending(qapp, tmp_path, monkeypa
         mgr.check_writer()   # 담당을 넘겨받아도 자기 파일은 지우지 않음
         base = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
         ours = copy.deepcopy(base)
-        ours["closed_states"]["acct:c@example.com"] = {"state": "done", "at": "2026-12-15T09:00:00"}
+        ours["closed_states"]["acct:c@example.com"] = {"state": "done", "at": f"{_RECENT_DAY}T09:00:00"}
         own = wl.pending_path(cp.CONFIG, wl.this_pc())
-        wl.write_pending(own, wl.this_pc(), base, ours, at="2026-12-15T09:00:01.000000")
+        wl.write_pending(own, wl.this_pc(), base, ours, at=f"{_RECENT_DAY}T09:00:01.000000")
         mgr.check_writer()
         assert own.exists()
         assert mgr.absorb_pending_files() is True
@@ -3557,5 +3953,81 @@ def test_reader_writes_no_pending_when_config_unreadable(qapp, tmp_path, monkeyp
         mgr.cfg["closed_states"]["acct:a@example.com"] = {"state": "done", "at": "2026-12-15T10:00:00"}
         mgr.save()
         assert not wl.pending_path(cp.CONFIG, wl.this_pc()).exists()
+    finally:
+        mgr.close()
+
+
+def test_reorder_group_names():
+    names = ["미분류", "깃허브", "홈페이지"]
+    assert cp.reorder(names, "깃허브", "up") == ["깃허브", "미분류", "홈페이지"]
+    assert cp.reorder(names, "깃허브", "down") == ["미분류", "홈페이지", "깃허브"]
+    assert cp.reorder(names, "홈페이지", "top") == ["홈페이지", "미분류", "깃허브"]
+    assert cp.reorder(names, "미분류", "bottom") == ["깃허브", "홈페이지", "미분류"]
+    assert cp.reorder(names, "미분류", "up") == names
+    assert cp.reorder(names, "미분류", "top") == names
+    assert cp.reorder(names, "홈페이지", "down") == names
+    assert cp.reorder(names, "홈페이지", "bottom") == names
+    assert cp.reorder(names, "없는그룹", "up") == names
+    assert cp.reorder([], "미분류", "up") == []
+
+
+def test_move_group_order_updates_tree_config_dashboard_and_menu(qapp, tmp_path, monkeypatch):
+    import writer_lock as wl
+
+    config_file = tmp_path / "config.json"
+    config_file.write_text(json.dumps({
+        "id_version": 2,
+        "groups": [
+            {"name": "미분류", "profiles": ["acct:a@example.com"]},
+            {"name": "깃허브", "profiles": ["acct:b@example.com"]},
+            {"name": "홈페이지", "profiles": ["acct:c@example.com"]},
+        ],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        # 기타 브라우저 창 그룹이 있어도 일반 그룹 맨 아래 뒤로 밀리지 않고 항상 맨 아래를 유지한다
+        mgr.windows = {
+            901: {"key": "@Other.App", "folder": None, "aumid": "Other.App", "browser": "chrome",
+                  "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        mgr.refresh_other_group()
+        assert mgr.group_names() == ["미분류", "깃허브", "홈페이지"]
+
+        # 미분류도 맨 아래로 이동 가능
+        assert mgr.move_group_order("미분류", "bottom") is True
+        assert mgr.group_names() == ["깃허브", "홈페이지", "미분류"]
+        assert mgr.tree.topLevelItem(mgr.tree.topLevelItemCount() - 1) is mgr.other_group
+        assert [g["name"] for g in mgr.cfg["groups"]] == ["깃허브", "홈페이지", "미분류"]
+        assert [g["name"] for g in json.loads(cp.CONFIG.read_text(encoding="utf-8"))["groups"]] == ["깃허브", "홈페이지", "미분류"]
+        assert mgr.dashboard_state()["group_names"] == ["깃허브", "홈페이지", "미분류"]
+
+        # 트리 그룹 오른쪽 클릭 '그룹 순서' 하위 메뉴 확인 및 실행
+        target_item = mgr.group_item("미분류")
+        sub_actions = []
+
+        class FakeMenu(QMenu):
+            def exec(self_menu, *_args):
+                for act in self_menu.actions():
+                    if act.text() == "그룹 순서" and act.menu() is not None:
+                        for sub_act in act.menu().actions():
+                            sub_actions.append((sub_act.text(), sub_act.isEnabled()))
+                            if sub_act.text() == "맨 위로":
+                                sub_act.trigger()
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeMenu)
+        rect = mgr.tree.visualItemRect(target_item)
+        mgr.tree_menu(rect.center())
+
+        assert sub_actions == [("위로", True), ("아래로", False), ("맨 위로", True), ("맨 아래로", False)]
+        assert mgr.group_names() == ["미분류", "깃허브", "홈페이지"]
+
+        # 읽기만 PC(writer_role=False)에서도 pending 에 순서 변경이 기록된다
+        wl.write_writer(wl.writer_path(cp.CONFIG), "OTHER-PC", "other-hash")
+        mgr.check_writer(flush=False)
+        assert mgr.move_group_order("홈페이지", "up") is True
+        pending = wl.read_pending(wl.pending_path(cp.CONFIG, wl.this_pc()))
+        assert [g["name"] for g in pending["ours"]["groups"]] == ["미분류", "홈페이지", "깃허브"]
     finally:
         mgr.close()

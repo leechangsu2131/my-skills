@@ -9,6 +9,7 @@
   python neis_grading.py comments --in 교과평어.md   [--subjects …] [--apply --confirm APPLY_NEIS]
   python neis_grading.py behavior --in 행동특성.md   [--apply --confirm APPLY_NEIS]
   python neis_grading.py creative --in 창체.md       [--apply --confirm APPLY_NEIS]
+  python neis_grading.py bulk [--apply --confirm APPLY_NEIS]   [교과학습발달상황] {일괄저장} — 학생별 '2학기'만 체크(평어를 다 넣은 뒤)
   python neis_grading.py cumulative [--in 누가기록.md [--show] [--apply --confirm APPLY_NEIS]]   행동특성 누가기록(학생마다 날짜별 줄 추가)
 
 먼저 교사가 9222 Chrome(admin-neis-bot/launch_chrome.bat — 저장된 프로필 %LOCALAPPDATA%\\my-skills\\chrome-9222)에서 나이스에 로그인하고 해당 화면을 연다(메뉴 경로는 status 가 알려 줌).
@@ -927,6 +928,113 @@ def cmd_prev_report(args, term):
     log(f"  저장 {'✅' if good else '❌ 확인 필요'} {' / '.join(msgs)[:200]}")
 
 
+BULK_APP = "edu/sw/els/scr/es/els_scres20_p05"
+BULK_DS = "dsCurrLrnDevSittnByStu"
+# 닫힌 팝업의 껍데기가 apps() 에 남아 lookup 이 undefined 를 줌(2026-12-18) → 단추가 살아 있는 인스턴스만
+BULK_JS = f"const bulkApp = () => apps().filter(a => a.app && a.app.id === {json.dumps(BULK_APP)} && a.lookup('rdb1')).pop();\n"
+
+
+def bulk_popup(tab: Tab) -> int:
+    """교과학습발달상황 {일괄저장} 팝업(p05)을 열고 '학생별'로 [조회]. 줄 수를 돌려준다."""
+    if REPORT_APP not in running_apps(tab):
+        tab.js(BULK_JS + f"const idx = apps().find(a => a.app && /Index/.test(a.app.id)); idx.callAppMethod('doOpenMenuToMdi', [{json.dumps(MENU_SUBJECT_REPORT)}]); return 1;")
+        for _ in range(30):
+            time.sleep(1)
+            if REPORT_APP in running_apps(tab):
+                break
+        else:
+            raise SystemExit("교과학습발달상황 화면이 열리지 않았습니다 — python neis_grading.py open report")
+        time.sleep(2)
+    return tab.js(BULK_JS + f"""dialogs(true); const i = appOf({json.dumps(REPORT_APP)});
+      let p = bulkApp();
+      if (!p) {{ i.lookup('btnSearch').click(); await sleep(3500); dialogs(true);   // 먼저 [조회] — 안 하면 '작업 중 변경사항이 있습니다' 알림
+        i.lookup('btnSaveAll').click(); for (let k = 0; k < 20 && !(p = bulkApp()); k++) await sleep(500); }}
+      if (!p) return -1;
+      const r = p.lookup('rdb1'); if (String(r.getSelectedIndices()) !== '0') {{ r.selectItem(0); await sleep(800); }}
+      const d = p.lookup({json.dumps(BULK_DS)});
+      if (d.isModified() || p.lookup('cbx1').checked || p.lookup('cbx2').checked) return -2;
+      p.lookup('btn11').click(); for (let k = 0; k < 20; k++) {{ await sleep(500); if (d.getRowCount()) break; }}
+      await sleep(800); dialogs(true); return d.getRowCount();""")
+
+
+def bulk_rows(tab: Tab) -> list[dict]:
+    return tab.js(BULK_JS + f"""const d = bulkApp().lookup({json.dumps(BULK_DS)});
+      return rowsOf(d, ['stdntCd','sbjtNm','sbjtCd','gnrlzOpiCn1','gnrlzOpiCn2','gnrlzOpiCn']);""")
+
+
+def cmd_bulk(args, term):
+    """[교과학습발달상황] {일괄저장} — 학생별 '2학기'만 체크(1학기는 1학기 말에 이미 일괄저장해 둠, 12-16 실측).
+    체크하면 줄마다 지금 학생부 글 뒤에 ' ' + 2학기 글을 붙인다(2학기 글이 없는 줄도 빈칸이 붙어 → 원래대로 되돌림).
+    [일괄저장]은 학생별 모드에서 글이 있는 모든 줄을 다시 쓴다. 이미 2학기 글이 들어간 줄이 있으면 체크는 겹치므로
+    아직 안 붙은 줄만 같은 모양으로 직접 넣는다(늦게 들어온 전담 평어 등 — 다시 돌려도 겹치지 않음)."""
+    tab = open_own_tab()
+    n = bulk_popup(tab)
+    if n == -1:
+        raise SystemExit("{일괄저장} 팝업이 뜨지 않았습니다")
+    if n == -2:
+        raise SystemExit("팝업에 저장 안 한 고침·체크가 있습니다 — 팝업을 [닫기] 한 뒤 다시")
+    before = bulk_rows(tab)
+    s = lambda v: str(v or "").replace("\r\n", "\n").strip()
+    merged = [r for r in before if s(r["gnrlzOpiCn2"]) and s(r["gnrlzOpiCn2"]) in s(r["gnrlzOpiCn"])]
+    by_subj: dict = {}
+    for r in before:
+        e = by_subj.setdefault(r["sbjtNm"], [0, 0])
+        e[0] += 1
+        e[1] += bool(s(r["gnrlzOpiCn2"]))
+    log(f"[일괄저장] 학생별 {len(before)}줄 — 2학기 글: " + ", ".join(f"{k} {v[1]}/{v[0]}" for k, v in by_subj.items()))
+    empty2 = [f"{r['sbjtNm']} {r['stdntCd']}번" for r in before if not s(r["gnrlzOpiCn2"])]
+    if empty2:
+        log(f"  2학기 글 없음(1학기 글 그대로 둠): {', '.join(empty2)}")
+    todo = [i for i, r in enumerate(before) if s(r["gnrlzOpiCn2"]) and r not in merged]
+    want = {i: (f"{s(r['gnrlzOpiCn'])} {s(r['gnrlzOpiCn2'])}" if i in todo else s(r["gnrlzOpiCn"])) for i, r in enumerate(before)}
+    if merged:
+        # 이미 붙은 줄이 있으면 '2학기' 전체 체크는 겹친다 → 아직 안 붙은 줄만 같은 모양(지금 글 + ' ' + 2학기 글)으로 직접 넣는다(2026-12-18 영어 1줄)
+        log(f"  이미 2학기 글이 붙은 줄 {len(merged)}개는 그대로 — 안 붙은 줄만: "
+            + (", ".join(f"{before[i]['sbjtNm']} {before[i]['stdntCd']}번" for i in todo) or "없음"))
+        if not todo:
+            tab.js(BULK_JS + "bulkApp().lookup('btnCancel').click(); return 1;")
+            log("[끝] 붙일 줄 없음 — 팝업 닫음")
+            return
+        js = f"""const p = bulkApp(), d = p.lookup({json.dumps(BULK_DS)});
+          const W ={json.dumps({str(i): want[i] for i in todo}, ensure_ascii=False)};
+          Object.keys(W).forEach(k => d.setValue(Number(k), 'gnrlzOpiCn', W[k])); p.lookup('grdCurrLrnDevSittnByStu').redraw();"""
+    else:
+        js = f"""const p = bulkApp(), d = p.lookup({json.dumps(BULK_DS)});
+          p.lookup('cbx2').checked = true; await sleep(1500);
+          const keep = {json.dumps([i for i, r in enumerate(before) if not s(r['gnrlzOpiCn2'])])};
+          keep.forEach(r => d.revertRow(r)); p.lookup('grdCurrLrnDevSittnByStu').redraw();"""
+    got = tab.js(BULK_JS + js + """
+      const out = []; for (let r = 0; r < d.getRowCount(); r++) out.push(String(d.getValue(r, 'gnrlzOpiCn') || ''));
+      return {out, msgs: dialogs(false)};""")
+    bad = [i for i, t in enumerate(got["out"]) if s(t) != want[i]]
+    sizes = [neis_size(t) for t in got["out"]]
+    big = max(sizes, key=lambda x: x[1]) if sizes else (0, 0)
+    log(f"  '2학기' 체크 뒤: 바뀌는 줄 {sum(1 for i, r in enumerate(before) if want[i] != s(r['gnrlzOpiCn']))}개, "
+        f"가장 긴 글 {big[0]}자/{big[1]}바이트, 예상과 다른 줄 {len(bad)}개" + (f", 알림 {got['msgs']}" if got["msgs"] else ""))
+
+    def undo():
+        tab.js(BULK_JS + f"""const p = bulkApp(); if (!p) return 1; p.lookup('cbx2').checked = false; await sleep(1500);
+          const d = p.lookup({json.dumps(BULK_DS)}); for (let r = 0; r < d.getRowCount(); r++) d.revertRow(r);
+          dialogs(true); p.lookup('btnCancel').click(); await sleep(800); dialogs(true); return 1;""")
+    if bad or not args.apply:
+        undo()
+        log("[미리보기] 저장 안 함 — 팝업 닫음" + (" (예상과 다른 줄이 있어 멈춤)" if bad else " — 저장하려면 --apply --confirm APPLY_NEIS"))
+        return
+    backup(term, "bulk_before", before)
+    msgs = save(tab, "report", button="btnSubmit", wait=40, app_id=BULK_APP, ds_id=BULK_DS)
+    tab.js(BULK_JS + f"""const p = bulkApp(); if (p) {{ p.lookup('cbx2').checked = false; await sleep(1000);
+      const d = p.lookup({json.dumps(BULK_DS)}); for (let r = 0; r < d.getRowCount(); r++) d.revertRow(r); p.lookup('btnCancel').click(); await sleep(800); }} dialogs(true); return 1;""")
+    if bulk_popup(tab) < 0:
+        raise SystemExit("저장 뒤 팝업을 다시 열지 못했습니다 — 화면에서 확인해 주세요")
+    after = bulk_rows(tab)
+    tab.js(BULK_JS + f"bulkApp().lookup('btnCancel').click(); await sleep(800); dialogs(true); return 1;")
+    key = lambda r: (str(r["stdntCd"]), r["sbjtCd"])
+    want_k = {key(before[i]): t for i, t in want.items()}
+    wrong = [f"{r['sbjtNm']} {r['stdntCd']}번" for r in after if s(r["gnrlzOpiCn"]) != want_k.get(key(r))]
+    backup(term, "bulk_after", after)
+    log(f"  저장 {'✅' if not wrong and len(after) == len(before) else '❌ 확인 필요'} {len(after)}줄, 다른 줄 {len(wrong)}개 {wrong[:10]} / {' / '.join(msgs)[:200]}")
+
+
 def cmd_read(args, term):
     kind = args.kind
     tab = attach(kind)
@@ -1246,6 +1354,9 @@ def main():
     p.add_argument("--no", required=True)
     p.add_argument("--apply", action="store_true")
     p.add_argument("--confirm", default="")
+    p = sub.add_parser("bulk", help="[교과학습발달상황] {일괄저장}: 학생별 '2학기'만 체크(학기말종합의견을 다 넣은 뒤)")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--confirm", default="")
     p = sub.add_parser("cumulative", help="행동특성 누가기록: --in 없으면 읽기(백업), --in 초안\\누가기록.md 면 [확인] 학생의 새 줄 미리보기·저장")
     p.add_argument("--in", dest="input", type=Path)
     p.add_argument("--nos", nargs="*", help="이 번호 학생만(처음엔 한 명으로 저장을 확인)")
@@ -1266,7 +1377,7 @@ def main():
     except ImportError:
         raise SystemExit("먼저: python -m pip install websocket-client")
     {"status": cmd_status, "open": cmd_open, "items": cmd_items, "read": cmd_read, "levels": cmd_levels, "prev": cmd_prev,
-     "prev-report": cmd_prev_report, "attendance": cmd_attendance, "cumulative": cmd_cumulative}.get(
+     "prev-report": cmd_prev_report, "bulk": cmd_bulk, "attendance": cmd_attendance, "cumulative": cmd_cumulative}.get(
         args.cmd, lambda a, t: cmd_text(a.cmd, a, t))(args, term)
 
 

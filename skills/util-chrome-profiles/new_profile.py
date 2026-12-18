@@ -1,6 +1,8 @@
 """새 크롬 프로필 만들기 — 번호 하나로 '프로필 → 구글 로그인 → 계정 사진(번호 그림) → 안티그래비티 등록'까지.
 
 python new_profile.py 177 178 [--photo-dir 폴더] [--skip-photo] [--skip-agy] [--keep-starter]
+python new_profile.py 167 174 --startup-only        # 이미 있는 프로필에 시작 페이지만
+python new_profile.py --folder "Profile 23" --startup-url https://claude.ai/new   # 폴더로(매니저 메뉴가 부름)
 
 - 계정: google.env(admin-google-profile-picture 와 같은 파일)의 별칭 '학생<번호>' 줄 — 이메일·비밀번호.
   값은 출력하지 않는다. 비밀번호는 접근성 SetValue 로만 넣는다(키보드로 치면 다른 창에 들어갈 수 있음).
@@ -9,6 +11,7 @@ python new_profile.py 177 178 [--photo-dir 폴더] [--skip-photo] [--skip-agy] [
   끝에 지운다(--keep-starter 면 남겨 다음에 다시 씀).
 - 사진: 그 프로필에서 myaccount '개인 정보 → 프로필 사진 → 기기에서 업로드' 로 <사진 폴더>\\<번호>.png.
   크롬 프로필 아이콘은 구글 계정 사진을 따라간다(몇 분 걸림).
+- 시작 페이지: 설정 '시작 시 설정 → 특정 페이지 열기'에 https://claude.ai/new (--startup-url 로 바꿈, --skip-startup).
 - 안티그래비티: util-ai-delegate `add agy <아이디> --email` 을 부른다(로그인 단추는 그쪽 login_clicker 가 누름).
 - 크롬 프로필 매니저는 새 프로필을 다음에 켤 때 '미분류'에 보여 준다.
 화면 흐름·주의는 KNOWHOW.md '새 프로필 만들기'.
@@ -86,7 +89,51 @@ def account(num: str, path: Path | None = None) -> tuple[str, str]:
             if not email:
                 break
             return email, password
+    added = add_like_others(num, path, vals)
+    if added:
+        return added
     raise Stop(f"google.env 에 '학생{num}' 계정이 없음")
+
+
+def school_pattern(vals: dict) -> tuple[str, str, str] | None:
+    """google.env 의 '학생N' 줄들이 모두 '<앞글자>N@<도메인>' 꼴이고 비밀번호가 하나면 (앞글자, 도메인, 비밀번호).
+    학교가 번호로 만든 계정(262a179…)은 줄이 없어도 이 꼴로 있다(선생님 12-18 "262a179부터 있잖아")."""
+    patterns, passwords = set(), set()
+    for key, alias in vals.items():
+        m = re.fullmatch(r"GOOGLE_WALLPAPER_ACCOUNT_(\d+)_ALIAS", key)
+        n = re.fullmatch(r"학생(\d+)", alias or "")
+        if not m or not n:
+            continue
+        email = vals.get(f"GOOGLE_WALLPAPER_ACCOUNT_{m.group(1)}_EMAIL", "")
+        local, _, domain = email.partition("@")
+        if not domain or not local.endswith(n.group(1)):
+            return None
+        patterns.add((local[: -len(n.group(1))], domain))
+        passwords.add(vals.get(f"GOOGLE_WALLPAPER_ACCOUNT_{m.group(1)}_PASSWORD", ""))
+    if len(patterns) != 1 or len(passwords) != 1 or "" in passwords:
+        return None
+    (prefix, domain), = patterns
+    return prefix, domain, passwords.pop()
+
+
+def add_like_others(num: str, path: Path, vals: dict) -> tuple[str, str] | None:
+    """'학생<번호>' 줄이 없으면 다른 학생 계정과 같은 꼴로 google.env 끝에 더한다(앞뒤 내용은 그대로, 값은 출력 안 함).
+    꼴이 하나로 안 맞으면(손으로 만든 계정 등) 아무것도 안 하고 None — 그때는 사람이 줄을 적는다."""
+    if not str(num).isdigit():
+        return None
+    found = school_pattern(vals)
+    if not found:
+        return None
+    prefix, domain, password = found
+    email = f"{prefix}{num}@{domain}"
+    index = max([int(m.group(1)) for k in vals if (m := re.fullmatch(r"GOOGLE_WALLPAPER_ACCOUNT_(\d+)_ALIAS", k))] or [0]) + 1
+    text = path.read_text(encoding="utf-8-sig")
+    lines = [f"GOOGLE_WALLPAPER_ACCOUNT_{index}_ALIAS=학생{num}",
+             f"GOOGLE_WALLPAPER_ACCOUNT_{index}_EMAIL={email}",
+             f"GOOGLE_WALLPAPER_ACCOUNT_{index}_PASSWORD={password}"]
+    path.write_text(text + ("" if text.endswith("\n") else "\n") + "\n".join(lines) + "\n", encoding="utf-8")
+    print(f"google.env 에 '학생{num}' 줄을 다른 학생 계정과 같은 꼴로 더함(값은 안 보임)")
+    return email, password
 
 
 def photo_dir(given: str | None) -> Path:
@@ -161,8 +208,14 @@ def _aumid(hwnd) -> str:
 def windows(folder: str) -> list:
     import uiautomation as auto
     want = aumid_for(folder)
-    return [w for w in auto.GetRootControl().GetChildren()
-            if w.ClassName.startswith("Chrome_WidgetWin") and _aumid(w.NativeWindowHandle) == want]
+    found = []
+    for w in auto.GetRootControl().GetChildren():
+        try:   # 읽는 사이 닫힌 창은 COMError — 그 창만 건너뜀(12-18 186 에서 전체가 멈춤)
+            if w.ClassName.startswith("Chrome_WidgetWin") and _aumid(w.NativeWindowHandle) == want:
+                found.append(w)
+        except Exception:
+            continue
+    return found
 
 
 FRONTED: dict = {}
@@ -465,6 +518,102 @@ def register_agy(email: str) -> int:
     return subprocess.call([sys.executable, str(DELEGATE), "add", "agy", name, "--email", email])
 
 
+# ---------------------------------------------------------------- 3-1. 시작 페이지(claude.ai)
+
+def startup_urls(folder: str, user_data: Path | None = None) -> list[str] | None:
+    """'특정 페이지 열기'(restore_on_startup=4)의 주소 목록, 아니면 None. 값은 Secure Preferences 에 있다
+    (보호된 설정이라 Preferences 를 고쳐도 Chrome 이 되돌림 — 설정 화면으로만 바꾼다, ISSUE-135)."""
+    for name in ("Secure Preferences", "Preferences"):
+        try:
+            session = json.loads(((user_data or USER_DATA) / folder / name).read_text(encoding="utf-8")).get("session") or {}
+        except (OSError, ValueError):
+            continue
+        if "restore_on_startup" in session:
+            return list(session.get("startup_urls") or []) if session.get("restore_on_startup") == 4 else None
+    return None
+
+
+def _ctrls(w) -> tuple[list, list[str]]:
+    import uiautomation as auto
+    ctrls = [c for c, _ in auto.WalkControl(w, maxDepth=40)]
+    return ctrls, [_url(c) for c in ctrls if c.ControlTypeName == "DocumentControl"]
+
+
+def set_startup(folder: str, url: str, seconds: int = 60) -> None:
+    """설정 > 시작 시 설정 > '특정 페이지 또는 페이지 모음 열기' + '새 페이지 추가'(url).
+    새 창 하나를 열어 그 창에서만 하고 닫는다(켜져 있던 창은 그대로). chrome:// 주소는 명령줄로 안 열려
+    주소창에 넣고 Enter. 라디오는 접근성 Select/Invoke 가 안 먹어 Click(마우스가 잠깐 움직임)."""
+    have = startup_urls(folder)
+    if have is not None and url in have:
+        print("  시작 페이지: 이미 있음", flush=True)
+        return
+    import uiautomation as auto
+    before = {w.NativeWindowHandle for w in windows(folder)}
+    launch(folder)
+    end = time.time() + seconds
+    w = None
+    while time.time() < end and not w:
+        time.sleep(1)
+        w = next((x for x in windows(folder) if x.NativeWindowHandle not in before), None)
+    if not w:
+        raise Stop("시작 페이지: 새 창이 안 뜸")
+    try:
+        step = "주소"
+        while time.time() < end:
+            time.sleep(1.2)
+            try:
+                ctrls, urls = _ctrls(w)
+            except Exception:
+                continue
+            if step == "주소":
+                box = named(ctrls, "주소창 및 검색창", "EditControl")
+                if any("chrome://settings/onStartup" in u for u in urls):
+                    step = "라디오"
+                elif box:
+                    _bring_front(w.NativeWindowHandle)
+                    box.SetFocus()
+                    set_value(box, "chrome://settings/onStartup")
+                    time.sleep(0.3)
+                    auto.SendKeys("{Enter}", waitTime=0.5)
+                continue
+            if step == "라디오":   # '새 페이지 추가' 대화상자가 뜨면 뒤 라디오는 접근성 목록에서 숨는다
+                radio = named(ctrls, "특정 페이지 또는 페이지 모음 열기", "RadioButtonControl")
+                sel = radio.GetPattern(auto.PatternId.SelectionItemPattern) if radio else None
+                if not radio:
+                    continue
+                if sel and sel.IsSelected:
+                    step = "추가"
+                else:
+                    _bring_front(w.NativeWindowHandle)
+                    radio.Click(simulateMove=False, waitTime=0.5)
+                    print("  눌렀음: 특정 페이지 또는 페이지 모음 열기", flush=True)
+                continue
+            if named(ctrls, url, "TextControl"):
+                print(f"  시작 페이지: {url}", flush=True)
+                return
+            box = next((c for c in ctrls if c.ControlTypeName == "EditControl" and c.AutomationId == "input"
+                        and (c.Name or "") == "사이트 URL"), None)
+            add = next((c for c in ctrls if c.ControlTypeName == "ButtonControl" and c.AutomationId == "actionButton"), None)
+            if box and add:
+                _bring_front(w.NativeWindowHandle)   # 칸에 포커스가 없으면 SetValue 해도 '추가'가 안 켜짐(12-18)
+                box.SetFocus()
+                set_value(box, url)
+                time.sleep(0.6)
+                if not add.IsEnabled and ctypes.windll.user32.GetForegroundWindow() == w.NativeWindowHandle:
+                    set_value(box, "")
+                    auto.SendKeys(url, interval=0.02, waitTime=0.5)   # 그래도 안 켜지면 직접 침(주소는 영문만)
+                if add.IsEnabled:
+                    press(add, "새 페이지 추가 → 추가")
+                    time.sleep(1)
+            else:
+                link = next((c for c in ctrls if c.ControlTypeName == "HyperlinkControl" and (c.Name or "").strip() == "새 페이지 추가"), None)
+                if link:
+                    press(link, "새 페이지 추가")
+        raise Stop(f"시작 페이지: {seconds}초 안에 못 넣음({step})")
+    finally:
+        ctypes.windll.user32.PostMessageW(w.NativeWindowHandle, 0x0010, 0, 0)   # 연 창만 닫는다
+
+
 # ---------------------------------------------------------------- 4. 시작용 프로필 지우기
 
 def _picker():
@@ -553,14 +702,41 @@ def remove_starter(state: dict, seconds: int = 120) -> bool:
 
 # ----------------------------------------------------------------
 
+def startup_list(text: str) -> list[str]:
+    return [u.strip() for u in (text or "").split(",") if u.strip()]
+
+
+def startup_folder(folder: str, urls: list[str]) -> bool:
+    """이미 있는 프로필 폴더에 시작 페이지만(매니저 '시작 페이지 일괄 설정'이 부름, ISSUE-135)."""
+    print(f"[{folder}]", flush=True)
+    try:
+        for url in urls:
+            set_startup(folder, url)
+        return True
+    except Stop as exc:
+        print(f"[{folder}] 멈춤: {exc}", flush=True)
+        return False
+
+
 def make_one(num: str, args, state: dict) -> bool:
     print(f"[{num}]", flush=True)
     try:
         email, password = account(num)
+        if args.startup_only:
+            folder = folder_for(email)
+            if not folder:
+                raise Stop("이 계정으로 로그인된 프로필이 없음")
+            for url in startup_list(args.startup_url):
+                set_startup(folder, url)
+            print(f"[{num}] 끝 — {folder}", flush=True)
+            return True
         folder = sign_in(email, password, state)
         finish_new_profile(folder)
         if not args.skip_photo:
             set_photo(folder, photo_dir(args.photo_dir) / f"{num}.png")
+        if not args.skip_startup:
+            for url in startup_list(args.startup_url):
+                set_startup(folder, url)
         if not args.skip_agy:
             code = register_agy(email)
             if code != 0:
@@ -570,6 +746,11 @@ def make_one(num: str, args, state: dict) -> bool:
         return True
     except Stop as exc:
         print(f"[{num}] 멈춤: {exc}", flush=True)
+        if state.get("starter"):   # 멈춘 화면(비밀번호 틀림 등)이 남으면 다음 번호가 그걸 읽고 바로 멈춤(12-18 198)
+            try:
+                close_windows(state["starter"])
+            except Exception:
+                pass
         return False
 
 
@@ -578,16 +759,27 @@ def main(argv=None) -> int:
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="번호로 크롬 프로필 만들기(로그인·계정 사진·안티그래비티 등록)")
-    ap.add_argument("numbers", nargs="+", help="google.env 별칭 '학생<번호>'의 번호(예: 177 178)")
+    ap.add_argument("numbers", nargs="*", help="google.env 별칭 '학생<번호>'의 번호(예: 177 178)")
+    ap.add_argument("--folder", action="append", default=[], help="이미 있는 프로필 폴더(예: 'Profile 23')에 시작 페이지만 — 여러 번 씀")
     ap.add_argument("--photo-dir", help="번호 그림 폴더(<번호>.png). 기본: .env UTIL_CHROME_PROFILES__PHOTO_DIR → 다운로드\\profile_numbers")
     ap.add_argument("--skip-photo", action="store_true")
     ap.add_argument("--skip-agy", action="store_true")
     ap.add_argument("--keep-starter", action="store_true", help="시작용 프로필을 지우지 않고 다음에 다시 씀")
+    ap.add_argument("--startup-url", default="https://claude.ai/new", help="Chrome 시작 페이지(기본 claude.ai/new, 여러 개면 쉼표)")
+    ap.add_argument("--skip-startup", action="store_true")
+    ap.add_argument("--startup-only", action="store_true", help="이미 있는 프로필에 시작 페이지만 넣음")
     args = ap.parse_args(argv)
+    if not args.numbers and not args.folder:
+        ap.error("번호나 --folder 가 필요함")
     _ensure_uia()
+    if args.folder:
+        done = {f: startup_folder(f, startup_list(args.startup_url)) for f in args.folder}
+        print("결과: " + ", ".join(f"{f} {'성공' if ok else '멈춤'}" for f, ok in done.items()), flush=True)
+        if not args.numbers:
+            return 0 if all(done.values()) else 1
     state = load_state()
     results = {num: make_one(num, args, state) for num in args.numbers}
-    if not args.keep_starter:
+    if not args.keep_starter and not args.startup_only:
         remove_starter(load_state())
     print("결과: " + ", ".join(f"{n} {'성공' if ok else '멈춤'}" for n, ok in results.items()), flush=True)
     return 0 if all(results.values()) else 1

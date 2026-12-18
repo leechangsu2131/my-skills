@@ -275,6 +275,19 @@ def label(c: dict) -> str:
     return f"{who} ({c['worker']})" if c.get("worker") and c.get("worker") != who else who
 
 
+def card_role(c: dict, cfg: dict | None = None) -> dict:
+    """카드의 역할({role, tag, topics}) — /api/state 의 role 을 먼저 쓰고, 없으면 cfg.worker_roles 에서 sid(없으면 key)로 찾음."""
+    r = c.get("role")
+    if isinstance(r, dict) and r:
+        return r
+    roles = (cfg or {}).get("worker_roles") or {}
+    sid, key = c.get("sid") or "", c.get("key") or ""
+    r2 = roles.get(sid) if sid else None
+    if not isinstance(r2, dict) and key:
+        r2 = roles.get(key)
+    return r2 if isinstance(r2, dict) else {}
+
+
 def short(text: str, n: int) -> str:
     text = re.sub(r"\s+", " ", str(text or "")).strip()
     return text if len(text) <= n else "…" + text[-n:]
@@ -1736,9 +1749,29 @@ def _head(status: str) -> str:
     return (status or "").split()[0] if (status or "").split() else ""
 
 
+def _idle_name(c: dict) -> str:
+    tag = str(card_role(c).get("tag") or "").strip()
+    base = f"{label(c)} {tag}" if tag else label(c)
+    suffix = ("(풀림 — 멈춘 일이 끝났으면 새 대화, 아니면 이어서)" if kind_of(c) == "stopped"
+              else "" if c.get("hwnd") else "(닫힘)")
+    return base + suffix
+
+
+def _idle_topic_hint(text: str, pool: list[dict]) -> str:
+    """일 글(text)에 topics 낱말이 가장 많이 겹치는 놀고 있는 계정 하나를 골라 추천 꼬리를 만든다."""
+    low = (text or "").lower()
+    best_c, best_hits = None, []
+    for c in pool:
+        topics = [str(t).strip() for t in (card_role(c).get("topics") or []) if str(t).strip()]
+        hits = [t for t in topics if t.lower() in low]
+        if len(hits) > len(best_hits):
+            best_c, best_hits = c, hits
+    return f" → {label(best_c)}(전문: {', '.join(best_hits)})" if best_c else ""
+
+
 def idle_section(state: dict, recent: dict[str, str] | None = None) -> list[str]:
     """그룹마다 놀고 있는 작업자(사용량 대기 아님·일하는 중 아님·질문 아님)와 맡길 만한 일(ISSUE-029).
-    맡길 일 = 작업표에서 아무도 안 맡은 '대기', 곁일 = 아무도 안 맡은 '검토'. 순서·막힘 판단은 작업반장이 작전판대로.
+    맡길 일 = 작업표에서 아무도 안 맡은 '대기'(👀 제외), 곁일 = 아무도 안 맡은 '검토'. 순서·막힘 판단은 작업반장이 작전판대로.
     recent(이름 → 까닭): 마지막 활동이 5시간 안인 계정 — 선생님이 시킨 일이 있거나 한도가 덜 참, 놀고 있음에서 뺌(ISSUE-043·044)."""
     out = []
     recent = recent or {}
@@ -1757,16 +1790,23 @@ def idle_section(state: dict, recent: dict[str, str] | None = None) -> list[str]
         if not free:
             continue
         rows = (g.get("board") or {}).get("open") or []
-        todo = [r for r in rows if _head(r.get("status", "")) == "대기" and not r.get("worker")]
-        side = [r for r in rows if _head(r.get("status", "")) == "검토" and not r.get("worker")]
-        out.append(f"### {g.get('name', '')} — 놀고 있는 {len(free)}: " + ", ".join(
-            label(c) + ("(풀림 — 멈춘 일이 끝났으면 새 대화, 아니면 이어서)" if kind_of(c) == "stopped"
-                        else "" if c.get("hwnd") else "(닫힘)") for c in free))
+        todo = [r for r in rows if _head(r.get("status", "")) == "대기" and not r.get("worker") and "👀" not in (r.get("text") or "")]
+        side = [r for r in rows if _head(r.get("status", "")) == "검토" and not r.get("worker") and "👀" not in (r.get("text") or "")]
+        together = [r for r in rows if "👀" in (r.get("text") or "") and not r.get("worker")]
+        reviewers = [c for c in free if (card_role(c).get("role") or "") == "검토·합치기"]
+        todo_pool = [c for c in free if not (side and (card_role(c).get("role") or "") == "검토·합치기")]
+        out.append(f"### {g.get('name', '')} — 놀고 있는 {len(free)}: " + ", ".join(_idle_name(c) for c in free))
         for r in todo[:5]:
-            out.append(f"- 맡길 일 {r.get('id', '')} [{r.get('status', '')}] {short(r.get('text', ''), 100)}")
+            hint = _idle_topic_hint(r.get("text", ""), todo_pool)
+            out.append(f"- 맡길 일 {r.get('id', '')} [{r.get('status', '')}] {short(r.get('text', ''), 100)}{hint}")
         for r in side[:3]:
-            out.append(f"- 곁일(검토) {r.get('id', '')} {short(r.get('text', ''), 100)}")
-        props = [r for r in rows if _head(r.get("status", "")) == "제안" and not r.get("worker")]
+            rev_hint = f" → 🔍 {label(reviewers[0])}" if reviewers else ""
+            out.append(f"- 곁일(검토) {r.get('id', '')} {short(r.get('text', ''), 100)}{rev_hint}")
+        for r in together[:5]:
+            out.append(f"- 👀 선생님과 같이 볼 일 {r.get('id', '')} {short(r.get('text', ''), 100)}")
+        if together:
+            out.append("  ↳ 혼자 맡기지 말고 준비(읽을 문서·안)만 해 두어 '선생님 할 일'에 올릴 것(ISSUE-057)")
+        props = [r for r in rows if _head(r.get("status", "")) == "제안" and not r.get("worker") and "👀" not in (r.get("text") or "")]
         for r in ([] if todo else props[:3]):
             out.append(f"- 올릴 만한 제안 {r.get('id', '')} {short(r.get('text', ''), 100)}")
         if not (todo or side):

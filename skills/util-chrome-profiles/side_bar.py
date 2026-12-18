@@ -5,10 +5,16 @@ import atexit
 import ctypes
 import ctypes.wintypes
 import json
+import re
+import time
 from typing import Callable
 
 from PySide6.QtCore import Qt, QTimer, QSettings
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QSizePolicy,
+    QScrollArea, QMenu,
+)
 
 EXPANDED_WIDTH = 240
 COLLAPSED_WIDTH = 52
@@ -19,33 +25,289 @@ WM_APP = 0x8000
 
 KIND = {
     "ask": ("❓", "답변 필요", "#e6a23c"), "commands": ("⌨", "코드 실행 요청", "#b48ead"),
-    "review": ("🔍", "검토·합치기", "#d08770"), "stopped": ("⏸", "소진", "#89939e"),
+    "review": ("🔍", "검토", "#d08770"), "merge": ("🔀", "합칠 준비", "#d08770"),
+    "stopped": ("⏸", "소진", "#89939e"),
     "run": ("✍", "답하는 중", "#5e9de6"), "done": ("✅", "끝남", "#63b883"),
     "idle": ("💤", "빈 창·닫힘", "#76808b"), "unread": ("…", "상태 읽는 중", "#89939e"),
 }
+_EDGE_PREFIX_RE = re.compile(r"^edge[\s·:|\-(]*", re.I)
+_RESUME_HHMM_RE = re.compile(r"(\d{1,2}):(\d{2})")
+_TAG_ICON_RE = re.compile(r"[^\w\s]+")
+
+
+def short_name(value: str) -> str:
+    """작업자 우선, 없으면 프로필 이름. 괄호·이메일 뒤를 빼고 6자로 맞춘다.
+    엣지는 모두 'Edge' 로 보여 누군지 몰라 `E(한멜)` 꼴로(ISSUE-132)."""
+    raw = str(value or "").strip()
+    if raw.lower().startswith("edge"):
+        rest = _EDGE_PREFIX_RE.sub("", raw).strip(" )·-")
+        rest = rest.split("(", 1)[0].split("@", 1)[0].strip()
+        return f"E({rest[:3]})" if rest else "Edge"
+    name = raw.split("(", 1)[0].strip()
+    if "@" in name:
+        name = name.split("@", 1)[0].strip()
+    return name[:6]
+
+
+def resume_hour(text: str) -> str:
+    """'⏸ 11:10까지 (2시간…)'·'11:40 풀림' → '11시'·'11시반'(분은 안 씀, ISSUE-132). 시각이 없으면 ''."""
+    m = _RESUME_HHMM_RE.search(str(text or ""))
+    if not m:
+        return ""
+    return f"{int(m.group(1))}시" + ("반" if int(m.group(2)) >= 30 else "")
 
 
 def card_line(card: dict, todos: list[dict] | None = None) -> dict:
     """현황판 카드에서 한 줄 표시 정보를 고른다."""
     kind = card.get("kind", "idle")
+    work_text = str(card.get("work", {})) + " " + str(card.get("chat_title", "")) + " " + " ".join(
+        str(r.get("text", "")) for r in (todos or []) if r.get("key") == card.get("key"))
     if kind == "ask": key = "ask"
+    elif any(t in work_text for t in ("PR 올림", "합칠 준비", "합칠 것", "검토 통과")): key = "merge"
+    elif any(t in work_text for t in ("검토", "MR", "PR")): key = "review"
     elif card.get("commands"): key = "commands"
-    elif any(t in str(card.get("work", {})) + " " + " ".join(str(r.get("text", "")) for r in (todos or []) if r.get("key") == card.get("key")) for t in ("검토", "MR", "PR")): key = "review"
     elif kind in ("paused", "stopped") or (card.get("closed") or {}).get("state") == "spent" or card.get("pause"): key = "stopped"
     elif kind in ("working", "run"): key = "run"
     elif kind == "done": key = "done"
     elif kind == "unread": key = "unread"
     else: key = "idle"
     icon, label, color = KIND[key]
-    who = card.get("worker") or card.get("name", "")
-    task = card.get("chat_title") or (card.get("work") or {}).get("doing", "")
+    who = short_name(card.get("worker") or card.get("name", ""))
+    closed_title = (card.get("closed") or {}).get("title", "")
+    recent_title = (card.get("recent") or {}).get("title", "")
+    # 창이 닫혀 있어도 작업 대화(닫을 때 적은 제목 → 기억한 작업 대화) 제목을 보인다(ISSUE-131·132)
+    task = card.get("chat_title") or (card.get("work") or {}).get("doing", "") or closed_title or recent_title
     note = card.get("kind_note", "")
-    if key == "stopped": task = card.get("pause") or task or note
+    hour = ""
+    if key == "stopped":
+        when = card.get("pause") or note
+        hour = resume_hour(when)
+        task = closed_title or card.get("chat_title") or recent_title or task or when   # 멈춘 대화 제목, 시각은 이름 옆에 작게
     task = " ".join(str(task).split())[:46]
     text = f"{icon} " + " · ".join(x for x in (who, task) if x)   # 요청 아이콘을 맨 앞에 — 좁은 띠에서 잘리지 않게
-    full = f"{text} · {label}"
-    return {"text": text, "icon": icon, "label": label, "color": color,
-            "tooltip": full + (f" — {note}" if note and note not in full else "")}
+    recents = [str(r.get("title") or "") for r in card.get("recents", [])[:3] if r.get("title")]
+    full = f"{text} · {label}" + (f" · {card['pause']}" if card.get("pause") else "") + (
+        ("\n최근 대화:\n" + "\n".join(recents)) if recents else "")
+    role = card.get("role") or {}
+    if role:   # 역할·전문 주제(ISSUE-118) — 줄에는 꼬리표 아이콘만, 풍선 도움말에 전체
+        full += f"\n역할: {role.get('role', '')}" + (f" · 전문: {', '.join(role.get('topics') or [])}" if role.get("topics") else "")
+    tag = str(role.get("tag") or "")
+    return {"text": text, "kind": key, "icon": icon, "label": label, "color": color, "name": who, "task": task, "hour": hour,
+            "tag": (_TAG_ICON_RE.match(tag) or [""])[0], "tooltip": full + (f" — {note}" if note and note not in full else "")}
+
+
+def _todos_by_key(todos: list[dict] | None) -> dict[str, list[dict]]:
+    by_key: dict[str, list[dict]] = {}
+    for r in todos or ():
+        k = r.get("key")
+        if k:
+            by_key.setdefault(k, []).append(r)
+    return by_key
+
+
+def group_summary(cards: list[dict], todos: list[dict] | None = None,
+                  todos_by_key: dict[str, list[dict]] | None = None) -> str:
+    """접힌 그룹 제목에 쓸 요약: 'n  ✍1 🔍2 💤18' 꼴(KIND 순서, 0 아닌 것만)."""
+    by_key = todos_by_key if todos_by_key is not None else (_todos_by_key(todos) if todos else {})
+    counts = {k: 0 for k in KIND}
+    for card in cards:
+        counts[card_line(card, by_key.get(card.get("key")))["kind"]] += 1
+    icons = " ".join(f"{icon}{counts[k]}" for k, (icon, _, _) in KIND.items() if counts[k])
+    return f"{len(cards)}  {icons}" if icons else str(len(cards))
+
+
+def step_group(names: list[str], current: str | None, step: int) -> str | None:
+    """그룹 목록에서 step 만큼 앞뒤 이동(끝에서는 빙 돎). 목록이 비면 None, current 가 없으면 첫 이름."""
+    if not names:
+        return None
+    if current is None or current not in names:
+        return names[0]
+    return names[(names.index(current) + step) % len(names)]
+
+
+HOTKEY_LABELS = {
+    "show": "작업 시간 보기",
+    "toggle": "지금 창 작업 시작/멈춤",
+    "sidebar": "오른쪽 세로 띠 보이기/숨기기",
+    "sidebar_view": "전체보기 / 그룹별보기",
+    "sidebar_next": "다음 그룹 / 한 화면 아래",
+    "sidebar_prev": "이전 그룹 / 한 화면 위",
+    "code_run": "마지막 답 코드 블록 실행",
+}
+
+
+def hotkey_sheet_lines(hotkeys: dict) -> list[str]:
+    """Alt 단축키 안내 창에 띄울 줄 목록. 빈 값은 빼고, slot_0~8 은 한 줄로 묶는다."""
+    hotkeys = hotkeys or {}
+    lines = []
+    for name, label in HOTKEY_LABELS.items():
+        key = str(hotkeys.get(name) or "").strip()
+        if key:
+            lines.append(f"{key}  {label}")
+    if any(str(hotkeys.get(f"slot_{i}") or "").strip() for i in range(9)):
+        lines.append("Alt+Shift+0~8  맨 앞 창을 칸으로")
+    lines.append("휠(띠 위)  위아래로 넘기기")
+    lines.append("그룹 제목 누르기  그 그룹만 보기")
+    return lines
+
+
+class AltHold:
+    """Alt 만 delay 초 이상 눌렸을 때만 True. 다른 키를 함께 누르면 그 번 누름에선 False."""
+    def __init__(self, delay: float = 0.7):
+        self.delay = delay
+        self._down_at: float | None = None
+        self._tainted = False
+
+    def update(self, alt_down: bool, other_down: bool, now: float) -> bool:
+        if not alt_down:
+            self._down_at = None
+            self._tainted = False
+            return False
+        if self._down_at is None:
+            self._down_at = now
+            self._tainted = bool(other_down)
+            return False
+        if other_down:
+            self._tainted = True
+            return False
+        if self._tainted:
+            return False
+        return (now - self._down_at) >= self.delay - 1e-9
+
+
+_ALT_VKS = (0x12, 0xA4, 0xA5)
+_OTHER_VKS = tuple(vk for vk in range(0x08, 0xFF) if vk not in _ALT_VKS)
+
+
+def _win_alt_state() -> tuple[bool, bool]:
+    if not hasattr(ctypes, "windll"):
+        return False, False
+    get = ctypes.windll.user32.GetAsyncKeyState
+    alt = bool(get(0x12) & 0x8000)
+    other = any(get(vk) & 0x8000 for vk in _OTHER_VKS)
+    return alt, other
+
+
+class HotkeySheet(QWidget):
+    """Alt 를 0.7초 이상 누르고 있을 때 포커스를 뺏지 않고 뜨는 단축키 안내 창."""
+    def __init__(self, manager, side_bar=None, settings: QSettings | None = None, key_reader=None):
+        flags = (Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint |
+                 Qt.WindowType.WindowStaysOnTopHint)
+        super().__init__(None, flags)
+        self.manager = manager
+        self.side_bar = side_bar
+        self.settings = settings or QSettings("MySkills", "ChromeProfilesSideBar")
+        self._key_reader = key_reader or _win_alt_state
+        self.enabled = self.settings.value("alt_sheet", True, type=bool)
+        self.hold = AltHold(0.7)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setStyleSheet("QWidget { background:#202833; color:#e6e8eb; border:1px solid #5a6a80; }")
+        box = QVBoxLayout(self); box.setContentsMargins(12, 10, 12, 10); box.setSpacing(4)
+        title = QLabel("크롬 프로필 단축키")
+        title.setStyleSheet("font-weight:bold; color:#9ec5ff; font-size:12px; border:0;")
+        box.addWidget(title)
+        self.body = QLabel()
+        self.body.setStyleSheet("color:#e6e8eb; font-size:12px; border:0;")
+        box.addWidget(self.body)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._poll)
+        if QGuiApplication.platformName() != "offscreen":
+            self.timer.start(100)
+
+    def set_enabled(self, enabled: bool):
+        self.enabled = bool(enabled)
+        if not self.enabled:
+            self.hold.update(False, False, 0.0)
+            self.hide()
+
+    def show_sheet(self):
+        hotkeys = (getattr(self.manager, "cfg", None) or {}).get("hotkeys", {})
+        self.body.setText("\n".join(hotkey_sheet_lines(hotkeys)))
+        self.adjustSize()
+        screen = self.side_bar.target_screen() if self.side_bar else QGuiApplication.primaryScreen()
+        avail = screen.availableGeometry()
+        if self.side_bar and self.side_bar.isVisible():
+            sb_geo = self.side_bar.geometry()
+            x = sb_geo.left() - self.width() - 8
+            y = sb_geo.top() + 8
+        else:
+            x = avail.right() - self.width() - 12
+            y = avail.top() + 12
+        x = max(avail.left() + 4, min(x, avail.right() - self.width() - 4))
+        y = max(avail.top() + 4, min(y, avail.bottom() - self.height() - 4))
+        self.move(x, y)
+        self.show()
+        self.raise_()
+
+    def _poll(self, now: float | None = None, key_state: tuple[bool, bool] | None = None):
+        if not self.enabled:
+            if self.isVisible():
+                self.hide()
+            self.hold.update(False, False, 0.0)
+            return
+        alt_down, other_down = key_state if key_state is not None else self._key_reader()
+        should_show = self.hold.update(alt_down, other_down, now if now is not None else time.monotonic())
+        if should_show:
+            if not self.isVisible():
+                self.show_sheet()
+        elif self.isVisible():
+            self.hide()
+
+
+class GroupHeader(QPushButton):
+    def __init__(self, name: str, opened: bool, summary: str, callback: Callable[[], None]):
+        super().__init__()
+        self.group_name = name
+        self.opened = opened
+        self.setFlat(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setText(f"▾ {name}" if opened else f"▸ {name}  {summary}")
+        self.setToolTip(f"{name} ({summary})" if summary else name)
+        self.setStyleSheet(
+            "QPushButton { text-align:left; font-weight:bold; color:#aab6c4; background:transparent;"
+            " border:0; padding:3px 4px; } QPushButton:hover { background:#2a303a; }"
+        )
+        self.clicked.connect(lambda _=False: callback())
+
+
+class CardRow(QFrame):
+    def __init__(self, info: dict, profile_icon, callback, collapsed: bool = False):
+        super().__init__()
+        self.setToolTip(info["tooltip"])
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet(f"QFrame {{ border-left:4px solid {info['color']}; }} QLabel {{ border:0; }}")
+        row = QHBoxLayout(self); row.setContentsMargins(4, 2, 2, 2); row.setSpacing(3)
+        if profile_icon and not profile_icon.isNull():
+            avatar = QLabel(); avatar.setPixmap(profile_icon.pixmap(22, 22)); avatar.setFixedSize(24, 24); row.addWidget(avatar)
+        icon = QLabel(info["icon"]); icon.setFixedWidth(22); row.addWidget(icon)
+        if not collapsed:
+            name = QLabel(info["name"]); name.setFixedWidth(48); row.addWidget(name)
+            if info.get("tag"):   # 역할 꼬리표 아이콘(🔍 검토·합치기 전담, 🧊 3D …, ISSUE-118)
+                tag = QLabel(info["tag"]); tag.setFixedWidth(16); row.addWidget(tag)
+            if info.get("hour"):   # 멈춘 것: 풀리는 시각만 작게(ISSUE-132)
+                hour = QLabel(info["hour"]); hour.setStyleSheet("color:#89939e;font-size:9px"); row.addWidget(hour)
+            sep = QLabel("│"); sep.setStyleSheet("color:#89939e"); row.addWidget(sep)
+            title = ElidedLabel(info["task"]); title.setMinimumWidth(0)
+            title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            row.addWidget(title, 1)
+        self._callback = callback
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._callback()
+        super().mousePressEvent(event)
+
+
+class ElidedLabel(QLabel):
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.full_text = text
+
+    def resizeEvent(self, event):
+        self.setText(self.fontMetrics().elidedText(self.full_text, Qt.TextElideMode.ElideRight, max(0, self.width() - 2)))
+        super().resizeEvent(event)
 
 
 def visible_todos(state: dict, limit: int = 6) -> tuple[list[dict], int]:
@@ -115,17 +377,44 @@ class SideBar(QWidget):
         self.manager = manager
         self.settings = QSettings("MySkills", "ChromeProfilesSideBar")
         self.collapsed = self.settings.value("collapsed", False, type=bool)
+        mode = self.settings.value("view_mode", "all", type=str)
+        self.view_mode = mode if mode in ("all", "group") else "all"
+        self.open_group = self.settings.value("open_group", "", type=str) or ""
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        self.setStyleSheet("QWidget { background:#20242b; color:#e6e8eb; } QPushButton { background:#303842; border:0; padding:5px; }")
+        self.setStyleSheet(
+            "QWidget { background:#20242b; color:#e6e8eb; } "
+            "QPushButton { background:#303842; border:0; padding:5px; } "
+            "QScrollBar:vertical { width:4px; background:transparent; } "
+            "QScrollBar::handle:vertical { background:#4a5568; border-radius:2px; min-height:20px; } "
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }"
+        )
         self.layout = QVBoxLayout(self); self.layout.setContentsMargins(5, 5, 5, 5); self.layout.setSpacing(3)
-        self.toggle = QPushButton("▶" if self.collapsed else "◀")
-        self.toggle.clicked.connect(self.toggle_width); self.layout.addWidget(self.toggle)
-        self.rows = QVBoxLayout(); self.layout.addLayout(self.rows)
-        self.layout.addStretch(1)
+        top_row = QHBoxLayout(); top_row.setContentsMargins(0, 0, 0, 0); top_row.setSpacing(3)
+        self.toggle = QPushButton(); self.toggle.setMinimumWidth(0)
+        self.toggle.setStyleSheet("padding:5px 2px;")
+        self.toggle.clicked.connect(self.toggle_width)
+        self.view_btn = QPushButton(); self.view_btn.setMinimumWidth(0)
+        self.view_btn.setStyleSheet("padding:5px 2px;")
+        self.view_btn.clicked.connect(self.toggle_view_mode)
+        self.view_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.view_btn.customContextMenuRequested.connect(self._show_view_menu)
+        top_row.addWidget(self.toggle, 1); top_row.addWidget(self.view_btn, 1)
+        self.layout.addLayout(top_row)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scroll_body = QWidget()
+        self.rows = QVBoxLayout(self.scroll_body); self.rows.setContentsMargins(0, 0, 0, 0); self.rows.setSpacing(3)
+        self.scroll.setWidget(self.scroll_body)
+        self.layout.addWidget(self.scroll, 1)
         self.todo_title = QLabel("할 일"); self.layout.addWidget(self.todo_title)
         self.todo_rows = QVBoxLayout(); self.layout.addLayout(self.todo_rows)
         self.extra = QPushButton(); self.extra.clicked.connect(manager.open_dashboard); self.layout.addWidget(self.extra)
         self.appbar = AppBar(int(self.winId()))
+        self.hotkey_sheet = HotkeySheet(manager, self, settings=self.settings)
+        self._sync_top_buttons()
         self.setFixedWidth(appbar_width(self.collapsed))
         self.timer = QTimer(self); self.timer.timeout.connect(self.refresh)   # 보일 때만 돎(showEvent)
 
@@ -143,8 +432,22 @@ class SideBar(QWidget):
             style = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
             u.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE)
 
+    def target_screen(self):
+        """띠를 둘 모니터 = 매니저 창이 있는 모니터. 띠가 다른 모니터로 밀려나도 매니저 쪽으로 돌아온다."""
+        manager_screen = getattr(self.manager, "screen", None)
+        try:
+            screen = manager_screen() if callable(manager_screen) else None
+            if screen is not None:
+                screen.geometry()
+        except RuntimeError:
+            screen = None
+        return screen or self.screen() or QGuiApplication.primaryScreen()
+
     def place(self):
-        screen = self.screen()
+        screen = self.target_screen()
+        if getattr(self, "_placed_screen", None) is not None and self._placed_screen is not screen:
+            self.appbar.remove()   # 다른 모니터로 옮길 때는 옛 모니터 자리를 먼저 돌려준다
+        self._placed_screen = screen
         full, avail = screen.geometry(), screen.availableGeometry()
         right = full.left() + full.width()                       # 오른쪽 끝은 화면 끝(availableGeometry 는 띠 자신을 빼므로 안 씀)
         top, height = avail.top(), avail.height()                # 위아래는 윈도우 작업표시줄을 피함
@@ -163,11 +466,89 @@ class SideBar(QWidget):
                 QTimer.singleShot(0, self.place)
         return super().nativeEvent(event_type, message)
 
+    def _sync_top_buttons(self):
+        self.toggle.setText("▶" if self.collapsed else "◀")
+        if self.collapsed:
+            self.view_btn.setText("≡" if self.view_mode == "all" else "▤")
+        else:
+            self.view_btn.setText("전체" if self.view_mode == "all" else "그룹")
+        hk = (getattr(self.manager, "cfg", None) or {}).get("hotkeys", {})
+        v = hk.get("sidebar_view") or "Ctrl+Alt+V"
+        p = hk.get("sidebar_prev") or "Ctrl+Alt+PageUp"
+        n = hk.get("sidebar_next") or "Ctrl+Alt+PageDown"
+        self.view_btn.setToolTip(
+            f"보기 방식 바꾸기 ({v}): 전체보기(스크롤) / 그룹별보기(한 그룹만)\n"
+            f"이전·다음: {p} / {n}\n"
+            "오른쪽 클릭: Alt 단축키 안내 켜기/끄기"
+        )
+
+    def _show_view_menu(self, pos):
+        menu = QMenu(self)
+        act = menu.addAction("Alt 단축키 안내 켜기/끄기")
+        act.setCheckable(True)
+        act.setChecked(self.hotkey_sheet.enabled)
+        act.triggered.connect(self.set_alt_sheet_enabled)
+        menu.exec(self.view_btn.mapToGlobal(pos))
+
+    def set_alt_sheet_enabled(self, enabled: bool):
+        self.settings.setValue("alt_sheet", bool(enabled))
+        self.hotkey_sheet.set_enabled(bool(enabled))
+
+    def _move_group_order(self, name: str, where: str):
+        if hasattr(self.manager, "move_group_order"):
+            self.manager.move_group_order(name, where)
+        self.refresh()
+
+    def _show_group_menu(self, name: str, header: GroupHeader, pos):
+        if not hasattr(self.manager, "move_group_order"):
+            return
+        names = [g.get("name", "") for g in self._read_state().get("groups", [])]
+        idx = names.index(name) if name in names else -1
+        menu = QMenu(self)
+        for where, label, enabled in (
+            ("up", "위로", idx > 0),
+            ("down", "아래로", 0 <= idx < len(names) - 1),
+            ("top", "맨 위로", idx > 0),
+            ("bottom", "맨 아래로", 0 <= idx < len(names) - 1),
+        ):
+            act = menu.addAction(label, lambda _=False, n=name, w=where: self._move_group_order(n, w))
+            act.setEnabled(enabled)
+        menu.exec(header.mapToGlobal(pos))
+
     def toggle_width(self):
         self.collapsed = not self.collapsed
         self.settings.setValue("collapsed", self.collapsed)
-        self.setFixedWidth(appbar_width(self.collapsed)); self.toggle.setText("▶" if self.collapsed else "◀")
+        self.setFixedWidth(appbar_width(self.collapsed)); self._sync_top_buttons()
         self.place(); self.refresh()
+
+    def toggle_view_mode(self):
+        self.view_mode = "group" if self.view_mode == "all" else "all"
+        self.settings.setValue("view_mode", self.view_mode)
+        self._sync_top_buttons()
+        self.refresh(reset_scroll=True)
+
+    def select_group(self, name: str):
+        if self.view_mode == "group" and self.open_group == name:
+            return
+        self.view_mode = "group"
+        self.open_group = name
+        self.settings.setValue("view_mode", self.view_mode)
+        self.settings.setValue("open_group", self.open_group)
+        self._sync_top_buttons()
+        self.refresh(reset_scroll=True)
+
+    def move_group(self, step: int):
+        if self.view_mode == "group":
+            names = [g.get("name", "") for g in self._read_state().get("groups", [])]
+            nxt = step_group(names, self.open_group, step)
+            if nxt is not None:
+                self.open_group = nxt
+                self.settings.setValue("open_group", self.open_group)
+                self.refresh(reset_scroll=True)
+        else:
+            vbar = self.scroll.verticalScrollBar()
+            page = vbar.pageStep() or max(100, self.scroll.viewport().height())
+            vbar.setValue(max(vbar.minimum(), min(vbar.maximum(), vbar.value() + step * page)))
 
     def hideEvent(self, event):
         self.timer.stop()
@@ -175,35 +556,79 @@ class SideBar(QWidget):
         super().hideEvent(event)
 
     def closeEvent(self, event):
-        self.timer.stop(); self.appbar.remove(); super().closeEvent(event)
+        self.timer.stop(); self.hotkey_sheet.timer.stop(); self.hotkey_sheet.close()
+        self.appbar.remove(); super().closeEvent(event)
 
-    def refresh(self):
+    def _read_state(self) -> dict:
         dashboard = getattr(self.manager, "dashboard", None)
         try:
-            state = json.loads(dashboard.state_bytes().decode("utf-8")) if dashboard and dashboard.running else self.manager.dashboard_state()
+            if dashboard and dashboard.running:
+                return json.loads(dashboard.state_bytes().decode("utf-8"))
         except (ValueError, AttributeError):
-            state = self.manager.dashboard_state()
-        while self.rows.count():
-            item = self.rows.takeAt(0); w = item.widget()
-            if w: w.deleteLater()
-        for group in state.get("groups", []):
-            if not self.collapsed:
-                title = QLabel(group.get("name", "")); title.setStyleSheet("font-weight:bold;color:#aab6c4")
-                self.rows.addWidget(title)
-            for card in group.get("cards", []):
-                info = card_line(card, state.get("todo") or [])
-                button = QPushButton(info["icon"] if self.collapsed else info["text"])
-                button.setToolTip(info["tooltip"]); button.setStyleSheet(f"text-align:left;border-left:4px solid {info['color']}")
-                key = card.get("key")
-                icon = self.manager.side_bar_icon(key) if hasattr(self.manager, "side_bar_icon") else None
-                if icon is not None:   # chrome_profiles 를 다시 import 하지 않음(스크립트로 돌면 __main__ 이라 통째로 두 번 읽힘)
-                    button.setIcon(icon)
-                button.clicked.connect(lambda checked=False, c=card: self.manager.side_bar_activate(c))
-                self.rows.addWidget(button)
+            pass
+        if hasattr(self.manager, "recent_dashboard_state"):
+            return self.manager.recent_dashboard_state()
+        return self.manager.dashboard_state()
+
+    def _restore_scroll(self, value: int, gen: int | None = None):
+        if gen is not None and gen != getattr(self, "_scroll_gen", 0):
+            return
+        vbar = self.scroll.verticalScrollBar()
+        vbar.setValue(min(value, vbar.maximum()))
+
+    def refresh(self, reset_scroll: bool = False):
+        if self.target_screen() is not getattr(self, "_placed_screen", None):   # 매니저를 다른 모니터로 옮김
+            self.place()
+        self._sync_top_buttons()
+        state = self._read_state()
+        vbar = self.scroll.verticalScrollBar()
+        saved_scroll = 0 if reset_scroll else vbar.value()
+        self._scroll_gen = getattr(self, "_scroll_gen", 0) + 1
+        scroll_gen = self._scroll_gen
+        self.scroll.setUpdatesEnabled(False)
+        try:
+            while self.rows.count():
+                item = self.rows.takeAt(0); w = item.widget()
+                if w:
+                    w.hide(); w.setParent(None); w.deleteLater()
+            groups = state.get("groups", [])
+            todos = state.get("todo") or []
+            todos_by_key = _todos_by_key(todos) if todos else {}
+            names = [g.get("name", "") for g in groups]
+            if self.view_mode == "group" and names and self.open_group not in names:
+                self.open_group = names[0]
+                self.settings.setValue("open_group", self.open_group)
+            for group in groups:
+                g_name = group.get("name", "")
+                cards = group.get("cards", [])
+                is_open = (self.view_mode == "all") or (g_name == self.open_group)
+                if not self.collapsed:
+                    summary = "" if is_open else group_summary(cards, todos_by_key=todos_by_key)
+                    header = GroupHeader(g_name, is_open, summary, lambda n=g_name: self.select_group(n))
+                    header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                    header.customContextMenuRequested.connect(
+                        lambda pos, n=g_name, h=header: self._show_group_menu(n, h, pos)
+                    )
+                    self.rows.addWidget(header)
+                if is_open:
+                    for card in cards:
+                        info = card_line(card, todos_by_key.get(card.get("key")))
+                        key = card.get("key")
+                        icon = self.manager.side_bar_icon(key) if hasattr(self.manager, "side_bar_icon") else None
+                        row = CardRow(info, icon, lambda c=card: self.manager.side_bar_activate(c), self.collapsed)
+                        self.rows.addWidget(row)
+            self.rows.addStretch(1)
+            self.rows.activate()
+            self.scroll_body.adjustSize()
+            self._restore_scroll(saved_scroll, scroll_gen)
+            QTimer.singleShot(0, lambda v=saved_scroll, g=scroll_gen: self._restore_scroll(v, g))
+        finally:
+            self.scroll.setUpdatesEnabled(True)
         rows, more = visible_todos(state)
         while self.todo_rows.count():
             item = self.todo_rows.takeAt(0); w = item.widget()
-            if w: w.deleteLater()
+            if w:
+                w.hide(); w.setParent(None); w.deleteLater()
         self.todo_title.setVisible(not self.collapsed)
         for row in rows:
             label = "·" if self.collapsed else " ".join(str(row.get("text", "")).split())[:48]

@@ -623,3 +623,33 @@ def test_review_of_another_commit_is_stale_even_if_posted_after_head_time():
 
 def test_review_without_commit_text_still_counts_by_time():
     assert q.review_state(pr())[0] == "approved"                  # 사람이 손으로 쓴 옛 모양 댓글
+
+
+def test_easy_review_followups_87b380f5():
+    """87b380f5 독립 검토(12-18): 쉬운 일 우회 길 막기."""
+    def f(name, changes=1, patch="+x", status="modified", prev=None):
+        row = {"filename": name, "changes": changes, "patch": patch, "status": status}
+        if prev:
+            row["previous_filename"] = prev
+        return row
+    def easy_with(*files):
+        return pr(title="[쉬운 일] x", reviews=[], files=list(files) + [WORKLOG])
+    # 공용 로더
+    assert any("공용 코드" in w for w in q.easy_blockers(easy_with(f("skills/_shared/skill_env.py"))))
+    # 이름 바꾸기 — 시험 파일 치우기, 다른 곳에서 옮겨 오기
+    assert any("시험 파일" in w for w in q.easy_blockers(easy_with(
+        f("skills/x/old_a.txt", 0, "", "renamed", "skills/x/test_a.py"))))
+    assert any("스킬 폴더 밖" in w for w in q.easy_blockers(easy_with(
+        f("skills/x/foo.py", 0, "", "renamed", "tools/work_status.py"))))
+    assert any("2곳" in w for w in q.easy_blockers(easy_with(f("skills/x/a.py", 0, "", "renamed", "skills/y/a.py"))))
+    # *_test.py 의 assert 지움 · skip 더함
+    assert any("assert" in w for w in q.easy_blockers(easy_with(f("skills/x/a_test.py", 1, "-    assert x == 1"))))
+    assert any("건너뛰기" in w for w in q.easy_blockers(easy_with(
+        f("skills/x/test_a.py", 1, "+pytestmark = pytest.mark.skip"))))
+    # '쉬운 일 아님'은 선언이 아님, '쉬운 일 — …'은 선언
+    assert not q.easy_claimed(pr(body="쉬운 일 아님 — 검토 필요"))
+    assert q.easy_claimed(pr(body="쉬운 일 — ISSUES 한 줄"))
+    # 이름 대소문자
+    assert q.is_author(pr(), "AUTH") and q.same_name("Codex", "codex")
+    # pytest 설정 파일은 규칙 파일
+    assert "pyproject.toml" in q.RULE_NAMES

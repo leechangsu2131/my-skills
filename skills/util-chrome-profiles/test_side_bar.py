@@ -315,3 +315,82 @@ def test_hotkey_sheet_poll_and_chrome_profiles_hotkeys(qapp, tmp_path, monkeypat
     finally:
         bar.close()
         qapp.processEvents()
+
+
+def test_sidebar_group_header_menu_reorders_and_follows_order(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QMenu
+    import chrome_profiles as cp
+
+    class FakeManager:
+        def __init__(self):
+            self.calls = []
+            self._state = {
+                "groups": [
+                    {"name": "미분류", "cards": [{"name": "160", "kind": "idle"}]},
+                    {"name": "깃허브", "cards": [{"name": "165", "kind": "run"}]},
+                    {"name": "홈페이지", "cards": [{"name": "166", "kind": "done"}]},
+                ],
+                "todo": [],
+            }
+
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self): return self._state
+        def side_bar_activate(self, item): pass
+        def open_dashboard(self): pass
+
+        def move_group_order(self, name: str, where: str):
+            self.calls.append((name, where))
+            names = [g["name"] for g in self._state["groups"]]
+            by_name = {g["name"]: g for g in self._state["groups"]}
+            self._state["groups"] = [by_name[n] for n in cp.reorder(names, name, where)]
+
+    mgr = FakeManager()
+    bar = SideBar(mgr)
+    try:
+        bar.show()
+        qapp.processEvents()
+        headers = [w for w in _row_widgets(bar) if isinstance(w, GroupHeader)]
+        assert [h.group_name for h in headers] == ["미분류", "깃허브", "홈페이지"]
+
+        captured = []
+        trigger_text = "맨 아래로"
+
+        class FakeMenu(QMenu):
+            def exec(self_menu, *_args):
+                captured.append([(a.text(), a.isEnabled()) for a in self_menu.actions()])
+                for a in self_menu.actions():
+                    if a.text() == trigger_text:
+                        a.trigger()
+                        break
+                return None
+
+        monkeypatch.setattr(side_bar, "QMenu", FakeMenu)
+        headers[0].customContextMenuRequested.emit(QPoint(4, 4))
+        qapp.processEvents()
+
+        assert captured[0] == [("위로", False), ("아래로", True), ("맨 위로", False), ("맨 아래로", True)]
+        assert mgr.calls == [("미분류", "bottom")]
+        headers = [w for w in _row_widgets(bar) if isinstance(w, GroupHeader)]
+        assert [h.group_name for h in headers] == ["깃허브", "홈페이지", "미분류"]
+
+        # 그룹별보기 전환 후에도 바뀐 순서를 따르고 step_group(move_group) 도 그 순서를 따른다
+        bar.toggle_view_mode()
+        qapp.processEvents()
+        headers = [w for w in _row_widgets(bar) if isinstance(w, GroupHeader)]
+        assert [h.group_name for h in headers] == ["깃허브", "홈페이지", "미분류"]
+        assert bar.open_group == "깃허브"
+        bar.move_group(1)
+        assert bar.open_group == "홈페이지"
+
+        trigger_text = "위로"
+        headers = [w for w in _row_widgets(bar) if isinstance(w, GroupHeader)]
+        headers[2].customContextMenuRequested.emit(QPoint(4, 4))
+        qapp.processEvents()
+        assert mgr.calls[-1] == ("미분류", "up")
+        headers = [w for w in _row_widgets(bar) if isinstance(w, GroupHeader)]
+        assert [h.group_name for h in headers] == ["깃허브", "미분류", "홈페이지"]
+    finally:
+        bar.close()
+        qapp.processEvents()

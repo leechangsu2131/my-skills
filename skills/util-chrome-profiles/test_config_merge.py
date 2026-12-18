@@ -136,3 +136,16 @@ def test_changed_paths_ignores_base_only_changes():
     later_base = {"closed_states": {"a": {"state": "open"}}, "other": 2}
     later_ours = {"closed_states": {"a": {"state": "done"}}, "other": 2}
     assert cm.changed_paths(before_base, before_ours) == cm.changed_paths(later_base, later_ours)
+
+
+def test_group_reorder_only_keeps_new_order_and_other_pc_profile_additions():
+    base = {"groups": _groups(미분류=["a"], 깃허브=["b"], 홈페이지=["c"])}
+    ours = {"groups": _groups(깃허브=["b"], 홈페이지=["c"], 미분류=["a"])}
+    disk = {"groups": _groups(미분류=["a"], 깃허브=["b", "d"], 홈페이지=["c"])}
+
+    merged = cm.merge_config(base, ours, disk)
+    assert merged["groups"] == _groups(깃허브=["b", "d"], 홈페이지=["c"], 미분류=["a"])
+    assert cm.changed_paths(base, ours) != {}
+
+    # 이 PC 는 순서를 안 바꿨으면 다른 PC 가 바꾼 순서를 따른다
+    assert cm.merge_groups(base["groups"], base["groups"], ours["groups"]) == ours["groups"]

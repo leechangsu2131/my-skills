@@ -150,6 +150,43 @@ def recent_activity_names(state: dict, now: datetime | None = None) -> dict[str,
 
 # ---------- pick ----------
 
+_REVIEW_WORDS = ("검토", "합치기", "리뷰")
+
+
+def _is_review_word(word: str) -> bool:
+    w = word.strip().lower()
+    return any(rw in w for rw in _REVIEW_WORDS) or bool(re.search(r"(?<![a-z])mr(?![a-z])", w))
+
+
+def role_bonus(card: dict, cfg: dict, words: list[str]) -> tuple[int, list[str]]:
+    """역할 점수(topics 겹치는 낱말마다 +2, 검토·합치기 낱말에 해당 역할 +3)와 why 설명 목록(ISSUE-056)."""
+    role = fm.card_role(card, cfg)
+    if not role:
+        return 0, []
+    topics = [str(t).strip() for t in (role.get("topics") or []) if str(t).strip()]
+    keys: list[str] = []
+    for w in words:
+        wl = w.strip().lower()
+        if wl and wl not in keys:
+            keys.append(wl)
+    bonus = 0
+    matched_topics: list[str] = []
+    for k in keys:
+        hits = [t for t in topics if k in t.lower() or t.lower() in k]
+        if hits:
+            bonus += 2
+            for t in hits:
+                if t not in matched_topics:
+                    matched_topics.append(t)
+    notes: list[str] = []
+    if matched_topics:
+        notes.append(f"전문: {', '.join(matched_topics)}")
+    if (role.get("role") or "") == "검토·합치기" and any(_is_review_word(k) for k in keys):
+        bonus += 3
+        notes.append("역할: 검토·합치기")
+    return bonus, notes
+
+
 def rank_accounts(state: dict, cfg: dict, pauses: dict, log_act: dict, words: list[str], now: datetime,
                   groups: list[str] | None = None, include_unsorted: bool = False) -> list[dict]:
     rows = []
@@ -163,8 +200,14 @@ def rank_accounts(state: dict, cfg: dict, pauses: dict, log_act: dict, words: li
             sid = c.get("sid", "")
             hist = (cfg.get("chat_history") or {}).get(sid, {})
             st = account_status(c, hist, pauses.get(sid), log_act, now)
-            score, titles = experience(hist, words)
-            rows.append({"name": c.get("name") or c.get("key"), "group": gname, "score": score, "titles": titles, **st})
+            exp_score, titles = experience(hist, words)
+            role_hit, role_notes = role_bonus(c, cfg, words)
+            why = st["why"] + (f" · {' · '.join(role_notes)}" if role_notes else "")
+            rows.append({
+                "name": c.get("name") or c.get("key"), "group": gname,
+                "score": exp_score + role_hit, "exp_score": exp_score, "role_hit": role_hit,
+                "titles": titles, **{**st, "why": why},
+            })
     order = {"free": 0, "recent": 1, "busy": 2, "paused": 3}
     rows.sort(key=lambda r: (order[r["state"]], -r["score"], r["last"] or datetime.min))
     return rows
@@ -188,8 +231,10 @@ def cmd_pick(args: list[str]) -> None:
             continue
         print(f"\n### {title[state]} ({len(part)})")
         for r in part[: (12 if state in ("free", "recent") else 30)]:
-            exp = f"경험 {r['score']}: " + " / ".join(f"'{fm.short(t, 28)}'" for t in r["titles"]) if r["score"] else "경험 없음"
-            print(f"- {r['name']} ({r['group']}) — {exp} · {r['why']}" if state in ("free", "recent")
+            exp_n = r.get("exp_score", r["score"])
+            exp = f"경험 {exp_n}: " + " / ".join(f"'{fm.short(t, 28)}'" for t in r["titles"]) if exp_n else "경험 없음"
+            role_s = f" · 역할 +{r['role_hit']}" if r.get("role_hit") else ""
+            print(f"- {r['name']} ({r['group']}) — {exp}{role_s} · {r['why']}" if state in ("free", "recent")
                   else f"- {r['name']} ({r['group']}) — {r['why']}")
     best = next((r for r in rows if r["state"] == "free" and (r["score"] or not words)), None)
     if best:

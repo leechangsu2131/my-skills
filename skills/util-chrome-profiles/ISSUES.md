@@ -487,7 +487,7 @@
   - 병합에서 `closed_states` 만 base 를 보지 않고 ours·disk 를 모아 계정마다 시각(at·opened 중 늦은 것)이 늦은 쪽을 고름(`config_merge.merge_closed_states`). 키가 빠진 쪽은 '모름' — 되돌려진 파일이 와도 켜진 매니저가 다시 채움. `opened` 표시는 14일 뒤 지움.
   - 5초 점검 때 충돌 사본 목록이 바뀌었으면 사본을 읽어 3일 안의 기록·표시를 합침(`absorb_conflict_copies`, `config_merge.absorb_conflict_closed`). 되살리면 automation.log '충돌 사본에서 소진 기록 되살림'.
 - **남은 일**: 다른 PC(DESKTOP-75CHOPF)도 이 판으로 받아야 함. 충돌 자체는 ISSUE-066(저장은 한 PC 만)으로 막고, 이 항목은 넘겨받는 순간의 안전망으로 남김. `pauses.json` 충돌은 아직 그대로(열린 창은 20초 읽기로 다시 찾고, 닫은 창은 closed_states.resume 로 버팀).
-- **시험**: `test_config_merge.py::test_closed_states_survive_onedrive_revert`·`test_old_opened_marks_dropped_and_old_copies_ignored`, `test_chrome_profiles_ui.py::test_conflict_copy_close_records_absorbed`, 이어서 열기 시험은 '다시 열림 표시'로 바꿈.
+- **시험**: `test_config_merge.py::test_closed_states_survive_onedrive_revert`·`test_old_opened_marks_dropped_and_old_copies_ignored`, `test_chrome_profiles_ui.py::test_conflict_copy_close_records_absorbed`, 이어서 열기 시험은 '다시 열림 표시'로 바꿈. (12-18 고침: `test_closed_states_survive_onedrive_revert` 가 `2026-12-04` 고정 시각을 써 14일(`CLOSED_KEEP_DAYS`)이 지난 12-18 에 만료 삭제로 `KeyError` 가 났음 — 코드는 맞고 시험 시각만 현재 기준 상대 시각으로 고침)
 - **관련 파일**: `config_merge.py`, `chrome_profiles.py`(closed_state·mark_close_record_opened·drop_stale_close_record·resume_accounts·absorb_conflict_copies·sync_config_from_disk).
 
 ### ISSUE-064: 상태 기록(말만 해도 기록 보고 파악) · 다 껐다 켜도 '가려진 창도 그리기'가 안 먹음 (2026-12-04, 교사 요청·보고)

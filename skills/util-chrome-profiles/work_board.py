@@ -595,6 +595,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
     hold_rows: list[dict] = []
     done_rows: list[dict] = []
     handled_nos: set[str] = set()
+    done_nos: set[str] = set()   # 작업표·할 일에서 끝난 번호 — 그 번호를 제목에 단 대화가 줄을 다시 열지 않게(ISSUE-140)
     extra_older_done = 0
 
     for h in h_rows:
@@ -606,6 +607,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
         if h.get("done") or task_board.is_done(raw_status or head):
             if no:
                 handled_nos.add(no.upper())
+                done_nos.add(no.upper())
             merge = h.get("merge") or {}
             dt_info = _pick_done_dt([merge.get("at"), h.get("done_at"), h.get("last_news"), h.get("status"),
                                      todo.get("finished") if todo else "", todo.get("when") if todo else ""], now_dt)
@@ -713,6 +715,8 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
     for todo in remaining_todos:
         no = _extract_task_no(f"{todo.get('text', '')} {todo.get('doing', '')}", known_ids, extra_id_re)
         if todo.get("state") == "done":
+            if no:
+                done_nos.add(no.upper())
             dt_info = _pick_done_dt([todo.get("finished"), todo.get("when")], now_dt)
             if not _within_tab_days(dt_info, now_dt, DONE_DAYS):
                 extra_older_done += 1
@@ -749,6 +753,21 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
         doing = str(work.get("doing") or (labels[0] if labels else "") or card.get("chat_title") or "").strip()
         no = info[1] or _extract_task_no(f"{doing} {' '.join(map(str, labels))}", known_ids, extra_id_re)
         if no and no.upper() in handled_nos and kind in ("idle", "done"):
+            kind = "done"
+        if no and no.upper() in done_nos:
+            # 끝난 일을 제목에 단 대화(ISSUE-140): 제목 낱말('검토'·'합치기')로 잡힌 검토·합치기는 끝난 것으로 보고,
+            # 그 대화에 실제로 살아 있는 일(질문·명령·답하는 중)이 있을 때만 끝난 번호를 떼고 따로 보여 준다.
+            live = str(card.get("kind") or "")
+            if live in ("ask", "commands", "working", "run") or card.get("commands"):
+                done_no = no
+                open_rows.append(_build_open(
+                    no="", title=f"{done_no} 끝남 · 같은 대화에서 이어진 일",
+                    state=str(card.get("status") or ""), state_head="",
+                    worker_raw=str(card.get("worker") or card.get("name") or ""),
+                    news=str(work.get("blocked") or work.get("next") or card.get("kind_note") or ""),
+                    locked_by=[], todo=None, card=card,
+                ))
+                continue
             kind = "done"
         has_active_kind = kind in ("ask", "review", "merge", "commands", "stopped", "run")
         has_work_doing = kind == "idle" and bool(work.get("doing") or labels)

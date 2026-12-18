@@ -454,6 +454,7 @@ function card(c) {
   if (c.repo) d.append(el("div", "line", "📒 " + c.repo));
   if (c.blocked) { d.classList.add("blocked-card"); d.append(el("div", "blocked", "🚧 일지 막힘 — " + c.blocked)); }
   if (c.rec_label) d.append(el("div", "line", "→ " + c.rec_label + (c.rec_reason ? " (" + c.rec_reason + ")" : "")));
+  if (c.ask_text) d.append(el("div", "line", "❓ 물음: " + c.ask_text));
   if (c.last) d.append(el("div", "last", c.last));
   const b = el("div", "btns");
   if (c.open) { const x = el("button", "", "창 앞으로"); x.onclick = () => act("focus", c.key, c.hwnd); b.append(x); }
@@ -898,7 +899,7 @@ function kinds(s) {   // 작업 상태 세 칸(ISSUE-050): 매니저가 카드�
     for (const c of list) {
       const row = el("div", "row"); row.append(el("b", "", c.name));
       const title = c.chat_title || (c.closed && c.closed.title) || "";
-      row.append(document.createTextNode((c.worker ? " " + c.worker : "") + (title ? " · " + title : "") + " — " + (c.kind_note || "")));
+      row.append(document.createTextNode((c.worker ? " " + c.worker : "") + (title ? " · " + title : "") + " — " + (c.ask_text ? "물음: " + c.ask_text : (c.kind_note || ""))));
       if (c.open && c.hwnd) { const x = el("button", "", "창 앞으로"); x.onclick = () => act("focus", c.key, c.hwnd); row.append(x); }
       if (c.can_resume) { const x = el("button", "go", "열고 이어서"); x.onclick = () => act("resume", c.key, 0); row.append(x); }
       box.append(row);

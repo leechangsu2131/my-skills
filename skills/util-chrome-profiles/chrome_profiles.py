@@ -621,6 +621,9 @@ _ASKS = re.compile(r"\?\s*$|\?\s|할까요|하시겠|괜찮을까요|좋을까�
                    r"|어느\s*쪽|어떻게\s*할|승인|답해\s*주시면|정해\s*주세요|결정해\s*주"
                    r"|선택해\s*주|말씀해\s*주|고르시|골라\s*주|번호로|어떨까요|어떤\s*것|바랍니다|답변해\s*주", re.M)
 _USER_TODO_RE = re.compile(r"사용자가\s*결정하거나\s*해줄\s*일\s*:\s*(.+)")
+_ASK_SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|(?<=다)\s+")
+_ASK_PUNCT_RE = re.compile(r"\?(?:$|\s|['\")\]])")
+_ASK_BULLET_RE = re.compile(r"^(?:[\s\-*>•]+|\d+\.\s+)")
 
 
 def is_asking_reply(text: str) -> bool:
@@ -634,6 +637,31 @@ def is_asking_reply(text: str) -> bool:
         if body and not body.startswith("없음"):
             return True
     return False
+
+
+def extract_ask_sentence(text: str, limit: int = 80) -> str:
+    """마지막 답 끝부분에서 질문으로 보이는 맨 끝 문장 하나를 최대 limit 자로 뽑는다."""
+    tail = (text or "")[-1200:]
+    if not tail.strip():
+        return ""
+    candidates: list[str] = []
+    for line in tail.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        for part in _ASK_SENT_SPLIT_RE.split(line):
+            cleaned = _ASK_BULLET_RE.sub("", " ".join(part.split())).strip("*` ")
+            if cleaned:
+                candidates.append(cleaned)
+    for cand in reversed(candidates):
+        if _ASKS.search(cand) or _ASK_PUNCT_RE.search(cand):
+            return (cand[: max(1, limit - 1)].rstrip() + "…") if len(cand) > limit else cand
+    m = _USER_TODO_RE.search(tail)
+    if m:
+        body = " ".join(m.group(1).split()).strip("*` ")
+        if body and not body.startswith("없음"):
+            return (body[: max(1, limit - 1)].rstrip() + "…") if len(body) > limit else body
+    return ""
 
 
 def detect_streaming(has_streaming_article: bool, has_stop_button: bool, has_send_button: bool = False) -> bool:
@@ -1164,6 +1192,101 @@ def collect_project_links(hwnd: int) -> list[tuple[str, str]]:
 _TASK_BRANCH_RE = re.compile(r"task/(T\d{1,4}(?:-[A-Za-z0-9_]+)*)", re.I)
 _TASK_ID_RE = re.compile(r"\b(T\d{1,4})\b", re.I)
 _REVIEW_ID_RE = re.compile(r"\b(MR)\s*!?\s*(\d+)\b|\b(PR)\s*#\s*(\d+)\b", re.I)
+_WORK_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:PR\s*#?\s*(\d{1,5})|MR\s*!?\s*(\d{1,5})|(T\d{1,4})|ISSUE[-\s]*(\d{1,4}))(?!\d|[A-Za-z_])"
+    r"|(?<![A-Za-z0-9_&#])#(\d{1,5})(?!\d|[A-Za-z_])",
+    re.I,
+)
+AUTO_TITLE_COOLDOWN = 600   # 같은 대화 자동 제목 다시 붙이기는 10분에 한 번까지(ISSUE-140)
+
+
+def _work_ref_key(ref: str) -> tuple[str, str]:
+    if ref.startswith("#"):
+        return ("PR", str(int(ref[1:])))
+    if ref.upper().startswith("MR"):
+        m = re.search(r"(\d+)", ref)
+        return ("MR", str(int(m.group(1))) if m else ref.upper())
+    if ref.upper().startswith("ISSUE-"):
+        return ("ISSUE", str(int(ref.split("-", 1)[1])))
+    m = re.match(r"^T(\d+)", ref, re.I)
+    if m:
+        return ("T", str(int(m.group(1))))
+    return ("OTHER", ref.upper())
+
+
+def latest_work_refs(text: str) -> list[str]:
+    """마지막 답 끝부분에서 PR #293·#294·MR !80·T129·ISSUE-017 꼴 작업 번호를 최대 3개(중복 없이) 뽑는다."""
+    tail = (text or "")[-1200:]
+    if not tail:
+        return []
+    found: list[str] = []
+    for m in _WORK_REF_RE.finditer(tail):
+        if m.group(1):
+            found.append(f"#{m.group(1)}")
+        elif m.group(2):
+            found.append(f"MR !{m.group(2)}")
+        elif m.group(3):
+            found.append(m.group(3).upper())
+        elif m.group(4):
+            found.append(f"ISSUE-{m.group(4)}")
+        elif m.group(5):
+            found.append(f"#{m.group(5)}")
+    seen: set[tuple[str, str]] = set()
+    picked: list[str] = []
+    for ref in reversed(found):
+        key = _work_ref_key(ref)
+        if key in seen:
+            continue
+        seen.add(key)
+        picked.append(ref)
+        if len(picked) >= 3:
+            break
+    picked.reverse()
+    return picked
+
+
+def format_work_refs(refs: list[str], text: str = "") -> str:
+    """뽑은 작업 번호 목록을 작업 칸·제목용 짧은 글('#293 검토 · #294 · ISSUE-017')로 만든다."""
+    tail = (text or "")[-1200:]
+    parts: list[str] = []
+    for ref in refs:
+        if ref.startswith("#"):
+            num = re.escape(ref[1:])
+            if re.search(rf"(?:PR\s*#?\s*{num}|#{num})\s*검토\b", tail, re.I):
+                parts.append(f"{ref} 검토")
+                continue
+        elif ref.upper().startswith("MR"):
+            m = re.search(r"(\d+)", ref)
+            if m and re.search(rf"MR\s*!?\s*{re.escape(m.group(1))}\s*검토\b", tail, re.I):
+                parts.append(f"{ref} 검토")
+                continue
+        parts.append(ref)
+    return " · ".join(parts)
+
+
+def last_reply_text(chat: dict | None) -> str:
+    """읽은 대화에서 마지막 Claude 답(테스트 등 who 가 비어 있으면 마지막 글)의 텍스트."""
+    msgs = (chat or {}).get("messages") or []
+    for m in reversed(msgs):
+        if isinstance(m, dict) and m.get("who") == "Claude" and str(m.get("text") or "").strip():
+            return str(m.get("text") or "")
+    for m in reversed(msgs):
+        if isinstance(m, dict) and not m.get("who") and str(m.get("text") or "").strip():
+            return str(m.get("text") or "")
+    return ""
+
+
+def work_display_title(chat_title: str, reply_text: str) -> tuple[str, str]:
+    """대화 제목 번호와 최근 답 번호가 다르면 최근 번호 중심으로 바꾼 글과 '처음 일' 원래 제목을 돌려준다."""
+    refs = latest_work_refs(reply_text)
+    if not refs:
+        return chat_title, ""
+    title_keys = {_work_ref_key(r) for r in latest_work_refs(chat_title)}
+    reply_keys = [_work_ref_key(r) for r in refs]
+    if title_keys and all(k in title_keys for k in reply_keys):
+        return chat_title, ""
+    display = format_work_refs(refs, reply_text)
+    return display, (chat_title if chat_title and display != chat_title else "")
 
 
 def extract_task_title(messages: list[dict], prefix: str = "") -> str | None:
@@ -5379,6 +5502,7 @@ class Manager(QMainWindow):
         self._writer_cache: tuple[tuple[int, int] | None, dict | None] | None = None
         self._ui_slow_logged: dict[str, float] = {}
         self._work_row_sigs: dict[int, tuple] = {}
+        self._auto_title_at: dict[str, float] = {}
         self._main_tree_scroll_at: float | None = None
         self._taskbar_grouped: set[int] = set()
         self._conflict_seen: tuple = ()   # 이미 훑은 OneDrive 충돌 사본 (이름, 수정 시각)(ISSUE-065)
@@ -9701,12 +9825,16 @@ class Manager(QMainWindow):
         if other:
             chat_url = other["url"]
             kind_note = " · ".join(x for x in (kind_note, f"👁 보는 중: {other['viewing'][:30]}") if x)
+        reply_text = last_reply_text((reply or {}).get("chat")) if not other else ""
+        display_title, first_title = work_display_title(chat_title, reply_text) if (not other and reply_text) else (chat_title, "")
+        ask_text = extract_ask_sentence(reply_text) if kind == "ask" and status == "내 답 필요" and reply_text else ""
         return {
             "kind": kind, "kind_note": kind_note, "blocked": blocked, "viewing": other["viewing"] if other else "",
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
             "commands": self.card_commands(hwnd, reply) if hwnd and reply else [],
             "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "role": self.worker_role(key), "open": bool(hwnds), "name": name, "worker": worker,
-            "chat_title": chat_title, "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
+            "chat_title": display_title, "first_title": first_title, "ask_text": ask_text,
+            "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
             "recents": [{**r, "current": bool(hwnd) and r["url"] == self.windows[hwnd].get("chat_url")}
                         for r in getattr(self, "recent_chats", {}).get(key, [])[:3]],
             "can_suggest": bool(hwnd and self.windows[hwnd].get("chat_url")) and self.summary_allowed(key, group=group_name),
@@ -9717,7 +9845,7 @@ class Manager(QMainWindow):
             "watch": ({"title": self.cfg["watches"][sid].get("title", ""), "url": self.cfg["watches"][sid].get("url", ""),
                        "note": self.watch_note(key, now_dt)} if isinstance(self.cfg.get("watches", {}).get(sid), dict) else None),
             "menu": self.card_menu(key),
-            "work": self.card_work(sid, chat_title, last, closed),
+            "work": self.card_work(sid, display_title, last, closed),
             "status": status, "last": last, "pause": self.pause_text(key, now_dt) or "",
             "repo": short_repo(line) if line else "", "rec": rec[0],
             "rec_label": REC_LABEL.get(rec[0], ""), "rec_reason": rec[1],
@@ -10432,9 +10560,15 @@ class Manager(QMainWindow):
         if ok:
             self.rename_saved_chat(self.windows.get(hwnd, {}).get("key"), chat_url.get("u"), title)
             if automatic and chat_url.get("u"):
-                self.cfg.setdefault("auto_title_done", {})[chat_url["u"]] = True
+                u = extract_chat_url(chat_url["u"]) or chat_url["u"]
+                ref_sig = " · ".join(latest_work_refs(title))
+                if ref_sig:
+                    self.cfg.setdefault("auto_title_done", {})[u] = ref_sig
+                else:
+                    self.cfg.setdefault("auto_title_done", {}).setdefault(u, True)
             if manual and (chat_url.get("u") or url):
-                self.cfg.setdefault("manual_title_chats", {})[chat_url.get("u") or url] = True
+                u = extract_chat_url(chat_url.get("u") or url) or (chat_url.get("u") or url)
+                self.cfg.setdefault("manual_title_chats", {})[u] = True
             if automatic or manual:
                 self.save()
             self.title_suggestions.pop(hwnd, None)
@@ -10520,8 +10654,10 @@ class Manager(QMainWindow):
         short = short_repo(line) if line else ""
         hwnds = self._tick_hwnds(key)
         title = ""
+        other = None
+        active_hwnd = 0
         if hwnds:
-            h = hwnds[0]
+            h = active_hwnd = hwnds[0]
             other = self.viewing_other(h)   # 옛 대화를 보는 중이면 작업 대화 제목(ISSUE-131)
             wt = self._tick_title(h)
             title = other["title"] if other and other["title"] else (
@@ -10530,16 +10666,32 @@ class Manager(QMainWindow):
         if not title and recents:
             title = str(recents[0].get("title") or "")
         title = " ".join(title.split())
+        display_title, first_title, ask_text = title, "", ""
+        if active_hwnd and not other:
+            reply = self.replies.get(active_hwnd)
+            reply_text = last_reply_text((reply or {}).get("chat"))
+            if reply_text:
+                display_title, first_title = work_display_title(title, reply_text)
+                if (reply or {}).get("status") == "내 답 필요":
+                    ask_text = extract_ask_sentence(reply_text)
         role = self.worker_role(key)
         if role.get("tag"):   # 역할·전문 주제 꼬리표(ISSUE-118)
             name = f"{name} {role['tag']}"
-        text = f"{name} │ {title}" if title else " · ".join(t for t in (name, short) if t)
+        text = f"{name} │ {display_title}" if display_title else " · ".join(t for t in (name, short) if t)
         if arrow:
             text += f" {arrow}"
-        role_tip = (f"\n역할: {role.get('role', '')}" + (f" · 전문: {', '.join(role['topics'])}" if role.get("topics") else "")
-                    if role else "")
-        recent_tip = role_tip + "\n최근 대화:\n" + "\n".join(str(r.get("title") or "") for r in recents if r.get("title")) if recents else ""
-        return text, (line or f"{worker or name} — 일지 없음(아직 저장소 일 안 함)") + recent_tip + rec_tip, "막힘" in line
+        tip_lines = [line or f"{worker or name} — 일지 없음(아직 저장소 일 안 함)"]
+        if ask_text:
+            tip_lines.append(f"물음: {ask_text}")
+        if first_title:
+            tip_lines.append(f"처음 일: {first_title}")
+        if role:
+            tip_lines.append(f"역할: {role.get('role', '')}" + (f" · 전문: {', '.join(role['topics'])}" if role.get("topics") else ""))
+        if recents:
+            tip_lines.append("최근 대화:\n" + "\n".join(str(r.get("title") or "") for r in recents if r.get("title")))
+        if action:
+            tip_lines.append(f"추천: {REC_LABEL[action]} — {why}")
+        return text, "\n".join(tip_lines), "막힘" in line
 
     def ask_worker_name(self, key: str):
         name, ok = QInputDialog.getText(self, "작업자 이름", "이 프로필의 작업자 이름(프로젝트 지침 첫 줄 [ ] 안, 비우면 지움):",
@@ -10764,28 +10916,77 @@ class Manager(QMainWindow):
     def schedule_auto_chat_title(self, hwnd: int, url: str, title: str) -> None:
         if not self.cfg.get("auto_task_title", True) or not url:
             return
-        if url in self.cfg.get("auto_title_done", {}) or url in self.cfg.get("manual_title_chats", {}):
+        norm_url = extract_chat_url(url) or url
+        if norm_url in self.cfg.get("manual_title_chats", {}):
             return
-        self.cfg.setdefault("auto_title_done", {})[url] = True   # 같은 주소는 한 번만 시도
+        refs = latest_work_refs(title)
+        ref_sig = " · ".join(refs)
+        done_map = self.cfg.setdefault("auto_title_done", {})
+        prev_done = done_map.get(norm_url)
+        if isinstance(prev_done, str) and refs:
+            prev_keys = {_work_ref_key(r) for r in latest_work_refs(prev_done)}
+            if prev_keys and all(_work_ref_key(r) in prev_keys for r in refs):
+                return
+        cooldowns = self.__dict__.setdefault("_auto_title_at", {})
+        now = time.time()
+        if norm_url in cooldowns and now - cooldowns[norm_url] < AUTO_TITLE_COOLDOWN:
+            return
+        cooldowns[norm_url] = now
+        done_map[norm_url] = ref_sig or True
         self.save()
-        self.when_idle(hwnd, lambda h=hwnd, t=title: self.rename_chat_from_dashboard(h, t, automatic=True))
+        self.when_idle(hwnd, lambda h=hwnd, t=title, u=norm_url: (
+            extract_chat_url((self.windows.get(h) or {}).get("chat_url") or "") in ("", u)
+            and self.rename_chat_from_dashboard(h, t, automatic=True)))
 
     def maybe_auto_task_title(self, hwnd: int, chat: dict) -> None:
-        """20초 읽기에서 본문 번호를 제목에 붙인다. 실제 이름 변경은 입력이 한동안 없을 때만 한다."""
+        """20초 읽기에서 본문 번호를 제목에 붙인다. 번호가 바뀌면 10분에 한 번까지 다시 붙인다."""
         if not self.cfg.get("auto_task_title", True):
             return
         st = self.windows.get(hwnd) or {}
         url = extract_chat_url(st.get("chat_url") or "")
-        if not url or url in self.cfg.get("auto_title_done", {}) or url in self.cfg.get("manual_title_chats", {}):
+        if not url or url in self.cfg.get("manual_title_chats", {}):
             return
         current = chat_title_from_window(win_title(hwnd)) if is_claude_title(win_title(hwnd)) else ""
-        if re.match(r"^(?:T\d+|MR\s*!?\s*\d+|PR\s*#\s*\d+)\b", current, re.I):
-            self.cfg.setdefault("auto_title_done", {})[url] = True
-            self.save()
+        done_map = self.cfg.setdefault("auto_title_done", {})
+        done_val = done_map.get(url)
+        last_text = last_reply_text(chat)
+        refs = latest_work_refs(last_text)
+        if not refs:
+            if done_val is None:
+                marker = extract_task_title(chat.get("messages") or [])
+                if marker:
+                    if re.match(r"^(?:T\d+|MR\s*!?\s*\d+|PR\s*#?\s*\d+)\b", current, re.I):
+                        done_map[url] = " · ".join(latest_work_refs(current)) or True
+                        self.save()
+                        return
+                    self.schedule_auto_chat_title(hwnd, url, f"{marker} {current}".strip())
             return
-        marker = extract_task_title(chat.get("messages") or [])
-        if marker:
+        reply_keys = [_work_ref_key(r) for r in refs]
+        title_refs = latest_work_refs(current)
+        title_keys = {_work_ref_key(r) for r in title_refs}
+        if done_val is None:
+            if re.match(r"^(?:T\d+|MR\s*!?\s*\d+|PR\s*#?\s*\d+|ISSUE[-\s]*\d+|#\d+)\b", current, re.I):
+                done_map[url] = " · ".join(title_refs) or True
+                self.save()
+                return
+            if all(k[0] in ("T", "MR", "PR") for k in reply_keys) and len(reply_keys) <= 2 and not any(r.startswith("#") for r in refs):
+                marker = extract_task_title(chat.get("messages") or []) or format_work_refs(refs, last_text)
+            else:
+                marker = format_work_refs(refs, last_text)
             self.schedule_auto_chat_title(hwnd, url, f"{marker} {current}".strip())
+            return
+        if done_val is True:
+            if title_keys and all(k in title_keys for k in reply_keys):
+                done_map[url] = " · ".join(title_refs)
+                self.save()
+                return
+        elif isinstance(done_val, str):
+            done_keys = {_work_ref_key(r) for r in latest_work_refs(done_val)}
+            if done_keys and all(k in done_keys for k in reply_keys):
+                return
+        formatted = format_work_refs(refs, last_text)
+        new_title = formatted if title_keys else f"{formatted} {current}".strip()
+        self.schedule_auto_chat_title(hwnd, url, new_title)
 
     def link_todo_chats(self, hwnd: int, key: str, chat_url: str | None) -> None:
         """새 대화로 맡긴 창의 대화 주소가 바뀌면 그 대화를 작업에 묶는다(ISSUE-071)."""

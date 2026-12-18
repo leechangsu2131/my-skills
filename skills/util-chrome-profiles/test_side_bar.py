@@ -644,3 +644,19 @@ def test_sidebar_group_header_menu_open_recent_and_close(qapp, tmp_path, monkeyp
         qapp.processEvents()
 
 
+def test_card_line_ask_text_and_first_title_tooltip():
+    line = card_line({
+        "kind": "ask",
+        "name": "178",
+        "chat_title": "#293 검토 · #294 · ISSUE-017",
+        "first_title": "PR289 검토 · T128 GitHub 레포지토리 충돌 확인",
+        "ask_text": "accounts --refresh 가 의도한 동작인지 알려 주세요",
+        "kind_note": "질문으로 끝남",
+    })
+    assert line["text"] == "❓ 178 · #293 검토 · #294 · ISSUE-017"
+    tip_lines = line["tooltip"].splitlines()
+    assert tip_lines[1] == "물음: accounts --refresh 가 의도한 동작인지 알려 주세요"
+    assert "처음 일: PR289 검토 · T128 GitHub 레포지토리 충돌 확인" in line["tooltip"]
+
+
+

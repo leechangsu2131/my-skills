@@ -4705,15 +4705,48 @@ class _WheelActivityWatch(QObject):
         return False
 
 
+class _PowerRequestsReader(QObject):
+    """관리자 작업 실행·결과 파일 읽기를 뒤 스레드에서 수행한다(ISSUE-133 2단계)."""
+    done = Signal(int, object, object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.busy = False
+
+    def start(self, seq: int) -> None:
+        self.busy = True
+        threading.Thread(
+            target=self._run, args=(seq,), name="power-requests-reader", daemon=True
+        ).start()
+
+    def _run(self, seq: int) -> None:
+        try:
+            req_res = power.run_requests_task()
+            overrides = power.read_requests_override() if req_res[0] is not None else []
+        except Exception as exc:
+            req_res = (None, f"잠을 막는 목록 읽기 오류: {exc}")
+            overrides = []
+        finally:
+            self.busy = False
+        try:
+            self.done.emit(seq, req_res, overrides)
+        except RuntimeError:
+            pass
+
+
 class PowerDialog(QDialog):
-    """PC 전원(절전) 설정 보기·절전 시간 바꾸기 대화 상자(ISSUE-133 1단계)."""
+    """PC 전원(절전) 설정 보기·절전 시간 바꾸기 대화 상자(ISSUE-133 1·2단계)."""
 
     def __init__(self, parent, awake_status_fn=None):
         super().__init__(parent)
         self.setWindowTitle("전원(절전) 관리")
-        self.resize(500, 430)
+        self.resize(520, 540)
         self._awake_status_fn = awake_status_fn
         self._power_data: dict[str, dict[str, int | None]] = {}
+        self._req_seq = 0
+        self._closed = False
+        self._requests_reader = _PowerRequestsReader(self)
+        self._requests_reader.done.connect(self._on_requests_loaded)
 
         layout = QVBoxLayout(self)
 
@@ -4733,12 +4766,29 @@ class PowerDialog(QDialog):
         self.awake_label.setWordWrap(True)
         layout.addWidget(self.awake_label)
 
-        layout.addWidget(QLabel("지금 잠을 막는 것 (powercfg /requests):"))
+        req_hdr = QHBoxLayout()
+        req_hdr.addWidget(QLabel("지금 잠을 막는 것 (powercfg /requests):"))
+        req_hdr.addStretch()
+        self.install_task_btn = QPushButton("관리자 작업 설치…")
+        self.install_task_btn.setToolTip(
+            f"작업 스케줄러에 관리자 작업({power.REQUESTS_TASK_NAME})을 한 번 등록합니다."
+        )
+        self.install_task_btn.clicked.connect(self.install_requests_task)
+        req_hdr.addWidget(self.install_task_btn)
+        layout.addLayout(req_hdr)
+
         self.requests_box = QPlainTextEdit()
         self.requests_box.setReadOnly(True)
-        self.requests_box.setMinimumHeight(80)
-        self.requests_box.setMaximumHeight(120)
+        self.requests_box.setMinimumHeight(75)
+        self.requests_box.setMaximumHeight(115)
         layout.addWidget(self.requests_box)
+
+        layout.addWidget(QLabel("무시 목록 (powercfg /requestsoverride):"))
+        self.override_box = QPlainTextEdit()
+        self.override_box.setReadOnly(True)
+        self.override_box.setMinimumHeight(60)
+        self.override_box.setMaximumHeight(95)
+        layout.addWidget(self.override_box)
 
         change_row = QHBoxLayout()
         change_row.addWidget(QLabel("절전 시간 바꾸기:"))
@@ -4777,11 +4827,40 @@ class PowerDialog(QDialog):
         self._sync_spin_from_table()
         self.power_source.currentIndexChanged.connect(self._sync_spin_from_table)
 
+    def done(self, result: int) -> None:
+        self._closed = True
+        super().done(result)
+
+    def closeEvent(self, event) -> None:
+        self._closed = True
+        super().closeEvent(event)
+
     def _sync_spin_from_table(self):
         ac = bool(self.power_source.currentData())
         val = (self._power_data.get("standby") or {}).get("ac" if ac else "dc")
         if isinstance(val, int):
             self.minutes_spin.setValue(val)
+
+    def _apply_requests_text(self, items: list[str] | None, note: str) -> None:
+        if items is None:
+            self.requests_box.setPlainText(note)
+        elif not items:
+            self.requests_box.setPlainText("없음 (잠을 막는 요청이 없습니다)")
+        else:
+            self.requests_box.setPlainText("\n".join(items))
+
+    def _on_requests_loaded(self, seq: int, req_res, overrides) -> None:
+        if self._closed or seq != self._req_seq:
+            return
+        self.refresh_btn.setEnabled(True)
+        items, note = req_res
+        self._apply_requests_text(items, note)
+        if items is None:
+            self.override_box.setPlainText(note)
+        elif not overrides:
+            self.override_box.setPlainText("없음 (무시 등록된 항목이 없습니다)")
+        else:
+            self.override_box.setPlainText("\n".join(overrides))
 
     def refresh(self):
         self._power_data = power.read_power()
@@ -4795,13 +4874,45 @@ class PowerDialog(QDialog):
         awake_text = self._awake_status_fn() if callable(self._awake_status_fn) else "안 막음"
         self.awake_label.setText(f"매니저가 잠을 막는 중?: {awake_text}")
 
-        items, note = power.read_requests()
-        if items is None:
-            self.requests_box.setPlainText(note)
-        elif not items:
-            self.requests_box.setPlainText("없음 (잠을 막는 요청이 없습니다)")
+        if not power.requests_task_installed():
+            self._req_seq += 1
+            self.install_task_btn.setVisible(True)
+            self.refresh_btn.setEnabled(True)
+            items, note = power.read_requests()
+            self._apply_requests_text(items, note)
+            if items is None:
+                self.override_box.setPlainText(power.ADMIN_REQUIRED_MSG)
+            else:
+                self.override_box.setPlainText("관리자 작업 설치 후 확인할 수 있습니다.")
+            return
+
+        self.install_task_btn.setVisible(False)
+        if self._requests_reader.busy:
+            return
+        self._req_seq += 1
+        self.refresh_btn.setEnabled(False)
+        self.requests_box.setPlainText("관리자 작업으로 읽는 중…")
+        self.override_box.setPlainText("관리자 작업으로 읽는 중…")
+        self._requests_reader.start(self._req_seq)
+
+    def install_requests_task(self):
+        answer = QMessageBox.question(
+            self,
+            "관리자 작업 설치",
+            "잠을 막는 목록과 무시 목록을 읽으려면 작업 스케줄러에\n"
+            f"관리자 권한 작업({power.REQUESTS_TASK_NAME})을 한 번 등록해야 합니다.\n\n"
+            "Windows 가 관리자 허용 창(UAC)을 한 번 띄웁니다.\n"
+            "계속할까요?",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        ok, msg = power.install_requests_task()
+        if ok:
+            self.status_label.setText(msg)
+            self.refresh()
         else:
-            self.requests_box.setPlainText("\n".join(items))
+            self.status_label.setText(msg)
+            QMessageBox.warning(self, "관리자 작업 설치 실패", msg)
 
     def apply_standby(self):
         ac = bool(self.power_source.currentData())

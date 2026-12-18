@@ -240,3 +240,22 @@ def test_board_summary_for_foreman():
     assert [r["id"] for r in s["open"]] == ["T59", "T54"]   # 진행 → 막힘
     assert s["open"][0]["worker"] == "claude-web-163"
     assert cp.Manager.board_summary(fake, "투자")["error"] and cp.Manager.board_summary(fake, "없음") is None
+
+
+def test_board_task_history_collects_groups_and_errors():
+    """ISSUE-119 1단계: task_boards·묶은 대화에서 그룹별 task_history 를 만든다."""
+    fake = SimpleNamespace(
+        task_boards={"홈페이지": {**board(), "merges": [], "worklog": []}, "투자": {"error": "구글 문서 읽기 실패"}},
+        chat_items={"https://claude.ai/chat/aaa": {"keys": ["T53"], "name": "166", "group": "홈페이지"}},
+    )
+    groups = [
+        {"name": "홈페이지", "cards": [{"key": "Profile 163", "name": "163", "worker": "claude-web-163",
+                                    "open": True, "hwnd": 21, "tasks": [], "chat_title": ""}]},
+        {"name": "투자", "cards": []},
+    ]
+    res = cp.Manager.board_task_history(fake, groups, {"x": {"group": "홈페이지", "text": "T54 확인", "sid": "acct:170"}})
+    assert [g["group"] for g in res] == ["홈페이지", "투자"]
+    assert res[1]["error"] == "구글 문서 읽기 실패" and res[1]["rows"] == []
+    by_id = {r["id"]: r for r in res[0]["rows"]}
+    assert by_id["T59"]["hwnd"] == 21 and by_id["T59"]["open"] is True
+    assert "166" in by_id["T53"]["trail"] and "170" in by_id["T54"]["trail"]

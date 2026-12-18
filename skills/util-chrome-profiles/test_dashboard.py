@@ -233,3 +233,31 @@ def test_reply_and_new_chat_pass_only_existing_absolute_files(server, tmp_path):
     assert len(server.actions.get_nowait()["files"]) == 10
     assert post({"action": "new_chat", "key": "P", "hwnd": 7, "text": "맡아 주세요", "files": "C:/a.pdf"}) == 200
     assert "files" not in server.actions.get_nowait()
+
+
+def test_task_history_in_page_and_state(server):
+    """ISSUE-119 1단계: 현황판 HTML 과 /api/state 에 task_history 가 들어간다."""
+    sample = [{
+        "group": "깃허브",
+        "error": "",
+        "days": 5,
+        "older_done": 3,
+        "rows": [{
+            "id": "T130",
+            "title": "후속 일 🔒T129",
+            "status": "열림",
+            "done": False,
+            "worker": "",
+            "trail": ["claude-web-176"],
+            "merge": None,
+            "last_news": "2026-12-18 10:00 T130 시작",
+            "locked_by": ["T129"],
+        }],
+    }]
+    server.set_state({"updated": "10:00:00", "groups": [], "todo": [], "task_history": sample})
+    status, page = _request(server, "GET", f"/?t={server.token}")
+    html = page.decode("utf-8")
+    assert status == 200 and 'id="taskhistory"' in html and "function taskHistory(" in html
+    assert "jumpHistoryRow" in html and "끝난 일 " in html
+    status, body = _request(server, "GET", f"/api/state?t={server.token}")
+    assert status == 200 and json.loads(body)["task_history"] == sample

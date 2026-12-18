@@ -44,6 +44,7 @@ import diagnostic_log as diag_log  # noqa: E402
 import code_update  # noqa: E402
 import code_run  # noqa: E402
 import window_slots  # noqa: E402
+import power  # noqa: E402
 
 CODE_AT_START = code_update.code_stamps()   # 켤 때 읽어 들인 코드의 시각 — 뒤에 바뀌면 '새 판 있음'(ISSUE-075)
 
@@ -4662,6 +4663,125 @@ def guard_wheel(*widgets) -> None:
     for w in widgets:
         w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)   # 휠로는 초점을 안 받게
         w.installEventFilter(guard)
+
+
+class PowerDialog(QDialog):
+    """PC 전원(절전) 설정 보기·절전 시간 바꾸기 대화 상자(ISSUE-133 1단계)."""
+
+    def __init__(self, parent, awake_status_fn=None):
+        super().__init__(parent)
+        self.setWindowTitle("전원(절전) 관리")
+        self.resize(500, 430)
+        self._awake_status_fn = awake_status_fn
+        self._power_data: dict[str, dict[str, int | None]] = {}
+
+        layout = QVBoxLayout(self)
+
+        self.table = QTableWidget(len(power.POWER_SETTINGS), 2, self)
+        self.table.setHorizontalHeaderLabels(["전원 연결 (AC)", "배터리 (DC)"])
+        self.table.setVerticalHeaderLabels([label for _k, _s, _st, label in power.POWER_SETTINGS])
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.table.verticalHeader().setDefaultSectionSize(28)
+        self.table.setMinimumHeight(118)
+        self.table.setMaximumHeight(140)
+        layout.addWidget(self.table)
+
+        self.awake_label = QLabel()
+        self.awake_label.setWordWrap(True)
+        layout.addWidget(self.awake_label)
+
+        layout.addWidget(QLabel("지금 잠을 막는 것 (powercfg /requests):"))
+        self.requests_box = QPlainTextEdit()
+        self.requests_box.setReadOnly(True)
+        self.requests_box.setMinimumHeight(80)
+        self.requests_box.setMaximumHeight(120)
+        layout.addWidget(self.requests_box)
+
+        change_row = QHBoxLayout()
+        change_row.addWidget(QLabel("절전 시간 바꾸기:"))
+        self.power_source = QComboBox()
+        self.power_source.addItem("전원 연결 (AC)", True)
+        self.power_source.addItem("배터리 (DC)", False)
+        change_row.addWidget(self.power_source)
+        self.minutes_spin = QSpinBox()
+        self.minutes_spin.setRange(0, 9999)
+        self.minutes_spin.setSuffix(" 분")
+        self.minutes_spin.setToolTip("0분 = 절전 안 함")
+        change_row.addWidget(self.minutes_spin)
+        change_row.addWidget(QLabel("(0=안 함)"))
+        self.change_btn = QPushButton("바꾸기")
+        self.change_btn.clicked.connect(self.apply_standby)
+        change_row.addWidget(self.change_btn)
+        layout.addLayout(change_row)
+        guard_wheel(self.power_source, self.minutes_spin)
+
+        self.status_label = QLabel()
+        self.status_label.setStyleSheet("color: gray")
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+
+        bottom = QHBoxLayout()
+        self.refresh_btn = QPushButton("새로고침")
+        self.refresh_btn.clicked.connect(self.refresh)
+        close_btn = QPushButton("닫기")
+        close_btn.clicked.connect(self.accept)
+        bottom.addWidget(self.refresh_btn)
+        bottom.addStretch()
+        bottom.addWidget(close_btn)
+        layout.addLayout(bottom)
+
+        self.refresh()
+        self._sync_spin_from_table()
+        self.power_source.currentIndexChanged.connect(self._sync_spin_from_table)
+
+    def _sync_spin_from_table(self):
+        ac = bool(self.power_source.currentData())
+        val = (self._power_data.get("standby") or {}).get("ac" if ac else "dc")
+        if isinstance(val, int):
+            self.minutes_spin.setValue(val)
+
+    def refresh(self):
+        self._power_data = power.read_power()
+        for row, (key, _sub, _setting, _label) in enumerate(power.POWER_SETTINGS):
+            vals = self._power_data.get(key) or {}
+            for col, kind in enumerate(("ac", "dc")):
+                item = QTableWidgetItem(power.format_minutes(vals.get(kind)))
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.table.setItem(row, col, item)
+
+        awake_text = self._awake_status_fn() if callable(self._awake_status_fn) else "안 막음"
+        self.awake_label.setText(f"매니저가 잠을 막는 중?: {awake_text}")
+
+        items, note = power.read_requests()
+        if items is None:
+            self.requests_box.setPlainText(note)
+        elif not items:
+            self.requests_box.setPlainText("없음 (잠을 막는 요청이 없습니다)")
+        else:
+            self.requests_box.setPlainText("\n".join(items))
+
+    def apply_standby(self):
+        ac = bool(self.power_source.currentData())
+        minutes = int(self.minutes_spin.value())
+        target_name = "전원 연결(AC)" if ac else "배터리(DC)"
+        value_text = power.format_minutes(minutes)
+        answer = QMessageBox.question(
+            self,
+            "절전 시간 바꾸기",
+            f"절전(대기) 시간을 바꿀까요?\n\n대상: {target_name}\n새 시간: {value_text}",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if power.set_standby(minutes, ac=ac):
+            self.refresh()
+            self._sync_spin_from_table()
+            self.status_label.setText(f"바꿈: {target_name} 절전 → {value_text}")
+        else:
+            reason = power.last_error() or "powercfg 실행에 실패했습니다(권한 또는 설정 확인 필요)."
+            QMessageBox.warning(self, "절전 시간 바꾸기 실패", f"절전 시간을 바꾸지 못했습니다.\n\n이유: {reason}")
 
 
 CODEX_COL = QUOTA_SERVICES["codex"][1]
@@ -11896,8 +12016,30 @@ class Manager(QMainWindow):
         sub.addAction("메모 계정 추가… (크롬 프로필 없는 ChatGPT 등)", self.add_memo_account)
         sub.addAction("🐢 이 PC 창 수 제한 (램·CPU 아끼기)…", self.set_pc_limits)
         sub.addAction("진단 로그 폴더 열기", self.open_diagnostic_folder)
+        menu.addAction("💤 전원(절전) 관리…", self.manage_power)
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if button else QCursor.pos())
+
+    def power_awake_status(self, now_dt: datetime | None = None) -> str:
+        """매니저가 지금 keep_system_awake 로 PC 잠을 막고 있는지와 그 까닭."""
+        if not getattr(self, "_awake", False):
+            return "안 막음"
+        now_dt = now_dt or datetime.now()
+        s = self.spent_schedule(now_dt)
+        if s:
+            try:
+                target = datetime.fromisoformat(f"{s['date']}T{s['time']}")
+                rem = int((target - now_dt).total_seconds() // 60)
+                if rem > 0:
+                    return f"막는 중 (시각 예약 {s['time']}, {rem}분 남음)"
+                return f"막는 중 (시각 예약 {s['time']}, 실행 대기 중)"
+            except ValueError:
+                pass
+        return "막는 중 (시각 예약 대기)"
+
+    def manage_power(self, *_):
+        dlg = PowerDialog(self, awake_status_fn=self.power_awake_status)
+        dlg.exec()
 
     def open_diagnostic_folder(self):
         folder = diag_log.log_path().parent

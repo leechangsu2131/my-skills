@@ -9,6 +9,21 @@
 
 ## 🔵 진행 중
 
+### ISSUE-139: 메인 화면 — 창 수 칸이 안 보임·오른쪽 패널을 왼쪽으로 못 끎·메인 트리 스크롤 렉 (2026-12-18, 선생님 "크롬프로필 창 수가 표시가 안 되며, 작업 쪽 열이 있는 창이 왼쪽으로 더 가지질 않으며, 메인 쪽에서 스크롤할 때도 버벅인다.")
+- **상태**: 🟡 코드·시험 끝 — 매니저 실제 확인 대기
+- **원인(잰 수치)**:
+  1. **창 수 칸**: `Tree` 1열('창') 기본 폭이 `34px` 이고 최소 폭 하한이 없어 숫자·헤더가 잘렸으며, `sync_windows` 가 프로필 행만 갱신하고 그룹(미분류·기타 브라우저 창 포함) 합계를 적지 않았음. `rebuild_tree` 뒤 `sync_windows` 가 변화 없음이면 1열이 비는 구멍도 있었음.
+  2. **오른쪽 패널 폭**: 왼쪽 아래 설정 격자(`checks`, `1644px`)·설정 줄(`settings`, `726px`)·도움말(`help_text`, `864px`)·위 단추 두 줄(`buttons`, `546px`) 때문에 `left.minimumSizeHint().width()` 가 **1662px** 로 커서 가운데 나눔 막대를 왼쪽으로 끌 수 없었음.
+  3. **메인 트리 스크롤 렉**: 큰 견본(프로필 40개·창 30개·그룹 6개) `cProfile` 기준 `monitor()` 1회 **20.57ms** (`refresh_work` 14.66ms, `update_pause_summary`→`paused_windows`→`sort_key` 5.06ms — `profile_items()` 1,550회·`QTreeWidgetItem.data()` 140,900회, 매초 모든 줄 `setText`/`setIcon`/`setToolTip`·`tray.setToolTip` 호출 + `ProfileNameDelegate._has_any_tag()` 셀 그리기마다 전체 트리 순회 + `CAPTURE_BUDGET = 0.15` 로 미리보기 탭이 꺼져 있어도 최대 150ms 캡처 + `attach_taskbar_group` 매초 COM 속성 설정). `sync_config_from_disk()` 는 5초마다 `check_writer()` 가 `config.json` SHA-1 을 매번 다시 읽음(**3.42ms**).
+- **한 일**:
+  - ① **창 수 칸**: `WINDOW_COL_MIN_WIDTH = 44` · `WINDOW_COL_DEFAULT_WIDTH = 48` 로 키우고, 5열 구성이 바뀌지 않아 `tree_columns.version = 2` 는 그대로 두어 사용자의 다른 열 순서·너비를 유지한 채 `restore_tree_columns()` 와 열 너비 조정 시 1열 최소 폭만 강제. `update_window_counts()` 로 창 목록 변경·그룹 이동·삭제·트리 재구축 때만 프로필과 그룹(미분류·기타 브라우저 창 포함)의 열린 창 합계를 갱신(0 이면 빈칸, 메모 계정은 `-` 유지, 변화 없으면 `setText` 미호출).
+  - ② **왼쪽 패널 폭**: 위 단추 두 줄은 `_FlowLayout` 으로 좁을 때만 줄바꿈하고, `settings`+`checks` 는 가로 스크롤만 쓰는 `_HScrollArea`(원래 격자 모양·세로 높이를 그대로 유지해 화면 변화 최소)로 감싸며, `help_text` 에 `setWordWrap(True)` 를 켜 `left.minimumSizeHint().width()` 를 **1662px → 174px** 로 축소(약 400px 까지 줄이기 가능). 나눔 막대 위치는 `QSettings("MySkills", "ChromeProfilesManager")` `splitter_sizes` 로 저장·복원.
+  - ③ **UI 멈춤 계측 및 최적화**: `Manager.timed(name, fn)` 으로 주요 타이머·작업자 완료 콜백(`monitor`·`config_sync`·`task_tab`·`scan_start`·`watch`·`spent_schedule`·`board_done` 등)을 감싸 **80ms** 초과 시 `automation_log("UI 멈춤", [f"{name} {ms:.1f}ms"])`(같은 이름은 1분 1회). `refresh_work` 에 틱 단위 창/제목 캐시(`_tick_cache`)와 행 서명(`_work_row_sigs`) 비교를 넣어 변화 없는 줄의 Qt 갱신을 건너뛰고, `Tree.has_any_tag()` 캐시, `paused_windows`/`reorder_thumbs` 의 `profile_order` 1회 계산, `attach_taskbar_group` 신규 창만 적용, 미리보기 탭 비활성 시 `capture_some` 은 감시 창만(`CAPTURE_BUDGET = 0.04`), `tray.setToolTip`·버튼·미리보기 줄 변경 시만 갱신, 메인 트리 휠 1.5초 유예(`_main_tree_scroll_at`), `sync_config_from_disk`·`check_writer` 는 `config.json`/`writer.json` 수정 시각(`mtime_ns`)·크기가 같으면 읽기·해시 생략.
+- **전후 수치(큰 견본 40프로필·30창·6그룹)**: `monitor()` `cProfile` **20.57ms → 7.80ms**(실측 wall-clock **2.54ms**), `sync_config_from_disk()` **3.42ms → 0.55ms**, `left.minimumSizeHint().width()` **1662px → 174px**.
+- **시험**: `test_chrome_profiles_ui.py` 신규 4건 + 기존 UI 시험 통과.
+- → 노하우: `KNOWHOW.md` §5 줄에 합침
+- **관련 파일**: `chrome_profiles.py`(`_FlowLayout`·`_HScrollArea`·`Tree.has_any_tag`·`timed`·`update_window_counts`·`restore_tree_columns`·`refresh_work`·`monitor`·`sync_config_from_disk`·`check_writer`), `test_chrome_profiles_ui.py`
+
 ### ISSUE-138: '작업' 탭에서 완료로 적기 — 저장소 작업표 그 줄만 바꿔 main 에 (2026-12-18, 선생님 "응 완료로 적기도")
 - **상태**: 🟡 코드·시험 끝 — 매니저 실제 확인 대기
 - **한 일**:

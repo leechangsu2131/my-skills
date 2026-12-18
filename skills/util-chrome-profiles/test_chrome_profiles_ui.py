@@ -4031,3 +4031,200 @@ def test_move_group_order_updates_tree_config_dashboard_and_menu(qapp, tmp_path,
         assert [g["name"] for g in pending["ours"]["groups"]] == ["미분류", "홈페이지", "깃허브"]
     finally:
         mgr.close()
+
+
+def test_window_count_column_min_width_and_group_totals(qapp, tmp_path, monkeypatch):
+    # 옛 저장 폭(예: 12 또는 34)이 최소 폭보다 작아도 version=2 열 순서를 유지한 채 최소 폭 이상으로 늘린다.
+    (tmp_path / "config.json").write_text(json.dumps({
+        "id_version": 2,
+        "groups": [
+            {"name": "업무", "profiles": ["acct:a@example.com", "acct:b@example.com"]},
+            {"name": "미분류", "profiles": ["acct:c@example.com"]},
+        ],
+        "tree_columns": {"version": 2, "order": [0, 1, 2, 4, 3], "widths": [240, 18, 280, 150, 105]},
+    }, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(cp.Manager, "attach_taskbar_group", lambda self, hwnd: None)
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr.tree.columnWidth(cp.WINDOW_COL) >= cp.WINDOW_COL_MIN_WIDTH
+        header = mgr.tree.header()
+        assert [header.logicalIndex(v) for v in range(header.count())] == [0, 1, 2, 4, 3]
+        assert mgr.tree.columnWidth(3) == 150
+
+        # 사용자가 더 좁게 줄이려 해도 최소 폭 아래로 내려가지 않는다
+        mgr.tree.setColumnWidth(cp.WINDOW_COL, 16)
+        assert mgr.tree.columnWidth(cp.WINDOW_COL) >= cp.WINDOW_COL_MIN_WIDTH
+
+        # 열린 창이 Profile 1(2개), Profile 2(0개), Profile 3(1개), 기타 창(2개)일 때 그룹 합계까지 표시
+        aumids = cp.aumid_table(mgr.profile_info)
+        rev_aumid = {v: k for k, v in aumids.items()}
+        fake_map = {101: rev_aumid["Profile 1"], 102: rev_aumid["Profile 1"], 103: rev_aumid["Profile 3"],
+                    201: "Other.App.One", 202: "Other.App.One"}
+        monkeypatch.setattr(cp, "chrome_windows", lambda: list(fake_map))
+        monkeypatch.setattr(cp, "window_aumid", lambda h: fake_map.get(h))
+        monkeypatch.setattr(cp.win32gui, "GetWindowText", lambda _h: "Claude")
+        monkeypatch.setattr(cp.win32gui, "IsIconic", lambda _h: False)
+
+        assert mgr.sync_windows(time.time()) is True
+        work_grp = mgr.group_item("업무")
+        ungrouped = mgr.group_item(cp.UNGROUPED)
+        assert work_grp.text(cp.WINDOW_COL) == "2"
+        assert ungrouped.text(cp.WINDOW_COL) == "1"
+        assert mgr.other_group is not None and mgr.other_group.text(cp.WINDOW_COL) == "2"
+
+        # 메모 계정은 '-' 를 유지하고 그룹 합계는 0이면 빈칸
+        mgr.cfg["memo_accounts"]["memo:1"] = "memo@example.com"
+        mgr.group_item("메모그룹").addChild(mgr.profile_item("memo:1"))
+        mgr.update_window_counts()
+        memo_grp = mgr.group_item("메모그룹")
+        assert memo_grp.child(0).text(cp.WINDOW_COL) == "-"
+        assert memo_grp.text(cp.WINDOW_COL) == ""
+
+        # 창 목록이 바뀌지 않았으면 col 1 setText 를 다시 부르지 않는다
+        calls = []
+        orig_set_text = cp.QTreeWidgetItem.setText
+        monkeypatch.setattr(cp.QTreeWidgetItem, "setText",
+                            lambda it, col, txt: (calls.append((col, txt)) if col == cp.WINDOW_COL else None, orig_set_text(it, col, txt))[1])
+        assert mgr.sync_windows(time.time()) is False
+        assert calls == []
+    finally:
+        mgr.close()
+
+
+def test_left_panel_min_width_and_splitter_persists(qapp, tmp_path, monkeypatch):
+    settings = QSettings("MySkills", "ChromeProfilesManager")
+    prev_sizes = settings.value("splitter_sizes")
+    settings.remove("splitter_sizes")
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr.left_panel.minimumSizeHint().width() <= 500
+        assert mgr.left_panel.minimumSizeHint().width() <= 400
+        mgr.resize(1200, 720)
+        mgr.show()
+        qapp.processEvents()
+        mgr.splitter.setSizes([400, 800])
+        qapp.processEvents()
+        assert mgr.splitter.sizes()[0] <= 410
+        mgr._save_splitter_sizes()
+    finally:
+        mgr.close()
+
+    mgr2 = _make_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr2.splitter.sizes()[0] <= 410
+    finally:
+        mgr2.close()
+        if prev_sizes is None:
+            settings.remove("splitter_sizes")
+        else:
+            settings.setValue("splitter_sizes", prev_sizes)
+
+
+def test_timed_logs_slow_callbacks_with_cooldown(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        logs = []
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
+        perf_vals = iter([10.0, 10.095, 20.0, 20.110, 30.0, 30.120, 40.0, 40.100, 50.0, 50.020])
+        mono_vals = iter([100.0, 120.0, 125.0, 170.0])
+        monkeypatch.setattr(cp.time, "perf_counter", lambda: next(perf_vals, 60.0))
+        monkeypatch.setattr(cp.time, "monotonic", lambda: next(mono_vals, 200.0))
+
+        assert mgr.timed("monitor", lambda: "ok") == "ok"
+        mgr.timed("monitor", lambda: None)      # 20초 뒤(1분 안) 같은 이름 → 건너뜀
+        mgr.timed("config_sync", lambda: None)  # 다른 이름은 기록
+        mgr.timed("monitor", lambda: None)      # 70초 뒤(1분 지남) → 다시 기록
+        mgr.timed("monitor", lambda: None)      # 20ms (< 80ms) → 기록 안 함
+
+        assert len(logs) == 3
+        assert logs[0][0] == "UI 멈춤" and logs[0][1][0].startswith("monitor 95.")
+        assert logs[1][1][0].startswith("config_sync 120.")
+        assert logs[2][1][0].startswith("monitor 100.")
+    finally:
+        mgr.close()
+
+
+def test_monitor_skips_tree_settext_when_unchanged_and_wheel_guard(qapp, tmp_path, monkeypatch):
+    browser = cp.BROWSERS[0]
+    profiles = {}
+    groups_cfg = []
+    chat_history = {}
+    last_chat_urls = {}
+    worker_names = {}
+    p_idx = 0
+    for gi in range(6):
+        sids = []
+        for _ in range(7 if gi < 4 else 6):
+            p_idx += 1
+            key = f"Profile {p_idx}"
+            sid = f"acct:user{p_idx}@example.com"
+            profiles[key] = {"name": f"{160 + p_idx} ({sid[5:]})", "folder": key, "browser": browser, "sid": sid, "own_sid": sid, "exe": "chrome.exe"}
+            sids.append(sid)
+            url = f"https://claude.ai/chat/chat-{p_idx}"
+            last_chat_urls[sid] = url
+            chat_history[sid] = {url: {"title": f"T{p_idx} 대화", "project": "proj", "status": "대기"}}
+            worker_names[sid] = f"w{p_idx}"
+        groups_cfg.append({"name": f"그룹{gi + 1}", "profiles": sids})
+    (tmp_path / "config.json").write_text(json.dumps({
+        "id_version": 2, "groups": groups_cfg, "chat_history": chat_history,
+        "last_chat_urls": last_chat_urls, "worker_names": worker_names,
+    }, ensure_ascii=False), encoding="utf-8")
+
+    fake_hwnds = list(range(1001, 1031))
+    aumids = cp.aumid_table(profiles)
+    rev_aumid = {v: k for k, v in aumids.items()}
+    monkeypatch.setattr(cp.Manager, "attach_taskbar_group", lambda self, hwnd: None)
+
+    mgr = _make_manager(tmp_path, monkeypatch, profiles=lambda _b, _e: profiles)
+    try:
+        monkeypatch.setattr(cp, "chrome_windows", lambda: fake_hwnds)
+        monkeypatch.setattr(cp, "window_aumid", lambda h: rev_aumid.get(f"Profile {h - 1000}", ""))
+        monkeypatch.setattr(cp, "win_title", lambda h: f"T{h - 1000} 대화 - Claude")
+        monkeypatch.setattr(cp.win32gui, "GetWindowText", lambda h: f"T{h - 1000} 대화 - Claude")
+        monkeypatch.setattr(cp.win32gui, "IsIconic", lambda _h: False)
+        monkeypatch.setattr(cp, "capture_bits", lambda _h: None)
+        monkeypatch.setattr(cp, "foreground_root_window", lambda: 0)
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: 100.0)
+        monkeypatch.setattr(cp, "restore_bubbles", lambda: {})
+        mgr.last_render_check = time.time()
+        mgr._state_log_at = time.time()
+        mgr.sync_windows(time.time())
+        for h in fake_hwnds:
+            mgr.windows[h]["chat_url"] = f"https://claude.ai/chat/chat-{h - 1000}"
+            mgr.replies[h] = {"status": "대기", "chat": {"messages": [{"who": "Claude", "text": "완료"}]}, "seen": time.time()}
+
+        mgr.monitor()  # 첫 1회 정착
+
+        set_calls = []
+        orig_set_text = cp.QTreeWidgetItem.setText
+        monkeypatch.setattr(cp.QTreeWidgetItem, "setText",
+                            lambda it, col, txt: (set_calls.append((col, txt)), orig_set_text(it, col, txt))[1])
+        t0 = time.perf_counter()
+        for _ in range(10):
+            mgr.monitor()
+        avg_ms = (time.perf_counter() - t0) / 10 * 1000.0
+        assert set_calls == []
+        assert avg_ms < 10.0
+
+        # 메인 트리 휠 직후 1.5초 안에는 refresh_work 를 건너뛴다
+        refreshed = []
+        monkeypatch.setattr(mgr, "refresh_work", lambda now: refreshed.append(now))
+        wheel_ev = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, -120),
+                               Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                               Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(mgr.tree.viewport(), wheel_ev)
+        mgr.monitor()
+        assert refreshed == []
+        mgr._main_tree_scroll_at -= 2.0
+        mgr.monitor()
+        assert len(refreshed) == 1
+
+        # config 파일 수정 시각·크기가 같으면 5초 점검에서 파일을 다시 읽지 않는다
+        mgr.sync_config_from_disk()
+        reads = []
+        monkeypatch.setattr(cp.config_merge, "read_json", lambda p: reads.append(p) or {})
+        mgr.sync_config_from_disk()
+        assert reads == []
+    finally:
+        mgr.close()
+

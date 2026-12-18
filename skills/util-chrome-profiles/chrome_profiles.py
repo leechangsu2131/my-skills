@@ -2925,24 +2925,21 @@ class DarkModeWorker(QObject):
             self.done.emit(results)
 
 
-def write_startup_preferences(pref_path: Path, urls: list[str]) -> bool:
-    """닫혀 있는 프로필의 Preferences 에 '특정 페이지 열기'(restore_on_startup=4) 를 기록한다."""
-    if not pref_path.is_file() or not urls:
-        return False
-    try:
-        data = json.loads(pref_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    if not isinstance(data, dict):
-        return False
-    session = data.setdefault("session", {})
-    if not isinstance(session, dict):
-        session = {}
-        data["session"] = session
-    session["restore_on_startup"] = 4
-    session["startup_urls"] = list(urls)
-    write_json_atomic(pref_path, data)
-    return True
+NEW_PROFILE = Path(__file__).with_name("new_profile.py")
+
+
+def startup_pending(infos: dict, url: str) -> list[str]:
+    """시작 페이지에 url 이 없는 Chrome 프로필 폴더. 값은 Secure Preferences(보호된 설정)라 파일을 고쳐도
+    Chrome 이 되돌린다 — 넣기는 new_profile.py --folder 가 설정 화면에서 한다(ISSUE-135)."""
+    import new_profile
+    out = []
+    for key, info in infos.items():
+        if key.startswith("edge:") or not info.get("folder"):
+            continue
+        have = new_profile.startup_urls(info["folder"], info["browser"]["user_data"])
+        if have is None or url not in have:
+            out.append(info["folder"])
+    return out
 
 
 def calc_quota_resume(service: str, now_dt: datetime | None = None) -> datetime:
@@ -3998,25 +3995,21 @@ class AccountChatListsDialog(QDialog):
 
 
 class StartupSettingsDialog(QDialog):
-    """chrome://settings/onStartup 시작 페이지 및 프로필 테마·배경 설정 도우미."""
+    """Chrome 시작 페이지(설정 '시작 시 설정 → 특정 페이지 열기')를 여러 프로필에 넣기(ISSUE-019·135)."""
 
-    def __init__(self, parent, scope: str):
+    def __init__(self, parent, scope: str, pending: int):
         super().__init__(parent)
-        self.setWindowTitle("시작 페이지(onStartup)·테마 일괄 설정")
-        self.resize(520, 250)
+        self.setWindowTitle("시작 페이지 일괄 설정")
+        self.resize(520, 200)
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(f"대상: {scope}"))
-        layout.addWidget(QLabel("시작 페이지로 설정할 주소(여러 개면 쉼표로 구분):"))
-        self.urls = QLineEdit("https://claude.ai")
+        layout.addWidget(QLabel("시작 페이지 주소(여러 개면 쉼표로 구분):"))
+        self.urls = QLineEdit("https://claude.ai/new")
         layout.addWidget(self.urls)
-        self.open_startup_tab = QCheckBox("열린 창에 chrome://settings/onStartup 열기 (주소를 클립보드에 복사해 둠)")
-        self.open_startup_tab.setChecked(True)
-        self.open_theme_tab = QCheckBox("프로필 테마·배경 설정(chrome://settings/manageProfile) 도 함께 열기")
-        self.write_closed_prefs = QCheckBox("닫혀 있는 프로필은 Preferences 파일에 시작 페이지 바로 저장")
-        self.write_closed_prefs.setChecked(True)
-        layout.addWidget(self.open_startup_tab)
-        layout.addWidget(self.open_theme_tab)
-        layout.addWidget(self.write_closed_prefs)
+        note = QLabel(f"아직 이 주소가 없는 Chrome 프로필 {pending}개에 넣습니다. 프로필마다 창을 하나 열어 설정 화면에서 "
+                      "넣고 그 창만 닫습니다(하나에 10초쯤). 창이 앞으로 오고 마우스가 잠깐 움직이니 PC 를 안 쓸 때 누르세요.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
         buttons = QHBoxLayout()
         ok_btn = QPushButton("실행")
         ok_btn.clicked.connect(self.accept)
@@ -11769,7 +11762,7 @@ class Manager(QMainWindow):
         act_typing.setCheckable(True)
         act_typing.setChecked(self.continue_by_typing_box.isChecked())
         act_typing.toggled.connect(self.continue_by_typing_box.setChecked)
-        sub.addAction("시작 페이지(onStartup)·테마 일괄 설정…", self.open_startup_settings)
+        sub.addAction("시작 페이지 일괄 설정(claude.ai)…", self.open_startup_settings)
         sub.addAction("🌙 모든 Chrome 프로필 어둡게 (고른 프로필이 있으면 그것만)…", self.make_profiles_dark)
         sub.addAction("메모 계정 추가… (크롬 프로필 없는 ChatGPT 등)", self.add_memo_account)
         sub.addAction("🐢 이 PC 창 수 제한 (램·CPU 아끼기)…", self.set_pc_limits)
@@ -12185,48 +12178,45 @@ class Manager(QMainWindow):
         self.click_box.setText(self._click_box_label(self.cfg["auto_click_names"]))
         self.save()
 
+    def startup_scope(self) -> list[str]:
+        """고른 프로필, 없으면 Claude 작업 계정(claude_sids)만 — 미배정(메모·Codex)·제외·엣지는 빼고."""
+        keys = self.selected_profiles()
+        if not keys:
+            sids = set(self.cfg.get("claude_sids", []))
+            keys = [k for k in self.profile_info if self.sid(k) in sids
+                    and not self.is_claude_excluded(k) and not self.is_memo(k)]
+        return [k for k in keys if k in self.profile_info and not k.startswith("edge:")]
+
     def open_startup_settings(self, *_):
-        selected_keys = self.selected_profiles()
-        scope_keys = selected_keys or [k for k in self.profile_info]
-        windows, scope = self.target_windows(None)
-        dlg = StartupSettingsDialog(self, f"{scope} / 선택 프로필 {len(scope_keys)}개")
+        title = "시작 페이지 설정"
+        keys = self.startup_scope()
+        infos = {k: self.profile_info[k] for k in keys}
+        dlg = StartupSettingsDialog(self, f"{'고른' if self.selected_profiles() else 'Claude 작업'} 프로필 {len(keys)}개",
+                                    len(startup_pending(infos, "https://claude.ai/new")))
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        urls = [u.strip() for u in dlg.urls.text().split(",") if u.strip()]
+        urls = ",".join(u.strip() for u in dlg.urls.text().split(",") if u.strip())
         if not urls:
-            QMessageBox.information(self, "시작 페이지 설정", "시작 페이지 주소를 입력해 주세요.")
+            QMessageBox.information(self, title, "시작 페이지 주소를 입력해 주세요.")
             return
-        open_keys = {st["key"] for st in self.windows.values()}
-        saved_closed = skipped_open = 0
-        if dlg.write_closed_prefs.isChecked():
-            for key in scope_keys:
-                info = self.profile_info.get(key)
-                if not info:
-                    continue
-                if key in open_keys:
-                    skipped_open += 1
-                    continue
-                pref_path = info["browser"]["user_data"] / info["folder"] / "Preferences"
-                if write_startup_preferences(pref_path, urls):
-                    saved_closed += 1
-        opened_tabs = 0
-        if windows and (dlg.open_startup_tab.isChecked() or dlg.open_theme_tab.isChecked()):
-            set_clipboard(urls[0])
-            for hwnd in windows:
-                if dlg.open_startup_tab.isChecked():
-                    open_url_in_window(hwnd, "chrome://settings/onStartup", new_tab=True)
-                    opened_tabs += 1
-                if dlg.open_theme_tab.isChecked():
-                    open_url_in_window(hwnd, "chrome://settings/manageProfile", new_tab=True)
-                    opened_tabs += 1
-        notes = []
-        if saved_closed:
-            notes.append(f"닫힌 프로필 {saved_closed}개 Preferences 저장 완료")
-        if skipped_open:
-            notes.append(f"열린 프로필 {skipped_open}개는 파일 저장 건너뜀")
-        if opened_tabs:
-            notes.append(f"열린 창에 설정 탭 {opened_tabs}개 열기 (주소 '{urls[0]}' 클립보드 복사됨)")
-        QMessageBox.information(self, "시작 페이지·테마 설정", "\n".join(notes) or "변경한 항목이 없습니다.")
+        folders = sorted({f for u in urls.split(",") for f in startup_pending(infos, u)})
+        if not folders:
+            QMessageBox.information(self, title, "모두 이미 그 주소가 시작 페이지에 있습니다.")
+            return
+        args = [str(Path(sys.executable).with_name("python.exe") if Path(sys.executable).name.lower() == "pythonw.exe"
+                    else sys.executable), str(NEW_PROFILE), "--startup-url", urls]
+        for f in folders:
+            args += ["--folder", f]
+        log = data_dir(SKILL) / "startup_pages.log"
+        try:
+            with open(log, "w", encoding="utf-8") as fh:
+                subprocess.Popen(args, stdout=fh, stderr=subprocess.STDOUT, cwd=str(NEW_PROFILE.parent),
+                                 env=dict(os.environ, PYTHONIOENCODING="utf-8"), creationflags=0x08000000)
+        except OSError as exc:
+            QMessageBox.warning(self, title, f"시작 못 함: {exc}")
+            return
+        automation_log("시작 페이지", [f"넣기 시작 — {len(folders)}개({', '.join(folders)}), 결과는 {log.name}"])
+        QMessageBox.information(self, title, f"{len(folders)}개 프로필에 넣는 중입니다(하나에 10초쯤).\n결과: {log}")
 
     def make_profiles_dark(self, *_):
         """설정 > 디자인 > 모드를 '어둡게'로. 이미 어두운 프로필은 건너뛴다(ISSUE-076)."""

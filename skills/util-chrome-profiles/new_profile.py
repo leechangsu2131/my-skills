@@ -2,6 +2,7 @@
 
 python new_profile.py 177 178 [--photo-dir 폴더] [--skip-photo] [--skip-agy] [--keep-starter]
 python new_profile.py 167 174 --startup-only        # 이미 있는 프로필에 시작 페이지만
+python new_profile.py --folder "Profile 23" --startup-url https://claude.ai/new   # 폴더로(매니저 메뉴가 부름)
 
 - 계정: google.env(admin-google-profile-picture 와 같은 파일)의 별칭 '학생<번호>' 줄 — 이메일·비밀번호.
   값은 출력하지 않는다. 비밀번호는 접근성 SetValue 로만 넣는다(키보드로 치면 다른 창에 들어갈 수 있음).
@@ -513,12 +514,12 @@ def register_agy(email: str) -> int:
 
 # ---------------------------------------------------------------- 3-1. 시작 페이지(claude.ai)
 
-def startup_urls(folder: str) -> list[str] | None:
+def startup_urls(folder: str, user_data: Path | None = None) -> list[str] | None:
     """'특정 페이지 열기'(restore_on_startup=4)의 주소 목록, 아니면 None. 값은 Secure Preferences 에 있다
     (보호된 설정이라 Preferences 를 고쳐도 Chrome 이 되돌림 — 설정 화면으로만 바꾼다, ISSUE-135)."""
     for name in ("Secure Preferences", "Preferences"):
         try:
-            session = json.loads((USER_DATA / folder / name).read_text(encoding="utf-8")).get("session") or {}
+            session = json.loads(((user_data or USER_DATA) / folder / name).read_text(encoding="utf-8")).get("session") or {}
         except (OSError, ValueError):
             continue
         if "restore_on_startup" in session:
@@ -695,6 +696,22 @@ def remove_starter(state: dict, seconds: int = 120) -> bool:
 
 # ----------------------------------------------------------------
 
+def startup_list(text: str) -> list[str]:
+    return [u.strip() for u in (text or "").split(",") if u.strip()]
+
+
+def startup_folder(folder: str, urls: list[str]) -> bool:
+    """이미 있는 프로필 폴더에 시작 페이지만(매니저 '시작 페이지 일괄 설정'이 부름, ISSUE-135)."""
+    print(f"[{folder}]", flush=True)
+    try:
+        for url in urls:
+            set_startup(folder, url)
+        return True
+    except Stop as exc:
+        print(f"[{folder}] 멈춤: {exc}", flush=True)
+        return False
+
+
 def make_one(num: str, args, state: dict) -> bool:
     print(f"[{num}]", flush=True)
     try:
@@ -703,7 +720,8 @@ def make_one(num: str, args, state: dict) -> bool:
             folder = folder_for(email)
             if not folder:
                 raise Stop("이 계정으로 로그인된 프로필이 없음")
-            set_startup(folder, args.startup_url)
+            for url in startup_list(args.startup_url):
+                set_startup(folder, url)
             print(f"[{num}] 끝 — {folder}", flush=True)
             return True
         folder = sign_in(email, password, state)
@@ -711,7 +729,8 @@ def make_one(num: str, args, state: dict) -> bool:
         if not args.skip_photo:
             set_photo(folder, photo_dir(args.photo_dir) / f"{num}.png")
         if not args.skip_startup:
-            set_startup(folder, args.startup_url)
+            for url in startup_list(args.startup_url):
+                set_startup(folder, url)
         if not args.skip_agy:
             code = register_agy(email)
             if code != 0:
@@ -729,16 +748,24 @@ def main(argv=None) -> int:
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="번호로 크롬 프로필 만들기(로그인·계정 사진·안티그래비티 등록)")
-    ap.add_argument("numbers", nargs="+", help="google.env 별칭 '학생<번호>'의 번호(예: 177 178)")
+    ap.add_argument("numbers", nargs="*", help="google.env 별칭 '학생<번호>'의 번호(예: 177 178)")
+    ap.add_argument("--folder", action="append", default=[], help="이미 있는 프로필 폴더(예: 'Profile 23')에 시작 페이지만 — 여러 번 씀")
     ap.add_argument("--photo-dir", help="번호 그림 폴더(<번호>.png). 기본: .env UTIL_CHROME_PROFILES__PHOTO_DIR → 다운로드\\profile_numbers")
     ap.add_argument("--skip-photo", action="store_true")
     ap.add_argument("--skip-agy", action="store_true")
     ap.add_argument("--keep-starter", action="store_true", help="시작용 프로필을 지우지 않고 다음에 다시 씀")
-    ap.add_argument("--startup-url", default="https://claude.ai/new", help="Chrome 시작 페이지(기본 claude.ai/new)")
+    ap.add_argument("--startup-url", default="https://claude.ai/new", help="Chrome 시작 페이지(기본 claude.ai/new, 여러 개면 쉼표)")
     ap.add_argument("--skip-startup", action="store_true")
     ap.add_argument("--startup-only", action="store_true", help="이미 있는 프로필에 시작 페이지만 넣음")
     args = ap.parse_args(argv)
+    if not args.numbers and not args.folder:
+        ap.error("번호나 --folder 가 필요함")
     _ensure_uia()
+    if args.folder:
+        done = {f: startup_folder(f, startup_list(args.startup_url)) for f in args.folder}
+        print("결과: " + ", ".join(f"{f} {'성공' if ok else '멈춤'}" for f, ok in done.items()), flush=True)
+        if not args.numbers:
+            return 0 if all(done.values()) else 1
     state = load_state()
     results = {num: make_one(num, args, state) for num in args.numbers}
     if not args.keep_starter and not args.startup_only:

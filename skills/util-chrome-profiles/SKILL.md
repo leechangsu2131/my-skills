@@ -142,7 +142,7 @@ python new_profile.py 179 --skip-agy     # 안티그래비티 등록은 빼고
 | 프로젝트 ID 기억·직행 | `claude.ai/project/<uuid>` 페이지를 열거나 목록에서 고르면 프로필별로 프로젝트 ID 를 기억해 다음부터 바로 직행. `🛠 도구 ▾` → '기억한 프로젝트 ID 관리…' 에서 조회·삭제 및 '열린 창에서 불러오기' 가능 |
 | 작업 이름으로 대화 제목 바꾸기 | `🛠 도구 ▾` → '현재 작업 이름(T19 등)으로 대화 제목 바꾸기…' 로 열린 `claude.ai/chat/` 대화 본문에서 `T19`·브랜치명을 읽어 옵션(`...`)→'이름 바꾸기'로 제목을 고친다 |
 | 작업 번호로 대화 제목 자동 붙이기 (ISSUE-130) | 공유 설정 `대화 제목에 작업 번호 저절로`(기본 켬). 맡김표 작업이 새 대화에 연결되거나 20초 읽기 본문에 T·MR·PR 번호가 나오면 기존 유휴 대기·탭 복원 경로로 제목 앞에 붙인다. 번호 제목·사람이 ✎ 바꾼 제목은 대화 주소별로 기억해 건너뛴다. |
-| 시작 페이지(onStartup)·테마 | `🛠 도구 ▾` → '시작 페이지(onStartup)·테마 일괄 설정…' 으로 닫힌 프로필은 `Preferences` 에 시작 페이지를 바로 저장하고, 열린 창에는 `chrome://settings/onStartup`·`chrome://settings/manageProfile` 을 연다 |
+| 시작 페이지 | `🛠 도구 ▾` → '시작 페이지 일괄 설정(claude.ai)…' — 고른 프로필(없으면 Claude 작업 계정) 중 주소가 없는 것만 창을 하나씩 열어 설정 화면에서 넣고 닫는다(PC 안 쓸 때). 명령: `python new_profile.py --folder "Profile 23"` 또는 `python new_profile.py 167 --startup-only`. 새 프로필은 만들 때 저절로 |
 
 ### 진단 로그
 - `🛠 도구 ▾` → `진단 로그 폴더 열기`에서 `내 문서\\my-skills-data\\util-chrome-profiles\\diagnostics` 폴더를 연다. 로그 파일은 `events.jsonl`이다.

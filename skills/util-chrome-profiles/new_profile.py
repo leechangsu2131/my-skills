@@ -208,8 +208,14 @@ def _aumid(hwnd) -> str:
 def windows(folder: str) -> list:
     import uiautomation as auto
     want = aumid_for(folder)
-    return [w for w in auto.GetRootControl().GetChildren()
-            if w.ClassName.startswith("Chrome_WidgetWin") and _aumid(w.NativeWindowHandle) == want]
+    found = []
+    for w in auto.GetRootControl().GetChildren():
+        try:   # 읽는 사이 닫힌 창은 COMError — 그 창만 건너뜀(12-18 186 에서 전체가 멈춤)
+            if w.ClassName.startswith("Chrome_WidgetWin") and _aumid(w.NativeWindowHandle) == want:
+                found.append(w)
+        except Exception:
+            continue
+    return found
 
 
 FRONTED: dict = {}
@@ -740,6 +746,11 @@ def make_one(num: str, args, state: dict) -> bool:
         return True
     except Stop as exc:
         print(f"[{num}] 멈춤: {exc}", flush=True)
+        if state.get("starter"):   # 멈춘 화면(비밀번호 틀림 등)이 남으면 다음 번호가 그걸 읽고 바로 멈춤(12-18 198)
+            try:
+                close_windows(state["starter"])
+            except Exception:
+                pass
         return False
 
 

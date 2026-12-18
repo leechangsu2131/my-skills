@@ -10,13 +10,17 @@
 ## 🔵 진행 중
 
 ### ISSUE-142: '작업' 탭에서 할 일 없는 계정에게 시키기 — 아무나·골라서, 없으면 미분류 계정을 준비해서 (2026-12-18, 선생님 "추후에 할일 별로 보기에서 우클릭해서 대기계정에게시키기-골라서 혹은 아무나 - 메뉴가 되고 그러면 같은 그룹의 할일 없는 계정에게 그 일을 시키면 좋겠다. 혹은 미분류된 계정에게 그그룹에 프로젝트 만들고 지침복붙해넣고 알맞은 커넥터 연결시키는 것까지 해서 자동화해서 시키는 것도 좋겠고")
-- **상태**: 🔵 1단계 맡김(12-18 밤, 안티그래비티 262a195) · 2단계는 ISSUE-124 `setup` 을 선생님과 실제로 한 번 돌린 뒤
+- **상태**: 🟡 1단계 코드(12-18 밤, 안티그래비티) — 선생님 실제 확인 · 2단계(미분류 준비)는 ISSUE-124 실제 실행 뒤
 - **지금**: 작업 탭 '❗ 안 잡음' 줄 우클릭 `맡기기…`(`assign_task_row`→`assign_item`→`AssignDialog`)는 그 그룹의 **열린** claude 창(`assign_windows`)에만 맡김. 닫혀 있거나 일이 끝나 쉬는 계정은 고를 수 없고, '누가 비었나'는 사람이 판단.
 - **안**
   1. 우클릭 `🙋 할 일 없는 계정에게 시키기 ▸ 아무나(추천: <이름>) / 골라서 ▸ <계정 목록>` — 같은 그룹에서 일시 중지·사용량 대기 아님, 답하는 중 아님, 지금 대화가 끝났거나(`recommend_action` new) 창이 닫힌 계정. 닫힌 계정은 열고 창이 뜨면 그 그룹 프로젝트 새 대화로 맡김(기존 `run_assign` 길).
   2. 그룹에 빈 계정이 없으면 `미분류 계정 준비해서 시키기…` — `new_profile.py setup <번호> --group <그룹>`(ISSUE-124: 로그인·프로젝트·지침·그룹 옮기기·커넥터 안내) 뒤 1번으로. 커넥터 OAuth 는 선생님 화면(👀).
-- → 노하우: 없음(구현 때 정함)
-- **관련 파일**: `chrome_profiles.py`(`on_task_tree_menu`·`assign_task_row`·`assign_item`·`assign_windows`·`run_assign`), `item_links.py`(`assign_candidates`), `new_profile.py`(`setup`)
+- **1단계(12-18)**:
+  - `Manager.idle_accounts(group, item_key, title)`: `group_profile_keys` 에서 메모·제외·일시 중지(`is_hard_pause`)·미래 사용량 대기(`pause_of`)·답하는 중/보낸 뒤 대기/일시 중지·질문으로 끝난 창(❓/`look`)을 빼고, 열린 끝남(`끝남 — 새 대화로`) > 창 닫힘(`창 닫힘 — 열어서`), 작업 번호·제목 낱말 최근 대화 경험 우선, 오래 쉰 순으로 정렬해 반환.
+  - `on_task_tree_menu` · `assign_to_idle_account` · `_check_pending_idle_assign`: '❗ 안 잡음' 줄 우클릭에 `🙋 할 일 없는 계정에게 시키기` 하위 메뉴(`아무나 (추천: <이름> — <why>)`·구분선·후보별 메뉴, 후보 없으면 비활성 안내 줄)를 추가하고, 열린 계정은 그 `hwnd` 로 바로 `AssignDialog` 확인 창(`assign_item(..., target_hwnd=hwnd)`)을, 닫힌 계정은 `open_profiles([key])` 뒤 60초 타이머로 창이 뜨면 같은 확인 창을 띄우며(미리 같은 작업을 맡기는 중이면 '또 맡길까요?' 확인 유지), 끝내 안 뜨면 상태 표시줄·`automation_log("맡기기", …)` 에 `'창이 안 떠 못 맡김'` 기록.
+  - 시험: `test_chrome_profiles_ui.py` 신규 2건(`test_idle_accounts_filter_and_sort`, `test_task_tab_idle_assign_menu_and_dispatch`) 포함 UI 시험 통과(`offscreen`, 대역 사용).
+- → 노하우: `KNOWHOW.md` §5 '작업 탭' 줄에 합침(열린 끝남 > 닫힘·경험 낱말·오래 쉰 순 정렬, 닫힌 계정 60초 타이머 뒤 `AssignDialog`)
+- **관련 파일**: `chrome_profiles.py`(`idle_accounts`·`assign_to_idle_account`·`_check_pending_idle_assign`·`assign_item`·`assign_task_row`·`on_task_tree_menu`), `test_chrome_profiles_ui.py`, `new_profile.py`(`setup`, 2단계 예정)
 
 ### ISSUE-141: 시킨 일을 다 끝낸 클로드 웹 계정을 알아보기 — 대화를 읽어 '끝남'으로, 대화 제목에도 (2026-12-18, 선생님 "시킨일을 다한 클로드 웹 계정을 잘 판별하면 (대화를 분석해서 대화제목에 완료를 붙인다던지...) 좋겠다")
 - **상태**: 📌 ISSUE-140(같은 대화 다음 일 → 제목·작업 칸 따라가기)이 합쳐진 뒤 맡김 — 같은 제목 바꾸기 코드를 씀

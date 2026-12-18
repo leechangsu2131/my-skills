@@ -4312,3 +4312,221 @@ def test_group_profile_keys_and_tree_group_menu_open_close(qapp, tmp_path, monke
     finally:
         mgr.close()
 
+
+def test_idle_accounts_filter_and_sort(qapp, tmp_path, monkeypatch):
+    browser = cp.BROWSERS[0]
+    config_file = tmp_path / "config.json"
+    future = (datetime.now() + timedelta(hours=2)).isoformat(timespec="minutes")
+    past = (datetime.now() - timedelta(hours=1)).isoformat(timespec="minutes")
+    config_file.write_text(json.dumps({
+        "id_version": 2,
+        "groups": [
+            {
+                "name": "홈페이지",
+                "profiles": [
+                    "acct:a@example.com",  # 열린 끝남 (최근 활동 1시간 전, 경험 없음)
+                    "acct:b@example.com",  # 열린 끝남 (최근 활동 10분 전, T135 경험 있음 → 더 먼저)
+                    "acct:c@example.com",  # 열린 질문(❓ 내 답 필요) → 제외
+                    "acct:d@example.com",  # 열린 답하는 중 → 제외
+                    "acct:e@example.com",  # 닫힘 + 일시 중지(미래) → 제외
+                    "acct:f@example.com",  # 닫힘 (과거 경고, 경험 없음, 오래 쉼 5시간 전)
+                    "acct:g@example.com",  # 닫힘 (경험 없음, 2시간 전 → f 보다 뒤)
+                    "acct:h@example.com",  # Claude 제외 → 제외
+                    "acct:i@example.com",  # 닫힘 + 미래 사용량 경고(pause_of > now) → 제외
+                    "memo:gpt1",           # 메모 → 제외
+                ],
+            },
+        ],
+        "memo_accounts": {"memo:gpt1": "메모"},
+        "claude_excluded": ["acct:h@example.com"],
+        "chat_history": {
+            "acct:a@example.com": {"https://claude.ai/chat/1": {"title": "이전 작업", "seen": "2026-12-18T19:00"}},
+            "acct:b@example.com": {"https://claude.ai/chat/2": {"title": "T135 반응형 메뉴 정리", "seen": "2026-12-18T20:50"}},
+            "acct:f@example.com": {"https://claude.ai/chat/3": {"title": "다른 일", "seen": "2026-12-18T15:00"}},
+            "acct:g@example.com": {"https://claude.ai/chat/4": {"title": "또 다른 일", "seen": "2026-12-18T18:00"}},
+        },
+    }, ensure_ascii=False), encoding="utf-8")
+
+    def profiles_fn(br, _edge):
+        return {
+            f"Profile {i}": {"name": f"계정{i}", "folder": f"Profile {i}", "browser": br, "sid": f"acct:{ch}@example.com"}
+            for i, ch in enumerate("abcdefghi", 1)
+        }
+
+    mgr = _make_manager(tmp_path, monkeypatch, profiles=profiles_fn)
+    try:
+        mgr.pauses = {
+            "acct:e@example.com": {"resume": future, "line": "일시 중지"},
+            "acct:f@example.com": {"resume": past, "kind": "warn", "line": "지난 경고"},
+            "acct:i@example.com": {"resume": future, "kind": "warn", "line": "90% 도달"},
+        }
+        mgr.windows = {
+            101: {"key": "Profile 1", "folder": "Profile 1", "item": QListWidgetItem()},
+            102: {"key": "Profile 2", "folder": "Profile 2", "item": QListWidgetItem()},
+            103: {"key": "Profile 3", "folder": "Profile 3", "item": QListWidgetItem()},
+            104: {"key": "Profile 4", "folder": "Profile 4", "item": QListWidgetItem()},
+        }
+        mgr.replies = {
+            101: {"status": "끝남"},
+            102: {"status": "끝남"},
+            103: {"status": "내 답 필요"},
+            104: {"status": "답하는 중"},
+        }
+        # key_recommend 가 'new' 여도 포함, 'look'/'wait' 은 제외 확인
+        orig_kr = mgr.key_recommend
+        monkeypatch.setattr(mgr, "key_recommend", lambda k: ("new", "일 끝남") if k == "Profile 2" else orig_kr(k))
+
+        cands = mgr.idle_accounts("홈페이지", "T135", "반응형 메뉴")
+        assert [c["key"] for c in cands] == ["Profile 2", "Profile 1", "Profile 6", "Profile 7"]
+        assert cands[0] == {"key": "Profile 2", "name": "계정2", "open": True, "hwnd": 102, "why": "끝남 — 새 대화로"}
+        assert cands[1] == {"key": "Profile 1", "name": "계정1", "open": True, "hwnd": 101, "why": "멈춰 기다림 — 하던 일 남았는지 확인"}   # continue 는 끝남(new) 뒤
+        assert cands[2] == {"key": "Profile 6", "name": "계정6", "open": False, "hwnd": 0, "why": "창 닫힘 — 열어서"}
+        assert cands[3] == {"key": "Profile 7", "name": "계정7", "open": False, "hwnd": 0, "why": "창 닫힘 — 열어서"}
+    finally:
+        mgr.close()
+
+
+def test_task_tab_idle_assign_menu_and_dispatch(qapp, tmp_path, monkeypatch):
+    settings = QSettings("MySkills", "ChromeProfilesManager")
+    previous_tab = settings.value("right_tab")
+    settings.setValue("right_tab", 0)
+    config_file = tmp_path / "config.json"
+    config_file.write_text(json.dumps({
+        "id_version": 2,
+        "groups": [{"name": "홈페이지", "profiles": ["acct:a@example.com", "acct:b@example.com"]}],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(mgr, "isVisible", lambda: True)
+        mgr.windows = {
+            101: {"key": "Profile 1", "folder": "Profile 1", "item": QListWidgetItem()},
+        }
+        mgr.replies = {101: {"status": "끝남"}}
+        state = {
+            "groups": [{"name": "홈페이지", "cards": []}],
+            "todo": [],
+            "todos": [],
+            "task_history": [{
+                "group": "홈페이지",
+                "older_done": 0,
+                "rows": [{"id": "T135", "title": "안 잡은 일", "status": "열림", "status_head": "열림",
+                          "done": False, "worker": "", "locked_by": []}],
+            }],
+        }
+        monkeypatch.setattr(mgr, "dashboard_state", lambda: state)
+        mgr.right_tabs.setCurrentIndex(0)
+        mgr.refresh_task_tabs()
+
+        home = mgr.task_tree.topLevelItem(0)
+        t135_item = home.child(0)
+        rect = mgr.task_tree.visualItemRect(t135_item)
+
+        # 1) 우클릭 메뉴 구조 확인 + '아무나 (추천: …)' 로 열린 계정 시키기 → AssignDialog 대역이 hwnd 101 로 불림
+        sub_items = []
+        dlg_calls = []
+
+        class FakeAssignDialog:
+            def __init__(self, parent, group, item, cands, name_tpl, msg_tpl, send):
+                dlg_calls.append((group, item["key"], [c["hwnd"] for c in cands]))
+            def exec(self):
+                return cp.QDialog.DialogCode.Rejected
+
+        monkeypatch.setattr(cp, "AssignDialog", FakeAssignDialog)
+
+        class FakeMenuOpen(QMenu):
+            def exec(self_menu, *_a, **_kw):
+                for act in self_menu.actions():
+                    if "할 일 없는 계정" in act.text() and act.menu():
+                        sub = act.menu()
+                        sub_items.append([(a.text(), a.isEnabled(), a.isSeparator()) for a in sub.actions()])
+                        sub.actions()[0].trigger()
+                        return sub.actions()[0]
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeMenuOpen)
+        mgr.on_task_tree_menu(rect.center())
+
+        assert sub_items == [[
+            ("아무나 (추천: 계정1 — 멈춰 기다림 — 하던 일 남았는지 확인)", True, False),
+            ("", True, True),
+            ("계정1 — 멈춰 기다림 — 하던 일 남았는지 확인", True, False),
+            ("계정2 — 창 닫힘 — 열어서", True, False),
+        ]]
+        assert dlg_calls == [("홈페이지", "T135", [101])]
+
+        # 2) 같은 작업을 방금 다른 창에 맡기는 중이면 '또 맡길까요?' 확인을 거침
+        dlg_calls.clear()
+        asked = []
+        monkeypatch.setattr(cp.QMessageBox, "question",
+                            lambda *_a, **_kw: asked.append(_a[2]) or QMessageBox.StandardButton.No)
+        mgr.pending_assign[999] = {"item": "T135", "group": "홈페이지", "title": "T135", "until": time.time() + 60,
+                                   "url": "", "seen": 0.0, "tries": 0, "busy": 0.0, "before": ""}
+        mgr.on_task_tree_menu(rect.center())
+        assert len(asked) == 1 and "또 맡길까요?" in asked[0]
+        assert dlg_calls == []
+        mgr.pending_assign.clear()
+
+        # 3) 닫힌 계정 선택 → open_profiles 대역 불림 → 창이 뜨면 AssignDialog 대역 불림
+        opened = []
+        monkeypatch.setattr(mgr, "open_profiles", lambda ks: opened.append(list(ks)))
+        scheduled = []
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: scheduled.append((ms, fn)))
+
+        class FakeMenuClosed(QMenu):
+            def exec(self_menu, *_a, **_kw):
+                for act in self_menu.actions():
+                    if "할 일 없는 계정" in act.text() and act.menu():
+                        for sub_act in act.menu().actions():
+                            if "계정2 — 창 닫힘" in sub_act.text():
+                                sub_act.trigger()
+                                return sub_act
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeMenuClosed)
+        mgr.on_task_tree_menu(rect.center())
+        assert opened == [["Profile 2"]]
+        assert "Profile 2" in mgr.pending_idle_assign
+        assert len(scheduled) == 1 and scheduled[0][0] == 1000
+
+        # 새 창 202 가 뜬 뒤 타이머 콜백 실행 → AssignDialog 가 202 로 뜸
+        mgr.windows[202] = {"key": "Profile 2", "folder": "Profile 2", "item": QListWidgetItem()}
+        scheduled[0][1]()
+        assert dlg_calls == [("홈페이지", "T135", [202])]
+        assert "Profile 2" not in mgr.pending_idle_assign
+
+        # 4) 닫힌 계정이 끝내 안 뜨면(시간 넘음) 상태 표시줄·automation_log("맡기기", …) 에 기록
+        logs = []
+        monkeypatch.setattr(cp, "automation_log", lambda cat, lines: logs.append((cat, list(lines))))
+        mgr.windows.pop(202, None)
+        scheduled.clear()
+        mgr.on_task_tree_menu(rect.center())
+        assert "Profile 2" in mgr.pending_idle_assign
+        mgr.pending_idle_assign["Profile 2"]["deadline"] = time.time() - 1
+        scheduled[0][1]()
+        assert "창이 안 떠 못 맡김" in mgr.statusBar().currentMessage()
+        assert any(cat == "맡기기" and any("창이 안 떠 못 맡김" in ln for ln in lines) for cat, lines in logs)
+        assert "Profile 2" not in mgr.pending_idle_assign
+
+        # 5) 후보 없음 → 흐린 비활성 안내 줄
+        mgr.replies[101] = {"status": "답하는 중"}
+        mgr.pauses["acct:b@example.com"] = {"resume": (datetime.now() + timedelta(hours=1)).isoformat(timespec="minutes")}
+        sub_items.clear()
+
+        class FakeMenuEmpty(QMenu):
+            def exec(self_menu, *_a, **_kw):
+                for act in self_menu.actions():
+                    if "할 일 없는 계정" in act.text() and act.menu():
+                        sub_items.append([(a.text(), a.isEnabled()) for a in act.menu().actions()])
+                return None
+
+        monkeypatch.setattr(cp, "QMenu", FakeMenuEmpty)
+        mgr.on_task_tree_menu(rect.center())
+        assert sub_items == [[("할 일 없는 계정 없음 — 미분류 계정 준비는 다음 단계(ISSUE-142 2단계)", False)]]
+    finally:
+        mgr.close()
+        if previous_tab is None:
+            settings.remove("right_tab")
+        else:
+            settings.setValue("right_tab", previous_tab)
+

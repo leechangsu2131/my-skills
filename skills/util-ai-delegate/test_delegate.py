@@ -8,6 +8,7 @@ def use_tmp_data(monkeypatch, tmp_path):
     monkeypatch.setattr(d, "data_dir", lambda skill, *sub, create=True: tmp_path / skill)
     monkeypatch.setattr(d, "env_values", lambda skill=None: {})
     monkeypatch.setattr(d, "_codex_home", lambda name: tmp_path / "codex-home" / name)  # 진짜 ~/.codex 를 읽지 않게
+    monkeypatch.setattr(d, "_app_home", lambda: tmp_path / "dot-codex")  # 진짜 ~/.codex/auth.json 도 읽지 않게
     monkeypatch.setattr(d, "_quota_config_path", lambda: tmp_path / "chrome-config.json")  # 진짜 매니저 설정을 안 건드리게
 
 
@@ -567,3 +568,106 @@ def test_restart_app_refuses_when_another_thread_runs(monkeypatch, tmp_path, cap
     monkeypatch.setattr(d, "_quit_app", lambda: (_ for _ in ()).throw(AssertionError("must not quit")))
     assert d.main(["continue", "--thread", "T1", "--prompt", "이어서", "--restart-app"]) == 2
     assert "도는 중" in capsys.readouterr().out
+
+
+# ── PC 전용 계정(only_pc)·default 이메일 맞추기 (ISSUE-110) ──
+
+def test_pinned_account_for_this_pc_is_chosen_first_despite_later_last_used(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setenv("COMPUTERNAME", "home-pc")
+    state = d._state()
+    state["codex"]["default"]["last_used"] = "2026-12-01T00:00:00+00:00"
+    state["codex"]["other"] = {"email": "o@x", "paused_until": None, "last_used": "2026-12-02T00:00:00+00:00", "status": "ok"}
+    state["codex"]["pinned"] = {"email": "p@x", "paused_until": None, "last_used": "2026-12-19T00:00:00+00:00", "status": "ok", "only_pc": "home-pc"}
+    d._save(state)
+    assert d._state()["codex"]["pinned"]["only_pc"] == "HOME-PC"
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        if engine == "agy":
+            return (0, "Gemini Models\tWeekly Limit Remaining\t50%\t2099-01-01T00:00:00Z", "") if cmd[1:2] == ["usage"] else (0, "ok", "")
+        open(cmd[cmd.index("-o") + 1], "w", encoding="utf-8").write("ok")
+        return 0, "", ""
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["run", "--engine", "codex", "do it"]) == 0
+    assert "engine=codex account=pinned" in capsys.readouterr().out
+    # 엔진 순서는 그대로(auto + --write 없음 → agy 먼저)
+    assert d.main(["run", "do it"]) == 0
+    assert "engine=agy account=default" in capsys.readouterr().out
+
+
+def test_account_pinned_to_other_pc_is_skipped_in_auto(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setenv("COMPUTERNAME", "OFFICE")
+    state = d._state()
+    state["codex"]["default"]["paused_until"] = "2099-01-01T00:00:00+00:00"
+    state["codex"]["home_only"] = {"email": "h@x", "paused_until": None, "last_used": None, "status": "ok", "only_pc": "HOME"}
+    d._save(state)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    monkeypatch.setattr(d, "_run_process", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not run")))
+    assert d.main(["run", "--engine", "codex", "do it"]) == 3
+
+
+def test_explicit_account_uses_other_pc_pinned_account(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setenv("COMPUTERNAME", "OFFICE")
+    state = d._state()
+    state["codex"]["home_only"] = {"email": "h@x", "paused_until": None, "last_used": None, "status": "ok", "only_pc": "HOME"}
+    d._save(state)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        open(cmd[cmd.index("-o") + 1], "w", encoding="utf-8").write("forced")
+        return 0, "", ""
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["run", "--engine", "codex", "--account", "home_only", "do it"]) == 0
+    assert "engine=codex account=home_only" in capsys.readouterr().out
+
+
+def test_sync_default_email_clears_old_pause_and_usage(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    home = tmp_path / "dot-codex"
+    _auth(home / "auth.json", "new@naver.com")
+    state = d._state()
+    state["codex"]["default"].update(
+        email="old@gmail.com",
+        paused_until="2099-01-01T00:00:00+00:00",
+        used_percent=100.0,
+        resets_at="2099-01-01T00:00:00+00:00",
+        day={"date": "2026-12-19", "start": 50.0},
+    )
+    d._save(state)
+    assert d.main(["accounts"]) == 0
+    out = capsys.readouterr().out
+    assert "new@naver.com" in out
+    entry = d._state()["codex"]["default"]
+    assert entry["email"] == "new@naver.com"
+    assert entry["paused_until"] is None
+    assert entry["used_percent"] is None
+    assert entry["resets_at"] is None
+    assert entry["day"] is None
+
+
+def test_pin_pc_by_email_and_clear_and_accounts_label(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setenv("COMPUTERNAME", "pc")
+    state = d._state()
+    state["codex"]["default"]["email"] = "yi2131@naver.com"
+    state["codex"]["eunjung"] = {"email": "ej@gmail.com", "paused_until": None, "last_used": None, "status": "ok"}
+    d._save(state)
+    assert d.main(["pin-pc", "codex", "--email", "YI2131@naver.com"]) == 0
+    assert d._state()["codex"]["default"]["only_pc"] == "PC"
+    assert d.main(["pin-pc", "codex", "eunjung", "--pc", "home"]) == 0
+    assert d._state()["codex"]["eunjung"]["only_pc"] == "HOME"
+    assert d.main(["accounts"]) == 0
+    out = capsys.readouterr().out
+    assert "사용 가능 [PC 전용]" in out
+    assert "사용 가능 [HOME 전용]" in out
+    assert d.main(["pin-pc", "codex", "--email", "yi2131@naver.com", "--clear"]) == 0
+    assert d._state()["codex"]["default"]["only_pc"] is None
+    assert d.main(["accounts"]) == 0
+    out = capsys.readouterr().out
+    assert "[PC 전용]" not in out
+    assert "[HOME 전용]" in out

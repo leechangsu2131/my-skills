@@ -61,6 +61,7 @@ def parse_tasks(md: str) -> dict[str, dict]:
     머리줄('| 번호 | 할 일 | … | 상태 | 작업자 |')이 있으면 '상태'·'작업자' 칸을 그 자리에서 읽는다(옵시디언 표는 상태 뒤에 작업자 칸)."""
     out: dict[str, dict] = {}
     status_at = worker_at = None
+    head_cells = 0   # 머리줄 칸 수(번호 칸 뺌) — 할 일 글 안에 '|' 가 있어 칸이 늘어난 줄은 오른쪽부터 센다
     no_status = False   # 머리줄에 '상태' 칸이 없는 표(투자 '잠긴 일 | 번호 | 이유 |')는 할 일이 아님
     for line in md.splitlines():
         line = line.strip()
@@ -69,11 +70,15 @@ def parse_tasks(md: str) -> dict[str, dict]:
             status_at = next((i - 1 for i, c in enumerate(head) if "상태" in c), None)
             worker_at = next((i - 1 for i, c in enumerate(head) if "작업자" in c or "맡은" in c), None)
             no_status = status_at is None
+            head_cells = len(head) - 1
             continue
         m = ROW.match(line)
         if not m or no_status:
             continue
         cells = [c.strip() for c in m.group(2).split("|")]
+        extra = len(cells) - head_cells if head_cells and len(cells) > head_cells else 0
+        if extra:   # 12-18 T116: 글 안의 '|' 로 칸이 밀려 '끝난 기준' 칸을 상태로 읽음 — 늘어난 칸은 앞쪽 글 칸에 생긴 것
+            cells = [" | ".join(cells[:extra + 1]), *cells[extra + 1:]]
         status = cells[status_at] if status_at is not None and 0 < status_at < len(cells) else (cells[-1] if len(cells) > 1 else "")
         worker = cells[worker_at] if worker_at is not None and 0 < worker_at < len(cells) else ""
         out[m.group(1)] = {"id": m.group(1), "text": cells[0] if cells else "",

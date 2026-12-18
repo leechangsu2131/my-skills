@@ -5,6 +5,7 @@ import atexit
 import ctypes
 import ctypes.wintypes
 import json
+import re
 from typing import Callable
 
 from PySide6.QtCore import Qt, QTimer, QSettings
@@ -27,11 +28,25 @@ KIND = {
 
 
 def short_name(value: str) -> str:
-    """작업자 우선, 없으면 프로필 이름. 괄호·이메일 뒤를 빼고 6자로 맞춘다."""
-    name = str(value or "").split("(", 1)[0].strip()
+    """작업자 우선, 없으면 프로필 이름. 괄호·이메일 뒤를 빼고 6자로 맞춘다.
+    엣지는 모두 'Edge' 로 보여 누군지 몰라 `E(한멜)` 꼴로(ISSUE-132)."""
+    raw = str(value or "").strip()
+    if raw.lower().startswith("edge"):
+        rest = re.sub(r"^edge[\s·:|\-(]*", "", raw, flags=re.I).strip(" )·-")
+        rest = rest.split("(", 1)[0].split("@", 1)[0].strip()
+        return f"E({rest[:3]})" if rest else "Edge"
+    name = raw.split("(", 1)[0].strip()
     if "@" in name:
         name = name.split("@", 1)[0].strip()
     return name[:6]
+
+
+def resume_hour(text: str) -> str:
+    """'⏸ 11:10까지 (2시간…)'·'11:40 풀림' → '11시'·'11시반'(분은 안 씀, ISSUE-132). 시각이 없으면 ''."""
+    m = re.search(r"(\d{1,2}):(\d{2})", str(text or ""))
+    if not m:
+        return ""
+    return f"{int(m.group(1))}시" + ("반" if int(m.group(2)) >= 30 else "")
 
 
 def card_line(card: dict, todos: list[dict] | None = None) -> dict:
@@ -50,14 +65,22 @@ def card_line(card: dict, todos: list[dict] | None = None) -> dict:
     else: key = "idle"
     icon, label, color = KIND[key]
     who = short_name(card.get("worker") or card.get("name", ""))
-    task = card.get("chat_title") or (card.get("work") or {}).get("doing", "")
+    closed_title = (card.get("closed") or {}).get("title", "")
+    recent_title = (card.get("recent") or {}).get("title", "")
+    # 창이 닫혀 있어도 작업 대화(닫을 때 적은 제목 → 기억한 작업 대화) 제목을 보인다(ISSUE-131·132)
+    task = card.get("chat_title") or (card.get("work") or {}).get("doing", "") or closed_title or recent_title
     note = card.get("kind_note", "")
-    if key == "stopped": task = card.get("pause") or task or note
+    hour = ""
+    if key == "stopped":
+        when = card.get("pause") or note
+        hour = resume_hour(when)
+        task = closed_title or card.get("chat_title") or recent_title or task or when   # 멈춘 대화 제목, 시각은 이름 옆에 작게
     task = " ".join(str(task).split())[:46]
     text = f"{icon} " + " · ".join(x for x in (who, task) if x)   # 요청 아이콘을 맨 앞에 — 좁은 띠에서 잘리지 않게
     recents = [str(r.get("title") or "") for r in card.get("recents", [])[:3] if r.get("title")]
-    full = f"{text} · {label}" + (("\n최근 대화:\n" + "\n".join(recents)) if recents else "")
-    return {"text": text, "icon": icon, "label": label, "color": color, "name": who, "task": task,
+    full = f"{text} · {label}" + (f" · {card['pause']}" if card.get("pause") else "") + (
+        ("\n최근 대화:\n" + "\n".join(recents)) if recents else "")
+    return {"text": text, "icon": icon, "label": label, "color": color, "name": who, "task": task, "hour": hour,
             "tooltip": full + (f" — {note}" if note and note not in full else "")}
 
 
@@ -73,6 +96,8 @@ class CardRow(QFrame):
         icon = QLabel(info["icon"]); icon.setFixedWidth(22); row.addWidget(icon)
         if not collapsed:
             name = QLabel(info["name"]); name.setFixedWidth(48); row.addWidget(name)
+            if info.get("hour"):   # 멈춘 것: 풀리는 시각만 작게(ISSUE-132)
+                hour = QLabel(info["hour"]); hour.setStyleSheet("color:#89939e;font-size:9px"); row.addWidget(hour)
             sep = QLabel("│"); sep.setStyleSheet("color:#89939e"); row.addWidget(sep)
             title = ElidedLabel(info["task"]); title.setMinimumWidth(0)
             title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -190,8 +215,20 @@ class SideBar(QWidget):
             style = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
             u.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE)
 
+    def target_screen(self):
+        """띠를 둘 모니터 = 매니저 창이 있는 모니터. 띠가 다른 모니터로 밀려나도 매니저 쪽으로 돌아온다."""
+        manager_screen = getattr(self.manager, "screen", None)
+        try:
+            screen = manager_screen() if callable(manager_screen) else None
+        except RuntimeError:
+            screen = None
+        return screen or self.screen()
+
     def place(self):
-        screen = self.screen()
+        screen = self.target_screen()
+        if getattr(self, "_placed_screen", None) is not None and self._placed_screen is not screen:
+            self.appbar.remove()   # 다른 모니터로 옮길 때는 옛 모니터 자리를 먼저 돌려준다
+        self._placed_screen = screen
         full, avail = screen.geometry(), screen.availableGeometry()
         right = full.left() + full.width()                       # 오른쪽 끝은 화면 끝(availableGeometry 는 띠 자신을 빼므로 안 씀)
         top, height = avail.top(), avail.height()                # 위아래는 윈도우 작업표시줄을 피함
@@ -225,6 +262,8 @@ class SideBar(QWidget):
         self.timer.stop(); self.appbar.remove(); super().closeEvent(event)
 
     def refresh(self):
+        if self.target_screen() is not getattr(self, "_placed_screen", None):   # 매니저를 다른 모니터로 옮김
+            self.place()
         dashboard = getattr(self.manager, "dashboard", None)
         try:
             state = json.loads(dashboard.state_bytes().decode("utf-8")) if dashboard and dashboard.running else self.manager.dashboard_state()

@@ -10416,7 +10416,8 @@ class Manager(QMainWindow):
         if not url:
             return None
         rec = (self.cfg.get("chat_history", {}).get(sid) or {}).get(url) or {}
-        return {"url": url, "title": str(rec.get("title") or ""), "project": str(rec.get("project") or ""),
+        title = rec.get("title") or (work.get("title") if work.get("url") == url else "")
+        return {"url": url, "title": str(title or ""), "project": str(rec.get("project") or ""),
                 "status": str(rec.get("status") or ""), "seen": str(rec.get("seen") or "")}
 
     def recent_chat_mark(self, key: str) -> tuple[str, str] | None:

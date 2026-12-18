@@ -57,3 +57,32 @@ def test_sidebar_close_removes_appbar(qapp):
     bar.appbar.api = lambda msg, ptr: calls.append(msg) or 1
     bar.show(); app.processEvents(); bar.close(); app.processEvents()
     assert calls[-1] == 1
+
+
+def test_edge_name_and_closed_title_and_pause_hour():
+    """ISSUE-132: 엣지는 E(이름), 닫힌 계정도 작업 대화 제목, 멈춘 것은 시각만 작게 + 멈춘 대화 제목."""
+    from side_bar import short_name, resume_hour
+    assert short_name("Edge · 한멜") == "E(한멜)"
+    assert short_name("Edge (lee@x.kr)") == "E(lee)" and short_name("Edge") == "Edge"
+    assert short_name("168 (a@b)") == "168"
+    assert resume_hour("⏸ 11:10까지 (2시간 3분)") == "11시" and resume_hour("11:40 풀림") == "11시반"
+    idle = card_line({"kind": "idle", "name": "173", "recent": {"title": "T141 체육 계획"}})
+    assert idle["task"] == "T141 체육 계획"
+    stopped = card_line({"kind": "stopped", "name": "163", "pause": "⏸ 11:10까지 (2시간)",
+                         "closed": {"title": "MR80 검토"}})
+    assert (stopped["task"], stopped["hour"]) == ("MR80 검토", "11시") and "11:10" in stopped["tooltip"]
+    assert card_line({"kind": "stopped", "pause": "⏸ 09:20까지"})["task"] == "⏸ 09:20까지"   # 제목 모르면 예전처럼
+
+
+def test_sidebar_follows_manager_screen(qapp):
+    class M:
+        def __init__(self, screen): self._screen = screen
+        def screen(self): return self._screen
+        def dashboard_state(self): return {"groups": [], "todos": []}
+        def side_bar_activate(self, item): pass
+        def open_dashboard(self): pass
+    screen = qapp.primaryScreen()
+    bar = SideBar(M(screen))
+    assert bar.target_screen() is screen
+    bar.manager._screen = None
+    assert bar.target_screen() is bar.screen()

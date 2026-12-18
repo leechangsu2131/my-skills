@@ -5066,3 +5066,17 @@ def test_taskbar_grouping_edge_modes_other_skips_and_restore(qapp, tmp_path, mon
 
 
 
+
+
+def test_taskbar_icon_not_rewritten_when_same(tmp_path):
+    """같은 그룹 아이콘을 창마다 다시 쓰면 탐색기가 쓰는 중 파일을 읽어 흰 문서 아이콘이 됨(ISSUE-148)."""
+    import taskbar_id
+    icon = tmp_path / "group_icons" / "2.ico"
+    taskbar_id.make_icon(icon, "깃", "#34a853")
+    first = icon.stat().st_mtime_ns
+    data = icon.read_bytes()
+    taskbar_id.make_icon(icon, "깃", "#34a853")
+    assert icon.stat().st_mtime_ns == first and icon.read_bytes() == data
+    taskbar_id.make_icon(icon, "투", "#ea4335")   # 그룹 순서가 바뀌면 그림이 달라져 바꿔 씀
+    assert icon.read_bytes() != data
+    assert not (tmp_path / "group_icons" / "2.ico.tmp").exists()

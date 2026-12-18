@@ -28,6 +28,7 @@
 - **남은 것(👀)**: 실제 작업표시줄에서 Chrome+Edge 가 `same` 모드로 한 단추로 묶이는지, 안 묶이면 `Edge: Edge 끼리` 로 따로 묶이는지, 9223·9224 자동화 창이 회색 `'기'` `기타 브라우저 창` 한 단추로 모이는지, 매니저 끄기·재시작 뒤 원래 ID·기타 창 키가 유지되는지 확인. 곁일: ISSUE-076 Edge 어두운 모드 남은 것.
 - → 노하우: KNOWHOW.md §5 — 작업표시줄 그룹 묶기(Edge same/edge·기타 창)
 - **관련 파일**: `chrome_profiles.py`(`attach_taskbar_group`·`taskbar_edge_mode`·`on_taskbar_edge_mode_changed`·`toggle_taskbar_grouping`), `taskbar_id.py`, `test_chrome_profiles_ui.py`
+- **흰 문서 아이콘(12-19 08:38, 선생님 캡처 — 깃허브 그룹 단추, Chrome+Edge 는 한 단추로 묶임 확인)**: 창이 묶일 때마다 `make_icon` 이 같은 `group_icons/<n>.ico` 를 다시 써서(파일 시각 08:39:03) 탐색기가 쓰는 중 파일을 읽음 → `save_icon_file`: 그림이 같으면 안 쓰고, 다르면 `.tmp` 에 쓴 뒤 `os.replace`. 이미 흰 단추는 묶기 끄고 다시 켜면 새로 읽음. 시험 `test_taskbar_icon_not_rewritten_when_same`.
 
 ### ISSUE-149: 🔵 진행 중에 남은 옛 항목(001~108) 정리 (2026-12-19, 총괄 — 선생님 '할 일 목록 확인' 때)
 - **상태**: 🟢 해결됨

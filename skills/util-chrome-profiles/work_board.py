@@ -167,3 +167,417 @@ def todo_view(items: dict, names: dict | None = None, now: datetime | None = Non
                      "when": str(item.get("finished") or item.get("assigned") or item.get("made") or "")[5:16].replace("T", " ")})
     rows.sort(key=lambda r: (order[r["state"]], r["when"] if r["state"] != "done" else ""))
     return rows
+
+
+_TAB_KIND = {
+    "ask": ("❓", "답변 필요", "#e6a23c"),
+    "review": ("🔍", "검토", "#d08770"),
+    "merge": ("🔀", "합칠 준비", "#d08770"),
+    "commands": ("⌨", "코드 실행 요청", "#b48ead"),
+    "stopped": ("⏸", "소진", "#89939e"),
+    "run": ("✍", "답하는 중", "#5e9de6"),
+    "unassigned": ("❗", "안 잡음", "#e06c75"),
+    "locked": ("🔒", "잠김", "#76808b"),
+    "done": ("✅", "끝남", "#63b883"),
+    "idle": ("💤", "빈 창·닫힘", "#76808b"),
+    "unread": ("…", "상태 읽는 중", "#89939e"),
+    "other": ("📋", "진행", "#89939e"),
+}
+_TAB_RANK = {
+    "ask": 0, "review": 0, "merge": 0, "commands": 0, "stopped": 0,
+    "run": 1,
+    "unassigned": 2,
+    "locked": 3,
+    "other": 4, "idle": 4, "unread": 4, "done": 4,
+}
+_TASK_NO_RE = re.compile(r"\b(T\d+(?:-\d+)?)\b", re.I)
+_ID_TOKEN_RE = re.compile(r"^([A-Z]{1,2})(\d+)(?:-(\d+))?$")
+_ISO_DT_RE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T\s](\d{2}:\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:?\d{2})?)?")
+_MD_HM_RE = re.compile(r"(?<!\d)(\d{1,2})-(\d{1,2})(?:\s+(\d{2}:\d{2}))?(?!\d)")
+_MERGE_WORDS = ("PR 올림", "합칠 준비", "합칠 것", "검토 통과")
+_REVIEW_WORDS = ("검토", "MR", "PR")
+
+
+def _short_who(value: str) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    raw = re.sub(r"^claude-web-", "", raw)
+    if raw.lower().startswith("edge"):
+        rest = re.sub(r"^edge[\s·:|\-(]*", "", raw, flags=re.I).strip(" )·-")
+        rest = rest.split("(", 1)[0].split("@", 1)[0].strip()
+        return f"E({rest[:3]})" if rest else "Edge"
+    name = raw.split("(", 1)[0].strip()
+    if "@" in name:
+        name = name.split("@", 1)[0].strip()
+    return name[:6]
+
+
+def _parse_tab_dt(val, now_dt: datetime) -> tuple[datetime, bool] | None:
+    if isinstance(val, datetime):
+        dt = val.astimezone().replace(tzinfo=None) if val.tzinfo else val
+        return dt, True
+    text = str(val or "").strip()
+    if not text:
+        return None
+    m = _ISO_DT_RE.search(text)
+    if m:
+        iso = m.group(1)
+        if m.group(2):
+            tz = (m.group(4) or "").replace("Z", "+00:00")
+            if tz and ":" not in tz:
+                tz = tz[:3] + ":" + tz[3:]
+            sec = m.group(3) or "00"
+            dt = datetime.fromisoformat(f"{iso}T{m.group(2)}:{sec}{tz}")
+            if dt.tzinfo:
+                dt = dt.astimezone().replace(tzinfo=None)
+            return dt, True
+        return datetime.fromisoformat(iso), False
+    mm = _MD_HM_RE.search(text)
+    if mm:
+        month, day = int(mm.group(1)), int(mm.group(2))
+        hm = mm.group(3)
+        try:
+            if hm:
+                hh, mi = map(int, hm.split(":"))
+                cand = datetime(now_dt.year, month, day, hh, mi)
+            else:
+                cand = datetime(now_dt.year, month, day)
+            if (cand.date() - now_dt.date()).days > 31:
+                cand = cand.replace(year=now_dt.year - 1)
+            return cand, bool(hm)
+        except ValueError:
+            return None
+    return None
+
+
+def _within_tab_days(dt_info: tuple[datetime, bool] | None, now_dt: datetime, days: int = 5) -> bool:
+    if not dt_info:
+        return True
+    dt, has_time = dt_info
+    if has_time:
+        return (now_dt - dt) <= timedelta(days=days)
+    return (now_dt.date() - dt.date()).days <= days
+
+
+def _pick_done_dt(candidates: list, now_dt: datetime) -> tuple[datetime, bool] | None:
+    fallback = None
+    for cand in candidates:
+        parsed = _parse_tab_dt(cand, now_dt)
+        if not parsed:
+            continue
+        if parsed[1]:
+            return parsed
+        if fallback is None:
+            fallback = parsed
+    return fallback
+
+
+def _extract_task_no(text: str, known_ids: dict[str, str] | None = None) -> str:
+    s = str(text or "")
+    for upper, orig in (known_ids or {}).items():
+        if re.search(rf"(?<![A-Z0-9]){re.escape(upper)}(?![0-9]|-\d)", s, re.I):
+            return orig
+    m = _TASK_NO_RE.search(s)
+    return m.group(1).upper() if m else ""
+
+
+def _strip_task_no(no: str, text: str) -> str:
+    s = " ".join(str(text or "").split())
+    if not no:
+        return s
+    cleaned = re.sub(rf"^{re.escape(no)}\s*[·:\-]?\s*", "", s, flags=re.I).strip()
+    return cleaned or s
+
+
+def _no_sort_key(no: str, title: str) -> tuple:
+    if not no:
+        return (1, "", 0, 0, title)
+    m = _ID_TOKEN_RE.fullmatch(no.upper())
+    if m:
+        return (0, m.group(1), int(m.group(2)), int(m.group(3) or 0), title)
+    return (0, no.upper(), 0, 0, title)
+
+
+def _same_worker_card(worker: str, card: dict) -> bool:
+    w = str(worker or "").strip()
+    if not w:
+        return False
+    cw = str(card.get("worker") or "").strip()
+    cn = str(card.get("name") or "").strip()
+    if cw and w == cw:
+        return True
+    if cn and (w == cn or w.endswith("-" + cn)):
+        return True
+    sw = _short_who(w)
+    return bool(sw) and sw in (_short_who(cw), _short_who(cn))
+
+
+def _card_kind_key(card: dict) -> str:
+    kind = str(card.get("kind") or "idle")
+    work_text = f"{card.get('work') or {}} {card.get('chat_title') or ''}"
+    if kind == "ask":
+        return "ask"
+    if kind == "merge" or any(t in work_text for t in _MERGE_WORDS):
+        return "merge"
+    if kind == "review" or any(t in work_text for t in _REVIEW_WORDS):
+        return "review"
+    if kind == "commands" or card.get("commands"):
+        return "commands"
+    if kind in ("paused", "stopped") or (card.get("closed") or {}).get("state") == "spent" or card.get("pause"):
+        return "stopped"
+    if kind in ("working", "run"):
+        return "run"
+    if kind == "done":
+        return "done"
+    if kind == "unread":
+        return "unread"
+    return "idle"
+
+
+def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | None = None,
+                  now: datetime | str | None = None) -> dict:
+    """매니저 '작업' 탭용 그룹별 순수 요약(ISSUE-137): 작업표(history) + 할 일(todos) + 카드."""
+    now_dt = (_parse_tab_dt(now, datetime.now()) or (datetime.now(), True))[0] if now is not None else datetime.now()
+    gname = str((group or {}).get("name") or "")
+    cards = [c for c in ((group or {}).get("cards") or []) if isinstance(c, dict)]
+    h_rows = [r for r in ((history or {}).get("rows") or []) if isinstance(r, dict)]
+    known_ids = {str(r["id"]).upper(): str(r["id"]) for r in h_rows if r.get("id")}
+
+    group_todos: list[dict] = []
+    for r in todos or []:
+        if not isinstance(r, dict):
+            continue
+        if "group" in r and r["group"] != gname:
+            continue
+        group_todos.append(r)
+
+    todos_by_no: dict[str, list[dict]] = {}
+    free_todos: list[dict] = []
+    for r in group_todos:
+        no = _extract_task_no(f"{r.get('text', '')} {r.get('doing', '')}", known_ids)
+        if no:
+            todos_by_no.setdefault(no.upper(), []).append(r)
+        else:
+            free_todos.append(r)
+
+    cards_by_key = {c["key"]: c for c in cards if c.get("key")}
+    cards_by_sid = {c["sid"]: c for c in cards if c.get("sid")}
+    used_cards: set[str] = set()
+
+    def _find_card_for(todo: dict | None, worker: str, no: str) -> dict | None:
+        if todo:
+            if todo.get("key") and todo["key"] in cards_by_key:
+                return cards_by_key[todo["key"]]
+            if todo.get("sid") and todo["sid"] in cards_by_sid:
+                return cards_by_sid[todo["sid"]]
+        if worker:
+            for c in cards:
+                if _same_worker_card(worker, c):
+                    return c
+        if no:
+            for c in cards:
+                ckey = _card_kind_key(c)
+                if ckey in ("ask", "review", "merge", "commands", "stopped", "run"):
+                    c_text = f"{c.get('chat_title', '')} {(c.get('work') or {}).get('doing', '')}"
+                    if _extract_task_no(c_text, known_ids).upper() == no.upper():
+                        return c
+        return None
+
+    def _build_open(no: str, title: str, state: str, state_head: str, worker_raw: str,
+                    news: str, locked_by: list[str], todo: dict | None, card: dict | None) -> dict:
+        if card and card.get("key"):
+            used_cards.add(card["key"])
+        who_raw = (todo.get("who") if todo else "") or worker_raw or (
+            (card.get("worker") or card.get("name")) if card else "") or ""
+        who = _short_who(who_raw)
+
+        # 카드가 다른 T 번호를 보고 있으면 라이브 상태(kind)를 이 작업에 덮어쓰지 않음
+        card_ok = card is not None
+        if card and no:
+            c_no = _extract_task_no(f"{card.get('chat_title', '')} {(card.get('work') or {}).get('doing', '')}", known_ids)
+            if c_no and c_no.upper() != no.upper() and not (todo and todo.get("own")):
+                card_ok = False
+
+        t_kind = str((todo or {}).get("kind") or "")
+        t_cmds = (todo or {}).get("commands") or []
+        c_kind = _card_kind_key(card) if card_ok else ""
+        blocked_txt = ((todo or {}).get("blocked") or (card.get("blocked") if card_ok else "") or "")
+        signal_text = " ".join(x for x in (state, news, (todo or {}).get("next", ""),
+                                           (card.get("work") or {}).get("doing", "") if card_ok else "",
+                                           title if not no and todo else "") if x)
+
+        if t_kind == "ask" or c_kind == "ask" or state_head in ("선생님", "막힘") or blocked_txt:
+            k = "ask"
+        elif t_kind == "merge" or c_kind == "merge" or any(w in signal_text for w in _MERGE_WORDS):
+            k = "merge"
+        elif t_kind == "review" or c_kind == "review" or state_head == "검토" or any(w in signal_text for w in _REVIEW_WORDS):
+            k = "review"
+        elif t_kind == "commands" or c_kind == "commands" or t_cmds or (card_ok and card.get("commands")):
+            k = "commands"
+        elif t_kind in ("stopped", "paused") or c_kind == "stopped":
+            k = "stopped"
+        elif t_kind in ("run", "working") or c_kind == "run":
+            k = "run"
+        elif locked_by:
+            k = "locked"
+        elif not who:
+            k = "unassigned"
+        elif c_kind in ("idle", "unread") and not state_head:
+            k = c_kind
+        else:
+            k = "other"
+
+        icon, label, color = _TAB_KIND[k]
+        if k == "other" and state_head:
+            label = state_head
+        if k == "locked":
+            label = "잠김"
+        rank = _TAB_RANK[k]
+
+        clean_title = _strip_task_no(no, title)
+        lock_badge = ""
+        if locked_by and "🔒" not in clean_title:
+            lock_badge = " ".join(f"🔒{ref}" for ref in locked_by)
+        short_news = " ".join(str(news or "").split())[:50]
+        if short_news == clean_title:
+            short_news = ""
+        status_badge = f"{icon} {label}".strip()
+        text = " · ".join(x for x in (no, clean_title, lock_badge, short_news, f"👤 {who}" if who else "", status_badge) if x)
+        key = (todo.get("key") if todo else "") or (card.get("key") if card else "") or ""
+        hwnd = int((todo.get("hwnd") if todo else 0) or (card.get("hwnd") if card else 0) or 0)
+        tip_lines = [text]
+        if state:
+            tip_lines.append(f"상태: {state}")
+        if news and news != short_news:
+            tip_lines.append(f"소식: {news}")
+        if locked_by:
+            tip_lines.append(f"선행: {', '.join(locked_by)}")
+        return {
+            "no": no, "title": clean_title, "who": who, "state": state,
+            "icon": icon, "label": label, "color": color, "news": news,
+            "locked_by": list(locked_by), "key": key, "hwnd": hwnd,
+            "unassigned": (k == "unassigned"), "rank": rank,
+            "text": text, "tooltip": "\n".join(tip_lines),
+            "assign_key": no or clean_title, "assign_title": clean_title,
+            "_sort": (rank, *_no_sort_key(no, clean_title)),
+        }
+
+    open_rows: list[dict] = []
+    done_rows: list[dict] = []
+    done_nos: set[str] = set()
+    extra_older_done = 0
+
+    for h in h_rows:
+        no = str(h.get("id") or "")
+        matched_todos = todos_by_no.pop(no.upper(), []) if no else []
+        todo = next((r for r in matched_todos if r.get("state") != "done"), matched_todos[0] if matched_todos else None)
+        if h.get("done"):
+            done_nos.add(no.upper())
+            merge = h.get("merge") or {}
+            dt_info = _pick_done_dt([merge.get("at"), h.get("done_at"), h.get("last_news"), h.get("status"),
+                                     todo.get("finished") if todo else "", todo.get("when") if todo else ""], now_dt)
+            if not _within_tab_days(dt_info, now_dt, 5):
+                extra_older_done += 1
+                continue
+            authors = merge.get("authors") or []
+            trail = h.get("trail") or (todo.get("trail") if todo else []) or []
+            who_raw = (merge.get("merger") or (authors[-1] if authors else "") or h.get("worker")
+                       or (todo.get("who") if todo else "") or (trail[-1] if trail else "") or "")
+            who = _short_who(who_raw)
+            when = dt_info[0].strftime("%m-%d %H:%M" if dt_info[1] else "%m-%d") if dt_info else ""
+            clean_title = _strip_task_no(no, h.get("title") or (todo.get("text") if todo else ""))
+            text = " · ".join(x for x in (no, clean_title, f"✅ {who}" if who else "✅ 완료", when) if x)
+            card = _find_card_for(todo, h.get("worker") or who_raw, no)
+            done_rows.append({
+                "no": no, "title": clean_title, "who": who, "when": when,
+                "key": (h.get("key") or (todo.get("key") if todo else "") or (card.get("key") if card else "") or ""),
+                "hwnd": int(h.get("hwnd") or (todo.get("hwnd") if todo else 0) or (card.get("hwnd") if card else 0) or 0),
+                "text": text, "_dt": dt_info[0] if dt_info else datetime.min,
+            })
+            continue
+
+        worker_raw = ((todo.get("who") if todo else "") or h.get("worker") or "")
+        card = _find_card_for(todo, worker_raw, no)
+        if not card and h.get("key") and h["key"] in cards_by_key:
+            card = cards_by_key[h["key"]]
+        news = ((todo.get("blocked") or todo.get("news") or todo.get("next")) if todo else "") or str(h.get("last_news") or "")
+        open_rows.append(_build_open(
+            no=no, title=str(h.get("title") or (todo.get("text") if todo else "")),
+            state=str(h.get("status") or (todo.get("state") if todo else "") or ""),
+            state_head=str(h.get("status_head") or ""),
+            worker_raw=worker_raw, news=news,
+            locked_by=list(h.get("locked_by") or []),
+            todo=todo, card=card,
+        ))
+
+    remaining_todos = [r for lst in todos_by_no.values() for r in lst] + free_todos
+    for todo in remaining_todos:
+        no = _extract_task_no(f"{todo.get('text', '')} {todo.get('doing', '')}", known_ids)
+        if todo.get("state") == "done":
+            dt_info = _pick_done_dt([todo.get("finished"), todo.get("when")], now_dt)
+            if not _within_tab_days(dt_info, now_dt, 5):
+                extra_older_done += 1
+                continue
+            trail = todo.get("trail") or []
+            who = _short_who(todo.get("who") or (trail[-1] if trail else "") or "")
+            when = dt_info[0].strftime("%m-%d %H:%M" if dt_info[1] else "%m-%d") if dt_info else ""
+            clean_title = _strip_task_no(no, todo.get("text") or todo.get("doing") or "")
+            text = " · ".join(x for x in (no, clean_title, f"✅ {who}" if who else "✅ 완료", when) if x)
+            done_rows.append({
+                "no": no, "title": clean_title, "who": who, "when": when,
+                "key": str(todo.get("key") or ""), "hwnd": int(todo.get("hwnd") or 0),
+                "text": text, "_dt": dt_info[0] if dt_info else datetime.min,
+            })
+            continue
+        card = _find_card_for(todo, todo.get("who") or "", no)
+        news = str(todo.get("blocked") or todo.get("news") or todo.get("next") or "")
+        title = str(todo.get("doing") or todo.get("text") or "")
+        open_rows.append(_build_open(
+            no=no, title=title, state=str(todo.get("state") or ""), state_head="",
+            worker_raw=str(todo.get("who") or ""), news=news, locked_by=[], todo=todo, card=card,
+        ))
+
+    idle_accounts: list[str] = []
+    idle_cards: list[dict] = []
+    for card in cards:
+        ckey = card.get("key") or ""
+        if ckey in used_cards:
+            continue
+        kind = _card_kind_key(card)
+        work = card.get("work") or {}
+        labels = card.get("tasks") or []
+        doing = str(work.get("doing") or (labels[0] if labels else "") or card.get("chat_title") or "").strip()
+        no = _extract_task_no(f"{doing} {' '.join(map(str, labels))}", known_ids)
+        if no and no.upper() in done_nos and kind in ("idle", "done"):
+            kind = "done"
+        has_active_kind = kind in ("ask", "review", "merge", "commands", "stopped", "run")
+        has_work_doing = kind == "idle" and bool(work.get("doing") or labels)
+        if has_active_kind or has_work_doing:
+            desc = doing or str(work.get("blocked") or work.get("next") or card.get("kind_note") or "")
+            open_rows.append(_build_open(
+                no=no, title=desc, state=str(card.get("status") or ""), state_head="",
+                worker_raw=str(card.get("worker") or card.get("name") or ""),
+                news=str(work.get("blocked") or work.get("next") or card.get("kind_note") or ""),
+                locked_by=[], todo=None, card=card,
+            ))
+        else:
+            short = _short_who(card.get("worker") or card.get("name") or ckey)
+            idle_accounts.append(short)
+            idle_cards.append({"name": short, "key": ckey, "hwnd": int(card.get("hwnd") or 0)})
+
+    open_rows.sort(key=lambda r: r["_sort"])
+    done_rows.sort(key=lambda r: r["_dt"], reverse=True)
+    for r in open_rows:
+        r.pop("_sort", None)
+    for r in done_rows:
+        r.pop("_dt", None)
+
+    older_done = int((history or {}).get("older_done") or 0) + extra_older_done
+    return {
+        "open": open_rows,
+        "done": done_rows,
+        "older_done": older_done,
+        "idle_accounts": idle_accounts,
+        "idle_cards": idle_cards,
+    }

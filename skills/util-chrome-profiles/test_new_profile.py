@@ -82,3 +82,160 @@ def test_startup_urls_reads_secure_preferences_first(tmp_path, monkeypatch):
     (d / "Secure Preferences").write_text("{}", encoding="utf-8")
     assert n.startup_urls("Profile 9") == ["https://x"]
     assert n.startup_urls("Profile 99") is None
+
+
+def test_setup_dry_run_table_and_connectors(monkeypatch, capsys):
+    monkeypatch.setattr(n, "read_shared_config", lambda *a, **kw: {
+        "group_prompts": {"홈페이지": {"project_name": "홈페이지 제작", "instructions": "[claude-web-170]\n공통 지침"}}
+    })
+    monkeypatch.setattr(n, "_ensure_uia", lambda: (_ for _ in ()).throw(AssertionError("dry-run 에서 UIA 호출 금지")))
+    monkeypatch.setattr(n, "launch", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("dry-run 에서 Chrome 실행 금지")))
+    assert n.main(["setup", "180", "181", "--group", "홈페이지", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "180" in out and "181" in out
+    assert "홈페이지 제작" in out
+    assert "GitLab" in out and "Supabase" in out and "연결(connect)" in out
+
+    # 모르는 그룹은 연결 칸 없음
+    assert n.main(["setup", "180", "--group", "없는그룹", "--dry-run"]) == 0
+    out2 = capsys.readouterr().out
+    assert "180" in out2 and "없는그룹" in out2
+    assert "연결" not in out2 and "connect" not in out2
+
+
+def test_setup_result_table_skip_and_retry_failed_only(monkeypatch, capsys):
+    monkeypatch.setattr(n, "_ensure_uia", lambda: None)
+    monkeypatch.setattr(n, "account", lambda num: (f"acct{num}@example.net", "pw!"))
+    monkeypatch.setattr(n, "folder_for", lambda email: "Profile 36")
+    monkeypatch.setattr(n, "read_shared_config", lambda *a, **kw: {"group_prompts": {}})
+    monkeypatch.setattr(n, "step_login", lambda *a, **kw: ("⏭", "이미 claude.ai 로그인됨"))
+    monkeypatch.setattr(n, "step_group", lambda *a, **kw: ("👀", "매니저를 켜고 다시"))
+    monkeypatch.setattr(n, "step_connect", lambda *a, **kw: ("👀", "GitLab·Supabase 를 이 계정으로 연결해 주세요"))
+
+    code = n.main(["setup", "180", "--group", "홈페이지"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "⏭(이미 claude.ai 로그인됨)" in out
+    assert "✗(그룹 지침이 비어 있음" in out
+    assert "👀(매니저를 켜고 다시)" in out
+    assert "👀(GitLab·Supabase 를 이 계정으로 연결해 주세요)" in out
+
+    # 실패한 단계(또는 수정 후 재실행)에서 이미 된 단계는 ⏭, project 만 ✔
+    monkeypatch.setattr(n, "step_project", lambda *a, **kw: ("✔", "프로젝트 '홈페이지' 지침 저장·확인"))
+    monkeypatch.setattr(n, "step_group", lambda *a, **kw: ("⏭", "이미 '홈페이지' 그룹에 있음"))
+    monkeypatch.setattr(n, "step_connect", lambda *a, **kw: ("⏭", "이미 모든 커넥터 연결됨"))
+    code2 = n.main(["setup", "180", "--group", "홈페이지"])
+    out2 = capsys.readouterr().out
+    assert code2 == 0
+    assert "180 | ⏭(이미 claude.ai 로그인됨) | ✔ | ⏭(이미 '홈페이지' 그룹에 있음) | ⏭(이미 모든 커넥터 연결됨)" in out2
+
+    # 실패한 단계만 골라서 실행
+    assert n.main(["setup", "180", "--group", "홈페이지", "--steps", "project"]) == 0
+
+
+def test_setup_project_empty_instructions_and_uia_order_and_mismatch(monkeypatch):
+    # 그룹 지침이 비면 ✗
+    assert n.step_project("180", "Profile 36", "홈페이지", cfg={"group_prompts": {}}) == (
+        "✗", "그룹 지침이 비어 있음 — 매니저 그룹별 설정에서 먼저"
+    )
+
+    calls = []
+    pasted = []
+    monkeypatch.setattr(n, "project_open_or_create", lambda folder, name: (calls.append(("create", name)) or "created"))
+    monkeypatch.setattr(n, "project_read_instructions", lambda folder: (calls.append(("read", folder)) or ""))
+    monkeypatch.setattr(n, "project_paste_instructions", lambda folder, text: (calls.append(("paste", text)), pasted.append(text)))
+    monkeypatch.setattr(n, "project_save_instructions", lambda folder: calls.append(("save", folder)))
+    monkeypatch.setattr(n, "project_reload_and_read", lambda folder: (calls.append(("reload_read", folder)) or pasted[-1]))
+
+    cfg = {"group_prompts": {"홈페이지": {"project_name": "홈페이지", "instructions": "[claude-web-163] ← 이름\n\n규칙 본문"}}}
+    mark, _ = n.step_project("180", "Profile 36", "홈페이지", cfg=cfg)
+    assert mark == "✔"
+    assert [c[0] for c in calls] == ["create", "read", "paste", "save", "reload_read"]
+    assert pasted[0].startswith("[claude-web-180] ← 이름\n\n규칙 본문")
+
+    # 이미 같은 지침이면 ⏭ (paste/save 안 함)
+    calls.clear()
+    monkeypatch.setattr(n, "project_read_instructions", lambda folder: "[claude-web-180] ← 이름\n\n규칙 본문\n")
+    closed = []
+    monkeypatch.setattr(n, "project_close_instructions", lambda folder: closed.append(folder))
+    mark2, _ = n.step_project("180", "Profile 36", "홈페이지", cfg=cfg)
+    assert mark2 == "⏭" and closed == ["Profile 36"]
+    assert [c[0] for c in calls] == ["create"]
+
+    # 다시 읽은 글이 다르면 ✗
+    monkeypatch.setattr(n, "project_read_instructions", lambda folder: "")
+    monkeypatch.setattr(n, "project_reload_and_read", lambda folder: "다른 글")
+    mark3, why3 = n.step_project("180", "Profile 36", "홈페이지", cfg=cfg)
+    assert mark3 == "✗" and "다름" in why3
+
+
+def test_setup_group_queue_and_manager_off(tmp_path, monkeypatch):
+    import dashboard
+    missing_info = tmp_path / "nope.json"
+    # 매니저 꺼짐 → 👀 (공유 config 직접 수정 금지)
+    assert n.step_group("180", "Profile 36", "u180@example.net", "홈페이지",
+                        cfg={"groups": []}, info_path=missing_info) == ("👀", "매니저를 켜고 다시")
+
+    # 매니저 켜짐 대역(DashboardServer) → 명령 큐에 move_group 들어감
+    info_path = tmp_path / "dashboard.json"
+    srv = dashboard.DashboardServer(port=0, info_path=info_path)
+    srv.set_state({"updated": "10:00:00", "groups": [{"name": "미분류", "cards": [{"key": "Profile 36"}]}], "log": []})
+    srv.start()
+    try:
+        mark, _ = n.step_group("180", "Profile 36", "u180@example.net", "홈페이지",
+                               cfg={"groups": []}, info_path=info_path, confirm_wait=0)
+        assert mark == "✔"
+        assert srv.actions.get_nowait() == {"action": "move_group", "key": "Profile 36", "hwnd": 0, "group": "홈페이지"}
+
+        # 이미 그 그룹에 있으면 ⏭
+        srv.set_state({"updated": "10:00:01", "groups": [{"name": "홈페이지", "cards": [{"key": "Profile 36"}]}], "log": []})
+        mark2, _ = n.step_group("180", "Profile 36", "u180@example.net", "홈페이지",
+                                cfg={"groups": []}, info_path=info_path, confirm_wait=0)
+        assert mark2 == "⏭" and srv.actions.empty()
+    finally:
+        srv.stop()
+
+
+def test_setup_does_not_leak_email_or_password(tmp_path, monkeypatch, capsys):
+    secret_email = "secret262a180@sc.gyo6.net"
+    secret_pw = "S3cr3tPw!987"
+    env = _env(tmp_path, f"GOOGLE_WALLPAPER_ACCOUNT_1_ALIAS=학생180\n"
+                         f"GOOGLE_WALLPAPER_ACCOUNT_1_EMAIL={secret_email}\n"
+                         f"GOOGLE_WALLPAPER_ACCOUNT_1_PASSWORD={secret_pw}\n")
+    monkeypatch.setenv("GOOGLE_WALLPAPER_ENV", str(env))
+    monkeypatch.setattr(n, "_ensure_uia", lambda: None)
+    monkeypatch.setattr(n, "folder_for", lambda email: "Profile 36")
+    monkeypatch.setattr(n, "read_shared_config", lambda *a, **kw: {"group_prompts": {}})
+    # 오류 메시지에 실수로 이메일/비밀번호가 들어와도 출력에서 가려져야 함
+    monkeypatch.setattr(n, "step_login", lambda *a, **kw: (_ for _ in ()).throw(
+        n.Stop(f"로그인 실패: {secret_email} / {secret_pw}")))
+
+    assert n.main(["setup", "180", "--group", "홈페이지"]) == 1
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err
+    assert secret_email not in combined and secret_pw not in combined
+
+    # dry-run 에도 안 나옴
+    assert n.main(["setup", "180", "--group", "홈페이지", "--dry-run"]) == 0
+    captured2 = capsys.readouterr()
+    assert secret_email not in captured2.out and secret_pw not in captured2.out
+
+
+def test_pick_google_account_prefers_data_identifier_hyperlink_and_connectors_missing():
+    class Ctrl:
+        def __init__(self, ctype, name):
+            self.ControlTypeName = ctype
+            self.Name = name
+
+    # outer ListItemControl 이 먼저 나와도 HyperlinkControl([data-identifier]) 을 우선 고름(ISSUE-117)
+    ctrls = [Ctrl("ListItemControl", "a@sc.gyo6.net 전체"), Ctrl("HyperlinkControl", "a@sc.gyo6.net")]
+    picked = n.pick_google_account_ctrl(ctrls, "a@sc.gyo6.net")
+    assert picked.ControlTypeName == "HyperlinkControl"
+
+    # 커넥터 화면: GitLab 은 연결됨, Supabase 는 연결 단추만 있음
+    conn_ctrls = [
+        Ctrl("TextControl", "GitLab"), Ctrl("ButtonControl", "연결 해제"),
+        Ctrl("TextControl", "Supabase"), Ctrl("ButtonControl", "연결"),
+    ]
+    assert n.connectors_missing(conn_ctrls, ["GitLab", "Supabase"]) == ["Supabase"]
+    assert n.connectors_missing([Ctrl("TextControl", "GitLab"), Ctrl("TextControl", "연결됨")], ["GitLab"]) == []

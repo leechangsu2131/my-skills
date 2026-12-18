@@ -261,3 +261,15 @@ def test_task_history_in_page_and_state(server):
     assert "jumpHistoryRow" in html and "끝난 일 " in html
     status, body = _request(server, "GET", f"/api/state?t={server.token}")
     assert status == 200 and json.loads(body)["task_history"] == sample
+
+
+def test_move_group_action_is_validated_and_queued(server):
+    """ISSUE-124: 새 프로필 첫 설정 — move_group 액션은 프로필 키와 그룹 이름이 있어야 대기열에 들어간다."""
+    post = lambda body: _request(server, "POST", f"/api/action?t={server.token}",  # noqa: E731
+                                 body=json.dumps(body, ensure_ascii=False).encode(),
+                                 headers={"Content-Type": "application/json"})[0]
+    assert post({"action": "move_group", "key": "", "group": "홈페이지"}) == 400
+    assert post({"action": "move_group", "key": "Profile 36", "group": "  "}) == 400
+    assert server.actions.empty()
+    assert post({"action": "move_group", "key": "Profile 36", "hwnd": 0, "group": " 홈페이지 "}) == 200
+    assert server.actions.get_nowait() == {"action": "move_group", "key": "Profile 36", "hwnd": 0, "group": "홈페이지"}

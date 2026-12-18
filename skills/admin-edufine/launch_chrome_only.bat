@@ -4,10 +4,16 @@ rem Used by the morning bundle of util-bat-launcher. Profile folder: %LOCALAPPDA
 rem Messages are English on purpose: Korean text can break cmd parsing (ISSUE-014).
 
 powershell -NoProfile -Command "$c=New-Object Net.Sockets.TcpClient; try { $c.Connect('127.0.0.1',9222); exit 0 } catch { exit 1 } finally { $c.Close() }" >nul 2>nul
+if errorlevel 1 goto notrunning
+rem Already running: bring its window to the front instead of silently exiting (ISSUE-017).
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0focus_chrome_9222.ps1" >nul 2>nul
 if not errorlevel 1 (
-    echo 9222 Chrome is already running.
+    echo 9222 Chrome is already running - window brought to front.
     exit /b 0
 )
+rem Running with no window (all windows closed, background process left): the start line below opens one in it.
+echo 9222 Chrome is running but has no window - opening a new window.
+:notrunning
 
 rem Port 9222 may still be held on ::1 by a Chrome with ANOTHER profile folder; two Chromes on 9222 fight (knowhow/neis.md 1).
 powershell -NoProfile -Command "$c = Get-CimInstance Win32_Process -Filter \"name='chrome.exe'\" | Where-Object { $_.CommandLine -like '*remote-debugging-port=9222*' -and $_.CommandLine -notlike '*--type=*' -and $_.CommandLine -notlike '*my-skills\chrome-9222*' }; if ($c) { exit 2 }; exit 0"

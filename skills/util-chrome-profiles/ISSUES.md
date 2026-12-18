@@ -930,7 +930,7 @@
 > | 6 | **오른쪽 세로 띠 = 크롬 프로필 전용 작업표시줄 + 관제 창**(그룹·프로필 줄, 아래 할 일) — 1단계 좁은 띠 | 126·123 | 🔵 결정됨(12-18) | 🤖 1단계 → 👀 모양 잡기 | — |
 > | 6-1 | 미리보기 대신 한 줄: 누가 · 무슨 일 · 요청 종류(🔍 검토·🔀 합치기 · ⌨ 코드 실행 · ❓ 답변) | 128 | 🟡 띠에 1단계 | 👀 함께 | 6번 |
 > | 6-3 | **대화 제목을 작업 중심으로**(`T129 …`·`MR80 …` 를 제목 앞에, 맡길 때·MR 올라올 때 저절로) + 띠·트리에서 **이름 칸 줄이고 대화 제목이 보이게**(엣지 긴 이름) | 130 | 🟡 코드 됨(12-18 07:46, 81618fa0 — 순서표만 늦게 고침) — 제목 자동 T·MR·PR·이름 6자 | 👀 실제 띠·제목 확인 | — |
-> | 6-7 | **전원 관리** — 절전 설정·지금 무엇이 잠을 막는지 보이고 매니저에서 바로 바꾸기 | 133 | 🟡 1단계 됨(12-18, 안티그래비티) — 보기·절전 시간 바꾸기, 잠 막는 것 목록(2단계) | 🤖 → 👀 | — |
+> | 6-7 | **전원 관리** — 절전 설정·지금 무엇이 잠을 막는지 보이고 매니저에서 바로 바꾸기 | 133 | 🟡 2단계 코드(12-18 밤, 안티그래비티) — 관리자 작업 설치·잠 막는 것·무시 목록, 선생님 설치 단추·UAC 한 번 | 🤖 → 👀 | — |
 > | 6-6 | 띠·트리 이름·멈춤 다듬기 — 엣지는 `E(한멜)` 꼴, 멈춘 것은 이름 옆에 작게 시각(`11시`)만 + 대화 칸에 **멈춘 대화 제목** | 132·134 | 🟡 고침(12-18 09:20) — 닫힌 계정도 작업 대화 제목, 띠는 매니저 모니터를 따라감(134) | 👀 확인 | — |
 > | 6-4 | 🐞 **'지금 하는 대화'를 연 순서가 아니라 작업 활동으로** — 선생님이 확인차 옛 대화를 열면 그게 작업 중으로 보여 할 일을 놓침 + **PC 가 바뀌면 옛 대화로 남음** | 131 | 🟡 **다시 고침(12-18 오전)** — 마지막 메시지 시각으로 판정·띠/트리/현황판이 작업 대화 기준 — **선생님 실제 창 확인 대기** | 👀 확인 | — |
 > | 6-5 | 아래 작업표시줄에서 **같은 그룹 크롬 창을 단추 하나로 묶기**(126 (가)) — 설정 칸으로 켜고 끔 | 126 | 🟡 코드 됨(12-18, PC 설정 칸 기본 끔) | 👀 설정 켜고 실제 작업표시줄 | — |
@@ -957,6 +957,9 @@
   - **본 것**: ① `group_item()` 이 `~DRAG` 로 그룹 줄 드래그를 막아 두었으나 `save()`·`build_tree()`·`dashboard_state()` 는 모두 트리 맨 위 줄 순서대로 `cfg["groups"]` 를 읽고 쓴다. ② `미분류`(`UNGROUPED`)도 따로 두지 않고 `cfg["groups"]` 안에 일반 그룹과 똑같이 들어 있다. ③ `config_merge.merge_groups()` 는 `our_names == base_names` 비교에 리스트 순서가 포함돼 이 PC 에서 순서만 바꿔도 바뀐 순서를 유지한다(다른 PC 가 지운 그룹만 빼고 새 그룹은 뒤에 붙임).
   - **한 일**: `chrome_profiles.py` 에 순수 함수 `reorder(names, name, where)`·`Manager.move_group_order(name, where)` 추가(`other_group` 은 늘 맨 아래 유지, 트리·`cfg["groups"]`·미리보기·현황판·띠 함께 갱신, 기존 `save()`→`write_config()` 로 저장 담당/`pending` 규칙 유지, `adopt_config` 에서도 띠·현황판 갱신), 트리 그룹 오른쪽 클릭 `그룹 순서 ▸ 위로/아래로/맨 위로/맨 아래로` 추가(`미분류` 포함). `side_bar.py` `GroupHeader` 오른쪽 클릭 메뉴(위로/아래로/맨 위로/맨 아래로 → `move_group_order` + `refresh()`) 추가 — 전체보기·그룹별보기·`step_group` 모두 이 순서를 따름.
   - **시험**: `test_side_bar.py` + `test_config_merge.py` `29 passed`(새 시험 `test_group_reorder_only_keeps_new_order_and_other_pc_profile_additions`, `test_sidebar_group_header_menu_reorders_and_follows_order`), `test_chrome_profiles_ui.py` `113 passed, 1 failed`(새 시험 `test_reorder_group_names`, `test_move_group_order_updates_tree_config_dashboard_and_menu` 통과; 실패 1은 `test_read_bg_claude_tab_peek_and_restore` — `user_typing` 기존 무관 실패). `python tools/build_catalog.py --check` 통과.
+- **그룹 열기·닫기 메뉴(12-18 밤)**:
+  - **한 일**: `chrome_profiles.py` 에 `Manager.group_profile_keys(name)`(트리 순서로 이 PC 프로필 키만 반환, 다른 PC 회색 줄·메모 제외)을 추가하고, `side_bar.py` 에 공용 `add_group_window_actions(menu, manager, name)` 을 두어 띠 `GroupHeader` 오른쪽 클릭 메뉴 맨 위(접힘 상태 무관, 52px 접힌 폭 제외, `hasattr` 있는 항목만)와 매니저 트리 그룹 오른쪽 클릭(`tree_menu`)이 함께 `▶ 그룹 열기 (n개)`(`open_profiles`, 창 수 제한·간격 규칙 그대로)·`▶ 그룹 열고 최근 대화로 (n개)`(`open_and_enter_recent`)·`✕ 그룹 창 모두 닫기 (m개)`(`confirm_close(hwnds, f"'{name}' 그룹의 창")`)를 쓰게 통일(n·m=0이면 흐림, 띠는 아래에 구분선 + 순서 메뉴).
+  - **시험**: `test_side_bar.py`(`test_sidebar_group_header_menu_open_recent_and_close` — 메뉴 순서·문구·흐림·접힌 헤더·52px 폭·일부 메서드만 있는 가짜 매니저) + `test_chrome_profiles_ui.py`(`test_group_profile_keys_and_tree_group_menu_open_close`) 돌려 `133 passed, 1 failed`(실패 1은 `test_read_bg_claude_tab_peek_and_restore` — `user_typing` 기존 무관 실패).
 - → 노하우: KNOWHOW.md §5 '오른쪽 띠' 줄
 - **관련 파일**: `side_bar.py`(`group_summary`·`step_group`·`hotkey_sheet_lines`·`AltHold`·`HotkeySheet`·`GroupHeader`·`SideBar`), `chrome_profiles.py`(`DEFAULT_HOTKEYS`·`HOTKEY_IDS`·`on_hotkey`), `test_side_bar.py`, `SKILL.md`.
 
@@ -981,7 +984,7 @@
 - **관련 파일**: `side_bar.py`(`target_screen`·`place`·`short_name`·`resume_hour`·`card_line`), `chrome_profiles.py`(`card_recent` 제목)
 
 ### ISSUE-133: 매니저에서 PC 전원(절전) 관리 — 윈도우에서 절전을 켜 놨는데 안 잠드는 것 같음 (2026-12-18, 선생님 "지금 절전모드가 꺼져있는 것 같던데 크롬프로필이 전원관리도 되면 좋겠네 내가 윈도우에서 절전모드다 켜놨는데 전에 클로드코드로 꺼놔서인지 안켜지는듯 … 이것도 추후에")
-- **상태**: 🟡 1단계 됨(12-18, 안티그래비티) — 보기·절전 시간 바꾸기, 잠 막는 것 목록은 관리자 권한(2단계)
+- **상태**: 🟡 2단계 코드(12-18 밤, 안티그래비티) — 선생님이 설치 단추·UAC 한 번
 - **본 것(12-18, 집 PC, 읽기만)**: 전원 설정은 살아 있음 — `powercfg /q` 절전(STANDBYIDLE) AC **60분**(0xe10)·DC 10분, 화면 끄기 AC 5분·DC 2분. `powercfg /requests`(무엇이 잠을 막는지)는 관리자 권한이 없어 빈 결과. 매니저에는 `keep_system_awake`(ISSUE-068 — 소진 계정 '시각 예약'을 기다리는 동안 `SetThreadExecutionState(ES_SYSTEM_REQUIRED)`)가 있으나 이 PC automation.log 에 '시각 예약 절전 막기' 줄이 없어 이번 원인은 아닌 듯. 다른 후보: 크롬 탭의 소리·영상, 켜 둔 서버·Codex/작업반장 실행, 예전에 Claude Code 가 바꾼 설정(`powercfg /requestsoverride`·최대 절전 끔 등).
 - **안**
   1. 매니저 🛠 ▾ '전원' 칸: 지금 절전·화면 끄기 시간(AC/DC), **지금 잠을 막는 것 목록**(`powercfg /requests` — 관리자 권한이 필요하니 처음 한 번 '관리자로 실행' 작업 스케줄러 작업을 만들어 결과 파일만 읽음), 매니저 자신이 막는 중이면 그 까닭(시각 예약 n분 남음).
@@ -991,8 +994,12 @@
   - **한 일**: `power.py`(`parse_powercfg_q`·`read_power`·`parse_powercfg_requests`·`read_requests`·`standby_command`·`set_standby`·`format_minutes`) 추가, `chrome_profiles.py` `🛠 도구 ▾ → 💤 전원(절전) 관리…`(`PowerDialog`·`Manager.power_awake_status`·`Manager.manage_power`) 추가. 절전·화면 끄기·최대 절전 AC/DC 표('안 함' 표시), 매니저 절전 막기 상태(시각 예약 남은 분), `powercfg /requests` 목록/권한 안내, 확인 창 후 절전 시간 변경(`0=안 함`) 및 표 갱신.
   - **이 PC `powercfg /q` 출력 꼴(실측)**: 한국어 Windows(`ConsoleCP=65001`, 바이트 **UTF-8**, 다른 PC 는 `cp949` 가능 → UTF-8 먼저 후 `cp949` 폴백), `가능한 최소/최대/증가: 0x...`(6칸 들여쓰기) 뒤에 `현재 AC 전원 설정 색인: 0x00000e10`(4칸)·`현재 DC 전원 설정 색인: 0x00000258`(4칸). 현재 읽은 값: 절전 AC 60분·DC 10분, 화면 끄기 AC 5분·DC 2분, 최대 절전 AC·DC 안 함(0). `powercfg /requests` 는 비관리자 환경에서 종료 코드 1(UTF-8 stderr `이 명령에는 관리자 권한이 필요하며…`), 4건 조회 총 0.188초.
   - **시험**: `test_power.py` (`parse_powercfg_q` 한/영/타언어·0·오류, `read_power` UTF-8/cp949, `/requests` 혼합·빈·권한 오류, `standby_command`, `set_standby` 가짜 subprocess 0/1, `PowerDialog` offscreen 생성·변경·실패 경고·메뉴 항목).
+- **2단계(12-18)**:
+  - **한 일**: `power.py` 에 관리자 작업 `MySkills-PowerRequests`(트리거 없음, `RunLevel Highest`, 현재 사용자 Interactive) 설치·실행·삭제(`requests_task_installed`·`install_task_command`·`install_requests_task`·`uninstall_requests_task`·`run_requests_task`·`parse_requests_override`·`read_requests_override`) 추가. 작업 실행 시 `chcp 65001`+`OutputEncoding=UTF-8` 로 `powercfg /requests` 와 `/requestsoverride` 를 `TIMESTAMP:` 머리줄과 함께 `data_dir()/power_requests.txt`(UTF-8)에 저장하고, `run_requests_task` 는 `schtasks /run` 뒤 시각 머리줄이 새로워질 때까지(기본 10초) 기다려 읽는다. `PowerDialog` 에 `관리자 작업 설치…` 단추(안 됐을 때만 보임 → UAC 안내 확인 창 → `ShellExecuteW` `runas` 설치 → 바로 재조회), `무시 목록 (powercfg /requestsoverride)` 칸(보기만), 뒤 스레드·`Signal` 비동기 읽기(`_PowerRequestsReader`)를 붙임.
+  - **안전**: 실행 명령은 외부 입력을 받지 않고 `data_dir()` 고정 경로만 제어문자 검사·따옴표 감싸기로 전달, 실제 작업 등록·`runas` 는 시험에서 부르지 않음(대역).
+  - **시험**: `test_power.py` (`schtasks /query` 성공·실패·예외, 설치 명령 작업명·Highest·무트리거·경로 따옴표·제어문자 거부, `ShellExecuteW` `runas` 설치·UAC 취소·삭제 대역, 시각 머리줄 갱신·시간 초과·실패 즉시 반환, `parse_requests_override`, `PowerDialog` offscreen 설치 안 됨→단추/설치 후 즉시 목록·설치 됨→목록·무시 목록 표시).
 - → 노하우: KNOWHOW.md `전원(power.py)` 줄
-- **관련 파일**: `power.py`, `chrome_profiles.py`(`PowerDialog`·`power_awake_status`·`manage_power`·`automation_menu`), `test_power.py`, `side_bar.py`(2단계)
+- **관련 파일**: `power.py`, `chrome_profiles.py`(`_PowerRequestsReader`·`PowerDialog`·`power_awake_status`·`manage_power`·`automation_menu`), `test_power.py`, `SKILL.md`, `side_bar.py`(3단계)
 
 ### ISSUE-132: 띠·트리에서 엣지는 'Edge'만 보여 누군지 모름 · 멈춘 것은 시각만 작게, 대화 칸엔 멈춘 대화 제목 (2026-12-18, 선생님 캡처 — 띠 `✅ Edge | 교육과정 협…`·`❓ Edge | 교사 다면평…`·`⏸ 163 | ⏸ 11:10까지…`)
 - **상태**: 🟡 고침(12-18, ISSUE-134 와 함께) — 선생님 확인 대기
@@ -1116,7 +1123,16 @@
 - **관련 파일**: `chrome_profiles.py`(`continue_interrupted`·`auto_click_once`·`AUTO_CLICK_DEFAULT`·`run_group_mode`·`dashboard_card`), `test_continue_buttons.py`, `test_worker_tags.py`
 
 ### ISSUE-124: 새 프로필 첫 설정 — 프로젝트 지침·커넥터 연결·기본 설정까지 (2026-12-17, 선생님 "크롬프로필 설정 처음 만들었을 때 설정들 - 프로젝트 지침, 연결, ...")
-- **상태**: 📌 백로그 — 체크 목록을 선생님이 정하면 시작
+- **상태**: 🟡 1단계 코드(12-18 밤, 안티그래비티) — 실제 계정으로는 선생님과 처음 돌려 봄
+- **1단계(12-18)**:
+  - **한 일**: `new_profile.py setup <번호...> --group <그룹> [--dry-run] [--steps login,project,group,connect]` 구현.
+    - `login`: `claude.ai` 열기 → 이미 로그인됐으면 `⏭`, 아니면 Google 로 계속 → `[data-identifier]`(`HyperlinkControl` 우선, ISSUE-117) 계정 고르기 → 동의·로그인 확인(전화번호·본인 확인은 멈춤, 이메일·비밀번호 출력 금지·마스킹).
+    - `project`: 공유 `config.json` 의 `group_prompts[그룹]`(읽기만)에서 프로젝트 이름·지침을 읽어 없으면 만들고, `[claude-web-<번호>]` 첫 줄 규칙(ISSUE-007)으로 전체 선택·붙여넣기·저장·F5 새로 고침 뒤 재확인(이미 같으면 `⏭`, 그룹 지침 비어 있거나 재읽기 다르면 `✗`).
+    - `group`: 켜진 매니저가 있으면 현황판 명령 큐(`dashboard.py` `move_group` 액션 + `chrome_profiles.py` `handle_dashboard_actions`, 새 프로필이면 `load_profiles()` 재조회 포함)로 그룹 이동(공유 `config.json` 직접 쓰기 금지), 꺼져 있으면 `👀 매니저를 켜고 다시`.
+    - `connect`: `GROUP_CONNECTORS`(홈페이지 `GitLab·Supabase`, 투자 `GitLab·Google Drive`, 깃허브 `GitHub`, 옵시디언 `GitLab`, 모르는 그룹 빈 목록)에 따라 `claude.ai/settings/connectors` 를 열어 두고 `👀` 안내(창은 열어 둠, 모두 연결됨이 읽히면 `⏭`).
+    - 끝에 번호별 `✔ / ✗(이유) / ⏭(이미 됨) / 👀(선생님 손)` 표 출력, 이미 된 단계는 건너뛰어 실패한 단계만 재실행 가능.
+  - **안 된 것**: 실제 Chrome·매니저·계정으로 화면을 보며 처음 돌리기(OAuth·커넥터·새 프로젝트 생성 UIA 문구 실측 확인은 선생님과 함께 남은 일).
+  - **시험**: `test_new_profile.py`(6건 추가)·`test_dashboard.py`(1건 추가)·`test_chrome_profiles_ui.py`(1건 추가) 대역 시험 통과.
 - **지금**: `new_profile.py`(ISSUE-109)는 구글 로그인·계정 사진·안티그래비티 등록까지. claude.ai 쪽(로그인·프로젝트·지침·커넥터·설정)은 손으로 한다.
 - **안**: 만든 뒤 '첫 설정' 단계(따로도 돌림: `new_profile.py setup <번호>`)
   1. claude.ai 로그인(Google 로 계속 — 계정 고르기는 `[data-identifier]`, ISSUE-117 요령)
@@ -1134,8 +1150,8 @@
   | 깃허브 | GitHub(my-skills) | PC 에서 돌리는 프로그램(스킬) 만드는 곳, 검토·합치기는 다른 계정이 따로 | 프로젝트·지침, GitHub |
   | 옵시디언 | GitLab(obsidian-vault) | 메모 기록, PC 의 Obsidian 으로 봄 | 프로젝트·지침, GitLab |
   - 공통: 검토·합치기 전담 계정(ISSUE-118 `worker_roles`)은 그룹마다 따로 둔다.
-- → 노하우: 없음(아직 안 함)
-- **관련 파일**: `new_profile.py`, `chrome_profiles.py`(지침 일괄 바꾸기)
+- → 노하우: KNOWHOW §3 '새 프로필 만들기' 줄
+- **관련 파일**: `new_profile.py`, `dashboard.py`, `chrome_profiles.py`(지침 일괄 바꾸기·`handle_dashboard_actions`), `test_new_profile.py`, `test_dashboard.py`, `test_chrome_profiles_ui.py`
 
 ### ISSUE-123: 항상 위에 뜨는 반투명 관제 창 — 검토·합치기·칠 명령이 한눈에, 누르면 바로 그 창 (2026-12-17, 선생님 "크롬프로필이 계속 맨위에 떠있되 살짝 흐리게 보이면서 … 어디검토하고 어디 병합하고 무슨 명령어 쳐야하고 등등이 잘 보이게 … 해당하는 곳을 누르면 바로 열리고 단축키로 빨리빨리 옮겨가고")
 - **상태**: 📌 백로그

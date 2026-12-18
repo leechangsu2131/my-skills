@@ -469,16 +469,20 @@ def skill_md_path(skill: str) -> str:
     return skill if skill.endswith("SKILL.md") else f"{skill}/SKILL.md"
 
 
+TEACHER_CHECK_ASK = '끝나면 보고 맨 끝에 "선생님 확인: <무엇을 어디서 보면 되는지 한 줄, 볼 것 없으면 \'없음\'>" 을 적어 주세요.'
+
+
 def outgoing_text(draft: dict) -> str:
-    """작업자에게 실제로 보낼 글 — '스킬:' 줄이 있으면 맨 앞에 SKILL.md 를 먼저 읽으라는 한 줄을 붙인다(없으면 글 그대로)."""
+    """작업자에게 실제로 보낼 글 — '스킬:' 줄이 있으면 맨 앞 안내, 새 대화(--new)면 맨 끝 확인 한 줄을 붙인다."""
     text = draft.get("text", "")
     skill = (draft.get("skill") or "").strip().strip("`")
-    if not skill or skill_ref_bad(skill):
-        return text
-    path = skill_md_path(skill)
-    if text.startswith("먼저 저장소의 `" + path + "`"):
-        return text
-    return f"먼저 저장소의 `{path}` 를 읽고 그 안내대로 시작해 주세요.\n\n{text}"
+    if skill and not skill_ref_bad(skill):
+        path = skill_md_path(skill)
+        if not text.startswith("먼저 저장소의 `" + path + "`"):
+            text = f"먼저 저장소의 `{path}` 를 읽고 그 안내대로 시작해 주세요.\n\n{text}"
+    if draft.get("url") == NEW_CHAT and text and "선생님 확인" not in text:
+        text = f"{text.rstrip()}\n\n{TEACHER_CHECK_ASK}"
+    return text
 
 
 def skill_front(text: str) -> tuple[str, str]:
@@ -1587,7 +1591,7 @@ def cmd_send(args: list[str]) -> None:
         if card and card.get("key") in seen_cards:
             print(f"✋ {d['title']}: 안 보냄 — 같은 작업자에게 보낼 초안이 이번에 이미 하나 있음(맨 아래 것만). 남은 칸은 지우거나 다음에")
             continue
-        if "--resend" not in args and _recently_sent(d["title"], d["text"]):
+        if "--resend" not in args and (_recently_sent(d["title"], outgoing_text(d)) or _recently_sent(d["title"], d["text"])):
             print(f"✋ {d['title']}: 안 보냄 — 같은 글을 이미 보냈음(sent.log, 짧은 글 3시간·긴 글 7일 — 확인 못 했어도 갔을 수 있음). 채팅을 보고 정말 안 갔으면 --resend")
             if card:
                 seen_cards.add(card.get("key"))   # 옛 초안이 대신 나가지 않게(ISSUE-041)
@@ -1757,6 +1761,19 @@ def _idle_name(c: dict) -> str:
     return base + suffix
 
 
+EYE_WORDS = (
+    "디자인", "모양", "색깔", "색상", "화면 배치", "고르기", "골라", "안 두",
+    "시안", "로그인", "허용", "권한", "실기기", "태블릿", "직접 보", "선생님과",
+)
+
+
+def eye_word_hits(text: str) -> list[str]:
+    """글에 '선생님과 같이 볼 일(👀)' 성격의 낱말이 있으면 걸린 낱말을 돌려준다(대소문자·띄어쓰기 차이 허용)."""
+    raw = (text or "").lower()
+    compact = re.sub(r"\s+", "", raw)
+    return [w for w in EYE_WORDS if w.lower() in raw or re.sub(r"\s+", "", w.lower()) in compact]
+
+
 def _idle_topic_hint(text: str, pool: list[dict]) -> str:
     """일 글(text)에 topics 낱말이 가장 많이 겹치는 놀고 있는 계정 하나를 골라 추천 꼬리를 만든다."""
     low = (text or "").lower()
@@ -1797,8 +1814,11 @@ def idle_section(state: dict, recent: dict[str, str] | None = None) -> list[str]
         todo_pool = [c for c in free if not (side and (card_role(c).get("role") or "") == "검토·합치기")]
         out.append(f"### {g.get('name', '')} — 놀고 있는 {len(free)}: " + ", ".join(_idle_name(c) for c in free))
         for r in todo[:5]:
-            hint = _idle_topic_hint(r.get("text", ""), todo_pool)
-            out.append(f"- 맡길 일 {r.get('id', '')} [{r.get('status', '')}] {short(r.get('text', ''), 100)}{hint}")
+            r_text = r.get("text", "")
+            hint = _idle_topic_hint(r_text, todo_pool)
+            eye = eye_word_hits(r_text) if "🤖" not in r_text else []
+            eye_hint = f" · 👀 같아 보임({', '.join(eye)}) — 함께 볼 일이면 TASKS 줄에 👀" if eye else ""
+            out.append(f"- 맡길 일 {r.get('id', '')} [{r.get('status', '')}] {short(r_text, 100)}{hint}{eye_hint}")
         for r in side[:3]:
             rev_hint = f" → 🔍 {label(reviewers[0])}" if reviewers else ""
             out.append(f"- 곁일(검토) {r.get('id', '')} {short(r.get('text', ''), 100)}{rev_hint}")

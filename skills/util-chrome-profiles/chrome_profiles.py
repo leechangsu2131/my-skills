@@ -3788,24 +3788,42 @@ except AttributeError:
     pass
 
 
-def is_app_switch_key(vk: int, rctrl: bool, shift: bool, alt: bool) -> bool:
-    """오른쪽 Ctrl+Shift+` 인지 판별(순수 함수, ISSUE-144). 왼쪽 Ctrl·Tab·Alt 동시 입력은 거짓."""
-    return bool(vk == VK_OEM_3 and rctrl and shift and not alt)
+VK_HANJA = 0x19
+VK_RSHIFT = 0xA1
+HANJA_RECENT_SEC = 1.0   # 한자 키는 누르자마자 뗌 신호가 같이 오는 키보드가 많아 '방금 눌렀음'도 누름으로 본다
+_LL_MODS = {"hanja", "rctrl", "rshift", "shift"}
+
+
+def app_switch_spec(text: str) -> frozenset | None:
+    """저수준 훅으로 잡을 단축키면 필요한 수식 키 묶음, 아니면 None(→ RegisterHotKey 길).
+    'Hanja+RShift+`'·'한자+RShift+`'·'RCtrl+Shift+`'. 한자와 오른쪽 Ctrl 은 같은 자리 키라 같은 것으로 본다(12-18 선생님 키보드)."""
+    parts = [p.strip().lower() for p in str(text or "").split("+") if p.strip()]
+    if len(parts) < 2:
+        return None
+    *mods, key = parts
+    mods = {"hanja" if m in ("한자", "hanja", "rctrl") else m for m in mods}
+    if key not in ("`", "~", "oem_3") or not mods <= _LL_MODS or "hanja" not in mods:
+        return None
+    return frozenset(mods)
+
+
+def is_app_switch_key(vk: int, held: set, need: frozenset, alt: bool) -> bool:
+    """눌린 수식 키(held: hanja·rshift·shift)가 need 를 채우는 ` 인지(순수 함수, ISSUE-144). Alt 같이 → 거짓."""
+    if vk != VK_OEM_3 or alt or not need:
+        return False
+    return all(m in held for m in need)
 
 
 def is_rctrl_app_switch_hotkey(text: str) -> bool:
-    """'RCtrl+Shift+`' 처럼 오른쪽 Ctrl 기반 저수준 훅을 쓸 단축키인지."""
-    parts = [p.strip().lower() for p in str(text or "").split("+") if p.strip()]
-    if len(parts) < 2:
-        return False
-    *mods, key = parts
-    return set(mods) == {"rctrl", "shift"} and key in ("`", "~", "oem_3")
+    """저수준 훅으로 잡을 단축키인지(옛 이름 유지)."""
+    return app_switch_spec(text) is not None
 
 
-def _make_app_switch_hook_proc(on_trigger, key_down=None):
+def _make_app_switch_hook_proc(on_trigger, need: frozenset = frozenset({"hanja", "rshift"}), key_down=None, clock=None):
     # 저수준 훅은 다른 프로그램이 앞일 때 불리므로 GetKeyState(이 스레드 기준, 낡음) 대신 GetAsyncKeyState.
     # 누르고 있으면 자동 반복으로 keydown 이 계속 와 창이 번갈아 튀므로, 뗄 때까지 한 번만(반복은 삼킴).
-    held = {"down": False}
+    held = {"down": False, "hanja_at": -1e9}
+    now = clock or time.monotonic
 
     def _key(vk: int) -> bool:
         return bool((key_down or _user32.GetAsyncKeyState)(vk) & 0x8000)
@@ -3813,13 +3831,23 @@ def _make_app_switch_hook_proc(on_trigger, key_down=None):
     def _proc(n_code: int, w_param: int, l_param: int) -> int:
         if n_code >= 0:
             kb = _KBDLLHOOKSTRUCT.from_address(l_param)
-            if kb.vkCode == VK_OEM_3:
+            if kb.vkCode == VK_HANJA and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                held["hanja_at"] = now()   # 한자 키 자체는 그대로 넘김(한자 변환 등)
+            elif kb.vkCode == VK_OEM_3:
                 if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
                     if held["down"]:
                         return 1
+                    mods = set()
+                    if _key(VK_RCONTROL) or _key(VK_HANJA) or now() - held["hanja_at"] <= HANJA_RECENT_SEC:
+                        mods.add("hanja")
+                    if _key(VK_RSHIFT):
+                        mods.add("rshift")
+                    if _key(VK_SHIFT):
+                        mods.add("shift")
                     alt = bool((kb.flags & LLKHF_ALTDOWN) or _key(VK_MENU))
-                    if is_app_switch_key(kb.vkCode, _key(VK_RCONTROL), _key(VK_SHIFT), alt):
+                    if is_app_switch_key(kb.vkCode, mods, need, alt):
                         held["down"] = True
+                        held["hanja_at"] = -1e9
                         QTimer.singleShot(0, on_trigger)
                         return 1
                 elif held["down"]:   # 뗌 — 그 keyup 도 삼켜 앞으로 온 창에 ` 가 가지 않게
@@ -4982,7 +5010,7 @@ DEFAULT_HOTKEYS = {
     "sidebar_next": "Ctrl+Alt+PageDown",
     "sidebar_prev": "Ctrl+Alt+PageUp",
     "code_run": "Ctrl+Alt+R",
-    "app_switch": "RCtrl+Shift+`",
+    "app_switch": "Hanja+RShift+`",
     "slot_0": "Alt+Shift+0",
     **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
 }
@@ -13703,9 +13731,9 @@ class Manager(QMainWindow):
         self._app_switch_hook = None
         self._app_switch_hook_proc = None
 
-    def _install_app_switch_hook(self) -> bool:
+    def _install_app_switch_hook(self, need: frozenset | None = None) -> bool:
         self._uninstall_app_switch_hook()
-        proc = _make_app_switch_hook_proc(self.switch_app_focus)
+        proc = _make_app_switch_hook_proc(self.switch_app_focus, need or frozenset({"hanja", "rshift"}))
         hook = _install_keyboard_hook(proc)
         if not hook:
             return False
@@ -13742,8 +13770,8 @@ class Manager(QMainWindow):
             text = str(self.cfg["hotkeys"].get(name) or "").strip()
             if not text:
                 continue
-            if name == "app_switch" and is_rctrl_app_switch_hotkey(text):
-                if not self._install_app_switch_hook():
+            if name == "app_switch" and app_switch_spec(text):
+                if not self._install_app_switch_hook(app_switch_spec(text)):
                     failed.append(f"{name}={text}")
                 continue
             try:

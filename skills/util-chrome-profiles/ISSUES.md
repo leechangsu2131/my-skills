@@ -20,6 +20,7 @@
   - `conftest.py`: `offscreen` 시험에서 실제 저수준 훅이 걸리지 않게 `_install_keyboard_hook`·`_uninstall_keyboard_hook` 자동 대역.
   - `side_bar.py`·`SKILL.md`: `HOTKEY_LABELS`·`hotkey_sheet_lines`(Alt 안내 표)와 단축키 표에 `오른쪽 Ctrl+Shift+\` — 매니저 ↔ VS Code` 추가.
 - **시험**: `test_app_switch.py` 5 passed(`is_app_switch_key` 5경우, 훅 콜백 비대상 키 즉시 통과·삼킴, Z 순서 VS Code 선택·상태 표시줄 안내·매니저 보이기, 빈 값/`Ctrl+Alt+Q`/`UnhookWindowsHookEx`, `hotkey_sheet_lines`), `test_side_bar.py` 18 passed, `test_window_slots.py` 7 passed, `test_code_run.py` 10 passed(`offscreen`, 실제 훅·창 미실행).
+- **12-18 밤 선생님: "키보드가 컨트롤과 한자가 같이 되어있는데 한자와 오른쪽 시프트와 ~ 이면"** → 기본값 `Hanja+RShift+`\``. 한자 키(`VK_HANJA`)는 누르자마자 뗌 신호가 같이 오는 키보드가 많아 '누르고 있음' 또는 '1초 안에 눌렀음'(`HANJA_RECENT_SEC`)을 누름으로 봄, 오른쪽 Ctrl(`VK_RCONTROL`)로 잡히는 키보드도 같은 키로. 오른쪽 Shift 는 `VK_RSHIFT`. 옛 값 `RCtrl+Shift+\`` 도 그대로 동작(`app_switch_spec`). 한자 키 자체는 삼키지 않음 — 한글 입력 중이면 한자 변환 창이 뜰 수 있음.
 - **총괄 검토(12-18)**: 훅 안에서 `GetKeyState` 는 다른 프로그램이 앞일 때 낡은 값을 줌 → `GetAsyncKeyState`. 누르고 있으면 자동 반복 keydown 으로 창이 번갈아 튐 → 뗄 때까지 한 번만(반복·keyup 삼킴). 시험 5·6단계 추가.
 - **→ 노하우**: `KNOWHOW.md` §5 단축키 줄에 합침.
 - **관련 파일**: `chrome_profiles.py`, `side_bar.py`, `conftest.py`, `test_app_switch.py`, `SKILL.md`

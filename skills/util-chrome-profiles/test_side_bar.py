@@ -2,8 +2,13 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import ctypes
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
-from side_bar import AppBar, card_line, visible_todos, appbar_width, SideBar
+import side_bar
+from side_bar import (
+    AppBar, card_line, visible_todos, appbar_width, SideBar,
+    group_summary, step_group, AltHold, hotkey_sheet_lines, GroupHeader, CardRow,
+)
 
 
 def test_card_line_kinds_and_priority():
@@ -94,3 +99,219 @@ def test_role_tag_icon_and_tooltip():
     assert line["tag"] == "🧊" and "전문: 3D 공작소" in line["tooltip"]
     assert card_line({"kind": "idle", "role": {"tag": "🧑‍🏫수업"}})["tag"] == "🧑‍🏫"
     assert card_line({"kind": "idle"})["tag"] == ""
+
+
+def _isolated_settings(monkeypatch, tmp_path):
+    ini = str(tmp_path / "sidebar.ini")
+    monkeypatch.setattr(side_bar, "QSettings", lambda *_: QSettings(ini, QSettings.Format.IniFormat))
+
+
+def test_group_summary_counts_and_order():
+    cards = [
+        {"kind": "idle", "name": "a"},
+        {"kind": "run", "name": "b"},
+        {"kind": "idle", "name": "c"},
+        {"kind": "run", "work": {"next": "PR 검토"}, "name": "d"},
+        {"kind": "ask", "name": "e"},
+    ]
+    assert group_summary(cards) == "5  ❓1 🔍1 ✍1 💤2"
+    assert group_summary([]) == "0"
+
+
+def test_step_group_navigation():
+    names = ["홈페이지", "투자", "미분류"]
+    assert step_group(names, "홈페이지", 1) == "투자"
+    assert step_group(names, "미분류", 1) == "홈페이지"
+    assert step_group(names, "홈페이지", -1) == "미분류"
+    assert step_group(names, "없는그룹", 1) == "홈페이지"
+    assert step_group(names, None, 1) == "홈페이지"
+    assert step_group([], "홈페이지", 1) is None
+
+
+def test_alt_hold_delay_and_taint():
+    hold = AltHold(0.7)
+    assert hold.update(True, False, 1.0) is False
+    assert hold.update(True, False, 1.5) is False
+    assert hold.update(False, False, 1.6) is False   # 0.5초에 뗌
+
+    assert hold.update(True, False, 2.0) is False
+    assert hold.update(True, False, 2.7) is True    # Alt 만 0.7초
+    assert hold.update(True, True, 2.8) is False    # 다른 키 함께 누름
+    assert hold.update(True, False, 3.8) is False   # 그 번 내내 False
+    assert hold.update(False, False, 3.9) is False  # 뗌
+
+    assert hold.update(True, False, 4.0) is False   # 뗐다 다시 누르면 다시 판단
+    assert hold.update(True, False, 4.7) is True
+
+
+def test_hotkey_sheet_lines():
+    hotkeys = {
+        "show": "Ctrl+Alt+T",
+        "toggle": "",
+        "sidebar": "Ctrl+Alt+B",
+        "sidebar_view": "Ctrl+Alt+V",
+        "sidebar_next": "Ctrl+Alt+PageDown",
+        "sidebar_prev": "Ctrl+Alt+PageUp",
+        "code_run": "Ctrl+Alt+R",
+        "slot_0": "Alt+Shift+0",
+        "slot_3": "Alt+Shift+3",
+    }
+    lines = hotkey_sheet_lines(hotkeys)
+    assert "Ctrl+Alt+T  작업 시간 보기" in lines
+    assert not any("지금 창 작업" in line for line in lines)
+    assert lines.count("Alt+Shift+0~8  맨 앞 창을 칸으로") == 1
+    assert lines[-2:] == ["휠(띠 위)  위아래로 넘기기", "그룹 제목 누르기  그 그룹만 보기"]
+
+
+def _row_widgets(bar):
+    return [bar.rows.itemAt(i).widget() for i in range(bar.rows.count()) if bar.rows.itemAt(i).widget() is not None]
+
+
+def test_sidebar_view_modes_group_select_and_scroll(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+
+    class FakeManager:
+        def __init__(self, state):
+            self._state = state
+            self.cfg = {"hotkeys": {"sidebar_view": "Ctrl+Alt+V", "sidebar_next": "Ctrl+Alt+PageDown", "sidebar_prev": "Ctrl+Alt+PageUp"}}
+
+        def screen(self):
+            return qapp.primaryScreen()
+
+        def dashboard_state(self):
+            return self._state
+
+        def side_bar_activate(self, item):
+            pass
+
+        def open_dashboard(self):
+            pass
+
+    state = {
+        "groups": [
+            {"name": "홈페이지", "cards": [{"name": "165", "kind": "run"}, {"name": "166", "kind": "done"}]},
+            {"name": "투자", "cards": [{"name": "173", "kind": "idle"}]},
+            {"name": "미분류", "cards": [{"name": f"1{i:02d}", "kind": "idle"} for i in range(50)]},
+        ],
+        "todo": [],
+    }
+    bar = SideBar(FakeManager(state))
+    try:
+        bar.show()
+        bar.setFixedHeight(360)
+        qapp.processEvents()
+        qapp.processEvents()
+
+        # 전체보기: 모든 그룹 펼침 + 스크롤 유지
+        assert bar.view_mode == "all"
+        assert bar.view_btn.text() == "전체"
+        assert len([w for w in _row_widgets(bar) if isinstance(w, CardRow)]) == 53
+        vbar = bar.scroll.verticalScrollBar()
+        assert vbar.maximum() > 0
+        vbar.setValue(180)
+        bar.refresh()
+        qapp.processEvents()
+        assert vbar.value() == 180
+
+        # 그룹별보기 전환: 없는 open_group 이면 첫 그룹만 열림
+        bar.open_group = "지워진그룹"
+        bar.toggle_view_mode()
+        qapp.processEvents()
+        assert bar.view_mode == "group"
+        assert bar.view_btn.text() == "그룹"
+        assert bar.open_group == "홈페이지"
+        headers = [w for w in _row_widgets(bar) if isinstance(w, GroupHeader)]
+        cards = [w for w in _row_widgets(bar) if isinstance(w, CardRow)]
+        assert len(headers) == 3 and len(cards) == 2
+        assert headers[0].text() == "▾ 홈페이지"
+        assert headers[1].text().startswith("▸ 투자  1  💤1")
+        assert headers[2].text().startswith("▸ 미분류  50  💤50")
+
+        # 다른 그룹 선택 + 열린 그룹 재클릭 유지
+        bar.select_group("투자")
+        qapp.processEvents()
+        cards = [w for w in _row_widgets(bar) if isinstance(w, CardRow)]
+        assert bar.open_group == "투자" and len(cards) == 1
+        bar.select_group("투자")
+        assert bar.open_group == "투자"
+
+        # 다음/이전 그룹 이동(빙 돎)
+        bar.move_group(-1)
+        assert bar.open_group == "홈페이지"
+        bar.move_group(-1)
+        assert bar.open_group == "미분류"
+
+        # 접힌 폭(52px): 제목은 안 그리되 열린 그룹 카드만 그림
+        bar.select_group("홈페이지")
+        bar.toggle_width()
+        qapp.processEvents()
+        assert bar.view_btn.text() == "≡" or bar.view_btn.text() == "▤"
+        assert bar.view_btn.text() == "▤"
+        assert len([w for w in _row_widgets(bar) if isinstance(w, GroupHeader)]) == 0
+        assert len([w for w in _row_widgets(bar) if isinstance(w, CardRow)]) == 2
+    finally:
+        bar.close()
+        qapp.processEvents()
+
+
+def test_hotkey_sheet_poll_and_chrome_profiles_hotkeys(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+    import chrome_profiles as cp
+
+    assert cp.parse_hotkey("Ctrl+Alt+PageDown") == (0x4003, cp._VK.VK_NEXT)
+    assert cp.parse_hotkey("Ctrl+Alt+PageUp") == (0x4003, cp._VK.VK_PRIOR)
+    assert len(set(cp.HOTKEY_IDS.values())) == len(cp.HOTKEY_IDS)
+    for key in ("sidebar_view", "sidebar_next", "sidebar_prev"):
+        assert key in cp.DEFAULT_HOTKEYS and key in cp.HOTKEY_IDS
+
+    class FakeManager:
+        cfg = {"hotkeys": dict(cp.DEFAULT_HOTKEYS)}
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self): return {"groups": [{"name": "G1", "cards": []}, {"name": "G2", "cards": []}], "todo": []}
+        def side_bar_activate(self, item): pass
+        def open_dashboard(self): pass
+
+    bar = SideBar(FakeManager())
+    try:
+        sheet = bar.hotkey_sheet
+        sheet._poll(now=10.0, key_state=(True, False))
+        assert not sheet.isVisible()
+        sheet._poll(now=10.75, key_state=(True, False))
+        assert sheet.isVisible()
+        sheet._poll(now=10.85, key_state=(False, False))
+        assert not sheet.isVisible()
+
+        bar.set_alt_sheet_enabled(False)
+        sheet._poll(now=11.0, key_state=(True, False))
+        sheet._poll(now=12.0, key_state=(True, False))
+        assert not sheet.isVisible()
+
+        # 기존 cfg["hotkeys"] 에 새 단축키가 없을 때 apply_cfg_defaults 가 기본값을 채우는지 확인
+        dummy_mgr = type("DummyMgr", (), {"cfg": {"hotkeys": {"show": "Ctrl+Shift+F9"}}})()
+        cp.Manager.apply_cfg_defaults(dummy_mgr)
+        assert dummy_mgr.cfg["hotkeys"]["show"] == "Ctrl+Shift+F9"
+        assert dummy_mgr.cfg["hotkeys"]["sidebar_view"] == "Ctrl+Alt+V"
+        assert dummy_mgr.cfg["hotkeys"]["sidebar_next"] == "Ctrl+Alt+PageDown"
+        assert dummy_mgr.cfg["hotkeys"]["sidebar_prev"] == "Ctrl+Alt+PageUp"
+
+        # on_hotkey 에서 숨겨진 띠를 먼저 보이게 한 뒤 보기/이동 처리
+        class FakeBox:
+            def __init__(self): self.checked = False
+            def isChecked(self): return self.checked
+            def setChecked(self, v):
+                self.checked = v
+                bar.show() if v else bar.hide()
+
+        bar.hide()
+        dummy_mgr.side_bar = bar
+        dummy_mgr.side_bar_box = FakeBox()
+        dummy_mgr.foreground_key = lambda: None
+        cp.Manager.on_hotkey(dummy_mgr, cp.HOTKEY_IDS["sidebar_view"])
+        assert bar.isVisible() and bar.view_mode == "group"
+        cp.Manager.on_hotkey(dummy_mgr, cp.HOTKEY_IDS["sidebar_next"])
+        assert bar.open_group == "G2"
+        cp.Manager.on_hotkey(dummy_mgr, cp.HOTKEY_IDS["sidebar_prev"])
+        assert bar.open_group == "G1"
+    finally:
+        bar.close()
+        qapp.processEvents()

@@ -80,8 +80,12 @@ def card_line(card: dict, todos: list[dict] | None = None) -> dict:
     recents = [str(r.get("title") or "") for r in card.get("recents", [])[:3] if r.get("title")]
     full = f"{text} · {label}" + (f" · {card['pause']}" if card.get("pause") else "") + (
         ("\n최근 대화:\n" + "\n".join(recents)) if recents else "")
+    role = card.get("role") or {}
+    if role:   # 역할·전문 주제(ISSUE-118) — 줄에는 꼬리표 아이콘만, 풍선 도움말에 전체
+        full += f"\n역할: {role.get('role', '')}" + (f" · 전문: {', '.join(role.get('topics') or [])}" if role.get("topics") else "")
+    tag = str(role.get("tag") or "")
     return {"text": text, "icon": icon, "label": label, "color": color, "name": who, "task": task, "hour": hour,
-            "tooltip": full + (f" — {note}" if note and note not in full else "")}
+            "tag": (re.match(r"[^\w\s]+", tag) or [""])[0], "tooltip": full + (f" — {note}" if note and note not in full else "")}
 
 
 class CardRow(QFrame):
@@ -96,6 +100,8 @@ class CardRow(QFrame):
         icon = QLabel(info["icon"]); icon.setFixedWidth(22); row.addWidget(icon)
         if not collapsed:
             name = QLabel(info["name"]); name.setFixedWidth(48); row.addWidget(name)
+            if info.get("tag"):   # 역할 꼬리표 아이콘(🔍 검토·합치기 전담, 🧊 3D …, ISSUE-118)
+                tag = QLabel(info["tag"]); tag.setFixedWidth(16); row.addWidget(tag)
             if info.get("hour"):   # 멈춘 것: 풀리는 시각만 작게(ISSUE-132)
                 hour = QLabel(info["hour"]); hour.setStyleSheet("color:#89939e;font-size:9px"); row.addWidget(hour)
             sep = QLabel("│"); sep.setStyleSheet("color:#89939e"); row.addWidget(sep)

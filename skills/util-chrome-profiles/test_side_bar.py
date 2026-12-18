@@ -86,3 +86,11 @@ def test_sidebar_follows_manager_screen(qapp):
     assert bar.target_screen() is screen
     bar.manager._screen = None
     assert bar.target_screen() is bar.screen()
+
+
+def test_role_tag_icon_and_tooltip():
+    """ISSUE-118: 띠 줄에는 꼬리표 아이콘만(여러 글자 이모지도 통째로), 풍선 도움말에 역할·전문."""
+    line = card_line({"kind": "idle", "name": "165", "role": {"role": "만들기", "tag": "🧊3D", "topics": ["3D 공작소"]}})
+    assert line["tag"] == "🧊" and "전문: 3D 공작소" in line["tooltip"]
+    assert card_line({"kind": "idle", "role": {"tag": "🧑‍🏫수업"}})["tag"] == "🧑‍🏫"
+    assert card_line({"kind": "idle"})["tag"] == ""

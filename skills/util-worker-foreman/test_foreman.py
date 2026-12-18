@@ -657,7 +657,8 @@ def test_new_chat_draft_is_sent_as_new_chat_and_idle_lists_free_workers_with_tas
     monkeypatch.setattr(fm, "call", lambda m, p, body=None: posts.append(body) or {"ok": True} if m == "POST" else s)
     monkeypatch.setattr(fm, "wait_result", lambda *_a: "📌 164: 'U7 배당 기록' 첫 메시지를 보냈습니다 — …")
     fm.cmd_send([])
-    assert posts == [{"action": "new_chat", "key": "Profile 4", "hwnd": 14, "text": "U7 배당 기록 정리를 맡아 주세요.",
+    assert posts == [{"action": "new_chat", "key": "Profile 4", "hwnd": 14,
+                      "text": f"U7 배당 기록 정리를 맡아 주세요.\n\n{fm.TEACHER_CHECK_ASK}",
                       "title": "U7 배당 기록"}]
     assert fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
 
@@ -945,7 +946,7 @@ def test_send_distinguishes_same_worker_new_chat_drafts_by_content(tmp_path, mon
     capsys.readouterr()
 
     assert len(posts) == 1 and posts[0]["action"] == "new_chat"
-    assert posts[0]["text"] == "T102 시험 러너를 고쳐 주세요"
+    assert posts[0]["text"] == f"T102 시험 러너를 고쳐 주세요\n\n{fm.TEACHER_CHECK_ASK}"
     parsed = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
     assert parsed[0]["sent"] and parsed[1]["sent"]
 
@@ -1328,7 +1329,7 @@ def test_send_puts_skill_line_in_front_of_new_chat_text_and_log(monkeypatch, tmp
     monkeypatch.setattr(fm, "call", lambda m, p, body=None: posts.append(body) or {"ok": True} if m == "POST" else s)
     monkeypatch.setattr(fm, "wait_result", lambda *_a: "📌 164: 'U7 배당 기록' 첫 메시지를 보냈습니다 — …")
     fm.cmd_send([])
-    assert posts[0]["text"] == "먼저 저장소의 `skills/dividend-notes/SKILL.md` 를 읽고 그 안내대로 시작해 주세요.\n\nU7 배당 기록 정리를 맡아 주세요."
+    assert posts[0]["text"] == f"먼저 저장소의 `skills/dividend-notes/SKILL.md` 를 읽고 그 안내대로 시작해 주세요.\n\nU7 배당 기록 정리를 맡아 주세요.\n\n{fm.TEACHER_CHECK_ASK}"
     assert posts[0]["text"] in (tmp_path / "sent.log").read_text(encoding="utf-8")
     assert fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
 
@@ -1383,3 +1384,64 @@ def test_idle_separates_eye_together_tasks_from_todo(tmp_path, monkeypatch):
     assert any(ln == "- 👀 선생님과 같이 볼 일 T10 👀 화면 디자인 고르기" for ln in lines)
     assert any(ln == "- 👀 선생님과 같이 볼 일 T12 👀 색상 안 고르기" for ln in lines)
     assert any("선생님 할 일" in ln and "혼자 맡기지 말고" in ln for ln in lines)
+
+
+def test_idle_flags_eye_word_candidates_without_removing_them(tmp_path, monkeypatch):
+    """ISSUE-057 1번: 표시 없는 '대기' 줄에 EYE_WORDS 가 있으면 👀 추정 꼬리를 붙이고, 이미 👀·🤖 인 줄은 건드리지 않음."""
+    monkeypatch.setattr(fm, "plan_path", lambda _g: tmp_path / "홈페이지.md")
+    (tmp_path / "홈페이지.md").write_text("# 홈페이지", encoding="utf-8")
+    s = {"groups": [{"name": "홈페이지", "cards": [{"name": "164", "key": "P4", "kind": "done", "hwnd": 1}],
+                     "board": {"open": [
+                         {"id": "T20", "status": "대기", "worker": "", "text": "화면배치 시안 손보기"},
+                         {"id": "T21", "status": "대기", "worker": "", "text": "단위 시험 추가"},
+                         {"id": "T22", "status": "대기", "worker": "", "text": "👀 화면 디자인 고르기"},
+                         {"id": "T23", "status": "대기", "worker": "", "text": "🤖 로그인 단위 시험 고치기"},
+                     ]}}]}
+    lines = fm.idle_section(s)
+    t20 = next(ln for ln in lines if "맡길 일 T20" in ln)
+    t21 = next(ln for ln in lines if "맡길 일 T21" in ln)
+    t23 = next(ln for ln in lines if "맡길 일 T23" in ln)
+    assert t20.endswith("· 👀 같아 보임(화면 배치, 시안) — 함께 볼 일이면 TASKS 줄에 👀")
+    assert "👀 같아 보임" not in t21
+    assert "👀 같아 보임" not in t23
+    assert not any("맡길 일 T22" in ln for ln in lines)
+    assert any(ln == "- 👀 선생님과 같이 볼 일 T22 👀 화면 디자인 고르기" for ln in lines)
+
+
+def test_outgoing_text_and_send_append_teacher_check_only_for_new_chat(monkeypatch, tmp_path):
+    """ISSUE-057 3번: 새 대화(--new) 글 끝에만 '선생님 확인:' 요청을 붙이고, 이미 있거나 이어 쓰기·결정 답엔 안 붙임."""
+    # 1) 새 대화 + 스킬: 앞엔 스킬 안내, 끝엔 선생님 확인 요청
+    out_skill = fm.outgoing_text({"url": fm.NEW_CHAT, "skill": "skills/a", "text": "U7 구현해 주세요."})
+    assert out_skill.startswith("먼저 저장소의 `skills/a/SKILL.md` 를 읽고")
+    assert out_skill.endswith(f"\n\nU7 구현해 주세요.\n\n{fm.TEACHER_CHECK_ASK}")
+    assert fm.outgoing_text({"url": fm.NEW_CHAT, "skill": "skills/a", "text": out_skill}) == out_skill
+
+    # 2) 글에 이미 '선생님 확인' 이 있으면 안 붙임
+    already = "T5 고치고 보고 끝에 선생님 확인 한 줄 적어 주세요."
+    assert fm.outgoing_text({"url": fm.NEW_CHAT, "text": already}) == already
+
+    # 3) 앞 대화 이어 쓰기·선생님 판단 결정 답엔 안 붙임
+    assert fm.outgoing_text({"url": URL_B, "text": "이어서 계속 해 주세요."}) == "이어서 계속 해 주세요."
+    assert fm.outgoing_text({"url": URL_A, "why": "선생님 판단 — 1번과 2번", "text": "1번으로 해 주세요."}) == "1번으로 해 주세요."
+
+    # 4) cmd_send 가 sent.log 에도 실제 보낸 글 그대로 남김(이어 쓰기·결정 답은 그대로, 새 대화는 끝 줄 포함)
+    s = state()
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        fm.DRAFTS_HEAD + "\n\n"
+        f"## 162\n- 프로필: Profile 2\n- 대화: {URL_B}\n- 까닭: 선생님 판단 — 기준\n- 승인: [x]\n\n```글\n1번으로 진행해 주세요.\n```\n\n"
+        "## 164\n- 프로필: Profile 4\n- 대화: 새 채팅\n- 제목: T9 새 일\n- 새 대화인 까닭: 별도 일\n"
+        "- 까닭: 대기 일\n- 승인: [x]\n\n```글\nT9 맡아 주세요.\n```\n",
+        encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    monkeypatch.setattr(fm, "plan_path", lambda _g: tmp_path / "없는작전판.md")
+    posts = []
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: posts.append(body) or {"ok": True} if m == "POST" else s)
+    monkeypatch.setattr(fm, "wait_result", lambda *_a: "✉ 보냈습니다")
+    fm.cmd_send(["--judged"])
+    assert posts[0]["action"] == "reply" and posts[0]["text"] == "1번으로 진행해 주세요."
+    assert posts[1]["action"] == "new_chat" and posts[1]["text"] == f"T9 맡아 주세요.\n\n{fm.TEACHER_CHECK_ASK}"
+    sent_log = (tmp_path / "sent.log").read_text(encoding="utf-8")
+    assert posts[1]["text"] in sent_log
+    assert "1번으로 진행해 주세요.\n\n끝나면" not in sent_log

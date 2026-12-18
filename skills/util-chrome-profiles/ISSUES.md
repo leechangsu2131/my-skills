@@ -9,6 +9,21 @@
 
 ## 🔵 진행 중
 
+### ISSUE-139: 메인 화면 — 창 수 칸이 안 보임·오른쪽 패널을 왼쪽으로 못 끎·메인 트리 스크롤 렉 (2026-12-18, 선생님 "크롬프로필 창 수가 표시가 안 되며, 작업 쪽 열이 있는 창이 왼쪽으로 더 가지질 않으며, 메인 쪽에서 스크롤할 때도 버벅인다.")
+- **상태**: 🟡 코드·시험 끝 — 매니저 실제 확인 대기
+- **원인(잰 수치)**:
+  1. **창 수 칸**: `Tree` 1열('창') 기본 폭이 `34px` 이고 최소 폭 하한이 없어 숫자·헤더가 잘렸으며, `sync_windows` 가 프로필 행만 갱신하고 그룹(미분류·기타 브라우저 창 포함) 합계를 적지 않았음. `rebuild_tree` 뒤 `sync_windows` 가 변화 없음이면 1열이 비는 구멍도 있었음.
+  2. **오른쪽 패널 폭**: 왼쪽 아래 설정 격자(`checks`, `1644px`)·설정 줄(`settings`, `726px`)·도움말(`help_text`, `864px`)·위 단추 두 줄(`buttons`, `546px`) 때문에 `left.minimumSizeHint().width()` 가 **1662px** 로 커서 가운데 나눔 막대를 왼쪽으로 끌 수 없었음.
+  3. **메인 트리 스크롤 렉**: 큰 견본(프로필 40개·창 30개·그룹 6개) `cProfile` 기준 `monitor()` 1회 **20.57ms** (`refresh_work` 14.66ms, `update_pause_summary`→`paused_windows`→`sort_key` 5.06ms — `profile_items()` 1,550회·`QTreeWidgetItem.data()` 140,900회, 매초 모든 줄 `setText`/`setIcon`/`setToolTip`·`tray.setToolTip` 호출 + `ProfileNameDelegate._has_any_tag()` 셀 그리기마다 전체 트리 순회 + `CAPTURE_BUDGET = 0.15` 로 미리보기 탭이 꺼져 있어도 최대 150ms 캡처 + `attach_taskbar_group` 매초 COM 속성 설정). `sync_config_from_disk()` 는 5초마다 `check_writer()` 가 `config.json` SHA-1 을 매번 다시 읽음(**3.42ms**).
+- **한 일**:
+  - ① **창 수 칸**: `WINDOW_COL_MIN_WIDTH = 44` · `WINDOW_COL_DEFAULT_WIDTH = 48` 로 키우고, 5열 구성이 바뀌지 않아 `tree_columns.version = 2` 는 그대로 두어 사용자의 다른 열 순서·너비를 유지한 채 `restore_tree_columns()` 와 열 너비 조정 시 1열 최소 폭만 강제. `update_window_counts()` 로 창 목록 변경·그룹 이동·삭제·트리 재구축 때만 프로필과 그룹(미분류·기타 브라우저 창 포함)의 열린 창 합계를 갱신(0 이면 빈칸, 메모 계정은 `-` 유지, 변화 없으면 `setText` 미호출).
+  - ② **왼쪽 패널 폭**: 위 단추 두 줄은 `_FlowLayout` 으로 좁을 때만 줄바꿈하고, `settings`+`checks` 는 가로 스크롤만 쓰는 `_HScrollArea`(원래 격자 모양·세로 높이를 그대로 유지해 화면 변화 최소)로 감싸며, `help_text` 에 `setWordWrap(True)` 를 켜 `left.minimumSizeHint().width()` 를 **1662px → 174px** 로 축소(약 400px 까지 줄이기 가능). 나눔 막대 위치는 `QSettings("MySkills", "ChromeProfilesManager")` `splitter_sizes` 로 저장·복원.
+  - ③ **UI 멈춤 계측 및 최적화**: `Manager.timed(name, fn)` 으로 주요 타이머·작업자 완료 콜백(`monitor`·`config_sync`·`task_tab`·`scan_start`·`watch`·`spent_schedule`·`board_done` 등)을 감싸 **80ms** 초과 시 `automation_log("UI 멈춤", [f"{name} {ms:.1f}ms"])`(같은 이름은 1분 1회). `refresh_work` 에 틱 단위 창/제목 캐시(`_tick_cache`)와 행 서명(`_work_row_sigs`) 비교를 넣어 변화 없는 줄의 Qt 갱신을 건너뛰고, `Tree.has_any_tag()` 캐시, `paused_windows`/`reorder_thumbs` 의 `profile_order` 1회 계산, `attach_taskbar_group` 신규 창만 적용, 미리보기 탭 비활성 시 `capture_some` 은 감시 창만(`CAPTURE_BUDGET = 0.04`), `tray.setToolTip`·버튼·미리보기 줄 변경 시만 갱신, 메인 트리 휠 1.5초 유예(`_main_tree_scroll_at`), `sync_config_from_disk`·`check_writer` 는 `config.json`/`writer.json` 수정 시각(`mtime_ns`)·크기가 같으면 읽기·해시 생략.
+- **전후 수치(큰 견본 40프로필·30창·6그룹)**: `monitor()` `cProfile` **20.57ms → 7.80ms**(실측 wall-clock **2.54ms**), `sync_config_from_disk()` **3.42ms → 0.55ms**, `left.minimumSizeHint().width()` **1662px → 174px**.
+- **시험**: `test_chrome_profiles_ui.py` 신규 4건 + 기존 UI 시험 통과.
+- → 노하우: `KNOWHOW.md` §5 줄에 합침
+- **관련 파일**: `chrome_profiles.py`(`_FlowLayout`·`_HScrollArea`·`Tree.has_any_tag`·`timed`·`update_window_counts`·`restore_tree_columns`·`refresh_work`·`monitor`·`sync_config_from_disk`·`check_writer`), `test_chrome_profiles_ui.py`
+
 ### ISSUE-138: '작업' 탭에서 완료로 적기 — 저장소 작업표 그 줄만 바꿔 main 에 (2026-12-18, 선생님 "응 완료로 적기도")
 - **상태**: 🟡 코드·시험 끝 — 매니저 실제 확인 대기
 - **한 일**:
@@ -1108,7 +1123,16 @@
 - **관련 파일**: `chrome_profiles.py`(`continue_interrupted`·`auto_click_once`·`AUTO_CLICK_DEFAULT`·`run_group_mode`·`dashboard_card`), `test_continue_buttons.py`, `test_worker_tags.py`
 
 ### ISSUE-124: 새 프로필 첫 설정 — 프로젝트 지침·커넥터 연결·기본 설정까지 (2026-12-17, 선생님 "크롬프로필 설정 처음 만들었을 때 설정들 - 프로젝트 지침, 연결, ...")
-- **상태**: 📌 백로그 — 체크 목록을 선생님이 정하면 시작
+- **상태**: 🟡 1단계 코드(12-18 밤, 안티그래비티) — 실제 계정으로는 선생님과 처음 돌려 봄
+- **1단계(12-18)**:
+  - **한 일**: `new_profile.py setup <번호...> --group <그룹> [--dry-run] [--steps login,project,group,connect]` 구현.
+    - `login`: `claude.ai` 열기 → 이미 로그인됐으면 `⏭`, 아니면 Google 로 계속 → `[data-identifier]`(`HyperlinkControl` 우선, ISSUE-117) 계정 고르기 → 동의·로그인 확인(전화번호·본인 확인은 멈춤, 이메일·비밀번호 출력 금지·마스킹).
+    - `project`: 공유 `config.json` 의 `group_prompts[그룹]`(읽기만)에서 프로젝트 이름·지침을 읽어 없으면 만들고, `[claude-web-<번호>]` 첫 줄 규칙(ISSUE-007)으로 전체 선택·붙여넣기·저장·F5 새로 고침 뒤 재확인(이미 같으면 `⏭`, 그룹 지침 비어 있거나 재읽기 다르면 `✗`).
+    - `group`: 켜진 매니저가 있으면 현황판 명령 큐(`dashboard.py` `move_group` 액션 + `chrome_profiles.py` `handle_dashboard_actions`, 새 프로필이면 `load_profiles()` 재조회 포함)로 그룹 이동(공유 `config.json` 직접 쓰기 금지), 꺼져 있으면 `👀 매니저를 켜고 다시`.
+    - `connect`: `GROUP_CONNECTORS`(홈페이지 `GitLab·Supabase`, 투자 `GitLab·Google Drive`, 깃허브 `GitHub`, 옵시디언 `GitLab`, 모르는 그룹 빈 목록)에 따라 `claude.ai/settings/connectors` 를 열어 두고 `👀` 안내(창은 열어 둠, 모두 연결됨이 읽히면 `⏭`).
+    - 끝에 번호별 `✔ / ✗(이유) / ⏭(이미 됨) / 👀(선생님 손)` 표 출력, 이미 된 단계는 건너뛰어 실패한 단계만 재실행 가능.
+  - **안 된 것**: 실제 Chrome·매니저·계정으로 화면을 보며 처음 돌리기(OAuth·커넥터·새 프로젝트 생성 UIA 문구 실측 확인은 선생님과 함께 남은 일).
+  - **시험**: `test_new_profile.py`(6건 추가)·`test_dashboard.py`(1건 추가)·`test_chrome_profiles_ui.py`(1건 추가) 대역 시험 통과.
 - **지금**: `new_profile.py`(ISSUE-109)는 구글 로그인·계정 사진·안티그래비티 등록까지. claude.ai 쪽(로그인·프로젝트·지침·커넥터·설정)은 손으로 한다.
 - **안**: 만든 뒤 '첫 설정' 단계(따로도 돌림: `new_profile.py setup <번호>`)
   1. claude.ai 로그인(Google 로 계속 — 계정 고르기는 `[data-identifier]`, ISSUE-117 요령)
@@ -1126,8 +1150,8 @@
   | 깃허브 | GitHub(my-skills) | PC 에서 돌리는 프로그램(스킬) 만드는 곳, 검토·합치기는 다른 계정이 따로 | 프로젝트·지침, GitHub |
   | 옵시디언 | GitLab(obsidian-vault) | 메모 기록, PC 의 Obsidian 으로 봄 | 프로젝트·지침, GitLab |
   - 공통: 검토·합치기 전담 계정(ISSUE-118 `worker_roles`)은 그룹마다 따로 둔다.
-- → 노하우: 없음(아직 안 함)
-- **관련 파일**: `new_profile.py`, `chrome_profiles.py`(지침 일괄 바꾸기)
+- → 노하우: KNOWHOW §3 '새 프로필 만들기' 줄
+- **관련 파일**: `new_profile.py`, `dashboard.py`, `chrome_profiles.py`(지침 일괄 바꾸기·`handle_dashboard_actions`), `test_new_profile.py`, `test_dashboard.py`, `test_chrome_profiles_ui.py`
 
 ### ISSUE-123: 항상 위에 뜨는 반투명 관제 창 — 검토·합치기·칠 명령이 한눈에, 누르면 바로 그 창 (2026-12-17, 선생님 "크롬프로필이 계속 맨위에 떠있되 살짝 흐리게 보이면서 … 어디검토하고 어디 병합하고 무슨 명령어 쳐야하고 등등이 잘 보이게 … 해당하는 곳을 누르면 바로 열리고 단축키로 빨리빨리 옮겨가고")
 - **상태**: 📌 백로그

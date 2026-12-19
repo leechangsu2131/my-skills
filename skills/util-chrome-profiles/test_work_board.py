@@ -392,3 +392,4 @@ def test_task_tab_rows_reported_rows_go_to_teacher_sections_and_last_reply_is_no
     card = {"key": "Profile 9", "name": "9", "kind": "done", "status": "끝남", "chat_title": "T200 작업",
             "work": {"doing": "T200 작업"}, "last": "PR #300 을 검토해 보니 고칠 것이 없었습니다."}
     assert wb._card_kind_key(card) != "review"
+    assert wb._short_who("Edge · 애플 학생") == "E(애플)"

@@ -42,7 +42,7 @@ def short_name(value: str) -> str:
     if raw.lower().startswith("edge"):
         rest = _EDGE_PREFIX_RE.sub("", raw).strip(" )·-")
         rest = rest.split("(", 1)[0].split("@", 1)[0].strip()
-        return f"E({rest[:3]})" if rest else "Edge"
+        return f"E({rest[:3].strip()})" if rest else "Edge"
     name = raw.split("(", 1)[0].strip()
     if "@" in name:
         name = name.split("@", 1)[0].strip()

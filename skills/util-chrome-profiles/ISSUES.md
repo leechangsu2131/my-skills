@@ -23,6 +23,12 @@
   - 시험: `test_confirm_check.py` 에 23개 정의 확인·`confirm_signal` 중복/10분/이메일 가림·대표 3곳(띠·단축키·작업표시줄) 대역 시험 추가. 전체 `pytest -q skills/util-chrome-profiles` → 420 passed / 5 failed(원래 실패 4개: `test_chatgpt_web` 3·`test_task_done` 1 + `test_read_bg_claude_tab_peek_and_restore` 단독 재실행 통과).
 - → 노하우: KNOWHOW.md §0 (고치는 일 지시서 `확인 신호:` 필수 · 새 기능은 `confirm_signal` 로 남김 · `confirm_check.py`)
 
+### ISSUE-153: 스캔 제외가 자꾸 사라지고 모드가 표준으로 돌아감 — 이 PC 의 다른 프로세스(시험·작업 사본 의심)가 진짜 공유 설정에 기본값을 씀 (2026-12-19, 선생님 "스캔제외 설정해놓은게 자꾸 사라진다. 모드도 표준으로 돌아가있네")
+- **상태**: 🔵 Codex 에 맡김
+- **본 것**: automation.log 12-18 20:10:21 '설정 바뀜 — 설정 파일에서 받아들임' — peek_bg·auto_close·auto_click·allow_level·auto_unminimize·startup_open 과 automation_mode 가 **표준 기본값으로 한꺼번에**, 쓴 곳 writer.json `{'pc': 'PC', 'since': '20:10:15'}` = 이 PC. 그런데 이 PC 매니저의 '설정 바뀜 — 이 PC 화면에서'·'설정 모드를 공유 파일에 바꿔 씀' 줄은 없음 → 로그를 다른 곳(시험 tmp)에 쓰는 프로세스가 진짜 `config.json` 에 씀. 그 시각 안티그래비티가 ISSUE-138 '완료로 적기' 시험을 만들던 중(20:35 커밋). 그 뒤 선생님이 12-19 11:45 화면에서 다시 full 로. 스캔 제외(`claude_excluded`)는 바뀔 때 기록이 없어 언제 빠졌는지 모름 — 백업·충돌 사본 모두 `iloveyou0828` 하나뿐.
+- **안**: ① 모든 시험이 진짜 공유 설정을 못 쓰게(conftest 자동 대역 + 저장 직전 하드 가드) ② git 작업 사본(worktree)에서 띄운 매니저는 공유 설정 읽기 전용 ③ 스캔 제외·모드 같은 중요 값이 파일에 써지거나 받아들여질 때 누가(pid·스크립트 경로·부른 길) 무엇을 바꿨는지 로그 ④ 다른 모듈이 공유 config.json 을 쓰는 곳 점검.
+- **확인 신호**: 선생님이 스캔 제외를 바꾸면 '스캔 제외 바뀜' 줄, 그 밖의 쓰기는 '설정 파일 씀 — 중요 값' 줄에 경로가 남음.
+
 ### ISSUE-152: 매니저가 1~2분마다 1.4초씩 멈춤 — scan_done·monitor·code_check가 화면 스레드에서 오래 걸림 (2026-12-19, 총괄 — ISSUE-150 판정 도구가 찾음)
 - **상태**: 🟡 코드·대역 시험 끝 — 매니저 한 시간 기록 확인 대기
 - **본 것(12-19 06~09시 automation.log 'UI 멈춤')**: scan_done 126번 평균 1430ms·최대 3675ms, monitor 81번 평균 283ms·최대 5604ms, code_check 6번 평균 1136ms, task_tab 13번 평균 148ms. '작업 탭 계산 느림' 오늘 39번(55~66ms, state 계산이 대부분).

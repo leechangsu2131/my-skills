@@ -2,8 +2,8 @@
 > 고치거나 문제를 볼 때 먼저 읽는다. 한 줄 = 규칙 + (→ 자세히 볼 이슈). 왜·경위는 [ISSUES.md](ISSUES.md) 그 번호에서 찾는다. 쓰는 법은 [SKILL.md](SKILL.md). 고쳐 쓴다(같은 것은 합치고 틀린 것은 지움). 60줄 안.
 ## 0. 시작 전에
 - 고치는 일 지시서엔 `확인 신호:`(실제로 돌면 남는 automation.log 한 줄) 필수 — 새 기능은 `confirm_signal(issue, text)`(같은 글·10분 거름)로 신호를 남기고 판정은 `confirm_check.py`, 선생님 👀 는 기록·총괄 캡처로 안 되는 것만 (→ 150)
-- 로컬 PC 작업자만 고친다(`claim_task.py` `LOCAL_ONLY_SKILLS`). 클로드 웹 안 됨.
-- 교사가 매니저를 켜 둔 채 쓴다 — 20초마다 모든 창을 읽으니 시험 페이지에 '…이후 다시 제공' 문구를 띄우지 말 것, 교사 창은 읽기만.
+- 로컬 PC 작업자만 고친다(`claim_task.py` `LOCAL_ONLY_SKILLS`, 클로드 웹 안 됨). 교사가 매니저를 켜 둔 채 쓰므로 20초마다 모든 창을 읽는다 — 시험 페이지에 '…이후 다시 제공' 문구를 띄우지 말 것, 교사 창은 읽기만.
+- 새로 넣는 `automation_log` 문구 끝에는 `(ISSUE-N)` 을 붙인다 — 문제 시 어느 일인지 바로 식별 (→ 151).
 - 코드: `chrome_profiles.py`(위 도우미 함수, 아래 `Manager`) · `usage_pause`·`dashboard`·`config_merge`·`config_path`·`code_update`·`state_log`·`window_slots`.
 - 고친 뒤 켜진 매니저는 30초 손 안 쓰면 새 판으로 다시 켜짐, 바로는 `🔄 다시 켜기` (→ ISSUE-084·086). 작업표시줄 단추 = 앱 ID: `taskbar_id.use_own_button()` 은 QApplication 전, `mark_window` 는 창 띄운 뒤(ID 를 마지막에). 빼면 스킬 실행기와 한 Python 단추로 묶임 (→ 127)
 ## 웹 CDP 자동화 (Gemini 9223 · ChatGPT 9224, 2026-12-16)
@@ -11,11 +11,11 @@
 - ChatGPT(`chatgpt_web.py`): `%LOCALAPPDATA%\my-skills\chrome-chatgpt`·9224 포트. `USERPROFILE`이 덮어써지면 Chrome 136+이 디버깅 포트를 거부하므로 `HOMEDRIVE+HOMEPATH`로 복원해 띄움. `chatgpt.com`은 비로그인에도 입력칸이 떠 `/api/auth/session`·로그인 단추로 판별(`about:blank` 로딩 중 오판 금지), Nate IMAP은 `(BODY.PEEK[])`로 코드 수신, 로그인 후 `Browser.close`로 쿠키 저장. 그림은 `/images/`(`새 이미지 설명`)에서 기준선 `img`·`blur(`·`stop-button` 제외 후 `fetch(..., {credentials:'include'})`로 원본 저장. (→ 115)
 - ChatGPT 그림 일괄: **무료 계정은 하루 약 3장**. 한도 글(`이미지 0장을 더 생성할 수 있습니다`·`사용량이 재설정되는`·`0 images remaining`·`limit resets`)은 지시문 오판을 막으려 입력칸 둘레·알림 영역에서만 찾아 코드 4, `/c/…` 대화가 안 생기면 30초 안에 끝. `/images/` 에 깔린 **견본 그림(꽃·벌, `promptworks`)** 을 결과로 잡던 함정 → `/c/…` 전환 뒤 `assistant`·`generated-image-preview`·`generated-image-gallery` 안 그림만 + `chatgpt-image-history.json` 같은 바이트 차단. 정상 결과 1.5~1.9MB·약 1734×907·30초대. `--accounts a,b|memo` 순환·재설정 시각 `chatgpt-quota.json`, 계정 전환은 `chatgpt.com`/`openai.com` 쿠키 지우고 재로그인(`다시 만나 반갑습니다` 모달). 메모 계정 중 IMAP 되는 것은 Nate 하나(네이버·교육넷·핫메일은 웹메일 필요). 출력은 `PYTHONIOENCODING=utf-8`. 작업자가 사용량이 다 돼 끊기면 **커밋 안 된 변경이 worktree 에 남음** → 다음 지시문 첫 줄 "`git diff` 부터 읽고 이어서", 단계마다 커밋. **262 학교 구글 계정**: 9224 에 구글 먼저 로그인 → `login --google --account <메일>`(기억 창은 `다른 계정으로 로그인`, 구글 고르기는 `[data-identifier]`), 계정당 약 4장. (→ 115·116·117)
 ## 1. 문제 보고를 받으면 — 캡처 부탁 전에 기록부터 (교사 결정 12-04)
+0. 선생님이 문제 신고 단축키를 눌렀으면 최신 `reports/<시각>/` 부터 읽음 (→ 151).
 1. 옛 판인가: `git reflog --date=iso` 코드 받은 시각 ↔ `chrome_profiles` python 프로세스 `CreationDate`.
 2. `python state_log.py --hours 12 --name <창>` / `--at HH:MM`.
 3. 이 PC 데이터 폴더 `automation.log`(제목 줄로 찾기) · `error.log` · `diagnostics/events.jsonl`(512KB×4라 몇 시간치만).
-4. `python dashboard.py state [--json]` — `spent`·`auto_close`·`render_note`.
-5. 매니저 트리 글은 `C:\Python313\python.exe` + uiautomation 으로 TreeItem 이름 읽기(읽기만).
+4. `python dashboard.py state [--json]` — `spent`·`auto_close`·`render_note`. 5. 매니저 트리 글은 `C:\Python313\python.exe` + uiautomation 으로 TreeItem 이름 읽기(읽기만).
 - 폴더: 이 PC `내 문서\my-skills-data\util-chrome-profiles\`, 두 PC 공유 `OneDrive\95. 개인\my-skills-data\util-chrome-profiles\`(config·pauses·writer.json).
 ## 2. 증상 → 먼저 볼 것
 | 교사가 하는 말 / 문구 | 대개 까닭 → 볼 것 |

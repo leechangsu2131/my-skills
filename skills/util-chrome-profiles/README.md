@@ -15,6 +15,7 @@
 | `Ctrl + Alt + PageDown` | 띠: 다음 그룹 / 한 화면 아래 | `sidebar_next` |
 | `Ctrl + Alt + PageUp` | 띠: 이전 그룹 / 한 화면 위 | `sidebar_prev` |
 | `Ctrl + Alt + R` | 마지막 답의 코드 블록 실행 | `code_run` |
+| `Ctrl + Alt + Q` | 문제 신고 묶음 저장 (화면·최근 30분 기록·상태·최근 3일 커밋) | `report` |
 | `Alt + Shift + 1~8` | 맨 앞 창을 그 모니터 4×2 칸에 놓기 (위 1~4, 아래 5~8) | `slot_1`~`slot_8` |
 | `Alt + Shift + 0` | 맨 앞 창 최대화 / 되돌리기 | `slot_0` |
 

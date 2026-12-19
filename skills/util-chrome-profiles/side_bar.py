@@ -154,6 +154,7 @@ HOTKEY_LABELS = {
     "sidebar_prev": "이전 그룹 / 한 화면 위",
     "code_run": "마지막 답 코드 블록 실행",
     "app_switch": "매니저 앞으로",
+    "report": "문제 신고",
 }
 
 

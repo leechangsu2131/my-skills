@@ -247,6 +247,12 @@ SIGNALS: dict[int, dict[str, object]] = {
         "bad": [],
         "since": "2026-12-19",
     },
+    151: {
+        "what": "문제 신고 단축키·현황판 API 묶음 저장",
+        "ok": [r"확인 신호 — 문제 신고 묶음 .*\(ISSUE-151\)"],
+        "bad": [],
+        "since": "2026-12-19",
+    },
     152: {
         "what": "화면 확인: 매니저 한 시간 동안 scan_done·monitor UI 멈춤이 200ms를 넘지 않는지",
         "ok": [],

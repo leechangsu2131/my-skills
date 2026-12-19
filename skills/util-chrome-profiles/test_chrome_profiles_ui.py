@@ -5196,8 +5196,10 @@ def test_taskbar_grouping_edge_modes_other_skips_and_restore(qapp, tmp_path, mon
         assert group_calls[106]["name"] == "엣지전용"
         assert group_calls[106]["command"] == r'"C:\Edge\msedge.exe" --profile-directory="Profile 3"'
 
-        # 제외·미분류·원래 ID 없는 MySkills.Other 는 건너뜀
-        assert set(group_calls) == {101, 102, 106}
+        # 미분류는 한 단추로(12-19 선생님), 제외·원래 ID 없는 MySkills.Other 는 건너뜀
+        assert group_calls[104]["app_id"] == group_calls[105]["app_id"] == "MySkills.Group.Ungrouped"
+        assert group_calls[104]["name"] == "미분류"
+        assert set(group_calls) == {101, 102, 104, 105, 106}
         assert set(other_calls) == {201, 202}
         other_icon = tmp_path / "group_icons" / "other.ico"
         assert (other_icon, "기", "#808080") in icon_calls
@@ -5226,7 +5228,9 @@ def test_taskbar_grouping_edge_modes_other_skips_and_restore(qapp, tmp_path, mon
         assert group_calls[106]["app_id"] == "MySkills.Group.2.Edge"
         assert group_calls[106]["name"] == "엣지전용 (Edge)"
         assert group_calls[106]["command"] == r'"C:\Edge\msedge.exe" --profile-directory="Profile 3"'
-        assert set(group_calls) == {101, 102, 106}
+        assert group_calls[104]["app_id"] == "MySkills.Group.Ungrouped"
+        assert group_calls[105]["app_id"] == "MySkills.Group.Ungrouped.Edge"
+        assert set(group_calls) == {101, 102, 104, 105, 106}
         assert set(other_calls) == {201, 202}
 
         # 4) 끄면 Chrome·Edge·기타 창 모두 restore_window

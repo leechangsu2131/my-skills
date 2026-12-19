@@ -21,7 +21,7 @@ from pathlib import Path
 import foreman as fm
 
 CHROME_DIR = Path(__file__).resolve().parents[1] / "util-chrome-profiles"
-DEFAULT_STEPS = ("login", "project", "group", "connect")
+DEFAULT_STEPS = ("login", "settings", "project", "group", "connect")   # new_profile.SETUP_STEPS 와 같게
 _ALIAS_KEY = re.compile(r"GOOGLE_WALLPAPER_ACCOUNT_(\d+)_ALIAS")
 _ALIAS_NUM = re.compile(r"(?:학생)?(\d+)")
 _DIGITS = re.compile(r"\d+")

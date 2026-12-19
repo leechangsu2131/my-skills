@@ -76,8 +76,31 @@ for _b in BROWSERS:
     _b["user_data"] = Path(os.path.expandvars(os.environ.get(_b["env"], "")) or LOCAL / _b["install"] / "User Data")
 BROWSER_EXES = tuple(os.sep + b["exe"] for b in BROWSERS)
 CONFIG = config_path(data_dir(SKILL))
+REAL_CONFIG = config_path(data_dir(SKILL))  # import 때 고정한 공유 설정 경로 — 시험 대역과 구분
 CHAT_ITEMS = data_dir(SKILL) / "chat_items.json"   # 이 PC 전용: 대화 주소 → 맡김표 항목(ISSUE-046, 대화 글은 저장 안 함)
 PROFILE_LINKS = data_dir(SKILL) / "profile_links.json"   # 이 PC 전용: 로그인 안 한 프로필 폴더 → 계정 아이디
+
+
+def _guard_shared_write(path: Path) -> None:
+    """시험 코드가 실제 공유 설정 및 관련 파일을 쓰지 못하게 막는다."""
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    path = Path(path).resolve()
+    real = Path(REAL_CONFIG).resolve()
+    related = {real, real.with_name("writer.json")}
+    if path in related or path.parent == real.parent and (
+            path.name.startswith("pending-") or
+            (path.name.startswith(real.stem + "-") and path.suffix == real.suffix)):
+        raise RuntimeError("시험이 진짜 공유 설정에 쓰려 함")
+
+
+def _is_worktree_read_only() -> bool:
+    if os.environ.get("MYSKILLS_ALLOW_WORKTREE_WRITE") == "1":
+        return False
+    root = Path(__file__).resolve().parent.parent.parent
+    git = root / ".git"
+    return (git.is_file() or ".codex\\worktrees\\" in str(Path(__file__).resolve()).lower()
+            or ".codex/worktrees/" in str(Path(__file__).resolve()).lower())
 UNGROUPED = config_merge.UNGROUPED
 OTHER = "기타 브라우저 창"
 CHANGE_THRESHOLD = 2.0   # 32x32 흑백 축소본의 평균 밝기 차이. 클수록 둔감하다.
@@ -5789,7 +5812,10 @@ class Manager(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(WINDOW_TITLE)
+        self._worktree_read_only = _is_worktree_read_only()
+        self.setWindowTitle(("[작업 사본 — 읽기 전용] " if self._worktree_read_only else "") + WINDOW_TITLE)
+        if self._worktree_read_only:
+            automation_log("작업 사본 매니저 — 공유 설정 읽기 전용", [str(Path(__file__).resolve())])
         self.resize(1200, 720)
         self.profile_info = load_profiles()
         self.profile_links = config_merge.load_links(PROFILE_LINKS)   # 로그인 안 한 프로필 → 사용자가 알려 준 계정(이 PC 만)
@@ -7087,6 +7113,11 @@ class Manager(QMainWindow):
 
     def write_config(self, ours: dict) -> None:
         """저장 직전 파일을 다시 읽어, 이 PC 가 바꾼 것만 얹어 쓴다. 다른 PC 변경이 섞이면 화면에도 받아들인다."""
+        _guard_shared_write(CONFIG)
+        readonly = _is_worktree_read_only()
+        if readonly:
+            automation_log("작업 사본 매니저 — 공유 설정 읽기 전용", [str(Path(__file__).resolve())])
+            return
         disk = config_merge.read_json(CONFIG) if CONFIG.exists() else {}
         if disk is None:   # OneDrive 가 쓰는 중일 수 있어 한 번 더
             time.sleep(0.2)
@@ -7107,6 +7138,7 @@ class Manager(QMainWindow):
                     if changes and (not previous
                                     or config_merge.changed_paths(previous["base"], previous["ours"]) != changes):
                         try:
+                            _guard_shared_write(path)
                             writer_lock.write_pending(path, writer_lock.this_pc(), copy.deepcopy(disk), copy.deepcopy(merged))
                         except OSError:
                             pass
@@ -7124,6 +7156,7 @@ class Manager(QMainWindow):
                     f"{disk.get('automation_mode')} → {merged.get('automation_mode')}", process_note()])
             write_json_atomic(CONFIG, merged)
             try:   # 다음 담당이 '내 마지막 저장이 내려왔는지' 알아보게 지문을 적는다
+                _guard_shared_write(writer_lock.writer_path(CONFIG))
                 writer_lock.write_writer(writer_lock.writer_path(CONFIG), writer_lock.this_pc(),
                                          self._config_file_hash(), since=self._writer_since)
             except OSError:
@@ -7212,6 +7245,7 @@ class Manager(QMainWindow):
                 return False
             write_json_atomic(CONFIG, out)
             try:
+                _guard_shared_write(writer_lock.writer_path(CONFIG))
                 writer_lock.write_writer(writer_lock.writer_path(CONFIG), me,
                                          writer_lock.file_hash(CONFIG), since=self._writer_since)
             except OSError:
@@ -7262,6 +7296,7 @@ class Manager(QMainWindow):
         if verdict == "take":
             self._writer_since = datetime.now().isoformat(timespec="seconds")
             try:
+                _guard_shared_write(path)
                 writer_lock.write_writer(path, me, local_hash or self._config_file_hash(), since=self._writer_since)
                 self._writer_cache = None
             except OSError:
@@ -7289,7 +7324,7 @@ class Manager(QMainWindow):
         notes = [n for n in (getattr(self, "_code_note", ""), getattr(self, "_writer_note", "")) if n]
         title = " — ".join([WINDOW_TITLE] + notes)
         if self.windowTitle() != title:
-            self.setWindowTitle(title)
+            self.setWindowTitle(("[작업 사본 — 읽기 전용] " if self._worktree_read_only else "") + title)
 
     def check_code_update(self) -> None:
         """켠 뒤 코드가 바뀌었으면(저장소를 받음) 창 제목에 '새 판 있음'을 띄우고 한 번 알린다(ISSUE-075).
@@ -7447,6 +7482,10 @@ class Manager(QMainWindow):
         self.cfg_from_file()
         self.apply_widget_settings()
         changed = setting_changes(settings_before, self.cfg)
+        old_excluded = set(before.get("claude_excluded") or [])
+        new_excluded = set(self.cfg.get("claude_excluded") or [])
+        changed += [f"+{sid[:12]}" for sid in sorted(new_excluded-old_excluded)]
+        changed += [f"−{sid[:12]}" for sid in sorted(old_excluded-new_excluded)]
         if changed:   # 다른 PC·맡기기(util-ai-delegate) 등 바깥에서 파일을 바꿔 화면 값이 바뀜
             automation_log("설정 바뀜 — 설정 파일에서 받아들임", changed + [f"쓴 곳(writer.json): {writer_lock.read_writer(writer_lock.writer_path(CONFIG))}"])
         after = self.cfg_to_file()
@@ -7595,6 +7634,9 @@ class Manager(QMainWindow):
     def save(self, *_):
         if self.building:
             return
+        if _is_worktree_read_only():
+            automation_log("작업 사본 매니저 — 저장 건너뜀(읽기 전용)", [str(Path(__file__).resolve())])
+            return
         settings_before = {k: self.cfg.get(k) for k in SETTING_KEYS}
         groups = []
         for i in range(self.tree.topLevelItemCount()):
@@ -7626,7 +7668,22 @@ class Manager(QMainWindow):
         if self._tree_columns_dirty:   # 열 너비는 PC 마다 다를 수 있어 사용자가 바꿨을 때만 적는다
             self.cfg["tree_columns"] = self.tree_columns_state()
             self._tree_columns_dirty = False
-        self.write_config(self.cfg_to_file())
+        disk = config_merge.read_json(CONFIG) if CONFIG.exists() else {}
+        outgoing = self.cfg_to_file()
+        important = ("automation_mode", *self._mode_boxes.keys(), "allow_level", "claude_excluded")
+        changes = []
+        for key in important:
+            old, new = (disk or {}).get(key), outgoing.get(key)
+            if (key in (disk or {}) or key == "claude_excluded") and old != new:
+                if key == "claude_excluded":
+                    old_set, new_set = set(old or []), set(new or [])
+                    changes.extend([f"+{sid[:12]}" for sid in sorted(new_set-old_set)])
+                    changes.extend([f"−{sid[:12]}" for sid in sorted(old_set-new_set)])
+                else:
+                    changes.append(f"{key}: {old!r} → {new!r}")
+        if changes:
+            automation_log("설정 파일 씀 — 중요 값", changes + [process_note()])
+        self.write_config(outgoing)
 
     def keep_mode_unless_touched(self) -> None:
         """사람이 이 프로세스 화면에서 모드·자동화 칸을 바꾸지 않았는데 모드가 파일과 달라졌으면 파일 값으로 되돌린다(ISSUE-102).
@@ -9305,12 +9362,17 @@ class Manager(QMainWindow):
 
     def set_claude_excluded(self, keys: list[str], excluded: bool):
         lst = self.cfg.setdefault("claude_excluded", [])
+        changed = []
         for key in keys:
             sid = self.sid(key)
             if excluded and sid not in lst:
                 lst.append(sid)
+                changed.append(f"+{sid[:12]}")
             elif not excluded and sid in lst:
                 lst.remove(sid)
+                changed.append(f"−{sid[:12]}")
+        if changed:
+            automation_log("스캔 제외 바뀜 — 이 PC 화면에서", changed)
         self.save()
         self.refresh_work(time.time())
 

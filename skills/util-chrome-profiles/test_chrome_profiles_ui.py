@@ -865,7 +865,8 @@ def test_task_title_extract_and_auto_rename_guards(qapp, tmp_path, monkeypatch):
         mgr.maybe_auto_task_title(11, {"messages": [{"text": "T129 스킬 개편"}]})
         mgr.maybe_auto_task_title(11, {"messages": [{"text": "T129 다시"}]})
         assert len(deferred) == 1
-        assert mgr.cfg["auto_title_done"]["https://claude.ai/chat/auto"]
+        # 실제 이름 변경이 성공하기 전에는 auto_title_done 에 먼저 적지 않는다(ISSUE-141)
+        assert "https://claude.ai/chat/auto" not in mgr.cfg["auto_title_done"]
         mgr.cfg["manual_title_chats"]["https://claude.ai/chat/manual"] = True
         mgr.maybe_auto_task_title(12, {"messages": [{"text": "T129"}]})
         assert len(deferred) == 1
@@ -4964,6 +4965,74 @@ def test_recommend_action_card_tree_and_done_title(qapp, tmp_path, monkeypatch):
         assert len(deferred) == 4
         deferred[-1]()
         assert renamed[-1] == (31, "T124 · T128")
+    finally:
+        mgr.close()
+
+
+def test_done_title_retries_when_stale_record_or_rename_failed(qapp, tmp_path, monkeypatch):
+    """ISSUE-141: auto_title_done 에 ✅ 가 먼저 남아 있거나 변경이 실패해도 실제 제목에 ✅ 가 없으면 다시 붙이고, 성공 순간 신호 141 기록."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        now_t = [1000.0]
+        monkeypatch.setattr(cp.time, "time", lambda: now_t[0])
+        monkeypatch.setattr(mgr, "save", lambda *_a, **_kw: None)
+        monkeypatch.setattr(mgr, "notify", lambda *_a, **_kw: None)
+        deferred = []
+        monkeypatch.setattr(mgr, "when_idle", lambda _h, fn: deferred.append(fn))
+        signals = []
+        monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **_kw: signals.append((issue, text)) or True)
+        logs = []
+        monkeypatch.setattr(cp, "automation_log", lambda head, lines=(): logs.append((head, list(lines))))
+
+        url_175 = "https://claude.ai/chat/90c571aa-7ba9-3ab0-9976-54fd1559837e"
+        mgr.profiles["Profile 27"] = "175"
+        mgr.windows = {
+            41: {"key": "Profile 27", "folder": "Profile 27", "browser": "chrome",
+                 "item": QListWidgetItem(), "watch": False, "last_change": 0.0,
+                 "alerted": False, "last_read": 0.0, "chat_url": url_175},
+        }
+        titles = {41: "T124 287 검토 내용 합치기 - Claude"}
+        monkeypatch.setattr(cp, "win_title", lambda h: titles.get(h, ""))
+        monkeypatch.setattr(cp, "page_url", lambda _h: url_175)
+        monkeypatch.setattr(cp, "run_in_claude_tab", lambda _h, fn, **_kw: fn())
+        outcomes = [(False, "가려짐"), (True, "")]
+        renamed = []
+
+        def fake_rename(h, t):
+            ok, err = outcomes.pop(0)
+            if ok:
+                renamed.append((h, t))
+                titles[h] = f"{t} - Claude"
+            return ok, err
+
+        monkeypatch.setattr(cp, "rename_claude_chat", fake_rename)
+        mgr.cfg["auto_task_title"] = True
+        # 실제 175 와 같은 상황: auto_title_done 에 이미 ✅ 기록이 남아 있지만 실제 창 제목에는 ✅ 없음
+        mgr.cfg["auto_title_done"] = {url_175: "#289 · T124 · T128 ✅"}
+        chat_175 = {"messages": [{"who": "Claude", "text": "T124와 T128, #289를 완료로 표시하고 더 시키신 작업은 다 끝났어요."}]}
+
+        # 1) stale auto_title_done 에 막히지 않고 예약됨
+        mgr.maybe_auto_task_title(41, chat_175)
+        assert len(deferred) == 1
+        # 실패 시: 실패 로그만 남기고 신호 141 은 아직 안 남음
+        deferred[-1]()
+        assert renamed == []
+        assert any(h == "자동 제목 변경" and any("실패" in ln for ln in lns) for h, lns in logs)
+        assert not any(issue == 141 for issue, _ in signals)
+
+        # 2) auto_title_done 에 ✅ 가 없는 상태에서 쿨다운(10분) 안에는 재시도 안 함, 지난 뒤 재시도 성공 시 저장 + confirm_signal(141)
+        mgr.cfg["auto_title_done"][url_175] = "T124"
+        now_t[0] += 300
+        mgr.maybe_auto_task_title(41, chat_175)
+        assert len(deferred) == 1
+        now_t[0] += 301
+        mgr.maybe_auto_task_title(41, chat_175)
+        assert len(deferred) == 2
+        assert mgr.cfg["auto_title_done"][url_175] == "T124"   # 성공 전엔 여전히 미변경
+        deferred[-1]()
+        assert renamed == [(41, "T124 · T128 · #289 ✅")]
+        assert mgr.cfg["auto_title_done"][url_175] == "T124 · T128 · #289 ✅"
+        assert any(issue == 141 and "제목 ✅" in txt for issue, txt in signals)
     finally:
         mgr.close()
 

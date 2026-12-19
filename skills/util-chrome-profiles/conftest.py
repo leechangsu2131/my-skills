@@ -19,6 +19,9 @@ def _no_real_automation_log(monkeypatch, tmp_path):
         import chrome_profiles as cp
     except Exception:   # PySide6·pywin32 가 없는 환경 — 그 시험들은 어차피 건너뜀
         return
+    monkeypatch.setattr(cp, "CONFIG", tmp_path / "config.json")
+    monkeypatch.setattr(cp, "PROFILE_LINKS", tmp_path / "profile_links.json")
+    monkeypatch.setattr(cp, "_is_worktree_read_only", lambda: False)
     monkeypatch.setattr(cp, "automation_log", lambda *a, **kw: None)
     monkeypatch.setattr(cp, "browser_main_info", lambda: {})   # 시험마다 실제 브라우저 프로세스를 조회하지 않게
     monkeypatch.setattr(cp, "_install_keyboard_hook", lambda _proc: 0xBEEF)   # 시험에서 실제 저수준 키보드 훅을 걸지 않게

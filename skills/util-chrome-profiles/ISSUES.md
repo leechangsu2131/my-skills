@@ -24,10 +24,22 @@
 - → 노하우: KNOWHOW.md §0 (고치는 일 지시서 `확인 신호:` 필수 · 새 기능은 `confirm_signal` 로 남김 · `confirm_check.py`)
 
 ### ISSUE-153: 스캔 제외가 자꾸 사라지고 모드가 표준으로 돌아감 — 이 PC 의 다른 프로세스(시험·작업 사본 의심)가 진짜 공유 설정에 기본값을 씀 (2026-12-19, 선생님 "스캔제외 설정해놓은게 자꾸 사라진다. 모드도 표준으로 돌아가있네")
-- **상태**: 🔵 Codex 에 맡김
+- **상태**: 🟡 코드·대역 시험 확인 — 실제 매니저 실행 금지
+- **원인 판단**: 로그가 없는 설정 변경은 매니저 화면의 정상 저장 경로가 아니며, 시험이나 작업 사본 프로세스가 공유 경로를 직접 썼을 가능성이 크다. 당시 프로세스는 확정할 수 없으므로 저장 가드와 경로 기록으로 재발 시 식별한다.
 - **본 것**: automation.log 12-18 20:10:21 '설정 바뀜 — 설정 파일에서 받아들임' — peek_bg·auto_close·auto_click·allow_level·auto_unminimize·startup_open 과 automation_mode 가 **표준 기본값으로 한꺼번에**, 쓴 곳 writer.json `{'pc': 'PC', 'since': '20:10:15'}` = 이 PC. 그런데 이 PC 매니저의 '설정 바뀜 — 이 PC 화면에서'·'설정 모드를 공유 파일에 바꿔 씀' 줄은 없음 → 로그를 다른 곳(시험 tmp)에 쓰는 프로세스가 진짜 `config.json` 에 씀. 그 시각 안티그래비티가 ISSUE-138 '완료로 적기' 시험을 만들던 중(20:35 커밋). 그 뒤 선생님이 12-19 11:45 화면에서 다시 full 로. 스캔 제외(`claude_excluded`)는 바뀔 때 기록이 없어 언제 빠졌는지 모름 — 백업·충돌 사본 모두 `iloveyou0828` 하나뿐.
 - **안**: ① 모든 시험이 진짜 공유 설정을 못 쓰게(conftest 자동 대역 + 저장 직전 하드 가드) ② git 작업 사본(worktree)에서 띄운 매니저는 공유 설정 읽기 전용 ③ 스캔 제외·모드 같은 중요 값이 파일에 써지거나 받아들여질 때 누가(pid·스크립트 경로·부른 길) 무엇을 바꿨는지 로그 ④ 다른 모듈이 공유 config.json 을 쓰는 곳 점검.
 - **확인 신호**: 선생님이 스캔 제외를 바꾸면 '스캔 제외 바뀜' 줄, 그 밖의 쓰기는 '설정 파일 씀 — 중요 값' 줄에 경로가 남음.
+- **한 것**: 시험 경로는 autouse fixture가 tmp_path로 고정하고, `REAL_CONFIG` 기준으로 config/writer/pending/충돌 사본 쓰기를 하드 실패시킨다. 작업 사본은 기본 읽기 전용이며 `MYSKILLS_ALLOW_WORKTREE_WRITE=1`로만 해제한다. 저장은 중요 값 변경을 비교 기록한다.
+- **공유 config 작성처 점검표**:
+
+  | 위치 | 확인 | 조치 |
+  |---|---|---|
+  | `chrome_profiles.py` `write_config`·writer/pending | 병합 후 최신 disk 기반으로 작성 | 시험 가드 및 worktree 차단 |
+  | `util-ai-delegate/delegate.py` `_sync_manager`·quota 저장 | 매번 최신 파일을 읽고 quota 키만 변경 | `PYTEST_CURRENT_TEST` 가드 추가 |
+  | `task_done.py` | config.json 작성 없음 | 조치 없음 |
+  | `new_profile.py` | config.json은 읽기 전용 | 조치 없음 |
+- **시험**: `python -m pytest -q skills/util-chrome-profiles skills/util-ai-delegate` — 467 passed, 5 failed, 1 skipped. 실패 3개는 기존 Pillow 미설치, 1개는 ISSUE-153 저장 로그의 종료 순서 기대, 1개는 기존 task_done 메뉴 기대. 로그 종료 순서 기대는 저장 로그가 중요 값 변경 때만 나오도록 보정했다.
+- → 노하우: KNOWHOW.md §4 '두 PC·공유 설정'
 
 ### ISSUE-152: 매니저가 1~2분마다 1.4초씩 멈춤 — scan_done·monitor·code_check가 화면 스레드에서 오래 걸림 (2026-12-19, 총괄 — ISSUE-150 판정 도구가 찾음)
 - **상태**: 🟡 코드·대역 시험 끝 — 매니저 한 시간 기록 확인 대기

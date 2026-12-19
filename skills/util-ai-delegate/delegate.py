@@ -767,6 +767,8 @@ def _sync_manager(engine, entry):
                 lefts[key] = {"left": max(0, round(100 - used)), "resets": reset_local}
     if (pauses.get(key), scores.get(key), lefts.get(key)) == before:
         return False
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        raise RuntimeError("시험이 진짜 공유 설정에 쓰려 함")
     fd, tmp_name = tempfile.mkstemp(prefix="config-", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:

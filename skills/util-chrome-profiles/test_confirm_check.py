@@ -56,9 +56,19 @@ def test_four_verdicts_and_since_filter(tmp_path: Path):
     assert r120.ok_count == 0
     assert r120.bad_count == 0
 
-    # 137: ok 가 비어 있어 신호 미정 (경고 횟수는 함께 기록)
+    # ok 가 비어 있는 항목은 신호 미정 (경고 횟수는 함께 기록)
+    undef_res = cc.evaluate_issue(
+        999,
+        {"what": "화면 확인: 시험", "ok": [], "bad": [r"^작업 탭 계산 느림\b"], "since": "2026-12-18"},
+        cc.load_entries(tmp_path),
+    )
+    assert undef_res.status == cc.STATUS_UNDEF
+    assert undef_res.bad_count == 1
+    assert undef_res.last_bad_time == "2026-12-19 08:00:00"
+
+    # 137: 이제 ok 정규식이 있어 '작업 탭 계산 느림' 경고는 오류 판정
     r137 = results[137]
-    assert r137.status == cc.STATUS_UNDEF
+    assert r137.status == cc.STATUS_BAD
     assert r137.bad_count == 1
     assert r137.last_bad_time == "2026-12-19 08:00:00"
 
@@ -124,3 +134,123 @@ def test_cli_json_and_issue_and_signals_coverage(tmp_path: Path, capsys):
     for issue, spec in cc.SIGNALS.items():
         if not spec["ok"]:
             assert str(spec["what"]).startswith("화면 확인:"), f"ISSUE-{issue} missing 화면 확인:"
+
+
+def test_all_previous_undef_signals_defined():
+    was_undef = [
+        97, 101, 103, 119, 122, 126, 127, 128, 129, 130,
+        131, 132, 133, 134, 136, 137, 139, 140, 141, 143,
+        144, 147, 148,
+    ]
+    for issue in was_undef:
+        spec = cc.SIGNALS[issue]
+        assert str(spec["what"]).startswith("화면 확인:"), f"ISSUE-{issue} lost 화면 확인:"
+        assert spec["ok"], f"ISSUE-{issue} ok regex empty"
+        assert any(f"ISSUE-{issue}" in str(p) for p in spec["ok"])
+
+
+def test_confirm_signal_dedup_cooldown_and_email_masking(monkeypatch):
+    import chrome_profiles as cp
+
+    logged: list[str] = []
+    cp.reset_confirm_signals()
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: logged.append(title))
+
+    assert cp.confirm_signal(132, "띠: 그룹 1·줄 2·user@sc.gyo6.net", now=0.0) is True
+    assert logged == ["확인 신호 — 띠: 그룹 1·줄 2·user (ISSUE-132)"]
+    # 같은 글이면 10분 지나도 안 씀
+    assert cp.confirm_signal(132, "띠: 그룹 1·줄 2·user@sc.gyo6.net", now=700.0) is False
+    # 다른 글이라도 같은 이슈 10분 안이면 안 씀
+    assert cp.confirm_signal(132, "띠: 그룹 2·줄 5", now=120.0) is False
+    # 다른 이슈는 바로 씀
+    assert cp.confirm_signal(144, "매니저 앞으로", now=120.0) is True
+    # 10분 지나고 다른 글이면 다시 씀
+    assert cp.confirm_signal(132, "띠: 그룹 2·줄 5", now=601.0) is True
+    assert len(logged) == 3
+    cp.reset_confirm_signals()
+
+
+def test_representative_signals_sidebar_hotkey_taskbar(monkeypatch, qapp, tmp_path: Path):
+    import chrome_profiles as cp
+    import side_bar as sb
+    import taskbar_id
+
+    logged: list[str] = []
+    cp.reset_confirm_signals()
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: logged.append(title))
+
+    # 1) 띠(SideBar.refresh) -> ISSUE-128·132·134·136
+    class FakeMgr:
+        cfg = {"hotkeys": {}}
+        def recent_dashboard_state(self):
+            return {
+                "groups": [{"name": "깃허브", "cards": [
+                    {"key": "edge:P1", "name": "Edge (한멜)", "worker": "Edge (한멜)", "kind": "stopped", "pause": "11:40 풀림", "open": False, "closed": {"title": "T1"}},
+                ]}],
+                "todo": [],
+            }
+        def side_bar_icon(self, _key): return None
+        def side_bar_activate(self, _card): pass
+        def open_dashboard(self): pass
+        confirm_signal = staticmethod(cp.confirm_signal)
+
+    bar = sb.SideBar(FakeMgr())
+    try:
+        bar.refresh()
+    finally:
+        bar.close()
+
+    # 2) 단축키(ISSUE-122 창 자리, ISSUE-144 매니저 앞으로)
+    class FakeSlotMgr:
+        cfg = {"slot_grid": "4x2"}
+        show_manager = lambda self: None
+        switch_app_focus = cp.Manager.switch_app_focus
+        on_hotkey = cp.Manager.on_hotkey
+
+    slot_mgr = FakeSlotMgr()
+    monkeypatch.setattr(cp.window_slots, "move_foreground_to_slot", lambda slot, grid: True)
+    slot_mgr.on_hotkey(cp.HOTKEY_IDS["slot_3"])
+    slot_mgr.on_hotkey(cp.HOTKEY_IDS["app_switch"])
+
+    # 3) 작업표시줄 묶기(ISSUE-148)
+    class FakeSettings:
+        def __init__(self): self.data = {"edge_mode": "same"}
+        def value(self, k, default=None, type=None): return self.data.get(k, default)
+        def setValue(self, k, v): self.data[k] = v
+
+    class FakeCheck:
+        def isChecked(self): return True
+
+    class FakeTaskbarMgr:
+        def __init__(self):
+            self.windows = {101: {"folder": "P1", "key": "P1"}, 202: {"folder": None, "key": "@Other"}}
+            self.aumids = {"Chrome.P1": "P1"}
+            self.profile_info = {"P1": {"exe": "chrome.exe", "folder": "P1"}}
+            self.cfg = {"groups": [{"name": "깃허브"}]}
+            self._taskbar_group_settings = FakeSettings()
+            self._taskbar_grouped = set()
+            self.taskbar_group_box = FakeCheck()
+        def is_claude_excluded(self, _k): return False
+        def group_of_key(self, _k): return "깃허브"
+        def group_profile_keys(self, _g): return ["P1"]
+        taskbar_edge_mode = cp.Manager.taskbar_edge_mode
+        _log_taskbar_group_signal = cp.Manager._log_taskbar_group_signal
+        attach_taskbar_group = cp.Manager.attach_taskbar_group
+        toggle_taskbar_grouping = cp.Manager.toggle_taskbar_grouping
+
+    monkeypatch.setattr(cp, "window_aumid", lambda h: "Chrome.P1" if h == 101 else "Other.App")
+    monkeypatch.setattr(cp, "data_dir", lambda _s: tmp_path)
+    monkeypatch.setattr(taskbar_id, "make_icon", lambda *a, **kw: None)
+    monkeypatch.setattr(taskbar_id, "mark_group", lambda *a, **kw: True)
+    monkeypatch.setattr(taskbar_id, "mark_other", lambda *a, **kw: True)
+    FakeTaskbarMgr().toggle_taskbar_grouping(True)
+
+    # 생성된 모든 로그 줄이 confirm_check.py 에서 '확인됨'으로 판정되는지 확인
+    (tmp_path / "automation.log").write_text(
+        "\n".join(f"[2026-12-19 11:30:00] {line}" for line in logged),
+        encoding="utf-8",
+    )
+    results = {r.issue: r for r in cc.run_checks(tmp_path, issues=[122, 128, 132, 134, 136, 144, 148])}
+    for issue in (122, 128, 132, 134, 136, 144, 148):
+        assert results[issue].status == cc.STATUS_OK, f"ISSUE-{issue}: {results[issue]} | logged={logged}"
+    cp.reset_confirm_signals()

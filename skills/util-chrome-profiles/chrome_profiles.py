@@ -22,6 +22,7 @@ import os
 import pathlib
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -5141,6 +5142,7 @@ DEFAULT_HOTKEYS = {
     "sidebar_prev": "Ctrl+Alt+PageUp",
     "code_run": "Ctrl+Alt+R",
     "app_switch": "Hanja+RShift+`",
+    "report": "Ctrl+Alt+Q",
     "slot_0": "Alt+Shift+0",
     **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
 }
@@ -5153,6 +5155,7 @@ HOTKEY_IDS = {
     "sidebar_next": 0xB006,
     "sidebar_prev": 0xB007,
     "app_switch": 0xB008,
+    "report": 0xB009,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -5162,6 +5165,248 @@ DRAG = Qt.ItemFlag.ItemIsDragEnabled
 DROP = Qt.ItemFlag.ItemIsDropEnabled
 EDIT = Qt.ItemFlag.ItemIsEditable
 ALERT_BG = QBrush(QColor("#ff9c9c"))
+
+
+REPORT_KEEP_COUNT = 20
+REPORT_LOG_MINUTES = 30
+REPORT_DIR_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?$")
+REPORT_LOG_TS_RE = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]")
+REPORT_GIT_LOG_ARGS = (
+    "log",
+    "--since=3 days ago",
+    "--format=%h %ad %s",
+    "--date=format:%m-%d %H:%M",
+    "--",
+    "skills/util-chrome-profiles",
+)
+
+
+def _capture_all_screens() -> QImage | None:
+    """모든 모니터를 합쳐 한 장의 QImage 로 캡처한다(UI 스레드 전용). 실패하면 None."""
+    try:
+        app = QApplication.instance()
+        if app is None:
+            return None
+        screens = app.screens()
+        if not screens:
+            return None
+        if len(screens) == 1:
+            pm = screens[0].grabWindow(0)
+            return None if pm.isNull() else pm.toImage()
+        union = QRect()
+        for scr in screens:
+            union = union.united(scr.geometry())
+        if union.isEmpty():
+            return None
+        canvas = QPixmap(union.size())
+        canvas.fill(Qt.GlobalColor.black)
+        painter = QPainter(canvas)
+        try:
+            for scr in screens:
+                pm = scr.grabWindow(0)
+                if not pm.isNull():
+                    geom = scr.geometry()
+                    painter.drawPixmap(geom.x() - union.x(), geom.y() - union.y(), pm)
+        finally:
+            painter.end()
+        return canvas.toImage()
+    except Exception:
+        return None
+
+
+def _recent_text_log_lines(path: Path, cutoff: datetime) -> list[str]:
+    if not path.is_file():
+        return []
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    kept: list[str] = []
+    keep_cur = False
+    for line in raw.splitlines():
+        m = REPORT_LOG_TS_RE.match(line)
+        if m:
+            try:
+                ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")
+                keep_cur = ts >= cutoff
+            except ValueError:
+                keep_cur = False
+        if keep_cur:
+            kept.append(line)
+    return kept
+
+
+def _diag_event_files(diag_dir: Path) -> list[Path]:
+    if not diag_dir.is_dir():
+        return []
+
+    def _sort_key(p: Path) -> tuple[int, int, str]:
+        m = re.fullmatch(r"events\.(\d+)\.jsonl", p.name)
+        if m:
+            return (0, -int(m.group(1)), p.name)
+        if p.name == "events.jsonl":
+            return (1, 0, p.name)
+        return (2, 0, p.name)
+
+    files = [
+        p for p in diag_dir.iterdir()
+        if p.is_file() and (p.name.startswith("events.jsonl") or re.fullmatch(r"events\.\d+\.jsonl", p.name))
+    ]
+    return sorted(files, key=_sort_key)
+
+
+def _recent_event_lines(diag_dir: Path, cutoff: datetime) -> list[str]:
+    kept: list[str] = []
+    for path in _diag_event_files(diag_dir):
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+                ts_raw = item.get("time")
+                if not isinstance(ts_raw, str):
+                    continue
+                ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+                if ts.tzinfo is not None:
+                    ts = ts.astimezone().replace(tzinfo=None)
+                if ts >= cutoff:
+                    kept.append(line)
+            except (ValueError, TypeError):
+                continue
+    return kept
+
+
+def _collect_recent_logs(base_dir: Path, now: datetime | None = None, minutes: int = REPORT_LOG_MINUTES) -> str:
+    now_dt = now or datetime.now()
+    cutoff = now_dt - timedelta(minutes=minutes)
+    auto_lines = _recent_text_log_lines(base_dir / "automation.log", cutoff)
+    err_lines = _recent_text_log_lines(base_dir / "error.log", cutoff)
+    event_lines = _recent_event_lines(base_dir / "diagnostics", cutoff)
+    parts = [
+        f"=== automation.log (최근 {minutes}분) ===",
+        "\n".join(auto_lines) if auto_lines else "(해당 기록 없음)",
+        "",
+        f"=== error.log (최근 {minutes}분) ===",
+        "\n".join(err_lines) if err_lines else "(해당 기록 없음)",
+        "",
+        f"=== diagnostics/events.jsonl* (최근 {minutes}분) ===",
+        "\n".join(event_lines) if event_lines else "(해당 기록 없음)",
+        "",
+    ]
+    return "\n".join(parts)
+
+
+def _run_git_readonly(args: list[str], cwd: Path, timeout: float = 5.0) -> str:
+    try:
+        res = subprocess.run(
+            ["git", *args],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return res.stdout.strip() if res.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _report_dir_for(reports_dir: Path, stamp: str) -> Path:
+    cand = reports_dir / stamp
+    if not cand.exists():
+        return cand
+    i = 2
+    while (reports_dir / f"{stamp}-{i}").exists():
+        i += 1
+    return reports_dir / f"{stamp}-{i}"
+
+
+def _prune_old_reports(reports_dir: Path, keep: int = REPORT_KEEP_COUNT) -> list[Path]:
+    if keep < 0 or not reports_dir.is_dir():
+        return []
+    dirs = sorted(
+        [p for p in reports_dir.iterdir() if p.is_dir() and REPORT_DIR_RE.fullmatch(p.name)],
+        key=lambda p: p.name,
+    )
+    removed: list[Path] = []
+    if len(dirs) > keep:
+        for old in dirs[:len(dirs) - keep]:
+            shutil.rmtree(old, ignore_errors=True)
+            removed.append(old)
+    return removed
+
+
+def write_problem_report(
+    base_dir: Path,
+    state_snapshot: dict,
+    *,
+    note: str = "",
+    screen_image: QImage | None = None,
+    writer_cfg_path: Path | None = None,
+    repo_root: Path | None = None,
+    now: datetime | None = None,
+    keep: int = REPORT_KEEP_COUNT,
+    minutes: int = REPORT_LOG_MINUTES,
+) -> tuple[str, Path]:
+    """문제 신고 묶음(5개 파일)을 base_dir/reports/<YYYYMMDD-HHMMSS>/ 에 쓰고 오래된 묶음을 정리한다(ISSUE-151)."""
+    now_dt = now or datetime.now()
+    reports_dir = Path(base_dir) / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    stamp = now_dt.strftime("%Y%m%d-%H%M%S")
+    folder = _report_dir_for(reports_dir, stamp)
+    folder.mkdir(parents=True, exist_ok=True)
+    folder_name = folder.name
+
+    # 1. screen.png (실패 시 건너뜀)
+    if screen_image is not None and not screen_image.isNull():
+        try:
+            screen_image.save(str(folder / "screen.png"), "PNG")
+        except Exception:
+            pass
+
+    # 2. log.txt (최근 30분)
+    log_text = _collect_recent_logs(Path(base_dir), now=now_dt, minutes=minutes)
+    (folder / "log.txt").write_text(log_text, encoding="utf-8")
+
+    # 3. state.json (비밀값 제외, writer.json·커밋·작업 사본 여부 포함)
+    root = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[2]
+    cfg_file = Path(writer_cfg_path) if writer_cfg_path is not None else CONFIG
+    writer_info = writer_lock.read_writer(writer_lock.writer_path(cfg_file))
+    code_commit = _run_git_readonly(["rev-parse", "HEAD"], root)
+    state_data = dict(state_snapshot)
+    state_data.setdefault("captured_at", now_dt.strftime("%Y-%m-%d %H:%M:%S"))
+    state_data["folder"] = f"reports/{folder_name}"
+    state_data["writer"] = writer_info
+    state_data["code_commit"] = code_commit
+    state_data.setdefault("worktree_read_only", _is_worktree_read_only())
+    (folder / "state.json").write_text(
+        json.dumps(state_data, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    # 4. commits.txt (최근 3일 이 스킬 커밋)
+    commits = _run_git_readonly(list(REPORT_GIT_LOG_ARGS), root)
+    (folder / "commits.txt").write_text((commits + "\n") if commits else "", encoding="utf-8")
+
+    # 5. README.txt (시각·PC 이름·선생님이 적은 한 줄)
+    clean_note = " ".join(str(note or "").splitlines()).strip()
+    readme_lines = [
+        f"시각: {now_dt.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"PC: {writer_lock.this_pc()}",
+        f"메모: {clean_note or '(비어 있음)'}",
+        f"폴더: reports/{folder_name}",
+    ]
+    (folder / "README.txt").write_text("\n".join(readme_lines) + "\n", encoding="utf-8")
+
+    _prune_old_reports(reports_dir, keep=keep)
+    return folder_name, folder
 
 
 def to_qimage(captured) -> QImage | None:
@@ -6179,7 +6424,7 @@ class Manager(QMainWindow):
         help_text = QLabel("미리보기: 클릭=창 앞으로 · 드래그/Shift+클릭=여러 개 고르기 · Del=고른 창 닫기\n"
                            "Ctrl+클릭=타이머 시작/취소 · 오른쪽 클릭=변화 감시·닫기 등 · 기타 창 이름은 F2\n"
                            f"트리 오른쪽 클릭=작업 시간 재기 · 어디서든 {hk['show']}=작업 시간 보기, "
-                           f"{hk['toggle']}=지금 창 프로필 시작/멈춤")
+                           f"{hk['toggle']}=지금 창 프로필 시작/멈춤, {hk['report']}=문제 신고")
         help_text.setStyleSheet("color: gray")
         help_text.setWordWrap(True)
         help_text.setMinimumWidth(0)
@@ -6353,7 +6598,13 @@ class Manager(QMainWindow):
         self.tray = QSystemTrayIcon(icon, self)
         self.tray.setToolTip("Chrome·Edge 프로필 매니저")
         self.tray.activated.connect(lambda *_: (self.showNormal(), self.raise_(), self.activateWindow()))
+        self.tray_menu = QMenu(self)
+        self.tray_menu.addAction("매니저 열기", lambda: (self.showNormal(), self.raise_(), self.activateWindow()))
+        report_hk = str(self.cfg["hotkeys"].get("report") or "").strip()
+        self.tray_menu.addAction(f"문제 신고 ({report_hk})" if report_hk else "문제 신고", self.make_problem_report)
+        self.tray.setContextMenu(self.tray_menu)
         self.tray.show()
+        self._report_jobs: set[BackgroundCall] = set()
 
         self.build_tree()
         self.monitor()
@@ -10733,6 +10984,9 @@ class Manager(QMainWindow):
                     note = f"📌 {self.profiles.get(key, key)} / {group}: '{picked[0]}' 프로젝트 고정"
                 automation_log("현황판 그룹 프로젝트 고정", [note])
                 self.dashboard_note(0, note)
+            elif action == "problem_report":
+                self.dashboard_note(0, "문제 신고 묶음을 만드는 중입니다… (ISSUE-151)", done=False)
+                self.make_problem_report(note=str(req.get("note") or ""), ask=False)
 
     def dashboard_note(self, hwnd: int, text: str, done: bool = True) -> None:
         """현황판 단추 처리 결과를 남긴다(최근 20개, 메모리에만). 트레이 알림을 못 보는 Claude Code 도 state 로 확인."""
@@ -14336,6 +14590,9 @@ class Manager(QMainWindow):
         if hid == HOTKEY_IDS["code_run"]:
             self.run_foreground_code_block()
             return
+        if hid == HOTKEY_IDS["report"]:
+            self.make_problem_report()
+            return
         if hid == HOTKEY_IDS["toggle"]:
             if not key:
                 self.popup.show_text("Chrome·Edge 창을 앞에 두고 누르세요.\n그 창 프로필의 작업 시간을 시작하거나 멈춥니다.", 4)
@@ -14551,6 +14808,7 @@ class Manager(QMainWindow):
         sub.addAction("🐢 이 PC 창 수 제한 (램·CPU 아끼기)…", self.set_pc_limits)
         sub.addAction("진단 로그 폴더 열기", self.open_diagnostic_folder)
         menu.addAction("💤 전원(절전) 관리…", self.manage_power)
+        menu.addAction("문제 신고…", self.make_problem_report)
         button = self.sender()
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()) if button else QCursor.pos())
 
@@ -14574,6 +14832,79 @@ class Manager(QMainWindow):
     def manage_power(self, *_):
         dlg = PowerDialog(self, awake_status_fn=self.power_awake_status)
         dlg.exec()
+
+    def _problem_report_snapshot(self, now_dt: datetime) -> dict:
+        """UI 스레드에서 안전하게 상태 스냅샷을 떠 둔다(비밀값 제외, ISSUE-151)."""
+        return {
+            "captured_at": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+            "mode": self.automation_mode(),
+            "automation": self.mode_widget_values(),
+            "allow_level": self.allow_level(),
+            "claude_excluded_count": len(self.cfg.get("claude_excluded") or []),
+            "group_count": len(self.cfg.get("groups") or []),
+            "process_note": process_note(),
+            "worktree_read_only": _is_worktree_read_only(),
+        }
+
+    def _finish_problem_report(self, folder_name: str, folder: Path, note: str, on_done=None) -> None:
+        clean_note = " ".join(str(note or "").splitlines()).strip()
+        msg = f"문제 신고 묶음 저장 — reports/{folder_name}"
+        automation_log("문제 신고 (ISSUE-151)", [str(folder), clean_note or "(비어 있음)"])
+        confirm_signal(151, f"문제 신고 묶음 {folder_name}", cooldown=0)
+        self.tray.showMessage("문제 신고", msg)
+        self.statusBar().showMessage(f"{msg} (ISSUE-151)", 15000)
+        self.dashboard_note(0, f"{msg} (ISSUE-151)")
+        if callable(on_done):
+            on_done(folder_name, folder)
+
+    def make_problem_report(self, *_, note: str | None = None, ask: bool = True,
+                            sync: bool = False, now: datetime | None = None, on_done=None):
+        """현재 화면·최근 30분 기록·상태·최근 3일 커밋을 data_dir/reports/<시각>/ 에 묶는다(ISSUE-151)."""
+        if ask and note is None:
+            text, ok = QInputDialog.getText(self, "문제 신고", "무엇이 이상했나요? (비워도 됨)")
+            note = text if ok else ""   # 취소해도 묶음은 만든다
+        clean_note = " ".join(str(note or "").splitlines()).strip()
+        now_dt = now or datetime.now()
+        screen_image = _capture_all_screens()
+        snapshot = self._problem_report_snapshot(now_dt)
+        base_dir = data_dir(SKILL)
+        writer_cfg_path = CONFIG
+
+        def _work():
+            return write_problem_report(
+                base_dir,
+                snapshot,
+                note=clean_note,
+                screen_image=screen_image,
+                writer_cfg_path=writer_cfg_path,
+                now=now_dt,
+            )
+
+        if sync:
+            folder_name, folder = _work()
+            self._finish_problem_report(folder_name, folder, clean_note, on_done=on_done)
+            return folder
+
+        job = BackgroundCall(_work)
+        if not hasattr(self, "_report_jobs"):
+            self._report_jobs = set()
+        self._report_jobs.add(job)
+
+        def _on_finished(outcome: tuple[bool, object, Exception | None, float]) -> None:
+            self._report_jobs.discard(job)
+            ok, result, error, elapsed_ms = outcome
+            if not ok:
+                err_msg = f"문제 신고 묶음 저장 실패 — {type(error).__name__} ({elapsed_ms:.1f}ms)"
+                automation_log("문제 신고 실패 (ISSUE-151)", [err_msg])
+                self.statusBar().showMessage(err_msg, 15000)
+                self.dashboard_note(0, err_msg)
+                return
+            folder_name, folder = result
+            self._finish_problem_report(folder_name, folder, clean_note, on_done=on_done)
+
+        job.signals.finished.connect(_on_finished)
+        QThreadPool.globalInstance().start(job)
+        return None
 
     def open_diagnostic_folder(self):
         folder = diag_log.log_path().parent

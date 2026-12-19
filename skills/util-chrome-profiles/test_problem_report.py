@@ -1,0 +1,292 @@
+"""문제 신고 단축키·묶음 저장·현황판 API(ISSUE-151) 단위·UI 시험."""
+import copy
+import http.client
+import json
+import re
+from datetime import datetime, timedelta
+
+import pytest
+
+pytest.importorskip("PySide6")
+pytest.importorskip("win32gui")
+
+from PySide6.QtGui import QColor, QImage
+
+import chrome_profiles as cp
+import confirm_check as cc
+import dashboard
+import side_bar as sb
+
+
+def _make_manager(tmp_path, monkeypatch):
+    monkeypatch.setattr(cp, "CONFIG", tmp_path / "config.json")
+    monkeypatch.setattr(cp, "PROFILE_LINKS", tmp_path / "profile_links.json")
+    monkeypatch.setattr(cp.usage_pause, "store_path", lambda: tmp_path / "pauses.json")
+    browser = cp.BROWSERS[0]
+    monkeypatch.setattr(cp, "load_profiles", lambda: copy.deepcopy({
+        "Profile 1": {"name": "계정1", "folder": "Profile 1", "browser": browser, "sid": "acct:a@example.com"},
+    }))
+    monkeypatch.setattr(cp, "chrome_windows", lambda: [])
+    monkeypatch.setattr(cp, "browser_render_status", lambda: {})
+    monkeypatch.setattr(cp.Manager, "register_hotkeys", lambda self: None)
+    monkeypatch.setattr(cp.RepoStatusReader, "start", lambda self: None)
+    monkeypatch.setattr(cp.Manager, "start_scan", lambda self: None)
+    mgr = cp.Manager()
+    mgr.scan_timer.stop()
+    mgr.monitor_timer.stop()
+    mgr.config_timer.stop()
+    mgr.watch_timer.stop()
+    mgr.code_timer.stop()
+    return mgr
+
+
+def test_write_problem_report_five_files_and_capture_failure(tmp_path, monkeypatch):
+    now = datetime(2026, 12, 19, 12, 0, 0)
+    base_dir = tmp_path / "data"
+    cfg_path = tmp_path / "shared" / "config.json"
+    cfg_path.parent.mkdir(parents=True)
+    cfg_path.write_text("{}", encoding="utf-8")
+    (cfg_path.parent / "writer.json").write_text(
+        json.dumps({"pc": "TESTPC", "since": "2026-12-19T11:50:00", "config_hash": "abc"}),
+        encoding="utf-8",
+    )
+
+    def fake_git(args, cwd, timeout=5.0):
+        if args == ["rev-parse", "HEAD"]:
+            return "deadbeef1234"
+        if args[0] == "log":
+            return "deadbeef 12-19 11:55 fix: 예시 커밋"
+        return ""
+
+    monkeypatch.setattr(cp, "_run_git_readonly", fake_git)
+
+    img = QImage(16, 16, QImage.Format.Format_RGB32)
+    img.fill(QColor("#336699"))
+    snapshot = {
+        "mode": "full",
+        "automation": {"auto_click": True, "allow_level": "all"},
+        "allow_level": "all",
+        "claude_excluded_count": 2,
+        "group_count": 4,
+        "process_note": "pid 1234 · 부른 길 test",
+        "worktree_read_only": True,
+    }
+    name, folder = cp.write_problem_report(
+        base_dir,
+        snapshot,
+        note="단추가 안 눌림",
+        screen_image=img,
+        writer_cfg_path=cfg_path,
+        repo_root=tmp_path,
+        now=now,
+    )
+    assert name == "20261219-120000"
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "README.txt",
+        "commits.txt",
+        "log.txt",
+        "screen.png",
+        "state.json",
+    ]
+    state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
+    assert state["mode"] == "full"
+    assert state["automation"] == {"auto_click": True, "allow_level": "all"}
+    assert state["allow_level"] == "all"
+    assert state["claude_excluded_count"] == 2
+    assert state["group_count"] == 4
+    assert state["writer"]["pc"] == "TESTPC"
+    assert state["process_note"] == "pid 1234 · 부른 길 test"
+    assert state["code_commit"] == "deadbeef1234"
+    assert state["worktree_read_only"] is True
+    assert "deadbeef 12-19 11:55 fix: 예시 커밋" in (folder / "commits.txt").read_text(encoding="utf-8")
+    readme = (folder / "README.txt").read_text(encoding="utf-8")
+    assert "2026-12-19 12:00:00" in readme and "단추가 안 눌림" in readme
+
+    # 캡처 실패(None) + git 실패("") 대역이면 screen.png 없이도 나머지 4개 파일은 생성됨
+    monkeypatch.setattr(cp, "_run_git_readonly", lambda *_a, **_kw: "")
+    name2, folder2 = cp.write_problem_report(
+        base_dir,
+        snapshot,
+        note="",
+        screen_image=None,
+        writer_cfg_path=cfg_path,
+        repo_root=tmp_path,
+        now=now + timedelta(seconds=1),
+    )
+    assert name2 == "20261219-120001"
+    assert sorted(p.name for p in folder2.iterdir()) == [
+        "README.txt",
+        "commits.txt",
+        "log.txt",
+        "state.json",
+    ]
+    assert (folder2 / "commits.txt").read_text(encoding="utf-8") == ""
+    assert json.loads((folder2 / "state.json").read_text(encoding="utf-8"))["code_commit"] == ""
+
+
+def test_write_problem_report_filters_logs_older_than_30_minutes(tmp_path, monkeypatch):
+    monkeypatch.setattr(cp, "_run_git_readonly", lambda *_a, **_kw: "")
+    now = datetime(2026, 12, 19, 12, 0, 0)
+    base_dir = tmp_path / "data"
+    diag_dir = base_dir / "diagnostics"
+    diag_dir.mkdir(parents=True)
+
+    old_ts = (now - timedelta(minutes=35)).strftime("%Y-%m-%d %H:%M:%S")
+    new_ts = (now - timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S")
+    (base_dir / "automation.log").write_text(
+        f"[{old_ts}] 오래된 자동화\n  OLD_AUTO_DETAIL\n"
+        f"[{new_ts}] 최근 자동화\n  user@example.com NEW_AUTO_DETAIL\n",
+        encoding="utf-8",
+    )
+    (base_dir / "error.log").write_text(
+        f"[{old_ts}]\nOLD_ERROR\n"
+        f"[{new_ts}]\nNEW_ERROR\n",
+        encoding="utf-8",
+    )
+    old_iso = (now - timedelta(minutes=40)).astimezone().isoformat(timespec="seconds")
+    new_iso = (now - timedelta(minutes=5)).astimezone().isoformat(timespec="seconds")
+    new_iso2 = (now - timedelta(minutes=25)).astimezone().isoformat(timespec="seconds")
+    (diag_dir / "events.1.jsonl").write_text(
+        json.dumps({"time": old_iso, "event": "old_rotated"}) + "\n"
+        + json.dumps({"time": new_iso2, "event": "recent_rotated"}) + "\n",
+        encoding="utf-8",
+    )
+    (diag_dir / "events.jsonl").write_text(
+        json.dumps({"time": old_iso, "event": "old_event"}) + "\n"
+        + json.dumps({"time": new_iso, "event": "recent_event"}) + "\n",
+        encoding="utf-8",
+    )
+
+    _, folder = cp.write_problem_report(
+        base_dir,
+        {"mode": "standard"},
+        writer_cfg_path=tmp_path / "config.json",
+        repo_root=tmp_path,
+        now=now,
+    )
+    log_text = (folder / "log.txt").read_text(encoding="utf-8")
+    assert "OLD_AUTO_DETAIL" not in log_text
+    assert "NEW_AUTO_DETAIL" in log_text
+    assert "user@example.com" in log_text  # 로컬 전용이므로 이메일은 그대로 유지
+    assert "OLD_ERROR" not in log_text
+    assert "NEW_ERROR" in log_text
+    assert "old_rotated" not in log_text
+    assert "recent_rotated" in log_text
+    assert "old_event" not in log_text
+    assert "recent_event" in log_text
+
+
+def test_write_problem_report_keeps_latest_20(tmp_path, monkeypatch):
+    monkeypatch.setattr(cp, "_run_git_readonly", lambda *_a, **_kw: "")
+    base_dir = tmp_path / "data"
+    reports_dir = base_dir / "reports"
+    reports_dir.mkdir(parents=True)
+    for i in range(20):
+        (reports_dir / f"20261219-1000{i:02d}").mkdir()
+
+    now = datetime(2026, 12, 19, 10, 0, 20)
+    _, newest = cp.write_problem_report(
+        base_dir,
+        {"mode": "full"},
+        writer_cfg_path=tmp_path / "config.json",
+        repo_root=tmp_path,
+        now=now,
+    )
+    remaining = sorted(p.name for p in reports_dir.iterdir() if p.is_dir())
+    assert len(remaining) == 20
+    assert "20261219-100000" not in remaining
+    assert "20261219-100001" in remaining
+    assert newest.name == "20261219-100020"
+    assert remaining[-1] == "20261219-100020"
+
+
+def test_write_problem_report_never_reads_env_or_secret_token(tmp_path, monkeypatch):
+    monkeypatch.setattr(cp, "_run_git_readonly", lambda *_a, **_kw: "")
+    base_dir = tmp_path / "data"
+    repo_root = tmp_path / "repo"
+    base_dir.mkdir(parents=True)
+    repo_root.mkdir(parents=True)
+    secret_env = "SUPER_SECRET_ENV_VALUE_987654"
+    secret_token = "DASHBOARD_SECRET_TOKEN_112233"
+    (base_dir / ".env").write_text(f"API_KEY={secret_env}\n", encoding="utf-8")
+    (repo_root / ".env").write_text(f"OTHER_KEY={secret_env}\n", encoding="utf-8")
+    (base_dir / "dashboard.json").write_text(
+        json.dumps({"url": f"http://127.0.0.1:8765/?t={secret_token}", "token": secret_token}),
+        encoding="utf-8",
+    )
+
+    _, folder = cp.write_problem_report(
+        base_dir,
+        {"mode": "full", "automation": {}, "allow_level": "all"},
+        note="비밀값 미포함 확인",
+        writer_cfg_path=tmp_path / "config.json",
+        repo_root=repo_root,
+        now=datetime(2026, 12, 19, 12, 5, 0),
+    )
+    for path in folder.iterdir():
+        if path.suffix in (".txt", ".json"):
+            content = path.read_text(encoding="utf-8")
+            assert secret_env not in content
+            assert secret_token not in content
+
+
+def test_report_hotkey_unique_and_labeled():
+    assert cp.DEFAULT_HOTKEYS["report"] == "Ctrl+Alt+Q"
+    assert "report" in cp.HOTKEY_IDS
+    assert len(set(cp.HOTKEY_IDS.values())) == len(cp.HOTKEY_IDS)
+    mods, vk = cp.parse_hotkey(cp.DEFAULT_HOTKEYS["report"])
+    assert mods and vk == ord("Q")
+
+    norm = [str(v).strip().lower() for v in cp.DEFAULT_HOTKEYS.values()]
+    assert len(norm) == len(set(norm))
+    assert sb.HOTKEY_LABELS["report"] == "문제 신고"
+    assert any("Ctrl+Alt+Q" in line and "문제 신고" in line for line in sb.hotkey_sheet_lines(cp.DEFAULT_HOTKEYS))
+
+
+def test_dashboard_problem_report_and_manager_cancel_signal(qapp, tmp_path, monkeypatch):
+    srv = dashboard.DashboardServer(port=0)
+    srv.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+        conn.request(
+            "POST",
+            f"/api/action?t={srv.token}",
+            body=json.dumps({"action": "problem_report", "note": "  화면이   멈춤\n테스트  "}),
+            headers={"Content-Type": "application/json"},
+        )
+        resp = conn.getresponse()
+        assert resp.status == 200
+        conn.close()
+        queued = srv.actions.get_nowait()
+        assert queued == {"action": "problem_report", "key": "", "hwnd": 0, "note": "화면이 멈춤 테스트"}
+    finally:
+        srv.stop()
+
+    cp.reset_confirm_signals()
+    logs = []
+    balloons = []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, list(lines))))
+    monkeypatch.setattr(cp, "data_dir", lambda _skill: tmp_path / "data")
+    monkeypatch.setattr(cp, "_capture_all_screens", lambda: None)
+    monkeypatch.setattr(cp, "_run_git_readonly", lambda *_a, **_kw: "")
+    monkeypatch.setattr(cp.QInputDialog, "getText", lambda *_a, **_kw: ("무시됨", False))
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    monkeypatch.setattr(mgr.tray, "showMessage", lambda title, msg: balloons.append((title, msg)))
+    logs.clear()
+
+    folder = mgr.make_problem_report(sync=True, now=datetime(2026, 12, 19, 12, 10, 0))
+    assert folder is not None and folder.is_dir()
+    assert "reports/20261219-121000" in balloons[0][1]
+    assert any(t == "문제 신고 (ISSUE-151)" and str(folder) in ls[0] for t, ls in logs)
+    sig_titles = [t for t, _ in logs if t.startswith("확인 신호 — ")]
+    assert len(sig_titles) == 1
+    assert sig_titles[0] == "확인 신호 — 문제 신고 묶음 20261219-121000 (ISSUE-151)"
+    assert any(re.search(p, sig_titles[0]) for p in cc.SIGNALS[151]["ok"])
+    assert any("문제 신고" in a.text() for a in mgr.tray_menu.actions())
+
+    called = []
+    monkeypatch.setattr(mgr, "make_problem_report", lambda *a, **kw: called.append(True))
+    mgr.on_hotkey(cp.HOTKEY_IDS["report"])
+    assert called == [True]
+    mgr.close()

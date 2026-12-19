@@ -56,8 +56,16 @@
 - **확인 신호**: confirm_check.py --issue 152에서 한 시간 동안 scan_done·monitor의 'UI 멈춤'이 200ms를 초과한 줄이 없어야 한다(도구는 pass 대신 초과 줄을 bad로 찾음).
 - → 노하우: KNOWHOW.md §5
 ### ISSUE-151: '문제 신고' 단축키 + 로그·풍선에 이슈 번호 — 나중에 문제가 나도 어느 일인지 바로 (2026-12-19, 선생님 "그전에 했던 일일수도 있어서 … 숫자 많아지면 어려워지니")
-- **상태**: 🔵 Codex 진행 중(12-19)
+- **상태**: 🟡 코드·대역 시험 완료 — 매니저 재시작 뒤 실제 단축키·현황판 API 확인 대기
 - **안**: ① 새로 넣는 automation.log 줄·풍선 도움말 끝에 `(ISSUE-N)` ② 매니저 단축키 '문제 신고': 화면 캡처 + 최근 30분 기록 + 상태(`dashboard.py state`) + 최근 3일 이 스킬 커밋(바뀐 함수·이슈 번호)을 `reports/<시각>/` 에 묶고 automation.log 한 줄 → 총괄이 "이상해" 한마디에 그 묶음부터 읽음(KNOWHOW §1 앞자리).
+- **한 것**:
+  - `chrome_profiles.py`: `DEFAULT_HOTKEYS["report"] = "Ctrl+Alt+Q"`·`HOTKEY_IDS["report"] = 0xB009` 등록(기존 `RegisterHotKey`·`parse_hotkey` 길), 도움말·트레이 메뉴(`self.tray_menu`)·`⋯` 메뉴에 `'문제 신고'` 항목 추가.
+  - `write_problem_report()`·`make_problem_report()`: `data_dir(SKILL)/reports/<YYYYMMDD-HHMMSS>/` 에 `screen.png`(모든 모니터 캡처, UI 스레드, 실패 시 건너뜀)·`log.txt`(`automation.log`·`error.log`·`diagnostics/events.jsonl*` 최근 30분, 이메일 유지·`.env`/토큰 미읽음)·`state.json`(모드·자동화 칸·허용 단계·`claude_excluded` 수·그룹 수·`writer.json`·`process_note()`·커밋 해시·`_is_worktree_read_only()`)·`commits.txt`(최근 3일 이 스킬 커밋)·`README.txt`(시각·PC·한 줄 메모) 저장. 무거운 작업(로그 읽기·git)은 `BackgroundCall`/`QThreadPool` 에서 실행, 취소해도 묶음 생성, 최근 20개만 유지. `automation_log("문제 신고 (ISSUE-151)", …)`·`confirm_signal(151, "문제 신고 묶음 <시각>", cooldown=0)`·풍선 `"문제 신고 묶음 저장 — reports/<시각>"`.
+  - `dashboard.py`: `ACTIONS` 와 CLI(`problem_report [메모]`)에 `problem_report` 추가(입력창 없이 `note` 인자로 원격 호출).
+  - `side_bar.py`·`README.md`: `HOTKEY_LABELS["report"] = "문제 신고"` 와 단축키 표에 `Ctrl + Alt + Q` 추가.
+  - `confirm_check.py`: `SIGNALS[151]` `ok` 정규식을 `확인 신호 — 문제 신고 묶음 .*\(ISSUE-151\)` 로 추가.
+- **시험**: 신규 `test_problem_report.py` 6건 통과(5개 파일·캡처/git 실패 대역, 30분 이전 로그 제외, 21번째 생성 시 가장 오래된 것 삭제, `.env`/토큰 미포함, `DEFAULT_HOTKEYS` 유일성·`HOTKEY_LABELS`, 현황판 API·취소 시 생성·`confirm_signal` 정규식 일치). 전체 `python -m pytest -q skills/util-chrome-profiles` → **437 passed, 4 failed**(원래 실패: `test_chatgpt_web` 3개 Pillow 없음·`test_task_done` 메뉴 1개, 새 실패 없음).
+- → 노하우: KNOWHOW.md §0·§1
 
 ### ISSUE-147: 지침 일괄 바꾸기·새 대화가 엉뚱한 프로젝트로 — 계정에 프로젝트가 여럿이고 그룹 프로젝트 이름이 비면 저장된 맨 앞 것으로 감 (2026-12-19, 선생님 캡처 "프로젝트 지침 일괄바꾸기 프로젝트가 여러개일때 헷갈려함. 다른 프로젝트 지침을 수정하려고 함. 프로젝트 이름을 안겹치게 잘 정해줘야 할듯")
 - **상태**: 🟡 코드·대역 시험 완료 — 그룹 이름·지침 확인 대기

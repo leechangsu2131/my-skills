@@ -29,7 +29,8 @@ ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume
            "auto_close",   # 일시 중지 창 자동 닫기 켜고 끄기(ISSUE-079)
            "todo_add", "todo_set", "todo_assign", "todo_adopt",   # 할 일 목록(ISSUE-069)·작업 기준(ISSUE-071)
            "new_chat",   # 작업반장이 그 창 그룹 프로젝트에 새 대화로 일 맡기기(ISSUE-094)
-            "move_group", "pin_group_project")   # 프로필 그룹·그룹 프로젝트 설정
+            "move_group", "pin_group_project",   # 프로필 그룹·그룹 프로젝트 설정
+            "problem_report")   # 문제 신고 묶음 만들기(ISSUE-151)
 TODO_ID = re.compile(r"^[0-9a-f]{12}$")
 MAX_TODO = 300
 CHAT_URL = re.compile(r"^https://claude\.ai/chat/[0-9a-f-]{36}$")   # 카드 대화 목록의 대화 주소만 받는다(ISSUE-049)
@@ -263,6 +264,8 @@ def _make_handler(server: DashboardServer):
                 if not sid or not title:
                     return self._send(400, b'{"ok":false}', "application/json")
                 req.update(sid=sid, title=title)
+            if data["action"] == "problem_report":   # 문제 신고 묶음 만들기(ISSUE-151)
+                req["note"] = " ".join(str(data.get("note") or "").split())[:MAX_TODO]
             server.actions.put(req)
             return self._send(200, b'{"ok":true}', "application/json")
 
@@ -1024,10 +1027,10 @@ def main(argv: list[str]) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
-    if not argv or argv[0] not in ("state", "chat", "rename", "enter", "assign", "goto", "reply"):
+    if not argv or argv[0] not in ("state", "chat", "rename", "enter", "assign", "goto", "reply", "problem_report"):
         print(__doc__)
         print("명령: state [--json] | chat <hwnd> | rename <key> <hwnd> [대화주소] <제목> | enter <key> <hwnd> | "
-              "goto <key> <hwnd> <대화주소> | assign <그룹> <항목> | reply <key> <hwnd> <대화주소> <글>")
+              "goto <key> <hwnd> <대화주소> | assign <그룹> <항목> | reply <key> <hwnd> <대화주소> <글> | problem_report [메모]")
         return
     info = read_info()
     if argv[0] == "state":
@@ -1070,6 +1073,8 @@ def main(argv: list[str]) -> None:
     elif argv[0] == "assign":
         print("보냄:", _call(info, "POST", "/api/action", {"action": "assign", "group": argv[1], "item": " ".join(argv[2:])}))
         print("매니저 창에 '맡기기' 확인 창이 떴습니다 — 창·이름·메시지를 골라 누르면 진행합니다.")
+    elif argv[0] == "problem_report":
+        print("보냄:", _call(info, "POST", "/api/action", {"action": "problem_report", "note": " ".join(argv[1:])}))
     elif argv[0] == "chat":
         chat = _call(info, "GET", f"/api/chat?hwnd={int(argv[1])}")
         for m in chat.get("messages", []):

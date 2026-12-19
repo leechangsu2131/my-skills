@@ -2504,6 +2504,39 @@ def automation_log(title: str, lines: list[str]) -> None:
         pass
 
 
+CONFIRM_SIGNAL_COOLDOWN = 600.0  # 같은 이슈 확인 신호는 10분에 한 번까지(ISSUE-150)
+_CONFIRM_SIGNAL_LAST: dict[int, tuple[str, float]] = {}
+
+
+def reset_confirm_signals() -> None:
+    """시험·초기화 때 확인 신호 메모리 필터를 비운다(ISSUE-150)."""
+    _CONFIRM_SIGNAL_LAST.clear()
+
+
+def _mask_email_short(text: str) -> str:
+    """이메일 주소는 앞부분만 남긴다(예: user@example.com → user)."""
+    return re.sub(r"([\w.+-]+)@[\w.-]+\.\w+", r"\1", text)
+
+
+def confirm_signal(issue: int, text: str, *, cooldown: float = CONFIRM_SIGNAL_COOLDOWN,
+                   now: float | None = None) -> bool:
+    """실제 확인 신호 한 줄을 automation.log 에 남긴다(ISSUE-150).
+    같은 글이거나 같은 이슈 cooldown(기본 10분) 안이면 다시 쓰지 않는다. 썼으면 True."""
+    issue_no = int(issue)
+    clean = _mask_email_short(" ".join(str(text).splitlines())).strip()
+    if not clean:
+        return False
+    ts = time.monotonic() if now is None else float(now)
+    prev = _CONFIRM_SIGNAL_LAST.get(issue_no)
+    if prev is not None:
+        prev_text, prev_ts = prev
+        if prev_text == clean or (cooldown > 0 and ts - prev_ts < cooldown):
+            return False
+    _CONFIRM_SIGNAL_LAST[issue_no] = (clean, ts)
+    automation_log(f"확인 신호 — {clean} (ISSUE-{issue_no})", [])
+    return True
+
+
 PROCESS_STARTED = time.strftime("%H:%M:%S")
 
 
@@ -5437,6 +5470,7 @@ class PowerDialog(QDialog):
             self.override_box.setPlainText("없음 (무시 등록된 항목이 없습니다)")
         else:
             self.override_box.setPlainText("\n".join(overrides))
+        confirm_signal(133, f"전원 대화상자(관리자 작업): 요청 {len(items) if items is not None else '미확인'} · 무시 {len(overrides) if overrides is not None else '미확인'}")
 
     def refresh(self):
         self._power_data = power.read_power()
@@ -5460,6 +5494,9 @@ class PowerDialog(QDialog):
                 self.override_box.setPlainText(power.ADMIN_REQUIRED_MSG)
             else:
                 self.override_box.setPlainText("관리자 작업 설치 후 확인할 수 있습니다.")
+            ac = power.format_minutes((self._power_data.get("standby") or {}).get("ac"))
+            dc = power.format_minutes((self._power_data.get("standby") or {}).get("dc"))
+            confirm_signal(133, f"전원 대화상자: AC {ac} · DC {dc} · 작업설치 없음 · 요청 {len(items) if items is not None else '관리자필요'}")
             return
 
         self.install_task_btn.setVisible(False)
@@ -5483,6 +5520,7 @@ class PowerDialog(QDialog):
         if answer != QMessageBox.StandardButton.Yes:
             return
         ok, msg = power.install_requests_task()
+        confirm_signal(133, f"전원 관리자 작업 설치: {'성공' if ok else '실패'}")
         if ok:
             self.status_label.setText(msg)
             self.refresh()
@@ -5725,6 +5763,8 @@ WINDOW_TITLE = "Chrome·Edge 프로필 매니저"
 
 
 class Manager(QMainWindow):
+    confirm_signal = staticmethod(confirm_signal)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle(WINDOW_TITLE)
@@ -8043,6 +8083,7 @@ class Manager(QMainWindow):
         이 PC 의 '켤 때 자동으로 열 창 수'(pc_limits startup_open, ISSUE-101)가 0 이면 안 열고, n 이면 앞의 n개만."""
         cap = self.pc_limit("startup_open", -1)
         if cap == 0:
+            confirm_signal(101, "켤 때 열기: 제한 0 · 안 엶")
             self.statusBar().showMessage("이 PC 는 켤 때 Claude 창을 저절로 열지 않습니다 (🐢 이 PC 창 수 제한에서 바꿈).", 10000)
             return
         targets = self.startup_claude_targets()
@@ -8053,6 +8094,7 @@ class Manager(QMainWindow):
         if cap > 0 and len(targets) > cap:
             targets, skipped = targets[:int(cap)], len(targets) - int(cap)
         self.launch_queue.extend((key, url, True) for key, url in targets)
+        confirm_signal(101, f"켤 때 열기: 제한 {cap} · 열기 {len(targets)} · 건너뜀 {skipped}")
         self.statusBar().showMessage(f"Claude 프로필 창 {len(targets)}개를 차례로 여는 중입니다…" +
                                      (f" (이 PC 제한으로 {skipped}개는 안 엶)" if skipped else ""), 10000)
         self.launch_next()
@@ -8314,6 +8356,7 @@ class Manager(QMainWindow):
                  and os.path.basename(str(self.profile_info[q[0]]["exe"])).lower() not in cold]
         if solos:   # 하나씩 직접 연 것은 먼저, 창 수 제한 없이 — 제한은 일괄 열기만(교사 결정 12-14, ISSUE-103)
             idx = solos[0]
+            confirm_signal(103, f"직접 열기 제한 예외: 현재 창 {len(self.windows)} · 제한 {most} · 대기 {len(self.launch_queue)}")
         elif most and self.launch_queue[idx][2] and len(self.windows) + len(recent) >= most:   # 새 창만 센다(탭은 그대로)
             tabs = [i for i, q in enumerate(self.launch_queue) if not q[2]]
             if tabs:   # 창이 꽉 찼으면 새 탭 요청 먼저
@@ -8418,6 +8461,9 @@ class Manager(QMainWindow):
                 gtxt = str(group_total) if group_total else ""
                 if group.text(WINDOW_COL) != gtxt:
                     group.setText(WINDOW_COL, gtxt)
+            group_cnt = self.tree.topLevelItemCount()
+            sum_total = sum(int(self.tree.topLevelItem(i).text(WINDOW_COL) or 0) for i in range(group_cnt))
+            confirm_signal(139, f"트리 창 칸: 창 {len(self.windows)} · 그룹 {group_cnt} · 합계 {sum_total} (눈으로: 나눔 막대·스크롤 렉)")
         finally:
             self.building = False
 
@@ -8428,6 +8474,8 @@ class Manager(QMainWindow):
         for hwnd in [h for h in self.windows if h not in live_set]:  # 닫힌 창
             self.thumbs.takeItem(self.thumbs.row(self.windows.pop(hwnd)["item"]))
             self._taskbar_grouped.discard(hwnd)
+            if hasattr(self, "_taskbar_group_kinds"):
+                self._taskbar_group_kinds.pop(hwnd, None)
             changed = True
         for hwnd in live:
             if hwnd in self.windows:
@@ -8445,10 +8493,18 @@ class Manager(QMainWindow):
                                   "text_watch": [], "text_seen": set()}   # 글자 감시: 찾을 글, 지금 보이는 것
             changed = True
         if self.taskbar_group_box.isChecked():
-            for hwnd in live:
-                if hwnd not in self._taskbar_grouped:
-                    self.attach_taskbar_group(hwnd)
-                    self._taskbar_grouped.add(hwnd)
+            grouped_any = False
+            self._taskbar_batch = True
+            try:
+                for hwnd in live:
+                    if hwnd not in self._taskbar_grouped:
+                        self.attach_taskbar_group(hwnd)
+                        self._taskbar_grouped.add(hwnd)
+                        grouped_any = True
+            finally:
+                self._taskbar_batch = False
+            if grouped_any:
+                self._log_taskbar_group_signal()
         if changed:
             self.building = True
             try:
@@ -8465,9 +8521,24 @@ class Manager(QMainWindow):
             mode = self._taskbar_group_settings.value("edge_mode", "same", type=str)
         return mode if mode in ("same", "edge") else "same"
 
+    def _log_taskbar_group_signal(self) -> None:
+        kinds = getattr(self, "_taskbar_group_kinds", None) or {}
+        if not kinds:
+            return
+        groups_seen = {g for g, _k in kinds.values() if g}
+        chrome_cnt = sum(1 for _g, k in kinds.values() if k == "chrome")
+        edge_cnt = sum(1 for _g, k in kinds.values() if k == "edge")
+        other_cnt = sum(1 for _g, k in kinds.values() if k == "other")
+        confirm_signal(
+            148,
+            f"작업표시줄 묶음: 그룹 {len(groups_seen)} · Chrome {chrome_cnt} · Edge {edge_cnt} · 기타 {other_cnt} "
+            f"· mode {self.taskbar_edge_mode()} (눈으로: 흰 아이콘 없음)",
+        )
+
     def attach_taskbar_group(self, hwnd: int) -> None:
         """그룹 프로필(Chrome·Edge)과 기타 브라우저 창에 작업표시줄 그룹 앱 ID 를 지정한다."""
         import taskbar_id
+        kinds = self.__dict__.setdefault("_taskbar_group_kinds", {})
         aumid = window_aumid(hwnd)  # 원래 ID 속성을 우선해 그룹을 다시 찾지 않는다.
         if not aumid:
             return
@@ -8481,6 +8552,9 @@ class Manager(QMainWindow):
             icon = data_dir(SKILL) / "group_icons" / "other.ico"
             taskbar_id.make_icon(icon, taskbar_id.OTHER_LETTER, taskbar_id.OTHER_COLOR)
             taskbar_id.mark_other(hwnd, icon)
+            kinds[hwnd] = ("", "other")
+            if not getattr(self, "_taskbar_batch", False):
+                self._log_taskbar_group_signal()
             return
         if key not in self.profile_info or self.is_claude_excluded(key):
             return
@@ -8514,6 +8588,9 @@ class Manager(QMainWindow):
         icon = data_dir(SKILL) / "group_icons" / f"{number}.ico"
         taskbar_id.make_icon(icon, group[:1] or "G", colors[(number - 1) % len(colors)])
         taskbar_id.mark_group(hwnd, display_name, number, command, icon, app_id=app_id)
+        kinds[hwnd] = (group, "edge" if is_edge else "chrome")
+        if not getattr(self, "_taskbar_batch", False):
+            self._log_taskbar_group_signal()
 
     def on_taskbar_edge_mode_changed(self, *_) -> None:
         mode = self.taskbar_edge_combo.currentData()
@@ -8521,19 +8598,33 @@ class Manager(QMainWindow):
             return
         self._taskbar_group_settings.setValue("edge_mode", mode)
         self._taskbar_grouped.clear()
+        if hasattr(self, "_taskbar_group_kinds"):
+            self._taskbar_group_kinds.clear()
         if self.taskbar_group_box.isChecked():
-            for hwnd in list(self.windows):
-                self.attach_taskbar_group(hwnd)
-                self._taskbar_grouped.add(hwnd)
+            self._taskbar_batch = True
+            try:
+                for hwnd in list(self.windows):
+                    self.attach_taskbar_group(hwnd)
+                    self._taskbar_grouped.add(hwnd)
+            finally:
+                self._taskbar_batch = False
+            self._log_taskbar_group_signal()
 
     def toggle_taskbar_grouping(self, enabled: bool) -> None:
         import taskbar_id
         self._taskbar_group_settings.setValue("enabled", enabled)
         self._taskbar_grouped.clear()
+        if hasattr(self, "_taskbar_group_kinds"):
+            self._taskbar_group_kinds.clear()
         if enabled:
-            for hwnd in list(self.windows):
-                self.attach_taskbar_group(hwnd)
-                self._taskbar_grouped.add(hwnd)
+            self._taskbar_batch = True
+            try:
+                for hwnd in list(self.windows):
+                    self.attach_taskbar_group(hwnd)
+                    self._taskbar_grouped.add(hwnd)
+            finally:
+                self._taskbar_batch = False
+            self._log_taskbar_group_signal()
         else:
             for hwnd in list(self.windows):
                 taskbar_id.restore_window(hwnd)
@@ -10951,6 +11042,7 @@ class Manager(QMainWindow):
                     self.cfg.setdefault("auto_title_done", {})[u] = ref_sig
                 else:
                     self.cfg.setdefault("auto_title_done", {})[u] = True
+                confirm_signal(130, f"대화 제목 자동 변경: {ref_sig or '표시'} (길이 {len(title)})")
             if manual and (chat_url.get("u") or url):
                 u = extract_chat_url(chat_url.get("u") or url) or (chat_url.get("u") or url)
                 self.cfg.setdefault("manual_title_chats", {})[u] = True
@@ -11439,6 +11531,8 @@ class Manager(QMainWindow):
             base = formatted if title_keys else f"{formatted} {cur_base}".strip()
             target = _apply_title_done(base, is_finished)
         if target and target != current:
+            ask_flag = "있음" if extract_ask_sentence(last_text) else "없음"
+            confirm_signal(140, f"번호 변경 따라감: {' · '.join(refs)} · 물음 {ask_flag}")
             self.schedule_auto_chat_title(hwnd, url, target)
 
     def link_todo_chats(self, hwnd: int, key: str, chat_url: str | None) -> None:
@@ -11554,8 +11648,10 @@ class Manager(QMainWindow):
         rec = history.get(work["url"]) or {}
         seen = history.get(url) or {}
         viewing = str(seen.get("title") or (chat_title_from_window(win_title(hwnd)) if is_claude_title(win_title(hwnd)) else ""))
+        seeing = viewing or "다른 대화"
+        confirm_signal(131, f"다른 대화 보는 중 작업 대화 유지: {str(rec.get('status') or '상태 없음')}")
         return {"url": work["url"], "title": str(rec.get("title") or work.get("title") or ""),
-                "status": str(rec.get("status") or ""), "viewing": viewing or "다른 대화"}
+                "status": str(rec.get("status") or ""), "viewing": seeing}
 
     def watch_lift(self, key: str, now_dt: datetime) -> datetime | None:
         """그 계정이 일시 중지·소진에서 풀린 시각(아직 안 풀렸거나 멈춘 적 없으면 None)."""
@@ -12249,6 +12345,8 @@ class Manager(QMainWindow):
         # 일이 이어진 것이라 말은 보내지 않고 단추만 본다. 지금 화면이 내 메시지로 끝났으면(답 없음) 보낸다.
         alive = key in self.pending_alive
         send = (key in self.pending_send and not alive) or close_state(reply.get("chat")) == "interrupted"
+        if alive and not send:
+            confirm_signal(97, "다시 연 창 답하는 중 유지 — '다음' 안 보냄")
         self.pending_send.discard(key)
         self.pending_alive.discard(key)
         if now:   # 깨운 창이 앞에 있는 동안 바로(단추는 그려진 페이지에서만 보임)
@@ -12562,6 +12660,11 @@ class Manager(QMainWindow):
             cache[gname] = (cache_key, entry_out)
             out.append(entry_out)
         self._last_history_ms = (time.perf_counter() - th0) * 1000.0
+        rows_cnt = sum(len(x.get("rows") or ()) for x in out)
+        older_cnt = sum(int(x.get("older_done") or 0) for x in out)
+        deps_cnt = sum(len((r.get("deps") or r.get("trail") or ())) for x in out for r in (x.get("rows") or ()))
+        if out:
+            confirm_signal(119, f"작업 이력 표: 그룹 {len(out)} · 줄 {rows_cnt} · 지난 완료 {older_cnt} · 선행·이력 {deps_cnt}")
         return out
 
     def card_recent(self, sid: str) -> dict | None:
@@ -13253,6 +13356,8 @@ class Manager(QMainWindow):
 
     def on_right_tab_changed(self, index: int) -> None:
         QSettings("MySkills", "ChromeProfilesManager").setValue("right_tab", index)
+        tab_name = self.right_tabs.tabText(index) if hasattr(self, "right_tabs") and 0 <= index < self.right_tabs.count() else str(index)
+        confirm_signal(129, f"오른쪽 탭 전환: {tab_name} · 창 {len(self.windows)} (눈으로: 열 배치·시작 URL 숨김)")
         if index in (0, 1) and self.isVisible():
             self.refresh_task_tabs()
             self.task_view_timer.start()
@@ -13896,6 +14001,41 @@ class Manager(QMainWindow):
         t_end = time.perf_counter()
         tree_ms = (t_end - t_tree0) * 1000.0
         elapsed_ms = (t_end - t0) * 1000.0
+        if group_entries:
+            unassigned_cnt = sum(1 for _gn, _rt, _tip, d, _gs in group_entries for r in d["open"] if r.get("unassigned"))
+            done_cnt = sum(len(d["done"]) for _gn, _rt, _tip, d, _gs in group_entries)
+            check_cnt = sum(len(d["teacher_check"]) for _gn, _rt, _tip, d, _gs in group_entries)
+            decide_cnt = sum(len(d["teacher_decide"]) for _gn, _rt, _tip, d, _gs in group_entries)
+            pc_cnt = sum(len(d.get("pc_only", ())) for _gn, _rt, _tip, d, _gs in group_entries)
+            merge_cnt = sum(1 for _gn, _rt, _tip, d, _gs in group_entries for r in d["open"] if r.get("kind") == "merge")
+            idle_cnt = sum(len(d["idle_cards"]) for _gn, _rt, _tip, d, _gs in group_entries)
+            finished_cnt = sum(
+                1 for g in state.get("groups", []) for c in (g.get("cards") or ())
+                if isinstance(c, dict) and c.get("finished")
+            )
+            header_ok = True
+            for _gn, rt, _tip, d, _gs in group_entries:
+                expected_open = len(d["open"])
+                if expected_open:
+                    body = rt.split("  ", 1)[1] if "  " in rt else ""
+                    open_seg = body.split(" · ", 1)[0]
+                    m_open = re.findall(r"(?:❓|🔍|🔀|⌨|⏸|✍|❗|🔒|📋|…)(\d+)", open_seg)
+                    if sum(int(x) for x in m_open) != expected_open:
+                        header_ok = False
+                for ic, expected_cnt in (
+                    ("🧪", len(d["teacher_check"])),
+                    ("👀", len(d["teacher_decide"])),
+                    ("💡", len(d["proposal"])),
+                    ("⏸", len(d["hold"])),
+                    ("💻", len(d.get("pc_only", ()))),
+                    ("✅", len(d["done"])),
+                    ("💤", len(d["idle_cards"])),
+                ):
+                    if expected_cnt and f"{ic}{expected_cnt}" not in rt:
+                        header_ok = False
+            confirm_signal(137, f"작업 탭 갱신: 그룹 {len(group_entries)} · 안잡음 {unassigned_cnt} · 끝남 {done_cnt} · 확인 {check_cnt} · {elapsed_ms:.0f}ms")
+            confirm_signal(141, f"끝난 계정 표시: 끝남카드 {finished_cnt} · 일없음 {idle_cnt} (눈으로: 추천 새로·제목 끝 ✅)")
+            confirm_signal(143, f"작업 탭 머리줄=칸: {'일치' if header_ok else '불일치'} · 그룹 {len(group_entries)} · 💻{pc_cnt} 👀{decide_cnt} 🔀{merge_cnt} (눈으로: 색 풍선)")
         if elapsed_ms > 50.0:
             automation_log(
                 "작업 탭 계산 느림",
@@ -13945,6 +14085,7 @@ class Manager(QMainWindow):
         """매니저를 앞으로(ISSUE-144). 12-18 선생님 "단축키는 하나씩 — 한자 시프트 물결은 매니저만":
         VS Code 로 돌아가는 쪽은 넣지 않음(VS Code 쪽 키는 따로 정할 때 `recent_vscode_window` 를 쓰면 됨)."""
         self.show_manager()
+        confirm_signal(144, "매니저 앞으로")
 
     def register_hotkeys(self):
         self._uninstall_app_switch_hook()
@@ -13992,10 +14133,12 @@ class Manager(QMainWindow):
             self.switch_app_focus()
             return
         if hid in SLOT_HOTKEY_BY_ID:
-            window_slots.move_foreground_to_slot(
-                SLOT_HOTKEY_BY_ID[hid],
+            slot = SLOT_HOTKEY_BY_ID[hid]
+            ok = window_slots.move_foreground_to_slot(
+                slot,
                 self.cfg.get("slot_grid", window_slots.DEFAULT_GRID),
             )
+            confirm_signal(122, f"창 자리 {slot} {'이동' if ok else '실패'} (눈으로: 모니터 칸·최대화)")
             return
         now = time.time()
         key = self.foreground_key()
@@ -15135,6 +15278,7 @@ class Manager(QMainWindow):
             return False
         store[sid] = record
         self.save()
+        confirm_signal(147, f"그룹 프로젝트 고정: {group} · {title[:20]}")
         return True
 
     def choose_group_project(self, key: str) -> None:
@@ -15348,6 +15492,7 @@ class Manager(QMainWindow):
                                     and not same_text(current_body, own_body)), None)
                 if wrong_group:
                     skipped.append(f"{label} — ⚠ 다른 그룹({wrong_group}) 지침이 들어 있는 프로젝트 — 그룹 프로젝트를 확인하세요")
+                    confirm_signal(147, f"그룹 프로젝트 겹침 건너뜀: {group}≠{wrong_group}")
                     continue
                 new = compose_instructions(current, body_for(hwnd), keep)
                 if same_text(new, current):
@@ -15636,7 +15781,7 @@ class Manager(QMainWindow):
 
 def main():
     import taskbar_id
-    taskbar_id.use_own_button()     # QApplication 전에 — pythonw 로 도는 스킬 실행기와 한 단추로 묶이지 않게(ISSUE-127)
+    own_ok = bool(taskbar_id.use_own_button())     # QApplication 전에 — pythonw 로 도는 스킬 실행기와 한 단추로 묶이지 않게(ISSUE-127)
     app = QApplication(sys.argv)
 
     def log_exception(kind, value, tb):  # pythonw 는 콘솔이 없어 오류가 안 보이므로 파일과 상태 표시줄에 남긴다
@@ -15670,7 +15815,8 @@ def main():
     elif state != "hidden":
         window.show()
     QTimer.singleShot(3000, window.start_dashboard_server)   # 현황판 서버는 늘 켜 둠(탭은 안 엶, ISSUE-073)
-    taskbar_id.mark_window(int(window.winId()), __file__, data_dir(SKILL) / "app_icon.ico")
+    mark_ok = taskbar_id.mark_window(int(window.winId()), __file__, data_dir(SKILL) / "app_icon.ico")
+    confirm_signal(127, f"작업표시줄 독립 단추: use_own={own_ok} · mark={bool(mark_ok)} (눈으로: Python 묶임 없이 따로)")
     sys.exit(app.exec())
 
 

@@ -10,13 +10,18 @@
 ## 🔵 진행 중
 
 ### ISSUE-150: 실제 확인을 선생님 대신 기록으로 — 기능마다 '확인 신호' 로그, 판정 도구가 ✅·다시 열기 (2026-12-19, 선생님 "사용자의 병목을 제거해야 하는데 확인을 일일이 하기 어려운데 쉽게 빨리 하고 한꺼번에 처리하는 방법은")
-- **상태**: 🟡 1단계 코드·실제 로그 판정 끝(안티그래비티) — 총괄이 `confirm_report.md` 보고 다른 이슈 상태 반영·캡처 확인
+- **상태**: 🟡 1·2단계 코드·시험 끝(안티그래비티) — 재시작 후 실제 로그 쌓이면 `confirm_check.py` 로 판정·눈으로 표시 항목은 캡처 확인
 - **선생님 결정(12-19)**: ① 지시서마다 '실제 확인 신호'(실제로 돌면 남는 로그 한 줄) → 판정 도구가 로그를 훑어 ✅ 또는 다시 열기 ② 화면으로만 보이는 것은 총괄이 캡처로 직접 ③ 취향·선택만 매니저 '확인' 카드로 모아 주 1회(👍/👎, 나중) ④ ISSUE-151.
 - **1단계 한 것(12-19)**:
   - 읽기 전용 `confirm_check.py` 작성 — `SIGNALS` 30개(순서표 17번 28개 + 147·148, 실제 코드 `automation_log` 문구 기준), `automation.log`·`error.log`·`diagnostics/events.jsonl*` 판독(`--json`·`--issue`·`--md`·`--data-dir`, 이메일 가림·앞 40자 제한).
   - 실제 PC 로그 판정 결과(`confirm_report.md`): **확인됨 3**(104·108·125) · **오류 0** · **신호 없음 4**(120·121·138·142) · **신호 미정 23**(그중 137 `작업 탭 계산 느림` 786회·139 `UI 멈춤` 412회 경고 검출).
   - 단위 시험 `test_confirm_check.py` 3건 통과(4가지 판정·`since` 이전 무시·`events.jsonl*`·`error.log`·`--json`·`--md`·30개 이슈 포함 여부).
-- → 노하우: KNOWHOW.md §0 (고치는 일 지시서 `확인 신호:` 필수 · `confirm_check.py`)
+- **2단계 한 것(12-19, 안티그래비티)**:
+  - `chrome_profiles.py` 에 `confirm_signal(issue, text)`·`reset_confirm_signals()`·`_mask_email_short()` 추가(같은 글이거나 같은 이슈 10분 안이면 다시 안 씀, 이메일 앞부분만 남김, `Manager.confirm_signal` 정적 메서드로 `side_bar.py` 와 순환 import 없이 공유).
+  - `confirm_report.md` 의 '신호 미정' 23개 이슈(97·101·103·119·122·126·127·128·129·130·131·132·133·134·136·137·139·140·141·143·144·147·148) 모두에 `확인 신호 — … (ISSUE-N)` 로그 연결(화면으로만 판단할 항목 122·126·127·128·129·134·139·141·143·148 은 `눈으로:` 표시).
+  - `confirm_check.py` `SIGNALS` 의 해당 23개 `ok` 정규식을 `확인 신호 — .*\(ISSUE-N\)` 로 채우고 `what` 의 `'화면 확인:'` 은 유지.
+  - 시험: `test_confirm_check.py` 에 23개 정의 확인·`confirm_signal` 중복/10분/이메일 가림·대표 3곳(띠·단축키·작업표시줄) 대역 시험 추가. 전체 `pytest -q skills/util-chrome-profiles` → 420 passed / 5 failed(원래 실패 4개: `test_chatgpt_web` 3·`test_task_done` 1 + `test_read_bg_claude_tab_peek_and_restore` 단독 재실행 통과).
+- → 노하우: KNOWHOW.md §0 (고치는 일 지시서 `확인 신호:` 필수 · 새 기능은 `confirm_signal` 로 남김 · `confirm_check.py`)
 
 ### ISSUE-152: 매니저가 1~2분마다 1.4초씩 멈춤 — `scan_done`·`monitor`·`code_check` 가 화면 스레드에서 오래 걸림 (2026-12-19, 총괄 — ISSUE-150 판정 도구가 찾음)
 - **상태**: 📌 백로그 — 선생님께 여쭤 Codex

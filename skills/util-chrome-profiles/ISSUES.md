@@ -16,6 +16,7 @@
   - 온보딩 고르기(`ONBOARD_CHOICES`·`NAME_BOX`, 이미 코드에 있음): 팀 참여 대신 개인 계정·개인용·무료·건너뛰기 순으로 고르고 이름 칸엔 프로필 번호를 넣음.
   - `project`·`connect` 를 2026-12-19 179 실제 화면 기록대로 맞춤: 프로젝트는 목록·왼쪽 `고정됨` 에서 정확 일치 우선으로 열고 없으면 `Window:프로젝트 생성`(`Edit:무엇을 작업 중이신가요?`·`Button:추가`), 만든 직후 자동으로 뜨는 `Window:프로젝트 지침 설정` 창을 바로 읽고 붙여넣음. 커넥터는 설정 플러그인 화면(`settings/plugins`·`#settings/plugins/yours`·프로필 단추)에서 `<커넥터> 추가` 정확 일치·`“인증됨”`·`추가 옵션` 으로 연결 여부를 판단하고, `github.com/login` → `Continue with Google` → 구글 계정 고르기(없으면 `다른 계정 사용`) → 비밀번호 → `challenge/dp`(`이 기기에서 다시 요청하지 않음` 체크·폰 승인 최대 120초) → Authorize → 플러그인 화면 재확인까지 자동 진행(이메일·비번은 `_redact` 로 가림).
   - 그룹별 로그인 계정 `.env` 키: `UTIL_CHROME_PROFILES__LOGIN_<그룹키>_<커넥터키>_EMAIL`/`_PASSWORD` 우선, 없으면 `UTIL_CHROME_PROFILES__LOGIN_<그룹키>_EMAIL`/`_PASSWORD`(그룹키 `GITHUB`·`HOMEPAGE`·`INVEST`·`OBSIDIAN`, 커넥터키는 대문자·영숫자만). dry-run 연결 칸엔 `GitHub(자동)` / `GitHub(👀)` 표시.
+- **12-19 선생님 "꼭 필요하다 이것들 다 승인되어있어야 한다"** → 새 단계 `settings`(login 다음): 설정 → 기능에서 `REQUIRED_CAPABILITIES`(파일 생성 및 편집 · 파일 생성 중 인터넷 사용 · 모든 조직의 API 키 및 로그인 허용)를 TogglePattern 으로 읽어 꺼진 것만 켬, 확인 창이 뜨면 허용·켜기. 179 실제: ⏭(이미 모두 켜짐).
 - **시험**: `test_new_profile.py` 16 passed(FedCM 두 모양·다른 계정·창 없음, 보관된 앱 ID 읽기).
 - → 노하우: KNOWHOW §3 '새 프로필 만들기' 줄에 합칠 것(매니저가 바꾼 앱 ID · FedCM · 약관 👀)
 - **관련 파일**: `new_profile.py`(`_aumid`·`fedcm_account_button`·`TERMS_PAGE`·`step_login`), `test_new_profile.py`

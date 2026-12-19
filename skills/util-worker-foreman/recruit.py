@@ -1,6 +1,6 @@
 """미분류 계정 데려오기(ISSUE-059) — 미분류 크롬 프로필 하나를 골라 그룹으로 옮기고 첫 설정까지.
 
-    python foreman.py recruit <그룹> [<번호>] [--dry-run] [--now] [--steps login,project,group,connect]
+    python foreman.py recruit <그룹> [<번호>] [--dry-run] [--now] [--steps login,settings,project,group,connect]
 
 - 실제 화면 조작(claude.ai 로그인 → 그룹 프로젝트·지침 → 매니저 그룹 이동 → 커넥터 화면)은
   skills/util-chrome-profiles/new_profile.py setup 을 부른다.
@@ -29,7 +29,7 @@ _STEP_LINE = re.compile(r"^\[[^\]]+\]\s+([a-z_]+):\s+(\S+)(?:\s+(.*))?$")
 _FAIL_LINE = re.compile(r"^\[[^\]]+\]\s+(?:멈춤|오류)\(([^)]+)\):\s*(.*)$")
 _EMAIL_SCRUB = re.compile(r"[^\s@()<>]+@[^\s@()<>]+\.[^\s@()<>]+")
 
-USAGE = "사용법: python foreman.py recruit <그룹> [<번호>] [--dry-run] [--now] [--steps login,project,group,connect]"
+USAGE = "사용법: python foreman.py recruit <그룹> [<번호>] [--dry-run] [--now] [--steps login,settings,project,group,connect]"
 
 
 def _new_profile():
@@ -217,7 +217,7 @@ def _parse_args(args: list[str]) -> tuple[str, str, bool, bool, str]:
             now_flag = True
         elif a == "--steps":
             if i + 1 >= len(args):
-                raise ValueError("--steps 뒤에 단계를 적어 주세요(예: login,project,group,connect)")
+                raise ValueError("--steps 뒤에 단계를 적어 주세요(예: login,settings,project,group,connect)")
             steps_text = args[i + 1]
             i += 1
         elif a.startswith("--steps="):

@@ -517,3 +517,15 @@ def test_phone_wall_ignores_claude_pages():
     assert n.phone_wall(ctrls, ["https://claude.ai/project/abc"]) is False
     assert n.phone_wall(ctrls, ["https://accounts.google.com/v3/signin/challenge/ipp"]) is True
     assert n.phone_wall([Ctrl("다른 글")], ["https://accounts.google.com/x"]) is False
+
+
+def test_onboard_choice_matches_name_with_description():
+    """'개인용 자신만의 …' 처럼 설명이 붙은 단추도 고르고, '팀과 함께'는 안 고름(12-19 181, ISSUE-155)."""
+    class Ctrl:
+        def __init__(self, name):
+            self.ControlTypeName, self.Name = "ButtonControl", name
+
+    team, personal = Ctrl("팀과 함께 대규모로 협업하고 구축하려는 조직에 적합"), Ctrl("개인용 자신만의 프로젝트를 만들고 실험해 보고 싶은 개인에게 적합합니다")
+    assert n.onboard_choice([team, personal]) is personal
+    assert n.onboard_choice([team]) is None
+    assert n.onboard_choice([Ctrl("개인용")]).Name == "개인용"

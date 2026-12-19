@@ -1040,6 +1040,18 @@ ONBOARD_CHOICES = ("개인 계정으로 계속하기", "Continue with a personal
                    "Claude 무료로 사용하기", "Use Claude for free", "Stay on Free",   # 요금제 화면은 늘 무료(구매 단추는 안 누름)
                    "건너뛰기", "Skip", "나중에 설정", "나중에", "Maybe later", "Set up later")   # 데스크톱 앱 받기·직무 고르기 등
 NAME_BOX = ("이름이 무엇인가요", "What should we call you", "What's your name")   # 이름 칸 — 매니저 이름과 같게 번호를 넣음
+def onboard_choice(ctrls):
+    """ONBOARD_CHOICES 단추 — 이름이 같거나 '<고를 것> <설명>' 꼴(12-19 181: '개인용 자신만의 프로젝트를 …')."""
+    for want in ONBOARD_CHOICES:
+        for c in ctrls:
+            if c.ControlTypeName != "ButtonControl":
+                continue
+            nm = (c.Name or "").strip()
+            if nm == want or nm.startswith(want + " "):
+                return c
+    return None
+
+
 TERMS_PAGE = ("계정을 만들어 볼까요", "만 19세 이상", "Let's create your account", "18 years of age")
 
 
@@ -1193,7 +1205,7 @@ def step_login(num: str, folder: str, email: str, password: str, seconds: int = 
                     acted = True
                 elif (acted_login or "onboarding" in page) and once("onboard", 6):
                     # 같은 학교 도메인 팀 참여 권유('팀에 참여하기')는 남의 팀 — 늘 개인 계정·개인용·무료로(ISSUE-155)
-                    cbtn = _named_any(ctrls, ONBOARD_CHOICES) or _named_any(
+                    cbtn = onboard_choice(ctrls) or _named_any(
                         ctrls, ("동의하고 계속", "Agree & Continue", "시작하기", "Get started",
                                 "계속", "Continue", "이해했습니다", "확인"))
                     if cbtn:

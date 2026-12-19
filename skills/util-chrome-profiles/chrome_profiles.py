@@ -10671,12 +10671,15 @@ class Manager(QMainWindow):
         """사용자가 키보드·마우스를 TYPING_IDLE 초 안 쓰면 fn() (화면 스레드에서 1초마다 확인, 최대 60초)."""
         if hwnd not in self.windows:
             self.dashboard_note(hwnd, "그 창이 닫혀 하지 않았습니다")
+            automation_log("유휴 대기 건너뜀", [f"hwnd={hwnd} — 창 닫힘"])
         elif user_idle_seconds() >= TYPING_IDLE:
             fn()
         elif tries < 60:
             QTimer.singleShot(1000, lambda: self.when_idle(hwnd, fn, tries + 1))
         else:
-            self.dashboard_note(hwnd, f"{self.label(hwnd)}: 1분 동안 계속 사용 중이라 하지 않았습니다 — 다시 눌러 주세요")
+            label = self.label(hwnd)
+            self.dashboard_note(hwnd, f"{label}: 1분 동안 계속 사용 중이라 하지 않았습니다 — 다시 눌러 주세요")
+            automation_log("유휴 대기 건너뜀", [f"{label} — 1분 동안 사용 중"])
 
     def enter_chat_from_dashboard(self, hwnd: int) -> None:
         """현황판 [최근 대화로]: 그 창 하나를 프로젝트 대화 목록 맨 위(가장 최근) 대화로. 다른 탭은 닫지 않는다.
@@ -11127,11 +11130,13 @@ class Manager(QMainWindow):
                 ref_sig = " · ".join(latest_work_refs(title))
                 if _title_has_done(title):
                     self.cfg.setdefault("auto_title_done", {})[u] = f"{ref_sig} ✅".strip()
+                    confirm_signal(141, f"끝난 계정 제목 ✅ 붙임: {ref_sig or title[:24]}", cooldown=0)
                 elif ref_sig:
                     self.cfg.setdefault("auto_title_done", {})[u] = ref_sig
                 else:
                     self.cfg.setdefault("auto_title_done", {})[u] = True
                 confirm_signal(130, f"대화 제목 자동 변경: {ref_sig or '표시'} (길이 {len(title)})")
+                automation_log("자동 제목 변경", [f"성공 {self.label(hwnd)} → {title}"])
             if manual and (chat_url.get("u") or url):
                 u = extract_chat_url(chat_url.get("u") or url) or (chat_url.get("u") or url)
                 self.cfg.setdefault("manual_title_chats", {})[u] = True
@@ -11141,6 +11146,8 @@ class Manager(QMainWindow):
             self.notify(f"✎ {self.label(hwnd)}", f"대화 이름을 '{title}'(으)로 바꿨습니다.")
             self.dashboard_note(hwnd, f"✎ {self.label(hwnd)}: '{title}'(으)로 바꿨습니다")
         else:
+            if automatic:
+                automation_log("자동 제목 변경", [f"실패 {self.label(hwnd)} → {title} ({err})"])
             self.notify(f"✎ {self.label(hwnd)}", f"대화 이름을 바꾸지 못했습니다: {err}")
             self.dashboard_note(hwnd, f"✎ {self.label(hwnd)}: 바꾸지 못했습니다 — {err}")
         if self.dashboard and self.dashboard.running:
@@ -11502,30 +11509,35 @@ class Manager(QMainWindow):
         if norm_url in self.cfg.get("manual_title_chats", {}):
             return
         refs = latest_work_refs(title)
-        ref_sig = " · ".join(refs)
         want_done = _title_has_done(title)
         done_map = self.cfg.setdefault("auto_title_done", {})
         prev_done = done_map.get(norm_url)
         prev_has_done = isinstance(prev_done, str) and _title_has_done(prev_done)
-        if isinstance(prev_done, str) and refs and prev_has_done == want_done:
-            prev_keys = {_work_ref_key(r) for r in latest_work_refs(prev_done)}
-            if prev_keys and all(_work_ref_key(r) in prev_keys for r in refs):
+        raw_title = win_title(hwnd)
+        current = chat_title_from_window(raw_title) if is_claude_title(raw_title) else ""
+        # 실제 창 제목 끝 ✅ 와 원하는 상태가 다르면(예: 이전 변경이 유휴 대기 시간 초과·실패) prev_done 에 막히지 않고 재시도(ISSUE-141)
+        done_mismatch = bool(current) and _title_has_done(current) != want_done
+        if not done_mismatch:
+            if isinstance(prev_done, str) and refs and prev_has_done == want_done:
+                prev_keys = {_work_ref_key(r) for r in latest_work_refs(prev_done)}
+                if prev_keys and all(_work_ref_key(r) in prev_keys for r in refs):
+                    return
+            elif isinstance(prev_done, str) and not refs and prev_has_done == want_done and prev_done == ("✅" if want_done else ""):
                 return
-        elif isinstance(prev_done, str) and not refs and prev_has_done == want_done and prev_done == ("✅" if want_done else ""):
-            return
         cooldowns = self.__dict__.setdefault("_auto_title_at", {})
         now = time.time()
         if norm_url in cooldowns and now - cooldowns[norm_url] < AUTO_TITLE_COOLDOWN:
             return
         cooldowns[norm_url] = now
-        if ref_sig:
-            done_map[norm_url] = f"{ref_sig} ✅" if want_done else ref_sig
-        else:
-            done_map[norm_url] = "✅" if want_done else True
-        self.save()
-        self.when_idle(hwnd, lambda h=hwnd, t=title, u=norm_url: (
-            extract_chat_url((self.windows.get(h) or {}).get("chat_url") or "") in ("", u)
-            and self.rename_chat_from_dashboard(h, t, automatic=True)))
+
+        def _apply(h=hwnd, t=title, u=norm_url):
+            cur_url = extract_chat_url((self.windows.get(h) or {}).get("chat_url") or "")
+            if cur_url not in ("", u):
+                automation_log("자동 제목 변경", [f"건너뜀 {self.label(h)} → {t} (대화 바뀜)"])
+                return
+            self.rename_chat_from_dashboard(h, t, automatic=True)
+
+        self.when_idle(hwnd, _apply)
 
     def maybe_auto_task_title(self, hwnd: int, chat: dict) -> None:
         """20초 읽기에서 본문 번호와 끝맺음(✅)을 제목에 맞춘다. 바뀌면 10분에 한 번까지 다시 붙인다."""

@@ -218,7 +218,7 @@ def test_cmd_recruit_actual_eyes_and_failure(tmp_path, monkeypatch, capsys):
     )
     rc.cmd_recruit(["깃허브", "180", "--now"])
     out2 = capsys.readouterr().out
-    assert "✗ project: 저장 단추 못 찾음 — 다시: python foreman.py recruit 깃허브 180 --steps project,group,connect" in out2
+    assert "✗ project: 저장 단추 못 찾음 — 다시: python foreman.py recruit 깃허브 180 --steps settings,project,group,connect" in out2
 
 
 def test_wait_user_idle_and_now_skips_wait(tmp_path, monkeypatch, capsys):
@@ -241,7 +241,7 @@ def test_wait_user_idle_and_now_skips_wait(tmp_path, monkeypatch, capsys):
         "run",
         lambda cmd, **kwargs: types.SimpleNamespace(
             returncode=0,
-            stdout="[180] login: ✔ 됨\n[180] project: ✔ 됨\n[180] group: ✔ 됨\n[180] connect: ⏭ 없음\n",
+            stdout="[180] login: ✔ 됨\n[180] settings: ⏭ 이미 켜짐\n[180] project: ✔ 됨\n[180] group: ✔ 됨\n[180] connect: ⏭ 없음\n",
             stderr="",
         ),
     )

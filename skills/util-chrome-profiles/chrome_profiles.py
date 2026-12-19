@@ -8582,7 +8582,7 @@ class Manager(QMainWindow):
         )
 
     def attach_taskbar_group(self, hwnd: int) -> None:
-        """그룹 프로필(Chrome·Edge)과 기타 브라우저 창에 작업표시줄 그룹 앱 ID 를 지정한다."""
+        """그룹 프로필(Chrome·Edge)·미분류(한 단추)·기타 브라우저 창에 작업표시줄 그룹 앱 ID 를 지정한다. 제외는 안 건드림."""
         import taskbar_id
         kinds = self.__dict__.setdefault("_taskbar_group_kinds", {})
         aumid = window_aumid(hwnd)  # 원래 ID 속성을 우선해 그룹을 다시 찾지 않는다.
@@ -8612,18 +8612,23 @@ class Manager(QMainWindow):
         group = self.group_of_key(key)
         groups = self.cfg.get("groups") or []
         number = next((i + 1 for i, row in enumerate(groups) if row.get("name") == group), 0)
-        if not number or group == UNGROUPED:
-            return
-        group_keys = [k for k in self.group_profile_keys(group) if k in self.profile_info]
+        ungrouped = not number or group == UNGROUPED   # 미분류도 한 단추로(선생님 12-19), 제외는 위에서 이미 빠짐
+        tag = "Ungrouped" if ungrouped else str(number)
+        if ungrouped:
+            group = UNGROUPED
+            group_keys = [k for k in self.profile_info
+                          if (self.group_of_key(k) or UNGROUPED) == UNGROUPED and not self.is_claude_excluded(k)] or [key]
+        else:
+            group_keys = [k for k in self.group_profile_keys(group) if k in self.profile_info]
         chrome_keys = [k for k in group_keys if not (k.startswith("edge:") or self.profile_info[k].get("browser", {}).get("prefix"))]
         edge_keys = [k for k in group_keys if k.startswith("edge:") or self.profile_info[k].get("browser", {}).get("prefix")]
         edge_mode = self.taskbar_edge_mode()
         if is_edge and edge_mode == "edge":
-            app_id = f"MySkills.Group.{number}.Edge"
+            app_id = f"MySkills.Group.{tag}.Edge"
             display_name = f"{group} (Edge)"
             first_key = edge_keys[0] if edge_keys else key
         else:
-            app_id = f"MySkills.Group.{number}"
+            app_id = f"MySkills.Group.{tag}"
             display_name = group
             first_key = chrome_keys[0] if chrome_keys else (edge_keys[0] if edge_keys else key)
         first_info = self.profile_info[first_key]
@@ -8631,8 +8636,12 @@ class Manager(QMainWindow):
         first_folder = first_info.get("folder", first_key)
         command = f'"{exe}" --profile-directory="{first_folder}"'
         colors = ["#4285f4", "#34a853", "#fbbc04", "#ea4335", "#a142f4", "#00acc1"]
-        icon = data_dir(SKILL) / "group_icons" / f"{number}.ico"
-        taskbar_id.make_icon(icon, group[:1] or "G", colors[(number - 1) % len(colors)])
+        if ungrouped:
+            icon = data_dir(SKILL) / "group_icons" / "ungrouped.ico"
+            taskbar_id.make_icon(icon, "미", "#8d6e63")
+        else:
+            icon = data_dir(SKILL) / "group_icons" / f"{number}.ico"
+            taskbar_id.make_icon(icon, group[:1] or "G", colors[(number - 1) % len(colors)])
         taskbar_id.mark_group(hwnd, display_name, number, command, icon, app_id=app_id)
         kinds[hwnd] = (group, "edge" if is_edge else "chrome")
         if not getattr(self, "_taskbar_batch", False):

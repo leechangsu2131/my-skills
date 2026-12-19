@@ -252,3 +252,165 @@ def test_continue_by_typing_box_ignores_wheel_without_focus(qapp, tmp_path, monk
         assert mgr.continue_by_typing_box.isChecked() == before
     finally:
         mgr.close()
+
+
+def test_interrupted_resume_types_even_when_setting_is_off_and_confirms_stream(qapp, tmp_path, monkeypatch):
+    """ISSUE-156: 순차 이어서의 끊긴 대화는 설정과 무관하게 보내고 답 시작을 기록한다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        chat = "https://claude.ai/chat/15600000-0000-0000-0000-000000000001"
+        mgr.windows = {901: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat}}
+        mgr.cfg["group_prompts"] = {"미분류": {"continue": "계속"}}
+        mgr.replies[901] = {"status": "보낸 뒤 대기", "chat": {"messages": [{"who": "나", "text": "작업"}]}}
+        monkeypatch.setattr(cp, "page_url", lambda _h: chat)
+        monkeypatch.setattr(cp, "dismiss_popups", lambda _h: [])
+        monkeypatch.setattr(cp, "auto_click_once", lambda *_a, **_kw: None)
+        monkeypatch.setattr(cp, "find_input", lambda _h: ("input", "입력칸"))
+        sent = []
+        monkeypatch.setattr(cp, "type_and_send", lambda h, _c, text: sent.append((h, text)) or True)
+        monkeypatch.setattr(cp, "get_clipboard", lambda: "before")
+        monkeypatch.setattr(cp, "set_clipboard", lambda _value: None)
+        monkeypatch.setattr(cp, "is_streaming", lambda _h: next(streaming))
+        streaming = iter([False, True])  # run_group_mode 시작 전에는 멈춰 있고, 보낸 뒤 답이 시작됨
+        logs = []
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
+        monkeypatch.setattr(mgr, "mark_chat_active_for_title", lambda *_a: None)
+        monkeypatch.setattr(mgr, "notify", lambda *_a: None)
+
+        mgr.resume_chain = {"queue": [], "active": "Profile 1"}
+        mgr.continue_interrupted(901, send=True)
+
+        assert mgr.cfg["continue_by_typing"] is False
+        assert sent == [(901, "계속")]
+        assert any(title == "② 계속 일괄 진행" and "보냄 · 답 시작 확인 (ISSUE-156)" in lines[0]
+                   for title, lines in logs)
+        assert mgr.resume_chain is None
+    finally:
+        mgr.close()
+
+
+def test_resume_accounts_chain_opens_next_only_after_result_and_timeout(qapp, tmp_path, monkeypatch):
+    """ISSUE-156: 여러 계정은 앞 계정 결과 뒤에 열고, 90초 시간 초과도 다음으로 넘긴다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        records = {
+            "Profile 1": {"state": "interrupted", "url": "https://claude.ai/chat/1"},
+            "Profile 2": {"state": "done", "url": "https://claude.ai/chat/2"},
+            "Profile 3": {"state": "asking", "url": "https://claude.ai/chat/3"},
+        }
+        monkeypatch.setattr(mgr, "closed_state", lambda key: records.get(key))
+        monkeypatch.setattr(mgr, "save", lambda: None)
+        launches = []
+        def launch_one():
+            item = mgr.launch_queue.pop(0)
+            launches.append(item[0])
+        monkeypatch.setattr(mgr, "launch_next", launch_one)
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: fn() if ms == 0 else None)
+
+        mgr.resume_accounts([(key, "") for key in records], continue_interrupted=True)
+        assert launches == ["Profile 1"]
+        assert mgr.resume_chain["queue"] == [("Profile 2", ""), ("Profile 3", "")]
+
+        mgr._resume_chain_done("Profile 1", "보냄 확인")
+        assert launches == ["Profile 1", "Profile 2"]
+        mgr._resume_chain_timeout("Profile 2")
+        assert launches == ["Profile 1", "Profile 2", "Profile 3"]
+        assert mgr.resume_chain["active"] == "Profile 3"
+    finally:
+        mgr.close()
+
+
+def test_interrupted_button_fallback_and_question_no_typing(qapp, tmp_path, monkeypatch):
+    """ISSUE-156: 단추가 있으면 누르기만 하고 질문·끝난 대화는 입력하지 않는다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        chat = "https://claude.ai/chat/15600000-0000-0000-0000-000000000002"
+        mgr.windows = {901: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat}}
+        mgr.replies[901] = {"status": "보낸 뒤 대기", "chat": {"messages": [{"who": "나", "text": "작업"}]}}
+        monkeypatch.setattr(cp, "page_url", lambda _h: chat)
+        monkeypatch.setattr(cp, "dismiss_popups", lambda _h: [])
+        monkeypatch.setattr(cp, "auto_click_once", lambda *_a, **_kw: "다시 시도")
+        monkeypatch.setattr(cp, "get_clipboard", lambda: "before")
+        monkeypatch.setattr(cp, "set_clipboard", lambda _value: None)
+        monkeypatch.setattr(mgr, "mark_chat_active_for_title", lambda *_a: None)
+        monkeypatch.setattr(mgr, "notify", lambda *_a: None)
+        monkeypatch.setattr(cp, "find_input", lambda *_a: (_ for _ in ()).throw(AssertionError("입력 금지")))
+        mgr.resume_chain = {"queue": [], "active": "Profile 1"}
+        mgr.continue_interrupted(901, send=True)
+        assert mgr.resume_chain is None
+
+        watch = []
+        monkeypatch.setattr(mgr, "note_watch_result", lambda _h, value: watch.append(value))
+        monkeypatch.setattr(cp, "auto_click_once", lambda *_a, **_kw: None)
+        mgr.continue_interrupted(901, send=False)
+        assert watch[-1] == "이어 갈 것 없음(질문·끝난 대화) (ISSUE-156)"
+    finally:
+        mgr.close()
+
+
+def test_interrupted_missing_button_logs_nearby_names_masked(qapp, tmp_path, monkeypatch):
+    """ISSUE-156: 단추를 못 찾은 끊긴 대화는 가까운 단추 이름을 마스킹해 남긴다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {901: {"key": "Profile 1", "folder": "Profile 1", "chat_url": "https://claude.ai/chat/x"}}
+        logs = []
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
+        monkeypatch.setattr(cp, "near_last_button_names", lambda *_a: ["다시 시도", "user@example.com"])
+        monkeypatch.setattr(mgr, "run_group_mode", lambda *_a, **_kw: ([], ["계정1 — 누를 단추 없음(입력 안 함)"]))
+        monkeypatch.setattr(mgr, "notify", lambda *_a: None)
+        mgr.resume_chain = {"queue": [], "active": "Profile 1"}
+        mgr.continue_interrupted(901, send=True)
+        title, lines = next((t, lines) for t, lines in logs if t.startswith("소진으로 연 창 근처 단추"))
+        assert "다시 시도" in lines[0]
+        assert "@example.com" not in lines[0]
+    finally:
+        mgr.close()
+
+
+def test_interrupted_send_without_reply_start_is_logged_as_failure(qapp, tmp_path, monkeypatch):
+    """ISSUE-156: 보냈지만 20초 안 답 시작을 확인하지 못하면 실패 신호를 남긴다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {901: {"key": "Profile 1", "folder": "Profile 1", "chat_url": "https://claude.ai/chat/x"}}
+        mgr.cfg["group_prompts"] = {"미분류": {"continue": "다음"}}
+        monkeypatch.setattr(mgr, "run_group_mode", lambda *_a, **_kw: (["계정1 — '다음' 보냄"], []))
+        monkeypatch.setattr(mgr, "_wait_for_resume_reply", lambda *_a: False)
+        monkeypatch.setattr(mgr, "notify", lambda *_a: None)
+        logs = []
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
+        mgr.resume_chain = {"queue": [], "active": "Profile 1"}
+
+        mgr.continue_interrupted(901, send=True)
+
+        assert any(title == "② 계속 일괄 진행" and
+                   lines == ["실패 계정1 — '다음' 보냈는데 답 시작이 안 보임 (ISSUE-156)"]
+                   for title, lines in logs)
+        assert mgr.resume_chain is None
+    finally:
+        mgr.close()
+
+
+def test_batch_continue_keeps_configured_buttons_only_behavior(qapp, tmp_path, monkeypatch):
+    """ISSUE-156 회귀: 메뉴의 여러 창 일괄 진행은 설정 False일 때 입력하지 않는다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        chat1 = "https://claude.ai/chat/15600000-0000-0000-0000-000000000011"
+        chat2 = "https://claude.ai/chat/15600000-0000-0000-0000-000000000012"
+        mgr.windows = {
+            901: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat1},
+            902: {"key": "Profile 2", "folder": "Profile 2", "chat_url": chat2},
+        }
+        monkeypatch.setattr(cp, "page_url", lambda h: chat1 if h == 901 else chat2)
+        monkeypatch.setattr(cp, "dismiss_popups", lambda _h: [])
+        monkeypatch.setattr(cp, "is_streaming", lambda _h: False)
+        monkeypatch.setattr(cp, "auto_click_once", lambda *_a, **_kw: None)
+        monkeypatch.setattr(cp, "find_input", lambda *_a: (_ for _ in ()).throw(AssertionError("일괄 입력 금지")))
+        logs = []
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
+
+        done, failed = mgr.run_group_mode("continue", [901, 902], quiet=True)
+        assert done == [] and len(failed) == 2
+        assert mgr.cfg["continue_by_typing"] is False
+        assert all("누를 단추 없음(입력 안 함)" in line for line in failed)
+    finally:
+        mgr.close()

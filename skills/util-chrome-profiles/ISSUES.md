@@ -10,7 +10,7 @@
 ## 🔵 진행 중
 
 ### ISSUE-155: `new_profile.py setup` 로그인이 3분 동안 제자리 — 창을 못 찾음 · Chrome 구글 계정 창(FedCM)을 모름 · 새 계정 약관 화면 (2026-12-19, 선생님 "하나만 먼저 해보지" — 179 를 깃허브로 첫 실제 실행)
-- **상태**: 🟢 181 이 `recruit` 로 끝까지 됨(멈춘 곳 한 번 고친 뒤) — 182 부터 한 번에 도는지 지켜봄
+- **상태**: 🟡 181 GitHub 연결 다시(판단 고친 뒤) — 182 를 `recruit` 한 번으로 끝까지, 결과는 화면으로 따로 확인
 - **본 것**: ① 1차 실행에서 '180초 안에 로그인이 안 끝남'. 179 창 앱 ID 가 `MySkills.Group.Ungrouped` — 매니저가 작업표시줄 묶음으로 바꿔 둬서 `windows(folder)`(`Chrome.UserData.Profile32` 비교)가 0개, 아무것도 못 읽고 시간만 감. ② 고친 뒤 2차: 'Google로 계속하기'를 19번 눌러도 제자리 — 누르면 Chrome 이 페이지 밖에 'google.com(으)로 claude.ai 계속하기'(계정 목록 단추 '<이름> <이메일>') 또는 '<이름> 계정으로 계속, <이메일>' 창(FedCM)을 띄우는데 `step_login` 이 모름. 손으로 계정 단추 → 로그인됨. ③ 그다음 `claude.ai/onboarding` '계정을 만들어 볼까요' — 약관·한국 개인정보 동의·**만 19세 이상 확인** 체크 + [계정 만들기].
 - **고친 것**: ① `_aumid` 가 매니저가 보관한 창 속성 `MySkills.OrigAppId` 를 먼저 읽음(매니저 `window_aumid` 와 같은 방법). ② `fedcm_account_button` — FedCM 창 글자가 있으면 이메일이 든 단추를 고름, `step_login` 이 'Google로 계속' 보다 먼저 누름('Google로 계속' 재시도 간격 8→20초). ③ 약관 화면(`TERMS_PAGE`)이면 `Stop("👀 …")` — 동의·나이 확인은 사람이 함, recruit 는 👀 로 보고(util-worker-foreman ISSUE-059).
   - 온보딩 고르기(`ONBOARD_CHOICES`·`NAME_BOX`, 이미 코드에 있음): 팀 참여 대신 개인 계정·개인용·무료·건너뛰기 순으로 고르고 이름 칸엔 프로필 번호를 넣음.
@@ -20,8 +20,9 @@
 - **12-19 180 실제 실행에서 더 고침**: ① 약관 화면도 자동 — 필수 두 칸만 체크(프로모션 '(선택)'은 안 함) 뒤 [계정 만들기](`terms_checkboxes`·`accept_terms`, 선생님 "클릭하고 넘기는 것까지 하자"; 실제 칸 이름은 181 에서 처음 확인, 못 읽으면 👀). ② API 키 토글을 켜면 '모든 조직의 API 키와 로그인을 허용하시겠습니까?' 창 [그래도 허용] — 토글을 가리므로 먼저 누름. ③ `_dismiss_upgrade_popup` 이 무료 계정 옆 띠 '업그레이드' 글자를 팝업으로 보고 Chrome **탭 '닫기'** 를 눌러 탭을 닫아 버림(180 창이 사라진 까닭) → 업그레이드 글자가 든 창 안에서만. ④ 프로젝트 만들기 단추는 '프로젝트 생성'(기록의 '추가'와 다름). ⑤ 깃허브 지침에 '전화번호' 낱말이 있어 프로젝트 화면을 본인 확인 화면으로 착각 → `phone_wall` 은 claude.ai 화면 제외. ⑥ 지침 저장 직후 다시 읽다 COMError 한 번(다시 돌리면 ⏭). 180 결과: login ⏭ · settings ✔ · project ⏭ · group ✔ · connect 👀(.env 그룹 계정 없음).
 - **12-19 180 GitHub 연결(그룹 계정 .env)**: 새 계정은 설정 플러그인 화면에 'GitHub 추가'가 없음(179 엔 있었음) → 상세 화면 `PLUGIN_DETAIL_URLS`(계정이 달라도 같은 주소, 179·180 확인)의 [추가], 모르는 커넥터는 claude.ai/plugins 검색 '<이름> 기본 제공 연동'. 폰 승인 화면(`challenge/dp`) 자체에 '본인 확인' 글이 있어 멈추던 것 → 그 화면은 승인 대기. 실제: Continue with Google → 다른 계정 사용 → 그룹 이메일·비밀번호 자동 → 👀 폰 승인 → 연결됨, 다시 돌리면 ⏭. 180 최종: login·settings·project·group·connect 모두 됨.
 - **12-19 181 `foreman.py recruit 깃허브 181 --now`**: 약관 두 칸 자동 체크(프로모션 안 함)·[계정 만들기] 실제로 됨. '개인용' 단추 이름에 설명이 붙어('개인용 자신만의 …') 한 번 멈춤 → `onboard_choice` 앞부분 일치. 다시 돌려 login ⏭ · settings ✔ · project ✔ · group ✔ · connect ✔(폰 승인 없이 — 180 에서 '이 기기에서 다시 요청하지 않음' 체크한 덕으로 보임). 남은 작은 것: 온보딩을 거쳐 로그인해도 login 이 ✔ 대신 ⏭ 로 찍힘.
+- **12-19 181 GitHub 를 잘못 ✔(선생님이 캡처로 찾음)**: 연결 판단에 '추가 옵션'(왼쪽 띠 '깃허브 추가 옵션'·'… 채팅 추가 옵션'에도 있음)과 '인증됨'(GitHub 이름 옆 Anthropic 인증 배지 — 연결 전에도 있음)을 씀 → 상세 화면에 [추가] 없음 + `GitHub 추가 옵션` 단추로만. 179·180 연결됨·181 안 됨을 실제로 다시 읽어 확인. 총괄도 스크립트 ✔ 를 결과 화면 확인 없이 보고함. → 여러 기능 공용 정리본 `docs/knowhow/ui-automation.md`(기록 먼저·흔한 이름 금지·성공 신호 표·증상 표)와 기록기 `screen_record.py` 를 만듦(선생님 "노하우 잘 기록하고 … 발전이 더딘 것 같다").
 - **시험**: `test_new_profile.py` 16 passed(FedCM 두 모양·다른 계정·창 없음, 보관된 앱 ID 읽기).
-- → 노하우: KNOWHOW §3 '새 프로필 만들기' 줄에 합칠 것(매니저가 바꾼 앱 ID · FedCM · 약관 👀)
+- → 노하우: `docs/knowhow/ui-automation.md`(공용) · KNOWHOW §3 첫 줄
 - **관련 파일**: `new_profile.py`(`_aumid`·`fedcm_account_button`·`TERMS_PAGE`·`step_login`), `test_new_profile.py`
 
 ### ISSUE-150: 실제 확인을 선생님 대신 기록으로 — 기능마다 '확인 신호' 로그, 판정 도구가 ✅·다시 열기 (2026-12-19, 선생님 "사용자의 병목을 제거해야 하는데 확인을 일일이 하기 어려운데 쉽게 빨리 하고 한꺼번에 처리하는 방법은")

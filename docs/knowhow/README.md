@@ -5,6 +5,7 @@
 | 파일 | 다루는 것 | 읽는 스킬 |
 |---|---|---|
 | [neis.md](neis.md) | 나이스(NEIS) 접속·화면 열기·읽기·저장·확인창·결재선·화면별 정보·오류 문구별 처방 | admin-neis-bot, classmanage-semester-grading, classmanage-evaluate-to-neis, teacherlesson-from-neis |
+| [ui-automation.md](ui-automation.md) | 화면 읽고 단추 누르기(Windows UIA·브라우저): 기록 먼저·흔한 이름 금지·성공 신호 표·증상 표 | util-chrome-profiles, util-worker-foreman(recruit), 로그인 자동 클릭·웹 AI 창 자동화 |
 
 ## 이슈 로그와 무엇이 다른가
 

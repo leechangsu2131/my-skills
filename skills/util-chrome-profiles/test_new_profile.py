@@ -529,3 +529,18 @@ def test_onboard_choice_matches_name_with_description():
     assert n.onboard_choice([team, personal]) is personal
     assert n.onboard_choice([team]) is None
     assert n.onboard_choice([Ctrl("개인용")]).Name == "개인용"
+
+
+def test_plugin_detail_not_connected_despite_sidebar_more_options():
+    """상세 화면에 [추가]가 있으면 연결 안 됨 — 왼쪽 띠 '깃허브 추가 옵션'에 속지 않음(12-19 181, ISSUE-155)."""
+    class Ctrl:
+        def __init__(self, ctype, name):
+            self.ControlTypeName, self.Name = ctype, name
+
+    url = ["https://claude.ai/plugins/id/plugin_016cHrqRTP4zWpxPu3GQHxz5"]
+    side = [Ctrl("ButtonControl", "깃허브 추가 옵션"), Ctrl("ButtonControl", "Claude와의 첫 채팅 추가 옵션")]
+    before = side + [Ctrl("TextControl", "GitHub"), Ctrl("ButtonControl", "“인증됨” 정보"), Ctrl("ButtonControl", "추가"), Ctrl("ButtonControl", "GitHub에 설치")]
+    after = side + [Ctrl("TextControl", "GitHub"), Ctrl("ButtonControl", "“인증됨” 정보"), Ctrl("ButtonControl", "GitHub 추가 옵션")]
+    assert n._is_connector_connected_here(before, url, "GitHub") is False
+    assert n._is_connector_connected_here(side + [Ctrl("TextControl", "GitHub"), Ctrl("ButtonControl", "“인증됨” 정보")], url, "GitHub") is False
+    assert n._is_connector_connected_here(after, url, "GitHub") is True

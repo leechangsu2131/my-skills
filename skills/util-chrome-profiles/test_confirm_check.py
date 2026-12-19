@@ -95,6 +95,25 @@ def test_events_jsonl_and_error_log_reading(tmp_path: Path):
     assert "user@example.com" not in res[902].last_bad_sample
 
 
+def test_issue_152_flags_only_slow_scan_and_monitor_callbacks(tmp_path: Path):
+    log = tmp_path / "automation.log"
+    log.write_text(
+        "[2026-12-19 10:00:00] UI 멈춤\n  scan_done 199.9ms\n\n"
+        "[2026-12-19 10:01:00] UI 멈춤\n  monitor 200.1ms\n",
+        encoding="utf-8",
+    )
+
+    result = cc.run_checks(tmp_path, issues=[152])[0]
+    assert result.status == cc.STATUS_UNDEF  # ok 패턴 없이 200ms 초과만 세는 신호
+    assert result.bad_count == 1
+    assert "monitor 200.1ms" in result.last_bad_sample
+
+    log.write_text("[2026-12-19 10:02:00] UI 멈춤\n  scan_done 199.9ms\n", encoding="utf-8")
+    result = cc.run_checks(tmp_path, issues=[152])[0]
+    assert result.status == cc.STATUS_UNDEF
+    assert result.bad_count == 0
+
+
 def test_cli_json_and_issue_and_signals_coverage(tmp_path: Path, capsys):
     (tmp_path / "automation.log").write_text(
         "[2026-12-19 07:00:00] 페이지 복원 작은 창 → 복구\n  164\n",
@@ -118,7 +137,7 @@ def test_cli_json_and_issue_and_signals_coverage(tmp_path: Path, capsys):
     expected = {
         97, 101, 103, 104, 108, 119, 120, 121, 122, 125,
         126, 127, 128, 129, 130, 131, 132, 133, 134, 136,
-        137, 138, 139, 140, 141, 142, 143, 144, 147, 148,
+        137, 138, 139, 140, 141, 142, 143, 144, 147, 148, 152,
     }
     assert expected.issubset(set(cc.SIGNALS))
     for issue, spec in cc.SIGNALS.items():

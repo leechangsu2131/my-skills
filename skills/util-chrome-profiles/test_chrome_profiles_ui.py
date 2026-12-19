@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip("PySide6")
 pytest.importorskip("win32gui")
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QSettings
+from PySide6.QtCore import QEvent, QPoint, QPointF, QThread, Qt, QSettings
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication, QListWidgetItem, QMenu, QMessageBox
 
@@ -57,6 +57,91 @@ def test_profile_service_and_tab_preferences_persist_by_account(qapp, tmp_path, 
         mgr.set_service_unavailable(["Profile 1"], "codex", False)
         assert item.text(3) == ""
         assert item.text(4) == "×"
+    finally:
+        mgr.close()
+
+
+def test_code_check_runs_in_worker_and_returns_to_ui_thread(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    main_thread = QThread.currentThread()
+    seen = []
+    calls = 0
+
+    def changed_since(_stamps):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("temporary git failure")
+        time.sleep(0.04)
+        return []
+
+    monkeypatch.setattr(cp.code_update, "changed_since", changed_since)
+    monkeypatch.setattr(mgr, "_apply_code_update", lambda changed: seen.append((changed, QThread.currentThread())))
+    try:
+        start = time.perf_counter()
+        mgr.check_code_update()
+        assert (time.perf_counter() - start) < 0.04
+
+        deadline = time.monotonic() + 2
+        while mgr._code_check_running and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        qapp.processEvents()
+        assert not mgr._code_check_running
+
+        mgr.check_code_update()  # 첫 예외 뒤 다음 분의 조회도 시작할 수 있어야 함
+        deadline = time.monotonic() + 2
+        while mgr._code_check_running and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        qapp.processEvents()
+        assert not mgr._code_check_running
+        assert calls == 2
+        assert len(seen) == 1 and seen[0][0] == []
+        assert seen[0][1] == main_thread
+    finally:
+        mgr.close()
+
+
+def test_scan_done_saves_changed_chat_urls_once_per_batch(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    saves = []
+    monkeypatch.setattr(mgr, "save", lambda: saves.append(dict(mgr.cfg["last_chat_urls"])))
+    monkeypatch.setattr(mgr, "note_chat_items", lambda *_a, **_kw: None)
+    monkeypatch.setattr(cp, "extract_chat_url", lambda url: url)
+    mgr.windows = {
+        811: {"key": "Profile 1", "folder": None, "text_watch": [], "text_seen": set()},
+        812: {"key": "Profile 2", "folder": None, "text_watch": [], "text_seen": set()},
+    }
+    mgr.cfg["last_chat_urls"] = {}
+    try:
+        mgr.on_texts({811: {"url": "chat-1", "text": None}, 812: {"url": "chat-2", "text": None}})
+        assert mgr.cfg["last_chat_urls"] == {"acct:a@example.com": "chat-1", "acct:b@example.com": "chat-2"}
+        assert len(saves) == 1
+    finally:
+        mgr.close()
+
+
+def test_monitor_window_titles_are_read_off_ui_and_cached(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    main_thread = QThread.currentThread()
+    worker_threads = []
+    mgr.windows = {811: {}}
+    monkeypatch.setattr(cp, "win_title", lambda hwnd: worker_threads.append(QThread.currentThread()) or f"title-{hwnd}")
+    try:
+        mgr._request_window_titles()
+        deadline = time.monotonic() + 2
+        while mgr._window_title_refreshing and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        qapp.processEvents()
+        assert not mgr._window_title_refreshing
+        assert mgr._window_title_cache == {811: "title-811"}
+        assert len(worker_threads) == 1 and worker_threads[0] != main_thread
+        # 동일 결과는 캐시된 값을 다시 바꾸거나 UI 갱신을 요구하지 않는다.
+        prior_cache = mgr._window_title_cache
+        mgr._window_titles_finished((True, {811: "title-811"}, None, 1.0))
+        assert mgr._window_title_cache is prior_cache
     finally:
         mgr.close()
 
@@ -124,6 +209,15 @@ def _make_manager(tmp_path, monkeypatch, with_unlinked=False, profiles=None, lin
     mgr.watch_timer.stop()
     mgr.code_timer.stop()
     return mgr
+
+
+def _wait_code_check(qapp, mgr):
+    deadline = time.monotonic() + 2
+    while mgr._code_check_running and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.005)
+    qapp.processEvents()
+    assert not mgr._code_check_running
 
 
 def test_write_json_atomic_creates_missing_shared_parent(tmp_path):
@@ -722,6 +816,7 @@ def test_task_tab_cache_board_version_and_large_sample_speed(qapp, tmp_path, mon
         t0 = time.perf_counter()
         mgr.refresh_task_tabs()
         first_s = time.perf_counter() - t0
+        first_root = mgr.task_tree.topLevelItem(0)
         assert calls == {"history": 6, "rows": 6}
         assert first_s < 0.1
 
@@ -730,6 +825,7 @@ def test_task_tab_cache_board_version_and_large_sample_speed(qapp, tmp_path, mon
         t1 = time.perf_counter()
         mgr.refresh_task_tabs()
         second_s = time.perf_counter() - t1
+        assert mgr.task_tree.topLevelItem(0) is first_root
         assert calls == {"history": 6, "rows": 6}
         assert second_s < 0.02
         assert second_s <= max(first_s / 5.0, 0.005)
@@ -3538,28 +3634,35 @@ def test_code_update_restarts_itself_when_stable_and_idle(tmp_path, monkeypatch,
         monkeypatch.setattr(cp, "user_idle_seconds", lambda: idle["s"])
 
         mgr.check_code_update()   # 처음 봄 — 1분 더 그대로인지 봐야 함
+        _wait_code_check(qapp, mgr)
         assert not launched and mgr.restart_blocker() == ""   # (두 번째로 보면 켜도 됨)
         mgr._code_snapshot = {}
         stamps["chrome_profiles.py"] = 160.0   # 또 바뀜(받는 중)
         mgr.check_code_update()
+        _wait_code_check(qapp, mgr)
         assert not launched
         broken.append("chrome_profiles.py")
         mgr.check_code_update()
+        _wait_code_check(qapp, mgr)
         assert not launched and "문법 오류" in mgr.statusBar().currentMessage()
         broken.clear()
         idle["s"] = 5.0
         mgr.check_code_update()
+        _wait_code_check(qapp, mgr)
         assert not launched   # 사람이 쓰는 중
         idle["s"] = 100.0
         mgr.pending_continue["Profile 1"] = cp.time.time() + 300
         mgr.check_code_update()
+        _wait_code_check(qapp, mgr)
         assert not launched and "하던 일" in mgr.statusBar().currentMessage()
         mgr.pending_continue.clear()
         mgr.auto_restart_box.setChecked(False)
         mgr.check_code_update()
+        _wait_code_check(qapp, mgr)
         assert not launched   # 꺼 두면 알리기만
         mgr.auto_restart_box.setChecked(True)
         mgr.check_code_update()
+        _wait_code_check(qapp, mgr)
         assert len(launched) == 1 and logs[-1] == "새 판으로 저절로 다시 켜기"
         args = launched[0]
         assert args[1].endswith("chrome_profiles.py") and "--restarted" in args
@@ -3603,6 +3706,7 @@ def test_restart_button_restarts_now_with_guards(tmp_path, monkeypatch, qapp):
         monkeypatch.setattr(mgr, "notify", lambda *a, **kw: None)
         monkeypatch.setattr(cp.code_update, "changed_since", lambda start: ["chrome_profiles.py"])
         mgr.check_code_update()
+        _wait_code_check(qapp, mgr)
         assert mgr.restart_button.text() == "🔄 새 판으로 다시 켜기"
     finally:
         mgr.pending_continue.clear()
@@ -3619,10 +3723,13 @@ def test_code_update_shows_new_version_note(tmp_path, monkeypatch, qapp):
         monkeypatch.setattr(mgr, "notify", lambda *a, **kw: notes.append(a))
         monkeypatch.setattr(cp.code_update, "changed_since", lambda start: [])
         mgr.check_code_update()
+        _wait_code_check(qapp, mgr)
         assert "새 판" not in mgr.windowTitle() and not notes
         monkeypatch.setattr(cp.code_update, "changed_since", lambda start: ["chrome_profiles.py"])
         mgr.check_code_update()
+        _wait_code_check(qapp, mgr)
         mgr.check_code_update()
+        _wait_code_check(qapp, mgr)
         assert "새 판 있음" in mgr.windowTitle() and len(notes) == 1
         mgr._writer_note = "설정 읽기만(저장 담당: OTHER)"
         mgr.refresh_title()

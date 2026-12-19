@@ -68,6 +68,7 @@ def test_edge_name_and_closed_title_and_pause_hour():
     """ISSUE-132: 엣지는 E(이름), 닫힌 계정도 작업 대화 제목, 멈춘 것은 시각만 작게 + 멈춘 대화 제목."""
     from side_bar import short_name, resume_hour
     assert short_name("Edge · 한멜") == "E(한멜)"
+    assert short_name("Edge · 애플 학생") == "E(애플)"
     assert short_name("Edge (lee@x.kr)") == "E(lee)" and short_name("Edge") == "Edge"
     assert short_name("168 (a@b)") == "168"
     assert resume_hour("⏸ 11:10까지 (2시간 3분)") == "11시" and resume_hour("11:40 풀림") == "11시반"

@@ -200,6 +200,20 @@ def mark_group(hwnd: int, name: str, number: int, command: str, icon_path: Path,
         return False
 
 
+def window_exe(hwnd: int) -> str:
+    """창을 가진 프로세스의 실행 파일 경로(못 읽으면 '')."""
+    try:
+        import win32api, win32con, win32process
+        pid = win32process.GetWindowThreadProcessId(int(hwnd))[1]
+        handle = win32api.OpenProcess(win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        try:
+            return win32process.GetModuleFileNameEx(handle, 0)
+        finally:
+            win32api.CloseHandle(handle)
+    except Exception:
+        return ""
+
+
 def mark_other(hwnd: int, icon_path: Path, name: str = OTHER_NAME,
                app_id: str = OTHER_APP_ID) -> bool:
     """기타 브라우저 창을 한 단추로 묶는다(다시 켜기 명령은 빈값, ID 를 마지막에)."""
@@ -208,9 +222,11 @@ def mark_other(hwnd: int, icon_path: Path, name: str = OTHER_NAME,
             return False
         from win32com.propsys import propsys, pscon
         store = propsys.SHGetPropertyStoreForWindow(int(hwnd), propsys.IID_IPropertyStore)
+        # 다시 켜기 명령을 빈 글로 넣으면 예외가 나 ID 까지 못 감 · 명령이 없으면 윈도우가 아이콘도 안 씀
+        # → 그 창 프로세스 실행 파일을 명령으로(12-19 9222 창이 '기' 단추로 안 묶인 까닭, ISSUE-148)
         values = ((pscon.PKEY_AppUserModel_RelaunchDisplayNameResource, name),
                   (pscon.PKEY_AppUserModel_RelaunchIconResource, f"{icon_path},0"),
-                  (pscon.PKEY_AppUserModel_RelaunchCommand, ""),
+                  (pscon.PKEY_AppUserModel_RelaunchCommand, f'"{window_exe(hwnd) or "chrome.exe"}"'),
                   (pscon.PKEY_AppUserModel_ID, app_id))
         for key, value in values:
             store.SetValue(key, propsys.PROPVARIANTType(value))

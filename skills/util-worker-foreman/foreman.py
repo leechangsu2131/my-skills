@@ -25,6 +25,7 @@
     python foreman.py pick <낱말 …> [--group 홈페이지]   해 본 계정 찾기 — 대화 기록 낱말 + 5시간 기준(ISSUE-044, handoff.py)
     python foreman.py track <그룹> <T번호> [--worker 이름] [--max 분]   끝났는지 — 가지 커밋·MR·TASKS·작업자 사용량
     python foreman.py finish <그룹> <MR번호> [--worker 이름] [--no-merge]   공통 시험 → 작업자에게 합치기만 → 배포 확인 → 기록
+    python foreman.py recruit <그룹> [<번호>] [--dry-run] [--now] [--steps login,project,group,connect]   미분류 계정 하나를 그룹으로 데려와 첫 설정(recruit.py, ISSUE-059)
 
 매니저와는 현황판 주소 파일(%LOCALAPPDATA%\\my-skills\\util-chrome-profiles\\dashboard.json)과 HTTP 로만 잇는다 —
 매니저 코드를 가져다 쓰지 않는다(공용 코드 안 만듦, CONTRIBUTING). 대화 글은 학생 정보가 섞일 수 있어 저장소가 아니라 data_dir 에만.
@@ -1099,7 +1100,8 @@ def report_time(path: Path | None) -> datetime | None:
 
 
 def check_report(text: str, since: datetime | None, knowhow_mtime: datetime | None, common_mtime: datetime | None,
-                 drafts: list[dict], unread: int = 0, prev_answers: list[str] | None = None) -> list[str]:
+                 drafts: list[dict], unread: int = 0, prev_answers: list[str] | None = None,
+                 recruits: list[dict] | None = None) -> list[str]:
     """보고에서 '작업반장이 할 수 있었던 일을 미룸'·'옮겼다고 했는데 안 옮김' 같은 것을 찾는다. ⚠ 줄 목록(없으면 통과)."""
     parts, out = report_parts(text), []
 
@@ -1135,6 +1137,16 @@ def check_report(text: str, since: datetime | None, knowhow_mtime: datetime | No
                 d["title"].startswith(name) or name in d["why"] for d in judged):
             out.append(f"⚠ [선생님 판단] `{name}` 에 맞는 drafts 칸(까닭 '선생님 판단: …')이 없음 — `questions` 에 안 나와 "
                        f"선생님·총괄이 못 봄. drafts 에 그 칸을 만들거나, 보고 줄을 `- <작업자>: …` 로.")
+    seen_recruits: set[tuple[str, str]] = set()
+    for rec in recruits or []:
+        steps = rec.get("steps") or {}
+        marks = [v[0] for v in steps.values() if isinstance(v, (list, tuple)) and v]
+        if any(m in ("👀", "✗") for m in marks):
+            num = str(rec.get("number") or "").strip()
+            grp = str(rec.get("group") or "").strip()
+            if num and (num, grp) not in seen_recruits and not re.search(rf"(?<!\d){re.escape(num)}(?!\d)", text):
+                seen_recruits.add((num, grp))
+                out.append(f"⚠ recruit {num}({grp}) 👀/✗ 남음 — 보고 '선생님 할 일'이나 '남은 일'에 적을 것")
     if prev_answers:
         out.append("ℹ 지난 보고 '상위 답' — 각각 했으면 '한 일'에, 못 했으면 '남은 일'에 적었나 확인:")
         out += [f"   {a.strip()[:110]}" for a in prev_answers]
@@ -1231,9 +1243,16 @@ def cmd_check(group: str, path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     answers = report_parts(prev[-1].read_text(encoding="utf-8")).get("상위 답", []) if prev else []
     drafts = parse_drafts(dp.read_text(encoding="utf-8")) if dp.is_file() else []
+    recruits: list[dict] = []
+    try:
+        import recruit as rc
+        recruits = [r for r in rc.read_recruits(since) if r.get("group") == group]
+    except Exception:  # noqa: BLE001 — 보조 정보라 실패해도 점검은 계속
+        recruits = []
     found = check_report(text, since, mt(knowhow_path(group)),
                          mt(Path(__file__).resolve().parent / "KNOWHOW.md"), drafts,
-                         len(unread_notes(notes.read_text(encoding="utf-8"))) if notes.is_file() else 0, answers)
+                         len(unread_notes(notes.read_text(encoding="utf-8"))) if notes.is_file() else 0, answers,
+                         recruits=recruits)
     found = check_sent_claims(text, sent_since(since)) + unmarked_sent(drafts) + found
     entries = sent_entries_since(since)
     state = None
@@ -1868,10 +1887,12 @@ def idle_section(state: dict, recent: dict[str, str] | None = None) -> list[str]
         if held:
             out.append(f"### {g.get('name', '')} — 5시간 안에 활동해 뺀 {len(held)}: "
                        + ", ".join(f"{label(c)}({short(recent[str(c.get('name'))], 60)})" for c in held))
-        if not free:
-            continue
         rows = (g.get("board") or {}).get("open") or []
         todo = [r for r in rows if _head(r.get("status", "")) == "대기" and not r.get("worker") and "👀" not in (r.get("text") or "")]
+        if not free:
+            if todo:
+                out.append(f"- 빈 계정 없음, 대기 {len(todo)} — 미분류 데려오기: python foreman.py recruit {g.get('name', '')} --dry-run")
+            continue
         side = [r for r in rows if _head(r.get("status", "")) == "검토" and not r.get("worker") and "👀" not in (r.get("text") or "")]
         together = [r for r in rows if "👀" in (r.get("text") or "") and not r.get("worker")]
         reviewers = [c for c in free if (card_role(c).get("role") or "") == "검토·합치기"]
@@ -1914,6 +1935,11 @@ def _handoff(name: str):
         import handoff
         getattr(handoff, "cmd_" + name)(args)
     return run
+
+
+def _recruit(args: list[str]) -> None:
+    import recruit
+    recruit.cmd_recruit(args)
 
 
 def cmd_idle(args: list[str]) -> None:
@@ -2014,7 +2040,8 @@ def main(argv: list[str]) -> None:
     commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send,
                 "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow, "note": cmd_note, "inbox": cmd_inbox,
                 "questions": cmd_questions, "judge": cmd_judge, "skills": cmd_skills, "wait": cmd_wait,
-                "idle": cmd_idle, "pick": _handoff("pick"), "track": _handoff("track"), "finish": _handoff("finish")}
+                "idle": cmd_idle, "pick": _handoff("pick"), "track": _handoff("track"), "finish": _handoff("finish"),
+                "recruit": _recruit}
     asked_help = bool(argv) and (argv[0] in ("--help", "-h", "help") or
                                  (argv[0] not in ("send", "drafts") and any(a in ("--help", "-h") for a in argv[1:])))
     if asked_help:   # 도움말은 성공(0) — 전엔 1 로 끝나 작업반장 기록에 실패로 찍혔고, 'chat --help' 는 '--help' 를 작업자 이름으로 읽음(12-15)

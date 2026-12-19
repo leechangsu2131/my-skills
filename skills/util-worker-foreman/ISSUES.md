@@ -6,6 +6,14 @@
 
 ## 🔵 진행 중
 
+### ISSUE-059: 작업반장이 미분류 계정을 그룹으로 데려오기 — 고르기·첫 설정·👀 남은 것 보고 (2026-12-19, 선생님 "작업반장 시켜서 미분류 크롬 프로필 하나 깃허브로 옮기고 …")
+- **상태**: 🟡 코드(대역 시험) — 실제 계정으로 첫 실행은 선생님과(👀)
+- **까닭**: `util-chrome-profiles/new_profile.py setup` 에 실제 로그인·프로젝트 지침·그룹 옮기기·커넥터 화면 열기는 이미 있었으나(ISSUE-124), 작업반장이 미분류 계정을 스스로 고르고 사람 입력이 쉴 때 돌리며 결과를 기록·보고하고 👀(선생님 손)를 빠뜨리지 않게 챙기는 길이 없었다.
+- **한 일**: ① `recruit.py` 신설(`school_numbers`·`unsorted_candidates`·`user_idle_seconds`·`wait_user_idle`·`parse_setup_output`·`recruit_log_path`·`read_recruits`·`cmd_recruit`). google.env 에서는 별칭만 읽고 `new_profile.account()` 는 쓰지 않으며, 이메일·비밀번호를 출력·기록하지 않는다. ② `--dry-run` 은 후보 상위 5개와 단계표만, 실제 실행은 `--now` 가 없으면 무입력 2분 대기 후 `new_profile.py setup` 을 돌려 `recruits.jsonl` 에 기록하고 ✅/👀/✗ 재시도 `--steps` 를 요약. ③ `foreman.py`: `recruit` 지연 명령 등록·docstring, `idle_section` 에 빈 계정 없음+대기 시 `--dry-run` 안내 줄, `check_report`/`cmd_check` 에 👀/✗ 누락 경고.
+- **시험**: `test_recruit.py` (별칭 파싱·후보 필터/정렬·setup 출력 파싱·dry-run·실제 👀/✗ 요약·무입력 대기/`--now`·보고 점검·`idle_section`·`read_recruits`·지침/후보 없음) 포함 `pytest -q` `133 passed`.
+- → 노하우: SKILL.md 미분류 계정 데려오기 절
+- **관련 파일**: `recruit.py`, `foreman.py`, `test_recruit.py`, `SKILL.md`, `ISSUES.md`, `../util-chrome-profiles/ISSUES.md`
+
 ### ISSUE-058: 완료 표시까지 선생님 몫 — 교사 확인이 꼭 필요한 일만 남기고 합친 사람이 '완료' (2026-12-18, 선생님 "지침 수정할 때 완료표시 하는것도 교사가 하게끔 되어 있는게 있네 교사확인이 필요한 경우에만 교사확인후 완료표시하게하고 아니면 해도 될텐데")
 - **상태**: 🟡 고침 — 실사용 확인
 - **원인**: ① `finish` 가 화면 파일을 바꾼 MR 은 늘 TASKS 「선생님(… 선생님 실기기 확인 ⏳)」 — 운영 주소가 main 과 같고 CI 가 성공해도. ② my-skills `docs/TASKS.md` 머리 "상태는 교사 PC 에서 합칠 때 고칩니다(작업자는 이 파일을 고치지 않음)"·ORCHESTRATION '작업자는 이 파일을 고치지 않는다' — WORKER_GUIDE '합친 뒤 작은 PR' 과도 어긋났고, 그 작은 PR 도 남의 검토가 필요했음. (HomePage 안내서는 원래 '목록 「완료」, 실제 확인이 남았으면 「선생님」'으로 맞음.)

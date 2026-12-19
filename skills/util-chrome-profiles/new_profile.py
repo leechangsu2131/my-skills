@@ -42,6 +42,7 @@ SKILL = "util-chrome-profiles"
 DELEGATE = HERE.parent / "util-ai-delegate" / "delegate.py"
 USER_DATA = Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "User Data"
 PHONE = ("전화번호", "휴대전화 번호 확인", "Verify your phone", "2단계 인증", "본인 확인")
+PHONE_ONLY = ("전화번호", "휴대전화 번호 확인", "Verify your phone", "본인 확인")
 WRONG_PW = ("잘못된 비밀번호", "Wrong password", "비밀번호가 잘못")
 SETUP_STEPS = ("login", "project", "group", "connect")
 GROUP_CONNECTORS = {
@@ -50,9 +51,17 @@ GROUP_CONNECTORS = {
     "깃허브": ["GitHub"],
     "옵시디언": ["GitLab"],
 }
+GROUP_ENV_KEYS = {
+    "깃허브": "GITHUB",
+    "홈페이지": "HOMEPAGE",
+    "투자": "INVEST",
+    "옵시디언": "OBSIDIAN",
+}
 CLAUDE_NEW_URL = "https://claude.ai/new"
 CLAUDE_PROJECTS_URL = "https://claude.ai/projects"
-CLAUDE_CONNECTORS_URL = "https://claude.ai/settings/connectors"
+CLAUDE_CONNECTORS_URL = "https://claude.ai/settings/plugins"
+CLAUDE_PLUGINS_YOURS_URL = "https://claude.ai/new#settings/plugins/yours"
+DP_WAIT_SECONDS = 120
 GROUP_CONFIRM_WAIT = 4.0
 
 
@@ -214,6 +223,20 @@ def aumid_for(folder: str) -> str:
 
 
 def _aumid(hwnd) -> str:
+    """창의 원래 앱 ID — 매니저가 작업표시줄 묶음으로 바꿔 둔 창(MySkills.Group.*)은 보관해 둔 원래 값(ISSUE-155)."""
+    try:
+        u, k = ctypes.windll.user32, ctypes.windll.kernel32
+        u.GetPropW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+        u.GetPropW.restype = ctypes.c_void_p
+        k.GlobalGetAtomNameW.argtypes = [ctypes.c_ushort, ctypes.c_wchar_p, ctypes.c_int]
+        k.GlobalGetAtomNameW.restype = ctypes.c_uint
+        atom = u.GetPropW(int(hwnd), "MySkills.OrigAppId")
+        if atom:
+            buf = ctypes.create_unicode_buffer(512)
+            if k.GlobalGetAtomNameW(int(atom), buf, len(buf)) and buf.value:
+                return buf.value
+    except Exception:
+        pass
     try:
         from win32com.propsys import propsys, pscon
         store = propsys.SHGetPropertyStoreForWindow(hwnd, propsys.IID_IPropertyStore)
@@ -719,14 +742,40 @@ def remove_starter(state: dict, seconds: int = 120) -> bool:
 
 # ---------------------------------------------------------------- 5. 새 계정 첫 설정 (setup, ISSUE-124)
 
-def _redact(text: str, email: str = "", password: str = "") -> str:
-    """출력·오류 메시지에 이메일·비밀번호가 절대 남지 않게 가린다."""
+def _redact(text: str, email: str = "", password: str = "",
+            extra: list[tuple[str, str]] | None = None) -> str:
+    """출력·오류 메시지에 이메일·비밀번호(그룹 계정 포함)가 절대 남지 않게 가린다."""
     out = str(text or "")
-    if password:
-        out = out.replace(password, "***")
-    if email:
-        out = re.sub(re.escape(email), "<계정>", out, flags=re.IGNORECASE)
+    pairs = [(email, password), *(extra or [])]
+    for em, pw in pairs:
+        if pw:
+            out = out.replace(pw, "***")
+        if em:
+            out = re.sub(re.escape(em), "<계정>", out, flags=re.IGNORECASE)
     return out
+
+
+def connector_env_key(connector: str) -> str:
+    """커넥터 이름을 .env 키 조각으로 바꾼다(대문자·영숫자만, 예: 'Google Drive' → 'GOOGLEDRIVE')."""
+    return re.sub(r"[^A-Za-z0-9]", "", connector or "").upper()
+
+
+def group_login(group: str, connector: str) -> tuple[str, str] | None:
+    """중앙 .env 에서 그룹별 커넥터 로그인 계정(이메일, 비밀번호)을 찾는다.
+    1순위 UTIL_CHROME_PROFILES__LOGIN_<그룹키>_<커넥터키>_EMAIL/_PASSWORD,
+    2순위 UTIL_CHROME_PROFILES__LOGIN_<그룹키>_EMAIL/_PASSWORD. 없으면 None."""
+    gkey = GROUP_ENV_KEYS.get(group)
+    if not gkey:
+        return None
+    ckey = connector_env_key(connector)
+    vals = skill_env.env_values(SKILL) or {}
+    bases = [f"LOGIN_{gkey}_{ckey}", f"LOGIN_{gkey}"] if ckey else [f"LOGIN_{gkey}"]
+    for base in bases:
+        email = (vals.get(f"{base}_EMAIL") or vals.get(f"UTIL_CHROME_PROFILES__{base}_EMAIL") or "").strip()
+        if email:
+            password = vals.get(f"{base}_PASSWORD") or vals.get(f"UTIL_CHROME_PROFILES__{base}_PASSWORD") or ""
+            return email, password
+    return None
 
 
 def group_connectors(group: str) -> list[str]:
@@ -948,6 +997,54 @@ def pick_google_account_ctrl(ctrls, email: str):
     return matches[0][1]
 
 
+def choose_google_account_action(ctrls, email: str):
+    """구글 계정 고르기 화면: 그룹/대상 계정이 목록에 있으면 ('pick', ctrl), 없으면 ('other', ctrl), 없으면 ('none', None)."""
+    pick = pick_google_account_ctrl(ctrls, email)
+    if pick is not None:
+        return "pick", pick
+    other = _named_any(ctrls, ("다른 계정 사용", "Use another account"),
+                       ("ButtonControl", "HyperlinkControl", "ListItemControl"))
+    if other is not None:
+        return "other", other
+    return "none", None
+
+
+def _handle_google_pwd(ctrls, password: str, once, wrong_pw_msg: str, missing_pw_msg: str) -> bool:
+    """구글 challenge/pwd 화면에서 비밀번호를 넣고 '다음'을 누른다(step_login·커넥터 로그인 공용)."""
+    if has_text(ctrls, WRONG_PW):
+        raise Stop(wrong_pw_msg)
+    box = next((c for c in ctrls if c.ControlTypeName == "EditControl"
+                and any(k in (c.Name or "") for k in ("비밀번호", "Password"))), None)
+    nxt = _named_any(ctrls, ("다음", "Next"))
+    if box and nxt and password and once("pw", 20):
+        set_value(box, password)
+        return press(nxt, "비밀번호 넣고 다음")
+    if not password:
+        raise Stop(missing_pw_msg)
+    return False
+
+
+# claude.ai 새 계정 첫 화면들에서 고를 것(차례대로 먼저): 팀 참여 대신 개인 계정 → 개인용 → 무료 → 건너뛰기(ISSUE-155)
+ONBOARD_CHOICES = ("개인 계정으로 계속하기", "Continue with a personal account", "Continue with personal account",
+                   "개인용", "Personal", "For myself",
+                   "Claude 무료로 사용하기", "Use Claude for free", "Stay on Free",   # 요금제 화면은 늘 무료(구매 단추는 안 누름)
+                   "건너뛰기", "Skip", "나중에 설정", "나중에", "Maybe later", "Set up later")   # 데스크톱 앱 받기·직무 고르기 등
+NAME_BOX = ("이름이 무엇인가요", "What should we call you", "What's your name")   # 이름 칸 — 매니저 이름과 같게 번호를 넣음
+TERMS_PAGE = ("계정을 만들어 볼까요", "만 19세 이상", "Let's create your account", "18 years of age")
+
+
+def fedcm_account_button(ctrls, email: str):
+    """'Google로 계속하기' 뒤 Chrome 이 페이지 밖에 띄우는 구글 계정 창(FedCM) — 그 계정 단추(ISSUE-155).
+    모양 둘: 'google.com(으)로 claude.ai 계속하기' 목록의 '<이름> <이메일>' 단추, 한 줄 '<이름> 계정으로 계속, <이메일>' 단추."""
+    if not email or not has_text(ctrls, ("google.com(으)로", "google.com의 계정으로", "with google.com", "google.com account")):
+        return None
+    want = email.lower()
+    for c in ctrls:
+        if c.ControlTypeName == "ButtonControl" and want in (c.Name or "").lower():
+            return c
+    return None
+
+
 def step_login(num: str, folder: str, email: str, password: str, seconds: int = 180) -> tuple[str, str]:
     """해당 프로필 창에서 claude.ai 로그인. 이미 로그인됐으면 ⏭."""
     snap = _goto_url(folder, CLAUDE_NEW_URL)
@@ -993,45 +1090,53 @@ def step_login(num: str, folder: str, email: str, password: str, seconds: int = 
             if is_claude_logged_in(ctrls, urls):
                 return ("✔", "claude.ai 로그인 완료") if acted_login else ("⏭", "이미 claude.ai 로그인됨")
             if "accounts.google.com" in page and "challenge/pwd" in page:
-                if has_text(ctrls, WRONG_PW):
-                    raise Stop("비밀번호가 틀렸다고 나옴 — 계정 잠김 막으려 멈춤(google.env 확인)")
-                box = next((c for c in ctrls if c.ControlTypeName == "EditControl"
-                            and any(k in (c.Name or "") for k in ("비밀번호", "Password"))), None)
-                nxt = _named_any(ctrls, ("다음", "Next"))
-                if box and nxt and password and once("pw", 20):
-                    set_value(box, password)
-                    acted = press(nxt, "비밀번호 넣고 다음")
+                if _handle_google_pwd(ctrls, password, once,
+                                      "비밀번호가 틀렸다고 나옴 — 계정 잠김 막으려 멈춤(google.env 확인)",
+                                      "google.env 에 비밀번호가 없음"):
+                    acted = True
                     acted_login = True
-                elif not password:
-                    raise Stop("google.env 에 비밀번호가 없음")
             elif "accounts.google.com" in page:
                 consent = _named_any(ctrls, ("계속", "Continue", "허용", "Allow", "확인", "Confirm"))
-                pick = pick_google_account_ctrl(ctrls, email)
+                pick_action, pick_ctrl = choose_google_account_action(ctrls, email)
                 box = next((c for c in ctrls if c.ControlTypeName == "EditControl"
                             and any(k in (c.Name or "") for k in ("이메일", "Email"))), None)
                 nxt = _named_any(ctrls, ("다음", "Next"))
-                other = _named_any(ctrls, ("다른 계정 사용", "Use another account"), ("ButtonControl", "HyperlinkControl", "ListItemControl"))
                 if consent and once("consent"):
                     acted = press(consent, "구글 동의 계속")
                     acted_login = True
-                elif pick and once("pick"):
-                    acted = press(pick, "구글 계정 고르기([data-identifier])")
+                elif pick_action == "pick" and once("pick"):
+                    acted = press(pick_ctrl, "구글 계정 고르기([data-identifier])")
                     acted_login = True
                 elif box and nxt and once("email", 20):
                     set_value(box, email)
                     acted = press(nxt, "이메일 넣고 다음")
                     acted_login = True
-                elif other and once("other"):
-                    acted = press(other, "다른 계정 사용")
+                elif pick_action == "other" and once("other"):
+                    acted = press(pick_ctrl, "다른 계정 사용")
                     acted_login = True
             else:
+                if "onboarding" in page and has_text(ctrls, TERMS_PAGE):
+                    raise Stop("👀 Claude 새 계정 약관·나이 확인 화면 — 선생님이 체크하고 [계정 만들기] 뒤 다시(ISSUE-155)")
+                fedcm = fedcm_account_button(ctrls, email)
+                if fedcm and once("fedcm", 6):
+                    acted = press(fedcm, "Chrome 구글 계정 창에서 계정 고르기(FedCM)")
+                    acted_login = True
+                    break
                 gbtn = _contains_any(ctrls, ("google 계정으로 계속", "google로 계속", "continue with google"))
-                if gbtn and once("gbtn"):
+                if gbtn and once("gbtn", 20):
                     acted = press(gbtn, "Google 로 계속")
                     acted_login = True
+                elif "onboarding" in page and once("name", 10) and (name_box := next(
+                        (c for c in ctrls if c.ControlTypeName == "EditControl"
+                         and any(k in (c.Name or "") for k in NAME_BOX) and not _field_value(c).strip()), None)):
+                    set_value(name_box, num)
+                    print(f"  이름 칸에 '{num}' 넣음", flush=True)
+                    acted = True
                 elif (acted_login or "onboarding" in page) and once("onboard", 6):
-                    cbtn = _named_any(ctrls, ("동의하고 계속", "Agree & Continue", "시작하기", "Get started",
-                                              "계속", "Continue", "이해했습니다", "확인"))
+                    # 같은 학교 도메인 팀 참여 권유('팀에 참여하기')는 남의 팀 — 늘 개인 계정·개인용·무료로(ISSUE-155)
+                    cbtn = _named_any(ctrls, ONBOARD_CHOICES) or _named_any(
+                        ctrls, ("동의하고 계속", "Agree & Continue", "시작하기", "Get started",
+                                "계속", "Continue", "이해했습니다", "확인"))
                     if cbtn:
                         acted = press(cbtn, "claude.ai 동의·계속")
             if acted:
@@ -1040,9 +1145,71 @@ def step_login(num: str, folder: str, email: str, password: str, seconds: int = 
     raise Stop(f"{seconds}초 안에 claude.ai 로그인이 안 끝남")
 
 
+def _href(c) -> str:
+    """컨트롤의 링크 주소(가짜 시험 객체 href/Value 도 읽음)."""
+    val = getattr(c, "href", None) or getattr(c, "Value", None)
+    if val:
+        return str(val)
+    try:
+        return _url(c)
+    except Exception:
+        return ""
+
+
+def find_project_link(ctrls, project_name: str):
+    """목록·왼쪽 '고정됨' 에서 같은 이름 프로젝트 HyperlinkControl 을 찾는다(정확 일치 우선, ISSUE-155)."""
+    want = _squash(project_name)
+    if not want:
+        return None
+    exact_url, first_line_url, pinned_exact = [], [], []
+    in_pinned = False
+    pinned_headers = {"고정됨", "pinned"}
+    end_headers = {"최근", "recents", "채팅", "chats", "프로젝트", "projects"}
+    for c in ctrls:
+        ctype = c.ControlTypeName
+        raw = (c.Name or "").strip()
+        sq = _squash(raw)
+        if ctype in ("TextControl", "GroupControl", "HeaderControl", "ButtonControl"):
+            if sq in pinned_headers:
+                in_pinned = True
+                continue
+            if in_pinned and sq in end_headers:
+                in_pinned = False
+        if ctype != "HyperlinkControl":
+            continue
+        val = _href(c)
+        if "/project/" in val:
+            if sq == want:
+                exact_url.append(c)
+            elif raw and _squash(raw.splitlines()[0]) == want:
+                first_line_url.append(c)
+        elif in_pinned and sq == want:
+            pinned_exact.append(c)
+    if exact_url:
+        return exact_url[0]
+    if first_line_url:
+        return first_line_url[0]
+    if pinned_exact:
+        return pinned_exact[0]
+    return None
+
+
+def choose_project_action(ctrls, project_name: str) -> tuple[str, str]:
+    """목록·고정됨에 같은 이름 프로젝트가 있으면 ('open', href), 없으면 ('create', '')."""
+    link = find_project_link(ctrls, project_name)
+    if link is None:
+        return "create", ""
+    href = _href(link)
+    if href and not href.startswith("http"):
+        href = "https://claude.ai" + href
+    return "open", href
+
+
 def _dismiss_upgrade_popup(ctrls) -> bool:
-    """업그레이드 권유 등 방해 팝업을 닫는다('프로젝트 지침 설정'·'만들기' 창은 건드리지 않음)."""
-    if named(ctrls, "프로젝트 지침 설정", "EditControl") or _named_any(ctrls, ("프로젝트 만들기", "Create project")):
+    """업그레이드 권유 등 방해 팝업을 닫는다('프로젝트 지침 설정'·'프로젝트 생성' 창은 건드리지 않음)."""
+    if (named(ctrls, "프로젝트 지침 설정", "EditControl")
+            or _named_any(ctrls, ("프로젝트 생성", "Create project", "Create a project"), ("WindowControl",))
+            or _named_any(ctrls, ("프로젝트 만들기", "Create project"))):
         return False
     if has_text(ctrls, ("업그레이드", "Upgrade")):
         btn = _named_any(ctrls, ("닫기", "나중에", "Close", "Not now"))
@@ -1052,10 +1219,9 @@ def _dismiss_upgrade_popup(ctrls) -> bool:
 
 
 def project_open_or_create(folder: str, project_name: str, seconds: int = 30) -> str:
-    """claude.ai/projects 에서 project_name 을 열어 'opened', 없으면 만들어 'created'."""
+    """claude.ai/projects 에서 project_name 을 열어 'opened', 없으면 만들어 'created'(12-19 화면 기록 반영)."""
     import uiautomation as auto
     snap = _goto_url(folder, CLAUDE_PROJECTS_URL, seconds=seconds)
-    want = _squash(project_name)
     end = time.time() + seconds
     creating = False
     while time.time() < end:
@@ -1067,26 +1233,27 @@ def project_open_or_create(folder: str, project_name: str, seconds: int = 30) ->
         for w, ctrls, urls in snap:
             if has_text(ctrls, PHONE):
                 raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
-            if any("claude.ai/project/" in u for u in urls) and _named_any(ctrls, ("지침 편집", "Edit instructions")):
+            # 만든 직후에는 Window:프로젝트 지침 설정 창이 곧바로 뜬다(12-19 기록 3)
+            if any("claude.ai/project/" in u for u in urls) and (
+                _named_any(ctrls, ("지침 편집", "Edit instructions"))
+                or _named_any(ctrls, ("프로젝트 지침 설정", "Set project instructions"), ("EditControl",))
+            ):
                 return "created" if creating else "opened"
             if _dismiss_upgrade_popup(ctrls):
                 time.sleep(0.5)
                 break
             if not creating:
-                found_url = ""
-                for c in ctrls:
-                    if c.ControlTypeName != "HyperlinkControl":
+                action, found_url = choose_project_action(ctrls, project_name)
+                if action == "open":
+                    if found_url:
+                        _goto_url(folder, found_url, seconds=15)
                         continue
-                    val = _url(c)
-                    if "/project/" in val and want and want in _squash(c.Name or ""):
-                        found_url = val
+                    link = find_project_link(ctrls, project_name)
+                    if link:
+                        press(link, f"프로젝트 열기: {project_name}")
+                        time.sleep(1.0)
                         break
-                if found_url:
-                    if not found_url.startswith("http"):
-                        found_url = "https://claude.ai" + found_url
-                    _goto_url(folder, found_url, seconds=15)
-                    continue
-                new_btn = _named_any(ctrls, ("새 프로젝트", "+ 새 프로젝트", "New project", "Create project"),
+                new_btn = _named_any(ctrls, ("새 프로젝트", "+ 새 프로젝트", "프로젝트 생성", "New project", "Create project"),
                                      ("ButtonControl", "HyperlinkControl"))
                 if new_btn:
                     press(new_btn, "새 프로젝트")
@@ -1094,9 +1261,16 @@ def project_open_or_create(folder: str, project_name: str, seconds: int = 30) ->
                     time.sleep(0.8)
                     break
             else:
-                submit = _named_any(ctrls, ("프로젝트 만들기", "Create project", "만들기", "Create"))
-                box = next((c for c in ctrls if c.ControlTypeName == "EditControl"
-                            and (c.Name or "").strip() not in ("주소창 및 검색창", "Address and search bar")), None)
+                # 12-19 기록 2: Window:프로젝트 생성 — Edit:무엇을 작업 중이신가요?(이름), Button:추가
+                create_win = _named_any(ctrls, ("프로젝트 생성", "Create project", "Create a project"), ("WindowControl",))
+                scope = [c for c, _ in auto.WalkControl(create_win, maxDepth=15)] if create_win else ctrls
+                box = _named_any(scope, ("무엇을 작업 중이신가요?", "What are you working on?"), ("EditControl",))
+                if not box:
+                    box = next((c for c in scope if c.ControlTypeName == "EditControl"
+                                and (c.Name or "").strip() not in ("주소창 및 검색창", "Address and search bar")
+                                and not any(k in (c.Name or "").lower() for k in ("목표", "goal", "objective", "검색", "search"))),
+                               None)
+                submit = _named_any(scope, ("추가", "Add", "프로젝트 만들기", "Create project", "만들기", "Create"))
                 if box and submit:
                     if not _field_value(box).strip():
                         _bring_front(w.NativeWindowHandle)
@@ -1113,7 +1287,7 @@ def project_open_or_create(folder: str, project_name: str, seconds: int = 30) ->
                                     pass
                         time.sleep(0.4)
                     if submit.IsEnabled:
-                        press(submit, "프로젝트 만들기")
+                        press(submit, "프로젝트 생성 → 추가")
                         time.sleep(1.2)
                         break
         time.sleep(0.8)
@@ -1311,18 +1485,55 @@ _CONNECTOR_ALIASES = {
 }
 
 
+def _connector_add_btn_names(connector: str) -> set[str]:
+    aliases = _CONNECTOR_ALIASES.get(connector, (connector.lower(),))
+    out: set[str] = set()
+    for a in aliases:
+        out.add(f"{a} 추가")
+        out.add(f"add {a}")
+    return out
+
+
+def _find_connector_add_btn(ctrls, connector: str):
+    want = _connector_add_btn_names(connector)
+    for c in ctrls:
+        if c.ControlTypeName == "ButtonControl" and (c.Name or "").strip().lower() in want:
+            return c
+    return None
+
+
+def _is_plugins_screen(ctrls, urls: list[str] | None = None) -> bool:
+    page = " ".join(urls or []).lower()
+    if "settings/plugins" in page or "plugins/id/" in page:
+        return True
+    if _named_any(ctrls, ("내 플러그인 필터링",), ("EditControl",)):
+        return True
+    if _named_any(ctrls, ("플러그인 더 찾아서 추가하기",), ("HyperlinkControl", "ButtonControl")):
+        return True
+    if any(c.ControlTypeName == "ButtonControl" and "인증됨" in (c.Name or "") for c in ctrls):
+        return True
+    return False
+
+
 def connectors_missing(ctrls, needed: list[str]) -> list[str]:
-    """커넥터 화면 컨트롤에서 이미 연결된 것이 확인되지 않은 항목 목록."""
-    connected_words = ("연결됨", "connected", "연결 해제", "disconnect", "구성", "configure")
+    """플러그인/커넥터 화면 컨트롤에서 이미 연결된 것이 확인되지 않은 항목 목록(12-19 기록 반영).
+    - '<커넥터> 추가' 단추가 있으면 연결 안 됨('GitHub 추가 옵션'과 정확 일치로 구분).
+    - '“인증됨”'/'추가 옵션'/'연결됨'/'연결 해제'/'구성'이 있거나, 플러그인 화면 목록에 있고 추가 단추가 없으면 연결됨."""
+    connected_words = ("연결됨", "connected", "연결 해제", "disconnect", "구성", "configure",
+                       "인증됨", "authenticated", "추가 옵션")
     not_connected_words = ("연결 안 됨", "not connected", "disconnected")
     known_aliases = {
         *(a for aliases in _CONNECTOR_ALIASES.values() for a in aliases),
         *(c.lower() for cs in GROUP_CONNECTORS.values() for c in cs),
         *(c.lower() for c in needed),
     }
+    in_plugins = _is_plugins_screen(ctrls)
     missing: list[str] = []
     names = [(c.ControlTypeName, (c.Name or "").strip()) for c in ctrls]
     for conn in needed:
+        if _find_connector_add_btn(ctrls, conn) is not None:
+            missing.append(conn)
+            continue
         aliases = _CONNECTOR_ALIASES.get(conn, (conn.lower(),))
         other_aliases = [a for a in known_aliases if a not in aliases]
         is_connected = False
@@ -1338,9 +1549,12 @@ def connectors_missing(ctrls, needed: list[str]) -> list[str]:
             window = " ".join(n.lower() for _, n in chunk)
             has_not = any(w in window for w in not_connected_words)
             has_yes = any(w in window for w in connected_words)
-            has_connect_btn = any(ct == "ButtonControl" and n.lower() in ("연결", "connect")
-                                  for ct, n in chunk)
-            if has_yes and not has_not and not has_connect_btn:
+            has_connect_btn = any(
+                ct == "ButtonControl" and (n.lower() in ("연결", "connect")
+                                           or n.lower() in _connector_add_btn_names(conn))
+                for ct, n in chunk
+            )
+            if (has_yes or in_plugins) and not has_not and not has_connect_btn:
                 is_connected = True
                 break
         if not is_connected:
@@ -1348,20 +1562,257 @@ def connectors_missing(ctrls, needed: list[str]) -> list[str]:
     return missing
 
 
+def _open_plugins_page(folder: str, num: str, seconds: int = 20) -> list[tuple]:
+    """설정 플러그인 화면을 연다: 주소 두 곳을 먼저 시도하고, 안 뜨면 프로필 단추 → 설정 → 플러그인."""
+    for url in (CLAUDE_CONNECTORS_URL, CLAUDE_PLUGINS_YOURS_URL):
+        snap = _goto_url(folder, url, seconds=min(seconds, 12))
+        wait_end = time.time() + 3.0
+        while time.time() < wait_end:
+            for _, ctrls, urls in snap:
+                if _is_plugins_screen(ctrls, urls):
+                    return snap
+            time.sleep(0.6)
+            try:
+                snap = snapshot(folder)
+            except Exception:
+                break
+    # 주소로 바로 안 열렸으면 프로필 단추 → 설정 → 왼쪽 '플러그인' (12-19 기록 5~6)
+    done_once: dict[str, float] = {}
+
+    def once(key: str, gap: float = 6.0) -> bool:
+        if time.time() - done_once.get(key, 0) < gap:
+            return False
+        done_once[key] = time.time()
+        return True
+
+    end = time.time() + seconds
+    snap = snapshot(folder)
+    while time.time() < end:
+        for _, ctrls, urls in snap:
+            if _is_plugins_screen(ctrls, urls):
+                return snap
+            plugin_nav = _named_any(ctrls, ("플러그인", "Plugins"),
+                                    ("ButtonControl", "HyperlinkControl", "ListItemControl", "TabItemControl"))
+            if plugin_nav and once("plugin_nav"):
+                press(plugin_nav, "설정 → 플러그인")
+                break
+            settings_btn = _named_any(ctrls, ("설정", "Settings"),
+                                      ("ButtonControl", "MenuItemControl", "HyperlinkControl"))
+            if settings_btn and once("settings"):
+                press(settings_btn, "프로필 메뉴 → 설정")
+                break
+            profile_btn = next(
+                (c for c in ctrls if c.ControlTypeName == "ButtonControl"
+                 and (" · " in (c.Name or "") or (c.Name or "").strip().startswith(f"{num} ·"))),
+                None,
+            )
+            if profile_btn and once("profile"):
+                press(profile_btn, "프로필 단추")
+                break
+        time.sleep(0.8)
+        try:
+            snap = snapshot(folder)
+        except Exception:
+            pass
+    return snap
+
+
+def _is_dp_challenge(ctrls, urls: list[str]) -> bool:
+    page = " ".join(urls).lower()
+    if "challenge/dp" in page:
+        return True
+    return has_text(ctrls, ("이 기기에서 다시 요청하지 않음", "don't ask again on this device"))
+
+
+def _check_dont_ask_again(ctrls) -> bool:
+    """2단계 승인 화면의 '이 기기에서 다시 요청하지 않음' 체크박스가 꺼져 있으면 켠다."""
+    import uiautomation as auto
+    cb = _contains_any(ctrls, ("이 기기에서 다시 요청하지 않음", "don't ask again on this device"),
+                       ("CheckBoxControl",))
+    if not cb:
+        return False
+    try:
+        tp = cb.GetPattern(auto.PatternId.TogglePattern)
+        if tp:
+            if tp.ToggleState == 0:
+                tp.Toggle()
+                print("  체크했음: 이 기기에서 다시 요청하지 않음", flush=True)
+                return True
+            return False
+    except Exception:
+        pass
+    try:
+        cb.Click(simulateMove=False, waitTime=0.2)
+        print("  체크했음: 이 기기에서 다시 요청하지 않음", flush=True)
+        return True
+    except Exception:
+        return False
+
+
+def _is_connector_connected_here(ctrls, urls: list[str], connector: str) -> bool:
+    """플러그인 상세(plugins/id/...) 또는 목록 화면에서 해당 커넥터가 연결됨인지 확인한다."""
+    if _find_connector_add_btn(ctrls, connector) is not None:
+        return False
+    page = " ".join(urls).lower()
+    if "plugins/id/" in page and (
+        has_text(ctrls, ("인증됨", "추가 옵션", "authenticated"))
+    ):
+        return True
+    return not connectors_missing(ctrls, [connector])
+
+
+def oauth_login_flow(folder: str, connector: str, group_email: str, group_pw: str, seconds: int = 180) -> None:
+    """커넥터 OAuth 로그인 흐름(GitHub 기준, 다른 서비스도 같은 틀):
+    github.com/login → Continue with Google → 구글 계정 고르기(없으면 다른 계정 사용) →
+    이메일·다음 → 비밀번호·다음 → challenge/dp(2단계 승인, 최대 120초) → Authorize → 플러그인 화면 복귀 확인."""
+    done_once: dict[str, float] = {}
+
+    def once(key: str, gap: float = 8.0) -> bool:
+        if time.time() - done_once.get(key, 0) < gap:
+            return False
+        done_once[key] = time.time()
+        return True
+
+    dp_started: float | None = None
+    dp_printed = False
+    end = time.time() + seconds
+    while True:
+        now = time.time()
+        if dp_started is not None:
+            if now - dp_started >= DP_WAIT_SECONDS:
+                raise Stop("👀 구글 2단계 승인을 기다리다 시간 넘음 — 폰 승인 뒤 --steps connect 로 다시")
+        elif now >= end:
+            break
+        try:
+            snap = snapshot(folder)
+        except Exception:
+            time.sleep(1.0)
+            continue
+        acted = False
+        for _, ctrls, urls in snap:
+            page = " ".join(urls).lower()
+            # 1) 2단계 인증(폰 승인) — PHONE 보다 먼저 체크해야 challenge/dp 에서 바로 멈추지 않음
+            if "accounts.google.com" in page and _is_dp_challenge(ctrls, urls):
+                if has_text(ctrls, PHONE_ONLY):
+                    raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
+                _check_dont_ask_again(ctrls)
+                if not dp_printed:
+                    print("👀 폰에서 구글 2단계 승인", flush=True)
+                    dp_printed = True
+                    dp_started = time.time()
+                break
+            if has_text(ctrls, PHONE_ONLY):
+                raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
+            # 2) 리디렉션 중(SetSID)
+            if "accounts/setsid" in page:
+                break
+            # 3) 돌아옴 — 플러그인 상세/목록에서 연결됨 확인(기록 9)
+            if "claude.ai" in page and ("plugins/id/" in page or "settings/plugins" in page):
+                if _is_connector_connected_here(ctrls, urls, connector):
+                    return
+            # 4) GitHub 로그인 / 승인 화면(기록 7)
+            if "github.com" in page:
+                if "login" in page:
+                    gbtn = _contains_any(ctrls, ("continue with google", "google로 계속", "google 계정으로 계속"))
+                    if gbtn and once("gh_google", 15):
+                        acted = press(gbtn, "GitHub → Continue with Google")
+                        break
+                auth_btn = next(
+                    (c for c in ctrls if c.ControlTypeName == "ButtonControl"
+                     and ((c.Name or "").strip().lower() == "승인"
+                          or (c.Name or "").strip().lower().startswith("authorize"))),
+                    None,
+                )
+                if auth_btn and once("gh_auth", 10):
+                    acted = press(auth_btn, f"{connector} 승인(Authorize)")
+                    break
+            # 5) 구글 로그인·계정 고르기·동의(기록 8)
+            if "accounts.google.com" in page:
+                if "challenge/pwd" in page:
+                    if _handle_google_pwd(
+                        ctrls, group_pw, once,
+                        "비밀번호가 틀렸다고 나옴 — 계정 잠김 막으려 멈춤(.env 그룹 계정 확인)",
+                        ".env 에 그룹 계정 비밀번호가 없음",
+                    ):
+                        acted = True
+                    break
+                consent = _named_any(ctrls, ("계속", "Continue", "허용", "Allow", "확인", "Confirm"))
+                pick_action, pick_ctrl = choose_google_account_action(ctrls, group_email)
+                box = next((c for c in ctrls if c.ControlTypeName == "EditControl"
+                            and any(k in (c.Name or "") for k in ("이메일", "Email"))), None)
+                nxt = _named_any(ctrls, ("다음", "Next"))
+                if consent and once("consent"):
+                    acted = press(consent, "구글 동의 계속")
+                elif pick_action == "pick" and once("pick"):
+                    acted = press(pick_ctrl, "구글 계정 고르기(그룹 계정)")
+                elif box and nxt and once("email", 20):
+                    set_value(box, group_email)
+                    acted = press(nxt, "그룹 이메일 넣고 다음")
+                elif pick_action == "other" and once("other"):
+                    acted = press(pick_ctrl, "다른 계정 사용")
+                if acted:
+                    break
+            # 6) 혹시 Chrome 자체 계정 창(FedCM)이 뜨면 그룹 계정으로 고름
+            if "claude.ai" in page:
+                fedcm = fedcm_account_button(ctrls, group_email)
+                if fedcm and once("fedcm", 6):
+                    acted = press(fedcm, "Chrome 구글 계정 창에서 그룹 계정 고르기(FedCM)")
+                    break
+        time.sleep(1.5 if acted else 1.2)
+    raise Stop(f"{connector} 연결이 {seconds}초 안에 안 끝남 — --steps connect 로 다시")
+
+
 def step_connect(num: str, folder: str, group: str, seconds: int = 20) -> tuple[str, str]:
-    """그 그룹의 커넥터 설정 화면을 열어 두고 👀 안내(이미 모두 연결됐으면 ⏭)."""
+    """설정 플러그인 화면에서 커넥터 연결 확인; .env 그룹 계정이 있으면 자동 로그인, 없으면 👀 안내."""
     needed = group_connectors(group)
     if not needed:
         return "⏭", "이 그룹에 연결할 커넥터 없음"
-    snap = _goto_url(folder, CLAUDE_CONNECTORS_URL, seconds=seconds)
+    snap = _open_plugins_page(folder, num, seconds=seconds)
     for _, ctrls, _ in snap:
-        if has_text(ctrls, PHONE):
+        if has_text(ctrls, PHONE_ONLY):
             raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
     all_ctrls = [c for _, ctrls, _ in snap for c in ctrls]
     missing = connectors_missing(all_ctrls, needed)
     if not missing:
         return "⏭", "이미 모든 커넥터 연결됨"
-    return "👀", f"{'·'.join(missing)} 를 이 계정으로 연결해 주세요"
+    connected: list[str] = []
+    manual_missing: list[str] = []
+    for conn in missing:
+        creds = group_login(group, conn)
+        if not creds:
+            manual_missing.append(conn)
+            continue
+        group_email, group_pw = creds
+        add_btn = _find_connector_add_btn(all_ctrls, conn)
+        if not add_btn:
+            snap = _open_plugins_page(folder, num, seconds=seconds)
+            all_ctrls = [c for _, ctrls, _ in snap for c in ctrls]
+            add_btn = _find_connector_add_btn(all_ctrls, conn)
+        if not add_btn:
+            if not connectors_missing(all_ctrls, [conn]):
+                connected.append(conn)
+                continue
+            manual_missing.append(conn)
+            continue
+        press(add_btn, f"{conn} 추가")
+        time.sleep(1.5)
+        try:
+            oauth_login_flow(folder, conn, group_email, group_pw)
+        except Stop as exc:
+            raise Stop(_redact(str(exc), group_email, group_pw))
+        # 연결 결과를 상세/목록에서 다시 확인(기록 9)
+        snap = snapshot(folder)
+        if not any(_is_connector_connected_here(ctrls, urls, conn) for _, ctrls, urls in snap):
+            snap = _open_plugins_page(folder, num, seconds=seconds)
+            if connectors_missing([c for _, ctrls, _ in snap for c in ctrls], [conn]):
+                raise Stop(f"{conn} 연결 결과가 확인되지 않음 — --steps connect 로 다시")
+        connected.append(conn)
+        all_ctrls = [c for _, ctrls, _ in snap for c in ctrls]
+    if manual_missing:
+        gkey = GROUP_ENV_KEYS.get(group, "<그룹키>")
+        return ("👀", f"{'·'.join(manual_missing)} 를 그룹 계정으로 연결해 주세요 — "
+                      f".env UTIL_CHROME_PROFILES__LOGIN_{gkey}_EMAIL/PASSWORD 를 넣으면 자동")
+    return "✔", f"{'·'.join(connected)} 연결 확인"
 
 
 def format_dry_run_table(numbers: list[str], group: str, steps: list[str], cfg: dict | None = None) -> str:
@@ -1370,6 +1821,7 @@ def format_dry_run_table(numbers: list[str], group: str, steps: list[str], cfg: 
     connectors = group_connectors(group)
     show_steps = [s for s in steps if not (s == "connect" and not connectors)]
     proj_desc = f"{project_name or group} 지침" + (" (비어 있음)" if not instructions else "")
+    conn_labels = [f"{c}({'자동' if group_login(group, c) else '👀'})" for c in connectors]
     col_labels = {
         "login": "로그인(login)",
         "project": "프로젝트(project)",
@@ -1380,10 +1832,10 @@ def format_dry_run_table(numbers: list[str], group: str, steps: list[str], cfg: 
         "login": "claude.ai 로그인",
         "project": proj_desc,
         "group": group,
-        "connect": ", ".join(connectors),
+        "connect": ", ".join(conn_labels),
     }
     lines = [f"[미리 보기 --dry-run] 그룹: {group} | 단계: {', '.join(show_steps)}"
-             + (f" | 커넥터: {', '.join(connectors)}" if connectors else "")]
+             + (f" | 커넥터: {', '.join(conn_labels)}" if conn_labels else "")]
     header = " | ".join(["번호", *(col_labels[s] for s in show_steps)])
     lines.append(header)
     lines.append("-" * len(header))
@@ -1419,6 +1871,9 @@ def setup_one(num: str, group: str, steps: list[str], cfg: dict | None = None,
     print(f"[{num}] 시작 (그룹: {group})", flush=True)
     row: dict[str, tuple[str, str]] = {}
     email, password = "", ""
+    extra_secrets: list[tuple[str, str]] = [
+        creds for c in group_connectors(group) if (creds := group_login(group, c))
+    ]
     try:
         email, password = account(num)
         folder = folder_for(email)
@@ -1435,15 +1890,18 @@ def setup_one(num: str, group: str, steps: list[str], cfg: dict | None = None,
                 res = step_connect(num, folder, group)
             else:
                 res = ("✗", f"알 수 없는 단계: {s}")
-            row[s] = (_redact(res[0], email, password), _redact(res[1], email, password))
+            row[s] = (
+                _redact(res[0], email, password, extra_secrets),
+                _redact(res[1], email, password, extra_secrets),
+            )
             print(f"[{num}] {s}: {row[s][0]} {row[s][1]}", flush=True)
     except Stop as exc:
-        reason = _redact(str(exc), email, password)
+        reason = _redact(str(exc), email, password, extra_secrets)
         failed_step = next((s for s in steps if s not in row), steps[0])
         row[failed_step] = ("✗", reason)
         print(f"[{num}] 멈춤({failed_step}): {reason}", flush=True)
     except Exception as exc:
-        reason = _redact(f"{type(exc).__name__}: {exc}", email, password)
+        reason = _redact(f"{type(exc).__name__}: {exc}", email, password, extra_secrets)
         failed_step = next((s for s in steps if s not in row), steps[0])
         row[failed_step] = ("✗", reason)
         print(f"[{num}] 오류({failed_step}): {reason}", flush=True)

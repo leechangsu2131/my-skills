@@ -21,6 +21,14 @@ def test_four_verdicts_and_since_filter(tmp_path: Path):
             "[2026-12-18 10:00:00] ② 계속 일괄 진행",
             "  실패 165 (262a165@sc.gyo6.net) — 누를 단추 없음(입력 안 함)",
             "",
+            "[2026-12-20 10:00:00] ② 계속 일괄 진행",
+            "  성공 계정A — '다음' 보냄 · 답 시작 확인 (ISSUE-156)",
+            "",
+            "[2026-12-20 10:02:00] 권한 요청 — 문구 못 읽음 (ISSUE-157)",
+            "  165 — Claude wants to access GitHub | 단추: 허용",
+            "",
+            "[2026-12-20 10:03:00] 권한 요청 자동 허용 — 165 gitlab · Get file contents → 항상 허용",
+            "",
             "[2026-12-18 11:00:00] 완료로 적기",
             "  저장소: my-skills (깃허브)",
             "  오류: push rejected very long error message that exceeds forty characters limit",
@@ -31,16 +39,18 @@ def test_four_verdicts_and_since_filter(tmp_path: Path):
         encoding="utf-8",
     )
 
-    results = {r.issue: r for r in cc.run_checks(tmp_path, issues=[125, 138, 120, 137])}
+    results = {r.issue: r for r in cc.run_checks(tmp_path, issues=[125, 138, 120, 137, 156, 157])}
 
-    # 125: since 이전의 '입력칸에 못 넣음'은 무시하고 이후 '누를 단추 없음(입력 안 함)'만 확인됨
+    # 125: 실패 줄은 성공으로 세지 않고, 이후 단추 누름 신호도 없어 확인되지 않음
     r125 = results[125]
-    assert r125.status == cc.STATUS_OK
-    assert r125.ok_count == 1
+    assert r125.status == cc.STATUS_NONE
+    assert r125.ok_count == 0
     assert r125.bad_count == 0
-    assert r125.last_time == "2026-12-18 10:00:00"
-    assert "@" not in r125.last_sample
-    assert len(r125.last_sample) <= cc.SAMPLE_LIMIT
+
+    r156 = results[156]
+    assert r156.status == cc.STATUS_OK and r156.ok_count == 1
+    r157 = results[157]
+    assert r157.status == cc.STATUS_BAD and r157.ok_count == 1 and r157.bad_count == 1
 
     # 138: 오류 판정 + 마지막 오류 줄 40자 이내
     r138 = results[138]
@@ -145,7 +155,7 @@ def test_cli_json_and_issue_and_signals_coverage(tmp_path: Path, capsys):
     assert "확인됨" in md_out
 
     expected = {
-        97, 101, 103, 104, 108, 119, 120, 121, 122, 125,
+        97, 101, 103, 104, 108, 119, 120, 121, 122, 125, 156, 157,
         126, 127, 128, 129, 130, 131, 132, 133, 134, 136,
         137, 138, 139, 140, 141, 142, 143, 144, 147, 148, 152,
     }

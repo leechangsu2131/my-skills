@@ -2488,9 +2488,13 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         mgr.dashboard.actions.put({"action": "resume_all", "key": "", "hwnd": 0})
         mgr.handle_dashboard_actions()
         mgr.dashboard = None
-        assert launched == [("Profile 1", chat1, True), ("Profile 2", chat2, True)]   # 닫을 때 대화로
-        assert set(mgr.pending_continue) == {"Profile 1", "Profile 2"}   # 단추는 모두(ISSUE-053)
+        assert launched == [("Profile 1", chat1, True)]   # 첫 계정 결과 전에는 다음 창을 열지 않음(ISSUE-156)
+        assert set(mgr.pending_continue) == {"Profile 1"}
         assert mgr.pending_send == {"Profile 1"}   # '계속' 말은 중단됐던 것만
+        mgr._resume_chain_done("Profile 1", "단추 누름")
+        qapp.processEvents()
+        assert launched == [("Profile 1", chat1, True), ("Profile 2", chat2, True)]
+        assert set(mgr.pending_continue) == {"Profile 2"}
         # 열기만으로는 기록을 안 지움 — '계속'을 누른 뒤에 다시 열림(ISSUE-077). 막 시도한 것은 10분 동안 목록에서 빠짐
         assert not any(r.get("opened") for r in mgr.cfg["closed_states"].values())
         assert all(r.get("tried") for r in mgr.cfg["closed_states"].values())
@@ -2499,10 +2503,11 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         assert logged[-1][0] == "소진된 것 모두 이어서"
 
         continued = []
-        monkeypatch.setattr(mgr, "run_group_mode", lambda mode, targets=None, quiet=False:
+        monkeypatch.setattr(mgr, "run_group_mode", lambda mode, targets=None, quiet=False, **_kwargs:
                             continued.append((mode, targets, quiet)) or (["계속 누름"], []))
         mgr.windows = {801: {"key": "Profile 1", "folder": "Profile 1", "chat_url": None}}
         mgr.replies = {}
+        mgr.pending_continue["Profile 1"] = time.time() + 300  # 이전 차례가 끝난 뒤 이어서 처리할 계정을 모의
         mgr.check_pending_continue(801)   # 아직 대화를 못 읽음 → 기다림
         assert "Profile 1" in mgr.pending_continue
         mgr.windows[801]["chat_url"] = chat1

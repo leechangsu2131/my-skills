@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -1502,6 +1503,34 @@ def _near_last_y_range(doc, auto, client) -> tuple[int | None, int | None]:
     return min_top, max_bottom
 
 
+def near_last_button_names(hwnd: int, limit: int = 8) -> list[str]:
+    """마지막 답 근처에서 보이는 단추 이름을 아래부터 최대 limit개 모은다(ISSUE-156)."""
+    auto, client = _uia()
+    doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
+    if not doc:
+        return []
+    min_top, max_bottom = _near_last_y_range(doc, auto, client)
+    button_type = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
+    found = doc.FindAll(4, button_type)
+    matches = []
+    for i in range(found.Length if found else 0):
+        control = auto.Control.CreateControlFromElement(found.GetElement(i))
+        try:
+            rect = control.BoundingRectangle
+            if (not control.IsEnabled or control.IsOffscreen or rect.width() <= 0 or rect.height() <= 0
+                    or (min_top is not None and rect.top < min_top)
+                    or (max_bottom is not None and rect.bottom > max_bottom)
+                    or _in_navigation(control)):
+                continue
+            name = str(getattr(control, "Name", "") or "").strip()
+            if name:
+                matches.append((rect.bottom, name))
+        except Exception:
+            continue
+    return list(dict.fromkeys(name for _bottom, name in sorted(matches, reverse=True)))[:max(0, limit)]
+
+
 def auto_click_once(hwnd: int, names: list[str], skip_if_streaming: bool = True, near_last: bool | None = None) -> str | None:
     """창의 웹 페이지에 이름이 정확히 names 중 하나인 단추가 보이고 답을 쓰는 중이 아니면 누른다. 누른 이름 또는 None.
     near_last=True(기본, skip_if_streaming 과 같음)면 마지막 메시지 아래·입력칸 위쪽 범위에서만 찾는다(ISSUE-125).
@@ -2534,11 +2563,15 @@ def focus_in_browser_ui(hwnd: int) -> bool:
         return False
 
 
+_AUTOMATION_LOG_LOCK = threading.Lock()
+
+
 def automation_log(title: str, lines: list[str]) -> None:
     """자동화 결과(창별 성공·실패 까닭)를 데이터 폴더 automation.log 에 남긴다 — 실패 원인을 나중에 보려고. 페이지 글은 안 적음."""
     try:
-        with open(data_dir(SKILL) / "automation.log", "a", encoding="utf-8") as f:
-            f.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] {title}\n" + "".join(f"  {x}\n" for x in lines))
+        with _AUTOMATION_LOG_LOCK:
+            with open(data_dir(SKILL) / "automation.log", "a", encoding="utf-8") as f:
+                f.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] {title}\n" + "".join(f"  {x}\n" for x in lines))
     except OSError:
         pass
 
@@ -2707,7 +2740,7 @@ import chat_watch  # noqa: E402  같은 폴더: 계정별 대화 기록·자동�
 import work_chats  # noqa: E402  PC별 작업 대화 기록(ISSUE-131)
 import usage_pause  # noqa: E402  같은 폴더: 일시 중지 문구 → 다시 쓸 시각 (pauses.json)
 import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.csv 에 한 줄 (ISSUE-006)
-from PySide6.QtCore import (QEvent, QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool,
+from PySide6.QtCore import (QEvent, QEventLoop, QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool,
                             QTimer, QSettings, Signal)  # noqa: E402
 from PySide6.QtGui import QBrush, QColor, QCursor, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
@@ -3673,12 +3706,65 @@ class TextScanner(QObject):
         self.front_hwnds: set[int] = set()       # Claude 탭을 앞에 둘 창(일 그룹, ISSUE-051)
         self.other_since: dict[int, float] = {}  # 창 → Claude 아닌 탭이 앞에 있고 창을 안 쓰기 시작한 때
         self.peek_settled: dict[int, str] = {}   # 창 → 답이 끝난 걸 읽은 뒤쪽 Claude 탭의 대화 이름(다시 안 고름, ISSUE-113)
+        self._allow_log_last: dict[tuple, float] = {}  # ISSUE-157: 창·도구별 10분 기록 간격
+        self._allow_chat: dict[int, str] = {}  # 스캔 중 창의 현재 대화 주소(문구 미해석 진단 중복 제거)
+
+    def _log_allow_diagnostic(self, hwnd: int, tool: str, reason: str, detail: str = "") -> None:
+        """스캔 스레드의 권한 진단을 창·도구마다 10분에 한 번 기록한다(ISSUE-157)."""
+        key = (hwnd, tool)
+        now = time.monotonic()
+        if now - self._allow_log_last.get(key, 0.0) < 600:
+            return
+        self._allow_log_last[key] = now
+        title = win32gui.GetWindowText(hwnd) or f"창 {hwnd}"
+        label = _mask_email_short(title).strip()[:80]
+        clean = _mask_email_short(" ".join(str(detail).splitlines())).strip()
+        line = f"{label} — {clean}" if clean else label
+        automation_log(f"권한 요청 — {reason} (ISSUE-157)", [line])
+
+    @staticmethod
+    def _permission_allow_buttons(hwnd: int) -> list[str]:
+        """권한 요청의 '허용/Allow' 단추 이름만 최대 8개 읽는다."""
+        auto, client = _uia()
+        doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
+            auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
+        if not doc:
+            return []
+        cond = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
+        found = doc.FindAll(4, cond)
+        out = []
+        for i in range(found.Length if found else 0):
+            control = auto.Control.CreateControlFromElement(found.GetElement(i))
+            try:
+                if not control.IsEnabled or control.IsOffscreen:
+                    continue
+                name = str(getattr(control, "Name", "") or "").strip()
+                if name and re.search(r"허용|allow", name, re.I) and name not in out:
+                    out.append(name)
+                    if len(out) == 8:
+                        break
+            except Exception:
+                continue
+        return out
 
     def try_allow(self, hwnd: int, text: str | None) -> tuple[str, str, str] | None:
         """커넥터 권한 요청이 보이면 단계(allow_level)대로 누른다(ISSUE-092·093) → (선택, 커넥터, 도구) 또는 None.
         '직접 확인'은 누르지 않고 (창, 도구)마다 한 번만 알린다. 사람이 그 창을 쓰는 중(앞 창 + 30초 안 입력)이면 미룬다."""
         prompt = permission_prompt(text)
         if not prompt:
+            tail = (text or "")[-600:]
+            if re.search(r"사용하려고|허용|Allow|wants to|권한", tail, re.I):
+                try:
+                    buttons = self._permission_allow_buttons(hwnd)
+                except Exception:
+                    buttons = []
+                if buttons:
+                    found = re.search(r"사용하려고|허용|Allow|wants to|권한", tail, re.I)
+                    excerpt = tail[max(0, found.start() - 80):found.end() + 80][:160] if found else tail[-160:]
+                    excerpt = _mask_email_short(excerpt)
+                    conversation = self._allow_chat.get(hwnd) or excerpt
+                    self._log_allow_diagnostic(hwnd, f"unparsed:{conversation}", "문구 못 읽음",
+                                                f"{excerpt} | 단추: {', '.join(buttons)}")
             return None
         connector, tool = prompt
         choice = level_choice(self.allow_level, permission_choice(connector, tool))
@@ -3692,6 +3778,7 @@ class TextScanner(QObject):
         idle = user_idle_seconds()
         if idle < TYPING_IDLE or (is_foreground_window(hwnd) and idle < 30):
             diag_log.record_event("auto_allow_skipped", component="text_scanner", reason="user_active")
+            self._log_allow_diagnostic(hwnd, tool, "쓰는 중이라 미룸")
             return None
         previous = win32gui.GetForegroundWindow()
         try:
@@ -3699,8 +3786,15 @@ class TextScanner(QObject):
                                       skip_if_streaming=False)
         except Exception as exc:
             diag_log.record_event("auto_allow_error", component="text_scanner", error_type=type(exc).__name__)
+            self._log_allow_diagnostic(hwnd, tool, f"오류 {type(exc).__name__}")
             return None
         if not pressed:   # 글은 있는데 단추가 없음(이미 답했거나 접힘)
+            try:
+                buttons = self._permission_allow_buttons(hwnd)
+            except Exception:
+                buttons = []
+            self._log_allow_diagnostic(hwnd, tool, "단추 못 찾음",
+                                        f"단추: {', '.join(buttons)}" if buttons else "근처 단추 없음")
             return None
         if previous != hwnd:
             time.sleep(0.3)
@@ -3814,6 +3908,7 @@ class TextScanner(QObject):
                             if clicked:   # 단추를 누르면 그 창이 앞으로 오므로 쓰던 창을 되돌린다
                                 time.sleep(0.3)
                                 keep_foreground(previous)
+                    self._allow_chat[hwnd] = extract_chat_url(url) or url
                     allowed = self.try_allow(hwnd, text) if page_kind == "claude" else None
                     reloaded = False
                     if (page_kind == "claude" and is_stale_page(text) and user_idle_seconds() >= TYPING_IDLE
@@ -6161,6 +6256,7 @@ class Manager(QMainWindow):
         self._dashboard_seq = 0
         self.title_suggestions: dict[int, dict] = {}   # hwnd → {"title"|"error"|"busy"} (Gemini 요약 제목 제안, 메모리에만)
         self.pending_continue: dict[str, float] = {}   # 다시 열면 '계속'·'다시 시도'를 누를 프로필 키 → 기한(ISSUE-039·053)
+        self.resume_chain: dict | None = None  # ISSUE-156: 소진 이어서 한 번에 한 창씩 처리
         self.pending_send: set[str] = set()   # 그중 중단됐던 것 — 단추가 없으면 '② 계속' 말까지 보냄
         self.pending_alive: set[str] = set()  # 다시 연 뒤 '답하는 중'을 본 계정 — 일이 살아 있으니 '계속' 말은 안 보냄(ISSUE-097)
         self.pending_woken: set[str] = set()   # 못 읽어 앞으로 가져와 깨운 계정(ISSUE-056, 한 번만)
@@ -8729,7 +8825,7 @@ class Manager(QMainWindow):
             self._launched_at = [t for t in self.__dict__.get("_launched_at", []) if time.time() - t < 20] + [time.time()]
             self.__dict__.setdefault("_launched_key_at", {})[key] = time.time()
         if key in self.pending_continue:   # 줄 서서 기다린 만큼 '이어서' 기한을 띄운 때부터 다시 잰다
-            self.pending_continue[key] = time.time() + 300
+            self.pending_continue[key] = time.time() + (90 if self.resume_chain and self.resume_chain.get("active") == key else 300)
         info = self.profile_info[key]
         exe_name = os.path.basename(str(info["exe"])).lower()
         if not browser_has_window(exe_name):
@@ -12709,6 +12805,15 @@ class Manager(QMainWindow):
     def resume_accounts(self, items: list[tuple[str, str]], continue_interrupted: bool, url_first: bool = False) -> None:
         """[(key, url)] 를 열고, 창이 뜨고 대화를 읽으면 '계속'·'다시 시도' 단추를 한 번 누른다(ISSUE-053).
         중단됐던 계정은 단추가 없으면 '② 계속' 말을 보낸다(ISSUE-039)."""
+        if continue_interrupted and len(items) > 1:
+            for key, _url in items:
+                record = self.closed_state(key)
+                if record:
+                    record["tried"] = datetime.now().isoformat(timespec="minutes")
+            self.resume_chain = {"queue": list(items), "active": None, "url_first": url_first}
+            self.save()
+            self._resume_chain_next()
+            return
         for key, url in items:
             record = self.closed_state(key)
             self.launch_queue.append((key, url if url_first and url else (record or {}).get("url") or url, True))
@@ -12723,6 +12828,54 @@ class Manager(QMainWindow):
                 record["tried"] = datetime.now().isoformat(timespec="minutes")
         self.save()
         self.launch_next()
+
+    def _resume_chain_next(self) -> None:
+        """소진 이어서의 다음 계정 창 하나만 열고 90초 결과 기한을 건다(ISSUE-156)."""
+        chain = self.resume_chain
+        if not chain or chain.get("active"):
+            return
+        if self.launch_queue:  # 이미 시작된 일반 열기 요청과 겹치지 않게 대기
+            QTimer.singleShot(250, self._resume_chain_next)
+            return
+        if not chain["queue"]:
+            self.resume_chain = None
+            return
+        key, url = chain["queue"].pop(0)
+        record = self.closed_state(key)
+        chain["active"] = key
+        self.pending_continue[key] = time.time() + 90
+        self.pending_woken.discard(key)
+        self.pending_send.discard(key)
+        self.pending_alive.discard(key)
+        self.pending_url.pop(key, None)
+        if record and record.get("state") == "interrupted":
+            self.pending_send.add(key)
+        self.launch_queue.append((key, url if chain.get("url_first") and url else (record or {}).get("url") or url, True))
+        QTimer.singleShot(90_000, lambda k=key: self._resume_chain_timeout(k))
+        self.launch_next()
+
+    def _resume_chain_timeout(self, key: str) -> None:
+        if self.resume_chain and self.resume_chain.get("active") == key:
+            self._resume_chain_done(key, "기한 지남")
+
+    def _resume_chain_done(self, key: str, result: str) -> None:
+        """현재 창의 결과가 확정된 뒤 다음 소진 계정을 연다(ISSUE-156)."""
+        chain = self.resume_chain
+        if not chain or chain.get("active") != key:
+            return
+        chain["active"] = None
+        self.pending_continue.pop(key, None)
+        self.pending_send.discard(key)
+        self.pending_alive.discard(key)
+        self.pending_woken.discard(key)
+        self.pending_url.pop(key, None)
+        if result == "기한 지남":
+            label = self.profiles.get(key, key)
+            automation_log("소진으로 연 창 이어서 못 함 (ISSUE-156)", [f"{label} — 기한 지남"])
+        if not chain.get("queue"):
+            self.resume_chain = None
+            return
+        QTimer.singleShot(0, self._resume_chain_next)
 
     def continue_spent_open(self, items: list[tuple[str, int, str, dict]]) -> None:
         """이미 열려 있는 소진 계정 창 [(key, hwnd, 주소, 기록)] 을 그 자리에서 이어 간다 — 다른 대화에 있으면 그 대화로 옮긴 뒤
@@ -12755,6 +12908,8 @@ class Manager(QMainWindow):
             self.pending_url.pop(key, None)
             automation_log("소진으로 연 창 이어서 못 함", [f"{self.label(hwnd)} — 기한 지남(대화를 못 읽음)"])
             self.notify(f"▶ {self.work_label(key)}", "다시 연 창이 늦게 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
+            if self.resume_chain and self.resume_chain.get("active") == key:
+                self._resume_chain_done(key, "기한 지남")
             return
         reply = self.replies.get(hwnd) or {}
         if st.get("chat_url") and not reply.get("status") and key not in self.pending_woken:
@@ -12835,10 +12990,30 @@ class Manager(QMainWindow):
         if key and self.manual_continue.pop(key, None) is not None:
             self._dashboard_at = 0.0
 
+    def _wait_for_resume_reply(self, hwnd: int, before_count: int, timeout: float = 20.0) -> bool:
+        """보낸 뒤 답이 스트리밍 중이거나 새 답 메시지가 생길 때까지 확인한다(ISSUE-156)."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if is_streaming(hwnd):
+                return True
+            try:
+                chat = read_messages(hwnd)
+                if chat and len(chat.get("messages") or []) > before_count + 1:  # 보낸 사용자 글 뒤 답이 추가됨
+                    return True
+            except Exception:
+                pass
+            # UI 스레드에서 부르므로 기다리는 동안 화면·타이머는 살려 둔다(사람 입력은 빼서 되들어옴 방지 — ISSUE-152 멈춤)
+            pause_end = time.monotonic() + 0.25
+            while time.monotonic() < pause_end:
+                QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+                time.sleep(0.03)
+        return False
+
     def continue_interrupted(self, hwnd: int, send: bool = True) -> None:
         """다시 연 창 이어 가기. send=False(질문·끝남으로 닫았던 것)면 말은 안 보내고 '계속'·'다시 시도' 단추만
         있으면 누른다 — 토큰이 끝나며 남은 단추(교사 요청 2026-12-03, ISSUE-053).
-        send=True여도 기본은 단추만 누르고(ISSUE-125), 단추가 없으면 입력하지 않고 '직접 이어서 필요' 알림·할 일을 남긴다."""
+        send=True는 차례로 이어서·하나씩 이어서에서 단추가 없으면 그룹 말을 보낸다(ISSUE-156).
+        send=False(질문·끝남)는 단추만 확인한다."""
         if hwnd not in self.windows:
             return
         key = (self.windows.get(hwnd) or {}).get("key")
@@ -12852,21 +13027,48 @@ class Manager(QMainWindow):
                 if clicked:
                     self.clear_manual_continue(hwnd)
                     self.notify(f"▶ {label}", f"다시 연 대화에서 '{clicked}' 눌렀습니다.")
-                automation_log("소진으로 연 창 단추", [f"{label} — " + (f"'{clicked}' 누름" if clicked else "누를 단추 없음(그대로 둠)")])
-                self.note_watch_result(hwnd, f"'{clicked}' 누름" if clicked else "누를 단추 없음")
+                no_work = "이어 갈 것 없음(질문·끝난 대화) (ISSUE-156)"
+                automation_log("소진으로 연 창 단추", [f"{label} — " + (f"'{clicked}' 누름" if clicked else no_work)])
+                self.note_watch_result(hwnd, f"'{clicked}' 누름" if clicked else no_work)
                 self.spent_handled(hwnd)
                 if key:
                     self._last_continue_result[key] = ("clicked" if clicked else "none", time.time())
-                    if self.one_by_one and key in self.one_by_one["active"]:
-                        QTimer.singleShot(0, self.step_one_by_one)
+                if key and self.resume_chain and self.resume_chain.get("active") == key:
+                    self._resume_chain_done(key, "단추 누름" if clicked else "이어 갈 것 없음")
+                if self.one_by_one and key in self.one_by_one["active"]:
+                    QTimer.singleShot(0, self.step_one_by_one)
                 return
             one_by_one_active = bool(self.one_by_one and key and key in self.one_by_one["active"])
-            done, failed = (self.run_group_mode("continue", [hwnd], quiet=True, buttons_only=True)
-                            if one_by_one_active else self.run_group_mode("continue", [hwnd], quiet=True)) or ([], [])
+            chain_active = bool(self.resume_chain and self.resume_chain.get("active") == key)
+            force_interrupted_typing = chain_active or one_by_one_active
+            before_count = len(((self.replies.get(hwnd) or {}).get("chat") or {}).get("messages") or [])
+            done, failed = (self.run_group_mode("continue", [hwnd], quiet=True,
+                                                 buttons_only=one_by_one_active,
+                                                 interrupted_typing={hwnd} if force_interrupted_typing else None)
+                            or ([], []))
             if done:   # 못 보냈으면 기록을 남겨 다음 '이어서'에 다시(ISSUE-077)
                 self.spent_handled(hwnd)
                 self.clear_manual_continue(hwnd)
             need_manual = any("누를 단추 없음" in f for f in failed)
+            typed = bool(done and any(" 보냄" in row for row in done))
+            if typed and force_interrupted_typing:
+                group = self.group_of(key) or UNGROUPED
+                sent_text = (self.cfg.get("group_prompts", {}).get(group, {}).get("continue") or "다음")
+                if self._wait_for_resume_reply(hwnd, before_count):
+                    automation_log("② 계속 일괄 진행", [f"성공 {label} — '{sent_text}' 보냄 · 답 시작 확인 (ISSUE-156)"])
+                    need_manual = False
+                else:
+                    automation_log("② 계속 일괄 진행", [f"실패 {label} — '{sent_text}' 보냈는데 답 시작이 안 보임 (ISSUE-156)"])
+                    failed.append(f"{label} — 답 시작이 안 보임")
+                    done = []
+            button_missing = need_manual or (force_interrupted_typing and any("계속 단추 없음" in f for f in failed))
+            if button_missing and force_interrupted_typing:
+                try:
+                    names = near_last_button_names(hwnd, 8)
+                except Exception:
+                    names = []
+                line = f"{label} — " + (", ".join(_mask_email_short(n) for n in names) if names else "단추 이름을 읽지 못함")
+                automation_log("소진으로 연 창 근처 단추 (ISSUE-156)", [line])
             if key:
                 res = "none" if need_manual else ("clicked" if done else "error")
                 self._last_continue_result[key] = (res, time.time())
@@ -12874,6 +13076,8 @@ class Manager(QMainWindow):
                 self.mark_manual_continue(hwnd)
                 self.note_watch_result(hwnd, "누를 단추 없음(입력 안 함)")
                 self.notify(f"▶ {label}", f"직접 이어서 필요 — {failed[0]}")
+                if chain_active:
+                    self._resume_chain_done(key, "실패")
                 if one_by_one_active:
                     QTimer.singleShot(0, self.step_one_by_one)
                 return
@@ -12882,6 +13086,8 @@ class Manager(QMainWindow):
                 self.notify(f"▶ {label}", f"중단됐던 작업을 이어서 시켰습니다: {done[0]}")
             else:
                 self.notify(f"▶ {label}", f"이어서 시키지 못했습니다: {failed[0] if failed else '대상 아님'}")
+            if chain_active:
+                self._resume_chain_done(key, "단추 누름" if done and not typed else "보냄 확인" if done else "실패")
             if one_by_one_active:
                 QTimer.singleShot(0, self.step_one_by_one)
         finally:
@@ -15133,7 +15339,8 @@ class Manager(QMainWindow):
         self.replace_instructions(targets=self.work_windows(f"group:{group}"),
                                   initial_body=body, initial_project=values.get("project_name", ""))
 
-    def run_group_mode(self, mode: str, targets: list[int] | None = None, quiet: bool = False, buttons_only: bool = False):
+    def run_group_mode(self, mode: str, targets: list[int] | None = None, quiet: bool = False,
+                       buttons_only: bool = False, interrupted_typing: set[int] | None = None):
         """일시 중지·제외 프로필을 건너뛰고 3가지 일괄 진행:
         mode='new': 그룹 설정 프로젝트에서 새 채팅을 열어 시작 프롬프트 붙여넣기+전송
         mode='continue': 기존 프로젝트의 가장 최근 대화에서 '계속'·'다시 시도' 또는 이어서 보낼 말
@@ -15188,6 +15395,7 @@ class Manager(QMainWindow):
         is_new_mode = mode == "new" or mode in DEFAULT_NEW_PRESETS
         titles = {"new": "① 새 채팅 일괄 진행", "continue": "② 계속 일괄 진행", "recommend": "③ 추천대로 일괄 진행",
                   **{k: f"① {lbl}" for k, (lbl, _) in DEFAULT_NEW_PRESETS.items()}}
+        interrupted_typing = interrupted_typing or set()
         by_typing = False if buttons_only else bool(self.cfg.get("continue_by_typing", False))
         whats = {
             "new": "그룹 설정 프로젝트에서 새 채팅을 열며 시작 프롬프트를 보냅니다.",
@@ -15203,14 +15411,16 @@ class Manager(QMainWindow):
                                  if (mode != "continue" or by_typing) else "")) \
                 != QMessageBox.StandardButton.Yes:
             return
-        old_clip = get_clipboard() if (mode != "continue" or by_typing) else None
+        old_clip = get_clipboard() if (mode != "continue" or by_typing or interrupted_typing) else None
         done, failed = [], []
-        progress = None if (quiet and buttons_only) else self.progress(f"창 {len(windows)}개 진행 중… (멈추려면 '멈추기')", len(windows))
+        progress = None if (quiet and (buttons_only or interrupted_typing)) else self.progress(
+            f"창 {len(windows)}개 진행 중… (멈추려면 '멈추기')", len(windows))
         try:
             for index, hwnd in enumerate(windows):
                 if progress is not None and not self.pump(progress, index):
                     break
                 label = self.label(hwnd)
+                allow_typing = by_typing or (mode == "continue" and hwnd in interrupted_typing)
                 try:
                     cur_url = page_url(hwnd) or ""
                     if mode == "recommend" and "claude.ai/chat/" in cur_url:
@@ -15237,7 +15447,7 @@ class Manager(QMainWindow):
                             self.mark_chat_active_for_title(cur_url, hwnd)
                             done.append(f"{label} — '{clicked}' 누름")
                             continue
-                        if not by_typing:
+                        if not allow_typing:
                             self.mark_manual_continue(hwnd)
                             failed.append(f"{label} — 누를 단추 없음(입력 안 함)")
                             continue
@@ -15247,7 +15457,8 @@ class Manager(QMainWindow):
                             self.mark_chat_active_for_title(cur_url, hwnd)
                             done.append(f"{label} — '{text_of[hwnd][:20]}' 보냄")
                         else:
-                            failed.append(f"{label} — 입력칸에 못 넣음")
+                            failed.append(f"{label} — 입력칸에 못 넣음 (계속 단추 없음)" if allow_typing
+                                          else f"{label} — 입력칸에 못 넣음")
                         continue
                     pname = project_of[hwnd]
                     group = self.group_of(self.windows[hwnd]["key"]) or UNGROUPED
@@ -15286,7 +15497,7 @@ class Manager(QMainWindow):
                             self.mark_chat_active_for_title(chat[0], hwnd)
                             done.append(f"{label} — '{clicked}' 누름")
                             continue
-                        if not by_typing:
+                        if not allow_typing:
                             self.mark_manual_continue(hwnd)
                             failed.append(f"{label} — 누를 단추 없음(입력 안 함)")
                             continue
@@ -15297,7 +15508,7 @@ class Manager(QMainWindow):
                         self.mark_chat_active_for_title(chat[0], hwnd)
                         done.append(f"{label} — '{text_of[hwnd][:20]}' 보냄 ({chat[1][:20]})")
                     else:
-                        failed.append(f"{label} — 입력칸에 못 넣음")
+                        failed.append(f"{label} — 입력칸에 못 넣음" + (" (계속 단추 없음)" if mode == "continue" and allow_typing else ""))
                 except Exception as e:
                     failed.append(f"{label} — 오류 {e.__class__.__name__}")
         finally:

@@ -93,8 +93,12 @@ def test_one_by_one_sequence_close_skip_and_menu(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(cp, "dismiss_popups", lambda _h: [])
         monkeypatch.setattr(cp, "is_streaming", lambda h: (mgr.replies.get(h) or {}).get("status") == "답하는 중")
         monkeypatch.setattr(cp, "activate", lambda _h: True)
-        monkeypatch.setattr(cp, "find_input", lambda _h: (_ for _ in ()).throw(AssertionError("입력칸을 찾으면 안 됨")))
-        monkeypatch.setattr(cp, "type_and_send", lambda *_a: (_ for _ in ()).throw(AssertionError("글자를 입력하면 안 됨")))
+        monkeypatch.setattr(cp, "find_input", lambda _h: ("input", "입력칸"))
+        sent = []
+        monkeypatch.setattr(cp, "type_and_send", lambda h, _control, text: sent.append((h, text)) or True)
+        monkeypatch.setattr(cp, "get_clipboard", lambda: "before")
+        monkeypatch.setattr(cp, "set_clipboard", lambda _value: None)
+        monkeypatch.setattr(mgr, "_wait_for_resume_reply", lambda *_a: True)
 
         # Profile 1 은 '다시 시도' 단추 있음, Profile 2/3 은 단추 없음
         def fake_auto_click(hwnd, _names):
@@ -113,7 +117,7 @@ def test_one_by_one_sequence_close_skip_and_menu(qapp, tmp_path, monkeypatch):
         mgr.open_menu()
         assert any("멈추기 (1/3)" in t for t in menu_actions)
 
-        # continue_by_typing=True 여도 하나씩 이어서에서는 글 입력을 하지 않는다
+        # 끊긴 대화는 단추가 없으면 continue_by_typing 설정과 관계없이 입력한다(ISSUE-156)
         mgr.cfg["continue_by_typing"] = True
 
         # 1번 계정 창 901 이 뜨고 읽힘(now=False 비동기 예약 직후 step 이 돌아도 닫히지 않아야 함) → 단추 누르고 대기
@@ -135,14 +139,22 @@ def test_one_by_one_sequence_close_skip_and_menu(qapp, tmp_path, monkeypatch):
         assert launched[-1] == ("Profile 2", chat2, True)
         assert list(mgr.one_by_one["active"]) == ["Profile 2"]
 
-        # 2번 계정 창 902: 단추가 없음 → 입력 안 하고 ❓ '직접 이어서 필요' 남긴 뒤 닫고 3번(Profile 3) 열기
+        # 2번 계정 창 902: 단추가 없음 → 그룹 글을 보내고 답 시작 확인 뒤 3번(Profile 3) 열기
         mgr.windows[902] = {"key": "Profile 2", "folder": "Profile 2", "chat_url": chat2}
         mgr.replies[902] = {"status": "보낸 뒤 대기", "seen": 210.0, "chat": {"messages": [{"who": "나", "text": "이어서"}]}}
         mgr.check_pending_continue(902, now=True)
         mgr.step_one_by_one(now=211.0)
+        assert 902 not in closed  # 보낸 뒤에는 답이 끝날 때까지 기다림
+        assert sent == [(902, "다음")]
+        mgr.replies[902] = {"status": "답하는 중", "seen": 212.0,
+                            "chat": {"streaming": True, "messages": [{"who": "나", "text": "이어서"}]}}
+        mgr.step_one_by_one(now=212.0)
+        assert 902 not in closed
+        mgr.replies[902] = {"status": "끝남", "seen": 213.0,
+                            "chat": {"messages": [{"who": "Claude", "text": "답"}]}}
+        mgr.step_one_by_one(now=213.0)
         assert 902 in closed
-        assert "Profile 2" in mgr.manual_continue
-        assert any("직접 이어서 필요" in m for _t, m in notes)
+        assert "Profile 2" not in mgr.manual_continue
         assert launched[-1] == ("Profile 3", chat3, True)
         assert list(mgr.one_by_one["active"]) == ["Profile 3"]
 

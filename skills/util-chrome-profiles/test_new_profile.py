@@ -239,3 +239,177 @@ def test_pick_google_account_prefers_data_identifier_hyperlink_and_connectors_mi
     ]
     assert n.connectors_missing(conn_ctrls, ["GitLab", "Supabase"]) == ["Supabase"]
     assert n.connectors_missing([Ctrl("TextControl", "GitLab"), Ctrl("TextControl", "연결됨")], ["GitLab"]) == []
+
+
+def test_fedcm_account_button_two_shapes_and_none():
+    """'Google로 계속하기' 뒤 Chrome 이 띄우는 구글 계정 창(FedCM) — 계정 단추를 찾고, 창이 없으면 None(ISSUE-155)."""
+    class Ctrl:
+        def __init__(self, ctype, name):
+            self.ControlTypeName = ctype
+            self.Name = name
+
+    email = "a179@sc.gyo6.net"
+    listed = [Ctrl("WindowControl", "google.com(으)로 claude.ai 계속하기"), Ctrl("TextControl", "계속하려면 계정을 선택하세요"),
+              Ctrl("ButtonControl", "화천초a179 A179@sc.gyo6.net"), Ctrl("ButtonControl", "다른 계정 사용")]
+    assert n.fedcm_account_button(listed, email).Name.startswith("화천초a179")
+    one_tap = [Ctrl("TextControl", "google.com의 계정으로 claude.ai 사이트를 사용하세요"),
+               Ctrl("ButtonControl", "a179 계정으로 계속, a179@sc.gyo6.net")]
+    assert "계정으로 계속" in n.fedcm_account_button(one_tap, email).Name
+    other = [Ctrl("WindowControl", "google.com(으)로 claude.ai 계속하기"), Ctrl("ButtonControl", "b@sc.gyo6.net")]
+    assert n.fedcm_account_button(other, email) is None
+    page_only = [Ctrl("ButtonControl", "Google로 계속하기"), Ctrl("TextControl", email)]
+    assert n.fedcm_account_button(page_only, email) is None
+    assert n.fedcm_account_button(listed, "") is None
+
+
+def test_aumid_reads_manager_saved_original(monkeypatch):
+    """매니저가 작업표시줄 묶음으로 앱 ID 를 바꾼 창도 원래 'Chrome.UserData.ProfileN' 으로 읽는다(ISSUE-155)."""
+    import ctypes
+
+    class U:
+        def __init__(self):
+            self.GetPropW = lambda hwnd, name: 7 if name == "MySkills.OrigAppId" else 0
+
+    class K:
+        def __init__(self):
+            def get_name(atom, buf, size):
+                buf.value = "Chrome.UserData.Profile32"
+                return len(buf.value)
+            self.GlobalGetAtomNameW = get_name
+
+    class W:
+        user32, kernel32 = U(), K()
+
+    monkeypatch.setattr(ctypes, "windll", W(), raising=False)
+    assert n._aumid(123) == "Chrome.UserData.Profile32"
+
+
+def test_group_login_priority_fallback_and_missing(monkeypatch):
+    """group_login: 그룹+커넥터 키 우선 → 그룹 키 대체 → 없으면 None → 모르는 그룹 None."""
+    # 1) 그룹+커넥터 키 우선 (skill_env.env_values(SKILL) 가 접두어를 뗀 형태)
+    monkeypatch.setattr(n.skill_env, "env_values", lambda *a, **kw: {
+        "LOGIN_GITHUB_GITHUB_EMAIL": "gh-only@example.net",
+        "LOGIN_GITHUB_GITHUB_PASSWORD": "pw1",
+        "LOGIN_GITHUB_EMAIL": "gh-group@example.net",
+        "LOGIN_GITHUB_PASSWORD": "pw2",
+    })
+    assert n.group_login("깃허브", "GitHub") == ("gh-only@example.net", "pw1")
+
+    # 2) 접두어가 붙은 형태 대역 + 그룹 키로 대체 (공백 포함 커넥터명: 'Google Drive' → GOOGLEDRIVE)
+    monkeypatch.setattr(n.skill_env, "env_values", lambda *a, **kw: {
+        "UTIL_CHROME_PROFILES__LOGIN_INVEST_EMAIL": "invest@example.net",
+        "UTIL_CHROME_PROFILES__LOGIN_INVEST_PASSWORD": "pw3",
+        "UTIL_CHROME_PROFILES__LOGIN_INVEST_GOOGLEDRIVE_EMAIL": "gdrive@example.net",
+        "UTIL_CHROME_PROFILES__LOGIN_INVEST_GOOGLEDRIVE_PASSWORD": "pw4",
+    })
+    assert n.group_login("투자", "Google Drive") == ("gdrive@example.net", "pw4")
+    assert n.group_login("투자", "GitLab") == ("invest@example.net", "pw3")
+
+    # 3) 없으면 None, 모르는 그룹 None
+    monkeypatch.setattr(n.skill_env, "env_values", lambda *a, **kw: {})
+    assert n.group_login("깃허브", "GitHub") is None
+    assert n.group_login("모르는그룹", "GitHub") is None
+
+
+def test_connectors_missing_plugins_ui():
+    """플러그인 화면(12-19 기록): 'GitHub 추가' 단추 있으면 안 됨, '“인증됨” 정보' 또는 추가 단추 없음이면 됨."""
+    class Ctrl:
+        def __init__(self, ctype, name):
+            self.ControlTypeName = ctype
+            self.Name = name
+
+    not_connected = [
+        Ctrl("EditControl", "내 플러그인 필터링"),
+        Ctrl("TextControl", "GitHub"),
+        Ctrl("ButtonControl", "GitHub 추가"),
+    ]
+    assert n.connectors_missing(not_connected, ["GitHub"]) == ["GitHub"]
+
+    connected_detail = [
+        Ctrl("TextControl", "GitHub"),
+        Ctrl("ButtonControl", "“인증됨” 정보"),
+        Ctrl("ButtonControl", "GitHub 추가 옵션"),
+    ]
+    assert n.connectors_missing(connected_detail, ["GitHub"]) == []
+
+    connected_list_no_add = [
+        Ctrl("EditControl", "내 플러그인 필터링"),
+        Ctrl("TextControl", "GitHub"),
+    ]
+    assert n.connectors_missing(connected_list_no_add, ["GitHub"]) == []
+
+    # 'GitHub 추가' 단추와 '“인증됨” 정보' 가 같이 있어도 추가 단추가 우선(안 됨)
+    mixed = [
+        Ctrl("TextControl", "GitHub"),
+        Ctrl("ButtonControl", "GitHub 추가"),
+        Ctrl("ButtonControl", "“인증됨” 정보"),
+    ]
+    assert n.connectors_missing(mixed, ["GitHub"]) == ["GitHub"]
+
+
+def test_choose_google_account_action_group_or_other():
+    """구글 계정 고르기: 그룹 계정이 목록에 있으면 pick, 없으면 '다른 계정 사용'(other)."""
+    class Ctrl:
+        def __init__(self, ctype, name):
+            self.ControlTypeName = ctype
+            self.Name = name
+
+    ctrls = [
+        Ctrl("HyperlinkControl", "화천초262a179 student179@sc.gyo6.net"),
+        Ctrl("ButtonControl", "다른 계정 사용"),
+    ]
+    action_pick, ctrl_pick = n.choose_google_account_action(ctrls, "student179@sc.gyo6.net")
+    assert action_pick == "pick" and ctrl_pick.ControlTypeName == "HyperlinkControl"
+
+    action_other, ctrl_other = n.choose_google_account_action(ctrls, "group@example.net")
+    assert action_other == "other" and ctrl_other.Name == "다른 계정 사용"
+
+    action_none, ctrl_none = n.choose_google_account_action([], "group@example.net")
+    assert action_none == "none" and ctrl_none is None
+
+
+def test_choose_project_action_open_or_create():
+    """프로젝트 목록·고정됨에 같은 이름이 있으면 'open', 없으면 'create'."""
+    class Ctrl:
+        def __init__(self, ctype, name, href=""):
+            self.ControlTypeName = ctype
+            self.Name = name
+            self.href = href
+
+    list_ctrls = [
+        Ctrl("HyperlinkControl", "깃허브", "/project/abc-123"),
+        Ctrl("HyperlinkControl", "홈페이지", "/project/def-456"),
+    ]
+    assert n.choose_project_action(list_ctrls, "깃허브") == ("open", "https://claude.ai/project/abc-123")
+    assert n.choose_project_action(list_ctrls, "투자") == ("create", "")
+
+    # 왼쪽 '고정됨' 아래(href 없이 이름만 있는 경우도 열기로 판단)
+    pinned_ctrls = [
+        Ctrl("TextControl", "고정됨"),
+        Ctrl("HyperlinkControl", "깃허브"),
+        Ctrl("TextControl", "최근"),
+        Ctrl("HyperlinkControl", "투자"),
+    ]
+    assert n.choose_project_action(pinned_ctrls, "깃허브") == ("open", "")
+    assert n.choose_project_action(pinned_ctrls, "투자") == ("create", "")
+
+
+def test_dry_run_table_auto_or_eye_and_no_email_leak(monkeypatch):
+    """dry-run 표 연결 칸: .env 그룹 계정이 있으면 (자동), 없으면 (👀), 이메일·비밀번호는 안 보임."""
+    secret_email = "group-secret@example.net"
+    secret_pw = "GroupSecretPw!99"
+    monkeypatch.setattr(n, "read_shared_config", lambda *a, **kw: {
+        "group_prompts": {"깃허브": {"project_name": "깃허브", "instructions": "지침"}}
+    })
+    monkeypatch.setattr(n.skill_env, "env_values", lambda *a, **kw: {
+        "LOGIN_GITHUB_EMAIL": secret_email,
+        "LOGIN_GITHUB_PASSWORD": secret_pw,
+    })
+    out_auto = n.format_dry_run_table(["180"], "깃허브", ["login", "project", "group", "connect"])
+    assert "GitHub(자동)" in out_auto
+    assert secret_email not in out_auto and secret_pw not in out_auto
+
+    monkeypatch.setattr(n.skill_env, "env_values", lambda *a, **kw: {})
+    out_eye = n.format_dry_run_table(["180"], "깃허브", ["login", "project", "group", "connect"])
+    assert "GitHub(👀)" in out_eye
+    assert secret_email not in out_eye and secret_pw not in out_eye

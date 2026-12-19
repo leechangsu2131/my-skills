@@ -4900,11 +4900,12 @@ def test_taskbar_id_mark_group_and_mark_other(monkeypatch, tmp_path):
     calls.clear()
     monkeypatch.setattr(taskbar_id, "remember_app_id", lambda _hwnd: "Chrome.chromegemini")
     other_ico = tmp_path / "other.ico"
+    monkeypatch.setattr(taskbar_id, "window_exe", lambda _hwnd: r"C:\Chrome\chrome.exe")
     assert taskbar_id.mark_other(456, other_ico)
-    assert calls == [
+    assert calls == [   # 빈 명령은 예외로 ID 까지 못 가고 아이콘도 안 쓰임 → 그 창 실행 파일(12-19)
         ("name", "기타 브라우저 창"),
         ("icon", f"{other_ico},0"),
-        ("command", ""),
+        ("command", '"C:\\Chrome\\chrome.exe"'),
         ("id", "MySkills.Other"),
         ("commit", None),
     ]

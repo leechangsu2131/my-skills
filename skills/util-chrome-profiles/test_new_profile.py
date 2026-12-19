@@ -438,3 +438,82 @@ def test_step_settings_turns_on_required_and_skips_when_on(monkeypatch):
     assert pressed == ["파일 생성 중 인터넷 사용"]
     assert n.step_settings("180", "Profile 33")[0] == "⏭"
     assert n.parse_steps("login,settings") == ["login", "settings"]
+
+
+def test_terms_checkboxes_required_vs_optional_and_accept(monkeypatch):
+    """새 계정 약관 화면: 필수 두 칸만 체크, 프로모션(선택)은 안 함, 다 체크됐으면 [계정 만들기](선생님 12-19, ISSUE-155)."""
+    class Ctrl:
+        def __init__(self, ctype, name, on=False):
+            self.ControlTypeName, self.Name, self.on = ctype, name, on
+
+    a, b, c = Ctrl("CheckBoxControl", ""), Ctrl("CheckBoxControl", ""), Ctrl("CheckBoxControl", "")
+    make = Ctrl("ButtonControl", "계정 만들기")
+    ctrls = [Ctrl("TextControl", "계정을 만들어 볼까요"),
+             a, Ctrl("TextControl", "Anthropic의"), Ctrl("HyperlinkControl", "고객 서비스 약관"),
+             Ctrl("TextControl", "에 동의하며, 만 19세 이상임을 확인합니다."),
+             b, Ctrl("HyperlinkControl", "한국 동의 고지문"), Ctrl("TextControl", "에 따른 개인정보 수집 및 이용에 동의합니다."),
+             c, Ctrl("TextControl", "가끔 발송되는 프로모션 이메일 및 알림을 구독합니다. (선택)"),
+             make]
+    got = n.terms_checkboxes(ctrls)
+    assert [req for _, _, req in got] == [True, True, False]
+    pressed = []
+
+    def press(ctrl, why):
+        pressed.append(ctrl)
+        ctrl.on = True
+        return True
+    monkeypatch.setattr(n, "press", press)
+    monkeypatch.setattr(n, "_is_checked", lambda ctrl: ctrl.on)
+    assert n.accept_terms(ctrls) is True
+    assert pressed == [a, b] and not c.on
+    assert n.accept_terms(ctrls) is True and pressed[-1] is make
+    assert n.accept_terms([Ctrl("TextControl", "계정을 만들어 볼까요"), make]) is None
+
+
+def test_step_settings_presses_allow_dialog_that_hides_toggles(monkeypatch):
+    """API 키 토글을 켜면 '허용' 창이 뒤를 가림 — 허용을 먼저 누르고 다시 본다(선생님 12-19, ISSUE-155)."""
+    class Ctrl:
+        def __init__(self, ctype, name, on=None):
+            self.ControlTypeName, self.Name, self.on = ctype, name, on
+
+    toggles = [Ctrl("ButtonControl", nm, nm != "모든 조직의 API 키 및 로그인 허용") for nm in n.REQUIRED_CAPABILITIES]
+    allow = Ctrl("ButtonControl", "그래도 허용")
+    state = {"dialog": False}
+    monkeypatch.setattr(n, "_goto_url", lambda *a, **k: [])
+    monkeypatch.setattr(n, "snapshot", lambda folder: [(None, [allow] if state["dialog"] else toggles, [])])
+    monkeypatch.setattr(n, "toggle_on", lambda c: c.on)
+    monkeypatch.setattr(n.time, "sleep", lambda s: None)
+
+    def press(c, why):
+        if c is allow:
+            state["dialog"] = False
+            toggles[2].on = True
+        else:
+            state["dialog"] = True
+        return True
+    monkeypatch.setattr(n, "press", press)
+    assert n.step_settings("181", "Profile 34") == ("✔", "켬: 모든 조직의 API 키 및 로그인 허용")
+
+
+def test_dismiss_upgrade_popup_never_presses_tab_close(monkeypatch):
+    """무료 계정 옆 띠 '업그레이드' + Chrome 탭 '닫기'만 있으면 아무것도 안 누름(12-19 180 탭이 닫힘, ISSUE-155)."""
+    class Ctrl:
+        def __init__(self, ctype, name):
+            self.ControlTypeName, self.Name = ctype, name
+
+    pressed = []
+    monkeypatch.setattr(n, "press", lambda c, why: pressed.append(c) or True)
+    page = [Ctrl("ButtonControl", "업그레이드"), Ctrl("TextControl", "무료 플랜"), Ctrl("ButtonControl", "닫기")]
+    assert n._dismiss_upgrade_popup(page) is False and pressed == []
+
+
+def test_phone_wall_ignores_claude_pages():
+    """지침 글에 '전화번호'가 있어도 claude.ai 화면은 본인 확인 화면이 아님(ISSUE-155)."""
+    class Ctrl:
+        def __init__(self, name):
+            self.ControlTypeName, self.Name = "TextControl", name
+
+    ctrls = [Ctrl("학생 정보·전화번호는 적지 않는다")]
+    assert n.phone_wall(ctrls, ["https://claude.ai/project/abc"]) is False
+    assert n.phone_wall(ctrls, ["https://accounts.google.com/v3/signin/challenge/ipp"]) is True
+    assert n.phone_wall([Ctrl("다른 글")], ["https://accounts.google.com/x"]) is False

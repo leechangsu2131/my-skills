@@ -42,6 +42,13 @@ SKILL = "util-chrome-profiles"
 DELEGATE = HERE.parent / "util-ai-delegate" / "delegate.py"
 USER_DATA = Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "User Data"
 PHONE = ("전화번호", "휴대전화 번호 확인", "Verify your phone", "2단계 인증", "본인 확인")
+def phone_wall(ctrls, urls, words=None) -> bool:
+    """전화번호·본인 확인 화면인가 — claude.ai 화면은 아님(지침 글에 '전화번호'가 들어 있어 12-19 180 프로젝트에서 잘못 멈춤, ISSUE-155)."""
+    if any("claude.ai" in (u or "") for u in urls):
+        return False
+    return has_text(ctrls, words or PHONE)
+
+
 PHONE_ONLY = ("전화번호", "휴대전화 번호 확인", "Verify your phone", "본인 확인")
 WRONG_PW = ("잘못된 비밀번호", "Wrong password", "비밀번호가 잘못")
 SETUP_STEPS = ("login", "settings", "project", "group", "connect")
@@ -398,7 +405,7 @@ def sign_in(email: str, password: str, state: dict, seconds: int = 300) -> str:
         acted = False
         for w, ctrls, urls in snap:
             page = " ".join(urls)
-            if has_text(ctrls, PHONE):
+            if phone_wall(ctrls, urls):
                 raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
             if "managed-user-profile-notice" in page:
                 # 1) '이 프로필이 관리됩니다' → 계속  2) '기존 데이터 처리' → 새 직장 프로필(기본) → 확인
@@ -1036,6 +1043,51 @@ NAME_BOX = ("이름이 무엇인가요", "What should we call you", "What's your
 TERMS_PAGE = ("계정을 만들어 볼까요", "만 19세 이상", "Let's create your account", "18 years of age")
 
 
+OPTIONAL_TERMS = ("프로모션", "(선택)", "promotional", "marketing", "(optional)")
+
+
+def terms_checkboxes(ctrls) -> list[tuple]:
+    """약관 화면 체크 칸 → [(칸, 설명, 필수인가)]. 칸 이름이 비면 뒤따르는 글(다음 칸 전까지)을 설명으로."""
+    out, cur, label = [], None, []
+    for c in ctrls:
+        if c.ControlTypeName == "CheckBoxControl":
+            if cur is not None:
+                out.append((cur, " ".join(label).strip()))
+            cur, label = c, [(c.Name or "").strip()]
+        elif cur is not None and c.ControlTypeName in ("TextControl", "HyperlinkControl") and len(label) < 12:
+            label.append((c.Name or "").strip())
+        elif cur is not None and c.ControlTypeName == "ButtonControl":
+            out.append((cur, " ".join(label).strip()))
+            cur, label = None, []
+    if cur is not None:
+        out.append((cur, " ".join(label).strip()))
+    return [(c, lab, not any(k in lab.lower() for k in OPTIONAL_TERMS)) for c, lab in out]
+
+
+def _is_checked(c) -> bool | None:
+    try:
+        import uiautomation as auto
+        tp = c.GetPattern(auto.PatternId.TogglePattern)
+        return None if tp is None else tp.ToggleState == 1
+    except Exception:
+        return None
+
+
+def accept_terms(ctrls) -> bool | None:
+    """필수 칸만 체크하고(프로모션 등 선택 칸은 그대로) [계정 만들기]. 칸을 못 읽으면 None."""
+    boxes = terms_checkboxes(ctrls)
+    if not boxes or not any(req for _, _, req in boxes):
+        return None
+    acted = False
+    for c, lab, req in boxes:
+        if req and _is_checked(c) is not True:
+            acted = press(c, f"약관 체크: {lab[:30]}") or acted
+    if acted:
+        return True
+    make = _named_any(ctrls, ("계정 만들기", "Create account", "Continue", "계속"))
+    return bool(make and press(make, "계정 만들기"))
+
+
 def fedcm_account_button(ctrls, email: str):
     """'Google로 계속하기' 뒤 Chrome 이 페이지 밖에 띄우는 구글 계정 창(FedCM) — 그 계정 단추(ISSUE-155).
     모양 둘: 'google.com(으)로 claude.ai 계속하기' 목록의 '<이름> <이메일>' 단추, 한 줄 '<이름> 계정으로 계속, <이메일>' 단추."""
@@ -1054,7 +1106,7 @@ def step_login(num: str, folder: str, email: str, password: str, seconds: int = 
     settle_end = time.time() + 4.0
     while time.time() < settle_end:
         for _, ctrls, urls in snap:
-            if has_text(ctrls, PHONE):
+            if phone_wall(ctrls, urls):
                 raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
             if is_claude_logged_in(ctrls, urls):
                 return "⏭", "이미 claude.ai 로그인됨"
@@ -1088,7 +1140,7 @@ def step_login(num: str, folder: str, email: str, password: str, seconds: int = 
         acted = False
         for _, ctrls, urls in snap:
             page = " ".join(urls).lower()
-            if has_text(ctrls, PHONE):
+            if phone_wall(ctrls, urls):
                 raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
             if is_claude_logged_in(ctrls, urls):
                 return ("✔", "claude.ai 로그인 완료") if acted_login else ("⏭", "이미 claude.ai 로그인됨")
@@ -1118,8 +1170,12 @@ def step_login(num: str, folder: str, email: str, password: str, seconds: int = 
                     acted = press(pick_ctrl, "다른 계정 사용")
                     acted_login = True
             else:
-                if "onboarding" in page and has_text(ctrls, TERMS_PAGE):
-                    raise Stop("👀 Claude 새 계정 약관·나이 확인 화면 — 선생님이 체크하고 [계정 만들기] 뒤 다시(ISSUE-155)")
+                if "onboarding" in page and has_text(ctrls, TERMS_PAGE) and once("terms", 5):
+                    acted = accept_terms(ctrls)   # 선생님 12-19 "클릭하고 넘기는 것까지 하자" — 필수만 체크, 프로모션(선택)은 안 함
+                    if acted is None:
+                        raise Stop("👀 Claude 새 계정 약관 화면의 체크 칸을 못 읽음 — 선생님이 체크하고 [계정 만들기] 뒤 다시(ISSUE-155)")
+                    acted_login = True
+                    break
                 fedcm = fedcm_account_button(ctrls, email)
                 if fedcm and once("fedcm", 6):
                     acted = press(fedcm, "Chrome 구글 계정 창에서 계정 고르기(FedCM)")
@@ -1214,8 +1270,17 @@ def _dismiss_upgrade_popup(ctrls) -> bool:
             or _named_any(ctrls, ("프로젝트 생성", "Create project", "Create a project"), ("WindowControl",))
             or _named_any(ctrls, ("프로젝트 만들기", "Create project"))):
         return False
-    if has_text(ctrls, ("업그레이드", "Upgrade")):
-        btn = _named_any(ctrls, ("닫기", "나중에", "Close", "Not now"))
+    # 무료 계정은 옆 띠에 늘 '업그레이드' 단추가 있고, '닫기'는 Chrome 탭 닫기와 이름이 같다 —
+    # 전엔 페이지 전체에서 찾아 탭을 닫아 버렸다(12-19 180, ISSUE-155). 업그레이드 글자가 든 창(WindowControl) 안에서만 찾는다.
+    for win in ctrls:
+        if win.ControlTypeName != "WindowControl" or not any(k in (win.Name or "") for k in ("업그레이드", "Upgrade", "플랜", "Plan")):
+            continue
+        try:
+            import uiautomation as auto
+            inner = [c for c, _ in auto.WalkControl(win, maxDepth=15)]
+        except Exception:
+            continue
+        btn = _named_any(inner, ("닫기", "나중에", "Close", "Not now", "Maybe later"))
         if btn:
             return press(btn, "업그레이드 팝업 닫기")
     return False
@@ -1234,7 +1299,7 @@ def project_open_or_create(folder: str, project_name: str, seconds: int = 30) ->
             time.sleep(0.8)
             continue
         for w, ctrls, urls in snap:
-            if has_text(ctrls, PHONE):
+            if phone_wall(ctrls, urls):
                 raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
             # 만든 직후에는 Window:프로젝트 지침 설정 창이 곧바로 뜬다(12-19 기록 3)
             if any("claude.ai/project/" in u for u in urls) and (
@@ -1273,7 +1338,7 @@ def project_open_or_create(folder: str, project_name: str, seconds: int = 30) ->
                                 and (c.Name or "").strip() not in ("주소창 및 검색창", "Address and search bar")
                                 and not any(k in (c.Name or "").lower() for k in ("목표", "goal", "objective", "검색", "search"))),
                                None)
-                submit = _named_any(scope, ("추가", "Add", "프로젝트 만들기", "Create project", "만들기", "Create"))
+                submit = _named_any(scope, ("프로젝트 생성", "추가", "Add", "프로젝트 만들기", "Create project", "만들기", "Create"))   # 12-19 180 실제: 프로젝트 생성
                 if box and submit:
                     if not _field_value(box).strip():
                         _bring_front(w.NativeWindowHandle)
@@ -1696,7 +1761,7 @@ def oauth_login_flow(folder: str, connector: str, group_email: str, group_pw: st
             page = " ".join(urls).lower()
             # 1) 2단계 인증(폰 승인) — PHONE 보다 먼저 체크해야 challenge/dp 에서 바로 멈추지 않음
             if "accounts.google.com" in page and _is_dp_challenge(ctrls, urls):
-                if has_text(ctrls, PHONE_ONLY):
+                if phone_wall(ctrls, urls, PHONE_ONLY):
                     raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
                 _check_dont_ask_again(ctrls)
                 if not dp_printed:
@@ -1704,7 +1769,7 @@ def oauth_login_flow(folder: str, connector: str, group_email: str, group_pw: st
                     dp_printed = True
                     dp_started = time.time()
                 break
-            if has_text(ctrls, PHONE_ONLY):
+            if phone_wall(ctrls, urls, PHONE_ONLY):
                 raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
             # 2) 리디렉션 중(SetSID)
             if "accounts/setsid" in page:
@@ -1785,9 +1850,13 @@ def capability_toggles(ctrls, names=REQUIRED_CAPABILITIES) -> dict:
     return found
 
 
-def step_settings(num: str, folder: str, seconds: int = 20) -> tuple[str, str]:
-    """설정 → 기능에서 REQUIRED_CAPABILITIES 를 모두 켠다(이미 켜졌으면 ⏭). 켠 뒤 확인 창이 뜨면 허용·켜기."""
-    _goto_url(folder, CLAUDE_CAPABILITIES_URL, seconds=seconds)
+CAPABILITY_ALLOW = ("그래도 허용", "Allow anyway", "허용", "Allow", "켜기", "Turn on", "Enable")   # 실제 창: "모든 조직의 API 키와 로그인을 허용하시겠습니까?" 취소 / 그래도 허용
+
+
+def step_settings(num: str, folder: str, seconds: int = 45) -> tuple[str, str]:
+    """설정 → 기능에서 REQUIRED_CAPABILITIES 를 모두 켠다(이미 켜졌으면 ⏭).
+    '모든 조직의 API 키 및 로그인 허용'은 켜면 '허용' 확인 창이 한 번 뜸 — 그 창이 뒤 토글을 가리므로 먼저 누른다(선생님 12-19)."""
+    _goto_url(folder, CLAUDE_CAPABILITIES_URL, seconds=20)
     turned, end = [], time.time() + seconds
     while time.time() < end:
         try:
@@ -1795,6 +1864,12 @@ def step_settings(num: str, folder: str, seconds: int = 20) -> tuple[str, str]:
         except Exception:
             time.sleep(1)
             continue
+        if turned:
+            allow = _named_any(ctrls, CAPABILITY_ALLOW)
+            if allow:
+                press(allow, f"'{turned[-1]}' 허용 창")
+                time.sleep(1.5)
+                continue
         found = capability_toggles(ctrls)
         if len(found) < len(REQUIRED_CAPABILITIES):
             time.sleep(1)
@@ -1806,17 +1881,13 @@ def step_settings(num: str, folder: str, seconds: int = 20) -> tuple[str, str]:
         if not off:
             return ("✔", f"켬: {'·'.join(turned)}") if turned else ("⏭", "필요한 기능 이미 모두 켜짐")
         nm = off[0]
-        if nm in turned:   # 눌렀는데 그대로 — 확인 창이면 누르고 한 번 더 봄
-            ok = _named_any(ctrls, ("허용", "켜기", "확인", "계속", "Allow", "Turn on", "Enable", "Confirm", "Continue"))
-            if ok:
-                press(ok, f"'{nm}' 확인 창")
-                time.sleep(1.5)
-                continue
+        if turned.count(nm) >= 2:
             return "✗", f"'{nm}' 를 눌러도 안 켜짐"
         press(found[nm], f"기능 켜기: {nm}")
         turned.append(nm)
         time.sleep(1.5)
-    return "✗", f"{seconds}초 안에 기능 화면을 못 읽음 — 남은 것: {'·'.join(REQUIRED_CAPABILITIES)}"
+    left = [nm for nm in REQUIRED_CAPABILITIES if nm not in turned]
+    return "✗", f"{seconds}초 안에 기능 화면을 다 못 봄 — 누른 것: {'·'.join(turned) or '없음'}, 남은 것: {'·'.join(left) or '확인 못 함'}"
 
 
 def step_connect(num: str, folder: str, group: str, seconds: int = 20) -> tuple[str, str]:
@@ -1825,8 +1896,8 @@ def step_connect(num: str, folder: str, group: str, seconds: int = 20) -> tuple[
     if not needed:
         return "⏭", "이 그룹에 연결할 커넥터 없음"
     snap = _open_plugins_page(folder, num, seconds=seconds)
-    for _, ctrls, _ in snap:
-        if has_text(ctrls, PHONE_ONLY):
+    for _, ctrls, urls in snap:
+        if phone_wall(ctrls, urls, PHONE_ONLY):
             raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
     all_ctrls = [c for _, ctrls, _ in snap for c in ctrls]
     missing = connectors_missing(all_ctrls, needed)

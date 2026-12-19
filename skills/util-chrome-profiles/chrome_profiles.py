@@ -94,13 +94,28 @@ def _guard_shared_write(path: Path) -> None:
         raise RuntimeError("시험이 진짜 공유 설정에 쓰려 함")
 
 
+def important_changes(disk: dict, merged: dict, mode_keys=()) -> list[str]:
+    """디스크 값과 쓰려는 값의 중요 설정 차이(모드·모드 칸·권한 단계·스캔 제외 +/−). ISSUE-153."""
+    out = []
+    for key in ("automation_mode", *mode_keys, "allow_level"):
+        if key in disk and disk.get(key) != merged.get(key):
+            out.append(f"{key}: {disk.get(key)!r} → {merged.get(key)!r}")
+    old, new = set(disk.get("claude_excluded") or []), set(merged.get("claude_excluded") or [])
+    out += [f"+{sid[:12]}" for sid in sorted(new - old)] + [f"−{sid[:12]}" for sid in sorted(old - new)]
+    return out
+
+
+def is_worktree_script(script: Path) -> bool:
+    """스크립트가 git 작업 사본(저장소 루트 .git 이 파일)이나 Codex 작업 폴더에 있나(ISSUE-153)."""
+    script = Path(script).resolve()
+    low = str(script).lower().replace("\\", "/")
+    return (script.parent.parent.parent / ".git").is_file() or "/.codex/worktrees/" in low
+
+
 def _is_worktree_read_only() -> bool:
     if os.environ.get("MYSKILLS_ALLOW_WORKTREE_WRITE") == "1":
         return False
-    root = Path(__file__).resolve().parent.parent.parent
-    git = root / ".git"
-    return (git.is_file() or ".codex\\worktrees\\" in str(Path(__file__).resolve()).lower()
-            or ".codex/worktrees/" in str(Path(__file__).resolve()).lower())
+    return is_worktree_script(Path(__file__))
 UNGROUPED = config_merge.UNGROUPED
 OTHER = "기타 브라우저 창"
 CHANGE_THRESHOLD = 2.0   # 32x32 흑백 축소본의 평균 밝기 차이. 클수록 둔감하다.
@@ -7151,6 +7166,9 @@ class Manager(QMainWindow):
                 QTimer.singleShot(0, self.adopt_config)
             return
         if merged != disk:
+            changes = important_changes(disk if isinstance(disk, dict) else {}, merged, self._mode_boxes.keys())
+            if changes:   # 누가 무엇을 썼는지(ISSUE-153) — 실제로 쓰는 결과와 디스크를 비교
+                automation_log("설정 파일 씀 — 중요 값", changes + [process_note()])
             if isinstance(disk, dict) and disk.get("automation_mode") not in (None, merged.get("automation_mode")):
                 automation_log("설정 모드를 공유 파일에 바꿔 씀", [   # 다음에 또 바뀌면 누가 썼는지 바로 보이게(ISSUE-102)
                     f"{disk.get('automation_mode')} → {merged.get('automation_mode')}", process_note()])
@@ -7668,22 +7686,7 @@ class Manager(QMainWindow):
         if self._tree_columns_dirty:   # 열 너비는 PC 마다 다를 수 있어 사용자가 바꿨을 때만 적는다
             self.cfg["tree_columns"] = self.tree_columns_state()
             self._tree_columns_dirty = False
-        disk = config_merge.read_json(CONFIG) if CONFIG.exists() else {}
-        outgoing = self.cfg_to_file()
-        important = ("automation_mode", *self._mode_boxes.keys(), "allow_level", "claude_excluded")
-        changes = []
-        for key in important:
-            old, new = (disk or {}).get(key), outgoing.get(key)
-            if (key in (disk or {}) or key == "claude_excluded") and old != new:
-                if key == "claude_excluded":
-                    old_set, new_set = set(old or []), set(new or [])
-                    changes.extend([f"+{sid[:12]}" for sid in sorted(new_set-old_set)])
-                    changes.extend([f"−{sid[:12]}" for sid in sorted(old_set-new_set)])
-                else:
-                    changes.append(f"{key}: {old!r} → {new!r}")
-        if changes:
-            automation_log("설정 파일 씀 — 중요 값", changes + [process_note()])
-        self.write_config(outgoing)
+        self.write_config(self.cfg_to_file())
 
     def keep_mode_unless_touched(self) -> None:
         """사람이 이 프로세스 화면에서 모드·자동화 칸을 바꾸지 않았는데 모드가 파일과 달라졌으면 파일 값으로 되돌린다(ISSUE-102).

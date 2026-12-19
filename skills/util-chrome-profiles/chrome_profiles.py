@@ -2668,7 +2668,8 @@ import chat_watch  # noqa: E402  같은 폴더: 계정별 대화 기록·자동�
 import work_chats  # noqa: E402  PC별 작업 대화 기록(ISSUE-131)
 import usage_pause  # noqa: E402  같은 폴더: 일시 중지 문구 → 다시 쓸 시각 (pauses.json)
 import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.csv 에 한 줄 (ISSUE-006)
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, QSettings, Signal  # noqa: E402
+from PySide6.QtCore import (QEvent, QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool,
+                            QTimer, QSettings, Signal)  # noqa: E402
 from PySide6.QtGui import QBrush, QColor, QCursor, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFrame,
@@ -3591,6 +3592,27 @@ class TaskDoneWorker(QObject):
             "tids": tids,
             "result": res,
         })
+
+
+class BackgroundCallSignals(QObject):
+    finished = Signal(object)
+
+
+class BackgroundCall(QRunnable):
+    """화면과 무관한 느린 조회를 스레드풀에서 돌리고 결과만 Qt 신호로 돌려준다."""
+
+    def __init__(self, fn):
+        super().__init__()
+        self.signals = BackgroundCallSignals()
+        self.fn = fn
+
+    def run(self):
+        started = time.perf_counter()
+        try:
+            result = (True, self.fn(), None)
+        except Exception as exc:
+            result = (False, None, exc)
+        self.signals.finished.emit((*result, (time.perf_counter() - started) * 1000.0))
 
 
 class TextScanner(QObject):
@@ -5880,6 +5902,8 @@ class Manager(QMainWindow):
         self.reply_window = None
         self.other_group: QTreeWidgetItem | None = None
         self.windows: dict[int, dict] = {}   # hwnd → 창 상태. key = 프로필 폴더명 또는 "@앱ID"
+        self._window_title_cache: dict[int, str] = {}
+        self._window_title_refreshing = False
         self.capture_order: list[int] = []
         self.launch_queue: list[tuple[str, str, bool]] = []   # (프로필 키, 주소, 새 창?)
         self.solo_launch: set[str] = set()   # 하나씩 직접 연 프로필 — 이 PC 창 수 제한을 받지 않음(ISSUE-103)
@@ -6335,6 +6359,7 @@ class Manager(QMainWindow):
         self.watch_timer.start(30000)
         self._code_changed: list[str] = []
         self._code_snapshot: dict[str, float] = {}   # 앞 차례에 본 코드 시각 — 1분 그대로여야 다시 켬(ISSUE-084)
+        self._code_check_running = False
         self._auto_restarting = False
         self.code_timer = QTimer(self)   # 켠 뒤 코드가 바뀌었는지 1분마다(ISSUE-075)
         self.code_timer.timeout.connect(lambda: self.timed("code_check", self.check_code_update))
@@ -7269,7 +7294,27 @@ class Manager(QMainWindow):
     def check_code_update(self) -> None:
         """켠 뒤 코드가 바뀌었으면(저장소를 받음) 창 제목에 '새 판 있음'을 띄우고 한 번 알린다(ISSUE-075).
         예전 판이 며칠씩 돌며 새 규칙을 모른 채 공유 설정을 저장한 일이 있어서(12-04~12-08)."""
-        changed = code_update.changed_since(CODE_AT_START)
+        if self._code_check_running:
+            return
+        self._code_check_running = True
+        job = BackgroundCall(lambda: code_update.changed_since(CODE_AT_START))
+        self._code_check_job = job
+        job.signals.finished.connect(self._code_check_finished)
+        QThreadPool.globalInstance().start(job)
+
+    def _code_check_finished(self, outcome: tuple[bool, object, Exception | None, float]) -> None:
+        self._code_check_running = False
+        self._code_check_job = None
+        ok, changed, error, elapsed_ms = outcome
+        if not ok:
+            automation_log("코드 변경 확인 실패", [f"{type(error).__name__} ({elapsed_ms:.1f}ms)"])
+            return
+        if elapsed_ms > UI_SLOW_MS:
+            automation_log("code_check background git", [f"{elapsed_ms:.1f}ms"])
+        self.timed("code_check", self._apply_code_update, changed)
+
+    def _apply_code_update(self, changed: list[str]) -> None:
+        """git 결과만 화면 스레드에서 반영한다."""
         if changed and changed == self._code_changed:
             self.try_auto_restart()
             return
@@ -8473,6 +8518,7 @@ class Manager(QMainWindow):
         live_set = set(live)
         for hwnd in [h for h in self.windows if h not in live_set]:  # 닫힌 창
             self.thumbs.takeItem(self.thumbs.row(self.windows.pop(hwnd)["item"]))
+            self._window_title_cache.pop(hwnd, None)
             self._taskbar_grouped.discard(hwnd)
             if hasattr(self, "_taskbar_group_kinds"):
                 self._taskbar_group_kinds.pop(hwnd, None)
@@ -8698,8 +8744,11 @@ class Manager(QMainWindow):
             self.restore_button.hide()
 
     def monitor(self):
+        tick_started = time.perf_counter()
         now = time.time()
         self.sync_windows(now)
+        self._request_window_titles()
+        sync_ms = (time.perf_counter() - tick_started) * 1000.0
         fg = foreground_root_window()
         if fg in self.windows and user_idle_seconds() < TYPING_IDLE:
             _touched_windows.add(fg)   # 사람이 그 창을 씀 — 뒤 Claude 탭에 새 글을 보냈을 수 있다(ISSUE-113)
@@ -8711,6 +8760,7 @@ class Manager(QMainWindow):
         if not scrolling_tree:
             self.capture_some(now)
             self.refresh_work(now)
+        capture_work_ms = (time.perf_counter() - tick_started) * 1000.0 - sync_ms
         now_dt = datetime.now()
         self.check_pauses(now_dt)
         self.auto_close_paused(now)
@@ -8735,7 +8785,7 @@ class Manager(QMainWindow):
                 self.dashboard.set_chats(self.dashboard_chats())
         idle_limit = self.idle_spin.value()
         for hwnd, st in self.windows.items():
-            lines = [self.label(hwnd), win_title(hwnd)[:34]]
+            lines = [self.label(hwnd), self._window_title_cache.get(hwnd, "")[:34]]
             status = []
             if st["watch"]:
                 idle = int(now - st["last_change"])
@@ -8770,6 +8820,35 @@ class Manager(QMainWindow):
             new_text = "\n".join(lines)
             if st["item"].text() != new_text:
                 st["item"].setText(new_text)
+        elapsed_ms = (time.perf_counter() - tick_started) * 1000.0
+        if elapsed_ms > UI_SLOW_MS:
+            automation_log("monitor 단계", [f"{elapsed_ms:.1f}ms (창 동기화 {sync_ms:.1f}ms, 캡처·작업 {capture_work_ms:.1f}ms, 나머지 {elapsed_ms - sync_ms - capture_work_ms:.1f}ms)"])
+
+    def _request_window_titles(self) -> None:
+        """창 제목 조회는 창 프로세스 응답을 기다릴 수 있어 스레드풀에서 읽는다."""
+        if self._window_title_refreshing:
+            return
+        hwnds = tuple(self.windows)
+        if not hwnds:
+            return
+        self._window_title_refreshing = True
+        job = BackgroundCall(lambda: {hwnd: win_title(hwnd) for hwnd in hwnds})
+        self._window_title_job = job
+        job.signals.finished.connect(self._window_titles_finished)
+        QThreadPool.globalInstance().start(job)
+
+    def _window_titles_finished(self, outcome: tuple[bool, object, Exception | None, float]) -> None:
+        self._window_title_refreshing = False
+        self._window_title_job = None
+        ok, titles, error, elapsed_ms = outcome
+        if not ok:
+            automation_log("창 제목 읽기 실패", [f"{type(error).__name__} ({elapsed_ms:.1f}ms)"])
+            return
+        if elapsed_ms > UI_SLOW_MS:
+            automation_log("창 제목 백그라운드 읽기", [f"{len(titles)}개 {elapsed_ms:.1f}ms"])
+        for hwnd, title in titles.items():
+            if hwnd in self.windows and self._window_title_cache.get(hwnd) != title:
+                self._window_title_cache[hwnd] = title
 
     def alert(self, hwnd: int, message: str):
         st = self.windows[hwnd]
@@ -9317,6 +9396,8 @@ class Manager(QMainWindow):
 
     def on_texts(self, results: dict):
         """다른 스레드가 읽어 온 페이지 글 처리(이 함수는 화면 스레드에서 돈다)."""
+        started = time.perf_counter()
+        save_last_chat_urls = False
         for hwnd, result in results.items():
             st = self.windows.get(hwnd)
             if not st or not result:
@@ -9375,7 +9456,7 @@ class Manager(QMainWindow):
                 sid = self.sid(key)
                 if self.cfg["last_chat_urls"].get(sid) != chat_url:
                     self.cfg["last_chat_urls"][sid] = chat_url
-                    self.save()
+                    save_last_chat_urls = True
             if (is_antigravity_auth_url(result.get("url")) and key
                     and self.sid(key).removeprefix("acct:").lower() not in delegate_tracked_agy_emails()):
                 now_dt = datetime.now()
@@ -9411,6 +9492,14 @@ class Manager(QMainWindow):
                 for phrase in now_seen - st["text_seen"]:  # 새로 나타난 것만 알림
                     self.alert(hwnd, f"'{phrase}' 글자가 보입니다.")
                 st["text_seen"] = now_seen
+        save_ms = 0.0
+        if save_last_chat_urls:
+            save_started = time.perf_counter()
+            self.save()
+            save_ms = (time.perf_counter() - save_started) * 1000.0
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        if elapsed_ms > UI_SLOW_MS:
+            automation_log("scan_done 단계", [f"{elapsed_ms:.1f}ms (창 {len(results)}개, save {save_ms:.1f}ms, 처리 {elapsed_ms - save_ms:.1f}ms)"])
 
     # ───── 답글 모으기 ─────
     def check_stalled_wake(self, hwnd: int) -> None:

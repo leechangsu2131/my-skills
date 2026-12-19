@@ -23,11 +23,14 @@
   - 시험: `test_confirm_check.py` 에 23개 정의 확인·`confirm_signal` 중복/10분/이메일 가림·대표 3곳(띠·단축키·작업표시줄) 대역 시험 추가. 전체 `pytest -q skills/util-chrome-profiles` → 420 passed / 5 failed(원래 실패 4개: `test_chatgpt_web` 3·`test_task_done` 1 + `test_read_bg_claude_tab_peek_and_restore` 단독 재실행 통과).
 - → 노하우: KNOWHOW.md §0 (고치는 일 지시서 `확인 신호:` 필수 · 새 기능은 `confirm_signal` 로 남김 · `confirm_check.py`)
 
-### ISSUE-152: 매니저가 1~2분마다 1.4초씩 멈춤 — `scan_done`·`monitor`·`code_check` 가 화면 스레드에서 오래 걸림 (2026-12-19, 총괄 — ISSUE-150 판정 도구가 찾음)
-- **상태**: 📌 백로그 — 선생님께 여쭤 Codex
-- **본 것(12-19 06~09시 automation.log 'UI 멈춤')**: `scan_done` 126번 평균 1430ms·최대 3675ms, `monitor` 81번 평균 283ms·최대 5604ms, `code_check` 6번 평균 1136ms, `task_tab` 13번 평균 148ms. '작업 탭 계산 느림' 오늘 39번(55~66ms, state 계산이 대부분).
-- **확인 신호**: 고친 뒤 'UI 멈춤' 줄의 `scan_done`·`monitor` 가 200ms 아래로(`confirm_check.py --issue 152`).
-
+### ISSUE-152: 매니저가 1~2분마다 1.4초씩 멈춤 — scan_done·monitor·code_check가 화면 스레드에서 오래 걸림 (2026-12-19, 총괄 — ISSUE-150 판정 도구가 찾음)
+- **상태**: 🟡 코드·대역 시험 끝 — 매니저 한 시간 기록 확인 대기
+- **본 것(12-19 06~09시 automation.log 'UI 멈춤')**: scan_done 126번 평균 1430ms·최대 3675ms, monitor 81번 평균 283ms·최대 5604ms, code_check 6번 평균 1136ms, task_tab 13번 평균 148ms. '작업 탭 계산 느림' 오늘 39번(55~66ms, state 계산이 대부분).
+- **원인(기존 로그 수치 + 코드 경로; 실제 매니저는 실행하지 않고 계측 지점만 추가)**: scan_done의 UIA 페이지 읽기 자체는 TextScanner 스레드에서 끝나지만, 완료 콜백 on_texts가 화면 스레드에서 창별 알림·상태·기록을 처리하고, 대화 주소가 바뀐 창마다 save()→설정 파일 읽기·병합·쓰기까지 반복했다. 이 중복 저장을 한 결과 묶음당 1회로 합치고 처리/저장 ms를 scan_done 단계에 남긴다. monitor는 매초 win_title()로 각 브라우저 창 제목을 동기 조회하고, capture_some·작업·상태 표시를 화면 스레드에서 수행했다. 제목 조회는 스레드풀로 옮겨 결과만 UI 캐시에 반영하며, 콜백 구간을 창 동기화·캡처/작업·나머지로 재어 monitor 단계에 남긴다. code_check는 code_update.changed_since()가 git 명령을 동기로 실행하던 것이 원인이라 스레드풀로 옮겼다. task_tab은 recent_dashboard_state()가 평균의 대부분(상태 계산)을 쓰며, 기존 캐시·트리 서명 비교는 그대로 두어 동일 결과면 재계산·재그리기를 건너뛴다.
+- **한 것**: BackgroundCall 스레드풀 작업자로 git 변경 확인·창 제목 조회를 옮기고, Signal 완료 콜백에서 화면 상태만 반영한다. 예외는 기록하고 다음 주기 재시도를 허용한다. on_texts에서 여러 창의 last_chat_urls가 달라져도 저장은 묶음 끝에 한 번만 한다. timed의 80ms UI 멈춤 기록은 유지했다. confirm_check.py --issue 152에는 요청한 200ms 초과 정규식을 추가했다. 느린 콜백 내부 시간은 time.perf_counter로 진단 로그에 남긴다.
+- **시험**: 새 대역 시험으로 git 조회가 화면을 막지 않고 결과가 UI 스레드에서 반영됨, 예외 뒤 다음 조회 진행, 여러 창 대화 주소 저장 1회, 제목 조회 백그라운드 실행·같은 결과 캐시 유지 확인. 작업 탭 기존 성능 시험에서 같은 입력일 때 같은 트리 항목을 유지하는지 확인. 전체 python -m pytest -q skills/util-chrome-profiles: 422 passed, 4 failed(예상한 Pillow 없음 3개·비관련 test_task_done 메뉴 1개).
+- **확인 신호**: confirm_check.py --issue 152에서 한 시간 동안 scan_done·monitor의 'UI 멈춤'이 200ms를 초과한 줄이 없어야 한다(도구는 pass 대신 초과 줄을 bad로 찾음).
+- → 노하우: KNOWHOW.md §5
 ### ISSUE-151: '문제 신고' 단축키 + 로그·풍선에 이슈 번호 — 나중에 문제가 나도 어느 일인지 바로 (2026-12-19, 선생님 "그전에 했던 일일수도 있어서 … 숫자 많아지면 어려워지니")
 - **상태**: 📌 백로그 — ISSUE-150 1단계 뒤, Codex
 - **안**: ① 새로 넣는 automation.log 줄·풍선 도움말 끝에 `(ISSUE-N)` ② 매니저 단축키 '문제 신고': 화면 캡처 + 최근 30분 기록 + 상태(`dashboard.py state`) + 최근 3일 이 스킬 커밋(바뀐 함수·이슈 번호)을 `reports/<시각>/` 에 묶고 automation.log 한 줄 → 총괄이 "이상해" 한마디에 그 묶음부터 읽음(KNOWHOW §1 앞자리).

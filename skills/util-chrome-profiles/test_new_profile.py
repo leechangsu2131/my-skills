@@ -544,3 +544,17 @@ def test_plugin_detail_not_connected_despite_sidebar_more_options():
     assert n._is_connector_connected_here(before, url, "GitHub") is False
     assert n._is_connector_connected_here(side + [Ctrl("TextControl", "GitHub"), Ctrl("ButtonControl", "“인증됨” 정보")], url, "GitHub") is False
     assert n._is_connector_connected_here(after, url, "GitHub") is True
+
+
+def test_snapshot_retries_while_page_changes(monkeypatch):
+    """누른 뒤 페이지가 바뀌는 중 COMError 는 다시 읽음 — 181 connect 가 그 오류로 끝났음(ISSUE-155)."""
+    calls = []
+
+    def once(folder):
+        calls.append(folder)
+        if len(calls) < 3:
+            raise OSError("COMError -2147220991")
+        return [("w", [], ["https://claude.ai/new"])]
+    monkeypatch.setattr(n, "_snapshot_once", once)
+    monkeypatch.setattr(n.time, "sleep", lambda s: None)
+    assert n.snapshot("Profile 34") == [("w", [], ["https://claude.ai/new"])] and len(calls) == 3

@@ -297,8 +297,20 @@ def _url(doc) -> str:
         return ""
 
 
-def snapshot(folder: str) -> list[tuple]:
-    """[(창, 컨트롤 목록, 문서 주소 목록)] — 페이지가 안 그려졌으면 창을 앞으로 가져와 다시 읽는다."""
+def snapshot(folder: str, tries: int = 4) -> list[tuple]:
+    """[(창, 컨트롤 목록, 문서 주소 목록)]. 페이지가 바뀌는 중에 읽으면 COMError — 실패가 아니라 잠깐 뒤 다시 읽을 신호(ISSUE-155)."""
+    for i in range(tries):
+        try:
+            return _snapshot_once(folder)
+        except Exception as exc:   # noqa: BLE001 — COMError 등 읽는 사이 바뀐 화면
+            if i == tries - 1:
+                raise
+            time.sleep(0.8 + 0.4 * i)
+    return []
+
+
+def _snapshot_once(folder: str) -> list[tuple]:
+    """페이지가 안 그려졌으면 창을 앞으로 가져와 다시 읽는다."""
     import uiautomation as auto
     out = []
     for w in windows(folder):
@@ -319,8 +331,16 @@ def named(ctrls, name: str, ctype: str = "ButtonControl"):
     return next((c for c in ctrls if c.ControlTypeName == ctype and (c.Name or "").strip() == name), None)
 
 
+def _safe_name(c) -> str:
+    """읽는 사이 페이지가 바뀐 컨트롤은 COMError — 빈 이름으로(ISSUE-155 181)."""
+    try:
+        return c.Name or ""
+    except Exception:
+        return ""
+
+
 def has_text(ctrls, words) -> bool:
-    text = " ".join(c.Name or "" for c in ctrls)
+    text = " ".join(_safe_name(c) for c in ctrls)
     return any(w.lower() in text.lower() for w in words)
 
 
@@ -1773,74 +1793,80 @@ def oauth_login_flow(folder: str, connector: str, group_email: str, group_pw: st
             time.sleep(1.0)
             continue
         acted = False
-        for _, ctrls, urls in snap:
-            page = " ".join(urls).lower()
-            # 1) 2단계 인증(폰 승인) — PHONE 보다 먼저 체크해야 challenge/dp 에서 바로 멈추지 않음
-            if "accounts.google.com" in page and _is_dp_challenge(ctrls, urls):
-                # 폰 승인 화면 자체에 'Google에서 본인 확인을 진행합니다' 글이 있음 — 여기선 멈추지 않고 승인을 기다림(12-19 180)
-                _check_dont_ask_again(ctrls)
-                if not dp_printed:
-                    print("👀 폰에서 구글 2단계 승인", flush=True)
-                    dp_printed = True
-                    dp_started = time.time()
-                break
-            if phone_wall(ctrls, urls, PHONE_ONLY):
-                raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
-            # 2) 리디렉션 중(SetSID)
-            if "accounts/setsid" in page:
-                break
-            # 3) 돌아옴 — 플러그인 상세/목록에서 연결됨 확인(기록 9)
-            if "claude.ai" in page and ("plugins/id/" in page or "settings/plugins" in page):
-                if _is_connector_connected_here(ctrls, urls, connector):
-                    return
-            # 4) GitHub 로그인 / 승인 화면(기록 7)
-            if "github.com" in page:
-                if "login" in page:
-                    gbtn = _contains_any(ctrls, ("continue with google", "google로 계속", "google 계정으로 계속"))
-                    if gbtn and once("gh_google", 15):
-                        acted = press(gbtn, "GitHub → Continue with Google")
+        try:
+            for _, ctrls, urls in snap:
+                page = " ".join(urls).lower()
+                # 1) 2단계 인증(폰 승인) — PHONE 보다 먼저 체크해야 challenge/dp 에서 바로 멈추지 않음
+                if "accounts.google.com" in page and _is_dp_challenge(ctrls, urls):
+                    # 폰 승인 화면 자체에 'Google에서 본인 확인을 진행합니다' 글이 있음 — 여기선 멈추지 않고 승인을 기다림(12-19 180)
+                    _check_dont_ask_again(ctrls)
+                    if not dp_printed:
+                        print("👀 폰에서 구글 2단계 승인", flush=True)
+                        dp_printed = True
+                        dp_started = time.time()
+                    break
+                if phone_wall(ctrls, urls, PHONE_ONLY):
+                    raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
+                # 2) 리디렉션 중(SetSID)
+                if "accounts/setsid" in page:
+                    break
+                # 3) 돌아옴 — 플러그인 상세/목록에서 연결됨 확인(기록 9)
+                if "claude.ai" in page and ("plugins/id/" in page or "settings/plugins" in page):
+                    if _is_connector_connected_here(ctrls, urls, connector):
+                        return
+                # 4) GitHub 로그인 / 승인 화면(기록 7)
+                if "github.com" in page:
+                    if "login" in page:
+                        gbtn = _contains_any(ctrls, ("continue with google", "google로 계속", "google 계정으로 계속"))
+                        if gbtn and once("gh_google", 15):
+                            acted = press(gbtn, "GitHub → Continue with Google")
+                            break
+                    auth_btn = next(
+                        (c for c in ctrls if c.ControlTypeName == "ButtonControl"
+                         and ((c.Name or "").strip().lower() == "승인"
+                              or (c.Name or "").strip().lower().startswith("authorize"))),
+                        None,
+                    )
+                    if auth_btn and once("gh_auth", 10):
+                        acted = press(auth_btn, f"{connector} 승인(Authorize)")
                         break
-                auth_btn = next(
-                    (c for c in ctrls if c.ControlTypeName == "ButtonControl"
-                     and ((c.Name or "").strip().lower() == "승인"
-                          or (c.Name or "").strip().lower().startswith("authorize"))),
-                    None,
-                )
-                if auth_btn and once("gh_auth", 10):
-                    acted = press(auth_btn, f"{connector} 승인(Authorize)")
-                    break
-            # 5) 구글 로그인·계정 고르기·동의(기록 8)
-            if "accounts.google.com" in page:
-                if "challenge/pwd" in page:
-                    if _handle_google_pwd(
-                        ctrls, group_pw, once,
-                        "비밀번호가 틀렸다고 나옴 — 계정 잠김 막으려 멈춤(.env 그룹 계정 확인)",
-                        ".env 에 그룹 계정 비밀번호가 없음",
-                    ):
-                        acted = True
-                    break
-                consent = _named_any(ctrls, ("계속", "Continue", "허용", "Allow", "확인", "Confirm"))
-                pick_action, pick_ctrl = choose_google_account_action(ctrls, group_email)
-                box = next((c for c in ctrls if c.ControlTypeName == "EditControl"
-                            and any(k in (c.Name or "") for k in ("이메일", "Email"))), None)
-                nxt = _named_any(ctrls, ("다음", "Next"))
-                if consent and once("consent"):
-                    acted = press(consent, "구글 동의 계속")
-                elif pick_action == "pick" and once("pick"):
-                    acted = press(pick_ctrl, "구글 계정 고르기(그룹 계정)")
-                elif box and nxt and once("email", 20):
-                    set_value(box, group_email)
-                    acted = press(nxt, "그룹 이메일 넣고 다음")
-                elif pick_action == "other" and once("other"):
-                    acted = press(pick_ctrl, "다른 계정 사용")
-                if acted:
-                    break
-            # 6) 혹시 Chrome 자체 계정 창(FedCM)이 뜨면 그룹 계정으로 고름
-            if "claude.ai" in page:
-                fedcm = fedcm_account_button(ctrls, group_email)
-                if fedcm and once("fedcm", 6):
-                    acted = press(fedcm, "Chrome 구글 계정 창에서 그룹 계정 고르기(FedCM)")
-                    break
+                # 5) 구글 로그인·계정 고르기·동의(기록 8)
+                if "accounts.google.com" in page:
+                    if "challenge/pwd" in page:
+                        if _handle_google_pwd(
+                            ctrls, group_pw, once,
+                            "비밀번호가 틀렸다고 나옴 — 계정 잠김 막으려 멈춤(.env 그룹 계정 확인)",
+                            ".env 에 그룹 계정 비밀번호가 없음",
+                        ):
+                            acted = True
+                        break
+                    consent = _named_any(ctrls, ("계속", "Continue", "허용", "Allow", "확인", "Confirm"))
+                    pick_action, pick_ctrl = choose_google_account_action(ctrls, group_email)
+                    box = next((c for c in ctrls if c.ControlTypeName == "EditControl"
+                                and any(k in (c.Name or "") for k in ("이메일", "Email"))), None)
+                    nxt = _named_any(ctrls, ("다음", "Next"))
+                    if consent and once("consent"):
+                        acted = press(consent, "구글 동의 계속")
+                    elif pick_action == "pick" and once("pick"):
+                        acted = press(pick_ctrl, "구글 계정 고르기(그룹 계정)")
+                    elif box and nxt and once("email", 20):
+                        set_value(box, group_email)
+                        acted = press(nxt, "그룹 이메일 넣고 다음")
+                    elif pick_action == "other" and once("other"):
+                        acted = press(pick_ctrl, "다른 계정 사용")
+                    if acted:
+                        break
+                # 6) 혹시 Chrome 자체 계정 창(FedCM)이 뜨면 그룹 계정으로 고름
+                if "claude.ai" in page:
+                    fedcm = fedcm_account_button(ctrls, group_email)
+                    if fedcm and once("fedcm", 6):
+                        acted = press(fedcm, "Chrome 구글 계정 창에서 그룹 계정 고르기(FedCM)")
+                        break
+        except Stop:
+            raise
+        except Exception:   # 누른 뒤 페이지가 바뀌는 중 COMError — 잠깐 뒤 다시 읽음(ISSUE-155 181)
+            time.sleep(1.0)
+            continue
         time.sleep(1.5 if acted else 1.2)
     raise Stop(f"{connector} 연결이 {seconds}초 안에 안 끝남 — --steps connect 로 다시")
 

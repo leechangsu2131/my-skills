@@ -109,6 +109,7 @@ def test_setup_result_table_skip_and_retry_failed_only(monkeypatch, capsys):
     monkeypatch.setattr(n, "folder_for", lambda email: "Profile 36")
     monkeypatch.setattr(n, "read_shared_config", lambda *a, **kw: {"group_prompts": {}})
     monkeypatch.setattr(n, "step_login", lambda *a, **kw: ("⏭", "이미 claude.ai 로그인됨"))
+    monkeypatch.setattr(n, "step_settings", lambda *a, **kw: ("⏭", "필요한 기능 이미 모두 켜짐"))
     monkeypatch.setattr(n, "step_group", lambda *a, **kw: ("👀", "매니저를 켜고 다시"))
     monkeypatch.setattr(n, "step_connect", lambda *a, **kw: ("👀", "GitLab·Supabase 를 이 계정으로 연결해 주세요"))
 
@@ -127,7 +128,7 @@ def test_setup_result_table_skip_and_retry_failed_only(monkeypatch, capsys):
     code2 = n.main(["setup", "180", "--group", "홈페이지"])
     out2 = capsys.readouterr().out
     assert code2 == 0
-    assert "180 | ⏭(이미 claude.ai 로그인됨) | ✔ | ⏭(이미 '홈페이지' 그룹에 있음) | ⏭(이미 모든 커넥터 연결됨)" in out2
+    assert "180 | ⏭(이미 claude.ai 로그인됨) | ⏭(필요한 기능 이미 모두 켜짐) | ✔ | ⏭(이미 '홈페이지' 그룹에 있음) | ⏭(이미 모든 커넥터 연결됨)" in out2
 
     # 실패한 단계만 골라서 실행
     assert n.main(["setup", "180", "--group", "홈페이지", "--steps", "project"]) == 0
@@ -413,3 +414,27 @@ def test_dry_run_table_auto_or_eye_and_no_email_leak(monkeypatch):
     out_eye = n.format_dry_run_table(["180"], "깃허브", ["login", "project", "group", "connect"])
     assert "GitHub(👀)" in out_eye
     assert secret_email not in out_eye and secret_pw not in out_eye
+
+
+def test_step_settings_turns_on_required_and_skips_when_on(monkeypatch):
+    """설정 → 기능: 꺼진 필수 기능만 눌러 켜고, 다 켜졌으면 ⏭(선생님 12-19, ISSUE-155)."""
+    class Ctrl:
+        def __init__(self, name, on):
+            self.ControlTypeName, self.Name, self.on = "ButtonControl", name, on
+
+    ctrls = [Ctrl(nm, nm != "파일 생성 중 인터넷 사용") for nm in n.REQUIRED_CAPABILITIES] + [Ctrl("탭 검색", None)]
+    pressed = []
+    monkeypatch.setattr(n, "_goto_url", lambda *a, **k: [])
+    monkeypatch.setattr(n, "snapshot", lambda folder: [(None, ctrls, ["https://claude.ai/new#settings/capabilities"])])
+    monkeypatch.setattr(n, "toggle_on", lambda c: c.on)
+    monkeypatch.setattr(n.time, "sleep", lambda s: None)
+
+    def press(c, why):
+        pressed.append(c.Name)
+        c.on = True
+        return True
+    monkeypatch.setattr(n, "press", press)
+    assert n.step_settings("180", "Profile 33") == ("✔", "켬: 파일 생성 중 인터넷 사용")
+    assert pressed == ["파일 생성 중 인터넷 사용"]
+    assert n.step_settings("180", "Profile 33")[0] == "⏭"
+    assert n.parse_steps("login,settings") == ["login", "settings"]

@@ -3,7 +3,7 @@
 python new_profile.py 177 178 [--photo-dir 폴더] [--skip-photo] [--skip-agy] [--keep-starter]
 python new_profile.py 167 174 --startup-only        # 이미 있는 프로필에 시작 페이지만
 python new_profile.py --folder "Profile 23" --startup-url https://claude.ai/new   # 폴더로(매니저 메뉴가 부름)
-python new_profile.py setup 180 181 --group 홈페이지 [--dry-run] [--steps login,project,group,connect]
+python new_profile.py setup 180 181 --group 홈페이지 [--dry-run] [--steps login,settings,project,group,connect]
 
 - 계정: google.env(admin-google-profile-picture 와 같은 파일)의 별칭 '학생<번호>' 줄 — 이메일·비밀번호.
   값은 출력하지 않는다. 비밀번호는 접근성 SetValue 로만 넣는다(키보드로 치면 다른 창에 들어갈 수 있음).
@@ -44,7 +44,10 @@ USER_DATA = Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "Us
 PHONE = ("전화번호", "휴대전화 번호 확인", "Verify your phone", "2단계 인증", "본인 확인")
 PHONE_ONLY = ("전화번호", "휴대전화 번호 확인", "Verify your phone", "본인 확인")
 WRONG_PW = ("잘못된 비밀번호", "Wrong password", "비밀번호가 잘못")
-SETUP_STEPS = ("login", "project", "group", "connect")
+SETUP_STEPS = ("login", "settings", "project", "group", "connect")
+# 새 계정마다 켜 둘 기능(선생님 12-19 "꼭 필요하다 이것들 다 승인되어있어야 한다", ISSUE-155) — 설정 → 기능 화면 토글 이름
+REQUIRED_CAPABILITIES = ("파일 생성 및 편집", "파일 생성 중 인터넷 사용", "모든 조직의 API 키 및 로그인 허용")
+CLAUDE_CAPABILITIES_URL = "https://claude.ai/settings/capabilities"
 GROUP_CONNECTORS = {
     "홈페이지": ["GitLab", "Supabase"],
     "투자": ["GitLab", "Google Drive"],
@@ -1762,6 +1765,60 @@ def oauth_login_flow(folder: str, connector: str, group_email: str, group_pw: st
     raise Stop(f"{connector} 연결이 {seconds}초 안에 안 끝남 — --steps connect 로 다시")
 
 
+def toggle_on(c) -> bool | None:
+    """설정 화면 토글(Button + TogglePattern)이 켜졌는지. 읽을 수 없으면 None."""
+    try:
+        import uiautomation as auto
+        tp = c.GetPattern(auto.PatternId.TogglePattern)
+        return None if tp is None else tp.ToggleState == 1
+    except Exception:
+        return None
+
+
+def capability_toggles(ctrls, names=REQUIRED_CAPABILITIES) -> dict:
+    """이름 → 토글 컨트롤(없으면 빠짐). 같은 이름 토글은 첫 것."""
+    found = {}
+    for c in ctrls:
+        nm = (c.Name or "").strip()
+        if c.ControlTypeName == "ButtonControl" and nm in names and nm not in found:
+            found[nm] = c
+    return found
+
+
+def step_settings(num: str, folder: str, seconds: int = 20) -> tuple[str, str]:
+    """설정 → 기능에서 REQUIRED_CAPABILITIES 를 모두 켠다(이미 켜졌으면 ⏭). 켠 뒤 확인 창이 뜨면 허용·켜기."""
+    _goto_url(folder, CLAUDE_CAPABILITIES_URL, seconds=seconds)
+    turned, end = [], time.time() + seconds
+    while time.time() < end:
+        try:
+            ctrls = [c for _, cs, _ in snapshot(folder) for c in cs]
+        except Exception:
+            time.sleep(1)
+            continue
+        found = capability_toggles(ctrls)
+        if len(found) < len(REQUIRED_CAPABILITIES):
+            time.sleep(1)
+            continue
+        off = [nm for nm, c in found.items() if toggle_on(c) is False]
+        unknown = [nm for nm, c in found.items() if toggle_on(c) is None]
+        if unknown:
+            return "✗", f"켜짐을 못 읽음: {'·'.join(unknown)}"
+        if not off:
+            return ("✔", f"켬: {'·'.join(turned)}") if turned else ("⏭", "필요한 기능 이미 모두 켜짐")
+        nm = off[0]
+        if nm in turned:   # 눌렀는데 그대로 — 확인 창이면 누르고 한 번 더 봄
+            ok = _named_any(ctrls, ("허용", "켜기", "확인", "계속", "Allow", "Turn on", "Enable", "Confirm", "Continue"))
+            if ok:
+                press(ok, f"'{nm}' 확인 창")
+                time.sleep(1.5)
+                continue
+            return "✗", f"'{nm}' 를 눌러도 안 켜짐"
+        press(found[nm], f"기능 켜기: {nm}")
+        turned.append(nm)
+        time.sleep(1.5)
+    return "✗", f"{seconds}초 안에 기능 화면을 못 읽음 — 남은 것: {'·'.join(REQUIRED_CAPABILITIES)}"
+
+
 def step_connect(num: str, folder: str, group: str, seconds: int = 20) -> tuple[str, str]:
     """설정 플러그인 화면에서 커넥터 연결 확인; .env 그룹 계정이 있으면 자동 로그인, 없으면 👀 안내."""
     needed = group_connectors(group)
@@ -1824,12 +1881,14 @@ def format_dry_run_table(numbers: list[str], group: str, steps: list[str], cfg: 
     conn_labels = [f"{c}({'자동' if group_login(group, c) else '👀'})" for c in connectors]
     col_labels = {
         "login": "로그인(login)",
+        "settings": "기능(settings)",
         "project": "프로젝트(project)",
         "group": "그룹(group)",
         "connect": "연결(connect)",
     }
     row_vals = {
         "login": "claude.ai 로그인",
+        "settings": "·".join(REQUIRED_CAPABILITIES),
         "project": proj_desc,
         "group": group,
         "connect": ", ".join(conn_labels),
@@ -1882,6 +1941,8 @@ def setup_one(num: str, group: str, steps: list[str], cfg: dict | None = None,
         for s in steps:
             if s == "login":
                 res = step_login(num, folder, email, password)
+            elif s == "settings":
+                res = step_settings(num, folder)
             elif s == "project":
                 res = step_project(num, folder, group, cfg=cfg)
             elif s == "group":
@@ -1914,7 +1975,7 @@ def main_setup(argv: list[str]) -> int:
     ap.add_argument("numbers", nargs="+", help="google.env 별칭 '학생<번호>'의 번호(예: 180 181)")
     ap.add_argument("--group", required=True, help="매니저 그룹 이름(예: 홈페이지, 투자, 깃허브, 옵시디언)")
     ap.add_argument("--dry-run", action="store_true", help="실행 없이 단계표만 출력")
-    ap.add_argument("--steps", default=",".join(SETUP_STEPS), help="돌릴 단계(쉼표 구분: login,project,group,connect)")
+    ap.add_argument("--steps", default=",".join(SETUP_STEPS), help="돌릴 단계(쉼표 구분: login,settings,project,group,connect)")
     args = ap.parse_args(argv)
     try:
         steps = parse_steps(args.steps)

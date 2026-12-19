@@ -1599,8 +1599,8 @@ def connectors_missing(ctrls, needed: list[str]) -> list[str]:
     """플러그인/커넥터 화면 컨트롤에서 이미 연결된 것이 확인되지 않은 항목 목록(12-19 기록 반영).
     - '<커넥터> 추가' 단추가 있으면 연결 안 됨('GitHub 추가 옵션'과 정확 일치로 구분).
     - '“인증됨”'/'추가 옵션'/'연결됨'/'연결 해제'/'구성'이 있거나, 플러그인 화면 목록에 있고 추가 단추가 없으면 연결됨."""
-    connected_words = ("연결됨", "connected", "연결 해제", "disconnect", "구성", "configure",
-                       "인증됨", "authenticated", "추가 옵션")
+    connected_words = ("연결됨", "connected", "연결 해제", "disconnect", "구성", "configure")
+    # '추가 옵션'은 왼쪽 띠 프로젝트·채팅 메뉴에도, '인증됨'은 Anthropic 인증 배지라 연결 전에도 있어 뺌(ISSUE-155)
     not_connected_words = ("연결 안 됨", "not connected", "disconnected")
     known_aliases = {
         *(a for aliases in _CONNECTOR_ALIASES.values() for a in aliases),
@@ -1628,7 +1628,8 @@ def connectors_missing(ctrls, needed: list[str]) -> list[str]:
                 chunk.append((ct, n))
             window = " ".join(n.lower() for _, n in chunk)
             has_not = any(w in window for w in not_connected_words)
-            has_yes = any(w in window for w in connected_words)
+            has_yes = any(w in window for w in connected_words) or any(
+                n.lower() == f"{conn.lower()} 추가 옵션" for _, n in chunk)
             has_connect_btn = any(
                 ct == "ButtonControl" and (n.lower() in ("연결", "connect")
                                            or n.lower() in _connector_add_btn_names(conn))
@@ -1734,10 +1735,13 @@ def _is_connector_connected_here(ctrls, urls: list[str], connector: str) -> bool
     if _find_connector_add_btn(ctrls, connector) is not None:
         return False
     page = " ".join(urls).lower()
-    if "plugins/id/" in page and (
-        has_text(ctrls, ("인증됨", "추가 옵션", "authenticated"))
-    ):
-        return True
+    if "plugins/id/" in page:
+        # 상세 화면: 연결 전엔 오른쪽 위 [추가], 연결 뒤엔 '“인증됨” 정보'·'<커넥터> 추가 옵션'.
+        # 왼쪽 띠의 '깃허브 추가 옵션'·'… 채팅 추가 옵션' 때문에 '추가 옵션' 글자만으로는 안 됨(12-19 181 잘못 ✔, ISSUE-155)
+        if _named_any(ctrls, ("추가", "Add")):
+            return False
+        # '“인증됨” 정보'는 이름 옆 Anthropic 인증 배지라 연결 전에도 있음 — 연결 뒤에만 생기는 '<커넥터> 추가 옵션' 으로(179·180·181 확인)
+        return bool(_named_any(ctrls, (f"{connector} 추가 옵션", f"More options for {connector}")))
     return not connectors_missing(ctrls, [connector])
 
 

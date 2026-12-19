@@ -10,7 +10,7 @@
 ## 🔵 진행 중
 
 ### ISSUE-155: `new_profile.py setup` 로그인이 3분 동안 제자리 — 창을 못 찾음 · Chrome 구글 계정 창(FedCM)을 모름 · 새 계정 약관 화면 (2026-12-19, 선생님 "하나만 먼저 해보지" — 179 를 깃허브로 첫 실제 실행)
-- **상태**: 🟡 181 GitHub 연결 다시(판단 고친 뒤) — 182 를 `recruit` 한 번으로 끝까지, 결과는 화면으로 따로 확인
+- **상태**: 🟡 179·180·181 깃허브 그룹 모든 단계 됨(GitHub 연결은 상세 화면으로 따로 확인) — 182 를 `recruit` 한 번으로 끝까지 고친 데 없이 도는지 확인
 - **본 것**: ① 1차 실행에서 '180초 안에 로그인이 안 끝남'. 179 창 앱 ID 가 `MySkills.Group.Ungrouped` — 매니저가 작업표시줄 묶음으로 바꿔 둬서 `windows(folder)`(`Chrome.UserData.Profile32` 비교)가 0개, 아무것도 못 읽고 시간만 감. ② 고친 뒤 2차: 'Google로 계속하기'를 19번 눌러도 제자리 — 누르면 Chrome 이 페이지 밖에 'google.com(으)로 claude.ai 계속하기'(계정 목록 단추 '<이름> <이메일>') 또는 '<이름> 계정으로 계속, <이메일>' 창(FedCM)을 띄우는데 `step_login` 이 모름. 손으로 계정 단추 → 로그인됨. ③ 그다음 `claude.ai/onboarding` '계정을 만들어 볼까요' — 약관·한국 개인정보 동의·**만 19세 이상 확인** 체크 + [계정 만들기].
 - **고친 것**: ① `_aumid` 가 매니저가 보관한 창 속성 `MySkills.OrigAppId` 를 먼저 읽음(매니저 `window_aumid` 와 같은 방법). ② `fedcm_account_button` — FedCM 창 글자가 있으면 이메일이 든 단추를 고름, `step_login` 이 'Google로 계속' 보다 먼저 누름('Google로 계속' 재시도 간격 8→20초). ③ 약관 화면(`TERMS_PAGE`)이면 `Stop("👀 …")` — 동의·나이 확인은 사람이 함, recruit 는 👀 로 보고(util-worker-foreman ISSUE-059).
   - 온보딩 고르기(`ONBOARD_CHOICES`·`NAME_BOX`, 이미 코드에 있음): 팀 참여 대신 개인 계정·개인용·무료·건너뛰기 순으로 고르고 이름 칸엔 프로필 번호를 넣음.
@@ -22,6 +22,7 @@
 - **12-19 181 `foreman.py recruit 깃허브 181 --now`**: 약관 두 칸 자동 체크(프로모션 안 함)·[계정 만들기] 실제로 됨. '개인용' 단추 이름에 설명이 붙어('개인용 자신만의 …') 한 번 멈춤 → `onboard_choice` 앞부분 일치. 다시 돌려 login ⏭ · settings ✔ · project ✔ · group ✔ · connect ✔(폰 승인 없이 — 180 에서 '이 기기에서 다시 요청하지 않음' 체크한 덕으로 보임). 남은 작은 것: 온보딩을 거쳐 로그인해도 login 이 ✔ 대신 ⏭ 로 찍힘.
 - **12-19 181 GitHub 를 잘못 ✔(선생님이 캡처로 찾음)**: 연결 판단에 '추가 옵션'(왼쪽 띠 '깃허브 추가 옵션'·'… 채팅 추가 옵션'에도 있음)과 '인증됨'(GitHub 이름 옆 Anthropic 인증 배지 — 연결 전에도 있음)을 씀 → 상세 화면에 [추가] 없음 + `GitHub 추가 옵션` 단추로만. 179·180 연결됨·181 안 됨을 실제로 다시 읽어 확인. 총괄도 스크립트 ✔ 를 결과 화면 확인 없이 보고함. → 여러 기능 공용 정리본 `docs/knowhow/ui-automation.md`(기록 먼저·흔한 이름 금지·성공 신호 표·증상 표)와 기록기 `screen_record.py` 를 만듦(선생님 "노하우 잘 기록하고 … 발전이 더딘 것 같다").
 - **12-19 181 connect COMError 로 끝남(두 번)**: ① `snapshot` 이 페이지 바뀌는 중 COMError 면 잠깐 뒤 다시 읽음(`_snapshot_once` 감쌈) ② 읽은 뒤 이름 볼 때(`has_text`)도 COMError — `_safe_name` ③ `oauth_login_flow` 한 바퀴가 COMError 면 다시 읽음. 그 뒤 폰 승인 단계까지 감(2분 안 승인 없어 👀 멈춤).
+- **12-19 181 connect 다시**: 그룹 계정 자동 로그인 → 👀 폰 승인(선생님) → ✔, 상세 화면 따로 읽어 연결됨 확인.
 - **시험**: `test_new_profile.py` 16 passed(FedCM 두 모양·다른 계정·창 없음, 보관된 앱 ID 읽기).
 - → 노하우: `docs/knowhow/ui-automation.md`(공용) · KNOWHOW §3 첫 줄
 - **관련 파일**: `new_profile.py`(`_aumid`·`fedcm_account_button`·`TERMS_PAGE`·`step_login`), `test_new_profile.py`

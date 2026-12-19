@@ -78,6 +78,15 @@ def test_edge_name_and_closed_title_and_pause_hour():
                          "closed": {"title": "MR80 검토"}})
     assert (stopped["task"], stopped["hour"]) == ("MR80 검토", "11시") and "11:10" in stopped["tooltip"]
     assert card_line({"kind": "stopped", "pause": "⏸ 09:20까지"})["task"] == "⏸ 09:20까지"   # 제목 모르면 예전처럼
+    # ISSUE-166: 소진은 제목에 MR·검토가 있어도 ⏸, '⚠ 90% 사용' 경고는 소진 아님
+    assert card_line({"kind": "stopped", "pause": "⏸ 09:10까지", "chat_title": "MR47 검토 업종비중"})["icon"] == "⏸"
+    assert card_line({"kind": "ask", "pause": "⏸ 09:20까지"})["icon"] == "⏸"
+    warn = card_line({"kind": "idle", "pause": "⚠ 90% 사용 · 09:50 초기화", "chat_title": "T12"})
+    assert warn["icon"] == "💤" and warn["hour"] == "" and "90%" in warn["tooltip"]
+    assert card_line({"kind": "done", "closed": {"state": "spent"}})["icon"] == "⏸"
+    # ISSUE-165: 'claude-web-171' 은 6자로 자르면 'claude' 만 남았다 → 번호
+    assert short_name("claude-web-171") == "171" and short_name("claude-web-은정") == "은정"
+    assert short_name("claude") == "claude" and short_name("codex 2") == "2"
 
 
 def test_sidebar_follows_manager_screen(qapp):

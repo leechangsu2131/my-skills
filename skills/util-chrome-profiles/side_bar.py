@@ -31,6 +31,7 @@ KIND = {
     "idle": ("💤", "빈 창·닫힘", "#76808b"), "unread": ("…", "상태 읽는 중", "#89939e"),
 }
 _EDGE_PREFIX_RE = re.compile(r"^edge[\s·:|\-(]*", re.I)
+_AI_PREFIX_RE = re.compile(r"^(?:claude|codex|gemini|chatgpt)(?:[-_ ]*web)?[-_ ]+", re.I)   # 'claude-web-171' → '171'(ISSUE-165)
 _RESUME_HHMM_RE = re.compile(r"(\d{1,2}):(\d{2})")
 _TAG_ICON_RE = re.compile(r"[^\w\s]+")
 
@@ -44,6 +45,7 @@ def short_name(value: str) -> str:
         rest = rest.split("(", 1)[0].split("@", 1)[0].strip()
         return f"E({rest[:3].strip()})" if rest else "Edge"
     name = raw.split("(", 1)[0].strip()
+    name = _AI_PREFIX_RE.sub("", name) or name   # 6자로 자르면 'claude' 만 남아 번호가 안 보였다(ISSUE-165)
     if "@" in name:
         name = name.split("@", 1)[0].strip()
     return name[:6]
@@ -57,16 +59,23 @@ def resume_hour(text: str) -> str:
     return f"{int(m.group(1))}시" + ("반" if int(m.group(2)) >= 30 else "")
 
 
+def is_stopped(card: dict) -> bool:
+    """정말 멈춘(소진) 카드인가. '⚠ 90% 사용' 경고는 아직 쓸 수 있으니 아님(ISSUE-166, 매니저 is_hard_pause 와 같은 뜻)."""
+    pause = str(card.get("pause") or "").strip()
+    return (card.get("kind") in ("paused", "stopped") or (card.get("closed") or {}).get("state") == "spent"
+            or bool(pause and not pause.startswith("⚠")))
+
+
 def card_line(card: dict, todos: list[dict] | None = None) -> dict:
     """현황판 카드에서 한 줄 표시 정보를 고른다."""
     kind = card.get("kind", "idle")
     work_text = str(card.get("work", {})) + " " + str(card.get("chat_title", "")) + " " + " ".join(
         str(r.get("text", "")) for r in (todos or []) if r.get("key") == card.get("key"))
-    if kind == "ask": key = "ask"
+    if is_stopped(card): key = "stopped"   # 소진이 먼저 — 제목에 MR·검토가 있어도 🔍 로 숨지 않게(ISSUE-166)
+    elif kind == "ask": key = "ask"
     elif not card.get("finished") and any(t in work_text for t in ("PR 올림", "합칠 준비", "합칠 것", "검토 통과")): key = "merge"
     elif not card.get("finished") and any(t in work_text for t in ("검토", "MR", "PR")): key = "review"
     elif card.get("commands"): key = "commands"
-    elif kind in ("paused", "stopped") or (card.get("closed") or {}).get("state") == "spent" or card.get("pause"): key = "stopped"
     elif kind in ("working", "run"): key = "run"
     elif kind == "done" or card.get("finished"): key = "done"
     elif kind == "unread": key = "unread"
@@ -723,6 +732,7 @@ class SideBar(QWidget):
             QTimer.singleShot(0, lambda v=saved_scroll, g=scroll_gen: self._restore_scroll(v, g))
             ic_text = " ".join(f"{ic}{cnt}" for ic, cnt in icon_counts.items()) or "없음"
             _emit_signal(self.manager, 128, f"띠 아이콘: 줄 {row_cnt} · {ic_text} (눈으로: 한 줄 배치)")
+            _emit_signal(self.manager, 166, f"띠 소진: ⏸{icon_counts.get('⏸', 0)} (눈으로: MR·검토 제목도 ⏸, 90% 경고는 ⏸ 아님)")
             _emit_signal(self.manager, 132, f"띠: 그룹 {len(groups)}·줄 {row_cnt}·Edge E(…) {edge_cnt}·멈춤시각 {hour_cnt}")
             scr = getattr(self, "_placed_screen", None)
             scr_geo = ""

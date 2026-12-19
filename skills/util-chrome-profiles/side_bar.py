@@ -109,6 +109,13 @@ def card_line(card: dict, todos: list[dict] | None = None) -> dict:
             "tag": (_TAG_ICON_RE.match(tag) or [""])[0], "tooltip": "\n".join(tip_lines)}
 
 
+def _emit_signal(manager, issue: int, text: str) -> None:
+    """매니저의 confirm_signal 이 있으면 호출한다(ISSUE-150, 가짜 매니저 시험 안전)."""
+    fn = getattr(manager, "confirm_signal", None)
+    if callable(fn):
+        fn(issue, text)
+
+
 def _todos_by_key(todos: list[dict] | None) -> dict[str, list[dict]]:
     by_key: dict[str, list[dict]] = {}
     for r in todos or ():
@@ -507,7 +514,8 @@ class SideBar(QWidget):
 
     def place(self):
         screen = self.target_screen()
-        if getattr(self, "_placed_screen", None) is not None and self._placed_screen is not screen:
+        moved_screen = getattr(self, "_placed_screen", None) is not None and self._placed_screen is not screen
+        if moved_screen:
             self.appbar.remove()   # 다른 모니터로 옮길 때는 옛 모니터 자리를 먼저 돌려준다
         self._placed_screen = screen
         full, avail = screen.geometry(), screen.availableGeometry()
@@ -518,6 +526,12 @@ class SideBar(QWidget):
         if rect:
             left, top_, right_, bottom = rect
             self.setGeometry(left, top_, right_ - left, bottom - top_)
+        tb_box = getattr(self.manager, "taskbar_group_box", None)
+        grouped = bool(tb_box.isChecked()) if tb_box is not None and hasattr(tb_box, "isChecked") else False
+        rect_s = f"{rect[0]},{rect[1]}-{rect[2]},{rect[3]}" if rect else f"{full.width()}x{full.height()}"
+        _emit_signal(self.manager, 126, f"오른쪽 띠 배치: {rect_s} · 그룹묶기 {'켬' if grouped else '끔'} (눈으로: 위치·묶임)")
+        if moved_screen:
+            _emit_signal(self.manager, 134, f"띠 모니터 이동: {full.left()},{full.top()} {full.width()}x{full.height()} (눈으로: 추종)")
 
     def nativeEvent(self, event_type, message):
         kind = event_type.data() if hasattr(event_type, "data") else event_type
@@ -559,6 +573,7 @@ class SideBar(QWidget):
     def _move_group_order(self, name: str, where: str):
         if hasattr(self.manager, "move_group_order"):
             self.manager.move_group_order(name, where)
+        _emit_signal(self.manager, 136, f"띠 그룹 순서: {where} · 보기 {self.view_mode}")
         self.refresh()
 
     def _show_group_menu(self, name: str, header: GroupHeader, pos):
@@ -592,6 +607,7 @@ class SideBar(QWidget):
     def toggle_view_mode(self):
         self.view_mode = "group" if self.view_mode == "all" else "all"
         self.settings.setValue("view_mode", self.view_mode)
+        _emit_signal(self.manager, 136, f"띠 보기 전환: {self.view_mode} · 그룹 {self.open_group or '전체'}")
         self._sync_top_buttons()
         self.refresh(reset_scroll=True)
 
@@ -666,6 +682,11 @@ class SideBar(QWidget):
             if self.view_mode == "group" and names and self.open_group not in names:
                 self.open_group = names[0]
                 self.settings.setValue("open_group", self.open_group)
+            row_cnt = 0
+            edge_cnt = 0
+            hour_cnt = 0
+            closed_title_cnt = 0
+            icon_counts: dict[str, int] = {}
             for group in groups:
                 g_name = group.get("name", "")
                 cards = group.get("cards", [])
@@ -681,6 +702,15 @@ class SideBar(QWidget):
                 if is_open:
                     for card in cards:
                         info = card_line(card, todos_by_key.get(card.get("key")))
+                        row_cnt += 1
+                        if info["name"].startswith("E("):
+                            edge_cnt += 1
+                        if info.get("hour"):
+                            hour_cnt += 1
+                        if not card.get("open") and info.get("task"):
+                            closed_title_cnt += 1
+                        ic = info["icon"]
+                        icon_counts[ic] = icon_counts.get(ic, 0) + 1
                         key = card.get("key")
                         icon = self.manager.side_bar_icon(key) if hasattr(self.manager, "side_bar_icon") else None
                         row = CardRow(info, icon, lambda c=card: self.manager.side_bar_activate(c), self.collapsed)
@@ -690,6 +720,19 @@ class SideBar(QWidget):
             self.scroll_body.adjustSize()
             self._restore_scroll(saved_scroll, scroll_gen)
             QTimer.singleShot(0, lambda v=saved_scroll, g=scroll_gen: self._restore_scroll(v, g))
+            ic_text = " ".join(f"{ic}{cnt}" for ic, cnt in icon_counts.items()) or "없음"
+            _emit_signal(self.manager, 128, f"띠 아이콘: 줄 {row_cnt} · {ic_text} (눈으로: 한 줄 배치)")
+            _emit_signal(self.manager, 132, f"띠: 그룹 {len(groups)}·줄 {row_cnt}·Edge E(…) {edge_cnt}·멈춤시각 {hour_cnt}")
+            scr = getattr(self, "_placed_screen", None)
+            scr_geo = ""
+            if scr is not None:
+                try:
+                    g = scr.geometry()
+                    scr_geo = f"{g.width()}x{g.height()}"
+                except RuntimeError:
+                    scr_geo = "unknown"
+            _emit_signal(self.manager, 134, f"띠 닫힌 대화: 화면 {scr_geo or '미배치'} · 닫힌제목 {closed_title_cnt} (눈으로: 모니터 이동 추종)")
+            _emit_signal(self.manager, 136, f"띠 보기: {self.view_mode} · 그룹 {len(groups)} · 줄 {row_cnt}")
         finally:
             self.scroll.setUpdatesEnabled(True)
         rows, more = visible_todos(state)

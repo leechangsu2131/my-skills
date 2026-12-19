@@ -1761,8 +1761,7 @@ def oauth_login_flow(folder: str, connector: str, group_email: str, group_pw: st
             page = " ".join(urls).lower()
             # 1) 2단계 인증(폰 승인) — PHONE 보다 먼저 체크해야 challenge/dp 에서 바로 멈추지 않음
             if "accounts.google.com" in page and _is_dp_challenge(ctrls, urls):
-                if phone_wall(ctrls, urls, PHONE_ONLY):
-                    raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
+                # 폰 승인 화면 자체에 'Google에서 본인 확인을 진행합니다' 글이 있음 — 여기선 멈추지 않고 승인을 기다림(12-19 180)
                 _check_dont_ask_again(ctrls)
                 if not dp_printed:
                     print("👀 폰에서 구글 2단계 승인", flush=True)
@@ -1890,6 +1889,38 @@ def step_settings(num: str, folder: str, seconds: int = 45) -> tuple[str, str]:
     return "✗", f"{seconds}초 안에 기능 화면을 다 못 봄 — 누른 것: {'·'.join(turned) or '없음'}, 남은 것: {'·'.join(left) or '확인 못 함'}"
 
 
+# 플러그인 상세 주소 — 계정이 달라도 같음(12-19 179·180 확인). 모르는 커넥터는 플러그인 검색으로 찾음
+PLUGIN_DETAIL_URLS = {"GitHub": "https://claude.ai/plugins/id/plugin_016cHrqRTP4zWpxPu3GQHxz5"}
+
+
+def _open_plugin_detail(folder: str, connector: str, seconds: int = 20) -> list[tuple]:
+    """그 커넥터의 플러그인 상세 화면을 연다 — 아는 주소면 바로, 아니면 claude.ai/plugins 검색 → '<이름> 기본 제공 연동'."""
+    import uiautomation as auto
+    url = PLUGIN_DETAIL_URLS.get(connector)
+    if url:
+        snap = _goto_url(folder, url, seconds=seconds)
+        time.sleep(2)
+        return snapshot(folder)
+    snap = _goto_url(folder, "https://claude.ai/plugins", seconds=seconds)
+    time.sleep(2)
+    ctrls = [c for _, cs, _ in snapshot(folder) for c in cs]
+    box = _named_any(ctrls, ("검색", "Search"), ("ComboBoxControl", "EditControl"))
+    if box:
+        w = windows(folder)[0]
+        _bring_front(w.NativeWindowHandle)
+        box.Click(simulateMove=False)
+        time.sleep(0.4)
+        auto.SendKeys(connector, waitTime=0.3)
+        time.sleep(3)
+        ctrls = [c for _, cs, _ in snapshot(folder) for c in cs]
+        item = next((c for c in ctrls if c.ControlTypeName == "ListItemControl"
+                     and (c.Name or "").startswith((f"{connector} 기본 제공", f"{connector} Built-in", f"{connector} "))), None)
+        if item:
+            item.Click(simulateMove=False)
+            time.sleep(3)
+    return snapshot(folder)
+
+
 def step_connect(num: str, folder: str, group: str, seconds: int = 20) -> tuple[str, str]:
     """설정 플러그인 화면에서 커넥터 연결 확인; .env 그룹 계정이 있으면 자동 로그인, 없으면 👀 안내."""
     needed = group_connectors(group)
@@ -1913,9 +1944,13 @@ def step_connect(num: str, folder: str, group: str, seconds: int = 20) -> tuple[
         group_email, group_pw = creds
         add_btn = _find_connector_add_btn(all_ctrls, conn)
         if not add_btn:
-            snap = _open_plugins_page(folder, num, seconds=seconds)
+            # 새 계정은 설정 플러그인 화면에 '<커넥터> 추가' 가 없음 — 그 플러그인 상세 화면의 [추가](12-19 180)
+            snap = _open_plugin_detail(folder, conn, seconds=seconds)
             all_ctrls = [c for _, ctrls, _ in snap for c in ctrls]
-            add_btn = _find_connector_add_btn(all_ctrls, conn)
+            if any(_is_connector_connected_here(ctrls, urls, conn) for _, ctrls, urls in snap):
+                connected.append(conn)
+                continue
+            add_btn = _named_any(all_ctrls, ("추가", "Add", "연결", "Connect")) or _find_connector_add_btn(all_ctrls, conn)
         if not add_btn:
             if not connectors_missing(all_ctrls, [conn]):
                 connected.append(conn)

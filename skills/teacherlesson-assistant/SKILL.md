@@ -124,7 +124,7 @@ metadata:
 2. 같은 출판사에서 되풀이되는 특징(예: "아이스크림: 활동은 재밌지만 개념 설명이 단순")은 `publisher_notes.json`에 넣을 후보로 보여 준다. **교사가 동의한 것만** 넣는다.
 3. 🙋 학생 발표 메모는 `observations/<학기>.csv`(날짜, 과목, 차시, 학생, 내용)에 모은다. 평가 문구로 자동 변환하지 않는다. 그것은 `classmanage-student-eval-generator`가 하는 일이다.
 4. 진도가 실제와 다르면 화면의 진도 조정 단추를 안내한다. 진도(Supabase)를 바꾸는 일은 교사가 확인한 뒤에만 한다.
-5. 녹음은 `python transcribe.py --date <날짜>`(내 PC의 faster-whisper가 설치돼 있을 때)나 클로바노트 등으로 받아쓴다. 받아쓴 글이 있으면 함께 분석한다. 실제 50분 녹음에서 속도와 정확도가 어떤지는 아직 확인하지 못했다(ISSUES ISSUE-008).
+5. 녹음은 `python transcribe.py --date <날짜>`(내 PC의 faster-whisper가 설치돼 있을 때)나 클로바노트 등으로 받아쓴다. 받아쓴 글이 있으면 함께 분석한다. 2026-12-20에 67분·2분대 녹음을 Cohere Transcribe 2와 Whisper large-v3로 GPU 전사해 보았으나, 사람 기준 대본과 대조하지 않아 정확도 수치는 없다. 같은 모델 재실행은 독립 검증이 아니다. 전사 모델·VAD·교차 검토는 [공용 전사 노하우](../../docs/knowhow/transcription.md)와 ISSUE-008을 따른다.
 
 ### D. 알림장 — "알림장 올려줘"
 

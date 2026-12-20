@@ -134,6 +134,7 @@ def find_artifacts(paths: list[str]) -> list[str]:
 # 분야별 노하우 정리본과, 스킬 코드가 그 분야 화면을 만진다고 볼 표시(docs/knowhow/README.md)
 KNOWHOW = {
     "docs/knowhow/neis.md": re.compile(r"gbe\.neis\.go\.kr|doOpenMenuToMdi|openMdiMenu"),
+    "docs/knowhow/transcription.md": re.compile(r"faster_whisper|WhisperModel"),
 }
 CODE_SUFFIXES = (".py", ".js", ".mjs", ".ts")
 

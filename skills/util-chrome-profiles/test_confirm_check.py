@@ -156,6 +156,7 @@ def test_cli_json_and_issue_and_signals_coverage(tmp_path: Path, capsys):
 
     expected = {
         97, 101, 103, 104, 108, 119, 120, 121, 122, 125, 156, 157,
+        167,
         126, 127, 128, 129, 130, 131, 132, 133, 134, 136,
         137, 138, 139, 140, 141, 142, 143, 144, 147, 148, 152,
     }
@@ -176,6 +177,20 @@ def test_all_previous_undef_signals_defined():
         assert str(spec["what"]).startswith("화면 확인:"), f"ISSUE-{issue} lost 화면 확인:"
         assert spec["ok"], f"ISSUE-{issue} ok regex empty"
         assert any(f"ISSUE-{issue}" in str(p) for p in spec["ok"])
+
+
+def test_issue_167_accepts_successful_continue_button_lines_only(tmp_path: Path):
+    log = tmp_path / "automation.log"
+    log.write_text(
+        "[2026-12-20 11:00:00] 소진으로 연 창 단추\n  창 — '재시도: 사용량 제한에 도달했습니다.' 누름\n\n"
+        "[2026-12-20 11:01:00] ② 계속 일괄 진행\n  성공 창 — '계속' 누름\n\n"
+        "[2026-12-20 11:02:00] 소진으로 연 창 단추\n  창 — 누를 단추 없음(그대로 둠)\n",
+        encoding="utf-8",
+    )
+    result = cc.run_checks(tmp_path, issues=[167])[0]
+    assert result.status == cc.STATUS_OK
+    assert result.ok_count == 2
+    assert result.bad_count == 0
 
 
 def test_confirm_signal_dedup_cooldown_and_email_masking(monkeypatch):

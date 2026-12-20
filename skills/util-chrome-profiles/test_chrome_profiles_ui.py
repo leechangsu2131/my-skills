@@ -853,6 +853,7 @@ def test_task_title_extract_and_auto_rename_guards(qapp, tmp_path, monkeypatch):
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
         mgr.cfg["auto_task_title"] = True
+        mgr.cfg["auto_title_mode"] = "hard"
         mgr.cfg["auto_title_done"] = {}
         mgr.cfg["manual_title_chats"] = {}
         mgr.windows = {11: {"key": "Profile 1", "chat_url": "https://claude.ai/chat/auto"},
@@ -861,7 +862,7 @@ def test_task_title_extract_and_auto_rename_guards(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(cp, "win_title", lambda _h: "Untitled - Claude")
         monkeypatch.setattr(mgr, "save", lambda *_a, **_kw: None)
         deferred = []
-        monkeypatch.setattr(mgr, "when_idle", lambda _h, fn: deferred.append(fn))
+        monkeypatch.setattr(mgr, "when_idle", lambda _h, fn, **_kw: deferred.append(fn))
         mgr.maybe_auto_task_title(11, {"messages": [{"text": "T129 스킬 개편"}]})
         mgr.maybe_auto_task_title(11, {"messages": [{"text": "T129 다시"}]})
         assert len(deferred) == 1
@@ -4794,7 +4795,7 @@ def test_auto_retitle_on_work_change_legacy_true_manual_and_cooldown(qapp, tmp_p
         monkeypatch.setattr(cp.time, "time", lambda: now_t[0])
         monkeypatch.setattr(mgr, "save", lambda *_a, **_kw: None)
         deferred = []
-        monkeypatch.setattr(mgr, "when_idle", lambda _h, fn: deferred.append(fn))
+        monkeypatch.setattr(mgr, "when_idle", lambda _h, fn, **_kw: deferred.append(fn))
 
         url_legacy = "https://claude.ai/chat/legacy178"
         url_manual = "https://claude.ai/chat/manual178"
@@ -4804,6 +4805,7 @@ def test_auto_retitle_on_work_change_legacy_true_manual_and_cooldown(qapp, tmp_p
         }
         monkeypatch.setattr(mgr, "notify", lambda *_a, **_kw: None)
         mgr.cfg["auto_task_title"] = True
+        mgr.cfg["auto_title_mode"] = "always"
         mgr.cfg["auto_title_done"] = {url_legacy: True}   # 옛 True 값 = 번호 모름
         mgr.cfg["manual_title_chats"] = {url_manual: True}
 
@@ -4827,7 +4829,8 @@ def test_auto_retitle_on_work_change_legacy_true_manual_and_cooldown(qapp, tmp_p
         mgr.maybe_auto_task_title(21, {"messages": [{"who": "Claude", "text": "PR #293 검토, #294 올림, ISSUE-017"}]})
         assert len(deferred) == 1
         deferred[-1]()
-        assert renamed == [(21, "#293 검토 · #294 · ISSUE-017")]
+        assert len(renamed) == 1 and renamed[0][0] == 21
+        assert renamed[0][1].startswith("#293") and "GitHub" in renamed[0][1]
         assert mgr.cfg["auto_title_done"][url_legacy] == "#293 · #294 · ISSUE-017"
 
         # 10분 안에는 번호가 또 바뀌어도 두 번 안 함
@@ -4877,7 +4880,7 @@ def test_recommend_action_card_tree_and_done_title(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(mgr, "save", lambda *_a, **_kw: None)
         monkeypatch.setattr(mgr, "notify", lambda *_a, **_kw: None)
         deferred = []
-        monkeypatch.setattr(mgr, "when_idle", lambda _h, fn: deferred.append(fn))
+        monkeypatch.setattr(mgr, "when_idle", lambda _h, fn, **_kw: deferred.append(fn))
 
         url_175 = "https://claude.ai/chat/c175"
         url_manual = "https://claude.ai/chat/c175manual"
@@ -4902,6 +4905,7 @@ def test_recommend_action_card_tree_and_done_title(qapp, tmp_path, monkeypatch):
 
         monkeypatch.setattr(cp, "rename_claude_chat", fake_rename)
         mgr.cfg["auto_task_title"] = True
+        mgr.cfg["auto_title_mode"] = "always"
         mgr.cfg["auto_title_done"] = {url_175: "T124 · T128"}
         mgr.cfg["manual_title_chats"] = {url_manual: True}
 
@@ -4983,7 +4987,7 @@ def test_done_title_retries_when_stale_record_or_rename_failed(qapp, tmp_path, m
         monkeypatch.setattr(mgr, "save", lambda *_a, **_kw: None)
         monkeypatch.setattr(mgr, "notify", lambda *_a, **_kw: None)
         deferred = []
-        monkeypatch.setattr(mgr, "when_idle", lambda _h, fn: deferred.append(fn))
+        monkeypatch.setattr(mgr, "when_idle", lambda _h, fn, **_kw: deferred.append(fn))
         signals = []
         monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **_kw: signals.append((issue, text)) or True)
         logs = []
@@ -5012,6 +5016,7 @@ def test_done_title_retries_when_stale_record_or_rename_failed(qapp, tmp_path, m
 
         monkeypatch.setattr(cp, "rename_claude_chat", fake_rename)
         mgr.cfg["auto_task_title"] = True
+        mgr.cfg["auto_title_mode"] = "always"
         # 실제 175 와 같은 상황: auto_title_done 에 이미 ✅ 기록이 남아 있지만 실제 창 제목에는 ✅ 없음
         mgr.cfg["auto_title_done"] = {url_175: "#289 · T124 · T128 ✅"}
         chat_175 = {"messages": [{"who": "Claude", "text": "T124와 T128, #289를 완료로 표시하고 더 시키신 작업은 다 끝났어요."}]}
@@ -5035,9 +5040,98 @@ def test_done_title_retries_when_stale_record_or_rename_failed(qapp, tmp_path, m
         assert len(deferred) == 2
         assert mgr.cfg["auto_title_done"][url_175] == "T124"   # 성공 전엔 여전히 미변경
         deferred[-1]()
-        assert renamed == [(41, "T124 · T128 · #289 ✅")]
+        assert len(renamed) == 1 and renamed[0][0] == 41
+        assert renamed[0][1].startswith("T124") and "T128" in renamed[0][1] and "#289" in renamed[0][1] and "287" in renamed[0][1]
         assert mgr.cfg["auto_title_done"][url_175] == "T124 · T128 · #289 ✅"
         assert any(issue == 141 and "제목 ✅" in txt for issue, txt in signals)
+    finally:
+        mgr.close()
+
+
+def test_issue158_manual_title_detection_and_auto_title_modes(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(mgr, "save", lambda *_a, **_kw: None)
+        logs = []
+        signals = []
+        scheduled = []
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines=(): logs.append((title, list(lines))))
+        monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **_kw: signals.append((issue, text)) or True)
+        monkeypatch.setattr(mgr, "schedule_auto_chat_title", lambda hwnd, url, title: scheduled.append((url, title)))
+        url_manual = "https://claude.ai/chat/manual-158"
+        url_default = "https://claude.ai/chat/default-158"
+        url_auto = "https://claude.ai/chat/auto-158"
+        mgr.windows = {51: {"key": "P1", "chat_url": url_manual},
+                       52: {"key": "P2", "chat_url": url_default},
+                       53: {"key": "P3", "chat_url": url_auto}}
+        monkeypatch.setattr(mgr, "label", lambda hwnd: f"P{hwnd}")
+        titles = {51: "T13 \ud22c\uc790 \uc815\ub9ac - Claude", 52: "\uc0c8 \ub300\ud654 - Claude", 53: "T13 \ud22c\uc790 \uc815\ub9ac - Claude"}
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: titles[hwnd])
+        chat = {"messages": [{"who": "Claude", "text": "T145 \ud22c\uc790 \ub0b4\uc6a9 \uc815\ub9ac"}]}
+
+        mgr.cfg["auto_title_mode"] = "hard"
+        mgr.maybe_auto_task_title(51, chat)
+        titles[51] = "\ub0b4 \uc774\ub984 - Claude"
+        mgr.maybe_auto_task_title(51, chat)   # 한 번 본 것만으로는 아직(탭 옮김 늦은 제목일 수 있음)
+        assert url_manual not in mgr.cfg.get("manual_title_chats", {}) and scheduled == []
+        titles[51] = ""   # 빈 제목(Claude 탭 아님)은 무시
+        mgr.maybe_auto_task_title(51, chat)
+        assert url_manual not in mgr.cfg.get("manual_title_chats", {})
+        titles[51] = "\ub0b4 \uc774\ub984 \u2705 - Claude"   # 두 번째(✅·띄어쓰기 차이는 같은 제목)
+        mgr.maybe_auto_task_title(51, chat)
+        assert mgr.cfg["manual_title_chats"][url_manual] is True
+        assert any("\uc120\uc0dd\ub2d8\uc774 \ubc14\uafbc \uc774\ub984 \uc9c0\ud0b4 (ISSUE-158)" in title for title, _ in logs)
+        assert any(issue == 158 for issue, _ in signals)
+        mgr.maybe_auto_task_title(51, chat)
+        assert scheduled == []
+
+        mgr.maybe_auto_task_title(52, chat)  # First default title is not a manual rename
+        assert url_default not in mgr.cfg.get("manual_title_chats", {})
+        assert scheduled[-1] == (url_default, "T145")
+
+        mgr.cfg["auto_title_mode"] = "off"
+        mgr.maybe_auto_task_title(53, chat)
+        assert len(scheduled) == 1
+        titles[53] = "T145 manager title - Claude"
+        mgr.__dict__.setdefault("_title_seen", {})[url_auto] = "T13 previous"
+        mgr.__dict__.setdefault("_auto_title_set", {})[url_auto] = "T145 manager title"
+        mgr.maybe_auto_task_title(53, chat)
+        assert url_auto not in mgr.cfg.get("manual_title_chats", {})
+        mgr.cfg["auto_title_mode"] = "hard"
+        titles[53] = "\ud22c\uc790 \uc601\uc0c1 \uc815\ub9ac - Claude"
+        mgr.__dict__.setdefault("_title_seen", {})[url_auto] = "\ud22c\uc790 \uc601\uc0c1 \uc815\ub9ac"
+        mgr.maybe_auto_task_title(53, chat)
+        assert len(scheduled) == 1  # Longer readable title stays unchanged
+        titles[53] = "\uc815\ub9ac - Claude"
+        mgr.__dict__.setdefault("_title_seen", {})[url_auto] = "\uc815\ub9ac"
+        mgr.maybe_auto_task_title(53, chat)
+        assert scheduled[-1][0] == url_auto and scheduled[-1][1].startswith("T145 " + chr(183) + " ")
+
+        mgr.cfg["auto_title_mode"] = "always"
+        titles[53] = "\uc6b4\ub3d9\ud68c \uacc4\ud68d ISSUE-010 - Claude"
+        mgr.__dict__.setdefault("_title_seen", {})[url_auto] = "\uc6b4\ub3d9\ud68c \uacc4\ud68d ISSUE-010"
+        mgr.maybe_auto_task_title(53, {"messages": [{"who": "Claude", "text": "ISSUE-011 \uc0c8 \uc791\uc5c5"}]})
+        assert scheduled[-1][0] == url_auto and scheduled[-1][1].startswith("ISSUE-011 " + chr(183) + " ") and "ISSUE-010" not in scheduled[-1][1]
+
+        mgr.cfg.pop("auto_title_mode")
+        mgr.cfg["auto_task_title"] = False
+        mgr.maybe_auto_task_title(53, chat)
+        assert scheduled[-1][0] == url_auto and scheduled[-1][1].startswith("ISSUE-011 " + chr(183) + " ") and "ISSUE-010" not in scheduled[-1][1]
+    finally:
+        mgr.close()
+
+
+def test_issue158_auto_title_waits_for_ten_idle_seconds(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        url = "https://claude.ai/chat/idle-158"
+        mgr.windows = {61: {"key": "P1", "chat_url": url}}
+        mgr.cfg["auto_title_mode"] = "hard"
+        monkeypatch.setattr(cp, "win_title", lambda _h: "새 대화 - Claude")
+        waits = []
+        monkeypatch.setattr(mgr, "when_idle", lambda hwnd, fn, **kwargs: waits.append((hwnd, kwargs)))
+        mgr.maybe_auto_task_title(61, {"messages": [{"who": "Claude", "text": "T145 새 작업"}]})
+        assert waits == [(61, {"idle_seconds": 10})]
     finally:
         mgr.close()
 

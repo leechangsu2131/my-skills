@@ -11,6 +11,22 @@
 
 > **12-20 문제 신고 묶음 정리**(`reports/` 16개, 12-19 13:20 ~ 12-20 04:12): 버그 156~160 은 여기, 기능 161~165 는 백로그, 나머지는 121·119 에 덧붙임. 13:20 묶음은 메모 없이 신고 창만 찍힘(단축키 첫 시험으로 봄).
 
+### ISSUE-169: 투자 그룹 커넥터 자동 연결 — GitLab(구글 로그인)·Google Drive·Google Docs + 커넥터 권한 '항상 허용' (2026-12-20, 선생님 "크롬프로필 자동화 중 프로젝트 투자 그룹에 넣는 버전 해보고 싶다. 182 가지고 우선 녹화해보고 만들어보게")
+- **상태**: 🟡 코드·대역 시험·182 실화면 읽기 확인 — 다음 미분류 계정으로 `setup <번호> --group 투자` 한 번에 실제 확인 남음(.env 투자 계정 필요)
+- **한 것**: 182(Profile 35)를 `setup 182 --group 투자 --steps login,settings,project,group` → login·settings ⏭ · project ✔('투자' 프로젝트, 지침 첫 줄 `[claude-web-182]` 실화면 확인) · group ✔. 커넥터는 선생님이 손으로 하고 `screen_record.py` 로 기록(data_dir `util-chrome-profiles/recordings/182_invest_connect.jsonl`, 저장소 밖).
+- **본 것(기록)**:
+  - GitLab: 상세 [추가] → `gitlab 설정 완료하기` 창 [추가…] → `커스텀 커넥터 추가 2단계 중 1단계` [계속] → `… 2단계 중 2단계` [추가](창 안에 `추가 옵션`·`추가 헤더 추가`도) → `설정 완료하기` [연결] → `연결 중…` → 팝업 `gitlab.com/users/sign_in`(처음 제목 `잠시만 기다리십시오…` 봇 확인, 쿠키 `모든 쿠키 허용`). **구글 이메일을 사용자 이름 칸에 넣으면 안 됨**(선생님 두 번 실패) → `구글 구글` 단추 → 구글 `다른 계정 사용`·이메일·비밀번호 → `gitlab.com/oauth/authorize` `[검증되지 않은 동적 애플리케이션] 승인 Claude`. 화면 속 이름은 소문자 `gitlab`.
+  - Google Drive(GitLab 과 다른 구글 계정): 연결 전 상세에 `추가`·`Google Drive`·`연결`·`로그인 필요` → **[연결]** → `다른 계정 사용` → 2단계 인증(`이 기기에서 다시 요청하지 않음`) → `signin/oauth/v3/consent` [계속] ×2 → `Google Drive에 연결되었습니다.`
+  - Google Docs(Drive 와 같은 계정): 목록 `Claude에 Google Docs 추가` → 계정 고르기에 있는 계정 → [계속] ×2.
+  - 권한: 권한 화면 그룹 단추 `<값>, 읽기 전용 도구: 모든 도구에 대한 권한`·`<값>, 쓰기/삭제 도구: …` → 누르면 `차단됨·승인 필요·항상 허용·사용자 지정` 메뉴(같은 GroupControl 부모 — 182 실화면). 도구 한 줄에도 라디오 3개가 있어 섞임. 182 지금: gitlab·Drive 읽기·쓰기 항상 허용, Docs 읽기 항상 허용·쓰기 승인 필요.
+- **고친 것(`new_profile.py`)**: `GROUP_CONNECTORS['투자']` 에 `Google Docs` · `PLUGIN_DETAIL_URLS` 에 GitLab·Drive·Docs 주소 · `CONNECTOR_LOGIN_ALIAS`(Docs → Drive 계정) — `.env` 키 `UTIL_CHROME_PROFILES__LOGIN_INVEST_GITLAB_EMAIL/_PASSWORD`, `UTIL_CHROME_PROFILES__LOGIN_INVEST_GOOGLEDRIVE_EMAIL/_PASSWORD`(Docs 는 `…_GOOGLEDOCS_*` → `…_GOOGLEDRIVE_*` → `…_INVEST_*` 순) · `Claude에 <이름> 추가` 를 추가 단추로, 연결 판정 대소문자 무시 · `_window_ctrls`·`connector_setup_action`·`finish_connector_setup`(설정 창 4단계, 창이 없는 커넥터는 지나감) · `gitlab_google_button`·`gitlab_authorize_button`(그 주소에서만)·`gitlab_bot_screen`(30초 기다린 뒤 👀) · `step_connect` 상세 화면에서 [연결] 먼저 · `set_connector_permissions`(읽기·쓰기 그룹을 `CONNECTOR_PERMISSION_TARGET='항상 허용'`, 다시 읽어 확인) + `pick_group_permission_radio`(사용자 지정과 같은 부모 → 새로 생긴 라디오) — 연결 확인된 커넥터마다 `step_connect` 끝에서 부름(GitHub 그룹도).
+- **확인 신호**: `확인 신호 — 커넥터 연결·권한 항상 허용: <커넥터> (ISSUE-169)` (권한을 다시 읽어 둘 다 항상 허용일 때만 출력).
+- **시험**: `test_new_profile.py` 37 passed(ISSUE-169 8개: GitLab 구글 단추·승인 단추 주소 한정·봇 화면·커스텀 창 안 [추가]/창 밖 무시·연결 판정 실패 화면·권한 라디오 섞임·Docs 계정 별칭·dry-run). 182 실화면 읽기: 세 커넥터 연결됨 판정 ✔, Docs 쓰기 메뉴 열어 `pick_group_permission_radio` 가 그룹 메뉴 '항상 허용' 고름(Esc 로 닫아 값 안 바꿈). 전체 477 passed / 2 failed(원래 있던 `test_task_done…mark_done_menu…` · `test_read_bg_claude_tab_peek_and_restore` 는 main 에서도 실패 — 사용자 입력 중 감지).
+- **경위**: Codex 에 맡겼으나 첫 계정이 도중 사용량 100%로 일부만, 이어 맡긴 두 계정도 막힘 → 남은 것(설정 창 단계·권한 라디오·봇 대기·시험·기록)은 총괄이 직접.
+- **남은 것**: 상세 주소가 다른 계정에서도 같은지 · GitLab 봇 확인 실제 이름 · Docs 상세 화면 버튼(지금은 목록 `Claude에 Google Docs 추가` 로 감) · Docs 쓰기 권한을 항상 허용으로 할지 선생님 확인.
+- → 노하우: `docs/knowhow/ui-automation.md` §0-6·§2-4 표 · `docs/knowhow/delegation.md` §2
+- **관련 파일**: `new_profile.py`, `test_new_profile.py`
+
 ### ISSUE-167: '계속'·'다시 시도' 단추가 화면에 있는데 못 누르고 '다음'을 입력함 — 단추가 마지막 메시지 상자 안에 있음 · 문구 변형 (2026-12-20, 선생님 "다음을 타이핑 하네 … 계속이나 다시시도 문구가 조금씩 다른데 잘 눌러줬으면 좋겠네" · "다시시도나 계속 누를 수 있는 것들이 많은데 170이든 172든")
 - **상태**: 🟡 구현 — 실제 확인 신호 기다림
 - **본 것(10:5x 열린 Claude 창 32개를 UIA 로 읽기만, 9개는 안 그려져 못 읽음)**: '계속'(Profile15=172·21·23)·'다시 시도'(Profile18=173·20)가 있는데 모두 `_near_last_y_range` 범위 밖. 172: 마지막 메시지 `36개 메시지 중 36번째` y 855~1198 **안에** 안내 `무료 사용량이 소진되어 일시 중지되었습니다. 계속하면 Claude가 멈춘 지점부터 이어서 진행합니다.`(y 1067~1124)와 단추, 범위는 (1138, 1288) = 마지막 메시지 아래 60px~입력칸. 173: `사용량 제한으로 중지되었습니다. 지금 다시 시도할 수 있습니다.` 가 30·32번째 메시지 안에 둘(옛 것 하나). 창수(Profile1): 단추 이름 자체가 `재시도: 사용량 제한에 도달했습니다. 오전 10:40에 초기화됩니다.` — 정확히 같은 이름만 누르는 `AUTO_CLICK_DEFAULT` 로는 못 누름. 그냥 `재시도` 는 답마다 있는 다시 생성 단추(56개) — 누르면 안 됨.

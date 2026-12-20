@@ -4,6 +4,19 @@ import pytest
 import new_profile as n
 
 
+def test_issue169_connector_signals_and_permission_parse():
+    class C:
+        def __init__(self, name, kind="ButtonControl"):
+            self.Name, self.ControlTypeName = name, kind
+    assert n.group_connectors("투자") == ["GitLab", "Google Drive", "Google Docs"]
+    assert "claude에 google docs 추가" in n._connector_add_btn_names("Google Docs")
+    assert n._permission_current("승인 필요, 쓰기/삭제 도구: 모든 도구에 대한 권한", "쓰기/삭제 도구") == "승인 필요"
+    assert n._permission_current("항상 허용, 읽기 전용 도구: 모든 도구에 대한 권한", "읽기 전용 도구") == "항상 허용"
+    assert n._is_connector_connected_here([C("gitlab 추가 옵션")], ["https://claude.ai/plugins/id/x"], "GitLab")
+    assert not n._is_connector_connected_here([C("인증됨 정보"), C("투자 추가 옵션")], ["https://claude.ai/plugins/id/x"], "GitLab")
+    assert n.PLUGIN_DETAIL_URLS["Google Docs"].endswith("plugin_01F7zEuKbSuoefSykF28qRRZ")
+
+
 def _env(tmp_path, text):
     p = tmp_path / "google.env"
     p.write_text(text, encoding="utf-8")
@@ -558,3 +571,125 @@ def test_snapshot_retries_while_page_changes(monkeypatch):
     monkeypatch.setattr(n, "_snapshot_once", once)
     monkeypatch.setattr(n.time, "sleep", lambda s: None)
     assert n.snapshot("Profile 34") == [("w", [], ["https://claude.ai/new"])] and len(calls) == 3
+
+
+# ---- ISSUE-169: 투자 그룹 커넥터(GitLab·Google Drive·Google Docs) · 권한 '항상 허용' — 182 화면 기록 그대로 ----
+
+class _C169:
+    def __init__(self, name, kind="ButtonControl", kids=None, parent=None, rid=None):
+        self.Name, self.ControlTypeName = name, kind
+        self._kids = list(kids or [])
+        self._parent = parent
+        self._rid = rid or (id(self),)
+        for k in self._kids:
+            k._parent = self
+
+    def GetChildren(self):
+        return self._kids
+
+    def GetParentControl(self):
+        return self._parent
+
+    def GetRuntimeId(self):
+        return list(self._rid)
+
+
+def _flat169(*roots):
+    out = []
+    for r in roots:
+        out.append(r)
+        out.extend(n._descendants(r))
+    return out
+
+
+def test_issue169_gitlab_login_picks_google_button_not_github_or_username():
+    ctrls = [_C169("사용자 이름 또는 기본 이메일", "EditControl"), _C169("비밀번호", "EditControl"),
+             _C169("로그인"), _C169("깃허브 깃허브"), _C169("구글 구글"), _C169("ChatGPT ChatGPT")]
+    assert n.gitlab_google_button(ctrls).Name == "구글 구글"
+    assert n.gitlab_google_button([_C169("깃허브 깃허브"), _C169("로그인")]) is None
+
+
+def test_issue169_gitlab_authorize_only_on_authorize_page():
+    ctrls = [_C169("MCP 서버에 대한 읽기/쓰기 액세스 권한을 부여합니다."),
+             _C169("[검증되지 않은 동적 애플리케이션] 승인 Claude"), _C169("취소")]
+    url = ["https://gitlab.com/oauth/authorize?client_id=x"]
+    assert n.gitlab_authorize_button(ctrls, url).Name.startswith("[검증되지 않은 동적 애플리케이션] 승인")
+    assert n.gitlab_authorize_button(ctrls, ["https://gitlab.com/users/sign_in"]) is None
+    assert n.gitlab_authorize_button([_C169("취소")], url) is None
+
+
+def test_issue169_gitlab_bot_screen_words():
+    assert n.gitlab_bot_screen("잠시만 기다리십시오… - Chrome")
+    assert n.gitlab_bot_screen("Verify you are human")
+    assert not n.gitlab_bot_screen("로그인 · GitLab - Chrome 사용자 이름 또는 기본 이메일")
+
+
+def test_issue169_custom_connector_steps_inside_window_only():
+    outside_add = _C169("추가")                       # 상세 화면 오른쪽 위 [추가] — 창 밖
+    toast = _C169("gitlab 플러그인이 추가되었습니다.", "WindowControl")
+    # 1) 설정 완료하기 창: [추가…]
+    setup1 = _C169("gitlab 설정 완료하기", "WindowControl", [_C169("추가…"), _C169("완료")])
+    assert n.connector_setup_action(_flat169(outside_add, setup1, toast), "GitLab")[0] == "setup_add"
+    # 2) 커스텀 1단계: [계속]
+    step1 = _C169("커스텀 커넥터 추가 \xa02단계 중 1단계", "WindowControl",
+                  [_C169("GitHub에서 문제를 보고하고 업데이트 받기", "HyperlinkControl"), _C169("취소"), _C169("계속")])
+    what, btn = n.connector_setup_action(_flat169(outside_add, step1, toast), "GitLab")
+    assert (what, btn.Name) == ("custom_continue", "계속")
+    # 3) 커스텀 2단계: '추가 옵션'·'추가 헤더 추가' 말고 정확히 [추가], 창 밖 [추가] 아님
+    inner_add = _C169("추가")
+    step2 = _C169("커스텀 커넥터 추가 \xa02단계 중 2단계", "WindowControl",
+                  [_C169("로그인 방법 정보"), _C169("추가 헤더 추가"), _C169("추가 옵션"), inner_add])
+    what, btn = n.connector_setup_action(_flat169(outside_add, step2, toast), "GitLab")
+    assert what == "custom_add" and btn is inner_add
+    # 4) 설정 완료하기 창: [연결] → 연결 중…
+    setup2 = _C169("gitlab 설정 완료하기", "WindowControl", [_C169("연결"), _C169("완료")])
+    assert n.connector_setup_action(_flat169(setup2), "GitLab")[0] == "connect"
+    setup3 = _C169("gitlab 설정 완료하기", "WindowControl", [_C169("연결 중…"), _C169("완료")])
+    assert n.connector_setup_action(_flat169(setup3), "GitLab")[0] == "connecting"
+    # 창이 없으면(Drive 등) None
+    assert n.connector_setup_action([outside_add, _C169("연결")], "Google Drive") is None
+
+
+def test_issue169_connected_detection_and_docs_add_button():
+    detail = ["https://claude.ai/plugins/id/x"]
+    assert n._is_connector_connected_here([_C169("gitlab 추가 옵션")], detail, "GitLab")
+    # 실패 화면: 인증 배지·왼쪽 띠 '투자 추가 옵션'만
+    assert not n._is_connector_connected_here([_C169("“인증됨” 정보"), _C169("투자 추가 옵션")], detail, "GitLab")
+    # Drive 연결 전 상세: 추가·Google Drive·연결 → 연결 안 됨
+    drive_pre = [_C169("추가"), _C169("Google Drive"), _C169("연결"), _C169("로그인 필요", "ListItemControl")]
+    assert not n._is_connector_connected_here(drive_pre, detail, "Google Drive")
+    assert n._named_any(drive_pre, ("연결", "Connect")).Name == "연결"
+    # 목록 화면 Docs 추가 단추
+    assert n._find_connector_add_btn([_C169("Claude에 Google Docs 추가")], "Google Docs").Name == "Claude에 Google Docs 추가"
+
+
+def test_issue169_pick_group_permission_radio_mixed_menus():
+    # 도구 한 줄 라디오(3개)가 먼저 있고, 그룹 메뉴(4개, 사용자 지정 포함)가 새로 뜸
+    row = _C169("Get commit", "GroupControl", [_C169("항상 허용", "RadioButtonControl"),
+                                                _C169("승인 필요", "RadioButtonControl"),
+                                                _C169("차단됨", "RadioButtonControl")])
+    before = _flat169(row)
+    group_allow = _C169("항상 허용", "RadioButtonControl")
+    menu = _C169("", "MenuControl", [_C169("차단됨", "RadioButtonControl"), _C169("승인 필요", "RadioButtonControl"),
+                                      group_allow, _C169("사용자 지정", "RadioButtonControl")])
+    after = _flat169(row, menu)
+    assert n.pick_group_permission_radio(before, after, "항상 허용") is group_allow
+    # 메뉴가 아직 안 뜸 → None
+    assert n.pick_group_permission_radio(before, before, "항상 허용") is None
+    # 그룹 단추 이름 읽기
+    assert n._permission_current("승인 필요, 쓰기/삭제 도구: 모든 도구에 대한 권한", "쓰기/삭제 도구") == "승인 필요"
+    assert n._permission_current("Get commit", "쓰기/삭제 도구") is None
+
+
+def test_issue169_docs_login_uses_drive_key_and_dry_run(monkeypatch):
+    monkeypatch.setattr(n.skill_env, "env_values", lambda *a, **kw: {
+        "UTIL_CHROME_PROFILES__LOGIN_INVEST_GITLAB_EMAIL": "gl@example.net",
+        "UTIL_CHROME_PROFILES__LOGIN_INVEST_GITLAB_PASSWORD": "p1",
+        "UTIL_CHROME_PROFILES__LOGIN_INVEST_GOOGLEDRIVE_EMAIL": "gd@example.net",
+        "UTIL_CHROME_PROFILES__LOGIN_INVEST_GOOGLEDRIVE_PASSWORD": "p2",
+    })
+    assert n.group_login("투자", "GitLab") == ("gl@example.net", "p1")
+    assert n.group_login("투자", "Google Docs") == ("gd@example.net", "p2")
+    table = n.format_dry_run_table(["183"], "투자", ["connect"], cfg={"group_prompts": {}})
+    assert "GitLab(자동)" in table and "Google Drive(자동)" in table and "Google Docs(자동)" in table
+    assert "gl@example.net" not in table and "gd@example.net" not in table

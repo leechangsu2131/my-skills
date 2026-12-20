@@ -57,7 +57,7 @@ REQUIRED_CAPABILITIES = ("파일 생성 및 편집", "파일 생성 중 인터�
 CLAUDE_CAPABILITIES_URL = "https://claude.ai/settings/capabilities"
 GROUP_CONNECTORS = {
     "홈페이지": ["GitLab", "Supabase"],
-    "투자": ["GitLab", "Google Drive"],
+    "투자": ["GitLab", "Google Drive", "Google Docs"],
     "깃허브": ["GitHub"],
     "옵시디언": ["GitLab"],
 }
@@ -67,6 +67,8 @@ GROUP_ENV_KEYS = {
     "투자": "INVEST",
     "옵시디언": "OBSIDIAN",
 }
+CONNECTOR_LOGIN_ALIAS = {"Google Docs": "Google Drive"}
+CONNECTOR_PERMISSION_TARGET = "항상 허용"
 CLAUDE_NEW_URL = "https://claude.ai/new"
 CLAUDE_PROJECTS_URL = "https://claude.ai/projects"
 CLAUDE_CONNECTORS_URL = "https://claude.ai/settings/plugins"
@@ -799,7 +801,11 @@ def group_login(group: str, connector: str) -> tuple[str, str] | None:
         return None
     ckey = connector_env_key(connector)
     vals = skill_env.env_values(SKILL) or {}
-    bases = [f"LOGIN_{gkey}_{ckey}", f"LOGIN_{gkey}"] if ckey else [f"LOGIN_{gkey}"]
+    alias = connector_env_key(CONNECTOR_LOGIN_ALIAS.get(connector, ""))
+    bases = [f"LOGIN_{gkey}_{ckey}"] if ckey else []
+    if alias and alias != ckey:
+        bases.append(f"LOGIN_{gkey}_{alias}")
+    bases.append(f"LOGIN_{gkey}")
     for base in bases:
         email = (vals.get(f"{base}_EMAIL") or vals.get(f"UTIL_CHROME_PROFILES__{base}_EMAIL") or "").strip()
         if email:
@@ -1591,6 +1597,7 @@ def _connector_add_btn_names(connector: str) -> set[str]:
     for a in aliases:
         out.add(f"{a} 추가")
         out.add(f"add {a}")
+        out.add(f"claude에 {a} 추가")
     return out
 
 
@@ -1761,7 +1768,10 @@ def _is_connector_connected_here(ctrls, urls: list[str], connector: str) -> bool
         if _named_any(ctrls, ("추가", "Add")):
             return False
         # '“인증됨” 정보'는 이름 옆 Anthropic 인증 배지라 연결 전에도 있음 — 연결 뒤에만 생기는 '<커넥터> 추가 옵션' 으로(179·180·181 확인)
-        return bool(_named_any(ctrls, (f"{connector} 추가 옵션", f"More options for {connector}")))
+        return any(c.ControlTypeName == "ButtonControl" and
+                   (c.Name or "").strip().lower() in {
+                       f"{connector.lower()} 추가 옵션", f"more options for {connector.lower()}"
+                   } for c in ctrls)
     return not connectors_missing(ctrls, [connector])
 
 
@@ -1779,6 +1789,7 @@ def oauth_login_flow(folder: str, connector: str, group_email: str, group_pw: st
 
     dp_started: float | None = None
     dp_printed = False
+    bot_seen: float | None = None
     end = time.time() + seconds
     while True:
         now = time.time()
@@ -1794,7 +1805,7 @@ def oauth_login_flow(folder: str, connector: str, group_email: str, group_pw: st
             continue
         acted = False
         try:
-            for _, ctrls, urls in snap:
+            for _w, ctrls, urls in snap:
                 page = " ".join(urls).lower()
                 # 1) 2단계 인증(폰 승인) — PHONE 보다 먼저 체크해야 challenge/dp 에서 바로 멈추지 않음
                 if "accounts.google.com" in page and _is_dp_challenge(ctrls, urls):
@@ -1815,6 +1826,27 @@ def oauth_login_flow(folder: str, connector: str, group_email: str, group_pw: st
                     if _is_connector_connected_here(ctrls, urls, connector):
                         return
                 # 4) GitHub 로그인 / 승인 화면(기록 7)
+                if "gitlab.com/users/sign_in" in page:
+                    cookie = _named_any(ctrls, ("모든 쿠키 허용", "Accept all cookies"))
+                    if cookie and once("gitlab_cookie", 30):
+                        acted = press(cookie, "GitLab 쿠키 허용")
+                        break
+                    google = gitlab_google_button(ctrls)
+                    if google and once("gitlab_google", 30):
+                        acted = press(google, "GitLab Google 로그인")
+                        break
+                    names = " ".join(_safe_name(c) for c in ctrls).lower() + " " + _safe_name(_w).lower()
+                    if gitlab_bot_screen(names):
+                        bot_seen = bot_seen or time.time()
+                        if time.time() - bot_seen > GITLAB_BOT_WAIT:
+                            raise Stop("👀 GitLab 봇 확인 — 사람이 체크 뒤 --steps connect 로 다시")
+                        break
+                    bot_seen = None
+                if "gitlab.com/oauth/authorize" in page:
+                    auth_btn = gitlab_authorize_button(ctrls, urls)
+                    if auth_btn and once("gitlab_authorize", 10):
+                        acted = press(auth_btn, f"{connector} 승인")
+                        break
                 if "github.com" in page:
                     if "login" in page:
                         gbtn = _contains_any(ctrls, ("continue with google", "google로 계속", "google 계정으로 계속"))
@@ -1845,7 +1877,7 @@ def oauth_login_flow(folder: str, connector: str, group_email: str, group_pw: st
                     box = next((c for c in ctrls if c.ControlTypeName == "EditControl"
                                 and any(k in (c.Name or "") for k in ("이메일", "Email"))), None)
                     nxt = _named_any(ctrls, ("다음", "Next"))
-                    if consent and once("consent"):
+                    if consent and once("consent", 2.0):
                         acted = press(consent, "구글 동의 계속")
                     elif pick_action == "pick" and once("pick"):
                         acted = press(pick_ctrl, "구글 계정 고르기(그룹 계정)")
@@ -1932,7 +1964,12 @@ def step_settings(num: str, folder: str, seconds: int = 45) -> tuple[str, str]:
 
 
 # 플러그인 상세 주소 — 계정이 달라도 같음(12-19 179·180 확인). 모르는 커넥터는 플러그인 검색으로 찾음
-PLUGIN_DETAIL_URLS = {"GitHub": "https://claude.ai/plugins/id/plugin_016cHrqRTP4zWpxPu3GQHxz5"}
+PLUGIN_DETAIL_URLS = {
+    "GitHub": "https://claude.ai/plugins/id/plugin_016cHrqRTP4zWpxPu3GQHxz5",
+    "GitLab": "https://claude.ai/plugins/id/a60281a2-2c8a-40ae-bcd9-a9bff910e026%40anthropic-plugin-directory",
+    "Google Drive": "https://claude.ai/plugins/id/plugin_01PoHZZkGN1CnSkTGNn7178Z",
+    "Google Docs": "https://claude.ai/plugins/id/plugin_01F7zEuKbSuoefSykF28qRRZ",
+}
 
 
 def _open_plugin_detail(folder: str, connector: str, seconds: int = 20) -> list[tuple]:
@@ -1963,6 +2000,244 @@ def _open_plugin_detail(folder: str, connector: str, seconds: int = 20) -> list[
     return snapshot(folder)
 
 
+GITLAB_BOT_WAIT = 30.0
+GITLAB_BOT_WORDS = ("잠시만 기다리십시오", "just a moment", "사람인지 확인", "verify you are human")
+
+
+def gitlab_bot_screen(text: str) -> bool:
+    """GitLab 로그인 앞 봇 확인(Cloudflare) 화면 글인지(ISSUE-169 — 182 기록 제목 '잠시만 기다리십시오…')."""
+    low = (text or "").lower()
+    return any(w in low for w in GITLAB_BOT_WORDS)
+
+
+def gitlab_google_button(ctrls):
+    """GitLab 로그인 화면의 '구글 구글'(영문 'Google') 단추 — 사용자 이름 칸에 구글 이메일을 넣으면 안 됨(선생님 두 번 실패)."""
+    for c in ctrls:
+        if c.ControlTypeName != "ButtonControl":
+            continue
+        nm = _safe_name(c).strip().lower()
+        if nm in ("구글 구글", "구글", "google google", "google"):
+            return c
+    return None
+
+
+def gitlab_authorize_button(ctrls, urls):
+    """gitlab.com/oauth/authorize 에서만 '[검증되지 않은 동적 애플리케이션] 승인 Claude' 같은 승인 단추(취소 제외)."""
+    if "gitlab.com/oauth/authorize" not in " ".join(urls or []).lower():
+        return None
+    for c in ctrls:
+        if c.ControlTypeName != "ButtonControl":
+            continue
+        nm = _safe_name(c)
+        low = nm.lower()
+        if ("승인" in nm or "authorize" in low) and "취소" not in nm and "cancel" not in low:
+            return c
+    return None
+
+
+def _norm_title(text: str) -> str:
+    return " ".join((text or "").replace("\xa0", " ").split()).lower()
+
+
+def _descendants(ctrl, depth: int = 25) -> list:
+    """창 컨트롤의 자손(실제 UIA 도 가짜 시험 객체도 GetChildren 으로)."""
+    out: list = []
+    if depth <= 0:
+        return out
+    try:
+        kids = ctrl.GetChildren()
+    except Exception:
+        return out
+    for k in kids or []:
+        out.append(k)
+        out.extend(_descendants(k, depth - 1))
+    return out
+
+
+def _window_ctrls(ctrls, title_prefix: str):
+    """이름이 title_prefix 로 시작하는(대소문자·\xa0 무시) 대화 창(WindowControl)의 자손만. 창이 없으면 None.
+    흔한 단추 이름('추가'·'계속')을 페이지 전체에서 찾지 않기 위함(ui-automation §1-1)."""
+    want = _norm_title(title_prefix)
+    for c in ctrls:
+        if c.ControlTypeName == "WindowControl" and _norm_title(_safe_name(c)).startswith(want):
+            return _descendants(c)
+    return None
+
+
+def _exact_button(ctrls, names: tuple[str, ...]):
+    want = {n.lower() for n in names}
+    for c in ctrls or []:
+        if c.ControlTypeName == "ButtonControl" and _safe_name(c).strip().lower() in want:
+            return c
+    return None
+
+
+def connector_setup_action(ctrls, connector: str):
+    """'<이름> 설정 완료하기' / '커스텀 커넥터 추가' 창에서 다음에 누를 단추 (이름표, 컨트롤) 또는 None.
+    182 GitLab 기록: [추가…] → '커스텀 커넥터 추가 2단계 중 1단계' [계속] → '… 2단계 중 2단계' [추가] → '설정 완료하기' [연결]."""
+    custom = _window_ctrls(ctrls, "커스텀 커넥터 추가")
+    if custom is not None:
+        btn = _exact_button(custom, ("계속", "Continue"))
+        if btn:
+            return "custom_continue", btn
+        btn = _exact_button(custom, ("추가", "Add"))
+        if btn:
+            return "custom_add", btn
+        return "custom_unknown", None
+    setup = _window_ctrls(ctrls, f"{connector} 설정 완료하기")
+    if setup is None:
+        return None
+    if any(_safe_name(c).strip().startswith(("연결 중", "Connecting")) for c in setup):
+        return "connecting", None
+    btn = _exact_button(setup, ("연결", "Connect"))
+    if btn:
+        return "connect", btn
+    btn = _exact_button(setup, ("추가…", "추가...", "Add…", "Add..."))
+    if btn:
+        return "setup_add", btn
+    return "setup_unknown", None
+
+
+def finish_connector_setup(folder: str, connector: str, seconds: int = 30) -> bool:
+    """커넥터 [추가] 뒤 뜨는 설정 창 단계를 끝까지 누른다. 창이 안 뜨면(다른 커넥터) False, [연결]까지 갔으면 True."""
+    done: dict[str, float] = {}
+    end = time.time() + seconds
+    seen_any = False
+    while time.time() < end:
+        try:
+            snap = snapshot(folder)
+        except Exception:
+            time.sleep(1.0)
+            continue
+        ctrls = [c for _, cs, _ in snap for c in cs]
+        found = connector_setup_action(ctrls, connector)
+        if found is None:
+            if not seen_any and time.time() > end - seconds + 4:
+                return False          # 4초 안에 설정 창이 안 뜸 — 이 커넥터엔 없는 단계
+            time.sleep(0.8)
+            continue
+        seen_any = True
+        what, btn = found
+        if what == "connecting":
+            return True
+        if what.endswith("_unknown"):
+            win = _window_ctrls(ctrls, "커스텀 커넥터 추가") or _window_ctrls(ctrls, f"{connector} 설정 완료하기") or []
+            if time.time() > end - 3:
+                near = "·".join(_safe_name(c) for c in win if c.ControlTypeName == "ButtonControl")[:200]
+                raise Stop(f"{connector} 설정 창에서 누를 단추를 못 찾음 — 창 안 단추: {near}")
+            time.sleep(0.8)
+            continue
+        if time.time() - done.get(what, 0) >= 4.0:
+            done[what] = time.time()
+            press(btn, f"{connector} 설정 창 {_safe_name(btn)}")
+            if what == "connect":
+                time.sleep(1.5)
+                return True
+        time.sleep(1.0)
+    raise Stop(f"{connector} 설정 창 단계가 {seconds}초 안에 안 끝남 — --steps connect 로 다시")
+
+
+def _same_ctrl(a, b) -> bool:
+    """두 UIA 컨트롤이 같은지 — 다시 얻은 객체는 파이썬 객체가 달라 RuntimeId 로 비교."""
+    if a is None or b is None:
+        return False
+    if a is b:
+        return True
+    try:
+        return tuple(a.GetRuntimeId()) == tuple(b.GetRuntimeId())
+    except Exception:
+        return False
+
+
+def pick_group_permission_radio(before, after, target: str = "항상 허용"):
+    """권한 그룹 단추를 누른 뒤 뜬 메뉴의 target 라디오. 도구 한 줄 라디오(3개)와 섞여도 그룹 메뉴(사용자 지정 포함)를 고른다.
+    1순위: '사용자 지정' 과 같은 부모 아래의 target, 2순위: 누르기 전엔 없던 target."""
+    def radios(cs):
+        return [c for c in cs if c.ControlTypeName == "RadioButtonControl"]
+    after_r = radios(after)
+    custom = next((c for c in after_r if _safe_name(c).strip() in ("사용자 지정", "Custom")), None)
+    if custom is not None:
+        try:
+            parent = custom.GetParentControl()
+        except Exception:
+            parent = None
+        if parent is not None:
+            for c in after_r:
+                if _safe_name(c).strip() == target:
+                    try:
+                        if _same_ctrl(c.GetParentControl(), parent):
+                            return c
+                    except Exception:
+                        pass
+    before_ids = {id(c) for c in radios(before)}
+    before_keys = set()
+    for c in radios(before):
+        try:
+            before_keys.add(tuple(c.GetRuntimeId()))
+        except Exception:
+            pass
+    for c in after_r:
+        if _safe_name(c).strip() != target or id(c) in before_ids:
+            continue
+        try:
+            if tuple(c.GetRuntimeId()) in before_keys:
+                continue
+        except Exception:
+            pass
+        return c
+    return None
+
+
+def _permission_current(name: str, group: str) -> str | None:
+    prefix = f"{group}: 모든 도구에 대한 권한"
+    value = (name or "").strip()
+    if prefix.lower() not in value.lower():
+        return None
+    return value.split(",", 1)[0].strip()
+
+
+def set_connector_permissions(folder: str, connector: str) -> tuple[str, str]:
+    url = PLUGIN_DETAIL_URLS.get(connector)
+    if not url:
+        return "⏭", "권한 화면 없음"
+    _goto_url(folder, url + "/permissions", seconds=20)
+    groups = ("읽기 전용 도구", "쓰기/삭제 도구")
+    for _ in range(2):
+        ctrls = [c for _, cs, _ in snapshot(folder) for c in cs]
+        found = {g: next((c for c in ctrls if c.ControlTypeName == "ButtonControl"
+                          and _permission_current(c.Name, g) is not None), None) for g in groups}
+        if any(c is None for c in found.values()):
+            return "✗", "권한 그룹을 찾지 못함: " + "·".join((c.Name or "") for c in ctrls
+                    if c.ControlTypeName in ("ButtonControl", "RadioButtonControl"))[:240]
+        for group, button in found.items():
+            if _permission_current(button.Name, group) == CONNECTOR_PERMISSION_TARGET:
+                continue
+            before = ctrls
+            button.Click(simulateMove=False)
+            radio = None
+            menu: list = []
+            for _ in range(10):            # 메뉴가 뜨기를 최대 3초
+                time.sleep(0.3)
+                menu = [c for _, cs, _ in snapshot(folder) for c in cs]
+                radio = pick_group_permission_radio(before, menu, CONNECTOR_PERMISSION_TARGET)
+                if radio is not None:
+                    break
+            if radio is None:
+                near = "·".join(_safe_name(c) for c in menu if c.ControlTypeName == "RadioButtonControl")[:200]
+                return "✗", f"{group} 메뉴에서 '{CONNECTOR_PERMISSION_TARGET}' 를 못 고름 — 라디오: {near}"
+            radio.Click(simulateMove=False)
+            time.sleep(0.5)
+            ctrls = [c for _, cs, _ in snapshot(folder) for c in cs]
+        time.sleep(0.5)
+    ctrls = [c for _, cs, _ in snapshot(folder) for c in cs]
+    values = [_permission_current(c.Name, g) for g in groups
+              for c in ctrls if c.ControlTypeName == "ButtonControl" and _permission_current(c.Name, g) is not None]
+    if len(values) == 2 and all(v == CONNECTOR_PERMISSION_TARGET for v in values):
+        print(f"확인 신호 — 커넥터 연결·권한 항상 허용: {connector} (ISSUE-169)")
+        return "✔", "항상 허용"
+    return "✗", "권한 확인 실패"
+
+
 def step_connect(num: str, folder: str, group: str, seconds: int = 20) -> tuple[str, str]:
     """설정 플러그인 화면에서 커넥터 연결 확인; .env 그룹 계정이 있으면 자동 로그인, 없으면 👀 안내."""
     needed = group_connectors(group)
@@ -1975,7 +2250,9 @@ def step_connect(num: str, folder: str, group: str, seconds: int = 20) -> tuple[
     all_ctrls = [c for _, ctrls, _ in snap for c in ctrls]
     missing = connectors_missing(all_ctrls, needed)
     if not missing:
-        return "⏭", "이미 모든 커넥터 연결됨"
+        results = [set_connector_permissions(folder, c) for c in needed]
+        ok = sum(mark in ("✔", "⏭") for mark, _ in results)
+        return ("✔" if ok == len(needed) else "✗"), f"이미 모든 커넥터 연결됨 · 권한 {ok}/{len(needed)}"
     connected: list[str] = []
     manual_missing: list[str] = []
     for conn in missing:
@@ -1992,7 +2269,9 @@ def step_connect(num: str, folder: str, group: str, seconds: int = 20) -> tuple[
             if any(_is_connector_connected_here(ctrls, urls, conn) for _, ctrls, urls in snap):
                 connected.append(conn)
                 continue
-            add_btn = _named_any(all_ctrls, ("추가", "Add", "연결", "Connect")) or _find_connector_add_btn(all_ctrls, conn)
+            # 연결 전 Drive 상세엔 [추가]·[연결]이 함께 있고 [연결]이 맞음(182 기록) — 어느 커넥터든 [연결] 먼저
+            add_btn = (_named_any(all_ctrls, ("연결", "Connect")) or _find_connector_add_btn(all_ctrls, conn)
+                       or _named_any(all_ctrls, ("추가", "Add")))
         if not add_btn:
             if not connectors_missing(all_ctrls, [conn]):
                 connected.append(conn)
@@ -2002,6 +2281,8 @@ def step_connect(num: str, folder: str, group: str, seconds: int = 20) -> tuple[
         press(add_btn, f"{conn} 추가")
         time.sleep(1.5)
         try:
+            # GitLab: [추가] 뒤 '설정 완료하기' → '커스텀 커넥터 추가' 2단계 → [연결] (182 기록). 그 창이 없는 커넥터는 그냥 지나감
+            finish_connector_setup(folder, conn)
             oauth_login_flow(folder, conn, group_email, group_pw)
         except Stop as exc:
             raise Stop(_redact(str(exc), group_email, group_pw))
@@ -2017,7 +2298,9 @@ def step_connect(num: str, folder: str, group: str, seconds: int = 20) -> tuple[
         gkey = GROUP_ENV_KEYS.get(group, "<그룹키>")
         return ("👀", f"{'·'.join(manual_missing)} 를 그룹 계정으로 연결해 주세요 — "
                       f".env UTIL_CHROME_PROFILES__LOGIN_{gkey}_EMAIL/PASSWORD 를 넣으면 자동")
-    return "✔", f"{'·'.join(connected)} 연결 확인"
+    perms = [set_connector_permissions(folder, c) for c in needed]
+    ok = sum(mark in ("✔", "⏭") for mark, _ in perms)
+    return ("✔" if ok == len(needed) else "✗"), f"{'·'.join(connected)} 연결 확인 · 권한 {ok}/{len(needed)}"
 
 
 def format_dry_run_table(numbers: list[str], group: str, steps: list[str], cfg: dict | None = None) -> str:

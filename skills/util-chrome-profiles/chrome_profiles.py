@@ -1477,11 +1477,9 @@ def _chat_input_rect(doc, auto, client):
 
 
 def _near_last_y_range(doc, auto, client) -> tuple[int | None, int | None]:
-    """마지막 메시지 아래·입력칸 위쪽 범위 (min_top, max_bottom) 을 구한다(ISSUE-125).
-    - min_top: 대화의 마지막 메시지(role='article' 중 맨 아래 것)의 바닥 기준. 단, 답 아래 ↻('다시 시도'/'Retry')
-      작은 단추가 마지막 article 하단 안쪽(아래 60px 이내)에 들어 있을 수 있어 max(last.top, last.bottom - 60) 으로
-      잡는다. 이러면 위쪽 옛 메시지의 '계속'·'다시 시도'는 모두 걸러지고 마지막 답/입력의 단추만 남는다.
-    - max_bottom: 채팅 입력칸의 top + 4. 입력칸 안/아래의 단추('메시지 보내기' 등)는 누르지 않는다."""
+    """마지막 메시지 그룹 위·입력칸 위쪽 범위 (min_top, max_bottom) 을 구한다(ISSUE-167).
+    마지막 그룹 안의 사용량 안내와 이어서 단추는 포함하되, 앞 메시지 것은 거른다.
+    입력칸 안/아래의 단추('메시지 보내기' 등)는 누르지 않는다."""
     articles = doc.FindAll(4, client.CreatePropertyCondition(auto.PropertyId.AriaRoleProperty, "article"))
     visible_rects, any_rects = [], []
     for i in range(articles.Length if articles else 0):
@@ -1497,10 +1495,36 @@ def _near_last_y_range(doc, auto, client) -> tuple[int | None, int | None]:
             continue
     pool = visible_rects or any_rects
     last_rect = max(pool, key=lambda r: r.bottom) if pool else None
-    min_top = max(last_rect.top, last_rect.bottom - 60) if last_rect else None
+    min_top = last_rect.top if last_rect else None
     input_rect = _chat_input_rect(doc, auto, client)
     max_bottom = input_rect.top + 4 if input_rect else None
     return min_top, max_bottom
+
+
+TITLE_DEFAULT_NAMES = {"", "새 대화", "new chat", "untitled"}   # Claude 가 처음 붙이기 전 이름 — 이것에서 바뀐 건 손으로 바꾼 것 아님(ISSUE-158)
+
+
+def continue_button_match(name: str, names: list[str] | tuple[str, ...]) -> bool:
+    """기본 이름과 같거나 '<이름>: 설명'인 이어서 단추만 맞춘다(ISSUE-167)."""
+    value = str(name or "")
+    if value.startswith("재시도:") and "다시 시도" in names:   # 권한 단추 등 다른 목록으로 부를 때 섞이지 않게
+        return True
+    return any(base != "재시도" and (value == base or value.startswith(base + ":")) for base in names if base)
+
+
+def reset_time_in_label(name: str, now: datetime | None = None) -> datetime | None:
+    """이름에 든 오전/오후 초기화 시각을 현재 날짜 주변에서 찾는다(못 읽으면 None)."""
+    match = re.search(r"(오전|오후)\s*(\d{1,2}):(\d{2})에\s*초기화됩니다", str(name or ""))
+    if not match:
+        return None
+    half, hour, minute = match.group(1), int(match.group(2)), int(match.group(3))
+    if not 1 <= hour <= 12 or not 0 <= minute <= 59:
+        return None
+    hour = hour % 12 + (12 if half == "오후" else 0)
+    now = now or datetime.now().astimezone()
+    candidates = [now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(days=offset)
+                  for offset in (-1, 0, 1)]
+    return min(candidates, key=lambda candidate: abs((candidate - now).total_seconds()))
 
 
 def near_last_button_names(hwnd: int, limit: int = 8) -> list[str]:
@@ -1531,45 +1555,81 @@ def near_last_button_names(hwnd: int, limit: int = 8) -> list[str]:
     return list(dict.fromkeys(name for _bottom, name in sorted(matches, reverse=True)))[:max(0, limit)]
 
 
+def _last_article(doc, auto, client):
+    """화면에 보이는(없으면 아무) 마지막 메시지 그룹(role=article) 요소. 없으면 None(ISSUE-167)."""
+    articles = doc.FindAll(4, client.CreatePropertyCondition(auto.PropertyId.AriaRoleProperty, "article"))
+    best, best_visible = None, None
+    for i in range(articles.Length if articles else 0):
+        element = articles.GetElement(i)
+        control = auto.Control.CreateControlFromElement(element)
+        try:
+            rect = control.BoundingRectangle
+            if rect.height() <= 0:
+                continue
+            if best is None or rect.bottom > best[0]:
+                best = (rect.bottom, element)
+            if not getattr(control, "IsOffscreen", False) and (best_visible is None or rect.bottom > best_visible[0]):
+                best_visible = (rect.bottom, element)
+        except Exception:
+            continue
+    pick = best_visible or best
+    return pick[1] if pick else None
+
+
 def auto_click_once(hwnd: int, names: list[str], skip_if_streaming: bool = True, near_last: bool | None = None) -> str | None:
-    """창의 웹 페이지에 이름이 정확히 names 중 하나인 단추가 보이고 답을 쓰는 중이 아니면 누른다. 누른 이름 또는 None.
-    near_last=True(기본, skip_if_streaming 과 같음)면 마지막 메시지 아래·입력칸 위쪽 범위에서만 찾는다(ISSUE-125).
+    """이름이 names 중 하나와 같은(이어서 목록이면 '<이름>: 설명'·'재시도: …' 도) 단추를 아래 것부터 누른다. 누른 이름 또는 None.
+    near_last=True(기본, skip_if_streaming 과 같음)면 마지막 메시지 그룹 위~입력칸 위 범위에서만(ISSUE-125·167).
+    정확한 이름은 UIA 이름 조건으로 찾고(빠름 — 20초마다 창마다 불림, ISSUE-152), 콜론 변형은 마지막 메시지 안 단추만 훑는다.
     권한 요청은 답을 쓰는 도중에 뜨므로 skip_if_streaming=False 로 부른다(ISSUE-092)."""
     if near_last is None:
         near_last = skip_if_streaming
     auto, client = _uia()
     doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
         auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
-    if not doc or (skip_if_streaming and _has_visible_button(doc, auto, client, STOP_NAMES)):
+    if not doc:
         return None
     min_top, max_bottom = _near_last_y_range(doc, auto, client) if near_last else (None, None)
     button_type = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
+    matches = []
+
+    def consider(control, name):
+        try:
+            reset_at = reset_time_in_label(name)
+            if reset_at and datetime.now().astimezone() < reset_at:
+                return
+            rect = control.BoundingRectangle
+            if not control.IsEnabled or rect.width() <= 0 or rect.height() <= 0 or control.IsOffscreen:
+                return
+            if near_last and (_in_navigation(control) or
+                              (min_top is not None and rect.top < min_top) or
+                              (max_bottom is not None and rect.bottom > max_bottom)):
+                return
+        except Exception:
+            return
+        matches.append((rect.bottom, control, name))
+
     for name in names:
         found = doc.FindAll(4, client.CreateAndCondition(
             button_type, client.CreatePropertyCondition(auto.PropertyId.NameProperty, name)))
-        matches = []
+        for i in range(found.Length if found else 0):
+            consider(auto.Control.CreateControlFromElement(found.GetElement(i)), name)
+    if not matches and "다시 시도" in names:   # 이어서 목록일 때만 콜론 변형(ISSUE-167)
+        scope = _last_article(doc, auto, client) if near_last else doc
+        found = scope.FindAll(4, button_type) if scope else None
         for i in range(found.Length if found else 0):
             control = auto.Control.CreateControlFromElement(found.GetElement(i))
             try:
-                rect = control.BoundingRectangle
-                if not control.IsEnabled or rect.width() <= 0 or rect.height() <= 0 or control.IsOffscreen:
-                    continue
-                if near_last:
-                    if _in_navigation(control):
-                        continue
-                    if min_top is not None and rect.top < min_top:
-                        continue
-                    if max_bottom is not None and rect.bottom > max_bottom:
-                        continue
+                name = str(getattr(control, "Name", "") or "")
             except Exception:
                 continue
-            matches.append((rect.bottom, control))
-        for _bottom, control in sorted(matches, key=lambda item: item[0], reverse=True):
-            try:
-                control.GetInvokePattern().Invoke()
-                return name
-            except Exception:
-                continue
+            if name not in names and continue_button_match(name, names):
+                consider(control, name)
+    for _bottom, control, name in sorted(matches, key=lambda item: item[0], reverse=True):
+        try:
+            control.GetInvokePattern().Invoke()
+            return name
+        except Exception:
+            continue
     return None
 
 
@@ -1628,7 +1688,7 @@ MODE_PRESETS = {
 }
 
 
-SETTING_KEYS = tuple(MODE_PRESETS["full"]) + ("automation_mode", "idle_sec", "timer_min", "filter", "work_alert_hours", "auto_task_title", "continue_by_typing", "one_by_one_concurrency")
+SETTING_KEYS = tuple(MODE_PRESETS["full"]) + ("automation_mode", "idle_sec", "timer_min", "filter", "work_alert_hours", "auto_title_mode", "continue_by_typing", "one_by_one_concurrency")
 
 
 def setting_changes(before: dict, after: dict) -> list[str]:
@@ -6201,6 +6261,8 @@ class Manager(QMainWindow):
         self._ui_slow_logged: dict[str, float] = {}
         self._work_row_sigs: dict[int, tuple] = {}
         self._auto_title_at: dict[str, float] = {}
+        self._auto_title_set: dict[str, str] = {}
+        self._title_seen: dict[str, str] = {}
         self._main_tree_scroll_at: float | None = None
         self._taskbar_grouped: set[int] = set()
         self._conflict_seen: tuple = ()   # 이미 훑은 OneDrive 충돌 사본 (이름, 수정 시각)(ISSUE-065)
@@ -6459,10 +6521,16 @@ class Manager(QMainWindow):
         edge_idx = self.taskbar_edge_combo.findData(saved_edge_mode if saved_edge_mode in ("same", "edge") else "same")
         self.taskbar_edge_combo.setCurrentIndex(max(0, edge_idx))
         self.taskbar_edge_combo.currentIndexChanged.connect(self.on_taskbar_edge_mode_changed)
-        self.auto_task_title_box = QCheckBox("대화 제목에 작업 번호 저절로")
-        self.auto_task_title_box.setToolTip("대화에 T 번호·MR·PR 번호가 있으면 제목 앞에 붙입니다. 사람이 ✎ 바꾼 대화는 건너뜁니다.")
-        self.auto_task_title_box.setChecked(self.cfg.get("auto_task_title", True))
-        self.auto_task_title_box.toggled.connect(self.save)
+        self.cfg.setdefault("auto_title_mode", "off" if self.cfg.get("auto_task_title") is False else "hard")
+        self.auto_task_title_box = QComboBox()
+        for value, label in (("off", "대화 제목: 끔"), ("hard", "대화 제목: 알아보기 어려울 때만"),
+                             ("always", "대화 제목: 늘 맞춤")):
+            self.auto_task_title_box.addItem(label, value)
+        title_mode = self.cfg.get("auto_title_mode")
+        if title_mode not in ("off", "hard", "always"):
+            title_mode = "off" if self.cfg.get("auto_task_title") is False else "hard"
+        self.auto_task_title_box.setCurrentIndex(max(0, self.auto_task_title_box.findData(title_mode)))
+        self.auto_task_title_box.currentIndexChanged.connect(self.save)
         self.continue_by_typing_box = QCheckBox("이어서 단추 없으면 글 입력")
         self.continue_by_typing_box.setToolTip(
             "기본은 꺼짐 — 이어서 할 때 '계속'·'다시 시도' 등 단추만 누릅니다.\n"
@@ -6504,7 +6572,7 @@ class Manager(QMainWindow):
         self.work_spin.setValue(self.cfg.get("work_alert_hours", 5))
         self.work_spin.setToolTip("작업 시간 재기를 시작할 때 기본으로 걸 알림. 0 = 알림 없음")
         self.work_spin.valueChanged.connect(self.save)
-        guard_wheel(self.mode_combo, self.allow_combo, self.idle_spin, self.timer_spin, self.work_spin, self.continue_by_typing_box, self.taskbar_edge_combo)   # ISSUE-100·148
+        guard_wheel(self.mode_combo, self.allow_combo, self.idle_spin, self.timer_spin, self.work_spin, self.continue_by_typing_box, self.taskbar_edge_combo, self.auto_task_title_box)   # ISSUE-100·148
 
         settings = QHBoxLayout()
         settings.addWidget(self.mode_combo)
@@ -7941,7 +8009,7 @@ class Manager(QMainWindow):
     def apply_widget_settings(self) -> None:
         """설정 값을 화면의 선택 상자·숫자 칸에 맞춘다(저장할 때 옛 화면 값으로 되돌리지 않게)."""
         spins = {"idle_sec": self.idle_spin, "timer_min": self.timer_spin, "work_alert_hours": self.work_spin}
-        boxes = {"filter": self.filter_box, "auto_task_title": self.auto_task_title_box,
+        boxes = {"filter": self.filter_box,
                  "continue_by_typing": self.continue_by_typing_box, **self._mode_boxes}
         self.building = True
         try:
@@ -7956,6 +8024,12 @@ class Manager(QMainWindow):
             level = self.allow_combo.findData(allow_level_of(self.cfg))
             if level >= 0 and self.allow_combo.currentIndex() != level:
                 self.allow_combo.setCurrentIndex(level)
+            title_mode = self.cfg.get("auto_title_mode")
+            if title_mode not in ("off", "hard", "always"):
+                title_mode = "off" if self.cfg.get("auto_task_title") is False else "hard"
+            title_idx = self.auto_task_title_box.findData(title_mode)
+            if title_idx >= 0 and self.auto_task_title_box.currentIndex() != title_idx:
+                self.auto_task_title_box.setCurrentIndex(title_idx)
             self._sync_mode_on_load()
             if isinstance(self.cfg.get("tree_columns"), dict):
                 self.restore_tree_columns()
@@ -8023,7 +8097,7 @@ class Manager(QMainWindow):
                         auto_unminimize=self.unminimize_box.isChecked(),
                         keep_rendering=self.render_box.isChecked(),
                         startup_open_claude=self.startup_claude_box.isChecked(),
-                        auto_task_title=self.auto_task_title_box.isChecked(),
+                        auto_title_mode=self.auto_task_title_box.currentData(),
                         continue_by_typing=self.continue_by_typing_box.isChecked(),
                         automation_mode=self.automation_mode())
         self.keep_mode_unless_touched()
@@ -11091,15 +11165,15 @@ class Manager(QMainWindow):
                                                       "hwnd": hwnd, "text": text, "done": done}])[-20:]
         self._dashboard_at = 0.0
 
-    def when_idle(self, hwnd: int, fn, tries: int = 0) -> None:
+    def when_idle(self, hwnd: int, fn, tries: int = 0, idle_seconds: int = TYPING_IDLE) -> None:
         """사용자가 키보드·마우스를 TYPING_IDLE 초 안 쓰면 fn() (화면 스레드에서 1초마다 확인, 최대 60초)."""
         if hwnd not in self.windows:
             self.dashboard_note(hwnd, "그 창이 닫혀 하지 않았습니다")
             automation_log("유휴 대기 건너뜀", [f"hwnd={hwnd} — 창 닫힘"])
-        elif user_idle_seconds() >= TYPING_IDLE:
+        elif user_idle_seconds() >= idle_seconds:
             fn()
         elif tries < 60:
-            QTimer.singleShot(1000, lambda: self.when_idle(hwnd, fn, tries + 1))
+            QTimer.singleShot(1000, lambda: self.when_idle(hwnd, fn, tries + 1, idle_seconds))
         else:
             label = self.label(hwnd)
             self.dashboard_note(hwnd, f"{label}: 1분 동안 계속 사용 중이라 하지 않았습니다 — 다시 눌러 주세요")
@@ -11551,6 +11625,7 @@ class Manager(QMainWindow):
             self.rename_saved_chat(self.windows.get(hwnd, {}).get("key"), chat_url.get("u"), title)
             if automatic and chat_url.get("u"):
                 u = extract_chat_url(chat_url["u"]) or chat_url["u"]
+                self.__dict__.setdefault("_auto_title_set", {})[u] = title
                 ref_sig = " · ".join(latest_work_refs(title))
                 if _title_has_done(title):
                     self.cfg.setdefault("auto_title_done", {})[u] = f"{ref_sig} ✅".strip()
@@ -11927,7 +12002,10 @@ class Manager(QMainWindow):
         self.__dict__.setdefault("_sent_after_done", {})[norm] = prev_reply
 
     def schedule_auto_chat_title(self, hwnd: int, url: str, title: str) -> None:
-        if not self.cfg.get("auto_task_title", True) or not url:
+        mode = self.cfg.get("auto_title_mode")
+        if mode not in ("off", "hard", "always"):
+            mode = "off" if self.cfg.get("auto_task_title") is False else "hard"
+        if mode == "off" or not url:
             return
         norm_url = extract_chat_url(url) or url
         if norm_url in self.cfg.get("manual_title_chats", {}):
@@ -11961,17 +12039,48 @@ class Manager(QMainWindow):
                 return
             self.rename_chat_from_dashboard(h, t, automatic=True)
 
-        self.when_idle(hwnd, _apply)
+        self.when_idle(hwnd, _apply, idle_seconds=10)
 
     def maybe_auto_task_title(self, hwnd: int, chat: dict) -> None:
         """20초 읽기에서 본문 번호와 끝맺음(✅)을 제목에 맞춘다. 바뀌면 10분에 한 번까지 다시 붙인다."""
-        if not self.cfg.get("auto_task_title", True):
-            return
+        mode = self.cfg.get("auto_title_mode")
+        if mode not in ("off", "hard", "always"):
+            mode = "off" if self.cfg.get("auto_task_title") is False else "hard"
         st = self.windows.get(hwnd) or {}
         url = extract_chat_url(st.get("chat_url") or "")
-        if not url or url in self.cfg.get("manual_title_chats", {}):
+        if not url:
             return
-        current = chat_title_from_window(win_title(hwnd)) if is_claude_title(win_title(hwnd)) else ""
+        raw_window_title = win_title(hwnd)
+        current = chat_title_from_window(raw_window_title) if is_claude_title(raw_window_title) else ""
+        seen = self.__dict__.setdefault("_title_seen", {})
+        pending = self.__dict__.setdefault("_title_change_pending", {})
+        defaults = TITLE_DEFAULT_NAMES
+        norm = lambda s: " ".join(_strip_title_done(s or "").split()).casefold()
+        auto_set = self.__dict__.setdefault("_auto_title_set", {})
+        previous = seen.get(url)
+        if current and norm(current) not in defaults:
+            changed = previous is not None and norm(previous) != norm(current)
+            by_manager = norm(auto_set.get(url, "")) == norm(current)
+            if changed and norm(previous) not in defaults and not by_manager \
+                    and url not in self.cfg.get("manual_title_chats", {}):
+                # 탭을 옮기는 순간 창 제목이 늦게 바뀌는 수가 있어 같은 새 제목을 두 번 연달아 볼 때만(ISSUE-158)
+                if pending.get(url) == norm(current):
+                    pending.pop(url, None)
+                    seen[url] = current
+                    self.cfg.setdefault("manual_title_chats", {})[url] = True
+                    self.save()
+                    automation_log("자동 제목 — 선생님이 바꾼 이름 지킴 (ISSUE-158)", [f"{self.label(hwnd)} — {current[:50]}"])
+                    confirm_signal(158, "선생님 제목 변경 지킴")
+                    return
+                pending[url] = norm(current)
+                return   # 한 번 더 볼 때까지 자동 제목도 건드리지 않음
+            else:
+                pending.pop(url, None)
+                seen[url] = current
+        if mode == "off" or url in self.cfg.get("manual_title_chats", {}):
+            return
+        if not current:   # 창 제목을 못 읽음(앞 탭이 Claude 아님) — 지금 이름을 모르면 바꾸지 않는다(ISSUE-158)
+            return
         done_map = self.cfg.setdefault("auto_title_done", {})
         done_val = done_map.get(url)
         msgs = chat.get("messages") or []
@@ -11987,6 +12096,16 @@ class Manager(QMainWindow):
         cur_has_done = _title_has_done(current)
         cur_base = _strip_title_done(current)
         refs = latest_work_refs(last_text)
+        if mode == "hard":
+            if not refs or re.search(r"(?:\bT\d+\b|\bMR\s*!?\s*\d+\b|\bPR\s*#?\s*\d+\b|\bISSUE-\d+\b)", cur_base, re.I):
+                return
+            if cur_base.casefold() not in defaults and len(cur_base) > 6:
+                return
+            prefix = " · ".join(refs)
+            target = prefix if cur_base.casefold() in defaults else f"{prefix} · {cur_base}"
+            if target != current:
+                self.schedule_auto_chat_title(hwnd, url, target)
+            return
         if not refs:
             if done_val is None:
                 marker = extract_task_title(msgs)
@@ -12014,6 +12133,15 @@ class Manager(QMainWindow):
         reply_keys = [_work_ref_key(r) for r in refs]
         title_refs = latest_work_refs(cur_base)
         title_keys = {_work_ref_key(r) for r in title_refs}
+        if mode == "always" and refs and title_refs and not set(reply_keys).issubset(title_keys):
+            description = _WORK_REF_RE.sub("", cur_base)
+            description = re.sub(r"[ ·|]+", " ", description).strip(" .·|-")
+            formatted = format_work_refs(refs, last_text)
+            base = f"{formatted} · {description}" if description else formatted
+            target = _apply_title_done(base, is_finished)
+            if target != current:
+                self.schedule_auto_chat_title(hwnd, url, target)
+            return
         if done_val is None:
             if re.match(r"^(?:T\d+|MR\s*!?\s*\d+|PR\s*#?\s*\d+|ISSUE[-\s]*\d+|#\d+)\b", cur_base, re.I):
                 ref_sig = " · ".join(title_refs)
@@ -12053,7 +12181,9 @@ class Manager(QMainWindow):
             target = _apply_title_done(cur_base, is_finished)
         else:
             formatted = format_work_refs(refs, last_text)
-            base = formatted if title_keys else f"{formatted} {cur_base}".strip()
+            description = _WORK_REF_RE.sub("", cur_base)
+            description = re.sub(r"[ ·|]+", " ", description).strip(" .·|-")
+            base = f"{formatted} · {description}" if description else formatted
             target = _apply_title_done(base, is_finished)
         if target and target != current:
             ask_flag = "있음" if extract_ask_sentence(last_text) else "없음"

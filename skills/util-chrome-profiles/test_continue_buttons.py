@@ -178,6 +178,82 @@ def test_auto_click_once_permission_mode_allows_buttons_anywhere(monkeypatch):
     assert top_btn.invoked == 1
 
 
+def test_issue167_continue_buttons_use_whole_last_message_group_and_safe_names(monkeypatch):
+    old = FakeUiaNode("ButtonControl", name="다시 시도", rect=FakeRect(30, 700, 100, 730))
+    last_article = FakeUiaNode("GroupControl", aria_role="article", rect=FakeRect(20, 855, 700, 1198))
+    regen = FakeUiaNode("ButtonControl", name="재시도", rect=FakeRect(40, 1060, 110, 1085))
+    resume = FakeUiaNode("ButtonControl", name="계속", rect=FakeRect(40, 1090, 110, 1120))
+    last_article.children = [regen, resume]
+    regen.parent = resume.parent = last_article
+    chat_input = FakeUiaNode("EditControl", aria_props="multiline=true", rect=FakeRect(20, 1284, 700, 1330))
+    doc = FakeUiaNode("DocumentControl", children=[old, last_article, chat_input])
+    monkeypatch.setattr(cp, "_uia", lambda: _fake_uia(doc))
+
+    assert cp.auto_click_once(101, list(cp.AUTO_CLICK_DEFAULT)) == "계속"
+    assert resume.invoked == 1 and regen.invoked == 0 and old.invoked == 0
+
+    resume.IsEnabled = False
+    assert cp.auto_click_once(101, list(cp.AUTO_CLICK_DEFAULT)) is None
+    assert regen.invoked == 0
+
+
+def test_issue167_old_and_last_continue_only_click_last(monkeypatch):
+    old_article = FakeUiaNode("GroupControl", aria_role="article", rect=FakeRect(20, 400, 700, 700))
+    old = FakeUiaNode("ButtonControl", name="다시 시도", rect=FakeRect(30, 650, 100, 680))
+    old_article.children = [old]
+    old.parent = old_article
+    last_article = FakeUiaNode("GroupControl", aria_role="article", rect=FakeRect(20, 855, 700, 1198))
+    last = FakeUiaNode("ButtonControl", name="다시 시도", rect=FakeRect(30, 1090, 100, 1120))
+    last_article.children = [last]
+    last.parent = last_article
+    chat_input = FakeUiaNode("EditControl", aria_props="multiline=true", rect=FakeRect(20, 1284, 700, 1330))
+    doc = FakeUiaNode("DocumentControl", children=[old_article, last_article, chat_input])
+    monkeypatch.setattr(cp, "_uia", lambda: _fake_uia(doc))
+
+    assert cp.auto_click_once(101, list(cp.AUTO_CLICK_DEFAULT)) == "다시 시도"
+    assert last.invoked == 1 and old.invoked == 0
+
+
+def test_issue167_retry_reset_time_name_and_prefix_matching(monkeypatch):
+    names = list(cp.AUTO_CLICK_DEFAULT)
+    assert cp.continue_button_match("계속", names)
+    assert not cp.continue_button_match("계속하기", names)
+    assert not cp.continue_button_match("재시도", names)
+    assert not cp.continue_button_match("재시도 ", names)
+    assert not cp.continue_button_match("재시도", [*names, "재시도"])
+    assert cp.continue_button_match("재시도: 사용량 제한에 도달했습니다.", names)
+    assert cp.continue_button_match("다시 시도: 추가 설명", names)
+    assert cp.continue_button_match("Retry", names)
+
+    now = cp.datetime(2026, 12, 20, 10, 39, tzinfo=cp.datetime.now().astimezone().tzinfo)
+    label = "재시도: 사용량 제한에 도달했습니다. 오전 10:40에 초기화됩니다."
+    assert cp.reset_time_in_label(label, now).hour == 10
+    assert cp.reset_time_in_label(label, now).minute == 40
+    label_pm = "재시도: 오후 11:50에 초기화됩니다."
+    midnight = cp.datetime(2026, 12, 21, 0, 10, tzinfo=now.tzinfo)
+    reset = cp.reset_time_in_label(label_pm, midnight)
+    assert (reset.day, reset.hour, reset.minute) == (20, 23, 50)
+
+    article = FakeUiaNode("GroupControl", aria_role="article", rect=FakeRect(20, 855, 700, 1198))
+    retry = FakeUiaNode("ButtonControl", name=label, rect=FakeRect(30, 1090, 350, 1120))
+    article.children = [retry]
+    retry.parent = article
+    chat_input = FakeUiaNode("EditControl", aria_props="multiline=true", rect=FakeRect(20, 1284, 700, 1330))
+    doc = FakeUiaNode("DocumentControl", children=[article, chat_input])
+    monkeypatch.setattr(cp, "_uia", lambda: _fake_uia(doc))
+
+    class FakeDateTime:
+        @staticmethod
+        def now():
+            return now
+
+    monkeypatch.setattr(cp, "datetime", FakeDateTime)
+    assert cp.auto_click_once(101, names) is None
+    FakeDateTime.now = staticmethod(lambda: now.replace(hour=10, minute=41))
+    assert cp.auto_click_once(101, names) == label
+
+
+
 def test_continue_button_only_by_default_and_typing_when_enabled(qapp, tmp_path, monkeypatch):
     """(다) 단추 없으면 입력 함수가 안 불리고 로그·할 일(❓)·알림 (라) 설정을 켜면 예전 입력 길."""
     mgr = _make_manager(tmp_path, monkeypatch)
@@ -414,3 +490,12 @@ def test_batch_continue_keeps_configured_buttons_only_behavior(qapp, tmp_path, m
         assert all("누를 단추 없음(입력 안 함)" in line for line in failed)
     finally:
         mgr.close()
+
+
+def test_issue167_colon_variant_only_for_continue_names():
+    """'재시도: …' 는 이어서 단추 목록으로 부를 때만 — 권한 '항상 허용' 누르기와 섞이지 않게(총괄 검토)."""
+    label = "재시도: 사용량 제한에 도달했습니다. 오전 10:40에 초기화됩니다."
+    assert cp.continue_button_match(label, cp.AUTO_CLICK_DEFAULT)
+    assert not cp.continue_button_match(label, list(cp.ALLOW_ALWAYS_NAMES))
+    assert not cp.continue_button_match(label, list(cp.ALLOW_ONCE_NAMES))
+    assert not cp.continue_button_match("재시도", cp.AUTO_CLICK_DEFAULT)

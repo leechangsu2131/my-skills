@@ -150,6 +150,7 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 
 ## 고칠 때
 
+- **고치는 일을 맡기는 요령(지시서에 넣을 것·검토 체크)은 [docs/knowhow/delegation.md](../../docs/knowhow/delegation.md)** — 여기는 도구 자체를 고칠 때 요령.
 - 실패 까닭(로그인·사용량·거절)은 **출력 끝 줄에서만** 찾는다 — 전체 출력에는 맡긴 일에서 읽은 코드 글이 섞인다. 상태 번호는 `401 Unauthorized`·`error 429` 모양만 (→ ISSUE-017).
 - 총괄이 정해 준 일(TASKS 번호)을 맡길 때는 지시문 맨 위에 "`claim_task.py` 는 쓰지 말고 이 작업 폴더에서 바로" — 안 쓰면 Codex 가 스스로 잡은 가지를 남의 일로 보고 멈춘다 (→ ISSUE-015).
 - 앱(ChatGPT 데스크톱) 계정을 바꾸면 `codex default` 의 '막힘 ~날짜'는 옛 계정 것이 남는다 — 앱 계정에 사용량이 있으면 `resume codex default` 뒤 `run --account default` (→ ISSUE-014).

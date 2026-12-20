@@ -22,6 +22,7 @@
 - **맡긴 쪽엔 집중 시험만** 돌리게 하고 전체 pytest 는 총괄이 — Codex 환경에서 이 스킬 전체 시험이 61%에서 멈춰 30분 시간 초과로 끊긴 적 있음(총괄 PC 에선 2~4분). Codex 쪽 PowerShell 엔 `rg` 가 없다 — `git grep`·`Select-String` 을 쓰라고 적는다. (12-20)
 - 시간 초과로 끊기면 delegate 가 다음 계정에 넘기는데, 다음 계정은 앞의 작업을 모르고 '못 했다'고 답할 수 있다 — **마지막 답 말고 작업 폴더 `git diff` 로 판단**. (12-20)
 - `git worktree add ../my-skills-wt-<이름> -b task/<이슈>-<이름> main` → `python skills/util-ai-delegate/delegate.py run --engine codex --full --write --cd <작업폴더> --prompt-file <지시서>` 를 배경으로. 지시서는 `data_dir("util-ai-delegate")/prompts/` 에(저장소 밖). `--full` 없이는 아무것도 못 함 (→ ad#008).
+- **Codex 가 '일부만 했다'고 일찍 끝나면 먼저 사용량을 본다** — ISSUE-169 첫 실행은 3분 만에 핵심을 빼고 끝났는데 원인은 그 계정이 도중 100%(`runs/*.log` 끝 `You've hit your usage limit`). 다음 계정은 앞 작업을 몰라 읽기만 하고 '못 했다'(20초), `--account` 로 고른 계정도 state 는 0% 인데 실제로 막힘. → 끝 보고가 짧거나 '부분 완료'면 `data_dir("util-ai-delegate")/runs/` 최신 로그부터 보고, Codex 계정이 거의 막힌 날은 남은 것을 총괄이 직접 한다. (cp#169)
 - Codex 로 240줄 고치기·시험 21개 = 약 27분(12-20). 기다리는 동안 총괄은 노하우·다음 지시서.
 
 ## §3. 검토 (반드시 — 시험 통과만 믿지 않는다)

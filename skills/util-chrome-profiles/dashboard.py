@@ -30,7 +30,7 @@ ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume
            "todo_add", "todo_set", "todo_assign", "todo_adopt",   # 할 일 목록(ISSUE-069)·작업 기준(ISSUE-071)
            "new_chat",   # 작업반장이 그 창 그룹 프로젝트에 새 대화로 일 맡기기(ISSUE-094)
             "move_group", "pin_group_project",   # 프로필 그룹·그룹 프로젝트 설정
-            "problem_report")   # 문제 신고 묶음 만들기(ISSUE-151)
+            "problem_report", "shell_done")   # 문제 신고 묶음 만들기(ISSUE-151) · 명령 창 완료(ISSUE-176)
 TODO_ID = re.compile(r"^[0-9a-f]{12}$")
 MAX_TODO = 300
 CHAT_URL = re.compile(r"^https://claude\.ai/chat/[0-9a-f-]{36}$")   # 카드 대화 목록의 대화 주소만 받는다(ISSUE-049)
@@ -195,6 +195,14 @@ def _make_handler(server: DashboardServer):
             except (TypeError, ValueError):
                 return self._send(400, b'{"ok":false}', "application/json")
             req = {"action": data["action"], "key": str(data.get("key") or ""), "hwnd": hwnd}
+            if data["action"] == "shell_done":
+                try:
+                    code = int(data.get("code", 0))
+                except (TypeError, ValueError):
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req.update(profile=str(data.get("profile") or "")[:80], cmd=str(data.get("cmd") or "")[:2000],
+                           code=code, output=str(data.get("output") or "")[-4000:],
+                           cwd=str(data.get("cwd") or "")[:500])
             if data["action"] == "rename":
                 title = " ".join(str(data.get("title") or "").split())[:MAX_TITLE]
                 if not title:

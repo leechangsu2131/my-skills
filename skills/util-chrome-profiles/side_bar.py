@@ -163,6 +163,9 @@ HOTKEY_LABELS = {
     "sidebar_prev": "이전 그룹 / 한 화면 위",
     "code_run": "마지막 답 코드 블록 실행",
     "app_switch": "매니저 앞으로",
+    "shell_1": "명령 창 폴더 1 열기",
+    "shell_2": "명령 창 폴더 2 열기",
+    "shell_3": "명령 창 폴더 3 열기",
     "report": "문제 신고",
 }
 

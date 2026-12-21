@@ -592,7 +592,10 @@
 ## 📌 백로그
 
 ### ISSUE-176: 명령 창(cmd·PowerShell)을 크롬 프로필과 짝지어 — 자주 쓰는 폴더 3곳 단축키, 답이 끝나면 띠 알림·결과를 그 프로필 대화에 붙이기 (2026-12-22, 신고 12-20 12:00:34 "컨트롤 172 누르면 크롬프로필 172와 연결되어서 … 답변 나오면 알아서 오른쪽에 알림 … 복붙한 것과 답변나온 것 같이 다 복사해서 … 연결한 크롬프로필에 자동으로 복붙" · 14:13:48 "파워쉘 알림 프로필 설정해서 done 지정하는 식이면 어떤가")
-- **상태**: 📌 백로그 — 크다. 첫 판: PowerShell 프로필에 `done` 함수(마지막 명령·출력 끝 몇 줄을 매니저 명령 대기함으로) → 띠 알림 + 짝지은 프로필 창에 `reply`(ISSUE-030 명령 대기함·105 붙이기 재사용). 폴더 단축키는 `window_slots`·`app_switch` 와 같은 훅에.
+- **상태**: 🟡 합침 — 실제 확인 남음: `python shell_pair.py install` 뒤 새 PowerShell 에서 `pair 172` → `p <명령>` (확인 신호 `명령 창 결과 보냄:`)
+- **작업자**: Codex(hansoyeon080, 생각 수준 none→high 로 고친 뒤에도 1~2분씩 끊김, 한 번은 이름표 `?? ??`·`\uXXXX`) → Antigravity(262a187) 이어 마무리 · **총괄 검토(12-22)**: 넣기만은 `type_and_send(send=False)`, 대화 없음·답하는 중이면 1초마다 최대 5분, 확인 신호는 보내기 성공일 때만, 시험이 만든 `Microsoft/` 캐시 폴더 지움. 전체 484 passed / 원래 실패 4 + 흔들림 1.
+- **고친 것**: `shell_pair.py`(전송·`profile-snippet`·PowerShell 5.1·7 `install`, 매니저 꺼짐 시 종료 코드 0), `dashboard.py`(`shell_done` 수신 및 코드 검증), `chrome_profiles.py`(`shell_done` 알림·짝 프로필 정확/포함 순 찾기·최대 5분 유예·`reply_from_dashboard(..., send=...)` 인자화·`confirm_sent` 성공 때만 `confirm_signal(176, ...)`·`명령 창 결과` 선택 상자·`Ctrl+Alt+1~3` 폴더 열기·`⚙ 설정 → 명령 창 폴더 정하기…`·트리 우클릭 `짝 명령 창 열기`), `side_bar.py`(`HOTKEY_LABELS`), `README.md`, `SKILL.md` 를 정리했다.
+- **시험**: 집중 대역 시험 `test_shell_pair.py`(6) · `test_chrome_profiles_ui.py`(`shell_done`·`reply_from_dashboard`·설정/단축키/폴더 열기) · `test_side_bar.py` · `test_app_switch.py` · `test_problem_report.py` · `test_dashboard.py`(21, 첫 실행 1건 WinError 10053 재실행 통과) 총 67 passed. 실제 창·보내기 미실행.
 - → 노하우: 없음
 
 ### ISSUE-177: 선생님이 일 시키는 방식을 모아 분석 — 누구에게 맡길지 조언·작업반장에게 전수 (2026-12-22, 신고 12-20 18:35:33 "내가 클로드에게 작업시키고 답변받고 로컬에서 테스트 시험 돌리고 지시하고 이 내용을 저장할수 있다면 분석해서 … 조언도 … 작업반장에게 전수 … 내 스타일을 참고해서 시킬수도")

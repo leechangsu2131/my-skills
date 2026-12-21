@@ -5444,3 +5444,193 @@ def test_move_profile_order_updates_tree_order_config_and_logs(qapp, tmp_path, m
         assert mgr.move_profile_order("Profile 2", "@Other.App", "before") is False
     finally:
         mgr.close()
+
+
+def test_shell_done_notifications_modes_matching_and_confirm_signal(qapp, tmp_path, monkeypatch):
+    """ISSUE-176: shell_done 알림 글·프로필 정확/포함 매칭·send/paste/off·창 없음·confirm_signal 성공 시에만."""
+    u172 = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+    mgr = _make_manager(
+        tmp_path,
+        monkeypatch,
+        profiles=lambda b, _e: {
+            "P172": {"name": "262a172 (sc.gyo6.net)", "folder": "P172", "browser": b, "sid": "acct:172@example.com"},
+            "P1720": {"name": "172", "folder": "P1720", "browser": b, "sid": "acct:exact@example.com"},
+        },
+    )
+    try:
+        mgr.dashboard = cp.dashboard.DashboardServer(port=0)
+        notices, sent, logs, signals = [], [], [], []
+        monkeypatch.setattr(mgr, "notify", lambda t, m, *a, **k: notices.append((t, m)))
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, list(lines))))
+        monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **k: signals.append((issue, text)))
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: cp.TYPING_IDLE + 5)
+        monkeypatch.setattr(cp, "is_streaming", lambda _h: False)
+        monkeypatch.setattr(cp, "page_url", lambda _h: u172)
+        monkeypatch.setattr(cp, "prioritize_claude_hwnds", lambda hs, title_fn=None: list(hs))
+        reply_ok = {"val": True}
+        monkeypatch.setattr(
+            mgr,
+            "reply_from_dashboard",
+            lambda h, t, u, files=None, send=True: (sent.append((h, t, u, send)), reply_ok["val"])[1],
+        )
+
+        # 1) 이름 정확히 같음(172)이 포함(262a172)보다 우선 + send 성공 → confirm_signal(176)
+        mgr.windows = {
+            801: {"key": "P172", "folder": "P172", "chat_url": u172},
+            802: {"key": "P1720", "folder": "P1720", "chat_url": u172},
+        }
+        mgr.dashboard.actions.put({"action": "shell_done", "key": "", "hwnd": 0, "profile": "172", "cmd": "pytest -q", "code": 0, "output": "ok"})
+        mgr.handle_dashboard_actions()
+        assert notices[-1][1] == "✔ [172] 명령 끝: pytest -q (코드 0)"
+        assert sent[-1][0] == 802 and sent[-1][2] == u172 and sent[-1][3] is True
+        assert "종료 코드: 0" in sent[-1][1] and "ok" in sent[-1][1]
+        assert signals == [(176, "명령 창 결과 보냄: 172")]
+        assert any("→ 보냄 (ISSUE-176)" in line for _t, ls in logs for line in ls)
+
+        # 2) send 실패(confirm_sent 실패 등) → confirm_signal 안 남김
+        signals.clear()
+        reply_ok["val"] = False
+        mgr.dashboard.actions.put({"action": "shell_done", "key": "", "hwnd": 0, "profile": "262a172", "cmd": "run fail", "code": 1, "output": "err"})
+        mgr.handle_dashboard_actions()
+        assert notices[-1][1] == "✖ [262a172] 명령 끝: run fail (코드 1)"
+        assert sent[-1][0] == 801 and sent[-1][3] is True
+        assert signals == []
+        assert any("→ 실패 (ISSUE-176)" in line for _t, ls in logs for line in ls)
+
+        # 3) paste 모드 → send=False, confirm_signal 안 남김
+        reply_ok["val"] = True
+        mgr.cfg["shell_pair_send"] = "paste"
+        mgr.dashboard.actions.put({"action": "shell_done", "key": "", "hwnd": 0, "profile": "172", "cmd": "ls", "code": 0, "output": "file"})
+        mgr.handle_dashboard_actions()
+        assert sent[-1][3] is False
+        assert signals == []
+        assert any("→ 넣기만 (ISSUE-176)" in line for _t, ls in logs for line in ls)
+
+        # 4) off 모드 → 알림만, 전송 없음
+        sent.clear()
+        mgr.cfg["shell_pair_send"] = "off"
+        mgr.dashboard.actions.put({"action": "shell_done", "key": "", "hwnd": 0, "profile": "172", "cmd": "dir", "code": 0, "output": ""})
+        mgr.handle_dashboard_actions()
+        assert sent == []
+        assert any("→ 알림만 (ISSUE-176)" in line for _t, ls in logs for line in ls)
+
+        # 5) 창 없음 → 알림만
+        mgr.cfg["shell_pair_send"] = "send"
+        mgr.windows = {}
+        mgr.dashboard.actions.put({"action": "shell_done", "key": "", "hwnd": 0, "profile": "999", "cmd": "echo hi", "code": 0, "output": ""})
+        mgr.handle_dashboard_actions()
+        assert sent == []
+        assert any("→ 창 없음 (ISSUE-176)" in line for _t, ls in logs for line in ls)
+    finally:
+        mgr.close()
+
+
+def test_shell_done_defers_and_gives_up_after_5min(qapp, tmp_path, monkeypatch):
+    """ISSUE-176: 타이핑 중이면 when_idle, 답하는 중·대화 주소 없음이면 1초 타이머, 5분 넘으면 포기 기록."""
+    u172 = "https://claude.ai/chat/22222222-2222-2222-2222-222222222222"
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {810: {"key": "Profile 1", "folder": "Profile 1", "chat_url": u172}}
+        mgr.dashboard = cp.dashboard.DashboardServer(port=0)
+        monkeypatch.setattr(mgr, "notify", lambda *_a, **_k: None)
+        sent, deferred_idle, shots, logs = [], [], [], []
+        monkeypatch.setattr(mgr, "reply_from_dashboard", lambda h, t, u, files=None, send=True: (sent.append((h, u, send)), True)[1])
+        monkeypatch.setattr(mgr, "when_idle", lambda h, fn, tries=0, idle_seconds=cp.TYPING_IDLE: deferred_idle.append((h, fn)))
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: shots.append((ms, fn)))
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, list(lines))))
+        monkeypatch.setattr(cp, "prioritize_claude_hwnds", lambda hs, title_fn=None: list(hs))
+
+        # 1) 타이핑 중 → when_idle 로 미룸
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: 0)
+        monkeypatch.setattr(cp, "is_streaming", lambda _h: False)
+        monkeypatch.setattr(cp, "page_url", lambda _h: u172)
+        mgr.dashboard.actions.put({"action": "shell_done", "key": "", "hwnd": 0, "profile": "계정1", "cmd": "a", "code": 0, "output": ""})
+        mgr.handle_dashboard_actions()
+        assert not sent and len(deferred_idle) == 1
+
+        # 2) 답하는 중 → 1초 타이머로 미룸(when_idle 재귀 안 함)
+        deferred_idle.clear()
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: cp.TYPING_IDLE + 1)
+        monkeypatch.setattr(cp, "is_streaming", lambda _h: True)
+        mgr.dashboard.actions.put({"action": "shell_done", "key": "", "hwnd": 0, "profile": "계정1", "cmd": "b", "code": 0, "output": ""})
+        mgr.handle_dashboard_actions()
+        assert not sent and not deferred_idle and len(shots) == 1 and shots[0][0] == 1000
+
+        # 3) 대화 주소 없음 → 1초 타이머로 미룸
+        shots.clear()
+        monkeypatch.setattr(cp, "is_streaming", lambda _h: False)
+        monkeypatch.setattr(cp, "page_url", lambda _h: "https://claude.ai/new")
+        mgr.dashboard.actions.put({"action": "shell_done", "key": "", "hwnd": 0, "profile": "계정1", "cmd": "c", "code": 0, "output": ""})
+        mgr.handle_dashboard_actions()
+        assert not sent and len(shots) == 1 and shots[0][0] == 1000
+
+        # 4) 5분 초과 → 포기하고 기록
+        shots.clear()
+        mgr._deliver_shell_done(810, "계정1", "c", 0, "body", True, time.monotonic() - 1)
+        assert not sent and not shots
+        assert any(t == "명령 창 끝 알림 포기" and "5분 초과" in ls[0] for t, ls in logs)
+    finally:
+        mgr.close()
+
+
+def test_reply_from_dashboard_passes_send_arg_directly(qapp, tmp_path, monkeypatch):
+    """ISSUE-176: 임시 속성 없이 reply_from_dashboard(..., send=False) 가 type_and_send 에 직접 전달됨."""
+    u = "https://claude.ai/chat/33333333-3333-3333-3333-333333333333"
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {820: {"key": "Profile 1", "folder": "Profile 1", "chat_url": u}}
+        assert not hasattr(mgr, "_dashboard_reply_send")
+        calls = []
+        monkeypatch.setattr(cp, "run_in_claude_tab", lambda _h, go: go())
+        monkeypatch.setattr(cp, "page_url", lambda _h: u)
+        monkeypatch.setattr(cp, "dismiss_popups", lambda _h: None)
+        monkeypatch.setattr(cp, "is_streaming", lambda _h: False)
+        monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 820)
+        monkeypatch.setattr(cp, "find_input", lambda _h: (object(), 0))
+        monkeypatch.setattr(cp, "get_clipboard", lambda: None)
+        monkeypatch.setattr(cp, "keep_foreground", lambda _p: None)
+        monkeypatch.setattr(cp, "type_and_send", lambda h, c, text, send=True, files=None: (calls.append(send), True)[1])
+        assert mgr.reply_from_dashboard(820, "결과", u, send=False) is True
+        assert calls == [False]
+        assert not hasattr(mgr, "_dashboard_reply_send")
+        assert mgr.reply_from_dashboard(820, "결과", u, send=True) is True
+        assert calls == [False, True]
+    finally:
+        mgr.close()
+
+
+def test_shell_pair_ui_labels_hotkeys_and_open_folder(qapp, tmp_path, monkeypatch):
+    """ISSUE-176: 설정 칸 한글 이름·단축키 등록 표·짝 명령 창 열기(env MYSKILLS_PAIR)."""
+    import side_bar as sb
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        # 설정 선택 상자 한글 표시
+        labels = [mgr.shell_pair_send.itemText(i) for i in range(mgr.shell_pair_send.count())]
+        assert labels == ["보내기", "넣기만", "알림만"]
+        assert any(isinstance(w, cp.QLabel) and w.text() == "명령 창 결과" for w in mgr.findChildren(cp.QLabel))
+
+        # 단축키·HOTKEY_LABELS
+        for idx in (1, 2, 3):
+            key = f"shell_{idx}"
+            assert cp.DEFAULT_HOTKEYS[key] == f"Ctrl+Alt+{idx}"
+            assert key in cp.HOTKEY_IDS and key in sb.HOTKEY_LABELS
+        assert len(set(cp.HOTKEY_IDS.values())) == len(cp.HOTKEY_IDS)
+
+        # open_shell_folder: 폴더가 있으면 Popen 에 MYSKILLS_PAIR 전달
+        folder = tmp_path / "work1"
+        folder.mkdir()
+        mgr.cfg["shell_folders"] = [str(folder), "", ""]
+        spawned = []
+        monkeypatch.setattr(cp.shutil, "which", lambda _n: None)
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args, env=None, **_k: spawned.append((args, env)))
+        monkeypatch.setattr(mgr, "foreground_key", lambda: "Profile 2")
+        mgr.open_shell_folder(0)
+        assert spawned and spawned[0][1]["MYSKILLS_PAIR"] == "계정2"
+        assert str(folder) in " ".join(spawned[0][0])
+
+        # 우클릭용 명시적 profile_key
+        mgr.open_shell_folder(0, profile_key="Profile 1")
+        assert spawned[-1][1]["MYSKILLS_PAIR"] == "계정1"
+    finally:
+        mgr.close()
+

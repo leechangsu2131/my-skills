@@ -1077,7 +1077,17 @@ def tile_windows(hwnds: list[int], slots: int | None = None) -> int:
 
 
 # 다른 프로그램 창에 가려진 창도 계속 그리게 하는 실행 옵션(브라우저가 처음 켜질 때만 먹는다 — 프로필들이 한 프로세스를 함께 씀)
-RENDER_FLAGS = ["--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows"]
+# --force-renderer-accessibility: 새로 켜는 브라우저 본체부터 접근성 트리를 바로 만든다(ISSUE-179)
+RENDER_FLAGS = [
+    "--disable-features=CalculateNativeWinOcclusion",
+    "--disable-backgrounding-occluded-windows",
+    "--force-renderer-accessibility",
+]
+
+
+def _has_render_flags(line: str) -> bool:
+    """RENDER_FLAGS 로 켜졌는지(기존 CalculateNativeWinOcclusion 만 있는 본체도 경고하지 않고, 새 --force-renderer-accessibility 도 인정 — ISSUE-179)."""
+    return "CalculateNativeWinOcclusion" in line or "--force-renderer-accessibility" in line
 
 
 def browser_main_info() -> dict[str, dict]:
@@ -1097,7 +1107,7 @@ def browser_main_info() -> dict[str, dict]:
                 since = f"{c[4:6]}-{c[6:8]} {c[8:10]}:{c[10:12]}" if len(c) >= 12 else ""
                 how = ("작업 표시줄" if "source-shortcut-location=taskbar" in line else
                        "창 없이 뒤에서" if "no-startup-window" in line else "")
-                out[browser["label"]] = {"flags": "CalculateNativeWinOcclusion" in line, "since": since, "how": how}
+                out[browser["label"]] = {"flags": _has_render_flags(line), "since": since, "how": how, "a11y": "--force-renderer-accessibility" in line}
                 break
     except Exception:
         pass
@@ -1131,7 +1141,7 @@ def browser_render_status() -> dict[str, bool]:
                 line = row.CommandLine or ""
                 if "--type=" in line:   # 렌더러 등 딸린 프로세스는 빼고 본 프로세스만
                     continue
-                out[browser["label"]] = "CalculateNativeWinOcclusion" in line
+                out[browser["label"]] = _has_render_flags(line)
                 break
     except Exception:
         pass
@@ -2915,6 +2925,14 @@ _LSFW_UNLOCK = 2
 
 
 TYPING_IDLE = 3   # 최근 이 초 안에 키보드·마우스 입력이 있으면(치는 중) 탭 엿보기·자동 누르기를 다음 차례로 미룬다
+RESUME_WINDOW_TIMEOUT = 180.0     # 창이 뜬 뒤 이어서 기한 3분 (ISSUE-179)
+RESUME_LAUNCH_TIMEOUT = 300.0     # 창이 뜨기 전 최대 대기 5분 (ISSUE-179)
+RESUME_TICK_MS = 1000             # 이어 갈 창 1초 확인 타이머 (ISSUE-179)
+RESUME_WAKE_FIRST_SEC = 2.0       # 창이 뜨고 2초 안에 못 읽으면 바로 깨우기 (ISSUE-179)
+RESUME_WAKE_RETRY_SEC = 5.0       # 못 읽으면 5초 간격으로 기한까지 다시 깨우기 (ISSUE-179)
+RESUME_WAKE_POLL_MS = 500         # 비차단 깨우기 읽기 간격 0.5초 (ISSUE-179)
+RESUME_WAKE_MAX_POLLS = 16        # 0.5초 × 16 = 최대 8초 (ISSUE-179)
+RESUME_REPLY_TIMEOUT = 20.0       # 입력 후 답 시작 확인 기한 20초 (ISSUE-156·179)
 
 
 class _LastInput(ctypes.Structure):
@@ -6530,11 +6548,22 @@ class Manager(QMainWindow):
         self.dashboard_log: list[dict] = []   # 현황판 단추를 처리한 결과(메모리에만) — 현황판·Claude Code 가 확인
         self._dashboard_seq = 0
         self.title_suggestions: dict[int, dict] = {}   # hwnd → {"title"|"error"|"busy"} (Gemini 요약 제목 제안, 메모리에만)
-        self.pending_continue: dict[str, float] = {}   # 다시 열면 '계속'·'다시 시도'를 누를 프로필 키 → 기한(ISSUE-039·053)
-        self.resume_chain: dict | None = None  # ISSUE-156: 소진 이어서 한 번에 한 창씩 처리
+        self.pending_continue: dict[str, float] = {}   # 다시 열면 '계속'·'다시 시도'를 누를 프로필 키 → 기한(ISSUE-039·053·179)
+        self.resume_session: dict | None = None        # ISSUE-179: 소진 이어서 묶음(병렬 열기·결과 집계)
+        self._resume_opened_at: dict[str, float] = {}  # key → 창이 처음 뜬 시각(기한 3분 기준)
+        self._resume_wake_at: dict[str, float] = {}    # key → 마지막 깨우기 시각(5초 간격)
+        self._resume_waking: dict[int, dict] = {}      # hwnd → 비차단 깨우기 상태(QTimer)
+        self._resume_read_busy: set[int] = set()       # BackgroundCall 로 읽는 중인 hwnd
+        self._resume_read_jobs: set[BackgroundCall] = set()  # GC 방지
+        self._resume_typing_queue: list[dict] = []     # 단추가 없어 입력이 필요한 창 대기줄(한 번에 하나)
+        self._resume_typing_active: dict | None = None # 지금 입력 중인 창
+        self._resume_reply_watch: dict[str, dict] = {} # key → 입력 후 답 시작 비차단 확인
+        self.resume_timer = QTimer(self)
+        self.resume_timer.setInterval(RESUME_TICK_MS)
+        self.resume_timer.timeout.connect(self.resume_tick)
         self.pending_send: set[str] = set()   # 그중 중단됐던 것 — 단추가 없으면 '② 계속' 말까지 보냄
         self.pending_alive: set[str] = set()  # 다시 연 뒤 '답하는 중'을 본 계정 — 일이 살아 있으니 '계속' 말은 안 보냄(ISSUE-097)
-        self.pending_woken: set[str] = set()   # 못 읽어 앞으로 가져와 깨운 계정(ISSUE-056, 한 번만)
+        self.pending_woken: set[str] = set()   # (호환용 유지) 못 읽어 깨운 계정 기록
         self._paused_since: dict[int, float] = {}   # 일시 중지를 처음 본 창 → 시각(자동 닫기 기다림, ISSUE-079)
         self._close_woken: set[int] = set()   # 닫기 전 한 번 깨워 읽은 창(못 읽어 '모름'이던 것, ISSUE-082)
         self.pending_url: dict[str, str] = {}   # 열린 창을 그 대화로 옮긴 뒤 이어 갈 때 — 그 대화가 뜨기 전엔 안 누름(ISSUE-077)
@@ -8052,7 +8081,9 @@ class Manager(QMainWindow):
     def busy_work(self) -> bool:
         """매니저가 하던 일(창 열기·이어서·보내기·맡기기·대화 옮기기·프로젝트 시작)이 남아 있나 — 다시 켜면 끊긴다."""
         return bool(self.launch_queue or self.pending_continue or self.pending_send or self.pending_assign
-                    or self.pending_url or self.project_start_keys or getattr(self, "pending_idle_assign", None))
+                    or self.pending_url or self.project_start_keys or getattr(self, "pending_idle_assign", None)
+                    or getattr(self, "resume_session", None) or getattr(self, "_resume_typing_queue", None)
+                    or getattr(self, "_resume_typing_active", None) or getattr(self, "_resume_reply_watch", None))
 
     def restart_now(self, *_) -> None:
         """'🔄 다시 켜기' 단추: 지금 바로 껐다 켠다 — 저장소를 받았으면 새 판으로(ISSUE-086).
@@ -9174,8 +9205,8 @@ class Manager(QMainWindow):
         if new_window:
             self._launched_at = [t for t in self.__dict__.get("_launched_at", []) if time.time() - t < 20] + [time.time()]
             self.__dict__.setdefault("_launched_key_at", {})[key] = time.time()
-        if key in self.pending_continue:   # 줄 서서 기다린 만큼 '이어서' 기한을 띄운 때부터 다시 잰다
-            self.pending_continue[key] = time.time() + (90 if self.resume_chain and self.resume_chain.get("active") == key else 300)
+        if key in self.pending_continue and key not in self._resume_opened_at:   # 줄 서서 기다린 만큼 대기 기한 갱신(창 뜬 뒤 3분은 _resume_mark_opened)
+            self.pending_continue[key] = time.time() + RESUME_LAUNCH_TIMEOUT
         info = self.profile_info[key]
         exe_name = os.path.basename(str(info["exe"])).lower()
         if not browser_has_window(exe_name):
@@ -9534,13 +9565,9 @@ class Manager(QMainWindow):
         self.update_pause_summary(now_dt)
         self.update_minimized()
         self.update_render_hint()
-        for key, deadline in list(self.pending_continue.items()):   # 창이 끝내 안 뜬 '이어서'는 알리고 치움
+        for key, deadline in list(self.pending_continue.items()):   # 창이 끝내 안 뜨거나 기한 지난 '이어서'는 알리고 치움
             if now > deadline:
-                self.pending_continue.pop(key, None)
-                self.pending_send.discard(key)
-                self.pending_woken.discard(key)
-                automation_log("소진으로 연 창 이어서 못 함", [f"{self.work_label(key)} — 기한 지남(창이 안 뜨거나 대화를 못 읽음)"])
-                self.notify(f"▶ {self.work_label(key)}", "다시 연 창이 안 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
+                self._expire_pending_continue(key, "창이 안 뜨거나 대화를 못 읽음")
         self.check_restore_bubbles(now)
         self.log_state(now)
         if self.dashboard and self.dashboard.running:
@@ -13300,88 +13327,307 @@ class Manager(QMainWindow):
         if isinstance(record, dict) and not record.get("opened"):
             record["opened"] = datetime.now().isoformat(timespec="minutes")
 
-    def resume_accounts(self, items: list[tuple[str, str]], continue_interrupted: bool, url_first: bool = False) -> None:
-        """[(key, url)] 를 열고, 창이 뜨고 대화를 읽으면 '계속'·'다시 시도' 단추를 한 번 누른다(ISSUE-053).
-        중단됐던 계정은 단추가 없으면 '② 계속' 말을 보낸다(ISSUE-039)."""
-        if continue_interrupted and len(items) > 1:
-            for key, _url in items:
-                record = self.closed_state(key)
-                if record:
-                    record["tried"] = datetime.now().isoformat(timespec="minutes")
-            self.resume_chain = {"queue": list(items), "active": None, "url_first": url_first}
-            self.save()
-            self._resume_chain_next()
-            return
-        for key, url in items:
-            record = self.closed_state(key)
-            self.launch_queue.append((key, url if url_first and url else (record or {}).get("url") or url, True))
-            if len(items) == 1:   # 한 계정만 이어서(현황판 [이어서] 등)는 창 수 제한 없이(ISSUE-103)
-                self.solo_launch.add(key)
-            if continue_interrupted and record:
-                self.pending_continue[key] = time.time() + 300   # 5분 안에 창이 안 뜨면 포기(가려진 창 깨우기 시간 포함)
-                self.pending_woken.discard(key)
-                if record["state"] == "interrupted":
-                    self.pending_send.add(key)
-            if record:   # 열기만으로는 지우지 않는다 — '계속'을 눌렀거나 일이 이어진 것을 본 뒤에 '다시 열림'(ISSUE-077)
-                record["tried"] = datetime.now().isoformat(timespec="minutes")
-        self.save()
-        self.launch_next()
+    def _resume_hwnd_for(self, key: str) -> int | None:
+        hwnds = [h for h, st in self.windows.items() if st.get("key") == key]
+        if not hwnds:
+            return None
+        return prioritize_claude_hwnds(hwnds)[0]
 
-    def _resume_chain_next(self) -> None:
-        """소진 이어서의 다음 계정 창 하나만 열고 90초 결과 기한을 건다(ISSUE-156)."""
-        chain = self.resume_chain
-        if not chain or chain.get("active"):
-            return
-        if self.launch_queue:  # 이미 시작된 일반 열기 요청과 겹치지 않게 대기
-            QTimer.singleShot(250, self._resume_chain_next)
-            return
-        if not chain["queue"]:
-            self.resume_chain = None
-            return
-        key, url = chain["queue"].pop(0)
-        record = self.closed_state(key)
-        chain["active"] = key
-        self.pending_continue[key] = time.time() + 90
-        self.pending_woken.discard(key)
-        self.pending_send.discard(key)
-        self.pending_alive.discard(key)
-        self.pending_url.pop(key, None)
-        if record and record.get("state") == "interrupted":
-            self.pending_send.add(key)
-        self.launch_queue.append((key, url if chain.get("url_first") and url else (record or {}).get("url") or url, True))
-        QTimer.singleShot(90_000, lambda k=key: self._resume_chain_timeout(k))
-        self.launch_next()
+    def _resume_item(self, key: str) -> dict | None:
+        session = self.resume_session
+        if not session:
+            return None
+        return session["items"].get(key)
 
-    def _resume_chain_timeout(self, key: str) -> None:
-        if self.resume_chain and self.resume_chain.get("active") == key:
-            self._resume_chain_done(key, "기한 지남")
+    def _resume_label(self, key: str, hwnd: int | None = None) -> str:
+        if hwnd is not None and hwnd in self.windows:
+            return self.label(hwnd)
+        return self.profiles.get(key, self.work_label(key))
 
-    def _resume_chain_done(self, key: str, result: str) -> None:
-        """현재 창의 결과가 확정된 뒤 다음 소진 계정을 연다(ISSUE-156)."""
-        chain = self.resume_chain
-        if not chain or chain.get("active") != key:
+    @staticmethod
+    def _fmt_resume_sec(req_at: float | None, ts: float | None) -> str:
+        if req_at is None or ts is None:
+            return "-"
+        return f"{max(0.0, ts - req_at):.0f}초"
+
+    def _ensure_resume_timer(self) -> None:
+        timer = getattr(self, "resume_timer", None)
+        if timer is None:
             return
-        chain["active"] = None
+        need = bool(
+            self.pending_continue
+            or self._resume_reply_watch
+            or self._resume_typing_queue
+            or self._resume_typing_active
+            or self._resume_waking
+            or (self.resume_session and self.resume_session.get("active"))
+        )
+        if need:
+            if not timer.isActive():
+                timer.start()
+        elif timer.isActive():
+            timer.stop()
+
+    def _start_resume_session(self, keys: list[str], *, url_first: bool = False,
+                              queued_items: list[tuple[str, str]] | None = None,
+                              active_keys: list[str] | None = None,
+                              opened_now: dict[str, float] | None = None) -> dict:
+        now = time.time()
+        session = self.resume_session
+        if not session:
+            session = {
+                "started_at": now,
+                "total": 0,
+                "queue": [],
+                "active": set(),
+                "items": {},
+                "counts": {"ok": 0, "none": 0, "fail": 0},
+                "url_first": url_first,
+            }
+            self.resume_session = session
+        elif url_first:
+            session["url_first"] = True
+        for key in keys:
+            existing = session["items"].get(key)
+            if existing is None:
+                session["items"][key] = {
+                    "req_at": now,
+                    "opened_at": (opened_now or {}).get(key),
+                    "read_at": None,
+                    "acted_at": None,
+                    "done": False,
+                    "result": "",
+                }
+                session["total"] += 1
+            elif existing.get("done"):
+                session["items"][key] = {
+                    "req_at": now,
+                    "opened_at": (opened_now or {}).get(key),
+                    "read_at": None,
+                    "acted_at": None,
+                    "done": False,
+                    "result": "",
+                }
+            elif opened_now and key in opened_now and existing.get("opened_at") is None:
+                existing["opened_at"] = opened_now[key]
+        if queued_items:
+            session["queue"].extend(queued_items)
+        if active_keys:
+            session["active"].update(active_keys)
+        return session
+
+    def _resume_mark_opened(self, key: str, now: float | None = None, *, reset_deadline: bool = True) -> None:
+        ts = time.time() if now is None else now
+        if key not in self._resume_opened_at:
+            self._resume_opened_at[key] = ts
+            if reset_deadline and key in self.pending_continue:
+                self.pending_continue[key] = ts + RESUME_WINDOW_TIMEOUT
+        item = self._resume_item(key)
+        if item and item.get("opened_at") is None:
+            item["opened_at"] = self._resume_opened_at[key]
+
+    def _resume_mark_read(self, key: str, now: float | None = None) -> None:
+        item = self._resume_item(key)
+        if item and item.get("read_at") is None:
+            item["read_at"] = time.time() if now is None else now
+
+    def _resume_mark_acted(self, key: str, now: float | None = None) -> None:
+        item = self._resume_item(key)
+        if item and item.get("acted_at") is None:
+            item["acted_at"] = time.time() if now is None else now
+
+    def _resume_cleanup_key(self, key: str) -> None:
         self.pending_continue.pop(key, None)
         self.pending_send.discard(key)
         self.pending_alive.discard(key)
         self.pending_woken.discard(key)
         self.pending_url.pop(key, None)
-        if result == "기한 지남":
-            label = self.profiles.get(key, key)
-            automation_log("소진으로 연 창 이어서 못 함 (ISSUE-156)", [f"{label} — 기한 지남"])
-        if not chain.get("queue"):
-            self.resume_chain = None
+        self._continue_dispatched.discard(key)
+        self._resume_opened_at.pop(key, None)
+        self._resume_wake_at.pop(key, None)
+        self._resume_reply_watch.pop(key, None)
+        self._resume_typing_queue = [it for it in self._resume_typing_queue if it.get("key") != key]
+        if self._resume_typing_active and self._resume_typing_active.get("key") == key:
+            self._resume_typing_active = None
+        for hwnd, wake in list(self._resume_waking.items()):
+            if wake.get("key") == key:
+                self._finish_wake(hwnd, None, "기한 지남")
+
+    def _expire_pending_continue(self, key: str, reason: str = "기한 지남") -> None:
+        hwnd = self._resume_hwnd_for(key)
+        label = self._resume_label(key, hwnd)
+        in_session = bool(self.resume_session and key in self.resume_session.get("active", ()))
+        if in_session:
+            self._resume_finish(key, "기한 지남", label=label, reason=reason)
+        else:
+            self._resume_cleanup_key(key)
+            automation_log("소진으로 연 창 이어서 못 함 (ISSUE-156)", [f"{label} — {reason}"])
+            self.notify(f"▶ {label}", "다시 연 창이 안 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
+            self._ensure_resume_timer()
+
+    def _resume_open_next(self) -> None:
+        session = self.resume_session
+        if not session or not session.get("queue"):
             return
-        QTimer.singleShot(0, self._resume_chain_next)
+        most = int(self.pc_limit("max_windows", 0))
+        opened_any = False
+        while session["queue"]:
+            if most > 0 and len(session["active"]) >= most:
+                break
+            key, url = session["queue"].pop(0)
+            record = self.closed_state(key)
+            target_url = url if session.get("url_first") and url else (record or {}).get("url") or url
+            self.launch_queue.append((key, target_url, True))
+            if record:
+                now = time.time()
+                self.pending_continue[key] = now + RESUME_LAUNCH_TIMEOUT
+                self.pending_woken.discard(key)
+                self.pending_send.discard(key)
+                self.pending_alive.discard(key)
+                self.pending_url.pop(key, None)
+                self._resume_opened_at.pop(key, None)
+                self._resume_wake_at.pop(key, None)
+                if record.get("state") == "interrupted":
+                    self.pending_send.add(key)
+                session["active"].add(key)
+                item = session["items"].get(key)
+                if item:
+                    item["req_at"] = item.get("req_at") or now
+            else:
+                session["items"].pop(key, None)
+            opened_any = True
+        if opened_any:
+            self._ensure_resume_timer()
+            self.launch_next()
+
+    def _resume_finish(self, key: str, result: str, *, label: str = "", reason: str = "") -> None:
+        """한 계정의 소진 이어서 결과를 기록하고 초과 대기 창이 있으면 다음 창을 연다(ISSUE-179)."""
+        session = self.resume_session
+        item = session["items"].get(key) if session else None
+        if not label:
+            label = self._resume_label(key, self._resume_hwnd_for(key))
+        was_active = bool(session and key in session.get("active", ()))
+        if session:
+            session["active"].discard(key)
+        self._resume_cleanup_key(key)
+        is_ok = result in ("단추 누름", "보냄 확인")
+        is_none = result in ("이어 갈 것 없음", "이미 답하는 중")
+        if result == "기한 지남":
+            detail = f"{label} — 기한 지남" + (f"({reason})" if reason else "")
+            automation_log("소진으로 연 창 이어서 못 함 (ISSUE-156)", [detail])
+            self.notify(f"▶ {label}", "다시 연 창에서 기한 안에 이어 가지 못했습니다. 직접 눌러 주세요.")
+        if item and not item.get("done"):
+            now = time.time()
+            item["done"] = True
+            item["result"] = result
+            req_at = item.get("req_at", now)
+            o_s = self._fmt_resume_sec(req_at, item.get("opened_at"))
+            r_s = self._fmt_resume_sec(req_at, item.get("read_at"))
+            a_s = self._fmt_resume_sec(req_at, item.get("acted_at"))
+            automation_log(
+                f"소진 이어서 — {label}: 열림 {o_s} · 읽힘 {r_s} · 누름/입력 {a_s} → {result} (ISSUE-179)",
+                [],
+            )
+            if is_ok:
+                elapsed = int(round(max(0.0, now - req_at)))
+                confirm_signal(179, f"소진 이어서 한 창 {elapsed}초 · {label}", cooldown=0)
+                session["counts"]["ok"] += 1
+            elif is_none:
+                session["counts"]["none"] += 1
+            else:
+                session["counts"]["fail"] += 1
+        elif was_active and session:
+            if is_ok:
+                session["counts"]["ok"] += 1
+            elif is_none:
+                session["counts"]["none"] += 1
+            else:
+                session["counts"]["fail"] += 1
+        if session and session.get("queue"):
+            self._resume_open_next()
+        if session and not session.get("active") and not session.get("queue"):
+            c = session["counts"]
+            total_s = int(round(max(0.0, time.time() - session["started_at"])))
+            automation_log(
+                f"소진 이어서 끝 — 성공 {c['ok']} · 이어 갈 것 없음 {c['none']} · 못 함 {c['fail']} · 전체 {total_s}초 (ISSUE-179)",
+                [],
+            )
+            self.resume_session = None
+        self._ensure_resume_timer()
+
+    def resume_accounts(self, items: list[tuple[str, str]], continue_interrupted: bool, url_first: bool = False) -> None:
+        """[(key, url)] 를 pc_limits 안에서 한꺼번에 열고, 창이 뜨고 준비된 순서대로 바로 이어 간다(ISSUE-053·179).
+        넘치는 계정은 한 창이 끝날 때마다 다음 것을 연다. 기한은 창이 뜬 뒤부터 3분."""
+        if not items:
+            return
+        if continue_interrupted:
+            now = time.time()
+            now_s = datetime.now().isoformat(timespec="minutes")
+            most = int(self.pc_limit("max_windows", 0))
+            session = self._start_resume_session([k for k, _u in items], url_first=url_first)
+            if most > 0:
+                slots = max(0, most - len(session["active"]))
+                if len(items) == 1:
+                    slots = max(slots, 1)   # 한 계정만 직접 이어서(ISSUE-103)
+            else:
+                slots = len(items)
+            launch_now = list(items[:slots])
+            overflow = list(items[slots:])
+            for key, _url in overflow:
+                record = self.closed_state(key)
+                if record:
+                    record["tried"] = now_s
+            if overflow:
+                session["queue"].extend(overflow)
+            for key, url in launch_now:
+                record = self.closed_state(key)
+                target_url = url if url_first and url else (record or {}).get("url") or url
+                self.launch_queue.append((key, target_url, True))
+                if len(items) == 1:   # 한 계정만 이어서(현황판 [이어서] 등)는 창 수 제한 없이(ISSUE-103)
+                    self.solo_launch.add(key)
+                if record:
+                    self.pending_continue[key] = now + RESUME_LAUNCH_TIMEOUT
+                    self.pending_woken.discard(key)
+                    self.pending_send.discard(key)
+                    self.pending_alive.discard(key)
+                    self.pending_url.pop(key, None)
+                    self._resume_opened_at.pop(key, None)
+                    self._resume_wake_at.pop(key, None)
+                    if record.get("state") == "interrupted":
+                        self.pending_send.add(key)
+                    session["active"].add(key)
+                    record["tried"] = now_s
+                else:
+                    session["items"].pop(key, None)
+            if not session["active"] and not session["queue"]:
+                self.resume_session = None
+            self.save()
+            self._ensure_resume_timer()
+            self.launch_next()
+            return
+        for key, url in items:
+            record = self.closed_state(key)
+            self.launch_queue.append((key, url if url_first and url else (record or {}).get("url") or url, True))
+            if len(items) == 1:
+                self.solo_launch.add(key)
+            if record:
+                record["tried"] = datetime.now().isoformat(timespec="minutes")
+        self.save()
+        self.launch_next()
 
     def continue_spent_open(self, items: list[tuple[str, int, str, dict]]) -> None:
         """이미 열려 있는 소진 계정 창 [(key, hwnd, 주소, 기록)] 을 그 자리에서 이어 간다 — 다른 대화에 있으면 그 대화로 옮긴 뒤
-        '계속'·'다시 시도' 단추, 중단됐던 것은 단추가 없으면 '계속' 말을 한 번(ISSUE-077)."""
+        '계속'·'다시 시도' 단추, 중단됐던 것은 단추가 없으면 '계속' 말을 한 번(ISSUE-077·179)."""
+        now = time.time()
         now_s = datetime.now().isoformat(timespec="minutes")
+        opened_now = {key: now for key, _h, _u, _r in items}
+        session = self._start_resume_session([key for key, _h, _u, _r in items], opened_now=opened_now)
         for key, hwnd, url, record in items:
-            self.pending_continue[key] = time.time() + 300
+            self.pending_continue[key] = now + RESUME_WINDOW_TIMEOUT
+            self._resume_opened_at[key] = now
+            self._resume_wake_at.pop(key, None)
             self.pending_woken.discard(key)
+            session["active"].add(key)
             if record["state"] == "interrupted":
                 self.pending_send.add(key)
             if url and extract_chat_url(url) and self.windows.get(hwnd, {}).get("chat_url") != extract_chat_url(url):
@@ -13389,37 +13635,136 @@ class Manager(QMainWindow):
                 self.when_idle(hwnd, lambda h=hwnd, u=url: self.goto_chat_from_dashboard(h, u))
             record["tried"] = now_s
         self.save()
+        self._ensure_resume_timer()
+
+    def _should_wake_resume(self, key: str, now: float) -> bool:
+        opened_at = self._resume_opened_at.get(key)
+        if opened_at is None:
+            return False
+        if now - opened_at < RESUME_WAKE_FIRST_SEC:
+            return False
+        last_wake = self._resume_wake_at.get(key)
+        if last_wake is not None and now - last_wake < RESUME_WAKE_RETRY_SEC:
+            return False
+        return True
+
+    def _resume_needs_wake(self, hwnd: int) -> bool:
+        reply = self.replies.get(hwnd) or {}
+        status = reply.get("status")
+        if status == "답하는 중":
+            return False
+        if not status or reply.get("sleeping") or unpainted_chat(reply.get("chat")):
+            return True
+        return False
+
+    def _dispatch_resume_read(self, hwnd: int) -> None:
+        if hwnd in self._resume_read_busy or hwnd in self._resume_waking or hwnd not in self.windows:
+            return
+        self._resume_read_busy.add(hwnd)
+
+        def _read() -> tuple[str, dict | None]:
+            def _do() -> tuple[str, dict | None]:
+                try:
+                    url = extract_chat_url(page_url(hwnd) or "")
+                except Exception:
+                    url = ""
+                try:
+                    chat = read_messages(hwnd)
+                except Exception:
+                    chat = None
+                return url, chat
+
+            try:
+                import uiautomation as auto
+                with auto.UIAutomationInitializerInThread():
+                    return _do()
+            except Exception:
+                return _do()
+
+        job = BackgroundCall(_read)
+        self._resume_read_jobs.add(job)
+        job.signals.finished.connect(
+            lambda payload, h=hwnd, j=job: self._on_resume_read_done(h, j, payload)
+        )
+        QThreadPool.globalInstance().start(job)
+
+    def _on_resume_read_done(self, hwnd: int, job: BackgroundCall, payload: tuple) -> None:
+        self._resume_read_busy.discard(hwnd)
+        self._resume_read_jobs.discard(job)
+        ok, data, _err, _ms = payload
+        if not ok or hwnd not in self.windows:
+            return
+        url, chat = data if isinstance(data, tuple) and len(data) == 2 else ("", None)
+        if url:
+            self.windows[hwnd]["chat_url"] = url
+        if chat is not None:
+            self.update_reply(hwnd, chat)
+        key = (self.windows.get(hwnd) or {}).get("key")
+        if key in self._resume_reply_watch:
+            self._check_resume_reply_watch(time.time())
+        if key in self.pending_continue:
+            self.check_pending_continue(hwnd, now=True)
+
+    def resume_tick(self, now: float | None = None) -> None:
+        """1초 확인 타이머: 이어 갈 창을 20초 스캔 없이 바로 읽고, 못 읽으면 2초 뒤부터 5초 간격으로 깨운다(ISSUE-179)."""
+        now = time.time() if now is None else now
+        if self._resume_reply_watch:
+            self._check_resume_reply_watch(now)
+        if self._resume_typing_queue and self._resume_typing_active is None:
+            self._process_resume_typing_queue()
+        for key in list(self.pending_continue):
+            deadline = self.pending_continue.get(key)
+            if deadline is None:
+                continue
+            hwnd = self._resume_hwnd_for(key)
+            if hwnd is not None:
+                self._resume_mark_opened(key, now, reset_deadline=True)
+                deadline = self.pending_continue.get(key, deadline)
+            if now > deadline:
+                self._expire_pending_continue(key, "창이 안 뜨거나 대화를 못 읽음")
+                continue
+            if hwnd is None or key in self._continue_dispatched:
+                continue
+            if self.pending_url.get(key) and self.windows.get(hwnd, {}).get("chat_url") != self.pending_url[key]:
+                self._dispatch_resume_read(hwnd)
+                continue
+            reply = self.replies.get(hwnd) or {}
+            st = self.windows.get(hwnd) or {}
+            if (st.get("chat_url") and reply.get("status") not in (None, "", "답하는 중")
+                    and not reply.get("sleeping") and not unpainted_chat(reply.get("chat"))):
+                self.check_pending_continue(hwnd, now=True)
+                continue
+            self._dispatch_resume_read(hwnd)
+            if hwnd not in self._resume_waking and self._resume_needs_wake(hwnd) and self._should_wake_resume(key, now):
+                self.wake_and_continue(hwnd)
+        self._ensure_resume_timer()
 
     def check_pending_continue(self, hwnd: int, now: bool = False) -> None:
-        """다시 연 창에서 대화를 읽었으면(20초 읽기) 중단됐던 작업을 이어 시킨다 — 계정마다 한 번만.
-        대화 주소는 잡혔는데 글을 못 읽으면(가려진 새 창은 Chrome 이 페이지를 안 그려 UIA 에 안 보임 — ISSUE-056)
-        손 안 쓸 때 그 창을 잠깐 앞으로 가져와 읽고 이어 간다(wake_and_continue)."""
+        """다시 연 창에서 대화를 읽었으면 중단됐던 작업을 이어 시킨다 — 계정마다 한 번만.
+        못 읽는 창(주소 유무 무관)은 창이 뜬 뒤 2초부터 5초 간격으로 기한까지 깨워 읽는다(ISSUE-056·179)."""
         st = self.windows.get(hwnd) or {}
         key = st.get("key")
         deadline = self.pending_continue.get(key)
         if deadline is None:
             return
-        if time.time() > deadline:
-            self.pending_continue.pop(key, None)
-            self.pending_send.discard(key)
-            self.pending_alive.discard(key)
-            self.pending_url.pop(key, None)
-            automation_log("소진으로 연 창 이어서 못 함", [f"{self.label(hwnd)} — 기한 지남(대화를 못 읽음)"])
-            self.notify(f"▶ {self.work_label(key)}", "다시 연 창이 늦게 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
-            if self.resume_chain and self.resume_chain.get("active") == key:
-                self._resume_chain_done(key, "기한 지남")
+        cur = time.time()
+        if cur > deadline:
+            self._expire_pending_continue(key, "대화를 못 읽음")
             return
+        if key not in self._resume_opened_at:
+            self._resume_mark_opened(key, cur, reset_deadline=True)
         reply = self.replies.get(hwnd) or {}
-        if st.get("chat_url") and not reply.get("status") and key not in self.pending_woken:
-            self.pending_woken.add(key)   # 계정마다 한 번만 깨움
-            self.when_idle(hwnd, lambda h=hwnd: self.wake_and_continue(h))
+        if reply.get("status") == "답하는 중":
+            self.pending_alive.add(key)   # 다시 연 뒤 답을 쓰고 있음 — 일이 살아 있으니 끝난 뒤 '계속' 말은 안 보냄(ISSUE-097)
+        if self._resume_needs_wake(hwnd):
+            if hwnd not in self._resume_waking and self._should_wake_resume(key, cur):
+                self.wake_and_continue(hwnd)
             return
-        if st.get("chat_url") and reply.get("status") == "답하는 중":
-            self.pending_alive.add(key)   # 다시 열었더니 답을 쓰는 중 = 멈춘 일이 아님(12-12 171: 다 끝난 답 뒤에 '다음')
         if not st.get("chat_url") or reply.get("status") in (None, "", "답하는 중"):
-            return   # 아직 대화가 안 떴거나 읽기 전
+            return   # 아직 대화가 안 떴거나 읽기 전 / 답하는 중
         if self.pending_url.get(key) and st.get("chat_url") != self.pending_url[key]:
             return   # 열린 창을 그 대화로 옮기는 중 — 지금 보이는 다른 대화에 누르지 않게(ISSUE-077)
+        self._resume_mark_read(key, cur)
         self.pending_continue.pop(key, None)
         self.pending_woken.discard(key)
         self.pending_url.pop(key, None)
@@ -13431,7 +13776,7 @@ class Manager(QMainWindow):
             confirm_signal(97, "다시 연 창 답하는 중 유지 — '다음' 안 보냄")
         self.pending_send.discard(key)
         self.pending_alive.discard(key)
-        if now:   # 깨운 창이 앞에 있는 동안 바로(단추는 그려진 페이지에서만 보임)
+        if now:   # 깨운 창·1초 타이머에서 준비된 창은 바로(단추는 그려진 페이지에서만 보임)
             self.continue_interrupted(hwnd, send=send)
         else:
             if key:
@@ -13439,32 +13784,77 @@ class Manager(QMainWindow):
             QTimer.singleShot(0, lambda h=hwnd, s=send: self.continue_interrupted(h, send=s))
 
     def wake_and_continue(self, hwnd: int) -> None:
-        """가려져 못 읽는 다시 연 창: 잠깐 앞으로 → 페이지가 그려지면 읽기 → 이어 가기 → 쓰던 창을 다시 앞으로(ISSUE-056)."""
+        """가려져 못 읽는 다시 연 창: 잠깐 앞으로 → QTimer 로 0.5초마다 읽기(최대 8초) → 이어 가기 → 쓰던 창 복귀(ISSUE-056·179)."""
         st = self.windows.get(hwnd)
-        if not st or st.get("key") not in self.pending_continue:
+        key = st.get("key") if st else None
+        if not st or key not in self.pending_continue or hwnd in self._resume_waking:
             return
+        if user_idle_seconds() < TYPING_IDLE:
+            return   # 사람이 3초 안에 입력 중이면 이번 차례만 건너뜀(TYPING_IDLE 원칙)
+        self._resume_wake_at[key] = time.time()
         label = self.label(hwnd)
         previous = win32gui.GetForegroundWindow()
+        if not activate(hwnd):
+            keep_foreground(previous)
+            automation_log("소진으로 연 창 깨워 읽기 (ISSUE-179)", [f"{label} — 창을 앞으로 못 가져옴"])
+            return
+        timer = QTimer(self)
+        timer.setInterval(RESUME_WAKE_POLL_MS)
+        state = {
+            "key": key,
+            "label": label,
+            "previous": previous,
+            "polls": 0,
+            "timer": timer,
+            "done": False,
+        }
+        self._resume_waking[hwnd] = state
+        timer.timeout.connect(lambda h=hwnd: self._wake_poll_tick(h))
+        timer.start()
+        self._ensure_resume_timer()
+
+    def _wake_poll_tick(self, hwnd: int) -> None:
+        state = self._resume_waking.get(hwnd)
+        if not state or state.get("done"):
+            return
+        state["polls"] += 1
         chat, err = None, ""
         try:
-            if activate(hwnd):
-                for _ in range(16):   # 그려지고 접근성 트리가 생기기까지 최대 8초
-                    time.sleep(0.5)
-                    QApplication.processEvents()
-                    chat = read_messages(hwnd)
-                    if chat is not None and (chat["messages"] or chat["streaming"]):
-                        break
-            else:
-                err = "창을 앞으로 못 가져옴"
-            if chat is not None:
+            if hwnd not in self.windows or state["key"] not in self.pending_continue:
+                self._finish_wake(hwnd, None, "중단됨")
+                return
+            url = extract_chat_url(page_url(hwnd) or "")
+            if url:
+                self.windows[hwnd]["chat_url"] = url
+            chat = read_messages(hwnd)
+        except Exception as exc:
+            err = f"오류 {type(exc).__name__}"
+        if chat is not None and (chat.get("messages") or chat.get("streaming")):
+            self._finish_wake(hwnd, chat, "")
+            return
+        if err or state["polls"] >= RESUME_WAKE_MAX_POLLS:
+            self._finish_wake(hwnd, chat, err or "앞으로 가져와도 못 읽음")
+
+    def _finish_wake(self, hwnd: int, chat: dict | None, err: str) -> None:
+        state = self._resume_waking.pop(hwnd, None)
+        if not state or state.get("done"):
+            return
+        state["done"] = True
+        timer = state.get("timer")
+        if timer is not None:
+            timer.stop()
+            timer.deleteLater()
+        try:
+            if chat is not None and hwnd in self.windows:
                 self.update_reply(hwnd, chat)
                 self.check_pending_continue(hwnd, now=True)
-        except Exception as exc:   # 화면 자동화 실패는 로그로만
+        except Exception as exc:
             err = f"오류 {type(exc).__name__}"
         finally:
-            keep_foreground(previous)
-        automation_log("소진으로 연 창 깨워 읽기", [f"{label} — " + (err or ("읽고 이어 감" if chat is not None
-                                                                            else "앞으로 가져와도 못 읽음"))])
+            keep_foreground(state["previous"])
+        msg = err or ("읽고 이어 감" if chat is not None else "앞으로 가져와도 못 읽음")
+        automation_log("소진으로 연 창 깨워 읽기 (ISSUE-179)", [f"{state['label']} — {msg}"])
+        self._ensure_resume_timer()
 
     @staticmethod
     def _click_box_label(names: list[str]) -> str:
@@ -13488,40 +13878,183 @@ class Manager(QMainWindow):
         if key and self.manual_continue.pop(key, None) is not None:
             self._dashboard_at = 0.0
 
-    def _wait_for_resume_reply(self, hwnd: int, before_count: int, timeout: float = 20.0) -> bool:
-        """보낸 뒤 답이 스트리밍 중이거나 새 답 메시지가 생길 때까지 확인한다(ISSUE-156)."""
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
+    def _watch_resume_reply(self, key: str, hwnd: int, label: str, before_count: int, sent_text: str,
+                            *, in_session: bool, one_by_one_active: bool) -> None:
+        """보낸 뒤 답 시작 확인을 UI 를 막지 않고 1초 타이머에서 본다(ISSUE-156·179)."""
+        self._resume_reply_watch[key] = {
+            "hwnd": hwnd,
+            "label": label,
+            "before_count": before_count,
+            "sent_text": sent_text,
+            "deadline": time.time() + RESUME_REPLY_TIMEOUT,
+            "in_session": in_session,
+            "one_by_one_active": one_by_one_active,
+        }
+        self._ensure_resume_timer()
+
+    def _resume_reply_started(self, hwnd: int, before_count: int) -> bool:
+        reply = self.replies.get(hwnd) or {}
+        chat = reply.get("chat") or {}
+        if reply.get("status") == "답하는 중" or chat.get("streaming"):
+            return True
+        if len(chat.get("messages") or []) > before_count + 1:
+            return True
+        try:
             if is_streaming(hwnd):
                 return True
-            try:
-                chat = read_messages(hwnd)
-                if chat and len(chat.get("messages") or []) > before_count + 1:  # 보낸 사용자 글 뒤 답이 추가됨
-                    return True
-            except Exception:
-                pass
-            # UI 스레드에서 부르므로 기다리는 동안 화면·타이머는 살려 둔다(사람 입력은 빼서 되들어옴 방지 — ISSUE-152 멈춤)
-            pause_end = time.monotonic() + 0.25
-            while time.monotonic() < pause_end:
-                QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
-                time.sleep(0.03)
+        except Exception:
+            pass
         return False
+
+    def _check_resume_reply_watch(self, now: float | None = None) -> None:
+        cur = time.time() if now is None else now
+        for key, watch in list(self._resume_reply_watch.items()):
+            hwnd = watch["hwnd"]
+            label = watch["label"]
+            sent_text = watch["sent_text"]
+            if hwnd not in self.windows:
+                self._resume_reply_watch.pop(key, None)
+                if watch.get("in_session"):
+                    self._resume_finish(key, "실패", label=label)
+                continue
+            if self._resume_reply_started(hwnd, watch["before_count"]):
+                self._resume_reply_watch.pop(key, None)
+                automation_log("② 계속 일괄 진행", [f"성공 {label} — '{sent_text}' 보냄 · 답 시작 확인 (ISSUE-156)"])
+                self._last_continue_result[key] = ("clicked", cur)
+                if watch.get("in_session"):
+                    self._resume_finish(key, "보냄 확인", label=label)
+                if watch.get("one_by_one_active"):
+                    QTimer.singleShot(0, self.step_one_by_one)
+                continue
+            if cur > watch["deadline"]:
+                self._resume_reply_watch.pop(key, None)
+                automation_log("② 계속 일괄 진행", [f"실패 {label} — '{sent_text}' 보냈는데 답 시작이 안 보임 (ISSUE-156)"])
+                self._last_continue_result[key] = ("error", cur)
+                if watch.get("in_session"):
+                    self._resume_finish(key, "실패", label=label)
+                if watch.get("one_by_one_active"):
+                    QTimer.singleShot(0, self.step_one_by_one)
+                continue
+            self._dispatch_resume_read(hwnd)
+
+    def _enqueue_resume_typing(self, key: str, hwnd: int, label: str, before_count: int) -> None:
+        if (self._resume_typing_active and self._resume_typing_active.get("key") == key) or any(
+            it.get("key") == key for it in self._resume_typing_queue
+        ):
+            return
+        self._resume_typing_queue.append({
+            "key": key,
+            "hwnd": hwnd,
+            "label": label,
+            "before_count": before_count,
+        })
+        self._ensure_resume_timer()
+        self._process_resume_typing_queue()
+
+    def _process_resume_typing_queue(self) -> None:
+        if self._resume_typing_active is not None:
+            return
+        while self._resume_typing_queue:
+            item = self._resume_typing_queue[0]
+            key = item["key"]
+            hwnd = item["hwnd"]
+            if hwnd not in self.windows:
+                self._resume_typing_queue.pop(0)
+                if self.resume_session and key in self.resume_session.get("active", ()):
+                    self._resume_finish(key, "실패", label=item["label"])
+                continue
+            if self.resume_session and user_idle_seconds() < TYPING_IDLE:
+                self._ensure_resume_timer()
+                return   # 사람이 치는 중이면 입력 줄을 미룬다(TYPING_IDLE 원칙)
+            self._resume_typing_queue.pop(0)
+            self._resume_typing_active = item
+            try:
+                self._run_resume_typing(item)
+            finally:
+                if self._resume_typing_active is item:
+                    self._resume_typing_active = None
+            if self._resume_typing_queue:
+                QTimer.singleShot(0, self._process_resume_typing_queue)
+            self._ensure_resume_timer()
+            return
+
+    def _run_resume_typing(self, item: dict) -> None:
+        key = item["key"]
+        hwnd = item["hwnd"]
+        label = item["label"]
+        before_count = item["before_count"]
+        in_session = bool(self.resume_session and key in self.resume_session.get("active", ()))
+        done, failed = (self.run_group_mode("continue", [hwnd], quiet=True,
+                                             buttons_only=False,
+                                             interrupted_typing={hwnd})
+                        or ([], []))
+        self._resume_mark_acted(key)
+        if done:
+            self.spent_handled(hwnd)
+            self.clear_manual_continue(hwnd)
+        need_manual = any("누를 단추 없음" in f for f in failed)
+        typed = bool(done and any(" 보냄" in row for row in done))
+        button_clicked = bool(done and any("누름" in row for row in done))
+        already_streaming = bool(done and any("답하는 중" in row for row in done))
+        button_missing = need_manual or any("계속 단추 없음" in f for f in failed)
+        if button_missing:
+            try:
+                names = near_last_button_names(hwnd, 8)
+            except Exception:
+                names = []
+            line = f"{label} — " + (", ".join(_mask_email_short(n) for n in names) if names else "단추 이름을 읽지 못함")
+            automation_log("소진으로 연 창 근처 단추 (ISSUE-156)", [line])
+        if typed:
+            group = self.group_of(key) or UNGROUPED
+            sent_text = (self.cfg.get("group_prompts", {}).get(group, {}).get("continue") or "다음")
+            self._last_continue_result[key] = ("clicked", time.time())
+            self.note_watch_result(hwnd, "'계속' 보냄")
+            self.notify(f"▶ {label}", f"중단됐던 작업을 이어서 시켰습니다: {done[0]}")
+            self._watch_resume_reply(key, hwnd, label, before_count, sent_text,
+                                     in_session=in_session, one_by_one_active=False)
+            self._check_resume_reply_watch()
+            return
+        if already_streaming:
+            self._last_continue_result[key] = ("none", time.time())
+            if in_session:
+                self._resume_finish(key, "이어 갈 것 없음", label=label)
+            return
+        res = "none" if need_manual else ("clicked" if button_clicked else "error")
+        self._last_continue_result[key] = (res, time.time())
+        if need_manual:
+            self.mark_manual_continue(hwnd)
+            self.note_watch_result(hwnd, "누를 단추 없음(입력 안 함)")
+            self.notify(f"▶ {label}", f"직접 이어서 필요 — {failed[0]}")
+            if in_session:
+                self._resume_finish(key, "실패", label=label)
+            return
+        self.note_watch_result(hwnd, "'계속' 보냄" if done else f"이어서 못 함 — {failed[0] if failed else '대상 아님'}")
+        if done:
+            self.notify(f"▶ {label}", f"중단됐던 작업을 이어서 시켰습니다: {done[0]}")
+        else:
+            self.notify(f"▶ {label}", f"이어서 시키지 못했습니다: {failed[0] if failed else '대상 아님'}")
+        if in_session:
+            self._resume_finish(key, "단추 누름" if button_clicked else "실패", label=label)
 
     def continue_interrupted(self, hwnd: int, send: bool = True) -> None:
         """다시 연 창 이어 가기. send=False(질문·끝남으로 닫았던 것)면 말은 안 보내고 '계속'·'다시 시도' 단추만
         있으면 누른다 — 토큰이 끝나며 남은 단추(교사 요청 2026-12-03, ISSUE-053).
-        send=True는 차례로 이어서·하나씩 이어서에서 단추가 없으면 그룹 말을 보낸다(ISSUE-156).
-        send=False(질문·끝남)는 단추만 확인한다."""
+        ISSUE-179: 단추 누르기(UIA Invoke)는 포커스 없이 바로 실행하고, 단추가 없어 입력이 필요한 창만
+        입력 줄(_resume_typing_queue)에 한 번에 하나씩 세운다. 답 시작 확인은 1초 타이머에서 비차단으로 본다."""
         if hwnd not in self.windows:
             return
         key = (self.windows.get(hwnd) or {}).get("key")
         try:
             label = self.label(hwnd)
+            session_active = bool(key and self.resume_session and key in self.resume_session.get("active", ()))
+            one_by_one_active = bool(self.one_by_one and key and key in self.one_by_one["active"])
             if not send:
                 try:
                     clicked = auto_click_once(hwnd, self.continue_button_names())
                 except Exception:
                     clicked = None
+                if key:
+                    self._resume_mark_acted(key)
                 if clicked:
                     self.clear_manual_continue(hwnd)
                     self.notify(f"▶ {label}", f"다시 연 대화에서 '{clicked}' 눌렀습니다.")
@@ -13531,15 +14064,50 @@ class Manager(QMainWindow):
                 self.spent_handled(hwnd)
                 if key:
                     self._last_continue_result[key] = ("clicked" if clicked else "none", time.time())
-                if key and self.resume_chain and self.resume_chain.get("active") == key:
-                    self._resume_chain_done(key, "단추 누름" if clicked else "이어 갈 것 없음")
-                if self.one_by_one and key in self.one_by_one["active"]:
+                if session_active:
+                    self._resume_finish(key, "단추 누름" if clicked else "이어 갈 것 없음", label=label)
+                if one_by_one_active:
                     QTimer.singleShot(0, self.step_one_by_one)
                 return
-            one_by_one_active = bool(self.one_by_one and key and key in self.one_by_one["active"])
-            chain_active = bool(self.resume_chain and self.resume_chain.get("active") == key)
-            force_interrupted_typing = chain_active or one_by_one_active
             before_count = len(((self.replies.get(hwnd) or {}).get("chat") or {}).get("messages") or [])
+            if session_active and not one_by_one_active:
+                try:
+                    cur_url = page_url(hwnd) or ""
+                except Exception:
+                    cur_url = (self.windows.get(hwnd) or {}).get("chat_url") or ""
+                if "claude.ai/chat/" in cur_url:
+                    try:
+                        dismiss_popups(hwnd)
+                    except Exception:
+                        pass
+                    try:
+                        streaming_now = is_streaming(hwnd)
+                    except Exception:
+                        streaming_now = False
+                    if streaming_now:
+                        self._resume_mark_acted(key)
+                        self._resume_finish(key, "이어 갈 것 없음", label=label)
+                        return
+                    try:
+                        clicked = auto_click_once(hwnd, self.continue_button_names())
+                    except Exception:
+                        clicked = None
+                    if clicked:
+                        self._resume_mark_acted(key)
+                        self.clear_manual_continue(hwnd)
+                        self.spent_handled(hwnd)
+                        self.mark_chat_active_for_title(cur_url, hwnd)
+                        automation_log("소진으로 연 창 단추", [f"{label} — '{clicked}' 누름"])
+                        automation_log("② 계속 일괄 진행", [f"성공 {label} — '{clicked}' 누름"])
+                        self.note_watch_result(hwnd, f"'{clicked}' 누름")
+                        self._last_continue_result[key] = ("clicked", time.time())
+                        self.notify(f"▶ {label}", f"중단됐던 작업을 이어서 시켰습니다: {label} — '{clicked}' 누름")
+                        self._resume_finish(key, "단추 누름", label=label)
+                        return
+                # 단추가 없거나 아직 안 보임 → 입력 줄에 한 번에 하나씩(포커스·클립보드 보호)
+                self._enqueue_resume_typing(key, hwnd, label, before_count)
+                return
+            force_interrupted_typing = one_by_one_active
             done, failed = (self.run_group_mode("continue", [hwnd], quiet=True,
                                                  buttons_only=one_by_one_active,
                                                  interrupted_typing={hwnd} if force_interrupted_typing else None)
@@ -13552,13 +14120,13 @@ class Manager(QMainWindow):
             if typed and force_interrupted_typing:
                 group = self.group_of(key) or UNGROUPED
                 sent_text = (self.cfg.get("group_prompts", {}).get(group, {}).get("continue") or "다음")
-                if self._wait_for_resume_reply(hwnd, before_count):
-                    automation_log("② 계속 일괄 진행", [f"성공 {label} — '{sent_text}' 보냄 · 답 시작 확인 (ISSUE-156)"])
-                    need_manual = False
-                else:
-                    automation_log("② 계속 일괄 진행", [f"실패 {label} — '{sent_text}' 보냈는데 답 시작이 안 보임 (ISSUE-156)"])
-                    failed.append(f"{label} — 답 시작이 안 보임")
-                    done = []
+                self._last_continue_result[key] = ("clicked", time.time())
+                self.note_watch_result(hwnd, "'계속' 보냄")
+                self.notify(f"▶ {label}", f"중단됐던 작업을 이어서 시켰습니다: {done[0]}")
+                self._watch_resume_reply(key, hwnd, label, before_count, sent_text,
+                                         in_session=False, one_by_one_active=True)
+                self._check_resume_reply_watch()
+                return
             button_missing = need_manual or (force_interrupted_typing and any("계속 단추 없음" in f for f in failed))
             if button_missing and force_interrupted_typing:
                 try:
@@ -13574,8 +14142,6 @@ class Manager(QMainWindow):
                 self.mark_manual_continue(hwnd)
                 self.note_watch_result(hwnd, "누를 단추 없음(입력 안 함)")
                 self.notify(f"▶ {label}", f"직접 이어서 필요 — {failed[0]}")
-                if chain_active:
-                    self._resume_chain_done(key, "실패")
                 if one_by_one_active:
                     QTimer.singleShot(0, self.step_one_by_one)
                 return
@@ -13584,8 +14150,6 @@ class Manager(QMainWindow):
                 self.notify(f"▶ {label}", f"중단됐던 작업을 이어서 시켰습니다: {done[0]}")
             else:
                 self.notify(f"▶ {label}", f"이어서 시키지 못했습니다: {failed[0] if failed else '대상 아님'}")
-            if chain_active:
-                self._resume_chain_done(key, "단추 누름" if done and not typed else "보냄 확인" if done else "실패")
             if one_by_one_active:
                 QTimer.singleShot(0, self.step_one_by_one)
         finally:
@@ -17078,6 +17642,12 @@ class Manager(QMainWindow):
     def closeEvent(self, event):
         if hasattr(self, "task_view_timer"):
             self.task_view_timer.stop()
+        if hasattr(self, "resume_timer"):
+            self.resume_timer.stop()
+        for _wake in list(getattr(self, "_resume_waking", {}).values()):
+            _t = _wake.get("timer")
+            if _t is not None:
+                _t.stop()
         if hasattr(self, "side_bar"):
             self.side_bar.close()  # ABM_REMOVE 전에 매니저가 끝나도 자리 반환
         if not self._auto_restarting:   # 저절로 다시 켤 때는 사람이 앞에 있다고 보지 않음 — 담당은 그대로(ISSUE-084)

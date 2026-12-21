@@ -98,7 +98,6 @@ def test_one_by_one_sequence_close_skip_and_menu(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(cp, "type_and_send", lambda h, _control, text: sent.append((h, text)) or True)
         monkeypatch.setattr(cp, "get_clipboard", lambda: "before")
         monkeypatch.setattr(cp, "set_clipboard", lambda _value: None)
-        monkeypatch.setattr(mgr, "_wait_for_resume_reply", lambda *_a: True)
 
         # Profile 1 은 '다시 시도' 단추 있음, Profile 2/3 은 단추 없음
         def fake_auto_click(hwnd, _names):

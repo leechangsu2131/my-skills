@@ -2256,40 +2256,54 @@ def test_stalled_streaming_window_moves_to_stopped(qapp, tmp_path, monkeypatch):
 
 
 def test_reopened_window_hidden_behind_is_woken_then_continued(qapp, tmp_path, monkeypatch):
-    """소진으로 다시 연 창이 다른 창에 가려져 글을 못 읽으면(주소만 잡힘) 손 안 쓸 때 잠깐 앞으로 가져와
-    읽고 이어 간다 — 계정마다 한 번만(ISSUE-056, 12-04 05:09 9개 중 7개가 3분 기한을 넘겨 그냥 취소됨)."""
+    """소진으로 다시 연 창이 다른 창에 가려져 글을 못 읽으면 손 안 쓸 때 잠깐 앞으로 가져와
+    비차단 QTimer 로 읽고 이어 간다 — 2초 뒤 깨워 5초 간격으로 다시(ISSUE-056·179)."""
     mgr = _make_manager(tmp_path, monkeypatch)
     logs, done, fronts = [], [], []
     monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
     try:
+        now = 1000.0
         chat_url = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
         mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "chat_url": chat_url}}
-        mgr.pending_continue["Profile 1"] = cp.time.time() + 300
+        mgr.pending_continue["Profile 1"] = now + 180
+        mgr._resume_opened_at["Profile 1"] = now - 3.0
         mgr.pending_send.add("Profile 1")
+        monkeypatch.setattr(cp.time, "time", lambda: now)
         monkeypatch.setattr(cp, "user_idle_seconds", lambda: 99)
         monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 555)
         monkeypatch.setattr(cp, "activate", lambda hwnd: fronts.append(hwnd) or True)
         monkeypatch.setattr(cp, "keep_foreground", lambda previous: fronts.append(("back", previous)))
-        monkeypatch.setattr(cp.time, "sleep", lambda s: None)
+        monkeypatch.setattr(cp, "page_url", lambda _h: chat_url)
         monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
         reads = iter([None, {"messages": [{"who": "나", "text": "해 줘"}], "streaming": False}])
         monkeypatch.setattr(cp, "read_messages", lambda hwnd: next(reads))
         monkeypatch.setattr(mgr, "continue_interrupted", lambda hwnd, send=True: done.append((hwnd, send)))
 
-        mgr.check_pending_continue(701)   # 20초 읽기: 주소는 잡혔는데 글을 못 읽음 → 깨우기
+        mgr.check_pending_continue(701)   # 글을 못 읽음 → 비차단 깨우기 시작
+        assert 701 in mgr._resume_waking and fronts == [701]
+        mgr._wake_poll_tick(701)
+        mgr._wake_poll_tick(701)
         assert fronts == [701, ("back", 555)]
         assert done == [(701, True)] and "Profile 1" not in mgr.pending_continue
         assert mgr.replies[701]["status"] == "보낸 뒤 대기"
-        assert logs[-1][0] == "소진으로 연 창 깨워 읽기" and "읽고 이어 감" in logs[-1][1][0]
+        assert logs[-1][0] == "소진으로 연 창 깨워 읽기 (ISSUE-179)" and "읽고 이어 감" in logs[-1][1][0]
 
-        # 앞으로 가져와도 못 읽으면 한 번만 시도하고 기한까지 기다림(되풀이해 창을 뺏지 않음)
-        mgr.pending_continue["Profile 1"] = cp.time.time() + 300
+        # 앞으로 가져와도 못 읽으면 5초 안에는 다시 안 뺏고, 5초 뒤에는 다시 깨운다
+        mgr.pending_continue["Profile 1"] = now + 180
+        mgr._resume_opened_at["Profile 1"] = now - 3.0
+        mgr._resume_wake_at.pop("Profile 1", None)
         mgr.replies.pop(701, None)
         monkeypatch.setattr(cp, "read_messages", lambda hwnd: None)
         fronts.clear()
         mgr.check_pending_continue(701)
+        for _ in range(cp.RESUME_WAKE_MAX_POLLS):
+            mgr._wake_poll_tick(701)
         mgr.check_pending_continue(701)
         assert fronts.count(701) == 1 and "못 읽음" in logs[-1][1][0]
+        now += 6.0
+        mgr.check_pending_continue(701)
+        assert fronts.count(701) == 2
+        mgr._finish_wake(701, None, "정리")
     finally:
         mgr.close()
 
@@ -2493,19 +2507,19 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         mgr.dashboard.actions.put({"action": "resume_all", "key": "", "hwnd": 0})
         mgr.handle_dashboard_actions()
         mgr.dashboard = None
-        assert launched == [("Profile 1", chat1, True)]   # 첫 계정 결과 전에는 다음 창을 열지 않음(ISSUE-156)
-        assert set(mgr.pending_continue) == {"Profile 1"}
+        assert launched == [("Profile 1", chat1, True), ("Profile 2", chat2, True)]   # pc_limits 안이면 한꺼번에 연다(ISSUE-179)
+        assert set(mgr.pending_continue) == {"Profile 1", "Profile 2"}
         assert mgr.pending_send == {"Profile 1"}   # '계속' 말은 중단됐던 것만
-        mgr._resume_chain_done("Profile 1", "단추 누름")
+        mgr._resume_finish("Profile 1", "단추 누름")
+        mgr._resume_finish("Profile 2", "이어 갈 것 없음")
         qapp.processEvents()
-        assert launched == [("Profile 1", chat1, True), ("Profile 2", chat2, True)]
-        assert set(mgr.pending_continue) == {"Profile 2"}
+        assert mgr.resume_session is None
         # 열기만으로는 기록을 안 지움 — '계속'을 누른 뒤에 다시 열림(ISSUE-077). 막 시도한 것은 10분 동안 목록에서 빠짐
         assert not any(r.get("opened") for r in mgr.cfg["closed_states"].values())
         assert all(r.get("tried") for r in mgr.cfg["closed_states"].values())
         assert mgr.spent_targets() == [] and mgr.closed_state("Profile 1") is not None
         assert [k for k, _u, _r in mgr.spent_targets(cp.datetime.now() + cp.timedelta(minutes=11))] == ["Profile 1", "Profile 2"]
-        assert logged[-1][0] == "소진된 것 모두 이어서"
+        assert any(t == "소진된 것 모두 이어서" for t, _ in logged)
 
         continued = []
         monkeypatch.setattr(mgr, "run_group_mode", lambda mode, targets=None, quiet=False, **_kwargs:
@@ -2519,7 +2533,7 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         mgr.replies = {801: {"status": "보낸 뒤 대기", "chat": {"messages": [{"who": "나", "text": "구현해 줘"}]}}}
         mgr.check_pending_continue(801)
         qapp.processEvents()
-        assert continued == [("continue", [801], True)] and set(mgr.pending_continue) == {"Profile 2"}
+        assert continued == [("continue", [801], True)] and not mgr.pending_continue
         assert not mgr.pending_send
         assert mgr.closed_state("Profile 1") is None and mgr.closed_state("Profile 2") is not None   # 보낸 것만 다시 열림
 
@@ -2529,6 +2543,7 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         monkeypatch.setattr(mgr, "notify", lambda title, text: notes.append(text))
         mgr.windows[802] = {"key": "Profile 2", "folder": "Profile 2", "chat_url": chat2}
         mgr.replies[802] = {"status": "답 받음", "chat": {"messages": [{"who": "Claude", "text": "다 했습니다."}]}}
+        mgr.pending_continue["Profile 2"] = time.time() + 300
         mgr.check_pending_continue(802)
         qapp.processEvents()
         assert continued == [("continue", [801], True)]   # run_group_mode 는 안 부름

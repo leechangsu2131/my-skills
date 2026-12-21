@@ -163,6 +163,11 @@ def build(skill: str, terms: list[str], extra_issues: list[int], days: int) -> s
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):   # 한국어 Windows 콘솔(cp949)에서 '—' 등으로 죽지 않게
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description="고치기 전 앞 고침 경험 모으기(교사 결정 2026-12-22)")
     ap.add_argument("skill")
     ap.add_argument("terms", nargs="*", help="함수 이름·화면 문구·log 문구")

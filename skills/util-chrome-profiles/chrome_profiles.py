@@ -8206,6 +8206,52 @@ class Manager(QMainWindow):
             self.side_bar.refresh()
         return True
 
+    def move_profile_order(self, key: str, target_key: str, where: str) -> bool:
+        """프로필 줄을 target_key 앞('before')/뒤('after')로 옮기고 트리 순서 저장 길을 탄다(ISSUE-173)."""
+        if where not in ("before", "after") or not key or not target_key or key == target_key:
+            return False
+        items = {it.data(0, ROLE): it for it in self.profile_items()}
+        src, dst = items.get(key), items.get(target_key)
+        if src is None or dst is None:
+            return False
+        src_parent, dst_parent = src.parent(), dst.parent()
+        if (src_parent is None or dst_parent is None
+                or src_parent is self.other_group or dst_parent is self.other_group):
+            return False
+        before_order = list(self.profile_order())
+        same_group = src_parent is dst_parent
+        src_group, dst_group = src_parent.text(0), dst_parent.text(0)
+        self.building = True
+        try:
+            src_parent.removeChild(src)
+            dst_idx = dst_parent.indexOfChild(dst)
+            insert_idx = dst_idx if where == "before" else dst_idx + 1
+            dst_parent.insertChild(insert_idx, src)
+        finally:
+            self.building = False
+        after_order = list(self.profile_order())
+        order_changed = after_order != before_order
+        if not order_changed and same_group:
+            return False
+        if not same_group:
+            dst_parent.setExpanded(True)
+        self.after_drop()
+        self._state_cache = None
+        if self.dashboard and self.dashboard.running:
+            self.dashboard.set_state(self.dashboard_state())
+        if hasattr(self, "side_bar") and self.side_bar.isVisible():
+            self.side_bar.refresh()
+        src_label = self.work_label(key)
+        dst_label = self.work_label(target_key)
+        pos_ko = "앞" if where == "before" else "뒤"
+        automation_log(
+            f"띠 끌어 놓기 — {src_label} → {dst_label} {pos_ko} (ISSUE-173)",
+            [] if same_group else [f"그룹 이동: {src_group} → {dst_group}"],
+        )
+        if order_changed:
+            confirm_signal(173, f"띠 끌어 놓기: {src_label} 자리 바뀜")
+        return True
+
     def set_start_url(self, *_):
         folders = [k for k in self.selected_profiles() if not k.startswith("@")]
         if not folders:

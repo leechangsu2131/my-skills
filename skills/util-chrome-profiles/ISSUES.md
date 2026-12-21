@@ -30,7 +30,10 @@
 - → 노하우: 없음
 
 ### ISSUE-173: 오른쪽 띠에서 끌어다 놓아 작업자(프로필) 줄 순서 바꾸기 (2026-12-22, 신고 12-20 12:18:04 "세로줄 기능 추가 드래그엔 드랍으로 작업자 위치를 아래위로 변경가능하게")
-- **상태**: 🔵 Codex 에 맡김
+- **상태**: 🟡 합침 — 실제 띠에서 끌어 보기 남음(확인 신호 `띠 끌어 놓기:`)
+- **작업자**: Antigravity(262a183, 처음 판 뒤 총괄이 멈췄다가 `git diff` 이어 맡김) · **총괄 검토(12-22)**: 클릭이 '누를 때'→'뗄 때'로 바뀜(끌기와 구분, 괜찮음), `work_label` 키 인자 맞음, 전체 시험 478 passed / 원래 실패 4.
+- **고친 것**: `chrome_profiles.py` `move_group_order` 바로 아래에 `move_profile_order(key, target_key, where)` 추가(같은 그룹 안·다른 그룹 이동 모두 기존 `after_drop()` 저장 길과 트리·미리보기·현황판·띠 갱신을 한 번에 탐, `automation_log` 에 `띠 끌어 놓기 — <이름> → <대상> 앞|뒤 (ISSUE-173)` 기록, 트리 순서가 실제로 바뀌었을 때만 `confirm_signal(173, "띠 끌어 놓기: <이름> 자리 바뀜")`). `side_bar.py` `CardRow`·`SideBar` 에 `QApplication.startDragDistance()` 이상 끌기 시 드래그 시작·드롭 위치 가는 선(`_drop_line`) 표시·놓을 때 `move_profile_order` 호출(짧은 클릭은 기존 창 앞으로 유지), 끄는 동안 `refresh()` 미루기·끝나면 한 번 실행 + 스크롤 유지(`singleShot(0)`+세대 번호, `refresh()` 에서 `rows.activate()` 전 새 줄 `show()` 로 끌어 놓기 직후 `maximum()=0` 되돌림 방지), 다른 그룹 줄 위에 놓으면 해당 그룹으로 이동(`move_profiles_to_group` 이 있으나 한 번만 저장하려고 `move_profile_order` 에서 `dst_parent` 이동 + `after_drop()` 호출).
+- **시험**: `test_side_bar.py`(`test_sidebar_card_drag_reorders_and_short_click_activates`, `test_sidebar_card_drag_defers_refresh_until_drop`) + `test_chrome_profiles_ui.py`(`test_move_profile_order_updates_tree_order_config_and_logs`) 통과.
 - → 노하우: (총괄이 검토 뒤)
 
 ### ISSUE-174: 아래쪽 설정 줄을 마우스 휠로 왼쪽·오른쪽 (2026-12-22, 신고 12-20 14:17:18 "아래쪽 메뉴도 스크롤로 왼쪽 오른쪽으로 왔다갔다 기능 추가 아래쪽 설정 많은 곳도")

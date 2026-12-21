@@ -660,3 +660,28 @@ def test_issue167_colon_variant_only_for_continue_names():
     assert not cp.continue_button_match(label, list(cp.ALLOW_ALWAYS_NAMES))
     assert not cp.continue_button_match(label, list(cp.ALLOW_ONCE_NAMES))
     assert not cp.continue_button_match("재시도", cp.AUTO_CLICK_DEFAULT)
+
+
+def test_resume_force_minute_and_resuming_mark(qapp, tmp_path, monkeypatch):
+    """ISSUE-180: 소진 이어서를 누른 뒤 1분은 입력 중이어도 깨우기·입력을 미루지 않고, 처리 중 계정은 '이어서 중'."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: 0.5)   # 사람이 계속 입력 중
+        mgr._resume_force_until = 0.0
+        assert mgr._resume_user_blocks() is True
+        mgr._start_resume_session(["Profile 1"])
+        assert mgr._resume_user_blocks() is False                    # 누른 뒤 1분 안
+        mgr._resume_force_until = cp.time.time() - 1
+        assert mgr._resume_user_blocks() is True                     # 1분 지나면 다시 기다림
+
+        assert mgr.is_resuming("Profile 1") is False
+        mgr.pending_continue["Profile 1"] = cp.time.time() + 60
+        assert mgr.is_resuming("Profile 1") is True
+        mgr.pending_continue.clear()
+        mgr._resume_typing_queue = [{"key": "Profile 2"}]
+        assert mgr.is_resuming("Profile 2") is True
+        assert mgr.is_resuming(None) is False
+    finally:
+        mgr.resume_session = None
+        mgr._resume_typing_queue = []
+        mgr.close()

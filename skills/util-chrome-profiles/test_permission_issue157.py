@@ -50,3 +50,21 @@ def test_unparsed_permission_phrase_requires_allow_button(monkeypatch):
     monkeypatch.setattr(scanner, "_permission_allow_buttons", lambda _h: [])
     scanner.try_allow(203, "일반 대화입니다. 허용이란 단어만 있음")
     assert len(logs) == 1
+
+
+def test_permission_foreground_window_not_deferred_by_recent_input(monkeypatch):
+    """ISSUE-180 (12-22 신고 '182 항상 허용 못누름'): 단추는 Invoke 라 앞 창이면 입력 중이어도 바로 누른다.
+    뒤 창은 3초 안 입력이면 미룸."""
+    logs, pressed = [], []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
+    monkeypatch.setattr(cp.win32gui, "GetWindowText", lambda _hwnd: "182 - Claude")
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 202)
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 1.0)
+    monkeypatch.setattr(cp, "auto_click_once", lambda h, names, **_kw: pressed.append(h) or names[0])
+    scanner = cp.TextScanner()
+    scanner.allow_level = "all"
+    prompt = "Claude가 Google Docs에서 Update document content을(를) 사용하려고 합니다"
+    monkeypatch.setattr(cp, "is_foreground_window", lambda h: h == 202)
+    assert scanner.try_allow(202, prompt) is not None and pressed == [202]
+    assert scanner.try_allow(303, prompt) is None and pressed == [202]
+    assert logs[-1][0] == "권한 요청 — 쓰는 중이라 미룸 (ISSUE-157)"

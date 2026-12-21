@@ -13,6 +13,17 @@
 
 > **12-22 문제 신고 묶음 정리**(`reports/` 14개, 12-20 12:00 ~ 12-21 06:43): 버그 171·172 는 총괄이 고침, 기능 173~175 는 Codex 에 맡김, 176~178 은 백로그, 16:36 '이어하기 7초'는 156 에, 12-21 06:43 '전원 나감'은 178 에.
 
+### ISSUE-180: 12-22 아침 신고 3건 — 이어서 중 빨간 점·시각 없는 소진 안내 못 잡음·앞 창 권한 허용 미룸 (2026-12-22, 신고 08:04:38 "182 소진된것 다시 눌렀는데 빨간색 표시 뜸" · 08:05:41 "창수 계정 소진되었는데 모름" · 08:06:36 "182 항상 허용 못누름")
+- **상태**: 🟡 고침 — 실제 확인 남음
+- **앞 고침**: `fix_context.py util-chrome-profiles SPENT_ROLE find_pause_line "쓰는 중이라 미룸" _resume_typing_queue` — 179(방금 합침, 새 코드 첫 실행이 이 신고), 157(ok 6 / bad 70, 마지막 실패가 이 08:06:36 '쓰는 중이라 미룸'), 081(빨간 점).
+- **본 것**: ① 08:03:47 '소진된 것 모두 이어서'(179 새 코드) — 187 은 `열림 0초 · 읽힘 22초 · 누름/입력 23초 → 단추 누름`, 182 는 `읽힘 1초 · 누름/입력 155초 → 보냄 확인`. 182 는 단추 없어 입력 줄에 섰는데 선생님이 신고를 쓰는 동안 `TYPING_IDLE`(3초) 로 계속 미룸 — 그동안 이름 칸 빨간 점(SPENT_ROLE, '풀렸는데 아직 안 이어 감')이 남아 오류처럼 보임. ② 창수 창 `front.png`: '무료 사용량이 소진되어 일시 중지되었습니다. 계속하면 Claude가 멈춘 지점부터 이어서 진행합니다. [계속]' — automation.log 에 한 번도 없던 새 꼴. `find_pause_line`·`usage_pause.record` 가 풀림 시각을 요구해 지나침, 트리는 작업 대화(ISSUE-131) 기준 '질문으로 끝남'. ③ 182 `front.png`: 'Claude가 Google Docs에서 Update document content을(를) 사용하려고 합니다' — 문구는 읽음(`권한 요청 — 쓰는 중이라 미룸`), 그 창이 앞 창 + 30초 안 입력이라 미룸. 그 창은 매니저가 '다음'을 입력하려고 앞으로 가져온 창(08:06:22) — 스스로 막음.
+- **결정**: 선생님 "1분 동안은 바로 입력하게 하고 세 건 다 고쳐".
+- **고친 것**: ① `RESUME_FORCE_SEC=60` — `_start_resume_session` 때 `_resume_force_until`, `_resume_user_blocks()` 가 그 안이면 입력 중이어도 깨우기(`wake_and_continue`)·입력 줄(`_process_resume_typing_queue`)을 안 미룸. `is_resuming(key)` 면 SPENT_ROLE 을 `"resuming"` → 노란 점 + 툴팁 '⏳ 이어서 중'. ② `usage_pause.NO_TIME_SPENT`·`is_no_time_spent`(200자 안, 따옴표·백틱 있는 인용 제외) — `find_pause_line` 이 받아들이고 `record` 가 지금 시각 + `no_time` 으로 적어 바로 '풀림' → 소진 목록·모두 이어서. 알림은 '풀림 시각 안 나옴'. ③ `try_allow` — 앞 창이면 바로 누름(UIA Invoke 라 포커스·키 안 뺏음), 뒤 창만 3초 안 입력이면 미룸.
+- **시험**: `test_continue_buttons.py::test_resume_force_minute_and_resuming_mark`, `test_usage_pause.py::test_no_time_spent_banner_recorded_as_lifted_now`, `test_permission_issue157.py::test_permission_foreground_window_not_deferred_by_recent_input`. 전체 497 passed / 6 failed(기존 4 + 다시 돌리면 통과하는 2).
+- **확인 신호**: ① `소진 이어서 — <창>: … 누름/입력 N초`(N 이 사람이 PC 를 써도 1분 안) ② `소진 기록` 에 '소진되어 일시 중지' 계정 ③ `권한 요청 자동 허용` 이 '쓰는 중이라 미룸' 뒤 20초 안.
+- **남은 것**: 권한 문구 '…Google Docs에서' 의 커넥터를 'Docs' 로만 읽음(`_PERM_KO` 가 한 낱말) — '모두 허용'에선 상관없고 '범위대로'로 바꾸면 고칠 것.
+- → 노하우: KNOWHOW §2 소진 안 보임 줄·이어서 실패 줄·권한 요청 줄 (→ 180)
+
 ### ISSUE-179: '소진된 것 모두 이어서' 빠르고 확실하게 — 한꺼번에 열기·1초 확인·못 읽는 창 바로 깨우기 (2026-12-22, 선생님 "제일 긴요한게 소진된것 모두 이어서가 잘 작동하게 하는 것" · "현재도 대기시간이 체감시간 10초인데 이러면 못쓴다. 내가 누르고 말지.")
 - **상태**: 🟡 구현 — 실제 창에서 확인 신호 기다림
 - **본 것**: ① `automation.log` 12-20 17:09 · 22:10 · 12-21 06:46 거의 전 창이 `소진으로 연 창 이어서 못 함 (ISSUE-156) — 기한 지남`. ② `state/*.jsonl` 에서 새로 연 창이 `kind: unread` 로 7~14분 머무는데(`front: true` 포함) `_resume_chain_next` 는 창마다 90초만 기다리고 다음으로. ③ `wake_and_continue` 가 12-20 04:12 이후 한 번도 안 돎(`st.get("chat_url") and not reply.get("status") and key not in pending_woken` 조건 + `when_idle` 지연). ④ `check_pending_continue` 가 20초 스캔에서만 불려 최대 20초 늦게 누름. ⑤ `wake_and_continue` 안 `time.sleep(0.5) × 16` 이 UI 스레드를 최대 8초 막음. ⑥ 한 창씩 차례 사슬이 단추 누르기까지 묶어 느려짐.

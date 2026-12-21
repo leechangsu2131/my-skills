@@ -56,3 +56,15 @@ def test_classify_90_percent_warning(tmp_path):
     assert saved["kind"] == "warn"
     assert saved["pct"] == 90
     assert up.is_warn_entry(saved) is True
+
+
+def test_no_time_spent_banner_recorded_as_lifted_now(tmp_path):
+    """ISSUE-180: 시각 없는 '무료 사용량이 소진되어 일시 중지' 안내도 소진으로 — 지금 풀림, no_time 표시."""
+    banner = "무료 사용량이 소진되어 일시 중지되었습니다. 계속하면 Claude가 멈춘 지점부터 이어서 진행합니다."
+    assert up.is_no_time_spent(banner) is True
+    assert up.is_no_time_spent(f"'{banner}' 문구를 찾도록 고쳤습니다") is False   # 대화 속 인용은 아님
+    assert up.is_no_time_spent("무료 사용량은 오후 12:10 이후 다시 제공됩니다") is False   # 시각 있는 것은 원래 길
+    path = tmp_path / "pauses.json"
+    assert up.record(path, "changsu", banner, NOW) == NOW.replace(second=0, microsecond=0)
+    saved = up.load(path)["changsu"]
+    assert saved["no_time"] is True and saved["kind"] == "pause"

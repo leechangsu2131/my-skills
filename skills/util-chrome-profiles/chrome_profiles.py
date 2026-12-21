@@ -662,7 +662,7 @@ def find_pause_line(text: str, hwnd: int | None = None) -> str | None:
     tail = all_lines[-PAUSE_TAIL_LINES:]
     for i in range(len(tail) - 1, -1, -1):
         for candidate in (tail[i], " ".join(tail[i:i + 2])):  # 시각이 다음 줄로 넘어간 경우
-            if len(candidate) < 300 and PAUSE_LINE.search(candidate) and find_resume(candidate):
+            if len(candidate) < 300 and PAUSE_LINE.search(candidate) and (find_resume(candidate) or usage_pause.is_no_time_spent(candidate)):
                 return candidate
     # 오른쪽 아티팩트 패널 등이 길게 열려 배너가 끝 60줄 밖으로 밀린 경우 짧은 독립 배너만 추가 탐색
     rest = all_lines[:-PAUSE_TAIL_LINES]
@@ -670,7 +670,7 @@ def find_pause_line(text: str, hwnd: int | None = None) -> str | None:
         ln = rest[i]
         if len(ln) >= 150 or ln.startswith(('"', "'", "예:", "예시")):
             continue
-        if PAUSE_LINE.search(ln) and find_resume(ln):
+        if PAUSE_LINE.search(ln) and (find_resume(ln) or usage_pause.is_no_time_spent(ln)):
             return ln
     # 모달 팝업 다이얼로그 fallback: page_text 가 DocumentControl 밖의 팝업을 놓칠 때
     if hwnd:
@@ -679,7 +679,7 @@ def find_pause_line(text: str, hwnd: int | None = None) -> str | None:
             dlg_lines = [ln.strip() for ln in dlg_text.splitlines() if ln.strip()]
             for i in range(len(dlg_lines) - 1, -1, -1):
                 for candidate in (dlg_lines[i], " ".join(dlg_lines[i:i + 2])):
-                    if len(candidate) < 300 and PAUSE_LINE.search(candidate) and find_resume(candidate):
+                    if len(candidate) < 300 and PAUSE_LINE.search(candidate) and (find_resume(candidate) or usage_pause.is_no_time_spent(candidate)):
                         return candidate
     return None
 
@@ -2933,6 +2933,7 @@ RESUME_WAKE_RETRY_SEC = 5.0       # 못 읽으면 5초 간격으로 기한까지
 RESUME_WAKE_POLL_MS = 500         # 비차단 깨우기 읽기 간격 0.5초 (ISSUE-179)
 RESUME_WAKE_MAX_POLLS = 16        # 0.5초 × 16 = 최대 8초 (ISSUE-179)
 RESUME_REPLY_TIMEOUT = 20.0       # 입력 후 답 시작 확인 기한 20초 (ISSUE-156·179)
+RESUME_FORCE_SEC = 60.0           # 소진 이어서를 누른 뒤 이 초 동안은 사람이 PC 를 써도 깨우기·입력을 바로(교사 결정 12-22, ISSUE-180)
 
 
 class _LastInput(ctypes.Structure):
@@ -3884,8 +3885,8 @@ class TextScanner(QObject):
                 return None
             self.asked_allow.add((hwnd, tool))
             return choice, connector, tool
-        idle = user_idle_seconds()
-        if idle < TYPING_IDLE or (is_foreground_window(hwnd) and idle < 30):
+        # 단추는 UIA Invoke 라 포커스·키 입력을 안 뺏는다 — 앞 창이면 바로, 뒤 창만 입력 중(3초)일 때 미룸(ISSUE-180, 12-22 신고 '182 항상 허용 못누름')
+        if not is_foreground_window(hwnd) and user_idle_seconds() < TYPING_IDLE:
             diag_log.record_event("auto_allow_skipped", component="text_scanner", reason="user_active")
             self._log_allow_diagnostic(hwnd, tool, "쓰는 중이라 미룸")
             return None
@@ -5756,11 +5757,12 @@ class ProfileNameDelegate(QStyledItemDelegate):
 
     def paint(self, painter, option, index):
         self._paint_name(painter, option, index)
-        if index.data(SPENT_ROLE):   # 소진됐다 풀림 — 이어 갈 것(ISSUE-081)
+        spent = index.data(SPENT_ROLE)
+        if spent:   # 소진됐다 풀림 — 이어 갈 것(ISSUE-081), 이어서 처리 중이면 노란 점(ISSUE-180)
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#ff5c5c"))
+            painter.setBrush(QColor("#f5b942" if spent == "resuming" else "#ff5c5c"))
             r = option.rect
             painter.drawEllipse(QRect(r.right() - 9, r.y() + 2, 6, 6))
             painter.restore()
@@ -10187,6 +10189,8 @@ class Manager(QMainWindow):
                 pct_txt = f"{pct}% " if pct else ""
                 message = f"사용량 {pct_txt}도달 — {resume:%H:%M} 초기화 예정입니다."
                 self.notify(f"⚠ {label}", message, 8)
+            elif entry and entry.get("no_time"):
+                message = "사용량 소진(풀림 시각 안 나옴) — '소진된 것 모두 이어서' 목록에 넣었습니다."
             else:
                 message = f"{resume:%H:%M} 부터 다시 쓸 수 있습니다 — 그때 알려 드릴게요."
                 self.notify(f"⏸ {label}", message, 8)
@@ -10280,6 +10284,8 @@ class Manager(QMainWindow):
                     if not (cur_entry and not usage_pause.is_warn_entry(cur_entry) and new_kind == "warn"):
                         now_dt = datetime.now()
                         cand = usage_pause.find_resume(line, now_dt)
+                        if cand is None and usage_pause.is_no_time_spent(line):   # 시각 없는 소진 안내 — 지금 풀림으로(ISSUE-180)
+                            cand = now_dt
                         # 5시간 한도 등 이미 지난 시각("오후 5:50까지"를 18:52에 읽음)이 내일로 넘어가 12시간 초과로 잡히면 지난 배너로 무시
                         if cand and cand - now_dt <= timedelta(hours=12):
                             if self.record_pause(key, line) and self.is_hard_pause(key):
@@ -13350,6 +13356,22 @@ class Manager(QMainWindow):
             return "-"
         return f"{max(0.0, ts - req_at):.0f}초"
 
+    def _resume_user_blocks(self) -> bool:
+        """사람이 입력 중이라 깨우기·입력을 미룰까 — 소진 이어서를 누른 뒤 1분 안이면 미루지 않는다(ISSUE-180)."""
+        if time.time() < getattr(self, "_resume_force_until", 0.0):
+            return False
+        return user_idle_seconds() < TYPING_IDLE
+
+    def is_resuming(self, key: str | None) -> bool:
+        """소진 이어서가 그 계정을 처리하는 중인가(트리 '⏳ 이어서 중' 표시, ISSUE-180)."""
+        if not key:
+            return False
+        if key in self.pending_continue or key in self._resume_reply_watch:
+            return True
+        if self._resume_typing_active and self._resume_typing_active.get("key") == key:
+            return True
+        return any(it.get("key") == key for it in self._resume_typing_queue)
+
     def _ensure_resume_timer(self) -> None:
         timer = getattr(self, "resume_timer", None)
         if timer is None:
@@ -13373,6 +13395,7 @@ class Manager(QMainWindow):
                               active_keys: list[str] | None = None,
                               opened_now: dict[str, float] | None = None) -> dict:
         now = time.time()
+        self._resume_force_until = now + RESUME_FORCE_SEC   # 누른 뒤 1분은 입력 중이어도 바로(ISSUE-180)
         session = self.resume_session
         if not session:
             session = {
@@ -13789,8 +13812,8 @@ class Manager(QMainWindow):
         key = st.get("key") if st else None
         if not st or key not in self.pending_continue or hwnd in self._resume_waking:
             return
-        if user_idle_seconds() < TYPING_IDLE:
-            return   # 사람이 3초 안에 입력 중이면 이번 차례만 건너뜀(TYPING_IDLE 원칙)
+        if self._resume_user_blocks():
+            return   # 사람이 3초 안에 입력 중이면 이번 차례만 건너뜀(TYPING_IDLE 원칙, 누른 뒤 1분은 예외 — ISSUE-180)
         self._resume_wake_at[key] = time.time()
         label = self.label(hwnd)
         previous = win32gui.GetForegroundWindow()
@@ -13963,7 +13986,7 @@ class Manager(QMainWindow):
                 if self.resume_session and key in self.resume_session.get("active", ()):
                     self._resume_finish(key, "실패", label=item["label"])
                 continue
-            if self.resume_session and user_idle_seconds() < TYPING_IDLE:
+            if self.resume_session and self._resume_user_blocks():
                 self._ensure_resume_timer()
                 return   # 사람이 치는 중이면 입력 줄을 미룬다(TYPING_IDLE 원칙)
             self._resume_typing_queue.pop(0)
@@ -14748,6 +14771,9 @@ class Manager(QMainWindow):
                                                      pause or "", mark[1] if mark else "",
                                                      recent[1] if recent else "", viewing) if t)
                 lifted = bool(mark and mark[2])   # 소진됐다 풀렸는데 아직 안 이어 감 — 청록 글 + 이름 칸 빨간 점
+                if lifted and self.is_resuming(item.data(0, ROLE)):   # 이어서 처리 중 — 빨간 점 대신 노란 점(ISSUE-180)
+                    lifted = "resuming"
+                    work_col_tip += "\n⏳ 이어서 중 — 창을 읽고 단추를 누르거나 '계속'을 입력하는 중"
                 fg_key = ("alert" if (w and w.get("alerted")) or blocked else
                           "lifted" if lifted else
                           status_icon if status_icon in status_colors else "")
@@ -14797,7 +14823,7 @@ class Manager(QMainWindow):
                 item.setForeground(WORK_COL, QBrush(WORK_ALERT_COLOR) if fg_key == "alert" else
                                    QBrush(LIFTED_COLOR) if fg_key == "lifted" else
                                    QBrush(QColor(status_colors[fg_key])) if fg_key in status_colors else QBrush())
-                if profile and bool(item.data(0, SPENT_ROLE)) != lifted:
+                if profile and (item.data(0, SPENT_ROLE) or False) != lifted:
                     item.setData(0, SPENT_ROLE, lifted)
                 if key:
                     if col0_txt is not None:

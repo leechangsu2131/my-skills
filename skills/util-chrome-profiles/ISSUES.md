@@ -624,6 +624,7 @@
 
 ### ISSUE-178: '절전 안 했는데 전원 나감' — 실제는 전원 단추 절전 (2026-12-22, 신고 12-21 06:43:23 "절전모드 안했는데 전원 나갔다")
 - **상태**: 🟢 해결됨(12-22 선생님 "응") — 이 PC(데스크톱, 덮개 없음) 전원 단추·절전 단추 동작을 AC·DC 모두 '아무것도 안 함'(PBUTTONACTION·SBUTTONACTION 0, `powercfg /qh` 로 확인). 다른 PC 는 따로.
+- **되돌림**(12-22 선생님 "이제 전원 원래대로"): 두 단추 모두 AC·DC '절전'(1)으로 — 원래 전원 단추 값 1(이 대화 기록), 절전 단추는 바꾸기 전 값을 안 적어 Windows 기본 1. 확인은 `powercfg /qh SCHEME_CURRENT SUB_BUTTONS PBUTTONACTION`(`/q` 는 숨은 설정이라 값이 안 나옴). 바꿀 땐 바꾸기 전 값을 먼저 적어 둘 것.
 - **본 것**: 시스템 기록 Kernel-Power 42 `2026-12-20 23:21:50 The system is entering sleep. Sleep Reason: Button or Lid` → 06:41 깨어남. 꺼진 게 아니라 전원 단추(또는 키보드 절전 키)로 S3 절전. 막으려면 전원 단추 동작을 '아무것도 안 함'으로(`powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS PBUTTONACTION 0`).
 - → 노하우: 없음
 

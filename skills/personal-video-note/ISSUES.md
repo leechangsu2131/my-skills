@@ -28,6 +28,14 @@
 
 ## 📌 백로그
 
+### ISSUE-006: 긴 고프레임(60fps) 영상의 순차 디코딩 및 O(N²) 중복 검사 병목 (2026-12-21)
+- **상태**: 📌 백로그
+- **증상**: 7시간 21분 60fps 영상(1,589,329 프레임)에서 `lecturecapture run`이 CPU 순차 디코딩 중 정체되었고, 3,822장 슬라이드 추출 후 `detect_duplicates_by_pixels()` 실행에 약 18분이 소요됨.
+- **원인**: `frames.py`의 `iter_video_samples()`가 건너뛰는 프레임까지 `cap.read()`로 전체 디코딩하고, `deduplicate.py`가 dHash 사전 필터 없이 모든 슬라이드 쌍을 픽셀 비교함.
+- **해결/조치(안)**: 건너뛰는 프레임은 `cap.grab()`으로 디코딩 생략(또는 구간 병렬 처리), `detect_duplicates_by_pixels()`에 dHash 거리 사전 필터 추가.
+- **관련 파일**: `src/lecturecapture/frames.py`, `src/lecturecapture/deduplicate.py`
+- → 노하우: `KNOWHOW.md`
+
 ### ISSUE-NEW: 긴 강의 전사의 VAD·교차 검토 확인 (2026-12-20)
 - **상태**: 📌 백로그
 - **증상**: 전달된 67분 녹음 비교에서 Whisper VAD-off 결과의 반복·누락, VAD-on 결과의 안내음 누락이 보고됨.

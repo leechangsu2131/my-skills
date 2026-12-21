@@ -591,7 +591,8 @@
 - → 노하우: 없음
 
 ### ISSUE-178: '절전 안 했는데 전원 나감' — 실제는 전원 단추 절전 (2026-12-22, 신고 12-21 06:43:23 "절전모드 안했는데 전원 나갔다")
-- **상태**: 📌 선생님 결정 — 시스템 기록 Kernel-Power 42 `2026-12-20 23:21:50 The system is entering sleep. Sleep Reason: Button or Lid` → 06:41 깨어남. 꺼진 게 아니라 전원 단추(또는 키보드 절전 키)로 S3 절전. 막으려면 전원 단추 동작을 '아무것도 안 함'으로(`powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS PBUTTONACTION 0`).
+- **상태**: 🟢 해결됨(12-22 선생님 "응") — 이 PC(데스크톱, 덮개 없음) 전원 단추·절전 단추 동작을 AC·DC 모두 '아무것도 안 함'(PBUTTONACTION·SBUTTONACTION 0, `powercfg /qh` 로 확인). 다른 PC 는 따로.
+- **본 것**: 시스템 기록 Kernel-Power 42 `2026-12-20 23:21:50 The system is entering sleep. Sleep Reason: Button or Lid` → 06:41 깨어남. 꺼진 게 아니라 전원 단추(또는 키보드 절전 키)로 S3 절전. 막으려면 전원 단추 동작을 '아무것도 안 함'으로(`powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS PBUTTONACTION 0`).
 - → 노하우: 없음
 
 ### ISSUE-161: 같은 일을 두 계정에 맡겼을 때 '손떼기' — 둘 다 풀려도 하나만 이어 가게 (2026-12-20, 문제 신고 19:39:20 "같은 일을 소진 때문에 다른 애한테도 맡긴 경우 나중에 동시에 둘다 풀리면 또 둘다 하므로 그럴 때 한 개는 이어서 안하게 하도록 손떼기 같은게 되면 좋겠네")

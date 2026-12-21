@@ -26,7 +26,8 @@
   - 작업자가 개인정보라며 실제 스캔 올리기를 스스로 보류함 → 지시문에 선생님 결정(반·번호만이면 올려도 됨)을 분명히 적어야 함.
   - Codex·Antigravity 사용량이 판독기 만드는 중간에 떨어짐(커밋은 남음). 큰 일을 한 계정에 몰지 말고 단계마다 커밋하게 할 것.
   - 첫 묶음 실행이 1초 만에 "계정이 남지 않았습니다" 로 끝남. 까닭은 판독기 `.venv` 에 `websocket-client` 가 없던 것 → `requirements.txt` 에 넣고, 실패 메시지에 계정별 까닭이 나오게 고침.
-- **남은 것**: 실제 반 PDF(60쪽 안팎, 답이 다양한 답안지) 시험 · 셈하기 숫자 칸 실제 스캔 확인 · `tests/answer_sheets/test_llm_batch.py`(묶음 나누기·CSV 읽기·맞춰 보기 규칙·건너뛰기, 화면 없이) · ChatGPT 웹·claude.ai 를 셋째 읽기로 붙일지.
+- **실제 반 PDF 첫 판독(12-21, 읽기 쑥쑥1, 3개 반 한 PDF 55쪽)**: 5쪽씩 11묶음, 계정 3개(그중 262a161 은 2묶음 뒤 한도). 두 읽기+OMR 이 맞지 않은 칸 15개뿐이고, 그중 답 칸 7개는 모두 '칠하지 않음'(무응답)이나 흐린 칠이었음. 번호 칸은 한 칸만 쓴 것·`8`이 `B`처럼 보인 것(30·37쪽 둘 다 18 → 반에서 빠진 번호 13으로, 선생님 규칙 "중복이면 빠진 번호 중 더 비슷한 것으로 하고 알려 주기"). 스캔에 **거꾸로 넣은 장**(2장)과 **다른 검사 답안지에 쓴 장**(쓰기 답안지에 읽기 답, 1장)이 섞임 → 거꾸로 된 쪽은 PyMuPDF `set_rotation(180)` 사본을 만들어 판독, 다른 검사지는 답 칸 모양이 같아 그대로 읽기로 옮김. 정답표가 없어 선생님 제안대로 검사지를 Claude·Gemini 2계정이 따로 풀게 함 → 25문항 모두 일치, 임시 정답으로 채점(공식 정답 오면 비교). 첫 실행은 9223 계정이 다 로그아웃돼 멈춤(util-chrome-profiles ISSUE-170).
+- **남은 것**: 셈하기 숫자 칸 실제 스캔 확인 · `tests/answer_sheets/test_llm_batch.py`(묶음 나누기·CSV 읽기·맞춰 보기 규칙·건너뛰기, 화면 없이) · ChatGPT 웹·claude.ai 를 셋째 읽기로 붙일지.
 - **관련 파일**: `answer_sheets/read_sheet.py`·`llm_batch.py`·`llm_merge.py`, 쓰는 법은 `answer_sheets/ssukssuk1/README.md` 'LLM 이중 판독', 웹 연결은 `../util-chrome-profiles/gemini_web.py`(ISSUE-114). 실행 결과는 `Documents\my-skills-data\classmanage-exam-grader\answer_sheet_trials\`.
 - → 노하우: `answer_sheets/ssukssuk1/README.md` 'LLM 이중 판독'
 

@@ -225,7 +225,7 @@ def _continue_loop(args, thread, candidates, current, prompt, cwd):
         before = _rollout_len(thread["rollout_path"])
         out = tempfile.NamedTemporaryFile(prefix="delegate-continue-", delete=False)
         out.close()
-        cmd = [_exe("codex", _env_values()), "exec", "resume", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-o", out.name, thread["id"], "-" if len(prompt) > 7000 else prompt]
+        cmd = [_exe("codex", _env_values()), "exec", "resume", "--skip-git-repo-check", "-c", CODEX_REASONING, "--dangerously-bypass-approvals-and-sandbox", "-o", out.name, thread["id"], "-" if len(prompt) > 7000 else prompt]
         code, stdout, stderr = _run_process("codex", cmd, env, cwd, args.timeout, prompt if len(prompt) > 7000 else None)
         try:
             answer = Path(out.name).read_text(encoding="utf-8", errors="replace")
@@ -534,9 +534,14 @@ def _exe(engine, env):
     return "codex"
 
 
+# 계정마다 CODEX_HOME 이 따로라 그 config.toml 에 생각 수준이 없으면 'reasoning effort: none' 으로 돈다 —
+# 그러면 파일 몇 개 읽고 30초 만에 '못 했습니다'로 끝냄(ISSUE-113, 12-22). 앱 기본 계정(default)만 high 였음.
+CODEX_REASONING = 'model_reasoning_effort="high"'
+
+
 def _command(engine, exe, prompt, workdir, writable, timeout, temp_output, env, full=False):
     if engine == "codex":
-        cmd = [exe, "exec", "--skip-git-repo-check"]
+        cmd = [exe, "exec", "--skip-git-repo-check", "-c", CODEX_REASONING]
         # --full: 보호 장치 없이(이 PC 의 9222 Chrome·네트워크·명령 모두). 교사 결정 2026-12-12 편의 우선.
         cmd += ["--dangerously-bypass-approvals-and-sandbox"] if full else ["-s", "workspace-write" if writable else "read-only"]
         if workdir:

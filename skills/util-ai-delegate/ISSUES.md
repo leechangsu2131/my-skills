@@ -4,6 +4,13 @@
 
 ## 🔵 진행 중
 
+### ISSUE-113: Codex 가 30초 만에 '못 했습니다' — 추가한 계정은 생각 수준 'none' 으로 돎 (2026-12-22, 총괄 발견 — 크롬 프로필 173·174·176 맡기기 네 번 실패)
+- **상태**: 🟢 해결됨
+- **본 것**: `runs/*codex*.log` 머리 `model: gpt-6-luna` · `reasoning effort: none` — 12-20 오후부터 default 계정 빼고 전부. 사용량 남은 계정(yi2131 90%·lee2131 94%·hansoyeon080 86%)도 명령 5번·2만 토큰에서 '도구 출력이 길어'·'지침이 충돌'·'마치지 못했습니다'로 끝냄. 앱 기본 `~/.codex/config.toml` 에만 `model_reasoning_effort = "high"` 가 있고, delegate 가 만든 계정별 CODEX_HOME 엔 없음.
+- **고침**: `_command`·`continue`(resume) 의 `codex exec` 에 `-c model_reasoning_effort="high"`(`CODEX_REASONING`).
+- **시험**: 전체 43 passed. 실제로는 다음 맡기기 로그 머리가 `reasoning effort: high` 인지.
+- → 노하우: `docs/knowhow/delegation.md` §2
+
 ### ISSUE-112: 안티그래비티 계정이 45개로 늘어 하루 몫을 두 배로 · 이번 주에 쓰기 시작한 계정은 몫에 안 셈 (2026-12-22, 교사 "안티그래비티는 많이 생겨서 제한 늘려야겠다")
 - **상태**: 🟢 해결됨
 - **본 것**: `accounts` — agy 45개, 181~198 은 12-18 에 쓰기 시작해 15~72% 남았고 12-25 에 다시 참. 옛 규칙은 '오늘 연 계정'만 몫 밖이라, 이 계정들을 마저 쓰는 것도 새로 여는 것으로 세어 몫(평일 5)을 금방 채움 → 남은 양이 버려짐.

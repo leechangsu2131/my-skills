@@ -178,9 +178,16 @@ def test_quota_handoff_passes_progress_to_next_account(monkeypatch, tmp_path, ca
 
 def test_agy_accounts_per_day_follows_pool_size():
     weekday, saturday = datetime(2026, 12, 14, 9), datetime(2026, 12, 12, 9)
-    assert (d._agy_accounts_per_day(10, weekday), d._agy_accounts_per_day(10, saturday)) == (1, 2)
-    assert (d._agy_accounts_per_day(19, weekday), d._agy_accounts_per_day(19, saturday)) == (2, 4)
+    assert (d._agy_accounts_per_day(10, weekday), d._agy_accounts_per_day(10, saturday)) == (2, 4)
+    assert (d._agy_accounts_per_day(45, weekday), d._agy_accounts_per_day(45, saturday)) == (10, 20)
     assert (d._agy_accounts_per_day(3, weekday), d._agy_accounts_per_day(3, saturday)) == (1, 1)
+
+
+def test_agy_account_opened_earlier_this_week_is_not_new():
+    now = datetime(2026, 12, 22, 3, tzinfo=timezone.utc)
+    assert d._agy_open_this_week({"used_percent": 50, "resets_at": "2026-12-25T11:00:00Z"}, now)
+    assert not d._agy_open_this_week({"used_percent": 0, "resets_at": "2026-12-25T11:00:00Z"}, now)   # 안 쓴 새 계정
+    assert not d._agy_open_this_week({"used_percent": 99, "resets_at": "2026-12-19T11:00:00Z"}, now)  # 이미 다시 참
 
 
 def test_agy_new_account_waits_when_todays_accounts_used(monkeypatch, tmp_path, capsys):

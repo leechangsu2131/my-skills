@@ -691,8 +691,15 @@ AUTO_CLICK_DEFAULT = ["계속", "다시 시도", "Retry", "Continue", "다음", 
 AUTO_CLICK_COOLDOWN = 120                        # 같은 창은 2분에 한 번까지
 _WHEN = re.compile(r"(방금|\d+\s*(초|분|시간|일)\s*전|어제)\s*$")
 _ASKS = re.compile(r"\?\s*$|\?\s|할까요|하시겠|괜찮을까요|좋을까요|원하시면|알려\s*주세요|골라\s*주세요|확인해\s*주세요"
-                   r"|어느\s*쪽|어떻게\s*할|승인|답해\s*주시면|정해\s*주세요|결정해\s*주"
+                   r"|어느\s*쪽|어떻게\s*할|승인(?:해\s*주|\s*부탁|하시겠|\s*여부)|답해\s*주시면|정해\s*주세요|결정해\s*주"
                    r"|선택해\s*주|말씀해\s*주|고르시|골라\s*주|번호로|어떨까요|어떤\s*것|바랍니다|답변해\s*주", re.M)
+# 질문 꼴이지만 답을 기다리는 게 아닌 문장(ISSUE-172, 12-20 신고 'T145 끝남인데 답변 필요'·'이제 뭘 할까요?도 질문으로 봄'):
+# ① 조건 붙은 인사말 '운영 주소에서 이상한 곳이 있으면 알려 주세요' ② 일을 다 하고 다음 일을 묻는 말 '이제 뭘 할까요?'
+_COURTESY_RE = re.compile(r"(?:있으면|있으시면|생기면|필요하면|필요하시면|궁금하면|궁금하시면|이상하면|불편하면|안\s*되면|안\s*맞으면"
+                          r"|틀리면|다르면|원하시면|싶으시면)\s*(?:언제든(?:지)?\s*)?[^.?!]{0,20}?(?:알려|말씀해|불러|얘기해|이야기해)\s*주")
+_NEXT_TASK_RE = re.compile(r"(?:이제|다음(?:에|으로|엔)?|그\s*다음(?:에|으로)?|또|그럼)\s*(?:뭘|무엇을|무얼|뭐|어떤\s*(?:일|작업)을?)\s*"
+                           r"(?:할까요|하면\s*될까요|해\s*드릴까요|진행할까요|하실래요|맡을까요)"
+                           r"|더\s*(?:시키실|하실|맡기실|맡길|시킬)\s*(?:일|작업)(?:이|은)?\s*(?:있으|있나|있을까)")
 _USER_TODO_RE = re.compile(r"사용자가\s*결정하거나\s*해줄\s*일\s*:\s*(.+)")
 _ASK_SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|(?<=다)\s+")
 _ASK_PUNCT_RE = re.compile(r"\?(?:$|\s|['\")\]])")
@@ -706,10 +713,11 @@ REPLY_FINISH_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("작업 다 끝남", re.compile(r"(?:다\s*끝났|모두\s*끝났|작업(?:이|은)?\s*끝났|끝냈습니다|끝냈어요)")),
     ("작업 마침", re.compile(r"마쳤습니다|마쳤어요|마무리했(?:습니다|어요)")),
     ("완료", re.compile(r"(?:완료했|완료하였|완료되었|완료됐|완료로\s*표시)")),
-    ("합침", re.compile(r"(?:합쳤어요|합쳤습니다|병합했|머지했|머지\s*완료)")),
+    ("합침", re.compile(r"(?:합쳤어요|합쳤습니다|합쳐졌|병합했|머지했|머지\s*완료)")),
     ("PR 올림", re.compile(r"PR(?:\s*#?\s*\d+)?(?:\s*(?:을|를))?\s*올(?:림|렸)")),
     ("MR 완료/올림", re.compile(r"MR\s*!?\s*\d+(?:\s*(?:을|를))?\s*(?:올(?:림|렸)|합(?:침|쳤)|병합|머지|완료|제출)")),
     ("그만둠", re.compile(r"그만둠")),
+    ("남은 할 일 없음", re.compile(r"할\s*(?:일|것)(?:은|이)?\s*(?:더\s*)?(?:남아\s*있지\s*않|남지\s*않|없습니다|없어요)")),
 )
 _REPLY_MIDWAY_RE = re.compile(
     r"이어서\s*(?:진행)?하겠"
@@ -730,11 +738,16 @@ def reply_finish_state(text: str) -> tuple[str, str]:
     if is_asking_reply(body):
         return "asking", "질문으로 끝남"
     tail = body[-600:]
+    nxt = None
+    for m in _NEXT_TASK_RE.finditer(tail):
+        nxt = m   # 다음 일 묻기는 '끝남'(ISSUE-172) — 그 뒤에 진행 중 말이 있으면 아래에서 진행 중이 이김
     best_finish: tuple[int, str] | None = None
     for label, pat in REPLY_FINISH_MARKERS:
         for m in pat.finditer(tail):
             if best_finish is None or m.end() > best_finish[0]:
                 best_finish = (m.end(), label)
+    if nxt and (best_finish is None or nxt.end() > best_finish[0]):
+        best_finish = (nxt.end(), "끝남 — 다음 일 물음")
     best_midway: tuple[int, str] | None = None
     for m in _REPLY_MIDWAY_RE.finditer(tail):
         if best_midway is None or m.end() > best_midway[0]:
@@ -746,9 +759,18 @@ def reply_finish_state(text: str) -> tuple[str, str]:
     return "", ""
 
 
+def _drop_soft_asks(text: str) -> str:
+    """조건 붙은 인사말·다음 일 묻기 문장을 빼고 돌려준다(ISSUE-172) — 그것만으로는 '내 답 필요'가 아니다."""
+    kept = []
+    for line in text.splitlines():
+        parts = [p for p in _ASK_SENT_SPLIT_RE.split(line) if not (_COURTESY_RE.search(p) or _NEXT_TASK_RE.search(p))]
+        kept.append(" ".join(parts))
+    return "\n".join(kept)
+
+
 def is_asking_reply(text: str) -> bool:
     """마지막 답글이 선택지 제시나 사용자 답변/결정을 요구하는지 판별."""
-    tail = (text or "")[-800:]
+    tail = _drop_soft_asks((text or "")[-800:])
     if _ASKS.search(tail):
         return True
     m = _USER_TODO_RE.search(tail)
@@ -774,6 +796,8 @@ def extract_ask_sentence(text: str, limit: int = 80) -> str:
             if cleaned:
                 candidates.append(cleaned)
     for cand in reversed(candidates):
+        if _COURTESY_RE.search(cand) or _NEXT_TASK_RE.search(cand):
+            continue   # 인사말·다음 일 묻기는 물음으로 안 보여 줌(ISSUE-172)
         if _ASKS.search(cand) or _ASK_PUNCT_RE.search(cand):
             return (cand[: max(1, limit - 1)].rstrip() + "…") if len(cand) > limit else cand
     m = _USER_TODO_RE.search(tail)
@@ -1724,6 +1748,10 @@ ALLOW_LABEL = {"always": "항상 허용", "once": "한 번 허용", "ask": "직�
 # 커넥터와 '에서' 사이가 띄고, 도구 이름 뒤에 설명 풍선 이름표(', 설명')가 붙는다(12-11 164 에서 읽음)
 _PERM_KO = re.compile(r"(\S{1,40}?)\s*에서\s+([^가-힣]{1,80}?)(?:\s*,\s*(?:설명|description))?\s*"
                       r"(?:을\(를\)|를\(을\)|을|를)\s*사용하려고", re.I)
+# 12-20 부터 새 꼴: 'Claude가 ‘ gitlab ’의  List commits, 설명  도구를 사용하려고 합니다' — 커넥터가 둥근 따옴표 안,
+# '에서' 대신 '의', '을(를)' 대신 '도구를'. 옛 꼴만 알아 '문구 못 읽음'으로 60번 못 누름(ISSUE-171)
+_PERM_KO2 = re.compile(r"Claude가\s*[‘'\"“]\s*(.{1,40}?)\s*[’'\"”]\s*의\s+([^가-힣]{1,80}?)(?:\s*,\s*(?:설명|description))?\s*"
+                       r"도구(?:를|을)\s*사용하려고", re.I)
 _PERM_EN = re.compile(r"wants to use\s+(.{1,80}?)\s+from\s+(\S{1,40}?)[.?!\s]", re.I)
 READ_TOOL_WORDS = ("list", "get", "search", "read", "fetch", "find", "view", "query", "show", "describe", "retrieve",
                    "lookup", "browse", "check", "count", "inspect", "preview", "whoami")
@@ -1747,7 +1775,7 @@ def permission_prompt(text: str | None) -> tuple[str, str] | None:
     m = _REPO_ADD.search(flat)
     if m:
         return REPO_ADD, f"{m.group(1)}/{m.group(2)} {(m.group(3) or '').lower()}".strip()
-    m = _PERM_KO.search(flat)
+    m = _PERM_KO2.search(flat) or _PERM_KO.search(flat)
     if m:
         return m.group(1).removeprefix("Claude가").strip(), m.group(2).strip()
     m = _PERM_EN.search(flat + " ")

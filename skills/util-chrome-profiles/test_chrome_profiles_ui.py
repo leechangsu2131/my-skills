@@ -1327,6 +1327,10 @@ def test_permission_prompt_parsed_and_choice_follows_teacher_scope():
             "Project id\nchangsu423/homepage\n거부\n항상 허용\n한 번 허용")   # 12-11 164 실제 화면 글
     assert cp.permission_prompt(real) == ("gitlab", "List merge requests")
     assert cp.permission_prompt("Claude wants to use Create branch from GitHub. Deny") == ("GitHub", "Create branch")
+    new = ("쁜 응답 재시도 오전 6:58 ￼ ￼ Claude가 ‘ gitlab ’의  List commits, 설명  도구를 사용하려고 합니다 "
+           "항상 허용하도록 선택하신 이후 이 도구가 변경되어 다시 승인이 필요합니다. 커넥터 관리 First, 설명  15 Project")  # 12-20 새 꼴(ISSUE-171)
+    assert cp.permission_prompt(new) == ("gitlab", "List commits")
+    assert cp.permission_prompt("Claude가 ‘Google Drive’의 Create file 도구를 사용하려고 합니다") == ("Google Drive", "Create file")
     assert cp.permission_prompt("Claude가 사용했습니다 — 답이 끝남") is None
     assert cp.permission_choice("gitlab", "List merge requests") == "always"
     assert cp.permission_choice("Google Drive", "search_files") == "always"
@@ -4870,6 +4874,14 @@ def test_reply_finish_state_examples():
     assert cp.reply_finish_state("PR #289 합쳤습니다. 이어서 하겠습니다.")[0] == "midway"
     assert cp.reply_finish_state("다음 단계로 넘어가면 계속할까요?")[0] == "asking"
     assert cp.reply_finish_state("안녕하세요. 반갑습니다.") == ("", "")
+    # ISSUE-172: 조건 붙은 인사말·다음 일 묻기는 '끝남'
+    t145 = ("승인 창이 뜨면 허용해 주세요. MR !95가 합쳐졌습니다. 할 일 목록 T145는 「완료」로 바꾸고, 일지에 「합침」 줄을 적었습니다.\n"
+            "남은 일 ⏳ 운영 주소에서 화면 한 번 확인\n운영 주소에서 이상한 곳이 있으면 알려 주세요.")
+    assert cp.reply_finish_state(t145)[0] == "finished" and cp.extract_ask_sentence(t145) == ""
+    assert cp.reply_finish_state("T50~T62 까지 다 해 놓았습니다. 이제 뭘 할까요?") == ("finished", "끝남 — 다음 일 물음")
+    assert cp.reply_finish_state("T20으로 새로 할 일은 남아 있지 않습니다.")[0] == "finished"
+    assert cp.reply_finish_state("시험이 실패했습니다. 고칠까요, 그냥 둘까요?")[0] == "asking"
+    assert cp.reply_finish_state("두 안 중 어느 쪽으로 할지 알려 주세요.")[0] == "asking"
 
 
 def test_recommend_action_card_tree_and_done_title(qapp, tmp_path, monkeypatch):

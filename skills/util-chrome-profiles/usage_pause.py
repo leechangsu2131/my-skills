@@ -110,10 +110,27 @@ def is_warn_entry(entry: dict | None) -> bool:
     return classify_usage(entry.get("text", ""))[0] == "warn"
 
 
+# 풀림 시각 없이 '계속' 단추만 있는 소진 안내(12-22 신고 '창수 계정 소진되었는데 모름', ISSUE-180):
+# '무료 사용량이 소진되어 일시 중지되었습니다. 계속하면 Claude가 멈춘 지점부터 이어서 진행합니다. [계속]'
+NO_TIME_SPENT = re.compile(r"사용량이?\s*(?:모두\s*)?소진되어\s*일시\s*중지|계속하면\s*Claude\s*가?\s*멈춘\s*지점부터"
+                           r"|usage\s+(?:has\s+been\s+)?(?:exhausted|used\s+up).{0,40}paused", re.I)
+
+
+def is_no_time_spent(text: str) -> bool:
+    """풀림 시각 없는 소진 안내인가 — 시각을 모르니 '지금 풀림'으로 적어 소진 목록·이어서에 넣는다(ISSUE-180)."""
+    if not text or len(text) > 200 or any(q in text for q in ('`', '"', "'", "“", "‘")):   # 대화 속 인용(작업자 글)은 빼고 짧은 안내만
+        return False
+    return bool(NO_TIME_SPENT.search(text)) and find_resume(text) is None
+
+
 def record(path: Path, name: str, text: str, now: datetime | None = None) -> datetime | None:
-    """문구에서 시각을 찾으면 적고 그 시각을 돌려준다. 못 찾으면 아무것도 안 적음."""
+    """문구에서 시각을 찾으면 적고 그 시각을 돌려준다. 못 찾으면 아무것도 안 적음.
+    시각 없는 소진 안내(NO_TIME_SPENT)는 지금 시각으로 적고 'no_time' 표시(ISSUE-180)."""
     now = now or datetime.now()
     resume = find_resume(text, now)
+    no_time = resume is None and is_no_time_spent(text)
+    if no_time:
+        resume = now.replace(second=0, microsecond=0)
     if resume is None:
         return None
     data = load(path)
@@ -122,6 +139,8 @@ def record(path: Path, name: str, text: str, now: datetime | None = None) -> dat
              "text": " ".join(text.split())[:120], "kind": kind}
     if pct is not None:
         entry["pct"] = pct
+    if no_time:
+        entry["no_time"] = True
     data[name] = entry
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")

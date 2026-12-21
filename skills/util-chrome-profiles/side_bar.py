@@ -9,10 +9,10 @@ import re
 import time
 from typing import Callable
 
-from PySide6.QtCore import Qt, QTimer, QSettings
+from PySide6.QtCore import Qt, QTimer, QSettings, QPoint
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QSizePolicy,
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QSizePolicy,
     QScrollArea, QMenu,
 )
 
@@ -352,11 +352,19 @@ def add_group_window_actions(menu: QMenu, manager, name: str) -> bool:
 
 
 class CardRow(QFrame):
-    def __init__(self, info: dict, profile_icon, callback, collapsed: bool = False):
+    def __init__(self, info: dict, profile_icon, callback, collapsed: bool = False,
+                 key: str = "", group_name: str = "", side_bar=None):
         super().__init__()
+        self.card_key = key or ""
+        self.group_name = group_name or ""
+        self._side_bar = side_bar
+        self._press_pos: QPoint | None = None
+        self._drag_started = False
         self.setToolTip(info["tooltip"])
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setStyleSheet(f"QFrame {{ border-left:4px solid {info['color']}; }} QLabel {{ border:0; }}")
+        self._base_style = f"QFrame {{ border-left:4px solid {info['color']}; }} QLabel {{ border:0; }}"
+        self._drag_style = f"QFrame {{ border-left:4px solid {info['color']}; background:#2f3a4a; }} QLabel {{ border:0; }}"
+        self.setStyleSheet(self._base_style)
         row = QHBoxLayout(self); row.setContentsMargins(4, 2, 2, 2); row.setSpacing(3)
         if profile_icon and not profile_icon.isNull():
             avatar = QLabel(); avatar.setPixmap(profile_icon.pixmap(22, 22)); avatar.setFixedSize(24, 24); row.addWidget(avatar)
@@ -375,8 +383,41 @@ class CardRow(QFrame):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self._callback()
+            self._press_pos = event.position().toPoint()
+            self._drag_started = False
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (self._press_pos is not None
+                and (event.buttons() & Qt.MouseButton.LeftButton)
+                and self._side_bar is not None
+                and self.card_key
+                and self._side_bar.can_drag_cards()):
+            pos = event.position().toPoint()
+            if not self._drag_started:
+                dist = (pos - self._press_pos).manhattanLength()
+                if dist >= QApplication.startDragDistance():
+                    self._drag_started = True
+                    self._side_bar._begin_card_drag(self)
+            if self._drag_started:
+                self._side_bar._update_card_drag(self.mapToGlobal(pos))
+                event.accept()
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            was_press = self._press_pos is not None
+            was_drag = self._drag_started
+            self._press_pos = None
+            self._drag_started = False
+            if was_drag and self._side_bar is not None:
+                self._side_bar._finish_card_drag(self, self.mapToGlobal(event.position().toPoint()))
+                event.accept()
+                return
+            if was_press:
+                self._callback()
+        super().mouseReleaseEvent(event)
 
 
 class ElidedLabel(QLabel):
@@ -486,6 +527,15 @@ class SideBar(QWidget):
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.scroll_body = QWidget()
         self.rows = QVBoxLayout(self.scroll_body); self.rows.setContentsMargins(0, 0, 0, 0); self.rows.setSpacing(3)
+        self._dragging = False
+        self._drag_row: CardRow | None = None
+        self._refresh_pending = False
+        self._pending_reset_scroll = False
+        self._drop_line = QFrame(self.scroll_body)
+        self._drop_line.setFixedHeight(2)
+        self._drop_line.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._drop_line.setStyleSheet("background:#5e9de6; border:0;")
+        self._drop_line.hide()
         self.scroll.setWidget(self.scroll_body)
         self.layout.addWidget(self.scroll, 1)
         self.todo_title = QLabel("할 일"); self.layout.addWidget(self.todo_title)
@@ -644,12 +694,110 @@ class SideBar(QWidget):
             page = vbar.pageStep() or max(100, self.scroll.viewport().height())
             vbar.setValue(max(vbar.minimum(), min(vbar.maximum(), vbar.value() + step * page)))
 
+    def can_drag_cards(self) -> bool:
+        return hasattr(self.manager, "move_profile_order")
+
+    def _card_row_widgets(self) -> list[CardRow]:
+        out: list[CardRow] = []
+        for i in range(self.rows.count()):
+            w = self.rows.itemAt(i).widget()
+            if isinstance(w, CardRow) and w.card_key:
+                out.append(w)
+        return out
+
+    def _find_card_drop_target(self, global_pos: QPoint) -> tuple[CardRow, str] | None:
+        cards = self._card_row_widgets()
+        if not cards:
+            return None
+        pos = self.scroll_body.mapFromGlobal(global_pos)
+        if pos.x() < -40 or pos.x() > self.scroll_body.width() + 40:
+            return None
+        chosen: tuple[CardRow, str] | None = None
+        for row in cards:
+            geo = row.geometry()
+            if geo.top() <= pos.y() <= geo.bottom():
+                chosen = (row, "before" if pos.y() < geo.center().y() else "after")
+                break
+        if chosen is None:
+            vp = self.scroll.viewport()
+            vp_pos = vp.mapFromGlobal(global_pos)
+            in_vp = vp.rect().contains(vp_pos)
+            top_y = cards[0].geometry().top()
+            bot_y = cards[-1].geometry().bottom()
+            if in_vp or (top_y - 20 <= pos.y() <= bot_y + 20):
+                best = None
+                for row in cards:
+                    geo = row.geometry()
+                    for edge_y, where in ((geo.top(), "before"), (geo.bottom(), "after")):
+                        cand = (abs(pos.y() - edge_y), row, where)
+                        if best is None or cand[0] < best[0]:
+                            best = cand
+                if best is not None:
+                    chosen = (best[1], best[2])
+        if chosen is None:
+            return None
+        if self._drag_row is not None and chosen[0] is self._drag_row:
+            return None
+        return chosen
+
+    def _begin_card_drag(self, row: CardRow):
+        self._dragging = True
+        self._drag_row = row
+        self._refresh_pending = False
+        self._pending_reset_scroll = False
+        row.setStyleSheet(row._drag_style)
+
+    def _update_card_drag(self, global_pos: QPoint):
+        target = self._find_card_drop_target(global_pos)
+        if target is None:
+            self._drop_line.hide()
+            return
+        target_row, where = target
+        geo = target_row.geometry()
+        y = geo.top() - 1 if where == "before" else geo.bottom()
+        y = max(0, min(y, max(0, self.scroll_body.height() - 2)))
+        self._drop_line.setGeometry(0, y, max(1, self.scroll_body.width()), 2)
+        self._drop_line.raise_()
+        self._drop_line.show()
+
+    def _clear_drag_state(self):
+        row = getattr(self, "_drag_row", None)
+        if row is not None:
+            try:
+                row.setStyleSheet(row._base_style)
+            except RuntimeError:
+                pass
+        self._drag_row = None
+        self._dragging = False
+        if hasattr(self, "_drop_line"):
+            self._drop_line.hide()
+
+    def _finish_card_drag(self, row: CardRow, global_pos: QPoint):
+        target = self._find_card_drop_target(global_pos) if self._dragging else None
+        was_pending = self._refresh_pending
+        pending_reset = self._pending_reset_scroll
+        self._refresh_pending = False
+        self._pending_reset_scroll = False
+        self._clear_drag_state()
+        gen_before = getattr(self, "_scroll_gen", 0)
+        moved = False
+        if target is not None and row.card_key:
+            target_row, where = target
+            if target_row.card_key and target_row.card_key != row.card_key:
+                if hasattr(self.manager, "move_profile_order"):
+                    moved = bool(self.manager.move_profile_order(row.card_key, target_row.card_key, where))
+        refreshed_inside = getattr(self, "_scroll_gen", 0) != gen_before
+        if not refreshed_inside and (moved or was_pending):
+            self.refresh(reset_scroll=pending_reset)
+
     def hideEvent(self, event):
+        self._clear_drag_state()
         self.timer.stop()
         self.appbar.remove()
         super().hideEvent(event)
 
     def closeEvent(self, event):
+        self._clear_drag_state()
         self.timer.stop(); self.hotkey_sheet.timer.stop(); self.hotkey_sheet.close()
         self.appbar.remove(); super().closeEvent(event)
 
@@ -671,6 +819,11 @@ class SideBar(QWidget):
         vbar.setValue(min(value, vbar.maximum()))
 
     def refresh(self, reset_scroll: bool = False):
+        if getattr(self, "_dragging", False):
+            self._refresh_pending = True
+            if reset_scroll:
+                self._pending_reset_scroll = True
+            return
         if self.target_screen() is not getattr(self, "_placed_screen", None):   # 매니저를 다른 모니터로 옮김
             self.place()
         self._sync_top_buttons()
@@ -721,11 +874,17 @@ class SideBar(QWidget):
                             closed_title_cnt += 1
                         ic = info["icon"]
                         icon_counts[ic] = icon_counts.get(ic, 0) + 1
-                        key = card.get("key")
+                        key = card.get("key") or ""
                         icon = self.manager.side_bar_icon(key) if hasattr(self.manager, "side_bar_icon") else None
-                        row = CardRow(info, icon, lambda c=card: self.manager.side_bar_activate(c), self.collapsed)
+                        row = CardRow(info, icon, lambda c=card: self.manager.side_bar_activate(c),
+                                      self.collapsed, key=key, group_name=g_name, side_bar=self)
                         self.rows.addWidget(row)
             self.rows.addStretch(1)
+            if self.scroll_body.isVisible():
+                for i in range(self.rows.count()):
+                    w = self.rows.itemAt(i).widget()
+                    if w is not None:
+                        w.show()
             self.rows.activate()
             self.scroll_body.adjustSize()
             self._restore_scroll(saved_scroll, scroll_gen)

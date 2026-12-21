@@ -687,5 +687,193 @@ def test_card_line_finished_icon_tooltip_and_priority():
     assert card_line({"kind": "stopped", "pause": "11:00 풀림", "finished": True, "finish_note": "끝"})["icon"] == "⏸"
 
 
+def _mouse_event(kind, widget, local_pos, buttons=None):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    lp = QPointF(local_pos)
+    gp = QPointF(widget.mapToGlobal(local_pos))
+    btn = Qt.MouseButton.LeftButton
+    btns = btn if buttons is None else buttons
+    return QMouseEvent(kind, lp, gp, btn, btns, Qt.KeyboardModifier.NoModifier)
 
 
+def test_sidebar_card_drag_reorders_and_short_click_activates(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+    from PySide6.QtCore import QEvent, QPoint, Qt
+    from PySide6.QtWidgets import QApplication
+    from side_bar import CardRow
+
+    class FakeManager:
+        def __init__(self):
+            self.activated = []
+            self.moves = []
+            self._state = {
+                "groups": [
+                    {
+                        "name": "G1",
+                        "cards": [
+                            {"key": "Profile 1", "name": "161", "kind": "idle"},
+                            {"key": "Profile 2", "name": "162", "kind": "run"},
+                            {"key": "Profile 3", "name": "163", "kind": "done"},
+                        ],
+                    },
+                    {
+                        "name": "G2",
+                        "cards": [
+                            {"key": "Profile 4", "name": "164", "kind": "idle"},
+                        ],
+                    },
+                ],
+                "todo": [],
+            }
+
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self): return self._state
+        def side_bar_activate(self, item): self.activated.append(item["key"])
+        def open_dashboard(self): pass
+
+        def move_profile_order(self, key: str, target_key: str, where: str) -> bool:
+            self.moves.append((key, target_key, where))
+            moved = None
+            for g in self._state["groups"]:
+                for idx, c in enumerate(g["cards"]):
+                    if c["key"] == key:
+                        moved = g["cards"].pop(idx)
+                        break
+            if moved is None:
+                return False
+            for g in self._state["groups"]:
+                for idx, c in enumerate(g["cards"]):
+                    if c["key"] == target_key:
+                        g["cards"].insert(idx if where == "before" else idx + 1, moved)
+                        return True
+            return False
+
+    def card_rows(bar):
+        return [w for w in _row_widgets(bar) if isinstance(w, CardRow)]
+
+    mgr = FakeManager()
+    bar = SideBar(mgr)
+    try:
+        bar.show()
+        qapp.processEvents()
+        rows = card_rows(bar)
+        assert [r.card_key for r in rows] == ["Profile 1", "Profile 2", "Profile 3", "Profile 4"]
+
+        # 1) 짧은 클릭(조금 움직여도 startDragDistance 미만): 예전처럼 창 앞으로, 순서 안 바뀜
+        r1 = rows[0]
+        p_start = QPoint(8, r1.height() // 2)
+        tiny_dx = max(1, QApplication.startDragDistance() - 2)
+        r1.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, r1, p_start))
+        r1.mouseMoveEvent(_mouse_event(QEvent.Type.MouseMove, r1, p_start + QPoint(0, tiny_dx)))
+        r1.mouseReleaseEvent(_mouse_event(QEvent.Type.MouseButtonRelease, r1, p_start + QPoint(0, tiny_dx), Qt.MouseButton.NoButton))
+        qapp.processEvents()
+        assert mgr.activated == ["Profile 1"]
+        assert mgr.moves == []
+        assert [r.card_key for r in card_rows(bar)] == ["Profile 1", "Profile 2", "Profile 3", "Profile 4"]
+
+        # 2) 같은 그룹 안 아래로 끌기: Profile 1 → Profile 2 뒤
+        rows = card_rows(bar)
+        r1, r2 = rows[0], rows[1]
+        p_press = QPoint(8, r1.height() // 2)
+        r2_bottom_global = r2.mapToGlobal(QPoint(8, r2.height() - 2))
+        p_drop_local = r1.mapFromGlobal(r2_bottom_global)
+        r1.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, r1, p_press))
+        r1.mouseMoveEvent(_mouse_event(QEvent.Type.MouseMove, r1, p_drop_local))
+        qapp.processEvents()
+        assert bar._dragging is True
+        assert bar._drop_line.isVisible() is True
+        r1.mouseReleaseEvent(_mouse_event(QEvent.Type.MouseButtonRelease, r1, p_drop_local, Qt.MouseButton.NoButton))
+        qapp.processEvents()
+        assert bar._dragging is False
+        assert bar._drop_line.isVisible() is False
+        assert mgr.activated == ["Profile 1"]
+        assert mgr.moves == [("Profile 1", "Profile 2", "after")]
+        assert [r.card_key for r in card_rows(bar)] == ["Profile 2", "Profile 1", "Profile 3", "Profile 4"]
+
+        # 3) 다른 그룹 줄 위로 끌기: Profile 3(G1) → Profile 4(G2) 앞
+        rows = card_rows(bar)
+        r3, r4 = rows[2], rows[3]
+        p_press3 = QPoint(8, r3.height() // 2)
+        r4_top_global = r4.mapToGlobal(QPoint(8, 2))
+        p_drop3 = r3.mapFromGlobal(r4_top_global)
+        r3.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, r3, p_press3))
+        r3.mouseMoveEvent(_mouse_event(QEvent.Type.MouseMove, r3, p_drop3))
+        r3.mouseReleaseEvent(_mouse_event(QEvent.Type.MouseButtonRelease, r3, p_drop3, Qt.MouseButton.NoButton))
+        qapp.processEvents()
+        assert mgr.moves[-1] == ("Profile 3", "Profile 4", "before")
+        assert [r.card_key for r in card_rows(bar) if r.group_name == "G2"] == ["Profile 3", "Profile 4"]
+    finally:
+        bar.close()
+        qapp.processEvents()
+
+
+def test_sidebar_card_drag_defers_refresh_until_drop(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+    from PySide6.QtCore import QEvent, QPoint, Qt
+    from PySide6.QtWidgets import QApplication
+    from side_bar import CardRow
+
+    class FakeManager:
+        def __init__(self):
+            self.reads = 0
+            self.moves = []
+            self.activated = []
+            self._state = {
+                "groups": [{"name": "G1", "cards": [
+                    {"key": f"Profile {i}", "name": f"{160 + i}", "kind": "idle"}
+                    for i in range(1, 50)
+                ]}],
+                "todo": [],
+            }
+
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self):
+            self.reads += 1
+            return self._state
+        def side_bar_activate(self, item): self.activated.append(item["key"])
+        def open_dashboard(self): pass
+        def move_profile_order(self, key: str, target_key: str, where: str) -> bool:
+            self.moves.append((key, target_key, where))
+            return False
+
+    mgr = FakeManager()
+    bar = SideBar(mgr)
+    try:
+        bar.show()
+        bar.setFixedHeight(260)
+        qapp.processEvents()
+        qapp.processEvents()
+        vbar = bar.scroll.verticalScrollBar()
+        vbar.setValue(min(80, vbar.maximum()))
+        qapp.processEvents()
+        saved_scroll = vbar.value()
+        assert saved_scroll > 0
+        reads_before = mgr.reads
+
+        r0 = [w for w in _row_widgets(bar) if isinstance(w, CardRow)][0]
+        p_press = QPoint(8, r0.height() // 2)
+        p_drag = p_press + QPoint(0, QApplication.startDragDistance() + 10)
+        r0.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, r0, p_press))
+        r0.mouseMoveEvent(_mouse_event(QEvent.Type.MouseMove, r0, p_drag))
+        assert bar._dragging is True
+
+        # 끄는 동안 들어온 refresh() 는 미뤄지고, 위젯도 교체되지 않음
+        bar.refresh()
+        bar.refresh()
+        assert mgr.reads == reads_before
+        assert bar._refresh_pending is True
+
+        # 자기 자신 위로 돌아와 놓으면 순서 변경 없이 미뤄 둔 refresh 를 한 번만 실행하고 스크롤 유지
+        r0.mouseMoveEvent(_mouse_event(QEvent.Type.MouseMove, r0, p_press))
+        r0.mouseReleaseEvent(_mouse_event(QEvent.Type.MouseButtonRelease, r0, p_press, Qt.MouseButton.NoButton))
+        qapp.processEvents()
+        assert bar._dragging is False
+        assert bar._refresh_pending is False
+        assert mgr.reads == reads_before + 1
+        assert mgr.moves == []
+        assert mgr.activated == []
+        assert vbar.value() == saved_scroll
+    finally:
+        bar.close()
+        qapp.processEvents()

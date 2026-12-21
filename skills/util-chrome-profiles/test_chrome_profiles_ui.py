@@ -5372,3 +5372,70 @@ def test_taskbar_icon_not_rewritten_when_same(tmp_path):
     taskbar_id.make_icon(icon, "투", "#ea4335")   # 그룹 순서가 바뀌면 그림이 달라져 바꿔 씀
     assert icon.read_bytes() != data
     assert not (tmp_path / "group_icons" / "2.ico.tmp").exists()
+
+
+def test_move_profile_order_updates_tree_order_config_and_logs(qapp, tmp_path, monkeypatch):
+    config_file = tmp_path / "config.json"
+    config_file.write_text(json.dumps({
+        "id_version": 2,
+        "groups": [
+            {"name": "G1", "profiles": ["acct:a@example.com", "acct:b@example.com", "acct:c@example.com"]},
+            {"name": "G2", "profiles": ["edge:Profile 9"]},
+        ],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    logs = []
+    signals = []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines=(): logs.append((title, list(lines))))
+    monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **kw: signals.append((issue, text)))
+
+    mgr = _make_manager(tmp_path, monkeypatch, with_unlinked=True)
+    try:
+        logs.clear()
+        signals.clear()
+        assert list(mgr.profile_order()) == ["Profile 1", "Profile 2", "Profile 3", "edge:Profile 9"]
+
+        # 같은 그룹 안에서 아래로 이동: Profile 1 → Profile 2 뒤
+        assert mgr.move_profile_order("Profile 1", "Profile 2", "after") is True
+        assert list(mgr.profile_order()) == ["Profile 2", "Profile 1", "Profile 3", "edge:Profile 9"]
+        assert mgr.profile_order()["Profile 2"] == 0
+        assert mgr.profile_order()["Profile 1"] == 1
+        saved = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
+        assert saved["groups"][0]["profiles"] == ["acct:b@example.com", "acct:a@example.com", "acct:c@example.com"]
+        assert logs[-1][0] == "띠 끌어 놓기 — 계정1 → 계정2 뒤 (ISSUE-173)"
+        assert [s for s in signals if s[0] == 173] == [(173, "띠 끌어 놓기: 계정1 자리 바뀜")]
+
+        # 실제로 자리가 안 바뀌는 같은 그룹 이동 → False, 신호 없음
+        signals.clear()
+        assert mgr.move_profile_order("Profile 1", "Profile 3", "before") is False
+        assert [s for s in signals if s[0] == 173] == []
+
+        # 다른 그룹으로 옮기되 전체 트리 순서가 그대로면 저장은 하고 확인 신호는 안 냄
+        assert mgr.move_profile_order("Profile 3", "edge:Profile 9", "before") is True
+        assert list(mgr.profile_order()) == ["Profile 2", "Profile 1", "Profile 3", "edge:Profile 9"]
+        assert mgr.group_of("Profile 3") == "G2"
+        assert logs[-1][1] == ["그룹 이동: G1 → G2"]
+        assert [s for s in signals if s[0] == 173] == []
+
+        # 다른 그룹으로 옮기면서 전체 트리 순서가 바뀌면 확인 신호 발생
+        assert mgr.move_profile_order("edge:Profile 9", "Profile 2", "before") is True
+        assert list(mgr.profile_order()) == ["edge:Profile 9", "Profile 2", "Profile 1", "Profile 3"]
+        assert mgr.group_of("edge:Profile 9") == "G1"
+        assert logs[-1][0] == "띠 끌어 놓기 — Edge · 로그인 안 함 → 계정2 앞 (ISSUE-173)"
+        assert [s for s in signals if s[0] == 173] == [(173, "띠 끌어 놓기: Edge · 로그인 안 함 자리 바뀜")]
+
+        # 잘못된 인자 거부
+        assert mgr.move_profile_order("Profile 1", "Profile 1", "before") is False
+        assert mgr.move_profile_order("Profile 1", "Profile 2", "middle") is False
+        assert mgr.move_profile_order("NoSuch", "Profile 2", "before") is False
+
+        # 기타 브라우저 창 그룹 줄은 이동 거부
+        mgr.windows = {
+            901: {"key": "@Other.App", "folder": None, "aumid": "Other.App", "browser": "chrome",
+                  "item": QListWidgetItem(), "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0},
+        }
+        mgr.refresh_other_group()
+        assert mgr.move_profile_order("@Other.App", "Profile 2", "before") is False
+        assert mgr.move_profile_order("Profile 2", "@Other.App", "before") is False
+    finally:
+        mgr.close()

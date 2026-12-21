@@ -503,6 +503,16 @@ def login_account(account: str, *, timeout: float = 120) -> dict[str, str]:
                         time.sleep(1.5)
                         continue
                 elif not has_email and not has_pw:
+                    # 계정 선택 화면에 '로그아웃됨'으로 남은 같은 계정이 있으면 그 줄(div role=link)을 누른다
+                    if not email_sent and tab.js(
+                        "((em) => { const el = [...document.querySelectorAll('[data-identifier]')]"
+                        ".find(e => (e.getAttribute('data-identifier') || '').toLowerCase() === em);"
+                        "if (!el) return false; el.click(); return true; })(" + json.dumps(email.casefold()) + ")",
+                        user_gesture=True,
+                    ):
+                        email_sent = True
+                        time.sleep(1.5)
+                        continue
                     for btn_label in ("다른 계정 사용", "Use another account", "이해했습니다", "I understand", "계속", "Continue", "확인", "Confirm", "나중에", "Not now"):
                         if _click_text_button(tab, btn_label):
                             time.sleep(1.0)

@@ -693,8 +693,10 @@ def _agy_signed_in_email(name="default"):
 
 
 # 안티그래비티 하루 몫(교사 결정 12-12): 계정 하나의 주간 양이 적어서 계정마다 나눠 쓰지 않고, 계정을 통째로 쓰되
-# 하루에 '새로 여는 계정 수'를 묶는다. 쓸 수 있는 계정 N개 → 평일 N/9개·주말 2N/9개(내림, 최소 1)
-# (10개면 평일 1·주말 2 = 주 9개, 1개는 학교 PC 가벼운 일 몫). .env UTIL_AI_DELEGATE__AGY_ACCOUNTS_PER_DAY / ..._WEEKEND 로 고정 가능.
+# 하루에 '새로 여는 계정 수'를 묶는다. 쓸 수 있는 계정 N개 → 평일 2N/9개·주말 4N/9개(내림, 최소 1)
+# (교사 12-22 "많이 생겨서 제한 늘려야겠다" — 12-12 의 N/9·2N/9 를 두 배로. 45개면 평일 10·주말 20).
+# 이번 주에 이미 쓰기 시작한 계정(남은 양이 다시 차기 전에 버려질 몫)은 '새로 여는' 것이 아니라 몫에 안 셈.
+# .env UTIL_AI_DELEGATE__AGY_ACCOUNTS_PER_DAY / ..._WEEKEND 로 고정 가능.
 AGY_SPENT = 99          # 남은 1% 이하는 다 쓴 것으로 본다(크롬 프로필 매니저 '다 씀' 표시와 같은 기준)
 
 
@@ -707,7 +709,7 @@ def _agy_accounts_per_day(usable, now_local=None):
             return max(0, int(raw))
     except ValueError:
         pass
-    return max(1, (usable * (2 if weekend else 1)) // 9)
+    return max(1, (usable * (4 if weekend else 2)) // 9)
 
 
 def _agy_day_used(entry, used_percent, today=None):
@@ -717,6 +719,13 @@ def _agy_day_used(entry, used_percent, today=None):
     if day.get("date") != today or used_percent < (day.get("start") or 0):
         entry["day"] = {"date": today, "start": used_percent}
     return used_percent - entry["day"]["start"]
+
+
+def _agy_open_this_week(entry, now=None):
+    """이번 주(다시 차기 전)에 이미 쓰기 시작한 계정인가 — 남은 몫은 안 쓰면 버려지니 하루 몫에 안 센다(교사 12-22)."""
+    now = now or datetime.now(timezone.utc)
+    resets = _parse_time(entry.get("resets_at"))
+    return bool((entry.get("used_percent") or 0) >= 1 and resets and resets > now)
 
 
 def _agy_started_today(entry, today=None):
@@ -875,7 +884,7 @@ def _run(args):
                 continue
             if entries[name].get("status") == "login" and not args.account:
                 continue  # 로그인 안 된 계정은 자동 선택에서 뺀다(안 쓴 계정이라 맨 앞에 와서 매번 헛돎) — add 로 다시 로그인
-            opened = 0 if engine == "agy" and _agy_started_today(entries[name]) else 1   # 오늘 연 계정부터 마저 쓴다
+            opened = 0 if engine == "agy" and (_agy_started_today(entries[name]) or _agy_open_this_week(entries[name], now)) else 1   # 오늘·이번 주에 연 계정부터 마저 쓴다
             pinned = 0 if only_pc and only_pc == this_pc else 1   # 이 PC 전용 계정은 같은 엔진 안에서 맨 앞(ISSUE-110)
             choices.append((engine, name, entries[name].get("last_used") or "", 0 if name == "default" else 1, opened, pinned))
     choices.sort(key=lambda row: (engines.index(row[0]), row[5], row[4], row[2], row[3]))
@@ -896,7 +905,7 @@ def _run(args):
             continue
         entry = state[engine][name]
         if engine == "agy":
-            if not _agy_started_today(entry):   # 새 계정을 여는 것은 오늘 몫 안에서만
+            if not (_agy_started_today(entry) or _agy_open_this_week(entry)):   # 새 계정을 여는 것은 오늘 몫 안에서만
                 opened_today = sum(_agy_started_today(state["agy"][n]) for n in usable)
                 if opened_today >= per_day:
                     # 하루 몫은 막는 벽이 아니라 경고(교사 결정 2026-12-15 "경고 정도만 하고 내가 괜찮다 하면 더 써도 된다")

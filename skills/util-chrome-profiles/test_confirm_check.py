@@ -193,6 +193,23 @@ def test_issue_167_accepts_successful_continue_button_lines_only(tmp_path: Path)
     assert result.bad_count == 0
 
 
+def test_issue_179_and_156_timeout_signals(tmp_path: Path):
+    log = tmp_path / "automation.log"
+    log.write_text(
+        "[2026-12-22 08:00:00] 소진 이어서 — 164: 열림 2초 · 읽힘 4초 · 누름/입력 5초 → 단추 누름 (ISSUE-179)\n\n"
+        "[2026-12-22 08:00:01] 확인 신호 — 소진 이어서 한 창 5초 (ISSUE-179)\n\n"
+        "[2026-12-22 08:00:02] 소진 이어서 — 165: 열림 2초 · 읽힘 4초 · 누름/입력 4초 → 이어 갈 것 없음 (ISSUE-179)\n\n"
+        "[2026-12-22 08:00:03] 소진으로 연 창 이어서 못 함 (ISSUE-156)\n  166 — 기한 지남(창이 안 뜨거나 대화를 못 읽음)\n\n"
+        "[2026-12-22 08:00:04] 소진 이어서 — 166: 열림 2초 · 읽힘 - · 누름/입력 - → 기한 지남 (ISSUE-179)\n\n"
+        "[2026-12-22 08:00:05] 소진 이어서 끝 — 성공 1 · 이어 갈 것 없음 1 · 못 함 1 · 전체 182초 (ISSUE-179)\n",
+        encoding="utf-8",
+    )
+    res_179, res_156 = cc.run_checks(tmp_path, issues=[179, 156])
+    assert res_179.ok_count == 2
+    assert res_179.bad_count == 3
+    assert res_156.bad_count == 2
+
+
 def test_confirm_signal_dedup_cooldown_and_email_masking(monkeypatch):
     import chrome_profiles as cp
 

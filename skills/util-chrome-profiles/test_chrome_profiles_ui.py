@@ -4882,6 +4882,11 @@ def test_reply_finish_state_examples():
     assert cp.reply_finish_state("T20으로 새로 할 일은 남아 있지 않습니다.")[0] == "finished"
     assert cp.reply_finish_state("시험이 실패했습니다. 고칠까요, 그냥 둘까요?")[0] == "asking"
     assert cp.reply_finish_state("두 안 중 어느 쪽으로 할지 알려 주세요.")[0] == "asking"
+    # 끝난 번호는 다른 번호가 함께 있으면 카드 제목에서 뺌(ISSUE-172 T20·T88)
+    reply = "T20 은 할 일이 없습니다. T88 은 지금 노트 두 개를 옮기는 중입니다."
+    assert cp.work_display_title("옵시디언 메모 할일", reply, {("T", "20")})[0] == "T88"
+    assert "T20" in cp.work_display_title("옵시디언 메모 할일", reply)[0]
+    assert cp.work_display_title("옵시디언", "T20 은 끝났습니다.", {("T", "20")})[0] == "T20"   # 다 끝난 번호뿐이면 그대로
 
 
 def test_recommend_action_card_tree_and_done_title(qapp, tmp_path, monkeypatch):

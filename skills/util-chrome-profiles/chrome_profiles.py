@@ -1715,7 +1715,7 @@ MODE_PRESETS = {
 }
 
 
-SETTING_KEYS = tuple(MODE_PRESETS["full"]) + ("automation_mode", "idle_sec", "timer_min", "filter", "work_alert_hours", "auto_title_mode", "continue_by_typing", "one_by_one_concurrency")
+SETTING_KEYS = tuple(MODE_PRESETS["full"]) + ("automation_mode", "idle_sec", "timer_min", "filter", "work_alert_hours", "auto_title_mode", "continue_by_typing", "one_by_one_concurrency", "shell_pair_send")
 
 
 def setting_changes(before: dict, after: dict) -> list[str]:
@@ -2835,7 +2835,7 @@ from PySide6.QtCore import (QEvent, QEventLoop, QObject, QPoint, QRect, QRunnabl
                             QTimer, QSettings, Signal)  # noqa: E402
 from PySide6.QtGui import QBrush, QColor, QCursor, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFrame,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFrame,
     QGridLayout, QHeaderView, QLayout, QLineEdit, QTableWidget, QTableWidgetItem,
     QHBoxLayout, QInputDialog, QLabel, QListView, QListWidget, QListWidgetItem, QMainWindow, QMenu,
     QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton, QRadioButton, QScrollArea, QSizePolicy,
@@ -5328,6 +5328,7 @@ DEFAULT_HOTKEYS = {
     "sidebar_prev": "Ctrl+Alt+PageUp",
     "code_run": "Ctrl+Alt+R",
     "app_switch": "Hanja+RShift+`",
+    "shell_1": "Ctrl+Alt+1", "shell_2": "Ctrl+Alt+2", "shell_3": "Ctrl+Alt+3",
     "report": "Ctrl+Alt+Q",
     "slot_0": "Alt+Shift+0",
     **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
@@ -5342,6 +5343,7 @@ HOTKEY_IDS = {
     "sidebar_prev": 0xB007,
     "app_switch": 0xB008,
     "report": 0xB009,
+    "shell_1": 0xB00A, "shell_2": 0xB00B, "shell_3": 0xB00C,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -6793,6 +6795,16 @@ class Manager(QMainWindow):
         settings.addWidget(self.timer_spin)
         settings.addWidget(QLabel("작업 알림(시간)"))
         settings.addWidget(self.work_spin)
+        settings.addWidget(QLabel("명령 창 결과"))
+        self.shell_pair_send = QComboBox()
+        for value, label in (("send", "보내기"), ("paste", "넣기만"), ("off", "알림만")):
+            self.shell_pair_send.addItem(label, value)
+        self.shell_pair_send.setToolTip("짝지은 명령 창이 끝났을 때 결과를 그 프로필 Claude 대화에 보내기 / 넣기만 / 알림만 (ISSUE-176)")
+        shell_index = max(0, self.shell_pair_send.findData(self.cfg.get("shell_pair_send", "send")))
+        self.shell_pair_send.setCurrentIndex(shell_index)
+        self.shell_pair_send.currentIndexChanged.connect(self.save)
+        guard_wheel(self.shell_pair_send)
+        settings.addWidget(self.shell_pair_send)
         settings.addStretch()
 
         hk = self.cfg["hotkeys"]
@@ -7711,6 +7723,9 @@ class Manager(QMainWindow):
         self.cfg.setdefault("code_run_cli", code_run.DEFAULT_CLI)
         self.cfg.setdefault("continue_by_typing", False)
         self.cfg.setdefault("one_by_one_concurrency", 1)
+        self.cfg.setdefault("shell_pair_send", "send")
+        if not isinstance(self.cfg.get("shell_folders"), list):
+            self.cfg["shell_folders"] = []
 
     def reset_foreign(self):
         self.foreign = {"groups": {}, "start_url": {}, "work": {},
@@ -8241,6 +8256,9 @@ class Manager(QMainWindow):
             title_idx = self.auto_task_title_box.findData(title_mode)
             if title_idx >= 0 and self.auto_task_title_box.currentIndex() != title_idx:
                 self.auto_task_title_box.setCurrentIndex(title_idx)
+            shell_idx = self.shell_pair_send.findData(self.cfg.get("shell_pair_send", "send"))
+            if shell_idx >= 0 and self.shell_pair_send.currentIndex() != shell_idx:
+                self.shell_pair_send.setCurrentIndex(shell_idx)
             self._sync_mode_on_load()
             if isinstance(self.cfg.get("tree_columns"), dict):
                 self.restore_tree_columns()
@@ -8310,7 +8328,8 @@ class Manager(QMainWindow):
                         startup_open_claude=self.startup_claude_box.isChecked(),
                         auto_title_mode=self.auto_task_title_box.currentData(),
                         continue_by_typing=self.continue_by_typing_box.isChecked(),
-                        automation_mode=self.automation_mode())
+                        automation_mode=self.automation_mode(),
+                        shell_pair_send=self.shell_pair_send.currentData())
         self.keep_mode_unless_touched()
         changed = setting_changes(settings_before, self.cfg)
         if changed:
@@ -11167,9 +11186,10 @@ class Manager(QMainWindow):
             out.append({"cmd": cmd, "ok": bool(argv), "why": why})
         return out
 
-    def reply_from_dashboard(self, hwnd: int, text: str, url: str, files: list[str] | None = None) -> None:
+    def reply_from_dashboard(self, hwnd: int, text: str, url: str, files: list[str] | None = None, send: bool = True) -> bool:
         """현황판 카드에서 쓴 답을 그 대화에 보낸다(ISSUE-030 ①·ISSUE-013 ③). 쓸 때 보던 대화(url)와 지금 대화가
-        다르거나 답하는 중이면 보내지 않는다. 창이 잠깐 앞으로 왔다가 쓰던 창(현황판)으로 돌아간다."""
+        다르거나 답하는 중이면 보내지 않는다. 창이 잠깐 앞으로 왔다가 쓰던 창(현황판)으로 돌아간다.
+        send=False 면 입력칸에 넣기만 하고 보내기 단추는 누르지 않는다(ISSUE-176)."""
         label = self.label(hwnd)
 
         def go():
@@ -11181,7 +11201,7 @@ class Manager(QMainWindow):
             if win32gui.GetForegroundWindow() != hwnd and not activate(hwnd):
                 return False, "창을 앞으로 가져오지 못함"
             hit = find_input(hwnd)
-            if not hit or not type_and_send(hwnd, hit[0], text, files=files):
+            if not hit or not type_and_send(hwnd, hit[0], text, send=send, files=files):
                 return False, "입력칸에 못 넣음" + (" (파일 첨부 — automation.log '파일 첨부')" if files else "")
             return True, ""
         previous = win32gui.GetForegroundWindow()
@@ -11195,12 +11215,15 @@ class Manager(QMainWindow):
             if old_clip is not None:
                 set_clipboard(old_clip)
             keep_foreground(previous)
-        automation_log("현황판 답 보내기", [f"{'성공' if ok else '실패'} {label} — {len(text)}자" + (f" · 파일 {len(files)}개" if files else "")
+        automation_log("현황판 답 보내기", [f"{'성공' if ok else '실패'} {label} — {len(text)}자"
+                                         + ("" if send else " · 넣기만")
+                                         + (f" · 파일 {len(files)}개" if files else "")
                                          + (f" ({err})" if err else "")])
-        if ok:
+        if ok and send:
             self.set_work_chat(hwnd)
             self.mark_chat_active_for_title(url, hwnd)
-        self.dashboard_note(hwnd, f"✉ {label}: " + ("답을 보냈습니다" if ok else f"보내지 못했습니다 — {err}"))
+        self.dashboard_note(hwnd, f"✉ {label}: " + (("답을 보냈습니다" if send else "입력칸에 넣었습니다") if ok else f"보내지 못했습니다 — {err}"))
+        return bool(ok)
 
     def run_command_from_dashboard(self, hwnd: int, cmd: str) -> None:
         """명령 대기함 [실행]: 그 창 지금 답에 아직 있는 명령인지·허용 목록인지 다시 보고, 매니저 창에서 확인 → 실행 →
@@ -11253,6 +11276,55 @@ class Manager(QMainWindow):
         if send and show.clickedButton() is send:
             self.reply_from_dashboard(hwnd, msg, st["chat_url"])
 
+    SHELL_PAIR_WAIT_SEC = 300.0   # 대화 주소 없음·답하는 중일 때 최대 5분 기다린 뒤 포기(ISSUE-176)
+
+    def find_shell_pair_target(self, profile: str) -> int | None:
+        """명령 창 짝 프로필(이름·번호)에 맞는 열린 창을 고른다. 정확히 같음 → 포함 순, Claude 창 먼저."""
+        needle = str(profile or "").strip().lower()
+        if not needle:
+            return None
+        exact, partial = [], []
+        for h, st in self.windows.items():
+            key = str(st.get("key") or "")
+            info_name = str(self.profile_info.get(key, {}).get("name", "")) if hasattr(self, "profile_info") else ""
+            names = [info_name, str(self.profiles.get(key, "")), str(self.profile_display_name(key)), key]
+            norm = [n.strip().lower() for n in names if n and n.strip()]
+            if needle in norm:
+                exact.append(h)
+            elif any(needle in n for n in norm):
+                partial.append(h)
+        matches = exact or partial
+        return prioritize_claude_hwnds(matches)[0] if matches else None
+
+    def _deliver_shell_done(self, hwnd: int, profile: str, cmd: str, code: int, body: str, send: bool, deadline: float) -> None:
+        """명령 창 결과를 짝 창에 전달한다. 사용 중이면 when_idle, 대화 없음·답하는 중이면 1초마다 최대 5분."""
+        if hwnd not in self.windows:
+            automation_log("명령 창 끝 알림 포기", [f"[{profile}] {cmd[:40]} 코드 {code} → 창 닫힘 (ISSUE-176)"])
+            return
+        if time.monotonic() >= deadline:
+            automation_log("명령 창 끝 알림 포기", [f"[{profile}] {cmd[:40]} 코드 {code} → 5분 초과 (ISSUE-176)"])
+            return
+        if user_idle_seconds() < TYPING_IDLE:
+            self.when_idle(
+                hwnd,
+                lambda h=hwnd, p=profile, c=cmd, cd=code, b=body, s=send, d=deadline:
+                self._deliver_shell_done(h, p, c, cd, b, s, d),
+            )
+            return
+        url = extract_chat_url(page_url(hwnd) or "")
+        if not url or is_streaming(hwnd):
+            QTimer.singleShot(
+                1000,
+                lambda h=hwnd, p=profile, c=cmd, cd=code, b=body, s=send, d=deadline:
+                self._deliver_shell_done(h, p, c, cd, b, s, d),
+            )
+            return
+        ok = bool(self.reply_from_dashboard(hwnd, body, url, send=send))
+        outcome = ("보냄" if send else "넣기만") if ok else "실패"
+        automation_log("명령 창 끝 알림", [f"[{profile}] {cmd[:40]} 코드 {code} → {outcome} (ISSUE-176)"])
+        if ok and send:
+            confirm_signal(176, f"명령 창 결과 보냄: {profile}")
+
     def handle_dashboard_actions(self) -> None:
         """현황판 단추(서버 스레드가 대기열에 넣은 것)를 화면 스레드에서 처리."""
         while True:
@@ -11261,6 +11333,27 @@ class Manager(QMainWindow):
             except queue.Empty:
                 return
             action, key, hwnd = req["action"], req["key"], req["hwnd"]
+            if action == "shell_done":
+                profile = str(req.get("profile") or "")[:80]
+                cmd = " ".join(str(req.get("cmd") or "").split())[:2000]
+                try:
+                    code = int(req.get("code", 0))
+                except (TypeError, ValueError):
+                    code = 0
+                title = f"{'✔' if code == 0 else '✖'} [{profile}] 명령 끝: {cmd[:40]} (코드 {code})"
+                mode = self.cfg.get("shell_pair_send", "send")
+                if mode not in ("send", "paste", "off"):
+                    mode = "send"
+                target = self.find_shell_pair_target(profile)
+                body = f"명령: {cmd}\n종료 코드: {code}\n출력(끝 부분):\n{str(req.get('output') or '')[-4000:]}"
+                self.notify("명령 창", title)
+                if not target or mode == "off":
+                    outcome = "창 없음" if not target else "알림만"
+                    automation_log("명령 창 끝 알림", [f"[{profile}] {cmd[:40]} 코드 {code} → {outcome} (ISSUE-176)"])
+                else:
+                    deadline = time.monotonic() + self.SHELL_PAIR_WAIT_SEC
+                    self._deliver_shell_done(target, profile, cmd, code, body, mode == "send", deadline)
+                continue
             if action == "focus" and hwnd in self.windows:
                 activate(hwnd)
             elif action == "open" and key in self.profile_info and not self.is_memo(key):
@@ -14260,6 +14353,12 @@ class Manager(QMainWindow):
             else:
                 menu.addAction("열기", lambda k=key: self.open_profiles([k]))
                 menu.addAction("열고 최근 대화로", lambda k=key: self.open_and_enter_recent([k]))
+                shell_sub = menu.addMenu("짝 명령 창 열기")
+                shell_folders = list(self.cfg.get("shell_folders") or [])
+                for idx in range(3):
+                    folder = shell_folders[idx] if idx < len(shell_folders) else ""
+                    label = f"폴더 {idx + 1}: {Path(folder).name}" if folder else f"폴더 {idx + 1} (정하기…)"
+                    shell_sub.addAction(label, lambda i=idx, k=key: self.open_shell_folder(i, profile_key=k))
                 menu.addAction("작업자 이름…" + (f" ({self.worker_name(key)})" if self.worker_name(key) else ""),
                                lambda k=key: self.ask_worker_name(k))
                 close_act = menu.addAction(
@@ -15138,6 +15237,70 @@ class Manager(QMainWindow):
         self.show_manager()
         confirm_signal(144, "매니저 앞으로")
 
+    def set_shell_folders(self) -> None:
+        """명령 창 단축키(Ctrl+Alt+1/2/3)와 프로필 우클릭에서 열 폴더 3곳을 정한다(ISSUE-176)."""
+        current = list(self.cfg.get("shell_folders") or [])
+        while len(current) < 3:
+            current.append("")
+        dlg = QDialog(self)
+        dlg.setWindowTitle("명령 창 폴더 정하기 (Ctrl+Alt+1~3)")
+        layout = QVBoxLayout(dlg)
+        edits: list[QLineEdit] = []
+        for idx in range(3):
+            row = QHBoxLayout()
+            row.addWidget(QLabel(f"폴더 {idx + 1}"))
+            edit = QLineEdit(str(current[idx] or ""))
+            edit.setMinimumWidth(340)
+            edits.append(edit)
+            row.addWidget(edit)
+
+            def browse(_checked=False, e=edit, n=idx + 1):
+                chosen = QFileDialog.getExistingDirectory(dlg, f"명령 창 폴더 {n} 정하기", e.text() or "")
+                if chosen:
+                    e.setText(chosen)
+
+            btn = QPushButton("찾아보기…")
+            btn.clicked.connect(browse)
+            row.addWidget(btn)
+            clr = QPushButton("비우기")
+            clr.clicked.connect(edit.clear)
+            row.addWidget(clr)
+            layout.addLayout(row)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        layout.addWidget(buttons)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.cfg["shell_folders"] = [e.text().strip() for e in edits[:3]]
+            self.save()
+            automation_log("명령 창 폴더 정함", [f"{i + 1}={p or '(없음)'}" for i, p in enumerate(self.cfg["shell_folders"])])
+
+    def open_shell_folder(self, index: int, profile_key: str | None = None):
+        folders = list(self.cfg.get("shell_folders") or [])
+        while len(folders) <= index:
+            folders.append("")
+        folder = folders[index]
+        if not folder or not Path(folder).is_dir():
+            folder = QFileDialog.getExistingDirectory(self, f"명령 창 폴더 {index + 1} 정하기")
+            if not folder:
+                return
+            folders[index] = folder
+            self.cfg["shell_folders"] = folders[:3]
+            self.save()
+        key = profile_key if profile_key is not None else self.foreground_key()
+        profile = ""
+        if key:
+            profile = str(self.profile_info.get(key, {}).get("name") or self.profiles.get(key) or key)
+        env = os.environ.copy()
+        env["MYSKILLS_PAIR"] = profile
+        wt = shutil.which("wt.exe") or shutil.which("wt")
+        if wt:
+            subprocess.Popen([wt, "-d", folder], env=env)
+        else:
+            escaped = folder.replace("'", "''")
+            subprocess.Popen(["powershell.exe", "-NoExit", "-Command", f"Set-Location -LiteralPath '{escaped}'"], env=env)
+        automation_log("짝 명령 창 열기", [f"폴더 {index + 1} · {profile or '짝 없음'} (ISSUE-176)"])
+
     def register_hotkeys(self):
         self._uninstall_app_switch_hook()
         hwnd = int(self.winId())
@@ -15180,6 +15343,9 @@ class Manager(QMainWindow):
         return st["key"] if st else None
 
     def on_hotkey(self, hid: int):
+        if hid in (HOTKEY_IDS.get("shell_1"), HOTKEY_IDS.get("shell_2"), HOTKEY_IDS.get("shell_3")):
+            self.open_shell_folder((HOTKEY_IDS["shell_1"], HOTKEY_IDS["shell_2"], HOTKEY_IDS["shell_3"]).index(hid))
+            return
         if hid == HOTKEY_IDS["app_switch"]:
             self.switch_app_focus()
             return
@@ -15421,6 +15587,7 @@ class Manager(QMainWindow):
         menu.addSeparator()
         sub = menu.addMenu("⚙ 설정")
         sub.addAction("자동으로 누를 단추 이름…", self.set_auto_click_names)
+        sub.addAction("명령 창 폴더 정하기…", self.set_shell_folders)
         act_typing = sub.addAction("이어서 단추 없으면 글 입력 (기본 끔)")
         act_typing.setCheckable(True)
         act_typing.setChecked(self.continue_by_typing_box.isChecked())

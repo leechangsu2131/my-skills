@@ -268,6 +268,7 @@ def test_dashboard_problem_report_and_manager_cancel_signal(qapp, tmp_path, monk
     monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, list(lines))))
     monkeypatch.setattr(cp, "data_dir", lambda _skill: tmp_path / "data")
     monkeypatch.setattr(cp, "_capture_all_screens", lambda: None)
+    monkeypatch.setattr(cp, "_capture_foreground_window", lambda *_a, **_kw: {})
     monkeypatch.setattr(cp, "_run_git_readonly", lambda *_a, **_kw: "")
     monkeypatch.setattr(cp.QInputDialog, "getText", lambda *_a, **_kw: ("무시됨", False))
 
@@ -290,3 +291,134 @@ def test_dashboard_problem_report_and_manager_cancel_signal(qapp, tmp_path, monk
     mgr.on_hotkey(cp.HOTKEY_IDS["report"])
     assert called == [True]
     mgr.close()
+
+
+def _fake_bgra_image(w: int, h: int, color: QColor = QColor("#224488")) -> tuple[bytes, int, int]:
+    img = QImage(w, h, QImage.Format.Format_RGB32)
+    img.fill(color)
+    return bytes(img.constBits())[: w * h * 4], w, h
+
+
+def test_problem_report_captures_foreground_window_before_dialog(qapp, tmp_path, monkeypatch):
+    cp.reset_confirm_signals()
+    logs = []
+    order = []
+    mgr = _make_manager(tmp_path, monkeypatch)
+    mgr_hwnd = int(mgr.winId())
+    other_hwnd = mgr_hwnd + 12345
+    long_title = "아주 긴 작업 창 제목입니다 — 1234567890"
+
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, list(lines))))
+    monkeypatch.setattr(cp, "data_dir", lambda _skill: tmp_path / "data")
+    monkeypatch.setattr(cp, "_run_git_readonly", lambda *_a, **_kw: "")
+    monkeypatch.setattr(cp, "_capture_all_screens", lambda: QImage(20, 20, QImage.Format.Format_RGB32))
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: (order.append("fg"), other_hwnd)[1])
+    monkeypatch.setattr(cp.win32gui, "GetAncestor", lambda h, _f: h)
+    monkeypatch.setattr(cp.win32gui, "IsWindow", lambda _h: True)
+    monkeypatch.setattr(cp.win32gui, "GetClassName", lambda _h: "Chrome_WidgetWin_1")
+    monkeypatch.setattr(cp.win32gui, "GetWindowText", lambda _h: long_title)
+    monkeypatch.setattr(cp.win32gui, "IsIconic", lambda _h: False)
+    monkeypatch.setattr(cp.win32gui, "GetWindowRect", lambda _h: (100, 100, 240, 220))
+    monkeypatch.setattr(cp.win32api, "GetSystemMetrics", lambda idx: {76: 0, 77: 0, 78: 1920, 79: 1080}.get(idx, 0))
+    monkeypatch.setattr(cp, "_visible_window_rect", lambda _h: ((100, 100, 240, 220), (108, 100, 232, 212)))
+    monkeypatch.setattr(cp, "capture_bits", lambda _h: (order.append("capture"), _fake_bgra_image(140, 120))[1])
+    monkeypatch.setattr(cp.QInputDialog, "getText", lambda *_a, **_kw: (order.append("dialog"), ("메모", True))[1])
+
+    try:
+        logs.clear()
+        folder = mgr.make_problem_report(sync=True, now=datetime(2026, 12, 20, 12, 21, 0))
+        assert order.index("fg") < order.index("capture") < order.index("dialog")
+        front_path = folder / "front.png"
+        assert front_path.is_file()
+        front_img = QImage(str(front_path))
+        assert (front_img.width(), front_img.height()) == (124, 112)
+        readme = (folder / "README.txt").read_text(encoding="utf-8")
+        assert f"앞 창: {long_title} (front.png)" in readme
+        sig_175 = [t for t, _ in logs if "ISSUE-175" in t]
+        assert sig_175 == [f"확인 신호 — 신고 앞 창 캡처: {long_title[:20]} (ISSUE-175)"]
+
+        # 앞 창이 매니저 자신이면 front.png 없음, 확인 신호 175 없음
+        logs.clear()
+        monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: mgr_hwnd)
+        folder_self = mgr.make_problem_report(sync=True, note="매니저", ask=False, now=datetime(2026, 12, 20, 12, 22, 0))
+        assert not (folder_self / "front.png").exists()
+        readme_self = (folder_self / "README.txt").read_text(encoding="utf-8")
+        assert "앞 창" not in readme_self
+        assert not [t for t, _ in logs if "ISSUE-175" in t]
+
+        # 앞 창이 최소화·화면 밖이면 건너뛰고 README 에 까닭
+        logs.clear()
+        monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: other_hwnd)
+        monkeypatch.setattr(cp.win32gui, "IsIconic", lambda _h: True)
+        folder_min = mgr.make_problem_report(sync=True, note="최소화", ask=False, now=datetime(2026, 12, 20, 12, 23, 0))
+        assert not (folder_min / "front.png").exists()
+        assert "앞 창 캡처 못 함 — 최소화됨" in (folder_min / "README.txt").read_text(encoding="utf-8")
+        assert not [t for t, _ in logs if "ISSUE-175" in t]
+
+        monkeypatch.setattr(cp.win32gui, "IsIconic", lambda _h: False)
+        monkeypatch.setattr(cp, "_visible_window_rect", lambda _h: ((-3000, -3000, -2800, -2800), (-3000, -3000, -2800, -2800)))
+        folder_off = mgr.make_problem_report(sync=True, note="화면밖", ask=False, now=datetime(2026, 12, 20, 12, 24, 0))
+        assert not (folder_off / "front.png").exists()
+        assert "앞 창 캡처 못 함 — 화면 밖" in (folder_off / "README.txt").read_text(encoding="utf-8")
+    finally:
+        mgr.close()
+
+
+def test_task_done_finished_shows_status_notifies_and_refreshes(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    notices = []
+    refreshed = []
+    read_groups = []
+    logs = []
+    monkeypatch.setattr(mgr, "notify", lambda title, msg, popup_seconds=None, beep=False: notices.append((title, msg, popup_seconds)))
+    monkeypatch.setattr(mgr, "isVisible", lambda: True)
+    monkeypatch.setattr(mgr.right_tabs, "currentIndex", lambda: 0)
+    monkeypatch.setattr(mgr, "refresh_task_tabs", lambda: refreshed.append(True))
+    monkeypatch.setattr(mgr, "read_task_board", lambda group: read_groups.append(group))
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, list(lines))))
+    try:
+        # 1. 건너뜀(이미 끝난 상태)
+        mgr._on_task_done_finished({
+            "group": "옵시디언",
+            "repo_label": "leechangsu",
+            "tids": ["T20"],
+            "result": {"done": [], "skipped": {"T20": "T20: 이미 끝난 상태(완료(선생님 확인 12-20 19:58))"}, "commit": "", "error": ""},
+        })
+        assert mgr.statusBar().currentMessage() == "T20 은 이미 완료 — 바꿀 것 없음"
+        assert notices[-1][1] == "T20 은 이미 완료 — 바꿀 것 없음"
+        assert refreshed and read_groups == ["옵시디언"]
+        assert logs[-1][0] == "완료로 적기 (ISSUE-175)"
+
+        # 2. 바꿈
+        refreshed.clear()
+        read_groups.clear()
+        mgr._on_task_done_finished({
+            "group": "옵시디언",
+            "repo_label": "leechangsu",
+            "tids": ["T20"],
+            "result": {"done": ["T20"], "skipped": {}, "commit": "abcdef1234", "error": ""},
+        })
+        assert "✔ T20 완료로 적음" in mgr.statusBar().currentMessage()
+        assert "✔ T20 완료로 적음" in notices[-1][1]
+        assert refreshed and read_groups == ["옵시디언"]
+
+        # 3. 실패
+        refreshed.clear()
+        read_groups.clear()
+        mgr._on_task_done_finished({
+            "group": "옵시디언",
+            "repo_label": "leechangsu",
+            "tids": ["T20"],
+            "result": {"done": [], "skipped": {}, "commit": "", "error": "push 거절"},
+        })
+        assert "push 거절" in mgr.statusBar().currentMessage()
+        assert "push 거절" in notices[-1][1]
+        assert not refreshed and not read_groups
+
+        # 4. 단일 작업표 읽기 완료 시 task_boards_ver 증가 + 캐시 무효화 + 즉시 갱신
+        before_ver = mgr.task_boards_ver
+        mgr._on_single_task_board({"옵시디언": {"tasks": {}}})
+        assert mgr.task_boards_ver == before_ver + 1
+        assert refreshed
+    finally:
+        mgr.close()

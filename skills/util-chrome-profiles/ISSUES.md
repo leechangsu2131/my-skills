@@ -37,11 +37,17 @@
 - → 노하우: (총괄이 검토 뒤)
 
 ### ISSUE-174: 아래쪽 설정 줄을 마우스 휠로 왼쪽·오른쪽 (2026-12-22, 신고 12-20 14:17:18 "아래쪽 메뉴도 스크롤로 왼쪽 오른쪽으로 왔다갔다 기능 추가 아래쪽 설정 많은 곳도")
-- **상태**: 🔵 Codex 에 맡김
+- **상태**: 🟡 합침 — 실제로 휠 굴려 보기·신고 단축키로 front.png 확인 남음
+- **작업자**: Antigravity(262a183, 이어 맡김) · **총괄 검토(12-22)**: WheelGuard 가 막은 휠을 `_HScrollArea._scroll_wheel` 로 넘김·초점 있는 선택 상자는 값 바뀜 그대로, 신고는 입력 창 전에 앞 창·전체 화면 캡처, `notify(popup_seconds=)` 맞음. 전체 479 passed / 원래 실패 4 + 흔들림 1(`test_code_update_restarts_itself_when_stable_and_idle`, 따로 돌리면 통과).
+- **고친 것**: `chrome_profiles.py` `_HScrollArea`(`_scroll_wheel`·`wheelEvent`·`_watch_tree`·`eventFilter`)에서 세로·가로·Shift+휠을 가로 스크롤로 바꾸고(가로 스크롤이 필요 없을 만큼 넓으면 부모로 넘김), `WheelGuard.eventFilter` 가 `_HScrollArea` 안에서 막은 휠을 가로 스크롤로 넘기게 해 `guard_wheel` 설치 순서와 무관하게 안쪽 선택 상자·숫자 칸 값이 바뀌지 않고 줄이 움직이게 함.
+- **시험**: `test_hscroll_wheel.py` 3 passed(세로·가로·Shift+휠 가로 이동, `guard_wheel` 전후 순서 모두 콤보·스핀 값 유지+줄 이동, 넓을 때 실제 `windowHandle` 휠 경로로 부모 전파 및 콤보 값 유지).
 - → 노하우: (총괄이 검토 뒤)
 
 ### ISSUE-175: 문제 신고 캡처에 지금 보던 창도 · '완료로 적기'가 건너뛰면 화면에 까닭 (2026-12-22, 신고 12-20 12:21:24 "신고할 때 캡쳐를 다른 창을 보고 있으면서 하면 그쪽창이 캡쳐되고 … 크롬프로필과 현재 보고 있는 창을 동시에" · 20:01:51 "t20 완료로 적기 눌렀는데 별변화는 없음")
-- **상태**: 🔵 Codex 에 맡김
+- **상태**: 🟡 합침 — 실제로 휠 굴려 보기·신고 단축키로 front.png 확인 남음
+- **작업자**: Antigravity(262a183, 이어 맡김) · **총괄 검토(12-22)**: WheelGuard 가 막은 휠을 `_HScrollArea._scroll_wheel` 로 넘김·초점 있는 선택 상자는 값 바뀜 그대로, 신고는 입력 창 전에 앞 창·전체 화면 캡처, `notify(popup_seconds=)` 맞음. 전체 479 passed / 원래 실패 4 + 흔들림 1(`test_code_update_restarts_itself_when_stable_and_idle`, 따로 돌리면 통과).
+- **고친 것**: `chrome_profiles.py` ① `on_hotkey` 에서 `sync_windows` 전에 `make_problem_report` 로 바로 들어가고, `QInputDialog` 전에 `_capture_foreground_window`(`window_slots.foreground_window`·`window_slots.DWMWA_EXTENDED_FRAME_BOUNDS`·`capture_bits` 재사용, DWM 테두리 잘라냄)와 `_capture_all_screens` 를 실행해 매니저가 아닌 앞 창은 `front.png`·`README.txt` `앞 창: <제목> (front.png)` 로 저장하고 `front.png` 가 있을 때만 `confirm_signal(175, "신고 앞 창 캡처: <제목 앞 20자>")` 기록(최소화·화면 밖·캡처 실패면 `README.txt` 에 까닭). ② `_on_task_done_finished`·`_on_single_task_board` 에서 상태 표시줄·`notify` 에 바꿈(`✔ T20 완료로 적음`)·건너뜀(`T20 은 이미 완료 — 바꿀 것 없음`)·실패(`실패 — <까닭>`) 한 줄 표시, `automation_log("완료로 적기 (ISSUE-175)", …)`, 캐시·스크롤 유예 해제 후 `read_task_board`·`refresh_task_tabs` 즉시 갱신.
+- **시험**: `test_problem_report.py` 8 passed(신규: 앞 창 캡처 순서·DWM 크롭·README·확인 신호 175·매니저/최소화/화면밖 건너뜀, 완료로 적기 건너뜀·바꿈·실패 상태 표시줄·알림·갱신·`task_boards_ver` 증가).
 - → 노하우: (총괄이 검토 뒤)
 
 ### ISSUE-169: 투자 그룹 커넥터 자동 연결 — GitLab(구글 로그인)·Google Drive·Google Docs + 커넥터 권한 '항상 허용' (2026-12-20, 선생님 "크롬프로필 자동화 중 프로젝트 투자 그룹에 넣는 버전 해보고 싶다. 182 가지고 우선 녹화해보고 만들어보게")

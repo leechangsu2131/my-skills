@@ -5397,6 +5397,89 @@ def _capture_all_screens() -> QImage | None:
         return None
 
 
+def _visible_window_rect(hwnd: int) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
+    """(창 전체 사각형, DWM 보이지 않는 테두리를 뺀 보이는 사각형)을 돌려준다(ISSUE-175)."""
+    win_rect = tuple(win32gui.GetWindowRect(hwnd))
+    try:
+        frame = ctypes.wintypes.RECT()
+        hr = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+            hwnd,
+            window_slots.DWMWA_EXTENDED_FRAME_BOUNDS,
+            ctypes.byref(frame),
+            ctypes.sizeof(frame),
+        )
+        if hr == 0 and frame.right > frame.left and frame.bottom > frame.top:
+            return win_rect, (frame.left, frame.top, frame.right, frame.bottom)
+    except Exception:
+        pass
+    return win_rect, win_rect
+
+
+def _capture_foreground_window(manager_hwnd: int = 0) -> dict:
+    """신고 단축키를 누른 순간의 맨 앞 창을 캡처한다. 매니저 창이면 빈 dict(ISSUE-175).
+
+    반환: {"hwnd": int, "title": str, "image": QImage | None, "skip_reason": str}
+    """
+    try:
+        hwnd = window_slots.foreground_window()
+    except Exception:
+        return {}
+    if not hwnd:
+        return {}
+    if manager_hwnd and hwnd == manager_hwnd:
+        return {}
+    try:
+        title = (win32gui.GetWindowText(hwnd) or "").strip()
+    except Exception:
+        title = ""
+    if not title:
+        title = "(제목 없음)"
+    try:
+        if win32gui.IsIconic(hwnd):
+            return {"hwnd": hwnd, "title": title, "image": None, "skip_reason": "최소화됨"}
+    except Exception:
+        pass
+    try:
+        win_rect, vis_rect = _visible_window_rect(hwnd)
+    except Exception as exc:
+        return {"hwnd": hwnd, "title": title, "image": None, "skip_reason": f"창 위치 확인 실패({type(exc).__name__})"}
+    l, t, r, b = vis_rect
+    if r <= l or b <= t:
+        return {"hwnd": hwnd, "title": title, "image": None, "skip_reason": "창 크기가 없음"}
+    try:
+        vx = win32api.GetSystemMetrics(win32con.SM_XVIRTUALSCREEN)
+        vy = win32api.GetSystemMetrics(win32con.SM_YVIRTUALSCREEN)
+        vw = win32api.GetSystemMetrics(win32con.SM_CXVIRTUALSCREEN)
+        vh = win32api.GetSystemMetrics(win32con.SM_CYVIRTUALSCREEN)
+        if vw > 0 and vh > 0 and (r <= vx or l >= vx + vw or b <= vy or t >= vy + vh):
+            return {"hwnd": hwnd, "title": title, "image": None, "skip_reason": "화면 밖"}
+    except Exception:
+        pass
+    try:
+        captured = capture_bits(hwnd)
+    except Exception as exc:
+        return {"hwnd": hwnd, "title": title, "image": None, "skip_reason": f"캡처 실패({type(exc).__name__})"}
+    if not captured:
+        return {"hwnd": hwnd, "title": title, "image": None, "skip_reason": "캡처 결과 없음"}
+    bits, w, h = captured
+    if w <= 0 or h <= 0 or not bits:
+        return {"hwnd": hwnd, "title": title, "image": None, "skip_reason": "캡처 결과 없음"}
+    image = QImage(bits, w, h, w * 4, QImage.Format.Format_RGB32).copy()
+    if image.isNull():
+        return {"hwnd": hwnd, "title": title, "image": None, "skip_reason": "캡처 이미지 변환 실패"}
+    # DWM 보이지 않는 테두리를 잘라내 보이는 창 사각형만 저장
+    wl, wt, _wr, _wb = win_rect
+    crop_x = max(0, l - wl)
+    crop_y = max(0, t - wt)
+    crop_w = min(w - crop_x, r - l)
+    crop_h = min(h - crop_y, b - t)
+    if crop_w > 0 and crop_h > 0 and (crop_x != 0 or crop_y != 0 or crop_w != w or crop_h != h):
+        cropped = image.copy(crop_x, crop_y, crop_w, crop_h)
+        if not cropped.isNull():
+            image = cropped
+    return {"hwnd": hwnd, "title": title, "image": image, "skip_reason": ""}
+
+
 def _recent_text_log_lines(path: Path, cutoff: datetime) -> list[str]:
     if not path.is_file():
         return []
@@ -5532,13 +5615,16 @@ def write_problem_report(
     *,
     note: str = "",
     screen_image: QImage | None = None,
+    front_image: QImage | None = None,
+    front_title: str = "",
+    front_skip_reason: str = "",
     writer_cfg_path: Path | None = None,
     repo_root: Path | None = None,
     now: datetime | None = None,
     keep: int = REPORT_KEEP_COUNT,
     minutes: int = REPORT_LOG_MINUTES,
 ) -> tuple[str, Path]:
-    """문제 신고 묶음(5개 파일)을 base_dir/reports/<YYYYMMDD-HHMMSS>/ 에 쓰고 오래된 묶음을 정리한다(ISSUE-151)."""
+    """문제 신고 묶음(5개 파일 + 앞 창이 매니저가 아니면 front.png)을 base_dir/reports/<YYYYMMDD-HHMMSS>/ 에 쓴다(ISSUE-151·175)."""
     now_dt = now or datetime.now()
     reports_dir = Path(base_dir) / "reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
@@ -5553,6 +5639,16 @@ def write_problem_report(
             screen_image.save(str(folder / "screen.png"), "PNG")
         except Exception:
             pass
+
+    # 1b. front.png (매니저가 아닌 맨 앞 창, ISSUE-175)
+    front_saved = False
+    if front_image is not None and not front_image.isNull():
+        try:
+            front_saved = bool(front_image.save(str(folder / "front.png"), "PNG"))
+        except Exception:
+            front_saved = False
+            if not front_skip_reason:
+                front_skip_reason = "파일 저장 실패"
 
     # 2. log.txt (최근 30분)
     log_text = _collect_recent_logs(Path(base_dir), now=now_dt, minutes=minutes)
@@ -5578,7 +5674,7 @@ def write_problem_report(
     commits = _run_git_readonly(list(REPORT_GIT_LOG_ARGS), root)
     (folder / "commits.txt").write_text((commits + "\n") if commits else "", encoding="utf-8")
 
-    # 5. README.txt (시각·PC 이름·선생님이 적은 한 줄)
+    # 5. README.txt (시각·PC 이름·선생님이 적은 한 줄·앞 창)
     clean_note = " ".join(str(note or "").splitlines()).strip()
     readme_lines = [
         f"시각: {now_dt.strftime('%Y-%m-%d %H:%M:%S')}",
@@ -5586,6 +5682,12 @@ def write_problem_report(
         f"메모: {clean_note or '(비어 있음)'}",
         f"폴더: reports/{folder_name}",
     ]
+    clean_front_title = " ".join(str(front_title or "").splitlines()).strip()
+    if front_saved:
+        readme_lines.append(f"앞 창: {clean_front_title or '(제목 없음)'} (front.png)")
+    elif front_skip_reason:
+        suffix = f" ({clean_front_title})" if clean_front_title else ""
+        readme_lines.append(f"앞 창 캡처 못 함 — {front_skip_reason}{suffix}")
     (folder / "README.txt").write_text("\n".join(readme_lines) + "\n", encoding="utf-8")
 
     _prune_old_reports(reports_dir, keep=keep)
@@ -5674,6 +5776,14 @@ class WheelGuard(QObject):
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.Wheel and not obj.hasFocus():
+            # 가로 스크롤 줄(_HScrollArea) 안이면 막은 휠을 가로 스크롤로 넘긴다(ISSUE-174).
+            p = obj.parentWidget() if hasattr(obj, "parentWidget") else None
+            while p is not None:
+                if isinstance(p, _HScrollArea):
+                    if p._scroll_wheel(event):
+                        return True
+                    break
+                p = p.parentWidget()
             event.ignore()
             return True
         return False
@@ -5763,7 +5873,8 @@ class _FlowLayout(QLayout):
 
 
 class _HScrollArea(QScrollArea):
-    """가로로만 스크롤하고 세로 높이는 내용에 맞추는 설정 칸 감싸개(ISSUE-139)."""
+    """가로로만 스크롤하고 세로 높이는 내용에 맞추는 설정 칸 감싸개(ISSUE-139).
+    세로·가로·Shift+휠을 가로 스크롤로 바꾼다(ISSUE-174)."""
 
     def __init__(self, inner: QWidget, parent=None):
         super().__init__(parent)
@@ -5774,6 +5885,75 @@ class _HScrollArea(QScrollArea):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._sync_height()
+        self.viewport().installEventFilter(self)
+        if inner is not None:
+            self._watch_tree(inner)
+
+    def _watch_tree(self, root: QWidget) -> None:
+        if root is self.horizontalScrollBar() or root is self.verticalScrollBar():
+            return
+        root.installEventFilter(self)
+        for child in root.findChildren(QWidget):
+            if child is not self.horizontalScrollBar() and child is not self.verticalScrollBar():
+                child.installEventFilter(self)
+
+    def _scroll_wheel(self, event) -> bool:
+        """가로 스크롤이 필요할 때 휠 움직임을 가로 스크롤로 바꾼다. 처리했으면 True."""
+        sb = self.horizontalScrollBar()
+        if sb is None or sb.maximum() <= 0:
+            return False
+        pd = event.pixelDelta()
+        ad = event.angleDelta()
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if not pd.isNull():
+            if shift:
+                step = pd.y() if pd.y() != 0 else pd.x()
+            elif pd.x() != 0 and abs(pd.x()) >= abs(pd.y()):
+                step = pd.x()
+            else:
+                step = pd.y()
+            if step == 0:
+                return False
+            sb.setValue(sb.value() - step)
+            event.accept()
+            return True
+        dx, dy = ad.x(), ad.y()
+        if shift:
+            delta = dy if dy != 0 else dx
+        elif dx != 0 and abs(dx) >= abs(dy):
+            delta = dx
+        else:
+            delta = dy
+        if delta == 0:
+            return False
+        single = max(sb.singleStep(), 20)
+        step = round(delta / 120.0 * single * 3)
+        if step == 0:
+            step = 1 if delta > 0 else -1
+        sb.setValue(sb.value() - step)
+        event.accept()
+        return True
+
+    def wheelEvent(self, event):
+        if not self._scroll_wheel(event):
+            event.ignore()
+
+    def eventFilter(self, obj, event):
+        etype = event.type()
+        if etype == QEvent.Type.ChildAdded:
+            child = event.child()
+            if isinstance(child, QWidget):
+                self._watch_tree(child)
+        elif etype == QEvent.Type.Wheel:
+            inner = self.widget()
+            if obj is self.viewport() or obj is inner or (isinstance(obj, QWidget) and inner is not None and inner.isAncestorOf(obj)):
+                if isinstance(obj, (QComboBox, QSpinBox, QDoubleSpinBox)) and obj.hasFocus():
+                    return False
+                if self._scroll_wheel(event):
+                    return True
+                event.ignore()
+                return False
+        return super().eventFilter(obj, event)
 
     def _target_height(self) -> int:
         w = self.widget()
@@ -10423,7 +10603,10 @@ class Manager(QMainWindow):
     def _on_single_task_board(self, result: dict) -> None:
         if result:
             self.task_boards.update(result)
+            self.task_boards_ver += 1
             self._dashboard_at = 0.0
+            self._state_cache = None
+            self._task_scroll_at = None
             if self.isVisible() and self.right_tabs.currentIndex() in (0, 1):
                 self.refresh_task_tabs()
 
@@ -14417,18 +14600,23 @@ class Manager(QMainWindow):
 
         parts: list[str] = []
         if done_list:
-            part = f"{'·'.join(done_list)} 완료로 올림"
+            part = f"✔ {'·'.join(done_list)} 완료로 적음"
             if commit:
-                part += f"(커밋 {commit})"
+                part += f" ({commit})"
             parts.append(part)
         if skipped:
-            parts.append("건너뜀: " + ", ".join(f"{tid}({reason})" for tid, reason in skipped.items()))
+            for tid, reason in skipped.items():
+                r_text = str(reason or "")
+                if "이미 끝난" in r_text or "이미 완료" in r_text:
+                    parts.append(f"{tid} 은 이미 완료 — 바꿀 것 없음")
+                else:
+                    parts.append(f"{tid} 건너뜀 — {r_text}")
         if error:
-            parts.append(f"실패: {error}")
-        summary = ", ".join(parts) or "변경 없음"
+            parts.append(f"실패 — {error}")
+        summary = " · ".join(parts) or "바꿀 것 없음"
 
         self.statusBar().showMessage(summary, 10000)
-        self.popup.show_text(f"✅ 완료로 적기 ({repo_label})\n{summary}", 6)
+        self.notify(f"완료로 적기 ({repo_label})" if repo_label else "완료로 적기", summary, popup_seconds=6)
 
         log_lines = [f"저장소: {repo_label} ({group})", f"요청: {', '.join(tids)}"]
         if done_list:
@@ -14437,10 +14625,16 @@ class Manager(QMainWindow):
             log_lines.append("건너뜀: " + ", ".join(f"{tid}({reason})" for tid, reason in skipped.items()))
         if error:
             log_lines.append(f"오류: {error}")
-        automation_log("완료로 적기", log_lines)
+        automation_log("완료로 적기 (ISSUE-175)", log_lines)
 
         if done_list or skipped:
+            # 이미 끝난 일도 작업 탭에서 바로 '끝남' 칸으로 가도록 즉시 갱신하고 다시 읽는다(ISSUE-175)
+            self._task_scroll_at = None
             self.read_task_board(group)
+            self._dashboard_at = 0.0
+            self._state_cache = None
+            if self.isVisible() and self.right_tabs.currentIndex() in (0, 1):
+                self.refresh_task_tabs()
 
     def on_task_tree_menu(self, pos) -> None:
         item = self.task_tree.itemAt(pos)
@@ -14979,6 +15173,10 @@ class Manager(QMainWindow):
             )
             confirm_signal(122, f"창 자리 {slot} {'이동' if ok else '실패'} (눈으로: 모니터 칸·최대화)")
             return
+        if hid == HOTKEY_IDS["report"]:
+            # sync_windows 기다리기 전에 단축키를 누른 순간의 앞 창을 바로 잡는다(ISSUE-175)
+            self.make_problem_report()
+            return
         now = time.time()
         key = self.foreground_key()
         if hid == HOTKEY_IDS["sidebar"]:   # 체크 칸과 함께 바뀌게(toggle_side_bar_setting 이 보이기·숨기기·저장)
@@ -14999,9 +15197,6 @@ class Manager(QMainWindow):
             return
         if hid == HOTKEY_IDS["code_run"]:
             self.run_foreground_code_block()
-            return
-        if hid == HOTKEY_IDS["report"]:
-            self.make_problem_report()
             return
         if hid == HOTKEY_IDS["toggle"]:
             if not key:
@@ -15256,11 +15451,15 @@ class Manager(QMainWindow):
             "worktree_read_only": _is_worktree_read_only(),
         }
 
-    def _finish_problem_report(self, folder_name: str, folder: Path, note: str, on_done=None) -> None:
+    def _finish_problem_report(self, folder_name: str, folder: Path, note: str,
+                               front_title: str = "", on_done=None) -> None:
         clean_note = " ".join(str(note or "").splitlines()).strip()
         msg = f"문제 신고 묶음 저장 — reports/{folder_name}"
         automation_log("문제 신고 (ISSUE-151)", [str(folder), clean_note or "(비어 있음)"])
         confirm_signal(151, f"문제 신고 묶음 {folder_name}", cooldown=0)
+        if (Path(folder) / "front.png").is_file():
+            short_title = " ".join(str(front_title or "").splitlines()).strip()[:20] or "(제목 없음)"
+            confirm_signal(175, f"신고 앞 창 캡처: {short_title}")
         self.tray.showMessage("문제 신고", msg)
         self.statusBar().showMessage(f"{msg} (ISSUE-151)", 15000)
         self.dashboard_note(0, f"{msg} (ISSUE-151)")
@@ -15269,13 +15468,23 @@ class Manager(QMainWindow):
 
     def make_problem_report(self, *_, note: str | None = None, ask: bool = True,
                             sync: bool = False, now: datetime | None = None, on_done=None):
-        """현재 화면·최근 30분 기록·상태·최근 3일 커밋을 data_dir/reports/<시각>/ 에 묶는다(ISSUE-151)."""
+        """현재 화면·앞 창·최근 30분 기록·상태·최근 3일 커밋을 data_dir/reports/<시각>/ 에 묶는다(ISSUE-151·175)."""
+        # 신고 입력 창(QInputDialog)이 뜨기 전에 맨 앞 창과 전체 화면을 먼저 잡는다(ISSUE-175).
+        try:
+            mgr_hwnd = int(self.winId())
+        except Exception:
+            mgr_hwnd = 0
+        front_info = _capture_foreground_window(mgr_hwnd)
+        front_image = front_info.get("image")
+        front_title = str(front_info.get("title") or "")
+        front_skip_reason = str(front_info.get("skip_reason") or "")
+        screen_image = _capture_all_screens()
+
         if ask and note is None:
             text, ok = QInputDialog.getText(self, "문제 신고", "무엇이 이상했나요? (비워도 됨)")
             note = text if ok else ""   # 취소해도 묶음은 만든다
         clean_note = " ".join(str(note or "").splitlines()).strip()
         now_dt = now or datetime.now()
-        screen_image = _capture_all_screens()
         snapshot = self._problem_report_snapshot(now_dt)
         base_dir = data_dir(SKILL)
         writer_cfg_path = CONFIG
@@ -15286,13 +15495,16 @@ class Manager(QMainWindow):
                 snapshot,
                 note=clean_note,
                 screen_image=screen_image,
+                front_image=front_image,
+                front_title=front_title,
+                front_skip_reason=front_skip_reason,
                 writer_cfg_path=writer_cfg_path,
                 now=now_dt,
             )
 
         if sync:
             folder_name, folder = _work()
-            self._finish_problem_report(folder_name, folder, clean_note, on_done=on_done)
+            self._finish_problem_report(folder_name, folder, clean_note, front_title=front_title, on_done=on_done)
             return folder
 
         job = BackgroundCall(_work)
@@ -15310,7 +15522,7 @@ class Manager(QMainWindow):
                 self.dashboard_note(0, err_msg)
                 return
             folder_name, folder = result
-            self._finish_problem_report(folder_name, folder, clean_note, on_done=on_done)
+            self._finish_problem_report(folder_name, folder, clean_note, front_title=front_title, on_done=on_done)
 
         job.signals.finished.connect(_on_finished)
         QThreadPool.globalInstance().start(job)

@@ -4,7 +4,7 @@
   python bizcoder.py status                     계정마다 로그인·남은 기간
   python bizcoder.py run <계정> [bizcoder run 인자 ...]   예: run lee2131 "이 글을 고쳐 줘"
   python bizcoder.py login <계정> <크롬 폴더>     30일마다 다시 로그인(단추는 저절로 누름). 예: login lee2131 Default
-크롬 폴더의 웍스 AI(https://gov.wrks.ai/ko)에 먼저 로그인돼 있어야 한다. 지금: lee2131=Default, tlsgks124="Profile 1"
+크롬 폴더의 웍스 AI(https://gov.wrks.ai/ko)에 먼저 로그인돼 있어야 한다. 지금: lee2131=Default, tlsgks124="Profile 1", silver120="Profile 4"
 """
 from __future__ import annotations
 
@@ -69,15 +69,16 @@ def login(name: str, folder: str) -> int:
         state = re.search(r"state=([^&\s]+)", url.group())
         subprocess.Popen([str(CHROME), f"--profile-directory={folder}", "--new-window", url.group()])
         said = ""
-        for _ in range(12):
-            time.sleep(3)
-            if proc.poll() is not None:
-                break
+        for _ in range(14):
+            time.sleep(2)
+            done = proc.poll() is not None   # 끝났으면 한 번만 더 불러 남은 창을 닫는다
             said = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "bizcoder_press.ps1"),
                                    "-Profile", label, "-State", state.group(1) if state else "-"],
                                   capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
             if said:
                 print(said)
+            if done:
+                break
         if proc.poll() != 0:
             print("끝나지 않았습니다." + (" 그 크롬 프로필의 웍스 AI 에 먼저 로그인하세요: https://gov.wrks.ai/ko" if "NEED" in said else ""))
             return 1

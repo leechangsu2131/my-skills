@@ -212,6 +212,19 @@ def same_audio_item(p: Path, st: dict) -> dict | None:
                  and it.get("size") == size), None)
 
 
+def recorded_on(p: Path, dirs: list[Path]) -> str:
+    """녹음한 날 = 파일 시각. 카톡 사본은 받은 시각이라, 같은 이름·크기가 다른 녹음 폴더(드라이브 원본)에 있으면 더 이른 쪽."""
+    times = [p.stat().st_mtime]
+    for d in dirs:
+        q = d / p.name
+        try:
+            if q != p and q.is_file() and q.stat().st_size == p.stat().st_size:
+                times.append(q.stat().st_mtime)
+        except OSError:
+            pass
+    return datetime.fromtimestamp(min(times)).strftime("%Y-%m-%d")
+
+
 def new_audio(folder: Path, st: dict, shared: bool = False) -> list[Path]:
     """shared(AUDIO_DIR)면 날짜 대신 그 폴더의 _처리됨.txt 로 거른다(휴대폰 동기화 앱이 파일 시각을 어떻게 남기든)."""
     if not folder.is_dir():
@@ -603,7 +616,7 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
             st["files"][file_key(a)] = same["no"]
             continue
         it = add_item(st, kind="녹음", source=a.name, path=str(a), title=a.stem, status="클로바 대기",
-                      size=a.stat().st_size)
+                      size=a.stat().st_size, recorded=recorded_on(a, [kakao, *extra]))
         st["files"][file_key(a)] = it["no"]
         log(f"새 녹음: {a.name}")
         if engine == "whisper":
@@ -755,11 +768,13 @@ def yaml_q(v: str) -> str:
 
 
 def recorded_date(it: dict) -> str:
-    """'음성 261204_141043' → 2026-12-04, 못 읽으면 표에 들어온 날."""
+    """'음성 261204_141043' → 2026-12-04, 없으면 녹음 파일 시각(recorded, 드라이브 원본 우선), 그도 없으면 표에 들어온 날."""
+    m = re.search(r"(?<!\d)(\d{2})(\d{2})(\d{2})_\d{6}", it.get("source", ""))
+    if m:
+        return f"20{m.group(1)}-{m.group(2)}-{m.group(3)}"
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", it.get("recorded") or ""):
         return it["recorded"]
-    m = re.search(r"(?<!\d)(\d{2})(\d{2})(\d{2})_\d{6}", it.get("source", ""))
-    return f"20{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else (it.get("added") or "")[:10]
+    return (it.get("added") or "")[:10]
 
 
 def verdict_lines(it: dict) -> list[str]:

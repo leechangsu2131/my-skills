@@ -2676,6 +2676,13 @@ def automation_log(title: str, lines: list[str]) -> None:
                 f.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] {title}\n" + "".join(f"  {x}\n" for x in lines))
     except OSError:
         pass
+    else:
+        # 읽기 스레드에서도 불리므로 순수·잠금 기반 감시기에만 전달한다.
+        try:
+            import failure_watch
+            failure_watch.note(title, lines)
+        except Exception:
+            pass
 
 
 CONFIRM_SIGNAL_COOLDOWN = 600.0  # 같은 이슈 확인 신호는 10분에 한 번까지(ISSUE-150)
@@ -3846,10 +3853,17 @@ class TextScanner(QObject):
         self.other_since: dict[int, float] = {}  # 창 → Claude 아닌 탭이 앞에 있고 창을 안 쓰기 시작한 때
         self.peek_settled: dict[int, str] = {}   # 창 → 답이 끝난 걸 읽은 뒤쪽 Claude 탭의 대화 이름(다시 안 고름, ISSUE-113)
         self._allow_log_last: dict[tuple, float] = {}  # ISSUE-157: 창·도구별 10분 기록 간격
+        self.window_names: dict[int, str] = {}  # 창 → 계정 이름(화면 스레드가 스캔 시작 때 넣음, ISSUE-183)
         self._allow_chat: dict[int, str] = {}  # 스캔 중 창의 현재 대화 주소(문구 미해석 진단 중복 제거)
 
     def _log_allow_diagnostic(self, hwnd: int, tool: str, reason: str, detail: str = "") -> None:
         """스캔 스레드의 권한 진단을 창·도구마다 10분에 한 번 기록한다(ISSUE-157)."""
+        if reason != "쓰는 중이라 미룸":   # 로그는 10분 거르기라 실패 횟수는 그 앞에서 센다. 이름은 성공 기록과 같은 계정 이름(ISSUE-183)
+            try:
+                import failure_watch
+                failure_watch.permission_failed(self.window_names.get(hwnd, ""), reason, detail)
+            except Exception:
+                pass
         key = (hwnd, tool)
         now = time.monotonic()
         if now - self._allow_log_last.get(key, 0.0) < 600:
@@ -7196,6 +7210,10 @@ class Manager(QMainWindow):
         self.watch_timer.timeout.connect(lambda: self.timed("watch", self.run_watches))
         self.watch_timer.timeout.connect(lambda: self.timed("spent_schedule", self.run_spent_schedule))   # 시각 예약 열고 이어서(ISSUE-068)
         self.watch_timer.start(30000)
+        self.task_failure_timer = QTimer(self)
+        self.task_failure_timer.timeout.connect(lambda: run_in_background(self._check_scheduled_task_failures))
+        self.task_failure_timer.start(30 * 60_000)
+        QTimer.singleShot(60_000, lambda: run_in_background(self._check_scheduled_task_failures))
         self._code_changed: list[str] = []
         self._code_snapshot: dict[str, float] = {}   # 앞 차례에 본 코드 시각 — 1분 그대로여야 다시 켬(ISSUE-084)
         self._code_check_running = False
@@ -7207,6 +7225,21 @@ class Manager(QMainWindow):
             self.save()
         if self.startup_claude_box.isChecked() and "--restarted" not in sys.argv:   # 새 판으로 다시 켠 것이면 안 엶
             QTimer.singleShot(3500, self.open_startup_claude_profiles)
+
+    def _check_scheduled_task_failures(self) -> None:
+        """my-skills 예약 작업 상태를 읽기 전용으로 확인한다 (ISSUE-183)."""
+        ps = r"""$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-ScheduledTask -TaskPath '\my-skills\*' | ForEach-Object { $i=Get-ScheduledTaskInfo -TaskName $_.TaskName -TaskPath $_.TaskPath; [pscustomobject]@{name=$_.TaskName;result=$i.LastTaskResult;last=$(if($i.LastRunTime){$i.LastRunTime.ToString('o')}else{''});next=$(if($i.NextRunTime){$i.NextRunTime.ToString('o')}else{''})} } | ConvertTo-Json -Compress"""
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                               text=True, encoding="utf-8", timeout=30,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if r.returncode != 0 or not r.stdout.strip():
+                return
+            import failure_watch
+            rows = json.loads(r.stdout)
+            failure_watch.check_tasks(rows if isinstance(rows, list) else [rows])
+        except Exception:
+            return
 
     def timed(self, name: str, fn, *args, **kwargs):
         """UI 스레드 콜백 실행 시간을 재고 UI_SLOW_MS(80ms) 넘으면 1분에 한 번 로그(ISSUE-139)."""
@@ -10281,6 +10314,7 @@ class Manager(QMainWindow):
         diag_log.record_event("scan_requested", component="manager", target_count=len(hwnds),
                               reply_enabled=self.reply_box.isChecked(), pause_enabled=self.pause_box.isChecked(),
                               peek_enabled=self.peek_bg_box.isChecked(), auto_click=bool(self.scanner.auto_click))
+        self.scanner.window_names = {h: self.label(h) for h in hwnds if h in self.windows}
         self.scanner.start(hwnds)
 
     def save_pauses(self):

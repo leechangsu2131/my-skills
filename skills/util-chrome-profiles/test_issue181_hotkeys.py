@@ -168,6 +168,32 @@ def test_manager_app_switch_hook_uses_thread_and_signal(qapp, tmp_path, monkeypa
         mgr.close()
 
 
+# ───── 20초마다 화면 굳음: 소진 문구(팝업 UIA 탐색)는 뒤 스레드에서 ─────
+def test_on_texts_uses_scanner_pause_line_without_ui_search(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        hwnd = 777
+        mgr.windows[hwnd] = {"key": "Profile 1", "folder": "Profile 1", "text_watch": [], "text_seen": set()}
+        called, recorded = [], []
+        monkeypatch.setattr(cp, "find_pause_line", lambda *a, **k: called.append(a) or None)
+        monkeypatch.setattr(mgr, "record_pause", lambda key, line: recorded.append(line) or False)
+        mgr.pause_box.setChecked(True)
+        mgr.reply_box.setChecked(False)
+        line = "오후 1:00까지 무료 메시지를 모두 사용했습니다."
+        mgr.on_texts({hwnd: {"text": "본문\n" + line, "chat": None, "url": "", "pause_line": line}})
+        assert called == [] and recorded == [line]          # 화면 스레드에서 다시 찾지 않음
+        mgr.on_texts({hwnd: {"text": "본문", "chat": None, "url": ""}})   # 값이 없으면(손으로 읽기) 옛 길
+        assert len(called) == 1
+    finally:
+        mgr.close()
+
+
+def test_scanner_finds_pause_line_in_background_thread():
+    src = open(cp.__file__, encoding="utf-8").read()
+    scan = src[src.index("class TextScanner"):src.index("def fmt_hm(")]
+    assert "pause_line = find_pause_line(text, hwnd" in scan and '"pause_line": pause_line' in scan
+
+
 # ───── 173 덧: 띠 줄 오른쪽 클릭 위로/아래로 ─────
 def test_sidebar_card_move_targets_and_menu_move(qapp, tmp_path, monkeypatch):
     ini = str(tmp_path / "sidebar.ini")

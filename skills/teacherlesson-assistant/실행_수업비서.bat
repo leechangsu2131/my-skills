@@ -9,6 +9,8 @@ rem 지비톡 쪽지 빠른 저장(Ctrl+Alt+J, admin-gbetalk)도 같이 켠다. 
 set "PYW=pythonw"
 if "%PY%"=="py -3.13" set "PYW=pyw -3.13"
 start "" %PYW% "..\admin-gbetalk\quick_save.py" --if-not-running
+rem 지비톡 회신 기다리기(admin-gbetalk reply_watch.py): 기다리는 것이 있을 때만 감시를 다시 켠다
+start "" %PYW% "..\admin-gbetalk\reply_watch.py" run --if-watches
 rem 단원 개관 자동 갱신(12시간에 한 번, 실패해도 계속)
 %PY% build_units.py --if-older 12
 rem 오늘 수업 중 흐름이 없는 차시만 뒤에서 자동 준비(Gemini, 서버가 뜰 때까지 30초 기다림, 실패해도 계속)

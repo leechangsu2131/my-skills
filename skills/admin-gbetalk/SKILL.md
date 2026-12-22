@@ -1,10 +1,10 @@
 ---
 name: admin-gbetalk
-description: Archive received GBTalk notes to local Markdown with resumable checkpoints, save a note the teacher is reading to the school-todo-kakao 일정DB with one hotkey (quick_save.py), and send SMS through the GBTalk web SMS page (msg.gbe.kr) with an explicit confirmation. Use when collecting notes from the GBTalk Message Manager, when the user wants to keep a specific note as a to-do/schedule, or when the user asks to send a text message (문자) to parents/teachers; never send or reply to notes.
+description: Archive received GBTalk notes to local Markdown with resumable checkpoints, save a note the teacher is reading to the school-todo-kakao 일정DB with one hotkey (quick_save.py), wait for a colleague's "done" reply to a note the teacher sent and hand the follow-up to Claude Code after one click (reply_watch.py), and send SMS through the GBTalk web SMS page (msg.gbe.kr) with an explicit confirmation. Use when collecting notes from the GBTalk Message Manager, when the user wants to keep a specific note as a to-do/schedule, when the user says they sent a note and something should happen once the other person replies ("했다고 연락오면 해줘"), or when the user asks to send a text message (문자) to parents/teachers; never send or reply to notes.
 metadata:
   category: 학교 행정
   status: 운영
-  summary: 지비톡(경북교육청 업무 메신저)에서 받은 쪽지를 날짜·발신자와 함께 로컬 Markdown으로 보관·요약하고, 보고 있는 쪽지를 단축키 하나로 카톡 아침 알림 일정DB에 한 줄로 남기며(quick_save.py), 지비톡 문자(SMS) 창을 9222 Chrome에서 열어 문자를 채우고 확인 후 발송한다. 쪽지 답장은 하지 않는다.
+  summary: 지비톡(경북교육청 업무 메신저)에서 받은 쪽지를 날짜·발신자와 함께 로컬 Markdown으로 보관·요약하고, 보고 있는 쪽지를 단축키 하나로 카톡 아침 알림 일정DB에 한 줄로 남기며(quick_save.py), 보낸 쪽지에 "했어요" 회신이 오면 알려 주고 확인 한 번으로 다음 일을 Claude Code 에 맡기며(reply_watch.py), 지비톡 문자(SMS) 창을 9222 Chrome에서 열어 문자를 채우고 확인 후 발송한다. 쪽지 답장은 하지 않는다.
 ---
 
 ## 쪽지 빠른 저장 — `quick_save.py` (보다가 "이건 남겨야지" 할 때)
@@ -19,6 +19,18 @@ metadata:
 - 시험: `python quick_save.py --once --dry-run` (복사해 둔 글로 창만, 시트에 안 씀 → `data_dir()/quick_save/dry-run.jsonl`).
 - 기록: 저장한 줄과 원문은 `data_dir()/quick_save/saved.jsonl`, 시트에 못 쓴 줄은 `pending.jsonl` 에 모였다가 다음 저장 때 함께 들어간다. 단계·오류는 `events.log`.
 - 설정(중앙 .env, 모두 선택): `ADMIN_GBETALK__QUICK_SAVE_HOTKEY`(기본 `ctrl+alt+j`), `ADMIN_GBETALK__QUICK_SAVE_MODEL`(기본 `gemini-flash-lite-latest`), `ADMIN_GBETALK__QUICK_SAVE_AI=off`(쪽지 본문을 Gemini 로 보내지 않고 간단 규칙으로만 채움). 시트는 school-todo-kakao 와 같은 `DB_SHEET_ID`·`GOOGLE_SERVICE_ACCOUNT_FILE`.
+
+## 회신 기다리기 — `reply_watch.py` ("했다고 연락 오면 해 줘")
+
+선생님이 지비톡 쪽지를 보낸 뒤 "했다고 연락 오면 이어서 해 줘" 할 때. 쪽지 보내기·답장은 하지 않는다(선생님이 보낸다).
+
+1. 등록: `python reply_watch.py add --to <이름> --task "<답이 오면 Claude 가 할 일>"` (보낸 글을 알면 `--sent "<보낸 쪽지 글 일부>"` — 가장 확실). 등록하면 감시가 뒤에서 켜지고, 기다릴 것이 다 끝나면(기본 3일, `--days`) 저절로 꺼진다. 수업 비서 bat 이 `run --if-watches` 로 다시 켠다(PC 를 껐다 켜도 이어짐).
+2. 감시: 5초마다 '받은 쪽지읽기'·'쪽지관리함' 창의 본문을 **읽기만** 한다(키 입력 없음). 회신이면 본문 아래 '원본메시지'에 보낸 글이 붙어 `--sent` 와 맞춰 보고, 창이 보이면 머리글을 윈도우 OCR 로 읽어 `--to` 와 맞춘다. 등록할 때 열려 있던 쪽지는 건너뛴다.
+3. 답에 '했·완료·입력·넣었·마쳤·끝·됐·되었·처리'(`--done` 으로 바꿈)가 있으면 오른쪽에 확인 창: **맡기기(Enter)** / 나중에 / 이 쪽지 아님. 그런 말이 없으면 "회신 왔어요" 알림만 하고 계속 기다린다.
+4. 맡기기 = 새 터미널 창에서 Claude Code 를 켜고, 할 일과 쪽지 원문(회신이면 선생님이 보낸 글까지)을 담은 파일을 건넨다. 나이스 저장처럼 바깥에 영향을 주는 일은 그 Claude 가 다시 묻는다. Claude 대신 명령을 돌리려면 `--cmd "<PowerShell 한 줄>"`.
+
+- 확인: `list`(기다리는 것·감시 켜짐), `scan`(지금 열린 쪽지 창을 읽고 판단만 출력), `act <번호>`('나중에' 한 것 맡기기), `cancel <번호>`, `stop`.
+- 기록: `data_dir()/reply_watch/` — `watches.json`, `events.log`(단계), `matches.jsonl`(찾은 회신 원문), `runs/`(Claude 에게 건넨 지시 파일).
 
 ## 문자(SMS) 보내기 — `gbetalk_sms.py`
 
@@ -77,3 +89,7 @@ When an observed failure changes the safe procedure, document both what happened
 - AI 가 준 날짜의 **연도는 믿지 않는다** — "12월 23일" 을 2023 으로 준 적 있음. 지났거나 연도가 ±1 밖이면 월·일만 살려 `resolve_year`(→ ISSUE-QS1).
 - Chrome 이 띄운 입구는 Chrome 이 물려받은 PATH 의 아무 파이썬으로 돈다(교사 PC 9222 크롬은 다른 저장소 .venv). 빠른 저장은 등록된 PATH 에서 부품이 불러와지는 pythonw 로 띄운다 — 바꿀 땐 그 venv-PATH 로 흉내 시험(→ ISSUE-QS1).
 - Ctrl+Alt+S 는 교사 PC 에서 이미 다른 프로그램이 쓴다. 단축키를 바꿀 땐 `RegisterHotKey` 로 비었는지 먼저 확인(→ ISSUE-QS1).
+- 회신 감시는 **받는 쪽 창만 본다** — 지비톡이 새 쪽지를 '받은 쪽지읽기' 창으로 띄우는 설정이라 된다(교사 PC `Client.ini` `DO_NOT_USE_MESSAGE_ALERT=Y`). 쪽지가 창으로 안 뜨면 못 본다(→ ISSUE-RW1).
+- 회신 본문 = 답 + `---- 원본메시지 ----` + 보낸 글(보낸 사람 머리글 없음). '했다' 판단은 원본 앞 답 부분만(→ ISSUE-RW1).
+- 보낸 사람은 OCR 로만: 창을 `PrintWindow(…, 2)` 로 찍어 위 140px 를 2배 확대, 한국어 OCR 줄 중 y 40~140(제목줄 아래·받는 사람 줄 위). 최소화된 창은 못 찍는다. 이름은 공백 빼고 한 글자 틀려도 맞음(`name_in`). OCR 글은 기록하지 않는다(전화번호가 함께 읽힘)(→ ISSUE-RW1).
+- Claude 를 켤 땐 지시를 파일로 넘긴다 — 여러 줄·따옴표를 윈도우 명령줄로 넘기면 깨진다. `claude` 가 PATH 에 없으면 VS Code 확장의 `claude.exe`(→ ISSUE-RW1).

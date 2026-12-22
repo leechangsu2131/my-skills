@@ -434,3 +434,28 @@ def test_recorded_on_prefers_drive_original_time(tmp_path):
     day_before = _t.time() - 86400
     os.utime(drive / "1221.m4a", (day_before, day_before))
     assert collect.recorded_on(kakao / "1221.m4a", [kakao, drive]) == _dt.fromtimestamp(day_before).strftime("%Y-%m-%d")
+
+
+def test_login_problem_reasons():
+    import clova
+    assert clova.login_problem("자동입력 방지 문자를 입력해 주세요") == "자동입력 방지 문자가 나옴"
+    assert clova.login_problem("아이디 또는 비밀번호를 잘못 입력했습니다") == "아이디·비밀번호가 맞지 않음"
+    assert clova.login_problem("새로운 기기에서 로그인") .startswith("2단계")
+    assert clova.login_problem("클로바노트 홈") == ""
+
+
+def test_auto_login_rests_after_failure(tmp_path):
+    import json as _j, time as _t, clova
+    c = clova.Clova(tmp_path / "chrome_clova", log=lambda m: None, login=("id", "pw"))
+    (tmp_path / "clova_login_fail.json").write_text(_j.dumps({"at": _t.time(), "why": "자동입력 방지 문자가 나옴"}), encoding="utf-8")
+    with pytest.raises(clova.NeedLogin, match="쉬는 중"):
+        c._auto_login()   # 화면(self.t)을 건드리기 전에 멈춤 — 거듭 시도하지 않음
+
+
+def test_naver_login_from_env(monkeypatch):
+    monkeypatch.delenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_PW", raising=False)
+    monkeypatch.delenv("NAVER_PW", raising=False)
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_ID", "someone")
+    assert collect.naver_login() is None
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_PW", "x")
+    assert collect.naver_login() == ("someone", "x")

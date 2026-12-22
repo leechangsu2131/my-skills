@@ -26,7 +26,7 @@ metadata:
 
 클로바 노트를 쓸 수 없을 때: `python collect.py whisper` — 이 PC(그래픽카드 없이 CPU)에서 faster-whisper로 받아쓴다(수업 비서와 같은 엔진·고쳐 쓰기 사전, 95분 녹음이면 수십 분). 늘 이 PC로 하려면 `.env` 에 `PERSONAL_KNOWLEDGE_INBOX__AUDIO=whisper`.
 
-클로바 노트는 개인용 공개 API가 없어, 화면이 쓰는 요청(`clovanote-api.naver.com/v2`)을 전용 크롬 안에서 그대로 부른다(`clova.py`). 네이버 **로그인은 프로그램이 하지 않는다**(캡차·계정 위험) — 처음 한 번 `python collect.py clova-login` 으로 뜬 창에서 사람이 로그인('로그인 상태 유지'). 로그인이 풀리면 녹음은 '클로바 대기'로 남고 표에 이유가 나온다. 무료 받아쓰기 한도(월 300분, 1회 180분)를 넘으면 '클로바 실패' → `whisper`.
+클로바 노트는 개인용 공개 API가 없어, 화면이 쓰는 요청(`clovanote-api.naver.com/v2`)을 전용 크롬 안에서 그대로 부른다(`clova.py`). 네이버 로그인이 풀려 있으면 중앙 `.env` `PERSONAL_KNOWLEDGE_INBOX__NAVER_ID`·`NAVER_PW` 로 **한 번** 자동 로그인한다(글자를 하나씩 침, '로그인 상태 유지' 켬, 교사 요청 2026-12-22). 자동입력 방지 문자·2단계 인증·틀린 비밀번호면 멈추고 6시간 쉰다 — 그때는 `python collect.py clova-login` 창에서 사람이 로그인. 키가 비어 있으면 처음부터 사람이 로그인. 로그인이 안 되면 녹음은 '클로바 대기'로 남고 표에 이유가 나온다. 무료 받아쓰기 한도(월 300분, 1회 180분)를 넘으면 '클로바 실패' → `whisper`.
 
 휴대폰 클로바 노트 앱으로 녹음한 노트는 사람이 `prep` 을 돌릴 때 표에 **'앱 노트'** 로만 올라온다(통화 녹음이 섞여 있어 저절로 가져오지 않음). 가져올 것만 `take <번호>`. 교사는 앱 녹음이 불편해 잘 안 씀(2026-12-22) — 기본 입구는 드라이브 녹음함.
 
@@ -51,7 +51,7 @@ metadata:
 - (선택) 이 PC 받아쓰기: `pip install faster-whisper` (Python 3.13 에 설치돼 있음)
 - Keep 북마클릿 만들기(한 번): `python collect.py bookmarklet` → 클립보드의 주소를 Chrome 새 즐겨찾기 URL 칸에 붙여 넣기, 이름 'Keep 내보내기'
 - 매일 자동 준비(PC 마다 한 번): `python collect.py schedule --time 21:00` — 여러 시각은 `--time 12:30,16:00`(작업 이름 끝에 시각). 여러 PC 가 돌아도 드라이브 녹음은 `녹음함/_처리됨.txt` 로 한 PC 만 맡는다. 볼트는 `.env` 경로가 그 PC 에 없으면 그 PC Obsidian 이 연 볼트(`%APPDATA%\obsidian\obsidian.json`)
-- 새 PC 에서 처음: `python collect.py clova-login` 으로 뜬 창에서 네이버 로그인 한 번 (작업 스케줄러 `my-skills\지식 모으기`, 결과는 `data_dir()/log.txt`)
+- 새 PC 에서 처음: `.env` `NAVER_ID`·`NAVER_PW` 가 있으면 자동, 없으면 `python collect.py clova-login` 으로 뜬 창에서 네이버 로그인 한 번 (작업 스케줄러 `my-skills\지식 모으기`, 결과는 `data_dir()/log.txt`)
 
 ## 사용법
 ```powershell
@@ -70,6 +70,7 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 | `PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR` | `<내 문서>\카카오톡 받은 파일` | 카톡 PC 가 받은 파일을 두는 곳 |
 | `PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS` | Windows 다운로드 폴더 설정 | 클로바 받아쓰기·Keep 파일을 찾는 곳 |
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR` | 없음 | 녹음을 더 찾을 폴더(휴대폰이 자동으로 올리는 구글 드라이브 폴더, `;` 로 여럿). 처음 본 날 있던 녹음은 건너뜀, 카톡과 같은 이름·크기면 한 번만 |
+| `PERSONAL_KNOWLEDGE_INBOX__NAVER_ID` / `__NAVER_PW` | 없음 | 클로바 노트 로그인이 풀렸을 때 자동 로그인용 네이버 아이디(@ 앞)·비밀번호 |
 | `PERSONAL_KNOWLEDGE_INBOX__LESSONS` | `1` | `0` 이면 수업 비서 녹음을 가져오지 않음 |
 | `PERSONAL_KNOWLEDGE_INBOX__DROP` | 없음 | 한 군데 더(예: 구글 드라이브 폴더 — 휴대폰에서 받아쓴 글을 넣어 두기) |
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO` | `clova` | `whisper` 면 새 녹음을 이 PC 에서 바로 받아씀, 그 밖의 값이면 손으로 내려받은 txt 만 기다림 |
@@ -92,5 +93,6 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 - 녹음이 안 잡히면: `log.txt` 의 `녹음 폴더가 없어요(AUDIO_DIR)` → 그 PC 의 구글 드라이브 문자(G:)·폴더 이름 확인. `녹음 폴더 처음 봄 — 이미 있던 녹음 N개는 건너뜀` 은 정상(첫 실행만) (→ ISSUE-007).
 - 갈래 판정은 요약 지침(NOTE_PROMPT)의 `kind` 하나로 한다. 녹음 파일 이름을 지침에 넣으니(Gemini CLI 는 파일을 `doc.txt` 로 바꿔 읽음) 이름에 갈래 말을 넣으면 확실 (→ ISSUE-007).
 - FolderSync `dk.tacit.foldersync.exceptions.SyncFailedException`(구글 드라이브 권한) → 원격 폴더를 FolderSync 안에서 새로 만든다(앱은 자기가 만든 폴더만 쓸 수 있는 것으로 보임, 짐작) (→ ISSUE-007).
+- 자동 로그인 막힘: `clova_login_fail.json`(데이터 폴더, 시각·이유)이 있으면 6시간 쉼 — 사람이 로그인한 뒤 지워도 됨. 로그인 화면 칸은 `#id`·`#pw`·`#keep`·`[id="log.login"]`(2026-12-22 기준, 실제 화면으로는 아직 미확인) (→ ISSUE-009).
 - PC 가 여럿: 드라이브 녹음은 `_처리됨.txt`(이름|크기)를 먼저 적고 맡는다. 카톡·수업 녹음은 그 PC 에만 있어 겹치지 않음. 첫 실행 PC 는 7일 전 녹음부터 — 더 옛것이 필요하면 `state.json` `baseline` 을 앞당김 (→ ISSUE-007).
 - 하루 기록 바꾸기는 `personal-daily-intake` 의 `gem_instructions`·`extract_md`·`parse` 를 읽기만 빌린다 — 그 스킬 md 형식이 바뀌면 여기 시험(`test_daily_recording_goes_to_daily_intake_inbox`)이 먼저 깨진다.

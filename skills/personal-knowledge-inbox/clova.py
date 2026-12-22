@@ -1,7 +1,10 @@
 """클로바 노트(웹)를 전용 크롬으로 다룬다 — 녹음 올리기, 받아쓰기 상태 보기, 받아쓴 글 가져오기.
 
 - 전용 크롬 프로필: data_dir()/chrome_clova, 원격 디버깅 포트 9224(나이스·에듀파인 9222, 하이클래스 9223 과 안 겹침).
-  처음 한 번 그 창에서 사람이 네이버에 로그인(로그인 상태 유지)한다. 로그인은 프로그램이 하지 않는다.
+  로그인이 풀려 있으면 중앙 .env 의 PERSONAL_KNOWLEDGE_INBOX__NAVER_ID·NAVER_PW 로 한 번 로그인해 본다(교사 요청 2026-12-22).
+  사람처럼 글자를 하나씩 치고 '로그인 상태 유지'를 켠다. 자동입력 방지 문자·2단계 인증·틀린 비밀번호가 나오면 멈추고
+  6시간 동안 다시 시도하지 않는다(거듭 틀리면 네이버가 막음 — util-ai-delegate 웹메일 로그인 경험). 비밀번호는 출력하지 않는다.
+  키가 없으면 예전처럼 사람이 `python collect.py clova-login` 창에서 로그인.
 - 데이터는 화면이 쓰는 clovanote-api.naver.com/v2 를 화면 안에서 fetch 로 부른다(쿠키 + 화면이 붙이는 note-* 머리말을 받아 씀).
 - 올리기는 사람이 하듯: '새 노트' → '파일 첨부'를 실제 마우스 신호로 누르고, 파일 고르기 창을 가로채 파일을 넣는다
   (프로그램 클릭·숨은 입력 칸에 바로 넣기는 화면이 무시함 — 2026-12-06 확인).
@@ -10,10 +13,12 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -23,6 +28,8 @@ import cdp_tab  # noqa: E402
 PORT = 9224
 HOME = "https://clovanote.naver.com/"
 API = "https://clovanote-api.naver.com/v2/w/{ws}"
+LOGIN_URL = "https://nid.naver.com/nidlogin.login?mode=form&url=" + urllib.parse.quote(HOME, safe="")
+RETRY_HOURS = 6   # 자동 로그인이 막히면 이만큼 쉬었다가 다시
 
 
 class ClovaError(RuntimeError):
@@ -91,9 +98,21 @@ class _Tab(cdp_tab.Tab):
         return m
 
 
+def login_problem(text: str) -> str:
+    """로그인 화면 글 → 사람이 봐야 할 이유('' 이면 아직 모름)."""
+    if "자동입력 방지" in text or "자동입력방지" in text:
+        return "자동입력 방지 문자가 나옴"
+    if "잘못 입력" in text or "일치하지 않" in text:
+        return "아이디·비밀번호가 맞지 않음"
+    if "2단계" in text or "새로운 기기" in text or "본인 확인" in text or "인증번호" in text:
+        return "2단계 인증·본인 확인이 필요함"
+    return ""
+
+
 class Clova:
-    def __init__(self, profile: Path, log=print):
+    def __init__(self, profile: Path, log=print, login: tuple[str, str] | None = None):
         self.profile, self.log = profile, log
+        self.login = login if login and all(login) else None
         self.launched = None
         self.t: _Tab | None = None
         self.ws = ""
@@ -118,11 +137,78 @@ class Clova:
         self.t.wait_ready(extra=3)
         href = self.t.js("location.href", await_promise=False) or ""
         m = re.search(r"/w/([^/?#]+)", href)
+        if ("nid.naver.com" in href or not m) and self.login:
+            href = self._auto_login()
+            m = re.search(r"/w/([^/?#]+)", href)
         if "nid.naver.com" in href or not m:
             raise NeedLogin("클로바 노트 전용 크롬에 네이버 로그인이 필요해요: python collect.py clova-login")
         self.ws = m.group(1)
         self._grab_headers()
         return self
+
+    # ── 자동 로그인 ──
+    def _fail_file(self) -> Path:
+        return self.profile.parent / "clova_login_fail.json"
+
+    def _type(self, selector: str, value: str) -> None:
+        self.t.js(f"document.querySelector({json.dumps(selector)}).focus()", await_promise=False)
+        for ch in value:  # 사람처럼 한 글자씩(값을 한꺼번에 넣으면 자동입력 방지 문자가 잘 붙음)
+            self.t.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": ch, "text": ch, "unmodifiedText": ch})
+            self.t.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": ch})
+            time.sleep(random.uniform(0.06, 0.18))
+
+    def _auto_login(self, wait: float = 25) -> str:
+        """.env 아이디·비밀번호로 한 번 로그인 → 로그인 뒤 주소. 막히면 NeedLogin(이유)."""
+        fail = self._fail_file()
+        try:
+            last = json.loads(fail.read_text(encoding="utf-8"))
+            if time.time() - last.get("at", 0) < RETRY_HOURS * 3600:
+                raise NeedLogin(f"자동 로그인이 막혀 쉬는 중({last.get('why', '')}) — 사람이 python collect.py clova-login 창에서 로그인")
+        except (OSError, ValueError):
+            pass
+        t = self.t
+        t.call("Page.navigate", {"url": LOGIN_URL})
+        t.wait_ready(extra=2)
+        if not t.js("!!(document.querySelector('#id') && document.querySelector('#pw'))", await_promise=False):
+            return self._login_failed("로그인 화면 모양이 바뀜(#id·#pw 없음)")
+        self.log("  네이버 자동 로그인 중…")
+        self._type("#id", self.login[0])
+        self._type("#pw", self.login[1])
+        t.js("(() => { const k = document.querySelector('#keep, input[name=nvlong]'); if (k && !k.checked) k.click(); })()",
+             await_promise=False)
+        xy = t.js("(() => { const b = document.querySelector('[id=\"log.login\"], button.btn_login, button[type=submit]');"
+                  " if (!b) return null; const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()",
+                  await_promise=False)
+        if not xy:
+            return self._login_failed("로그인 단추를 못 찾음")
+        for typ in ("mouseMoved", "mousePressed", "mouseReleased"):
+            t.call("Input.dispatchMouseEvent", {"type": typ, "x": xy[0], "y": xy[1], "button": "left", "clickCount": 1})
+        end = time.time() + wait
+        while time.time() < end:
+            time.sleep(1.5)
+            try:
+                href = t.js("location.href", await_promise=False) or ""
+            except Exception:  # noqa: BLE001 — 화면이 넘어가는 중
+                continue
+            if "clovanote.naver.com/w/" in href:
+                fail.unlink(missing_ok=True)
+                self.log("  네이버 자동 로그인 성공")
+                t.wait_ready(extra=2)
+                return href
+            if "clovanote.naver.com" in href and "nid.naver.com" not in href:
+                t.wait_ready(extra=3)
+                href = t.js("location.href", await_promise=False) or ""
+                if "/w/" in href:
+                    fail.unlink(missing_ok=True)
+                    return href
+            why = login_problem(t.js("document.body ? document.body.innerText.slice(0, 3000) : ''", await_promise=False) or "")
+            if why:
+                return self._login_failed(why)
+        return self._login_failed("로그인 뒤 화면이 넘어가지 않음")
+
+    def _login_failed(self, why: str) -> str:
+        self._fail_file().write_text(json.dumps({"at": time.time(), "why": why}, ensure_ascii=False), encoding="utf-8")
+        raise NeedLogin(f"자동 로그인 실패: {why} — 사람이 python collect.py clova-login 창에서 로그인(6시간 동안 다시 안 함)")
 
     def close(self) -> None:
         if self.launched:  # 내가 띄운 크롬만 닫는다

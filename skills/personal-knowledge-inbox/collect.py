@@ -530,7 +530,13 @@ def whisper_text(audio: Path) -> Path:
 
 def open_clova(log=print):
     import clova as clova_mod  # 크롬·websockets 는 필요할 때만
-    return clova_mod.Clova(data_dir() / "chrome_clova", log).open()
+    return clova_mod.Clova(data_dir() / "chrome_clova", log, login=naver_login()).open()
+
+
+def naver_login() -> tuple[str, str] | None:
+    """클로바 자동 로그인용 — 중앙 .env PERSONAL_KNOWLEDGE_INBOX__NAVER_ID·NAVER_PW (없으면 None, 사람이 로그인)."""
+    user, pw = cfg("NAVER_ID"), cfg("NAVER_PW")
+    return (user, pw) if user and pw else None
 
 
 def clova_step(st: dict, log=print, factory=None, app_notes: bool = False, wait_minutes: float = 30) -> None:
@@ -899,7 +905,7 @@ def main(argv=None) -> int:
     if args.cmd == "clova-login":
         import clova as clova_mod
         try:
-            c = clova_mod.Clova(data_dir() / "chrome_clova").open()
+            c = clova_mod.Clova(data_dir() / "chrome_clova", login=naver_login()).open()
             print(f"로그인돼 있어요. 최근 노트 {len(c.recent_notes())}개가 보여요.")
         except clova_mod.NeedLogin:
             print("열린 크롬 창에서 네이버에 로그인해 주세요('로그인 상태 유지' 체크). 끝나면 창은 닫아도 돼요.")

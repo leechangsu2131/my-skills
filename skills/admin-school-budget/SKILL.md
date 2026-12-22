@@ -60,6 +60,8 @@ python budget_request.py draft --prev "<본예산 편성 내역.xls>" --latest "
 ## 고칠 때
 - 행정실 엑셀의 금액 칸은 `#NAME?`(학교 서식의 `calstr()` 사용자 함수) — 금액은 산출식에서 계산한다(`amount_of`). 엑셀 숫자 칸은 '200000.0' 이라 숫자 그대로 읽어야 한다(소수점 0을 곱하면 0) (→ ISSUE-001).
 - 추경 요구서엔 **바뀌는 줄만** 있다 — 거기 없는 본예산 줄은 '그 추경에서 그대로'(→ ISSUE-001).
+- 학교 요구서 서식(xls)의 요구액 칸 `=calstr(F)` 는 서식 안 VBA 함수 — Excel COM 에서 `AutomationSecurity=1` 로 열면 계산된다. 수식 칸은 두고 글자 칸만 채운다(→ 2027_진행기록 12-22).
+- 기본지침이 hwpx 로 오면 zip 안 `Contents/section*.xml` 의 `<hp:t>` 만 모아도 글이 나온다(한글 COM 불필요). 학급 수 구간 권장액은 그 글에서 '학급 수' 표로 찾는다.
 - hwp 는 `HWPFrame.HwpObject` COM 으로 `SaveAs(…,'TEXT')`, 결과는 cp949. PowerShell `-Command` 에 경로를 인자로 넘기면 괄호·공백에서 깨진다 — 파이썬 win32com 으로(→ ISSUE-001).
 
 ## 문서

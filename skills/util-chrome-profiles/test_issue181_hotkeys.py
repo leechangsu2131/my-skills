@@ -179,7 +179,9 @@ def test_on_texts_uses_scanner_pause_line_without_ui_search(qapp, tmp_path, monk
         monkeypatch.setattr(mgr, "record_pause", lambda key, line: recorded.append(line) or False)
         mgr.pause_box.setChecked(True)
         mgr.reply_box.setChecked(False)
-        line = "오후 1:00까지 무료 메시지를 모두 사용했습니다."
+        soon = datetime.now() + cp.timedelta(hours=2)   # 고정 시각이면 그 시각 뒤엔 '지난 배너'로 무시돼 시험이 시간 따라 깨짐
+        ampm = "오전" if soon.hour < 12 else "오후"
+        line = f"{ampm} {(soon.hour % 12) or 12}:00까지 무료 메시지를 모두 사용했습니다."
         mgr.on_texts({hwnd: {"text": "본문\n" + line, "chat": None, "url": "", "pause_line": line}})
         assert called == [] and recorded == [line]          # 화면 스레드에서 다시 찾지 않음
         mgr.on_texts({hwnd: {"text": "본문", "chat": None, "url": ""}})   # 값이 없으면(손으로 읽기) 옛 길

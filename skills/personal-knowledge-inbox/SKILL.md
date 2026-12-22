@@ -17,9 +17,10 @@ metadata:
 | 단계 | 누가 | 무엇 |
 |---|---|---|
 | 1. 녹음 | 교사 | 갤럭시 음성 녹음 → **끝**(FolderSync 가 구글 드라이브 `녹음함`에 자동으로 올림, 아래 '준비'). 카톡 '나와의 채팅'으로 보내도 됨(`카카오톡 받은 파일`). 통화 녹음은 자동으로 뺌. 갈래는 파일 이름이나 첫마디("일기", "수업", "DIY", "연수")로 알려 주면 확실 |
+| 1-2. 수업 녹음 | 자동 | 수업 비서가 이 PC 에 저장한 수업 녹음(`sessions/<날짜>/*.webm`, 300KB 이상)을 그 스킬 `audio_export` 로 MP3 로 바꿔 같은 흐름에 태움(`LESSONS=0` 이면 끔) |
 | 2. 받아쓰기 | 자동(클로바 노트) | 전용 크롬(포트 9224, 창수 네이버 로그인)으로 [클로바 노트](https://clovanote.naver.com)에 올리고, 받아쓰기가 끝나면 글을 가져옴(최대 30분 기다림). 같은 이름 노트가 이미 있으면 다시 올리지 않음. 손으로 내려받은 txt/docx 도 받음 |
 | 3. Keep | 교사 | keep.google.com 에서 즐겨찾기 **'Keep 내보내기'** 한 번 누름 → `keep-날짜.json` |
-| 4. 준비 | 자동(매일 21:00) | `collect.py prep --quiet` — 1~2단계 + 다운로드 폴더의 Keep 파일 → Gemini CLI로 요약 초안·승격 판정. 볼트는 안 건드림. 올릴 녹음이 있을 때만 크롬 창이 잠깐 뜨고 닫힘 |
+| 4. 준비 | 자동(lee21 PC 매일 21:00, 교실 PC 12:30·16:00) | `collect.py prep --quiet` — 1~2단계 + 다운로드 폴더의 Keep 파일 → Gemini CLI로 요약 초안·승격 판정. 볼트는 안 건드림. 올릴 녹음이 있을 때만 크롬 창이 잠깐 뜨고 닫힘 |
 | 5. 넣기 | 자동 | `kind: 하루기록`(혼자 말한 일기·하루 일·DIY)은 `personal-daily-intake` inbox 에 하루 기록 md 로(그 스킬의 제미나이 지침 그대로, 못 바꾸면 요약 노트로 00_Inbox) → '하루 기록 저장해줘'에서 갈래별로. 나머지는 **모두** 볼트 `00_Inbox` 로(교사 결정 2026-12-06: 인박스에 먼저 넣고 거르기는 그 뒤). Gemini 판정은 노트 머리말 `판정`·`판정이유` 에. 비밀값 메모만 넣지 않음 |
 | 6. 거르기·옮기기 | LLM(Claude) → 교사 승인 | 인박스 정리(`personal-obsidansystem-main`): `판정: 버림` 은 지우기 후보, 나머지는 제목·속성·옮길 폴더 표 → 승인 후 이동 |
 
@@ -41,7 +42,7 @@ metadata:
 
 ## 준비
 - **갤럭시 → 드라이브 녹음함(한 번)**: Play 스토어 **FolderSync**(무료, 광고) → 계정 추가: Google Drive(구글 로그인) → 폴더 쌍 추가:
-  왼쪽(로컬) `내장 저장공간/Recordings/Voice Recorder`(삼성 음성 녹음 앱 기본 폴더), 오른쪽(원격) 내 드라이브 `녹음함`,
+  왼쪽(로컬) `내장 저장공간/Recordings/Voice Recorder`(삼성 음성 녹음 앱 기본 폴더), 오른쪽(원격) 내 드라이브 `녹음함` — **FolderSync 의 폴더 고르기 화면에서 '새 폴더'로 직접 만든다**(PC 에서 만든 폴더는 `SyncFailedException`·권한 오류, 2026-12-22),
   동기화 방식 **'원격 폴더로'(올리기만)**, 즉시 동기화 켜기(또는 예약 15~30분) · Wi-Fi 만 쓸지 고르기. 폰의 녹음은 지우지 않음.
   PC 쪽은 중앙 `.env` `PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR=G:\내 드라이브\녹음함`(설정됨 2026-12-22) — 처음 본 날 이미 있던 녹음은 건너뜀.
 - 클로바 노트: 전용 크롬 로그인 한 번(`python collect.py clova-login`), `pip install websockets`(이미 설치됨)
@@ -49,7 +50,8 @@ metadata:
 - 볼트 경로: 중앙 `.env` `PERSONAL_OBSIDANSYSTEM_MAIN__VAULT`
 - (선택) 이 PC 받아쓰기: `pip install faster-whisper` (Python 3.13 에 설치돼 있음)
 - Keep 북마클릿 만들기(한 번): `python collect.py bookmarklet` → 클립보드의 주소를 Chrome 새 즐겨찾기 URL 칸에 붙여 넣기, 이름 'Keep 내보내기'
-- 매일 자동 준비(한 번): `python collect.py schedule --time 21:00` (작업 스케줄러 `my-skills\지식 모으기`, 결과는 `data_dir()/log.txt`)
+- 매일 자동 준비(PC 마다 한 번): `python collect.py schedule --time 21:00` — 여러 시각은 `--time 12:30,16:00`(작업 이름 끝에 시각). 여러 PC 가 돌아도 드라이브 녹음은 `녹음함/_처리됨.txt` 로 한 PC 만 맡는다. 볼트는 `.env` 경로가 그 PC 에 없으면 그 PC Obsidian 이 연 볼트(`%APPDATA%\obsidian\obsidian.json`)
+- 새 PC 에서 처음: `python collect.py clova-login` 으로 뜬 창에서 네이버 로그인 한 번 (작업 스케줄러 `my-skills\지식 모으기`, 결과는 `data_dir()/log.txt`)
 
 ## 사용법
 ```powershell
@@ -68,6 +70,7 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 | `PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR` | `<내 문서>\카카오톡 받은 파일` | 카톡 PC 가 받은 파일을 두는 곳 |
 | `PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS` | Windows 다운로드 폴더 설정 | 클로바 받아쓰기·Keep 파일을 찾는 곳 |
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR` | 없음 | 녹음을 더 찾을 폴더(휴대폰이 자동으로 올리는 구글 드라이브 폴더, `;` 로 여럿). 처음 본 날 있던 녹음은 건너뜀, 카톡과 같은 이름·크기면 한 번만 |
+| `PERSONAL_KNOWLEDGE_INBOX__LESSONS` | `1` | `0` 이면 수업 비서 녹음을 가져오지 않음 |
 | `PERSONAL_KNOWLEDGE_INBOX__DROP` | 없음 | 한 군데 더(예: 구글 드라이브 폴더 — 휴대폰에서 받아쓴 글을 넣어 두기) |
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO` | `clova` | `whisper` 면 새 녹음을 이 PC 에서 바로 받아씀, 그 밖의 값이면 손으로 내려받은 txt 만 기다림 |
 | `PERSONAL_KNOWLEDGE_INBOX__CHROME` | 자동 | chrome.exe 경로(못 찾을 때) |
@@ -88,4 +91,6 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 ## 고칠 때
 - 녹음이 안 잡히면: `log.txt` 의 `녹음 폴더가 없어요(AUDIO_DIR)` → 그 PC 의 구글 드라이브 문자(G:)·폴더 이름 확인. `녹음 폴더 처음 봄 — 이미 있던 녹음 N개는 건너뜀` 은 정상(첫 실행만) (→ ISSUE-007).
 - 갈래 판정은 요약 지침(NOTE_PROMPT)의 `kind` 하나로 한다. 녹음 파일 이름을 지침에 넣으니(Gemini CLI 는 파일을 `doc.txt` 로 바꿔 읽음) 이름에 갈래 말을 넣으면 확실 (→ ISSUE-007).
+- FolderSync `dk.tacit.foldersync.exceptions.SyncFailedException`(구글 드라이브 권한) → 원격 폴더를 FolderSync 안에서 새로 만든다(앱은 자기가 만든 폴더만 쓸 수 있는 것으로 보임, 짐작) (→ ISSUE-007).
+- PC 가 여럿: 드라이브 녹음은 `_처리됨.txt`(이름|크기)를 먼저 적고 맡는다. 카톡·수업 녹음은 그 PC 에만 있어 겹치지 않음. 첫 실행 PC 는 7일 전 녹음부터 — 더 옛것이 필요하면 `state.json` `baseline` 을 앞당김 (→ ISSUE-007).
 - 하루 기록 바꾸기는 `personal-daily-intake` 의 `gem_instructions`·`extract_md`·`parse` 를 읽기만 빌린다 — 그 스킬 md 형식이 바뀌면 여기 시험(`test_daily_recording_goes_to_daily_intake_inbox`)이 먼저 깨진다.

@@ -12,7 +12,10 @@
 - **고른 길**: 메일(25MB 첨부 한도, 보낼 때 몇 번 누름)·카톡(밤 PC 카톡이 파일을 받아야 함)보다 **갤럭시 FolderSync → 구글 드라이브 `녹음함`** 이 녹음 뒤 할 일이 없음. 카톡 입구는 그대로 둠.
 - **바꾼 것**: ① `.env` `AUDIO_DIR` 폴더도 녹음을 찾음 — 처음 본 날 있던 녹음은 '기존'으로 건너뜀(동기화 앱이 옛 녹음을 한꺼번에 올려 클로바 월 300분을 쓰지 않게), 카톡·드라이브로 같은 이름·크기가 오면 한 번만. ② 요약 지침 kind 에 '수업' 추가, 녹음 파일 이름을 지침에 넣고 이름·첫마디의 갈래 말을 따르게. ③ `kind: 하루기록` → `send_daily` 가 daily-intake 의 제미나이 지침으로 하루 기록 md 를 만들어 그 inbox 에(실패하면 예전처럼 00_Inbox 요약). ④ 수업 녹음 막던 문구를 SKILL.md·공용 전사 노하우에서 지움.
 - **설정**: `G:\내 드라이브\녹음함` 만들고 중앙 `.env` 에 `PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR` 추가.
-- **남은 것**: 교사 폰 FolderSync 설정 → 밤 PC 에서 `git pull` 뒤 다음 21:00 실행 log.txt 확인. daily-intake `apply` 는 아직 표 확인 뒤(자동으로 할지 교사 결정 대기).
+- **12-22 낮 이어서**: 교사가 FolderSync 를 설정했으나 `dk.tacit.foldersync.exceptions.SyncFailedException`(구글 드라이브 권한 오류) — PC(드라이브 앱)에서 만든 `녹음함`에 못 씀으로 보고 빈 폴더를 지우고 FolderSync 안에서 새로 만들게 함(짐작, 확인 남음). 교사 요청 "이 pc에서 정해진 시간(12시 30분이나 4시 등)에 돌리는 것 시험도 할 겸 지금 한번" + "수업비서에 녹음된 2건도" →
+  ① 수업 비서 녹음(`sessions/<날짜>/*.webm`)을 `audio_export` 로 MP3 → 같은 흐름(짧은 조각 300KB 미만 뺌) ② 여러 PC 가 같은 드라이브 녹음을 두 번 처리하지 않게 `녹음함/_처리됨.txt` 공유 목록(다른 PC 가 이미 맡은 폴더면 '처음 봄 건너뛰기'도 안 함) ③ `.env` 볼트 경로가 다른 PC(lee21) 것이라 이 PC 에선 못 넣음 → Obsidian 이 연 볼트로 대신(daily-intake 도) ④ `schedule --time 12:30,16:00` 여러 시각.
+  이 PC 는 클로바 전용 크롬 로그인이 없어 교사가 한 번 로그인. 첫 실행 기준일은 12-13 으로 앞당겨 12-14 카톡 녹음도 포함.
+- **남은 것**: FolderSync 다시 설정 → 드라이브 녹음이 실제로 들어오는지 확인, lee21 PC 에서 `git pull`. daily-intake `apply` 는 아직 표 확인 뒤(자동으로 할지 교사 결정 대기).
 - **관련 파일**: `collect.py`(`audio_dirs`·`mark_existing_audio`·`same_audio_item`·`send_daily`), `tests/test_collect.py`, `docs/knowhow/transcription.md` §0-3
 - → 노하우: SKILL.md `## 고칠 때`, docs/knowhow/transcription.md §0-3
 

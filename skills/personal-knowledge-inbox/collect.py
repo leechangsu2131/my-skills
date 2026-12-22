@@ -15,6 +15,9 @@
   + .env PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR(휴대폰이 녹음을 자동으로 올리는 구글 드라이브 폴더, ; 로 여럿).
   '통화 녹음…' 은 빼고, 처음 실행한 날 7일 전보다 오래된 파일도 뺀다. AUDIO_DIR 폴더는 처음 본 날 이미 있던 녹음을
   건너뛴다(휴대폰 동기화가 옛 녹음을 한꺼번에 올려도 클로바 한도를 쓰지 않게). 같은 이름·크기 녹음은 한 번만.
+  AUDIO_DIR 폴더 안 `_처리됨.txt`(이름|크기 줄)를 여러 PC 가 함께 써서, 다른 PC 가 이미 맡은 녹음은 건너뛴다.
+- 수업 비서 녹음: teacherlesson-assistant 데이터 폴더 sessions/<날짜>/*.webm (이 PC 에서 녹음한 것). 그 스킬의
+  audio_export 로 MP3 를 만들어 같은 흐름에 태운다(.env PERSONAL_KNOWLEDGE_INBOX__LESSONS=0 이면 끔). 짧은 조각(300KB 미만)은 뺀다.
 - 선생님 혼자 그날 일·일기·만든 것을 말한 녹음(kind: 하루기록)은 00_Inbox 대신 personal-daily-intake inbox 에
   하루 기록 md 로 넣는다(그 스킬의 제미나이 지침 그대로) → '하루 기록 저장해줘' 때 갈래별로 나뉨.
 - 클로바 노트 받아쓰기(.txt/.docx)·Keep 북마클릿 파일(keep-*.json): 다운로드 폴더와 .env PERSONAL_KNOWLEDGE_INBOX__DROP 폴더.
@@ -168,18 +171,38 @@ def audio_dirs() -> list[Path]:
     return [kakao_dir()] + extra
 
 
+LEDGER = "_처리됨.txt"   # AUDIO_DIR 폴더 안 — 여러 PC 가 함께 보는 '맡은 녹음' 목록(이름|크기)
+
+
+def ledger_keys(folder: Path) -> set[str]:
+    try:
+        return {line.strip() for line in (folder / LEDGER).read_text(encoding="utf-8").splitlines() if line.strip()}
+    except OSError:
+        return set()
+
+
+def ledger_add(folder: Path, paths: list[Path]) -> None:
+    if paths:
+        with open(folder / LEDGER, "a", encoding="utf-8") as f:
+            f.writelines(f"{p.name}|{p.stat().st_size}\n" for p in paths)
+
+
 def mark_existing_audio(folder: Path, st: dict) -> int:
-    """AUDIO_DIR 폴더를 처음 보면 이미 있던 녹음은 '본 것'으로 — 동기화 앱이 옛 녹음을 한꺼번에 올려도 처리하지 않게."""
+    """AUDIO_DIR 폴더를 처음 보면 이미 있던 녹음은 '본 것'으로 — 동기화 앱이 옛 녹음을 한꺼번에 올려도 처리하지 않게.
+    다른 PC 가 이미 그 폴더를 맡고 있으면(_처리됨.txt 가 있음) 그 목록만 따른다(그 사이 새 녹음을 놓치지 않게)."""
     seen = st.setdefault("audio_dirs_seen", [])
     if str(folder) in seen or not folder.is_dir():
         return 0
-    n = 0
-    for p in folder.iterdir():
-        if p.is_file() and p.suffix.lower() in AUDIO_EXT:
-            st["files"].setdefault(file_key(p), "기존")
-            n += 1
     seen.append(str(folder))
-    return n
+    if (folder / LEDGER).exists():
+        return 0
+    old = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_EXT]
+    for p in old:
+        st["files"].setdefault(file_key(p), "기존")
+    ledger_add(folder, old)
+    if not old:
+        (folder / LEDGER).touch()
+    return len(old)
 
 
 def same_audio_item(p: Path, st: dict) -> dict | None:
@@ -189,16 +212,59 @@ def same_audio_item(p: Path, st: dict) -> dict | None:
                  and it.get("size") == size), None)
 
 
-def new_audio(folder: Path, st: dict) -> list[Path]:
+def new_audio(folder: Path, st: dict, shared: bool = False) -> list[Path]:
+    """shared(AUDIO_DIR)면 날짜 대신 그 폴더의 _처리됨.txt 로 거른다(휴대폰 동기화 앱이 파일 시각을 어떻게 남기든)."""
     if not folder.is_dir():
         return []
     since = datetime.fromisoformat(st["baseline"]).timestamp()
+    taken = ledger_keys(folder) if shared else set()
     out = []
     for p in sorted(folder.iterdir()):
         if (p.suffix.lower() in AUDIO_EXT and not p.name.startswith(SKIP_AUDIO_PREFIX)
-                and p.stat().st_mtime >= since and file_key(p) not in st["files"]):
+                and (shared or p.stat().st_mtime >= since) and file_key(p) not in st["files"]
+                and f"{p.name}|{p.stat().st_size}" not in taken):
             out.append(p)
     return out
+
+
+LESSON_EXT = {".webm", ".mp4", ".m4a", ".mp3", ".wav"}
+LESSON_MIN_BYTES = 300_000   # 몇십 초짜리 조각은 뺀다
+
+
+def lesson_dir() -> Path:
+    return data_dir().parent / "teacherlesson-assistant" / "sessions"
+
+
+def new_lessons(st: dict, now: float | None = None) -> list[Path]:
+    """수업 비서가 이 PC 에 저장한 수업 녹음(sessions/<날짜>/) 중 아직 안 본 것. 녹음 중(30초 안에 바뀜)은 다음에."""
+    root = lesson_dir()
+    if cfg("LESSONS", "1") == "0" or not root.is_dir():
+        return []
+    since = datetime.fromisoformat(st["baseline"]).timestamp()
+    now = time.time() if now is None else now
+    out = []
+    for day in sorted(d for d in root.iterdir() if d.is_dir()):
+        for p in sorted(day.iterdir()):
+            if (not p.is_file() or p.suffix.lower() not in LESSON_EXT or file_key(p) in st["files"]
+                    or p.stat().st_mtime < since or now - p.stat().st_mtime < 30):
+                continue
+            if p.stat().st_size < LESSON_MIN_BYTES:
+                st["files"][file_key(p)] = "짧음"
+                continue
+            out.append(p)
+    return out
+
+
+def lesson_mp3(src: Path) -> Path:
+    """수업 비서의 audio_export 로 클로바에 올릴 MP3(원본 옆 export/)."""
+    sys.path.insert(0, str(SKILLS / "teacherlesson-assistant"))
+    import audio_export
+    conf = {}
+    try:
+        conf = json.loads((data_dir().parent / "teacherlesson-assistant" / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    return audio_export.convert(src, "mp3", ffmpeg=audio_export.find_ffmpeg(conf))
 
 
 def read_text_file(p: Path) -> str:
@@ -391,7 +457,7 @@ def gemini(file: Path, prompt: str, ask=None) -> str:
 
 
 def summarize(transcript: Path, it: dict, ask=None) -> None:
-    md = clean_answer(gemini(transcript, NOTE_PROMPT.replace("{name}", it.get("source") or transcript.name), ask))
+    md = clean_answer(gemini(transcript, NOTE_PROMPT.replace("{name}", it.get("hint") or it.get("source") or transcript.name), ask))
     fm, _ = split_frontmatter(md)
     if not fm or "# " not in md:
         raise RuntimeError("요약 형식이 아님")
@@ -528,7 +594,10 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
             log(f"녹음 폴더가 없어요(AUDIO_DIR): {d}")
         elif (n := mark_existing_audio(d, st)):
             log(f"녹음 폴더 처음 봄 — 이미 있던 녹음 {n}개는 건너뜀: {d}")
-    for a in [p for d in [kakao, *extra] for p in new_audio(d, st)]:
+    found = [(p, None) for p in new_audio(kakao, st)] + [(p, d) for d in extra for p in new_audio(d, st, shared=True)]
+    for a, shared_dir in found:
+        if shared_dir:  # 다른 PC 가 같은 녹음을 맡지 않게 먼저 적어 둠
+            ledger_add(shared_dir, [a])
         same = same_audio_item(a, st)
         if same:  # 카톡·드라이브 두 곳으로 같은 녹음
             st["files"][file_key(a)] = same["no"]
@@ -537,6 +606,18 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
                       size=a.stat().st_size)
         st["files"][file_key(a)] = it["no"]
         log(f"새 녹음: {a.name}")
+        if engine == "whisper":
+            run_whisper(st, it, ask, log)
+    for src in new_lessons(st):
+        try:
+            mp3 = lesson_mp3(src)
+        except Exception as exc:  # noqa: BLE001 — ffmpeg 없음 등: 다음에 다시
+            log(f"수업 녹음 변환 실패({src.name}): {str(exc)[:120]}")
+            continue
+        it = add_item(st, kind="녹음", source=mp3.name, path=str(mp3), title=src.stem, status="클로바 대기",
+                      size=mp3.stat().st_size, recorded=src.parent.name, hint=f"수업 비서 수업 녹음 — {src.stem}")
+        st["files"][file_key(src)] = it["no"]
+        log(f"새 수업 녹음: {src.parent.name}/{src.name}")
         if engine == "whisper":
             run_whisper(st, it, ask, log)
     if engine == "clova":
@@ -642,12 +723,26 @@ def plan_table(st: dict) -> str:
     return "\n".join(rows) if len(rows) > 2 else "새로 들어온 것이 없어요."
 
 
+def obsidian_open_vault() -> Path | None:
+    """이 PC 의 Obsidian 이 연 볼트(%APPDATA%/obsidian/obsidian.json) — PC 마다 볼트 자리가 달라 .env 값이 없을 때."""
+    try:
+        vaults = json.loads((Path(os.environ.get("APPDATA", "")) / "obsidian" / "obsidian.json").read_text(encoding="utf-8"))["vaults"]
+    except (OSError, ValueError, KeyError):
+        return None
+    paths = [Path(v["path"]) for v in sorted(vaults.values(), key=lambda v: (not v.get("open"), -v.get("ts", 0)))
+             if v.get("path") and (Path(v["path"]) / "00_Inbox").is_dir()]
+    return paths[0] if paths else None
+
+
 def vault_path() -> Path:
     raw = (os.environ.get("PERSONAL_OBSIDANSYSTEM_MAIN__VAULT") or env_values("personal-obsidansystem-main").get("VAULT", "")).strip()
     raw = os.path.expandvars(raw)
-    if not raw or not Path(raw).is_dir():
-        raise SystemExit("볼트 경로가 없어요 — 중앙 .env 의 PERSONAL_OBSIDANSYSTEM_MAIN__VAULT 를 확인하세요.")
-    return Path(raw)
+    if raw and Path(raw).is_dir():
+        return Path(raw)
+    found = obsidian_open_vault()
+    if found:
+        return found
+    raise SystemExit("볼트 경로가 없어요 — 중앙 .env 의 PERSONAL_OBSIDANSYSTEM_MAIN__VAULT 를 확인하세요.")
 
 
 def safe_name(title: str) -> str:
@@ -661,6 +756,8 @@ def yaml_q(v: str) -> str:
 
 def recorded_date(it: dict) -> str:
     """'음성 261204_141043' → 2026-12-04, 못 읽으면 표에 들어온 날."""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", it.get("recorded") or ""):
+        return it["recorded"]
     m = re.search(r"(?<!\d)(\d{2})(\d{2})(\d{2})_\d{6}", it.get("source", ""))
     return f"20{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else (it.get("added") or "")[:10]
 
@@ -745,11 +842,17 @@ def bookmarklet() -> str:
     return "javascript:" + js.replace("%", "%25").replace("#", "%23")
 
 
-def schedule(time: str) -> int:
+def schedule(times: str) -> int:
+    """매일 prep 예약. '12:30,16:00' 처럼 여러 시각이면 작업을 하나씩(이름 끝에 시각)."""
     py = sys.executable.replace("python.exe", "pythonw.exe") if sys.executable.endswith("python.exe") else sys.executable
-    cmd = ["schtasks", "/Create", "/F", "/SC", "DAILY", "/ST", time, "/TN", r"my-skills\지식 모으기",
-           "/TR", f'"{py}" "{Path(__file__).resolve()}" prep --quiet']
-    return subprocess.run(cmd).returncode
+    many = [t.strip() for t in times.split(",") if t.strip()]
+    rc = 0
+    for t in many:
+        name = r"my-skills\지식 모으기" + (f" {t.replace(':', '')}" if len(many) > 1 else "")
+        cmd = ["schtasks", "/Create", "/F", "/SC", "DAILY", "/ST", t, "/TN", name,
+               "/TR", f'"{py}" "{Path(__file__).resolve()}" prep --quiet']
+        rc = rc or subprocess.run(cmd).returncode
+    return rc
 
 
 def main(argv=None) -> int:
@@ -768,7 +871,7 @@ def main(argv=None) -> int:
     sub.add_parser("take").add_argument("numbers", nargs="+", type=int)
     sub.add_parser("clova-login")
     sub.add_parser("bookmarklet")
-    sub.add_parser("schedule").add_argument("--time", default="21:00")
+    sub.add_parser("schedule").add_argument("--time", default="21:00", help="여러 시각은 쉼표로: 12:30,16:00")
     args = ap.parse_args(argv)
 
     if args.cmd == "bookmarklet":

@@ -4,7 +4,7 @@ description: 그날 있었던 일을 제미나이(스킬)에 쭉 말해 받은 �
 metadata:
   category: 개인·생활
   status: 개발
-  version: v0.1.0
+  version: v0.2.0
   summary: 제미나이 스킬이 받아쓰고 나눈 하루 기록 md를 일정DB 시트·Notion 독서 DB·옵시디언(daily/, 00_Inbox, 10_NOTE/수업)에 표로 확인받고 한 번에 나눠 넣는다. 같은 것을 두 번 넣지 않는다.
 ---
 
@@ -23,7 +23,8 @@ Notion·시트에는 처리할 것(할 일, 책 행)만 보낸다. mem 대신 �
    **정리본 없이 그냥 나눈 대화**(하루 기록 스킬 전에 한 대화 등)는 `python intake.py convert` — 그 json 에서 내가 한 말만 모아
    Gemini CLI 에 같은 지침으로 다시 정리시켜 inbox 에 md 로 둔다(날짜를 모르면 '확인 필요'에 '날짜 확인').
    북마클릿 없이: md 를 복사해 `내 문서\my-skills-data\personal-daily-intake\inbox\YYYY-MM-DD.md`로 저장해도 된다.
-3. Claude에게 "하루 기록 저장해줘" → Claude가 `plan`으로 표를 보여 준다 → 교사가 동의하면 `apply`.
+3. Claude에게 "하루 기록 저장해줘" → Claude가 `plan`으로 표를 보여 준다 → 교사가 동의하면 `route`(볼트 몫은 옵시디언 작업자에게) 또는 `apply`(볼트까지 이 PC 에서 직접).
+   **녹음 하루 기록**(`personal-knowledge-inbox` 가 받아씀)은 표 없이 곧바로 `route` 가 돈다(교사 결정 2026-12-22).
 
 ## 언제 쓰나
 - 제미나이 하루 기록 정리본을 저장할 때
@@ -45,6 +46,7 @@ Notion·시트에는 처리할 것(할 일, 책 행)만 보낸다. mem 대신 �
 python intake.py plan            # inbox 의 가장 최근 md → 표만 (아무것도 안 바꿈)
 python intake.py apply           # 표대로 넣기
 python intake.py apply 파일.md --skip notion   # 인터넷·권한 문제로 한쪽을 빼고
+python intake.py route [파일]   # 시트·Notion·아이디어는 바로, 볼트 몫은 옵시디언 작업자에게 새 대화로(util-worker-foreman pick→drafts→send)
 ```
 
 ## 갈래 → 보낼 곳
@@ -65,6 +67,10 @@ python intake.py apply 파일.md --skip notion   # 인터넷·권한 문제로 �
 | 개선 | 데이터 폴더 `ideas.json` 에 적음(대상 스킬을 낱말로 짐작) → `python intake.py ideas` 로 보고, 교사가 고른 것을 그 스킬 `ISSUES.md` 📌 백로그로 옮김 → S8 로 작업자에게 감 |
 | 모든 조각 | 볼트 `daily/YYYY-MM-DD.md` (원문 그대로 + '보낸 곳' 목록) |
 
+**Notion 은 2026-12-31 까지만**(교사 결정 2026-12-22 "올해까지는 노션 업무일지에 넣자") — 그 뒤 업무·일기·습관·독서 조각은 볼트 daily 에만(`NOTION_UNTIL`).
+
+**route — 볼트 몫은 옵시디언 작업자**(교사 결정 2026-12-22 "옵시디언 관리하는 크롬에게 맡겨서 넣는게 맞지 싶다"): 볼트 밖(시트·Notion·아이디어)은 이 PC 에서 바로 넣고, 볼트 몫(daily·새 노트·흡수 후보)은 `foreman.py pick … --group 옵시디언` 이 추천한 작업자에게 정리본을 붙여 새 대화로 맡긴다(글: 데이터 폴더 `handoff/<날짜>.txt`). 현황판이 없거나 빈 작업자가 없으면 예전처럼 볼트에 직접 쓴다.
+
 ## Claude 행동 지침
 - 먼저 `plan` 표를 보여 주고 교사가 동의한 뒤에만 `apply`. 표를 고치고 싶다고 하면 inbox 의 md 를 고친 뒤 다시 `plan`.
 - 원문은 고치지 않는다. 기존 노트는 고치지 않는다(새 파일만 만든다). 후보는 교사가 고르면 그때 손으로 반영한다.
@@ -72,6 +78,10 @@ python intake.py apply 파일.md --skip notion   # 인터넷·권한 문제로 �
 - 민감 조각(학생 이름·가족·건강·남의 사적인 일)은 화면 표에 제목을 내지 않는다. 볼트에는 넣되 `민감: true`를 단다.
 - **개선 아이디어 옮기기**: apply 뒤 `python intake.py ideas` 표를 보여 주고, 교사가 고른 번호를 그 스킬 `ISSUES.md` 📌 백로그 맨 위에 `### ISSUE-<다음 번호>: <제목> (날짜)` + `- **상태**: 📌 백로그 — 교사 아이디어(하루 기록 <날짜>)` + 내용으로 적는다. my-skills 는 공개 저장소라 학생 이름·사적인 내용은 빼고 기능만 쓴다. 대상이 `HomePage`·`invest-sheet(GitLab)`이면 그 저장소의 ISSUES 에, `(대상 확인 필요)`면 교사에게 묻는다. 옮긴 뒤 `python intake.py ideas --done <번호들>`.
 - 볼트 파일은 직접 커밋하지 않는다. 이창수의 Obsidian Git 자동 백업이 올린다(볼트 작업자 가이드).
+
+## 고칠 때
+- 작업자에게 보내는 글은 `HANDOFF`·`handoff_text`. 새 대화 '까닭'(`--why`)에 '선생님 결정·판단'이 있으면 foreman 이 막는다("선생님 결정은 그 질문이 나온 대화로", util-worker-foreman ISSUE-034) → 까닭은 '총괄이 맡김 — …' (→ ISSUE-009).
+- `route` 로그 '작업자에게 못 맡김(…) — 볼트에 직접 씀' 은 그 PC 에 크롬 프로필 매니저 현황판이 없을 때(밤 9시 다른 PC 등) 정상 (→ ISSUE-009).
 
 ## 문서
 - [gemini_bookmarklet.js](gemini_bookmarklet.js) — 제미나이 대화 내보내기 북마클릿 원본(`python intake.py bookmarklet` 이 한 줄로 만듦)

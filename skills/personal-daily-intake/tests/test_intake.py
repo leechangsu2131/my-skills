@@ -416,3 +416,67 @@ def test_one_impossible_date_does_not_block_other_sheet_rows(tmp_path):
     sheet.fail = False
     sent, screen, fails = intake.apply(doc, acts, tmp_path, sheet=sheet, ideas=tmp_path / "i.json")
     assert [r["내용"] for r in sheet.rows()] == ["가짜 일 하나"] and fails == 1 and len(sent) == 1
+
+
+# ---------- route: 볼트 몫은 옵시디언 작업자, 나머지는 바로 (ISSUE-009) ----------
+
+def _inbox_md(tmp_path):
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    md = inbox / "2026-11-27.md"
+    md.write_text(SAMPLE, encoding="utf-8")
+    return md
+
+
+def test_route_hands_vault_part_to_worker(tmp_path):
+    md, sheet, nt, got = _inbox_md(tmp_path), FakeSheet(), FakeNotion(), []
+    vault = tmp_path / "vault"
+    fails = intake.route(md, vault=vault, sheet=sheet, notion=nt, log=lambda m: None,
+                         handoff=lambda m, d, a, s: got.append((m.name, s)) or "180")
+    assert fails == 0 and got == [("2026-11-27.md", "녹음")]
+    assert not vault.exists(), "볼트에는 직접 안 씀 — 작업자 몫"
+    assert len(sheet.data) == 2 and "가르칠 수 있는 용기" in nt.books, "시트·Notion 은 바로"
+    assert not md.exists() and (md.parent / "done" / md.name).is_file()
+
+
+def test_route_writes_vault_itself_when_no_worker(tmp_path):
+    md, vault = _inbox_md(tmp_path), tmp_path / "vault"
+    def no_worker(*a):
+        raise RuntimeError("현황판 없음")
+    intake.route(md, vault=vault, sheet=FakeSheet(), notion=FakeNotion(), log=lambda m: None, handoff=no_worker)
+    assert (vault / "daily" / "2026-11-27.md").is_file(), "못 맡기면 예전처럼 볼트에 직접(잃지 않음)"
+    assert (vault / "10_NOTE/수업/짧은 안내가 3학년 집중을 살렸다.md").is_file()
+
+
+def test_notion_only_until_cutoff(tmp_path):
+    doc = intake.parse(SAMPLE)
+    acts = [a for a in intake.plan(doc) if a.dest.startswith("notion-")]
+    nt = FakeNotion()
+    _, screen, fails = intake.apply(doc, acts, tmp_path, notion=nt, skip={"vault"}, now=datetime(2027, 1, 2))
+    assert fails == 0 and nt.books == [] and all("년까지만" in s for s in screen)
+    intake.apply(doc, acts, tmp_path, notion=nt, skip={"vault"}, now=datetime(2026, 12, 31))
+    assert nt.books, "12-31 까지는 넣음"
+
+
+def test_handoff_vault_calls_foreman(tmp_path, monkeypatch):
+    monkeypatch.setattr(intake, "data_dir", lambda *a: tmp_path)
+    md = _inbox_md(tmp_path)
+    doc = intake.parse(SAMPLE)
+    calls = []
+    class R:
+        def __init__(self, out):
+            self.stdout, self.stderr = out, ""
+    def run(cmd, **kw):
+        calls.append(cmd[2:])
+        return R({"pick": "추천: 186 → python foreman.py drafts 186 --new", "drafts": "칸 채움", "send": "✉ 186: 첫 메시지를 보냈습니다"}[cmd[2]])
+    assert intake.handoff_vault(md, doc, intake.plan(doc), run=run) == "186"
+    assert [c[0] for c in calls] == ["pick", "drafts", "send"] and "--approve" in calls[1]
+    why = calls[1][calls[1].index("--why") + 1]
+    assert "선생님" not in why, "새 대화 까닭에 '선생님 결정' 이 있으면 foreman 이 막음(ISSUE-034)"
+    text = (tmp_path / "handoff" / "2026-11-27.txt").read_text(encoding="utf-8")
+    assert "10_NOTE/수업/짧은 안내가 3학년 집중을 살렸다.md" in text and "claude-web-186.md" in text
+    assert "김가나" not in text, "민감 조각 제목은 글에 안 씀"
+    monkeypatch.setattr(intake, "data_dir", lambda *a: tmp_path)
+    import pytest
+    with pytest.raises(RuntimeError):
+        intake.handoff_vault(md, doc, [], run=lambda c, **k: R("맡길 수 있음 없음"))

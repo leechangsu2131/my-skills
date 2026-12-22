@@ -342,6 +342,10 @@ def test_daily_recording_goes_to_daily_intake_inbox(env, monkeypatch):
     t = env["data"] / "t.txt"
     t.write_text("일기. 오늘 창고 정리를 했다", encoding="utf-8")
     collect.add_item(st, kind="녹음", source="음성 261222_090000.m4a", title="t", transcript=str(t), status="요약 대기")
+    import intake
+    routed = []
+    monkeypatch.setattr(intake, "route", lambda md, source, log: routed.append((md.name, source)) or 0)
+    monkeypatch.setattr(intake, "load_env", lambda **k: None)   # 실제 .env 를 올리면 다른 시험에 AUDIO_DIR 따위가 샘
     asked = []
     def ask(f, p):
         asked.append(p)
@@ -352,6 +356,7 @@ def test_daily_recording_goes_to_daily_intake_inbox(env, monkeypatch):
     out = env["data"].parent / "personal-daily-intake" / "inbox" / "2026-12-22.md"
     assert out.is_file() and "[일기] 겨울 준비" in out.read_text(encoding="utf-8")
     assert st["items"][0]["status"] == "하루기록 보냄"
+    assert routed == [("2026-12-22.md", "녹음")] and st["items"][0]["daily_route"] == "나눠 넣음", "바로 나눠 넣기(route)"
     assert not (env["vault"] / "00_Inbox").exists() or not list((env["vault"] / "00_Inbox").iterdir()), "00_Inbox 엔 안 넣음"
 
 

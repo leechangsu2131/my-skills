@@ -93,6 +93,7 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 - 녹음이 안 잡히면: `log.txt` 의 `녹음 폴더가 없어요(AUDIO_DIR)` → 그 PC 의 구글 드라이브 문자(G:)·폴더 이름 확인. `녹음 폴더 처음 봄 — 이미 있던 녹음 N개는 건너뜀` 은 정상(첫 실행만) (→ ISSUE-007).
 - 갈래 판정은 요약 지침(NOTE_PROMPT)의 `kind` 하나로 한다. 녹음 파일 이름을 지침에 넣으니(Gemini CLI 는 파일을 `doc.txt` 로 바꿔 읽음) 이름에 갈래 말을 넣으면 확실 (→ ISSUE-007).
 - FolderSync `dk.tacit.foldersync.exceptions.SyncFailedException`(구글 드라이브 권한) → 원격 폴더를 FolderSync 안에서 새로 만든다(앱은 자기가 만든 폴더만 쓸 수 있는 것으로 보임, 짐작) (→ ISSUE-007).
-- 자동 로그인 막힘: `clova_login_fail.json`(데이터 폴더, 시각·이유)이 있으면 6시간 쉼 — 사람이 로그인한 뒤 지워도 됨. 로그인 화면 칸은 `#id`·`#pw`·`#keep`·`[id="log.login"]`(2026-12-22 기준, 실제 화면으로는 아직 미확인) (→ ISSUE-009).
+- 자동 로그인 막힘: `clova_login_fail.json`(데이터 폴더, 시각·이유)이 있으면 6시간 쉼 — 사람이 로그인한 뒤 지워도 됨. 로그인 화면(2026-12-22 확인): `#id`·`#pw`·상태 유지 `#loginStay`(name=nvlong)·보이는 '로그인' 단추 `#loginBtn_row`(같은 모양 숨은 단추 `loginBtn_column`·`passkeyBtn_*` 도 있음 — 보이는 것만). 키 신호로 한 글자씩 치면 자동입력 방지 없이 통과. `로그인 단추를 못 찾음` → 화면이 바뀐 것 (→ ISSUE-009).
+- 제목이 `제목 — …`·`수업 — …` 처럼 꼬리표가 붙으면 `strip_title_tag` (Gemini 가 지침의 예시 줄을 따라 씀) (→ ISSUE-007).
 - PC 가 여럿: 드라이브 녹음은 `_처리됨.txt`(이름|크기)를 먼저 적고 맡는다. 카톡·수업 녹음은 그 PC 에만 있어 겹치지 않음. 첫 실행 PC 는 7일 전 녹음부터 — 더 옛것이 필요하면 `state.json` `baseline` 을 앞당김 (→ ISSUE-007).
 - 하루 기록 바꾸기는 `personal-daily-intake` 의 `gem_instructions`·`extract_md`·`parse` 를 읽기만 빌린다 — 그 스킬 md 형식이 바뀌면 여기 시험(`test_daily_recording_goes_to_daily_intake_inbox`)이 먼저 깨진다.

@@ -459,3 +459,10 @@ def test_naver_login_from_env(monkeypatch):
     assert collect.naver_login() is None
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_PW", "x")
     assert collect.naver_login() == ("someone", "x")
+
+
+def test_strip_title_tag():
+    assert collect.strip_title_tag("제목 — 국어 시간에 사실과 생각을 구분한다") == "국어 시간에 사실과 생각을 구분한다"
+    assert collect.strip_title_tag("교육활동 피드백 — 외부 교육과 생존 수영을 돌아보다") == "외부 교육과 생존 수영을 돌아보다"
+    assert collect.strip_title_tag("질문을 바꾸면 수업이 깊어진다") == "질문을 바꾸면 수업이 깊어진다"
+    assert collect.strip_title_tag("수업 — 짧음") == "수업 — 짧음"

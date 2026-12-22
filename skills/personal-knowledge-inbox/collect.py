@@ -60,7 +60,7 @@ topic: [구체적 대상 1~3개]
 type: 리소스
 민감: false   (학생·학부모 이름이나 가족·건강 같은 사적인 내용이 나오면 true)
 ---
-# 제목 — "주어 + 핵심 주장" 형태, 내용을 짐작할 수 있게
+# (여기에 제목: "주어 + 핵심 주장" 한 문장만. 앞에 갈래·"제목" 같은 꼬리표를 붙이지 마라. 예: 질문을 바꾸면 수업이 깊어진다)
 
 ## 한 줄 요약
 
@@ -455,10 +455,18 @@ def clean_answer(answer: str) -> str:
     return text[i:].strip() + "\n" if i != -1 else text.strip() + "\n"
 
 
+TITLE_TAG = re.compile(r"^(?:제목|[^\s—:]{1,6}(?: [^\s—:]{1,6})?)\s*[—:]\s+")   # '수업 — …', '제목: …' 같은 앞 꼬리표
+
+
+def strip_title_tag(title: str) -> str:
+    rest = TITLE_TAG.sub("", title, count=1).strip().strip('"')
+    return rest if len(rest) >= 8 else title
+
+
 def draft_title(md: str) -> str:
     _fm, body = split_frontmatter(md)
     m = re.search(r"^#\s+(.+)$", body, re.M)
-    return m.group(1).strip() if m else "제목 없음"
+    return strip_title_tag(m.group(1).strip()) if m else "제목 없음"
 
 
 def gemini(file: Path, prompt: str, ask=None) -> str:
@@ -476,6 +484,7 @@ def summarize(transcript: Path, it: dict, ask=None) -> None:
         raise RuntimeError("요약 형식이 아님")
     draft = data_dir() / "drafts" / f"{it['no']:04d}.md"
     draft.parent.mkdir(parents=True, exist_ok=True)
+    md = re.sub(r"^#\s+(.+)$", lambda m: "# " + strip_title_tag(m.group(1).strip()), md, count=1, flags=re.M)
     draft.write_text(md, encoding="utf-8")
     it.update(draft=str(draft), title=draft_title(md), domain=fm.get("domain", ""), note_kind=fm.get("kind", ""),
               sensitive=fm.get("민감", "").lower() == "true", status="대기")

@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import pathlib
+import platform
 import re
 import shutil
 import subprocess
@@ -40,6 +41,7 @@ sys.path.insert(0, str(SKILL_DIR))
 import audio_export  # noqa: E402  (녹음 → 클로바노트용 MP3, T99)
 import day_cleanup  # noqa: E402  (쉬는 시간 녹음 지울 후보, T118)
 import lesson_analysis_api  # noqa: E402  (교사 복기 음성 + 차시 지도서 분석)
+import feedback  # noqa: E402  (📣 신고·제안)
 import ment  # noqa: E402  (학생 대응 멘트 도우미, T106)
 import school_info  # noqa: E402  (급식·날씨 한 줄, T109)
 import schedule_panel  # noqa: E402  (일정·할 일 칸, T107)
@@ -62,6 +64,7 @@ STT_WORDS_PATH = DATA / transcribe.WORDS_FILE  # 학생 이름이 들어갈 수 
 STT_MAX_WORDS, STT_MAX_FIXES, STT_MAX_LEN = 200, 300, 40
 SUBMISSIONS = DATA / "submissions"
 ROSTER_PATH = DATA / "roster.txt"  # 선택: 줄 순서 = 번호. 이름은 이 PC 화면에만 보냄
+FEEDBACK_ERRORS = feedback.ErrorLog()  # 신고에 붙일 최근 서버 오류(메모리, 서버를 끄면 사라짐)
 DEFAULT_AI_SITES = [
     {"name": "Claude", "url": "https://claude.ai/new"},
     {"name": "Gemini", "url": "https://gemini.google.com/app"},
@@ -850,6 +853,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, value, code: int = 200) -> None:
+        if code >= 400 and not self.path.startswith("/api/feedback"):  # 📣 신고에 붙일 오류 기록
+            FEEDBACK_ERRORS.add(f"{self.command} {self.path.split('?')[0]} → {code}",
+                                value.get("message", "") if isinstance(value, dict) else "")
         self._send(code, json.dumps(value, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def _send_audio(self, path: pathlib.Path) -> None:
@@ -974,6 +980,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(school_info.get_school_info(env, DATA / "school_info_cache.json"))
         if url.path == "/agenda.js":
             return self._send(200, (WEB / "agenda.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/feedback.js":
+            return self._send(200, (WEB / "feedback.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/stt_words.js":
             return self._send(200, (WEB / "stt_words.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/api/stt-words":
@@ -1183,6 +1191,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(save_flow(body))
             if url.path == "/api/stt-words":
                 return self._json(stt_words_save(body))
+            if url.path == "/api/feedback":
+                return self._json(feedback_save(body))
             if url.path.startswith("/api/day-cleanup/"):
                 return self._json(day_cleanup_post(url.path.rsplit("/", 1)[-1], body))
             if url.path == "/api/submissions":
@@ -1313,6 +1323,19 @@ def day_cleanup_post(action: str, body: dict) -> dict:
     except day_cleanup.CleanupError as exc:
         raise RuntimeError(str(exc)) from exc
     raise ValueError("없는 동작이에요.")
+
+
+def feedback_save(body: dict) -> dict:
+    """📣 신고·제안 저장(feedback.py). 서버 상태는 비밀값 없이 켜짐/꺼짐만."""
+    env = {**env_values(SKILL), **os.environ}
+    info = {"commit": feedback.git_head(SKILL_DIR), "python": platform.python_version(), "platform": platform.platform(),
+            "schedule_backend": str(load_config().get("schedule_backend", "supabase")),
+            "supabase_keys": bool((env.get("SUPABASE_URL") or env.get("NEXT_PUBLIC_SUPABASE_URL")) and env.get("SUPABASE_SERVICE_ROLE_KEY")),
+            "ffmpeg": bool(shutil.which("ffmpeg"))}
+    out = feedback.save(DATA, body, server_info=info, errors=FEEDBACK_ERRORS.recent())
+    msg = ("신고를 저장했어요. Claude 에게 '신고 확인해줘'라고 말하면 읽어 봐요." if out["kind"] == "report"
+           else "제안을 저장했어요. Claude 에게 '제안 확인해줘'라고 말하면 읽어 봐요.")
+    return {"status": "success", "message": msg, **out}
 
 
 def stt_words_get() -> dict:
@@ -1723,13 +1746,19 @@ def ment_count(body: dict) -> dict:
     return {"status": "success", "count": n}
 
 
+class _Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):  # 처리 못 한 예외를 신고에 붙일 수 있게 담고, 원래대로 화면에도 찍는다
+        FEEDBACK_ERRORS.add_exception()
+        super().handle_error(request, client_address)
+
+
 def main() -> None:
     cfg = load_config()
     FLOWS.mkdir(parents=True, exist_ok=True)
     UNITS.mkdir(parents=True, exist_ok=True)
     SESSIONS.mkdir(parents=True, exist_ok=True)
     port = int(cfg.get("port", 5180))
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = _Server(("127.0.0.1", port), Handler)
     url = f"http://127.0.0.1:{port}/"
     print(f"수업 비서: {url}\n데이터: {DATA}\n끄려면 이 창에서 Ctrl+C")
     if "--open" in sys.argv:

@@ -678,3 +678,54 @@ def test_pin_pc_by_email_and_clear_and_accounts_label(monkeypatch, tmp_path, cap
     out = capsys.readouterr().out
     assert "[PC 전용]" not in out
     assert "[HOME 전용]" in out
+
+
+def test_window_open_needs_a_first_message():
+    """ISSUE-114: 안 시작한 안티그래비티는 '다시 참'이 늘 지금+7일, 지난 날짜는 다시 찬 것."""
+    now = datetime(2026, 12, 23, tzinfo=timezone.utc)
+    at = lambda **kw: (now + timedelta(**kw)).isoformat()
+    assert not d._window_open("agy", {"used_percent": 0, "resets_at": at(days=7)}, now)
+    assert d._window_open("agy", {"used_percent": 0, "resets_at": at(days=6, hours=23)}, now)   # 1% 도 안 썼지만 시작함
+    assert d._window_open("agy", {"used_percent": 40, "resets_at": at(days=2)}, now)
+    assert not d._window_open("agy", {"used_percent": 100, "resets_at": at(days=-3)}, now)
+    assert d._window_open("codex", {"used_percent": 0, "resets_at": at(days=30)}, now)
+    assert not d._window_open("codex", {"used_percent": None, "resets_at": None}, now)
+
+
+def test_start_windows_sends_only_to_refilled_accounts(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    now = datetime.now(timezone.utc)
+    iso = lambda **kw: (now + timedelta(**kw)).isoformat()
+    row = lambda mail, **kw: {"email": mail, "status": "ok", "paused_until": None, "last_used": "2026-12-12T00:00:00+00:00", **kw}
+    d._save({"codex": {"default": row("c@x")}, "agy": {
+        "default": row("same@x"), "same": row("same@x"), "busy": row("busy@x"), "gone": row("gone@x", status="login"),
+        "other": row("other@x", only_pc="다른PC")}})
+    reads = {"busy": {"used_percent": 30.0, "resets_at": iso(days=3)}}
+    monkeypatch.setattr(d, "_read_agy_limits", lambda n: reads.get(n, {"used_percent": 0.0, "resets_at": iso(days=7, minutes=1)}))
+    sent = []
+    def fake_run(args):
+        sent.append((args.engine, args.account))
+        entry = d._state()["agy"][args.account]
+        entry["last_used"] = now.isoformat()
+        d._save_entry("agy", args.account, entry)
+        return 0
+    monkeypatch.setattr(d, "_run", fake_run)
+    assert d.main(["start", "agy", "--dry-run"]) == 0 and sent == []
+    assert "시작시킬 계정 1개: agy/same" in capsys.readouterr().out
+    assert d.main(["start", "agy"]) == 0 and sent == [("agy", "same")]
+    assert not d._agy_started_today(d._state()["agy"]["same"])   # 하루 몫에 안 셈
+
+
+def test_refresh_reports_accounts_it_could_not_read(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setattr(d, "_read_agy_limits", lambda n: None)
+    d.main(["accounts", "--refresh"])
+    assert "못 읽어 옛 값 그대로인 계정 1개: default" in capsys.readouterr().out
+
+
+def test_agy_waits_while_exe_is_missing(monkeypatch, tmp_path):
+    exe = tmp_path / "agy.exe"
+    naps = []
+    monkeypatch.setattr(d.time, "sleep", lambda s: (naps.append(s), len(naps) == 2 and exe.write_text("x")))
+    monkeypatch.setattr(d.subprocess, "run", lambda cmd, **kw: SimpleNamespace(returncode=0, stdout="ok", stderr=""))
+    assert d._run_process("agy", [str(exe), "usage"], {}, None, 5)[0] == 0 and len(naps) == 2

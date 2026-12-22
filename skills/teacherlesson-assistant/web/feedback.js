@@ -1,0 +1,108 @@
+// 📣 신고·제안 — 위쪽 📣 단추(또는 Ctrl+Alt+Q)로 작은 창을 열어 문제 신고·제안을 남긴다. 서버(feedback.py)가 이 PC 데이터 폴더에 저장한다.
+// 순수 함수(Node 시험)와 화면 코드. 수업 메모·녹음·학생 이름은 보내지 않는다 — 날짜·교시·과목·차시 이름만.
+
+const FB_MAX_ERRORS = 20;
+const FB_MAX_ERR_LEN = 300;
+
+// 화면 오류 글 한 줄로(여러 줄·긴 글 자름)
+function fbShort(x, n = FB_MAX_ERR_LEN) { return String(x == null ? '' : x).replace(/\s+/g, ' ').trim().slice(0, n); }
+
+// 오류 목록에 한 줄 더하기: 같은 글이 바로 이어지면 횟수만 올리고, 최근 FB_MAX_ERRORS 개만 둔다
+function fbPushError(list, msg) {
+  const text = fbShort(msg);
+  if (!text) return list;
+  const last = list[list.length - 1];
+  if (last && last.text === text) last.count += 1;
+  else list.push({ text, count: 1 });
+  while (list.length > FB_MAX_ERRORS) list.shift();
+  return list;
+}
+
+// 서버로 보낼 글 목록("글 ×3")
+function fbErrorLines(list) { return list.map(e => (e.count > 1 ? `${e.text} ×${e.count}` : e.text)); }
+
+/** 지금 화면 상태에서 보낼 값만 골라 담는다(허용 낱말뿐 — 메모·이름 없음). env 는 시험 때 가짜로 넣는다. */
+function fbContext(env) {
+  const S = env.S || null, cur = env.cur || null;
+  const out = { mode: env.focus ? 'focus' : 'normal', viewport: `${env.width || 0}x${env.height || 0}`, user_agent: env.ua || '', page_errors: fbErrorLines(env.errors || []) };
+  if (S && S.date) out.date = S.date;
+  if (cur) {
+    if (cur.period != null) out.period = String(cur.period);
+    for (const k of ['subject', 'title', 'record_key']) if (cur[k]) out[k] = String(cur[k]);
+  }
+  return out;
+}
+
+function fbBuildBody(kind, text, context) { return { kind, text: String(text || ''), client: context }; }
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { fbShort, fbPushError, fbErrorLines, fbContext, fbBuildBody };
+}
+
+// ──────── 화면 (브라우저에서만) ────────
+if (typeof document !== 'undefined') {
+  const fbErrors = [];   // 이 창을 연 뒤 생긴 화면 오류(맨 처음 줄에서 켜 둬서 다른 스크립트 오류도 잡힘)
+  window.addEventListener('error', e => fbPushError(fbErrors, `${e.message || '오류'} (${(e.filename || '').split('/').pop()}:${e.lineno || 0})`));
+  window.addEventListener('unhandledrejection', e => fbPushError(fbErrors, `처리 안 된 약속 오류: ${e.reason && e.reason.message ? e.reason.message : e.reason}`));
+
+  const fbCurrentContext = () => fbContext({
+    S: typeof S !== 'undefined' ? S : null, cur: typeof cur !== 'undefined' ? cur : null,   // index.html 의 전역 let
+    focus: document.body.classList.contains('focus-mode'), width: window.innerWidth, height: window.innerHeight,
+    ua: navigator.userAgent, errors: fbErrors,
+  });
+
+  let dlg = null;
+  const fbBuild = () => {
+    dlg = document.createElement('dialog');
+    dlg.id = 'fbDialog';
+    dlg.style.cssText = 'max-width:520px;width:92vw;border:1px solid var(--line,#ccd);border-radius:12px;padding:16px;background:var(--card,#fff);color:var(--ink,#222)';
+    dlg.innerHTML = `
+      <form method="dialog" id="fbForm">
+        <h3 style="margin:0 0 8px">📣 신고·제안</h3>
+        <div class="row" style="gap:14px;margin-bottom:8px">
+          <label><input type="radio" name="fbKind" value="report" checked> 🐞 문제 신고</label>
+          <label><input type="radio" name="fbKind" value="idea"> 💡 제안·바라는 기능</label>
+        </div>
+        <textarea id="fbText" rows="5" maxlength="2000" style="width:100%" placeholder="무엇이 이상했나요? (문제 신고는 비워도 돼요)"></textarea>
+        <p class="muted" id="fbNote" style="margin:6px 0">문제 신고에는 지금 보는 날짜·교시·차시와 최근 오류 기록이 같이 저장돼요. <b>수업 메모·녹음은 붙지 않아요.</b> 이 PC 에만 저장돼요.</p>
+        <div class="row" style="gap:8px;justify-content:flex-end;align-items:center">
+          <span id="fbMsg" class="muted"></span>
+          <button type="button" class="ghost" id="fbCancel">닫기</button>
+          <button type="button" id="fbSend">보내기</button>
+        </div>
+      </form>`;
+    document.body.appendChild(dlg);
+    const kind = () => dlg.querySelector('input[name=fbKind]:checked').value;
+    dlg.querySelectorAll('input[name=fbKind]').forEach(r => r.addEventListener('change', () => {
+      dlg.querySelector('#fbText').placeholder = kind() === 'idea' ? '이런 기능이 있으면 좋겠어요 (한 줄이라도)' : '무엇이 이상했나요? (문제 신고는 비워도 돼요)';
+    }));
+    dlg.querySelector('#fbCancel').onclick = () => dlg.close();
+    dlg.querySelector('#fbSend').onclick = async () => {
+      const text = dlg.querySelector('#fbText').value, k = kind(), msg = dlg.querySelector('#fbMsg');
+      if (k === 'idea' && !text.trim()) { msg.textContent = '제안 내용을 한 줄이라도 적어 주세요.'; return; }
+      dlg.querySelector('#fbSend').disabled = true;
+      try {
+        const r = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fbBuildBody(k, text, fbCurrentContext())) });
+        const j = await r.json().catch(() => ({ status: 'error', message: '응답을 읽지 못했어요' }));
+        if (j.status === 'success') {
+          dlg.querySelector('#fbText').value = '';
+          msg.textContent = '';
+          dlg.close();
+          if (typeof toast === 'function') toast(j.message);
+        } else msg.textContent = j.message || '저장하지 못했어요.';
+      } catch (e) { msg.textContent = '서버에 연결하지 못했어요. 수업 비서 서버가 켜져 있나요?'; }
+      dlg.querySelector('#fbSend').disabled = false;
+    };
+  };
+  const fbOpen = () => {
+    if (!dlg) fbBuild();
+    dlg.querySelector('#fbMsg').textContent = '';
+    if (!dlg.open) dlg.showModal();
+    dlg.querySelector('#fbText').focus();
+  };
+  const fbBind = () => { const b = document.getElementById('feedbackBtn'); if (b) b.onclick = fbOpen; };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fbBind); else fbBind();
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'q') { e.preventDefault(); fbOpen(); }
+  });
+}

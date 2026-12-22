@@ -9,6 +9,9 @@
     python edufine_poomui_cdp.py list --from 20260101 [--kw 키워드]   # 품의 목록 + 개요(관련 문서번호 찾기)
     python edufine_poomui_cdp.py fill plan.json                # 품의등록 화면에 채우기만 (저장 안 함)
     python edufine_poomui_cdp.py fill plan.json --save         # 채우고 [저장] → 품의번호 출력
+    python edufine_poomui_cdp.py append <품의번호> add.json --save   # 품의등록 창에 열린 저장한 품의에 품목 더하기
+      add.json: {"items":[{"budget":"<산출내역>","name":..,"spec":..,"qty":..,"unit":"개","price":..,"s2b":..,"rm":..}],
+                 "title":"(바꿀 때만)","summary":"(바꿀 때만 — 소요예산·외 n종 고치기)"}
 
 plan.json 형식 (예산은 예산선택 창의 산출내역(cptBasisCn) 이름 그대로):
 {
@@ -172,6 +175,46 @@ class Edufine:
         res.update(self.run(W + "var m=f.divMain.form;return {saved:true,품의번호:m.edtCnsulNo.value,상태:m.edtProgrsSts.value,msgs:window.__efMsgs};"))
         return res
 
+    # ── 저장한 품의에 품목 더하기 ──
+    def append(self, cnsul_no: str, plan: dict, save: bool = False) -> dict:
+        """품의등록 창에 열려 있는 저장한 품의(cnsul_no)에 품목 행을 더한다(ISSUE-018).
+        fill 은 예산 선택부터 새로 하므로 저장한 품의에는 못 쓴다. 이미 고른 예산 행(cptDtl)에 [행추가]한다.
+        plan: {"items":[{"budget":"<산출내역>",...fill 과 같은 칸}], "title":선택, "summary":선택}"""
+        wins = [w for w in self.windows() if MENU_REG in w and self.run(self.W(w) + "return !!f.divMain;")]
+        if not wins:
+            raise SystemExit("품의등록 창이 없습니다. 에듀파인에서 그 품의를 품의등록 화면에 연 뒤 다시 하세요.")
+        W = self.W(wins[-1])
+        res = self.run(W + r"""var plan=%s;var no=%s;var m=f.divMain.form;if(m.edtCnsulNo.value!=no)return {err:'열린 품의가 다름: '+m.edtCnsulNo.value};
+          var b=f.grdBgtDtl.getBindDataset();var d=f.grdPrdlstDtl.getBindDataset();function v(x){return x&&x.hi!==undefined?x.hi:Number(x)}
+          var uds=w.form.dsEAB0005200||f.dsEAB0005200;var unit={};if(uds){for(var i=0;i<uds.rowcount;i++)unit[uds.getColumn(i,'cmmnDetailCdNm')]=uds.getColumn(i,'cmmnDetailCd')}
+          var fs0=d.filterstr;d.filter('');var have={};for(var r=0;r<d.rowcount;r++){if(d.getRowType(r)!=8)have[d.getColumn(r,'prdlstCn')]=1}d.filter(fs0);
+          var bidx={};for(var i=0;i<b.rowcount;i++){if(b.getRowType(i)!=8)bidx[b.getColumn(i,'cptDtl')]=i}
+          for(var k=0;k<plan.items.length;k++){var it=plan.items[k];if(have[it.name])return {err:'이미 있는 품목: '+it.name};if(bidx[it.budget]===undefined)return {err:'이 품의에 없는 예산: '+it.budget}}
+          var log=[];plan.items.forEach(function(it){b.set_rowposition(bidx[it.budget]);var before=d.rowcount;f.divAuth2.form.btnRowAdit.click();
+            if(d.rowcount!=before+1){log.push('행추가 실패 '+it.name);return}var r=d.rowcount-1;
+            d.setColumn(r,'prdlstCn',it.name);d.setColumn(r,'stndrd',it.spec||'');d.setColumn(r,'qty',it.qty);d.setColumn(r,'thngUnitSeCd',unit[it.unit]||it.unit||'001');
+            d.setColumn(r,'expectUntpc',it.price);d.setColumn(r,'expectAmt',it.qty*it.price);if(it.s2b)d.setColumn(r,'s2bThngNo',it.s2b);if(it.rm)d.setColumn(r,'rm',it.rm);
+            log.push(it.budget+' | '+it.name+' | '+it.qty+' x '+it.price)});
+          f.fnExpectAmtCreat();var fs1=d.filterstr;d.filter('');for(var i=0;i<b.rowcount;i++){if(b.getRowType(i)==8)continue;var sum=0;for(var r=0;r<d.rowcount;r++){if(d.getRowType(r)==8)continue;
+            if(d.getColumn(r,'aebgtSn')==b.getColumn(i,'aebgtSn')&&d.getColumn(r,'detlBsnsCd')==b.getColumn(i,'detlBsnsCd')&&d.getColumn(r,'cptDtl')==b.getColumn(i,'cptDtl'))sum+=v(d.getColumn(r,'expectAmt'))}b.setColumn(i,'dmndAmt',sum)}d.filter(fs1);
+          if(plan.title)m.edtCnsulSj.set_value(plan.title);if(plan.summary)m.txtareaCnsulSumrCn.set_value(plan.summary);
+          var bg=[];var over=[];for(var i=0;i<b.rowcount;i++){if(b.getRowType(i)==8)continue;var dm=v(b.getColumn(i,'dmndAmt')),bl=v(b.getColumn(i,'bgtBlce'));bg.push(b.getColumn(i,'cptDtl')+': 요구 '+dm+' / 잔액 '+bl);if(dm>bl)over.push(b.getColumn(i,'cptDtl'))}
+          return {log:log,budgets:bg,over:over};""" % (json.dumps(plan, ensure_ascii=False), json.dumps(cnsul_no)))
+        if not res or res.get("err"):
+            raise SystemExit(f"멈춤(바꾼 것 없음): {res}")
+        if res.get("over") or any(x.startswith("행추가 실패") for x in res["log"]):
+            raise SystemExit(f"멈춤(화면에 넣은 행은 저장 안 됨 — 창을 닫거나 다시 불러오기): {res}")
+        if not save:
+            res["saved"] = False
+            return res
+        self.run(W + r"""window.__efMsgs=[];f.gfnConfirm=function(){window.__efMsgs.push('confirm:'+[].slice.call(arguments).join('|'));return true};
+          f.fnSaveExpdCnsulWrtgList();return 1;""")
+        time.sleep(5)
+        self.run(r"""var p=nexacro.getPopupFrames()['sanctnRequst'];if(p&&p.form.btnCancle)p.form.btnCancle.click();return 1;""")
+        time.sleep(1)
+        res.update(self.run(W + "var m=f.divMain.form;return {saved:true,품의번호:m.edtCnsulNo.value,상태:m.edtProgrsSts.value,msgs:window.__efMsgs};"))
+        return res
+
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
@@ -180,6 +223,7 @@ def main():
     sub.add_parser("budgets")
     ls = sub.add_parser("list"); ls.add_argument("--from", dest="begin", default=time.strftime("%Y") + "0101"); ls.add_argument("--kw", default="")
     fl = sub.add_parser("fill"); fl.add_argument("plan"); fl.add_argument("--save", action="store_true")
+    apd = sub.add_parser("append"); apd.add_argument("cnsul_no"); apd.add_argument("plan"); apd.add_argument("--save", action="store_true")
     args = ap.parse_args()
     ef = Edufine()
     if args.cmd == "budgets":
@@ -195,6 +239,9 @@ def main():
     elif args.cmd == "fill":
         plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
         print(json.dumps(ef.fill(plan, save=args.save), ensure_ascii=False, indent=1))
+    elif args.cmd == "append":
+        plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+        print(json.dumps(ef.append(args.cnsul_no, plan, save=args.save), ensure_ascii=False, indent=1))
 
 
 if __name__ == "__main__":

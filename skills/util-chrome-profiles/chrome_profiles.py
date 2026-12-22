@@ -1725,7 +1725,8 @@ MODE_PRESETS = {
 }
 
 
-SETTING_KEYS = tuple(MODE_PRESETS["full"]) + ("automation_mode", "idle_sec", "timer_min", "filter", "work_alert_hours", "auto_title_mode", "continue_by_typing", "one_by_one_concurrency", "shell_pair_send")
+SETTING_KEYS = tuple(MODE_PRESETS["full"]) + ("automation_mode", "idle_sec", "timer_min", "filter", "work_alert_hours", "auto_title_mode", "continue_by_typing", "one_by_one_concurrency", "shell_pair_send",
+                                                "taskbar_group", "taskbar_edge_mode")
 
 
 def setting_changes(before: dict, after: dict) -> list[str]:
@@ -6865,7 +6866,15 @@ class Manager(QMainWindow):
         self.side_bar_box.toggled.connect(self.toggle_side_bar_setting)
         self._taskbar_group_settings = QSettings("MySkills", "ChromeProfilesTaskbarGroups")
         self.taskbar_group_box = QCheckBox("작업표시줄에서 그룹별로 묶기")
-        self.taskbar_group_box.setChecked(self._taskbar_group_settings.value("enabled", False, type=bool))
+        self.taskbar_group_box.setToolTip("공유 설정 — 한 PC 에서 켜면 다른 PC 매니저도 따라 켭니다(ISSUE-182)")
+        # 예전엔 PC마다(레지스트리) 저장 → 켠 PC 에서만 묶였음. 공유 config.json 으로, 옛 값이 '켬'이면 옮겨 줌(ISSUE-182)
+        if not isinstance(self.cfg.get("taskbar_group"), bool) and self._taskbar_group_settings.value("enabled", False, type=bool):
+            self.cfg["taskbar_group"] = True
+        if self.cfg.get("taskbar_edge_mode") not in ("same", "edge"):
+            old_mode = self._taskbar_group_settings.value("edge_mode", "", type=str)
+            if old_mode == "edge":
+                self.cfg["taskbar_edge_mode"] = old_mode
+        self.taskbar_group_box.setChecked(self.cfg.get("taskbar_group") is True)
         self.taskbar_group_box.toggled.connect(self.toggle_taskbar_grouping)
         self.taskbar_edge_combo = QComboBox()
         self.taskbar_edge_combo.addItem("Edge: 같은 단추", "same")
@@ -6874,7 +6883,7 @@ class Manager(QMainWindow):
             "작업표시줄 그룹 묶기에서 Edge 창을 Chrome 과 같은 단추로 묶을지, Edge 끼리 따로 묶을지 정합니다.\n"
             "바꾸면 지금 열린 창들에 바로 다시 적용합니다."
         )
-        saved_edge_mode = self._taskbar_group_settings.value("edge_mode", "same", type=str)
+        saved_edge_mode = self.cfg.get("taskbar_edge_mode", "same")
         edge_idx = self.taskbar_edge_combo.findData(saved_edge_mode if saved_edge_mode in ("same", "edge") else "same")
         self.taskbar_edge_combo.setCurrentIndex(max(0, edge_idx))
         self.taskbar_edge_combo.currentIndexChanged.connect(self.on_taskbar_edge_mode_changed)
@@ -8412,6 +8421,13 @@ class Manager(QMainWindow):
             shell_idx = self.shell_pair_send.findData(self.cfg.get("shell_pair_send", "send"))
             if shell_idx >= 0 and self.shell_pair_send.currentIndex() != shell_idx:
                 self.shell_pair_send.setCurrentIndex(shell_idx)
+            if hasattr(self, "taskbar_group_box"):   # 다른 PC 에서 바꾼 작업표시줄 묶기도 따라감(ISSUE-182)
+                edge_idx = self.taskbar_edge_combo.findData(self.cfg.get("taskbar_edge_mode"))
+                if edge_idx >= 0 and self.taskbar_edge_combo.currentIndex() != edge_idx:
+                    self.taskbar_edge_combo.setCurrentIndex(edge_idx)
+                tb = self.cfg.get("taskbar_group")
+                if isinstance(tb, bool) and self.taskbar_group_box.isChecked() != tb:
+                    self.taskbar_group_box.setChecked(tb)
             self._sync_mode_on_load()
             if isinstance(self.cfg.get("tree_columns"), dict):
                 self.restore_tree_columns()
@@ -9477,7 +9493,7 @@ class Manager(QMainWindow):
     def taskbar_edge_mode(self) -> str:
         mode = self.taskbar_edge_combo.currentData() if hasattr(self, "taskbar_edge_combo") else None
         if mode not in ("same", "edge"):
-            mode = self._taskbar_group_settings.value("edge_mode", "same", type=str)
+            mode = (getattr(self, "cfg", None) or {}).get("taskbar_edge_mode")
         return mode if mode in ("same", "edge") else "same"
 
     def _log_taskbar_group_signal(self) -> None:
@@ -9565,6 +9581,9 @@ class Manager(QMainWindow):
         if mode not in ("same", "edge"):
             return
         self._taskbar_group_settings.setValue("edge_mode", mode)
+        if self.cfg.get("taskbar_edge_mode") != mode:   # 공유 설정(ISSUE-182)
+            self.cfg["taskbar_edge_mode"] = mode
+            self.save()
         self._taskbar_grouped.clear()
         if hasattr(self, "_taskbar_group_kinds"):
             self._taskbar_group_kinds.clear()
@@ -9581,6 +9600,11 @@ class Manager(QMainWindow):
     def toggle_taskbar_grouping(self, enabled: bool) -> None:
         import taskbar_id
         self._taskbar_group_settings.setValue("enabled", enabled)
+        cfg = getattr(self, "cfg", None)
+        if isinstance(cfg, dict) and cfg.get("taskbar_group") is not bool(enabled):   # 공유 설정(ISSUE-182)
+            cfg["taskbar_group"] = bool(enabled)
+            if hasattr(self, "save"):
+                self.save()   # 다른 PC 설정을 받아들이는 중(building)이면 save 가 알아서 건너뜀
         self._taskbar_grouped.clear()
         if hasattr(self, "_taskbar_group_kinds"):
             self._taskbar_group_kinds.clear()

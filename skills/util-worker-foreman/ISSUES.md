@@ -6,6 +6,13 @@
 
 ## 🔵 진행 중
 
+### ISSUE-060: `look --teacher` 가 구글 계정 고르기에서 멈춤 · 홈페이지 확인을 학교 PC 에서도 잇기 (2026-12-23, 선생님 "다른 pc에서도 되게"·"교사로그인은 똑같다"·"다른 pc는 학교 pc")
+- **상태**: 🟡 고침 — 학교 PC 첫 실행 남음
+- **본 것**: 9222 Chrome 에 구글 계정이 둘이면 고르기 화면에서 멈춰 Codex 가 교사 화면 6건을 '못 봄'으로 적음. 기본 `python` 에 websockets 가 없으면 긴 오류만 나옴. 결과 파일·지시서가 집 PC `my-skills-data` 에만 있었음.
+- **고침**: `teacher_login` 이 계정을 안 주면 `TEACHER_ACCOUNT`(0828)를 고름 · websockets 가 없으면 깔 명령 한 줄 · 결과와 이어 하는 법은 OneDrive `95. 개인\my-skills-data\util-worker-foreman\`.
+- **시험**: `test_foreman.py` `test_teacher_login_picks_teacher_account_by_default`.
+- → 노하우: references/look.md
+
 ### ISSUE-059: 작업반장이 미분류 계정을 그룹으로 데려오기 — 고르기·첫 설정·👀 남은 것 보고 (2026-12-19, 선생님 "작업반장 시켜서 미분류 크롬 프로필 하나 깃허브로 옮기고 …")
 - **상태**: 🟡 코드(대역 시험) — 실제 계정으로 첫 실행은 선생님과(👀)
 - **까닭**: `util-chrome-profiles/new_profile.py setup` 에 실제 로그인·프로젝트 지침·그룹 옮기기·커넥터 화면 열기는 이미 있었으나(ISSUE-124), 작업반장이 미분류 계정을 스스로 고르고 사람 입력이 쉴 때 돌리며 결과를 기록·보고하고 👀(선생님 손)를 빠뜨리지 않게 챙기는 길이 없었다.

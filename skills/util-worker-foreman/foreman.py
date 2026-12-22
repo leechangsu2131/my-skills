@@ -2025,6 +2025,10 @@ def cmd_look(args: list[str]) -> None:
         r = lk.look(urls[0], device, teacher="--teacher" in args or bool(account), clicks=clicks, write="--write" in args,
                     wait=wait, out_dir=data_dir(SKILL, "looks"), tab_file=tab, account=account,
                     finds=finds, student=bool(account) and "--teacher" not in args)
+    except ModuleNotFoundError as exc:   # 처음 쓰는 PC — 지금 이 파이썬에 깔 명령을 그대로 보여 줌(ISSUE-060)
+        if exc.name != "websockets":
+            raise
+        sys.exit(f'✋ websockets 가 없습니다 — "{sys.executable}" -m pip install websockets 를 한 번 하고 다시')
     except (lk.NoChrome, ValueError) as exc:
         sys.exit(f"✋ {exc}")
     print(lk.report(r))

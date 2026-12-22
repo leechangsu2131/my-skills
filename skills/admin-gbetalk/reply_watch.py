@@ -15,7 +15,9 @@
   - 둘 다 못 하면(최소화된 창): 회신이면서 '했어요' 류 말이 있을 때만 "보낸 사람 확인 못 함"으로 물어본다.
   - 답에 --done(기본: 했·완료·입력·넣었·마쳤·끝·됐·되었)이 있으면 확인 창, 없으면 "회신 왔어요" 알림만 하고 계속 기다린다.
 
-맡기기 = 새 터미널 창에서 Claude Code 를 켜고, 할 일(--task)과 쪽지 원문(회신이면 내가 보낸 글까지)을 건넨다.
+맡기기 = 할 일(--task)과 쪽지 원문(회신이면 내가 보낸 글까지)을 지시 파일(runs/)로 쓰고
+  · session(Claude 안에서 등록하면 기본): 기록에 '맡김(대화창)' 줄 → 등록한 Claude 대화창이 events.log 를 지켜보다 이어서 함
+  · terminal(--hand terminal): 새 터미널 창에서 Claude Code 를 켜고 그 파일을 건넨다(맥락 없음, 터미널 첫 설정 필요)
   나이스 저장·발송 같은 일은 그 Claude 가 평소처럼 선생님께 다시 묻는다. --cmd 를 주면 Claude 대신 그 명령을 실행.
 기록은 data_dir()/reply_watch/ (watches.json · events.log · matches.jsonl) — 쪽지 본문은 이 PC 에만 남는다.
 """
@@ -245,11 +247,18 @@ def claude_exe() -> str | None:
 
 
 def hand_over(watch: dict, body: str, hit: dict) -> str:
-    """새 터미널 창에서 Claude(또는 --cmd)를 켠다. 돌려주는 값은 기록용 한 줄."""
+    """넘기기. 'session'(기본, 등록한 Claude 대화창이 events.log 를 지켜보다 이어서 함) 이면 지시 파일만 쓰고
+    기록에 '맡김(대화창)' 줄을 남긴다. 'terminal' 이면 새 터미널에서 Claude(또는 --cmd)를 켠다.
+    새 터미널 Claude 는 맥락이 없고, 터미널을 안 써 본 PC 에선 첫 설정 화면에서 멈춘다(2026-12-22) → 기본 아님."""
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     runs = folder() / "runs"
     runs.mkdir(exist_ok=True)
     cwd = watch.get("cwd") or str(REPO_DIR)
+    if watch.get("hand") == "session" and not watch.get("cmd"):
+        prompt = runs / f"{stamp}-w{watch['id']}.md"
+        prompt.write_text(build_prompt(watch, body, hit), encoding="utf-8")
+        log(f"#{watch['id']} 맡김(대화창) → {prompt}")
+        return f"맡김(대화창) → {prompt.name}"
     if watch.get("cmd"):
         line = watch["cmd"]
     else:
@@ -378,7 +387,8 @@ class Watcher:
         txt.insert("1.0", hit["reply"][:1500])
         txt.configure(state="disabled")
         txt.pack(fill="both", expand=True, pady=6)
-        what = f"명령: {w['cmd']}" if w.get("cmd") else f"Claude 에게: {w.get('task') or '회신 보고 이어서'}"
+        where = "Claude 대화창(등록한 곳)에" if w.get("hand") == "session" else "새 터미널 Claude 에게"
+        what = f"명령: {w['cmd']}" if w.get("cmd") else f"{where}: {w.get('task') or '회신 보고 이어서'}"
         tk.Label(frm, text=what, font=self.font, wraplength=520, justify="left", anchor="w", fg="#1a4").pack(fill="x")
         row = tk.Frame(frm)
         row.pack(fill="x", pady=(10, 0))
@@ -398,6 +408,10 @@ class Watcher:
 
         def go(*_):
             msg = hand_over(w, body, hit)
+            if msg.startswith("맡김(대화창)"):
+                finish("handed", msg)
+                self.toast("✅ Claude 대화창에서 이어서 합니다.\n대화창이 닫혀 있었으면 '지비톡 회신 이어서'라고 말씀해 주세요.", 9000)
+                return
             finish("done" if msg.startswith("맡김") else "replied", msg)
             self.toast(f"✅ {msg}" if msg.startswith("맡김") else f"⚠ {msg} — `reply_watch.py act {w['id']}` 로 다시")
 
@@ -448,7 +462,8 @@ def cmd_add(a) -> int:
     w = {"id": wid, "created": datetime.now().isoformat(timespec="minutes"), "status": "waiting",
          "to": a.to or "", "sent": a.sent or "", "keywords": [k for k in (a.keywords or "").split(",") if k.strip()],
          "done": a.done or DEFAULT_DONE, "task": a.task or "", "cmd": a.cmd or "", "cwd": a.cwd or "",
-         "expires": (date.today() + timedelta(days=a.days)).isoformat()}
+         "expires": (date.today() + timedelta(days=a.days)).isoformat(),
+         "hand": a.hand or ("session" if os.environ.get("CLAUDECODE") else "terminal")}
     if not (w["to"] or w["sent"] or w["keywords"]):
         print("누구 답을 기다릴지 --to, --sent, --keywords 중 하나는 주세요.")
         return 2
@@ -463,6 +478,8 @@ def cmd_add(a) -> int:
     save_watches(ws)
     log(f"#{wid} 등록: to={w['to']} sent={bool(w['sent'])} kw={w['keywords']} ~{w['expires']}")
     print(f"#{wid} 등록 — {w['to'] or w['keywords'] or '보낸 글'} 회신을 {w['expires']}까지 기다립니다. 감시: {start_background()}")
+    if w["hand"] == "session":
+        print(f"대화창 Claude 는 이 기록을 지켜볼 것(Monitor): {folder() / 'events.log'}  — '답 찾음'·'맡김(대화창)' 줄")
     return 0
 
 
@@ -474,6 +491,9 @@ def cmd_list(_a) -> int:
         print("기다리는 것이 없어요.")
     for w in ws:
         print(f"#{w['id']} [{w['status']}] {w['to'] or '-'} ~{w['expires']} — {w['task'] or w['cmd'] or '(할 일 없음: 알림만)'}")
+        if w["status"] == "handed":
+            got = sorted((folder() / "runs").glob(f"*-w{w['id']}.md"))
+            print(f"    ↳ 대화창에 넘김, 아직 안 끝냄: {got[-1] if got else '(지시 파일 없음)'}  — 끝나면 close {w['id']}")
     print(f"감시: {'켜짐' if _is_running() else '꺼짐'}")
     return 0
 
@@ -488,6 +508,17 @@ def cmd_cancel(a) -> int:
     return 0
 
 
+def cmd_close(a) -> int:
+    ws = load_watches()
+    for w in ws:
+        if w["id"] == a.id:
+            w["status"] = "done"
+    save_watches(ws)
+    log(f"#{a.id} 끝냄")
+    print(f"#{a.id} 끝냄")
+    return 0
+
+
 def cmd_act(a) -> int:
     ws = load_watches()
     w = next((x for x in ws if x["id"] == a.id), None)
@@ -497,7 +528,7 @@ def cmd_act(a) -> int:
         return 1
     msg = hand_over(w, body_p.read_text(encoding="utf-8"), json.loads(hit_p.read_text(encoding="utf-8")))
     if msg.startswith("맡김"):
-        w["status"] = "done"
+        w["status"] = "handed" if msg.startswith("맡김(대화창)") else "done"
         save_watches(ws)
     print(msg)
     return 0
@@ -563,12 +594,17 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--task", help="답이 오면 Claude 에게 맡길 일")
     s.add_argument("--cmd", help="Claude 대신 실행할 명령(PowerShell 한 줄)")
     s.add_argument("--cwd", help="실행 폴더(기본 저장소)")
+    s.add_argument("--hand", choices=["session", "terminal"],
+                   help="넘기는 곳: session=등록한 Claude 대화창(Claude 안에서 등록하면 기본), terminal=새 터미널 Claude")
     s.add_argument("--days", type=int, default=DEFAULT_DAYS, help=f"며칠 기다릴지(기본 {DEFAULT_DAYS})")
     s.set_defaults(func=cmd_add)
     sub.add_parser("list").set_defaults(func=cmd_list)
     s = sub.add_parser("cancel")
     s.add_argument("id", type=int)
     s.set_defaults(func=cmd_cancel)
+    s = sub.add_parser("close", help="넘겨받은 일을 끝냄으로 표시")
+    s.add_argument("id", type=int)
+    s.set_defaults(func=cmd_close)
     s = sub.add_parser("act", help="'나중에' 했던 회신을 지금 맡기기")
     s.add_argument("id", type=int)
     s.set_defaults(func=cmd_act)

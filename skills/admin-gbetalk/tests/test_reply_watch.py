@@ -80,3 +80,13 @@ def test_prompt_has_task_reply_and_original():
     text = rw.build_prompt(w, body, rw.judge(watch(sent="영어 10번"), body, None))
     assert "일괄저장 이어서" in text and "입력했어요" in text and "영어 10번 평어 부탁" in text
     assert "먼저 묻는다" in text
+
+
+def test_session_handover_writes_prompt_and_log_without_terminal(tmp_path, monkeypatch):
+    monkeypatch.setattr(rw, "folder", lambda: tmp_path)
+    monkeypatch.setattr(rw.subprocess, "Popen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("터미널을 켜면 안 됨")))
+    w = watch(to="김정선", task="이어서", hand="session")
+    msg = rw.hand_over(w, "완료했습니다", {"how": "시험", "done": True, "reply": "완료했습니다"})
+    assert msg.startswith("맡김(대화창)")
+    assert "맡김(대화창)" in (tmp_path / "events.log").read_text(encoding="utf-8")
+    assert list((tmp_path / "runs").glob("*-w1.md"))

@@ -4,8 +4,14 @@
 
 ## 🔵 진행 중
 
+### ISSUE-116: 웍스 AI·비즈코더 세 계정 잇기 (2026-12-23, 교사 "세개 계정 있고 크롬으로 연결해서 로그인 하면 되는데")
+- **상태**: 🔵 웍스 로그인 확인 중 — iloveyou0828·changsu423 됨, 샤한(tlsgks95012420)은 로그인 화면. 비즈코더 계정 나누기는 아직
+- **본 것**: 웍스는 경북교육청용 `https://gov.wrks.ai/ko`(로그인되면 `/ko/agent` 로 넘어감). 비즈코더(`gov.bizcoder.ai`)도 웍스 계정으로 로그인. `bizcoder` 는 `XDG_DATA_HOME`·`XDG_STATE_HOME` 을 따로 주면 로그인이 나뉨(새 폴더에서 '로그인되어 있지 않습니다' 확인).
+- → 노하우: 없음
+
 ### ISSUE-115: 전주교대 팩트챗 API 로 Claude Code 쓰기 (2026-12-23, 교사 "전주교대 작업등은 지금 하자")
-- **상태**: 🔵 `jnue.py` 만듦 — 중앙 .env 에 `jeonju_api` 가 저장되면 `check` 로 확인
+- **상태**: 🟢 됨(12-23) — `jnue.py run -p` 로 `claude-sonnet-5-6` 답 받음
+- **크레딧**: 매달 20,000, 1일 0시 갱신(다음 2027-01-01), 12-23 까지 0 사용. 짧은 부름 한 번에 66.26 이 줄었고 Claude Code 가 셈한 값은 $0.066 → 1크레딧 ≈ $0.001, 한 달 ≈ $20 어치. 클로드 말고 GPT·Gemini 등도 같은 키.
 - **근거**: 문서 https://docs.mindlogic.ai/docs/jnue/gateway — 주소 끝이 `/claude`, 키는 `ANTHROPIC_AUTH_TOKEN`(`ANTHROPIC_API_KEY` 아님), User-Agent 가 비면 403.
 - → 노하우: 없음
 

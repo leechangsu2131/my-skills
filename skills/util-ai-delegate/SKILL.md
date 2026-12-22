@@ -36,7 +36,7 @@ python skills/util-ai-delegate/delegate.py run --prompt-file 요청.md
 python skills/util-ai-delegate/delegate.py accounts [--refresh]   # --refresh: 안티그래비티 남은 % 새로 읽기
 python skills/util-ai-delegate/delegate.py start [agy|codex] [--dry-run]   # 다시 찼는데 안 쓰는 계정에 한 줄을 보내 기간(안티그래비티 7일·Codex 30일)을 시작시킴(ISSUE-114)
 # 위 start 는 윈도우 작업 스케줄러 \my-skills\ 에 예약됨(이 PC): '반중력 기간 시작' 월 07:00·12:00, '코덱스 기간 시작' 2027-01-01부터 매일 07:00. 결과는 my-skills-data\util-ai-delegate\start.log
-python skills/util-ai-delegate/jnue.py check | run     # 전주교대 팩트챗 키(.env jeonju_api)로 크레딧·모델 보기 / Claude Code 열기(ISSUE-115)
+python skills/util-ai-delegate/jnue.py check | run     # 전주교대 팩트챗 키(.env jeonju_api)로 크레딧(매달 20,000 ≈ $20, 1일 갱신)·모델 보기 / Claude Code 열기, 예: `run --model claude-sonnet-5-6`(ISSUE-115)
 python skills/util-ai-delegate/delegate.py add-all agy     # 크롬 프로필 중 매니저에서 x 안 된·미등록 계정을 차례로 로그인+시험
 python skills/util-ai-delegate/delegate.py add-all codex
 python skills/util-ai-delegate/delegate.py add codex a2 --email user@example.com

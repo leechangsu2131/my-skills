@@ -646,11 +646,24 @@ def find_input(arg: str | None) -> Path:
     return files[-1]
 
 
+def obsidian_open_vault() -> Path | None:
+    """이 PC 의 Obsidian 이 연 볼트(%APPDATA%/obsidian/obsidian.json) 중 PKM_Rules 가 있는 것."""
+    try:
+        vaults = json.loads((Path(os.environ.get("APPDATA", "")) / "obsidian" / "obsidian.json").read_text(encoding="utf-8"))["vaults"]
+    except (OSError, ValueError, KeyError):
+        return None
+    paths = [Path(x["path"]) for x in sorted(vaults.values(), key=lambda x: (not x.get("open"), -x.get("ts", 0)))
+             if x.get("path") and (Path(x["path"]) / "PKM_Rules").is_dir()]
+    return paths[0] if paths else None
+
+
 def vault_path() -> Path:
     # 이 스킬 전용 VAULT(PERSONAL_DAILY_INTAKE__VAULT)가 없으면 옵시디언 스킬의 값을 빌린다
     raw = os.environ.get("VAULT") or env_values("personal-obsidansystem-main").get("VAULT", "")
     v = Path(os.path.expandvars(raw.strip())) if raw.strip() else None
     if not v or not (v / "PKM_Rules").is_dir():
+        v = obsidian_open_vault()  # PC 마다 볼트 자리가 다름(.env 값은 다른 PC 경로일 수 있음)
+    if not v:
         raise SystemExit("볼트 경로를 모르겠어요 — 중앙 .env 의 PERSONAL_OBSIDANSYSTEM_MAIN__VAULT 를 확인하세요.")
     return v
 

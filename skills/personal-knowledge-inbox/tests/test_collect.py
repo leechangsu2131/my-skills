@@ -365,3 +365,60 @@ def test_daily_conversion_failure_falls_back_to_inbox_note(env, monkeypatch):
     answers = iter([NOTE.replace("kind: 강의", "kind: 하루기록"), "형식 아님"])
     collect.prep(st, ask=lambda f, p: next(answers), log=lambda m: None, clova=lambda log=None: pytest.fail("열 일 없음"))
     assert st["items"][0]["status"] == "반영", "하루 기록으로 못 바꾸면 요약 노트로라도 00_Inbox 에"
+
+
+def test_shared_ledger_stops_other_pc(env, tmp_path, monkeypatch):
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR", str(drive))
+    no_clova = lambda log=None: (_ for _ in ()).throw(RuntimeError("크롬 없음"))
+    pc1 = collect.load_state(env["data"] / "state.json")
+    collect.prep(pc1, ask=lambda f, p: NOTE, log=lambda m: None, clova=no_clova)   # 빈 폴더를 처음 봄
+    (drive / "회의 1222.m4a").write_bytes(b"abc")
+    collect.prep(pc1, ask=lambda f, p: NOTE, log=lambda m: None, clova=no_clova)
+    assert [i["source"] for i in pc1["items"]] == ["회의 1222.m4a"]
+    assert "회의 1222.m4a|3" in (drive / collect.LEDGER).read_text(encoding="utf-8")
+
+    (drive / "일기 1223.m4a").write_bytes(b"abcd")      # PC2 가 처음 보기 전에 새로 올라온 녹음
+    pc2 = collect.load_state(env["data"] / "state2.json")
+    collect.prep(pc2, ask=lambda f, p: NOTE, log=lambda m: None, clova=no_clova)
+    assert [i["source"] for i in pc2["items"]] == ["일기 1223.m4a"], "PC1 이 맡은 것은 건너뛰고, 새 것은 놓치지 않음"
+
+
+def test_lesson_recordings_from_assistant(env, monkeypatch):
+    day = env["data"].parent / "teacherlesson-assistant" / "sessions" / "2026-12-22"
+    day.mkdir(parents=True)
+    long_rec, short = day / "4교시_국어_110129.webm", day / "4교시_국어_103708.webm"
+    long_rec.write_bytes(b"x" * 400_000)
+    short.write_bytes(b"x" * 1000)
+    (day / "4교시_국어_110129.webm.state.json").write_text("{}", encoding="utf-8")
+    import time as _t
+    hour_ago = _t.time() - 3600   # 녹음이 끝난 지 30초가 넘음
+    os.utime(long_rec, (hour_ago, hour_ago))
+    os.utime(short, (hour_ago, hour_ago))
+    st = collect.load_state(env["data"] / "state.json")
+    st["baseline"] = "2020-01-01T00:00:00"
+
+    def fake_mp3(src):
+        out = src.parent / "export" / (src.stem + ".mp3")
+        out.parent.mkdir(exist_ok=True)
+        out.write_bytes(b"mp3")
+        return out
+    monkeypatch.setattr(collect, "lesson_mp3", fake_mp3)
+    asked = []
+    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=lambda log=None: (_ for _ in ()).throw(RuntimeError("x")))
+    rec = [i for i in st["items"] if i["kind"] == "녹음"]
+    assert [i["source"] for i in rec] == ["4교시_국어_110129.mp3"], "짧은 조각·state.json 은 뺌"
+    assert rec[0]["hint"].startswith("수업 비서 수업 녹음") and collect.recorded_date(rec[0]) == "2026-12-22"
+    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=lambda log=None: (_ for _ in ()).throw(RuntimeError("x")))
+    assert len([i for i in st["items"] if i["kind"] == "녹음"]) == 1, "두 번 넣지 않음"
+
+
+def test_vault_falls_back_to_obsidian_open_vault(tmp_path, monkeypatch):
+    v = tmp_path / "vault"
+    (v / "00_Inbox").mkdir(parents=True)
+    (tmp_path / "obsidian").mkdir()
+    (tmp_path / "obsidian" / "obsidian.json").write_text(json.dumps({"vaults": {"a": {"path": str(v), "open": True}}}), encoding="utf-8")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setenv("PERSONAL_OBSIDANSYSTEM_MAIN__VAULT", str(tmp_path / "다른 PC 경로"))
+    assert collect.vault_path() == v

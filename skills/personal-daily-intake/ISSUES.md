@@ -43,7 +43,7 @@
 - **교사 말**: (1221 녹음 → 하루 기록 표를 보고) "옵시디언 관리하는 크롬에게 맡겨서 넣는게 맞지 싶다"
 - **한 것(12-21 정리본, 손으로)**: 볼트 몫(daily/·10_NOTE/수업 새 노트·흡수 후보)은 `util-worker-foreman` 으로 옵시디언 그룹 184 에 새 대화(정리본 첨부, 새 파일만·기존 노트 안 고침·흡수는 승인 후보로) → 184 가 T95 로 끝냄(볼트 커밋 e4afa90). 볼트 밖 몫은 `plan` 결과의 `notion-*`·`idea` 만 이 PC 에서 넣음(Notion 업무일지 1행, ideas.json 1). 정리본은 `inbox/done` 으로.
 - **교사 결정(12-22)**: 이 방식으로 굳힘. Notion 은 "올해까지는 노션 업무일지에 넣자" — 노션은 점차 안 씀.
-- **해결**: `intake.route(md)` — `apply(skip={'vault'})`(볼트·daily 안 씀, 시트·Notion·아이디어만) → `handoff_vault`: `foreman.py pick 하루 기록 daily 볼트 --group 옵시디언` 의 '추천: N' → `drafts N --new --text-file handoff/<날짜>.txt --file <md> --approve` → `send N`('✉' 가 나와야 맡김). 못 맡기면 `apply` 로 볼트에 직접. 정리본은 `inbox/done`. `apply` 에 `NOTION_UNTIL = 2026-12-31`(그 뒤 Notion 갈래는 실패 아닌 'daily 에만'). `python intake.py route` 명령, `personal-knowledge-inbox` 하루기록 녹음이 자동으로 부름(`DAILY_ROUTE=0` 이면 안 부름). 시험 4개(test_route_*·test_notion_only_until_cutoff·test_handoff_vault_calls_foreman).
+- **해결**: `intake.route(md)` — `apply(skip={'vault'})`(볼트·daily 안 씀, 시트·Notion·아이디어만) → `handoff_vault`: `foreman.py pick 하루 기록 daily 볼트 --group 옵시디언` 의 '추천: N' → `drafts N --new --text-file handoff/<날짜>.txt --file <md> --approve` → `send N`('✉' 가 나와야 맡김). 못 맡기면 `apply` 로 볼트에 직접. 정리본은 `inbox/done`. `apply` 에 `NOTION_UNTIL = 2026-12-31`(그 뒤 업무·일기·습관 Notion 갈래는 실패 아닌 'daily 에만', 독서 DB 는 계속 — 교사 12-22 "노션 독서db는 계속 쓸것 같다"). `python intake.py route` 명령, `personal-knowledge-inbox` 하루기록 녹음이 자동으로 부름(`DAILY_ROUTE=0` 이면 안 부름). 시험 4개(test_route_*·test_notion_only_until_cutoff·test_handoff_vault_calls_foreman).
 - 덤: 지식 모으기 시험에서 `intake.load_env` 가 실제 .env 를 올려 다른 시험에 `AUDIO_DIR` 이 새던 것 막음(시험 쪽 고침).
 - → 노하우: SKILL.md ## 고칠 때
 

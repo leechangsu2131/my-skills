@@ -174,9 +174,9 @@ class Clova:
         self.log("  네이버 자동 로그인 중…")
         self._type("#id", self.login[0])
         self._type("#pw", self.login[1])
-        t.js("(() => { const k = document.querySelector('#keep, input[name=nvlong]'); if (k && !k.checked) k.click(); })()",
+        t.js("(() => { const k = document.querySelector('#loginStay, #keep, input[name=nvlong]'); if (k && !k.checked) k.click(); })()",
              await_promise=False)
-        xy = t.js("(() => { const b = document.querySelector('[id=\"log.login\"], button.btn_login, button[type=submit]');"
+        xy = t.js("(() => { const b = [...document.querySelectorAll('button')].find(e => e.offsetParent !== null && (e.innerText.trim() === '로그인' || /^loginBtn/.test(e.id) || e.id === 'log.login'));"
                   " if (!b) return null; const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()",
                   await_promise=False)
         if not xy:

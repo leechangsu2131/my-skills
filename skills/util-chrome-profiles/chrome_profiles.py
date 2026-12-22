@@ -3465,6 +3465,13 @@ def calc_quota_resume(service: str, now_dt: datetime | None = None) -> datetime:
     raise ValueError(service)
 
 
+def _lap(parts: dict, name: str, since: float) -> float:
+    """parts[name] 에 since 부터 지금까지 ms 를 더하고 지금 시각을 돌려준다(느린 단계 재기)."""
+    now = time.perf_counter()
+    parts[name] = parts.get(name, 0.0) + (now - since) * 1000.0
+    return now
+
+
 def agy_login_pause_target(cur_pause_iso: str | None, left: dict | None,
                            now_dt: datetime | None = None) -> datetime | None:
     """안티그래비티 로그인 완료 화면을 봤을 때 '다 씀'으로 적을 갱신 시각, 적지 않을 거면 None(ISSUE-181).
@@ -10303,11 +10310,13 @@ class Manager(QMainWindow):
     def on_texts(self, results: dict):
         """다른 스레드가 읽어 온 페이지 글 처리(이 함수는 화면 스레드에서 돈다)."""
         started = time.perf_counter()
+        parts: dict[str, float] = {}   # 단계별 ms(창 모두 합) — 어디서 느린지(ISSUE-181)
         save_last_chat_urls = False
         for hwnd, result in results.items():
             st = self.windows.get(hwnd)
             if not st or not result:
                 continue
+            lap = time.perf_counter()
             if result.get("clicked"):
                 message = f"'{result['clicked']}' 단추를 자동으로 눌렀습니다."
                 self.notify(f"🖱 {self.label(hwnd)}", message)
@@ -10329,6 +10338,7 @@ class Manager(QMainWindow):
             if result.get("reloaded"):
                 automation_log("최신 버전 아님 → 새로고침", [self.label(hwnd)])
                 self.dashboard_note(hwnd, f"🔄 {self.label(hwnd)}: '최신 버전이 아닙니다' 안내 → 새로고침 눌렀습니다")
+            lap = _lap(parts, '알림·허용', lap)
             st["claude_tab"] = result.get("claude_tab")
             if result.get("fronted"):
                 self.dashboard_note(hwnd, f"⇥ {self.label(hwnd)}: Claude 탭을 앞으로 — '{result['fronted'][:40]}'")
@@ -10336,26 +10346,33 @@ class Manager(QMainWindow):
             found_name = worker_name_from_page(text or "")
             if found_name and st["folder"]:
                 self.set_worker_name(st["key"], found_name)
+            lap = _lap(parts, '작업자 이름', lap)
             if self.reply_box.isChecked():
                 self.update_reply(hwnd, result.get("chat"), has_text=bool((text or "").strip()))
                 self.check_stalled_wake(hwnd)
+            lap = _lap(parts, '답 갱신', lap)
             key = st["key"]
             if st["folder"] and ((result.get("chat") or {}).get("messages")):
                 self.drop_stale_close_record(key, result.get("chat"), st.get("chat_url") or "")
             if key and (result.get("chat") or {}).get("streaming"):
                 self.note_returned_worked(key)
+            lap = _lap(parts, '닫힘 기록', lap)
             chat_url = extract_chat_url(result.get("url"))
             st["chat_url"] = chat_url   # 현황판에서 이 창이 대화 창인지 보려고(주소창을 다시 읽지 않게)
             if self.pending_continue:
                 self.check_pending_continue(hwnd)
             if self.one_by_one:
                 self.step_one_by_one()
+            lap = _lap(parts, '이어서·하나씩', lap)
             self.note_chat_items(hwnd, chat_url)
+            lap = _lap(parts, '대화 항목', lap)
             if result.get("recents") and key:
                 self.note_recent_chats(key, result["recents"])
+            lap = _lap(parts, '최근 대화', lap)
             if key and st["folder"]:
                 self.note_history(hwnd, key, result.get("url"), chat_url, result.get("recents") or [],
                                   result.get("project"), result.get("chat"))
+            lap = _lap(parts, '이력', lap)
             if self.pending_assign:
                 self.check_pending_assign(hwnd)
             if chat_url and key:
@@ -10363,6 +10380,7 @@ class Manager(QMainWindow):
                 if self.cfg["last_chat_urls"].get(sid) != chat_url:
                     self.cfg["last_chat_urls"][sid] = chat_url
                     save_last_chat_urls = True
+            lap = _lap(parts, '맡기기·주소', lap)
             if (is_antigravity_auth_url(result.get("url")) and key
                     and self.sid(key).removeprefix("acct:").lower() not in delegate_tracked_agy_emails()):
                 now_dt = datetime.now()
@@ -10383,6 +10401,7 @@ class Manager(QMainWindow):
                     automation_log("안티그래비티 로그인 감지 (ISSUE-181)",
                                    [f"{self.work_label(key)} — 남은 {left.get('left')}% 기록이 있어 날짜 안 바꿈"])
                     confirm_signal(181, f"안티그래비티 로그인 — 남은 양 기록 있어 날짜 그대로: {self.work_label(key)}")
+            lap = _lap(parts, '안티그래비티', lap)
             if text is None:
                 continue
             if self.pause_box.isChecked():
@@ -10403,12 +10422,14 @@ class Manager(QMainWindow):
                         if cand and cand - now_dt <= timedelta(hours=12):
                             if self.record_pause(key, line) and self.is_hard_pause(key):
                                 self.note_spent(hwnd)
+            lap = _lap(parts, '소진 문구', lap)
             if st["text_watch"]:
                 lowered = text.lower()
                 now_seen = {p for p in st["text_watch"] if p.lower() in lowered}
                 for phrase in now_seen - st["text_seen"]:  # 새로 나타난 것만 알림
                     self.alert(hwnd, f"'{phrase}' 글자가 보입니다.")
                 st["text_seen"] = now_seen
+            _lap(parts, "글자 감시", lap)
         save_ms = 0.0
         if save_last_chat_urls:
             save_started = time.perf_counter()
@@ -10416,7 +10437,9 @@ class Manager(QMainWindow):
             save_ms = (time.perf_counter() - save_started) * 1000.0
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         if elapsed_ms > UI_SLOW_MS:
-            automation_log("scan_done 단계", [f"{elapsed_ms:.1f}ms (창 {len(results)}개, save {save_ms:.1f}ms, 처리 {elapsed_ms - save_ms:.1f}ms)"])
+            top = " · ".join(f"{k} {v:.0f}" for k, v in sorted(parts.items(), key=lambda kv: -kv[1])[:5])
+            automation_log("scan_done 단계", [f"{elapsed_ms:.1f}ms (창 {len(results)}개, save {save_ms:.1f}ms, 처리 {elapsed_ms - save_ms:.1f}ms)"
+                                              + (f" | {top}" if top else "")])
 
     # ───── 답글 모으기 ─────
     def check_stalled_wake(self, hwnd: int) -> None:

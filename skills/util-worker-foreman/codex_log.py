@@ -120,7 +120,7 @@ def _local(ts: str) -> str:
 
 
 def advice(s: dict, row: dict, now: datetime | None = None) -> str:
-    """이어 갈지 새 대화일지 한 줄(SKILL.md '대화 이어 가기', 선생님 12-15)."""
+    """이어 갈지 새 대화일지 한 줄(references/handoff.md '대화 이어 가기', 선생님 12-15)."""
     now = now or datetime.now()
     size = s["last_input"] / s["window"] if s["window"] else 0
     when = datetime.fromtimestamp(row.get("updated_at") or 0) if row.get("updated_at") else now

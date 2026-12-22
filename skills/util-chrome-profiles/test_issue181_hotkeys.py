@@ -188,6 +188,31 @@ def test_on_texts_uses_scanner_pause_line_without_ui_search(qapp, tmp_path, monk
         mgr.close()
 
 
+def test_remember_claude_uses_scanned_url_without_uia(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        hwnd = 778
+        mgr.windows[hwnd] = {"key": "Profile 1", "folder": "Profile 1", "text_watch": [], "text_seen": set()}
+        uia = []
+        monkeypatch.setattr(cp, "page_url", lambda h: uia.append(h) or "")
+        monkeypatch.setattr(cp, "win_title", lambda h: "투자 - Claude - Chrome")
+        monkeypatch.setattr(mgr, "save", lambda *a: None)
+        mgr._scan_urls_now = {hwnd: "https://claude.ai/project/0123abcd-0000-0000-0000-000000000000"}
+        mgr.remember_claude(hwnd)
+        assert uia == []                                  # 20초 읽기 처리 중 — 뒤 스레드가 읽은 주소를 씀
+        mgr._scan_urls_now = {}
+        mgr.remember_claude(hwnd)                         # 그 밖(이동 직후 등)은 옛 길
+        assert uia == [hwnd]
+        # on_texts 를 거치면 그 처리 동안만 주소를 쥐고, 끝나면 비움
+        mgr.reply_box.setChecked(True)
+        chat = {"messages": [{"who": "Claude", "text": "끝났습니다."}], "streaming": False}
+        uia.clear()
+        mgr.on_texts({hwnd: {"text": "끝났습니다.", "chat": chat, "url": "https://claude.ai/chat/abc", "pause_line": None}})
+        assert uia == [] and mgr._scan_urls_now == {}
+    finally:
+        mgr.close()
+
+
 def test_scanner_finds_pause_line_in_background_thread():
     src = open(cp.__file__, encoding="utf-8").read()
     scan = src[src.index("class TextScanner"):src.index("def fmt_hm(")]

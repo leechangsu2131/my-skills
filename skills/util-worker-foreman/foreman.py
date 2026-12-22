@@ -148,7 +148,7 @@ def knowhow_lines(text: str) -> list[str]:
 REPORT_TEMPLATE = """# {group} 바퀴 보고 — {now:%Y-%m-%d %H:%M}
 
 > 작업반장이 바퀴 끝에 쓰고, 선생님·Claude Code 가 맨 아래 '상위 답'을 덧붙인다. 다음 바퀴 `brief` 에 '남은 일'·'상위 답'이 나온다.
-> 학생 이름·글·사진은 적지 않는다(필요하면 '그 학생'). 쓰는 법: SKILL.md '중간 관리자의 순서' 9.
+> 학생 이름·글·사진은 적지 않는다(필요하면 '그 학생'). 쓰는 법: references/round.md '중간 관리자의 순서' 9.
 
 ## 한 일
 - 보냄: (작업자 — 요지)

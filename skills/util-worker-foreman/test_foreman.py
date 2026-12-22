@@ -1445,3 +1445,22 @@ def test_outgoing_text_and_send_append_teacher_check_only_for_new_chat(monkeypat
     sent_log = (tmp_path / "sent.log").read_text(encoding="utf-8")
     assert posts[1]["text"] in sent_log
     assert "1번으로 진행해 주세요.\n\n끝나면" not in sent_log
+
+
+def test_teacher_login_picks_teacher_account_by_default(monkeypatch):
+    """계정을 안 주면 고르기 화면에서 교사 계정(0828), 주면 그 계정(ISSUE-060)."""
+    import look as lk
+    got = []
+    monkeypatch.setattr(lk, "follow_google", lambda t, account, wait: got.append(account) or [])
+    monkeypatch.setattr(lk, "_wait_event", lambda *a, **k: None)
+    monkeypatch.setattr(lk, "host_warning", lambda *a: "")
+
+    class T:
+        def js(self, code):
+            return "example.com" if "location" in code else ""
+
+        def call(self, *a, **k):
+            return {}
+    lk.teacher_login(T(), "https://example.com")
+    lk.teacher_login(T(), "https://example.com", "1427")
+    assert got == ["0828", "1427"]

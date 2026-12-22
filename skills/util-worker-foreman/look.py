@@ -35,6 +35,7 @@ WRITE_WORDS = ("제출", "삭제", "지우기", "보내기", "배포하기", "�
 NEVER_WORDS = ("미배포", "시험 배포", "완전 배포", "배포하기", "공개", "수업방 열기", "수업방 닫기", "알리기", "공지")
 STUDENT_REPORT_BTNS = ("선생님께 알리기", "문제 알리기")
 TEACHER_LOGIN = "Google로 교사 로그인"
+TEACHER_ACCOUNT = "0828"   # 어느 PC 든 교사 로그인은 이 계정 — 구글 계정이 여럿이면 고르기 화면에서 고름(ISSUE-060)
 TEACHER_LOGINS = (TEACHER_LOGIN, "구글 교사 로그인")
 
 
@@ -185,7 +186,7 @@ def teacher_login(t, url: str, account: str = "", wait: float = 2.0, choose: boo
         t.call("Fetch.disable")
         if not paused:
             warn.append("로그인 주소를 못 잡음 — 계정을 못 고르고 기본 계정으로 들어갔을 수 있음")
-    did += follow_google(t, account, wait)
+    did += follow_google(t, account or TEACHER_ACCOUNT, wait)
     host = t.js("location.host")
     if "accounts.google.com" in host:
         warn.append(f"구글 화면에서 멈춤 — 9222 Chrome 에 {('…' + account) if account else '그'} 계정 로그인이 안 되어 있을 수 있음")

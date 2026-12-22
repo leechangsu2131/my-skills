@@ -499,7 +499,7 @@ def send_daily(it: dict, ask=None, log=print) -> Path | None:
     실패하면 None — 녹음 줄은 '대기'로 남아 평소처럼 00_Inbox 요약 노트가 된다(잃지 않음)."""
     sys.path.insert(0, str(SKILLS / "personal-daily-intake"))
     try:
-        import intake  # 지침·md 읽기만 빌려 씀(그 스킬 코드는 고치지 않음)
+        import intake  # 지침·md 읽기·나눠 넣기(route)는 그 스킬 것을 그대로 씀
         day = recorded_date(it)
         prompt = (intake.gem_instructions() + "\n\n[이번 일] 파일 @{file} 은 선생님이 혼자 말한 녹음을 받아쓴 글이다"
                   f"(받아쓰기 오류가 있을 수 있다). 녹음한 날은 {day} 이다 — 오늘 날짜를 묻지 말고 이 날을 기준으로 하라. "
@@ -521,6 +521,16 @@ def send_daily(it: dict, ask=None, log=print) -> Path | None:
     it.update(status="하루기록 보냄", daily=str(out))
     it.pop("error", None)
     log(f"  하루 기록 inbox 로: {out.name} (조각 {len(doc.pieces)}개)")
+    if cfg("DAILY_ROUTE", "1") != "0":  # 나눠 넣기: 볼트 몫은 옵시디언 작업자, 시트·Notion·아이디어는 바로(그 스킬 route)
+        try:
+            intake.load_env(skill="personal-daily-intake")  # 그 스킬 키(NOTION_* 등) — 이미 있는 값은 안 덮음
+            fails = intake.route(out, source="녹음", log=log)
+            if (out.parent / "done" / out.name).exists():
+                it["daily"] = str(out.parent / "done" / out.name)
+            it["daily_route"] = f"실패 {fails}건" if fails else "나눠 넣음"
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 — md 는 inbox 에 남아 손으로 route·apply 가능
+            it["daily_route"] = "못 함"
+            log(f"  나눠 넣기 못 함 — {out.name} 는 inbox 에 남김(python intake.py route): {str(exc)[:120]}")
     return out
 
 

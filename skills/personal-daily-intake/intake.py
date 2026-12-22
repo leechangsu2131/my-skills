@@ -2,6 +2,7 @@
 
     python intake.py plan  [파일]                       # 어디에 무엇을 넣을지 표만 (아무것도 안 바꿈)
     python intake.py apply [파일] [--skip sheet,notion]   # 표대로 넣기 — 교사가 표를 보고 동의한 뒤에만
+    python intake.py route [파일]                       # 볼트 몫은 옵시디언 작업자에게, 나머지는 바로(녹음 하루 기록은 자동)
 
 - 파일을 안 주면 데이터 폴더(내 문서\\my-skills-data\\personal-daily-intake\\inbox)의 가장 최근 .md.
 - 여러 번 돌려도 같은 것을 두 번 넣지 않는다: 일정DB는 키, Notion 독서는 책 제목, 볼트 노트는 파일 이름,
@@ -269,6 +270,8 @@ def write_daily(vault: Path, doc: Doc, sent: list, now: datetime) -> str:
 
 # 갈래 → (Notion 쓰기 종류, 표에 보일 이름). DB id 는 중앙 .env PERSONAL_DAILY_INTAKE__NOTION_<종류>_DB_ID
 NOTION_KINDS = {"업무": ("work", "업무일지"), "일기": ("diary", "일기"), "습관": ("habit", "습관기록")}
+# Notion 은 이 날까지만 쓴다 — 그 뒤 Notion 갈래는 볼트 daily 에만(교사 결정 2026-12-22 "올해까지는 노션 업무일지에 넣자")
+NOTION_UNTIL = date(2026, 12, 31)
 HABIT_WORDS = ("운동", "독서", "명상", "물", "일찍", "감사")  # 습관기록 체크 칸 이름에 든 낱말
 
 
@@ -498,7 +501,9 @@ def apply(doc: Doc, acts: list, vault: Path, sheet=None, notion=None, skip=(), n
         if a.dest == "sheet":
             continue
         try:
-            if a.dest == "vault-note":
+            if a.dest == "vault-note" and "vault" in skip:
+                note(i, a, "옵시디언 작업자에게 맡김")
+            elif a.dest == "vault-note":
                 path = vault / a.where
                 if path.exists():
                     note(i, a, "같은 이름 노트가 있어 건너뜀")
@@ -509,6 +514,9 @@ def apply(doc: Doc, acts: list, vault: Path, sheet=None, notion=None, skip=(), n
             elif a.dest.startswith("notion-"):
                 if "notion" in skip:
                     note(i, a, "건너뜀(--skip)", ok=False)
+                    continue
+                if now.date() > NOTION_UNTIL:
+                    note(i, a, f"Notion 은 {NOTION_UNTIL:%Y}년까지만 — daily 에만")
                     continue
                 nt = nt or (notion() if callable(notion) else notion)
                 if a.dest == "notion-reading":
@@ -523,8 +531,101 @@ def apply(doc: Doc, acts: list, vault: Path, sheet=None, notion=None, skip=(), n
         except Exception as e:  # noqa: BLE001
             note(i, a, f"실패: {e}", ok=False)
 
-    screen.insert(0, "✅ " + write_daily(vault, doc, sent, now))
+    if "vault" not in skip:
+        screen.insert(0, "✅ " + write_daily(vault, doc, sent, now))
     return sent, screen, fails
+
+
+# ---------- 나눠 맡기기(route) — 볼트 몫은 옵시디언 작업자, 나머지는 여기서 ----------
+# 교사 결정 2026-12-22: "옵시디언 관리하는 크롬에게 맡겨서 넣는게 맞지 싶다"(ISSUE-009)
+
+FOREMAN = SKILLS / "util-worker-foreman" / "foreman.py"
+VAULT_GROUP = "옵시디언"
+
+HANDOFF = """옵시디언 볼트(GitLab changsu4231/obsidian-vault)에 하루 기록 하나를 넣어 주세요. 먼저 볼트 CLAUDE.md → PKM_Rules/작업자_가이드.md 를 읽고 그 규칙대로 합니다.
+
+붙인 파일 `{name}` 은 선생님이 {date} 의 일을 {how} 조각 {n}개로 나눈 정리본입니다(앞머리 date, '## 조각' 아래 ### [갈래] 제목, '## 원문'). 받아쓰기라 어색한 문장이 있을 수 있습니다 — 뜻이 의심되면 고치지 말고 '선생님 확인'에 적어 주세요.
+
+할 일 (새 파일만 — 기존 노트는 고치지 않음):
+1. `daily/{date}.md` 를 새로 만들어 정리본을 그대로 넣는다(앞머리 type: 일지, date: {date}, source: {source}{sens}). 이미 그 파일이 있으면 고치지 말고 `daily/{date} {source}.md` 로.
+2. 새 노트 — 본문 끝에 `원문: [[daily/{date}]]`:
+{notes}
+3. 나머지 조각은 기존 노트에 흡수할 후보만 '어느 노트에 무엇을' 한 줄씩 — 고치지 말고 다음 승인 묶음 후보로 일지에 남긴다.
+4. 민감 조각(학생·가족 등)은 노트로 따로 빼지 않고 daily 에만.
+5. 일정·할 일(시트), 업무(Notion), 개선 아이디어는 총괄이 볼트 밖에서 이미 처리 — 하지 않는다.
+
+새 파일만이라 가이드 규칙 4 대로 main 에 바로 올려도 됩니다. 결과는 `reports/작업관리/worklog/claude-web-{worker}.md` 와 TASKS 새 번호로 남기고, 끝에 `[상태] 하는 일 / 끝낸 것 / 다음 / 막힘` 한 줄을 붙여 주세요."""
+
+
+def handoff_text(doc: Doc, acts: list, name: str, worker: str, source: str = "녹음") -> str:
+    notes = [f"   - `{a.where}` ← [{a.piece.kind}] {a.piece.title} (domain: {a.data['domain'] or '알맞게'}, "
+             f"engine: {a.data['engine'] or '없음'}, type: {a.data['type']})"
+             for a in acts if a.dest == "vault-note" and not a.piece.sensitive]
+    how = ("혼자 말한 녹음을 받아쓰고 '하루 기록 정리기' 지침으로" if source == "녹음"
+           else "제미나이에 말해 '하루 기록 정리기' 지침으로")
+    return HANDOFF.format(name=name, date=doc.date, how=how, n=len(doc.pieces), source=source, worker=worker,
+                          sens=", 민감: true" if any(p.sensitive for p in doc.pieces) else "",
+                          notes="\n".join(notes) or "   - 새 노트로 뺄 조각 없음(daily 만)")
+
+
+def handoff_vault(md: Path, doc: Doc, acts: list, source: str = "녹음", run=None) -> str:
+    """볼트 몫을 옵시디언 그룹 작업자에게 새 대화로 맡긴다(util-worker-foreman pick → drafts → send).
+    맡긴 작업자 이름을 돌려주고, 못 맡기면 RuntimeError(현황판이 없는 PC·빈 작업자 없음 등)."""
+    import subprocess
+    run = run or subprocess.run
+
+    def call(*args) -> str:
+        r = run([sys.executable, str(FOREMAN), *args], capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=420, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        return (r.stdout or "") + (r.stderr or "")
+
+    out = call("pick", "하루 기록", "daily", "볼트", "--group", VAULT_GROUP)
+    m = re.search(r"추천:\s*(\S+)\s*→", out)
+    if not m:
+        raise RuntimeError("맡길 옵시디언 작업자 없음 — " + (out.strip().splitlines() or ["pick 답 없음"])[-1][:120])
+    worker = m.group(1)
+    txt = data_dir(SKILL) / "handoff" / f"{md.stem}.txt"
+    txt.parent.mkdir(parents=True, exist_ok=True)
+    txt.write_text(handoff_text(doc, acts, md.name, worker, source), encoding="utf-8")
+    out = call("drafts", worker, "--new", "--subject", f"옵시디언 볼트에 {doc.date} 하루 기록 추가",
+               "--why", "총괄이 맡김 — 하루 기록 자동 나눠 넣기(볼트 몫은 옵시디언 작업자)",
+               "--new-why", "새 하루 기록 — 앞 대화와 다른 일", "--text-file", str(txt), "--file", str(md), "--approve")
+    if "✋" in out:
+        raise RuntimeError(f"{worker} 초안 막힘 — " + out[out.index("✋"):][:150])
+    out = call("send", worker)
+    if "✉" not in out:
+        raise RuntimeError(f"{worker} 에게 못 보냄 — " + (out.strip().splitlines() or ["send 답 없음"])[-1][:150])
+    return worker
+
+
+def route(md: Path, source: str = "녹음", vault=None, sheet=None, notion=None, handoff=None, log=print) -> int:
+    """하루 기록 md 한 장을 나눠 넣는다 — 일정은 시트, 업무·일기·습관·독서는 Notion(NOTION_UNTIL 까지),
+    개선은 ideas.json 을 여기서 바로, 볼트 몫은 옵시디언 작업자에게. 작업자에게 못 맡기면 볼트에 직접 쓴다(잃지 않음).
+    실패 수를 돌려주고, md 는 inbox/done 으로 옮긴다(다시 apply 해도 겹치지 않게)."""
+    doc = parse(md.read_text(encoding="utf-8-sig"), (DATE_RE.search(md.stem) or [""])[0])
+    acts = plan(doc)
+    _, screen, fails = apply(doc, acts, None, sheet or open_sheet, notion or open_notion, skip={"vault"})
+    for line in screen:
+        log("  " + line)
+    try:
+        who = (handoff or handoff_vault)(md, doc, acts, source)
+        log(f"  ✉ 볼트 몫 → 옵시디언 작업자 {who} (daily/{doc.date}.md·새 노트, 끝나면 볼트에 올라옴)")
+    except Exception as exc:  # noqa: BLE001 — 현황판 없는 PC 등: 예전처럼 볼트에 직접
+        log(f"  작업자에게 못 맡김({str(exc)[:120]}) — 볼트에 직접 씀")
+        try:
+            v = vault or vault_path()
+            _, vs, vf = apply(doc, [a for a in acts if a.dest == "vault-note"], v)
+            fails += vf
+            for line in vs:
+                log("  " + line)
+        except (Exception, SystemExit) as exc2:  # noqa: BLE001
+            fails += 1
+            log(f"  ❌ 볼트에도 못 씀: {str(exc2)[:120]} — {md.name} 는 inbox 에 남김(python intake.py apply)")
+            return fails
+    if md.parent.name == "inbox":
+        (md.parent / "done").mkdir(exist_ok=True)
+        md.replace(md.parent / "done" / md.name)
+    return fails
 
 
 # ---------- 명령 ----------
@@ -693,7 +794,7 @@ def main(argv=None) -> int:
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="하루 기록을 갈래별로 나눠 넣기")
-    ap.add_argument("cmd", choices=["plan", "apply", "ideas", "bookmarklet", "convert", "notion"])
+    ap.add_argument("cmd", choices=["plan", "apply", "route", "ideas", "bookmarklet", "convert", "notion"])
     ap.add_argument("file", nargs="?")
     ap.add_argument("files", nargs="*", help="convert: 여러 json")
     ap.add_argument("--skip", default="", help="쉼표로: sheet,notion")
@@ -744,8 +845,11 @@ def main(argv=None) -> int:
     print(f"입력: {src.name}")
     print(table(doc, acts))
     if a.cmd == "plan":
-        print("\n아무것도 바꾸지 않았어요. 표가 맞으면 apply 로 넣습니다.")
+        print("\n아무것도 바꾸지 않았어요. 표가 맞으면 apply(볼트까지 직접) 또는 route(볼트는 옵시디언 작업자에게)로 넣습니다.")
         return 0
+    if a.cmd == "route":
+        fails = route(src, source="제미나이")
+        return 1 if fails else 0
     skip = {s.strip() for s in a.skip.split(",") if s.strip()}
     _, screen, fails = apply(doc, acts, vault_path(), open_sheet, open_notion, skip)
     print("\n" + "\n".join(screen))

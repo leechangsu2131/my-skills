@@ -8455,6 +8455,9 @@ class Manager(QMainWindow):
     def save(self, *_):
         if self.building:
             return
+        if getattr(self, "_defer_save", False):   # 20초 읽기 처리 중 — 끝에서 한 번만(ISSUE-181)
+            self._save_pending = True
+            return
         if _is_worktree_read_only():
             automation_log("작업 사본 매니저 — 저장 건너뜀(읽기 전용)", [str(Path(__file__).resolve())])
             return
@@ -10317,7 +10320,23 @@ class Manager(QMainWindow):
         return resume
 
     def on_texts(self, results: dict):
-        """다른 스레드가 읽어 온 페이지 글 처리(이 함수는 화면 스레드에서 돈다)."""
+        """다른 스레드가 읽어 온 페이지 글 처리(이 함수는 화면 스레드에서 돈다).
+        처리 중 생기는 설정 저장(창마다 대화 목록·작업 상태·프로젝트 ID…)은 모아 끝에서 한 번만 한다 — 174KB 설정을
+        OneDrive 에 창마다 여러 번 쓰면 '이력' 단계가 0.1~1초 굳었음(ISSUE-181)."""
+        self._defer_save, self._save_pending = True, False
+        try:
+            self._on_texts(results)
+        finally:
+            self._defer_save = False
+            if self._save_pending:
+                self._save_pending = False
+                save_started = time.perf_counter()
+                self.save()
+                save_ms = (time.perf_counter() - save_started) * 1000.0
+                if save_ms > UI_SLOW_MS:
+                    automation_log("scan_done 단계", [f"모아 저장 {save_ms:.1f}ms (ISSUE-181)"])
+
+    def _on_texts(self, results: dict):
         started = time.perf_counter()
         parts: dict[str, float] = {}   # 단계별 ms(창 모두 합) — 어디서 느린지(ISSUE-181)
         self._scan_urls_now: dict[int, str | None] = {}   # 이 처리 동안만 remember_claude 가 씀

@@ -4084,8 +4084,17 @@ class TextScanner(QObject):
                             except Exception as exc:
                                 diag_log.record_event("active_page_read_error", component="text_scanner",
                                                       phase="project", error_type=type(exc).__name__)
+                    # 소진 문구는 여기(뒤 스레드)서 찾는다 — 못 찾으면 팝업까지 UIA 로 뒤지는데(dialog_pause_text) 창 9개에
+                    # 약 1초라, 화면 스레드에서 하면 20초마다 매니저가 0.8~1초 굳었음(ISSUE-181 12-22 측정)
+                    pause_line = None
+                    if text is not None:
+                        try:
+                            pause_line = find_pause_line(text, hwnd if page_kind == "claude" else None)
+                        except Exception as exc:
+                            diag_log.record_event("active_page_read_error", component="text_scanner",
+                                                  phase="pause_line", error_type=type(exc).__name__)
                     out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "allowed": allowed,
-                                 "claude_tab": claude_tab, "url": url,
+                                 "claude_tab": claude_tab, "url": url, "pause_line": pause_line,
                                  "recents": recents, "fronted": fronted, "reloaded": reloaded, "project": project}
         except Exception as exc:
             diag_log.record_event("scan_error", component="text_scanner", error_type=type(exc).__name__)
@@ -10405,7 +10414,8 @@ class Manager(QMainWindow):
             if text is None:
                 continue
             if self.pause_box.isChecked():
-                line = find_pause_line(text, hwnd)
+                # 20초 읽기는 뒤 스레드가 찾아 둔 값(pause_line)을 씀 — 여기서 찾으면 팝업 UIA 탐색에 화면이 굳음(ISSUE-181)
+                line = result["pause_line"] if "pause_line" in result else find_pause_line(text, hwnd)
                 norm = " ".join(line.split())[:120] if line else None
                 sid = self.sid(key)
                 cur_entry = self.pauses.get(sid) or {}

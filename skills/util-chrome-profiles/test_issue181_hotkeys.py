@@ -213,6 +213,32 @@ def test_remember_claude_uses_scanned_url_without_uia(qapp, tmp_path, monkeypatc
         mgr.close()
 
 
+def test_on_texts_coalesces_saves_into_one(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        writes = []
+        monkeypatch.setattr(mgr, "write_config", lambda data: writes.append(1))
+        monkeypatch.setattr(mgr, "_on_texts", lambda res: [mgr.save() for _ in range(4)])
+        mgr.on_texts({})
+        assert writes == [1]                        # 창마다 네 번 저장하려 해도 끝에서 한 번
+        assert mgr._defer_save is False
+        monkeypatch.setattr(mgr, "_on_texts", lambda res: None)
+        mgr.on_texts({})
+        assert writes == [1]                        # 저장할 게 없으면 안 씀
+        mgr.save()
+        assert writes == [1, 1]                     # 처리 밖에서는 바로 저장
+
+        def boom(res):
+            mgr.save()
+            raise RuntimeError("x")
+        monkeypatch.setattr(mgr, "_on_texts", boom)
+        with pytest.raises(RuntimeError):
+            mgr.on_texts({})
+        assert writes == [1, 1, 1] and mgr._defer_save is False   # 도중에 오류가 나도 저장·해제
+    finally:
+        mgr.close()
+
+
 def test_scanner_finds_pause_line_in_background_thread():
     src = open(cp.__file__, encoding="utf-8").read()
     scan = src[src.index("class TextScanner"):src.index("def fmt_hm(")]

@@ -14,7 +14,7 @@
 
 1. 이 문서
 2. `README.md` (저장소 구조), `CONTRIBUTING.md` (작업 규칙)
-3. 맡은 스킬 폴더의 `SKILL.md` → `ISSUES.md` → 필요하면 `README.md`·`WORKLOG.md`
+3. 맡은 스킬 폴더의 `SKILL.md` → `KNOWHOW.md`(있으면) → `ISSUES.md`(통째로 말고 노하우가 가리키는 번호와 열린 항목만) → 필요하면 `README.md`·`WORKLOG.md`
 4. 다른 스킬 폴더는 필요할 때만 엽니다. 큰 파일은 통째로 읽지 말고 필요한 부분만 찾아 읽습니다.
 
 ## 2. 일 고르기

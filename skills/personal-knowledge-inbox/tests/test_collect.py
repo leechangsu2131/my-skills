@@ -422,3 +422,15 @@ def test_vault_falls_back_to_obsidian_open_vault(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path))
     monkeypatch.setenv("PERSONAL_OBSIDANSYSTEM_MAIN__VAULT", str(tmp_path / "다른 PC 경로"))
     assert collect.vault_path() == v
+
+
+def test_recorded_on_prefers_drive_original_time(tmp_path):
+    kakao, drive = tmp_path / "k", tmp_path / "d"
+    kakao.mkdir(); drive.mkdir()
+    (kakao / "1221.m4a").write_bytes(b"abc")
+    (drive / "1221.m4a").write_bytes(b"abc")
+    import time as _t
+    from datetime import datetime as _dt
+    day_before = _t.time() - 86400
+    os.utime(drive / "1221.m4a", (day_before, day_before))
+    assert collect.recorded_on(kakao / "1221.m4a", [kakao, drive]) == _dt.fromtimestamp(day_before).strftime("%Y-%m-%d")

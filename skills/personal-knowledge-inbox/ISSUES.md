@@ -15,7 +15,8 @@
 - **12-22 낮 이어서**: 교사가 FolderSync 를 설정했으나 `dk.tacit.foldersync.exceptions.SyncFailedException`(구글 드라이브 권한 오류) — PC(드라이브 앱)에서 만든 `녹음함`에 못 씀으로 보고 빈 폴더를 지우고 FolderSync 안에서 새로 만들게 함(짐작, 확인 남음). 교사 요청 "이 pc에서 정해진 시간(12시 30분이나 4시 등)에 돌리는 것 시험도 할 겸 지금 한번" + "수업비서에 녹음된 2건도" →
   ① 수업 비서 녹음(`sessions/<날짜>/*.webm`)을 `audio_export` 로 MP3 → 같은 흐름(짧은 조각 300KB 미만 뺌) ② 여러 PC 가 같은 드라이브 녹음을 두 번 처리하지 않게 `녹음함/_처리됨.txt` 공유 목록(다른 PC 가 이미 맡은 폴더면 '처음 봄 건너뛰기'도 안 함) ③ `.env` 볼트 경로가 다른 PC(lee21) 것이라 이 PC 에선 못 넣음 → Obsidian 이 연 볼트로 대신(daily-intake 도) ④ `schedule --time 12:30,16:00` 여러 시각.
   이 PC 는 클로바 전용 크롬 로그인이 없어 교사가 한 번 로그인. 첫 실행 기준일은 12-13 으로 앞당겨 12-14 카톡 녹음도 포함.
-- **남은 것**: FolderSync 다시 설정 → 드라이브 녹음이 실제로 들어오는지 확인, lee21 PC 에서 `git pull`. daily-intake `apply` 는 아직 표 확인 뒤(자동으로 할지 교사 결정 대기).
+- **12-22 12시 첫 실제 시험(1221.m4a, 5분)**: FolderSync 권한 문제 해결(교사: "권한 설정 문제였던 것 같다") → 드라이브 `녹음함`에 134개(대부분 아기 동화 녹음) 올라옴 → 처음 봄 건너뛰기로 134개 모두 '기존'(동화는 나중에 `personal-mp3-baby` 쪽, 교사 "추후에 관련 스킬로"). 클로바 로그인이 아직이라 1221 한 건만 이 PC whisper(CPU, 1~2분)로 → 요약 판정 `하루기록` → daily-intake inbox 조각 7개. **틀린 것**: 카톡 사본 시각(받은 날 12-22)으로 날짜를 잡아 `2026-12-22.md` 가 됨(녹음은 12-21, 드라이브 원본 시각 12-21 16:51) → `recorded_on`: 같은 이름·크기 사본 중 이른 시각, `recorded_date` 는 파일 이름 날짜 → 파일 시각 → 들어온 날. 다시 만들어 `2026-12-21.md`. 같은 글도 Gemini 가 돌릴 때마다 조각 나누기가 조금 다름.
+- **남은 것**: 이 PC 클로바 로그인(교사), lee21 PC 에서 `git pull`, daily-intake `apply` 자동 여부(교사 결정). daily-intake `apply` 는 아직 표 확인 뒤(자동으로 할지 교사 결정 대기).
 - **관련 파일**: `collect.py`(`audio_dirs`·`mark_existing_audio`·`same_audio_item`·`send_daily`), `tests/test_collect.py`, `docs/knowhow/transcription.md` §0-3
 - → 노하우: SKILL.md `## 고칠 때`, docs/knowhow/transcription.md §0-3
 
@@ -37,6 +38,13 @@
 - **해결/조치**: 상태와 상관없이 같은 이름 녹음을 찾고, 이미 받아쓴 글이 있으면 건너뜀.
 
 ## 📌 백로그
+
+### ISSUE-008: GPU 가 있는 PC 는 Cohere Transcribe 2 로 받아쓰기 (2026-12-22)
+- **상태**: 📌 백로그 — 교사 아이디어
+- **교사 말**: "Cohere Transcribe 2 전사할 때 이걸로 하면 좋을 듯. 학교에서는 gpu 없어서 느릴 거고 집에서는 gpu 있어서 잘 될 거고"
+- **안**: `AUDIO=auto` — 그 PC 에 GPU(CUDA)가 있으면 Cohere Transcribe 2(로컬), 없으면 클로바 노트. `.env` 는 PC 들이 함께 쓰므로 PC 마다 다른 값 대신 실행 때 GPU 를 확인. 12-20 비교(공용 전사 노하우 §4: 집 PC GPU, CUDA 런타임 연결을 따로 확인해야 했음)의 실행 코드를 참고. 수업 비서 `transcribe.py` 를 Codex 가 따로 폴더(p5-transcribe2)에서 고치는 중이라 그 일이 합쳐진 뒤 엔진을 빌려 쓴다(두 곳에서 따로 만들지 않게).
+- 교실 PC(이 PC)는 GPU 없음(nvidia-smi 없음, 2026-12-22 확인).
+- → 노하우: 없음(만들면 docs/knowhow/transcription.md §1)
 
 ### ISSUE-003: 휴대폰에서 받아쓴 글을 바로 넘기기 (2026-12-06)
 - **상태**: 📌 백로그

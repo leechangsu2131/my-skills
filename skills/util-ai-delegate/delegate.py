@@ -12,6 +12,7 @@ import tempfile
 import time
 import sqlite3
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -569,7 +570,15 @@ def _codex_stdin_supported(exe, env):
     return result.returncode == 0 and "stdin" in help_text.lower() and re.search(r"(?:prompt|stdin).{0,100}[-]", help_text, re.I | re.S) is not None
 
 
+AGY_MISSING_WAIT = 5    # agy.exe 는 돌던 중에 몇 초씩 사라졌다 돌아온다(스스로 새 판으로 바꾸는 듯) — 기다렸다 다시(ISSUE-114)
+AGY_MISSING_TRIES = 8
+
+
 def _run_process(engine, cmd, env, cwd, timeout, input_data=None):
+    for _ in range(AGY_MISSING_TRIES if engine == "agy" else 0):
+        if not os.path.isabs(str(cmd[0])) or os.path.exists(cmd[0]):
+            break
+        time.sleep(AGY_MISSING_WAIT)
     try:
         # 입력이 없으면 stdin 을 닫는다 — 열린 채면 codex exec 가 표준 입력을 끝까지 기다리며 멈춘다.
         extra = {"input": input_data} if input_data is not None else {"stdin": subprocess.DEVNULL}
@@ -688,6 +697,12 @@ def _read_agy_limits(name):
     env = _agy_home_env(name, os.environ.copy())
     code, out, err = _run_process("agy", [_exe("agy", _env_values()), "usage"], env, None, 60)
     return _parse_agy_usage(out + "\n" + err) if code == 0 else None
+
+
+def _read_agy_all(names):
+    """여러 계정 남은 양을 넷씩 함께 읽는다 — 하나씩이면 42개에 3분 넘게 걸림. (이름, 읽은 값 또는 None) 차례대로."""
+    with ThreadPoolExecutor(4) as pool:
+        yield from zip(names, pool.map(_read_agy_limits, names))
 
 
 def _agy_signed_in_email(name="default"):
@@ -1043,9 +1058,11 @@ def _accounts(refresh=False):
     _sync_default_email(state)
     now = datetime.now(timezone.utc)
     if refresh:  # 안티그래비티는 실행 없이도 `agy usage` 로 남은 %를 알 수 있다
-        for name in list(state["agy"]):
-            limits = _read_agy_limits(name)
+        failed = []
+        for name, limits in _read_agy_all(list(state["agy"])):
             entry = _state()["agy"].get(name)   # 읽는 동안(계정마다 최대 1분) 다른 실행이 고쳤을 수 있다
+            if not limits:
+                failed.append(name)
             if limits and entry:
                 entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
                 _agy_day_used(entry, limits["used_percent"])
@@ -1057,6 +1074,8 @@ def _accounts(refresh=False):
         state = _state()
         changed = sum(_sync_manager(engine, entry) for engine in ENGINES for entry in state[engine].values())
         print(f"크롬 프로필 매니저 칸 {changed}개 맞춤")
+        if failed:   # 조용히 넘어가면 다시 찬 계정이 '다 씀'으로 남아 논다(ISSUE-114)
+            print(f"⚠ 남은 양을 못 읽어 옛 값 그대로인 계정 {len(failed)}개: {', '.join(failed)}")
     usable = [e for e in state["agy"].values() if e.get("status") != "login"]
     opened = sum(_agy_started_today(e) for e in usable)
     print(f"오늘 안티그래비티: 연 계정 {opened}개 / 하루 몫 {_agy_accounts_per_day(len(usable))}개 (쓸 수 있는 계정 {len(usable)}개)")
@@ -1379,6 +1398,55 @@ def _relogin(engine, names, memo_only):
     return 1 if failed else 0
 
 
+AGY_WINDOW = timedelta(days=7)
+
+
+def _window_open(engine, entry, now=None):
+    """이번 사용량 기간이 이미 시작됐나. 두 엔진 모두 첫 대화를 보내는 순간 시작한다(Codex 30일, 안티그래비티 7일).
+    안티그래비티는 시작 전이면 '다시 참'이 늘 '지금부터 7일 뒤'로 밀린다(ISSUE-114, 12-23 확인)."""
+    now = now or datetime.now(timezone.utc)
+    resets = _parse_time(entry.get("resets_at"))
+    if not resets or resets <= now:
+        return False
+    if engine == "agy" and (entry.get("used_percent") or 0) < 1:
+        return resets < now + AGY_WINDOW - timedelta(minutes=2)
+    return True
+
+
+def _start_windows(engines, dry_run=False):
+    """다시 찼는데 아직 안 시작한 계정에 한 줄을 보내 기간을 시작시킨다(ISSUE-114). '오늘 연 계정'으로는 안 센다."""
+    if "agy" in engines:
+        _accounts(refresh=True)
+    state, now, this_pc = _state(), datetime.now(timezone.utc), _this_pc()
+    todo, seen = [], set()
+    for engine in engines:
+        for name, entry in sorted(state[engine].items(), key=lambda item: item[0] == "default"):   # 같은 계정이면 이름 있는 줄로
+            email = (entry.get("email") or name).lower()
+            if (engine, email) in seen:
+                continue
+            seen.add((engine, email))
+            if entry.get("status") == "login" or (entry.get("only_pc") or this_pc) != this_pc:
+                continue
+            if not _window_open(engine, entry, now) and not _is_paused(engine, name, entry, now):
+                todo.append((engine, name))
+    print(f"\n기간을 시작시킬 계정 {len(todo)}개: " + (", ".join(f"{e}/{n}" for e, n in todo) or "없음"))
+    if dry_run or not todo:
+        return 0
+    failed = []
+    for engine, name in todo:
+        before = _state()[engine][name]
+        code = main(["run", "--engine", engine, "--account", name, "--over-daily", "--timeout", "180", "Reply with exactly: OK"])
+        entry = _state()[engine][name]
+        if engine == "agy":
+            entry["last_used"] = before.get("last_used")
+            entry["day"] = {"date": datetime.now().strftime("%Y-%m-%d"), "start": entry.get("used_percent") or 0}
+            _save_entry(engine, name, entry)
+        if code != 0:
+            failed.append(f"{engine}/{name}")
+    print(f"시작시킴 {len(todo) - len(failed)}개" + (f" · 못 함 {len(failed)}개: {', '.join(failed)}" if failed else ""))
+    return 1 if failed else 0
+
+
 def _pin_pc(engine, name, email, pc, clear):
     if bool(name) == bool(email):
         raise ValueError("계정 이름 또는 --email 중 하나를 지정하세요.")
@@ -1455,6 +1523,9 @@ def main(argv=None):
     appacc.add_argument("--restore", action="store_true")
     acc = sub.add_parser("accounts")
     acc.add_argument("--refresh", action="store_true", help="안티그래비티 계정마다 `agy usage` 로 남은 % 새로 읽기")
+    start = sub.add_parser("start", help="다시 찬 계정에 한 줄을 보내 사용량 기간(Codex 30일·안티그래비티 7일)을 시작시키기")
+    start.add_argument("engine", nargs="?", choices=("all", *ENGINES), default="all")
+    start.add_argument("--dry-run", action="store_true", help="보내지 않고 누가 해당하는지만")
     add = sub.add_parser("add")
     add.add_argument("engine", choices=ENGINES)
     add.add_argument("name")
@@ -1500,6 +1571,8 @@ def main(argv=None):
         if args.command == "accounts":
             _accounts(args.refresh)
             return 0
+        if args.command == "start":
+            return _start_windows(list(ENGINES) if args.engine == "all" else [args.engine], args.dry_run)
         if args.command == "add":
             code = _login(args.engine, args.name, args.email)
             if code == 0 and args.engine == "agy":   # add-all 처럼 남은 %·매니저 칸까지(12-15 새 프로필 만들기)

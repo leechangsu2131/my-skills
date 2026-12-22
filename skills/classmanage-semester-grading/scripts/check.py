@@ -3,6 +3,7 @@
   python check.py                 작업 폴더 전체 점검 + 진행 현황(점검.md)
   python check.py text <md> [--kind comments|behavior|creative]
   python check.py levels <단계배정표.md>
+  python check.py final           나이스 최종 대조(neis_grading.py read … 로 받은 최신 백업) → 최종대조.md
 
 글 점검: 나이스 바이트 수(한글 3바이트) 한도, 글 안의 학생 이름, 기재하면 안 되는 낱말(사교육·외부 수상·가정 형편·진단명 등),
 명사형 종결(~함/~임/~음), 다른 학생과 거의 같은 글, 명단에서 빠진 학생, '(추정)'·'○○' 같은 남은 표시.
@@ -232,6 +233,93 @@ def progress(term: str) -> list[str]:
     return out
 
 
+def _latest_read(w: Path, kind: str, ext: str) -> Path | None:
+    ps = sorted((w / "나이스_백업").glob(f"*_read_{kind}.{ext}"))
+    return ps[-1] if ps else None
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"\s+", " ", s or "").strip()
+
+
+def final_check(term: str, roster: list[dict]) -> Path:
+    """나이스 최종 대조(12-22 교차 점검을 담임끼리 하게 되어 만듦): `neis_grading.py read …` 로 받은 최신 백업을
+    ① 빈칸 ② 점검 규칙(초안에 쓰는 것과 같은 규칙 — 전담 과목 글도) ③ [확인]된 초안과 다른 칸 ④ 성취수준 단계배정과 다른 칸으로 본다.
+    나이스에 들어간 그대로를 보므로 다른 선생님이 학생부를 펼쳐 보는 점검을 대신한다. 결과는 번호만(작업 폴더 최종대조.md)."""
+    import json
+    w = work_dir(term)
+    names = {s["name"]: s["no"] for s in roster}
+    L = [f"# {term_label(term)} 나이스 최종 대조 ({datetime.now():%Y-%m-%d %H:%M})", "",
+         "> `neis_grading.py read comments|levels|behavior|creative` 로 받은 최신 백업 기준. 다시 받은 뒤 `python check.py final`.", ""]
+    for kind in DRAFTS:
+        src = _latest_read(w, kind, "md")
+        L += [f"## {DRAFTS[kind].split('.')[0]} — 나이스 {src.name[:13] if src else '(읽은 백업 없음)'}", ""]
+        if not src:
+            L += [f"- `python neis_grading.py read {kind}` 먼저", ""]
+            continue
+        blocks = parse_blocks(src.read_text(encoding="utf-8"), keep_lines=(kind == "creative"))
+        neis = defaultdict(dict)
+        for b in blocks:
+            neis[group_key(kind, b)][b["name"]] = b["text"]
+        heads = re.findall(r"^##\s+(.+)$", src.read_text(encoding="utf-8"), re.M)
+        groups = list(neis) + [g for g in (group_key(kind, {"path": h, "section": h}) for h in heads) if g not in neis]
+        L.append("**빈칸**")
+        for g in groups:
+            miss = [f"{s['no']}" for s in roster if not neis[g].get(s["name"])]
+            L.append(f"- [{g}] {len(roster) - len(miss)}/{len(roster)}" + (f" — 빈칸 {len(miss)}명: {', '.join(miss)}번" if miss else " ✅"))
+        issues = [x for x in check_text(src, kind, roster)[1:] if "글이 없는 학생" not in x and "일부 학생만" not in x]
+        L += ["", f"**점검 규칙** ({len(issues)}건)"] + ([f"- {x}" for x in issues] or ["- 걸린 것 없음 ✅"])
+        drafts = [w / "초안" / DRAFTS[kind]] + (sorted(p for p in (w / "초안").glob("*평어.md") if p.name != DRAFTS[kind])
+                                                if kind == "comments" else [])
+        same, diff, empty = 0, [], []
+        for p in drafts:
+            if not p.exists():
+                continue
+            for b in parse_blocks(p.read_text(encoding="utf-8"), keep_lines=(kind == "creative")):
+                if b.get("keep") or not b.get("confirmed"):
+                    continue
+                g = group_key(kind, b) if kind != "comments" else (subject_in(b["section"], b["path"], p.name) or "(과목 모름)")
+                now = neis.get(g, {}).get(b["name"])
+                if not now:
+                    empty.append(f"{g} {b['no']}번")
+                elif _norm(now) == _norm(b["text"]):
+                    same += 1
+                else:
+                    diff.append(f"{g} {b['no']}번")
+        L += ["", f"**[확인]된 초안과 대조**: 같음 {same}" + (f", 다름 {len(diff)}: {', '.join(diff)}" if diff else "")
+              + (f", 나이스 빈칸 {len(empty)}: {', '.join(empty)}" if empty else ""),
+              "  (다름 = 초안 저장 뒤 나이스에서 누가 고쳤거나 초안을 나중에 고친 것 — 어느 쪽이 맞는지 확인)", ""]
+    src = _latest_read(w, "levels", "json")
+    L += [f"## 성취수준 — 나이스 {src.name[:13] if src else '(읽은 백업 없음)'}", ""]
+    if src:
+        rows = json.loads(src.read_text(encoding="utf-8"))
+        plan = {(r["subject"], r["code"], r["student"]): r["level"] for r in json.loads((w / "levels.json").read_text(encoding="utf-8"))} \
+            if (w / "levels.json").exists() else {}
+        by = defaultdict(lambda: {"n": 0, "blank": [], "diff": []})
+        for r in rows:
+            d = by[r["subject"]]
+            d["n"] += 1
+            no = names.get(r["student"], "?")
+            want = plan.get((r["subject"], r["code"], r["student"]))
+            if not r["level"]:
+                if want != "미응시":
+                    d["blank"].append(f"{no}({r['code']})")
+            elif want and want != "미응시" and want != r["level"]:
+                d["diff"].append(f"{no}({r['code']} 배정 {want}·나이스 {r['level']})")
+        for subj, d in by.items():
+            planned = any(k[0] == subj for k in plan)
+            L.append(f"- {subj}: {d['n']}칸" + ("" if planned else " (단계배정표에 없는 과목 — 전담)")
+                     + (f", 빈칸 {len(d['blank'])}: {', '.join(d['blank'][:10])}{' …' if len(d['blank']) > 10 else ''}" if d["blank"] else "")
+                     + (f", 배정과 다름 {len(d['diff'])}: {', '.join(d['diff'])}" if d["diff"] else "")
+                     + (" ✅" if not d["blank"] and not d["diff"] else ""))
+        L.append("- (미응시로 배정한 칸의 빈칸은 정상이라 세지 않음)")
+    else:
+        L.append("- `python neis_grading.py read levels` 먼저")
+    out = w / "최종대조.md"
+    out.write_text("\n".join(L) + "\n", encoding="utf-8")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--term")
@@ -244,9 +332,14 @@ def main():
     rv = sub.add_parser("review", help="확인표 만들기(초안 글 + 근거 + 점검)")
     rv.add_argument("file", type=Path)
     rv.add_argument("--kind", choices=list(DRAFTS), default=None)
+    sub.add_parser("final", help="나이스 최종 대조: read 로 받은 최신 백업의 빈칸·점검 규칙·초안과 다른 칸·성취수준 → 최종대조.md")
     args = ap.parse_args()
     term = resolve_term(args.term)
     roster = load_roster()
+    if args.cmd == "final":
+        p = final_check(term, roster)
+        print(p.read_text(encoding="utf-8"))
+        return
     if args.cmd == "text":
         kind = args.kind or next((k for k, v in DRAFTS.items() if v.split(".")[0] in args.file.name), "comments")
         print("\n".join(check_text(args.file, kind, roster)))

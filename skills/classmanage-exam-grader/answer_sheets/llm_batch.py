@@ -5,6 +5,7 @@ import argparse
 import csv
 import io
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -198,7 +199,12 @@ def _clean_cell(val: str) -> str:
 def parse_batch_csv(raw_text: str, expected_pages: Iterable[int]) -> list[dict[str, str]]:
     """Gemini 응답에서 CSV를 뽑아 검증하고 쪽별 dict 목록을 돌려준다."""
     csv_text = gemini_web.extract_csv_response(raw_text)
-    lines = [line for line in csv_text.replace("\r\n", "\n").split("\n") if line.strip()]
+    # 제미나이가 답 끝에 붙이는 출처 표시 "```[cite: 1, 2]" 를 지운다(ISSUE-003 12-22)
+    csv_text = re.sub(r"\[cite(?:_start|_end)?:?[^\]]*\]", "", csv_text)
+    lines = [
+        line for line in csv_text.replace("\r\n", "\n").split("\n")
+        if line.strip() and not line.strip().startswith("```")
+    ]
     header_idx = None
     for idx, line in enumerate(lines):
         if "쪽번호" in line and "번호첫칸" in line:

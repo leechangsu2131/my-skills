@@ -1,0 +1,135 @@
+diff --git a/skills/util-chrome-profiles/side_bar.py b/skills/util-chrome-profiles/side_bar.py
+index 7354f674..9744b382 100644
+--- a/skills/util-chrome-profiles/side_bar.py
++++ b/skills/util-chrome-profiles/side_bar.py
+@@ -145,6 +145,37 @@ def group_summary(cards: list[dict], todos: list[dict] | None = None,
+     return f"{len(cards)}  {icons}" if icons else str(len(cards))
+ 
+ 
++def count_line(groups: list[dict]) -> str:
++    counts = {"run": 0, "ask": 0, "done": 0}
++    for group in groups or ():
++        if group.get("name") == "미분류":
++            continue
++        for card in group.get("cards", ()):
++            if card.get("open") and card.get("kind") in counts:
++                counts[card["kind"]] += 1
++    return f"일함 {counts['run']} · 기다림 {counts['ask']} · 쉼 {counts['done']}"
++
++
++def failure_lines(items: list[dict]) -> list[dict]:
++    grouped: dict[str, dict] = {}
++    for item in items or ():
++        feature = str(item.get("feature") or "실패")
++        row = grouped.setdefault(feature, {"feature": feature, "count": 0, "names": [], "ids": []})
++        row["count"] += int(item.get("count") or 1)
++        row["names"].extend(item.get("names") or [])
++        row["ids"].append(item.get("id"))
++    result = []
++    rows = list(grouped.values())
++    for row in rows[:3]:
++        names = list(dict.fromkeys(str(n) for n in row["names"] if n))
++        line = f"! {row['feature']} {row['count']} — {', '.join(names)}"
++        row["text"] = line
++        result.append(row)
++    if len(rows) > 3:
++        result[-1]["text"] += f" … 외 {len(rows) - 3}"
++    return result
++
++
+ def step_group(names: list[str], current: str | None, step: int) -> str | None:
+     """그룹 목록에서 step 만큼 앞뒤 이동(끝에서는 빙 돎). 목록이 비면 None, current 가 없으면 첫 이름."""
+     if not names:
+@@ -524,6 +555,15 @@ class SideBar(QWidget):
+         self.view_btn.customContextMenuRequested.connect(self._show_view_menu)
+         top_row.addWidget(self.toggle, 1); top_row.addWidget(self.view_btn, 1)
+         self.layout.addLayout(top_row)
++        self.count_label = QLabel()
++        self.layout.addWidget(self.count_label)
++        self.failure_box = QWidget()
++        self.failure_layout = QVBoxLayout(self.failure_box)
++        self.failure_layout.setContentsMargins(0, 0, 0, 0)
++        self.failure_layout.setSpacing(1)
++        self.layout.addWidget(self.failure_box)
++        self._failure_signature = None
++        self._failure_items = []
+         self.scroll = QScrollArea()
+         self.scroll.setWidgetResizable(True)
+         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+@@ -868,6 +908,7 @@ class SideBar(QWidget):
+             self.place()
+         self._sync_top_buttons()
+         state = self._read_state()
++        self._refresh_failure_rows(state)
+         vbar = self.scroll.verticalScrollBar()
+         saved_scroll = 0 if reset_scroll else vbar.value()
+         self._scroll_gen = getattr(self, "_scroll_gen", 0) + 1
+@@ -961,3 +1002,68 @@ class SideBar(QWidget):
+             button.clicked.connect(lambda checked=False, r=row: self.manager.side_bar_activate(r))
+             self.todo_rows.addWidget(button)
+         self.extra.setText(f"+{more}" if more else ("현황판" if self.collapsed else "현황판 열기"))
++
++    def _refresh_failure_rows(self, state: dict) -> None:
++        groups = state.get("groups", [])
++        self.count_label.setVisible(not self.collapsed)
++        self.count_label.setText(count_line(groups))
++        try:
++            import failure_watch
++            items = failure_watch.active()
++        except Exception:
++            items = []
++        lines = failure_lines(items)
++        shown = ["!" + str(sum(x["count"] for x in lines))] if self.collapsed and lines else [x["text"] for x in lines]
++        self.failure_box.setVisible(bool(shown))
++        signature = tuple(shown)
++        if signature == self._failure_signature:
++            return
++        self._failure_signature = signature
++        self._failure_items = items
++        while self.failure_layout.count():
++            item = self.failure_layout.takeAt(0)
++            widget = item.widget()
++            if widget:
++                widget.deleteLater()
++        for index, text in enumerate(shown):
++            button = QPushButton(text)
++            button.setStyleSheet("text-align:left; color:#ff5c62; padding:2px;")
++            button.setToolTip("실패 알림을 누르면 첫 계정을 엽니다")
++            button.clicked.connect(lambda _=False, i=index: self._activate_failure(i, lines))
++            button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
++            button.customContextMenuRequested.connect(lambda pos, b=button: self._failure_menu(b, pos))
++            self.failure_layout.addWidget(button)
++        feature_names = {x.get("feature") for x in items}
++        previous = getattr(self, "_seen_failure_features", set())
++        for feature in feature_names - previous:
++            name = next((n for x in items if x.get("feature") == feature for n in x.get("names", [])), "예약 작업")
++            _emit_signal(self.manager, 183, f"실패 알림 띠에 뜸: {feature} {name}")
++        self._seen_failure_features = feature_names
++
++    def _activate_failure(self, index: int, lines: list[dict]) -> None:
++        if index >= len(lines):
++            return
++        row = lines[index]
++        name = next(iter(row.get("names", [])), "")
++        key_fn = getattr(self.manager, "key_of_short_name", None)
++        key = key_fn(name) if callable(key_fn) else None
++        if not key:
++            self.failure_box.setToolTip(f"계정 '{name}'을 찾을 수 없습니다(예약 작업일 수 있음).")
++            return
++        self.manager.side_bar_activate({"key": key, "name": name})
++
++    def _failure_menu(self, button, pos) -> None:
++        menu = QMenu(self)
++        menu.addAction("알았음", self._ack_failures)
++        menu.addAction("기록 모아 두기", self._report_failures)
++        menu.exec(button.mapToGlobal(pos))
++
++    def _ack_failures(self) -> None:
++        import failure_watch
++        for item in self._failure_items:
++            failure_watch.acknowledge(item.get("id"))
++        self.refresh()
++
++    def _report_failures(self) -> None:
++        note = "실패: " + "; ".join(x.get("text", "") for x in failure_lines(self._failure_items))
++        self.manager.make_problem_report(note=note, ask=False)

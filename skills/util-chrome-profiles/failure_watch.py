@@ -1,0 +1,96 @@
+"""자동 처리 실패를 스레드 안전하게 모아 둔다 (ISSUE-183)."""
+from __future__ import annotations
+import re
+import threading
+import time
+from datetime import datetime
+
+_LOCK = threading.RLock()
+_ITEMS: dict[tuple[str, str], dict] = {}
+_LAST_HIT: dict[tuple[str, str, str], float] = {}
+_TTL = 12 * 60 * 60
+_ALLOW = ("항상 허용", "Always allow", "한 번 허용", "Allow once")
+
+def reset() -> None:
+    with _LOCK:
+        _ITEMS.clear(); _LAST_HIT.clear()
+
+def _who(line: str) -> str:
+    line = re.sub(r"^(?:실패\s+|성공\s+)", "", line.strip())
+    line = re.split(r"\s+[—·→]", line, maxsplit=1)[0]
+    line = re.sub(r"\s*\([^()]*@[^()]*\)", "", line)
+    line = re.sub(r"\s+\([^()]*\)$", "", line)
+    return line.strip() or "이름 모름"
+
+def _hit(feature, name, success, text, now):
+    name = _who(name); key = (feature, name)
+    if success:
+        _ITEMS.pop(key, None)
+        if feature in ("답 보내기", "맡기기"):
+            _ITEMS.pop(("유휴 대기", name), None)
+        return
+    stamp = (feature, name, text)
+    if now - _LAST_HIT.get(stamp, float('-inf')) < 60: return
+    _LAST_HIT[stamp] = now
+    item = _ITEMS.get(key)
+    if item is None or now - item["since"] >= _TTL:
+        item = {"id": f"{feature}:{name}:{int(now)}", "feature": feature, "text": text, "names": [name], "count": 0, "since": now}
+        _ITEMS[key] = item
+    item["count"] += 1
+
+def note(title: str, lines: list[str], now: float | None = None) -> None:
+    now = time.time() if now is None else float(now); hits = []
+    if title == "권한 요청 자동 허용":
+        hits.extend(("권한 허용", x, True, "") for x in lines)
+    elif title.startswith("소진 이어서 — "):
+        m = re.match(r"소진 이어서 — (.*?):", title)
+        if m:
+            success = "이어 갈 것 없음" in title or "단추 누름" in title or "보냄 확인" in title
+            hits.append(("이어서", m.group(1), success, "이어서 못 함"))
+    elif title.startswith("소진으로 연 창 이어서 못 함"):
+        hits.extend(("이어서", x, False, "이어서 못 함") for x in lines)
+    elif title in ("현황판 답 보내기", "맡기기"):
+        feature = "답 보내기" if title == "현황판 답 보내기" else "맡기기"
+        for x in lines:
+            if x.startswith(("성공 ", "실패 ")): hits.append((feature, x, x.startswith("성공 "), f"{feature} 실패"))
+    elif title == "유휴 대기 건너뜀":
+        hits.extend(("유휴 대기", x, False, "유휴 대기 건너뜀") for x in lines if "1분 동안 사용 중" in x)
+    with _LOCK:
+        for feature, name, success, text in hits: _hit(feature, name, success, text, now)
+
+def permission_failed(name: str, reason: str, detail: str = "", now: float | None = None) -> None:
+    """권한 허용 실패 한 번. 로그의 '권한 요청 — …' 은 이름이 창 제목이라 여기로 계정 이름을 직접 받는다.
+    '문구 못 읽음' 은 실제 허용 단추가 보일 때만 센다(대화 글 속 '허용' 낱말은 실패가 아님, 12-22 20:55)."""
+    if not name:
+        return
+    if reason == "문구 못 읽음":
+        buttons = str(detail).rpartition("단추:")[2].casefold() if "단추:" in str(detail) else ""
+        if not any(a.casefold() in buttons for a in _ALLOW):
+            return
+    with _LOCK:
+        _hit("권한 허용", name, False, "권한 허용 실패", time.time() if now is None else float(now))
+
+def check_tasks(rows: list[dict], now: float | None = None) -> None:
+    now = time.time() if now is None else float(now)
+    with _LOCK:
+        for row in rows:
+            name = str(row.get("name", "이름 모름")); result = row.get("result")
+            overdue = False
+            try: overdue = now - datetime.fromisoformat(str(row.get("next"))).timestamp() > 3600
+            except (TypeError, ValueError, OSError): pass
+            _hit("예약 작업", name, result in (0, 267011, 267009) and not overdue, "예약 작업 실패", now)
+
+def active(now: float | None = None) -> list[dict]:
+    now = time.time() if now is None else float(now)
+    with _LOCK:
+        for key, item in list(_ITEMS.items()):
+            if now - item["since"] >= _TTL: del _ITEMS[key]
+        return [dict(x) for x in _ITEMS.values() if x["feature"] != "권한 허용" or x["count"] >= 2]   # 권한은 2번부터
+
+def acknowledge(item_id: str) -> bool:
+    with _LOCK:
+        for key, item in list(_ITEMS.items()):
+            if item["id"] == item_id:
+                del _ITEMS[key]
+                return True
+    return False

@@ -39,6 +39,7 @@ python edufine_poomui_cdp.py budgets                      # 산출내역별 현�
 python edufine_poomui_cdp.py list --from 20260101 --kw 키워드   # 지난 품의 + 개요 → 관련 문서번호 찾기
 python edufine_poomui_cdp.py fill plan.json               # 품의등록 화면에 채우기만
 python edufine_poomui_cdp.py fill plan.json --save        # 저장 → 품의번호 (결재요청 창은 취소)
+python edufine_poomui_cdp.py append <품의번호> add.json --save   # 저장한 품의(품의등록 창에 열린 것)에 품목 더하기
 ```
 - plan.json: 제목·개요·예산(산출내역 이름 목록)·품목(예산 순번, 품명, 규격, 수량, 단위, 단가, S2B 물품번호, 비고). 형식은 파일 맨 위 설명.
 - 한 품의에 예산 여러 개를 쓸 수 있다(품목마다 예산 지정). 예산별 요구액이 잔액을 넘으면 저장 전에 멈춘다.
@@ -178,4 +179,6 @@ run_studio.bat
 5. **문서 상태 변경 및 쪽지 발송**: 사용자 요청 범위 안에서만 실행합니다. 비공개 저장 후 해당 문서가 비공개 상태인지 다시 확인합니다. 수신자가 확실하지 않거나 비공개 설정 항목의 의미/근거가 불명확하면 임의 선택하지 말고 확인이 필요한 건으로 남깁니다. 쪽지는 지정된 담당자와 문서번호를 재확인하고 발송합니다.
 
 ## 고칠 때
+- 저장한 품의에 품목을 더할 때 `fill` 을 다시 쓰지 않는다(예산 선택부터 새로 함) → `append <품의번호>`. 열린 품의번호·같은 품목·예산 행이 안 맞으면 바꾸지 않고 멈춘다. 저장 뒤 `list --kw` 로 금액 확인 (→ ISSUE-018).
+- `ModuleNotFoundError: No module named 'websockets'` → PATH 첫 `python` 이 다른 venv. 시스템 Python311 로 실행(`docs/knowhow/neis.md` '실행할 파이썬').
 - 에듀파인이 `install.html`(보안 프로그램 설치 안내)로 가면 먼저 `button.mian_btn` 클릭. 다시 튕기면(`LocalNetworkAccessPermissionDenied`) 재설치 말고 `python allow_device_apps.py` — klef.gbe.kr 의 '기기에 있는 앱'(loopback-network) 하나만 허용(교사가 허락한 예외, 다른 사이트·권한으로 넓히지 않음). 프로필이 PC 마다 따로라 PC 마다 한 번 (→ ISSUE-015).

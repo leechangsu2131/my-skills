@@ -167,6 +167,7 @@ HOTKEY_LABELS = {
     "shell_2": "명령 창 폴더 2 열기",
     "shell_3": "명령 창 폴더 3 열기",
     "report": "문제 신고",
+    "close_paused": "일시 중지 창 일괄 닫기",
 }
 
 
@@ -743,6 +744,42 @@ class SideBar(QWidget):
             return None
         return chosen
 
+    def card_move_targets(self, row: CardRow) -> dict[str, tuple[str, str] | None]:
+        """같은 그룹 안에서 위로·아래로·맨 위로·맨 아래로 옮길 (대상 키, before|after). 못 옮기면 None."""
+        keys = [w.card_key for w in self._card_row_widgets() if w.group_name == row.group_name]
+        if row.card_key not in keys:
+            return {"up": None, "down": None, "top": None, "bottom": None}
+        i = keys.index(row.card_key)
+        return {
+            "up": (keys[i - 1], "before") if i > 0 else None,
+            "down": (keys[i + 1], "after") if i < len(keys) - 1 else None,
+            "top": (keys[0], "before") if i > 0 else None,
+            "bottom": (keys[-1], "after") if i < len(keys) - 1 else None,
+        }
+
+    def move_card(self, row: CardRow, how: str) -> bool:
+        return self._move_card_key(row.card_key, self.card_move_targets(row).get(how))
+
+    def _move_card_key(self, key: str, target: tuple[str, str] | None) -> bool:
+        if not key or not target or not hasattr(self.manager, "move_profile_order"):
+            return False
+        moved = bool(self.manager.move_profile_order(key, target[0], target[1]))
+        if moved:
+            self.refresh()
+        return moved
+
+    def _show_card_menu(self, row: CardRow, pos: QPoint):
+        # 메뉴가 떠 있는 동안 3초 refresh 가 줄을 새로 그려 row 가 지워질 수 있어 키·대상을 먼저 정해 둔다
+        key, targets, at = row.card_key, self.card_move_targets(row), row.mapToGlobal(pos)
+        menu = QMenu(self)
+        for how, label in (("up", "▲ 위로"), ("down", "▼ 아래로"), ("top", "⤒ 맨 위로"), ("bottom", "⤓ 맨 아래로")):
+            act = menu.addAction(label, lambda _=False, t=targets[how]: self._move_card_key(key, t))
+            act.setEnabled(targets[how] is not None)
+        menu.addSeparator()
+        hint = menu.addAction("줄을 끌어서 놓아도 옮겨집니다")
+        hint.setEnabled(False)
+        menu.exec(at)
+
     def _begin_card_drag(self, row: CardRow):
         self._dragging = True
         self._drag_row = row
@@ -881,6 +918,10 @@ class SideBar(QWidget):
                         icon = self.manager.side_bar_icon(key) if hasattr(self.manager, "side_bar_icon") else None
                         row = CardRow(info, icon, lambda c=card: self.manager.side_bar_activate(c),
                                       self.collapsed, key=key, group_name=g_name, side_bar=self)
+                        if key and self.can_drag_cards():   # 끌기를 몰라도 순서를 바꾸게(12-22 신고 '아래위로 옮겨지면')
+                            row.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                            row.customContextMenuRequested.connect(
+                                lambda pos, r=row: self._show_card_menu(r, pos))
                         self.rows.addWidget(row)
             self.rows.addStretch(1)
             if self.scroll_body.isVisible():

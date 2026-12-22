@@ -3465,6 +3465,27 @@ def calc_quota_resume(service: str, now_dt: datetime | None = None) -> datetime:
     raise ValueError(service)
 
 
+def agy_login_pause_target(cur_pause_iso: str | None, left: dict | None,
+                           now_dt: datetime | None = None) -> datetime | None:
+    """안티그래비티 로그인 완료 화면을 봤을 때 '다 씀'으로 적을 갱신 시각, 적지 않을 거면 None(ISSUE-181).
+    - 이미 다 씀 표시가 살아 있으면 None(그대로 둠).
+    - util-ai-delegate 가 읽은 남은 양(quota_left)이 있고 다시 차는 날이 앞이면: 남은 % 가 0 이면 그 날로,
+      남아 있으면 None — 덜 쓴 계정에 들어간 것뿐인데 '지금부터 7일'로 덮어써 날짜를 바꿨음(12-22 169 신고).
+    - 아무 기록이 없을 때만 옛 짐작(지금부터 7일)."""
+    base = now_dt or datetime.now()
+    if quota_pause_text(cur_pause_iso, base):
+        return None
+    if isinstance(left, dict):
+        try:
+            resets = datetime.fromisoformat(str(left.get("resets")))
+        except ValueError:
+            resets = None
+        if resets and resets > base:
+            pct = left.get("left")
+            return resets if isinstance(pct, (int, float)) and pct <= 0 else None
+    return calc_quota_resume("antigravity", base)
+
+
 def quota_pause_text(resume_iso: str | None, now_dt: datetime | None = None) -> tuple[str, str] | None:
     """갱신 시각 문자열을 (셀 표시 '⏸ MM/DD HH시', 툴팁) 로 변환. 만료되었으면 None."""
     if not resume_iso:
@@ -3868,6 +3889,8 @@ class TextScanner(QObject):
                     buttons = self._permission_allow_buttons(hwnd)
                 except Exception:
                     buttons = []
+                # '모든 쿠키 허용' 같은 쿠키 띠는 권한 요청이 아님 — '문구 못 읽음'으로 세면 오류처럼 보임(12-22 10:08, ISSUE-157)
+                buttons = [b for b in buttons if not re.search(r"쿠키|cookie", b, re.I)]
                 if buttons:
                     found = re.search(r"사용하려고|허용|Allow|wants to|권한", tail, re.I)
                     excerpt = tail[max(0, found.start() - 80):found.end() + 80][:160] if found else tail[-160:]
@@ -4090,6 +4113,28 @@ def parse_hotkey(text: str) -> tuple[int, int]:
     return bits, vk
 
 
+def check_hotkeys(values: dict[str, str]) -> list[str]:
+    """단축키 창에 적은 값 검사(ISSUE-164) → 문제 줄 목록(비면 괜찮음). 빈 값은 '끔'이라 괜찮다."""
+    problems, seen = [], {}
+    for name, text in values.items():
+        text = str(text or "").strip()
+        if not text:
+            continue
+        if name == "app_switch" and app_switch_spec(text):
+            norm = ("hook", app_switch_spec(text))
+        else:
+            try:
+                norm = parse_hotkey(text)
+            except (ValueError, KeyError):
+                problems.append(f"{name}: '{text}' 꼴을 모름 (예: Ctrl+Alt+Q)")
+                continue
+        if norm in seen:
+            problems.append(f"{name}: '{text}' 가 {seen[norm]} 와 겹침")
+        else:
+            seen[norm] = name
+    return problems
+
+
 WH_KEYBOARD_LL = 13
 WM_KEYDOWN = 0x0100
 WM_SYSKEYDOWN = 0x0104
@@ -4155,11 +4200,14 @@ def is_rctrl_app_switch_hotkey(text: str) -> bool:
     return app_switch_spec(text) is not None
 
 
-def _make_app_switch_hook_proc(on_trigger, need: frozenset = frozenset({"hanja", "rshift"}), key_down=None, clock=None):
+def _make_app_switch_hook_proc(on_trigger, need: frozenset = frozenset({"hanja", "rshift"}), key_down=None, clock=None,
+                               post=None):
     # 저수준 훅은 다른 프로그램이 앞일 때 불리므로 GetKeyState(이 스레드 기준, 낡음) 대신 GetAsyncKeyState.
     # 누르고 있으면 자동 반복으로 keydown 이 계속 와 창이 번갈아 튀므로, 뗄 때까지 한 번만(반복은 삼킴).
+    # post: 훅 전용 스레드에서는 Qt 타이머가 안 돌므로 신호(emit)로 화면 스레드에 넘긴다(ISSUE-144 12-22).
     held = {"down": False, "hanja_at": -1e9}
     now = clock or time.monotonic
+    post = post or (lambda fn: QTimer.singleShot(0, fn))
 
     def _key(vk: int) -> bool:
         return bool((key_down or _user32.GetAsyncKeyState)(vk) & 0x8000)
@@ -4184,7 +4232,7 @@ def _make_app_switch_hook_proc(on_trigger, need: frozenset = frozenset({"hanja",
                     if is_app_switch_key(kb.vkCode, mods, need, alt):
                         held["down"] = True
                         held["hanja_at"] = -1e9
-                        QTimer.singleShot(0, on_trigger)
+                        post(on_trigger)
                         return 1
                 elif held["down"]:   # 뗌 — 그 keyup 도 삼켜 앞으로 온 창에 ` 가 가지 않게
                     held["down"] = False
@@ -4202,6 +4250,53 @@ def _uninstall_keyboard_hook(hook) -> bool:
     if not hook:
         return False
     return bool(_user32.UnhookWindowsHookEx(hook))
+
+
+WM_QUIT = 0x0012
+HOOK_REFRESH_MS = 120_000   # 혹시 떼였어도 2분 안에 다시 건다(떼인 것은 알 길이 없음)
+
+
+class _KeyboardHookThread(threading.Thread):
+    """저수준 키보드 훅을 따로 스레드에서 걸고 메시지를 돌린다(ISSUE-144 12-22).
+    훅을 건 스레드가 키 입력에 LowLevelHooksTimeout(약 1초) 안에 답하지 못하면 Windows 가 알리지 않고 훅을 뗀다.
+    화면 스레드에 걸면 매니저가 1초 넘게 멈출 때(12-22 하루 8번, 최대 6.4초) '매니저 앞으로' 키가 조용히 죽었음."""
+
+    def __init__(self, proc):
+        super().__init__(name="app-switch-hook", daemon=True)
+        self.proc = proc
+        self.hook = None
+        self.tid = 0
+        self._ready = threading.Event()
+
+    def run(self):
+        self.tid = _kernel32.GetCurrentThreadId()
+        msg = ctypes.wintypes.MSG()
+        _user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)   # 이 스레드 메시지 큐를 만들어 WM_QUIT 을 받을 수 있게
+        self.hook = _install_keyboard_hook(self.proc)
+        self._ready.set()
+        if not self.hook:
+            return
+        try:
+            while _user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                _user32.TranslateMessage(ctypes.byref(msg))
+                _user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            _uninstall_keyboard_hook(self.hook)
+
+    def start_and_wait(self, timeout: float = 2.0):
+        self.start()
+        self._ready.wait(timeout)
+        return self.hook
+
+    def stop(self, timeout: float = 1.0) -> None:
+        if self.tid:
+            _user32.PostThreadMessageW(self.tid, WM_QUIT, 0, 0)
+        self.join(timeout)
+
+
+class _HookBridge(QObject):
+    """훅 스레드 → 화면 스레드로 '눌림'을 넘기는 신호(다른 스레드에서 emit 하면 Qt 가 화면 스레드 차례로 돌림)."""
+    fired = Signal()
 
 
 class Popup(QLabel):
@@ -5349,6 +5444,7 @@ DEFAULT_HOTKEYS = {
     "app_switch": "Hanja+RShift+`",
     "shell_1": "Ctrl+Alt+1", "shell_2": "Ctrl+Alt+2", "shell_3": "Ctrl+Alt+3",
     "report": "Ctrl+Alt+Q",
+    "close_paused": "Ctrl+Alt+W",   # 일시 중지 창 일괄 닫기(ISSUE-164)
     "slot_0": "Alt+Shift+0",
     **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
 }
@@ -5363,6 +5459,7 @@ HOTKEY_IDS = {
     "app_switch": 0xB008,
     "report": 0xB009,
     "shell_1": 0xB00A, "shell_2": 0xB00B, "shell_3": 0xB00C,
+    "close_paused": 0xB00D,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -6962,6 +7059,13 @@ class Manager(QMainWindow):
         self.task_tab = QWidget()
         task_layout = QVBoxLayout(self.task_tab)
         task_layout.setContentsMargins(4, 4, 4, 4)
+        # 작업 탭에서도 일시 중지 일괄 닫기(ISSUE-164 — 미리보기 탭에만 있어 안 보였음). 열린 일시 중지 창이 있을 때만 보임
+        self.task_pause_close_button = QPushButton()
+        self.task_pause_close_button.setToolTip("사용량이 일시 중지된 프로필의 열린 창을 한꺼번에 닫는다(닫기 전에 묻는다) · 단축키 Ctrl+Alt+W")
+        self.task_pause_close_button.setStyleSheet("QPushButton { color: #90c0ff; }")
+        self.task_pause_close_button.clicked.connect(self.close_paused_windows)
+        self.task_pause_close_button.hide()
+        task_layout.addWidget(self.task_pause_close_button)
         task_layout.addWidget(self.task_tree)
         self.todo_tab = QWidget()
         todo_layout = QVBoxLayout(self.todo_tab)
@@ -10263,13 +10367,22 @@ class Manager(QMainWindow):
                     and self.sid(key).removeprefix("acct:").lower() not in delegate_tracked_agy_emails()):
                 now_dt = datetime.now()
                 cur_ag = self.cfg["quota_pauses"]["antigravity"].get(key)
-                if not quota_pause_text(cur_ag, now_dt):
-                    self.set_quota_pause([key], "antigravity", True)
-                    resume_dt = calc_quota_resume("antigravity", now_dt)
+                left = ((self.cfg.get("quota_left") or {}).get("antigravity") or {}).get(self.sid(key))
+                resume_dt = agy_login_pause_target(cur_ag, left, now_dt)
+                if resume_dt:
+                    self.set_quota_pause([key], "antigravity", True, resume_dt)
                     self.notify(f"🔐 {self.work_label(key)}",
                                 f"안티그래비티 로그인 감지 — {resume_dt:%m/%d %H시} 갱신으로 기록했습니다.")
                     self.statusBar().showMessage(
                         f"{self.work_label(key)}: 안티그래비티 로그인 감지 → {resume_dt:%m/%d %H시} 갱신 기록", 10000)
+                    automation_log("안티그래비티 로그인 감지 (ISSUE-181)",
+                                   [f"{self.work_label(key)} — 다 씀 · {resume_dt:%m/%d %H:%M} 갱신으로 적음"])
+                elif (not quota_pause_text(cur_ag, now_dt) and isinstance(left, dict)
+                      and key not in self.__dict__.setdefault("_agy_login_noted", set())):
+                    self._agy_login_noted.add(key)
+                    automation_log("안티그래비티 로그인 감지 (ISSUE-181)",
+                                   [f"{self.work_label(key)} — 남은 {left.get('left')}% 기록이 있어 날짜 안 바꿈"])
+                    confirm_signal(181, f"안티그래비티 로그인 — 남은 양 기록 있어 날짜 그대로: {self.work_label(key)}")
             if text is None:
                 continue
             if self.pause_box.isChecked():
@@ -12302,6 +12415,16 @@ class Manager(QMainWindow):
         self.notify("⏸ 자동 닫기", f"토큰 끝난 창 {len(targets)}개를 기록하고 닫았습니다 — 풀리면 '소진된 것 모두 이어서'.", 8)
         self.dashboard_note(0, f"⏸ 토큰 끝난 창 {len(targets)}개 자동 닫기: " + ", ".join(self.label(h) for h in targets))
 
+    def close_paused_by_hotkey(self) -> None:
+        """단축키(Ctrl+Alt+W)로 일시 중지 창 일괄 닫기(ISSUE-164). 닫을 게 없으면 매니저를 끌어오지 않고 작은 안내만."""
+        targets = self.paused_windows()
+        confirm_signal(164, f"일시 중지 닫기 단축키: 대상 {len(targets)}")
+        if not targets:
+            self.popup.show_text("닫을 일시 중지 창이 없습니다.", 3)
+            return
+        self.show_manager()   # 닫기 전에 묻는 창이 다른 창 뒤에 숨지 않게
+        self.close_paused_windows()
+
     def close_paused_windows(self, *_):
         """사용량이 일시 중지된 프로필의 열린 창을 확인 뒤 한꺼번에 닫는다."""
         targets = self.paused_windows()
@@ -14181,14 +14304,16 @@ class Manager(QMainWindow):
 
     def update_pause_summary(self, now_dt: datetime):
         paused_hwnds = self.paused_windows(now_dt)
-        if paused_hwnds:
-            txt = f"⏸ 일시 중지 일괄 닫기 ({len(paused_hwnds)})"
-            if self.pause_close_button.text() != txt:
-                self.pause_close_button.setText(txt)
-            if self.pause_close_button.isHidden():
-                self.pause_close_button.show()
-        elif not self.pause_close_button.isHidden():
-            self.pause_close_button.hide()
+        hotkey = str(self.cfg["hotkeys"].get("close_paused") or "").strip()
+        for btn in (self.pause_close_button, self.task_pause_close_button):
+            if paused_hwnds:
+                txt = f"⏸ 일시 중지 일괄 닫기 ({len(paused_hwnds)})" + (f"  {hotkey}" if hotkey else "")
+                if btn.text() != txt:
+                    btn.setText(txt)
+                if btn.isHidden():
+                    btn.show()
+            elif not btn.isHidden():
+                btn.hide()
         returned = self.returned_targets(now_dt)
         if self.one_by_one:
             cur = min(self.one_by_one["done"] + 1, self.one_by_one["total"])
@@ -15795,21 +15920,44 @@ class Manager(QMainWindow):
 
     # ───── 어디서든 쓰는 단축키(RegisterHotKey · 저수준 훅) ─────
     def _uninstall_app_switch_hook(self) -> None:
-        hook = getattr(self, "_app_switch_hook", None)
-        if hook:
-            _uninstall_keyboard_hook(hook)
+        thread = getattr(self, "_app_switch_thread", None)
+        if thread:
+            thread.stop()   # 훅은 그 스레드가 끝나면서 뗀다
+        self._app_switch_thread = None
         self._app_switch_hook = None
         self._app_switch_hook_proc = None
 
     def _install_app_switch_hook(self, need: frozenset | None = None) -> bool:
+        """'매니저 앞으로' 키 훅을 전용 스레드에 건다(화면 멈춤에 떼이지 않게, ISSUE-144 12-22)."""
         self._uninstall_app_switch_hook()
-        proc = _make_app_switch_hook_proc(self.switch_app_focus, need or frozenset({"hanja", "rshift"}))
-        hook = _install_keyboard_hook(proc)
+        if not hasattr(self, "_hook_bridge"):
+            self._hook_bridge = _HookBridge(self)
+            self._hook_bridge.fired.connect(self.switch_app_focus)
+        self._app_switch_need = need or frozenset({"hanja", "rshift"})
+        proc = _make_app_switch_hook_proc(self._hook_bridge.fired.emit, self._app_switch_need,
+                                          post=lambda fn: fn())
+        thread = _KeyboardHookThread(proc)
+        hook = thread.start_and_wait()
         if not hook:
+            thread.stop()
             return False
+        self._app_switch_thread = thread
         self._app_switch_hook_proc = proc
         self._app_switch_hook = hook
+        if not hasattr(self, "_hook_refresh_timer"):
+            # 떼인 것을 알 방법이 없어(Windows 가 알리지 않음) 2분마다 새로 건다
+            self._hook_refresh_timer = QTimer(self)
+            self._hook_refresh_timer.setInterval(HOOK_REFRESH_MS)
+            self._hook_refresh_timer.timeout.connect(self._refresh_app_switch_hook)
+        self._hook_refresh_timer.start()
         return True
+
+    def _refresh_app_switch_hook(self) -> None:
+        if getattr(self, "_app_switch_thread", None):
+            if not self._install_app_switch_hook(self._app_switch_need):
+                automation_log("단축키 등록 실패", ["'매니저 앞으로' 키 훅을 다시 걸지 못함 (ISSUE-144)"])
+        elif hasattr(self, "_hook_refresh_timer"):
+            self._hook_refresh_timer.stop()
 
     def is_manager_foreground(self) -> bool:
         return not self.isMinimized() and is_foreground_window(int(self.winId()))
@@ -15826,6 +15974,65 @@ class Manager(QMainWindow):
         VS Code 로 돌아가는 쪽은 넣지 않음(VS Code 쪽 키는 따로 정할 때 `recent_vscode_window` 를 쓰면 됨)."""
         self.show_manager()
         confirm_signal(144, "매니저 앞으로")
+
+    def unregister_hotkeys(self) -> None:
+        self._uninstall_app_switch_hook()
+        for hid in HOTKEY_IDS.values():
+            _user32.UnregisterHotKey(int(self.winId()), hid)
+
+    def apply_hotkeys(self, values: dict[str, str]) -> list[str]:
+        """단축키 값을 바꿔 저장하고 다시 잡는다 → 문제 줄(있으면 아무것도 안 바꿈)."""
+        problems = check_hotkeys({**self.cfg["hotkeys"], **values})
+        if problems:
+            return problems
+        self.unregister_hotkeys()
+        self.cfg["hotkeys"].update({k: str(v or "").strip() for k, v in values.items()})
+        self.save()
+        self.register_hotkeys()
+        automation_log("단축키 바꿈 (ISSUE-164)", [f"{k} = {v or '(끔)'}" for k, v in values.items()])
+        confirm_signal(164, f"단축키 창에서 {len(values)}개 저장")   # Alt 안내 창은 띄울 때마다 cfg 를 읽음
+        return []
+
+    def edit_hotkeys(self, *_) -> None:
+        """🛠 도구 → ⌨ 단축키 보기·바꾸기(ISSUE-164, 선생님 "도구 설정에 단축키 메뉴가 있고 보이면 좋겠다")."""
+        from side_bar import HOTKEY_LABELS, _display_hotkey
+        dlg = QDialog(self)
+        dlg.setWindowTitle("⌨ 단축키 보기·바꾸기")
+        lay = QVBoxLayout(dlg)
+        tip = QLabel("어디서든 누르는 단축키입니다. 빈칸 = 끔. 꼴 예: Ctrl+Alt+Q · Ctrl+Alt+PageDown\n"
+                     "'매니저 앞으로'만 Hanja+RShift+` 꼴(한자 키 + 오른쪽 Shift + ~)을 씁니다. Alt 를 꾹 누르면 띠 옆에 이 목록이 뜹니다.")
+        tip.setWordWrap(True)
+        lay.addWidget(tip)
+        grid = QGridLayout()
+        edits: dict[str, QLineEdit] = {}
+        for r, (name, label) in enumerate(HOTKEY_LABELS.items()):
+            grid.addWidget(QLabel(label), r, 0)
+            edit = QLineEdit(str(self.cfg["hotkeys"].get(name) or ""))
+            edit.setPlaceholderText("(끔)")
+            edit.setToolTip(f"지금: {_display_hotkey(str(self.cfg['hotkeys'].get(name) or '')) or '끔'} · 기본: {DEFAULT_HOTKEYS.get(name, '')}")
+            grid.addWidget(edit, r, 1)
+            edits[name] = edit
+        r = len(HOTKEY_LABELS)
+        grid.addWidget(QLabel("맨 앞 창을 칸으로"), r, 0)
+        grid.addWidget(QLabel("Alt+Shift+0~8 (설정 파일 slot_0~8)"), r, 1)
+        grid.addWidget(QLabel("모든 프로필에서 대화 찾기"), r + 1, 0)
+        grid.addWidget(QLabel("Ctrl+F (매니저 안에서만)"), r + 1, 1)
+        lay.addLayout(grid)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        reset = buttons.addButton("기본값으로", QDialogButtonBox.ButtonRole.ResetRole)
+        reset.clicked.connect(lambda: [e.setText(DEFAULT_HOTKEYS.get(n, "")) for n, e in edits.items()])
+        lay.addWidget(buttons)
+
+        def _save():
+            problems = self.apply_hotkeys({n: e.text() for n, e in edits.items()})
+            if problems:
+                QMessageBox.warning(dlg, "단축키", "저장하지 않았습니다:\n" + "\n".join(problems))
+                return
+            dlg.accept()
+
+        buttons.accepted.connect(_save)
+        buttons.rejected.connect(dlg.reject)
+        dlg.exec()
 
     def set_shell_folders(self) -> None:
         """명령 창 단축키(Ctrl+Alt+1/2/3)와 프로필 우클릭에서 열 폴더 3곳을 정한다(ISSUE-176)."""
@@ -15950,6 +16157,9 @@ class Manager(QMainWindow):
         if hid == HOTKEY_IDS["report"]:
             # sync_windows 기다리기 전에 단축키를 누른 순간의 앞 창을 바로 잡는다(ISSUE-175)
             self.make_problem_report()
+            return
+        if hid == HOTKEY_IDS["close_paused"]:   # 일시 중지 창 일괄 닫기(ISSUE-164)
+            self.close_paused_by_hotkey()
             return
         now = time.time()
         key = self.foreground_key()
@@ -16158,6 +16368,7 @@ class Manager(QMainWindow):
         menu = QMenu(self)
         menu.addAction("📊 현황판 열기 (브라우저, 이 PC 안에서만)", self.open_dashboard)
         menu.addAction("답글 모아보기", self.show_replies)
+        menu.addAction("⌨ 단축키 보기·바꾸기…", self.edit_hotkeys)   # ISSUE-164 — ⚙ 설정 안에 묻지 않고 바로 보이게
         menu.addSeparator()
         sub = menu.addMenu("↪ 대화로 들어가기")
         sub.addAction("🔎 모든 프로필에서 대화 찾기… (Ctrl+F)", self.search_chats)

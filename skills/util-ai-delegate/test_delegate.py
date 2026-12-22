@@ -9,6 +9,7 @@ def use_tmp_data(monkeypatch, tmp_path):
     monkeypatch.setattr(d, "env_values", lambda skill=None: {})
     monkeypatch.setattr(d, "_codex_home", lambda name: tmp_path / "codex-home" / name)  # 진짜 ~/.codex 를 읽지 않게
     monkeypatch.setattr(d, "_app_home", lambda: tmp_path / "dot-codex")  # 진짜 ~/.codex/auth.json 도 읽지 않게
+    monkeypatch.setattr(d, "_update_agy", lambda: None)  # 시험이 진짜 agy 를 새 판으로 바꾸지 않게
     monkeypatch.setattr(d, "_quota_config_path", lambda: tmp_path / "chrome-config.json")  # 진짜 매니저 설정을 안 건드리게
 
 
@@ -729,3 +730,19 @@ def test_agy_waits_while_exe_is_missing(monkeypatch, tmp_path):
     monkeypatch.setattr(d.time, "sleep", lambda s: (naps.append(s), len(naps) == 2 and exe.write_text("x")))
     monkeypatch.setattr(d.subprocess, "run", lambda cmd, **kw: SimpleNamespace(returncode=0, stdout="ok", stderr=""))
     assert d._run_process("agy", [str(exe), "usage"], {}, None, 5)[0] == 0 and len(naps) == 2
+
+
+def test_scheduled_start_waits_for_soon_refill_and_logs(monkeypatch, tmp_path):
+    """ISSUE-114: 지난주와 같은 시각에 돌면 몇 초 차이로 놓친다 — 20분 안에 찰 계정은 기다렸다 보낸다."""
+    use_tmp_data(monkeypatch, tmp_path)
+    now = datetime.now(timezone.utc)
+    iso = lambda **kw: (now + timedelta(**kw)).isoformat()
+    row = lambda mail, at: {"email": mail, "status": "ok", "paused_until": None, "used_percent": 50.0, "resets_at": at}
+    state = {"codex": {"default": row("a@x", iso(minutes=5)), "late": row("b@x", iso(hours=3))}, "agy": {}}
+    assert 300 <= d._start_wait_seconds(state, ["codex"], now) <= 360
+    assert d._start_wait_seconds({"codex": {"late": state["codex"]["late"]}}, ["codex"], now) == 0
+    d._save(state)
+    slept = []
+    monkeypatch.setattr(d.time, "sleep", slept.append)
+    assert d.main(["start", "codex", "--dry-run", "--scheduled"]) == 0
+    assert len(slept) == 1 and "기다림" in (tmp_path / d.SKILL / "start.log").read_text(encoding="utf-8")

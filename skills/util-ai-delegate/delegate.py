@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -570,7 +571,7 @@ def _codex_stdin_supported(exe, env):
     return result.returncode == 0 and "stdin" in help_text.lower() and re.search(r"(?:prompt|stdin).{0,100}[-]", help_text, re.I | re.S) is not None
 
 
-AGY_MISSING_WAIT = 5    # agy.exe 는 돌던 중에 몇 초씩 사라졌다 돌아온다(스스로 새 판으로 바꾸는 듯) — 기다렸다 다시(ISSUE-114)
+AGY_MISSING_WAIT = 5    # agy.exe 는 돌던 중에 사라졌다 돌아온다(스스로 새 판으로 바꿈, 12-23 확인) — 기다렸다 다시(ISSUE-114)
 AGY_MISSING_TRIES = 8
 
 
@@ -697,6 +698,14 @@ def _read_agy_limits(name):
     env = _agy_home_env(name, os.environ.copy())
     code, out, err = _run_process("agy", [_exe("agy", _env_values()), "usage"], env, None, 60)
     return _parse_agy_usage(out + "\n" + err) if code == 0 else None
+
+
+def _update_agy():
+    """여러 개를 함께 돌리기 전에 혼자 새 판으로 바꿔 둔다. 돌던 것들이 저마다 바꾸려 들면 agy.exe 가 1분 넘게 사라지고
+    옛 판으로 되돌아가 다음에 또 받는다(ISSUE-114). 새 판이 없으면 2초."""
+    code, out, err = _run_process("agy", [_exe("agy", _env_values()), "update"], os.environ.copy(), None, 300)
+    if code != 0:
+        print(f"⚠ 안티그래비티 새 판 확인 실패({code}): {(out + err).strip()[-200:]}")
 
 
 def _read_agy_all(names):
@@ -1059,7 +1068,10 @@ def _accounts(refresh=False):
     now = datetime.now(timezone.utc)
     if refresh:  # 안티그래비티는 실행 없이도 `agy usage` 로 남은 %를 알 수 있다
         failed = []
-        for name, limits in _read_agy_all(list(state["agy"])):
+        _update_agy()
+        reads = dict(_read_agy_all(list(state["agy"])))
+        reads.update(_read_agy_all([n for n, limits in reads.items() if not limits]))   # 못 읽은 것만 한 번 더
+        for name, limits in reads.items():
             entry = _state()["agy"].get(name)   # 읽는 동안(계정마다 최대 1분) 다른 실행이 고쳤을 수 있다
             if not limits:
                 failed.append(name)
@@ -1399,6 +1411,7 @@ def _relogin(engine, names, memo_only):
 
 
 AGY_WINDOW = timedelta(days=7)
+START_WAIT = timedelta(minutes=20)
 
 
 def _window_open(engine, entry, now=None):
@@ -1413,10 +1426,36 @@ def _window_open(engine, entry, now=None):
     return True
 
 
-def _start_windows(engines, dry_run=False):
+def _start_wait_seconds(state, engines, now, limit=START_WAIT):
+    """곧(limit 안에) 다시 찰 계정이 있으면 그때까지 남은 초. 지난주와 같은 시각에 돌면 몇 초 차이로 놓친다(ISSUE-114)."""
+    left = [(_parse_time(e.get("resets_at")) - now).total_seconds()
+            for engine in engines for e in state[engine].values() if _parse_time(e.get("resets_at"))]
+    soon = [s for s in left if 0 < s <= limit.total_seconds()]
+    return max(soon) + 60 if soon else 0
+
+
+def _start_logged(engines, dry_run, wait):
+    """예약 실행용 — 창 없이 돌므로 결과를 start.log 에 이어 적는다."""
+    path = Path(data_dir(SKILL)) / "start.log"
+    with path.open("a", encoding="utf-8") as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+        print(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}] start {' '.join(engines)}{' (보내지 않음)' if dry_run else ''}")
+        try:
+            return _start_windows(engines, dry_run, wait)
+        except Exception as exc:
+            print(f"멈춤: {type(exc).__name__}: {exc}")
+            return 1
+
+
+def _start_windows(engines, dry_run=False, wait=False):
     """다시 찼는데 아직 안 시작한 계정에 한 줄을 보내 기간을 시작시킨다(ISSUE-114). '오늘 연 계정'으로는 안 센다."""
     if "agy" in engines:
         _accounts(refresh=True)
+    seconds = _start_wait_seconds(_state(), engines, datetime.now(timezone.utc)) if wait else 0
+    if seconds:
+        print(f"곧 다시 찰 계정이 있어 {seconds / 60:.0f}분 기다림")
+        time.sleep(seconds)
+        if "agy" in engines:
+            _accounts(refresh=True)
     state, now, this_pc = _state(), datetime.now(timezone.utc), _this_pc()
     todo, seen = [], set()
     for engine in engines:
@@ -1526,6 +1565,7 @@ def main(argv=None):
     start = sub.add_parser("start", help="다시 찬 계정에 한 줄을 보내 사용량 기간(Codex 30일·안티그래비티 7일)을 시작시키기")
     start.add_argument("engine", nargs="?", choices=("all", *ENGINES), default="all")
     start.add_argument("--dry-run", action="store_true", help="보내지 않고 누가 해당하는지만")
+    start.add_argument("--scheduled", action="store_true", help="예약 실행용: 20분 안에 다시 찰 계정은 기다리고, 결과를 start.log 에 적기")
     add = sub.add_parser("add")
     add.add_argument("engine", choices=ENGINES)
     add.add_argument("name")
@@ -1572,7 +1612,8 @@ def main(argv=None):
             _accounts(args.refresh)
             return 0
         if args.command == "start":
-            return _start_windows(list(ENGINES) if args.engine == "all" else [args.engine], args.dry_run)
+            engines = list(ENGINES) if args.engine == "all" else [args.engine]
+            return _start_logged(engines, args.dry_run, True) if args.scheduled else _start_windows(engines, args.dry_run)
         if args.command == "add":
             code = _login(args.engine, args.name, args.email)
             if code == 0 and args.engine == "agy":   # add-all 처럼 남은 %·매니저 칸까지(12-15 새 프로필 만들기)

@@ -300,3 +300,68 @@ def test_auto_inbox_puts_everything_but_secrets(env, monkeypatch):
     texts = "".join((env["vault"] / "00_Inbox" / n).read_text(encoding="utf-8") for n in names)
     assert "github_pat_C3" not in texts and "판정: 버림" in texts
     assert [i["status"] for i in st["items"]] == ["반영", "반영", "버림"]
+
+
+def test_drive_audio_dir_skips_old_and_dedupes_kakao(env, tmp_path, monkeypatch):
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    (drive / "옛 녹음.m4a").write_bytes(b"old")          # 동기화 앱이 한꺼번에 올린 옛 녹음
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR", str(drive))
+    no_clova = lambda log=None: (_ for _ in ()).throw(RuntimeError("크롬 없음"))
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=no_clova)
+    assert [i for i in st["items"] if i["kind"] == "녹음"] == [], "처음 본 폴더의 기존 녹음은 건너뜀"
+
+    (drive / "일기 1222.m4a").write_bytes(b"new")
+    (env["kakao"] / "일기 1222.m4a").write_bytes(b"new")   # 같은 녹음을 카톡으로도
+    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=no_clova)
+    rec = [i for i in st["items"] if i["kind"] == "녹음"]
+    assert [i["source"] for i in rec] == ["일기 1222.m4a"] and rec[0]["status"] == "클로바 대기"
+
+
+DAILY = """```markdown
+---
+date: 2026-12-22
+---
+## 조각
+### [일기] 겨울 준비
+- 내용: 오늘 창고 정리를 했다
+### [생각] 짧은 안내가 집중을 살린다
+- 내용: 안내를 짧게 했더니 잘 들었다
+- domain: 수업
+
+## 원문
+오늘 창고 정리를 했다
+```"""
+
+
+def test_daily_recording_goes_to_daily_intake_inbox(env, monkeypatch):
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX", "1")
+    monkeypatch.setenv("PERSONAL_OBSIDANSYSTEM_MAIN__VAULT", str(env["vault"]))
+    st = collect.load_state(env["data"] / "state.json")
+    t = env["data"] / "t.txt"
+    t.write_text("일기. 오늘 창고 정리를 했다", encoding="utf-8")
+    collect.add_item(st, kind="녹음", source="음성 261222_090000.m4a", title="t", transcript=str(t), status="요약 대기")
+    asked = []
+    def ask(f, p):
+        asked.append(p)
+        return NOTE.replace("kind: 강의", "kind: 하루기록") if len(asked) == 1 else DAILY
+    collect.prep(st, ask=ask, log=lambda m: None, clova=lambda log=None: pytest.fail("열 일 없음"))
+    assert "음성 261222_090000.m4a" in asked[0], "녹음 이름(첫마디·갈래 힌트)을 요약 지침에 넣음"
+    assert "2026-12-22" in asked[1]
+    out = env["data"].parent / "personal-daily-intake" / "inbox" / "2026-12-22.md"
+    assert out.is_file() and "[일기] 겨울 준비" in out.read_text(encoding="utf-8")
+    assert st["items"][0]["status"] == "하루기록 보냄"
+    assert not (env["vault"] / "00_Inbox").exists() or not list((env["vault"] / "00_Inbox").iterdir()), "00_Inbox 엔 안 넣음"
+
+
+def test_daily_conversion_failure_falls_back_to_inbox_note(env, monkeypatch):
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX", "1")
+    monkeypatch.setenv("PERSONAL_OBSIDANSYSTEM_MAIN__VAULT", str(env["vault"]))
+    st = collect.load_state(env["data"] / "state.json")
+    t = env["data"] / "t.txt"
+    t.write_text("일기", encoding="utf-8")
+    collect.add_item(st, kind="녹음", source="일기.m4a", title="t", transcript=str(t), status="요약 대기")
+    answers = iter([NOTE.replace("kind: 강의", "kind: 하루기록"), "형식 아님"])
+    collect.prep(st, ask=lambda f, p: next(answers), log=lambda m: None, clova=lambda log=None: pytest.fail("열 일 없음"))
+    assert st["items"][0]["status"] == "반영", "하루 기록으로 못 바꾸면 요약 노트로라도 00_Inbox 에"

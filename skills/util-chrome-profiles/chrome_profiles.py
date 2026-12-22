@@ -10320,6 +10320,7 @@ class Manager(QMainWindow):
         """다른 스레드가 읽어 온 페이지 글 처리(이 함수는 화면 스레드에서 돈다)."""
         started = time.perf_counter()
         parts: dict[str, float] = {}   # 단계별 ms(창 모두 합) — 어디서 느린지(ISSUE-181)
+        self._scan_urls_now: dict[int, str | None] = {}   # 이 처리 동안만 remember_claude 가 씀
         save_last_chat_urls = False
         for hwnd, result in results.items():
             st = self.windows.get(hwnd)
@@ -10349,6 +10350,7 @@ class Manager(QMainWindow):
                 self.dashboard_note(hwnd, f"🔄 {self.label(hwnd)}: '최신 버전이 아닙니다' 안내 → 새로고침 눌렀습니다")
             lap = _lap(parts, '알림·허용', lap)
             st["claude_tab"] = result.get("claude_tab")
+            self._scan_urls_now[hwnd] = result.get("url")   # 뒤 스레드가 읽은 주소 — 화면 스레드에서 주소창 UIA 를 다시 읽지 않게(ISSUE-181)
             if result.get("fronted"):
                 self.dashboard_note(hwnd, f"⇥ {self.label(hwnd)}: Claude 탭을 앞으로 — '{result['fronted'][:40]}'")
             text = result.get("text")
@@ -10440,6 +10442,7 @@ class Manager(QMainWindow):
                     self.alert(hwnd, f"'{phrase}' 글자가 보입니다.")
                 st["text_seen"] = now_seen
             _lap(parts, "글자 감시", lap)
+        self._scan_urls_now = {}
         save_ms = 0.0
         if save_last_chat_urls:
             save_started = time.perf_counter()
@@ -17473,7 +17476,7 @@ class Manager(QMainWindow):
             store[title] = pid
             self.save()
 
-    def remember_claude(self, hwnd: int):
+    def remember_claude(self, hwnd: int, url: str | None = None):
         """이 창 프로필이 claude.ai 를 쓰는 프로필임을 기억(다른 사이트에 있어도 자동화 때 claude.ai 를 열어 줄지 판단)."""
         st = self.windows.get(hwnd)
         if not st or not st["folder"]:
@@ -17484,7 +17487,12 @@ class Manager(QMainWindow):
         if sid not in sids:
             sids.append(sid)
             changed = True
-        url = page_url(hwnd) or ""
+        # 20초 읽기 처리 중이면 뒤 스레드가 읽어 온 주소를 씀. 그 밖(이동 직후 등)만 주소창 UIA — 창마다 수십~수백 ms 라
+        # 20초마다 13개 창을 화면 스레드에서 읽으면 매니저가 굳었음(ISSUE-181)
+        scanned = getattr(self, "_scan_urls_now", {})
+        if url is None and hwnd in scanned:
+            url = scanned[hwnd]
+        url = (url if url is not None else page_url(hwnd)) or ""
         pid = extract_project_id(url)
         if pid:
             title = win_title(hwnd)

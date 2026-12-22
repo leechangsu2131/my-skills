@@ -32,7 +32,8 @@
 - **시험**: 새 `test_issue181_hotkeys.py` 9개(날짜 규칙 6경우·단축키 꼴/겹침·Alt 안내·단축키로 닫기(없으면 안내만)·작업 탭 단추·단축키 창 저장/거절·도구 메뉴 항목·훅이 다른 스레드에서 걸리고 그 스레드가 뗌·매니저 신호/2분 다시 걸기·띠 메뉴 대상/흐림/메뉴 중 갱신).
 - **선생님 확인(한 번에)**: 매니저 다시 켜기 → ① 169 안티그래비티 칸 Alt+클릭으로 ⏸ 지우기(이미 잘못 적힌 값은 남아 있음) ② 띠 줄 오른쪽 클릭 '위로' ③ 한자+오른쪽 Shift+~ ④ `Ctrl+Alt+W` ⑤ 🛠 도구 → ⌨ 단축키 보기·바꾸기. 기록으로는 `python confirm_check.py --issue 144`·`164`·`173`.
 - **20초마다 화면 굳음(같은 날 이어서, 선생님 "이거 참 큰문제네")**: 오늘 log — `scan_done` 20초마다 중앙 819ms·최대 6.4초(나머지 단계는 대개 0.1초 안). `on_texts` 에 단계별 시간(`_lap`)을 넣어 실제 매니저에서 5번 잼 → **'소진 문구' 780~900ms** · 답 갱신 110~370 · 이력 10~180. 범인은 `find_pause_line(text, hwnd)` 의 팝업 대체 탐색 `dialog_pause_text`(창마다 `FindFirst(Descendants, WindowControl)` UIA) — 따로 재 보니 Claude 창 9개에 **1076ms**(창당 25~478ms), 결과는 9개 모두 '없음'. 페이지 글 읽기는 229ms. → 소진 문구 찾기를 뒤 스레드(`TextScanner`, Claude 창만 팝업까지)로 옮기고 결과 `pause_line` 을 넘김, 화면 스레드는 그 값만 씀(손으로 읽기 `check_pending_windows` 는 옛 길). 시험 `test_on_texts_uses_scanner_pause_line_without_ui_search`. 확인: log `scan_done 단계` 가 거의 안 남거나 '소진 문구'가 안 보이면 성공.
-- **남은 것**: '답 갱신'(110~370ms, `update_reply`→`note_work_status` 저장·`maybe_auto_task_title`)이 다음 후보 — `scan_done 단계` 줄의 단계별 숫자로 봄.
+- **고친 뒤 3분(10:48~)**: '소진 문구' 사라짐, `scan_done` 115~370ms(앞 0.8~1.3초). 한 번 3791ms(답 갱신 3157·이력 630). '답 갱신' 안 `remember_claude` 가 창마다 20초마다 **주소창 UIA `page_url(hwnd)`** 를 화면 스레드에서 다시 읽음(뒤 스레드가 이미 `result["url"]` 로 읽은 값) → 20초 읽기 처리 중엔 `_scan_urls_now[hwnd]` 를 쓰게 함(이동 직후에 부르는 다른 두 곳은 새 주소가 필요해 옛 길). 시험 `test_remember_claude_uses_scanned_url_without_uia`.
+- **남은 것**: '이력'(`note_history` → `write_work_chats`·`save`, OneDrive 파일 쓰기) 130~630ms 가 가끔 — 다음 측정에서 여전하면 파일 쓰기를 뒤로.
 - → 노하우: KNOWHOW §5 단축키 줄(훅 전용 스레드·단축키 창), §2 일시 중지 줄, §5 트리 열 줄(안티그래비티 칸)
 
 ### ISSUE-180: 12-22 아침 신고 3건 — 이어서 중 빨간 점·시각 없는 소진 안내 못 잡음·앞 창 권한 허용 미룸 (2026-12-22, 신고 08:04:38 "182 소진된것 다시 눌렀는데 빨간색 표시 뜸" · 08:05:41 "창수 계정 소진되었는데 모름" · 08:06:36 "182 항상 허용 못누름")

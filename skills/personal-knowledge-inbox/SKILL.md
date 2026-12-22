@@ -1,11 +1,11 @@
 ---
 name: personal-knowledge-inbox
-description: 카톡 '나에게 보내기'로 받은 녹음(연수·강의·회의)과 Google Keep에 쌓인 메모를 모아, 녹음은 클로바 노트에 자동으로 올려 받아쓴 글로 요약 노트 초안을 만들고 Keep 새 메모는 승격·보류·버림 판정을 붙여 옵시디언 볼트 00_Inbox에 넣는다(매일 밤 자동). 거르기·옮기기는 그 뒤 인박스 정리에서. '지식 정리해줘', '녹음 정리', '클로바 노트', '킵 메모 정리', 'Keep 새 메모', '모아 둔 것 정리', '지식 모으기' 같은 요청에 쓴다.
+description: 갤럭시가 구글 드라이브 '녹음함'에 자동으로 올린 녹음과 카톡 '나에게 보내기'로 받은 녹음(연수·강의·회의·수업·하루 기록)과 Google Keep에 쌓인 메모를 모아, 녹음은 클로바 노트에 자동으로 올려 받아쓴 글로 요약 노트 초안을 만들고(혼자 말한 일기·하루 기록·DIY 는 personal-daily-intake inbox 로) Keep 새 메모는 승격·보류·버림 판정을 붙여 옵시디언 볼트 00_Inbox에 넣는다(매일 밤 자동). 거르기·옮기기는 그 뒤 인박스 정리에서. '지식 정리해줘', '녹음 정리', '클로바 노트', '킵 메모 정리', 'Keep 새 메모', '모아 둔 것 정리', '지식 모으기', '녹음함' 같은 요청에 쓴다.
 metadata:
   category: 개인·생활
   status: 개발
-  version: v0.3.0
-  summary: 카톡 받은 녹음을 전용 크롬으로 클로바 노트에 올려 받아쓴 글을 가져오고, Keep 북마클릿 파일과 함께 Gemini CLI로 요약 초안·승격 판정을 만들어 볼트 00_Inbox에 넣는다(매일 밤 자동, 비밀값 메모 제외). 거르기·옮기기는 인박스 정리에서.
+  version: v0.4.0
+  summary: 드라이브 녹음함·카톡 받은 녹음을 전용 크롬으로 클로바 노트에 올려 받아쓴 글을 가져오고, Keep 북마클릿 파일과 함께 Gemini CLI로 요약 초안·승격 판정을 만들어 볼트 00_Inbox에 넣는다(매일 밤 자동, 비밀값 메모 제외). 하루 기록 녹음은 personal-daily-intake inbox 로 넘긴다. 거르기·옮기기는 인박스 정리에서.
 ---
 
 # personal-knowledge-inbox — 지식 모으기
@@ -16,30 +16,34 @@ metadata:
 ## 흐름
 | 단계 | 누가 | 무엇 |
 |---|---|---|
-| 1. 녹음 | 교사 | 휴대폰 녹음 → 카톡 '나와의 채팅'으로 보냄 → PC 카톡이 `카카오톡 받은 파일`에 저장(통화 녹음은 자동으로 뺌) |
+| 1. 녹음 | 교사 | 갤럭시 음성 녹음 → **끝**(FolderSync 가 구글 드라이브 `녹음함`에 자동으로 올림, 아래 '준비'). 카톡 '나와의 채팅'으로 보내도 됨(`카카오톡 받은 파일`). 통화 녹음은 자동으로 뺌. 갈래는 파일 이름이나 첫마디("일기", "수업", "DIY", "연수")로 알려 주면 확실 |
 | 2. 받아쓰기 | 자동(클로바 노트) | 전용 크롬(포트 9224, 창수 네이버 로그인)으로 [클로바 노트](https://clovanote.naver.com)에 올리고, 받아쓰기가 끝나면 글을 가져옴(최대 30분 기다림). 같은 이름 노트가 이미 있으면 다시 올리지 않음. 손으로 내려받은 txt/docx 도 받음 |
 | 3. Keep | 교사 | keep.google.com 에서 즐겨찾기 **'Keep 내보내기'** 한 번 누름 → `keep-날짜.json` |
 | 4. 준비 | 자동(매일 21:00) | `collect.py prep --quiet` — 1~2단계 + 다운로드 폴더의 Keep 파일 → Gemini CLI로 요약 초안·승격 판정. 볼트는 안 건드림. 올릴 녹음이 있을 때만 크롬 창이 잠깐 뜨고 닫힘 |
-| 5. 넣기 | 자동 | 준비된 것은 **모두** 볼트 `00_Inbox` 로(교사 결정 2026-12-06: 인박스에 먼저 넣고 거르기는 그 뒤). Gemini 판정은 노트 머리말 `판정`·`판정이유` 에. 비밀값 메모만 넣지 않음 |
+| 5. 넣기 | 자동 | `kind: 하루기록`(혼자 말한 일기·하루 일·DIY)은 `personal-daily-intake` inbox 에 하루 기록 md 로(그 스킬의 제미나이 지침 그대로, 못 바꾸면 요약 노트로 00_Inbox) → '하루 기록 저장해줘'에서 갈래별로. 나머지는 **모두** 볼트 `00_Inbox` 로(교사 결정 2026-12-06: 인박스에 먼저 넣고 거르기는 그 뒤). Gemini 판정은 노트 머리말 `판정`·`판정이유` 에. 비밀값 메모만 넣지 않음 |
 | 6. 거르기·옮기기 | LLM(Claude) → 교사 승인 | 인박스 정리(`personal-obsidansystem-main`): `판정: 버림` 은 지우기 후보, 나머지는 제목·속성·옮길 폴더 표 → 승인 후 이동 |
 
 클로바 노트를 쓸 수 없을 때: `python collect.py whisper` — 이 PC(그래픽카드 없이 CPU)에서 faster-whisper로 받아쓴다(수업 비서와 같은 엔진·고쳐 쓰기 사전, 95분 녹음이면 수십 분). 늘 이 PC로 하려면 `.env` 에 `PERSONAL_KNOWLEDGE_INBOX__AUDIO=whisper`.
 
 클로바 노트는 개인용 공개 API가 없어, 화면이 쓰는 요청(`clovanote-api.naver.com/v2`)을 전용 크롬 안에서 그대로 부른다(`clova.py`). 네이버 **로그인은 프로그램이 하지 않는다**(캡차·계정 위험) — 처음 한 번 `python collect.py clova-login` 으로 뜬 창에서 사람이 로그인('로그인 상태 유지'). 로그인이 풀리면 녹음은 '클로바 대기'로 남고 표에 이유가 나온다. 무료 받아쓰기 한도(월 300분, 1회 180분)를 넘으면 '클로바 실패' → `whisper`.
 
-휴대폰 클로바 노트 앱으로 녹음한 노트는 사람이 `prep` 을 돌릴 때 표에 **'앱 노트'** 로만 올라온다(수업·통화 녹음이 섞여 있어 저절로 가져오지 않음). 가져올 것만 `take <번호>`.
+휴대폰 클로바 노트 앱으로 녹음한 노트는 사람이 `prep` 을 돌릴 때 표에 **'앱 노트'** 로만 올라온다(통화 녹음이 섞여 있어 저절로 가져오지 않음). 가져올 것만 `take <번호>`. 교사는 앱 녹음이 불편해 잘 안 씀(2026-12-22) — 기본 입구는 드라이브 녹음함.
 
 ## Claude 행동 지침
 - "지식 정리해줘" → `python collect.py prep`(새것 모으기 → 00_Inbox, 1~3분) → 이어서 `personal-obsidansystem-main` 의 인박스 정리 순서로 거르기·옮기기 표를 만든다. 판정은 Gemini 제안일 뿐이다: 볼트 기존 노트와 이어지는지 낱말 검색으로 한두 개 확인한다(볼트 전체를 읽지 않는다).
 - 인박스에 넣기 전에 고르고 싶으면 중앙 `.env` `PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX=0` → 예전처럼 표에서 `apply <번호들>`·`drop <번호들>`.
 - 녹음 요약 초안을 보여 줄 때는 '핵심 내용'만 짧게. 원문(받아쓴 글)은 볼트에 넣지 않는다(운용지침: 원시 기록은 볼트에 통째로 옮기지 않음). 받아쓴 글은 `data_dir()/sources`, `transcripts`에 남는다.
-- `kind: 하루기록`으로 나온 녹음은 이 스킬로 넣지 말고 `personal-daily-intake`로 돌린다고 알린다.
+- `kind: 하루기록` 녹음은 자동으로 `personal-daily-intake` inbox 에 들어간다 — '하루 기록 저장해줘'로 이어 가면 된다고 알린다.
 - Keep 메모의 비밀값(토큰·키·비번)은 Gemini 로 보내기 전에 가려지고, 그 메모는 '버림'으로 고정돼 볼트에 넣을 수 없다. 표에 그런 줄이 나오면 **Keep 에서 지우고 키를 새로 발급**하라고 알린다. 표 화면에도 비밀값을 옮겨 적지 않는다.
 - 민감(학생·학부모 이름, 가족·건강)으로 판정된 것은 표에 제목을 내지 않는다. 넣을 때 `민감: true`가 붙는다.
-- 받아쓴 글은 무료 Gemini API(Gemini CLI)로 요약한다. 학생이 나오는 수업 녹음은 이 스킬에 넣지 않는다(수업 비서 `teacherlesson-assistant`).
+- 받아쓴 글은 무료 Gemini API(Gemini CLI)로 요약한다. 학생이 나오는 수업 녹음도 클로바·Gemini 로 보내도 된다(교사 결정 2026-12-22) — 개인정보 걱정을 보고에 붙이지 않는다.
 - Keep 북마클릿이 "메모를 못 찾았어요"라고 하면 다운로드 폴더의 `keep-구조-*.json`(메모 글 없이 화면 뼈대만)을 읽어 `keep_bookmarklet.js` 고르는 규칙을 고친다.
 
 ## 준비
+- **갤럭시 → 드라이브 녹음함(한 번)**: Play 스토어 **FolderSync**(무료, 광고) → 계정 추가: Google Drive(구글 로그인) → 폴더 쌍 추가:
+  왼쪽(로컬) `내장 저장공간/Recordings/Voice Recorder`(삼성 음성 녹음 앱 기본 폴더), 오른쪽(원격) 내 드라이브 `녹음함`,
+  동기화 방식 **'원격 폴더로'(올리기만)**, 즉시 동기화 켜기(또는 예약 15~30분) · Wi-Fi 만 쓸지 고르기. 폰의 녹음은 지우지 않음.
+  PC 쪽은 중앙 `.env` `PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR=G:\내 드라이브\녹음함`(설정됨 2026-12-22) — 처음 본 날 이미 있던 녹음은 건너뜀.
 - 클로바 노트: 전용 크롬 로그인 한 번(`python collect.py clova-login`), `pip install websockets`(이미 설치됨)
 - 받아쓰기 요약: Gemini CLI(`util-notebooklm` 설정 그대로 — 중앙 `.env` 의 Gemini 키)
 - 볼트 경로: 중앙 `.env` `PERSONAL_OBSIDANSYSTEM_MAIN__VAULT`
@@ -54,7 +58,7 @@ python collect.py plan              # 표만
 python collect.py apply 3 5         # 고른 번호를 볼트 00_Inbox 로
 python collect.py drop 4            # 넣지 않음
 python collect.py whisper [번호]    # 클로바 대신 이 PC 받아쓰기
-python collect.py take 6            # 휴대폰 앱 노트를 가져와 요약(수업 녹음은 가져오지 않음)
+python collect.py take 6            # 휴대폰 앱 노트를 가져와 요약
 python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀렸을 때
 ```
 
@@ -63,6 +67,7 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 |---|---|---|
 | `PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR` | `<내 문서>\카카오톡 받은 파일` | 카톡 PC 가 받은 파일을 두는 곳 |
 | `PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS` | Windows 다운로드 폴더 설정 | 클로바 받아쓰기·Keep 파일을 찾는 곳 |
+| `PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR` | 없음 | 녹음을 더 찾을 폴더(휴대폰이 자동으로 올리는 구글 드라이브 폴더, `;` 로 여럿). 처음 본 날 있던 녹음은 건너뜀, 카톡과 같은 이름·크기면 한 번만 |
 | `PERSONAL_KNOWLEDGE_INBOX__DROP` | 없음 | 한 군데 더(예: 구글 드라이브 폴더 — 휴대폰에서 받아쓴 글을 넣어 두기) |
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO` | `clova` | `whisper` 면 새 녹음을 이 PC 에서 바로 받아씀, 그 밖의 값이면 손으로 내려받은 txt 만 기다림 |
 | `PERSONAL_KNOWLEDGE_INBOX__CHROME` | 자동 | chrome.exe 경로(못 찾을 때) |
@@ -72,9 +77,15 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 ## 넣는 모양
 - 녹음 → `00_Inbox/<주어+핵심 주장 제목>.md`: `domain`·`engine: concept`·`topic`·`type: 리소스`·`출처: 클로바노트 강의 녹음 (녹음 날, 파일 이름)`, 본문 = 한 줄 요약·핵심 내용·바로 써먹을 것·기억할 말·내 생각(빈칸). 내 생각을 채우면 `type`을 감상문·종합으로 바꿀 수 있다(운용지침 §3).
 - Keep → `00_Inbox/<제안 제목>.md`: `domain`(제안)·`engine: concept`·`type: idea`·`출처: Google Keep (가져온 날)`·`태그`(라벨)·`판정`·`판정이유`·`잘림: true`(목록에서 잘린 글), 본문 = 메모 그대로(비밀값은 가림).
+- 하루기록 녹음 → `personal-daily-intake` 데이터 폴더 `inbox/<녹음 날>.md`(있으면 `-2`…): 하루 기록 정리본 모양(조각·원문). 갈래별 넣기는 그 스킬 `plan`→`apply`.
 - 그다음은 평소 인박스 정리(`personal-obsidansystem-main`).
 
 ## 문서
 - [clova.py](clova.py) — 클로바 노트 전용 크롬 다루기(올리기·상태·받아쓴 글)
 - [keep_bookmarklet.js](keep_bookmarklet.js) — Keep 내보내기 북마클릿 원본
 - [ISSUES.md](ISSUES.md) — 문제·해결 기록, 진행 중인 일
+
+## 고칠 때
+- 녹음이 안 잡히면: `log.txt` 의 `녹음 폴더가 없어요(AUDIO_DIR)` → 그 PC 의 구글 드라이브 문자(G:)·폴더 이름 확인. `녹음 폴더 처음 봄 — 이미 있던 녹음 N개는 건너뜀` 은 정상(첫 실행만) (→ ISSUE-007).
+- 갈래 판정은 요약 지침(NOTE_PROMPT)의 `kind` 하나로 한다. 녹음 파일 이름을 지침에 넣으니(Gemini CLI 는 파일을 `doc.txt` 로 바꿔 읽음) 이름에 갈래 말을 넣으면 확실 (→ ISSUE-007).
+- 하루 기록 바꾸기는 `personal-daily-intake` 의 `gem_instructions`·`extract_md`·`parse` 를 읽기만 빌린다 — 그 스킬 md 형식이 바뀌면 여기 시험(`test_daily_recording_goes_to_daily_intake_inbox`)이 먼저 깨진다.

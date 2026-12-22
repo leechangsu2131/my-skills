@@ -11,8 +11,12 @@
     python collect.py schedule [--time 21:00]   # 매일 prep 예약(Windows 작업 스케줄러)
 
 찾는 곳
-- 녹음: 카톡 받은 파일 폴더(.env PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR, 기본 <내 문서>/카카오톡 받은 파일).
-  '통화 녹음…' 은 빼고, 처음 실행한 날 7일 전보다 오래된 파일도 뺀다.
+- 녹음: 카톡 받은 파일 폴더(.env PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR, 기본 <내 문서>/카카오톡 받은 파일)
+  + .env PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR(휴대폰이 녹음을 자동으로 올리는 구글 드라이브 폴더, ; 로 여럿).
+  '통화 녹음…' 은 빼고, 처음 실행한 날 7일 전보다 오래된 파일도 뺀다. AUDIO_DIR 폴더는 처음 본 날 이미 있던 녹음을
+  건너뛴다(휴대폰 동기화가 옛 녹음을 한꺼번에 올려도 클로바 한도를 쓰지 않게). 같은 이름·크기 녹음은 한 번만.
+- 선생님 혼자 그날 일·일기·만든 것을 말한 녹음(kind: 하루기록)은 00_Inbox 대신 personal-daily-intake inbox 에
+  하루 기록 md 로 넣는다(그 스킬의 제미나이 지침 그대로) → '하루 기록 저장해줘' 때 갈래별로 나뉨.
 - 클로바 노트 받아쓰기(.txt/.docx)·Keep 북마클릿 파일(keep-*.json): 다운로드 폴더와 .env PERSONAL_KNOWLEDGE_INBOX__DROP 폴더.
   원본은 옮기지 않고 데이터 폴더 sources/ 에 복사만 한다.
 결과물(받아쓴 글, 초안, 상태)은 모두 data_dir()(<내 문서>/my-skills-data/personal-knowledge-inbox/)에만 둔다.
@@ -42,11 +46,11 @@ TEXT_EXT = {".txt", ".docx"}
 SKIP_AUDIO_PREFIX = ("통화 녹음", "통화녹음", "Call recording")
 SPEAKER_LINE = re.compile(r"^\S.{0,24}?\s\d{1,2}:\d{2}(?::\d{2})?\s*$")   # 클로바 노트: '참석자 1 00:15'
 
-NOTE_PROMPT = """너는 교사의 옵시디언 볼트에 넣을 노트 초안을 만든다. 파일 @{file} 은 연수·강의·회의 녹음을 받아쓴 글이다(받아쓰기 오류가 있을 수 있다).
+NOTE_PROMPT = """너는 교사의 옵시디언 볼트에 넣을 노트 초안을 만든다. 파일 @{file} 은 녹음을 받아쓴 글이다(받아쓰기 오류가 있을 수 있다). 원래 녹음 파일 이름: {name}
 아래 형식의 md 한 장으로만 답하라. 코드 상자로 감싸지 마라. 글에 없는 내용은 지어내지 마라.
 
 ---
-kind: 연수 | 강의 | 회의 | 하루기록 | 기타   (선생님 혼자 하루 일을 말한 녹음이면 하루기록)
+kind: 연수 | 강의 | 회의 | 수업 | 하루기록 | 기타   (선생님 혼자 그날 일·일기·생각·만든 것(DIY)을 말한 녹음이면 하루기록. 파일 이름이나 녹음 첫마디에 '일기'·'하루'·'DIY'·'수업'·'연수'·'회의' 같은 갈래 말이 있으면 그것을 따른다)
 domain: 수업 | 학급 | 투자 | 자기 | 관계 | DIY | 생산성 | 사회 | 사고   (판별 순서: 수업 활동·교과 → 학급 운영·상담 → 돈 → 손으로 만드는 실물 → AI·PKM·자동화 → 의사소통·갈등 → 역사·정치·사회 → 생각·판단 → 나머지는 자기. 하나만)
 engine: concept
 topic: [구체적 대상 1~3개]
@@ -156,6 +160,33 @@ def drop_dirs() -> list[Path]:
     if env_dir("DROP"):
         dirs.append(env_dir("DROP"))
     return [d for d in dirs if d.is_dir()]
+
+
+def audio_dirs() -> list[Path]:
+    """(카톡 받은 파일 폴더, [.env AUDIO_DIR 폴더들])."""
+    extra = [Path(os.path.expandvars(x.strip())).expanduser() for x in cfg("AUDIO_DIR").split(";") if x.strip()]
+    return [kakao_dir()] + extra
+
+
+def mark_existing_audio(folder: Path, st: dict) -> int:
+    """AUDIO_DIR 폴더를 처음 보면 이미 있던 녹음은 '본 것'으로 — 동기화 앱이 옛 녹음을 한꺼번에 올려도 처리하지 않게."""
+    seen = st.setdefault("audio_dirs_seen", [])
+    if str(folder) in seen or not folder.is_dir():
+        return 0
+    n = 0
+    for p in folder.iterdir():
+        if p.is_file() and p.suffix.lower() in AUDIO_EXT:
+            st["files"].setdefault(file_key(p), "기존")
+            n += 1
+    seen.append(str(folder))
+    return n
+
+
+def same_audio_item(p: Path, st: dict) -> dict | None:
+    """카톡·드라이브 두 곳으로 같은 녹음이 와도 한 번만 — 이름과 크기가 같은 녹음 줄."""
+    size = p.stat().st_size
+    return next((it for it in st["items"] if it["kind"] == "녹음" and it.get("source") == p.name
+                 and it.get("size") == size), None)
 
 
 def new_audio(folder: Path, st: dict) -> list[Path]:
@@ -360,7 +391,7 @@ def gemini(file: Path, prompt: str, ask=None) -> str:
 
 
 def summarize(transcript: Path, it: dict, ask=None) -> None:
-    md = clean_answer(gemini(transcript, NOTE_PROMPT, ask))
+    md = clean_answer(gemini(transcript, NOTE_PROMPT.replace("{name}", it.get("source") or transcript.name), ask))
     fm, _ = split_frontmatter(md)
     if not fm or "# " not in md:
         raise RuntimeError("요약 형식이 아님")
@@ -369,6 +400,40 @@ def summarize(transcript: Path, it: dict, ask=None) -> None:
     draft.write_text(md, encoding="utf-8")
     it.update(draft=str(draft), title=draft_title(md), domain=fm.get("domain", ""), note_kind=fm.get("kind", ""),
               sensitive=fm.get("민감", "").lower() == "true", status="대기")
+
+
+def daily_inbox() -> Path:
+    return data_dir().parent / "personal-daily-intake" / "inbox"
+
+
+def send_daily(it: dict, ask=None, log=print) -> Path | None:
+    """하루기록 녹음 → personal-daily-intake inbox 에 하루 기록 md(그 스킬 gem_prompt.md 지침 그대로).
+    실패하면 None — 녹음 줄은 '대기'로 남아 평소처럼 00_Inbox 요약 노트가 된다(잃지 않음)."""
+    sys.path.insert(0, str(SKILLS / "personal-daily-intake"))
+    try:
+        import intake  # 지침·md 읽기만 빌려 씀(그 스킬 코드는 고치지 않음)
+        day = recorded_date(it)
+        prompt = (intake.gem_instructions() + "\n\n[이번 일] 파일 @{file} 은 선생님이 혼자 말한 녹음을 받아쓴 글이다"
+                  f"(받아쓰기 오류가 있을 수 있다). 녹음한 날은 {day} 이다 — 오늘 날짜를 묻지 말고 이 날을 기준으로 하라. "
+                  "위 형식의 md 한 장으로만 답하라. '원문' 절에는 받아쓴 글을 그대로 옮긴다.")
+        md = intake.extract_md(gemini(Path(it["transcript"]), prompt, ask))
+        doc = intake.parse(md, day)
+        if not doc.pieces:
+            raise RuntimeError("조각을 하나도 못 받음")
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 — 날짜·형식 문제: 00_Inbox 요약으로 대신
+        it["error"] = f"하루 기록으로 못 바꿈: {str(exc)[:150]}"
+        log(f"  하루 기록으로 못 바꿔 00_Inbox 요약으로 넣음({it['source']}): {str(exc)[:100]}")
+        return None
+    inbox = daily_inbox()
+    inbox.mkdir(parents=True, exist_ok=True)
+    out, n = inbox / f"{doc.date}.md", 2
+    while out.exists() or (inbox / "done" / out.name).exists():
+        out, n = inbox / f"{doc.date}-{n}.md", n + 1
+    out.write_text(md, encoding="utf-8")
+    it.update(status="하루기록 보냄", daily=str(out))
+    it.pop("error", None)
+    log(f"  하루 기록 inbox 로: {out.name} (조각 {len(doc.pieces)}개)")
+    return out
 
 
 def whisper_text(audio: Path) -> Path:
@@ -457,8 +522,19 @@ def clova_step(st: dict, log=print, factory=None, app_notes: bool = False, wait_
 
 def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> None:
     engine = cfg("AUDIO", "clova").lower()
-    for a in new_audio(kakao_dir(), st):
-        it = add_item(st, kind="녹음", source=a.name, path=str(a), title=a.stem, status="클로바 대기")
+    kakao, *extra = audio_dirs()
+    for d in extra:
+        if not d.is_dir():
+            log(f"녹음 폴더가 없어요(AUDIO_DIR): {d}")
+        elif (n := mark_existing_audio(d, st)):
+            log(f"녹음 폴더 처음 봄 — 이미 있던 녹음 {n}개는 건너뜀: {d}")
+    for a in [p for d in [kakao, *extra] for p in new_audio(d, st)]:
+        same = same_audio_item(a, st)
+        if same:  # 카톡·드라이브 두 곳으로 같은 녹음
+            st["files"][file_key(a)] = same["no"]
+            continue
+        it = add_item(st, kind="녹음", source=a.name, path=str(a), title=a.stem, status="클로바 대기",
+                      size=a.stat().st_size)
         st["files"][file_key(a)] = it["no"]
         log(f"새 녹음: {a.name}")
         if engine == "whisper":
@@ -483,6 +559,8 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
             try:
                 summarize(Path(it["transcript"]), it, ask)
                 log(f"  요약 초안: {it['title']}")
+                if it.get("note_kind") == "하루기록":
+                    send_daily(it, ask, log)
             except Exception as exc:  # noqa: BLE001 — 하나가 실패해도 나머지는 계속
                 it["status"], it["error"] = "요약 실패", str(exc)[:300]
                 log(f"  요약 실패({it['source']}): {str(exc)[:120]}")
@@ -549,7 +627,7 @@ def run_whisper(st: dict, it: dict, ask=None, log=print) -> None:
 def plan_table(st: dict) -> str:
     rows = ["| 번호 | 종류 | 상태 | 제목 | domain | 제안·메모 |", "|---|---|---|---|---|---|"]
     for it in st["items"]:
-        if it["status"] in ("반영", "버림"):
+        if it["status"] in ("반영", "버림", "하루기록 보냄"):
             continue
         title = "(민감 — 제목 숨김)" if it.get("sensitive") else it.get("title", "")
         note = it.get("verdict", "") + (f" — {it['reason']}" if it.get("reason") else "")
@@ -557,7 +635,7 @@ def plan_table(st: dict) -> str:
             note = {"클로바 대기": it.get("error", "")[:60] or "다음 준비 때 클로바 노트에 올림",
                     "클로바 변환 중": "클로바 노트에서 받아쓰는 중",
                     "클로바 실패": it.get("error", "")[:60],
-                    "앱 노트": "휴대폰 앱 노트 — take 번호 로 가져오기(수업 녹음은 가져오지 않음)",
+                    "앱 노트": "휴대폰 앱 노트 — take 번호 로 가져오기",
                     "요약 실패": it.get("error", "")[:60],
                     "대기": f"{it.get('note_kind', '')} 요약 초안"}.get(it["status"], "")
         rows.append(f"| {it['no']} | {it['kind']} | {it['status']} | {title[:50]} | {it.get('domain', '')} | {note} |")

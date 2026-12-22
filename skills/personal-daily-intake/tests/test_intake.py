@@ -453,7 +453,8 @@ def test_notion_only_until_cutoff(tmp_path):
     acts = [a for a in intake.plan(doc) if a.dest.startswith("notion-")]
     nt = FakeNotion()
     _, screen, fails = intake.apply(doc, acts, tmp_path, notion=nt, skip={"vault"}, now=datetime(2027, 1, 2))
-    assert fails == 0 and nt.books == [] and all("년까지만" in s for s in screen)
+    assert fails == 0 and nt.books == ["가르칠 수 있는 용기"], "독서 DB 는 계속, 일기는 안 넣음"
+    assert any("년까지만" in s for s in screen)
     intake.apply(doc, acts, tmp_path, notion=nt, skip={"vault"}, now=datetime(2026, 12, 31))
     assert nt.books, "12-31 까지는 넣음"
 

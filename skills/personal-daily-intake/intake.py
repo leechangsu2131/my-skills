@@ -270,7 +270,8 @@ def write_daily(vault: Path, doc: Doc, sent: list, now: datetime) -> str:
 
 # 갈래 → (Notion 쓰기 종류, 표에 보일 이름). DB id 는 중앙 .env PERSONAL_DAILY_INTAKE__NOTION_<종류>_DB_ID
 NOTION_KINDS = {"업무": ("work", "업무일지"), "일기": ("diary", "일기"), "습관": ("habit", "습관기록")}
-# Notion 은 이 날까지만 쓴다 — 그 뒤 Notion 갈래는 볼트 daily 에만(교사 결정 2026-12-22 "올해까지는 노션 업무일지에 넣자")
+# Notion 은 이 날까지만 쓴다 — 그 뒤 업무·일기·습관은 볼트 daily 에만(교사 결정 2026-12-22 "올해까지는 노션 업무일지에 넣자").
+# 독서 DB 는 계속 쓴다(같은 날 "노션 독서db는 계속 쓸것 같다")
 NOTION_UNTIL = date(2026, 12, 31)
 HABIT_WORDS = ("운동", "독서", "명상", "물", "일찍", "감사")  # 습관기록 체크 칸 이름에 든 낱말
 
@@ -515,7 +516,7 @@ def apply(doc: Doc, acts: list, vault: Path, sheet=None, notion=None, skip=(), n
                 if "notion" in skip:
                     note(i, a, "건너뜀(--skip)", ok=False)
                     continue
-                if now.date() > NOTION_UNTIL:
+                if now.date() > NOTION_UNTIL and a.dest != "notion-reading":
                     note(i, a, f"Notion 은 {NOTION_UNTIL:%Y}년까지만 — daily 에만")
                     continue
                 nt = nt or (notion() if callable(notion) else notion)

@@ -1464,3 +1464,15 @@ def test_teacher_login_picks_teacher_account_by_default(monkeypatch):
     lk.teacher_login(T(), "https://example.com")
     lk.teacher_login(T(), "https://example.com", "1427")
     assert got == ["0828", "1427"]
+
+
+def test_send_to_viewed_chat_when_other_chat_waits():
+    """답이 밀린 다른 대화 주소가 chat_url 로 와도, 창이 초안의 대화를 보고 있으면 보낸다(ISSUE-061)."""
+    want, other = "https://claude.ai/chat/aaa", "https://claude.ai/chat/bbb"
+    draft = {"url": want, "text": "확인해 주세요", "title": "167", "status_line": "❓ 답이 필요함 · 「T101 검토」"}
+    card = {"key": "P", "hwnd": 3, "chat_url": other, "can_reply": False, "status": "내 답 필요", "viewing": "T101 검토"}
+    assert fm.check_send(draft, card, judged=True) == ""
+    assert fm.check_send(draft, {**card, "viewing": "다른 대화"}, judged=True).startswith("대화가 초안 때와 다름")
+    assert fm.on_chat({**card, "viewing": "x", "recents": [{"url": want, "current": True}]}, want)
+    assert not fm.on_chat({"chat_url": other, "viewing": ""}, want, "T101 검토")
+    assert fm.check_send(draft, {**card, "viewing": "", "chat_url": want}, judged=True).startswith("매니저가")

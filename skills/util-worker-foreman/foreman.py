@@ -729,13 +729,13 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
         same = same_task_new_chat(draft, prev_title, card.get("last", ""))
         if same:
             return same
-    if draft["url"] != NEW_CHAT and (not draft["url"] or card.get("chat_url") != draft["url"]):
+    if draft["url"] != NEW_CHAT and (not draft["url"] or not on_chat(card, draft["url"], draft_chat_title(draft))):
         return "대화가 초안 때와 다름 — brief 를 다시 보고 초안을 고칠 것"
     if card.get("status") in ("답하는 중", "보낸 뒤 대기") and not (
         kind_of(card) == "stopped" and not card.get("pause") and (draft["url"] == NEW_CHAT or card.get("can_reply") is not False)
     ):
         return "지금 답하는 중 — 끝난 뒤에"
-    if draft["url"] != NEW_CHAT and card.get("can_reply") is False:
+    if draft["url"] != NEW_CHAT and card.get("can_reply") is False and not card.get("viewing"):   # viewing 이면 위에서 그 대화임을 봤음
         return "매니저가 이 창에는 답을 못 보낸다고 함"
     return ""
 
@@ -910,7 +910,23 @@ def wait_card(who: str, test, timeout_s: float) -> dict | None:
     return None
 
 
-def open_card(card: dict, url: str = "", force: bool = False, goto: bool = True) -> tuple[dict | None, str]:
+def draft_chat_title(draft: dict) -> str:
+    """초안 '상태:' 줄 「…」 안의 대화 제목('' = 없음)."""
+    match = re.search(r"「([^」]+)」", draft.get("status_line") or "")
+    return match.group(1).strip() if match else ""
+
+
+def on_chat(card: dict, url: str, title: str = "") -> bool:
+    """그 창이 지금 그 대화를 보고 있나. 답이 밀린 다른 대화가 있으면 매니저는 chat_url 에 **그 다른 대화** 주소를,
+    viewing 에 보는 대화 제목을 준다(ISSUE-061) — 주소는 매니저가 보내기 직전에 다시 확인한다."""
+    if not card.get("viewing"):
+        return card.get("chat_url") == url
+    if any(r.get("current") and r.get("url") == url for r in card.get("recents") or []):
+        return True
+    return bool(title) and card["viewing"].strip() == title
+
+
+def open_card(card: dict, url: str = "", force: bool = False, goto: bool = True, title: str = "") -> tuple[dict | None, str]:
     """닫힌 계정을 열고(매니저 '열기') url(없으면 마지막으로 연 대화)로 옮긴다 — goto=False 면 열기만(새 채팅용).
     (연 카드 또는 None, 까닭)."""
     who = card.get("key") or card.get("name") or ""
@@ -925,10 +941,10 @@ def open_card(card: dict, url: str = "", force: bool = False, goto: bool = True)
         if not opened:
             return None, "60초 안에 창이 안 떴습니다 — 매니저 창·알림을 확인하세요"
         card = opened
-    if url and card.get("chat_url") != url:
+    if url and not on_chat(card, url, title):
         call("POST", "/api/action", {"action": "goto", "key": card["key"], "hwnd": card["hwnd"], "url": url})
         print("그 대화로 옮기는 중…(키보드·마우스를 3초 안 쓰면 매니저가 시작)")
-        moved = wait_card(who, lambda c: c.get("chat_url") == url, 60)
+        moved = wait_card(who, lambda c: on_chat(c, url, title), 60)
         if not moved:
             return card, (f"창은 열렸으나 60초 안에 그 대화로 못 옮겼습니다(사람이 키보드·마우스를 쓰는 중일 수 있음) — "
                           f"초안은 고치지 말고 python foreman.py open {card.get('name') or who} 로 그 대화로 옮긴 뒤 다시 send")
@@ -1683,7 +1699,7 @@ def cmd_send(args: list[str]) -> None:
         if (why.startswith("대화가 초안 때와 다름") and d["url"].startswith("https://claude.ai/chat/") and not dry
                 and card and card.get("status") not in ("답하는 중", "보낸 뒤 대기")):   # 다른 대화에서 일하는 중이면 안 옮김
             # 열린 창이 다른 대화를 보고 있으면 초안의 대화로 옮겨 보낸다 — 화면 조작(컴퓨터 유스)으로 옮기지 않게(ISSUE-052)
-            moved, mwhy = open_card(card, d["url"])
+            moved, mwhy = open_card(card, d["url"], title=draft_chat_title(d))
             card = moved or card
             why = mwhy or check_send(d, card, judged=judged, allow_closed=True, state=state)
             state = call("GET", "/api/state")
@@ -1697,7 +1713,7 @@ def cmd_send(args: list[str]) -> None:
             continue
         new = d["url"] == NEW_CHAT
         if closed:   # 닫힌 작업자도 열고 보낸다 — 닫혔다고 건너뛰지 않게(ISSUE-027)
-            card, why = open_card(card, "" if new else d["url"], goto=not new)
+            card, why = open_card(card, "" if new else d["url"], goto=not new, title=draft_chat_title(d))
             why = why or (check_send(d, card, judged=judged, state=state) if card else "")
             if not card or why:
                 _print_send_block(d, card, why)

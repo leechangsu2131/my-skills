@@ -54,6 +54,12 @@ def save_links(lines: list[tuple[int, str]]) -> list[int]:
     return [y for y, t in lines if "이름으로" in sn.norm(t)]
 
 
+def is_received(im, y: int) -> bool:
+    """그 줄이 왼쪽(받은 파일)인가. 내가 올린 파일(오른쪽)도 원본을 고치면 '저장'이 다시 생기는데, 그쪽은 x 82~150 이 비어 있다."""
+    strip = im.convert("L").crop((82, max(0, y), 150, min(im.height, y + 16)))
+    return strip.getextrema()[0] < 90
+
+
 # ──────────────────────────── 윈도우 ────────────────────────────
 
 def room_window(room: str) -> tuple[int, str]:
@@ -131,7 +137,8 @@ def cmd_save(a) -> int:
         if page:
             wheel(lst, TICKS)
         for _ in range(20):               # 누를 때마다 화면이 바뀔 수 있어 다시 읽는다
-            ys = save_links(sn.ocr(sn.crop_child(h, lst)))
+            im = sn.crop_child(h, lst)
+            ys = [y for y in save_links(sn.ocr(im)) if is_received(im, y)]
             if not ys:
                 break
             before = names()

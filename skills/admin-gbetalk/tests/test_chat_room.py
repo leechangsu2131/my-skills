@@ -28,3 +28,11 @@ def test_shift_finds_overlap_and_top():
 def test_save_links_only_unsaved_files():
     lines = [(230, "저장 | 다른 이름으로 저장 | 실행"), (320, "실행 | 폴더열기"), (400, "내일 저장해 주세요")]
     assert cr.save_links(lines) == [230]
+
+
+def test_only_left_side_files_are_received():
+    Image = pytest.importorskip("PIL.Image")
+    im = Image.new("RGB", (382, 100), (176, 214, 242))
+    im.paste((0, 0, 0), (84, 12, 104, 22))        # 왼쪽 '저장' 글자
+    im.paste((0, 0, 0), (160, 62, 180, 72))       # 오른쪽(내가 올린 파일) '저장' 글자
+    assert cr.is_received(im, 10) and not cr.is_received(im, 60)

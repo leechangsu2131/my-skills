@@ -103,6 +103,7 @@ When an observed failure changes the safe procedure, document both what happened
 - 칸 번호: 쪽지 창 본문 1022 · 사용자 추가 1005 · 파일첨부 1014 · 전송 1020 · 취소 1021 / 사용자 추가 창 검색 1005 · 확인 1001 · 취소 1002 / 대화방 입력 1356 · 파일 전송 1002 · 전송 1004 / 파일 창 이름 1148(→ NOTE-SEND-001).
 - 받는 사람 검색 결과는 그림이라 OCR 로 고른다. '화천초등학교'를 '화전초들학교'로 읽은 적 있음 → 비슷하면 후보로 보되, '초등학교'는 어느 학교나 같으니 **앞의 고유한 이름만** 비교한다(→ NOTE-SEND-001).
 - 대화방 입력 칸의 '대화를 입력해주세요' 는 진짜 글로 들어 있다 → `WM_SETFOCUS` 를 주면 사라지고 `WM_KILLFOCUS` 면 돌아온다(→ NOTE-SEND-001).
+- 내가 올린 파일도 원본을 고치면 대화방에 [저장] 이 다시 생긴다 → 받은 파일은 왼쪽 것만 누른다(→ NOTE-SEND-001).
 - 대화방 글은 UIA 로 안 읽힌다. 휠 메시지로 굴리며 `PrintWindow` 로 찍어 겹치는 줄을 맞춰 이어 붙인다(→ NOTE-SEND-001).
 - 빠른 저장이 "안 된다" → 먼저 켜져 있는지(`data_dir()/quick_save/running.pid`), 그다음 `events.log`(단축키·창·Enter·저장 결과·오류가 한 줄씩). `saved.jsonl` 이 없고 `저장 누름` 줄도 없으면 Enter 가 창에 안 들어간 것(→ ISSUE-QS1).
 - 빠른 저장은 지비톡 창에 **키를 하나도 보내지 않는다** — 본문은 앞 창(`@Messenger…` 클래스)의 `RICHEDIT50W` id 1022 를 UIA 값으로 읽기만(0.4초). 보낸 사람·날짜는 그림으로 그려져 UIA 로 안 읽힌다(→ ISSUE-QS1).

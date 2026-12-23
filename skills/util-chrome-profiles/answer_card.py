@@ -348,6 +348,7 @@ class AnswerCard(QWidget):
         self._assign_custom_msg = ""
         self._assign_editing_msg = False
         self._suppress_msg_edit_signal = False
+        self._assign_error_set = False
 
         self._close_timer = QTimer(self)
         self._close_timer.setSingleShot(True)
@@ -859,6 +860,12 @@ class AnswerCard(QWidget):
                 cands.append((lab, key))
         return cands
 
+    def set_assign_error(self, why: str) -> None:
+        """보내기 거절 시 글을 지우지 않고 까닭을 도움말 줄에 띄운다(ISSUE-186)."""
+        text = str(why or "").strip()
+        self._assign_error_set = bool(text)
+        self.assign_help_label.setText(text or "맡길 수 없습니다 — 내용을 확인해 주세요")
+
     def _apply_candidate_to_plan(self) -> None:
         base = self._assign_base_plan
         if not isinstance(base, dict):
@@ -870,9 +877,14 @@ class AnswerCard(QWidget):
             plan["who"] = who
             plan["who_key"] = who_key
             plan["where"] = "적어 두기" if plan.get("mode") == "later" else "새 대화"
+            if plan.get("mode") == "line_up":
+                plan["mode"] = "send"
+                plan["queue_no"] = 0
             plan["chat_url"] = ""
             plan["why"] = "직접 바꿈"
             plan["guess"] = False
+        elif plan.get("mode") == "send" and "일하는 중" in str(plan.get("why") or ""):
+            plan["mode"] = "line_up"
         if self._assign_msg_edited:
             plan["message"] = self._assign_custom_msg
         self._assign_plan = plan
@@ -883,6 +895,7 @@ class AnswerCard(QWidget):
 
     def _on_assign_text_changed(self, _text: str) -> None:
         self._assign_cand_index = 0
+        self._assign_error_set = False
         if self._assign_confirmed:
             self._assign_confirmed = False
             self._render_assign_plan()
@@ -986,10 +999,16 @@ class AnswerCard(QWidget):
             self.assign_others_label.setText("")
             self.assign_others_label.hide()
 
-        where_parts = [p for p in (group, where) if p]
-        where_text = ", ".join(where_parts)
-        if mode == "together" and where_text:
-            where_text += " (보내지 않음)"
+        if mode == "line_up":
+            qno = int(plan.get("queue_no") or 1)
+            where_text = f"{who or '계정'} 다음 차례로 ({qno}번째)"
+            if group:
+                where_text = f"{group}, {where_text}"
+        else:
+            where_parts = [p for p in (group, where) if p]
+            where_text = ", ".join(where_parts)
+            if mode == "together" and where_text:
+                where_text += " (보내지 않음)"
         self.assign_where_label.setText(where_text or "적어 두기")
         self.assign_where_label.setStyleSheet(_ASSIGN_VALUE_GUESS if guess else _ASSIGN_VALUE_NORMAL)
 
@@ -1030,9 +1049,18 @@ class AnswerCard(QWidget):
             final_plan["where"] = "적어 두기"
         if not str(final_plan.get("message") or "").strip():
             return
-        if self._on_assign is not None and self._on_assign(final_plan) is False:
-            self.assign_help_label.setText("맡길 수 없습니다 — 내용을 확인해 주세요")
-            return
+        if self._on_assign is not None:
+            self._assign_error_set = False
+            res = self._on_assign(final_plan)
+            if isinstance(res, dict):
+                if not res.get("ok"):
+                    self.set_assign_error(str(res.get("why") or ""))
+                    return
+            elif res is False:
+                if not self._assign_error_set:
+                    self.assign_help_label.setText("맡길 수 없습니다 — 내용을 확인해 주세요")
+                return
+        self._assign_error_set = False
         self._reset_assign_state()
         self.assign_input.blockSignals(True)
         try:

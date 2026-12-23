@@ -66,7 +66,7 @@ def is_stopped(card: dict) -> bool:
             or bool(pause and not pause.startswith("⚠")))
 
 
-def card_line(card: dict, todos: list[dict] | None = None) -> dict:
+def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict] | None = None) -> dict:
     """현황판 카드에서 한 줄 표시 정보를 고른다."""
     kind = card.get("kind", "idle")
     work_text = str(card.get("work", {})) + " " + str(card.get("chat_title", "")) + " " + " ".join(
@@ -113,9 +113,33 @@ def card_line(card: dict, todos: list[dict] | None = None) -> dict:
     role = card.get("role") or {}
     if role:   # 역할·전문 주제(ISSUE-118) — 줄에는 꼬리표 아이콘만, 풍선 도움말에 전체
         tip_lines.append(f"역할: {role.get('role', '')}" + (f" · 전문: {', '.join(role.get('topics') or [])}" if role.get("topics") else ""))
+    q_rows = [r for r in (queue_rows or ()) if isinstance(r, dict)]
+    q_count = len(q_rows)
+    q_paused = (key == "stopped") and q_count > 0
+    q_color = ("#e6a23c" if q_paused else "#9ec5ff") if q_count else ""
+    q_sig_items = []
+    if q_count:
+        q_lines = []
+        for idx, r in enumerate(q_rows, start=1):
+            no = int(r.get("no") or idx)
+            snippet = " ".join(str(r.get("short") or r.get("full") or r.get("text") or "").split())[:40]
+            q_sig_items.append((str(r.get("tid") or ""), no, snippet))
+            if snippet:
+                q_lines.append(f"{no}. {snippet}")
+        if q_lines:
+            tip_lines.append("다음 차례:\n" + "\n".join(q_lines))
+        else:
+            tip_lines.append(f"다음 차례: +{q_count}")
+        if q_paused:
+            tip_lines.append("풀리면 이어서 보냄 · 오른쪽 클릭으로 옮기기")
     tag = str(role.get("tag") or "")
+    tag_icon = (_TAG_ICON_RE.match(tag) or [""])[0]
+    tooltip = "\n".join(tip_lines)
+    sig = (text, key, color, who, task, hour, tag_icon, tooltip, q_count, q_paused, q_color, tuple(q_sig_items))
     return {"text": text, "kind": key, "icon": icon, "label": label, "color": color, "name": who, "task": task, "hour": hour,
-            "tag": (_TAG_ICON_RE.match(tag) or [""])[0], "tooltip": "\n".join(tip_lines)}
+            "tag": tag_icon, "tooltip": tooltip,
+            "queue_count": q_count, "queue_paused": q_paused, "queue_color": q_color, "queue_rows": q_rows,
+            "sig": sig}
 
 
 def _emit_signal(manager, issue: int, text: str) -> None:
@@ -240,6 +264,8 @@ def assign_todo_rows(state: dict | None = None, todo_items: dict | None = None,
         if len(rows) >= max_rows:
             return rows
         if str(item.get("state") or "todo") != "todo":
+            continue
+        if str(item.get("queue_sid") or "").strip():
             continue
         text = " ".join(str(item.get("text") or "").split())
         if not text:
@@ -595,6 +621,8 @@ class CardRow(QFrame):
         if profile_icon and not profile_icon.isNull():
             avatar = QLabel(); avatar.setPixmap(profile_icon.pixmap(22, 22)); avatar.setFixedSize(24, 24); row.addWidget(avatar)
         icon = QLabel(info["icon"]); icon.setFixedWidth(22); row.addWidget(icon)
+        self.queue_badge: QLabel | None = None
+        self.row_sig = info.get("sig")
         if not collapsed:
             name = QLabel(info["name"]); name.setFixedWidth(48); row.addWidget(name)
             if info.get("tag"):   # 역할 꼬리표 아이콘(🔍 검토·합치기 전담, 🧊 3D …, ISSUE-118)
@@ -605,6 +633,15 @@ class CardRow(QFrame):
             title = ElidedLabel(info["task"]); title.setMinimumWidth(0)
             title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             row.addWidget(title, 1)
+            q_count = int(info.get("queue_count") or 0)
+            if q_count > 0:
+                badge = QLabel(f"+{q_count}")
+                badge.setObjectName("queueBadge")
+                badge.setStyleSheet(
+                    f"color:{info.get('queue_color') or '#9ec5ff'}; font-weight:bold; font-size:10px; padding:0 2px;"
+                )
+                row.addWidget(badge)
+                self.queue_badge = badge
         self._callback = callback
 
     def mousePressEvent(self, event):
@@ -802,6 +839,7 @@ class SideBar(QWidget):
         self._drag_row: CardRow | None = None
         self._refresh_pending = False
         self._pending_reset_scroll = False
+        self._rows_signature = None
         self._drop_line = QFrame(self.scroll_body)
         self._drop_line.setFixedHeight(2)
         self._drop_line.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -1059,16 +1097,101 @@ class SideBar(QWidget):
             self.refresh()
         return moved
 
+    def _line_up_rows_for(self, key: str) -> list[dict]:
+        if not key:
+            return []
+        fn = getattr(self.manager, "line_up_rows", None)
+        if not callable(fn):
+            return []
+        try:
+            rows = fn(key) or []
+        except Exception:
+            return []
+        out: list[dict] = []
+        for idx, r in enumerate(rows, start=1):
+            if not isinstance(r, dict):
+                continue
+            tid = str(r.get("tid") or "").strip()
+            text = " ".join(str(r.get("full") or r.get("text") or "").split())
+            out.append({
+                "tid": tid,
+                "no": int(r.get("no") or idx),
+                "text": text,
+                "short": str(r.get("short") or text)[:40],
+            })
+        return out
+
+    def _same_group_accounts(self, key: str, group_name: str, state: dict | None = None) -> list[tuple[str, str]]:
+        """같은 그룹 안의 다른 계정 (key, 표시 이름) 목록."""
+        st = state if isinstance(state, dict) else self._read_state()
+        out: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for g in st.get("groups", ()):
+            if g.get("name", "") != group_name:
+                continue
+            for card in g.get("cards", ()):
+                ck = str(card.get("key") or "").strip()
+                if not ck or ck == key or ck in seen:
+                    continue
+                seen.add(ck)
+                name = short_name(card.get("worker") or card.get("name", "") or ck)
+                out.append((ck, name))
+            break
+        return out
+
+    def _line_up_remove(self, tid: str) -> None:
+        fn = getattr(self.manager, "line_up_remove", None)
+        if callable(fn) and tid:
+            fn(tid)
+        self.refresh()
+
+    def _line_up_move(self, tid: str, target_key: str) -> None:
+        fn = getattr(self.manager, "line_up_move", None)
+        if callable(fn) and tid and target_key:
+            fn(tid, target_key)
+        self.refresh()
+
     def _show_card_menu(self, row: CardRow, pos: QPoint):
         # 메뉴가 떠 있는 동안 3초 refresh 가 줄을 새로 그려 row 가 지워질 수 있어 키·대상을 먼저 정해 둔다
-        key, targets, at = row.card_key, self.card_move_targets(row), row.mapToGlobal(pos)
+        key, group_name, at = row.card_key, row.group_name, row.mapToGlobal(pos)
+        targets = self.card_move_targets(row)
+        can_drag = self.can_drag_cards()
+        state = self._read_state()
+        q_rows = self._line_up_rows_for(key)
+        has_q_actions = bool(q_rows) and (
+            hasattr(self.manager, "line_up_remove") or hasattr(self.manager, "line_up_move")
+        )
+        if not can_drag and not has_q_actions:
+            return
         menu = QMenu(self)
-        for how, label in (("up", "▲ 위로"), ("down", "▼ 아래로"), ("top", "⤒ 맨 위로"), ("bottom", "⤓ 맨 아래로")):
-            act = menu.addAction(label, lambda _=False, t=targets[how]: self._move_card_key(key, t))
-            act.setEnabled(targets[how] is not None)
-        menu.addSeparator()
-        hint = menu.addAction("줄을 끌어서 놓아도 옮겨집니다")
-        hint.setEnabled(False)
+        if has_q_actions:
+            peers = self._same_group_accounts(key, group_name, state)
+            q_menu = menu.addMenu("차례 보기·빼기")
+            for idx, item in enumerate(q_rows, start=1):
+                tid = item["tid"]
+                short = item["short"] or "(글 없음)"
+                item_menu = q_menu.addMenu(f"{item['no'] or idx}. {short}")
+                if hasattr(self.manager, "line_up_remove"):
+                    item_menu.addAction("빼기", lambda _=False, t=tid: self._line_up_remove(t))
+                move_menu = item_menu.addMenu("다른 계정으로")
+                if peers and hasattr(self.manager, "line_up_move"):
+                    for peer_key, peer_name in peers:
+                        move_menu.addAction(
+                            peer_name,
+                            lambda _=False, t=tid, pk=peer_key: self._line_up_move(t, pk),
+                        )
+                else:
+                    empty_act = move_menu.addAction("(옮길 계정 없음)")
+                    empty_act.setEnabled(False)
+            if can_drag:
+                menu.addSeparator()
+        if can_drag:
+            for how, label in (("up", "▲ 위로"), ("down", "▼ 아래로"), ("top", "⤒ 맨 위로"), ("bottom", "⤓ 맨 아래로")):
+                act = menu.addAction(label, lambda _=False, t=targets[how]: self._move_card_key(key, t))
+                act.setEnabled(targets[how] is not None)
+            menu.addSeparator()
+            hint = menu.addAction("줄을 끌어서 놓아도 옮겨집니다")
+            hint.setEnabled(False)
         menu.exec(at)
 
     def _begin_card_drag(self, row: CardRow):
@@ -1172,6 +1295,37 @@ class SideBar(QWidget):
         self._refresh_resume_row(state)
         vbar = self.scroll.verticalScrollBar()
         saved_scroll = 0 if reset_scroll else vbar.value()
+        groups = state.get("groups", [])
+        todos = state.get("todo") or []
+        todos_by_key = _todos_by_key(todos) if todos else {}
+        names = [g.get("name", "") for g in groups]
+        if self.view_mode == "group" and names and self.open_group not in names:
+            self.open_group = names[0]
+            self.settings.setValue("open_group", self.open_group)
+        can_drag = self.can_drag_cards()
+        has_q_menu_mgr = hasattr(self.manager, "line_up_remove") or hasattr(self.manager, "line_up_move")
+        prepared: list[tuple[str, bool, str, list[tuple[dict, dict, str]]]] = []
+        sig_parts = []
+        for group in groups:
+            g_name = group.get("name", "")
+            cards = group.get("cards", [])
+            is_open = (self.view_mode == "all") or (g_name == self.open_group)
+            summary = "" if (self.collapsed or is_open) else group_summary(cards, todos_by_key=todos_by_key)
+            card_entries: list[tuple[dict, dict, str]] = []
+            card_sigs = []
+            if is_open:
+                for card in cards:
+                    key = card.get("key") or ""
+                    q_rows = self._line_up_rows_for(key)
+                    info = card_line(card, todos_by_key.get(key), queue_rows=q_rows)
+                    card_entries.append((card, info, key))
+                    card_sigs.append((key, int(card.get("hwnd") or 0), bool(card.get("open")), info["sig"]))
+            prepared.append((g_name, is_open, summary, card_entries))
+            sig_parts.append((g_name, is_open, summary, tuple(card_sigs)))
+        rows_sig = (self.collapsed, self.view_mode, self.open_group, can_drag, has_q_menu_mgr, tuple(sig_parts))
+        if not reset_scroll and rows_sig == getattr(self, "_rows_signature", None):
+            return
+        self._rows_signature = rows_sig
         self._scroll_gen = getattr(self, "_scroll_gen", 0) + 1
         scroll_gen = self._scroll_gen
         self.scroll.setUpdatesEnabled(False)
@@ -1180,24 +1334,13 @@ class SideBar(QWidget):
                 item = self.rows.takeAt(0); w = item.widget()
                 if w:
                     w.hide(); w.setParent(None); w.deleteLater()
-            groups = state.get("groups", [])
-            todos = state.get("todo") or []
-            todos_by_key = _todos_by_key(todos) if todos else {}
-            names = [g.get("name", "") for g in groups]
-            if self.view_mode == "group" and names and self.open_group not in names:
-                self.open_group = names[0]
-                self.settings.setValue("open_group", self.open_group)
             row_cnt = 0
             edge_cnt = 0
             hour_cnt = 0
             closed_title_cnt = 0
             icon_counts: dict[str, int] = {}
-            for group in groups:
-                g_name = group.get("name", "")
-                cards = group.get("cards", [])
-                is_open = (self.view_mode == "all") or (g_name == self.open_group)
+            for g_name, is_open, summary, card_entries in prepared:
                 if not self.collapsed:
-                    summary = "" if is_open else group_summary(cards, todos_by_key=todos_by_key)
                     header = GroupHeader(g_name, is_open, summary, lambda n=g_name: self.select_group(n))
                     header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
                     header.customContextMenuRequested.connect(
@@ -1205,8 +1348,7 @@ class SideBar(QWidget):
                     )
                     self.rows.addWidget(header)
                 if is_open:
-                    for card in cards:
-                        info = card_line(card, todos_by_key.get(card.get("key")))
+                    for card, info, key in card_entries:
                         row_cnt += 1
                         if info["name"].startswith("E("):
                             edge_cnt += 1
@@ -1216,11 +1358,11 @@ class SideBar(QWidget):
                             closed_title_cnt += 1
                         ic = info["icon"]
                         icon_counts[ic] = icon_counts.get(ic, 0) + 1
-                        key = card.get("key") or ""
                         icon = self.manager.side_bar_icon(key) if hasattr(self.manager, "side_bar_icon") else None
                         row = CardRow(info, icon, lambda c=card: self.manager.side_bar_activate(c),
                                       self.collapsed, key=key, group_name=g_name, side_bar=self)
-                        if key and self.can_drag_cards():   # 끌기를 몰라도 순서를 바꾸게(12-22 신고 '아래위로 옮겨지면')
+                        has_q_menu = bool(info.get("queue_count")) and has_q_menu_mgr
+                        if key and (can_drag or has_q_menu):   # 끌기를 몰라도 순서를 바꾸게(12-22 신고 '아래위로 옮겨지면')
                             row.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
                             row.customContextMenuRequested.connect(
                                 lambda pos, r=row: self._show_card_menu(r, pos))
@@ -1352,10 +1494,14 @@ class SideBar(QWidget):
         else:
             unassigned = None
         todos = assign_todo_rows(state, todo_items=todo_items, unassigned=unassigned, limit=ASSIGN_TODO_LIMIT)
+        brief_fn = getattr(self.manager, "brief_sheet_rows", None)   # 지시서(최대 2줄, ISSUE-186)
+        brief_list = brief_fn() if callable(brief_fn) else []
+        brief_list = brief_list if isinstance(brief_list, list) else []
         signature = (
             self.collapsed,
             tuple(r["text"] for r in sending),
             tuple((r["source"], r["text"], r["prefill"]) for r in todos),
+            tuple((r["text"], r["clickable"], r["tooltip"], str(r.get("tree")), r.get("tree_exists")) for r in brief_list),
         )
         if signature == self._assign_signature:
             return
@@ -1379,6 +1525,7 @@ class SideBar(QWidget):
                 tip_lines.append(f"보내는 중 {len(sending)}개")
             if todos:
                 tip_lines.append(f"줄 일 {len(todos)}개")
+            tip_lines += [r["text"] for r in brief_list]
             plus_btn.setToolTip("\n".join(tip_lines))
             plus_btn.clicked.connect(lambda _=False: self._activate_assign(""))
             self.assign_layout.addWidget(plus_btn)
@@ -1415,6 +1562,16 @@ class SideBar(QWidget):
             btn.setToolTip(row["tooltip"])
             pf = row["prefill"]
             btn.clicked.connect(lambda _=False, text=pf: self._activate_assign(text))
+            self.assign_layout.addWidget(btn)
+        for row in brief_list:
+            btn = QPushButton(row["text"])
+            btn.setMinimumWidth(0)
+            btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            color = "#ff8a80" if row["state"] == "멈춤" else "#cfd6de" if row["clickable"] else "#7d8590"
+            btn.setStyleSheet(todo_style.replace("#cfd6de", color))
+            btn.setToolTip(row["tooltip"])
+            btn.setEnabled(bool(row["clickable"]))
+            btn.clicked.connect(lambda _=False, r=row: self.manager.activate_brief(r))
             self.assign_layout.addWidget(btn)
 
     def _refresh_resume_row(self, state: dict) -> None:

@@ -1945,3 +1945,273 @@ def test_sidebar_refresh_never_computes_tasks(qapp, tmp_path, monkeypatch):
     assert mgr2.cached_unassigned_tasks() == [
         {"group": "홈페이지", "no": "T5", "title": "안 잡은 일", "assign_key": "T5", "assign_title": "안 잡은 일"}
     ]
+
+
+def test_line_up_count_shown(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+    long_text = "가나다라마바사아자차카타파하" * 4   # 56자 → 말풍선에는 앞 40자만
+
+    class FakeManager:
+        def __init__(self):
+            self.queues = {
+                "P1": [
+                    {"tid": "t1", "no": 1, "text": long_text},
+                    {"tid": "t2", "no": 2, "text": "둘째 일"},
+                ],
+                "P2": [],
+            }
+            self._state = {
+                "groups": [{
+                    "name": "개발",
+                    "cards": [
+                        {"key": "P1", "name": "161", "open": True, "kind": "run", "chat_title": "작업 중"},
+                        {"key": "P2", "name": "162", "open": True, "kind": "idle", "chat_title": "빈 창"},
+                    ],
+                }],
+                "todo": [],
+            }
+
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self): return self._state
+        def side_bar_activate(self, item): pass
+        def open_dashboard(self): pass
+        def line_up_rows(self, key): return list(self.queues.get(key, []))
+
+    mgr = FakeManager()
+    bar = SideBar(mgr)
+    try:
+        bar.show()
+        qapp.processEvents()
+        cards = [w for w in _row_widgets(bar) if isinstance(w, CardRow)]
+        assert [c.card_key for c in cards] == ["P1", "P2"]
+        assert cards[0].queue_badge is not None
+        assert cards[0].queue_badge.text() == "+2"
+        assert cards[1].queue_badge is None
+        tip = cards[0].toolTip()
+        assert f"1. {long_text[:40]}" in tip
+        assert long_text[:41] not in tip
+        assert "2. 둘째 일" in tip
+
+        # 서명이 같으면 다시 그리지 않는다
+        first_p1, first_p2 = cards[0], cards[1]
+        bar.refresh()
+        qapp.processEvents()
+        cards_same = [w for w in _row_widgets(bar) if isinstance(w, CardRow)]
+        assert cards_same[0] is first_p1 and cards_same[1] is first_p2
+
+        # 글 내용이 바뀌면 서명이 달라져 다시 그린다
+        mgr.queues["P1"][1]["text"] = "둘째 일 수정"
+        bar.refresh()
+        qapp.processEvents()
+        cards_changed = [w for w in _row_widgets(bar) if isinstance(w, CardRow)]
+        assert cards_changed[0] is not first_p1
+        assert "2. 둘째 일 수정" in cards_changed[0].toolTip()
+
+        # 0개가 되면 표시가 사라진다
+        mgr.queues["P1"] = []
+        bar.refresh()
+        qapp.processEvents()
+        cards_empty = [w for w in _row_widgets(bar) if isinstance(w, CardRow)]
+        assert cards_empty[0].queue_badge is None
+        assert "다음 차례" not in cards_empty[0].toolTip()
+    finally:
+        bar.close()
+        qapp.processEvents()
+
+
+def test_line_up_menu_remove_and_move(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QMenu
+    import chrome_profiles as cp
+    import line_up
+
+    mgr = cp.Manager.__new__(cp.Manager)
+    cp.QMainWindow.__init__(mgr)
+    todos = {}
+    t1 = line_up.add(todos, "sid:P1", "첫째 차례 일", "개발")["tid"]
+    t2 = line_up.add(todos, "sid:P1", "둘째 차례 일", "개발")["tid"]
+    line_up.add(todos, "sid:P3", "가득 1", "개발")
+    line_up.add(todos, "sid:P3", "가득 2", "개발")
+    line_up.add(todos, "sid:P3", "가득 3", "개발")
+
+    mgr.cfg = {"todo_items": todos}
+    mgr.save_calls = 0
+    mgr.save = lambda: setattr(mgr, "save_calls", mgr.save_calls + 1)
+    mgr.sid = lambda key: f"sid:{key}" if key else ""
+    mgr.dashboard_state = lambda: {
+        "groups": [
+            {
+                "name": "개발",
+                "cards": [
+                    {"key": "P1", "name": "161", "open": True, "kind": "run"},
+                    {"key": "P2", "name": "162", "open": True, "kind": "idle"},
+                    {"key": "P3", "name": "163", "open": True, "kind": "idle"},
+                ],
+            },
+            {
+                "name": "다른그룹",
+                "cards": [
+                    {"key": "P4", "name": "164", "open": True, "kind": "idle"},
+                ],
+            },
+        ],
+        "todo": [],
+    }
+    mgr.side_bar_activate = lambda item: None
+    mgr.side_bar_icon = lambda key: None
+    mgr.open_dashboard = lambda: None
+
+    # 빈 키·없는 tid 방어
+    assert mgr.line_up_rows("") == []
+    assert mgr.line_up_remove("") is False
+    assert mgr.line_up_move("", "P2")["ok"] is False
+    assert mgr.line_up_move(t1, "")["ok"] is False
+
+    bar = SideBar(mgr)
+    mgr.side_bar = bar
+    try:
+        bar.show()
+        qapp.processEvents()
+        cards = [w for w in _row_widgets(bar) if isinstance(w, CardRow)]
+        p1_row, p2_row = cards[0], cards[1]
+        assert p1_row.queue_badge.text() == "+2"
+        assert p2_row.queue_badge is None
+
+        # 차례 없는 P2 에는 '차례 보기·빼기' 메뉴가 없음(오른쪽 클릭 메뉴 자체도 안 열림)
+        opened_menus = []
+        action_plan = []
+
+        class FakeMenu(QMenu):
+            def exec(self_menu, *_args):
+                top_names = [a.text() for a in self_menu.actions() if not a.isSeparator()]
+                opened_menus.append((top_names, self_menu))
+                if action_plan:
+                    fn = action_plan.pop(0)
+                    fn(self_menu)
+                return None
+
+        monkeypatch.setattr(side_bar, "QMenu", FakeMenu)
+        p2_row.customContextMenuRequested.emit(QPoint(4, 4))
+        assert len(opened_menus) == 1
+        assert "차례 보기·빼기" not in opened_menus[0][0]
+
+        # P1 오른쪽 클릭 → 차례 보기·빼기 → 첫째 일 '빼기' → 적어 둔 일로 남고 저장·새로 고침
+        captured_peers = []
+
+        def _pick_remove(menu):
+            q_menu = next(a.menu() for a in menu.actions() if a.text() == "차례 보기·빼기")
+            item_menu = q_menu.actions()[0].menu()
+            move_menu = next(a.menu() for a in item_menu.actions() if a.text() == "다른 계정으로")
+            captured_peers.extend(a.text() for a in move_menu.actions())
+            remove_act = next(a for a in item_menu.actions() if a.text() == "빼기")
+            remove_act.trigger()
+
+        action_plan.append(_pick_remove)
+        p1_row.customContextMenuRequested.emit(QPoint(4, 4))
+        qapp.processEvents()
+
+        # 같은 그룹의 다른 계정만 표시(자기 자신 P1, 다른 그룹 P4 제외)
+        assert captured_peers == ["162", "163"]
+        assert todos[t1]["state"] == "todo"
+        assert "queue_sid" not in todos[t1] and "queue_no" not in todos[t1]
+        assert mgr.save_calls == 1
+        cards = [w for w in _row_widgets(bar) if isinstance(w, CardRow)]
+        assert cards[0].queue_badge.text() == "+1"
+
+        # 꽉 찬 계정(P3, 3개)으로 옮기기 → 거절, 상태 줄에 까닭, 저장 안 됨, P1 에 그대로 남음
+        def _pick_move_p3(menu):
+            q_menu = next(a.menu() for a in menu.actions() if a.text() == "차례 보기·빼기")
+            item_menu = q_menu.actions()[0].menu()
+            move_menu = next(a.menu() for a in item_menu.actions() if a.text() == "다른 계정으로")
+            next(a for a in move_menu.actions() if a.text() == "163").trigger()
+
+        action_plan.append(_pick_move_p3)
+        cards[0].customContextMenuRequested.emit(QPoint(4, 4))
+        qapp.processEvents()
+        assert "3개까지" in mgr.statusBar().currentMessage()
+        assert mgr.save_calls == 1
+        assert todos[t2]["queue_sid"] == "sid:P1"
+
+        # 빈 계정(P2)으로 옮기기 → 성공, 저장·띠 새로 고침
+        def _pick_move_p2(menu):
+            q_menu = next(a.menu() for a in menu.actions() if a.text() == "차례 보기·빼기")
+            item_menu = q_menu.actions()[0].menu()
+            move_menu = next(a.menu() for a in item_menu.actions() if a.text() == "다른 계정으로")
+            next(a for a in move_menu.actions() if a.text() == "162").trigger()
+
+        action_plan.append(_pick_move_p2)
+        cards = [w for w in _row_widgets(bar) if isinstance(w, CardRow)]
+        cards[0].customContextMenuRequested.emit(QPoint(4, 4))
+        qapp.processEvents()
+        assert mgr.save_calls == 2
+        assert todos[t2]["queue_sid"] == "sid:P2"
+        cards = [w for w in _row_widgets(bar) if isinstance(w, CardRow)]
+        assert cards[0].queue_badge is None
+        assert cards[1].queue_badge.text() == "+1"
+    finally:
+        bar.close()
+        qapp.processEvents()
+
+
+def test_line_up_paused_color(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+
+    class FakeManager:
+        def __init__(self):
+            self.queues = {
+                "P1": [
+                    {"tid": "t1", "no": 1, "text": "첫째 일"},
+                    {"tid": "t2", "no": 2, "text": "둘째 일"},
+                ],
+                "P2": [
+                    {"tid": "t3", "no": 1, "text": "경고 계정 일"},
+                ],
+            }
+            self._state = {
+                "groups": [{
+                    "name": "개발",
+                    "cards": [
+                        {"key": "P1", "name": "161", "open": True, "kind": "run", "chat_title": "작업"},
+                        {"key": "P2", "name": "162", "open": True, "kind": "idle", "pause": "⚠ 90% 사용 · 12:00 초기화", "chat_title": "경고"},
+                    ],
+                }],
+                "todo": [],
+            }
+
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self): return self._state
+        def side_bar_activate(self, item): pass
+        def open_dashboard(self): pass
+        def line_up_rows(self, key): return list(self.queues.get(key, []))
+
+    mgr = FakeManager()
+    bar = SideBar(mgr)
+    try:
+        bar.show()
+        qapp.processEvents()
+        cards = [w for w in _row_widgets(bar) if isinstance(w, CardRow)]
+        p1_before = cards[0]
+        assert p1_before.queue_badge.text() == "+2"
+        assert "#9ec5ff" in p1_before.queue_badge.styleSheet()
+        assert "풀리면 이어서 보냄 · 오른쪽 클릭으로 옮기기" not in p1_before.toolTip()
+        # '⚠ 90% 사용' 경고는 소진이 아님 → 주황 아님
+        assert "#9ec5ff" in cards[1].queue_badge.styleSheet()
+        assert "풀리면 이어서 보냄 · 오른쪽 클릭으로 옮기기" not in cards[1].toolTip()
+
+        # P1 이 소진되면 차례는 그대로 두고 +2 가 주황(#e6a23c), 말풍선에 안내 줄 추가
+        mgr._state["groups"][0]["cards"][0]["kind"] = "stopped"
+        mgr._state["groups"][0]["cards"][0]["pause"] = "⏸ 12:30까지"
+        bar.refresh()
+        qapp.processEvents()
+        cards = [w for w in _row_widgets(bar) if isinstance(w, CardRow)]
+        p1_after = cards[0]
+        assert p1_after is not p1_before
+        assert p1_after.queue_badge.text() == "+2"
+        assert "#e6a23c" in p1_after.queue_badge.styleSheet()
+        assert "1. 첫째 일" in p1_after.toolTip()
+        assert "2. 둘째 일" in p1_after.toolTip()
+        assert "풀리면 이어서 보냄 · 오른쪽 클릭으로 옮기기" in p1_after.toolTip()
+    finally:
+        bar.close()
+        qapp.processEvents()

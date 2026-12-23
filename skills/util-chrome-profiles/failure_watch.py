@@ -54,6 +54,8 @@ def note(title: str, lines: list[str], now: float | None = None) -> None:
     elif title in ("현황판 답 보내기", "맡기기"):
         feature = "답 보내기" if title == "현황판 답 보내기" else "맡기기"
         for x in lines:
+            if title == "현황판 답 보내기" and x.startswith("실패 ") and "(답하는 중)" in x:
+                continue   # 30초 뒤 다시 보낼 것은 실패로 띄우지 않음(ISSUE-184)
             if x.startswith(("성공 ", "실패 ")): hits.append((feature, x, x.startswith("성공 "), f"{feature} 실패"))
     elif title == "유휴 대기 건너뜀":
         hits.extend(("유휴 대기", x, False, "유휴 대기 건너뜀") for x in lines if "1분 동안 사용 중" in x)

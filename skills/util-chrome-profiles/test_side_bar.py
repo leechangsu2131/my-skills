@@ -1190,3 +1190,403 @@ def test_sidebar_failure_collapsed(qapp, tmp_path, monkeypatch):
         fw.reset()
         bar.close()
         qapp.processEvents()
+
+
+def test_ask_rows_oldest_first_and_limit():
+    from side_bar import ask_rows
+
+    cards = []
+    since = {}
+    for i in range(10):
+        url = f"https://claude.ai/chat/{i}"
+        cards.append({
+            "key": f"P{i}",
+            "name": f"{160 + i}",
+            "open": True,
+            "hwnd": 100 + i,
+            "kind": "ask",
+            "chat_url": url,
+            "chat_title": f"대화 {i}",
+            "ask_text": f"질문 {i}\n둘째 줄" if i % 2 == 0 else "",
+        })
+        since[url] = float(200 - i * 10)   # i=9 가 가장 오래 기다림(110), i=0 이 가장 최근(200)
+    groups = [{"name": "개발", "cards": cards}]
+    rows, more = ask_rows(groups, waiting=["https://claude.ai/chat/9"], snoozed={"https://claude.ai/chat/8": 500.0}, since=since, now=100.0)
+    assert len(rows) == 8 and more == 1   # 10개 중 snoozed 1개 제외 → 9개 → 8줄 + 외 1
+    assert rows[0]["url"] == "https://claude.ai/chat/7"   # 가장 오래된(130) 대기 아닌 줄
+    assert rows[0]["text"] == "? 167 대화 7"              # ask_text 없으면 대화 제목
+    assert rows[1]["url"] == "https://claude.ai/chat/6"
+    assert rows[1]["text"] == "? 166 질문 6 둘째 줄"      # ask_text 를 한 줄로 줄임
+    # 가장 오래됐지만 waiting 인 9번은 맨 뒤(9번째)라 limit 8 밖 → limit=10 으로 보면 맨 아래에 ↑ 로 보임
+    all_rows, all_more = ask_rows(groups, waiting=["https://claude.ai/chat/9"], snoozed={"https://claude.ai/chat/8": 500.0}, since=since, now=100.0, limit=10)
+    assert all_more == 0 and len(all_rows) == 9
+    assert all_rows[-1]["url"] == "https://claude.ai/chat/9"
+    assert all_rows[-1]["waiting"] is True
+    assert all_rows[-1]["text"].startswith("↑ 169 ")
+    # snooze 30분이 지나면 다시 나타난다
+    after_rows, _ = ask_rows(groups, waiting=[], snoozed={"https://claude.ai/chat/8": 500.0}, since=since, now=500.0, limit=10)
+    assert any(r["url"] == "https://claude.ai/chat/8" for r in after_rows)
+
+
+def test_ask_rows_exclude_done_and_unfiled():
+    from side_bar import ask_rows
+
+    groups = [
+        {
+            "name": "개발",
+            "cards": [
+                {"key": "P1", "name": "161", "open": True, "kind": "ask", "chat_url": "https://claude.ai/chat/1", "ask_text": "할까요?"},
+                {"key": "P2", "name": "162", "open": True, "kind": "done", "chat_url": "https://claude.ai/chat/2", "ask_text": "끝남"},
+                {"key": "P3", "name": "163", "open": True, "kind": "run", "chat_url": "https://claude.ai/chat/3"},
+                {"key": "P4", "name": "164", "open": False, "kind": "ask", "chat_url": "https://claude.ai/chat/4", "ask_text": "닫힌 창"},
+            ],
+        },
+        {
+            "name": "미분류",
+            "cards": [
+                {"key": "P5", "name": "165", "open": True, "kind": "ask", "chat_url": "https://claude.ai/chat/5", "ask_text": "미분류"},
+            ],
+        },
+    ]
+    rows, more = ask_rows(groups, (), {}, {"https://claude.ai/chat/1": 10.0})
+    assert more == 0
+    assert [r["url"] for r in rows] == ["https://claude.ai/chat/1"]
+
+
+def test_ask_row_opens_card_not_dashboard(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+
+    class FakeQueue:
+        def waiting_urls(self): return ["https://claude.ai/chat/wait"]
+
+    class FakeManager:
+        def __init__(self):
+            self.opened_cards = []
+            self.dashboard_opened = 0
+            self.activated = []
+            self.ask_since = {
+                "https://claude.ai/chat/old": 10.0,
+                "https://claude.ai/chat/new": 20.0,
+                "https://claude.ai/chat/wait": 5.0,
+            }
+            self.ask_snoozed = {}
+            self.send_queue = FakeQueue()
+            self._state = {
+                "groups": [
+                    {
+                        "name": "개발",
+                        "cards": [
+                            {"key": "P1", "name": "167", "open": True, "hwnd": 11, "kind": "ask",
+                             "chat_url": "https://claude.ai/chat/old", "ask_text": "옛 주소 처리"},
+                            {"key": "P2", "name": "168", "open": True, "hwnd": 12, "kind": "ask",
+                             "chat_url": "https://claude.ai/chat/new", "chat_title": "새 기능"},
+                            {"key": "P3", "name": "169", "open": True, "hwnd": 13, "kind": "ask",
+                             "chat_url": "https://claude.ai/chat/wait", "chat_title": "기다림"},
+                        ],
+                    }
+                ],
+                "todo": [],
+            }
+
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self): return self._state
+        def open_answer_card(self, url=None): self.opened_cards.append(url)
+        def open_dashboard(self): self.dashboard_opened += 1
+        def side_bar_activate(self, item): self.activated.append(item)
+
+    mgr = FakeManager()
+    bar = SideBar(mgr)
+    try:
+        bar.show()
+        qapp.processEvents()
+        # 옛 '할 일'·'현황판 열기' 위젯이 없어야 한다
+        assert not hasattr(bar, "todo_title")
+        assert not hasattr(bar, "todo_rows")
+        assert not hasattr(bar, "extra")
+        # 실패 줄 아래·계정 머리줄 위에 위치
+        assert bar.layout.indexOf(bar.failure_box) < bar.layout.indexOf(bar.ask_box) < bar.layout.indexOf(bar.account_header)
+        assert bar.ask_layout.count() == 3
+        first_btn = bar.ask_layout.itemAt(0).widget()
+        wait_btn = bar.ask_layout.itemAt(2).widget()
+        assert first_btn.text() == "? 167 옛 주소 처리"
+        assert wait_btn.text() == "↑ 169 기다림"
+        first_btn.click()
+        assert mgr.opened_cards == ["https://claude.ai/chat/old"]
+        assert mgr.dashboard_opened == 0
+        assert mgr.activated == []
+
+        # 접힌 띠: 대기 중이 아닌 수만 '?2', 누르면 맨 위 것의 카드
+        bar.toggle_width()
+        qapp.processEvents()
+        assert bar.ask_layout.count() == 1
+        badge = bar.ask_layout.itemAt(0).widget()
+        assert badge.text() == "?2"
+        badge.click()
+        assert mgr.opened_cards[-1] == "https://claude.ai/chat/old"
+        assert mgr.dashboard_opened == 0
+    finally:
+        bar.close()
+        qapp.processEvents()
+
+
+def test_resume_row_calls_resume_spent(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+
+    class FakeManager:
+        def __init__(self):
+            self.resumed = 0
+            self.dashboard_opened = 0
+            self.activated = []
+            self._state = {
+                "groups": [],
+                "todo": [{"text": "▶ 소진됐다 풀린 3개 — 한꺼번에 이어서", "key": "", "hwnd": 0, "resume_all": 3}],
+            }
+
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self): return self._state
+        def resume_spent(self): self.resumed += 1
+        def open_dashboard(self): self.dashboard_opened += 1
+        def side_bar_activate(self, item): self.activated.append(item)
+
+    mgr = FakeManager()
+    bar = SideBar(mgr)
+    try:
+        bar.show()
+        qapp.processEvents()
+        assert bar.layout.indexOf(bar.ask_box) < bar.layout.indexOf(bar.resume_btn) < bar.layout.indexOf(bar.account_header)
+        assert bar.resume_btn.isVisible() is True
+        assert bar.resume_btn.text() == "▶ 소진됐다 풀린 3개"
+        bar.resume_btn.click()
+        assert mgr.resumed == 1
+        assert mgr.dashboard_opened == 0
+        assert mgr.activated == []
+
+        # resume_all 이 없으면 숨김
+        mgr._state["todo"] = [{"text": "다른 안내", "key": "", "hwnd": 0}]
+        bar.refresh()
+        qapp.processEvents()
+        assert bar.resume_btn.isVisible() is False
+    finally:
+        bar.close()
+        qapp.processEvents()
+
+
+def test_account_fold_remembered(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+
+    class FakeManager:
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self):
+            return {"groups": [{"name": "G1", "cards": [{"key": "P1", "name": "161", "open": True, "kind": "run"}]}], "todo": []}
+        def side_bar_activate(self, item): pass
+        def open_dashboard(self): pass
+
+    bar1 = SideBar(FakeManager())
+    try:
+        bar1.show()
+        qapp.processEvents()
+        assert bar1.accounts_open is True
+        assert bar1.account_header.text() == "전체 계정 ▾"
+        assert bar1.scroll.isVisible() is True
+
+        bar1.account_header.click()
+        qapp.processEvents()
+        assert bar1.accounts_open is False
+        assert bar1.account_header.text() == "전체 계정 ▸"
+        assert bar1.scroll.isVisible() is False
+    finally:
+        bar1.close()
+        qapp.processEvents()
+
+    # 다시 만들어도 접힘 상태를 기억
+    bar2 = SideBar(FakeManager())
+    try:
+        bar2.show()
+        qapp.processEvents()
+        assert bar2.accounts_open is False
+        assert bar2.account_header.text() == "전체 계정 ▸"
+        assert bar2.scroll.isVisible() is False
+        bar2.toggle_accounts()
+        qapp.processEvents()
+        assert bar2.accounts_open is True
+        assert bar2.scroll.isVisible() is True
+    finally:
+        bar2.close()
+        qapp.processEvents()
+
+
+def _make_answer_manager(tmp_path, monkeypatch):
+    import chrome_profiles as cp
+    import failure_watch as fw
+
+    fw.reset()
+    monkeypatch.setattr(cp, "data_dir", lambda _skill: tmp_path)
+    mgr = cp.Manager.__new__(cp.Manager)
+    cp.QMainWindow.__init__(mgr)
+    mgr.cfg = {"group_prompts": {"개발": {"recommend": "A안 추천대로 진행"}}}
+    mgr.windows = {
+        101: {"key": "P1", "chat_url": "https://claude.ai/chat/1"},
+        102: {"key": "P2", "chat_url": "https://claude.ai/chat/2"},
+        103: {"key": "P3", "chat_url": "https://claude.ai/chat/3"},
+    }
+    mgr.replies = {
+        101: {"chat": {"messages": [{"who": "Claude", "text": "첫 질문입니다. 추천합니다."}]}},
+        102: {"chat": {"messages": [{"who": "Claude", "text": "둘째 질문입니다."}]}},
+        103: {"chat": {"messages": [{"who": "Claude", "text": "셋째 질문입니다."}]}},
+    }
+    mgr._state = {
+        "groups": [
+            {
+                "name": "개발",
+                "cards": [
+                    {"key": "P1", "name": "161", "open": True, "hwnd": 101, "kind": "ask", "chat_url": "https://claude.ai/chat/1", "ask_text": "첫 질문"},
+                    {"key": "P2", "name": "162", "open": True, "hwnd": 102, "kind": "ask", "chat_url": "https://claude.ai/chat/2", "ask_text": "둘째 질문"},
+                    {"key": "P3", "name": "163", "open": True, "hwnd": 103, "kind": "ask", "chat_url": "https://claude.ai/chat/3", "ask_text": "셋째 질문"},
+                ],
+            }
+        ],
+        "todo": [],
+    }
+    mgr.recent_dashboard_state = lambda: mgr._state
+    mgr.dashboard_state = lambda: mgr._state
+    mgr.side_bar = None
+    mgr._init_answer_flow()
+    return cp, fw, mgr
+
+
+def test_queue_sends_three_after_idle(qapp, tmp_path, monkeypatch):
+    cp, fw, mgr = _make_answer_manager(tmp_path, monkeypatch)
+    sent = []
+    signals = []
+    monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **kw: signals.append((issue, text, kw.get("cooldown"))))
+    mgr.reply_from_dashboard = lambda h, t, u: (sent.append((h, t, u)), setattr(mgr, "_last_reply_logged", True), True)[2]
+    try:
+        assert mgr._enqueue_answer({"url": "https://claude.ai/chat/1", "hwnd": 101, "key": "P1", "name": "161", "reply_text": "첫 질문입니다. 추천합니다."}, "답1", now=100.0)
+        assert mgr._enqueue_answer({"url": "https://claude.ai/chat/2", "hwnd": 102, "key": "P2", "name": "162", "reply_text": "둘째 질문입니다."}, "답2", now=101.0)
+        assert mgr._enqueue_answer({"url": "https://claude.ai/chat/3", "hwnd": 103, "key": "P3", "name": "163", "reply_text": "셋째 질문입니다."}, "답3", now=102.0)
+        assert mgr.send_queue_timer.isActive() is True
+
+        # 유휴 3초 미만이면 안 보냄
+        mgr._pump_send_queue(now=105.0, idle_seconds=2.0)
+        assert sent == []
+
+        # 유휴 3초 이상이면 한 틱에 하나씩 순서대로 전송
+        mgr._pump_send_queue(now=106.0, idle_seconds=3.0)
+        mgr._pump_send_queue(now=107.0, idle_seconds=3.0)
+        mgr._pump_send_queue(now=108.0, idle_seconds=3.0)
+
+        assert sent == [
+            (101, "답1", "https://claude.ai/chat/1"),
+            (102, "답2", "https://claude.ai/chat/2"),
+            (103, "답3", "https://claude.ai/chat/3"),
+        ]
+        assert signals == [
+            (184, "띠에서 답 보냄: 161 누른 뒤 6초", 0),
+            (184, "띠에서 답 보냄: 162 누른 뒤 6초", 0),
+            (184, "띠에서 답 보냄: 163 누른 뒤 6초", 0),
+        ]
+        assert mgr.send_queue.waiting_urls() == []
+        assert mgr.send_queue_timer.isActive() is False
+    finally:
+        mgr.send_queue_timer.stop()
+        if mgr.answer_card is not None:
+            mgr.answer_card.close()
+        fw.reset()
+
+
+def test_failed_text_comes_back(qapp, tmp_path, monkeypatch):
+    cp, fw, mgr = _make_answer_manager(tmp_path, monkeypatch)
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: fw.note(title, lines, now=120.0))
+    mgr.label = lambda hwnd: "161"
+    mgr.set_work_chat = lambda hwnd: None
+    mgr.mark_chat_active_for_title = lambda url, hwnd: None
+    mgr.dashboard_note = lambda hwnd, msg: None
+    monkeypatch.setattr(cp, "run_in_claude_tab", lambda hwnd, go: (False, "입력칸에 못 넣음"))
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 0)
+    monkeypatch.setattr(cp, "get_clipboard", lambda: None)
+    monkeypatch.setattr(cp, "set_clipboard", lambda text: None)
+    monkeypatch.setattr(cp, "keep_foreground", lambda hwnd: None)
+    monkeypatch.setattr(cp.time, "sleep", lambda _s: None)
+    try:
+        assert mgr._enqueue_answer({"url": "https://claude.ai/chat/1", "hwnd": 101, "key": "P1", "name": "161", "reply_text": "첫 질문입니다. 추천합니다."}, "중요한 답장 글", now=100.0)
+        # 두 번 실패 → failed 로 옮겨지고 failure_watch 에 중복 없이 1번만 기록
+        mgr._pump_send_queue(now=110.0, idle_seconds=5.0)
+        mgr._pump_send_queue(now=111.0, idle_seconds=5.0)
+        assert mgr.send_queue.waiting_urls() == []
+        active = fw.active(120.0)
+        assert len(active) == 1
+        assert active[0]["feature"] == "답 보내기"
+        assert active[0]["count"] == 1
+        assert active[0]["names"] == ["161"]
+
+        # 그 물음의 카드를 다시 열면 쓰던 글이 입력칸에 채워짐
+        mgr.open_answer_card("https://claude.ai/chat/1")
+        qapp.processEvents()
+        assert mgr.answer_card.isVisible() is True
+        assert mgr.answer_card.input_edit.toPlainText() == "중요한 답장 글"
+    finally:
+        mgr.send_queue_timer.stop()
+        if mgr.answer_card is not None:
+            mgr.answer_card.close()
+        fw.reset()
+
+
+def test_queue_skips_when_question_changed(qapp, tmp_path, monkeypatch):
+    cp, fw, mgr = _make_answer_manager(tmp_path, monkeypatch)
+    called = []
+    mgr.reply_from_dashboard = lambda h, t, u: called.append((h, t, u)) or True
+    try:
+        # 1) 마지막 답(물음)이 바뀜 → 보내지 않고 바로 failed(까닭: 물음이 바뀜), 글 보존
+        assert mgr._enqueue_answer({"url": "https://claude.ai/chat/1", "hwnd": 101, "key": "P1", "name": "161", "reply_text": "첫 질문입니다. 추천합니다."}, "응", now=100.0)
+        mgr.replies[101]["chat"]["messages"][-1]["text"] = "파일을 삭제할까요?"
+        mgr._pump_send_queue(now=110.0, idle_seconds=5.0)
+        assert called == []
+        assert mgr.send_queue.waiting_urls() == []
+        saved = mgr.send_queue.take_failed("https://claude.ai/chat/1")
+        assert saved is not None and saved.text == "응" and saved.why == "물음이 바뀜"
+        assert any(x["feature"] == "답 보내기" and x["names"] == ["161"] for x in fw.active())
+
+        # 2) 카드가 이미 ask 가 아님(직접 답함) → 보내지 않고 바로 failed, 글 보존
+        fw.reset()
+        assert mgr._enqueue_answer({"url": "https://claude.ai/chat/2", "hwnd": 102, "key": "P2", "name": "162", "reply_text": "둘째 질문입니다."}, "확인", now=100.0)
+        mgr._state["groups"][0]["cards"][1]["kind"] = "run"
+        mgr._pump_send_queue(now=110.0, idle_seconds=5.0)
+        assert called == []
+        saved2 = mgr.send_queue.take_failed("https://claude.ai/chat/2")
+        assert saved2 is not None and saved2.text == "확인" and saved2.why == "물음이 바뀜"
+    finally:
+        mgr.send_queue_timer.stop()
+        if mgr.answer_card is not None:
+            mgr.answer_card.close()
+        fw.reset()
+
+
+def test_streaming_retry_not_shown_as_failure(qapp, tmp_path, monkeypatch):
+    cp, fw, mgr = _make_answer_manager(tmp_path, monkeypatch)
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: fw.note(title, lines, now=120.0))
+    mgr.label = lambda hwnd: "161"
+    mgr.set_work_chat = lambda hwnd: None
+    mgr.mark_chat_active_for_title = lambda url, hwnd: None
+    mgr.dashboard_note = lambda hwnd, msg: None
+    monkeypatch.setattr(cp, "run_in_claude_tab", lambda hwnd, go: (False, "답하는 중"))
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 0)
+    monkeypatch.setattr(cp, "get_clipboard", lambda: None)
+    monkeypatch.setattr(cp, "set_clipboard", lambda text: None)
+    monkeypatch.setattr(cp, "keep_foreground", lambda hwnd: None)
+    monkeypatch.setattr(cp.time, "sleep", lambda _s: None)
+    try:
+        assert mgr._enqueue_answer({"url": "https://claude.ai/chat/1", "hwnd": 101, "key": "P1", "name": "161", "reply_text": "첫 질문입니다. 추천합니다."}, "이어가", now=100.0)
+        mgr._pump_send_queue(now=110.0, idle_seconds=5.0)
+        # 30초 뒤 재시도 대상은 failure_watch 에 뜨지 않고 대기열에 남는다
+        assert fw.active(120.0) == []
+        assert mgr.send_queue.waiting_urls() == ["https://claude.ai/chat/1"]
+        # 30초 전에는 다시 시도하지 않음
+        assert mgr.send_queue.next_ready(now=139.0, idle_seconds=5.0, composing=False) is None
+        # 30초 지나면 다시 꺼내짐
+        retry = mgr.send_queue.next_ready(now=141.0, idle_seconds=5.0, composing=False)
+        assert retry is not None and retry.url == "https://claude.ai/chat/1" and retry.attempts == 0
+    finally:
+        mgr.send_queue_timer.stop()
+        if mgr.answer_card is not None:
+            mgr.answer_card.close()
+        fw.reset()

@@ -184,6 +184,83 @@ def failure_lines(items: list[dict]) -> list[dict]:
     return result
 
 
+ASK_LIMIT = 8
+
+
+def ask_rows(groups: list[dict] | None, waiting=(), snoozed=(), since: dict | None = None,
+             *, now: float | None = None, limit: int = ASK_LIMIT) -> tuple[list[dict], int]:
+    """열린 창의 kind=='ask' 카드(미분류 제외)를 오래 기다린 순으로 돌려준다(ISSUE-184).
+
+    보내려고 기다리는(`waiting`) 줄은 '↑ …' 로 맨 아래, `snoozed` 로 숨긴 줄은 뺀다.
+    반환값은 (보여 줄 최대 limit 줄, 그 밖에 더 있는 수).
+    """
+    waiting_set = {str(u).strip() for u in (waiting or ()) if str(u or "").strip()}
+    if isinstance(snoozed, dict):
+        cur_now = time.time() if now is None else float(now)
+        snoozed_set = {str(u).strip() for u, until in snoozed.items() if str(u or "").strip() and float(until) > cur_now}
+    else:
+        snoozed_set = {str(u).strip() for u in (snoozed or ()) if str(u or "").strip()}
+    since_map = since or {}
+    collected: list[tuple[int, float, int, dict]] = []
+    idx = 0
+    for group in groups or ():
+        g_name = str(group.get("name") or "")
+        if g_name == "미분류":
+            continue
+        for card in group.get("cards", ()):
+            if card.get("kind") != "ask" or not card.get("open"):
+                continue
+            url = str(card.get("chat_url") or "").strip()
+            if url and url in snoozed_set:
+                continue
+            is_waiting = bool(url and url in waiting_set)
+            who = short_name(card.get("worker") or card.get("name", ""))
+            ask_text = str(card.get("ask_text") or "").strip()
+            chat_title = str(card.get("chat_title") or "").strip()
+            snippet = " ".join((ask_text or chat_title).split())[:60]
+            prefix = "↑" if is_waiting else "?"
+            text = f"{prefix} " + " ".join(x for x in (who, snippet) if x)
+            since_val = since_map.get(url) if url in since_map else (since_map.get(card.get("key")) if not url else None)
+            try:
+                since_num = float(since_val) if since_val is not None else float("inf")
+            except (TypeError, ValueError):
+                since_num = float("inf")
+            tip_lines = [" · ".join(x for x in (text, g_name) if x)]
+            if ask_text:
+                tip_lines.append(f"물음: {ask_text}")
+            if chat_title and chat_title != ask_text:
+                tip_lines.append(f"대화: {chat_title}")
+            if is_waiting:
+                tip_lines.append("보내는 중(기다림)")
+            row = {
+                "url": url,
+                "hwnd": int(card.get("hwnd") or 0),
+                "key": str(card.get("key") or ""),
+                "name": who,
+                "group": g_name,
+                "title": chat_title,
+                "ask_text": ask_text,
+                "since": 0.0 if since_num == float("inf") else since_num,
+                "waiting": is_waiting,
+                "text": text,
+                "tooltip": "\n".join(tip_lines),
+            }
+            collected.append((1 if is_waiting else 0, since_num, idx, row))
+            idx += 1
+    collected.sort(key=lambda item: (item[0], item[1], item[2]))
+    all_rows = [item[3] for item in collected]
+    shown = all_rows[:max(0, int(limit))]
+    return shown, max(0, len(all_rows) - len(shown))
+
+
+def find_resume_row(state: dict) -> dict | None:
+    """state['todo'] 에서 소진됐다 풀린 계정(resume_all) 줄을 찾는다(ISSUE-184)."""
+    for row in state.get("todo") or ():
+        if isinstance(row, dict) and row.get("resume_all"):
+            return row
+    return None
+
+
 def step_group(names: list[str], current: str | None, step: int) -> str | None:
     """그룹 목록에서 step 만큼 앞뒤 이동(끝에서는 빙 돎). 목록이 비면 None, current 가 없으면 첫 이름."""
     if not names:
@@ -577,6 +654,31 @@ class SideBar(QWidget):
         self._failure_lines: list[dict] = []
         self._seen_failure_ids: set[str] = set()
         self._card_hwnds: dict[str, int] = {}
+        self.ask_box = QWidget()
+        self.ask_layout = QVBoxLayout(self.ask_box)
+        self.ask_layout.setContentsMargins(0, 0, 0, 0)
+        self.ask_layout.setSpacing(1)
+        self.ask_box.hide()
+        self.layout.addWidget(self.ask_box)
+        self._ask_signature = None
+        self.resume_btn = QPushButton()
+        self.resume_btn.setMinimumWidth(0)
+        self.resume_btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.resume_btn.setStyleSheet(
+            "QPushButton { text-align:left; color:#f0d399; background:#3a3324; border:0; padding:3px 4px; }"
+            "QPushButton:hover { background:#4b422e; }"
+        )
+        self.resume_btn.clicked.connect(self._activate_resume)
+        self.resume_btn.hide()
+        self.layout.addWidget(self.resume_btn)
+        self.accounts_open = self.settings.value("accounts_open", True, type=bool)
+        self.account_header = QPushButton()
+        self.account_header.setFlat(True)
+        self.account_header.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.account_header.setMinimumWidth(0)
+        self.account_header.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.account_header.clicked.connect(self.toggle_accounts)
+        self.layout.addWidget(self.account_header)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -595,12 +697,13 @@ class SideBar(QWidget):
         self._drop_line.hide()
         self.scroll.setWidget(self.scroll_body)
         self.layout.addWidget(self.scroll, 1)
-        self.todo_title = QLabel("할 일"); self.layout.addWidget(self.todo_title)
-        self.todo_rows = QVBoxLayout(); self.layout.addLayout(self.todo_rows)
-        self.extra = QPushButton(); self.extra.clicked.connect(manager.open_dashboard); self.layout.addWidget(self.extra)
+        self._folded_spacer = QWidget()
+        self._folded_spacer.setStyleSheet("background:transparent; border:0;")
+        self.layout.addWidget(self._folded_spacer, 1)
         self.appbar = AppBar(int(self.winId()))
         self.hotkey_sheet = HotkeySheet(manager, self, settings=self.settings)
         self._sync_top_buttons()
+        self._sync_account_header()
         self.setFixedWidth(appbar_width(self.collapsed))
         self.timer = QTimer(self); self.timer.timeout.connect(self.refresh)   # 보일 때만 돎(showEvent)
 
@@ -715,10 +818,33 @@ class SideBar(QWidget):
                 act.setEnabled(enabled)
         menu.exec(header.mapToGlobal(pos))
 
+    def _sync_account_header(self):
+        if self.collapsed:
+            self.account_header.setText("▾" if self.accounts_open else "▸")
+            self.account_header.setStyleSheet(
+                "QPushButton { text-align:center; font-weight:bold; color:#cfd6de; background:#272d36; border:0; padding:2px; }"
+                " QPushButton:hover { background:#323a46; }"
+            )
+        else:
+            self.account_header.setText("전체 계정 ▾" if self.accounts_open else "전체 계정 ▸")
+            self.account_header.setStyleSheet(
+                "QPushButton { text-align:left; font-weight:bold; color:#cfd6de; background:#272d36; border:0; padding:3px 4px; }"
+                " QPushButton:hover { background:#323a46; }"
+            )
+        self.account_header.setToolTip("계정 목록 접기" if self.accounts_open else "계정 목록 펴기")
+        self.scroll.setVisible(self.accounts_open)
+        self._folded_spacer.setVisible(not self.accounts_open)
+
+    def toggle_accounts(self):
+        self.accounts_open = not self.accounts_open
+        self.settings.setValue("accounts_open", self.accounts_open)
+        self._sync_account_header()
+
     def toggle_width(self):
         self.collapsed = not self.collapsed
         self.settings.setValue("collapsed", self.collapsed)
         self.setFixedWidth(appbar_width(self.collapsed)); self._sync_top_buttons()
+        self._sync_account_header()
         self.place(); self.refresh()
 
     def toggle_view_mode(self):
@@ -920,6 +1046,7 @@ class SideBar(QWidget):
         if self.target_screen() is not getattr(self, "_placed_screen", None):   # 매니저를 다른 모니터로 옮김
             self.place()
         self._sync_top_buttons()
+        self._sync_account_header()
         state = self._read_state()
         self._card_hwnds = {
             c["key"]: int(c["hwnd"])
@@ -928,6 +1055,8 @@ class SideBar(QWidget):
             if c.get("key") and c.get("hwnd")
         }
         self._refresh_failure_rows(state)
+        self._refresh_ask_rows(state)
+        self._refresh_resume_row(state)
         vbar = self.scroll.verticalScrollBar()
         saved_scroll = 0 if reset_scroll else vbar.value()
         self._scroll_gen = getattr(self, "_scroll_gen", 0) + 1
@@ -1009,18 +1138,106 @@ class SideBar(QWidget):
             _emit_signal(self.manager, 136, f"띠 보기: {self.view_mode} · 그룹 {len(groups)} · 줄 {row_cnt}")
         finally:
             self.scroll.setUpdatesEnabled(True)
-        rows, more = visible_todos(state)
-        while self.todo_rows.count():
-            item = self.todo_rows.takeAt(0); w = item.widget()
-            if w:
-                w.hide(); w.setParent(None); w.deleteLater()
-        self.todo_title.setVisible(not self.collapsed)
+
+    def _refresh_ask_rows(self, state: dict) -> None:
+        groups = state.get("groups", [])
+        sync_fn = getattr(self.manager, "sync_ask_since", None)
+        if callable(sync_fn):
+            since = sync_fn(groups)
+        else:
+            since = getattr(self.manager, "ask_since", None) or {}
+        sq = getattr(self.manager, "send_queue", None)
+        waiting = sq.waiting_urls() if sq is not None and hasattr(sq, "waiting_urls") else ()
+        snoozed = getattr(self.manager, "ask_snoozed", None) or {}
+        now = time.time()
+        all_rows, _ = ask_rows(groups, waiting, snoozed, since, now=now, limit=10_000)
+        rows = all_rows[:ASK_LIMIT]
+        more = max(0, len(all_rows) - len(rows))
+        pending_rows = [r for r in all_rows if not r["waiting"]]
+        pending_count = len(pending_rows)
+        first_pending_url = pending_rows[0]["url"] if pending_rows else ""
+        self.ask_box.setVisible(bool(all_rows))
+        signature = (
+            self.collapsed,
+            tuple((r["url"], r["text"], r["waiting"]) for r in rows),
+            more,
+            pending_count,
+            len(all_rows),
+        )
+        if signature == self._ask_signature:
+            return
+        self._ask_signature = signature
+        while self.ask_layout.count():
+            item = self.ask_layout.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        if not all_rows:
+            return
+        if self.collapsed:
+            is_dim = pending_count == 0
+            label = f"?{pending_count}" if pending_count > 0 else f"↑{len(all_rows)}"
+            style = (
+                "QPushButton { text-align:center; color:#89939e; background:#262c34; border:0; padding:2px 4px; }"
+                if is_dim else
+                "QPushButton { text-align:center; color:#f5c26b; background:#362f23; border:0; padding:2px 4px; }"
+                "QPushButton:hover { background:#473d2d; }"
+            )
+            button = QPushButton(label)
+            button.setStyleSheet(style)
+            button.setToolTip("\n".join(r["text"] for r in rows))
+            target_url = first_pending_url if pending_count > 0 else None
+            button.clicked.connect(lambda _=False, u=target_url: self._activate_ask(u))
+            self.ask_layout.addWidget(button)
+            return
+        pending_style = (
+            "QPushButton { text-align:left; color:#f5c26b; background:#362f23; border:0; padding:2px 4px; }"
+            "QPushButton:hover { background:#473d2d; }"
+        )
+        waiting_style = (
+            "QPushButton { text-align:left; color:#89939e; background:#262c34; border:0; padding:2px 4px; }"
+            "QPushButton:hover { background:#2f3640; }"
+        )
         for row in rows:
-            label = "·" if self.collapsed else " ".join(str(row.get("text", "")).split())[:48]
-            button = QPushButton(label); button.setToolTip(row.get("text", "")); button.setStyleSheet("text-align:left")
-            button.clicked.connect(lambda checked=False, r=row: self.manager.side_bar_activate(r))
-            self.todo_rows.addWidget(button)
-        self.extra.setText(f"+{more}" if more else ("현황판" if self.collapsed else "현황판 열기"))
+            button = QPushButton(row["text"])
+            button.setMinimumWidth(0)
+            button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            button.setStyleSheet(waiting_style if row["waiting"] else pending_style)
+            button.setToolTip(row["tooltip"])
+            button.clicked.connect(lambda _=False, u=row["url"]: self._activate_ask(u))
+            self.ask_layout.addWidget(button)
+        if more > 0:
+            more_label = QLabel(f"… 외 {more}")
+            more_label.setStyleSheet("color:#89939e; font-size:11px; padding:1px 4px;")
+            self.ask_layout.addWidget(more_label)
+
+    def _activate_ask(self, url: str | None = None) -> None:
+        fn = getattr(self.manager, "open_answer_card", None)
+        if callable(fn):
+            fn(url)
+
+    def _refresh_resume_row(self, state: dict) -> None:
+        resume = find_resume_row(state)
+        if not resume:
+            self.resume_btn.hide()
+            return
+        count = int(resume.get("resume_all") or 0)
+        full_text = f"▶ 소진됐다 풀린 {count}개"
+        align = "center" if self.collapsed else "left"
+        self.resume_btn.setStyleSheet(
+            f"QPushButton {{ text-align:{align}; color:#f0d399; background:#3a3324; border:0; padding:3px 4px; }}"
+            "QPushButton:hover { background:#4b422e; }"
+        )
+        self.resume_btn.setText(f"▶{count}" if self.collapsed else full_text)
+        self.resume_btn.setToolTip(str(resume.get("text") or full_text))
+        self.resume_btn.show()
+
+    def _activate_resume(self) -> None:
+        fn = getattr(self.manager, "resume_spent", None)
+        if callable(fn):
+            fn()
 
     def _refresh_failure_rows(self, state: dict) -> None:
         groups = state.get("groups", [])

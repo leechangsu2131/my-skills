@@ -24,6 +24,13 @@
 - **확인 신호**: `confirm_check.py --issue 201`에서 창 동기화·code_check 200ms 이상 bad 신호가 더는 나오지 않는지 실제 기록으로 확인.
 - → 노하우: KNOWHOW.md §5
 
+### ISSUE-204: 홈페이지 끝난 일 보관 파일(TASKS_DONE.md)도 읽기 (2026-12-24, 교사 PC 총괄)
+- **상태**: 🟢 고침 — 시험 통과
+- **까닭**: 홈페이지 작업판이 12만 자라 끝난 줄 133개를 `docs/TASKS_DONE.md` 로 옮김(HomePage T183, 그룹 점검 제안 3). 그대로 두면 매니저가 그 번호들을 '모르는 번호'로 보고 `group_review` 는 끝남을 0 으로 센다.
+- **고친 것**: `task_board.read_board` 가 작업표 옆 `TASKS_DONE.md` 를 함께 읽음(같은 번호면 `TASKS.md` 가 지금, 파일이 없는 저장소는 예전 그대로). `tools/group_review.py` 도 같음.
+- **시험**: `test_board_cards.py` `test_read_board_includes_done_file`. 옮기기 전후 실제 작업판으로 번호 182개의 끝남 판정이 같음.
+- → 노하우: 없음
+
 ### ISSUE-202: 시킨 일이 선생님 화면을 뺏지 않게 (2026-12-24, 교사 PC 총괄)
 - **상태**: 🔵 구현·대역 시험, 실제 확인 신호 기다림
 - **선생님 말**: “화면 안뺏고 시키면 좋겠는데” · “176 다시 창 가져갔음”

@@ -1,6 +1,7 @@
 """현황판 카드·맡김표에 저장소 작업표 붙이기(ISSUE-046) — 매니저 창 없이 메서드만."""
 from types import SimpleNamespace
 
+import subprocess
 import pytest
 
 pytest.importorskip("PySide6")
@@ -260,3 +261,23 @@ def test_board_task_history_collects_groups_and_errors():
     by_id = {r["id"]: r for r in res[0]["rows"]}
     assert by_id["T59"]["hwnd"] == 21 and by_id["T59"]["open"] is True
     assert "166" in by_id["T53"]["trail"] and "170" in by_id["T54"]["trail"]
+
+
+def test_read_board_includes_done_file(tmp_path):
+    """홈페이지 T183: 끝난 줄을 TASKS_DONE.md 로 옮겨도 그 번호는 '완료' 로 읽히고, 같은 번호면 TASKS.md 가 지금."""
+    head = "| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 상태 |\n|---|---|---|---|---|\n"
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "TASKS.md").write_text(head + "| T2 | 나 | `b` | 됨 | 대기 |\n", encoding="utf-8")
+
+    def commit():
+        for a in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"]):
+            subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True)
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, capture_output=True)
+    commit()
+    assert set(tb.read_board(tmp_path, fetch=False)["tasks"]) == {"T2"}     # 보관 파일이 없는 저장소는 그대로
+    (tmp_path / "docs" / "TASKS_DONE.md").write_text(
+        head + "| T1 | 가 | `a` | 됨 | 완료(MR !1) |\n| T2 | 나 | `b` | 됨 | 완료 |\n\n- T3: 옛 기록 | 완료 |\n", encoding="utf-8")
+    commit()
+    tasks = tb.read_board(tmp_path, fetch=False)["tasks"]
+    assert {k: v["status"] for k, v in tasks.items()} == {"T1": "완료(MR !1)", "T2": "대기"}

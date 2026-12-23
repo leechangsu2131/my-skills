@@ -162,6 +162,14 @@ def read_state_logs(folder: Path) -> list[dict]:
     return out
 
 
+def done_board(group: str, repo: Path) -> str:
+    """끝난 줄을 따로 옮겨 둔 파일(홈페이지 T183: docs/TASKS_DONE.md). 없으면 빈 글 — 빼고 세면 '끝남' 이 줄어 보인다."""
+    try:
+        return git(repo, "show", "origin/main:" + BOARDS[group].replace("TASKS.md", "TASKS_DONE.md"))
+    except RuntimeError:
+        return ""
+
+
 def collect(base: Path, state: Path, fetch: bool = True) -> dict[str, dict]:
     acc = account_numbers(read_state_logs(state)) if state.is_dir() else {}
     out = {}
@@ -172,7 +180,7 @@ def collect(base: Path, state: Path, fetch: bool = True) -> dict[str, dict]:
                 git(repo, "fetch", "-q", "origin")
             row.update(commits(g, repo))
             text = None if g == "투자" else git(repo, "show", f"origin/main:{BOARDS[g]}")
-            states = invest_states(repo) if text is None else board_states(text)
+            states = invest_states(repo) if text is None else board_states(text) + board_states(done_board(g, repo))
             row["할 일"] = dict(Counter(bucket(s) for s in states))
             if text is not None:
                 row["작업판 글자"] = len(text)

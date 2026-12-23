@@ -165,6 +165,11 @@ def owners_from(tasks: dict, subjects: list[str], logfiles: list[str]) -> dict[s
     return owners
 
 
+def done_file(tasks_file: str) -> str:
+    """작업표 옆의 끝난 일 보관 파일 이름(docs/TASKS.md → docs/TASKS_DONE.md)."""
+    return tasks_file.removesuffix("TASKS.md") + "TASKS_DONE.md"
+
+
 def read_board(repo: Path, fetch: bool = True, days: int = 30) -> dict:
     """저장소 하나의 작업표. {"tasks", "owners", "base", "error"}. 실패해도 예외 없이 error 에 까닭."""
     repo = Path(repo)
@@ -182,7 +187,9 @@ def read_board(repo: Path, fetch: bool = True, days: int = 30) -> dict:
             break
     if not md:
         return {"tasks": {}, "owners": {}, "base": base, "error": "TASKS.md 를 찾지 못함"}
-    tasks = parse_tasks(md)
+    # 홈페이지는 끝난 줄을 TASKS_DONE.md 로 옮긴다(T183) — 안 읽으면 끝난 일이 '모르는 번호'가 됨. 같은 번호면 TASKS.md 가 지금
+    done_md = git(repo, "show", f"{base}:{done_file(tasks_file)}")
+    tasks = {**(parse_tasks(done_md[1]) if done_md[0] == 0 else {}), **parse_tasks(md)}
     subjects = git(repo, "log", base, f"--since={days} days ago", "--format=%s")[1].splitlines()
     merge_lines = git(repo, "log", base, "--merges", f"--since={days} days ago", "--format=%cI\t%s")[1].splitlines()
     merges = [{"at": ln.split("\t", 1)[0], "subject": ln.split("\t", 1)[1]} for ln in merge_lines if "\t" in ln]

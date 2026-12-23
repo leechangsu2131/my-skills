@@ -13704,6 +13704,19 @@ class Manager(QMainWindow):
         self.update_pause_summary(datetime.now())
         return len(rows)
 
+    def resume_spent_from_band(self) -> int:
+        """띠의 '소진됐다 풀린 N개' — 묻지 않고 바로 이어서, 무엇을 여는지만 마우스 옆에 잠깐 보여 준다(ISSUE-196)."""
+        rows = [(k, r) for k, _u, r in self.spent_targets()] + [(k, r) for k, _h, _u, r in self.spent_open_targets()]
+        n = self.resume_spent(confirm=False)
+        lines = [f"{self.short_name(self.sid(k))} — {r.get('title') or '제목 모름'}"
+                 + (" (이미 끝난 대화)" if r["state"] == "done" else "") for k, r in rows[:8]]
+        if len(rows) > 8:
+            lines.append(f"… 외 {len(rows) - 8}개")
+        self.popup.show_text(f"▶ 이어서 {n}개\n" + "\n".join(lines) if n else "풀린 소진 계정이 없습니다", 6)
+        if n:
+            confirm_signal(196, f"띠에서 묻지 않고 이어서: {n}개", cooldown=0)
+        return n
+
     # ───── 하나씩 이어서 모드: 안 쓰는 창 닫고 한 계정씩 단추만 눌러 답이 오면 닫고 다음 (ISSUE-120) ─────
     def one_by_one_idle_windows(self, now: float | None = None) -> list[int]:
         """시작할 때 닫을 '일 안 하는 창': Claude 작업 계정(claude_sids)이 Claude 를 띄운 창만 · 답하는 중·❓ 내 답 필요 아님 ·

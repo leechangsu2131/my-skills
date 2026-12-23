@@ -7191,6 +7191,7 @@ class Manager(QMainWindow):
         self.build_tree()
         self.monitor()
         self.on_thumb_selection()
+        self._init_answer_flow()
         from side_bar import SideBar
         self.side_bar = SideBar(self)
         if self.side_bar_box.isChecked() and QApplication.platformName() != "offscreen":   # 시험에서는 안 띄움
@@ -11524,6 +11525,8 @@ class Manager(QMainWindow):
                                          + ("" if send else " · 넣기만")
                                          + (f" · 파일 {len(files)}개" if files else "")
                                          + (f" ({err})" if err else "")])
+        self._last_reply_logged = True
+        self._last_reply_error = "" if ok else str(err or "")
         if ok and send:
             self.set_work_chat(hwnd)
             self.mark_chat_active_for_title(url, hwnd)
@@ -16098,6 +16101,271 @@ class Manager(QMainWindow):
         else:
             self.open_dashboard()
 
+    # ───── 띠에서 바로 답하기 · 보낼 줄(ISSUE-184) ─────
+    def _init_answer_flow(self) -> None:
+        self.ask_since: dict[str, float] = {}
+        self.ask_snoozed: dict[str, float] = {}
+        self._queued_questions: dict[str, str] = {}
+        self._last_reply_error = ""
+        self._last_reply_logged = False
+        self.answer_card = None
+        self.send_queue = self._load_send_queue()
+        self.send_queue_timer = QTimer(self)
+        self.send_queue_timer.setInterval(1000)
+        self.send_queue_timer.timeout.connect(self._pump_send_queue)
+        if self.send_queue.waiting_urls():
+            self.send_queue_timer.start()
+
+    def _send_queue_path(self) -> Path:
+        return data_dir(SKILL) / "send_queue.json"
+
+    def _load_send_queue(self):
+        from send_queue import SendQueue
+        now = time.time()
+        path = self._send_queue_path()
+        try:
+            if path.exists():
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            else:
+                raw = None
+        except (OSError, ValueError):
+            raw = None
+        queue = SendQueue.from_json(raw, now)
+        questions = raw.get("questions") if isinstance(raw, dict) else None
+        if isinstance(questions, dict):
+            waiting = set(queue.waiting_urls())
+            self._queued_questions = {
+                str(u): str(q) for u, q in questions.items() if str(u) in waiting
+            }
+        return queue
+
+    def _save_send_queue(self) -> None:
+        queue = getattr(self, "send_queue", None)
+        if queue is None:
+            return
+        try:
+            waiting = set(queue.waiting_urls())
+            questions = getattr(self, "_queued_questions", {})
+            payload = {
+                **queue.to_json(),
+                "questions": {u: q for u, q in questions.items() if u in waiting},
+            }
+            write_json_atomic(self._send_queue_path(), payload)
+        except OSError:
+            pass
+
+    def _note_reply_failure(self, name: str, why: str) -> None:
+        try:
+            import failure_watch
+            label = str(name or "").strip() or "이름 모름"
+            reason = str(why or "").strip()
+            line = f"실패 {label} — {reason}" if reason else f"실패 {label}"
+            failure_watch.note("현황판 답 보내기", [line])
+        except Exception:
+            pass
+
+    def _refresh_side_bar_if_visible(self) -> None:
+        sb = getattr(self, "side_bar", None)
+        if sb is not None and sb.isVisible():
+            sb.refresh()
+
+    def _read_answer_state(self) -> dict:
+        if hasattr(self, "recent_dashboard_state"):
+            return self.recent_dashboard_state()
+        return self.dashboard_state()
+
+    def sync_ask_since(self, groups: list[dict] | None, now: float | None = None) -> dict[str, float]:
+        ts = time.time() if now is None else float(now)
+        ask_since = getattr(self, "ask_since", None)
+        if ask_since is None:
+            ask_since = {}
+            self.ask_since = ask_since
+        active_urls: set[str] = set()
+        for group in groups or ():
+            if group.get("name") == UNGROUPED:
+                continue
+            for card in group.get("cards", ()):
+                if card.get("kind") == "ask" and card.get("open"):
+                    url = str(card.get("chat_url") or "").strip()
+                    if url:
+                        active_urls.add(url)
+                        ask_since.setdefault(url, ts)
+        for url in list(ask_since):
+            if url not in active_urls:
+                del ask_since[url]
+        snoozed = getattr(self, "ask_snoozed", None)
+        if isinstance(snoozed, dict):
+            for url, until in list(snoozed.items()):
+                if float(until) <= ts:
+                    del snoozed[url]
+        return ask_since
+
+    def _recommend_text_for_group(self, group_name: str) -> str:
+        values = (getattr(self, "cfg", None) or {}).get("group_prompts", {}).get(group_name or UNGROUPED, {})
+        return str(values.get("recommend") or "").strip() or "추천하는 방식으로 진행해 주세요"
+
+    def _find_card_by_url(self, groups: list[dict] | None, url: str) -> dict | None:
+        target = str(url or "").strip()
+        if not target:
+            return None
+        for group in groups or ():
+            if group.get("name") == UNGROUPED:
+                continue
+            for card in group.get("cards", ()):
+                if str(card.get("chat_url") or "").strip() == target:
+                    return card
+        return None
+
+    def _build_answer_item(self, url: str | None = None, state: dict | None = None) -> dict | None:
+        from side_bar import ask_rows
+        st = self._read_answer_state() if state is None else state
+        groups = st.get("groups", [])
+        now = time.time()
+        since = self.sync_ask_since(groups, now=now)
+        queue = getattr(self, "send_queue", None)
+        waiting = queue.waiting_urls() if queue is not None else ()
+        snoozed = getattr(self, "ask_snoozed", None) or {}
+        rows, _ = ask_rows(groups, waiting, snoozed, since, now=now, limit=10_000)
+        target = None
+        if url:
+            clean_url = str(url).strip()
+            target = next((r for r in rows if r["url"] == clean_url), None)
+        else:
+            target = next((r for r in rows if not r["waiting"]), None)
+        if target is None:
+            return None
+        hwnd = int(target.get("hwnd") or 0)
+        reply_text = last_reply_text((getattr(self, "replies", {}).get(hwnd) or {}).get("chat"))
+        item = {
+            **target,
+            "reply_text": reply_text,
+            "recommend_text": self._recommend_text_for_group(target["group"]),
+        }
+        if queue is not None and target["url"]:
+            failed = queue.take_failed(target["url"])
+            if failed is not None:
+                item["draft"] = failed.text
+                self._save_send_queue()
+        return item
+
+    def _ensure_answer_card(self):
+        card = getattr(self, "answer_card", None)
+        if card is None:
+            from answer_card import AnswerCard
+            card = AnswerCard(
+                side_bar=getattr(self, "side_bar", None),
+                on_send=self._enqueue_answer,
+                on_open=lambda it: self.side_bar_activate(it),
+                on_later=self._snooze_answer,
+                on_next=lambda: self._build_answer_item(None),
+            )
+            self.answer_card = card
+        return card
+
+    def open_answer_card(self, url: str | None = None) -> None:
+        card = self._ensure_answer_card()
+        item = self._build_answer_item(url)
+        card.show_item(item)
+
+    def _enqueue_answer(self, item: dict, text: str, *, now: float | None = None) -> bool:
+        queue = getattr(self, "send_queue", None)
+        if queue is None:
+            return False
+        url = str(item.get("url") or "").strip()
+        hwnd = int(item.get("hwnd") or 0)
+        key = str(item.get("key") or "")
+        name = str(item.get("name") or "")
+        ts = time.time() if now is None else float(now)
+        if not queue.add(url, hwnd, key, name, text, ts):
+            return False
+        if not hasattr(self, "_queued_questions"):
+            self._queued_questions = {}
+        self._queued_questions[url] = str(item.get("reply_text") or "")
+        self._save_send_queue()
+        timer = getattr(self, "send_queue_timer", None)
+        if timer is not None and not timer.isActive():
+            timer.start()
+        self._refresh_side_bar_if_visible()
+        return True
+
+    def _snooze_answer(self, item: dict, *, now: float | None = None) -> None:
+        url = str(item.get("url") or "").strip()
+        if not url:
+            return
+        if not hasattr(self, "ask_snoozed"):
+            self.ask_snoozed = {}
+        ts = time.time() if now is None else float(now)
+        self.ask_snoozed[url] = ts + 30 * 60
+        self._refresh_side_bar_if_visible()
+
+    def _pump_send_queue(self, *, now: float | None = None, idle_seconds: float | None = None) -> None:
+        queue = getattr(self, "send_queue", None)
+        timer = getattr(self, "send_queue_timer", None)
+        if queue is None:
+            if timer is not None:
+                timer.stop()
+            return
+        ts = time.time() if now is None else float(now)
+        questions = getattr(self, "_queued_questions", {})
+        changed = False
+        expired = queue.expire(ts)
+        if expired:
+            changed = True
+            for exp in expired:
+                questions.pop(exp.url, None)
+                self._note_reply_failure(exp.name, exp.why or "20분 넘음")
+        idle = user_idle_seconds() if idle_seconds is None else float(idle_seconds)
+        card = getattr(self, "answer_card", None)
+        composing = bool(card.is_composing()) if card is not None else False
+        item = queue.next_ready(ts, idle, composing)
+        if item is None:
+            if changed:
+                self._save_send_queue()
+                self._refresh_side_bar_if_visible()
+            if timer is not None and not queue.waiting_urls():
+                timer.stop()
+            return
+        state = self._read_answer_state()
+        card_row = self._find_card_by_url(state.get("groups", []), item.url)
+        live_hwnd = int(card_row.get("hwnd") or 0) if card_row else 0
+        windows = getattr(self, "windows", {})
+        skip_reason = ""
+        if card_row is None or not card_row.get("open") or not live_hwnd or live_hwnd not in windows:
+            skip_reason = "창이 닫힘"
+        elif card_row.get("kind") != "ask":
+            skip_reason = "물음이 바뀜"
+        else:
+            expected_q = questions.get(item.url)
+            current_q = last_reply_text((getattr(self, "replies", {}).get(live_hwnd) or {}).get("chat"))
+            if expected_q is not None and current_q != expected_q:
+                skip_reason = "물음이 바뀜"
+        if skip_reason:
+            queue.fail_now(item.url, skip_reason, ts)
+            questions.pop(item.url, None)
+            self._note_reply_failure(item.name, skip_reason)
+            self._save_send_queue()
+            if timer is not None and not queue.waiting_urls():
+                timer.stop()
+            self._refresh_side_bar_if_visible()
+            return
+        self._last_reply_error = ""
+        self._last_reply_logged = False
+        ok = bool(self.reply_from_dashboard(live_hwnd, item.text, item.url))
+        err = "" if ok else (getattr(self, "_last_reply_error", "") or "보내기 실패")
+        result = queue.done(item.url, ok, err, ts)
+        if result == "sent":
+            questions.pop(item.url, None)
+            elapsed = max(0, int(round(ts - item.added_at)))
+            confirm_signal(184, f"띠에서 답 보냄: {item.name} 누른 뒤 {elapsed}초", cooldown=0)
+        elif result == "failed":
+            questions.pop(item.url, None)
+            if not getattr(self, "_last_reply_logged", False):
+                self._note_reply_failure(item.name, err)
+        self._save_send_queue()
+        if timer is not None and not queue.waiting_urls():
+            timer.stop()
+        self._refresh_side_bar_if_visible()
+
     # ───── 어디서든 쓰는 단축키(RegisterHotKey · 저수준 훅) ─────
     def _uninstall_app_switch_hook(self) -> None:
         thread = getattr(self, "_app_switch_thread", None)
@@ -18115,6 +18383,12 @@ class Manager(QMainWindow):
             _t = _wake.get("timer")
             if _t is not None:
                 _t.stop()
+        if hasattr(self, "send_queue_timer"):
+            self.send_queue_timer.stop()
+        if hasattr(self, "_save_send_queue"):
+            self._save_send_queue()
+        if getattr(self, "answer_card", None) is not None:
+            self.answer_card.close()
         if hasattr(self, "side_bar"):
             self.side_bar.close()  # ABM_REMOVE 전에 매니저가 끝나도 자리 반환
         if not self._auto_restarting:   # 저절로 다시 켤 때는 사람이 앞에 있다고 보지 않음 — 담당은 그대로(ISSUE-084)

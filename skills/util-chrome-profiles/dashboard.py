@@ -196,6 +196,8 @@ def _make_handler(server: DashboardServer):
             except (TypeError, ValueError):
                 return self._send(400, b'{"ok":false}', "application/json")
             req = {"action": data["action"], "key": str(data.get("key") or ""), "hwnd": hwnd}
+            if data["action"] in ("open", "open_chat"):
+                req["quiet"] = data.get("quiet") is True
             if data["action"] == "shell_done":
                 try:
                     code = int(data.get("code", 0))

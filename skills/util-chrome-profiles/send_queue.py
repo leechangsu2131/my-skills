@@ -1,15 +1,15 @@
 """띠에서 바로 보낼 답 줄 세우기 (ISSUE-184).
 
 - Qt·win32 를 부르지 않는 순수 코드. 시각은 모두 인자 `now`(초 단위 float) 로 받는다.
-- 손을 3초 뗐고 답 카드에 글을 쓰는 중이 아닐 때만 넣은 순서대로 하나씩 내보낸다.
-- 60초에 버리지 않고, 넣은 지 20분이 지나야 `failed` 로 옮기며 글은 잃지 않는다.
+- 손을 20초 뗐고 답 카드에 글을 쓰는 중이 아닐 때만 넣은 순서대로 하나씩 내보낸다.
+- 넣은 지 30분이 지나면 `failed` 로 옮기며 글은 잃지 않는다.
 """
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 
-IDLE_SECONDS = 3.0
-EXPIRE_SECONDS = 20 * 60
+IDLE_SECONDS = 20.0
+EXPIRE_SECONDS = 30 * 60
 RESTORE_CONFIRM_SECONDS = 90.0
 STREAMING_RETRY_SECONDS = 30.0
 MAX_FAILURES = 2

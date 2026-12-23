@@ -932,6 +932,7 @@ def test_github_has_no_permission_screen_and_push_is_github_only():
     assert n.set_connector_permissions("Profile 9", "GitHub")[0] == "⏭"   # 화면을 열지 않음
     assert "push" not in n.ordered_setup_steps("옵시디언", list(n.SETUP_STEPS))
     assert n.ordered_setup_steps("깃허브", list(n.SETUP_STEPS))[-2:] == ["push", "group"]
+    assert "푸시 확인(push)" in n.format_dry_run_table(["191"], "깃허브", list(n.SETUP_STEPS), cfg={"group_prompts": {}})
 
 
 def test_chrome_profile_switch_bubble_is_never_consent():

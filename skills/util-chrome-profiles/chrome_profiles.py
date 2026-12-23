@@ -1101,6 +1101,11 @@ def _has_render_flags(line: str) -> bool:
     return "CalculateNativeWinOcclusion" in line or "--force-renderer-accessibility" in line
 
 
+def _is_daily_browser_line(line: str) -> bool:
+    """평소 쓰는 브라우저의 본 프로세스인지 — 딸린 프로세스(--type=)와 자료 폴더를 따로 쓰는 자동화 크롬(9222 등)은 뺀다(ISSUE-064)."""
+    return "--type=" not in line and "--user-data-dir" not in line
+
+
 def browser_main_info() -> dict[str, dict]:
     """켜진 Chrome·Edge 본 프로세스: {'Chrome': {'flags': bool, 'since': 'MM-DD HH:MM', 'how': '작업 표시줄'|'창 없이 뒤에서'|''}}.
     창을 다 닫아도 본 프로세스가 남아 있으면(백그라운드 앱·시작 부스트) 매니저가 붙이는 설정이 안 먹으므로 알려 주려고(ISSUE-064)."""
@@ -1112,7 +1117,7 @@ def browser_main_info() -> dict[str, dict]:
             rows = wmi.ExecQuery(f"SELECT CommandLine, CreationDate FROM Win32_Process WHERE Name = '{browser['exe']}'")
             for row in rows:
                 line = row.CommandLine or ""
-                if "--type=" in line:
+                if not _is_daily_browser_line(line):
                     continue
                 c = str(row.CreationDate or "")
                 since = f"{c[4:6]}-{c[6:8]} {c[8:10]}:{c[10:12]}" if len(c) >= 12 else ""
@@ -1150,7 +1155,7 @@ def browser_render_status() -> dict[str, bool]:
             rows = wmi.ExecQuery(f"SELECT CommandLine FROM Win32_Process WHERE Name = '{browser['exe']}'")
             for row in rows:
                 line = row.CommandLine or ""
-                if "--type=" in line:   # 렌더러 등 딸린 프로세스는 빼고 본 프로세스만
+                if not _is_daily_browser_line(line):   # 렌더러·자동화 크롬은 빼고 본 프로세스만
                     continue
                 out[browser["label"]] = _has_render_flags(line)
                 break

@@ -685,3 +685,11 @@ def test_resume_force_minute_and_resuming_mark(qapp, tmp_path, monkeypatch):
         mgr.resume_session = None
         mgr._resume_typing_queue = []
         mgr.close()
+
+
+def test_daily_browser_line_skips_children_and_automation_chrome():
+    """자동화 크롬(9222)을 평소 크롬으로 보면 '가려진 창도 그리기' 안내가 틀린다(ISSUE-064)."""
+    exe = '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"'
+    assert cp._is_daily_browser_line(f"{exe} --profile-directory=Default --source-shortcut-location=taskbar") is True
+    assert cp._is_daily_browser_line(f"{exe} --type=renderer") is False
+    assert cp._is_daily_browser_line(f"{exe} --remote-debugging-port=9222 --user-data-dir=C:\\x\\chrome-9222") is False

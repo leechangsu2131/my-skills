@@ -28,6 +28,16 @@
 
 ## 🔵 진행 중
 
+### ISSUE-새: 수업 비서에도 '신고·제안' — 크롬프로필 '문제 신고'처럼 (2026-12-22, 교사 요청 "수업비서에도 크롬프로필처럼 신고하기나 제안 같은걸 추가하면 좋겠다")
+- **상태**: 🟡 코드·시험 완료 — 교사 PC 에서 실제 화면 확인 대기
+- **안**: 위쪽 📣 단추·`Ctrl+Alt+Q` → 🐞 문제 신고 / 💡 제안 창. 저장은 `data_dir()/feedback/<시각>-<종류>/`(저장소 밖). 문제 신고에는 화면 상태(날짜·교시·과목·차시)·최근 30분 서버 오류·화면 오류를 자동으로 묶는다(크롬프로필 ISSUE-151 과 같은 생각). 읽기는 `python feedback.py list/show/done`.
+- **한 것**: 새 `feedback.py`(저장·`ErrorLog`·목록·처리 표시·정리, CLI)·`web/feedback.js`(창·화면 오류 잡기). 서버 연결은 `assistant_server.py` 몇 줄(`/feedback.js`·`POST /api/feedback`·`_json` 의 4xx/5xx 기록·`_Server.handle_error` 로 처리 못 한 예외 기록), `index.html` 은 📣 단추 + 스크립트 한 줄.
+- **개인정보 선택**: 수업 메모·녹음은 안 붙인다. 화면이 보내는 값은 허용 목록만(`clean_client`). 화면 사진(크롬프로필은 `screen.png`)은 **일부러 뺐다** — 화면에 학생 이름이 보일 수 있어서. 글에는 선생님이 학생 이름을 적을 수 있어 폴더는 저장소 밖이고, ISSUES 로 옮길 때 `학생A` 로 바꾼다.
+- **시험**: `tests/test_feedback.py` 33개(저장·거절·허용 목록·오류 기록·목록·처리·정리·CLI·서버 연결), `node tests/test_feedback_ui.js` 6개. 스킬 전체 pytest 는 앞뒤 같음(PyMuPDF·qrcode 없는 환경의 기존 실패 1+오류 5 그대로, 통과 1199→1232).
+- **남은 것**: ① 교사 PC 에서 단추·`Ctrl+Alt+Q`·보내기·`python feedback.py list` 확인(`docs/TEACHER_TODO.md`) ② 화면 사진을 넣을지(넣는다면 '켜는 칸 + 학생 이름 주의' 로) — 교사 결정 ③ 제안을 ISSUES 로 옮기는 일은 지금은 손으로(Claude 가 읽고 `학생A` 로 바꿔 옮김).
+- **관련 파일**: `feedback.py`, `web/feedback.js`, `assistant_server.py`, `web/index.html`, `tests/test_feedback.py`, `tests/test_feedback_ui.js`
+- → 노하우: `SKILL.md` `## 고칠 때`
+
 ### ISSUE-051: 두 시간짜리 차시의 차시 번호가 비어 화면에 '차시'만 나옴 (2026-11-27)
 - **상태**: 🟢 표시용 번호·묶음 차시 순번 구현 (DB는 바꾸지 않음)
 - **증상**: 교사 PC(lee21)에서 수업 비서를 켜고 `/api/state?date=2026-11-30` 을 보니 2교시 국어 `lesson-0415`(4단원 '높임 표현을 바르게 사용하는 방법을 안다.')의 `lesson` 이 빈 글자 → 화면에 번호 없이 '차시'. 국어 `/api/upcoming` 149개 중 같은 제목이 두 줄인 차시(지도서의 '3~4차시' 같은 두 시간 묶음)는 **모두** 번호가 비고, 한 시간짜리(1·2·7·13·14차시)만 번호가 있다.

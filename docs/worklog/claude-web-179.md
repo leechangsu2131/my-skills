@@ -1,0 +1,4 @@
+# claude-web-179 일지
+
+- 2026-12-22 11:40 feature/assistant-report-suggest 시작 (교사 요청: 수업 비서에 크롬프로필처럼 신고·제안)
+- 2026-12-22 12:30 feature/assistant-report-suggest PR 올림 — feedback.py·web/feedback.js 새로 + 서버·index.html 몇 줄, 시험 33+6개 통과(전체 앞뒤 같음), 교사 PC 확인은 TEACHER_TODO 에 한 줄

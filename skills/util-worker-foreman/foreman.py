@@ -936,7 +936,7 @@ def open_card(card: dict, url: str = "", force: bool = False, goto: bool = True,
         why = open_blocker(card, force)
         if why:
             return None, f"안 엶 — {why}"
-        call("POST", "/api/action", {"action": "open", "key": card["key"], "hwnd": 0})
+        call("POST", "/api/action", {"action": "open", "key": card["key"], "hwnd": 0, "quiet": True})
         print(f"{label(card)}: 여는 중…")
         opened = wait_card(who, lambda c: bool(c.get("hwnd")), 60)
         if not opened:

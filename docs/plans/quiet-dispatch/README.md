@@ -7,13 +7,13 @@
 | 조각 | 일 | 상태 |
 |---|---|---|
 | 1 | 막힘 판정 규칙 `stuck_watch.py` | 됨. 가지 `task/202-quiet-open` 에 커밋(main 에는 아직) |
-| 2 | 시킨 일이 화면을 안 뺏게 [p2-quiet.md](p2-quiet.md) | 코덱스(yi2131)가 06:19 시작, 06:28 에 아직 도는 중. **커밋 안 된 채** 작업 폴더에 있음 |
+| 2 | 시킨 일이 화면을 안 뺏게 [p2-quiet.md](p2-quiet.md) | 코덱스가 끝냄(20분). 가지 `task/202-quiet-open` 에 wip 커밋·푸시. 집중 시험 통과(23개·작업반장 101개), **총괄 검토와 전체 시험은 아직** — main 에 올리지 않음 |
 | 3 | 막힌 창을 세로줄 맨 위에 [p3-stuck-wiring.md](p3-stuck-wiring.md) | 아직. 2 를 검토·커밋한 뒤 같은 폴더에서 |
 
-작업 폴더: `Documents\GitHub\my-skills-wt-202`(집 PC에만 있음)
+작업 폴더: `Documents\GitHub\my-skills-wt-202`(집 PC. 다른 PC 는 가지 `task/202-quiet-open` 을 받아 새 작업 폴더로)
 
 ## 이어서 하기
-1. `git -C ../my-skills-wt-202 status -s` 와 `git diff` 를 본다. 코덱스가 아직 돌면(`codex.exe` 명령줄에 `wt-202`) 기다린다. 하다 만 채 끝났으면 지시서 맨 위에 "`git diff` 부터 읽고 된 것은 다시 하지 말고 빠진 것만"을 붙여 같은 폴더로 다시 맡긴다.
+1. `git -C ../my-skills-wt-202 diff origin/main...HEAD` 를 읽는다. `KNOWHOW.md` 는 고치지 말라고 했는데 고쳤으니 그 줄도 본다.
 2. 검토할 것: 사람이 직접 누른 열기는 그대로 앞에 오나 · 되돌린 뒤 사람이 그 창을 누르면 다시 뒤로 안 보내나 · 기다리다 못 보낸 글이 안 사라지나 · 답 카드에서 직접 쓴 답은 여전히 빠른가 · `test_send_queue.py` 의 기존 시험을 약하게 바꾸지 않았나(36줄이 바뀜).
 3. 전체 시험은 나눠서 동시에, `QT_QPA_PLATFORM=offscreen` 으로. `test_task_done.py` 하나가 74초다.
 4. `git rebase origin/main` → main 에 올리고 → 조각 3 을 맡긴다.

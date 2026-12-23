@@ -190,9 +190,15 @@ def count_line(groups: list[dict]) -> str:
 def failure_lines(items: list[dict]) -> list[dict]:
     """failure_watch.active() 목록을 기능별로 묶어 최대 3줄로 만든다(ISSUE-183)."""
     grouped: dict[str, dict] = {}
+    stuck: list[dict] = []
     for item in items or ():
         feature = str(item.get("feature") or "실패")
         label = str(item.get("text") or feature)
+        if feature == "막힘":   # 까닭이 저마다 달라 한 줄씩, 맨 위에 — 이름이 잘리지 않게 앞에(ISSUE-202)
+            names = [str(n) for n in item.get("names") or ()]
+            stuck.append({"feature": feature, "label": label, "count": 1, "names": names, "ids": [item.get("id")],
+                          "text": f"🧱 {', '.join(names)} — {label}"})
+            continue
         row = grouped.setdefault(feature, {"feature": feature, "label": label, "count": 0, "names": [], "ids": []})
         row["count"] += int(item.get("count") or 1)
         for name in item.get("names") or ():
@@ -202,9 +208,12 @@ def failure_lines(items: list[dict]) -> list[dict]:
         item_id = item.get("id")
         if item_id and item_id not in row["ids"]:
             row["ids"].append(item_id)
-    rows = list(grouped.values())
+    rows = stuck + list(grouped.values())
     result = []
     for row in rows[:3]:
+        if row["feature"] == "막힘":
+            result.append(row)
+            continue
         names = row["names"]
         who = ", ".join(names[:3]) + (f" 외 {len(names) - 3}" if len(names) > 3 else "")   # 띠 폭 240 에서 잘리지 않게
         row["text"] = f"! {row['label']} {row['count']}" + (f" — {who}" if who else "")

@@ -102,3 +102,23 @@ def acknowledge(item_id: str) -> bool:
                 del _ITEMS[key]
                 return True
     return False
+
+
+def stuck(name: str, why: str, *, recovered: bool = False, new: bool = True, now: float | None = None) -> None:
+    """ISSUE-202 막힘 줄은 창별 감시기가 직접 갱신한다. new=False 면 이미 있는 줄만 고친다('알았음'으로 지운 것은 그대로)."""
+    name = who(name)
+    key = ("막힘", name)
+    with _LOCK:
+        if recovered:
+            _ITEMS.pop(key, None)
+            return
+        ts = time.time() if now is None else float(now)
+        item = _ITEMS.get(key)
+        if item is None:
+            if not new:
+                return
+            item = {"id": f"막힘:{name}:{int(ts)}", "feature": "막힘", "text": str(why),
+                    "names": [name], "count": 0, "since": ts}
+            _ITEMS[key] = item
+        item["text"] = str(why)
+        item["count"] = max(1, int(item.get("count") or 0))

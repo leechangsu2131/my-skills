@@ -54,6 +54,7 @@ import power  # noqa: E402
 import auto_resume  # noqa: E402
 import keep_alive  # noqa: E402
 import merge_watch  # noqa: E402
+import remote_mode  # noqa: E402  휴대폰 원격(ISSUE-197)
 
 CODE_AT_START = code_update.code_stamps()   # 켤 때 읽어 들인 코드의 시각 — 뒤에 바뀌면 '새 판 있음'(ISSUE-075)
 
@@ -7511,6 +7512,9 @@ class Manager(QMainWindow):
         self.monitor()
         self.on_thumb_selection()
         self._init_answer_flow()
+        self.remote = remote_mode.RemoteControl(
+            lambda _on: self._apply_awake(), lambda text: automation_log(text, []),
+            lambda text: self.popup.show_text(text, 8), parent=self)
         from side_bar import SideBar
         self.side_bar = SideBar(self)
         if self.side_bar_box.isChecked() and QApplication.platformName() != "offscreen":   # 시험에서는 안 띄움
@@ -7553,7 +7557,9 @@ class Manager(QMainWindow):
         self.watch_timer = QTimer(self)   # 자동감시: 풀린 계정을 30초마다 본다(ISSUE-067)
         self.watch_timer.timeout.connect(lambda: self.timed("watch", self.run_watches))
         self.watch_timer.timeout.connect(lambda: self.timed("spent_schedule", self.run_spent_schedule))   # 시각 예약 열고 이어서(ISSUE-068)
+        self.watch_timer.timeout.connect(self.remote.poll)   # 원격 창이 살아 있는지(ISSUE-197)
         self.watch_timer.start(30000)
+        QTimer.singleShot(2000, self.remote.poll)
         self.task_failure_timer = QTimer(self)
         self.task_failure_timer.timeout.connect(lambda: run_in_background(self._check_scheduled_task_failures))
         self.task_failure_timer.start(30 * 60_000)
@@ -14064,6 +14070,11 @@ class Manager(QMainWindow):
                                                 + ("" if ok else " — 실패(작업 스케줄러)")])
         run_in_background(work)
 
+    def _apply_awake(self) -> None:
+        """절전 막기는 까닭(시각 예약·원격)이 하나라도 있으면 켠다 — 하나가 끝나도 다른 까닭은 그대로(ISSUE-197)."""
+        remote = getattr(self, "remote", None)
+        keep_system_awake(self._awake or bool(remote and remote.holding))
+
     def run_spent_schedule(self) -> None:
         """예약 시각이 지났으면 풀린 소진 계정을 연다 — 저장 담당 PC(지금 사람이 쓰는 PC)만, 사람이 1분 손 뗐을 때.
         연 계정은 닫을 때 기록이 '다시 열림'이 되어 다시 안 연다. 그날 안에 늦게 풀리는 것도 풀리는 대로."""
@@ -14074,7 +14085,7 @@ class Manager(QMainWindow):
         awake = bool(s) and self.writer_role and any(self.closed_state(k) for k in self.profile_info if not self.is_memo(k))
         if awake != self._awake:
             self._awake = awake
-            keep_system_awake(awake)
+            self._apply_awake()
             automation_log("시각 예약 절전 막기", ["⏰ 예약을 기다리는 동안 PC 가 잠들지 않게 함(화면은 꺼짐)" if awake
                                                else "⏰ 기다릴 것이 없어 절전 막기 풂"])
         scheduled = bool(s and s["date"] == now_dt.date().isoformat() and now_dt.strftime("%H:%M") >= s["time"]
@@ -19624,6 +19635,9 @@ class Manager(QMainWindow):
 
     def power_awake_status(self, now_dt: datetime | None = None) -> str:
         """매니저가 지금 keep_system_awake 로 PC 잠을 막고 있는지와 그 까닭."""
+        remote = getattr(self, "remote", None)
+        if remote and remote.holding:
+            return "막는 중 (세로줄 '📱 원격'을 켜 둠)"
         if not getattr(self, "_awake", False):
             return "안 막음"
         now_dt = now_dt or datetime.now()

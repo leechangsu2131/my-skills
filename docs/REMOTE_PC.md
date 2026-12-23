@@ -30,6 +30,7 @@
 - 처음 한 번: 그 폴더에서 `claude` 를 한 번 실행해 '폴더 신뢰'에 Yes(자동 권한 검사가 Claude 가 대신 바꾸는 것을 막음). `remote-control` 은 2.1.139 이상 필요 — `claude update` 가 파일 잠김(EBUSY)으로 실패하면 VS Code 를 닫고 다시.
 - 창이 없는(hidden) 실행에서는 바로 꺼진다 → Run 에는 `start "claude-rc" /min` 으로 최소화 콘솔.
 - 폰: Claude 앱 → Code 탭(또는 claude.ai/code). PC 가 자면 세션이 끊길 수 있다.
+- **나가기 전**: 크롬 프로필 매니저 세로줄의 `📱 원격 켜기`(12-23, util-chrome-profiles ISSUE-197) — 원격을 켜고 켜 둔 동안만 절전을 막는다. 절전 설정(30분)은 그대로 둔다(선생님: PC 도 쉬어야 함).
 
 ## 4. Claude Code → ChatGPT·안티그래비티에 일 넘기기
 - ChatGPT 데스크톱(OpenAI.Codex 앱)에 Codex CLI 가 들어 있다: 경로 `(Get-Process codex).Path`(버전마다 바뀜, `C:\Program Files\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe`). `codex exec --skip-git-repo-check "…"` 로 지금 로그인된 ChatGPT 계정이 일한다(0.177.1 확인).

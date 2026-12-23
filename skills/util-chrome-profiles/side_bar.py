@@ -95,6 +95,9 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
         when = card.get("pause") or note
         hour = resume_hour(when)
         task = closed_title or card.get("chat_title") or recent_title or task or when   # 멈춘 대화 제목, 시각은 이름 옆에 작게
+    now = str(card.get("task_now") or "")   # 작업표에서 잡고 있는 일 — 대화 제목만으로는 무엇을 하는지 모름(ISSUE-199)
+    if now and not re.search(rf"(?<![A-Za-z0-9]){re.escape(now)}(?![0-9])", str(task), re.I):
+        task = f"{now} · {task}" if task else now
     task = " ".join(str(task).split())[:46]
     text = f"{icon} " + " · ".join(x for x in (who, task) if x)   # 요청 아이콘을 맨 앞에 — 좁은 띠에서 잘리지 않게
     recents = [str(r.get("title") or "") for r in card.get("recents", [])[:3] if r.get("title")]
@@ -1684,6 +1687,9 @@ class SideBar(QWidget):
                     scr_geo = f"{g.width()}x{g.height()}"
                 except RuntimeError:
                     scr_geo = "unknown"
+            held = [f"{c.get('name', '')} {c['task_now']}" for g in state.get("groups", []) for c in g.get("cards", []) if c.get("task_now")]
+            if held:
+                _emit_signal(self.manager, 199, f"세로줄 맡은 일: {' · '.join(held[:6])}")
             _emit_signal(self.manager, 134, f"띠 닫힌 대화: 화면 {scr_geo or '미배치'} · 닫힌제목 {closed_title_cnt} (눈으로: 모니터 이동 추종)")
             _emit_signal(self.manager, 136, f"띠 보기: {self.view_mode} · 그룹 {len(groups)} · 줄 {row_cnt}")
         finally:

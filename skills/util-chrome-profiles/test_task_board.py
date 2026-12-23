@@ -57,6 +57,13 @@ def test_worker_tasks_and_label():
     assert tb.short_owner("claude-web-163") == "163"
 
 
+def test_current_task_only_when_in_progress():
+    b = board()
+    assert tb.current_task(b, "claude-web-163", "") == "T59"   # '진행(…)'
+    assert tb.current_task(b, "", "167") == ""   # 막힘은 지금 하는 일이 아님
+    assert tb.current_task(b, "", "999") == ""
+
+
 def test_header_columns_obsidian_and_grade():
     """머리줄로 '상태'·'작업자' 칸 찾기(옵시디언: 상태 뒤 작업자 칸), my-skills '등급·상태' 칸의 'P · '."""
     md = "\n".join([

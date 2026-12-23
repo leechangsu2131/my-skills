@@ -279,6 +279,12 @@ def worker_tasks(board: dict, worker: str, profile_name: str, limit: int = 2) ->
     return rows[:limit]
 
 
+def current_task(board: dict, worker: str, profile_name: str) -> str:
+    """그 작업자가 지금 '진행'으로 잡고 있는 일 번호(여럿이면 최근 것). 없으면 ''."""
+    return next((t["id"] for t in worker_tasks(board, worker, profile_name, limit=99)
+                 if status_head(t.get("status", "")).startswith("진행")), "")
+
+
 def checklist(board: dict, keys: list[str]) -> list[dict]:
     """맡김표: 항목(시험 id 등)마다 그 이름이 할 일·고칠 파일 칸에 나오는 일.
     flag: 'none' = 맡은 일 없음, 'dup' = 안 끝난 일이 둘 이상, 'done' = 모두 완료, '' = 하나가 진행 중."""

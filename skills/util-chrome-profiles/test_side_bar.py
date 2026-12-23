@@ -36,6 +36,15 @@ def test_width_and_todo_limit():
     assert len(rows) == 6 and more == 3
 
 
+def test_card_line_shows_the_task_held_on_the_board():
+    closed = {"name": "165", "kind": "stopped", "kind_note": "22:30 풀림", "closed": {"state": "interrupted", "title": "홈페이지 남은 작업"},
+              "task_now": "T159"}
+    assert side_bar.card_line(closed)["task"] == "T159 · 홈페이지 남은 작업"
+    assert side_bar.card_line({"name": "165", "kind": "run", "chat_title": "T159 틀림 기록", "task_now": "T159"})["task"] == "T159 틀림 기록"
+    assert side_bar.card_line({"name": "165", "kind": "run", "chat_title": "T1599", "task_now": "T159"})["task"] == "T159 · T1599"
+    assert side_bar.card_line({"name": "189", "kind": "idle", "chat_title": "홈페이지 다음 할 일"})["task"] == "홈페이지 다음 할 일"
+
+
 def test_chain_rows_and_todo_deduplication():
     row = {"id": "c1", "after": "Profile 7", "after_name": "167", "to": "163", "text": "163 검토해 줘", "at": 1766489400.0, "ready": False}
     state = {"chains": [row],

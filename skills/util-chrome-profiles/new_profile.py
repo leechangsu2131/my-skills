@@ -1252,6 +1252,21 @@ def fedcm_account_button(ctrls, email: str):
     return None
 
 
+def stays_logged_in(folder: str, seconds: float = 2.5) -> bool:
+    """로그인된 화면이 seconds 동안 그대로인가 — 가입 전 계정은 /new 가 잠깐 떴다가 /onboarding 으로 넘어간다(12-23 191)."""
+    end = time.time() + seconds
+    while True:
+        try:
+            snap = snapshot(folder)
+        except Exception:
+            return False
+        if not any(is_claude_logged_in(ctrls, urls) for _, ctrls, urls in snap):
+            return False
+        if time.time() >= end:
+            return True
+        time.sleep(0.4)
+
+
 def step_login(num: str, folder: str, email: str, password: str, seconds: int = 180) -> tuple[str, str]:
     """해당 프로필 창에서 claude.ai 로그인. 이미 로그인됐으면 ⏭."""
     snap = _goto_url(folder, CLAUDE_NEW_URL)
@@ -1260,7 +1275,7 @@ def step_login(num: str, folder: str, email: str, password: str, seconds: int = 
         for _, ctrls, urls in snap:
             if phone_wall(ctrls, urls):
                 raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
-            if is_claude_logged_in(ctrls, urls):
+            if is_claude_logged_in(ctrls, urls) and stays_logged_in(folder):
                 return "⏭", "이미 claude.ai 로그인됨"
             if any("claude.ai/login" in u or "accounts.google.com" in u for u in urls) or _contains_any(
                     ctrls, ("google 계정으로 계속", "google로 계속", "continue with google")):
@@ -1296,7 +1311,7 @@ def step_login(num: str, folder: str, email: str, password: str, seconds: int = 
             page = " ".join(urls).lower()
             if phone_wall(ctrls, urls):
                 raise Stop("전화번호·본인 확인 화면 — 사람이 넘겨야 함")
-            if is_claude_logged_in(ctrls, urls):
+            if is_claude_logged_in(ctrls, urls) and stays_logged_in(folder):
                 return ("✔", "claude.ai 로그인 완료") if acted_login else ("⏭", "이미 claude.ai 로그인됨")
             if "accounts.google.com" in page and "challenge/pwd" in page:
                 if _handle_google_pwd(ctrls, password, once,

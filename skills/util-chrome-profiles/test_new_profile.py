@@ -984,3 +984,13 @@ def test_push_asks_teachers_words_first_then_verdict(monkeypatch):
     assert n.step_push("191", "P", "깃허브") == ("⏭", n.PUSH_DENIED)
     answers[n.PUSH_QUESTION] = "잘 모르겠어요."
     assert n.step_push("191", "P", "깃허브")[0] == "👀"
+
+
+def test_new_page_that_turns_into_signup_is_not_logged_in(monkeypatch):
+    shots = [[("w", [], ["https://claude.ai/new"])], [("w", [], ["https://claude.ai/onboarding"])]]
+    monkeypatch.setattr(n, "snapshot", lambda f: shots.pop(0) if len(shots) > 1 else shots[0])
+    monkeypatch.setattr(n, "is_claude_logged_in", lambda c, u: "onboarding" not in u[0])
+    monkeypatch.setattr(n.time, "sleep", lambda s: None)
+    assert n.stays_logged_in("P", 0.2) is False
+    monkeypatch.setattr(n, "snapshot", lambda f: [("w", [], ["https://claude.ai/new"])])
+    assert n.stays_logged_in("P", 0.01) is True

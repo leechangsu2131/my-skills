@@ -218,7 +218,18 @@ def test_cmd_recruit_actual_eyes_and_failure(tmp_path, monkeypatch, capsys):
     )
     rc.cmd_recruit(["깃허브", "180", "--now"])
     out2 = capsys.readouterr().out
-    assert "✗ project: 저장 단추 못 찾음 — 다시: python foreman.py recruit 깃허브 180 --steps settings,project,group,connect" in out2
+    assert "✗ project: 저장 단추 못 찾음 — 다시: python foreman.py recruit 깃허브 180 --steps settings,project,connect,group" in out2
+
+
+def test_recruit_summary_does_not_claim_github_group_was_entered(capsys):
+    parsed = {
+        "connect": ("👀", "GitHub 승인 필요"),
+        "group": ("⏭", "GitHub 연결 단계가 안 끝나 그룹은 그대로 둠 — GitHub 승인 필요"),
+    }
+    rc._print_summary("깃허브", "180", ["connect", "group"], parsed)
+    out = capsys.readouterr().out
+    assert "→ 깃허브 준비 끝" not in out
+    assert "그룹 이동 안 함" in out
 
 
 def test_wait_user_idle_and_now_skips_wait(tmp_path, monkeypatch, capsys):

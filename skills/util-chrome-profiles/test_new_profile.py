@@ -693,3 +693,84 @@ def test_issue169_docs_login_uses_drive_key_and_dry_run(monkeypatch):
     table = n.format_dry_run_table(["183"], "투자", ["connect"], cfg={"group_prompts": {}})
     assert "GitLab(자동)" in table and "Google Drive(자동)" in table and "Google Docs(자동)" in table
     assert "gl@example.net" not in table and "gd@example.net" not in table
+
+
+def test_github_group_runs_only_after_successful_connect(monkeypatch):
+    monkeypatch.setattr(n, "account", lambda num: (f"acct{num}@example.net", "pw!"))
+    monkeypatch.setattr(n, "folder_for", lambda email: "Profile 36")
+    monkeypatch.setattr(n, "group_login", lambda *a: None)
+    calls = []
+    monkeypatch.setattr(n, "step_connect", lambda *a, **kw: calls.append("connect") or ("✔", "GitHub 연결 확인"))
+    monkeypatch.setattr(n, "step_group", lambda *a, **kw: calls.append("group") or ("✔", "옮김"))
+    row = n.setup_one("180", "깃허브", ["group", "connect"])
+    assert calls == ["connect", "group"]
+    assert row["group"][0] == "✔"
+
+
+@pytest.mark.parametrize("mark", ["✗", "👀"])
+def test_github_group_skips_when_connect_not_confirmed(monkeypatch, mark):
+    monkeypatch.setattr(n, "account", lambda num: (f"acct{num}@example.net", "pw!"))
+    monkeypatch.setattr(n, "folder_for", lambda email: "Profile 36")
+    monkeypatch.setattr(n, "group_login", lambda *a: None)
+    calls = []
+    monkeypatch.setattr(n, "step_connect", lambda *a, **kw: calls.append("connect") or (mark, "연결 결과 설명"))
+    monkeypatch.setattr(n, "step_group", lambda *a, **kw: calls.append("group") or ("✔", "옮김"))
+    row = n.setup_one("180", "깃허브", ["group", "connect"])
+    assert calls == ["connect"]
+    assert row["group"] == ("⏭", f"{n.GROUP_KEPT} — 연결 결과 설명")
+
+
+def test_github_group_runs_when_connect_is_already_done(monkeypatch):
+    monkeypatch.setattr(n, "account", lambda num: (f"acct{num}@example.net", "pw!"))
+    monkeypatch.setattr(n, "folder_for", lambda email: "Profile 36")
+    monkeypatch.setattr(n, "group_login", lambda *a: None)
+    calls = []
+    monkeypatch.setattr(n, "step_connect", lambda *a, **kw: calls.append("connect") or ("⏭", "이미 연결됨"))
+    monkeypatch.setattr(n, "step_group", lambda *a, **kw: calls.append("group") or ("✔", "옮김"))
+    row = n.setup_one("180", "깃허브", ["group", "connect"])
+    assert calls == ["connect", "group"] and row["group"][0] == "✔"
+
+
+def test_github_group_is_filled_when_connect_stops_and_manual_group_only_runs(monkeypatch):
+    monkeypatch.setattr(n, "account", lambda num: (f"acct{num}@example.net", "pw!"))
+    monkeypatch.setattr(n, "folder_for", lambda email: "Profile 36")
+    monkeypatch.setattr(n, "group_login", lambda *a: None)
+    calls = []
+    def stop_connect(*a, **kw):
+        calls.append("connect")
+        raise n.Stop("사람 확인 필요")
+    monkeypatch.setattr(n, "step_connect", stop_connect)
+    monkeypatch.setattr(n, "step_group", lambda *a, **kw: calls.append("group") or ("✔", "옮김"))
+    row = n.setup_one("180", "깃허브", ["connect", "group"])
+    assert calls == ["connect"]
+    assert row["group"][0] == "⏭" and "사람 확인 필요" in row["group"][1]
+    calls.clear()
+    row = n.setup_one("180", "깃허브", ["group"])
+    assert calls == ["group"] and row["group"][0] == "✔"
+
+
+def test_setup_step_order_is_github_only_and_dry_run(monkeypatch, capsys):
+    assert n.ordered_setup_steps("깃허브", ["login", "group", "connect"]) == ["login", "connect", "group"]
+    assert n.ordered_setup_steps("투자", ["login", "group", "connect"]) == ["login", "group", "connect"]
+    monkeypatch.setattr(n, "group_login", lambda *a: None)
+    table = n.format_dry_run_table(["180"], "깃허브", ["login", "group", "connect"], cfg={"group_prompts": {}})
+    assert table.index("연결(connect)") < table.index("그룹(group)")
+
+
+def test_github_failure_is_written_on_the_step_that_stopped(monkeypatch):
+    """그룹 옮기기에서 멈추면 그 칸에, 로그인에서 멈추면 로그인 칸에 — 연결 탓이라고 하지 않는다."""
+    monkeypatch.setattr(n, "account", lambda num: (f"acct{num}@example.net", "pw!"))
+    monkeypatch.setattr(n, "folder_for", lambda email: "Profile 36")
+    monkeypatch.setattr(n, "group_login", lambda *a: None)
+
+    def boom(*a, **kw):
+        raise n.Stop("여기서 멈춤")
+    monkeypatch.setattr(n, "step_login", lambda *a, **kw: ("⏭", "이미 로그인"))
+    monkeypatch.setattr(n, "step_connect", lambda *a, **kw: ("✔", "연결됨"))
+    monkeypatch.setattr(n, "step_group", boom)
+    row = n.setup_one("180", "깃허브", ["login", "group", "connect"])
+    assert row["login"][0] == "⏭" and row["connect"][0] == "✔" and row["group"] == ("✗", "여기서 멈춤")
+    monkeypatch.setattr(n, "step_login", boom)
+    row = n.setup_one("180", "깃허브", ["login", "group", "connect"])
+    assert row["login"] == ("✗", "여기서 멈춤") and "connect" not in row
+    assert row["group"][0] == "⏭" and "login 에서 멈춤" in row["group"][1]

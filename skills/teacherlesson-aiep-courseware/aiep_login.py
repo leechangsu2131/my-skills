@@ -35,14 +35,22 @@ def _wait_url(tab: Tab, pred, timeout: float) -> str:
     return url
 
 
-def _type_into(tab: Tab, selector: str, text: str) -> None:
-    """사람이 칸을 눌러 입력하듯: 칸에 포커스 → 비우기 → Input.insertText."""
+def _type_into(tab: Tab, selector: str, text: str) -> bool:
+    """사람이 칸을 눌러 입력하듯: 칸에 포커스 → 비우기 → Input.insertText. 칸 값이 text 와 같으면 True.
+
+    크롬에 저장된 아이디는 첫 키 입력 때에야 칸 값으로 나타나므로(그 전엔 빈 값) 키를 누른 뒤 한 번 더 비운다(ISSUE-003).
+    """
     tab.js(f"(e=>{{e.focus();e.select&&e.select();}})(document.querySelector({json.dumps(selector)}))")
     tab.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Backspace", "code": "Backspace",
                                         "windowsVirtualKeyCode": 8})
     tab.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Backspace", "code": "Backspace",
                                         "windowsVirtualKeyCode": 8})
+    tab.js("(e=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'');"
+           "e.dispatchEvent(new Event('input',{bubbles:true}));e.focus();})"
+           f"(document.querySelector({json.dumps(selector)}))")
     tab.call("Input.insertText", {"text": text})
+    time.sleep(0.3)
+    return tab.js(f"document.querySelector({json.dumps(selector)}).value") == text
 
 
 def _click(tab: Tab, js_elem: str) -> bool:
@@ -73,8 +81,9 @@ def main() -> int:
             return 1
         _wait_url(tab, lambda u: bool(tab.js("!!document.querySelector('input[type=password]')")), 15)
         id_sel = "input:not([type=password]):not([type=hidden]):not([type=checkbox])"
-        _type_into(tab, id_sel, uid)
-        _type_into(tab, "input[type=password]", pw)
+        if not (_type_into(tab, id_sel, uid) and _type_into(tab, "input[type=password]", pw)):
+            print("FAILED: 아이디·비밀번호 칸에 값이 그대로 안 들어감 — 로그인을 누르지 않음")
+            return 1
         clicked = _click(tab, "[...document.querySelectorAll('button,input[type=submit]')]"
                               ".find(b=>(b.innerText||b.value||'').trim()==='로그인')")
         if not clicked:

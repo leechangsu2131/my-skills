@@ -1,11 +1,11 @@
-// 📣 신고·제안 — 위쪽 📣 단추(또는 Ctrl+Alt+Q)로 작은 창을 열어 문제 신고·제안을 남긴다. 서버(feedback.py)가 이 PC 데이터 폴더에 저장한다.
+// 📣 신고·제안 — 위쪽 📣 단추(또는 Ctrl+Alt+G)로 작은 창을 열어 문제 신고·제안을 남긴다. 서버(feedback.py)가 이 PC 데이터 폴더에 저장한다.
 // 순수 함수(Node 시험)와 화면 코드. 수업 메모·녹음·학생 이름은 보내지 않는다 — 날짜·교시·과목·차시 이름만.
 
 const FB_MAX_ERRORS = 20;
 const FB_MAX_ERR_LEN = 300;
 
 // 화면 오류 글 한 줄로(여러 줄·긴 글 자름)
-function fbShort(x, n = FB_MAX_ERR_LEN) { return String(x == null ? '' : x).replace(/\s+/g, ' ').trim().slice(0, n); }
+function fbShort(x, n = FB_MAX_ERR_LEN) { return Array.from(String(x == null ? '' : x).replace(/\s+/g, ' ').trim()).slice(0, n).join(''); }
 
 // 오류 목록에 한 줄 더하기: 같은 글이 바로 이어지면 횟수만 올리고, 최근 FB_MAX_ERRORS 개만 둔다
 function fbPushError(list, msg) {
@@ -103,6 +103,7 @@ if (typeof document !== 'undefined') {
   const fbBind = () => { const b = document.getElementById('feedbackBtn'); if (b) b.onclick = fbOpen; };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fbBind); else fbBind();
   document.addEventListener('keydown', e => {
-    if (e.ctrlKey && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'q') { e.preventDefault(); fbOpen(); }
+    if (e.repeat) return;
+    if (e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyG') { e.preventDefault(); fbOpen(); }
   });
 }

@@ -854,8 +854,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, value, code: int = 200) -> None:
         if code >= 400 and not self.path.startswith("/api/feedback"):  # 📣 신고에 붙일 오류 기록
-            FEEDBACK_ERRORS.add(f"{self.command} {self.path.split('?')[0]} → {code}",
-                                value.get("message", "") if isinstance(value, dict) else "")
+            try:
+                FEEDBACK_ERRORS.add(f"{self.command} {self.path.split('?')[0]} → {code}",
+                                    value.get("message", "") if isinstance(value, dict) else "")
+            except Exception:
+                pass
         self._send(code, json.dumps(value, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def _send_audio(self, path: pathlib.Path) -> None:
@@ -1748,7 +1751,10 @@ def ment_count(body: dict) -> dict:
 
 class _Server(ThreadingHTTPServer):
     def handle_error(self, request, client_address):  # 처리 못 한 예외를 신고에 붙일 수 있게 담고, 원래대로 화면에도 찍는다
-        FEEDBACK_ERRORS.add_exception()
+        try:
+            FEEDBACK_ERRORS.add_exception()
+        except Exception:
+            pass
         super().handle_error(request, client_address)
 
 

@@ -36,6 +36,7 @@
 - **시험**: `tests/test_feedback.py` 33개(저장·거절·허용 목록·오류 기록·목록·처리·정리·CLI·서버 연결), `node tests/test_feedback_ui.js` 6개. 스킬 전체 pytest 는 앞뒤 같음(PyMuPDF·qrcode 없는 환경의 기존 실패 1+오류 5 그대로, 통과 1199→1232).
 - **남은 것**: ① 교사 PC 에서 단추·`Ctrl+Alt+Q`·보내기·`python feedback.py list` 확인(`docs/TEACHER_TODO.md`) ② 화면 사진을 넣을지(넣는다면 '켜는 칸 + 학생 이름 주의' 로) — 교사 결정 ③ 제안을 ISSUES 로 옮기는 일은 지금은 손으로(Claude 가 읽고 `학생A` 로 바꿔 옮김).
 - **관련 파일**: `feedback.py`, `web/feedback.js`, `assistant_server.py`, `web/index.html`, `tests/test_feedback.py`, `tests/test_feedback_ui.js`
+- **뒷손질(2026-12-24)**: 크롬 프로필 매니저 전역 단축키 겹침을 피해 `Ctrl+Alt+G`(`e.code === 'KeyG'`, `e.repeat` 무시)로 변경, 오류 기록(`FEEDBACK_ERRORS`) 실패가 응답·원래 오류 처리를 막지 않게 감쌈, 저장 폴더 `mkdir()` 경쟁 방지(최대 50회)·짝 잃은 유니코드 글자를 U+FFFD 로 치환·쓰기 실패 시 방금 만든 폴더 정리·JS 300자 자르기를 `Array.from` 으로 변경.
 - → 노하우: `SKILL.md` `## 고칠 때`
 
 ### ISSUE-051: 두 시간짜리 차시의 차시 번호가 비어 화면에 '차시'만 나옴 (2026-11-27)

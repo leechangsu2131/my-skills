@@ -105,3 +105,39 @@ def test_class_assign_snake_and_plan():
     out = ca.plan(st, 3, 0, {"학생0": {"반": "C", "비고": "전출 예정"}})
     assert [s["반"] for s in out if s["성별"] == "남"] == ["A", "B", "C"]
     assert out[0]["반"] == "C" and out[0]["손으로"] and out[0]["비고"] == "전출 예정"
+
+
+def test_class_assign_form2_notes_and_check(tmp_path):
+    """가짜 서식1 두 반 + 담임이 특기사항을 적은 서식2 → 새 반 명부, 대조까지."""
+    import openpyxl
+    from types import SimpleNamespace as NS
+    import class_assign as ca
+
+    def form1(name, cls, rows):
+        wb = openpyxl.Workbook(); ws = wb.active
+        ws["F3"] = f"( 3 )학년 ( {cls} )반  담임교사 ( 가 ) (서명, 인)"
+        for i, row in enumerate(rows):
+            for c, v in zip("BCDEFG", row):
+                ws[f"{c}{5 + i}"] = v
+        wb.save(tmp_path / name); return str(tmp_path / name)
+
+    f1 = form1("1.xlsx", 1, [("김하나", 170101, "여", "A", None, None), ("이두리", 170202, "남", "B", None, None)])
+    f2 = form1("2.xlsx", 2, [("박하나", 170303, "여", "A", "쌍둥이", None)])
+    blank = openpyxl.Workbook(); blank.save(tmp_path / "blank.xlsx")
+    noted = openpyxl.Workbook(); ws = noted.active
+    ws["F3"] = "2027학년도 ( 4 )학년 ( B )반"
+    for r, row in ((5, ("김하나", 170101, "여", "3-1", "안경", None)), (6, ("이두리", 170202, "남", "3-1", None, "전출 예정"))):
+        for c, v in zip("BCDEFG", row):
+            ws[f"{c}{r}"] = v
+    noted.save(tmp_path / "noted.xlsx")
+    st = ca.read_form1(f1)
+    assert ca.merge_notes(st, ca.read_form2(str(tmp_path / "noted.xlsx"))) == (2, [(("3-1", "김하나"), "A", "B")])
+    assert [s["반"] for s in st] == ["A", "B"]                    # 다르면 서식1 대로
+    out = str(tmp_path / "out.xlsx")
+    ca.cmd_form2(NS(form=str(tmp_path / "blank.xlsx"), out=out, form1=[f1, f2], grade="4", year="2027", notes=[str(tmp_path / "noted.xlsx")]))
+    made = ca.read_form2(out)
+    assert ca.compare(ca.read_form1(f1) + ca.read_form1(f2), made) == []
+    assert {s["성명"]: s["특기"] for s in made} == {"김하나": "안경", "박하나": "쌍둥이", "이두리": None}
+    assert ca.same_given([s for s in made if s["반"] == "A"]) == 1  # 김하나·박하나
+    made[0]["반"] = "C"
+    assert len(ca.compare(ca.read_form1(f1) + ca.read_form1(f2), made)) == 1

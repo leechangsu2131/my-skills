@@ -8,7 +8,9 @@
   python class_assign.py form1 서식1.xlsx 결과.xlsx --roster 명단.csv --sex 성별.json \
       --grade 3 --cls 2 --teacher 이름 [--classes 3] [--start A] [--extra 특기·비고.json]
   # 서식2: 학년 담임들이 채운 서식1 여러 개 → 새 반(A, B, C …)마다 시트 하나
-  python class_assign.py form2 서식2.xlsx 결과.xlsx 서식1_1반.xlsx 서식1_2반.xlsx ... --grade 4
+  python class_assign.py form2 서식2.xlsx 결과.xlsx 서식1_1반.xlsx 서식1_2반.xlsx ... --grade 4 [--notes 담임이_채운_서식2.xlsx ...]
+  # 다 만든 서식2 가 서식1 들과 맞는지(빠짐·반 다름·생년월일·성별) 다시 대조
+  python class_assign.py check 결과.xlsx 서식1_1반.xlsx 서식1_2반.xlsx ...
 
 - 개인정보 서식이라 결과는 받은 서식 옆(로컬)에만 둔다. 화면에는 이름·생년월일을 찍지 않고 반별 인원만.
 - --start: 반마다 ㄹ자를 다른 반부터 시작하면 학년 전체 인원이 고르게 된다(학년 담임끼리 정함).
@@ -23,6 +25,7 @@ import re
 import string
 import sys
 from collections import Counter
+from copy import copy
 
 import openpyxl
 
@@ -84,9 +87,21 @@ def read_roster(path: str, sex_path: str) -> list[dict]:
 
 
 def clear_rows(ws, cols="BCDEFG"):
+    for c in "ABCDEFG":                        # 첫 줄은 서식의 예시(홍길동)라 회색 기울임 → 둘째 줄 모양으로
+        ws[f"{c}{FIRST_ROW}"]._style = copy(ws[f"{c}{FIRST_ROW + 1}"]._style)
     for r in range(FIRST_ROW, LAST_ROW + 1):
         for c in cols:
             ws[f"{c}{r}"].value = None
+
+
+def fit_names(ws) -> None:
+    """긴 이름(외국 이름 등)이 칸에서 잘리지 않게 '셀에 맞춤'."""
+    for r in range(FIRST_ROW, LAST_ROW + 1):
+        c = ws[f"B{r}"]
+        if len(str(c.value or "")) > 5:
+            al = copy(c.alignment)
+            al.wrap_text, al.shrink_to_fit = False, True
+            c.alignment = al
 
 
 def cmd_form1(a) -> None:
@@ -102,6 +117,7 @@ def cmd_form1(a) -> None:
         r = FIRST_ROW + i
         ws[f"B{r}"], ws[f"C{r}"], ws[f"D{r}"], ws[f"E{r}"] = s["성명"], s["생년월일"], s["성별"], s["반"]
         ws[f"F{r}"], ws[f"G{r}"] = s["특기"] or None, s["비고"] or None
+    fit_names(ws)
     wb.save(a.out)
     cnt = Counter((s["반"], s["성별"]) for s in st)
     for L in string.ascii_uppercase[:a.classes]:
@@ -126,8 +142,71 @@ def read_form1(path: str) -> list[dict]:
     return rows
 
 
+def read_form2(path: str) -> list[dict]:
+    """채워진 서식2(새 반마다 시트 하나) → [{성명, 생년월일, 성별, 학반, 반, 특기, 비고}]."""
+    out = []
+    for ws in openpyxl.load_workbook(path, data_only=True).worksheets:
+        m = re.search(r"학년\s*\(\s*([A-Z])\s*\)\s*반", str(ws["F3"].value or ""))
+        if not m:
+            continue
+        for r in range(FIRST_ROW, LAST_ROW + 1):
+            name = ws[f"B{r}"].value
+            if name and name != "홍길동":
+                out.append({"성명": str(name).strip(), "생년월일": ws[f"C{r}"].value, "성별": ws[f"D{r}"].value,
+                            "학반": str(ws[f"E{r}"].value or "").strip(), "반": m.group(1),
+                            "특기": ws[f"F{r}"].value, "비고": ws[f"G{r}"].value})
+    return out
+
+
+def key(s: dict) -> tuple:
+    return s["학반"], re.sub(r"\s+", "", s["성명"])
+
+
+def merge_notes(students: list[dict], noted: list[dict]) -> tuple[int, list[tuple]]:
+    """담임이 서식2 에만 적은 특기사항·비고를 빈칸에 옮긴다. 반환: 옮긴 수, 새 반이 서로 다른 학생(서식1 기준으로 둠)."""
+    by, moved, differ = {key(s): s for s in students}, 0, []
+    for n in noted:
+        s = by.get(key(n))
+        if not s:
+            continue
+        for c in ("특기", "비고"):
+            if n[c] and not s[c]:
+                s[c], moved = n[c], moved + 1
+        if n["반"] != s["반"]:
+            differ.append((key(n), s["반"], n["반"]))
+    return moved, differ
+
+
+def compare(students: list[dict], made: list[dict]) -> list[str]:
+    """서식1 모음과 만든 서식2 의 다른 점(빈 목록이면 똑같음)."""
+    a, b, out = {key(s): s for s in students}, {key(s): s for s in made}, []
+    if len(a) != len(students) or len(b) != len(made):
+        out.append("같은 반에 같은 이름이 두 번 있음")
+    out += [f"서식2 에 없음: {k}" for k in a.keys() - b.keys()] + [f"서식1 에 없음: {k}" for k in b.keys() - a.keys()]
+    for k in a.keys() & b.keys():
+        out += [f"{k} {c} 다름" for c in ("반", "생년월일", "성별") if str(a[k][c]).strip() != str(b[k][c]).strip()]
+    return out
+
+
+def same_given(students: list[dict]) -> int:
+    """성만 다르고 이름이 같은 짝 수(계획서 '이름만 같은 경우도 고려'). 한글 세 글자 이름만 본다."""
+    c = Counter(s["성명"][1:] for s in students if re.fullmatch(r"[가-힣]{3}", s["성명"]))
+    return sum(1 for v in c.values() if v > 1)
+
+
+def cmd_check(a) -> None:
+    bad = compare([s for p in a.form1 for s in read_form1(p)], read_form2(a.form2))
+    print("\n".join(bad) if bad else "서식1 과 서식2 가 모두 맞습니다.")
+    if bad:
+        sys.exit(1)
+
+
 def cmd_form2(a) -> None:
     allst = [s for p in a.form1 for s in read_form1(p)]
+    for p in a.notes or []:
+        moved, differ = merge_notes(allst, read_form2(p))
+        print(f"특기·비고 {moved}칸 옮김" + (f" · 새 반이 서식1 과 다른 학생 {len(differ)}명(서식1 대로 둠): "
+              + ", ".join(f"{k[0]} {k[1]} 서식1={x}/서식2={y}" for k, x, y in differ) if differ else ""))
     nobody = [s for s in allst if not s["반"]]
     if nobody:
         sys.exit(f"새 반이 비어 있는 학생 {len(nobody)}명 — 서식1 E칸을 먼저 채우세요.")
@@ -146,10 +225,12 @@ def cmd_form2(a) -> None:
             r = FIRST_ROW + i
             ws[f"A{r}"], ws[f"B{r}"], ws[f"C{r}"], ws[f"D{r}"] = i + 1, s["성명"], s["생년월일"], s["성별"]
             ws[f"E{r}"], ws[f"F{r}"], ws[f"G{r}"] = s["학반"], s["특기"], s["비고"]
+        fit_names(ws)
         names = Counter(s["성명"] for s in mine)
         same = sum(1 for n, c in names.items() if c > 1)
         sx = Counter(s["성별"] for s in mine)
-        print(f"{L}반: {len(mine)}명(남 {sx['남']} · 여 {sx['여']})" + (f" ⚠ 같은 이름 {same}쌍" if same else ""))
+        print(f"{L}반: {len(mine)}명(남 {sx['남']} · 여 {sx['여']})" + (f" ⚠ 같은 이름 {same}쌍" if same else "")
+              + (f" ⚠ 성만 다른 같은 이름 {same_given(mine)}쌍" if same_given(mine) else ""))
     wb.save(a.out)
     print(f"저장: {a.out}")
 
@@ -164,11 +245,13 @@ def main() -> None:
     p1.add_argument("--classes", type=int, default=3); p1.add_argument("--start", default="A"); p1.add_argument("--extra")
     p2 = sub.add_parser("form2")
     p2.add_argument("form"); p2.add_argument("out"); p2.add_argument("form1", nargs="+")
-    p2.add_argument("--grade", required=True); p2.add_argument("--year", default="2027")
+    p2.add_argument("--grade", required=True); p2.add_argument("--year", default="2027"); p2.add_argument("--notes", nargs="+")
+    p3 = sub.add_parser("check")
+    p3.add_argument("form2"); p3.add_argument("form1", nargs="+")
     a = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    {"form1": cmd_form1, "form2": cmd_form2}[a.cmd](a)
+    {"form1": cmd_form1, "form2": cmd_form2, "check": cmd_check}[a.cmd](a)
 
 
 if __name__ == "__main__":

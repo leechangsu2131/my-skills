@@ -4,14 +4,14 @@ Qt·chrome_profiles 를 부르지 않는다. 표시는 이 PC 전용
 `data_dir("util-chrome-profiles")/state/manager_alive.json` 에 둔다.
 되살린 기록(1시간 3회 제한·처음 꺼짐 시각)은 같은 폴더 `manager_keep_alive.json` 에 따로 둔다.
 
-예약 작업은 이 파일이 직접 만들지 않는다. 등록 명령(PowerShell, 검은 창 안 뜸):
+안 켜는 때: 선생님이 직접 닫음 · PC 를 끄거나 다시 켬 · 설정 '갑자기 꺼지면 다시 켜기 (이 PC)' 를 끔.
+
+예약 작업은 이 파일이 직접 만들지 않는다. 등록 명령(PowerShell, 검은 창 안 뜸, 로그온해 있는 동안 5분마다):
 
     $dir = (Resolve-Path "skills\\util-chrome-profiles").Path
     $pyw = (Get-Command pythonw).Source
     $action = New-ScheduledTaskAction -Execute $pyw -Argument "`"$dir\\keep_alive.py`"" -WorkingDirectory $dir
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-    $repeat = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)).Repetition
-    $trigger.Repetition = $repeat
+    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Hidden -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskPath "\\my-skills\\" -TaskName "매니저 되살리기" -Action $action -Trigger $trigger -Settings $settings
 
@@ -37,6 +37,7 @@ HERE = Path(__file__).resolve().parent
 
 MARKER_FILENAME = "manager_alive.json"
 STATE_FILENAME = "manager_keep_alive.json"
+SETTING_FILENAME = "manager_keep_alive_setting.json"
 RECHECK_SECONDS = 20.0
 SECOND_LOOK_WAIT_SECONDS = 25.0
 REVIVE_WINDOW_SECONDS = 3600.0
@@ -74,6 +75,30 @@ def marker_path(base_dir: Path | None = None) -> Path:
 def state_path(base_dir: Path | None = None) -> Path:
     """되살리기 기록 파일 경로 (이 PC 전용)."""
     return (Path(base_dir) if base_dir is not None else _default_data_dir()) / "state" / STATE_FILENAME
+
+
+def setting_path(base_dir: Path | None = None) -> Path:
+    """'갑자기 꺼지면 다시 켜기' 켬/끔 (이 PC 전용 — 예약 작업도 PC 마다 따로라서)."""
+    return (Path(base_dir) if base_dir is not None else _default_data_dir()) / "state" / SETTING_FILENAME
+
+
+def revive_enabled(path: Path | str) -> bool:
+    """설정이 없거나 못 읽으면 켬."""
+    data = _read_json_dict(Path(path))
+    return data is None or data.get("enabled") is not False
+
+
+def set_revive_enabled(path: Path | str, enabled: bool) -> None:
+    _atomic_write_json(Path(path), {"enabled": bool(enabled)})
+
+
+def _uptime_seconds() -> float | None:
+    """PC 를 켠 뒤 지난 초(절전 시간 포함). 못 얻으면 None."""
+    if os.name != "nt":
+        return None
+    tick = ctypes.WinDLL("kernel32").GetTickCount64
+    tick.restype = ctypes.c_ulonglong
+    return tick() / 1000.0
 
 
 def _is_valid_pid(value: Any) -> bool:
@@ -283,6 +308,8 @@ def decide(
     now: float,
     *,
     first_seen_dead: float | None = None,
+    enabled: bool = True,
+    booted: float | None = None,
 ) -> tuple[bool, str]:
     """매니저를 다시 켤지 판단한다 -> (켤까, 까닭)."""
     if not isinstance(info, dict) or not _is_valid_pid(info.get("pid")):
@@ -291,6 +318,10 @@ def decide(
         return (False, "살아 있음")
     if info.get("closed_by_user"):
         return (False, "직접 끔")
+    if not enabled:
+        return (False, "설정에서 꺼 둠")
+    if booted is not None and _is_number(info.get("started")) and info["started"] < booted:
+        return (False, "그 뒤 PC 를 다시 켬")
 
     recent = _recent_revivals(revivals, float(now))
     if len(recent) >= MAX_REVIVALS_PER_HOUR:
@@ -372,6 +403,7 @@ def run_once(
     alive_fn: Callable[[int, int | float | None], bool] | None = None,
     launch_fn: Callable[[Path], Any] | None = None,
     folder: Path | None = None,
+    uptime_fn: Callable[[], float | None] | None = None,
 ) -> tuple[bool, str]:
     """한 번 보고, 처음 꺼짐이면 25초 뒤 한 번 더 보고 끝낸다."""
     root = Path(base_dir) if base_dir is not None else _default_data_dir()
@@ -382,6 +414,12 @@ def run_once(
     target_folder = HERE if folder is None else folder
     m_path = marker_path(root)
     s_path = state_path(root)
+    uptime_fn = _uptime_seconds if uptime_fn is None else uptime_fn
+
+    def judge(info, alive, recent, now, first_seen):
+        up = uptime_fn()
+        return decide(info, alive, recent, now, first_seen_dead=first_seen,
+                      enabled=revive_enabled(setting_path(root)), booted=None if up is None else now - up)
 
     info = read_marker(m_path)
     state = _read_state(s_path)
@@ -394,7 +432,8 @@ def run_once(
         if info is not None and _same_dead_target(state, info)
         else None
     )
-    should_launch, reason = decide(info, alive, recent, now, first_seen_dead=first_seen)
+    should_launch, reason = judge(info, alive, recent, now, first_seen)
+    stay_off = reason in ("설정에서 꺼 둠", "그 뒤 PC 를 다시 켬")
 
     if should_launch:
         launch_fn(target_folder)
@@ -408,7 +447,7 @@ def run_once(
         _append_automation_log(root, CONFIRM_TITLE, now)
         return (True, reason)
 
-    if info is None or alive or info.get("closed_by_user") or len(recent) >= MAX_REVIVALS_PER_HOUR:
+    if info is None or alive or stay_off or info.get("closed_by_user") or len(recent) >= MAX_REVIVALS_PER_HOUR:
         if state["first_seen_dead"] is not None or state["dead_pid"] is not None:
             _atomic_write_json(s_path, {
                 "revivals": recent,
@@ -444,7 +483,7 @@ def run_once(
         return (False, "다시 확인하는 사이 표시 파일이 바뀜")
 
     alive2 = bool(alive_fn(info2["pid"], info2.get("created")))
-    should_launch2, reason2 = decide(info2, alive2, recent2, now2, first_seen_dead=first_seen)
+    should_launch2, reason2 = judge(info2, alive2, recent2, now2, first_seen)
     if should_launch2:
         launch_fn(target_folder)
         recent2.append(now2)

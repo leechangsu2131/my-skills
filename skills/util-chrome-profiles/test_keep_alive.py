@@ -247,3 +247,35 @@ def test_error_logged_to_error_log(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 
     err_text = (tmp_path / "error.log").read_text(encoding="utf-8")
     assert "keep_alive: OSError: 실행 파일 없음" in err_text
+
+
+@pytest.mark.parametrize("enabled, uptime, word", [(False, 99999.0, "꺼 둠"), (True, 50.0, "PC 를 다시 켬")])
+def test_stays_off_by_setting_or_after_reboot(tmp_path: Path, enabled: bool, uptime: float, word: str):
+    ka.mark_started(ka.marker_path(tmp_path), pid=4444, now=1000.0, created=8000)
+    ka.set_revive_enabled(ka.setting_path(tmp_path), enabled)
+    launched: list[Path] = []
+    slept: list[float] = []
+    ok, reason = ka.run_once(
+        base_dir=tmp_path,
+        now_fn=lambda: 1100.0,
+        sleep_fn=slept.append,
+        alive_fn=lambda pid, created: False,
+        launch_fn=launched.append,
+        uptime_fn=lambda: uptime,
+    )
+    assert ok is False and word in reason
+    assert launched == [] and slept == []
+
+
+def test_turned_off_while_rechecking(tmp_path: Path):
+    ka.mark_started(ka.marker_path(tmp_path), pid=4444, now=1000.0, created=8000)
+    clock = [1100.0]
+    launched: list[Path] = []
+
+    def sleep_and_turn_off(seconds: float) -> None:
+        clock[0] += seconds
+        ka.set_revive_enabled(ka.setting_path(tmp_path), False)
+
+    ok, _ = ka.run_once(base_dir=tmp_path, now_fn=lambda: clock[0], sleep_fn=sleep_and_turn_off,
+                        alive_fn=lambda pid, created: False, launch_fn=launched.append, uptime_fn=lambda: 99999.0)
+    assert ok is False and launched == []

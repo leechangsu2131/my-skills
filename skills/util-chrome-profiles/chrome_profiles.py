@@ -18104,7 +18104,12 @@ class Manager(QMainWindow):
             today = now_dt.strftime("%Y-%m-%d")
             items = failure_watch.active(now_dt.timestamp())
             seen = self.__dict__.setdefault("_seen_active_failure_ids", set())
-            reported_day = self.__dict__.setdefault("_auto_report_days", {})
+            import state_log
+            days_path = state_log.state_dir() / "auto_report_days.json"   # 다시 켜도 하루 한 번
+            if "_auto_report_days" not in self.__dict__:
+                saved = config_merge.read_json(days_path) if days_path.exists() else None
+                self._auto_report_days = saved if isinstance(saved, dict) else {}
+            reported_day = self._auto_report_days
             current_ids: set[str] = set()
             for item in items:
                 feature = str(item.get("feature") or "실패")
@@ -18115,6 +18120,7 @@ class Manager(QMainWindow):
                 if item_id in seen or reported_day.get(feature) == today:
                     continue
                 reported_day[feature] = today
+                write_json_atomic(days_path, reported_day)
                 note = f"자동: {feature} {name}"
                 self.make_problem_report(note=note, ask=False, quiet=True, now=now_dt)
                 triggered.append(note)

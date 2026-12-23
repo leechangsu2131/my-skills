@@ -697,6 +697,7 @@
 - **고친 것**: `failure_watch.py` 로 실패 모음, `side_bar.py` 에 숫자 줄(`일함·기다림·쉼`)·실패 줄(최대 3줄, 접으면 `!N`, 클릭으로 첫 계정 앞으로, 우클릭 `알았음`/`기록 모아 두기`), `state_log.py`·`chrome_profiles.py` 에 하루 숫자 `state/numbers.csv` 덧붙이기, `chrome_profiles.py` 에 새 실패 기능별 하루 1회 조용한 자동 묶음(`_auto_report_new_failures`, `make_problem_report(quiet=True)`, `-auto` 폴더 10개 별도 보관), `confirm_check.py` 183 추가, `references/windows.md` 설명 한 줄 추가.
 - **시험**: `test_failure_watch.py`·`test_side_bar.py`·`test_state_log.py`·`test_confirm_check.py`·`test_problem_report.py` 통과(새 시험 `test_auto_report_once_per_day`, `test_auto_report_keeps_teacher_reports` 포함).
 - **조각 2~4 총괄 검토에서 고친 것**(안티그래비티 262a182·193): 엣지 계정이 모두 `Edge` 하나로 뭉쳐 한 창의 성공이 다른 창의 실패를 지우던 것(`failure_watch.who`), 이름이 많으면 띠에서 잘리던 것(`외 n`), 주말에 꺼 두면 금요일 숫자가 빠지던 것(안 적힌 날 모두).
+- **12-23 실제로 켜 보고 고친 것**: 다시 켤 때마다 같은 자동 묶음이 또 생김(하루 한 번 표시가 메모리에만) → `state/auto_report_days.json` · 끝난 한 번짜리 예약 작업(다음 실행 없음, 하루 지남)을 날마다 실패로 알림 → 뺌 · 시험이 실제 `reports` 폴더에 묶음 9개를 만들어 아침의 진짜 자동 묶음을 밀어냄(총괄 시험) → `conftest.py` 가 자료 폴더를 임시 폴더로.
 - **확인 신호**: `확인 신호 — 실패 알림 띠에 뜸: .+ \(ISSUE-183\)`, `확인 신호 — 하루 숫자 적음: .+ \(ISSUE-183\)` (`confirm_check.py --issue 183`, since `2026-12-23`).
 - → 노하우: `docs/plans/one-side-bar/README.md` '해 보고 안 것'
 

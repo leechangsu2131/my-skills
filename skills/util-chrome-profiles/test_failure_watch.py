@@ -53,6 +53,14 @@ class FailureWatchTests(unittest.TestCase):
         self.assertEqual(fw.active(10000)[0]["feature"], "예약 작업")
         fw.check_tasks([{"name":"daily (a@b.com)","result":0,"last":"","next":future}], now=10001)
         self.assertEqual(fw.active(10001), [])
+    def test_finished_one_time_task_is_not_reported(self):
+        last = datetime.fromtimestamp(10000, timezone.utc).isoformat()
+        row = {"name": "chatgpt-fix", "result": 2147946720, "last": last, "next": ""}
+        fw.check_tasks([row], now=10000 + 3600)
+        self.assertEqual(len(fw.active(10000 + 3600)), 1)      # 하루 안이면 알림
+        fw.reset()
+        fw.check_tasks([row], now=10000 + 90000)
+        self.assertEqual(fw.active(10000 + 90000), [])
     def test_threads(self):
         import threading
         ts=[threading.Thread(target=fw.note,args=("맡기기",["실패 187 — 오류"],100+i*61)) for i in range(2)]

@@ -43,6 +43,7 @@ metadata:
 - 드래그 앤 드롭이 불안정하거나 성취기준/LCMS 항목이 검색되지 않으면 무리하게 다른 요소를 등록하지 않는다. 화면 상태를 기록하고 파일/링크 대안을 마련한다.
 - 콘텐츠를 등록한 뒤 목차 미리보기와 통합학습플레이어 미리보기에서 제목, 순서, 설명, 링크/자료 접근을 확인한다.
 - 자작 웹 도구를 링크로 넣을 때는 **먼저** 그 페이지에 `og:image`(1200×630)를 붙여 배포한다 — AIEP 는 링크를 추가할 때 그림을 읽는다. 줄이기·태그 넣기·확인은 `scripts/og_resize.ps1`·`add_og.py`·`og_check.py`(쓰는 법: `records/2026-12-16-homepage-tools-links.md` '12-17 진행').
+- 보고서용 목록 캡처: `python aiep_login.py` → `python scripts/capture_packages.py [결과.png]`(읽기만, 창이 가려져 있어도 됨 → ISSUE-002). 결과보고서는 [docs/knowhow/school-reports.md](../../docs/knowhow/school-reports.md).
 
 ## 결과물 위치와 이름
 

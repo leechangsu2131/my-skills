@@ -8,6 +8,7 @@
 | [ui-automation.md](ui-automation.md) | 화면 읽고 단추 누르기(Windows UIA·브라우저): 기록 먼저·흔한 이름 금지·성공 신호 표·증상 표 | util-chrome-profiles, util-worker-foreman(recruit), 로그인 자동 클릭·웹 AI 창 자동화 |
 | [delegation.md](delegation.md) | 고치는 일 맡기기(총괄 → Codex·Antigravity): 증거 먼저·지시서에 넣을 것·돌리기·검토 체크 | 총괄(모든 스킬), util-ai-delegate |
 | [transcription.md](transcription.md) | 수업 녹음·강의 영상 전사: 자막 선택·모델 확인·GPU·VAD·교차 검토 | teacherlesson-assistant, personal-video-note, personal-youtube-transcript-kakao-bot, personal-mp3-baby |
+| [school-reports.md](school-reports.md) | 학교 결과보고서: 근거 찾는 곳·쓰는 법·한글 쪽수 확인·겹치는 문서 | util-ai-delegate, admin-teacher-evaluation, admin-yearend-forms, teacherlesson-aiep-courseware |
 
 ## 이슈 로그와 무엇이 다른가
 

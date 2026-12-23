@@ -1,10 +1,10 @@
 ---
 name: admin-gbetalk
-description: Archive received GBTalk notes to local Markdown with resumable checkpoints, save a note the teacher is reading to the school-todo-kakao 일정DB with one hotkey (quick_save.py), wait for a colleague's "done" reply to a note the teacher sent and hand the follow-up to Claude Code after one click (reply_watch.py), and send SMS through the GBTalk web SMS page (msg.gbe.kr) with an explicit confirmation. Use when collecting notes from the GBTalk Message Manager, when the user wants to keep a specific note as a to-do/schedule, when the user says they sent a note and something should happen once the other person replies ("했다고 연락오면 해줘"), or when the user asks to send a text message (문자) to parents/teachers; never send or reply to notes.
+description: Archive received GBTalk notes to local Markdown with resumable checkpoints, save a note the teacher is reading to the school-todo-kakao 일정DB with one hotkey (quick_save.py), wait for a colleague's "done" reply to a note the teacher sent and hand the follow-up to Claude Code after one click (reply_watch.py), send a note with attachments to a colleague (send_note.py - fill, check the picture, then send), read / save files from / post to a GBTalk chat room (chat_room.py), and send SMS through the GBTalk web SMS page (msg.gbe.kr) with an explicit confirmation. Use when collecting notes from the GBTalk Message Manager, when the user wants to keep a specific note as a to-do/schedule, when the user says they sent a note and something should happen once the other person replies ("했다고 연락오면 해줘"), when the user asks to send a note (쪽지 보내줘, 제출해줘) or to read, save files from, or post to a chat room (대화방, 3학년 대화), or when the user asks to send a text message (문자) to parents/teachers. Notes, chat posts and SMS go out only when the user asked for that sending.
 metadata:
   category: 학교 행정
   status: 운영
-  summary: 지비톡(경북교육청 업무 메신저)에서 받은 쪽지를 날짜·발신자와 함께 로컬 Markdown으로 보관·요약하고, 보고 있는 쪽지를 단축키 하나로 카톡 아침 알림 일정DB에 한 줄로 남기며(quick_save.py), 보낸 쪽지에 "했어요" 회신이 오면 알려 주고 확인 한 번으로 다음 일을 Claude Code 에 맡기며(reply_watch.py), 지비톡 문자(SMS) 창을 9222 Chrome에서 열어 문자를 채우고 확인 후 발송한다. 쪽지 답장은 하지 않는다.
+  summary: 지비톡(경북교육청 업무 메신저)에서 받은 쪽지를 날짜·발신자와 함께 로컬 Markdown으로 보관·요약하고, 보고 있는 쪽지를 단축키 하나로 카톡 아침 알림 일정DB에 한 줄로 남기며(quick_save.py), 보낸 쪽지에 "했어요" 회신이 오면 알려 주고 확인 한 번으로 다음 일을 Claude Code 에 맡기며(reply_watch.py), 지비톡 문자(SMS) 창을 9222 Chrome에서 열어 문자를 채우고 확인 후 발송한다. 첨부 있는 쪽지 보내기(send_note.py)와 대화방 읽기·받은 파일 저장·올리기(chat_room.py)도 마우스를 안 뺏고 하며, 채운 화면을 확인한 뒤에만 보낸다.
 ---
 
 ## 쪽지 빠른 저장 — `quick_save.py` (보다가 "이건 남겨야지" 할 때)
@@ -22,7 +22,7 @@ metadata:
 
 ## 회신 기다리기 — `reply_watch.py` ("했다고 연락 오면 해 줘")
 
-선생님이 지비톡 쪽지를 보낸 뒤 "했다고 연락 오면 이어서 해 줘" 할 때. 쪽지 보내기·답장은 하지 않는다(선생님이 보낸다).
+선생님이 지비톡 쪽지를 보낸 뒤 "했다고 연락 오면 이어서 해 줘" 할 때. 쪽지 보내기는 이 도구가 하지 않는다(선생님이 보내거나 `send_note.py`).
 
 1. 등록: `python reply_watch.py add --to <이름> --task "<답이 오면 Claude 가 할 일>"` (보낸 글을 알면 `--sent "<보낸 쪽지 글 일부>"` — 가장 확실). 등록하면 감시가 뒤에서 켜지고, 기다릴 것이 다 끝나면(기본 3일, `--days`) 저절로 꺼진다. 수업 비서 bat 이 `run --if-watches` 로 다시 켠다(PC 를 껐다 켜도 이어짐).
 2. 감시: 5초마다 '받은 쪽지읽기'·'쪽지관리함' 창의 본문을 **읽기만** 한다(키 입력 없음). 회신이면 본문 아래 '원본메시지'에 보낸 글이 붙어 `--sent` 와 맞춰 보고, 창이 보이면 머리글을 윈도우 OCR 로 읽어 `--to` 와 맞춘다. 등록할 때 열려 있던 쪽지는 건너뛴다.
@@ -31,6 +31,26 @@ metadata:
 
 - 확인: `list`(기다리는 것·감시 켜짐·넘겨받고 안 끝낸 것), `close <번호>`, `scan`(지금 열린 쪽지 창을 읽고 판단만 출력), `act <번호>`('나중에' 한 것 맡기기), `cancel <번호>`, `stop`.
 - 기록: `data_dir()/reply_watch/` — `watches.json`, `events.log`(단계), `matches.jsonl`(찾은 회신 원문), `runs/`(Claude 에게 건넨 지시 파일).
+
+## 쪽지 보내기 — `send_note.py`
+
+채우기와 보내기가 나뉘어 있다. 마우스·키보드·클립보드를 쓰지 않아 선생님이 다른 일을 하는 중에도 된다(지비톡 메인 창은 켜져 있어야 함).
+
+1. 받는 사람 정하기: 받은 쪽지·업무분장표·비상연락망에서 이름과 학교를 확인한다("2-3으로 제출" = 2학년 3반 담임).
+2. `python send_note.py fill --to <이름> --school <학교> --body-file 글.txt [--attach 파일 ...]` → 채우고 멈춤. `data_dir()/send_note/before_send.png` 를 **눈으로 보고** 받는 사람(학교까지)·글·첨부를 확인한다. "학교 이름이 흐리게 읽혔습니다"가 나오면 특히.
+3. 선생님이 보내라고 한 것이면 `python send_note.py send --confirm SEND_NOTE`. 그 사이 글·받는 사람이 바뀌었으면 멈춘다. 보낸 뒤 '보낸쪽지' 맨 위를 읽어 확인한다(`after_send.png`). 안 보낼 거면 `cancel`.
+
+- 여러 명은 `--to` 를 여러 번(같은 학교). `.env` 에 `ADMIN_GBETALK__SCHOOL` 을 넣으면 `--school` 을 안 써도 된다.
+- 기록: `data_dir()/send_note/sent_log.jsonl`(글·파일 경로 — 이 PC 에만).
+
+## 대화방 — `chat_room.py`
+
+그 대화방 창이 열려 있어야 한다(가려져도 됨, 최소화는 안 됨). `--room` 은 창 제목 `[ ]` 안 방 이름의 일부(예: `3학년`).
+
+- 읽기: `python chat_room.py read --room 3학년 [--pages 6]` → 최근 대화를 이어 붙인 그림 `data_dir()/send_note/chat_NN.png`. 대화 글은 그림이라 글자로 안 나온다 → Claude 가 그림을 본다.
+- 받은 파일 저장: `python chat_room.py save --room 3학년 [--pages 1]` → 아직 [저장] 안 한 파일을 모두 `문서\GBee TALK\Talk 받은 파일` 에.
+- 올리기: `python chat_room.py post --room 3학년 --body-file 글.txt [--attach 파일 ...]` → 방·참여자·글만 보여 주고 멈춤. `--confirm SEND_CHAT` 을 붙이면 파일 → 글 순서로 올리고 `after_chat.png` 를 남긴다. **참여자가 모두 봐도 되는 내용인지** 먼저 본다.
+- 여럿이 함께 만든 자료는 대화방에 최종본을 올려 확인을 받은 뒤 쪽지로 제출한다.
 
 ## 문자(SMS) 보내기 — `gbetalk_sms.py`
 
@@ -78,6 +98,12 @@ When an observed failure changes the safe procedure, document both what happened
 
 ## 고칠 때
 
+- 지비톡 단추는 창에 메시지만 보내도 눌린다: `Button` 칸은 `BM_CLICK`, 그림으로 그린 칸(탭·목록·연필)은 `WM_MOUSEMOVE` 뒤 **0.1초 쉬고** 누름·뗌. 안 쉬면 안 먹는다(→ NOTE-SEND-001).
+- 연필 단추 `쪽지쓰기` 는 메인 창의 자식이 아니라 따로 떠 있는 창, 새 쪽지 창 제목은 `쪽지 쓰기`(띄어쓰기 다름)(→ NOTE-SEND-001).
+- 칸 번호: 쪽지 창 본문 1022 · 사용자 추가 1005 · 파일첨부 1014 · 전송 1020 · 취소 1021 / 사용자 추가 창 검색 1005 · 확인 1001 · 취소 1002 / 대화방 입력 1356 · 파일 전송 1002 · 전송 1004 / 파일 창 이름 1148(→ NOTE-SEND-001).
+- 받는 사람 검색 결과는 그림이라 OCR 로 고른다. '화천초등학교'를 '화전초들학교'로 읽은 적 있음 → 비슷하면 후보로 보되, '초등학교'는 어느 학교나 같으니 **앞의 고유한 이름만** 비교한다(→ NOTE-SEND-001).
+- 대화방 입력 칸의 '대화를 입력해주세요' 는 진짜 글로 들어 있다 → `WM_SETFOCUS` 를 주면 사라지고 `WM_KILLFOCUS` 면 돌아온다(→ NOTE-SEND-001).
+- 대화방 글은 UIA 로 안 읽힌다. 휠 메시지로 굴리며 `PrintWindow` 로 찍어 겹치는 줄을 맞춰 이어 붙인다(→ NOTE-SEND-001).
 - 빠른 저장이 "안 된다" → 먼저 켜져 있는지(`data_dir()/quick_save/running.pid`), 그다음 `events.log`(단축키·창·Enter·저장 결과·오류가 한 줄씩). `saved.jsonl` 이 없고 `저장 누름` 줄도 없으면 Enter 가 창에 안 들어간 것(→ ISSUE-QS1).
 - 빠른 저장은 지비톡 창에 **키를 하나도 보내지 않는다** — 본문은 앞 창(`@Messenger…` 클래스)의 `RICHEDIT50W` id 1022 를 UIA 값으로 읽기만(0.4초). 보낸 사람·날짜는 그림으로 그려져 UIA 로 안 읽힌다(→ ISSUE-QS1).
 - 확인 창이 앞으로 못 오면 Enter 가 지비톡으로 간다 → `AttachThreadInput` 으로 앞으로 가져오고, 실패하면 "이 창을 한 번 클릭" 안내. Alt 누르기 요령 금지(→ ISSUE-QS1).

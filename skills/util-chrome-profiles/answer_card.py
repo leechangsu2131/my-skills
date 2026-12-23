@@ -26,6 +26,7 @@ RECOMMEND_TAIL = 1500
 RECOMMEND_MAX_LEN = 200
 REPLY_TAIL = 700
 EMPTY_CLOSE_MS = 1000
+INPUT_HINT = "답을 적고 Enter (줄 바꿈 Shift+Enter)"
 DEFAULT_RECOMMEND_TEXT = "추천하는 방식으로 진행해 주세요"
 
 RECOMMEND_WORDS = ("추천", "권해", "권합니다", "권장")
@@ -316,7 +317,7 @@ class AnswerCard(QWidget):
         self.input_edit.enter_pressed.connect(self._handle_enter)
         self.input_edit.escape_pressed.connect(self.close)
         self.input_edit.setObjectName("inputEdit")
-        self.input_edit.setPlaceholderText("답을 적고 Enter (줄 바꿈 Shift+Enter)")
+        self.input_edit.setPlaceholderText(INPUT_HINT)
         self.input_edit.setMinimumHeight(56)
         self.input_edit.setMaximumHeight(100)
         input_row.addWidget(self.input_edit, 1)
@@ -480,9 +481,11 @@ class AnswerCard(QWidget):
         if self._item is None or not text.strip():
             return
         item = dict(self._item)
+        if self._on_send is not None and self._on_send(item, text) is False:   # 줄에 못 넣음 — 쓴 글을 그대로 둔다
+            self.input_edit.setPlaceholderText("보낼 수 없습니다 — [창 열기]로 직접 답해 주세요")
+            return
+        self.input_edit.setPlaceholderText(INPUT_HINT)
         self.input_edit.clear()
-        if self._on_send is not None:
-            self._on_send(item, text)
         nxt = self._on_next() if self._on_next is not None else None
         if nxt is not None:
             self._display_item(nxt, reset_input=True)

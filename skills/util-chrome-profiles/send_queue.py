@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, replace
 
 IDLE_SECONDS = 3.0
 EXPIRE_SECONDS = 20 * 60
+RESTORE_CONFIRM_SECONDS = 90.0
 STREAMING_RETRY_SECONDS = 30.0
 MAX_FAILURES = 2
 
@@ -86,7 +87,13 @@ class SendQueue:
         ))
         return True
 
-    def next_ready(self, now: float, idle_seconds: float, composing: bool) -> SendItem | None:
+    def next_ready(
+        self,
+        now: float,
+        idle_seconds: float,
+        composing: bool,
+        skip_urls: set[str] | frozenset[str] = (),
+    ) -> SendItem | None:
         """지금 보낼 항목 하나 또는 None. 3초 유휴·작성 중 아님·진행 중 없음일 때만."""
         ts = float(now)
         self.expire(ts)
@@ -95,6 +102,8 @@ class SendQueue:
         if float(idle_seconds) < IDLE_SECONDS or composing:
             return None
         for item in self._items:
+            if item.url in skip_urls:
+                continue
             if ts >= item.ready_at:
                 self._sending_url = item.url
                 return replace(item)

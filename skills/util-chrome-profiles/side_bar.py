@@ -284,6 +284,7 @@ HOTKEY_LABELS = {
     "shell_3": "명령 창 폴더 3 열기",
     "report": "문제 신고",
     "close_paused": "일시 중지 창 일괄 닫기",
+    "answer": "맨 위 물음 답 카드 열기",
 }
 
 
@@ -1155,11 +1156,11 @@ class SideBar(QWidget):
         more = max(0, len(all_rows) - len(rows))
         pending_rows = [r for r in all_rows if not r["waiting"]]
         pending_count = len(pending_rows)
-        first_pending_url = pending_rows[0]["url"] if pending_rows else ""
+        first_pending_url = next((r["url"] for r in pending_rows if r["url"]), None)
         self.ask_box.setVisible(bool(all_rows))
         signature = (
             self.collapsed,
-            tuple((r["url"], r["text"], r["waiting"]) for r in rows),
+            tuple((r["url"], r["hwnd"], r["text"], r["waiting"]) for r in rows),
             more,
             pending_count,
             len(all_rows),
@@ -1206,7 +1207,10 @@ class SideBar(QWidget):
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             button.setStyleSheet(waiting_style if row["waiting"] else pending_style)
             button.setToolTip(row["tooltip"])
-            button.clicked.connect(lambda _=False, u=row["url"]: self._activate_ask(u))
+            if row["url"]:
+                button.clicked.connect(lambda _=False, u=row["url"]: self._activate_ask(u))
+            else:   # 대화 주소를 아직 못 읽음 — 카드로는 보낼 곳을 모르니 창을 연다
+                button.clicked.connect(lambda _=False, r=row: self.manager.side_bar_activate(r))
             self.ask_layout.addWidget(button)
         if more > 0:
             more_label = QLabel(f"… 외 {more}")

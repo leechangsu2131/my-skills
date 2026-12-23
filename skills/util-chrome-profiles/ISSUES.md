@@ -663,9 +663,13 @@
 - → 노하우: 없음(아직 안 함)
 
 ### ISSUE-184: 띠에서 바로 답하기 — '답할 것' 줄과 답 카드 (2026-12-23, 선생님 "내가 볼 곳은 하나 … 자동 처리가 실패하면 내가 발견하기 전에" — 띠 하나 구조)
-- **상태**: 📌 지시서 됨 — 코덱스에 맡기기 기다림(183 뒤)
+- **상태**: 🟡 구현 — 실제 확인 신호 기다림
 - **지시서**: `docs/plans/one-side-bar/ga2-cp184-answer-card.md` · 구조와 까닭: `docs/reviews/workflow-2026-12-23.md` '정한 구조'
-- → 노하우: 없음(아직 안 함)
+- **고친 것**: `answer_card.py`(`AnswerCard`, 추천 문장·위험 낱말 확인·Enter/Shift+Enter/Esc·`답할 것 없음` 1초 자동 닫기), `send_queue.py`(`SendQueue`, 3초 유휴·작성 중 대기·60초 유지·20분 만료 글 보존·중복 방지·`skip_urls`), `side_bar.py`(`답할 것` 오래 기다린 순 최대 8줄+`… 외 n`, 대기 중 `↑`, `전체 계정` 접기·기억, 예전 할 일 6줄 없애고 `▶ 소진됐다 풀린 N개` 는 바로 `resume_spent` 호출, `HOTKEY_LABELS["answer"]`), `chrome_profiles.py`(답 카드 연결·`send_queue.json` 종료/자동 다시 켜기 저장 및 시작 시 읽고 삭제·90초 안에 같은 주소·`kind=='ask'` 확인 안 되면 `failed` 로 글 보존·단축키 `answer` 기본 `Ctrl+Alt+A`), `confirm_check.py` 184, `README.md`, `references/windows.md`.
+- **시험**: `test_side_bar.py`·`test_send_queue.py`·`test_answer_card.py`·`test_confirm_check.py`·`test_issue181_hotkeys.py` 통과(새 시험 `test_answer_hotkey_no_conflict`, `test_queue_restored_only_if_still_asking`, `test_queue_restore_timeout_keeps_text` 포함).
+- **총괄 검토에서 고친 것**(작업자 안티그래비티 262a188·192·195): ① '입력칸에 못 넣음'은 글이 이미 들어갔을 수 있어 다시 보내지 않음(두 번 가는 것 막기) ② 줄에 못 넣으면 카드가 쓴 글을 안 지움 ③ 대화 주소를 못 읽은 줄은 다른 물음의 카드 대신 창을 엶 ④ 보낸 물음은 60초 숨김. 줄에서 기다리는 사이 물음이 바뀌면 안 보냄.
+- **확인 신호**: `확인 신호 — 띠에서 답 보냄: .+ \(ISSUE-184\)` (`confirm_check.py --issue 184`, since `2026-12-23`).
+- → 노하우: `docs/plans/one-side-bar/README.md` '해 보고 안 것'
 
 ### ISSUE-183: 자동 처리가 실패하면 띠 맨 위에 · 하루 숫자 (2026-12-23, 선생님 "내가 볼 곳은 하나 … 자동 처리가 실패하면 내가 발견하기 전에" — 띠 하나 구조)
 - **상태**: 🟡 구현 — 실제 확인 신호 기다림

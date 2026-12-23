@@ -330,3 +330,17 @@ def test_issue_183_signals(tmp_path: Path):
     assert res.bad_count == 0
     assert cc.SIGNALS[183]["since"] == "2026-12-23"
     assert cc.SIGNALS[183]["bad"] == []
+
+
+def test_issue_184_signals(tmp_path: Path):
+    log = tmp_path / "automation.log"
+    log.write_text(
+        "[2026-12-23 09:10:00] 확인 신호 — 띠에서 답 보냄: 161 누른 뒤 4초 (ISSUE-184)\n",
+        encoding="utf-8",
+    )
+    res = cc.run_checks(tmp_path, issues=[184])[0]
+    assert res.status == cc.STATUS_OK
+    assert res.ok_count == 1
+    assert res.bad_count == 0
+    assert cc.SIGNALS[184]["since"] == "2026-12-23"
+    assert cc.SIGNALS[184]["bad"] == []

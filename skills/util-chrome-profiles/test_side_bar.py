@@ -1345,7 +1345,7 @@ def test_resume_row_calls_resume_spent(qapp, tmp_path, monkeypatch):
 
         def screen(self): return qapp.primaryScreen()
         def dashboard_state(self): return self._state
-        def resume_spent(self): self.resumed += 1
+        def resume_spent_from_band(self): self.resumed += 1
         def open_dashboard(self): self.dashboard_opened += 1
         def side_bar_activate(self, item): self.activated.append(item)
 
@@ -2266,3 +2266,45 @@ def test_long_title_never_widens_row():
     title = row.findChild(side_bar.ElidedLabel)
     title.resize(110, 20); title._fit()
     assert title.text().endswith("…") and title.full_text == info["task"]
+
+
+def test_dialog_fronter_moves_hidden_dialog_next_to_band(qapp, tmp_path, monkeypatch):
+    """뒤에 뜬 확인 창만, 새로 뜬 때 한 번만 띠 옆 맨 위로(ISSUE-196)."""
+    from PySide6.QtWidgets import QMessageBox
+    from side_bar import DialogFronter
+    _isolated_settings(monkeypatch, tmp_path)
+
+    class FakeManager:
+        def __init__(self): self.signals = []
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self): return {"groups": [], "todo": []}
+        def confirm_signal(self, issue, text): self.signals.append((issue, text))
+
+    mgr = FakeManager()
+    bar = SideBar(mgr)
+    bar.dialog_fronter.timer.stop()
+    box = QMessageBox()
+    box.setWindowTitle("창 한 번에 닫기")
+    now = {"dlg": None, "front": False}
+    raised = []
+    fronter = DialogFronter(bar, find=lambda: now["dlg"], is_front=lambda: now["front"], raise_window=raised.append)
+    fronter.timer.stop()
+    try:
+        assert fronter.check() is False
+        box.show()
+        qapp.processEvents()
+        now["dlg"] = box
+        assert fronter.check() is True
+        assert raised == [int(box.winId())]
+        assert qapp.primaryScreen().availableGeometry().contains(box.frameGeometry().center())
+        assert [i for i, _t in mgr.signals].count(196) == 1
+        assert fronter.check() is False          # 옮긴 뒤 선생님이 끌어다 놓아도 다시 안 건드림
+        now["dlg"] = None
+        fronter.check()
+        now.update(dlg=box, front=True)          # 이미 앞에 있으면 그대로
+        assert fronter.check() is False
+        assert len(raised) == 1
+    finally:
+        box.close()
+        bar.close()
+        qapp.processEvents()

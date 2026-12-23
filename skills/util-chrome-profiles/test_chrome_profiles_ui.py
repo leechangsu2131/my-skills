@@ -2606,7 +2606,11 @@ def test_spent_recorded_when_seen_and_resumed_open_or_closed(qapp, tmp_path, mon
         launched, idle = [], []
         monkeypatch.setattr(mgr, "launch_next", lambda: launched.extend(mgr.launch_queue) or mgr.launch_queue.clear())
         monkeypatch.setattr(mgr, "when_idle", lambda hwnd, fn: idle.append(hwnd))
-        assert mgr.resume_spent(confirm=False) == 2
+        shown = []
+        monkeypatch.setattr(mgr.popup, "show_text", lambda text, seconds=6: shown.append(text))
+        monkeypatch.setattr(cp.QMessageBox, "question", lambda *a, **k: pytest.fail("띠에서는 묻지 않는다(ISSUE-196)"))
+        assert mgr.resume_spent_from_band() == 2
+        assert len(shown) == 1 and shown[0].startswith("▶ 이어서 2개")
         assert launched == [("Profile 1", chat1, True)] and idle == [802]   # 닫힌 건 열고, 열린 창은 기록 대화로 옮김
         assert mgr.pending_send == {"Profile 1"} and set(mgr.pending_continue) == {"Profile 1", "Profile 2"}
         assert mgr.spent_count() == 0   # 막 시도한 것은 거듭 안 엶

@@ -10,7 +10,7 @@ import re
 import time
 from typing import Callable
 
-from PySide6.QtCore import QEvent, Qt, QTimer, QSettings, QPoint
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QSettings, QPoint
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QSizePolicy,
@@ -880,6 +880,70 @@ class AppBar:
             self.registered = False
 
 
+def _foreground_is_ours() -> bool:
+    """맨 앞 창이 이 매니저의 창인가. 알 수 없으면 True(손대지 않음)."""
+    if not hasattr(ctypes, "windll"):
+        return True
+    u = ctypes.windll.user32
+    u.GetForegroundWindow.restype = ctypes.c_void_p
+    pid = ctypes.wintypes.DWORD()
+    u.GetWindowThreadProcessId(ctypes.c_void_p(u.GetForegroundWindow()), ctypes.byref(pid))
+    return pid.value == ctypes.windll.kernel32.GetCurrentProcessId()
+
+
+def _raise_without_focus(hwnd: int) -> None:
+    """맨 위로만 올리고 키보드는 가져오지 않는다 — 다른 창에 치던 Enter 가 '예'로 눌리지 않게."""
+    if hasattr(ctypes, "windll"):
+        # HWND_TOPMOST, SWP_NOSIZE | NOMOVE | NOACTIVATE | NOOWNERZORDER(매니저 창은 그대로)
+        ctypes.windll.user32.SetWindowPos(ctypes.c_void_p(hwnd), ctypes.c_void_p(-1), 0, 0, 0, 0,
+                                          0x0001 | 0x0002 | 0x0010 | 0x0200)
+
+
+class DialogFronter(QObject):
+    """띠·단축키로 부른 확인 창이 다른 창 뒤에 숨으면 띠 옆 맨 위로 옮긴다(ISSUE-196).
+    띠는 초점을 안 받는 창이라 거기서 부른 창은 앞으로 나오지 못했다. 창이 새로 뜬 때 한 번만 본다."""
+    POLL_MS = 250
+
+    def __init__(self, side_bar, *, find=QApplication.activeModalWidget, is_front=_foreground_is_ours,
+                 raise_window=_raise_without_focus):
+        super().__init__(side_bar)
+        self.side_bar = side_bar
+        self._find, self._is_front, self._raise = find, is_front, raise_window
+        self._seen = None
+        self.timer = QTimer(self)
+        self.timer.setInterval(self.POLL_MS)
+        self.timer.timeout.connect(self.check)
+        self.timer.start()
+
+    def check(self) -> bool:
+        dlg = self._find()
+        if dlg is None or not dlg.isVisible():
+            self._seen = None
+            return False
+        if dlg is self._seen:
+            return False
+        self._seen = dlg
+        if self._is_front():
+            return False
+        self.place(dlg)
+        self._raise(int(dlg.winId()))
+        _emit_signal(self.side_bar.manager, 196, f"뒤에 뜬 확인 창을 앞으로: {dlg.windowTitle()}")
+        return True
+
+    def place(self, dlg) -> None:
+        avail = self.side_bar.target_screen().availableGeometry()
+        frame = dlg.frameGeometry()
+        w, h = frame.width(), frame.height()
+        if self.side_bar.isVisible():
+            band = self.side_bar.frameGeometry()
+            x = band.left() - w - 8
+            y = QCursor.pos().y() - h // 2 if band.contains(QCursor.pos()) else band.top() + 60
+        else:
+            x, y = avail.center().x() - w // 2, avail.center().y() - h // 2
+        dlg.move(max(avail.left() + 4, min(x, avail.right() - w - 4)),
+                 max(avail.top() + 4, min(y, avail.bottom() - h - 4)))
+
+
 class SideBar(QWidget):
     def __init__(self, manager, parent=None):
         flags = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
@@ -981,6 +1045,7 @@ class SideBar(QWidget):
         self.layout.addWidget(self._folded_spacer, 1)
         self.appbar = AppBar(int(self.winId()))
         self.hotkey_sheet = HotkeySheet(manager, self, settings=self.settings)
+        self.dialog_fronter = DialogFronter(self)
         self._sync_top_buttons()
         self._sync_account_header()
         self.setFixedWidth(appbar_width(self.collapsed, self.band_width))
@@ -1764,7 +1829,7 @@ class SideBar(QWidget):
             fn()
 
     def _activate_resume(self) -> None:
-        fn = getattr(self.manager, "resume_spent", None)
+        fn = getattr(self.manager, "resume_spent_from_band", None)
         if callable(fn):
             fn()
 

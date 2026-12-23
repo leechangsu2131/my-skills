@@ -209,6 +209,44 @@ def aumid_table(profiles: dict[str, dict]) -> dict[str, str]:
 
 _exe_cache: dict[int, bool] = {}
 
+# EnumWindows may call back hundreds of times. PyDLL keeps the GIL held across
+# these small user32 calls, avoiding a GIL handoff for every window.
+_enum_user32 = ctypes.PyDLL("user32", use_last_error=True)
+_ENUM_PROC = ctypes.PYFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+_enum_user32.EnumWindows.argtypes = [_ENUM_PROC, ctypes.wintypes.LPARAM]
+_enum_user32.EnumWindows.restype = ctypes.wintypes.BOOL
+_enum_user32.IsWindowVisible.argtypes = [ctypes.wintypes.HWND]
+_enum_user32.IsWindowVisible.restype = ctypes.wintypes.BOOL
+_enum_user32.GetClassNameW.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.LPWSTR, ctypes.c_int]
+_enum_user32.GetClassNameW.restype = ctypes.c_int
+_enum_user32.GetWindowTextLengthW.argtypes = [ctypes.wintypes.HWND]
+_enum_user32.GetWindowTextLengthW.restype = ctypes.c_int
+_enum_user32.GetWindow.argtypes = [ctypes.wintypes.HWND, ctypes.c_uint]
+_enum_user32.GetWindow.restype = ctypes.wintypes.HWND
+_enum_user32.GetWindowThreadProcessId.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.DWORD)]
+_enum_user32.GetWindowThreadProcessId.restype = ctypes.wintypes.DWORD
+def top_windows(class_name: str) -> list[tuple[int, int]]:
+    """보이고 제목이 있는 지정 클래스의 소유자 없는 최상위 창을 Z 순서로 돌려준다."""
+    handles: list[int] = []
+    callback = _ENUM_PROC(lambda hwnd, _param: (handles.append(int(hwnd)) or True))
+    if not _enum_user32.EnumWindows(callback, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    found: list[tuple[int, int]] = []
+    for hwnd in handles:
+        if not _enum_user32.IsWindowVisible(hwnd):
+            continue
+        class_buf = ctypes.create_unicode_buffer(256)
+        if not _enum_user32.GetClassNameW(hwnd, class_buf, len(class_buf)) or class_buf.value != class_name:
+            continue
+        if _enum_user32.GetWindowTextLengthW(hwnd) <= 0:
+            continue
+        if _enum_user32.GetWindow(hwnd, win32con.GW_OWNER):
+            continue
+        pid = ctypes.wintypes.DWORD()
+        _enum_user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        found.append((hwnd, int(pid.value)))
+    return found
+
 
 def _is_chrome_pid(pid: int) -> bool:
     if pid not in _exe_cache:
@@ -269,41 +307,15 @@ def window_aumid(hwnd: int) -> str | None:
 
 def chrome_windows() -> list[int]:
     """보이는 Chrome·Edge 브라우저 창(대화상자·팝업 제외)."""
-    found = []
-
-    def callback(hwnd, _):
-        if (win32gui.IsWindowVisible(hwnd) and win32gui.GetClassName(hwnd) == "Chrome_WidgetWin_1"
-                and win32gui.GetWindowText(hwnd) and not win32gui.GetWindow(hwnd, win32con.GW_OWNER)
-                and _is_chrome_pid(win32process.GetWindowThreadProcessId(hwnd)[1])):
-            found.append(hwnd)
-        return True
-
-    win32gui.EnumWindows(callback, None)
-    return found
+    return [hwnd for hwnd, pid in top_windows("Chrome_WidgetWin_1") if _is_chrome_pid(pid)]
 
 
 def vscode_windows() -> list[int]:
     """보이는 VS Code(Code.exe) 최상위 창을 Z 순서(가장 최근 사용 순)로 돌려준다."""
-    found: list[int] = []
-
-    def callback(hwnd, _):
-        try:
-            if (win32gui.IsWindowVisible(hwnd)
-                    and win32gui.GetClassName(hwnd) == "Chrome_WidgetWin_1"
-                    and win32gui.GetWindowText(hwnd)
-                    and not win32gui.GetWindow(hwnd, win32con.GW_OWNER)):
-                pid = win32process.GetWindowThreadProcessId(hwnd)[1]
-                if _pid_exe_name(pid) == "code.exe":
-                    found.append(hwnd)
-        except Exception:
-            pass
-        return True
-
     try:
-        win32gui.EnumWindows(callback, None)
+        return [hwnd for hwnd, pid in top_windows("Chrome_WidgetWin_1") if _pid_exe_name(pid) == "code.exe"]
     except Exception:
-        pass
-    return found
+        return []
 
 
 def recent_vscode_window(windows: list[int] | None = None) -> int | None:
@@ -7572,6 +7584,8 @@ class Manager(QMainWindow):
         QTimer.singleShot(60_000, lambda: run_in_background(self._check_scheduled_task_failures))
         self._code_changed: list[str] = []
         self._code_snapshot: dict[str, float] = {}   # 앞 차례에 본 코드 시각 — 1분 그대로여야 다시 켬(ISSUE-084)
+        self._syntax_result: list[str] = []
+        self._syntax_stamps: dict[str, float] = {}
         self._code_check_running = False
         self._auto_restarting = False
         self.code_timer = QTimer(self)   # 켠 뒤 코드가 바뀌었는지 1분마다(ISSUE-075)
@@ -8555,7 +8569,15 @@ class Manager(QMainWindow):
         if self._code_check_running:
             return
         self._code_check_running = True
-        job = BackgroundCall(lambda: code_update.changed_since(CODE_AT_START))
+        def check():
+            changed = code_update.changed_since(CODE_AT_START)
+            if not changed:
+                return changed, None, None
+            stamps = code_update.code_stamps()
+            broken = self._syntax_result if stamps == self._syntax_stamps else code_update.broken_files()
+            return changed, broken, stamps
+
+        job = BackgroundCall(check)
         self._code_check_job = job
         job.signals.finished.connect(self._code_check_finished)
         QThreadPool.globalInstance().start(job)
@@ -8569,7 +8591,13 @@ class Manager(QMainWindow):
             return
         if elapsed_ms > UI_SLOW_MS:
             automation_log("code_check background git", [f"{elapsed_ms:.1f}ms"])
+        changed, broken, stamps = changed
+        if stamps is not None:
+            self._syntax_result = broken or []
+            self._syntax_stamps = stamps
         self.timed("code_check", self._apply_code_update, changed)
+        if stamps is not None and self._syntax_result:
+            self.statusBar().showMessage("새 판 문법 오류 — " + ", ".join(self._syntax_result[:3]), 60000)
 
     def _apply_code_update(self, changed: list[str]) -> None:
         """git 결과만 화면 스레드에서 반영한다."""
@@ -8596,14 +8624,8 @@ class Manager(QMainWindow):
         """지금 새 판으로 다시 켜면 안 되는 까닭('' = 켜도 됨, ISSUE-084)."""
         if not self.auto_restart_box.isChecked():
             return "꺼 둠"
-        stamps = code_update.code_stamps()
-        stable = stamps == self._code_snapshot
-        self._code_snapshot = stamps
-        if not stable:
+        if self._code_check_running:
             return "코드가 바뀌는 중"
-        broken = code_update.broken_files()
-        if broken:
-            return "문법 오류 " + ", ".join(broken[:3])
         if user_idle_seconds() < RESTART_IDLE:
             return "사용 중"
         if (self.building or QApplication.activeModalWidget() or QApplication.activePopupWidget()
@@ -8611,6 +8633,15 @@ class Manager(QMainWindow):
             return "대화 상자·진행 창"
         if self.busy_work():
             return "하던 일"
+        stamps = code_update.code_stamps()
+        if stamps != self._syntax_stamps:
+            return "코드가 바뀌는 중"
+        if self._syntax_result:
+            return "문법 오류 " + ", ".join(self._syntax_result[:3])
+        stable = stamps == self._code_snapshot
+        self._code_snapshot = stamps
+        if not stable:
+            return "코드가 바뀌는 중"
         return ""
 
     def busy_work(self) -> bool:
@@ -10161,12 +10192,14 @@ class Manager(QMainWindow):
         self.check_restore_bubbles(now)
         self._auto_report_new_failures(now_dt)
         self.log_state(now)
+        dashboard_started = time.perf_counter()
         if self.dashboard and self.dashboard.running:
             self.handle_dashboard_actions()
             if now - self._dashboard_at >= 2:
                 self._dashboard_at = now
                 self.dashboard.set_state(self.dashboard_state())
                 self.dashboard.set_chats(self.dashboard_chats())
+        self._monitor_dashboard_ms = (time.perf_counter() - dashboard_started) * 1000.0
         idle_limit = self.idle_spin.value()
         for hwnd, st in self.windows.items():
             lines = [self.label(hwnd), self._window_title_cache.get(hwnd, "")[:34]]
@@ -10206,7 +10239,8 @@ class Manager(QMainWindow):
                 st["item"].setText(new_text)
         elapsed_ms = (time.perf_counter() - tick_started) * 1000.0
         if elapsed_ms > UI_SLOW_MS:
-            automation_log("monitor 단계", [f"{elapsed_ms:.1f}ms (창 동기화 {sync_ms:.1f}ms, 캡처·작업 {capture_work_ms:.1f}ms, 나머지 {elapsed_ms - sync_ms - capture_work_ms:.1f}ms)"])
+            dashboard_ms = getattr(self, "_monitor_dashboard_ms", 0.0)
+            automation_log("monitor 단계", [f"{elapsed_ms:.1f}ms (창 동기화 {sync_ms:.1f}ms, 캡처·작업 {capture_work_ms:.1f}ms, 현황판 {dashboard_ms:.1f}ms, 나머지 {elapsed_ms - sync_ms - capture_work_ms - dashboard_ms:.1f}ms)"])
 
     def _request_window_titles(self) -> None:
         """창 제목 조회는 창 프로세스 응답을 기다릴 수 있어 스레드풀에서 읽는다."""

@@ -121,12 +121,10 @@ def test_vscode_windows_z_order_and_switch_app_focus(qapp, tmp_path, monkeypatch
         50: {"visible": True, "cls": "Chrome_WidgetWin_1", "title": "a.py - Visual Studio Code", "owner": 0, "pid": 1002, "exe": "code.exe"},
         60: {"visible": True, "cls": "Chrome_WidgetWin_1", "title": "b.py - Visual Studio Code", "owner": 0, "pid": 1003, "exe": "code.exe"},
     }
-    monkeypatch.setattr(cp.win32gui, "EnumWindows", lambda cb, _: [cb(h, None) for h in fake_windows])
-    monkeypatch.setattr(cp.win32gui, "IsWindowVisible", lambda h: fake_windows[h]["visible"])
-    monkeypatch.setattr(cp.win32gui, "GetClassName", lambda h: fake_windows[h]["cls"])
-    monkeypatch.setattr(cp.win32gui, "GetWindowText", lambda h: fake_windows[h]["title"])
-    monkeypatch.setattr(cp.win32gui, "GetWindow", lambda h, _cmd: fake_windows[h]["owner"])
-    monkeypatch.setattr(cp.win32process, "GetWindowThreadProcessId", lambda h: (1, fake_windows[h]["pid"]))
+    monkeypatch.setattr(cp, "top_windows", lambda _class: [
+        (h, row["pid"]) for h, row in fake_windows.items()
+        if row["visible"] and row["cls"] == "Chrome_WidgetWin_1" and row["title"] and not row["owner"]
+    ])
     monkeypatch.setattr(cp, "_pid_exe_name", lambda pid: {1001: "chrome.exe", 1002: "code.exe", 1003: "code.exe"}.get(pid, ""))
 
     assert cp.vscode_windows() == [50, 60]

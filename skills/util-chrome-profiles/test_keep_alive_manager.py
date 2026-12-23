@@ -55,23 +55,39 @@ def test_auto_and_button_restart_not_marked(qapp, tmp_path, monkeypatch, manager
         manager.deleteLater()
 
 
-def test_windows_shutdown_not_marked(qapp, tmp_path, monkeypatch, manager_env):
+def test_windows_shutdown_marks_closed_at_once(qapp, tmp_path, monkeypatch, manager_env):
     _, marker = manager_env
     manager = _manager(tmp_path, monkeypatch)
     _mark_started(manager, marker)
-    manager._windows_shutdown_pending = True
-    manager.close()
-    assert keep_alive.read_marker(marker)["closed_by_user"] is False
-
-
-def test_cancelled_shutdown_then_user_close_marks(qapp, tmp_path, monkeypatch, manager_env):
-    _, marker = manager_env
-    manager = _manager(tmp_path, monkeypatch)
-    _mark_started(manager, marker)
-    manager._windows_shutdown_pending = True
-    manager._windows_shutdown_pending = False
+    manager.windows_shutdown_started()   # 창이 닫히기 전에 강제로 끝나도 표시는 남아 있어야
+    assert keep_alive.read_marker(marker)["closed_by_user"] is True
     manager.close()
     assert keep_alive.read_marker(marker)["closed_by_user"] is True
+
+
+def test_cancelled_shutdown_watches_again(qapp, tmp_path, monkeypatch, manager_env):
+    _, marker = manager_env
+    manager = _manager(tmp_path, monkeypatch)
+    _mark_started(manager, marker)
+    manager.windows_shutdown_started()
+    manager._windows_shutdown_cancelled()
+    assert keep_alive.read_marker(marker)["closed_by_user"] is False
+    manager.close()
+    assert keep_alive.read_marker(marker)["closed_by_user"] is True
+
+
+def test_setting_saved_on_this_pc(qapp, tmp_path, monkeypatch, manager_env):
+    setting = tmp_path / "setting.json"
+    monkeypatch.setattr(keep_alive, "setting_path", lambda: setting)
+    manager = _manager(tmp_path, monkeypatch)
+    try:
+        assert keep_alive.revive_enabled(setting) is True
+        manager.set_keep_alive(False)
+        assert keep_alive.revive_enabled(setting) is False
+        manager.set_keep_alive(True)
+        assert keep_alive.revive_enabled(setting) is True
+    finally:
+        manager.close()
 
 
 def test_marker_error_does_not_block_close(qapp, tmp_path, monkeypatch, manager_env):

@@ -19410,6 +19410,10 @@ class Manager(QMainWindow):
         act_auto_resume.setCheckable(True)
         act_auto_resume.setChecked(self.cfg.get("auto_resume", True))
         act_auto_resume.toggled.connect(self.set_auto_resume)
+        act_revive = sub.addAction("갑자기 꺼지면 다시 켜기 (이 PC)")
+        act_revive.setCheckable(True)
+        act_revive.setChecked(keep_alive.revive_enabled(keep_alive.setting_path()))
+        act_revive.toggled.connect(self.set_keep_alive)
         act_result = sub.addAction("명령 창 결과를 복사해 온 대화에 저절로 넣기")
         act_result.setCheckable(True)
         act_result.setChecked(self.cfg.get("shell_result_auto", True))
@@ -19451,6 +19455,15 @@ class Manager(QMainWindow):
         if before != bool(enabled):
             automation_log("설정 바뀜 — 이 PC 화면에서", [f"auto_resume: {before} → {bool(enabled)}"])
         self.save()
+
+    def set_keep_alive(self, enabled: bool) -> None:
+        """매니저가 오류로 꺼졌을 때 예약 작업(keep_alive.py)이 다시 켤지 — 이 PC 만(ISSUE-187)."""
+        try:
+            keep_alive.set_revive_enabled(keep_alive.setting_path(), enabled)
+        except OSError as exc:
+            self.statusBar().showMessage(f"설정을 저장하지 못했습니다 — {exc}", 20000)
+            return
+        automation_log("설정 바뀜 — 이 PC 화면에서", [f"갑자기 꺼지면 다시 켜기: {bool(enabled)}"])
 
     def set_shell_result_auto(self, enabled: bool) -> None:
         before = bool(self.cfg.get("shell_result_auto", True))
@@ -20999,13 +21012,26 @@ class Manager(QMainWindow):
     def _mark_user_close(self) -> None:
         if (not getattr(self, "_keep_alive_started", False)
                 or getattr(self, "_auto_restarting", False)
-                or getattr(self, "_manual_restarting", False)
-                or getattr(self, "_windows_shutdown_pending", False)):
+                or getattr(self, "_manual_restarting", False)):
             return
         try:
             keep_alive.mark_closed_by_user(keep_alive.marker_path())
         except Exception as exc:
             diag_log.record_event("manager_marker_close_failed", component="manager", error_type=type(exc).__name__)
+
+    def windows_shutdown_started(self) -> None:
+        """PC 를 끄거나 다시 켜는 것도 직접 끈 것으로 — 다음에 켰을 때 저절로 뜨지 않게(선생님 12-23).
+        곧 강제로 끝날 수 있어 창이 닫히길 기다리지 않고 바로 적는다. 2분 뒤에도 살아 있으면 끄기를 취소한 것."""
+        self._mark_user_close()
+        QTimer.singleShot(120_000, self, self._windows_shutdown_cancelled)
+
+    def _windows_shutdown_cancelled(self) -> None:
+        if not getattr(self, "_keep_alive_started", False):
+            return
+        try:
+            keep_alive.mark_started(keep_alive.marker_path())
+        except Exception as exc:
+            diag_log.record_event("manager_marker_start_failed", component="manager", error_type=type(exc).__name__)
 
     def closeEvent(self, event):
         self._mark_user_close()
@@ -21058,8 +21084,7 @@ def main():
     def windows_shutdown_requested(session_manager):
         for widget in QApplication.topLevelWidgets():
             if isinstance(widget, Manager):
-                widget._windows_shutdown_pending = True
-                QTimer.singleShot(120_000, lambda w=widget: setattr(w, "_windows_shutdown_pending", False))
+                widget.windows_shutdown_started()
 
     app.commitDataRequest.connect(windows_shutdown_requested)
 

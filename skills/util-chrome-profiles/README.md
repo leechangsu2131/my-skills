@@ -15,7 +15,7 @@
 | `Ctrl + Alt + PageDown` | 띠: 다음 그룹 / 한 화면 아래 | `sidebar_next` |
 | `Ctrl + Alt + PageUp` | 띠: 이전 그룹 / 한 화면 위 | `sidebar_prev` |
 | `Ctrl + Alt + R` | 마지막 답의 코드 블록 실행 | `code_run` |
-| `Ctrl + Alt + 1~3` | 명령 창 폴더 1~3 열기 (맨 앞 창 프로필과 짝지어 열기) | `shell_1`~`shell_3` |
+| `Ctrl + Alt + 1~9` | 정해 둔 명령 창 폴더 열기 (맨 앞 창 프로필과 짝지어 열기). 폴더는 `🛠 도구 → ⌨ 단축키 보기·바꾸기` 아래쪽 `+ 폴더 더하기` 로 몇 개든 | `shell_1`~`shell_9` |
 | `Ctrl + Alt + Q` | 문제 신고 묶음 저장 (화면·최근 30분 기록·상태·최근 3일 커밋) | `report` |
 | `Ctrl + Alt + W` | 일시 중지 창 일괄 닫기 (닫기 전에 묻는다, 없으면 작은 안내만) | `close_paused` |
 | `Ctrl + Alt + A` | 맨 위 물음 답 카드 열기 (없으면 '답할 것 없음' 1초) | `answer` |

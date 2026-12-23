@@ -409,9 +409,7 @@ HOTKEY_LABELS = {
     "sidebar_prev": "이전 그룹 / 한 화면 위",
     "code_run": "마지막 답 코드 블록 실행",
     "app_switch": "매니저 앞으로",
-    "shell_1": "명령 창 폴더 1 열기",
-    "shell_2": "명령 창 폴더 2 열기",
-    "shell_3": "명령 창 폴더 3 열기",
+    **{f"shell_{i}": f"명령 창 폴더 {i} 열기" for i in range(1, 10)},
     "report": "문제 신고",
     "close_paused": "일시 중지 창 일괄 닫기",
     "answer": "맨 위 물음 답 카드 열기",
@@ -425,12 +423,20 @@ def _display_hotkey(key: str) -> str:
     return re.sub(r"(?i)\bhanja\b", "한자", key)
 
 
-def hotkey_sheet_lines(hotkeys: dict) -> list[str]:
-    """Alt 단축키 안내 창에 띄울 줄 목록. 빈 값은 빼고, slot_0~8 은 한 줄로 묶는다."""
+def hotkey_sheet_lines(hotkeys: dict, shell_folders: list[str] | None = None) -> list[str]:
+    """Alt 단축키 안내 창에 띄울 줄 목록. 빈 값은 빼고, slot_0~8 은 한 줄로 묶는다.
+    shell_folders 를 주면 정한 폴더만 그 이름으로(ISSUE-189)."""
     hotkeys = hotkeys or {}
     lines = []
     for name, label in HOTKEY_LABELS.items():
         key = str(hotkeys.get(name) or "").strip()
+        if name.startswith("shell_") and shell_folders is not None:
+            no = int(name[6:])
+            folder = shell_folders[no - 1] if no <= len(shell_folders) else ""
+            if not folder:
+                continue
+            first = folder.split(";")[0].strip().rstrip("\\/")
+            label = "명령 창: " + re.split(r"[\\/]", first)[-1]
         if key:
             lines.append(f"{_display_hotkey(key)}  {label}")
     if any(str(hotkeys.get(f"slot_{i}") or "").strip() for i in range(9)):
@@ -510,8 +516,9 @@ class HotkeySheet(QWidget):
             self.hide()
 
     def show_sheet(self):
-        hotkeys = (getattr(self.manager, "cfg", None) or {}).get("hotkeys", {})
-        self.body.setText("\n".join(hotkey_sheet_lines(hotkeys)))
+        cfg = getattr(self.manager, "cfg", None) or {}
+        hotkeys = cfg.get("hotkeys", {})
+        self.body.setText("\n".join(hotkey_sheet_lines(hotkeys, cfg.get("shell_folders") or [])))
         self.adjustSize()
         screen = self.side_bar.target_screen() if self.side_bar else QGuiApplication.primaryScreen()
         avail = screen.availableGeometry()

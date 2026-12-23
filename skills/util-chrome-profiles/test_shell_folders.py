@@ -1,0 +1,133 @@
+"""명령 창 폴더 여러 개·PC 마다 다른 경로·신고 글 안 잃기 (ISSUE-189)."""
+import os
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+import chrome_profiles as cp
+import side_bar as sb
+import state_log
+from test_chrome_profiles_ui import _make_manager, qapp  # noqa: F401
+
+
+@pytest.fixture
+def pc(tmp_path, monkeypatch):
+    home, repos = tmp_path / "Users" / "user", tmp_path / "repos"
+    for name in ("my-skills", "HomePage"):
+        (repos / name).mkdir(parents=True)
+    (home / "Documents" / "vault").mkdir(parents=True)
+    monkeypatch.setattr(cp, "REPOS_ROOT", repos)
+    monkeypatch.setattr(cp.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    return home, repos
+
+
+def test_other_pc_path_opens_here(pc):
+    home, repos = pc
+    assert cp.resolve_shell_folder("C:/Users/lee21/Documents/GitHub/my-skills") == str(repos / "my-skills")
+    assert cp.resolve_shell_folder(r"C:\Users\lee21\Documents\vault") == str(home / "Documents" / "vault")
+    assert cp.resolve_shell_folder("HomePage") == str(repos / "HomePage")
+    assert cp.resolve_shell_folder("C:/Users/lee21/Documents/GitHub/leechangsu") == ""
+    assert cp.resolve_shell_folder("C:/Users/lee21/none;HomePage") == str(repos / "HomePage")
+    assert cp.resolve_shell_folder("") == ""
+
+
+def test_saved_form_works_on_both_pcs(pc):
+    home, repos = pc
+    assert cp.portable_shell_folder(str(repos / "my-skills")) == "my-skills"
+    saved = cp.portable_shell_folder(str(home / "Documents" / "vault"))
+    assert saved == r"%USERPROFILE%\Documents\vault" and cp.resolve_shell_folder(saved) == str(home / "Documents" / "vault")
+    assert cp.portable_shell_folder("C:/Users/lee21/x;HomePage") == "C:/Users/lee21/x;HomePage"
+
+
+def test_editor_adds_removes_and_saves_many(qapp, pc, tmp_path, monkeypatch):  # noqa: F811
+    _home, repos = pc
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(mgr, "unregister_hotkeys", lambda: None)
+        monkeypatch.setattr(mgr, "register_hotkeys", lambda: None)
+        ed = cp.ShellFolderEditor(["my-skills", "HomePage"], mgr.cfg["hotkeys"])
+        for i in range(9):
+            (repos / f"r{i}").mkdir()
+            ed.add_row(f"r{i}")
+        ed.rows[1]["key"].setText("Ctrl+Alt+F9")
+        assert ed.rows[8]["key"].isEnabled() and not ed.rows[9]["key"].isEnabled()
+        ed.remove_row(ed.rows[2])
+        assert mgr.save_shell_folders(ed) == []
+        assert mgr.cfg["shell_folders"] == ["my-skills", "HomePage"] + [f"r{i}" for i in range(1, 9)]
+        assert mgr.cfg["hotkeys"]["shell_2"] == "Ctrl+Alt+F9" and mgr.cfg["hotkeys"]["shell_4"] == "Ctrl+Alt+4"
+        ed.rows[0]["key"].setText("Ctrl+Alt+Q")   # 문제 신고와 겹침 → 폴더도 안 바뀜
+        ed.remove_row(ed.rows[-1])
+        assert mgr.save_shell_folders(ed) and len(mgr.cfg["shell_folders"]) == 10
+    finally:
+        mgr.close()
+
+
+def test_cancelled_browse_leaves_no_empty_row(qapp, pc, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(cp.QFileDialog, "getExistingDirectory", lambda *a, **k: "")
+    ed = cp.ShellFolderEditor(["my-skills"], {})
+    ed.add_btn.click()
+    assert ed.folders() == ["my-skills"] and len(ed.rows) == 1
+
+
+def test_hotkey_five_opens_fifth_folder(qapp, pc, tmp_path, monkeypatch):  # noqa: F811
+    _home, repos = pc
+    orig = cp.Manager.register_hotkeys
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        spawned, grabbed = [], []
+        monkeypatch.setattr(cp.shutil, "which", lambda _n: "wt.exe")
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args, env=None, **_k: spawned.append(args))
+        monkeypatch.setattr(mgr, "foreground_key", lambda: None)
+        (repos / "fifth").mkdir()
+        mgr.cfg["shell_folders"] = ["my-skills", "HomePage", "my-skills", "HomePage", "C:/Users/lee21/Documents/GitHub/fifth"]
+        mgr.on_hotkey(cp.HOTKEY_IDS["shell_5"])
+        assert spawned == [["wt.exe", "-d", str(repos / "fifth")]]
+        monkeypatch.setattr(cp._user32, "RegisterHotKey", lambda _h, hid, _m, _v: grabbed.append(hid) or 1)
+        monkeypatch.setattr(mgr, "_install_app_switch_hook", lambda *_a: True)
+        monkeypatch.setattr(mgr, "_uninstall_app_switch_hook", lambda: None)
+        real = orig if orig.__name__ == "register_hotkeys" else None
+        if real:
+            real(mgr)
+            assert cp.HOTKEY_IDS["shell_5"] in grabbed and cp.HOTKEY_IDS["shell_6"] not in grabbed
+    finally:
+        mgr.close()
+
+
+def test_missing_folder_keeps_other_pc_path(qapp, pc, tmp_path, monkeypatch):  # noqa: F811
+    _home, repos = pc
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(cp.QFileDialog, "getExistingDirectory", lambda *a, **k: str(repos / "HomePage"))
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda *a, **k: None)
+        monkeypatch.setattr(mgr, "foreground_key", lambda: None)
+        mgr.cfg["shell_folders"] = ["C:/Users/lee21/Documents/GitHub/leechangsu", "a", "b", "c"]
+        mgr.open_shell_folder(0)
+        assert mgr.cfg["shell_folders"] == ["C:/Users/lee21/Documents/GitHub/leechangsu;HomePage", "a", "b", "c"]
+    finally:
+        mgr.close()
+
+
+def test_sheet_shows_folder_names_only_for_set_ones():
+    lines = sb.hotkey_sheet_lines(cp.DEFAULT_HOTKEYS, ["C:/Users/lee21/GitHub/my-skills", "", "HomePage;x"])
+    assert "Ctrl+Alt+1  명령 창: my-skills" in lines and "Ctrl+Alt+3  명령 창: HomePage" in lines
+    assert not any(l.startswith(("Ctrl+Alt+2", "Ctrl+Alt+4")) for l in lines)
+
+
+def test_report_note_kept_when_dialog_closed(qapp, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(state_log, "state_dir", lambda: tmp_path / "state")
+    mgr = _make_manager(tmp_path, monkeypatch)
+    draft = tmp_path / "state" / "report_draft.txt"
+    try:
+        def esc(dlg):
+            dlg.setTextValue("이 PC 는 경로가 다름")
+            assert draft.read_text(encoding="utf-8") == "이 PC 는 경로가 다름"   # 쓰는 도중 꺼져도 남음
+            dlg.reject()
+        monkeypatch.setattr(cp.QInputDialog, "exec", esc)
+        assert mgr._ask_report_note() == "이 PC 는 경로가 다름" and not draft.exists()
+        draft.write_text("꺼지기 전에 쓴 글", encoding="utf-8")
+        monkeypatch.setattr(cp.QInputDialog, "exec", lambda dlg: None)
+        assert mgr._ask_report_note() == "꺼지기 전에 쓴 글"
+    finally:
+        mgr.close()

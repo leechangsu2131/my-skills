@@ -3742,6 +3742,139 @@ def group_repo_path(text: str) -> Path:
     return next((p for p in paths if (p / ".git").exists()), paths[0])
 
 
+SHELL_HOTKEYS = 9   # 단축키는 Ctrl+Alt+1~9 까지. 폴더는 더 많아도 되고, 10번째부터는 메뉴에서만 연다
+
+
+def resolve_shell_folder(text: str) -> str:
+    """명령 창 폴더를 이 PC 의 실제 폴더로(없으면 ''). 설정은 두 PC 가 같이 쓰므로 이름만·%USERPROFILE%·다른 PC 의
+    사용자 폴더(C:/Users/<다른 이름>/…)로 적힌 것도 이 PC 자리로 바꿔 찾는다. ';' 로 후보 여러 개(ISSUE-189)."""
+    for part in str(text or "").split(";"):
+        part = part.strip().strip('"')
+        if not part:
+            continue
+        p = Path(os.path.expandvars(part))
+        tries = [p if p.is_absolute() else REPOS_ROOT / p]
+        other = re.match(r"^[A-Za-z]:[\\/]Users[\\/][^\\/]+[\\/](.+)$", str(p))
+        if other:
+            tries.append(Path.home() / other.group(1))
+            repo = re.match(r"^(?:.*[\\/])?(?:GitHub|repos)[\\/](.+)$", other.group(1), re.I)
+            if repo:
+                tries.append(REPOS_ROOT / repo.group(1))
+        for t in tries:
+            if t.is_dir():
+                return str(t)
+    return ""
+
+
+def portable_shell_folder(folder: str) -> str:
+    """고른 폴더를 다른 PC 에서도 통하는 꼴로: 저장소 모음 아래면 이름만, 내 폴더 아래면 %USERPROFILE%\\…(ISSUE-189)."""
+    text = str(folder or "").strip().strip('"')
+    if not text or ";" in text or "%" in text or not Path(text).is_absolute():
+        return text
+    for root, head in ((REPOS_ROOT, ""), (Path.home(), "%USERPROFILE%\\")):
+        try:
+            rest = str(Path(text).relative_to(root))
+        except ValueError:
+            continue
+        if rest != ".":
+            return head + rest
+    return text
+
+
+def shell_folder_name(text: str) -> str:
+    """메뉴·안내에 보일 짧은 이름(마지막 폴더 이름)."""
+    here = resolve_shell_folder(text)
+    first = next((p.strip() for p in str(text or "").split(";") if p.strip()), "")
+    return Path(here or first).name
+
+
+class ShellFolderEditor(QWidget):
+    """명령 창 폴더 목록 — 개수 제한 없이 더하고 빼고, 앞 아홉은 단축키도 같이 바꾼다(ISSUE-189)."""
+    def __init__(self, folders: list[str], hotkeys: dict, parent=None):
+        super().__init__(parent)
+        self.hotkeys = {f"shell_{i}": str(hotkeys.get(f"shell_{i}") or "") for i in range(1, SHELL_HOTKEYS + 1)}
+        self.rows: list[dict] = []
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.body = QVBoxLayout()
+        lay.addLayout(self.body)
+        self.add_btn = QPushButton("+ 폴더 더하기")
+        self.add_btn.clicked.connect(lambda: self.add_row("", browse=True))
+        lay.addWidget(self.add_btn)
+        for folder in folders:
+            self.add_row(folder)
+
+    def add_row(self, folder: str, browse: bool = False) -> None:
+        box = QWidget()
+        line = QHBoxLayout(box)
+        line.setContentsMargins(0, 0, 0, 0)
+        no, key, edit = QLabel(), QLineEdit(), QLineEdit(str(folder or ""))
+        key.setFixedWidth(110)
+        key.setPlaceholderText("(끔)")
+        edit.setMinimumWidth(300)
+        find, drop = QPushButton("찾아보기…"), QPushButton("빼기")
+        for w in (no, key, edit, find, drop):
+            line.addWidget(w)
+        row = {"box": box, "no": no, "key": key, "edit": edit}
+        find.clicked.connect(lambda: self.browse(row))
+        drop.clicked.connect(lambda: self.remove_row(row))
+        edit.textChanged.connect(lambda: self.mark(row))
+        self.keep_keys()
+        self.rows.append(row)
+        self.body.addWidget(box)
+        self.renumber()
+        self.mark(row)
+        if browse:
+            self.browse(row)
+            if not edit.text().strip():   # 고르지 않고 닫으면 빈 줄을 남기지 않음
+                self.remove_row(row)
+
+    def browse(self, row: dict) -> None:
+        start = resolve_shell_folder(row["edit"].text()) or str(REPOS_ROOT)
+        chosen = QFileDialog.getExistingDirectory(self, "명령 창에서 열 폴더 고르기", start)
+        if chosen:
+            row["edit"].setText(portable_shell_folder(chosen))
+
+    def remove_row(self, row: dict) -> None:
+        self.keep_keys()
+        self.rows.remove(row)
+        self.body.removeWidget(row["box"])
+        row["box"].hide()
+        row["box"].deleteLater()
+        self.renumber()
+
+    def keep_keys(self) -> None:
+        for i, row in enumerate(self.rows[:SHELL_HOTKEYS], start=1):
+            self.hotkeys[f"shell_{i}"] = row["key"].text().strip()
+
+    def renumber(self) -> None:
+        for i, row in enumerate(self.rows, start=1):
+            row["no"].setText(f"{i}")
+            has_key = i <= SHELL_HOTKEYS
+            row["key"].setEnabled(has_key)
+            row["key"].setText(self.hotkeys[f"shell_{i}"] if has_key else "")
+            if not has_key:
+                row["key"].setPlaceholderText("(메뉴에서만)")
+
+    @staticmethod
+    def mark(row: dict) -> None:
+        text = row["edit"].text().strip()
+        here = resolve_shell_folder(text)
+        row["edit"].setStyleSheet("color: #ff6b6b" if text and not here else "")
+        row["edit"].setToolTip(here or ("이 PC 에는 없는 폴더입니다 — 찾아보기로 고르세요" if text else ""))
+
+    def folders(self) -> list[str]:
+        return [portable_shell_folder(r["edit"].text()) for r in self.rows if r["edit"].text().strip()]
+
+    def hotkey_values(self) -> dict[str, str]:
+        """단축키 칸 값 — 빈 폴더 줄은 건너뛰어 폴더 번호와 맞춘다."""
+        self.keep_keys()
+        out = dict(self.hotkeys)
+        for i, row in enumerate([r for r in self.rows if r["edit"].text().strip()][:SHELL_HOTKEYS], start=1):
+            out[f"shell_{i}"] = row["key"].text().strip()
+        return out
+
+
 class _CodeRunSignals(QObject):
     """코드 블록 CLI 실행 스레드 완료 신호(ISSUE-121)."""
     done = Signal(object)
@@ -5475,7 +5608,7 @@ DEFAULT_HOTKEYS = {
     "sidebar_prev": "Ctrl+Alt+PageUp",
     "code_run": "Ctrl+Alt+R",
     "app_switch": "Hanja+RShift+`",
-    "shell_1": "Ctrl+Alt+1", "shell_2": "Ctrl+Alt+2", "shell_3": "Ctrl+Alt+3",
+    **{f"shell_{i}": f"Ctrl+Alt+{i}" for i in range(1, 10)},   # 4~9 는 폴더를 그만큼 정했을 때만 잡음(ISSUE-189)
     "report": "Ctrl+Alt+Q",
     "close_paused": "Ctrl+Alt+W",   # 일시 중지 창 일괄 닫기(ISSUE-164)
     "answer": "Ctrl+Alt+A",         # 맨 위 물음 답 카드 열기(ISSUE-184)
@@ -5494,6 +5627,7 @@ HOTKEY_IDS = {
     "app_switch": 0xB008,
     "report": 0xB009,
     "shell_1": 0xB00A, "shell_2": 0xB00B, "shell_3": 0xB00C,
+    **{f"shell_{i}": 0xB020 + i for i in range(4, 10)},
     "close_paused": 0xB00D,
     "answer": 0xB00E,
     "assign": 0xB00F,
@@ -15301,10 +15435,12 @@ class Manager(QMainWindow):
                 menu.addAction("열고 최근 대화로", lambda k=key: self.open_and_enter_recent([k]))
                 shell_sub = menu.addMenu("짝 명령 창 열기")
                 shell_folders = list(self.cfg.get("shell_folders") or [])
-                for idx in range(3):
-                    folder = shell_folders[idx] if idx < len(shell_folders) else ""
-                    label = f"폴더 {idx + 1}: {Path(folder).name}" if folder else f"폴더 {idx + 1} (정하기…)"
-                    shell_sub.addAction(label, lambda i=idx, k=key: self.open_shell_folder(i, profile_key=k))
+                for idx, folder in enumerate(shell_folders):
+                    if folder:
+                        shell_sub.addAction(f"{idx + 1}. {shell_folder_name(folder)}",
+                                            lambda i=idx, k=key: self.open_shell_folder(i, profile_key=k))
+                shell_sub.addSeparator()
+                shell_sub.addAction("폴더 더하기·바꾸기…", self.set_shell_folders)
                 menu.addAction("작업자 이름…" + (f" ({self.worker_name(key)})" if self.worker_name(key) else ""),
                                lambda k=key: self.ask_worker_name(k))
                 close_act = menu.addAction(
@@ -17657,26 +17793,30 @@ class Manager(QMainWindow):
         lay.addWidget(tip)
         grid = QGridLayout()
         edits: dict[str, QLineEdit] = {}
-        for r, (name, label) in enumerate(HOTKEY_LABELS.items()):
+        labels = {n: t for n, t in HOTKEY_LABELS.items() if not n.startswith("shell_")}   # 폴더 단축키는 아래 폴더 목록에서
+        for r, (name, label) in enumerate(labels.items()):
             grid.addWidget(QLabel(label), r, 0)
             edit = QLineEdit(str(self.cfg["hotkeys"].get(name) or ""))
             edit.setPlaceholderText("(끔)")
             edit.setToolTip(f"지금: {_display_hotkey(str(self.cfg['hotkeys'].get(name) or '')) or '끔'} · 기본: {DEFAULT_HOTKEYS.get(name, '')}")
             grid.addWidget(edit, r, 1)
             edits[name] = edit
-        r = len(HOTKEY_LABELS)
+        r = len(labels)
         grid.addWidget(QLabel("맨 앞 창을 칸으로"), r, 0)
         grid.addWidget(QLabel("Alt+Shift+0~8 (설정 파일 slot_0~8)"), r, 1)
         grid.addWidget(QLabel("모든 프로필에서 대화 찾기"), r + 1, 0)
         grid.addWidget(QLabel("Ctrl+F (매니저 안에서만)"), r + 1, 1)
         lay.addLayout(grid)
+        lay.addWidget(QLabel("명령 창(PowerShell)으로 열 폴더 — 원하는 만큼 더하세요"))
+        shells = ShellFolderEditor(list(self.cfg.get("shell_folders") or []), self.cfg["hotkeys"])
+        lay.addWidget(shells)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         reset = buttons.addButton("기본값으로", QDialogButtonBox.ButtonRole.ResetRole)
         reset.clicked.connect(lambda: [e.setText(DEFAULT_HOTKEYS.get(n, "")) for n, e in edits.items()])
         lay.addWidget(buttons)
 
         def _save():
-            problems = self.apply_hotkeys({n: e.text() for n, e in edits.items()})
+            problems = self.save_shell_folders(shells, {n: e.text() for n, e in edits.items()})
             if problems:
                 QMessageBox.warning(dlg, "단축키", "저장하지 않았습니다:\n" + "\n".join(problems))
                 return
@@ -17686,55 +17826,53 @@ class Manager(QMainWindow):
         buttons.rejected.connect(dlg.reject)
         dlg.exec()
 
+    def save_shell_folders(self, editor: ShellFolderEditor, hotkeys: dict[str, str] | None = None) -> list[str]:
+        """폴더 목록과 단축키를 함께 저장하고 다시 잡는다 → 문제 줄(있으면 아무것도 안 바꿈, ISSUE-189)."""
+        before, folders = list(self.cfg.get("shell_folders") or []), editor.folders()
+        self.cfg["shell_folders"] = folders   # 단축키를 다시 잡을 때 개수를 본다
+        problems = self.apply_hotkeys({**(hotkeys or {}), **editor.hotkey_values()})
+        if problems:
+            self.cfg["shell_folders"] = before
+            return problems
+        if folders != before:
+            automation_log("명령 창 폴더 정함", [f"{i}={p}" for i, p in enumerate(folders, start=1)] or ["(없음)"])
+        return []
+
     def set_shell_folders(self) -> None:
-        """명령 창 단축키(Ctrl+Alt+1/2/3)와 프로필 우클릭에서 열 폴더 3곳을 정한다(ISSUE-176)."""
-        current = list(self.cfg.get("shell_folders") or [])
-        while len(current) < 3:
-            current.append("")
+        """명령 창 단축키와 프로필 우클릭에서 열 폴더를 원하는 만큼 정한다(ISSUE-176·189)."""
         dlg = QDialog(self)
-        dlg.setWindowTitle("명령 창 폴더 정하기 (Ctrl+Alt+1~3)")
+        dlg.setWindowTitle("명령 창 폴더 정하기")
         layout = QVBoxLayout(dlg)
-        edits: list[QLineEdit] = []
-        for idx in range(3):
-            row = QHBoxLayout()
-            row.addWidget(QLabel(f"폴더 {idx + 1}"))
-            edit = QLineEdit(str(current[idx] or ""))
-            edit.setMinimumWidth(340)
-            edits.append(edit)
-            row.addWidget(edit)
-
-            def browse(_checked=False, e=edit, n=idx + 1):
-                chosen = QFileDialog.getExistingDirectory(dlg, f"명령 창 폴더 {n} 정하기", e.text() or "")
-                if chosen:
-                    e.setText(chosen)
-
-            btn = QPushButton("찾아보기…")
-            btn.clicked.connect(browse)
-            row.addWidget(btn)
-            clr = QPushButton("비우기")
-            clr.clicked.connect(edit.clear)
-            row.addWidget(clr)
-            layout.addLayout(row)
+        layout.addWidget(QLabel("단축키 · 폴더 (붉은 글씨 = 이 PC 에 없는 폴더)"))
+        editor = ShellFolderEditor(list(self.cfg.get("shell_folders") or []), self.cfg["hotkeys"])
+        layout.addWidget(editor)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(dlg.accept)
+
+        def _save():
+            problems = self.save_shell_folders(editor)
+            if problems:
+                QMessageBox.warning(dlg, "명령 창 폴더", "저장하지 않았습니다:\n" + "\n".join(problems))
+                return
+            dlg.accept()
+
+        buttons.accepted.connect(_save)
         buttons.rejected.connect(dlg.reject)
         layout.addWidget(buttons)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.cfg["shell_folders"] = [e.text().strip() for e in edits[:3]]
-            self.save()
-            automation_log("명령 창 폴더 정함", [f"{i + 1}={p or '(없음)'}" for i, p in enumerate(self.cfg["shell_folders"])])
+        dlg.exec()
 
     def open_shell_folder(self, index: int, profile_key: str | None = None):
         folders = list(self.cfg.get("shell_folders") or [])
         while len(folders) <= index:
             folders.append("")
-        folder = folders[index]
-        if not folder or not Path(folder).is_dir():
-            folder = QFileDialog.getExistingDirectory(self, f"명령 창 폴더 {index + 1} 정하기")
+        folder = resolve_shell_folder(folders[index])
+        if not folder:
+            what = f"'{shell_folder_name(folders[index])}' 폴더가 이 PC 에 없습니다 — " if folders[index] else ""
+            folder = QFileDialog.getExistingDirectory(self, f"{what}명령 창 폴더 {index + 1} 정하기", str(REPOS_ROOT))
             if not folder:
                 return
-            folders[index] = folder
-            self.cfg["shell_folders"] = folders[:3]
+            # 다른 PC 에서 쓰는 주소는 지우지 않고 뒤에 이 PC 것을 덧붙인다(설정은 두 PC 가 같이 씀)
+            folders[index] = ";".join(p for p in (folders[index], portable_shell_folder(folder)) if p)
+            self.cfg["shell_folders"] = folders
             self.save()
         key = profile_key if profile_key is not None else self.foreground_key()
         profile = ""
@@ -17758,6 +17896,8 @@ class Manager(QMainWindow):
             text = str(self.cfg["hotkeys"].get(name) or "").strip()
             if not text:
                 continue
+            if name.startswith("shell_") and int(name[6:]) > max(3, len(self.cfg.get("shell_folders") or [])):
+                continue   # 정하지 않은 폴더의 키는 다른 프로그램이 쓰게 둠(ISSUE-189)
             if name == "app_switch" and app_switch_spec(text):
                 if not self._install_app_switch_hook(app_switch_spec(text)):
                     failed.append(f"{name}={text}")
@@ -17792,8 +17932,9 @@ class Manager(QMainWindow):
         return st["key"] if st else None
 
     def on_hotkey(self, hid: int):
-        if hid in (HOTKEY_IDS.get("shell_1"), HOTKEY_IDS.get("shell_2"), HOTKEY_IDS.get("shell_3")):
-            self.open_shell_folder((HOTKEY_IDS["shell_1"], HOTKEY_IDS["shell_2"], HOTKEY_IDS["shell_3"]).index(hid))
+        shell_ids = [HOTKEY_IDS[f"shell_{i}"] for i in range(1, SHELL_HOTKEYS + 1)]
+        if hid in shell_ids:
+            self.open_shell_folder(shell_ids.index(hid))
             return
         if hid == HOTKEY_IDS["app_switch"]:
             self.switch_app_focus()
@@ -18148,6 +18289,36 @@ class Manager(QMainWindow):
         if callable(on_done):
             on_done(folder_name, folder)
 
+    def _ask_report_note(self) -> str:
+        """신고 글을 받는다. Esc·X 로 닫아도 쓴 글은 버리지 않고, 쓰는 도중 꺼져도 다음 신고 창에 되살린다(ISSUE-189)."""
+        import state_log
+        draft = state_log.state_dir() / "report_draft.txt"
+
+        def keep(text: str) -> None:
+            try:
+                draft.parent.mkdir(parents=True, exist_ok=True)
+                draft.write_text(text, encoding="utf-8")
+            except OSError:
+                pass
+
+        dlg = QInputDialog(self)
+        dlg.setWindowTitle("문제 신고")
+        dlg.setLabelText("무엇이 이상했나요? (비워도 됨 · 닫아도 쓴 글은 저장됩니다)")
+        dlg.resize(520, dlg.sizeHint().height())
+        try:
+            dlg.setTextValue(draft.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        dlg.textValueChanged.connect(keep)
+        dlg.exec()
+        text = dlg.textValue()
+        dlg.deleteLater()
+        try:
+            draft.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return text
+
     def make_problem_report(self, *_, note: str | None = None, ask: bool = True,
                             sync: bool = False, now: datetime | None = None, on_done=None,
                             quiet: bool = False):
@@ -18164,8 +18335,7 @@ class Manager(QMainWindow):
         screen_image = _capture_all_screens()
 
         if not quiet and ask and note is None:
-            text, ok = QInputDialog.getText(self, "문제 신고", "무엇이 이상했나요? (비워도 됨)")
-            note = text if ok else ""   # 취소해도 묶음은 만든다
+            note = self._ask_report_note()   # 취소해도 묶음은 만들고, 쓴 글도 남긴다
         clean_note = " ".join(str(note or "").splitlines()).strip()
         is_auto = bool(quiet) or clean_note.startswith("자동:")
         now_dt = now or datetime.now()

@@ -10034,6 +10034,7 @@ class Manager(QMainWindow):
         for hwnd in [h for h in self.windows if h not in live_set]:  # 닫힌 창
             self.thumbs.takeItem(self.thumbs.row(self.windows.pop(hwnd)["item"]))
             self._window_title_cache.pop(hwnd, None)
+            self.__dict__.get("pending_assign", {}).pop(hwnd, None)   # 남으면 '하던 일'로 보여 새 판으로 못 켜짐(ISSUE-202)
             self._taskbar_grouped.discard(hwnd)
             if hasattr(self, "_taskbar_group_kinds"):
                 self._taskbar_group_kinds.pop(hwnd, None)

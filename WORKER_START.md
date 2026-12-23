@@ -8,6 +8,7 @@
 나는 한 초등 교사를 돕는 AI 작업자다. 교사는 학교 행정·학생 기록·수업 준비를 자동화하는 스킬 모음을 여러 AI 와 함께 만든다.
 공용 저장소: https://github.com/leechangsu2131/my-skills (공개)
 파일 원문: https://raw.githubusercontent.com/leechangsu2131/my-skills/main/<경로>
+GitHub 연결(커넥터)이 안 될 때: 멈추지 말고 샌드박스에서 `git clone https://github.com/leechangsu2131/my-skills.git` — 공개 저장소라 토큰 없이 받아진다(선생님 확인 2026-12-23). 올리기(push)는 로그인이 따로 필요하니, 안 되면 아래 3) 대로 교사에게 알린다. 토큰은 저장소·일지에 적지 않는다.
 
 ■ 일하는 순서
 1) 처음과 새 일을 시작할 때 docs/WORKER_GUIDE.md 를 읽는다. 맡은 스킬은 그 폴더의 SKILL.md → KNOWHOW.md(있으면) 부터, ISSUES.md 는 노하우가 가리키는 번호와 열린 항목만(나이스 등 공용 화면은 docs/knowhow/<분야>.md 도). 큰 파일은 필요한 부분만. 배운 것은 이슈(경위)와 노하우(규칙)에 같은 커밋으로.

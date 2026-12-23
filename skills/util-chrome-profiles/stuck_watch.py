@@ -46,6 +46,7 @@ _CHOICE_RE = re.compile(
     r"|(?:(?:always|yes,?|no,?|don.t)\s+)*(?:allow|deny|decline|approve|accept|continue|confirm|authorize)"
     r"(?:\s+(?:once|always|all|access|anyway|for this (?:chat|session)))?", re.I)
 _REFUSE = frozenset({"거부", "거절", "취소", "건너뛰기", "나중에", "아니요", "deny", "decline", "cancel", "skip", "not now", "no"})
+_NUDGE = frozenset({"나중에", "건너뛰기", "not now", "skip"})   # 이것만 있으면 권하는 안내다 — 일을 막지 않는다(12-24 창 168)
 _WAIT_KO_WORDS = ("허용", "거부", "승인", "동의", "계속", "확인", "수락")
 _WAIT_EN_RE = re.compile(r"\b(?:allow|deny|approve|accept|continue|confirm|authorize)\b", re.I)
 _EXCLUDE_SUBSTRINGS = (
@@ -145,8 +146,9 @@ def strange_buttons(buttons: list[str] | tuple[str, ...]) -> list[str]:
             continue
         labels.append(clean)
     refusing = any(x.casefold() in _REFUSE for x in labels)
-    return [x for x in labels if _CHOICE_RE.fullmatch(x) or (refusing and (
+    found = [x for x in labels if _CHOICE_RE.fullmatch(x) or (refusing and (
         x.casefold() in _REFUSE or any(word in x for word in _WAIT_KO_WORDS) or _WAIT_EN_RE.search(x)))]
+    return [] if all(x.casefold() in _NUDGE for x in found) else found
 
 
 @dataclass

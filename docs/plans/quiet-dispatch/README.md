@@ -12,10 +12,10 @@
 
 작업 폴더: `Documents\GitHub\my-skills-wt-202`(집 PC. 다른 PC 는 가지 `task/202-quiet-open` 을 받아 새 작업 폴더로)
 
-## 이어서 하기 — 막힘 알림 실제 확인만 남음 (12-24 07:55)
-- 첫 확인(07:43)에서 알림이 **안 떴다**. 원인 둘을 고쳐 `d73f99a3` 로 main 에 올림(시킨 창만 20초마다 읽는 `StuckReader`, ISSUES ISSUE-202 마지막 줄). 고친 판으로는 아직 확인 못 함.
-1. 매니저가 07:50 뒤에 다시 켜졌나 본다(automation.log '다시 켜기'). 안 켜졌으면 선생님께 '🔄 새 판으로 다시 켜기' 부탁.
-2. 선생님이 손을 떼실 때: `my-skills` 폴더에서 `C:\Python313\python.exe "%USERPROFILE%\Documents\my-skills-data\util-chrome-profiles\live-tests\stuck_live2.py" 1798066140` 를 배경으로. 새 판과 손 뗌(20초)을 스스로 기다렸다가 3분쯤 돈다. 179 의 '창 열기 확인' 대화가 열려 있어야 한다. 앞 세션이 걸어 둔 것이 아직 돌고 있으면(python 프로세스 `stuck_live2.py`) 또 켜지 않는다.
+## 이어서 하기 — 막힘 알림 실제 확인만 남음 (12-24 08:15)
+- 두 번(07:43·08:03) 확인했는데 알림이 **안 떴다**. 진짜 원인(`Signal(dict)` 가 결과를 빈 것으로 바꿈)을 08:15쯤 고쳐 main 에 올림(ISSUES ISSUE-202 마지막 줄). 그 판으로는 아직 확인 못 함.
+1. 매니저가 이 고침이 올라간 뒤에 다시 켜졌나 본다(automation.log '다시 켜기'). 안 켜졌으면 선생님께 '🔄 새 판으로 다시 켜기' 부탁.
+2. 선생님이 손을 떼실 때: `my-skills` 폴더에서 `C:\Python313\python.exe "%USERPROFILE%\Documents\my-skills-data\util-chrome-profiles\live-tests\stuck_live2.py" <고침이 올라간 시각, 유닉스 초>` 를 배경으로. 새 판과 손 뗌(20초)을 스스로 기다렸다가 3분쯤 돈다. 179 의 '창 열기 확인' 대화가 열려 있어야 한다. 앞 세션이 걸어 둔 것이 아직 돌고 있으면(python 프로세스 `stuck_live2.py`) 또 켜지 않는다.
    - 봐야 할 것: '막힘 알림: {…}' 이 뜸 · 세로줄 `🧱 179` · 창이 앞으로 안 옴(False) · 단추 눌린 횟수 0 · 치운 뒤 막힘 [].
 3. 되면 ISSUES 에 실제 확인을 적고 작업 폴더 `my-skills-wt-202` 와 가지를 치운다. 안 되면 `reports/<시각>-stuck/`·`state/stuck_watch.json`·diagnostics `stuck_reader` 부터.
 

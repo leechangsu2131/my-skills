@@ -798,11 +798,14 @@ def assigned_count(entries: list[dict]) -> int:
 
 def wait_result(hwnd: int, seq0: int, timeout_s: float) -> str:
     end = time.time() + timeout_s
+    new: list[dict] = []
     while time.time() < end:
         time.sleep(1)
         new = [n for n in call("GET", "/api/state").get("log", []) if n.get("seq", 0) > seq0 and n.get("hwnd") == hwnd]
         if new and new[-1].get("done"):
             return new[-1].get("text", "")
+    if new and "30분까지 기다림" in new[-1].get("text", ""):   # 새 대화는 손을 뗄 때까지 매니저가 들고 있다(my-skills ISSUE-202)
+        return "⏳ 매니저가 손을 뗄 때까지 기다리는 중(30분까지) — 못 보내면 세로줄 '적어 둔 일'에 남음"
     return "결과 확인 못 함(사람이 키보드·마우스를 쓰는 중이면 매니저가 기다림 — 현황판 처리 줄을 볼 것)"
 
 
@@ -943,7 +946,7 @@ def open_card(card: dict, url: str = "", force: bool = False, goto: bool = True,
             return None, "60초 안에 창이 안 떴습니다 — 매니저 창·알림을 확인하세요"
         card = opened
     if url and not on_chat(card, url, title):
-        call("POST", "/api/action", {"action": "goto", "key": card["key"], "hwnd": card["hwnd"], "url": url})
+        call("POST", "/api/action", {"action": "goto", "key": card["key"], "hwnd": card["hwnd"], "url": url, "quiet": True})
         print("그 대화로 옮기는 중…(키보드·마우스를 3초 안 쓰면 매니저가 시작)")
         moved = wait_card(who, lambda c: on_chat(c, url, title), 60)
         if not moved:
@@ -2031,6 +2034,9 @@ def cmd_send(args: list[str]) -> None:
             if "글은 안 넣음" in result:   # 화면 조작 실패 — 계정 문제로 보고 다른 작업자로 돌리지 말 것(12-15 164, ISSUE-108)
                 print(f"⚠ {d['title']}: {result} — 그 작업자에게 아무것도 안 감. '로그인 화면'이라는 말이 없으면 로그인 문제 아님: "
                       f"1분 뒤 같은 초안으로 다시 send {d['title']}")
+                continue
+            if result.startswith("⏳"):
+                print(f"{result.partition(' ')[0]} {d['title']}: {result.partition(' ')[2]}. 다시 보내지 않는다(두 번 갈 수 있음)")
                 continue
             print(f"⚠ {d['title']}: {result} (보냄 표시·결정 기록 보류 — 채팅 확인 후 재전송 가능)")
             continue

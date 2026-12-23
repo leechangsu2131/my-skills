@@ -93,6 +93,7 @@ def test_pending_assign_shows_waiting_and_offers_assign():
 def _assign_fake(tmp_path, monkeypatch, title):
     monkeypatch.setattr(cp, "CHAT_ITEMS", tmp_path / "chat_items.json")
     monkeypatch.setattr(cp, "win_title", lambda hwnd: title + " - Claude - Chrome")
+    monkeypatch.setattr(cp, "page_url", lambda hwnd: "https://claude.ai/chat/new")
     calls = []
     fake = SimpleNamespace(
         windows={5: {"key": "Profile 9", "chat_url": "https://claude.ai/chat/new"}}, profiles={"Profile 9": "9 (a@b)"},
@@ -100,7 +101,7 @@ def _assign_fake(tmp_path, monkeypatch, title):
         pending_assign={5: {"item": "기능 B", "group": "g", "title": "기능 B 비", "sent": True, "until": 9e12,
                             "url": "", "seen": 0.0, "tries": 0, "busy": 0.0}},
         label=lambda h: "9", dashboard_note=lambda h, t, done=True: fake.notes.append(t),
-        when_idle=lambda h, fn: (calls.append(h), fn()),
+        when_idle=lambda h, fn, **kw: (calls.append(h), fn()),
         rename_chat_from_dashboard=lambda h, t: calls.append(t))
     fake.save_chat_items = lambda: cp.Manager.save_chat_items(fake)
     return fake, calls
@@ -116,8 +117,8 @@ def test_check_pending_assign_links_chat_and_renames(tmp_path, monkeypatch):
     e = fake.chat_items["https://claude.ai/chat/new"]
     assert (e["keys"], e["how"], e["group"], e["name"]) == (["기능 B"], "맡기기", "g", "9")
     assert calls == [5, "기능 B 비"] and fake.pending_assign[5]["tries"] == 1 and fake.pending_assign[5]["busy"] == 0.0
-    # claude.ai 가 제목을 다시 지어 덮었으면 한 번 더, 3번 넘으면 그만두고 알림
-    fake.pending_assign[5]["tries"] = 3
+    # claude.ai 가 제목을 다시 지어 덮었으면 한 번 더, 그래도 안 되면 그만두고 알림
+    fake.pending_assign[5]["tries"] = 2
     cp.Manager.check_pending_assign(fake, 5)
     assert 5 not in fake.pending_assign and "맞추지 못함" in fake.notes[-1]
 

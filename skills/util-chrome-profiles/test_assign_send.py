@@ -109,10 +109,10 @@ def test_no_confirm_dialog(qapp, tmp_path, monkeypatch):
         res = mgr.assign_line_send(plan, now=100.0)
         assert res["ok"] is True
         # 손 뗀 지 3초 미만이면 기다린다
-        mgr._pump_assign_queue(now=102.0, idle_seconds=2.9)
+        mgr._pump_assign_queue(now=102.0, idle_seconds=19.9)
         assert sent == []
         # 3초 이상이면 확인 창 없이 바로 보낸다
-        mgr._pump_assign_queue(now=105.0, idle_seconds=3.0)
+        mgr._pump_assign_queue(now=105.0, idle_seconds=20.0)
         assert len(sent) == 1
         assert sent[0][0] == 101 and sent[0][5] is True
         assert signals == [(185, "한 줄로 맡김: 167 · 누른 뒤 5초", 0)]
@@ -148,7 +148,7 @@ def test_message_has_closing_rule_once(qapp, tmp_path, monkeypatch):
             "mode": "send",
         }
         mgr.assign_line_send(plan, now=100.0)
-        mgr._pump_assign_queue(now=103.0, idle_seconds=3.0)
+        mgr._pump_assign_queue(now=103.0, idle_seconds=20.0)
         assert len(sent_messages) == 1
         msg = sent_messages[0]
         assert msg.startswith("글꼴 키워 줘")
@@ -187,7 +187,7 @@ def test_together_does_not_send(qapp, tmp_path, monkeypatch):
             "where": "새 대화", "chat_url": "", "item_key": "",
             "title": "같이 할 일", "message": "같이 할 일", "mode": "together",
         }, now=100.0)
-        mgr._pump_assign_queue(now=103.0, idle_seconds=3.0)
+        mgr._pump_assign_queue(now=103.0, idle_seconds=20.0)
         assert len(calls) == 1 and calls[0][0] == 101 and calls[0][1] is False
 
         # 하던 대화 together: 창을 앞으로 가져오고 글만 넣는다 (send=False)
@@ -196,7 +196,7 @@ def test_together_does_not_send(qapp, tmp_path, monkeypatch):
             "where": "하던 대화", "chat_url": "https://claude.ai/chat/t69-home",
             "item_key": "T69", "title": "T69 이어서", "message": "T69 이어서", "mode": "together",
         }, now=110.0)
-        mgr._pump_assign_queue(now=113.0, idle_seconds=3.0)
+        mgr._pump_assign_queue(now=113.0, idle_seconds=20.0)
         assert len(reply_calls) == 1
         assert reply_calls[0][0] == 102
         assert reply_calls[0][1] == "https://claude.ai/chat/t69-home"
@@ -210,7 +210,7 @@ def test_together_does_not_send(qapp, tmp_path, monkeypatch):
 def test_later_only_saves(qapp, tmp_path, monkeypatch):
     mgr = _make_manager(tmp_path, monkeypatch)
     opened = []
-    mgr.open_profiles = lambda keys: opened.extend(keys)
+    mgr.open_profiles = lambda keys, **kw: opened.extend(keys)
     mgr.run_assign = lambda *a, **kw: (_ for _ in ()).throw(AssertionError("later 는 보내면 안 됨"))
     try:
         res = mgr.assign_line_send({
@@ -243,7 +243,7 @@ def test_closed_account_opens_then_sends_once(qapp, tmp_path, monkeypatch):
     sent = []
     signals = []
     monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **kw: signals.append((issue, text, kw.get("cooldown"))))
-    mgr.open_profiles = lambda keys: opened.append(list(keys))
+    mgr.open_profiles = lambda keys, **kw: opened.append(list(keys))
 
     def fake_run_assign(hwnd, group, item_key, title, message, send, **kw):
         sent.append((hwnd, group, send))
@@ -264,15 +264,15 @@ def test_closed_account_opens_then_sends_once(qapp, tmp_path, monkeypatch):
         assert mgr._assign_timer.isActive() is True
 
         # 창이 아직 안 열림 — 보내지 않고 기다림, 다시 열지도 않음
-        mgr._pump_assign_queue(now=120.0, idle_seconds=5.0)
+        mgr._pump_assign_queue(now=120.0, idle_seconds=20.0)
         assert sent == []
         assert opened == [["P1"]]
 
         # 창이 열림 → 한 번만 보냄
         mgr.windows[201] = {"key": "P1", "folder": "P1", "chat_url": ""}
-        mgr._pump_assign_queue(now=130.0, idle_seconds=3.0)
-        mgr._pump_assign_queue(now=131.0, idle_seconds=3.0)
-        mgr._pump_assign_queue(now=132.0, idle_seconds=3.0)
+        mgr._pump_assign_queue(now=130.0, idle_seconds=20.0)
+        mgr._pump_assign_queue(now=131.0, idle_seconds=20.0)
+        mgr._pump_assign_queue(now=132.0, idle_seconds=20.0)
         assert sent == [(201, "홈페이지", True)]
         assert signals == [(185, "한 줄로 맡김: 167 · 누른 뒤 30초", 0)]
         assert mgr._assign_timer.isActive() is False
@@ -288,7 +288,7 @@ def test_timeout_returns_to_todo(qapp, tmp_path, monkeypatch):
         profiles={"P1": "167 (a@example.com)"},
     )
     opened = []
-    mgr.open_profiles = lambda keys: opened.append(list(keys))
+    mgr.open_profiles = lambda keys, **kw: opened.append(list(keys))
     mgr.run_assign = lambda *a, **kw: (_ for _ in ()).throw(AssertionError("창이 안 열렸는데 보내면 안 됨"))
     try:
         mgr.assign_line_send({
@@ -297,12 +297,12 @@ def test_timeout_returns_to_todo(qapp, tmp_path, monkeypatch):
             "title": "T71 긴 작업", "message": "잃으면 안 되는 한 줄 지시", "mode": "send",
         }, now=1000.0)
         # 119초에는 아직 대기
-        mgr._pump_assign_queue(now=1119.0, idle_seconds=5.0)
+        mgr._pump_assign_queue(now=1119.0, idle_seconds=20.0)
         assert len(mgr._assign_queue) == 1
         assert fw.active(1119.0) == []
 
         # 2분(120초) 초과 → failure_watch '맡기기' 실패 + todo_items 로 되돌림
-        mgr._pump_assign_queue(now=1120.0, idle_seconds=5.0)
+        mgr._pump_assign_queue(now=1120.0, idle_seconds=20.0)
         assert mgr._assign_queue == []
         active = fw.active(1120.0)
         assert any(it["feature"] == "맡기기" for it in active)
@@ -332,9 +332,9 @@ def test_unknown_result_not_resent(qapp, tmp_path, monkeypatch):
             "where": "새 대화", "chat_url": "", "item_key": "T72",
             "title": "T72 보내기", "message": "두 번 가면 안 되는 일", "mode": "send",
         }, now=100.0)
-        mgr._pump_assign_queue(now=103.0, idle_seconds=5.0)
-        mgr._pump_assign_queue(now=110.0, idle_seconds=5.0)
-        mgr._pump_assign_queue(now=150.0, idle_seconds=5.0)
+        mgr._pump_assign_queue(now=103.0, idle_seconds=20.0)
+        mgr._pump_assign_queue(now=110.0, idle_seconds=20.0)
+        mgr._pump_assign_queue(now=150.0, idle_seconds=20.0)
 
         # 단 한 번만 시도하고 다시 보내지 않는다
         assert len(attempts) == 1
@@ -383,13 +383,13 @@ def test_waits_for_reply_queue(qapp, tmp_path, monkeypatch):
         }, now=101.0)
 
         # 답 보내기 줄이 기다리고 있으면 일 맡기기는 먼저 움직이지 않는다
-        mgr._pump_assign_queue(now=105.0, idle_seconds=5.0)
+        mgr._pump_assign_queue(now=105.0, idle_seconds=20.0)
         assert order == []
 
         # 답 보내기가 먼저 끝난 뒤 일 맡기기가 실행된다
         mgr._pump_send_queue(now=106.0, idle_seconds=5.0)
         assert order == [("reply", 102, "https://claude.ai/chat/t69-home")]
-        mgr._pump_assign_queue(now=107.0, idle_seconds=5.0)
+        mgr._pump_assign_queue(now=107.0, idle_seconds=20.0)
         assert order == [("reply", 102, "https://claude.ai/chat/t69-home"), ("assign", 101)]
     finally:
         _cleanup(mgr)
@@ -457,7 +457,7 @@ def test_sends_by_key_not_name(qapp, tmp_path, monkeypatch):
             "where": "새 대화", "chat_url": "", "item_key": "",
             "title": "알림장 수정", "message": "알림장 수정", "mode": "send",
         }, now=100.0)
-        mgr._pump_assign_queue(now=103.0, idle_seconds=3.0)
+        mgr._pump_assign_queue(now=103.0, idle_seconds=20.0)
         assert sent_hwnds == [102]
 
         # 빈 who_key 는 맨 위 계정을 고르지 않고 거절한다
@@ -519,7 +519,7 @@ def test_continue_chat_uses_send_queue_and_confirms_185(qapp, tmp_path, monkeypa
         assert res["ok"] is True and res["status"] == "queued_reply"
         assert mgr.send_queue.waiting_urls() == ["https://claude.ai/chat/t69-home"]
 
-        mgr._pump_send_queue(now=104.0, idle_seconds=3.0)
+        mgr._pump_send_queue(now=104.0, idle_seconds=20.0)
         assert len(sent) == 1
         assert sent[0][0] == 102 and sent[0][1] == "https://claude.ai/chat/t69-home"
         assert il.CLOSING_RULE in sent[0][2]
@@ -559,9 +559,9 @@ def test_busy_window_waits_then_returns_to_todo(qapp, tmp_path, monkeypatch):
     mgr.run_assign = lambda *a, **kw: (_ for _ in ()).throw(AssertionError("일하는 창에 넣으면 안 됨"))
     try:
         assert mgr.assign_line_send(_plan(), now=100.0)["ok"]
-        mgr._pump_assign_queue(now=110.0, idle_seconds=5.0)
+        mgr._pump_assign_queue(now=110.0, idle_seconds=20.0)
         assert mgr._assign_queue[0]["ready_at"] == 140.0 and not mgr.cfg["todo_items"]
-        mgr._pump_assign_queue(now=100.0 + 20 * 60, idle_seconds=5.0)
+        mgr._pump_assign_queue(now=100.0 + 20 * 60, idle_seconds=20.0)
         assert mgr._assign_queue == []
         assert [v["text"] for v in mgr.cfg["todo_items"].values()] == ["글꼴 키워 줘"]
         assert mgr._last_assign_failure_reason == "답하는 중"

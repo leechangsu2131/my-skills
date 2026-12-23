@@ -129,6 +129,12 @@ def test_goto_and_rename_url_only_claude_chats(server):
     assert post({"action": "rename", "key": "P", "hwnd": 3, "title": "새 이름", "url": "javascript:alert(1)"}) == 400
     assert post({"action": "goto", "key": "P", "hwnd": 3, "url": good}) == 200
     assert server.actions.get_nowait() == {"action": "goto", "key": "P", "hwnd": 3, "url": good}
+    assert post({"action": "goto", "key": "P", "hwnd": 3, "url": good, "quiet": True}) == 200   # 작업반장(ISSUE-202)
+    assert server.actions.get_nowait()["quiet"] is True
+    assert post({"action": "open", "key": "P", "hwnd": 0, "quiet": True}) == 200
+    assert server.actions.get_nowait()["quiet"] is True
+    assert post({"action": "open", "key": "P", "hwnd": 0}) == 200
+    assert "quiet" not in server.actions.get_nowait()
     assert post({"action": "rename", "key": "P", "hwnd": 3, "title": "새 이름", "url": good}) == 200
     assert server.actions.get_nowait() == {"action": "rename", "key": "P", "hwnd": 3, "title": "새 이름", "url": good}
 

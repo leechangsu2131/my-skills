@@ -1,14 +1,15 @@
 """띠에서 바로 보낼 답 줄 세우기 (ISSUE-184).
 
 - Qt·win32 를 부르지 않는 순수 코드. 시각은 모두 인자 `now`(초 단위 float) 로 받는다.
-- 손을 20초 뗐고 답 카드에 글을 쓰는 중이 아닐 때만 넣은 순서대로 하나씩 내보낸다.
+- 직접 쓴 답은 손을 3초, 시킨 일(`quiet_urls`)은 20초 뗐고 답 카드에 글을 쓰는 중이 아닐 때만 넣은 순서대로 하나씩 내보낸다.
 - 넣은 지 30분이 지나면 `failed` 로 옮기며 글은 잃지 않는다.
 """
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 
-IDLE_SECONDS = 20.0
+IDLE_SECONDS = 3.0
+QUIET_IDLE_SECONDS = 20.0   # 시킨 일(ISSUE-202) — 매니저 QUIET_IDLE 과 같게
 EXPIRE_SECONDS = 30 * 60
 RESTORE_CONFIRM_SECONDS = 90.0
 STREAMING_RETRY_SECONDS = 30.0
@@ -60,7 +61,7 @@ def _item_from_dict(raw: object, fallback_now: float) -> SendItem | None:
 
 
 class SendQueue:
-    """보낼 답 대기줄(대화 주소 단위 중복 방지·재시도·20분 만료·글 보존)."""
+    """보낼 답 대기줄(대화 주소 단위 중복 방지·재시도·30분 만료·글 보존)."""
 
     def __init__(self) -> None:
         self._items: list[SendItem] = []
@@ -93,6 +94,7 @@ class SendQueue:
         idle_seconds: float,
         composing: bool,
         skip_urls: set[str] | frozenset[str] = (),
+        quiet_urls: set[str] | frozenset[str] = (),
     ) -> SendItem | None:
         """지금 보낼 항목 하나 또는 None. 3초 유휴·작성 중 아님·진행 중 없음일 때만."""
         ts = float(now)
@@ -102,7 +104,7 @@ class SendQueue:
         if float(idle_seconds) < IDLE_SECONDS or composing:
             return None
         for item in self._items:
-            if item.url in skip_urls:
+            if item.url in skip_urls or (item.url in quiet_urls and float(idle_seconds) < QUIET_IDLE_SECONDS):
                 continue
             if ts >= item.ready_at:
                 self._sending_url = item.url
@@ -150,7 +152,7 @@ class SendQueue:
         return replace(item)
 
     def expire(self, now: float) -> list[SendItem]:
-        """넣은 지 20분 이상 지난 항목을 failed 로 옮기고 글은 보존한다."""
+        """넣은 지 30분 이상 지난 항목을 failed 로 옮기고 글은 보존한다."""
         ts = float(now)
         kept: list[SendItem] = []
         expired: list[SendItem] = []
@@ -158,7 +160,7 @@ class SendQueue:
             if ts - item.added_at >= EXPIRE_SECONDS:
                 if self._sending_url == item.url:
                     self._sending_url = None
-                item.why = "20분 넘음" if not item.why else f"{item.why} (20분 넘음)"
+                item.why = "30분 넘음" if not item.why else f"{item.why} (30분 넘음)"
                 item.failed_at = ts
                 self._failed[item.url] = item
                 expired.append(replace(item))
@@ -184,7 +186,7 @@ class SendQueue:
 
     @classmethod
     def from_json(cls, data: object, now: float) -> "SendQueue":
-        """저장한 dict 에서 되살린다. 넣은 지 20분 넘은 것은 failed 로 옮긴다."""
+        """저장한 dict 에서 되살린다. 넣은 지 30분 넘은 것은 failed 로 옮긴다."""
         queue = cls()
         if not isinstance(data, dict):
             return queue

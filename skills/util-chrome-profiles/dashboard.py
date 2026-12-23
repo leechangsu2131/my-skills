@@ -196,8 +196,8 @@ def _make_handler(server: DashboardServer):
             except (TypeError, ValueError):
                 return self._send(400, b'{"ok":false}', "application/json")
             req = {"action": data["action"], "key": str(data.get("key") or ""), "hwnd": hwnd}
-            if data["action"] in ("open", "open_chat"):
-                req["quiet"] = data.get("quiet") is True
+            if data["action"] in ("open", "open_chat", "goto") and data.get("quiet") is True:
+                req["quiet"] = True   # 작업반장이 시킨 것 — 화면을 뺏지 않게(ISSUE-202). 현황판에서 누른 것에는 없다
             if data["action"] == "shell_done":
                 try:
                     code = int(data.get("code", 0))

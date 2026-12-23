@@ -3317,6 +3317,21 @@ def front_due(since: dict[int, float], hwnd: int, url: str, page_kind: str, fore
     return now - since.setdefault(hwnd, now) >= FRONT_AFTER
 
 
+def user_picked_window(hwnd: int) -> bool:
+    """바로 전 확인 뒤로 사람이 마우스(그 창·작업 표시줄)나 Alt·Win 키로 창을 골랐는지 — 저절로 앞에 온 것과 가른다(ISSUE-202)."""
+    pressed = [bool(win32api.GetAsyncKeyState(vk) & 0x8001) for vk in
+               (win32con.VK_LBUTTON, win32con.VK_MENU, win32con.VK_LWIN, win32con.VK_RWIN)]   # 모두 읽어 '눌렸음'을 비운다
+    if any(pressed[1:]):
+        return True
+    if not pressed[0]:
+        return False
+    try:
+        root = win32gui.GetAncestor(win32gui.WindowFromPoint(win32api.GetCursorPos()), win32con.GA_ROOT)
+        return root == hwnd or win32gui.GetClassName(root) in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd")
+    except Exception:
+        return False
+
+
 def keep_foreground(previous: int) -> None:
     """탭 Select·단추 Invoke 는 Chrome 이 그 창을 앞으로 가져온다(시험으로 확인) → 쓰던 창을 다시 앞으로."""
     try:
@@ -8651,6 +8666,7 @@ class Manager(QMainWindow):
         return bool(self.launch_queue or self.pending_continue or self.pending_send or self.pending_assign
                     or self.pending_url or self.project_start_keys or getattr(self, "pending_idle_assign", None)
                     or getattr(self, "_assign_queue", None) or getattr(self, "_assign_sending", False)
+                    or getattr(self, "_new_chat_waiting", None)
                     or getattr(self, "resume_session", None) or getattr(self, "_resume_typing_queue", None)
                     or getattr(self, "_resume_typing_active", None) or getattr(self, "_resume_reply_watch", None))
 
@@ -8686,6 +8702,7 @@ class Manager(QMainWindow):
         args = [sys.executable, script] + code_update.restart_args(sys.argv[1:], os.getpid(), rect, state)
         if hasattr(self, "_save_send_queue"):
             self._flush_assign_to_todo()
+            self.flush_new_chat_waiting()
             self._save_send_queue()
         try:
             subprocess.Popen(args, cwd=str(Path(script).parent), close_fds=True,
@@ -9454,6 +9471,8 @@ class Manager(QMainWindow):
         if force_new is None:
             force_new = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
         for folder in folders:
+            if not quiet:   # 조용히 열려고 줄 서 있던 것도 사람이 누르면 앞에 온다
+                self.__dict__.get("quiet_launch", set()).discard(folder)
             if self.is_memo(folder):
                 continue
             existing = [h for h, st in self.windows.items() if st["key"] == folder]
@@ -9808,12 +9827,11 @@ class Manager(QMainWindow):
         if url:
             args.append(url)
         quiet = key in getattr(self, "quiet_launch", set())
-        previous = win32gui.GetForegroundWindow() if quiet else 0
-        before_hwnds = set(getattr(self, "windows", {}) or {}) if quiet else set()
-        launch_started = time.monotonic()
+        before_hwnds = set(chrome_windows()) if quiet else set()
+        if quiet:   # 띄우기 전에 쓰던 창을 기억하고 바로 지켜본다
+            self._watch_quiet_launch(key, before_hwnds, () if new_window else tuple(
+                h for h, st in self.windows.items() if st["key"] == key and h in before_hwnds))
         subprocess.Popen(args)
-        if quiet and new_window:
-            self._watch_quiet_launch(key, previous, before_hwnds, launch_started)
         getattr(self, "quiet_launch", set()).discard(key)
         QTimer.singleShot(5000, lambda: self.update_render_hint(force=True))   # 새로 켜졌으면 안내를 다시 본다
         if self.launch_queue:
@@ -9821,34 +9839,58 @@ class Manager(QMainWindow):
         else:   # 마지막 창을 띄웠으면 '열고 최근 대화로'·프로젝트 시작 마무리를 예약(전에는 다음 열기 때까지 안 돼
             self.schedule_project_start()   # '앞선 창이 준비 중'으로 막힘 — 교사 보고 2026-12-04, ISSUE-060)
 
-    def _watch_quiet_launch(self, key: str, previous: int, before_hwnds: set[int], started: float, attempts: int = 0, returned: bool = False) -> None:
-        """새 조용한 창을 뒤로 두고, 자동으로 앞에 온 경우만 원래 창으로 돌아간다."""
-        candidates = [h for h, st in (getattr(self, "windows", {}) or {}).items()
-                      if st.get("key") == key and h not in before_hwnds and win32gui.IsWindow(h)]
-        if not candidates:
-            if attempts < 200:
-                QTimer.singleShot(100, lambda: self._watch_quiet_launch(key, previous, before_hwnds, started, attempts + 1, returned))
-            return
-        hwnd = candidates[-1]
-        win32gui.SetWindowPos(hwnd, win32con.HWND_BOTTOM, 0, 0, 0, 0,
-                              win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE)
-        front = win32gui.GetForegroundWindow()
-        if front == hwnd and previous and win32gui.IsWindow(previous):
-            keep_foreground(previous)
-            automation_log("화면 앞 (ISSUE-202)", [f"열기 {self.label(hwnd).partition(' (')[0]} {time.monotonic() - started:.1f}초"] )
-            if win32gui.GetForegroundWindow() == previous:
-                confirm_signal(202, f"조용히 엶: {self.label(hwnd).partition(' (')[0]} (ISSUE-202)")
-            returned = True
-        elif front != previous:
-            return
-        def settle():
-            if (user_idle_seconds() >= 1.5 and win32gui.GetForegroundWindow() == hwnd
-                    and previous and win32gui.IsWindow(previous)):
-                keep_foreground(previous)
-                automation_log("화면 앞 (ISSUE-202)", [f"열기 {self.label(hwnd).partition(' (')[0]} {time.monotonic() - started:.1f}초"] )
-                if win32gui.GetForegroundWindow() == previous:
-                    confirm_signal(202, f"조용히 엶: {self.label(hwnd).partition(' (')[0]} (ISSUE-202)")
-        QTimer.singleShot(1500, settle)
+    def _watch_quiet_launch(self, key: str, before: set[int], existing: tuple[int, ...] = ()) -> None:
+        """조용히 연 창을 0.1초마다 찾아 맨 뒤에 두고, 저절로 앞에 왔으면 선생님이 쓰던 창으로 되돌린다(ISSUE-202).
+        existing 이 있으면 이미 열린 창에 새 탭을 여는 것 — 자리는 그대로 두고 앞으로 온 것만 되돌린다.
+        쓰던 창은 여러 개를 이어 열어도 헷갈리지 않게 함께 기억한다(조용히 연 창을 '쓰던 창'으로 잡지 않게)."""
+        shared = self.__dict__.setdefault("_quiet_shared", {"active": 0, "known": set(), "front": 0})
+        if not shared["active"]:
+            shared.update(known=set(before), front=win32gui.GetForegroundWindow())
+        shared["active"] += 1
+        started = time.monotonic()
+        st = {"target": 0, "found": 0.0, "front_at": 0.0, "returned": 0}
+        settle = 3.0 if existing else 1.5
+        name = str(self.profiles.get(key, key)).partition(" (")[0]   # 막 뜬 창은 아직 self.windows 에 없어 label 을 못 쓴다
+
+        def finish(quiet: bool) -> None:
+            shared["active"] -= 1
+            if quiet:
+                confirm_signal(202, f"조용히 엶: {name}", cooldown=0)
+
+        def tick() -> None:
+            now = time.monotonic()
+            front = win32gui.GetForegroundWindow()
+            fresh = [h for h in chrome_windows() if h not in shared["known"]]
+            if not st["target"]:
+                found = (next((h for h in existing if h == front), existing[0]) if existing else
+                         next((h for h in fresh if h not in before and self.aumids.get(window_aumid(h)) == key), 0))
+                if found:
+                    st.update(target=found, found=now)
+                    if not existing:
+                        win32gui.SetWindowPos(found, win32con.HWND_BOTTOM, 0, 0, 0, 0,
+                                              win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE)
+            elif existing and front in existing:
+                st["target"] = front
+            target = st["target"]
+            picked = user_picked_window(target or front)
+            if front and front == (target or (front if front in fresh else 0)):
+                st["front_at"] = st["front_at"] or now
+            elif front and front not in fresh:
+                shared["front"] = front   # 그사이 다른 창으로 옮겨 갔으면 거기가 쓰던 창
+            if target and front == target:
+                if shared["front"] == target or (st["returned"] and picked) or st["returned"] >= 2:
+                    return finish(False)   # 원래 쓰던 창이거나 사람이 골라 앞에 둔 창 — 건드리지 않는다
+                keep_foreground(shared["front"])
+                st["returned"] += 1
+                automation_log("화면 앞 (ISSUE-202)", [
+                    f"열기 {name} {time.monotonic() - (st['front_at'] or now):.1f}초"])
+                st["front_at"] = 0.0
+            if target and now - st["found"] >= settle:
+                return finish(win32gui.GetForegroundWindow() != target)
+            if not target and now - started >= 20:
+                return finish(False)
+            QTimer.singleShot(100, tick)
+        tick()
 
     def _resume_waiting_keys(self) -> list[str]:
         """단추로 한 이어서 가운데 창 자리가 없어 줄 서 있는 계정."""
@@ -12160,7 +12202,8 @@ class Manager(QMainWindow):
                 self.when_idle(hwnd, lambda h=hwnd: self.enter_chat_from_dashboard(h))
             elif action == "goto" and hwnd in self.windows and req.get("url"):
                 self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: 그 대화로 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작", done=False)
-                self.when_idle(hwnd, lambda h=hwnd, u=req["url"]: self.goto_chat_from_dashboard(h, u))
+                self.when_idle(hwnd, lambda h=hwnd, u=req["url"], q=bool(req.get("quiet")):
+                               self.goto_chat_from_dashboard(h, u, **({"quiet": True} if q else {})))
             elif action in ("rename", "enter", "goto"):
                 self.dashboard_note(hwnd, f"{action}: 그 창이 지금 목록에 없습니다(닫혔거나 번호가 바뀜)")
             elif action == "resume" and key in self.profile_info and not self.is_memo(key):
@@ -12194,10 +12237,9 @@ class Manager(QMainWindow):
                 open_hwnds = [h for h, st in self.windows.items() if st["key"] == key]
                 if open_hwnds:
                     h = prioritize_claude_hwnds(open_hwnds)[0]
-                    self.when_idle(h, lambda h=h, u=req["url"]: self.goto_chat_from_dashboard(h, u),
-                                   idle_seconds=QUIET_IDLE if req.get("quiet") else TYPING_IDLE,
-                                   max_wait=30 * 60 if req.get("quiet") else 60,
-                                   on_giveup=(lambda: None) if req.get("quiet") else None)
+                    self.when_idle(h, lambda h=h, u=req["url"], q=bool(req.get("quiet")):
+                                   self.goto_chat_from_dashboard(h, u, **({"quiet": True} if q else {})),
+                                   idle_seconds=QUIET_IDLE if req.get("quiet") else TYPING_IDLE)
                 else:
                     self.open_chat_url(key, req["url"], quiet=bool(req.get("quiet")))
             elif action == "refresh_chats" and key in self.profile_info:
@@ -12300,13 +12342,9 @@ class Manager(QMainWindow):
                     automation_log("새 대화 건너뜀", [f"{self.label(hwnd)} — {why}"])
                     continue
                 title = req.get("title") or " ".join(req["text"].split())[:40]
-                self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 새 대화로 맡기기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작",
+                self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 새 대화로 맡기기 — 키보드·마우스를 {QUIET_IDLE}초 안 쓰면 시작(30분까지 기다림)",
                                     done=False)
-                self.when_idle(hwnd, lambda h=hwnd, g=group, t=title, m=req["text"], p=project, f=_req_files(req):
-                               self.run_assign(h, g, t, t, m, True, project=p, files=f, quiet=True),
-                               idle_seconds=QUIET_IDLE, max_wait=30 * 60,
-                               on_giveup=lambda h=hwnd, g=group, m=req["text"]:
-                                   self.defer_assign_message(h, g, m))
+                self.wait_new_chat(hwnd, group, title, req["text"], project, _req_files(req))
             elif action in ("reply", "run_cmd", "new_chat"):
                 self.dashboard_note(hwnd, f"{action}: 그 창이 지금 목록에 없습니다(닫혔거나 번호가 바뀜)")
             elif action == "suggest" and hwnd in self.windows:
@@ -12413,12 +12451,35 @@ class Manager(QMainWindow):
                                                                else "대화 화면이 아닙니다 — 창을 직접 확인해 주세요"))
 
     # ───── 맡기기 (ISSUE-048): 맡김표 ❗ 항목 → 빈 창의 프로젝트 새 대화 → 첫 메시지 → 대화 이름 ─────
+    def wait_new_chat(self, hwnd: int, group: str, title: str, text: str, project: str, files: list[str]) -> None:
+        """현황판·작업반장이 시킨 새 대화: 손을 뗄 때까지 기다린다. 기다리는 글은 매니저를 끌 때도 할 일로 남게 적어 둔다."""
+        waiting = self.__dict__.setdefault("_new_chat_waiting", [])
+        row = (hwnd, group, text)
+        waiting.append(row)
+
+        def go() -> None:
+            if row in waiting:   # 끄면서 할 일로 옮겼으면 보내지 않는다(두 번 가지 않게)
+                waiting.remove(row)
+                self.run_assign(hwnd, group, title, title, text, True, project=project, files=files, quiet=True)
+
+        def giveup() -> None:
+            if row in waiting:
+                waiting.remove(row)
+                self.defer_assign_message(hwnd, group, text)
+        self.when_idle(hwnd, go, idle_seconds=QUIET_IDLE, max_wait=30 * 60, on_giveup=giveup)
+
+    def flush_new_chat_waiting(self) -> None:
+        """매니저를 끄기 전 — 아직 못 보낸 새 대화 글을 할 일로 옮긴다(ISSUE-202)."""
+        waiting = self.__dict__.get("_new_chat_waiting") or []
+        while waiting:
+            self.defer_assign_message(*waiting.pop(0))
+
     def defer_assign_message(self, hwnd: int, group: str, message: str) -> None:
         """현황판 맡기기가 오래 기다리거나 창이 닫히면 원문을 할 일로 보존한다."""
         todos = self.cfg.setdefault("todo_items", {})
         work_board.add_todo(todos, message, group)
         self.save()
-        self.dashboard_note(hwnd, f"📌 손을 못 떼어 맡기기를 할 일로 보존했습니다 — {message[:40]}")
+        self.dashboard_note(hwnd, f"📌 보내지 못해 세로줄 '적어 둔 일'에 남겼습니다 — {message[:40]}")
         automation_log("새 대화 맡기기 보존", [f"{self.label(hwnd)} — {message[:80]} (ISSUE-202)"])
 
     def task_rows(self, rows: list[dict], groups: list[dict], items: dict) -> list[dict]:
@@ -12722,7 +12783,7 @@ class Manager(QMainWindow):
                     dismiss_popups(hwnd)
                     wait = QEventLoop()
                     QTimer.singleShot(500, wait.quit)
-                    wait.exec()
+                    wait.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
                     hit = find_input(hwnd)
                 if not hit:
                     why = f"프로젝트 입력칸을 못 찾음({(page_url(hwnd) or '')[:60]})"
@@ -12766,7 +12827,8 @@ class Manager(QMainWindow):
 
     def check_pending_assign(self, hwnd: int) -> None:
         """맡긴 창에 대화 주소가 생기면 그 대화를 항목에 묶고(chat_items), 답이 시작된 뒤 이름을 바꾼다.
-        claude.ai 가 첫 답 뒤 제목을 스스로 지어 덮을 수 있어, 이름이 다르면 3번까지 다시 바꾼다."""
+        claude.ai 가 첫 답 뒤 제목을 스스로 지어 덮을 수 있어, 이름이 다르면 한 번 더 바꾼다.
+        손을 1분 뗐을 때만 하고 10분 안에 틈이 없으면 조용히 그만둔다(ISSUE-202)."""
         p = self.pending_assign.get(hwnd)
         st = self.windows.get(hwnd)
         now = time.time()
@@ -12806,17 +12868,22 @@ class Manager(QMainWindow):
                 self.pending_assign.pop(hwnd, None)
             return
         status = (self.replies.get(hwnd) or {}).get("status", "")
-        if p["tries"] >= 4 or now > p["until"]:
+        if p["tries"] >= 2 or now > p["until"]:
             self.pending_assign.pop(hwnd, None)
             if current != p["title"]:
                 self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 대화 이름을 '{p['title']}'(으)로 맞추지 못함 — 카드 ✎ 로 바꿔 주세요")
             return
         if status in ("답하는 중", "보낸 뒤 대기") and now - p["seen"] < 90:
             return   # 첫 답이 나오는 중 — claude.ai 가 제목을 지은 뒤에 바꿔야 덮이지 않는다
-        p["busy"] = now
+        p["busy"] = now + 10 * 60   # 기다리는 동안 같은 이름 바꾸기를 또 걸지 않게
         p["tries"] += 1
 
         def go(h=hwnd, t=p["title"]):
+            seen_url = extract_chat_url(page_url(h) or "")
+            if self.pending_assign.get(h) is not p or (seen_url and seen_url != p["url"]):
+                if self.pending_assign.get(h) is p:   # 기다리는 사이 다른 대화로 옮겨 감 — 엉뚱한 대화 이름을 바꾸지 않는다
+                    self.pending_assign.pop(h, None)
+                return
             previous = win32gui.GetForegroundWindow()
             started = time.monotonic()
             try:
@@ -12826,8 +12893,8 @@ class Manager(QMainWindow):
                     keep_foreground(previous)
                     automation_log("화면 앞 (ISSUE-202)", [f"이름 {self.label(h).partition(' (')[0]} {time.monotonic() - started:.1f}초"])
                 if h in self.pending_assign:
-                    self.pending_assign[h].update(busy=0.0, seen=time.time())
-        self.when_idle(hwnd, go, idle_seconds=60, max_wait=10 * 60, on_giveup=lambda: None)
+                    self.pending_assign[h].update(busy=0.0, seen=time.time(), until=time.time() + 10 * 60)
+        self.when_idle(hwnd, go, idle_seconds=60, max_wait=10 * 60, on_giveup=lambda: self.pending_assign.pop(hwnd, None))
 
     def save_chat_items(self) -> None:
         try:
@@ -12853,12 +12920,16 @@ class Manager(QMainWindow):
         time.sleep(1.5)   # 머리글 단추가 다 뜨도록
         return True, ""
 
-    def goto_chat_from_dashboard(self, hwnd: int, url: str) -> None:
-        """현황판 카드 대화 목록 [가기](ISSUE-049): 그 창을 그 대화로. 지금 탭이 Claude 가 아니면 Claude 탭에서."""
+    def goto_chat_from_dashboard(self, hwnd: int, url: str, quiet: bool = False) -> None:
+        """현황판 카드 대화 목록 [가기](ISSUE-049): 그 창을 그 대화로. 지금 탭이 Claude 가 아니면 Claude 탭에서.
+        quiet(작업반장이 시킨 것)면 끝나고 쓰던 창으로 되돌린다(ISSUE-202)."""
+        previous = win32gui.GetForegroundWindow() if quiet else 0
         try:
             ok, err = run_in_claude_tab(hwnd, lambda: self.open_chat_in_tab(hwnd, url), need=("claude.ai",))
         except Exception as exc:
             ok, err = False, type(exc).__name__
+        finally:
+            keep_foreground(previous)
         self.dashboard_note(hwnd, f"↪ {self.label(hwnd)}: " + ("그 대화로 갔습니다" if ok else f"가지 못했습니다 — {err}"))
 
     def rename_chat_from_dashboard(self, hwnd: int, title: str, url: str = "", *, automatic: bool = False, manual: bool = False) -> None:
@@ -14969,6 +15040,8 @@ class Manager(QMainWindow):
             record = self.closed_state(key)
             target_url = url if session.get("url_first") and url else (record or {}).get("url") or url
             self.launch_queue.append((key, target_url, True))
+            if is_auto:
+                self.quiet_launch.add(key)
             if record:
                 now = time.time()
                 self.pending_continue[key] = now + RESUME_LAUNCH_TIMEOUT
@@ -17672,11 +17745,11 @@ class Manager(QMainWindow):
                 exp_meta = assign_urls.pop(exp.url, None) if isinstance(assign_urls, dict) else None
                 if exp_meta is not None:
                     self._return_assign_to_todo(exp_meta)
-                    self._note_assign_failure(exp.name, exp.why or "20분 넘음",
+                    self._note_assign_failure(exp.name, exp.why or "30분 넘음",
                                               item_key=exp_meta.get("item_key", ""),
                                               message=exp_meta.get("raw_message", ""))
                 else:
-                    self._note_reply_failure(self._failure_name(exp.key, exp.name), exp.why or "20분 넘음")
+                    self._note_reply_failure(self._failure_name(exp.key, exp.name), exp.why or "30분 넘음")
         state = None
         if restore_deadlines:
             state = self._read_answer_state()
@@ -17726,7 +17799,8 @@ class Manager(QMainWindow):
         idle = user_idle_seconds() if idle_seconds is None else float(idle_seconds)
         card = getattr(self, "answer_card", None)
         composing = bool(card.is_composing()) if card is not None else False
-        item = queue.next_ready(ts, idle, composing, skip_urls=frozenset(restore_deadlines))
+        item = queue.next_ready(ts, idle, composing, skip_urls=frozenset(restore_deadlines),
+                                quiet_urls=frozenset(getattr(self, "_assign_queue_urls", None) or ()))
         if item is None:
             if changed:
                 self._save_send_queue()
@@ -17783,6 +17857,7 @@ class Manager(QMainWindow):
         self._last_reply_logged = False
         self._reply_sending = True
         send_exc = None
+        previous = win32gui.GetForegroundWindow() if assign_meta is not None else 0   # 대화를 옮기며 앞에 오기 전에 기억
         try:
             blocked = self._prepare_assign_window(live_hwnd, item.url) if assign_meta is not None else ""
             if blocked:
@@ -17794,6 +17869,7 @@ class Manager(QMainWindow):
             ok = False
         finally:
             self._reply_sending = False
+            keep_foreground(previous)
         err = "" if ok else (getattr(self, "_last_reply_error", "") or ("보냈는지 확인 못 함" if assign_meta is not None else "보내기 실패"))
         if send_exc is not None and assign_meta is not None:
             err = "보냈는지 확인 못 함"
@@ -18431,11 +18507,11 @@ class Manager(QMainWindow):
 
         if getattr(self, "_assign_sending", False) or self._reply_queue_busy(ts):
             return
-        from send_queue import IDLE_SECONDS, STREAMING_RETRY_SECONDS
+        from send_queue import STREAMING_RETRY_SECONDS
         idle = user_idle_seconds() if idle_seconds is None else float(idle_seconds)
         card = getattr(self, "answer_card", None)
         composing = bool(card.is_composing()) if card is not None else False
-        if idle < IDLE_SECONDS or composing:
+        if idle < QUIET_IDLE or composing:
             return
 
         pick_idx = -1
@@ -18692,7 +18768,6 @@ class Manager(QMainWindow):
         replies = getattr(self, "replies", None) or {}
         rq = getattr(self, "send_queue", None)
 
-        from send_queue import IDLE_SECONDS
         idle = user_idle_seconds() if idle_seconds is None else float(idle_seconds)
         card = getattr(self, "answer_card", None)
         composing = bool(card.is_composing()) if card is not None else False
@@ -18701,7 +18776,7 @@ class Manager(QMainWindow):
             or getattr(self, "_reply_sending", False)
             or bool(rq is not None and getattr(rq, "_sending_url", None))
         )
-        can_send = (not global_busy) and idle >= IDLE_SECONDS and (not composing)
+        can_send = (not global_busy) and idle >= QUIET_IDLE and (not composing)
 
         for sid in list(queued_counts):
             key = self._resolve_key_of_sid(sid)
@@ -21151,9 +21226,8 @@ class Manager(QMainWindow):
             self.launch_queue.append((key, url, False))
         else:
             self.launch_queue.append((key, url, True))
-            if quiet:
-                self.quiet_launch.add(key)
             self.solo_launch.add(key)   # 대화 하나 열기는 창 수 제한 없이(ISSUE-103)
+        (self.quiet_launch.add if quiet else self.__dict__.get("quiet_launch", set()).discard)(key)
         self.launch_next()
 
     def open_chat_by_title(self, key: str, title: str, url: str | None = None) -> bool:
@@ -21965,6 +22039,7 @@ class Manager(QMainWindow):
             self._brief_timer.stop()
         self._shell_timer.stop()
         self._flush_assign_to_todo()
+        self.flush_new_chat_waiting()
         if hasattr(self, "_save_send_queue"):
             self._save_send_queue()
         if getattr(self, "answer_card", None) is not None:

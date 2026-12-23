@@ -22,6 +22,7 @@ python foreman.py send --judged     # 선생님이 고른 '선생님 판단' 칸
 python foreman.py next 165          # 그 계정의 남은 다음 차례 보기
 python foreman.py next 165 --text "이어서 해 주세요"   # 넣을 대상·글 미리보기만(--file 경로 도 가능). 실제 넣기는 --go (선생님이 승인한 글만)
 python foreman.py next 165 --remove 1 --go           # 남은 차례 번호 빼기(--go 없으면 미리보기만)
+python foreman.py after 167 [--text "163 검토해 줘" | --remove 1] [--go]  # 167 의 다음 답이 끝나면 이어 맡길 일 보기·미리보기·걸기·빼기
 python foreman.py idle [--group 투자]  # 놀고 있는 작업자(사용량 남았는데 쉼·이름 옆 역할 tag)와 맡길 만한 일(대기는 topics 일치 추천, 검토 곁일은 🔍 전담 먼저, 👀 함께 일은 맡기지 않고 따로 표시) — wait 끝에도 나옴
 python foreman.py drafts 165 --new --subject "제목" --new-why "다른 일" --text - --approve  # 새 대화로 맡길 칸('대화: 새 채팅') — 한 명령으로 채우고 확인
 python foreman.py wait               # 이번 바퀴에 보낸 작업자 중 하나라도 답을 끝내면 알림(최대 15분, --max) — 끝난 것만 다시 drafts→send→wait. 바퀴 끝 전 일하는 작업자는 합쳐 30분까지

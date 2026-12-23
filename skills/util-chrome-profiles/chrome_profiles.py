@@ -43,6 +43,8 @@ import task_done  # noqa: E402
 import item_links  # noqa: E402
 import brief_rows  # noqa: E402
 import line_up  # noqa: E402
+import assign_line  # noqa: E402
+import chain  # noqa: E402
 import command_queue  # noqa: E402
 import state_log  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
@@ -11644,6 +11646,7 @@ class Manager(QMainWindow):
         result = {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log),
                   "watches": watch_rows,
                   "todos": todo_rows, "todo_cands": cands, "unlinked": self.unlinked_chats(groups, todos), "group_names": [g["name"] for g in groups],
+                  "chains": self.chain_rows(),
                   "task_history": self.board_task_history(groups, todos, names, now_dt),
                   "status_hint": work_board.STATUS_HINT, "ask_status": work_board.ASK_STATUS,
                   "spent": len(spent), "auto_close": self.auto_close_box.isChecked(),
@@ -12119,6 +12122,26 @@ class Manager(QMainWindow):
                 msg = "다음 차례에서 뺌" if ok else "다음 차례에서 못 뺌 — 없는 id 또는 이미 처리됨"
                 self.dashboard_note(0, msg)
                 automation_log("다음 차례 명령", [msg])
+            elif action == "chain_add":
+                if key not in self.profile_info or self.is_memo(key):
+                    why = "메모 계정" if key in self.profile_info else "모르는 계정"
+                    self.dashboard_note(0, f"잇기 거절 — {why}")
+                    automation_log("잇기 명령", [f"거절: {why}"])
+                    continue
+                result = self.add_chain(key, req.get("text", ""))
+                if result.get("ok"):
+                    self._dashboard_at = 0.0
+                else:
+                    why = str(result.get("why") or "걸지 못함")
+                    self.dashboard_note(0, f"잇기 거절 — {why}")
+                    automation_log("잇기 명령", [f"거절: {why}"])
+            elif action == "chain_remove":
+                ok = self.chain_remove(req.get("id", ""))
+                msg = "잇기를 뺌 ('적어 둔 일'로 남김)" if ok else "잇기에서 못 뺌 — 없는 id 또는 이미 처리됨"
+                self.dashboard_note(0, msg)
+                automation_log("잇기 명령", [msg])
+                if ok:
+                    self._dashboard_at = 0.0
             elif action == "todo_set" and req.get("id"):
                 if work_board.set_state(self.cfg.setdefault("todo_items", {}), req["id"], req.get("state", "")):
                     self.save()
@@ -14287,7 +14310,9 @@ class Manager(QMainWindow):
         foreground = is_foreground_window(hwnd)
         todos = (getattr(self, "cfg", None) or {}).get("todo_items")
         sid = str(self.sid(key) or "").strip()
-        queued = bool(isinstance(todos, dict) and sid and line_up.counts(todos).get(sid, 0) > 0)
+        queued = bool(isinstance(todos, dict) and sid and (
+            line_up.counts(todos).get(sid, 0) > 0
+            or any(i["after"].get("sid") == sid for _t, i in chain.waiting(todos))))   # 끝난 답을 읽어야 잇는다(ISSUE-198)
         if not queued:
             for job in getattr(self, "_assign_queue", None) or ():
                 if str(job.get("who_key") or "").strip() == key:
@@ -17249,6 +17274,7 @@ class Manager(QMainWindow):
         self._reply_sending = False
         self._ensure_assign_line_state()
         self._check_line_up_unsure()
+        self._check_chain_unsure()
         self._init_brief_rows()
         self._init_merge_watch()
         if self.send_queue.waiting_urls():
@@ -17411,7 +17437,10 @@ class Manager(QMainWindow):
         return item
 
     def _send_assign_from_card(self, plan: dict) -> bool:
-        res = self.assign_line_send(plan)
+        if isinstance(plan, dict) and plan.get("mode") == "chain":
+            res = self.add_chain(str(plan.get("after_key") or ""), str(plan.get("message") or ""))
+        else:
+            res = self.assign_line_send(plan)
         if res.get("ok"):
             self._last_assign_reject_why = ""
             self._refresh_side_bar_if_visible()
@@ -17699,6 +17728,18 @@ class Manager(QMainWindow):
         todos = (getattr(self, "cfg", None) or {}).get("todo_items")
         if isinstance(todos, dict) and line_up.counts(todos) and not self._line_up_timer.isActive():
             self._line_up_timer.start()
+        if not hasattr(self, "_chain_watch"):
+            self._chain_watch = chain.TurnWatch()
+        if not hasattr(self, "_chain_checked_unsure"):
+            self._chain_checked_unsure = False
+        if not hasattr(self, "_chain_last_retry"):
+            self._chain_last_retry = {}
+        if not hasattr(self, "_chain_timer"):
+            self._chain_timer = QTimer(self)
+            self._chain_timer.setInterval(5000)
+            self._chain_timer.timeout.connect(self._pump_chain)
+        if isinstance(todos, dict) and chain.waiting(todos) and not self._chain_timer.isActive():
+            self._chain_timer.start()
 
     def cached_unassigned_tasks(self) -> list[dict]:
         """배경에서 5분마다 셈해 둔 안 잡은 일 목록(띠 3초 갱신 전용, task_tab_rows 호출 없음, ISSUE-185)."""
@@ -18443,7 +18484,10 @@ class Manager(QMainWindow):
             state = ""
         else:
             last_text = last_reply_text(chat) if chat else str(reply.get("last_text") or "")
-            state, _why = reply_finish_state(last_text)
+            if cut_by_usage(last_text):
+                state = ""
+            else:
+                state = closing_finish(last_text)
         raw_sig = reply.get("sig")
         if raw_sig:
             sig = str(raw_sig).strip()
@@ -18451,6 +18495,25 @@ class Manager(QMainWindow):
             last_for_sig = last_reply_text(chat) if chat else str(reply.get("last_text") or "")
             sig = f"{len(msgs)}|{last_for_sig}|{status}" if (msgs or last_for_sig) else ""
         return state, sig
+
+    def _reply_rested(self, reply: dict) -> bool:
+        """답을 마치고 멈췄지만(status=='끝남') finished·asking·midway 가 아닌지(ISSUE-198)."""
+        if not isinstance(reply, dict) or reply.get("sleeping"):
+            return False
+        if str(reply.get("status") or "").strip() != "끝남":
+            return False
+        chat = reply.get("chat") if isinstance(reply.get("chat"), dict) else None
+        if chat and chat.get("streaming"):
+            return False
+        msgs = (chat or {}).get("messages") or []
+        last_who = str(msgs[-1].get("who") or "") if msgs and isinstance(msgs[-1], dict) else ""
+        if last_who and last_who != "Claude":
+            return False
+        last_text = last_reply_text(chat) if chat else str(reply.get("last_text") or "")
+        if not last_text.strip() or cut_by_usage(last_text):
+            return False
+        state, _sig = self._reply_line_up_state(reply)
+        return state == ""
 
     LINE_UP_FRESH_SECONDS = 90.0   # 이보다 오래전에 읽은 '끝남'만 믿고 보내지 않는다
 
@@ -18587,6 +18650,493 @@ class Manager(QMainWindow):
 
         if not line_up.counts(todos) and timer.isActive():
             timer.stop()
+
+    # ───── 답이 끝나면 다음 계정으로 잇기 (ISSUE-198) ─────
+    CHAIN_FRESH_SECONDS = 90.0
+    CHAIN_RETRY_SECONDS = 60.0
+
+    def _account_known(self, key: str) -> bool:
+        info = getattr(self, "profile_info", None)
+        if isinstance(info, dict):
+            return key in info
+        return key in (getattr(self, "profiles", None) or {})
+
+    def _chain_group_of(self, key: str) -> str:
+        k = str(key or "").strip()
+        if not k:
+            return ""
+        if hasattr(self, "group_of_key"):
+            try:
+                g = self.group_of_key(k)
+                if g:
+                    return str(g).strip()
+            except Exception:
+                pass
+        if hasattr(self, "group_names") and hasattr(self, "group_profile_keys"):
+            for g in self.group_names():
+                if k in (self.group_profile_keys(g) or ()):
+                    return str(g).strip()
+        return ""
+
+    def _front_window_for_key(self, key: str) -> int:
+        windows = getattr(self, "windows", None) or {}
+        title_cache = getattr(self, "_window_title_cache", None) or {}
+        hwnds = prioritize_claude_hwnds(
+            [h for h, st in windows.items() if st.get("key") == key],
+            title_fn=lambda h: title_cache.get(h, ""),
+        )
+        return hwnds[0] if hwnds else 0
+
+    def _chain_accounts(self) -> list[dict]:
+        """잇기 대상 계정 이름 해석용 가벼운 목록(파일·창 읽기 없음)."""
+        profiles = getattr(self, "profiles", None) or {}
+        seen: set[str] = set()
+        out: list[dict] = []
+        groups = list(self.group_names()) if hasattr(self, "group_names") else []
+        for g in groups:
+            for k in (self.group_profile_keys(g) or ()) if hasattr(self, "group_profile_keys") else ():
+                key = str(k or "").strip()
+                if not key or key in seen:
+                    continue
+                if hasattr(self, "is_memo") and self.is_memo(key):
+                    continue
+                if hasattr(self, "is_claude_excluded") and self.is_claude_excluded(key):
+                    continue
+                seen.add(key)
+                short_prof = str(profiles.get(key) or "").partition(" (")[0].strip()
+                wname = (self.worker_name(key) or "") if hasattr(self, "worker_name") else ""
+                out.append({"key": key, "name": wname or short_prof or key, "group": str(g).strip()})
+        for k, prof in profiles.items():
+            key = str(k or "").strip()
+            if not key or key in seen:
+                continue
+            if hasattr(self, "is_memo") and self.is_memo(key):
+                continue
+            if hasattr(self, "is_claude_excluded") and self.is_claude_excluded(key):
+                continue
+            seen.add(key)
+            short_prof = str(prof or "").partition(" (")[0].strip()
+            wname = (self.worker_name(key) or "") if hasattr(self, "worker_name") else ""
+            out.append({"key": key, "name": wname or short_prof or key, "group": ""})
+        return out
+
+    def _chain_target_name(self, text: str, from_key: str) -> str:
+        accounts = self._chain_accounts()
+        filtered = [a for a in accounts if not (from_key and str(a.get("key") or "").strip() == from_key)]
+        groups = list(self.group_names()) if hasattr(self, "group_names") else []
+        _mode, exp_acc, _exp_group, _msg = assign_line._parse_leading(text, filtered, groups)
+        if exp_acc is not None:
+            return str(exp_acc.get("name") or exp_acc.get("key") or "").strip()
+        return ""
+
+    def _check_chain_unsure(self) -> list[str]:
+        """켤 때 한 번 저장 담당이면 fired 가 남은 잇기의 after 만 떼고 실패 줄로 알린다(ISSUE-198)."""
+        self._ensure_assign_line_state()
+        if getattr(self, "_chain_checked_unsure", False):
+            return []
+        if not getattr(self, "writer_role", False):
+            return []
+        self._chain_checked_unsure = True
+        todos = (getattr(self, "cfg", None) or {}).get("todo_items")
+        if not isinstance(todos, dict):
+            return []
+        tids: list[str] = []
+        for tid, item in chain.waiting(todos):
+            after = item.get("after") or {}
+            if not after.get("fired"):
+                continue
+            sid = str(after.get("sid") or "").strip()
+            key = str(after.get("key") or "").strip() or self._resolve_key_of_sid(sid)
+            name = self._failure_name(key, str(after.get("name") or sid))
+            raw_message = str(item.get("full") or item.get("text") or "").strip()
+            chain.remove(todos, tid)
+            tids.append(tid)
+            self._note_assign_failure(name, self.ASSIGN_UNKNOWN_REASON, message=raw_message)
+        if tids:
+            if hasattr(self, "save"):
+                self.save()
+            self._refresh_side_bar_if_visible()
+        return tids
+
+    def add_chain(self, from_key: str, text: str, *, now: float | None = None) -> dict:
+        """앞 계정의 다음 답이 끝나면 뒷글을 이어 맡기도록 걸어 둔다(ISSUE-198)."""
+        self._ensure_assign_line_state()
+        key = str(from_key or "").strip()
+        if not key or not self._account_known(key):
+            return {"ok": False, "tid": "", "why": "모르는 계정"}
+        if hasattr(self, "is_memo") and self.is_memo(key):
+            return {"ok": False, "tid": "", "why": "메모 계정"}
+        if hasattr(self, "is_claude_excluded") and self.is_claude_excluded(key):
+            return {"ok": False, "tid": "", "why": "제외 계정"}
+        raw_text = str(text or "").strip()
+        if not raw_text:
+            return {"ok": False, "tid": "", "why": "글이 비어 있음"}
+        sid = str(self.sid(key) or "").strip()
+        if not sid:
+            return {"ok": False, "tid": "", "why": "계정이 비어 있음"}
+        group = self._chain_group_of(key)
+        profiles = getattr(self, "profiles", None) or {}
+        short_prof = str(profiles.get(key) or "").partition(" (")[0].strip()
+        wname = (self.worker_name(key) or "") if hasattr(self, "worker_name") else ""
+        label_name = self._failure_name(key, wname or short_prof or key)
+        acc = {"key": key, "name": label_name, "group": group}
+        live_hwnd = self._front_window_for_key(key)
+        reply = (getattr(self, "replies", None) or {}).get(live_hwnd) if live_hwnd else None
+        url, sig, running = self._chain_look(live_hwnd, reply)
+        when = time.time() if now is None else float(now)
+        todos = self.cfg.setdefault("todo_items", {})
+        added = chain.add(todos, acc, sid, "" if running else sig, raw_text, group, when)
+        if not added.get("ok"):
+            return added
+        todos[added["tid"]]["after"].update({"url": url, "run": url if running else ""})
+        if hasattr(self, "save"):
+            self.save()
+        timer = getattr(self, "_chain_timer", None)
+        if timer is not None and not timer.isActive():
+            timer.start()
+        self._refresh_side_bar_if_visible()
+        try:
+            automation_log("잇기 걸어 둠", [f"{label_name} — {raw_text[:80]} (ISSUE-198)"])
+        except Exception:
+            pass
+        if hasattr(self, "dashboard_note"):
+            self.dashboard_note(0, f"⏳ {label_name} 끝나면 — {raw_text[:40]}")
+        return added
+
+    def _chain_look(self, hwnd: int, reply: dict | None) -> tuple[str, str, bool]:
+        """이미 읽어 둔 창에서 (대화 주소, 마지막 답 표시, 답하는 중인가). 못 읽은 창은 주소도 비운다(ISSUE-198)."""
+        if not hwnd or not isinstance(reply, dict) or reply.get("sleeping"):
+            return "", "", False
+        raw_url = str(((getattr(self, "windows", None) or {}).get(hwnd) or {}).get("chat_url") or "").strip()
+        chat = reply.get("chat") if isinstance(reply.get("chat"), dict) else None
+        msgs = (chat or {}).get("messages") or []
+        last_who = str(msgs[-1].get("who") or "") if msgs and isinstance(msgs[-1], dict) else ""
+        running = bool((chat or {}).get("streaming")) or reply.get("status") in ("답하는 중", "보낸 뒤 대기") \
+            or bool(last_who and last_who != "Claude")
+        text = last_reply_text(chat) if chat else str(reply.get("last_text") or "")
+        return extract_chat_url(raw_url) or raw_url, chain.mark(text), running
+
+    def chain_rows(self) -> list[dict]:
+        """대기 중인 잇기 목록(적은 순, ISSUE-198)."""
+        todos = (getattr(self, "cfg", None) or {}).get("todo_items")
+        if not isinstance(todos, dict):
+            return []
+        out: list[dict] = []
+        for tid, item in chain.waiting(todos):
+            after = item.get("after") or {}
+            from_key = str(after.get("key") or "").strip()
+            from_name = str(after.get("name") or "").strip() or (self._failure_name(from_key) if from_key else "")
+            raw = str(item.get("full") or item.get("text") or "").strip()
+            out.append({
+                "id": tid,
+                "after": from_key,
+                "after_name": from_name,
+                "to": self._chain_target_name(raw, from_key),
+                "text": raw,
+                "at": after.get("at"),
+                "ready": bool(after.get("ready")),
+            })
+        return out
+
+    def chain_remove(self, tid: str) -> bool:
+        """잇기 표시(after)만 떼고 '적어 둔 일'로 남긴 뒤 저장·띠 새로 고침(ISSUE-198)."""
+        tid_clean = str(tid or "").strip()
+        if not tid_clean:
+            return False
+        todos = (getattr(self, "cfg", None) or {}).get("todo_items")
+        if not isinstance(todos, dict):
+            return False
+        if not chain.remove(todos, tid_clean):
+            return False
+        watch = getattr(self, "_chain_watch", None)
+        if watch is not None:
+            watch.reset(tid_clean)
+        retries = getattr(self, "_chain_last_retry", None)
+        if isinstance(retries, dict):
+            retries.pop(tid_clean, None)
+        if hasattr(self, "save"):
+            self.save()
+        if not chain.waiting(todos):
+            timer = getattr(self, "_chain_timer", None)
+            if timer is not None and timer.isActive():
+                timer.stop()
+        self._refresh_side_bar_if_visible()
+        return True
+
+    def _pump_chain(self, *, now: float | None = None) -> None:
+        """걸어 둔 잇기를 살펴 앞 계정의 다음 답이 끝났으면 한 번에 하나씩 잇는다(ISSUE-198)."""
+        self._ensure_assign_line_state()
+        timer = self._chain_timer
+        if not getattr(self, "writer_role", False):
+            return
+        self._check_chain_unsure()
+        todos = (getattr(self, "cfg", None) or {}).get("todo_items")
+        if not isinstance(todos, dict):
+            if timer.isActive():
+                timer.stop()
+            return
+        ts = time.time() if now is None else float(now)
+        dropped = chain.expired(todos, ts)
+        if dropped:
+            watch = self._chain_watch
+            retries = self._chain_last_retry
+            for dtid in dropped:
+                watch.reset(dtid)
+                retries.pop(dtid, None)
+            if hasattr(self, "save"):
+                self.save()
+            try:
+                automation_log("잇기 만료", [f"24시간 지나 '적어 둔 일'로 옮김: {len(dropped)}건 (ISSUE-198)"])
+            except Exception:
+                pass
+            if hasattr(self, "dashboard_note"):
+                self.dashboard_note(0, f"⏳ 잇기 {len(dropped)}건이 24시간 지나 '적어 둔 일'로 남았습니다")
+            self._refresh_side_bar_if_visible()
+
+        waiting = chain.waiting(todos)
+        if not waiting:
+            if timer.isActive():
+                timer.stop()
+            return
+
+        now_dt = datetime.fromtimestamp(ts)
+        watch = self._chain_watch
+        replies = getattr(self, "replies", None) or {}
+        retries = self._chain_last_retry
+
+        for tid, item in waiting:
+            after = item.get("after") or {}
+            if after.get("fired"):
+                continue
+            if after.get("ready"):
+                last_try = float(retries.get(tid, 0.0))
+                if last_try and (ts - last_try) < self.CHAIN_RETRY_SECONDS:
+                    continue
+                retries[tid] = ts
+                self._fire_chain(tid, now=ts)
+                break
+
+            sid = str(after.get("sid") or "").strip()
+            key = str(after.get("key") or "").strip() or self._resolve_key_of_sid(sid)
+            if not key:
+                watch.reset(tid)
+                continue
+            hard_paused = bool(self.is_hard_pause(key))
+            resume = self.pause_of(key)
+            soft_paused = bool(resume and resume > now_dt)
+            if hard_paused or soft_paused:
+                watch.reset(tid)
+                continue
+            live_hwnd = self._front_window_for_key(key)
+            if not live_hwnd:
+                watch.reset(tid)
+                continue
+            reply = replies.get(live_hwnd)
+            url, sig, running = self._chain_look(live_hwnd, reply)
+            seen = float((reply or {}).get("seen") or 0.0)
+            if not url or not seen:
+                watch.reset(tid)
+                continue
+            if (ts - seen) > self.CHAIN_FRESH_SECONDS:
+                continue
+            if running and after.get("run") != url:   # 새 답이 도는 것을 봤다 — 매니저가 다시 켜져도 잊지 않게 적어 둠
+                after["run"] = url
+                if hasattr(self, "save"):
+                    self.save()
+            r_state, _sig = self._reply_line_up_state(reply)
+            if r_state == "finished":
+                watch_state = "finished"
+            elif r_state == "" and self._reply_rested(reply):
+                watch_state = "rest"
+            else:
+                watch_state = r_state
+            text_ok = chain.is_new_turn(after, url, sig)
+            if not watch.note(tid, url, sig, watch_state, text_ok, seen):
+                continue
+            self._fire_chain(tid, now=ts, prev_hwnd=live_hwnd, prev_reply=reply)
+            break
+
+        if not chain.waiting(todos) and timer.isActive():
+            timer.stop()
+
+    def _fire_chain(self, tid: str, *, now: float | None = None,
+                    prev_hwnd: int = 0, prev_reply: dict | None = None) -> dict:
+        """다 끝난 잇기 하나를 실행한다(ISSUE-198)."""
+        self._ensure_assign_line_state()
+        todos = (getattr(self, "cfg", None) or {}).get("todo_items")
+        if not isinstance(todos, dict):
+            return {"ok": False, "status": "invalid", "why": "잇기 목록 없음"}
+        item = todos.get(tid)
+        if not isinstance(item, dict) or not isinstance(item.get("after"), dict):
+            return {"ok": False, "status": "invalid", "why": "잇기 항목 없음"}
+        after = item["after"]
+        if after.get("fired"):
+            return {"ok": False, "status": "already_fired", "why": "이미 보냄"}
+
+        ts = time.time() if now is None else float(now)
+        raw_text = str(item.get("full") or item.get("text") or "").strip()
+        from_key = str(after.get("key") or "").strip() or self._resolve_key_of_sid(str(after.get("sid") or ""))
+        from_group = str(after.get("group") or "").strip()
+        from_name = str(after.get("name") or "").strip() or self._failure_name(from_key)
+        watch = self._chain_watch
+        retries = self._chain_last_retry
+
+        prev = after.get("prev") if isinstance(after.get("prev"), dict) else None
+        if prev is None:
+            reply = prev_reply
+            if reply is None and prev_hwnd:
+                reply = (getattr(self, "replies", None) or {}).get(prev_hwnd)
+            chat = reply.get("chat") if isinstance(reply, dict) and isinstance(reply.get("chat"), dict) else None
+            reply_text = last_reply_text(chat) if chat else str((reply or {}).get("last_text") or "")
+            title_cache = getattr(self, "_window_title_cache", None) or {}
+            wt = str(title_cache.get(prev_hwnd) or "") if prev_hwnd else ""
+            chat_title = chat_title_from_window(wt) if (wt and is_claude_title(wt)) else wt
+            if not chat_title and prev_hwnd:
+                st = (getattr(self, "windows", None) or {}).get(prev_hwnd) or {}
+                u = str(st.get("chat_url") or "").strip()
+                if u:
+                    chat_title = str(((getattr(self, "chat_items", None) or {}).get(u) or {}).get("title") or "")
+            prev = chain.build_prev(chat_title, reply_text, from_name, from_group=from_group)
+            after["prev"] = prev
+
+        ctx = dict(self.assign_context() or {})
+        all_accounts = [a for a in (ctx.get("accounts") or ()) if isinstance(a, dict)]
+        all_chats = [c for c in (ctx.get("chats") or ()) if isinstance(c, dict)]
+        groups = list(ctx.get("groups") or ())
+        filtered_accounts = [
+            a for a in all_accounts
+            if not (from_key and str(a.get("key") or "").strip() == from_key)
+        ]
+        filtered_chats = [
+            c for c in all_chats
+            if not (from_key and str(c.get("key") or "").strip() == from_key)
+        ]
+
+        inner_acc, inner_rest = chain.split(raw_text, filtered_accounts)
+        if inner_acc is not None and inner_rest:
+            plan_accounts = filtered_accounts
+            plan_last_group = str(ctx.get("last_group") or "")
+        else:
+            _m, exp_acc, exp_group, _msg = assign_line._parse_leading(raw_text, filtered_accounts, groups)
+            if exp_acc is None and not exp_group and from_group:
+                plan_accounts = [
+                    a for a in filtered_accounts
+                    if str(a.get("group") or "").strip() == from_group
+                ]
+                plan_last_group = from_group
+            else:
+                plan_accounts = filtered_accounts
+                plan_last_group = str(ctx.get("last_group") or "")
+
+        plan = assign_line.plan(raw_text, {
+            **ctx,
+            "accounts": plan_accounts,
+            "chats": filtered_chats,
+            "last_group": plan_last_group,
+        })
+        if not isinstance(plan, dict):
+            chain.remove(todos, tid)
+            watch.reset(tid)
+            retries.pop(tid, None)
+            if hasattr(self, "save"):
+                self.save()
+            self._note_assign_failure(from_name, "계획을 만들지 못함", message=raw_text)
+            self._refresh_side_bar_if_visible()
+            return {"ok": False, "status": "invalid", "why": "계획을 만들지 못함"}
+
+        if plan.get("mode") == "chain":
+            next_key = str(plan.get("after_key") or "").strip()
+            next_msg = str(plan.get("message") or "").strip()
+            after["fired"] = True
+            if hasattr(self, "save"):
+                self.save()
+            try:
+                res = self.add_chain(next_key, next_msg, now=ts)
+            except Exception as exc:
+                res = {"ok": False, "tid": "", "why": type(exc).__name__}
+            watch.reset(tid)
+            retries.pop(tid, None)
+            if res.get("ok"):
+                todos.pop(tid, None)
+                if hasattr(self, "save"):
+                    self.save()
+                to_label = str(plan.get("after_name") or self._failure_name(next_key) or next_key)
+                confirm_signal(198, f"다음 계정으로 이음: {from_name} → {to_label}", cooldown=0)
+                try:
+                    automation_log("다음 계정으로 이음", [f"{from_name} → {to_label} (잇기) — {next_msg[:80]} (ISSUE-198)"])
+                except Exception:
+                    pass
+                self._refresh_side_bar_if_visible()
+                return res
+            chain.remove(todos, tid)
+            if hasattr(self, "save"):
+                self.save()
+            self._note_assign_failure(from_name, str(res.get("why") or "잇지 못함"), message=raw_text)
+            self._refresh_side_bar_if_visible()
+            return res
+
+        to_key = str(plan.get("who_key") or "").strip()
+        if not to_key and plan.get("mode") != "later":
+            after.pop("fired", None)
+            after["ready"] = True
+            retries[tid] = ts
+            if hasattr(self, "save"):
+                self.save()
+            self._refresh_side_bar_if_visible()
+            return {"ok": False, "status": "no_account", "why": str(plan.get("why") or "쉬는 계정 없음")}
+
+        to_group = self._chain_group_of(to_key) if (to_key and plan.get("mode") != "later") else ""
+        send_plan = dict(plan)
+        send_plan["message"] = chain.compose(str(plan.get("message") or raw_text), prev, to_group=to_group)
+
+        after["fired"] = True
+        if hasattr(self, "save"):
+            self.save()
+
+        before_tids = set(todos)
+        try:
+            res = self.assign_line_send(send_plan, now=ts)
+        except Exception as exc:
+            res = {"ok": False, "status": "error", "why": type(exc).__name__}
+
+        if isinstance(res, dict) and res.get("ok"):
+            todos.pop(tid, None)
+            watch.reset(tid)
+            retries.pop(tid, None)
+            if hasattr(self, "save"):
+                self.save()
+            to_label = str(res.get("name") or send_plan.get("who") or to_key or "적어 둔 일")
+            confirm_signal(198, f"다음 계정으로 이음: {from_name} → {to_label}", cooldown=0)
+            try:
+                automation_log("다음 계정으로 이음", [f"{from_name} → {to_label} — {raw_text[:80]} (ISSUE-198)"])
+            except Exception:
+                pass
+            self._refresh_side_bar_if_visible()
+            return res
+
+        status = str((res or {}).get("status") or "") if isinstance(res, dict) else ""
+        if status == "no_account":
+            after.pop("fired", None)
+            after["ready"] = True
+            retries[tid] = ts
+            if hasattr(self, "save"):
+                self.save()
+            self._refresh_side_bar_if_visible()
+            return res if isinstance(res, dict) else {"ok": False, "status": "no_account", "why": "쉬는 계정 없음"}
+
+        watch.reset(tid)
+        retries.pop(tid, None)
+        created_todo = bool(isinstance(res, dict) and str(res.get("todo_id") or "").strip()) or bool(set(todos) - before_tids)
+        if created_todo:
+            todos.pop(tid, None)
+        else:
+            chain.remove(todos, tid)
+        if hasattr(self, "save"):
+            self.save()
+        why = str((res or {}).get("why") or "잇지 못함") if isinstance(res, dict) else "잇지 못함"
+        self._note_assign_failure(from_name, why, message=raw_text)
+        self._refresh_side_bar_if_visible()
+        return res if isinstance(res, dict) else {"ok": False, "status": "error", "why": why}
 
     # ───── 병합되면 기다리던 계정에 알리기 (ISSUE-194) ─────
     def _init_merge_watch(self) -> None:
@@ -21257,6 +21807,8 @@ class Manager(QMainWindow):
             self._assign_timer.stop()
         if hasattr(self, "_line_up_timer"):
             self._line_up_timer.stop()
+        if hasattr(self, "_chain_timer"):
+            self._chain_timer.stop()
         if hasattr(self, "_brief_timer"):
             self._brief_timer.stop()
         self._shell_timer.stop()

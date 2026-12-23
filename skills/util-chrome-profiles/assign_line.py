@@ -292,6 +292,66 @@ def plan(text: str, context: dict | None = None) -> dict | None:
     last_group = str(ctx.get("last_group") or "").strip()
     now = ctx.get("now")
 
+    import chain
+    after_acc, after_rest = chain.split(text, accounts)
+    if after_acc is not None and after_rest:
+        after_key = _acc_key(after_acc)
+        after_name = _acc_label(after_acc)
+        after_group = str(after_acc.get("group") or "").strip()
+        filtered_accounts = [
+            a for a in accounts
+            if not (after_key and _acc_key(a) == after_key) and a is not after_acc
+        ]
+        filtered_chats = [
+            c for c in chats
+            if not (after_key and str(c.get("key") or "").strip() == after_key)
+        ]
+        _m, inner_exp_acc, inner_exp_group, _inner_msg = _parse_leading(after_rest, filtered_accounts, groups)
+        narrow_accounts = filtered_accounts
+        inner_last_group = last_group
+        if inner_exp_acc is None and not inner_exp_group and after_group:
+            narrow_accounts = [
+                a for a in filtered_accounts
+                if str(a.get("group") or "").strip() == after_group
+            ]
+            inner_last_group = after_group
+        inner = plan(after_rest, {
+            **ctx,
+            "accounts": narrow_accounts,
+            "chats": filtered_chats,
+            "last_group": inner_last_group,
+        })
+        if inner is None:
+            return None
+        is_idle = after_acc.get("state") == "idle"
+        prefix_why = f"{after_name} 의 다음 답이 끝나면" if is_idle else f"{after_name} 끝나면"
+        if inner_exp_acc is None:
+            who = "쉬는 계정"
+            who_key = ""
+        else:
+            who = str(inner.get("who") or "").strip() or _acc_label(inner_exp_acc)
+            who_key = str(inner.get("who_key") or "").strip() or _acc_key(inner_exp_acc)
+        inner_why = str(inner.get("why") or "").strip()
+        why = f"{prefix_why} · {inner_why}" if inner_why else prefix_why
+        return {
+            "who": who,
+            "who_key": who_key,
+            "group": str(inner.get("group") or after_group).strip(),
+            "where": str(inner.get("where") or "새 대화").strip(),
+            "chat_url": str(inner.get("chat_url") or "").strip() if inner_exp_acc is not None else "",
+            "item_key": str(inner.get("item_key") or "").strip(),
+            "title": _short_title(after_rest, str(inner.get("item_key") or "").strip()),
+            "message": after_rest,
+            "mode": "chain",
+            "after_key": after_key,
+            "after_name": after_name,
+            "queue_no": 0,
+            "why": why,
+            "guess": False,
+            "others": [],
+            "others_keys": [],
+        }
+
     mode, explicit_acc, explicit_group, message = _parse_leading(text, accounts, groups)
     if not message:
         return None

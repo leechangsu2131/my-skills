@@ -269,12 +269,15 @@ def assign_todo_rows(state: dict | None = None, todo_items: dict | None = None,
     elif isinstance(st.get("todos"), list):
         src_todos = [v for v in st["todos"] if isinstance(v, dict)]
 
+    chain_ids = {str(r.get("id") or "") for r in (st.get("chains") or []) if isinstance(r, dict)}
     for item in src_todos:
         if len(rows) >= max_rows:
             return rows
         if str(item.get("state") or "todo") != "todo":
             continue
         if str(item.get("queue_sid") or "").strip():
+            continue
+        if item.get("after") or str(item.get("id") or "") in chain_ids:   # 잇기는 따로 보임(ISSUE-198)
             continue
         text = " ".join(str(item.get("text") or "").split())
         if not text:
@@ -324,6 +327,27 @@ def assign_todo_rows(state: dict | None = None, todo_items: dict | None = None,
             "tooltip": tip,
         })
     return rows
+
+
+def chain_rows(state: dict | None) -> list[dict]:
+    """걸어 둔 잇기를 `⏳167→163 검토해 줘` 줄로(ISSUE-198). 모양은 매니저 `chain_rows()` 와 같다."""
+    out = []
+    for item in (state or {}).get("chains") or ():
+        if not isinstance(item, dict) or not str(item.get("id") or ""):
+            continue
+        before = str(item.get("after_name") or item.get("after") or "앞 계정")
+        body = " ".join(str(item.get("text") or "").split())
+        target = body if item.get("to") else f"쉬는 계정 {body}"   # 뒤 계정 이름은 글 맨 앞에 이미 있음
+        ready = bool(item.get("ready"))
+        at = item.get("at")
+        when = time.strftime("%m-%d %H:%M", time.localtime(at)) if isinstance(at, (int, float)) and at else ""
+        head = f"{before} 의 답이 끝남 — 쉬는 계정이 생기면 보냄" if ready else f"{before} 의 다음 답이 끝나면 보냄"
+        out.append({
+            "id": str(item["id"]),
+            "text": f"⏳쉬는 계정 기다림: {body}" if ready else f"⏳{before}→{target}",
+            "tooltip": "\n".join(x for x in (head, body, f"건 시각 {when}" if when else "", "누르면 뺄 수 있음") if x),
+        })
+    return out
 
 
 def ask_rows(groups: list[dict] | None, waiting=(), snoozed=(), since: dict | None = None,
@@ -1752,6 +1776,16 @@ class SideBar(QWidget):
         if callable(fn):
             fn(prefill)
 
+    def _chain_menu(self, button, pos, row: dict) -> None:
+        menu = QMenu(self)   # 띠 줄은 메뉴가 떠 있는 동안 다시 만들어질 수 있어 버튼에 매달지 않는다
+        menu.addAction("잇기 빼기 (글은 적어 둔 일로)", lambda _=False, t=str(row.get("id") or ""): self._chain_remove(t))
+        menu.exec(button.mapToGlobal(pos))
+
+    def _chain_remove(self, tid: str) -> None:
+        fn = getattr(self.manager, "chain_remove", None)
+        if callable(fn) and tid:
+            fn(tid)
+
     def _refresh_assign_rows(self, state: dict) -> None:
         """'+ 시킬 일' 줄, 보내는 중인 것, '줄 일' 최대 3줄(task_tab_rows 호출 없음, ISSUE-185)."""
         sending = assign_sending_rows(state, self.manager)
@@ -1765,6 +1799,7 @@ class SideBar(QWidget):
         else:
             unassigned = None
         todos = assign_todo_rows(state, todo_items=todo_items, unassigned=unassigned, limit=ASSIGN_TODO_LIMIT)
+        chains = chain_rows(state)
         brief_fn = getattr(self.manager, "brief_sheet_rows", None)   # 지시서(최대 2줄, ISSUE-186)
         brief_list = brief_fn() if callable(brief_fn) else []
         brief_list = brief_list if isinstance(brief_list, list) else []
@@ -1772,6 +1807,7 @@ class SideBar(QWidget):
             self.collapsed,
             tuple(r["text"] for r in sending),
             tuple((r["source"], r["text"], r["prefill"]) for r in todos),
+            tuple((r["id"], r["text"], r["tooltip"]) for r in chains),
             tuple((r["text"], r["clickable"], r["tooltip"], str(r.get("tree")), r.get("tree_exists")) for r in brief_list),
         )
         if signature == self._assign_signature:
@@ -1825,6 +1861,16 @@ class SideBar(QWidget):
             "QPushButton { text-align:left; color:#cfd6de; background:#262b33; border:0; padding:2px 4px; font-size:11px; }"
             "QPushButton:hover { background:#323944; }"
         )
+        for row in chains:
+            btn = QPushButton(row["text"])
+            btn.setMinimumWidth(0)
+            btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            btn.setStyleSheet(todo_style)
+            btn.setToolTip(row["tooltip"])
+            btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            btn.customContextMenuRequested.connect(lambda pos, b=btn, r=row: self._chain_menu(b, pos, r))
+            btn.clicked.connect(lambda _=False, b=btn, r=row: self._chain_menu(b, b.rect().bottomLeft(), r))
+            self.assign_layout.addWidget(btn)
         for row in todos:
             btn = QPushButton(row["text"])
             btn.setMinimumWidth(0)

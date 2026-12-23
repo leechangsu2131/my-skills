@@ -1136,6 +1136,115 @@ def cmd_next(args: list[str]) -> None:
     sys.exit(f"넣기 확인 실패 ({label(card)}): {why}")
 
 
+AFTER_USAGE = (
+    "사용법: python foreman.py after <앞 작업자> [--text 글 | --remove 번호] [--go]\n"
+    "  (옵션 없음)       그 작업자 뒤에 걸어 둔 잇기를 보여 줌\n"
+    "  --text 글         그 작업자의 다음 답이 끝나면 맡길 글(예: \"163 검토해 줘\", 계정을 안 쓰면 쉬는 계정)\n"
+    "  --remove 번호     걸어 둔 잇기 빼기(글은 적어 둔 일로 남음)\n"
+    "  --go              실제 걸기·빼기 실행(없으면 미리보기만)\n"
+    "주의: 걸어 둔 글은 매니저가 나중에 저절로 보냅니다 — 선생님이 승인한 글만 --go 로 거세요."
+)
+
+
+def _chains_of(state: dict, key: str) -> list[dict]:
+    return [r for r in state.get("chains") or [] if isinstance(r, dict) and str(r.get("after") or "") == key]
+
+
+def cmd_after(args: list[str]) -> None:
+    """앞 작업자의 다음 답이 끝나면 이어 맡길 일 보기·미리보기·걸기·빼기(ISSUE-198)."""
+    if "--help" in args or "-h" in args:
+        print(AFTER_USAGE)
+        return
+    who, go = "", False
+    opts: dict[str, str] = {}
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--go":
+            go = True
+        elif arg in ("--text", "--remove"):
+            if i + 1 >= len(args):
+                sys.exit(f"{arg} 뒤에 값이 필요합니다\n{AFTER_USAGE}")
+            opts[arg] = args[i + 1]
+            i += 1
+        elif arg.startswith("-") or who:
+            sys.exit(f"알 수 없는 after 인자: {arg}\n{AFTER_USAGE}")
+        else:
+            who = arg
+        i += 1
+    if not who:
+        sys.exit(f"앞 작업자 이름을 주세요\n{AFTER_USAGE}")
+    if len(opts) > 1:
+        sys.exit(f"--text·--remove 중 하나만 주세요\n{AFTER_USAGE}")
+    if go and not opts:
+        sys.exit(f"--go 는 --text·--remove 와 함께 씁니다\n{AFTER_USAGE}")
+    text = opts.get("--text", "").strip()
+    if "--text" in opts and not text:
+        sys.exit("빈 글은 걸 수 없습니다")
+    if len(text) > NEXT_MAX_TEXT:
+        sys.exit(f"글이 너무 깁니다({len(text)}자) — {NEXT_MAX_TEXT}자까지")
+
+    state = call("GET", "/api/state")
+    card = find_card(state, who)
+    if not card:
+        sys.exit(f"'{who}' 를 현황판에서 못 찾았습니다")
+    if "chains" not in state:
+        sys.exit("켜져 있는 매니저가 아직 잇기를 모릅니다 — 새 판으로 다시 켜진 뒤 해 주세요")
+    key = str(card.get("key") or "")
+    rows = _chains_of(state, key)
+    seq0 = max((n.get("seq", 0) for n in state.get("log", [])), default=0)
+
+    if not opts:
+        print(f"{label(card)} 뒤에 걸어 둔 잇기 {len(rows)}개")
+        for no, r in enumerate(rows, 1):
+            wait = " (쉬는 계정 기다림)" if r.get("ready") else ""
+            print(f"  {no}번 [{r.get('id', '')}] {_norm_line_up_text(r.get('text', ''))[:60]}{wait}")
+        return
+
+    if "--remove" in opts:
+        no = opts["--remove"]
+        if not no.isdigit() or not 1 <= int(no) <= len(rows):
+            sys.exit(f"{label(card)} 뒤의 잇기에 {no}번이 없습니다(현재 {len(rows)}개)")
+        tid = str(rows[int(no) - 1].get("id") or "")
+        desc = _norm_line_up_text(rows[int(no) - 1].get("text", ""))[:60]
+        if not go:
+            print(f"미리보기 — 뺄 잇기 ({label(card)} 뒤, {no}번 [{tid}]): {desc}")
+            print(f"실행: python foreman.py after {who} --remove {no} --go")
+            return
+        body = {"action": "chain_remove", "key": key, "id": tid}
+
+        def done(st: dict) -> bool:
+            return all(str(r.get("id") or "") != tid for r in _chains_of(st, key))
+        verb = "빼기"
+    else:
+        want = _norm_line_up_text(text)
+
+        def done(st: dict) -> bool:
+            return any(_norm_line_up_text(r.get("text", "")) == want for r in _chains_of(st, key))
+        if done(state):   # 걸기 전에 — 뒤에 보면 '걸림'으로 잘못 읽음
+            sys.exit(f"{label(card)} 뒤에 같은 잇기가 이미 있습니다")
+        if not go:
+            print(f"미리보기 — {label(card)} 의 다음 답이 끝나면 맡길 글 (key={key}, 현재 {len(rows)}개)")
+            print(text)
+            print("※ 걸어 둔 글은 매니저가 나중에 저절로 보냅니다 — 선생님이 승인한 글만 --go 로 거세요.")
+            print(f'실행: python foreman.py after {who} --text "…" --go')
+            return
+        body, desc, verb = {"action": "chain_add", "key": key, "text": text}, want[:60], "걸기"
+
+    call("POST", "/api/action", body)
+    deadline = time.time() + NEXT_WAIT_SECONDS
+    while True:
+        after = call("GET", "/api/state")
+        if done(after):
+            print(f"{verb} 확인: {label(card)} 뒤 · {desc}")
+            return
+        notes = [str(n.get("text") or "") for n in after.get("log", [])
+                 if n.get("seq", 0) > seq0 and "잇기" in str(n.get("text") or "")]
+        if time.time() >= deadline:
+            sys.exit(f"{verb} 확인 실패 ({label(card)}): {notes[-1] if notes else '상태 다시 읽기에서 확인되지 않았습니다'}")
+        time.sleep(0.5)
+
+
 def cmd_open(args: list[str]) -> None:
     """닫힌 계정을 열고(매니저 '열기') 마지막으로 연 대화로 옮긴다(매니저 '그 대화로') — 읽으려고. 글은 보내지 않는다."""
     if not args:
@@ -2242,7 +2351,7 @@ def main(argv: list[str]) -> None:
             pass
     load_env()
     commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send,
-                "next": cmd_next,
+                "next": cmd_next, "after": cmd_after,
                 "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow, "note": cmd_note, "inbox": cmd_inbox,
                 "questions": cmd_questions, "judge": cmd_judge, "skills": cmd_skills, "wait": cmd_wait,
                 "idle": cmd_idle, "pick": _handoff("pick"), "track": _handoff("track"), "finish": _handoff("finish"),

@@ -17,6 +17,7 @@ EXCLUDED_PARTS = {
     "knowledge",
     "daily",
     "Clippings",
+    "40_자료",
     "reports",
     ".obsidian",
     ".trash",

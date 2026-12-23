@@ -45,7 +45,7 @@ from skill_env import data_dir, load_env  # 결과물(노트 내용 포함)은 �
 STATE_FILE = data_dir() / ".pkm_batch_state.json"
 READ_ENCODINGS = ("utf-8-sig", "utf-8", "cp949", "euc-kr")
 
-EXCLUDED_PARTS = {"_PKM_BACKUP", ".trash", ".obsidian", ".smart-env", "reports"}
+EXCLUDED_PARTS = {"_PKM_BACKUP", ".trash", ".obsidian", ".smart-env", "reports", "40_자료"}
 
 
 # ── 유틸 ──────────────────────────────────────────────────────────────────────

@@ -411,6 +411,7 @@ def test_put_checks_chat_and_restores_clipboard(qapp, tmp_path, monkeypatch, now
         m._shell_results = [_result()]
         assert m._put_shell_results(5, CHAT_1, list(m._shell_results)) is ok
         assert bool(put) is ok and bool(m._shell_results) is not ok
+        assert [bool(r.put_at) for r in m._shell_history] == ([True] if ok else [])
         assert clip == ["복사해 둔 글"] and len(back) == 1
     finally:
         m.close()

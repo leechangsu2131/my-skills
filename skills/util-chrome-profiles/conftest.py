@@ -12,7 +12,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 
 @pytest.fixture(autouse=True)
-def _no_real_automation_log(monkeypatch, tmp_path):
+def _no_real_automation_log(monkeypatch, tmp_path, request):
     import state_log
     monkeypatch.setattr(state_log, "state_dir", lambda: tmp_path / "state")   # 상태 기록도 시험 폴더에(ISSUE-064)
     try:
@@ -23,6 +23,9 @@ def _no_real_automation_log(monkeypatch, tmp_path):
     monkeypatch.setattr(cp, "PROFILE_LINKS", tmp_path / "profile_links.json")
     monkeypatch.setattr(cp, "_is_worktree_read_only", lambda: False)
     monkeypatch.setattr(cp, "automation_log", lambda *a, **kw: None)
+    if request.module.__name__ != "test_input_guard":   # 그 파일은 이 함수 자체를 시험
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: 999.0)   # 교사가 키보드를 쓰는 동안 시험이 'user_typing' 으로 흔들리지 않게(ISSUE-188)
+    monkeypatch.setattr(cp.Manager, "_send_queue_path", lambda self: tmp_path / "send_queue.json", raising=False)   # 실제 보낼 답 파일을 읽고 지우지 않게(ISSUE-188)
     monkeypatch.setattr(cp, "browser_main_info", lambda: {})   # 시험마다 실제 브라우저 프로세스를 조회하지 않게
     monkeypatch.setattr(cp, "_install_keyboard_hook", lambda _proc: 0xBEEF)   # 시험에서 실제 저수준 키보드 훅을 걸지 않게
     monkeypatch.setattr(cp, "_uninstall_keyboard_hook", lambda _hook: True)

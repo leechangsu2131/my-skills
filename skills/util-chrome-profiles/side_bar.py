@@ -4,13 +4,14 @@ from __future__ import annotations
 import atexit
 import ctypes
 import ctypes.wintypes
+import html
 import json
 import re
 import time
 from typing import Callable
 
 from PySide6.QtCore import Qt, QTimer, QSettings, QPoint
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QSizePolicy,
     QScrollArea, QMenu,
@@ -408,8 +409,10 @@ HOTKEY_LABELS = {
     "sidebar_next": "다음 그룹 / 한 화면 아래",
     "sidebar_prev": "이전 그룹 / 한 화면 위",
     "code_run": "마지막 답 코드 블록 실행",
+    "shell_result": "명령 창 결과를 대화에 넣기",
     "app_switch": "매니저 앞으로",
     **{f"shell_{i}": f"명령 창 폴더 {i} 열기" for i in range(1, 10)},
+    "shell_list": "명령 창 번호표 보기",
     "report": "문제 신고",
     "close_paused": "다 쓴 창 한 번에 닫기",
     "answer": "맨 위 물음 답 카드 열기",
@@ -430,7 +433,7 @@ def hotkey_sheet_lines(hotkeys: dict, shell_folders: list[str] | None = None) ->
     lines = []
     for name, label in HOTKEY_LABELS.items():
         key = str(hotkeys.get(name) or "").strip()
-        if name.startswith("shell_") and shell_folders is not None:
+        if re.fullmatch(r"shell_\d", name) and shell_folders is not None:
             no = int(name[6:])
             folder = shell_folders[no - 1] if no <= len(shell_folders) else ""
             if not folder:
@@ -483,6 +486,72 @@ def _win_alt_state() -> tuple[bool, bool]:
     return alt, other
 
 
+_CTRL_ALT_VKS = (*_ALT_VKS, 0x11, 0xA2, 0xA3)
+_BESIDE_CTRL_ALT_VKS = tuple(vk for vk in range(0x08, 0xFF) if vk not in _CTRL_ALT_VKS)
+
+
+def _win_ctrl_alt_state() -> tuple[bool, bool]:
+    """(Ctrl 과 Alt 를 함께 누름, 다른 키도 누름)."""
+    if not hasattr(ctypes, "windll"):
+        return False, False
+    get = ctypes.windll.user32.GetAsyncKeyState
+    if not (get(0x12) & 0x8000 and get(0x11) & 0x8000):
+        return False, False
+    return True, any(get(vk) & 0x8000 for vk in _BESIDE_CTRL_ALT_VKS)
+
+
+def ctrl_alt_sheet_html(rows: list[tuple[int, str, bool]], hotkeys: dict) -> str:
+    """Ctrl+Alt 를 누르고 있을 때: 번호 → 명령 창 폴더(크게), 그 아래 다른 Ctrl+Alt 단축키(작게) (ISSUE-192).
+    rows = (번호, 폴더 이름, 이 PC 에 있나)."""
+    hotkeys = hotkeys or {}
+    out = ["<div style='color:#9ec5ff;font-size:13px'><b>Ctrl + Alt + 번호 → 명령 창</b></div>"]
+    for no, name, here in rows:
+        key = str(hotkeys.get(f"shell_{no}") or "").strip()
+        if not key:
+            continue
+        short = re.sub(r"(?i)^ctrl\+alt\+", "", key)
+        gone = "" if here else " <span style='color:#ff9c9c;font-size:12px'>이 PC 에 없음 — 누르면 고르기</span>"
+        out.append(f"<div style='font-size:20px'><b style='color:#ffd479'>{html.escape(short)}</b>&nbsp;&nbsp;"
+                   f"{html.escape(name)}{gone}</div>")
+    if len(out) == 1:
+        out.append("<div>정한 폴더가 없습니다 — Ctrl+Alt+1 을 누르면 고릅니다</div>")
+    rest = []
+    for name, label in HOTKEY_LABELS.items():
+        m = re.fullmatch(r"(?i)ctrl\+alt\+(.+)", str(hotkeys.get(name) or "").strip())
+        if m and not re.fullmatch(r"shell_\d", name):
+            rest.append(f"<b>{html.escape(m.group(1))}</b> {html.escape(label)}")
+    if rest:
+        out.append("<div style='color:#aab6c4;font-size:12px;margin-top:6px'>" + "<br>".join(rest) + "</div>")
+    return "".join(out)
+
+
+class FolderSheet(QLabel):
+    """Ctrl+Alt 를 누르고 있는 동안(또는 Ctrl+Alt+0 뒤 6초) 마우스 옆에 뜨는 번호표. 포커스를 뺏지 않는다(ISSUE-192)."""
+    def __init__(self):
+        super().__init__(None, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint |
+                         Qt.WindowType.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setStyleSheet("QLabel { background:#202833; color:#f0f0f0; border:1px solid #5a6a80; padding:12px 18px; }")
+        self.pinned = QTimer(self)   # Ctrl+Alt+0 으로 띄웠을 때
+        self.pinned.setSingleShot(True)
+        self.pinned.timeout.connect(self.hide)
+
+    def show_html(self, text: str, seconds: float = 0) -> None:
+        self.setText(text)
+        self.adjustSize()
+        pos = QCursor.pos()
+        screen = QGuiApplication.screenAt(pos) or QGuiApplication.primaryScreen()
+        area = screen.availableGeometry()
+        x = max(area.left() + 4, min(pos.x() + 18, area.right() - self.width() - 4))
+        y = max(area.top() + 4, min(pos.y() + 18, area.bottom() - self.height() - 4))
+        self.move(x, y)
+        self.show()
+        self.raise_()
+        if seconds:
+            self.pinned.start(int(seconds * 1000))
+
+
 class HotkeySheet(QWidget):
     """Alt 를 0.7초 이상 누르고 있을 때 포커스를 뺏지 않고 뜨는 단축키 안내 창."""
     def __init__(self, manager, side_bar=None, settings: QSettings | None = None, key_reader=None):
@@ -495,6 +564,8 @@ class HotkeySheet(QWidget):
         self._key_reader = key_reader or _win_alt_state
         self.enabled = self.settings.value("alt_sheet", True, type=bool)
         self.hold = AltHold(0.7)
+        self.folder_hold = AltHold(0.35)   # Ctrl+Alt 를 잠깐 누르고 있으면 번호표(ISSUE-192)
+        self.folder_sheet = FolderSheet()
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setStyleSheet("QWidget { background:#202833; color:#e6e8eb; border:1px solid #5a6a80; }")
         box = QVBoxLayout(self); box.setContentsMargins(12, 10, 12, 10); box.setSpacing(4)
@@ -514,6 +585,7 @@ class HotkeySheet(QWidget):
         if not self.enabled:
             self.hold.update(False, False, 0.0)
             self.hide()
+            self.folder_sheet.hide()
 
     def show_sheet(self):
         cfg = getattr(self.manager, "cfg", None) or {}
@@ -535,12 +607,27 @@ class HotkeySheet(QWidget):
         self.show()
         self.raise_()
 
+    def show_folders(self, seconds: float = 0) -> None:
+        rows = getattr(self.manager, "shell_folder_rows", lambda: [])()
+        hotkeys = (getattr(self.manager, "cfg", None) or {}).get("hotkeys", {})
+        self.folder_sheet.show_html(ctrl_alt_sheet_html(rows, hotkeys), seconds)
+
+    def poll_folders(self, now: float, state: tuple[bool, bool]) -> None:
+        if self.folder_hold.update(*state, now):
+            if not self.folder_sheet.isVisible():
+                self.show_folders()
+                _emit_signal(self.manager, 192, "Ctrl+Alt 번호표 띄움")
+        elif self.folder_sheet.isVisible() and not self.folder_sheet.pinned.isActive():
+            self.folder_sheet.hide()
+
     def _poll(self, now: float | None = None, key_state: tuple[bool, bool] | None = None):
         if not self.enabled:
             if self.isVisible():
                 self.hide()
             self.hold.update(False, False, 0.0)
             return
+        if key_state is None:
+            self.poll_folders(time.monotonic(), _win_ctrl_alt_state())
         alt_down, other_down = key_state if key_state is not None else self._key_reader()
         should_show = self.hold.update(alt_down, other_down, now if now is not None else time.monotonic())
         if should_show:
@@ -1259,7 +1346,7 @@ class SideBar(QWidget):
 
     def closeEvent(self, event):
         self._clear_drag_state()
-        self.timer.stop(); self.hotkey_sheet.timer.stop(); self.hotkey_sheet.close()
+        self.timer.stop(); self.hotkey_sheet.timer.stop(); self.hotkey_sheet.folder_sheet.close(); self.hotkey_sheet.close()
         self.appbar.remove(); super().closeEvent(event)
 
     def _read_state(self) -> dict:

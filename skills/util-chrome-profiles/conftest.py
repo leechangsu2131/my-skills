@@ -31,6 +31,8 @@ def _no_real_automation_log(monkeypatch, tmp_path, request):
         monkeypatch.setattr(cp, "user_idle_seconds", lambda: 999.0)   # 교사가 키보드를 쓰는 동안 시험이 'user_typing' 으로 흔들리지 않게(ISSUE-188)
     monkeypatch.setattr(cp.Manager, "_send_queue_path", lambda self: tmp_path / "send_queue.json", raising=False)   # 실제 보낼 답 파일을 읽고 지우지 않게(ISSUE-188)
     monkeypatch.setattr(cp, "set_wake_task", lambda _when: True)   # 실제 예약 작업(PC 깨우기)을 등록·삭제하지 않게(ISSUE-187)
+    monkeypatch.setattr(cp.shell_result, "read_terminals", lambda hwnds=None: {})   # 교사 명령 창을 읽지 않게(ISSUE-191)
+    monkeypatch.setattr(cp.shell_result, "terminal_windows", lambda: [])
     monkeypatch.setattr(cp, "browser_main_info", lambda: {})   # 시험마다 실제 브라우저 프로세스를 조회하지 않게
     monkeypatch.setattr(cp, "_install_keyboard_hook", lambda _proc: 0xBEEF)   # 시험에서 실제 저수준 키보드 훅을 걸지 않게
     monkeypatch.setattr(cp, "_uninstall_keyboard_hook", lambda _hook: True)

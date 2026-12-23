@@ -131,3 +131,30 @@ def test_report_note_kept_when_dialog_closed(qapp, tmp_path, monkeypatch):  # no
         assert mgr._ask_report_note() == "꺼지기 전에 쓴 글"
     finally:
         mgr.close()
+
+
+def test_ctrl_alt_hold_shows_numbers_and_zero_key(qapp, tmp_path, monkeypatch):  # noqa: F811
+    """몇 번이 어느 폴더인지 — Ctrl+Alt 를 누르고 있거나 Ctrl+Alt+0 (ISSUE-192)."""
+    (tmp_path / "HomePage").mkdir()
+    monkeypatch.setattr(cp, "REPOS_ROOT", tmp_path)
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.cfg["shell_folders"] = ["HomePage", "", "leechangsu"]
+        assert mgr.shell_folder_rows() == [(1, "HomePage", True), (3, "leechangsu", False)]
+        sheet = mgr.side_bar.hotkey_sheet
+        card = sheet.folder_sheet
+        sheet.poll_folders(1.0, (True, False))
+        assert not card.isVisible()
+        sheet.poll_folders(1.4, (True, False))
+        assert card.isVisible() and "HomePage" in card.text() and "이 PC 에 없음" in card.text()
+        assert "명령 창 결과를 대화에 넣기" in card.text() and "명령 창 폴더 4" not in card.text()
+        sheet.poll_folders(1.5, (True, True))    # 번호를 누르면 사라짐
+        assert not card.isVisible()
+        sheet.poll_folders(2.5, (True, False))   # 누른 채로는 다시 안 뜸
+        assert not card.isVisible()
+        sheet.poll_folders(2.6, (False, False))
+        mgr.on_hotkey(cp.HOTKEY_IDS["shell_list"])
+        sheet.poll_folders(2.7, (False, False))  # 0 으로 띄운 것은 손을 떼도 6초
+        assert card.isVisible() and card.pinned.isActive()
+    finally:
+        mgr.close()

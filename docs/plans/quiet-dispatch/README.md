@@ -1,4 +1,4 @@
-# 화면 안 뺏고 시키기 + 막히면 알리기 (ISSUE-202) — 이어서 할 곳 (2026-12-24 06:30, 집 PC)
+# 화면 안 뺏고 시키기 + 막히면 알리기 (ISSUE-202) — 이어서 할 곳 (2026-12-24 07:05, 집 PC)
 
 선생님 말: "화면 안뺏고 시키면 좋겠는데" · "화면 안뺏으면 나는 모르는 문제 상황(새로운 타입의 화면으로 권한 요청…)을 잘 해결해야될듯" · "반중력이나 다른 쓸만한 애들도 써도 되고"
 
@@ -6,18 +6,17 @@
 
 | 조각 | 일 | 상태 |
 |---|---|---|
-| 1 | 막힘 판정 규칙 `stuck_watch.py` | 됨. 가지 `task/202-quiet-open` 에 커밋(main 에는 아직) |
-| 2 | 시킨 일이 화면을 안 뺏게 [p2-quiet.md](p2-quiet.md) | 코덱스가 끝냄(20분). 가지 `task/202-quiet-open` 에 wip 커밋·푸시. 집중 시험 통과(23개·작업반장 101개), **총괄 검토와 전체 시험은 아직** — main 에 올리지 않음 |
-| 3 | 막힌 창을 세로줄 맨 위에 [p3-stuck-wiring.md](p3-stuck-wiring.md) | 아직. 2 를 검토·커밋한 뒤 같은 폴더에서 |
+| 1 | 막힘 판정 규칙 `stuck_watch.py` | 됨. main |
+| 2 | 시킨 일이 화면을 안 뺏게 [p2-quiet.md](p2-quiet.md) | **main 에 올림(12-24 07:03, `8c941481`)**. 총괄 검토에서 6가지 고침(ISSUES ISSUE-202). 실제 확인은 아직 |
+| 3 | 막힌 창을 세로줄 맨 위에 [p3-stuck-wiring.md](p3-stuck-wiring.md) | 코덱스(262a169)에 맡김 12-24 07:04, 작업 폴더 `my-skills-wt-202` |
 
 작업 폴더: `Documents\GitHub\my-skills-wt-202`(집 PC. 다른 PC 는 가지 `task/202-quiet-open` 을 받아 새 작업 폴더로)
 
 ## 이어서 하기
-1. `git -C ../my-skills-wt-202 diff origin/main...HEAD` 를 읽는다. `KNOWHOW.md` 는 고치지 말라고 했는데 고쳤으니 그 줄도 본다.
-2. 검토할 것: 사람이 직접 누른 열기는 그대로 앞에 오나 · 되돌린 뒤 사람이 그 창을 누르면 다시 뒤로 안 보내나 · 기다리다 못 보낸 글이 안 사라지나 · 답 카드에서 직접 쓴 답은 여전히 빠른가 · `test_send_queue.py` 의 기존 시험을 약하게 바꾸지 않았나(36줄이 바뀜).
-3. 전체 시험은 나눠서 동시에, `QT_QPA_PLATFORM=offscreen` 으로. `test_task_done.py` 하나가 74초다.
-4. `git rebase origin/main` → main 에 올리고 → 조각 3 을 맡긴다.
-5. 매니저가 새 판으로 켜진 뒤 `python confirm_check.py --issue 202`, 그리고 선생님이 손을 뗐을 때 작은 일 하나로 확인.
+1. 조각 3 이 끝났으면 `git -C ../my-skills-wt-202 diff` 를 읽고 검토한다(커밋 안 된 채 있음). 모르는 단추를 누르는 코드가 없는지, 화면 스레드에서 UIA·파일 쓰기를 하지 않는지, 시험이 실제 함수를 부르는지.
+2. 전체 시험은 `C:\Python313\python.exe` 로, 나눠서 동시에, `QT_QPA_PLATFORM=offscreen`. 속도 시험 둘(`test_monitor_skips_…`·`test_task_tab_cache_…`)은 동시에 돌리면 실패하니 따로 한 번 더.
+3. `git rebase origin/main` → `git push origin HEAD:main` → `my-skills` 에서 `git pull --ff-only`.
+4. **실제 확인(조각 2)**: 매니저가 새 판으로 다시 켜진 뒤(automation.log '새 판으로 저절로 다시 켜기' 07:03 뒤), 선생님이 손을 뗐을 때 닫힌 계정 하나에 작은 일을 시켜 본다 → `python confirm_check.py --issue 202`. 이것이 될 때까지 위의 '크롬 창을 여는 방식으로 맡기지 않는다'는 그대로.
 
 ## 같은 날 끝난 것 (모두 main)
 - ISSUE-201 매니저 화면 멈춤(코덱스). 실제 확인 남음: 새 판으로 켜진 뒤 automation.log 'monitor 단계' 줄에 `현황판` 칸이 있으면 새 판이고, 그 뒤 `창 동기화` 200ms 넘는 줄이 없어야 한다. `confirm_check --issue 201` 은 날짜로만 세서 12-24 아침 옛 줄까지 bad 로 센다.

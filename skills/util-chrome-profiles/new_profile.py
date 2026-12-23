@@ -833,6 +833,15 @@ def parse_steps(text: str) -> list[str]:
     return out
 
 
+def ordered_setup_steps(group: str, steps: list[str]) -> list[str]:
+    """깃허브만 그룹 옮기기를 연결 뒤로 — 연결이 됐을 때만 그룹에 넣는다(ISSUE-124)."""
+    chosen = list(steps)
+    if group == "깃허브" and "connect" in chosen and "group" in chosen:
+        chosen.remove("group")
+        chosen.insert(chosen.index("connect") + 1, "group")
+    return chosen
+
+
 def read_shared_config(cfg_path: Path | None = None) -> dict:
     """공유 config.json 을 읽기만 한다(절대 쓰지 않음)."""
     path = cfg_path or config_path.config_path(skill_env.data_dir(SKILL))
@@ -2307,7 +2316,8 @@ def format_dry_run_table(numbers: list[str], group: str, steps: list[str], cfg: 
     """--dry-run 단계표를 만든다(모르는 그룹은 연결 칸 없음, 이메일·비밀번호 출력 안 함)."""
     project_name, instructions = group_prompt_config(group, cfg)
     connectors = group_connectors(group)
-    show_steps = [s for s in steps if not (s == "connect" and not connectors)]
+    ordered_steps = ordered_setup_steps(group, steps)
+    show_steps = [s for s in ordered_steps if not (s == "connect" and not connectors)]
     proj_desc = f"{project_name or group} 지침" + (" (비어 있음)" if not instructions else "")
     conn_labels = [f"{c}({'자동' if group_login(group, c) else '👀'})" for c in connectors]
     col_labels = {
@@ -2355,9 +2365,22 @@ def format_setup_table(numbers: list[str], group: str, steps: list[str],
     return "\n".join(lines)
 
 
+GROUP_KEPT = "GitHub 연결 단계가 안 끝나 그룹은 그대로 둠"
+
+
+def _mark_failed(row: dict[str, tuple[str, str]], group: str, steps: list[str], reason: str) -> str:
+    """멈춘 단계에 ✗ 를 적고 그 이름을 돌려준다. 깃허브에서 연결까지 못 갔으면 그룹 칸도 채운다."""
+    failed = next((s for s in steps if s not in row), steps[0])
+    row[failed] = ("✗", reason)
+    if group == "깃허브" and "connect" in steps and "group" in steps and "group" not in row:
+        row["group"] = ("⏭", f"{GROUP_KEPT} — {failed} 에서 멈춤: {reason}")
+    return failed
+
+
 def setup_one(num: str, group: str, steps: list[str], cfg: dict | None = None,
               info_path: Path | None = None) -> dict[str, tuple[str, str]]:
     """번호 하나에 대해 선택한 단계를 차례대로 실행한다(창은 열어 둠)."""
+    steps = ordered_setup_steps(group, steps)
     print(f"[{num}] 시작 (그룹: {group})", flush=True)
     row: dict[str, tuple[str, str]] = {}
     email, password = "", ""
@@ -2377,7 +2400,11 @@ def setup_one(num: str, group: str, steps: list[str], cfg: dict | None = None,
             elif s == "project":
                 res = step_project(num, folder, group, cfg=cfg)
             elif s == "group":
-                res = step_group(num, folder, email, group, cfg=cfg, info_path=info_path)
+                connect_result = row.get("connect")
+                if group == "깃허브" and "connect" in steps and connect_result and connect_result[0] not in ("✔", "⏭"):
+                    res = ("⏭", f"{GROUP_KEPT} — {connect_result[1]}")
+                else:
+                    res = step_group(num, folder, email, group, cfg=cfg, info_path=info_path)
             elif s == "connect":
                 res = step_connect(num, folder, group)
             else:
@@ -2389,13 +2416,11 @@ def setup_one(num: str, group: str, steps: list[str], cfg: dict | None = None,
             print(f"[{num}] {s}: {row[s][0]} {row[s][1]}", flush=True)
     except Stop as exc:
         reason = _redact(str(exc), email, password, extra_secrets)
-        failed_step = next((s for s in steps if s not in row), steps[0])
-        row[failed_step] = ("✗", reason)
+        failed_step = _mark_failed(row, group, steps, reason)
         print(f"[{num}] 멈춤({failed_step}): {reason}", flush=True)
     except Exception as exc:
         reason = _redact(f"{type(exc).__name__}: {exc}", email, password, extra_secrets)
-        failed_step = next((s for s in steps if s not in row), steps[0])
-        row[failed_step] = ("✗", reason)
+        failed_step = _mark_failed(row, group, steps, reason)
         print(f"[{num}] 오류({failed_step}): {reason}", flush=True)
     return row
 
@@ -2418,6 +2443,7 @@ def main_setup(argv: list[str]) -> int:
     if any(s in steps for s in ("login", "project", "connect")):
         _ensure_uia()
         print("※ 주의: 창을 하나씩 앞으로 가져오며 조작합니다. 선생님이 PC 를 안 쓰실 때만 돌리세요.", flush=True)
+    steps = ordered_setup_steps(args.group, steps)
     results = {num: setup_one(num, args.group, steps) for num in args.numbers}
     print("\n" + format_setup_table(args.numbers, args.group, steps, results), flush=True)
     has_fail = any(mark == "✗" for row in results.values() for mark, _ in row.values())

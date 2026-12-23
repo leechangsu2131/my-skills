@@ -1043,6 +1043,7 @@
     - 끝에 번호별 `✔ / ✗(이유) / ⏭(이미 됨) / 👀(선생님 손)` 표 출력, 이미 된 단계는 건너뛰어 실패한 단계만 재실행 가능.
   - **안 된 것**: 실제 Chrome·매니저·계정으로 화면을 보며 처음 돌리기(OAuth·커넥터·새 프로젝트 생성 UIA 문구 실측 확인은 선생님과 함께 남은 일).
   - **시험**: `test_new_profile.py`(6건 추가)·`test_dashboard.py`(1건 추가)·`test_chrome_profiles_ui.py`(1건 추가) 대역 시험 통과.
+  - **12-23 깃허브는 연결된 뒤에만 그룹 이동**: `ordered_setup_steps` 로 깃허브에서만 `connect` 뒤 `group` 순서로 정렬하고, 연결이 ✔·⏭ 이 아니면 그룹 이동을 ⏭ 로 남김(연결 결과 설명 포함). Stop·오류도 group 칸을 채움. 시험: `test_new_profile.py` (작업자: Codex lee2131 · 총괄 검토: 그룹 옮기기에서 멈추면 '연결 안 됨'·로그인 칸 ✗ 로 적히던 것을 `_mark_failed` 로 고침). 남은 것: 화면을 확인한 뒤 GitHub 저장소를 대화에 추가하는 자동화 여부를 정한다.
 - **지금**: `new_profile.py`(ISSUE-109)는 구글 로그인·계정 사진·안티그래비티 등록까지. claude.ai 쪽(로그인·프로젝트·지침·커넥터·설정)은 손으로 한다.
 - **안**: 만든 뒤 '첫 설정' 단계(따로도 돌림: `new_profile.py setup <번호>`)
   1. claude.ai 로그인(Google 로 계속 — 계정 고르기는 `[data-identifier]`, ISSUE-117 요령)

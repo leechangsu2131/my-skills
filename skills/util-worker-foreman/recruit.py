@@ -243,6 +243,14 @@ def _parse_steps(np, steps_text: str) -> list[str]:
     return steps
 
 
+def _ordered_steps(group: str, steps: list[str]) -> list[str]:
+    if group == "깃허브" and "connect" in steps and "group" in steps:
+        steps = list(steps)
+        steps.remove("group")
+        steps.insert(steps.index("connect") + 1, "group")
+    return steps
+
+
 def _append_log(group: str, number: str, parsed: dict[str, tuple[str, str]]) -> None:
     record = {
         "time": datetime.now().isoformat(timespec="seconds"),
@@ -260,11 +268,14 @@ def _print_summary(group: str, number: str, steps: list[str], parsed: dict[str, 
     failed = [s for s in steps if parsed.get(s, ("", ""))[0] == "✗"]
     not_run = [s for s in steps if s not in parsed]
     eyes = [s for s in steps if parsed.get(s, ("", ""))[0] == "👀"]
-    if steps and not failed and not not_run and not eyes and all(
+    group_skipped = parsed.get("group", ("", ""))[0] == "⏭" and "그룹은 그대로 둠" in parsed.get("group", ("", ""))[1]   # new_profile.GROUP_KEPT
+    if steps and not group_skipped and not failed and not not_run and not eyes and all(
         parsed.get(s, ("", ""))[0] in ("✔", "⏭") for s in steps
     ):
         print(f"✅ {number} → {group} 준비 끝 — 다음 바퀴 idle 에 나옴")
         return
+    if group_skipped:
+        print(f"⏭ {number}: GitHub 연결이 확인되지 않아 그룹 이동 안 함 — 연결한 뒤 --steps connect,group 으로 다시")
     for s in eyes:
         desc = _scrub(parsed[s][1])
         print(f"👀 선생님 할 일(보고 '선생님 할 일'에 넣을 것): {number} {desc} "
@@ -294,7 +305,7 @@ def cmd_recruit(args: list[str]) -> None:
 
     np = _new_profile()
     try:
-        steps = _parse_steps(np, steps_text)
+        steps = _ordered_steps(group, _parse_steps(np, steps_text))
     except ValueError as exc:
         print(f"✗ {exc}")
         sys.exit(1)

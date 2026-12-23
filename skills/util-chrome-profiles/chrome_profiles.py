@@ -18969,7 +18969,7 @@ class Manager(QMainWindow):
         if self.shell_tracker.active(now):
             self._read_shells(None)
         self._shell_results = [r for r in self._shell_results if now - r.at < self.SHELL_WAIT_SEC]
-        if not self.shell_tracker.copies and not any(not r.tried for r in self._shell_results):
+        if not self.shell_tracker.active(now) and not any(not r.tried for r in self._shell_results):
             self._shell_timer.stop()
         self._deliver_shell_results()
 
@@ -19136,6 +19136,19 @@ class Manager(QMainWindow):
                                          str(st.get("key") or ""))
         return self.shell_tracker.copies[-1] if self.shell_tracker.copies else None
 
+    def _asked_together(self, entries: list, origin) -> str:
+        """기록이 없을 때(매니저가 꺼져 있을 때 복사): 그 대화 마지막 답에 있는 명령이 이어진 데까지 거슬러 모은다."""
+        reply = shell_result.compact(str((self.replies.get(origin.hwnd) or {}).get("last_text") or "")) if origin else ""
+        found: list[str] = []
+        for entry in reversed(entries):
+            command = shell_result.compact(entry.lines[0])
+            if not command and not found:
+                continue
+            if len(command) < 4 or command not in reply:
+                break
+            found.append(entry.text())
+        return "\n".join(reversed(found))
+
     @staticmethod
     def _same_run(kept: str, now: str) -> bool:
         """지켜보던 결과와 명령 창의 마지막 실행이 같은 것인지(여러 줄 묶음은 끝 명령이 같음, 적어 둔 것은 줄인 글)."""
@@ -19183,7 +19196,7 @@ class Manager(QMainWindow):
         # 고쳐서 쳤거나 손으로 친 마지막 명령은 지켜보던 것이 아니므로 지금 읽은 글을 쓴다
         if last and last[2] and (not group or (front in order and not self._same_run(group[-1].text, last[1]))):
             origin = self._who_asked(last[0])
-            made = shell_result.Result(last[1], origin.url if origin else "", origin.hwnd if origin else 0,
+            made = shell_result.Result(self._asked_together(terminals[key], origin) or last[1], origin.url if origin else "", origin.hwnd if origin else 0,
                                        origin.label if origin else "", key, 0.0, time.time(), tried=True,
                                        key=origin.key if origin else "", title=origin.title if origin else "",
                                        command=last[0])

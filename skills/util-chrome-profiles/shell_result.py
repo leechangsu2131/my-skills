@@ -14,6 +14,8 @@ from pathlib import Path
 
 TERMINAL_CLASSES = ("CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass")
 COPY_KEEP_SEC = 15 * 60       # 복사한 뒤(또는 그 명령이 끝난 뒤) 이만큼만 명령 창을 지켜본다
+TRAIL_SEC = 10 * 60           # 복사한 명령에 이어 손으로 친 것을 같은 대화 것으로 보는 동안
+TYPED_WAIT_SEC = 30           # 출력 없이 가만있는 입력(치다 만 글일 수 있음)은 이만큼만 '도는 중'으로 본다
 MAX_COPIES = 12
 MAX_CODE_CHARS = 20000
 RESULT_CHARS = 3500           # 더 길면 claude.ai 가 첨부 조각으로 바꿀 수 있어 들어갔는지 확인하기 어렵다
@@ -204,11 +206,24 @@ class Result:
         return lines[-1][:120] if len(lines) > 1 else "(출력 없음)"
 
 
+@dataclass
+class Trail:
+    """이 명령 창에서 마지막으로 실행한 복사 명령과, 그 뒤 어디까지 모았는지."""
+    copy: Copy
+    upto: int                 # 여기 앞 프롬프트까지는 모음
+    at: float
+    quiet: list[str] = field(default_factory=list)   # 출력 없는 명령(cd 등) — 다음 결과 앞에 붙인다
+    typed: str = ""           # 지금 도는(또는 치는 중인) 입력과 처음 본 때
+    since: float = 0.0
+    output: bool = False
+
+
 class Tracker:
     """복사한 명령들과 명령 창 글을 맞춰 끝난 결과를 돌려준다(순수 — 시각·글은 부르는 쪽이 줌)."""
 
     def __init__(self) -> None:
         self.copies: list[Copy] = []
+        self.trails: dict[str, Trail] = {}
 
     def add_copy(self, text: str, hwnd: int, label: str, url: str = "", now: float | None = None,
                  key: str = "", title: str = "") -> Copy | None:
@@ -239,14 +254,62 @@ class Tracker:
 
     def active(self, now: float) -> bool:
         self.copies = [c for c in self.copies if c.running or now - c.at < COPY_KEEP_SEC]
-        return bool(self.copies)
+        self.trails = {k: t for k, t in self.trails.items() if t.typed or now - t.at < TRAIL_SEC}
+        return bool(self.copies or self.trails)
 
-    def running_urls(self) -> set[str]:
-        return {c.url for c in self.copies if c.running}
+    def running_urls(self, now: float | None = None) -> set[str]:
+        now = time.time() if now is None else now
+        return {c.url for c in self.copies if c.running} | {
+            t.copy.url for t in self.trails.values() if t.typed and (t.output or now - t.since < TYPED_WAIT_SEC)}
+
+    def _follow_trail(self, key: str, entries: list[Entry], now: float) -> list[Result]:
+        """복사한 명령 뒤에 손으로 친(고쳐 친) 명령도 같은 대화 것으로 모은다. 다른 대화 것을 복사했으면 거기서 끝."""
+        trail = self.trails[key]
+        if any(c.at > trail.at and c.url != trail.copy.url for c in self.copies) or (
+                now - trail.at > TRAIL_SEC and not trail.typed):
+            del self.trails[key]
+            return []
+        copied = [(r.start, r.last) for c in self.copies for r in find_runs(entries, c.text)]
+        trail.upto = min(trail.upto, len(entries))
+        out: list[Result] = []
+        trail_typed = ""
+        for i in range(trail.upto, len(entries)):
+            if any(a <= i <= b for a, b in copied):   # 복사한 명령은 위에서 따로 모은다
+                break
+            entry = entries[i]
+            command = entry.lines[0].strip()
+            done = i + 1 < len(entries)
+            if not command:
+                if done:
+                    trail.upto = i + 1
+                continue
+            if not done:
+                trail_typed = command
+                if trail.typed != command:
+                    trail.since = now
+                trail.output = any(x.strip() for x in entry.lines[1:])
+                break
+            text = entry.text()
+            trail.upto, seconds = i + 1, now - trail.since if trail.typed == command else 0.0
+            trail.at = now
+            if not any(x.strip() for x in entry.lines[1:]):
+                trail.quiet.append(text)
+                continue
+            c = trail.copy
+            out.append(Result("\n".join([*trail.quiet, text]), c.url, c.hwnd, c.label, key, seconds, now,
+                              key=c.key, title=c.title, command=command[:300]))
+            trail.quiet = []
+        trail.typed = trail_typed
+        return out
 
     def update(self, terminals: dict[str, list[Entry]], now: float, open_hwnds: set[int] | None = None) -> list[Result]:
         """open_hwnds: 지금 떠 있는 명령 창 — 닫힌 창에서 돌던 것은 그만 기다린다(뒤로 간 탭은 계속 기다림)."""
         out: list[Result] = []
+        for key in list(self.trails):
+            if key in terminals:
+                out += self._follow_trail(key, terminals[key], now)
+            elif open_hwnds is not None and int(key.split(":")[0]) not in open_hwnds:
+                del self.trails[key]
         for copy in self.copies:
             for key in [k for k in copy.running if k not in terminals]:
                 gone = open_hwnds is not None and int(key.split(":")[0]) not in open_hwnds
@@ -277,8 +340,12 @@ class Tracker:
                 copy.running.pop(key, None)
                 copy.seen[key] += 1
                 copy.at = now
+                before = self.trails.get(key)
+                if before and before.quiet and before.copy.url == copy.url:   # 사이에 친 cd 등
+                    text = "\n".join([*before.quiet, text])
                 out.append(Result(text, copy.url, copy.hwnd, copy.label, key, max(0.0, now - started), now,
                                   key=copy.key, title=copy.title, command=copy.text.strip()[:300]))
+                self.trails[key] = Trail(copy, run.last + 1, now)
             copy.first_pass = True
         return out
 

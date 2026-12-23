@@ -10,7 +10,7 @@ import re
 import time
 from typing import Callable
 
-from PySide6.QtCore import Qt, QTimer, QSettings, QPoint
+from PySide6.QtCore import QEvent, Qt, QTimer, QSettings, QPoint
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QSizePolicy,
@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
 )
 
 EXPANDED_WIDTH = 240
+FONT_MIN, FONT_MAX, FONT_AUTO_MAX = 8, 16, 11   # 띠 글자(pt). 윈도우 글자를 150% 로 키운 PC 는 13.5pt 라 제목이 7자만 보였다(ISSUE-193)
+WIDTH_MIN, WIDTH_MAX, WIDTH_STEP = 200, 480, 40
 COLLAPSED_WIDTH = 52
 ABM_NEW, ABM_REMOVE, ABM_QUERYPOS, ABM_SETPOS = 0, 1, 2, 3
 ABN_POSCHANGED = 1
@@ -213,6 +215,12 @@ ASK_LIMIT = 8
 ASSIGN_TODO_LIMIT = 3
 
 
+def short_todo(text: str) -> str:
+    """'T175 (선생님 요청 2026-12-23) 우…' 처럼 좁은 줄을 다 차지하는 날짜 괄호는 줄에서만 뺀다(풍선에는 그대로)."""
+    out = " ".join(re.sub(r"\([^()]*\d{4}-\d{2}-\d{2}[^()]*\)", " ", text).split())
+    return out or text
+
+
 def assign_sending_rows(state: dict | None = None, manager=None) -> list[dict]:
     """지금 보내는 중인 일 목록을 띠 한 줄 형태로 돌려준다(ISSUE-185)."""
     raw: list[dict] = []
@@ -277,7 +285,7 @@ def assign_todo_rows(state: dict | None = None, todo_items: dict | None = None,
         if prefill in seen_prefills:
             continue
         seen_prefills.add(prefill)
-        label = f"· {text[:26]}"
+        label = f"· {short_todo(text)[:40]}"
         tip = " · ".join(x for x in ("적어 둔 일", group, text) if x)
         rows.append({
             "source": "todo",
@@ -699,14 +707,14 @@ def add_group_window_actions(menu: QMenu, manager, name: str) -> bool:
 
 class CardRow(QFrame):
     def __init__(self, info: dict, profile_icon, callback, collapsed: bool = False,
-                 key: str = "", group_name: str = "", side_bar=None):
+                 key: str = "", group_name: str = "", side_bar=None, is_open: bool = True):
         super().__init__()
         self.card_key = key or ""
         self.group_name = group_name or ""
         self._side_bar = side_bar
         self._press_pos: QPoint | None = None
         self._drag_started = False
-        self.setToolTip(info["tooltip"])
+        self.setToolTip(("창 켜짐" if is_open else "창 꺼짐 — 누르면 엶") + "\n" + info["tooltip"])
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._base_style = f"QFrame {{ border-left:4px solid {info['color']}; }} QLabel {{ border:0; }}"
         self._drag_style = f"QFrame {{ border-left:4px solid {info['color']}; background:#2f3a4a; }} QLabel {{ border:0; }}"
@@ -714,17 +722,21 @@ class CardRow(QFrame):
         row = QHBoxLayout(self); row.setContentsMargins(4, 2, 2, 2); row.setSpacing(3)
         if profile_icon and not profile_icon.isNull():
             avatar = QLabel(); avatar.setPixmap(profile_icon.pixmap(22, 22)); avatar.setFixedSize(24, 24); row.addWidget(avatar)
-        icon = QLabel(info["icon"]); icon.setFixedWidth(22); row.addWidget(icon)
+        px = int(getattr(side_bar, "font_px", 0) or 12)
+        icon = QLabel(info["icon"]); icon.setFixedWidth(max(22, round(px * 1.5))); row.addWidget(icon)
         self.queue_badge: QLabel | None = None
         self.row_sig = info.get("sig")
         if not collapsed:
-            name = QLabel(info["name"]); name.setFixedWidth(48); row.addWidget(name)
+            self.window_mark = QLabel("●" if is_open else "○")   # 창이 켜져 있나(ISSUE-193)
+            self.window_mark.setStyleSheet(f"color:{'#6fdc8c' if is_open else '#5c6570'}; font-size:10px;")
+            self.window_mark.setFixedWidth(11); row.addWidget(self.window_mark)
+            dim = "" if is_open else "color:#8b949e;"
+            name = QLabel(info["name"]); name.setFixedWidth(round(px * 3.6)); name.setStyleSheet(dim); row.addWidget(name)
             if info.get("tag"):   # 역할 꼬리표 아이콘(🔍 검토·합치기 전담, 🧊 3D …, ISSUE-118)
-                tag = QLabel(info["tag"]); tag.setFixedWidth(16); row.addWidget(tag)
+                tag = QLabel(info["tag"]); tag.setFixedWidth(max(16, round(px * 1.4))); row.addWidget(tag)
             if info.get("hour"):   # 멈춘 것: 풀리는 시각만 작게(ISSUE-132)
                 hour = QLabel(info["hour"]); hour.setStyleSheet("color:#89939e;font-size:9px"); row.addWidget(hour)
-            sep = QLabel("│"); sep.setStyleSheet("color:#89939e"); row.addWidget(sep)
-            title = ElidedLabel(info["task"]); title.setMinimumWidth(0)
+            title = ElidedLabel(info["task"]); title.setMinimumWidth(0); title.setStyleSheet(dim)
             title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             row.addWidget(title, 1)
             q_count = int(info.get("queue_count") or 0)
@@ -782,9 +794,23 @@ class ElidedLabel(QLabel):
         super().__init__(text)
         self.full_text = text
 
-    def resizeEvent(self, event):
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        hint.setWidth(0)   # 제목 길이만큼 줄이 넓어져 띠 밖으로 밀리지 않게(ISSUE-193)
+        return hint
+
+    def _fit(self):
+        self.ensurePolished()   # 띠에서 물려받은 글자 크기가 먼저 들어와야 폭을 맞게 잼
         self.setText(self.fontMetrics().elidedText(self.full_text, Qt.TextElideMode.ElideRight, max(0, self.width() - 2)))
+
+    def resizeEvent(self, event):
+        self._fit()
         super().resizeEvent(event)
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.FontChange:   # 띠 글자 크기는 스타일로 늦게 들어온다
+            self._fit()
+        super().changeEvent(event)
 
 
 def visible_todos(state: dict, limit: int = 6) -> tuple[list[dict], int]:
@@ -794,8 +820,16 @@ def visible_todos(state: dict, limit: int = 6) -> tuple[list[dict], int]:
     return rows, max(0, total - len(rows))
 
 
-def appbar_width(collapsed: bool) -> int:
-    return COLLAPSED_WIDTH if collapsed else EXPANDED_WIDTH
+def appbar_width(collapsed: bool, width: int = EXPANDED_WIDTH) -> int:
+    return COLLAPSED_WIDTH if collapsed else width
+
+
+def band_look(system_pt: float, font_pt: int = 0, width: int = 0) -> tuple[float, int]:
+    """띠 글자(pt)와 폭. 0 이면 알아서 — 윈도우 글자가 큰 PC 는 글자를 11pt 까지만 키우고 폭을 넓힌다(ISSUE-193)."""
+    system_pt = system_pt if system_pt > 0 else 9.0
+    pt = min(FONT_MAX, max(FONT_MIN, font_pt)) if font_pt else min(system_pt, FONT_AUTO_MAX)
+    auto_width = EXPANDED_WIDTH if system_pt <= 10 else 320
+    return pt, (min(WIDTH_MAX, max(WIDTH_MIN, width)) if width else auto_width)
 
 
 class AppBar:
@@ -858,13 +892,7 @@ class SideBar(QWidget):
         self.view_mode = mode if mode in ("all", "group") else "all"
         self.open_group = self.settings.value("open_group", "", type=str) or ""
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        self.setStyleSheet(
-            "QWidget { background:#20242b; color:#e6e8eb; } "
-            "QPushButton { background:#303842; border:0; padding:5px; } "
-            "QScrollBar:vertical { width:4px; background:transparent; } "
-            "QScrollBar::handle:vertical { background:#4a5568; border-radius:2px; min-height:20px; } "
-            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }"
-        )
+        self._load_look()
         self.layout = QVBoxLayout(self); self.layout.setContentsMargins(5, 5, 5, 5); self.layout.setSpacing(3)
         top_row = QHBoxLayout(); top_row.setContentsMargins(0, 0, 0, 0); top_row.setSpacing(3)
         self.toggle = QPushButton(); self.toggle.setMinimumWidth(0)
@@ -948,8 +976,38 @@ class SideBar(QWidget):
         self.hotkey_sheet = HotkeySheet(manager, self, settings=self.settings)
         self._sync_top_buttons()
         self._sync_account_header()
-        self.setFixedWidth(appbar_width(self.collapsed))
+        self.setFixedWidth(appbar_width(self.collapsed, self.band_width))
         self.timer = QTimer(self); self.timer.timeout.connect(self.refresh)   # 보일 때만 돎(showEvent)
+
+    def _load_look(self):
+        """글자 크기·폭(이 PC 전용 — QSettings)을 읽어 입힌다."""
+        self.font_pt, self.band_width = band_look(
+            QApplication.font().pointSizeF(),
+            self.settings.value("font_pt", 0, type=int), self.settings.value("band_width", 0, type=int))
+        self.font_px = round(self.font_pt * 96 / 72)
+        self.setStyleSheet(
+            f"QWidget {{ background:#20242b; color:#e6e8eb; font-size:{self.font_pt:g}pt; }} "
+            "QPushButton { background:#303842; border:0; padding:5px; } "
+            "QScrollBar:vertical { width:4px; background:transparent; } "
+            "QScrollBar::handle:vertical { background:#4a5568; border-radius:2px; min-height:20px; } "
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }"
+        )
+
+    def change_look(self, font_step: int = 0, width_step: int = 0):
+        """글자·폭을 한 단계 바꾼다. 둘 다 0 이면 처음대로(알아서)."""
+        if not font_step and not width_step:
+            self.settings.remove("font_pt"); self.settings.remove("band_width")
+        if font_step:
+            self.settings.setValue("font_pt", min(FONT_MAX, max(FONT_MIN, round(self.font_pt) + font_step)))
+        if width_step:
+            self.settings.setValue("band_width", min(WIDTH_MAX, max(WIDTH_MIN, self.band_width + width_step)))
+        self._load_look()
+        self.setFixedWidth(appbar_width(self.collapsed, self.band_width))
+        self._rows_signature = None   # 줄 안의 아이콘 칸도 새 글자 크기로 다시
+        _emit_signal(self.manager, 193, f"띠 모양: 글자 {self.font_pt:g}pt · 폭 {self.band_width}")
+        if self.isVisible():
+            self.place()
+        self.refresh()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1019,7 +1077,7 @@ class SideBar(QWidget):
         self.view_btn.setToolTip(
             f"보기 방식 바꾸기 ({v}): 전체보기(스크롤) / 그룹별보기(한 그룹만)\n"
             f"이전·다음: {p} / {n}\n"
-            "오른쪽 클릭: Alt 단축키 안내 켜기/끄기"
+            "오른쪽 클릭: 글자 크기·폭 · Alt 단축키 안내"
         )
 
     def _show_view_menu(self, pos):
@@ -1028,6 +1086,10 @@ class SideBar(QWidget):
         act.setCheckable(True)
         act.setChecked(self.hotkey_sheet.enabled)
         act.triggered.connect(self.set_alt_sheet_enabled)
+        menu.addSeparator()
+        for label, font_step, width_step in (("글자 크게", 1, 0), ("글자 작게", -1, 0),
+                                             ("폭 넓게", 0, WIDTH_STEP), ("폭 좁게", 0, -WIDTH_STEP), ("글자·폭 처음대로", 0, 0)):
+            menu.addAction(label, lambda _=False, f=font_step, w=width_step: self.change_look(f, w))
         menu.exec(self.view_btn.mapToGlobal(pos))
 
     def set_alt_sheet_enabled(self, enabled: bool):
@@ -1087,7 +1149,7 @@ class SideBar(QWidget):
     def toggle_width(self):
         self.collapsed = not self.collapsed
         self.settings.setValue("collapsed", self.collapsed)
-        self.setFixedWidth(appbar_width(self.collapsed)); self._sync_top_buttons()
+        self.setFixedWidth(appbar_width(self.collapsed, self.band_width)); self._sync_top_buttons()
         self._sync_account_header()
         self.place(); self.refresh()
 
@@ -1454,7 +1516,8 @@ class SideBar(QWidget):
                         icon_counts[ic] = icon_counts.get(ic, 0) + 1
                         icon = self.manager.side_bar_icon(key) if hasattr(self.manager, "side_bar_icon") else None
                         row = CardRow(info, icon, lambda c=card: self.manager.side_bar_activate(c),
-                                      self.collapsed, key=key, group_name=g_name, side_bar=self)
+                                      self.collapsed, key=key, group_name=g_name, side_bar=self,
+                                      is_open=bool(card.get("open")))
                         has_q_menu = bool(info.get("queue_count")) and has_q_menu_mgr
                         if key and (can_drag or has_q_menu):   # 끌기를 몰라도 순서를 바꾸게(12-22 신고 '아래위로 옮겨지면')
                             row.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)

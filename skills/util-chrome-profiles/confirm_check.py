@@ -332,6 +332,12 @@ SIGNALS: dict[int, dict[str, object]] = {
         "bad": [],
         "since": "2026-12-23",
     },
+    193: {
+        "what": "띠 글자·폭을 PC 마다 바꾸기 · 창 켜짐 표시",
+        "ok": [r"확인 신호 — 띠 모양: .+ \(ISSUE-193\)"],
+        "bad": [],
+        "since": "2026-12-23",
+    },
     192: {
         "what": "Ctrl+Alt 를 누르고 있으면 명령 창 번호표",
         "ok": [r"확인 신호 — Ctrl\+Alt 번호표 띄움 \(ISSUE-192\)"],

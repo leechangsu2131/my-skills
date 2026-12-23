@@ -373,7 +373,7 @@ def cmd_recruit(args: list[str]) -> None:
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=900,
+        timeout=1500,
     )
     output = _scrub(proc.stdout or "")
     if output:

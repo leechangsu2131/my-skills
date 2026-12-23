@@ -2532,8 +2532,9 @@ def step_connect(num: str, folder: str, group: str, seconds: int = 20) -> tuple[
 
 PUSH_FALLBACK_GROUP = "옵시디언"   # 푸시가 안 되는 계정이 갈 곳(선생님 12-23)
 PUSH_DENIED = "푸시 권한 없음"
-PUSH_QUESTION = ("연결된 깃허브 레포지토리를 확인해 주세요. 파일은 바꾸지 말고, 그 레포지토리에 푸시(쓰기)할 수 있는지만 봐 주세요. "
-                 "마지막 줄에 '푸시: 됨' 또는 '푸시: 안 됨' 가운데 하나만 적어 주세요.")
+PUSH_ASK_FIRST = "연결된 깃허브 레포지토리 확인해 봐"   # 선생님이 늘 하시는 말 그대로 — 이래야 깃허브 연결을 써 보고 허용 창이 뜬다
+PUSH_QUESTION = ("그 레포지토리에 푸시(쓰기)할 수 있어? 명령창뿐 아니라 깃허브 연결로도 되는지 보고, 파일은 바꾸지 마. "
+                 "마지막 줄에 '푸시: 됨' 또는 '푸시: 안 됨' 가운데 하나만 적어 줘.")
 
 
 def push_verdict(text: str) -> bool | None:
@@ -2542,19 +2543,17 @@ def push_verdict(text: str) -> bool | None:
     return None if not marks else marks[-1] == "됨"
 
 
-def step_push(num: str, folder: str, group: str, cfg: dict | None = None, seconds: int = 240) -> tuple[str, str]:
-    """그 계정 프로젝트의 새 대화에서 깃허브에 푸시되는지 물어본다. 허용 창이 뜨면 '항상 허용'을 누르고 답을 기다린다(선생님 12-23)."""
-    import chrome_profiles as cp   # 매니저의 입력칸 찾기·보내기·메시지 읽기를 그대로 씀
-    project_open_or_create(folder, group_prompt_config(group, cfg)[0] or group)
-    hwnd = windows(folder)[0].NativeWindowHandle
+def _ask_in_chat(cp, folder: str, hwnd: int, text: str, seconds: int) -> tuple[str | None, bool]:
+    """대화에 묻고 끝난 답을 돌려준다(못 보냈거나 시간이 넘으면 None). 허용 창이 뜨면 '항상 허용'. (답, 허용 창이 떴나)"""
     _bring_front(hwnd)
     end, box = time.time() + 10, None
     while box is None and time.time() < end:
         box = cp.find_input(hwnd)
-        box or time.sleep(0.3)
-    if box is None or not cp.type_and_send(hwnd, box[0], PUSH_QUESTION):
-        return "👀", "대화에 푸시 확인 질문을 못 보냄"
-    end, allowed = time.time() + seconds, False
+        if box is None:
+            time.sleep(0.3)
+    if box is None or not cp.type_and_send(hwnd, box[0], text):
+        return None, False
+    end, allowed, last = time.time() + seconds, False, None
     while time.time() < end:
         time.sleep(1.0)
         try:
@@ -2562,18 +2561,38 @@ def step_push(num: str, folder: str, group: str, cfg: dict | None = None, second
             allow = _named_any(ctrls, cp.ALLOW_ALWAYS_NAMES, ("ButtonControl",))
             if allow:
                 press(allow, "대화의 허용 창 — 항상 허용")
-                allowed = True
-                time.sleep(1.5)
+                allowed, last = True, None
                 continue
             data = cp.read_messages(hwnd) or {}
         except Exception:   # 답이 쓰이는 중 화면이 바뀜
             continue
-        said = [m["text"] for m in data.get("messages", []) if m["who"] == "Claude"]
-        verdict = push_verdict(said[-1]) if said and not data.get("streaming") else None
-        if verdict is not None:
-            print(f"확인 신호 — 깃허브 푸시 확인: {num} {'됨' if verdict else '안 됨'} (ISSUE-200)", flush=True)
-            return ("✔", "푸시 됨" + (" · 허용 창 허용" if allowed else "")) if verdict else ("⏭", PUSH_DENIED)
-    return "👀", f"{seconds}초 안에 푸시 되는지 답을 못 읽음 — 그 계정 대화창을 봐 주세요"
+        msgs = data.get("messages") or []
+        if data.get("streaming") or not msgs or msgs[-1]["who"] != "Claude":   # 맨 끝이 내 질문이면 아직 답 전
+            last = None
+            continue
+        if msgs[-1]["text"] == last:   # 두 번 읽어 같으면 끝난 답
+            return last, allowed
+        last = msgs[-1]["text"]
+    return None, allowed
+
+
+def step_push(num: str, folder: str, group: str, cfg: dict | None = None, seconds: int = 240) -> tuple[str, str]:
+    """그 계정 프로젝트의 새 대화에서 ① 연결된 레포지토리를 확인해 보라 하고 ② 푸시되는지 묻는다(선생님 12-23)."""
+    import chrome_profiles as cp   # 매니저의 입력칸 찾기·보내기·메시지 읽기를 그대로 씀
+    project_open_or_create(folder, group_prompt_config(group, cfg)[0] or group)
+    hwnd = windows(folder)[0].NativeWindowHandle
+    allowed = False
+    for text in (PUSH_ASK_FIRST, PUSH_QUESTION):
+        answer, asked = _ask_in_chat(cp, folder, hwnd, text, seconds)
+        allowed = allowed or asked
+        if answer is None:
+            return "👀", "푸시 되는지 답을 못 받음 — 그 계정 대화창을 봐 주세요"
+    verdict = push_verdict(answer)
+    if verdict is None:
+        return "👀", "푸시 되는지 답이 분명하지 않음 — 그 계정 대화창을 봐 주세요"
+    print(f"확인 신호 — 깃허브 푸시 확인: {num} {'됨' if verdict else '안 됨'}"
+          f"{' · 허용 창 뜸' if allowed else ''} (ISSUE-200)", flush=True)
+    return ("✔", "푸시 됨" + (" · 허용 창 허용" if allowed else "")) if verdict else ("⏭", PUSH_DENIED)
 
 
 def push_denied(row: dict[str, tuple[str, str]]) -> bool:

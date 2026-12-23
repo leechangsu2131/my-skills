@@ -197,7 +197,7 @@ def test_cmd_recruit_actual_eyes_and_failure(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "👀 선생님 할 일(보고 '선생님 할 일'에 넣을 것): 180 GitHub 를 이 계정으로 연결해 주세요" in out
     assert calls[0][1]["env"]["PYTHONIOENCODING"] == "utf-8"
-    assert calls[0][1]["timeout"] == 900
+    assert calls[0][1]["timeout"] == 1500
     assert calls[0][0][2:5] == ["setup", "180", "--group"]
     lines = rc.recruit_log_path().read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1

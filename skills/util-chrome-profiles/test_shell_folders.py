@@ -25,11 +25,11 @@ def pc(tmp_path, monkeypatch):
 
 def test_other_pc_path_opens_here(pc):
     home, repos = pc
-    assert cp.resolve_shell_folder("C:/Users/lee21/Documents/GitHub/my-skills") == str(repos / "my-skills")
-    assert cp.resolve_shell_folder(r"C:\Users\lee21\Documents\vault") == str(home / "Documents" / "vault")
+    assert cp.resolve_shell_folder("C:/Users/other-pc/Documents/GitHub/my-skills") == str(repos / "my-skills")
+    assert cp.resolve_shell_folder(r"C:\Users\other-pc\Documents\vault") == str(home / "Documents" / "vault")
     assert cp.resolve_shell_folder("HomePage") == str(repos / "HomePage")
-    assert cp.resolve_shell_folder("C:/Users/lee21/Documents/GitHub/leechangsu") == ""
-    assert cp.resolve_shell_folder("C:/Users/lee21/none;HomePage") == str(repos / "HomePage")
+    assert cp.resolve_shell_folder("C:/Users/other-pc/Documents/GitHub/leechangsu") == ""
+    assert cp.resolve_shell_folder("C:/Users/other-pc/none;HomePage") == str(repos / "HomePage")
     assert cp.resolve_shell_folder("") == ""
 
 
@@ -38,7 +38,7 @@ def test_saved_form_works_on_both_pcs(pc):
     assert cp.portable_shell_folder(str(repos / "my-skills")) == "my-skills"
     saved = cp.portable_shell_folder(str(home / "Documents" / "vault"))
     assert saved == r"%USERPROFILE%\Documents\vault" and cp.resolve_shell_folder(saved) == str(home / "Documents" / "vault")
-    assert cp.portable_shell_folder("C:/Users/lee21/x;HomePage") == "C:/Users/lee21/x;HomePage"
+    assert cp.portable_shell_folder("C:/Users/other-pc/x;HomePage") == "C:/Users/other-pc/x;HomePage"
 
 
 def test_editor_adds_removes_and_saves_many(qapp, pc, tmp_path, monkeypatch):  # noqa: F811
@@ -102,9 +102,9 @@ def test_missing_folder_keeps_other_pc_path(qapp, pc, tmp_path, monkeypatch):  #
         monkeypatch.setattr(cp.QFileDialog, "getExistingDirectory", lambda *a, **k: str(repos / "HomePage"))
         monkeypatch.setattr(cp.subprocess, "Popen", lambda *a, **k: None)
         monkeypatch.setattr(mgr, "foreground_key", lambda: None)
-        mgr.cfg["shell_folders"] = ["C:/Users/lee21/Documents/GitHub/leechangsu", "a", "b", "c"]
+        mgr.cfg["shell_folders"] = ["C:/Users/other-pc/Documents/GitHub/leechangsu", "a", "b", "c"]
         mgr.open_shell_folder(0)
-        assert mgr.cfg["shell_folders"] == ["C:/Users/lee21/Documents/GitHub/leechangsu;HomePage", "a", "b", "c"]
+        assert mgr.cfg["shell_folders"] == ["C:/Users/other-pc/Documents/GitHub/leechangsu;HomePage", "a", "b", "c"]
     finally:
         mgr.close()
 

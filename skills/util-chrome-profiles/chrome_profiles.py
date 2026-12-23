@@ -6637,6 +6637,7 @@ class Manager(QMainWindow):
         self.work_chats_records = work_chats.merge_files(self.work_chats_dir)
         self._last_work_chat_write = 0.0
         self.cfg_base = copy.deepcopy(self.cfg)   # 마지막으로 읽거나 쓴 파일 내용(저장 때 '이 PC 가 바꾼 것'만 가리려고)
+        self._take_own_pending()
         automation_log("설정 읽음 — 켤 때", [", ".join(f"{k}={self.cfg.get(k, '<없음>')}" for k in SETTING_KEYS)])   # ISSUE-100
         self.cfg_mtime = self.config_mtime()
         self.cfg_stamp = self._config_stamp_only()
@@ -7988,6 +7989,18 @@ class Manager(QMainWindow):
             return CONFIG.stat().st_mtime
         except OSError:
             return None
+
+    def _take_own_pending(self) -> None:
+        """'읽기만'이던 이 PC 가 꺼지기 전에 pending 파일로 넘긴 변경을, 켤 때 메모리에 이어받는다(ISSUE-188).
+        안 하면 '이어서 했음' 표시·적어 둔 일이 되돌아가고, 첫 저장이 그 파일을 덮어써 아주 사라진다."""
+        if self._worktree_read_only or not self.cfg:
+            return
+        me = writer_lock.this_pc()
+        item = writer_lock.read_pending(writer_lock.pending_path(CONFIG, me))
+        if not item or item["at"] <= str((self.cfg.get("pending_applied") or {}).get(me, "")):
+            return
+        self.cfg = config_merge.merge_config(item["base"], item["ours"], copy.deepcopy(self.cfg))
+        automation_log("켤 때 이 PC 의 밀린 변경 이어받음", [f"{item['at']} (ISSUE-188)"])
 
     def write_config(self, ours: dict) -> None:
         """저장 직전 파일을 다시 읽어, 이 PC 가 바꾼 것만 얹어 쓴다. 다른 PC 변경이 섞이면 화면에도 받아들인다."""
@@ -14317,12 +14330,34 @@ class Manager(QMainWindow):
             self._ensure_resume_timer()
             return
 
+    def _resume_already_settled(self, key: str, hwnd: int) -> str:
+        """'중단됨' 기록이지만 그 뒤 일이 끝났거나 물음으로 끝난 대화면 그 까닭 — '다음'을 치지 않는다(ISSUE-188).
+        닫을 때와 마지막 답이 같으면 정말 끊긴 것이니 ''(이어서 보냄)."""
+        chat = (self.replies.get(hwnd) or {}).get("chat") or {}
+        messages = chat.get("messages") or []
+        if chat.get("streaming") or not messages or messages[-1].get("who") != "Claude":
+            return ""
+        text = str(messages[-1].get("text") or "")
+        seen = str((self.closed_state(key) or {}).get("last") or "")
+        if seen and " ".join(text.split())[-120:] == seen:
+            return ""
+        return {"finished": "그 뒤 일이 끝남", "asking": "물음에 답을 기다림"}.get(reply_finish_state(text)[0], "")
+
     def _run_resume_typing(self, item: dict) -> None:
         key = item["key"]
         hwnd = item["hwnd"]
         label = item["label"]
         before_count = item["before_count"]
         in_session = bool(self.resume_session and key in self.resume_session.get("active", ()))
+        settled = self._resume_already_settled(key, hwnd)
+        if settled:
+            self._resume_mark_acted(key)
+            self.spent_handled(hwnd)
+            self._last_continue_result[key] = ("none", time.time())
+            automation_log("이어서 — 글 안 보냄", [f"{label} — {settled} (ISSUE-188)"])
+            if in_session:
+                self._resume_finish(key, "이어 갈 것 없음", label=label)
+            return
         done, failed = (self.run_group_mode("continue", [hwnd], quiet=True,
                                              buttons_only=False,
                                              interrupted_typing={hwnd})
@@ -16161,12 +16196,18 @@ class Manager(QMainWindow):
         if path.exists():
             try:
                 raw = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                raw = None
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            except (OSError, ValueError) as exc:   # 못 읽었으면 지우지 않고 옆에 남긴다 — 쓴 답이 들어 있다(ISSUE-188)
+                kept = path.with_name(f"send_queue.broken-{time.strftime('%Y%m%d-%H%M%S')}.json")
+                automation_log("보낼 답 읽기", [f"실패 — {type(exc).__name__} · 원래 파일은 {kept.name} (ISSUE-188)"])
+                try:
+                    os.replace(path, kept)
+                except OSError:
+                    pass
+            else:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
         queue = SendQueue.from_json(raw, ts)
         waiting = queue.waiting_urls()
         waiting_set = set(waiting)
@@ -16197,8 +16238,8 @@ class Manager(QMainWindow):
                 "questions": {u: q for u, q in questions.items() if u in waiting},
             }
             write_json_atomic(path, payload)
-        except OSError:
-            pass
+        except OSError as exc:   # 이대로 꺼지면 쓴 답이 사라지니 띠에 보인다(ISSUE-188)
+            self._note_reply_failure("보낼 답 저장", type(exc).__name__)
 
     def _failure_name(self, key: str, name: str = "") -> str:
         """실패 기록에 쓸 이름 — '성공' 로그(label = 프로필 이름)와 같아야 성공했을 때 붉은 줄이 지워진다."""

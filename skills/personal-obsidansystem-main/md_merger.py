@@ -74,6 +74,7 @@ DEFAULT_EXCLUDED_DIRS = {
     "reports",
     "daily",
     "Clippings",
+    "40_자료",
     ".obsidian",
     ".trash",
     ".space",

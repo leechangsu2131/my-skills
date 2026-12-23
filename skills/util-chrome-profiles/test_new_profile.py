@@ -955,3 +955,31 @@ def test_site_action_accepts_login_id_without_domain():
             self.Name, self.ControlTypeName = name, kind
     page = [C("abc@x.net", "TextControl"), C("계속하기")]
     assert n.site_action(page, "Notion", "abc")[0] == "approve" and n.site_action(page, "Notion", "ab")[0] == "wrong"
+
+
+def test_push_asks_teachers_words_first_then_verdict(monkeypatch):
+    import types
+    chat, sent, allow = [], [], []
+    answers = {n.PUSH_ASK_FIRST: "my-skills 가 연결돼 있어요.", n.PUSH_QUESTION: "됩니다.\n푸시: 됨"}
+
+    def send(hwnd, box, text):
+        sent.append(text)
+        chat.extend([{"who": "나", "text": text}, {"who": "Claude", "text": answers[text]}])
+        return True
+    fake = types.SimpleNamespace(find_input=lambda h: ("box", ""), type_and_send=send, ALLOW_ALWAYS_NAMES=("항상 허용",),
+                                 read_messages=lambda h: {"messages": list(chat), "streaming": False})
+    monkeypatch.setitem(n.sys.modules, "chrome_profiles", fake)
+    monkeypatch.setattr(n.time, "sleep", lambda s: None)
+    monkeypatch.setattr(n, "project_open_or_create", lambda *a, **kw: "opened")
+    monkeypatch.setattr(n, "group_prompt_config", lambda *a: ("깃허브", "지침"))
+    monkeypatch.setattr(n, "windows", lambda f: [types.SimpleNamespace(NativeWindowHandle=1)])
+    monkeypatch.setattr(n, "_bring_front", lambda h: None)
+    button = types.SimpleNamespace(Name="항상 허용", ControlTypeName="ButtonControl")
+    monkeypatch.setattr(n, "snapshot", lambda f: [("w", [] if allow else [button], [])])
+    monkeypatch.setattr(n, "press", lambda c, why: allow.append(c.Name) or True)
+    assert n.step_push("191", "P", "깃허브") == ("✔", "푸시 됨 · 허용 창 허용")
+    assert sent == [n.PUSH_ASK_FIRST, n.PUSH_QUESTION] and allow == ["항상 허용"]
+    answers[n.PUSH_QUESTION] = "권한이 없어요.\n푸시: 안 됨"
+    assert n.step_push("191", "P", "깃허브") == ("⏭", n.PUSH_DENIED)
+    answers[n.PUSH_QUESTION] = "잘 모르겠어요."
+    assert n.step_push("191", "P", "깃허브")[0] == "👀"

@@ -48,6 +48,7 @@ import state_log  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
 import code_update  # noqa: E402
 import code_run  # noqa: E402
+import shell_result  # noqa: E402
 import window_slots  # noqa: E402
 import power  # noqa: E402
 import auto_resume  # noqa: E402
@@ -408,7 +409,12 @@ def get_clipboard() -> str | None:
     return None
 
 
+_OWN_CLIP: tuple[str, float] = ("", 0.0)   # 매니저가 마지막으로 넣은 글 — 선생님이 복사한 것과 가리려고(ISSUE-191)
+
+
 def set_clipboard(text: str) -> None:
+    global _OWN_CLIP
+    _OWN_CLIP = (text, time.monotonic())
     win32clipboard.OpenClipboard()
     try:
         win32clipboard.EmptyClipboard()
@@ -1730,7 +1736,7 @@ MODE_PRESETS = {
 
 
 SETTING_KEYS = tuple(MODE_PRESETS["full"]) + ("automation_mode", "idle_sec", "timer_min", "filter", "work_alert_hours", "auto_title_mode", "continue_by_typing", "one_by_one_concurrency", "shell_pair_send",
-                                                "taskbar_group", "taskbar_edge_mode", "auto_resume")
+                                                "taskbar_group", "taskbar_edge_mode", "auto_resume", "shell_result_auto")
 
 
 def setting_changes(before: dict, after: dict) -> list[str]:
@@ -2641,6 +2647,24 @@ def type_and_send(hwnd: int, control, text: str, send: bool = True, files: list[
         press_keys([], win32con.VK_RETURN)
         return confirm_sent(hwnd)
     return True
+
+
+def append_to_input(hwnd: int, control, text: str) -> bool:
+    """쓰던 글은 그대로 두고 그 뒤에 붙여넣는다. 보내지 않는다. 정말 들어갔는지 칸을 다시 읽어 확인(ISSUE-191)."""
+    before = read_input_draft(hwnd)
+    if not focus_input(hwnd, control):   # 글 끝으로 간다
+        return False
+    set_clipboard(("\n\n" if before else "") + text)
+    if win32gui.GetForegroundWindow() != hwnd:
+        return False
+    press_ctrl_v()
+    want = shell_result.compact(text.replace("`", ""))[-40:]
+    for _ in range(8):
+        time.sleep(0.3)
+        now = read_input_draft(hwnd)
+        if now and want in shell_result.compact(now.replace("`", "")):
+            return True
+    return False
 
 
 SEND_BUTTON_NAMES = ("메시지 보내기", "Send message")
@@ -5704,8 +5728,10 @@ DEFAULT_HOTKEYS = {
     "sidebar_next": "Ctrl+Alt+PageDown",
     "sidebar_prev": "Ctrl+Alt+PageUp",
     "code_run": "Ctrl+Alt+R",
+    "shell_result": "Ctrl+Alt+E",   # 명령 창 결과를 대화 입력칸에(ISSUE-191)
     "app_switch": "Hanja+RShift+`",
     **{f"shell_{i}": f"Ctrl+Alt+{i}" for i in range(1, 10)},   # 4~9 는 폴더를 그만큼 정했을 때만 잡음(ISSUE-189)
+    "shell_list": "Ctrl+Alt+0",     # 몇 번이 어느 폴더인지(ISSUE-192)
     "report": "Ctrl+Alt+Q",
     "close_paused": "Ctrl+Alt+W",   # 다 쓴 창(일시 중지·끝남) 한 번에 닫기(ISSUE-164·190)
     "answer": "Ctrl+Alt+A",         # 맨 위 물음 답 카드 열기(ISSUE-184)
@@ -5728,6 +5754,8 @@ HOTKEY_IDS = {
     "close_paused": 0xB00D,
     "answer": 0xB00E,
     "assign": 0xB00F,
+    "shell_result": 0xB030,
+    "shell_list": 0xB031,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -6926,6 +6954,18 @@ class Manager(QMainWindow):
         self._notice_timer = QTimer(self)
         self._notice_timer.setSingleShot(True)
         self._notice_timer.timeout.connect(self.flush_notices)
+        self.shell_tracker = shell_result.Tracker()   # 복사한 명령 ↔ 명령 창 결과(ISSUE-191)
+        self.shell_tracker.copies, self._shell_history = shell_result.load(self._shell_results_path())
+        self._shell_results: list[shell_result.Result] = [   # 끝났지만 아직 안 넣은 결과
+            r for r in self._shell_history if not r.put_at and time.time() - r.at < self.SHELL_WAIT_SEC]
+        self._shell_forced: set[str] = set()   # 도는 중에 단축키를 눌러 '끝나면 넣기'로 해 둔 대화
+        self._shell_reading = False
+        self._shell_timer = QTimer(self)
+        self._shell_timer.setInterval(self.SHELL_RESULT_POLL_MS)
+        self._shell_timer.timeout.connect(self._shell_result_tick)
+        QApplication.clipboard().dataChanged.connect(self._on_clipboard_copied)
+        if self.shell_tracker.copies or self._shell_results:   # 다시 켜기 전에 돌던 명령도 이어서 본다
+            self._shell_timer.start()
         self.dashboard: dashboard.DashboardServer | None = None   # 현황판(켤 때 만든다)
         self._dashboard_at = 0.0
         self._state_cache: tuple[float, float, int, dict] | None = None
@@ -8186,6 +8226,7 @@ class Manager(QMainWindow):
         self.cfg.setdefault("code_run_cli", code_run.DEFAULT_CLI)
         self.cfg.setdefault("continue_by_typing", False)
         self.cfg.setdefault("auto_resume", True)
+        self.cfg.setdefault("shell_result_auto", True)
         self.cfg.setdefault("one_by_one_concurrency", 1)
         self.cfg.setdefault("shell_pair_send", "send")
         if not isinstance(self.cfg.get("shell_folders"), list):
@@ -18660,7 +18701,7 @@ class Manager(QMainWindow):
         lay.addWidget(tip)
         grid = QGridLayout()
         edits: dict[str, QLineEdit] = {}
-        labels = {n: t for n, t in HOTKEY_LABELS.items() if not n.startswith("shell_")}   # 폴더 단축키는 아래 폴더 목록에서
+        labels = {n: t for n, t in HOTKEY_LABELS.items() if not re.fullmatch(r"shell_\d", n)}   # 폴더 단축키는 아래 폴더 목록에서
         for r, (name, label) in enumerate(labels.items()):
             grid.addWidget(QLabel(label), r, 0)
             edit = QLineEdit(str(self.cfg["hotkeys"].get(name) or ""))
@@ -18727,6 +18768,11 @@ class Manager(QMainWindow):
         layout.addWidget(buttons)
         dlg.exec()
 
+    def shell_folder_rows(self) -> list[tuple[int, str, bool]]:
+        """번호표에 띄울 (번호, 폴더 이름, 이 PC 에 있나) — 정한 것만(ISSUE-192)."""
+        return [(i, shell_folder_name(f), bool(resolve_shell_folder(f)))
+                for i, f in enumerate(self.cfg.get("shell_folders") or [], 1) if str(f or "").strip()][:SHELL_HOTKEYS]
+
     def open_shell_folder(self, index: int, profile_key: str | None = None):
         folders = list(self.cfg.get("shell_folders") or [])
         while len(folders) <= index:
@@ -18763,7 +18809,7 @@ class Manager(QMainWindow):
             text = str(self.cfg["hotkeys"].get(name) or "").strip()
             if not text:
                 continue
-            if name.startswith("shell_") and int(name[6:]) > max(3, len(self.cfg.get("shell_folders") or [])):
+            if re.fullmatch(r"shell_\d", name) and int(name[6:]) > max(3, len(self.cfg.get("shell_folders") or [])):
                 continue   # 정하지 않은 폴더의 키는 다른 프로그램이 쓰게 둠(ISSUE-189)
             if name == "app_switch" and app_switch_spec(text):
                 if not self._install_app_switch_hook(app_switch_spec(text)):
@@ -18802,6 +18848,9 @@ class Manager(QMainWindow):
         shell_ids = [HOTKEY_IDS[f"shell_{i}"] for i in range(1, SHELL_HOTKEYS + 1)]
         if hid in shell_ids:
             self.open_shell_folder(shell_ids.index(hid))
+            return
+        if hid == HOTKEY_IDS["shell_list"]:
+            self.side_bar.hotkey_sheet.show_folders(6)
             return
         if hid == HOTKEY_IDS["app_switch"]:
             self.switch_app_focus()
@@ -18845,6 +18894,9 @@ class Manager(QMainWindow):
             else:
                 self.side_bar.move_group(-1)
             return
+        if hid == HOTKEY_IDS["shell_result"]:   # 명령 창 결과를 대화에(ISSUE-191)
+            self.shell_result_by_hotkey()
+            return
         if hid == HOTKEY_IDS["code_run"]:
             self.run_foreground_code_block()
             return
@@ -18877,6 +18929,285 @@ class Manager(QMainWindow):
             lines = ["재고 있는 작업 시간이 없습니다.",
                      f"Chrome 창에서 {self.cfg['hotkeys']['toggle']} 또는 매니저 트리 오른쪽 클릭으로 시작합니다."]
         self.popup.show_text("\n".join(lines), 8)
+
+    # ───── 명령 창 결과를 복사해 온 대화에 (ISSUE-191) ─────
+    SHELL_RESULT_POLL_MS = 1000
+    SHELL_WAIT_SEC = 24 * 3600   # 창이 닫힌 대화가 다시 열리기를 기다리는 동안
+
+    @staticmethod
+    def _shell_results_path() -> Path:
+        return state_log.state_dir() / "shell_results.json"
+
+    def _save_shell_results(self) -> None:
+        try:
+            shell_result.save(self._shell_results_path(), self.shell_tracker.copies, self._shell_history)
+        except OSError as exc:
+            automation_log("명령 창 결과 기록 실패", [f"{type(exc).__name__} (ISSUE-191)"])
+
+    def _on_clipboard_copied(self) -> None:
+        """Claude 창에서 복사한 글과 그 대화를 기억한다. 매니저가 넣은 글은 뺀다."""
+        try:
+            hwnd = _user32.GetAncestor(win32gui.GetForegroundWindow(), 2)
+            st = self.windows.get(hwnd)
+            if not st or not (st.get("chat_url") or is_claude_title(win_title(hwnd))):
+                return
+            text = QApplication.clipboard().text()
+        except Exception:
+            return
+        own, at = _OWN_CLIP
+        same = shell_result.compact(own) == shell_result.compact(text)
+        if not text.strip() or (same and time.monotonic() - at < 3.0):
+            return
+        title = chat_title_from_window(win_title(hwnd))[:60]
+        if self.shell_tracker.add_copy(text, hwnd, self.label(hwnd), st.get("chat_url") or "",
+                                       key=str(st.get("key") or ""), title=title):
+            self._shell_timer.start()
+            self._shell_result_tick()   # 붙여넣기 전 모습을 바로 읽어 둔다
+
+    def _shell_result_tick(self) -> None:
+        now = time.time()
+        if self.shell_tracker.active(now):
+            self._read_shells(None)
+        self._shell_results = [r for r in self._shell_results if now - r.at < self.SHELL_WAIT_SEC]
+        if not self.shell_tracker.copies and not any(not r.tried for r in self._shell_results):
+            self._shell_timer.stop()
+        self._deliver_shell_results()
+
+    def _read_shells(self, then) -> None:
+        """명령 창 글을 다른 스레드에서 읽고 결과를 모은다. then(terminals) 은 단축키가 이어서 할 일."""
+        if self._shell_reading:
+            if then:
+                QTimer.singleShot(150, lambda: self._read_shells(then))
+            return
+        self._shell_reading = True
+        fresh = [(c, c.hwnd) for c in self.shell_tracker.copies if not c.first_pass]
+
+        def read():
+            import uiautomation as auto
+            with auto.UIAutomationInitializerInThread():
+                terminals = shell_result.read_terminals()
+                urls = [(c, extract_chat_url(page_url(h) or "")) for c, h in fresh]
+            return terminals, set(shell_result.terminal_windows()), urls
+
+        self._shell_then = then
+        job = BackgroundCall(read)
+        self._shell_job = job   # 신호가 올 때까지 붙잡아 둔다
+        job.signals.finished.connect(self._shells_read)
+        QThreadPool.globalInstance().start(job)
+
+    def _shells_read(self, payload: tuple) -> None:
+        self._shell_reading = False
+        then, self._shell_then = self._shell_then, None
+        ok, data, exc, _ms = payload
+        if not ok:
+            automation_log("명령 창 읽기 실패", [f"{type(exc).__name__} (ISSUE-191)"])
+            if then:
+                self.popup.show_text("명령 창을 읽지 못했습니다 — 한 번 더 눌러 주세요.", 4)
+            return
+        terminals, open_hwnds, urls = data
+        fresh_seen = bool(urls)
+        for copy, url in urls:   # 복사한 바로 그때 보던 대화
+            if url:
+                copy.url = url
+        was = {(id(c), k) for c in self.shell_tracker.copies for k in c.running}
+        for r in self.shell_tracker.update(terminals, time.time(), open_hwnds):
+            self._shell_results.append(r)
+            self._shell_history = [*self._shell_history, r][-shell_result.KEEP_RESULTS:]
+            automation_log("명령 창 결과 나옴", [f"{r.label} — {r.seconds:.0f}초, {len(r.text)}자 (ISSUE-191)"])
+            self.popup.show_text(f"✔ 명령 끝 — {r.who()} 이 시킨 것\n{r.last_line()}", 5)
+            if r.seconds >= 20:   # 기다리던 긴 것만 트레이·소리로도
+                self.notify("명령 창", f"✔ {r.who()}: {r.last_line()}", beep=True)
+        if fresh_seen or was != {(id(c), k) for c in self.shell_tracker.copies for k in c.running}:
+            self._save_shell_results()   # 복사·시작·끝이 바뀐 때만
+        if then:
+            then(terminals)
+
+    def _deliver_shell_results(self) -> None:
+        """손을 뗀 사이, 끝난 결과를 복사해 온 대화 입력칸에 넣는다(보내지 않음). 같은 대화의 다른 명령이 돌면 기다렸다 함께."""
+        waiting = [r for r in self._shell_results if not r.tried]
+        if not waiting or user_idle_seconds() < TYPING_IDLE or getattr(self, "_reply_sending", False):
+            return
+        busy = self.shell_tracker.running_urls()
+        for url in dict.fromkeys(r.url for r in waiting):
+            if url in busy or not (self.cfg.get("shell_result_auto", True) or url in self._shell_forced):
+                continue
+            group = [r for r in self._shell_results if r.url == url][-4:]
+            target = self._shell_result_window(group[-1]) if url else None
+            if url and not target:   # 창이 닫혔거나 다른 대화를 봄 → 그 대화가 다시 열리면 넣는다
+                if not group[-1].told:
+                    for r in group:
+                        r.told = True
+                    self._save_shell_results()
+                    key = self.cfg["hotkeys"].get("shell_result") or "단축키"
+                    self.notify("명령 창", f"{group[-1].who()} 대화가 닫혀 있습니다 — 다시 열리면 결과를 넣습니다."
+                                         f" 지금 열려면 명령 창에서 {key}", 8)
+                continue
+            if target and self.windows.get(target, {}).get("key") in self.pending_continue:
+                continue   # 소진 이어서가 그 입력칸을 쓰는 중 — 끝난 뒤에
+            self._shell_forced.discard(url)
+            if target and self._put_shell_results(target, url, group):
+                return
+            for r in group:
+                r.tried = True
+            key = self.cfg["hotkeys"].get("shell_result") or "단축키"
+            self.notify("명령 창", f"{group[-1].label}: 결과를 그 대화에 못 넣었습니다 — 넣을 대화를 앞에 두고 {key}", 8)
+            return
+
+    def _shell_result_window(self, r: "shell_result.Result") -> int | None:
+        """그 대화를 보는 창(복사해 온 창 먼저). 없으면 None — 넣기 직전에 주소를 다시 본다."""
+        same = [h for h, st in self.windows.items() if r.url and st.get("chat_url") == r.url]
+        if r.hwnd in same or (not same and r.hwnd in self.windows and not self.windows[r.hwnd].get("chat_url")):
+            return r.hwnd
+        return same[0] if same else None
+
+    def open_shell_origin(self, r: "shell_result.Result") -> None:
+        """그 명령을 시킨 대화로 간다(닫혔으면 연다)."""
+        hwnd = self._shell_result_window(r)
+        if hwnd:
+            activate(hwnd)
+        elif r.url and r.key in self.profile_info:
+            self.open_chat_url(r.key, r.url)
+        else:
+            self.popup.show_text(f"{r.who()} — 이 PC 에서 열 수 없는 대화입니다", 5)
+
+    def _shell_history_menu(self, menu) -> None:
+        """🛠 도구 → 명령 창 결과: 누가 시킨 무슨 명령이 어떻게 끝났나. 누르면 그 대화로."""
+        rows = self._shell_history[::-1][:15]
+        for r in rows:
+            mark = "📋" if r.put_at else "⏳"
+            text = (f"{mark} {time.strftime('%m-%d %H:%M', time.localtime(r.at))}  {r.who()} — "
+                    f"{' '.join(r.command.split())[:40]} → {r.last_line()[:40]}")
+            menu.addAction(text.replace("&", "&&"), lambda x=r: self.open_shell_origin(x))
+        if not rows:
+            menu.addAction("아직 없음 — Claude 창에서 복사해 실행하면 여기에 남습니다").setEnabled(False)
+
+    def _put_shell_results(self, hwnd: int, url: str, group: list) -> bool:
+        """group 을 hwnd 대화 입력칸 끝에 덧붙인다. url 이 있으면 그 대화가 맞을 때만."""
+        label = self.label(hwnd)
+        text = shell_result.message(group)
+
+        def go():
+            if url and extract_chat_url(page_url(hwnd) or "") != url:
+                return False, "그 창이 다른 대화로 바뀜"
+            dismiss_popups(hwnd)
+            if win32gui.GetForegroundWindow() != hwnd and not activate(hwnd):
+                return False, "창을 앞으로 가져오지 못함"
+            hit = find_input(hwnd)
+            if not hit or not append_to_input(hwnd, hit[0], text):
+                return False, "입력칸에 들어간 것을 확인 못 함"
+            return True, ""
+        previous = win32gui.GetForegroundWindow()
+        old_clip = get_clipboard()
+        try:
+            ok, err = run_in_claude_tab(hwnd, go)
+        except Exception as exc:   # 화면 자동화 실패는 결과 줄로만
+            ok, err = False, type(exc).__name__
+        finally:
+            time.sleep(0.2)
+            if old_clip is not None:
+                set_clipboard(old_clip)
+            keep_foreground(previous)
+        automation_log("명령 창 결과 넣기", [f"{'성공' if ok else '실패'} {label} — {len(group)}개 {len(text)}자"
+                                        + (f" ({err})" if err else "") + " (ISSUE-191)"])
+        if ok:
+            self._shell_results = [r for r in self._shell_results if not any(r is g for g in group)]
+            for r in group:
+                r.put_at = time.time()
+            self._save_shell_results()
+            confirm_signal(191, f"명령 창 결과 넣음: {label}")
+            self.popup.show_text(f"📋 {label} 입력칸에 결과를 넣었습니다 — 보고 보내세요", 5)
+        return ok
+
+    def _who_asked(self, command: str) -> "shell_result.Copy | None":
+        """이 명령이 든 글을 준 대화: 복사 기록 → 지난 결과 → 열린 창의 마지막 답 → 마지막으로 복사한 대화."""
+        want = shell_result.compact(command)
+        for c in reversed(self.shell_tracker.copies):
+            if want in shell_result.code_lines(c.text):
+                return c
+        for r in reversed(self._shell_history):
+            if r.url and want in shell_result.code_lines(r.command):
+                return shell_result.Copy(command, r.hwnd, r.label, r.url, r.at, r.key, r.title)
+        if len(want) >= 8:
+            hits = [h for h, rep in self.replies.items() if h in self.windows
+                    and want in shell_result.compact(str((rep or {}).get("last_text") or ""))]
+            if len(hits) == 1:
+                st = self.windows[hits[0]]
+                return shell_result.Copy(command, hits[0], self.label(hits[0]), st.get("chat_url") or "", 0.0,
+                                         str(st.get("key") or ""))
+        return self.shell_tracker.copies[-1] if self.shell_tracker.copies else None
+
+    @staticmethod
+    def _same_run(kept: str, now: str) -> bool:
+        """지켜보던 결과와 명령 창의 마지막 실행이 같은 것인지(여러 줄 묶음은 끝 명령이 같음, 적어 둔 것은 줄인 글)."""
+        return kept.endswith(now) or kept == shell_result.trim(now, 12000)
+
+    def shell_result_by_hotkey(self) -> None:
+        """Ctrl+Alt+E: 앞이 Claude 창이면 거기에, 명령 창이면 복사해 온 대화에 결과를 넣는다. 아직 돌면 끝나는 대로."""
+        front = _user32.GetAncestor(win32gui.GetForegroundWindow(), 2)
+        self._read_shells(lambda terminals: self._shell_hotkey_ready(front, terminals))
+
+    def _shell_hotkey_ready(self, front: int, terminals: dict, tries: int = 0) -> None:
+        if tries < 30 and any(_user32.GetAsyncKeyState(vk) & 0x8000 for vk in (0x11, 0x12, 0x10)):
+            QTimer.singleShot(100, lambda: self._shell_hotkey_ready(front, terminals, tries + 1))   # 단축키에서 손 뗄 때까지
+            return
+        st = self.windows.get(front)
+        to_front = bool(st and (st.get("chat_url") or is_claude_title(win_title(front))))
+        order = list(dict.fromkeys(int(k.split(":")[0]) for k in terminals))   # 최근에 쓴 창부터
+        shell = front if front in order else (order[0] if order else None)
+        key = next((k for k in terminals if int(k.split(":")[0]) == shell), "")
+        last = shell_result.last_run(terminals[key]) if key else None
+        ready = self._shell_results
+        if front in order:   # 명령 창 앞에서 눌렀으면 그 창 것만
+            ready = [r for r in ready if r.terminal == key]
+        url = ready[-1].url if ready else ""
+        group = [r for r in self._shell_results if r.url == url][-4:] if ready else []
+        running = [c for c in self.shell_tracker.copies if key in c.running]
+        if last and not last[2] and (front in order or not group):   # 마지막 명령이 아직 도는 중
+            if running:
+                copy = running[-1]
+            else:
+                origin = self._who_asked(last[0])
+                copy = self.shell_tracker.follow(key, last[0], terminals[key], origin.hwnd if origin else 0,
+                                                 origin.label if origin else "", origin.url if origin else "", time.time())
+            if to_front:
+                copy.hwnd, copy.label = front, self.label(front)
+                copy.url = st.get("chat_url") or copy.url
+            if not copy.url:
+                self.shell_tracker.copies = [c for c in self.shell_tracker.copies if c is not copy or running]
+                self.popup.show_text("아직 도는 중입니다. 넣을 대화를 앞에 두고 다시 누르세요.", 5)
+                return
+            self._shell_forced.add(copy.url)
+            self._shell_timer.start()
+            self.popup.show_text(f"⏳ 아직 도는 중 — 끝나면 {copy.label} 입력칸에 넣겠습니다", 5)
+            return
+        # 고쳐서 쳤거나 손으로 친 마지막 명령은 지켜보던 것이 아니므로 지금 읽은 글을 쓴다
+        if last and last[2] and (not group or (front in order and not self._same_run(group[-1].text, last[1]))):
+            origin = self._who_asked(last[0])
+            made = shell_result.Result(last[1], origin.url if origin else "", origin.hwnd if origin else 0,
+                                       origin.label if origin else "", key, 0.0, time.time(), tried=True,
+                                       key=origin.key if origin else "", title=origin.title if origin else "",
+                                       command=last[0])
+            group = [r for r in group if r.url == made.url][-3:] + [made]
+        if not group:
+            self.popup.show_text("넣을 결과가 없습니다 — 명령 창에서 실행한 뒤 누르세요.", 4)
+            return
+        target = front if to_front else self._shell_result_window(group[-1])
+        if not target and group[-1].url and group[-1].key in self.profile_info:   # 닫힌 대화 → 열고, 열리면 넣는다
+            for r in group:
+                r.tried, r.told = False, True
+                if not any(r is x for x in self._shell_results):
+                    self._shell_results.append(r)
+                    self._shell_history = [*self._shell_history, r][-shell_result.KEEP_RESULTS:]
+            self._shell_forced.add(group[-1].url)
+            self._save_shell_results()
+            self._shell_timer.start()
+            self.popup.show_text(f"{group[-1].who()} 이 시킨 명령입니다 — 그 대화를 열어 결과를 넣겠습니다", 6)
+            self.open_chat_url(group[-1].key, group[-1].url)
+            return
+        if target and self._put_shell_results(target, "" if to_front else group[-1].url, group):
+            return
+        set_clipboard(shell_result.message(group))
+        self.popup.show_text("넣을 대화를 못 찾아 결과를 복사해 두었습니다 — 원하는 곳에서 Ctrl+V", 6)
 
     # ───── 단축키로 마지막 답 코드 블록 실행 (ISSUE-121) ─────
     def _foreground_hwnd(self) -> int:
@@ -19047,6 +19378,7 @@ class Manager(QMainWindow):
         sub.addAction("프로젝트 지침 일괄 바꾸기 (claude.ai, 맨 위 이름 줄은 두고)…", self.replace_instructions)
         sub.addAction("그룹별 지침·프롬프트 설정…", self.edit_group_prompts)
         sub.addAction("기억한 프로젝트 ID 관리…", self.manage_project_ids)
+        self._shell_history_menu(menu.addMenu("🖥 명령 창 결과 — 누가 시켰나"))
         sub = menu.addMenu("👷 작업자 현황")
         sub.addAction("작업자 이름 읽어 오기 (고른 창의 프로젝트 지침 첫 줄 [이름])", self.read_worker_names)
         sub.addAction("작업자 저장소 현황 지금 다시 읽기", self.repo_reader.start)
@@ -19063,6 +19395,10 @@ class Manager(QMainWindow):
         act_auto_resume.setCheckable(True)
         act_auto_resume.setChecked(self.cfg.get("auto_resume", True))
         act_auto_resume.toggled.connect(self.set_auto_resume)
+        act_result = sub.addAction("명령 창 결과를 복사해 온 대화에 저절로 넣기")
+        act_result.setCheckable(True)
+        act_result.setChecked(self.cfg.get("shell_result_auto", True))
+        act_result.toggled.connect(self.set_shell_result_auto)
         sub.addAction("시작 페이지 일괄 설정(claude.ai)…", self.open_startup_settings)
         sub.addAction("🌙 모든 Chrome 프로필 어둡게 (고른 프로필이 있으면 그것만)…", self.make_profiles_dark)
         sub.addAction("메모 계정 추가… (크롬 프로필 없는 ChatGPT 등)", self.add_memo_account)
@@ -19099,6 +19435,13 @@ class Manager(QMainWindow):
         self.cfg["auto_resume"] = bool(enabled)
         if before != bool(enabled):
             automation_log("설정 바뀜 — 이 PC 화면에서", [f"auto_resume: {before} → {bool(enabled)}"])
+        self.save()
+
+    def set_shell_result_auto(self, enabled: bool) -> None:
+        before = bool(self.cfg.get("shell_result_auto", True))
+        self.cfg["shell_result_auto"] = bool(enabled)
+        if before != bool(enabled):
+            automation_log("설정 바뀜 — 이 PC 화면에서", [f"shell_result_auto: {before} → {bool(enabled)}"])
         self.save()
 
     def _problem_report_snapshot(self, now_dt: datetime) -> dict:
@@ -20667,6 +21010,7 @@ class Manager(QMainWindow):
             self._line_up_timer.stop()
         if hasattr(self, "_brief_timer"):
             self._brief_timer.stop()
+        self._shell_timer.stop()
         self._flush_assign_to_todo()
         if hasattr(self, "_save_send_queue"):
             self._save_send_queue()

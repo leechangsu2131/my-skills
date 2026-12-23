@@ -1,0 +1,347 @@
+"""복사해 실행한 명령의 결과를 그 대화 입력칸에 (ISSUE-191)."""
+import pytest
+
+import chrome_profiles as cp
+import shell_result as sr
+from test_auto_resume_slots import CHAT_1, CHAT_2, _setup_mgr
+from test_chrome_profiles_ui import qapp  # noqa: F401
+
+PS = r"PS C:\repos\my-skills> "
+T = "77:1"
+
+
+def E(*lines):
+    return sr.parse_entries("\r\n".join(x + "   " for x in lines))
+
+
+def step(tr, now, *lines, key=T):
+    return tr.update({key: E(*lines)}, now)
+
+
+def test_slow_test_result_is_caught_once_when_prompt_returns():
+    tr = sr.Tracker()
+    tr.add_copy("python -m pytest -q\n", 5, "172", CHAT_1, now=0)
+    assert step(tr, 0, PS) == []
+    assert step(tr, 1, PS + "python -m pytest -q") == []
+    assert step(tr, 90, PS + "python -m pytest -q", "....", "1 failed, 3 passed") == []
+    assert tr.running_urls() == {CHAT_1}
+    done = (PS + "python -m pytest -q", "....", "1 failed, 3 passed", PS)
+    assert step(tr, 95, *done) == []   # 그리는 도중일 수 있어 두 번 봄
+    got = step(tr, 96, *done)
+    assert len(got) == 1 and got[0].url == CHAT_1 and got[0].seconds == 95
+    assert got[0].text == PS + "python -m pytest -q\n....\n1 failed, 3 passed"
+    assert got[0].last_line() == "1 failed, 3 passed"
+    assert step(tr, 97, *done) == [] and not tr.running_urls()
+
+
+def test_old_run_before_copy_ignored_and_rerun_caught():
+    tr = sr.Tracker()
+    old = (PS + "git status", "옛 결과", PS)
+    tr.add_copy("git status", 5, "172", CHAT_1, now=0)
+    assert step(tr, 0, *old) == [] and step(tr, 1, *old) == []
+    new = (PS + "git status", "옛 결과", PS + "git status", "새 결과", PS)
+    step(tr, 2, *new)
+    assert [r.text for r in step(tr, 3, *new)] == [PS + "git status\n새 결과"]
+
+
+def test_only_the_block_that_was_run_is_reported():
+    """'이것부터, 안 되면 이것' — 복사한 것 가운데 실제로 실행한 것만."""
+    tr = sr.Tracker()
+    tr.add_copy("npm test", 5, "172", CHAT_1, now=0)
+    tr.add_copy("npm test -- --force", 5, "172", CHAT_1, now=1)
+    step(tr, 1, PS)
+    rows = (PS + "npm test -- --force", "ok", PS)
+    step(tr, 2, *rows)
+    assert [r.text for r in step(tr, 3, *rows)] == [PS + "npm test -- --force\nok"]
+
+
+@pytest.mark.parametrize("rows", [
+    (PS + "cd a", PS + "python b.py", "끝", PS),                    # 한 줄씩 따로 실행됨
+    (PS + "cd a", ">> python b.py", "끝", PS),                      # 한꺼번에 붙음
+    (r"C:\repos>cd a", "", r"C:\repos\a>python b.py", "끝", "", r"C:\repos\a>"),   # cmd
+])
+def test_multi_line_block(rows):
+    tr = sr.Tracker()
+    tr.add_copy("cd a\n\npython b.py\n", 5, "172", CHAT_1, now=0)
+    step(tr, 0, rows[-1])
+    assert step(tr, 1, rows[0]) == [] and step(tr, 2, rows[0]) == []
+    step(tr, 3, *rows)
+    got = step(tr, 4, *rows)
+    assert len(got) == 1 and got[0].last_line() == "끝" and "cd a" in got[0].text
+
+
+def test_multi_line_not_finished_until_last_line():
+    tr = sr.Tracker()
+    tr.add_copy("python a.py\npython b.py", 5, "172", CHAT_1, now=0)
+    step(tr, 0, PS)
+    half = (PS + "python a.py", "a 끝", PS)
+    assert step(tr, 1, *half) == [] and step(tr, 2, *half) == []
+    assert tr.running_urls() == {CHAT_1}
+
+
+def test_closed_terminal_stops_waiting_but_hidden_tab_keeps():
+    tr = sr.Tracker()
+    tr.add_copy("python a.py", 5, "172", CHAT_1, now=0)
+    step(tr, 0, PS)
+    step(tr, 1, PS + "python a.py")
+    tr.update({}, 2, {77})
+    assert tr.running_urls() == {CHAT_1}
+    tr.update({}, 3, set())
+    assert not tr.running_urls()
+    assert not tr.active(3 + sr.COPY_KEEP_SEC)
+
+
+def test_trim_keeps_command_and_end():
+    text = PS + "pytest\n" + "\n".join(f"line {i}" for i in range(3000)) + "\nFAILED x"
+    short = sr.trim(text)
+    assert short.startswith(PS + "pytest") and short.endswith("FAILED x") and len(short) < sr.RESULT_CHARS + 60
+    assert "줄 줄임" in short
+
+
+def test_trim_keeps_failures_buried_in_the_middle():
+    """12-23 실제 예: 1,000줄 가운데 FAIL 4줄 — 앞뒤만 남기면 다 빠졌다."""
+    ok = [f"  OK   3D 도장({i}): 화면 오류 없음 · 실패하면 안내" for i in range(500)]
+    text = "\n".join([PS + "node site.test.js", "== chromium-desktop", *ok[:300],
+                      "  FAIL 사용법 시험 중 오류 — locator.click: Timeout 30000ms exceeded.", *ok[:200],
+                      "== webkit-ipad", *ok[:100], "  FAIL 3D 제한 · 파일 32개 불러오기", *ok, "실패 4건"])
+    short = sr.trim(text)
+    assert short.count("FAIL") == 2 and short.endswith("실패 4건") and short.startswith(PS + "node site.test.js")
+    assert len(short) < sr.RESULT_CHARS + 200
+
+
+def test_saved_and_loaded_with_who_asked(tmp_path):
+    tr = sr.Tracker()
+    tr.add_copy("node site.test.js", 5, "165", CHAT_1, now=0, key="Profile 18", title="T172")
+    step(tr, 0, PS)
+    step(tr, 1, PS + "node site.test.js")
+    path = tmp_path / "state" / "shell_results.json"
+    sr.save(path, tr.copies, [])
+    again = sr.Tracker()   # 매니저를 다시 켬 — 돌던 것을 이어서 본다
+    again.copies, _ = sr.load(path)
+    done = (PS + "node site.test.js", "실패 4건", PS)
+    step(again, 50, *done)
+    got = step(again, 51, *done)
+    assert [(r.who(), r.key, r.command) for r in got] == [("165 「T172」", "Profile 18", "node site.test.js")]
+    sr.save(path, again.copies, got)
+    assert sr.load(path)[1][0].who() == "165 「T172」"
+    path.write_text("깨진 글", encoding="utf-8")
+    assert sr.load(path) == ([], [])
+
+
+# ── 매니저 ──
+@pytest.fixture
+def mgr(qapp, tmp_path, monkeypatch):  # noqa: F811
+    m = _setup_mgr(tmp_path, monkeypatch, qapp)
+    m.put, m.said, m.clip = [], [], []
+    m.windows[5] = {"key": "Profile 1", "folder": "Profile 1", "chat_url": CHAT_1}
+    m.windows[6] = {"key": "Profile 2", "folder": "Profile 2", "chat_url": CHAT_2}
+    monkeypatch.setattr(m, "_put_shell_results", lambda h, u, g: m.put.append((h, u, [r.text for r in g])) or m.ok)
+    monkeypatch.setattr(m.popup, "show_text", lambda t, *_a: m.said.append(t))
+    monkeypatch.setattr(m, "notify", lambda *a, **k: m.said.append(a[1]))
+    monkeypatch.setattr(m, "_read_shells", lambda then: None)
+    monkeypatch.setattr(cp, "set_clipboard", m.clip.append)
+    monkeypatch.setattr(cp, "is_claude_title", lambda t: False)
+    monkeypatch.setattr(cp._user32, "GetAsyncKeyState", lambda vk: 0)
+    m.ok = True
+    yield m
+    m.close()
+
+
+def _result(url=CHAT_1, hwnd=5, text="> a\nb", key=T):
+    return sr.Result(text, url, hwnd, "172", key, 30, 0)
+
+
+def test_auto_puts_into_origin_chat_only_when_hands_off(mgr, monkeypatch):
+    mgr._shell_results = [_result(text="하나"), _result(text="둘"), _result(CHAT_2, 6, "셋")]
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 0.0)
+    mgr._deliver_shell_results()
+    assert mgr.put == []
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 9.0)
+    mgr._deliver_shell_results()
+    assert mgr.put == [(5, CHAT_1, ["하나", "둘"])]
+
+
+def test_auto_waits_for_other_command_of_same_chat_and_respects_off(mgr):
+    mgr._shell_results = [_result()]
+    c = mgr.shell_tracker.add_copy("python slow.py", 5, "172", CHAT_1)
+    c.running[T] = 1.0
+    mgr._deliver_shell_results()
+    assert mgr.put == []
+    c.running.clear()
+    mgr.cfg["shell_result_auto"] = False
+    mgr._deliver_shell_results()
+    assert mgr.put == []
+    mgr._shell_forced.add(CHAT_1)
+    mgr._deliver_shell_results()
+    assert len(mgr.put) == 1
+
+
+def test_auto_failure_tried_once_and_keeps_result(mgr):
+    mgr.ok = False
+    mgr._shell_results = [_result()]
+    mgr._deliver_shell_results()
+    mgr._deliver_shell_results()
+    assert len(mgr.put) == 1 and len(mgr._shell_results) == 1 and "못 넣었습니다" in mgr.said[-1]
+    assert mgr.clip == []   # 저절로 할 때는 선생님 클립보드를 바꾸지 않음
+
+
+def test_hotkey_front_claude_gets_it_and_terminal_goes_to_origin(mgr):
+    done = {T: E(PS + "python a.py", "끝", PS)}
+    mgr._shell_results = [_result(text=PS + "python a.py\n끝")]
+    mgr._shell_hotkey_ready(6, done)
+    mgr._shell_hotkey_ready(77, done)
+    assert [(h, u) for h, u, _ in mgr.put] == [(6, ""), (5, CHAT_1)]
+
+
+def test_hotkey_hand_typed_command_and_nowhere_to_put(mgr):
+    done = {T: E(PS + "python 고친것.py", "끝", PS)}
+    mgr._shell_hotkey_ready(6, done)
+    assert mgr.put[-1][2] == [PS + "python 고친것.py\n끝"]
+    mgr._shell_hotkey_ready(77, done)   # 복사해 온 대화가 없음
+    assert "고친것" in mgr.clip[-1] and "Ctrl+V" in mgr.said[-1]
+    mgr._shell_hotkey_ready(77, {T: E(PS)})
+    assert "넣을 결과가 없습니다" in mgr.said[-1]
+
+
+def test_hotkey_while_running_puts_when_finished(mgr):
+    mgr.cfg["shell_result_auto"] = False
+    mgr._shell_hotkey_ready(6, {T: E(PS + "python slow.py", "...")})
+    assert mgr.put == [] and "끝나면" in mgr.said[-1] and mgr._shell_forced == {CHAT_2}
+    end = {T: E(PS + "python slow.py", "...", "3 passed", PS)}
+    mgr.shell_tracker.update(end, 10)
+    mgr._shell_results += mgr.shell_tracker.update(end, 11)
+    mgr._deliver_shell_results()
+    assert mgr.put == [(6, CHAT_2, [PS + "python slow.py\n...\n3 passed"])]
+
+
+def test_closed_chat_waits_then_gets_result_when_reopened(mgr):
+    mgr.windows.pop(5)
+    mgr._shell_results = [_result()]
+    mgr._shell_results[0].title = "T172"
+    mgr._deliver_shell_results()
+    mgr._deliver_shell_results()
+    assert mgr.put == [] and sum("닫혀 있습니다" in x for x in mgr.said) == 1 and "172 「T172」" in mgr.said[-1]
+    mgr.windows[9] = {"key": "Profile 1", "folder": "Profile 1", "chat_url": CHAT_1}
+    mgr.pending_continue["Profile 1"] = 1.0   # 소진 이어서가 입력칸을 쓰는 중
+    mgr._deliver_shell_results()
+    assert mgr.put == []
+    mgr.pending_continue.clear()
+    mgr._deliver_shell_results()
+    assert mgr.put == [(9, CHAT_1, ["> a\nb"])]
+
+
+def test_window_showing_another_chat_counts_as_closed(mgr):
+    mgr.windows[5]["chat_url"] = CHAT_2
+    mgr._shell_results = [_result()]
+    mgr._deliver_shell_results()
+    assert mgr.put == []
+
+
+def test_hotkey_opens_closed_chat(mgr, monkeypatch):
+    opened = []
+    monkeypatch.setattr(mgr, "open_chat_url", lambda k, u: opened.append((k, u)))
+    mgr.profile_info["Profile 1"] = {"sid": "a", "name": "165", "folder": "Profile 1"}
+    mgr.windows.pop(5)
+    r = _result(text=PS + "python a.py\n끝")
+    r.key = "Profile 1"
+    mgr._shell_results = [r]
+    mgr._shell_hotkey_ready(77, {T: E(PS + "python a.py", "끝", PS)})
+    assert opened == [("Profile 1", CHAT_1)] and mgr.put == []
+    mgr.windows[9] = {"key": "Profile 1", "folder": "Profile 1", "chat_url": CHAT_1}
+    mgr._deliver_shell_results()
+    assert mgr.put == [(9, CHAT_1, [PS + "python a.py\n끝"])]
+
+
+def test_who_asked_found_in_open_reply_and_history_menu(mgr):
+    from PySide6.QtWidgets import QMenu
+    mgr.replies = {5: {"last_text": "아래를 이어서 입력해 주세요. cd e2e node site.test.js"}, 6: {"last_text": "다른 답"}}
+    assert mgr._who_asked("node site.test.js").url == CHAT_1
+    assert mgr._who_asked("node other.js") is None
+    r = _result()
+    r.command, r.title = "node site.test.js", "T172"
+    mgr._shell_history = [r]
+    menu = QMenu()
+    mgr._shell_history_menu(menu)
+    assert "172 「T172」 — node site.test.js → b" in menu.actions()[0].text()
+
+
+def test_copy_from_claude_window_only_and_not_own_text(mgr, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    monkeypatch.setattr(cp._user32, "GetAncestor", lambda h, _f: mgr.front)
+    board = QApplication.clipboard()
+    mgr.front = 999
+    board.setText("python x.py")
+    assert mgr.shell_tracker.copies == []
+    mgr.front = 5
+    board.setText("python y.py")
+    assert [(c.text, c.url) for c in mgr.shell_tracker.copies] == [("python y.py", CHAT_1)]
+    assert mgr._shell_timer.isActive()
+    monkeypatch.setattr(cp, "_OWN_CLIP", ("매니저가 넣은 글", cp.time.monotonic()))
+    board.setText("매니저가 넣은 글")
+    assert len(mgr.shell_tracker.copies) == 1
+
+
+def test_append_keeps_draft_and_never_sends(monkeypatch):
+    draft, keys = {"t": "쓰던 글"}, []
+    clip = []
+    monkeypatch.setattr(cp, "read_input_draft", lambda h: draft["t"])
+    monkeypatch.setattr(cp, "focus_input", lambda h, c: True)
+    monkeypatch.setattr(cp, "set_clipboard", clip.append)
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 5)
+    monkeypatch.setattr(cp, "press_ctrl_v", lambda: draft.update(t=draft["t"] + clip[-1]))
+    monkeypatch.setattr(cp, "press_keys", lambda *a: keys.append(a))
+    monkeypatch.setattr(cp.time, "sleep", lambda s: None)
+    text = sr.message([_result()])
+    assert cp.append_to_input(5, object(), text) is True
+    assert draft["t"].startswith("쓰던 글\n\nPC 에서") and keys == []
+    monkeypatch.setattr(cp, "press_ctrl_v", lambda: None)   # 안 들어감
+    draft["t"] = ""
+    assert cp.append_to_input(5, object(), text) is False
+
+
+def test_real_read_path_updates_results(qapp, tmp_path, monkeypatch):  # noqa: F811
+    """다른 스레드에서 읽은 것이 화면 스레드로 돌아와 결과가 된다."""
+    m = _setup_mgr(tmp_path, monkeypatch, qapp)
+    try:
+        rows = {"now": E(PS)}
+        monkeypatch.setattr(sr, "read_terminals", lambda hwnds=None: {T: rows["now"]})
+        monkeypatch.setattr(sr, "terminal_windows", lambda: [77])
+        monkeypatch.setattr(cp, "page_url", lambda h: CHAT_2)
+        m.shell_tracker.add_copy("python a.py", 5, "172", "")
+
+        def read():
+            m._read_shells(None)
+            end = cp.time.monotonic() + 5
+            while m._shell_reading and cp.time.monotonic() < end:
+                qapp.processEvents()
+        read()
+        rows["now"] = E(PS + "python a.py", "끝", PS)
+        read()
+        read()
+        assert [r.url for r in m._shell_results] == [CHAT_2]
+    finally:
+        m.close()
+
+
+@pytest.mark.parametrize("now_url,ok", [(CHAT_1, True), (CHAT_2, False)])
+def test_put_checks_chat_and_restores_clipboard(qapp, tmp_path, monkeypatch, now_url, ok):  # noqa: F811
+    m = _setup_mgr(tmp_path, monkeypatch, qapp)
+    try:
+        m.windows[5] = {"key": "Profile 1", "folder": "Profile 1", "chat_url": CHAT_1}
+        clip, put, back = [], [], []
+        monkeypatch.setattr(cp, "run_in_claude_tab", lambda h, go: go())
+        monkeypatch.setattr(cp, "page_url", lambda h: now_url)
+        monkeypatch.setattr(cp, "dismiss_popups", lambda h: None)
+        monkeypatch.setattr(cp, "activate", lambda h: True)
+        monkeypatch.setattr(cp, "find_input", lambda h: (object(),))
+        monkeypatch.setattr(cp, "append_to_input", lambda h, c, t: put.append(t) or True)
+        monkeypatch.setattr(cp, "get_clipboard", lambda: "복사해 둔 글")
+        monkeypatch.setattr(cp, "set_clipboard", clip.append)
+        monkeypatch.setattr(cp, "keep_foreground", back.append)
+        monkeypatch.setattr(cp.time, "sleep", lambda s: None)
+        m._shell_results = [_result()]
+        assert m._put_shell_results(5, CHAT_1, list(m._shell_results)) is ok
+        assert bool(put) is ok and bool(m._shell_results) is not ok
+        assert clip == ["복사해 둔 글"] and len(back) == 1
+    finally:
+        m.close()

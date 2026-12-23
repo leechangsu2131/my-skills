@@ -545,7 +545,11 @@ def walk_standards(tab: Tab, want_subjects=None):
                     continue
                 select_combo(tab, "cmbSccesCtr", std["value"], 1.2)
                 click_search(tab, "levels")
-                yield subj, realm, std, read_standard(tab)
+                got = read_standard(tab)
+                # 영역 콤보만 바뀌고 성취기준 목록은 앞 영역 것이 남는 일이 있다(2026-12-23) — 줄의 영역이 다르면 멈춘다
+                if any(r.get("relmNm") and r["relmNm"] != realm["label"] for r in got.get("rows", [])):
+                    raise SystemExit(f"화면이 엇갈림: 영역 '{realm['label']}' 인데 다른 영역의 줄이 나옴 — 교과평가 화면을 닫고 다시 여세요(저장 안 함).")
+                yield subj, realm, std, got
 
 
 def cmd_items(args, term):
@@ -635,7 +639,10 @@ def cmd_levels(args, term):
         click_search(tab, "levels")
         after = {clean_name(next((r[c] for c in NAME_COLS if r.get(c)), "")): str(r.get("evlCtrCd") or "").strip()
                  for r in read_standard(tab).get("rows", [])}
-        ok = all(after.get(c["name"]) == str(c["cd"]).strip() for c in changes)
+        # 권한·오류 알림이 떴거나 고침이 남아 있으면 읽은 값은 서버 값이 아니라 화면 값이다(2026-12-23 거짓 ✅)
+        dirty = tab.js(f"return appOf({json.dumps(LV)}).lookup('dsMain').isModified();")
+        ok = (not dirty and not any(re.search(r"오류|실패|권한|없습니다|불가", m) for m in msgs)
+              and all(after.get(c["name"]) == str(c["cd"]).strip() for c in changes))
         log(f"    저장 {'✅' if ok else '❌ 확인 필요'} {' / '.join(msgs)[:200]}")
         done.append((subj["nm"], code, len(changes), ok))
     missing = sorted({(w["subject"], w["code"]) for w in want if (w["subject"], w["code"], w["student"]) not in seen})

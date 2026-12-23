@@ -3674,10 +3674,12 @@ def test_code_update_restarts_itself_when_stable_and_idle(tmp_path, monkeypatch,
         _wait_code_check(qapp, mgr)
         assert not launched
         broken.append("chrome_profiles.py")
+        stamps["chrome_profiles.py"] = 161.0   # 파일 내용 변경과 함께 stamps도 바뀜
         mgr.check_code_update()
         _wait_code_check(qapp, mgr)
         assert not launched and "문법 오류" in mgr.statusBar().currentMessage()
         broken.clear()
+        stamps["chrome_profiles.py"] = 162.0
         idle["s"] = 5.0
         mgr.check_code_update()
         _wait_code_check(qapp, mgr)
@@ -3693,6 +3695,9 @@ def test_code_update_restarts_itself_when_stable_and_idle(tmp_path, monkeypatch,
         _wait_code_check(qapp, mgr)
         assert not launched   # 꺼 두면 알리기만
         mgr.auto_restart_box.setChecked(True)
+        mgr.check_code_update()
+        _wait_code_check(qapp, mgr)
+        assert not launched
         mgr.check_code_update()
         _wait_code_check(qapp, mgr)
         assert len(launched) == 1 and logs[-1] == "새 판으로 저절로 다시 켜기"
@@ -3753,6 +3758,8 @@ def test_code_update_shows_new_version_note(tmp_path, monkeypatch, qapp):
         notes = []
         mgr.auto_restart_box.setChecked(False)   # 저절로 다시 켜기는 아래 시험에서(진짜 매니저를 띄우지 않게)
         monkeypatch.setattr(mgr, "notify", lambda *a, **kw: notes.append(a))
+        monkeypatch.setattr(cp.code_update, "code_stamps", lambda folder=None: {})
+        monkeypatch.setattr(cp.code_update, "broken_files", lambda folder=None: [])
         monkeypatch.setattr(cp.code_update, "changed_since", lambda start: [])
         mgr.check_code_update()
         _wait_code_check(qapp, mgr)

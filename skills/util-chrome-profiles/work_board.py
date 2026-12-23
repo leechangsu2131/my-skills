@@ -80,9 +80,12 @@ def _iso(dt: datetime) -> str:
 
 
 def add_todo(items: dict, text: str, group: str = "", now: datetime | None = None) -> dict:
-    text = " ".join(str(text or "").split())[:TEXT_MAX]
+    full = str(text or "").strip()
+    text = " ".join(full.split())[:TEXT_MAX]
     item = {"text": text, "group": group, "state": "todo", "sid": "", "made": _iso(now or datetime.now()),
             "assigned": "", "finished": ""}
+    if full != text:
+        item["full"] = full   # 화면은 짧은 text, 맡길 때는 이 원문 — 긴 지시가 잘려 사라지지 않게(ISSUE-185)
     items[uuid.uuid4().hex[:12]] = item
     return item
 

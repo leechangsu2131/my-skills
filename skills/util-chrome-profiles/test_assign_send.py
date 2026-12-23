@@ -594,3 +594,17 @@ def test_failure_name_matches_success_log(qapp, tmp_path, monkeypatch):
         assert fw.active(now + 1) == []
     finally:
         _cleanup(mgr)
+
+
+def test_long_job_keeps_full_text_in_todo(qapp, tmp_path, monkeypatch):
+    from side_bar import assign_todo_rows
+    mgr = _make_manager(tmp_path, monkeypatch)
+    long = "첫 줄\n" + "가" * 500 + "\n끝 줄"
+    try:
+        assert mgr.assign_line_send(_plan(message=long), now=100.0)["ok"]
+        mgr._flush_assign_to_todo()
+        item = next(iter(mgr.cfg["todo_items"].values()))
+        assert item["full"] == long and len(item["text"]) == 300
+        assert assign_todo_rows(todo_items=mgr.cfg["todo_items"])[0]["prefill"] == "홈페이지 " + long
+    finally:
+        _cleanup(mgr)

@@ -245,7 +245,8 @@ def assign_todo_rows(state: dict | None = None, todo_items: dict | None = None,
         if not text:
             continue
         group = str(item.get("group") or "").strip()
-        prefill = f"{group} {text}" if (group and not text.startswith(group)) else text
+        whole = str(item.get("full") or text).strip()
+        prefill = f"{group} {whole}" if (group and not whole.startswith(group)) else whole
         if prefill in seen_prefills:
             continue
         seen_prefills.add(prefill)

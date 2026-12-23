@@ -2508,7 +2508,8 @@ def test_paused_close_remembers_state_and_resumes_interrupted(qapp, tmp_path, mo
         mgr.dashboard.actions.put({"action": "resume_all", "key": "", "hwnd": 0})
         mgr.handle_dashboard_actions()
         mgr.dashboard = None
-        assert launched == [("Profile 1", chat1, True), ("Profile 2", chat2, True)]   # pc_limits 안이면 한꺼번에 연다(ISSUE-179)
+        # pc_limits 안이면 한꺼번에 연다(ISSUE-179). '다 했습니다' 만으로는 끝났다는 증거가 아니라 하던 대화로(ISSUE-196)
+        assert launched == [("Profile 1", chat1, True), ("Profile 2", chat2, True)]
         assert set(mgr.pending_continue) == {"Profile 1", "Profile 2"}
         assert mgr.pending_send == {"Profile 1"}   # '계속' 말은 중단됐던 것만
         mgr._resume_finish("Profile 1", "단추 누름")
@@ -5654,3 +5655,60 @@ def test_shell_pair_ui_labels_hotkeys_and_open_folder(qapp, tmp_path, monkeypatc
     finally:
         mgr.close()
 
+
+def test_usage_cut_reply_is_interrupted_not_finished():
+    """사용량으로 끊긴 답은 '중단됨' — '끝남'으로 적혀 이어지지 않던 것(ISSUE-196)."""
+    def state(text):
+        return cp.close_state({"streaming": False, "messages": [{"who": "Claude", "text": text}]})
+    cut = ["MR 상태와 병합 내용을 확인하는 중. 일시 중지됨: 무료 사용량은 오후 8:40 이후 다시 제공됩니다. 그때 계속하세요. 오후 6:37",
+           "I’m doing that now.\n일시 중지됨: 12월 24일 오전 12:40에 무료 사용량이 다시 제공됩니다. 그때 계속하세요.\n오후 7:52",
+           "고쳐 커밋하고 MR을 올립니다. 사용량 제한이 초기화되는 시각: 오후 6:00 오후 1:10"]
+    assert [state(t) for t in cut] == ["interrupted"] * 3
+    assert state("화면에 '일시 중지됨: 무료 사용량은 오후 8:40 이후 다시 제공됩니다' 가 뜨는 까닭을 찾아 고쳤습니다. "
+                 "시험 12개가 통과했고 저장소에 올려 합쳤습니다.") == "done"   # 답 속 인용
+    # 옛 기록(finish 칸 없음)도 끝 글로 가른다
+    assert not any(cp.record_finished({"state": "done", "last": t}) for t in cut)
+    assert cp.record_finished({"state": "done", "last": "출력은 대기 ⏳입니다. 사용자가 결정하거나 해줄 일: 없음 오전 6:10"})
+    assert not cp.record_finished({"state": "done", "last": "Search: 게스트로 둘러보기 오후 6:32"})
+    assert not cp.record_finished({"state": "asking", "finish": "finished"}) and not cp.record_finished(None)
+
+
+def test_finished_spent_account_opens_new_chat_only(qapp, tmp_path, monkeypatch):
+    """끝난 계정은 새 대화만 열고 누르거나 보내지 않는다. 하던 계정은 그 대화로 이어 간다(ISSUE-196)."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        chat1 = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+        chat2 = "https://claude.ai/chat/22222222-2222-2222-2222-222222222222"
+        at = (cp.datetime.now() - cp.timedelta(hours=1)).isoformat(timespec="minutes")
+        done = {"state": "done", "finish": "finished", "at": at, "resume": "", "url": chat2, "title": "끝난 일"}
+        mgr.cfg["closed_states"] = {
+            mgr.sid("Profile 1"): {"state": "interrupted", "at": at, "resume": "", "url": chat1, "title": "하던 일"},
+            mgr.sid("Profile 2"): dict(done)}
+        mgr.windows = {}
+        launched, shown = [], []
+        monkeypatch.setattr(mgr, "launch_next", lambda: launched.extend(mgr.launch_queue) or mgr.launch_queue.clear())
+        monkeypatch.setattr(mgr, "default_project_of", lambda key: (("홈페이지", "pid-1"), ""))
+        monkeypatch.setattr(mgr.popup, "show_text", lambda text, seconds=6: shown.append(text))
+        assert mgr.resume_spent_from_band() == 2
+        assert launched == [("Profile 1", chat1, True), ("Profile 2", "https://claude.ai/project/pid-1", True)]
+        assert set(mgr.pending_continue) == {"Profile 1"} and mgr.pending_send == {"Profile 1"}
+        assert "끝난 일이라 새 대화로" in shown[0] and shown[0].count("새 대화로") == 1
+        assert mgr.closed_state("Profile 2") is None   # 한 번 열면 목록에서 빠짐
+
+        # 카드 [열고 이어서] 도 같다 · 저장된 프로젝트가 없으면 새 채팅
+        launched.clear()
+        mgr.cfg["closed_states"][mgr.sid("Profile 2")] = dict(done)
+        monkeypatch.setattr(mgr, "default_project_of", lambda key: (None, ""))
+        mgr.dashboard = cp.dashboard.DashboardServer(port=0)
+        mgr.dashboard.actions.put({"action": "resume", "key": "Profile 2", "hwnd": 0})
+        mgr.handle_dashboard_actions()
+        mgr.dashboard = None
+        assert launched == [("Profile 2", "https://claude.ai/new", True)] and "Profile 2" not in mgr.pending_continue
+
+        # 창이 이미 열려 있으면 이을 것이 없다
+        mgr.cfg["closed_states"][mgr.sid("Profile 2")] = dict(done)
+        mgr.windows = {802: {"key": "Profile 2", "folder": "Profile 2", "chat_url": chat2}}
+        assert mgr.spent_open_targets() == []
+        mgr.windows = {}
+    finally:
+        mgr.close()

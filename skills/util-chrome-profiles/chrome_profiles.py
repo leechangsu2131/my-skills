@@ -947,6 +947,32 @@ def live_close_record(record) -> bool:
     return isinstance(record, dict) and record.get("state") in CLOSE_STATE_LABEL and not record.get("opened")
 
 
+# 답을 쓰다 사용량으로 끊기면 claude.ai 가 그 답 맨 끝에 붙이는 안내(뒤에는 메시지 시각만 온다) — 끝난 답이 아니다(ISSUE-196)
+_CUT_BY_USAGE_RE = re.compile(r"(?:일시 중지됨\s*:.{0,80}제공|사용량 제한이 초기화되는 시각\s*:).{0,40}$")
+
+
+def cut_by_usage(text: str) -> bool:
+    return bool(_CUT_BY_USAGE_RE.search(" ".join(str(text or "").split())[-200:]))
+
+
+_NO_TODO_LEFT_RE = re.compile(r"해\s*줄\s*일\W{0,6}없음.{0,20}$")   # 작업자 보고의 맺음말 '사용자가 결정하거나 해줄 일: 없음'(뒤엔 시각만)
+
+
+def closing_finish(text: str) -> str:
+    """닫을 때 마지막 답이 끝난 보고였나 — reply_finish_state 에 작업자 보고 맺음말을 더해 본다(ISSUE-196)."""
+    if _NO_TODO_LEFT_RE.search(" ".join(str(text or "").split())[-120:]):
+        return "finished"
+    return reply_finish_state(str(text or ""))[0]
+
+
+def record_finished(record: dict | None) -> bool:
+    """소진 기록의 일이 정말 끝났나 — '끝났다'는 말이 있을 때만 True. 모르면 False(하던 대화를 두고 새 대화를 열지 않게, ISSUE-196)."""
+    if not record or record.get("state") != "done" or cut_by_usage(record.get("last", "")):
+        return False
+    finish = record.get("finish")
+    return (closing_finish(record.get("last", "")) if finish is None else finish) == "finished"
+
+
 def close_state(chat: dict | None) -> str:
     """닫을 때 대화 상태(ISSUE-039). 답하는 중이었거나 내가 보낸 뒤 답이 없으면 '중단됨'(풀리면 이어서 시킬 것)."""
     if not chat:
@@ -957,7 +983,7 @@ def close_state(chat: dict | None) -> str:
     if not msgs:
         return "unknown"
     last = msgs[-1]
-    if last.get("who") == "나":
+    if last.get("who") == "나" or cut_by_usage(last.get("text")):
         return "interrupted"
     return "asking" if is_asking_reply(str(last.get("text") or "")) else "done"
 
@@ -5605,6 +5631,7 @@ class GroupPromptDialog(QDialog):
 
 
 DEFAULT_GOTO_URL = "https://claude.ai/projects"
+NEW_CHAT_URL = "https://claude.ai/new"
 
 
 class GotoDialog(QDialog):
@@ -12029,6 +12056,9 @@ class Manager(QMainWindow):
             elif action == "resume" and key in self.profile_info and not self.is_memo(key):
                 if self.spent_waiting(key):
                     self.notify(f"⏸ {self.work_label(key)}", f"아직 대기시간이 안 돌아와({self.spent_waiting(key):%H:%M} 풀림) 열지 않았습니다.")
+                elif record_finished(self.closed_state(key)) and not any(st["key"] == key for st in self.windows.values()):
+                    self.open_fresh_chats([key], solo=True)
+                    self.dashboard_note(0, f"↗ {self.work_label(key)}: 끝난 일이라 새 대화로 엽니다")
                 else:
                     url = (self.closed_state(key) or {}).get("url") or self.cfg["last_chat_urls"].get(self.sid(key), "")
                     self.resume_accounts([(key, url or DEFAULT_GOTO_URL)], continue_interrupted=True)
@@ -13160,6 +13190,7 @@ class Manager(QMainWindow):
             "url": st.get("chat_url") or self.cfg["last_chat_urls"].get(sid, ""),
             "title": chat_title_from_window(title) if is_claude_title(title) else "",
             "last": " ".join(str(last[-1].get("text") or "").split())[-120:] if last else "",
+            "finish": closing_finish(last[-1].get("text")) if last else "",   # 답 전체로 판단(last 는 끝 120자뿐)
             "at": datetime.now().isoformat(timespec="minutes"),
             "how": how,
             "resume": (lambda r: r.isoformat(timespec="minutes") if r else "")(self.pause_of(st.get("key", ""))),
@@ -13645,7 +13676,8 @@ class Manager(QMainWindow):
         for key, hwnds in by_key.items():
             sid = self.sid(key)
             record = self.closed_state(key)
-            if (not record or sid in seen or self.is_memo(key) or key in self.pending_continue
+            if (not record or record_finished(record)   # 끝난 일이고 창도 이미 열림 — 이을 것이 없다(ISSUE-196)
+                    or sid in seen or self.is_memo(key) or key in self.pending_continue
                     or self.spent_waiting(key, now_dt) or self.recently_tried(record, now_dt)):
                 continue
             seen.add(sid)
@@ -13681,7 +13713,8 @@ class Manager(QMainWindow):
         rows = ([(k, r, "닫힘") for k, _u, r in targets] + [(k, r, "열린 창") for k, _h, _u, r in opened])
         if confirm:
             lines = [f"• {self.short_name(self.sid(k))} ({where}) — {CLOSE_STATE_LABEL[r['state']]}"
-                     + (f" '{r['title']}'" if r.get("title") else "") for k, r, where in rows[:14]]
+                     + (f" '{r['title']}'" if r.get("title") else "")
+                     + (" → 새 대화만 열기" if record_finished(r) else "") for k, r, where in rows[:14]]
             if len(rows) > 14:
                 lines.append(f"… 외 {len(rows) - 14}개")
             n_int = sum(1 for _k, r, _w in rows if r["state"] == "interrupted")
@@ -13699,17 +13732,34 @@ class Manager(QMainWindow):
                                              + (f" · {r['title']}" if r.get("title") else "") for k, r, where in rows])
         if opened:
             self.continue_spent_open(opened, auto=auto)
-        if targets:
-            self.resume_accounts([(k, u) for k, u, _r in targets], continue_interrupted=True, force=not auto, auto=auto)
+        finished = [k for k, _u, r in targets if record_finished(r)]
+        going = [(k, u) for k, u, r in targets if not record_finished(r)]
+        if going:
+            self.resume_accounts(going, continue_interrupted=True, force=not auto, auto=auto)
+        if finished:
+            self.open_fresh_chats(finished, solo=len(rows) == 1)
         self.update_pause_summary(datetime.now())
         return len(rows)
+
+    def open_fresh_chats(self, keys: list[str], *, solo: bool = False) -> None:
+        """일이 끝난 채 소진됐던 계정 — 옛 대화를 잇지 않고 그룹 프로젝트(없으면 새 채팅)만 연다. 누르거나 보내지 않는다
+        (ISSUE-196, 선생님 2026-12-23 "끝난 계정은 이을 필요가 없긴한데 새대화를 열기만 하면 되겄네")."""
+        for key in keys:
+            saved, _why = self.default_project_of(key)
+            self.launch_queue.append((key, f"https://claude.ai/project/{saved[1]}" if saved else NEW_CHAT_URL, True))
+            if solo:   # 하나만 직접 열기는 창 수 제한 없이(ISSUE-103)
+                self.solo_launch.add(key)
+            self.mark_close_record_opened(key)
+        self.save()
+        confirm_signal(196, f"끝난 계정 새 대화로 열기: {len(keys)}개", cooldown=0)
+        self.launch_next()
 
     def resume_spent_from_band(self) -> int:
         """띠의 '소진됐다 풀린 N개' — 묻지 않고 바로 이어서, 무엇을 여는지만 마우스 옆에 잠깐 보여 준다(ISSUE-196)."""
         rows = [(k, r) for k, _u, r in self.spent_targets()] + [(k, r) for k, _h, _u, r in self.spent_open_targets()]
         n = self.resume_spent(confirm=False)
         lines = [f"{self.short_name(self.sid(k))} — {r.get('title') or '제목 모름'}"
-                 + (" (이미 끝난 대화)" if r["state"] == "done" else "") for k, r in rows[:8]]
+                 + (" → 끝난 일이라 새 대화로" if record_finished(r) else "") for k, r in rows[:8]]
         if len(rows) > 8:
             lines.append(f"… 외 {len(rows) - 8}개")
         self.popup.show_text(f"▶ 이어서 {n}개\n" + "\n".join(lines) if n else "풀린 소진 계정이 없습니다", 6)
@@ -13751,7 +13801,8 @@ class Manager(QMainWindow):
         for k, _h, u, r in opened:
             by_sid.setdefault(self.sid(k), (k, r.get("url") or u or DEFAULT_GOTO_URL, r))
         for k, u, r in targets:
-            by_sid.setdefault(self.sid(k), (k, u or DEFAULT_GOTO_URL, r))
+            if not record_finished(r):   # 끝난 일은 이을 것이 없다(ISSUE-196)
+                by_sid.setdefault(self.sid(k), (k, u or DEFAULT_GOTO_URL, r))
         queue = sorted(by_sid.values(), key=lambda item: CLOSE_STATE_ORDER.index(item[2]["state"]))
         if not queue:
             self.statusBar().showMessage("풀린 소진 계정이 없습니다(하나씩 이어서 대상 없음).", 8000)

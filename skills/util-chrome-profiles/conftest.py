@@ -5,10 +5,13 @@
 - 시험이 실제 데이터 폴더의 automation.log 에 쓰지 않게 한다(ISSUE-057·060).
 """
 import os
+import tempfile
 
 import pytest
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
+# 시험이 실제 자료 폴더(신고 묶음·상태·보낼 답)를 아예 못 보게 — 시험이 만든 자동 묶음 9개가 진짜 묶음을 밀어낸 일(12-23, ISSUE-183)
+os.environ["MY_SKILLS_DATA_DIR"] = tempfile.mkdtemp(prefix="my-skills-test-data-")
 
 
 @pytest.fixture(autouse=True)

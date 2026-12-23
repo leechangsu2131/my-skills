@@ -483,6 +483,12 @@ def test_auto_report_once_per_day(qapp, tmp_path, monkeypatch):
         assert mgr._auto_report_new_failures(t1b) == []
         assert len(calls) == 1
 
+        # 매니저가 다시 켜져도(메모리 비움) 하루 한 번
+        del mgr._auto_report_days
+        mgr._seen_active_failure_ids = set()
+        assert mgr._auto_report_new_failures(t1b) == []
+        assert len(calls) == 1
+
         # 같은 날 다른 기능 실패 → 한 번 부름
         t1c = day1 + timedelta(minutes=15)
         fw.check_tasks([{"name": "daily", "result": 1, "last": "", "next": ""}], now=t1c.timestamp())

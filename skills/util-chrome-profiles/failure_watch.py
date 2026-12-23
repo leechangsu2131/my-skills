@@ -80,6 +80,10 @@ def check_tasks(rows: list[dict], now: float | None = None) -> None:
         for row in rows:
             name = str(row.get("name", "이름 모름")); result = row.get("result")
             overdue = False
+            if not row.get("next"):   # 앞으로 돌 일이 없는 한 번짜리가 하루 넘게 지남 — 날마다 알릴 것이 아니다
+                try:
+                    if now - datetime.fromisoformat(str(row.get("last"))).timestamp() > 86400: continue
+                except (TypeError, ValueError, OSError): pass
             try: overdue = now - datetime.fromisoformat(str(row.get("next"))).timestamp() > 3600
             except (TypeError, ValueError, OSError): pass
             _hit("예약 작업", name, result in (0, 267011, 267009) and not overdue, "예약 작업 실패", now)

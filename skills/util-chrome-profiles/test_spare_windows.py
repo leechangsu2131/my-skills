@@ -35,7 +35,7 @@ def _fill(m, monkeypatch):
 def test_one_press_closes_paused_and_finished_only(mgr, monkeypatch):
     _fill(mgr, monkeypatch)
     asked = []
-    monkeypatch.setattr(mgr, "_ask_close_choice", lambda spare, every, kept: asked.append((spare, every, kept)) or "spare")
+    monkeypatch.setattr(mgr, "_ask_close_choice", lambda spare, every, kept, _idle: asked.append((spare, every, kept)) or "spare")
     mgr.close_spare_windows()
     assert sorted(mgr.closed) == [1, 5]
     assert sorted(asked[0][1]) == [1, 2, 3, 5]   # 개인 창은 '모두'에도 없음
@@ -49,7 +49,7 @@ def test_draft_or_unreadable_kept_and_cancel_closes_nothing(mgr, monkeypatch):
     _add_win(mgr, 6, "Profile 6", FINISHED_TEXT, time.time() - 300, url=CHAT_3)
     mgr.drafts = {1: "쓰던 글", 6: None, 5: None}
     seen = []
-    monkeypatch.setattr(mgr, "_ask_close_choice", lambda spare, every, kept: seen.append((spare, kept)) or "")
+    monkeypatch.setattr(mgr, "_ask_close_choice", lambda spare, every, kept, _idle: seen.append((spare, kept)) or "")
     mgr.close_spare_windows()
     assert seen[0][0] == [5] and seen[0][1]["쓰던 글 있음"] == 1 and seen[0][1]["못 읽음"] == 1
     assert mgr.closed == []
@@ -60,6 +60,27 @@ def test_all_choice_closes_every_work_window(mgr, monkeypatch):
     monkeypatch.setattr(mgr, "_ask_close_choice", lambda *_a: "all")
     mgr.close_spare_windows()
     assert sorted(mgr.closed) == [1, 2, 3, 5]
+
+
+def test_idle_choice_keeps_only_working(mgr, monkeypatch):
+    _fill(mgr, monkeypatch)
+    _add_win(mgr, 6, "Profile 6", ASKING_TEXT, time.time() - 300, url=CHAT_3, status="내 답 필요")
+    _add_win(mgr, 7, "Profile 7", ASKING_TEXT, time.time() - 300, url=CHAT_3, status="내 답 필요")
+    mgr.drafts = {6: "쓰던 답", 7: None}
+    monkeypatch.setattr(mgr, "_ask_close_choice", lambda *_a: "idle")
+    mgr.close_spare_windows()
+    assert sorted(mgr.closed) == [1, 2, 5]   # 일하는 3, 개인 4, 쓰던 답 6, 못 읽은 7 은 남음
+
+
+def test_choice_box_idle_button(mgr, monkeypatch):
+    _fill(mgr, monkeypatch)
+
+    def press(box):
+        box.show()
+        next(b for b in box.buttons() if "일하는 창만" in b.text()).click()
+
+    monkeypatch.setattr(cp.QMessageBox, "exec", press)
+    assert mgr._ask_close_choice([1, 5], [1, 2, 3, 5], {"일하는 중": 1}, [1, 5, 2]) == "idle"
 
 
 def test_choice_box_enter_means_spare(mgr, monkeypatch):

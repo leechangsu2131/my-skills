@@ -2613,8 +2613,10 @@ def format_dry_run_table(numbers: list[str], group: str, steps: list[str], cfg: 
         "project": "프로젝트(project)",
         "group": "그룹(group)",
         "connect": "연결(connect)",
+        "push": "푸시 확인(push)",
     }
     row_vals = {
+        "push": f"대화로 물어봄 · 안 되면 {PUSH_FALLBACK_GROUP}",
         "login": "claude.ai 로그인",
         "settings": "·".join(REQUIRED_CAPABILITIES),
         "project": proj_desc,

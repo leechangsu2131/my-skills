@@ -53,6 +53,7 @@ import window_slots  # noqa: E402
 import power  # noqa: E402
 import auto_resume  # noqa: E402
 import keep_alive  # noqa: E402
+import merge_watch  # noqa: E402
 
 CODE_AT_START = code_update.code_stamps()   # 켤 때 읽어 들인 코드의 시각 — 뒤에 바뀌면 '새 판 있음'(ISSUE-075)
 
@@ -1736,7 +1737,8 @@ MODE_PRESETS = {
 
 
 SETTING_KEYS = tuple(MODE_PRESETS["full"]) + ("automation_mode", "idle_sec", "timer_min", "filter", "work_alert_hours", "auto_title_mode", "continue_by_typing", "one_by_one_concurrency", "shell_pair_send",
-                                                "taskbar_group", "taskbar_edge_mode", "auto_resume", "shell_result_auto")
+                                                "taskbar_group", "taskbar_edge_mode", "auto_resume", "shell_result_auto",
+                                                "merge_notice")
 
 
 def setting_changes(before: dict, after: dict) -> list[str]:
@@ -12978,6 +12980,7 @@ class Manager(QMainWindow):
         if self.__dict__.get("_spare_busy"):
             return
         paused, finished, _kept = self.spare_candidates()
+        asking = self.asking_windows()
         self._spare_busy = True
         self.statusBar().showMessage("닫을 창을 확인하는 중…", 5000)
 
@@ -12985,7 +12988,7 @@ class Manager(QMainWindow):
             try:
                 import uiautomation as auto
                 with auto.UIAutomationInitializerInThread():
-                    return {h: read_input_draft(h) for h in paused + finished}
+                    return {h: read_input_draft(h) for h in paused + finished + asking}
             except Exception:
                 return {}
 
@@ -13001,21 +13004,22 @@ class Manager(QMainWindow):
             paused, finished, kept = self.spare_candidates()   # 읽는 사이 바뀐 것은 다시 본다
             writing = [h for h in paused + finished if drafts.get(h)]
             unsure = [h for h in finished if drafts.get(h) is None]
+            asking = [h for h in self.asking_windows() if drafts.get(h) == ""]   # 쓰던 답이 있거나 못 읽었으면 남긴다
             spare = [h for h in paused + finished if h not in writing and h not in unsure]
             if writing:
                 kept["쓰던 글 있음"] = len(writing)
             if unsure:
                 kept["못 읽음"] = kept.get("못 읽음", 0) + len(unsure)
             every = [h for h, st in self.windows.items() if h in paused or self.front_target(st["key"])]
-            pick = self._ask_close_choice(spare, every, kept)
-            targets = [h for h in {"spare": spare, "all": every}.get(pick, []) if h in self.windows]
+            pick = self._ask_close_choice(spare, every, kept, spare + asking)
+            targets = [h for h in {"spare": spare, "idle": spare + asking, "all": every}.get(pick, []) if h in self.windows]
             if not targets:
                 return
             hard = set(self.paused_windows())
             states = {h: self.window_close_record(h, fresh=False) for h in targets if h in hard}
             if states:   # 일시 중지 창은 풀리면 이어 갈 수 있게 상태를 적고 닫음
                 self.remember_close_states(states)
-            automation_log("창 한 번에 닫기 (ISSUE-190)", [("다 쓴 창" if pick == "spare" else "일 그룹 창 모두") + f" {len(targets)}개"]
+            automation_log("창 한 번에 닫기 (ISSUE-190)", [{"spare": "다 쓴 창", "idle": "일하는 창만 남기고"}.get(pick, "일 그룹 창 모두") + f" {len(targets)}개"]
                            + [self.label(h) for h in targets])
             self.close_now(targets)
             confirm_signal(190, f"창 한 번에 닫음: {len(targets)}개", cooldown=0)
@@ -13023,8 +13027,16 @@ class Manager(QMainWindow):
             self._spare_busy = False
             self._spare_job = None
 
-    def _ask_close_choice(self, spare: list[int], every: list[int], kept: dict[str, int]) -> str:
-        """한 번 묻는다 → 'spare'(Enter) / 'all' / ''."""
+    def asking_windows(self) -> list[int]:
+        """내 답을 기다리는 일 그룹 창(일하는 중·보내는 중·다음 차례가 있는 것은 뺌)."""
+        now = time.time()
+        paused = set(self.paused_windows())
+        infos = [self._window_slot_info(h, now) for h, st in self.windows.items() if h not in paused and self.front_target(st["key"])]
+        return [i["hwnd"] for i in infos if i["finish_state"] == "asking"
+                and not (i["streaming"] or i["pending_reply"] or i["queued"])]
+
+    def _ask_close_choice(self, spare: list[int], every: list[int], kept: dict[str, int], idle: list[int] = ()) -> str:
+        """한 번 묻는다 → 'spare'(Enter) / 'idle'(일하는 창만 남김 — 질문 창도 닫음) / 'all' / ''."""
         names = [self.label(h) for h in sorted(spare, key=self.sort_key)]
         shown = "\n".join(names[:14]) + (f"\n… 외 {len(names) - 14}개" if len(names) > 14 else "")
         box = QMessageBox(self)
@@ -13034,6 +13046,8 @@ class Manager(QMainWindow):
                                + ("남겨 두는 창: " + " · ".join(f"{k} {n}" for k, n in kept.items()) + "\n" if kept else "")
                                + "(대화는 claude.ai 에 그대로 남습니다)")
         main = box.addButton(f"다 쓴 창 {len(spare)}개 닫기", QMessageBox.ButtonRole.AcceptRole) if spare else None
+        rest = (box.addButton(f"일하는 창만 남기고 {len(idle)}개 닫기 (질문 창 {len(idle) - len(spare)}개도)",
+                              QMessageBox.ButtonRole.DestructiveRole) if len(idle) > len(spare) else None)
         whole = (box.addButton(f"일 그룹 창 모두 {len(every)}개 닫기", QMessageBox.ButtonRole.DestructiveRole)
                  if len(every) > len(spare) else None)
         cancel = box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
@@ -13041,6 +13055,8 @@ class Manager(QMainWindow):
         box.setEscapeButton(cancel)
         box.exec()
         hit = box.clickedButton()
+        if rest is not None and hit is rest:
+            return "idle"
         return "spare" if main is not None and hit is main else "all" if whole is not None and hit is whole else ""
 
     def close_paused_windows(self, *_):
@@ -17135,6 +17151,7 @@ class Manager(QMainWindow):
         self._ensure_assign_line_state()
         self._check_line_up_unsure()
         self._init_brief_rows()
+        self._init_merge_watch()
         if self.send_queue.waiting_urls():
             self.send_queue_timer.start()
 
@@ -18497,6 +18514,82 @@ class Manager(QMainWindow):
         if not line_up.counts(todos) and timer.isActive():
             timer.stop()
 
+    # ───── 병합되면 기다리던 계정에 알리기 (ISSUE-194) ─────
+    def _init_merge_watch(self) -> None:
+        self._merge_memory = merge_watch.MergeMemory(state_log.state_dir() / "merge_watch.json")
+        self._merge_busy = False
+        self._merge_timer = QTimer(self)
+        self._merge_timer.setInterval(120_000)
+        self._merge_timer.timeout.connect(self.start_merge_check)
+        self._merge_timer.start()
+
+    def merge_waits(self) -> list[dict]:
+        """마지막 답에서 'MR !n 을 올렸다·합쳐 달라'고 하고 멈춘 열린 창들. 답은 이미 읽어 둔 것만 본다."""
+        out = []
+        for hwnd, st in self.windows.items():
+            key = str(st.get("key") or "")
+            group = self.group_of(key) if key and self.front_target(key) else None
+            project = merge_watch.PROJECTS.get(group or "")
+            reply = self.replies.get(hwnd) or {}
+            if not project or self._reply_line_up_state(reply)[0] != "finished":
+                continue
+            chat = reply.get("chat") if isinstance(reply.get("chat"), dict) else None
+            text = last_reply_text(chat) if chat else str(reply.get("last_text") or "")
+            sid = str(self.sid(key) or "").strip()
+            for iid in merge_watch.waiting_mrs(text) if sid else ():
+                row = self._merge_memory.note(sid, project, iid, merge_watch.text_mark(text),
+                                              float(reply.get("still_since") or time.time()))
+                if merge_watch.verdict(row, None) != "settled":
+                    out.append({"sid": sid, "key": key, "group": group, "project": project, "iid": iid})
+        return out
+
+    def start_merge_check(self) -> None:
+        if self._merge_busy or not self.writer_role or not self.cfg.get("merge_notice", True):
+            return
+        waits = self.merge_waits()
+        if not waits:
+            return
+        self._merge_busy = True
+        job = BackgroundCall(lambda: (waits, merge_watch.check(waits)))
+        self._merge_job = job
+        job.signals.finished.connect(self._on_merge_checked)
+        QThreadPool.globalInstance().start(job)
+
+    def _on_merge_checked(self, payload: tuple) -> None:
+        self._merge_busy = False
+        self._merge_job = None
+        ok, result, exc, _ms = payload
+        if not ok:
+            diag_log.record_event("merge_watch_error", component="manager", error_type=type(exc).__name__)
+            return
+        waits, states = result
+        live = {(w["sid"], w["project"], w["iid"]) for w in self.merge_waits()}   # 묻는 사이 새 일을 시작한 계정은 뺀다
+        for w in waits:
+            row = self._merge_memory.rows.get(merge_watch.MergeMemory.key(w["sid"], w["project"], w["iid"]))
+            state = states.get((w["project"], w["iid"]))
+            what = merge_watch.verdict(row, state) if row else ""
+            if what == "settled":
+                row["settled"] = True
+            elif what == "tell" and (w["sid"], w["project"], w["iid"]) in live:
+                added = line_up.add(self.cfg.setdefault("todo_items", {}), w["sid"],
+                                    merge_watch.merged_text(w["iid"], state["merged_at"]), w["group"])
+                if not added["ok"]:
+                    continue   # 차례가 꽉 참 — 다음에 다시
+                row["told"] = True
+                self.save()
+                if not self._line_up_timer.isActive():
+                    self._line_up_timer.start()
+                confirm_signal(194, f"병합 알림 넣음: {self._failure_name(w['key'])} · MR !{w['iid']}", cooldown=0)
+        try:
+            self._merge_memory.save()
+        except OSError as err:
+            diag_log.record_event("merge_watch_save_failed", component="manager", error_type=type(err).__name__)
+
+    def set_merge_notice(self, enabled: bool) -> None:
+        self.cfg["merge_notice"] = bool(enabled)
+        automation_log("설정 바뀜 — 이 PC 화면에서", [f"merge_notice: {bool(enabled)}"])
+        self.save()
+
     # ───── 지시서를 띠에서 맡기기 (ISSUE-186 2부) ─────
     BRIEF_FIRST_SCAN_MS = 8000
 
@@ -19410,6 +19503,12 @@ class Manager(QMainWindow):
         act_auto_resume.setCheckable(True)
         act_auto_resume.setChecked(self.cfg.get("auto_resume", True))
         act_auto_resume.toggled.connect(self.set_auto_resume)
+        act_merge = sub.addAction("병합되면 기다리던 계정에 저절로 알리기 (홈페이지·투자)")
+        act_merge.setCheckable(True)
+        act_merge.setChecked(self.cfg.get("merge_notice", True))
+        act_merge.toggled.connect(self.set_merge_notice)
+        if hasattr(self, "side_bar"):
+            self.side_bar.add_look_actions(sub.addMenu("세로줄 글자·폭 (이 PC)"))
         act_revive = sub.addAction("갑자기 꺼지면 다시 켜기 (이 PC)")
         act_revive.setCheckable(True)
         act_revive.setChecked(keep_alive.revive_enabled(keep_alive.setting_path()))

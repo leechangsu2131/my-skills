@@ -907,7 +907,14 @@ class SideBar(QWidget):
         self.layout.addLayout(top_row)
         self.count_label = QLabel()
         self.count_label.setStyleSheet("color:#aab6c4; font-size:11px; padding:1px 2px;")
-        self.layout.addWidget(self.count_label)
+        count_row = QHBoxLayout(); count_row.setContentsMargins(0, 0, 0, 0); count_row.setSpacing(2)
+        count_row.addWidget(self.count_label, 1)
+        self.close_btn = QPushButton("🧹")
+        self.close_btn.setToolTip("창 한 번에 닫기 — 다 쓴 창만 / 일하는 창만 남기고 / 모두. 닫기 전에 묻는다")
+        self.close_btn.setStyleSheet("QPushButton { background:transparent; border:0; padding:1px 4px; } QPushButton:hover { background:#323a46; }")
+        self.close_btn.clicked.connect(self._close_windows)
+        count_row.addWidget(self.close_btn)
+        self.layout.addLayout(count_row)
         self.failure_box = QWidget()
         self.failure_layout = QVBoxLayout(self.failure_box)
         self.failure_layout.setContentsMargins(0, 0, 0, 0)
@@ -1087,10 +1094,14 @@ class SideBar(QWidget):
         act.setChecked(self.hotkey_sheet.enabled)
         act.triggered.connect(self.set_alt_sheet_enabled)
         menu.addSeparator()
+        self.add_look_actions(menu)
+        menu.exec(self.view_btn.mapToGlobal(pos))
+
+    def add_look_actions(self, menu: QMenu) -> None:
+        """글자·폭 바꾸기 — 단추 오른쪽 클릭과 매니저 ⚙ 설정이 같이 쓴다."""
         for label, font_step, width_step in (("글자 크게", 1, 0), ("글자 작게", -1, 0),
                                              ("폭 넓게", 0, WIDTH_STEP), ("폭 좁게", 0, -WIDTH_STEP), ("글자·폭 처음대로", 0, 0)):
             menu.addAction(label, lambda _=False, f=font_step, w=width_step: self.change_look(f, w))
-        menu.exec(self.view_btn.mapToGlobal(pos))
 
     def set_alt_sheet_enabled(self, enabled: bool):
         self.settings.setValue("alt_sheet", bool(enabled))
@@ -1747,6 +1758,11 @@ class SideBar(QWidget):
         self.resume_btn.setToolTip(str(resume.get("text") or full_text))
         self.resume_btn.show()
 
+    def _close_windows(self) -> None:
+        fn = getattr(self.manager, "close_paused_by_hotkey", None)
+        if callable(fn):
+            fn()
+
     def _activate_resume(self) -> None:
         fn = getattr(self.manager, "resume_spent", None)
         if callable(fn):
@@ -1755,6 +1771,7 @@ class SideBar(QWidget):
     def _refresh_failure_rows(self, state: dict) -> None:
         groups = state.get("groups", [])
         self.count_label.setVisible(not self.collapsed)
+        self.close_btn.setVisible(not self.collapsed)
         self.count_label.setText(count_line(groups))
         try:
             import failure_watch

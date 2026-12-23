@@ -27,6 +27,8 @@ def _no_real_automation_log(monkeypatch, tmp_path, request):
     monkeypatch.setattr(cp, "_is_worktree_read_only", lambda: False)
     monkeypatch.setattr(cp, "automation_log", lambda *a, **kw: None)
     monkeypatch.setattr(cp.Manager, "BRIEF_FIRST_SCAN_MS", 10**8, raising=False)   # 시험 매니저가 실제 지시서 폴더·git 을 읽지 않게(ISSUE-186)
+    if request.module.__name__ != "test_merge_watch":   # 시험이 실제 GitLab 에 묻지 않게(ISSUE-194)
+        monkeypatch.setattr(cp.merge_watch, "check", lambda _waits: {})
     if request.module.__name__ != "test_input_guard":   # 그 파일은 이 함수 자체를 시험
         monkeypatch.setattr(cp, "user_idle_seconds", lambda: 999.0)   # 교사가 키보드를 쓰는 동안 시험이 'user_typing' 으로 흔들리지 않게(ISSUE-188)
     monkeypatch.setattr(cp.Manager, "_send_queue_path", lambda self: tmp_path / "send_queue.json", raising=False)   # 실제 보낼 답 파일을 읽고 지우지 않게(ISSUE-188)

@@ -1,4 +1,6 @@
 """new_profile.py 의 화면 없는 부분 — 계정 찾기·다음 폴더 번호·창 앱 ID."""
+import sys
+
 import pytest
 
 import new_profile as n
@@ -1007,3 +1009,40 @@ def test_repo_attach_prompt_allows_only_our_repo():
     assert n.repo_attach_button(prompt("my-skills")).Name == "한 번 허용"
     assert n.repo_attach_button(prompt("other")) is None
     assert n.repo_attach_button(prompt("my-skills", "Claude가 파일을 지우려고 합니다")) is None
+
+
+def _paste_env(monkeypatch, pasted):
+    """pasted: Ctrl+V 때마다 글칸에 들어갈 글(None 이면 복사된 글 그대로). (글칸, 복사칸, 되돌린 때의 글칸)"""
+    import types
+    box, clip, restored = {"v": ""}, {"v": "옛 글"}, []
+
+    def send(keys, **kw):
+        if keys == "{Ctrl}v":
+            got = pasted.pop(0) if pasted else None
+            box["v"] = clip["v"] if got is None else got
+
+    def set_clip(text):
+        if text == "옛 글":
+            restored.append(box["v"])
+        clip["v"] = text
+    monkeypatch.setitem(sys.modules, "uiautomation", types.SimpleNamespace(SendKeys=send))
+    monkeypatch.setattr(n, "_bring_front", lambda h: None)
+    monkeypatch.setattr(n, "_get_clipboard", lambda: clip["v"])
+    monkeypatch.setattr(n, "_set_clipboard", set_clip)
+    monkeypatch.setattr(n, "_field_value", lambda f: box["v"])
+    monkeypatch.setattr(n.time, "sleep", lambda s: None)
+    monkeypatch.setattr(n.ctypes, "windll", types.SimpleNamespace(user32=types.SimpleNamespace(GetForegroundWindow=lambda: 7)))
+    return types.SimpleNamespace(SetFocus=lambda: None), box, restored
+
+
+def test_paste_checked_retries_wrong_text_and_restores_after(monkeypatch):
+    field, box, restored = _paste_env(monkeypatch, ["ava엉뚱한 글"])
+    assert n._paste_checked(7, field, "옵시디언", wait=0) is True
+    assert box["v"] == "옵시디언" and restored == ["옵시디언"]   # 맞게 들어간 뒤에야 복사칸을 되돌림
+
+
+def test_paste_checked_fails_when_never_right_or_other_window(monkeypatch):
+    field, box, _ = _paste_env(monkeypatch, ["딴 글"] * 3)
+    assert n._paste_checked(7, field, "옵시디언", wait=0) is False
+    field, box, _ = _paste_env(monkeypatch, [])
+    assert n._paste_checked(8, field, "옵시디언", wait=0) is False and box["v"] == ""   # 다른 창이 앞이면 안 침

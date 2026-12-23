@@ -1030,6 +1030,38 @@ def _field_value(c) -> str:
         return ""
 
 
+def _paste_checked(hwnd: int, field, text: str, tries: int = 3, wait: float = 4.0) -> bool:
+    """글칸을 text 로 바꾸고 정말 그 글이 들어갔을 때만 True. 복사해 둔 글은 확인한 뒤에 되돌린다 —
+    0.3초 만에 되돌렸더니 느린 화면이 옛 글을 붙여 프로젝트 이름이 엉뚱해졌다(12-24 198, ISSUE-200)."""
+    import uiautomation as auto
+    old_clip = _get_clipboard()
+    try:
+        for _ in range(tries):
+            _bring_front(hwnd)
+            field.SetFocus()
+            time.sleep(0.2)
+            if ctypes.windll.user32.GetForegroundWindow() != hwnd:   # 선생님이 쓰시는 다른 창에 치지 않게
+                time.sleep(0.5)
+                continue
+            _set_clipboard(text)
+            auto.SendKeys("{Ctrl}a", waitTime=0.1)
+            auto.SendKeys("{Ctrl}v", waitTime=0.3)
+            end = time.time() + wait
+            while True:
+                if same_text(_field_value(field), text):
+                    return True
+                if time.time() >= end:
+                    break
+                time.sleep(0.2)
+        return False
+    finally:
+        if old_clip is not None:
+            try:
+                _set_clipboard(old_clip)
+            except Exception:
+                pass
+
+
 def _read_stable_field(field, timeout: float = 4.0) -> str:
     """편집 창이 막 열려 글이 불러와지는 중일 수 있어 두 번 같은 값이 나올 때까지 읽는다(ISSUE-007)."""
     last = _field_value(field)
@@ -1509,20 +1541,8 @@ def project_open_or_create(folder: str, project_name: str, seconds: int = 30) ->
                                None)
                 submit = _named_any(scope, ("프로젝트 생성", "추가", "Add", "프로젝트 만들기", "Create project", "만들기", "Create"))   # 12-19 180 실제: 프로젝트 생성
                 if box and submit:
-                    if not _field_value(box).strip():
-                        _bring_front(w.NativeWindowHandle)
-                        box.SetFocus()
-                        old_clip = _get_clipboard()
-                        try:
-                            _set_clipboard(project_name)
-                            auto.SendKeys("{Ctrl}a{Ctrl}v", waitTime=0.3)
-                        finally:
-                            if old_clip is not None:
-                                try:
-                                    _set_clipboard(old_clip)
-                                except Exception:
-                                    pass
-                        time.sleep(0.4)
+                    if not same_text(_field_value(box), project_name) and not _paste_checked(w.NativeWindowHandle, box, project_name):
+                        raise Stop(f"프로젝트 이름 칸에 '{project_name}' 이 안 들어감 — 만들지 않고 멈춤")
                     if submit.IsEnabled:
                         press(submit, "프로젝트 생성 → 추가")
                         time.sleep(0.8)
@@ -1551,7 +1571,6 @@ def project_read_instructions(folder: str, seconds: int = 10) -> str:
 
 def project_paste_instructions(folder: str, text: str) -> None:
     """편집 창 글칸에 전체 선택(Ctrl+A) → 붙여넣기(Ctrl+V) 후 들어갔는지 확인한다(ISSUE-007)."""
-    import uiautomation as auto
     snap = snapshot(folder)
     target_w, field = None, None
     for w, ctrls, _ in snap:
@@ -1561,25 +1580,8 @@ def project_paste_instructions(folder: str, text: str) -> None:
             break
     if not field or not target_w:
         raise Stop("지침 입력칸이 열려 있지 않음")
-    _bring_front(target_w.NativeWindowHandle)
-    field.SetFocus()
-    time.sleep(0.2)
-    old_clip = _get_clipboard()
-    try:
-        _set_clipboard(text)
-        auto.SendKeys("{Ctrl}a", waitTime=0.1)
-        auto.SendKeys("{Ctrl}v", waitTime=0.3)
-        end = time.time() + 6.0
-        while time.time() < end:
-            if same_text(_field_value(field), text):
-                return
-            time.sleep(0.3)
-    finally:
-        if old_clip is not None:
-            try:
-                _set_clipboard(old_clip)
-            except Exception:
-                pass
+    if _paste_checked(target_w.NativeWindowHandle, field, text):
+        return
     raise Stop("지침 글칸 붙여넣기 확인 실패")
 
 

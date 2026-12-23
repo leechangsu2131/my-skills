@@ -994,3 +994,16 @@ def test_new_page_that_turns_into_signup_is_not_logged_in(monkeypatch):
     assert n.stays_logged_in("P", 0.2) is False
     monkeypatch.setattr(n, "snapshot", lambda f: [("w", [], ["https://claude.ai/new"])])
     assert n.stays_logged_in("P", 0.01) is True
+
+
+def test_repo_attach_prompt_allows_only_our_repo():
+    from types import SimpleNamespace as C
+
+    def prompt(repo, title="Claude가 이 세션에 저장소를 추가하려고 합니다"):
+        rows = [("GroupControl", "권한 요청: " + title), ("ButtonControl", title), ("TextControl", "Owner"), ("TextControl", "me"),
+                ("TextControl", "Repo"), ("TextControl", repo), ("TextControl", "Access"), ("TextControl", "push"),
+                ("ButtonControl", "거부"), ("ButtonControl", "한 번 허용")]
+        return [C(ControlTypeName=t, Name=x) for t, x in rows]
+    assert n.repo_attach_button(prompt("my-skills")).Name == "한 번 허용"
+    assert n.repo_attach_button(prompt("other")) is None
+    assert n.repo_attach_button(prompt("my-skills", "Claude가 파일을 지우려고 합니다")) is None

@@ -145,6 +145,45 @@ def group_summary(cards: list[dict], todos: list[dict] | None = None,
     return f"{len(cards)}  {icons}" if icons else str(len(cards))
 
 
+def count_line(groups: list[dict]) -> str:
+    """띠 맨 위 숫자 줄: 미분류 그룹을 빼고 open 카드의 run/ask/done 수(ISSUE-183)."""
+    counts = {"run": 0, "ask": 0, "done": 0}
+    for group in groups or ():
+        if group.get("name") == "미분류":
+            continue
+        for card in group.get("cards", ()):
+            if card.get("open") and card.get("kind") in counts:
+                counts[card["kind"]] += 1
+    return f"일함 {counts['run']} · 기다림 {counts['ask']} · 쉼 {counts['done']}"
+
+
+def failure_lines(items: list[dict]) -> list[dict]:
+    """failure_watch.active() 목록을 기능별로 묶어 최대 3줄로 만든다(ISSUE-183)."""
+    grouped: dict[str, dict] = {}
+    for item in items or ():
+        feature = str(item.get("feature") or "실패")
+        label = str(item.get("text") or feature)
+        row = grouped.setdefault(feature, {"feature": feature, "label": label, "count": 0, "names": [], "ids": []})
+        row["count"] += int(item.get("count") or 1)
+        for name in item.get("names") or ():
+            clean = str(name).strip()
+            if clean and clean not in row["names"]:
+                row["names"].append(clean)
+        item_id = item.get("id")
+        if item_id and item_id not in row["ids"]:
+            row["ids"].append(item_id)
+    rows = list(grouped.values())
+    result = []
+    for row in rows[:3]:
+        names = row["names"]
+        who = ", ".join(names[:3]) + (f" 외 {len(names) - 3}" if len(names) > 3 else "")   # 띠 폭 240 에서 잘리지 않게
+        row["text"] = f"! {row['label']} {row['count']}" + (f" — {who}" if who else "")
+        result.append(row)
+    if len(rows) > 3:
+        result[-1]["text"] += f" … 외 {len(rows) - 3}"
+    return result
+
+
 def step_group(names: list[str], current: str | None, step: int) -> str | None:
     """그룹 목록에서 step 만큼 앞뒤 이동(끝에서는 빙 돎). 목록이 비면 None, current 가 없으면 첫 이름."""
     if not names:
@@ -524,6 +563,20 @@ class SideBar(QWidget):
         self.view_btn.customContextMenuRequested.connect(self._show_view_menu)
         top_row.addWidget(self.toggle, 1); top_row.addWidget(self.view_btn, 1)
         self.layout.addLayout(top_row)
+        self.count_label = QLabel()
+        self.count_label.setStyleSheet("color:#aab6c4; font-size:11px; padding:1px 2px;")
+        self.layout.addWidget(self.count_label)
+        self.failure_box = QWidget()
+        self.failure_layout = QVBoxLayout(self.failure_box)
+        self.failure_layout.setContentsMargins(0, 0, 0, 0)
+        self.failure_layout.setSpacing(1)
+        self.failure_box.hide()
+        self.layout.addWidget(self.failure_box)
+        self._failure_signature = None
+        self._failure_items: list[dict] = []
+        self._failure_lines: list[dict] = []
+        self._seen_failure_ids: set[str] = set()
+        self._card_hwnds: dict[str, int] = {}
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -868,6 +921,13 @@ class SideBar(QWidget):
             self.place()
         self._sync_top_buttons()
         state = self._read_state()
+        self._card_hwnds = {
+            c["key"]: int(c["hwnd"])
+            for g in state.get("groups", [])
+            for c in g.get("cards", ())
+            if c.get("key") and c.get("hwnd")
+        }
+        self._refresh_failure_rows(state)
         vbar = self.scroll.verticalScrollBar()
         saved_scroll = 0 if reset_scroll else vbar.value()
         self._scroll_gen = getattr(self, "_scroll_gen", 0) + 1
@@ -961,3 +1021,113 @@ class SideBar(QWidget):
             button.clicked.connect(lambda checked=False, r=row: self.manager.side_bar_activate(r))
             self.todo_rows.addWidget(button)
         self.extra.setText(f"+{more}" if more else ("현황판" if self.collapsed else "현황판 열기"))
+
+    def _refresh_failure_rows(self, state: dict) -> None:
+        groups = state.get("groups", [])
+        self.count_label.setVisible(not self.collapsed)
+        self.count_label.setText(count_line(groups))
+        try:
+            import failure_watch
+            items = failure_watch.active()
+        except Exception:
+            items = []
+        lines = failure_lines(items)
+        total_count = sum(int(x.get("count") or 1) for x in items)
+        shown = [f"!{total_count}"] if self.collapsed and items else [x["text"] for x in lines]
+        self.failure_box.setVisible(bool(shown))
+        signature = (
+            self.collapsed,
+            tuple(shown),
+            tuple(str(x.get("id") or "") for x in items),
+        )
+        if signature == self._failure_signature:
+            return
+        self._failure_signature = signature
+        self._failure_items = list(items)
+        self._failure_lines = list(lines)
+        while self.failure_layout.count():
+            item = self.failure_layout.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        align = "center" if self.collapsed else "left"
+        style = (
+            f"QPushButton {{ text-align:{align}; color:#ff5c62; background:#3a2428; border:0; padding:2px 4px; }}"
+            "QPushButton:hover { background:#4a2d32; }"
+        )
+        if self.collapsed and lines:
+            all_ids = [x.get("id") for x in items if x.get("id")]
+            all_note = "실패: " + "; ".join(x["text"] for x in lines)
+            button = QPushButton(shown[0])
+            button.setStyleSheet(style)
+            button.setToolTip("\n".join(x["text"] for x in lines) + "\n누르면 첫 계정을 앞으로 · 오른쪽 클릭: 알았음 / 기록 모아 두기")
+            first_row = lines[0]
+            button.clicked.connect(lambda _=False, r=first_row, b=button: self._activate_failure(r, b))
+            button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            button.customContextMenuRequested.connect(
+                lambda pos, b=button, ids=all_ids, note=all_note: self._failure_menu(b, pos, ids, note)
+            )
+            self.failure_layout.addWidget(button)
+        else:
+            for row in lines:
+                button = QPushButton(row["text"])
+                button.setStyleSheet(style)
+                button.setToolTip(f"{row['text']}\n{', '.join(row['names'])}\n누르면 첫 계정을 앞으로 · 오른쪽 클릭: 알았음 / 기록 모아 두기")
+                row_ids = list(row["ids"])
+                row_note = f"실패: {row['text']}"
+                button.clicked.connect(lambda _=False, r=row, b=button: self._activate_failure(r, b))
+                button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                button.customContextMenuRequested.connect(
+                    lambda pos, b=button, ids=row_ids, note=row_note: self._failure_menu(b, pos, ids, note)
+                )
+                self.failure_layout.addWidget(button)
+        current_ids = {
+            str(x.get("id") or f"{x.get('feature', '')}:{(x.get('names') or [''])[0]}")
+            for x in items
+        }
+        previous_ids = self._seen_failure_ids
+        if shown:
+            for item in items:
+                feature = str(item.get("feature") or "실패")
+                name = next((str(n) for n in (item.get("names") or []) if n), "예약 작업")
+                key_id = str(item.get("id") or f"{feature}:{name}")
+                if key_id not in previous_ids:
+                    _emit_signal(self.manager, 183, f"실패 알림 띠에 뜸: {feature} {name}")
+        self._seen_failure_ids = current_ids
+
+    def _activate_failure(self, row: dict, button=None) -> None:
+        names = row.get("names") or []
+        name = str(names[0]) if names else ""
+        key_fn = getattr(self.manager, "key_of_short_name", None)
+        key = key_fn(name) if name and callable(key_fn) else None
+        if not key:
+            reason = f"계정 '{name or '이름 모름'}'을(를) 찾을 수 없습니다 (예약 작업 등)."
+            if button is not None:
+                button.setToolTip(reason)
+            self.failure_box.setToolTip(reason)
+            return
+        payload = {"key": key, "name": name}
+        hwnd = self._card_hwnds.get(key)
+        if hwnd:
+            payload["hwnd"] = hwnd
+        self.manager.side_bar_activate(payload)
+
+    def _failure_menu(self, button, pos, ids: list[str], report_note: str) -> None:
+        menu = QMenu(self)
+        menu.addAction("알았음", lambda _=False, item_ids=list(ids): self._ack_failures(item_ids))
+        menu.addAction("기록 모아 두기", lambda _=False, note=report_note: self._report_failures(note))
+        menu.exec(button.mapToGlobal(pos))
+
+    def _ack_failures(self, ids: list[str]) -> None:
+        import failure_watch
+        for item_id in ids:
+            if item_id:
+                failure_watch.acknowledge(item_id)
+        self.refresh()
+
+    def _report_failures(self, note: str) -> None:
+        fn = getattr(self.manager, "make_problem_report", None)
+        if callable(fn):
+            fn(note=note, ask=False)

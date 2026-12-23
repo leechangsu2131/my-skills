@@ -315,3 +315,18 @@ def test_representative_signals_sidebar_hotkey_taskbar(monkeypatch, qapp, tmp_pa
     for issue in (122, 128, 132, 134, 136, 144, 148):
         assert results[issue].status == cc.STATUS_OK, f"ISSUE-{issue}: {results[issue]} | logged={logged}"
     cp.reset_confirm_signals()
+
+
+def test_issue_183_signals(tmp_path: Path):
+    log = tmp_path / "automation.log"
+    log.write_text(
+        "[2026-12-23 09:00:00] 확인 신호 — 실패 알림 띠에 뜸: 이어서 187 (ISSUE-183)\n\n"
+        "[2026-12-23 09:01:00] 확인 신호 — 하루 숫자 적음: 2026-12-22 1.00 1.00 0.00 (ISSUE-183)\n",
+        encoding="utf-8",
+    )
+    res = cc.run_checks(tmp_path, issues=[183])[0]
+    assert res.status == cc.STATUS_OK
+    assert res.ok_count == 2
+    assert res.bad_count == 0
+    assert cc.SIGNALS[183]["since"] == "2026-12-23"
+    assert cc.SIGNALS[183]["bad"] == []

@@ -668,12 +668,15 @@
 - → 노하우: 없음(아직 안 함)
 
 ### ISSUE-183: 자동 처리가 실패하면 띠 맨 위에 · 하루 숫자 (2026-12-23, 선생님 "내가 볼 곳은 하나 … 자동 처리가 실패하면 내가 발견하기 전에" — 띠 하나 구조)
-- **상태**: 🔵 조각 1/4 합침(12-23) — 속 부분만, 띠에는 아직 안 보임. 조각 2(띠 줄)부터 이어서
+- **상태**: 🟡 구현 — 실제 확인 신호 기다림
 - **지시서**: `docs/plans/one-side-bar/ga1-cp183-failure-line.md` · 구조와 까닭: `docs/reviews/workflow-2026-12-23.md` '정한 구조'
 - **조각 1에서 한 것**(코덱스 lee2131, 총괄 검토): `failure_watch.py` — `automation_log` 를 지나는 이어서·답 보내기·맡기기·유휴 대기 실패를 이름별로 기억하고 성공하면 지움. 권한 허용은 `permission_failed` 로 계정 이름을 직접 받아 2번부터. 30분마다 `\my-skills\` 예약 작업 결과도 봄(`check_tasks`).
 - **총괄이 고친 것**: 권한 2번 기준, 실패·성공 이름 맞추기(`TextScanner.window_names`), 대화 글 속 '허용' 거르기, 예약 작업 이름 한글(cp949 → UTF-8).
-- **시험**: `test_failure_watch.py` 10개. 전체는 원래 실패하던 4개만 실패.
-- → 노하우: 없음(아직 안 함)
+- **고친 것**: `failure_watch.py` 로 실패 모음, `side_bar.py` 에 숫자 줄(`일함·기다림·쉼`)·실패 줄(최대 3줄, 접으면 `!N`, 클릭으로 첫 계정 앞으로, 우클릭 `알았음`/`기록 모아 두기`), `state_log.py`·`chrome_profiles.py` 에 하루 숫자 `state/numbers.csv` 덧붙이기, `chrome_profiles.py` 에 새 실패 기능별 하루 1회 조용한 자동 묶음(`_auto_report_new_failures`, `make_problem_report(quiet=True)`, `-auto` 폴더 10개 별도 보관), `confirm_check.py` 183 추가, `references/windows.md` 설명 한 줄 추가.
+- **시험**: `test_failure_watch.py`·`test_side_bar.py`·`test_state_log.py`·`test_confirm_check.py`·`test_problem_report.py` 통과(새 시험 `test_auto_report_once_per_day`, `test_auto_report_keeps_teacher_reports` 포함).
+- **조각 2~4 총괄 검토에서 고친 것**(안티그래비티 262a182·193): 엣지 계정이 모두 `Edge` 하나로 뭉쳐 한 창의 성공이 다른 창의 실패를 지우던 것(`failure_watch.who`), 이름이 많으면 띠에서 잘리던 것(`외 n`), 주말에 꺼 두면 금요일 숫자가 빠지던 것(안 적힌 날 모두).
+- **확인 신호**: `확인 신호 — 실패 알림 띠에 뜸: .+ \(ISSUE-183\)`, `확인 신호 — 하루 숫자 적음: .+ \(ISSUE-183\)` (`confirm_check.py --issue 183`, since `2026-12-23`).
+- → 노하우: `docs/plans/one-side-bar/README.md` '해 보고 안 것'
 
 ### ISSUE-176: 명령 창(cmd·PowerShell)을 크롬 프로필과 짝지어 — 자주 쓰는 폴더 3곳 단축키, 답이 끝나면 띠 알림·결과를 그 프로필 대화에 붙이기 (2026-12-22, 신고 12-20 12:00:34 "컨트롤 172 누르면 크롬프로필 172와 연결되어서 … 답변 나오면 알아서 오른쪽에 알림 … 복붙한 것과 답변나온 것 같이 다 복사해서 … 연결한 크롬프로필에 자동으로 복붙" · 14:13:48 "파워쉘 알림 프로필 설정해서 done 지정하는 식이면 어떤가")
 - **상태**: 🟡 합침 — 실제 확인 남음: `python shell_pair.py install` 뒤 새 PowerShell 에서 `pair 172` → `p <명령>` (확인 신호 `명령 창 결과 보냄:`)

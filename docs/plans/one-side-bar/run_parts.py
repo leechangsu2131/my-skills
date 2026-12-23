@@ -1,6 +1,6 @@
-"""지시서 조각을 코덱스에 차례로 맡기고, 조각마다 '끝 조건' 시험을 통과해야 다음으로 간다.
+"""지시서 조각을 코덱스(또는 --engine agy 안티그래비티)에 차례로 맡기고, 조각마다 '끝 조건' 시험을 통과해야 다음으로 간다.
 
-python docs/plans/one-side-bar/run_parts.py ga2-parts <작업 폴더(git worktree)> [--from 2] [--accounts a,b]
+python docs/plans/one-side-bar/run_parts.py ga2-parts <작업 폴더(git worktree)> [--from 2] [--to 3] [--engine agy] [--accounts a,b]
 조각을 통과하면 작업 폴더 가지에 wip 커밋만 한다. 검토·전체 시험·합치기는 사람(총괄)이 한다.
 """
 import argparse
@@ -43,13 +43,17 @@ def main():
     ap.add_argument("parts")
     ap.add_argument("tree", type=pathlib.Path)
     ap.add_argument("--from", dest="start", type=int, default=1)
+    ap.add_argument("--to", dest="end", type=int, default=0, help="이 조각까지만(0 = 끝까지)")
+    ap.add_argument("--engine", choices=["codex", "agy"], default="codex")
     ap.add_argument("--accounts", default="")
     a = ap.parse_args()
     folder, tree = HERE / a.parts, a.tree.resolve()
-    if tree == HERE.parents[2]:
+    if not (tree / ".git").is_file():   # worktree 는 .git 이 파일, 원래 폴더는 폴더
         sys.exit("원래 폴더가 아니라 따로 만든 git worktree 를 주세요.")
     accounts = [x for x in a.accounts.split(",") if x]
-    for n in range(a.start, len(list(folder.glob("p?.md"))) + 1):
+    if run([sys.executable, "-c", "import pytest, PySide6"]).returncode:   # .venv 로 켜면 다 해도 끝 조건을 못 넘어 헛되이 다시 맡김(12-23)
+        sys.exit(f"{sys.executable} 에 pytest·PySide6 가 없습니다. 둘 다 있는 파이썬으로 실행하세요.")
+    for n in range(a.start, (a.end or len(list(folder.glob("p?.md")))) + 1):
         part, why = (folder / f"p{n}.md").read_text(encoding="utf-8"), ""
         for t in range(4):
             text = (folder / "head.md").read_text(encoding="utf-8") + part
@@ -58,7 +62,7 @@ def main():
             now = tree.parent / f"{tree.name}-now.md"
             now.write_text(text, encoding="utf-8")
             pick = ["--account", accounts[t % len(accounts)]] if accounts else []
-            r = run([sys.executable, str(DELEGATE), "run", "--engine", "codex", *pick, "--full", "--write",
+            r = run([sys.executable, str(DELEGATE), "run", "--engine", a.engine, *pick, "--full", "--write",
                      "--timeout", "1500", "--cd", str(tree), "--prompt-file", str(now)])
             now.unlink()
             why = check(tree, part)

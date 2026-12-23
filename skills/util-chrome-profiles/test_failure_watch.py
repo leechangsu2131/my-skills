@@ -59,3 +59,19 @@ class FailureWatchTests(unittest.TestCase):
         [x.start() for x in ts]; [x.join() for x in ts]
         self.assertEqual(fw.active(222)[0]["count"],2)
 if __name__ == "__main__": unittest.main()
+
+
+def test_edge_accounts_stay_apart():
+    import chrome_profiles as cp
+    fw.reset()
+    fw.note("소진으로 연 창 이어서 못 함", ["Edge · 직장 (a@b.c) — 기한 지남", "Edge · 한멜 (d@e.f) — 기한 지남"], 100)
+    fw.note("소진 이어서 — Edge · 직장 (a@b.c): 열림 1.0 → 보냄 확인", [], 200)
+    names = [x["names"][0] for x in fw.active(200)]
+    assert names == ["Edge 한멜"]   # 한 엣지의 성공이 다른 엣지의 실패를 지우지 않는다
+    dummy = type("Dummy", (), {
+        "profile_info": {"e1": {}, "e2": {}}, "profiles": {"e1": "Edge · 직장 (a@b.c)", "e2": "Edge · 한멜 (d@e.f)"},
+        "cfg": {"worker_names": {"e2": "claude-web-한멜"}}, "is_memo": lambda self, k: False, "sid": lambda self, k: k,
+        "short_name": lambda self, sid: self.cfg["worker_names"].get(sid, sid), "profile_display_name": lambda self, k: self.profiles[k],
+    })()
+    assert cp.Manager.key_of_short_name(dummy, names[0]) == "e2"
+    fw.reset()

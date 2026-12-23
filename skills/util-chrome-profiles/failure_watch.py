@@ -15,15 +15,17 @@ def reset() -> None:
     with _LOCK:
         _ITEMS.clear(); _LAST_HIT.clear()
 
-def _who(line: str) -> str:
+def who(line: str) -> str:
+    """로그 줄이나 프로필 이름 → 메일 없는 짧은 이름. 매니저도 이 함수로 계정을 되찾는다(key_of_short_name)."""
     line = re.sub(r"^(?:실패\s+|성공\s+)", "", line.strip())
+    line = re.sub(r"^(Edge|기타) · ", r"\1 ", line)   # ' · ' 에서 자르면 엣지 계정이 모두 'Edge' 하나로 뭉침
     line = re.split(r"\s+[—·→]", line, maxsplit=1)[0]
     line = re.sub(r"\s*\([^()]*@[^()]*\)", "", line)
     line = re.sub(r"\s+\([^()]*\)$", "", line)
     return line.strip() or "이름 모름"
 
 def _hit(feature, name, success, text, now):
-    name = _who(name); key = (feature, name)
+    name = who(name); key = (feature, name)
     if success:
         _ITEMS.pop(key, None)
         if feature in ("답 보내기", "맡기기"):

@@ -1,4 +1,4 @@
-<!-- 맡김: 조각 1 합침, 2~4 대기 (ga1-parts) -->
+<!-- 맡김: 끝남 — 합침(12-23) -->
 > **이 일은 교사 PC 총괄(Claude Code)이 직접 맡긴 일이다.** `AGENTS.md`·`docs/WORKER_GUIDE.md` 의 작업자 절차(claim_task·가지·PR)는 **해당 없음** — 읽지 말고 이 지시서대로 바로 한다.
 > - 일하는 폴더는 `C:\Users\lee21\Documents\GitHub\my-skills-wt-ga1`(가지 `task/183-failure-line`). **없으면 먼저 만든다**: `C:\Users\lee21\Documents\GitHub\my-skills` 에서 `git fetch origin` 뒤 `git worktree add ../my-skills-wt-ga1 -b task/183-failure-line origin/main`. 원래 `my-skills` 폴더의 파일은 고치지 않는다.
 > - **커밋·푸시하지 않는다.** `tools/claim_task.py` 를 부르지 않는다. 검토와 합치기는 총괄이 한다.

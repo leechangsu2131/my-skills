@@ -49,6 +49,15 @@
 - 목록 카드 그림(표지): 저작도구엔 칸이 없고, 저장하면 **첫 콘텐츠 링크의 og:image** 가 카드 그림이 된다. 다른 그림을 쓰려면 LCMS(`aiep-lcms.gbe.kr/login` → `OAuth 로그인` → aiep-auth, 저작도구와 로그인 따로) 콘텐츠 상세 `대표 이미지`.
 - 삭제: 목록 화면에는 없고, 임시저장 카드 → 편집 화면(`/course/draft/<번호>`) 하단 `삭제` → `꾸러미 삭제` 창 `확인`.
 
+## 링크 하나짜리 새 꾸러미 만들기 (12-23, CDP 로 약 5분)
+
+1. `/course/new?snb=file` 을 내 탭으로 열고 **매번 `Emulation.setFocusEmulationEnabled`** — 빠지면 링크를 추가한 뒤 서랍 목록이 `로딩 중` 에서 안 바뀐다. 멈췄으면 왼쪽 `.snb__btn` 을 `콘텐츠` → `파일/링크` 로 갔다 오면 새로 읽는다.
+2. 이름 `#cw-title` → `링크` 탭 → `#cp-link-url` + `추가` → `#dialog_file` 에서 제목·설명·과목·구매 없음(`none`)·저작권(`KOGL_TYPE_1`) → `확인`.
+3. 서랍 맨 위 항목을 `.dashboard-card--nodata`(콘텐츠1)로 끌기.
+4. 왼쪽 `성취기준` → `과목 선택` 국어 → `#objective-search-input` 에 `4국03` 검색 → 목록 펼치기 → `.drawer-item--criteria-leaf` 를 `.dashboard-card--goal` 로 끌기.
+5. `임시저장`(주소는 `/course/new` 그대로, `임시저장이 완료되었습니다.` 알림) → `미리보기` 로 링크 확인. 등록(공개 범위)은 선생님이 정한 뒤.
+- 스크립트: `my-skills-data\teacherlesson-aiep-courseware\new-package-1223\`(a1~a6). 순서대로 돌린다.
+
 ## 제작 시 해석 원칙
 
 1. 사이트 항목은 바뀔 수 있으므로 실제 입력하는 날에 화면 안내를 우선 확인한다.

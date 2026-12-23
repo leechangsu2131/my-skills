@@ -329,3 +329,17 @@ def test_answer_card_reply_still_fast():
 def test_quiet_window_never_shows_up(monkeypatch):
     mgr, _front, _returned = _run_assign(monkeypatch)
     assert mgr._last_assign_ok is True
+
+
+def test_closed_window_drops_pending_rename(monkeypatch):
+    """맡긴 창이 닫혔는데 이름 바꾸기 기다림이 남으면 매니저가 새 판으로 다시 켜지지 않는다(12-24 192)."""
+    from types import SimpleNamespace
+    dropped = []
+    fake = SimpleNamespace(
+        windows={22: {"item": None}}, pending_assign={22: {"item": "T1"}, 33: {"item": "T2"}},
+        thumbs=SimpleNamespace(takeItem=dropped.append, row=lambda item: 0), _window_title_cache={}, _taskbar_grouped=set(),
+        taskbar_group_box=SimpleNamespace(isChecked=lambda: False), building=False, refresh_other_group=lambda: None,
+        reorder_thumbs=lambda: None, update_window_counts=lambda: None)
+    monkeypatch.setattr(cp, "chrome_windows", lambda: [])
+    assert cp.Manager.sync_windows(fake, 0.0) is True
+    assert fake.windows == {} and list(fake.pending_assign) == [33] and dropped == [0]

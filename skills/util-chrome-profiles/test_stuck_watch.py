@@ -351,6 +351,14 @@ def test_real_button_names_from_open_windows():
     assert strange_buttons(["건너뛰기", "설치하고 계속"]) == ["건너뛰기", "설치하고 계속"]
 
 
+def test_lone_nudge_is_not_a_strange_screen():
+    """'나중에' 하나뿐인 권유 안내는 막힌 것이 아니다. 고르는 단추와 나란히면 막힌 것이다."""
+    assert sw.strange_buttons(["새 채팅", "나중에"]) == []
+    assert sw.strange_buttons(["Skip", "Not now"]) == []
+    assert sw.strange_buttons(["나중에", "허용"]) == ["나중에", "허용"]
+    assert sw.strange_buttons(["Connect", "Cancel"]) == ["Cancel"]
+
+
 def test_moving_text_is_not_a_strange_screen():
     from stuck_watch import Snapshot, Watch
     w = Watch("176", 0)

@@ -4453,7 +4453,7 @@ class TextScanner(QObject):
 class StuckReader(QObject):
     """시킨 창만 따로 읽는다(ISSUE-202). TextScanner 는 창 30개를 도는 데 60~88초라 두 번 보고 알리면 3분이 걸리고,
     다른 탭이 앞이면 뒤 Claude 탭 글을 대신 가져와 앞에 뜬 막힌 화면을 못 본다. 여기는 앞에 보이는 것만, 읽기만 한다."""
-    done = Signal(dict)
+    done = Signal(object)   # Signal(dict) 는 열쇠가 창 번호(정수)면 빈 {} 로 바뀌어 도착한다(ISSUE-202)
 
     def __init__(self):
         super().__init__()

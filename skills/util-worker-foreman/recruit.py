@@ -1,6 +1,6 @@
 """미분류 계정 데려오기(ISSUE-059) — 미분류 크롬 프로필 하나를 골라 그룹으로 옮기고 첫 설정까지.
 
-    python foreman.py recruit <그룹> [<번호>] [--dry-run] [--now] [--steps login,settings,project,group,connect]
+    python foreman.py recruit <그룹> [<번호>] [--dry-run] [--now] [--profile <매니저 키>] [--steps login,settings,project,connect,group]
 
 - 실제 화면 조작(claude.ai 로그인 → 그룹 프로젝트·지침 → 매니저 그룹 이동 → 커넥터 화면)은
   skills/util-chrome-profiles/new_profile.py setup 을 부른다.
@@ -21,7 +21,7 @@ from pathlib import Path
 import foreman as fm
 
 CHROME_DIR = Path(__file__).resolve().parents[1] / "util-chrome-profiles"
-DEFAULT_STEPS = ("login", "settings", "project", "group", "connect")   # new_profile.SETUP_STEPS 와 같게
+DEFAULT_STEPS = ("login", "settings", "project", "connect", "push", "group")   # new_profile.SETUP_STEPS 와 같게
 _ALIAS_KEY = re.compile(r"GOOGLE_WALLPAPER_ACCOUNT_(\d+)_ALIAS")
 _ALIAS_NUM = re.compile(r"(?:학생)?(\d+)")
 _DIGITS = re.compile(r"\d+")
@@ -29,7 +29,7 @@ _STEP_LINE = re.compile(r"^\[[^\]]+\]\s+([a-z_]+):\s+(\S+)(?:\s+(.*))?$")
 _FAIL_LINE = re.compile(r"^\[[^\]]+\]\s+(?:멈춤|오류)\(([^)]+)\):\s*(.*)$")
 _EMAIL_SCRUB = re.compile(r"[^\s@()<>]+@[^\s@()<>]+\.[^\s@()<>]+")
 
-USAGE = "사용법: python foreman.py recruit <그룹> [<번호>] [--dry-run] [--now] [--steps login,settings,project,group,connect]"
+USAGE = "사용법: python foreman.py recruit <그룹> [<번호>] [--dry-run] [--now] [--profile <매니저 키>] [--steps login,settings,project,connect,group]"
 
 
 def _new_profile():
@@ -203,10 +203,11 @@ def read_recruits(since: datetime | None) -> list[dict]:
     return out
 
 
-def _parse_args(args: list[str]) -> tuple[str, str, bool, bool, str]:
+def _parse_args(args: list[str]) -> tuple[str, str, bool, bool, str, str]:
     dry_run = False
     now_flag = False
     steps_text = ",".join(DEFAULT_STEPS)
+    profile = ""
     pos: list[str] = []
     i = 0
     while i < len(args):
@@ -217,8 +218,13 @@ def _parse_args(args: list[str]) -> tuple[str, str, bool, bool, str]:
             now_flag = True
         elif a == "--steps":
             if i + 1 >= len(args):
-                raise ValueError("--steps 뒤에 단계를 적어 주세요(예: login,settings,project,group,connect)")
+                raise ValueError("--steps 뒤에 단계를 적어 주세요(예: login,settings,project,connect,group)")
             steps_text = args[i + 1]
+            i += 1
+        elif a == "--profile":   # 번호 없는 계정·Edge(ISSUE-200) — 매니저 키나 표시 이름
+            if i + 1 >= len(args):
+                raise ValueError("--profile 뒤에 프로필을 적어 주세요(예: 'Profile 5', 'edge:Profile 1')")
+            profile = args[i + 1]
             i += 1
         elif a.startswith("--steps="):
             steps_text = a.split("=", 1)[1]
@@ -231,7 +237,9 @@ def _parse_args(args: list[str]) -> tuple[str, str, bool, bool, str]:
     number = pos[1].strip() if len(pos) >= 2 else ""
     if len(pos) > 2:
         raise ValueError("인자가 너무 많습니다")
-    return group, number, dry_run, now_flag, steps_text
+    if profile and not number:
+        raise ValueError("--profile 은 작업자 이름과 함께 — recruit <그룹> <이름> --profile <프로필>")
+    return group, number, dry_run, now_flag, steps_text, profile
 
 
 def _parse_steps(np, steps_text: str) -> list[str]:
@@ -244,11 +252,8 @@ def _parse_steps(np, steps_text: str) -> list[str]:
 
 
 def _ordered_steps(group: str, steps: list[str]) -> list[str]:
-    if group == "깃허브" and "connect" in steps and "group" in steps:
-        steps = list(steps)
-        steps.remove("group")
-        steps.insert(steps.index("connect") + 1, "group")
-    return steps
+    """그룹 옮기기는 늘 맨 끝, 푸시 확인은 깃허브만 — new_profile.ordered_setup_steps 와 같게(ISSUE-200)."""
+    return [s for s in steps if s != "group" and (s != "push" or group == "깃허브")] + (["group"] if "group" in steps else [])
 
 
 def _append_log(group: str, number: str, parsed: dict[str, tuple[str, str]]) -> None:
@@ -264,7 +269,12 @@ def _append_log(group: str, number: str, parsed: dict[str, tuple[str, str]]) -> 
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def _print_summary(group: str, number: str, steps: list[str], parsed: dict[str, tuple[str, str]]) -> None:
+def _print_summary(group: str, number: str, steps: list[str], parsed: dict[str, tuple[str, str]],
+                   profile: str = "") -> None:
+    who = f'{number} --profile "{profile}"' if profile else number
+    if parsed.get("push", ("", ""))[1].startswith("푸시 권한 없음") and "group" in steps:   # new_profile.PUSH_DENIED — 옵시디언으로 이어서 설정함
+        print(f"↪ {number}: 깃허브 푸시 권한 없음 → 옵시디언으로")
+        group = "옵시디언"
     failed = [s for s in steps if parsed.get(s, ("", ""))[0] == "✗"]
     not_run = [s for s in steps if s not in parsed]
     eyes = [s for s in steps if parsed.get(s, ("", ""))[0] == "👀"]
@@ -275,26 +285,26 @@ def _print_summary(group: str, number: str, steps: list[str], parsed: dict[str, 
         print(f"✅ {number} → {group} 준비 끝 — 다음 바퀴 idle 에 나옴")
         return
     if group_skipped:
-        print(f"⏭ {number}: GitHub 연결이 확인되지 않아 그룹 이동 안 함 — 연결한 뒤 --steps connect,group 으로 다시")
+        print(f"⏭ {number}: 지침·연결이 확인되지 않아 그룹 이동 안 함 — 고친 뒤 --steps project,connect,group 으로 다시")
     for s in eyes:
         desc = _scrub(parsed[s][1])
         print(f"👀 선생님 할 일(보고 '선생님 할 일'에 넣을 것): {number} {desc} "
               f"— 커넥터 OAuth 는 같은 학교 계정으로 선생님 화면에서(👀 함께 일, ISSUE-057)")
     if failed:
         retry_steps = [s for s in steps if parsed.get(s, ("", ""))[0] == "✗" or s not in parsed]
-        retry_cmd = f"python foreman.py recruit {group} {number} --steps {','.join(retry_steps)}"
+        retry_cmd = f"python foreman.py recruit {group} {who} --steps {','.join(retry_steps)}"
         for s in failed:
             desc = _scrub(parsed[s][1])
             print(f"✗ {s}: {desc} — 다시: {retry_cmd}")
     elif not_run:
-        retry_cmd = f"python foreman.py recruit {group} {number} --steps {','.join(not_run)}"
+        retry_cmd = f"python foreman.py recruit {group} {who} --steps {','.join(not_run)}"
         print(f"✗ 미실행 단계: {','.join(not_run)} — 다시: {retry_cmd}")
 
 
 def cmd_recruit(args: list[str]) -> None:
     """미분류 계정 하나를 골라 그룹으로 옮기고 new_profile.py setup 을 돌린다."""
     try:
-        group, number, dry_run, now_flag, steps_text = _parse_args(args)
+        group, number, dry_run, now_flag, steps_text, profile = _parse_args(args)
     except ValueError as exc:
         print(f"✗ {exc}")
         print(USAGE)
@@ -318,7 +328,14 @@ def cmd_recruit(args: list[str]) -> None:
 
     numbers = school_numbers(np.google_env_path())
     cands: list[dict] = []
-    if not number:
+    if profile:
+        chosen = number
+        try:
+            profile = np.find_profile(profile)[0]
+        except np.Stop as exc:
+            print(f"✗ {exc}")
+            sys.exit(1)
+    elif not number:
         state = fm.call("GET", "/api/state")
         cands = unsorted_candidates(state, numbers, cfg)
         if not cands:
@@ -346,7 +363,8 @@ def cmd_recruit(args: list[str]) -> None:
         return
 
     np_path = Path(np.__file__).resolve()
-    cmd = [sys.executable, str(np_path), "setup", chosen, "--group", group, "--steps", ",".join(steps)]
+    cmd = [sys.executable, str(np_path), "setup", *(["--profile", profile, "--name", chosen] if profile else [chosen]),
+           "--group", group, "--steps", ",".join(steps)]
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     proc = subprocess.run(
         cmd,
@@ -368,4 +386,4 @@ def cmd_recruit(args: list[str]) -> None:
         fail_step = next((s for s in steps if s not in parsed), steps[0])
         parsed[fail_step] = ("✗", f"종료 코드 {proc.returncode}")
     _append_log(group, chosen, parsed)
-    _print_summary(group, chosen, steps, parsed)
+    _print_summary(group, chosen, steps, parsed, profile)

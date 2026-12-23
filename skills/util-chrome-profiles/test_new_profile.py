@@ -8,7 +8,9 @@ def test_issue169_connector_signals_and_permission_parse():
     class C:
         def __init__(self, name, kind="ButtonControl"):
             self.Name, self.ControlTypeName = name, kind
-    assert n.group_connectors("투자") == ["GitLab", "Google Drive", "Google Docs"]
+    assert n.group_connectors("투자") == ["GitLab", "Google Drive", "Google Docs", "Google Sheets"]
+    assert n.group_connectors("옵시디언") == ["GitLab", "Google Sheets", "Notion"]
+    assert n.group_connectors("홈페이지") == ["GitLab", "Vercel", "Supabase"]
     assert "claude에 google docs 추가" in n._connector_add_btn_names("Google Docs")
     assert n._permission_current("승인 필요, 쓰기/삭제 도구: 모든 도구에 대한 권한", "쓰기/삭제 도구") == "승인 필요"
     assert n._permission_current("항상 허용, 읽기 전용 도구: 모든 도구에 대한 권한", "읽기 전용 도구") == "항상 허용"
@@ -131,7 +133,7 @@ def test_setup_result_table_skip_and_retry_failed_only(monkeypatch, capsys):
     assert code == 1
     assert "⏭(이미 claude.ai 로그인됨)" in out
     assert "✗(그룹 지침이 비어 있음" in out
-    assert "👀(매니저를 켜고 다시)" in out
+    assert "👀(매니저를 켜고 다시)" not in out and n.GROUP_KEPT in out   # 지침·연결이 안 됐으면 그룹도 안 옮김(ISSUE-200)
     assert "👀(GitLab·Supabase 를 이 계정으로 연결해 주세요)" in out
 
     # 실패한 단계(또는 수정 후 재실행)에서 이미 된 단계는 ⏭, project 만 ✔
@@ -141,7 +143,7 @@ def test_setup_result_table_skip_and_retry_failed_only(monkeypatch, capsys):
     code2 = n.main(["setup", "180", "--group", "홈페이지"])
     out2 = capsys.readouterr().out
     assert code2 == 0
-    assert "180 | ⏭(이미 claude.ai 로그인됨) | ⏭(필요한 기능 이미 모두 켜짐) | ✔ | ⏭(이미 '홈페이지' 그룹에 있음) | ⏭(이미 모든 커넥터 연결됨)" in out2
+    assert "180 | ⏭(이미 claude.ai 로그인됨) | ⏭(필요한 기능 이미 모두 켜짐) | ✔ | ⏭(이미 모든 커넥터 연결됨) | ⏭(이미 '홈페이지' 그룹에 있음)" in out2
 
     # 실패한 단계만 골라서 실행
     assert n.main(["setup", "180", "--group", "홈페이지", "--steps", "project"]) == 0
@@ -749,9 +751,9 @@ def test_github_group_is_filled_when_connect_stops_and_manual_group_only_runs(mo
     assert calls == ["group"] and row["group"][0] == "✔"
 
 
-def test_setup_step_order_is_github_only_and_dry_run(monkeypatch, capsys):
+def test_setup_step_order_group_is_last_and_dry_run(monkeypatch, capsys):
     assert n.ordered_setup_steps("깃허브", ["login", "group", "connect"]) == ["login", "connect", "group"]
-    assert n.ordered_setup_steps("투자", ["login", "group", "connect"]) == ["login", "group", "connect"]
+    assert n.ordered_setup_steps("투자", ["login", "group", "connect"]) == ["login", "connect", "group"]
     monkeypatch.setattr(n, "group_login", lambda *a: None)
     table = n.format_dry_run_table(["180"], "깃허브", ["login", "group", "connect"], cfg={"group_prompts": {}})
     assert table.index("연결(connect)") < table.index("그룹(group)")
@@ -774,3 +776,159 @@ def test_github_failure_is_written_on_the_step_that_stopped(monkeypatch):
     row = n.setup_one("180", "깃허브", ["login", "group", "connect"])
     assert row["login"] == ("✗", "여기서 멈춤") and "connect" not in row
     assert row["group"][0] == "⏭" and "login 에서 멈춤" in row["group"][1]
+
+
+def test_find_profile_by_key_or_shown_name_and_edge():
+    chrome = {"Profile 5": {"name": "가나"}, "Profile 7": {"name": "같은이름"}}
+    edge = {"Profile 1": {"name": "사과 학생"}, "Profile 2": {"name": "같은이름"}}
+    assert n.find_profile("Profile 5", chrome, edge) == ("Profile 5", "가나")
+    assert n.find_profile("사과 학생", chrome, edge) == ("edge:Profile 1", "사과 학생")
+    for bad in ("같은이름", "없는이름", "가"):   # 여럿이거나 일부만 맞으면 엉뚱한 계정을 건드리지 않고 멈춤
+        with pytest.raises(n.Stop):
+            n.find_profile(bad, chrome, edge)
+
+
+def test_edge_launch_and_window_id(monkeypatch):
+    monkeypatch.setattr(n, "edge_exe", lambda: "msedge.exe")
+    monkeypatch.setattr(n, "chrome_exe", lambda: "chrome.exe")
+    got = []
+    monkeypatch.setattr(n.subprocess, "Popen", lambda args, *a, **kw: got.append(args))
+    n.launch("edge:Profile 1", "https://claude.ai/new")
+    n.launch("Profile 5")
+    assert got[0][0] == "msedge.exe" and "--profile-directory=Profile 1" in got[0]
+    assert got[1][0] == "chrome.exe" and "--profile-directory=Profile 5" in got[1]
+    assert n.aumid_for("edge:Profile 1") == "MSEdge.UserData.Profile1"
+
+
+def test_setup_unnumbered_profile_uses_name_and_never_reads_password(monkeypatch, capsys):
+    monkeypatch.setattr(n, "_ensure_uia", lambda: None)
+    monkeypatch.setattr(n, "info_cache", lambda: {"Profile 5": {"name": "가나"}})
+    monkeypatch.setattr(n, "edge_info_cache", lambda: {})
+    monkeypatch.setattr(n, "account", lambda num: pytest.fail("번호 없는 계정은 google.env 를 안 봄"))
+    seen = []
+    monkeypatch.setattr(n, "step_project", lambda num, folder, group, *a, **kw: seen.append((num, folder, group)) or ("✔", "저장"))
+    assert n.main(["setup", "--profile", "가나", "--group", "옵시디언", "--steps", "project"]) == 0
+    assert seen == [("가나", "Profile 5", "옵시디언")]
+    with pytest.raises(SystemExit):
+        n.main(["setup", "--group", "옵시디언"])
+
+
+def test_obsidian_borrows_login_and_own_key_wins(monkeypatch):
+    vals = {"UTIL_CHROME_PROFILES__LOGIN_GITHUB_EMAIL": "g@x.net", "UTIL_CHROME_PROFILES__LOGIN_GITHUB_PASSWORD": "p"}
+    monkeypatch.setattr(n.skill_env, "env_values", lambda *a: vals)
+    assert n.group_login("옵시디언", "GitLab") == ("g@x.net", "p") == n.group_login("옵시디언", "Google Sheets")
+    assert n.group_login("홈페이지", "Supabase") == ("g@x.net", "p") and n.group_login("홈페이지", "GitLab") is None
+    vals["UTIL_CHROME_PROFILES__LOGIN_OBSIDIAN_GITLAB_EMAIL"] = "own@x.net"
+    assert n.group_login("옵시디언", "GitLab")[0] == "own@x.net"
+
+
+def test_group_not_moved_when_connect_failed_in_any_group(monkeypatch):
+    monkeypatch.setattr(n, "step_project", lambda *a, **kw: ("✔", "저장"))
+    monkeypatch.setattr(n, "step_connect", lambda *a, **kw: ("👀", "GitLab 승인 필요"))
+    monkeypatch.setattr(n, "step_group", lambda *a, **kw: pytest.fail("연결이 안 됐는데 그룹을 옮김"))
+    row = n.setup_one("가나", "옵시디언", ["project", "connect", "group"], profile="Profile 5")
+    assert row["group"][0] == "⏭" and "GitLab 승인 필요" in row["group"][1]
+
+
+def test_wait_for_returns_as_soon_as_ready(monkeypatch):
+    shots = [[("w", [], ["a"])], [("w", [], ["b"])]]
+    monkeypatch.setattr(n, "snapshot", lambda folder: shots.pop(0) if len(shots) > 1 else shots[0])
+    assert n.wait_for("P", lambda w, c, u: u[0] == "b" and "됨", 5, every=0) == "됨"
+    assert n.wait_for("P", lambda *a: None, 0) is None
+
+
+def test_site_action_same_frame_and_wrong_account():
+    class C:
+        def __init__(self, name, kind="ButtonControl"):
+            self.Name, self.ControlTypeName = name, kind
+    assert n.on_connector_site(["https://www.notion.so/install"], "Notion")
+    assert not n.on_connector_site(["https://notvercel.com/x", "https://claude.ai/?next=vercel.com"], "Vercel")
+    assert n.site_action([C("Continue with GitHub"), C("Continue with Google")], "Supabase", "g@x.net")[1].Name == "Continue with GitHub"
+    assert n.site_action([C("Continue with Google"), C("Continue with GitHub")], "Vercel", "g@x.net")[1].Name == "Continue with Google"
+    assert n.site_action([C("G@x.net", "TextControl"), C("취소"), C("Authorize Claude")], "Vercel", "g@x.net")[0] == "approve"
+    assert n.site_action([C("other@x.net", "TextControl"), C("Allow access")], "Notion", "g@x.net") == ("wrong", None)
+    assert n.site_action([C("Delete workspace")], "Notion", "g@x.net") == ("", None)
+
+
+def test_installed_but_setup_left_is_not_connected():
+    class C:
+        def __init__(self, name, kind="ButtonControl"):
+            self.Name, self.ControlTypeName = name, kind
+    url = [n.PLUGIN_DETAIL_URLS["GitLab"]]
+    assert not n._is_connector_connected_here([C("gitlab 추가 옵션"), C("설정 완료")], url, "GitLab")
+    assert not n._is_connector_connected_here([C("gitlab 추가 옵션"), C("로딩 중", "TextControl")], url, "GitLab")
+    assert n._is_connector_connected_here([C("gitlab 추가 옵션")], url, "GitLab")
+
+
+def test_search_never_uses_the_page_that_was_already_open(monkeypatch):
+    """12-23 샤한: 깃랩 상세가 열린 채 구글 시트를 찾다가 깃랩의 [추가]를 누름."""
+    monkeypatch.setattr(n, "_goto_url", lambda *a, **kw: [])
+    monkeypatch.setattr(n, "wait_for", lambda *a, **kw: None)
+    monkeypatch.setattr(n, "snapshot", lambda folder: [("w", [], [n.PLUGIN_DETAIL_URLS["GitLab"]])])
+    with pytest.raises(n.Stop, match="Vercel"):
+        n._open_plugin_detail("Profile 5", "Vercel")
+    assert "Vercel" not in n.DETAIL_SEEN
+
+
+def test_setup_done_button_only_after_connected():
+    class C:
+        def __init__(self, name, kind="TextControl", kids=()):
+            self.Name, self.ControlTypeName, self.kids = name, kind, list(kids)
+
+        def GetChildren(self):
+            return self.kids
+    done = C("완료", "ButtonControl")
+    assert n.setup_done_button([C("gitlab 설정 완료하기", "WindowControl", [C("연결됨"), done])], "GitLab") is done
+    assert n.setup_done_button([C("gitlab 설정 완료하기", "WindowControl", [C("연결되지 않음"), done])], "GitLab") is None
+    assert n.setup_done_button([C("연결됨"), done], "GitLab") is None
+
+
+def test_permission_groups_button_and_dropdown_screens():
+    class C:
+        def __init__(self, name, kind="ButtonControl", kids=()):
+            self.Name, self.ControlTypeName, self.kids = name, kind, list(kids)
+
+        def GetChildren(self):
+            return self.kids
+    word = "읽기 전용 도구: 모든 도구에 대한 권한"
+    page = [C("읽기 전용 도구"), C(f"혼합, {word}", "ComboBoxControl"), C("승인 필요, 앱 전용 도구: 모든 도구에 대한 권한"),
+            C("항상 허용", "ListItemControl")]
+    assert list(n.permission_groups(page)) == ["읽기 전용 도구", "앱 전용 도구"]
+    want = C("항상 허용", "ListItemControl")
+    menu = C(f"혼합, {word}", "ListControl", [want, C("승인 필요", "ListItemControl"), C("혼합", "ListItemControl")])
+    assert n.pick_permission_option(page, page + [menu], "읽기 전용 도구") is want   # 도구 한 줄의 '항상 허용'이 아니라 묶음 목록 것
+    assert n.pick_permission_option(page, page, "읽기 전용 도구") is None
+
+
+def test_push_verdict_only_from_clear_last_line():
+    assert n.push_verdict("저장소를 봤어요.\n푸시: 됨") is True
+    assert n.push_verdict("**푸시: 안 됨**") is False and n.push_verdict("푸시: **안됨**") is False
+    assert n.push_verdict("'푸시: 됨'일 줄 알았는데\n푸시: 안 됨") is False
+    assert n.push_verdict("확인해 볼게요") is None and n.push_verdict("") is None
+
+
+def test_push_denied_goes_to_obsidian_but_unclear_stays(monkeypatch):
+    calls = []
+    monkeypatch.setattr(n, "account", lambda num: ("a@x.net", "pw"))
+    monkeypatch.setattr(n, "folder_for", lambda email: "Profile 9")
+    monkeypatch.setattr(n, "step_project", lambda num, folder, group, **kw: calls.append(("project", group)) or ("✔", "저장"))
+    monkeypatch.setattr(n, "step_connect", lambda num, folder, group: calls.append(("connect", group)) or ("✔", "연결"))
+    monkeypatch.setattr(n, "step_group", lambda num, folder, email, group, **kw: calls.append(("group", group)) or ("✔", "옮김"))
+    monkeypatch.setattr(n, "step_push", lambda *a, **kw: ("⏭", n.PUSH_DENIED))
+    steps = ["project", "connect", "push", "group"]
+    n.setup_or_fallback("190", "깃허브", steps)
+    assert calls == [("project", "깃허브"), ("connect", "깃허브"), ("project", "옵시디언"), ("connect", "옵시디언"), ("group", "옵시디언")]
+    calls.clear()
+    monkeypatch.setattr(n, "step_push", lambda *a, **kw: ("👀", "답을 못 읽음"))
+    row = n.setup_or_fallback("190", "깃허브", steps)
+    assert ("group", "깃허브") not in calls and all(g == "깃허브" for _, g in calls) and row["group"][0] == "⏭"
+    calls.clear()
+    monkeypatch.setattr(n, "step_push", lambda *a, **kw: ("✔", "푸시 됨"))
+    n.setup_or_fallback("190", "깃허브", steps)
+    assert calls[-1] == ("group", "깃허브")
+
+
+def test_github_has_no_permission_screen_and_push_is_github_only():
+    assert n.set_connector_permissions("Profile 9", "GitHub")[0] == "⏭"   # 화면을 열지 않음
+    assert "push" not in n.ordered_setup_steps("옵시디언", list(n.SETUP_STEPS))
+    assert n.ordered_setup_steps("깃허브", list(n.SETUP_STEPS))[-2:] == ["push", "group"]

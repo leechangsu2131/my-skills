@@ -218,7 +218,7 @@ def test_cmd_recruit_actual_eyes_and_failure(tmp_path, monkeypatch, capsys):
     )
     rc.cmd_recruit(["깃허브", "180", "--now"])
     out2 = capsys.readouterr().out
-    assert "✗ project: 저장 단추 못 찾음 — 다시: python foreman.py recruit 깃허브 180 --steps settings,project,connect,group" in out2
+    assert "✗ project: 저장 단추 못 찾음 — 다시: python foreman.py recruit 깃허브 180 --steps settings,project,connect,push,group" in out2
 
 
 def test_recruit_summary_does_not_claim_github_group_was_entered(capsys):
@@ -230,6 +230,13 @@ def test_recruit_summary_does_not_claim_github_group_was_entered(capsys):
     out = capsys.readouterr().out
     assert "→ 깃허브 준비 끝" not in out
     assert "그룹 이동 안 함" in out
+
+
+def test_recruit_summary_push_denied_says_obsidian(capsys):
+    done = {k: ("✔", "됨") for k in ("project", "connect", "group")} | {"push": ("⏭", "푸시 권한 없음 (41초)")}
+    rc._print_summary("깃허브", "190", ["project", "connect", "push", "group"], done)
+    out = capsys.readouterr().out
+    assert "✅ 190 → 옵시디언 준비 끝" in out and "→ 깃허브 준비 끝" not in out
 
 
 def test_wait_user_idle_and_now_skips_wait(tmp_path, monkeypatch, capsys):
@@ -252,7 +259,7 @@ def test_wait_user_idle_and_now_skips_wait(tmp_path, monkeypatch, capsys):
         "run",
         lambda cmd, **kwargs: types.SimpleNamespace(
             returncode=0,
-            stdout="[180] login: ✔ 됨\n[180] settings: ⏭ 이미 켜짐\n[180] project: ✔ 됨\n[180] group: ✔ 됨\n[180] connect: ⏭ 없음\n",
+            stdout="[180] login: ✔ 됨\n[180] settings: ⏭ 이미 켜짐\n[180] project: ✔ 됨\n[180] group: ✔ 됨\n[180] connect: ⏭ 없음\n[180] push: ✔ 푸시 됨 (30초)\n",
             stderr="",
         ),
     )

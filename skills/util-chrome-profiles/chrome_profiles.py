@@ -56,6 +56,7 @@ import power  # noqa: E402
 import auto_resume  # noqa: E402
 import keep_alive  # noqa: E402
 import merge_watch  # noqa: E402
+import uia_fast  # noqa: E402  창 한 번에 읽기(ISSUE-200)
 import remote_mode  # noqa: E402  휴대폰 원격(ISSUE-197)
 
 CODE_AT_START = code_update.code_stamps()   # 켤 때 읽어 들인 코드의 시각 — 뒤에 바뀌면 '새 판 있음'(ISSUE-075)
@@ -517,7 +518,11 @@ TAB_MODES = {"others": "다른 탭", "right": "오른쪽 탭", "left": "왼쪽 �
 def browser_tabs(hwnd: int) -> list[dict]:
     """창의 탭을 탭 줄 순서대로 [{"name", "selected", "close"}]. 웹 페이지 안(Document)은 들여다보지 않는다."""
     import uiautomation as auto
-    tabs, stack = [], [(auto.ControlFromHandle(hwnd), 0)]
+    try:   # 창을 한 번에 읽기 — 컨트롤마다 묻던 것 0.4초 → 0.1초(ISSUE-200)
+        tops = [c for c in uia_fast.read_controls(auto.ControlFromHandle(hwnd)) if c.parent is None]
+    except Exception:   # 읽는 사이 창이 바뀜 — 예전처럼 하나씩
+        tops = auto.ControlFromHandle(hwnd).GetChildren()
+    tabs, stack = [], [(c, 1) for c in reversed(tops)]
     while stack:
         control, depth = stack.pop()
         try:
@@ -2613,18 +2618,13 @@ def attached_names(hwnd: int, names: list[str]) -> list[str]:
     found = []
     try:
         win = auto.ControlFromHandle(hwnd)
-        rest = []
-        for name in names:
-            for pat in ATTACH_DONE:
-                if win.Control(searchDepth=45, Name=pat.format(name)).Exists(0.2, 0.1):
-                    found.append(name)
-                    break
-            else:
-                rest.append(name)
+        shown = [c.Name for c in uia_fast.read_controls(win, 45) if c.Name]   # 이름마다 창을 다시 훑지 않게 한 번에(ISSUE-200)
+        have = set(shown)
+        found = [name for name in names if any(pat.format(name) in have for pat in ATTACH_DONE)]
+        rest = [name for name in names if name not in found]
         if rest:
             chips = []
-            for c, _d in auto.WalkControl(win, maxDepth=45):
-                n = c.Name or ""
+            for n in shown:
                 for pat in ATTACH_DONE:
                     head, tail = pat.split("{}")
                     if n.startswith(head) and n.endswith(tail) and len(n) > len(head) + len(tail):
@@ -2710,13 +2710,15 @@ SEND_BUTTON_NAMES = ("메시지 보내기", "Send message")
 
 def unsent_send_button(hwnd: int):
     """보내기 단추가 아직 있으면(글이 입력칸에 남음 = 안 보내짐) 그 단추, 없으면 None. 보내면 '응답 중지'로 바뀐다."""
-    auto, _ = _uia()
+    auto, client = _uia()
     try:
-        win = auto.ControlFromHandle(hwnd)
-        for name in SEND_BUTTON_NAMES:
-            button = win.ButtonControl(searchDepth=40, Name=name)
-            if button.Exists(0.3, 0.1) and button.IsEnabled:
-                return button
+        root = auto.ControlFromHandle(hwnd).Element
+        kind = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
+        for name in SEND_BUTTON_NAMES:   # 브라우저 안에서 한 번에 찾기 — 하나씩 훑던 것 1.5초 → 0.1초 아래(ISSUE-200)
+            element = root.FindFirst(4, client.CreateAndCondition(
+                kind, client.CreatePropertyCondition(auto.PropertyId.NameProperty, name)))
+            if element and element.CurrentIsEnabled:
+                return auto.Control.CreateControlFromElement(element)
     except Exception:
         pass
     return None

@@ -26,7 +26,7 @@
     python foreman.py pick <낱말 …> [--group 홈페이지]   해 본 계정 찾기 — 대화 기록 낱말 + 5시간 기준(ISSUE-044, handoff.py)
     python foreman.py track <그룹> <T번호> [--worker 이름] [--max 분]   끝났는지 — 가지 커밋·MR·TASKS·작업자 사용량
     python foreman.py finish <그룹> <MR번호> [--worker 이름] [--no-merge]   공통 시험 → 작업자에게 합치기만 → 배포 확인 → 기록
-    python foreman.py recruit <그룹> [<번호>] [--dry-run] [--now] [--steps login,project,group,connect]   미분류 계정 하나를 그룹으로 데려와 첫 설정(recruit.py, ISSUE-059)
+    python foreman.py recruit <그룹> [<번호>] [--dry-run] [--now] [--profile <매니저 키>] [--steps login,settings,project,connect,group]   미분류 계정 하나를 그룹으로 데려와 첫 설정(recruit.py, ISSUE-059)
 
 매니저와는 현황판 주소 파일(%LOCALAPPDATA%\\my-skills\\util-chrome-profiles\\dashboard.json)과 HTTP 로만 잇는다 —
 매니저 코드를 가져다 쓰지 않는다(공용 코드 안 만듦, CONTRIBUTING). 대화 글은 학생 정보가 섞일 수 있어 저장소가 아니라 data_dir 에만.

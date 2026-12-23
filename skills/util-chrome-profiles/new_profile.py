@@ -2558,8 +2558,25 @@ def push_verdict(text: str) -> bool | None:
     return None if not marks else marks[-1] == "됨"
 
 
+REPO_ATTACH = "세션에 저장소를 추가"   # 허용 창 제목 일부 — [거부]·[한 번 허용] 뿐이고 '항상 허용'이 없다(12-24 195)
+OWN_REPO = "my-skills"
+
+
+def repo_attach_button(ctrls):
+    """대화의 '이 세션에 저장소를 추가' 허용 창이 우리 저장소를 물을 때만 [한 번 허용]. 다른 저장소·다른 요청이면 None."""
+    ask = next((i for i, c in enumerate(ctrls) if REPO_ATTACH in (c.Name or "") and c.ControlTypeName in ("GroupControl", "ButtonControl")), None)
+    if ask is None:
+        return None
+    names = [(c.Name or "").strip() for c in ctrls[ask:]]
+    if "Repo" not in names:
+        return None
+    at = names.index("Repo")
+    repo = next((t for t in names[at + 1:] if t and t != "Repo"), "")
+    return _named_any(ctrls[ask:], ("한 번 허용", "Allow once"), ("ButtonControl",)) if repo == OWN_REPO else None
+
+
 def _ask_in_chat(cp, folder: str, hwnd: int, text: str, seconds: int) -> tuple[str | None, bool]:
-    """대화에 묻고 끝난 답을 돌려준다(못 보냈거나 시간이 넘으면 None). 허용 창이 뜨면 '항상 허용'. (답, 허용 창이 떴나)"""
+    """대화에 묻고 끝난 답을 돌려준다(못 보냈거나 시간이 넘으면 None). 허용 창이 뜨면 '항상 허용'(저장소 추가는 '한 번 허용'). (답, 허용 창이 떴나)"""
     _bring_front(hwnd)
     end, box = time.time() + 10, None
     while box is None and time.time() < end:
@@ -2573,9 +2590,9 @@ def _ask_in_chat(cp, folder: str, hwnd: int, text: str, seconds: int) -> tuple[s
         time.sleep(1.0)
         try:
             ctrls = [c for _, cs, _ in snapshot(folder) for c in cs]
-            allow = _named_any(ctrls, cp.ALLOW_ALWAYS_NAMES, ("ButtonControl",))
+            allow = _named_any(ctrls, cp.ALLOW_ALWAYS_NAMES, ("ButtonControl",)) or repo_attach_button(ctrls)
             if allow:
-                press(allow, "대화의 허용 창 — 항상 허용")
+                press(allow, f"대화의 허용 창 — {allow.Name}")
                 allowed, last = True, None
                 continue
             data = cp.read_messages(hwnd) or {}

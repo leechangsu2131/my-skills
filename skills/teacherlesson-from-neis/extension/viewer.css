@@ -209,4 +209,7 @@ body { background: radial-gradient(circle at 10% -12%, #d9f2eb 0, transparent 36
 .student-event-fieldtrip .student-event-tag { color: #5e4b9c; background: #f0ecfb; }
 .student-event-meta { grid-column: 1 / -1; color: #768789; font-size: 9px; line-height: 1.4; }
 .student-group-empty { padding: 12px; border: 1px dashed #e0e8e4; border-radius: 10px; color: #9aa7a4; font-size: 10px; text-align: center; }
+.student-event-compare { border-left-color: #d96b6b; }
+.student-event-compare .student-event-tag { color: #9c3b3b; background: #fdeeee; }
+.student-compare-ok { color: #0a766e; border-color: #bfe4da; background: #f2fbf8; font-weight: 800; }
 .student-section-warning { margin-bottom: 8px; color: #925e36; font-size: 10px; line-height: 1.5; }

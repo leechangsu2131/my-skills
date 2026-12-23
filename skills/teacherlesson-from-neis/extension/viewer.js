@@ -397,7 +397,71 @@ function renderStudentView(status, selected) {
         studentView.append(section);
     }
 
+    function addAttendanceCompareGroup(ledger) {
+        const allApplications = [
+            ...absenceApplications.map((row) => ({ ...row, application_type: "결석 신고" })),
+            ...experientialApplications.map((row) => ({ ...row, application_type: "체험학습" })),
+            ...(status.lateEarlyApplications || []).map((row) => ({ ...row, application_type: "지각·조퇴" })),
+        ];
+        const comparison = compareAttendance({
+            month: ledger.month,
+            applications: allApplications,
+            ledger: ledger.students,
+            holidays: ledger.holidays,
+            closed: ledger.closed,
+        });
+        const section = document.createElement("section");
+        section.className = "student-group student-group-compare";
+        const heading = document.createElement("header");
+        heading.className = "student-group-heading";
+        const countLabel = `어긋남 ${comparison.rows.length}건 · 맞음 ${comparison.matched}건${comparison.closed ? " · 마감됨" : ""}`;
+        heading.append(makeText("h3", "", "출결부와 맞춰 보기"), makeText("span", "student-group-count", countLabel));
+        section.append(heading);
+        if (comparison.closed) {
+            section.append(makeText("div", "student-section-warning", "마감된 달입니다. 등록할 수 없습니다."));
+        }
+        // 신청서를 못 읽었으면 '신청서 없음'·'모두 맞습니다'가 틀릴 수 있다.
+        const applicationsFailed = ["absence_applications", "experiential_applications", "late_early_applications"].some((key) => failed.has(key));
+        if (applicationsFailed) {
+            section.append(makeText("div", "student-section-warning", "신청서 일부를 이번에 못 읽었습니다. 아래 결과는 정확하지 않을 수 있습니다."));
+        }
+        if (!comparison.rows.length) {
+            const allMatched = comparison.matched > 0 && !applicationsFailed;
+            section.append(makeText("p", `student-group-empty${allMatched ? " student-compare-ok" : ""}`,
+                allMatched ? "모두 맞습니다" : "어긋난 것을 찾지 못했습니다"));
+        } else {
+            const list = document.createElement("div");
+            list.className = "student-event-list";
+            for (const row of comparison.rows) {
+                const article = document.createElement("article");
+                article.className = "student-event-card student-event-compare";
+                const main = document.createElement("div");
+                main.className = "student-event-main";
+                main.append(makeText("strong", "student-event-name", row.student));
+                if (row.class_name) main.append(makeText("span", "student-event-class", row.class_name));
+                const tag = makeText("span", "student-event-tag", row.result);
+                const metaParts = [
+                    dateLabel(row.date),
+                    row.application_type,
+                    row.expected ? `신청 ${row.expected}` : "",
+                    row.symbol ? `출결부 ${row.symbol}` : "",
+                    row.application_type ? (row.approved ? "결재완료" : "결재 미확인") : "",
+                    row.can_register ? "등록 가능" : "",
+                ].filter(Boolean);
+                article.append(main, tag, makeText("div", "student-event-meta", metaParts.join(" · ")));
+                list.append(article);
+            }
+            section.append(list);
+        }
+        studentView.append(section);
+    }
+
     addGroup("선택 날짜 출결 현황 · 신청서 기준", applicationsForDate, "today-applications", "today_applications");
+    const ledger = status.attendanceLedger;
+    const selectedMonth = String(selected || "").slice(0, 7);
+    if (ledger && ledger.month && ledger.month === selectedMonth && Array.isArray(ledger.students) && typeof compareAttendance === "function") {
+        addAttendanceCompareGroup(ledger);
+    }
     addGroup("출결부 기록 · 나중에 입력한 특이사항", attendance, "attendance", "attendance");
     addGroup("결석 신고서 · 조회 기간 전체", absenceApplications, "absence", "absence_applications");
     addGroup("체험학습 신청서 · 조회 결과 전체", experientialApplications, "fieldtrip", "experiential_applications");

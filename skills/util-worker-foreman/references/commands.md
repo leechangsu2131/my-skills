@@ -19,6 +19,9 @@ python foreman.py drafts 165 --new --skill skills/unit-test-html-builder-light -
 python foreman.py send --dry-run    # 승인된 것 중 보낼 수 있는지만 봄
 python foreman.py send              # 승인 [x] 이고 '보냄' 줄이 없는 초안만 보냄('선생님 판단' 칸은 막음). 닫힌 창은 매니저로 열고 그 대화로 옮겨 보냄(사용량 대기면 안 엶)
 python foreman.py send --judged     # 선생님이 고른 '선생님 판단' 칸까지
+python foreman.py next 165          # 그 계정의 남은 다음 차례 보기
+python foreman.py next 165 --text "이어서 해 주세요"   # 넣을 대상·글 미리보기만(--file 경로 도 가능). 실제 넣기는 --go (선생님이 승인한 글만)
+python foreman.py next 165 --remove 1 --go           # 남은 차례 번호 빼기(--go 없으면 미리보기만)
 python foreman.py idle [--group 투자]  # 놀고 있는 작업자(사용량 남았는데 쉼·이름 옆 역할 tag)와 맡길 만한 일(대기는 topics 일치 추천, 검토 곁일은 🔍 전담 먼저, 👀 함께 일은 맡기지 않고 따로 표시) — wait 끝에도 나옴
 python foreman.py drafts 165 --new --subject "제목" --new-why "다른 일" --text - --approve  # 새 대화로 맡길 칸('대화: 새 채팅') — 한 명령으로 채우고 확인
 python foreman.py wait               # 이번 바퀴에 보낸 작업자 중 하나라도 답을 끝내면 알림(최대 15분, --max) — 끝난 것만 다시 drafts→send→wait. 바퀴 끝 전 일하는 작업자는 합쳐 30분까지
@@ -31,4 +34,4 @@ python foreman.py recruit 깃허브 --dry-run  # 미분류 계정 후보 상위 
 python foreman.py recruit 깃허브     # 무입력 2분 뒤 미분류 계정 하나를 그룹으로 옮기고 첫 설정(지정 번호·--now·--steps 가능)
 ```
 
-`send` 에 승인된 초안이 여러 개면 선생님 결정 답을 기존 대화에 먼저 보낸다. 같은 작업자의 새 대화 초안은 결정 답이 전송된 다음 `send` 에서 보낸다. `report <그룹>` 은 sent.log 에서 지난 보고 이후 해당 그룹에 보낸 글(작업자·대화·요약)을 '한 일'에 채운다(ISSUE-053).
+`send` 에 승인된 초안이 여러 개면 선생님 결정 답을 기존 대화에 먼저 보낸다. 같은 작업자의 새 대화 초안은 결정 답이 전송된 다음 `send` 에서 보낸다. `next` 로 넣은 글은 매니저가 나중에 저절로 보내므로 `send` 의 승인 규칙과 같이 선생님이 승인한 글만 `--go` 로 넣는다. `report <그룹>` 은 sent.log 에서 지난 보고 이후 해당 그룹에 보낸 글(작업자·대화·요약)을 '한 일'에 채운다(ISSUE-053).

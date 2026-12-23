@@ -27,7 +27,7 @@ ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume
            "watch", "unwatch", "bookmark", "open_chat", "refresh_chats",   # 우클릭 메뉴(ISSUE-067)
            "spent_schedule",   # 소진 풀린 것 시각 예약(ISSUE-068)
            "auto_close",   # 일시 중지 창 자동 닫기 켜고 끄기(ISSUE-079)
-           "todo_add", "todo_set", "todo_assign", "todo_adopt",   # 할 일 목록(ISSUE-069)·작업 기준(ISSUE-071)
+           "todo_add", "todo_set", "todo_assign", "todo_adopt", "line_up_add", "line_up_remove",   # 다음 차례(ISSUE-195)
            "new_chat",   # 작업반장이 그 창 그룹 프로젝트에 새 대화로 일 맡기기(ISSUE-094)
             "move_group", "pin_group_project",   # 프로필 그룹·그룹 프로젝트 설정
             "problem_report", "shell_done")   # 문제 신고 묶음 만들기(ISSUE-151) · 명령 창 완료(ISSUE-176)
@@ -231,6 +231,16 @@ def _make_handler(server: DashboardServer):
                 if not text:
                     return self._send(400, b'{"ok":false}', "application/json")
                 req.update(text=text, group=" ".join(str(data.get("group") or "").split())[:MAX_TITLE])
+            if data["action"] == "line_up_add":
+                text = str(data.get("text") or "").strip()[:MAX_REPLY]
+                if not text or not req["key"]:
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req["text"] = text
+            if data["action"] == "line_up_remove":
+                tid = str(data.get("id") or "")
+                if not TODO_ID.fullmatch(tid):
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req["id"] = tid
             if data["action"] in ("todo_set", "todo_assign"):
                 tid = str(data.get("id") or "")
                 state = str(data.get("state") or "")

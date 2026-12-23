@@ -13,6 +13,7 @@
     python foreman.py questions                 선생님께 대화로 여쭐 '선생님 판단' 칸(번호·추천 글·답 받으면 칠 명령)
     python foreman.py judge <작업자> --said 근거 [--text 글] 선생님이 대화로 답한 그 칸만 승인해 보냄(ISSUE-012·015)
     python foreman.py send [--dry-run] [--judged] [--resend] [작업자 …] [-h|--help] 승인된 미발송 초안 전송; 도움말은 전송하지 않음
+    python foreman.py next <작업자> [--text 글|--file 경로|--remove 번호] [--go] 다음 차례 조회·미리보기; 실제 넣기·빼기는 승인된 글에만 --go
     python foreman.py wait [작업자 …] [--group 투자] [--max 15]  이번 바퀴에 보낸 작업자 중 누가 답을 끝낼 때까지 기다림(ISSUE-028)
     python foreman.py idle [--group 투자]        놀고 있는 작업자와 맡길 만한 일(작업표 대기·검토) — wait 끝에도 나옴(ISSUE-029)
     python foreman.py drafts <작업자 …> --new    새 대화로 맡길 칸('대화: 새 채팅') — send 가 그룹 프로젝트에 새 대화를 열어 보냄
@@ -950,6 +951,189 @@ def open_card(card: dict, url: str = "", force: bool = False, goto: bool = True,
                           f"초안은 고치지 말고 python foreman.py open {card.get('name') or who} 로 그 대화로 옮긴 뒤 다시 send")
         card = moved
     return card, ""
+
+
+NEXT_WAIT_SECONDS = 5.0
+NEXT_MAX_TEXT = 4000   # dashboard.MAX_REPLY 와 같게 — 넘으면 매니저가 뒤를 잘라 버린다
+NEXT_USAGE = (
+    "사용법: python foreman.py next <작업자> [--text 글 | --file 경로 | --remove 번호] [--go]\n"
+    "  (옵션 없음)       그 계정의 남은 다음 차례를 보여 줌\n"
+    "  --text 글         넣을 글과 대상을 미리 보여 줌(--go 를 붙였을 때만 넣음)\n"
+    "  --file 경로       파일(UTF-8) 내용을 읽은 미리보기(--go 를 붙였을 때만 넣음)\n"
+    "  --remove 번호     지정한 차례 번호를 빼는 미리보기(--go 를 붙였을 때만 뺌)\n"
+    "  --go              실제 넣기·빼기 실행\n"
+    "  --help, -h        이 도움말만 표시\n"
+    "주의: 넣은 글은 매니저가 나중에 저절로 보냅니다 — cmd_send 승인 규칙과 같이 선생님이 승인한 글만 --go 로 넣으세요."
+)
+
+
+def _norm_line_up_text(text: str) -> str:
+    return " ".join(str(text or "").split())
+
+
+def _wait_next_state(seq0: int, key: str, check, timeout_s: float | None = None) -> tuple[dict, dict | None, str]:
+    wait_s = NEXT_WAIT_SECONDS if timeout_s is None else float(timeout_s)
+    deadline = time.time() + max(0.0, wait_s)
+    while True:
+        after = call("GET", "/api/state")
+        after_card = find_card(after, key)
+        if after_card and check(after_card):
+            return after, after_card, ""
+        notes = [str(n.get("text") or "") for n in after.get("log", [])
+                 if n.get("seq", 0) > seq0 and n.get("hwnd", 0) == 0 and "다음 차례" in str(n.get("text") or "")]
+        rejects = [t for t in notes if ("거절" in t or "못 뺌" in t)]
+        if rejects:
+            return after, after_card, rejects[-1]
+        if time.time() >= deadline:
+            return after, after_card, (notes[-1] if notes else "")
+        time.sleep(0.5)
+
+
+def cmd_next(args: list[str]) -> None:
+    """계정의 다음 차례 조회·미리보기·넣기·빼기(ISSUE-195)."""
+    if "--help" in args or "-h" in args:
+        print(NEXT_USAGE)
+        return
+    who = ""
+    text_arg: str | None = None
+    file_arg: str | None = None
+    remove_arg: str | None = None
+    go = False
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--go":
+            go = True
+        elif arg in ("--text", "--file", "--remove"):
+            if i + 1 >= len(args):
+                sys.exit(f"{arg} 뒤에 값이 필요합니다\n{NEXT_USAGE}")
+            val = args[i + 1]
+            if arg == "--text":
+                text_arg = val
+            elif arg == "--file":
+                file_arg = val
+            else:
+                remove_arg = val
+            i += 1
+        elif arg.startswith("-"):
+            sys.exit(f"알 수 없는 next 옵션: {arg}\n{NEXT_USAGE}")
+        elif not who:
+            who = arg
+        else:
+            sys.exit(f"알 수 없는 next 인자: {arg}\n{NEXT_USAGE}")
+        i += 1
+    if not who:
+        sys.exit(f"작업자 이름을 주세요\n{NEXT_USAGE}")
+    modes = sum(x is not None for x in (text_arg, file_arg, remove_arg))
+    if modes > 1:
+        sys.exit(f"--text·--file·--remove 중 하나만 주세요\n{NEXT_USAGE}")
+    if modes == 0 and go:
+        sys.exit(f"--go 는 --text·--file·--remove 와 함께 씁니다\n{NEXT_USAGE}")
+
+    add_text = ""
+    if file_arg is not None:
+        p = Path(file_arg)
+        if not p.is_file():
+            sys.exit(f"파일을 찾을 수 없습니다: {file_arg}")
+        add_text = p.read_text(encoding="utf-8").strip()
+        if not add_text:
+            sys.exit("빈 파일은 넣을 수 없습니다")
+    elif text_arg is not None:
+        add_text = text_arg.strip()
+        if not add_text:
+            sys.exit("빈 글은 넣을 수 없습니다")
+    if len(add_text) > NEXT_MAX_TEXT:
+        sys.exit(f"글이 너무 깁니다({len(add_text)}자) — {NEXT_MAX_TEXT}자까지. 긴 지시는 파일로 두고 '그 파일을 읽어라'로 줄이세요")
+
+    remove_no = 0
+    if remove_arg is not None:
+        if not remove_arg.isdigit() or int(remove_arg) <= 0:
+            sys.exit(f"--remove 는 1 이상의 번호여야 합니다: {remove_arg}")
+        remove_no = int(remove_arg)
+
+    state = call("GET", "/api/state")
+    card = find_card(state, who)
+    if not card:
+        sys.exit(f"'{who}' 를 현황판에서 못 찾았습니다")
+    key = card.get("key") or ""
+    rows = sorted(list(card.get("line_up") or []), key=lambda r: int(r.get("no") or 999))
+    seq0 = max((n.get("seq", 0) for n in state.get("log", [])), default=0)
+
+    if modes == 0:
+        print(f"{label(card)} — 다음 차례 {len(rows)}개")
+        if not rows:
+            print("(비어 있음)")
+            return
+        for r in rows:
+            desc = r.get("short") or _norm_line_up_text(r.get("text", ""))[:40]
+            print(f"  {r.get('no')}번 [{r.get('tid', '')}] {desc}")
+        return
+
+    if remove_arg is not None:
+        target = next((r for r in rows if int(r.get("no") or 0) == remove_no), None)
+        if not target:
+            sys.exit(f"{label(card)} 의 다음 차례에 {remove_no}번이 없습니다(현재 {len(rows)}개)")
+        tid = str(target.get("tid") or "")
+        if not tid:
+            sys.exit(f"{label(card)} {remove_no}번의 id 가 비어 있습니다")
+        desc = target.get("short") or _norm_line_up_text(target.get("text", ""))[:40]
+        if not go:
+            print(f"미리보기 — 다음 차례에서 뺄 항목 ({label(card)}, {remove_no}번 [{tid}]): {desc}")
+            print(f"실행: python foreman.py next {who} --remove {remove_no} --go")
+            return
+        call("POST", "/api/action", {"action": "line_up_remove", "key": key, "hwnd": card.get("hwnd", 0), "id": tid})
+        after, after_card, note = _wait_next_state(
+            seq0, key or who,
+            lambda c: all(str(r.get("tid") or "") != tid for r in (c.get("line_up") or [])),
+        )
+        if after_card and all(str(r.get("tid") or "") != tid for r in (after_card.get("line_up") or [])):
+            print(f"뺌 확인: {label(after_card)} · {remove_no}번 [{tid}]")
+            return
+        why = note or "상태 다시 읽기에서 삭제가 확인되지 않았습니다"
+        sys.exit(f"빼기 확인 실패 ({label(card)} · {remove_no}번 [{tid}]): {why}")
+
+    if any(_norm_line_up_text(r.get("text", "")) == _norm_line_up_text(add_text) for r in rows):   # 넣기 전에 — 뒤에 보면 '넣음'으로 잘못 읽음
+        sys.exit(f"{label(card)} 의 다음 차례에 같은 일이 이미 있습니다")
+
+    if not go:
+        print(f"미리보기 — 다음 차례에 넣을 대상: {label(card)} (key={key}, 현재 {len(rows)}개)")
+        print(add_text)
+        print("※ 넣은 글은 매니저가 나중에 저절로 보냅니다 — 선생님이 승인한 글만 --go 로 넣으세요.")
+        src = f"--file {file_arg}" if file_arg is not None else "--text \"…\""
+        print(f"실행: python foreman.py next {who} {src} --go")
+        return
+
+    want = _norm_line_up_text(add_text)
+
+    def _has_added(c: dict) -> bool:
+        for r in c.get("line_up") or []:
+            full = _norm_line_up_text(r.get("text", ""))
+            short_t = _norm_line_up_text(r.get("short", ""))
+            if full and full == want:
+                return True
+            if not full and short_t and short_t == want[:len(short_t)]:
+                return True
+        return False
+
+    call("POST", "/api/action", {"action": "line_up_add", "key": key, "hwnd": card.get("hwnd", 0), "text": add_text})
+    after, after_card, note = _wait_next_state(seq0, key or who, _has_added)
+    if after_card and _has_added(after_card):
+        hit = next(
+            r for r in (after_card.get("line_up") or [])
+            if (_norm_line_up_text(r.get("text", "")) == want)
+            or (not r.get("text") and _norm_line_up_text(r.get("short", "")) == want[:len(_norm_line_up_text(r.get("short", "")))])
+        )
+        desc = hit.get("short") or want[:40]
+        print(f"넣음 확인: {label(after_card)} · {hit.get('no')}번째 [{hit.get('tid', '')}] {desc}")
+        return
+    after_rows = list((after_card or {}).get("line_up") or [])
+    if note:
+        why = note
+    elif len(after_rows) >= 3:
+        why = "계정마다 3개까지 줄 세울 수 있음"
+    else:
+        why = "상태 다시 읽기에서 들어간 것이 확인되지 않았습니다(매니저가 아직 처리하지 않았거나 거절했을 수 있음)"
+    sys.exit(f"넣기 확인 실패 ({label(card)}): {why}")
 
 
 def cmd_open(args: list[str]) -> None:
@@ -2058,12 +2242,13 @@ def main(argv: list[str]) -> None:
             pass
     load_env()
     commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send,
+                "next": cmd_next,
                 "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow, "note": cmd_note, "inbox": cmd_inbox,
                 "questions": cmd_questions, "judge": cmd_judge, "skills": cmd_skills, "wait": cmd_wait,
                 "idle": cmd_idle, "pick": _handoff("pick"), "track": _handoff("track"), "finish": _handoff("finish"),
                 "recruit": _recruit}
     asked_help = bool(argv) and (argv[0] in ("--help", "-h", "help") or
-                                 (argv[0] not in ("send", "drafts") and any(a in ("--help", "-h") for a in argv[1:])))
+                                 (argv[0] not in ("send", "drafts", "next") and any(a in ("--help", "-h") for a in argv[1:])))
     if asked_help:   # 도움말은 성공(0) — 전엔 1 로 끝나 작업반장 기록에 실패로 찍혔고, 'chat --help' 는 '--help' 를 작업자 이름으로 읽음(12-15)
         print(__doc__)
         return

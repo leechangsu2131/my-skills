@@ -284,3 +284,35 @@ def test_move_group_action_is_validated_and_queued(server):
     assert server.actions.empty()
     assert post({"action": "move_group", "key": "Profile 36", "hwnd": 0, "group": " 홈페이지 "}) == 200
     assert server.actions.get_nowait() == {"action": "move_group", "key": "Profile 36", "hwnd": 0, "group": "홈페이지"}
+
+
+def test_line_up_add_and_remove_validation(server):
+    """ISSUE-195: line_up_add(빈 글·빈 key 거절, MAX_REPLY 한도)·line_up_remove(TODO_ID 꼴만) 및 토큰·출처 검사."""
+    path = f"/api/action?t={server.token}"
+    headers = {"Content-Type": "application/json"}
+    post = lambda body, hdr=headers, p=path: _request(server, "POST", p,  # noqa: E731
+                                                      body=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                                                      headers=hdr)[0]
+    # 토큰·출처 거절은 기존과 같음
+    assert post({"action": "line_up_add", "key": "P1", "text": "다음 일"},
+                p="/api/action?t=wrong") == 403
+    assert post({"action": "line_up_add", "key": "P1", "text": "다음 일"},
+                hdr={**headers, "Origin": "https://evil.example"}) == 403
+    # line_up_add: 빈 글·빈 key 거절
+    assert post({"action": "line_up_add", "key": "P1", "text": "   "}) == 400
+    assert post({"action": "line_up_add", "key": "", "text": "다음 일"}) == 400
+    assert server.actions.empty()
+    # line_up_add: 긴 글은 MAX_REPLY 로 잘리고, 정상 요청은 대기열에 들어감
+    long_text = "  가" + "나" * (dashboard.MAX_REPLY + 50) + "  "
+    assert post({"action": "line_up_add", "key": "P1", "hwnd": 0, "text": long_text}) == 200
+    req = server.actions.get_nowait()
+    assert req["action"] == "line_up_add" and req["key"] == "P1"
+    assert len(req["text"]) == dashboard.MAX_REPLY
+    assert req["text"].startswith("가나")
+    # line_up_remove: TODO_ID 꼴(소문자 16진 12자)만 허용
+    for bad_id in ("", "abc", "12345678901", "1234567890123", "ABCDEF123456", "12345678901g"):
+        assert post({"action": "line_up_remove", "key": "P1", "id": bad_id}) == 400
+    assert server.actions.empty()
+    valid_id = "012345abcdef"
+    assert post({"action": "line_up_remove", "key": "P1", "id": valid_id}) == 200
+    assert server.actions.get_nowait() == {"action": "line_up_remove", "key": "P1", "hwnd": 0, "id": valid_id}

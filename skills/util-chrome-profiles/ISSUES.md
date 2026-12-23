@@ -15,6 +15,19 @@
 
 > **12-22 문제 신고 묶음 정리**(`reports/` 14개, 12-20 12:00 ~ 12-21 06:43): 버그 171·172 는 총괄이 고침, 기능 173~175 는 Codex 에 맡김, 176~178 은 백로그, 16:36 '이어하기 7초'는 156 에, 12-21 06:43 '전원 나감'은 178 에.
 
+### ISSUE-195: 작업반장이 명령으로 계정의 '다음 차례'에 일을 넣고 보고 빼기 (2026-12-23, 선생님 "작업반장이 잘시킬수 있도록 크롬프로필 기능 자동화 명령어 실행되도록")
+- **상태**: 🔵 진행 중 — 구현·대역 시험 통과, 실제 매니저 확인 신호 기다림
+- **선생님 말**: "작업반장이 잘시킬수 있도록 크롬프로필 기능 자동화 명령어 실행되도록"
+- **고친 것**:
+  - `dashboard.py`: `ACTIONS` 에 `line_up_add`(key·text, 빈 글·빈 key 400, 길이는 `MAX_REPLY` 한도)·`line_up_remove`(id, `TODO_ID` 꼴만) 추가. 기존 토큰·출처 검사 그대로.
+  - `chrome_profiles.py`: `mode == "line_up"` 의 넣기 부분을 `_add_to_line_up` 으로 빼서 화면 갈래와 `handle_dashboard_actions` 의 `line_up_add` 가 함께 씀(저장·`_line_up_timer` 시작·띠 새로 고침까지 같음, 화면 쪽 동작·기록 글 그대로). 모르는 계정·메모 계정은 거절하고 `dashboard_note`·`automation_log` 에 까닭 기록. `line_up_remove` 는 기존 `line_up_remove` 재사용. `dashboard_card` 반환 dict 에 `"line_up": self.line_up_rows(key)` 포함(cfg 만 읽음, 파일·UIA 없음).
+  - `foreman.py`: `cmd_next`(`next <작업자> [--text 글 | --file 경로 | --remove 번호] [--go]`) 추가. 글·옵션 없으면 조회, 있으면 미리보기만, `--go` 일 때만 `POST /api/action` 후 `/api/state` 다시 읽어 확인(안 들어갔으면 까닭 출력). 넣은 글은 매니저가 나중에 저절로 보내므로 승인된 글만 `--go` 라는 주의를 도움말·`references/commands.md` 에 적음.
+  - `confirm_check.py`: 195 항목 추가(`since: 2026-12-23`).
+- **시험**: `test_dashboard.py` · `test_line_up_command.py` · `test_line_up_send.py` · `test_foreman.py` (대역 시험).
+- **작업자**: 코덱스 yi2131(앞부분만 하고 멈춤) → 안티그래비티 262a172(마무리) · **총괄 검토에서 고친 것**: 카드에 넣을 차례가 다른 함수에 들어가 있던 것, 넣고도 보내는 타이머를 안 켜던 것, 같은 일이 이미 있는데 '넣음 확인'이라 하던 것, 4000자 넘는 글이 말없이 잘리던 것.
+- **확인 신호**: `확인 신호 — 명령으로 다음 차례 넣음: .+ (ISSUE-195)` — 실제로 넣어진 뒤에만 기록.
+- → 노하우: 없음
+
 ### ISSUE-182: 작업표시줄 그룹 묶기가 이 PC 에서만 안 됨 — 설정이 PC마다였음 (2026-12-22, 선생님 "작업표시줄에 아이콘 모아보기가 이pc에서는 안되네")
 - **상태**: ✅ 선생님 확인(12-22 "묶인다") — 이 PC 로그 14:00 `작업표시줄 묶음: 그룹 4 · Chrome 6 · 기타 3 · mode same` 부터 나옴
 - **본 것**: 이 PC `automation.log` 에 `작업표시줄 묶음`(148 확인 신호) 줄이 한 번도 없음. 설정 `작업표시줄에서 그룹별로 묶기` 는 `QSettings("MySkills","ChromeProfilesTaskbarGroups")`(레지스트리, PC마다)이고 기본 끔 — 이 PC 레지스트리엔 그 키가 아예 없음. 다른 PC 에서만 켜 둔 것. 코드 잘못이 아니라 저장 위치 문제(126 에서 '이 PC 설정'으로 정했던 것).

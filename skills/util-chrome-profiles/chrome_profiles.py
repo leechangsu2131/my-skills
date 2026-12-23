@@ -1496,10 +1496,12 @@ def last_reply_text(chat: dict | None) -> str:
     return ""
 
 
-def work_display_title(chat_title: str, reply_text: str, done_keys: set | None = None) -> tuple[str, str]:
+def work_display_title(chat_title: str, reply_text: str, done_keys: set | None = None,
+                       other_keys: set | None = None) -> tuple[str, str]:
     """대화 제목 번호와 최근 답 번호가 다르면 최근 번호 중심으로 바꾼 글과 '처음 일' 원래 제목을 돌려준다.
-    done_keys(작업표에서 끝난 번호 `_work_ref_key`)는 다른 번호가 함께 있으면 뺀다 — 끝난 T20 이 'T20 · T88' 로 되살아남(ISSUE-172)."""
-    refs = latest_work_refs(reply_text)
+    done_keys(작업표에서 끝난 번호 `_work_ref_key`)는 다른 번호가 함께 있으면 뺀다 — 끝난 T20 이 'T20 · T88' 로 되살아남(ISSUE-172).
+    other_keys(다른 작업자가 맡은 번호)는 늘 뺀다 — 'T159 는 165 에게 맡깁니다' 라고 쓴 189 가 T159 로 보임(ISSUE-199)."""
+    refs = [r for r in latest_work_refs(reply_text) if _work_ref_key(r) not in (other_keys or ())]
     if refs and done_keys:
         refs = [r for r in refs if _work_ref_key(r) not in done_keys] or refs
     if not refs:
@@ -11357,6 +11359,23 @@ class Manager(QMainWindow):
         cache[group] = (self.task_boards_ver, keys)
         return keys
 
+    def others_work_keys(self, key: str) -> set:
+        """그 계정이 속한 그룹 작업표에서 다른 작업자가 맡은 번호들(`_work_ref_key` 꼴, ISSUE-199)."""
+        group = self.group_of(key)
+        board = (getattr(self, "task_boards", None) or {}).get(group) if group else None
+        if not board or board.get("error"):
+            return set()
+        worker, name = self.worker_name(key) or "", self.profiles.get(key, key).partition(" (")[0]   # 카드 name·worker 와 같게
+        cache = self.__dict__.setdefault("_others_keys_cache", {})
+        sig = (getattr(self, "task_boards_ver", 0), group, worker, name)
+        hit = cache.get(key)
+        if hit and hit[0] == sig:
+            return hit[1]
+        keys = {_work_ref_key(str(no)) for no, owners in (board.get("owners") or {}).items()
+                if owners and not task_board.same_worker(owners[0], worker, name)}
+        cache[key] = (sig, keys)
+        return keys
+
     def board_card_extras(self, group: str, cards: list[dict], todo: list[dict]) -> dict:
         """카드마다 맡은 번호, 그룹 맡김표(항목 → 📝 대화들 + 📋 저장소 일), 이상한 줄은 '내가 할 일'에.
         저장소가 없는 그룹도 맡김표가 있으면 대화만으로 돈다(item_links)."""
@@ -11369,6 +11388,7 @@ class Manager(QMainWindow):
         if board:
             for c in cards:
                 c["tasks"] = [task_board.task_label(t) for t in task_board.worker_tasks(board, c["worker"], c["name"])]
+                c["task_now"] = task_board.current_task(board, c["worker"], c["name"])   # 세로줄 이름 맨 앞(ISSUE-199)
         if not items:
             return out
         board_rows = task_board.checklist(board, [i["key"] for i in items]) if board else None
@@ -11816,7 +11836,8 @@ class Manager(QMainWindow):
             kind_note = " · ".join(x for x in (kind_note, f"👁 보는 중: {other['viewing'][:30]}") if x)
         reply_text = last_reply_text((reply or {}).get("chat")) if not other else ""
         done_keys = self.done_work_keys(group_name or self.group_of(key))
-        display_title, first_title = work_display_title(chat_title, reply_text, done_keys) if (not other and reply_text) else (chat_title, "")
+        display_title, first_title = (work_display_title(chat_title, reply_text, done_keys, self.others_work_keys(key))
+                                      if (not other and reply_text) else (chat_title, ""))
         ask_text = extract_ask_sentence(reply_text) if kind == "ask" and status == "내 답 필요" and reply_text else ""
         f_state, f_note = reply_finish_state(reply_text) if (kind == "done" and status == "끝남" and reply_text) else ("", "")
         finished = f_state == "finished"
@@ -12865,7 +12886,8 @@ class Manager(QMainWindow):
             reply = self.replies.get(active_hwnd)
             reply_text = last_reply_text((reply or {}).get("chat"))
             if reply_text:
-                display_title, first_title = work_display_title(title, reply_text, self.done_work_keys(self.group_of(key)))
+                display_title, first_title = work_display_title(title, reply_text, self.done_work_keys(self.group_of(key)),
+                                                                self.others_work_keys(key))
                 r_status = (reply or {}).get("status")
                 if r_status == "내 답 필요":
                     ask_text = extract_ask_sentence(reply_text)
@@ -13337,7 +13359,8 @@ class Manager(QMainWindow):
             is_finished = reply_finish_state(last_text)[0] == "finished"
         cur_has_done = _title_has_done(current)
         cur_base = _strip_title_done(current)
-        refs = latest_work_refs(last_text)
+        others = self.others_work_keys(self.windows[hwnd]["key"]) if hwnd in self.windows else ()   # 남이 맡은 번호로 이름 짓지 않음(ISSUE-199)
+        refs = [r for r in latest_work_refs(last_text) if _work_ref_key(r) not in others]
         if mode == "hard":
             if not refs or re.search(r"(?:\bT\d+\b|\bMR\s*!?\s*\d+\b|\bPR\s*#?\s*\d+\b|\bISSUE-\d+\b)", cur_base, re.I):
                 return

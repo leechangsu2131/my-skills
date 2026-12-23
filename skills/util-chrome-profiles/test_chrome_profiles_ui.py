@@ -4908,6 +4908,10 @@ def test_reply_finish_state_examples():
     assert cp.work_display_title("옵시디언 메모 할일", reply, {("T", "20")})[0] == "T88"
     assert "T20" in cp.work_display_title("옵시디언 메모 할일", reply)[0]
     assert cp.work_display_title("옵시디언", "T20 은 끝났습니다.", {("T", "20")})[0] == "T20"   # 다 끝난 번호뿐이면 그대로
+    # 남이 맡은 번호는 내 이름으로 쓰지 않음(ISSUE-199, 189 가 'T159 는 165 에게' 라고 써서 T159 로 보임)
+    reply = "T167 을 마무리했습니다. T159 는 claude-web-165 에게 맡기고 T173 은 164 의 담당이라 두었습니다. T159 상태를 적어 주세요."
+    assert cp.work_display_title("홈페이지 다음 할 일", reply, {("T", "167"), ("T", "173")}, {("T", "159"), ("T", "173")})[0] == "T167"
+    assert cp.work_display_title("홈페이지 다음 할 일", "T159 는 165 에게.", None, {("T", "159")}) == ("홈페이지 다음 할 일", "")
 
 
 def test_recommend_action_card_tree_and_done_title(qapp, tmp_path, monkeypatch):

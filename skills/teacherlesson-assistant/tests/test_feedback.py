@@ -230,3 +230,93 @@ def test_server_serves_feedback_js_and_index_links_it(server):
     assert code == 200 and b"api/feedback" in data
     html = (app.WEB / "index.html").read_text(encoding="utf-8")
     assert 'id="feedbackBtn"' in html and '<script src="/feedback.js"></script>' in html
+
+
+def test_error_log_failure_does_not_block_response(server, monkeypatch):
+    srv, app, _ = server
+
+    class _BrokenLog:
+        def add(self, *args, **kwargs):
+            raise RuntimeError("기록 실패")
+
+        def add_exception(self, *args, **kwargs):
+            raise RuntimeError("예외 기록 실패")
+
+    monkeypatch.setattr(app, "FEEDBACK_ERRORS", _BrokenLog())
+    code, data = _call(srv, "GET", "/api/nothing-here")
+    assert code == 404 and json.loads(data)["status"] == "error"
+
+    called = []
+    monkeypatch.setattr(app.ThreadingHTTPServer, "handle_error", lambda self, req, addr: called.append(addr))
+    try:
+        raise ValueError("원래 예외")
+    except ValueError:
+        srv.handle_error(None, ("127.0.0.1", 1234))
+    assert called == [("127.0.0.1", 1234)]
+
+
+def test_two_saves_same_second_both_kept(tmp_path):
+    n = 20
+    barrier = threading.Barrier(n)
+    results = []
+    errors = []
+    lock = threading.Lock()
+
+    def worker(i):
+        try:
+            barrier.wait()
+            out = _save(tmp_path, text=f"동시 저장 {i}")
+            with lock:
+                results.append(out["id"])
+        except Exception as exc:  # pragma: no cover
+            with lock:
+                errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(n)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+
+    assert errors == []
+    assert len(results) == n and len(set(results)) == n
+    assert len(list((tmp_path / "feedback").iterdir())) == n
+    for item_id in results:
+        folder = tmp_path / "feedback" / item_id
+        assert {p.name for p in folder.iterdir()} == {"README.txt", "state.json", "errors.txt"}
+
+
+def test_lone_surrogate_is_saved(tmp_path):
+    bad = "앞\ud83d뒤"
+    err = [{"at": NOW.isoformat(timespec="seconds"), "where": "GET \ud83d", "message": "실패 \ud83d", "detail": "trace \ud83d", "count": 1}]
+    out = feedback.save(
+        tmp_path,
+        {"kind": "report", "text": bad, "client": {"title": bad, "page_errors": ["오류" + "\ud83d"]}},
+        server_info={"note": bad},
+        errors=err,
+        now=NOW,
+    )
+    folder = tmp_path / "feedback" / out["id"]
+    for name in ("state.json", "README.txt", "errors.txt"):
+        content = (folder / name).read_text(encoding="utf-8")
+        assert "\ufffd" in content
+        assert not any(0xD800 <= ord(ch) <= 0xDFFF for ch in content)
+    state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
+    assert state["text"] == "앞\ufffd뒤"
+    assert state["client"]["page_errors"] == ["오류\ufffd"]
+    assert state["server"]["note"] == "앞\ufffd뒤"
+
+
+def test_failed_write_leaves_no_half_folder(tmp_path, monkeypatch):
+    kept = _save(tmp_path, text="먼저 저장됨")
+    real_write = feedback._write_text
+
+    def fail_on_readme(path, content):
+        if path.name == "README.txt":
+            raise OSError("쓰기 실패")
+        return real_write(path, content)
+
+    monkeypatch.setattr(feedback, "_write_text", fail_on_readme)
+    with pytest.raises(OSError, match="쓰기 실패"):
+        _save(tmp_path, text="반쯤 저장")
+    assert [p.name for p in (tmp_path / "feedback").iterdir()] == [kept["id"]]

@@ -22,6 +22,7 @@ import argparse
 import json
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -43,10 +44,19 @@ ID_RE = re.compile(r"^\d{8}-\d{6}-(?:report|idea)(?:-\d+)?$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _VIEWPORT_RE = re.compile(r"^\d{2,5}x\d{2,5}$")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+
+
+def _clean_text(value: str) -> str:
+    return _SURROGATE_RE.sub("\ufffd", value)
+
+
+def _write_text(path: Path, content: str) -> None:
+    path.write_text(_clean_text(content), encoding="utf-8")
 
 
 def _one_line(value, limit: int) -> str:
-    return " ".join(_CTRL_RE.sub("", str(value)).split())[:limit]
+    return " ".join(_clean_text(_CTRL_RE.sub("", str(value))).split())[:limit]
 
 
 class ErrorLog:
@@ -59,7 +69,7 @@ class ErrorLog:
     def add(self, where: str, message: str, detail: str = "", now: datetime | None = None) -> None:
         item = {"at": (now or datetime.now()).isoformat(timespec="seconds"),
                 "where": _one_line(where, 120), "message": _one_line(message, MAX_ERR_LEN),
-                "detail": _CTRL_RE.sub("", str(detail))[-MAX_DETAIL_LEN:], "count": 1}
+                "detail": _clean_text(_CTRL_RE.sub("", str(detail)))[-MAX_DETAIL_LEN:], "count": 1}
         with self._lock:
             last = self._items[-1] if self._items else None
             if last and last["where"] == item["where"] and last["message"] == item["message"]:
@@ -116,13 +126,15 @@ def clean_client(raw) -> dict:
     return out
 
 
-def _folder_for(base: Path, stamp: str, kind: str) -> Path:
-    cand = base / f"{stamp}-{kind}"
-    i = 2
-    while cand.exists():
-        cand = base / f"{stamp}-{kind}-{i}"
-        i += 1
-    return cand
+def _make_folder(base: Path, stamp: str, kind: str, max_tries: int = 50) -> Path:
+    for i in range(1, max_tries + 1):
+        cand = base / (f"{stamp}-{kind}" if i == 1 else f"{stamp}-{kind}-{i}")
+        try:
+            cand.mkdir()
+            return cand
+        except FileExistsError:
+            continue
+    raise FileExistsError("같은 시각에 저장된 신고·제안이 너무 많아요. 잠시 뒤 다시 보내 주세요.")
 
 
 def _lesson_line(client: dict) -> str:
@@ -155,7 +167,7 @@ def save(base_dir: Path, body: dict, *, server_info: dict | None = None, errors:
     raw_text = body.get("text", "")
     if not isinstance(raw_text, str):
         raise ValueError("글 모양이 잘못됐어요.")
-    text = _CTRL_RE.sub("", raw_text).replace("\r\n", "\n").strip()
+    text = _clean_text(_CTRL_RE.sub("", raw_text).replace("\r\n", "\n")).strip()
     if kind == "idea" and not text:
         raise ValueError("제안 내용을 한 줄이라도 적어 주세요.")
     if len(text) > MAX_TEXT:
@@ -165,20 +177,22 @@ def save(base_dir: Path, body: dict, *, server_info: dict | None = None, errors:
     client = clean_client(body.get("client"))
     base = Path(base_dir) / FOLDER
     base.mkdir(parents=True, exist_ok=True)
-    folder = _folder_for(base, now_dt.strftime("%Y%m%d-%H%M%S"), kind)
-    folder.mkdir()
-    created = now_dt.strftime("%Y-%m-%d %H:%M:%S")
-    pc = platform.node()
+    folder = _make_folder(base, now_dt.strftime("%Y%m%d-%H%M%S"), kind)
+    try:
+        created = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+        pc = platform.node()
 
-    state = {"id": folder.name, "kind": kind, "text": text, "created": created, "pc": pc,
-             "client": client, "server": dict(server_info or {})}
-    (folder / "state.json").write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    (folder / "README.txt").write_text("\n".join([
-        f"종류: {KINDS[kind]}", f"시각: {created}", f"PC: {pc}", f"그때 화면: {_lesson_line(client)}",
-        f"번호: {folder.name}", "", text or "(글 없음 — 화면·오류 기록만 남김)"]) + "\n", encoding="utf-8")
-    if kind == "report":
-        (folder / "errors.txt").write_text(_errors_text(errors or [], client.get("page_errors", []), ERROR_MINUTES),
-                                           encoding="utf-8")
+        state = {"id": folder.name, "kind": kind, "text": text, "created": created, "pc": pc,
+                 "client": client, "server": dict(server_info or {})}
+        _write_text(folder / "state.json", json.dumps(state, ensure_ascii=False, indent=2))
+        _write_text(folder / "README.txt", "\n".join([
+            f"종류: {KINDS[kind]}", f"시각: {created}", f"PC: {pc}", f"그때 화면: {_lesson_line(client)}",
+            f"번호: {folder.name}", "", text or "(글 없음 — 화면·오류 기록만 남김)"]) + "\n")
+        if kind == "report":
+            _write_text(folder / "errors.txt", _errors_text(errors or [], client.get("page_errors", []), ERROR_MINUTES))
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
     prune(base, keep_done)
     return {"id": folder.name, "folder": f"{FOLDER}/{folder.name}", "kind": kind}
 
@@ -190,7 +204,6 @@ def prune(feedback_dir: Path, keep_done: int = KEEP_DONE) -> list[str]:
     done = sorted(p for p in feedback_dir.iterdir() if p.is_dir() and ID_RE.match(p.name) and (p / DONE_FILE).is_file())
     removed = []
     for old in done[:max(0, len(done) - keep_done)]:
-        import shutil
         shutil.rmtree(old, ignore_errors=True)
         removed.append(old.name)
     return removed
@@ -230,7 +243,7 @@ def mark_done(base_dir: Path, item_id: str, note: str = "", now: datetime | None
         raise ValueError("그 번호의 신고·제안이 없어요.")
     stamp = (now or datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
     path = folder / DONE_FILE
-    path.write_text(f"처리: {stamp}\n{_one_line(note, 500)}\n", encoding="utf-8")
+    _write_text(path, f"처리: {stamp}\n{_one_line(note, 500)}\n")
     return path
 
 

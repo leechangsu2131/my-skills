@@ -538,6 +538,14 @@ lf.form.gfnOpenMenu(menuId);
 
 ## 🟢 해결됨
 
+### ISSUE-019: 사업비 정산 서식의 「지출실적조회(지출결의)」 값을 담당교사 메뉴에서 읽기 (2026-12-23)
+- **상태**: 🟢 해결
+- **증상**: 서식 안내는 `지출관리 > 지출장부 > 지출현황 > 지출실적조회` 인데 교사 계정에는 지출관리 메뉴가 없다. ISSUE-016 CSV 의 `업무유형`·`진행상태`(일반 / 지출결의결재완료)는 품의 화면 표기라 이 서식 값(지출 / 지급확정)과 다르다.
+- **해결**: 학교회계 `gfnOpenMenu('A00FAA0101001')`(사업관리카드 담당) → 조회 → `지출실적조회` 단추 → 팝업 `FAABSMCSCEM302P07`. `tabExpdAcrslt` 1번 탭(지출결의)로 바꾸고 `calDteFrom` 을 넓혀 조회(기본은 한 달) → **그 탭 폼의 격자 `getBindDataset()`** 에서 읽는다. 팝업 바로 아래 `dsMain` 은 원인행위 탭 것이다.
+- **열**: 일자 `decisDte`(지출결의일자) · 확정일자 `dcsnDte` · 번호 `indictSclCaatNo` · 업무유형 `decisTySeNm` · 진행상태 `sclExpdStsSeNm` · 지출액 `decisAmt` · 산출내역 `cptBasisCn`.
+- **주의**: 넥사크로 컴포넌트를 훑을 때 Div 만 `.form` 으로 내려가고 본 폼은 `Set` 으로 거른다. 단추의 `.form` 은 부모라 되돌이를 돌아 탭이 멈춘다. `Page.captureScreenshot` 도 이 탭에서 응답이 없어 쓰지 않는다. `playwright_gongmun_search.py` 뒤 탭이 멈추면 새로고침하고, 메뉴 호출은 `setTimeout` 으로 띄운다.
+- **관련 파일**: `my-skills-data\admin-edufine\report-form2-1223\`(k1 문서등록대장 검색, k4 공문 받기, k9~k12 지출실적, x2 서식 채우기)
+
 ### ISSUE-018: 저장한 품의에 품목 더하기 — `append` 명령 (2026-12-22)
 - **상태**: 🟢 해결 (2026-12-22)
 - **요청**: 동아리 잔액으로 공을 사는 품의를 저장한 뒤, 교사가 "남는 돈으로 제기 사서 1,000원 미만으로 남기자".

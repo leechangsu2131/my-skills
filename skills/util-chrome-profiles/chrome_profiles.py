@@ -19113,6 +19113,8 @@ class Manager(QMainWindow):
             self._shell_results = [r for r in self._shell_results if not any(r is g for g in group)]
             for r in group:
                 r.put_at = time.time()
+                if not any(r is x for x in self._shell_history):   # 단축키로 바로 넣은 것도 '누가 시켰나'에
+                    self._shell_history = [*self._shell_history, r][-shell_result.KEEP_RESULTS:]
             self._save_shell_results()
             confirm_signal(191, f"명령 창 결과 넣음: {label}")
             self.popup.show_text(f"📋 {label} 입력칸에 결과를 넣었습니다 — 보고 보내세요", 5)

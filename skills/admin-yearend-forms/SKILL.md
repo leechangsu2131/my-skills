@@ -39,7 +39,7 @@ python fill_hwpx.py fill "<받은 서식>.hwpx" forms\<서식>.json "<결과>.hw
 ```
 - 결과 파일은 받은 서식 옆에 `_이름_초안.hwpx` 로 둔다. 원본은 건드리지 않는다.
 - 끝에 찍히는 '남은 【 】'만 선생님께 **한 번에 묶어** 여쭙는다. 답을 답 파일에 넣고 3을 다시 돈다.
-- 한글에서 한 번 열어 줄바꿈을 확인해 달라고 한다(이 도구는 한글로 열어 보지 못한다).
+- 다 채우면 `python hwp_check.py "<결과>.hwpx"` — 한글로 숨겨 열어 실제 쪽수·PDF·쪽 그림·남은 【 】을 본다. 결과보고서처럼 글을 쓰는 문서는 [docs/knowhow/school-reports.md](../../docs/knowhow/school-reports.md).
 
 ## 학급 편성 (12월, 학교 '학급 편성 계획' + 엑셀 서식1·2)
 ```powershell

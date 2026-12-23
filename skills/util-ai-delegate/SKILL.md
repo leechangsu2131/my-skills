@@ -142,6 +142,7 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 `요청.md`: 고칠 파일, 지금 증상(로그 줄), 바라는 동작, 시험 명령(예: `relogin codex yi2131-21`), 끝나면 테스트 통과·커밋까지. 비밀값은 적지 않는다(.env 에서 읽게).
 
 ## 보고서·서식 일 맡기기 (12-15 AI 배움터 결과보고서)
+**맡기기 전에 [docs/knowhow/school-reports.md](../../docs/knowhow/school-reports.md)** — 근거 찾는 곳·쓰는 법·한글 쪽수 확인·다른 보고서와 겹치는 것.
 **어디에**: 학교 보고서·서식(hwpx) 일은 Edge 네이버(yi2131@naver.com) 계정의 **'보고서 작성' 프로젝트**에 맡긴다. 이 계정에 hwpx 스킬이 있고, 선생님이 이 일을 위해 따로 만든 프로젝트다. 현황판 `new_chat` 에 `"project": "보고서 작성"` 과 files 를 준다(util-chrome-profiles ISSUE-110).
 작업자(claude.ai 대화)가 서식을 채우면, 모르는 칸은 【 】로 남긴다. 지어내지 않게 한 것은 맞다. 다만 그 뒤에 이 순서를 이어야 선생님 몫이 준다.
 1. **증빙·자료 붙이기**: 안티그래비티에 맡긴다(`run --engine agy --full`). 대화 읽기(`dashboard.py chat`) → 파일 찾기 → 현황판 `reply`+files 로 보낸다. 학생 이름·성적 파일은 빼게 한다.

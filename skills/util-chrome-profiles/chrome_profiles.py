@@ -11774,6 +11774,7 @@ class Manager(QMainWindow):
         if key in self.manual_continue and status != "답하는 중" and not hard:
             kind, kind_note = "ask", "직접 이어서 필요 — 누를 단추 없음"
         chat_url = self.windows[hwnd].get("chat_url") or "" if hwnd else ""
+        queued = self.line_up_rows(key)
         if other:
             chat_url = other["url"]
             kind_note = " · ".join(x for x in (kind_note, f"👁 보는 중: {other['viewing'][:30]}") if x)
@@ -11789,7 +11790,7 @@ class Manager(QMainWindow):
         return {
             "kind": kind, "kind_note": kind_note, "blocked": blocked, "viewing": other["viewing"] if other else "",
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
-            "commands": cmds, "merge_request": merge_req,
+            "commands": cmds, "merge_request": merge_req, "line_up": queued,
             "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "role": self.worker_role(key), "open": bool(hwnds), "name": name, "worker": worker,
             "chat_title": display_title, "first_title": first_title, "ask_text": ask_text,
             "finished": finished, "finish_note": finish_note,
@@ -12064,6 +12065,24 @@ class Manager(QMainWindow):
                 item = work_board.add_todo(self.cfg.setdefault("todo_items", {}), req["text"], req.get("group", ""))
                 self.save()
                 self.dashboard_note(0, f"📋 할 일 더함 — {item['text'][:60]}")
+            elif action == "line_up_add":
+                if key not in self.profile_info or self.is_memo(key):
+                    why = "메모 계정" if key in self.profile_info else "모르는 계정"
+                    self.dashboard_note(0, f"다음 차례 거절 — {why}")
+                    automation_log("다음 차례 명령", [f"거절: {why}"])
+                    continue
+                result = self._add_to_line_up(key, req.get("text", ""), self.group_of_key(key) or "")
+                if result.get("ok"):
+                    confirm_signal(195, f"명령으로 다음 차례 넣음: {result['name']} · {result['no']}번째", cooldown=0)
+                else:
+                    why = str(result.get("why") or "넣지 못함")
+                    self.dashboard_note(0, f"다음 차례 거절 — {why}")
+                    automation_log("다음 차례 명령", [f"거절: {why}"])
+            elif action == "line_up_remove":
+                ok = self.line_up_remove(req.get("id", ""))
+                msg = "다음 차례에서 뺌" if ok else "다음 차례에서 못 뺌 — 없는 id 또는 이미 처리됨"
+                self.dashboard_note(0, msg)
+                automation_log("다음 차례 명령", [msg])
             elif action == "todo_set" and req.get("id"):
                 if work_board.set_state(self.cfg.setdefault("todo_items", {}), req["id"], req.get("state", "")):
                     self.save()
@@ -18022,32 +18041,7 @@ class Manager(QMainWindow):
             return {"ok": False, "status": "no_account", "why": "계정 키 없음"}
 
         if mode == "line_up":
-            sid = str(self.sid(who_key) or "").strip()
-            if not sid:
-                return {"ok": False, "status": "no_account", "why": "계정이 비어 있음"}
-            todos = self.cfg.setdefault("todo_items", {})
-            added = line_up.add(todos, sid, raw_message, group, now=datetime.fromtimestamp(ts))
-            if not added.get("ok"):
-                return {"ok": False, "status": "line_up_rejected", "why": str(added.get("why") or "차례에 넣지 못함")}
-            label_name = self._failure_name(who_key, who_name)
-            if group:
-                self._last_assign_group = group
-            if hasattr(self, "save"):
-                self.save()
-            try:
-                automation_log("다음 차례로 넣음", [f"{label_name} · {added['no']}번째 — {raw_message[:80]} (ISSUE-186)"])
-            except Exception:
-                pass
-            if hasattr(self, "dashboard_note"):
-                self.dashboard_note(0, f"📌 {label_name} 다음 차례로 ({added['no']}번째) — {raw_message[:40]}")
-            if not self._line_up_timer.isActive():
-                self._line_up_timer.start()
-            self._refresh_side_bar_if_visible()
-            return {
-                "ok": True, "status": "lined_up", "mode": "line_up",
-                "who_key": who_key, "name": label_name, "todo_id": added["tid"],
-                "no": added["no"], "message": raw_message,
-            }
+            return self._add_to_line_up(who_key, raw_message, group, who_name=who_name, ts=ts)
 
         if where == "하던 대화" and not chat_url:
             return {"ok": False, "status": "no_url", "why": "대화 주소 없음"}
@@ -18630,6 +18624,38 @@ class Manager(QMainWindow):
         if brief_rows.activate(row, cache.repo, cache.running, confirm, QApplication.clipboard().setText,
                                lambda text: self.statusBar().showMessage(text, 15000)):
             QTimer.singleShot(3000, self, self.start_brief_scan)
+
+    def _add_to_line_up(self, who_key: str, raw_message: str, group: str = "", *,
+                        who_name: str = "", ts: float | None = None) -> dict:
+        """계정의 다음 차례에 일을 넣고 저장·타이머·띠 갱신까지 함께 한다(ISSUE-186·195)."""
+        sid = str(self.sid(who_key) or "").strip()
+        if not sid:
+            return {"ok": False, "status": "no_account", "why": "계정이 비어 있음"}
+        when = time.time() if ts is None else float(ts)
+        todos = self.cfg.setdefault("todo_items", {})
+        added = line_up.add(todos, sid, raw_message, group, now=datetime.fromtimestamp(when))
+        if not added.get("ok"):
+            return {"ok": False, "status": "line_up_rejected", "why": str(added.get("why") or "차례에 넣지 못함")}
+        label_name = self._failure_name(who_key, who_name)
+        if group:
+            self._last_assign_group = group
+        if hasattr(self, "save"):
+            self.save()
+        try:
+            automation_log("다음 차례로 넣음", [f"{label_name} · {added['no']}번째 — {raw_message[:80]} (ISSUE-186)"])
+        except Exception:
+            pass
+        if hasattr(self, "dashboard_note"):
+            self.dashboard_note(0, f"📌 {label_name} 다음 차례로 ({added['no']}번째) — {raw_message[:40]}")
+        timer = getattr(self, "_line_up_timer", None)
+        if timer is not None and not timer.isActive():
+            timer.start()
+        self._refresh_side_bar_if_visible()
+        return {
+            "ok": True, "status": "lined_up", "mode": "line_up",
+            "who_key": who_key, "name": label_name, "todo_id": added["tid"],
+            "no": added["no"], "message": raw_message,
+        }
 
     def line_up_rows(self, key: str) -> list[dict]:
         """계정 key 의 남은 줄 세우기 차례 목록(번호 순, ISSUE-186)."""

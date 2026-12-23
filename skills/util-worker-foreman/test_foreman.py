@@ -1476,3 +1476,128 @@ def test_send_to_viewed_chat_when_other_chat_waits():
     assert fm.on_chat({**card, "viewing": "x", "recents": [{"url": want, "current": True}]}, want)
     assert not fm.on_chat({"chat_url": other, "viewing": ""}, want, "T101 검토")
     assert fm.check_send(draft, {**card, "viewing": "", "chat_url": want}, judged=True).startswith("매니저가")
+
+
+def test_next_help_is_read_only_and_warns_approval(monkeypatch, capsys):
+    monkeypatch.setattr(fm, "call", lambda *a, **k: pytest.fail("help must not call manager"))
+    fm.main(["next", "--help"])
+    out = capsys.readouterr().out
+    assert "사용법: python foreman.py next" in out
+    assert "승인" in out and "--go" in out
+
+
+def test_next_show_and_preview_do_not_post(tmp_path, monkeypatch, capsys):
+    s = state()
+    s["groups"][0]["cards"][1]["line_up"] = [
+        {"tid": "aaaaaaaaaaaa", "no": 1, "text": "첫째 긴 작업 내용", "short": "첫째 긴 작업 내용"},
+    ]
+    calls = []
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: calls.append((m, p, body)) or s)
+
+    # 글 없이 부르면 남은 차례만 보여 줌
+    fm.cmd_next(["162"])
+    out = capsys.readouterr().out
+    assert "162" in out and "1번 [aaaaaaaaaaaa]" in out and "첫째 긴 작업 내용" in out
+    assert all(m == "GET" for m, _, _ in calls)
+
+    # --text 만 주면 미리보기만, POST 없음
+    calls.clear()
+    fm.cmd_next(["162", "--text", "두 번째 일"])
+    out = capsys.readouterr().out
+    assert "미리보기" in out and "두 번째 일" in out and "승인" in out
+    assert all(m == "GET" for m, _, _ in calls)
+
+    # --file 만 주면 파일 읽어 미리보기만, POST 없음
+    msg_file = tmp_path / "next_msg.md"
+    msg_file.write_text("파일에서 읽은 다음 일\n둘째 줄", encoding="utf-8")
+    calls.clear()
+    fm.cmd_next(["162", "--file", str(msg_file)])
+    out = capsys.readouterr().out
+    assert "미리보기" in out and "파일에서 읽은 다음 일" in out
+    assert all(m == "GET" for m, _, _ in calls)
+
+    # --remove 만 주면 미리보기만, POST 없음
+    calls.clear()
+    fm.cmd_next(["162", "--remove", "1"])
+    out = capsys.readouterr().out
+    assert "미리보기" in out and "aaaaaaaaaaaa" in out
+    assert all(m == "GET" for m, _, _ in calls)
+
+
+def test_next_go_add_rereads_and_confirms(monkeypatch, capsys):
+    monkeypatch.setattr(fm, "NEXT_WAIT_SECONDS", 0.0)
+    before = state()
+    before["groups"][0]["cards"][1]["line_up"] = []
+    after = state()
+    after["groups"][0]["cards"][1]["line_up"] = [
+        {"tid": "bbbbbbbbbbbb", "no": 1, "text": "새 다음 일", "short": "새 다음 일"},
+    ]
+    calls = []
+    gets = [before, after]
+
+    def fake_call(m, p, body=None):
+        calls.append((m, p, body))
+        if m == "GET":
+            return gets.pop(0)
+        return {"ok": True}
+
+    monkeypatch.setattr(fm, "call", fake_call)
+    fm.cmd_next(["162", "--text", "새 다음 일", "--go"])
+    out = capsys.readouterr().out
+    assert "넣음 확인" in out and "1번째" in out and "bbbbbbbbbbbb" in out
+    assert calls[0][0] == "GET"
+    assert calls[1] == ("POST", "/api/action",
+                        {"action": "line_up_add", "key": "Profile 2", "hwnd": 12, "text": "새 다음 일"})
+    assert calls[2][0] == "GET"
+
+
+def test_next_go_reports_reason_when_not_added(monkeypatch):
+    monkeypatch.setattr(fm, "NEXT_WAIT_SECONDS", 0.0)
+    before = state()
+    before["groups"][0]["cards"][1]["line_up"] = []
+    after = state()
+    after["groups"][0]["cards"][1]["line_up"] = []
+    after["log"] = [{"seq": 1, "hwnd": 0, "text": "다음 차례 거절 — 계정마다 3개까지 줄 세울 수 있음"}]
+    gets = [before, after]
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: gets.pop(0) if m == "GET" else {"ok": True})
+
+    with pytest.raises(SystemExit) as exc:
+        fm.cmd_next(["162", "--text", "넷째 일", "--go"])
+    assert "계정마다 3개까지" in str(exc.value)
+
+
+def test_next_go_remove_rereads_and_confirms(monkeypatch, capsys):
+    monkeypatch.setattr(fm, "NEXT_WAIT_SECONDS", 0.0)
+    before = state()
+    before["groups"][0]["cards"][1]["line_up"] = [
+        {"tid": "cccccccccccc", "no": 1, "text": "뺄 일", "short": "뺄 일"},
+    ]
+    after = state()
+    after["groups"][0]["cards"][1]["line_up"] = []
+    calls = []
+    gets = [before, after]
+
+    def fake_call(m, p, body=None):
+        calls.append((m, p, body))
+        return gets.pop(0) if m == "GET" else {"ok": True}
+
+    monkeypatch.setattr(fm, "call", fake_call)
+    fm.cmd_next(["162", "--remove", "1", "--go"])
+    out = capsys.readouterr().out
+    assert "뺌 확인" in out and "cccccccccccc" in out
+    assert calls[1] == ("POST", "/api/action",
+                        {"action": "line_up_remove", "key": "Profile 2", "hwnd": 12, "id": "cccccccccccc"})
+
+
+def test_next_refuses_same_work_and_too_long_text_before_posting(monkeypatch):
+    s = state()
+    s["groups"][0]["cards"][1]["line_up"] = [{"tid": "aaaaaaaaaaaa", "no": 1, "text": "같은 일", "short": "같은 일"}]
+    calls = []
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: calls.append(m) or s)
+    with pytest.raises(SystemExit) as exc:
+        fm.cmd_next(["162", "--text", "같은  일", "--go"])
+    assert "이미 있습니다" in str(exc.value)
+    with pytest.raises(SystemExit) as exc:
+        fm.cmd_next(["162", "--text", "가" * (fm.NEXT_MAX_TEXT + 1), "--go"])
+    assert "너무 깁니다" in str(exc.value)
+    assert "POST" not in calls

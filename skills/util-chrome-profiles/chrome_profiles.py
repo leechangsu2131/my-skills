@@ -41,6 +41,8 @@ import dashboard  # noqa: E402
 import task_board  # noqa: E402
 import task_done  # noqa: E402
 import item_links  # noqa: E402
+import brief_rows  # noqa: E402
+import line_up  # noqa: E402
 import command_queue  # noqa: E402
 import state_log  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
@@ -8213,6 +8215,7 @@ class Manager(QMainWindow):
                                          10000)
             if self.writer_role:
                 self.save()   # 이 PC 자신의 pending 파일은 여기서 지우지 않음 — 저절로 다시 켜진 프로세스면 메모리에 없으니 absorb_pending_files 가 합친 뒤 지움(ISSUE-112)
+                self._check_line_up_unsure()
 
     def refresh_title(self) -> None:
         notes = [n for n in (getattr(self, "_code_note", ""), getattr(self, "_writer_note", "")) if n]
@@ -16182,6 +16185,8 @@ class Manager(QMainWindow):
         self.send_queue_timer.timeout.connect(self._pump_send_queue)
         self._reply_sending = False
         self._ensure_assign_line_state()
+        self._check_line_up_unsure()
+        self._init_brief_rows()
         if self.send_queue.waiting_urls():
             self.send_queue_timer.start()
 
@@ -16344,8 +16349,14 @@ class Manager(QMainWindow):
     def _send_assign_from_card(self, plan: dict) -> bool:
         res = self.assign_line_send(plan)
         if res.get("ok"):
+            self._last_assign_reject_why = ""
             self._refresh_side_bar_if_visible()
             return True
+        why = str(res.get("why") or "").strip()
+        self._last_assign_reject_why = why
+        card = getattr(self, "answer_card", None)
+        if card is not None and hasattr(card, "set_assign_error"):
+            card.set_assign_error(why)
         return False
 
     def _ensure_answer_card(self):
@@ -16609,6 +16620,17 @@ class Manager(QMainWindow):
             self._assign_timer = QTimer(self)
             self._assign_timer.setInterval(1000)
             self._assign_timer.timeout.connect(self._pump_assign_queue)
+        if not hasattr(self, "_line_up_watch"):
+            self._line_up_watch = line_up.FinishWatch()
+        if not hasattr(self, "_line_up_checked_unsure"):
+            self._line_up_checked_unsure = False
+        if not hasattr(self, "_line_up_timer"):
+            self._line_up_timer = QTimer(self)
+            self._line_up_timer.setInterval(5000)
+            self._line_up_timer.timeout.connect(self._pump_line_up)
+        todos = (getattr(self, "cfg", None) or {}).get("todo_items")
+        if isinstance(todos, dict) and line_up.counts(todos) and not self._line_up_timer.isActive():
+            self._line_up_timer.start()
 
     def cached_unassigned_tasks(self) -> list[dict]:
         """배경에서 5분마다 셈해 둔 안 잡은 일 목록(띠 3초 갱신 전용, task_tab_rows 호출 없음, ISSUE-185)."""
@@ -16732,7 +16754,11 @@ class Manager(QMainWindow):
                 rq.take_failed(url)
                 jobs.append(meta)
         urls.clear()
+        todos = (getattr(self, "cfg", None) or {}).get("todo_items")
         for job in jobs:
+            tid = str(job.get("todo_id") or "").strip()
+            if tid and isinstance(todos, dict) and str((todos.get(tid) or {}).get("queue_sid") or "").strip():
+                continue
             self._return_assign_to_todo(job)
 
     def _prepare_assign_window(self, hwnd: int, url: str = "") -> str:
@@ -16768,6 +16794,8 @@ class Manager(QMainWindow):
         profiles = getattr(self, "profiles", None) or {}
         rec_order = {"new": 0, "continue": 0, "look": 1, "wait": 2, "": 3}
 
+        todos_map = (getattr(self, "cfg", None) or {}).get("todo_items")
+        queue_counts = line_up.counts(todos_map) if isinstance(todos_map, dict) else {}
         accounts: list[dict] = []
         chats: list[dict] = []
         seen_chats: set[tuple[str, str]] = set()
@@ -16882,6 +16910,7 @@ class Manager(QMainWindow):
                     "state": state,
                     "free_at": free_at,
                     "open": open_,
+                    "queue_count": queue_counts.get(sid, 0),
                 })
 
         last_group = str(
@@ -16932,6 +16961,35 @@ class Manager(QMainWindow):
 
         if not who_key:
             return {"ok": False, "status": "no_account", "why": "계정 키 없음"}
+
+        if mode == "line_up":
+            sid = str(self.sid(who_key) or "").strip()
+            if not sid:
+                return {"ok": False, "status": "no_account", "why": "계정이 비어 있음"}
+            todos = self.cfg.setdefault("todo_items", {})
+            added = line_up.add(todos, sid, raw_message, group, now=datetime.fromtimestamp(ts))
+            if not added.get("ok"):
+                return {"ok": False, "status": "line_up_rejected", "why": str(added.get("why") or "차례에 넣지 못함")}
+            label_name = self._failure_name(who_key, who_name)
+            if group:
+                self._last_assign_group = group
+            if hasattr(self, "save"):
+                self.save()
+            try:
+                automation_log("다음 차례로 넣음", [f"{label_name} · {added['no']}번째 — {raw_message[:80]} (ISSUE-186)"])
+            except Exception:
+                pass
+            if hasattr(self, "dashboard_note"):
+                self.dashboard_note(0, f"📌 {label_name} 다음 차례로 ({added['no']}번째) — {raw_message[:40]}")
+            if not self._line_up_timer.isActive():
+                self._line_up_timer.start()
+            self._refresh_side_bar_if_visible()
+            return {
+                "ok": True, "status": "lined_up", "mode": "line_up",
+                "who_key": who_key, "name": label_name, "todo_id": added["tid"],
+                "no": added["no"], "message": raw_message,
+            }
+
         if where == "하던 대화" and not chat_url:
             return {"ok": False, "status": "no_url", "why": "대화 주소 없음"}
 
@@ -17177,6 +17235,340 @@ class Manager(QMainWindow):
 
         if not queue and timer.isActive():
             timer.stop()
+
+    def _resolve_key_of_sid(self, sid: str) -> str:
+        s = str(sid or "").strip()
+        if not s:
+            return ""
+        if hasattr(self, "key_of_sid") and hasattr(self, "profile_info") and hasattr(self, "cfg_version"):
+            found = self.local_key(s)
+            if found:
+                return str(found)
+        for k in (getattr(self, "profiles", None) or {}):
+            if self.sid(k) == s:
+                return str(k)
+        return ""
+
+    def _account_queue_busy(self, key: str) -> bool:
+        """답 보내기 줄·맡기기 줄에 그 계정 것이 있는지(대기·재시도 포함, ISSUE-186)."""
+        k = str(key or "").strip()
+        if not k:
+            return True
+        rq = getattr(self, "send_queue", None)
+        if rq is not None:
+            for it in getattr(rq, "_items", ()):
+                if str(getattr(it, "key", "") or "").strip() == k:
+                    return True
+        for job in getattr(self, "_assign_queue", None) or ():
+            if str(job.get("who_key") or "").strip() == k:
+                return True
+        for meta in (getattr(self, "_assign_queue_urls", None) or {}).values():
+            if isinstance(meta, dict) and str(meta.get("key") or "").strip() == k:
+                return True
+        return False
+
+    def _check_line_up_unsure(self) -> list[str]:
+        """켤 때 한 번 저장 담당이면 queue_wait 가 남은 차례를 실패 줄로 알린다(ISSUE-186)."""
+        self._ensure_assign_line_state()
+        if getattr(self, "_line_up_checked_unsure", False):
+            return []
+        if not getattr(self, "writer_role", False):
+            return []
+        self._line_up_checked_unsure = True
+        todos = (getattr(self, "cfg", None) or {}).get("todo_items")
+        if not isinstance(todos, dict):
+            return []
+        tids = line_up.unsure(todos)
+        if not tids:
+            return []
+        if hasattr(self, "save"):
+            self.save()
+        for tid in tids:
+            item = todos.get(tid) or {}
+            sid = str(item.get("sid") or "").strip()
+            key = self._resolve_key_of_sid(sid)
+            name = self._failure_name(key, sid)
+            raw_message = str(item.get("full") or item.get("text") or "").strip()
+            self._note_assign_failure(name, self.ASSIGN_UNKNOWN_REASON, message=raw_message)
+        return tids
+
+    def _reply_line_up_state(self, reply: dict) -> tuple[str, str]:
+        """이미 읽어 둔 self.replies[hwnd] 에서 (state, sig) 만 꺼낸다(창을 새로 읽지 않음, ISSUE-186)."""
+        if not isinstance(reply, dict) or reply.get("sleeping"):
+            return "", ""
+        chat = reply.get("chat") if isinstance(reply.get("chat"), dict) else None
+        status = str(reply.get("status") or "").strip()
+        msgs = (chat or {}).get("messages") or []
+        last_who = str(msgs[-1].get("who") or "") if msgs and isinstance(msgs[-1], dict) else ""
+        if (chat and chat.get("streaming")) or status in ("답하는 중", "보낸 뒤 대기") or (last_who and last_who != "Claude"):
+            state = "midway"
+        elif status == "내 답 필요":
+            state = "asking"
+        elif status == "일시 중지":
+            state = ""
+        else:
+            last_text = last_reply_text(chat) if chat else str(reply.get("last_text") or "")
+            state, _why = reply_finish_state(last_text)
+        raw_sig = reply.get("sig")
+        if raw_sig:
+            sig = str(raw_sig).strip()
+        else:
+            last_for_sig = last_reply_text(chat) if chat else str(reply.get("last_text") or "")
+            sig = f"{len(msgs)}|{last_for_sig}|{status}" if (msgs or last_for_sig) else ""
+        return state, sig
+
+    LINE_UP_FRESH_SECONDS = 90.0   # 이보다 오래전에 읽은 '끝남'만 믿고 보내지 않는다
+
+    def _pump_line_up(self, *, now: float | None = None, idle_seconds: float | None = None) -> None:
+        """차례에 선 일을 조건이 모두 맞을 때 하나씩 지금 보고 있는 대화에 이어 보낸다(ISSUE-186)."""
+        self._ensure_assign_line_state()
+        timer = self._line_up_timer
+        if not getattr(self, "writer_role", False):
+            return
+        self._check_line_up_unsure()
+        todos = (getattr(self, "cfg", None) or {}).get("todo_items")
+        if not isinstance(todos, dict):
+            if timer.isActive():
+                timer.stop()
+            return
+        queued_counts = line_up.counts(todos)
+        if not queued_counts:
+            if timer.isActive():
+                timer.stop()
+            return
+
+        ts = time.time() if now is None else float(now)
+        now_dt = datetime.fromtimestamp(ts)
+        watch = self._line_up_watch
+        windows = getattr(self, "windows", None) or {}
+        title_cache = getattr(self, "_window_title_cache", None) or {}
+        replies = getattr(self, "replies", None) or {}
+        rq = getattr(self, "send_queue", None)
+
+        from send_queue import IDLE_SECONDS
+        idle = user_idle_seconds() if idle_seconds is None else float(idle_seconds)
+        card = getattr(self, "answer_card", None)
+        composing = bool(card.is_composing()) if card is not None else False
+        global_busy = (
+            getattr(self, "_assign_sending", False)
+            or getattr(self, "_reply_sending", False)
+            or bool(rq is not None and getattr(rq, "_sending_url", None))
+        )
+        can_send = (not global_busy) and idle >= IDLE_SECONDS and (not composing)
+
+        for sid in list(queued_counts):
+            key = self._resolve_key_of_sid(sid)
+            if not key:
+                watch.reset(sid)
+                continue
+            hard_paused = bool(self.is_hard_pause(key))
+            resume = self.pause_of(key)
+            soft_paused = bool(resume and resume > now_dt)
+            if hard_paused or soft_paused:
+                watch.reset(sid)
+                continue
+            hwnds = prioritize_claude_hwnds(
+                [h for h, st in windows.items() if st.get("key") == key],
+                title_fn=lambda h: title_cache.get(h, ""),
+            )
+            if not hwnds:
+                watch.reset(sid)
+                continue
+            live_hwnd = hwnds[0]
+            raw_url = str((windows.get(live_hwnd) or {}).get("chat_url") or "").strip()
+            url = extract_chat_url(raw_url) or raw_url
+            if not url:
+                watch.reset(sid)
+                continue
+            state, sig = self._reply_line_up_state(replies.get(live_hwnd))
+            seen = float((replies.get(live_hwnd) or {}).get("seen") or 0.0)   # 창을 실제로 읽은 때 — 같은 옛 값을 두 번 본 것은 '두 번 읽음'이 아니다
+            if not watch.note(sid, url, sig, state, seen) or ts - seen > self.LINE_UP_FRESH_SECONDS:
+                continue
+            if not can_send or self._account_queue_busy(key):
+                continue
+            tid = line_up.next_to_send(todos, sid, sig)
+            if not tid:
+                continue
+            item = todos.get(tid)
+            if not isinstance(item, dict):
+                continue
+            raw_message = str(item.get("full") or item.get("text") or "").strip()
+            if not raw_message:
+                continue
+            full_message = item_links.compose_assign_message(raw_message, work_board.STATUS_HINT)
+            label_name = self._failure_name(key)
+
+            if not line_up.begin(todos, tid, sig, now=now_dt):
+                continue
+            if hasattr(self, "save"):
+                self.save()
+
+            self._assign_sending = True
+            self._last_reply_error = ""
+            self._last_reply_logged = False
+            exc_raised = None
+            ok = False
+            try:
+                ok = bool(self.reply_from_dashboard(live_hwnd, full_message, url))
+            except Exception as exc:
+                exc_raised = exc
+            finally:
+                self._assign_sending = False
+
+            if exc_raised is None and ok:
+                line_up.confirm(todos, tid)
+                work_board.link_chat(todos, tid, sid, url, now=now_dt)
+                if hasattr(self, "save"):
+                    self.save()
+                watch.reset(sid)
+                left = len(line_up.rows(todos, sid))
+                confirm_signal(186, f"다음 차례 보냄: {label_name} · 남은 {left}", cooldown=0)
+                try:
+                    automation_log("다음 차례 보냄", [f"{label_name} · 남은 {left} — {raw_message[:80]} (ISSUE-186)"])
+                except Exception:
+                    pass
+                self._refresh_side_bar_if_visible()
+            else:
+                err = str(getattr(self, "_last_reply_error", "") or "").strip()
+                if exc_raised is None and ("답하는 중" in err or "앞으로 가져오지 못함" in err):
+                    verdict = line_up.fail(todos, tid)
+                    if hasattr(self, "save"):
+                        self.save()
+                    watch.reset(sid)
+                    if verdict == "stop":
+                        self._note_assign_failure(label_name, err, message=raw_message)
+                else:
+                    # 보냈는지 모르는 실패: 다시 보내지 않고 doing 그대로, queue_wait 만 푼다
+                    item.pop("queue_wait", None)
+                    item.pop("queue_sid", None)
+                    item.pop("queue_no", None)
+                    line_up._renumber(todos, sid)
+                    if hasattr(self, "save"):
+                        self.save()
+                    watch.reset(sid)
+                    self._note_assign_failure(label_name, self.ASSIGN_UNKNOWN_REASON, message=raw_message)
+                self._refresh_side_bar_if_visible()
+            break
+
+        if not line_up.counts(todos) and timer.isActive():
+            timer.stop()
+
+    # ───── 지시서를 띠에서 맡기기 (ISSUE-186 2부) ─────
+    BRIEF_FIRST_SCAN_MS = 8000
+
+    def _init_brief_rows(self) -> None:
+        self._brief_cache = brief_rows.BriefCache(
+            data_dir("util-ai-delegate") / "prompts", Path(__file__).with_name("ISSUES.md"), Path(__file__).parent,
+            on_done=lambda row: confirm_signal(186, brief_rows.done_text(row), cooldown=0))
+        self._brief_timer = QTimer(self)
+        self._brief_timer.setInterval(60_000)
+        self._brief_timer.timeout.connect(self.start_brief_scan)
+        self._brief_timer.start()
+        QTimer.singleShot(self.BRIEF_FIRST_SCAN_MS, self, self.start_brief_scan)
+
+    def start_brief_scan(self) -> None:
+        """파일·git 읽기는 배경에서. 띠는 제 새로 고침 때 캐시만 본다."""
+        cache = self._brief_cache
+
+        def work() -> None:
+            try:
+                cache.scan()
+            except Exception as exc:   # 조용히 죽으면 띠에 지시서가 안 보이는 까닭을 알 수 없다
+                automation_log("지시서 읽기", [f"실패 — {type(exc).__name__}: {str(exc)[:100]} (ISSUE-186)"])
+        run_in_background(work)
+
+    def brief_sheet_rows(self) -> list[dict]:
+        cache = getattr(self, "_brief_cache", None)
+        return cache.snapshot() if cache is not None else []
+
+    def activate_brief(self, row: dict) -> None:
+        def confirm(text: str) -> bool:
+            return QMessageBox.question(self, "지시서 맡기기", text) == QMessageBox.StandardButton.Yes
+        cache = self._brief_cache
+        if brief_rows.activate(row, cache.repo, cache.running, confirm, QApplication.clipboard().setText,
+                               lambda text: self.statusBar().showMessage(text, 15000)):
+            QTimer.singleShot(3000, self, self.start_brief_scan)
+
+    def line_up_rows(self, key: str) -> list[dict]:
+        """계정 key 의 남은 줄 세우기 차례 목록(번호 순, ISSUE-186)."""
+        k = str(key or "").strip()
+        if not k:
+            return []
+        sid = str(self.sid(k) or "").strip()
+        if not sid:
+            return []
+        todos = (getattr(self, "cfg", None) or {}).get("todo_items")
+        if not isinstance(todos, dict):
+            return []
+        out: list[dict] = []
+        for tid, item in line_up.rows(todos, sid):
+            raw = str(item.get("full") or item.get("text") or "").strip()
+            one_line = " ".join(raw.split())
+            out.append({
+                "tid": tid,
+                "no": int(item.get("queue_no") or (len(out) + 1)),
+                "text": one_line,
+                "short": one_line[:40],
+                "group": str(item.get("group") or "").strip(),
+            })
+        return out
+
+    def _show_line_up_status(self, message: str, timeout_ms: int = 8000) -> None:
+        bar = self.statusBar() if hasattr(self, "statusBar") else None
+        if bar is not None and hasattr(bar, "showMessage"):
+            bar.showMessage(message, timeout_ms)
+
+    def line_up_remove(self, tid: str) -> bool:
+        """차례에서 빼고 '적어 둔 일' 로 되돌린 뒤 저장·띠 새로 고침(ISSUE-186)."""
+        tid_clean = str(tid or "").strip()
+        if not tid_clean:
+            return False
+        todos = (getattr(self, "cfg", None) or {}).get("todo_items")
+        if not isinstance(todos, dict):
+            return False
+        if not line_up.remove(todos, tid_clean):
+            return False
+        if hasattr(self, "save"):
+            self.save()
+        if not line_up.counts(todos):
+            timer = getattr(self, "_line_up_timer", None)
+            if timer is not None and timer.isActive():
+                timer.stop()
+        self._refresh_side_bar_if_visible()
+        return True
+
+    def line_up_move(self, tid: str, key: str) -> dict:
+        """차례의 일을 다른 계정으로 옮긴다. 거절되면 상태 줄에 까닭(ISSUE-186)."""
+        tid_clean = str(tid or "").strip()
+        target_key = str(key or "").strip()
+        if not tid_clean or not target_key:
+            why = "옮길 일 또는 계정이 비어 있음"
+            self._show_line_up_status(why)
+            return {"ok": False, "why": why}
+        target_sid = str(self.sid(target_key) or "").strip()
+        if not target_sid:
+            why = "계정이 비어 있음"
+            self._show_line_up_status(why)
+            return {"ok": False, "why": why}
+        todos = (getattr(self, "cfg", None) or {}).get("todo_items")
+        if not isinstance(todos, dict):
+            why = "차례에 없는 일"
+            self._show_line_up_status(why)
+            return {"ok": False, "why": why}
+        prev_sid = str((todos.get(tid_clean) or {}).get("queue_sid") or "").strip()
+        res = line_up.move(todos, tid_clean, target_sid)
+        if not res.get("ok"):
+            why = str(res.get("why") or "차례를 옮기지 못함")
+            self._show_line_up_status(why)
+            return res
+        if prev_sid != target_sid:
+            if hasattr(self, "save"):
+                self.save()
+            timer = getattr(self, "_line_up_timer", None)
+            if timer is not None and not timer.isActive() and line_up.counts(todos):
+                timer.start()
+            self._refresh_side_bar_if_visible()
+        return res
 
     # ───── 어디서든 쓰는 단축키(RegisterHotKey · 저수준 훅) ─────
     def _uninstall_app_switch_hook(self) -> None:
@@ -19205,6 +19597,10 @@ class Manager(QMainWindow):
             self.send_queue_timer.stop()
         if hasattr(self, "_assign_timer"):
             self._assign_timer.stop()
+        if hasattr(self, "_line_up_timer"):
+            self._line_up_timer.stop()
+        if hasattr(self, "_brief_timer"):
+            self._brief_timer.stop()
         self._flush_assign_to_todo()
         if hasattr(self, "_save_send_queue"):
             self._save_send_queue()

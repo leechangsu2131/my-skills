@@ -342,8 +342,10 @@ def plan(text: str, context: dict | None = None) -> dict | None:
     chat_url = ""
     why_parts: list[str] = []
     other_rows: list[dict] = []
+    chosen_acc: dict | None = None
 
     if explicit_acc is not None:
+        chosen_acc = explicit_acc
         who = _acc_label(explicit_acc)
         who_key = _acc_key(explicit_acc)
         state = explicit_acc.get("state")
@@ -363,6 +365,7 @@ def plan(text: str, context: dict | None = None) -> dict | None:
             if (row[2] is not explicit_acc) and (not who_key or _acc_key(row[2]) != who_key)
         ][:3]
     elif matched_chat is not None:
+        chosen_acc = chat_acc
         who_key = _acc_key(chat_acc) if chat_acc else chat_key_raw
         who = _acc_label(chat_acc) if chat_acc else chat_key_raw
         where = "하던 대화"
@@ -379,6 +382,7 @@ def plan(text: str, context: dict | None = None) -> dict | None:
         ][:3]
     elif ranked_idle:
         neg_score, _, chosen, hits = ranked_idle[0]
+        chosen_acc = chosen
         who = _acc_label(chosen)
         who_key = _acc_key(chosen)
         where = "적어 두기" if mode == "later" else "새 대화"
@@ -404,6 +408,11 @@ def plan(text: str, context: dict | None = None) -> dict | None:
         else:
             why_parts.append("지금은 쉬는 계정 없음")
 
+    queue_no = 0
+    if mode == "send" and "일하는 중" in why_parts:
+        mode = "line_up"
+        queue_no = int((chosen_acc or {}).get("queue_count") or 0) + 1
+
     if multi_group_chat:
         why_parts.append(f"{item_key} 가 여러 그룹에 있음")
         why_parts.append("짐작")
@@ -423,6 +432,7 @@ def plan(text: str, context: dict | None = None) -> dict | None:
         "title": _short_title(message, item_key),
         "message": message,
         "mode": mode,
+        "queue_no": queue_no,
         "why": " · ".join(p for p in why_parts if p),
         "guess": guess,
         "others": others,

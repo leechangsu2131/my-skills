@@ -372,7 +372,7 @@ def test_manager_task_tree_mark_done_menu_multi_section_and_click(tmp_path, monk
         home.addChild(no_tid_item)
         seen_actions.clear()
         mgr.on_task_tree_menu(mgr.task_tree.visualItemRect(no_tid_item).center())
-        assert seen_actions == ["맡기기…"]
+        assert seen_actions == ["맡기기…", "🙋 할 일 없는 계정에게 시키기"]
         home.removeChild(no_tid_item)
 
         # 칸 줄 우클릭 → '✅ 이 칸 모두 완료로 적기…' → 체크 대화 상자 → 확인 창 → 뒤 실행 + 즉시 다시 읽기
@@ -415,8 +415,8 @@ def test_manager_task_tree_mark_done_menu_multi_section_and_click(tmp_path, monk
 
         assert asked and "저장소 main 에 바로 올립니다" in asked[0] and "clone1" in asked[0] and "T141" in asked[0]
         assert refreshed_groups == ["홈페이지"]
-        assert "T141 완료로 올림(커밋 " in mgr.statusBar().currentMessage()
-        assert any(title == "완료로 적기" and any("T141" in ln for ln in lines) for title, lines in logs)
+        assert "T141 완료로 적음 (" in mgr.statusBar().currentMessage()
+        assert any(title.startswith("완료로 적기") and any("T141" in ln for ln in lines) for title, lines in logs)
 
         # 여러 줄 고르기 우클릭 → T142 + T143 한 커밋으로
         t142_item = next(teacher_sec.child(i) for i in range(teacher_sec.childCount()) if "T142" in teacher_sec.child(i).text(0))
@@ -442,7 +442,7 @@ def test_manager_task_tree_mark_done_menu_multi_section_and_click(tmp_path, monk
             time.sleep(0.02)
 
         assert refreshed_groups == ["홈페이지"]
-        assert "T143·T142 완료로 올림(커밋 " in mgr.statusBar().currentMessage() or "T142·T143 완료로 올림(커밋 " in mgr.statusBar().currentMessage()
+        assert "T143·T142 완료로 적음 (" in mgr.statusBar().currentMessage() or "T142·T143 완료로 적음 (" in mgr.statusBar().currentMessage()
 
         # 확인 창에서 '아니오'를 누르면 실행하지 않음
         asked.clear()

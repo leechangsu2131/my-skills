@@ -358,3 +358,12 @@ def test_issue_185_signal(tmp_path: Path):
     assert res.bad_count == 0
     assert cc.SIGNALS[185]["since"] == "2026-12-23"
     assert cc.SIGNALS[185]["bad"] == []
+
+
+def test_issue_186_signal(tmp_path: Path):
+    (tmp_path / "automation.log").write_text(
+        "[2026-12-23 10:20:00] 확인 신호 — 다음 차례 보냄: 182 · 남은 1 (ISSUE-186)\n"
+        "[2026-12-23 10:21:00] 확인 신호 — 지시서 끝남: 작업 12분 (ISSUE-186)\n", encoding="utf-8")
+    result = cc.run_checks(tmp_path, issues=[186])[0]
+    assert result.status == cc.STATUS_OK and result.ok_count == 2 and result.bad_count == 0
+    assert cc.SIGNALS[186]["since"] == "2026-12-23"

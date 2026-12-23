@@ -46,6 +46,7 @@ def main():
     ap.add_argument("--to", dest="end", type=int, default=0, help="이 조각까지만(0 = 끝까지)")
     ap.add_argument("--engine", choices=["codex", "agy"], default="codex")
     ap.add_argument("--accounts", default="")
+    ap.add_argument("--over-daily", action="store_true", help="안티그래비티 하루 몫을 넘김 — 선생님이 그날 허락한 때만")
     a = ap.parse_args()
     folder, tree = HERE / a.parts, a.tree.resolve()
     if not (tree / ".git").is_file():   # worktree 는 .git 이 파일, 원래 폴더는 폴더
@@ -63,8 +64,11 @@ def main():
             now.write_text(text, encoding="utf-8")
             pick = ["--account", accounts[t % len(accounts)]] if accounts else []
             r = run([sys.executable, str(DELEGATE), "run", "--engine", a.engine, *pick, "--full", "--write",
-                     "--timeout", "1500", "--cd", str(tree), "--prompt-file", str(now)])
+                     "--timeout", "1500", *(["--over-daily"] if a.over_daily else []), "--cd", str(tree), "--prompt-file", str(now)])
             now.unlink()
+            refused = [x for x in r.stderr.splitlines() if "몫" in x and "--over-daily" in x and "선생님께" in x]
+            if refused:   # 시작도 못 한 것 — 다시 해도 같으니 멈춘다. 이번 주에 이미 연 계정은 몫에 안 센다
+                sys.exit(f"조각 {n}: 맡기지 못함\n" + "\n".join(refused))
             why = check(tree, part)
             print(f"[조각 {n} · {t + 1}번째] {'통과' if not why else '못 넘음: ' + why[:700]}\n{r.stdout[-600:]}\n{r.stderr[-300:]}", flush=True)
             if not why:

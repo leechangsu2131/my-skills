@@ -3645,7 +3645,7 @@ def test_code_update_restarts_itself_when_stable_and_idle(tmp_path, monkeypatch,
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
         launched, logs = [], []
-        monkeypatch.setattr(cp.subprocess, "Popen", lambda args, **kw: launched.append(args))
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda args, **kw: "--restarted" in args and launched.append(args))   # 앞 시험이 뒤에서 돌리는 git 은 안 셈
         monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append(title))
         monkeypatch.setattr(mgr, "notify", lambda *a, **kw: None)
         monkeypatch.setattr(cp.QApplication, "quit", lambda: None)

@@ -4181,7 +4181,6 @@ class TextScanner(QObject):
         self._allow_log_last: dict[tuple, float] = {}  # ISSUE-157: 창·도구별 10분 기록 간격
         self.window_names: dict[int, str] = {}  # 창 → 계정 이름(화면 스레드가 스캔 시작 때 넣음, ISSUE-183)
         self._allow_chat: dict[int, str] = {}  # 스캔 중 창의 현재 대화 주소(문구 미해석 진단 중복 제거)
-        self.stuck_hwnds: set[int] = set()  # ISSUE-202: 감시 창의 단추 이름만 이 스레드에서 읽음
 
     def _log_allow_diagnostic(self, hwnd: int, tool: str, reason: str, detail: str = "") -> None:
         """스캔 스레드의 권한 진단을 창·도구마다 10분에 한 번 기록한다(ISSUE-157)."""
@@ -4226,18 +4225,6 @@ class TextScanner(QObject):
             except Exception:
                 continue
         return out
-
-    @staticmethod
-    def _stuck_button_names(hwnd: int) -> list[str]:
-        """감시 창의 단추 이름을 모두 읽는다(배경 스캔 스레드 전용, 누르지 않음). 앞 30개만 읽으면 브라우저 단추와 왼쪽
-        목록이 다 차지해 대화 쪽 단추는 하나도 안 들어온다(실제 창 29개에 단추 23~139개, ISSUE-202) — 이름을 한 번에 받아 빠르다."""
-        auto, client = _uia()
-        req = client.CreateCacheRequest()
-        req.AddProperty(auto.PropertyId.NameProperty)
-        found = auto.ControlFromHandle(hwnd).Element.FindAllBuildCache(
-            4, client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl), req)
-        names = (str(found.GetElement(i).CachedName or "").strip()[:100] for i in range(found.Length if found else 0))
-        return list(dict.fromkeys(n for n in names if n))
 
     def try_allow(self, hwnd: int, text: str | None) -> tuple[str, str, str] | None:
         """커넥터 권한 요청이 보이면 단계(allow_level)대로 누른다(ISSUE-092·093) → (선택, 커넥터, 도구) 또는 None.
@@ -4341,13 +4328,6 @@ class TextScanner(QObject):
                         text = None
                         diag_log.record_event("active_page_read_error", component="text_scanner",
                                               phase="page_text", error_type=type(exc).__name__)
-                    stuck_buttons = []
-                    if hwnd in self.stuck_hwnds:
-                        try:
-                            stuck_buttons = self._stuck_button_names(hwnd)
-                        except Exception as exc:
-                            diag_log.record_event("stuck_buttons_error", component="text_scanner",
-                                                  error_type=type(exc).__name__)
                     try:
                         chat = read_messages(hwnd) if self.read_replies else None
                     except Exception as exc:
@@ -4460,7 +4440,7 @@ class TextScanner(QObject):
                     out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "allowed": allowed,
                                  "claude_tab": claude_tab, "url": url, "pause_line": pause_line,
                                  "recents": recents, "fronted": fronted, "reloaded": reloaded, "project": project,
-                                 "stuck_buttons": stuck_buttons, "read_at": read_at}
+                                 "read_at": read_at}
         except Exception as exc:
             diag_log.record_event("scan_error", component="text_scanner", error_type=type(exc).__name__)
         finally:
@@ -4468,6 +4448,59 @@ class TextScanner(QObject):
                                   elapsed_ms=max(0, int((time.perf_counter() - started) * 1000)))
             self.busy = False
             self.done.emit(out)
+
+
+class StuckReader(QObject):
+    """시킨 창만 따로 읽는다(ISSUE-202). TextScanner 는 창 30개를 도는 데 60~88초라 두 번 보고 알리면 3분이 걸리고,
+    다른 탭이 앞이면 뒤 Claude 탭 글을 대신 가져와 앞에 뜬 막힌 화면을 못 본다. 여기는 앞에 보이는 것만, 읽기만 한다."""
+    done = Signal(dict)
+
+    def __init__(self):
+        super().__init__()
+        self.busy = False
+
+    def start(self, hwnds: list[int]) -> None:
+        if self.busy or not hwnds:
+            return
+        self.busy = True
+        threading.Thread(target=self._run, args=(list(hwnds),), daemon=True).start()
+
+    def _run(self, hwnds: list[int]) -> None:
+        out = {}
+        try:
+            import uiautomation as auto
+            with auto.UIAutomationInitializerInThread():
+                for hwnd in hwnds:
+                    out[hwnd] = self.read(hwnd)
+        except Exception as exc:
+            diag_log.record_event("scan_error", component="stuck_reader", error_type=type(exc).__name__)
+        finally:
+            self.busy = False
+            self.done.emit(out)
+
+    def read(self, hwnd: int) -> dict:
+        row: dict = {"read_at": time.time(), "url": "", "text": None, "chat": None, "buttons": []}
+        for name, fn in (("url", page_url), ("text", page_text), ("buttons", self.button_names), ("chat", read_messages)):
+            if name == "chat" and "claude.ai" not in row["url"].lower():
+                continue
+            try:
+                row[name] = fn(hwnd) or ("" if name == "url" else [] if name == "buttons" else None)
+            except Exception as exc:   # 못 읽은 것은 '모름'
+                diag_log.record_event("active_page_read_error", component="stuck_reader",
+                                      phase=name, error_type=type(exc).__name__)
+        return row
+
+    @staticmethod
+    def button_names(hwnd: int) -> list[str]:
+        """감시 창의 단추 이름을 모두 읽는다(누르지 않음). 앞 30개만 읽으면 브라우저 단추와 왼쪽
+        목록이 다 차지해 대화 쪽 단추는 하나도 안 들어온다(실제 창 29개에 단추 23~139개, ISSUE-202) — 이름을 한 번에 받아 빠르다."""
+        auto, client = _uia()
+        req = client.CreateCacheRequest()
+        req.AddProperty(auto.PropertyId.NameProperty)
+        found = auto.ControlFromHandle(hwnd).Element.FindAllBuildCache(
+            4, client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl), req)
+        names = (str(found.GetElement(i).CachedName or "").strip()[:100] for i in range(found.Length if found else 0))
+        return list(dict.fromkeys(n for n in names if n))
 
 
 def fmt_hm(seconds: float) -> str:
@@ -7121,6 +7154,11 @@ class Manager(QMainWindow):
         self._stuck_log_at: dict[tuple[int, str], float] = {}
         self._stuck_path = state_log.state_dir() / "stuck_watch.json"
         self._load_stuck_state()
+        self.stuck_reader = StuckReader()
+        self.stuck_reader.done.connect(lambda res: self.timed("stuck", self._process_stuck_results, res))
+        self.stuck_timer = QTimer(self)
+        self.stuck_timer.timeout.connect(self._start_stuck_read)
+        self.stuck_timer.start(20_000)
         self.replies: dict[int, dict] = {}   # hwnd → {"chat", "status", "seen"} (메모리에만)
         self.reply_window = None
         self.other_group: QTreeWidgetItem | None = None
@@ -10946,7 +10984,7 @@ class Manager(QMainWindow):
         self._defer_save, self._save_pending = True, False
         try:
             self._on_texts(results)
-            self._process_stuck_results(results)   # 답 상태를 새로 읽은 뒤에 — 앞이면 지난 답의 '끝남'으로 바로 빠진다(ISSUE-202)
+            self._end_finished_watches(results)   # 답 상태를 새로 읽은 뒤에(ISSUE-202)
         finally:
             self._defer_save = False
             if self._save_pending:
@@ -11017,7 +11055,6 @@ class Manager(QMainWindow):
             self._clear_stuck(hwnd, old)
         self._stuck_watches[hwnd] = {"key": key, "name": self._failure_name(key), "url": chat_url, "sent_at": now,
                                      "watch": stuck_watch.Watch(key, now)}
-        self.scanner.stuck_hwnds = {*self.scanner.stuck_hwnds, hwnd}
         self._save_stuck_state()
 
     def _clear_stuck(self, hwnd: int, row: dict) -> None:
@@ -11065,16 +11102,41 @@ class Manager(QMainWindow):
         except Exception:
             return
 
+    def _start_stuck_read(self) -> None:
+        """지켜보는 창만 읽기 시작. 다시 켠 뒤 아직 창을 못 찾은 것은 그 계정의 창들을 읽어 찾는다."""
+        watches = self.__dict__.get("_stuck_watches") or {}
+        keys = {row["key"] for row in watches.values() if row.get("restored")}
+        hwnds = [h for h, st in self.windows.items() if h in watches or st.get("key") in keys]
+        if watches and not hwnds:
+            self._process_stuck_results({})   # 창이 닫혔거나 3시간 지난 것 정리
+        self.stuck_reader.start(hwnds)
+
+    @staticmethod
+    def _same_chat(ours, seen) -> bool:
+        """그 대화이거나(또는 아직 주소를 모르는 새 대화) 대화 아닌 화면(로그인·권한 등)인지."""
+        a, b = extract_chat_url(ours), extract_chat_url(seen)
+        return not a or not b or a == b
+
+    def _end_finished_watches(self, results: dict) -> None:
+        """다른 탭이 앞에 있어도 뒤 Claude 탭에서 답이 끝난 것을 읽었으면 지켜보기를 끝낸다."""
+        ended = False
+        for hwnd, row in list((self.__dict__.get("_stuck_watches") or {}).items()):
+            result = results.get(hwnd) or {}
+            if (result.get("chat") and float(result.get("read_at", 0)) >= float(row["sent_at"])
+                    and self._same_chat(row.get("url"), result.get("url"))
+                    and (self.replies.get(hwnd) or {}).get("status") in stuck_watch.DONE_STATUSES):
+                self._stuck_watches.pop(hwnd)
+                self._clear_stuck(hwnd, row)
+                ended = True
+        if ended:
+            self._save_stuck_state()
+
     def _process_stuck_results(self, results: dict) -> None:
         """감시 창의 읽기 결과를 stuck_watch 에 넘기고 막힘 줄·신고·기록을 맞춘다(ISSUE-202). 단추는 누르지 않는다."""
         if not self.__dict__.get("_stuck_watches"):
             return
         now = time.time()
-
-        def same_chat(ours, seen) -> bool:
-            """그 대화이거나(또는 아직 주소를 모르는 새 대화) 대화 아닌 화면(로그인·권한 등)인지."""
-            a, b = extract_chat_url(ours), extract_chat_url(seen)
-            return not a or not b or a == b
+        same_chat = self._same_chat
         for hwnd, row in list(getattr(self, "_stuck_watches", {}).items()):
             if now - float(row.get("sent_at", now)) >= 3 * 3600:
                 self._clear_stuck(hwnd, row)
@@ -11102,10 +11164,9 @@ class Manager(QMainWindow):
                 continue   # 사람이 그 창에서 다른 대화를 보는 중 — 우리가 시킨 일이 아니다
             if extract_chat_url(url) and not extract_chat_url(row.get("url")):
                 row["url"] = extract_chat_url(url)   # 새 대화로 맡긴 것 — 이제 생긴 대화 주소
-            # 이번에 대화를 읽었을 때만 상태를 믿는다(못 읽으면 앞 상태가 남아 있음)
-            status = str((self.replies.get(hwnd) or {}).get("status") or "") if result.get("chat") else ""
+            status = reply_status(result.get("chat"), paused=self.is_hard_pause(row["key"]))   # 대화를 못 읽었으면 ''
             row["status"] = status
-            buttons = list(result.get("stuck_buttons") or [])
+            buttons = list(result.get("buttons") or [])
             snap = stuck_watch.Snapshot(url=url, status=status, text=result.get("text"), buttons=buttons,
                                         known_prompt=bool(permission_prompt(result.get("text"))), alive=hwnd in self.windows)
             detected = row["watch"].update(snap, now)
@@ -11134,7 +11195,6 @@ class Manager(QMainWindow):
                                    [f"{row.get('name') or row['key']} — {detected['why']} | 단추: {', '.join(detected['buttons'])}"])
             elif row.get("stuck"):
                 self._clear_stuck(hwnd, row)
-        self.scanner.stuck_hwnds = {h for h in self._stuck_watches if h in self.windows}
         self._save_stuck_state()
 
     def _on_texts(self, results: dict):
@@ -22254,6 +22314,8 @@ class Manager(QMainWindow):
             _t = _wake.get("timer")
             if _t is not None:
                 _t.stop()
+        if hasattr(self, "stuck_timer"):
+            self.stuck_timer.stop()
         if hasattr(self, "send_queue_timer"):
             self.send_queue_timer.stop()
         if hasattr(self, "_assign_timer"):

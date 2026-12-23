@@ -22,7 +22,9 @@ def _manager(tmp_path):
     mgr._stuck_seen = sw.SeenKinds()
     mgr._stuck_log_at = {}
     mgr._stuck_path = tmp_path / "stuck_watch.json"
-    mgr.scanner = SimpleNamespace(stuck_hwnds=set())
+    mgr.is_hard_pause = lambda key: False
+    mgr.reads = []
+    mgr.stuck_reader = SimpleNamespace(start=lambda hwnds: mgr.reads.append(sorted(hwnds)))
     mgr._failure_name = lambda key: "Worker One"
     mgr.notify = lambda *args: None
     mgr.replies = {}
@@ -43,9 +45,10 @@ class _Clock:
 
     def read(self, buttons=(), text="대화 글", status="답하는 중", url=URL.removeprefix("https://"), read_at=None):
         self.now += 20
-        self.mgr.replies[41] = {"status": status}
+        last = {"보낸 뒤 대기": "나", "끝남": "Claude"}.get(status)
+        chat = {"streaming": status == "답하는 중", "messages": [{"who": last, "text": "다 했습니다."}] if last else []}
         self.mgr._process_stuck_results({41: {
-            "url": url, "text": text, "chat": {"streaming": status == "답하는 중"}, "stuck_buttons": list(buttons),
+            "url": url, "text": text, "chat": chat if "claude.ai" in url else None, "buttons": list(buttons),
             "read_at": self.now - 5 if read_at is None else read_at}})
 
     @property
@@ -57,13 +60,15 @@ def test_sent_window_is_watched(tmp_path):
     mgr = _manager(tmp_path)
     mgr._watch_sent_window(41, URL)
     assert 41 in mgr._stuck_watches
-    assert mgr.scanner.stuck_hwnds == {41}
+    mgr.windows[42] = {"key": "other"}
+    mgr._start_stuck_read()
+    assert mgr.reads == [[41]]   # 시킨 창만 읽는다
 
 
 def test_user_window_is_not_watched(tmp_path):
     mgr = _manager(tmp_path)
-    assert mgr._stuck_watches == {}
-    assert mgr.scanner.stuck_hwnds == set()
+    mgr._start_stuck_read()
+    assert mgr._stuck_watches == {} and mgr.reads == [[]]
 
 
 def test_unknown_dialog_goes_to_side_bar(monkeypatch, tmp_path):
@@ -88,12 +93,27 @@ def test_old_answer_before_send_does_not_end_watch(monkeypatch, tmp_path):
     assert 41 not in clock.mgr._stuck_watches
 
 
-def test_reads_reply_status_after_it_is_updated(monkeypatch, tmp_path):
-    mgr, order = _manager(tmp_path), []
-    mgr._on_texts = lambda results: order.append("답 상태")
-    mgr._process_stuck_results = lambda results: order.append("막힘")
-    mgr.on_texts({})
-    assert order == ["답 상태", "막힘"]
+def test_background_tab_done_ends_watch(monkeypatch, tmp_path):
+    """다른 탭이 앞이면 답이 끝난 것은 큰 읽기(뒤 탭)로 안다 — 새로 읽은 답 상태로만."""
+    clock = _Clock(monkeypatch, tmp_path)
+    clock.read(DIALOG, url="example.com/x"); clock.read(DIALOG, url="example.com/x")
+    assert clock.lines
+    mgr = clock.mgr
+    mgr._on_texts = lambda results: mgr.replies.update({41: {"status": "끝남"}})
+    mgr.on_texts({41: {"chat": {"messages": []}, "url": "example.com/x", "read_at": 900.0}})
+    assert 41 in mgr._stuck_watches   # 보내기 전에 읽은 것
+    mgr.on_texts({41: {"chat": {"messages": []}, "url": "example.com/x", "read_at": clock.now}})
+    assert mgr._stuck_watches == {} and clock.lines == []
+
+
+def test_reader_reads_front_page_only(monkeypatch):
+    monkeypatch.setattr(cp, "page_url", lambda h: "127.0.0.1:5000")
+    monkeypatch.setattr(cp, "page_text", lambda h: "앞에 뜬 화면")
+    monkeypatch.setattr(cp, "read_messages", lambda h: (_ for _ in ()).throw(AssertionError("claude 가 아닌데 대화를 읽음")))
+    reader = cp.StuckReader()
+    reader.button_names = lambda h: ["Cancel"]
+    row = reader.read(41)
+    assert (row["url"], row["text"], row["buttons"], row["chat"]) == ("127.0.0.1:5000", "앞에 뜬 화면", ["Cancel"], None)
 
 
 def test_other_chat_in_same_window_is_ignored(monkeypatch, tmp_path):
@@ -137,7 +157,7 @@ def test_unknown_button_is_never_pressed(monkeypatch):
                            ControlFromHandle=lambda _h: SimpleNamespace(
                                Element=SimpleNamespace(FindAllBuildCache=lambda *_a: Found())))
     monkeypatch.setattr(cp, "_uia", lambda: (auto, client))
-    got = cp.TextScanner._stuck_button_names(41)
+    got = cp.StuckReader.button_names(41)
     assert len(got) == 82 and got[-2:] == ["Authorize app", "Cancel"]   # 뒤쪽 대화 단추까지 읽는다
 
 
@@ -246,8 +266,10 @@ def test_restart_keeps_watching(monkeypatch, tmp_path):
     clock.now += 600
     again._load_stuck_state()
     clock.mgr = again
+    again._start_stuck_read()
+    assert again.reads == [[41]]   # 주소로 찾기 전엔 그 계정 창을 읽는다
     clock.read(status="보낸 뒤 대기")
-    assert 41 in again._stuck_watches and again.scanner.stuck_hwnds == {41}
+    assert 41 in again._stuck_watches and not again._stuck_watches[41]["restored"]
     assert clock.lines == []   # 다시 켠 첫 읽기를 '시작 안 함'으로 잘못 보지 않는다
 
 

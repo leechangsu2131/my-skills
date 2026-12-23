@@ -859,6 +859,12 @@ def cmd_brief(args: list[str]) -> None:
             reports[name] = (p, p.read_text(encoding="utf-8"))
     knowhow = {name: read_knowhow(name) for name in plans}
     text = make_brief(state, now, plans, reports, knowhow)
+    stuck_rows = state.get("stuck") or []
+    if stuck_rows:
+        lines = [f"- {r.get('name') or r.get('key') or '이름 모름'}: {r.get('kind') or '막힘'} — {r.get('why') or ''}"
+                 + (f" · 단추: {', '.join(r.get('buttons') or [])}" if r.get("buttons") else "")
+                 for r in stuck_rows]
+        text = "## 🧱 막힘\n\n" + "\n".join(lines) + "\n\n" + text
     notes = unread_notes(notes_path().read_text(encoding="utf-8")) if notes_path().is_file() else []
     if notes:   # 총괄이 남긴 말이 먼저(ISSUE-022)
         head, _, rest = text.partition("\n\n")
@@ -912,6 +918,20 @@ def wait_card(who: str, test, timeout_s: float) -> dict | None:
         if card and test(card):
             return card
     return None
+
+
+def _stuck_for_cards(state: dict, targets: dict[str, dict]) -> list[dict]:
+    """기다리던 작업자 중 막힌 창이 있는지 현황판 상태에서 찾는다."""
+    identities = set()
+    for who, card in targets.items():
+        identities.update(str(v).strip().casefold() for v in
+                          (who, card.get("key"), card.get("name"), card.get("worker")) if v)
+    out = []
+    for row in state.get("stuck") or []:
+        names = (row.get("key"), row.get("name"))
+        if any(str(v or "").strip().casefold() in identities for v in names):
+            out.append(row)
+    return out
 
 
 def draft_chat_title(draft: dict) -> str:
@@ -2289,7 +2309,10 @@ def cmd_wait(args: list[str]) -> None:
     print(f"기다림: {', '.join(label(c) for c in targets.values())} — 하나라도 끝나면 알림(최대 {mx:g}분)")
     start = time.time()
     seen_busy = {w: is_busy(c) for w, c in targets.items()}
+    stuck_rows = _stuck_for_cards(state, targets)
     while True:
+        if stuck_rows:
+            break
         elapsed = time.time() - start
         done = [w for w, c in targets.items() if not is_busy(c) and (seen_busy[w] or elapsed >= WAIT_SETTLE)]
         if done or elapsed >= mx * 60:
@@ -2299,6 +2322,12 @@ def cmd_wait(args: list[str]) -> None:
         for w in targets:
             targets[w] = find_card(state, w) or targets[w]
             seen_busy[w] = seen_busy[w] or is_busy(targets[w])
+        stuck_rows = _stuck_for_cards(state, targets)
+    if stuck_rows:
+        print("\n## 🧱 막힘 — 기다리던 작업자")
+        for row in stuck_rows:
+            print(f"- {row.get('name') or row.get('key')}: {row.get('kind') or '막힘'} — {row.get('why') or ''}")
+        return
     working = [w for w in targets if w not in done]
     for w in targets:
         if w in sent:

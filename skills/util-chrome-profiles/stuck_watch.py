@@ -97,7 +97,7 @@ def _url_parts(url: str) -> tuple[str, list[str]]:
     raw = str(url or "").strip()
     if not raw:
         return "", []
-    parts = urlsplit(raw)
+    parts = urlsplit(raw if "://" in raw else f"//{raw}")   # 주소창 글에는 https:// 가 없다('claude.ai/chat/…')
     host = (parts.hostname or "").lower()
     segments = [seg.lower() for seg in parts.path.split("/") if seg]
     return host, segments

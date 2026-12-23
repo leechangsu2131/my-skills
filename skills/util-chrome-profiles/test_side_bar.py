@@ -1787,3 +1787,161 @@ def test_row_without_url_opens_window_not_other_card(qapp, tmp_path, monkeypatch
     finally:
         mgr.send_queue_timer.stop()
         fw.reset()
+
+
+def test_sidebar_todo_rows_limit_and_open_card(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    opened = []
+
+    class FakeManager:
+        def __init__(self):
+            self.cfg = {
+                "todo_items": {
+                    "t1": {"text": "알림장 색 점검", "group": "홈페이지", "state": "todo"},
+                    "t2": {"text": "끝난 항목은 빼기", "group": "홈페이지", "state": "done"},
+                    "t3": {"text": "급식표 정렬", "group": "홈페이지", "state": "todo"},
+                }
+            }
+            self._unassigned_tasks_cache = [
+                {"group": "my-skills", "no": "T10", "title": "스킬 정리"},
+                {"group": "my-skills", "no": "T11", "title": "문서 다듬기"},
+                {"group": "my-skills", "no": "T12", "title": "보이면 안 됨"},
+            ]
+            self._assign_queue = [
+                {"who": "182", "title": "알림장 글꼴", "group": "홈페이지"},
+            ]
+
+        def screen(self):
+            return qapp.primaryScreen()
+
+        def dashboard_state(self):
+            return {"groups": [], "todo": []}
+
+        def side_bar_activate(self, item):
+            pass
+
+        def open_dashboard(self):
+            pass
+
+        def cached_unassigned_tasks(self):
+            return list(self._unassigned_tasks_cache)
+
+        def open_assign_card(self, prefill=""):
+            opened.append(prefill)
+
+    bar = SideBar(FakeManager())
+    try:
+        bar.show()
+        qapp.processEvents()
+
+        # '+ 시킬 일' 영역은 답할 것(ask_box) 바로 아래
+        assert bar.layout.indexOf(bar.assign_box) == bar.layout.indexOf(bar.ask_box) + 1
+
+        widgets = [bar.assign_layout.itemAt(i).widget() for i in range(bar.assign_layout.count())]
+        buttons = [w for w in widgets if isinstance(w, QPushButton)]
+        labels = [w for w in widgets if isinstance(w, QLabel)]
+
+        # 보내는 중 줄
+        assert [lbl.text() for lbl in labels] == ["→ 182 알림장 글꼴 (보내는 중)"]
+
+        # '+ 시킬 일' + 줄 일 최대 3줄 (todo_items 2개 먼저 + 안 잡은 일 1개)
+        assert buttons[0].text() == "+ 시킬 일"
+        todo_btns = buttons[1:]
+        assert len(todo_btns) == 3
+        assert "알림장 색 점검" in todo_btns[0].text()
+        assert "급식표 정렬" in todo_btns[1].text()
+        assert "T10 스킬 정리" in todo_btns[2].text()
+
+        # 누르면 글이 채워진 채 카드 열기 요청
+        buttons[0].click()
+        todo_btns[0].click()
+        todo_btns[2].click()
+        assert opened == [
+            "",
+            "홈페이지 알림장 색 점검",
+            "my-skills T10 스킬 정리",
+        ]
+
+        # 접힌 띠에서는 '+' 하나만
+        bar.toggle_width()
+        qapp.processEvents()
+        c_widgets = [bar.assign_layout.itemAt(i).widget() for i in range(bar.assign_layout.count())]
+        assert len(c_widgets) == 1
+        assert isinstance(c_widgets[0], QPushButton)
+        assert c_widgets[0].text() == "+"
+    finally:
+        bar.close()
+        qapp.processEvents()
+
+
+def test_sidebar_refresh_never_computes_tasks(qapp, tmp_path, monkeypatch):
+    _isolated_settings(monkeypatch, tmp_path)
+    import chrome_profiles as cp
+    import work_board as wb
+
+    def boom(*a, **kw):
+        raise AssertionError("띠 갱신에서 task_tab_rows 를 부르면 안 됩니다")
+
+    monkeypatch.setattr(wb, "task_tab_rows", boom)
+
+    class FakeManager:
+        def __init__(self):
+            self.cfg = {"todo_items": {}}
+            self.cache_calls = 0
+
+        def screen(self):
+            return qapp.primaryScreen()
+
+        def dashboard_state(self):
+            return {"groups": [], "todo": []}
+
+        def side_bar_activate(self, item):
+            pass
+
+        def open_dashboard(self):
+            pass
+
+        def cached_unassigned_tasks(self):
+            self.cache_calls += 1
+            return [{"group": "my-skills", "no": "T99", "title": "미리 셈한 일"}]
+
+    mgr = FakeManager()
+    bar = SideBar(mgr)
+    try:
+        bar.show()
+        bar.refresh()
+        bar.refresh()
+        bar.toggle_width()
+        bar.refresh()
+        qapp.processEvents()
+        assert mgr.cache_calls >= 3
+    finally:
+        bar.close()
+        qapp.processEvents()
+
+    # 매니저의 배경 갱신 함수는 run_in_background 를 통해서만 task_tab_rows 를 부른다
+    bg_jobs = []
+    monkeypatch.setattr(cp, "run_in_background", lambda fn: bg_jobs.append(fn))
+    monkeypatch.setattr(wb, "task_tab_rows", lambda g, todos, hist, now=None: {
+        "open": [
+            {"unassigned": True, "no": "T5", "title": "안 잡은 일", "assign_key": "T5", "assign_title": "안 잡은 일"},
+            {"unassigned": False, "no": "T6", "title": "이미 잡은 일"},
+        ]
+    })
+    mgr2 = cp.Manager.__new__(cp.Manager)
+    mgr2._unassigned_tasks_cache = []
+    mgr2._unassigned_tasks_refreshing = False
+    mgr2.recent_dashboard_state = lambda: {
+        "groups": [{"name": "홈페이지", "cards": []}],
+        "todos": [],
+        "task_history": [],
+    }
+    assert mgr2.start_unassigned_tasks_refresh() is True
+    assert mgr2.cached_unassigned_tasks() == []
+    assert len(bg_jobs) == 1
+    bg_jobs[0]()
+    assert mgr2.cached_unassigned_tasks() == [
+        {"group": "홈페이지", "no": "T5", "title": "안 잡은 일", "assign_key": "T5", "assign_title": "안 잡은 일"}
+    ]

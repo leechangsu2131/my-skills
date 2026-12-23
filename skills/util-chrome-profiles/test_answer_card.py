@@ -289,3 +289,291 @@ def test_text_kept_when_queue_refuses(qapp):
         assert card.input_edit.toPlainText() == "길게 쓴 답" and nexts == []
     finally:
         card.close()
+
+
+def _make_assign_context():
+    return {
+        "accounts": [
+            {"key": "P1", "name": "182", "group": "홈페이지", "topics": ["알림장"], "titles": [], "idle_since": 100, "state": "idle", "open": True},
+            {"key": "P2", "name": "175", "group": "홈페이지", "topics": [], "titles": [], "idle_since": 200, "state": "idle", "open": True},
+            {"key": "P3", "name": "164", "group": "홈페이지", "topics": [], "titles": [], "idle_since": 300, "state": "idle", "open": True},
+        ],
+        "groups": ["홈페이지", "my-skills"],
+        "chats": [],
+        "last_group": "홈페이지",
+        "now": 7300,
+    }
+
+
+def _press_key_repeat(widget, key, *, autorepeat=False):
+    ev = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier, "", autorepeat)
+    QApplication.sendEvent(widget, ev)
+
+
+def test_assign_two_enters(qapp):
+    assigned = []
+    ctx = _make_assign_context()
+    card = ac.AnswerCard(
+        on_assign=lambda plan: assigned.append(dict(plan)) or True,
+        on_assign_context=lambda: ctx,
+    )
+    try:
+        card.show_assign()
+        qapp.processEvents()
+        assert card._assign_timer.interval() == 300
+
+        # 쓰는 동안 0.3초 디바운스 타이머가 작동하고, 다시 치면 다시 시작한다
+        card.assign_input.setText("알림장 글꼴 키워 줘")
+        assert card._assign_timer.isActive()
+        card._recompute_assign_plan()
+        qapp.processEvents()
+
+        assert card.assign_who_label.text() == "182"
+        # 그룹 짐작이면 노랗게 표시
+        assert "#f5c26b" in card.assign_who_label.styleSheet()
+        assert "#f5c26b" in card.assign_where_label.styleSheet()
+        assert "끝맺음 규칙" in card.assign_msg_label.text()
+        assert card.assign_msg_label.font().bold() is False
+
+        # Enter 한 번: 확정(보낼 글 굵게), 아직 맡기지 않음
+        _press_key(card.assign_input, Qt.Key.Key_Return)
+        qapp.processEvents()
+        assert assigned == []
+        assert card.assign_msg_label.font().bold() is True
+        assert card.isVisible()
+
+        # 두 번째 Enter: 맡기기 + 창 닫기
+        _press_key(card.assign_input, Qt.Key.Key_Return)
+        qapp.processEvents()
+        assert len(assigned) == 1
+        assert assigned[0]["who"] == "182"
+        assert assigned[0]["who_key"] == "P1"
+        assert assigned[0]["mode"] == "send"
+        assert not card.isVisible()
+        assert card.is_composing() is False
+
+        # 누구에게가 비어 있으면 두 번째 Enter 는 'later'(나중에) 로 적는다
+        empty_ctx = {"accounts": [], "groups": ["홈페이지"], "chats": [], "last_group": "홈페이지", "now": 7300}
+        card.show_assign("알림장 색 점검", context=empty_ctx)
+        qapp.processEvents()
+        assert card.assign_who_label.text() == "없음"
+        _press_key(card.assign_input, Qt.Key.Key_Return)
+        qapp.processEvents()
+        assert "나중에" in card.assign_help_label.text()
+        _press_key(card.assign_input, Qt.Key.Key_Return)
+        qapp.processEvents()
+        assert len(assigned) == 2
+        assert assigned[1]["mode"] == "later"
+        assert assigned[1]["where"] == "적어 두기"
+    finally:
+        card.close()
+
+
+def test_assign_held_enter_counts_once(qapp):
+    assigned = []
+    card = ac.AnswerCard(
+        on_assign=lambda plan: assigned.append(dict(plan)) or True,
+        on_assign_context=_make_assign_context,
+    )
+    try:
+        card.show_assign("알림장 글꼴 키워 줘")
+        qapp.processEvents()
+
+        # 첫 Enter: 확정
+        _press_key_repeat(card.assign_input, Qt.Key.Key_Return, autorepeat=False)
+        qapp.processEvents()
+        assert card._assign_confirmed is True
+        assert assigned == []
+
+        # 꾹 누른 자동 반복 Enter 는 세지 않는다 (한 번으로만 셈)
+        _press_key_repeat(card.assign_input, Qt.Key.Key_Return, autorepeat=True)
+        _press_key_repeat(card.assign_input, Qt.Key.Key_Return, autorepeat=True)
+        qapp.processEvents()
+        assert assigned == []
+        assert card.isVisible()
+
+        # 한글 조합 중 Enter 도 세지 않는다
+        ime_start = QInputMethodEvent("ㅎ", [])
+        QApplication.sendEvent(card.assign_input, ime_start)
+        _press_key_repeat(card.assign_input, Qt.Key.Key_Return, autorepeat=False)
+        qapp.processEvents()
+        assert assigned == []
+        assert card.isVisible()
+
+        # 조합 취소(글 변경 없음) 뒤 실제 Enter 한 번 → 그때 비로소 맡기기
+        QApplication.sendEvent(card.assign_input, QInputMethodEvent())
+        _press_key_repeat(card.assign_input, Qt.Key.Key_Return, autorepeat=False)
+        qapp.processEvents()
+        assert len(assigned) == 1
+
+        # 글자가 확정 커밋되면 내용이 바뀐 것이므로 확정이 풀려 Enter 두 번이 다시 필요하다
+        card.show_assign("알림장 글꼴 키워 줘")
+        qapp.processEvents()
+        _press_key_repeat(card.assign_input, Qt.Key.Key_Return, autorepeat=False)
+        assert card._assign_confirmed is True
+        QApplication.sendEvent(card.assign_input, QInputMethodEvent("ㅎ", []))
+        ime_commit = QInputMethodEvent()
+        ime_commit.setCommitString("요")
+        QApplication.sendEvent(card.assign_input, ime_commit)
+        qapp.processEvents()
+        assert card._assign_confirmed is False
+        _press_key_repeat(card.assign_input, Qt.Key.Key_Return, autorepeat=False)
+        assert len(assigned) == 1 and card._assign_confirmed is True
+        _press_key_repeat(card.assign_input, Qt.Key.Key_Return, autorepeat=False)
+        assert len(assigned) == 2
+    finally:
+        card.close()
+
+
+def test_assign_edit_after_confirm_unlocks(qapp):
+    assigned = []
+    card = ac.AnswerCard(
+        on_assign=lambda plan: assigned.append(dict(plan)) or True,
+        on_assign_context=_make_assign_context,
+    )
+    try:
+        card.show_assign("알림장 글꼴 키워 줘")
+        qapp.processEvents()
+
+        _press_key(card.assign_input, Qt.Key.Key_Return)
+        qapp.processEvents()
+        assert card._assign_confirmed is True
+        assert card.assign_msg_label.font().bold() is True
+
+        # 확정 뒤 한 줄 글칸을 고치면 확정이 즉시 풀린다
+        card.assign_input.setText("알림장 글꼴 더 키워 줘")
+        qapp.processEvents()
+        assert card._assign_confirmed is False
+        assert card.assign_msg_label.font().bold() is False
+        assert card._assign_timer.isActive()
+
+        # 이 상태에서 Enter 는 맡기기가 아니라 다시 확정만 한다
+        _press_key(card.assign_input, Qt.Key.Key_Return)
+        qapp.processEvents()
+        assert assigned == []
+        assert card._assign_confirmed is True
+
+        # [고치기] 로 보낼 글을 고쳐도 확정이 풀린다
+        QTest.mouseClick(card.edit_msg_btn, Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+        card.assign_msg_edit.setPlainText("직접 고친 보낼 글")
+        qapp.processEvents()
+        assert card._assign_confirmed is False
+        assert card.assign_msg_label.font().bold() is False
+    finally:
+        card.close()
+
+
+def test_assign_edited_message_kept(qapp):
+    assigned = []
+    card = ac.AnswerCard(
+        on_assign=lambda plan: assigned.append(dict(plan)) or True,
+        on_assign_context=_make_assign_context,
+    )
+    try:
+        card.show_assign("알림장 글꼴 키워 줘")
+        qapp.processEvents()
+
+        # [고치기] 로 보낼 글 수정 후 [완료]
+        QTest.mouseClick(card.edit_msg_btn, Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+        assert card.assign_msg_edit.isVisible()
+        custom = "선생님이 직접 다듬은 지시문"
+        card.assign_msg_edit.setPlainText(custom)
+        QTest.mouseClick(card.edit_msg_btn, Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+        assert card.assign_msg_label.text() == custom
+
+        # 글을 바꿔 다시 셈해도, 다른 계정으로 바꿔도 직접 고친 보낼 글이 유지된다
+        card.assign_input.setText("홈페이지 알림장 색도 같이 바꿔 줘")
+        card._recompute_assign_plan()
+        _press_key(card.assign_input, Qt.Key.Key_Down)
+        qapp.processEvents()
+        assert card.assign_msg_label.text() == custom
+
+        _press_key(card.assign_input, Qt.Key.Key_Return)
+        _press_key(card.assign_input, Qt.Key.Key_Return)
+        qapp.processEvents()
+        assert len(assigned) == 1
+        assert assigned[0]["message"] == custom
+    finally:
+        card.close()
+
+
+def test_assign_arrow_changes_account(qapp):
+    assigned = []
+    card = ac.AnswerCard(
+        on_assign=lambda plan: assigned.append(dict(plan)) or True,
+        on_assign_context=_make_assign_context,
+    )
+    try:
+        card.show_assign("알림장 글꼴 키워 줘")
+        qapp.processEvents()
+        assert card.assign_who_label.text() == "182"
+        assert "175" in card.assign_others_label.text()
+        assert "164" in card.assign_others_label.text()
+
+        # ↓ 로 다음 후보 계정
+        _press_key(card.assign_input, Qt.Key.Key_Down)
+        qapp.processEvents()
+        assert card.assign_who_label.text() == "175"
+        assert card._assign_plan["who_key"] == "P2"
+
+        # 한 번 더 ↓
+        _press_key(card.assign_input, Qt.Key.Key_Down)
+        qapp.processEvents()
+        assert card.assign_who_label.text() == "164"
+        assert card._assign_plan["who_key"] == "P3"
+
+        # ↑ 로 이전 계정
+        _press_key(card.assign_input, Qt.Key.Key_Up)
+        qapp.processEvents()
+        assert card.assign_who_label.text() == "175"
+        assert card._assign_plan["who_key"] == "P2"
+
+        # Enter 두 번으로 바뀐 계정에 맡긴다
+        _press_key(card.assign_input, Qt.Key.Key_Return)
+        _press_key(card.assign_input, Qt.Key.Key_Return)
+        qapp.processEvents()
+        assert len(assigned) == 1
+        assert assigned[0]["who"] == "175"
+        assert assigned[0]["who_key"] == "P2"
+    finally:
+        card.close()
+
+
+def test_answer_draft_survives_assign_mode(qapp):
+    item = _make_item(name="167", reply_text="어느 안으로 할까요?")
+    card = ac.AnswerCard(on_assign_context=_make_assign_context)
+    try:
+        card.show_item(item)
+        qapp.processEvents()
+        card.input_edit.setPlainText("쓰고 있던 답장 초안")
+        card.input_edit.setFocus()
+        qapp.processEvents()
+        if card.input_edit.hasFocus():
+            assert card.is_composing() is True
+
+        # '이 계정에 다음 일' 단추 → 일 주기 모양 + 계정 이름 맨 앞
+        assert card.next_job_btn.text() == "이 계정에 다음 일"
+        QTest.mouseClick(card.next_job_btn, Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+        assert card.assign_panel.isVisible()
+        assert card.answer_panel.isHidden()
+        assert card.assign_input.text() == "167 "
+
+        # 일 주기 모양에서도 is_composing() 이 동작
+        card.assign_input.setFocus()
+        qapp.processEvents()
+        if card.assign_input.hasFocus():
+            assert card.is_composing() is True
+        card.assign_input.clear()
+        assert card.is_composing() is False
+
+        # 다시 답하기 모양으로 돌아와도 쓰던 답이 그대로 남는다
+        card.show_item(item)
+        qapp.processEvents()
+        assert card.answer_panel.isVisible()
+        assert card.input_edit.toPlainText() == "쓰고 있던 답장 초안"
+    finally:
+        card.close()

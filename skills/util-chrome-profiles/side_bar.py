@@ -185,6 +185,109 @@ def failure_lines(items: list[dict]) -> list[dict]:
 
 
 ASK_LIMIT = 8
+ASSIGN_TODO_LIMIT = 3
+
+
+def assign_sending_rows(state: dict | None = None, manager=None) -> list[dict]:
+    """지금 보내는 중인 일 목록을 띠 한 줄 형태로 돌려준다(ISSUE-185)."""
+    raw: list[dict] = []
+    fn = getattr(manager, "assign_sending_rows", None) if manager is not None else None
+    if callable(fn):
+        raw = [r for r in (fn() or ()) if isinstance(r, dict)]
+    elif isinstance(state, dict) and isinstance(state.get("assign_sending"), list):
+        raw = [r for r in state["assign_sending"] if isinstance(r, dict)]
+    elif manager is not None:
+        for job in getattr(manager, "_assign_queue", ()) or ():
+            if isinstance(job, dict):
+                raw.append(job)
+        for job in (getattr(manager, "_assign_queue_urls", None) or {}).values():
+            if isinstance(job, dict):
+                raw.append(job)
+    out: list[dict] = []
+    for item in raw:
+        name = short_name(item.get("name") or item.get("who") or "")
+        title = " ".join(str(item.get("title") or item.get("raw_message") or item.get("message") or "").split())[:20]
+        body = " ".join(x for x in (name, title) if x)
+        if not body:
+            continue
+        text = f"→ {body} (보내는 중)"
+        group = str(item.get("group") or "").strip()
+        tip = " · ".join(x for x in (text, group) if x)
+        out.append({"name": name, "title": title, "group": group, "text": text, "tooltip": tip})
+    return out
+
+
+def assign_todo_rows(state: dict | None = None, todo_items: dict | None = None,
+                     unassigned: list[dict] | None = None, *, limit: int = ASSIGN_TODO_LIMIT) -> list[dict]:
+    """'줄 일' 최대 limit 줄: todo_items(state=='todo') 먼저, 그다음 배경에서 셈한 안 잡은 일(ISSUE-185)."""
+    max_rows = max(0, int(limit))
+    if max_rows == 0:
+        return []
+    st = state if isinstance(state, dict) else {}
+    rows: list[dict] = []
+    seen_prefills: set[str] = set()
+
+    # 1) todo_items (state == 'todo')
+    src_todos: list[dict] = []
+    if isinstance(todo_items, dict):
+        src_todos = [v for v in todo_items.values() if isinstance(v, dict)]
+    elif isinstance(st.get("todo_items"), dict):
+        src_todos = [v for v in st["todo_items"].values() if isinstance(v, dict)]
+    elif isinstance(st.get("todos"), list):
+        src_todos = [v for v in st["todos"] if isinstance(v, dict)]
+
+    for item in src_todos:
+        if len(rows) >= max_rows:
+            return rows
+        if str(item.get("state") or "todo") != "todo":
+            continue
+        text = " ".join(str(item.get("text") or "").split())
+        if not text:
+            continue
+        group = str(item.get("group") or "").strip()
+        prefill = f"{group} {text}" if (group and not text.startswith(group)) else text
+        if prefill in seen_prefills:
+            continue
+        seen_prefills.add(prefill)
+        label = f"· {text[:26]}"
+        tip = " · ".join(x for x in ("적어 둔 일", group, text) if x)
+        rows.append({
+            "source": "todo",
+            "group": group,
+            "no": "",
+            "text": label,
+            "prefill": prefill,
+            "tooltip": tip,
+        })
+
+    # 2) 저장소 작업표의 안 잡은 일 (배경에서 미리 셈해 둔 것만 사용 — task_tab_rows 호출 금지)
+    src_unassigned = unassigned if unassigned is not None else st.get("unassigned_tasks")
+    for item in src_unassigned or ():
+        if len(rows) >= max_rows:
+            return rows
+        if not isinstance(item, dict):
+            continue
+        group = str(item.get("group") or "").strip()
+        no = str(item.get("no") or "").strip()
+        title = " ".join(str(item.get("title") or item.get("assign_title") or item.get("text") or "").split())
+        body = " ".join(x for x in (no, title) if x)
+        if not body:
+            continue
+        prefill = f"{group} {body}" if (group and not body.startswith(group)) else body
+        if prefill in seen_prefills:
+            continue
+        seen_prefills.add(prefill)
+        label = f"· {body[:26]}"
+        tip = " · ".join(x for x in ("안 잡은 일", group, body) if x)
+        rows.append({
+            "source": "unassigned",
+            "group": group,
+            "no": no,
+            "text": label,
+            "prefill": prefill,
+            "tooltip": tip,
+        })
+    return rows
 
 
 def ask_rows(groups: list[dict] | None, waiting=(), snoozed=(), since: dict | None = None,
@@ -285,6 +388,7 @@ HOTKEY_LABELS = {
     "report": "문제 신고",
     "close_paused": "일시 중지 창 일괄 닫기",
     "answer": "맨 위 물음 답 카드 열기",
+    "assign": "한 줄로 일 주기 카드 열기",
 }
 
 
@@ -662,6 +766,12 @@ class SideBar(QWidget):
         self.ask_box.hide()
         self.layout.addWidget(self.ask_box)
         self._ask_signature = None
+        self.assign_box = QWidget()
+        self.assign_layout = QVBoxLayout(self.assign_box)
+        self.assign_layout.setContentsMargins(0, 0, 0, 0)
+        self.assign_layout.setSpacing(1)
+        self.layout.addWidget(self.assign_box)
+        self._assign_signature = None
         self.resume_btn = QPushButton()
         self.resume_btn.setMinimumWidth(0)
         self.resume_btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
@@ -1057,6 +1167,7 @@ class SideBar(QWidget):
         }
         self._refresh_failure_rows(state)
         self._refresh_ask_rows(state)
+        self._refresh_assign_rows(state)
         self._refresh_resume_row(state)
         vbar = self.scroll.verticalScrollBar()
         saved_scroll = 0 if reset_scroll else vbar.value()
@@ -1221,6 +1332,89 @@ class SideBar(QWidget):
         fn = getattr(self.manager, "open_answer_card", None)
         if callable(fn):
             fn(url)
+
+    def _activate_assign(self, prefill: str = "") -> None:
+        fn = getattr(self.manager, "open_assign_card", None)
+        if callable(fn):
+            fn(prefill)
+
+    def _refresh_assign_rows(self, state: dict) -> None:
+        """'+ 시킬 일' 줄, 보내는 중인 것, '줄 일' 최대 3줄(task_tab_rows 호출 없음, ISSUE-185)."""
+        sending = assign_sending_rows(state, self.manager)
+        cfg = getattr(self.manager, "cfg", None)
+        todo_items = cfg.get("todo_items") if isinstance(cfg, dict) and isinstance(cfg.get("todo_items"), dict) else None
+        cached_fn = getattr(self.manager, "cached_unassigned_tasks", None)
+        if callable(cached_fn):
+            unassigned = cached_fn()
+        elif hasattr(self.manager, "_unassigned_tasks_cache"):
+            unassigned = getattr(self.manager, "_unassigned_tasks_cache") or []
+        else:
+            unassigned = None
+        todos = assign_todo_rows(state, todo_items=todo_items, unassigned=unassigned, limit=ASSIGN_TODO_LIMIT)
+        signature = (
+            self.collapsed,
+            tuple(r["text"] for r in sending),
+            tuple((r["source"], r["text"], r["prefill"]) for r in todos),
+        )
+        if signature == self._assign_signature:
+            return
+        self._assign_signature = signature
+        while self.assign_layout.count():
+            item = self.assign_layout.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        if self.collapsed:
+            plus_btn = QPushButton("+")
+            plus_btn.setObjectName("assignPlusBtn")
+            plus_btn.setStyleSheet(
+                "QPushButton { text-align:center; color:#9ec5ff; background:#243040; border:0; padding:3px 4px; font-weight:bold; }"
+                "QPushButton:hover { background:#314155; }"
+            )
+            tip_lines = ["시킬 일 열기"]
+            if sending:
+                tip_lines.append(f"보내는 중 {len(sending)}개")
+            if todos:
+                tip_lines.append(f"줄 일 {len(todos)}개")
+            plus_btn.setToolTip("\n".join(tip_lines))
+            plus_btn.clicked.connect(lambda _=False: self._activate_assign(""))
+            self.assign_layout.addWidget(plus_btn)
+            return
+        plus_btn = QPushButton("+ 시킬 일")
+        plus_btn.setObjectName("assignPlusBtn")
+        plus_btn.setMinimumWidth(0)
+        plus_btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        plus_btn.setStyleSheet(
+            "QPushButton { text-align:left; color:#9ec5ff; background:#243040; border:0; padding:3px 4px; font-weight:bold; }"
+            "QPushButton:hover { background:#314155; }"
+        )
+        plus_btn.setToolTip("한 줄로 일 지정하기 카드 열기")
+        plus_btn.clicked.connect(lambda _=False: self._activate_assign(""))
+        self.assign_layout.addWidget(plus_btn)
+        sending_style = "color:#8db6e6; background:#222c38; font-size:11px; padding:2px 4px;"
+        for row in sending:
+            lbl = QLabel(row["text"])
+            lbl.setTextFormat(Qt.TextFormat.PlainText)
+            lbl.setMinimumWidth(0)
+            lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            lbl.setStyleSheet(sending_style)
+            lbl.setToolTip(row["tooltip"])
+            self.assign_layout.addWidget(lbl)
+        todo_style = (
+            "QPushButton { text-align:left; color:#cfd6de; background:#262b33; border:0; padding:2px 4px; font-size:11px; }"
+            "QPushButton:hover { background:#323944; }"
+        )
+        for row in todos:
+            btn = QPushButton(row["text"])
+            btn.setMinimumWidth(0)
+            btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            btn.setStyleSheet(todo_style)
+            btn.setToolTip(row["tooltip"])
+            pf = row["prefill"]
+            btn.clicked.connect(lambda _=False, text=pf: self._activate_assign(text))
+            self.assign_layout.addWidget(btn)
 
     def _refresh_resume_row(self, state: dict) -> None:
         resume = find_resume_row(state)

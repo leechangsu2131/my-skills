@@ -658,9 +658,13 @@
 - → 노하우: 없음(아직 안 함)
 
 ### ISSUE-185: 한 줄로 일 지정하기 — 쓰고 Enter 두 번 (2026-12-23, 선생님 "내가 볼 곳은 하나 … 자동 처리가 실패하면 내가 발견하기 전에" — 띠 하나 구조)
-- **상태**: 📌 지시서 됨 — 코덱스에 맡기기 기다림(184 뒤. 142 의 계정 추천과 118 의 전문 주제를 씀)
+- **상태**: 🟡 구현 — 실제 확인 신호 기다림
 - **지시서**: `docs/plans/one-side-bar/ga3-cp185-assign-line.md` · 구조와 까닭: `docs/reviews/workflow-2026-12-23.md` '정한 구조'
-- → 노하우: 없음(아직 안 함)
+- **고친 것**: `assign_line.py`(순수 계획기 `plan` — 계정/같이/나중에/그룹 앞말·하던 대화 우선·전문/오래 쉼 점수·짐작 표시·쉬는 계정 없음), `item_links.py`(끝맺음 규칙 상수·`ASSIGN_MESSAGE` 대기 문구 제거), `answer_card.py`(답하기/일 주기 두 모양 공용 카드·0.3초 계획 갱신·Enter 두 번·`↑↓` 계정 바꾸기·보낼 글 고치기), `side_bar.py`(`+ 시킬 일`·보내는 중·`줄 일` 최대 3줄·`HOTKEY_LABELS["assign"]`), `chrome_profiles.py`(`assign_context`·`assign_line_send`·`_pump_assign_queue`·배경 5분 안 잡은 일 캐시·`open_assign_card`·닫힌 계정 2분 실패 시 `todo_items` 복귀·단축키 `assign` 기본 `Ctrl+Alt+N`), `confirm_check.py` 185, `README.md`, `references/windows.md`.
+- **시험**: `test_assign_line.py`·`test_assign_send.py`·`test_answer_card.py`·`test_side_bar.py`·`test_confirm_check.py`·`test_issue181_hotkeys.py` 통과(새 시험 `test_assign_hotkey_no_conflict`, `test_issue_185_signal` 포함).
+- **확인 신호**: `확인 신호 — 한 줄로 맡김: .+ \(ISSUE-185\)` (`confirm_check.py --issue 185`, since `2026-12-23`).
+- **총괄 검토에서 고친 것**(작업자 안티그래비티): ① '하던 대화에 이어서'는 그 대화로 먼저 옮긴 뒤 보냄(창이 닫혀 있었거나 다른 대화를 보고 있으면 늘 실패하던 것, `_prepare_assign_window`) ② 답하는 중인 창은 건드리지 않고 30초마다 다시, 20분 넘으면 '적어 둔 일'로 ③ 매니저를 끄거나 다시 켤 때 아직 안 보낸 일은 '적어 둔 일'로 되돌림(`_flush_assign_to_todo`) ④ 실패 이름을 성공 기록과 같은 프로필 이름으로(`_failure_name`) — 성공해도 띠의 붉은 줄이 안 지워지던 것.
+- → 노하우: `docs/plans/one-side-bar/README.md` '해 보고 안 것'
 
 ### ISSUE-184: 띠에서 바로 답하기 — '답할 것' 줄과 답 카드 (2026-12-23, 선생님 "내가 볼 곳은 하나 … 자동 처리가 실패하면 내가 발견하기 전에" — 띠 하나 구조)
 - **상태**: 🟡 구현 — 실제 확인 신호 기다림

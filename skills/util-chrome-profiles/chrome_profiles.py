@@ -5477,6 +5477,7 @@ DEFAULT_HOTKEYS = {
     "report": "Ctrl+Alt+Q",
     "close_paused": "Ctrl+Alt+W",   # 일시 중지 창 일괄 닫기(ISSUE-164)
     "answer": "Ctrl+Alt+A",         # 맨 위 물음 답 카드 열기(ISSUE-184)
+    "assign": "Ctrl+Alt+N",         # 한 줄로 일 주기 카드 열기(ISSUE-185)
     "slot_0": "Alt+Shift+0",
     **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
 }
@@ -5493,6 +5494,7 @@ HOTKEY_IDS = {
     "shell_1": 0xB00A, "shell_2": 0xB00B, "shell_3": 0xB00C,
     "close_paused": 0xB00D,
     "answer": 0xB00E,
+    "assign": 0xB00F,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -7219,6 +7221,9 @@ class Manager(QMainWindow):
         self.board_timer = QTimer(self)
         self.board_timer.timeout.connect(lambda: self.timed("board_start", self.read_task_boards))
         self.board_timer.start(3 * 60_000)   # 그룹 저장소 작업표는 3분마다(git fetch)
+        self.unassigned_tasks_timer = QTimer(self)
+        self.unassigned_tasks_timer.timeout.connect(lambda: self.timed("unassigned_cache", self.start_unassigned_tasks_refresh))
+        self.unassigned_tasks_timer.start(5 * 60_000)   # 안 잡은 일 줄은 배경에서 5분마다(ISSUE-185)
         QTimer.singleShot(6000, lambda: self.timed("board_start", self.read_task_boards))
         QTimer.singleShot(3000, lambda: self.timed("scan_start", self.start_scan))
         self.monitor_timer = QTimer(self)
@@ -8270,6 +8275,7 @@ class Manager(QMainWindow):
         """매니저가 하던 일(창 열기·이어서·보내기·맡기기·대화 옮기기·프로젝트 시작)이 남아 있나 — 다시 켜면 끊긴다."""
         return bool(self.launch_queue or self.pending_continue or self.pending_send or self.pending_assign
                     or self.pending_url or self.project_start_keys or getattr(self, "pending_idle_assign", None)
+                    or getattr(self, "_assign_queue", None) or getattr(self, "_assign_sending", False)
                     or getattr(self, "resume_session", None) or getattr(self, "_resume_typing_queue", None)
                     or getattr(self, "_resume_typing_active", None) or getattr(self, "_resume_reply_watch", None))
 
@@ -8304,6 +8310,7 @@ class Manager(QMainWindow):
         script = str(Path(__file__).resolve())
         args = [sys.executable, script] + code_update.restart_args(sys.argv[1:], os.getpid(), rect, state)
         if hasattr(self, "_save_send_queue"):
+            self._flush_assign_to_todo()
             self._save_send_queue()
         try:
             subprocess.Popen(args, cwd=str(Path(script).parent), close_fds=True,
@@ -12147,11 +12154,17 @@ class Manager(QMainWindow):
         """그 창을 그룹 프로젝트 페이지로 → 입력칸에 첫 메시지(send 면 보냄). 대화 주소가 생기면 check_pending_assign 이 이름을 바꾼다.
         project 를 주면 그룹 프로젝트 이름 대신 그 프로젝트로(작업반장 new_chat, ISSUE-095)."""
         label = self.label(hwnd)
+        self._last_assign_ok = None
+        self._last_assign_error = ""
+        self._last_assign_logged = False
         if project is not None:
             pname = clean_project_title(project)
         else:
             pname, project_why = self.assign_project_of(hwnd, group)
             if pname is None:
+                self._last_assign_ok = False
+                self._last_assign_error = f"{project_why} · 글은 안 넣음"
+                self._last_assign_logged = True
                 self.dashboard_note(hwnd, f"새 대화 건너뜀 — {project_why}")
                 automation_log("새 대화 건너뜀", [f"{self.label(hwnd)} — {project_why}"])
                 return
@@ -12185,10 +12198,15 @@ class Manager(QMainWindow):
                 set_clipboard(old_clip)
         automation_log("맡기기", [f"{'실패' if why else '성공'} {label} — {item_key}" + (f" · 파일 {len(files)}개" if files else "")
                                 + (f" ({why})" if why else "")])
+        self._last_assign_logged = True
         if why:
+            self._last_assign_ok = False
+            self._last_assign_error = why
             self.notify(f"📌 {label}", f"'{item_key}' 을(를) 맡기지 못했습니다: {why}")
             self.dashboard_note(hwnd, f"📌 {label}: '{item_key}' 맡기지 못함 — {why}")
             return
+        self._last_assign_ok = True
+        self._last_assign_error = ""
         if send:
             self.set_work_chat(hwnd)
         self.pending_assign[hwnd] = {"item": item_key, "group": group, "title": title, "sent": send,
@@ -12225,6 +12243,15 @@ class Manager(QMainWindow):
                      "name": self.profiles.get(st["key"], st["key"]).partition(" (")[0]}
             if item_links.remember(self.chat_items, url, entry):
                 self.save_chat_items()
+            al_info = p.get("assign_line")
+            if isinstance(al_info, dict) and not al_info.get("confirmed"):
+                al_info["confirmed"] = True
+                al_name = str(al_info.get("name") or entry.get("name") or "")
+                self._confirm_assign_line(al_name, float(al_info.get("started_at", now)), now)
+                tid = str(al_info.get("todo_id") or "")
+                if tid and isinstance(self.cfg.get("todo_items"), dict) and tid in self.cfg["todo_items"]:
+                    work_board.link_chat(self.cfg["todo_items"], tid, self.sid(st["key"]), extract_chat_url(url) or url)
+                    self.save()
         elif url and url != p["url"]:   # 다른 대화로 옮겨 갔으면 그만
             self.pending_assign.pop(hwnd, None)
             return
@@ -16118,6 +16145,8 @@ class Manager(QMainWindow):
         self.send_queue_timer = QTimer(self)
         self.send_queue_timer.setInterval(1000)
         self.send_queue_timer.timeout.connect(self._pump_send_queue)
+        self._reply_sending = False
+        self._ensure_assign_line_state()
         if self.send_queue.waiting_urls():
             self.send_queue_timer.start()
 
@@ -16170,6 +16199,12 @@ class Manager(QMainWindow):
             write_json_atomic(path, payload)
         except OSError:
             pass
+
+    def _failure_name(self, key: str, name: str = "") -> str:
+        """실패 기록에 쓸 이름 — '성공' 로그(label = 프로필 이름)와 같아야 성공했을 때 붉은 줄이 지워진다."""
+        from failure_watch import who
+        profile = str((getattr(self, "profiles", None) or {}).get(key) or "").strip()
+        return who(profile) if profile else (str(name or "").strip() or str(key or ""))
 
     def _note_reply_failure(self, name: str, why: str) -> None:
         try:
@@ -16265,6 +16300,13 @@ class Manager(QMainWindow):
                 self._save_send_queue()
         return item
 
+    def _send_assign_from_card(self, plan: dict) -> bool:
+        res = self.assign_line_send(plan)
+        if res.get("ok"):
+            self._refresh_side_bar_if_visible()
+            return True
+        return False
+
     def _ensure_answer_card(self):
         card = getattr(self, "answer_card", None)
         if card is None:
@@ -16275,6 +16317,8 @@ class Manager(QMainWindow):
                 on_open=lambda it: self.side_bar_activate(it),
                 on_later=self._snooze_answer,
                 on_next=lambda: self._build_answer_item(None),
+                on_assign=self._send_assign_from_card,
+                on_assign_context=self.assign_context,
             )
             self.answer_card = card
         return card
@@ -16283,6 +16327,10 @@ class Manager(QMainWindow):
         card = self._ensure_answer_card()
         item = self._build_answer_item(url)
         card.show_item(item)
+
+    def open_assign_card(self, prefill: str = "") -> None:
+        card = self._ensure_answer_card()
+        card.show_assign(prefill=prefill)
 
     def _enqueue_answer(self, item: dict, text: str, *, now: float | None = None) -> bool:
         queue = getattr(self, "send_queue", None)
@@ -16332,10 +16380,18 @@ class Manager(QMainWindow):
         expired = queue.expire(ts)
         if expired:
             changed = True
+            assign_urls = getattr(self, "_assign_queue_urls", {})
             for exp in expired:
                 questions.pop(exp.url, None)
                 restore_deadlines.pop(exp.url, None)
-                self._note_reply_failure(exp.name, exp.why or "20분 넘음")
+                exp_meta = assign_urls.pop(exp.url, None) if isinstance(assign_urls, dict) else None
+                if exp_meta is not None:
+                    self._return_assign_to_todo(exp_meta)
+                    self._note_assign_failure(exp.name, exp.why or "20분 넘음",
+                                              item_key=exp_meta.get("item_key", ""),
+                                              message=exp_meta.get("raw_message", ""))
+                else:
+                    self._note_reply_failure(self._failure_name(exp.key, exp.name), exp.why or "20분 넘음")
         state = None
         if restore_deadlines:
             state = self._read_answer_state()
@@ -16355,7 +16411,7 @@ class Manager(QMainWindow):
                         questions.pop(r_url, None)
                         restore_deadlines.pop(r_url, None)
                         if failed is not None:
-                            self._note_reply_failure(failed.name, failed.why)
+                            self._note_reply_failure(self._failure_name(failed.key, failed.name), failed.why)
                         changed = True
                         continue
                     expected_q = questions.get(r_url)
@@ -16367,7 +16423,7 @@ class Manager(QMainWindow):
                         questions.pop(r_url, None)
                         restore_deadlines.pop(r_url, None)
                         if failed is not None:
-                            self._note_reply_failure(failed.name, failed.why)
+                            self._note_reply_failure(self._failure_name(failed.key, failed.name), failed.why)
                         changed = True
                         continue
                     else:
@@ -16378,8 +16434,10 @@ class Manager(QMainWindow):
                     questions.pop(r_url, None)
                     restore_deadlines.pop(r_url, None)
                     if failed is not None:
-                        self._note_reply_failure(failed.name, failed.why)
+                        self._note_reply_failure(self._failure_name(failed.key, failed.name), failed.why)
                     changed = True
+        if getattr(self, "_assign_sending", False):
+            return
         idle = user_idle_seconds() if idle_seconds is None else float(idle_seconds)
         card = getattr(self, "answer_card", None)
         composing = bool(card.is_composing()) if card is not None else False
@@ -16391,25 +16449,46 @@ class Manager(QMainWindow):
             if timer is not None and not queue.waiting_urls():
                 timer.stop()
             return
-        if state is None:
-            state = self._read_answer_state()
-        card_row = self._find_card_by_url(state.get("groups", []), item.url)
-        live_hwnd = int(card_row.get("hwnd") or 0) if card_row else 0
+        assign_urls = getattr(self, "_assign_queue_urls", {})
+        assign_meta = assign_urls.get(item.url) if isinstance(assign_urls, dict) else None
         windows = getattr(self, "windows", {})
         skip_reason = ""
-        if card_row is None or not card_row.get("open") or not live_hwnd or live_hwnd not in windows:
-            skip_reason = "창이 닫힘"
-        elif card_row.get("kind") != "ask":
-            skip_reason = "물음이 바뀜"
+        live_hwnd = 0
+        if assign_meta is not None:
+            target_key = str(assign_meta.get("key") or item.key or "").strip()
+            if target_key:
+                title_cache = getattr(self, "_window_title_cache", {})
+                cand_hwnds = prioritize_claude_hwnds(
+                    [h for h, st in windows.items() if st.get("key") == target_key],
+                    title_fn=lambda h: title_cache.get(h, ""),
+                )
+                live_hwnd = cand_hwnds[0] if cand_hwnds else 0
+            if not live_hwnd or live_hwnd not in windows:
+                skip_reason = "창이 닫힘"
         else:
-            expected_q = questions.get(item.url)
-            current_q = last_reply_text((getattr(self, "replies", {}).get(live_hwnd) or {}).get("chat"))
-            if expected_q is not None and current_q != expected_q:
+            if state is None:
+                state = self._read_answer_state()
+            card_row = self._find_card_by_url(state.get("groups", []), item.url)
+            live_hwnd = int(card_row.get("hwnd") or 0) if card_row else 0
+            if card_row is None or not card_row.get("open") or not live_hwnd or live_hwnd not in windows:
+                skip_reason = "창이 닫힘"
+            elif card_row.get("kind") != "ask":
                 skip_reason = "물음이 바뀜"
+            else:
+                expected_q = questions.get(item.url)
+                current_q = last_reply_text((getattr(self, "replies", {}).get(live_hwnd) or {}).get("chat"))
+                if expected_q is not None and current_q != expected_q:
+                    skip_reason = "물음이 바뀜"
         if skip_reason:
             queue.fail_now(item.url, skip_reason, ts)
             questions.pop(item.url, None)
-            self._note_reply_failure(item.name, skip_reason)
+            if assign_meta is not None:
+                assign_urls.pop(item.url, None)
+                self._return_assign_to_todo(assign_meta)
+                self._note_assign_failure(item.name, skip_reason, item_key=assign_meta.get("item_key", ""),
+                                          message=assign_meta.get("raw_message", ""))
+            else:
+                self._note_reply_failure(self._failure_name(item.key, item.name), skip_reason)
             self._save_send_queue()
             if timer is not None and not queue.waiting_urls():
                 timer.stop()
@@ -16417,26 +16496,646 @@ class Manager(QMainWindow):
             return
         self._last_reply_error = ""
         self._last_reply_logged = False
-        ok = bool(self.reply_from_dashboard(live_hwnd, item.text, item.url))
-        err = "" if ok else (getattr(self, "_last_reply_error", "") or "보내기 실패")
+        self._reply_sending = True
+        send_exc = None
+        try:
+            blocked = self._prepare_assign_window(live_hwnd, item.url) if assign_meta is not None else ""
+            if blocked:
+                ok, self._last_reply_error = False, blocked
+            else:
+                ok = bool(self.reply_from_dashboard(live_hwnd, item.text, item.url))
+        except Exception as exc:
+            send_exc = exc
+            ok = False
+        finally:
+            self._reply_sending = False
+        err = "" if ok else (getattr(self, "_last_reply_error", "") or ("보냈는지 확인 못 함" if assign_meta is not None else "보내기 실패"))
+        if send_exc is not None and assign_meta is not None:
+            err = "보냈는지 확인 못 함"
         if ok or "답하는 중" in err or "앞으로 가져오지 못함" in err:   # 글을 넣기 전에 멈춘 것만 다시 한다
             result = queue.done(item.url, ok, err, ts)
         else:   # 글이 이미 들어갔거나 보내졌을 수 있음 — 다시 하면 두 번 간다
             queue.fail_now(item.url, err, ts)
             result = "failed"
         if result == "sent":
-            self.ask_snoozed[item.url] = ts + 60   # 창 상태를 다시 읽기 전까지 같은 물음이 또 뜨지 않게
             questions.pop(item.url, None)
-            elapsed = max(0, int(round(ts - item.added_at)))
-            confirm_signal(184, f"띠에서 답 보냄: {item.name} 누른 뒤 {elapsed}초", cooldown=0)
+            if assign_meta is not None:
+                assign_urls.pop(item.url, None)
+                tid = str(assign_meta.get("todo_id") or "")
+                if tid and isinstance(self.cfg.get("todo_items"), dict) and tid in self.cfg["todo_items"]:
+                    work_board.link_chat(self.cfg["todo_items"], tid, self.sid(item.key), item.url)
+                    self.save()
+                self._confirm_assign_line(item.name, float(assign_meta.get("added_at", item.added_at)), ts)
+            else:
+                self.ask_snoozed[item.url] = ts + 60   # 창 상태를 다시 읽기 전까지 같은 물음이 또 뜨지 않게
+                elapsed = max(0, int(round(ts - item.added_at)))
+                confirm_signal(184, f"띠에서 답 보냄: {item.name} 누른 뒤 {elapsed}초", cooldown=0)
         elif result == "failed":
             questions.pop(item.url, None)
-            if not getattr(self, "_last_reply_logged", False):
-                self._note_reply_failure(item.name, err)
+            if assign_meta is not None:
+                assign_urls.pop(item.url, None)
+                reason = err if ("글은 안 넣음" in err or err in ("창이 닫힘",)) else "보냈는지 확인 못 함"
+                self._return_assign_to_todo(assign_meta)
+                self._note_assign_failure(item.name, reason, item_key=assign_meta.get("item_key", ""),
+                                          message=assign_meta.get("raw_message", ""))
+            elif not getattr(self, "_last_reply_logged", False):
+                self._note_reply_failure(self._failure_name(item.key, item.name), err)
         self._save_send_queue()
         if timer is not None and not queue.waiting_urls():
             timer.stop()
         self._refresh_side_bar_if_visible()
+
+    # ───── 한 줄로 일 지정하기: 재료 모으기 · 확인 창 없이 맡기기 (ISSUE-185) ─────
+    ASSIGN_OPEN_TIMEOUT = 120.0
+    ASSIGN_UNKNOWN_REASON = "보냈는지 확인 못 함"
+
+    def _ensure_assign_line_state(self) -> None:
+        if not hasattr(self, "_assign_queue"):
+            self._assign_queue = []
+        if not hasattr(self, "_assign_sending"):
+            self._assign_sending = False
+        if not hasattr(self, "_reply_sending"):
+            self._reply_sending = False
+        if not hasattr(self, "_assign_queue_urls"):
+            self._assign_queue_urls = {}
+        if not hasattr(self, "_last_assign_group"):
+            self._last_assign_group = ""
+        if not hasattr(self, "_unassigned_tasks_cache"):
+            self._unassigned_tasks_cache = []
+        if not hasattr(self, "_unassigned_tasks_refreshing"):
+            self._unassigned_tasks_refreshing = False
+        if not hasattr(self, "_assign_timer"):
+            self._assign_timer = QTimer(self)
+            self._assign_timer.setInterval(1000)
+            self._assign_timer.timeout.connect(self._pump_assign_queue)
+
+    def cached_unassigned_tasks(self) -> list[dict]:
+        """배경에서 5분마다 셈해 둔 안 잡은 일 목록(띠 3초 갱신 전용, task_tab_rows 호출 없음, ISSUE-185)."""
+        return list(getattr(self, "_unassigned_tasks_cache", None) or ())
+
+    def start_unassigned_tasks_refresh(self) -> bool:
+        """work_board.task_tab_rows 를 배경 스레드에서 돌려 안 잡은 일 캐시만 갱신한다(ISSUE-185)."""
+        if getattr(self, "_unassigned_tasks_refreshing", False):
+            return False
+        state = self.recent_dashboard_state() if hasattr(self, "recent_dashboard_state") else {}
+        if not isinstance(state, dict):
+            return False
+        groups_snap = [
+            {
+                "name": str(g.get("name") or ""),
+                "cards": [dict(c) for c in (g.get("cards") or ()) if isinstance(c, dict)],
+            }
+            for g in (state.get("groups") or ())
+            if isinstance(g, dict)
+        ]
+        todos_snap = [dict(t) for t in (state.get("todos") or ()) if isinstance(t, dict)]
+        hist_snap: dict[str, dict] = {}
+        for h in (state.get("task_history") or ()):
+            if not isinstance(h, dict):
+                continue
+            gname = str(h.get("group") or "")
+            hist_snap[gname] = {
+                "group": gname,
+                "rows": [dict(r) for r in (h.get("rows") or ()) if isinstance(r, dict)],
+                "pr_map": dict(h.get("pr_map") or {}),
+                "older_done": int(h.get("older_done") or 0),
+            }
+        now_dt = datetime.now()
+        self._unassigned_tasks_refreshing = True
+
+        def _work() -> None:
+            try:
+                found: list[dict] = []
+                for g in groups_snap:
+                    gname = g["name"]
+                    data = work_board.task_tab_rows(g, todos_snap, hist_snap.get(gname), now=now_dt)
+                    for row in (data.get("open") or ()):
+                        if not isinstance(row, dict) or not row.get("unassigned"):
+                            continue
+                        found.append({
+                            "group": gname,
+                            "no": str(row.get("no") or ""),
+                            "title": str(row.get("title") or row.get("assign_title") or ""),
+                            "assign_key": str(row.get("assign_key") or ""),
+                            "assign_title": str(row.get("assign_title") or ""),
+                        })
+                self._unassigned_tasks_cache = found
+            except Exception:
+                pass
+            finally:
+                self._unassigned_tasks_refreshing = False
+
+        run_in_background(_work)
+        return True
+
+    def _reply_queue_busy(self, ts: float) -> bool:
+        if getattr(self, "_reply_sending", False):
+            return True
+        rq = getattr(self, "send_queue", None)
+        if rq is None:
+            return False
+        if getattr(rq, "_sending_url", None):
+            return True
+        skip = frozenset(getattr(self, "_restore_deadlines", None) or ())
+        for it in getattr(rq, "_items", ()):
+            if it.url not in skip and ts >= float(getattr(it, "ready_at", 0.0)):
+                return True
+        return False
+
+    def _note_assign_failure(self, name: str, why: str, *, item_key: str = "", message: str = "") -> None:
+        label = str(name or "").strip() or "이름 모름"
+        reason = str(why or "").strip() or self.ASSIGN_UNKNOWN_REASON
+        tag = item_key or message[:30]
+        detail = f"{tag} ({reason})" if tag else reason
+        line = f"실패 {label} — {detail}"
+        try:
+            import failure_watch
+            failure_watch.note("맡기기", [line])
+        except Exception:
+            pass
+        try:
+            automation_log("맡기기", [f"{line} (ISSUE-185)"])
+        except Exception:
+            pass
+        if hasattr(self, "dashboard_note"):
+            self.dashboard_note(0, f"📌 {label}: 맡기지 못함 — {detail}")
+        self._last_assign_failure_reason = reason
+
+    def _return_assign_to_todo(self, job: dict) -> str:
+        raw_message = str(job.get("raw_message") or job.get("message") or "").strip()
+        if not raw_message:
+            return ""
+        group = str(job.get("group") or "").strip()
+        todos = self.cfg.setdefault("todo_items", {})
+        tid = str(job.get("todo_id") or "").strip()
+        if tid and tid in todos:
+            work_board.set_state(todos, tid, "todo")
+        else:
+            before = set(todos)
+            work_board.add_todo(todos, raw_message, group)
+            tid = next((k for k in todos if k not in before), "")
+            job["todo_id"] = tid
+        if hasattr(self, "save"):
+            self.save()
+        return tid
+
+    def _flush_assign_to_todo(self) -> None:
+        """매니저가 꺼질 때 아직 안 보낸 일을 '적어 둔 일'로 되돌린다 — 줄은 메모리에만 있어 그대로 두면 사라진다."""
+        jobs = list(getattr(self, "_assign_queue", None) or ())
+        if jobs:
+            self._assign_queue.clear()
+        rq = getattr(self, "send_queue", None)
+        urls = getattr(self, "_assign_queue_urls", None) or {}
+        for url, meta in list(urls.items()):
+            if rq is not None and rq.fail_now(url, "매니저 꺼짐", time.time()) is not None:
+                rq.take_failed(url)
+                jobs.append(meta)
+        urls.clear()
+        for job in jobs:
+            self._return_assign_to_todo(job)
+
+    def _prepare_assign_window(self, hwnd: int, url: str = "") -> str:
+        """맡기기 전에 창을 살핀다. '' = 넣어도 됨, '답하는 중' = 나중에, 그 밖 = 못 하는 까닭(글은 안 넣음).
+        url 이 있으면 그 대화로 먼저 옮긴다 — 그 계정이 다른 대화를 보고 있거나 방금 연 창이 보통이다."""
+        try:
+            if is_streaming(hwnd):   # 일하는 창을 다른 대화로 옮기지 않는다
+                return "답하는 중"
+            if url and extract_chat_url(page_url(hwnd) or "") != url:
+                ok, err = run_in_claude_tab(hwnd, lambda: self.open_chat_in_tab(hwnd, url), need=("claude.ai",))
+                if not ok:
+                    return f"{err or '그 대화로 가지 못함'} · 글은 안 넣음"
+        except Exception as exc:
+            return f"창을 읽지 못함({type(exc).__name__}) · 글은 안 넣음"
+        return ""
+
+    def _confirm_assign_line(self, name: str, started_at: float, now: float) -> None:
+        elapsed = max(0, int(round(now - started_at)))
+        confirm_signal(185, f"한 줄로 맡김: {name} · 누른 뒤 {elapsed}초", cooldown=0)
+
+    def assign_context(self) -> dict:
+        """assign_line.plan 용 context 를 이미 메모리에 있는 자료만으로 만든다 (파일·바깥 명령·task_tab_rows 금지)."""
+        now_dt = datetime.now()
+        now_ts = now_dt.timestamp()
+        groups = list(self.group_names())
+        title_cache = getattr(self, "_window_title_cache", None) or {}
+        windows = getattr(self, "windows", None) or {}
+        replies = getattr(self, "replies", None) or {}
+        recent_map = getattr(self, "recent_chats", None) or {}
+        work_recs = getattr(self, "work_chats_records", None) or {}
+        chat_hist = (getattr(self, "cfg", None) or {}).get("chat_history") or {}
+        chat_items_map = getattr(self, "chat_items", None) or {}
+        profiles = getattr(self, "profiles", None) or {}
+        rec_order = {"new": 0, "continue": 0, "look": 1, "wait": 2, "": 3}
+
+        accounts: list[dict] = []
+        chats: list[dict] = []
+        seen_chats: set[tuple[str, str]] = set()
+
+        def _add_chat(key: str, group: str, title: str, url: str) -> None:
+            u = str(url or "").strip()
+            t = str(title or "").strip()
+            if not u or not t:
+                return
+            pair = (key, u)
+            if pair in seen_chats:
+                return
+            seen_chats.add(pair)
+            chats.append({"key": key, "group": group, "title": t, "url": u})
+
+        for group in groups:
+            for key in self.group_profile_keys(group):
+                if not key or self.is_memo(key) or self.is_claude_excluded(key):
+                    continue
+                hwnds = prioritize_claude_hwnds(
+                    [h for h, st in windows.items() if st.get("key") == key],
+                    title_fn=lambda h: title_cache.get(h, ""),
+                )
+                open_ = bool(hwnds)
+                hard_paused = bool(self.is_hard_pause(key))
+                resume = self.pause_of(key)
+                soft_paused = bool(resume and resume > now_dt)
+                free_at = resume.timestamp() if soft_paused else None
+                if hard_paused or soft_paused:
+                    state = "paused"
+                elif open_:
+                    rec = ("", "")
+                    for h in hwnds:
+                        cand_rec = self.recommend_action(h)
+                        if rec_order.get(cand_rec[0], 3) < rec_order.get(rec[0], 3):
+                            rec = cand_rec
+                    statuses = {(replies.get(h) or {}).get("status", "") for h in hwnds}
+                    if "내 답 필요" in statuses or rec[0] == "look":
+                        state = "ask"
+                    elif rec[0] == "wait" or bool(statuses & {"답하는 중", "보낸 뒤 대기"}):
+                        state = "run"
+                    elif "일시 중지" in statuses:
+                        state = "paused"
+                    else:
+                        state = "idle"
+                else:
+                    state = "idle"
+
+                sid = self.sid(key)
+                role = self.worker_role(key) or {}
+                raw_topics = role.get("topics") or []
+                if isinstance(raw_topics, str):
+                    topics = [t.strip() for t in re.split(r"[,，]", raw_topics) if t.strip()]
+                else:
+                    topics = [str(t).strip() for t in raw_topics if str(t).strip()]
+
+                titles: list[str] = []
+                seen_titles: set[str] = set()
+
+                def _add_title(t: object) -> None:
+                    clean = str(t or "").strip()
+                    if clean and clean not in seen_titles:
+                        seen_titles.add(clean)
+                        titles.append(clean)
+
+                for r in recent_map.get(key) or ():
+                    if isinstance(r, dict):
+                        _add_title(r.get("title"))
+                        _add_chat(key, group, r.get("title") or "", r.get("url") or "")
+                hist_for_sid = chat_hist.get(sid) or {}
+                if isinstance(hist_for_sid, dict):
+                    for u, rec_item in hist_for_sid.items():
+                        if isinstance(rec_item, dict):
+                            _add_title(rec_item.get("title"))
+                            _add_chat(key, group, rec_item.get("title") or "", rec_item.get("url") or u)
+                work_rec = work_recs.get(sid) or {}
+                if isinstance(work_rec, dict):
+                    _add_title(work_rec.get("title"))
+                    _add_chat(key, group, work_rec.get("title") or "", work_rec.get("url") or "")
+                short_prof = str(profiles.get(key) or "").partition(" (")[0].strip()
+                wname = self.worker_name(key) or ""
+                for h in hwnds:
+                    st = windows.get(h) or {}
+                    wt = str(title_cache.get(h) or "")
+                    ct = chat_title_from_window(wt) if (wt and is_claude_title(wt)) else wt
+                    _add_title(ct)
+                    u = str(st.get("chat_url") or "").strip()
+                    if u:
+                        item_entry = chat_items_map.get(u) or {}
+                        chat_t = ct or str(item_entry.get("title") or "")
+                        _add_title(chat_t)
+                        _add_chat(key, group, chat_t, u)
+                if isinstance(chat_items_map, dict):
+                    for u, entry in chat_items_map.items():
+                        if not isinstance(entry, dict):
+                            continue
+                        eg = str(entry.get("group") or "").strip()
+                        en = str(entry.get("name") or "").strip()
+                        if eg == group and en and en in (key, wname, short_prof):
+                            _add_title(entry.get("title"))
+                            _add_chat(key, group, entry.get("title") or "", u)
+
+                name = wname or short_prof or key
+                idle_since = self._idle_last_activity(key, hwnds)
+                accounts.append({
+                    "key": key,
+                    "name": name,
+                    "group": group,
+                    "topics": topics,
+                    "titles": titles,
+                    "idle_since": idle_since,
+                    "state": state,
+                    "free_at": free_at,
+                    "open": open_,
+                })
+
+        last_group = str(
+            getattr(self, "_last_assign_group", "")
+            or (getattr(self, "cfg", None) or {}).get("last_assign_group")
+            or ""
+        ).strip()
+        return {
+            "accounts": accounts,
+            "groups": groups,
+            "chats": chats,
+            "last_group": last_group,
+            "now": now_ts,
+        }
+
+    def assign_line_send(self, plan: dict, *, now: float | None = None) -> dict:
+        """한 줄 계획(assign_line.plan)을 AssignDialog 없이 실행한다 (ISSUE-185)."""
+        self._ensure_assign_line_state()
+        if not isinstance(plan, dict):
+            return {"ok": False, "status": "invalid", "why": "계획 없음"}
+        raw_message = str(plan.get("message") or "").strip()
+        if not raw_message:
+            return {"ok": False, "status": "invalid", "why": "글이 비어 있음"}
+        mode = str(plan.get("mode") or "send").strip() or "send"
+        group = str(plan.get("group") or "").strip()
+        item_key = str(plan.get("item_key") or "").strip()
+        title = " ".join(str(plan.get("title") or raw_message).split())[:100]
+        where = str(plan.get("where") or "").strip()
+        chat_url = str(plan.get("chat_url") or "").strip()
+        who_key = str(plan.get("who_key") or "").strip()
+        who_name = str(plan.get("who") or "").strip()
+        ts = time.time() if now is None else float(now)
+
+        if mode == "later":
+            todos = self.cfg.setdefault("todo_items", {})
+            before = set(todos)
+            work_board.add_todo(todos, raw_message, group)
+            tid = next((k for k in todos if k not in before), "")
+            if hasattr(self, "save"):
+                self.save()
+            try:
+                automation_log("한 줄 할 일 적음", [f"{group or '그룹 없음'} — {raw_message[:80]} (ISSUE-185)"])
+            except Exception:
+                pass
+            if hasattr(self, "dashboard_note"):
+                self.dashboard_note(0, f"📌 나중에 할 일로 적음 — {raw_message[:40]}")
+            return {"ok": True, "status": "saved", "mode": "later", "todo_id": tid, "message": raw_message}
+
+        if not who_key:
+            return {"ok": False, "status": "no_account", "why": "계정 키 없음"}
+        if where == "하던 대화" and not chat_url:
+            return {"ok": False, "status": "no_url", "why": "대화 주소 없음"}
+
+        label_name = self._failure_name(who_key, who_name)
+        full_message = item_links.compose_assign_message(raw_message, work_board.STATUS_HINT)
+        if group:
+            self._last_assign_group = group
+
+        title_cache = getattr(self, "_window_title_cache", None) or {}
+        windows = getattr(self, "windows", None) or {}
+        hwnds = prioritize_claude_hwnds(
+            [h for h, st in windows.items() if st.get("key") == who_key],
+            title_fn=lambda h: title_cache.get(h, ""),
+        )
+        live_hwnd = hwnds[0] if hwnds else 0
+
+        if mode == "send" and where == "하던 대화" and live_hwnd:
+            rq = getattr(self, "send_queue", None)
+            if rq is None:
+                return {"ok": False, "status": "no_queue", "why": "보내기 줄 없음"}
+            if not rq.add(chat_url, live_hwnd, who_key, label_name, full_message, ts):
+                return {"ok": False, "status": "duplicate", "why": "이미 보내는 줄에 있음"}
+            self._assign_queue_urls[chat_url] = {
+                "key": who_key,
+                "name": label_name,
+                "group": group,
+                "item_key": item_key,
+                "title": title,
+                "raw_message": raw_message,
+                "added_at": ts,
+                "todo_id": "",
+            }
+            if hasattr(self, "_save_send_queue"):
+                self._save_send_queue()
+            rq_timer = getattr(self, "send_queue_timer", None)
+            if rq_timer is not None and not rq_timer.isActive():
+                rq_timer.start()
+            self._refresh_side_bar_if_visible()
+            return {
+                "ok": True, "status": "queued_reply", "mode": mode,
+                "who_key": who_key, "name": label_name, "chat_url": chat_url,
+                "opening": False, "message": full_message,
+            }
+
+        opening = False
+        todo_id = ""
+        if not live_hwnd:
+            opening = True
+            todos = self.cfg.setdefault("todo_items", {})
+            before = set(todos)
+            work_board.add_todo(todos, raw_message, group)
+            todo_id = next((k for k in todos if k not in before), "")
+            if todo_id:
+                work_board.set_state(todos, todo_id, "doing", sid=self.sid(who_key))
+            if hasattr(self, "save"):
+                self.save()
+            self.open_profiles([who_key])
+
+        job = {
+            "who_key": who_key,
+            "name": label_name,
+            "group": group,
+            "where": where,
+            "chat_url": chat_url,
+            "item_key": item_key,
+            "title": title,
+            "raw_message": raw_message,
+            "message": full_message,
+            "mode": mode,
+            "added_at": ts,
+            "ready_at": ts,
+            "deadline": ts + self.ASSIGN_OPEN_TIMEOUT,
+            "opening": opening,
+            "todo_id": todo_id,
+        }
+        self._assign_queue.append(job)
+        if not self._assign_timer.isActive():
+            self._assign_timer.start()
+        return {
+            "ok": True, "status": "queued", "mode": mode,
+            "who_key": who_key, "name": label_name, "chat_url": chat_url,
+            "opening": opening, "todo_id": todo_id, "message": full_message,
+        }
+
+    def _pump_assign_queue(self, *, now: float | None = None, idle_seconds: float | None = None) -> None:
+        self._ensure_assign_line_state()
+        queue = self._assign_queue
+        timer = self._assign_timer
+        if not queue:
+            if timer.isActive():
+                timer.stop()
+            return
+        ts = time.time() if now is None else float(now)
+        windows = getattr(self, "windows", None) or {}
+        title_cache = getattr(self, "_window_title_cache", None) or {}
+
+        # 닫힌 계정 열기 2분 시간 초과 먼저 확인 (글을 잃지 않고 todo_items 로 되돌림)
+        remaining: list[dict] = []
+        for job in queue:
+            who_key = str(job.get("who_key") or "").strip()
+            has_win = bool(who_key and any(st.get("key") == who_key for st in windows.values()))
+            if not has_win and ts >= float(job.get("deadline", 0.0)):
+                self._return_assign_to_todo(job)
+                self._note_assign_failure(
+                    job.get("name", ""),
+                    "2분 안에 창이 안 열림",
+                    item_key=job.get("item_key", ""),
+                    message=job.get("raw_message", ""),
+                )
+            else:
+                remaining.append(job)
+        queue[:] = remaining
+        if not queue:
+            if timer.isActive():
+                timer.stop()
+            return
+
+        if getattr(self, "_assign_sending", False) or self._reply_queue_busy(ts):
+            return
+        from send_queue import IDLE_SECONDS, STREAMING_RETRY_SECONDS
+        idle = user_idle_seconds() if idle_seconds is None else float(idle_seconds)
+        card = getattr(self, "answer_card", None)
+        composing = bool(card.is_composing()) if card is not None else False
+        if idle < IDLE_SECONDS or composing:
+            return
+
+        pick_idx = -1
+        live_hwnd = 0
+        for idx, job in enumerate(queue):
+            if ts < float(job.get("ready_at", 0.0)):
+                continue
+            who_key = str(job.get("who_key") or "").strip()
+            if not who_key:
+                continue
+            hwnds = prioritize_claude_hwnds(
+                [h for h, st in windows.items() if st.get("key") == who_key],
+                title_fn=lambda h: title_cache.get(h, ""),
+            )
+            if hwnds:
+                pick_idx = idx
+                live_hwnd = hwnds[0]
+                break
+        if pick_idx < 0:
+            return
+
+        job = queue.pop(pick_idx)
+        name = str(job.get("name") or job.get("who_key") or "")
+        mode = str(job.get("mode") or "send")
+        where = str(job.get("where") or "")
+        chat_url = str(job.get("chat_url") or "").strip()
+        group = str(job.get("group") or "")
+        item_key = str(job.get("item_key") or "")
+        title = str(job.get("title") or "")
+        full_message = str(job.get("message") or "")
+        raw_message = str(job.get("raw_message") or "")
+
+        # 닫혀 있던 계정의 '하던 대화 잇기'는 열리면 184 SendQueue 로 넘긴다
+        if mode == "send" and where == "하던 대화" and chat_url:
+            rq = getattr(self, "send_queue", None)
+            if rq is not None and rq.add(chat_url, live_hwnd, job["who_key"], name, full_message, ts):
+                self._assign_queue_urls[chat_url] = {
+                    "key": job["who_key"],
+                    "name": name,
+                    "group": group,
+                    "item_key": item_key,
+                    "title": title,
+                    "raw_message": raw_message,
+                    "added_at": float(job.get("added_at", ts)),
+                    "todo_id": str(job.get("todo_id") or ""),
+                }
+                if hasattr(self, "_save_send_queue"):
+                    self._save_send_queue()
+                rq_timer = getattr(self, "send_queue_timer", None)
+                if rq_timer is not None and not rq_timer.isActive():
+                    rq_timer.start()
+            elif rq is None:
+                self._return_assign_to_todo(job)
+                self._note_assign_failure(name, "보내기 줄 없음", item_key=item_key, message=raw_message)
+            if not queue and timer.isActive():
+                timer.stop()
+            return
+
+        before_url = str((windows.get(live_hwnd) or {}).get("chat_url") or "")
+        send = (mode == "send")
+        self._assign_sending = True
+        exc_raised = None
+        try:
+            blocked = self._prepare_assign_window(live_hwnd, chat_url if where == "하던 대화" else "")
+            if blocked:
+                self._last_assign_ok = False
+                self._last_assign_error = blocked
+            elif where == "하던 대화" and chat_url:
+                self._last_reply_error = ""
+                self._last_reply_logged = False
+                ok = bool(self.reply_from_dashboard(live_hwnd, full_message, chat_url, send=False))
+                self._last_assign_ok = ok
+                self._last_assign_error = "" if ok else str(getattr(self, "_last_reply_error", "") or self.ASSIGN_UNKNOWN_REASON)
+                if ok:
+                    activate(live_hwnd)
+            else:
+                self._last_assign_ok = None
+                self._last_assign_error = ""
+                self._last_assign_logged = False
+                self.run_assign(live_hwnd, group, item_key, title, full_message, send)
+        except Exception as exc:
+            exc_raised = exc
+        finally:
+            self._assign_sending = False
+
+        if exc_raised is not None or self._last_assign_ok is None:
+            self._return_assign_to_todo(job)
+            self._note_assign_failure(name, self.ASSIGN_UNKNOWN_REASON, item_key=item_key, message=raw_message)
+        elif self._last_assign_ok is True:
+            if send:
+                after_url = str((windows.get(live_hwnd) or {}).get("chat_url") or "")
+                pending = getattr(self, "pending_assign", None)
+                if after_url and after_url != before_url:
+                    self._confirm_assign_line(name, float(job.get("added_at", ts)), ts)
+                    tid = str(job.get("todo_id") or "")
+                    if tid and isinstance(self.cfg.get("todo_items"), dict) and tid in self.cfg["todo_items"]:
+                        work_board.link_chat(self.cfg["todo_items"], tid, self.sid(job["who_key"]), extract_chat_url(after_url) or after_url)
+                        if hasattr(self, "save"):
+                            self.save()
+                    if isinstance(pending, dict) and live_hwnd in pending:
+                        pending[live_hwnd]["assign_line"] = {
+                            "name": name, "started_at": float(job.get("added_at", ts)),
+                            "todo_id": str(job.get("todo_id") or ""), "confirmed": True,
+                        }
+                elif isinstance(pending, dict) and live_hwnd in pending:
+                    pending[live_hwnd]["assign_line"] = {
+                        "name": name, "started_at": float(job.get("added_at", ts)),
+                        "todo_id": str(job.get("todo_id") or ""), "confirmed": False,
+                    }
+        else:
+            err = str(self._last_assign_error or "")
+            if ("답하는 중" in err or "앞으로 가져오지 못함" in err) and ts < float(job.get("added_at", ts)) + 20 * 60:
+                job["ready_at"] = ts + (STREAMING_RETRY_SECONDS if "답하는 중" in err else 0.0)
+                queue.insert(0, job)
+            else:
+                reason = err if ("글은 안 넣음" in err or "답하는 중" in err) else self.ASSIGN_UNKNOWN_REASON
+                self._return_assign_to_todo(job)
+                self._note_assign_failure(name, reason, item_key=item_key, message=raw_message)
+
+        if not queue and timer.isActive():
+            timer.stop()
 
     # ───── 어디서든 쓰는 단축키(RegisterHotKey · 저수준 훅) ─────
     def _uninstall_app_switch_hook(self) -> None:
@@ -16683,6 +17382,9 @@ class Manager(QMainWindow):
             return
         if hid == HOTKEY_IDS["answer"]:   # 맨 위 물음 답 카드 열기(ISSUE-184)
             self.open_answer_card()
+            return
+        if hid == HOTKEY_IDS["assign"]:   # 한 줄로 일 주기 카드 열기(ISSUE-185)
+            self.open_assign_card()
             return
         now = time.time()
         key = self.foreground_key()
@@ -18460,6 +19162,9 @@ class Manager(QMainWindow):
                 _t.stop()
         if hasattr(self, "send_queue_timer"):
             self.send_queue_timer.stop()
+        if hasattr(self, "_assign_timer"):
+            self._assign_timer.stop()
+        self._flush_assign_to_todo()
         if hasattr(self, "_save_send_queue"):
             self._save_send_queue()
         if getattr(self, "answer_card", None) is not None:

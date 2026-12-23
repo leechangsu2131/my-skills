@@ -844,7 +844,7 @@ class AnswerCard(QWidget):
         return assign_line.plan(text, ctx)
 
     def _build_candidates(self, base: dict | None) -> list[tuple[str, str]]:
-        if not isinstance(base, dict):
+        if not isinstance(base, dict) or base.get("mode") == "chain":
             return []
         cands: list[tuple[str, str]] = []
         who = str(base.get("who") or "").strip()
@@ -951,6 +951,8 @@ class AnswerCard(QWidget):
     def _cycle_assign_account(self, step: int) -> None:
         if self._assign_timer.isActive() or self._assign_plan_text != self.assign_input.text():
             self._recompute_assign_plan()
+        if isinstance(self._assign_plan, dict) and self._assign_plan.get("mode") == "chain":
+            return
         if len(self._assign_candidates) < 2:
             return
         self._assign_cand_index = (self._assign_cand_index + int(step)) % len(self._assign_candidates)
@@ -999,7 +1001,13 @@ class AnswerCard(QWidget):
             self.assign_others_label.setText("")
             self.assign_others_label.hide()
 
-        if mode == "line_up":
+        if mode == "chain":
+            after_name = str(plan.get("after_name") or plan.get("after_key") or "앞 계정").strip()
+            target = who or "쉬는 계정"
+            where_text = f"⏳ {after_name} 끝나면 → {target}"
+            if group:
+                where_text = f"{group}, {where_text}"
+        elif mode == "line_up":
             qno = int(plan.get("queue_no") or 1)
             where_text = f"{who or '계정'} 다음 차례로 ({qno}번째)"
             if group:
@@ -1013,7 +1021,7 @@ class AnswerCard(QWidget):
         self.assign_where_label.setStyleSheet(_ASSIGN_VALUE_GUESS if guess else _ASSIGN_VALUE_NORMAL)
 
         raw_msg = self._assign_custom_msg if self._assign_msg_edited else str(plan.get("message") or "")
-        display_msg = raw_msg if (mode == "later" or self._assign_msg_edited) else f"{raw_msg} (+ 끝맺음 규칙)"
+        display_msg = raw_msg if (mode in ("later", "chain") or self._assign_msg_edited) else f"{raw_msg} (+ 끝맺음 규칙)"
         self.assign_msg_label.setText(display_msg)
         msg_font = self.assign_msg_label.font()
         msg_font.setBold(self._assign_confirmed)
@@ -1044,7 +1052,7 @@ class AnswerCard(QWidget):
         final_plan = dict(self._assign_plan)
         if self._assign_msg_edited:
             final_plan["message"] = self._assign_custom_msg.strip()
-        if not str(final_plan.get("who") or "").strip():
+        if final_plan.get("mode") != "chain" and not str(final_plan.get("who") or "").strip():
             final_plan["mode"] = "later"
             final_plan["where"] = "적어 두기"
         if not str(final_plan.get("message") or "").strip():

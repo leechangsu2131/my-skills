@@ -36,6 +36,17 @@ def test_width_and_todo_limit():
     assert len(rows) == 6 and more == 3
 
 
+def test_chain_rows_and_todo_deduplication():
+    row = {"id": "c1", "after": "Profile 7", "after_name": "167", "to": "163", "text": "163 검토해 줘", "at": 1766489400.0, "ready": False}
+    state = {"chains": [row],
+             "todo_items": {"c1": {"id": "c1", "state": "todo", "after": {"name": "167"}, "text": "검토해 줘"}}}
+    rows = side_bar.chain_rows(state)
+    assert rows[0]["text"] == "⏳167→163 검토해 줘" and "건 시각" in rows[0]["tooltip"]
+    assert side_bar.chain_rows({"chains": [{**row, "to": "", "text": "검토해 줘"}]})[0]["text"] == "⏳167→쉬는 계정 검토해 줘"
+    assert side_bar.chain_rows({"chains": [{**row, "ready": True}]})[0]["text"].startswith("⏳쉬는 계정 기다림")
+    assert side_bar.assign_todo_rows(state) == []
+
+
 def test_appbar_new_setpos_remove_order_and_close():
     calls = []
     # API mock records message order; the class owns APPBARDATA construction.

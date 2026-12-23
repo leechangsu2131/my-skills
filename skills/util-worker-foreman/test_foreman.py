@@ -53,6 +53,55 @@ def test_brief_is_by_group_open_in_detail_closed_in_one_line():
     assert "- · 기록 없음(닫힘): 166" in text
 
 
+def _after_fake(monkeypatch, chains, reject=False):
+    """매니저 `/api/state` 의 chains 모양 그대로(after 는 앞 계정 key) 걸고 빼는 가짜."""
+    posts = []
+
+    def call(method, path, body=None):
+        if method == "GET":
+            return {**state(), "chains": [dict(r) for r in chains]}
+        posts.append(body)
+        if reject:
+            return {}
+        if body["action"] == "chain_add":
+            chains.append({"id": "c9", "after": body["key"], "after_name": "161", "to": "", "text": body["text"], "at": 1.0, "ready": False})
+        else:
+            chains[:] = [r for r in chains if r["id"] != body["id"]]
+        return {}
+    monkeypatch.setattr(fm, "call", call)
+    monkeypatch.setattr(fm, "NEXT_WAIT_SECONDS", 0.0)
+    return posts
+
+
+def test_after_previews_then_adds_and_removes_only_with_go(monkeypatch, capsys):
+    other = {"id": "c1", "after": "Profile 2", "after_name": "162", "to": "", "text": "남의 잇기", "at": 1.0, "ready": False}
+    chains = [other]
+    posts = _after_fake(monkeypatch, chains)
+    fm.cmd_after(["161", "--text", "검토해 줘"])
+    assert posts == [] and "미리보기" in capsys.readouterr().out
+    fm.cmd_after(["161", "--text", "검토해 줘", "--go"])
+    assert posts == [{"action": "chain_add", "key": "Profile 1", "text": "검토해 줘"}]
+    assert "걸기 확인" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="이미"):
+        fm.cmd_after(["161", "--text", "검토해 줘", "--go"])
+    fm.cmd_after(["161"])
+    out = capsys.readouterr().out
+    assert "1개" in out and "남의 잇기" not in out
+    fm.cmd_after(["161", "--remove", "1"])
+    assert len(posts) == 1
+    fm.cmd_after(["161", "--remove", "1", "--go"])
+    assert posts[-1]["id"] == "c9" and chains == [other]
+
+
+def test_after_reports_failure_and_old_manager(monkeypatch):
+    _after_fake(monkeypatch, [], reject=True)
+    with pytest.raises(SystemExit, match="확인 실패"):
+        fm.cmd_after(["161", "--text", "검토해 줘", "--go"])
+    monkeypatch.setattr(fm, "call", lambda *a, **k: state())
+    with pytest.raises(SystemExit, match="아직 잇기를 모릅니다"):
+        fm.cmd_after(["161"])
+
+
 def test_drafts_added_once_only_for_cards_needing_answer():
     text, added = fm.add_drafts("", state())
     assert added == ["162", "163", "164"]   # 닫힌 ✅(163)도, 일하는 중·사용량 대기(165)·기록 없음은 칸 없음(ISSUE-027)

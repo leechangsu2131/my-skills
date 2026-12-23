@@ -99,6 +99,7 @@ def set_state(items: dict, tid: str, state: str, sid: str = "", now: datetime | 
         del items[tid]
         return True
     now_s = _iso(now or datetime.now())
+    item.pop("after", None)   # 손으로 맡기거나 되돌린 일은 더는 '잇기'가 아님(ISSUE-198)
     if state == "todo":
         item.update(state="todo", sid="", assigned="", finished="")
     elif state == "doing":

@@ -5503,8 +5503,10 @@ ALERT_BG = QBrush(QColor("#ff9c9c"))
 
 
 REPORT_KEEP_COUNT = 20
+REPORT_AUTO_KEEP_COUNT = 10
 REPORT_LOG_MINUTES = 30
 REPORT_DIR_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?$")
+REPORT_AUTO_DIR_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?-auto$")
 REPORT_LOG_TS_RE = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]")
 REPORT_GIT_LOG_ARGS = (
     "log",
@@ -5736,28 +5738,43 @@ def _run_git_readonly(args: list[str], cwd: Path, timeout: float = 5.0) -> str:
         return ""
 
 
-def _report_dir_for(reports_dir: Path, stamp: str) -> Path:
-    cand = reports_dir / stamp
+def _report_dir_for(reports_dir: Path, stamp: str, *, auto: bool = False) -> Path:
+    suffix = "-auto" if auto else ""
+    cand = reports_dir / f"{stamp}{suffix}"
     if not cand.exists():
         return cand
     i = 2
-    while (reports_dir / f"{stamp}-{i}").exists():
+    while (reports_dir / f"{stamp}-{i}{suffix}").exists():
         i += 1
-    return reports_dir / f"{stamp}-{i}"
+    return reports_dir / f"{stamp}-{i}{suffix}"
 
 
-def _prune_old_reports(reports_dir: Path, keep: int = REPORT_KEEP_COUNT) -> list[Path]:
-    if keep < 0 or not reports_dir.is_dir():
+def _prune_old_reports(
+    reports_dir: Path,
+    keep: int = REPORT_KEEP_COUNT,
+    keep_auto: int = REPORT_AUTO_KEEP_COUNT,
+) -> list[Path]:
+    if not reports_dir.is_dir():
         return []
-    dirs = sorted(
-        [p for p in reports_dir.iterdir() if p.is_dir() and REPORT_DIR_RE.fullmatch(p.name)],
-        key=lambda p: p.name,
-    )
     removed: list[Path] = []
-    if len(dirs) > keep:
-        for old in dirs[:len(dirs) - keep]:
-            shutil.rmtree(old, ignore_errors=True)
-            removed.append(old)
+    if keep >= 0:
+        dirs = sorted(
+            [p for p in reports_dir.iterdir() if p.is_dir() and REPORT_DIR_RE.fullmatch(p.name)],
+            key=lambda p: p.name,
+        )
+        if len(dirs) > keep:
+            for old in dirs[:len(dirs) - keep]:
+                shutil.rmtree(old, ignore_errors=True)
+                removed.append(old)
+    if keep_auto >= 0:
+        auto_dirs = sorted(
+            [p for p in reports_dir.iterdir() if p.is_dir() and REPORT_AUTO_DIR_RE.fullmatch(p.name)],
+            key=lambda p: p.name,
+        )
+        if len(auto_dirs) > keep_auto:
+            for old in auto_dirs[:len(auto_dirs) - keep_auto]:
+                shutil.rmtree(old, ignore_errors=True)
+                removed.append(old)
     return removed
 
 
@@ -5774,14 +5791,16 @@ def write_problem_report(
     repo_root: Path | None = None,
     now: datetime | None = None,
     keep: int = REPORT_KEEP_COUNT,
+    keep_auto: int = REPORT_AUTO_KEEP_COUNT,
+    auto: bool = False,
     minutes: int = REPORT_LOG_MINUTES,
 ) -> tuple[str, Path]:
-    """문제 신고 묶음(5개 파일 + 앞 창이 매니저가 아니면 front.png)을 base_dir/reports/<YYYYMMDD-HHMMSS>/ 에 쓴다(ISSUE-151·175)."""
+    """문제 신고 묶음(5개 파일 + 앞 창이 매니저가 아니면 front.png)을 base_dir/reports/<YYYYMMDD-HHMMSS>/ 에 쓴다(ISSUE-151·175·183)."""
     now_dt = now or datetime.now()
     reports_dir = Path(base_dir) / "reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
     stamp = now_dt.strftime("%Y%m%d-%H%M%S")
-    folder = _report_dir_for(reports_dir, stamp)
+    folder = _report_dir_for(reports_dir, stamp, auto=auto)
     folder.mkdir(parents=True, exist_ok=True)
     folder_name = folder.name
 
@@ -5842,7 +5861,7 @@ def write_problem_report(
         readme_lines.append(f"앞 창 캡처 못 함 — {front_skip_reason}{suffix}")
     (folder / "README.txt").write_text("\n".join(readme_lines) + "\n", encoding="utf-8")
 
-    _prune_old_reports(reports_dir, keep=keep)
+    _prune_old_reports(reports_dir, keep=keep, keep_auto=keep_auto)
     return folder_name, folder
 
 
@@ -6704,6 +6723,8 @@ class Manager(QMainWindow):
         self._continue_dispatched: set[str] = set()   # check_pending_continue → singleShot 대기 중인 계정
         self.state_log = state_log.StateLog()   # 1분마다 창별 상태, 10분마다 미리보기 모음(ISSUE-064)
         self._state_log_at = 0.0
+        self._state_log_day = ""
+        self._numbers_job: BackgroundCall | None = None
         self._preview_at = 0.0
         self.recent_chats: dict[str, list[dict]] = {}   # 프로필 키 → 대화 목록 위쪽 [{title,url,unread}] (ISSUE-049, 메모리에만)
         self.watch_results: dict[str, str] = {}         # sid → 자동감시 마지막 결과(ISSUE-067, 메모리)
@@ -9751,6 +9772,7 @@ class Manager(QMainWindow):
             if now > deadline:
                 self._expire_pending_continue(key, "창이 안 뜨거나 대화를 못 읽음")
         self.check_restore_bubbles(now)
+        self._auto_report_new_failures(now_dt)
         self.log_state(now)
         if self.dashboard and self.dashboard.running:
             self.handle_dashboard_actions()
@@ -11268,11 +11290,35 @@ class Manager(QMainWindow):
                    "browsers": {n: ("그리기 켬" if i["flags"] else f"그리기 꺼짐 · {i['since']} {i['how']}".strip())
                                 for n, i in getattr(self, "browser_info", {}).items()}}
             self.state_log.write(state_log.rows_from_state(self.dashboard_state(), extra), top, now)
+            today = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+            if getattr(self, "_state_log_day", "") != today and getattr(self, "_numbers_job", None) is None:
+                self._state_log_day = today
+                yesterday = (datetime.fromtimestamp(now).date() - timedelta(days=1)).strftime("%Y-%m-%d")
+                self._write_daily_numbers_bg(yesterday)
             if now - self._preview_at >= 600:
                 self._preview_at = now
                 self.save_preview_grid()
         except Exception as exc:
             diag_log.record_event("state_log_error", component="state_log", error_type=type(exc).__name__)
+
+    def _write_daily_numbers_bg(self, target_date: str) -> None:
+        """날짜가 바뀐 첫 번에 어제 하루 숫자를 배경에서 state/numbers.csv 에 덧붙인다(ISSUE-183)."""
+        if getattr(self, "_numbers_job", None) is not None:
+            return
+        root = self.state_log.dir()
+        job = BackgroundCall(lambda: state_log.append_daily_numbers_csv(root, target_date))
+        self._numbers_job = job
+        job.signals.finished.connect(self._on_daily_numbers_written)
+        QThreadPool.globalInstance().start(job)
+
+    def _on_daily_numbers_written(self, outcome: tuple[bool, object, Exception | None, float]) -> None:
+        self._numbers_job = None
+        ok, row, error, _elapsed_ms = outcome
+        if not ok:
+            diag_log.record_event("state_log_error", component="state_log", error_type=type(error).__name__)
+            return
+        if isinstance(row, dict):
+            confirm_signal(183, f"하루 숫자 적음: {row['date']} {row['run']:.2f} {row['ask']:.2f} {row['done']:.2f}")
 
     def save_preview_grid(self) -> None:
         """지금 미리보기들을 한 장(JPEG)으로 — 창 이름·상태 글과 함께. 24시간 지난 것은 StateLog.prune 이 지움."""
@@ -16021,6 +16067,27 @@ class Manager(QMainWindow):
                  f"state {state_ms:.1f} / history {hist_ms:.1f} / rows {rows_ms:.1f} / sig {sig_ms:.1f} / tree {tree_ms:.1f}ms)"],
             )
 
+    def key_of_short_name(self, name: str) -> str | None:
+        """실패 알림의 짧은 이름('187', '직장' 등) → 이 PC 계정 키. 없으면 None (ISSUE-183)."""
+        target = str(name or "").strip()
+        if not target:
+            return None
+        from failure_watch import who
+        from side_bar import short_name as _sb_short_name
+        target_cf = target.casefold()
+        for key in getattr(self, "profile_info", {}):
+            if self.is_memo(key):
+                continue
+            sid = self.sid(key)
+            candidates = (
+                who(getattr(self, "profiles", {}).get(key) or ""),   # 실패 기록과 같은 셈
+                self.short_name(sid),
+                _sb_short_name(self.cfg.get("worker_names", {}).get(sid) or self.profile_display_name(key)),
+            )
+            if any(str(c or "").strip().casefold() == target_cf for c in candidates):
+                return key
+        return None
+
     def side_bar_activate(self, item: dict) -> None:
         """띠 클릭은 현황판과 같은 focus/open 처리를 쓴다."""
         hwnd, key = int(item.get("hwnd") or 0), item.get("key") or ""
@@ -16550,24 +16617,57 @@ class Manager(QMainWindow):
             "worktree_read_only": _is_worktree_read_only(),
         }
 
+    def _auto_report_new_failures(self, now_dt: datetime | None = None) -> list[str]:
+        """실패가 새로 active 가 될 때 기능마다 하루 한 번 조용히 기록 묶음을 만든다(화면 스레드 전용, ISSUE-183)."""
+        triggered: list[str] = []
+        try:
+            import failure_watch
+            now_dt = now_dt or datetime.now()
+            today = now_dt.strftime("%Y-%m-%d")
+            items = failure_watch.active(now_dt.timestamp())
+            seen = self.__dict__.setdefault("_seen_active_failure_ids", set())
+            reported_day = self.__dict__.setdefault("_auto_report_days", {})
+            current_ids: set[str] = set()
+            for item in items:
+                feature = str(item.get("feature") or "실패")
+                names = item.get("names") or []
+                name = next((str(n) for n in names if n), "이름 모름")
+                item_id = str(item.get("id") or f"{feature}:{name}")
+                current_ids.add(item_id)
+                if item_id in seen or reported_day.get(feature) == today:
+                    continue
+                reported_day[feature] = today
+                note = f"자동: {feature} {name}"
+                self.make_problem_report(note=note, ask=False, quiet=True, now=now_dt)
+                triggered.append(note)
+            self._seen_active_failure_ids = current_ids
+        except Exception as exc:
+            diag_log.record_event("auto_report_error", component="failure_watch", error_type=type(exc).__name__)
+        return triggered
+
     def _finish_problem_report(self, folder_name: str, folder: Path, note: str,
-                               front_title: str = "", on_done=None) -> None:
+                               front_title: str = "", on_done=None, quiet: bool = False) -> None:
         clean_note = " ".join(str(note or "").splitlines()).strip()
         msg = f"문제 신고 묶음 저장 — reports/{folder_name}"
-        automation_log("문제 신고 (ISSUE-151)", [str(folder), clean_note or "(비어 있음)"])
-        confirm_signal(151, f"문제 신고 묶음 {folder_name}", cooldown=0)
-        if (Path(folder) / "front.png").is_file():
-            short_title = " ".join(str(front_title or "").splitlines()).strip()[:20] or "(제목 없음)"
-            confirm_signal(175, f"신고 앞 창 캡처: {short_title}")
-        self.tray.showMessage("문제 신고", msg)
-        self.statusBar().showMessage(f"{msg} (ISSUE-151)", 15000)
-        self.dashboard_note(0, f"{msg} (ISSUE-151)")
+        automation_log(
+            "문제 신고 자동 (ISSUE-183)" if quiet else "문제 신고 (ISSUE-151)",
+            [str(folder), clean_note or "(비어 있음)"],
+        )
+        if not quiet:
+            confirm_signal(151, f"문제 신고 묶음 {folder_name}", cooldown=0)
+            if (Path(folder) / "front.png").is_file():
+                short_title = " ".join(str(front_title or "").splitlines()).strip()[:20] or "(제목 없음)"
+                confirm_signal(175, f"신고 앞 창 캡처: {short_title}")
+            self.tray.showMessage("문제 신고", msg)
+            self.statusBar().showMessage(f"{msg} (ISSUE-151)", 15000)
+            self.dashboard_note(0, f"{msg} (ISSUE-151)")
         if callable(on_done):
             on_done(folder_name, folder)
 
     def make_problem_report(self, *_, note: str | None = None, ask: bool = True,
-                            sync: bool = False, now: datetime | None = None, on_done=None):
-        """현재 화면·앞 창·최근 30분 기록·상태·최근 3일 커밋을 data_dir/reports/<시각>/ 에 묶는다(ISSUE-151·175)."""
+                            sync: bool = False, now: datetime | None = None, on_done=None,
+                            quiet: bool = False):
+        """현재 화면·앞 창·최근 30분 기록·상태·최근 3일 커밋을 data_dir/reports/<시각>/ 에 묶는다(ISSUE-151·175·183)."""
         # 신고 입력 창(QInputDialog)이 뜨기 전에 맨 앞 창과 전체 화면을 먼저 잡는다(ISSUE-175).
         try:
             mgr_hwnd = int(self.winId())
@@ -16579,10 +16679,11 @@ class Manager(QMainWindow):
         front_skip_reason = str(front_info.get("skip_reason") or "")
         screen_image = _capture_all_screens()
 
-        if ask and note is None:
+        if not quiet and ask and note is None:
             text, ok = QInputDialog.getText(self, "문제 신고", "무엇이 이상했나요? (비워도 됨)")
             note = text if ok else ""   # 취소해도 묶음은 만든다
         clean_note = " ".join(str(note or "").splitlines()).strip()
+        is_auto = bool(quiet) or clean_note.startswith("자동:")
         now_dt = now or datetime.now()
         snapshot = self._problem_report_snapshot(now_dt)
         base_dir = data_dir(SKILL)
@@ -16599,11 +16700,15 @@ class Manager(QMainWindow):
                 front_skip_reason=front_skip_reason,
                 writer_cfg_path=writer_cfg_path,
                 now=now_dt,
+                auto=is_auto,
             )
 
         if sync:
             folder_name, folder = _work()
-            self._finish_problem_report(folder_name, folder, clean_note, front_title=front_title, on_done=on_done)
+            self._finish_problem_report(
+                folder_name, folder, clean_note,
+                front_title=front_title, on_done=on_done, quiet=quiet,
+            )
             return folder
 
         job = BackgroundCall(_work)
@@ -16616,12 +16721,19 @@ class Manager(QMainWindow):
             ok, result, error, elapsed_ms = outcome
             if not ok:
                 err_msg = f"문제 신고 묶음 저장 실패 — {type(error).__name__} ({elapsed_ms:.1f}ms)"
-                automation_log("문제 신고 실패 (ISSUE-151)", [err_msg])
-                self.statusBar().showMessage(err_msg, 15000)
-                self.dashboard_note(0, err_msg)
+                automation_log(
+                    "문제 신고 자동 실패 (ISSUE-183)" if quiet else "문제 신고 실패 (ISSUE-151)",
+                    [err_msg],
+                )
+                if not quiet:
+                    self.statusBar().showMessage(err_msg, 15000)
+                    self.dashboard_note(0, err_msg)
                 return
             folder_name, folder = result
-            self._finish_problem_report(folder_name, folder, clean_note, front_title=front_title, on_done=on_done)
+            self._finish_problem_report(
+                folder_name, folder, clean_note,
+                front_title=front_title, on_done=on_done, quiet=quiet,
+            )
 
         job.signals.finished.connect(_on_finished)
         QThreadPool.globalInstance().start(job)

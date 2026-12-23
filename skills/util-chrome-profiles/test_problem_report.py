@@ -422,3 +422,127 @@ def test_task_done_finished_shows_status_notifies_and_refreshes(qapp, tmp_path, 
         assert refreshed
     finally:
         mgr.close()
+
+
+def test_auto_report_once_per_day(qapp, tmp_path, monkeypatch):
+    import failure_watch as fw
+
+    fw.reset()
+    cp.reset_confirm_signals()
+    logs = []
+    balloons = []
+    status_msgs = []
+    dash_notes = []
+    calls = []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, list(lines))))
+    monkeypatch.setattr(cp, "data_dir", lambda _skill: tmp_path / "data")
+    monkeypatch.setattr(cp, "_capture_all_screens", lambda: None)
+    monkeypatch.setattr(cp, "_capture_foreground_window", lambda *_a, **_kw: {})
+    monkeypatch.setattr(cp, "_run_git_readonly", lambda *_a, **_kw: "")
+
+    def _forbid_dialog(*_a, **_kw):
+        raise AssertionError("자동 신고에서는 QInputDialog 를 띄우면 안 됩니다")
+
+    monkeypatch.setattr(cp.QInputDialog, "getText", _forbid_dialog)
+    mgr = _make_manager(tmp_path, monkeypatch)
+    monkeypatch.setattr(mgr.tray, "showMessage", lambda title, msg: balloons.append((title, msg)))
+    monkeypatch.setattr(mgr.statusBar(), "showMessage", lambda msg, *_a: status_msgs.append(msg))
+    monkeypatch.setattr(mgr, "dashboard_note", lambda *_a, **_kw: dash_notes.append((_a, _kw)))
+
+    real_make = mgr.make_problem_report
+
+    def _sync_make(*args, **kwargs):
+        calls.append((kwargs.get("note"), kwargs.get("ask"), kwargs.get("quiet")))
+        kwargs["sync"] = True
+        return real_make(*args, **kwargs)
+
+    monkeypatch.setattr(mgr, "make_problem_report", _sync_make)
+    logs.clear()
+
+    try:
+        day1 = datetime(2026, 12, 23, 9, 0, 0)
+        fw.note("소진으로 연 창 이어서 못 함", ["187 (u@e.com) — 오류"], now=day1.timestamp())
+        assert mgr._auto_report_new_failures(day1) == ["자동: 이어서 187"]
+        assert calls == [("자동: 이어서 187", False, True)]
+        # 조용히 저장: 풍선·상태줄·현황판 알림·ISSUE-151 확인 신호 없음
+        assert balloons == []
+        assert status_msgs == []
+        assert dash_notes == []
+        assert not [t for t, _ in logs if t.startswith("확인 신호 — ")]
+        assert any(t == "문제 신고 자동 (ISSUE-183)" for t, _ in logs)
+        auto_dirs = [p.name for p in (tmp_path / "data" / "reports").iterdir() if p.is_dir()]
+        assert len(auto_dirs) == 1 and auto_dirs[0].endswith("-auto")
+
+        # 같은 날 같은 실패 재확인 → 안 부름
+        assert mgr._auto_report_new_failures(day1 + timedelta(minutes=5)) == []
+        assert len(calls) == 1
+
+        # 같은 날 같은 기능의 다른 계정 실패 → 하루 한 번이라 안 부름
+        t1b = day1 + timedelta(minutes=10)
+        fw.note("소진으로 연 창 이어서 못 함", ["직장 (u@e.com) — 오류"], now=t1b.timestamp())
+        assert mgr._auto_report_new_failures(t1b) == []
+        assert len(calls) == 1
+
+        # 같은 날 다른 기능 실패 → 한 번 부름
+        t1c = day1 + timedelta(minutes=15)
+        fw.check_tasks([{"name": "daily", "result": 1, "last": "", "next": ""}], now=t1c.timestamp())
+        assert mgr._auto_report_new_failures(t1c) == ["자동: 예약 작업 daily"]
+        assert len(calls) == 2
+
+        # 다음 날 같은 기능의 새 실패 → 다시 한 번 부름
+        day2 = datetime(2026, 12, 24, 9, 0, 0)
+        fw.note("소진으로 연 창 이어서 못 함", ["188 (u@e.com) — 오류"], now=day2.timestamp())
+        assert mgr._auto_report_new_failures(day2) == ["자동: 이어서 188"]
+        assert len(calls) == 3
+    finally:
+        fw.reset()
+        cp.reset_confirm_signals()
+        mgr.close()
+
+
+def test_auto_report_keeps_teacher_reports(tmp_path, monkeypatch):
+    monkeypatch.setattr(cp, "_run_git_readonly", lambda *_a, **_kw: "")
+    base_dir = tmp_path / "data"
+    reports_dir = base_dir / "reports"
+    reports_dir.mkdir(parents=True)
+    teacher_names = [f"20261223-1000{i:02d}" for i in range(20)]
+    for name in teacher_names:
+        (reports_dir / name).mkdir()
+
+    # 자동 묶음 12개 생성 → 사람 신고 20개는 하나도 안 지워지고 자동은 최신 10개만 남음
+    for i in range(12):
+        cp.write_problem_report(
+            base_dir,
+            {"mode": "full"},
+            note=f"자동: 이어서 {i}",
+            writer_cfg_path=tmp_path / "config.json",
+            repo_root=tmp_path,
+            now=datetime(2026, 12, 23, 10, 1, i),
+            auto=True,
+        )
+
+    manual_after_auto = sorted(p.name for p in reports_dir.iterdir() if p.is_dir() and not p.name.endswith("-auto"))
+    auto_after = sorted(p.name for p in reports_dir.iterdir() if p.is_dir() and p.name.endswith("-auto"))
+    assert manual_after_auto == teacher_names
+    assert len(auto_after) == cp.REPORT_AUTO_KEEP_COUNT == 10
+    assert "20261223-100100-auto" not in auto_after
+    assert "20261223-100101-auto" not in auto_after
+    assert auto_after[0] == "20261223-100102-auto"
+    assert auto_after[-1] == "20261223-100111-auto"
+
+    # 사람 신고 1개를 추가해도 자동 묶음 10개는 그대로 유지되고 사람 신고만 20개로 정리됨
+    cp.write_problem_report(
+        base_dir,
+        {"mode": "full"},
+        note="직접 신고",
+        writer_cfg_path=tmp_path / "config.json",
+        repo_root=tmp_path,
+        now=datetime(2026, 12, 23, 10, 2, 0),
+        auto=False,
+    )
+    manual_final = sorted(p.name for p in reports_dir.iterdir() if p.is_dir() and not p.name.endswith("-auto"))
+    auto_final = sorted(p.name for p in reports_dir.iterdir() if p.is_dir() and p.name.endswith("-auto"))
+    assert len(manual_final) == 20
+    assert "20261223-100000" not in manual_final
+    assert manual_final[-1] == "20261223-100200"
+    assert auto_final == auto_after

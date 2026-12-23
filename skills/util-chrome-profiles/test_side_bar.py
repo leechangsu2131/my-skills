@@ -877,3 +877,316 @@ def test_sidebar_card_drag_defers_refresh_until_drop(qapp, tmp_path, monkeypatch
     finally:
         bar.close()
         qapp.processEvents()
+
+
+def test_count_line():
+    from side_bar import count_line
+
+    groups = [
+        {
+            "name": "홈페이지",
+            "cards": [
+                {"name": "1", "open": True, "kind": "run"},
+                {"name": "2", "open": True, "kind": "run"},
+                {"name": "3", "open": True, "kind": "ask"},
+                {"name": "4", "open": True, "kind": "done"},
+                {"name": "5", "open": False, "kind": "run"},   # 닫힌 창 제외
+                {"name": "6", "open": True, "kind": "idle"},   # idle 제외
+            ],
+        },
+        {
+            "name": "미분류",
+            "cards": [
+                {"name": "9", "open": True, "kind": "run"},
+                {"name": "10", "open": True, "kind": "ask"},
+            ],
+        },
+        {
+            "name": "투자",
+            "cards": [
+                {"name": "7", "open": True, "kind": "done"},
+                {"name": "8", "kind": "ask"},                  # open 없음 제외
+            ],
+        },
+    ]
+    assert count_line(groups) == "일함 2 · 기다림 1 · 쉼 2"
+    assert count_line([]) == "일함 0 · 기다림 0 · 쉼 0"
+    assert count_line(None) == "일함 0 · 기다림 0 · 쉼 0"
+
+
+def test_failure_lines_grouped():
+    from side_bar import failure_lines
+
+    assert failure_lines([]) == []
+    items = [
+        {"id": "이어서:187:1", "feature": "이어서", "text": "이어서 못 함", "names": ["187"], "count": 1},
+        {"id": "이어서:직장:2", "feature": "이어서", "text": "이어서 못 함", "names": ["직장"], "count": 1},
+        {"id": "이어서:187:3", "feature": "이어서", "text": "이어서 못 함", "names": ["187"], "count": 2},
+        {"id": "맡기기:172:4", "feature": "맡기기", "text": "맡기기 실패", "names": ["172"], "count": 1},
+    ]
+    lines = failure_lines(items)
+    assert len(lines) == 2
+    assert lines[0]["text"] == "! 이어서 못 함 4 — 187, 직장"
+    assert lines[0]["names"] == ["187", "직장"]
+    assert lines[0]["ids"] == ["이어서:187:1", "이어서:직장:2", "이어서:187:3"]
+    assert lines[1]["text"] == "! 맡기기 실패 1 — 172"
+
+    five = [{"id": str(n), "feature": "이어서", "text": "이어서 못 함", "names": [str(n)], "count": 1} for n in range(160, 165)]
+    assert failure_lines(five)[0]["text"] == "! 이어서 못 함 5 — 160, 161, 162 외 2"
+
+    # 최대 3줄, 넘치면 마지막 줄 끝에 '… 외 n'
+    many = [
+        {"id": f"f{i}:a:{i}", "feature": f"기능{i}", "text": f"기능{i} 실패", "names": [f"a{i}"], "count": 1}
+        for i in range(5)
+    ]
+    over = failure_lines(many)
+    assert len(over) == 3
+    assert over[0]["text"] == "! 기능0 실패 1 — a0"
+    assert over[1]["text"] == "! 기능1 실패 1 — a1"
+    assert over[2]["text"] == "! 기능2 실패 1 — a2 … 외 2"
+
+
+def test_sidebar_failure_row_hidden_when_empty(qapp, tmp_path, monkeypatch):
+    import failure_watch as fw
+
+    _isolated_settings(monkeypatch, tmp_path)
+    fw.reset()
+
+    class FakeManager:
+        def __init__(self):
+            self.signals = []
+            self._state = {
+                "groups": [
+                    {"name": "홈페이지", "cards": [{"key": "P1", "name": "187", "open": True, "kind": "run"}]},
+                    {"name": "미분류", "cards": [{"key": "P2", "name": "999", "open": True, "kind": "ask"}]},
+                ],
+                "todo": [],
+            }
+
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self): return self._state
+        def side_bar_activate(self, item): pass
+        def open_dashboard(self): pass
+        def confirm_signal(self, issue, text): self.signals.append((issue, text))
+
+    mgr = FakeManager()
+    bar = SideBar(mgr)
+    try:
+        bar.show()
+        qapp.processEvents()
+        # 숫자 줄이 굴림 칸 위에 놓여 있고 실패가 없으면 줄도 빈 자리도 없다
+        assert bar.layout.indexOf(bar.count_label) < bar.layout.indexOf(bar.scroll)
+        assert bar.layout.indexOf(bar.failure_box) < bar.layout.indexOf(bar.scroll)
+        assert bar.count_label.isVisible() is True
+        assert bar.count_label.text() == "일함 1 · 기다림 0 · 쉼 0"
+        assert bar.failure_box.isVisible() is False
+        assert bar.failure_layout.count() == 0
+        assert [s for s in mgr.signals if s[0] == 183] == []
+
+        # 새 실패가 뜨면 단추 생성 + confirm_signal(183, ...) 1회
+        import time
+        fw.note("소진으로 연 창 이어서 못 함", ["187 (u@e.com) — 오류"], now=time.time())
+        bar.refresh()
+        qapp.processEvents()
+        assert bar.failure_box.isVisible() is True
+        assert bar.failure_layout.count() == 1
+        btn1 = bar.failure_layout.itemAt(0).widget()
+        assert btn1.text() == "! 이어서 못 함 1 — 187"
+        assert [s for s in mgr.signals if s[0] == 183] == [(183, "실패 알림 띠에 뜸: 이어서 187")]
+
+        # 같은 내용으로 다시 그려도(3초 갱신) 단추를 새로 만들지 않고 신호도 다시 안 냄
+        bar.refresh()
+        qapp.processEvents()
+        btn2 = bar.failure_layout.itemAt(0).widget()
+        assert btn2 is btn1
+        assert [s for s in mgr.signals if s[0] == 183] == [(183, "실패 알림 띠에 뜸: 이어서 187")]
+    finally:
+        fw.reset()
+        bar.close()
+        qapp.processEvents()
+
+
+def test_sidebar_failure_row_click_and_ack(qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QMenu
+    import failure_watch as fw
+    import chrome_profiles as cp
+
+    _isolated_settings(monkeypatch, tmp_path)
+    fw.reset()
+
+    class FakeManager:
+        def __init__(self):
+            self.activated = []
+            self.dashboard_opened = 0
+            self.reports = []
+            self.signals = []
+            self.keys = {"187": "Profile 1"}
+            self._state = {
+                "groups": [
+                    {
+                        "name": "홈페이지",
+                        "cards": [
+                            {"key": "Profile 1", "name": "187", "open": True, "hwnd": 555, "kind": "run"},
+                        ],
+                    }
+                ],
+                "todo": [],
+            }
+
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self): return self._state
+        def key_of_short_name(self, name): return self.keys.get(name)
+        def side_bar_activate(self, item): self.activated.append(item)
+        def open_dashboard(self): self.dashboard_opened += 1
+        def make_problem_report(self, note=None, ask=True): self.reports.append((note, ask))
+        def confirm_signal(self, issue, text): self.signals.append((issue, text))
+
+    # 매니저 key_of_short_name 단위 검증
+    dummy = type("Dummy", (), {
+        "profile_info": {"Profile 1": {"sid": "s1"}, "memo:1": {"sid": "m1"}},
+        "cfg": {"worker_names": {"s1": "claude-web-187"}},
+        "is_memo": lambda self, k: k.startswith("memo:"),
+        "sid": lambda self, k: self.profile_info[k]["sid"],
+        "short_name": lambda self, sid: self.cfg["worker_names"].get(sid, sid),
+        "profile_display_name": lambda self, k: "표시이름",
+    })()
+    assert cp.Manager.key_of_short_name(dummy, "187") == "Profile 1"
+    assert cp.Manager.key_of_short_name(dummy, "daily") is None
+
+    mgr = FakeManager()
+    bar = SideBar(mgr)
+    try:
+        import time
+        now = time.time()
+        fw.note("소진으로 연 창 이어서 못 함", ["187 (u@e.com) — 오류"], now=now)
+        fw.note("소진으로 연 창 이어서 못 함", ["직장 (u@e.com) — 오류"], now=now + 1)
+        fw.check_tasks([{"name": "daily", "result": 1, "last": "", "next": ""}], now=now + 2)
+        bar.show()
+        qapp.processEvents()
+
+        assert bar.failure_layout.count() == 2
+        btn_resume = bar.failure_layout.itemAt(0).widget()
+        btn_task = bar.failure_layout.itemAt(1).widget()
+        assert btn_resume.text() == "! 이어서 못 함 2 — 187, 직장"
+        assert btn_task.text() == "! 예약 작업 실패 1 — daily"
+
+        # 왼쪽 클릭(계정 있음): 첫 이름의 계정으로 side_bar_activate(열린 창 hwnd 포함), 현황판 안 엶
+        btn_resume.click()
+        assert mgr.activated == [{"key": "Profile 1", "name": "187", "hwnd": 555}]
+        assert mgr.dashboard_opened == 0
+
+        # 왼쪽 클릭(예약 작업 등 계정 없음): 아무것도 안 하고 풍선 도움말에 까닭만, 현황판 안 엶
+        btn_task.click()
+        assert len(mgr.activated) == 1
+        assert mgr.dashboard_opened == 0
+        assert "daily" in btn_task.toolTip() and "찾을 수 없습니다" in btn_task.toolTip()
+
+        # 오른쪽 클릭 메뉴: 기록 모아 두기 / 알았음
+        captured = []
+        trigger_text = "기록 모아 두기"
+
+        class FakeMenu(QMenu):
+            def exec(self_menu, *_args):
+                captured.append([a.text() for a in self_menu.actions()])
+                for a in self_menu.actions():
+                    if a.text() == trigger_text:
+                        a.trigger()
+                        break
+                return None
+
+        monkeypatch.setattr(side_bar, "QMenu", FakeMenu)
+        btn_resume.customContextMenuRequested.emit(QPoint(4, 4))
+        qapp.processEvents()
+        assert captured[0] == ["알았음", "기록 모아 두기"]
+        assert mgr.reports == [("실패: ! 이어서 못 함 2 — 187, 직장", False)]
+
+        # '알았음'은 그 줄에 묶인 것만 지우고 다른 기능(예약 작업)은 남긴다
+        trigger_text = "알았음"
+        btn_resume.customContextMenuRequested.emit(QPoint(4, 4))
+        qapp.processEvents()
+        assert [x["feature"] for x in fw.active(now + 2)] == ["예약 작업"]
+        assert bar.failure_layout.count() == 1
+        assert bar.failure_layout.itemAt(0).widget().text() == "! 예약 작업 실패 1 — daily"
+
+        # 남은 예약 작업도 알았음 → 실패 칸 사라짐
+        bar.failure_layout.itemAt(0).widget().customContextMenuRequested.emit(QPoint(4, 4))
+        qapp.processEvents()
+        assert fw.active(now + 2) == []
+        assert bar.failure_box.isVisible() is False
+    finally:
+        fw.reset()
+        bar.close()
+        qapp.processEvents()
+
+
+def test_sidebar_failure_collapsed(qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QMenu
+    import failure_watch as fw
+
+    _isolated_settings(monkeypatch, tmp_path)
+    fw.reset()
+
+    class FakeManager:
+        def __init__(self):
+            self.signals = []
+            self._state = {
+                "groups": [{"name": "홈페이지", "cards": [{"key": "P1", "name": "187", "open": True, "kind": "run"}]}],
+                "todo": [],
+            }
+
+        def screen(self): return qapp.primaryScreen()
+        def dashboard_state(self): return self._state
+        def side_bar_activate(self, item): pass
+        def open_dashboard(self): pass
+        def confirm_signal(self, issue, text): self.signals.append((issue, text))
+
+    mgr = FakeManager()
+    bar = SideBar(mgr)
+    try:
+        import time
+        now = time.time()
+        fw.note("소진으로 연 창 이어서 못 함", ["187 — 오류"], now=now)
+        fw.note("소진으로 연 창 이어서 못 함", ["직장 — 오류"], now=now + 1)
+        fw.note("맡기기", ["실패 172 — 오류"], now=now + 2)
+        fw.note("현황판 답 보내기", ["실패 173 — 오류"], now=now + 3)
+        fw.check_tasks([{"name": "daily", "result": 1, "last": "", "next": ""}], now=now + 4)
+
+        bar.show()
+        qapp.processEvents()
+        assert bar.count_label.isVisible() is True
+        assert bar.failure_layout.count() == 3   # 펼친 띠는 최대 3줄
+        assert "… 외 1" in bar.failure_layout.itemAt(2).widget().text()
+        signals_before = len([s for s in mgr.signals if s[0] == 183])
+
+        # 접힌 띠: 숫자 줄 숨기고, 4개 기능(총 5건)을 모두 합쳐 '!5' 하나만 표시
+        bar.toggle_width()
+        qapp.processEvents()
+        assert bar.collapsed is True
+        assert bar.count_label.isVisible() is False
+        assert bar.failure_box.isVisible() is True
+        assert bar.failure_layout.count() == 1
+        collapsed_btn = bar.failure_layout.itemAt(0).widget()
+        assert collapsed_btn.text() == "!5"
+        # 이미 본 실패는 접어도 신호를 다시 보내지 않음
+        assert len([s for s in mgr.signals if s[0] == 183]) == signals_before
+
+        # 접힌 버튼의 알았음은 합쳐진 전체 실패를 모두 지움
+        class FakeMenu(QMenu):
+            def exec(self_menu, *_args):
+                for a in self_menu.actions():
+                    if a.text() == "알았음":
+                        a.trigger()
+                        break
+                return None
+
+        monkeypatch.setattr(side_bar, "QMenu", FakeMenu)
+        collapsed_btn.customContextMenuRequested.emit(QPoint(4, 4))
+        qapp.processEvents()
+        assert fw.active(now + 4) == []
+        assert bar.failure_box.isVisible() is False
+    finally:
+        fw.reset()
+        bar.close()
+        qapp.processEvents()

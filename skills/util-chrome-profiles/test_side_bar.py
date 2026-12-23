@@ -2215,3 +2215,54 @@ def test_line_up_paused_color(qapp, tmp_path, monkeypatch):
     finally:
         bar.close()
         qapp.processEvents()
+
+
+def test_band_look_auto_and_chosen():
+    assert side_bar.band_look(9) == (9, 240)              # 학교 PC: 그대로
+    assert side_bar.band_look(13.5) == (11, 320)          # 윈도우 글자 150% PC
+    assert side_bar.band_look(13.5, 14, 400) == (14, 400)
+    assert side_bar.band_look(9, 99, 9999) == (side_bar.FONT_MAX, side_bar.WIDTH_MAX)
+    assert side_bar.band_look(-1) == (9, 240)
+
+
+def test_look_saved_on_this_pc_and_reset(monkeypatch, tmp_path):
+    app = QApplication.instance() or QApplication([])
+    _isolated_settings(monkeypatch, tmp_path)
+    monkeypatch.setattr(side_bar, "QApplication", app)   # 글자 크기는 아래에서 정한 값으로
+    monkeypatch.setattr(side_bar, "band_look", lambda _pt, f=0, w=0, _real=side_bar.band_look: _real(13.5, f, w))
+    manager = type("M", (), {"recent_dashboard_state": lambda self: {"groups": []}})()
+    bar = SideBar(manager)
+    assert (bar.font_pt, bar.width()) == (11, 320)
+    bar.change_look(font_step=1)
+    bar.change_look(width_step=side_bar.WIDTH_STEP)
+    assert (bar.font_pt, bar.width()) == (12, 360)
+    bar.close()
+    again = SideBar(manager)
+    assert (again.font_pt, again.width()) == (12, 360)
+    again.change_look()
+    assert (again.font_pt, again.width()) == (11, 320)
+    again.close()
+
+
+def test_row_shows_window_open_or_closed():
+    QApplication.instance() or QApplication([])
+    info = card_line({"kind": "idle", "name": "174", "chat_title": "t25"})
+    on, off = CardRow(info, None, lambda: None), CardRow(info, None, lambda: None, is_open=False)
+    assert (on.window_mark.text(), off.window_mark.text()) == ("●", "○")
+    assert on.toolTip().startswith("창 켜짐") and off.toolTip().startswith("창 꺼짐")
+
+
+def test_todo_line_drops_date_note_only_in_line():
+    row = side_bar.assign_todo_rows({}, {"a": {"text": "T175 (선생님 요청 2026-12-23) 우주 단원 카드"}})[0]
+    assert row["text"] == "· T175 우주 단원 카드" and "2026-12-23" in row["tooltip"] and "2026-12-23" in row["prefill"]
+    assert side_bar.short_todo("(2026-12-23)") == "(2026-12-23)"
+
+
+def test_long_title_never_widens_row():
+    QApplication.instance() or QApplication([])
+    info = card_line({"kind": "idle", "name": "171", "chat_title": "아주 긴 제목 " * 10})
+    row = CardRow(info, None, lambda: None)
+    assert row.minimumSizeHint().width() < 180
+    title = row.findChild(side_bar.ElidedLabel)
+    title.resize(110, 20); title._fit()
+    assert title.text().endswith("…") and title.full_text == info["task"]

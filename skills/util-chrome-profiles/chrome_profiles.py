@@ -209,8 +209,8 @@ def aumid_table(profiles: dict[str, dict]) -> dict[str, str]:
 
 _exe_cache: dict[int, bool] = {}
 
-# EnumWindows may call back hundreds of times. PyDLL keeps the GIL held across
-# these small user32 calls, avoiding a GIL handoff for every window.
+# 최상위 창이 700개가 넘어, 창마다 GIL 을 놓았다 잡는 win32gui 로 돌면 뒤 스레드가 바쁠 때 0.5초씩 멈춘다(ISSUE-201).
+# PyDLL 은 GIL 을 쥔 채 부른다 — 짧게 끝나는 user32 읽기에만 쓴다(기다릴 수 있는 호출 금지).
 _enum_user32 = ctypes.PyDLL("user32", use_last_error=True)
 _ENUM_PROC = ctypes.PYFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
 _enum_user32.EnumWindows.argtypes = [_ENUM_PROC, ctypes.wintypes.LPARAM]

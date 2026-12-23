@@ -270,7 +270,7 @@ def test_dashboard_problem_report_and_manager_cancel_signal(qapp, tmp_path, monk
     monkeypatch.setattr(cp, "_capture_all_screens", lambda: None)
     monkeypatch.setattr(cp, "_capture_foreground_window", lambda *_a, **_kw: {})
     monkeypatch.setattr(cp, "_run_git_readonly", lambda *_a, **_kw: "")
-    monkeypatch.setattr(cp.QInputDialog, "getText", lambda *_a, **_kw: ("무시됨", False))
+    monkeypatch.setattr(cp.Manager, "_ask_report_note", lambda _self: "")
 
     mgr = _make_manager(tmp_path, monkeypatch)
     monkeypatch.setattr(mgr.tray, "showMessage", lambda title, msg: balloons.append((title, msg)))
@@ -322,7 +322,7 @@ def test_problem_report_captures_foreground_window_before_dialog(qapp, tmp_path,
     monkeypatch.setattr(cp.win32api, "GetSystemMetrics", lambda idx: {76: 0, 77: 0, 78: 1920, 79: 1080}.get(idx, 0))
     monkeypatch.setattr(cp, "_visible_window_rect", lambda _h: ((100, 100, 240, 220), (108, 100, 232, 212)))
     monkeypatch.setattr(cp, "capture_bits", lambda _h: (order.append("capture"), _fake_bgra_image(140, 120))[1])
-    monkeypatch.setattr(cp.QInputDialog, "getText", lambda *_a, **_kw: (order.append("dialog"), ("메모", True))[1])
+    monkeypatch.setattr(cp.Manager, "_ask_report_note", lambda _self: (order.append("dialog"), "메모")[1])
 
     try:
         logs.clear()
@@ -443,7 +443,7 @@ def test_auto_report_once_per_day(qapp, tmp_path, monkeypatch):
     def _forbid_dialog(*_a, **_kw):
         raise AssertionError("자동 신고에서는 QInputDialog 를 띄우면 안 됩니다")
 
-    monkeypatch.setattr(cp.QInputDialog, "getText", _forbid_dialog)
+    monkeypatch.setattr(cp.Manager, "_ask_report_note", _forbid_dialog)
     mgr = _make_manager(tmp_path, monkeypatch)
     monkeypatch.setattr(mgr.tray, "showMessage", lambda title, msg: balloons.append((title, msg)))
     monkeypatch.setattr(mgr.statusBar(), "showMessage", lambda msg, *_a: status_msgs.append(msg))

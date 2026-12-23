@@ -52,7 +52,7 @@
 - 지금 하는 대화가 엉뚱함: 열기만 한 것은 작업 변경이 아님. 활동 시각 = 답하는 중·새 글이면 지금, 아니면 화면 마지막 메시지 시각('1시간 전'→넉넉히 2시간 전, `work_chats.last_activity`) — 기록보다 늦을 때만 바꿈(`is_newer`). 표시는 `viewing_other`(창이 다른 대화면 작업 대화 제목·상태 + 👁). PC별 JSON 합침 (→ 131).
 - 읽기만 PC 변경은 `pending-<PC>.json`(그 PC 만 씀) → 담당이 `pending_applied` 로 한 번만 합침 (→ 112).
 - 통째로 덮어쓰지 말고 `config_merge` 로 합쳐 씀, 충돌 사본은 흡수 (→ 033·065). 옛 판이 오래 돌면 공유 설정을 망침 (→ 075). 쓴 곳이 이 PC 인데 화면 기록이 없으면 시험·작업 사본 — '설정 파일 씀 — 중요 값' 줄의 스크립트 경로 (→ 153).
-- `closed_states` 의 `opened` 는 실제로 이어 간 뒤에만, 읽기만으로 '다시 열림' 금지 (→ 070·077).
+- `closed_states` 의 `opened` 는 실제로 이어 간 뒤에만, 읽기만으로 '다시 열림' 금지 (→ 070·077). **공유 설정에 폴더 주소를 그대로 적지 않는다** — PC 마다 사용자 이름·저장소 자리가 다름. 저장은 `portable_shell_folder`, 쓸 땐 `resolve_shell_folder` 꼴로 (→ 189).
 ## 5. 시험·확인
 - `python -m pytest -q`(매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit`·`py_compile` 은 대역/문법 확인, `QMenu.exec` 는 `cp.QMenu` 서브클래스 대역). 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(치는 중이면). 교사 화면에 '계정1·계정2' 알림이 뜨면 시험이 진짜 매니저를 띄운 것 — offscreen (→ 062).
 - 느린 완료 콜백은 `time.perf_counter` 로 UI 처리·디스크 저장을 나눠 재고, git·창 제목 조회는 `BackgroundCall` 스레드풀 결과를 Qt 신호로 UI 에 반영한다. 결과가 같으면 트리를 다시 그리지 않고 예외 뒤 다음 주기 처리를 유지한다 (→ 152). **화면 스레드에서 UIA 금지** — 창마다 `FindFirst(Descendants)` 한 번이 25~480ms(`dialog_pause_text` 가 20초마다 1초 굳힘 → 뒤 스레드 `pause_line`), 느리면 `scan_done 단계` 줄의 단계별 ms 부터 (→ 181) UI 스레드에서 몇 초 기다려야 하면 `time.sleep` 만 하지 말고 `processEvents(ExcludeUserInputEvents)` 를 섞는다 (→ 156).

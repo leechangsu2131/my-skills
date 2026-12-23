@@ -89,6 +89,7 @@ _없음_
 - **원인**: 읽기와 변경 작업을 묶어 보호하는 잠금이 없음
 - **해결/조치**: `/api/catch-up` 의 시트 연결·읽기·변경 구간을 `threading.Lock` 으로 보호. 두 번째 요청은 첫 번째 작업이 끝난 뒤 최신 내용을 읽음. 두 요청을 동시에 보내도 작업 구간이 겹치지 않는 가짜 시험 추가
 - **한계(검토 2026-11-26)**: 잠금은 `/api/catch-up` 에만 걸림. `/api/done`·push·extend·pull·move·swap 도 `_rewrite_bridge_sheet` → `write_bridge_sheet` 로 수업배치 전체를 다시 쓰므로, catch-up 과 미루기가 동시에 오면 여전히 덮일 수 있음 → 쓰기 경로 7개를 잠금 하나로 감싸는 후속 일(TASKS T77)
+- **T77(2026-12-24)**: `_CATCH_UP_LOCK` 을 `_SCHEDULE_WRITE_LOCK` 으로 바꾸고 쓰기 경로 7개(`/api/done`·`push`·`extend`·`pull`·`catch-up`·`move`·`swap`)의 시트 연결·읽기·변경·`log_action`·`_clear_dashboard_cache` 를 같은 잠금으로 감쌈(`catch-up` 도 `@_json_schedule_errors` 로 통일). 잠금은 이 서버 프로세스 안에서만 듣는다(다른 PC 나 `schedule.py` 를 직접 돌리는 명령과는 여전히 겹칠 수 있음).
 - **관련 파일**: `server.py`, `tests/test_server_lessons_catchup.py`
 
 <!--

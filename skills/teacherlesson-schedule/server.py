@@ -21,7 +21,8 @@ LEGACY_LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), LOG_N
 SPLIT_PDF_FILENAME_PATTERN = re.compile(r"_p\d+(?:-\d+)?\.pdf$", re.IGNORECASE)
 DASHBOARD_CACHE_TTL_SECONDS = max(0.0, float(os.getenv("DASHBOARD_CACHE_TTL_SECONDS", "3")))
 _DASHBOARD_CACHE = {}
-_CATCH_UP_LOCK = threading.Lock()
+# 이 서버 프로세스 안에서 수업배치 쓰기(연결·읽기·변경·기록·캐시 비우기)를 한 번에 하나씩만 실행한다(ISSUE-004, T77).
+_SCHEDULE_WRITE_LOCK = threading.Lock()
 
 
 def log_action(action, subject, details=""):
@@ -398,7 +399,8 @@ def _action_error(message, status_code=400):
 def _json_schedule_errors(view):
     """시트 읽기·머리글 문제(`schedule.ScheduleError`, ValueError 의 하위가 아님)를 JSON 오류(500)로 바꾼다.
 
-    수업 비서가 "알 수 없는 오류" 대신 문장을 그대로 보여 줄 수 있게 한다(ISSUE-005). 잠금(T77)은 하지 않는다.
+    수업 비서가 "알 수 없는 오류" 대신 문장을 그대로 보여 줄 수 있게 한다(ISSUE-005).
+    쓰기 잠금(`_SCHEDULE_WRITE_LOCK`)은 각 경로의 `with` 로 건다(T77).
     `@app.route` 바로 아래에 붙인다.
     """
     @functools.wraps(view)
@@ -488,26 +490,27 @@ def done():
     bridge_row = data.get("bridge_row")
     target_date = date.fromisoformat(target) if target else None
 
-    try:
-        ws = schedule.connect()
-        records = schedule.load_all(ws)
-        result = schedule.mark_done(
-            ws,
-            records,
-            subject,
-            target_date,
-            record_key=record_key,
-            bridge_row_number=bridge_row,
-        )
-    except ValueError as exc:
-        return _action_error(str(exc))
+    with _SCHEDULE_WRITE_LOCK:
+        try:
+            ws = schedule.connect()
+            records = schedule.load_all(ws)
+            result = schedule.mark_done(
+                ws,
+                records,
+                subject,
+                target_date,
+                record_key=record_key,
+                bridge_row_number=bridge_row,
+            )
+        except ValueError as exc:
+            return _action_error(str(exc))
 
-    log_action(
-        "lesson_done",
-        subject,
-        f"target_date={target_date.isoformat()}" if target_date else "next_slot",
-    )
-    _clear_dashboard_cache()
+        log_action(
+            "lesson_done",
+            subject,
+            f"target_date={target_date.isoformat()}" if target_date else "next_slot",
+        )
+        _clear_dashboard_cache()
     return _action_success(result)
 
 
@@ -520,19 +523,20 @@ def push():
     target = data.get("from_date")
     from_date = date.fromisoformat(target) if target else None
 
-    try:
-        ws = schedule.connect()
-        records = schedule.load_all(ws)
-        result = schedule.push_schedule(ws, records, subject, days, from_date)
-    except ValueError as exc:
-        return _action_error(str(exc))
+    with _SCHEDULE_WRITE_LOCK:
+        try:
+            ws = schedule.connect()
+            records = schedule.load_all(ws)
+            result = schedule.push_schedule(ws, records, subject, days, from_date)
+        except ValueError as exc:
+            return _action_error(str(exc))
 
-    log_action(
-        "push_schedule",
-        subject,
-        f"days={days}, from_date={from_date.isoformat() if from_date else 'all'}",
-    )
-    _clear_dashboard_cache()
+        log_action(
+            "push_schedule",
+            subject,
+            f"days={days}, from_date={from_date.isoformat() if from_date else 'all'}",
+        )
+        _clear_dashboard_cache()
     return _action_success(result)
 
 
@@ -553,24 +557,29 @@ def extend():
             bridge_row = int(bridge_row)
         else:
             bridge_row = None
-        ws = schedule.connect()
-        records = schedule.load_all(ws)
-        result = schedule.extend_lesson(
-            ws,
-            records,
-            subject,
-            row_number=row_number,
-            bridge_row_number=bridge_row,
-        )
     except ValueError as exc:
         return _action_error(str(exc))
 
-    log_action(
-        "extend_lesson",
-        subject,
-        f"row_number={row_number or 'next'}, bridge_row={bridge_row or 'auto'}",
-    )
-    _clear_dashboard_cache()
+    with _SCHEDULE_WRITE_LOCK:
+        try:
+            ws = schedule.connect()
+            records = schedule.load_all(ws)
+            result = schedule.extend_lesson(
+                ws,
+                records,
+                subject,
+                row_number=row_number,
+                bridge_row_number=bridge_row,
+            )
+        except ValueError as exc:
+            return _action_error(str(exc))
+
+        log_action(
+            "extend_lesson",
+            subject,
+            f"row_number={row_number or 'next'}, bridge_row={bridge_row or 'auto'}",
+        )
+        _clear_dashboard_cache()
     return _action_success(result)
 
 
@@ -581,28 +590,28 @@ def pull():
     bridge_row = data.get("bridge_row")
     subject = data.get("subject", "")
 
-    try:
-        ws = schedule.connect()
-        records = schedule.load_all(ws)
-        result = schedule.pull_bridge_slot(ws, records, bridge_row)
-    except ValueError as exc:
-        return _action_error(str(exc))
+    with _SCHEDULE_WRITE_LOCK:
+        try:
+            ws = schedule.connect()
+            records = schedule.load_all(ws)
+            result = schedule.pull_bridge_slot(ws, records, bridge_row)
+        except ValueError as exc:
+            return _action_error(str(exc))
 
-    log_action("pull_subject_flow", subject, f"bridge_row={bridge_row}")
-    _clear_dashboard_cache()
+        log_action("pull_subject_flow", subject, f"bridge_row={bridge_row}")
+        _clear_dashboard_cache()
     return _action_success(result)
 
 
 @app.route("/api/catch-up", methods=["POST"])
+@_json_schedule_errors
 def catch_up():
     data = request.json or {}
     subject = data.get("subject", "")
     bridge_row = data.get("bridge_row")
     record_key = data.get("record_key")
 
-    # 진도표·수업배치 전체를 다시 쓰는 작업이므로 읽기부터 변경까지 한 번에 잠근다.
-    # 두 번째 요청은 첫 번째 요청이 끝난 뒤 최신 시트 내용을 다시 읽는다.
-    with _CATCH_UP_LOCK:
+    with _SCHEDULE_WRITE_LOCK:
         try:
             ws = schedule.connect()
             records = schedule.load_all(ws)
@@ -613,13 +622,11 @@ def catch_up():
                 bridge_row_number=bridge_row,
                 record_key=record_key,
             )
-        except schedule.ScheduleError as exc:  # 시트 읽기·머리글 문제(ValueError 의 하위가 아님) → /api/lessons 처럼 JSON 오류
-            return _action_error(str(exc), 500)
         except ValueError as exc:
             return _action_error(str(exc))
 
-    log_action("catch_up_to_lesson", subject, f"bridge_row={bridge_row}, record_key={record_key or ''}")
-    _clear_dashboard_cache()
+        log_action("catch_up_to_lesson", subject, f"bridge_row={bridge_row}, record_key={record_key or ''}")
+        _clear_dashboard_cache()
     return _action_success(result)
 
 
@@ -631,15 +638,16 @@ def move():
     direction = data.get("direction")
     subject = data.get("subject", "")
 
-    try:
-        ws = schedule.connect()
-        records = schedule.load_all(ws)
-        result = schedule.move_bridge_slot(ws, records, bridge_row, direction)
-    except ValueError as exc:
-        return _action_error(str(exc))
+    with _SCHEDULE_WRITE_LOCK:
+        try:
+            ws = schedule.connect()
+            records = schedule.load_all(ws)
+            result = schedule.move_bridge_slot(ws, records, bridge_row, direction)
+        except ValueError as exc:
+            return _action_error(str(exc))
 
-    log_action("move_slot", subject, f"bridge_row={bridge_row}, direction={direction}")
-    _clear_dashboard_cache()
+        log_action("move_slot", subject, f"bridge_row={bridge_row}, direction={direction}")
+        _clear_dashboard_cache()
     return _action_success(result)
 
 
@@ -651,19 +659,20 @@ def swap():
     second_bridge_row = data.get("second_bridge_row")
     subject = data.get("subject", "")
 
-    try:
-        ws = schedule.connect()
-        records = schedule.load_all(ws)
-        result = schedule.swap_bridge_slots(ws, records, first_bridge_row, second_bridge_row)
-    except ValueError as exc:
-        return _action_error(str(exc))
+    with _SCHEDULE_WRITE_LOCK:
+        try:
+            ws = schedule.connect()
+            records = schedule.load_all(ws)
+            result = schedule.swap_bridge_slots(ws, records, first_bridge_row, second_bridge_row)
+        except ValueError as exc:
+            return _action_error(str(exc))
 
-    log_action(
-        "swap_slots",
-        subject,
-        f"first_bridge_row={first_bridge_row}, second_bridge_row={second_bridge_row}",
-    )
-    _clear_dashboard_cache()
+        log_action(
+            "swap_slots",
+            subject,
+            f"first_bridge_row={first_bridge_row}, second_bridge_row={second_bridge_row}",
+        )
+        _clear_dashboard_cache()
     return _action_success(result)
 
 

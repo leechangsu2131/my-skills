@@ -932,3 +932,26 @@ def test_github_has_no_permission_screen_and_push_is_github_only():
     assert n.set_connector_permissions("Profile 9", "GitHub")[0] == "⏭"   # 화면을 열지 않음
     assert "push" not in n.ordered_setup_steps("옵시디언", list(n.SETUP_STEPS))
     assert n.ordered_setup_steps("깃허브", list(n.SETUP_STEPS))[-2:] == ["push", "group"]
+
+
+def test_chrome_profile_switch_bubble_is_never_consent():
+    """12-23 190: 말풍선 '기존 Chrome 프로필로 전환'의 [계속]을 구글 동의로 알고 눌러 창이 닫힘."""
+    class C:
+        def __init__(self, name, kind="ButtonControl", parent=None, url=""):
+            self.Name, self.ControlTypeName, self.parent, self.url = name, kind, parent, url
+    page = C("Google", "DocumentControl", url="https://accounts.google.com/x")
+    real = C("계속", parent=page)
+    bubble = C("", "DocumentControl", url="chrome://signin-dice-web-intercept.top-chrome/")
+    box = C("전환하시겠습니까?", "WindowControl", parent=bubble)
+    cancel = C("취소", parent=box)
+    kept, got = n.split_profile_switch([bubble, box, C("계속", parent=box), cancel, page, real])
+    assert kept == [page, real] and got is cancel
+    assert n.split_profile_switch([page, real]) == ([page, real], None)
+
+
+def test_site_action_accepts_login_id_without_domain():
+    class C:
+        def __init__(self, name, kind="ButtonControl"):
+            self.Name, self.ControlTypeName = name, kind
+    page = [C("abc@x.net", "TextControl"), C("계속하기")]
+    assert n.site_action(page, "Notion", "abc")[0] == "approve" and n.site_action(page, "Notion", "ab")[0] == "wrong"

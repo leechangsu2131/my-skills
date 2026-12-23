@@ -354,6 +354,23 @@ def _url(doc) -> str:
         return ""
 
 
+PROFILE_SWITCH_PAGE = "chrome://signin-dice-web-intercept"
+
+
+def split_profile_switch(ctrls) -> tuple[list, object]:
+    """크롬 말풍선 '기존 Chrome 프로필로 전환하시겠습니까?'를 뺀 컨트롤과 그 말풍선의 [취소](없으면 None).
+    그 [계속]을 구글 동의로 알고 누르면 이 창이 닫히고 다른 계정 창으로 넘어간다(12-23 190)."""
+    kept, cancel, inside = [], None, set()
+    for c in ctrls:   # 위→아래 순이라 부모가 늘 먼저 나옴
+        if id(getattr(c, "parent", None)) in inside or getattr(c, "url", "").startswith(PROFILE_SWITCH_PAGE):
+            inside.add(id(c))
+            if c.ControlTypeName == "ButtonControl" and (c.Name or "").strip() in ("취소", "Cancel"):
+                cancel = c
+        else:
+            kept.append(c)
+    return kept, cancel
+
+
 def snapshot(folder: str, tries: int = 4) -> list[tuple]:
     """[(창, 컨트롤 목록, 문서 주소 목록)]. 페이지가 바뀌는 중에 읽으면 COMError — 실패가 아니라 잠깐 뒤 다시 읽을 신호(ISSUE-155)."""
     for i in range(tries):
@@ -383,6 +400,10 @@ def _snapshot_once(folder: str) -> list[tuple]:
                 urls = [c.url for c in ctrls if c.ControlTypeName == "DocumentControl"]
                 if any(u.startswith(("http", "chrome://", "edge://")) for u in urls):
                     break
+        ctrls, cancel = split_profile_switch(ctrls)
+        if cancel is not None:
+            press(cancel, "크롬 '다른 프로필로 전환' 말풍선 취소")
+            urls = [c.url for c in ctrls if c.ControlTypeName == "DocumentControl"]
         out.append((w, ctrls, urls))
     return out
 
@@ -1896,7 +1917,8 @@ def site_action(ctrls, connector: str, email: str) -> tuple[str, object]:
     if approve:
         shown = {m.lower() for c in ctrls for m in re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", _safe_name(c))}
         shown = {m for m in shown if not m.endswith(hosts)}   # 고객센터 주소는 뺌
-        if connector != "Supabase" and shown and email.lower() not in shown:
+        mine = email.lower()   # .env 에는 '@…' 없이 앞부분만 적혀 있기도 함
+        if connector != "Supabase" and shown and not any(m == mine or m.split("@")[0] == mine for m in shown):
             return "wrong", None
         return "approve", approve
     return "", None
@@ -1919,6 +1941,7 @@ def oauth_login_flow(folder: str, connector: str, group_email: str, group_pw: st
     bot_seen: float | None = None
     site_seen: float | None = None
     back_seen: float | None = None
+    gone_since: float | None = None
     end = time.time() + seconds
     while True:
         now = time.time()
@@ -1932,6 +1955,12 @@ def oauth_login_flow(folder: str, connector: str, group_email: str, group_pw: st
         except Exception:
             time.sleep(1.0)
             continue
+        if snap:
+            gone_since = None
+        else:   # 창이 닫힘(12-23 190 구글 시트 동의 중) — 끝까지 기다리지 않음
+            gone_since = gone_since or time.time()
+            if time.time() - gone_since > 6:
+                raise Stop(f"{connector} 연결 중 창이 닫힘 — --steps connect 로 다시")
         acted = False
         try:
             for _w, ctrls, urls in snap:
@@ -2032,7 +2061,7 @@ def oauth_login_flow(folder: str, connector: str, group_email: str, group_pw: st
                                 and any(k in (c.Name or "") for k in ("이메일", "Email"))), None)
                     nxt = _named_any(ctrls, ("다음", "Next"))
                     if consent and once("consent", 2.0):
-                        acted = press(consent, "구글 동의 계속")
+                        acted = press(consent, f"구글 동의 '{_safe_name(consent)}'")
                     elif pick_action == "pick" and once("pick"):
                         acted = press(pick_ctrl, "구글 계정 고르기(그룹 계정)")
                     elif box and nxt and once("email", 20):

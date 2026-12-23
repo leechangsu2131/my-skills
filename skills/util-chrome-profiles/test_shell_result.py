@@ -91,6 +91,67 @@ def test_closed_terminal_stops_waiting_but_hidden_tab_keeps():
     assert not tr.active(3 + sr.COPY_KEEP_SEC)
 
 
+def test_hand_typed_fix_after_copied_command_goes_to_same_chat():
+    """12-23 실제 흐름: 복사한 명령이 바깥 폴더라 실패 → cd e2e 를 직접 치고 다시 실행."""
+    tr = sr.Tracker()
+    tr.add_copy("git fetch\nnode site.test.js", 5, "165", CHAT_1, now=0, title="T172")
+    step(tr, 0, PS)
+    rows = [PS + "git fetch", PS + "node site.test.js", "Error: Cannot find module", PS]
+    step(tr, 1, *rows)
+    first = step(tr, 2, *rows)
+    assert len(first) == 1 and "git fetch" in first[0].text
+    rows = rows[:-1] + [PS + "cd e2e", PS]
+    assert step(tr, 3, *rows) == []            # 출력 없는 것만으로는 안 보냄
+    rows = rows[:-1] + [PS + "node site.test.js --fix"]
+    assert step(tr, 4, *rows) == [] and tr.running_urls(5) == {CHAT_1}
+    assert tr.running_urls(4 + sr.TYPED_WAIT_SEC + 1) == set()   # 치다 만 글이 결과를 영영 막지 않게
+    step(tr, 5, *rows, "  OK 하나")
+    assert tr.running_urls(500) == {CHAT_1}
+    got = step(tr, 95, *rows, "  OK 하나", "실패 0건", PS)
+    assert [(r.url, r.who(), r.seconds) for r in got] == [(CHAT_1, "165 「T172」", 91)]
+    assert got[0].text == PS + "cd e2e\n" + PS + "node site.test.js --fix\n  OK 하나\n실패 0건"
+    assert step(tr, 96, *rows, "  OK 하나", "실패 0건", PS) == []
+
+
+def test_cd_typed_then_same_copied_command_again():
+    tr = sr.Tracker()
+    tr.add_copy("node site.test.js", 5, "165", CHAT_1, now=0)
+    step(tr, 0, PS)
+    rows = (PS + "node site.test.js", "Error: Cannot find module", PS)
+    step(tr, 1, *rows)
+    assert len(step(tr, 2, *rows)) == 1
+    rows = rows[:-1] + (PS + "cd e2e", PS + "node site.test.js", "실패 4건", PS)
+    got = step(tr, 60, *rows) + step(tr, 61, *rows) + step(tr, 62, *rows)
+    assert [r.text for r in got] == [PS + "cd e2e\n" + PS + "node site.test.js\n실패 4건"]
+
+
+def test_trail_ends_when_other_chat_copied_or_long_after():
+    base = (PS + "git status", "깨끗", PS)
+    for late, other in ((3, True), (3 + sr.TRAIL_SEC + 1, False)):
+        tr = sr.Tracker()
+        tr.add_copy("git status", 5, "165", CHAT_1, now=0)
+        step(tr, 0, PS)
+        step(tr, 1, *base)
+        assert len(step(tr, 2, *base)) == 1
+        if other:
+            tr.add_copy("npm test", 6, "166", CHAT_2, now=3)
+        assert step(tr, late, *base[:-1], PS + "git push", "딴 일", PS) == []
+
+
+def test_copied_command_after_trail_is_reported_once():
+    tr = sr.Tracker()
+    tr.add_copy("git status", 5, "165", CHAT_1, now=0)
+    step(tr, 0, PS)
+    rows = (PS + "git status", "깨끗", PS)
+    step(tr, 1, *rows)
+    step(tr, 2, *rows)
+    tr.add_copy("npm test", 5, "165", CHAT_1, now=3)
+    step(tr, 3, *rows)
+    rows = rows[:-1] + (PS + "npm test", "ok", PS)
+    got = step(tr, 4, *rows) + step(tr, 5, *rows) + step(tr, 6, *rows)
+    assert [r.command for r in got] == ["npm test"]
+
+
 def test_trim_keeps_command_and_end():
     text = PS + "pytest\n" + "\n".join(f"line {i}" for i in range(3000)) + "\nFAILED x"
     short = sr.trim(text)
@@ -201,6 +262,14 @@ def test_hotkey_hand_typed_command_and_nowhere_to_put(mgr):
     assert "고친것" in mgr.clip[-1] and "Ctrl+V" in mgr.said[-1]
     mgr._shell_hotkey_ready(77, {T: E(PS)})
     assert "넣을 결과가 없습니다" in mgr.said[-1]
+
+
+def test_hotkey_without_copy_record_gathers_all_lines_of_that_answer(mgr):
+    """매니저가 꺼져 있을 때 복사한 세 줄 — 열린 대화의 답을 보고 셋을 함께."""
+    mgr.replies = {5: {"last_text": "e2e git pull node setup.js node site.test.js 줄이 OK 이면 합칠게요"}}
+    mgr._shell_hotkey_ready(77, {T: E(PS + "dir", "딴 것", PS + "git pull", "새것", PS + "node setup.js",
+                                      PS + "node site.test.js", "실패 2건", PS)})
+    assert mgr.put == [(5, CHAT_1, [PS + "git pull\n새것\n" + PS + "node setup.js\n" + PS + "node site.test.js\n실패 2건"])]
 
 
 def test_hotkey_while_running_puts_when_finished(mgr):

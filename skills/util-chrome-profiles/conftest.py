@@ -35,6 +35,8 @@ def _no_real_automation_log(monkeypatch, tmp_path, request):
     monkeypatch.setattr(cp, "set_wake_task", lambda _when: True)   # 실제 예약 작업(PC 깨우기)을 등록·삭제하지 않게(ISSUE-187)
     monkeypatch.setattr(cp.shell_result, "read_terminals", lambda hwnds=None: {})   # 교사 명령 창을 읽지 않게(ISSUE-191)
     monkeypatch.setattr(cp.shell_result, "terminal_windows", lambda: [])
+    if request.module.__name__ != "test_remote_mode":   # 시험 매니저가 이 PC 의 실제 원격 상태·절전을 건드리지 않게(ISSUE-197)
+        monkeypatch.setattr(cp.remote_mode.RemoteControl, "poll", lambda self: None)
     monkeypatch.setattr(cp, "browser_main_info", lambda: {})   # 시험마다 실제 브라우저 프로세스를 조회하지 않게
     monkeypatch.setattr(cp, "_install_keyboard_hook", lambda _proc: 0xBEEF)   # 시험에서 실제 저수준 키보드 훅을 걸지 않게
     monkeypatch.setattr(cp, "_uninstall_keyboard_hook", lambda _hook: True)

@@ -944,6 +944,14 @@ class DialogFronter(QObject):
                  max(avail.top() + 4, min(y, avail.bottom() - h - 4)))
 
 
+REMOTE_LOOK = {   # 상태 → (글, 접었을 때, 글자색, 풍선)
+    "off": ("📱 원격 켜기", "📱", "#aab6c4", "누르면 폰 Claude 앱 → Code 탭에서 이 PC 에 일을 시킬 수 있고, 켜 둔 동안 PC 가 잠들지 않습니다."),
+    "starting": ("📱 원격 켜는 중…", "📱…", "#f0d399", "10초쯤 걸립니다."),
+    "on": ("📱 원격 됨 · 잠들 수 있음", "📱", "#9ec5ff", "폰에서 쓸 수 있지만 PC 가 잠들면 끊깁니다. 누르면 켜 둔 동안 안 잠듭니다.\n오른쪽 클릭: 완전히 끄기"),
+    "hold": ("📱 원격 켜짐 · 안 잠듦", "📱●", "#63b883", "누르면 PC 가 평소처럼 잠들 수 있게 됩니다(원격은 그대로).\n오른쪽 클릭: 완전히 끄기"),
+}
+
+
 class SideBar(QWidget):
     def __init__(self, manager, parent=None):
         flags = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
@@ -969,6 +977,16 @@ class SideBar(QWidget):
         self.view_btn.customContextMenuRequested.connect(self._show_view_menu)
         top_row.addWidget(self.toggle, 1); top_row.addWidget(self.view_btn, 1)
         self.layout.addLayout(top_row)
+        self.remote_btn = QPushButton(); self.remote_btn.setMinimumWidth(0)
+        self.remote_btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.remote_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.remote_btn.customContextMenuRequested.connect(self._show_remote_menu)
+        self.layout.addWidget(self.remote_btn)
+        self.remote = getattr(manager, "remote", None)
+        if self.remote is not None:
+            self.remote_btn.clicked.connect(self.remote.click)
+            self.remote.changed.connect(self._sync_remote_button)
+        self._sync_remote_button()
         self.count_label = QLabel()
         self.count_label.setStyleSheet("color:#aab6c4; font-size:11px; padding:1px 2px;")
         count_row = QHBoxLayout(); count_row.setContentsMargins(0, 0, 0, 0); count_row.setSpacing(2)
@@ -1151,6 +1169,25 @@ class SideBar(QWidget):
             f"이전·다음: {p} / {n}\n"
             "오른쪽 클릭: 글자 크기·폭 · Alt 단축키 안내"
         )
+
+    def _sync_remote_button(self):
+        """📱 원격 단추 — 꺼짐 / 켜는 중 / 됨(잠들 수 있음) / 켜짐(안 잠듦)(ISSUE-197)."""
+        if self.remote is None:
+            self.remote_btn.hide()
+            return
+        text, short, color, tip = REMOTE_LOOK[self.remote.state]
+        self.remote_btn.setText(short if self.collapsed else text)
+        self.remote_btn.setToolTip(tip)
+        self.remote_btn.setStyleSheet(
+            f"QPushButton {{ text-align:{'center' if self.collapsed else 'left'}; color:{color}; background:#262c34;"
+            " border:0; padding:3px 4px; } QPushButton:hover { background:#323a46; }")
+
+    def _show_remote_menu(self, pos):
+        if self.remote is None or not self.remote.tokens:
+            return
+        menu = QMenu(self)
+        menu.addAction("원격 완전히 끄기 (폰에서 하던 일도 끊김)", self.remote.turn_off)
+        menu.exec(self.remote_btn.mapToGlobal(pos))
 
     def _show_view_menu(self, pos):
         menu = QMenu(self)
@@ -1513,6 +1550,7 @@ class SideBar(QWidget):
         if self.target_screen() is not getattr(self, "_placed_screen", None):   # 매니저를 다른 모니터로 옮김
             self.place()
         self._sync_top_buttons()
+        self._sync_remote_button()
         self._sync_account_header()
         state = self._read_state()
         self._card_hwnds = {

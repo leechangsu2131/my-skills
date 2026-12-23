@@ -27,7 +27,7 @@ def check(tree, part):
     skill = tree / "skills/util-chrome-profiles"
     src = "".join(f.read_text(encoding="utf-8", errors="replace") for f in skill.glob("test_*.py"))
     missing = [n for n in names if f"def {n}" not in src]
-    run(["git", "add", "-AN"], tree)
+    run(["git", "add", "-AN", "--", "docs", "skills", "tools"], tree)
     broken = [x for x in run(["git", "diff", "HEAD"], tree).stdout.splitlines() if x.startswith("+") and ("?" * 3 in x or "\ufeff" in x)]
     try:
         r = run([sys.executable, "-m", "pytest", "-q", *files], skill, 400)

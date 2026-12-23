@@ -15,11 +15,14 @@ from PySide6.QtGui import QGuiApplication, QKeyEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
+
+import assign_line
 
 CARD_WIDTH = 420
 RECOMMEND_TAIL = 1500
@@ -28,6 +31,11 @@ REPLY_TAIL = 700
 EMPTY_CLOSE_MS = 1000
 INPUT_HINT = "답을 적고 Enter (줄 바꿈 Shift+Enter)"
 DEFAULT_RECOMMEND_TEXT = "추천하는 방식으로 진행해 주세요"
+ASSIGN_DEBOUNCE_MS = 300
+ASSIGN_INPUT_HINT = "시킬 일을 적으세요 (예: 알림장 글꼴 키워 줘 / 167 … / 나중에 …)"
+ASSIGN_HELP_IDLE = "Enter 확정 · ↑↓ 다른 계정 · Esc 닫기"
+ASSIGN_HELP_CONFIRMED = "한 번 더 Enter 맡기기 · 글을 고치면 풀림 · Esc 닫기"
+ASSIGN_HELP_LATER = "누구에게 비어 있음 — 한 번 더 Enter 나중에로 적기 · Esc 닫기"
 
 RECOMMEND_WORDS = ("추천", "권해", "권합니다", "권장")
 RISKY_WORDS = ("삭제", "지우", "지울", "배포", "결제", "구매", "공개", "초기화", "발송")
@@ -105,7 +113,34 @@ QPushButton#sendBtn {
 QPushButton#sendBtn:hover {
     background: #3a75b8;
 }
+QLineEdit#assignInput {
+    background: #182029;
+    color: #e6e8eb;
+    border: 1px solid #49576b;
+    border-radius: 4px;
+    font-size: 12px;
+    padding: 6px 8px;
+}
+QLabel#assignKeyLabel {
+    color: #9aa7b8;
+    font-size: 12px;
+}
+QLabel#assignHelpLabel {
+    color: #89939e;
+    font-size: 11px;
+}
+QLabel#assignOthersLabel {
+    color: #89939e;
+    font-size: 11px;
+}
 """
+
+_ASSIGN_VALUE_NORMAL = "color: #e6e8eb; font-size: 12px;"
+_ASSIGN_VALUE_BOLD = "color: #e6e8eb; font-size: 12px; font-weight: bold;"
+_ASSIGN_VALUE_GUESS = "color: #f5c26b; font-size: 12px;"
+_ASSIGN_VALUE_GUESS_BOLD = "color: #f5c26b; font-size: 12px; font-weight: bold;"
+_ASSIGN_WHY_NORMAL = "color: #aeb8c4; font-size: 11px;"
+_ASSIGN_WHY_GUESS = "color: #f5c26b; font-size: 11px;"
 
 _YES_BTN_NORMAL_STYLE = (
     "QPushButton { background: #2d6a4f; border: 1px solid #52b788; "
@@ -207,8 +242,61 @@ class _ReplyInput(QPlainTextEdit):
         super().keyPressEvent(event)
 
 
+class _AssignInput(QLineEdit):
+    """한 줄 일 주기 글칸: Enter(자동 반복·한글 조합 중 무시), ↑↓ 다른 계정, Esc 닫기."""
+
+    enter_pressed = Signal()
+    escape_pressed = Signal()
+    arrow_pressed = Signal(int)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._ime_composing = False
+
+    def inputMethodEvent(self, event) -> None:
+        preedit = event.preeditString() if event is not None else ""
+        self._ime_composing = bool(preedit)
+        super().inputMethodEvent(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        key = event.key()
+        if key == Qt.Key.Key_Escape:
+            event.accept()
+            self.escape_pressed.emit()
+            return
+        if key == Qt.Key.Key_Up:
+            event.accept()
+            self.arrow_pressed.emit(-1)
+            return
+        if key == Qt.Key.Key_Down:
+            event.accept()
+            self.arrow_pressed.emit(1)
+            return
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if self._ime_composing or event.isAutoRepeat():
+                event.accept()
+                return
+            event.accept()
+            self.enter_pressed.emit()
+            return
+        super().keyPressEvent(event)
+
+
+class _AssignMsgEdit(QPlainTextEdit):
+    """보낼 글 편집칸: Esc 닫기."""
+
+    escape_pressed = Signal()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            event.accept()
+            self.escape_pressed.emit()
+            return
+        super().keyPressEvent(event)
+
+
 class AnswerCard(QWidget):
-    """띠 왼쪽에 뜨는 답 카드 하나(포커스 받음, 폭 420px)."""
+    """띠 왼쪽에 뜨는 답 카드 하나(두 모양: 답하기 / 일 주기, 포커스 받음, 폭 420px)."""
 
     def __init__(
         self,
@@ -219,6 +307,9 @@ class AnswerCard(QWidget):
         on_next: Callable[[], dict | None] | None = None,
         parent: QWidget | None = None,
         empty_close_ms: int = EMPTY_CLOSE_MS,
+        on_assign: Callable[[dict], object] | None = None,
+        on_assign_plan: Callable[[str], dict | None] | None = None,
+        on_assign_context: Callable[[], dict] | None = None,
     ) -> None:
         flags = (
             Qt.WindowType.Tool
@@ -235,16 +326,37 @@ class AnswerCard(QWidget):
         self._on_open = on_open
         self._on_later = on_later
         self._on_next = on_next
+        self._on_assign = on_assign
+        self._on_assign_plan = on_assign_plan
+        self._on_assign_context = on_assign_context
         self._empty_close_ms = max(0, int(empty_close_ms))
 
+        self._mode = "answer"
         self._item: dict | None = None
         self._recommend = ""
         self._risky = False
         self._showing_empty = False
 
+        self._assign_context_override: dict | None = None
+        self._assign_base_plan: dict | None = None
+        self._assign_plan: dict | None = None
+        self._assign_plan_text = ""
+        self._assign_candidates: list[tuple[str, str]] = []
+        self._assign_cand_index = 0
+        self._assign_confirmed = False
+        self._assign_msg_edited = False
+        self._assign_custom_msg = ""
+        self._assign_editing_msg = False
+        self._suppress_msg_edit_signal = False
+
         self._close_timer = QTimer(self)
         self._close_timer.setSingleShot(True)
         self._close_timer.timeout.connect(self._on_empty_timeout)
+
+        self._assign_timer = QTimer(self)
+        self._assign_timer.setSingleShot(True)
+        self._assign_timer.setInterval(ASSIGN_DEBOUNCE_MS)
+        self._assign_timer.timeout.connect(self._recompute_assign_plan)
 
         self._build_ui()
 
@@ -285,13 +397,19 @@ class AnswerCard(QWidget):
         head_row.addWidget(self.close_btn, 0, Qt.AlignmentFlag.AlignTop)
         body.addLayout(head_row)
 
+        # 답하기 모양 영역
+        self.answer_panel = QWidget()
+        ans_body = QVBoxLayout(self.answer_panel)
+        ans_body.setContentsMargins(0, 0, 0, 0)
+        ans_body.setSpacing(8)
+
         # 물음: 마지막 답 끝 700자 (순수 글자, 굴려 봄, 맨 아래가 보이게)
         self.reply_view = QPlainTextEdit()
         self.reply_view.setObjectName("replyView")
         self.reply_view.setReadOnly(True)
         self.reply_view.setMinimumHeight(110)
         self.reply_view.setMaximumHeight(220)
-        body.addWidget(self.reply_view)
+        ans_body.addWidget(self.reply_view)
 
         # 추천 문장 + [응, 추천대로] (추천 문장이 없으면 칸 숨김)
         self.recommend_box = QWidget()
@@ -307,7 +425,7 @@ class AnswerCard(QWidget):
         self.yes_btn.setObjectName("yesBtn")
         self.yes_btn.clicked.connect(self._handle_yes_clicked)
         rec_layout.addWidget(self.yes_btn)
-        body.addWidget(self.recommend_box)
+        ans_body.addWidget(self.recommend_box)
 
         # 글칸 + [보내기]
         input_row = QHBoxLayout()
@@ -327,9 +445,9 @@ class AnswerCard(QWidget):
         self.send_btn.setDefault(False)
         self.send_btn.clicked.connect(self._handle_send_clicked)
         input_row.addWidget(self.send_btn, 0, Qt.AlignmentFlag.AlignBottom)
-        body.addLayout(input_row)
+        ans_body.addLayout(input_row)
 
-        # 아래 단추: [창 열기] [나중에]
+        # 아래 단추: [창 열기] [나중에] [이 계정에 다음 일]
         action_row = QHBoxLayout()
         action_row.setContentsMargins(0, 0, 0, 0)
         action_row.setSpacing(6)
@@ -343,8 +461,120 @@ class AnswerCard(QWidget):
         self.later_btn.setDefault(False)
         self.later_btn.clicked.connect(self._handle_later_clicked)
         action_row.addWidget(self.later_btn)
+        self.next_job_btn = QPushButton("이 계정에 다음 일")
+        self.next_job_btn.setObjectName("nextJobBtn")
+        self.next_job_btn.setAutoDefault(False)
+        self.next_job_btn.setDefault(False)
+        self.next_job_btn.clicked.connect(self._handle_next_job_clicked)
+        action_row.addWidget(self.next_job_btn)
         action_row.addStretch(1)
-        body.addLayout(action_row)
+        ans_body.addLayout(action_row)
+        body.addWidget(self.answer_panel)
+
+        # 일 주기 모양 영역 (ISSUE-185)
+        self.assign_panel = QWidget()
+        asg_body = QVBoxLayout(self.assign_panel)
+        asg_body.setContentsMargins(0, 0, 0, 0)
+        asg_body.setSpacing(6)
+
+        self.assign_input = _AssignInput()
+        self.assign_input.setObjectName("assignInput")
+        self.assign_input.setPlaceholderText(ASSIGN_INPUT_HINT)
+        self.assign_input.textChanged.connect(self._on_assign_text_changed)
+        self.assign_input.enter_pressed.connect(self._handle_assign_enter)
+        self.assign_input.escape_pressed.connect(self.close)
+        self.assign_input.arrow_pressed.connect(self._cycle_assign_account)
+        asg_body.addWidget(self.assign_input)
+
+        # 누구에게
+        who_row = QHBoxLayout()
+        who_row.setContentsMargins(0, 0, 0, 0)
+        who_row.setSpacing(6)
+        who_key_lbl = QLabel("누구에게")
+        who_key_lbl.setObjectName("assignKeyLabel")
+        who_key_lbl.setFixedWidth(56)
+        who_row.addWidget(who_key_lbl, 0, Qt.AlignmentFlag.AlignTop)
+        who_right = QVBoxLayout()
+        who_right.setContentsMargins(0, 0, 0, 0)
+        who_right.setSpacing(2)
+        who_top = QHBoxLayout()
+        who_top.setContentsMargins(0, 0, 0, 0)
+        who_top.setSpacing(6)
+        self.assign_who_label = QLabel("")
+        self.assign_who_label.setObjectName("assignWhoLabel")
+        self.assign_who_label.setTextFormat(Qt.TextFormat.PlainText)
+        who_top.addWidget(self.assign_who_label, 0)
+        self.assign_why_label = QLabel("")
+        self.assign_why_label.setObjectName("assignWhyLabel")
+        self.assign_why_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.assign_why_label.setWordWrap(True)
+        who_top.addWidget(self.assign_why_label, 1)
+        who_right.addLayout(who_top)
+        self.assign_others_label = QLabel("")
+        self.assign_others_label.setObjectName("assignOthersLabel")
+        self.assign_others_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.assign_others_label.hide()
+        who_right.addWidget(self.assign_others_label)
+        who_row.addLayout(who_right, 1)
+        asg_body.addLayout(who_row)
+
+        # 어디에
+        where_row = QHBoxLayout()
+        where_row.setContentsMargins(0, 0, 0, 0)
+        where_row.setSpacing(6)
+        where_key_lbl = QLabel("어디에")
+        where_key_lbl.setObjectName("assignKeyLabel")
+        where_key_lbl.setFixedWidth(56)
+        where_row.addWidget(where_key_lbl, 0, Qt.AlignmentFlag.AlignTop)
+        self.assign_where_label = QLabel("")
+        self.assign_where_label.setObjectName("assignWhereLabel")
+        self.assign_where_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.assign_where_label.setWordWrap(True)
+        where_row.addWidget(self.assign_where_label, 1)
+        asg_body.addLayout(where_row)
+
+        # 보낼 글 + [고치기]
+        msg_row = QHBoxLayout()
+        msg_row.setContentsMargins(0, 0, 0, 0)
+        msg_row.setSpacing(6)
+        msg_key_lbl = QLabel("보낼 글")
+        msg_key_lbl.setObjectName("assignKeyLabel")
+        msg_key_lbl.setFixedWidth(56)
+        msg_row.addWidget(msg_key_lbl, 0, Qt.AlignmentFlag.AlignTop)
+        msg_mid = QVBoxLayout()
+        msg_mid.setContentsMargins(0, 0, 0, 0)
+        msg_mid.setSpacing(4)
+        self.assign_msg_label = QLabel("")
+        self.assign_msg_label.setObjectName("assignMsgLabel")
+        self.assign_msg_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.assign_msg_label.setWordWrap(True)
+        self.assign_msg_label.setStyleSheet(_ASSIGN_VALUE_NORMAL)
+        msg_mid.addWidget(self.assign_msg_label)
+        self.assign_msg_edit = _AssignMsgEdit()
+        self.assign_msg_edit.setObjectName("assignMsgEdit")
+        self.assign_msg_edit.setMinimumHeight(54)
+        self.assign_msg_edit.setMaximumHeight(110)
+        self.assign_msg_edit.textChanged.connect(self._on_assign_msg_edited)
+        self.assign_msg_edit.escape_pressed.connect(self.close)
+        self.assign_msg_edit.hide()
+        msg_mid.addWidget(self.assign_msg_edit)
+        msg_row.addLayout(msg_mid, 1)
+        self.edit_msg_btn = QPushButton("고치기")
+        self.edit_msg_btn.setObjectName("editMsgBtn")
+        self.edit_msg_btn.setAutoDefault(False)
+        self.edit_msg_btn.setDefault(False)
+        self.edit_msg_btn.clicked.connect(self._toggle_assign_msg_edit)
+        msg_row.addWidget(self.edit_msg_btn, 0, Qt.AlignmentFlag.AlignTop)
+        asg_body.addLayout(msg_row)
+
+        # 도움말 한 줄
+        self.assign_help_label = QLabel(ASSIGN_HELP_IDLE)
+        self.assign_help_label.setObjectName("assignHelpLabel")
+        self.assign_help_label.setTextFormat(Qt.TextFormat.PlainText)
+        asg_body.addWidget(self.assign_help_label)
+
+        self.assign_panel.hide()
+        body.addWidget(self.assign_panel)
 
         root.addWidget(self.content_widget)
 
@@ -353,7 +583,7 @@ class AnswerCard(QWidget):
             event.accept()
             self.close()
             return
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        if self._mode == "answer" and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if self._risky and not self.input_edit.toPlainText().strip():
                 event.accept()
                 return
@@ -361,6 +591,7 @@ class AnswerCard(QWidget):
 
     def hideEvent(self, event) -> None:
         self._close_timer.stop()
+        self._assign_timer.stop()
         super().hideEvent(event)
 
     def _position_near_sidebar(self) -> None:
@@ -419,11 +650,23 @@ class AnswerCard(QWidget):
             self.yes_btn.setToolTip("")
             self.recommend_box.hide()
 
+    def _set_mode(self, mode: str) -> None:
+        self._mode = mode
+        is_assign = (mode == "assign")
+        self.answer_panel.setVisible(not is_assign)
+        self.assign_panel.setVisible(is_assign)
+        if is_assign:
+            self.header_label.setText("시킬 일")
+        else:
+            self._assign_timer.stop()
+            self.header_label.setText(_header_text(self._item) if self._item else "")
+
     def _display_item(self, item: dict, *, reset_input: bool) -> None:
         self._close_timer.stop()
         self._showing_empty = False
         self.empty_label.hide()
         self.content_widget.show()
+        self._set_mode("answer")
         self._apply_item_view(item, update_reply=True)
         if reset_input:
             draft = str(item.get("draft") or "")
@@ -443,11 +686,16 @@ class AnswerCard(QWidget):
         if item is None:
             self._show_empty_and_close()
             return
+        same_item = self._item is not None and _item_identity(self._item) == _item_identity(item)
+        if self._mode == "assign" and same_item:
+            # 일 주기 모양에서 같은 답 물음으로 돌아오면 쓰던 답을 그대로 유지
+            self._display_item(item, reset_input=False)
+            return
         if (
             self.isVisible()
             and not self._showing_empty
-            and self._item is not None
-            and _item_identity(self._item) == _item_identity(item)
+            and self._mode == "answer"
+            and same_item
         ):
             same_reply = str(self._item.get("reply_text") or "") == str(item.get("reply_text") or "")
             self._apply_item_view(item, update_reply=not same_reply)
@@ -532,8 +780,279 @@ class AnswerCard(QWidget):
         else:
             self._show_empty_and_close()
 
+    def _handle_next_job_clicked(self) -> None:
+        name = str((self._item or {}).get("name") or "").strip()
+        prefill = f"{name} " if name else ""
+        self.show_assign(prefill=prefill)
+
+    # ───── 일 주기 모양 (ISSUE-185) ─────
+
+    def _reset_assign_state(self) -> None:
+        self._assign_timer.stop()
+        self._assign_base_plan = None
+        self._assign_plan = None
+        self._assign_plan_text = ""
+        self._assign_candidates = []
+        self._assign_cand_index = 0
+        self._assign_confirmed = False
+        self._assign_msg_edited = False
+        self._assign_custom_msg = ""
+        self._assign_editing_msg = False
+        self._suppress_msg_edit_signal = True
+        try:
+            self.assign_msg_edit.clear()
+        finally:
+            self._suppress_msg_edit_signal = False
+        self.assign_msg_edit.hide()
+        self.assign_msg_label.show()
+        self.edit_msg_btn.setText("고치기")
+
+    def show_assign(self, prefill: str = "", *, context: dict | None = None) -> None:
+        """일 주기 모양으로 카드를 연다. 쓰던 답(`input_edit`)은 지우지 않는다."""
+        self._close_timer.stop()
+        self._showing_empty = False
+        self.empty_label.hide()
+        self.content_widget.show()
+        self._assign_context_override = context
+        self._reset_assign_state()
+        self._set_mode("assign")
+        self.assign_input.blockSignals(True)
+        try:
+            self.assign_input.setText(str(prefill or ""))
+            self.assign_input.setCursorPosition(len(self.assign_input.text()))
+        finally:
+            self.assign_input.blockSignals(False)
+        self._recompute_assign_plan()
+        self._position_near_sidebar()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.assign_input.setFocus()
+
+    def _compute_plan_for_text(self, text: str) -> dict | None:
+        if not text or not text.strip():
+            return None
+        if self._on_assign_plan is not None:
+            return self._on_assign_plan(text)
+        if self._assign_context_override is not None:
+            ctx = self._assign_context_override
+        elif self._on_assign_context is not None:
+            ctx = self._on_assign_context()
+        else:
+            ctx = {}
+        return assign_line.plan(text, ctx)
+
+    def _build_candidates(self, base: dict | None) -> list[tuple[str, str]]:
+        if not isinstance(base, dict):
+            return []
+        cands: list[tuple[str, str]] = []
+        who = str(base.get("who") or "").strip()
+        who_key = str(base.get("who_key") or "").strip()
+        if who or who_key:
+            cands.append((who, who_key))
+        others = list(base.get("others") or [])
+        others_keys = list(base.get("others_keys") or [])
+        for i, label in enumerate(others):
+            lab = str(label or "").strip()
+            key = str(others_keys[i] or "").strip() if i < len(others_keys) else ""
+            if lab and (lab, key) not in cands:
+                cands.append((lab, key))
+        return cands
+
+    def _apply_candidate_to_plan(self) -> None:
+        base = self._assign_base_plan
+        if not isinstance(base, dict):
+            self._assign_plan = None
+            return
+        plan = dict(base)
+        if self._assign_candidates and 0 < self._assign_cand_index < len(self._assign_candidates):
+            who, who_key = self._assign_candidates[self._assign_cand_index]
+            plan["who"] = who
+            plan["who_key"] = who_key
+            plan["where"] = "적어 두기" if plan.get("mode") == "later" else "새 대화"
+            plan["chat_url"] = ""
+            plan["why"] = "직접 바꿈"
+            plan["guess"] = False
+        if self._assign_msg_edited:
+            plan["message"] = self._assign_custom_msg
+        self._assign_plan = plan
+
+    def _set_assign_confirmed(self, confirmed: bool) -> None:
+        self._assign_confirmed = bool(confirmed)
+        self._render_assign_plan()
+
+    def _on_assign_text_changed(self, _text: str) -> None:
+        self._assign_cand_index = 0
+        if self._assign_confirmed:
+            self._assign_confirmed = False
+            self._render_assign_plan()
+        self._assign_timer.start()
+
+    def _on_assign_msg_edited(self) -> None:
+        if self._suppress_msg_edit_signal:
+            return
+        self._assign_msg_edited = True
+        self._assign_custom_msg = self.assign_msg_edit.toPlainText()
+        if self._assign_plan is not None:
+            self._assign_plan["message"] = self._assign_custom_msg
+        if self._assign_confirmed:
+            self._assign_confirmed = False
+        self._render_assign_plan()
+
+    def _toggle_assign_msg_edit(self) -> None:
+        if self._assign_editing_msg:
+            self._assign_editing_msg = False
+            self.assign_msg_edit.hide()
+            self.assign_msg_label.show()
+            self.edit_msg_btn.setText("고치기")
+            self._render_assign_plan()
+            self.assign_input.setFocus()
+            return
+        self._assign_editing_msg = True
+        current_msg = self._assign_custom_msg if self._assign_msg_edited else str((self._assign_plan or {}).get("message") or "")
+        self._suppress_msg_edit_signal = True
+        try:
+            self.assign_msg_edit.setPlainText(current_msg)
+            cursor = self.assign_msg_edit.textCursor()
+            cursor.movePosition(cursor.MoveOperation.End)
+            self.assign_msg_edit.setTextCursor(cursor)
+        finally:
+            self._suppress_msg_edit_signal = False
+        self.assign_msg_label.hide()
+        self.assign_msg_edit.show()
+        self.edit_msg_btn.setText("완료")
+        self.assign_msg_edit.setFocus()
+
+    def _recompute_assign_plan(self) -> None:
+        self._assign_timer.stop()
+        text = self.assign_input.text()
+        self._assign_plan_text = text
+        base = self._compute_plan_for_text(text)
+        self._assign_base_plan = dict(base) if isinstance(base, dict) else None
+        self._assign_candidates = self._build_candidates(self._assign_base_plan)
+        if self._assign_cand_index >= len(self._assign_candidates):
+            self._assign_cand_index = 0
+        self._apply_candidate_to_plan()
+        self._render_assign_plan()
+
+    def _cycle_assign_account(self, step: int) -> None:
+        if self._assign_timer.isActive() or self._assign_plan_text != self.assign_input.text():
+            self._recompute_assign_plan()
+        if len(self._assign_candidates) < 2:
+            return
+        self._assign_cand_index = (self._assign_cand_index + int(step)) % len(self._assign_candidates)
+        self._assign_confirmed = False
+        self._apply_candidate_to_plan()
+        self._render_assign_plan()
+
+    def _render_assign_plan(self) -> None:
+        plan = self._assign_plan
+        if not plan:
+            self.assign_who_label.setText("")
+            self.assign_who_label.setStyleSheet(_ASSIGN_VALUE_NORMAL)
+            self.assign_why_label.setText("")
+            self.assign_why_label.setStyleSheet(_ASSIGN_WHY_NORMAL)
+            self.assign_others_label.hide()
+            self.assign_where_label.setText("")
+            self.assign_where_label.setStyleSheet(_ASSIGN_VALUE_NORMAL)
+            if self._assign_msg_edited:
+                self.assign_msg_label.setText(self._assign_custom_msg)
+            else:
+                self.assign_msg_label.setText("")
+            self.assign_msg_label.setStyleSheet(_ASSIGN_VALUE_NORMAL)
+            self.assign_help_label.setText(ASSIGN_HELP_IDLE)
+            return
+
+        who = str(plan.get("who") or "").strip()
+        why = str(plan.get("why") or "").strip()
+        guess = bool(plan.get("guess"))
+        group = str(plan.get("group") or "").strip()
+        where = str(plan.get("where") or "").strip()
+        mode = str(plan.get("mode") or "send").strip()
+
+        self.assign_who_label.setText(who or "없음")
+        self.assign_who_label.setStyleSheet(_ASSIGN_VALUE_GUESS if (guess or not who) else _ASSIGN_VALUE_NORMAL)
+        self.assign_why_label.setText(f"({why})" if why else "")
+        self.assign_why_label.setStyleSheet(_ASSIGN_WHY_GUESS if (guess or not who) else _ASSIGN_WHY_NORMAL)
+
+        other_labels = [
+            lab for i, (lab, _k) in enumerate(self._assign_candidates)
+            if i != self._assign_cand_index and lab
+        ]
+        if other_labels:
+            self.assign_others_label.setText(f"다른 계정: {' · '.join(other_labels)}   ↑↓")
+            self.assign_others_label.show()
+        else:
+            self.assign_others_label.setText("")
+            self.assign_others_label.hide()
+
+        where_parts = [p for p in (group, where) if p]
+        where_text = ", ".join(where_parts)
+        if mode == "together" and where_text:
+            where_text += " (보내지 않음)"
+        self.assign_where_label.setText(where_text or "적어 두기")
+        self.assign_where_label.setStyleSheet(_ASSIGN_VALUE_GUESS if guess else _ASSIGN_VALUE_NORMAL)
+
+        raw_msg = self._assign_custom_msg if self._assign_msg_edited else str(plan.get("message") or "")
+        display_msg = raw_msg if (mode == "later" or self._assign_msg_edited) else f"{raw_msg} (+ 끝맺음 규칙)"
+        self.assign_msg_label.setText(display_msg)
+        msg_font = self.assign_msg_label.font()
+        msg_font.setBold(self._assign_confirmed)
+        self.assign_msg_label.setFont(msg_font)
+        self.assign_msg_label.setStyleSheet(_ASSIGN_VALUE_BOLD if self._assign_confirmed else _ASSIGN_VALUE_NORMAL)
+
+        if self._assign_editing_msg:
+            edit_font = self.assign_msg_edit.font()
+            edit_font.setBold(self._assign_confirmed)
+            self.assign_msg_edit.setFont(edit_font)
+
+        if self._assign_confirmed:
+            if not who and mode != "later":
+                self.assign_help_label.setText(ASSIGN_HELP_LATER)
+            else:
+                self.assign_help_label.setText(ASSIGN_HELP_CONFIRMED)
+        else:
+            self.assign_help_label.setText(ASSIGN_HELP_IDLE)
+
+    def _handle_assign_enter(self) -> None:
+        if self._assign_timer.isActive() or self._assign_plan_text != self.assign_input.text():
+            self._recompute_assign_plan()
+        if not self._assign_plan:
+            return
+        if not self._assign_confirmed:
+            self._set_assign_confirmed(True)
+            return
+        final_plan = dict(self._assign_plan)
+        if self._assign_msg_edited:
+            final_plan["message"] = self._assign_custom_msg.strip()
+        if not str(final_plan.get("who") or "").strip():
+            final_plan["mode"] = "later"
+            final_plan["where"] = "적어 두기"
+        if not str(final_plan.get("message") or "").strip():
+            return
+        if self._on_assign is not None and self._on_assign(final_plan) is False:
+            self.assign_help_label.setText("맡길 수 없습니다 — 내용을 확인해 주세요")
+            return
+        self._reset_assign_state()
+        self.assign_input.blockSignals(True)
+        try:
+            self.assign_input.clear()
+        finally:
+            self.assign_input.blockSignals(False)
+        self.close()
+
     def is_composing(self) -> bool:
         """카드가 보이고 글칸에 포커스가 있고 글이 있으면 참. 닫힌 카드는 거짓."""
         if not self.isVisible() or self._showing_empty:
+            return False
+        if self._mode == "assign":
+            if self.assign_input.hasFocus() and self.assign_input.text().strip():
+                return True
+            if (
+                self.assign_msg_edit.isVisible()
+                and self.assign_msg_edit.hasFocus()
+                and self.assign_msg_edit.toPlainText().strip()
+            ):
+                return True
             return False
         return bool(self.input_edit.hasFocus() and self.input_edit.toPlainText().strip())

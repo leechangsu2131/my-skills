@@ -354,3 +354,50 @@ def test_answer_hotkey_no_conflict(qapp, tmp_path, monkeypatch):
         assert mgr2.answer_card._close_timer.interval() == 1000
     finally:
         mgr2.close()
+
+
+# ───── ISSUE-185: 일 주기 카드 단축키(assign = Ctrl+Alt+N) ─────
+def test_assign_hotkey_no_conflict(qapp, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    assert cp.DEFAULT_HOTKEYS["assign"] == "Ctrl+Alt+N"
+    assert "assign" in cp.HOTKEY_IDS
+    assert len(set(cp.HOTKEY_IDS.values())) == len(cp.HOTKEY_IDS)
+    assert cp.check_hotkeys(dict(cp.DEFAULT_HOTKEYS)) == []
+    assert cp.parse_hotkey(cp.DEFAULT_HOTKEYS["assign"]) == (0x4003, ord("N"))
+
+    assert side_bar.HOTKEY_LABELS["assign"] == "한 줄로 일 주기 카드 열기"
+    assert any(
+        "Ctrl+Alt+N" in line and "일 주기 카드" in line
+        for line in side_bar.hotkey_sheet_lines(cp.DEFAULT_HOTKEYS)
+    )
+    readme = (Path(__file__).resolve().parent / "README.md").read_text(encoding="utf-8")
+    assert "Ctrl + Alt + N" in readme and "`assign`" in readme
+
+    # on_hotkey(assign) 가 open_assign_card() 를 불러 일 주기 모양으로 연다
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        opened = []
+        monkeypatch.setattr(mgr, "open_assign_card", lambda prefill="": opened.append(prefill))
+        mgr.on_hotkey(cp.HOTKEY_IDS["assign"])
+        assert opened == [""]
+    finally:
+        mgr.close()
+
+    mgr2 = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(mgr2, "assign_context", lambda: {
+            "groups": ["홈페이지"],
+            "accounts": [],
+            "chats": [],
+            "last_group": "홈페이지",
+            "now": 0.0,
+        })
+        mgr2.on_hotkey(cp.HOTKEY_IDS["assign"])
+        qapp.processEvents()
+        assert mgr2.answer_card is not None and mgr2.answer_card.isVisible()
+        assert mgr2.answer_card._mode == "assign"
+        assert mgr2.answer_card._on_assign is not None
+        assert mgr2.answer_card._on_assign_context is not None
+    finally:
+        mgr2.close()

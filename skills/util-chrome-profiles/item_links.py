@@ -109,8 +109,22 @@ def rows(items: list[dict], chats: dict, group: str, board_rows: list[dict] | No
 
 # ───── 맡기기 (ISSUE-048): ❗ 아무도 안 맡은 항목을 빈 창의 새 대화로 ─────
 ASSIGN_NAME = "{항목} {별칭}"
+CLOSING_RULE = ("되돌릴 수 있는 것은 묻지 말고 추천하는 쪽으로 하고 끝에 한 줄로 알려 주세요. "
+                "삭제·배포·돈·학생에게 보이는 화면만 물어봐 주세요.")
 ASSIGN_MESSAGE = ("이 대화는 `{항목}`{별칭괄호} 하나만 맡습니다. 시작 전에 저장소 작업표(TASKS.md 등)에서 `{항목}` 을 찾아 "
-                  "이미 누가 맡았으면 시작하지 말고 알려 주세요. 끝나면 다른 일을 제안하지 말고 기다려 주세요.")
+                  "이미 누가 맡았으면 시작하지 말고 알려 주세요.")
+
+
+def compose_assign_message(text: str, status_hint: str = "") -> str:
+    """한 줄로 맡길 보낼 글: 쓴 글 그대로 + CLOSING_RULE + STATUS_HINT (각 한 번만)."""
+    body = str(text or "").strip()
+    parts = [body] if body else []
+    if CLOSING_RULE not in body:
+        parts.append(CLOSING_RULE)
+    hint = str(status_hint or "").strip()
+    if hint and hint not in body:
+        parts.append(hint)
+    return "\n\n".join(parts)
 
 
 def fill(template: str, item: dict) -> str:

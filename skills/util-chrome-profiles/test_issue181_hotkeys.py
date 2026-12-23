@@ -45,8 +45,8 @@ def test_check_hotkeys_format_and_duplicates():
 
 
 def test_hotkey_labels_and_sheet_include_close_paused():
-    assert side_bar.HOTKEY_LABELS["close_paused"] == "일시 중지 창 일괄 닫기"
-    assert "Ctrl+Alt+W  일시 중지 창 일괄 닫기" in side_bar.hotkey_sheet_lines({"close_paused": "Ctrl+Alt+W"})
+    assert side_bar.HOTKEY_LABELS["close_paused"] == "다 쓴 창 한 번에 닫기"
+    assert "Ctrl+Alt+W  다 쓴 창 한 번에 닫기" in side_bar.hotkey_sheet_lines({"close_paused": "Ctrl+Alt+W"})
 
 
 def _make_manager(tmp_path, monkeypatch):
@@ -72,13 +72,15 @@ def test_close_paused_hotkey_and_task_tab_button(qapp, tmp_path, monkeypatch):
         popups, shown, closed = [], [], []
         monkeypatch.setattr(mgr.popup, "show_text", lambda text, *_: popups.append(text))
         monkeypatch.setattr(mgr, "show_manager", lambda: shown.append(True))
-        monkeypatch.setattr(mgr, "close_paused_windows", lambda *_: closed.append(True))
+        monkeypatch.setattr(mgr, "close_spare_windows", lambda *_: closed.append(True))
 
-        monkeypatch.setattr(mgr, "paused_windows", lambda *_: [])
+        monkeypatch.setattr(mgr, "front_target", lambda _k: True)
+        mgr.windows = {}
         mgr.on_hotkey(cp.HOTKEY_IDS["close_paused"])
         assert popups and "없습니다" in popups[-1] and shown == [] and closed == []   # 없으면 매니저를 끌어오지 않음
 
-        monkeypatch.setattr(mgr, "paused_windows", lambda *_: [11, 22])
+        mgr.windows = {11: {"key": "Profile 1"}, 22: {"key": "Profile 2"}}
+        monkeypatch.setattr(mgr, "spare_count", lambda *_: 2)
         mgr.on_hotkey(cp.HOTKEY_IDS["close_paused"])
         assert shown == [True] and closed == [True]
 
@@ -86,8 +88,8 @@ def test_close_paused_hotkey_and_task_tab_button(qapp, tmp_path, monkeypatch):
         mgr.update_pause_summary(datetime.now())
         for btn in (mgr.pause_close_button, mgr.task_pause_close_button):
             assert not btn.isHidden()
-            assert "일시 중지 일괄 닫기 (2)" in btn.text() and "Ctrl+Alt+W" in btn.text()
-        monkeypatch.setattr(mgr, "paused_windows", lambda *_: [])
+            assert "다 쓴 창 닫기 (2)" in btn.text() and "Ctrl+Alt+W" in btn.text()
+        monkeypatch.setattr(mgr, "spare_count", lambda *_: 0)
         mgr.update_pause_summary(datetime.now())
         assert mgr.pause_close_button.isHidden() and mgr.task_pause_close_button.isHidden()
     finally:

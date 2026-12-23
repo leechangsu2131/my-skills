@@ -411,7 +411,7 @@ HOTKEY_LABELS = {
     "app_switch": "매니저 앞으로",
     **{f"shell_{i}": f"명령 창 폴더 {i} 열기" for i in range(1, 10)},
     "report": "문제 신고",
-    "close_paused": "일시 중지 창 일괄 닫기",
+    "close_paused": "다 쓴 창 한 번에 닫기",
     "answer": "맨 위 물음 답 카드 열기",
     "assign": "한 줄로 일 주기 카드 열기",
 }

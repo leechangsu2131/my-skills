@@ -197,13 +197,13 @@ def test_sends_after_two_reads(qapp, tmp_path, monkeypatch):
         mgr._line_up_timer.start()
 
         # 첫 번째 읽기 (t=100) — 보내지 않음
-        mgr._pump_line_up(now=100.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=100.0, idle_seconds=20.0)
         assert sent == []
         # 20초 안 (t=120.0) — 보내지 않음
-        mgr._pump_line_up(now=120.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=120.0, idle_seconds=20.0)
         assert sent == []
         # 20초 넘음 (t=121.0) — 보냄
-        mgr._pump_line_up(now=121.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=121.0, idle_seconds=20.0)
         assert len(sent) == 1
         assert sent[0][0] == 102 and sent[0][1] == CHAT_URL
         assert sent[0][2].startswith("첫 번째 다음 일")
@@ -218,8 +218,8 @@ def test_sends_after_two_reads(qapp, tmp_path, monkeypatch):
         assert mgr.save_calls == 2   # begin 전 1번 + confirm 후 1번
 
         # 같은 답 sig 에는 두 번째 일을 연달아 보내지 않는다
-        mgr._pump_line_up(now=150.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=180.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=150.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=180.0, idle_seconds=20.0)
         assert len(sent) == 1
     finally:
         _cleanup(mgr)
@@ -232,26 +232,26 @@ def test_question_waits(qapp, tmp_path, monkeypatch):
     try:
         lu.add(mgr.cfg["todo_items"], "sid:P2", "다음 일", "홈페이지")
         # 질문 문장
-        mgr._pump_line_up(now=100.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=150.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=100.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=150.0, idle_seconds=20.0)
         assert sent == []
 
         # 상태가 '내 답 필요'
         mgr.replies[102] = _reply(DONE_TEXT, status="내 답 필요", sig="sig-ask-status")
-        mgr._pump_line_up(now=200.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=250.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=200.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=250.0, idle_seconds=20.0)
         assert sent == []
 
         # 마지막 글이 사용자 글(Claude 답 전)
         mgr.replies[102] = _reply("잠시만", status="끝남", sig="sig-user", who="User")
-        mgr._pump_line_up(now=300.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=350.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=300.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=350.0, idle_seconds=20.0)
         assert sent == []
 
         # 빈 답
         mgr.replies[102] = _reply("", status="끝남", sig="sig-empty")
-        mgr._pump_line_up(now=400.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=450.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=400.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=450.0, idle_seconds=20.0)
         assert sent == []
     finally:
         _cleanup(mgr)
@@ -270,8 +270,8 @@ def test_not_writer_never_sends(qapp, tmp_path, monkeypatch):
         assert mgr.cfg["todo_items"][added["tid"]].get("queue_wait") is True
         assert fw.active(100.0) == []
 
-        mgr._pump_line_up(now=100.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=150.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=100.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=150.0, idle_seconds=20.0)
         assert sent == []
         assert mgr.save_calls == 0
         assert mgr.cfg["todo_items"][added["tid"]].get("queue_wait") is True
@@ -287,34 +287,34 @@ def test_paused_or_closed_waits(qapp, tmp_path, monkeypatch):
     try:
         lu.add(mgr.cfg["todo_items"], "sid:P2", "잠깐 기다릴 일", "홈페이지")
         # 첫 읽기를 해 두고
-        mgr._pump_line_up(now=100.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=100.0, idle_seconds=20.0)
 
         # 멈춤(soft pause) 중에는 보내지 않고 이전 읽기를 지운다
         mgr.pauses = {"sid:P2": {"resume": datetime.fromtimestamp(500.0).isoformat()}}
-        mgr._pump_line_up(now=130.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=130.0, idle_seconds=20.0)
         assert sent == []
 
         # 멈춤이 풀려도 두 번 새로 읽어야 한다
         mgr.pauses = {}
-        mgr._pump_line_up(now=140.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=140.0, idle_seconds=20.0)
         assert sent == []
 
         # 창이 닫힘 → 기다리고 이전 읽기를 지운다
         saved_win = mgr.windows.pop(102)
-        mgr._pump_line_up(now=170.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=170.0, idle_seconds=20.0)
         assert sent == []
 
         # 창이 다시 열림(주소 없음) → 기다림
         mgr.windows[102] = {"key": "P2", "folder": "P2", "chat_url": ""}
-        mgr._pump_line_up(now=180.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=210.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=180.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=210.0, idle_seconds=20.0)
         assert sent == []
 
         # 주소가 돌아오면 두 번 읽은 뒤 보냄
         mgr.windows[102] = saved_win
-        mgr._pump_line_up(now=220.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=220.0, idle_seconds=20.0)
         assert sent == []
-        mgr._pump_line_up(now=241.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=241.0, idle_seconds=20.0)
         assert len(sent) == 1
     finally:
         _cleanup(mgr)
@@ -344,8 +344,8 @@ def test_saved_doing_before_send(qapp, tmp_path, monkeypatch):
 
     mgr.reply_from_dashboard = fake_reply
     try:
-        mgr._pump_line_up(now=100.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=125.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=100.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=125.0, idle_seconds=20.0)
         assert events == ["save", "send", "save"]
         assert seen == {
             "state": "doing",
@@ -369,11 +369,11 @@ def test_unknown_result_not_resent(qapp, tmp_path, monkeypatch):
     mgr.reply_from_dashboard = unknown_reply
     try:
         added = lu.add(mgr.cfg["todo_items"], "sid:P2", "두 번 가면 안 되는 일", "홈페이지")
-        mgr._pump_line_up(now=100.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=125.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=100.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=125.0, idle_seconds=20.0)
         # 이후 여러 번 돌아도 다시 보내지 않는다
-        mgr._pump_line_up(now=150.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=200.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=150.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=200.0, idle_seconds=20.0)
 
         assert len(attempts) == 1
         item = mgr.cfg["todo_items"][added["tid"]]
@@ -403,16 +403,16 @@ def test_two_failures_show_red_line(qapp, tmp_path, monkeypatch):
         added = lu.add(mgr.cfg["todo_items"], "sid:P2", long_text, "홈페이지")
 
         # 1차 실패 ('답하는 중') → 다시 차례 맨 앞으로, 아직 붉은 줄 없음
-        mgr._pump_line_up(now=100.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=125.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=100.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=125.0, idle_seconds=20.0)
         assert calls == ["답하는 중"]
         assert mgr.cfg["todo_items"][added["tid"]]["state"] == "todo"
         assert mgr.cfg["todo_items"][added["tid"]]["queue_sid"] == "sid:P2"
         assert fw.active() == []
 
         # 2차 실패 ('앞으로 가져오지 못함') → 멈추고 붉은 줄 표시, 원문 보존
-        mgr._pump_line_up(now=130.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=155.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=130.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=155.0, idle_seconds=20.0)
         assert calls == ["답하는 중", "창을 앞으로 가져오지 못함"]
         it = mgr.cfg["todo_items"][added["tid"]]
         assert it["state"] == "todo"
@@ -446,8 +446,8 @@ def test_restart_does_not_resend(qapp, tmp_path, monkeypatch):
         assert any(x["feature"] == "맡기기" and x["names"] == ["182"] for x in fw.active())
 
         # 같은 답 sig-1 에는 r1 도 r2 도 보내지 않는다
-        mgr._pump_line_up(now=100.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=130.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=100.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=130.0, idle_seconds=20.0)
         assert sent == []
     finally:
         _cleanup(mgr)
@@ -463,24 +463,24 @@ def test_waits_for_reply_queue(qapp, tmp_path, monkeypatch):
         assert mgr.send_queue.add(CHAT_URL, 102, "P2", "182", "답장 먼저", 100.0)
         mgr.send_queue._items[0].ready_at = 999.0
 
-        mgr._pump_line_up(now=100.0, idle_seconds=5.0)
-        mgr._pump_line_up(now=125.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=100.0, idle_seconds=20.0)
+        mgr._pump_line_up(now=125.0, idle_seconds=20.0)
         assert sent == []
 
         # 답 보내기 줄 비웠지만 맡기기 줄에 P2 것이 있음
         mgr.send_queue._items.clear()
         mgr._assign_queue.append({"who_key": "P2", "raw_message": "맡기기 먼저"})
-        mgr._pump_line_up(now=126.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=126.0, idle_seconds=20.0)
         assert sent == []
 
-        # 맡기기 줄도 비웠지만 손 뗀 지 3초 안 됨
+        # 맡기기 줄도 비웠지만 손 뗀 지 20초 안 됨(ISSUE-202)
         mgr._assign_queue.clear()
-        mgr._pump_line_up(now=127.0, idle_seconds=2.5)
+        mgr._pump_line_up(now=127.0, idle_seconds=19.9)
         assert sent == []
 
         # 다른 보내기 중
         mgr._reply_sending = True
-        mgr._pump_line_up(now=128.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=128.0, idle_seconds=20.0)
         assert sent == []
         mgr._reply_sending = False
 
@@ -490,12 +490,12 @@ def test_waits_for_reply_queue(qapp, tmp_path, monkeypatch):
                 return True
 
         mgr.answer_card = _FakeCard()
-        mgr._pump_line_up(now=129.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=129.0, idle_seconds=20.0)
         assert sent == []
         mgr.answer_card = None
 
         # 모두 비면 그제야 보냄
-        mgr._pump_line_up(now=130.0, idle_seconds=3.0)
+        mgr._pump_line_up(now=130.0, idle_seconds=20.0)
         assert len(sent) == 1
     finally:
         _cleanup(mgr)
@@ -531,11 +531,11 @@ def test_same_old_reading_is_not_two_reads(qapp, tmp_path, monkeypatch):
     mgr.reply_from_dashboard = lambda *a, **k: sent.append(a) or True
     try:
         assert lu.add(mgr.cfg["todo_items"], "sid:P2", "둘째 일", "홈페이지")["ok"]
-        mgr._pump_line_up(now=100.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=100.0, idle_seconds=20.0)
         mgr._pump_line_up(now=130.0, idle_seconds=5.0, reread=False)
         mgr._pump_line_up(now=300.0, idle_seconds=5.0, reread=False)
         assert sent == []
-        mgr._pump_line_up(now=310.0, idle_seconds=5.0)
+        mgr._pump_line_up(now=310.0, idle_seconds=20.0)
         assert len(sent) == 1
     finally:
         _cleanup(mgr)

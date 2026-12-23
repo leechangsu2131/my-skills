@@ -2119,7 +2119,7 @@ def test_dashboard_state_cards_todo_and_actions(qapp, tmp_path, monkeypatch):
         mgr.dashboard = cp.dashboard.DashboardServer(port=0)   # 서버는 띄우지 않고 대기열만 씀
         focused, opened = [], []
         monkeypatch.setattr(cp, "activate", lambda hwnd: focused.append(hwnd))
-        monkeypatch.setattr(mgr, "open_profiles", lambda keys: opened.append(keys))
+        monkeypatch.setattr(mgr, "open_profiles", lambda keys, **kw: opened.append(keys))
         mgr.dashboard.actions.put({"action": "focus", "key": "Profile 1", "hwnd": 701})
         mgr.dashboard.actions.put({"action": "focus", "key": "Profile 1", "hwnd": 999})   # 없는 창은 무시
         mgr.dashboard.actions.put({"action": "open", "key": "Profile 2", "hwnd": 0})

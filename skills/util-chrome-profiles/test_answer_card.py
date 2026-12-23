@@ -276,3 +276,16 @@ def test_is_composing_and_sidebar_position(qapp):
     finally:
         card.close()
         sb.close()
+
+
+def test_text_kept_when_queue_refuses(qapp):
+    from answer_card import AnswerCard
+    nexts = []
+    card = AnswerCard(on_send=lambda item, text: False, on_next=lambda: nexts.append(1))
+    try:
+        card.show_item({"url": "u1", "name": "161", "reply_text": "할까요?"})
+        card.input_edit.setPlainText("길게 쓴 답")
+        card._handle_send_clicked()
+        assert card.input_edit.toPlainText() == "길게 쓴 답" and nexts == []
+    finally:
+        card.close()

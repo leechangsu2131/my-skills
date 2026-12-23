@@ -71,7 +71,7 @@ def main():
                 break
         if why:
             sys.exit(f"조각 {n} 에서 멈춤")
-        run(["git", "add", "-A"], tree)
+        run(["git", "add", "-A", "--", "docs", "skills", "tools"], tree)   # 작업자가 만든 윈도우 캐시(Microsoft/)는 빼고
         run(["git", "commit", "-q", "-m", f"wip: {a.parts} 조각 {n}"], tree)
     print("모두 통과")
 

@@ -312,3 +312,45 @@ def test_sidebar_card_move_targets_and_menu_move(qapp, tmp_path, monkeypatch):
         assert mgr.moves[-1] == ("P3", "P1", "after")
     finally:
         bar.close()
+
+
+# ───── ISSUE-184: 답 카드 단축키(answer = Ctrl+Alt+A) ─────
+def test_answer_hotkey_no_conflict(qapp, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    assert cp.DEFAULT_HOTKEYS["answer"] == "Ctrl+Alt+A"
+    assert "answer" in cp.HOTKEY_IDS
+    assert len(set(cp.HOTKEY_IDS.values())) == len(cp.HOTKEY_IDS)
+    assert cp.check_hotkeys(dict(cp.DEFAULT_HOTKEYS)) == []
+    assert cp.parse_hotkey(cp.DEFAULT_HOTKEYS["answer"]) == (0x4003, ord("A"))
+
+    assert side_bar.HOTKEY_LABELS["answer"] == "맨 위 물음 답 카드 열기"
+    assert any(
+        "Ctrl+Alt+A" in line and "답 카드" in line
+        for line in side_bar.hotkey_sheet_lines(cp.DEFAULT_HOTKEYS)
+    )
+    readme = (Path(__file__).resolve().parent / "README.md").read_text(encoding="utf-8")
+    assert "Ctrl + Alt + A" in readme and "`answer`" in readme
+
+    # on_hotkey(answer) 가 맨 위 물음을 열고, 물음이 없으면 '답할 것 없음' 1초 안내
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        opened = []
+        monkeypatch.setattr(mgr, "open_answer_card", lambda url=None: opened.append(url))
+        mgr.on_hotkey(cp.HOTKEY_IDS["answer"])
+        assert opened == [None]
+    finally:
+        mgr.close()
+
+    # 실제로 open_answer_card() 호출 시 물음이 없으면 '답할 것 없음' 1초 타이머
+    mgr2 = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr2._state_empty = {"groups": [], "todo": []}
+        monkeypatch.setattr(mgr2, "_read_answer_state", lambda: mgr2._state_empty)
+        mgr2.on_hotkey(cp.HOTKEY_IDS["answer"])
+        qapp.processEvents()
+        assert mgr2.answer_card is not None and mgr2.answer_card.isVisible()
+        assert mgr2.answer_card.empty_label.text() == "답할 것 없음"
+        assert mgr2.answer_card._close_timer.interval() == 1000
+    finally:
+        mgr2.close()

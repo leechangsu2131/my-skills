@@ -5476,6 +5476,7 @@ DEFAULT_HOTKEYS = {
     "shell_1": "Ctrl+Alt+1", "shell_2": "Ctrl+Alt+2", "shell_3": "Ctrl+Alt+3",
     "report": "Ctrl+Alt+Q",
     "close_paused": "Ctrl+Alt+W",   # 일시 중지 창 일괄 닫기(ISSUE-164)
+    "answer": "Ctrl+Alt+A",         # 맨 위 물음 답 카드 열기(ISSUE-184)
     "slot_0": "Alt+Shift+0",
     **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
 }
@@ -5491,6 +5492,7 @@ HOTKEY_IDS = {
     "report": 0xB009,
     "shell_1": 0xB00A, "shell_2": 0xB00B, "shell_3": 0xB00C,
     "close_paused": 0xB00D,
+    "answer": 0xB00E,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -8301,6 +8303,8 @@ class Manager(QMainWindow):
         rect = (geo.x(), geo.y(), geo.width(), geo.height()) if geo.width() > 0 else None
         script = str(Path(__file__).resolve())
         args = [sys.executable, script] + code_update.restart_args(sys.argv[1:], os.getpid(), rect, state)
+        if hasattr(self, "_save_send_queue"):
+            self._save_send_queue()
         try:
             subprocess.Popen(args, cwd=str(Path(script).parent), close_fds=True,
                              creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
@@ -16102,14 +16106,15 @@ class Manager(QMainWindow):
             self.open_dashboard()
 
     # ───── 띠에서 바로 답하기 · 보낼 줄(ISSUE-184) ─────
-    def _init_answer_flow(self) -> None:
+    def _init_answer_flow(self, *, now: float | None = None) -> None:
         self.ask_since: dict[str, float] = {}
         self.ask_snoozed: dict[str, float] = {}
         self._queued_questions: dict[str, str] = {}
+        self._restore_deadlines: dict[str, float] = {}
         self._last_reply_error = ""
         self._last_reply_logged = False
         self.answer_card = None
-        self.send_queue = self._load_send_queue()
+        self.send_queue = self._load_send_queue(now=now)
         self.send_queue_timer = QTimer(self)
         self.send_queue_timer.setInterval(1000)
         self.send_queue_timer.timeout.connect(self._pump_send_queue)
@@ -16119,38 +16124,50 @@ class Manager(QMainWindow):
     def _send_queue_path(self) -> Path:
         return data_dir(SKILL) / "send_queue.json"
 
-    def _load_send_queue(self):
-        from send_queue import SendQueue
-        now = time.time()
+    def _load_send_queue(self, *, now: float | None = None):
+        from send_queue import RESTORE_CONFIRM_SECONDS, SendQueue
+        ts = time.time() if now is None else float(now)
         path = self._send_queue_path()
-        try:
-            if path.exists():
+        raw = None
+        if path.exists():
+            try:
                 raw = json.loads(path.read_text(encoding="utf-8"))
-            else:
+            except (OSError, ValueError):
                 raw = None
-        except (OSError, ValueError):
-            raw = None
-        queue = SendQueue.from_json(raw, now)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        queue = SendQueue.from_json(raw, ts)
+        waiting = queue.waiting_urls()
+        waiting_set = set(waiting)
         questions = raw.get("questions") if isinstance(raw, dict) else None
         if isinstance(questions, dict):
-            waiting = set(queue.waiting_urls())
             self._queued_questions = {
-                str(u): str(q) for u, q in questions.items() if str(u) in waiting
+                str(u): str(q) for u, q in questions.items() if str(u) in waiting_set
             }
+        self._restore_deadlines = {
+            u: ts + RESTORE_CONFIRM_SECONDS for u in waiting
+        }
         return queue
 
     def _save_send_queue(self) -> None:
         queue = getattr(self, "send_queue", None)
         if queue is None:
             return
+        path = self._send_queue_path()
         try:
+            data = queue.to_json()
+            if not data.get("items") and not data.get("failed"):
+                path.unlink(missing_ok=True)
+                return
             waiting = set(queue.waiting_urls())
             questions = getattr(self, "_queued_questions", {})
             payload = {
-                **queue.to_json(),
+                **data,
                 "questions": {u: q for u, q in questions.items() if u in waiting},
             }
-            write_json_atomic(self._send_queue_path(), payload)
+            write_json_atomic(path, payload)
         except OSError:
             pass
 
@@ -16227,11 +16244,11 @@ class Manager(QMainWindow):
         snoozed = getattr(self, "ask_snoozed", None) or {}
         rows, _ = ask_rows(groups, waiting, snoozed, since, now=now, limit=10_000)
         target = None
-        if url:
+        if url is not None:   # '' 는 주소를 못 읽은 줄 — 맨 위 다른 물음을 대신 열지 않는다
             clean_url = str(url).strip()
-            target = next((r for r in rows if r["url"] == clean_url), None)
+            target = next((r for r in rows if clean_url and r["url"] == clean_url), None)
         else:
-            target = next((r for r in rows if not r["waiting"]), None)
+            target = next((r for r in rows if r["url"] and not r["waiting"]), None)
         if target is None:
             return None
         hwnd = int(target.get("hwnd") or 0)
@@ -16307,17 +16324,66 @@ class Manager(QMainWindow):
             return
         ts = time.time() if now is None else float(now)
         questions = getattr(self, "_queued_questions", {})
+        restore_deadlines = getattr(self, "_restore_deadlines", None)
+        if restore_deadlines is None:
+            restore_deadlines = {}
+            self._restore_deadlines = restore_deadlines
         changed = False
         expired = queue.expire(ts)
         if expired:
             changed = True
             for exp in expired:
                 questions.pop(exp.url, None)
+                restore_deadlines.pop(exp.url, None)
                 self._note_reply_failure(exp.name, exp.why or "20분 넘음")
+        state = None
+        if restore_deadlines:
+            state = self._read_answer_state()
+            groups = state.get("groups", [])
+            windows = getattr(self, "windows", {})
+            waiting_set = set(queue.waiting_urls())
+            for r_url in list(restore_deadlines):
+                if r_url not in waiting_set:
+                    restore_deadlines.pop(r_url, None)
+                    continue
+                card_row = self._find_card_by_url(groups, r_url)
+                live_hwnd = int(card_row.get("hwnd") or 0) if card_row else 0
+                is_open = bool(card_row and card_row.get("open") and live_hwnd and live_hwnd in windows)
+                if is_open:
+                    if card_row.get("kind") != "ask":
+                        failed = queue.fail_now(r_url, "물음이 바뀜", ts)
+                        questions.pop(r_url, None)
+                        restore_deadlines.pop(r_url, None)
+                        if failed is not None:
+                            self._note_reply_failure(failed.name, failed.why)
+                        changed = True
+                        continue
+                    expected_q = questions.get(r_url)
+                    current_q = last_reply_text((getattr(self, "replies", {}).get(live_hwnd) or {}).get("chat"))
+                    if expected_q and not current_q:
+                        pass  # 아직 대화를 못 읽었음 → 90초까지 확인 대기
+                    elif expected_q and current_q != expected_q:
+                        failed = queue.fail_now(r_url, "물음이 바뀜", ts)
+                        questions.pop(r_url, None)
+                        restore_deadlines.pop(r_url, None)
+                        if failed is not None:
+                            self._note_reply_failure(failed.name, failed.why)
+                        changed = True
+                        continue
+                    else:
+                        restore_deadlines.pop(r_url, None)
+                        continue
+                if ts >= restore_deadlines[r_url]:
+                    failed = queue.fail_now(r_url, "90초 안에 확인되지 않음", ts)
+                    questions.pop(r_url, None)
+                    restore_deadlines.pop(r_url, None)
+                    if failed is not None:
+                        self._note_reply_failure(failed.name, failed.why)
+                    changed = True
         idle = user_idle_seconds() if idle_seconds is None else float(idle_seconds)
         card = getattr(self, "answer_card", None)
         composing = bool(card.is_composing()) if card is not None else False
-        item = queue.next_ready(ts, idle, composing)
+        item = queue.next_ready(ts, idle, composing, skip_urls=frozenset(restore_deadlines))
         if item is None:
             if changed:
                 self._save_send_queue()
@@ -16325,7 +16391,8 @@ class Manager(QMainWindow):
             if timer is not None and not queue.waiting_urls():
                 timer.stop()
             return
-        state = self._read_answer_state()
+        if state is None:
+            state = self._read_answer_state()
         card_row = self._find_card_by_url(state.get("groups", []), item.url)
         live_hwnd = int(card_row.get("hwnd") or 0) if card_row else 0
         windows = getattr(self, "windows", {})
@@ -16352,8 +16419,13 @@ class Manager(QMainWindow):
         self._last_reply_logged = False
         ok = bool(self.reply_from_dashboard(live_hwnd, item.text, item.url))
         err = "" if ok else (getattr(self, "_last_reply_error", "") or "보내기 실패")
-        result = queue.done(item.url, ok, err, ts)
+        if ok or "답하는 중" in err or "앞으로 가져오지 못함" in err:   # 글을 넣기 전에 멈춘 것만 다시 한다
+            result = queue.done(item.url, ok, err, ts)
+        else:   # 글이 이미 들어갔거나 보내졌을 수 있음 — 다시 하면 두 번 간다
+            queue.fail_now(item.url, err, ts)
+            result = "failed"
         if result == "sent":
+            self.ask_snoozed[item.url] = ts + 60   # 창 상태를 다시 읽기 전까지 같은 물음이 또 뜨지 않게
             questions.pop(item.url, None)
             elapsed = max(0, int(round(ts - item.added_at)))
             confirm_signal(184, f"띠에서 답 보냄: {item.name} 누른 뒤 {elapsed}초", cooldown=0)
@@ -16608,6 +16680,9 @@ class Manager(QMainWindow):
             return
         if hid == HOTKEY_IDS["close_paused"]:   # 일시 중지 창 일괄 닫기(ISSUE-164)
             self.close_paused_by_hotkey()
+            return
+        if hid == HOTKEY_IDS["answer"]:   # 맨 위 물음 답 카드 열기(ISSUE-184)
+            self.open_answer_card()
             return
         now = time.time()
         key = self.foreground_key()

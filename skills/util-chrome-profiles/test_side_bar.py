@@ -62,6 +62,7 @@ def test_sidebar_close_removes_appbar(qapp):
     bar.appbar.api = lambda msg, ptr: calls.append(msg) or 1
     bar.show(); app.processEvents(); bar.close(); app.processEvents()
     assert calls[-1] == 1
+    bar.deleteLater(); app.processEvents()
 
 
 def test_edge_name_and_closed_title_and_pause_hour():
@@ -1589,4 +1590,200 @@ def test_streaming_retry_not_shown_as_failure(qapp, tmp_path, monkeypatch):
         mgr.send_queue_timer.stop()
         if mgr.answer_card is not None:
             mgr.answer_card.close()
+        fw.reset()
+
+
+def test_queue_restored_only_if_still_asking(qapp, tmp_path, monkeypatch):
+    cp, fw, mgr1 = _make_answer_manager(tmp_path, monkeypatch)
+    queue_file = tmp_path / "send_queue.json"
+    try:
+        assert mgr1._enqueue_answer(
+            {"url": "https://claude.ai/chat/1", "hwnd": 101, "key": "P1", "name": "161", "reply_text": "첫 질문입니다. 추천합니다."},
+            "아직 묻는 중 답",
+            now=100.0,
+        )
+        assert mgr1._enqueue_answer(
+            {"url": "https://claude.ai/chat/2", "hwnd": 102, "key": "P2", "name": "162", "reply_text": "둘째 질문입니다."},
+            "이미 답한 글",
+            now=101.0,
+        )
+        assert mgr1._enqueue_answer(
+            {"url": "https://claude.ai/chat/3", "hwnd": 103, "key": "P3", "name": "163", "reply_text": "셋째 질문입니다."},
+            "아직 안 열린 창 답",
+            now=102.0,
+        )
+        # auto_restart 경로에서도 send_queue.json 을 저장한다
+        monkeypatch.setattr(cp.subprocess, "Popen", lambda *a, **kw: None)
+        monkeypatch.setattr(mgr1, "close", lambda: None)
+        monkeypatch.setattr(cp.QApplication, "quit", lambda: None)
+        monkeypatch.setattr(cp, "automation_log", lambda *a, **kw: None)
+        mgr1._code_changed = []
+        mgr1.auto_restart()
+        assert queue_file.exists()
+    finally:
+        mgr1.send_queue_timer.stop()
+        if mgr1.answer_card is not None:
+            mgr1.answer_card.close()
+
+    # 다시 켜짐: 읽은 뒤 send_queue.json 은 지운다
+    mgr2 = cp.Manager.__new__(cp.Manager)
+    cp.QMainWindow.__init__(mgr2)
+    mgr2.cfg = {"group_prompts": {}}
+    mgr2.windows = {
+        101: {"key": "P1", "chat_url": "https://claude.ai/chat/1"},
+        102: {"key": "P2", "chat_url": "https://claude.ai/chat/2"},
+        # 103 은 아직 안 열림
+    }
+    mgr2.replies = {
+        101: {"chat": {"messages": [{"who": "Claude", "text": "첫 질문입니다. 추천합니다."}]}},
+        102: {"chat": {"messages": [{"who": "Claude", "text": "둘째 질문입니다."}]}},
+    }
+    mgr2._state = {
+        "groups": [
+            {
+                "name": "개발",
+                "cards": [
+                    {"key": "P1", "name": "161", "open": True, "hwnd": 101, "kind": "ask", "chat_url": "https://claude.ai/chat/1"},
+                    {"key": "P2", "name": "162", "open": True, "hwnd": 102, "kind": "done", "chat_url": "https://claude.ai/chat/2"},
+                    {"key": "P3", "name": "163", "open": False, "hwnd": 0, "kind": "ask", "chat_url": "https://claude.ai/chat/3"},
+                ],
+            }
+        ],
+        "todo": [],
+    }
+    mgr2.recent_dashboard_state = lambda: mgr2._state
+    mgr2.dashboard_state = lambda: mgr2._state
+    mgr2.side_bar = None
+    sent = []
+    monkeypatch.setattr(cp, "confirm_signal", lambda *a, **kw: None)
+    mgr2.reply_from_dashboard = lambda h, t, u: (sent.append((h, t, u)), setattr(mgr2, "_last_reply_logged", True), True)[2]
+    try:
+        mgr2._init_answer_flow(now=120.0)
+        assert not queue_file.exists()
+        assert mgr2.send_queue.waiting_urls() == [
+            "https://claude.ai/chat/1",
+            "https://claude.ai/chat/2",
+            "https://claude.ai/chat/3",
+        ]
+
+        # 1) chat/1 만 같은 주소·열림·kind=='ask' 이라 전송됨, chat/2(done) 는 안 보냄, chat/3(미열림) 는 아직 대기
+        mgr2._pump_send_queue(now=125.0, idle_seconds=5.0)
+        assert sent == [(101, "아직 묻는 중 답", "https://claude.ai/chat/1")]
+        assert mgr2.send_queue.waiting_urls() == ["https://claude.ai/chat/3"]
+        failed2 = mgr2.send_queue.take_failed("https://claude.ai/chat/2")
+        assert failed2 is not None and failed2.why == "물음이 바뀜"
+    finally:
+        mgr2.send_queue_timer.stop()
+        if mgr2.answer_card is not None:
+            mgr2.answer_card.close()
+        fw.reset()
+
+
+def test_queue_restore_timeout_keeps_text(qapp, tmp_path, monkeypatch):
+    cp, fw, mgr1 = _make_answer_manager(tmp_path, monkeypatch)
+    queue_file = tmp_path / "send_queue.json"
+    try:
+        assert mgr1._enqueue_answer(
+            {"url": "https://claude.ai/chat/1", "hwnd": 101, "key": "P1", "name": "161", "reply_text": "첫 질문입니다. 추천합니다."},
+            "꼭 남겨야 할 답",
+            now=1000.0,
+        )
+        mgr1._save_send_queue()
+        assert queue_file.exists()
+    finally:
+        mgr1.send_queue_timer.stop()
+
+    mgr2 = cp.Manager.__new__(cp.Manager)
+    cp.QMainWindow.__init__(mgr2)
+    mgr2.cfg = {"group_prompts": {}}
+    mgr2.windows = {}
+    mgr2.replies = {}
+    mgr2._state = {"groups": [{"name": "개발", "cards": []}], "todo": []}
+    mgr2.recent_dashboard_state = lambda: mgr2._state
+    mgr2.dashboard_state = lambda: mgr2._state
+    mgr2.side_bar = None
+    sent = []
+    mgr2.reply_from_dashboard = lambda h, t, u: sent.append((h, t, u)) or True
+    try:
+        mgr2._init_answer_flow(now=1000.0)
+        assert not queue_file.exists()
+        assert mgr2.send_queue.waiting_urls() == ["https://claude.ai/chat/1"]
+
+        # 89초: 아직 확인 대기(실패·전송 안 함)
+        mgr2._pump_send_queue(now=1089.0, idle_seconds=5.0)
+        assert sent == []
+        assert mgr2.send_queue.waiting_urls() == ["https://claude.ai/chat/1"]
+
+        # 90초: 확인되지 않아 failed 로 옮기고 글 보존
+        mgr2._pump_send_queue(now=1090.0, idle_seconds=5.0)
+        assert sent == []
+        assert mgr2.send_queue.waiting_urls() == []
+        assert mgr2.send_queue_timer.isActive() is False
+        assert any(x["feature"] == "답 보내기" and x["names"] == ["161"] for x in fw.active())
+
+        # 나중에 같은 물음 창이 열리면 잃지 않은 글이 답 카드에 되살아남
+        mgr2.windows = {101: {"key": "P1", "chat_url": "https://claude.ai/chat/1"}}
+        mgr2.replies = {101: {"chat": {"messages": [{"who": "Claude", "text": "첫 질문입니다. 추천합니다."}]}}}
+        mgr2._state = {
+            "groups": [{
+                "name": "개발",
+                "cards": [{
+                    "key": "P1", "name": "161", "open": True, "hwnd": 101,
+                    "kind": "ask", "chat_url": "https://claude.ai/chat/1",
+                }],
+            }],
+            "todo": [],
+        }
+        mgr2.open_answer_card("https://claude.ai/chat/1")
+        qapp.processEvents()
+        assert mgr2.answer_card.isVisible() is True
+        assert mgr2.answer_card.input_edit.toPlainText() == "꼭 남겨야 할 답"
+    finally:
+        mgr2.send_queue_timer.stop()
+        if mgr2.answer_card is not None:
+            mgr2.answer_card.close()
+        fw.reset()
+
+
+def test_unsure_send_is_not_repeated_and_sent_question_hides(qapp, tmp_path, monkeypatch):
+    """글이 이미 들어갔을 수 있는 실패는 다시 보내지 않고, 보낸 물음은 잠깐 숨긴다(ISSUE-184 총괄 검토)."""
+    cp, fw, mgr = _make_answer_manager(tmp_path, monkeypatch)
+    url = "https://claude.ai/chat/1"
+    item = {"url": url, "hwnd": 101, "key": "P1", "name": "161", "reply_text": "첫 질문입니다. 추천합니다."}
+    calls = []
+
+    def reply(err):
+        def fn(hwnd, text, u):
+            calls.append(text)
+            mgr._last_reply_error = err
+            return not err
+        return fn
+    try:
+        mgr.reply_from_dashboard = reply("입력칸에 못 넣음")
+        assert mgr._enqueue_answer(item, "응", now=100.0)
+        mgr._pump_send_queue(now=110.0, idle_seconds=5.0)
+        mgr._pump_send_queue(now=111.0, idle_seconds=5.0)
+        assert calls == ["응"] and mgr.send_queue.waiting_urls() == []
+        assert mgr.send_queue.take_failed(url).text == "응"
+
+        mgr.reply_from_dashboard = reply("창을 앞으로 가져오지 못함")   # 넣기 전에 멈춘 것은 다시 한다
+        assert mgr._enqueue_answer(item, "네", now=200.0)
+        mgr._pump_send_queue(now=210.0, idle_seconds=5.0)
+        assert mgr.send_queue.waiting_urls() == [url]
+        mgr.reply_from_dashboard = reply("")
+        mgr._pump_send_queue(now=211.0, idle_seconds=5.0)
+        assert calls == ["응", "네", "네"]
+        assert mgr.ask_snoozed[url] == 271.0
+    finally:
+        mgr.send_queue_timer.stop()
+        fw.reset()
+
+
+def test_row_without_url_opens_window_not_other_card(qapp, tmp_path, monkeypatch):
+    cp, fw, mgr = _make_answer_manager(tmp_path, monkeypatch)
+    try:
+        assert mgr._build_answer_item("") is None
+        assert mgr._build_answer_item(None) is not None
+    finally:
+        mgr.send_queue_timer.stop()
         fw.reset()

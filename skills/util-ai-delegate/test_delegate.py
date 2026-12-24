@@ -350,6 +350,30 @@ def test_webmail_helpers():
     assert w._code_from_text("New sign-in to your OpenAI account 2026-10-25") is None
 
 
+def test_window_id_survives_chrome_manager_grouping():
+    """ISSUE-119: 매니저가 창 앱 ID 를 묶음용으로 바꿔도 보관된 원래 값으로 우리 창을 알아본다."""
+    import ctypes
+    import pytest
+    pytest.importorskip("uiautomation")
+    import login_clicker as lc
+    u, k = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    u.CreateWindowExW.restype = ctypes.c_void_p
+    u.CreateWindowExW.argtypes = [ctypes.c_ulong, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_ulong] + [ctypes.c_int] * 4 + [ctypes.c_void_p] * 4
+    u.SetPropW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_void_p]
+    u.RemovePropW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    u.DestroyWindow.argtypes = [ctypes.c_void_p]
+    k.GlobalAddAtomW.restype = ctypes.c_ushort
+    hwnd = u.CreateWindowExW(0, "STATIC", "t", 0, 0, 0, 1, 1, None, None, None, None)
+    atom = k.GlobalAddAtomW("Chrome.mailbrowserlee2131m")
+    try:
+        assert u.SetPropW(hwnd, "MySkills.OrigAppId", atom)
+        assert lc._aumid(hwnd) == "Chrome.mailbrowserlee2131m"
+    finally:
+        u.RemovePropW(hwnd, "MySkills.OrigAppId")
+        u.DestroyWindow(hwnd)
+        k.GlobalDeleteAtom(atom)
+
+
 def test_empty_or_denied_run_is_not_success():
     """ISSUE-008: 정상 종료라도 답이 비면 실패, headless 권한 거절은 denied."""
     denied = 'jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied.'

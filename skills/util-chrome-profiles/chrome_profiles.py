@@ -66,6 +66,7 @@ import remote_mode  # noqa: E402  휴대폰 원격(ISSUE-197)
 import stuck_watch  # noqa: E402  막힌 창 판정(ISSUE-202)
 import quiet_view  # noqa: E402  앞으로 안 꺼내고 다시 그리게(ISSUE-209)
 import ask_line  # noqa: E402  세로줄 '답할 것' 한 줄(ISSUE-233)
+import reply_memory  # noqa: E402  다시 켜는 사이 세로줄이 비지 않게(ISSUE-234)
 import reply_cases  # noqa: E402  잘못 읽은 진짜 답 모음(ISSUE-231)
 
 CODE_AT_START = code_update.code_stamps()   # 켤 때 읽어 들인 코드의 시각 — 뒤에 바뀌면 '새 판 있음'(ISSUE-075)
@@ -4557,6 +4558,8 @@ class BackgroundCall(QRunnable):
 class TextScanner(QObject):
     """창들의 페이지 글을 다른 스레드에서 읽어 {hwnd: 글} 로 알려 준다(화면이 멈추지 않게)."""
     done = Signal(object)
+    part = Signal(object)   # 다 읽기 전에 먼저 보내는 것 — 창 30개 한 바퀴가 60~88초라 끝에 한꺼번에 보내면 세로줄이 늦다(ISSUE-234)
+    PART_SEC = 4.0
 
     def __init__(self):
         super().__init__()
@@ -4687,7 +4690,8 @@ class TextScanner(QObject):
 
     def _run(self, hwnds: list[int]) -> None:
         out = {}
-        started = time.perf_counter()
+        sent = 0   # 먼저 보낸 창 수
+        started = part_at = time.perf_counter()
         diag_log.record_event("scan_started", component="text_scanner", target_count=len(hwnds),
                               reply_enabled=self.read_replies, peek_enabled=self.peek_bg_claude)
         try:
@@ -4836,10 +4840,13 @@ class TextScanner(QObject):
                                  "claude_tab": claude_tab, "url": url, "pause_line": pause_line,
                                  "recents": recents, "fronted": fronted, "reloaded": reloaded, "project": project,
                                  "read_at": read_at}
+                    if time.perf_counter() - part_at >= self.PART_SEC:
+                        self.part.emit(out)
+                        sent, out, part_at = sent + len(out), {}, time.perf_counter()
         except Exception as exc:
             diag_log.record_event("scan_error", component="text_scanner", error_type=type(exc).__name__)
         finally:
-            diag_log.record_event("scan_finished", component="text_scanner", target_count=len(out),
+            diag_log.record_event("scan_finished", component="text_scanner", target_count=sent + len(out),
                                   elapsed_ms=max(0, int((time.perf_counter() - started) * 1000)))
             self.busy = False
             self.done.emit(out)
@@ -7607,6 +7614,7 @@ class Manager(QMainWindow):
         self.migrate_pause_names()
         self.scanner = TextScanner()
         self.scanner.done.connect(lambda res: self.timed("scan_done", self.on_texts, res))
+        self.scanner.part.connect(lambda res: self.timed("scan_done", self.on_texts, res, False))
         self._stuck_watches: dict[int, dict] = {}
         self._stuck_seen = stuck_watch.SeenKinds()
         self._stuck_log_at: dict[tuple[int, str], float] = {}
@@ -7618,6 +7626,9 @@ class Manager(QMainWindow):
         self.stuck_timer.timeout.connect(self._start_stuck_read)
         self.stuck_timer.start(20_000)
         self.replies: dict[int, dict] = {}   # hwnd → {"chat", "status", "seen"} (메모리에만)
+        self._replies_before = reply_memory.take(self._reply_memory_path())   # 다시 켜기 직전의 답 — 보여 주기만(ISSUE-234)
+        self._replies_before_until = time.time() + reply_memory.SHOW_MAX_SEC
+        self._first_scan = {"at": time.time(), "before": len(self._replies_before), "first": 0.0}   # 확인 신호용, 한 바퀴 끝나면 None
         self._resume_restart_timer = QTimer(self)   # 다시 켜기 전에 줄 서 있던 이어서(ISSUE-212) — 창 목록·쉬는 시각을 읽은 뒤
         self._resume_restart_timer.setSingleShot(True)
         self._resume_restart_timer.timeout.connect(self._resume_after_restart)
@@ -9278,6 +9289,7 @@ class Manager(QMainWindow):
             return
         changed = f"바뀐 코드: {', '.join(self._code_changed[:6])}" if self._code_changed else "코드 바뀜 없음"
         automation_log("단추로 다시 켜기" if manual else "새 판으로 저절로 다시 켜기", [changed])
+        self._save_reply_memory()
         self._auto_restarting = not manual
         self._manual_restarting = bool(manual)
         self.close()
@@ -11523,17 +11535,20 @@ class Manager(QMainWindow):
                 self.notify(f"⏸ {label}", message, 8)
         return resume
 
-    def on_texts(self, results: dict):
+    def on_texts(self, results: dict, last: bool = True):
         """다른 스레드가 읽어 온 페이지 글 처리(이 함수는 화면 스레드에서 돈다).
         처리 중 생기는 설정 저장(창마다 대화 목록·작업 상태·프로젝트 ID…)은 모아 끝에서 한 번만 한다 — 174KB 설정을
-        OneDrive 에 창마다 여러 번 쓰면 '이력' 단계가 0.1~1초 굳었음(ISSUE-181)."""
-        self._defer_save, self._save_pending = True, False
+        OneDrive 에 창마다 여러 번 쓰면 '이력' 단계가 0.1~1초 굳었음(ISSUE-181).
+        last=False 는 한 바퀴 도중에 먼저 온 것 — 화면만 바꾸고 저장은 바퀴 끝에 한 번(ISSUE-234)."""
+        self._defer_save, self._save_pending = True, bool(self.__dict__.get("_scan_save_left"))
         try:
             self._on_texts(results)
             self._end_finished_watches(results)   # 답 상태를 새로 읽은 뒤에(ISSUE-202)
+            self._note_first_scan(results, last)
         finally:
             self._defer_save = False
-            if self._save_pending:
+            self._scan_save_left = self._save_pending and not last
+            if self._save_pending and last:
                 self._save_pending = False
                 save_started = time.perf_counter()
                 self.save()
@@ -11542,6 +11557,19 @@ class Manager(QMainWindow):
                     automation_log("scan_done 단계", [f"모아 저장 {save_ms:.1f}ms (ISSUE-181)"])
                 else:
                     confirm_signal(201, f"모아 저장 빠름: {save_ms:.0f}ms")
+
+    def _note_first_scan(self, results: dict, last: bool) -> None:
+        """켠 뒤 첫 바퀴 — 세로줄이 언제부터 찼는지 기록에 남긴다(ISSUE-234)."""
+        info = self.__dict__.get("_first_scan")
+        if not info:
+            return
+        took = time.time() - info["at"]
+        if results and not info["first"]:
+            info["first"] = took
+        if last:
+            self._first_scan = None
+            confirm_signal(234, f"켠 뒤 첫 바퀴 — 직전 답 {info['before']}개 바로 보임, 첫 창 {info['first']:.0f}초, "
+                                f"다 읽음 {took:.0f}초(답 {len(self.replies)}개)")
 
     def _load_stuck_state(self) -> None:
         """창 감시와 유형 중복 기록을 되살린다. 깨진 상태 파일은 빈 상태로 처리한다."""
@@ -12874,6 +12902,34 @@ class Manager(QMainWindow):
         seen = (self.cfg.get("chat_history", {}).get(self.sid(key)) or {}).get(top["url"]) or {}
         return None if seen.get("ready") else dict(top)
 
+    def _reply_memory_path(self) -> Path:
+        import state_log
+        return state_log.state_dir() / reply_memory.FILE_NAME
+
+    def _save_reply_memory(self) -> None:
+        """새 판으로 다시 켜기 직전 — 창마다 읽어 둔 답을 적는다(ISSUE-234). 옛 대화를 보는 중인 창은 뺀다."""
+        try:
+            rows = {h: {"key": self.windows[h]["key"], "title": win_title(h), "url": self.windows[h].get("chat_url") or "", "reply": r}
+                    for h in self.windows if (r := self.shown_reply(h)) and not self.viewing_other(h)}
+            reply_memory.save(self._reply_memory_path(), rows)
+        except Exception as exc:   # 이것 때문에 다시 켜기가 막히지 않게
+            diag_log.record_event("reply_memory_error", component="reply_memory", error_type=type(exc).__name__)
+
+    def _reply_before(self, hwnd: int) -> dict | None:
+        """다시 켜기 직전 줄 {key, title, url, reply} — 이번에 아직 못 읽었고 창·계정·제목이 그대로일 때만."""
+        row = (self.__dict__.get("_replies_before") or {}).get(hwnd)
+        if not row or hwnd in self.replies:
+            return None
+        if time.time() > self._replies_before_until:
+            self._replies_before = {}
+            return None
+        same = row.get("key") == (self.windows.get(hwnd) or {}).get("key") and row.get("title") == win_title(hwnd)
+        return row if same else None
+
+    def shown_reply(self, hwnd: int) -> dict | None:
+        """화면에 보일 답 — 새로 읽은 것, 없으면 다시 켜기 직전 것. 저절로 보내는 기능은 이것 말고 self.replies 를 본다."""
+        return self.replies.get(hwnd) or (self._reply_before(hwnd) or {}).get("reply")
+
     def dashboard_card(self, key: str, now_dt: datetime, todo: list[dict], group_name: str | None = None) -> dict:
         order = {"new": 0, "continue": 0, "look": 1, "wait": 2, "": 3}
         hwnds = [h for h, st in self.windows.items() if st["key"] == key]
@@ -12881,7 +12937,8 @@ class Manager(QMainWindow):
         if hwnds:   # 할 일이 가장 분명한 창, 같으면 답글을 읽은 창
             hwnd = min(hwnds, key=lambda h: (order[self.recommend_action(h)[0]], h not in self.replies))
             rec = self.recommend_action(hwnd)
-        reply = self.replies.get(hwnd) if hwnd else None
+        reply = self.shown_reply(hwnd) if hwnd else None
+        before = self._reply_before(hwnd) if hwnd else None
         status = (reply or {}).get("status", "")
         claude_says = [m for m in ((reply or {}).get("chat") or {}).get("messages", []) if m.get("who") == "Claude"]
         last = " ".join(str(claude_says[-1].get("text", "")).split())[-200:] if claude_says else ""
@@ -12890,7 +12947,7 @@ class Manager(QMainWindow):
         name = self.profiles.get(key, key).partition(" (")[0]
         who = worker or name
         chat_title = ""
-        if hwnd and self.windows[hwnd].get("chat_url"):
+        if hwnd and (self.windows[hwnd].get("chat_url") or before):
             title = win_title(hwnd)
             chat_title = chat_title_from_window(title) if is_claude_title(title) else ""
         other = self.viewing_other(hwnd) if hwnd else None
@@ -12950,7 +13007,7 @@ class Manager(QMainWindow):
             kind, kind_note = "ask", "🚧 일지 막힘"
         if key in self.manual_continue and status != "답하는 중" and not hard:
             kind, kind_note = "ask", "직접 이어서 필요 — 누를 단추 없음"
-        chat_url = self.windows[hwnd].get("chat_url") or "" if hwnd else ""
+        chat_url = self.windows[hwnd].get("chat_url") or (before or {}).get("url") or "" if hwnd else ""
         queued = self.line_up_rows(key)
         if other:
             chat_url = other["url"]
@@ -12984,7 +13041,7 @@ class Manager(QMainWindow):
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
             "commands": cmds, "merge_request": merge_req, "line_up": queued,
             "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "role": self.worker_role(key), "open": bool(hwnds), "name": name, "worker": worker,
-            "chat_title": display_title, "first_title": first_title, "ask_text": ask_text, "ask_short": ask_short,
+            "chat_title": display_title, "first_title": first_title, "ask_text": ask_text, "ask_short": ask_short, "remembered": bool(before),
             "finished": finished, "finish_note": finish_note,
             "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
             "recents": [{**r, "current": bool(hwnd) and r["url"] == self.windows[hwnd].get("chat_url")}
@@ -14195,7 +14252,7 @@ class Manager(QMainWindow):
         title = " ".join(title.split())
         display_title, first_title, ask_text, finish_note = title, "", "", ""
         if active_hwnd and not other:
-            reply = self.replies.get(active_hwnd)
+            reply = self.shown_reply(active_hwnd)
             reply_text = last_reply_text((reply or {}).get("chat"))
             if reply_text:
                 display_title, first_title = work_display_title(title, reply_text, self.done_work_keys(self.group_of(key)),
@@ -19000,7 +19057,7 @@ class Manager(QMainWindow):
         if target is None:
             return None
         hwnd = int(target.get("hwnd") or 0)
-        chat = (getattr(self, "replies", {}).get(hwnd) or {}).get("chat")
+        chat = (self.shown_reply(hwnd) or {}).get("chat")
         reply_text = last_reply_text(chat)
         full = last_reply_full(chat)
         did, todo = reply_brief(full or reply_text)
@@ -19178,7 +19235,9 @@ class Manager(QMainWindow):
         idle = user_idle_seconds() if idle_seconds is None else float(idle_seconds)
         card = getattr(self, "answer_card", None)
         composing = bool(card.is_composing()) if card is not None else False
-        item = queue.next_ready(ts, idle, composing, skip_urls=frozenset(restore_deadlines),
+        # 다시 켠 뒤 아직 새로 안 읽은 대화는 고르지 않는다 — 읽고 나서 같은 물음인지 보고 보낸다(ISSUE-234)
+        unread = {row.get("url") for h in (self.__dict__.get("_replies_before") or {}) if (row := self._reply_before(h))}
+        item = queue.next_ready(ts, idle, composing, skip_urls=frozenset(restore_deadlines) | frozenset(unread),
                                 quiet_urls=frozenset(getattr(self, "_assign_queue_urls", None) or ()))
         if item is None:
             if changed:
@@ -23569,6 +23628,7 @@ def main():
             f"확인 신호 — 대신 확인 {name}: {result['state']} {result['passed']}/{result['total']} (ISSUE-227)", result["failed"][:5]))
     except Exception as exc:   # 이것 때문에 매니저가 안 켜지지 않게
         automation_log("대신 확인 준비 실패 (ISSUE-227)", [f"{type(exc).__name__}: {exc}"])
+    QTimer.singleShot(1500, window.start_scan)   # 20초 타이머를 기다리지 않고 바로 읽기 시작(ISSUE-234)
     QTimer.singleShot(3000, window.start_dashboard_server)   # 현황판 서버는 늘 켜 둠(탭은 안 엶, ISSUE-073)
     mark_ok = taskbar_id.mark_window(int(window.winId()), __file__, data_dir(SKILL) / "app_icon.ico")
     confirm_signal(127, f"작업표시줄 독립 단추: use_own={own_ok} · mark={bool(mark_ok)} (눈으로: Python 묶임 없이 따로)")

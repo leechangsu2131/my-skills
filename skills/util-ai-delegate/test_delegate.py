@@ -814,27 +814,31 @@ def test_codex_live_leaves_reset_empty_until_first_message():
 
 
 def test_refresh_codex_fixes_manager_cells(monkeypatch, tmp_path, capsys):
-    """ISSUE-118: 다시 찬 계정이 매니저에 0 으로 남던 것 · 엣지 계정은 엣지 칸에 · 앞날의 막힘은 안 풂."""
+    """ISSUE-118: 다시 찬 계정이 매니저에 0 으로 남던 것 · 엣지 계정은 엣지 칸에 · 사람이 건 막힘은 안 풂(ISSUE-121)."""
     use_tmp_data(monkeypatch, tmp_path)
     monkeypatch.setattr(d, "_exe", lambda engine, env: "codex")
     monkeypatch.setattr(d, "_read_agy_limits", lambda n: None)
     future = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(timespec="seconds")
     row = lambda mail, **kw: {"email": mail, "status": "ok", "paused_until": None, "last_used": None, **kw}
     d._save({"codex": {"default": row("e@x"), "full": row("f@x", used_percent=100.0, resets_at="2026-12-01T00:00:00+00:00"),
-                       "spent": row("s@x"), "held": row("h@x", paused_until=future), "out": row("o@x", used_percent=40.0)}, "agy": {}})
+                       "spent": row("s@x"), "held": row("h@x", paused_until=future, held=True), "auto": row("t@x", paused_until=future), "out": row("o@x", used_percent=40.0)}, "agy": {}})
     config = tmp_path / "chrome-config.json"
     config.write_text(_json.dumps({"quota_scores": {"edge:acct:e@x": 100, "acct:f@x": 0},
                                    "quota_pauses": {"codex": {"acct:f@x": "2026-12-25T16:27"}}}), encoding="utf-8")
     reads = {"default": {"used_percent": 25.0, "resets_at": future, "reached": False},
              "full": {"used_percent": 0.0, "resets_at": None, "reached": False},
              "spent": {"used_percent": 100.0, "resets_at": future, "reached": True},
-             "held": {"used_percent": 10.0, "resets_at": future, "reached": False}}
+             "held": {"used_percent": 10.0, "resets_at": future, "reached": False},
+             "auto": {"used_percent": 10.0, "resets_at": future, "reached": False}}
     monkeypatch.setattr(d, "_read_codex_live", lambda n, exe: (reads.get(n), "다시 로그인 필요"))
     d.main(["accounts", "--refresh"])
     saved, rows = _json.loads(config.read_text(encoding="utf-8")), d._state()["codex"]
     assert saved["quota_scores"]["edge:acct:e@x"] == 75 and "acct:e@x" not in saved["quota_scores"]
     assert saved["quota_scores"]["acct:f@x"] == 100 and "acct:f@x" not in saved["quota_pauses"]["codex"]
     assert rows["spent"]["paused_until"] == future and rows["held"]["paused_until"] == future
+    assert rows["auto"]["paused_until"] is None   # 도구가 짐작해 적은 막힘은 실제로 남아 있으면 풂
+    assert "acct:o@x" not in saved["quota_scores"] and "acct:o@x" not in saved["quota_read"]["codex"]   # 못 읽은 옛 값은 안 적음
+    assert saved["quota_read"]["codex"]["edge:acct:e@x"]
     assert rows["out"]["used_percent"] == 40.0
     assert "코덱스 남은 양을 못 읽어 옛 값 그대로인 계정 1개: out(다시 로그인 필요)" in capsys.readouterr().out
 
@@ -913,3 +917,43 @@ def test_protected_naver_id_asks_person_once(monkeypatch, capsys):
     assert w._inbox("a@naver.com", {}) is None and w._inbox("a@naver.com", {}) is None
     assert shown == [9] and len(opened) == 1 and w.OPENED == []
     assert "보호조치" in capsys.readouterr().out
+
+
+def test_hand_pause_survives_agy_refresh_until_resume(monkeypatch, tmp_path):
+    """ISSUE-121: 사람이 건 안티그래비티 쉬기는 새로 읽어도 남고 매니저에도 ⏸ 로 보인다."""
+    use_tmp_data(monkeypatch, tmp_path)
+    d._save({"codex": {}, "agy": {"a": {"email": "a@x", "status": "ok"}}})
+    config = tmp_path / "chrome-config.json"
+    config.write_text("{}", encoding="utf-8")
+    soon = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat(timespec="seconds")
+    monkeypatch.setattr(d, "_read_agy_limits", lambda n: {"used_percent": 30.0, "resets_at": soon} if n == "a" else None)
+    d.main(["pause", "agy", "a", "--hours", "48"])
+    d.main(["accounts", "--refresh"])
+    entry = d._state()["agy"]["a"]
+    assert d._is_paused("agy", "a", entry) and entry["used_percent"] == 30.0
+    assert "acct:a@x" in _json.loads(config.read_text(encoding="utf-8"))["quota_pauses"]["antigravity"]
+    d.main(["resume", "agy", "a"])
+    d.main(["accounts", "--refresh"])
+    assert not d._is_paused("agy", "a", d._state()["agy"]["a"])
+    assert "acct:a@x" not in _json.loads(config.read_text(encoding="utf-8"))["quota_pauses"]["antigravity"]
+
+
+def test_codex_spent_elsewhere_is_skipped_before_running(monkeypatch, tmp_path, capsys):
+    """ISSUE-121: 다른 곳에서 다 쓴 계정은 맡기기 전에 알아채고 다음 계정으로."""
+    use_tmp_data(monkeypatch, tmp_path)
+    row = lambda mail, used: {"email": mail, "status": "ok", "last_used": used}
+    d._save({"codex": {"default": row("z@x", "2026-12-03T00:00:00+00:00"), "a": row("a@x", "2026-12-01T00:00:00+00:00"),
+                       "b": row("b@x", "2026-12-02T00:00:00+00:00")}, "agy": {}})
+    soon = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat(timespec="seconds")
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "codex")
+    monkeypatch.setattr(d, "_read_codex_live", lambda n, exe: ({"used_percent": 100.0 if n == "a" else 5.0, "resets_at": soon, "reached": n == "a"}, ""))
+    ran = []
+
+    def fake(engine, cmd, env, cwd, timeout, data=None):
+        ran.append(env["CODEX_HOME"])
+        open(cmd[cmd.index("-o") + 1], "w", encoding="utf-8").write("답")
+        return 0, "답", ""
+
+    monkeypatch.setattr(d, "_run_process", fake)
+    assert d.main(["run", "--engine", "codex", "일"]) == 0
+    assert len(ran) == 1 and ran[0].endswith("b") and d._state()["codex"]["a"]["paused_until"] == soon

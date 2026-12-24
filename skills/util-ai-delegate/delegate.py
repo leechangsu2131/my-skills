@@ -392,6 +392,8 @@ def _account_entry(value):
             "status": value.get("status", "ok"),
             "used_percent": value.get("used_percent"),
             "resets_at": value.get("resets_at"),
+            "read_at": value.get("read_at"),   # 사용량을 마지막으로 읽은 시각
+            "held": bool(value.get("held")),   # paused_until 이 사람이 pause 로 건 것인가(ISSUE-121)
             "day": value.get("day") if isinstance(value.get("day"), dict) else None,
             "only_pc": only_pc.strip().upper() if isinstance(only_pc, str) and only_pc.strip() else None}
 
@@ -412,6 +414,8 @@ def _sync_default_email(state):
     entry["paused_until"] = None
     entry["used_percent"] = None
     entry["resets_at"] = None
+    entry["read_at"] = None
+    entry["held"] = False
     entry["day"] = None
     entry["only_pc"] = None   # 앱 계정이 바뀌면 전용 표시도 그 계정 것이 아님 — 다시 pin-pc
     _save_entry("codex", "default", entry)
@@ -704,20 +708,18 @@ def _read_codex_live(name, exe):
 
 
 def _refresh_codex(names):
-    """코덱스 계정마다 지금 사용량을 읽어 적는다. 못 읽은 계정은 ['이름(까닭)', …] 으로 돌려준다(ISSUE-118)."""
-    exe, failed = _exe("codex", _env_values()), []
+    """코덱스 계정마다 지금 사용량을 읽어 적는다. (읽은 계정 줄, 못 읽은 ['이름(까닭)', …])(ISSUE-118)."""
+    exe, failed, done = _exe("codex", _env_values()), [], []
     with ThreadPoolExecutor(4) as pool:
         for name, (limits, why) in zip(names, pool.map(lambda n: _read_codex_live(n, exe), names)):
             entry = _state()["codex"].get(name)   # 읽는 동안 다른 실행이 고쳤을 수 있다
             if not limits:
                 failed.append(f"{name}({why})")
             elif entry:
-                entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
-                if (limits["reached"] or limits["used_percent"] >= 100) and limits["resets_at"]:
-                    entry["paused_until"] = limits["resets_at"]
-                # 남아 있어도 앞날의 막힘은 안 푼다 — 손으로 건 pause 일 수 있다(풀기는 resume)
+                _apply_limits("codex", entry, limits)
                 _save_entry("codex", name, entry)
-    return failed
+                done.append(entry)
+    return done, failed
 
 
 def _agy_home_env(name, env):
@@ -862,19 +864,68 @@ def _agy_started_today(entry, today=None):
     return bool(last and last.astimezone().strftime("%Y-%m-%d") == today)
 
 
+def _apply_limits(engine, entry, limits):
+    """방금 읽은 사용량을 계정 줄에 적는다. 다 썼으면 True.
+    남아 있으면 막힘을 풀되, 사람이 `pause` 로 건 것(held)은 그날까지 그대로 둔다(ISSUE-121)."""
+    now = datetime.now(timezone.utc)
+    entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"], read_at=now.isoformat(timespec="seconds"))
+    spent = limits["used_percent"] >= (AGY_SPENT if engine == "agy" else 100) or bool(limits.get("reached"))
+    until = _parse_time(entry.get("paused_until"))
+    held = bool(entry.get("held") and until and until > now)
+    if spent and limits["resets_at"]:
+        if not held or _parse_time(limits["resets_at"]) > until:
+            entry.update(paused_until=limits["resets_at"], held=False)
+        return True
+    if not held:
+        entry.update(paused_until=None, held=False)
+    return False
+
+
 def _sync_manager(engine, entry):
-    """크롬 프로필 매니저 칸을 실제 사용량에 맞춘다 — 쓸 때마다 최신화(교사 12-12).
+    return bool(_sync_many([(engine, entry)]))
+
+
+def _sync_many(rows):
+    """크롬 프로필 매니저 칸을 실제 사용량에 맞춘다 — 쓸 때마다 최신화(교사 12-12). 값이 바뀐 칸 수를 돌려준다.
     코덱스: 수치 = 남은 %, 날짜 = 다시 차는 시각. 안티그래비티: 다 썼으면 ⏸ 다시 차는 시각, 남았으면 quota_left 에 남은 %·다시 차는 시각.
+    quota_read 에는 읽은 시각. **방금 읽은 계정만** 넘긴다 — 두 PC 가 같은 설정을 써서 옛 값을 적으면 맞는 값을 덮는다(ISSUE-121).
     매니저는 설정 파일이 바뀌면 다른 PC 변경처럼 합쳐 받아들인다."""
-    email = (entry.get("email") or "").strip().lower()
-    used = entry.get("used_percent")
-    if not email or used is None:
-        return False
     path = _quota_config_path()
     try:
         config = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return False
+        return 0
+    changed, touched = 0, False
+    for engine, entry in rows:
+        result = _sync_row(config, engine, entry)
+        touched = touched or result is not None
+        changed += bool(result)
+    if not touched:
+        return 0
+    if os.environ.get("PYTEST_CURRENT_TEST") and not str(path.resolve()).lower().startswith(
+            str(Path(tempfile.gettempdir()).resolve()).lower()):
+        raise RuntimeError("시험이 진짜 공유 설정에 쓰려 함")   # 시험은 임시 폴더 대역만(ISSUE-153)
+    fd, tmp_name = tempfile.mkstemp(prefix="config-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_name, path)
+    except OSError:
+        return 0
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+    return changed
+
+
+def _sync_row(config, engine, entry):
+    """설정(메모리)에 계정 하나를 적는다. 값이 바뀌면 True, 읽은 시각만 바뀌면 False, 손댈 것이 없으면 None."""
+    email = (entry.get("email") or "").strip().lower()
+    used = entry.get("used_percent")
+    if not email or used is None:
+        return None
     memo = {str(v).strip().lower(): k for k, v in (config.get("memo_accounts") or {}).items() if isinstance(v, str)}
     svc = "codex" if engine == "codex" else "antigravity"
     key = memo.get(email) or f"acct:{email}"
@@ -883,7 +934,7 @@ def _sync_manager(engine, entry):
         key = f"edge:{key}"   # 엣지에만 있는 계정 — 크롬 이름으로 적으면 없는 칸이 새로 생긴다(ISSUE-118)
     options = (config.get("profile_options") or {}).get(key) or {}
     if svc in (options.get("unavailable_services") or []):
-        return False   # × 표시한 계정은 건드리지 않는다
+        return None   # × 표시한 계정은 건드리지 않는다
     pauses = config.setdefault("quota_pauses", {}).setdefault(svc, {})
     scores = config.setdefault("quota_scores", {})
     lefts = config.setdefault("quota_left", {}).setdefault(svc, {}) if svc == "antigravity" else {}
@@ -901,27 +952,22 @@ def _sync_manager(engine, entry):
             pauses[key] = reset_local
             lefts.pop(key, None)
         else:
-            pauses.pop(key, None)
+            until = _parse_time(entry.get("paused_until")) if entry.get("held") else None
+            if until and until > datetime.now(timezone.utc):   # 사람이 건 쉬기(ISSUE-121)
+                pauses[key] = until.astimezone().strftime("%Y-%m-%dT%H:%M")
+            else:
+                pauses.pop(key, None)
             if reset_local:
                 lefts[key] = {"left": max(0, round(100 - used)), "resets": reset_local}
-    if (pauses.get(key), scores.get(key), lefts.get(key)) == before:
-        return False
-    if os.environ.get("PYTEST_CURRENT_TEST") and not str(path.resolve()).lower().startswith(
-            str(Path(tempfile.gettempdir()).resolve()).lower()):
-        raise RuntimeError("시험이 진짜 공유 설정에 쓰려 함")   # 시험은 임시 폴더 대역만(ISSUE-153)
-    fd, tmp_name = tempfile.mkstemp(prefix="config-", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(config, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_name, path)
-    except OSError:
-        return False
-    finally:
-        try:
-            os.unlink(tmp_name)
-        except FileNotFoundError:
-            pass
-    return True
+    values_changed = (pauses.get(key), scores.get(key), lefts.get(key)) != before
+    read = _parse_time(entry.get("read_at"))
+    stamp = read.astimezone().strftime("%Y-%m-%dT%H:%M") if read else None
+    reads = config.setdefault("quota_read", {}).setdefault(svc, {})
+    if not values_changed and reads.get(key) == stamp:
+        return None
+    if stamp:
+        reads[key] = stamp
+    return values_changed
 
 
 def _error_tail(stdout, stderr):
@@ -1046,14 +1092,16 @@ def _run(args):
                     print(f"⚠ agy/{name}: 오늘 몫(계정 {per_day}개)을 넘겨 새 계정을 엶(--over-daily, 선생님 허락)", file=sys.stderr)
             limits = _read_agy_limits(name)   # 쓰기 전에 남은 양을 본다
             if limits:
-                entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
                 _agy_day_used(entry, limits["used_percent"])
-                _sync_manager(engine, entry)
-                if limits["used_percent"] >= AGY_SPENT and limits["resets_at"]:
-                    entry["paused_until"] = limits["resets_at"]
-                    _save_entry(engine, name, entry)
-                    pauses[f"{engine}/{name}"] = _parse_time(limits["resets_at"])
-                    continue
+        else:   # 코덱스도 쓰기 전에 — 다른 PC·앱에서 다 쓴 계정에 맡기지 않게(ISSUE-121)
+            limits, _ = _read_codex_live(name, _exe(engine, _env_values()))
+        if limits:
+            spent = _apply_limits(engine, entry, limits)
+            _sync_manager(engine, entry)
+            if spent:
+                _save_entry(engine, name, entry)
+                pauses[f"{engine}/{name}"] = _parse_time(entry["paused_until"])
+                continue
         run_env = os.environ.copy()
         run_env.update(_env_values())
         account_dir = _account_dir(engine, name)
@@ -1102,23 +1150,11 @@ def _run(args):
         entry["last_used"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if engine == "codex":
             limits = _read_codex_limits(name, time.time() - seconds)
-            if limits:
-                entry["used_percent"] = limits["used_percent"]
-                entry["resets_at"] = limits["resets_at"]
-                if (limits["reached"] or limits["used_percent"] >= 100) and limits["resets_at"]:
-                    entry["paused_until"] = limits["resets_at"]
-                    if kind == "error":
-                        kind = "quota"
-        elif engine == "agy":
+        else:
             limits = _read_agy_limits(name)
-            if limits:
-                entry["used_percent"] = limits["used_percent"]
-                entry["resets_at"] = limits["resets_at"]
-                if limits["used_percent"] >= AGY_SPENT and limits["resets_at"]:
-                    entry["paused_until"] = limits["resets_at"]
-                    if kind == "error":
-                        kind = "quota"
         if limits:
+            if _apply_limits(engine, entry, limits) and kind == "error":
+                kind = "quota"
             _sync_manager(engine, entry)
         if kind == "login":
             entry["status"] = "login"
@@ -1129,7 +1165,7 @@ def _run(args):
             until = _parse_time(entry.get("paused_until")) or _resume_time(errors, engine)
             entry["paused_until"] = until.isoformat(timespec="seconds")
             if engine == "codex" and not limits:   # 기록에 사용량이 없으면 '다 씀 + 오류에 적힌 시각'으로 매니저를 맞춘다
-                entry.update(used_percent=100.0, resets_at=entry["paused_until"])
+                entry.update(used_percent=100.0, resets_at=entry["paused_until"], read_at=entry["last_used"])
                 _sync_manager(engine, entry)
             _save_entry(engine, name, entry)
             pauses[f"{engine}/{name}"] = until
@@ -1169,6 +1205,7 @@ def _accounts(refresh=False):
     _sync_default_email(state)
     now = datetime.now(timezone.utc)
     engines = ENGINES if refresh is True else (refresh or ())
+    fresh = []   # 이번에 실제로 읽은 것만 매니저에 적는다(ISSUE-121)
     if "agy" in engines:  # 안티그래비티는 실행 없이도 `agy usage` 로 남은 %를 알 수 있다
         failed = []
         _update_agy()
@@ -1179,23 +1216,20 @@ def _accounts(refresh=False):
             if not limits:
                 failed.append(name)
             if limits and entry:
-                entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
+                _apply_limits("agy", entry, limits)
                 _agy_day_used(entry, limits["used_percent"])
-                if limits["used_percent"] >= AGY_SPENT:
-                    entry["paused_until"] = limits["resets_at"]
-                else:
-                    entry["paused_until"] = None
                 _save_entry("agy", name, entry)   # 그 계정 한 줄만(ISSUE-017)
+                fresh.append(("agy", entry))
         if failed:   # 조용히 넘어가면 다시 찬 계정이 '다 씀'으로 남아 논다(ISSUE-114)
             print(f"⚠ 안티그래비티 남은 양을 못 읽어 옛 값 그대로인 계정 {len(failed)}개: {', '.join(failed)}")
     if "codex" in engines:
-        failed = _refresh_codex(list(state["codex"]))
+        done, failed = _refresh_codex(list(state["codex"]))
+        fresh += [("codex", entry) for entry in done]
         if failed:
             print(f"⚠ 코덱스 남은 양을 못 읽어 옛 값 그대로인 계정 {len(failed)}개: {', '.join(failed)}")
     if engines:
         state = _state()
-        changed = sum(_sync_manager(engine, entry) for engine in ENGINES for entry in state[engine].values())
-        print(f"크롬 프로필 매니저 칸 {changed}개 맞춤")
+        print(f"크롬 프로필 매니저 칸 {_sync_many(fresh)}개 맞춤")
     usable = [e for e in state["agy"].values() if e.get("status") != "login"]
     opened = sum(_agy_started_today(e) for e in usable)
     print(f"오늘 안티그래비티: 연 계정 {opened}개 / 하루 몫 {_agy_accounts_per_day(len(usable))}개 (쓸 수 있는 계정 {len(usable)}개)")
@@ -1441,9 +1475,7 @@ def _fill_agy_limits(name):
     if not limits:
         return
     entry = _state()["agy"][name]
-    entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
-    if limits["used_percent"] >= AGY_SPENT:
-        entry["paused_until"] = limits["resets_at"]
+    _apply_limits("agy", entry, limits)
     _save_entry("agy", name, entry)
     _sync_manager("agy", entry)
 
@@ -1513,7 +1545,7 @@ def _relogin(engine, names, memo_only):
             _save(state)
         else:   # 쉬는 시각·쓴 기록은 그대로 잇는다
             entry = state[engine][name]
-            for k in ("paused_until", "last_used", "day", "used_percent", "resets_at"):
+            for k in ("paused_until", "held", "last_used", "day", "used_percent", "resets_at", "read_at"):
                 if old.get(k) is not None and entry.get(k) is None:
                     entry[k] = old[k]
             _save(state)
@@ -1547,10 +1579,25 @@ def _start_wait_seconds(state, engines, now, limit=START_WAIT):
     return max(soon) + 60 if soon else 0
 
 
+@contextlib.contextmanager
+def _one_start():
+    """월요일 예약(둘 다)과 매일 예약(코덱스)이 같은 07:00 에 겹치면 차례로 — 같은 계정에 두 번 보내지 않게(ISSUE-121)."""
+    with (Path(data_dir(SKILL)) / "start.lock").open("a+") as lock:
+        for _ in range(80 if os.name == "nt" else 0):
+            import msvcrt
+            try:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                time.sleep(30)
+        yield
+
+
 def _start_logged(engines, dry_run, wait):
     """예약 실행용 — 창 없이 돌므로 결과를 start.log 에 이어 적는다."""
     path = Path(data_dir(SKILL)) / "start.log"
-    with path.open("a", encoding="utf-8") as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+    with _one_start(), path.open("a", encoding="utf-8") as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         print(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}] start {' '.join(engines)}{' (보내지 않음)' if dry_run else ''}")
         try:
             return _start_windows(engines, dry_run, wait)
@@ -1636,7 +1683,7 @@ def _pause(engine, name, until, hours):
             raise ValueError("--until은 ISO 시각이어야 합니다.")
     else:
         parsed = datetime.now(timezone.utc) + timedelta(hours=hours)
-    state[engine][name]["paused_until"] = parsed.isoformat(timespec="seconds")
+    state[engine][name].update(paused_until=parsed.isoformat(timespec="seconds"), held=True)
     _save(state)
     print(f"{engine}/{name}: {parsed.astimezone().isoformat(timespec='minutes')}까지 일시 중지")
     return 0
@@ -1740,7 +1787,7 @@ def main(argv=None):
             state = _state()
             if args.name not in state[args.engine]:
                 raise ValueError(f"등록되지 않은 계정입니다: {args.engine}/{args.name}")
-            state[args.engine][args.name]["paused_until"] = None
+            state[args.engine][args.name].update(paused_until=None, held=False)
             state[args.engine][args.name]["status"] = "ok"
             _save(state)
             print(f"{args.engine}/{args.name}: 다시 사용 가능")

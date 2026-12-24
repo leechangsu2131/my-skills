@@ -83,7 +83,12 @@ def test_build_prompt_includes_repo_rules_and_summary():
 def test_cli_argv_default_and_custom():
     prompt = "실행해 줘\n```\necho a & echo b | x %PATH% \"q\"\n```"
     hint = code_run.STDIN_HINT
-    assert code_run.cli_argv({}, prompt) == ["claude", "-p", hint, "--allowedTools", "Bash,Read,Glob,Grep"]   # 지시문은 표준 입력으로
+    claude = ["claude", "-p", hint, "--allowedTools", "Bash,Read,Glob,Grep"]   # 지시문은 표준 입력으로
+    assert code_run.cli_argv({}, prompt) == [code_run.ANTIGRAVITY]
+    assert code_run.cli_argv({"code_run_cli": code_run.CLAUDE_CLI}, prompt) == [code_run.ANTIGRAVITY]   # 저장돼 있던 옛 기본값
+    assert code_run.cli_argv({}, prompt, "python neis_grading.py show") == claude                        # 밖에 안 넘기는 것
+    for auto in ("python -X utf8 dart_deep.py 100220", "python neis_collect_semester_timetable.py --hours-only", "python edufine_auto_approve.py"):
+        assert code_run.cli_argv({}, prompt, auto) == [code_run.ANTIGRAVITY]
     assert code_run.cli_argv({"code_run_cli": "claude -p --allowedTools Bash,Read"}, prompt) == [
         "claude", "-p", "--allowedTools", "Bash,Read"
     ]
@@ -92,6 +97,22 @@ def test_cli_argv_default_and_custom():
     ]
     assert all(prompt not in a for a in code_run.cli_argv({}, prompt))
     assert code_run.cli_display_name(code_run.cli_argv({"code_run_cli": "gemini -y -p {prompt}"}, prompt), prompt) == "gemini -y -p"
+
+
+def test_antigravity_runs_once_through_delegate_and_removes_prompt_file(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_run(argv, **kwargs):
+        seen["argv"], seen["text"] = argv, Path(argv[-1]).read_text(encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="끝", stderr="")
+
+    monkeypatch.setattr(code_run.subprocess, "run", fake_run)
+    monkeypatch.setattr(code_run.sys, "executable", r"C:\Python313\pythonw.exe")
+    assert code_run.run_cli([code_run.ANTIGRAVITY], tmp_path, timeout=600, input_text="지시문") == (0, "끝")
+    argv = seen["argv"]
+    assert argv[0].endswith("python.exe") and Path(argv[1]).is_file() and argv[2:5] == ["run", "--full", "--once"]
+    assert argv[argv.index("--cd") + 1] == str(tmp_path) and argv[argv.index("--timeout") + 1] == "540"
+    assert seen["text"] == "지시문" and not Path(argv[-1]).exists()
 
 
 def test_resolve_exe_finds_newest_vscode_claude(tmp_path, monkeypatch):
@@ -377,6 +398,6 @@ def test_manager_code_run_danger_requires_second_enter_and_empty_shows_popup(qap
         mgr._code_run_thread.join(timeout=3)
         qapp.processEvents()
         assert len(cli_calls) == 1
-        assert cli_calls[0][:2] == ["claude", "-p"]
+        assert cli_calls[0] == [code_run.ANTIGRAVITY]
     finally:
         mgr.close()

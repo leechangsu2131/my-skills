@@ -1,6 +1,6 @@
 ---
 name: util-ai-delegate
-description: "총괄 Claude Code가 긴 읽기·초안·조사·반복 작업을 ChatGPT Codex CLI 또는 Antigravity CLI에 넘기고 싶을 때 사용한다. 어려운 설계·디버깅과 학생 개인정보, 나이스·에듀파인 내용, 비밀값은 넘기지 않는다."
+description: "총괄 Claude Code가 긴 읽기·초안·조사·반복 작업을 ChatGPT Codex CLI 또는 Antigravity CLI에 넘기고 싶을 때 사용한다. 나이스·에듀파인도 이미 자동화된 실행은 맡긴다. 어려운 설계·디버깅과 학생 개인정보, 비밀값은 넘기지 않는다."
 metadata:
   category: 공통 유틸
   status: 개발
@@ -16,7 +16,8 @@ metadata:
 
 - 총괄 Claude Code가 토큰을 아끼려고 긴 작업의 초안·요약·조사를 맡길 때
 - 어려운 설계와 디버깅은 넘기지 않는다.
-- 학생·학부모 개인정보, 나이스·에듀파인 내용, 비밀값은 프롬프트에 넣지 않는다.
+- 나이스·에듀파인도 **이미 자동화된 것을 돌리는 일**은 Antigravity 가 잘한다 → 맡긴다. 새 구조를 만드는 일은 어려워하니 총괄이 한다(교사 12-25). 상신·제출 같은 마지막 단추는 그대로 교사 확인 뒤.
+- 학생·학부모 개인정보, 비밀값은 프롬프트에 넣지 않는다.
 
 ## 준비
 
@@ -33,6 +34,7 @@ metadata:
 python skills/util-ai-delegate/delegate.py run "검토할 자료를 요약해 줘"
 python skills/util-ai-delegate/delegate.py run --engine codex --cd C:\작업폴더 --write "초안을 작성해 줘"
 python skills/util-ai-delegate/delegate.py run --prompt-file 요청.md
+python skills/util-ai-delegate/delegate.py run --full --once "이 명령을 돌려 줘: …"   # 실패해도 다른 계정이 또 돌리지 않음 — 매니저 답 카드 '▶ 대신 돌리기'가 씀
 python skills/util-ai-delegate/delegate.py accounts [--refresh]   # --refresh: 안티그래비티·코덱스 남은 % 새로 읽기(1분쯤, 사용량 안 듦)
 python skills/util-ai-delegate/delegate.py start [agy|codex] [--dry-run]   # 다시 찼는데 안 쓰는 계정에 한 줄을 보내 기간(안티그래비티 7일·Codex 30일)을 시작시킴(ISSUE-114)
 # 위 start 는 윈도우 작업 스케줄러 \my-skills\ 에 예약됨(이 PC): '반중력 기간 시작' 월 07:00·12:00(코덱스도 함께), '코덱스 기간 시작' 매월 1일 07:00. 결과는 my-skills-data\util-ai-delegate\start.log

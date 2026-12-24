@@ -1190,7 +1190,7 @@ def _run(args):
                 return 1
             continue
         print(f"{engine}/{name} 실행 실패 (종료 코드 {code}). 로그: {log}", file=sys.stderr)
-        if args.account:
+        if args.account or getattr(args, "once", False):
             return 1
     print("모든 계정이 막혔거나 로그인되지 않았습니다.", file=sys.stderr)
     for engine in engines:
@@ -1704,6 +1704,7 @@ def main(argv=None):
     run.add_argument("--full", action="store_true", help="보호 장치 없이 실행(9222 Chrome·네트워크·PC 명령)")
     run.add_argument("--timeout", type=int, default=1800)
     run.add_argument("--prompt-file")
+    run.add_argument("--once", action="store_true", help="실행이 실패하면 다른 계정으로 다시 하지 않음(명령이 두 번 돌면 안 될 때). 사용량·로그인으로 막힌 계정은 그대로 건너뜀")
     run.add_argument("--over-daily", action="store_true", help="안티그래비티 하루 몫(새로 여는 계정 수)을 넘겨도 씀 — 선생님이 괜찮다 한 때만")
     cont = sub.add_parser("continue", help="Codex 앱 대화(기본: 최근 작업반장)에 이어 쓰기 — 사용량 끊기면 --switch 로 앱 계정 바꿔 다시")
     cont.add_argument("--thread", help="대화 id 또는 목록 번호")

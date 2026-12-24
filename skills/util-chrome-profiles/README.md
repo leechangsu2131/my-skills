@@ -14,7 +14,7 @@
 | `Ctrl + Alt + V` | 띠: 전체보기 ↔ 그룹별보기 | `sidebar_view` |
 | `Ctrl + Alt + PageDown` | 띠: 다음 그룹 / 한 화면 아래 | `sidebar_next` |
 | `Ctrl + Alt + PageUp` | 띠: 이전 그룹 / 한 화면 위 | `sidebar_prev` |
-| `Ctrl + Alt + R` | 마지막 답의 코드 블록 실행 | `code_run` |
+| `Ctrl + Alt + R` | 마지막 답의 코드 블록 실행 (반중력이 돌림) | `code_run` |
 | `Ctrl + Alt + E` | 명령 창 결과를 대화 입력칸에 넣기(보내지는 않음). Claude 창이 앞이면 거기에, 명령 창이 앞이면 그 명령을 시킨 대화에. 아직 돌면 끝나는 대로 | `shell_result` |
 | `Ctrl + Alt` 누르고 있기 · `Ctrl + Alt + 0` | 몇 번이 어느 폴더인지 번호표 | `shell_list` |
 | `Ctrl + Alt + 1~9` | 정해 둔 명령 창 폴더 열기 (맨 앞 창 프로필과 짝지어 열기). 폴더는 `🛠 도구 → ⌨ 단축키 보기·바꾸기` 아래쪽 `+ 폴더 더하기` 로 몇 개든 | `shell_1`~`shell_9` |

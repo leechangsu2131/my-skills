@@ -42,6 +42,21 @@ def _no_real_automation_log(monkeypatch, tmp_path, request):
     monkeypatch.setattr(cp, "_uninstall_keyboard_hook", lambda _hook: True)
 
 
+def pytest_sessionfinish(session):
+    """시험이 닫기만 한 매니저(전체를 돌리면 121개, 딸린 창까지 700개쯤)를 파이썬이 끝나기 전에 지운다. 남겨 두면 정리되는 도중에
+    _FlowLayout.takeAt 같은 파이썬 함수를 불러 'Fatal Python error: Aborted' 로 가끔 죽었다(ISSUE-208)."""
+    import sys
+    if "PySide6.QtWidgets" not in sys.modules:
+        return
+    import shiboken6
+    from PySide6.QtWidgets import QApplication
+    if not isinstance(QApplication.instance(), QApplication):
+        return
+    for widget in QApplication.topLevelWidgets():
+        if shiboken6.isValid(widget) and widget.parent() is None:   # 앞에서 함께 지워졌을 수 있다
+            shiboken6.delete(widget)
+
+
 @pytest.fixture(scope="session")
 def qapp():
     """시험 파일마다 따로 두지 않아도 쓰는 QApplication(파일 안에 같은 이름이 있으면 그쪽이 먼저)."""

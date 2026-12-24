@@ -3590,7 +3590,7 @@ def test_work_board_status_line_and_todo_assign(qapp, tmp_path, monkeypatch):
         later = []
         monkeypatch.setattr(mgr, "when_idle", lambda h, fn: later.append((h, fn)))
         sent = []
-        monkeypatch.setattr(mgr, "reply_from_dashboard", lambda h, t, u, f=None: sent.append((h, t, u)))
+        monkeypatch.setattr(mgr, "reply_from_dashboard", lambda h, t, u, **kw: sent.append((h, t, u)))
         mgr.assign_todo(tid, 701, "here")
         assert mgr.cfg["todo_items"][tid]["state"] == "doing" and mgr.cfg["todo_items"][tid]["sid"] == sid
         later[0][1]()
@@ -3637,7 +3637,7 @@ def test_task_board_links_chats_handoff_and_adopt(qapp, tmp_path, monkeypatch):
 
         # 다른 계정이 이어받음 — 이어받는 글에 앞 작업자 상태, 지나온 계정에 쌓임
         sent = []
-        monkeypatch.setattr(mgr, "reply_from_dashboard", lambda h, t, u, f=None: sent.append(t))
+        monkeypatch.setattr(mgr, "reply_from_dashboard", lambda h, t, u, **kw: sent.append(t))
         other = [k for k in mgr.profile_info if k != "Profile 1"][0]
         mgr.windows = {702: {"key": other, "folder": other, "chat_url": u2}}
         mgr.assign_todo(tid, 702, "here")

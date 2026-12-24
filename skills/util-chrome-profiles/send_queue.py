@@ -14,6 +14,7 @@ EXPIRE_SECONDS = 30 * 60
 RESTORE_CONFIRM_SECONDS = 90.0
 STREAMING_RETRY_SECONDS = 30.0
 MAX_FAILURES = 2
+INTERRUPTED_TRIES = 4        # 글을 넣기 전에 선생님이 끼어든 것 — 실패가 아니라 조금 더 기다린다(ISSUE-207)
 
 
 @dataclass
@@ -130,11 +131,12 @@ class SendQueue:
             item.ready_at = ts + STREAMING_RETRY_SECONDS
             return "retry"
         item.attempts += 1
-        if item.attempts >= MAX_FAILURES:
+        interrupted = "다른 창으로 넘어감" in reason
+        if item.attempts >= (INTERRUPTED_TRIES if interrupted else MAX_FAILURES):
             item.failed_at = ts
             self._failed[item.url] = self._items.pop(idx)
             return "failed"
-        item.ready_at = ts
+        item.ready_at = ts + (STREAMING_RETRY_SECONDS if interrupted else 0.0)   # 바로 또 창을 앞으로 가져오지 않게
         return "retry"
 
     def fail_now(self, url: str, why: str = "", now: float = 0.0) -> SendItem | None:

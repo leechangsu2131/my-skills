@@ -1,5 +1,5 @@
 """ISSUE-232 그룹이 지금 하는 일 — 실제 답·작업표(2026-12-25 홈페이지·투자)에서 뽑은 꼴."""
-from datetime import date
+from datetime import date, datetime
 
 import group_now as gn
 import pytest
@@ -81,6 +81,11 @@ def test_old_day(text, day):
     assert gn.old_day(text, date(2026, 12, 25)) == day
 
 
+@pytest.mark.parametrize("stamp,day", [("2026-12-20T18:36:38+09:00", "12/20"), ("2026-12-24T03:00", ""), ("", ""), (None, ""), ("모름", "")])
+def test_old_stamp(stamp, day):
+    assert gn.old_stamp(stamp, datetime(2026, 12, 25, 5)) == day
+
+
 def card(name, kind="done", **more):
     return {"key": name, "name": name, "kind": kind, "open": True, "hwnd": int(name), **more}
 
@@ -113,6 +118,17 @@ def test_lines_join_people_on_the_same_job():
     ]
     assert cards[1]["job"]["name"] == "검토: DART 키 가리기"
     assert rows[2]["key"] == "182"                       # 누르면 다음 차례인 창
+
+
+def test_unread_windows_are_not_called_resting():
+    """12-25 05:03 다시 켠 직후: 가려진 창 32개가 모두 '쉼'(새 일을 줄 수 있음)으로 나왔다."""
+    cards = [card(n, "unread", job={"id": "", "name": f"일 {n}"}) for n in ("163", "164", "168", "176")]
+    infos = {"163": {"last": "끝남", "at": "2026-12-25T04:46"}, "168": {"last": "내 답 필요", "at": "2026-12-25T04:51"},
+             "164": {"last": "답하는 중", "at": "2026-12-25T04:51"}, "176": {}}
+    rows = gn.lines(cards, infos, set())
+    assert [(r["icon"], r["text"]) for r in rows] == [
+        ("❓", "168 · 일 168 · 04:51 기준"), ("❔", "아직 못 읽음 164·176"), ("💤", "쉼 163")]
+    assert "아직 못 읽음" in rows[0]["tip"]
 
 
 def test_lines_limit_and_empty():
@@ -215,4 +231,47 @@ def test_settled_and_old_questions_leave_the_todo_list(tmp_path, monkeypatch, qa
         assert [t["bundle"] for t in todo] == ["old"] and c["old"] == f"{old.month}/{old.day}"
     finally:
         mgr.windows = {}
+        mgr.close()
+
+
+def test_returned_account_that_moved_on_is_not_a_todo(tmp_path, monkeypatch, qapp):
+    """164: 멈췄던 옛 대화가 풀렸지만 그 뒤 다른 대화를 끝냄 — '다시 쓸 수 있어요'가 아니다."""
+    cp = pytest.importorskip("chrome_profiles")
+    from test_chrome_profiles_ui import _make_manager
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        now = cp.datetime.now()
+        mgr.cfg["returned_pauses"] = {"s": {"url": "old", "at": now.isoformat(timespec="minutes")}}
+        mgr.cfg["chat_history"] = {"s": {"old": {"status": "일시 중지"}, "new": {"status": "끝남"}}}
+        mgr.work_chats_records = {"s": {"url": "old"}}
+        assert mgr.returned_with_work("s", "", now)
+        mgr.work_chats_records = {"s": {"url": "new"}}
+        assert not mgr.returned_with_work("s", "", now)
+    finally:
+        mgr.close()
+
+
+def test_todo_says_whose_turn_when_someone_took_over(tmp_path, monkeypatch, qapp):
+    """182 의 물음은 '1427에게 전하기'였지만 그 뒤 181 이 고쳤다 — 할 일도 그룹 줄과 같은 말을 해야 한다."""
+    pytest.importorskip("chrome_profiles")
+    from test_chrome_profiles_ui import _make_manager
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        cards = [{**card("182", "ask", chat_title="MR !64", first_title="77 검토", ask_text="claude-web-1427 반영해줘"), "viewing": False},
+                 {**card("181", chat_title="MR !64", first_title="DART 키 가리기 (MR !64)"), "viewing": False}]
+        said = lambda mine, text, when: {"chat": {"streaming": False, "messages": [
+            {"who": "나", "text": mine, "when": when}, {"who": "Claude", "text": text, "full": text, "when": when}]}}
+        mgr.replies = {182: said("검토해줘", "해주실 일 claude-web-1427 에게 반영해줘", "3시간 전"),
+                       181: said("검토 댓글을 네가 반영해 줘", "고쳤습니다. 코드 확인은 182가 합니다", "10분 전")}
+        mgr.profiles = {**mgr.profiles, "a": "181", "b": "182", "c": "1427"}
+        ask = {"text": "❓ 182: 답이 필요해요", "key": "182", "hwnd": 182, "bundle": "ask", "who": "182"}
+        rows = mgr.add_group_now("투자", cards, [ask])
+        assert rows[0]["icon"] == "🔗" and rows[0]["passed"] == ["182"]
+        assert ask["text"].startswith("🔗 181 → 182 검토 차례 · DART 키 가리기")
+        mgr.replies[182] = said("검토해줘", "더 고칠까요?", "방금")      # 182 가 더 늦게 물었으면 그 물음 그대로
+        ask["text"] = ""
+        mgr.add_group_now("투자", cards, [ask])
+        assert ask["text"].startswith("❓ 182: ")
+    finally:
+        mgr.replies = {}
         mgr.close()

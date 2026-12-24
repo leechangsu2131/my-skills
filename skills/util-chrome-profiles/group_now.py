@@ -173,7 +173,8 @@ def settled_question(ask: str, board: dict | None, merged: set | None = None) ->
 # ───── 그룹이 지금 하는 일 줄 ─────
 LINE_MAX = 7
 STATES = {"run": ("✍", "하는 중"), "ask": ("❓", "선생님 답 기다림"), "next": ("🔗", "다음 사람 차례"),
-          "check": ("👀", "선생님이 확인할 것"), "hold": ("🔨", "맡은 일(지금은 쉼)"), "stopped": ("⏸", "사용량이 돌아오면 이어서")}
+          "check": ("👀", "선생님이 확인할 것"), "hold": ("🔨", "맡은 일(지금은 쉼)"), "stopped": ("⏸", "사용량이 돌아오면 이어서"),
+          "unread": ("❔", "아직 못 읽음")}
 _ORDER = list(STATES)
 
 
@@ -195,6 +196,15 @@ def old_day(text: str, today: date | None = None) -> str:
     return f"{said.month}/{said.day}" if (today - said).days > OLD_DAYS else ""
 
 
+def old_stamp(stamp: str | None, now: datetime | None = None) -> str:
+    """기록된 활동 시각('2026-12-20T18:36:38+09:00')이 사흘 넘게 지났으면 '12/20', 아니면 ''."""
+    try:
+        at = datetime.fromisoformat(str(stamp or "")).replace(tzinfo=None)
+    except ValueError:
+        return ""
+    return f"{at.month}/{at.day}" if ((now or datetime.now()).date() - at.date()).days > OLD_DAYS else ""
+
+
 def _name(card: dict) -> str:
     raw = str(card.get("worker") or card.get("name") or "").split(" (")[0].strip()
     if raw.startswith("Edge"):
@@ -207,6 +217,9 @@ def _state(card: dict, info: dict, following: list[str]) -> str:
     kind = card.get("kind")
     if kind == "run":
         return "run"
+    if kind == "unread" and not card.get("old"):   # 가려져 못 읽는 창 — 마지막으로 본 상태로 말하고, 그것도 없으면 모른다고 한다
+        last = info.get("last") or ""
+        return {"내 답 필요": "ask", "일시 중지": "stopped", "끝남": "hold" if card.get("task_now") else ""}.get(last, "unread")
     if kind == "stopped":
         closed = card.get("closed") or {}
         return "stopped" if card.get("task_now") or closed.get("state") in ("interrupted", "asking") else ""
@@ -251,7 +264,7 @@ def lines(cards: list[dict], infos: dict[str, dict], names: set[str]) -> list[di
         for m in members[1:]:   # '77 검토' 만으로는 무엇을 검토하는지 모른다 — 이어진 일 이름으로(계정 줄도 이것을 씀)
             if m["review"] and not m["id"] and not members[0]["review"] and lead_name:
                 m["card"]["job"] = {**(m["card"].get("job") or {}), "name": f"검토: {lead_name}"}
-        live = [m for m in members if m["state"]]
+        live = [m for m in members if m["state"] not in ("", "unread")]
         if not live or not members[0]["name"]:
             continue
         lead = max(live, key=lambda m: m["at"])   # 가장 늦게 말한 사람의 말이 지금 상태
@@ -274,9 +287,14 @@ def lines(cards: list[dict], infos: dict[str, dict], names: set[str]) -> list[di
         nos = " ".join(nos[:3])   # 이름만으로는 어느 것인지 못 찾는다 — 번호도 같이(선생님 12-25)
         hour = f" · {lead['card'].get('hour')}" if state == "stopped" and lead["card"].get("hour") else ""
         tip = [f"{icon} {label}{hour}", " · ".join(x for x in (tid, name) if x)]
+        since = "" if lead["card"].get("kind") != "unread" else str((infos.get(lead["card"].get("key")) or {}).get("at") or "")[11:16]
+        if since:
+            tip.append(f"{since} 에 본 것 — 지금은 창이 가려져 아직 못 읽음")
         tip += [f"{m['me']}: {_cut(m['todo'], 120)}" for m in live if m["todo"]]
         target = next((r["card"] for r in rows if after and r["me"] == after[0]), None) or lead["card"]
-        out.append({"icon": icon, "state": state, "who": who, "name": name, "nos": nos, "text": f"{who} · {name}" + (f" ({nos})" if nos else ""), "tip": "\n".join(tip),
+        out.append({"icon": icon, "state": state, "who": who, "name": name, "nos": nos, "text": f"{who} · {name}" + (f" ({nos})" if nos else "")
+                    + (f" · {since} 기준" if since else ""), "since": since,
+                    "passed": [m["card"].get("key") for m in live if state == "next" and m["state"] == "ask" and m["at"] < lead["at"]], "tip": "\n".join(tip),
                     "key": target.get("key") or "", "hwnd": int(target.get("hwnd") or 0), "order": min(m["order"] for m in members)})
         shown |= {m["me"] for m in members}
     out.sort(key=lambda r: (_ORDER.index(r["state"]), r["order"]))
@@ -286,7 +304,12 @@ def lines(cards: list[dict], infos: dict[str, dict], names: set[str]) -> list[di
         out = out[:LINE_MAX] + [{"icon": "…", "state": "more", "who": "", "name": "", "text": f"외 {more}가지",
                                  "tip": "\n".join(f"{r['icon']} {r['text']}" for r in rest), "key": "", "hwnd": 0}]
     idle = [r for r in rows if r["me"] not in shown and r["card"].get("open")]
+    unknown = [r["me"] for r in idle if r["state"] == "unread"]   # 모르는 것을 '쉼'이라고 하지 않는다(12-25 05:03 다시 켠 직후 32개가 다 쉼)
+    idle = [r for r in idle if r["state"] != "unread"]
     resting = [r["me"] for r in idle if not r["card"].get("old")]
+    if unknown:
+        out.append({"icon": "❔", "state": "unread", "who": "", "name": "", "text": "아직 못 읽음 " + "·".join(unknown),
+                    "tip": "창이 가려져 답을 아직 못 읽었습니다 — 쉬는지 일하는지 모름", "key": "", "hwnd": 0})
     old = [f"{r['me']}({r['card']['old']})" for r in idle if r["card"].get("old")]
     if resting:
         out.append({"icon": "💤", "state": "rest", "who": "", "name": "", "text": "쉼 " + "·".join(resting),

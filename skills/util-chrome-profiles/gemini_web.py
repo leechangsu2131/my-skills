@@ -537,9 +537,63 @@ def login_account(account: str, *, timeout: float = 120) -> dict[str, str]:
     return mapping[prefix]
 
 
+def _attach_files(tab: CDP, paths: list[Path]) -> None:
+    """입력칸에 파일을 붙이고 붙은 것을 확인한다."""
+    tab.call("Page.setInterceptFileChooserDialog", {"enabled": True})
+    try:
+        opened = tab.js("(() => {const b=[...document.querySelectorAll('button,[role=button]')].find(x=>/attach|add files|upload|업로드|파일 추가|파일 첨부|첨부/i.test((x.getAttribute('aria-label')||'')+' '+(x.getAttribute('title')||'')+' '+(x.innerText||''))); if(!b)return false;b.click();return true})()", user_gesture=True)
+        if not opened:
+            shot = _save_debug(tab, "add-menu-missing")
+            raise GeminiWebError(f"Gemini 파일 추가 단추를 찾지 못했습니다.{f' 진단 그림: {shot}' if shot else ''}")
+        tab.js("new Promise(r=>setTimeout(r,500))")
+        want_image = all(p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif"} for p in paths)
+        triggered = tab.js(
+            "(() => {"
+            "const xs=[...document.querySelectorAll('input[type=file]')];"
+            f"const i=xs.find(x=>(x.accept||'').includes('image')==={str(want_image).lower()})||xs[0];"
+            "if(i){i.click();return 'input'}"
+            "const es=[...document.querySelectorAll('button,[role=menuitem],[role=button]')]"
+            ".filter(x=>/upload file|file upload|파일 업로드|파일 올리기/i.test((x.getAttribute('aria-label')||'')+' '+(x.innerText||'')))"
+            ".filter(x=>{const r=x.getBoundingClientRect();return r.width>0&&r.height>0;});"
+            "const e=es.find(x=>(x.innerText||'').trim())||es[es.length-1];"
+            "if(!e)return '';"
+            "e.click();return 'menu'"
+            "})()",
+            user_gesture=True,
+        )
+        if not triggered:
+            shot = _save_debug(tab, "upload-menu-missing")
+            raise GeminiWebError(f"Gemini '파일 업로드' 메뉴를 찾지 못했습니다.{f' 진단 그림: {shot}' if shot else ''}")
+        event = tab.wait_event("Page.fileChooserOpened", timeout=15)
+        if not event or not event.get("backendNodeId"):
+            shot = _save_debug(tab, "file-chooser-timeout")
+            raise GeminiWebError(f"파일 선택 이벤트를 받지 못했습니다.{f' 진단 그림: {shot}' if shot else ''}")
+        tab.call("DOM.setFileInputFiles", {"backendNodeId": event["backendNodeId"], "files": [str(p) for p in paths]})
+    finally:
+        tab.call("Page.setInterceptFileChooserDialog", {"enabled": False})
+    attach_deadline = time.monotonic() + 12
+    while time.monotonic() < attach_deadline:
+        previews = tab.js(
+            "(() => {"
+            "const p=document.querySelectorAll('uploader-file-preview').length;"
+            "if(p) return p;"
+            "return document.querySelectorAll('[aria-label*=\"첨부파일 삭제\"],[aria-label*=\"Remove\"]').length;"
+            "})()"
+        ) or 0
+        attached = tab.js("document.body?.innerText || ''") or ""
+        if error := classify_error(attached):
+            raise GeminiWebError(error)
+        if previews >= len(paths) or all(p.name in attached for p in paths):
+            break
+        time.sleep(0.5)
+    else:
+        shot = _save_debug(tab, "attach-verify-failed")
+        raise GeminiWebError(f"Gemini 입력칸에서 첨부 파일을 확인하지 못했습니다.{f' 진단 그림: {shot}' if shot else ''}")
+
+
 def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: float = DEFAULT_TIMEOUT) -> str:
     paths = [Path(item).expanduser().resolve() for item in files]
-    if not paths or any(not item.is_file() for item in paths):
+    if any(not item.is_file() for item in paths):   # 파일 없이 글만 보내도 됨(ISSUE-210)
         raise GeminiWebError("첨부 파일이 없거나 찾을 수 없습니다.")
     if not prompt.strip():
         raise GeminiWebError("지시문이 비어 있습니다.")
@@ -588,56 +642,8 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
             shot = _save_debug(tab, "composer-timeout")
             suffix = f" 진단 그림: {shot}" if shot else ""
             raise GeminiWebError("Gemini 입력칸을 찾지 못했습니다." + suffix)
-        tab.call("Page.setInterceptFileChooserDialog", {"enabled": True})
-        try:
-            opened = tab.js("(() => {const b=[...document.querySelectorAll('button,[role=button]')].find(x=>/attach|add files|upload|업로드|파일 추가|파일 첨부|첨부/i.test((x.getAttribute('aria-label')||'')+' '+(x.getAttribute('title')||'')+' '+(x.innerText||''))); if(!b)return false;b.click();return true})()", user_gesture=True)
-            if not opened:
-                shot = _save_debug(tab, "add-menu-missing")
-                raise GeminiWebError(f"Gemini 파일 추가 단추를 찾지 못했습니다.{f' 진단 그림: {shot}' if shot else ''}")
-            tab.js("new Promise(r=>setTimeout(r,500))")
-            want_image = all(p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif"} for p in paths)
-            triggered = tab.js(
-                "(() => {"
-                "const xs=[...document.querySelectorAll('input[type=file]')];"
-                f"const i=xs.find(x=>(x.accept||'').includes('image')==={str(want_image).lower()})||xs[0];"
-                "if(i){i.click();return 'input'}"
-                "const es=[...document.querySelectorAll('button,[role=menuitem],[role=button]')]"
-                ".filter(x=>/upload file|file upload|파일 업로드|파일 올리기/i.test((x.getAttribute('aria-label')||'')+' '+(x.innerText||'')))"
-                ".filter(x=>{const r=x.getBoundingClientRect();return r.width>0&&r.height>0;});"
-                "const e=es.find(x=>(x.innerText||'').trim())||es[es.length-1];"
-                "if(!e)return '';"
-                "e.click();return 'menu'"
-                "})()",
-                user_gesture=True,
-            )
-            if not triggered:
-                shot = _save_debug(tab, "upload-menu-missing")
-                raise GeminiWebError(f"Gemini '파일 업로드' 메뉴를 찾지 못했습니다.{f' 진단 그림: {shot}' if shot else ''}")
-            event = tab.wait_event("Page.fileChooserOpened", timeout=15)
-            if not event or not event.get("backendNodeId"):
-                shot = _save_debug(tab, "file-chooser-timeout")
-                raise GeminiWebError(f"파일 선택 이벤트를 받지 못했습니다.{f' 진단 그림: {shot}' if shot else ''}")
-            tab.call("DOM.setFileInputFiles", {"backendNodeId": event["backendNodeId"], "files": [str(p) for p in paths]})
-        finally:
-            tab.call("Page.setInterceptFileChooserDialog", {"enabled": False})
-        attach_deadline = time.monotonic() + 12
-        while time.monotonic() < attach_deadline:
-            previews = tab.js(
-                "(() => {"
-                "const p=document.querySelectorAll('uploader-file-preview').length;"
-                "if(p) return p;"
-                "return document.querySelectorAll('[aria-label*=\"첨부파일 삭제\"],[aria-label*=\"Remove\"]').length;"
-                "})()"
-            ) or 0
-            attached = tab.js("document.body?.innerText || ''") or ""
-            if error := classify_error(attached):
-                raise GeminiWebError(error)
-            if previews >= len(paths) or all(p.name in attached for p in paths):
-                break
-            time.sleep(0.5)
-        else:
-            shot = _save_debug(tab, "attach-verify-failed")
-            raise GeminiWebError(f"Gemini 입력칸에서 첨부 파일을 확인하지 못했습니다.{f' 진단 그림: {shot}' if shot else ''}")
+        if paths:
+            _attach_files(tab, paths)
         baseline = tab.js("document.body?.innerText || ''") or ""
         tab.js("(() => {let e=document.querySelector('[contenteditable=true]'); if(e){e.focus(); e.innerText=" + json.dumps(prompt) + "; e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:null}));} else {e=document.querySelector('textarea'); e.value=" + json.dumps(prompt) + "; e.dispatchEvent(new Event('input',{bubbles:true}));}})()")
         send = tab.js("(() => {const b=[...document.querySelectorAll('button')].find(x=>/send|보내기/i.test(x.getAttribute('aria-label')||x.innerText)); if(b){b.click();return true}return false})()")
@@ -679,7 +685,7 @@ def main(argv=None) -> int:
     login.add_argument("--account", help="로그인할 메일 앞부분(안내용)")
     askp = subs.add_parser("ask")
     askp.add_argument("--account", required=True, help="메일 앞부분 또는 다중 로그인 순번(0, 1, …)")
-    askp.add_argument("--file", action="append", required=True)
+    askp.add_argument("--file", action="append", default=[], help="붙일 파일(여러 번 가능, 없으면 글만 보냄)")
     askp.add_argument("--prompt-file", required=True)
     askp.add_argument("--out", required=True)
     askp.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)

@@ -133,6 +133,30 @@ def test_report_note_kept_when_dialog_closed(qapp, tmp_path, monkeypatch):  # no
         mgr.close()
 
 
+def test_key_stuck_down_does_not_block_sheets(monkeypatch):
+    """ISSUE-214 — 이 PC 는 한/영(0x15)·0x40 이 늘 눌린 것으로 나와 번호표가 한 번도 안 떴다."""
+    import side_bar as sb
+    down, clock = {0x15, 0x40}, [100.0]
+    user32 = type("U", (), {"GetAsyncKeyState": staticmethod(lambda vk: 0x8000 if vk in down else 0)})
+    monkeypatch.setattr(sb.ctypes, "windll", type("W", (), {"user32": user32}), raising=False)
+    monkeypatch.setattr(sb.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sb, "_stuck_keys", sb.StuckKeys())
+
+    def at(t, *keys):
+        clock[0] = t
+        down.clear()
+        down.update({0x15, 0x40, *keys})
+        return sb._win_ctrl_alt_state(), sb._win_alt_state()
+
+    at(100.0)
+    at(103.5)
+    assert at(103.6, 0x11, 0x12)[0] == (True, False)          # Ctrl+Alt 만 — 번호표
+    assert at(103.7, 0x11, 0x12, 0x31)[0] == (True, True)     # 1 을 누름
+    assert at(104.0, 0x12)[1] == (True, False)                # Alt 만 — 안내
+    at(105.0, 0x11)
+    assert at(109.0, 0x11, 0x12)[1] == (True, True)           # Ctrl 은 오래 눌러도 누른 것
+
+
 def test_ctrl_alt_hold_shows_numbers_and_zero_key(qapp, tmp_path, monkeypatch):  # noqa: F811
     """몇 번이 어느 폴더인지 — Ctrl+Alt 를 누르고 있거나 Ctrl+Alt+0 (ISSUE-192)."""
     (tmp_path / "HomePage").mkdir()

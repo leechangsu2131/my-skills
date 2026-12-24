@@ -43,6 +43,22 @@ def test_user_close_marks_closed(qapp, tmp_path, monkeypatch, manager_env):
     assert keep_alive.read_marker(marker)["closed_by_user"] is True
 
 
+def test_end_reason_is_logged(qapp, tmp_path, monkeypatch, manager_env):
+    """ISSUE-168: 왜 꺼졌는지 기록에 남고, 켤 때 지난번이 까닭 없이 꺼진 것인지 안다."""
+    _, marker = manager_env
+    logged = []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines=(): logged.append((title, *lines)))
+    manager = _manager(tmp_path, monkeypatch)
+    _mark_started(manager, marker)
+    info = keep_alive.read_marker(marker)
+    assert keep_alive.last_end(info, info["started"] - 60) == "지난번은 까닭 없이 꺼짐"
+    assert keep_alive.last_end(info, info["started"] + 60) == "그 뒤 PC 를 다시 켬"
+    manager.close()
+    assert ("매니저 끔 (ISSUE-168)", "창을 닫음") in logged
+    assert keep_alive.last_end(keep_alive.read_marker(marker)) == "지난번은 직접 끔"
+    assert keep_alive.last_end(None) == "지난 기록 없음"
+
+
 def test_auto_and_button_restart_not_marked(qapp, tmp_path, monkeypatch, manager_env):
     _, marker = manager_env
     monkeypatch.setattr(cp.subprocess, "Popen", lambda *a, **kw: object())

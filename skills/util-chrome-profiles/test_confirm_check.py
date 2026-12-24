@@ -375,8 +375,8 @@ def test_since_can_have_a_time_and_201_judges_saves():
         return cc.LogEntry(source="automation.log", time=time, text=text)
     spec = cc.SIGNALS[201]
     old = entry("2026-12-24 12:35:20", "scan_done 단계\n  모아 저장 304.9ms (ISSUE-181)")
-    good = entry("2026-12-24 12:55:00", "확인 신호 — 모아 저장 빠름: 12ms (ISSUE-201)")
-    slow = entry("2026-12-24 12:56:00", "scan_done 단계\n  모아 저장 264.8ms (ISSUE-181)")
+    good = entry("2026-12-24 13:55:00", "확인 신호 — 모아 저장 빠름: 12ms (ISSUE-201)")
+    slow = entry("2026-12-24 13:56:00", "scan_done 단계\n  모아 저장 264.8ms (ISSUE-181)")
     assert cc.evaluate_issue(201, spec, [old]).status == cc.STATUS_NONE
     assert cc.evaluate_issue(201, spec, [old, good]).status == cc.STATUS_OK
     assert cc.evaluate_issue(201, spec, [old, good, slow]).status == cc.STATUS_BAD

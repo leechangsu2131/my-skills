@@ -16,6 +16,7 @@
 2. `python state_log.py --hours 12 --name <창>` / `--at HH:MM`.
 3. 이 PC 데이터 폴더 `automation.log`(제목 줄로 찾기, 느림·UI 멈춤 같은 시간 기록은 `timing.log` → 222) · `error.log` · `diagnostics/events.jsonl`(512KB×4라 몇 시간치만).
 4. `python dashboard.py state [--json]` — `spent`·`auto_close`·`render_note`. 5. 매니저 트리 글은 `C:\Python313\python.exe` + uiautomation 으로 TreeItem 이름 읽기(읽기만).
+- "돌리기 실패 봐줘"·현황에 🤖 줄이 뜨면: `python code_run.py failures` → 까닭을 고치고(자동화가 덜 된 것은 총괄이 그 스킬에서) `done <번호> 메모`. 학생 정보가 있을 수 있어 저장소로 옮기지 않음 (→ ISSUE-230).
 - 폴더: 이 PC `내 문서\my-skills-data\util-chrome-profiles\`, 두 PC 공유 `OneDrive\95. 개인\my-skills-data\util-chrome-profiles\`(config·pauses·writer.json).
 ## 2. 증상 → 먼저 볼 것
 | 교사가 하는 말 / 문구 | 대개 까닭 → 볼 것 |

@@ -154,6 +154,16 @@ def report(as_md: bool) -> str:
     return text
 
 
+def run_failures() -> int:
+    """이 PC 에서 반중력이 못 돌린 명령 수(크롬 프로필 매니저 '대신 돌리기', ISSUE-230). 다른 곳에서는 0."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "util-chrome-profiles"))
+        import code_run
+        return len(code_run.list_failures(code_run.failures_dir()))
+    except Exception:
+        return 0
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--fetch", action="store_true")
@@ -161,6 +171,9 @@ def main() -> None:
     a = ap.parse_args()
     if a.fetch:
         git("fetch", "--all", "--prune")
+    failed = run_failures()
+    if failed:
+        print(f"🤖 대신 돌리기 실패 {failed}건을 아직 안 봄 → python skills/util-chrome-profiles/code_run.py failures\n")
     print(report(a.md))
 
 

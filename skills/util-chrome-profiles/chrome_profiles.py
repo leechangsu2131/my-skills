@@ -21528,7 +21528,7 @@ class Manager(QMainWindow):
         st = self.windows[fg]
         repo = self.group_repo(st["key"]) or MY_SKILLS_REPO
         prompt = code_run.build_prompt(block["code"], block.get("lang", ""), repo)
-        argv = code_run.cli_argv(self.cfg, prompt, block["code"])
+        argv = code_run.cli_argv(self.cfg, prompt)
         cli_label = code_run.cli_display_name(argv, prompt)
         dangers = code_run.danger_words(block["code"])
 
@@ -21553,7 +21553,7 @@ class Manager(QMainWindow):
             code, out = code_run.run_cli(argv, repo, input_text=prompt)   # 지시문은 표준 입력으로
             self._code_run_signals.done.emit({
                 "hwnd": fg, "label": label, "chat_url": chat_url,
-                "cli_label": cli_label, "repo": repo, "code": code, "out": out,
+                "cli_label": cli_label, "repo": repo, "code": code, "out": out, "block": block["code"],
             })
 
         self._code_run_thread = threading.Thread(target=worker, name="code-run-cli", daemon=True)
@@ -21569,9 +21569,17 @@ class Manager(QMainWindow):
         code = payload["code"]
         out = payload["out"]
         status = "시간 초과" if code is None else f"종료 {code}"
-        automation_log("코드 블록 실행", [f"{label} ({cli_label}) → {status} ({len(out)}자)"])
+        ok, why = code_run.run_outcome(code, out)
+        saved = ""
+        if not ok:   # Claude 가 나중에 보게 남긴다(교사 12-25, ISSUE-230)
+            try:
+                saved = code_run.save_failure(data_dir(SKILL) / "run-failures", why=why, code_text=payload.get("block", ""), repo=repo,
+                                              label=label, chat_url=chat_url, cli_label=cli_label, output=out)
+            except OSError as exc:
+                saved = f"기록 못 함: {exc}"
+        automation_log("코드 블록 실행", [f"{label} ({cli_label}) → {status} · {'성공' if ok else f'실패({why}) 기록 {saved}'} ({len(out)}자)"])
         self.statusBar().showMessage(f"코드 블록 실행 끝: {label} → {status}", 10000)
-        res_dlg = code_run.make_result_dialog(self, label, cli_label, repo, code, out, can_send=bool(chat_url))
+        res_dlg = code_run.make_result_dialog(self, label, cli_label, repo, code, out, can_send=bool(chat_url), failed="" if ok else why)
         res_dlg.raise_()
         res_dlg.activateWindow()
         if res_dlg.exec() == QDialog.DialogCode.Accepted and getattr(res_dlg, "send_requested", False) and chat_url:

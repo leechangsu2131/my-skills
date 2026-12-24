@@ -1,6 +1,12 @@
-"""단축키로 마지막 Claude 답의 코드 블록을 CLI 비대화 모드에 넘겨 실행한다 (ISSUE-121)."""
+"""단축키로 마지막 Claude 답의 코드 블록을 CLI 비대화 모드에 넘겨 실행한다 (ISSUE-121).
+
+실패한 것은 데이터 폴더 `run-failures/` 에 남기고 Claude 가 나중에 본다(교사 12-25, ISSUE-230):
+    python code_run.py failures [--all]      아직 안 본 실패(명령·위치·대화·출력)
+    python code_run.py done <번호> [메모]     봤다는 표시
+"""
 from __future__ import annotations
 
+import html
 import os
 import re
 import shlex
@@ -8,14 +14,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 # 기본은 반중력(안티그래비티) — 맡기기 스킬이 계정을 고르고, 다 막혔으면 코덱스(교사 12-25 "대신 돌리기 정도는 반중력이", ISSUE-230).
 ANTIGRAVITY = "antigravity"
 DEFAULT_CLI = ANTIGRAVITY
 DELEGATE = Path(__file__).resolve().parents[1] / "util-ai-delegate" / "delegate.py"
-# 나이스·에듀파인도 이미 자동화된 것은 반중력(교사 12-25). 학생 성적·생기부·상담 글과 비밀값 파일을 다루는 명령만 Claude 로(util-ai-delegate SKILL '언제 쓰나')
-_KEEP_CLAUDE_RE = re.compile(r"semester-grading|neis_grading|neis_counsel|성적|생기부|상담|\.env\b", re.I)
+# 무엇이든 먼저 반중력이 해 보고, 안 되면 기록만 남긴다 — 기준은 개인정보가 아니라 할 수 있느냐(교사 12-25)
 # Claude 로 돌릴 때(12-25 까지는 이것이 기본) — 이 PC 의 gemini CLI 는 로그인이 안 돼 인증 창을 기다리며 멈췄다(12-18 총괄 시험).
 # claude 가 PATH 에 없으면 VS Code 확장의 claude.exe(가장 새 판)를 쓴다. {prompt} 는 --allowedTools 앞에(뒤면 도구 목록으로 읽힘).
 CLAUDE_CLI = "claude -p {prompt} --allowedTools Bash,Read,Glob,Grep"
@@ -124,7 +130,9 @@ def build_prompt(code: str, lang: str = "", repo: Path | str | None = None) -> s
         "이 저장소에서 아래 코드를 알맞게 실행하고 결과를 짧게 요약해 줘.\n"
         "- 경로 고치기·빠진 패키지 확인은 알아서 처리해도 됨.\n"
         "- 단, 파일·폴더 지우기, git push, 바깥 발송(메시지·메일·제출)은 하지 말 것.\n"
-        "- 끝에 실행 결과를 한국어 5줄로 요약해 줘.\n\n"
+        "- 막히면 코드를 새로 짜거나 다른 방법으로 억지로 하지 말고, 어디서 왜 막혔는지 적고 멈춰.\n"
+        "- 끝에 실행 결과를 한국어 5줄로 요약해 줘.\n"
+        "- 맨 마지막 줄은 꼭 `[결과] 성공` 또는 `[결과] 실패: 까닭` 한 줄. 명령 하나라도 오류로 끝났거나 못 돌렸으면 실패.\n\n"
         f"```{fence}\n{code}\n```"
     )
 
@@ -140,13 +148,11 @@ def _split_cli_tokens(raw: str) -> list[str]:
     return cleaned
 
 
-def cli_argv(cfg: dict | None, prompt: str = "", code: str = "") -> list[str]:
+def cli_argv(cfg: dict | None, prompt: str = "") -> list[str]:
     """공유 설정 `code_run_cli` 로 CLI 인자 목록을 만든다. 예전 기본값(CLAUDE_CLI)이 저장돼 있으면 새 기본(반중력)으로 본다."""
     raw = (cfg or {}).get("code_run_cli") or DEFAULT_CLI
     if raw == CLAUDE_CLI:
         raw = DEFAULT_CLI
-    if raw == ANTIGRAVITY and _KEEP_CLAUDE_RE.search(code):
-        raw = CLAUDE_CLI
     if isinstance(raw, str):
         tokens = _split_cli_tokens(raw.strip() or DEFAULT_CLI)
     elif isinstance(raw, (list, tuple)):
@@ -236,6 +242,57 @@ def run_cli(argv: list[str], cwd: Path | str, timeout: int = TIMEOUT, input_text
     if out.stderr:
         text += ("\n" if text else "") + "[stderr]\n" + out.stderr
     return out.returncode, tail_lines(text.strip(), OUTPUT_LINES)
+
+
+_OUTCOME_RE = re.compile(r"^\W*\[결과\]\W*(성공|실패)[ \t]*[:：—-]?[ \t]*(.*)$", re.M)
+
+
+def run_outcome(code: int | None, output: str) -> tuple[bool, str]:
+    """(됐나, 안 된 까닭). 돌린 쪽이 끝값 0 으로 끝나도 명령은 실패했을 수 있어 '[결과]' 줄로 본다. 줄이 없으면 안 된 것으로 친다."""
+    if code is None:
+        return False, "시간 초과"
+    marks = _OUTCOME_RE.findall(output or "")
+    if marks and marks[-1][0] == "실패":
+        return False, marks[-1][1].strip("` ") or "까닭 안 적음"
+    if code != 0:
+        return False, f"종료 코드 {code}"
+    return (True, "") if marks else (False, "결과 줄이 없어 됐는지 모름")
+
+
+def failures_dir() -> Path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "_shared"))
+    from skill_env import data_dir
+    return data_dir("util-chrome-profiles") / "run-failures"
+
+
+def save_failure(folder: Path, *, why: str, code_text: str, repo: Path | str, label: str, chat_url: str, cli_label: str,
+                 output: str, now: datetime | None = None) -> str:
+    """실패 한 건을 <시각>.md 로 남기고 번호를 돌려준다. 학생 정보가 들어 있을 수 있어 저장소 밖에만 둔다."""
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = base = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
+    n = 1
+    while any(folder.glob(f"{stamp}.*")):
+        n += 1
+        stamp = f"{base}-{n}"
+    (folder / f"{stamp}.md").write_text(
+        f"까닭: {why}\n창: {label}\n대화: {chat_url or '(모름)'}\n위치: {repo}\n돌린 쪽: {cli_label}\n\n"
+        f"■ 명령\n{code_text}\n\n■ 출력(끝부분)\n{output or '(없음)'}\n", encoding="utf-8")
+    return stamp
+
+
+def list_failures(folder: Path, include_done: bool = False) -> list[Path]:
+    files = sorted(folder.glob("*.md"), reverse=True) if folder.is_dir() else []
+    return [f for f in files if include_done or not f.name.endswith(".done.md")]
+
+
+def mark_failure_done(folder: Path, stamp: str, note: str = "") -> bool:
+    path = next((f for f in list_failures(folder) if f.stem == stamp), None)
+    if path is None:
+        return False
+    with path.open("a", encoding="utf-8") as f:
+        f.write(f"\n■ 봄 {datetime.now():%m-%d %H:%M} {note}\n")
+    path.rename(folder / f"{stamp}.done.md")
+    return True
 
 
 def result_message(cli_label: str, repo: Path | str, code: int | None, output: str, limit: int = 3000) -> str:
@@ -441,7 +498,7 @@ def make_preview_dialog(parent, block: dict, repo: Path | str, cli_label: str, d
 
 
 def make_result_dialog(parent, label: str, cli_label: str, repo: Path | str,
-                       code: int | None, output: str, can_send: bool):
+                       code: int | None, output: str, can_send: bool, failed: str = ""):
     """CLI 실행 결과 창(끝 60줄 + [대화에 붙여 보내기] 단추)."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QFont
@@ -456,6 +513,8 @@ def make_result_dialog(parent, label: str, cli_label: str, repo: Path | str,
             layout = QVBoxLayout(self)
 
             status = "시간 초과" if code is None else f"종료 코드 {code}"
+            if failed:
+                status = f"❌ 안 됨 — {html.escape(failed)} · 기록해 두었습니다(Claude 에게 '돌리기 실패 봐줘')"
             header = QLabel(f"<b>창:</b> {label} &nbsp;&nbsp; <b>상태:</b> {status}<br><b>CLI:</b> {cli_label}<br><b>위치:</b> {repo}")
             header.setTextFormat(Qt.TextFormat.RichText)
             header.setWordWrap(True)
@@ -496,3 +555,24 @@ def make_result_dialog(parent, label: str, cli_label: str, repo: Path | str,
                 self.accept()
 
     return _CodeResultDialog()
+
+
+def main(argv: list[str]) -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
+    folder = failures_dir()
+    if argv[:1] == ["done"] and len(argv) >= 2:
+        ok = mark_failure_done(folder, argv[1], " ".join(argv[2:]))
+        print("표시했습니다." if ok else "그 번호가 없습니다.")
+        return 0 if ok else 1
+    if argv[:1] != ["failures"]:
+        print(__doc__)
+        return 2
+    items = list_failures(folder, "--all" in argv)
+    for path in items:
+        print(f"──── {path.stem}\n{path.read_text(encoding='utf-8')}")
+    print(f"{len(items)}건")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

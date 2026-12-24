@@ -57,6 +57,8 @@ def parse_yaml_frontmatter(md_text: str):
 def build_library():
     print("=== [서재 빌더] 도서 카드 분석 시작 ===")
     book_cards = list(BOOKS_DIR.glob("*.md"))
+    if not book_cards:   # 옛 카드는 2026-12-24 보관함으로 옮김 — 빈 목록으로 덮어쓰지 않게
+        raise SystemExit("책 카드가 없습니다 — 이제 picture-book-library 의 sync_library.py 를 쓰세요.")
     books_data = []
 
     for card in book_cards:

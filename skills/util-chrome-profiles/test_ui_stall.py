@@ -181,3 +181,37 @@ def test_busy_user_still_sees_syntax_error(qapp, tmp_path, monkeypatch):
         assert mgr.restart_blocker() == "사용 중"
     finally:
         mgr.close()
+
+
+def test_same_reply_is_judged_once():
+    """같은 답은 정규식을 다시 돌리지 않고, 앞부분만 다른 긴 답도 끝이 같으면 같은 판정(ISSUE-223)."""
+    cp._finish_state_of_tail.cache_clear()
+    end = "시험이 모두 통과해서 작업을 마쳤습니다."
+    first = cp.reply_finish_state("가" * 2000 + end)
+    assert first == cp.reply_finish_state("나" + "가" * 2000 + end) == ("finished", "작업 마침")
+    assert cp._finish_state_of_tail.cache_info().misses == 1
+    assert cp.reply_finish_state("") == cp.reply_finish_state(None) == ("", "")
+    assert cp.is_asking_reply("어느 쪽으로 할까요?") and not cp.is_asking_reply(None)
+
+
+def test_group_of_matches_tree(tmp_path, monkeypatch):
+    """그룹 찾기를 빨리 멈추게 바꿔도 트리의 모든 계정에서 예전 방식과 같다(ISSUE-223)."""
+    m = _make_manager(tmp_path, monkeypatch)
+    try:
+        items = m.profile_items()
+        assert items
+        for item in items:
+            key = item.data(0, cp.ROLE)
+            old = next((i.parent().text(0) for i in items if i.data(0, cp.ROLE) == key
+                        and i.parent() and i.parent() is not m.other_group), None)
+            assert m.group_of(key) == old
+        assert m.group_of("없는 계정") is None
+    finally:
+        m.close()
+
+
+def test_tests_do_not_touch_real_settings():
+    """시험이 만드는 매니저 설정은 레지스트리가 아니라 임시 파일(ISSUE-223)."""
+    from PySide6.QtCore import QSettings
+    for made in (QSettings("MySkills", "ChromeProfilesManager"), cp.QSettings("MySkills", "ChromeProfilesSideBar")):
+        assert made.format() == QSettings.Format.IniFormat and made.fileName().endswith(".ini")

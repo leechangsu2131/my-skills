@@ -65,7 +65,8 @@ def test_stalled_same_reply_is_recorded_stopped_but_growing_reply_runs(tmp_path)
     assert cp.work_kind(True, "답하는 중", growing_chat, None, None, now, still_min=0)[0] == "run"
 
 
-def test_issue157_typing_defer_is_not_bad(tmp_path):
+def test_issue157_typing_defer_is_not_bad(tmp_path, monkeypatch):
+    monkeypatch.setitem(cc.SIGNALS[157], "since", "2026-12-20")   # 시험 자료 날짜에 맞춤
     (tmp_path / "automation.log").write_text(
         "[2026-12-24 10:00:00] 권한 요청 — 쓰는 중이라 미룸 (ISSUE-157)\n"
         "[2026-12-24 10:01:00] 권한 요청 — 오류 (ISSUE-157)\n", encoding="utf-8")

@@ -1870,7 +1870,8 @@ WRITE_OK_CONNECTORS = ("gitlab", "github")   # 저장소 쓰기(가지·커밋·
 
 
 REPO_ADD = "repo-add"   # 'Claude가 이 세션에 리포지토리를 추가하려고 합니다 — Owner · Repo · Access — 거부 / 한 번 허용'(항상 허용 없음)
-_REPO_ADD = re.compile(r"(?:리포지토리를 추가하려고|wants to add a repository).{0,80}?Owner\s+(\S+)\s+Repo\s+(\S+)"
+# 12-24 부터 '저장소를 추가하려고' — 옛 낱말만 알아 한 번 놓침(ISSUE-157)
+_REPO_ADD = re.compile(r"(?:(?:리포지토리|레포지토리|저장소)를 추가하려고|wants to add a repository).{0,80}?Owner\s+(\S+)\s+Repo\s+(\S+)"
                        r"(?:\s+Access\s+(\S+))?", re.I)
 REPO_OWNERS_OK = ("leechangsu2131", "changsu423", "changsu4231")   # 선생님 저장소 주인 — 이 주인 것만 한 번 허용(ISSUE-106)
 

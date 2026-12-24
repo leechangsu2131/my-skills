@@ -4371,6 +4371,11 @@ def test_timed_logs_slow_callbacks_with_cooldown(qapp, tmp_path, monkeypatch):
         assert logs[0][0] == "UI 멈춤" and logs[0][1][0].startswith("monitor 95.")
         assert logs[1][1][0].startswith("config_sync 120.")
         assert logs[2][1][0].startswith("monitor 100.")
+        with monkeypatch.context() as m:   # 다시 켜느라 스스로 닫는 1초는 따로(ISSUE-201)
+            m.setattr(cp.time, "perf_counter", iter([0.0, 1.0]).__next__)
+            m.setitem(mgr.__dict__, "_auto_restarting", True)
+            mgr.timed("code_check", lambda: None)
+        assert logs[-1][1][0].startswith("code_check(다시 켜는 중) 1000.")
     finally:
         mgr.close()
 

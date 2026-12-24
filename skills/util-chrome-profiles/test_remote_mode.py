@@ -15,10 +15,11 @@ from remote_mode import RemoteControl, is_remote_line, remote_name, start_and_ch
 @pytest.fixture
 def make(qapp, tmp_path):
     def _make(world, **kw):
-        got = SimpleNamespace(awake=[], log=[], said=[])
+        got = SimpleNamespace(awake=[], log=[], said=[], front=[])
         rc = RemoteControl(got.awake.append, got.log.append, got.said.append,
                            settings=QSettings(str(tmp_path / "r.ini"), QSettings.Format.IniFormat),
-                           scan=lambda: world["on"], run=kw.pop("run", lambda fn: fn()), **kw)
+                           scan=lambda: world["on"], look_fn=lambda _t: world.get("look", (7, "")),
+                           front=got.front.append, run=kw.pop("run", lambda fn: fn()), **kw)
         return rc, got
     return _make
 
@@ -115,6 +116,64 @@ def test_click_during_poll_is_kept(make):
     assert rc.state == "hold"
 
 
+TRUST = """  Trust this folder?
+
+  (node:93764) Warning: Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' makes TLS connections
+(Use `claude.exe --trace-warnings ...` to show where the warning was created)
+  enter to confirm ·esc to cancel
+
+"""   # 12-24 15:33 실제 화면
+
+
+def test_reads_what_the_console_waits_for():
+    assert remote_mode.asking_key(TRUST) == "Enter"
+    assert remote_mode.asking_key("Remote Control lets you…\nEnable Remote Control? (y/n) ") == "y 와 Enter"
+    assert remote_mode.asking_key("Trust C:\\repos? [y/N]") == "y 와 Enter"
+    assert remote_mode.asking_key("Enable Remote Control? (y/n) y\nConnected\nhttps://claude.ai/code") == ""
+    assert remote_mode.asking_key("") == ""
+
+
+def test_look_waits_for_second_question():
+    def reader(*screens):
+        left = list(screens)
+        return lambda _pid: left.pop(0)
+    look = remote_mode.look
+    assert look("5:a", reader((7, TRUST)), 0) == (7, "Enter")
+    assert look("5:a", reader((7, "checking"), (7, "Enable Remote Control? (y/n)")), 0) == (7, "y 와 Enter")
+    assert look("5:a", reader((7, "Connected"), (7, "Connected")), 0) == (7, "")
+    assert look("5:a", reader((0, "")), 0) is None and look("5:a", reader((7, " ")), 0) is None
+
+
+def test_waiting_console_is_not_called_on(make):
+    world = {"on": ["1:a"], "look": (7, "Enter")}
+    rc, got = make(world, start=lambda: world["on"])
+    rc.click()
+    assert rc.state == "ask" and got.front == [7] and "Enter" in got.said[-1]
+    assert not any("원격 켬" in line for line in got.log)
+    rc.click()                       # 다시 누르면 절전을 푸는 게 아니라 그 창을 앞으로
+    assert got.front == [7, 7] and rc.holding
+    world["look"] = None             # 못 읽은 것은 답한 것이 아님
+    rc.poll()
+    assert rc.state == "ask"
+    world["look"] = (7, "y 와 Enter")
+    rc.poll()
+    assert rc.state == "ask" and got.front == [7, 7]
+    world["look"] = (7, "")
+    rc.poll()
+    assert rc.state == "hold" and "Code 탭" in got.said[-1] and any("ISSUE-216" in x and "확인 신호" in x for x in got.log)
+
+
+def test_ready_console_is_not_read_again(make):
+    world, seen = {"on": ["1:a"]}, []
+    rc, _ = make(world)
+    rc._look = lambda token: seen.append(token) or (7, "")
+    rc.poll()
+    rc.poll()
+    world["on"] = ["2:b"]
+    rc.poll()
+    assert seen == ["1:a", "2:b"]
+
+
 def test_turn_off(make):
     world = {"on": ["1:a"]}
     rc, got = make(world, start=lambda: world["on"], stop_fn=lambda tokens: world.update(on=[]))
@@ -170,6 +229,7 @@ def test_manager_shows_result_next_to_mouse(tmp_path, monkeypatch, qapp):
         monkeypatch.setattr(mgr.popup, "show_text", lambda text, sec: said.append(text))
         mgr.remote.settings = QSettings(str(tmp_path / "m.ini"), QSettings.Format.IniFormat)
         mgr.remote._run, mgr.remote._start = (lambda fn: fn()), (lambda: ["1:a"])
+        mgr.remote._look = lambda _token: (7, "")
         mgr.side_bar.remote_btn.click()
         assert mgr.remote.state == "hold" and awake[-1] is True and "Code 탭" in said[-1]
     finally:

@@ -220,6 +220,39 @@ def test_recovered_window_clears_line(monkeypatch, tmp_path):
     assert clock.lines == []
 
 
+def test_frozen_is_told_only_after_redraw(monkeypatch, tmp_path):
+    """12-24 193·164 — 가려져 안 그려진 창을 '멈춤'으로 알리고 십몇 초 뒤에야 다시 그려 읽었음(ISSUE-217)."""
+    clock, drawn = _Clock(monkeypatch, tmp_path), []
+    clock.mgr.wake_stalled = lambda hwnd, minutes: drawn.append(minutes)
+    while not drawn:
+        clock.read()
+    assert drawn == [10] and clock.lines == []
+    clock.read(text="다시 그리니 더 나아간 글")
+    for _ in range(5):
+        clock.read(text="다시 그리니 더 나아간 글")
+    assert clock.lines == [] and drawn == [10]
+    while len(drawn) < 2:              # 이번엔 정말 멈춤
+        clock.read(text="다시 그리니 더 나아간 글")
+    assert clock.lines == []
+    for _ in range(3):
+        clock.read(text="다시 그리니 더 나아간 글")
+    assert clock.lines and len(drawn) == 2
+    for _ in range(30):                # 알린 뒤에는 또 그리지 않고 줄을 그대로 둠
+        clock.read(text="다시 그리니 더 나아간 글")
+        assert clock.lines
+    assert len(drawn) == 2
+
+
+def test_not_started_is_told_only_after_redraw(monkeypatch, tmp_path):
+    clock, drawn = _Clock(monkeypatch, tmp_path), []
+    clock.mgr.wake_stalled = lambda hwnd, minutes: drawn.append(minutes)
+    while not drawn:
+        clock.read(status="보낸 뒤 대기")
+    assert clock.lines == []
+    clock.read(text="답이 보임", status="끝남")
+    assert clock.lines == [] and 41 not in clock.mgr._stuck_watches
+
+
 def test_same_kind_one_report(monkeypatch, tmp_path):
     clock = _Clock(monkeypatch, tmp_path)
     for _ in range(5):

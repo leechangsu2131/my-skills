@@ -1024,6 +1024,8 @@ SPENT_NOTE = {"interrupted": "작업 중 멈춤", "asking": "질문으로 끝남
 KIND_ORDER = ("stopped", "ask", "done")   # 현황판 '작업 상태' 세 칸(ISSUE-050): 토큰 끝나 멈춤 · 내 답 필요 · 끝남
 
 
+STUCK_REDRAW_WAIT = 45    # 막힘을 알리기 전, 다시 그린 화면이 읽히기를 기다리는 시간(초, ISSUE-217)
+STUCK_REDRAW_FRESH = 300  # 이보다 오래전에 다시 그린 것은 믿지 않고 한 번 더 그림(초)
 STALL_MIN = 10   # 답하는 중·보낸 뒤 대기인데 화면이 이만큼(분) 그대로면 먹통으로 봄(ISSUE-055)
 
 
@@ -2681,6 +2683,7 @@ def attached_names(hwnd: int, names: list[str]) -> list[str]:
     return found
 
 
+NOT_FRONT = "창을 앞으로 가져오지 못함"   # 글을 넣기 전 — 관리자 권한 창이 앞에 있을 때 등
 INTERRUPTED = "보내는 중에 다른 창으로 넘어감 · 글은 안 넣음"   # 엔터 전에 멈춘 것이 분명할 때만(ISSUE-207)
 _typing_interrupted: dict[int, bool] = {}      # 창 → 마지막 type_and_send 가 글을 넣기 전에 앞 창이 바뀌어 멈췄나
 _attached_at: dict[tuple[int, str], int] = {}  # (창, 경로) → 우리가 붙인 파일의 수정 시각 — 다시 보낼 때 두 번 안 붙이게
@@ -7734,7 +7737,7 @@ class Manager(QMainWindow):
         self._init_answer_flow()
         self.remote = remote_mode.RemoteControl(
             lambda _on: self._apply_awake(), lambda text: automation_log(text, []),
-            lambda text: self.popup.show_text(text, 8), parent=self)
+            lambda text: self.popup.show_text(text, 8), front=activate, parent=self)
         from side_bar import SideBar
         self.side_bar = SideBar(self)
         if self.side_bar_box.isChecked() and QApplication.platformName() != "offscreen":   # 시험에서는 안 띄움
@@ -11247,6 +11250,18 @@ class Manager(QMainWindow):
         if ended:
             self._save_stuck_state()
 
+    def _redraw_before_stuck(self, hwnd: int, detected: dict, now: float) -> bool:
+        """'멈춤'·'시작 안 함'을 알리기 전에 창을 안 보이게 다시 그린다. 아직 기다려야 하면 True(ISSUE-217)."""
+        if detected["kind"] not in (stuck_watch.KIND_FROZEN, stuck_watch.KIND_NEVER_STARTED):
+            return False
+        st = self.windows.get(hwnd) or {}
+        ago = now - float(st.get("stall_wake_at", 0))
+        if ago > STUCK_REDRAW_FRESH:
+            st["stall_wake_at"] = now
+            self.wake_stalled(hwnd, int((now - detected["since"]) // 60))
+            return True
+        return ago < STUCK_REDRAW_WAIT
+
     def _process_stuck_results(self, results: dict) -> None:
         """감시 창의 읽기 결과를 stuck_watch 에 넘기고 막힘 줄·신고·기록을 맞춘다(ISSUE-202). 단추는 누르지 않는다."""
         if not self.__dict__.get("_stuck_watches"):
@@ -11290,6 +11305,8 @@ class Manager(QMainWindow):
                 self._clear_stuck(hwnd, row)
                 self._stuck_watches.pop(hwnd, None)
                 continue
+            if detected and not row.get("stuck") and self._redraw_before_stuck(hwnd, detected, now):
+                continue   # 가려져서 옛 그림일 수 있다 — 다시 그린 뒤에도 그대로면 그때 알린다(ISSUE-217)
             if detected:
                 detected["url"] = url
                 row["stuck"] = detected
@@ -12443,7 +12460,7 @@ class Manager(QMainWindow):
         """현황판 카드에서 쓴 답을 그 대화에 보낸다(ISSUE-030 ①·ISSUE-013 ③). 쓸 때 보던 대화(url)와 지금 대화가
         다르거나 답하는 중이면 보내지 않는다. 창이 잠깐 앞으로 왔다가 쓰던 창(현황판)으로 돌아간다.
         send=False 면 입력칸에 넣기만 하고 보내기 단추는 누르지 않는다(ISSUE-176).
-        retry=True 면 부른 쪽이 다시 보낸다 — 글을 넣기 전에 끼어들어 멈춘 것(INTERRUPTED)은 실패로 알리지 않는다(ISSUE-207)."""
+        retry=True 면 부른 쪽이 다시 보낸다 — 글을 넣기 전에 멈춘 것(INTERRUPTED·NOT_FRONT)은 실패로 알리지 않는다(ISSUE-207)."""
         label = self.label(hwnd)
 
         def go():
@@ -12453,7 +12470,7 @@ class Manager(QMainWindow):
             if is_streaming(hwnd):
                 return False, "답하는 중"
             if win32gui.GetForegroundWindow() != hwnd and not activate(hwnd):
-                return False, "창을 앞으로 가져오지 못함"
+                return False, NOT_FRONT
             hit = find_input(hwnd)
             if not hit:
                 return False, "입력칸에 못 넣음"
@@ -12473,8 +12490,9 @@ class Manager(QMainWindow):
             if old_clip is not None:
                 set_clipboard(old_clip)
             keep_foreground(previous)
-        if retry and not ok and err == INTERRUPTED:
-            automation_log("답 보내기 다시 기다림 (ISSUE-207)", [f"{label} — {len(text)}자"])
+        if retry and not ok and err in (INTERRUPTED, NOT_FRONT):
+            automation_log("답 보내기 다시 기다림 (ISSUE-207)", [f"{label} — {len(text)}자"
+                                                          + (f" ({err})" if err == NOT_FRONT else "")])
             self._last_reply_error = err
             return False
         automation_log("현황판 답 보내기", [f"{'성공' if ok else '실패'} {label} — {len(text)}자"
@@ -12511,9 +12529,9 @@ class Manager(QMainWindow):
             if tries:
                 confirm_signal(207, f"끼어들어 멈춘 글 다시 보냄: {label}", cooldown=0)
             return
-        if last or self._last_reply_error != INTERRUPTED:
+        if last or self._last_reply_error not in (INTERRUPTED, NOT_FRONT):
             return
-        self.dashboard_note(hwnd, f"✉ {label}: 보내는 중에 다른 창으로 넘어가 멈춤 — 손을 떼시면 다시 보냄(30분까지 기다림)", done=False)
+        self.dashboard_note(hwnd, f"✉ {label}: 창을 앞에 두지 못해 멈춤 — 손을 떼시면 다시 보냄(30분까지 기다림)", done=False)
         row = (hwnd, group, text)
         waiting = self.__dict__.setdefault("_new_chat_waiting", [])   # 매니저를 끌 때 '적어 둔 일'로 옮길 글
         if keep:
@@ -12532,7 +12550,13 @@ class Manager(QMainWindow):
                     return
                 waiting.remove(row)
             stop("30분 동안 손을 떼지 않으심 · 글은 안 넣음")
-        self.when_idle(hwnd, again, idle_seconds=QUIET_IDLE, max_wait=30 * 60, on_giveup=giveup)
+
+        def wait() -> None:
+            self.when_idle(hwnd, again, idle_seconds=QUIET_IDLE, max_wait=30 * 60, on_giveup=giveup)
+        if self._last_reply_error == NOT_FRONT:   # 손은 이미 떼신 상태라 바로 하면 네 번을 몇 초에 다 써 버린다
+            QTimer.singleShot(QUIET_IDLE * 1000, wait)
+        else:
+            wait()
 
     def run_command_from_dashboard(self, hwnd: int, cmd: str) -> None:
         """명령 대기함 [실행]: 그 창 지금 답에 아직 있는 명령인지·허용 목록인지 다시 보고, 매니저 창에서 확인 → 실행 →

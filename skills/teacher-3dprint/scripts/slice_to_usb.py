@@ -304,6 +304,7 @@ def put(src: pathlib.Path, dst: pathlib.Path) -> pathlib.Path:
 
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", nargs="*", type=pathlib.Path, help="STL·ZIP·폴더")
     ap.add_argument("--chat", help="크롬 프로필 번호(예: 185) — 그 Claude 대화의 마지막 파일을 받아서")

@@ -384,11 +384,12 @@ SIGNALS: dict[int, dict[str, object]] = {
         "since": "2026-12-24",
     },
     201: {
-        "what": "화면 확인: 창 동기화와 새 판 code_check가 화면을 오래 멈추지 않는지",
-        "ok": [],
-        "bad": [r"창 동기화 ([2-9]\d\d|\d{4,})(\.\d+)?ms",
+        "what": "설정 저장·창 동기화·새 판 code_check 가 화면을 오래 멈추지 않는지",
+        "ok": [r"확인 신호 — 모아 저장 빠름: \d+ms \(ISSUE-201\)"],
+        "bad": [r"모아 저장 ([2-9]\d\d|\d{4,})(\.\d+)?ms",
+                r"창 동기화 ([2-9]\d\d|\d{4,})(\.\d+)?ms",
                 r"code_check ([2-9]\d\d|\d{4,})(\.\d+)?ms"],
-        "since": "2026-12-24",
+        "since": "2026-12-24 12:36",   # 이때 고친 판으로 켜짐 — 앞 기록은 고치기 전
     },
     196: {
         "what": "뒤에 뜬 확인 창을 띠 옆 맨 위로 · 띠에서 묻지 않고 이어서",
@@ -635,7 +636,7 @@ def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry])
     bad_pats = [re.compile(str(x)) for x in bad_raw]
 
     if not ok_pats:
-        bad_hits = [e for e in entries if e.time[:10] >= since and _match_any(bad_pats, e.text)]
+        bad_hits = [e for e in entries if e.time[:len(since)] >= since and _match_any(bad_pats, e.text)]
         last_bad = bad_hits[-1] if bad_hits else None
         return CheckResult(
             issue=issue,
@@ -653,7 +654,7 @@ def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry])
     ok_hits: list[LogEntry] = []
     bad_hits: list[LogEntry] = []
     for entry in entries:
-        if since and entry.time[:10] < since:
+        if since and entry.time[:len(since)] < since:
             continue
         if bad_pats and _match_any(bad_pats, entry.text):
             bad_hits.append(entry)

@@ -19,6 +19,8 @@ import socket
 from datetime import datetime
 from pathlib import Path
 
+import atomic_file
+
 TAKEOVER_INPUT_SEC = 60   # 이 초 안에 사람 입력이 있으면 '지금 이 PC 를 쓰는 중'
 SYNC_WAIT_SEC = 180       # 앞 담당의 마지막 저장이 내려오기를 기다리는 최대 초
 PENDING_MAX_DAYS = 3
@@ -50,11 +52,7 @@ def file_hash(path: Path) -> str:
 
 def write_writer(path: Path, pc: str, config_hash: str, since: str | None = None) -> dict:
     data = {"pc": pc, "since": since or datetime.now().isoformat(timespec="seconds"), "config_hash": config_hash}
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_file.write_text(path, json.dumps(data, ensure_ascii=False, indent=2))
     return data
 
 
@@ -88,11 +86,7 @@ def pending_files(config: Path) -> list[Path]:
 def write_pending(path: Path, pc: str, base: dict, ours: dict, at: str | None = None) -> dict:
     data = {"pc": pc, "at": at or datetime.now().isoformat(timespec="microseconds"),
             "base": base, "ours": ours}
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_file.write_text(path, json.dumps(data, ensure_ascii=False, indent=2))
     return data
 
 

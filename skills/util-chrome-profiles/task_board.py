@@ -299,7 +299,8 @@ def checklist(board: dict, keys: list[str]) -> list[dict]:
     tasks = board.get("tasks") or {}
     for key in keys:
         pat = re.compile(r"(?<![\w-])" + re.escape(key) + r"(?![\w-])")
-        hits = [t for t in tasks.values() if pat.search(t["text"]) or pat.search(t["files"])]
+        hits = [t for t in tasks.values()   # 글자부터 있나 보고 정규식 — 2초마다 일 수백 개를 훑어 느렸다(ISSUE-201)
+                if (key in t["text"] and pat.search(t["text"])) or (key in t["files"] and pat.search(t["files"]))]
         rows = [{"id": t["id"], "status": status_head(t["status"]), "done": is_done(t["status"]),
                  "owner": ((board.get("owners") or {}).get(t["id"]) or [""])[0]} for t in hits]
         open_rows = [r for r in rows if not r["done"]]

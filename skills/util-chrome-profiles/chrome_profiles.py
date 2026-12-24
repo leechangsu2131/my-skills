@@ -15569,6 +15569,12 @@ class Manager(QMainWindow):
         remote = getattr(self, "remote", None)
         keep_system_awake(self._awake or bool(remote and remote.holding))
 
+    def settle_awake(self) -> None:
+        """다시 켜는 동안 미리 막아 둔 절전을 진짜 까닭(원격·시각 예약)대로 맞춘다(ISSUE-236)."""
+        self._apply_awake()
+        remote = getattr(self, "remote", None)
+        confirm_signal(236, "다시 켜는 동안 절전 막기 이어짐 — 지금 " + ("막는 중" if self._awake or (remote and remote.holding) else "까닭 없어 풂"))
+
     def run_spent_schedule(self) -> None:
         """예약 시각이 지났으면 풀린 소진 계정을 연다 — 저장 담당 PC(지금 사람이 쓰는 PC)만, 사람이 1분 손 뗐을 때.
         연 계정은 닫을 때 기록이 '다시 열림'이 되어 다시 안 연다. 그날 안에 늦게 풀리는 것도 풀리는 대로."""
@@ -23567,9 +23573,11 @@ class Manager(QMainWindow):
         self._closing = True   # 못 읽어도 미루지 않고 지금 저장(ISSUE-220)
         self.save()
         self.write_work_chats(force=True)
-        import taskbar_id
-        for hwnd in list(self.windows):
-            taskbar_id.restore_window(hwnd)
+        if not (self._auto_restarting or getattr(self, "_manual_restarting", False)):
+            # 다시 켤 때는 묶은 채 둔다 — 풀었다 다시 묶을 때마다 탐색기가 그림을 새로 읽다 빈 그림이 됐다(ISSUE-236)
+            import taskbar_id
+            for hwnd in list(self.windows):
+                taskbar_id.restore_window(hwnd)
         if self.dashboard:
             self.dashboard.stop()
         self._uninstall_app_switch_hook()
@@ -23606,6 +23614,8 @@ def main():
                 widget.statusBar().showMessage(f"오류가 있었습니다: {value} — error.log 에 적음", 30000)
 
     sys.excepthook = log_exception
+    if "--restarted" in sys.argv:   # 앞 판이 끝나는 순간 절전 막기가 비어 바로 잠들었다(ISSUE-236) — 먼저 막아 겹치게 하고, 1분 뒤 진짜 까닭대로
+        keep_system_awake(True)
     old_pid = code_update.arg_value(sys.argv, "--wait-pid")
     if old_pid and old_pid.isdigit():   # 새 판으로 다시 켠 것: 앞 판이 끝나길 기다림(ISSUE-084)
         code_update.wait_for_exit(int(old_pid))
@@ -23636,7 +23646,9 @@ def main():
             f"확인 신호 — 대신 확인 {name}: {result['state']} {result['passed']}/{result['total']} (ISSUE-227)", result["failed"][:5]))
     except Exception as exc:   # 이것 때문에 매니저가 안 켜지지 않게
         automation_log("대신 확인 준비 실패 (ISSUE-227)", [f"{type(exc).__name__}: {exc}"])
-    window.main_gc = main_gc.MainThreadGc(user_idle_seconds)
+    if "--restarted" in sys.argv:
+        QTimer.singleShot(60_000, window.settle_awake)
+    window.main_gc = main_gc.MainThreadGc(user_idle_seconds, on_slow=lambda text: automation_log("UI 멈춤", [text]))
     window.main_gc.start()
     gc_timer = QTimer(window)
     gc_timer.timeout.connect(window.main_gc.tick)
@@ -23645,6 +23657,7 @@ def main():
     QTimer.singleShot(1500, window.start_scan)   # 20초 타이머를 기다리지 않고 바로 읽기 시작(ISSUE-234)
     QTimer.singleShot(3000, window.start_dashboard_server)   # 현황판 서버는 늘 켜 둠(탭은 안 엶, ISSUE-073)
     mark_ok = taskbar_id.mark_window(int(window.winId()), __file__, data_dir(SKILL) / "app_icon.ico")
+    QTimer.singleShot(10_000, lambda: taskbar_id.reload_button(int(window.winId())))   # 새 단추 그림이 빈 채로 남던 것(ISSUE-236)
     confirm_signal(127, f"작업표시줄 독립 단추: use_own={own_ok} · mark={bool(mark_ok)} (눈으로: Python 묶임 없이 따로)")
     sys.exit(app.exec())
 

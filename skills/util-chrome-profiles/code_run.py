@@ -6,11 +6,19 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
-# 기본은 Claude Code — 이 PC 의 gemini CLI 는 로그인이 안 돼 인증 창을 기다리며 멈췄다(12-18 총괄 시험).
+# 기본은 반중력(안티그래비티) — 맡기기 스킬이 계정을 고르고, 다 막혔으면 코덱스(교사 12-25 "대신 돌리기 정도는 반중력이", ISSUE-230).
+ANTIGRAVITY = "antigravity"
+DEFAULT_CLI = ANTIGRAVITY
+DELEGATE = Path(__file__).resolve().parents[1] / "util-ai-delegate" / "delegate.py"
+# 나이스·에듀파인도 이미 자동화된 것은 반중력(교사 12-25). 학생 성적·생기부·상담 글과 비밀값 파일을 다루는 명령만 Claude 로(util-ai-delegate SKILL '언제 쓰나')
+_KEEP_CLAUDE_RE = re.compile(r"semester-grading|neis_grading|neis_counsel|성적|생기부|상담|\.env\b", re.I)
+# Claude 로 돌릴 때(12-25 까지는 이것이 기본) — 이 PC 의 gemini CLI 는 로그인이 안 돼 인증 창을 기다리며 멈췄다(12-18 총괄 시험).
 # claude 가 PATH 에 없으면 VS Code 확장의 claude.exe(가장 새 판)를 쓴다. {prompt} 는 --allowedTools 앞에(뒤면 도구 목록으로 읽힘).
-DEFAULT_CLI = "claude -p {prompt} --allowedTools Bash,Read,Glob,Grep"
+CLAUDE_CLI = "claude -p {prompt} --allowedTools Bash,Read,Glob,Grep"
 # 지시문(코드 포함)은 명령줄이 아니라 표준 입력으로 넘긴다 — 윈도우의 gemini·claude 는 npm .cmd 라 cmd.exe 를
 # 거치는데, 여러 줄 글은 잘리고 & | % " 같은 글자는 명령으로 읽힐 수 있다(총괄 검토 12-18). 명령줄엔 영문 한 줄만.
 STDIN_HINT = "Follow the instructions given on standard input."
@@ -132,9 +140,13 @@ def _split_cli_tokens(raw: str) -> list[str]:
     return cleaned
 
 
-def cli_argv(cfg: dict | None, prompt: str = "") -> list[str]:
-    """공유 설정 `code_run_cli` 로 CLI 인자 목록을 만든다."""
+def cli_argv(cfg: dict | None, prompt: str = "", code: str = "") -> list[str]:
+    """공유 설정 `code_run_cli` 로 CLI 인자 목록을 만든다. 예전 기본값(CLAUDE_CLI)이 저장돼 있으면 새 기본(반중력)으로 본다."""
     raw = (cfg or {}).get("code_run_cli") or DEFAULT_CLI
+    if raw == CLAUDE_CLI:
+        raw = DEFAULT_CLI
+    if raw == ANTIGRAVITY and _KEEP_CLAUDE_RE.search(code):
+        raw = CLAUDE_CLI
     if isinstance(raw, str):
         tokens = _split_cli_tokens(raw.strip() or DEFAULT_CLI)
     elif isinstance(raw, (list, tuple)):
@@ -150,6 +162,8 @@ def cli_argv(cfg: dict | None, prompt: str = "") -> list[str]:
 
 def cli_display_name(argv: list[str], prompt: str) -> str:
     """미리보기·로그에 표시할 CLI 명령 이름(프롬프트 본문 제외)."""
+    if argv == [ANTIGRAVITY]:
+        return "반중력(막히면 코덱스)"
     shown = [a for a in argv if a not in (prompt, STDIN_HINT)]
     return " ".join(shown) if shown else (argv[0] if argv else "gemini")
 
@@ -171,8 +185,24 @@ def resolve_exe(name: str) -> str | None:
     return str(exes[-1]) if exes else None
 
 
+def _run_antigravity(cwd: Path | str, timeout: int, prompt: str) -> tuple[int | None, str]:
+    """맡기기 스킬로 돌린다. 명령이 필요해 --full, 오류가 나도 다른 계정이 같은 명령을 또 돌리지 않게 --once."""
+    exe = Path(sys.executable)
+    python = str(exe.with_name("python.exe")) if exe.name.lower() == "pythonw.exe" else str(exe)
+    fd, name = tempfile.mkstemp(prefix="code-run-", suffix=".md")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(prompt)
+        return run_cli([python, str(DELEGATE), "run", "--full", "--once", "--timeout", str(max(60, timeout - 60)),
+                        "--cd", str(cwd), "--prompt-file", name], cwd, timeout)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
 def run_cli(argv: list[str], cwd: Path | str, timeout: int = TIMEOUT, input_text: str | None = None) -> tuple[int | None, str]:
     """셸 없이·창 없이 CLI 를 실행하고 (종료 코드 — 시간 초과면 None, 끝 60줄) 을 돌려준다. 지시문은 input_text(표준 입력)."""
+    if argv == [ANTIGRAVITY]:
+        return _run_antigravity(cwd, timeout, input_text or "")
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     kwargs = {
         "capture_output": True,

@@ -450,7 +450,7 @@ class AnswerCard(QWidget):
         self.run_btn = QPushButton("▶ 대신 돌리기")
         self.run_btn.setAutoDefault(False)
         self.run_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.run_btn.setToolTip("명령을 한 번 더 보여 주고, 확인하면 이 PC 에서 돌립니다. 끝나면 결과를 이 대화에 보낼 수 있습니다.")
+        self.run_btn.setToolTip("명령을 한 번 더 보여 주고, 확인하면 이 PC 에서 반중력이 돌립니다. 끝나면 결과를 이 대화에 보낼 수 있습니다.")
         self.run_btn.clicked.connect(self._handle_run_clicked)
         ans_body.addWidget(self.run_btn, 0, Qt.AlignmentFlag.AlignLeft)
 

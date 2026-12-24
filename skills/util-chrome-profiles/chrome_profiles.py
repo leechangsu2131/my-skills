@@ -21333,7 +21333,7 @@ class Manager(QMainWindow):
         st = self.windows[fg]
         repo = self.group_repo(st["key"]) or MY_SKILLS_REPO
         prompt = code_run.build_prompt(block["code"], block.get("lang", ""), repo)
-        argv = code_run.cli_argv(self.cfg, prompt)
+        argv = code_run.cli_argv(self.cfg, prompt, block["code"])
         cli_label = code_run.cli_display_name(argv, prompt)
         dangers = code_run.danger_words(block["code"])
 

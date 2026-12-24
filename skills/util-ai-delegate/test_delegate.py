@@ -108,6 +108,25 @@ def test_quota_fails_over_to_next_account(monkeypatch, tmp_path, capsys):
     assert "done" in capsys.readouterr().out
 
 
+def test_once_stops_after_failure_but_still_skips_blocked_accounts(monkeypatch, tmp_path):
+    """크롬 매니저 '대신 돌리기'(cp#230): 실패한 명령을 다른 계정이 또 돌리지 않는다. 사용량이 막힌 계정은 넘어간다."""
+    use_tmp_data(monkeypatch, tmp_path)
+    state = d._state()
+    for name in ("a2", "a3"):
+        state["codex"][name] = {"email": "", "paused_until": None, "last_used": None, "status": "ok"}
+    d._save(state)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    calls = []
+
+    def fake_run(engine, cmd, env, cwd, timeout, input_data=None):
+        calls.append(engine)
+        return (1, "", "Usage limit reached. Try again in 3 hours") if len(calls) == 1 else (1, "", "boom")
+
+    monkeypatch.setattr(d, "_run_process", fake_run)
+    assert d.main(["run", "--engine", "codex", "--once", "do it"]) == 1
+    assert len(calls) == 2
+
+
 def test_long_codex_prompt_uses_stdin(monkeypatch, tmp_path, capsys):
     use_tmp_data(monkeypatch, tmp_path)
     monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")

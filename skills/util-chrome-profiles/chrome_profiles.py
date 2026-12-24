@@ -866,8 +866,9 @@ def reply_finish_state(text: str) -> tuple[str, str]:
 _NOTHING_LEFT_RE = re.compile(r"(?:해\s*줄\s*일|선생님\s*확인|해\s*주실\s*일)\s*[:：]\s*없음")
 _LOOK_ONLY_RE = re.compile(r"보시면\s*됩니다[.\s]*$")   # '…칸을 보시면 됩니다' — 볼 것만 있고 정할 것·돌릴 것이 없음
 _STILL_NEEDS_RE = re.compile(r"승인\s*대기|합칠까요|정하시면|(?:정해|골라|실행해|돌려|전해|붙여|말해)\s*주(?:세요|시면)")
-_MY_THANKS_RE = re.compile(r"^(?:(?:아주|정말|너무|응|네|오|와|굿)[\s,~!.]*)*(?:좋다|좋아요?|좋네요?|좋습니다|됐어요?|됐다|됐네|고마워요?|고맙습니다|감사(?:합니다|해요)?"
+_MY_THANKS_RE = re.compile(r"^(?:(?:아주|정말|너무|응|네|오|와|굿)[\s,~!.]*)*(?:되었(?:다|어요?|습니다)|좋다|좋아요?|좋네요?|좋습니다|됐어요?|됐다|됐네|고마워요?|고맙습니다|감사(?:합니다|해요)?"
                            r"|잘\s*(?:된다|돼요?|되네요?|했어요?)|완벽(?:해요?|하다)?)(?:[\s,~!.ㅎㅋ]|$)")
+_CLOSED_OFFER_RE = re.compile(r"하실\s*일은?\s*(?:더\s*)?없(?:습니다|어요|음)[.\s]*$")
 _MORE_WORK_RE = re.compile(r"남은\s*(?:일|것|작업)|남았|아직|다음\s*(?:단계|은|에는)|\[상태\]")
 
 
@@ -895,6 +896,9 @@ def ready_for_new_work(text: str, mine: str = "") -> bool:
         after = tail[left[-1].end():]
         return not _STILL_NEEDS_RE.search(after) and not _tail_is_asking(after[-REPLY_TAIL_CHARS:])
     thanks = _drop_clock(mine or "").strip()
+    if (len(thanks) <= 40 and _MY_THANKS_RE.search(thanks) and "?" not in thanks + clean and len(clean) <= 400
+            and _CLOSED_OFFER_RE.search(clean) and not _STILL_NEEDS_RE.search(clean)):
+        return True   # '되었다' → '혹시 …이면 알려 주세요. 그냥 마치자는 뜻이면 더 하실 일은 없습니다'(ISSUE-238, 164)
     return bool(len(thanks) <= 40 and "?" not in thanks and _MY_THANKS_RE.search(thanks) and len(clean) <= 400
                 and not _MORE_WORK_RE.search(clean) and not _STILL_NEEDS_RE.search(clean)
                 and reply_finish_state(clean)[0] not in ("asking", "midway"))
@@ -1189,6 +1193,8 @@ def reply_status(info: dict | None, paused: bool = False) -> str:
     last = msgs[-1]
     if last["who"] == "나":
         return "보낸 뒤 대기"
+    if cut_by_usage(last["text"]):   # 답을 쓰다 끊김 — '계속'을 눌러야 이어진다(ISSUE-238, 187)
+        return "일시 중지"
     if chat_ready(info):   # '해줄 일: 없음' — text 엔 '없음'이 빠져 물음으로 보인다(ISSUE-229, 193)
         return "끝남"
     return "내 답 필요" if is_asking_reply(last["text"]) else "끝남"
@@ -1207,7 +1213,8 @@ def live_close_record(record) -> bool:
 
 
 # 답을 쓰다 사용량으로 끊기면 claude.ai 가 그 답 맨 끝에 붙이는 안내(뒤에는 메시지 시각만 온다) — 끝난 답이 아니다(ISSUE-196)
-_CUT_BY_USAGE_RE = re.compile(r"(?:일시 중지됨\s*:.{0,80}제공|사용량 제한이 초기화되는 시각\s*:).{0,40}$")
+_CUT_BY_USAGE_RE = re.compile(r"(?:일시 중지됨\s*:.{0,80}제공|사용량 제한이 초기화되는 시각\s*:"
+                              r"|계속하면\s*Claude\s*가?\s*멈춘\s*지점부터\s*이어서\s*진행).{0,40}$")   # 뒤엣것은 [계속]·[다시 시도] 단추만 있는 안내(ISSUE-238, 187)
 
 
 def cut_by_usage(text: str) -> bool:
@@ -1294,6 +1301,9 @@ def work_kind(open_: bool, status: str, chat: dict | None, pause_until: datetime
     if pause_until:
         left = "풀림 시각 지남" if pause_until <= now_dt else f"{pause_until:%H:%M} 풀림"
         return "stopped", f"{left} · " + ("작업 중 멈춤" if interrupted else "멈추기 전 일은 끝남")
+    msgs = (chat or {}).get("messages") or []
+    if open_ and status != "답하는 중" and msgs and msgs[-1].get("who") == "Claude" and cut_by_usage(msgs[-1].get("text")):
+        return "stopped", "쓰다가 끊긴 답 — '계속'을 눌러야 이어짐"
     if open_ and returned and interrupted and status != "답하는 중":   # 풀린 뒤에도 내 메시지에 답이 없음 → 아직 멈춘 일
         return "stopped", "풀림 — 내 메시지에 답이 없어요, 이어서 시킬 수 있어요"
     if not open_:
@@ -12961,7 +12971,11 @@ class Manager(QMainWindow):
         other = self.viewing_other(hwnd) if hwnd else None
         if other:   # 확인차 옛 대화를 보는 중 — 카드는 작업 대화 기준(ISSUE-131), 보는 대화는 옆에 흐리게
             status, last, chat_title, reply = other["status"], "", other["title"] or chat_title, None
-        settled = old = ""
+        settled = old = by_board = ""
+        if other and status in ("", "끝남"):   # 하던 대화의 답을 못 읽었어도 작업표에 끝났다고 있으면 끝난 일(ISSUE-237, 167 의 T190)
+            top = next((r for r in self.recent_chats.get(key) or () if r.get("url") == other["url"]), {})
+            board, _index, merged = self.board_index(group_name or self.group_of(key))
+            by_board = "" if top.get("running") else group_now.board_done(chat_title, board, merged)
         if reply:
             said = last_reply_text(reply.get("chat"))
             old = group_now.old_day(said) if status in ("내 답 필요", "끝남") else ""
@@ -13011,6 +13025,8 @@ class Manager(QMainWindow):
                                                        int((time.time() - (reply or {}).get("still_since", time.time())) // 60)))
         if (not kind or kind == "idle") and hwnds and not reply and not other and self.is_claude_window(hwnd):   # 가려져 못 읽는 Claude 창
             kind, kind_note = "unread", "못 읽음 — 다른 창에 가려져 Chrome 이 페이지를 안 그림, [창 앞으로]로 확인"
+        if by_board and kind in ("done", "idle"):
+            kind, kind_note = "done", f"작업표에 {by_board} 완료"
         if blocked and kind in ("done", "idle"):   # 막힘은 교사가 풀 일 → ❓ 칸
             kind, kind_note = "ask", "🚧 일지 막힘"
         if key in self.manual_continue and status != "답하는 중" and not hard:
@@ -13031,12 +13047,19 @@ class Manager(QMainWindow):
         f_state, f_note = reply_finish_state(reply_text) if (kind == "done" and status == "끝남" and reply_text) else ("", "")
         finished = f_state == "finished"
         finish_note = f_note if finished else ""
+        if by_board and kind == "done":
+            finished, finish_note = True, f"작업표에 {by_board} 완료"
+            confirm_signal(237, f"작업표로 끝난 일 알아봄: {self.short_name(self.sid(key))} {by_board}")
         if settled:
             finished, finish_note, kind_note = True, settled, settled
         if hwnds:   # 열린 창은 지금 읽은 답으로
             ready = kind == "done" and status == "끝남" and not other and chat_ready((reply or {}).get("chat"))
             finished = finished or ready
             fresh, mark = ready and not is_foreground_window(hwnd) and not self.unfinished_top(key, chat_url), reply_mark(last)
+            if by_board and kind == "done":   # 떠 있는 옛 대화도 끝난 것이어야 — 누르면 그 창을 새 대화로 옮긴다
+                shown = (self.replies.get(hwnd) or {}).get("chat")
+                fresh = chat_ready(shown) and not is_foreground_window(hwnd) and not self.unfinished_top(key, chat_url)
+                mark = reply_mark(last_reply_text(shown))
         else:       # 닫힌 계정은 닫을 때 적어 둔 것으로(사용량이 돌아온 뒤에만)
             fresh, mark = can_resume and record_finished(closed) and bool(closed.get("ready")), reply_mark((closed or {}).get("last", ""))
         fresh = bool(fresh and not queued and not blocked and not self.is_memo(key) and not self.is_claude_excluded(key)
@@ -15667,6 +15690,9 @@ class Manager(QMainWindow):
             eligible = []
             for row in candidates:
                 key, record = row[0], row[-1]
+                if record.get("state") == "done" and cut_by_usage(record.get("last")):   # 문구를 몰라 '답 받음'으로 적었던 기록(ISSUE-238)
+                    record["state"] = "interrupted"
+                    confirm_signal(238, f"끊긴 답인데 끝남으로 적힌 기록 고침: {self.short_name(self.sid(key))}")
                 if record.get("state") not in ("interrupted", "unknown"):
                     continue
                 if not self.group_of_key(key) or self.group_of_key(key) == UNGROUPED or self.is_memo(key) or self.is_claude_excluded(key):

@@ -98,6 +98,16 @@ def merged_refs(board: dict | None) -> set[tuple[str, str]]:
     return out
 
 
+def board_done(title: str, board: dict | None, merged: set | None = None) -> str:
+    """대화 제목에 적힌 일이 작업표에서 모두 끝났으면 그 번호('T190'), 하나라도 남았거나 번호가 없으면 ''."""
+    tasks, refs = (board or {}).get("tasks") or {}, refs_in(title)
+    merged = merged_refs(board) if merged is None else merged
+    for kind, no in refs:
+        if not (task_board.is_done(str((tasks.get(no) or {}).get("status") or "")) if kind == "T" else (kind, no) in merged):
+            return ""
+    return "·".join({"MR": "!", "PR": "#", "T": ""}[k] + n for k, n in refs)
+
+
 def find_task(refs: list[tuple[str, str]], board: dict | None, index: dict | None = None) -> str:
     """번호들 가운데 작업표에서 뜻을 아는 첫 일 번호. 없으면 ''."""
     tasks = (board or {}).get("tasks") or {}
@@ -250,7 +260,7 @@ def _state(card: dict, info: dict, following: list[str]) -> str:
         return {"내 답 필요": "ask", "일시 중지": "stopped", "끝남": "hold" if card.get("task_now") else ""}.get(last, "unread")
     if kind == "stopped":
         closed = card.get("closed") or {}
-        return "stopped" if card.get("task_now") or closed.get("state") in ("interrupted", "asking") else ""
+        return "stopped" if card.get("task_now") or "끊긴 답" in str(card.get("kind_note") or "") or closed.get("state") in ("interrupted", "asking") else ""
     if card.get("old") or card.get("fresh"):
         return ""
     if kind == "ask":

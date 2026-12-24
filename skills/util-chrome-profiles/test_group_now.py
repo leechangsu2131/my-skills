@@ -290,3 +290,51 @@ def test_todo_says_whose_turn_when_someone_took_over(tmp_path, monkeypatch, qapp
     finally:
         mgr.replies = {}
         mgr.close()
+
+
+@pytest.mark.parametrize("title,done", [
+    ("T184 곱셈 수모형 조작판 수정", "T184"), ("MR !146 · T185", "!146·T185"), ("T184 · T177", ""),   # T177 은 진행 중
+    ("T999 모르는 일", ""), ("오늘 수업", ""), ("MR !999", "")])
+def test_board_done(title, done):
+    assert gn.board_done(title, BOARD) == done
+
+
+def test_unread_work_chat_is_finished_when_the_board_says_so(tmp_path, monkeypatch, qapp):
+    """167: 하던 T190 대화는 안 읽혔지만 작업표에 완료, 창에는 끝난 T101 대화가 떠 있음."""
+    cp = pytest.importorskip("chrome_profiles")
+    from test_chrome_profiles_ui import _make_manager
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        key, base = "Profile 1", "https://claude.ai/chat/00000000-0000-0000-0000-00000000000"
+        monkeypatch.setattr(mgr, "is_claude_window", lambda _h: True)
+        monkeypatch.setattr(cp, "win_title", lambda _h: "T101 수업방 - Claude")
+        monkeypatch.setattr(cp, "is_foreground_window", lambda _h: False)
+        monkeypatch.setattr(mgr, "group_of", lambda _k: "홈페이지")
+        mgr.task_boards = {"홈페이지": {**BOARD, "error": ""}}
+        mgr.windows = {7: {"key": key, "chat_url": base + "1", "folder": "x"}}
+        sid = mgr.sid(key)
+        history = mgr.cfg.setdefault("chat_history", {})[sid] = {base + "2": {"title": "T184 곱셈"}, base + "1": {"title": "T101 수업방"}}
+        mgr.work_chats_records = {sid: {"url": base + "2", "title": "T184 곱셈"}}
+        top = {"url": base + "2", "title": "T184 곱셈", "unread": True, "running": False}
+        mgr.recent_chats[key] = [top]
+        mgr.recent_tops = {key: top}
+
+        def shown(text):
+            mgr.replies = {7: {"status": "끝남", "chat": {"streaming": False, "messages": [{"who": "Claude", "text": text, "full": text}]}}}
+            return mgr.dashboard_card(key, cp.datetime.now(), [], group_name="홈페이지")
+
+        c = shown("마쳤어요. 사용자가 결정하거나 해줄 일: 없음")
+        assert c["kind"] == "done" and c["finished"] and c["fresh"] and "작업표에 T184 완료" in c["kind_note"]
+        c = shown("이제 고치겠습니다")                           # 떠 있는 대화가 안 끝났으면 새 일로 옮기지 않는다
+        assert c["finished"] and not c["fresh"]
+        top["running"] = True
+        assert shown("해줄 일: 없음")["kind"] == "idle"          # 지금 일하는 중
+        top["running"] = False
+        history[base + "2"]["status"] = "내 답 필요"
+        assert shown("해줄 일: 없음")["kind"] == "ask"           # 물음이 남은 것을 봤으면 그대로
+        history[base + "2"].pop("status")
+        history[base + "2"]["title"] = "T177 도장"
+        assert not shown("해줄 일: 없음")["finished"]            # 작업표에서 진행 중
+    finally:
+        mgr.windows, mgr.replies = {}, {}
+        mgr.close()

@@ -273,3 +273,53 @@ def test_unread_wakes_after_30_seconds_once_per_window_interval(tmp_path, monkey
         assert wakes == [(42, 0), (42, 0)]
     finally:
         mgr.close()
+
+
+# ───── ISSUE-238: 187 '계속'을 눌러야 하는 창 · 164 마침 인사 뒤 ─────
+NOTICE = "무료 사용량이 소진되어 일시 중지되었습니다. 계속하면 Claude가 멈춘 지점부터 이어서 진행합니다."
+CUT_187 = "「찍어서 비교하기」를 넣고 시험하겠습니다. " + NOTICE + " 12월 24일 오후 3:23"
+CLOSED_164 = ("다행입니다. 혹시 휴대폰이나 태블릿에서 「선택해제」가 눌리는 것을 확인하셨다는 뜻이면, 어떤 기기였는지 알려 주세요. "
+              "일지에 ✅(선생님 실제 기기 확인)로 적어 두겠습니다. 그냥 마치자는 뜻이면 더 하실 일은 없습니다.")
+
+
+def _talk(mine, text):
+    return {"streaming": False, "messages": [{"who": "나", "text": mine}, {"who": "Claude", "text": text, "full": text}]}
+
+
+def test_cut_answer_is_waiting_for_continue_not_done():
+    import usage_pause
+    assert usage_pause.is_no_time_spent(NOTICE) and cp.cut_by_usage(NOTICE)   # 두 곳이 같은 안내를 아는가
+    chat = _talk("놓고 나서 찍던가 해야지", CUT_187)
+    assert cp.reply_status(chat) == "일시 중지" and cp.close_state(chat) == "interrupted" and not cp.chat_ready(chat)
+    kind, note = cp.work_kind(True, "일시 중지", chat, None, None, datetime.now())
+    assert kind == "stopped" and "'계속'" in note
+    quoted = _talk("왜 멈췄어?", f"화면에 「{NOTICE}」가 떠서 멈췄던 것입니다. 지금은 이어서 고쳤고 시험도 모두 통과했으며 저장소에 올려 두었습니다.")
+    assert cp.reply_status(quoted) == "끝남"                                  # 답 속에서 그 문구를 말한 것
+
+
+def test_wrong_done_record_is_repaired_before_auto_resume(tmp_path, monkeypatch, qapp):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        record = {"state": "done", "last": CUT_187, "title": "곱셈"}
+        fine = {"state": "done", "last": DONE, "title": "끝난 일"}
+        monkeypatch.setattr(mgr, "spent_targets", lambda _n: [("a", "", record), ("b", "", fine)])
+        monkeypatch.setattr(mgr, "spent_open_targets", lambda _n: [])
+        seen = []
+        monkeypatch.setattr(cp.auto_resume, "should_run", lambda *a: (seen.append(a[3]), (False, "시험"))[1])
+        monkeypatch.setattr(mgr, "group_of_key", lambda _k: "홈페이지")
+        mgr._run_auto_resume(datetime.now().timestamp())
+        assert record["state"] == "interrupted" and fine["state"] == "done"
+        assert seen == [1]   # 이어서 대상은 끊긴 것 하나뿐
+    finally:
+        mgr.close()
+
+
+@pytest.mark.parametrize("mine,text,ready", [
+    ("되었다 오전 6:34", CLOSED_164, True),
+    ("되었다", CLOSED_164.replace("알려 주세요.", "알려 주시겠어요?"), False),      # 진짜 물음
+    ("이것도 고쳐 줘", CLOSED_164, False),                                       # 마침 인사가 아님
+    ("되었다", "좋습니다. 색을 정해 주세요. 그 밖에 더 하실 일은 없습니다.", False)])
+def test_closing_words_after_thanks(mine, text, ready):
+    chat = _talk(mine, text)
+    assert cp.chat_ready(chat) is ready
+    assert cp.reply_status(chat) == ("끝남" if ready else "내 답 필요")

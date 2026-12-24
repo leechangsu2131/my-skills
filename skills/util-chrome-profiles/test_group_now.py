@@ -1,0 +1,166 @@
+"""ISSUE-232 그룹이 지금 하는 일 — 실제 답·작업표(2026-12-25 홈페이지·투자)에서 뽑은 꼴."""
+from datetime import date
+
+import group_now as gn
+import pytest
+
+BOARD = {
+    "tasks": {
+        "T174": {"text": "(선생님 요청 2026-12-23) 글쓰기 연습장 3 「의견을 제시하는 글」: 문제 상황 찾기", "status": "완료(12-24)"},
+        "T176": {"text": "(선생님 요청 2026-12-23) 교사용 관리 종합 페이지: 한 페이지에 모아", "status": "완료(12-24 닫음)"},
+        "T177": {"text": "(선생님 요청 2026-12-23 「시작」) 내 그림 도장을 3D 공작소에 넣기: 제작 화면", "status": "진행(claude-web-166)"},
+        "T184": {"text": "(제안, claude-code 12-24) 곱셈 연습 수모형 조작판 고치기: ① 단추 그림", "status": "완료(12-24)"},
+        "T185": {"text": "(선생님 승인 2026-12-24) 학생 「시험 미션」 만들기(`docs/P.md`): 표", "status": "완료(12-24: MR !144·!146 합침)"},
+        "T188": {"text": "(요청) 첫 화면 교사 칸 정리. T176 !135 가지 위에 쌓음", "status": "완료(12-24 합침 MR !139)"},
+        "T191": {"text": "(선생님 요청 「라운지(방과후)」) 1단계: 방향 단추·키를 누르고 있으면 계속 걷기, 방 화면", "status": "진행"},
+    },
+    "merges": [{"subject": "[antigravity-1] Merge branch 'task/T184-mul-blocks' into 'main' (MR !142)"}],
+}
+
+
+@pytest.mark.parametrize("tid,name", [
+    ("T174", "글쓰기 연습장 3 「의견을 제시하는 글」"), ("T177", "내 그림 도장을 3D 공작소에 넣기"),
+    ("T185", "학생 「시험 미션」 만들기"), ("T191", "방향 단추·키를 누르고 있으면 계속 걷기, 방 화면")])
+def test_topic_from_board_text(tid, name):
+    assert gn.topic(BOARD["tasks"][tid]["text"]) == name
+
+
+def test_merge_number_finds_its_own_job():
+    index = gn.merge_index(BOARD)
+    assert index[("MR", "142")] == "T184"      # 합침 커밋의 가지 이름
+    assert index[("MR", "146")] == "T185"      # 상태 칸 'MR !144·!146'
+    assert index[("MR", "135")] == "T176"      # 'T176 !135' — 그 말을 적은 T188 이 아니다
+
+
+@pytest.mark.parametrize("card,job", [
+    ({"chat_title": "MR !142", "first_title": "T184 곱셈 수모형 조작판 수정"}, ("T184", "곱셈 연습 수모형 조작판 고치기")),
+    ({"chat_title": "학생 이미지 도장 제작", "task_now": "T177"}, ("T177", "내 그림 도장을 3D 공작소에 넣기")),
+    ({"chat_title": "T17 · T30", "first_title": "아이스크림미디어 기업분석"}, ("", "아이스크림미디어 기업분석")),
+    ({"chat_title": "MR !64 · T17", "first_title": "DART 오류 메시지 API 키 가리기 (MR !64)"}, ("", "DART 오류 메시지 API 키 가리기")),
+    ({"chat_title": "", "closed": {"title": "라운지 개선 ✅"}}, ("", "라운지 개선")),
+    ({"chat_title": "MR !999"}, ("", "MR !999")),
+])
+def test_job_of_card(card, job):
+    assert gn.job_of(card, BOARD, gn.merge_index(BOARD)) == job
+    assert gn.job_of(card, None)[1]             # 작업표가 없어도 이름은 있다
+
+
+def test_question_already_settled():
+    merged = gn.merged_refs(BOARD)
+    assert "이미 합쳐짐" in gn.settled_question("(먼저) MR !146을 합칠까요?", BOARD, merged)   # 165
+    assert not gn.settled_question("MR !146 과 !999 를 합칠까요?", BOARD, merged)
+    assert not gn.settled_question("MR !146 화면에서 어느 색이 좋을까요?", BOARD, merged)
+    assert not gn.settled_question("합칠까요?", BOARD, merged)
+
+
+@pytest.mark.parametrize("text,day", [
+    ("답을 기다리고 있어요. 12월 1일 오전 6:10", "12/1"), ("끝. 12월 1일", "12/1"), ("끝. 12월 24일 오후 5:28", ""),
+    ("끝. 오전 3:41", ""), ("마감은 12월 1일입니다", ""), ("끝. 12월 30일", "12/30")])
+def test_old_day(text, day):
+    assert gn.old_day(text, date(2026, 12, 25)) == day
+
+
+def card(name, kind="done", **more):
+    return {"key": name, "name": name, "kind": kind, "open": True, "hwnd": int(name), **more}
+
+
+def test_lines_join_people_on_the_same_job():
+    ask = "선생님이 같이 정해 보자고 하신 질문이야. " * 4
+    cards = [
+        card("166", task_now="T177", job={"id": "T177", "name": "도장"}, chat_title="도장"),
+        card("182", chat_title="MR !64 · T30", first_title="77 검토", job={"id": "", "name": "77 검토"}),
+        card("181", chat_title="MR !64 · T17", first_title="DART 키 가리기 (MR !64)", job={"id": "", "name": "DART 키 가리기"}),
+        card("171", job={"id": "", "name": "하이닉스 보류"}), card("172", "ask", job={"id": "", "name": "하이닉스 기준"}),
+        card("189", "stopped", open=False, closed={"state": "interrupted"}, job={"id": "T193", "name": "별 줍기"}),
+        card("163", fresh=True, job={"id": "T174", "name": "글쓰기"}), card("162", old="12/1", job={"id": "", "name": "정리"}),
+        card("168", "run", job={"id": "", "name": "종합 페이지"}),
+    ]
+    infos = {
+        "182": {"reply": "해주실 일 claude-web-1427 “!64 검토 댓글 반영해줘”", "mine": "검토해줘", "at": "2026-12-24T17:30"},
+        "181": {"reply": "선생님 확인: 없음 (코드 확인은 182가 합니다)", "mine": "MR !64 의 검토 댓글을 네가 대신 반영해 줘", "at": "2026-12-25T04:03"},
+        "171": {"mine": ask, "todo": "비율을 정하시면 됩니다"}, "172": {"mine": ask},
+    }
+    rows = gn.lines(cards, infos, {"166", "182", "181", "1427"})
+    assert [(r["icon"], r["text"]) for r in rows] == [
+        ("✍", "168 · 종합 페이지"),
+        ("❓", "171·172 · 하이닉스 보류"),                 # 똑같이 시킨 말 = 같은 일
+        ("🔗", "181 → 182 검토 차례 · DART 키 가리기"),    # 더 늦게 말한 181 의 말이 지금 상태
+        ("🔨", "166 · 도장"),
+        ("⏸", "189 · 별 줍기"),
+        ("💤", "쉼 163"),
+        ("🕰", "오래된 대화 162(12/1)"),
+    ]
+    assert cards[1]["job"]["name"] == "검토: DART 키 가리기"
+    assert rows[2]["key"] == "182"                       # 누르면 다음 차례인 창
+
+
+def test_lines_limit_and_empty():
+    rows = gn.lines([card(str(n), "run", job={"id": "", "name": f"일 {n}"}) for n in range(100, 110)], {}, set())
+    assert len(rows) == gn.LINE_MAX + 1 and rows[-1]["text"] == "외 3가지"
+    assert gn.lines([], {}, set()) == []
+
+
+def test_tabs_and_card_use_the_same_lines(tmp_path, monkeypatch, qapp):
+    """매니저 길 그대로: 카드 → 그룹 줄 → 작업 탭·할 일 탭."""
+    cp = pytest.importorskip("chrome_profiles")
+    from test_chrome_profiles_ui import _make_manager
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        state = mgr.dashboard_state()
+        group = next(g for g in state["groups"] if g["cards"])
+        assert isinstance(group["now"], list) and all("job" in c for c in group["cards"])
+        line = {"icon": "🔗", "state": "next", "who": "181 → 182", "name": "DART", "text": "181 → 182 검토 차례 · DART",
+                "tip": "다음 사람 차례", "key": group["cards"][0]["key"], "hwnd": 0}
+        group["now"] = [line]
+        todo = [{"text": "▶ 160: 이어서", "key": "a", "bundle": "returned", "who": "160"},
+                {"text": "❓ 168: 종합 페이지 — 맞는지", "key": "b", "bundle": "ask", "who": "168"},
+                {"text": "▶ 182: 이어서", "key": "c", "bundle": "returned", "who": "182"},
+                {"text": "🕰 샤한", "key": "d", "bundle": "old", "who": "샤한(12/18)"}]
+        state["todo"] = todo
+        assert [r["text"] for r in cp.bundle_todo(todo)] == [
+            "❓ 168: 종합 페이지 — 맞는지", "▶ 하던 일을 이을 수 있는 계정 2: 160 · 182", "🕰 오래된 물음 1: 샤한(12/18)"]
+        monkeypatch.setattr(mgr, "dashboard_state", lambda *a, **k: state)
+        if hasattr(mgr, "recent_dashboard_state"):
+            monkeypatch.setattr(mgr, "recent_dashboard_state", lambda *a, **k: state)
+        mgr.show()
+        mgr.right_tabs.setCurrentIndex(0)
+        mgr.refresh_task_tabs()
+        tree = [mgr.task_tree.topLevelItem(i) for i in range(mgr.task_tree.topLevelItemCount())]
+        assert any(r.childCount() and r.child(0).text(0) == "🔗 181 → 182 검토 차례 · DART" for r in tree)
+        mgr.right_tabs.setCurrentIndex(1)
+        mgr.refresh_task_tabs()
+        first = mgr.todo_tree.topLevelItem(0)
+        assert first.childCount() == 3 and first.child(0).text(0).startswith("❓ 168")
+    finally:
+        mgr.close()
+
+
+def test_settled_and_old_questions_leave_the_todo_list(tmp_path, monkeypatch, qapp):
+    cp = pytest.importorskip("chrome_profiles")
+    from test_chrome_profiles_ui import _make_manager
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        key = "Profile 1"
+        mgr.windows = {}
+        monkeypatch.setattr(mgr, "is_claude_window", lambda _h: True)
+        monkeypatch.setattr(cp, "win_title", lambda _h: "시험 미션 - Claude")
+        monkeypatch.setattr(cp, "is_foreground_window", lambda _h: False)
+        monkeypatch.setattr(mgr, "group_of", lambda _k: "홈페이지")
+        mgr.task_boards = {"홈페이지": {**BOARD, "error": ""}}
+        mgr.windows = {7: {"key": key, "chat_url": "https://claude.ai/chat/00000000-0000-0000-0000-000000000007", "folder": "x"}}
+
+        def todo_and_card(text):
+            mgr.replies = {7: {"status": "내 답 필요", "chat": {"messages": [{"who": "Claude", "text": text}], "streaming": False}}}
+            todo = []
+            return todo, mgr.dashboard_card(key, cp.datetime.now(), todo, group_name="홈페이지")
+
+        todo, c = todo_and_card("해줄 일: MR !146을 합칠까요?")
+        assert not [t for t in todo if t.get("bundle") in ("ask", "old")] and c["kind"] == "done" and "이미 합쳐짐" in c["kind_note"]
+        todo, c = todo_and_card("해줄 일: MR !999를 합칠까요?")
+        assert [t["bundle"] for t in todo] == ["ask"] and c["kind"] == "ask"
+        old = cp.datetime.now() - cp.timedelta(days=9)
+        todo, c = todo_and_card(f"MR !999를 합칠까요? {old.month}월 {old.day}일 오전 6:10")
+        assert [t["bundle"] for t in todo] == ["old"] and c["old"] == f"{old.month}/{old.day}"
+    finally:
+        mgr.windows = {}
+        mgr.close()

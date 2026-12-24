@@ -18,6 +18,7 @@
 - 공문을 처리했으면 방법(이름·번호 없이)은 그 스킬 문서에, 우리 학교에서 한 일은 업무 폴더 `_업무기록\<연도> <업무> 처리기록.md` 에 적는다([절차](skills/admin-edufine/references/gongmun-handling-workflow.md)).
 
 ## 다른 AI 작업자 관리(오케스트레이션)
+- 3D 모형·보고서·한글 문서처럼 잘하는 창이 정해진 일은 [docs/knowhow/specialists.md](docs/knowhow/specialists.md) 표를 먼저 보고 그 창에 맡기거나 이어 간다.
 - 교사가 "현황", "작업자들 어때"라고 하면 `python tools/work_status.py --fetch --md` 로 시작하는 `docs/ORCHESTRATION.md` 0-1 순서를 돈다.
 - 작업자 브랜치·PR 검토·합치기, `docs/TASKS.md` 상태 정리, 빈 작업자에게 줄 프롬프트는 `docs/ORCHESTRATION.md` 절차대로. 작업자 규칙은 `docs/WORKER_GUIDE.md`, 검토 에이전트는 `.claude/agents/reviewer.md`.
 - 작업자에게 일을 주거나 P 일을 직접 하기 전에 `python tools/claim_task.py <번호> --check`(로컬 CLI 작업자는 `start_worker.ps1 -Task <번호>`). **수업 비서 묶음이 먼저**이고, TASKS 일이 떨어지면 `claim_task.py --next` 가 열린 이슈가 있는 다른 스킬(S8)을 준다. ChatGPT 웹에는 맡기지 않는다.

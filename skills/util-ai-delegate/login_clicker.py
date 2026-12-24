@@ -15,9 +15,12 @@ import argparse
 import ctypes
 import os
 import sys
+import threading
 import time
 
 import uiautomation as auto
+
+import quiet_window
 
 GOOGLE_BUTTONS = ("Google 계정으로 계속", "Continue with Google")
 CONTINUE = ("계속", "Continue", "허용", "Allow")
@@ -68,19 +71,9 @@ def _doc_url(doc):
 
 
 def _bring_front(hwnd):
-    u = ctypes.windll.user32
-    if u.IsIconic(hwnd):
-        u.ShowWindow(hwnd, 9)   # SW_RESTORE
-    me = ctypes.windll.kernel32.GetCurrentThreadId()
-    fg = u.GetForegroundWindow()
-    fg_thread = u.GetWindowThreadProcessId(fg, None) if fg else 0
-    attached = bool(fg_thread and fg_thread != me and u.AttachThreadInput(me, fg_thread, True))
-    try:
-        u.BringWindowToTop(hwnd)
-        u.SetForegroundWindow(hwnd)
-    finally:
-        if attached:
-            u.AttachThreadInput(me, fg_thread, False)
+    """그리게만 하면 되므로 되도록 안 보이게(ISSUE-120), 안 될 때만 앞으로."""
+    if not quiet_window.draw(hwnd):
+        quiet_window.bring_front(hwnd)
 
 
 def _pages():
@@ -91,6 +84,7 @@ def _pages():
             continue
         if w.NativeWindowHandle in OLD_WINDOWS:   # 시작 전부터 있던 창(옛 로그인·작업자 대화)은 건드리지 않는다
             continue
+        quiet_window.keep(w.NativeWindowHandle)
         docs = [d for d, _ in auto.WalkControl(w, maxDepth=12) if d.ControlTypeName == "DocumentControl"]
         if not any(_doc_url(d) for d in docs) and time.time() - FRONTED.get(w.NativeWindowHandle, 0) > 8:
             # 뒤에 있거나 최소화된 창은 Chrome 이 페이지를 안 그려 접근성에 안 보인다 → 앞으로(8초에 한 번).
@@ -107,7 +101,7 @@ def _pages():
             url = (vp.Value if vp else "") or ""
             if url:
                 SEEN.add(url.split("?")[0][:80])
-            if any(k in url for k in ("openai.com", "accounts.google.com", "localhost:1455", "127.0.0.1:1455", "antigravity.google")):
+            if any(k in url for k in LOGIN_HOSTS):
                 yield w, doc, url
 
 
@@ -130,7 +124,8 @@ def _click(c, why):
         pattern = c.GetPattern(auto.PatternId.InvokePattern)
         if pattern:
             pattern.Invoke()
-        else:
+        else:   # 진짜 마우스 — 안 보이게 잘라 둔 창이면 그 자리의 다른 창이 눌리므로 먼저 앞으로
+            quiet_window.reveal(c.GetTopLevelControl().NativeWindowHandle)
             c.Click(simulateMove=False, waitTime=0.3)
         print(f"눌렀음: {why} — {name!r}", flush=True)
         LAST_CLICK = (why, name)
@@ -180,6 +175,7 @@ def _memo_step(w, ctrls, url, email):
             code, why = mail_code.wait_code(email, mail_code._env(), STARTED, wait=120)
             if not code:
                 print(f"NEED_CODE {why} — 메일에서 코드를 보고 창에 직접 넣으세요(기다림)", flush=True)
+                quiet_window.reveal(w.NativeWindowHandle)
             CODE_STATE["code"] = code
         if not CODE_STATE.get("code"):
             return None   # 사람이 넣는 중 — 기다린다
@@ -194,6 +190,7 @@ def _memo_step(w, ctrls, url, email):
             if not CODE_STATE.get("pw_told"):
                 CODE_STATE["pw_told"] = True
                 print("NEED_PASSWORD .env 에 이 계정 비밀번호가 없음 — 창에 직접 넣으세요(기다림)", flush=True)
+                quiet_window.reveal(w.NativeWindowHandle)
             return None
         box = next((c for c in edits if any(k in c.Name for k in ("비밀번호", "Password"))), edits[0] if edits else None)
         if box and nxt:
@@ -240,7 +237,7 @@ def step(email):
         if "openai.com/log-in" in url or "openai.com/sign" in url:
             for c in buttons:
                 if any(k in c.Name for k in GOOGLE_BUTTONS):
-                    w.SetActive()
+                    _bring_front(w.NativeWindowHandle)
                     return "clicked" if _click(c, "Google 로 계속") else None
         if "accounts.google.com" in url and "challenge/pwd" in url:
             # 구글 비밀번호 화면: 환경 변수 LOGIN_CLICKER_PASSWORD(부르는 쪽이 중앙 .env 에서 넘김)로 채운다. 값은 출력하지 않는다.
@@ -250,18 +247,19 @@ def step(email):
             box = next((c for c in ctrls if c.ControlTypeName == "EditControl"), None)
             nxt = next((c for c in buttons if c.Name.strip() in ("다음", "Next")), None)
             if box and nxt:
-                w.SetActive()
+                _bring_front(w.NativeWindowHandle)
                 vp = box.GetPattern(auto.PatternId.ValuePattern)
                 if vp:
                     vp.SetValue(password)
                 else:
+                    quiet_window.reveal(w.NativeWindowHandle)
                     box.Click(simulateMove=False)
                     auto.SendKeys(password, interval=0.01, waitTime=0.1)
                 return "clicked" if _click(nxt, "비밀번호 넣고 다음") else None
         if "accounts.google.com" in url:
             for c in buttons:  # 동의·앱 확인 화면에도 이메일이 보이므로 '계속'·'로그인'을 먼저
                 if c.Name.strip() in GOOGLE_CONFIRM:
-                    w.SetActive()
+                    _bring_front(w.NativeWindowHandle)
                     return "clicked" if _click(c, "구글 동의 계속") else None
             # 계정 고르기 화면: 이메일이 적힌 링크(Invoke 됨)를 먼저, 없으면 목록 칸
             picks = sorted((c for c in ctrls if email.lower() in c.Name.lower()),
@@ -269,16 +267,59 @@ def step(email):
                            if c.ControlTypeName in ("HyperlinkControl", "ButtonControl", "ListItemControl", "TextControl") else 9)
             for c in picks[:1]:
                 if c.ControlTypeName in ("ButtonControl", "HyperlinkControl", "ListItemControl", "TextControl"):
-                    w.SetActive()
+                    _bring_front(w.NativeWindowHandle)
                     return "clicked" if _click(c, "구글 계정 고르기") else None
         for c in buttons:  # 동의·Codex '계속'
             if c.Name.strip() in CONTINUE:
-                w.SetActive()
+                _bring_front(w.NativeWindowHandle)
                 return "clicked" if _click(c, "계속") else None
     return None
 
 
+STOP = threading.Event()   # 부르는 쪽(delegate)이 로그인이 끝났다고 알림
+LOGIN_HOSTS = ("openai.com", "accounts.google.com", "localhost:1455", "127.0.0.1:1455", "antigravity.google")
+
+
+def _watch_parent():
+    """부르는 쪽이 표준 입력을 닫으면(끝났거나 꺼졌으면) 정리하고 끝낸다 — 바로 죽이면 잘라 둔 창이 점으로 남는다."""
+    sys.stdin.read()
+    STOP.set()
+    time.sleep(8)   # 큰 줄기가 메일을 기다리는 중이면 못 듣는다 → 모양만 되돌리고 끝
+    quiet_window.restore_all()
+    os._exit(0)
+
+
+def _clean_up(caught, code):
+    """우리가 연 창을 닫는다. 로그인 화면이 아니거나, 못 끝냈는데 사람이 보고 있는 창은 둔다."""
+    try:
+        mail = sys.modules.get("webmail_code")
+        if mail:
+            mail.close()
+        front = ctypes.windll.user32.GetForegroundWindow()
+        for w in auto.GetRootControl().GetChildren():
+            hwnd = w.NativeWindowHandle
+            if hwnd not in caught or (code != 0 and hwnd == front):
+                continue
+            urls = [u for u in (_doc_url(d) for d, _ in auto.WalkControl(w, maxDepth=12) if d.ControlTypeName == "DocumentControl") if u]
+            if urls and all(any(k in u.split("?")[0] for k in LOGIN_HOSTS) for u in urls):
+                w.GetWindowPattern().Close()
+    except Exception as exc:
+        print(f"창 정리 건너뜀: {type(exc).__name__}", flush=True)
+    finally:
+        quiet_window.restore_all()
+
+
 def main(argv=None):
+    caught = []
+    code = 1
+    try:
+        code = _main(argv, caught)
+        return code
+    finally:
+        _clean_up(caught[0].found if caught else [], code)
+
+
+def _main(argv, caught):
     for s in (sys.stdout, sys.stderr):
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8")
@@ -287,7 +328,10 @@ def main(argv=None):
     ap.add_argument("--profile", default="", help="크롬 프로필 폴더(예: 'Profile 23', 'Default') — 주면 그 창만")
     ap.add_argument("--seconds", type=int, default=180)
     ap.add_argument("--memo", action="store_true", help="구글 아닌 메모 계정: 이메일·비밀번호·메일 코드로 로그인")
+    ap.add_argument("--parent", action="store_true", help="delegate 가 부를 때: 표준 입력이 닫히면 정리하고 끝")
     a = ap.parse_args(argv)
+    if a.parent:
+        threading.Thread(target=_watch_parent, daemon=True).start()
     global PROFILE_ID, MEMO, STARTED
     from datetime import datetime, timedelta, timezone
     MEMO = a.memo
@@ -306,6 +350,9 @@ def main(argv=None):
             mail_code.prepare(a.email, mail_code._env())
         except Exception as exc:
             print(f"메일함 준비 실패: {type(exc).__name__} {str(exc)[:80]}", flush=True)
+    mine = PROFILE_ID or ("Chrome.UserData.GuestProfile" if MEMO else "")
+    if mine:   # 곧 부르는 쪽이 여는 로그인 창을 잡아 안 보이게(ISSUE-120)
+        caught.append(quiet_window.catch(lambda h: _aumid(h) == mine))
     print("READY", flush=True)
     try:
         step(None)  # 옛 콜백 코드만 모은다(아무것도 누르지 않음)
@@ -314,6 +361,8 @@ def main(argv=None):
     end = time.time() + a.seconds
     last, same = None, 0
     while time.time() < end:
+        if STOP.is_set():
+            return 0
         try:
             result = step(a.email)
         except Exception as exc:  # 화면이 바뀌는 중 요소가 사라짐(COM 오류) — 다음 번에 다시 본다 (12-12 162 에서 죽음)

@@ -864,3 +864,52 @@ for line in sys.stdin:
     limits, _ = real("a", "codex")
     assert limits["used_percent"] == 29.0
     assert (home / "seen.txt").read_text().split() == ["initialize", "initialized", "account/rateLimits/read"]
+
+
+def test_quiet_window_redraws_after_manager_reset_and_falls_back(monkeypatch):
+    """ISSUE-120: 매니저가 모양을 되돌린 창은 다시 안 보이게 · pywin32 없는 PC 는 전처럼 앞으로."""
+    import pytest
+    pytest.importorskip("uiautomation")
+    import login_clicker as lc
+    import quiet_window as q
+    fronted = []
+    monkeypatch.setattr(q, "bring_front", fronted.append)
+    monkeypatch.setattr(q, "qv", None)
+    lc._bring_front(5)
+    assert fronted == [5]
+    did, shown, marks = [], {7: 0}, set()
+    monkeypatch.setattr(q, "qv", SimpleNamespace(
+        _shown=shown, marked=lambda h: h in marks, nudge=lambda h: None,
+        hide=lambda h: (did.append("hide"), shown.pop(h, None)),
+        show=lambda h: (did.append("show"), shown.update({h: 0}), marks.add(h), True)[-1]))
+    monkeypatch.setattr(q, "win32gui", SimpleNamespace(GetForegroundWindow=lambda: 1, IsIconic=lambda h: False))
+    monkeypatch.setattr(q, "_guard", object())
+    monkeypatch.setattr(q.time, "sleep", lambda s: None)
+    lc._bring_front(7)
+    lc._bring_front(7)
+    assert did == ["hide", "show"] and fronted == [5]
+    marks.clear()   # 매니저가 되돌림 → 읽기 전에 다시
+    q.keep(7)
+    q.keep(8)       # 우리 창이 아니면 안 건드림
+    assert did == ["hide", "show"] * 2
+    q.reveal(7)     # 사람에게 넘긴 창은 다시 숨기지 않는다
+    q.keep(7)
+    assert did == ["hide", "show"] * 2 + ["hide"] and fronted == [5, 7]
+
+
+def test_protected_naver_id_asks_person_once(monkeypatch, capsys):
+    """ISSUE-120: 네이버 보호조치 화면이면 그 창을 앞으로 꺼내 알리고, 로그인을 거듭하지 않는다."""
+    import pytest
+    pytest.importorskip("uiautomation")
+    import webmail_code as w
+    win = SimpleNamespace(NativeWindowHandle=9)
+    monkeypatch.setattr(w, "_docs", lambda: [(win, None, "https://nid.naver.com/user2/help/idSafetyRelease")])
+    monkeypatch.setattr(w, "_named", lambda doc, depth=40: [SimpleNamespace(Name="회원님의 아이디를 보호하고 있습니다.", ControlTypeName="TextControl")])
+    opened, shown = [], []
+    monkeypatch.setattr(w, "_open", opened.append)
+    monkeypatch.setattr(w.quiet_window, "reveal", shown.append)
+    monkeypatch.setattr(w, "OPENED", [9])
+    monkeypatch.setattr(w, "BLOCKED", set())
+    assert w._inbox("a@naver.com", {}) is None and w._inbox("a@naver.com", {}) is None
+    assert shown == [9] and len(opened) == 1 and w.OPENED == []
+    assert "보호조치" in capsys.readouterr().out

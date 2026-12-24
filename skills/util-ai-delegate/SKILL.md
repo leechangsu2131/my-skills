@@ -162,6 +162,7 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 - 앱(ChatGPT 데스크톱) 계정을 바꾸면 `codex default` 의 '막힘 ~날짜'는 옛 계정 것이 남는다 — 앱 계정에 사용량이 있으면 `resume codex default` 뒤 `run --account default` (→ ISSUE-014).
 - 계정 줄의 `only_pc` 는 대문자 `COMPUTERNAME` 으로 보존한다. 자동 선택에선 다른 PC 전용을 빼고 이 PC 전용을 같은 엔진 맨 앞에 두되, `--account` 로 직접 주면 쓴다. `_run`·`_accounts` 앞에서는 `_sync_default_email(state)` 로 Codex `default` 줄 이메일을 `~/.codex/auth.json` 에 맞추고, 바뀌었으면 옛 `paused_until`·`used_percent`·`resets_at`·`day` 를 비운다 (→ ISSUE-110).
 - `agy.exe` 는 스스로 새 판으로 바꾸느라 사라진다 — 여럿을 함께 돌리기 전에 `_update_agy()` 로 혼자 먼저 바꾸고, `_run_process` 가 기다렸다 다시 하고, 못 읽은 계정은 `accounts --refresh` 끝에 ⚠ 로 나온다. '남은 0%·다시 참'이 지난 날짜면 옛 값 (→ ISSUE-114).
+- 로그인·메일 창은 `quiet_window` 로 안 보이게 다룬다. 진짜 마우스 클릭 전에는 꼭 `reveal`(잘린 창은 그 자리의 다른 창이 눌린다), 읽기 전에는 `keep`(매니저가 처음 본 창의 모양을 되돌린다), 클리커는 `terminate` 대신 표준 입력을 닫아 끝낸다 (→ ISSUE-120).
 - 창의 앱 ID 는 크롬 프로필 매니저가 `MySkills.*` 로 바꿔 둔다 — `login_clicker._aumid` 로만 읽는다(원래 값을 돌려줌) (→ ISSUE-119).
 - 코덱스 지금 사용량은 `codex app-server` 의 `account/rateLimits/read` 로 읽는다(`_read_codex_live`). 첫 대화 전 계정은 '다시 참'이 늘 지금+30일로 나오므로 `resets_at` 을 비워 둔다 — 적으면 `start` 가 건너뛴다. 매니저 칸은 엣지에만 있는 계정이면 `edge:acct:<메일>` (→ ISSUE-118).
 - CLI 호출은 `_run_process`로 모으고 시험에서는 이 함수를 흉내 내 실제 CLI를 부르지 않는다 (→ ISSUE-001).

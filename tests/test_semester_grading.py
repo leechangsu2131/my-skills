@@ -392,3 +392,32 @@ def test_brief_and_review_sheet_warn_on_shared_records(tmp_path, monkeypatch):
         lines = md.read_text(encoding="utf-8").splitlines()
         assert "누구의 행동인지" in next(x for x in lines if "둘이 적힌 일" in x)
         assert "누구의 행동인지" not in next(x for x in lines if "혼자 적힌 일" in x)
+
+
+def _bulk(first, second, now):
+    return {"stdntCd": "1", "sbjtNm": "국어", "sbjtCd": "01", "gnrlzOpiCn1": first, "gnrlzOpiCn2": second, "gnrlzOpiCn": now}
+
+
+def test_bulk_plan_space_is_default_and_never_appends_twice():
+    rows = [_bulk("가함.", "나함.", "가함."), _bulk("가함.", "나함.", "가함. 나함."), _bulk("가함.", "", "가함."), _bulk("", "나함.", "")]
+    got = neis_grading.bulk_plan(rows)
+    assert got["want"] == {0: "가함. 나함.", 1: "가함. 나함.", 2: "가함.", 3: "나함."}
+    assert (got["add"], got["merged"], got["rebreak"]) == ([0, 3], [1], [])
+
+
+def test_bulk_plan_newline_adds_and_rebreaks():
+    rows = [_bulk("가함.", "나함.", "가함."), _bulk("가함.", "나함.", "가함. 나함."), _bulk("가함.", "나함.", "가함.\r\n나함."),
+            _bulk("가함.", "", "가함."), _bulk("", "나함.", "")]
+    got = neis_grading.bulk_plan(rows, newline=True)
+    assert got["want"] == {0: "가함.\n나함.", 1: "가함.\n나함.", 2: "가함.\n나함.", 3: "가함.", 4: "나함."}
+    assert (got["add"], got["rebreak"], got["odd"], got["twice"]) == ([0, 4], [1], [], [])
+    # 저장한 뒤 다시 돌리면 고칠 줄이 없다
+    again = neis_grading.bulk_plan([{**r, "gnrlzOpiCn": got["want"][i]} for i, r in enumerate(rows)], newline=True)
+    assert again["add"] == again["rebreak"] == []
+
+
+def test_bulk_plan_leaves_doubled_and_edited_rows_alone():
+    rows = [_bulk("가함.", "나함.", "가함. 나함. 나함."), _bulk("가함.", "나함.", "고친 글. 나함.")]
+    got = neis_grading.bulk_plan(rows, newline=True)
+    assert got["want"] == {0: "가함. 나함. 나함.", 1: "고친 글. 나함."}
+    assert (got["twice"], got["odd"], got["add"], got["rebreak"]) == ([0], [1], [], [])

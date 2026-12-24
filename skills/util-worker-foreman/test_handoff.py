@@ -749,3 +749,14 @@ def test_manager_config_falls_back_to_onedrive(tmp_path, monkeypatch):
     monkeypatch.setattr(ho, "manager_shared_dir", lambda: tmp_path / "nowhere")
     with pytest.raises(SystemExit, match="설정 파일을 못 찾음"):
         ho.group_repo("홈페이지")
+
+
+def test_finish_ignores_flaws_already_on_main():
+    """전부터 있던 흠은 막지 않고, 더 넓어진 넘침·처음 보는 오류·다른 너비는 막는다(ISSUE-064)."""
+    base = ["index.html 390px 가로 넘침 27px", "school.html 820px 스크립트 오류: localhost:8870 blocked by CORS"]
+    fresh, old = ho.already_there(["index.html 390px 가로 넘침 27px", "school.html 820px 스크립트 오류: localhost:8812 blocked by CORS"], base)
+    assert fresh == [] and len(old) == 2
+    fresh, old = ho.already_there(["index.html 390px 가로 넘침 60px", "index.html 820px 가로 넘침 5px",
+                                   "school.html 820px 스크립트 오류: x is not defined"], base)
+    assert len(fresh) == 3 and old == []
+    assert ho.already_there(["a.html 390px 가로 넘침 9px"], [])[0] == ["a.html 390px 가로 넘침 9px"]

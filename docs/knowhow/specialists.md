@@ -14,7 +14,7 @@
 - **특화된 일 하나 = claude.ai 프로젝트 하나.** 대화가 길어지거나 바뀌어도 지침·파일이 남는다. 일 하나마다 새 대화는 그대로.
 - 프로젝트 지침의 원본은 `specialists/<일>.md` 에 둔다. 담당 창이 막히면 같은 지침으로 다른 계정에 만들 수 있다.
 - 프로젝트 주소는 여기 적지 않는다. 매니저가 계정별로 저장한다(공유 설정 `project_ids`, 화면은 `manage_project_ids`). 현황판 `new_chat` 에 `"project": "<이름>"`.
-- **그룹(깃허브·홈페이지·투자·옵시디언) 안의 특화는 이 표에 넣지 않는다.** 그쪽은 계정이 아니라 저장소의 `skills/` 로 나눠 쓴다(`foreman.py skills <그룹>`·`pick`, → util-worker-foreman ISSUE-053 '잘하는 일').
+- **그룹(깃허브·홈페이지·투자·옵시디언) 안의 특화는 이 표에 넣지 않는다.** 요령은 저장소의 `skills/` 에 두고, 계정은 주제마다 주 담당·예비만 정한다(공유 설정 `worker_roles`, util-chrome-profiles ISSUE-118) (`foreman.py skills <그룹>`·`pick`, → util-worker-foreman ISSUE-053 '잘하는 일').
 
 ## 쓰는 법
 - 담당 창이 사용량으로 멈췄거나 바쁘면 다른 창에 맡기되, 이 표의 특징과 그 창의 스킬 내용을 지시문에 붙인다.

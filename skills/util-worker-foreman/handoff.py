@@ -159,11 +159,12 @@ def _is_review_word(word: str) -> bool:
 
 
 def role_bonus(card: dict, cfg: dict, words: list[str]) -> tuple[int, list[str]]:
-    """역할 점수(topics 겹치는 낱말마다 +2, 검토·합치기 낱말에 해당 역할 +3)와 why 설명 목록(ISSUE-056)."""
+    """역할 점수(주 담당 topics 낱말마다 +2, 예비 backup 낱말마다 +1, 검토·합치기 낱말에 해당 역할 +3)와 why 설명 목록(ISSUE-056)."""
     role = fm.card_role(card, cfg)
     if not role:
         return 0, []
     topics = [str(t).strip() for t in (role.get("topics") or []) if str(t).strip()]
+    backup = [str(t).strip() for t in (role.get("backup") or []) if str(t).strip()]
     keys: list[str] = []
     for w in words:
         wl = w.strip().lower()
@@ -171,6 +172,7 @@ def role_bonus(card: dict, cfg: dict, words: list[str]) -> tuple[int, list[str]]
             keys.append(wl)
     bonus = 0
     matched_topics: list[str] = []
+    matched_backup: list[str] = []
     for k in keys:
         hits = [t for t in topics if k in t.lower() or t.lower() in k]
         if hits:
@@ -178,9 +180,16 @@ def role_bonus(card: dict, cfg: dict, words: list[str]) -> tuple[int, list[str]]
             for t in hits:
                 if t not in matched_topics:
                     matched_topics.append(t)
+            continue
+        spare = [t for t in backup if k in t.lower() or t.lower() in k]
+        if spare:
+            bonus += 1
+            matched_backup += [t for t in spare if t not in matched_backup]
     notes: list[str] = []
     if matched_topics:
         notes.append(f"전문: {', '.join(matched_topics)}")
+    if matched_backup:
+        notes.append(f"예비: {', '.join(matched_backup)}")
     if (role.get("role") or "") == "검토·합치기" and any(_is_review_word(k) for k in keys):
         bonus += 3
         notes.append("역할: 검토·합치기")

@@ -4953,7 +4953,8 @@ def test_work_column_and_card_follow_latest_work_and_ask_text(qapp, tmp_path, mo
         assert card2["kind"] == "ask" and card2["kind_note"] == "질문으로 끝남"
         assert card2["chat_title"] == "#293 검토 · #294 · ISSUE-017"
         assert card2["first_title"] == "PR289 검토 · T128 GitHub 레포지토리 충돌 확인"
-        assert card2["ask_text"].startswith("accounts --refresh") and len(card2["ask_text"]) <= 80
+        assert card2["ask_text"].startswith("accounts --refresh") and "알려 주세요" in card2["ask_text"]   # 온전한 물음은 풍선에(ISSUE-233)
+        assert card2["ask_short"]
     finally:
         mgr.close()
 

@@ -415,7 +415,7 @@ def ask_rows(groups: list[dict] | None, waiting=(), snoozed=(), since: dict | No
             ask_text = str(card.get("ask_text") or "").strip()
             chat_title = str(card.get("chat_title") or "").strip()
             job = str((card.get("job") or {}).get("name") or "")
-            snippet = " ".join((ask_text or job or chat_title).split())[:60]
+            snippet = " ".join((str(card.get("ask_short") or "") or ask_text or job or chat_title).split())[:60]
             prefix = "↑" if is_waiting else "?"
             text = f"{prefix} " + " ".join(x for x in (who, snippet) if x)
             since_val = since_map.get(url) if url in since_map else (since_map.get(card.get("key")) if not url else None)

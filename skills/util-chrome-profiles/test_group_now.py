@@ -45,6 +45,27 @@ def test_job_of_card(card, job):
     assert gn.job_of(card, None)[1]             # 작업표가 없어도 이름은 있다
 
 
+@pytest.mark.parametrize("card,tid,name,nos", [
+    ({"chat_title": "MR !142", "first_title": "T184 곱셈"}, "T184", "곱셈 연습", ["!142", "T184"]),
+    ({"chat_title": "T17 · T30", "first_title": "검토 (MR !64)"}, "", "검토", ["!64"]),
+    ({"chat_title": "PR #295"}, "", "PR #295", []),            # 이름에 이미 있으면 되풀이 안 함
+    ({"chat_title": "라운지"}, "", "라운지", []),
+])
+def test_numbers_beside_the_name(card, tid, name, nos):
+    assert gn.numbers(card, tid, name) == nos
+
+
+def test_number_is_shown_on_row_and_group_line(qapp):
+    import side_bar as sb
+    c = card("164", chat_title="MR !142", job={"id": "T184", "name": "곱셈 연습", "nos": ["!142", "T184"]}, task_now="T184")
+    info = sb.card_line(c)
+    assert info["task"] == "곱셈 연습" and info["hour"] == "!142" and "번호: !142 T184" in info["tooltip"]
+    closed = sb.card_line({**c, "chat_title": "", "open": False, "closed": {"title": "PR289 검토 · T128"}})
+    assert closed["hour"] == ""                                # 제목에 번호가 이미 있는 닫힌 창
+    row = gn.lines([c], {}, set())[0]
+    assert row["text"] == "164 · 곱셈 연습 (!142 T184)" and "!142 T184" in sb.NowLine(row, None).text().replace("\u2060", "")
+
+
 def test_question_already_settled():
     merged = gn.merged_refs(BOARD)
     assert "이미 합쳐짐" in gn.settled_question("(먼저) MR !146을 합칠까요?", BOARD, merged)   # 165
@@ -131,6 +152,37 @@ def test_tabs_and_card_use_the_same_lines(tmp_path, monkeypatch, qapp):
         mgr.refresh_task_tabs()
         first = mgr.todo_tree.topLevelItem(0)
         assert first.childCount() == 3 and first.child(0).text(0).startswith("❓ 168")
+    finally:
+        mgr.close()
+
+
+def test_group_now_is_not_recomputed_until_something_changes(tmp_path, monkeypatch, qapp):
+    pytest.importorskip("chrome_profiles")
+    from test_chrome_profiles_ui import _make_manager
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        calls = {"job": 0, "lines": 0}
+        job_of, lines = gn.job_of, gn.lines
+        monkeypatch.setattr(gn, "job_of", lambda *a: (calls.__setitem__("job", calls["job"] + 1), job_of(*a))[1])
+        monkeypatch.setattr(gn, "lines", lambda *a: (calls.__setitem__("lines", calls["lines"] + 1), lines(*a))[1])
+        mgr.task_boards = {"홈페이지": {**BOARD, "error": ""}}
+
+        def cards():
+            return [{**card("181", chat_title="MR !142", first_title="T184 곱셈"), "viewing": False, "hwnd": 0},
+                    {**card("182", chat_title="MR !142", first_title="77 검토"), "viewing": False, "hwnd": 0, "task_now": ""}]
+
+        first = cards()
+        rows = mgr.add_group_now("홈페이지", first, [])
+        again = cards()
+        assert mgr.add_group_now("홈페이지", again, []) == rows and calls == {"job": 2, "lines": 1}
+        assert [c["job"] for c in again] == [c["job"] for c in first]
+        changed = cards()
+        changed[0]["kind"] = "run"
+        assert mgr.add_group_now("홈페이지", changed, []) != rows and calls == {"job": 2, "lines": 2}
+        mgr.task_boards = {"홈페이지": {**BOARD, "tasks": {**BOARD["tasks"], "T184": {"text": "새 이름으로 바꾼 일", "status": "진행"}}, "error": ""}}
+        renamed = cards()
+        mgr.add_group_now("홈페이지", renamed, [])
+        assert renamed[0]["job"]["name"] == "새 이름으로 바꾼 일"
     finally:
         mgr.close()
 

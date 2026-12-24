@@ -131,6 +131,15 @@ def job_of(card: dict, board: dict | None, index: dict | None = None) -> tuple[s
     return "", _cut(plain_title(first or title) or plain_title(title) or first or title, TOPIC_MAX)
 
 
+def numbers(card: dict, tid: str = "", name: str = "") -> list[str]:
+    """일 이름 뒤에 작게 붙일 번호 ['!142', 'T184'] — 합치기 번호 먼저. 이름에 이미 나온 번호는 뺀다."""
+    refs = refs_in(str(card.get("chat_title") or (card.get("closed") or {}).get("title") or ""))
+    refs = refs if any(k != "T" for k, _n in refs) else refs + refs_in(str(card.get("first_title") or ""))
+    out = [{"MR": "!", "PR": "#"}[k] + n for k, n in refs if k != "T"]
+    out += [tid] if tid else [] if out else [n for k, n in refs if k == "T"]   # 작업표에 없는 T 번호는 답에 스친 것일 수 있다
+    return [n for i, n in enumerate(out) if n not in out[:i] and not re.search(rf"{re.escape(n)}(?!\d)", name)]
+
+
 def is_review(title: str, mine: str) -> bool:
     """남의 일을 검토하는 대화인가 — 내가 시킨 말이나 제목으로. '검토 댓글을 반영해 줘'는 고치는 일."""
     head = " ".join(str(mine or "").split())[:160]
@@ -225,7 +234,7 @@ def lines(cards: list[dict], infos: dict[str, dict], names: set[str]) -> list[di
         mine = " ".join(str(info.get("mine") or "").split())
         following = next_people(info.get("reply", ""), me, names)
         marks = {r for r in refs_in(f"{card.get('chat_title') or ''} {card.get('first_title') or ''}") if r[0] != "T"}
-        rows.append({"card": card, "me": me, "id": job.get("id") or "", "name": job.get("name") or "", "next": following,
+        rows.append({"card": card, "me": me, "id": job.get("id") or "", "name": job.get("name") or "", "next": following, "nos": job.get("nos") or [],
                      "state": _state(card, info, following), "review": is_review(title, mine), "refs": marks,
                      "same": mine[:200] if len(mine) >= 80 else "", "at": str(info.get("at") or ""), "todo": info.get("todo") or "",
                      "order": order})
@@ -261,11 +270,13 @@ def lines(cards: list[dict], infos: dict[str, dict], names: set[str]) -> list[di
             who = "·".join(makers)
         icon, label = STATES[state]
         tid, name = next((m["id"] for m in members if m["id"]), ""), members[0]["name"]
+        nos = sorted(dict.fromkeys(n for m in members for n in m["nos"]), key=lambda n: n[0] not in "!#")   # 합치기 번호 먼저
+        nos = " ".join(nos[:3])   # 이름만으로는 어느 것인지 못 찾는다 — 번호도 같이(선생님 12-25)
         hour = f" · {lead['card'].get('hour')}" if state == "stopped" and lead["card"].get("hour") else ""
         tip = [f"{icon} {label}{hour}", " · ".join(x for x in (tid, name) if x)]
         tip += [f"{m['me']}: {_cut(m['todo'], 120)}" for m in live if m["todo"]]
         target = next((r["card"] for r in rows if after and r["me"] == after[0]), None) or lead["card"]
-        out.append({"icon": icon, "state": state, "who": who, "name": name, "text": f"{who} · {name}", "tip": "\n".join(tip),
+        out.append({"icon": icon, "state": state, "who": who, "name": name, "nos": nos, "text": f"{who} · {name}" + (f" ({nos})" if nos else ""), "tip": "\n".join(tip),
                     "key": target.get("key") or "", "hwnd": int(target.get("hwnd") or 0), "order": min(m["order"] for m in members)})
         shown |= {m["me"] for m in members}
     out.sort(key=lambda r: (_ORDER.index(r["state"]), r["order"]))

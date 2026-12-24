@@ -12378,9 +12378,15 @@ class Manager(QMainWindow):
         """카드마다 하는 일 이름(job)을 적고, 그룹이 지금 하는 일 줄을 만든다(ISSUE-232). 할 일의 ❓ 줄에는 무엇을 묻는지."""
         board, index, _merged = self.board_index(group)
         infos, by_key = {}, {}
+        jobs = self.__dict__.setdefault("_job_cache", {})   # 제목·작업표가 그대로면 다시 안 셈 — 3초마다 불린다(ISSUE-137)
         for c in cards:
-            tid, name = group_now.job_of(c, board, index)
-            c["job"] = {"id": tid, "name": name}
+            sig = (c.get("chat_title"), c.get("first_title"), c.get("task_now"), id(board),
+                   *((c.get(k) or {}).get("title") for k in ("closed", "left_chat", "recent")))
+            hit = jobs.get((group, c["key"]))
+            if not hit or hit[0] != sig:
+                tid, name = group_now.job_of(c, board, index)
+                hit = jobs[(group, c["key"])] = (sig, {"id": tid, "name": name, "nos": group_now.numbers(c, tid, name)}, board)
+            c["job"] = dict(hit[1])
             by_key[c["key"]] = c
             chat = (self.replies.get(c["hwnd"]) or {}).get("chat") if c["hwnd"] and not c["viewing"] else None
             says = last_reply_full(chat)
@@ -12391,10 +12397,25 @@ class Manager(QMainWindow):
         for t in todo:
             c = by_key.get(t.get("key"))
             if c and t.get("bundle") == "ask":
-                what = " — ".join(x for x in (c["job"]["name"], _cut_words(c.get("ask_text") or "", 70)) if x)
+                nos = " ".join(c["job"]["nos"][:2])
+                what = " — ".join(x for x in (c["job"]["name"] + (f" ({nos})" if nos and c["job"]["name"] else ""), _cut_words(c.get("ask_text") or "", 70)) if x)
                 t["text"] = f"❓ {t['who']}: {what or '답이 필요해요'}"
-        names = {group_now._name({"name": n}) for n in self.profiles.values()}
-        return group_now.lines(cards, infos, names)
+        raw = tuple(self.profiles.values())
+        if self.__dict__.get("_now_names", ((), None))[0] != raw or self._now_names[1] is None:
+            self._now_names = (raw, {group_now._name({"name": n}) for n in raw})
+        names = self._now_names[1]
+        sig = [names, infos, [[c.get(k) for k in ("key", "hwnd", "kind", "open", "name", "worker", "old", "fresh", "settled", "hour",
+                                                  "chat_title", "first_title", "task_now", "job")]
+                              + [(c.get("closed") or {}).get("state")] for c in cards]]
+        cache = self.__dict__.setdefault("_now_cache", {})
+        hit = cache.get(group)
+        if not hit or hit[0] != sig:
+            sig = copy.deepcopy(sig)   # lines() 가 검토 카드의 job 이름을 바꾸므로 바꾸기 전 것을 적어 둔다
+            rows = group_now.lines(cards, infos, names)
+            hit = cache[group] = (sig, rows, {c["key"]: c["job"] for c in cards})
+        for c in cards:
+            c["job"] = dict(hit[2][c["key"]])
+        return [dict(r) for r in hit[1]]
 
     def board_card_extras(self, group: str, cards: list[dict], todo: list[dict]) -> dict:
         """카드마다 맡은 번호, 그룹 맡김표(항목 → 📝 대화들 + 📋 저장소 일), 이상한 줄은 '내가 할 일'에.

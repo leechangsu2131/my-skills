@@ -40,6 +40,9 @@ def _hit(feature, name, success, text, now):
         _ITEMS[key] = item
     item["count"] += 1
 
+def _resume_text(line: str) -> str:
+    return "로그인 풀림" if "로그인 풀림" in line else "이어서 못 함"   # 까닭이 분명하면 그대로(ISSUE-206)
+
 def note(title: str, lines: list[str], now: float | None = None) -> None:
     now = time.time() if now is None else float(now); hits = []
     if title == "권한 요청 자동 허용":
@@ -48,9 +51,9 @@ def note(title: str, lines: list[str], now: float | None = None) -> None:
         m = re.match(r"소진 이어서 — (.*?):", title)
         if m:
             success = "이어 갈 것 없음" in title or "단추 누름" in title or "보냄 확인" in title
-            hits.append(("이어서", m.group(1), success, "이어서 못 함"))
+            hits.append(("이어서", m.group(1), success, _resume_text(title)))
     elif title.startswith("소진으로 연 창 이어서 못 함"):
-        hits.extend(("이어서", x, False, "이어서 못 함") for x in lines)
+        hits.extend(("이어서", x, False, _resume_text(x)) for x in lines)
     elif title in ("현황판 답 보내기", "맡기기"):
         feature = "답 보내기" if title == "현황판 답 보내기" else "맡기기"
         for x in lines:

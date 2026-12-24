@@ -53,7 +53,8 @@ def _chrome_env(env: dict[str, str] | None = None) -> dict[str, str]:
     return out
 
 
-DATA_DIR = _real_home() / "Documents" / "my-skills-data" / "util-chrome-profiles"
+DATA_DIR = (Path(os.environ["MY_SKILLS_DATA_DIR"]) if os.environ.get("MY_SKILLS_DATA_DIR")   # 시험이 진짜 한도 기록에 쓰지 않게(ISSUE-235)
+            else _real_home() / "Documents" / "my-skills-data") / "util-chrome-profiles"
 DEBUG_DIR = DATA_DIR / "chatgpt-debug"
 QUOTA_PATH = DATA_DIR / "chatgpt-quota.json"
 HISTORY_PATH = DATA_DIR / "chatgpt-image-history.json"

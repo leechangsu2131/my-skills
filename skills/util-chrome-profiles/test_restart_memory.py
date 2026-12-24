@@ -119,3 +119,9 @@ def test_parts_save_only_once_at_the_end(mgr, monkeypatch):
     assert saves == [1]
     mgr.on_texts({}, True)
     assert saves == [1]
+
+
+def test_clock_at_end_is_dropped_the_same_way_as_reading_the_whole_text():
+    for tail in ("", " 오후 5:30", "\n12월 24일 오후 5:30\n", " 5시간 한도의 91%를 사용했습니다. 오전 1:02", "  \n "):
+        for body in ("짧은 답.", "오후 3:10 에 시작했습니다. " * 60 + "끝났습니다."):
+            assert cp._drop_clock(body + tail) == cp._CLOCK_END_RE.sub("", body + tail)

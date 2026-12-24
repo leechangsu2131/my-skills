@@ -66,6 +66,7 @@ import remote_mode  # noqa: E402  휴대폰 원격(ISSUE-197)
 import stuck_watch  # noqa: E402  막힌 창 판정(ISSUE-202)
 import quiet_view  # noqa: E402  앞으로 안 꺼내고 다시 그리게(ISSUE-209)
 import ask_line  # noqa: E402  세로줄 '답할 것' 한 줄(ISSUE-233)
+import main_gc  # noqa: E402  청소(gc)는 화면 스레드에서만(ISSUE-235)
 import reply_memory  # noqa: E402  다시 켜는 사이 세로줄이 비지 않게(ISSUE-234)
 import reply_cases  # noqa: E402  잘못 읽은 진짜 답 모음(ISSUE-231)
 
@@ -783,6 +784,13 @@ _REPLY_MIDWAY_RE = re.compile(
 # 답 끝에 붙어 읽히는 보낸 시각('오후 8:40') — '해줄 일:' 이 비었는데 이 시각을 할 일로 읽었다(ISSUE-225)
 # 날짜('12월 24일 오후 8:40')와 입력칸 위 '주간 한도의 77%를 사용했습니다'도 함께 붙는다(ISSUE-229)
 _CLOCK_END_RE = re.compile(r"(?:\s*(?:오전|오후)\s*\d{1,2}:\d{2}|\s*\d{1,2}월\s*\d{1,2}일|\s*\S{0,4}\s*한도의\s*\d+%를\s*사용했습니다\.?)+\s*$")
+
+
+def _drop_clock(text: str) -> str:
+    """답 맨 끝의 시각·날짜·사용량 줄을 뗀다. 글 끝부분만 본다 — 긴 답 전체를 훑느라 화면 스레드가 바빴다(ISSUE-223)."""
+    cut = max(0, len(text) - 200)
+    return text[:cut] + _CLOCK_END_RE.sub("", text[cut:])
+
 _TODO_MARK_RE = re.compile(r"(?:선생님\s*확인|선생님(?:이|께서)?\s*(?:하실|해\s*주실|정하실)\s*(?:일|것)|해\s*주실\s*(?:일|것)"
                            r"|사용자가\s*결정하거나\s*해줄\s*일)\s*[:：]\s*")
 _DID_RE = re.compile(r"(?:^|\n|\s)(?:결과\s*:|\[상태\])\s*([^\n]+)")
@@ -800,7 +808,7 @@ def _cut_words(text: str, limit: int) -> str:
 @functools.lru_cache(maxsize=256)
 def todo_after_mark(text: str) -> str:
     """'선생님 확인:'·'해줄 일:' 뒤의 글. 없거나 '없음'이면 ''."""
-    text = _CLOCK_END_RE.sub("", text or "")[-1200:]
+    text = _drop_clock(text or "")[-1200:]
     for m in reversed(list(_TODO_MARK_RE.finditer(text))):
         body = re.split(r"\n\s*\n|\[상태\]", text[m.end():], maxsplit=1)[0].strip().strip("*` ")
         if body and not body.startswith("없"):
@@ -810,7 +818,7 @@ def todo_after_mark(text: str) -> str:
 
 def reply_brief(text: str) -> tuple[str, str]:
     """답 카드에 먼저 보일 (한 일, 하실 일) — 답 전체를 붙여 놓으니 무슨 말인지 몰랐다(ISSUE-225, 신고 12-24 20:41)."""
-    text = _CLOCK_END_RE.sub("", code_run.without_blocks(text or "")).strip()   # 명령 상자를 문장으로 읽지 않게(ISSUE-228)
+    text = _drop_clock(code_run.without_blocks(text or "")).strip()   # 명령 상자를 문장으로 읽지 않게(ISSUE-228)
     did = ""
     for m in _DID_RE.finditer(text):
         part = re.split(r"\[할 일\]", _TODO_MARK_RE.split(m.group(1), maxsplit=1)[0])[0]
@@ -847,7 +855,7 @@ def says_nothing_left(text: str) -> bool:
 
 def reply_finish_state(text: str) -> tuple[str, str]:
     """마지막 답 끝부분을 읽어 ('finished'|'asking'|'midway'|'', 까닭 한 줄)을 돌려준다."""
-    body = _CLOCK_END_RE.sub("", text or "").strip()[-REPLY_TAIL_CHARS:]
+    body = _drop_clock(text or "").strip()[-REPLY_TAIL_CHARS:]
     if says_nothing_left(body):
         return "finished", "하실 일 없음"
     if ready_for_new_work(body):   # '해줄 일: 없음' 뒤에 [상태] 완료 줄이 더 붙은 보고 — 앞의 '시작하겠습니다'를 진행 중으로 읽었다(ISSUE-231, 194·198)
@@ -867,7 +875,7 @@ _MORE_WORK_RE = re.compile(r"남은\s*(?:일|것|작업)|남았|아직|다음\s*
 def ready_for_new_work(text: str, mine: str = "") -> bool:
     """새 일을 줘도 되는 끝난 대화인가(ISSUE-229) — 하실 일이 안 남았다고 적힌 답, 또는 '좋다' 뒤의 인사말만.
     text 는 목록 글까지 온전한 답(last_reply_full), mine 은 그 답 바로 앞의 내 글. 모르면 False(하던 대화를 잃지 않게)."""
-    clean = _CLOCK_END_RE.sub("", text or "").strip()
+    clean = _drop_clock(text or "").strip()
     if not clean or cut_by_usage(text) or cut_by_usage(clean):
         return False
     tail = clean[-1200:]
@@ -886,7 +894,7 @@ def ready_for_new_work(text: str, mine: str = "") -> bool:
     if left:
         after = tail[left[-1].end():]
         return not _STILL_NEEDS_RE.search(after) and not _tail_is_asking(after[-REPLY_TAIL_CHARS:])
-    thanks = _CLOCK_END_RE.sub("", mine or "").strip()
+    thanks = _drop_clock(mine or "").strip()
     return bool(len(thanks) <= 40 and "?" not in thanks and _MY_THANKS_RE.search(thanks) and len(clean) <= 400
                 and not _MORE_WORK_RE.search(clean) and not _STILL_NEEDS_RE.search(clean)
                 and reply_finish_state(clean)[0] not in ("asking", "midway"))
@@ -933,7 +941,7 @@ def _drop_soft_asks(text: str) -> str:
 
 def is_asking_reply(text: str) -> bool:
     """마지막 답글이 선택지 제시나 사용자 답변/결정을 요구하는지 판별."""
-    return _tail_is_asking(_CLOCK_END_RE.sub("", text or "")[-REPLY_TAIL_CHARS:])
+    return _tail_is_asking(_drop_clock(text or "")[-REPLY_TAIL_CHARS:])
 
 
 @functools.lru_cache(maxsize=1024)
@@ -952,7 +960,7 @@ def _tail_is_asking(tail: str) -> bool:
 @functools.lru_cache(maxsize=512)
 def extract_ask_sentence(text: str, limit: int = 80) -> str:
     """마지막 답 끝부분에서 질문으로 보이는 맨 끝 문장 하나를 최대 limit 자로 뽑는다."""
-    tail = _CLOCK_END_RE.sub("", text or "")[-1200:]
+    tail = _drop_clock(text or "")[-1200:]
     if not tail.strip():
         return ""
     marked = todo_after_mark(tail)
@@ -1083,7 +1091,7 @@ def join_reply_pieces(pieces: list[tuple[str, str]]) -> str:
         if out.endswith((". ", "? ", "! ")) or re.search(r"[.!?:)」]$", out) and not name[:1].isspace() and flat[:1] not in ".,)」":
             out = out.rstrip() + "\n"
         out += (" " if name[:1].isspace() and out and not out.endswith((" ", "\n")) else "") + flat + (" " if name[-1:].isspace() else "")
-    return _CLOCK_END_RE.sub("", out).strip()
+    return _drop_clock(out).strip()
 
 
 def read_messages(hwnd: int) -> dict | None:
@@ -23628,6 +23636,13 @@ def main():
             f"확인 신호 — 대신 확인 {name}: {result['state']} {result['passed']}/{result['total']} (ISSUE-227)", result["failed"][:5]))
     except Exception as exc:   # 이것 때문에 매니저가 안 켜지지 않게
         automation_log("대신 확인 준비 실패 (ISSUE-227)", [f"{type(exc).__name__}: {exc}"])
+    window.main_gc = main_gc.MainThreadGc(user_idle_seconds)
+    window.main_gc.start()
+    gc_timer = QTimer(window)
+    gc_timer.timeout.connect(window.main_gc.tick)
+    gc_timer.start(main_gc.EVERY_MS)
+    QTimer.singleShot(11 * 60_000, lambda: confirm_signal(
+        235, f"화면 스레드에서만 청소 — 가장 오래 걸린 것 {window.main_gc.slowest_ms:.0f}ms"))
     QTimer.singleShot(1500, window.start_scan)   # 20초 타이머를 기다리지 않고 바로 읽기 시작(ISSUE-234)
     QTimer.singleShot(3000, window.start_dashboard_server)   # 현황판 서버는 늘 켜 둠(탭은 안 엶, ISSUE-073)
     mark_ok = taskbar_id.mark_window(int(window.winId()), __file__, data_dir(SKILL) / "app_icon.ico")

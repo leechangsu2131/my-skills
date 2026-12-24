@@ -6,7 +6,7 @@
 |---|---|---|
 | [neis.md](neis.md) | 나이스(NEIS) 접속·화면 열기·읽기·저장·확인창·결재선·화면별 정보·오류 문구별 처방 | admin-neis-bot, classmanage-semester-grading, classmanage-evaluate-to-neis, teacherlesson-from-neis |
 | [ui-automation.md](ui-automation.md) | 화면 읽고 단추 누르기(Windows UIA·브라우저): 기록 먼저·흔한 이름 금지·성공 신호 표·증상 표 | util-chrome-profiles, util-worker-foreman(recruit), 로그인 자동 클릭·웹 AI 창 자동화 |
-| [specialists.md](specialists.md) | 분야별 담당 창(3D 프린터 = 185, 보고서 = Edge 네이버, 한글 문서 = Edge 한멜): 이 일은 누구에게, 어느 대화로 | 총괄(모든 스킬) |
+| [specialists.md](specialists.md) | 분야별 담당 창(3D 프린터 = 185, 보고서 = Edge 네이버, 공문·한글 문서 = Edge 한멜): 이 일은 누구에게, 어느 대화로 | 총괄(모든 스킬) |
 | [delegation.md](delegation.md) | 고치는 일 맡기기(총괄 → Codex·Antigravity): 증거 먼저·지시서에 넣을 것·돌리기·검토 체크 | 총괄(모든 스킬), util-ai-delegate |
 | [transcription.md](transcription.md) | 수업 녹음·강의 영상 전사: 자막 선택·모델 확인·GPU·VAD·교차 검토 | teacherlesson-assistant, personal-video-note, personal-youtube-transcript-kakao-bot, personal-mp3-baby |
 | [school-reports.md](school-reports.md) | 학교 결과보고서: 근거 찾는 곳·쓰는 법·한글 쪽수 확인·겹치는 문서 | util-ai-delegate, admin-teacher-evaluation, admin-yearend-forms, teacherlesson-aiep-courseware |

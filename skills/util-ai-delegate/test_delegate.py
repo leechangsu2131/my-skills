@@ -10,6 +10,7 @@ def use_tmp_data(monkeypatch, tmp_path):
     monkeypatch.setattr(d, "_codex_home", lambda name: tmp_path / "codex-home" / name)  # 진짜 ~/.codex 를 읽지 않게
     monkeypatch.setattr(d, "_app_home", lambda: tmp_path / "dot-codex")  # 진짜 ~/.codex/auth.json 도 읽지 않게
     monkeypatch.setattr(d, "_update_agy", lambda: None)  # 시험이 진짜 agy 를 새 판으로 바꾸지 않게
+    monkeypatch.setattr(d, "_read_codex_live", lambda name, exe: (None, "시험"))  # 진짜 Codex 를 부르지 않게
     monkeypatch.setattr(d, "_quota_config_path", lambda: tmp_path / "chrome-config.json")  # 진짜 매니저 설정을 안 건드리게
 
 
@@ -769,3 +770,73 @@ def test_agy_run_picks_account_with_room_first(monkeypatch, tmp_path, capsys):
                         (0, "Gemini Models\tWeekly Limit Remaining\t60%\t2099-01-01T00:00:00Z", "") if cmd[1:2] == ["usage"] else (0, "ok", ""))
     assert d.main(["run", "--engine", "agy", "do it"]) == 0
     assert "account=room" in capsys.readouterr().out
+
+
+def _live(used, resets, reached=None):
+    return {"rateLimits": {"primary": {"usedPercent": used, "windowDurationMins": 43200, "resetsAt": int(resets.timestamp())},
+                           "rateLimitReachedType": reached}}
+
+
+def test_codex_live_leaves_reset_empty_until_first_message():
+    """ISSUE-118: 안 시작한 코덱스는 '다시 참'이 늘 지금+30일 — 적어 두면 start 가 시작한 계정으로 보고 건너뛴다."""
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+    fresh = d._parse_codex_live(_live(0, now + timedelta(days=30)), now)
+    assert fresh["used_percent"] == 0 and fresh["resets_at"] is None and not d._window_open("codex", fresh, now)
+    begun = d._parse_codex_live(_live(0, now + timedelta(days=5)), now)   # 1% 도 안 썼지만 시작함
+    assert d._window_open("codex", begun, now)
+    spent = d._parse_codex_live(_live(100, now + timedelta(days=2), "rate_limit_reached"), now)
+    assert spent["reached"] and spent["resets_at"] == "2026-12-26T12:00:00+00:00"
+    assert d._parse_codex_live({}, now) is None
+
+
+def test_refresh_codex_fixes_manager_cells(monkeypatch, tmp_path, capsys):
+    """ISSUE-118: 다시 찬 계정이 매니저에 0 으로 남던 것 · 엣지 계정은 엣지 칸에 · 앞날의 막힘은 안 풂."""
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "codex")
+    monkeypatch.setattr(d, "_read_agy_limits", lambda n: None)
+    future = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(timespec="seconds")
+    row = lambda mail, **kw: {"email": mail, "status": "ok", "paused_until": None, "last_used": None, **kw}
+    d._save({"codex": {"default": row("e@x"), "full": row("f@x", used_percent=100.0, resets_at="2026-12-01T00:00:00+00:00"),
+                       "spent": row("s@x"), "held": row("h@x", paused_until=future), "out": row("o@x", used_percent=40.0)}, "agy": {}})
+    config = tmp_path / "chrome-config.json"
+    config.write_text(_json.dumps({"quota_scores": {"edge:acct:e@x": 100, "acct:f@x": 0},
+                                   "quota_pauses": {"codex": {"acct:f@x": "2026-12-25T16:27"}}}), encoding="utf-8")
+    reads = {"default": {"used_percent": 25.0, "resets_at": future, "reached": False},
+             "full": {"used_percent": 0.0, "resets_at": None, "reached": False},
+             "spent": {"used_percent": 100.0, "resets_at": future, "reached": True},
+             "held": {"used_percent": 10.0, "resets_at": future, "reached": False}}
+    monkeypatch.setattr(d, "_read_codex_live", lambda n, exe: (reads.get(n), "다시 로그인 필요"))
+    d.main(["accounts", "--refresh"])
+    saved, rows = _json.loads(config.read_text(encoding="utf-8")), d._state()["codex"]
+    assert saved["quota_scores"]["edge:acct:e@x"] == 75 and "acct:e@x" not in saved["quota_scores"]
+    assert saved["quota_scores"]["acct:f@x"] == 100 and "acct:f@x" not in saved["quota_pauses"]["codex"]
+    assert rows["spent"]["paused_until"] == future and rows["held"]["paused_until"] == future
+    assert rows["out"]["used_percent"] == 40.0
+    assert "코덱스 남은 양을 못 읽어 옛 값 그대로인 계정 1개: out(다시 로그인 필요)" in capsys.readouterr().out
+
+
+def test_codex_live_talks_to_app_server(monkeypatch, tmp_path):
+    """앱 서버와 주고받는 차례 — 대화(turn)는 보내지 않는다(사용량이 안 들게)."""
+    import sys
+    real = d._read_codex_live
+    use_tmp_data(monkeypatch, tmp_path)
+    assert real("a", sys.executable) == (None, "로그인 안 됨")
+    home = tmp_path / "codex-home" / "a"
+    home.mkdir(parents=True)
+    (home / "auth.json").write_text("{}", encoding="utf-8")
+    server = tmp_path / "server.py"
+    server.write_text("""import json, os, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    open(os.path.join(os.environ["CODEX_HOME"], "seen.txt"), "a").write(m["method"] + "\\n")
+    if m["method"] == "initialize":
+        print("not json", flush=True)
+        print(json.dumps({"id": 1, "result": {}}), flush=True)
+    if m["method"] == "account/rateLimits/read":
+        print(json.dumps({"id": 2, "result": {"rateLimits": {"primary": {"usedPercent": 29}}}}), flush=True)
+""", encoding="utf-8")
+    popen = d.subprocess.Popen
+    monkeypatch.setattr(d.subprocess, "Popen", lambda cmd, **kw: popen([sys.executable, str(server)], **kw))
+    limits, _ = real("a", "codex")
+    assert limits["used_percent"] == 29.0
+    assert (home / "seen.txt").read_text().split() == ["initialize", "initialized", "account/rateLimits/read"]

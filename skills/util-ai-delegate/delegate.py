@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import sqlite3
 import base64
@@ -635,6 +636,90 @@ def _read_codex_limits(name, since):
             "reached": bool(latest.get("rate_limit_reached_type"))}
 
 
+CODEX_LIVE_TIMEOUT = 40
+
+
+def _parse_codex_live(result, now=None):
+    """`account/rateLimits/read` 답 → {used_percent, resets_at, reached}. 아직 첫 대화를 안 보낸 계정은 '다시 참'이 늘
+    '지금부터 30일 뒤'로 밀리므로 resets_at 을 비운다 — 적어 두면 `start` 가 이미 시작한 계정으로 보고 건너뛴다(ISSUE-118)."""
+    limits = (result or {}).get("rateLimits") or {}
+    primary = limits.get("primary") or {}
+    if primary.get("usedPercent") is None:
+        return None
+    now = now or datetime.now(timezone.utc)
+    used = float(primary["usedPercent"])
+    resets = datetime.fromtimestamp(primary["resetsAt"], timezone.utc) if primary.get("resetsAt") else None
+    window = timedelta(minutes=primary.get("windowDurationMins") or 43200)
+    if resets and used < 1 and resets >= now + window - timedelta(minutes=2):
+        resets = None
+    return {"used_percent": used, "resets_at": resets.isoformat(timespec="seconds") if resets else None,
+            "reached": bool(limits.get("rateLimitReachedType"))}
+
+
+def _read_codex_live(name, exe):
+    """그 계정의 지금 사용량을 Codex 앱 서버에 물어본다 — 대화를 안 보내므로 사용량이 안 든다(ISSUE-118).
+    (읽은 값 또는 None, 못 읽은 까닭)."""
+    if not (_codex_home(name) / "auth.json").is_file():
+        return None, "로그인 안 됨"
+    env = os.environ.copy()
+    env["CODEX_HOME"] = str(_codex_home(name))
+    try:
+        proc = subprocess.Popen([exe, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, env=env, text=True, encoding="utf-8", errors="replace",
+                                creationflags=0x08000000 if os.name == "nt" else 0)
+    except OSError as exc:
+        return None, str(exc)
+    timer = threading.Timer(CODEX_LIVE_TIMEOUT, proc.kill)   # 답이 없으면 끊는다 — 아래 읽기가 끝난다
+    timer.start()
+
+    def send(message):
+        proc.stdin.write(json.dumps(message) + "\n")
+        proc.stdin.flush()
+
+    try:
+        send({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "util-ai-delegate", "version": "1"}}})
+        for line in proc.stdout:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if message.get("id") == 1:
+                send({"method": "initialized"})
+                send({"id": 2, "method": "account/rateLimits/read"})
+            elif message.get("id") == 2:
+                if message.get("error"):
+                    text = str(message["error"].get("message") or "")
+                    return None, "다시 로그인 필요" if "401" in text else text[:120]
+                return _parse_codex_live(message.get("result")), "사용량 칸이 빔"
+        return None, "답 없음"
+    except (OSError, ValueError) as exc:
+        return None, str(exc)
+    finally:
+        timer.cancel()
+        proc.kill()
+        proc.wait()
+        for stream in (proc.stdin, proc.stdout):
+            with contextlib.suppress(OSError):
+                stream.close()
+
+
+def _refresh_codex(names):
+    """코덱스 계정마다 지금 사용량을 읽어 적는다. 못 읽은 계정은 ['이름(까닭)', …] 으로 돌려준다(ISSUE-118)."""
+    exe, failed = _exe("codex", _env_values()), []
+    with ThreadPoolExecutor(4) as pool:
+        for name, (limits, why) in zip(names, pool.map(lambda n: _read_codex_live(n, exe), names)):
+            entry = _state()["codex"].get(name)   # 읽는 동안 다른 실행이 고쳤을 수 있다
+            if not limits:
+                failed.append(f"{name}({why})")
+            elif entry:
+                entry.update(used_percent=limits["used_percent"], resets_at=limits["resets_at"])
+                if (limits["reached"] or limits["used_percent"] >= 100) and limits["resets_at"]:
+                    entry["paused_until"] = limits["resets_at"]
+                # 남아 있어도 앞날의 막힘은 안 푼다 — 손으로 건 pause 일 수 있다(풀기는 resume)
+                _save_entry("codex", name, entry)
+    return failed
+
+
 def _agy_home_env(name, env):
     """agy 계정 나누기: 등록 계정은 가짜 홈 폴더 + 파일 토큰(12-12 확인 — 그 폴더에선 '로그인 안 됨'으로 따로 보임)."""
     if name == "default":
@@ -791,7 +876,11 @@ def _sync_manager(engine, entry):
     except (OSError, ValueError):
         return False
     memo = {str(v).strip().lower(): k for k, v in (config.get("memo_accounts") or {}).items() if isinstance(v, str)}
-    key, svc = memo.get(email) or f"acct:{email}", ("codex" if engine == "codex" else "antigravity")
+    svc = "codex" if engine == "codex" else "antigravity"
+    key = memo.get(email) or f"acct:{email}"
+    known = [config.get("profile_options"), config.get("quota_scores"), *(config.get("quota_pauses") or {}).values()]
+    if not any(key in (part or {}) for part in known) and any(f"edge:{key}" in (part or {}) for part in known):
+        key = f"edge:{key}"   # 엣지에만 있는 계정 — 크롬 이름으로 적으면 없는 칸이 새로 생긴다(ISSUE-118)
     options = (config.get("profile_options") or {}).get(key) or {}
     if svc in (options.get("unavailable_services") or []):
         return False   # × 표시한 계정은 건드리지 않는다
@@ -805,6 +894,8 @@ def _sync_manager(engine, entry):
         scores[key] = max(0, min(100, round(100 - used)))
         if reset_local:
             pauses[key] = reset_local
+        elif used < 100:   # 아직 첫 대화 전이라 다시 차는 날이 없다 — 지난달 날짜를 남기지 않는다(ISSUE-118)
+            pauses.pop(key, None)
     else:   # 안티그래비티: 다 씀이면 ⏸ 날짜, 아니면 '남음 + 날짜'(quota_left) — 조금 남을 수도 있어서(교사 12-12)
         if used >= AGY_SPENT and reset_local:
             pauses[key] = reset_local
@@ -1077,7 +1168,8 @@ def _accounts(refresh=False):
     state = _state()
     _sync_default_email(state)
     now = datetime.now(timezone.utc)
-    if refresh:  # 안티그래비티는 실행 없이도 `agy usage` 로 남은 %를 알 수 있다
+    engines = ENGINES if refresh is True else (refresh or ())
+    if "agy" in engines:  # 안티그래비티는 실행 없이도 `agy usage` 로 남은 %를 알 수 있다
         failed = []
         _update_agy()
         reads = dict(_read_agy_all(list(state["agy"])))
@@ -1094,11 +1186,16 @@ def _accounts(refresh=False):
                 else:
                     entry["paused_until"] = None
                 _save_entry("agy", name, entry)   # 그 계정 한 줄만(ISSUE-017)
+        if failed:   # 조용히 넘어가면 다시 찬 계정이 '다 씀'으로 남아 논다(ISSUE-114)
+            print(f"⚠ 안티그래비티 남은 양을 못 읽어 옛 값 그대로인 계정 {len(failed)}개: {', '.join(failed)}")
+    if "codex" in engines:
+        failed = _refresh_codex(list(state["codex"]))
+        if failed:
+            print(f"⚠ 코덱스 남은 양을 못 읽어 옛 값 그대로인 계정 {len(failed)}개: {', '.join(failed)}")
+    if engines:
         state = _state()
         changed = sum(_sync_manager(engine, entry) for engine in ENGINES for entry in state[engine].values())
         print(f"크롬 프로필 매니저 칸 {changed}개 맞춤")
-        if failed:   # 조용히 넘어가면 다시 찬 계정이 '다 씀'으로 남아 논다(ISSUE-114)
-            print(f"⚠ 남은 양을 못 읽어 옛 값 그대로인 계정 {len(failed)}개: {', '.join(failed)}")
     usable = [e for e in state["agy"].values() if e.get("status") != "login"]
     opened = sum(_agy_started_today(e) for e in usable)
     print(f"오늘 안티그래비티: 연 계정 {opened}개 / 하루 몫 {_agy_accounts_per_day(len(usable))}개 (쓸 수 있는 계정 {len(usable)}개)")
@@ -1459,14 +1556,12 @@ def _start_logged(engines, dry_run, wait):
 
 def _start_windows(engines, dry_run=False, wait=False):
     """다시 찼는데 아직 안 시작한 계정에 한 줄을 보내 기간을 시작시킨다(ISSUE-114). '오늘 연 계정'으로는 안 센다."""
-    if "agy" in engines:
-        _accounts(refresh=True)
+    _accounts(refresh=engines)
     seconds = _start_wait_seconds(_state(), engines, datetime.now(timezone.utc)) if wait else 0
     if seconds:
         print(f"곧 다시 찰 계정이 있어 {seconds / 60:.0f}분 기다림")
         time.sleep(seconds)
-        if "agy" in engines:
-            _accounts(refresh=True)
+        _accounts(refresh=engines)
     state, now, this_pc = _state(), datetime.now(timezone.utc), _this_pc()
     todo, seen = [], set()
     for engine in engines:
@@ -1572,7 +1667,7 @@ def main(argv=None):
     appacc.add_argument("--next", action="store_true")
     appacc.add_argument("--restore", action="store_true")
     acc = sub.add_parser("accounts")
-    acc.add_argument("--refresh", action="store_true", help="안티그래비티 계정마다 `agy usage` 로 남은 % 새로 읽기")
+    acc.add_argument("--refresh", action="store_true", help="안티그래비티·코덱스 계정마다 남은 % 새로 읽기(사용량 안 듦)")
     start = sub.add_parser("start", help="다시 찬 계정에 한 줄을 보내 사용량 기간(Codex 30일·안티그래비티 7일)을 시작시키기")
     start.add_argument("engine", nargs="?", choices=("all", *ENGINES), default="all")
     start.add_argument("--dry-run", action="store_true", help="보내지 않고 누가 해당하는지만")

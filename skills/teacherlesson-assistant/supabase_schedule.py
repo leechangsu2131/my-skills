@@ -159,6 +159,7 @@ def day_schedule(day: date) -> list[dict]:
             "title": lesson.get("title") or "", "record_key": lesson.get("legacy_lesson_id") or "",
             "slot_id": slot.get("id"), "status": slot.get("status", "planned"),
             "has_pdf": bool(lesson.get("pdf_path")),
+            "plan_note": (slot.get("memo") or "") if slot.get("source") == "replan" else "",
             "_lesson_sort": int(lesson.get("sort_order") or 0),
             "_slot_order": slot.get("slot_order") or 0,
             "_manual_catch_up": slot.get("source") == "manual_catch_up" and slot.get("status", "planned") == "planned",

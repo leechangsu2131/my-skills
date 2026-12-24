@@ -738,11 +738,11 @@ function select(i){
     cur.has_helper && cur.title && `<button id="openLesson">📂 차시 자료 바로 열기</button>`,
     cur.has_login && `<button id="cpId">아이디 복사</button><button id="cpPw">비번 복사</button>`,
     cur.has_pdf && cur.record_key && `<button id="openPdf">📄 지도서</button>`].filter(Boolean).join('');
-  const cs = [...cur.cautions.map(c=>`<li>${esc(c.text)} <span class="muted">(${esc(cur.publisher)})</span></li>`),
+  const cs = [cur.plan_note && `<li>📌 계획: ${esc(cur.plan_note)}</li>`, ...cur.cautions.map(c=>`<li>${esc(c.text)} <span class="muted">(${esc(cur.publisher)})</span></li>`),
               cur.saved_mismatch && `<li style="color:#9a6700">⚠ 저장된 수업 기록은 ${esc(cur.saved_mismatch.lesson)}차시 ${esc(cur.saved_mismatch.title)} 기록이에요. 현재 차시 기록과 섞지 않았으며 이전 기록은 보존했어요.</li>`,
               ...cur.recent_memos.filter(m=>m.kind!=='good').map(m=>`<li>${esc(m.text)} <span class="muted">(${esc(m.date)} ${esc(m.title)})</span></li>`),
               ...cur.recent_memos.filter(m=>m.kind==='good').map(m=>`<li style="color:var(--ok)">👍 ${esc(m.text)} <span class="muted">(${esc(m.date)})</span></li>`)];
-  $('cautions').innerHTML = cs.join('') || '<li class="muted" style="color:var(--sub)">아직 쌓인 메모가 없어요</li>';
+  $('cautions').innerHTML = cs.filter(Boolean).join('') || '<li class="muted" style="color:var(--sub)">아직 쌓인 메모가 없어요</li>';
   restoreStep();
   renderUnit(); renderFlow(); renderMemos();
   $('notice').value = sess.notice || '';

@@ -89,7 +89,7 @@
 - **빠르기**: 바뀐 것이 있을 때만 다시 계산(작업 탭 새로 그리기에 0.2~0.5ms 더함, 12-25 번갈아 4번 잼) — ISSUE-137 의 `state` 44~138ms 에 거의 안 더함.
 - **시험**: `test_group_now.py`(실제 문구 · 매니저 길 그대로), `test_chrome_profiles_ui.py` ▶ 규칙
 - **확인 신호**: `그룹이 지금 하는 일 N줄 — …` (ISSUE-232)
-- → 노하우: KNOWHOW.md §0·§3·§5, references/knowhow-manager-ui.md (쓰는 법은 references/windows.md)
+- → 노하우: KNOWHOW.md §3·§5, references/knowhow-manager-ui.md (쓰는 법은 references/windows.md)
 
 ### ISSUE-231: 비슷한 요구를 자꾸 하시게 됨 — 노하우 쌓는 구조 바꾸기 (2026-12-25, 선생님 "비슷한 종류의 요구를 하게 되는 걸 보면 노하우가 쌓이는 구조가 안 좋은 갑다" → "응")
 - **상태**: 🟡 만듦·시험 — 매니저가 새 판으로 켜진 뒤 신고 묶음에 `replies.json` 이 남는지 볼 것

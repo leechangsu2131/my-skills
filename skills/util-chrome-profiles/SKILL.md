@@ -59,7 +59,7 @@ python chrome_profiles.py --check
 - 미리보기가 멈추거나 대화 글이 비어 읽히면 [references/windows.md](references/windows.md) 맨 아래.
 
 ## 고칠 때
-- **먼저 [KNOWHOW.md](KNOWHOW.md)** — 시작 전 주의(교사가 매니저를 켜 둔 채 씀), 문제 보고를 받으면 기록 보는 순서, 증상 → 먼저 볼 것 표, UIA·두 PC·시험 요령이 모여 있다.
+- **먼저 [KNOWHOW.md](KNOWHOW.md)** — 시작 전 주의(교사가 매니저를 켜 둔 채 씀), 문제 보고를 받으면 기록 보는 순서, 증상 → 먼저 볼 것 표, 맨 위 '선생님이 원하는 모습' 여섯 줄, UIA·두 PC·시험 요령이 모여 있다. 긴 주제(이어서·소진, 공유 설정, 매니저 화면, 새 프로필, 웹 AI)는 `references/knowhow-*.md`.
 - 바뀐 기능은 위 `references/` 의 맞는 파일, 경위는 `ISSUES.md`, 다음에도 쓸 요령은 `KNOWHOW.md` 에 — 같은 커밋에서. 이 파일은 길게 늘리지 않는다.
 
 ## 문서

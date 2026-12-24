@@ -180,6 +180,17 @@ def test_new_issue_without_knowhow_line_is_warned_old_one_is_not(tmp_path):
     assert len(warnings) == 1 and "ISSUE-003" in warnings[0]
 
 
+def test_new_issue_without_kind_is_warned_only_where_kinds_are_used(tmp_path):
+    for name, kind in (("uses", "- **종류**: 상태 판정\n"), ("not-yet", "")):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "ISSUES.md").write_text(
+            "### ISSUE-003: 새것 (2026-12-26)\n- → 노하우: 없음\n\n"
+            f"### ISSUE-002: 앞것 (2026-12-20)\n{kind}- → 노하우: 없음\n", encoding="utf-8")
+    warnings = bc.find_knowhow_gaps(tmp_path)
+    assert len(warnings) == 1 and "skills/uses/" in warnings[0] and "ISSUE-003" in warnings[0]
+
+
 def test_long_knowhow_is_warned(tmp_path):
     d = tmp_path / "demo"
     d.mkdir()

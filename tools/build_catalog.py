@@ -176,6 +176,7 @@ def find_missing_knowhow(paths: list[str]) -> list[str]:
 # 새 이슈마다 '→ 노하우:' 줄(옮긴 곳 또는 '없음') — 옮길 게 있나 한 번은 판단하게(교사 결정 2026-12-09).
 # 그 전 이슈는 경고하지 않는다.
 KNOWHOW_LINE_FROM = "2026-12-10"
+KIND_LINE_FROM = "2026-12-25"   # '종류' 줄 — 이미 종류를 쓰는 스킬만. 같은 요구가 몇 번째인지 tools/fix_context.py 가 셈(교사 승인 2026-12-25)
 KNOWHOW_MAX_LINES = 60   # 노하우는 간략하게 — 자세한 것은 이슈를 가리킨다
 _ISSUE_HEAD = re.compile(r"^### (ISSUE-[^:\s]+)[^\n]*?\((\d{4}-\d{2}-\d{2})", re.M)
 
@@ -188,11 +189,15 @@ def find_knowhow_gaps(skills: Path) -> list[str]:
         if issues.is_file():
             text = issues.read_text(encoding="utf-8-sig", errors="ignore")
             heads = list(_ISSUE_HEAD.finditer(text))
+            uses_kind = "\n- **종류**" in text
             for i, m in enumerate(heads):
                 if m.group(2) < KNOWHOW_LINE_FROM:
                     continue
                 body = text[m.end(): heads[i + 1].start() if i + 1 < len(heads) else len(text)]
                 body = re.split(r"^## ", body, maxsplit=1, flags=re.M)[0]
+                if uses_kind and m.group(2) > KIND_LINE_FROM and "- **종류**" not in body:
+                    out.append(f"skills/{d.name}/ISSUES.md {m.group(1)} — '- **종류**: …'(비슷한 요구끼리 같은 이름, 없으면 '없음') 줄이 없음 "
+                               f"→ python tools/fix_context.py --kinds {d.name}")
                 if "→ 노하우" not in body:
                     out.append(f"skills/{d.name}/ISSUES.md {m.group(1)} — '→ 노하우: KNOWHOW.md §N'(또는 SKILL.md '고칠 때', 없으면 '→ 노하우: 없음') 줄이 없음")
         knowhow = d / "KNOWHOW.md"

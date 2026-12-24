@@ -65,6 +65,7 @@ import uia_fast  # noqa: E402  창 한 번에 읽기(ISSUE-200)
 import remote_mode  # noqa: E402  휴대폰 원격(ISSUE-197)
 import stuck_watch  # noqa: E402  막힌 창 판정(ISSUE-202)
 import quiet_view  # noqa: E402  앞으로 안 꺼내고 다시 그리게(ISSUE-209)
+import reply_cases  # noqa: E402  잘못 읽은 진짜 답 모음(ISSUE-231)
 
 CODE_AT_START = code_update.code_stamps()   # 켤 때 읽어 들인 코드의 시각 — 뒤에 바뀌면 '새 판 있음'(ISSUE-075)
 _STUCK_STATE_WRITE_LOCK = threading.Lock()
@@ -733,7 +734,7 @@ AUTO_CLICK_COOLDOWN = 120                        # 같은 창은 2분에 한 번
 _WHEN = re.compile(r"(방금|\d+\s*(초|분|시간|일)\s*전|어제)\s*$")
 _ASKS = re.compile(r"\?\s*$|\?\s|할까요|하시겠|괜찮을까요|좋을까요|원하시면|알려\s*주세요|골라\s*주세요|확인해\s*주세요"
                    r"|어느\s*쪽|어떻게\s*할|승인(?:해\s*주|\s*부탁|하시겠|\s*여부)|답해\s*주시면|정해\s*주세요|결정해\s*주"
-                   r"|선택해\s*주|말씀해\s*주|고르시|골라\s*주|번호로|어떨까요|어떤\s*것|바랍니다|답변해\s*주", re.M)
+                   r"|선택해\s*주|말씀해\s*주|고르시|골라\s*주|번호로|어떨까요|어떤\s*것|바랍니다|답변해\s*주|정하시면\s*됩니다|정할\s*것은\s", re.M)
 # 질문 꼴이지만 답을 기다리는 게 아닌 문장(ISSUE-172, 12-20 신고 'T145 끝남인데 답변 필요'·'이제 뭘 할까요?도 질문으로 봄'):
 # ① 조건 붙은 인사말 '운영 주소에서 이상한 곳이 있으면 알려 주세요' ② 일을 다 하고 다음 일을 묻는 말 '이제 뭘 할까요?'
 _COURTESY_RE = re.compile(r"(?:있으면|있으시면|생기면|필요하면|필요하시면|궁금하면|궁금하시면|이상하면|불편하면|안\s*되면|안\s*맞으면"
@@ -745,7 +746,9 @@ _NEXT_TASK_RE = re.compile(r"(?:이제|다음(?:에|으로|엔)?|그\s*다음(?:
 _WAITS_WORD_RE = re.compile(r"(?:고\s*(?:만\s*)?(?:말씀)?하시면|(?:답|말씀|허락|승인|확인|결정|선택|동의)하시면|고르시면|정하시면|주시면)"
                             r"[^.?!\n]{0,120}(?:게요|겠습니다|겠어요)")
 _OFFER_RE = re.compile(r"시면\s[^.?!\n]*$")   # '필요하시면 더 고치겠습니다' — 권하는 말이지 하던 일이 아님(ISSUE-213)
-_USER_TODO_RE = re.compile(r"사용자가\s*결정하거나\s*해줄\s*일\s*:\s*(.+)")
+# '고치겠습니다. … 고쳤습니다' — 하겠다는 말 뒤에 했다는 말이 있으면 이미 한 일이다(ISSUE-231: 진짜 답 23개 중 5개가 이래서 진행 중)
+_DONE_AFTER_RE = re.compile(r"[았었했갔났렸졌왔뒀됐겼쳤꿨썼섰켰랐렀](?:습니다|어요|음)|완료(?=[.,\s]|$)")
+_USER_TODO_RE = re.compile(r"(?:사용자가\s*결정하거나\s*해줄\s*일\s*:|(?:^|[\n.!?])\W*해\s*주실\s*일(?:\s*:|(?=\s)))\s*(.+)")
 _ASK_SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|(?<=다)\s+")
 _ASK_PUNCT_RE = re.compile(r"\?(?:$|\s|['\")\]])")
 _ASK_BULLET_RE = re.compile(r"^(?:[\s\-*>•]+|\d+\.\s+)")
@@ -840,6 +843,8 @@ def reply_finish_state(text: str) -> tuple[str, str]:
     flat = " ".join(body[-300:].split())
     if _NO_TODO_LEFT_RE.search(flat) or re.search(r"선생님\s*확인\s*[:：]\s*없음\s*$", flat):
         return "finished", "하실 일 없음"
+    if ready_for_new_work(body):   # '해줄 일: 없음' 뒤에 [상태] 완료 줄이 더 붙은 보고 — 앞의 '시작하겠습니다'를 진행 중으로 읽었다(ISSUE-231, 194·198)
+        return "finished", "하실 일 없음"
     return _finish_state_of_tail(body)
 
 
@@ -899,7 +904,7 @@ def _finish_state_of_tail(body: str) -> tuple[str, str]:
         best_finish = (nxt.end(), "끝남 — 다음 일 물음")
     best_midway: tuple[int, str] | None = None
     for m in _REPLY_MIDWAY_RE.finditer(tail):
-        if _OFFER_RE.search(tail[:m.start()]):
+        if _OFFER_RE.search(tail[:m.start()]) or (m.group(0).endswith(("게요", "겠습니다", "겠어요")) and _DONE_AFTER_RE.search(tail[m.end():])):
             continue
         if best_midway is None or m.end() > best_midway[0]:
             best_midway = (m.end(), m.group(0).strip())
@@ -932,7 +937,7 @@ def _tail_is_asking(tail: str) -> bool:
     m = _USER_TODO_RE.search(tail)
     if m:
         body = m.group(1).strip().strip("*`")
-        if body and not body.startswith("없음"):
+        if body and not body.startswith("없"):
             return True
     return False
 
@@ -962,7 +967,7 @@ def extract_ask_sentence(text: str, limit: int = 80) -> str:
     m = _USER_TODO_RE.search(tail)
     if m:
         body = " ".join(m.group(1).split()).strip("*` ")
-        if body and not body.startswith("없음"):
+        if body and not body.startswith("없"):
             return (body[: max(1, limit - 1)].rstrip() + "…") if len(body) > limit else body
     return ""
 
@@ -1728,14 +1733,6 @@ def _apply_title_done(title: str, finished: bool) -> str:
     if not base:
         return ""
     return f"{base}{_TITLE_DONE_SUFFIX}" if finished else base
-
-
-def last_reply_full(chat: dict | None) -> str:
-    """마지막 Claude 답을 줄을 살려 온전히(못 읽었으면 '') — 답 카드용(ISSUE-225)."""
-    for m in reversed((chat or {}).get("messages") or []):
-        if isinstance(m, dict) and m.get("who") == "Claude" and str(m.get("text") or "").strip():
-            return str(m.get("full") or "")
-    return ""
 
 
 def last_reply_text(chat: dict | None) -> str:
@@ -6650,6 +6647,9 @@ def write_problem_report(
     writer_info = writer_lock.read_writer(writer_lock.writer_path(cfg_file))
     code_commit = _run_git_readonly(["rev-parse", "HEAD"], root)
     state_data = dict(state_snapshot)
+    replies = state_data.pop("replies", None)   # 그때 읽은 답과 판정 — 잘못 읽은 것이면 reply_cases.py add --report 로 담는다(ISSUE-231)
+    if replies:
+        (folder / "replies.json").write_text(json.dumps(replies, ensure_ascii=False, indent=1), encoding="utf-8")
     state_data.setdefault("captured_at", now_dt.strftime("%Y-%m-%d %H:%M:%S"))
     state_data["folder"] = f"reports/{folder_name}"
     state_data["writer"] = writer_info
@@ -21861,7 +21861,18 @@ class Manager(QMainWindow):
             "group_count": len(self.cfg.get("groups") or []),
             "process_note": process_note(),
             "worktree_read_only": _is_worktree_read_only(),
+            "replies": self._report_replies(),
         }
+
+    def _report_replies(self) -> list[dict]:
+        """열린 창마다 마지막 답과 화면에 보인 상태 — 이미 읽어 둔 것만(새로 읽지 않음, ISSUE-231)."""
+        rows = []
+        for hwnd, reply in list((getattr(self, "replies", None) or {}).items()):
+            window = self.windows.get(hwnd)
+            said = reply_cases.last_reply((reply.get("chat") or {}).get("messages") or [])
+            if window and said:
+                rows.append({"name": self.profiles.get(window["key"], window["key"]).partition(" (")[0], "shown": str(reply.get("status") or ""), **said})
+        return rows
 
     def _auto_report_new_failures(self, now_dt: datetime | None = None) -> list[str]:
         """실패가 새로 active 가 될 때 기능마다 하루 한 번 조용히 기록 묶음을 만든다(화면 스레드 전용, ISSUE-183)."""

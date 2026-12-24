@@ -195,7 +195,7 @@ def test_cmd_check_warns_for_idle_workers_only_without_assignment(tmp_path, monk
     monkeypatch.setattr(fm, "sent_entries_since", lambda _s: ([{"name": "164", "time": "2026-12-15 07:00", "text": "T121 을 시작해 주세요"}] if assigned else []))
     monkeypatch.setattr(fm, "call", lambda *_a, **_k: {"groups": [{"name": "홈페이지", "cards": [{"name": "164"}]}]})
     monkeypatch.setattr(fm, "_recent", lambda _s: {})
-    monkeypatch.setattr(fm, "idle_section", lambda *_a: ["### 홈페이지 — 놀고 있는 2: 164, 165"])
+    monkeypatch.setattr(fm, "idle_section", lambda *_a: ["### 홈페이지 — 놀고 있는 2: 164, 165", "- 맡길 일 T9 [대기] 시험 고치기"])
     fm.cmd_check("홈페이지", report)
     output = capsys.readouterr().out
     assert (expected in output) if expected else "⚠ [노는 작업자]" not in output
@@ -1717,3 +1717,64 @@ def test_nameless_send_skips_old_approvals(tmp_path, monkeypatch, capsys):
         assert "보낼 수 있음" in capsys.readouterr().out
     drafts.write_text(fm.approve_draft(filled(" "), fm.parse_drafts(filled(" "))[0]), encoding="utf-8")
     assert fm.stale_approval(fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]) == ""   # judge·--approve 가 시각을 남김
+
+
+NOW = datetime(2026, 12, 24, 17, 40)
+
+
+@pytest.mark.parametrize("messages, sent, expected", [
+    ([("나", "여기도 밑에는 좋고 오후 5:28")], [], "17:28"),
+    ([("나", "좋다"), ("Claude", "다행입니다. 오후 2:43")], [], ""),                       # 두 시간 넘음 — 뒤따른 답의 시각으로 앎
+    ([("나", "검토해줘"), ("Claude", "봤습니다. 오후 5:30 5시간 사용량 제한의 90% 이상 사용됨 · 오후 8:50에 초기화")], [], "17:30"),
+    ([("나", "이걸 스킬화해줄수 있나"), ("Claude", "네. 12월 23일 오후 4:50")], [], ""),       # 어제
+    ([("나", "주소가 잘못된듯 오후 5:26"), ("나", "운영에 올라갔습니다(claude-code 확인, 17:36)")], [], "17:26"),   # 총괄 글은 건너뜀
+    ([("나", "T5 시험을 고쳐 주세요. T5 시험을 고쳐 주세요. 끝에 상태 줄 오후 5:30")], ["T5 시험을 고쳐 주세요.\n끝에 상태 줄"], ""),
+    ([("나", "계속 오후 5:30")], [], ""),                                                # 매니저도 저절로 보내는 말
+    ([("나", "방금 친 말")], [], "방금"),
+    ([], [], ""),
+])
+def test_teacher_words(messages, sent, expected):
+    sent = [s.split("\n")[0] for s in sent]
+    got = fm.teacher_words([{"who": w, "text": t} for w, t in messages], sent, NOW)
+    assert got.startswith(expected) if expected else got == ""
+
+
+def test_teacher_window_is_shown_and_not_sent_to(tmp_path, monkeypatch, capsys):
+    """선생님이 쓰시는 창에는 send 가 새 대화도 답도 안 보내고, 선생님이 고른 것(--judged)만 보낸다(ISSUE-066)."""
+    s = state()
+    chat = {"messages": [{"who": "나", "text": f"크기가 안 맞네 {'오전' if datetime.now().hour < 12 else '오후'} "
+                                               f"{datetime.now().hour % 12 or 12}:{datetime.now():%M}"}]}
+    drafts = tmp_path / "drafts.md"
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    posted = []
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: posted.append(body) if m == "POST" else chat if "/api/chat" in p else s)
+    for url in (URL_B, fm.NEW_CHAT):
+        drafts.write_text(fm.DRAFTS_HEAD + f"\n## 162\n- 프로필: Profile 2\n- 대화: {url}\n- 새 대화인 까닭: 다른 일\n- 까닭: 규칙\n"
+                          f"- 승인: {fm.approved_mark()}\n\n```글\n1번으로 해 주세요.\n```\n", encoding="utf-8")
+        fm.cmd_send(["162"])
+        assert "선생님이 직접 쓰시는 창" in capsys.readouterr().out and not posted
+        fm.cmd_send(["162", "--judged", "--dry-run"])
+        assert "보낼 수 있음" in capsys.readouterr().out
+    card = fm.mark_teacher(fm.find_card(state(), "162"))
+    assert any("🧑‍🏫" in ln for ln in fm.card_lines(card))
+    assert "🧑‍🏫" in fm._recent(s)["162"]   # 노는 작업자에서도 빠짐
+
+
+@pytest.mark.parametrize("work, body, warned", [
+    ("- 맡길 일 T9 [대기] 시험 고치기", "", True),
+    ("- 맡길 일이 없음 — 쉬게 두면 된다", "", False),
+    ("- 맡길 일 T9 [대기] 시험 고치기", "## 한 일\n" + fm.ANSWERS_ONLY + "\n", False),
+])
+def test_check_asks_idle_reason_only_when_there_is_work(tmp_path, monkeypatch, capsys, work, body, warned):
+    report = tmp_path / "홈페이지-20261224-1800.md"
+    report.write_text("# 보고\n" + body, encoding="utf-8")
+    for name, value in (("reports_dir", tmp_path), ("drafts_path", tmp_path / "d.md"), ("notes_path", tmp_path / "n.md")):
+        monkeypatch.setattr(fm, name, lambda v=value: v)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "knowhow_path", lambda _g: tmp_path / "k.md")
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: {"groups": [{"name": "홈페이지", "cards": [{"name": "164"}]}]})
+    monkeypatch.setattr(fm, "_recent", lambda _s: {})
+    monkeypatch.setattr(fm, "idle_section", lambda *_a: ["### 홈페이지 — 놀고 있는 1: 164", work, "### 투자 — 놀고 있는 1: 170", "- 맡길 일 U1"])
+    fm.cmd_check("홈페이지", report)
+    assert ("[노는 작업자]" in capsys.readouterr().out) is warned

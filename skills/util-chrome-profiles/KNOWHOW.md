@@ -30,7 +30,7 @@
 | 오래 '답하는 중' | 가려진 창 화면 안 고침 / 진짜 먹통 (→ 055·061). 다시 그리게 할 땐 **앞으로 꺼내지 말고 `quiet_view.read`** — 1픽셀만 남겨 맨 위로, 창마다 첫 번째는 `nudge` 가 있어야 그림. 창 순서·가림 같은 것은 대역 시험을 믿지 말고 `CreateDesktop` 숨은 바탕화면의 새 Chrome 으로 잰다 (→ 209) |
 | '막힘 — 멈춤·시작 안 함'인데 그 창은 멀쩡함 | 가려진 창의 옛 화면을 읽은 것 — 신고 폴더 `window.png` 가 비었거나 시간 글이 멈췄나. 화면이 '그대로'인 것으로 판정하는 기능은 **판정 전에 `quiet_view` 로 다시 그려** 본다 (→ 217) |
 | "코덱스·반중력 수치 맞나?" | 이 PC 도구 밖(앱·다른 PC)에서 썼거나 다시 찬 것은 새로 읽기 전엔 모른다 — 칸 풍선 도움말의 읽은 시각부터, 맞추려면 `python ../util-ai-delegate/delegate.py accounts --refresh`(1분, 사용량 안 듦) (→ util-ai-delegate ISSUE-118·121) |
-| 원격을 켰는데 폰에 안 뜸 | 명령 창이 폴더 신뢰·원격 허용을 묻고 기다리는지 — `python console_text.py <claude.exe 번호>` 로 읽음. 프로세스가 살아 있는 것은 연결된 것이 아님. 답은 선생님이 누름 (→ 216) |
+| 원격을 켰는데 폰에 안 뜸 · 명령 결과가 대화에 안 옴 | 결과: 마지막 줄이 Enter 를 기다리나 — 도는 중과는 **커서 자리**로만 갈림(`shell_result.at_prompt` → 240). 원격: 명령 창이 폴더 신뢰·원격 허용을 묻고 기다리는지 — `python console_text.py <claude.exe 번호>` 로 읽음. 프로세스가 살아 있는 것은 연결된 것이 아님. 답은 선생님이 누름 (→ 216) |
 | 닫은 창이 '모름' · 미리보기·글 읽기 멈춤 | 가려진 창 글 0 → log '닫기 전 깨워 읽기' (→ 082) · 최소화·가림 + 브라우저가 그리기 옵션 없이 켜짐 → `render_note` (→ 011·064) |
 | 다른 PC 변경·소진 기록이 사라짐 · 설정 칸이 되돌아감 · `config.json` `PermissionError` | OneDrive 충돌 사본 `config-<PC>-N.json`, 옛 판이 오래 돎, 휠로 바뀐 칸 → [references/knowhow-shared-config.md](references/knowhow-shared-config.md) (→ 065·099·102·153·219) |
 | '열고 최근 대화로'가 '준비 중' | `project_start_keys` 안 비워짐 (→ 060) |

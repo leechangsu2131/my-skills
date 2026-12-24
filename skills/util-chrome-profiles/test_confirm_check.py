@@ -34,8 +34,8 @@ def test_four_verdicts_and_since_filter(tmp_path: Path, monkeypatch):
             "  저장소: my-skills (깃허브)",
             "  오류: push rejected very long error message that exceeds forty characters limit",
             "",
-            "[2026-12-19 08:00:00] 작업 탭 계산 느림",
-            "  120.5ms (그룹 4개)",
+            "[2026-12-25 08:00:00] 작업 탭 계산 느림",
+            "  320.5ms (그룹 4개)",
         ]),
         encoding="utf-8",
     )
@@ -75,13 +75,13 @@ def test_four_verdicts_and_since_filter(tmp_path: Path, monkeypatch):
     )
     assert undef_res.status == cc.STATUS_UNDEF
     assert undef_res.bad_count == 1
-    assert undef_res.last_bad_time == "2026-12-19 08:00:00"
+    assert undef_res.last_bad_time == "2026-12-25 08:00:00"
 
     # 137: 이제 ok 정규식이 있어 '작업 탭 계산 느림' 경고는 오류 판정
     r137 = results[137]
     assert r137.status == cc.STATUS_BAD
     assert r137.bad_count == 1
-    assert r137.last_bad_time == "2026-12-19 08:00:00"
+    assert r137.last_bad_time == "2026-12-25 08:00:00"
 
 
 def test_events_jsonl_and_error_log_reading(tmp_path: Path):
@@ -119,8 +119,8 @@ def test_events_jsonl_and_error_log_reading(tmp_path: Path):
 def test_issue_152_flags_only_slow_scan_and_monitor_callbacks(tmp_path: Path):
     log = tmp_path / "automation.log"
     log.write_text(
-        "[2026-12-19 10:00:00] UI 멈춤\n  scan_done 199.9ms\n\n"
-        "[2026-12-19 10:01:00] UI 멈춤\n  monitor 200.1ms\n",
+        "[2026-12-25 10:00:00] UI 멈춤\n  scan_done 199.9ms\n\n"
+        "[2026-12-25 10:01:00] UI 멈춤\n  monitor 200.1ms\n",
         encoding="utf-8",
     )
 
@@ -129,7 +129,7 @@ def test_issue_152_flags_only_slow_scan_and_monitor_callbacks(tmp_path: Path):
     assert result.bad_count == 1
     assert "monitor 200.1ms" in result.last_bad_sample
 
-    log.write_text("[2026-12-19 10:02:00] UI 멈춤\n  scan_done 199.9ms\n", encoding="utf-8")
+    log.write_text("[2026-12-25 10:02:00] UI 멈춤\n  scan_done 199.9ms\n", encoding="utf-8")
     result = cc.run_checks(tmp_path, issues=[152])[0]
     assert result.status == cc.STATUS_UNDEF
     assert result.bad_count == 0
@@ -209,6 +209,15 @@ def test_issue_179_and_156_timeout_signals(tmp_path: Path):
     assert res_179.ok_count == 2
     assert res_179.bad_count == 3
     assert res_156.bad_count == 2
+
+
+def test_wake_read_line_is_not_a_timeout_failure(tmp_path: Path):
+    """ISSUE-240 — 단추를 눌러 끝난 창에도 '깨워 읽기 … 기한 지남'이 적혀 44번이 실패로 세어졌다."""
+    (tmp_path / "automation.log").write_text(
+        "[2026-12-25 08:00:04] 소진 이어서 — 161: 열림 2초 · 읽힘 4초 · 누름/입력 7초 → 단추 누름 (ISSUE-179)\n\n"
+        "[2026-12-25 08:00:04] 소진으로 연 창 깨워 읽기 (ISSUE-179)\n  161 — 기한 지남\n", encoding="utf-8")
+    r179, r156 = cc.run_checks(tmp_path, issues=[179, 156])
+    assert (r179.ok_count, r179.bad_count, r156.bad_count) == (1, 0, 0)
 
 
 def test_confirm_signal_dedup_cooldown_and_email_masking(monkeypatch):
@@ -376,8 +385,8 @@ def test_since_can_have_a_time_and_201_judges_saves():
         return cc.LogEntry(source="automation.log", time=time, text=text)
     spec = cc.SIGNALS[201]
     old = entry("2026-12-24 12:35:20", "scan_done 단계\n  모아 저장 304.9ms (ISSUE-181)")
-    good = entry("2026-12-24 13:55:00", "확인 신호 — 모아 저장 빠름: 12ms (ISSUE-201)")
-    slow = entry("2026-12-24 13:56:00", "scan_done 단계\n  모아 저장 264.8ms (ISSUE-181)")
+    good = entry("2026-12-25 08:55:00", "확인 신호 — 모아 저장 빠름: 12ms (ISSUE-201)")
+    slow = entry("2026-12-25 08:56:00", "scan_done 단계\n  모아 저장 264.8ms (ISSUE-181)")
     assert cc.evaluate_issue(201, spec, [old]).status == cc.STATUS_NONE
     assert cc.evaluate_issue(201, spec, [old, good]).status == cc.STATUS_OK
     assert cc.evaluate_issue(201, spec, [old, good, slow]).status == cc.STATUS_BAD

@@ -37,8 +37,12 @@ def test_tray_notice_failure_stays_silent(qapp, monkeypatch):  # noqa: F811
     monkeypatch.setattr(tray, "_message_window", lambda: (_ for _ in ()).throw(LookupError()))
     monkeypatch.setattr(cp.QSystemTrayIcon, "showMessage", lambda *a: pytest.fail("소리 나는 Qt 알림"))
     monkeypatch.setattr(cp, "automation_log", lambda *a: logs.append(a))
+    later = []
+    monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: later.append(fn))
     tray.showMessage("제목", "글")
-    assert "ISSUE-205" in logs[0][0]
+    assert logs == [] and len(later) == 1   # 한 번 못 띄운 것은 3초 뒤 다시(ISSUE-240)
+    later[0]()
+    assert "ISSUE-205" in logs[0][0] and len(later) == 1
 
 
 def test_no_tray_environment_leaves_no_log(qapp, monkeypatch):  # noqa: F811

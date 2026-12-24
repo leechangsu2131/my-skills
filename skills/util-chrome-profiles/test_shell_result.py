@@ -189,6 +189,89 @@ def test_saved_and_loaded_with_who_asked(tmp_path):
     assert sr.load(path) == ([], [])
 
 
+# ── 마지막 줄이 Enter 를 기다림 (ISSUE-240) ──
+def W(*lines):
+    rows = E(*lines)
+    rows[-1].waiting = True
+    return rows
+
+
+THREE = "git fetch\ngit status\ngit checkout main"
+RAN = (PS + "git fetch", PS + "git status", "깨끗")
+
+
+def _three():
+    tr = sr.Tracker()
+    tr.add_copy(THREE, 5, "172", CHAT_1, now=0)
+    step(tr, 0, PS)
+    return tr
+
+
+@pytest.mark.parametrize("stray", ["", "E"])
+def test_last_line_waiting_for_enter_sends_the_rest_then_the_last(stray):
+    tr = _three()
+    rows = {T: W(*RAN, PS + "git checkout main" + stray)}
+    assert tr.update(rows, 1) == [] and tr.update(rows, 2) == []
+    got = tr.update(rows, 1 + sr.ENTER_WAIT_SEC) + tr.update(rows, 2 + sr.ENTER_WAIT_SEC)
+    assert len(got) == 1 and got[0].url == CHAT_1 and "깨끗" in got[0].text
+    assert got[0].pending == "git checkout main" + stray and "아직 실행하지 않음" in got[0].text
+    assert tr.running_urls(8) == set()
+    assert tr.update(rows, 60) == []
+    if stray:
+        return
+    done = (*RAN, PS + "git checkout main", "Switched to branch", PS)   # 나중에 Enter
+    late = step(tr, 61, *done) + step(tr, 62, *done) + step(tr, 63, *done)
+    assert [r.text for r in late] == [PS + "git checkout main\nSwitched to branch"]
+
+
+def test_last_line_running_quietly_is_not_waiting():
+    tr = _three()
+    rows = (*RAN, PS + "git checkout main")
+    for now in (1, 10, 60):
+        assert step(tr, now, *rows) == []
+    assert tr.running_urls(60) == {CHAT_1}
+
+
+def test_enter_soon_reports_once_as_before():
+    tr = _three()
+    tr.update({T: W(*RAN, PS + "git checkout main")}, 1)
+    done = (*RAN, PS + "git checkout main", "Switched", PS)
+    got = step(tr, 3, *done) + step(tr, 4, *done) + step(tr, 5, *done)
+    assert len(got) == 1 and not got[0].pending and "Switched" in got[0].text
+
+
+def test_only_pasted_single_line_is_not_a_result():
+    tr = sr.Tracker()
+    tr.add_copy("python a.py", 5, "172", CHAT_1, now=0)
+    step(tr, 0, PS)
+    rows = {T: W(PS + "python a.py")}
+    assert tr.update(rows, 1) == [] and tr.update(rows, 60) == [] and not tr.running_urls(60)
+
+
+def test_last_line_replaced_by_other_command_keeps_earlier_results():
+    tr = _three()
+    tr.update({T: W(*RAN, PS + "git checkout main")}, 1)
+    other = (*RAN, PS + "git checkout dev", "Switched", PS)
+    got = step(tr, 2, *other) + step(tr, 3, *other) + step(tr, 4, *other)
+    assert got and "깨끗" in got[0].text and not tr.running_urls(500)
+    assert sum("깨끗" in r.text for r in got) == 1
+
+
+def test_same_copy_back_from_other_pc_keeps_first_owner():
+    tr = _three()
+    tr.add_copy(THREE + "\0\0\0\0", 6, "169", CHAT_2, now=1)
+    assert [c.url for c in tr.copies] == [CHAT_1]
+    done = (*RAN, PS + "git checkout main\0", "Switched", PS)
+    got = step(tr, 2, *done) + step(tr, 3, *done)
+    assert [r.url for r in got] == [CHAT_1]
+
+
+@pytest.mark.parametrize("before, want", [
+    (PS + "git checkout main", True), ("앞\r\n" + PS + "x", True), (PS + "git checkout main\r\n", False), ("", False)])
+def test_at_prompt(before, want):
+    assert sr.at_prompt(before) is want
+
+
 # ── 매니저 ──
 @pytest.fixture
 def mgr(qapp, tmp_path, monkeypatch):  # noqa: F811

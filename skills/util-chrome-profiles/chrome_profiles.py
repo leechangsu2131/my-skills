@@ -5182,7 +5182,7 @@ class SilentTray(QSystemTrayIcon):
     Qt 의 showMessage 는 윈도우 알림 소리를 끌 길이 없어, Qt 가 만든 트레이 아이콘(번호 0)에 소리 끔 표시를 붙여 직접 띄운다."""
     NIIF_NOSOUND = 0x10
 
-    def showMessage(self, title: str, message: str, *_args) -> None:   # noqa: N802 — Qt 이름
+    def showMessage(self, title: str, message: str, *_args, again: bool = True) -> None:   # noqa: N802 — Qt 이름
         if not self.isSystemTrayAvailable():   # 화면 없는 시험 환경 — 띄울 곳이 없음
             return
 
@@ -5194,7 +5194,10 @@ class SilentTray(QSystemTrayIcon):
                 cut(title, 63), self.NIIF_NOSOUND))
             confirm_signal(205, "소리 끔 표시로 알림 띄움")   # 윈도우가 받았을 때만(못 받으면 위에서 예외)
         except Exception as exc:   # 소리 나는 옛 방식으로 되돌아가지 않는다 — 세로줄·상태 줄에는 그대로 남음
-            automation_log("트레이 알림 못 띄움 (ISSUE-205)", [type(exc).__name__])
+            if again:   # 탐색기가 바쁘면 가끔 한 번 안 받는다(12-25 04:52) — 3초 뒤 한 번만 더(ISSUE-240)
+                QTimer.singleShot(3000, lambda: self.showMessage(title, message, again=False))
+                return
+            automation_log("트레이 알림 못 띄움 (ISSUE-205)", [f"{type(exc).__name__} {exc}"[:200]])
 
     @staticmethod
     def _message_window() -> int:
@@ -7616,6 +7619,7 @@ class Manager(QMainWindow):
         self._resume_reply_watch: dict[str, dict] = {} # key → 입력 후 답 시작 비차단 확인
         self._auto_resume_cooldown = None
         self._auto_resume_started: dict[str, float] = {}
+        self._auto_resume_release: dict[str, str] = {}   # 풀린 시각 — 창을 열면 닫은 기록에서 지워져 미리 적어 둠(ISSUE-240)
         self._auto_resume_wait_count: int = 0
         self._auto_resume_prev_cd: dict[str, float | None] = {}
         self._slot_free_busy: bool = False
@@ -15762,8 +15766,9 @@ class Manager(QMainWindow):
                 self._auto_resume_prev_cd[sid] = self._auto_resume_cooldown._last.get(sid)
                 self._auto_resume_cooldown.note(sid, now)
             write_json_atomic(self._auto_resume_path, self._auto_resume_cooldown.dump())
-            for key, _record in targets:
+            for key, record in targets:
                 self._auto_resume_started[key] = now
+                self._auto_resume_release[key] = str(record.get("resume") or "")
             names = [self.short_name(self.sid(key)) for key, _record in targets]
             automation_log("저절로 이어서 (ISSUE-187)", names)
             return self.resume_spent(confirm=False, only={key for key, _record in targets}, auto=True)
@@ -16232,7 +16237,7 @@ class Manager(QMainWindow):
             self._resume_typing_active = None
         for hwnd, wake in list(self._resume_waking.items()):
             if wake.get("key") == key:
-                self._finish_wake(hwnd, None, "기한 지남")
+                self._finish_wake(hwnd, None, "그만 읽음")   # 이미 단추를 눌러 끝난 것도 여기로 온다 — 진짜 기한 지남은 부른 쪽이 적음(ISSUE-240)
 
     def _expire_pending_continue(self, key: str, reason: str = "기한 지남") -> None:
         hwnd = self._resume_hwnd_for(key)
@@ -16444,9 +16449,9 @@ class Manager(QMainWindow):
                 confirm_signal(179, f"소진 이어서 한 창 {elapsed}초 · {log_label}", cooldown=0)
                 auto_started = self._auto_resume_started.pop(key, None)
                 if auto_started is not None:
-                    record = self.closed_state(key) or {}
+                    release = self._auto_resume_release.pop(key, "") or (self.closed_state(key) or {}).get("resume")
                     try:
-                        released = datetime.fromisoformat(str(record.get("resume") or "")).timestamp()
+                        released = datetime.fromisoformat(str(release or "")).timestamp()
                         waited = f"{max(0, int((now - released) // 60))}분"
                     except (TypeError, ValueError):
                         waited = "?분"
@@ -21490,6 +21495,11 @@ class Manager(QMainWindow):
             self._shell_results.append(r)
             self._shell_history = [*self._shell_history, r][-shell_result.KEEP_RESULTS:]
             automation_log("명령 창 결과 나옴", [f"{r.label} — {r.seconds:.0f}초, {len(r.text)}자 (ISSUE-191)"])
+            if r.pending:   # 붙여 넣은 묶음의 마지막 줄은 Enter 를 눌러야 돈다(선생님 신고 12-25 07:09, ISSUE-240)
+                self.popup.show_text(f"⏎ 마지막 줄 '{r.pending[:50]}' 은 아직 안 돌았습니다 — 명령 창에서 Enter\n"
+                                     f"앞줄 결과는 {r.who()} 에 먼저 넣겠습니다", 8)
+                confirm_signal(240, f"마지막 줄이 Enter 를 기다려 앞 결과 먼저: {r.label}")
+                continue
             self.popup.show_text(f"✔ 명령 끝 — {r.who()} 이 시킨 것\n{r.last_line()}", 5)
             if r.seconds >= 20:   # 기다리던 긴 것만 트레이·소리로도
                 self.notify("명령 창", f"✔ {r.who()}: {r.last_line()}")

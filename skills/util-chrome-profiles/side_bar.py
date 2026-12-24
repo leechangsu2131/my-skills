@@ -10,6 +10,7 @@ import re
 import time
 from typing import Callable
 
+import phone_link
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QSettings, QPoint
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import (
@@ -1045,6 +1046,13 @@ class SideBar(QWidget):
         if self.remote is not None:
             self.remote_btn.clicked.connect(self.remote.click)
             self.remote.changed.connect(self._sync_remote_button)
+        self.phone_btn = QPushButton(); self.phone_btn.setMinimumWidth(0)
+        self.phone_btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.phone_btn.setStyleSheet("text-align:left; color:#ffb86b; padding:3px 4px;")
+        self.phone_btn.setToolTip("이 PC 는 아직 안 켜져 있습니다. 한 번 누르면 앞으로 VS Code 에서 여는 Claude Code 대화가\n"
+                                  "모두 폰 Claude 앱 → Code 탭에 저절로 뜹니다. 켜면 이 단추는 사라집니다.")
+        self.phone_btn.clicked.connect(self._turn_on_phone_link)
+        self.layout.addWidget(self.phone_btn)
         self._sync_remote_button()
         self.count_label = QLabel()
         self.count_label.setStyleSheet("color:#aab6c4; font-size:11px; padding:1px 2px;")
@@ -1229,8 +1237,21 @@ class SideBar(QWidget):
             "오른쪽 클릭: 글자 크기·폭 · Alt 단축키 안내"
         )
 
+    def _turn_on_phone_link(self):
+        """이 PC 에서 VS Code 대화를 폰에 저절로 잇기 켜기 — 선생님이 누를 때만(ISSUE-218)."""
+        try:
+            phone_link.turn_on()
+            text = ("켰습니다. 앞으로 VS Code 에서 여는 대화는 폰 Claude 앱 → Code 탭에 뜹니다.\n"
+                    "이미 열어 둔 대화는 입력칸에 /remote-control 을 한 번 쳐 주세요.")
+        except (OSError, ValueError) as exc:
+            text = f"켜지 못했습니다 — Claude 설정 파일을 읽거나 쓸 수 없습니다({type(exc).__name__})."
+        self.manager.popup.show_text(text, 10)
+        self._sync_remote_button()
+
     def _sync_remote_button(self):
         """📱 원격 단추 — 꺼짐 / 켜는 중 / 됨(잠들 수 있음) / 켜짐(안 잠듦)(ISSUE-197)."""
+        self.phone_btn.setText("📱+" if self.collapsed else "📱 VS Code 대화 폰에 잇기 켜기")
+        self.phone_btn.setVisible(phone_link.undecided())
         if self.remote is None:
             self.remote_btn.hide()
             return

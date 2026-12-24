@@ -497,6 +497,9 @@ def switch_subject(tab: Tab, kind: str, subj: dict) -> bool:
 
 
 def click_search(tab: Tab, kind: str, wait=3.0):
+    if kind in ("comments", "behavior", "creative"):
+        # 조회가 거절되면(세션 종료·자료권한 알림) 앞 과목 글이 표에 남는다 → 먼저 비워 0줄로 드러나게(2026-12-23 ISSUE-017)
+        tab.js(f"appOf({json.dumps(SCREENS[kind]['app'])}).lookup({json.dumps(SCREENS[kind]['ds'])}).clear(); return 1;")
     tab.js(f"appOf({json.dumps(SCREENS[kind]['app'])}).lookup('btnSearch').click(); return 1;")
     time.sleep(wait)
     tab.js("dialogs(true); return 1;")
@@ -734,7 +737,7 @@ def apply_grid(tab: Tab, kind: str, changes: list[dict]) -> bool:
     after = {(row_name(r), str(r.get("actScCd") if kind == "creative" else "")): same(r.get(sc["col"]))
              for r in read_grid(tab, kind)}
     ok = all(after.get((c["name"], str(c["code"] if kind == "creative" else ""))) == same(c["text"]) for c in changes)
-    bad = [m for m in msgs if re.search(r"오류|실패|초과|없습니다|불가", m)]
+    bad = [m for m in msgs if re.search(r"오류|실패|초과|없습니다|않습니다|불가|세션이 종료", m)]
     log(f"    저장 {'✅' if ok and not bad else '❌ 확인 필요'} {' / '.join(msgs)[:300]}")
     return ok and not bad
 

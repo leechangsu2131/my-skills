@@ -773,12 +773,53 @@ _REPLY_MIDWAY_RE = re.compile(
 )
 
 
+# 답 끝에 붙어 읽히는 보낸 시각('오후 8:40') — '해줄 일:' 이 비었는데 이 시각을 할 일로 읽었다(ISSUE-225)
+_CLOCK_END_RE = re.compile(r"\s*(?:오전|오후)\s*\d{1,2}:\d{2}\s*$")
+_TODO_MARK_RE = re.compile(r"(?:선생님\s*확인|선생님(?:이|께서)?\s*(?:하실|해\s*주실|정하실)\s*(?:일|것)|해\s*주실\s*(?:일|것)"
+                           r"|사용자가\s*결정하거나\s*해줄\s*일)\s*[:：]\s*")
+_DID_RE = re.compile(r"(?:^|\n|\s)(?:결과\s*:|\[상태\])\s*([^\n]+)")
+
+
+def _cut_words(text: str, limit: int) -> str:
+    text = " ".join(text.split()).strip("*`• ")
+    return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0].rstrip() + "…"
+
+
+def todo_after_mark(text: str) -> str:
+    """'선생님 확인:'·'해줄 일:' 뒤의 글. 없거나 '없음'이면 ''."""
+    text = _CLOCK_END_RE.sub("", text or "")[-1200:]
+    for m in reversed(list(_TODO_MARK_RE.finditer(text))):
+        body = re.split(r"\n\s*\n|\[상태\]", text[m.end():], maxsplit=1)[0].strip().strip("*` ")
+        if body and not body.startswith("없"):
+            return body
+    return ""
+
+
+def reply_brief(text: str) -> tuple[str, str]:
+    """답 카드에 먼저 보일 (한 일, 하실 일) — 답 전체를 붙여 놓으니 무슨 말인지 몰랐다(ISSUE-225, 신고 12-24 20:41)."""
+    text = _CLOCK_END_RE.sub("", text or "").strip()
+    did = ""
+    for m in _DID_RE.finditer(text):
+        part = _TODO_MARK_RE.split(m.group(1), maxsplit=1)[0]
+        inner = re.search(r"끝낸\s*것\s*:\s*([^/]+)", part)   # '하는 일: … / 끝낸 것: … / 다음: …' 에서 끝낸 것만
+        part = inner.group(1) if inner else part
+        did = _cut_words(part, 140) or did
+        if did:
+            break
+    if not did:
+        first = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()]
+        done = [s for s in first if any(p.search(s) for _label, p in REPLY_FINISH_MARKERS)]
+        did = _cut_words((done or first or [""])[0], 140)
+    todo = todo_after_mark(text) or extract_ask_sentence(text, 240)
+    return did, _cut_words(todo, 240)
+
+
 REPLY_TAIL_CHARS = 800   # 답의 끝 이만큼만 보고 판정 — 기억(캐시)도 이만큼만 담는다
 
 
 def reply_finish_state(text: str) -> tuple[str, str]:
     """마지막 답 끝부분을 읽어 ('finished'|'asking'|'midway'|'', 까닭 한 줄)을 돌려준다."""
-    return _finish_state_of_tail((text or "").strip()[-REPLY_TAIL_CHARS:])
+    return _finish_state_of_tail(_CLOCK_END_RE.sub("", text or "").strip()[-REPLY_TAIL_CHARS:])
 
 
 @functools.lru_cache(maxsize=1024)   # 같은 답을 2~3초마다 창·카드 수만큼 다시 판정하던 것(ISSUE-223)
@@ -822,7 +863,7 @@ def _drop_soft_asks(text: str) -> str:
 
 def is_asking_reply(text: str) -> bool:
     """마지막 답글이 선택지 제시나 사용자 답변/결정을 요구하는지 판별."""
-    return _tail_is_asking((text or "")[-REPLY_TAIL_CHARS:])
+    return _tail_is_asking(_CLOCK_END_RE.sub("", text or "")[-REPLY_TAIL_CHARS:])
 
 
 @functools.lru_cache(maxsize=1024)
@@ -840,9 +881,12 @@ def _tail_is_asking(tail: str) -> bool:
 
 def extract_ask_sentence(text: str, limit: int = 80) -> str:
     """마지막 답 끝부분에서 질문으로 보이는 맨 끝 문장 하나를 최대 limit 자로 뽑는다."""
-    tail = (text or "")[-1200:]
+    tail = _CLOCK_END_RE.sub("", text or "")[-1200:]
     if not tail.strip():
         return ""
+    marked = todo_after_mark(tail)
+    if marked:
+        return _cut_words(marked, limit)
     candidates: list[str] = []
     for line in tail.splitlines():
         line = line.strip()
@@ -891,6 +935,52 @@ def _has_visible_button(doc, auto, client, names: tuple[str, ...]) -> bool:
     return False
 
 
+def _full_reply(article, auto, client) -> str:
+    """답 하나를 줄을 살려 온전히. 목록 내용은 ListItem 이름에만 있어 TextControl 만 읽는 `text` 에는 앞머리만 남는다(ISSUE-225).
+    끝남·물음 판정과 '답이 바뀌었나' 견주기는 예전 그대로 `text` 로 한다."""
+    kind = auto.PropertyId.ControlTypeProperty
+    cond = client.CreateOrCondition(client.CreatePropertyCondition(kind, auto.ControlType.TextControl),
+                                    client.CreatePropertyCondition(kind, auto.ControlType.ListItemControl))
+    cache = client.CreateCacheRequest()   # 이름·종류를 한 번에 받아 온다(조각마다 묻지 않게)
+    cache.AddProperty(kind)
+    cache.AddProperty(auto.PropertyId.NameProperty)
+    found = article.FindAllBuildCache(4, cond, cache)
+    return join_reply_pieces([("item" if (e := found.GetElement(i)).CachedControlType == auto.ControlType.ListItemControl
+                               else "text", e.CachedName or "") for i in range(found.Length if found else 0)])
+
+
+def join_reply_pieces(pieces: list[tuple[str, str]]) -> str:
+    """[('text'|'item', 글)] 문서 순서 → 줄을 나눈 글. 목록 줄 안의 조각(굵은 글·코드)은 이미 그 줄에 있으니 뺀다."""
+    out, item, start = "", "", 0
+    for n, (kind, name) in enumerate(pieces):
+        flat = " ".join(name.split())
+        if not flat:
+            out += " " if out and not out.endswith((" ", "\n")) else ""
+            continue
+        if n == 0 and flat.startswith(("Claude 응답:", "Claude said:")):
+            continue   # 화면 낭독용 머리 — 바로 뒤에 본문이 또 나온다
+        if kind == "item":
+            inner = item.find(flat, start) if item else -1
+            if inner >= 0:   # 목록 안의 목록
+                continue
+            out = out.rstrip() + "\n• " + flat
+            item, start = flat, 0
+            continue
+        at = item.find(flat, start) if item else -1
+        if at >= 0:
+            start = at + len(flat)
+            continue
+        if item:
+            out, item, start = out.rstrip() + "\n", "", 0
+        if flat.startswith("[상태]") or _TODO_MARK_RE.match(flat) or "①" <= flat[0] <= "⑳":
+            out = out.rstrip() + "\n" if out else ""
+        # 글 조각은 문장 가운데서 끊긴다 — 앞뒤에 빈칸이 있거나 앞이 문장 끝이면 띄우고, 새 문단처럼 보이면 줄을 바꾼다
+        if out.endswith((". ", "? ", "! ")) or re.search(r"[.!?:)」]$", out) and not name[:1].isspace() and flat[:1] not in ".,)」":
+            out = out.rstrip() + "\n"
+        out += (" " if name[:1].isspace() and out and not out.endswith((" ", "\n")) else "") + flat + (" " if name[-1:].isspace() else "")
+    return _CLOCK_END_RE.sub("", out).strip()
+
+
 def read_messages(hwnd: int) -> dict | None:
     """claude.ai 창의 화면 근처 메시지들(맨 아래 몇 개만 보임). {"messages": [{who, text, when}], "streaming": bool}.
     claude.ai 가 아니면 None. 글은 메모리에만 둔다(저장 단추를 눌렀을 때만 파일로)."""
@@ -904,6 +994,7 @@ def read_messages(hwnd: int) -> dict | None:
     found = doc.FindAll(4, client.CreatePropertyCondition(auto.PropertyId.AriaRoleProperty, "article"))
     text_cond = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.TextControl)
     messages, has_streaming_article, stream_sig, blank = [], False, "", 0
+    last_claude = None   # 마지막 Claude 답의 article — 카드에 보일 온전한 글은 이것만 읽는다(ISSUE-225)
     for i in range(found.Length if found else 0):
         article = found.GetElement(i)
         if (article.CurrentName or "") in STREAMING_NAMES:
@@ -953,6 +1044,13 @@ def read_messages(hwnd: int) -> dict | None:
         if m:
             text = text[:m.start()].rstrip()
         messages.append({"who": who, "text": text, "when": when})
+        if who == "Claude":
+            last_claude = (article, messages[-1])
+    if last_claude:
+        try:
+            last_claude[1]["full"] = _full_reply(last_claude[0], auto, client)
+        except Exception:   # 읽는 사이 화면이 바뀜 — 카드는 짧은 글로
+            pass
     has_stop_button = _has_visible_button(doc, auto, client, STOP_NAMES)
     has_send_button = False if has_stop_button else _has_visible_button(doc, auto, client, SEND_NAMES)
     streaming = detect_streaming(has_streaming_article, has_stop_button, has_send_button)
@@ -1537,6 +1635,14 @@ def _apply_title_done(title: str, finished: bool) -> str:
     if not base:
         return ""
     return f"{base}{_TITLE_DONE_SUFFIX}" if finished else base
+
+
+def last_reply_full(chat: dict | None) -> str:
+    """마지막 Claude 답을 줄을 살려 온전히(못 읽었으면 '') — 답 카드용(ISSUE-225)."""
+    for m in reversed((chat or {}).get("messages") or []):
+        if isinstance(m, dict) and m.get("who") == "Claude" and str(m.get("text") or "").strip():
+            return str(m.get("full") or "")
+    return ""
 
 
 def last_reply_text(chat: dict | None) -> str:
@@ -6032,6 +6138,7 @@ DEFAULT_HOTKEYS = {
     "shell_list": "Ctrl+Alt+0",     # 몇 번이 어느 폴더인지(ISSUE-192)
     "report": "Ctrl+Alt+Q",
     "close_paused": "Ctrl+Alt+W",   # 다 쓴 창(일시 중지·끝남) 한 번에 닫기(ISSUE-164·190)
+    "close_front": "Ctrl+Alt+Backspace",   # 지금 보는 크롬 창 닫기(ISSUE-226)
     "answer": "Ctrl+Alt+A",         # 맨 위 물음 답 카드 열기(ISSUE-184)
     "assign": "Ctrl+Alt+N",         # 한 줄로 일 주기 카드 열기(ISSUE-185)
     "slot_0": "Alt+Shift+0",
@@ -6054,6 +6161,7 @@ HOTKEY_IDS = {
     "assign": 0xB00F,
     "shell_result": 0xB030,
     "shell_list": 0xB031,
+    "close_front": 0xB032,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -13936,6 +14044,18 @@ class Manager(QMainWindow):
         self.notify("⏸ 자동 닫기", f"토큰 끝난 창 {len(targets)}개를 기록하고 닫았습니다 — 풀리면 '소진된 것 모두 이어서'.", 8)
         self.dashboard_note(0, f"⏸ 토큰 끝난 창 {len(targets)}개 자동 닫기: " + ", ".join(self.label(h) for h in targets))
 
+    def close_front_by_hotkey(self) -> None:
+        """단축키(Ctrl+Alt+Backspace): 맨 앞 크롬·엣지 프로필 창 하나를 X 누른 것처럼 닫는다. 다른 프로그램은 안 닫음(ISSUE-226)."""
+        key = self.foreground_key()
+        hwnd = _user32.GetAncestor(win32gui.GetForegroundWindow(), 2)
+        if not key or not (self.windows.get(hwnd) or {}).get("folder"):
+            self.popup.show_text("맨 앞이 크롬 창이 아니라 안 닫았습니다.", 3)
+            return
+        name = self.label(hwnd).partition(" (")[0]
+        self.close_now([hwnd])
+        self.popup.show_text(f"{name} 창 닫음", 2)
+        confirm_signal(226, "단축키로 앞 창 닫음", cooldown=0)
+
     def close_paused_by_hotkey(self) -> None:
         """단축키(Ctrl+Alt+W): 다 쓴 창을 한 번에 닫기(ISSUE-164·190). 일 그룹 창이 없으면 매니저를 끌어오지 않고 작은 안내만."""
         hard = self.paused_windows()
@@ -18452,10 +18572,16 @@ class Manager(QMainWindow):
         if target is None:
             return None
         hwnd = int(target.get("hwnd") or 0)
-        reply_text = last_reply_text((getattr(self, "replies", {}).get(hwnd) or {}).get("chat"))
+        chat = (getattr(self, "replies", {}).get(hwnd) or {}).get("chat")
+        reply_text = last_reply_text(chat)
+        full = last_reply_full(chat)
+        did, todo = reply_brief(full or reply_text)
         item = {
             **target,
             "reply_text": reply_text,
+            "reply_full": full,
+            "did": did,
+            "todo": todo,
             "recommend_text": self._recommend_text_for_group(target["group"]),
         }
         if queue is not None and target["url"]:
@@ -18501,6 +18627,8 @@ class Manager(QMainWindow):
         card = self._ensure_answer_card()
         item = self._build_answer_item(url)
         card.show_item(item)
+        if item and item.get("todo") and item.get("reply_full"):
+            confirm_signal(225, "답 카드에 하실 일 먼저 보임")
 
     def open_assign_card(self, prefill: str = "") -> None:
         card = self._ensure_answer_card()
@@ -20662,6 +20790,9 @@ class Manager(QMainWindow):
             return
         if hid == HOTKEY_IDS["close_paused"]:   # 일시 중지 창 일괄 닫기(ISSUE-164)
             self.close_paused_by_hotkey()
+            return
+        if hid == HOTKEY_IDS["close_front"]:   # 지금 보는 크롬 창 닫기(ISSUE-226)
+            self.close_front_by_hotkey()
             return
         if hid == HOTKEY_IDS["answer"]:   # 맨 위 물음 답 카드 열기(ISSUE-184)
             self.open_answer_card()

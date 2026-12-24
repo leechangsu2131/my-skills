@@ -518,6 +518,18 @@ SIGNALS: dict[int, dict[str, object]] = {
         "bad": [r"(scan_done|monitor) ([2-9]\d\d|\d{4,})(\.\d+)?ms"],
         "since": "2026-12-19",
     },
+    225: {
+        "what": "답 카드에 한 일·하실 일을 먼저 보임(답 전체는 눌러서)",
+        "ok": [r"확인 신호 — 답 카드에 하실 일 먼저 보임 \(ISSUE-225\)"],
+        "bad": [],
+        "since": "2026-12-24",
+    },
+    226: {
+        "what": "앞 크롬 창 닫기 단축키(Ctrl+Alt+Backspace)",
+        "ok": [r"확인 신호 — 단축키로 앞 창 닫음 \(ISSUE-226\)"],
+        "bad": [r"^단축키 등록 실패\n[\s\S]*?close_front"],
+        "since": "2026-12-24",
+    },
 }
 
 

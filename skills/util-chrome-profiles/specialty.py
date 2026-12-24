@@ -20,7 +20,8 @@ def _plain(cell: str) -> str:
 
 
 def parse(text: str) -> list[dict]:
-    """표 줄 → {job, browser, name, project, chat, note, guide}. 머리글이 '일 | 담당 창 | …' 인 표만 읽는다."""
+    """표 줄 → {job, browser, name, project, chat, note, guide}. 머리글이 '일 | 담당 창 | …' 인 표만 읽는다.
+    담당 창이 Chrome·Edge 로 시작하는 줄만 — 제미나이 웹처럼 매니저가 여는 창이 아닌 줄은 탭에 안 넣는다."""
     rows, on = [], False
     for line in text.splitlines():
         if not line.strip().startswith("|"):
@@ -32,11 +33,14 @@ def parse(text: str) -> list[dict]:
             continue
         if not on or len(cells) < 4 or set(cells[0]) <= set("-: "):
             continue
+        browser = re.match(r"(chrome|edge)\b", _plain(cells[1]).casefold())
+        if not browser:
+            continue
         who = re.search(r"\*\*(.+?)\*\*", cells[1])
         project = re.search(r"프로젝트 '([^']+)'", cells[2])
         chat = re.search(r"대화 '([^']+)'", cells[2])
         guide = re.search(r"\]\((specialists/[^)]+\.md)\)", line)
-        rows.append({"job": _plain(cells[0]), "browser": "edge" if "edge" in cells[1].casefold() else "chrome",
+        rows.append({"job": _plain(cells[0]), "browser": browser[1],
                      "name": who[1].strip() if who else _plain(cells[1]).split()[-1],
                      "project": project[1] if project else "", "chat": chat[1] if chat else "",
                      "note": _plain(cells[3]), "guide": guide[1] if guide else ""})

@@ -1,5 +1,5 @@
 // 📣 신고·제안 — 위쪽 📣 단추(또는 Ctrl+Alt+G)로 작은 창을 열어 문제 신고·제안을 남긴다. 서버(feedback.py)가 이 PC 데이터 폴더에 저장한다.
-// 순수 함수(Node 시험)와 화면 코드. 수업 메모·녹음·학생 이름은 보내지 않는다 — 날짜·교시·과목·차시 이름만.
+// 순수 함수(Node 시험)와 화면 코드. 수업 메모·녹음·학생 이름은 보내지 않는다 — 날짜·교시·과목·차시 이름만. 화면 사진은 서버가 찍는다.
 
 const FB_MAX_ERRORS = 20;
 const FB_MAX_ERR_LEN = 300;
@@ -64,7 +64,7 @@ if (typeof document !== 'undefined') {
           <label><input type="radio" name="fbKind" value="idea"> 💡 제안·바라는 기능</label>
         </div>
         <textarea id="fbText" rows="5" maxlength="2000" style="width:100%" placeholder="무엇이 이상했나요? (문제 신고는 비워도 돼요)"></textarea>
-        <p class="muted" id="fbNote" style="margin:6px 0">문제 신고에는 지금 보는 날짜·교시·차시와 최근 오류 기록이 같이 저장돼요. <b>수업 메모·녹음은 붙지 않아요.</b> 이 PC 에만 저장돼요.</p>
+        <p class="muted" id="fbNote" style="margin:6px 0">문제 신고에는 지금 보는 날짜·교시·차시와 최근 오류 기록이 같이 저장돼요. <b>보내기를 누르면 지금 PC 화면도 사진으로 넣어요.</b> 이 PC 에만 저장돼요.</p>
         <div class="row" style="gap:8px;justify-content:flex-end;align-items:center">
           <span id="fbMsg" class="muted"></span>
           <button type="button" class="ghost" id="fbCancel">닫기</button>
@@ -81,16 +81,18 @@ if (typeof document !== 'undefined') {
       const text = dlg.querySelector('#fbText').value, k = kind(), msg = dlg.querySelector('#fbMsg');
       if (k === 'idea' && !text.trim()) { msg.textContent = '제안 내용을 한 줄이라도 적어 주세요.'; return; }
       dlg.querySelector('#fbSend').disabled = true;
+      msg.textContent = '';
+      dlg.close();                                   // 이 창이 화면 사진을 가리지 않게 먼저 닫고, 닫힌 화면이 그려진 뒤 보낸다
+      await new Promise(r => setTimeout(r, 200));
+      const fail = m => { msg.textContent = m; if (!dlg.open) dlg.showModal(); };   // 실패하면 쓴 글 그대로 다시 연다
       try {
         const r = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fbBuildBody(k, text, fbCurrentContext())) });
         const j = await r.json().catch(() => ({ status: 'error', message: '응답을 읽지 못했어요' }));
         if (j.status === 'success') {
           dlg.querySelector('#fbText').value = '';
-          msg.textContent = '';
-          dlg.close();
           if (typeof toast === 'function') toast(j.message);
-        } else msg.textContent = j.message || '저장하지 못했어요.';
-      } catch (e) { msg.textContent = '서버에 연결하지 못했어요. 수업 비서 서버가 켜져 있나요?'; }
+        } else fail(j.message || '저장하지 못했어요.');
+      } catch (e) { fail('서버에 연결하지 못했어요. 수업 비서 서버가 켜져 있나요?'); }
       dlg.querySelector('#fbSend').disabled = false;
     };
   };

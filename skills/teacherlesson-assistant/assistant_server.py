@@ -1335,7 +1335,7 @@ def feedback_save(body: dict) -> dict:
             "schedule_backend": str(load_config().get("schedule_backend", "supabase")),
             "supabase_keys": bool((env.get("SUPABASE_URL") or env.get("NEXT_PUBLIC_SUPABASE_URL")) and env.get("SUPABASE_SERVICE_ROLE_KEY")),
             "ffmpeg": bool(shutil.which("ffmpeg"))}
-    out = feedback.save(DATA, body, server_info=info, errors=FEEDBACK_ERRORS.recent())
+    out = feedback.save(DATA, body, server_info=info, errors=FEEDBACK_ERRORS.recent(), grab=feedback.grab_screen)
     msg = ("신고를 저장했어요. Claude 에게 '신고 확인해줘'라고 말하면 읽어 봐요." if out["kind"] == "report"
            else "제안을 저장했어요. Claude 에게 '제안 확인해줘'라고 말하면 읽어 봐요.")
     return {"status": "success", "message": msg, **out}

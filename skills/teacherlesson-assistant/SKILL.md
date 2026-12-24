@@ -24,7 +24,7 @@ metadata:
   - **수업 분석** 탭은 학생이 없는 때 교사가 혼자 남긴 복기 음성을 새로 녹음해 해당 차시의 지도서 쪽과 Gemini에 보낸다. 기존 `sessions/` 수업 녹음은 읽거나 보내지 않는다. 전송 전 학생 목소리·이름·개인정보가 없음을 확인하며 녹음·결과는 PC에 저장하지 않는다. 자세한 내용은 [docs/LESSON_ANALYSIS.md](docs/LESSON_ANALYSIS.md).
   - 수업 기록은 차시 ID별로 내 컴퓨터의 데이터 폴더에 저장한다.
   - **📅 일정·할 일 칸**(`schedule_panel.py` + `web/agenda.js`): `school-todo-kakao` 의 일정DB 시트(카톡 아침 알림과 같은 시트)를 10분마다 읽어, 위쪽 한 줄(개수만) → 누르면 오늘 행사·할 일 D-day·이번 주 일정. 쉬는 시간에는 '지금 할 일' 아래에 다음 교시 과목과 오늘까지 할 일 수가 보인다. '빠른 할 일'은 **확인 창을 거친 한 줄만** 시트의 `빠른입력` 탭에 적고, 일정에는 다음 sync 뒤에 나타난다. 🎯 수업 진행 화면에서는 숨긴다. 필요한 것: 중앙 `.env` 의 `school-todo-kakao` 설정(`DB_SHEET_ID`, `GOOGLE_SERVICE_ACCOUNT_FILE` 또는 `…_JSON`, 필요하면 `DB_TAB`·`INBOX_TAB`)과 `python -m pip install gspread`. 없으면 칸을 눌렀을 때 이유가 보이고 다른 기능은 그대로다. 시트가 15초 안에 응답하지 않으면 '아직 응답하지 않아요'가 보이고, 뒤에서 읽기가 끝난 다음 ↻ 새로 읽기를 누르면 나타난다. 시트 설정(서비스 계정 키 포함)은 시트를 여는 동안에만 환경변수에 둔다.
-  - **📣 신고·제안**(`feedback.py` + `web/feedback.js`): 위쪽 📣 단추·`Ctrl+Alt+G`. 🐞 문제 신고·💡 제안을 이 PC 데이터 폴더 `feedback/` 에 저장한다(저장소 밖). 학생 메모·녹음은 붙이지 않는다. 읽는 법은 아래 G.
+  - **📣 신고·제안**(`feedback.py` + `web/feedback.js`): 위쪽 📣 단추·`Ctrl+Alt+G`. 🐞 문제 신고·💡 제안을 이 PC 데이터 폴더 `feedback/` 에 저장한다(저장소 밖). 보낼 때 PC 화면 사진도 넣는다. 읽는 법은 아래 G.
   - Supabase에 연결하려면 중앙 `.env`에 `SUPABASE_URL`(또는 `NEXT_PUBLIC_SUPABASE_URL`)과 `SUPABASE_SERVICE_ROLE_KEY`가 있어야 한다.
   - 과목별로 차시 자료를 자동으로 열어 주는 도우미는 `sites/`에 있다(음악 Douclass, 사회 아이스크림·Douclass, Selenium). 미술 아트앤컬쳐 도우미는 아직 만들지 않았다(ISSUES ISSUE-006).
   - 실행 방법·화면 기능·저장 위치·지도서 받기는 [README.md](README.md)에 있다.
@@ -158,9 +158,9 @@ v0.1은 "복사하고 하이클래스 열기"까지만 한다. 자동으로 올�
 ### G. 신고·제안 읽기 — "신고 확인해줘"·"제안 확인해줘"
 
 1. `python feedback.py list` 로 아직 안 본 것을 본다(`--all` 은 처리한 것까지). 번호는 `<시각>-<report|idea>`.
-2. 한 건은 `python feedback.py show <번호>` — `README.txt`(그때 화면·글), `errors.txt`(문제 신고만: 최근 30분 서버 오류·화면 오류), `state.json`. 신고면 오류에 나온 주소·함수부터 따라간다.
+2. 한 건은 `python feedback.py show <번호>` — `README.txt`(그때 화면·글), `errors.txt`(문제 신고만: 최근 30분 서버 오류·화면 오류), `state.json`, 맨 끝에 화면 사진 `screen.png` 경로(사진부터 본다). 신고면 오류에 나온 주소·함수부터 따라간다.
 3. 고치거나 ISSUES 로 옮긴 뒤 `python feedback.py done <번호> [메모]`. 폴더는 지우지 않는다(처리한 것 100개 넘으면 오래된 것부터 자동 정리, 안 본 것은 안 지움).
-4. **글에 학생 이름·전화번호가 있을 수 있다.** 저장소(ISSUES·커밋·PR)에 옮길 때는 `학생A` 처럼 바꾸고, `feedback/` 안 파일은 올리지 않는다.
+4. **글·화면 사진에 학생 이름·전화번호가 있을 수 있다.** 저장소(ISSUES·커밋·PR)에 옮길 때는 `학생A` 처럼 바꾸고, `feedback/` 안 파일은 올리지 않는다.
 
 ## 고칠 때
 

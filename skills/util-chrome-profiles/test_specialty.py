@@ -14,6 +14,7 @@ TABLE = """# 제목
 | 일 | 담당 창 | 이어 갈 곳 | 특징 | 받은 뒤 |
 |---|---|---|---|---|
 | 3D 모형 | Chrome **계정1** | 대화 '수납장' · 프로젝트는 아직 없음([지침 초안](specialists/3d-printer.md)) | 치수 | x |
+| 짧은 글 | **제미나이 웹**(전용 크롬 9223) | `gemini_web.py ask` | 매니저가 여는 창이 아님 | x |
 | **공문** · 한글 | Edge **한멜** | 프로젝트 '한글 문서 작성'(따로 있는지 확인) | 품질 | x |
 | 보고서 | Chrome **계정2** | 프로젝트 '보고서 작성' | hwpx | x |
 
@@ -23,7 +24,7 @@ PID = "01a156c2-8680-733b-a06f-37c156c36dc5"
 
 
 def test_parse_reads_only_specialist_table():
-    a, b, c = sp.parse(TABLE)
+    a, b, c = sp.parse(TABLE)   # 제미나이 웹 줄은 빠진다
     assert (a["job"], a["browser"], a["name"], a["project"], a["chat"], a["guide"]) == \
         ("3D 모형", "chrome", "계정1", "", "수납장", "specialists/3d-printer.md")
     assert (b["job"], b["browser"], b["name"], b["project"]) == ("공문 · 한글", "edge", "한멜", "한글 문서 작성")

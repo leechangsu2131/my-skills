@@ -15,6 +15,7 @@ from pathlib import Path
 TERMINAL_CLASSES = ("CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass")
 COPY_KEEP_SEC = 15 * 60       # 복사한 뒤(또는 그 명령이 끝난 뒤) 이만큼만 명령 창을 지켜본다
 TRAIL_SEC = 10 * 60           # 복사한 명령에 이어 손으로 친 것을 같은 대화 것으로 보는 동안
+ENTER_WAIT_SEC = 5            # 마지막 줄이 이만큼 Enter 를 기다리면 앞줄 결과부터 넘긴다(ISSUE-240)
 TYPED_WAIT_SEC = 30           # 출력 없이 가만있는 입력(치다 만 글일 수 있음)은 이만큼만 '도는 중'으로 본다
 MAX_COPIES = 12
 MAX_CODE_CHARS = 20000
@@ -24,7 +25,7 @@ PROMPT_RE = re.compile(rf"^{_TAG}(?:PS [^>\n]{{1,260}}>|[A-Za-z]:\\[^>|<*?\"\n]{
 
 
 def compact(text: str) -> str:
-    return "".join((text or "").split())
+    return "".join((text or "").replace("\0", "").split())   # PC 사이 클립보드가 끝에 \0 을 붙여 놓기도 함(ISSUE-240)
 
 
 @dataclass
@@ -32,6 +33,7 @@ class Entry:
     """프롬프트 한 번: lines[0] 은 프롬프트를 뗀 입력, 그 아래는 이어 쓴 줄(>>)과 출력."""
     prompt: str
     lines: list[str]
+    waiting: bool = False   # 맨 끝 입력이 Enter 를 기다리는 중(커서가 아직 그 줄에 있음, ISSUE-240)
 
     def text(self) -> str:
         return "\n".join([(self.prompt + " " + self.lines[0].strip()).rstrip(), *self.lines[1:]]).rstrip()
@@ -47,6 +49,9 @@ def parse_entries(text: str) -> list[Entry]:
         elif out:
             out[-1].lines.append(line)
     return out
+
+
+STRAY_CHARS = 2   # Enter 를 기다리는 줄 끝에 딸려 붙은 글자(단축키를 누르다 남은 E 등)는 이만큼 봐준다
 
 
 def _consume(entry: Entry, code: list[str]) -> int:
@@ -67,7 +72,8 @@ def _consume(entry: Entry, code: list[str]) -> int:
             pos += 1
             if got == code[used] or not code[used].startswith(got):
                 break   # 창 폭에서 접혀 줄이 나뉜 것이면 이어 붙여 본다
-        if got != code[used]:
+        if got != code[used] and not (
+                entry.waiting and got.startswith(code[used]) and len(got) - len(code[used]) <= STRAY_CHARS):
             return 0
         used += 1
     return used
@@ -82,10 +88,12 @@ class Match:
     start: int
     last: int
     done: bool
+    waiting: bool = False   # 마지막 줄만 Enter 를 기다림 — 앞줄들은 다 돌았음
 
 
-def find_runs(entries: list[Entry], code: str) -> list[Match]:
-    """이 명령을 실행한 자리들(위에서 아래로). 여러 줄이 한 줄씩 따로 실행된 것도 한 번으로 묶는다."""
+def find_runs(entries: list[Entry], code: str, cut: bool = False) -> list[Match]:
+    """이 명령을 실행한 자리들(위에서 아래로). 여러 줄이 한 줄씩 따로 실행된 것도 한 번으로 묶는다.
+    cut=True 면 거꾸로, 두 줄 넘게 돌다가 다른 명령으로 바뀐 자리만."""
     want = code_lines(code)
     out: list[Match] = []
     i = 0
@@ -101,15 +109,18 @@ def find_runs(entries: list[Entry], code: str) -> list[Match]:
             n = _consume(entries[j], want[used:])
             if n:
                 used, last = used + n, j
-            elif compact(entries[j].lines[0]):   # 중간에 다른 명령을 침 → 이 묶음은 아님
+            elif compact(entries[j].lines[0]) and not entries[j].waiting:   # 중간에 다른 명령을 침 → 이 묶음은 아님
                 broken = True
                 break
             j += 1
         if broken:
+            if cut and used >= 2:
+                out.append(Match(start, last, True))
             i += 1
             continue
         complete = used == len(want)
-        out.append(Match(start, last, complete and last + 1 < len(entries)))
+        if not cut:
+            out.append(Match(start, last, complete and last + 1 < len(entries), complete and entries[last].waiting))
         i = max(j, last + 1) if not complete else last + 1
     return out
 
@@ -132,7 +143,7 @@ def leftover_input(entries: list[Entry], has_result: bool) -> bool:
     끝없이 기다렸다(ISSUE-215). 출력이 없고, 넣을 결과가 이미 있거나 두 글자 이하일 때만."""
     if not entries or not compact(entries[-1].lines[0]) or any(x.strip() for x in entries[-1].lines[1:]):
         return False
-    return has_result or len(compact(entries[-1].lines[0])) <= 2
+    return has_result or entries[-1].waiting or len(compact(entries[-1].lines[0])) <= 2
 
 
 BAD_LINE = re.compile(r"^\s*(?:FAIL|FAILED|ERROR|not ok|✖|✗|✘|❌)\b|^\s*[✖✗✘❌]|\b\w*(?:Error|Exception):|^E\s{2,}")
@@ -187,6 +198,7 @@ class Copy:
     seen: dict[str, int] = field(default_factory=dict)       # 명령 창 → 이미 있던(또는 처리한) 실행 수
     running: dict[str, float] = field(default_factory=dict)  # 명령 창 → 도는 것을 처음 본 때
     half: dict[str, str] = field(default_factory=dict)       # 끝난 것처럼 보인 글(두 번 같아야 끝)
+    waits: dict[str, float] = field(default_factory=dict)    # 명령 창 → 마지막 줄이 Enter 를 기다리는 것을 처음 본 때
     first_pass: bool = False
 
 
@@ -205,6 +217,7 @@ class Result:
     command: str = ""
     told: bool = False    # '창이 닫혀 있다'고 알렸음 — 그 대화가 다시 열리면 넣는다
     put_at: float = 0.0   # 넣은 때(0 = 아직)
+    pending: str = ""     # 아직 Enter 를 안 누른 마지막 줄
 
     def who(self) -> str:
         return " ".join(x for x in (self.label, f"「{self.title}」" if self.title else "") if x) or "모르는 대화"
@@ -224,6 +237,7 @@ class Trail:
     typed: str = ""           # 지금 도는(또는 치는 중인) 입력과 처음 본 때
     since: float = 0.0
     output: bool = False
+    tail: int = -1            # Enter 를 기다리던 마지막 줄 — 나중에 돌면 그 결과도 이어서 모은다
 
 
 class Tracker:
@@ -235,11 +249,15 @@ class Tracker:
 
     def add_copy(self, text: str, hwnd: int, label: str, url: str = "", now: float | None = None,
                  key: str = "", title: str = "") -> Copy | None:
+        synced = "\0" in (text or "")
+        text = (text or "").replace("\0", "")
         lines = code_lines(text)
         if not lines or len("".join(lines)) < 2 or len(text) > MAX_CODE_CHARS:
             return None
         now = time.time() if now is None else now
         old = next((c for c in self.copies if code_lines(c.text) == lines), None)
+        if old and synced:   # 다른 PC 를 거쳐 돌아온 같은 글 — 그때 앞에 있던 창의 것이 아니다(ISSUE-240)
+            return old
         if old and old.running:   # 도는 중에 같은 것을 또 복사 — 먼저 것을 그대로 지켜본다
             old.at = now
             return old
@@ -282,7 +300,7 @@ class Tracker:
         out: list[Result] = []
         trail_typed = ""
         for i in range(trail.upto, len(entries)):
-            if any(a <= i <= b for a, b in copied):   # 복사한 명령은 위에서 따로 모은다
+            if i != trail.tail and any(a <= i <= b for a, b in copied):   # 복사한 명령은 위에서 따로 모은다
                 break
             entry = entries[i]
             command = entry.lines[0].strip()
@@ -291,6 +309,8 @@ class Tracker:
                 if done:
                     trail.upto = i + 1
                 continue
+            if entry.waiting:   # 아직 안 돌린 글 — 다른 결과를 붙잡지 않는다
+                break
             if not done:
                 trail_typed = command
                 if trail.typed != command:
@@ -331,31 +351,53 @@ class Tracker:
                 if len(runs) < copy.seen[key]:   # 화면을 지웠거나 오래된 줄이 밀려남
                     copy.seen[key] = len(runs)
                 new = runs[copy.seen[key]:]
+                changed = not new and key in copy.running and self._cut_run(entries, copy)
+                if changed:   # 돌던 묶음의 끝 줄이 다른 명령으로 바뀜 — 앞줄 결과까지 버리지 않는다(ISSUE-240)
+                    new = [changed]
                 if not new:
                     copy.running.pop(key, None)
                     copy.half.pop(key, None)
                     continue
                 run = new[0]
-                started = copy.running.setdefault(key, now)
-                if not run.done:
-                    copy.half.pop(key, None)
+                if run.waiting and run.last == run.start:   # 붙이기만 함 — 아직 아무것도 안 돌았음
+                    copy.running.pop(key, None)
                     continue
-                text = run_text(entries, run)
+                started = copy.running.setdefault(key, now)
+                if run.waiting:
+                    if now - copy.waits.setdefault(key, now) < ENTER_WAIT_SEC:
+                        continue
+                else:
+                    copy.waits.pop(key, None)
+                    if not run.done:
+                        copy.half.pop(key, None)
+                        continue
+                pending = " ".join(entries[run.last].lines[0].split()) if run.waiting else ""
+                text = run_text(entries, Match(run.start, run.last - 1, True) if pending else run)
+                if pending:
+                    text += f"\n(마지막 줄 `{pending}` 은 아직 실행하지 않음)"
                 if copy.half.get(key) != text:   # 그리는 도중일 수 있어 한 번 더 본다
                     copy.half[key] = text
                     continue
                 copy.half.pop(key, None)
                 copy.running.pop(key, None)
-                copy.seen[key] += 1
+                copy.waits.pop(key, None)
+                if not changed:
+                    copy.seen[key] += 1
                 copy.at = now
                 before = self.trails.get(key)
                 if before and before.quiet and before.copy.url == copy.url:   # 사이에 친 cd 등
                     text = "\n".join([*before.quiet, text])
                 out.append(Result(text, copy.url, copy.hwnd, copy.label, key, max(0.0, now - started), now,
-                                  key=copy.key, title=copy.title, command=copy.text.strip()[:300]))
-                self.trails[key] = Trail(copy, run.last + 1, now)
+                                  key=copy.key, title=copy.title, command=copy.text.strip()[:300], pending=pending))
+                self.trails[key] = Trail(copy, run.last if pending else run.last + 1, now, tail=run.last if pending else -1)
             copy.first_pass = True
         return out
+
+    def _cut_run(self, entries: list[Entry], copy: Copy) -> Match | None:
+        """돌던 묶음이 끝 줄에서 다른 명령으로 바뀐 자리. 첫 줄들이 같은 다른 복사 명령이 돈 것이면 아니다."""
+        others = [r.start for c in self.copies if c is not copy for r in find_runs(entries, c.text)]
+        found = [r for r in find_runs(entries, copy.text, cut=True) if r.start not in others]
+        return found[-1] if found else None
 
 
 KEEP_RESULTS = 40
@@ -396,6 +438,20 @@ def terminal_windows() -> list[int]:
     return found
 
 
+def at_prompt(before: str) -> bool:
+    """커서 앞의 글 → 커서가 아직 입력 줄에 있나. Enter 를 누르면 커서가 다음 줄로 간다(조용히 도는 명령과 가림, ISSUE-240)."""
+    return bool(PROMPT_RE.match(re.split(r"\r\n|\r|\n", before or "")[-1]))
+
+
+def _cursor_at_prompt(pattern) -> bool:
+    try:
+        doc, spot = pattern.DocumentRange, pattern.GetSelection()[0]
+        doc.MoveEndpointByRange(1, spot, 0)   # 처음~커서
+        return at_prompt(doc.GetText(-1))
+    except Exception:   # 커서를 안 알려 주는 창 — 예전처럼
+        return False
+
+
 def read_terminals(hwnds: list[int] | None = None) -> dict[str, list[Entry]]:
     """명령 창 글을 읽는다(읽기만). 열쇠 'hwnd:조각번호'. 뒤로 간 탭은 안 보여 못 읽는다. 다른 스레드에서 부를 것."""
     import uiautomation as auto
@@ -413,9 +469,12 @@ def read_terminals(hwnds: list[int] | None = None) -> dict[str, list[Entry]]:
                     prop.ControlTypeProperty, auto.ControlType.DocumentControl))
             for i in range(found.Length):
                 ctrl = auto.Control.CreateControlFromElement(found.GetElement(i))
-                text = ctrl.GetPattern(auto.PatternId.TextPattern).DocumentRange.GetText(-1)
+                pattern = ctrl.GetPattern(auto.PatternId.TextPattern)
+                text = pattern.DocumentRange.GetText(-1)
                 key = f"{hwnd}:{'.'.join(str(x) for x in ctrl.GetRuntimeId())}"
-                out[key] = parse_entries(text)
+                entries = out[key] = parse_entries(text)
+                if entries and compact(entries[-1].lines[0]) and not any(x.strip() for x in entries[-1].lines[1:]):
+                    entries[-1].waiting = _cursor_at_prompt(pattern)   # 0.5초쯤 걸려 필요한 때만
         except Exception:   # 권한이 높은 창·닫히는 창
             continue
     return out

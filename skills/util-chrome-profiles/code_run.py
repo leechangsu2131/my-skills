@@ -410,7 +410,7 @@ def make_preview_dialog(parent, block: dict, repo: Path | str, cli_label: str, d
             super().__init__(parent)
             self.dangers = list(dangers)
             self.armed = not bool(self.dangers)
-            self.setWindowTitle("코드 블록 실행 미리보기")
+            self.setWindowTitle(block.get("title") or "코드 블록 실행 미리보기")
             self.resize(580, 420)
             layout = QVBoxLayout(self)
 

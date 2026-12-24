@@ -55,6 +55,7 @@ import state_log  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
 import code_update  # noqa: E402
 import code_run  # noqa: E402
+import trial  # noqa: E402  (못 해 본 시험 맡기기, ISSUE-241)
 import shell_result  # noqa: E402
 import window_slots  # noqa: E402
 import power  # noqa: E402
@@ -9279,7 +9280,9 @@ class Manager(QMainWindow):
 
     def busy_work(self) -> bool:
         """매니저가 하던 일(창 열기·이어서·보내기·맡기기·대화 옮기기·프로젝트 시작)이 남아 있나 — 다시 켜면 끊긴다."""
-        return bool(self.launch_queue or self.pending_continue or self.pending_send or self.pending_assign
+        running = getattr(self, "_code_run_thread", None)
+        return bool((running and running.is_alive())   # 반중력이 돌리는 중(최대 20분) — 다시 켜면 결과를 잃는다(ISSUE-241)
+                    or self.launch_queue or self.pending_continue or self.pending_send or self.pending_assign
                     or self.pending_url or self.project_start_keys or getattr(self, "pending_idle_assign", None)
                     or getattr(self, "_assign_queue", None) or getattr(self, "_assign_sending", False)
                     or getattr(self, "_new_chat_waiting", None) or self.__dict__.get("_goto_job")
@@ -19136,6 +19139,7 @@ class Manager(QMainWindow):
             "todo": todo,
             "check": check,
             "commands": commands,
+            "trial": self.trial_button(target["url"], full),
             "recommend_text": self._recommend_text_for_group(target["group"]),
         }
         if queue is not None and target["url"]:
@@ -19170,6 +19174,7 @@ class Manager(QMainWindow):
                 on_send=self._enqueue_answer,
                 on_open=lambda it: self.side_bar_activate(it),
                 on_run=self.run_commands_from_card,
+                on_trial=self.trial_from_card,
                 on_later=self._snooze_answer,
                 on_next=lambda: self._build_answer_item(None),
                 on_assign=self._send_assign_from_card,
@@ -21798,6 +21803,82 @@ class Manager(QMainWindow):
             confirm_signal(228, "답 카드에서 명령 대신 돌리기 시작", cooldown=0)
         return started
 
+    # ───── 작업자가 못 해 본 시험을 반중력에 (ISSUE-241) ─────
+    def _trials_path(self) -> Path:
+        return data_dir(SKILL) / "trials.json"
+
+    def trial_button(self, url: str, full: str) -> dict | None:
+        return trial.button(trial.untested(full), trial.load(self._trials_path()).get(url), reply_mark(full),
+                            bool(url) and getattr(self, "_trial_url", "") == url)
+
+    def trial_from_card(self, item: dict) -> dict | None:
+        """단추를 누름 — 결과가 있으면 보이고, 없으면 맡길 내용을 보인 뒤 뒤에서 시작. 새 단추 모양을 돌려준다."""
+        url, full, hwnd = str(item.get("url") or ""), str(item.get("reply_full") or ""), int(item.get("hwnd") or 0)
+        row = trial.load(self._trials_path()).get(url)
+        if row and row.get("mark") == reply_mark(full):
+            self._show_trial_result(hwnd, url, row)
+        elif hwnd not in self.windows or not url:
+            self.popup.show_text("그 대화 창이 닫혀 있어 못 맡겼습니다.", 4)
+        elif self._code_run_thread and self._code_run_thread.is_alive():
+            self.popup.show_text("반중력이 다른 것을 돌리는 중입니다. 끝난 뒤 다시 눌러 주세요.", 4)
+        else:
+            self._start_trial(hwnd, url, full, trial.untested(full))
+        return self.trial_button(url, full)
+
+    def _start_trial(self, hwnd: int, url: str, full: str, items: tuple[str, ...]) -> None:
+        key = self.windows[hwnd]["key"]
+        repo, label = self.group_repo(key) or MY_SKILLS_REPO, self.label(hwnd)
+        block = {"title": "반중력에 시험 맡기기", "lang": "시험용 학생 계정(1427)만 · 지우기·합치기 안 함",
+                 "code": "\n".join(f"{n}. {x}" for n, x in enumerate(items, 1))}
+        cli_label = code_run.cli_display_name([code_run.ANTIGRAVITY], "")
+        dlg = code_run.make_preview_dialog(self, block, repo, cli_label, [])
+        dlg.raise_()
+        dlg.activateWindow()
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        prompt = trial.build_prompt(items, full, repo, self.group_of(key) or "", label)
+        self._trial_url = url
+        automation_log("시험 맡기기", [f"{label} — {len(items)}가지 ({cli_label})"])
+
+        def worker():
+            code, out = code_run.run_cli([code_run.ANTIGRAVITY], repo, timeout=trial.TIMEOUT, input_text=prompt)
+            self._code_run_signals.done.emit({"trial": url, "mark": reply_mark(full), "full": full, "label": label, "cli_label": cli_label,
+                                              "repo": str(repo), "code": code, "out": out, "block": block["code"]})
+
+        self._code_run_thread = threading.Thread(target=worker, name="trial-cli", daemon=True)
+        self._code_run_thread.start()
+
+    def _on_trial_done(self, payload: dict) -> None:
+        """결과를 적고 카드 단추만 바꾼다 — 창을 띄워 하시던 일을 가로막지 않는다."""
+        url, out = payload["trial"], payload["out"]
+        self._trial_url = ""
+        ok, why = trial.outcome(payload["code"], out)
+        if not ok:
+            try:
+                code_run.save_failure(data_dir(SKILL) / "run-failures", why=why, code_text=payload["block"], repo=payload["repo"],
+                                      label=payload["label"], chat_url=url, cli_label=payload["cli_label"], output=out)
+            except OSError as exc:
+                automation_log("시험 맡기기", [f"실패 기록 못 함: {exc}"])
+        trial.save(self._trials_path(), url, {k: payload[k] for k in ("mark", "label", "cli_label", "repo", "code")} | {"ok": ok, "why": why, "output": out})
+        said = f"해 봄 {trial.summary(out)}" if ok else f"못 함({why})"
+        confirm_signal(241, f"시험 맡기기 끝: {payload['label']} — {said}", cooldown=0)
+        self.popup.show_text(f"🤖 {payload['label']} 시험 {said} — 답 카드에서 결과 보기", 6)
+        card = getattr(self, "answer_card", None)
+        if card is not None and (getattr(card, "_item", None) or {}).get("url") == url:
+            card.set_trial(self.trial_button(url, payload["full"]))
+
+    def _show_trial_result(self, hwnd: int, url: str, row: dict) -> None:
+        ok, output = bool(row.get("ok")), str(row.get("output") or "")
+        shown = "\n".join(trial.report_lines(output)) if ok else output
+        dlg = code_run.make_result_dialog(self, str(row.get("label") or ""), str(row.get("cli_label") or ""), str(row.get("repo") or ""), row.get("code"),
+                                          shown, can_send=ok and hwnd in self.windows, failed="" if ok else str(row.get("why") or ""))
+        dlg.raise_()
+        dlg.activateWindow()
+        if dlg.exec() == QDialog.DialogCode.Accepted and getattr(dlg, "send_requested", False):
+            self.reply_from_dashboard(hwnd, trial.message(output), url)
+        if not ok:
+            trial.save(self._trials_path(), url, None)   # 까닭을 보셨으니 다시 맡길 수 있게
+
     def _run_code_block(self, fg: int, block: dict) -> bool:
         """미리보기에서 확인하면 뒤에서 실행하고 True, 취소하면 False."""
         st = self.windows[fg]
@@ -21836,6 +21917,9 @@ class Manager(QMainWindow):
         return True
 
     def _on_code_run_done(self, payload: dict) -> None:
+        if payload.get("trial"):
+            self._on_trial_done(payload)
+            return
         hwnd = payload["hwnd"]
         label = payload["label"]
         chat_url = payload["chat_url"]

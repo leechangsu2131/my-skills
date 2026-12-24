@@ -1,6 +1,9 @@
+import json
 import sys
 from datetime import datetime
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import intake  # noqa: E402
@@ -481,3 +484,52 @@ def test_handoff_vault_calls_foreman(tmp_path, monkeypatch):
     import pytest
     with pytest.raises(RuntimeError):
         intake.handoff_vault(md, doc, [], run=lambda c, **k: R("맡길 수 있음 없음"))
+
+
+def test_handoff_waiting_send_expert_and_lesson(tmp_path, monkeypatch):
+    """⏳(매니저가 들고 있음)는 맡긴 것 — 실패로 보면 볼트에 두 벌(12-24). 전문 작업자 먼저, 전사본은 첨부로."""
+    monkeypatch.setattr(intake, "data_dir", lambda *a: tmp_path)
+    md, doc, calls = _inbox_md(tmp_path), intake.parse(SAMPLE), []
+    lesson = tmp_path / "1교시_국어.txt"
+    lesson.write_text("전사", encoding="utf-8")
+    class R:
+        def __init__(self, out):
+            self.stdout, self.stderr = out, ""
+    pick = ("### ✅ 맡길 수 있음 (2)\n- 160 (옵시디언) — 경험 8\n- 184 (옵시디언) — 경험 1 · 전문: 하루 기록\n"
+            "\n### ⏳ 5시간 안\n- 196 (옵시디언) · 전문: 하루 기록\n\n추천: 160 → python")
+    def run(cmd, **kw):
+        calls.append(cmd[2:])
+        return R({"pick": pick, "drafts": "칸", "send": "⏳ 184: 손을 뗄 때까지 기다리는 중"}[cmd[2]])
+    who = intake.handoff_vault(md, doc, intake.plan(doc), run=run, lessons=[lesson], note="발표는 안 시킴")
+    assert who.startswith("184(") and str(lesson.resolve()) in calls[1] and str((tmp_path / "handoff" / md.name).resolve()) in calls[1]
+    text = (tmp_path / "handoff" / "2026-11-27.txt").read_text(encoding="utf-8")
+    assert "수업 반성" in text and "`1교시_국어.txt`" in text and "발표는 안 시킴" in text
+    assert "수업 반성" not in intake.handoff_text(doc, [], "a.md", "184")
+
+
+def test_convert_keeps_my_words_exactly(tmp_path):
+    src = tmp_path / "gemini-x.json"
+    src.write_text(json.dumps({"exported": "2026-12-24", "turns": [{"user": "이게 뭔가 아닌 거 같은데"}, {"user": "둘째 말"}]}), encoding="utf-8")
+    md = "---\ndate: 2026-12-24\n---\n## 조각\n### [생각] 가\n- 내용: 나\n\n## 원문\n이게 뭔가 아닌 q런\n"
+    out = intake.convert(src, tmp_path / "inbox", tmp_path / "gemini", ask=lambda f, p: md).read_text(encoding="utf-8")
+    assert out.endswith("## 원문\n이게 뭔가 아닌 거 같은데\n\n둘째 말\n") and "q런" not in out
+
+
+def test_gemini_reads_only_new_words(tmp_path):
+    import gemini_chats as g
+    H, T = "HeadingControl", "TextControl"
+    screen = [(H, "말씀하신 내용 첫 말…"), (T, "첫 말입니다"), (H, "Gemini의 응답"), (T, "답"),
+              (H, "말씀하신 내용 둘…"), (T, "둘째 말입니다"), (H, "Gemini의 응답"), (T, "답2")]
+    assert g.user_turns(screen) == ["첫 말입니다", "둘째 말입니다"]
+    chats = [("n", "새것"), ("u", "이어 쓴 것"), ("bad", "못 읽음"), ("k", "읽은 것"), ("old", "예전")]
+    said = {"n": ["가"], "u": ["나", "다"], "k": ["라"], "old": ["마"]}
+    known = {"u": [g.mark("나")], "k": [g.mark("라")], "old": None}
+    out = g.fresh_chats(chats, lambda c: said.get(c, []), known, log=lambda m: None)
+    assert [(c["id"], c["turns"]) for c in out] == [("n", ["가"]), ("u", ["다"])]
+    assert "bad" not in known and known["old"] is None, "못 읽은 것은 다음에 다시, 멈춘 뒤 것은 안 읽음"
+    talk, git = {"id": "t", "turns": ["아이들이 오늘 유난히 떠들어서 힘들었는데 가만히 보니 내가 바빠서 그랬던 것 같다"]}, {
+        "id": "g", "turns": ["PS C:\\\\x> git fetch origin --prune\nFrom https://gitlab.com/a/b\nYour branch is up to date 오류 왜"]}
+    pick = lambda answer: [c["id"] for c in intake.pick_talks([git, talk], tmp_path, lambda f, p: answer)]  # noqa: E731
+    assert pick("1, 2") == ["t"] and pick("0") == [], "붙여 넣은 명령은 AI 가 골라도 뺀다"
+    with pytest.raises(RuntimeError):
+        pick("대화 2번입니다")

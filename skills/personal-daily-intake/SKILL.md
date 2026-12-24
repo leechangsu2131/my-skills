@@ -4,7 +4,7 @@ description: 그날 있었던 일을 제미나이(스킬)에 쭉 말해 받은 �
 metadata:
   category: 개인·생활
   status: 개발
-  version: v0.2.0
+  version: v0.3.0
   summary: 제미나이 스킬이 받아쓰고 나눈 하루 기록 md를 일정DB 시트·Notion 독서 DB·옵시디언(daily/, 00_Inbox, 10_NOTE/수업)에 표로 확인받고 한 번에 나눠 넣는다. 같은 것을 두 번 넣지 않는다.
 ---
 
@@ -26,6 +26,11 @@ Notion·시트에는 처리할 것(할 일, 책 행)만 보낸다. mem 대신 �
 3. Claude에게 "하루 기록 저장해줘" → Claude가 `plan`으로 표를 보여 준다 → 교사가 동의하면 `route`(볼트 몫은 옵시디언 작업자에게) 또는 `apply`(볼트까지 이 PC 에서 직접).
    **녹음 하루 기록**(`personal-knowledge-inbox` 가 받아씀)은 표 없이 곧바로 `route` 가 돈다(교사 결정 2026-12-22).
 
+4. **제미나이에 그냥 떠들어 둔 것**(정리해 달라는 말·북마클릿 없이)은 `python intake.py gemini` — 선생님 Chrome 창을 맨 뒤에 조용히 열어 새로 한 말만 읽고,
+   기술 질문·시킨 일은 빼고, 하루 기록 md 한 장 → `route` 까지. 교사 PC 는 매일 16:20 자동(`intake.py schedule`, 손을 20초 뗐을 때 시작·30분까지 기다림, 기록 `log.txt`).
+   읽은 말은 그 PC 의 `gemini_state.json` 에만 적히니 **예약은 한 PC 에만**. 교사 결정 2026-12-24 "그런 것들도 알아서 노트가 되면 좋겠구먼".
+5. **수업 반성도 함께**: `route <md> --lesson <전사본.txt> --note "선생님이 알려 준 사실"` — 작업자가 전사 시각을 근거로 `10_NOTE/수업` 후기 노트를 쓴다(전사본은 볼트에 안 넣음). 자동은 아님.
+
 ## 언제 쓰나
 - 제미나이 하루 기록 정리본을 저장할 때
 - 쓰지 않음: 수업 중 메모·녹음(→ `teacherlesson-assistant`), 학생 기록 일괄 정리(→ `classmanage-student-classifier`),
@@ -46,6 +51,7 @@ Notion·시트에는 처리할 것(할 일, 책 행)만 보낸다. mem 대신 �
 python intake.py plan            # inbox 의 가장 최근 md → 표만 (아무것도 안 바꿈)
 python intake.py apply           # 표대로 넣기
 python intake.py apply 파일.md --skip notion   # 인터넷·권한 문제로 한쪽을 빼고
+python intake.py gemini          # 제미나이에 말해 둔 새 대화 → 하루 기록 → route (자동 예약: schedule --time 16:20)
 python intake.py route [파일]   # 시트·Notion·아이디어는 바로, 볼트 몫은 옵시디언 작업자에게 새 대화로(util-worker-foreman pick→drafts→send)
 ```
 
@@ -83,7 +89,13 @@ python intake.py route [파일]   # 시트·Notion·아이디어는 바로, 볼�
 - 작업자에게 보내는 글은 `HANDOFF`·`handoff_text`. 새 대화 '까닭'(`--why`)에 '선생님 결정·판단'이 있으면 foreman 이 막는다("선생님 결정은 그 질문이 나온 대화로", util-worker-foreman ISSUE-034) → 까닭은 '총괄이 맡김 — …' (→ ISSUE-009).
 - `route` 로그 '작업자에게 못 맡김(…) — 볼트에 직접 씀' 은 그 PC 에 크롬 프로필 매니저 현황판이 없을 때(밤 9시 다른 PC 등) 정상 (→ ISSUE-009).
 
+- `gemini` 의 화면 읽기는 `gemini_chats.py`: 창은 제목에 'Gemini' 가 보여야 우리 것으로 잡고(선생님이 새로 연 창을 닫지 않게), 막 뜬 제목 없는 창은 '쓰던 창'으로 기억하지 않는다 — 기억하면 되돌릴 때마다 우리 창이 앞으로 온다. `quiet_view.read` 는 창이 접혀 있으면 바로 None 이라 `_wait` 로 다시 읽는다. 대화 날짜는 화면에 없다(내 활동 페이지도 빈 화면) → 돌린 날 (→ ISSUE-010).
+- AI 가 옮긴 '원문'은 글자가 바뀐다 → `convert` 가 내가 한 말로 바꿔 넣는다. 말한 것 고르기도 AI 답만 믿지 않고 `spoken`(한글 비율)으로 한 번 더 (→ ISSUE-010).
+- 작업자에게 `send` 의 ⏳ 는 매니저가 들고 있는 것이라 맡긴 것으로 본다. 실패로 보면 볼트에 두 벌. 첨부는 나중에 붙으니 `handoff/` 에 복사한 것을 준다 (→ ISSUE-010).
+- 고친 뒤 실제로 돌려 볼 때는 `gemini` 를 바로 돌리지 말고 `QuietGemini`·`fresh_chats`·`pick_talks` 까지만 — 뒤는 시트·Notion·볼트에 실제로 넣는다.
+
 ## 문서
+- [gemini_chats.py](gemini_chats.py) — 제미나이 최근 대화를 조용히 읽는 부분
 - [gemini_bookmarklet.js](gemini_bookmarklet.js) — 제미나이 대화 내보내기 북마클릿 원본(`python intake.py bookmarklet` 이 한 줄로 만듦)
 - [gem_prompt.md](gem_prompt.md) — 제미나이 스킬 지침(형식을 바꾸면 `intake.py`도)
 - [ISSUES.md](ISSUES.md) — 문제·해결 기록, 진행 중인 일

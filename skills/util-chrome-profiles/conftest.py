@@ -4,12 +4,14 @@
   QApplication 을 만들기 전에 정해야 해서 이 파일을 읽을 때 바로 정한다.
 - 시험이 실제 데이터 폴더의 automation.log 에 쓰지 않게 한다(ISSUE-057·060).
 """
+import gc
 import os
 import tempfile
 
 import pytest
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
+gc.disable()   # 뒤 스레드에서 청소가 돌면 닫힌 Qt 창을 지우다 파이썬째 죽는다 — 아래 _collect_here 가 주 스레드에서 돌린다(ISSUE-235)
 # 시험이 실제 자료 폴더(신고 묶음·상태·보낼 답)를 아예 못 보게 — 시험이 만든 자동 묶음 9개가 진짜 묶음을 밀어낸 일(12-23, ISSUE-183)
 # 잘못 읽은 진짜 답 모음만은 진짜 자리에서 읽는다(읽기만, ISSUE-231) — 자료 폴더를 바꾸기 전에 자리를 적어 둔다
 try:
@@ -41,6 +43,14 @@ def _keep_real_settings_safe() -> None:
 
 
 _keep_real_settings_safe()
+
+
+@pytest.fixture(autouse=True)
+def _collect_here():
+    """매니저가 켜져 있을 때처럼 청소는 주 스레드에서만(main_gc.py, ISSUE-235)."""
+    yield
+    if gc.get_count()[0] > gc.get_threshold()[0]:
+        gc.collect(1)
 
 
 @pytest.fixture(autouse=True)

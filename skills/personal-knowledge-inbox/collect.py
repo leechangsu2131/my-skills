@@ -558,15 +558,19 @@ def open_clova(log=print, account: int = 1):
 
 
 def naver_login(account: int = 1) -> tuple[str, str] | None:
-    """클로바 자동 로그인용 — 중앙 .env PERSONAL_KNOWLEDGE_INBOX__NAVER_ID·NAVER_PW, 둘째부터 NAVER_ID_2·NAVER_PW_2 (없으면 None)."""
-    tail = "" if account == 1 else f"_{account}"
-    user, pw = cfg("NAVER_ID" + tail), cfg("NAVER_PW" + tail)
+    """클로바 자동 로그인용 — 중앙 .env 계정 모음의 NAVER_<번호>_ID·NAVER_<번호>_PW (없으면 None)."""
+    user, pw = cfg(f"NAVER_{account}_ID"), cfg(f"NAVER_{account}_PW")
     return (user, pw) if user and pw else None
 
 
 def clova_accounts() -> list[int]:
-    """쓸 클로바 계정 번호. 1 은 늘(사람이 로그인해 둔 것일 수 있음), 2~4 는 .env 에 아이디·비밀번호가 다 있을 때만."""
-    return [1] + [n for n in range(2, MAX_CLOVA_ACCOUNTS + 1) if naver_login(n)]
+    """쓸 네이버 계정 번호를 쓰는 차례로 — .env PERSONAL_KNOWLEDGE_INBOX__NAVER=1,2,3 (없으면 1번만).
+
+    첫 계정은 아이디·비밀번호가 없어도 쓴다(사람이 로그인해 둔 것일 수 있음). 나머지는 둘 다 있을 때만.
+    """
+    nums = [int(x) for x in re.findall(r"\d+", cfg("NAVER", "1")) if 1 <= int(x) <= MAX_CLOVA_ACCOUNTS] or [1]
+    nums = list(dict.fromkeys(nums))
+    return nums[:1] + [n for n in nums[1:] if naver_login(n)]
 
 
 def audio_minutes(p: Path) -> float | None:
@@ -598,11 +602,12 @@ def clova_step(st: dict, log=print, factory=None, app_notes: bool = False, wait_
                 log(f"  안 올림({it['source']}): {it['error']}")
     openers = {1: factory} if callable(factory) else factory or {
         n: (lambda log, n=n: open_clova(log, n)) for n in clova_accounts()}
+    first = next(iter(openers))
     for n, opener in openers.items():
         waiting = [it for it in recs if it["status"] == "클로바 대기" and not too_long(it)]
         mine = [it for it in recs if it["status"] == "클로바 변환 중" and it.get("account", 1) == n]
-        if waiting or mine or (app_notes and n == 1):
-            _clova_account(st, n, opener, waiting, mine, log, app_notes and n == 1, wait_minutes)
+        if waiting or mine or (app_notes and n == first):
+            _clova_account(st, n, opener, waiting, mine, log, app_notes and n == first, wait_minutes)
 
 
 def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dict], log, app_notes: bool,
@@ -966,7 +971,7 @@ def main(argv=None) -> int:
     sub.add_parser("whisper").add_argument("numbers", nargs="*", type=int)
     sub.add_parser("take").add_argument("numbers", nargs="+", type=int)
     sub.add_parser("clova-login").add_argument("account", nargs="?", type=int, default=1, choices=range(1, MAX_CLOVA_ACCOUNTS + 1),
-                                              help="몇 번째 네이버 계정인지(.env NAVER_ID_2 면 2)")
+                                              help="네이버 계정 번호(.env NAVER_2_ID 면 2)")
     sub.add_parser("bookmarklet")
     sub.add_parser("schedule").add_argument("--time", default="21:00", help="여러 시각은 쉼표로: 12:30,16:00")
     args = ap.parse_args(argv)

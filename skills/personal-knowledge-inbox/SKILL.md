@@ -26,9 +26,9 @@ metadata:
 
 클로바 노트를 쓸 수 없을 때: `python collect.py whisper` — 이 PC(그래픽카드 없이 CPU)에서 faster-whisper로 받아쓴다(수업 비서와 같은 엔진·고쳐 쓰기 사전, 95분 녹음이면 수십 분). 늘 이 PC로 하려면 `.env` 에 `PERSONAL_KNOWLEDGE_INBOX__AUDIO=whisper`.
 
-클로바 노트는 개인용 공개 API가 없어, 화면이 쓰는 요청(`clovanote-api.naver.com/v2`)을 전용 크롬 안에서 그대로 부른다(`clova.py`). 네이버 로그인이 풀려 있으면 중앙 `.env` `PERSONAL_KNOWLEDGE_INBOX__NAVER_ID`·`NAVER_PW` 로 **한 번** 자동 로그인한다(글자를 하나씩 침, '로그인 상태 유지' 켬, 교사 요청 2026-12-22). 자동입력 방지 문자·2단계 인증·틀린 비밀번호면 멈추고 6시간 쉰다 — 그때는 `python collect.py clova-login` 창에서 사람이 로그인. 키가 비어 있으면 처음부터 사람이 로그인. 로그인이 안 되면 녹음은 '클로바 대기'로 남고 표에 이유가 나온다. 파일 하나는 180분까지 — 넘으면 올리지 않고 표에 이유가 나온다(잘라서 올림).
+클로바 노트는 개인용 공개 API가 없어, 화면이 쓰는 요청(`clovanote-api.naver.com/v2`)을 전용 크롬 안에서 그대로 부른다(`clova.py`). 네이버 로그인이 풀려 있으면 중앙 `.env` 맨 위 계정 모음의 `NAVER_1_ID`·`NAVER_1_PW` 로 **한 번** 자동 로그인한다(글자를 하나씩 침, '로그인 상태 유지' 켬, 교사 요청 2026-12-22). 자동입력 방지 문자·2단계 인증·틀린 비밀번호면 멈추고 6시간 쉰다 — 그때는 `python collect.py clova-login` 창에서 사람이 로그인. 키가 비어 있으면 처음부터 사람이 로그인. 로그인이 안 되면 녹음은 '클로바 대기'로 남고 표에 이유가 나온다. 파일 하나는 180분까지 — 넘으면 올리지 않고 표에 이유가 나온다(잘라서 올림).
 
-**계정 여러 개**: 중앙 `.env` 에 `NAVER_ID_2`·`NAVER_PW_2`(~4)를 둘 다 채우면 켜진다. 올리기 전에 남은 시간을 읽어, 앞 계정에 모자란 녹음(또는 앞 계정 로그인이 막힌 때)만 다음 계정으로 올리고 받아쓴 글도 그 계정에서 가져온다. 모두 모자라면 '클로바 대기'로 두고 다시 채워지는 날을 적는다. 채운 뒤 한 번 `python collect.py clova-login 2` — 로그인되면 남은 시간이 나온다.
+**계정 여러 개**: 중앙 `.env` 계정 모음에 `NAVER_<번호>_ID`·`_PW` 를 적고 `PERSONAL_KNOWLEDGE_INBOX__NAVER=1,2,3` 에 쓸 번호를 차례로 적는다(번호는 4까지). 올리기 전에 남은 시간을 읽어, 앞 계정에 모자란 녹음(또는 앞 계정 로그인이 막힌 때)만 다음 계정으로 올리고 받아쓴 글도 그 계정에서 가져온다. 모두 모자라면 '클로바 대기'로 두고 다시 채워지는 날을 적는다. 채운 뒤 한 번 `python collect.py clova-login 2` — 로그인되면 남은 시간이 나온다.
 
 휴대폰 클로바 노트 앱으로 녹음한 노트는 사람이 `prep` 을 돌릴 때 표에 **'앱 노트'** 로만 올라온다(통화 녹음이 섞여 있어 저절로 가져오지 않음). 가져올 것만 `take <번호>`. 교사는 앱 녹음이 불편해 잘 안 씀(2026-12-22) — 기본 입구는 드라이브 녹음함.
 
@@ -60,7 +60,7 @@ metadata:
 - (선택) 이 PC 받아쓰기: `pip install faster-whisper` (Python 3.13 에 설치돼 있음)
 - Keep 북마클릿 만들기(한 번): `python collect.py bookmarklet` → 클립보드의 주소를 Chrome 새 즐겨찾기 URL 칸에 붙여 넣기, 이름 'Keep 내보내기'
 - 매일 자동 준비(PC 마다 한 번): `python collect.py schedule --time 21:00` — 여러 시각은 `--time 12:30,16:00`(작업 이름 끝에 시각). 여러 PC 가 돌아도 드라이브 녹음은 `녹음함/_처리됨.txt` 로 한 PC 만 맡는다. 볼트는 `.env` 경로가 그 PC 에 없으면 그 PC Obsidian 이 연 볼트(`%APPDATA%\obsidian\obsidian.json`)
-- 새 PC 에서 처음: `.env` `NAVER_ID`·`NAVER_PW` 가 있으면 자동, 없으면 `python collect.py clova-login` 으로 뜬 창에서 네이버 로그인 한 번 (작업 스케줄러 `my-skills\지식 모으기`, 결과는 `data_dir()/log.txt`)
+- 새 PC 에서 처음: `.env` 계정 모음에 `NAVER_1_ID`·`NAVER_1_PW` 가 있으면 자동, 없으면 `python collect.py clova-login` 으로 뜬 창에서 네이버 로그인 한 번 (작업 스케줄러 `my-skills\지식 모으기`, 결과는 `data_dir()/log.txt`)
 
 ## 사용법
 ```powershell
@@ -79,8 +79,8 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 | `PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR` | `<내 문서>\카카오톡 받은 파일` | 카톡 PC 가 받은 파일을 두는 곳 |
 | `PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS` | Windows 다운로드 폴더 설정 | 클로바 받아쓰기·Keep 파일을 찾는 곳 |
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR` | 없음 | 녹음을 더 찾을 폴더(휴대폰이 자동으로 올리는 구글 드라이브 폴더, `;` 로 여럿). 처음 본 날 있던 녹음은 건너뜀, 카톡과 같은 이름·크기면 한 번만 |
-| `PERSONAL_KNOWLEDGE_INBOX__NAVER_ID` / `__NAVER_PW` | 없음 | 클로바 노트 로그인이 풀렸을 때 자동 로그인용 네이버 아이디(@ 앞)·비밀번호 |
-| `PERSONAL_KNOWLEDGE_INBOX__NAVER_ID_2` / `__NAVER_PW_2` (~`_4`) | 없음 | 앞 계정 받아쓰기 시간이 모자랄 때 쓸 계정 |
+| `NAVER_1_ID` / `NAVER_1_PW` (~`NAVER_4_…`, 계정 모음) | 없음 | 클로바 노트 로그인이 풀렸을 때 자동 로그인용 네이버 아이디(@ 앞)·비밀번호 |
+| `PERSONAL_KNOWLEDGE_INBOX__NAVER` | `1` | 클로바에 쓸 네이버 계정 번호, 쓰는 차례대로(`1,2,3`) |
 | `PERSONAL_KNOWLEDGE_INBOX__LESSONS` | `1` | `0` 이면 수업 비서 녹음을 가져오지 않음 |
 | `PERSONAL_KNOWLEDGE_INBOX__DROP` | 없음 | 한 군데 더(예: 구글 드라이브 폴더 — 휴대폰에서 받아쓴 글을 넣어 두기) |
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO` | `clova` | `whisper` 면 새 녹음을 이 PC 에서 바로 받아씀, 그 밖의 값이면 손으로 내려받은 txt 만 기다림 |

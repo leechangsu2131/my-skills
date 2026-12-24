@@ -1180,6 +1180,16 @@ def _is_daily_browser_line(line: str) -> bool:
     return "--type=" not in line and "--user-data-dir" not in line
 
 
+def browser_main_info_bg() -> dict[str, dict]:
+    """browser_main_info 를 뒤 스레드에서 — WMI 는 스레드마다 COM 을 켜야 한다."""
+    import pythoncom
+    pythoncom.CoInitialize()
+    try:
+        return browser_main_info()
+    finally:
+        pythoncom.CoUninitialize()
+
+
 def browser_main_info() -> dict[str, dict]:
     """켜진 Chrome·Edge 본 프로세스: {'Chrome': {'flags': bool, 'since': 'MM-DD HH:MM', 'how': '작업 표시줄'|'창 없이 뒤에서'|''}}.
     창을 다 닫아도 본 프로세스가 남아 있으면(백그라운드 앱·시작 부스트) 매니저가 붙이는 설정이 안 먹으므로 알려 주려고(ISSUE-064)."""
@@ -10527,7 +10537,22 @@ class Manager(QMainWindow):
         if not self.render_box.isChecked():
             self.render_hint.hide()
             return
-        info = browser_main_info()
+        if getattr(self, "_render_job", None) is not None:
+            return
+        job = BackgroundCall(browser_main_info_bg)   # WMI 조회 0.4~0.6초(때로 1초) — 화면 스레드에서 하면 10분마다 멈춤(ISSUE-223)
+        self._render_job = job
+        job.signals.finished.connect(self._on_render_info)
+        QThreadPool.globalInstance().start(job)
+
+    def _on_render_info(self, outcome: tuple[bool, object, Exception | None, float]) -> None:
+        self._render_job = None
+        ok, info, _error, elapsed_ms = outcome
+        if not ok or not isinstance(info, dict):
+            return
+        confirm_signal(223, f"브라우저 설정 확인을 뒤에서: {elapsed_ms:.0f}ms")
+        if not self.render_box.isChecked():   # 읽는 사이에 끔
+            self.render_hint.hide()
+            return
         self.browser_info = info
         missing = [name for name, i in info.items() if not i["flags"]]
         self.render_missing = missing   # 현황판 맨 위 안내(ISSUE-058)
@@ -16730,7 +16755,7 @@ class Manager(QMainWindow):
         chat_items = getattr(self, "chat_items", {}) or {}
         boards_ver = getattr(self, "task_boards_ver", 0)
         ref_dt = now_dt or datetime.now()
-        now_key = ref_dt.strftime("%Y-%m-%d %H:%M")
+        now_key = ref_dt.strftime("%Y-%m-%d %H")   # 시각은 '끝난 지 5일'에만 쓰임 — 분마다 네 그룹을 다시 만들던 것(ISSUE-223)
         cache = getattr(self, "_history_cache", None)
         if cache is None:
             cache = {}

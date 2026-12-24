@@ -798,6 +798,40 @@ def smoke_test(root: Path, pages: list[str], shots: Path) -> list[str]:
     return problems
 
 
+_OVER = re.compile(r"^(.*가로 넘침) (\d+)px$")
+
+
+def already_there(problems: list[str], base: list[str]) -> tuple[list[str], list[str]]:
+    """(이 MR 이 만든 문제, main 에도 있던 문제). 넘침은 main 보다 커졌을 때만, 오류는 처음 보는 글일 때만 새 것(ISSUE-064)."""
+    over = {m.group(1): int(m.group(2)) for m in map(_OVER.match, base) if m}
+    same = {re.sub(r"\d+", "", b) for b in base if not _OVER.match(b)}
+    fresh, old = [], []
+    for p in problems:
+        m = _OVER.match(p)
+        known = int(m.group(2)) <= over.get(m.group(1), 0) + 1 if m else re.sub(r"\d+", "", p) in same
+        (old if known else fresh).append(p)
+    return fresh, old
+
+
+def main_problems(repo: Path, problems: list[str], pages: list[str], shots: Path) -> list[str]:
+    """걸린 화면만 origin/main 판으로 같은 시험. 새 화면(main 에 없음)은 견줄 것이 없어 빼고, 못 돌리면 빈 목록 = 모두 새 문제로 본다."""
+    hit = [p for p in pages if any(x.startswith(p + " ") for x in problems)]
+    hit = [p for p in hit if git(repo, "ls-tree", "--name-only", "origin/main", "--", p, check=False).strip()]
+    if not hit:
+        return []
+    tmp = Path(tempfile.mkdtemp(prefix="finish-main-"))
+    try:
+        git(repo, "worktree", "add", "--detach", str(tmp), "origin/main")
+        (shots / "main").mkdir(parents=True, exist_ok=True)
+        return smoke_test(tmp, hit, shots / "main")
+    except Exception as exc:  # noqa: BLE001 — 견주기를 못 해도 원래처럼 막기만 하면 된다
+        print(f"⚠ main 과 견주지 못함: {fm.short(str(exc), 120)}")
+        return []
+    finally:
+        subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(tmp)], capture_output=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def hub_links(root: Path, new_pages: list[str]) -> list[str]:
     missing = []
     hubs = " ".join((root / h).read_text(encoding="utf-8", errors="replace") for h in HUBS if (root / h).is_file())
@@ -983,8 +1017,14 @@ def cmd_finish(args: list[str]) -> None:
         finally:
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(tmp)], capture_output=True)
             shutil.rmtree(tmp, ignore_errors=True)
-        detail = f"{len(pages)}쪽 × 390·820px 가로 넘침·스크립트 오류 없음" + (", 새 페이지 허브 링크 있음" if new_pages else "")
+        old: list[str] = []
+        if problems:
+            problems, old = already_there(problems, main_problems(repo, problems, pages, shots))
+        detail = (f"{len(pages)}쪽 × 390·820px 가로 넘침·스크립트 오류 " + (f"새로 생긴 것 없음(main 에도 있던 것 {len(old)}건)" if old else "없음")
+                  + (", 새 페이지 허브 링크 있음" if new_pages else ""))
         print(f"공통 시험: {', '.join(pages) or '(화면 파일 없음)'} — 사진 {shots}")
+        if old:
+            print("ℹ main 에도 있던 흠 — 합치기는 막지 않음, 「제안」으로 적을 것:\n" + "\n".join("  - " + p for p in old))
         if problems:
             print("❌ 걸림 — 합치지 않음. 고쳐서 다시(돌려보내기는 안내서 9번):\n" + "\n".join("  - " + p for p in problems))
             return

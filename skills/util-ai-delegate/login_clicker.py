@@ -28,7 +28,19 @@ DONE = ("로그인했습니다", "Signed in", "successfully", "성공", "닫아�
 
 
 def _aumid(hwnd):
-    """창의 작업표시줄 앱 ID — Chrome 은 프로필마다 'Chrome.UserData.Profile23', 기본 프로필은 'Chrome'."""
+    """창의 원래 작업표시줄 앱 ID — Chrome 은 프로필마다 'Chrome.UserData.Profile23', 기본 프로필은 'Chrome'.
+    크롬 프로필 매니저가 묶음용으로 바꿔 둔 창(MySkills.*)은 창에 보관된 원래 값을 읽는다 — 안 그러면
+    우리가 연 메일·로그인 창을 못 찾는다(ISSUE-119)."""
+    try:
+        u, k = ctypes.windll.user32, ctypes.windll.kernel32
+        u.GetPropW.argtypes, u.GetPropW.restype = [ctypes.c_void_p, ctypes.c_wchar_p], ctypes.c_void_p
+        k.GlobalGetAtomNameW.argtypes = [ctypes.c_ushort, ctypes.c_wchar_p, ctypes.c_int]
+        atom = u.GetPropW(int(hwnd), "MySkills.OrigAppId")
+        buf = ctypes.create_unicode_buffer(512)
+        if atom and k.GlobalGetAtomNameW(int(atom), buf, len(buf)) and buf.value:
+            return buf.value
+    except Exception:
+        pass
     try:
         from win32com.propsys import propsys, pscon
         store = propsys.SHGetPropertyStoreForWindow(hwnd, propsys.IID_IPropertyStore)

@@ -159,6 +159,13 @@ def test_standby_command_and_set_standby(monkeypatch):
     assert "액세스가 거부" in power.last_error()
 
 
+def _drop(dialog) -> None:
+    """닫고 바로 지운다. 닫기만 하면 파이썬이 아무 때나 치우다 'access violation' 으로 가끔 죽었다(100번에 3번, ISSUE-208)."""
+    import shiboken6
+    dialog.close()
+    shiboken6.delete(dialog)
+
+
 def test_power_dialog_offscreen(monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")
@@ -212,7 +219,7 @@ def test_power_dialog_offscreen(monkeypatch):
         assert warnings and "권한이 없습니다." in warnings[0]
         assert dlg.table.item(0, 1).text() == "안 함"
     finally:
-        dlg.close()
+        _drop(dlg)
 
     # Manager.power_awake_status 단위 확인
     fake_mgr = SimpleNamespace(
@@ -486,7 +493,7 @@ def test_power_dialog_task_installed_and_install_button_offscreen(monkeypatch):
         assert "[SYSTEM] [PROCESS] chrome.exe" in dlg.requests_box.toPlainText()
         assert "[PROCESS] chrome.exe SYSTEM" in dlg.override_box.toPlainText()
     finally:
-        dlg.close()
+        _drop(dlg)
 
     # 2) 처음부터 설치돼 있음 → 단추 숨김 + 목록·무시 목록 표시
     dlg2 = cp.PowerDialog(None, awake_status_fn=lambda: "안 막음")
@@ -496,4 +503,4 @@ def test_power_dialog_task_installed_and_install_button_offscreen(monkeypatch):
         assert "[SYSTEM] [PROCESS] chrome.exe" in dlg2.requests_box.toPlainText()
         assert "[PROCESS] chrome.exe SYSTEM" in dlg2.override_box.toPlainText()
     finally:
-        dlg2.close()
+        _drop(dlg2)

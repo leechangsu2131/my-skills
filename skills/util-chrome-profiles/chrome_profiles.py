@@ -872,6 +872,17 @@ _CLOSED_OFFER_RE = re.compile(r"하실\s*일은?\s*(?:더\s*)?없(?:습니다|�
 _MORE_WORK_RE = re.compile(r"남은\s*(?:일|것|작업)|남았|아직|다음\s*(?:단계|은|에는)|\[상태\]")
 
 
+_CONSULT_ASK_RE = re.compile(r"상담(?:이라|이니|이야|입니다|만)")
+_CONSULT_DONE_RE = re.compile(r"\[상태\]\s*상담\s*(?:답변|의견)?\s*(?:완료|끝|마침)")
+
+
+def consult_answered(text: str, mine: str) -> bool:
+    """총괄(Claude Code)이 물은 상담에 답을 마쳤나(ISSUE-239, 171·172·174). 답은 총괄이 모아 여쭈므로 끝의 '정해 주세요'는 선생님 할 일이 아니다.
+    시킨 글이 선생님을 남처럼 부르고('선생님이 …') 상담이라 했을 때만 — 선생님이 직접 물으신 것은 그대로 물음."""
+    mine = mine or ""
+    return bool("선생님" in mine and _CONSULT_ASK_RE.search(mine) and _CONSULT_DONE_RE.search((text or "")[-1200:]))
+
+
 @functools.lru_cache(maxsize=512)
 def ready_for_new_work(text: str, mine: str = "") -> bool:
     """새 일을 줘도 되는 끝난 대화인가(ISSUE-229) — 하실 일이 안 남았다고 적힌 답, 또는 '좋다' 뒤의 인사말만.
@@ -879,6 +890,8 @@ def ready_for_new_work(text: str, mine: str = "") -> bool:
     clean = _drop_clock(text or "").strip()
     if not clean or cut_by_usage(text) or cut_by_usage(clean):
         return False
+    if consult_answered(clean, mine):
+        return True
     tail = clean[-1200:]
     marks = list(_TODO_MARK_RE.finditer(tail))
     for n, mark in enumerate(marks):
@@ -1791,8 +1804,12 @@ def chat_ready(chat: dict | None) -> bool:
     msgs = [m for m in (chat or {}).get("messages") or [] if isinstance(m, dict)]
     if not msgs or chat.get("streaming") or msgs[-1].get("who") != "Claude":
         return False
-    mine = next((str(m.get("text") or "") for m in reversed(msgs) if m.get("who") == "나"), "")
-    return ready_for_new_work(last_reply_full(chat), mine)
+    return ready_for_new_work(last_reply_full(chat), last_mine(chat))
+
+
+def last_mine(chat: dict | None) -> str:
+    """대화에서 마지막 내 글."""
+    return next((str(m.get("text") or "") for m in reversed((chat or {}).get("messages") or []) if isinstance(m, dict) and m.get("who") == "나"), "")
 
 
 def bundle_todo(rows: list[dict]) -> list[dict]:
@@ -13055,6 +13072,9 @@ class Manager(QMainWindow):
         if hwnds:   # 열린 창은 지금 읽은 답으로
             ready = kind == "done" and status == "끝남" and not other and chat_ready((reply or {}).get("chat"))
             finished = finished or ready
+            if ready and consult_answered(last_reply_full((reply or {}).get("chat")), last_mine((reply or {}).get("chat"))):
+                finish_note = "상담 답변 — 총괄이 모아서 봄"
+                confirm_signal(239, f"상담 답은 총괄 몫으로: {self.short_name(self.sid(key))}")
             fresh, mark = ready and not is_foreground_window(hwnd) and not self.unfinished_top(key, chat_url), reply_mark(last)
             if by_board and kind == "done":   # 떠 있는 옛 대화도 끝난 것이어야 — 누르면 그 창을 새 대화로 옮긴다
                 shown = (self.replies.get(hwnd) or {}).get("chat")

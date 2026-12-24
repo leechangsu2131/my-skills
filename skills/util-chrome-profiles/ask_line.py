@@ -13,6 +13,8 @@ _MERGE_RE = re.compile(r"((?:MR|PR)?\s*[!#]\s*\d+)?[^.?!\n]{0,20}?(?:합칠까�
 _TELL_RE = re.compile(r"(?:claude-web-)?(\d{3,4})\s*(?:세션|대화|창)?\s*(?:에게|께|에)?\s*[“\"「]([^”\"」]{2,80})[”\"」]")
 _DECIDE_RE = re.compile(r"\s*(?:을|를)?\s*(?:정해|골라|선택해|결정해)\s*(?:주세요|주시면)|\s*(?:을|를)?\s*(?:정하시면|고르시면|결정하시면)")
 _LOOK_RE = re.compile(r"\s*(?:을|를)?\s*(?:확인해|봐|살펴봐)\s*주(?:세요|시면)")
+_TRY_RE = re.compile(r"[어아여해러려워와켜]$")   # '찍어 봐 주세요' — 보는 것이 아니라 해 보는 것(ISSUE-239, 187)
+_OFFER_RE = re.compile(r"원하시면,?\s*(\S.{5,})")   # 안 해도 되는 제안 — '원하시면'부터가 할 말(ISSUE-239, 161)
 _PLACE_RE = re.compile(r"^.{2,60}?(?:에서|열어)\s+(?=\S.{5,})")   # '시트 … 행 점검 기록에서 ' — 어디서 하는지는 풍선에
 _LEAD_RE = re.compile(r"^(?:\((?:먼저|선생님[^)]*)\)|선생님(?:이|께서)?|그리고|또|다만|혹시)\s*")
 
@@ -72,10 +74,13 @@ def short_ask(ask: str, commands: int = 0) -> str:
     for sentence in reversed([s for s in _SENTENCE_RE.split(ask) if s.strip()]):
         for word, pattern in (("정하기", _DECIDE_RE), ("확인", _LOOK_RE)):
             m = pattern.search(sentence)
+            if m and word == "확인" and m.group(0).split()[0] == "봐" and _TRY_RE.search(sentence[:m.start()]):
+                return f"{_clean(sentence[:m.start()])} 보기"   # 어디서 하는지까지 있어야 뜻이 통한다
             what = _object(sentence, m.start()) if m else ""
             if len(what) >= 4:
                 return f"{word}: {what}"
-    return _clean(ask)
+    m = _OFFER_RE.search(ask)
+    return f"원하시면: {_clean(m.group(1))}" if m else _clean(ask)
 
 
 def line(full: str, ask: str, commands: int = 0) -> str:

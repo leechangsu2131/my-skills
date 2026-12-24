@@ -67,6 +67,24 @@ def test_goodbye_after_thanks_is_finished(mine, reply, ready):
     assert cp.ready_for_new_work(reply, mine) is ready
 
 
+CONSULT = ('선생님이 "어떻게 하면 좋을지 같이 정해 보자"고 하신 질문이야. 상담이라 작업판에 올리지 말고, 파일·시트는 고치지 마.')
+CONSULT_REPLY = """4) 빠진 것: 보류를 깨는 조건이 나오면 "그때 본다"뿐입니다.
+[상태] 상담 답변 완료. 파일·시트·작업판은 고치지 않았습니다.
+선생님 확인: 시트 AE9 옆에 둘 "줄일 비율·추가 매수 여부"를 정하시면 됩니다(지금 고친 것은 없음)."""
+
+
+@pytest.mark.parametrize("mine,reply,ready", [
+    (CONSULT, CONSULT_REPLY, True),                                   # 171 — 총괄이 물은 것, 답은 총괄이 모음
+    ("하이닉스 어떻게 할까? 상담이야", CONSULT_REPLY, False),          # 선생님이 직접 물으심
+    (CONSULT, CONSULT_REPLY.replace("상담 답변 완료", "진행 중"), False),
+    ("선생님이 하신 말씀대로 고쳐 줘", CONSULT_REPLY, False),
+])
+def test_consult_asked_by_chief_is_not_teachers_todo(mine, reply, ready):
+    assert cp.ready_for_new_work(reply, mine) is ready
+    info = {"streaming": False, "messages": [{"who": "나", "text": mine}, {"who": "Claude", "text": reply}]}
+    assert cp.reply_status(info) == ("끝남" if ready else "내 답 필요")
+
+
 def chat(text, *, full=None, who="Claude", mine="해 줘", streaming=False):
     return {"messages": [{"who": "나", "text": mine}, {"who": who, "text": text, "full": full or text}], "streaming": streaming}
 

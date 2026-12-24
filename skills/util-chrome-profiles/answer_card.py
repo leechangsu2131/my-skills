@@ -328,6 +328,7 @@ class AnswerCard(QWidget):
         on_open: Callable[[dict], object] | None = None,
         on_run: Callable[[dict], object] | None = None,
         on_trial: Callable[[dict], object] | None = None,
+        on_handoff: Callable[[dict], object] | None = None,
         on_later: Callable[[dict], object] | None = None,
         on_next: Callable[[], dict | None] | None = None,
         parent: QWidget | None = None,
@@ -351,6 +352,7 @@ class AnswerCard(QWidget):
         self._on_open = on_open
         self._on_run = on_run
         self._on_trial = on_trial
+        self._on_handoff = on_handoff
         self._on_later = on_later
         self._on_next = on_next
         self._on_assign = on_assign
@@ -461,6 +463,12 @@ class AnswerCard(QWidget):
         self.trial_btn.setToolTip("작업자가 못 해 봤다고 적은 시험을 이 PC 의 반중력이 시험용 학생 계정으로 해 봅니다. 지우기·합치기는 안 합니다.")
         self.trial_btn.clicked.connect(self._handle_trial_clicked)
         ans_body.addWidget(self.trial_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self.handoff_btn = QPushButton("")   # 웹 작업자가 자기 자리에서 못 하는 일을 이 PC 의 코덱스가 이어받기(ISSUE-242)
+        self.handoff_btn.setAutoDefault(False)
+        self.handoff_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.handoff_btn.setToolTip("작업자가 적어 준 글로 이 PC 의 코덱스가 따로 뗀 폴더에서 이어받습니다. 저장은 총괄이 검토한 뒤에 합니다.")
+        self.handoff_btn.clicked.connect(self._handle_handoff_clicked)
+        ans_body.addWidget(self.handoff_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.more_btn = QPushButton("답 전체 보기 ▾")
         self.more_btn.setAutoDefault(False)
@@ -712,6 +720,7 @@ class AnswerCard(QWidget):
         self.command_label.setVisible(bool(commands))
         self.run_btn.setVisible(bool(commands and self._on_run is not None and item.get("hwnd")))
         self.set_trial(item.get("trial"))
+        self.set_handoff(item.get("handoff"))
         self.did_label.setText(f"한 일  {did}")
         check = str(item.get("check") or "").strip()
         self.did_label.setVisible(bool(did and (todo or check)))
@@ -860,23 +869,35 @@ class AnswerCard(QWidget):
 
     def set_trial(self, trial: dict | None) -> None:
         """시험 맡기기 단추만 바꾼다 — 쓰던 답은 그대로."""
+        self._set_side_button("trial", self.trial_btn, trial, self._on_trial)
+
+    def set_handoff(self, handoff: dict | None) -> None:
+        self._set_side_button("handoff", self.handoff_btn, handoff, self._on_handoff)
+
+    def _set_side_button(self, name: str, btn: QPushButton, look: dict | None, on_click) -> None:
         if self._item is not None:
-            self._item["trial"] = trial
-        show = bool(trial and self._on_trial is not None and (self._item or {}).get("hwnd"))
-        self.trial_btn.setVisible(show)
+            self._item[name] = look
+        show = bool(look and on_click is not None and (self._item or {}).get("hwnd"))
+        btn.setVisible(show)
         if show:
-            self.trial_btn.setText(str(trial.get("text") or ""))
-            self.trial_btn.setEnabled(bool(trial.get("enabled")))
+            btn.setText(str(look.get("text") or ""))
+            btn.setEnabled(bool(look.get("enabled")))
 
     def _handle_trial_clicked(self) -> None:
+        self._side_clicked(self._on_trial, self.set_trial)
+
+    def _handle_handoff_clicked(self) -> None:
+        self._side_clicked(self._on_handoff, self.set_handoff)
+
+    def _side_clicked(self, on_click, show_look) -> None:
         """확인·결과 창을 가리지 않게 카드를 내렸다가 다시 보인다."""
-        if self._item is None or self._on_trial is None:
+        if self._item is None or on_click is None:
             return
         item = self._item
         self.hide()
-        trial = self._on_trial(dict(item))
+        look = on_click(dict(item))
         if self._item is item:
-            self.set_trial(trial)
+            show_look(look)
             self.show()
 
     def _handle_run_clicked(self) -> None:

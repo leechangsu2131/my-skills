@@ -851,7 +851,7 @@ MERGE_TEXT = """GITLAB_TOKEN 이 없어 작업자가 합치기를 진행합니�
 def merge_draft(card: dict, iid: int, sha: str, detail: str, title: str) -> str:
     return (f"\n## {card.get('name')}\n- 프로필: {card.get('key', '')}\n- 대화: {fm.chat_of(card)[0] or fm.NEW_CHAT}\n"
             f"- 상태: finish 가 만듦\n- 까닭: 총괄 finish — MR !{iid}({fm.short(title, 40)}) 공통 시험 통과, 교사 PC 에 GITLAB_TOKEN 이 없어 합치기만 부탁\n"
-            f"- 승인: [x]\n\n```글\n{MERGE_TEXT.format(iid=iid, sha=sha, detail=detail)}\n```\n")
+            f"- 승인: {fm.approved_mark()}\n\n```글\n{MERGE_TEXT.format(iid=iid, sha=sha, detail=detail)}\n```\n")
 
 
 def record(repo: Path, tid: str, status: str, log_lines: list[str]) -> str:

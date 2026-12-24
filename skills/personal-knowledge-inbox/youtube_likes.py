@@ -5,6 +5,7 @@
     python youtube_likes.py sort                 # 갈래 나누기 지시서 sort1.md … (답은 sort1.out …)
     python youtube_likes.py caps DIY AI자동화    # 고른 갈래(값 상·중)의 설명·자동 자막 받기(yt-dlp, 영상은 안 받음)
     python youtube_likes.py brief DIY [--short]  # 요약 지시서 DIY1.md … (답은 DIY1.out …)
+    python youtube_likes.py brief 투자 --value 상        # 상만 자세히(투자상1.md …), 중은 --value 중 --short. 투자는 주장·가정·반증 틀
     python youtube_likes.py note 묶음.json --head 머리.md --out 노트.md   # 받은 요약을 묶음 차례로 이어 붙임
 묶음.json = {"절 제목": ["영상 id", …]}. 빠지거나 요약이 없는 영상이 있으면 만들지 않고 알려 준다.
 지시서는 util-ai-delegate delegate.py run --engine agy 로 맡기고 답을 같은 이름 .out 으로 받는다.
@@ -26,7 +27,7 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SKILL_DIR.parent / "_shared"))
-from skill_env import data_dir, env_values, load_env  # noqa: E402
+from skill_env import data_dir, load_env  # noqa: E402
 
 KINDS = ("DIY", "AI자동화", "수업", "학급", "투자", "사회경제", "사고", "자기관리", "건강", "관계", "예능음악", "기타")
 SORT_BRIEF = """너는 자료 정리 담당이다. 총괄이 직접 맡긴 일이며 명령 실행·웹 검색·파일 만들기는 필요 없다. 이 글만 읽고 바로 답하라.
@@ -56,6 +57,23 @@ BRIEF_LONG = """
 """
 BRIEF_SHORT = """
 - [id] 우리말 짧은 제목 — 무엇: … / 방법: … (한 문장, 끝에 시각 [hh:mm:ss] 하나) / 써먹을 곳: … (제안) / 주의: … (전체 세 문장 안팎, 한 줄로)
+"""
+# 투자는 '사라·팔라'가 아니라 생각의 뼈대를 남긴다 — invest 저장소 docs/투자_사고_노트.md 의 '항목 쓰는 틀'과 같은 칸(ISSUE-011)
+INVEST_RULE = """투자 영상이다. 종목을 사라·팔라고 권하지 말고, 말한 사람의 주장으로만 적는다. 그날 시세보다 '왜 그렇게 생각하는가'를 남긴다.
+"""
+INVEST_LONG = """
+### [id] 우리말 제목
+- 한 줄: 무엇을 말하는 영상인가
+- 주장: (2~4개, 하위 목록, 각 한 문장, 끝에 관련 시각 [hh:mm:ss])
+- 근거: (주장을 받치는 근거가 이어지는 차례. 수치는 자료에 나온 것만)
+- 숨은 가정: (말하지 않았지만 맞아야 성립하는 것. 네 해석이면 끝에 "(해석)")
+- 틀렸다고 볼 신호: (확인할 수 있는 지표·날짜. 영상에 없으면 "영상에 없음 — " 뒤에 네 제안과 "(제안)")
+- 유효 기간: (오래 쓸 원칙 | 언제까지의 전망인지) 
+- 써먹을 곳: (매수 전 질문·비중·복기 습관 가운데 하나로, 끝에 "(제안)")
+- 주의: (광고·유료 상품·본인 보유 종목 언급 여부, 자막 한계)
+"""
+INVEST_SHORT = """
+- [id] 우리말 짧은 제목 — 주장: … (끝에 시각 [hh:mm:ss] 하나) / 근거: … / 틀렸다고 볼 신호: … (영상에 없으면 네 제안과 "(제안)") / 유효 기간: … / 주의: … (한 줄로)
 """
 LIKES_URL = "https://www.youtube.com/playlist?list=LL"
 CHROME = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
@@ -171,14 +189,12 @@ def vault_ids(vault: Path) -> set[str]:
 
 
 def new_rows() -> list[dict]:
-    vault = env_values("personal-obsidansystem-main").get("VAULT", "")
-    if not vault or not Path(vault).is_dir():
-        raise SystemExit("볼트 폴더를 못 찾음(.env PERSONAL_OBSIDANSYSTEM_MAIN__VAULT)")
-    have = vault_ids(Path(vault))
+    from collect import vault_path   # .env 경로가 다른 PC 것이면 이 PC Obsidian 이 연 볼트
+    have = vault_ids(vault_path())
     return [r for r in load_likes() if r["id"] not in have]
 
 
-def sorted_rows(kinds: list[str]) -> list[dict]:
+def sorted_rows(kinds: list[str], values: str = "상중") -> list[dict]:
     """갈래 나눈 답(sort*.out)에서 고른 갈래의 상·중만, 좋아요 차례대로. kind·value 를 붙인다."""
     verdict: dict[str, list[str]] = {}
     for path in sorted(folder().glob("sort*.out")):
@@ -187,7 +203,7 @@ def sorted_rows(kinds: list[str]) -> list[dict]:
             if len(cells) >= 3 and re.fullmatch(r"[\w-]{11}", cells[0]):
                 verdict[cells[0]] = cells[1:3]
     return [{**r, "kind": verdict[r["id"]][0], "value": verdict[r["id"]][1]} for r in new_rows()
-            if r["id"] in verdict and verdict[r["id"]][0] in kinds and verdict[r["id"]][1] != "하"]
+            if r["id"] in verdict and verdict[r["id"]][0] in kinds and verdict[r["id"]][1] in tuple(values)]
 
 
 def write_sort_briefs(rows: list[dict], parts: int = 3) -> list[Path]:
@@ -229,10 +245,13 @@ def caption_text(vtt: str) -> str:
     return " ".join(out).strip()
 
 
-def write_briefs(rows: list[dict], name: str, short: bool) -> list[Path]:
+def write_briefs(rows: list[dict], name: str, short: bool, invest: bool = False) -> list[Path]:
     size, limit, made = (13, 7000, []) if short else (6, 24000, [])
+    if invest:   # 말로만 풀어 가는 긴 영상이 많아 덜 자른다
+        size, limit = (7, 16000) if short else (3, 50000)
     for n, start in enumerate(range(0, len(rows), size), 1):
-        body = BRIEF + (BRIEF_SHORT if short else BRIEF_LONG) + "\n<자료>\n"
+        form = (INVEST_SHORT if short else INVEST_LONG) if invest else (BRIEF_SHORT if short else BRIEF_LONG)
+        body = BRIEF + (INVEST_RULE if invest else "") + form + "\n<자료>\n"
         for r in rows[start:start + size]:
             info = folder() / "caps" / f"{r['id']}.info.json"
             d = json.loads(info.read_text(encoding="utf-8")) if info.is_file() else {}
@@ -299,7 +318,8 @@ def fetch_caps(ids: list[str]) -> None:
         return
     listing = folder() / f"todo-{os.getpid()}.txt"   # 둘을 같이 돌려도 서로 덮지 않게
     listing.write_text("\n".join("https://www.youtube.com/watch?v=" + i for i in todo), encoding="utf-8")
-    subprocess.run([sys.executable, "-m", "yt_dlp", "-i", "--no-overwrites", "--skip-download", "--write-info-json",
+    # no-certifi: 학교 망은 자체 인증서를 끼워 넣어 certifi 목록으로는 막힌다 → 윈도우 인증서 저장소로 확인
+    subprocess.run([sys.executable, "-m", "yt_dlp", "-i", "--compat-options", "no-certifi", "--no-overwrites", "--skip-download", "--write-info-json",
                     "--write-auto-subs", "--sub-langs", "ko-orig,en-orig", "--sub-format", "vtt", "--sleep-subtitles", "1",
                     "--sleep-interval", "1", "--quiet", "--no-warnings", "-o", str(out / "%(id)s.%(ext)s"), "-a", str(listing)])
     listing.unlink()
@@ -319,6 +339,7 @@ def main(argv=None) -> int:
     for cmd in ("caps", "brief"):
         p = sub.add_parser(cmd)
         p.add_argument("kinds", nargs="+", choices=KINDS)
+        p.add_argument("--value", choices=("상", "중", "상중"), default="상중", help="상만 자세히·중은 짧게처럼 나눌 때")
     p.add_argument("--short", action="store_true", help="영상마다 한 줄")
     p = sub.add_parser("note")
     p.add_argument("groups", type=Path)
@@ -345,9 +366,10 @@ def main(argv=None) -> int:
         args.out.write_text(args.head.read_text(encoding="utf-8").replace("{{BODY}}", body.strip()), encoding="utf-8", newline="\n")
         print(args.out, len(body))
     elif args.cmd == "caps":
-        fetch_caps([r["id"] for r in sorted_rows(args.kinds)])
+        fetch_caps([r["id"] for r in sorted_rows(args.kinds, args.value)])
     else:
-        print("\n".join(map(str, write_briefs(sorted_rows(args.kinds), args.kinds[0], args.short))))
+        print("\n".join(map(str, write_briefs(sorted_rows(args.kinds, args.value), args.kinds[0] + ("" if args.value == "상중" else args.value),
+                                                args.short, args.kinds[0] == "투자"))))
     return 0
 
 

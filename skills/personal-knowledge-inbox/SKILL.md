@@ -4,7 +4,7 @@ description: 갤럭시가 구글 드라이브 '녹음함'에 자동으로 올린
 metadata:
   category: 개인·생활
   status: 개발
-  version: v0.7.0
+  version: v0.8.0
   summary: 드라이브 녹음함·카톡 받은 녹음을 전용 크롬으로 클로바 노트에 올려 받아쓴 글을 가져오고, Keep 북마클릿 파일과 함께 Gemini CLI로 요약 초안·승격 판정을 만들어 볼트 00_Inbox에 넣는다(매일 밤 자동, 비밀값 메모 제외). 하루 기록 녹음은 personal-daily-intake 로 넘겨 바로 나눠 넣는다(볼트 몫은 옵시디언 작업자). 거르기·옮기기는 인박스 정리에서.
 ---
 
@@ -37,6 +37,7 @@ metadata:
 2. `sort` → 지시서를 `util-ai-delegate` 안티그래비티에 맡겨 `sort1.out` … 로 받음. 갈래별 개수를 표로 보여 주고 어느 갈래를 정리할지 정한다(다 넣지 않음).
 3. `caps <갈래…>` → `brief <갈래>`(자세히, 6개씩) 또는 `--short`(한 줄, 13개씩) → 맡겨서 `.out` 으로 받음.
 4. 주제별 묶음 json 과 머리글(지금 하는 일과 이어지는 것 3~5개)을 쓰고 `note` 로 이어 붙임. 볼트 새 노트로(DIY → `10_NOTE/DIY`, AI 자동화 → `10_NOTE/생산성`). 요약한 AI·확인한 범위·날짜를 노트 앞에 적고, 볼트 작업 번호·일지를 남긴다.
+- **투자**(→ ISSUE-011): `caps 투자` → `brief 투자 --value 상`(3개씩 자세히) + `brief 투자 --value 중 --short`. 주장·가정·반증 틀로 나온다. 노트는 `10_NOTE/투자`, 머리글에 투자 시스템 규칙·열린 질문과 이어지는 표와 '맞춰 볼 날짜' 표. 사라·팔라는 쓰지 않는다.
 - 볼트에 링크가 있는 영상은 저절로 빠지므로 다음에는 새것만 나온다. 제목만으로 나눈 갈래라 틀릴 수 있다.
 
 ## Claude 행동 지침
@@ -109,3 +110,5 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 - 제목이 `제목 — …`·`수업 — …` 처럼 꼬리표가 붙으면 `strip_title_tag` (Gemini 가 지침의 예시 줄을 따라 씀) (→ ISSUE-007).
 - PC 가 여럿: 드라이브 녹음은 `_처리됨.txt`(이름|크기)를 먼저 적고 맡는다. 카톡·수업 녹음은 그 PC 에만 있어 겹치지 않음. 첫 실행 PC 는 7일 전 녹음부터 — 더 옛것이 필요하면 `state.json` `baseline` 을 앞당김 (→ ISSUE-007).
 - 하루 기록 바꾸기·나눠 넣기는 `personal-daily-intake` 의 `gem_instructions`·`extract_md`·`parse`·`route` 를 그대로 쓴다(나눠 넣기 고칠 곳은 그 스킬) — 그 스킬 md 형식이 바뀌면 여기 시험(`test_daily_recording_goes_to_daily_intake_inbox`)이 먼저 깨진다.
+- 유튜브 자막이 학교에서 `CERTIFICATE_VERIFY_FAILED` 면 `fetch_caps` 의 `no-certifi` 가 빠졌는지 본다. 인증서 확인을 끄는 옵션은 쓰지 않는다 (→ ISSUE-011).
+- 유튜브 긴 영상은 `brief` 가 자막 앞·가운데·끝만 넣는다. 요약의 '[확인 필요]'·'중략'은 잘린 곳일 때가 많으니, 노트 머리 표에 올릴 말은 `caption(id, 10**9)` 로 온 자막에서 찾아본다 (→ ISSUE-011).

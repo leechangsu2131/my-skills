@@ -215,3 +215,32 @@ def test_tests_do_not_touch_real_settings():
     from PySide6.QtCore import QSettings
     for made in (QSettings("MySkills", "ChromeProfilesManager"), cp.QSettings("MySkills", "ChromeProfilesSideBar")):
         assert made.format() == QSettings.Format.IniFormat and made.fileName().endswith(".ini")
+
+
+def test_browser_check_runs_off_ui_thread(tmp_path, monkeypatch, qapp):
+    """10분마다 하는 브라우저 설정 확인(WMI)이 화면 스레드를 붙잡지 않고, 결과는 안내에 나온다(ISSUE-223)."""
+    m = _make_manager(tmp_path, monkeypatch)
+    try:
+        deadline = time.monotonic() + 5
+        while getattr(m, "_render_job", None) is not None and time.monotonic() < deadline:
+            qapp.processEvents()
+        seen = []
+
+        def slow():
+            seen.append(threading.current_thread() is threading.main_thread())
+            time.sleep(0.3)
+            return {"Chrome": {"flags": False, "since": "12-24 10:00", "how": ""}}
+
+        monkeypatch.setattr(cp, "browser_main_info", slow)
+        m.render_box.blockSignals(True); m.render_box.setChecked(True); m.render_box.blockSignals(False)
+        started = time.perf_counter()
+        m.update_render_hint(force=True)
+        m.update_render_hint(force=True)   # 읽는 중이면 또 시작하지 않음
+        assert time.perf_counter() - started < 0.15
+        deadline = time.monotonic() + 5
+        while m._render_job is not None and time.monotonic() < deadline:
+            qapp.processEvents()
+        assert seen == [False]
+        assert m.render_missing == ["Chrome"] and not m.render_hint.isHidden()
+    finally:
+        m.close()

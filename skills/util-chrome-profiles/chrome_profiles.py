@@ -379,6 +379,7 @@ def close_window(hwnd: int) -> None:
         win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
 
 
+CONFIG_READ_TRIES = 5   # 공유 설정을 못 읽으면 2초마다 이만큼 다시 보고 저장한다(ISSUE-220)
 CLOSE_CHECK_MS = 4000   # 일괄 닫기 뒤 남은 창을 확인하기까지
 
 
@@ -7107,6 +7108,20 @@ class Tree(QTreeWidget):
 WINDOW_TITLE = "Chrome·Edge 프로필 매니저"
 
 
+def read_config_at_start() -> dict:
+    """켤 때 공유 설정 읽기. OneDrive 가 바꿔 끼우는 중이면 잠깐 없거나 잠겨 보여 몇 번 더 본다 —
+    빈 설정으로 시작하면 첫 저장이 자동화 설정을 기본값으로 덮는다(ISSUE-220). 처음 쓰는 곳이면 바로 FileNotFoundError."""
+    for left in range(CONFIG_READ_TRIES - 1, -1, -1):
+        try:
+            return json.loads(CONFIG.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            first_time = isinstance(exc, FileNotFoundError) and not writer_lock.writer_path(CONFIG).exists()
+            if first_time or not left:
+                raise
+        time.sleep(0.5)
+    raise FileNotFoundError(CONFIG)
+
+
 class Manager(QMainWindow):
     confirm_signal = staticmethod(confirm_signal)
 
@@ -7124,9 +7139,12 @@ class Manager(QMainWindow):
         self.aumids = aumid_table(self.profile_info)
         self.config_warning = ""
         try:
-            self.cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
+            self.cfg = read_config_at_start()
         except FileNotFoundError:
             self.cfg = {}
+        except OSError as exc:   # 다른 프로그램이 잡고 있을 뿐 — 깨진 것이 아니니 옮기지 않는다(ISSUE-220)
+            self.cfg = {}
+            self.config_warning = f"설정 파일을 읽지 못해 빈 설정으로 시작했습니다({type(exc).__name__}). 매니저를 다시 켜 주세요."
         except Exception:  # 깨진 설정은 지우지 않고 따로 남긴다(빈 설정으로 덮어써 그룹이 사라지지 않게)
             broken = CONFIG.with_name(f"config.broken-{time.strftime('%Y%m%d-%H%M%S')}.json")
             try:
@@ -7160,6 +7178,7 @@ class Manager(QMainWindow):
         self._wake_at: str | None = None  # 등록한 깨우기 작업 시각('' 없음, None 아직 모름)
         self._takeover_since: float | None = None
         self._writer_since: str | None = None
+        self._adopt_base: dict | None = None     # 그때 함께 넘길 견줄 기준(ISSUE-219)
         self._adopt_source: dict | None = None   # 담당이 아닐 때 받아들일 병합 결과(파일에는 안 씀)
         self.check_writer(flush=False)
         self._adopt_pending = False
@@ -8172,7 +8191,7 @@ class Manager(QMainWindow):
         old_sid = info["sid"]
         if new_sid == old_sid:
             return
-        self.save()   # 지금 화면 상태를 먼저 공유본과 맞춘다(cfg_base = 최신 공유본)
+        self.save()   # 지금 화면 상태를 먼저 공유본과 맞춘다
         email = new_sid.split("acct:", 1)[1] if new_sid != own_sid else None
         if own_sid != key:   # 로그인한 프로필: 로그인 이메일이 어느 PC 에서나 같으니 공유 설정에
             if email:
@@ -8187,7 +8206,7 @@ class Manager(QMainWindow):
             config_merge.save_links(PROFILE_LINKS, self.profile_links)
         info["sid"] = new_sid
         self.key_of_sid = {i["sid"]: k for k, i in self.profile_info.items()}
-        base = self.cfg_base
+        base = self._adopt_source or self.cfg_base   # 방금 저장에 섞인 다른 PC 변경까지 든 최신 공유본
         for name in ("start_url", "work", "quota_scores", "profile_options"):   # 공유본에 있던 그 계정 설정을 가져온다
             value = (base.get(name) or {}).get(new_sid) if isinstance(base.get(name), dict) else None
             if value is not None:
@@ -8551,6 +8570,33 @@ class Manager(QMainWindow):
         self.cfg = config_merge.merge_config(item["base"], item["ours"], copy.deepcopy(self.cfg))
         automation_log("켤 때 이 PC 의 밀린 변경 이어받음", [f"{item['at']} (ISSUE-188)"])
 
+    def _read_shared_config(self) -> dict | None:
+        """공유 설정. 못 읽으면 None. 전에 읽은 적이 있는데 파일이 안 보이는 것도 None —
+        빈 설정으로 보면 '다른 PC 가 모두 지웠다'로 합쳐 그룹 배치를 비운다(ISSUE-220)."""
+        if CONFIG.exists():
+            return config_merge.read_json(CONFIG)
+        return None if self.cfg_base else {}
+
+    def _put_off_save(self) -> bool:
+        """못 읽은 파일 위에 바로 쓰면 다른 PC 변경이 사라진다 — 2초 뒤 다시(다섯 번까지). 끄는 중이거나 계속 못 읽으면 False."""
+        closing = getattr(self, "_closing", False)
+        if getattr(self, "_unread_waiting", False) and not closing:
+            return True   # 이미 다시 보기로 함 — 저장이 몰려도 횟수를 세지 않는다
+        tries = getattr(self, "_unread_saves", 0)
+        if tries >= CONFIG_READ_TRIES or closing:
+            automation_log("공유 설정을 못 읽은 채 이 PC 값으로 씀 (ISSUE-220)", [f"{tries}번 다시 읽어 봄"])
+            return False
+        self._unread_saves = tries + 1
+        if not tries:
+            automation_log("공유 설정을 못 읽어 저장 미룸 (ISSUE-220)", ["없음" if not CONFIG.exists() else "읽기 실패"])
+        self._unread_waiting = True
+
+        def again() -> None:
+            self._unread_waiting = False
+            self.save()
+        QTimer.singleShot(2000, again)
+        return True
+
     def write_config(self, ours: dict) -> None:
         """저장 직전 파일을 다시 읽어, 이 PC 가 바꾼 것만 얹어 쓴다. 다른 PC 변경이 섞이면 화면에도 받아들인다."""
         _guard_shared_write(CONFIG)
@@ -8558,10 +8604,13 @@ class Manager(QMainWindow):
         if readonly:
             automation_log("작업 사본 매니저 — 공유 설정 읽기 전용", [str(Path(__file__).resolve())])
             return
-        disk = config_merge.read_json(CONFIG) if CONFIG.exists() else {}
+        disk = self._read_shared_config()
         if disk is None:   # OneDrive 가 쓰는 중일 수 있어 한 번 더
             time.sleep(0.2)
-            disk = config_merge.read_json(CONFIG) if CONFIG.exists() else {}
+            disk = self._read_shared_config()
+        if disk is None and self._put_off_save():
+            return
+        self._unread_saves = 0
         merged = config_merge.merge_config(self.cfg_base, ours, disk)
         self.check_writer(flush=False)   # 그 사이 다른 PC 가 넘겨받았으면 쓰지 않게
         if not self.writer_role:   # 저장 담당이 아니면 config.json 은 안 쓰고, 바꾼 것은 이 PC 전용 pending 파일로 넘긴다(ISSUE-066·112)
@@ -8582,13 +8631,8 @@ class Manager(QMainWindow):
                             writer_lock.write_pending(path, writer_lock.this_pc(), copy.deepcopy(disk), copy.deepcopy(merged))
                         except OSError:
                             pass
-            if isinstance(disk, dict):
-                self.cfg_base = copy.deepcopy(disk)
+            self._settle_merge(ours, merged, disk if isinstance(disk, dict) else None)
             self._record_config_stat()
-            if merged != ours and not self._adopt_pending:
-                self._adopt_source = copy.deepcopy(merged)
-                self._adopt_pending = True
-                QTimer.singleShot(0, self.adopt_config)
             return
         if merged != disk:
             changes = important_changes(disk if isinstance(disk, dict) else {}, merged, self._mode_boxes.keys())
@@ -8604,10 +8648,20 @@ class Manager(QMainWindow):
                                          self._config_file_hash(), since=self._writer_since)
             except OSError:
                 pass
-        self.cfg_base = copy.deepcopy(merged)
+        self._settle_merge(ours, merged, merged)
         self._record_config_stat()
         self._taskbar_grouped = set()   # 그룹·순서가 바뀌었을 수 있으니 작업표시줄 묶음은 다음 틱에 다시 붙임(ISSUE-139)
-        if merged != ours and not self._adopt_pending:
+
+    def _settle_merge(self, ours: dict, merged: dict, base: dict | None) -> None:
+        """다음 저장 때 견줄 기준을 정한다. 다른 PC 변경이 섞였으면 화면이 받아들일 때(adopt_config) 함께 넘긴다 —
+        기준만 먼저 새것으로 바꾸면 그 사이의 저장이 옛 화면을 '이 PC 가 되돌린 것'으로 보고 다른 PC 변경을 지운다(ISSUE-219)."""
+        if merged == ours and not self._adopt_pending:
+            if base is not None:
+                self.cfg_base = copy.deepcopy(base)
+            return
+        self._adopt_source = copy.deepcopy(merged)
+        self._adopt_base = copy.deepcopy(base if base is not None else self.cfg_base)
+        if not self._adopt_pending:
             self._adopt_pending = True
             QTimer.singleShot(0, self.adopt_config)   # 지금 하던 일(메뉴 처리 등)이 끝난 뒤 바꾼다
 
@@ -8648,7 +8702,7 @@ class Manager(QMainWindow):
                 pass
         if tuple(seen) == self._pending_seen:
             return False
-        disk = config_merge.read_json(CONFIG) if CONFIG.exists() else {}
+        disk = self._read_shared_config()
         if not isinstance(disk, dict):   # OneDrive 가 쓰는 중 — 다음 점검에 다시
             return False
         self._pending_seen = tuple(seen)
@@ -8921,7 +8975,7 @@ class Manager(QMainWindow):
         self.save()
 
     def adopt_config(self) -> None:
-        """병합된 설정(self.cfg_base)을 메모리·화면에 들인다."""
+        """병합된 설정(_adopt_source)을 메모리·화면에 들이고, 견줄 기준(cfg_base)도 이때 넘긴다."""
         busy = (self._inline_editor is not None or QApplication.mouseButtons() != Qt.MouseButton.NoButton
                 or QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None)
         if busy:   # 끌어 옮기는 중·메뉴·대화상자가 열려 있으면 조금 뒤에
@@ -8930,6 +8984,8 @@ class Manager(QMainWindow):
         self._adopt_pending = False
         before = self.cfg_to_file()
         settings_before = {k: self.cfg.get(k) for k in SETTING_KEYS}
+        if self._adopt_base is not None:
+            self.cfg_base, self._adopt_base = self._adopt_base, None
         source, self._adopt_source = (self._adopt_source if self._adopt_source is not None else self.cfg_base), None
         self.cfg = copy.deepcopy(source)
         self.apply_cfg_defaults()
@@ -22721,6 +22777,10 @@ class Manager(QMainWindow):
         if not self._auto_restarting:   # 저절로 다시 켤 때는 사람이 앞에 있다고 보지 않음 — 담당은 그대로(ISSUE-084)
             self.check_writer()   # 끄는 사람이 이 PC 앞에 있으니 담당을 넘겨받아 저장(ISSUE-066)
         self._keep_unopened_resumes()
+        for name in ("_score_timer", "_header_save_timer"):   # 바로 아래에서 저장하니 닫은 뒤 또 저장하지 않게
+            if hasattr(self, name):
+                getattr(self, name).stop()
+        self._closing = True   # 못 읽어도 미루지 않고 지금 저장(ISSUE-220)
         self.save()
         self.write_work_chats(force=True)
         import taskbar_id

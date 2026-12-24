@@ -2939,6 +2939,108 @@ def test_stale_manager_save_keeps_other_pc_group_moves(qapp, tmp_path, monkeypat
         mgr.close()
 
 
+@pytest.mark.parametrize("role", ["writer", "reader"])
+def test_second_save_before_screen_catches_up_keeps_other_pc_groups(qapp, tmp_path, monkeypatch, role):
+    """병합해 저장한 뒤 화면이 받아들이기 전에(메뉴가 열려 있으면 2초 넘게) 또 저장해도 다른 PC 변경을 되돌리지 않는다(ISSUE-219)."""
+    config, mgr = _grouped_manager(tmp_path, monkeypatch)
+    try:
+        mgr.save()
+        other = json.loads(config.read_text(encoding="utf-8"))   # 다른 PC: b 를 새 그룹 투자로, a 를 미분류로
+        other["groups"] = [{"name": "미분류", "profiles": ["acct:c@example.com", "acct:a@example.com"]},
+                           {"name": "투자", "profiles": ["acct:b@example.com"]}]
+        cp.write_json_atomic(config, other)
+        if role == "reader":
+            monkeypatch.setattr(mgr, "check_writer", lambda flush=True: None)
+            mgr.writer_role = False
+        for _ in range(3):
+            mgr.save()
+        mgr.move_profiles_to_group(["Profile 3"], "깃허브")   # 받아들이기 전에 사람이 옮긴 것도 남는다
+        qapp.processEvents()
+        assert [_group_of(mgr, f"Profile {n}") for n in (1, 2)] == ["미분류", "투자"]
+        if role == "writer":
+            groups = {g["name"]: g["profiles"] for g in json.loads(config.read_text(encoding="utf-8"))["groups"]}
+            assert groups["투자"] == ["acct:b@example.com"] and "acct:a@example.com" in groups["미분류"]
+        else:
+            assert json.loads(config.read_text(encoding="utf-8"))["groups"] == other["groups"]
+            mgr.save()
+            left = cp.writer_lock.read_pending(cp.writer_lock.pending_path(config, cp.writer_lock.this_pc()))
+            assert left is None or "투자" in [g["name"] for g in left["ours"]["groups"]]
+    finally:
+        mgr.close()
+
+
+def _grouped_manager(tmp_path, monkeypatch):
+    config = tmp_path / "config.json"
+    cp.write_json_atomic(config, {"id_version": 2, "groups": [
+        {"name": "미분류", "profiles": ["acct:c@example.com"]},
+        {"name": "깃허브", "profiles": ["acct:a@example.com", "acct:b@example.com"]}]})
+    return config, _make_manager(tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("how", ["missing", "locked"])
+def test_unreadable_shared_config_is_not_taken_as_deleted(qapp, tmp_path, monkeypatch, how):
+    """저장하는 순간 파일이 잠깐 안 보이거나 잠겨도 그룹 배치를 비우거나 다른 PC 변경을 덮지 않는다(ISSUE-220)."""
+    config, mgr = _grouped_manager(tmp_path, monkeypatch)
+    later, wrote = [], []
+    try:
+        mgr.save()
+        good = json.loads(config.read_text(encoding="utf-8"))
+        monkeypatch.setattr(cp.time, "sleep", lambda _s: None)
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: later.append((ms, fn)))
+        real_write, real_read = cp.write_json_atomic, cp.config_merge.read_json
+        monkeypatch.setattr(cp, "write_json_atomic", lambda p, d: (wrote.append(p), real_write(p, d)))
+        if how == "missing":
+            config.rename(tmp_path / "hidden.json")
+        else:
+            monkeypatch.setattr(cp.config_merge, "read_json", lambda p: None if p == config else real_read(p))
+        for _ in range(8):   # 저장이 몰려도 다시 보기는 하나
+            mgr.save()
+        assert wrote == [] and [ms for ms, _fn in later] == [2000]
+        # 다시 보이면 다른 PC 가 그사이 바꾼 것까지 합쳐 저장
+        good["groups"][0]["profiles"], good["groups"][1]["profiles"] = [], good["groups"][1]["profiles"] + ["acct:c@example.com"]
+        real_write(config, good)
+        monkeypatch.setattr(cp.config_merge, "read_json", real_read)
+        later.pop()[1]()
+        assert json.loads(config.read_text(encoding="utf-8"))["groups"] == good["groups"]
+        assert mgr._unread_saves == 0
+    finally:
+        mgr.close()
+
+
+def test_shared_config_gone_for_good_is_written_back(qapp, tmp_path, monkeypatch):
+    config, mgr = _grouped_manager(tmp_path, monkeypatch)
+    later = []
+    try:
+        monkeypatch.setattr(cp.time, "sleep", lambda _s: None)
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: later.append(fn))
+        config.unlink()
+        mgr.save()
+        for _ in range(cp.CONFIG_READ_TRIES):
+            assert not config.exists()
+            later.pop(0)()
+        groups = {g["name"]: g["profiles"] for g in json.loads(config.read_text(encoding="utf-8"))["groups"]}
+        assert groups["깃허브"] == ["acct:a@example.com", "acct:b@example.com"]
+        config.unlink()
+    finally:
+        mgr.close()
+    assert config.exists()   # 끌 때는 미루지 않고 남긴다
+
+
+def test_start_waits_for_locked_config(tmp_path, monkeypatch):
+    config = tmp_path / "config.json"
+    monkeypatch.setattr(cp, "CONFIG", config)
+    naps = []
+    monkeypatch.setattr(cp.time, "sleep", lambda s: naps.append(s) or (config.write_text('{"a": 1}', encoding="utf-8") if len(naps) == 2 else None))
+    with pytest.raises(FileNotFoundError):
+        cp.read_config_at_start()
+    assert naps == []                      # 처음 쓰는 곳은 기다리지 않음
+    cp.writer_lock.writer_path(config).write_text("{}", encoding="utf-8")
+    assert cp.read_config_at_start() == {"a": 1} and len(naps) == 2
+    config.write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError):
+        cp.read_config_at_start()
+
+
 def test_sync_from_disk_adopts_other_pc_changes_without_writing(qapp, tmp_path, monkeypatch):
     config = tmp_path / "config.json"
     cp.write_json_atomic(config, {"id_version": 2, "groups": [

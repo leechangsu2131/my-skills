@@ -327,6 +327,7 @@ class AnswerCard(QWidget):
         on_send: Callable[[dict, str], object] | None = None,
         on_open: Callable[[dict], object] | None = None,
         on_run: Callable[[dict], object] | None = None,
+        on_trial: Callable[[dict], object] | None = None,
         on_later: Callable[[dict], object] | None = None,
         on_next: Callable[[], dict | None] | None = None,
         parent: QWidget | None = None,
@@ -349,6 +350,7 @@ class AnswerCard(QWidget):
         self._on_send = on_send
         self._on_open = on_open
         self._on_run = on_run
+        self._on_trial = on_trial
         self._on_later = on_later
         self._on_next = on_next
         self._on_assign = on_assign
@@ -453,6 +455,12 @@ class AnswerCard(QWidget):
         self.run_btn.setToolTip("명령을 한 번 더 보여 주고, 확인하면 이 PC 에서 반중력이 돌립니다. 끝나면 결과를 이 대화에 보낼 수 있습니다.")
         self.run_btn.clicked.connect(self._handle_run_clicked)
         ans_body.addWidget(self.run_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self.trial_btn = QPushButton("")   # 작업자가 못 해 본 시험을 반중력이 대신(ISSUE-241)
+        self.trial_btn.setAutoDefault(False)
+        self.trial_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.trial_btn.setToolTip("작업자가 못 해 봤다고 적은 시험을 이 PC 의 반중력이 시험용 학생 계정으로 해 봅니다. 지우기·합치기는 안 합니다.")
+        self.trial_btn.clicked.connect(self._handle_trial_clicked)
+        ans_body.addWidget(self.trial_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.more_btn = QPushButton("답 전체 보기 ▾")
         self.more_btn.setAutoDefault(False)
@@ -703,6 +711,7 @@ class AnswerCard(QWidget):
         self.command_label.setText("\n".join(lines[:COMMAND_LINES]) + (f"\n… 외 {len(lines) - COMMAND_LINES}줄" if len(lines) > COMMAND_LINES else ""))
         self.command_label.setVisible(bool(commands))
         self.run_btn.setVisible(bool(commands and self._on_run is not None and item.get("hwnd")))
+        self.set_trial(item.get("trial"))
         self.did_label.setText(f"한 일  {did}")
         check = str(item.get("check") or "").strip()
         self.did_label.setVisible(bool(did and (todo or check)))
@@ -848,6 +857,27 @@ class AnswerCard(QWidget):
     def _handle_open_clicked(self) -> None:
         if self._item is not None and self._on_open is not None:
             self._on_open(dict(self._item))
+
+    def set_trial(self, trial: dict | None) -> None:
+        """시험 맡기기 단추만 바꾼다 — 쓰던 답은 그대로."""
+        if self._item is not None:
+            self._item["trial"] = trial
+        show = bool(trial and self._on_trial is not None and (self._item or {}).get("hwnd"))
+        self.trial_btn.setVisible(show)
+        if show:
+            self.trial_btn.setText(str(trial.get("text") or ""))
+            self.trial_btn.setEnabled(bool(trial.get("enabled")))
+
+    def _handle_trial_clicked(self) -> None:
+        """확인·결과 창을 가리지 않게 카드를 내렸다가 다시 보인다."""
+        if self._item is None or self._on_trial is None:
+            return
+        item = self._item
+        self.hide()
+        trial = self._on_trial(dict(item))
+        if self._item is item:
+            self.set_trial(trial)
+            self.show()
 
     def _handle_run_clicked(self) -> None:
         """확인 창을 가리지 않게 카드를 내리고, 취소하면 다시 보인다."""

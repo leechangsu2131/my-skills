@@ -164,6 +164,7 @@ v0.1은 "복사하고 하이클래스 열기"까지만 한다. 자동으로 올�
 
 ## 고칠 때
 
+- 신고·제안 화면을 고쳤으면 `python skills/_shared/teacher_check.py run feedback_click` (저장소 맨 위에서, 약 20초).
 - 신고·제안 화면은 새 파일(`feedback.py`·`web/feedback.js`)로 나눴다. `assistant_server.py` 에는 `FEEDBACK_ERRORS`·`_json` 의 오류 기록·`handle_error`(`_Server`)·`feedback_save` 뿐이고, `index.html` 에는 📣 단추와 스크립트 한 줄뿐이니 기능을 늘릴 때도 새 파일 쪽을 고친다.
 - 화면이 보내는 값은 `feedback.clean_client` 의 **허용 목록**만 받는다(날짜·교시·과목·차시 이름·화면 크기·화면 오류). 새 값을 늘릴 때 메모·이름이 섞이는 칸은 넣지 않는다 → 시험 `tests/test_feedback.py`.
 

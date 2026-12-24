@@ -35,6 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(next(p / "_shared" for p in pathlib.Path(__file__).resolve().parents
                             if (p / "_shared" / "skill_env.py").is_file())))
 from skill_env import load_env  # noqa: E402
+import teacher_check  # noqa: E402  (🤖 대신 확인, ISSUE-227)
 import atomic_file  # noqa: E402  OneDrive 에서도 빠른 저장(ISSUE-201)
 from data_paths import data_dir  # noqa: E402  한 번 찾은 자리를 기억(ISSUE-201)
 from config_path import config_path  # noqa: E402
@@ -785,6 +786,7 @@ def _cut_words(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0].rstrip() + "…"
 
 
+@functools.lru_cache(maxsize=256)
 def todo_after_mark(text: str) -> str:
     """'선생님 확인:'·'해줄 일:' 뒤의 글. 없거나 '없음'이면 ''."""
     text = _CLOCK_END_RE.sub("", text or "")[-1200:]
@@ -12662,7 +12664,7 @@ class Manager(QMainWindow):
         done_keys = self.done_work_keys(group_name or self.group_of(key))
         display_title, first_title = (work_display_title(chat_title, reply_text, done_keys, self.others_work_keys(key))
                                       if (not other and reply_text) else (chat_title, ""))
-        ask_text = extract_ask_sentence(reply_text) if kind == "ask" and status == "내 답 필요" and reply_text else ""
+        ask_text = self.ask_or_checked(reply_text) if kind == "ask" and status == "내 답 필요" and reply_text else ""
         f_state, f_note = reply_finish_state(reply_text) if (kind == "done" and status == "끝남" and reply_text) else ("", "")
         finished = f_state == "finished"
         finish_note = f_note if finished else ""
@@ -13889,7 +13891,7 @@ class Manager(QMainWindow):
                                                                 self.others_work_keys(key))
                 r_status = (reply or {}).get("status")
                 if r_status == "내 답 필요":
-                    ask_text = extract_ask_sentence(reply_text)
+                    ask_text = self.ask_or_checked(reply_text)
                 elif r_status == "끝남":
                     f_state, f_note = reply_finish_state(reply_text)
                     if f_state == "finished":
@@ -18416,6 +18418,7 @@ class Manager(QMainWindow):
         self._last_reply_error = ""
         self._last_reply_logged = False
         self.answer_card = None
+        self.check_runner = None   # 🤖 대신 확인 — main() 에서만 켠다(시험이 크롬을 띄우지 않게, ISSUE-227)
         self.send_queue = self._load_send_queue(now=now)
         self.send_queue_timer = QTimer(self)
         self.send_queue_timer.setInterval(1000)
@@ -18553,6 +18556,24 @@ class Manager(QMainWindow):
                     return card
         return None
 
+    def auto_checked(self, reply_text: str, todo: str) -> tuple[str, str]:
+        """(선생님께 남는 하실 일, 🤖 대신 확인 한 줄). 맞는 시험이 없으면 (todo, '') — 돌리기는 뒤 스레드가(ISSUE-227)."""
+        runner = getattr(self, "check_runner", None)
+        if runner is None:
+            return todo, ""
+        name, result = runner.look(todo_after_mark(reply_text))
+        if not name:
+            return todo, ""
+        if result and result["state"] == "passed":
+            todo = teacher_check.left_for_teacher(todo)
+        return todo, teacher_check.note(result)
+
+    def ask_or_checked(self, reply_text: str) -> str:
+        """세로줄·카드 줄에 보일 물음. 대신 확인이 통과해 남는 일이 없으면 그 결과 한 줄(ISSUE-227)."""
+        ask = extract_ask_sentence(reply_text)
+        left, check = self.auto_checked(reply_text, ask)
+        return left or check or ask
+
     def _build_answer_item(self, url: str | None = None, state: dict | None = None) -> dict | None:
         from side_bar import ask_rows
         st = self._read_answer_state() if state is None else state
@@ -18576,12 +18597,14 @@ class Manager(QMainWindow):
         reply_text = last_reply_text(chat)
         full = last_reply_full(chat)
         did, todo = reply_brief(full or reply_text)
+        todo, check = self.auto_checked(full or reply_text, todo)
         item = {
             **target,
             "reply_text": reply_text,
             "reply_full": full,
             "did": did,
             "todo": todo,
+            "check": check,
             "recommend_text": self._recommend_text_for_group(target["group"]),
         }
         if queue is not None and target["url"]:
@@ -23092,6 +23115,11 @@ def main():
         window.showMaximized()
     elif state != "hidden":
         window.show()
+    try:
+        window.check_runner = teacher_check.Runner(on_done=lambda name, result: automation_log(
+            f"확인 신호 — 대신 확인 {name}: {result['state']} {result['passed']}/{result['total']} (ISSUE-227)", result["failed"][:5]))
+    except Exception as exc:   # 이것 때문에 매니저가 안 켜지지 않게
+        automation_log("대신 확인 준비 실패 (ISSUE-227)", [f"{type(exc).__name__}: {exc}"])
     QTimer.singleShot(3000, window.start_dashboard_server)   # 현황판 서버는 늘 켜 둠(탭은 안 엶, ISSUE-073)
     mark_ok = taskbar_id.mark_window(int(window.winId()), __file__, data_dir(SKILL) / "app_icon.ico")
     confirm_signal(127, f"작업표시줄 독립 단추: use_own={own_ok} · mark={bool(mark_ok)} (눈으로: Python 묶임 없이 따로)")

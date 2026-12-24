@@ -50,6 +50,7 @@
 - **시험**: `tests/test_feedback.py` 33개(저장·거절·허용 목록·오류 기록·목록·처리·정리·CLI·서버 연결), `node tests/test_feedback_ui.js` 6개. 스킬 전체 pytest 는 앞뒤 같음(PyMuPDF·qrcode 없는 환경의 기존 실패 1+오류 5 그대로, 통과 1199→1232).
 - **남은 것**: ① 교사 PC 에서 단추·`Ctrl+Alt+Q`·보내기·`python feedback.py list` 확인(`docs/TEACHER_TODO.md`) ② 화면 사진을 넣을지(넣는다면 '켜는 칸 + 학생 이름 주의' 로) — 교사 결정 ③ 제안을 ISSUES 로 옮기는 일은 지금은 손으로(Claude 가 읽고 `학생A` 로 바꿔 옮김).
 - **관련 파일**: `feedback.py`, `web/feedback.js`, `assistant_server.py`, `web/index.html`, `tests/test_feedback.py`, `tests/test_feedback_ui.js`
+- **대신 확인(2026-12-25)**: F-1~F-5 를 `checks/feedback_click.py` 가 안 보이는 크롬으로 눌러 봄 — 15/15. 남은 것 ①은 끝, 화면이 바뀌면 매니저가 다시 돌림(크롬 프로필 ISSUE-227).
 - **화면 사진 넣음(2026-12-25, 교사 "사진들어가도 아무상관없고 화면사진 넣으면 더 좋지")**: 위 '일부러 뺐다'와 남은 것 ②를 뒤집음. 보내기를 누르면 신고 창을 먼저 닫고(안 가리게) 서버가 PC 화면 전체를 `screen.png` 로 찍음(신고·제안 둘 다). 못 찍어도 신고는 저장하고 README 에 까닭을 적음. 저장에 실패하면 쓴 글 그대로 창이 다시 열림. 폴더는 그대로 저장소 밖.
 - **뒷손질(2026-12-24)**: 크롬 프로필 매니저 전역 단축키 겹침을 피해 `Ctrl+Alt+G`(`e.code === 'KeyG'`, `e.repeat` 무시)로 변경, 오류 기록(`FEEDBACK_ERRORS`) 실패가 응답·원래 오류 처리를 막지 않게 감쌈, 저장 폴더 `mkdir()` 경쟁 방지(최대 50회)·짝 잃은 유니코드 글자를 U+FFFD 로 치환·쓰기 실패 시 방금 만든 폴더 정리·JS 300자 자르기를 `Array.from` 으로 변경.
 - → 노하우: `SKILL.md` `## 고칠 때`

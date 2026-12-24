@@ -85,3 +85,16 @@ def test_stops_without_cards_and_keeps_old_list(place):
     with pytest.raises(SystemExit):
         s.sync(root, vault)
     assert (root / "그림책_목록.html").read_bytes() == before
+
+
+def test_vault_root_uses_obsidian_when_env_is_other_pc(tmp_path, monkeypatch):
+    vault = tmp_path / "vault"
+    (vault / "40_자료" / "그림책").mkdir(parents=True)
+    (tmp_path / "obsidian").mkdir()
+    (tmp_path / "obsidian" / "obsidian.json").write_text(
+        json.dumps({"vaults": {"a": {"path": str(vault), "open": True}}}), encoding="utf-8")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(s.skill_env, "env_values", lambda *_: {"VAULT": str(tmp_path / "다른 PC")})
+    assert s.vault_root() == vault
+    monkeypatch.setattr(s.skill_env, "env_values", lambda *_: {"VAULT": str(tmp_path)})
+    assert s.vault_root() == tmp_path

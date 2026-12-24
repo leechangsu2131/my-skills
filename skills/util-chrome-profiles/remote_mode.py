@@ -1,6 +1,8 @@
 """휴대폰 원격(Claude Code `claude remote-control`) 켜기와, 켜 둔 동안만 절전 막기 (ISSUE-197).
 
 - 절전을 막는 것은 단추로 켠 바로 그 원격 창이 살아 있는 동안만이다. 로그인할 때 저절로 켜진 원격은 절전을 막지 않는다.
+- 처음 켜면 명령 창이 폴더 신뢰·원격 허용을 묻고 기다린다. 창은 살아 있어도 폰에는 안 뜨므로 '켜짐'으로 세지 않고
+  그 창을 앞에 띄운다. 답은 선생님이 누른다 — 여기서 대신 누르지 않는다(ISSUE-216).
 - 켠 표시는 '프로세스 번호:켜진 시각'으로 이 PC(QSettings)에 적는다. 매니저가 새 판으로 다시 켜져도 이어지고, 재부팅하면 저절로 풀린다.
 """
 from __future__ import annotations
@@ -12,10 +14,15 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSettings, Signal
+from PySide6.QtCore import QObject, QSettings, QTimer, Signal
+
+import console_text
 
 START_BAT = Path.home() / ".claude" / "start-remote-control.bat"   # 로그인 때 켜는 파일(docs/REMOTE_PC.md)
 REMOTE_ARG = re.compile(r'\sremote-control(?=\s|$)')
+TRUST_ASK = re.compile(r"enter to confirm", re.I)
+YES_ASK = re.compile(r"(?:\(y/n\)|\[y/n\])\s*\S?$", re.I)
+ASK_EVERY = 3000   # 물음에 답하셨는지 다시 보는 사이(ms)
 START_WAIT = 8.0   # 켠 뒤 이만큼 살아 있어야 켜진 것으로 봄
 
 
@@ -38,6 +45,29 @@ def scan_processes() -> list[str] | None:
             pythoncom.CoUninitialize()
     except Exception:
         return None
+
+
+def asking_key(text: str) -> str:
+    """명령 창이 답을 기다리면 누를 키('Enter' 또는 'y 와 Enter'), 아니면 ''."""
+    last = [line.strip() for line in (text or "").splitlines() if line.strip()][-4:]
+    if last and YES_ASK.search(last[-1]):
+        return "y 와 Enter"
+    return "Enter" if any(TRUST_ASK.search(line) for line in last) else ""
+
+
+def look(token: str, read=console_text.read, pause: float = 3.0) -> tuple[int, str] | None:
+    """켜진 원격 창의 (창 번호, 누를 키). 못 읽거나 아직 빈 화면이면 None.
+
+    신뢰를 누른 뒤 원격 허용을 또 물을 수 있어, 물음이 없으면 조금 뒤 한 번 더 보고 정한다."""
+    pid = int(token.split(":")[0])
+    for again in (True, False):
+        hwnd, text = read(pid)
+        if not hwnd or not text.strip():
+            return None
+        key = asking_key(text)
+        if key or not again:
+            return hwnd, key
+        time.sleep(pause)
 
 
 def claude_exe(home: Path | None = None) -> Path | None:
@@ -97,25 +127,34 @@ def _in_thread(fn) -> None:
 class RemoteControl(QObject):
     """세로줄 '📱 원격' 단추의 상태. 느린 일은 뒤 스레드, 상태와 절전 막기는 화면 스레드에서만 바꾼다."""
     changed = Signal()
-    _done = Signal(str, object, str)   # (무슨 일, 켜진 것들, 오류)
+    _done = Signal(str, object, str, object)   # (무슨 일, 켜진 것들, 오류, (창 번호, 누를 키) 또는 None)
 
     def __init__(self, set_awake, log, notify, *, settings=None, scan=scan_processes, start=start_and_check,
-                 stop_fn=stop, run=_in_thread, parent=None):
+                 stop_fn=stop, look_fn=look, front=lambda _hwnd: None, run=_in_thread, parent=None):
         super().__init__(parent)
         self._set_awake, self._log, self._notify = set_awake, log, notify
         self._scan, self._start, self._stop, self._run = scan, start, stop_fn, run
+        self._look, self._front = look_fn, front
         self.settings = settings or QSettings("MySkills", "ChromeProfilesRemote")
         self.token = self.settings.value("hold", "", type=str) or ""
         self.tokens: list[str] = []
         self.holding = False
         self.busy = ""
+        self.asking = ""        # 명령 창이 기다리는 키. 비면 물음 없음
+        self.ask_hwnd = 0
+        self._seen_ready = ""   # 물음이 없는 것을 본 원격 — 다시 읽지 않음
+        self._ask_timer = QTimer(self)
+        self._ask_timer.setSingleShot(True)
+        self._ask_timer.timeout.connect(self.poll)
         self._done.connect(self._on_done)
 
     @property
     def state(self) -> str:
-        """off · starting · on(잠들 수 있음) · hold(안 잠듦)"""
+        """off · starting · ask(명령 창이 답을 기다림) · on(잠들 수 있음) · hold(안 잠듦)"""
         if self.busy == "start":
             return "starting"
+        if self.tokens and self.asking:
+            return "ask"
         return "hold" if self.holding else "on" if self.tokens else "off"
 
     def _go(self, what: str, fn) -> None:
@@ -125,9 +164,11 @@ class RemoteControl(QObject):
 
         def work():
             try:
-                self._done.emit(what, fn(), "")
+                tokens = fn()
+                fresh = tokens and tokens[0] != self._seen_ready
+                self._done.emit(what, tokens, "", self._look(tokens[0]) if fresh else None)
             except Exception as exc:
-                self._done.emit(what, None, str(exc) or type(exc).__name__)
+                self._done.emit(what, None, str(exc) or type(exc).__name__, None)
         self._run(work)
         self.changed.emit()
 
@@ -135,7 +176,9 @@ class RemoteControl(QObject):
         self._go("poll", self._scan)
 
     def click(self) -> None:
-        if self.holding:
+        if self.state == "ask":
+            self._show_ask()
+        elif self.holding:
             self._hold("")
             self._log("원격: 절전 막기 풂 — 원격 창은 그대로 (ISSUE-197)")
             self._notify("PC 가 평소처럼 잠들 수 있습니다. 잠들면 폰 연결이 끊깁니다.")
@@ -160,8 +203,35 @@ class RemoteControl(QObject):
         self.settings.setValue("hold", token)
         self._set_awake(self.holding)
 
-    def _on_done(self, what: str, tokens, error: str) -> None:
+    def _show_ask(self) -> None:
+        self._front(self.ask_hwnd)
+        self._notify(f"앞에 뜬 까만 창에서 {self.asking} 를 눌러 주세요. 그래야 폰에 이 PC 가 뜹니다. 처음 한 번만 묻습니다.")
+
+    def _sync_ask(self, tokens, seen) -> bool:
+        """명령 창의 물음을 반영하고, 물음이 방금 다 끝났으면 True."""
+        if tokens is None:
+            return False
+        was = self.asking
+        if not tokens:
+            self.asking, self.ask_hwnd, self._seen_ready = "", 0, ""
+            return False
+        if seen is not None:
+            self.ask_hwnd, self.asking = seen
+            self._seen_ready = "" if self.asking else tokens[0]
+        if self.asking:
+            self._ask_timer.start(ASK_EVERY)
+            if self.asking != was:
+                self._log(f"원격: 명령 창이 답을 기다림 — {self.asking} (ISSUE-216)")
+        return bool(was and not self.asking)
+
+    def _say_ready(self) -> None:
+        self._log("확인 신호 — 원격 켬: 절전 막는 중 (ISSUE-197)")
+        self._notify(f"원격을 켰습니다. 폰 Claude 앱 → Code 탭에서 '{remote_name()}' 를 고르고 할 일을 쓰세요. "
+                     "켜 둔 동안 PC 가 잠들지 않습니다.")
+
+    def _on_done(self, what: str, tokens, error: str, seen=None) -> None:
         self.busy = ""
+        answered = self._sync_ask(tokens, seen)
         if tokens is not None:
             self.tokens = list(tokens)
             if self.token and self.token not in self.tokens:   # 창이 닫힘·재부팅
@@ -174,12 +244,17 @@ class RemoteControl(QObject):
         if what == "start":
             if tokens:
                 self._hold(self.tokens[0])
-                self._log("확인 신호 — 원격 켬: 절전 막는 중 (ISSUE-197)")
-                self._notify("원격을 켰습니다. 폰 Claude 앱 → Code 탭에서 고르세요. 켜 둔 동안 PC 가 잠들지 않습니다.")
+                if self.asking:
+                    self._show_ask()
+                else:
+                    self._say_ready()
             else:
                 why = error or ("켜진 원격을 읽지 못했습니다" if tokens is None else "켜자마자 꺼졌습니다")
                 self._log(f"원격: 켜기 실패 — {why} (ISSUE-197)")
                 self._notify(f"원격을 켜지 못했습니다 — {why}")
+        elif answered and self.holding:
+            self._log("확인 신호 — 원격 물음에 답하셔서 켜짐 (ISSUE-216)")
+            self._say_ready()
         elif what == "stop":
             self._log(f"원격: 완전히 끔{'' if tokens == [] else ' 실패'} (ISSUE-197)")
         if self._after_poll:

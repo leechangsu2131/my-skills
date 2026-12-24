@@ -28,6 +28,7 @@
 ## 3. Claude Code 원격 제어 (VS Code 없이)
 - `%USERPROFILE%\.claude\start-remote-control.bat` — `Documents\GitHub` 에서 `claude remote-control --name home-pc --permission-mode auto`. VS Code 확장에 든 최신 `claude.exe` 를 찾아 쓰고, 없으면 `~\.local\bin\claude.exe`. **bat 안에 한글을 쓰지 않는다**(cmd 가 UTF-8 한글을 명령으로 읽어 깨짐).
 - 처음 한 번: 그 폴더에서 `claude` 를 한 번 실행해 '폴더 신뢰'에 Yes(자동 권한 검사가 Claude 가 대신 바꾸는 것을 막음). `remote-control` 은 2.1.139 이상 필요 — `claude update` 가 파일 잠김(EBUSY)으로 실패하면 VS Code 를 닫고 다시.
+- 세로줄 `📱 원격 켜기` 는 `Documents\GitHub` 가 아니라 `my-skills` 가 든 폴더에서 켜므로 그 폴더도 처음 한 번 신뢰를 묻는다. 처음 쓰는 PC 는 `Enable Remote Control? (y/n)` 도 묻는다. 답할 때까지 폰에 안 뜬다(util-chrome-profiles ISSUE-216).
 - 창이 없는(hidden) 실행에서는 바로 꺼진다 → Run 에는 `start "claude-rc" /min` 으로 최소화 콘솔.
 - 폰: Claude 앱 → Code 탭(또는 claude.ai/code). PC 가 자면 세션이 끊길 수 있다.
 - **나가기 전**: 크롬 프로필 매니저 세로줄의 `📱 원격 켜기`(12-23, util-chrome-profiles ISSUE-197) — 원격을 켜고 켜 둔 동안만 절전을 막는다. 절전 설정(30분)은 그대로 둔다(선생님: PC 도 쉬어야 함).

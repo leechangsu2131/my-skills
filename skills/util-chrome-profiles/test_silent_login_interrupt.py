@@ -273,6 +273,14 @@ def test_reply_other_error_and_fourth_interrupt_do_not_repeat(monkeypatch):
     assert _replying(monkeypatch, [cp.INTERRUPTED] * 4)[1] == [True, True, True, False]
 
 
+def test_reply_retries_when_window_would_not_come_front(monkeypatch):
+    """12-24 15:44 184 — 관리자 권한 VS Code 가 앞일 때 한 번에 실패로 끝났음. 사이를 두고 다시 보낸다."""
+    gaps = []
+    monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: (gaps.append(ms), fn()))
+    _mgr, runs, signals, kept, _board = _replying(monkeypatch, [cp.NOT_FRONT, ""])
+    assert runs == [True, True] and signals == [207] and kept == [] and gaps == [cp.QUIET_IDLE * 1000]
+
+
 def test_reply_is_not_sent_to_a_newer_answer(monkeypatch):
     def newer(mgr, _kw):
         mgr.replies[22]["chat"]["messages"].append({"who": "Claude", "text": "다 했습니다."})

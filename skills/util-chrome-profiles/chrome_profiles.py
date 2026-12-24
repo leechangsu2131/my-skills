@@ -3957,6 +3957,19 @@ def quota_pause_text(resume_iso: str | None, now_dt: datetime | None = None) -> 
     return f"⏸ {resume:%m/%d %H시}", f"{resume:%Y-%m-%d %H:%M} 갱신 예정 ({remain})"
 
 
+QUOTA_OLD_DAYS = 8   # 월요일마다 새로 읽으므로 그보다 오래면 흐리게
+
+
+def quota_read_note(read_iso: str | None, now_dt: datetime | None = None) -> tuple[str, bool]:
+    """사용량 칸 풍선 도움말의 '언제 읽은 값인지' 한 줄과, 오래돼 흐리게 보일지(util-ai-delegate ISSUE-121)."""
+    try:
+        read = datetime.fromisoformat(str(read_iso))
+    except ValueError:
+        return "실제 값을 읽은 적 없음(손으로 적었거나 위임 도구에 없는 계정)", False
+    old = (now_dt or datetime.now()) - read > timedelta(days=QUOTA_OLD_DAYS)
+    return f"{read:%m/%d %H:%M}에 읽음" + (" — 오래된 값이라 다를 수 있음" if old else ""), old
+
+
 def antigravity_cell(qinfo: tuple[str, str] | None, left: dict | None,
                      now_dt: datetime | None = None) -> tuple[str, str] | None:
     """안티그래비티 칸: 다 씀/남음 표시 + 다시 차는 날짜(교사 12-12). left 는 util-ai-delegate 가 쓸 때마다 적는
@@ -7108,7 +7121,8 @@ class CodexScoreDelegate(QStyledItemDelegate):
         if isinstance(score, int):
             fill = QRect(bar.x(), bar.y(), int(bar.width() * score / 100), bar.height())
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#3d7bd9"))
+            dim = index.data(Qt.ItemDataRole.ForegroundRole)   # 오래전에 읽은 값이면 막대도 흐리게
+            painter.setBrush(QColor("#4a5568" if dim is not None and QBrush(dim).style() != Qt.BrushStyle.NoBrush else "#3d7bd9"))
             painter.drawRoundedRect(fill, 3, 3)
         painter.setPen(QColor("#e8ecf2") if isinstance(score, int) else QColor("#8a95a8"))
         painter.drawText(bar, Qt.AlignmentFlag.AlignCenter, str(score) if isinstance(score, int) else "–")
@@ -9584,8 +9598,13 @@ class Manager(QMainWindow):
         value = max(0, min(100, int(value)))
         for key in keys:
             store[key] = value
+            self.forget_quota_read("codex", key)
         self.save()
         self.refresh_work(time.time())
+
+    def forget_quota_read(self, svc: str, key: str) -> None:
+        """손으로 고친 칸은 '읽은 값'이 아니다(util-ai-delegate ISSUE-121)."""
+        ((self.cfg.get("quota_read") or {}).get(svc) or {}).pop(self.sid(key), None)
 
     def on_codex_scrub(self, item: QTreeWidgetItem, value: int, done: bool) -> None:
         """코덱스 막대를 누르거나 끌거나 휠을 굴림(ISSUE-080). 여러 줄을 골라 두고 그중 하나를 끌면 고른 줄 모두."""
@@ -9601,6 +9620,7 @@ class Manager(QMainWindow):
             store = self.cfg.setdefault("quota_scores", {})
             for it in items:
                 store[it.data(0, ROLE)] = value
+                self.forget_quota_read("codex", it.data(0, ROLE))
             self._score_timer.start(700)
 
     def clear_codex_score(self, keys: list[str]):
@@ -17373,7 +17393,7 @@ class Manager(QMainWindow):
                 key = item.data(0, ROLE)
                 col0_txt: str | None = None
                 tag_str: str | None = None
-                quota_entries: list[tuple[str, int, bool, object, str, str, str]] = []
+                quota_entries: list[tuple[str, int, bool, object, str, str, str, bool]] = []
                 if key:
                     if key in self.profiles or self.is_memo(key):
                         tags = self.profile_tags(key)
@@ -17382,6 +17402,8 @@ class Manager(QMainWindow):
                     for svc, (svc_name, col) in QUOTA_SERVICES.items():
                         unavailable = bool(wkey and self.service_unavailable(wkey, svc))
                         qinfo = quota_pause_text(self.cfg["quota_pauses"][svc].get(wkey), now_dt) if wkey and not unavailable else None
+                        read_iso = ((self.cfg.get("quota_read") or {}).get(svc) or {}).get(self.sid(wkey)) if wkey else None
+                        read_note, read_old = quota_read_note(read_iso, now_dt)
                         if svc == "codex" and not unavailable:
                             score = self.cfg.get("quota_scores", {}).get(wkey)
                             scrubbing = self.tree._scrub is not None and self.tree._scrub[0] is item
@@ -17389,9 +17411,11 @@ class Manager(QMainWindow):
                             tips = [f"코덱스 수치: {score}/100" if isinstance(score, int) else "코덱스 수치 없음"]
                             if qinfo:
                                 tips.append(qinfo[1])
+                            if qinfo or isinstance(score, int):
+                                tips.append(read_note)
                             tips.append("왼쪽 막대를 누르거나 끌면 0~100(5씩), 막대 위 Ctrl+휠은 1씩. 여러 줄을 고르고 끌면 모두. "
                                         "Alt+클릭은 갱신 일시 표시")
-                            quota_entries.append((svc, col, unavailable, (scrubbing, score_val), qinfo[0] if qinfo else "", "\n".join(tips), ""))
+                            quota_entries.append((svc, col, unavailable, (scrubbing, score_val), qinfo[0] if qinfo else "", "\n".join(tips), "", read_old))
                         else:
                             if svc == "antigravity" and not unavailable and wkey:
                                 left = ((self.cfg.get("quota_left") or {}).get("antigravity") or {}).get(self.sid(wkey))
@@ -17400,8 +17424,8 @@ class Manager(QMainWindow):
                             icon_key = ag_mark if ag_mark in ("⏸", "▶") else ""
                             qtxt = qinfo[0][1:].strip() if icon_key else ("×" if unavailable else qinfo[0] if qinfo else "")
                             qtip = (f"{svc_name} 계정 사용 불가 (프로필 메뉴에서 변경)" if unavailable else
-                                    qinfo[1] if qinfo else f"{svc_name}: Alt+클릭으로 다 씀 표시")
-                            quota_entries.append((svc, col, unavailable, None, qtxt, qtip, icon_key))
+                                    f"{qinfo[1]}\n{read_note}" if qinfo else f"{svc_name}: Alt+클릭으로 다 씀 표시")
+                            quota_entries.append((svc, col, unavailable, None, qtxt, qtip, icon_key, read_old))
 
                 new_sig = (work_col_txt, work_col_tip, fg_key, lifted, col0_txt, tag_str, tuple(quota_entries))
                 if row_sigs.get(id(item)) == new_sig:
@@ -17423,7 +17447,7 @@ class Manager(QMainWindow):
                             item.setText(0, col0_txt)
                         if (item.data(0, TAG_ROLE) or "") != tag_str:
                             item.setData(0, TAG_ROLE, tag_str)
-                    for svc, col, unavailable, score_pair, qtxt, qtip, icon_key in quota_entries:
+                    for svc, col, unavailable, score_pair, qtxt, qtip, icon_key, read_old in quota_entries:
                         if svc == "codex" and not unavailable:
                             scrubbing, score_val = score_pair
                             if not scrubbing and item.data(col, SCORE_ROLE) != score_val:
@@ -17434,7 +17458,7 @@ class Manager(QMainWindow):
                             item.setIcon(col, ag_icon(icon_key) if icon_key else QIcon())
                         if item.toolTip(col) != qtip:
                             item.setToolTip(col, qtip)
-                        item.setForeground(col, QBrush(QColor("#9099a3")) if unavailable else QBrush())
+                        item.setForeground(col, QBrush(QColor("#9099a3")) if unavailable or read_old else QBrush())
         finally:
             self._tick_cache = None
             self.building = False

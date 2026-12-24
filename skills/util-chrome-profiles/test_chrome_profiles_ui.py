@@ -3892,6 +3892,16 @@ def test_code_update_shows_new_version_note(tmp_path, monkeypatch, qapp):
         mgr.close()
 
 
+def test_quota_read_note_tells_when_and_dims_old_values():
+    """util-ai-delegate ISSUE-121: 사용량 칸이 언제 읽은 값인지, 8일 넘으면 흐리게."""
+    now = datetime(2026, 12, 25, 4, 0)
+    note, old = cp.quota_read_note("2026-12-24T20:44", now)
+    assert note == "12/24 20:44에 읽음" and not old
+    note, old = cp.quota_read_note("2026-12-16T20:44", now)
+    assert "오래된 값" in note and old
+    assert cp.quota_read_note(None, now) == ("실제 값을 읽은 적 없음(손으로 적었거나 위임 도구에 없는 계정)", False)
+
+
 def test_antigravity_cell_shows_spent_or_left_with_date():
     now = datetime(2026, 12, 12, 19, 0)
     spent = cp.quota_pause_text("2026-12-19T19:06", now)

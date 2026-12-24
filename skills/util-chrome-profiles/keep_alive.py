@@ -262,6 +262,17 @@ def process_alive(pid: int, created: int | float | None = None) -> bool:
     return int(actual_created) == int(created)
 
 
+def last_end(info: dict[str, Any] | None, booted: float | None = None) -> str:
+    """지난번 매니저가 어떻게 꺼졌나 — 켜질 때 표시를 새로 쓰기 전에 본다(ISSUE-168)."""
+    if not isinstance(info, dict) or not _is_valid_pid(info.get("pid")):
+        return "지난 기록 없음"
+    if info.get("closed_by_user"):
+        return "지난번은 직접 끔"
+    if booted is not None and _is_number(info.get("started")) and info["started"] < booted:
+        return "그 뒤 PC 를 다시 켬"
+    return "지난번은 까닭 없이 꺼짐"
+
+
 def mark_started(
     path: Path | str,
     pid: int | None = None,

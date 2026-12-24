@@ -75,6 +75,10 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
     kind = card.get("kind", "idle")
     work_text = str(card.get("work", {})) + " " + str(card.get("chat_title", "")) + " " + " ".join(
         str(r.get("text", "")) for r in (todos or []) if r.get("key") == card.get("key"))
+    if not card.get("open") and not card.get("finished"):   # 닫힌 창은 답을 못 읽음 — 제목 끝 ✅(ISSUE-141)로 트리와 같게(ISSUE-160)
+        last_title = (card.get("closed") or {}).get("title") or (card.get("recent") or {}).get("title") or card.get("chat_title")
+        if str(last_title or "").rstrip().endswith("✅"):
+            card = {**card, "finished": True}
     if is_stopped(card): key = "stopped"   # 소진이 먼저 — 제목에 MR·검토가 있어도 🔍 로 숨지 않게(ISSUE-166)
     elif kind == "ask": key = "ask"
     elif not card.get("finished") and any(t in work_text for t in ("PR 올림", "합칠 준비", "합칠 것", "검토 통과")): key = "merge"

@@ -708,6 +708,18 @@ def test_card_line_finished_icon_tooltip_and_priority():
     assert card_line({"kind": "stopped", "pause": "11:00 풀림", "finished": True, "finish_note": "끝"})["icon"] == "⏸"
 
 
+def test_closed_window_with_done_title_shows_done():
+    """ISSUE-160: 닫힌 창도 대화 제목 끝 ✅ 면 트리처럼 끝남. 소진·열린 창은 그대로."""
+    recent = {"recent": {"title": "PR #12 검토 ✅"}}
+    assert card_line({"kind": "idle", "open": False, **recent})["icon"] == "✅"
+    assert card_line({"kind": "idle", "open": False, "recent": {"title": "PR #12 검토"}})["icon"] == "💤"
+    assert card_line({"kind": "idle", "open": True, "recent": {"title": "정리 ✅"}})["icon"] == "💤"
+    assert card_line({"kind": "run", "open": True, **recent})["icon"] == "✍"
+    assert card_line({"kind": "stopped", "open": False, "pause": "11:00 풀림", **recent})["icon"] == "⏸"
+    closed = {"closed": {"state": "asking", "title": "하던 일"}}   # 닫을 때 적은 제목이 먼저
+    assert card_line({"kind": "idle", "open": False, **closed, **recent})["kind"] != "done"
+
+
 def _mouse_event(kind, widget, local_pos, buttons=None):
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QMouseEvent

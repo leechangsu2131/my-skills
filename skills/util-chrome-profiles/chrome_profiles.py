@@ -3163,6 +3163,27 @@ def find_claude_tab(hwnd: int) -> str | None:
     return None
 
 
+def leave_blank_tab(hwnd: int) -> bool | None:
+    """앞이 빈 새 탭이고 옆에 Claude 탭이 있으면 그 탭으로(ISSUE-159). True=옮김, False=그럴 것 없음, None=아직 모름.
+    사람이 방금 연 창에만 쓴다 — 주소를 치기 시작했으면(주소창이 비지 않음) 그대로 둔다."""
+    try:
+        tabs = browser_tabs(hwnd)
+        current = next((t for t in tabs if t.get("selected")), None)
+        if current is None:
+            return None
+        if not (current.get("name") or "").strip().casefold().startswith(("새 탭", "new tab")):
+            return False
+        claude = [t for t in tabs if is_claude_title(t.get("name")) and t.get("control")]
+        if not claude:
+            return None   # 되살리는 중이면 곧 생김
+        if not is_blank_page(page_url(hwnd) or ""):
+            return False
+        claude[-1]["control"].GetSelectionItemPattern().Select()
+        return True
+    except Exception:
+        return None
+
+
 def select_claude_tab(hwnd: int) -> str | None:
     """Claude 탭 이름을 찾는다. 사용 중인 포그라운드 창은 탭 전환하지 않는다."""
     try:
@@ -9938,6 +9959,22 @@ class Manager(QMainWindow):
             self.statusBar().showMessage(f"{self.label(owner)}: 페이지 복구를 눌렀습니다", 10000)
         return ok
 
+    BLANK_TAB_CHECKS = (1500, 1500, 2000, 3000, 4000)   # 창이 뜨고 탭이 되살아나는 동안 몇 번만(ms)
+
+    def _watch_blank_tab(self, key: str, before: set, left: tuple = BLANK_TAB_CHECKS) -> None:
+        """직접 연 프로필 창이 빈 새 탭으로 떴는데 되살아난 Claude 탭이 옆에 있으면 그 탭을 보인다(ISSUE-159)."""
+        def check() -> None:
+            if getattr(self, "_closing", False):
+                return
+            hwnd = next((h for h, st in self.windows.items() if st["key"] == key and h not in before), 0)
+            moved = leave_blank_tab(hwnd) if hwnd else None
+            if moved:
+                confirm_signal(159, f"새 탭 대신 Claude 탭을 보임: {self.label(hwnd).partition(' (')[0]}", cooldown=0)
+            elif moved is None:
+                self._watch_blank_tab(key, before, left[1:])
+        if left:
+            QTimer.singleShot(left[0], check)
+
     def settle_restore(self, hwnd: int, wait: float = 6.0) -> None:
         """자동화(맡기기·대화 옮기기) 전에: 이 창에 복원 작은 창이 있으면 '복구'를 눌러 치운다(되살아난 탭은 그대로).
         '새 탭 + 복원 작은 창'은 로그인 안 됨이 아니다 — 복구하거나 claude.ai 로 가면 로그인돼 있음(12-15 164, ISSUE-108)."""
@@ -10092,6 +10129,8 @@ class Manager(QMainWindow):
             self._watch_quiet_launch(key, before_hwnds, () if new_window else tuple(
                 h for h, st in self.windows.items() if st["key"] == key and h in before_hwnds))
         subprocess.Popen(args)
+        if new_window and not url and not quiet:
+            self._watch_blank_tab(key, {h for h, st in self.windows.items() if st["key"] == key})
         getattr(self, "quiet_launch", set()).discard(key)
         QTimer.singleShot(5000, lambda: self.update_render_hint(force=True))   # 새로 켜졌으면 안내를 다시 본다
         if self.launch_queue:
@@ -22749,6 +22788,8 @@ class Manager(QMainWindow):
         """PC 를 끄거나 다시 켜는 것도 직접 끈 것으로 — 다음에 켰을 때 저절로 뜨지 않게(선생님 12-23).
         곧 강제로 끝날 수 있어 창이 닫히길 기다리지 않고 바로 적는다. 2분 뒤에도 살아 있으면 끄기를 취소한 것."""
         self._mark_user_close()
+        if getattr(self, "_keep_alive_started", False):
+            automation_log("매니저 끔 (ISSUE-168)", ["PC 를 끄거나 다시 켬"])
         QTimer.singleShot(120_000, self, self._windows_shutdown_cancelled)
 
     def _windows_shutdown_cancelled(self) -> None:
@@ -22761,6 +22802,9 @@ class Manager(QMainWindow):
 
     def closeEvent(self, event):
         self._mark_user_close()
+        if getattr(self, "_keep_alive_started", False):
+            automation_log("매니저 끔 (ISSUE-168)", ["새 판으로 다시 켜려고" if self._auto_restarting else
+                                                 "'다시 켜기'를 누름" if getattr(self, "_manual_restarting", False) else "창을 닫음"])
         if hasattr(self, "task_view_timer"):
             self.task_view_timer.stop()
         if hasattr(self, "resume_timer"):
@@ -22844,7 +22888,11 @@ def main():
         code_update.wait_for_exit(int(old_pid))
     window = Manager()
     try:
-        keep_alive.mark_started(keep_alive.marker_path())
+        marker = keep_alive.marker_path()
+        before = "새 판·다시 켜기" if "--restarted" in sys.argv else keep_alive.last_end(
+            keep_alive.read_marker(marker), time.time() - time.monotonic())
+        automation_log("매니저 켬 (ISSUE-168)", [before])
+        keep_alive.mark_started(marker)
         window._keep_alive_started = True
     except Exception as exc:
         diag_log.record_event("manager_marker_start_failed", component="manager", error_type=type(exc).__name__)

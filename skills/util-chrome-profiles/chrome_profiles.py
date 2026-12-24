@@ -65,6 +65,7 @@ import uia_fast  # noqa: E402  창 한 번에 읽기(ISSUE-200)
 import remote_mode  # noqa: E402  휴대폰 원격(ISSUE-197)
 import stuck_watch  # noqa: E402  막힌 창 판정(ISSUE-202)
 import quiet_view  # noqa: E402  앞으로 안 꺼내고 다시 그리게(ISSUE-209)
+import ask_line  # noqa: E402  세로줄 '답할 것' 한 줄(ISSUE-233)
 import reply_cases  # noqa: E402  잘못 읽은 진짜 답 모음(ISSUE-231)
 
 CODE_AT_START = code_update.code_stamps()   # 켤 때 읽어 들인 코드의 시각 — 뒤에 바뀌면 '새 판 있음'(ISSUE-075)
@@ -837,11 +838,16 @@ def reply_commands(text: str) -> list[str]:
 REPLY_TAIL_CHARS = 800   # 답의 끝 이만큼만 보고 판정 — 기억(캐시)도 이만큼만 담는다
 
 
+def says_nothing_left(text: str) -> bool:
+    """맨 끝이 '해줄 일: 없음'·'선생님 확인: 없음' 인가."""
+    flat = " ".join(str(text or "")[-300:].split())
+    return bool(_NO_TODO_LEFT_RE.search(flat) or re.search(r"선생님\s*확인\s*[:：]\s*없음\s*$", flat))
+
+
 def reply_finish_state(text: str) -> tuple[str, str]:
     """마지막 답 끝부분을 읽어 ('finished'|'asking'|'midway'|'', 까닭 한 줄)을 돌려준다."""
     body = _CLOCK_END_RE.sub("", text or "").strip()[-REPLY_TAIL_CHARS:]
-    flat = " ".join(body[-300:].split())
-    if _NO_TODO_LEFT_RE.search(flat) or re.search(r"선생님\s*확인\s*[:：]\s*없음\s*$", flat):
+    if says_nothing_left(body):
         return "finished", "하실 일 없음"
     if ready_for_new_work(body):   # '해줄 일: 없음' 뒤에 [상태] 완료 줄이 더 붙은 보고 — 앞의 '시작하겠습니다'를 진행 중으로 읽었다(ISSUE-231, 194·198)
         return "finished", "하실 일 없음"
@@ -942,6 +948,7 @@ def _tail_is_asking(tail: str) -> bool:
     return False
 
 
+@functools.lru_cache(maxsize=512)
 def extract_ask_sentence(text: str, limit: int = 80) -> str:
     """마지막 답 끝부분에서 질문으로 보이는 맨 끝 문장 하나를 최대 limit 자로 뽑는다."""
     tail = _CLOCK_END_RE.sub("", text or "")[-1200:]
@@ -950,6 +957,11 @@ def extract_ask_sentence(text: str, limit: int = 80) -> str:
     marked = todo_after_mark(tail)
     if marked:
         return _cut_words(marked, limit)
+    if says_nothing_left(tail):   # '해줄 일: 없음'으로 끝맺었으면 앞의 부탁 문장을 할 일로 올리지 않는다(ISSUE-233, 167)
+        return ""
+    items = ask_line.todo_items(text)   # '해주실 일' 아래 • 목록(ISSUE-233)
+    if items:
+        return _cut_words(items[0] if len(items) == 1 else " ".join(f"{n}) {item}" for n, item in enumerate(items, 1)), limit)
     candidates: list[str] = []
     for line in tail.splitlines():
         line = line.strip()
@@ -12944,7 +12956,10 @@ class Manager(QMainWindow):
         done_keys = self.done_work_keys(group_name or self.group_of(key))
         display_title, first_title = (work_display_title(chat_title, reply_text, done_keys, self.others_work_keys(key))
                                       if (not other and reply_text) else (chat_title, ""))
-        ask_text = self.ask_or_checked(reply_text) if kind == "ask" and status == "내 답 필요" and reply_text else ""
+        ask_text = ask_short = ""
+        if kind == "ask" and status == "내 답 필요" and reply_text:
+            asked = last_reply_full((reply or {}).get("chat")) or reply_text   # 목록까지 온전한 답에서(ISSUE-233)
+            ask_text, ask_short = self.ask_or_checked(asked, 240), self.ask_short(asked)
         f_state, f_note = reply_finish_state(reply_text) if (kind == "done" and status == "끝남" and reply_text) else ("", "")
         finished = f_state == "finished"
         finish_note = f_note if finished else ""
@@ -12966,7 +12981,7 @@ class Manager(QMainWindow):
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
             "commands": cmds, "merge_request": merge_req, "line_up": queued,
             "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "role": self.worker_role(key), "open": bool(hwnds), "name": name, "worker": worker,
-            "chat_title": display_title, "first_title": first_title, "ask_text": ask_text,
+            "chat_title": display_title, "first_title": first_title, "ask_text": ask_text, "ask_short": ask_short,
             "finished": finished, "finish_note": finish_note,
             "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
             "recents": [{**r, "current": bool(hwnd) and r["url"] == self.windows[hwnd].get("chat_url")}
@@ -14184,7 +14199,7 @@ class Manager(QMainWindow):
                                                                 self.others_work_keys(key))
                 r_status = (reply or {}).get("status")
                 if r_status == "내 답 필요":
-                    ask_text = self.ask_or_checked(reply_text)
+                    ask_text = self.ask_or_checked(last_reply_full((reply or {}).get("chat")) or reply_text, 240)
                 elif r_status == "끝남":
                     f_state, f_note = reply_finish_state(reply_text)
                     if f_state == "finished":
@@ -18949,11 +18964,19 @@ class Manager(QMainWindow):
             todo = teacher_check.left_for_teacher(todo)
         return todo, teacher_check.note(result)
 
-    def ask_or_checked(self, reply_text: str) -> str:
+    def ask_or_checked(self, reply_text: str, limit: int = 80) -> str:
         """세로줄·카드 줄에 보일 물음. 대신 확인이 통과해 남는 일이 없으면 그 결과 한 줄(ISSUE-227)."""
-        ask = extract_ask_sentence(reply_text)
+        ask = extract_ask_sentence(reply_text, limit)
         left, check = self.auto_checked(reply_text, ask)
         return left or check or ask
+
+    def ask_short(self, reply_text: str) -> str:
+        """세로줄 한 줄에 보일 '무엇을 하면 되나'(ISSUE-233) — 온전한 물음은 ask_text 에 그대로."""
+        ask = extract_ask_sentence(reply_text, 240)
+        left, check = self.auto_checked(reply_text, ask)
+        if not left and check:
+            return check
+        return ask_line.line(reply_text if left == ask else "", left or ask, len(reply_commands(reply_text)))
 
     def _build_answer_item(self, url: str | None = None, state: dict | None = None) -> dict | None:
         from side_bar import ask_rows

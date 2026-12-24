@@ -11,7 +11,8 @@ if str(HERE) not in sys.path:
 import confirm_check as cc
 
 
-def test_four_verdicts_and_since_filter(tmp_path: Path):
+def test_four_verdicts_and_since_filter(tmp_path: Path, monkeypatch):
+    monkeypatch.setitem(cc.SIGNALS[157], "since", "2026-12-20")   # 표의 시작 날짜는 고칠 때마다 옮겨지니 시험 자료에 맞춰 고정
     auto_log = tmp_path / "automation.log"
     auto_log.write_text(
         "\n".join([

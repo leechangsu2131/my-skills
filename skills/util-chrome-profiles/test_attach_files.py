@@ -18,6 +18,9 @@ def test_repo_add_prompt_allowed_once_only_for_teacher_repos():
     text = ("T123 시작합니다. Claude가 이 세션에 리포지토리를 추가하려고 합니다 요청 입력 Owner\xa0leechangsu2131 "
             "Repo\xa0my-skills Access\xa0push 거부 한 번 허용")
     assert cp.permission_prompt(text) == (cp.REPO_ADD, "leechangsu2131/my-skills push")
+    new = ("이 세션에 저장소를 추가하려고 합니다 Owner\xa0 leechangsu2131 Repo\xa0 my-skills Access\xa0 push 거부 한 번 허용")   # 12-24 새 문구(ISSUE-157)
+    assert cp.permission_prompt(new) == (cp.REPO_ADD, "leechangsu2131/my-skills push")
+    assert cp.permission_prompt("저장소를 추가하려고 했는데 권한이 없었습니다. 허용해 주세요.") is None
     assert cp.permission_choice(cp.REPO_ADD, "leechangsu2131/my-skills push") == "once"
     assert cp.permission_choice(cp.REPO_ADD, "someone/else push") == "ask"
     assert cp.permission_choice(cp.REPO_ADD, "leechangsu2131/my-skills admin") == "ask"

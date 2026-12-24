@@ -15,6 +15,7 @@ _DECIDE_RE = re.compile(r"\s*(?:을|를)?\s*(?:정해|골라|선택해|결정해
 _LOOK_RE = re.compile(r"\s*(?:을|를)?\s*(?:확인해|봐|살펴봐)\s*주(?:세요|시면)")
 _TRY_RE = re.compile(r"[어아여해러려워와켜]$")   # '찍어 봐 주세요' — 보는 것이 아니라 해 보는 것(ISSUE-239, 187)
 _OFFER_RE = re.compile(r"원하시면,?\s*(\S.{5,})")   # 안 해도 되는 제안 — '원하시면'부터가 할 말(ISSUE-239, 161)
+_STATUS_NEXT_RE = re.compile(r"^\[상태\].*?/\s*다음:\s*(?!없음)(.{4,}?)\s*(?:/\s*막힘:|$)")   # 보고 줄뿐이면 '다음'이 할 일(ISSUE-239, 160)
 _PLACE_RE = re.compile(r"^.{2,60}?(?:에서|열어)\s+(?=\S.{5,})")   # '시트 … 행 점검 기록에서 ' — 어디서 하는지는 풍선에
 _LEAD_RE = re.compile(r"^(?:\((?:먼저|선생님[^)]*)\)|선생님(?:이|께서)?|그리고|또|다만|혹시)\s*")
 
@@ -65,6 +66,9 @@ def short_ask(ask: str, commands: int = 0) -> str:
         return ""
     if re.search(r"돌렸(?:어|습니다|다고)[”\"」]?(?:라고)?", ask):
         return "명령 돌리고 알려 주기"
+    m = _STATUS_NEXT_RE.search(ask)
+    if m:
+        return m.group(1).strip(" .")
     m = _TELL_RE.search(ask)
     if m:
         return f"{m.group(1)}에게 전하기: {_clean(m.group(2))}"

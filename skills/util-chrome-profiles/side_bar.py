@@ -105,6 +105,8 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
         task = f"↩ {left_title}"
         note = "빈 새 대화가 떠 있음 — 목록 맨 위에 하던 대화가 있어요"
     hour = str(card.get("old") or "")   # 사흘 넘은 대화는 날짜를 이름 옆에 작게(ISSUE-232)
+    if job and task == job and not hour:   # 일 이름 옆에 번호 하나를 작게(합치기 번호 먼저), 나머지는 풍선(ISSUE-232, 선생님 "번호도 나오긴 해야")
+        hour = next(iter(card["job"].get("nos") or ()), "")
     if key == "stopped":
         when = card.get("pause") or note
         hour = resume_hour(when)
@@ -120,6 +122,8 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
         header = f"🆕 {who} · 새 일 받기\n지난 일: {card.get('chat_title') or (card.get('closed') or {}).get('title') or (card.get('recent') or {}).get('title') or '(제목 없음)'}"
     if job and str(card.get("chat_title") or "") not in ("", job):
         header += f"\n대화: {card['chat_title']}"
+    if (card.get("job") or {}).get("nos"):
+        header += "\n번호: " + " ".join(card["job"]["nos"])
     if note and note not in header:
         header += f" — {note}"
     tip_lines = [header]
@@ -790,6 +794,8 @@ class NowLine(QLabel):
     """그룹 제목과 계정 줄 사이의 '지금 하는 일' 한 줄(두 줄까지 접힘, ISSUE-232). 누르면 그 창."""
     def __init__(self, row: dict, callback):
         name, who = html.escape(str(row.get("name") or "")), html.escape(str(row.get("who") or ""))
+        nos = re.sub(r"([!#])(?=\d)", "\\1\u2060", html.escape(str(row.get("nos") or "")))   # "!" 뒤에서 줄이 갈라지지 않게
+        name += f" <nobr><span style='color:#a3adb8;font-size:10px'>{nos}</span></nobr>" if nos else ""
         body = f"<b>{who}</b> {name}" if who else html.escape(str(row.get("text") or ""))
         super().__init__(f"{row.get('icon', '')} {body}")
         self.row = row
@@ -841,7 +847,7 @@ class CardRow(QFrame):
             if info.get("tag"):   # 역할 꼬리표 아이콘(🔍 검토·합치기 전담, 🧊 3D …, ISSUE-118)
                 tag = QLabel(info["tag"]); tag.setFixedWidth(max(16, round(px * 1.4))); row.addWidget(tag)
             if info.get("hour"):   # 멈춘 것: 풀리는 시각만 작게(ISSUE-132)
-                hour = QLabel(info["hour"]); hour.setStyleSheet("color:#89939e;font-size:9px"); row.addWidget(hour)
+                hour = QLabel(info["hour"]); hour.setStyleSheet("color:#a3adb8;font-size:10px"); row.addWidget(hour)
             title = ElidedLabel(info["task"]); title.setMinimumWidth(0); title.setStyleSheet(dim)
             title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             row.addWidget(title, 1)

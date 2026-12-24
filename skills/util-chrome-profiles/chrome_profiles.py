@@ -545,7 +545,7 @@ def browser_tabs(hwnd: int) -> list[dict]:
     """창의 탭을 탭 줄 순서대로 [{"name", "selected", "close"}]. 웹 페이지 안(Document)은 들여다보지 않는다."""
     import uiautomation as auto
     try:   # 창을 한 번에 읽기 — 컨트롤마다 묻던 것 0.4초 → 0.1초(ISSUE-200)
-        tops = [c for c in uia_fast.read_controls(auto.ControlFromHandle(hwnd)) if c.parent is None]
+        tops = [c for c in uia_fast.read_controls(auto.ControlFromHandle(hwnd)) if c.is_top]
     except Exception:   # 읽는 사이 창이 바뀜 — 예전처럼 하나씩
         tops = auto.ControlFromHandle(hwnd).GetChildren()
     tabs, stack = [], [(c, 1) for c in reversed(tops)]

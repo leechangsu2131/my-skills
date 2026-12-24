@@ -2193,15 +2193,18 @@ def eye_word_hits(text: str) -> list[str]:
 
 
 def _idle_topic_hint(text: str, pool: list[dict]) -> str:
-    """일 글(text)에 topics 낱말이 가장 많이 겹치는 놀고 있는 계정 하나를 골라 추천 꼬리를 만든다."""
+    """일 글(text)에 topics 낱말이 가장 많이 겹치는 놀고 있는 계정 하나를 골라 추천 꼬리를 만든다. 주 담당이 없으면 예비(backup)."""
     low = (text or "").lower()
-    best_c, best_hits = None, []
-    for c in pool:
-        topics = [str(t).strip() for t in (card_role(c).get("topics") or []) if str(t).strip()]
-        hits = [t for t in topics if t.lower() in low]
-        if len(hits) > len(best_hits):
-            best_c, best_hits = c, hits
-    return f" → {label(best_c)}(전문: {', '.join(best_hits)})" if best_c else ""
+    for field, word in (("topics", "전문"), ("backup", "예비")):
+        best_c, best_hits = None, []
+        for c in pool:
+            topics = [str(t).strip() for t in (card_role(c).get(field) or []) if str(t).strip()]
+            hits = [t for t in topics if t.lower() in low]
+            if len(hits) > len(best_hits):
+                best_c, best_hits = c, hits
+        if best_c:
+            return f" → {label(best_c)}({word}: {', '.join(best_hits)})"
+    return ""
 
 
 def idle_section(state: dict, recent: dict[str, str] | None = None) -> list[str]:

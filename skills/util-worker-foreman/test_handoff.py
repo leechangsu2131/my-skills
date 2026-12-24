@@ -496,6 +496,18 @@ def test_repo_has_skills_reads_origin_main(tmp_path):
     assert ho.repo_has_skills(tmp_path / "없음") is False
 
 
+def test_main_owner_before_backup_and_backup_when_main_is_away():
+    """주 담당(topics) 먼저, 주 담당이 없을 때만 예비(backup) — 역할 재배치 12-24(cp ISSUE-118)."""
+    main = card("187", "acct:m@x", role={"role": "만들기", "tag": "곱셈", "topics": ["곱셈"]})
+    spare = card("189", "acct:s@x", role={"role": "만들기", "tag": "곱셈 예비", "topics": [], "backup": ["곱셈"]})
+    rows = ho.rank_accounts({"groups": [{"name": "홈페이지", "cards": [spare, main]}]}, {}, {}, {}, ["곱셈"], NOW)
+    assert [(r["name"], r["role_hit"]) for r in rows] == [("187", 2), ("189", 1)]
+    assert "예비: 곱셈" in rows[1]["why"]
+    assert "187" in fm._idle_topic_hint("곱셈 화면 고치기", [spare, main])
+    assert "189" in fm._idle_topic_hint("곱셈 화면 고치기", [spare]) and "예비" in fm._idle_topic_hint("곱셈", [spare])
+    assert fm._idle_topic_hint("도장", [spare, main]) == ""
+
+
 def test_rank_accounts_and_pick_use_roles_topics_and_review_bonus(tmp_path, monkeypatch, capsys):
     """ISSUE-056: pick 이 카드 role·config worker_roles(sid→key)에서 전문(+2/낱말)·검토(+3)를 더해 순위·why 를 낸다."""
     cfg = {

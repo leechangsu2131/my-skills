@@ -3038,6 +3038,7 @@ import writer_lock  # noqa: E402
 import work_board  # noqa: E402  같은 폴더: 작업판 상태 줄·할 일 목록(ISSUE-069)
 import chat_watch  # noqa: E402  같은 폴더: 계정별 대화 기록·자동감시(ISSUE-067)  같은 폴더: 공유 설정 저장은 한 PC 만(ISSUE-066)
 import work_chats  # noqa: E402  PC별 작업 대화 기록(ISSUE-131)
+import specialty  # noqa: E402  같은 폴더: 담당 탭(ISSUE-154)
 import usage_pause  # noqa: E402  같은 폴더: 일시 중지 문구 → 다시 쓸 시각 (pauses.json)
 import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.csv 에 한 줄 (ISSUE-006)
 from PySide6.QtCore import (QEvent, QEventLoop, QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool,
@@ -7638,6 +7639,8 @@ class Manager(QMainWindow):
         preview_layout.addLayout(thumb_bar)
         preview_layout.addWidget(self.thumbs)
         self.right_tabs.addTab(preview_page, "미리보기")
+        self.specialty_tab = specialty.SpecialtyTab(self, sys.modules[__name__])
+        self.right_tabs.addTab(self.specialty_tab, "담당")   # 맨 뒤에 — 앞 탭 번호(0~2)를 쓰는 곳이 여럿
         saved_tab = QSettings("MySkills", "ChromeProfilesManager").value("right_tab", 0, type=int)
         self.right_tabs.setCurrentIndex(saved_tab if 0 <= saved_tab < self.right_tabs.count() else 0)
         self.right_tabs.currentChanged.connect(self.on_right_tab_changed)
@@ -17217,6 +17220,7 @@ class Manager(QMainWindow):
             self.task_view_timer.start()
         else:
             self.task_view_timer.stop()
+        self.specialty_tab.set_active(self.right_tabs.widget(index) is self.specialty_tab and self.isVisible())
 
     def on_task_tree_click(self, item: QTreeWidgetItem, _column: int) -> None:
         target = item.data(0, Qt.ItemDataRole.UserRole)
@@ -22457,10 +22461,14 @@ class Manager(QMainWindow):
         if hasattr(self, "right_tabs") and self.right_tabs.currentIndex() in (0, 1):
             self.refresh_task_tabs()
             self.task_view_timer.start()
+        if hasattr(self, "specialty_tab"):
+            self.specialty_tab.set_active(self.right_tabs.currentWidget() is self.specialty_tab)
 
     def hideEvent(self, event):
         if hasattr(self, "task_view_timer"):
             self.task_view_timer.stop()
+        if hasattr(self, "specialty_tab"):
+            self.specialty_tab.set_active(False)
         super().hideEvent(event)
 
     def _mark_user_close(self) -> None:

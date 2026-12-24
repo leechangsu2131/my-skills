@@ -225,7 +225,7 @@ def test_same_kind_one_report(monkeypatch, tmp_path):
     for _ in range(5):
         clock.read(DIALOG)
     for t in cp.threading.enumerate():
-        if t is not cp.threading.current_thread() and t.daemon:
+        if t is not cp.threading.current_thread() and t.daemon and not isinstance(t, cp.threading._DummyThread):   # Qt 스레드는 기다릴 수 없음
             t.join(1)
     assert len(clock.mgr.reports) == 1 and len(clock.logged) == 1
 
@@ -276,7 +276,7 @@ def test_foreman_brief_and_wait_show_stuck(monkeypatch, tmp_path, capsys):
 def test_restart_keeps_watching(monkeypatch, tmp_path):
     clock = _Clock(monkeypatch, tmp_path)
     for t in cp.threading.enumerate():
-        if t is not cp.threading.current_thread() and t.daemon:
+        if t is not cp.threading.current_thread() and t.daemon and not isinstance(t, cp.threading._DummyThread):   # Qt 스레드는 기다릴 수 없음
             t.join(2)
     again = _manager(tmp_path)
     clock.now += 600

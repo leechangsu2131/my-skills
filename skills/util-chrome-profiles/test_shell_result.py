@@ -264,6 +264,46 @@ def test_hotkey_hand_typed_command_and_nowhere_to_put(mgr):
     assert "넣을 결과가 없습니다" in mgr.said[-1]
 
 
+def test_hotkey_leftover_letter_is_not_a_running_command(mgr):
+    """ISSUE-215 — 12-24 14:38: 끝난 결과 뒤 프롬프트에 'E' 가 남아 '아직 도는 중'으로 보고 끝없이 기다림."""
+    rows = {T: E(PS + "node site.test.js", "OK", "실패 2건", PS + "E")}
+    mgr._shell_results = [_result(text=PS + "node site.test.js\nOK\n실패 2건")]
+    mgr._shell_hotkey_ready(77, rows)
+    assert [(h, u) for h, u, _ in mgr.put] == [(5, CHAT_1)] and not mgr.shell_tracker.running_urls()
+    mgr.put.clear()
+    mgr._shell_results = []            # 지켜보던 결과가 없어도 바로 앞 명령의 결과를
+    mgr._shell_hotkey_ready(6, rows)
+    assert mgr.put == [(6, "", [PS + "node site.test.js\nOK\n실패 2건"])]
+    mgr._shell_hotkey_ready(6, {T: E(PS + "dir", "a", PS + "python slow.py")})   # 출력이 아직 없는 진짜 명령은 기다린다
+    assert len(mgr.put) == 1 and "끝나면" in mgr.said[-1]
+
+
+def test_hotkey_unsure_put_is_not_repeated(mgr):
+    mgr.ok = False
+    mgr._shell_results = [_result(text=PS + "python a.py\n끝")]
+    mgr._shell_hotkey_ready(77, {T: E(PS + "python a.py", "끝", PS)})
+    mgr._deliver_shell_results()
+    assert len(mgr.put) == 1 and "Ctrl+V" in mgr.said[-1] and "확인하지 못했습니다" in mgr.said[-1] and mgr.clip
+
+
+def test_long_paste_turned_into_card_counts_as_put(monkeypatch):
+    """ISSUE-215 — 3,430자를 붙이니 입력칸은 그대로고 앞부분만 보이는 카드가 생겼는데 '실패'라고 했다."""
+    page = ["PC 에서 실행한 결과입니다. 지난번에 보낸 것", "쓰던 글"]
+    clip = []
+    monkeypatch.setattr(cp, "read_input_draft", lambda h: "쓰던 글")
+    monkeypatch.setattr(cp, "focus_input", lambda h, c: True)
+    monkeypatch.setattr(cp, "set_clipboard", clip.append)
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 5)
+    monkeypatch.setattr(cp.time, "sleep", lambda s: None)
+    monkeypatch.setattr(cp, "_uia", lambda: (type("A", (), {"ControlFromHandle": staticmethod(lambda h: h)}), None))
+    monkeypatch.setattr(cp.uia_fast, "read_controls", lambda w, d: [type("C", (), {"Name": n}) for n in page])
+    text = sr.message([_result()])
+    monkeypatch.setattr(cp, "press_ctrl_v", lambda: None)
+    assert cp.append_to_input(5, object(), text) is False      # 전에 보낸 같은 꼴 글만으로는 아님
+    monkeypatch.setattr(cp, "press_ctrl_v", lambda: page.append(clip[-1].strip()[:300]))
+    assert cp.append_to_input(5, object(), text) is True
+
+
 def test_hotkey_without_copy_record_gathers_all_lines_of_that_answer(mgr):
     """매니저가 꺼져 있을 때 복사한 세 줄 — 열린 대화의 답을 보고 셋을 함께."""
     mgr.replies = {5: {"last_text": "e2e git pull node setup.js node site.test.js 줄이 OK 이면 합칠게요"}}

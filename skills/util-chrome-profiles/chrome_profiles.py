@@ -2759,9 +2759,22 @@ def type_and_send(hwnd: int, control, text: str, send: bool = True, files: list[
     return True
 
 
+def shown_count(hwnd: int, head: str) -> int:
+    """창에 이 글로 시작하는 조각이 몇 개 보이나 — 긴 글을 붙이면 claude.ai 가 앞부분만 보이는 첨부 카드로 바꾼다(ISSUE-215)."""
+    try:
+        auto, _ = _uia()
+        return sum(shell_result.compact(c.Name).startswith(head)
+                   for c in uia_fast.read_controls(auto.ControlFromHandle(hwnd), 60) if c.Name)
+    except Exception:
+        return 0
+
+
 def append_to_input(hwnd: int, control, text: str) -> bool:
-    """쓰던 글은 그대로 두고 그 뒤에 붙여넣는다. 보내지 않는다. 정말 들어갔는지 칸을 다시 읽어 확인(ISSUE-191)."""
+    """쓰던 글은 그대로 두고 그 뒤에 붙여넣는다. 보내지 않는다. 정말 들어갔는지 칸을 다시 읽어 확인(ISSUE-191).
+    칸에 없으면 첨부 카드로 새로 생겼는지 본다(ISSUE-215)."""
     before = read_input_draft(hwnd)
+    head = shell_result.compact(text)[:12]
+    cards = shown_count(hwnd, head)
     if not focus_input(hwnd, control):   # 글 끝으로 간다
         return False
     set_clipboard(("\n\n" if before else "") + text)
@@ -2773,6 +2786,8 @@ def append_to_input(hwnd: int, control, text: str) -> bool:
         time.sleep(0.3)
         now = read_input_draft(hwnd)
         if now and want in shell_result.compact(now.replace("`", "")):
+            return True
+        if shown_count(hwnd, head) > cards:   # 글이 칸이 아니라 카드로
             return True
     return False
 
@@ -20759,10 +20774,15 @@ class Manager(QMainWindow):
         order = list(dict.fromkeys(int(k.split(":")[0]) for k in terminals))   # 최근에 쓴 창부터
         shell = front if front in order else (order[0] if order else None)
         key = next((k for k in terminals if int(k.split(":")[0]) == shell), "")
-        last = shell_result.last_run(terminals[key]) if key else None
         ready = self._shell_results
         if front in order:   # 명령 창 앞에서 눌렀으면 그 창 것만
             ready = [r for r in ready if r.terminal == key]
+        entries = terminals[key] if key else []
+        if shell_result.leftover_input(entries, any(r.terminal == key for r in ready)):   # 치다 만 글은 빼고 본다(ISSUE-215)
+            entries = [*entries[:-1], shell_result.Entry(entries[-1].prompt, [""])]
+        last = shell_result.last_run(entries) if entries else None
+        automation_log("명령 결과 단축키", [f"앞 창 {'Claude' if to_front else '명령 창' if front in order else '그 밖'} · 기다리는 결과 {len(ready)}개"
+                                     f" · 마지막 명령 {'없음' if not last else '끝남' if last[2] else '도는 중'} (ISSUE-215)"])
         url = ready[-1].url if ready else ""
         group = [r for r in self._shell_results if r.url == url][-4:] if ready else []
         running = [c for c in self.shell_tracker.copies if key in c.running]
@@ -20771,7 +20791,7 @@ class Manager(QMainWindow):
                 copy = running[-1]
             else:
                 origin = self._who_asked(last[0])
-                copy = self.shell_tracker.follow(key, last[0], terminals[key], origin.hwnd if origin else 0,
+                copy = self.shell_tracker.follow(key, last[0], entries, origin.hwnd if origin else 0,
                                                  origin.label if origin else "", origin.url if origin else "", time.time())
             if to_front:
                 copy.hwnd, copy.label = front, self.label(front)
@@ -20787,7 +20807,7 @@ class Manager(QMainWindow):
         # 고쳐서 쳤거나 손으로 친 마지막 명령은 지켜보던 것이 아니므로 지금 읽은 글을 쓴다
         if last and last[2] and (not group or (front in order and not self._same_run(group[-1].text, last[1]))):
             origin = self._who_asked(last[0])
-            made = shell_result.Result(self._asked_together(terminals[key], origin) or last[1], origin.url if origin else "", origin.hwnd if origin else 0,
+            made = shell_result.Result(self._asked_together(entries, origin) or last[1], origin.url if origin else "", origin.hwnd if origin else 0,
                                        origin.label if origin else "", key, 0.0, time.time(), tried=True,
                                        key=origin.key if origin else "", title=origin.title if origin else "",
                                        command=last[0])
@@ -20810,7 +20830,12 @@ class Manager(QMainWindow):
             return
         if target and self._put_shell_results(target, "" if to_front else group[-1].url, group):
             return
+        for r in group:   # 들어갔는데 못 알아본 것일 수 있다 — 저절로 또 넣지 않는다(ISSUE-215)
+            r.tried = True
         set_clipboard(shell_result.message(group))
+        if target:
+            self.popup.show_text(f"{self.label(target)} 입력칸에 들어갔는지 확인하지 못했습니다 — 없으면 거기서 Ctrl+V (복사해 두었습니다)", 8)
+            return
         self.popup.show_text("넣을 대화를 못 찾아 결과를 복사해 두었습니다 — 원하는 곳에서 Ctrl+V", 6)
 
     # ───── 단축키로 마지막 답 코드 블록 실행 (ISSUE-121) ─────

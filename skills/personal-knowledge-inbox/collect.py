@@ -90,6 +90,10 @@ KEEP_PROMPT = """파일 @{file} 은 교사의 Google Keep 새 메모들이다(##
 
 # ──────────────────────────── 상태 ────────────────────────────
 
+CLOVA_MAX_MINUTES = 180     # 파일 하나 한도(화면 안내 "파일 길이: 180분")
+MAX_CLOVA_ACCOUNTS = 4
+
+
 def state_path() -> Path:
     return data_dir() / "state.json"
 
@@ -547,64 +551,116 @@ def whisper_text(audio: Path) -> Path:
 
 # ──────────────────────────── 명령 ────────────────────────────
 
-def open_clova(log=print):
+def open_clova(log=print, account: int = 1):
     import clova as clova_mod  # 크롬·websockets 는 필요할 때만
-    return clova_mod.Clova(data_dir() / "chrome_clova", log, login=naver_login()).open()
+    profile = data_dir() / ("chrome_clova" if account == 1 else f"chrome_clova_{account}")
+    return clova_mod.Clova(profile, log, login=naver_login(account), port=clova_mod.PORTS[account - 1]).open()
 
 
-def naver_login() -> tuple[str, str] | None:
-    """클로바 자동 로그인용 — 중앙 .env PERSONAL_KNOWLEDGE_INBOX__NAVER_ID·NAVER_PW (없으면 None, 사람이 로그인)."""
-    user, pw = cfg("NAVER_ID"), cfg("NAVER_PW")
+def naver_login(account: int = 1) -> tuple[str, str] | None:
+    """클로바 자동 로그인용 — 중앙 .env PERSONAL_KNOWLEDGE_INBOX__NAVER_ID·NAVER_PW, 둘째부터 NAVER_ID_2·NAVER_PW_2 (없으면 None)."""
+    tail = "" if account == 1 else f"_{account}"
+    user, pw = cfg("NAVER_ID" + tail), cfg("NAVER_PW" + tail)
     return (user, pw) if user and pw else None
 
 
-def clova_step(st: dict, log=print, factory=None, app_notes: bool = False, wait_minutes: float = 30) -> None:
-    """클로바 노트: 새 녹음 올리기 → 받아쓰기 끝난 것 가져오기. app_notes 면 휴대폰 앱에서 만든 새 노트도 표에 올린다."""
-    todo = [it for it in st["items"] if it["kind"] == "녹음" and it["status"] in ("클로바 대기", "클로바 변환 중")]
-    if not todo and not app_notes:
-        return
+def clova_accounts() -> list[int]:
+    """쓸 클로바 계정 번호. 1 은 늘(사람이 로그인해 둔 것일 수 있음), 2~4 는 .env 에 아이디·비밀번호가 다 있을 때만."""
+    return [1] + [n for n in range(2, MAX_CLOVA_ACCOUNTS + 1) if naver_login(n)]
+
+
+def audio_minutes(p: Path) -> float | None:
+    """녹음 길이(분). ffprobe 가 없거나 못 읽으면 None(길이를 모르는 채로 올려 본다)."""
     try:
-        c = (factory or open_clova)(log)
-    except Exception as exc:  # noqa: BLE001 — 로그인 필요·크롬 없음: 다음에 다시
-        for it in todo:
-            it["error"] = str(exc)[:200]
-        log(f"클로바 노트를 못 열었어요: {str(exc)[:150]}")
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(p)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        return float(r.stdout.strip()) / 60
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def too_long(it: dict) -> bool:
+    return (it.get("minutes") or 0) > CLOVA_MAX_MINUTES
+
+
+def clova_step(st: dict, log=print, factory=None, app_notes: bool = False, wait_minutes: float = 30) -> None:
+    """클로바 노트: 새 녹음 올리기 → 받아쓰기 끝난 것 가져오기. app_notes 면 휴대폰 앱에서 만든 새 노트도 표에 올린다.
+
+    계정이 여럿이면 차례로: 앞 계정에 남은 시간이 모자란 녹음만 다음 계정으로 넘긴다(넘길 것이 없으면 그 크롬은 안 뜸).
+    올린 계정은 it["account"] 에 남겨 받아쓴 글도 그 계정에서 가져온다.
+    """
+    recs = [it for it in st["items"] if it["kind"] == "녹음"]
+    for it in recs:
+        if it["status"] == "클로바 대기" and it.get("path") and Path(it["path"]).is_file() and "minutes" not in it:
+            it["minutes"] = audio_minutes(Path(it["path"]))
+            if too_long(it):   # 올려도 시간만 끌다 실패한다(2026-12-24, 186분짜리로 15분) → 크롬도 안 띄움
+                it["error"] = f"{it['minutes']:.0f}분 — 클로바 한 번 한도({CLOVA_MAX_MINUTES}분)를 넘음, 잘라서 올려야 함"
+                log(f"  안 올림({it['source']}): {it['error']}")
+    openers = {1: factory} if callable(factory) else factory or {
+        n: (lambda log, n=n: open_clova(log, n)) for n in clova_accounts()}
+    for n, opener in openers.items():
+        waiting = [it for it in recs if it["status"] == "클로바 대기" and not too_long(it)]
+        mine = [it for it in recs if it["status"] == "클로바 변환 중" and it.get("account", 1) == n]
+        if waiting or mine or (app_notes and n == 1):
+            _clova_account(st, n, opener, waiting, mine, log, app_notes and n == 1, wait_minutes)
+
+
+def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dict], log, app_notes: bool,
+                   wait_minutes: float) -> None:
+    """계정 하나에서 올리기·가져오기."""
+    who = f"계정{n}"
+    try:
+        c = opener(log)
+    except Exception as exc:  # noqa: BLE001 — 로그인 필요·크롬 없음: 다음 계정으로, 없으면 다음에 다시
+        for it in waiting + mine:
+            it["error"] = f"{who}: {str(exc)[:200]}"
+        log(f"클로바 노트를 못 열었어요({who}): {str(exc)[:150]}")
         return
     try:
         notes = c.recent_notes()
-        by_name = {norm_stem(n.get("noteName", "")): n for n in notes}
+        by_name = {norm_stem(x.get("noteName", "")): x for x in notes}
+        try:
+            left, refill = c.remaining()
+        except Exception:  # noqa: BLE001 — 남은 시간을 못 읽으면 예전처럼 그냥 올려 본다
+            left, refill = None, ""
         uploaded = False
-        for it in todo:
-            if it["status"] != "클로바 대기":
-                continue
+        for it in waiting:
             same = by_name.get(norm_stem(it["source"]))
+            need = it.get("minutes")
             if same:  # 휴대폰에서 올렸거나 이미 올라간 녹음 — 다시 올리지 않음
                 it["note_id"] = same["noteId"]
             elif it.get("path") and Path(it["path"]).is_file():
+                if left is not None and (need or 1) > left:
+                    it["error"] = f"{who} 남은 시간 {left:.0f}분이라 모자람({refill or '다음 달'} 다시 채워짐)"
+                    log(f"  {it['source']}: {it['error']}")
+                    continue
                 try:
                     it["note_id"] = c.upload(Path(it["path"]))
                     uploaded = True
-                    log(f"  클로바 노트에 올림: {it['source']}")
+                    if left is not None:
+                        left -= need or 0
+                    log(f"  클로바 노트에 올림({who}): {it['source']}")
                 except Exception as exc:  # noqa: BLE001
-                    it["error"] = f"올리기 실패: {str(exc)[:200]}"
-                    log(f"  올리기 실패({it['source']}): {str(exc)[:120]}")
+                    it["error"] = f"올리기 실패({who}): {str(exc)[:200]}"
+                    log(f"  올리기 실패({who}, {it['source']}): {str(exc)[:120]}")
                     continue
             else:
                 continue
-            it["status"] = "클로바 변환 중"
+            it.update(status="클로바 변환 중", account=n)
             it.pop("error", None)
+            mine.append(it)
         if app_notes:
             known = {it.get("note_id") for it in st["items"]}
             since = st["baseline"][:10]
-            for n in notes:
-                if (n.get("noteId") not in known and (n.get("createdDate") or "")[:10] >= since
-                        and (n.get("audioDuration") or 0) > 60_000 and c.status(n) == "DONE"):
-                    add_item(st, kind="녹음", source=n.get("noteName", ""), title=n.get("noteName", ""), status="앱 노트",
-                             note_id=n["noteId"])
-                    log(f"  휴대폰 앱 노트: {n.get('noteName', '')}")
+            for x in notes:
+                if (x.get("noteId") not in known and (x.get("createdDate") or "")[:10] >= since
+                        and (x.get("audioDuration") or 0) > 60_000 and c.status(x) == "DONE"):
+                    add_item(st, kind="녹음", source=x.get("noteName", ""), title=x.get("noteName", ""), status="앱 노트",
+                             note_id=x["noteId"])
+                    log(f"  휴대폰 앱 노트: {x.get('noteName', '')}")
         end = time.time() + (wait_minutes * 60 if uploaded else 0)
         while True:
-            for it in st["items"]:
+            for it in mine:
                 if it["status"] != "클로바 변환 중":
                     continue
                 state, text = c.transcript(it["note_id"])
@@ -617,7 +673,7 @@ def clova_step(st: dict, log=print, factory=None, app_notes: bool = False, wait_
                 elif state == "FAIL":
                     it.update(status="클로바 실패", error="클로바 노트 받아쓰기 실패 — python collect.py whisper 로")
             save_state(st)
-            if time.time() >= end or not any(it["status"] == "클로바 변환 중" for it in st["items"]):
+            if time.time() >= end or not any(it["status"] == "클로바 변환 중" for it in mine):
                 break
             time.sleep(30)
     finally:
@@ -909,7 +965,8 @@ def main(argv=None) -> int:
         sub.add_parser(name).add_argument("numbers", nargs="+", type=int)
     sub.add_parser("whisper").add_argument("numbers", nargs="*", type=int)
     sub.add_parser("take").add_argument("numbers", nargs="+", type=int)
-    sub.add_parser("clova-login")
+    sub.add_parser("clova-login").add_argument("account", nargs="?", type=int, default=1, choices=range(1, MAX_CLOVA_ACCOUNTS + 1),
+                                              help="몇 번째 네이버 계정인지(.env NAVER_ID_2 면 2)")
     sub.add_parser("bookmarklet")
     sub.add_parser("schedule").add_argument("--time", default="21:00", help="여러 시각은 쉼표로: 12:30,16:00")
     args = ap.parse_args(argv)
@@ -924,8 +981,9 @@ def main(argv=None) -> int:
     if args.cmd == "clova-login":
         import clova as clova_mod
         try:
-            c = clova_mod.Clova(data_dir() / "chrome_clova", login=naver_login()).open()
-            print(f"로그인돼 있어요. 최근 노트 {len(c.recent_notes())}개가 보여요.")
+            c = open_clova(account=args.account)
+            left, refill = c.remaining()
+            print(f"계정{args.account} 로그인돼 있어요. 최근 노트 {len(c.recent_notes())}개, 남은 받아쓰기 {left:.0f}분({refill} 다시 채워짐).")
         except clova_mod.NeedLogin:
             print("열린 크롬 창에서 네이버에 로그인해 주세요('로그인 상태 유지' 체크). 끝나면 창은 닫아도 돼요.")
         return 0

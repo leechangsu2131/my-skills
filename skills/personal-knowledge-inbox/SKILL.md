@@ -4,7 +4,7 @@ description: 갤럭시가 구글 드라이브 '녹음함'에 자동으로 올린
 metadata:
   category: 개인·생활
   status: 개발
-  version: v0.6.0
+  version: v0.7.0
   summary: 드라이브 녹음함·카톡 받은 녹음을 전용 크롬으로 클로바 노트에 올려 받아쓴 글을 가져오고, Keep 북마클릿 파일과 함께 Gemini CLI로 요약 초안·승격 판정을 만들어 볼트 00_Inbox에 넣는다(매일 밤 자동, 비밀값 메모 제외). 하루 기록 녹음은 personal-daily-intake 로 넘겨 바로 나눠 넣는다(볼트 몫은 옵시디언 작업자). 거르기·옮기기는 인박스 정리에서.
 ---
 
@@ -26,7 +26,9 @@ metadata:
 
 클로바 노트를 쓸 수 없을 때: `python collect.py whisper` — 이 PC(그래픽카드 없이 CPU)에서 faster-whisper로 받아쓴다(수업 비서와 같은 엔진·고쳐 쓰기 사전, 95분 녹음이면 수십 분). 늘 이 PC로 하려면 `.env` 에 `PERSONAL_KNOWLEDGE_INBOX__AUDIO=whisper`.
 
-클로바 노트는 개인용 공개 API가 없어, 화면이 쓰는 요청(`clovanote-api.naver.com/v2`)을 전용 크롬 안에서 그대로 부른다(`clova.py`). 네이버 로그인이 풀려 있으면 중앙 `.env` `PERSONAL_KNOWLEDGE_INBOX__NAVER_ID`·`NAVER_PW` 로 **한 번** 자동 로그인한다(글자를 하나씩 침, '로그인 상태 유지' 켬, 교사 요청 2026-12-22). 자동입력 방지 문자·2단계 인증·틀린 비밀번호면 멈추고 6시간 쉰다 — 그때는 `python collect.py clova-login` 창에서 사람이 로그인. 키가 비어 있으면 처음부터 사람이 로그인. 로그인이 안 되면 녹음은 '클로바 대기'로 남고 표에 이유가 나온다. 무료 받아쓰기 한도(월 300분, 1회 180분)를 넘으면 '클로바 실패' → `whisper`.
+클로바 노트는 개인용 공개 API가 없어, 화면이 쓰는 요청(`clovanote-api.naver.com/v2`)을 전용 크롬 안에서 그대로 부른다(`clova.py`). 네이버 로그인이 풀려 있으면 중앙 `.env` `PERSONAL_KNOWLEDGE_INBOX__NAVER_ID`·`NAVER_PW` 로 **한 번** 자동 로그인한다(글자를 하나씩 침, '로그인 상태 유지' 켬, 교사 요청 2026-12-22). 자동입력 방지 문자·2단계 인증·틀린 비밀번호면 멈추고 6시간 쉰다 — 그때는 `python collect.py clova-login` 창에서 사람이 로그인. 키가 비어 있으면 처음부터 사람이 로그인. 로그인이 안 되면 녹음은 '클로바 대기'로 남고 표에 이유가 나온다. 파일 하나는 180분까지 — 넘으면 올리지 않고 표에 이유가 나온다(잘라서 올림).
+
+**계정 여러 개**: 중앙 `.env` 에 `NAVER_ID_2`·`NAVER_PW_2`(~4)를 둘 다 채우면 켜진다. 올리기 전에 남은 시간을 읽어, 앞 계정에 모자란 녹음(또는 앞 계정 로그인이 막힌 때)만 다음 계정으로 올리고 받아쓴 글도 그 계정에서 가져온다. 모두 모자라면 '클로바 대기'로 두고 다시 채워지는 날을 적는다. 채운 뒤 한 번 `python collect.py clova-login 2` — 로그인되면 남은 시간이 나온다.
 
 휴대폰 클로바 노트 앱으로 녹음한 노트는 사람이 `prep` 을 돌릴 때 표에 **'앱 노트'** 로만 올라온다(통화 녹음이 섞여 있어 저절로 가져오지 않음). 가져올 것만 `take <번호>`. 교사는 앱 녹음이 불편해 잘 안 씀(2026-12-22) — 기본 입구는 드라이브 녹음함.
 
@@ -68,7 +70,7 @@ python collect.py apply 3 5         # 고른 번호를 볼트 00_Inbox 로
 python collect.py drop 4            # 넣지 않음
 python collect.py whisper [번호]    # 클로바 대신 이 PC 받아쓰기
 python collect.py take 6            # 휴대폰 앱 노트를 가져와 요약
-python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀렸을 때
+python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀렸을 때(둘째 계정은 clova-login 2)
 ```
 
 ## 설정 (`.env`, 모두 선택)
@@ -78,6 +80,7 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 | `PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS` | Windows 다운로드 폴더 설정 | 클로바 받아쓰기·Keep 파일을 찾는 곳 |
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR` | 없음 | 녹음을 더 찾을 폴더(휴대폰이 자동으로 올리는 구글 드라이브 폴더, `;` 로 여럿). 처음 본 날 있던 녹음은 건너뜀, 카톡과 같은 이름·크기면 한 번만 |
 | `PERSONAL_KNOWLEDGE_INBOX__NAVER_ID` / `__NAVER_PW` | 없음 | 클로바 노트 로그인이 풀렸을 때 자동 로그인용 네이버 아이디(@ 앞)·비밀번호 |
+| `PERSONAL_KNOWLEDGE_INBOX__NAVER_ID_2` / `__NAVER_PW_2` (~`_4`) | 없음 | 앞 계정 받아쓰기 시간이 모자랄 때 쓸 계정 |
 | `PERSONAL_KNOWLEDGE_INBOX__LESSONS` | `1` | `0` 이면 수업 비서 녹음을 가져오지 않음 |
 | `PERSONAL_KNOWLEDGE_INBOX__DROP` | 없음 | 한 군데 더(예: 구글 드라이브 폴더 — 휴대폰에서 받아쓴 글을 넣어 두기) |
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO` | `clova` | `whisper` 면 새 녹음을 이 PC 에서 바로 받아씀, 그 밖의 값이면 손으로 내려받은 txt 만 기다림 |
@@ -101,6 +104,8 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 - 갈래 판정은 요약 지침(NOTE_PROMPT)의 `kind` 하나로 한다. 녹음 파일 이름을 지침에 넣으니(Gemini CLI 는 파일을 `doc.txt` 로 바꿔 읽음) 이름에 갈래 말을 넣으면 확실 (→ ISSUE-007).
 - FolderSync `dk.tacit.foldersync.exceptions.SyncFailedException`(구글 드라이브 권한) → 원격 폴더를 FolderSync 안에서 새로 만든다(앱은 자기가 만든 폴더만 쓸 수 있는 것으로 보임, 짐작) (→ ISSUE-007).
 - 자동 로그인 막힘: `clova_login_fail.json`(데이터 폴더, 시각·이유)이 있으면 6시간 쉼 — 사람이 로그인한 뒤 지워도 됨. 로그인 화면(2026-12-22 확인): `#id`·`#pw`·상태 유지 `#loginStay`(name=nvlong)·보이는 '로그인' 단추 `#loginBtn_row`(같은 모양 숨은 단추 `loginBtn_column`·`passkeyBtn_*` 도 있음 — 보이는 것만). 키 신호로 한 글자씩 치면 자동입력 방지 없이 통과. `로그인 단추를 못 찾음` → 화면이 바뀐 것 (→ ISSUE-009).
+- 클로바 계정: 계정마다 프로필(`chrome_clova`, `chrome_clova_2` …)·포트(`clova.PORTS`)·쉬는 파일(`clova_login_fail_2.json`)이 따로다. 같은 포트를 쓰면 앞 계정 크롬에 붙는다. 남은 시간은 `/workspace/user-info/quota/recognition` 의 `remain`(초) 합 = 화면 '잔여 변환 시간' (→ ISSUE-012).
+- 스킬 폴더 밖 시험 스크립트에서는 `load_env(skill="personal-knowledge-inbox")` 로 불러야 한다 — 그냥 부르면 이 스킬 키가 안 올라와 자동 로그인이 말없이 빠진다 (→ ISSUE-012).
 - 제목이 `제목 — …`·`수업 — …` 처럼 꼬리표가 붙으면 `strip_title_tag` (Gemini 가 지침의 예시 줄을 따라 씀) (→ ISSUE-007).
 - PC 가 여럿: 드라이브 녹음은 `_처리됨.txt`(이름|크기)를 먼저 적고 맡는다. 카톡·수업 녹음은 그 PC 에만 있어 겹치지 않음. 첫 실행 PC 는 7일 전 녹음부터 — 더 옛것이 필요하면 `state.json` `baseline` 을 앞당김 (→ ISSUE-007).
 - 하루 기록 바꾸기·나눠 넣기는 `personal-daily-intake` 의 `gem_instructions`·`extract_md`·`parse`·`route` 를 그대로 쓴다(나눠 넣기 고칠 곳은 그 스킬) — 그 스킬 md 형식이 바뀌면 여기 시험(`test_daily_recording_goes_to_daily_intake_inbox`)이 먼저 깨진다.

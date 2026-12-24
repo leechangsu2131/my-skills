@@ -1,6 +1,6 @@
 """작업반장 시험 — 가짜 현황판 상태만 쓴다. 진짜 매니저에 묻거나 보내지 않는다."""
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -455,7 +455,7 @@ def test_send_unconfirmed_skips_mark_sent_and_decision(tmp_path, monkeypatch, ca
     drafts = tmp_path / "drafts.md"
     drafts.write_text(
         "# 작업반장 답 초안\n\n## 은정\n- 프로필: Profile 8\n- 대화: https://claude.ai/chat/a\n"
-        "- 까닭: 선생님 판단 — 추천 A\n- 승인: [x]\n- 근거: 선생님: 응\n\n```글\n추천대로\n```\n",
+        "- 까닭: 선생님 판단 — 추천 A\n- 승인: " + fm.approved_mark() + "\n- 근거: 선생님: 응\n\n```글\n추천대로\n```\n",
         encoding="utf-8")
     plan = tmp_path / "투자.md"
     plan.write_text("# 투자 작전판\n\n## 결정 기록\n- 기존\n", encoding="utf-8")
@@ -506,7 +506,7 @@ def test_repeat_guard_compares_whole_message(tmp_path, monkeypatch):
 
 def test_send_does_not_fall_back_to_older_draft(tmp_path, monkeypatch, capsys):
     """ISSUE-041: 맨 새 초안이 이미 보낸 글이면, 같은 작업자의 옛 초안을 대신 보내지 않는다."""
-    block = "## 162\n- 프로필: Profile 2\n- 대화: {url}\n- 까닭: x\n- 승인: [x]\n\n```글\n{msg}\n```\n"
+    block = "## 162\n- 프로필: Profile 2\n- 대화: {url}\n- 까닭: x\n- 승인: " + fm.approved_mark() + "\n\n```글\n{msg}\n```\n"
     drafts = tmp_path / "drafts.md"
     drafts.write_text("# 작업반장 답 초안\n\n" + block.format(url=URL_B, msg="옛 지시") + "\n"
                       + block.format(url=URL_B, msg="새 지시"), encoding="utf-8")
@@ -601,9 +601,9 @@ def test_send_opens_closed_worker_then_sends_but_not_while_usage_waits(tmp_path,
     drafts = tmp_path / "drafts.md"
     drafts.write_text(
         "# 작업반장 답 초안\n\n## 163\n- 프로필: Profile 3\n- 대화: https://claude.ai/chat/cccc\n"
-        "- 까닭: 작전판 다음 할 일\n- 승인: [x]\n\n```글\nT5 하세요\n```\n\n"
+        "- 까닭: 작전판 다음 할 일\n- 승인: " + fm.approved_mark() + "\n\n```글\nT5 하세요\n```\n\n"
         "## 165\n- 프로필: Profile 5\n- 대화: https://claude.ai/chat/ffff\n"
-        "- 까닭: 작전판 다음 할 일\n- 승인: [x]\n\n```글\n계속\n```\n", encoding="utf-8")
+        "- 까닭: 작전판 다음 할 일\n- 승인: " + fm.approved_mark() + "\n\n```글\n계속\n```\n", encoding="utf-8")
     monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
     monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
     s = state()
@@ -696,7 +696,7 @@ def test_new_chat_draft_is_sent_as_new_chat_and_idle_lists_free_workers_with_tas
     again, added2 = fm.add_drafts(text, s, ["164"], new=True)
     assert added2 == []   # 안 보낸 새 채팅 칸이 있으면 또 안 만듦
     drafts = tmp_path / "drafts.md"
-    drafts.write_text(text.replace("- 제목: \n", "- 제목: U7 배당 기록\n").replace("- 새 대화인 까닭: (", "- 새 대화인 까닭: 다른 일 (").replace("- 승인: [ ]", "- 승인: [x]")
+    drafts.write_text(text.replace("- 제목: \n", "- 제목: U7 배당 기록\n").replace("- 새 대화인 까닭: (", "- 새 대화인 까닭: 다른 일 (").replace("- 승인: [ ]", "- 승인: " + fm.approved_mark() + "")
                       .replace(fm.PLACEHOLDER, "U7 배당 기록 정리를 맡아 주세요."), encoding="utf-8")
     d = fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]
     assert d["subject"] == "U7 배당 기록" and fm.check_send(d, fm.find_card(s, "164")) == ""   # 대화 주소 비교 안 함
@@ -923,9 +923,9 @@ def test_send_sends_teacher_decision_before_new_chat_and_defers_new_chat(tmp_pat
     drafts.write_text(
         "# 작업반장 답 초안\n\n"
         f"## 167\n- 프로필: Profile 7\n- 대화: {URL_A}\n"
-        "- 까닭: 선생님 판단 — T101의 2와 읽기 허용\n- 승인: [x]\n\n```글\n2와 읽기 허용\n```\n\n"
+        "- 까닭: 선생님 판단 — T101의 2와 읽기 허용\n- 승인: " + fm.approved_mark() + "\n\n```글\n2와 읽기 허용\n```\n\n"
         "## 167\n- 프로필: Profile 7\n- 대화: 새 채팅\n- 까닭: 홈페이지 다음 할 일\n"
-        "- 새 대화인 까닭: T123 별도 작업\n- 제목: T123 자기소개 설문\n- 승인: [x]\n\n```글\nT123 구현해 주세요\n```\n",
+        "- 새 대화인 까닭: T123 별도 작업\n- 제목: T123 자기소개 설문\n- 승인: " + fm.approved_mark() + "\n\n```글\nT123 구현해 주세요\n```\n",
         encoding="utf-8")
     monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
     monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
@@ -954,9 +954,9 @@ def test_send_blocks_new_chat_when_teacher_decision_reply_failed(tmp_path, monke
     drafts.write_text(
         "# 작업반장 답 초안\n\n"
         f"## 167\n- 프로필: Profile 7\n- 대화: {URL_A}\n- 까닭: 선생님 판단 — T101 답\n"
-        "- 승인: [x]\n\n```글\n결정 답\n```\n\n"
+        "- 승인: " + fm.approved_mark() + "\n\n```글\n결정 답\n```\n\n"
         "## 167\n- 프로필: Profile 7\n- 대화: 새 채팅\n- 까닭: 홈페이지 다음 일\n"
-        "- 새 대화인 까닭: T123 별도 일\n- 승인: [x]\n\n```글\n새 일\n```\n",
+        "- 새 대화인 까닭: T123 별도 일\n- 승인: " + fm.approved_mark() + "\n\n```글\n새 일\n```\n",
         encoding="utf-8")
     monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
     monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
@@ -979,9 +979,9 @@ def test_send_distinguishes_same_worker_new_chat_drafts_by_content(tmp_path, mon
     drafts.write_text(
         "# 작업반장 답 초안\n\n"
         "## 168\n- 프로필: Profile 21\n- 대화: 새 채팅\n- 제목: T122 이전 일\n"
-        "- 까닭: 앞서 보낸 일\n- 승인: [x]\n- 보냄: 12-15 10:25 — 전송 완료\n\n```글\n이전 T122 지시\n```\n\n"
+        "- 까닭: 앞서 보낸 일\n- 승인: " + fm.approved_mark() + "\n- 보냄: 12-15 10:25 — 전송 완료\n\n```글\n이전 T122 지시\n```\n\n"
         "## 168\n- 프로필: Profile 21\n- 대화: 새 채팅\n- 제목: T102 시험 실행 수정\n"
-        "- 새 대화인 까닭: 현재 T122 대화와 별도 과업\n- 까닭: MR 시험 러너 오류 수정\n- 승인: [x]\n\n```글\nT102 시험 러너를 고쳐 주세요\n```\n",
+        "- 새 대화인 까닭: 현재 T122 대화와 별도 과업\n- 까닭: MR 시험 러너 오류 수정\n- 승인: " + fm.approved_mark() + "\n\n```글\nT102 시험 러너를 고쳐 주세요\n```\n",
         encoding="utf-8")
     monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
     monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
@@ -1195,10 +1195,10 @@ def test_handover_decision_check_send_and_mark_source(tmp_path, monkeypatch, cap
     drafts.write_text(
         fm.DRAFTS_HEAD + "\n\n"
         f"## 167\n- 프로필: Profile 7\n- 대화: {URL_A}\n"
-        "- 까닭: 선생님 판단 — T101 입장 기준\n- 승인: [x]\n\n```글\n2와 읽기 허용으로 해 주세요.\n```\n\n"
+        "- 까닭: 선생님 판단 — T101 입장 기준\n- 승인: " + fm.approved_mark() + "\n\n```글\n2와 읽기 허용으로 해 주세요.\n```\n\n"
         "## 168\n- 프로필: Profile 21\n- 대화: 새 채팅\n- 제목: T101 결정 이어받기\n"
         "- 새 대화인 까닭: 이어받기: 167 사용량 대기\n"
-        "- 까닭: 선생님 결정 — T101의 2와 읽기 허용\n- 승인: [x]\n\n```글\nT101 을 2와 읽기 허용으로 진행해 주세요.\n```\n",
+        "- 까닭: 선생님 결정 — T101의 2와 읽기 허용\n- 승인: " + fm.approved_mark() + "\n\n```글\nT101 을 2와 읽기 허용으로 진행해 주세요.\n```\n",
         encoding="utf-8")
     monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
     monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
@@ -1225,7 +1225,7 @@ def test_send_decision_usage_wait_soon_vs_later(tmp_path, monkeypatch, capsys):
     drafts.write_text(
         fm.DRAFTS_HEAD + "\n\n"
         f"## 167\n- 프로필: Profile 7\n- 대화: {URL_A}\n"
-        "- 까닭: 선생님 판단 — T101\n- 승인: [x]\n\n```글\n진행해 주세요.\n```\n",
+        "- 까닭: 선생님 판단 — T101\n- 승인: " + fm.approved_mark() + "\n\n```글\n진행해 주세요.\n```\n",
         encoding="utf-8")
     monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
     fake_state = {"groups": [{"name": "홈페이지", "cards": [
@@ -1370,7 +1370,7 @@ def test_send_puts_skill_line_in_front_of_new_chat_text_and_log(monkeypatch, tmp
     text, _ = fm.add_drafts("", s, ["164"], new=True)
     drafts = tmp_path / "drafts.md"
     drafts.write_text(text.replace("- 제목: \n- 스킬: \n", "- 제목: U7 배당 기록\n- 스킬: skills/dividend-notes\n")
-                      .replace("- 새 대화인 까닭: (", "- 새 대화인 까닭: 다른 일 (").replace("- 승인: [ ]", "- 승인: [x]")
+                      .replace("- 새 대화인 까닭: (", "- 새 대화인 까닭: 다른 일 (").replace("- 승인: [ ]", "- 승인: " + fm.approved_mark() + "")
                       .replace(fm.PLACEHOLDER, "U7 배당 기록 정리를 맡아 주세요."), encoding="utf-8")
     monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
     monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
@@ -1478,9 +1478,9 @@ def test_outgoing_text_and_send_append_teacher_check_only_for_new_chat(monkeypat
     drafts = tmp_path / "drafts.md"
     drafts.write_text(
         fm.DRAFTS_HEAD + "\n\n"
-        f"## 162\n- 프로필: Profile 2\n- 대화: {URL_B}\n- 까닭: 선생님 판단 — 기준\n- 승인: [x]\n\n```글\n1번으로 진행해 주세요.\n```\n\n"
+        f"## 162\n- 프로필: Profile 2\n- 대화: {URL_B}\n- 까닭: 선생님 판단 — 기준\n- 승인: " + fm.approved_mark() + "\n\n```글\n1번으로 진행해 주세요.\n```\n\n"
         "## 164\n- 프로필: Profile 4\n- 대화: 새 채팅\n- 제목: T9 새 일\n- 새 대화인 까닭: 별도 일\n"
-        "- 까닭: 대기 일\n- 승인: [x]\n\n```글\nT9 맡아 주세요.\n```\n",
+        "- 까닭: 대기 일\n- 승인: " + fm.approved_mark() + "\n\n```글\nT9 맡아 주세요.\n```\n",
         encoding="utf-8")
     monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
     monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
@@ -1694,3 +1694,26 @@ def test_new_task_chat_says_do_not_wait_but_questions_do_not():
     assert fm.NO_WAIT_ASK in fm.outgoing_text(new)
     assert fm.NO_WAIT_ASK not in fm.outgoing_text({**new, "text": "조사해 줘"})
     assert fm.NO_WAIT_ASK not in fm.outgoing_text({**new, "url": "https://claude.ai/chat/a"})
+
+
+def test_nameless_send_skips_old_approvals(tmp_path, monkeypatch, capsys):
+    """끝난 일의 옛 승인 글(12-24 T119·T127·T184)은 이름을 불러야만 나간다(ISSUE-065)."""
+    now = datetime.now()
+    ago = lambda h: fm.approved_mark(now - timedelta(hours=h))
+    block = "## {who}\n- 프로필: {key}\n- 대화: {url}\n- 까닭: {why}\n- 승인: {mark}\n\n```글\n{msg}\n```\n\n"
+    drafts = tmp_path / "drafts.md"
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: state())
+    for mark, why, goes in ((ago(0), "작전판 규칙", True), (ago(5), "작전판 규칙", False), ("[x]", "작전판 규칙", False),
+                            (ago(5), "선생님 판단 — A", True), (ago(30), "선생님 판단 — A", False)):
+        drafts.write_text(fm.DRAFTS_HEAD + "\n" + block.format(who="162", key="Profile 2", url=URL_B, why=why, mark=mark,
+                                                               msg="1번으로 해 주세요."), encoding="utf-8")
+        fm.cmd_send(["--dry-run", "--judged"])
+        out = capsys.readouterr().out
+        assert ("보낼 수 있음" in out) is goes, (mark, why, out)
+        assert ("--drop" in out) is not goes
+        fm.cmd_send(["--dry-run", "--judged", "162"])   # 이름을 부르면 오래됐어도 보냄
+        assert "보낼 수 있음" in capsys.readouterr().out
+    drafts.write_text(fm.approve_draft(filled(" "), fm.parse_drafts(filled(" "))[0]), encoding="utf-8")
+    assert fm.stale_approval(fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]) == ""   # judge·--approve 가 시각을 남김

@@ -654,6 +654,7 @@ def parse_drafts(text: str) -> list[dict]:
 
         out.append({"title": m.group(1).strip(), "key": field("프로필"), "url": field("대화"), "why": field("까닭"),
                     "approved": bool(re.search(r"^- 승인:\s*\[[xX]\]", body, re.M)),
+                    "approved_at": field("승인")[3:].strip(),
                     "sent": bool(re.search(r"^- 보냄:", body, re.M)), "sent_at": field("보냄")[:11], "said": field("근거"), "subject": field("제목"), "skill": field("스킬"), "new_why": field("새 대화인 까닭"),
                     "status_line": field("상태"), "text": "" if msg == PLACEHOLDER else msg, "start": m.start(),
                     "files": [f.strip().strip("`\"") for f in field("첨부").split(";") if f.strip()]})
@@ -1687,9 +1688,9 @@ def _fill_draft_block(text: str, draft: dict, *, subject: str | None = None, why
         section = _set_draft_field(section, "첨부", "; ".join(files))
     if approve:
         if re.search(r"^- 승인:.*$", section, re.M):
-            section = re.sub(r"^- 승인:.*$", "- 승인: [x]", section, count=1, flags=re.M)
+            section = re.sub(r"^- 승인:.*$", f"- 승인: {approved_mark()}", section, count=1, flags=re.M)
         else:
-            section = _set_draft_field(section, "승인", "[x]")
+            section = _set_draft_field(section, "승인", approved_mark())
     if body is not None:
         fenced = f"```글\n{body or PLACEHOLDER}\n```"
         if _FENCE.search(section):
@@ -1699,13 +1700,37 @@ def _fill_draft_block(text: str, draft: dict, *, subject: str | None = None, why
     return text[:start] + section + text[end:]
 
 
+APPROVED_HOURS = 3            # 이름 없는 send 는 이 안에 승인한 글(이번 바퀴)만 보낸다(ISSUE-065)
+DECISION_HOURS = 24           # 선생님 결정 답은 사용량이 풀리기를 기다렸다 가기도 해 하루까지
+
+
+def approved_mark(now: datetime | None = None) -> str:
+    return f"[x] {now or datetime.now():%Y-%m-%d %H:%M}"
+
+
+def stale_approval(draft: dict, now: datetime | None = None) -> str:
+    """이름 없는 send 가 보내면 안 되는 까닭('' = 이번 바퀴에 승인한 글). 시각을 모르면 오래된 것으로 본다."""
+    try:
+        at = datetime.strptime(draft["approved_at"], "%Y-%m-%d %H:%M")
+    except ValueError:
+        return "언제 승인했는지 모름"
+    hours = ((now or datetime.now()) - at).total_seconds() / 3600
+    limit = DECISION_HOURS if is_decision_reply(draft) else APPROVED_HOURS
+    return f"승인한 지 {hours:.0f}시간 지남" if hours > limit else ""
+
+
 def unsent_drafts(text: str) -> list[dict]:
     return [d for d in parse_drafts(text) if not d["sent"]]
 
 
 def unsent_lines(text: str) -> list[str]:
     """안 보낸 칸 목록. 번호는 --drop 에 쓴다(위에서부터 1)."""
-    return [f"{i}. {'[승인됨 — 이름 없는 send 가 보냄]' if d['approved'] else '[승인 안 됨]'} {d['title']} · "
+    def mark(d: dict) -> str:
+        if not d["approved"]:
+            return "[승인 안 됨]"
+        old = stale_approval(d)
+        return f"[승인됨 · {old} — 이름을 불러야 보냄]" if old else "[승인됨 — 이름 없는 send 가 보냄]"
+    return [f"{i}. {mark(d)} {d['title']} · "
             f"{short(d['subject'] or d['why'] or d['status_line'], 60)} — {short(d['text'], 60) or '(빈 칸)'}"
             for i, d in enumerate(unsent_drafts(text), 1)]
 
@@ -1881,7 +1906,7 @@ def approve_draft(text: str, draft: dict, new_text: str = "", said: str = "") ->
     start = draft["start"]
     nxt = _SECTION.search(text, start + 1)
     end = nxt.start() if nxt else len(text)
-    approved = "- 승인: [x]" + (f"\n- 근거: {said.strip()}" if said.strip() else "")
+    approved = f"- 승인: {approved_mark()}" + (f"\n- 근거: {said.strip()}" if said.strip() else "")
     section = re.sub(r"^- 승인:.*$", lambda m: approved, text[start:end], count=1, flags=re.M)
     if new_text:
         section = _FENCE.sub(lambda m: "```글\n" + new_text.strip() + "\n```", section, count=1)
@@ -2060,6 +2085,10 @@ def cmd_send(args: list[str]) -> None:
         # 앞쪽 초안을 먼저 보내도 보냄 표시 삽입으로 뒤쪽 칸의 위치가 바뀌므로 매번 다시 찾는다.
         d = next((x for x in parse_drafts(text) if draft_identity(x) == draft_identity(queued)), None)
         if not d or d["sent"]:
+            continue
+        old = "" if only else stale_approval(d)
+        if old:   # 끝난 일의 옛 승인 글이 이름 없는 send 에 딸려 나가지 않게(ISSUE-065)
+            print(f"✋ {d['title']}: 안 보냄 — {old}. 아직 필요한 일이면 send \"{d['title']}\", 끝난 일이면 drafts --drop \"{d['title']}\"")
             continue
         card = find_card(state, d["key"] or d["title"])
         judged = "--judged" in args

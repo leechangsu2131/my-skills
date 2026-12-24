@@ -19,7 +19,7 @@ python foreman.py drafts --drop 3 --why "T184 이미 끝남"   # 안 보낸 칸 
 python foreman.py skills 홈페이지    # 그 그룹 저장소의 작업자 스킬 목록(skills/*/SKILL.md 의 name·description, sent.log 에서 써 본 작업자·마지막 날짜) — 맡길 일에 맞는 스킬 고르기
 python foreman.py drafts 165 --new --skill skills/unit-test-html-builder-light --subject … --text - --approve   # 칸 '- 스킬:' 줄 — send 가 글 맨 앞에 "먼저 그 SKILL.md 를 읽고" 한 줄을 붙임(스킬 없으면 그대로)
 python foreman.py send --dry-run    # 승인된 것 중 보낼 수 있는지만 봄
-python foreman.py send              # 승인 [x] 이고 '보냄' 줄이 없는 초안만 보냄('선생님 판단' 칸은 막음). 닫힌 창은 매니저로 열고 그 대화로 옮겨 보냄(사용량 대기면 안 엶)
+python foreman.py send              # 승인 [x] 이고 '보냄' 줄이 없는 초안만 보냄 — 승인한 지 3시간(선생님 결정 답은 24시간) 넘은 것은 이름을 불러야 나감(ISSUE-065)('선생님 판단' 칸은 막음). 닫힌 창은 매니저로 열고 그 대화로 옮겨 보냄(사용량 대기면 안 엶)
 python foreman.py send --judged     # 선생님이 고른 '선생님 판단' 칸까지
 python foreman.py next 165          # 그 계정의 남은 다음 차례 보기
 python foreman.py next 165 --text "이어서 해 주세요"   # 넣을 대상·글 미리보기만(--file 경로 도 가능). 실제 넣기는 --go (선생님이 승인한 글만)

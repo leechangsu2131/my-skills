@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import task_board
 
@@ -196,6 +196,25 @@ def old_day(text: str, today: date | None = None) -> str:
     return f"{said.month}/{said.day}" if (today - said).days > OLD_DAYS else ""
 
 
+_AT_RE = re.compile(r"(?:(\d{1,2})월\s*(\d{1,2})일\s*)?(오전|오후)\s*(\d{1,2}):(\d{2})\s*(?:\S{0,4}\s*한도의\s*\d+%를\s*사용했습니다\.?)?\s*$")
+
+
+def said_at(text: str, now: datetime | None = None) -> datetime | None:
+    """메시지 글 끝의 시각('오전 4:03' = 오늘, '12월 24일 오후 5:30'). 화면은 '3시간 전' 칸을 비워 두고 여기에만 적는다."""
+    m = _AT_RE.search(str(text or "")[-80:])
+    if not m:
+        return None
+    now = now or datetime.now()
+    try:
+        at = now.replace(hour=int(m[4]) % 12 + (12 if m[3] == "오후" else 0), minute=int(m[5]), second=0, microsecond=0)
+        if m[1]:
+            at = at.replace(month=int(m[1]), day=int(m[2]))
+            return at.replace(year=at.year - 1) if at > now + timedelta(minutes=2) else at
+    except ValueError:
+        return None
+    return at - timedelta(days=1) if at > now + timedelta(minutes=2) else at   # 자정을 막 넘긴 화면
+
+
 def old_stamp(stamp: str | None, now: datetime | None = None) -> str:
     """기록된 활동 시각('2026-12-20T18:36:38+09:00')이 사흘 넘게 지났으면 '12/20', 아니면 ''."""
     try:
@@ -203,6 +222,15 @@ def old_stamp(stamp: str | None, now: datetime | None = None) -> str:
     except ValueError:
         return ""
     return f"{at.month}/{at.day}" if ((now or datetime.now()).date() - at.date()).days > OLD_DAYS else ""
+
+
+def seen_text(stamp: str | None, today: date | None = None) -> str:
+    """마지막으로 본 때 — 오늘이면 '04:51', 아니면 '12/24 19:10'."""
+    try:
+        at = datetime.fromisoformat(str(stamp or ""))
+    except ValueError:
+        return ""
+    return f"{at:%H:%M}" if at.date() == (today or datetime.now().date()) else f"{at.month}/{at.day} {at:%H:%M}"
 
 
 def _name(card: dict) -> str:
@@ -287,7 +315,7 @@ def lines(cards: list[dict], infos: dict[str, dict], names: set[str]) -> list[di
         nos = " ".join(nos[:3])   # 이름만으로는 어느 것인지 못 찾는다 — 번호도 같이(선생님 12-25)
         hour = f" · {lead['card'].get('hour')}" if state == "stopped" and lead["card"].get("hour") else ""
         tip = [f"{icon} {label}{hour}", " · ".join(x for x in (tid, name) if x)]
-        since = "" if lead["card"].get("kind") != "unread" else str((infos.get(lead["card"].get("key")) or {}).get("at") or "")[11:16]
+        since = "" if lead["card"].get("kind") != "unread" else seen_text((infos.get(lead["card"].get("key")) or {}).get("at"))
         if since:
             tip.append(f"{since} 에 본 것 — 지금은 창이 가려져 아직 못 읽음")
         tip += [f"{m['me']}: {_cut(m['todo'], 120)}" for m in live if m["todo"]]

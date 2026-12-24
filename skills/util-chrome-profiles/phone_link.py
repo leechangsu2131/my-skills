@@ -36,6 +36,13 @@ def undecided(path: Path | None = None) -> bool:
         return False
 
 
+def is_on(path: Path | None = None) -> bool:
+    try:
+        return _load(path or settings_path()).get(KEY) is True
+    except (OSError, ValueError):
+        return False
+
+
 def turn_on(path: Path | None = None) -> None:
     """다른 설정은 그대로 두고 켠다. 읽을 수 없는 파일은 덮어쓰지 않고 오류를 낸다."""
     path = path or settings_path()

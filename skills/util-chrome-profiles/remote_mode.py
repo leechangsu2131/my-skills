@@ -3,6 +3,8 @@
 - 절전을 막는 것은 단추로 켠 바로 그 원격 창이 살아 있는 동안만이다. 로그인할 때 저절로 켜진 원격은 절전을 막지 않는다.
 - 처음 켜면 명령 창이 폴더 신뢰·원격 허용을 묻고 기다린다. 창은 살아 있어도 폰에는 안 뜨므로 '켜짐'으로 세지 않고
   그 창을 앞에 띄운다. 답은 선생님이 누른다 — 여기서 대신 누르지 않는다(ISSUE-216).
+- VS Code 대화를 폰에 잇게 켜 둔 PC(phone_link)에서는 VS Code 가 켜져 있으면 그것이 곧 원격이다 — 따로 창을 띄우지 않고
+  VS Code 가 켜져 있는 동안만 절전을 막는다. 그 표시는 'code:' 로 시작하고, 끄기에서 절대 끄지 않는다(ISSUE-221).
 - 켠 표시는 '프로세스 번호:켜진 시각'으로 이 PC(QSettings)에 적는다. 매니저가 새 판으로 다시 켜져도 이어지고, 재부팅하면 저절로 풀린다.
 """
 from __future__ import annotations
@@ -17,6 +19,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSettings, QTimer, Signal
 
 import console_text
+import phone_link
 
 START_BAT = Path.home() / ".claude" / "start-remote-control.bat"   # 로그인 때 켜는 파일(docs/REMOTE_PC.md)
 REMOTE_ARG = re.compile(r'\sremote-control(?=\s|$)')
@@ -30,16 +33,28 @@ def is_remote_line(line: str) -> bool:
     return bool(REMOTE_ARG.search(line or ""))
 
 
+CODE = "code:"   # VS Code 가 원격 노릇을 하는 표시의 머리
+
+
+def tokens_of(rows, linked: bool) -> list[str]:
+    """프로세스 줄(이름·번호·명령줄·켜진 시각) → 켜진 원격들. 폰에 잇는 PC 면 VS Code(가장 먼저 켜진 것)가 맨 앞."""
+    remote = [f"{pid}:{made}" for name, pid, line, made in rows if name.lower() == "claude.exe" and is_remote_line(line)]
+    code = sorted((str(made), pid) for name, pid, _line, made in rows if name.lower() == "code.exe") if linked else []
+    return [f"{CODE}{pid}:{made}" for made, pid in code[:1]] + remote
+
+
 def scan_processes() -> list[str] | None:
-    """켜져 있는 원격 제어의 ['번호:켜진 시각']. 못 읽으면 None(꺼진 것으로 보지 않게)."""
+    """켜져 있는 원격의 표시들(tokens_of). 못 읽으면 None(꺼진 것으로 보지 않게)."""
     try:
         import pythoncom
         import win32com.client
         pythoncom.CoInitialize()
         try:
             rows = win32com.client.GetObject("winmgmts:").ExecQuery(
-                "SELECT ProcessId, CommandLine, CreationDate FROM Win32_Process WHERE Name = 'claude.exe'")
-            return [f"{row.ProcessId}:{row.CreationDate}" for row in rows if is_remote_line(row.CommandLine)]
+                "SELECT Name, ProcessId, CommandLine, CreationDate FROM Win32_Process "
+                "WHERE Name = 'claude.exe' OR Name = 'Code.exe'")
+            return tokens_of([(row.Name, row.ProcessId, row.CommandLine, row.CreationDate) for row in rows],
+                             phone_link.is_on())
         finally:
             rows = None
             pythoncom.CoUninitialize()
@@ -59,6 +74,8 @@ def look(token: str, read=console_text.read, pause: float = 3.0) -> tuple[int, s
     """켜진 원격 창의 (창 번호, 누를 키). 못 읽거나 아직 빈 화면이면 None.
 
     신뢰를 누른 뒤 원격 허용을 또 물을 수 있어, 물음이 없으면 조금 뒤 한 번 더 보고 정한다."""
+    if token.startswith(CODE):
+        return 0, ""   # VS Code 는 물을 것이 없음
     pid = int(token.split(":")[0])
     for again in (True, False):
         hwnd, text = read(pid)
@@ -115,7 +132,7 @@ def start_and_check(scan=scan_processes, start=launch, wait: float = START_WAIT)
 def stop(tokens: list[str]) -> None:
     alive = scan_processes() or []
     for token in tokens:
-        if token in alive:   # 그사이 번호가 다른 프로그램에 다시 쓰였으면 건드리지 않음
+        if token in alive and not token.startswith(CODE):   # 그사이 번호가 다른 프로그램에 다시 쓰였으면 건드리지 않음
             subprocess.run(["taskkill", "/T", "/F", "/PID", token.split(":")[0]], capture_output=True,
                            creationflags=subprocess.CREATE_NO_WINDOW)
 
@@ -191,7 +208,7 @@ class RemoteControl(QObject):
     _after_poll = False
 
     def turn_off(self) -> None:
-        tokens = list(self.tokens)
+        tokens = self.windows
 
         def work():
             self._stop(tokens)
@@ -224,8 +241,22 @@ class RemoteControl(QObject):
                 self._log(f"원격: 명령 창이 답을 기다림 — {self.asking} (ISSUE-216)")
         return bool(was and not self.asking)
 
+    @property
+    def by_code(self) -> bool:
+        """VS Code 대화를 폰에 잇는 중인가(따로 켠 원격 창이 아니라)."""
+        return bool(self.tokens) and self.tokens[0].startswith(CODE)
+
+    @property
+    def windows(self) -> list[str]:
+        """따로 켠 원격 창들 — '완전히 끄기'가 끄는 것."""
+        return [t for t in self.tokens if not t.startswith(CODE)]
+
     def _say_ready(self) -> None:
         self._log("확인 신호 — 원격 켬: 절전 막는 중 (ISSUE-197)")
+        if self.by_code:
+            self._log("확인 신호 — VS Code 가 켜져 있는 동안 절전 막음 (ISSUE-221)")
+            self._notify("VS Code 를 켜 둔 동안 PC 가 잠들지 않습니다. 폰 Claude 앱 → Code 탭에서 VS Code 대화를 이어 쓰세요.")
+            return
         self._notify(f"원격을 켰습니다. 폰 Claude 앱 → Code 탭에서 '{remote_name()}' 를 고르고 할 일을 쓰세요. "
                      "켜 둔 동안 PC 가 잠들지 않습니다.")
 
@@ -256,7 +287,7 @@ class RemoteControl(QObject):
             self._log("확인 신호 — 원격 물음에 답하셔서 켜짐 (ISSUE-216)")
             self._say_ready()
         elif what == "stop":
-            self._log(f"원격: 완전히 끔{'' if tokens == [] else ' 실패'} (ISSUE-197)")
+            self._log(f"원격: 완전히 끔{' 실패' if tokens is None or self.windows else ''} (ISSUE-197)")
         if self._after_poll:
             self._after_poll = False
             if not self.holding:

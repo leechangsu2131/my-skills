@@ -127,6 +127,14 @@ def last_run(entries: list[Entry]) -> tuple[str, str, bool] | None:
     return None
 
 
+def leftover_input(entries: list[Entry], has_result: bool) -> bool:
+    """맨 끝 프롬프트의 글이 치다 만 것인가(실행 중이 아님) — 단축키를 누르다 남은 'E' 한 글자를 '도는 중'으로 보고
+    끝없이 기다렸다(ISSUE-215). 출력이 없고, 넣을 결과가 이미 있거나 두 글자 이하일 때만."""
+    if not entries or not compact(entries[-1].lines[0]) or any(x.strip() for x in entries[-1].lines[1:]):
+        return False
+    return has_result or len(compact(entries[-1].lines[0])) <= 2
+
+
 BAD_LINE = re.compile(r"^\s*(?:FAIL|FAILED|ERROR|not ok|✖|✗|✘|❌)\b|^\s*[✖✗✘❌]|\b\w*(?:Error|Exception):|^E\s{2,}")
 GOOD_LINE = re.compile(r"^\s*(?:OK|ok|PASS|PASSED|✓|✔|✅)(?:\s|$)")
 

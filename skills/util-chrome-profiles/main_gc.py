@@ -45,11 +45,12 @@ class MainThreadGc:
             if young <= young_max:
                 return None
             gen = 1 if middle > middle_max else 0
+        young = gc.get_count()[0]
         started = time.perf_counter()
-        gc.collect(gen)
+        freed = gc.collect(gen)
         took = (time.perf_counter() - started) * 1000
         if took >= SLOW_MS:
-            self.on_slow(f"gc {gen}세대 {took:.0f}ms")
+            self.on_slow(f"gc {gen}세대 {took:.0f}ms (쌓인 것 {young} · 치운 것 {freed})")
         if gen < 2:
             self.small_ms = max(self.small_ms, took)
             return gen

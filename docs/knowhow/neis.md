@@ -139,6 +139,7 @@
 | 명렬표출력 / 학부모서비스승인관리 | `AMELS40038` / `AMELS40004` | `els_srgbm02_m00` / `els_sdlpa00_m00` | 다운로드 사유 팝업 `privateCmtPop`. 조회 조건 `dmSearch`(`grd`·`clsCd`), 반 목록 `dsSwcOrgAuthClsCd` — **담임 권한은 자기 반 1행뿐**이라 다른 반 명렬은 못 받는다(조건을 바꿔 우회하지 않는다). 다른 반 이름·성별은 그 반 담임 자료나 학년 공용 서식(지필답안 양식 등)에서(2026-12-22 학급 편성) | neis-bot#010 |
 | 학생선수관리·출결·학교장확인서 | — | — | 학생찾기 팝업 `phe_pheam07_p02` 는 학년 콤보 필수 | `references/student-athlete-workflow.md`, neis-bot#011 |
 | PAPS 입력누락·입력마감·측정마감·통계/제출 | `AMPAP40008`·`40011`·`40012`·`40031` | `pap_els…` | 결재 완료 전엔 [제출] 숨김(정상) | `references/paps-submission-workflow.md`, neis-bot#006·#007 |
+| PAPS 전입생자료관리·개인별평가입력 | `AMPAP40009`·`40006` | `pap_elsmr05_m00`·`pap_elsmr03_m00` | 입력마감이면 [전입생자료 활용] 숨김(조회는 됨). 풀 때는 측정마감취소 → 입력마감취소, 풀기 전에 통계/제출 화면부터 적어 둠 | `references/paps-submission-workflow.md`, neis-bot#021 |
 
 (`references/` 는 `skills/admin-neis-bot/references/`)
 

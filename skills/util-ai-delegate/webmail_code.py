@@ -21,6 +21,8 @@ from pathlib import Path
 
 import uiautomation as auto
 
+import quiet_window
+
 GYO6 = {"inbox": "https://webmail.gyo6.net/mainFrame.crd", "host": "webmail.gyo6.net",
         "login": "https://www.gyo6.net/po/main/loginForm.do", "row": "DataItemControl"}
 OUTLOOK = {"inbox": "https://outlook.live.com/mail/0/", "host": "outlook.live.com", "row": "ListItemControl"}
@@ -34,6 +36,7 @@ SIX = re.compile(r"(?<!\d)(\d{6})(?!\d)")
 BASE = {}      # 주소 → prepare 때 코드 메일 수
 SEEN_ROWS = {} # 주소 → prepare 때 코드 메일 줄 글(시각 포함) — 핫메일은 목록이 일부만 그려져 수가 안 늘 수 있다(12-13)
 OPENED = []    # 우리가 연 창 — 끝나면 닫는다
+BLOCKED = set()  # 보호조치로 막힌 주소 — 창을 다시 열거나 로그인을 거듭하지 않는다
 DONE = set()   # 이미 한 단계(페이지 주소별) — 같은 화면에서 거듭 누르지 않게
 
 
@@ -77,14 +80,22 @@ def open_for_login(address):
     """처음 한 번: 그 메일 전용 창을 열어 사람이 로그인(로그인 상태 유지)하게."""
     CURRENT["address"] = address
     _open(site_for(address)["inbox"])
+    for hwnd in OPENED:
+        quiet_window.reveal(hwnd)
     OPENED.clear()   # 사람이 쓸 창 — 닫지 않는다
 
 
 def _open(url):
     chrome = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe"
     before = {w.NativeWindowHandle for w in _mail_windows()}
+    want = _profile_name(CURRENT["address"]).replace("-", "").lower()
+    import login_clicker as lc
+    caught = quiet_window.catch(lambda h: want in lc._aumid(h).lower().replace("-", "").split("."), 10)   # 안 보이게(ISSUE-120)
     subprocess.Popen([str(chrome) if chrome.is_file() else "chrome", f"--user-data-dir={_profile_dir()}",
-                      "--no-first-run", "--new-window", url])
+                      "--no-first-run", "--hide-crash-restore-bubble", "--new-window", url])
+    if caught.wait(12):
+        OPENED.extend(caught.found)
+        return
     for _ in range(20):
         time.sleep(0.5)
         new = [w for w in _mail_windows() if w.NativeWindowHandle not in before]
@@ -97,6 +108,7 @@ def _docs():
     """(창, 문서, 주소) — 메일 전용 크롬 창의 보이는 문서들(틀 안 문서 포함)."""
     import login_clicker as lc
     for w in _mail_windows():
+        quiet_window.keep(w.NativeWindowHandle)
         docs = [d for d, _ in auto.WalkControl(w, maxDepth=14) if d.ControlTypeName == "DocumentControl"]
         if not any(lc._doc_url(d) for d in docs):   # 뒤에 있어 안 그려진 창 → 앞으로
             lc._bring_front(w.NativeWindowHandle)
@@ -139,7 +151,8 @@ def _press(c):
         except Exception as exc:
             if "-2147220991" in str(exc):   # 눌리고 페이지가 바뀌며 나는 오류 = 눌림
                 return True
-    try:
+    try:   # 진짜 마우스 — 안 보이게 잘라 둔 창이면 그 자리의 다른 창이 눌리므로 먼저 앞으로
+        quiet_window.reveal(c.GetTopLevelControl().NativeWindowHandle)
         c.Click(simulateMove=False, waitTime=0.3)
         return True
     except Exception:
@@ -222,6 +235,8 @@ def _inbox(address, vals, seconds=90):
     """받은편지함이 보일 때까지 로그인 등을 처리. 받은편지함 창 또는 None."""
     CURRENT["address"] = address
     site = site_for(address)
+    if address in BLOCKED:
+        return None
     if not any(site["host"] in _host(url) for _, _, url in _docs()):
         _open(site["inbox"])
     told = False
@@ -249,14 +264,22 @@ def _inbox(address, vals, seconds=90):
                     if time.time() - seen_login > 4 and _naver_login(address, vals, ctrls, url):
                         time.sleep(4)
                         break
-                if "nid.naver.com" in url and not told and time.time() - seen_login > 10:
+                if "nid.naver.com" in url and "보호하고 있습니다" in text:   # 본인 휴대전화 확인이라 사람만 풀 수 있다(12-25)
+                    print(f"NEED_LOGIN 네이버({address.split('@')[0]}) 아이디가 보호조치됨 — 열린 창에서 '보호조치 해제'(휴대전화 확인)를 해 주세요", flush=True)
+                    quiet_window.reveal(w.NativeWindowHandle)
+                    OPENED[:] = [h for h in OPENED if h != w.NativeWindowHandle]   # 사람이 쓸 창 — 닫지 않는다
+                    BLOCKED.add(address)
+                    return None
+                if "nid.naver.com" in url and not told and time.time() - seen_login > 25:   # 스스로 로그인하는 데 10초 넘게 걸린다(12-25)
                     told = True
+                    quiet_window.reveal(w.NativeWindowHandle)
                     print(f"NEED_LOGIN 네이버({address.split('@')[0]}) 로그인이 풀림 — 메일 전용 창에서 로그인(로그인 상태 유지)해 주세요", flush=True)
                 if "mail.naver.com" in url and any(c.ControlTypeName in NAVER["row"] for c in ctrls):
                     return w
             else:
                 if ("login.live.com" in url or "login.microsoftonline.com" in url) and not told:
                     told = True
+                    quiet_window.reveal(w.NativeWindowHandle)
                     print("NEED_LOGIN 핫메일 로그인이 풀림 — 메일 전용 창에서 로그인(로그인 상태 유지)해 주세요", flush=True)
                 if "outlook.live.com/mail" in url and any(c.ControlTypeName == "ListItemControl" for c in ctrls):
                     # ChatGPT 메일은 '중요'가 아닌 '다른 전자 메일' 탭으로 간다(12-13) → 그 탭으로

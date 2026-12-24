@@ -1265,8 +1265,12 @@ def _login(engine, name, email):
             _open_guest(url.group(0))
             opened = True
     code = proc.wait()
-    if clicker and clicker.poll() is None:
-        clicker.terminate()
+    if clicker and clicker.poll() is None:   # 연 창을 닫고 스스로 끝나게(ISSUE-120) — 바로 죽이면 안 보이게 둔 창이 점으로 남는다
+        try:
+            clicker.stdin.close()
+            clicker.wait(12)
+        except (OSError, subprocess.TimeoutExpired):
+            clicker.terminate()
     if clicker and clicker.returncode == 2:
         print(f"{email}: 전화번호 확인이 떠서 자동 로그인 불가 — 크롬 프로필 매니저에 '{engine} 안 됨(x)' 표시")
         _mark_unavailable(engine, email)
@@ -1334,7 +1338,8 @@ def _start_clicker(email, profile, login_proc):
     env["PYTHONIOENCODING"] = "utf-8"
     where = ["--profile", profile] if profile else ["--memo"]
     clicker = subprocess.Popen([py, str(Path(__file__).with_name("login_clicker.py")), email,
-                                *where, "--seconds", "240" if profile else "900"], env=env, stdout=subprocess.PIPE,
+                                *where, "--parent", "--seconds", "240" if profile else "900"],
+                               env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                text=True, encoding="utf-8", errors="replace")
 
     ready_by = time.time() + (30 if profile else 150)   # 메모 계정은 웹메일 준비(교육넷 로그인 등)를 먼저 한다

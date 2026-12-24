@@ -22,6 +22,7 @@ def test_asks_only_when_not_decided(tmp_path):
     for value in ("true", "false"):
         path.write_text('{"remoteControlAtStartup": %s}' % value, encoding="utf-8")
         assert not phone_link.undecided(path)
+        assert phone_link.is_on(path) == (value == "true")
 
 
 def test_turn_on_keeps_other_settings_and_broken_file(tmp_path):

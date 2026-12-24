@@ -1003,6 +1003,10 @@ class DialogFronter(QObject):
                  max(avail.top() + 4, min(y, avail.bottom() - h - 4)))
 
 
+REMOTE_LOOK_CODE = {   # VS Code 대화를 폰에 잇는 PC — 따로 켜는 창이 없다(ISSUE-221)
+    "on": ("📱 폰 연결 · 잠들 수 있음", "📱", "#9ec5ff", "VS Code 대화를 폰에서 쓸 수 있지만 PC 가 잠들면 끊깁니다.\n나가기 전에 누르면 VS Code 를 켜 둔 동안 안 잠듭니다."),
+    "hold": ("📱 폰 연결 · 안 잠듦", "📱●", "#63b883", "VS Code 를 켜 둔 동안 PC 가 잠들지 않습니다.\n누르면 평소처럼 잠들 수 있게 됩니다."),
+}
 REMOTE_LOOK = {   # 상태 → (글, 접었을 때, 글자색, 풍선)
     "off": ("📱 원격 켜기", "📱", "#aab6c4", "누르면 폰 Claude 앱 → Code 탭에서 이 PC 에 일을 시킬 수 있고, 켜 둔 동안 PC 가 잠들지 않습니다."),
     "starting": ("📱 원격 켜는 중…", "📱…", "#f0d399", "10초쯤 걸립니다."),
@@ -1255,7 +1259,8 @@ class SideBar(QWidget):
         if self.remote is None:
             self.remote_btn.hide()
             return
-        text, short, color, tip = REMOTE_LOOK[self.remote.state]
+        state = self.remote.state
+        text, short, color, tip = REMOTE_LOOK_CODE.get(state) if self.remote.by_code and state in REMOTE_LOOK_CODE else REMOTE_LOOK[state]
         self.remote_btn.setText(short if self.collapsed else text)
         self.remote_btn.setToolTip(tip)
         self.remote_btn.setStyleSheet(
@@ -1263,7 +1268,7 @@ class SideBar(QWidget):
             " border:0; padding:3px 4px; } QPushButton:hover { background:#323a46; }")
 
     def _show_remote_menu(self, pos):
-        if self.remote is None or not self.remote.tokens:
+        if self.remote is None or not self.remote.windows:
             return
         menu = QMenu(self)
         menu.addAction("원격 완전히 끄기 (폰에서 하던 일도 끊김)", self.remote.turn_off)

@@ -174,6 +174,34 @@ def test_ready_console_is_not_read_again(make):
     assert seen == ["1:a", "2:b"]
 
 
+def test_vscode_is_the_remote_when_linked():
+    rows = [("Code.exe", 20, "Code.exe --type=gpu", "20261224085230"), ("Code.exe", 9, "Code.exe", "20261224085227"),
+            ("claude.exe", 5, "claude.exe remote-control --name x", "20261224153311"),
+            ("claude.exe", 6, "claude.exe --resume a", "20261224090000")]
+    assert remote_mode.tokens_of(rows, True) == ["code:9:20261224085227", "5:20261224153311"]
+    assert remote_mode.tokens_of(rows, False) == ["5:20261224153311"]
+    assert remote_mode.look("code:9:x", lambda _pid: 1 / 0) == (0, "")
+
+
+def test_vscode_click_only_holds_sleep_and_is_never_killed(make, monkeypatch):
+    world, killed = {"on": ["code:9:a"]}, []
+    rc, got = make(world, start=lambda: start_and_check(lambda: world["on"], lambda: 1 / 0, 0), stop_fn=killed.append)
+    rc.poll()
+    assert rc.state == "on" and rc.by_code and got.awake == []
+    rc.click()                       # 새 창을 띄우지 않음(띄우면 1/0)
+    assert rc.state == "hold" and got.awake == [True] and "VS Code" in got.said[-1] and got.front == []
+    rc.turn_off()
+    assert killed == [[]]
+    world["on"] = []                 # VS Code 를 닫음
+    rc.poll()
+    assert rc.state == "off" and got.awake[-1] is False
+    ran = []
+    monkeypatch.setattr(remote_mode, "scan_processes", lambda: ["code:9:a", "5:b"])
+    monkeypatch.setattr(remote_mode.subprocess, "run", lambda args, **_kw: ran.append(args[-1]))
+    remote_mode.stop(["code:9:a", "5:b"])
+    assert ran == ["5"]
+
+
 def test_turn_off(make):
     world = {"on": ["1:a"]}
     rc, got = make(world, start=lambda: world["on"], stop_fn=lambda tokens: world.update(on=[]))

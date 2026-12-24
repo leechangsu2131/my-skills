@@ -26,7 +26,7 @@
 - **시작프로그램**(`HKCU\...\CurrentVersion\Run`): `ChromeProfileManager`(`util-chrome-profiles\실행.bat` — 로그인 때 `python` = C:\Python313, PySide6 있음), `ChatGPTDesktop`(`explorer.exe shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App`), `Antigravity`, `ClaudeRemoteControl`(아래).
 
 ## 3. Claude Code 원격 제어 (VS Code 없이)
-> **VS Code 에서 하던 대화를 폰에서 잇기**(선생님이 주로 쓰는 길, 12-24): PC 마다 한 번 크롬 매니저 세로줄 `📱 VS Code 대화 폰에 잇기 켜기` 를 누른다(= `~/.claude/settings.json` 의 `remoteControlAtStartup: true`). 이미 열린 대화는 입력칸에 `/remote-control`. 폰 Claude 앱 → Code 탭. VS Code 를 닫거나 PC 가 잠들면 끊긴다. 아래는 VS Code 없이 새 대화를 여는 길.
+> **VS Code 에서 하던 대화를 폰에서 잇기**(선생님이 주로 쓰는 길, 12-24): PC 마다 한 번 크롬 매니저 세로줄 `📱 VS Code 대화 폰에 잇기 켜기` 를 누른다(= `~/.claude/settings.json` 의 `remoteControlAtStartup: true`). 이미 열린 대화는 입력칸에 `/remote-control`. 폰 Claude 앱 → Code 탭. VS Code 를 닫거나 PC 가 잠들면 끊긴다 — 나가기 전 세로줄 `📱 폰 연결` 을 눌러 `안 잠듦` 으로(까만 창은 안 뜸). 아래는 VS Code 없이 새 대화를 여는 길.
 
 - `%USERPROFILE%\.claude\start-remote-control.bat` — `Documents\GitHub` 에서 `claude remote-control --name home-pc --permission-mode auto`. VS Code 확장에 든 최신 `claude.exe` 를 찾아 쓰고, 없으면 `~\.local\bin\claude.exe`. **bat 안에 한글을 쓰지 않는다**(cmd 가 UTF-8 한글을 명령으로 읽어 깨짐).
 - 처음 한 번: 그 폴더에서 `claude` 를 한 번 실행해 '폴더 신뢰'에 Yes(자동 권한 검사가 Claude 가 대신 바꾸는 것을 막음). `remote-control` 은 2.1.139 이상 필요 — `claude update` 가 파일 잠김(EBUSY)으로 실패하면 VS Code 를 닫고 다시.

@@ -43,6 +43,8 @@ def note_chats(history: dict, sid: str, chats: list[dict], project: str = "", no
         rec.setdefault("project", "")
         if chat.get("status"):
             rec["status"] = chat["status"]
+        if chat.get("ready") is not None:   # 끝나서 새 일을 줘도 되는 대화인가(ISSUE-229)
+            rec["ready"] = bool(chat["ready"])
         rec.setdefault("first", now_s)
         if not old or str(old.get("seen") or "") < refresh:
             rec["seen"] = now_s

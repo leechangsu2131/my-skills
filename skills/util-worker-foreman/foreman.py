@@ -254,9 +254,20 @@ def cards(state: dict) -> list[dict]:
     return out
 
 
+def _name_head(value: str) -> str:
+    """'1427 (claude-web-1427)'·'claude-web-1427' → '1427' — 창이 열리고 닫힐 때 이름 꼴이 바뀐다(my-skills ISSUE-229)."""
+    return re.sub(r"^claude-web-", "", str(value or "").split("(", 1)[0].strip(), flags=re.I).casefold()
+
+
 def find_card(state: dict, who: str) -> dict | None:
-    """작업자 이름(카드 이름·작업자 이름표) 또는 프로필 키로 카드 하나. 열린 창을 먼저."""
-    found = [c for c in cards(state) if who in (c.get("key"), c.get("name"), c.get("worker"))]
+    """작업자 이름(카드 이름·작업자 이름표) 또는 프로필 키로 카드 하나. 열린 창을 먼저.
+    똑같은 이름이 없으면 앞 번호가 같은 카드 — 서로 다른 계정이 둘 이상이면 고르지 않고 None."""
+    all_cards = cards(state)
+    found = [c for c in all_cards if who in (c.get("key"), c.get("name"), c.get("worker"))]
+    if not found and _name_head(who):
+        found = [c for c in all_cards if _name_head(who) in (_name_head(c.get("name")), _name_head(c.get("worker")))]
+        if len({c.get("key") for c in found}) > 1:
+            return None
     found.sort(key=lambda c: (not c.get("hwnd"), not c.get("open")))
     return found[0] if found else None
 
@@ -972,7 +983,7 @@ def cmd_chat(args: list[str]) -> None:
     print(f"# {label(card)} — 「{card.get('chat_title') or ''}」 {card.get('chat_url') or ''}")
     for m in (chat.get("messages") or [])[-n:]:
         print(f"\n--- {m.get('who', '')} {m.get('when', '')}")
-        print(m.get("text", ""))
+        print(m.get("full") or m.get("text", ""))
 
 
 def open_blocker(card: dict, force: bool = False) -> str:

@@ -1110,7 +1110,7 @@ def main(argv: list[str]) -> None:
         chat = _call(info, "GET", f"/api/chat?hwnd={int(argv[1])}")
         for m in chat.get("messages", []):
             print(f"--- {m.get('who', '')} {m.get('when', '')}")
-            print(m.get("text", ""))
+            print(m.get("full") or m.get("text", ""))
     else:
         key, hwnd = argv[1], int(argv[2])
         body = {"action": argv[0], "key": key, "hwnd": hwnd}

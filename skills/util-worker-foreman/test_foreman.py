@@ -1,5 +1,6 @@
 """작업반장 시험 — 가짜 현황판 상태만 쓴다. 진짜 매니저에 묻거나 보내지 않는다."""
 import json
+from pathlib import Path
 from datetime import datetime, timedelta
 
 import pytest
@@ -235,6 +236,35 @@ def test_find_card_by_name_worker_or_key():
     assert fm.find_card(s, "162")["key"] == "Profile 2"
     assert fm.find_card(s, "Profile 4")["name"] == "164"
     assert fm.find_card(s, "없음") is None
+
+
+def test_find_card_matches_name_prefix_when_window_label_changes():
+    s = {"groups": [{"cards": [{"key": "Profile 1427", "name": "1427 (claude-web-1427)", "worker": ""}]}]}
+    assert fm.find_card(s, "1427")["key"] == "Profile 1427"
+    assert fm.find_card(s, "claude-web-1427")["key"] == "Profile 1427"
+
+
+def test_find_card_prefix_match_ambiguous_returns_none():
+    s = {"groups": [{"cards": [
+        {"key": "p1", "name": "1427 (claude-web-1427)"},
+        {"key": "p2", "name": "1427 (claude-web-1427 extra)"},
+    ]}]}
+    assert fm.find_card(s, "1427") is None
+
+
+def test_find_card_same_name_twice_prefers_open_window():
+    s = {"groups": [{"cards": [{"key": "p1", "name": "163"}, {"key": "p1", "name": "163", "open": True, "hwnd": 7}]}]}
+    assert fm.find_card(s, "163")["hwnd"] == 7
+    assert fm.find_card(s, "163 (claude-web-163)")["hwnd"] == 7
+
+
+def test_chat_uses_full_message_when_available(monkeypatch, capsys):
+    monkeypatch.setattr(fm, "call", lambda *_a, **_kw: {"groups": [{"cards": [
+        {"key": "p1", "name": "1427", "worker": "", "hwnd": 1, "open": True}
+    ]}]} if _a[1] == "/api/state" else {"messages": [{"who": "Claude", "text": "short", "full": "complete list output"}]})
+    monkeypatch.setattr(fm, "drafts_path", lambda: Path("missing-drafts"))
+    fm.cmd_chat(["1427"])
+    assert "complete list output" in capsys.readouterr().out
 
 
 def test_manager_off_is_reported(tmp_path):

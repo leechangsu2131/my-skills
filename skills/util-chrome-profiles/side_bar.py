@@ -33,6 +33,7 @@ KIND = {
     "stopped": ("⏸", "소진", "#89939e"),
     "run": ("✍", "답하는 중", "#5e9de6"), "done": ("✅", "끝남", "#63b883"),
     "idle": ("💤", "빈 창·닫힘", "#76808b"), "unread": ("…", "상태 읽는 중", "#89939e"),
+    "fresh": ("🆕", "새 일 받기", "#77c9c5"),
 }
 _EDGE_PREFIX_RE = re.compile(r"^edge[\s·:|\-(]*", re.I)
 _AI_PREFIX_RE = re.compile(r"^(?:claude|codex|gemini|chatgpt)(?:[-_ ]*web)?[-_ ]+", re.I)   # 'claude-web-171' → '171'(ISSUE-165)
@@ -72,14 +73,15 @@ def is_stopped(card: dict) -> bool:
 
 def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict] | None = None) -> dict:
     """현황판 카드에서 한 줄 표시 정보를 고른다."""
-    kind = card.get("kind", "idle")
+    kind = "fresh" if card.get("fresh") else card.get("kind", "idle")
     work_text = str(card.get("work", {})) + " " + str(card.get("chat_title", "")) + " " + " ".join(
         str(r.get("text", "")) for r in (todos or []) if r.get("key") == card.get("key"))
     if not card.get("open") and not card.get("finished"):   # 닫힌 창은 답을 못 읽음 — 제목 끝 ✅(ISSUE-141)로 트리와 같게(ISSUE-160)
         last_title = (card.get("closed") or {}).get("title") or (card.get("recent") or {}).get("title") or card.get("chat_title")
         if str(last_title or "").rstrip().endswith("✅"):
             card = {**card, "finished": True}
-    if is_stopped(card): key = "stopped"   # 소진이 먼저 — 제목에 MR·검토가 있어도 🔍 로 숨지 않게(ISSUE-166)
+    if card.get("fresh"): key = "fresh"
+    elif is_stopped(card): key = "stopped"   # 소진이 먼저 — 제목에 MR·검토가 있어도 🔍 로 숨지 않게(ISSUE-166)
     elif kind == "ask": key = "ask"
     elif not card.get("finished") and any(t in work_text for t in ("PR 올림", "합칠 준비", "합칠 것", "검토 통과")): key = "merge"
     elif not card.get("finished") and any(t in work_text for t in ("검토", "MR", "PR")): key = "review"
@@ -95,6 +97,10 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
     # 창이 닫혀 있어도 작업 대화(닫을 때 적은 제목 → 기억한 작업 대화) 제목을 보인다(ISSUE-131·132)
     task = card.get("chat_title") or (card.get("work") or {}).get("doing", "") or closed_title or recent_title
     note = card.get("kind_note", "")
+    left_title = str((card.get("left_chat") or {}).get("title") or "")
+    if left_title and key == "idle":   # 빈 새 대화가 떠 있어도 하던 대화가 보이게(ISSUE-229)
+        task = f"↩ {left_title}"
+        note = "빈 새 대화가 떠 있음 — 목록 맨 위에 하던 대화가 있어요"
     hour = ""
     if key == "stopped":
         when = card.get("pause") or note
@@ -104,9 +110,11 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
     if now and not re.search(rf"(?<![A-Za-z0-9]){re.escape(now)}(?![0-9])", str(task), re.I):
         task = f"{now} · {task}" if task else now
     task = " ".join(str(task).split())[:46]
-    text = f"{icon} " + " · ".join(x for x in (who, task) if x)   # 요청 아이콘을 맨 앞에 — 좁은 띠에서 잘리지 않게
+    text = f"🆕 {who} · 새 일 받기" if card.get("fresh") else f"{icon} " + " · ".join(x for x in (who, task) if x)
     recents = [str(r.get("title") or "") for r in card.get("recents", [])[:3] if r.get("title")]
     header = f"{text} · {label}" + (f" · {card['pause']}" if card.get("pause") else "")
+    if card.get("fresh"):
+        header = f"🆕 {who} · 새 일 받기\n지난 일: {card.get('chat_title') or (card.get('closed') or {}).get('title') or (card.get('recent') or {}).get('title') or '(제목 없음)'}"
     if note and note not in header:
         header += f" — {note}"
     tip_lines = [header]
@@ -1520,9 +1528,14 @@ class SideBar(QWidget):
         has_q_actions = bool(q_rows) and (
             hasattr(self.manager, "line_up_remove") or hasattr(self.manager, "line_up_move")
         )
-        if not can_drag and not has_q_actions:
+        card = next((c for g in state.get("groups", []) for c in g.get("cards", []) if c.get("key") == key), {})
+        if not can_drag and not has_q_actions and not card.get("fresh"):
             return
         menu = QMenu(self)
+        if card.get("fresh"):
+            menu.addAction("지난 대화 열기", lambda: self.manager.side_bar_activate({"key": key, "hwnd": int(card.get("hwnd") or 0)}))
+            menu.addAction("이 대화는 아직 안 끝남", lambda: self.manager.mark_not_fresh(key))
+            menu.addSeparator()
         if has_q_actions:
             peers = self._same_group_accounts(key, group_name, state)
             q_menu = menu.addMenu("차례 보기·빼기")
@@ -1723,7 +1736,7 @@ class SideBar(QWidget):
                                       self.collapsed, key=key, group_name=g_name, side_bar=self,
                                       is_open=bool(card.get("open")))
                         has_q_menu = bool(info.get("queue_count")) and has_q_menu_mgr
-                        if key and (can_drag or has_q_menu):   # 끌기를 몰라도 순서를 바꾸게(12-22 신고 '아래위로 옮겨지면')
+                        if key and (can_drag or has_q_menu or card.get("fresh")):   # 끌기를 몰라도 메뉴로 가능
                             row.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
                             row.customContextMenuRequested.connect(
                                 lambda pos, r=row: self._show_card_menu(r, pos))

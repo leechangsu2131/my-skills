@@ -55,6 +55,7 @@ import state_log  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
 import code_update  # noqa: E402
 import code_run  # noqa: E402
+import handoff_pc  # noqa: E402  (이 PC 에서 이어받기, ISSUE-242)
 import trial  # noqa: E402  (못 해 본 시험 맡기기, ISSUE-241)
 import shell_result  # noqa: E402
 import window_slots  # noqa: E402
@@ -8191,6 +8192,7 @@ class Manager(QMainWindow):
         self._auto_restarting = False
         self.code_timer = QTimer(self)   # 켠 뒤 코드가 바뀌었는지 1분마다(ISSUE-075)
         self.code_timer.timeout.connect(lambda: self.timed("code_check", self.check_code_update))
+        self.code_timer.timeout.connect(self.check_handoffs)
         self.code_timer.start(60_000)
         if self.clean_saved_project_titles():
             self.save()
@@ -19140,6 +19142,7 @@ class Manager(QMainWindow):
             "check": check,
             "commands": commands,
             "trial": self.trial_button(target["url"], full),
+            "handoff": self.handoff_button(target["url"], full),
             "recommend_text": self._recommend_text_for_group(target["group"]),
         }
         if queue is not None and target["url"]:
@@ -19175,6 +19178,7 @@ class Manager(QMainWindow):
                 on_open=lambda it: self.side_bar_activate(it),
                 on_run=self.run_commands_from_card,
                 on_trial=self.trial_from_card,
+                on_handoff=self.handoff_from_card,
                 on_later=self._snooze_answer,
                 on_next=lambda: self._build_answer_item(None),
                 on_assign=self._send_assign_from_card,
@@ -21878,6 +21882,64 @@ class Manager(QMainWindow):
             self.reply_from_dashboard(hwnd, trial.message(output), url)
         if not ok:
             trial.save(self._trials_path(), url, None)   # 까닭을 보셨으니 다시 맡길 수 있게
+
+    # ───── 웹 작업자가 못 하는 일을 이 PC 의 코덱스가 이어받기 (ISSUE-242) ─────
+    def _handoffs_dir(self) -> Path:
+        return data_dir(SKILL) / "handoffs"
+
+    def handoff_button(self, url: str, full: str) -> dict | None:
+        found = handoff_pc.find(full) if url else None
+        return handoff_pc.button(found, handoff_pc.latest(self._handoffs_dir(), url, reply_mark(full))) if url else None
+
+    def handoff_from_card(self, item: dict) -> dict | None:
+        """단추를 누름 — 끝난 것이 있으면 결과를, 없으면 이어받을 글을 보인 뒤 따로 도는 프로그램을 띄운다."""
+        url, full, hwnd = str(item.get("url") or ""), str(item.get("reply_full") or ""), int(item.get("hwnd") or 0)
+        folder, mark, found = self._handoffs_dir(), reply_mark(full), handoff_pc.find(full)
+        job = handoff_pc.latest(folder, url, mark)
+        now = handoff_pc.state(job) if job else ""
+        if now in ("ok", "failed"):
+            self._show_handoff_result(hwnd, url, job, now == "ok")
+        elif now != "running" and found and hwnd in self.windows:
+            repo = self.group_repo(self.windows[hwnd]["key"])
+            if repo is None or not (repo / ".git").exists():
+                self.popup.show_text("이 그룹에 연결된 저장소가 이 PC 에 없어 이어받지 못합니다.", 5)
+                return self.handoff_button(url, full)
+            block = {"title": "이 PC 에서 이어받기", "lang": "저장(push)·합치기·배포는 안 함 — 총괄이 검토해 올림", "code": found["text"]}
+            dlg = code_run.make_preview_dialog(self, block, repo, "코덱스", [])
+            dlg.raise_()
+            dlg.activateWindow()
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                started = handoff_pc.start(folder, repo, found, url=url, mark=mark, label=self.label(hwnd))
+                automation_log("이어받기 시작", [f"{started['label']} {started['task']} — {started['folder']} (ISSUE-242)"])
+        return self.handoff_button(url, full)
+
+    def _show_handoff_result(self, hwnd: int, url: str, job: dict, ok: bool) -> None:
+        folder = self._handoffs_dir()
+        text = f"폴더: {job['folder']}\n총괄(Claude Code)에게 '이어받은 것 봐줘'라고 하시면 검토해 저장합니다.\n\n{job.get('output') or ''}"
+        dlg = code_run.make_result_dialog(self, job["label"], "코덱스", job["repo"], job.get("code"), text, can_send=ok and hwnd in self.windows,
+                                          failed="" if ok else str(job.get("why") or "도중에 꺼짐"))
+        dlg.raise_()
+        dlg.activateWindow()
+        if dlg.exec() == QDialog.DialogCode.Accepted and getattr(dlg, "send_requested", False):
+            self.reply_from_dashboard(hwnd, handoff_pc.message(job), url)
+        if not ok:
+            handoff_pc.write(folder, {**job, "state": "seen"})   # 다시 맡길 수 있게(기록은 list 에 남음)
+
+    def check_handoffs(self) -> None:
+        """끝난 것을 한 번만 알리고 떠 있는 카드의 단추를 바꾼다."""
+        folder = self._handoffs_dir()
+        for job in handoff_pc.load(folder):
+            now = handoff_pc.state(job)
+            if job.get("told") or now not in ("ok", "failed"):
+                continue
+            handoff_pc.write(folder, {**job, "told": True})
+            said = "끝" if now == "ok" else f"안 됨({job.get('why') or '도중에 꺼짐'})"
+            confirm_signal(242, f"이어받기 {said}: {job['label']} {job.get('task') or ''}", cooldown=0)
+            self.popup.show_text(f"💻 {job['label']} {job.get('task') or ''} 이어받기 {said[:80]} — 답 카드에서 결과 보기", 6)
+            card = getattr(self, "answer_card", None)
+            shown = (getattr(card, "_item", None) or {}) if card is not None else {}
+            if shown.get("url") == job.get("url"):
+                card.set_handoff(self.handoff_button(job["url"], str(shown.get("reply_full") or "")))
 
     def _run_code_block(self, fg: int, block: dict) -> bool:
         """미리보기에서 확인하면 뒤에서 실행하고 True, 취소하면 False."""

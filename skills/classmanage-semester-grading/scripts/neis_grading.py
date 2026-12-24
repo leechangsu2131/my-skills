@@ -9,7 +9,7 @@
   python neis_grading.py comments --in 교과평어.md   [--subjects …] [--apply --confirm APPLY_NEIS]
   python neis_grading.py behavior --in 행동특성.md   [--apply --confirm APPLY_NEIS]
   python neis_grading.py creative --in 창체.md       [--apply --confirm APPLY_NEIS]
-  python neis_grading.py bulk [--apply --confirm APPLY_NEIS]   [교과학습발달상황] {일괄저장} — 학생별 '2학기'만 체크(평어를 다 넣은 뒤)
+  python neis_grading.py bulk [--newline] [--apply --confirm APPLY_NEIS]   [교과학습발달상황] {일괄저장} — 학생별 '2학기'만 체크(평어를 다 넣은 뒤). --newline 은 1·2학기 글 사이를 줄바꿈으로
   python neis_grading.py cumulative [--in 누가기록.md [--show] [--apply --confirm APPLY_NEIS]]   행동특성 누가기록(학생마다 날짜별 줄 추가)
 
 먼저 교사가 9222 Chrome(admin-neis-bot/launch_chrome.bat — 저장된 프로필 %LOCALAPPDATA%\\my-skills\\chrome-9222)에서 나이스에 로그인하고 해당 화면을 연다(메뉴 경로는 status 가 알려 줌).
@@ -972,11 +972,40 @@ def bulk_rows(tab: Tab) -> list[dict]:
       return rowsOf(d, ['stdntCd','sbjtNm','sbjtCd','gnrlzOpiCn1','gnrlzOpiCn2','gnrlzOpiCn']);""")
 
 
+def bulk_plan(rows: list[dict], newline: bool = False) -> dict:
+    """일괄저장 뒤 있어야 할 글을 줄마다 정한다(화면을 안 만지는 순수 함수).
+    want: 줄 → 글, add: 2학기 글을 새로 붙일 줄, rebreak: 이미 붙은 글의 사이만 줄바꿈으로 바꿀 줄,
+    merged: 이미 2학기 글이 있는 줄, twice: 2학기 글이 두 번 이상 든 줄, odd: 모양이 달라 줄바꿈으로 못 바꾸는 줄."""
+    s = lambda v: str(v or "").replace("\r\n", "\n").strip()
+    out = {"want": {}, "add": [], "rebreak": [], "merged": [], "twice": [], "odd": []}
+    for i, r in enumerate(rows):
+        now, first, second = s(r["gnrlzOpiCn"]), s(r["gnrlzOpiCn1"]), s(r["gnrlzOpiCn2"])
+        out["want"][i] = now
+        if not second:
+            continue
+        if second not in now:
+            out["add"].append(i)
+            out["want"][i] = f"{now}{chr(10) if newline else ' '}{second}".strip()
+            continue
+        out["merged"].append(i)
+        if now.count(second) > (first.count(second) if first else 0) + 1:
+            out["twice"].append(i)
+        elif newline and first and now != f"{first}\n{second}":
+            # 사이가 빈칸뿐인 '1학기 + 2학기'만 바꾼다. 학생부에서 따로 고친 글은 건드리지 않는다
+            if now.startswith(first) and now.endswith(second) and not now[len(first):len(now) - len(second)].strip():
+                out["rebreak"].append(i)
+                out["want"][i] = f"{first}\n{second}"
+            else:
+                out["odd"].append(i)
+    return out
+
+
 def cmd_bulk(args, term):
     """[교과학습발달상황] {일괄저장} — 학생별 '2학기'만 체크(1학기는 1학기 말에 이미 일괄저장해 둠, 12-16 실측).
     체크하면 줄마다 지금 학생부 글 뒤에 ' ' + 2학기 글을 붙인다(2학기 글이 없는 줄도 빈칸이 붙어 → 원래대로 되돌림).
     [일괄저장]은 학생별 모드에서 글이 있는 모든 줄을 다시 쓴다. 이미 2학기 글이 들어간 줄이 있으면 체크는 겹치므로
-    아직 안 붙은 줄만 같은 모양으로 직접 넣는다(늦게 들어온 전담 평어 등 — 다시 돌려도 겹치지 않음)."""
+    아직 안 붙은 줄만 같은 모양으로 직접 넣는다(늦게 들어온 전담 평어 등 — 다시 돌려도 겹치지 않음).
+    --newline: 두 학기 글 사이를 줄바꿈으로. 이미 빈칸으로 붙은 줄도 사이만 바꾼다(체크 없이 글을 직접 넣어 겹치지 않음, 12-24 171줄 실측)."""
     tab = open_own_tab()
     n = bulk_popup(tab)
     if n == -1:
@@ -985,7 +1014,10 @@ def cmd_bulk(args, term):
         raise SystemExit("팝업에 저장 안 한 고침·체크가 있습니다 — 팝업을 [닫기] 한 뒤 다시")
     before = bulk_rows(tab)
     s = lambda v: str(v or "").replace("\r\n", "\n").strip()
-    merged = [r for r in before if s(r["gnrlzOpiCn2"]) and s(r["gnrlzOpiCn2"]) in s(r["gnrlzOpiCn"])]
+    plan_ = bulk_plan(before, args.newline)
+    want, merged = plan_["want"], plan_["merged"]
+    todo = sorted(plan_["add"] + plan_["rebreak"])
+    names = lambda idx: ", ".join(f"{before[i]['sbjtNm']} {before[i]['stdntCd']}번" for i in idx)
     by_subj: dict = {}
     for r in before:
         e = by_subj.setdefault(r["sbjtNm"], [0, 0])
@@ -995,15 +1027,19 @@ def cmd_bulk(args, term):
     empty2 = [f"{r['sbjtNm']} {r['stdntCd']}번" for r in before if not s(r["gnrlzOpiCn2"])]
     if empty2:
         log(f"  2학기 글 없음(1학기 글 그대로 둠): {', '.join(empty2)}")
-    todo = [i for i, r in enumerate(before) if s(r["gnrlzOpiCn2"]) and r not in merged]
-    want = {i: (f"{s(r['gnrlzOpiCn'])} {s(r['gnrlzOpiCn2'])}" if i in todo else s(r["gnrlzOpiCn"])) for i, r in enumerate(before)}
-    if merged:
-        # 이미 붙은 줄이 있으면 '2학기' 전체 체크는 겹친다 → 아직 안 붙은 줄만 같은 모양(지금 글 + ' ' + 2학기 글)으로 직접 넣는다(2026-12-18 영어 1줄)
-        log(f"  이미 2학기 글이 붙은 줄 {len(merged)}개는 그대로 — 안 붙은 줄만: "
-            + (", ".join(f"{before[i]['sbjtNm']} {before[i]['stdntCd']}번" for i in todo) or "없음"))
+    if plan_["twice"]:
+        log(f"  ⚠ 2학기 글이 두 번 든 줄(그대로 둠 — 화면에서 고쳐 주세요): {names(plan_['twice'])}")
+    if plan_["odd"]:
+        log(f"  ⚠ '1학기 글 + 2학기 글' 모양이 아니라 줄바꿈으로 못 바꾼 줄(그대로 둠): {names(plan_['odd'])}")
+    if args.newline:
+        log(f"  줄바꿈으로 잇기: 새로 붙일 줄 {len(plan_['add'])}개, 사이만 바꿀 줄 {len(plan_['rebreak'])}개")
+    if merged or args.newline:
+        # 이미 붙은 줄이 있으면 '2학기' 전체 체크는 겹친다 → 고칠 줄만 직접 넣는다(2026-12-18 영어 1줄)
+        if merged and not args.newline:
+            log(f"  이미 2학기 글이 붙은 줄 {len(merged)}개는 그대로 — 안 붙은 줄만: {names(todo) or '없음'}")
         if not todo:
             tab.js(BULK_JS + "bulkApp().lookup('btnCancel').click(); return 1;")
-            log("[끝] 붙일 줄 없음 — 팝업 닫음")
+            log("[끝] 고칠 줄 없음 — 팝업 닫음")
             return
         js = f"""const p = bulkApp(), d = p.lookup({json.dumps(BULK_DS)});
           const W ={json.dumps({str(i): want[i] for i in todo}, ensure_ascii=False)};
@@ -1019,7 +1055,7 @@ def cmd_bulk(args, term):
     bad = [i for i, t in enumerate(got["out"]) if s(t) != want[i]]
     sizes = [neis_size(t) for t in got["out"]]
     big = max(sizes, key=lambda x: x[1]) if sizes else (0, 0)
-    log(f"  '2학기' 체크 뒤: 바뀌는 줄 {sum(1 for i, r in enumerate(before) if want[i] != s(r['gnrlzOpiCn']))}개, "
+    log(f"  넣은 뒤: 바뀌는 줄 {sum(1 for i, r in enumerate(before) if want[i] != s(r['gnrlzOpiCn']))}개, "
         f"가장 긴 글 {big[0]}자/{big[1]}바이트, 예상과 다른 줄 {len(bad)}개" + (f", 알림 {got['msgs']}" if got["msgs"] else ""))
 
     def undo():
@@ -1365,6 +1401,7 @@ def main():
     p.add_argument("--apply", action="store_true")
     p.add_argument("--confirm", default="")
     p = sub.add_parser("bulk", help="[교과학습발달상황] {일괄저장}: 학생별 '2학기'만 체크(학기말종합의견을 다 넣은 뒤)")
+    p.add_argument("--newline", action="store_true", help="1·2학기 글 사이를 빈칸 대신 줄바꿈으로(이미 붙은 줄도 사이만 바꿈)")
     p.add_argument("--apply", action="store_true")
     p.add_argument("--confirm", default="")
     p = sub.add_parser("cumulative", help="행동특성 누가기록: --in 없으면 읽기(백업), --in 초안\\누가기록.md 면 [확인] 학생의 새 줄 미리보기·저장")

@@ -248,6 +248,33 @@ def find_usb() -> pathlib.Path:
     return hit[0]
 
 
+def eject(usb: pathlib.Path) -> bool:
+    """USB 안전하게 꺼내기. 다른 프로그램이 쓰고 있으면(잠그기 실패) 억지로 빼지 않고 False."""
+    import ctypes
+    from ctypes import wintypes as w
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.restype = w.HANDLE
+    k.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE]
+    k.DeviceIoControl.argtypes = [w.HANDLE, w.DWORD, w.LPVOID, w.DWORD, w.LPVOID, w.DWORD, w.LPVOID, w.LPVOID]
+    k.CloseHandle.argtypes = [w.HANDLE]
+    drive = usb.drive
+    if k.GetDriveTypeW(drive + "\\") != 2:        # 이동식만
+        return False
+    h = k.CreateFileW(rf"\\.\{drive}", 0xC0000000, 3, None, 3, 0, None)
+    if h in (None, w.HANDLE(-1).value):
+        return False
+    try:
+        def io(code):
+            return bool(k.DeviceIoControl(h, code, None, 0, None, 0, ctypes.byref(w.DWORD()), None))
+        for _ in range(10):
+            if io(0x90018):                        # FSCTL_LOCK_VOLUME
+                return io(0x90020) and io(0x2D4808)  # DISMOUNT → IOCTL_STORAGE_EJECT_MEDIA
+            time.sleep(0.5)
+        return False
+    finally:
+        k.CloseHandle(h)
+
+
 def clean(s: str) -> str:
     return re.sub(r"\s+", "_", re.sub(r'[\\/:*?"<>|]', "", s)).strip("._") or "출력"
 
@@ -288,6 +315,7 @@ def main() -> None:
     ap.add_argument("--brim", type=float, help="mm. 안 주면 가늘고 높은 부품이 있을 때만 4")
     ap.add_argument("--support", action="store_true")
     ap.add_argument("--usb")
+    ap.add_argument("--no-eject", action="store_true", help="저장 뒤 USB 를 꺼내지 않음")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     files = list(a.files) + (from_chat(a.chat) if a.chat else [])
@@ -335,6 +363,9 @@ def main() -> None:
                 print("  ⚠ 첫 층이 판 끝에 너무 가까움")
             if r["warn"]:
                 print(f"  ⚠ 뱀부 스튜디오: {r['warn']}")
+    if usb and not a.no_eject:
+        print("⏏ USB 를 꺼냈음 — 뽑아도 됨" if eject(usb) else
+              "⚠ USB 를 못 꺼냄(다른 프로그램이 쓰는 중) — 파일은 저장됨. 탐색기 창을 닫고 직접 꺼내기")
 
 
 if __name__ == "__main__":

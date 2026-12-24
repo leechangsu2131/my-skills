@@ -171,6 +171,12 @@ def main() -> None:
     a = ap.parse_args()
     if a.fetch:
         git("fetch", "--all", "--prune")
+    try:
+        import env_watch
+        if env_watch.pending():
+            print(env_watch.pending() + "\n")
+    except Exception:  # noqa: BLE001 — .env 가 없는 곳(웹 작업자 등)
+        pass
     failed = run_failures()
     if failed:
         print(f"🤖 대신 돌리기 실패 {failed}건을 아직 안 봄 → python skills/util-chrome-profiles/code_run.py failures\n")

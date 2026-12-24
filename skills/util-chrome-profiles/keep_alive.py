@@ -517,10 +517,21 @@ def run_once(
     return (False, reason2)
 
 
+def _watch_env(root: Path) -> None:
+    """5분마다 도는 김에 중앙 .env 가 옛 모양으로 돌아갔는지도 본다(tools/env_watch.py). 실패해도 되살리기에는 영향 없음."""
+    try:
+        sys.path.insert(0, str(HERE.parents[1] / "tools"))
+        import env_watch
+        env_watch.watch()
+    except Exception as exc:  # noqa: BLE001
+        _append_error_log(root, f".env 살피기 실패 {type(exc).__name__}: {exc}")
+
+
 def main() -> int:
     root = _default_data_dir()
     try:
         run_once(base_dir=root)
+        _watch_env(root)
         return 0
     except Exception as exc:
         try:

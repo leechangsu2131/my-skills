@@ -7,10 +7,11 @@
     README.txt   시각·종류·PC·어느 수업 화면이었나·선생님이 적은 글 (사람이 읽는 용)
     state.json   같은 내용을 기계가 읽게 + 화면 상태 + 서버 상태(비밀값 없음)
     errors.txt   (문제 신고만) 최근 30분 서버 오류 + 화면(브라우저) 오류
+    screen.png   보내기를 누른 때의 PC 화면 전체(교사 결정 12-25). 못 찍으면 README 에 까닭만 적고 신고는 저장한다
     처리됨.txt    Claude 가 읽고 처리했다는 표시(없으면 아직 안 본 것)
 
-학생 정보: 수업 메모·녹음·학생 이름은 **자동으로 붙이지 않는다**. 화면이 보내는 값도 허용 목록 낱말만 받는다.
-선생님이 글에 학생 이름을 적었을 수 있어 이 폴더는 저장소에 올리지 않고, ISSUES 로 옮길 때는 '학생A' 로 바꾼다.
+학생 정보: 글 파일에는 수업 메모·녹음·학생 이름을 **자동으로 붙이지 않는다**. 화면이 보내는 값도 허용 목록 낱말만 받는다.
+화면 사진과 선생님 글에는 학생 이름이 있을 수 있어 이 폴더는 저장소에 올리지 않고, ISSUES 로 옮길 때는 '학생A' 로 바꾼다.
 
     python feedback.py list [--all]          안 본 신고·제안 목록(--all: 처리한 것까지)
     python feedback.py show <번호>            한 건 전체
@@ -40,6 +41,7 @@ MAX_DETAIL_LEN = 1500    # 서버 오류의 호출 기록 길이
 ERROR_MINUTES = 30       # 문제 신고에 붙일 서버 오류 범위
 KEEP_DONE = 100          # 처리한 것은 이만큼만 남김(안 본 것은 절대 안 지움)
 DONE_FILE = "처리됨.txt"
+SCREEN_FILE = "screen.png"
 ID_RE = re.compile(r"^\d{8}-\d{6}-(?:report|idea)(?:-\d+)?$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _VIEWPORT_RE = re.compile(r"^\d{2,5}x\d{2,5}$")
@@ -126,6 +128,23 @@ def clean_client(raw) -> dict:
     return out
 
 
+def grab_screen(path: Path) -> None:
+    """지금 PC 화면(모니터 모두)을 PNG 로. 못 찍으면 예외."""
+    from PIL import ImageGrab
+    ImageGrab.grab(all_screens=True).save(path, "PNG")
+
+
+def _screen_note(folder: Path, grab) -> str:
+    """사진을 찍고 README 에 적을 한 줄. 사진 때문에 신고가 막히지 않게 실패는 글로만 남긴다."""
+    path = folder / SCREEN_FILE
+    try:
+        grab(path)
+        return SCREEN_FILE
+    except Exception as exc:   # Pillow 없음·화면 잠김 등
+        path.unlink(missing_ok=True)
+        return f"못 찍음 ({_one_line(f'{type(exc).__name__}: {exc}', 150)})"
+
+
 def _make_folder(base: Path, stamp: str, kind: str, max_tries: int = 50) -> Path:
     for i in range(1, max_tries + 1):
         cand = base / (f"{stamp}-{kind}" if i == 1 else f"{stamp}-{kind}-{i}")
@@ -157,8 +176,9 @@ def _errors_text(errors: list[dict], page_errors: list[str], minutes: int) -> st
 
 
 def save(base_dir: Path, body: dict, *, server_info: dict | None = None, errors: list[dict] | None = None,
-         now: datetime | None = None, keep_done: int = KEEP_DONE) -> dict:
-    """신고·제안 한 건을 base_dir/feedback/<시각>-<종류>/ 에 저장한다. 잘못된 입력은 ValueError(저장 안 함)."""
+         now: datetime | None = None, keep_done: int = KEEP_DONE, grab=None) -> dict:
+    """신고·제안 한 건을 base_dir/feedback/<시각>-<종류>/ 에 저장한다. 잘못된 입력은 ValueError(저장 안 함).
+    grab(경로) 을 주면 화면 사진도 넣는다(서버는 grab_screen)."""
     if not isinstance(body, dict):
         raise ValueError("보낸 모양이 잘못됐어요.")
     kind = body.get("kind")
@@ -179,6 +199,7 @@ def save(base_dir: Path, body: dict, *, server_info: dict | None = None, errors:
     base.mkdir(parents=True, exist_ok=True)
     folder = _make_folder(base, now_dt.strftime("%Y%m%d-%H%M%S"), kind)
     try:
+        screen = [f"화면 사진: {_screen_note(folder, grab)}"] if grab else []   # 화면이 바뀌기 전에 맨 먼저
         created = now_dt.strftime("%Y-%m-%d %H:%M:%S")
         pc = platform.node()
 
@@ -187,7 +208,7 @@ def save(base_dir: Path, body: dict, *, server_info: dict | None = None, errors:
         _write_text(folder / "state.json", json.dumps(state, ensure_ascii=False, indent=2))
         _write_text(folder / "README.txt", "\n".join([
             f"종류: {KINDS[kind]}", f"시각: {created}", f"PC: {pc}", f"그때 화면: {_lesson_line(client)}",
-            f"번호: {folder.name}", "", text or "(글 없음 — 화면·오류 기록만 남김)"]) + "\n")
+            f"번호: {folder.name}", *screen, "", text or "(글 없음 — 화면·오류 기록만 남김)"]) + "\n")
         if kind == "report":
             _write_text(folder / "errors.txt", _errors_text(errors or [], client.get("page_errors", []), ERROR_MINUTES))
     except BaseException:
@@ -290,6 +311,8 @@ def main(argv: list[str] | None = None) -> int:
                 if (folder / name).is_file():
                     print(f"──── {name}\n{(folder / name).read_text(encoding='utf-8')}")
             print(f"──── state.json\n{(folder / 'state.json').read_text(encoding='utf-8')}")
+            if (folder / SCREEN_FILE).is_file():
+                print(f"──── 화면 사진\n{folder / SCREEN_FILE}")
         else:
             mark_done(base, args.id, " ".join(args.note))
             print(f"처리 표시했어요: {args.id}")

@@ -180,12 +180,39 @@ def test_cli_list_show_done(tmp_path, monkeypatch, capsys):
     assert feedback.main(["show", "../x"]) == 1
 
 
+# ── 화면 사진 (교사 결정 12-25) ──
+@pytest.mark.parametrize("kind", ["report", "idea"])
+def test_screen_photo_is_saved_and_noted(tmp_path, kind):
+    out = feedback.save(tmp_path, {"kind": kind, "text": "가"}, now=NOW, grab=lambda p: p.write_bytes(b"png"))
+    folder = tmp_path / "feedback" / out["id"]
+    assert (folder / "screen.png").read_bytes() == b"png"
+    assert "화면 사진: screen.png" in (folder / "README.txt").read_text(encoding="utf-8")
+
+
+def test_screen_photo_failure_still_saves_report(tmp_path):
+    def broken(path):
+        path.write_bytes(b"half")
+        raise OSError("screen grab failed")
+    out = feedback.save(tmp_path, {"kind": "report", "text": "가"}, now=NOW, grab=broken)
+    folder = tmp_path / "feedback" / out["id"]
+    assert not (folder / "screen.png").exists() and (folder / "errors.txt").is_file()
+    assert "못 찍음 (OSError: screen grab failed)" in (folder / "README.txt").read_text(encoding="utf-8")
+
+
+def test_rejected_input_takes_no_photo(tmp_path):
+    shots = []
+    with pytest.raises(ValueError):
+        feedback.save(tmp_path, {"kind": "idea", "text": ""}, grab=shots.append)
+    assert shots == []
+
+
 # ── 서버 연결 ──
 @pytest.fixture
 def server(tmp_path, monkeypatch):
     import assistant_server as app
     monkeypatch.setattr(app, "DATA", tmp_path)
     monkeypatch.setattr(app, "FEEDBACK_ERRORS", feedback.ErrorLog())
+    monkeypatch.setattr(feedback, "grab_screen", lambda path: path.write_bytes(b"png"))   # 시험이 진짜 화면을 찍지 않게
     srv = app._Server(("127.0.0.1", 0), app.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv, app, tmp_path
@@ -210,6 +237,7 @@ def test_server_saves_report_with_recent_server_error(server):
     assert code == 200 and j["status"] == "success" and j["kind"] == "report"
     folder = tmp / "feedback" / j["id"]
     assert "nothing-here" in (folder / "errors.txt").read_text(encoding="utf-8")
+    assert (folder / "screen.png").read_bytes() == b"png"
     server_info = json.loads((folder / "state.json").read_text(encoding="utf-8"))["server"]
     assert {"commit", "python", "schedule_backend", "supabase_keys", "ffmpeg"} <= set(server_info)
     assert isinstance(server_info["supabase_keys"], bool)

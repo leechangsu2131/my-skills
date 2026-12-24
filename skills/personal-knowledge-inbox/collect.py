@@ -16,6 +16,8 @@
   '통화 녹음…' 은 빼고, 처음 실행한 날 7일 전보다 오래된 파일도 뺀다. AUDIO_DIR 폴더는 처음 본 날 이미 있던 녹음을
   건너뛴다(휴대폰 동기화가 옛 녹음을 한꺼번에 올려도 클로바 한도를 쓰지 않게). 같은 이름·크기 녹음은 한 번만.
   AUDIO_DIR 폴더 안 `_처리됨.txt`(이름|크기 줄)를 여러 PC 가 함께 써서, 다른 PC 가 이미 맡은 녹음은 건너뛴다.
+- Windows 녹음기: <내 문서>/소리 녹음(영어 윈도우는 Sound Recordings, 다르면 .env PERSONAL_KNOWLEDGE_INBOX__RECORDER_DIR).
+  '녹음 (2)' 같은 이름이 되풀이되므로 시각을 붙인 사본(데이터 폴더 recorder/)으로 올린다. 300KB 미만은 뺀다.
 - 수업 비서 녹음: teacherlesson-assistant 데이터 폴더 sessions/<날짜>/*.webm (이 PC 에서 녹음한 것). 그 스킬의
   audio_export 로 MP3 를 만들어 같은 흐름에 태운다(.env PERSONAL_KNOWLEDGE_INBOX__LESSONS=0 이면 끔). 짧은 조각(300KB 미만)은 뺀다.
 - 선생님 혼자 그날 일·일기·만든 것을 말한 녹음(kind: 하루기록)은 00_Inbox 대신 personal-daily-intake inbox 에
@@ -173,6 +175,42 @@ def audio_dirs() -> list[Path]:
     """(카톡 받은 파일 폴더, [.env AUDIO_DIR 폴더들])."""
     extra = [Path(os.path.expandvars(x.strip())).expanduser() for x in cfg("AUDIO_DIR").split(";") if x.strip()]
     return [kakao_dir()] + extra
+
+
+def recorder_dir() -> Path | None:
+    """Windows 녹음기가 저장하는 폴더(없으면 None)."""
+    names = [env_dir("RECORDER_DIR")] if env_dir("RECORDER_DIR") else [documents_dir() / n for n in ("소리 녹음", "Sound Recordings", "Sound recordings")]
+    return next((d for d in names if d.is_dir()), None)
+
+
+def new_recorder(st: dict, now: float | None = None, log=print) -> list[Path]:
+    """Windows 녹음기 새 녹음. 녹음 중(30초 안에 바뀜)은 다음에, 처리한 뒤 이름만 바꾼 것(크기·시각 같음)은 뺀다."""
+    folder = recorder_dir()
+    if not folder:
+        return []
+    since = datetime.fromisoformat(st["baseline"]).timestamp()
+    now = time.time() if now is None else now
+    seen = {k.split("|", 1)[1] for k in st["files"] if "|" in k}
+    out = []
+    for p in sorted(folder.iterdir()):
+        if (p.suffix.lower() not in AUDIO_EXT or p.stat().st_mtime < since
+                or file_key(p).split("|", 1)[1] in seen):
+            continue
+        if now - p.stat().st_mtime < 30:
+            log(f"아직 녹음 중이거나 방금 끝남 — 30초 뒤 다시: {p.name}")
+        elif p.stat().st_size < LESSON_MIN_BYTES:
+            st["files"][file_key(p)] = "짧음"
+        else:
+            out.append(p)
+    return out
+
+
+def recorder_copy(p: Path) -> Path:
+    """시각을 붙인 사본 — 녹음기는 지운 이름('녹음 (2)')을 또 써서, 그대로 올리면 클로바의 옛 노트를 가져온다."""
+    out = data_dir() / "recorder" / f"{p.stem} {datetime.fromtimestamp(p.stat().st_mtime):%y%m%d_%H%M%S}{p.suffix}"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(p, out)
+    return out
 
 
 LEDGER = "_처리됨.txt"   # AUDIO_DIR 폴더 안 — 여러 PC 가 함께 보는 '맡은 녹음' 목록(이름|크기)
@@ -538,11 +576,39 @@ def send_daily(it: dict, ask=None, log=print) -> Path | None:
     return out
 
 
+def gpu_ready() -> bool:
+    """이 PC 그래픽카드로 받아쓸 수 있나 — 카드와 CUDA 라이브러리(pip nvidia-cublas-cu12·nvidia-cudnn-cu12)가 둘 다 있을 때."""
+    import site
+    dlls = [d for s in (*site.getsitepackages(), site.getusersitepackages()) for d in Path(s).glob("nvidia/*/bin")]
+    if not any((d / "cublas64_12.dll").is_file() for d in dlls):
+        return False
+    for d in dlls:   # ctranslate2 는 PATH 에서 찾는다
+        if str(d) not in os.environ["PATH"]:
+            os.environ["PATH"] = f"{d}{os.pathsep}{os.environ['PATH']}"
+    try:
+        import ctranslate2
+        import faster_whisper  # noqa: F401
+        return ctranslate2.get_cuda_device_count() > 0
+    except (ImportError, OSError, RuntimeError):
+        return False
+
+
+def gpu_segments(audio: Path, transcribe) -> list[dict]:
+    """큰 모델(large-v3)로 — 고쳐 쓰기 사전은 수업 비서 것."""
+    from faster_whisper import WhisperModel
+    hints, fixes = transcribe.load_words()
+    model = WhisperModel(cfg("WHISPER_GPU_MODEL", "large-v3"), device="cuda", compute_type="int8_float16")
+    segs, _ = model.transcribe(str(audio), language="ko", vad_filter=True, condition_on_previous_text=False,  # 같은 말 되풀이 막기
+                               initial_prompt=transcribe.build_hint(hints) or None)
+    return [{"start": s.start, "text": transcribe.apply_fixes(s.text.strip(), fixes)} for s in segs]
+
+
 def whisper_text(audio: Path) -> Path:
     sys.path.insert(0, str(SKILLS / "teacherlesson-assistant"))
     import transcribe  # 수업 비서와 같은 엔진·고쳐 쓰기 사전
-    run = transcribe.load_transcriber(cfg("WHISPER_MODEL", "small"))
-    segs = run(audio)
+    segs = gpu_segments(audio, transcribe) if gpu_ready() else transcribe.load_transcriber(cfg("WHISPER_MODEL", "small"))(audio)
+    if not segs:
+        raise RuntimeError("알아들은 말이 없음")
     out = data_dir() / "transcripts" / (audio.stem + ".txt")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(f"[{transcribe.fmt_time(s['start'])}] {s['text']}" for s in segs) + "\n", encoding="utf-8")
@@ -558,8 +624,11 @@ def open_clova(log=print, account: int = 1):
 
 
 def naver_login(account: int = 1) -> tuple[str, str] | None:
-    """클로바 자동 로그인용 — 중앙 .env 계정 모음의 NAVER_<번호>_ID·NAVER_<번호>_PW (없으면 None)."""
-    user, pw = cfg(f"NAVER_{account}_ID"), cfg(f"NAVER_{account}_PW")
+    """클로바 자동 로그인용 — 중앙 .env 계정 모음의 NAVER_<번호>_ID·NAVER_<번호>_PW (없으면 None).
+    옛 이름 NAVER_ID·NAVER_ID_2 도 읽는다 — .env 가 옛 사본으로 되돌아간 적 있음(12-25, ISSUE-013)."""
+    old = "" if account == 1 else f"_{account}"
+    user = cfg(f"NAVER_{account}_ID") or cfg(f"NAVER_ID{old}")
+    pw = cfg(f"NAVER_{account}_PW") or cfg(f"NAVER_PW{old}")
     return (user, pw) if user and pw else None
 
 
@@ -707,6 +776,14 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
         log(f"새 녹음: {a.name}")
         if engine == "whisper":
             run_whisper(st, it, ask, log)
+    for src in new_recorder(st, log=log):
+        copy = recorder_copy(src)
+        it = add_item(st, kind="녹음", source=copy.name, path=str(copy), title=src.stem, status="클로바 대기",
+                      size=copy.stat().st_size, recorded=datetime.fromtimestamp(src.stat().st_mtime).strftime("%Y-%m-%d"))
+        st["files"][file_key(src)] = it["no"]
+        log(f"새 녹음(Windows 녹음기): {src.name}")
+        if engine == "whisper":
+            run_whisper(st, it, ask, log)
     for src in new_lessons(st):
         try:
             mp3 = lesson_mp3(src)
@@ -721,6 +798,12 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
             run_whisper(st, it, ask, log)
     if engine == "clova":
         clova_step(st, log, factory=clova, app_notes=app_notes)
+        stuck = [it for it in st["items"] if it["kind"] == "녹음" and it["status"] == "클로바 대기" and it.get("error")
+                 and it.get("path") and Path(it["path"]).is_file()]
+        if stuck and gpu_ready():   # 로그인 막힘·남은 시간 모자람·180분 넘음 → 선생님을 기다리지 않고 이 PC 그래픽카드로
+            for it in stuck:
+                run_whisper(st, it, ask, log)
+                save_state(st)
 
     texts, keeps = new_drops(drop_dirs(), st)
     for t in texts:
@@ -799,6 +882,8 @@ def run_whisper(st: dict, it: dict, ask=None, log=print) -> None:
     log(f"  이 PC 에서 받아쓰는 중: {it['source']} (긴 녹음은 수십 분)")
     try:
         it.update(transcript=str(whisper_text(Path(it["path"]))), status="요약 대기", engine="whisper")
+        it.pop("error", None)
+        log(f"  이 PC 받아쓰기 끝: {it['source']}")
     except Exception as exc:  # noqa: BLE001
         it["status"], it["error"] = "클로바 대기", f"받아쓰기 실패: {str(exc)[:200]}"
         log(f"  받아쓰기 실패: {str(exc)[:120]}")
@@ -807,7 +892,7 @@ def run_whisper(st: dict, it: dict, ask=None, log=print) -> None:
 def plan_table(st: dict) -> str:
     rows = ["| 번호 | 종류 | 상태 | 제목 | domain | 제안·메모 |", "|---|---|---|---|---|---|"]
     for it in st["items"]:
-        if it["status"] in ("반영", "버림", "하루기록 보냄"):
+        if it["status"] in ("반영", "버림", "하루기록 보냄", "작업자에게 맡김"):
             continue
         title = "(민감 — 제목 숨김)" if it.get("sensitive") else it.get("title", "")
         note = it.get("verdict", "") + (f" — {it['reason']}" if it.get("reason") else "")
@@ -884,6 +969,64 @@ def keep_note_md(it: dict, body: str) -> str:
     return "\n".join(fm + ["---", "", f"# {it['title']}", ""]) + re.sub(r"\A# .+\n+", "", body)
 
 
+def note_md(it: dict) -> str:
+    """볼트에 넣을 노트 한 장(녹음 요약 또는 Keep 메모)."""
+    body = Path(it["draft"]).read_text(encoding="utf-8")
+    if it["kind"] == "Keep":
+        return keep_note_md(it, body)
+    fm, rest = split_frontmatter(body)
+    keep_keys = ["domain", "engine", "topic", "type"] + (["민감"] if fm.get("민감", "").lower() == "true" else [])
+    lines = [f"{k}: {fm[k]}" for k in keep_keys if fm.get(k)]
+    lines += [f"출처: {'이 PC 받아쓰기' if it.get('engine') == 'whisper' else '클로바노트'} {fm.get('kind', '녹음')} 녹음 ({recorded_date(it)}, {Path(it['source']).stem})"]
+    lines += verdict_lines(it)
+    return "---\n" + "\n".join(lines) + "\n---\n" + rest
+
+
+HANDOFF = """옵시디언 볼트(GitLab changsu4231/obsidian-vault)에 녹음 요약 노트 {n}개를 넣어 주세요. 먼저 볼트 CLAUDE.md → PKM_Rules/작업자_가이드.md 를 읽고 그 규칙대로 합니다.
+
+붙인 파일은 선생님이 녹음한 것을 받아써 AI 가 요약한 노트 초안입니다: {names}
+받아쓰기라 틀린 낱말이 있을 수 있습니다 — 뜻이 의심되면 지어내 고치지 말고 '선생님 확인'에 적어 주세요.
+
+할 일 (새 파일만 — 기존 노트는 고치지 않음):
+1. 초안마다 새 노트 하나. 폴더·머리말(domain·engine·type·topic)은 볼트 규칙에 맞게 고르고, 본문·`출처`·`민감` 은 그대로 둔다. '내 생각' 절은 선생님 자리라 비워 둔다.
+2. 볼트에서 이어지는 노트를 낱말로 찾아 한두 개만 `연결:` 로 잇는다. 거의 같은 노트가 이미 있으면 새로 만들지 말고 합칠 후보로 알린다.
+3. 넣을 값이 없어 보이는 것은 버리지 말고 `00_Inbox` 에 두고 까닭을 한 줄 적는다.
+
+새 파일만이니 가이드 규칙 4 대로 main 에 바로 올려도 됩니다. 결과는 `reports/작업관리/worklog/claude-web-{worker}.md` 와 TASKS 새 번호로 남기고, 끝에 `[상태] 하는 일 / 끝낸 것 / 다음 / 막힘` 한 줄을 붙여 주세요."""
+
+
+def handoff_notes(st: dict, log=print, send=None) -> int:
+    """요약이 끝난 녹음 노트를 옵시디언 작업자에게 한 대화로 맡긴다(교사 12-25). 수업 비서 녹음(hint)은 예전처럼 00_Inbox.
+    못 맡기면 0 — 줄이 '대기'로 남아 곧이어 00_Inbox 로 들어간다(잃지 않음). VAULT_HANDOFF=0 이면 끔."""
+    if cfg("VAULT_HANDOFF", "1") == "0":
+        return 0
+    ready = [it for it in st["items"] if it["kind"] == "녹음" and it["status"] == "대기" and it.get("draft") and not it.get("hint")]
+    if not ready:
+        return 0
+    folder = data_dir() / "handoff"
+    folder.mkdir(parents=True, exist_ok=True)
+    files = []
+    for it in ready:
+        f = folder / f"{it['no']:04d} {safe_name(it['title'])}.md"
+        f.write_text(note_md(it), encoding="utf-8")
+        files.append(f)
+    names = ", ".join(f"`{f.name}`" for f in files)
+    try:
+        if send is None:
+            sys.path.insert(0, str(SKILLS / "personal-daily-intake"))
+            from intake import send_vault_job as send  # 작업자 고르기·보내기는 그 스킬 것을 그대로
+        who = send(folder / f"{ready[0]['no']:04d}.txt", lambda worker: HANDOFF.format(n=len(files), names=names, worker=worker),
+                   f"옵시디언 볼트에 녹음 노트 {len(files)}개 추가", "총괄이 맡김 — 녹음 요약 노트 넣기(볼트는 옵시디언 작업자)",
+                   "새 녹음 노트 — 앞 대화와 다른 일", files, ("노트", "볼트"))
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 — 매니저 꺼짐·빈 작업자 없음
+        log(f"  작업자에게 못 맡김({str(exc)[:120]}) — 00_Inbox 에 직접 넣음")
+        return 0
+    for it in ready:
+        it.update(status="작업자에게 맡김", worker=who)
+        log(f"  ✉ 녹음 노트 → 옵시디언 작업자 {who}: {it['title']}")
+    return len(ready)
+
+
 def apply_items(st: dict, numbers: list[int], vault: Path, today: str | None = None) -> list[str]:
     inbox = vault / "00_Inbox"
     inbox.mkdir(exist_ok=True)
@@ -894,16 +1037,7 @@ def apply_items(st: dict, numbers: list[int], vault: Path, today: str | None = N
             continue
         if it.get("secret"):  # 운용지침: 볼트에 비밀값을 적지 않는다
             continue
-        body = Path(it["draft"]).read_text(encoding="utf-8")
-        if it["kind"] == "Keep":
-            md = keep_note_md(it, body)
-        else:
-            fm, rest = split_frontmatter(body)
-            keep_keys = ["domain", "engine", "topic", "type"] + (["민감"] if fm.get("민감", "").lower() == "true" else [])
-            lines = [f"{k}: {fm[k]}" for k in keep_keys if fm.get(k)]
-            lines += [f"출처: 클로바노트 {fm.get('kind', '녹음')} 녹음 ({recorded_date(it)}, {Path(it['source']).stem})"]
-            lines += verdict_lines(it)
-            md = "---\n" + "\n".join(lines) + "\n---\n" + rest
+        md = note_md(it)
         out, n = inbox / f"{safe_name(it['title'])}.md", 2
         while out.exists():
             out, n = inbox / f"{safe_name(it['title'])} {n}.md", n + 1
@@ -922,6 +1056,7 @@ def auto_inbox(st: dict, log=print, vault: Path | None = None) -> list[str]:
         if it["status"] == "대기" and it.get("secret"):
             it["status"] = "버림"
             log(f"  비밀값 메모는 넣지 않음({it['no']}번) — Keep 에서 지우고 키를 새로 발급하세요")
+    handoff_notes(st, log)
     try:
         vault = vault or vault_path()
     except SystemExit as exc:

@@ -588,7 +588,19 @@ def handoff_text(doc: Doc, acts: list, name: str, worker: str, source: str = "�
 
 
 def handoff_vault(md: Path, doc: Doc, acts: list, source: str = "녹음", run=None, lessons=(), note: str = "") -> str:
-    """볼트 몫을 옵시디언 그룹 작업자에게 새 대화로 맡긴다(util-worker-foreman pick → drafts → send).
+    """볼트 몫(하루 기록)을 옵시디언 그룹 작업자에게 맡긴다."""
+    folder = data_dir(SKILL) / "handoff"
+    folder.mkdir(parents=True, exist_ok=True)
+    sent_md = folder / f"{md.stem}.md"   # 매니저가 나중에 붙일 수 있어 옮기지 않을 자리에 — inbox 것은 route 가 done 으로 옮긴다
+    shutil.copy2(md, sent_md)
+    return send_vault_job(folder / f"{md.stem}.txt", lambda worker: handoff_text(doc, acts, md.name, worker, source, lessons, note),
+                          f"옵시디언 볼트에 {doc.date} 하루 기록 추가" + ("·수업 반성" if lessons else ""),
+                          "총괄이 맡김 — 하루 기록 자동 나눠 넣기(볼트 몫은 옵시디언 작업자)", "새 하루 기록 — 앞 대화와 다른 일",
+                          [sent_md, *lessons], ("하루 기록", "daily", "볼트"), run)
+
+
+def send_vault_job(txt: Path, make_text, subject: str, why: str, new_why: str, files=(), words=("볼트",), run=None) -> str:
+    """옵시디언 그룹 작업자에게 새 대화로 맡긴다(util-worker-foreman pick → drafts → send). personal-knowledge-inbox 도 씀.
     맡긴 작업자 이름을 돌려주고, 못 맡기면 RuntimeError(현황판이 없는 PC·빈 작업자 없음 등)."""
     import subprocess
     run = run or subprocess.run
@@ -598,22 +610,17 @@ def handoff_vault(md: Path, doc: Doc, acts: list, source: str = "녹음", run=No
                 errors="replace", timeout=420, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         return (r.stdout or "") + (r.stderr or "")
 
-    out = call("pick", "하루 기록", "daily", "볼트", "--group", VAULT_GROUP)
+    out = call("pick", *words, "--group", VAULT_GROUP)
     m = re.search(r"추천:\s*(\S+)\s*→", out)
     if not m:
         raise RuntimeError("맡길 옵시디언 작업자 없음 — " + (out.strip().splitlines() or ["pick 답 없음"])[-1][:120])
     ready = out.split("맡길 수 있음", 1)[-1].split("\n###", 1)[0]   # 하루 기록 전문 작업자가 비어 있으면 그 작업자(전문 → 추천 순)
-    expert = re.search(r"^- (\d+) .*전문: [^·\n]*하루 기록", ready, re.M)
+    expert = re.search(rf"^- (\d+) .*전문: [^·\n]*{re.escape(words[0])}", ready, re.M)
     worker = expert.group(1) if expert else m.group(1)
-    txt = data_dir(SKILL) / "handoff" / f"{md.stem}.txt"
     txt.parent.mkdir(parents=True, exist_ok=True)
-    sent_md = txt.with_suffix(".md")   # 매니저가 나중에 붙일 수 있어 옮기지 않을 자리에 — inbox 것은 route 가 done 으로 옮긴다
-    shutil.copy2(md, sent_md)
-    txt.write_text(handoff_text(doc, acts, md.name, worker, source, lessons, note), encoding="utf-8")
-    out = call("drafts", worker, "--new", "--subject", f"옵시디언 볼트에 {doc.date} 하루 기록 추가" + ("·수업 반성" if lessons else ""),
-               "--why", "총괄이 맡김 — 하루 기록 자동 나눠 넣기(볼트 몫은 옵시디언 작업자)",
-               "--new-why", "새 하루 기록 — 앞 대화와 다른 일", "--text-file", str(txt),
-               *[x for f in (sent_md, *lessons) for x in ("--file", str(Path(f).resolve()))], "--approve")
+    txt.write_text(make_text(worker), encoding="utf-8")
+    out = call("drafts", worker, "--new", "--subject", subject, "--why", why, "--new-why", new_why, "--text-file", str(txt),
+               *[x for f in files for x in ("--file", str(Path(f).resolve()))], "--approve")
     if "✋" in out:
         raise RuntimeError(f"{worker} 초안 막힘 — " + out[out.index("✋"):][:150])
     out = call("send", worker)

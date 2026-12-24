@@ -52,6 +52,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.delenv("PERSONAL_KNOWLEDGE_INBOX__DROP", raising=False)
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUDIO", "clova")
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX", "0")   # 넣기는 아래 시험에서 따로
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__VAULT_HANDOFF", "0")   # 시험이 진짜 작업자에게 보내지 않게
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__RECORDER_DIR", str(tmp_path / "recorder"))   # 진짜 녹음 폴더를 안 봄
+    monkeypatch.setattr(collect, "gpu_ready", lambda: False)   # 그래픽카드 있는 PC 에서도 진짜로 받아쓰지 않게
     return {"data": data, "kakao": kakao, "down": down, "vault": vault}
 
 
@@ -342,6 +345,7 @@ def test_daily_recording_goes_to_daily_intake_inbox(env, monkeypatch):
     t = env["data"] / "t.txt"
     t.write_text("일기. 오늘 창고 정리를 했다", encoding="utf-8")
     collect.add_item(st, kind="녹음", source="음성 261222_090000.m4a", title="t", transcript=str(t), status="요약 대기")
+    monkeypatch.syspath_prepend(str(collect.SKILLS / "personal-daily-intake"))
     import intake
     routed = []
     monkeypatch.setattr(intake, "route", lambda md, source, log: routed.append((md.name, source)) or 0)
@@ -458,7 +462,8 @@ def test_auto_login_rests_after_failure(tmp_path):
 
 
 def _clear_naver(monkeypatch):
-    for k in ["NAVER"] + [f"NAVER_{n}_{x}" for n in range(1, 5) for x in ("ID", "PW")]:
+    for k in ["NAVER", "NAVER_ID", "NAVER_PW"] + [f"NAVER_{n}_{x}" for n in range(1, 5) for x in ("ID", "PW")] + [
+            f"NAVER_{x}_{n}" for n in range(2, 5) for x in ("ID", "PW")]:
         monkeypatch.delenv(k, raising=False)
         monkeypatch.delenv(f"PERSONAL_KNOWLEDGE_INBOX__{k}", raising=False)
 
@@ -469,6 +474,94 @@ def test_naver_login_from_env(monkeypatch):
     assert collect.naver_login() is None
     monkeypatch.setenv("NAVER_1_PW", "x")
     assert collect.naver_login() == ("someone", "x")
+
+
+def test_naver_login_reads_old_names(monkeypatch):
+    """.env 가 옛 사본으로 되돌아가도 로그인된다(ISSUE-013)."""
+    _clear_naver(monkeypatch)
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_ID", "old")
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_PW", "x")
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_ID_2", "two")
+    assert collect.naver_login() == ("old", "x")
+    assert collect.naver_login(2) is None, "비밀번호가 비면 안 씀"
+
+
+def _recorder(tmp_path, name: str, data: bytes, ago: int = 3600) -> Path:
+    import time as _t
+    d = tmp_path / "recorder"
+    d.mkdir(exist_ok=True)
+    p = d / name
+    p.write_bytes(data)
+    os.utime(p, (_t.time() - ago,) * 2)
+    return p
+
+
+def test_windows_recorder_reused_name(env, tmp_path):
+    no_clova = lambda log=None: (_ for _ in ()).throw(RuntimeError("크롬 없음"))
+    run = lambda: collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=no_clova)
+    st = collect.load_state(env["data"] / "state.json")
+    p = _recorder(tmp_path, "녹음 (2).m4a", b"a" * 400_000)
+    _recorder(tmp_path, "녹음.m4a", b"a" * 1000)                       # 3초짜리
+    _recorder(tmp_path, "옛것.m4a", b"b" * 400_000, ago=90 * 86400)    # 기준일보다 앞
+    _recorder(tmp_path, "녹음 (3).m4a", b"c" * 400_000, ago=0)         # 아직 녹음 중
+    run()
+    assert len(st["items"]) == 1 and st["items"][0]["source"].startswith("녹음 (2) 2")
+    assert Path(st["items"][0]["path"]).is_file()
+    p.rename(p.with_name("연수.m4a"))                                   # 처리한 뒤 이름만 바꿈
+    run()
+    assert len(st["items"]) == 1
+    _recorder(tmp_path, "녹음 (2).m4a", b"d" * 500_000, ago=60)        # 같은 이름으로 새 녹음
+    run()
+    assert len({i["source"] for i in st["items"]}) == 2, "클로바에서 옛 노트와 섞이지 않게 이름이 달라야 함"
+
+
+def test_clova_login_blocked_falls_to_gpu(env, monkeypatch):
+    (env["kakao"] / "연수.m4a").write_bytes(b"x")
+    monkeypatch.setattr(collect, "gpu_ready", lambda: True)
+    out = env["data"] / "연수.txt"
+    out.write_text("[00:00] 질문 설계", encoding="utf-8")
+    monkeypatch.setattr(collect, "whisper_text", lambda p: out)
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=lambda log=None: (_ for _ in ()).throw(RuntimeError("2단계 인증")))
+    it = st["items"][0]
+    assert it["status"] == "대기" and it["engine"] == "whisper" and "error" not in it
+    assert "출처: 이 PC 받아쓰기 강의 녹음" in collect.note_md(it)
+
+
+def _ready(st, env, **kw):
+    d = env["data"] / f"d{len(st['items'])}.md"
+    d.write_text(collect.clean_answer(NOTE), encoding="utf-8")
+    return collect.add_item(st, kind="녹음", source="녹음 (2) 261225_063206.m4a", title="질문을 설계하면 수업이 깊어진다",
+                            draft=str(d), recorded="2026-12-25", **kw)
+
+
+def test_recording_note_goes_to_vault_worker(env, monkeypatch):
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX", "1")
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__VAULT_HANDOFF", "1")
+    monkeypatch.syspath_prepend(str(collect.SKILLS / "personal-daily-intake"))
+    import intake
+    sent = []
+    monkeypatch.setattr(intake, "send_vault_job", lambda txt, text, *a: sent.append((text("160"), a[3])) or "160")
+    st = {"items": []}
+    _ready(st, env)
+    _ready(st, env, hint="수업 비서 수업 녹음")
+    names = collect.auto_inbox(st, log=lambda m: None, vault=env["vault"])
+    assert [i["status"] for i in st["items"]] == ["작업자에게 맡김", "반영"] and len(names) == 1, "수업 녹음은 예전처럼 인박스"
+    text, files = sent[0]
+    assert "claude-web-160.md" in text and files[0].name in text
+    assert "(2026-12-25, 녹음 (2) 261225_063206)" in files[0].read_text(encoding="utf-8")
+
+
+def test_recording_note_falls_back_to_inbox(env, monkeypatch):
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX", "1")
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__VAULT_HANDOFF", "1")
+    monkeypatch.syspath_prepend(str(collect.SKILLS / "personal-daily-intake"))
+    import intake
+    monkeypatch.setattr(intake, "send_vault_job", lambda *a: (_ for _ in ()).throw(RuntimeError("매니저 꺼짐")))
+    st = {"items": []}
+    _ready(st, env)
+    assert len(collect.auto_inbox(st, log=lambda m: None, vault=env["vault"])) == 1
+    assert st["items"][0]["status"] == "반영"
 
 
 def test_strip_title_tag():

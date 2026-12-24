@@ -1,10 +1,10 @@
 ---
 name: personal-knowledge-inbox
-description: 갤럭시가 구글 드라이브 '녹음함'에 자동으로 올린 녹음과 카톡 '나에게 보내기'로 받은 녹음(연수·강의·회의·수업·하루 기록)과 Google Keep에 쌓인 메모를 모아, 녹음은 클로바 노트에 자동으로 올려 받아쓴 글로 요약 노트 초안을 만들고(혼자 말한 일기·하루 기록·DIY 는 personal-daily-intake inbox 로) Keep 새 메모는 승격·보류·버림 판정을 붙여 옵시디언 볼트 00_Inbox에 넣는다(매일 밤 자동). 거르기·옮기기는 그 뒤 인박스 정리에서. 유튜브 '좋아요' 새 영상도 갈래별로 요약해 볼트 노트로 만든다. '지식 정리해줘', '녹음 정리', '클로바 노트', '킵 메모 정리', 'Keep 새 메모', '모아 둔 것 정리', '지식 모으기', '녹음함', '유튜브 좋아요 정리', '투자 영상 내 답' 같은 요청에 쓴다.
+description: 갤럭시가 구글 드라이브 '녹음함'에 자동으로 올린 녹음과 카톡 '나에게 보내기'로 받은 녹음(연수·강의·회의·수업·하루 기록)과 Google Keep에 쌓인 메모를 모아, 녹음은 클로바 노트에 자동으로 올려 받아쓴 글로 요약 노트 초안을 만들고(혼자 말한 일기·하루 기록·DIY 는 personal-daily-intake inbox 로) Keep 새 메모는 승격·보류·버림 판정을 붙여 옵시디언 볼트 00_Inbox에 넣는다(매일 밤 자동). 거르기·옮기기는 그 뒤 인박스 정리에서. 유튜브 '좋아요' 새 영상도 갈래별로 요약해 볼트 노트로 만든다. '지식 정리해줘', '녹음했어', '녹음 정리', '클로바 노트', '킵 메모 정리', 'Keep 새 메모', '모아 둔 것 정리', '지식 모으기', '녹음함', '유튜브 좋아요 정리', '투자 영상 내 답' 같은 요청에 쓴다.
 metadata:
   category: 개인·생활
   status: 개발
-  version: v0.9.0
+  version: v0.10.0
   summary: 드라이브 녹음함·카톡 받은 녹음을 전용 크롬으로 클로바 노트에 올려 받아쓴 글을 가져오고, Keep 북마클릿 파일과 함께 Gemini CLI로 요약 초안·승격 판정을 만들어 볼트 00_Inbox에 넣는다(매일 밤 자동, 비밀값 메모 제외). 하루 기록 녹음은 personal-daily-intake 로 넘겨 바로 나눠 넣는다(볼트 몫은 옵시디언 작업자). 거르기·옮기기는 인박스 정리에서.
 ---
 
@@ -17,14 +17,15 @@ metadata:
 | 단계 | 누가 | 무엇 |
 |---|---|---|
 | 1. 녹음 | 교사 | 갤럭시 음성 녹음 → **끝**(FolderSync 가 구글 드라이브 `녹음함`에 자동으로 올림, 아래 '준비'). 카톡 '나와의 채팅'으로 보내도 됨(`카카오톡 받은 파일`). 통화 녹음은 자동으로 뺌. 갈래는 파일 이름이나 첫마디("일기", "수업", "DIY", "연수")로 알려 주면 확실 |
+| 1-1. PC 녹음 | 교사 | Windows 녹음기로 녹음 → **끝**(`내 문서\소리 녹음` 을 읽음). 바로 정리하려면 반중력·Codex·Claude 에게 "녹음했어"(→ `.agents/workflows/voice-note.md`), 아니면 밤 21:00 에 저절로 |
 | 1-2. 수업 녹음 | 자동 | 수업 비서가 이 PC 에 저장한 수업 녹음(`sessions/<날짜>/*.webm`, 300KB 이상)을 그 스킬 `audio_export` 로 MP3 로 바꿔 같은 흐름에 태움(`LESSONS=0` 이면 끔) |
 | 2. 받아쓰기 | 자동(클로바 노트) | 전용 크롬(포트 9224, 창수 네이버 로그인)으로 [클로바 노트](https://clovanote.naver.com)에 올리고, 받아쓰기가 끝나면 글을 가져옴(최대 30분 기다림). 같은 이름 노트가 이미 있으면 다시 올리지 않음. 손으로 내려받은 txt/docx 도 받음 |
 | 3. Keep | 교사 | keep.google.com 에서 즐겨찾기 **'Keep 내보내기'** 한 번 누름 → `keep-날짜.json` |
 | 4. 준비 | 자동(lee21 PC 매일 21:00, 교실 PC 12:30·16:00) | `collect.py prep --quiet` — 1~2단계 + 다운로드 폴더의 Keep 파일 → Gemini CLI로 요약 초안·승격 판정. 볼트는 안 건드림. 올릴 녹음이 있을 때만 크롬 창이 잠깐 뜨고 닫힘 |
-| 5. 넣기 | 자동 | `kind: 하루기록`(혼자 말한 일기·하루 일·DIY)은 `personal-daily-intake` inbox 에 하루 기록 md 로(그 스킬의 제미나이 지침 그대로, 못 바꾸면 요약 노트로 00_Inbox) → 곧바로 그 스킬 `route`: 일정은 시트, 업무·일기·습관은 Notion(2026-12-31까지, 독서 DB 는 계속), 개선은 아이디어 목록, 볼트 몫(daily·새 노트·흡수 후보)은 옵시디언 작업자에게 새 대화로(못 맡기면 볼트에 직접). `DAILY_ROUTE=0` 이면 inbox 에만 두고 손으로. 나머지는 **모두** 볼트 `00_Inbox` 로(교사 결정 2026-12-06: 인박스에 먼저 넣고 거르기는 그 뒤). Gemini 판정은 노트 머리말 `판정`·`판정이유` 에. 비밀값 메모만 넣지 않음 |
+| 5. 넣기 | 자동 | `kind: 하루기록`(혼자 말한 일기·하루 일·DIY)은 `personal-daily-intake` inbox 에 하루 기록 md 로(그 스킬의 제미나이 지침 그대로, 못 바꾸면 요약 노트로 00_Inbox) → 곧바로 그 스킬 `route`: 일정은 시트, 업무·일기·습관은 Notion(2026-12-31까지, 독서 DB 는 계속), 개선은 아이디어 목록, 볼트 몫(daily·새 노트·흡수 후보)은 옵시디언 작업자에게 새 대화로(못 맡기면 볼트에 직접). `DAILY_ROUTE=0` 이면 inbox 에만 두고 손으로. 그 밖의 녹음 노트(강의·연수·회의)는 옵시디언 작업자에게 새 대화로 맡겨 알맞은 폴더에(교사 2026-12-25, 못 맡기면 `00_Inbox`, 끄기 `VAULT_HANDOFF=0`). Keep·수업 비서 녹음은 볼트 `00_Inbox` 로(교사 결정 2026-12-06: 인박스에 먼저 넣고 거르기는 그 뒤). Gemini 판정은 노트 머리말 `판정`·`판정이유` 에. 비밀값 메모만 넣지 않음 |
 | 6. 거르기·옮기기 | LLM(Claude) → 교사 승인 | 인박스 정리(`personal-obsidansystem-main`): `판정: 버림` 은 지우기 후보, 나머지는 제목·속성·옮길 폴더 표 → 승인 후 이동 |
 
-클로바 노트를 쓸 수 없을 때: `python collect.py whisper` — 이 PC(그래픽카드 없이 CPU)에서 faster-whisper로 받아쓴다(수업 비서와 같은 엔진·고쳐 쓰기 사전, 95분 녹음이면 수십 분). 늘 이 PC로 하려면 `.env` 에 `PERSONAL_KNOWLEDGE_INBOX__AUDIO=whisper`.
+클로바 노트가 막히면(로그인·남은 시간·180분 넘음) 그래픽카드가 있는 PC 는 **저절로** faster-whisper large-v3 로 받아쓴다(`gpu_ready`, 준비: `pip install --user faster-whisper nvidia-cublas-cu12 "nvidia-cudnn-cu12>=9,<10"`). 카드가 없는 PC 는 `python collect.py whisper` — CPU 로 faster-whisper로 받아쓴다(수업 비서와 같은 엔진·고쳐 쓰기 사전, 95분 녹음이면 수십 분). 늘 이 PC로 하려면 `.env` 에 `PERSONAL_KNOWLEDGE_INBOX__AUDIO=whisper`.
 
 클로바 노트는 개인용 공개 API가 없어, 화면이 쓰는 요청(`clovanote-api.naver.com/v2`)을 전용 크롬 안에서 그대로 부른다(`clova.py`). 네이버 로그인이 풀려 있으면 중앙 `.env` 맨 위 계정 모음의 `NAVER_1_ID`·`NAVER_1_PW` 로 **한 번** 자동 로그인한다(글자를 하나씩 침, '로그인 상태 유지' 켬, 교사 요청 2026-12-22). 자동입력 방지 문자·2단계 인증·틀린 비밀번호면 멈추고 6시간 쉰다 — 그때는 `python collect.py clova-login` 창에서 사람이 로그인. 키가 비어 있으면 처음부터 사람이 로그인. 로그인이 안 되면 녹음은 '클로바 대기'로 남고 표에 이유가 나온다. 파일 하나는 180분까지 — 넘으면 올리지 않고 표에 이유가 나온다(잘라서 올림).
 
@@ -86,6 +87,8 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR` | 없음 | 녹음을 더 찾을 폴더(휴대폰이 자동으로 올리는 구글 드라이브 폴더, `;` 로 여럿). 처음 본 날 있던 녹음은 건너뜀, 카톡과 같은 이름·크기면 한 번만 |
 | `NAVER_1_ID` / `NAVER_1_PW` (~`NAVER_4_…`, 계정 모음) | 없음 | 클로바 노트 로그인이 풀렸을 때 자동 로그인용 네이버 아이디(@ 앞)·비밀번호 |
 | `PERSONAL_KNOWLEDGE_INBOX__NAVER` | `1` | 클로바에 쓸 네이버 계정 번호, 쓰는 차례대로(`1,2,3`) |
+| `PERSONAL_KNOWLEDGE_INBOX__RECORDER_DIR` | `<내 문서>\소리 녹음` | Windows 녹음기가 저장하는 폴더 |
+| `PERSONAL_KNOWLEDGE_INBOX__VAULT_HANDOFF` | `1` | `0` 이면 녹음 노트를 작업자에게 맡기지 않고 `00_Inbox` 로 |
 | `PERSONAL_KNOWLEDGE_INBOX__LESSONS` | `1` | `0` 이면 수업 비서 녹음을 가져오지 않음 |
 | `PERSONAL_KNOWLEDGE_INBOX__DROP` | 없음 | 한 군데 더(예: 구글 드라이브 폴더 — 휴대폰에서 받아쓴 글을 넣어 두기) |
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO` | `clova` | `whisper` 면 새 녹음을 이 PC 에서 바로 받아씀, 그 밖의 값이면 손으로 내려받은 txt 만 기다림 |
@@ -106,6 +109,8 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 
 ## 고칠 때
 - 녹음이 안 잡히면: `log.txt` 의 `녹음 폴더가 없어요(AUDIO_DIR)` → 그 PC 의 구글 드라이브 문자(G:)·폴더 이름 확인. `녹음 폴더 처음 봄 — 이미 있던 녹음 N개는 건너뜀` 은 정상(첫 실행만) (→ ISSUE-007).
+- Windows 녹음기는 지운 이름(`녹음 (2)`)을 다시 쓴다 → 시각을 붙인 사본으로 올려야 클로바의 같은 이름 옛 노트를 가져오지 않는다 (→ ISSUE-013).
+- `Library cublas64_12.dll is not found` → 카드는 보이는데 CUDA 라이브러리가 없는 것. 위 pip 두 개를 깔고, `gpu_ready` 가 그 폴더를 PATH 앞에 넣는다(ctranslate2 는 PATH 에서 찾음) (→ ISSUE-013).
 - 갈래 판정은 요약 지침(NOTE_PROMPT)의 `kind` 하나로 한다. 녹음 파일 이름을 지침에 넣으니(Gemini CLI 는 파일을 `doc.txt` 로 바꿔 읽음) 이름에 갈래 말을 넣으면 확실 (→ ISSUE-007).
 - FolderSync `dk.tacit.foldersync.exceptions.SyncFailedException`(구글 드라이브 권한) → 원격 폴더를 FolderSync 안에서 새로 만든다(앱은 자기가 만든 폴더만 쓸 수 있는 것으로 보임, 짐작) (→ ISSUE-007).
 - 자동 로그인 막힘: `clova_login_fail.json`(데이터 폴더, 시각·이유)이 있으면 6시간 쉼 — 사람이 로그인한 뒤 지워도 됨. 로그인 화면(2026-12-22 확인): `#id`·`#pw`·상태 유지 `#loginStay`(name=nvlong)·보이는 '로그인' 단추 `#loginBtn_row`(같은 모양 숨은 단추 `loginBtn_column`·`passkeyBtn_*` 도 있음 — 보이는 것만). 키 신호로 한 글자씩 치면 자동입력 방지 없이 통과. `로그인 단추를 못 찾음` → 화면이 바뀐 것 (→ ISSUE-009).

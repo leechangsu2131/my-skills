@@ -2272,8 +2272,9 @@ def test_reopened_window_hidden_behind_is_woken_then_continued(qapp, tmp_path, m
         monkeypatch.setattr(cp.time, "time", lambda: now)
         monkeypatch.setattr(cp, "user_idle_seconds", lambda: 99)
         monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 555)
-        monkeypatch.setattr(cp, "activate", lambda hwnd: fronts.append(hwnd) or True)
-        monkeypatch.setattr(cp, "keep_foreground", lambda previous: fronts.append(("back", previous)))
+        monkeypatch.setattr(cp.quiet_view, "show", lambda hwnd: fronts.append(hwnd) or True)
+        monkeypatch.setattr(cp.quiet_view, "hide", lambda hwnd: fronts.append(("back", hwnd)))
+        monkeypatch.setattr(cp, "activate", lambda hwnd: pytest.fail("창을 앞으로 꺼냄(ISSUE-209)"))
         monkeypatch.setattr(cp, "page_url", lambda _h: chat_url)
         monkeypatch.setattr(mgr, "remember_claude", lambda hwnd: None)
         reads = iter([None, {"messages": [{"who": "나", "text": "해 줘"}], "streaming": False}])
@@ -2284,7 +2285,7 @@ def test_reopened_window_hidden_behind_is_woken_then_continued(qapp, tmp_path, m
         assert 701 in mgr._resume_waking and fronts == [701]
         mgr._wake_poll_tick(701)
         mgr._wake_poll_tick(701)
-        assert fronts == [701, ("back", 555)]
+        assert fronts == [701, ("back", 701)]   # 앞으로 꺼내지 않고 그렸다가 되돌림
         assert done == [(701, True)] and "Profile 1" not in mgr.pending_continue
         assert mgr.replies[701]["status"] == "보낸 뒤 대기"
         assert logs[-1][0] == "소진으로 연 창 깨워 읽기 (ISSUE-179)" and "읽고 이어 감" in logs[-1][1][0]
@@ -2333,9 +2334,9 @@ def test_spent_resume_waits_for_close_record_resume_time(qapp, tmp_path, monkeyp
 
 
 def test_stalled_answer_window_is_woken_and_reread(qapp, tmp_path, monkeypatch):
-    """'답하는 중'으로 10분 넘게 그대로인 창은 손 안 쓸 때 잠깐 앞으로 가져와 다시 읽는다 — 가려진 창은 답이 끝나도
+    """'답하는 중'으로 10분 넘게 그대로인 창은 앞으로 꺼내지 않고 다시 그리게 해서 읽는다(ISSUE-209) — 가려진 창은 답이 끝나도
     화면이 안 바뀌다가 보이면 그려짐(12-04 교사: "새로고침이 아니라 내가 화면을 보면 나온다", ISSUE-061). 새로고침은 안 함.
-    창마다 15분에 한 번, 쓰던 창으로 돌아옴."""
+    창마다 15분에 한 번."""
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
         chat_url = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
@@ -2347,9 +2348,18 @@ def test_stalled_answer_window_is_woken_and_reread(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(cp, "user_idle_seconds", lambda: 99)
         monkeypatch.setattr(cp, "page_url", lambda hwnd: chat_url)
         monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 555)
-        backs, fronts = [], []
-        monkeypatch.setattr(cp, "keep_foreground", lambda previous: backs.append(previous))
-        monkeypatch.setattr(cp, "activate", lambda hwnd: fronts.append(hwnd) or True)
+        fronts = []
+        monkeypatch.setattr(cp, "activate", lambda hwnd: pytest.fail("창을 앞으로 꺼냄(ISSUE-209)"))
+
+        def quiet_read(hwnd, reader, done, **_kw):
+            fronts.append(hwnd)
+            return reader()
+        monkeypatch.setattr(cp.quiet_view, "read", quiet_read)
+        pool = cp.QThreadPool.globalInstance()
+
+        def settle():   # 뒤 스레드가 읽고 신호가 화면에 닿을 때까지
+            pool.waitForDone(5000)
+            qapp.processEvents()
         chat = {"messages": [{"who": "Claude", "text": "…", "when": "12분 전"}, {"who": "나", "text": "동의 시작", "when": ""}],
                 "streaming": True, "stream_sig": "0:"}
         done = {"messages": chat["messages"] + [{"who": "Claude", "text": "다 했습니다.", "when": "방금"}], "streaming": False}
@@ -2361,8 +2371,9 @@ def test_stalled_answer_window_is_woken_and_reread(qapp, tmp_path, monkeypatch):
         assert fronts == []                       # 아직 지켜본 시간이 짧음(오래 도는 명령일 수 있음)
         clock[0] += 5 * 60
         mgr.update_reply(701, dict(chat))
-        mgr.check_stalled_wake(701)               # 보여도 그대로 → 정말 도는 중, 새로고침 안 함
-        assert fronts == [701] and backs == [555] and "정말 도는 중" in mgr.dashboard_log[-1]["text"]
+        mgr.check_stalled_wake(701)               # 그려도 그대로 → 정말 도는 중, 새로고침 안 함
+        settle()
+        assert fronts == [701] and "정말 도는 중" in mgr.dashboard_log[-1]["text"]
         clock[0] += 10 * 60
         mgr.update_reply(701, dict(chat))
         mgr.check_stalled_wake(701)
@@ -2370,8 +2381,9 @@ def test_stalled_answer_window_is_woken_and_reread(qapp, tmp_path, monkeypatch):
         clock[0] += 6 * 60
         shown[0] = done                           # 가려져 안 그려졌던 끝난 답 — 보이면 나옴
         mgr.check_stalled_wake(701)
+        settle()
         assert fronts == [701, 701] and mgr.replies[701]["status"] == "끝남"
-        assert "앞으로 가져와 다시 읽음" in mgr.dashboard_log[-1]["text"]
+        assert "다시 그려 읽음" in mgr.dashboard_log[-1]["text"]
         clock[0] += 60 * 60
         mgr.check_stalled_wake(701)
         assert fronts == [701, 701]               # 끝난 창은 안 함
@@ -2744,8 +2756,9 @@ def test_unpainted_window_keeps_last_read_and_is_woken_before_close(qapp, tmp_pa
         monkeypatch.setattr(mgr, "notify", lambda *a, **k: None)
         monkeypatch.setattr(cp, "user_idle_seconds", lambda: 100.0)
         monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 555)
-        monkeypatch.setattr(cp, "activate", lambda hwnd: fronts.append(hwnd) or True)
-        monkeypatch.setattr(cp, "keep_foreground", lambda previous: fronts.append(("back", previous)))
+        monkeypatch.setattr(cp.quiet_view, "show", lambda hwnd: fronts.append(hwnd) or True)
+        monkeypatch.setattr(cp.quiet_view, "hide", lambda hwnd: fronts.append(("back", hwnd)))
+        monkeypatch.setattr(cp, "activate", lambda hwnd: pytest.fail("창을 앞으로 꺼냄(ISSUE-209)"))
         monkeypatch.setattr(cp.time, "sleep", lambda s: None)
         mgr.auto_close_box.setChecked(True)
 
@@ -2756,7 +2769,7 @@ def test_unpainted_window_keeps_last_read_and_is_woken_before_close(qapp, tmp_pa
         mgr.auto_close_paused(1000.0)
         mgr.auto_close_paused(1000.0 + cp.AUTO_CLOSE_AFTER)
         assert closed == [701]   # 701 은 앞서 읽은 대화로 바로 닫고, 702 는 깨워 읽기만
-        assert fronts == [702, ("back", 555)]
+        assert fronts == [702, ("back", 702)]
         woke = [x for x in logged if not x[0].startswith("설정 ")]   # 설정 바뀜 기록(ISSUE-100)은 빼고
         assert woke[0][0] == "닫기 전 깨워 읽기" and "메시지 1개" in woke[0][1][0]
         assert mgr.closed_state("Profile 1")["state"] == "interrupted"

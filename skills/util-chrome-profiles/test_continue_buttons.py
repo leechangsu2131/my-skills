@@ -588,8 +588,9 @@ def test_resume_wake_after_2s_retry_5s_skips_typing_and_render_flags(qapp, tmp_p
         monkeypatch.setattr(mgr, "_dispatch_resume_read", lambda _h: None)
         monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 555)
         fronts = []
-        monkeypatch.setattr(cp, "activate", lambda h: fronts.append(h) or True)
-        monkeypatch.setattr(cp, "keep_foreground", lambda prev: fronts.append(("back", prev)))
+        monkeypatch.setattr(cp, "activate", lambda hwnd: pytest.fail("창을 앞으로 꺼냄(ISSUE-209)"))
+        monkeypatch.setattr(cp.quiet_view, "show", lambda hwnd: fronts.append(hwnd) or True)
+        monkeypatch.setattr(cp.quiet_view, "hide", lambda hwnd: fronts.append(("back", hwnd)))
         monkeypatch.setattr(cp, "page_url", lambda _h: "")
         monkeypatch.setattr(cp, "read_messages", lambda _h: None)
 
@@ -609,10 +610,10 @@ def test_resume_wake_after_2s_retry_5s_skips_typing_and_render_flags(qapp, tmp_p
         mgr.resume_tick(now=102.5)
         assert fronts == [910]
         assert 910 in mgr._resume_waking
-        # 16번 폴링 끝나면 쓰던 창으로 복귀
+        # 16번 폴링 끝나면 원래 모양으로
         for _ in range(cp.RESUME_WAKE_MAX_POLLS):
             mgr._wake_poll_tick(910)
-        assert fronts == [910, ("back", 555)]
+        assert fronts == [910, ("back", 910)]
         assert 910 not in mgr._resume_waking
 
         # 5초 전(106.0)엔 다시 안 깨움, 5초 뒤(108.0)엔 다시 깨움

@@ -464,6 +464,7 @@ HOTKEY_LABELS = {
     "shell_list": "명령 창 번호표 보기",
     "report": "문제 신고",
     "close_paused": "다 쓴 창 한 번에 닫기",
+    "close_front": "지금 보는 크롬 창 닫기",
     "answer": "맨 위 물음 답 카드 열기",
     "assign": "한 줄로 일 주기 카드 열기",
 }

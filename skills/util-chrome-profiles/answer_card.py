@@ -121,6 +121,15 @@ QLineEdit#assignInput {
     font-size: 12px;
     padding: 6px 8px;
 }
+QLabel#didLabel {
+    color: #aeb8c4;
+    font-size: 12px;
+}
+QLabel#todoLabel {
+    color: #ffd98a;
+    font-size: 14px;
+    font-weight: bold;
+}
 QLabel#assignKeyLabel {
     color: #9aa7b8;
     font-size: 12px;
@@ -404,7 +413,22 @@ class AnswerCard(QWidget):
         ans_body.setContentsMargins(0, 0, 0, 0)
         ans_body.setSpacing(8)
 
-        # 물음: 마지막 답 끝 700자 (순수 글자, 굴려 봄, 맨 아래가 보이게)
+        # 먼저 한 일·하실 일 두 줄, 답 전체는 눌러서 펼침(ISSUE-225)
+        self.did_label = QLabel("")
+        self.did_label.setObjectName("didLabel")
+        self.todo_label = QLabel("")
+        self.todo_label.setObjectName("todoLabel")
+        for label in (self.did_label, self.todo_label):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            ans_body.addWidget(label)
+        self.more_btn = QPushButton("답 전체 보기 ▾")
+        self.more_btn.setAutoDefault(False)
+        self.more_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)   # 누른 뒤에도 바로 답을 칠 수 있게
+        self.more_btn.clicked.connect(lambda: self._show_full(self.reply_view.isHidden()))
+        ans_body.addWidget(self.more_btn, 0, Qt.AlignmentFlag.AlignLeft)
+
+        # 답 전체 (순수 글자, 굴려 봄)
         self.reply_view = QPlainTextEdit()
         self.reply_view.setObjectName("replyView")
         self.reply_view.setReadOnly(True)
@@ -620,6 +644,14 @@ class AnswerCard(QWidget):
             y = max(avail.top() + 4, min(y, avail.bottom() - self.height() - 4))
         self.move(x, y)
 
+    def _show_full(self, on: bool) -> None:
+        self.reply_view.setVisible(on)
+        self.more_btn.setText("답 접기 ▴" if on else "답 전체 보기 ▾")
+        if on:
+            self._scroll_reply_to_bottom()
+        if self.isVisible():
+            self._position_near_sidebar()
+
     def _scroll_reply_to_bottom(self) -> None:
         bar = self.reply_view.verticalScrollBar()
         bar.setValue(bar.maximum())
@@ -629,10 +661,17 @@ class AnswerCard(QWidget):
         header = _header_text(item)
         if self.header_label.text() != header:
             self.header_label.setText(header)
-        reply = str(item.get("reply_text") or "")
+        full = str(item.get("reply_full") or "")
+        reply = full or str(item.get("reply_text") or "")
+        did, todo = str(item.get("did") or "").strip(), str(item.get("todo") or "").strip()
+        self.did_label.setText(f"한 일  {did}")
+        self.did_label.setVisible(bool(did and todo))
+        self.todo_label.setText(f"하실 일  {todo}")
+        self.todo_label.setVisible(bool(todo))
+        self.more_btn.setVisible(bool(todo))
         if update_reply:
-            self.reply_view.setPlainText(reply[-REPLY_TAIL:])
-            self._scroll_reply_to_bottom()
+            self.reply_view.setPlainText(full or reply[-REPLY_TAIL:])
+            self._show_full(not todo)   # 하실 일을 못 찾으면 예전처럼 답을 바로 보인다
         rec = recommend_sentence(reply)
         risky = is_risky(reply)
         self._recommend = rec

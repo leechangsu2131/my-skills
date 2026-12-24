@@ -23,7 +23,7 @@ def test_action_comes_first(ask, commands, line):
     assert ask_line.short_ask(ask, commands) == line
 
 
-SHAHAN = """• 손대지 않은 것:◦ ISSUE-002는 교사 결정이 먼저입니다.
+TWO_TODOS = """• 손대지 않은 것:◦ ISSUE-002는 교사 결정이 먼저입니다.
 교사가 정할 것은 두 가지입니다.
 • #293을 합쳐도 되는지입니다(문서만 바뀝니다).
 • 지난 기록의 지도서 PDF를 지울지입니다. 따로 시켜 주세요.
@@ -37,7 +37,7 @@ T168 = """지금 사이트에 있는 것
 
 
 def test_list_under_todo_heading_is_the_todo():
-    assert ask_line.line(SHAHAN, "") == "합칠까요? #293 외 1"
+    assert ask_line.line(TWO_TODOS, "") == "합칠까요? #293 외 1"
     assert ask_line.line(T168, "") == "실서버에서 비밀번호 계정 만들기 1회 외 1"
     assert cp.extract_ask_sentence(T168, 240).startswith("1) 실서버에서 비밀번호 계정 만들기 1회")
 

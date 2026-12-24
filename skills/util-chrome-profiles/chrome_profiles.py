@@ -12435,7 +12435,7 @@ class Manager(QMainWindow):
                 t["text"] = f"🔗 {passed[c['key']]['text']}"
                 continue
             nos = " ".join(c["job"]["nos"][:2])
-            what = " — ".join(x for x in (c["job"]["name"] + (f" ({nos})" if nos and c["job"]["name"] else ""), _cut_words(c.get("ask_text") or "", 70)) if x)
+            what = " — ".join(x for x in (c["job"]["name"] + (f" ({nos})" if nos and c["job"]["name"] else ""), _cut_words(c.get("ask_short") or c.get("ask_text") or "", 70)) if x)
             t["text"] = f"❓ {t['who']}: {what or '답이 필요해요'}"
         return [dict(r) for r in hit[1]]
 
@@ -12902,6 +12902,8 @@ class Manager(QMainWindow):
             if status == "내 답 필요":   # '!146 을 합칠까요?' — 그사이 합쳐졌으면 더 물을 것이 없다(ISSUE-232, 165)
                 board, _index, merged = self.board_index(group_name or self.group_of(key))
                 settled = group_now.settled_question(said[-400:], board, merged)
+                if settled and len(ask_line.todo_items(last_reply_full((reply or {}).get("chat")))) > 1:
+                    settled = ""   # 할 일이 여럿이면 합치기 하나가 끝났어도 나머지가 남는다(ISSUE-233)
                 status = "끝남" if settled else status
         elif other and status in ("내 답 필요", "끝남"):   # 다른 대화를 보는 중이라 답 글이 없다 — 적어 둔 활동 시각으로(162)
             old = group_now.old_stamp((self.work_chats_records.get(self.sid(key)) or {}).get("active_at"))

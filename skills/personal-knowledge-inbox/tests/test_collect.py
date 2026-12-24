@@ -471,3 +471,93 @@ def test_strip_title_tag():
     assert collect.strip_title_tag("교육활동 피드백 — 외부 교육과 생존 수영을 돌아보다") == "외부 교육과 생존 수영을 돌아보다"
     assert collect.strip_title_tag("질문을 바꾸면 수업이 깊어진다") == "질문을 바꾸면 수업이 깊어진다"
     assert collect.strip_title_tag("수업 — 짧음") == "수업 — 짧음"
+
+
+# ── 클로바 계정 여러 개 (ISSUE-012) ──
+
+class QuotaClova(FakeClova):
+    def __init__(self, left, name, **kw):
+        super().__init__(**kw)
+        self.left, self.name, self.opened = left, name, 0
+
+    def __call__(self, log=None):
+        self.opened += 1
+        return self
+
+    def remaining(self):
+        return self.left, "2027-01-08"
+
+    def upload(self, path):
+        super().upload(path)
+        return f"{self.name}-{Path(path).stem}"
+
+
+def _two(env, monkeypatch, minutes: dict, left=(50, 300)):
+    monkeypatch.setattr(collect.time, "sleep", lambda s: None)
+    monkeypatch.setattr(collect, "audio_minutes", lambda p: minutes[p.name])
+    for name in minutes:
+        (env["kakao"] / name).write_bytes(name.encode())
+    one, two = QuotaClova(left[0], "A"), QuotaClova(left[1], "B")
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova={1: one, 2: two})
+    return st, one, two, {it["source"]: it for it in st["items"]}
+
+
+def test_second_account_takes_what_does_not_fit(env, monkeypatch):
+    st, one, two, items = _two(env, monkeypatch, {"가.m4a": 40, "나.m4a": 40})
+    assert len(one.uploads) == 1 and len(two.uploads) == 1 and set(one.uploads + two.uploads) == {"가.m4a", "나.m4a"}
+    assert {it["account"] for it in items.values()} == {1, 2}
+    assert all(it["status"] == "대기" and "error" not in it for it in items.values())
+    assert all(k.startswith("A-") for k in one.calls) and all(k.startswith("B-") for k in two.calls), "받아쓴 글은 올린 계정에서"
+    assert one.closed and two.closed
+
+
+def test_second_account_not_opened_when_first_is_enough(env, monkeypatch):
+    _, one, two, _ = _two(env, monkeypatch, {"가.m4a": 40})
+    assert one.uploads == ["가.m4a"] and two.opened == 0
+
+
+def test_over_limit_recording_is_not_uploaded(env, monkeypatch):
+    _, one, two, items = _two(env, monkeypatch, {"긴.m4a": 186}, left=(500, 500))
+    assert one.opened == two.opened == 0, "올릴 수 없는 녹음 때문에 크롬을 띄우지 않음"
+    assert items["긴.m4a"]["status"] == "클로바 대기" and "180분" in items["긴.m4a"]["error"]
+
+
+def test_all_accounts_short_keeps_waiting(env, monkeypatch):
+    _, one, two, items = _two(env, monkeypatch, {"가.m4a": 40}, left=(10, 20))
+    assert one.uploads == two.uploads == []
+    assert items["가.m4a"]["status"] == "클로바 대기" and "2027-01-08" in items["가.m4a"]["error"]
+
+
+def test_first_account_login_problem_falls_to_second(env, monkeypatch):
+    monkeypatch.setattr(collect.time, "sleep", lambda s: None)
+    monkeypatch.setattr(collect, "audio_minutes", lambda p: 40)
+    (env["kakao"] / "가.m4a").write_bytes(b"x")
+
+    def boom(log=None):
+        raise RuntimeError("로그인 필요")
+    two = QuotaClova(300, "B")
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova={1: boom, 2: two})
+    assert two.uploads == ["가.m4a"] and st["items"][0]["status"] == "대기" and "error" not in st["items"][0]
+
+
+def test_clova_accounts_from_env(monkeypatch, tmp_path):
+    import clova
+    for n in range(2, 5):
+        for k in (f"NAVER_ID_{n}", f"NAVER_PW_{n}"):
+            monkeypatch.delenv(k, raising=False)
+            monkeypatch.delenv(f"PERSONAL_KNOWLEDGE_INBOX__{k}", raising=False)
+    assert collect.clova_accounts() == [1]
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_ID_2", "둘째")
+    assert collect.clova_accounts() == [1], "비밀번호가 비면 안 씀"
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_PW_2", "x")
+    assert collect.clova_accounts() == [1, 2] and collect.naver_login(2) == ("둘째", "x")
+    assert len(set(clova.PORTS)) >= collect.MAX_CLOVA_ACCOUNTS
+    fails = {clova.Clova(tmp_path / p)._fail_file().name for p in ("chrome_clova", "chrome_clova_2")}
+    assert fails == {"clova_login_fail.json", "clova_login_fail_2.json"}
+
+
+def test_kst_day():
+    import clova
+    assert clova.kst_day("2027-01-07T15:00:00.000Z") == "2027-01-08" and clova.kst_day("") == ""

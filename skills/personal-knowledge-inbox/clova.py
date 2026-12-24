@@ -5,6 +5,7 @@
   사람처럼 글자를 하나씩 치고 '로그인 상태 유지'를 켠다. 자동입력 방지 문자·2단계 인증·틀린 비밀번호가 나오면 멈추고
   6시간 동안 다시 시도하지 않는다(거듭 틀리면 네이버가 막음 — util-ai-delegate 웹메일 로그인 경험). 비밀번호는 출력하지 않는다.
   키가 없으면 예전처럼 사람이 `python collect.py clova-login` 창에서 로그인.
+- 계정이 여럿이면(NAVER_ID_2·NAVER_PW_2 …) 계정마다 프로필(chrome_clova_2 …)과 포트(PORTS)를 따로 쓴다 — 같은 포트면 앞 계정 크롬에 붙어 버린다.
 - 데이터는 화면이 쓰는 clovanote-api.naver.com/v2 를 화면 안에서 fetch 로 부른다(쿠키 + 화면이 붙이는 note-* 머리말을 받아 씀).
 - 올리기는 사람이 하듯: '새 노트' → '파일 첨부'를 실제 마우스 신호로 누르고, 파일 고르기 창을 가로채 파일을 넣는다
   (프로그램 클릭·숨은 입력 칸에 바로 넣기는 화면이 무시함 — 2026-12-06 확인).
@@ -20,12 +21,14 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(next(p / "_shared" for p in Path(__file__).resolve().parents if (p / "_shared" / "cdp_tab.py").is_file())))
 import cdp_tab  # noqa: E402
 
 PORT = 9224
+PORTS = (9224, 9226, 9228, 9230)   # 계정 1, 2, 3, 4
 HOME = "https://clovanote.naver.com/"
 API = "https://clovanote-api.naver.com/v2/w/{ws}"
 LOGIN_URL = "https://nid.naver.com/nidlogin.login?mode=form&url=" + urllib.parse.quote(HOME, safe="")
@@ -50,9 +53,9 @@ def chrome_exe() -> str:
     raise ClovaError("크롬을 못 찾았어요(.env PERSONAL_KNOWLEDGE_INBOX__CHROME 에 chrome.exe 경로).")
 
 
-def _up() -> bool:
+def _up(port: int = PORT) -> bool:
     try:
-        urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/version", timeout=2)
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2)
         return True
     except OSError:
         return False
@@ -70,6 +73,14 @@ def block_lines(blocks: list[dict]) -> list[str]:
         who = (b.get("sttLabel") or b.get("speakerId") or "").strip()
         out.append(f"[{stamp}] 참석자 {who}: {text}" if who else f"[{stamp}] {text}")
     return out
+
+
+def kst_day(utc: str) -> str:
+    """'2027-01-07T15:00:00.000Z' → '2027-01-08'(한국 날짜)."""
+    try:
+        return (datetime.fromisoformat(utc[:19]) + timedelta(hours=9)).strftime("%Y-%m-%d")
+    except ValueError:
+        return ""
 
 
 class _Tab(cdp_tab.Tab):
@@ -110,8 +121,8 @@ def login_problem(text: str) -> str:
 
 
 class Clova:
-    def __init__(self, profile: Path, log=print, login: tuple[str, str] | None = None):
-        self.profile, self.log = profile, log
+    def __init__(self, profile: Path, log=print, login: tuple[str, str] | None = None, port: int = PORT):
+        self.profile, self.log, self.port = profile, log, port
         self.login = login if login and all(login) else None
         self.launched = None
         self.t: _Tab | None = None
@@ -120,14 +131,14 @@ class Clova:
 
     # ── 열고 닫기 ──
     def open(self) -> "Clova":
-        cdp_tab.CDP_HTTP = f"http://127.0.0.1:{PORT}"
-        if not _up():
+        cdp_tab.CDP_HTTP = f"http://127.0.0.1:{self.port}"
+        if not _up(self.port):
             self.profile.mkdir(parents=True, exist_ok=True)
-            self.launched = subprocess.Popen([chrome_exe(), "--remote-debugging-address=127.0.0.1", f"--remote-debugging-port={PORT}",
+            self.launched = subprocess.Popen([chrome_exe(), "--remote-debugging-address=127.0.0.1", f"--remote-debugging-port={self.port}",
                                               f"--user-data-dir={self.profile}", "--no-first-run", "--no-default-browser-check",
                                               "--window-size=1280,1000", HOME])
             end = time.time() + 30
-            while not _up():
+            while not _up(self.port):
                 if time.time() > end:
                     raise ClovaError("전용 크롬이 뜨지 않았어요.")
                 time.sleep(1)
@@ -148,7 +159,7 @@ class Clova:
 
     # ── 자동 로그인 ──
     def _fail_file(self) -> Path:
-        return self.profile.parent / "clova_login_fail.json"
+        return self.profile.parent / f"clova_login_fail{self.profile.name.removeprefix('chrome_clova')}.json"   # 계정마다 따로 쉼
 
     def _type(self, selector: str, value: str) -> None:
         self.t.js(f"document.querySelector({json.dumps(selector)}).focus()", await_promise=False)
@@ -244,6 +255,11 @@ class Clova:
 
     def recent_notes(self) -> list[dict]:
         return self.get("/home/notes").get("homeRecentNoteList") or []
+
+    def remaining(self) -> tuple[float, str]:
+        """(이번 달 남은 받아쓰기 분, 다시 채워지는 날) — 화면 왼쪽 '잔여 변환 시간'과 같은 값(API 는 초)."""
+        q = self.get("/workspace/user-info/quota/recognition")
+        return sum(r.get("remain") or 0 for r in q.get("recognition") or []) / 60, kst_day(q.get("refreshDate") or "")
 
     def note(self, note_id: str) -> dict:
         return self.get(f"/notes/{note_id}")

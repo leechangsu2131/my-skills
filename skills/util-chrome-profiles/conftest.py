@@ -14,6 +14,29 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ["MY_SKILLS_DATA_DIR"] = tempfile.mkdtemp(prefix="my-skills-test-data-")
 
 
+def _keep_real_settings_safe() -> None:
+    """QSettings("MySkills", …)는 윈도우 레지스트리 = 선생님 매니저의 실제 설정이다. 시험은 임시 ini 파일을 쓰게 바꾼다 —
+    시험을 나눠 한꺼번에 돌리자 '되돌리기'가 엇갈려 보던 탭이 바뀌어 남았다(ISSUE-223). 다른 모듈이 QSettings 를 가져가기 전에 해야 한다."""
+    try:
+        from PySide6 import QtCore
+    except Exception:
+        return
+    real = QtCore.QSettings
+    folder = os.environ["MY_SKILLS_DATA_DIR"]
+
+    class TestSettings(real):
+        def __init__(self, *args, **kwargs):
+            if len(args) >= 2 and isinstance(args[0], str) and isinstance(args[1], str):
+                super().__init__(os.path.join(folder, f"{args[0]}-{args[1]}.ini"), real.Format.IniFormat)
+            else:
+                super().__init__(*args, **kwargs)
+
+    QtCore.QSettings = TestSettings
+
+
+_keep_real_settings_safe()
+
+
 @pytest.fixture(autouse=True)
 def _no_real_automation_log(monkeypatch, tmp_path, request):
     import state_log

@@ -17,6 +17,7 @@ import calendar
 import copy
 import ctypes
 import ctypes.wintypes
+import functools
 import json
 import os
 import pathlib
@@ -772,9 +773,16 @@ _REPLY_MIDWAY_RE = re.compile(
 )
 
 
+REPLY_TAIL_CHARS = 800   # 답의 끝 이만큼만 보고 판정 — 기억(캐시)도 이만큼만 담는다
+
+
 def reply_finish_state(text: str) -> tuple[str, str]:
     """마지막 답 끝부분을 읽어 ('finished'|'asking'|'midway'|'', 까닭 한 줄)을 돌려준다."""
-    body = (text or "").strip()
+    return _finish_state_of_tail((text or "").strip()[-REPLY_TAIL_CHARS:])
+
+
+@functools.lru_cache(maxsize=1024)   # 같은 답을 2~3초마다 창·카드 수만큼 다시 판정하던 것(ISSUE-223)
+def _finish_state_of_tail(body: str) -> tuple[str, str]:
     if not body:
         return "", ""
     if is_asking_reply(body):
@@ -814,7 +822,12 @@ def _drop_soft_asks(text: str) -> str:
 
 def is_asking_reply(text: str) -> bool:
     """마지막 답글이 선택지 제시나 사용자 답변/결정을 요구하는지 판별."""
-    tail = _drop_soft_asks((text or "")[-800:])
+    return _tail_is_asking((text or "")[-REPLY_TAIL_CHARS:])
+
+
+@functools.lru_cache(maxsize=1024)
+def _tail_is_asking(tail: str) -> bool:
+    tail = _drop_soft_asks(tail)
     if _ASKS.search(tail) or _WAITS_WORD_RE.search(tail):
         return True
     m = _USER_TODO_RE.search(tail)
@@ -10577,12 +10590,19 @@ class Manager(QMainWindow):
         self._auto_report_new_failures(now_dt)
         self.log_state(now)
         dashboard_started = time.perf_counter()
+        dash_parts = [0.0, 0.0, 0.0]   # 단추 처리 · 상태 만들기 · 넘기기 — 가끔 0.9초인 까닭을 가르려고(ISSUE-223)
         if self.dashboard and self.dashboard.running:
             self.handle_dashboard_actions()
+            dash_parts[0] = (time.perf_counter() - dashboard_started) * 1000.0
             if now - self._dashboard_at >= 2:
                 self._dashboard_at = now
-                self.dashboard.set_state(self.dashboard_state())
+                part_started = time.perf_counter()
+                state = self.dashboard_state()
+                dash_parts[1] = (time.perf_counter() - part_started) * 1000.0
+                part_started = time.perf_counter()
+                self.dashboard.set_state(state)
                 self.dashboard.set_chats(self.dashboard_chats())
+                dash_parts[2] = (time.perf_counter() - part_started) * 1000.0
         self._monitor_dashboard_ms = (time.perf_counter() - dashboard_started) * 1000.0
         idle_limit = self.idle_spin.value()
         for hwnd, st in self.windows.items():
@@ -10624,7 +10644,8 @@ class Manager(QMainWindow):
         elapsed_ms = (time.perf_counter() - tick_started) * 1000.0
         if elapsed_ms > UI_SLOW_MS:
             dashboard_ms = getattr(self, "_monitor_dashboard_ms", 0.0)
-            automation_log("monitor 단계", [f"{elapsed_ms:.1f}ms (창 동기화 {sync_ms:.1f}ms, 캡처·작업 {capture_work_ms:.1f}ms, 현황판 {dashboard_ms:.1f}ms, 나머지 {elapsed_ms - sync_ms - capture_work_ms - dashboard_ms:.1f}ms)"])
+            automation_log("monitor 단계", [f"{elapsed_ms:.1f}ms (창 동기화 {sync_ms:.1f}ms, 캡처·작업 {capture_work_ms:.1f}ms, 현황판 {dashboard_ms:.1f}ms, 나머지 {elapsed_ms - sync_ms - capture_work_ms - dashboard_ms:.1f}ms)"
+                                            f" · 현황판 안: 단추 {dash_parts[0]:.0f} 상태 {dash_parts[1]:.0f} 넘김 {dash_parts[2]:.0f}"])
 
     def _request_window_titles(self) -> None:
         """창 제목 조회는 창 프로세스 응답을 기다릴 수 있어 스레드풀에서 읽는다."""
@@ -16963,9 +16984,15 @@ class Manager(QMainWindow):
         return self.profiles.get(wkey, wkey)
 
     def group_of(self, key: str) -> str | None:
-        for item in self.profile_items():
-            if item.data(0, ROLE) == key and item.parent() and item.parent() is not self.other_group:
-                return item.parent().text(0)
+        """계정의 그룹 이름. 카드마다 불리므로 목록을 새로 만들지 않고 찾으면 바로 멈춘다(ISSUE-223)."""
+        for i in range(self.tree.topLevelItemCount()):
+            group = self.tree.topLevelItem(i)
+            if group is self.other_group:
+                continue
+            for j in range(group.childCount()):
+                item = group.child(j)
+                if item.data(0, ROLE) == key and item.data(0, FOREIGN_ROLE) is None:
+                    return group.text(0)
         return None
 
     def start_work(self, wkey: str, alert_hours: float | None = None):

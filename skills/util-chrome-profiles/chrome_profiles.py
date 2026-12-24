@@ -2650,6 +2650,18 @@ def attached_names(hwnd: int, names: list[str]) -> list[str]:
     return found
 
 
+INTERRUPTED = "보내는 중에 다른 창으로 넘어감 · 글은 안 넣음"   # 엔터 전에 멈춘 것이 분명할 때만(ISSUE-207)
+_typing_interrupted: dict[int, bool] = {}      # 창 → 마지막 type_and_send 가 글을 넣기 전에 앞 창이 바뀌어 멈췄나
+_attached_at: dict[tuple[int, str], int] = {}  # (창, 경로) → 우리가 붙인 파일의 수정 시각 — 다시 보낼 때 두 번 안 붙이게
+
+
+def _file_stamp(path: str) -> int:
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return 0
+
+
 def attach_files(hwnd: int, control, files: list[str], timeout: float = 90) -> str:
     """파일을 입력칸에 붙인다 — 파일 선택 창 없이 클립보드(CF_HDROP)+Ctrl+V. 칩이 다 뜰 때까지(올리기) 기다림.
     '' = 됨, 아니면 까닭. 컴퓨터 유스·사람 손 없이 된다(12-14 Edge 에서 확인, ISSUE-105)."""
@@ -2657,6 +2669,12 @@ def attach_files(hwnd: int, control, files: list[str], timeout: float = 90) -> s
     missing = [f for f in paths if not Path(f).is_file()]
     if missing:
         return "파일이 없음: " + ", ".join(Path(f).name for f in missing)
+    ours = [f for f in paths if _attached_at.get((hwnd, f)) == _file_stamp(f)]
+    if ours:   # 끼어들어 멈춘 뒤 다시 보내기 — 그때 붙인 파일이 입력칸에 남아 있으면 그대로 쓴다
+        still = attached_names(hwnd, [Path(f).name for f in ours])
+        paths = [f for f in paths if not (f in ours and Path(f).name in still)]
+        if not paths:
+            return ""
     if not focus_input(hwnd, control) and win32gui.GetForegroundWindow() != hwnd:
         return "입력칸에 초점을 못 줌"
     set_clipboard_files(paths)
@@ -2668,6 +2686,7 @@ def attach_files(hwnd: int, control, files: list[str], timeout: float = 90) -> s
     while time.time() < end:
         time.sleep(1.0)
         if len(attached_names(hwnd, names)) == len(names):
+            _attached_at.update({(hwnd, f): _file_stamp(f) for f in paths})
             time.sleep(1.5)   # 칩이 뜬 뒤 올리기 마무리
             return ""
     got = attached_names(hwnd, names)
@@ -2676,26 +2695,34 @@ def attach_files(hwnd: int, control, files: list[str], timeout: float = 90) -> s
 
 def type_and_send(hwnd: int, control, text: str, send: bool = True, files: list[str] | None = None) -> bool:
     """입력칸에 초점 → (files 가 있으면 먼저 첨부) → 칸 안 글을 모두 바꿔(남은 초안 지움) text 붙여넣기 → Enter.
-    키마다 맨 앞 창 확인. send=False 면 붙여넣기까지만(사람이 보냄 — 맡기기 ISSUE-048)."""
+    키마다 맨 앞 창 확인. send=False 면 붙여넣기까지만(사람이 보냄 — 맡기기 ISSUE-048).
+    글을 넣기 전에 앞 창이 바뀌어 멈췄으면 _typing_interrupted 에 남긴다(다시 보내도 두 번 가지 않음, ISSUE-207)."""
+    def stopped() -> bool:
+        _typing_interrupted[hwnd] = win32gui.GetForegroundWindow() != hwnd
+        return False
+
+    _typing_interrupted.pop(hwnd, None)
     if files:
         why = attach_files(hwnd, control, files)
         if why:
             automation_log("파일 첨부", [f"실패 — {why}"])
-            return False
+            return stopped() if why in ("입력칸에 초점을 못 줌", "창이 앞에 없음") else False
     if not focus_input(hwnd, control):
-        return False
+        return stopped()
     set_clipboard(text)
     if win32gui.GetForegroundWindow() != hwnd:
-        return False
+        return stopped()
     press_keys([win32con.VK_CONTROL], ord("A"))   # 입력칸 안만 선택된다(초점이 칸에 있음)
     time.sleep(0.1)
     if win32gui.GetForegroundWindow() != hwnd:
-        return False
+        return stopped()
     press_ctrl_v()
     time.sleep(0.6)
     if win32gui.GetForegroundWindow() != hwnd:
         return False
     if send:
+        for key in [k for k in _attached_at if k[0] == hwnd]:   # 이제 보내니 다음 글에는 새로 붙인다
+            _attached_at.pop(key, None)
         press_keys([], win32con.VK_RETURN)
         return confirm_sent(hwnd)
     return True
@@ -3213,11 +3240,15 @@ def tab_count(hwnd: int) -> int | None:
         return None
 
 
+LOGIN_URL_RE = re.compile(r"^(?:https?://)?claude\.ai/(?:login|logout|magic-link)\b")
+LOGGED_OUT = "로그인이 풀림 — 그 창에서 로그인해 주세요"
+
+
 def not_reached_reason(hwnd: int, entered: bool) -> str:
     """claude.ai 로 못 갔을 때 까닭. '로그인 안 됨'은 로그인 화면을 실제로 봤을 때만 — 새 탭·복원 작은 창·창을 앞으로
     못 가져온 것을 로그인 문제로 적어 작업반장이 멀쩡한 계정을 건너뛰었음(12-15 164, ISSUE-108)."""
     url = page_url(hwnd) or ""
-    if re.search(r"claude\.ai/(login|logout|magic-link)", url):
+    if LOGIN_URL_RE.search(url):
         return "claude.ai 로그인 화면이 뜸 — 이 프로필은 로그인이 필요함"
     if not entered:
         return "claude.ai 로 못 감 — 주소창 조작 실패(창을 앞으로 못 가져옴·사람이 키보드·마우스를 쓰는 중 등), 로그인 문제 아님 · 글은 안 넣음, 잠시 뒤 다시"
@@ -4738,6 +4769,38 @@ class Popup(QLabel):
         self.show()
         self.raise_()
         self.hide_timer.start(int(seconds * 1000))
+
+
+class SilentTray(QSystemTrayIcon):
+    """소리 없이 뜨는 트레이 알림(선생님 12-24 "알림 소리는 안 났으면", ISSUE-205).
+    Qt 의 showMessage 는 윈도우 알림 소리를 끌 길이 없어, Qt 가 만든 트레이 아이콘(번호 0)에 소리 끔 표시를 붙여 직접 띄운다."""
+    NIIF_NOSOUND = 0x10
+
+    def showMessage(self, title: str, message: str, *_args) -> None:   # noqa: N802 — Qt 이름
+        if not self.isSystemTrayAvailable():   # 화면 없는 시험 환경 — 띄울 곳이 없음
+            return
+
+        def cut(text: str, units: int) -> str:   # 윈도우 칸 크기는 UTF-16 — 이모지는 두 칸
+            return text.encode("utf-16-le")[:units * 2].decode("utf-16-le", "ignore")
+        try:
+            win32gui.Shell_NotifyIcon(win32gui.NIM_MODIFY, (
+                self._message_window(), 0, win32gui.NIF_INFO, 0, 0, "", cut(message or " ", 255), 0,
+                cut(title, 63), self.NIIF_NOSOUND))
+        except Exception as exc:   # 소리 나는 옛 방식으로 되돌아가지 않는다 — 세로줄·상태 줄에는 그대로 남음
+            automation_log("트레이 알림 못 띄움 (ISSUE-205)", [type(exc).__name__])
+
+    @staticmethod
+    def _message_window() -> int:
+        found: list[int] = []
+
+        def cb(hwnd, _):
+            if (win32gui.GetWindowText(hwnd) == "QTrayIconMessageWindow"
+                    and win32process.GetWindowThreadProcessId(hwnd)[1] == os.getpid()):
+                found.append(hwnd)
+        win32gui.EnumWindows(cb, None)
+        if not found:
+            raise LookupError("트레이 창 없음")
+        return found[0]
 
 
 class ReplyToast(QWidget):
@@ -7078,7 +7141,7 @@ class Manager(QMainWindow):
         self.cfg_from_file()
         self.popup = Popup()
         self.reply_toast = ReplyToast()
-        self._notices: list[tuple[str, str, float | None, bool]] = []   # 모아 띄울 알림
+        self._notices: list[tuple[str, str, float | None]] = []   # 모아 띄울 알림
         self._reply_notices: list[tuple[int, str, str]] = []
         self._notice_timer = QTimer(self)
         self._notice_timer.setSingleShot(True)
@@ -7108,6 +7171,7 @@ class Manager(QMainWindow):
         self.resume_session: dict | None = None        # ISSUE-179: 소진 이어서 묶음(병렬 열기·결과 집계)
         self._resume_opened_at: dict[str, float] = {}  # key → 창이 처음 뜬 시각(기한 3분 기준)
         self._resume_wake_at: dict[str, float] = {}    # key → 마지막 깨우기 시각(5초 간격)
+        self._login_seen: dict[str, float] = {}        # key → 로그인 화면을 처음 본 시각(ISSUE-206)
         self._resume_waking: dict[int, dict] = {}      # hwnd → 비차단 깨우기 상태(QTimer)
         self._resume_read_busy: set[int] = set()       # BackgroundCall 로 읽는 중인 hwnd
         self._resume_read_jobs: set[BackgroundCall] = set()  # GC 방지
@@ -7601,7 +7665,7 @@ class Manager(QMainWindow):
         import taskbar_id   # 작업표시줄 단추를 스킬 실행기와 따로(ISSUE-127)
         icon = taskbar_id.make_icon(data_dir(SKILL) / "app_icon.ico")
         self.setWindowIcon(icon)
-        self.tray = QSystemTrayIcon(icon, self)
+        self.tray = SilentTray(icon, self)
         self.tray.setToolTip("Chrome·Edge 프로필 매니저")
         self.tray.activated.connect(lambda *_: (self.showNormal(), self.raise_(), self.activateWindow()))
         self.tray_menu = QMenu(self)
@@ -10424,15 +10488,15 @@ class Manager(QMainWindow):
     def alert(self, hwnd: int, message: str):
         st = self.windows[hwnd]
         st["item"].setBackground(ALERT_BG)
-        self.notify(self.label(hwnd), message, beep=True)
+        self.notify(self.label(hwnd), message)
 
     # ───── 알림 모아 띄우기: 짧은 사이에 여러 개 오면 한 번만 (ISSUE-034) ─────
     NOTICE_GATHER_MS = 1500
     NOTICE_MAX_LINES = 8
 
-    def notify(self, title: str, message: str, popup_seconds: float | None = None, beep: bool = False) -> None:
-        """트레이 알림(+선택: 마우스 옆 팝업, 삐 소리)을 잠깐 모았다가 한 번에 띄운다."""
-        self._notices.append((title, message, popup_seconds, beep))
+    def notify(self, title: str, message: str, popup_seconds: float | None = None) -> None:
+        """트레이 알림(+선택: 마우스 옆 팝업)을 잠깐 모았다가 한 번에 띄운다. 소리는 내지 않는다(ISSUE-205)."""
+        self._notices.append((title, message, popup_seconds))
         self._start_notice_timer()
 
     def notify_reply(self, hwnd: int, title: str, body: str) -> None:
@@ -10448,21 +10512,19 @@ class Manager(QMainWindow):
         notices, self._notices = self._notices, []
         replies, self._reply_notices = self._reply_notices, []
         if len(notices) == 1:
-            title, message, seconds, beep = notices[0]
+            title, message, seconds = notices[0]
             self.tray.showMessage(title, message)
             if seconds:
                 self.popup.show_text(f"{title}\n{message}", seconds)
         elif notices:
-            lines = [f"{title} — {message.splitlines()[0] if message else ''}" for title, message, _, _ in notices]
+            lines = [f"{title} — {message.splitlines()[0] if message else ''}" for title, message, _ in notices]
             if len(lines) > self.NOTICE_MAX_LINES:
                 lines = lines[:self.NOTICE_MAX_LINES] + [f"… 외 {len(lines) - self.NOTICE_MAX_LINES}개"]
             head = f"🔔 알림 {len(notices)}개"
             self.tray.showMessage(head, "\n".join(lines))
-            seconds = max((s for _, _, s, _ in notices if s), default=0)
+            seconds = max((s for _, _, s in notices if s), default=0)
             if seconds:
                 self.popup.show_text(head + "\n" + "\n".join(lines), max(seconds, 10))
-        if any(beep for *_, beep in notices):
-            QApplication.beep()   # 여러 개여도 한 번만
         if len(replies) == 1:
             self.reply_toast.show_reply(*replies[0])
         elif replies:
@@ -11557,7 +11619,7 @@ class Manager(QMainWindow):
             if live_close_record(closed):   # 소진으로 닫아 둔 계정(ISSUE-052)
                 message += (f" 닫아 둔 대화{' ' + repr(closed['title']) if closed.get('title') else ''} — "
                             "현황판 맨 위나 '열기 ▾ → 소진된 것 모두 이어서'로 한꺼번에.")
-            self.notify(f"▶ {label}", message, 15, beep=True)
+            self.notify(f"▶ {label}", message, 15)
             for st in self.windows.values():
                 if self.sid(st["key"]) == name:
                     st["item"].setBackground(ALERT_BG)
@@ -12735,7 +12797,8 @@ class Manager(QMainWindow):
                                                                else "대화 화면이 아닙니다 — 창을 직접 확인해 주세요"))
 
     # ───── 맡기기 (ISSUE-048): 맡김표 ❗ 항목 → 빈 창의 프로젝트 새 대화 → 첫 메시지 → 대화 이름 ─────
-    def wait_new_chat(self, hwnd: int, group: str, title: str, text: str, project: str, files: list[str]) -> None:
+    def wait_new_chat(self, hwnd: int, group: str, title: str, text: str, project: str, files: list[str],
+                      tries: int = 0) -> None:
         """현황판·작업반장이 시킨 새 대화: 손을 뗄 때까지 기다린다. 기다리는 글은 매니저를 끌 때도 할 일로 남게 적어 둔다."""
         waiting = self.__dict__.setdefault("_new_chat_waiting", [])
         row = (hwnd, group, text)
@@ -12744,7 +12807,12 @@ class Manager(QMainWindow):
         def go() -> None:
             if row in waiting:   # 끄면서 할 일로 옮겼으면 보내지 않는다(두 번 가지 않게)
                 waiting.remove(row)
-                self.run_assign(hwnd, group, title, title, text, True, project=project, files=files, quiet=True)
+                last = tries >= 3   # 네 번째도 끼어들면 그때는 실패로 알린다
+                self.run_assign(hwnd, group, title, title, text, True, project=project, files=files, quiet=True, retry=not last)
+                if self._last_assign_error == INTERRUPTED and not last:
+                    self.wait_new_chat(hwnd, group, title, text, project, files, tries + 1)
+                elif tries and self._last_assign_ok:
+                    confirm_signal(207, f"끼어들어 멈춘 글 다시 보냄: {self.label(hwnd)}", cooldown=0)
 
         def giveup() -> None:
             if row in waiting:
@@ -13030,9 +13098,11 @@ class Manager(QMainWindow):
                                        name, list(saved_map)) or name, ""
 
     def run_assign(self, hwnd: int, group: str, item_key: str, title: str, message: str, send: bool,
-                   project: str | None = None, files: list[str] | None = None, quiet: bool = False) -> None:
+                   project: str | None = None, files: list[str] | None = None, quiet: bool = False,
+                   retry: bool = False) -> None:
         """그 창을 그룹 프로젝트 페이지로 → 입력칸에 첫 메시지(send 면 보냄). 대화 주소가 생기면 check_pending_assign 이 이름을 바꾼다.
-        project 를 주면 그룹 프로젝트 이름 대신 그 프로젝트로(작업반장 new_chat, ISSUE-095)."""
+        project 를 주면 그룹 프로젝트 이름 대신 그 프로젝트로(작업반장 new_chat, ISSUE-095).
+        retry=True 면 부른 쪽이 다시 보낸다 — 선생님이 끼어들어 멈춘 것은 실패로 알리지 않는다(ISSUE-207)."""
         label = self.label(hwnd)
         self._last_assign_ok = None
         self._last_assign_error = ""
@@ -13071,7 +13141,11 @@ class Manager(QMainWindow):
                     hit = find_input(hwnd)
                 if not hit:
                     why = f"프로젝트 입력칸을 못 찾음({(page_url(hwnd) or '')[:60]})"
-                elif not type_and_send(hwnd, hit[0], message, send=send, files=files):
+                elif type_and_send(hwnd, hit[0], message, send=send, files=files):
+                    pass
+                elif _typing_interrupted.get(hwnd):
+                    why = INTERRUPTED
+                else:
                     why = "프로젝트 입력칸에 글을 못 넣음" + (" (파일 첨부 — automation.log '파일 첨부')" if files else "")
         except Exception as exc:   # 화면 자동화 실패는 알림으로만
             why = f"오류 {type(exc).__name__}"
@@ -13085,6 +13159,13 @@ class Manager(QMainWindow):
                 if send and previous and win32gui.GetForegroundWindow() != previous:
                     keep_foreground(previous)
                     automation_log("화면 앞 (ISSUE-202)", [f"보내기 {label.partition(' (')[0]} {time.monotonic() - assign_started:.1f}초"])
+        if retry and why == INTERRUPTED:
+            automation_log("맡기기 다시 기다림 (ISSUE-207)", [f"{label} — {item_key[:60]}"])
+            self.dashboard_note(hwnd, f"📌 {label}: 보내는 중에 다른 창으로 넘어가 멈춤 — 손을 떼시면 다시 보냄(30분까지 기다림)", done=False)
+            self._last_assign_logged = True
+            self._last_assign_ok = False
+            self._last_assign_error = why
+            return
         automation_log("맡기기", [f"{'실패' if why else '성공'} {label} — {item_key}" + (f" · 파일 {len(files)}개" if files else "")
                                 + (f" ({why})" if why else "")])
         self._last_assign_logged = True
@@ -15192,6 +15273,7 @@ class Manager(QMainWindow):
         self._continue_dispatched.discard(key)
         self._resume_opened_at.pop(key, None)
         self._resume_wake_at.pop(key, None)
+        self._login_seen.pop(key, None)
         self._resume_reply_watch.pop(key, None)
         self._resume_typing_queue = [it for it in self._resume_typing_queue if it.get("key") != key]
         if self._resume_typing_active and self._resume_typing_active.get("key") == key:
@@ -15205,12 +15287,13 @@ class Manager(QMainWindow):
         label = self._resume_label(key, hwnd)
         in_session = bool(self.resume_session and key in self.resume_session.get("active", ()))
         if in_session:
-            self._resume_finish(key, "기한 지남", label=label, reason=reason, maybe_sent=False,
+            self._resume_finish(key, "로그인 풀림" if reason == LOGGED_OUT else "기한 지남", label=label, reason=reason, maybe_sent=False,
                                 send=(key in self.pending_send))
         else:
             self._resume_cleanup_key(key)
             automation_log("소진으로 연 창 이어서 못 함 (ISSUE-156)", [f"{label} — {reason}"])
-            self.notify(f"▶ {label}", "다시 연 창이 안 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
+            self.notify(f"▶ {label}", reason if reason == LOGGED_OUT else
+                        "다시 연 창이 안 떠서 '계속'·'다시 시도'를 못 눌렀습니다. 직접 눌러 주세요.")
             self._ensure_resume_timer()
 
     def _resume_retry_window_ok(self, key: str, hwnd: int | None, expected_url: str = "") -> bool:
@@ -15385,10 +15468,11 @@ class Manager(QMainWindow):
         if session:
             session["active"].discard(key)
         self._resume_cleanup_key(key)
-        if result == "기한 지남":
-            detail = f"{log_label} — 기한 지남" + (f"({reason})" if reason else "")
+        if result in ("기한 지남", "로그인 풀림"):
+            detail = f"{log_label} — {result}" + (f"({reason})" if reason else "")
             automation_log("소진으로 연 창 이어서 못 함 (ISSUE-156)", [detail])
-            self.notify(f"▶ {label}", "다시 연 창에서 기한 안에 이어 가지 못했습니다. 직접 눌러 주세요.")
+            self.notify(f"▶ {label}", reason if reason == LOGGED_OUT else
+                        "다시 연 창에서 기한 안에 이어 가지 못했습니다. 직접 눌러 주세요.")
         if item and not item.get("done"):
             now = time.time()
             item["done"] = True
@@ -15591,7 +15675,10 @@ class Manager(QMainWindow):
         def _read() -> tuple[str, dict | None]:
             def _do() -> tuple[str, dict | None]:
                 try:
-                    url = extract_chat_url(page_url(hwnd) or "")
+                    raw = page_url(hwnd) or ""
+                    if LOGIN_URL_RE.search(raw):
+                        return LOGGED_OUT, None
+                    url = extract_chat_url(raw)
                 except Exception:
                     url = ""
                 try:
@@ -15621,6 +15708,10 @@ class Manager(QMainWindow):
         if not ok or hwnd not in self.windows:
             return
         url, chat = data if isinstance(data, tuple) and len(data) == 2 else ("", None)
+        if url == LOGGED_OUT:
+            self._resume_logged_out(hwnd)
+            return
+        self._login_seen.pop((self.windows.get(hwnd) or {}).get("key"), None)
         if url:
             self.windows[hwnd]["chat_url"] = url
         if chat is not None:
@@ -15630,6 +15721,19 @@ class Manager(QMainWindow):
             self._check_resume_reply_watch(time.time())
         if key in self.pending_continue:
             self.check_pending_continue(hwnd, now=True)
+
+    def _resume_logged_out(self, hwnd: int) -> bool:
+        """이어서 하려고 연 창이 로그인 화면이면 기한(3분)·재시도(3분)를 기다리지 않고 바로 알린다(12-24 192, ISSUE-206).
+        여는 도중 잠깐 스치는 로그인 주소에 속지 않게 3초 넘게 그대로일 때만."""
+        key = (self.windows.get(hwnd) or {}).get("key")
+        if key not in self.pending_continue:
+            return False
+        if time.time() - self._login_seen.setdefault(key, time.time()) < 3:
+            return False
+        label = self._resume_label(key, hwnd)
+        confirm_signal(206, f"로그인 풀린 창 바로 알림: {self._failure_name(key, label)}", cooldown=0)
+        self._expire_pending_continue(key, LOGGED_OUT)
+        return True
 
     def resume_tick(self, now: float | None = None) -> None:
         """1초 확인 타이머: 이어 갈 창을 20초 스캔 없이 바로 읽고, 못 읽으면 2초 뒤부터 5초 간격으로 깨운다(ISSUE-179)."""
@@ -15755,7 +15859,14 @@ class Manager(QMainWindow):
             if hwnd not in self.windows or state["key"] not in self.pending_continue:
                 self._finish_wake(hwnd, None, "중단됨")
                 return
-            url = extract_chat_url(page_url(hwnd) or "")
+            raw = page_url(hwnd) or ""
+            if LOGIN_URL_RE.search(raw):
+                self._resume_logged_out(hwnd)   # 알렸으면 _resume_cleanup_key 가 이 깨우기도 끝낸다
+                if state.get("done"):
+                    return
+            else:
+                self._login_seen.pop(state["key"], None)
+            url = extract_chat_url(raw)
             if url:
                 self.windows[hwnd]["chat_url"] = url
             chat = read_messages(hwnd)
@@ -16664,7 +16775,7 @@ class Manager(QMainWindow):
                 w["alerted"] = True
                 self.save()
                 message = f"작업 시작한 지 {fmt_long(now - w['start'])} 지났습니다."
-                self.notify(f"⏱ {self.work_label(wkey)}", message, 15, beep=True)
+                self.notify(f"⏱ {self.work_label(wkey)}", message, 15)
         now_dt = datetime.now()
         self.check_quota_pauses(now_dt)
         overdue = self.overdue_keys(now)
@@ -18880,7 +18991,7 @@ class Manager(QMainWindow):
                 self._last_assign_ok = None
                 self._last_assign_error = ""
                 self._last_assign_logged = False
-                self.run_assign(live_hwnd, group, item_key, title, full_message, send, quiet=True)
+                self.run_assign(live_hwnd, group, item_key, title, full_message, send, quiet=True, retry=True)
         except Exception as exc:
             exc_raised = exc
         finally:
@@ -18912,7 +19023,7 @@ class Manager(QMainWindow):
                     }
         else:
             err = str(self._last_assign_error or "")
-            if ("답하는 중" in err or "앞으로 가져오지 못함" in err) and ts < float(job.get("added_at", ts)) + 20 * 60:
+            if ("답하는 중" in err or "앞으로 가져오지 못함" in err or err == INTERRUPTED) and ts < float(job.get("added_at", ts)) + 20 * 60:
                 job["ready_at"] = ts + (STREAMING_RETRY_SECONDS if "답하는 중" in err else 0.0)
                 queue.insert(0, job)
             else:
@@ -20276,7 +20387,7 @@ class Manager(QMainWindow):
             automation_log("명령 창 결과 나옴", [f"{r.label} — {r.seconds:.0f}초, {len(r.text)}자 (ISSUE-191)"])
             self.popup.show_text(f"✔ 명령 끝 — {r.who()} 이 시킨 것\n{r.last_line()}", 5)
             if r.seconds >= 20:   # 기다리던 긴 것만 트레이·소리로도
-                self.notify("명령 창", f"✔ {r.who()}: {r.last_line()}", beep=True)
+                self.notify("명령 창", f"✔ {r.who()}: {r.last_line()}")
         if fresh_seen or was != {(id(c), k) for c in self.shell_tracker.copies for k in c.running}:
             self._save_shell_results()   # 복사·시작·끝이 바뀐 때만
         if then:

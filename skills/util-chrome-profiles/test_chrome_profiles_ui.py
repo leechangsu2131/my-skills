@@ -1970,7 +1970,7 @@ def test_on_scan_ignores_stale_past_pause_banner(qapp, tmp_path, monkeypatch):
 
 
 def test_many_notices_are_shown_once(qapp, tmp_path, monkeypatch):
-    """짧은 사이 알림이 여러 개면 트레이·팝업·소리·답변 팝업을 한 번씩만(ISSUE-034)."""
+    """짧은 사이 알림이 여러 개면 트레이·팝업·답변 팝업을 한 번씩만(ISSUE-034), 소리는 없음(ISSUE-205)."""
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
         tray, popup, toast, beeps = [], [], [], []
@@ -1980,15 +1980,15 @@ def test_many_notices_are_shown_once(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(cp.QApplication, "beep", staticmethod(lambda: beeps.append(1)))
 
         mgr.notify("⏸ 계정1", "17:00 부터 다시 쓸 수 있습니다.", 8)
-        mgr.notify("▶ 계정2", "이제 다시 쓸 수 있어요.", 15, beep=True)
-        mgr.notify("⏱ 계정3", "작업 2시간 지났습니다.", 15, beep=True)
+        mgr.notify("▶ 계정2", "이제 다시 쓸 수 있어요.", 15)
+        mgr.notify("⏱ 계정3", "작업 2시간 지났습니다.", 15)
         mgr.notify_reply(11, "💬 계정1 · 끝남", "답 1")
         mgr.notify_reply(12, "💬 계정2 · 끝남", "답 2")
         assert tray == [] and toast == []   # 바로 띄우지 않고 모은다
         mgr.flush_notices()
         assert len(tray) == 1 and tray[0][0] == "🔔 알림 3개"
         assert "⏸ 계정1" in tray[0][1] and "⏱ 계정3" in tray[0][1]
-        assert len(popup) == 1 and len(beeps) == 1
+        assert len(popup) == 1 and beeps == []
         assert toast == [(12, "💬 답변 2개", "• 계정1 · 끝남\n• 계정2 · 끝남")]
 
         tray.clear(); popup.clear(); toast.clear(); beeps.clear()

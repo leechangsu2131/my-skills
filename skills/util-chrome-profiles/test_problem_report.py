@@ -370,7 +370,7 @@ def test_task_done_finished_shows_status_notifies_and_refreshes(qapp, tmp_path, 
     refreshed = []
     read_groups = []
     logs = []
-    monkeypatch.setattr(mgr, "notify", lambda title, msg, popup_seconds=None, beep=False: notices.append((title, msg, popup_seconds)))
+    monkeypatch.setattr(mgr, "notify", lambda title, msg, popup_seconds=None: notices.append((title, msg, popup_seconds)))
     monkeypatch.setattr(mgr, "isVisible", lambda: True)
     monkeypatch.setattr(mgr.right_tabs, "currentIndex", lambda: 0)
     monkeypatch.setattr(mgr, "refresh_task_tabs", lambda: refreshed.append(True))

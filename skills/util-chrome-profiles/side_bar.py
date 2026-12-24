@@ -189,7 +189,7 @@ def count_line(groups: list[dict]) -> str:
 
 def failure_lines(items: list[dict]) -> list[dict]:
     """failure_watch.active() 목록을 기능별로 묶어 최대 3줄로 만든다(ISSUE-183)."""
-    grouped: dict[str, dict] = {}
+    grouped: dict[tuple[str, str], dict] = {}   # 까닭이 다르면 줄도 따로(로그인 풀림 ≠ 이어서 못 함, ISSUE-206)
     stuck: list[dict] = []
     for item in items or ():
         feature = str(item.get("feature") or "실패")
@@ -199,7 +199,7 @@ def failure_lines(items: list[dict]) -> list[dict]:
             stuck.append({"feature": feature, "label": label, "count": 1, "names": names, "ids": [item.get("id")],
                           "text": f"🧱 {', '.join(names)} — {label}"})
             continue
-        row = grouped.setdefault(feature, {"feature": feature, "label": label, "count": 0, "names": [], "ids": []})
+        row = grouped.setdefault((feature, label), {"feature": feature, "label": label, "count": 0, "names": [], "ids": []})
         row["count"] += int(item.get("count") or 1)
         for name in item.get("names") or ():
             clean = str(name).strip()

@@ -12392,14 +12392,13 @@ class Manager(QMainWindow):
             says = last_reply_full(chat)
             mine = next((str(m.get("text") or "") for m in reversed((chat or {}).get("messages") or []) if m.get("who") == "나"), "")
             at = work_chats.last_activity((chat or {}).get("messages"), datetime.now())
-            infos[c["key"]] = {"reply": says, "mine": mine, "at": at.isoformat() if at else "", "todo": todo_after_mark(says),
+            infos[c["key"]] = {"reply": says, "mine": mine, "at": at.isoformat(timespec="minutes") if at else "", "todo": todo_after_mark(says),
                                "ready": chat_ready(chat)}
-        for t in todo:
-            c = by_key.get(t.get("key"))
-            if c and t.get("bundle") == "ask":
-                nos = " ".join(c["job"]["nos"][:2])
-                what = " — ".join(x for x in (c["job"]["name"] + (f" ({nos})" if nos and c["job"]["name"] else ""), _cut_words(c.get("ask_text") or "", 70)) if x)
-                t["text"] = f"❓ {t['who']}: {what or '답이 필요해요'}"
+            if c["kind"] == "unread":   # 다시 켠 직후·가려진 창 — 마지막으로 본 상태(사흘 안)
+                recent = c.get("recent") or {}
+                seen = str(recent.get("seen") or "")
+                if seen >= (datetime.now() - timedelta(days=group_now.OLD_DAYS)).isoformat(timespec="minutes"):
+                    infos[c["key"]].update(last=str(recent.get("status") or ""), at=seen)
         raw = tuple(self.profiles.values())
         if self.__dict__.get("_now_names", ((), None))[0] != raw or self._now_names[1] is None:
             self._now_names = (raw, {group_now._name({"name": n}) for n in raw})
@@ -12415,6 +12414,17 @@ class Manager(QMainWindow):
             hit = cache[group] = (sig, rows, {c["key"]: c["job"] for c in cards})
         for c in cards:
             c["job"] = dict(hit[2][c["key"]])
+        passed = {k: r for r in hit[1] for k in r.get("passed") or ()}
+        for t in todo:
+            c = by_key.get(t.get("key"))
+            if not c or t.get("bundle") != "ask":
+                continue
+            if c["key"] in passed:   # 그 뒤 다른 계정이 이어받았다 — 예전 물음 대신 지금 차례(182: '1427에게 전하기' → 181 이 이미 고침)
+                t["text"] = f"🔗 {passed[c['key']]['text']}"
+                continue
+            nos = " ".join(c["job"]["nos"][:2])
+            what = " — ".join(x for x in (c["job"]["name"] + (f" ({nos})" if nos and c["job"]["name"] else ""), _cut_words(c.get("ask_text") or "", 70)) if x)
+            t["text"] = f"❓ {t['who']}: {what or '답이 필요해요'}"
         return [dict(r) for r in hit[1]]
 
     def board_card_extras(self, group: str, cards: list[dict], todo: list[dict]) -> dict:
@@ -12835,6 +12845,9 @@ class Manager(QMainWindow):
                 return False
         except (TypeError, ValueError):
             return False
+        latest = (self.card_recent(sid) or {}).get("url")
+        if latest and latest != record.get("url"):   # 그 뒤 다른 대화를 했다 — 옛 대화를 이으라고 하지 않는다(164)
+            return False
         if not status:   # 닫혔거나 못 읽은 창 — 그 대화를 마지막으로 본 상태
             status = str(((self.cfg.get("chat_history", {}).get(sid) or {}).get(record.get("url")) or {}).get("status") or "")
         return status in ("답하는 중", "보낸 뒤 대기", "일시 중지")
@@ -12878,6 +12891,8 @@ class Manager(QMainWindow):
                 board, _index, merged = self.board_index(group_name or self.group_of(key))
                 settled = group_now.settled_question(said[-400:], board, merged)
                 status = "끝남" if settled else status
+        elif other and status in ("내 답 필요", "끝남"):   # 다른 대화를 보는 중이라 답 글이 없다 — 적어 둔 활동 시각으로(162)
+            old = group_now.old_stamp((self.work_chats_records.get(self.sid(key)) or {}).get("active_at"))
         if status == "내 답 필요" and old:
             todo.append({"text": f"🕰 {who}: 오래된 물음({old})", "key": key, "hwnd": hwnd, "bundle": "old", "who": f"{who}({old})"})
         elif status == "내 답 필요":

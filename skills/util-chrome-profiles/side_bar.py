@@ -796,6 +796,7 @@ class NowLine(QLabel):
         name, who = html.escape(str(row.get("name") or "")), html.escape(str(row.get("who") or ""))
         nos = re.sub(r"([!#])(?=\d)", "\\1\u2060", html.escape(str(row.get("nos") or "")))   # "!" 뒤에서 줄이 갈라지지 않게
         name += f" <nobr><span style='color:#a3adb8;font-size:10px'>{nos}</span></nobr>" if nos else ""
+        name += f" <span style='color:#7f8993;font-size:10px'>{row['since']} 기준</span>" if row.get("since") else ""
         body = f"<b>{who}</b> {name}" if who else html.escape(str(row.get("text") or ""))
         super().__init__(f"{row.get('icon', '')} {body}")
         self.row = row

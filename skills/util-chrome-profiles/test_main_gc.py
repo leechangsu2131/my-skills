@@ -31,11 +31,17 @@ def test_background_threads_no_longer_collect():
 def test_full_collect_waits_for_idle_but_not_forever(monkeypatch):
     clock, idle, ran = [0.0], [0.0], []
     monkeypatch.setattr(main_gc.gc, "collect", ran.append)
+    monkeypatch.setattr(main_gc.gc, "freeze", lambda: ran.append("freeze"))
     monkeypatch.setattr(main_gc.gc, "get_count", lambda: (0, 0, 0))
     worker = main_gc.MainThreadGc(lambda: idle[0], now=lambda: clock[0])
-    clock[0] = 61
+    clock[0] = 91
+    assert worker.tick() is None            # 쓰는 중이면 기다림
+    idle[0] = 31
+    assert worker.tick() == 2 and ran == [2, "freeze"]
+    clock[0] = 91 + main_gc.FULL_EVERY_SEC - 1
     assert worker.tick() is None
-    idle[0] = 6
+    clock[0] += 1
     assert worker.tick() == 2
-    idle[0], clock[0] = 0, 61 + main_gc.FULL_MAX_SEC
-    assert worker.tick() == 2 and ran == [2, 2]
+    idle[0], clock[0] = 0, clock[0] + main_gc.FULL_MAX_SEC
+    assert worker.tick() == 2 and ran == [2, "freeze", 2, 2]
+    assert worker.summary().startswith("전체 ")

@@ -34,6 +34,7 @@ CENTRAL_ENV_RELATIVE = Path("96. 인증") / ".env"
 DATA_FOLDER_NAME = "my-skills-data"
 
 _PERCENT_VAR = re.compile(r"%([A-Za-z_][A-Za-z0-9_]*)%")
+_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")   # 계정 모음 가리키기: ${NAVER_2_PW}
 _loaded_path: Path | None = None
 
 
@@ -108,6 +109,14 @@ def _expand(value: str) -> str:
     return value
 
 
+def _resolve_refs(values: dict[str, str]) -> dict[str, str]:
+    """값 속 ${이름} 을 위쪽 줄의 값으로 바꾼다(python-dotenv 와 같은 규칙: 위에 없으면 OS 환경변수, 그것도 없으면 빈 글자)."""
+    out: dict[str, str] = {}
+    for key, value in values.items():
+        out[key] = _REF.sub(lambda m: out.get(m.group(1), os.environ.get(m.group(1), "")), value)
+    return out
+
+
 def _parse(path: Path) -> dict[str, str]:
     try:
         from dotenv import dotenv_values  # 따옴표·여러 줄 값을 정확히 처리
@@ -126,7 +135,7 @@ def _parse(path: Path) -> dict[str, str]:
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
         result[key] = value
-    return result
+    return _resolve_refs(result)
 
 
 def env_values(skill: str | None = None) -> dict[str, str]:

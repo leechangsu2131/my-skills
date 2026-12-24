@@ -457,12 +457,17 @@ def test_auto_login_rests_after_failure(tmp_path):
         c._auto_login()   # 화면(self.t)을 건드리기 전에 멈춤 — 거듭 시도하지 않음
 
 
+def _clear_naver(monkeypatch):
+    for k in ["NAVER"] + [f"NAVER_{n}_{x}" for n in range(1, 5) for x in ("ID", "PW")]:
+        monkeypatch.delenv(k, raising=False)
+        monkeypatch.delenv(f"PERSONAL_KNOWLEDGE_INBOX__{k}", raising=False)
+
+
 def test_naver_login_from_env(monkeypatch):
-    monkeypatch.delenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_PW", raising=False)
-    monkeypatch.delenv("NAVER_PW", raising=False)
-    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_ID", "someone")
+    _clear_naver(monkeypatch)
+    monkeypatch.setenv("NAVER_1_ID", "someone")
     assert collect.naver_login() is None
-    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_PW", "x")
+    monkeypatch.setenv("NAVER_1_PW", "x")
     assert collect.naver_login() == ("someone", "x")
 
 
@@ -544,15 +549,16 @@ def test_first_account_login_problem_falls_to_second(env, monkeypatch):
 
 def test_clova_accounts_from_env(monkeypatch, tmp_path):
     import clova
-    for n in range(2, 5):
-        for k in (f"NAVER_ID_{n}", f"NAVER_PW_{n}"):
-            monkeypatch.delenv(k, raising=False)
-            monkeypatch.delenv(f"PERSONAL_KNOWLEDGE_INBOX__{k}", raising=False)
+    _clear_naver(monkeypatch)
     assert collect.clova_accounts() == [1]
-    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_ID_2", "둘째")
+    monkeypatch.setenv("NAVER_2_ID", "둘째")
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER", "1, 2,3")
     assert collect.clova_accounts() == [1], "비밀번호가 비면 안 씀"
-    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_PW_2", "x")
+    monkeypatch.setenv("NAVER_2_PW", "x")
     assert collect.clova_accounts() == [1, 2] and collect.naver_login(2) == ("둘째", "x")
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER", "2,1")
+    monkeypatch.setenv("NAVER_1_ID", "첫째"); monkeypatch.setenv("NAVER_1_PW", "y")
+    assert collect.clova_accounts() == [2, 1], "적은 차례대로"
     assert len(set(clova.PORTS)) >= collect.MAX_CLOVA_ACCOUNTS
     fails = {clova.Clova(tmp_path / p)._fail_file().name for p in ("chrome_clova", "chrome_clova_2")}
     assert fails == {"clova_login_fail.json", "clova_login_fail_2.json"}

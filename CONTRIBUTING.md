@@ -51,6 +51,7 @@ CATALOG.md           → 자동 생성 목록 (직접 수정 금지)
 ## 비밀값·개인정보 규칙 (코드 작성 시 반드시)
 
 - 비밀값·설정은 중앙 `OneDrive\96. 인증\.env` 한 곳에만 둔다. 스킬 폴더에 `.env`를 만들지 않는다.
+- **로그인 계정은 `.env` 맨 위 '계정 모음'에 한 번만**(`NAVER_2_ID`·`NAVER_2_PW`, 교사 결정 2026-12-24). 쓰는 쪽은 번호(`<스킬>__NAVER=1,2,3`)나 `옛이름=${NAVER_2_PW}` 로 가리킨다. 비밀번호가 같아도 사이트가 다른 계정이면 묶지 않는다. `${…}` 는 위쪽 줄만 가리킬 수 있다.
 - 코드는 공통 로더로 읽는다. 키·비밀번호·전화번호를 코드나 문서에 직접 쓰지 않는다.
   ```python
   import sys, pathlib; sys.path.insert(0, str(next(p / "_shared" for p in pathlib.Path(__file__).resolve().parents if (p / "_shared" / "skill_env.py").is_file())))

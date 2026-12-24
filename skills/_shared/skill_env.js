@@ -48,7 +48,8 @@ function parse(text) {
       value = src.slice(i, eol === -1 ? src.length : eol).replace(/[ \t]+#.*$/, '').trim();
       re.lastIndex = eol === -1 ? src.length : eol;
     }
-    out[key] = value;
+    // 계정 모음 가리키기 ${NAVER_2_PW} — 위쪽 줄 → OS 환경변수 → 빈 글자
+    out[key] = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, name) => out[name] ?? process.env[name] ?? '');
   }
   return out;
 }
@@ -82,4 +83,4 @@ function dataDir(skill, ...sub) {
   return p;
 }
 
-module.exports = { loadEnv, envValues, dataDir, centralEnvPath };
+module.exports = { parse, loadEnv, envValues, dataDir, centralEnvPath };

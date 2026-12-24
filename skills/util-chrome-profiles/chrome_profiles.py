@@ -775,7 +775,8 @@ _REPLY_MIDWAY_RE = re.compile(
 
 
 # 답 끝에 붙어 읽히는 보낸 시각('오후 8:40') — '해줄 일:' 이 비었는데 이 시각을 할 일로 읽었다(ISSUE-225)
-_CLOCK_END_RE = re.compile(r"\s*(?:오전|오후)\s*\d{1,2}:\d{2}\s*$")
+# 날짜('12월 24일 오후 8:40')와 입력칸 위 '주간 한도의 77%를 사용했습니다'도 함께 붙는다(ISSUE-229)
+_CLOCK_END_RE = re.compile(r"(?:\s*(?:오전|오후)\s*\d{1,2}:\d{2}|\s*\d{1,2}월\s*\d{1,2}일|\s*\S{0,4}\s*한도의\s*\d+%를\s*사용했습니다\.?)+\s*$")
 _TODO_MARK_RE = re.compile(r"(?:선생님\s*확인|선생님(?:이|께서)?\s*(?:하실|해\s*주실|정하실)\s*(?:일|것)|해\s*주실\s*(?:일|것)"
                            r"|사용자가\s*결정하거나\s*해줄\s*일)\s*[:：]\s*")
 _DID_RE = re.compile(r"(?:^|\n|\s)(?:결과\s*:|\[상태\])\s*([^\n]+)")
@@ -834,7 +835,48 @@ REPLY_TAIL_CHARS = 800   # 답의 끝 이만큼만 보고 판정 — 기억(캐�
 
 def reply_finish_state(text: str) -> tuple[str, str]:
     """마지막 답 끝부분을 읽어 ('finished'|'asking'|'midway'|'', 까닭 한 줄)을 돌려준다."""
-    return _finish_state_of_tail(_CLOCK_END_RE.sub("", text or "").strip()[-REPLY_TAIL_CHARS:])
+    body = _CLOCK_END_RE.sub("", text or "").strip()[-REPLY_TAIL_CHARS:]
+    flat = " ".join(body[-300:].split())
+    if _NO_TODO_LEFT_RE.search(flat) or re.search(r"선생님\s*확인\s*[:：]\s*없음\s*$", flat):
+        return "finished", "하실 일 없음"
+    return _finish_state_of_tail(body)
+
+
+_NOTHING_LEFT_RE = re.compile(r"(?:해\s*줄\s*일|선생님\s*확인|해\s*주실\s*일)\s*[:：]\s*없음")
+_LOOK_ONLY_RE = re.compile(r"보시면\s*됩니다[.\s]*$")   # '…칸을 보시면 됩니다' — 볼 것만 있고 정할 것·돌릴 것이 없음
+_STILL_NEEDS_RE = re.compile(r"승인\s*대기|합칠까요|정하시면|(?:정해|골라|실행해|돌려|전해|붙여|말해)\s*주(?:세요|시면)")
+_MY_THANKS_RE = re.compile(r"^(?:(?:아주|정말|너무|응|네|오|와|굿)[\s,~!.]*)*(?:좋다|좋아요?|좋네요?|좋습니다|됐어요?|됐다|됐네|고마워요?|고맙습니다|감사(?:합니다|해요)?"
+                           r"|잘\s*(?:된다|돼요?|되네요?|했어요?)|완벽(?:해요?|하다)?)(?:[\s,~!.ㅎㅋ]|$)")
+_MORE_WORK_RE = re.compile(r"남은\s*(?:일|것|작업)|남았|아직|다음\s*(?:단계|은|에는)|\[상태\]")
+
+
+@functools.lru_cache(maxsize=512)
+def ready_for_new_work(text: str, mine: str = "") -> bool:
+    """새 일을 줘도 되는 끝난 대화인가(ISSUE-229) — 하실 일이 안 남았다고 적힌 답, 또는 '좋다' 뒤의 인사말만.
+    text 는 목록 글까지 온전한 답(last_reply_full), mine 은 그 답 바로 앞의 내 글. 모르면 False(하던 대화를 잃지 않게)."""
+    clean = _CLOCK_END_RE.sub("", text or "").strip()
+    if not clean or cut_by_usage(text) or cut_by_usage(clean):
+        return False
+    tail = clean[-1200:]
+    marks = list(_TODO_MARK_RE.finditer(tail))
+    for n, mark in enumerate(marks):
+        end = marks[n + 1].start() if n + 1 < len(marks) else len(tail)
+        body = re.split(r"\n\s*\n|\[상태\]", tail[mark.end():end], maxsplit=1)[0].strip().strip("*` ")
+        if body and not body.startswith("없") and not _LOOK_ONLY_RE.search(body):
+            return False
+    if re.search(r"\[할 일\]\s*(?!없음)\S", tail):   # 전달할 것·PC 에서 돌릴 것이 남음
+        return False
+    status = work_board.parse_status(clean) or {}
+    if status.get("next") or status.get("blocked"):
+        return False
+    left = list(_NOTHING_LEFT_RE.finditer(tail))
+    if left:
+        after = tail[left[-1].end():]
+        return not _STILL_NEEDS_RE.search(after) and not _tail_is_asking(after[-REPLY_TAIL_CHARS:])
+    thanks = _CLOCK_END_RE.sub("", mine or "").strip()
+    return bool(len(thanks) <= 40 and "?" not in thanks and _MY_THANKS_RE.search(thanks) and len(clean) <= 400
+                and not _MORE_WORK_RE.search(clean) and not _STILL_NEEDS_RE.search(clean)
+                and reply_finish_state(clean)[0] not in ("asking", "midway"))
 
 
 @functools.lru_cache(maxsize=1024)   # 같은 답을 2~3초마다 창·카드 수만큼 다시 판정하던 것(ISSUE-223)
@@ -1120,6 +1162,8 @@ def reply_status(info: dict | None, paused: bool = False) -> str:
     last = msgs[-1]
     if last["who"] == "나":
         return "보낸 뒤 대기"
+    if chat_ready(info):   # '해줄 일: 없음' — text 엔 '없음'이 빠져 물음으로 보인다(ISSUE-229, 193)
+        return "끝남"
     return "내 답 필요" if is_asking_reply(last["text"]) else "끝남"
 
 
@@ -1157,6 +1201,10 @@ def record_finished(record: dict | None) -> bool:
     """소진 기록의 일이 정말 끝났나 — '끝났다'는 말이 있을 때만 True. 모르면 False(하던 대화를 두고 새 대화를 열지 않게, ISSUE-196)."""
     if not record or record.get("state") != "done" or cut_by_usage(record.get("last", "")):
         return False
+    if record.get("top"):   # 닫을 때 떠 있던 것 말고 더 최근 대화가 있다 — 그쪽이 하던 일(ISSUE-229, 164)
+        return False
+    if record.get("ready"):
+        return True
     finish = record.get("finish")
     return (closing_finish(record.get("last", "")) if finish is None else finish) == "finished"
 
@@ -1173,7 +1221,7 @@ def close_state(chat: dict | None) -> str:
     last = msgs[-1]
     if last.get("who") == "나" or cut_by_usage(last.get("text")):
         return "interrupted"
-    return "asking" if is_asking_reply(str(last.get("text") or "")) else "done"
+    return "asking" if not chat_ready(chat) and is_asking_reply(str(last.get("text") or "")) else "done"
 
 
 SPENT_NOTE = {"interrupted": "작업 중 멈춤", "asking": "질문으로 끝남", "done": "일은 끝남", "unknown": "상태 모름"}
@@ -1699,6 +1747,28 @@ def last_reply_text(chat: dict | None) -> str:
         if isinstance(m, dict) and not m.get("who") and str(m.get("text") or "").strip():
             return str(m.get("text") or "")
     return ""
+
+
+def last_reply_full(chat: dict | None) -> str:
+    """마지막 Claude 답을 목록 글까지 온전히 — text 는 목록 안의 '해줄 일: 없음' 에서 '없음'이 빠진다(ISSUE-229)."""
+    for m in reversed((chat or {}).get("messages") or []):
+        if isinstance(m, dict) and m.get("who") == "Claude":
+            return str(m.get("full") or m.get("text") or "")
+    return ""
+
+
+def chat_ready(chat: dict | None) -> bool:
+    """읽은 대화가 새 일을 줘도 되게 끝났나(ISSUE-229). 답하는 중이거나 내 글로 끝났으면 False."""
+    msgs = [m for m in (chat or {}).get("messages") or [] if isinstance(m, dict)]
+    if not msgs or chat.get("streaming") or msgs[-1].get("who") != "Claude":
+        return False
+    mine = next((str(m.get("text") or "") for m in reversed(msgs) if m.get("who") == "나"), "")
+    return ready_for_new_work(last_reply_full(chat), mine)
+
+
+def reply_mark(text: str) -> str:
+    """같은 답인지 견줄 글 — 닫을 때 기록의 last 와 같은 꼴(끝 120자)."""
+    return " ".join(str(text or "").split())[-120:]
 
 
 def work_display_title(chat_title: str, reply_text: str, done_keys: set | None = None,
@@ -11705,6 +11775,7 @@ class Manager(QMainWindow):
             if self.reply_box.isChecked():
                 self.update_reply(hwnd, result.get("chat"), has_text=bool((text or "").strip()))
                 self.check_stalled_wake(hwnd)
+                self.check_unread_wake(hwnd)
             lap = _lap(parts, '답 갱신', lap)
             key = st["key"]
             if st["folder"] and ((result.get("chat") or {}).get("messages")):
@@ -11814,8 +11885,23 @@ class Manager(QMainWindow):
         st["stall_wake_at"] = time.time()
         self.wake_stalled(hwnd, still)
 
+    def check_unread_wake(self, hwnd: int, now: float | None = None) -> None:
+        """30초 넘게 못 읽은 Claude 창을 뒤 스레드에서 다시 그려 읽는다(ISSUE-229)."""
+        now = time.time() if now is None else now
+        st = self.windows.get(hwnd) or {}
+        if not st.get("chat_url") or not self.is_claude_window(hwnd) or is_foreground_window(hwnd):
+            return
+        if hwnd in self.replies:
+            st.pop("unread_since", None)
+            return
+        since = st.setdefault("unread_since", now)
+        if now - since < 30 or now - st.get("unread_wake_at", 0) < 10 * 60 or self.__dict__.get("_stall_jobs"):
+            return   # 한 번에 한 창만
+        st["unread_wake_at"] = now
+        self.wake_stalled(hwnd, 0)
+
     def wake_stalled(self, hwnd: int, still_min: int) -> None:
-        """뒤 스레드에서 안 보이게 그리게 한 뒤 다시 읽는다(최대 4초). 새로고침은 안 함 — 그려도 '답하는 중'이면
+        """still_min 0 = 못 읽던 창(ISSUE-229). 뒤 스레드에서 안 보이게 그리게 한 뒤 다시 읽는다(최대 4초). 새로고침은 안 함 — 그려도 '답하는 중'이면
         정말 도는 중이므로 그대로(오래되면 ⏸ '먹통', ISSUE-055)."""
         url = (self.windows.get(hwnd) or {}).get("chat_url")
 
@@ -11859,8 +11945,15 @@ class Manager(QMainWindow):
             self.update_reply(hwnd, chat)
             fresh = not chat["streaming"] or (self.replies.get(hwnd) or {}).get("sig") != before
             how = "다시 그려 읽음" if fresh else "다시 그려도 그대로 — 정말 도는 중"
-            if fresh:
+            if still_min and fresh:
                 confirm_signal(209, f"앞으로 안 꺼내고 다시 읽음: {label}", cooldown=0)
+        if not still_min:   # 못 읽던 창(ISSUE-229) — 읽힌 것이 있을 때만 성공
+            if (self.replies.get(hwnd) or {}).get("status") not in (None, "", "메시지 없음"):
+                st.pop("unread_since", None)
+                confirm_signal(229, f"못 읽던 창 다시 읽음: {label}", cooldown=0)
+            else:
+                automation_log("못 읽던 창 — 다시 그려도 못 읽음 (ISSUE-229)", [f"{label} — {how}"])
+            return
         automation_log("오래 '답하는 중' → 앞으로 안 꺼내고 다시 읽기 (ISSUE-209)", [f"{label} — {still_min}분째 그대로 · {how}"])
         self.dashboard_note(hwnd, f"👁 {label}: {still_min}분째 '답하는 중' 그대로 → {how}")
 
@@ -12267,6 +12360,8 @@ class Manager(QMainWindow):
             for c in cards:
                 c["tasks"] = [task_board.task_label(t) for t in task_board.worker_tasks(board, c["worker"], c["name"])]
                 c["task_now"] = task_board.current_task(board, c["worker"], c["name"])   # 세로줄 이름 맨 앞(ISSUE-199)
+                if c["task_now"]:   # 작업표에서 잡고 있는 일이 있으면 끝난 계정이 아니다(ISSUE-229)
+                    c["fresh"] = False
         if not items:
             return out
         board_rows = task_board.checklist(board, [i["key"] for i in items]) if board else None
@@ -12338,6 +12433,9 @@ class Manager(QMainWindow):
         sid = self.sid(key)
         work_url = (self.work_chats_records.get(sid) or {}).get("url")
         history = self.cfg.get("chat_history", {}).get(sid, {}) or {}
+        if recents:   # 화면 차례의 맨 위 = 가장 최근 대화(아래에서 차례를 바꾸기 전에, ISSUE-229)
+            self.__dict__.setdefault("recent_tops", {})[key] = {"url": recents[0].get("url") or "",
+                                                                "title": recents[0].get("title") or ""}
         recents = sorted(recents, key=lambda r: str((history.get(r.get("url")) or {}).get("seen") or ""), reverse=True)
         recents.sort(key=lambda r: r.get("url") != work_url)
         if self.recent_chats.get(key) != recents:
@@ -12648,6 +12746,7 @@ class Manager(QMainWindow):
             messages = ((reply or {}).get("chat") or {}).get("messages") or []
             out[hwnd] = {"status": reply.get("status", ""),
                          "messages": [{"who": m.get("who", ""), "text": str(m.get("text") or ""),
+                                        "full": str(m.get("full") or m.get("text") or ""),
                                        "when": m.get("when", "")} for m in messages]}
         return out
 
@@ -12655,6 +12754,15 @@ class Manager(QMainWindow):
         """Claude 를 쓰는 창인지(대화 주소를 읽었거나 제목이 Claude) — 글을 못 읽어도 알 수 있는 것만."""
         st = self.windows.get(hwnd) or {}
         return bool(st.get("chat_url") or st.get("claude_tab") or is_claude_title(win_title(hwnd)))
+
+    def unfinished_top(self, key: str, url: str) -> dict | None:
+        """대화 목록 맨 위(가장 최근)가 url 과 다르고 끝났다고 읽은 적도 없으면 그 대화 {url, title}. 그쪽이 하던 일이다
+        (ISSUE-229 — 164 는 떠 있던 옛 대화가 끝난 것만 보고 빈 새 대화를 열었다)."""
+        top = (self.__dict__.get("recent_tops") or {}).get(key) or {}
+        if not top.get("url") or top["url"] == url:
+            return None
+        seen = (self.cfg.get("chat_history", {}).get(self.sid(key)) or {}).get(top["url"]) or {}
+        return None if seen.get("ready") else dict(top)
 
     def dashboard_card(self, key: str, now_dt: datetime, todo: list[dict], group_name: str | None = None) -> dict:
         order = {"new": 0, "continue": 0, "look": 1, "wait": 2, "": 3}
@@ -12730,10 +12838,19 @@ class Manager(QMainWindow):
         f_state, f_note = reply_finish_state(reply_text) if (kind == "done" and status == "끝남" and reply_text) else ("", "")
         finished = f_state == "finished"
         finish_note = f_note if finished else ""
+        if hwnds:   # 열린 창은 지금 읽은 답으로
+            ready = kind == "done" and status == "끝남" and not other and chat_ready((reply or {}).get("chat"))
+            finished = finished or ready
+            fresh, mark = ready and not is_foreground_window(hwnd) and not self.unfinished_top(key, chat_url), reply_mark(last)
+        else:       # 닫힌 계정은 닫을 때 적어 둔 것으로(사용량이 돌아온 뒤에만)
+            fresh, mark = can_resume and record_finished(closed) and bool(closed.get("ready")), reply_mark((closed or {}).get("last", ""))
+        fresh = bool(fresh and not queued and not blocked and not self.is_memo(key) and not self.is_claude_excluded(key)
+                     and (self.cfg.get("not_fresh") or {}).get(sid) != mark)
+        left_chat = self.unfinished_top(key, "") if hwnd and kind == "idle" and not chat_url and self.is_claude_window(hwnd) else None
         cmds = self.card_commands(hwnd, reply) if hwnd and reply and status != "답하는 중" else []
         merge_req = bool(status != "답하는 중" and (reply_text or cmds) and work_board.is_merge_request(reply_text, cmds))
         return {
-            "kind": kind, "kind_note": kind_note, "blocked": blocked, "viewing": other["viewing"] if other else "",
+            "kind": kind, "kind_note": kind_note, "fresh": fresh, "left_chat": left_chat, "blocked": blocked, "viewing": other["viewing"] if other else "",
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
             "commands": cmds, "merge_request": merge_req, "line_up": queued,
             "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "role": self.worker_role(key), "open": bool(hwnds), "name": name, "worker": worker,
@@ -12745,7 +12862,8 @@ class Manager(QMainWindow):
             "can_suggest": bool(hwnd and self.windows[hwnd].get("chat_url")) and self.summary_allowed(key, group=group_name),
             "suggestion": dict(self.title_suggestions.get(hwnd) or {}),
             "closed": ({"state": closed["state"], "label": CLOSE_STATE_LABEL[closed["state"]],
-                        "title": closed.get("title", ""), "at": str(closed.get("at", ""))[11:16]} if closed else None),
+                        "title": closed.get("title", ""),
+                        "at": str(closed.get("at", ""))[11:16]} if closed else None),
             "can_resume": can_resume,
             "watch": ({"title": self.cfg["watches"][sid].get("title", ""), "url": self.cfg["watches"][sid].get("url", ""),
                        "note": self.watch_note(key, now_dt)} if isinstance(self.cfg.get("watches", {}).get(sid), dict) else None),
@@ -13041,7 +13159,8 @@ class Manager(QMainWindow):
                     self.open_fresh_chats([key], solo=True)
                     self.dashboard_note(0, f"↗ {self.work_label(key)}: 끝난 일이라 새 대화로 엽니다")
                 else:
-                    url = (self.closed_state(key) or {}).get("url") or self.cfg["last_chat_urls"].get(self.sid(key), "")
+                    record = self.closed_state(key) or {}
+                    url = (record.get("top") or {}).get("url") or record.get("url") or self.cfg["last_chat_urls"].get(self.sid(key), "")
                     self.resume_accounts([(key, url or DEFAULT_GOTO_URL)], continue_interrupted=True)
                 self._dashboard_at = 0.0
             elif action == "watch" and key in self.profile_info and req.get("url"):
@@ -14318,6 +14437,8 @@ class Manager(QMainWindow):
             "title": chat_title_from_window(title) if is_claude_title(title) else "",
             "last": " ".join(str(last[-1].get("text") or "").split())[-120:] if last else "",
             "finish": closing_finish(last[-1].get("text")) if last else "",   # 답 전체로 판단(last 는 끝 120자뿐)
+            "ready": chat_ready(chat),   # 새 일을 줘도 되게 끝났나(ISSUE-229)
+            "top": self.unfinished_top(st.get("key", ""), st["chat_url"]) if st.get("chat_url") else None,
             "at": datetime.now().isoformat(timespec="minutes"),
             "how": how,
             "resume": (lambda r: r.isoformat(timespec="minutes") if r else "")(self.pause_of(st.get("key", ""))),
@@ -14591,7 +14712,7 @@ class Manager(QMainWindow):
         if chat_url:
             title = win_title(hwnd)
             chats.append({"url": chat_url, "title": chat_title_from_window(title) if is_claude_title(title) else "",
-                          "status": (self.replies.get(hwnd) or {}).get("status", "")})
+                          "status": (self.replies.get(hwnd) or {}).get("status", ""), "ready": chat_ready(chat) if chat else None})
         project = self.project_name_of(key, page) or (chat_project if chat_url else "") or ""
         history = self.cfg.setdefault("chat_history", {})
         sid = self.sid(key)
@@ -14790,7 +14911,8 @@ class Manager(QMainWindow):
             if self.spent_waiting(key, now_dt) or self.recently_tried(record, now_dt):   # 대기시간이 돌아온 것만(교사 2026-12-04)
                 continue
             seen.add(sid)
-            url = record.get("url") or self.cfg["last_chat_urls"].get(sid, "") or DEFAULT_GOTO_URL
+            url = ((record.get("top") or {}).get("url") or record.get("url")
+                   or self.cfg["last_chat_urls"].get(sid, "") or DEFAULT_GOTO_URL)
             out.append((key, url, record))
         out.sort(key=lambda t: CLOSE_STATE_ORDER.index(t[2]["state"]))
         return out
@@ -18465,15 +18587,88 @@ class Manager(QMainWindow):
                 return key
         return None
 
+    def mark_not_fresh(self, key: str) -> None:
+        """'이 대화는 아직 안 끝남' — 그 답의 끝 글을 적어 두고 🆕 에서 뺀다. 새 답이 오면 글이 달라져 저절로 풀린다."""
+        sid = self.sid(key)
+        hwnd = next((h for h, st in self.windows.items() if st.get("key") == key), 0)
+        current = last_reply_text((self.replies.get(hwnd) or {}).get("chat"))
+        self.cfg.setdefault("not_fresh", {})[sid] = reply_mark(current or (self.closed_state(key) or {}).get("last") or "")
+        self._dashboard_at = 0.0
+        self.save()
+        self.refresh_task_tabs()
+
     def side_bar_activate(self, item: dict) -> None:
         """띠 클릭은 현황판과 같은 focus/open 처리를 쓴다."""
         hwnd, key = int(item.get("hwnd") or 0), item.get("key") or ""
-        if hwnd and hwnd in self.windows:
+        if item.get("fresh") and key in self.profile_info and not self.is_memo(key):
+            if hwnd and hwnd in self.windows:
+                activate(hwnd)
+                self.open_fresh_in_existing(hwnd, key)
+            else:
+                self.open_fresh_chats([key], solo=True)
+                confirm_signal(229, f"끝난 줄에서 새 대화 열기: {self.short_name(self.sid(key))}", cooldown=0)
+        elif hwnd and hwnd in self.windows:
             activate(hwnd)
         elif key in self.profile_info and not self.is_memo(key):
             self.open_profiles([key])
         else:
             self.open_dashboard()
+
+    def open_fresh_in_existing(self, hwnd: int, key: str) -> None:
+        """끝난 대화가 뜬 창을 같은 탭에서 그룹 프로젝트(없으면 새 채팅)로 옮긴다(ISSUE-229). 옮기기 직전에 뒤 스레드에서
+        다시 읽어 아직 끝난 대화이고 입력칸이 비었을 때만 — 아니면 창만 앞에 두고 까닭을 알린다."""
+        url = (self.windows.get(hwnd) or {}).get("chat_url") or ""
+        if not url:
+            return
+        name = self.short_name(self.sid(key))
+        saved, _why = self.default_project_of(key)
+        target = f"https://claude.ai/project/{saved[1]}" if saved else NEW_CHAT_URL
+
+        def check() -> str:
+            """옮기면 안 되는 까닭('' = 옮겨도 됨)."""
+            if extract_chat_url(page_url(hwnd) or "") != url:
+                return "창이 다른 화면을 보고 있음"
+            chat = quiet_view.read(hwnd, lambda: read_messages(hwnd), lambda c: bool(c and c["messages"] and not c["streaming"]))
+            if not chat_ready(chat):
+                return "다시 읽으니 아직 끝난 대화가 아님"
+            draft = read_input_draft(hwnd)
+            return "" if draft == "" else "입력칸에 쓰던 글이 있음" if draft else "입력칸을 못 읽음"
+
+        def work() -> str:
+            try:
+                import uiautomation as auto
+            except ImportError:
+                return check()
+            with auto.UIAutomationInitializerInThread():
+                return check()
+
+        job = BackgroundCall(work)
+        jobs = self.__dict__.setdefault("_fresh_jobs", set())
+        jobs.add(job)
+
+        def finished(payload: tuple) -> None:
+            jobs.discard(job)
+            ok, why, error, _ms = payload
+            why = why if ok else type(error).__name__
+            if not why and win32gui.GetForegroundWindow() != hwnd:
+                why = "그사이 다른 창으로 감"
+            if not why:
+                sent: list = []
+                old_clip = get_clipboard()
+                try:
+                    navigate(hwnd, target, timeout=0, sent=sent)   # 주소만 넣고 Enter — 화면 스레드에서 기다리지 않음(ISSUE-201)
+                finally:
+                    if old_clip is not None:
+                        set_clipboard(old_clip)
+                why = "" if sent else "주소를 넣지 못함"
+            if why:
+                automation_log("끝난 줄 — 새 대화로 안 옮김 (ISSUE-229)", [f"{name} — {why}"])
+                self.popup.show_text(f"{name}: 새 대화로 안 옮겼습니다 — {why}", 5)
+            else:
+                confirm_signal(229, f"끝난 줄에서 새 대화 열기: {name}", cooldown=0)
+
+        job.signals.finished.connect(finished)
+        QThreadPool.globalInstance().start(job)
 
     # ───── 띠에서 바로 답하기 · 보낼 줄(ISSUE-184) ─────
     def _init_answer_flow(self, *, now: float | None = None) -> None:

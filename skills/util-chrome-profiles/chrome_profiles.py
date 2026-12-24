@@ -23641,8 +23641,7 @@ def main():
     gc_timer = QTimer(window)
     gc_timer.timeout.connect(window.main_gc.tick)
     gc_timer.start(main_gc.EVERY_MS)
-    QTimer.singleShot(11 * 60_000, lambda: confirm_signal(
-        235, f"화면 스레드에서만 청소 — 가장 오래 걸린 것 {window.main_gc.slowest_ms:.0f}ms"))
+    QTimer.singleShot(8 * 60_000, lambda: confirm_signal(235, f"화면 스레드에서만 청소 — {window.main_gc.summary()}"))
     QTimer.singleShot(1500, window.start_scan)   # 20초 타이머를 기다리지 않고 바로 읽기 시작(ISSUE-234)
     QTimer.singleShot(3000, window.start_dashboard_server)   # 현황판 서버는 늘 켜 둠(탭은 안 엶, ISSUE-073)
     mark_ok = taskbar_id.mark_window(int(window.winId()), __file__, data_dir(SKILL) / "app_icon.ico")

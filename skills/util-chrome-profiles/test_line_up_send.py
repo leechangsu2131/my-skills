@@ -7,6 +7,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from datetime import datetime, timedelta
 
+import pytest
+
 import answer_card as ac
 import assign_line as al
 import chrome_profiles as cp
@@ -386,9 +388,10 @@ def test_unknown_result_not_resent(qapp, tmp_path, monkeypatch):
         _cleanup(mgr)
 
 
-def test_two_failures_show_red_line(qapp, tmp_path, monkeypatch):
+@pytest.mark.parametrize("second", ["창을 앞으로 가져오지 못함", cp.INTERRUPTED])   # 둘 다 글을 넣기 전에 멈춘 것(ISSUE-207)
+def test_two_failures_show_red_line(qapp, tmp_path, monkeypatch, second):
     mgr = _make_manager(tmp_path, monkeypatch, worker_names={"sid:P2": "claude-web-182"})
-    errors = ["답하는 중", "창을 앞으로 가져오지 못함"]
+    errors = ["답하는 중", second]
     calls = []
 
     def fail_before_typing(h, text, url, **kw):
@@ -413,7 +416,7 @@ def test_two_failures_show_red_line(qapp, tmp_path, monkeypatch):
         # 2차 실패 ('앞으로 가져오지 못함') → 멈추고 붉은 줄 표시, 원문 보존
         mgr._pump_line_up(now=130.0, idle_seconds=20.0)
         mgr._pump_line_up(now=155.0, idle_seconds=20.0)
-        assert calls == ["답하는 중", "창을 앞으로 가져오지 못함"]
+        assert calls == ["답하는 중", second]
         it = mgr.cfg["todo_items"][added["tid"]]
         assert it["state"] == "todo"
         assert "queue_sid" not in it and "queue_no" not in it

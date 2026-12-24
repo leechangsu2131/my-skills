@@ -1480,7 +1480,7 @@ def test_queue_sends_three_after_idle(qapp, tmp_path, monkeypatch):
     sent = []
     signals = []
     monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **kw: signals.append((issue, text, kw.get("cooldown"))))
-    mgr.reply_from_dashboard = lambda h, t, u: (sent.append((h, t, u)), setattr(mgr, "_last_reply_logged", True), True)[2]
+    mgr.reply_from_dashboard = lambda h, t, u, **kw: (sent.append((h, t, u)), setattr(mgr, "_last_reply_logged", True), True)[2]
     try:
         assert mgr._enqueue_answer({"url": "https://claude.ai/chat/1", "hwnd": 101, "key": "P1", "name": "161", "reply_text": "첫 질문입니다. 추천합니다."}, "답1", now=100.0)
         assert mgr._enqueue_answer({"url": "https://claude.ai/chat/2", "hwnd": 102, "key": "P2", "name": "162", "reply_text": "둘째 질문입니다."}, "답2", now=101.0)
@@ -1555,7 +1555,7 @@ def test_failed_text_comes_back(qapp, tmp_path, monkeypatch):
 def test_queue_skips_when_question_changed(qapp, tmp_path, monkeypatch):
     cp, fw, mgr = _make_answer_manager(tmp_path, monkeypatch)
     called = []
-    mgr.reply_from_dashboard = lambda h, t, u: called.append((h, t, u)) or True
+    mgr.reply_from_dashboard = lambda h, t, u, **kw: called.append((h, t, u)) or True
     try:
         # 1) 마지막 답(물음)이 바뀜 → 보내지 않고 바로 failed(까닭: 물음이 바뀜), 글 보존
         assert mgr._enqueue_answer({"url": "https://claude.ai/chat/1", "hwnd": 101, "key": "P1", "name": "161", "reply_text": "첫 질문입니다. 추천합니다."}, "응", now=100.0)
@@ -1676,7 +1676,7 @@ def test_queue_restored_only_if_still_asking(qapp, tmp_path, monkeypatch):
     mgr2.side_bar = None
     sent = []
     monkeypatch.setattr(cp, "confirm_signal", lambda *a, **kw: None)
-    mgr2.reply_from_dashboard = lambda h, t, u: (sent.append((h, t, u)), setattr(mgr2, "_last_reply_logged", True), True)[2]
+    mgr2.reply_from_dashboard = lambda h, t, u, **kw: (sent.append((h, t, u)), setattr(mgr2, "_last_reply_logged", True), True)[2]
     try:
         mgr2._init_answer_flow(now=120.0)
         assert not queue_file.exists()
@@ -1723,7 +1723,7 @@ def test_queue_restore_timeout_keeps_text(qapp, tmp_path, monkeypatch):
     mgr2.dashboard_state = lambda: mgr2._state
     mgr2.side_bar = None
     sent = []
-    mgr2.reply_from_dashboard = lambda h, t, u: sent.append((h, t, u)) or True
+    mgr2.reply_from_dashboard = lambda h, t, u, **kw: sent.append((h, t, u)) or True
     try:
         mgr2._init_answer_flow(now=1000.0)
         assert not queue_file.exists()
@@ -1773,7 +1773,7 @@ def test_unsure_send_is_not_repeated_and_sent_question_hides(qapp, tmp_path, mon
     calls = []
 
     def reply(err):
-        def fn(hwnd, text, u):
+        def fn(hwnd, text, u, **kw):
             calls.append(text)
             mgr._last_reply_error = err
             return not err

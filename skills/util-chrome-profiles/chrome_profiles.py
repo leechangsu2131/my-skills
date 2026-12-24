@@ -4788,6 +4788,7 @@ class SilentTray(QSystemTrayIcon):
             win32gui.Shell_NotifyIcon(win32gui.NIM_MODIFY, (
                 self._message_window(), 0, win32gui.NIF_INFO, 0, 0, "", cut(message or " ", 255), 0,
                 cut(title, 63), self.NIIF_NOSOUND))
+            confirm_signal(205, "소리 끔 표시로 알림 띄움")   # 윈도우가 받았을 때만(못 받으면 위에서 예외)
         except Exception as exc:   # 소리 나는 옛 방식으로 되돌아가지 않는다 — 세로줄·상태 줄에는 그대로 남음
             automation_log("트레이 알림 못 띄움 (ISSUE-205)", [type(exc).__name__])
 
@@ -12387,10 +12388,12 @@ class Manager(QMainWindow):
             out.append({"cmd": cmd, "ok": bool(argv), "why": why})
         return out
 
-    def reply_from_dashboard(self, hwnd: int, text: str, url: str, files: list[str] | None = None, send: bool = True) -> bool:
+    def reply_from_dashboard(self, hwnd: int, text: str, url: str, files: list[str] | None = None, send: bool = True,
+                             retry: bool = False) -> bool:
         """현황판 카드에서 쓴 답을 그 대화에 보낸다(ISSUE-030 ①·ISSUE-013 ③). 쓸 때 보던 대화(url)와 지금 대화가
         다르거나 답하는 중이면 보내지 않는다. 창이 잠깐 앞으로 왔다가 쓰던 창(현황판)으로 돌아간다.
-        send=False 면 입력칸에 넣기만 하고 보내기 단추는 누르지 않는다(ISSUE-176)."""
+        send=False 면 입력칸에 넣기만 하고 보내기 단추는 누르지 않는다(ISSUE-176).
+        retry=True 면 부른 쪽이 다시 보낸다 — 글을 넣기 전에 끼어들어 멈춘 것(INTERRUPTED)은 실패로 알리지 않는다(ISSUE-207)."""
         label = self.label(hwnd)
 
         def go():
@@ -12402,7 +12405,11 @@ class Manager(QMainWindow):
             if win32gui.GetForegroundWindow() != hwnd and not activate(hwnd):
                 return False, "창을 앞으로 가져오지 못함"
             hit = find_input(hwnd)
-            if not hit or not type_and_send(hwnd, hit[0], text, send=send, files=files):
+            if not hit:
+                return False, "입력칸에 못 넣음"
+            if not type_and_send(hwnd, hit[0], text, send=send, files=files):
+                if _typing_interrupted.get(hwnd):
+                    return False, INTERRUPTED
                 return False, "입력칸에 못 넣음" + (" (파일 첨부 — automation.log '파일 첨부')" if files else "")
             return True, ""
         previous = win32gui.GetForegroundWindow()
@@ -12416,6 +12423,10 @@ class Manager(QMainWindow):
             if old_clip is not None:
                 set_clipboard(old_clip)
             keep_foreground(previous)
+        if retry and not ok and err == INTERRUPTED:
+            automation_log("답 보내기 다시 기다림 (ISSUE-207)", [f"{label} — {len(text)}자"])
+            self._last_reply_error = err
+            return False
         automation_log("현황판 답 보내기", [f"{'성공' if ok else '실패'} {label} — {len(text)}자"
                                          + ("" if send else " · 넣기만")
                                          + (f" · 파일 {len(files)}개" if files else "")
@@ -12428,6 +12439,50 @@ class Manager(QMainWindow):
             self._watch_sent_window(hwnd, url)
         self.dashboard_note(hwnd, f"✉ {label}: " + (("답을 보냈습니다" if send else "입력칸에 넣었습니다") if ok else f"보내지 못했습니다 — {err}"))
         return bool(ok)
+
+    def reply_until_sent(self, hwnd: int, text: str, url: str, files: list[str] | None = None, keep: bool = True,
+                         tries: int = 0, seen: str | None = None) -> None:
+        """답을 보내고, 글을 넣기 전에 선생님이 끼어들어 멈췄으면 손을 20초 뗄 때 다시 보낸다(네 번까지, ISSUE-207).
+        그사이 새 답이 왔으면 보내지 않는다(옛 물음에 대한 답). keep 이면 끝내 못 보낸 글을 '적어 둔 일'에 남긴다."""
+        now_seen = last_reply_text((self.replies.get(hwnd) or {}).get("chat")) or ""
+        label = self.label(hwnd)
+        group = self.group_of_key((self.windows.get(hwnd) or {}).get("key") or "") or ""
+
+        def stop(why: str) -> None:
+            automation_log("현황판 답 보내기", [f"실패 {label} — {len(text)}자 ({why})"])
+            if keep:
+                self.defer_assign_message(hwnd, group, text)
+            else:
+                self.dashboard_note(hwnd, f"✉ {label}: 보내지 못했습니다 — {why}")
+        if tries and now_seen != seen:
+            return stop("기다리는 사이 새 답이 옴 · 글은 안 넣음")
+        last = tries >= 3   # 네 번째도 끼어들면 그때는 실패로 알린다
+        if self.reply_from_dashboard(hwnd, text, url, files=files, retry=not last):
+            if tries:
+                confirm_signal(207, f"끼어들어 멈춘 글 다시 보냄: {label}", cooldown=0)
+            return
+        if last or self._last_reply_error != INTERRUPTED:
+            return
+        self.dashboard_note(hwnd, f"✉ {label}: 보내는 중에 다른 창으로 넘어가 멈춤 — 손을 떼시면 다시 보냄(30분까지 기다림)", done=False)
+        row = (hwnd, group, text)
+        waiting = self.__dict__.setdefault("_new_chat_waiting", [])   # 매니저를 끌 때 '적어 둔 일'로 옮길 글
+        if keep:
+            waiting.append(row)
+
+        def again() -> None:
+            if keep:
+                if row not in waiting:   # 끄면서 옮겼으면 보내지 않는다(두 번 가지 않게)
+                    return
+                waiting.remove(row)
+            self.reply_until_sent(hwnd, text, url, files, keep, tries + 1, now_seen)
+
+        def giveup() -> None:
+            if keep:
+                if row not in waiting:
+                    return
+                waiting.remove(row)
+            stop("30분 동안 손을 떼지 않으심 · 글은 안 넣음")
+        self.when_idle(hwnd, again, idle_seconds=QUIET_IDLE, max_wait=30 * 60, on_giveup=giveup)
 
     def run_command_from_dashboard(self, hwnd: int, cmd: str) -> None:
         """명령 대기함 [실행]: 그 창 지금 답에 아직 있는 명령인지·허용 목록인지 다시 보고, 매니저 창에서 확인 → 실행 →
@@ -12689,7 +12744,7 @@ class Manager(QMainWindow):
                 self._dashboard_at = 0.0
             elif action == "reply" and hwnd in self.windows and req.get("text") and req.get("url"):
                 self.dashboard_note(hwnd, f"✉ {self.label(hwnd)}: 답 보내기 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작", done=False)
-                self.when_idle(hwnd, lambda h=hwnd, t=req["text"], u=req["url"], f=_req_files(req): self.reply_from_dashboard(h, t, u, f))
+                self.when_idle(hwnd, lambda h=hwnd, t=req["text"], u=req["url"], f=_req_files(req): self.reply_until_sent(h, t, u, f))
             elif action == "run_cmd" and req.get("cmd"):
                 QTimer.singleShot(0, lambda h=hwnd, c=req["cmd"]: self.run_command_from_dashboard(h, c))
             elif action == "new_chat" and hwnd in self.windows and req.get("text"):   # 작업반장 — 새 대화로 맡기기(ISSUE-094)
@@ -12917,7 +12972,7 @@ class Manager(QMainWindow):
         self.dashboard_note(hwnd, f"📋 {self.label(hwnd)}: '{item['text'][:40]}' 맡김 — 키보드·마우스를 {TYPING_IDLE}초 안 쓰면 시작",
                             done=False)
         if mode == "here":
-            self.when_idle(hwnd, lambda h=hwnd, t=message, u=url: self.reply_from_dashboard(h, t, u))
+            self.when_idle(hwnd, lambda h=hwnd, t=message, u=url: self.reply_until_sent(h, t, u, keep=False))   # 할 일로 이미 적혀 있음
         else:
             group = item.get("group") or self.group_of_key(key) or ""
             self.when_idle(hwnd, lambda h=hwnd, g=group, t=item["text"]: self.run_assign(h, g, t[:40], t[:100], message, True))
@@ -18277,7 +18332,7 @@ class Manager(QMainWindow):
             if blocked:
                 ok, self._last_reply_error = False, blocked
             else:
-                ok = bool(self.reply_from_dashboard(live_hwnd, item.text, item.url))
+                ok = bool(self.reply_from_dashboard(live_hwnd, item.text, item.url, retry=True))
         except Exception as exc:
             send_exc = exc
             ok = False
@@ -18287,13 +18342,15 @@ class Manager(QMainWindow):
         err = "" if ok else (getattr(self, "_last_reply_error", "") or ("보냈는지 확인 못 함" if assign_meta is not None else "보내기 실패"))
         if send_exc is not None and assign_meta is not None:
             err = "보냈는지 확인 못 함"
-        if ok or "답하는 중" in err or "앞으로 가져오지 못함" in err:   # 글을 넣기 전에 멈춘 것만 다시 한다
+        if ok or "답하는 중" in err or "앞으로 가져오지 못함" in err or err == INTERRUPTED:   # 글을 넣기 전에 멈춘 것만 다시 한다
             result = queue.done(item.url, ok, err, ts)
         else:   # 글이 이미 들어갔거나 보내졌을 수 있음 — 다시 하면 두 번 간다
             queue.fail_now(item.url, err, ts)
             result = "failed"
         if result == "sent":
             questions.pop(item.url, None)
+            if item.why == INTERRUPTED:
+                confirm_signal(207, f"끼어들어 멈춘 글 다시 보냄: {item.name}", cooldown=0)
             if assign_meta is not None:
                 assign_urls.pop(item.url, None)
                 tid = str(assign_meta.get("todo_id") or "")
@@ -19245,7 +19302,7 @@ class Manager(QMainWindow):
             exc_raised = None
             ok = False
             try:
-                ok = bool(self.reply_from_dashboard(live_hwnd, full_message, url))
+                ok = bool(self.reply_from_dashboard(live_hwnd, full_message, url, retry=True))
             except Exception as exc:
                 exc_raised = exc
             finally:
@@ -19266,7 +19323,7 @@ class Manager(QMainWindow):
                 self._refresh_side_bar_if_visible()
             else:
                 err = str(getattr(self, "_last_reply_error", "") or "").strip()
-                if exc_raised is None and ("답하는 중" in err or "앞으로 가져오지 못함" in err):
+                if exc_raised is None and ("답하는 중" in err or "앞으로 가져오지 못함" in err or err == INTERRUPTED):
                     verdict = line_up.fail(todos, tid)
                     if hasattr(self, "save"):
                         self.save()

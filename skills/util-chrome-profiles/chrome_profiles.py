@@ -781,6 +781,10 @@ _TODO_MARK_RE = re.compile(r"(?:선생님\s*확인|선생님(?:이|께서)?\s*(?
 _DID_RE = re.compile(r"(?:^|\n|\s)(?:결과\s*:|\[상태\])\s*([^\n]+)")
 
 
+_IF_RE = re.compile(r"(?:다|라|으|이|하|되|시)면(?=[\s,])")
+_PAST_RE = re.compile(r"[았었했갔났렸졌왔뒀됐겼쳤꿨썼섰켰](?:습니다|어요)[.!]?$")
+
+
 def _cut_words(text: str, limit: int) -> str:
     text = " ".join(text.split()).strip("*`• ")
     return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0].rstrip() + "…"
@@ -799,10 +803,10 @@ def todo_after_mark(text: str) -> str:
 
 def reply_brief(text: str) -> tuple[str, str]:
     """답 카드에 먼저 보일 (한 일, 하실 일) — 답 전체를 붙여 놓으니 무슨 말인지 몰랐다(ISSUE-225, 신고 12-24 20:41)."""
-    text = _CLOCK_END_RE.sub("", text or "").strip()
+    text = _CLOCK_END_RE.sub("", code_run.without_blocks(text or "")).strip()   # 명령 상자를 문장으로 읽지 않게(ISSUE-228)
     did = ""
     for m in _DID_RE.finditer(text):
-        part = _TODO_MARK_RE.split(m.group(1), maxsplit=1)[0]
+        part = re.split(r"\[할 일\]", _TODO_MARK_RE.split(m.group(1), maxsplit=1)[0])[0]
         inner = re.search(r"끝낸\s*것\s*:\s*([^/]+)", part)   # '하는 일: … / 끝낸 것: … / 다음: …' 에서 끝낸 것만
         part = inner.group(1) if inner else part
         did = _cut_words(part, 140) or did
@@ -810,10 +814,19 @@ def reply_brief(text: str) -> tuple[str, str]:
             break
     if not did:
         first = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()]
-        done = [s for s in first if any(p.search(s) for _label, p in REPLY_FINISH_MARKERS)]
+        real = [s for s in first if not _IF_RE.search(s)]   # '이미 합쳐졌다면 …' 은 한 일이 아니라 조건
+        done = [s for s in real if any(p.search(s) for _label, p in REPLY_FINISH_MARKERS)] or [s for s in real if _PAST_RE.search(s)]
         did = _cut_words((done or first or [""])[0], 140)
     todo = todo_after_mark(text) or extract_ask_sentence(text, 240)
     return did, _cut_words(todo, 240)
+
+
+def reply_commands(text: str) -> list[str]:
+    """선생님이 돌릴 명령 상자들. '선생님 확인: 없음'이라고 적힌 답이면 []."""
+    marks = list(_TODO_MARK_RE.finditer(code_run.without_blocks(text or "")))
+    if marks and not todo_after_mark(code_run.without_blocks(text)):
+        return []
+    return code_run.command_blocks(text or "")
 
 
 REPLY_TAIL_CHARS = 800   # 답의 끝 이만큼만 보고 판정 — 기억(캐시)도 이만큼만 담는다
@@ -941,20 +954,49 @@ def _full_reply(article, auto, client) -> str:
     """답 하나를 줄을 살려 온전히. 목록 내용은 ListItem 이름에만 있어 TextControl 만 읽는 `text` 에는 앞머리만 남는다(ISSUE-225).
     끝남·물음 판정과 '답이 바뀌었나' 견주기는 예전 그대로 `text` 로 한다."""
     kind = auto.PropertyId.ControlTypeProperty
-    cond = client.CreateOrCondition(client.CreatePropertyCondition(kind, auto.ControlType.TextControl),
-                                    client.CreatePropertyCondition(kind, auto.ControlType.ListItemControl))
+    is_text = client.CreatePropertyCondition(kind, auto.ControlType.TextControl)
+    cond = client.CreateOrCondition(client.CreateOrCondition(
+        is_text, client.CreatePropertyCondition(kind, auto.ControlType.ListItemControl)),
+        client.CreatePropertyCondition(kind, auto.ControlType.GroupControl))   # 명령·코드 상자 = 이름이 '코드'·'powershell 코드' 인 묶음
     cache = client.CreateCacheRequest()   # 이름·종류를 한 번에 받아 온다(조각마다 묻지 않게)
     cache.AddProperty(kind)
     cache.AddProperty(auto.PropertyId.NameProperty)
     found = article.FindAllBuildCache(4, cond, cache)
-    return join_reply_pieces([("item" if (e := found.GetElement(i)).CachedControlType == auto.ControlType.ListItemControl
-                               else "text", e.CachedName or "") for i in range(found.Length if found else 0)])
+    pieces, skip = [], 0
+    for i in range(found.Length if found else 0):
+        e = found.GetElement(i)
+        ctype, name = e.CachedControlType, e.CachedName or ""
+        if ctype == auto.ControlType.GroupControl:
+            m = _CODE_GROUP_RE.match(name)
+            if m:
+                inner = e.FindAllBuildCache(4, is_text, cache)
+                texts = [inner.GetElement(j).CachedName or "" for j in range(inner.Length if inner else 0)]
+                skip = len(texts)   # 색칠된 코드는 낱말마다 조각이라 여기서 한 덩어리로 붙이고, 바깥 차례에서는 건너뜀
+                lang = m.group(1) or ""
+                if lang and texts and texts[0].strip().lower() == lang.lower():
+                    texts = texts[1:]
+                pieces.append(("code", f"```{lang}\n" + "".join(texts).strip("\r\n") + "\n```"))
+        elif ctype == auto.ControlType.ListItemControl:
+            pieces.append(("item", name))
+        elif skip:
+            skip -= 1
+        else:
+            pieces.append(("text", name))
+    if pieces and pieces[-1][0] == "text" and re.fullmatch(r"\s*\d{1,2}월 \d{1,2}일\s*", pieces[-1][1]):
+        pieces.pop()   # 어제 이전 답 끝에 붙는 날짜
+    return join_reply_pieces(pieces)
+
+
+_CODE_GROUP_RE = re.compile(r"^(?:(\S+) )?(?:코드|code)$", re.I)
 
 
 def join_reply_pieces(pieces: list[tuple[str, str]]) -> str:
-    """[('text'|'item', 글)] 문서 순서 → 줄을 나눈 글. 목록 줄 안의 조각(굵은 글·코드)은 이미 그 줄에 있으니 뺀다."""
+    """[('text'|'item'|'code', 글)] 문서 순서 → 줄을 나눈 글. 목록 줄 안의 조각(굵은 글·코드)은 이미 그 줄에 있으니 뺀다."""
     out, item, start = "", "", 0
     for n, (kind, name) in enumerate(pieces):
+        if kind == "code":
+            out, item, start = out.rstrip() + "\n" + name + "\n", "", 0
+            continue
         flat = " ".join(name.split())
         if not flat:
             out += " " if out and not out.endswith((" ", "\n")) else ""
@@ -18622,6 +18664,7 @@ class Manager(QMainWindow):
         full = last_reply_full(chat)
         did, todo = reply_brief(full or reply_text)
         todo, check = self.auto_checked(full or reply_text, todo)
+        commands = reply_commands(full)
         item = {
             **target,
             "reply_text": reply_text,
@@ -18629,6 +18672,7 @@ class Manager(QMainWindow):
             "did": did,
             "todo": todo,
             "check": check,
+            "commands": commands,
             "recommend_text": self._recommend_text_for_group(target["group"]),
         }
         if queue is not None and target["url"]:
@@ -18662,6 +18706,7 @@ class Manager(QMainWindow):
                 side_bar=getattr(self, "side_bar", None),
                 on_send=self._enqueue_answer,
                 on_open=lambda it: self.side_bar_activate(it),
+                on_run=self.run_commands_from_card,
                 on_later=self._snooze_answer,
                 on_next=lambda: self._build_answer_item(None),
                 on_assign=self._send_assign_from_card,
@@ -21266,7 +21311,26 @@ class Manager(QMainWindow):
             self.popup.show_text("코드 블록 없음", 4)
             automation_log("코드 블록 실행", [f"{self.label(fg)} — 코드 블록 없음"])
             return
+        self._run_code_block(fg, block)
 
+    def run_commands_from_card(self, item: dict) -> bool:
+        """답 카드의 '▶ 대신 돌리기'(ISSUE-228): 카드에 보인 명령을 Ctrl+Alt+R 과 같은 길(미리보기 → 실행 → 결과 보내기)로. 시작했으면 True."""
+        code = "\n\n".join(str(x) for x in item.get("commands") or [])
+        hwnd = int(item.get("hwnd") or 0)
+        if not code or hwnd not in self.windows:
+            self.popup.show_text("그 대화 창이 닫혀 있어 못 돌렸습니다.", 4)
+            return False
+        if self._code_run_thread and self._code_run_thread.is_alive():
+            self.popup.show_text("이미 코드 블록을 실행 중입니다.", 4)
+            return False
+        started = self._run_code_block(hwnd, {"lang": "", "code": code})
+        if started:
+            confirm_signal(228, "답 카드에서 명령 대신 돌리기 시작", cooldown=0)
+        return started
+
+    def _run_code_block(self, fg: int, block: dict) -> bool:
+        """미리보기에서 확인하면 뒤에서 실행하고 True, 취소하면 False."""
+        st = self.windows[fg]
         repo = self.group_repo(st["key"]) or MY_SKILLS_REPO
         prompt = code_run.build_prompt(block["code"], block.get("lang", ""), repo)
         argv = code_run.cli_argv(self.cfg, prompt)
@@ -21278,7 +21342,7 @@ class Manager(QMainWindow):
         dlg.activateWindow()
         if dlg.exec() != QDialog.DialogCode.Accepted:
             automation_log("코드 블록 실행 취소", [f"{self.label(fg)} ({cli_label})"])
-            return
+            return False
 
         chat_url = st.get("chat_url") or ""
         if not chat_url:
@@ -21299,6 +21363,7 @@ class Manager(QMainWindow):
 
         self._code_run_thread = threading.Thread(target=worker, name="code-run-cli", daemon=True)
         self._code_run_thread.start()
+        return True
 
     def _on_code_run_done(self, payload: dict) -> None:
         hwnd = payload["hwnd"]

@@ -60,6 +60,25 @@ def extract_fenced_blocks(text: str) -> list[dict]:
     return out
 
 
+_COMMAND_RE = re.compile(r"^(?:[$>]\s*|PS [^>\n]*>\s*)?(?:git|gh|glab|python3?|py|node|npm|npx|pip3?|uv|cd|powershell|pwsh|claude|codex|gemini"
+                         r"|\.[\\/]\S+|\S+\.(?:bat|ps1|cmd|exe))(?=\s|$)", re.I)
+
+
+def without_blocks(text: str) -> str:
+    """``` 상자를 뺀 글(문장 뽑기용)."""
+    return _FENCED_RE.sub("\n", text or "")
+
+
+def command_blocks(text: str) -> list[str]:
+    """답 글의 ``` 상자 가운데 터미널에서 돌릴 명령인 것만(주석 빼고 첫 줄이 명령으로 시작). 주소·붙일 글·코드 조각은 뺀다."""
+    out = []
+    for block in extract_fenced_blocks(text):
+        lines = [x.strip() for x in block["code"].splitlines() if x.strip() and not x.strip().startswith("#")]
+        if lines and _COMMAND_RE.match(lines[0]):
+            out.append(block["code"])
+    return out
+
+
 def danger_words(code: str) -> list[str]:
     """실행 전 한 번 더 확인해야 하는 위험 낱말 목록."""
     text = code or ""

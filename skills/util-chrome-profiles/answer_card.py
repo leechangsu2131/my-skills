@@ -28,6 +28,7 @@ CARD_WIDTH = 420
 RECOMMEND_TAIL = 1500
 RECOMMEND_MAX_LEN = 200
 REPLY_TAIL = 700
+COMMAND_LINES = 8
 EMPTY_CLOSE_MS = 1000
 INPUT_HINT = "답을 적고 Enter (줄 바꿈 Shift+Enter)"
 DEFAULT_RECOMMEND_TEXT = "추천하는 방식으로 진행해 주세요"
@@ -123,6 +124,15 @@ QLineEdit#assignInput {
 }
 QLabel#didLabel {
     color: #aeb8c4;
+    font-size: 12px;
+}
+QLabel#commandLabel {
+    background: #11161c;
+    color: #d6e2ee;
+    border: 1px solid #3a4654;
+    border-radius: 4px;
+    padding: 6px;
+    font-family: Consolas, "D2Coding", monospace;
     font-size: 12px;
 }
 QLabel#checkLabel {
@@ -316,6 +326,7 @@ class AnswerCard(QWidget):
         side_bar=None,
         on_send: Callable[[dict, str], object] | None = None,
         on_open: Callable[[dict], object] | None = None,
+        on_run: Callable[[dict], object] | None = None,
         on_later: Callable[[dict], object] | None = None,
         on_next: Callable[[], dict | None] | None = None,
         parent: QWidget | None = None,
@@ -337,6 +348,7 @@ class AnswerCard(QWidget):
         self.side_bar = side_bar
         self._on_send = on_send
         self._on_open = on_open
+        self._on_run = on_run
         self._on_later = on_later
         self._on_next = on_next
         self._on_assign = on_assign
@@ -428,6 +440,20 @@ class AnswerCard(QWidget):
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             ans_body.addWidget(label)
+        # 돌릴 명령 + 대신 돌리기(ISSUE-228)
+        self.command_label = QLabel("")
+        self.command_label.setObjectName("commandLabel")
+        self.command_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.command_label.setWordWrap(True)
+        self.command_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        ans_body.addWidget(self.command_label)
+        self.run_btn = QPushButton("▶ 대신 돌리기")
+        self.run_btn.setAutoDefault(False)
+        self.run_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.run_btn.setToolTip("명령을 한 번 더 보여 주고, 확인하면 이 PC 에서 돌립니다. 끝나면 결과를 이 대화에 보낼 수 있습니다.")
+        self.run_btn.clicked.connect(self._handle_run_clicked)
+        ans_body.addWidget(self.run_btn, 0, Qt.AlignmentFlag.AlignLeft)
+
         self.more_btn = QPushButton("답 전체 보기 ▾")
         self.more_btn.setAutoDefault(False)
         self.more_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)   # 누른 뒤에도 바로 답을 칠 수 있게
@@ -670,6 +696,13 @@ class AnswerCard(QWidget):
         full = str(item.get("reply_full") or "")
         reply = full or str(item.get("reply_text") or "")
         did, todo = str(item.get("did") or "").strip(), str(item.get("todo") or "").strip()
+        commands = "\n\n".join(str(x).strip() for x in item.get("commands") or [])
+        if commands:
+            todo = "아래 명령을 PC 에서 돌리기" + (f"\n{todo}" if todo else "")
+        lines = commands.splitlines()
+        self.command_label.setText("\n".join(lines[:COMMAND_LINES]) + (f"\n… 외 {len(lines) - COMMAND_LINES}줄" if len(lines) > COMMAND_LINES else ""))
+        self.command_label.setVisible(bool(commands))
+        self.run_btn.setVisible(bool(commands and self._on_run is not None and item.get("hwnd")))
         self.did_label.setText(f"한 일  {did}")
         check = str(item.get("check") or "").strip()
         self.did_label.setVisible(bool(did and (todo or check)))
@@ -815,6 +848,14 @@ class AnswerCard(QWidget):
     def _handle_open_clicked(self) -> None:
         if self._item is not None and self._on_open is not None:
             self._on_open(dict(self._item))
+
+    def _handle_run_clicked(self) -> None:
+        """확인 창을 가리지 않게 카드를 내리고, 취소하면 다시 보인다."""
+        if self._item is None or self._on_run is None:
+            return
+        self.hide()
+        if not self._on_run(dict(self._item)):
+            self.show()
 
     def _handle_later_clicked(self) -> None:
         if self._item is None:

@@ -44,6 +44,7 @@ import config_merge  # noqa: E402
 import dashboard  # noqa: E402
 import task_board  # noqa: E402
 import task_done  # noqa: E402
+import group_now  # noqa: E402  같은 폴더: 그룹이 지금 하는 일(ISSUE-232)
 import item_links  # noqa: E402
 import brief_rows  # noqa: E402
 import line_up  # noqa: E402
@@ -1764,6 +1765,21 @@ def chat_ready(chat: dict | None) -> bool:
         return False
     mine = next((str(m.get("text") or "") for m in reversed(msgs) if m.get("who") == "나"), "")
     return ready_for_new_work(last_reply_full(chat), mine)
+
+
+def bundle_todo(rows: list[dict]) -> list[dict]:
+    """'내가 할 일'에서 답할 것(❓)은 하나씩 맨 위에, 다시 쓸 수 있는 계정(▶)·오래된 물음(🕰)은 한 줄에 이름만(ISSUE-232)."""
+    heads = {"returned": "▶ 하던 일을 이을 수 있는 계정", "old": "🕰 오래된 물음"}
+    groups: dict[str, list[dict]] = {}
+    for row in rows:
+        if row.get("bundle") in heads:
+            groups.setdefault(row["bundle"], []).append(row)
+    out = [r for r in rows if r.get("bundle") == "ask"] + [r for r in rows if r.get("bundle") not in ("ask", *heads)]
+    for bundle, head in heads.items():
+        found = groups.get(bundle) or []
+        if found:
+            out.append({**found[0], "text": f"{head} {len(found)}: " + " · ".join(str(r.get("who") or "") for r in found)})
+    return out
 
 
 def reply_mark(text: str) -> str:
@@ -12347,6 +12363,39 @@ class Manager(QMainWindow):
         cache[key] = (sig, keys)
         return keys
 
+    def board_index(self, group: str | None) -> tuple[dict | None, dict, set]:
+        """그룹 작업표 (표, 합치기 번호→일 번호, 이미 합쳐진 번호). 작업표를 새로 읽을 때만 다시 센다(ISSUE-232)."""
+        board = (getattr(self, "task_boards", None) or {}).get(group) if group else None
+        if not board or board.get("error"):
+            return None, {}, set()
+        cache = self.__dict__.setdefault("_board_index_cache", {})
+        hit = cache.get(group)
+        if not hit or hit[0] is not board:
+            hit = cache[group] = (board, group_now.merge_index(board), group_now.merged_refs(board))
+        return hit
+
+    def add_group_now(self, group: str, cards: list[dict], todo: list[dict]) -> list[dict]:
+        """카드마다 하는 일 이름(job)을 적고, 그룹이 지금 하는 일 줄을 만든다(ISSUE-232). 할 일의 ❓ 줄에는 무엇을 묻는지."""
+        board, index, _merged = self.board_index(group)
+        infos, by_key = {}, {}
+        for c in cards:
+            tid, name = group_now.job_of(c, board, index)
+            c["job"] = {"id": tid, "name": name}
+            by_key[c["key"]] = c
+            chat = (self.replies.get(c["hwnd"]) or {}).get("chat") if c["hwnd"] and not c["viewing"] else None
+            says = last_reply_full(chat)
+            mine = next((str(m.get("text") or "") for m in reversed((chat or {}).get("messages") or []) if m.get("who") == "나"), "")
+            at = work_chats.last_activity((chat or {}).get("messages"), datetime.now())
+            infos[c["key"]] = {"reply": says, "mine": mine, "at": at.isoformat() if at else "", "todo": todo_after_mark(says),
+                               "ready": chat_ready(chat)}
+        for t in todo:
+            c = by_key.get(t.get("key"))
+            if c and t.get("bundle") == "ask":
+                what = " — ".join(x for x in (c["job"]["name"], _cut_words(c.get("ask_text") or "", 70)) if x)
+                t["text"] = f"❓ {t['who']}: {what or '답이 필요해요'}"
+        names = {group_now._name({"name": n}) for n in self.profiles.values()}
+        return group_now.lines(cards, infos, names)
+
     def board_card_extras(self, group: str, cards: list[dict], todo: list[dict]) -> dict:
         """카드마다 맡은 번호, 그룹 맡김표(항목 → 📝 대화들 + 📋 저장소 일), 이상한 줄은 '내가 할 일'에.
         저장소가 없는 그룹도 맡김표가 있으면 대화만으로 돈다(item_links)."""
@@ -12613,6 +12662,7 @@ class Manager(QMainWindow):
             groups.append({"name": gname, "cards": cards, "repo": self.cfg.get("group_repos", {}).get(gname, ""),
                            "board": self.board_summary(gname),
                            **self.board_card_extras(gname, cards, todo)})
+            groups[-1]["now"] = self.add_group_now(gname, cards, todo)   # 작업표에서 잡은 일(task_now)을 적은 뒤에
         spent = [r for _k, _u, r in self.spent_targets(now_dt)] + [r for _k, _h, _u, r in self.spent_open_targets(now_dt)]
         if spent:   # 소진됐다가 풀린 계정(ISSUE-052·077) — 닫힌 것·열린 창 모두 한꺼번에 이어서
             n_int = sum(1 for r in spent if r["state"] == "interrupted")
@@ -12755,6 +12805,19 @@ class Manager(QMainWindow):
         st = self.windows.get(hwnd) or {}
         return bool(st.get("chat_url") or st.get("claude_tab") or is_claude_title(win_title(hwnd)))
 
+    def returned_with_work(self, sid: str, status: str, now_dt: datetime) -> bool:
+        """한도가 풀린 계정에 정말 이을 일이 있나 — 사흘 안에 풀렸고, 답을 받다 만 대화일 때만(ISSUE-232).
+        전에는 '다시 답하는 것'을 봐야만 지워져, 끝난 계정·12-17 에 풀린 162 까지 할 일에 남았다."""
+        record = self.cfg.get("returned_pauses", {}).get(sid) or {}
+        try:
+            if now_dt - datetime.fromisoformat(str(record.get("at") or "")) > timedelta(days=group_now.OLD_DAYS):
+                return False
+        except (TypeError, ValueError):
+            return False
+        if not status:   # 닫혔거나 못 읽은 창 — 그 대화를 마지막으로 본 상태
+            status = str(((self.cfg.get("chat_history", {}).get(sid) or {}).get(record.get("url")) or {}).get("status") or "")
+        return status in ("답하는 중", "보낸 뒤 대기", "일시 중지")
+
     def unfinished_top(self, key: str, url: str) -> dict | None:
         """대화 목록 맨 위(가장 최근)가 url 과 다르고 끝났다고 읽은 적도 없으면 그 대화 {url, title}. 그쪽이 하던 일이다
         (ISSUE-229 — 164 는 떠 있던 옛 대화가 끝난 것만 보고 빈 새 대화를 열었다)."""
@@ -12786,8 +12849,18 @@ class Manager(QMainWindow):
         other = self.viewing_other(hwnd) if hwnd else None
         if other:   # 확인차 옛 대화를 보는 중 — 카드는 작업 대화 기준(ISSUE-131), 보는 대화는 옆에 흐리게
             status, last, chat_title, reply = other["status"], "", other["title"] or chat_title, None
-        if status == "내 답 필요":
-            todo.append({"text": f"❓ {who}: 질문으로 끝남 — 답이 필요해요(카드에서 바로 답 보내기)", "key": key, "hwnd": hwnd,
+        settled = old = ""
+        if reply:
+            said = last_reply_text(reply.get("chat"))
+            old = group_now.old_day(said) if status in ("내 답 필요", "끝남") else ""
+            if status == "내 답 필요":   # '!146 을 합칠까요?' — 그사이 합쳐졌으면 더 물을 것이 없다(ISSUE-232, 165)
+                board, _index, merged = self.board_index(group_name or self.group_of(key))
+                settled = group_now.settled_question(said[-400:], board, merged)
+                status = "끝남" if settled else status
+        if status == "내 답 필요" and old:
+            todo.append({"text": f"🕰 {who}: 오래된 물음({old})", "key": key, "hwnd": hwnd, "bundle": "old", "who": f"{who}({old})"})
+        elif status == "내 답 필요":
+            todo.append({"text": f"❓ {who}: 답이 필요해요", "key": key, "hwnd": hwnd,
                          "bundle": "ask", "who": who})   # 현황판은 한 줄에 이름만 모아 보임(ISSUE-078)
         msgs = ((reply or {}).get("chat") or {}).get("messages", []) if reply else []
         if key in self.manual_continue:
@@ -12808,7 +12881,8 @@ class Manager(QMainWindow):
         if can_resume:
             pass
         elif (sid in self.cfg.get("returned_pauses", {}) and sid not in self.cfg.get("returned_handled", [])
-              and status != "답하는 중" and not still_paused):   # 답하는 중이면 이미 다시 일함, 또 멈췄으면 ⏸ 칸에
+              and status != "답하는 중" and not still_paused   # 답하는 중이면 이미 다시 일함, 또 멈췄으면 ⏸ 칸에
+              and self.returned_with_work(sid, status, now_dt)):
             todo.append({"text": f"▶ {who}: 다시 쓸 수 있어요(일괄 열기로 이어서)", "key": key, "hwnd": hwnd,
                          "bundle": "returned", "who": who})
         hard = resume if (resume and self.is_hard_pause(key)) else None
@@ -12838,6 +12912,8 @@ class Manager(QMainWindow):
         f_state, f_note = reply_finish_state(reply_text) if (kind == "done" and status == "끝남" and reply_text) else ("", "")
         finished = f_state == "finished"
         finish_note = f_note if finished else ""
+        if settled:
+            finished, finish_note, kind_note = True, settled, settled
         if hwnds:   # 열린 창은 지금 읽은 답으로
             ready = kind == "done" and status == "끝남" and not other and chat_ready((reply or {}).get("chat"))
             finished = finished or ready
@@ -12850,7 +12926,7 @@ class Manager(QMainWindow):
         cmds = self.card_commands(hwnd, reply) if hwnd and reply and status != "답하는 중" else []
         merge_req = bool(status != "답하는 중" and (reply_text or cmds) and work_board.is_merge_request(reply_text, cmds))
         return {
-            "kind": kind, "kind_note": kind_note, "fresh": fresh, "left_chat": left_chat, "blocked": blocked, "viewing": other["viewing"] if other else "",
+            "kind": kind, "kind_note": kind_note, "fresh": fresh, "old": old, "settled": settled, "left_chat": left_chat, "blocked": blocked, "viewing": other["viewing"] if other else "",
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
             "commands": cmds, "merge_request": merge_req, "line_up": queued,
             "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "role": self.worker_role(key), "open": bool(hwnds), "name": name, "worker": worker,
@@ -18198,6 +18274,12 @@ class Manager(QMainWindow):
 
     def _task_tree_build_group(self, root: QTreeWidgetItem, gname: str, data: dict,
                                expanded: dict[str, bool], state_role: int) -> None:
+        for row in data.get("now") or ():   # 세로줄 그룹 제목 아래와 같은 줄(ISSUE-232)
+            child = QTreeWidgetItem([f"{row['icon']} {row['text']}"])
+            child.setForeground(0, QBrush(QColor("#c9d6e6" if row.get("key") else "#89939e")))
+            child.setToolTip(0, row["tip"])
+            child.setData(0, Qt.ItemDataRole.UserRole, {"key": row["key"], "hwnd": row["hwnd"], "group": gname})
+            root.addChild(child)
         for row in data["open"]:
             child = QTreeWidgetItem([row["text"]])
             if row.get("color"):
@@ -18347,13 +18429,14 @@ class Manager(QMainWindow):
                     ),
                 )
             todo_sig = (todos_common_t, tuple(todos_group_sig.get(gname, ())))
-            cache_key = (boards_ver, card_sig, todo_sig, hist_sig, now_min)
+            now_sig = tuple((r["icon"], r["text"], r["tip"], r["key"], r["hwnd"]) for r in group.get("now") or ())
+            cache_key = (boards_ver, card_sig, todo_sig, hist_sig, now_min, now_sig)
             cached = tab_cache.get(gname)
             if cached is not None and cached[0] == cache_key:
                 _ck, root_title, root_tip, data, gsig = cached
             else:
                 tr0 = time.perf_counter()
-                data = work_board.task_tab_rows(group, todos, hist, now=now_dt)
+                data = {**work_board.task_tab_rows(group, todos, hist, now=now_dt), "now": list(group.get("now") or ())}
                 tr1 = time.perf_counter()
                 rows_ms += (tr1 - tr0) * 1000.0
                 icon_counts: dict[str, int] = {}
@@ -18388,7 +18471,7 @@ class Manager(QMainWindow):
                         present_kinds.append(sk)
                 root_tip = work_board.legend_tooltip_html(present_kinds)
                 gsig = hash((
-                    gname, root_title, root_tip,
+                    gname, root_title, root_tip, now_sig,
                     tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0),
                            bool(r.get("unassigned")), r.get("assign_key", ""), r.get("assign_title", "")) for r in data["open"]),
                     tuple((r["text"], r.get("color", ""), r.get("tooltip", ""), r.get("key", ""), int(r.get("hwnd") or 0))
@@ -18483,6 +18566,7 @@ class Manager(QMainWindow):
                     buckets[3][1].append({"text": f"{card.get('name', '')} · {card.get('chat_title', '')}", **card})
         todo_buckets: list[tuple[str, list[tuple[str, str, int, str]]]] = []
         bucket_map: dict[str, list[tuple[str, str, int, str]]] = {}
+        buckets[0] = (buckets[0][0], bundle_todo(buckets[0][1]))
         for title, rows in buckets:
             entries = [
                 (" ".join(str(r.get("text", "")).split()), str(r.get("key") or ""), int(r.get("hwnd") or 0), str(r.get("text", "")))

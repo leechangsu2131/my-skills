@@ -96,17 +96,20 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
     recent_title = (card.get("recent") or {}).get("title", "")
     # 창이 닫혀 있어도 작업 대화(닫을 때 적은 제목 → 기억한 작업 대화) 제목을 보인다(ISSUE-131·132)
     task = card.get("chat_title") or (card.get("work") or {}).get("doing", "") or closed_title or recent_title
+    job = str((card.get("job") or {}).get("name") or "")
+    if job and card.get("chat_title"):   # 'MR !142' 만으로는 무슨 일인지 모른다 — 작업표의 일 이름으로(ISSUE-232)
+        task = job
     note = card.get("kind_note", "")
     left_title = str((card.get("left_chat") or {}).get("title") or "")
     if left_title and key == "idle":   # 빈 새 대화가 떠 있어도 하던 대화가 보이게(ISSUE-229)
         task = f"↩ {left_title}"
         note = "빈 새 대화가 떠 있음 — 목록 맨 위에 하던 대화가 있어요"
-    hour = ""
+    hour = str(card.get("old") or "")   # 사흘 넘은 대화는 날짜를 이름 옆에 작게(ISSUE-232)
     if key == "stopped":
         when = card.get("pause") or note
         hour = resume_hour(when)
         task = closed_title or card.get("chat_title") or recent_title or task or when   # 멈춘 대화 제목, 시각은 이름 옆에 작게
-    now = str(card.get("task_now") or "")   # 작업표에서 잡고 있는 일 — 대화 제목만으로는 무엇을 하는지 모름(ISSUE-199)
+    now = "" if job and card.get("chat_title") else str(card.get("task_now") or "")   # 작업표에서 잡고 있는 일 — 대화 제목만으로는 무엇을 하는지 모름(ISSUE-199)
     if now and not re.search(rf"(?<![A-Za-z0-9]){re.escape(now)}(?![0-9])", str(task), re.I):
         task = f"{now} · {task}" if task else now
     task = " ".join(str(task).split())[:46]
@@ -115,6 +118,8 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
     header = f"{text} · {label}" + (f" · {card['pause']}" if card.get("pause") else "")
     if card.get("fresh"):
         header = f"🆕 {who} · 새 일 받기\n지난 일: {card.get('chat_title') or (card.get('closed') or {}).get('title') or (card.get('recent') or {}).get('title') or '(제목 없음)'}"
+    if job and str(card.get("chat_title") or "") not in ("", job):
+        header += f"\n대화: {card['chat_title']}"
     if note and note not in header:
         header += f" — {note}"
     tip_lines = [header]
@@ -396,7 +401,7 @@ def ask_rows(groups: list[dict] | None, waiting=(), snoozed=(), since: dict | No
         if g_name == "미분류":
             continue
         for card in group.get("cards", ()):
-            if card.get("kind") != "ask" or not card.get("open"):
+            if card.get("kind") != "ask" or not card.get("open") or card.get("old"):   # 오래된 물음은 할 일에서 한 줄로
                 continue
             url = str(card.get("chat_url") or "").strip()
             if url and url in snoozed_set:
@@ -405,7 +410,8 @@ def ask_rows(groups: list[dict] | None, waiting=(), snoozed=(), since: dict | No
             who = short_name(card.get("worker") or card.get("name", ""))
             ask_text = str(card.get("ask_text") or "").strip()
             chat_title = str(card.get("chat_title") or "").strip()
-            snippet = " ".join((ask_text or chat_title).split())[:60]
+            job = str((card.get("job") or {}).get("name") or "")
+            snippet = " ".join((ask_text or job or chat_title).split())[:60]
             prefix = "↑" if is_waiting else "?"
             text = f"{prefix} " + " ".join(x for x in (who, snippet) if x)
             since_val = since_map.get(url) if url in since_map else (since_map.get(card.get("key")) if not url else None)
@@ -775,6 +781,34 @@ def add_group_window_actions(menu: QMenu, manager, name: str) -> bool:
         )
         act.setEnabled(bool(hwnds))
     return True
+
+
+NOW_COLOR = {"run": "#9ec5ff", "ask": "#f0a35e", "next": "#c9a6f5", "check": "#e6d27a", "hold": "#b9c4d0"}
+
+
+class NowLine(QLabel):
+    """그룹 제목과 계정 줄 사이의 '지금 하는 일' 한 줄(두 줄까지 접힘, ISSUE-232). 누르면 그 창."""
+    def __init__(self, row: dict, callback):
+        name, who = html.escape(str(row.get("name") or "")), html.escape(str(row.get("who") or ""))
+        body = f"<b>{who}</b> {name}" if who else html.escape(str(row.get("text") or ""))
+        super().__init__(f"{row.get('icon', '')} {body}")
+        self.row = row
+        self._callback = callback if row.get("key") else None
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setMinimumWidth(0)
+        policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+        policy.setHeightForWidth(True)   # 새 정책에는 이 표시가 없다 — 두 줄로 접힐 때 높이를 폭에 맞춘다
+        self.setSizePolicy(policy)
+        self.setWordWrap(True)
+        self.setToolTip(str(row.get("tip") or ""))
+        self.setStyleSheet(f"color:{NOW_COLOR.get(row.get('state'), '#89939e')}; padding:1px 4px 1px 10px;")
+        if self._callback:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def mouseReleaseEvent(self, event):
+        if self._callback and event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self._callback({"key": self.row["key"], "hwnd": self.row.get("hwnd") or 0})
+        super().mouseReleaseEvent(event)
 
 
 class CardRow(QFrame):
@@ -1678,6 +1712,7 @@ class SideBar(QWidget):
         can_drag = self.can_drag_cards()
         has_q_menu_mgr = hasattr(self.manager, "line_up_remove") or hasattr(self.manager, "line_up_move")
         prepared: list[tuple[str, bool, str, list[tuple[dict, dict, str]]]] = []
+        now_rows: dict[str, list[dict]] = {}
         sig_parts = []
         for group in groups:
             g_name = group.get("name", "")
@@ -1694,7 +1729,9 @@ class SideBar(QWidget):
                     card_entries.append((card, info, key))
                     card_sigs.append((key, int(card.get("hwnd") or 0), bool(card.get("open")), info["sig"]))
             prepared.append((g_name, is_open, summary, card_entries))
-            sig_parts.append((g_name, is_open, summary, tuple(card_sigs)))
+            now_rows[g_name] = [r for r in group.get("now") or () if isinstance(r, dict)]
+            sig_parts.append((g_name, is_open, summary, tuple(card_sigs),
+                              tuple((r.get("icon"), r.get("text"), r.get("tip"), r.get("hwnd")) for r in now_rows[g_name])))
         rows_sig = (self.collapsed, self.view_mode, self.open_group, can_drag, has_q_menu_mgr, tuple(sig_parts))
         if not reset_scroll and rows_sig == getattr(self, "_rows_signature", None):
             return
@@ -1720,6 +1757,11 @@ class SideBar(QWidget):
                         lambda pos, n=g_name, h=header: self._show_group_menu(n, h, pos)
                     )
                     self.rows.addWidget(header)
+                    if is_open:
+                        for now_row in now_rows[g_name]:
+                            self.rows.addWidget(NowLine(now_row, self.manager.side_bar_activate))
+                    elif now_rows[g_name]:   # 접힌 그룹은 풍선 도움말로
+                        header.setToolTip(f"{g_name}\n" + "\n".join(f"{r.get('icon', '')} {r.get('text', '')}" for r in now_rows[g_name]))
                 if is_open:
                     for card, info, key in card_entries:
                         row_cnt += 1
@@ -1754,6 +1796,10 @@ class SideBar(QWidget):
             ic_text = " ".join(f"{ic}{cnt}" for ic, cnt in icon_counts.items()) or "없음"
             _emit_signal(self.manager, 128, f"띠 아이콘: 줄 {row_cnt} · {ic_text} (눈으로: 한 줄 배치)")
             _emit_signal(self.manager, 166, f"띠 소진: ⏸{icon_counts.get('⏸', 0)} (눈으로: MR·검토 제목도 ⏸, 90% 경고는 ⏸ 아님)")
+            shown_now = [f"{n}: {r['icon']} {r['text']}" for n, is_open, _s, _c in prepared if is_open and not self.collapsed
+                         for r in now_rows[n][:2]]
+            if shown_now:
+                _emit_signal(self.manager, 232, f"그룹이 지금 하는 일 {len(shown_now)}줄 — {' / '.join(shown_now)[:160]}")
             _emit_signal(self.manager, 132, f"띠: 그룹 {len(groups)}·줄 {row_cnt}·Edge E(…) {edge_cnt}·멈춤시각 {hour_cnt}")
             scr = getattr(self, "_placed_screen", None)
             scr_geo = ""

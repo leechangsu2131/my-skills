@@ -2645,15 +2645,23 @@ def test_spent_recorded_when_seen_and_resumed_open_or_closed(qapp, tmp_path, mon
 
 
 def test_todo_returned_lines_bundle_and_skip_working_or_paused(qapp, tmp_path, monkeypatch):
-    """'다시 쓸 수 있어요'·❓ 는 현황판이 한 줄로 묶도록 표시, 답하는 중·또 멈춘 계정은 빼고, 답하는 것을 보면 치운다(ISSUE-078)."""
+    """'다시 쓸 수 있어요'·❓ 는 현황판이 한 줄로 묶도록 표시, 답하는 중·또 멈춘 계정은 빼고, 답하는 것을 보면 치운다(ISSUE-078).
+    이을 일이 남은 계정만 — 끝난 대화·사흘 넘게 지난 기록은 할 일이 아니다(ISSUE-232, 162)."""
     mgr = _make_manager(tmp_path, monkeypatch)
     try:
         sid1, sid2 = mgr.sid("Profile 1"), mgr.sid("Profile 2")
         now = cp.datetime.now()
-        mgr.cfg["returned_pauses"].update({sid1: {"url": "", "at": "2026-12-08T10:50"},
-                                           sid2: {"url": "", "at": "2026-12-08T10:50"}})
+        at = (now - cp.timedelta(hours=2)).isoformat(timespec="minutes")
+        mgr.cfg["returned_pauses"].update({sid1: {"url": "u1", "at": at}, sid2: {"url": "u2", "at": at}})
         mgr.cfg["returned_handled"] = []
         mgr.windows = {}
+        history = mgr.cfg.setdefault("chat_history", {})
+        history[sid1], history[sid2] = {"u1": {"status": "끝남"}}, {"u2": {"status": "일시 중지"}}
+        assert [t["key"] for t in mgr.dashboard_state()["todo"] if t.get("bundle") == "returned"] == ["Profile 2"]
+        history[sid1]["u1"]["status"] = "보낸 뒤 대기"
+        mgr.cfg["returned_pauses"][sid1]["at"] = (now - cp.timedelta(days=8)).isoformat(timespec="minutes")
+        assert [t["key"] for t in mgr.dashboard_state()["todo"] if t.get("bundle") == "returned"] == ["Profile 2"]
+        mgr.cfg["returned_pauses"][sid1]["at"] = at
         rows = [t for t in mgr.dashboard_state()["todo"] if t.get("bundle") == "returned"]
         assert {t["key"] for t in rows} == {"Profile 1", "Profile 2"} and all(t["who"] for t in rows)
 

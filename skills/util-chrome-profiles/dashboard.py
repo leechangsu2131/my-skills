@@ -965,6 +965,7 @@ function renderInner(s) {
   const ul = document.getElementById("todolist"); ul.replaceChildren();
   if (!s.todo || !s.todo.length) ul.append(el("li", "none", "지금은 없습니다."));
   const BUNDLE = {ask: ["❓ 답이 필요해요", "이름을 누르면 그 창 · 카드나 아래 ❓ 칸에서 바로 답 보내기"],
+                  old: ["🕰 오래된 물음", "사흘 넘게 말이 없던 대화"],
                   returned: ["▶ 한도가 풀린 계정", "닫힌 것은 매니저 '열기 ▾ → 대기 없는 계정 일괄 열기'"]};
   const bundles = {};   // 같은 종류(❓·▶ 다시 쓸 수 있어요)는 한 줄에 이름만(ISSUE-078)
   for (const t of s.todo || []) {

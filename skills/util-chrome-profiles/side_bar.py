@@ -521,13 +521,35 @@ _ALT_VKS = (0x12, 0xA4, 0xA5)
 _OTHER_VKS = tuple(vk for vk in range(0x08, 0xFF) if vk not in _ALT_VKS)
 
 
+_MODIFIER_VKS = {0x10, 0x11, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3}   # Shift·Ctrl·Win — 오래 눌러도 사람이 누른 것
+
+
+class StuckKeys:
+    """아무도 안 누르는데 늘 '눌림'으로 나오는 키를 뺀다(ISSUE-214). 어떤 PC 는 한/영(0x15)·0x40 이 늘 눌린 것으로 나와
+    '다른 키도 누름'으로 보고 안내·번호표가 한 번도 안 떴다. 3초 넘게 눌린 채인 키는 없는 것으로 친다."""
+    AFTER = 3.0
+
+    def __init__(self):
+        self._since: dict[int, float] = {}
+
+    def pressed(self, down: set[int], now: float) -> set[int]:
+        """down 가운데 정말 누른 것."""
+        self._since = {vk: self._since.get(vk, now) for vk in down}
+        return {vk for vk, at in self._since.items() if vk in _MODIFIER_VKS or now - at < self.AFTER}
+
+
+_stuck_keys = StuckKeys()
+
+
+def _keys_pressed() -> set[int]:
+    get = ctypes.windll.user32.GetAsyncKeyState
+    return _stuck_keys.pressed({vk for vk in _OTHER_VKS if get(vk) & 0x8000}, time.monotonic())
+
+
 def _win_alt_state() -> tuple[bool, bool]:
     if not hasattr(ctypes, "windll"):
         return False, False
-    get = ctypes.windll.user32.GetAsyncKeyState
-    alt = bool(get(0x12) & 0x8000)
-    other = any(get(vk) & 0x8000 for vk in _OTHER_VKS)
-    return alt, other
+    return bool(ctypes.windll.user32.GetAsyncKeyState(0x12) & 0x8000), bool(_keys_pressed())
 
 
 _CTRL_ALT_VKS = (*_ALT_VKS, 0x11, 0xA2, 0xA3)
@@ -541,7 +563,7 @@ def _win_ctrl_alt_state() -> tuple[bool, bool]:
     get = ctypes.windll.user32.GetAsyncKeyState
     if not (get(0x12) & 0x8000 and get(0x11) & 0x8000):
         return False, False
-    return True, any(get(vk) & 0x8000 for vk in _BESIDE_CTRL_ALT_VKS)
+    return True, not _keys_pressed().isdisjoint(_BESIDE_CTRL_ALT_VKS)
 
 
 def ctrl_alt_sheet_html(rows: list[tuple[int, str, bool]], hotkeys: dict) -> str:

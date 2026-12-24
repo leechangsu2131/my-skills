@@ -46,8 +46,14 @@ def manager_shared_dir(env: dict | None = None) -> Path:
     shared = Path(onedrive) / "95. 개인" / "my-skills-data" / MANAGER if onedrive else None
     if env.get("MY_SKILLS_DATA_DIR"):
         own = Path(os.path.expandvars(env["MY_SKILLS_DATA_DIR"])) / MANAGER
-        # 안티그래비티 셸은 이 값을 '내 문서' 자료로 잡는데 거기엔 매니저 설정이 없다 → 저장소가 '없음' 으로 나왔음(ISSUE-063)
-        if (own / "config.json").is_file() or not (shared and (shared / "config.json").is_file()):
+        # 안티그래비티 셸은 이 값을 '내 문서' 자료로 잡는데, 거기 설정은 없거나 11월 말에 멈춘 옛것이라 저장소가 '없음' 으로
+        # 나왔다(ISSUE-063). 매니저는 쓰는 설정을 늘 새로 적으므로 더 최근에 고친 쪽을 본다.
+        def stamp(folder: Path | None) -> float:
+            try:
+                return (folder / "config.json").stat().st_mtime if folder else 0.0
+            except OSError:
+                return 0.0
+        if stamp(own) >= stamp(shared):
             return own
     return shared or fm.data_dir(MANAGER)
 

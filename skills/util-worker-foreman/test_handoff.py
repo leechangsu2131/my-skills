@@ -1,6 +1,7 @@
 """한 건 맡기기(handoff) 시험 — 가짜 기록만 쓴다. 매니저·GitLab·브라우저에 묻지 않는다."""
 from datetime import datetime
 
+import os
 import pytest
 
 import foreman as fm
@@ -741,6 +742,9 @@ def test_manager_config_falls_back_to_onedrive(tmp_path, monkeypatch):
     assert ho.manager_shared_dir(env) == shared
     (own / ho.MANAGER).mkdir(parents=True)
     (own / ho.MANAGER / "config.json").write_text("{}", encoding="utf-8")
+    os.utime(own / ho.MANAGER / "config.json", (1, 1))         # 옛날에 멈춘 사본
+    assert ho.manager_shared_dir(env) == shared
+    os.utime(shared / "config.json", (0, 0))
     assert ho.manager_shared_dir(env) == own / ho.MANAGER
     monkeypatch.setattr(ho, "manager_shared_dir", lambda: tmp_path / "nowhere")
     with pytest.raises(SystemExit, match="설정 파일을 못 찾음"):

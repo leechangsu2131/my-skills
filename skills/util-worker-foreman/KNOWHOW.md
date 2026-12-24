@@ -29,7 +29,7 @@
 | MR 미리보기 주소가 로그인에 막힘 · 교사 PC 에서 MR 합치기 401 | 교사 PC 는 `.env` `GITLAB_TOKEN`(api, 12-15)으로 `finish` 가 직접 합친다. 로그인 없이 조회한 `merge_status=unchecked` 는 판단 근거가 아니다. 기록 파일(TASKS·ISSUE_LOG)만 충돌하면 finish 가 풀고 합침. 작업자 합치기 부탁은 키가 없을 때만 (→ 043·045) |
 | `git push` 가 30초 넘게 멈춤 | 로그인 창 대기 — 그 저장소 SSH 열쇠 별칭(그룹 요령), 새 열쇠·토큰은 만들지 말고 보고 (→ 011) |
 | `agy` 계정별 셸에서 `drafts`·`sent.log` 경로 어긋남 또는 git `Host key verification failed` | `MY_SKILLS_DATA_DIR=C:\Users\lee21\Documents\my-skills-data`, `UTIL_WORKER_FOREMAN__PLANS_DIR=...\groups`, git 은 `HOME=C:\Users\lee21` 지정 |
-| `저장소를 이 PC 에서 못 찾음(… 없음)` · `매니저 설정 파일을 못 찾음` | 저장소 등록이 아니라 자료 폴더 문제부터: 매니저 설정(`config.json`)은 OneDrive 에만 있다. 나온 경로와 `MY_SKILLS_DATA_DIR`·`OneDrive` 값을 본다 (→ 063) |
+| `저장소를 이 PC 에서 못 찾음(… 없음)` · `매니저 설정 파일을 못 찾음` | 저장소 등록이 아니라 자료 폴더 문제부터: 지금 쓰는 매니저 설정(`config.json`)은 OneDrive 에 있고 '내 문서' 것은 옛것이다. 나온 경로와 `MY_SKILLS_DATA_DIR`·`OneDrive` 값을 본다 (→ 063) |
 | 끝난 일의 안 보낸 글이 남음 | `drafts --unsent` 로 보고 `drafts --drop <번호>`. `응답 멈춤` 재촉을 쓰기 전에 원격 가지·열린 MR 부터 — 이미 올려 둔 때가 있다 (→ 063) |
 | 작업자 창에 '다음'·'계속'이 혼자 보내짐 | 매니저 '소진된 것 모두 이어서'가 중단됐던 창에 보냄(그룹 설정, 없으면 '다음') — 매니저 automation.log '② 계속 일괄 진행' (→ 021) |
 | `send` 가 '결과 확인 못 함' | 매니저가 손 떼기를 최대 60초 기다린다. 기다림은 100초다. 보냈는지는 매니저 automation.log의 '현황판 답 보내기'로 확인한다. **다시 보내기 전에 채팅을 먼저 본다** — 확인을 못 했어도 실제로는 갔을 수 있다. sent.log 에 같은 글이 있으면(짧은 글 3시간·40자 넘는 글 7일) `--resend` 없이는 안 나간다 (→ 019·021·036·037) |

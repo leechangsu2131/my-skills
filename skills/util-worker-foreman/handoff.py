@@ -42,10 +42,14 @@ HUBS = ("index.html", "education.html", "etc.html")
 def manager_shared_dir(env: dict | None = None) -> Path:
     """매니저 공유 폴더(config.json·pauses.json) — 매니저 config_path.shared_data_dir 과 같은 순서."""
     env = os.environ if env is None else env
-    if env.get("MY_SKILLS_DATA_DIR"):
-        return Path(os.path.expandvars(env["MY_SKILLS_DATA_DIR"])) / MANAGER
     onedrive = next((env[n] for n in ("OneDriveCommercial", "OneDrive", "OneDriveConsumer") if env.get(n)), "")
-    return Path(onedrive) / "95. 개인" / "my-skills-data" / MANAGER if onedrive else fm.data_dir(MANAGER)
+    shared = Path(onedrive) / "95. 개인" / "my-skills-data" / MANAGER if onedrive else None
+    if env.get("MY_SKILLS_DATA_DIR"):
+        own = Path(os.path.expandvars(env["MY_SKILLS_DATA_DIR"])) / MANAGER
+        # 안티그래비티 셸은 이 값을 '내 문서' 자료로 잡는데 거기엔 매니저 설정이 없다 → 저장소가 '없음' 으로 나왔음(ISSUE-063)
+        if (own / "config.json").is_file() or not (shared and (shared / "config.json").is_file()):
+            return own
+    return shared or fm.data_dir(MANAGER)
 
 
 def _load_json(path: Path) -> dict:
@@ -317,7 +321,10 @@ def git(repo: Path, *args: str, check: bool = True, timeout: int = 120) -> str:
 
 
 def group_repo(group: str, cfg: dict | None = None) -> Path:
-    cfg = cfg if cfg is not None else _load_json(manager_shared_dir() / "config.json")
+    path = manager_shared_dir() / "config.json"
+    if cfg is None and not path.is_file():
+        sys.exit(f"매니저 설정 파일을 못 찾음: {path} — 저장소가 등록 안 된 것이 아니라 이 셸의 자료 폴더(MY_SKILLS_DATA_DIR·OneDrive)가 다른 곳을 봄")
+    cfg = cfg if cfg is not None else _load_json(path)
     raw = (cfg.get("group_repos") or {}).get(group, "")
     for cand in [c.strip() for c in raw.split(";") if c.strip()]:
         p = Path(os.path.expandvars(cand))

@@ -729,6 +729,16 @@ def _agy_signed_in_email(name="default"):
 AGY_SPENT = 99          # 남은 1% 이하는 다 쓴 것으로 본다(크롬 프로필 매니저 '다 씀' 표시와 같은 기준)
 
 
+AGY_LOW_LEFT = 15       # 남은 %가 이보다 적은 계정은 연 계정 가운데 맨 뒤(ISSUE-117)
+
+
+def _agy_low(entry, now=None):
+    """곧 막힐 계정인가 — 남은 2%짜리부터 골라 긴 일이 시작하자마자 끊기던 것(12-24). 이미 다시 찼을 시각이면 아니다."""
+    now = now or datetime.now(timezone.utc)
+    resets = _parse_time(entry.get("resets_at"))
+    return bool(resets and resets > now and 100 - (entry.get("used_percent") or 0) < AGY_LOW_LEFT)
+
+
 def _agy_accounts_per_day(usable, now_local=None):
     now_local = now_local or datetime.now()
     weekend = now_local.weekday() >= 5
@@ -915,8 +925,9 @@ def _run(args):
                 continue  # 로그인 안 된 계정은 자동 선택에서 뺀다(안 쓴 계정이라 맨 앞에 와서 매번 헛돎) — add 로 다시 로그인
             opened = 0 if engine == "agy" and (_agy_started_today(entries[name]) or _agy_open_this_week(entries[name], now)) else 1   # 오늘·이번 주에 연 계정부터 마저 쓴다
             pinned = 0 if only_pc and only_pc == this_pc else 1   # 이 PC 전용 계정은 같은 엔진 안에서 맨 앞(ISSUE-110)
-            choices.append((engine, name, entries[name].get("last_used") or "", 0 if name == "default" else 1, opened, pinned))
-    choices.sort(key=lambda row: (engines.index(row[0]), row[5], row[4], row[2], row[3]))
+            low = 1 if engine == "agy" and _agy_low(entries[name], now) else 0   # 버리지는 않는다 — 넉넉한 계정 다음, 새 계정을 열기 전
+            choices.append((engine, name, entries[name].get("last_used") or "", 0 if name == "default" else 1, opened, pinned, low))
+    choices.sort(key=lambda row: (engines.index(row[0]), row[5], row[4], row[6], row[2], row[3]))
     if not choices:
         print("사용 가능한 계정이 없습니다.", file=sys.stderr)
         if pauses:

@@ -2854,13 +2854,25 @@ def focus_in_browser_ui(hwnd: int) -> bool:
 
 
 _AUTOMATION_LOG_LOCK = threading.Lock()
+TIMING_LOG_TITLES = frozenset({"monitor 단계", "UI 멈춤", "작업 탭 계산 느림", "scan_done 단계", "code_check background git"})
+TIMING_LOG_MAX_BYTES = 2 * 1024 * 1024
 
 
 def automation_log(title: str, lines: list[str]) -> None:
     """자동화 결과(창별 성공·실패 까닭)를 데이터 폴더 automation.log 에 남긴다 — 실패 원인을 나중에 보려고. 페이지 글은 안 적음."""
     try:
         with _AUTOMATION_LOG_LOCK:
-            with open(data_dir(SKILL) / "automation.log", "a", encoding="utf-8") as f:
+            root = data_dir(SKILL)
+            root.mkdir(parents=True, exist_ok=True)
+            path = root / ("timing.log" if title in TIMING_LOG_TITLES else "automation.log")
+            if path.name == "timing.log" and path.exists() and path.stat().st_size > TIMING_LOG_MAX_BYTES:
+                rotated = root / "timing.log.1"
+                try:
+                    rotated.unlink(missing_ok=True)
+                    path.replace(rotated)
+                except OSError:
+                    pass
+            with open(path, "a", encoding="utf-8") as f:
                 f.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] {title}\n" + "".join(f"  {x}\n" for x in lines))
     except OSError:
         pass
@@ -6211,11 +6223,16 @@ def _collect_recent_logs(base_dir: Path, now: datetime | None = None, minutes: i
     now_dt = now or datetime.now()
     cutoff = now_dt - timedelta(minutes=minutes)
     auto_lines = _recent_text_log_lines(base_dir / "automation.log", cutoff)
+    timing_lines = (_recent_text_log_lines(base_dir / "timing.log.1", cutoff)
+                    + _recent_text_log_lines(base_dir / "timing.log", cutoff))
     err_lines = _recent_text_log_lines(base_dir / "error.log", cutoff)
     event_lines = _recent_event_lines(base_dir / "diagnostics", cutoff)
     parts = [
         f"=== automation.log (최근 {minutes}분) ===",
         "\n".join(auto_lines) if auto_lines else "(해당 기록 없음)",
+        "",
+        f"=== timing.log (최근 {minutes}분) ===",
+        "\n".join(timing_lines) if timing_lines else "(해당 기록 없음)",
         "",
         f"=== error.log (최근 {minutes}분) ===",
         "\n".join(err_lines) if err_lines else "(해당 기록 없음)",

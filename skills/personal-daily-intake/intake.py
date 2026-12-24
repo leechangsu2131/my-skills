@@ -547,16 +547,16 @@ HANDOFF = """옵시디언 볼트(GitLab changsu4231/obsidian-vault)에 하루 �
 
 붙인 파일 `{name}` 은 선생님이 {date} 의 일을 {how} 조각 {n}개로 나눈 정리본입니다(앞머리 date, '## 조각' 아래 ### [갈래] 제목, '## 원문'). 받아쓰기라 어색한 문장이 있을 수 있습니다 — 뜻이 의심되면 고치지 말고 '선생님 확인'에 적어 주세요.
 
-할 일 (새 파일만 — 기존 노트는 고치지 않음):
-1. `daily/{date}.md` 를 새로 만들어 정리본을 그대로 넣는다(앞머리 type: 일지, date: {date}, source: {source}{sens}). 이미 그 파일이 있으면 고치지 말고 `daily/{date} {source}.md` 로.
+할 일 (새 파일만 — 그날 일지에 덧붙이는 것 말고는 기존 노트를 고치지 않음):
+1. `daily/{date}.md` 를 새로 만들어 정리본을 그대로 넣는다(앞머리 type: 일지, date: {date}, source: {source}{sens}). 이미 그 파일이 있으면 앞 내용은 그대로 두고 맨 끝에 `## 추가 기록` 절로 이어 붙인다(그날 말한 것은 일지 하나에 싹 다 — 선생님 2026-12-24, 덧붙이기만 승인).
 2. 새 노트 — 본문 끝에 `원문: [[daily/{date}]]`:
 {notes}
 3. 나머지 조각은 기존 노트에 흡수할 후보만 '어느 노트에 무엇을' 한 줄씩 — 고치지 말고 다음 승인 묶음 후보로 일지에 남긴다.
 4. 민감 조각(학생·가족 등)은 노트로 따로 빼지 않고 daily 에만.
-5. 일정·할 일(시트), 업무(Notion), 개선 아이디어는 총괄이 볼트 밖에서 이미 처리 — 하지 않는다.
+5. 일정·할 일(시트), 업무(Notion), 개선 아이디어, 학생 기록(Supabase)은 총괄이 볼트 밖에서 이미 처리 — 하지 않는다.
 6. 새 노트를 만들기 전에 조각 요지를 '## 원문'과 견준다 — 원문과 다르면 원문대로 고쳐 쓰고 일지에 적는다(정리는 AI 가 한 것). 원문은 한 글자도 고치지 않는다.
 {lesson}
-새 파일만이라 가이드 규칙 4 대로 main 에 바로 올려도 됩니다. 결과는 `reports/작업관리/worklog/claude-web-{worker}.md` 와 TASKS 새 번호로 남기고, 끝에 `[상태] 하는 일 / 끝낸 것 / 다음 / 막힘` 한 줄을 붙여 주세요."""
+새 파일만이면 가이드 규칙 4 대로 main 에 바로 올려도 되고, 일지에 덧붙였으면 규칙 5 대로 합니다. 결과는 `reports/작업관리/worklog/claude-web-{worker}.md` 와 TASKS 새 번호로 남기고, 끝에 `[상태] 하는 일 / 끝낸 것 / 다음 / 막힘` 한 줄을 붙여 주세요."""
 
 
 LESSON = """7. 수업 반성 — 함께 붙인 전사본 {files} 을 읽고 수업마다 새 노트 하나 `10_NOTE/수업/<주어 + 핵심 주장 제목>.md` (domain 수업, engine experiment, type 후기, topic 알맞게, 끝에 `출처: [[{date}]]`).
@@ -624,7 +624,92 @@ def handoff_vault(md: Path, doc: Doc, acts: list, source: str = "녹음", run=No
     return worker
 
 
-def route(md: Path, source: str = "녹음", vault=None, sheet=None, notion=None, handoff=None, log=print, lessons=(), note: str = "") -> int:
+# ---------- 학급에 남길 일 → '초등3학년 대상 학생 관리' 프로젝트(그 창이 Supabase class-manage 에 기록) ----------
+# 교사 결정 2026-12-24: "학급의 기록할 일이면 슈파베이스에 … 엣지c에서 3학년 대상학생관리 프로젝트에 말하면 잘해줄거야"(ISSUE-011)
+
+CLASS_PROJECT = "초등3학년 대상 학생 관리"
+
+CLASS_HANDOFF = """{date} 학급에서 있었던 일입니다. 선생님이 말로 한 것을 받아썼습니다. 이 프로젝트에서 늘 하던 대로 학생별로 나눠 Supabase 학생 기록(class-manage)에 남겨 주세요.
+
+- 말에 없는 내용은 더하지 않습니다. 날짜는 {date}, 출처는 선생님이 직접 한 말입니다.
+- 받아쓰기라 이름이 틀릴 수 있습니다. 명단과 맞춰 보고, 누구인지 확실하지 않으면 넣지 말고 물어봐 주세요.
+- 같은 날 같은 일이 이미 있으면 다시 넣지 않습니다. 학급에 남길 일이 아닌 이야기는 넘어갑니다.
+- 끝나면 넣은 것을 한 줄씩(누구·무엇), 못 넣은 것은 까닭과 함께 알려 주세요.
+
+[정리한 조각]
+{pieces}
+
+[선생님이 한 말 그대로]
+{said}
+"""
+
+
+def said_about(doc: Doc, pieces: list) -> list:
+    """원문 문단 가운데 이 조각들이 나온 문단만(두 글자씩 겹치는 정도로) — 가족·동료 이야기까지 학급 프로젝트에 보내지 않게."""
+    raw = doc.body.split("## 원문", 1)[-1]
+    paras = [p.strip() for p in re.split(r"\n\s*\n", raw) if p.strip()]
+    grams = lambda t: {t[i:i + 2] for t in [re.sub(r"\s+", "", t)] for i in range(len(t) - 1)}  # noqa: E731
+    keep = set()
+    for p in pieces:
+        g = grams(p.title + p.get("내용"))
+        score = [len(g & grams(x)) for x in paras]
+        if score and max(score):
+            keep.add(score.index(max(score)))
+    return [paras[i] for i in sorted(keep)]
+
+
+def class_text(doc: Doc) -> str:
+    """학급 프로젝트에 보낼 글. 학생 조각이 없으면 빈 글."""
+    pieces = [p for p in doc.pieces if p.kind == "학생"]
+    if not pieces:
+        return ""
+    return CLASS_HANDOFF.format(date=doc.date, pieces="\n".join(f"- {p.title}: {p.get('내용')}" for p in pieces),
+                                said="\n\n".join(said_about(doc, pieces)))
+
+
+def send_class(text: str, title: str, fm=None) -> str:
+    """그 프로젝트가 있는 창(매니저가 앎)에 새 대화로 보낸다. 결과 글을 돌려주고 못 보내면 RuntimeError."""
+    if fm is None:
+        sys.path.insert(0, str(FOREMAN.parent))
+        import foreman as fm
+    state = fm.call("GET", "/api/state")
+    card = next((c for g in state.get("groups", []) for c in g.get("cards", [])
+                 if any(p.get("name") == CLASS_PROJECT for p in (c.get("menu") or {}).get("projects", []))), None)
+    if card is None:
+        raise RuntimeError(f"매니저에서 '{CLASS_PROJECT}' 프로젝트가 있는 창을 못 찾음")
+    if not card.get("hwnd"):
+        card, why = fm.open_card(card, "", goto=False)
+        if not card or why:
+            raise RuntimeError(f"창을 못 엶 — {why}")
+        state = fm.call("GET", "/api/state")
+    seq = max([n.get("seq", 0) for n in state.get("log", [])] or [0])
+    fm.call("POST", "/api/action", {"action": "new_chat", "key": card["key"], "hwnd": card["hwnd"], "text": text,
+                                    "title": title, "project": CLASS_PROJECT})
+    result = fm.wait_result(int(card["hwnd"]), seq, 180)
+    if "첫 메시지를 보냈습니다" in result or result.startswith("⏳"):
+        return f"{card.get('name')}: {result[:90]}"
+    raise RuntimeError(f"{card.get('name')}: {result[:150]}")
+
+
+def class_records(doc: Doc, stem: str, send=None, log=print) -> int:
+    """학생 조각을 학급 프로젝트로. 못 보낸 것은 class_todo/ 에 남아 다음 실행 때 다시 — 실패 수."""
+    todo = data_dir(SKILL, "class_todo")
+    text = class_text(doc) if doc else ""
+    if text:
+        (todo / f"{stem}.txt").write_text(text, encoding="utf-8")
+    fails = 0
+    for f in sorted(todo.glob("*.txt")):
+        try:
+            log(f"  🧑‍🎓 학급 기록 → {(send or send_class)(f.read_text(encoding='utf-8'), f'{f.stem[:10]} 학급 기록')}")
+            (todo / "done").mkdir(exist_ok=True)
+            f.replace(todo / "done" / f.name)
+        except Exception as exc:  # noqa: BLE001 — 매니저 꺼짐 등: 글은 남아 있다
+            fails += 1
+            log(f"  ❌ 학급 기록 못 보냄({str(exc)[:150]}) — {f.name} 은 남겨 두고 다음에 다시")
+    return fails
+
+
+def route(md: Path, source: str = "녹음", vault=None, sheet=None, notion=None, handoff=None, log=print, lessons=(), note: str = "", classroom=None) -> int:
     """하루 기록 md 한 장을 나눠 넣는다 — 일정은 시트, 업무·일기·습관·독서는 Notion(NOTION_UNTIL 까지),
     개선은 ideas.json 을 여기서 바로, 볼트 몫은 옵시디언 작업자에게. 작업자에게 못 맡기면 볼트에 직접 쓴다(잃지 않음).
     실패 수를 돌려주고, md 는 inbox/done 으로 옮긴다(다시 apply 해도 겹치지 않게)."""
@@ -633,6 +718,7 @@ def route(md: Path, source: str = "녹음", vault=None, sheet=None, notion=None,
     _, screen, fails = apply(doc, acts, None, sheet or open_sheet, notion or open_notion, skip={"vault"})
     for line in screen:
         log("  " + line)
+    fails += (classroom or class_records)(doc, md.stem, log=log)
     try:
         who = (handoff or handoff_vault)(md, doc, acts, source, **({"lessons": lessons, "note": note} if lessons else {}))
         log(f"  ✉ 볼트 몫 → 옵시디언 작업자 {who} (daily/{doc.date}.md·새 노트, 끝나면 볼트에 올라옴)")
@@ -715,6 +801,24 @@ def extract_md(answer: str) -> str:
     return text[i:].strip() + "\n" if i != -1 else ""
 
 
+def gemini_answer(f: Path, prompt: str, cli=None, web=None) -> str:
+    """글 파일 하나와 지침 → Gemini 답. CLI 가 안 되면(하루 한도 참 등) 제미나이 웹 전용 크롬(창 안 뜸)으로."""
+    if cli is None:
+        sys.path.insert(0, str(SKILLS / "util-notebooklm"))
+        from nlm import gemini_ask
+        cli = lambda a, b: gemini_ask(a, b)[0]  # noqa: E731
+    try:
+        return cli(f, prompt)
+    except Exception as exc:  # noqa: BLE001 — 12-24 첫 자동 실행이 한도로 멈춤(CLI 글에는 '코드 3221226505' 만 나옴)
+        if web is None:
+            sys.path.insert(0, str(SKILLS / "util-chrome-profiles"))
+            import gemini_web
+            account = os.environ.get("GEMINI_WEB_ACCOUNT", "").strip() or "262a160"   # docs/knowhow/specialists.md 의 제미나이 웹 계정
+            web = lambda t: gemini_web.ask(account, [], t, timeout=180)  # noqa: E731
+        print(f"  Gemini CLI 안 됨({str(exc)[:60]}) — 제미나이 웹으로")
+        return web(prompt.replace("파일 @{file} 은", "맨 아래 [글] 은") + "\n\n[글]\n" + f.read_text(encoding="utf-8"))
+
+
 def convert(src: Path, inbox: Path, archive: Path, ask=None) -> Path:
     """지난 Gemini 대화 json 을 제미나이 스킬과 같은 지침으로 다시 정리해 inbox 에 md 로. ask(파일, 지침) → 답."""
     data = json.loads(src.read_text(encoding="utf-8"))
@@ -728,9 +832,7 @@ def convert(src: Path, inbox: Path, archive: Path, ask=None) -> Path:
               "그래도 사정이 드러나면 '민감: 예'. 요지는 원문의 사실과 어긋나면 안 된다. "
               "'원문' 절에는 파일의 '내가 한 말' 글을 그대로 옮긴다.")
     if ask is None:
-        sys.path.insert(0, str(SKILLS / "util-notebooklm"))
-        from nlm import gemini_ask  # Gemini CLI — 지침·글을 넘겨 답을 받음
-        ask = lambda f, p: gemini_ask(f, p)[0]  # noqa: E731
+        ask = gemini_answer
     md = extract_md(ask(body, prompt))
     said = "\n\n".join(t["user"].strip() for t in data.get("turns", []) if (t.get("user") or "").strip())
     head, cut, _ = md.partition("\n## 원문")
@@ -776,9 +878,6 @@ def spoken(turns: list) -> bool:
 def gemini(log=print, wait: bool = False) -> int:
     """제미나이에 말해 둔 새 대화를 조용히 읽어 하루 기록 한 장으로 → route."""
     import gemini_chats as g
-    sys.path.insert(0, str(SKILLS / "util-notebooklm"))
-    from nlm import gemini_ask
-    ask = lambda f, p: gemini_ask(f, p)[0]  # noqa: E731
     base, day = data_dir(SKILL), date.today().isoformat()
     state = base / "gemini_state.json"
     known = json.loads(state.read_text(encoding="utf-8")) if state.is_file() else {}
@@ -792,14 +891,14 @@ def gemini(log=print, wait: bool = False) -> int:
     log(f"  제미나이 새 대화 {len(chats)}개(목록 {len(listed)}개, 앞으로 나와 되돌린 것 {page.stolen}번)")
     if not listed:
         raise RuntimeError("제미나이 최근 대화 목록을 못 읽음(로그인 풀림·화면 바뀜?)")
-    talks = pick_talks(chats, base, ask) if chats else []
+    talks = pick_talks(chats, base, gemini_answer) if chats else []
     if talks:
         src = base / "gemini" / f"gemini-{day}-{datetime.now():%H%M}-말해둔것.json"
         src.parent.mkdir(parents=True, exist_ok=True)
         src.write_text(json.dumps({"source": "gemini", "title": f"{day} 말해 둔 것", "exported": day,
                                    "turns": [{"user": t, "model": ""} for c in reversed(talks) for t in c["turns"]]},
                                   ensure_ascii=False, indent=1), encoding="utf-8")
-        md = convert(src, base / "inbox", base / "gemini", ask)
+        md = convert(src, base / "inbox", base / "gemini")
         fails = route(md, source="제미나이", log=log)
     else:
         fails = 0
@@ -885,7 +984,7 @@ def main(argv=None) -> int:
             s.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="하루 기록을 갈래별로 나눠 넣기")
     ap.add_argument("cmd", choices=["plan", "apply", "route", "ideas", "bookmarklet", "convert", "notion", "gemini", "schedule"])
-    ap.add_argument("--time", default="16:20", help="schedule: 매일 gemini 를 돌릴 시각")
+    ap.add_argument("--time", default="12:40,16:20", help="schedule: 매일 gemini 를 돌릴 시각(쉼표로 여럿)")
     ap.add_argument("--lesson", action="append", default=[], help="route: 반성을 맡길 수업 전사본(여러 번)")
     ap.add_argument("--note", default="", help="route: 그 수업에 대해 선생님이 알려 준 사실")
     ap.add_argument("--quiet", action="store_true", help="gemini 예약 실행용 — 손을 뗐을 때 열고 log.txt 에 적음")
@@ -900,8 +999,8 @@ def main(argv=None) -> int:
     if a.cmd == "schedule":
         import subprocess
         py = sys.executable.replace("python.exe", "pythonw.exe")
-        return subprocess.run(["schtasks", "/Create", "/F", "/SC", "DAILY", "/ST", a.time, "/TN", r"my-skills\제미나이 하루 기록",
-                               "/TR", f'"{py}" "{Path(__file__).resolve()}" gemini --quiet']).returncode
+        return max(subprocess.run(["schtasks", "/Create", "/F", "/SC", "DAILY", "/ST", t, "/TN", rf"my-skills\제미나이 하루 기록 {t.replace(':', '')}",
+                                   "/TR", f'"{py}" "{Path(__file__).resolve()}" gemini --quiet']).returncode for t in a.time.split(","))
     if a.cmd == "gemini":
         load_env()
         def log(msg):

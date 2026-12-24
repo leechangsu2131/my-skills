@@ -14,7 +14,7 @@
 0. 신고 단축키를 눌렀으면 최신 `reports/<시각>/` 부터(보던 창은 `front.png`) — **신고는 선생님 말과 같은 무게**: 그 기능 log 를 신고 앞뒤 하루치 **성공·실패 수로 세고**(`confirm_check.py --issue N`+실패 문구), 한 줄 성공으로 '정상' 금지(16:36 '이어하기 7초'를 넘겼다가 '기한 지남' 줄줄이를 놓침) (→ 151·175·179).
 1. 옛 판인가: `git reflog --date=iso` 코드 받은 시각 ↔ `chrome_profiles` python 프로세스 `CreationDate`.
 2. `python state_log.py --hours 12 --name <창>` / `--at HH:MM`.
-3. 이 PC 데이터 폴더 `automation.log`(제목 줄로 찾기, 느림·UI 멈춤 같은 시간 기록은 `timing.log` → 219) · `error.log` · `diagnostics/events.jsonl`(512KB×4라 몇 시간치만).
+3. 이 PC 데이터 폴더 `automation.log`(제목 줄로 찾기, 느림·UI 멈춤 같은 시간 기록은 `timing.log` → 222) · `error.log` · `diagnostics/events.jsonl`(512KB×4라 몇 시간치만).
 4. `python dashboard.py state [--json]` — `spent`·`auto_close`·`render_note`. 5. 매니저 트리 글은 `C:\Python313\python.exe` + uiautomation 으로 TreeItem 이름 읽기(읽기만).
 - 폴더: 이 PC `내 문서\my-skills-data\util-chrome-profiles\`, 두 PC 공유 `OneDrive\95. 개인\my-skills-data\util-chrome-profiles\`(config·pauses·writer.json).
 ## 2. 증상 → 먼저 볼 것

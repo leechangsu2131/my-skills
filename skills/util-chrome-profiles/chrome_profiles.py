@@ -7771,6 +7771,8 @@ class Manager(QMainWindow):
         finally:
             ms = (time.perf_counter() - t0) * 1000.0
             if ms > UI_SLOW_MS:
+                if self.__dict__.get("_auto_restarting") or self.__dict__.get("_manual_restarting"):
+                    name += "(다시 켜는 중)"   # 손을 뗐을 때 스스로 닫는 1초 — 쓰는 중의 멈춤이 아님(ISSUE-201)
                 now = time.monotonic()
                 log_map = self.__dict__.setdefault("_ui_slow_logged", {})
                 last = log_map.get(name)

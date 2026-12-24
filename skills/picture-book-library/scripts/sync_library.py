@@ -17,6 +17,7 @@ import argparse
 import csv
 import io
 import json
+import os
 import re
 import sys
 import urllib.parse
@@ -36,9 +37,22 @@ def library_root() -> Path:
     return Path(value) if value else Path.home() / "OneDrive - gyo6.net" / LIBRARY_NAME
 
 
+def obsidian_vault() -> Path | None:
+    """이 PC 옵시디언에 등록된 볼트 가운데 책 카드가 있는 것(열어 둔 것 먼저)."""
+    try:
+        data = json.loads((Path(os.environ["APPDATA"]) / "obsidian" / "obsidian.json").read_text(encoding="utf-8"))
+        vaults = sorted(data["vaults"].values(), key=lambda v: (not v.get("open"), -v.get("ts", 0)))
+    except (OSError, ValueError, KeyError):
+        return None
+    return next((Path(v["path"]) for v in vaults
+                 if v.get("path") and (Path(v["path"]) / "40_자료" / "그림책").is_dir()), None)
+
+
 def vault_root() -> Path:
+    """중앙 .env 는 두 PC 가 함께 써서 다른 PC 경로일 수 있다 — 그 폴더가 없으면 옵시디언 등록에서 찾는다."""
     value = skill_env.env_values("personal-obsidansystem-main").get("VAULT")
-    return Path(value) if value else skill_env.documents_dir() / "GitHub" / "leechangsu"
+    path = Path(value) if value else skill_env.documents_dir() / "GitHub" / "leechangsu"
+    return path if path.is_dir() else obsidian_vault() or path
 
 
 def _value(raw: str):

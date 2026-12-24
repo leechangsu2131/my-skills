@@ -31,7 +31,7 @@ python skills/picture-book-library/scripts/sync_library.py --dry-run   # 무엇�
 python skills/picture-book-library/scripts/sync_library.py
 ```
 
-자리가 다른 PC는 중앙 `.env` 의 `PICTURE_BOOK_LIBRARY__LIBRARY_DIR`, `PERSONAL_OBSIDANSYSTEM_MAIN__VAULT` 로 알려 준다.
+자리가 다른 PC는 중앙 `.env` 의 `PICTURE_BOOK_LIBRARY__LIBRARY_DIR`, `PERSONAL_OBSIDANSYSTEM_MAIN__VAULT` 로 알려 준다. 볼트는 그 경로가 이 PC 에 없으면 옵시디언에 등록된 볼트에서 저절로 찾는다.
 
 ## 고칠 때
 - 시험: `python -m pytest -q skills/picture-book-library/tests`

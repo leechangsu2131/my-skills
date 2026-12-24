@@ -913,8 +913,8 @@ def test_report_prefills_this_round_sent_messages_by_group(monkeypatch, tmp_path
     fm.cmd_report(["홈페이지"])
 
     report = fm.latest_report("홈페이지").read_text(encoding="utf-8")
-    assert "167(기존 대화" in report and "T101 결정 답을 보냈습니다" in report
-    assert "168(새 대화): T123 새 일" in report
+    assert f"167({recent:%m-%d %H:%M} 기존 대화" in report and "T101 결정 답을 보냈습니다" in report
+    assert f"168({recent:%m-%d %H:%M} 새 대화): T123 새 일" in report
     assert "지난 바퀴 글" not in report and "투자 글" not in report
 
 
@@ -995,7 +995,7 @@ def test_send_distinguishes_same_worker_new_chat_drafts_by_content(tmp_path, mon
     capsys.readouterr()
 
     assert len(posts) == 1 and posts[0]["action"] == "new_chat"
-    assert posts[0]["text"] == f"T102 시험 러너를 고쳐 주세요\n\n{fm.TEACHER_CHECK_ASK}"
+    assert posts[0]["text"] == f"T102 시험 러너를 고쳐 주세요\n\n{fm.NO_WAIT_ASK}\n\n{fm.TEACHER_CHECK_ASK}"
     parsed = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
     assert parsed[0]["sent"] and parsed[1]["sent"]
 
@@ -1466,7 +1466,7 @@ def test_outgoing_text_and_send_append_teacher_check_only_for_new_chat(monkeypat
     assert fm.outgoing_text({"url": fm.NEW_CHAT, "skill": "skills/a", "text": out_skill}) == out_skill
 
     # 2) 글에 이미 '선생님 확인' 이 있으면 안 붙임
-    already = "T5 고치고 보고 끝에 선생님 확인 한 줄 적어 주세요."
+    already = "고치고 보고 끝에 선생님 확인 한 줄 적어 주세요."
     assert fm.outgoing_text({"url": fm.NEW_CHAT, "text": already}) == already
 
     # 3) 앞 대화 이어 쓰기·선생님 판단 결정 답엔 안 붙임
@@ -1490,7 +1490,7 @@ def test_outgoing_text_and_send_append_teacher_check_only_for_new_chat(monkeypat
     monkeypatch.setattr(fm, "wait_result", lambda *_a: "✉ 보냈습니다")
     fm.cmd_send(["--judged"])
     assert posts[0]["action"] == "reply" and posts[0]["text"] == "1번으로 진행해 주세요."
-    assert posts[1]["action"] == "new_chat" and posts[1]["text"] == f"T9 맡아 주세요.\n\n{fm.TEACHER_CHECK_ASK}"
+    assert posts[1]["action"] == "new_chat" and posts[1]["text"] == f"T9 맡아 주세요.\n\n{fm.NO_WAIT_ASK}\n\n{fm.TEACHER_CHECK_ASK}"
     sent_log = (tmp_path / "sent.log").read_text(encoding="utf-8")
     assert posts[1]["text"] in sent_log
     assert "1번으로 진행해 주세요.\n\n끝나면" not in sent_log
@@ -1650,3 +1650,47 @@ def test_next_refuses_same_work_and_too_long_text_before_posting(monkeypatch):
         fm.cmd_next(["162", "--text", "가" * (fm.NEXT_MAX_TEXT + 1), "--go"])
     assert "너무 깁니다" in str(exc.value)
     assert "POST" not in calls
+
+
+# ---------- ISSUE-063 ----------
+
+def _two_unsent(tmp_path, monkeypatch):
+    text = (fm.DRAFTS_HEAD + "\n## 164\n- 프로필: P1\n- 대화: https://claude.ai/chat/a\n- 까닭: 앞\n- 승인: [x]\n- 보냄: 12-24 15:00 — ✉\n\n```글\n보낸 글\n```\n"
+            "\n## 164\n- 프로필: P1\n- 대화: https://claude.ai/chat/b\n- 까닭: 재촉\n- 승인: [x]\n\n```글\n멈춘 것 같습니다\n```\n"
+            "\n## 171 (claude-web-171)\n- 프로필: P2\n- 대화: 새 채팅\n- 까닭: 조사\n- 승인: [x]\n\n```글\n조사해 줘\n```\n")
+    path = tmp_path / "drafts.md"
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: path)
+    monkeypatch.setattr(fm, "call", lambda *a, **k: pytest.fail("매니저를 부르면 안 됨"))
+    return path
+
+
+def test_drop_removes_only_the_unsent_draft_and_keeps_a_copy(tmp_path, monkeypatch, capsys):
+    path = _two_unsent(tmp_path, monkeypatch)
+    fm.cmd_drafts(["--unsent"])
+    assert [ln[:2] for ln in capsys.readouterr().out.splitlines()] == ["1.", "2."]
+    fm.cmd_drafts(["--drop", "164", "--why", "T184 끝남"])
+    left = path.read_text(encoding="utf-8")
+    assert "보낸 글" in left and "멈춘 것 같습니다" not in left and "조사해 줘" in left
+    gone = (tmp_path / "drafts-dropped.md").read_text(encoding="utf-8")
+    assert "멈춘 것 같습니다" in gone and "T184 끝남" in gone
+
+
+def test_drop_refuses_sent_unknown_and_ambiguous(tmp_path, monkeypatch):
+    path = _two_unsent(tmp_path, monkeypatch)
+    before = path.read_text(encoding="utf-8")
+    for bad in (["--drop", "999"], ["--drop"], ["--drop", "164", "171"], ["165", "--drop", "1"]):
+        with pytest.raises(SystemExit):
+            fm.cmd_drafts(bad)
+    twice = before + before[before.index("\n## 164", before.index("보낸 글")):before.index("\n## 171")]
+    path.write_text(twice, encoding="utf-8")
+    with pytest.raises(SystemExit):
+        fm.cmd_drafts(["--drop", "164"])
+    assert path.read_text(encoding="utf-8") == twice
+
+
+def test_new_task_chat_says_do_not_wait_but_questions_do_not():
+    new = {"url": fm.NEW_CHAT, "text": "T185 학생 화면을 만들어 주세요."}
+    assert fm.NO_WAIT_ASK in fm.outgoing_text(new)
+    assert fm.NO_WAIT_ASK not in fm.outgoing_text({**new, "text": "조사해 줘"})
+    assert fm.NO_WAIT_ASK not in fm.outgoing_text({**new, "url": "https://claude.ai/chat/a"})

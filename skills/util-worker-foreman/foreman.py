@@ -473,15 +473,21 @@ def skill_md_path(skill: str) -> str:
 
 TEACHER_CHECK_ASK = '끝나면 보고 맨 끝에 "선생님 확인: <무엇을 어디서 보면 되는지 한 줄, 볼 것 없으면 \'없음\'>" 을 적어 주세요.'
 
+# 승인된 일의 다음 단계마다 「계속」을 기다려 선생님이 짧은 말을 대신 치셨다(12-24 창 넷에서 9번, ISSUE-063)
+NO_WAIT_ASK = ("이 일 안의 되돌릴 수 있는 다음 단계(가짜 서버 시험, 화면 초안, 일지)는 「계속」을 기다리지 말고 끝까지 이어서 해 주세요. "
+               "서버·DB·배포·삭제·학생에게 보이는 방향을 정할 때만 멈추고 물어 주세요.")
+
 
 def outgoing_text(draft: dict) -> str:
-    """작업자에게 실제로 보낼 글 — '스킬:' 줄이 있으면 맨 앞 안내, 새 대화(--new)면 맨 끝 확인 한 줄을 붙인다."""
+    """작업자에게 실제로 보낼 글 — '스킬:' 줄이 있으면 맨 앞 안내, 새 대화(--new)면 맨 끝 확인 한 줄(작업 번호가 있으면 '기다리지 말기'도)."""
     text = draft.get("text", "")
     skill = (draft.get("skill") or "").strip().strip("`")
     if skill and not skill_ref_bad(skill):
         path = skill_md_path(skill)
         if not text.startswith("먼저 저장소의 `" + path + "`"):
             text = f"먼저 저장소의 `{path}` 를 읽고 그 안내대로 시작해 주세요.\n\n{text}"
+    if draft.get("url") == NEW_CHAT and re.search(r"\bT\d+", text) and NO_WAIT_ASK not in text:
+        text = f"{text.rstrip()}\n\n{NO_WAIT_ASK}"
     if draft.get("url") == NEW_CHAT and text and "선생님 확인" not in text:
         text = f"{text.rstrip()}\n\n{TEACHER_CHECK_ASK}"
     return text
@@ -784,7 +790,8 @@ def report_sent_summary(group: str, since: datetime | None, state: dict) -> str:
     items = []
     for e in entries:
         where = "새 대화" if e["new_chat"] else f"기존 대화 {e['url']}"
-        items.append(f"{e['name']}({where}): {short(e['text'], 100)}")
+        # 앞 보고 뒤로 보낸 것이 다 나온다 — 시각이 있어야 이번 바퀴 것만 남길 수 있다(ISSUE-063)
+        items.append(f"{e['name']}({e['time'][5:]} {where}): {short(e['text'], 100)}")
     return "- 보냄: " + "; ".join(items)
 
 
@@ -890,7 +897,8 @@ def cmd_chat(args: list[str]) -> None:
         sys.exit(f"'{who}' 의 열린 창이 없습니다")
     chat = call("GET", f"/api/chat?hwnd={int(card['hwnd'])}")
     if not is_busy(card) and drafts_path().is_file():   # 끝난 답을 읽음 = 바퀴 끝 '결과 안 봄' 에서 뺌(ISSUE-051)
-        for sent_who, stamp in recent_sent(drafts_path().read_text(encoding="utf-8"), datetime.now()).items():
+        # 점검(cmd_check)이 하루치를 보므로 여기도 하루치 — 짧게 보면 읽어도 '결과 안 봄' 이 안 없어짐(ISSUE-063)
+        for sent_who, stamp in recent_sent(drafts_path().read_text(encoding="utf-8"), datetime.now(), minutes=24 * 60).items():
             if (find_card({"groups": [{"cards": [card]}]}, sent_who) or {}).get("key") == card.get("key"):
                 mark_seen(sent_who, stamp)
     print(f"# {label(card)} — 「{card.get('chat_title') or ''}」 {card.get('chat_url') or ''}")
@@ -1640,7 +1648,9 @@ DRAFTS_USAGE = (
     "  --text-file 경로   UTF-8 파일에서 보낼 글 읽기\n"
     "  --file 경로        '- 첨부:' 채우기(절대 경로, 여러 번 주면 '; '로 이음)\n"
     "  --skill skills/이름 '- 스킬:' 채우기 — send 가 글 맨 앞에 그 SKILL.md 를 먼저 읽으라는 한 줄을 붙임(`skills <그룹>` 으로 목록)\n"
-    "  --approve          '- 승인: [x]' 표시('선생님 판단' 칸은 거절)"
+    "  --approve          '- 승인: [x]' 표시('선생님 판단' 칸은 거절)\n"
+    "       python foreman.py drafts --unsent                아직 안 보낸 칸 목록(번호·승인 여부)\n"
+    "       python foreman.py drafts --drop <번호|작업자> [--why 글]  안 보낸 칸 하나 지우기(지운 글은 drafts-dropped.md 에)"
 )
 
 
@@ -1689,10 +1699,66 @@ def _fill_draft_block(text: str, draft: dict, *, subject: str | None = None, why
     return text[:start] + section + text[end:]
 
 
+def unsent_drafts(text: str) -> list[dict]:
+    return [d for d in parse_drafts(text) if not d["sent"]]
+
+
+def unsent_lines(text: str) -> list[str]:
+    """안 보낸 칸 목록. 번호는 --drop 에 쓴다(위에서부터 1)."""
+    return [f"{i}. {'[승인됨 — 이름 없는 send 가 보냄]' if d['approved'] else '[승인 안 됨]'} {d['title']} · "
+            f"{short(d['subject'] or d['why'] or d['status_line'], 60)} — {short(d['text'], 60) or '(빈 칸)'}"
+            for i, d in enumerate(unsent_drafts(text), 1)]
+
+
+def drop_draft(text: str, which: str) -> tuple[str, str]:
+    """안 보낸 칸 하나를 뺀 글과 뺀 칸. 이미 보낸 칸은 기록이라 못 지운다(ISSUE-063)."""
+    rows = unsent_drafts(text)
+    if which.isdigit() and 1 <= int(which) <= len(rows):
+        hits = [rows[int(which) - 1]]
+    else:
+        hits = [d for d in rows if which in (d["title"], d["title"].split(" (")[0], d["key"])]
+    if not hits:
+        raise ValueError(f"안 보낸 칸이 없음: {which} — `drafts --unsent` 로 번호를 보세요(이미 보낸 칸은 못 지움)")
+    if len(hits) > 1:
+        raise ValueError(f"{which} 의 안 보낸 칸이 {len(hits)}개 — `drafts --unsent` 의 번호로 하나만 고르세요")
+    start = hits[0]["start"]
+    nxt = _SECTION.search(text, start + 1)
+    end = nxt.start() if nxt else len(text)
+    return text[:start] + text[end:], text[start:end]
+
+
+def _drafts_tidy(args: list[str]) -> None:
+    """--unsent · --drop: 매니저 없이 drafts.md 만 본다."""
+    path = drafts_path()
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if "--drop" not in args:
+        print("\n".join(unsent_lines(text)) or "안 보낸 칸 없음")
+        return
+    rest = args[args.index("--drop") + 1:]
+    why = ""
+    if "--why" in rest:
+        i = rest.index("--why")
+        why, rest = " ".join(rest[i + 1:i + 2]), rest[:i] + rest[i + 2:]
+    if len(rest) != 1 or args.index("--drop"):
+        sys.exit(f"--drop 뒤에 번호나 작업자 하나만 주세요.\n{DRAFTS_USAGE}")
+    try:
+        left, gone = drop_draft(text, rest[0])
+    except ValueError as exc:
+        sys.exit(str(exc))
+    with open(path.with_name("drafts-dropped.md"), "a", encoding="utf-8") as f:   # 되살릴 수 있게 먼저 남긴다
+        f.write(f"<!-- 지움 {datetime.now():%Y-%m-%d %H:%M} {why} -->\n{gone.rstrip()}\n\n")
+    path.write_text(left, encoding="utf-8")
+    print(f"지움: {gone.splitlines()[0][3:]}{' — ' + why if why else ''} (지운 글은 drafts-dropped.md)")
+    print("\n".join(["남은 안 보낸 칸:", *unsent_lines(left)]) if unsent_drafts(left) else "안 보낸 칸 없음")
+
+
 def cmd_drafts(args: list[str]) -> None:
     # Help and option errors must be handled before drafts.md or the manager is read.
     if "--help" in args or "-h" in args:
         print(DRAFTS_USAGE)
+        return
+    if "--drop" in args or "--unsent" in args:
+        _drafts_tidy(args)
         return
     groups: list[str] = []
     names: list[str] = []

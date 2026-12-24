@@ -14,6 +14,8 @@ python foreman.py plan 투자          # 그룹 작전판 보기(없으면 빈 �
 python foreman.py drafts --group 투자 # 살펴볼 열린 창(❓⏸✅)과 사용량 대기가 아닌 닫힌 계정(❓✅)마다 빈 초안 칸 — 있는 칸은 그대로
 python foreman.py drafts 160 173    # 이름을 준 작업자 칸(닫힌 계정도 — 마지막 대화 주소로, send 가 열고 보냄)
 python foreman.py drafts 168 --why "작전판 다음 일" --text - --approve  # 한 명령으로 칸 채우기·승인·보냄 확인(drafts.md 손편집 금지)
+python foreman.py drafts --unsent    # 아직 안 보낸 칸 목록(번호·승인 여부) — 이름 없이 send 하기 전에 본다
+python foreman.py drafts --drop 3 --why "T184 이미 끝남"   # 안 보낸 칸 하나 지우기(번호 또는 작업자). 지운 글은 drafts-dropped.md 에 남음
 python foreman.py skills 홈페이지    # 그 그룹 저장소의 작업자 스킬 목록(skills/*/SKILL.md 의 name·description, sent.log 에서 써 본 작업자·마지막 날짜) — 맡길 일에 맞는 스킬 고르기
 python foreman.py drafts 165 --new --skill skills/unit-test-html-builder-light --subject … --text - --approve   # 칸 '- 스킬:' 줄 — send 가 글 맨 앞에 "먼저 그 SKILL.md 를 읽고" 한 줄을 붙임(스킬 없으면 그대로)
 python foreman.py send --dry-run    # 승인된 것 중 보낼 수 있는지만 봄

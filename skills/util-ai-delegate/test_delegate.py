@@ -746,3 +746,26 @@ def test_scheduled_start_waits_for_soon_refill_and_logs(monkeypatch, tmp_path):
     monkeypatch.setattr(d.time, "sleep", slept.append)
     assert d.main(["start", "codex", "--dry-run", "--scheduled"]) == 0
     assert len(slept) == 1 and "기다림" in (tmp_path / d.SKILL / "start.log").read_text(encoding="utf-8")
+
+
+def test_agy_nearly_spent_account_goes_after_ones_with_room():
+    now = datetime(2026, 12, 24, 7, 0, tzinfo=timezone.utc)
+    later = "2026-12-30T00:00:00+00:00"
+    assert d._agy_low({"used_percent": 98.0, "resets_at": later}, now)
+    assert not d._agy_low({"used_percent": 60.0, "resets_at": later}, now)
+    assert not d._agy_low({"used_percent": 98.0, "resets_at": "2026-12-24T06:00:00+00:00"}, now)   # 이미 다시 참
+    assert not d._agy_low({}, now)
+
+
+def test_agy_run_picks_account_with_room_first(monkeypatch, tmp_path, capsys):
+    use_tmp_data(monkeypatch, tmp_path)
+    state = d._state()
+    row = {"email": "", "paused_until": None, "status": "ok", "resets_at": "2099-01-01T00:00:00+00:00"}
+    state["agy"] = {"low": {**row, "used_percent": 98.0, "last_used": "2000-01-01T00:00:00+00:00"},
+                    "room": {**row, "used_percent": 20.0, "last_used": "2026-01-01T00:00:00+00:00"}}
+    d._save(state)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "fake-cli")
+    monkeypatch.setattr(d, "_run_process", lambda engine, cmd, *a, **k:
+                        (0, "Gemini Models\tWeekly Limit Remaining\t60%\t2099-01-01T00:00:00Z", "") if cmd[1:2] == ["usage"] else (0, "ok", ""))
+    assert d.main(["run", "--engine", "agy", "do it"]) == 0
+    assert "account=room" in capsys.readouterr().out

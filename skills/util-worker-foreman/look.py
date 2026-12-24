@@ -18,6 +18,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
+from quiet_window import quiet_windows
+
 CDP_HTTP = "http://127.0.0.1:9222"
 
 # 기기 흉내: (가로, 세로, 화면 배율, 모바일, 사용자 에이전트)
@@ -77,19 +79,30 @@ def start_9222(timeout: float = 20.0) -> bool:
         return True
     udd = Path(os.environ.get("LOCALAPPDATA", "")) / "my-skills" / "chrome-9222"
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    try:
-        subprocess.Popen([str(CHROME_EXE), "--remote-debugging-port=9222", f"--user-data-dir={udd}",
-                          "--profile-directory=Default", "about:blank"],
-                         creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, close_fds=True)
-    except OSError:
-        return False
-    end = time.time() + timeout
-    while time.time() < end:
-        if chrome_up():
-            return True
-        time.sleep(0.5)
+    made: list = []
+    with quiet_windows(lambda: getattr(made[0], "pid", 0) if made else 0):   # 선생님 화면 뒤에서(ISSUE-062)
+        try:
+            made.append(subprocess.Popen([str(CHROME_EXE), "--remote-debugging-port=9222", f"--user-data-dir={udd}",
+                                          "--profile-directory=Default", "about:blank"],
+                                         creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, close_fds=True))
+        except OSError:
+            return False
+        end = time.time() + timeout
+        while time.time() < end:
+            if chrome_up():
+                return True
+            time.sleep(0.5)
     return False
+
+
+def chrome_9222_pid() -> int:
+    """9222 를 잡은 Chrome 의 프로세스 번호 — 그 Chrome 의 새 창만 뒤로 보내려고. 모르면 0(아무 창도 안 건드림)."""
+    try:
+        info = browser_call("SystemInfo.getProcessInfo", timeout=5).get("processInfo") or []
+        return int(next((p["id"] for p in info if p.get("type") == "browser"), 0))
+    except Exception:
+        return 0
 
 
 def is_write(label: str) -> bool:
@@ -291,13 +304,15 @@ def open_in_profile(udd: Path, folder: str, url: str, timeout: float = 20) -> st
     import uuid
     mark = f"look={uuid.uuid4().hex[:8]}"
     marked = url + ("&" if "?" in url else "?") + mark
-    p = subprocess.Popen([str(CHROME_EXE), f"--user-data-dir={udd}", f"--profile-directory={folder}", marked])
-    end = time.time() + timeout
-    while time.time() < end:
-        time.sleep(1)
-        for t in json.loads(urllib.request.urlopen(CDP_HTTP + "/json/list", timeout=5).read()):
-            if mark in t.get("url", ""):
-                return t["id"]
+    pid = chrome_9222_pid()
+    with quiet_windows(lambda: pid):   # 새 프로필 창이 선생님 화면 앞에 안 나오게(ISSUE-062)
+        p = subprocess.Popen([str(CHROME_EXE), f"--user-data-dir={udd}", f"--profile-directory={folder}", marked])
+        end = time.time() + timeout
+        while time.time() < end:
+            time.sleep(1)
+            for t in json.loads(urllib.request.urlopen(CDP_HTTP + "/json/list", timeout=5).read()):
+                if mark in t.get("url", ""):
+                    return t["id"]
     if p.poll() is None:   # 기존 Chrome 에 못 넘기고 남은 내 chrome.exe 만 정리
         p.kill()
     raise NoChrome(f"9222 Chrome 에 {folder} 프로필 창이 없고, 이 셸에서는 Chrome 을 새로 띄워 그 창을 열지 못했습니다"

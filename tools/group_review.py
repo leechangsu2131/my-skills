@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -29,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills" / "_shared"))
 
 GROUPS = ("홈페이지", "투자", "옵시디언", "깃허브")
-REPOS = {"홈페이지": "HomePage", "투자": "invest-sheet", "옵시디언": "leechangsu", "깃허브": "my-skills"}
+REPOS = {"홈페이지": ("HomePage",), "투자": ("invest-sheet", "invest"), "옵시디언": ("leechangsu",), "깃허브": ("my-skills",)}
 BOARDS = {"홈페이지": "docs/TASKS.md", "옵시디언": "reports/작업관리/TASKS.md", "깃허브": "docs/TASKS.md"}
 STATES = {
     "끝남": ("완료", "병합", "마무리", "그만둠"),
@@ -40,6 +41,23 @@ STATES = {
 MANAGER_TOOLS = {"util-chrome-profiles", "util-worker-foreman", "util-ai-delegate"}
 STALE_HOURS = 4
 GAP = 120.0
+
+
+def group_repo(base: Path, group: str) -> Path:
+    """그 그룹 저장소의 이 PC 폴더. 집·학교 PC 이름이 달라(투자 invest-sheet·invest, 옵시디언은 문서 폴더) 있는 것을 고른다."""
+    raw = ""
+    try:
+        sys.path.insert(0, str(ROOT / "skills" / "util-worker-foreman"))
+        import handoff
+        raw = (handoff._load_json(handoff.manager_shared_dir() / "config.json").get("group_repos") or {}).get(group, "")
+    except Exception:                           # 매니저 설정을 못 읽으면 아래 이름만으로
+        pass
+    for name in (*REPOS[group], *(c.strip() for c in raw.split(";") if c.strip() and "://" not in c)):
+        p = Path(os.path.expandvars(name))
+        p = p if p.is_absolute() else base / p
+        if (p / ".git").exists():
+            return p
+    return base / REPOS[group][0]
 
 
 def bucket(state: str) -> str:
@@ -174,7 +192,7 @@ def collect(base: Path, state: Path, fetch: bool = True) -> dict[str, dict]:
     acc = account_numbers(read_state_logs(state)) if state.is_dir() else {}
     out = {}
     for g in GROUPS:
-        repo, row = base / REPOS[g], {}
+        repo, row = group_repo(base, g), {}
         try:
             if fetch:
                 git(repo, "fetch", "-q", "origin")

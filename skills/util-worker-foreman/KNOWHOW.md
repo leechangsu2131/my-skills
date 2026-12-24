@@ -29,6 +29,8 @@
 | MR 미리보기 주소가 로그인에 막힘 · 교사 PC 에서 MR 합치기 401 | 교사 PC 는 `.env` `GITLAB_TOKEN`(api, 12-15)으로 `finish` 가 직접 합친다. 로그인 없이 조회한 `merge_status=unchecked` 는 판단 근거가 아니다. 기록 파일(TASKS·ISSUE_LOG)만 충돌하면 finish 가 풀고 합침. 작업자 합치기 부탁은 키가 없을 때만 (→ 043·045) |
 | `git push` 가 30초 넘게 멈춤 | 로그인 창 대기 — 그 저장소 SSH 열쇠 별칭(그룹 요령), 새 열쇠·토큰은 만들지 말고 보고 (→ 011) |
 | `agy` 계정별 셸에서 `drafts`·`sent.log` 경로 어긋남 또는 git `Host key verification failed` | `MY_SKILLS_DATA_DIR=C:\Users\lee21\Documents\my-skills-data`, `UTIL_WORKER_FOREMAN__PLANS_DIR=...\groups`, git 은 `HOME=C:\Users\lee21` 지정 |
+| `저장소를 이 PC 에서 못 찾음(… 없음)` · `매니저 설정 파일을 못 찾음` | 저장소 등록이 아니라 자료 폴더 문제부터: 매니저 설정(`config.json`)은 OneDrive 에만 있다. 나온 경로와 `MY_SKILLS_DATA_DIR`·`OneDrive` 값을 본다 (→ 063) |
+| 끝난 일의 안 보낸 글이 남음 | `drafts --unsent` 로 보고 `drafts --drop <번호>`. `응답 멈춤` 재촉을 쓰기 전에 원격 가지·열린 MR 부터 — 이미 올려 둔 때가 있다 (→ 063) |
 | 작업자 창에 '다음'·'계속'이 혼자 보내짐 | 매니저 '소진된 것 모두 이어서'가 중단됐던 창에 보냄(그룹 설정, 없으면 '다음') — 매니저 automation.log '② 계속 일괄 진행' (→ 021) |
 | `send` 가 '결과 확인 못 함' | 매니저가 손 떼기를 최대 60초 기다린다. 기다림은 100초다. 보냈는지는 매니저 automation.log의 '현황판 답 보내기'로 확인한다. **다시 보내기 전에 채팅을 먼저 본다** — 확인을 못 했어도 실제로는 갔을 수 있다. sent.log 에 같은 글이 있으면(짧은 글 3시간·40자 넘는 글 7일) `--resend` 없이는 안 나간다 (→ 019·021·036·037) |
 | `send` 가 '맡기지 못함 — … 글은 안 넣음' | 그 작업자에게 아무것도 안 감. '로그인 화면'이라는 말이 없으면 **로그인 문제 아님**(새 탭·복원 작은 창·창을 앞으로 못 가져옴) — 다른 작업자로 돌리지 말고 1분 뒤 같은 초안으로 다시 `send`(sent.log 중복 막기에 안 걸림) (→ 048, 크롬 프로필 108) |
@@ -55,6 +57,6 @@
 - 총괄 ↔ 작업반장: `agy_log.py` 는 `~/.gemini/antigravity/conversations/<id>.db` 의 steps(14 선생님 (19,2) · 15 답 (20,1) · 시각 (5,1,1)) — 공개 형식이 아니라 Antigravity 가 바뀌면 `--raw` 로 칸을 다시 찾는다. 길이 칸은 안쪽 묶음 먼저 읽기(글 먼저면 짧은 묶음을 놓침). 거꾸로는 `note`/`inbox`(`총괄_메모.md`) (→ 022). 명령 출력까지 보려면 `brain\<id>\.system_generated\logs\transcript.jsonl`(평범한 JSON 한 줄씩: `type` USER_INPUT·PLANNER_RESPONSE(`tool_calls`)·GENERIC(출력)) (→ 024). Codex 앱(데스크톱·VS Code) 작업반장은 `codex_log.py`(목록 `state_5.sqlite` threads, 내용 `~\.codex\sessions\…\rollout-*.jsonl` 의 `item_completed`: UserMessage·AgentMessage·CommandExecution, `task_complete.error` 가 사용량 끊김; → 047) — 총괄은 둘 다 복사 없이 읽는다 (→ 025).
 - `agy -p` 가 빈 출력이면 `--log-file` 부터: `neither PlanModel nor RequestedModel specified` → `--model`, `Please sign in` → `agy` 맨몸 실행으로 로그인. `agy` CLI 대화는 IDE 대화와 저장소가 따로라 IDE 창(작업반장)에 넣지 못함 (→ 022).
 - 바퀴 사이 인계는 바퀴 보고(`REPORT_SHOWN` 절만 brief 에), 그룹 요령은 빈 절을 빼고 brief 에(`knowhow_lines`). 절 이름을 바꾸면 양식·brief 가 함께 (→ 010·018).
-- `look` 은 `_shared/cdp_tab`(웹소켓 탭 하나) — Playwright `connect_over_cdp` 는 9222 Chrome 을 멈출 수 있어 안 씀(knowhow/neis.md §1). 화면 오류는 `addScriptToEvaluateOnNewDocument` 로 `window.__lookErr` 에. 9222 는 늘 별도 폴더(Chrome 136+). 프로필 고르기는 `open_by_cdp`(chrome://version 의 '프로필 경로'로 컨텍스트 짝 → `Target.createTarget` + `browserContextId`)가 먼저, `--profile-directory` 는 창이 없을 때만 (→ 008·011).
+- `look` 은 `_shared/cdp_tab`(웹소켓 탭 하나) — Playwright `connect_over_cdp` 는 9222 Chrome 을 멈출 수 있어 안 씀(knowhow/neis.md §1). 화면 오류는 `addScriptToEvaluateOnNewDocument` 로 `window.__lookErr` 에. 9222 는 늘 별도 폴더(Chrome 136+). 프로필 고르기는 `open_by_cdp`(chrome://version 의 '프로필 경로'로 컨텍스트 짝 → `Target.createTarget` + `browserContextId`)가 먼저, `--profile-directory` 는 창이 없을 때만. 크롬을 직접 띄우는 곳은 `quiet_windows(pid_of)` 로 감싸 선생님 화면 뒤에서 (→ 008·011·062).
 ## 4. 시험·확인
 - `python -m pytest -q` — 가짜 상태로만. 진짜 `send` 는 시험하지 않는다(실제 작업자에게 글이 감). 고친 뒤 이 폴더만 `git add` → `git pull --rebase` → 푸시, 메시지 맨 앞 `[작업반장]`(SKILL '중간 관리자의 순서' 0).

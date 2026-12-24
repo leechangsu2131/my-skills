@@ -52,3 +52,15 @@ def test_save_replaces_same_day(tmp_path):
     gr.save(p, "2026-12-24", {"투자": {"커밋": 3}})
     got = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
     assert [(x["날짜"], x["그룹"]["투자"]["커밋"]) for x in got] == [("2026-12-23", 1), ("2026-12-24", 3)]
+
+
+def test_group_repo_finds_the_folder_this_pc_has(tmp_path, monkeypatch):
+    monkeypatch.setenv("MY_SKILLS_DATA_DIR", str(tmp_path / "data"))
+    vault = tmp_path / "vault"
+    for p in (tmp_path / "invest" / ".git", vault / ".git", tmp_path / "data" / "util-chrome-profiles"):
+        p.mkdir(parents=True)
+    (tmp_path / "data" / "util-chrome-profiles" / "config.json").write_text(
+        json.dumps({"group_repos": {"옵시디언": f"C:\\없는곳;{vault}", "투자": "https://docs.google.com/x"}}), encoding="utf-8")
+    assert gr.group_repo(tmp_path, "투자") == tmp_path / "invest"      # 학교 PC 이름
+    assert gr.group_repo(tmp_path, "옵시디언") == vault
+    assert gr.group_repo(tmp_path, "홈페이지") == tmp_path / "HomePage"   # 없으면 원래 이름(못 읽음으로 나옴)

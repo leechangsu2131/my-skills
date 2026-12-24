@@ -728,3 +728,20 @@ def test_finish_skill_guidance_with_and_without_skill(tmp_path, monkeypatch, cap
     out3 = capsys.readouterr().out
     assert "이 일 요령을 `skills/<새 이름>/SKILL.md` 로 만들어 달라고 할지 — 같은 종류 일이 또 오면" in out3
     assert "skills/old-skill" not in out3
+
+
+def test_manager_config_falls_back_to_onedrive(tmp_path, monkeypatch):
+    """안티그래비티 셸: MY_SKILLS_DATA_DIR 에는 매니저 설정이 없고 OneDrive 에만 있다(ISSUE-063)."""
+    own, one = tmp_path / "docs", tmp_path / "one"
+    shared = one / "95. 개인" / "my-skills-data" / ho.MANAGER
+    env = {"MY_SKILLS_DATA_DIR": str(own), "OneDrive": str(one)}
+    assert ho.manager_shared_dir(env) == own / ho.MANAGER      # 둘 다 없으면 정한 곳
+    shared.mkdir(parents=True)
+    (shared / "config.json").write_text("{}", encoding="utf-8")
+    assert ho.manager_shared_dir(env) == shared
+    (own / ho.MANAGER).mkdir(parents=True)
+    (own / ho.MANAGER / "config.json").write_text("{}", encoding="utf-8")
+    assert ho.manager_shared_dir(env) == own / ho.MANAGER
+    monkeypatch.setattr(ho, "manager_shared_dir", lambda: tmp_path / "nowhere")
+    with pytest.raises(SystemExit, match="설정 파일을 못 찾음"):
+        ho.group_repo("홈페이지")

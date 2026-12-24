@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>회의판 - TV 화면</title>
+<style>
+/* 오래된 TV 브라우저도 열 수 있게 옛 문법만 쓴다(gap·grid·clamp 없음) */
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:#10231c;color:#f4f1e6;font-family:"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;overflow:hidden;word-break:keep-all;overflow-wrap:break-word}
+.hidden{display:none!important}
+#enter{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+#enter h1{font-size:5vw;margin-bottom:2vw}
+#enter p{font-size:2.2vw;margin-bottom:2vw;color:#c3d3c8}
+#code{font-size:6vw;width:32vw;text-align:center;letter-spacing:.8vw;padding:1vw;border:3px solid #f2c14e;border-radius:12px;background:#fff;color:#10231c}
+#enter button{font-size:2.6vw;padding:1vw 4vw;margin-top:2vw;border:0;border-radius:12px;background:#f2c14e;color:#10231c;font-weight:700}
+#msg{min-height:3vw;color:#ffb4a2!important;margin-top:1.5vw}
+#board{height:100%;display:flex;flex-direction:column;padding:1.4vw 1.8vw}
+#head{display:flex;align-items:baseline;justify-content:space-between;color:#c3d3c8;font-size:1.7vw}
+#agenda{font-size:3.6vw;font-weight:700;line-height:1.25;margin:.3vw 0 1.1vw}
+#agenda small{font-size:1.9vw;color:#f2c14e;margin-right:1vw;font-weight:700}
+#cols{flex:1;display:flex;min-height:0}
+.col{flex:1;display:flex;flex-direction:column;min-height:0;min-width:0;padding:0 1.2vw;border-left:2px solid #35564a}
+.col:first-child{border-left:0;padding-left:0}
+.col:last-child{padding-right:0}
+.col h2{font-size:2vw;padding-bottom:.6vw;color:#c3d3c8}
+#cDecision h2{color:#f2c14e}#cTodo h2{color:#8fd3ff}
+.list{flex:1;min-height:0;overflow:hidden;list-style:none;font-size:2.2vw;line-height:1.35}
+.list li{padding:.45em .3em;border-bottom:1px solid #35564a}
+#cDecision li,#cTodo li{font-weight:700}
+.list .meta{display:block;font-size:.85em;color:#8fd3ff}
+.list .none{color:#ffb4a2}
+.list .from{display:block;font-size:.7em;font-weight:400;color:#c3d3c8}
+.list li.new{background:#2c4d40}
+.list li.empty{border:0;color:#7f998c;font-weight:400}
+#foot{font-size:1.5vw;color:#c3d3c8;padding-top:.8vw;min-height:2.6vw}
+#foot.bad{color:#ffb4a2}
+</style>
+</head>
+<body>
+<form id="enter">
+  <h1>회의판</h1>
+  <p>폰 화면에 보이는 숫자 6자리를 넣어 주세요</p>
+  <input id="code" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="숫자 6자리">
+  <button type="submit">띄우기</button>
+  <p id="msg"></p>
+</form>
+<div id="board" class="hidden">
+  <div id="head"><span id="title"></span><span id="clock"></span></div>
+  <div id="agenda"></div>
+  <div id="cols">
+    <div class="col" id="cOpinion"><h2>나온 의견</h2><ul class="list"></ul></div>
+    <div class="col" id="cDecision"><h2>결정</h2><ul class="list"></ul></div>
+    <div class="col" id="cTodo"><h2>할 일</h2><ul class="list"></ul></div>
+  </div>
+  <div id="foot"></div>
+</div>
+<script src="config.js"></script>
+<script>
+(function(){
+  function $(id){return document.getElementById(id)}
+  var code='',timer=null,last='',seen={},first=true,fails=0;
+  function post(body,cb){
+    var x=new XMLHttpRequest();x.open('POST',MT_CONFIG.fn);x.setRequestHeader('Content-Type','application/json');x.timeout=10000;
+    x.onload=function(){var j=null;try{j=JSON.parse(x.responseText)}catch(e){}cb(x.status,j)};
+    x.onerror=x.ontimeout=function(){cb(0,null)};x.send(JSON.stringify(body));
+  }
+  function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text)e.appendChild(document.createTextNode(text));return e}
+  function fill(colId,items,emptyText,d){
+    var ul=$(colId).querySelector('.list');ul.innerHTML='';ul.style.fontSize='';
+    if(!items.length)ul.appendChild(el('li','empty',emptyText));
+    for(var i=0;i<items.length;i++){
+      var it=items[i],li=el('li',!first&&!seen[it.id]?'new':'',it.text);
+      if(it.kind==='todo'){
+        li.appendChild(el('span','meta'+(it.who?'':' none'),(it.who||'누가 할지 안 정함')+(it.due?' · '+it.due+(/까지$/.test(it.due)?'':'까지'):'')));
+      }
+      if(d.ended&&d.agendas.length>1)li.appendChild(el('span','from',d.agendas[it.agenda]));
+      ul.appendChild(li);
+    }
+    // 넘치면 글씨를 줄여 다 보이게 한다. 의견은 새것이 위라서 조금만 줄이고 옛것은 잘려도 된다.
+    var size=2.2,min=colId==='cOpinion'?1.7:1.1;
+    while(ul.scrollHeight>ul.clientHeight+2&&size>min){size-=0.1;ul.style.fontSize=size.toFixed(1)+'vw'}
+  }
+  function draw(d){
+    var key=JSON.stringify(d);if(key===last)return;last=key;
+    $('title').textContent=d.title;
+    $('agenda').innerHTML='';
+    if(d.ended){$('agenda').appendChild(document.createTextNode('오늘 정한 것과 할 일'))}
+    else{
+      if(d.agendas.length>1)$('agenda').appendChild(el('small','','안건 '+(d.current+1)+'/'+d.agendas.length));
+      $('agenda').appendChild(document.createTextNode(d.agendas[d.current]));
+    }
+    $('cOpinion').className='col'+(d.ended?' hidden':'');
+    var by={opinion:[],decision:[],todo:[]},before=0;
+    for(var i=0;i<d.items.length;i++){
+      var it=d.items[i];
+      if(d.ended||it.agenda===d.current)by[it.kind].push(it);
+      else if(it.kind!=='opinion')before++;
+    }
+    by.opinion.reverse();
+    fill('cOpinion',by.opinion,'듣고 있어요',d);
+    fill('cDecision',by.decision,'아직 없음',d);
+    fill('cTodo',by.todo,'아직 없음',d);
+    for(i=0;i<d.items.length;i++)seen[d.items[i].id]=1;
+    first=false;
+    $('foot').setAttribute('data-ok',d.ended?'회의를 마쳤습니다':(before?'다른 안건에서 정한 것 '+before+'개는 끝날 때 한꺼번에 보여 드려요':''));
+    foot();
+  }
+  function foot(){
+    $('foot').className=fails>2?'bad':'';
+    $('foot').textContent=fails>2?'인터넷이 끊겨 새 내용을 못 받고 있어요. 이어지면 저절로 바뀝니다.':($('foot').getAttribute('data-ok')||'');
+  }
+  function tick(){
+    post({action:'view',code:code},function(status,d){
+      if(status===200&&d){
+        fails=0;$('enter').className='hidden';$('board').className='';draw(d);foot();
+      }else if(status===404||status===429){
+        if(first){stop(status===429?'번호를 여러 번 틀려 잠깐 막혔어요. 10분 뒤에 해 주세요.':'그런 번호의 회의가 없어요. 폰 화면의 숫자를 다시 봐 주세요.');return}
+        fails++;foot();
+      }else{fails++;foot();if(first)$('msg').textContent='서버에 닿지 못했어요. 다시 해 보는 중이에요.'}
+      timer=setTimeout(tick,fails?5000:3000);
+    });
+  }
+  function stop(text){clearTimeout(timer);$('msg').textContent=text;$('code').focus()}
+  function go(c){
+    code=String(c).replace(/\D/g,'');
+    if(code.length!==6){stop('숫자 6자리를 넣어 주세요.');return}
+    clearTimeout(timer);$('msg').textContent='여는 중…';tick();
+  }
+  $('enter').onsubmit=function(e){e.preventDefault();go($('code').value)};
+  window.onresize=function(){last=''};
+  setInterval(function(){var t=new Date();$('clock').textContent=t.getHours()+':'+('0'+t.getMinutes()).slice(-2)},1000);
+  var m=/[?&]c=(\d{6})/.exec(location.search);
+  if(m){$('code').value=m[1];go(m[1])}else $('code').focus();
+})();
+</script>
+</body>
+</html>

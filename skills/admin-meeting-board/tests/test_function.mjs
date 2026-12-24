@@ -1,0 +1,102 @@
+// node --test tests/test_function.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHandler } from "../server/function.ts";
+import { memoryStore } from "../dev_server.mjs";
+
+const ORIGIN = "https://site.example";
+function setup(aiImpl, heard = { speech: true, text: "앞에서 한 말" }) {
+  const store = memoryStore(), calls = [];
+  const h = createHandler({ store, origins: [ORIGIN], isTeacher: async (j) => j === "teacher", ai: async (i) => { if (i.audio) return JSON.stringify(heard); calls.push(i); return aiImpl(i, calls.length); } });
+  const post = async (body, headers = {}) => {
+    const r = await h(new Request("http://x/", { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json", ...headers }, body: JSON.stringify(body) }));
+    return { status: r.status, body: await r.json() };
+  };
+  return { store, calls, post };
+}
+const answer = (...items) => JSON.stringify({ items: items.map((i) => ({ who: "", due: "", replaces: 0, ...i })) });
+const AUDIO = "A".repeat(200);
+async function begin(aiImpl = () => answer(), heard) {
+  const s = setup(aiImpl, heard);
+  const { body: m } = await s.post({ action: "create", jwt: "teacher", title: "학예회", agendas: ["날짜", "장소"] });
+  const host = (action, extra = {}) => s.post({ action, id: m.id, host: m.host, ...extra });
+  const chunk = (seq, extra = {}) => host("chunk", { seq, agenda: 0, mime: "audio/webm;codecs=opus", audio: AUDIO, ...extra });
+  const tv = async () => (await s.post({ action: "view", code: m.code })).body;
+  return { ...s, m, host, chunk, tv };
+}
+
+test("교사만 회의를 만들고, 다른 사이트에서는 못 부른다", async () => {
+  const { post } = setup(() => answer());
+  assert.equal((await post({ action: "create", jwt: "x" })).status, 401);
+  assert.equal((await post({ action: "create", jwt: "teacher" }, { origin: "https://evil.example" })).status, 403);
+  const ok = await post({ action: "create", jwt: "teacher", title: "", agendas: [] });
+  assert.match(ok.body.code, /^\d{6}$/);
+});
+
+test("의견은 바로 TV 에, 결정·할 일은 ✔ 뒤에만", async () => {
+  const s = await begin(() => answer({ kind: "opinion", text: "6월이 좋다" }, { kind: "decision", text: "6월 5일로" }, { kind: "todo", text: "강당 예약", who: "김 선생님", due: "수요일" }));
+  const st = (await s.chunk(0)).body;
+  assert.deepEqual((await s.tv()).items.map((i) => i.kind), ["opinion"]);
+  await s.host("item_set", { item: st.items.find((i) => i.kind === "todo").id, status: "shown" });
+  const tv = await s.tv();
+  assert.deepEqual(tv.items.map((i) => i.kind), ["opinion", "todo"]);
+  assert.equal(tv.items[1].who, "김 선생님");
+  assert.ok(!JSON.stringify(tv).includes(s.m.host) && !("code" in tv) && !("status" in tv.items[0]));
+});
+
+test("번호만 아는 사람은 고치지 못한다", async () => {
+  const s = await begin();
+  assert.equal((await s.post({ action: "state", id: s.m.id, host: s.m.code })).status, 404);
+  assert.equal((await s.post({ action: "end", code: s.m.code })).status, 404);
+});
+
+test("같은 조각을 두 번 보내도 한 번만 정리한다", async () => {
+  const s = await begin(() => answer({ kind: "opinion", text: "가" }));
+  await s.chunk(0); const again = await s.chunk(0);
+  assert.equal(again.status, 200); assert.equal(s.calls.length, 1); assert.equal(again.body.items.length, 1);
+});
+
+test("AI 가 실패하면 알리고, 다시 보내면 된다", async () => {
+  const s = await begin((_, n) => { if (n === 1) throw new Error("503"); return answer({ kind: "opinion", text: "가" }); });
+  assert.equal((await s.chunk(0)).status, 502);
+  assert.equal((await s.chunk(0)).body.items.length, 1);
+  const bad = await begin(() => "not json");
+  assert.equal((await bad.chunk(0)).status, 502);
+});
+
+test("앞 결정을 바꾸는 결정은 ✔ 하면 앞 것이 내려간다", async () => {
+  const s = await begin((_, n) => n === 1 ? answer({ kind: "decision", text: "6월 5일" }) : answer({ kind: "decision", text: "6월 12일", replaces: 1 }));
+  const a = (await s.chunk(0)).body.items[0]; await s.host("item_set", { item: a.id, status: "shown" });
+  const b = (await s.chunk(1)).body.items[1]; assert.equal(b.replaces, a.id);
+  assert.deepEqual((await s.tv()).items.map((i) => i.text), ["6월 5일"]);
+  await s.host("item_set", { item: b.id, status: "shown" });
+  assert.deepEqual((await s.tv()).items.map((i) => i.text), ["6월 12일"]);
+});
+
+test("앞 조각 글과 이미 있는 항목을 AI 에게 알려 준다", async () => {
+  const s = await begin(() => JSON.stringify({ items: [{ kind: "opinion", text: "이미 있는 의견" }] }));
+  await s.chunk(0); await s.chunk(1);
+  assert.match(s.calls[1].prompt, /앞 조각: 앞에서 한 말/); assert.match(s.calls[1].prompt, /1\. \[의견\] 이미 있는 의견/);
+});
+
+test("안건은 더하고 넘길 수 있지만 줄일 수 없다, 잘못된 조각은 거절", async () => {
+  const s = await begin();
+  assert.equal((await s.host("agenda_set", { agendas: ["날짜", "장소", "간식"], current: 2 })).body.current, 2);
+  assert.equal((await s.host("agenda_set", { agendas: ["날짜"] })).status, 400);
+  assert.equal((await s.host("agenda_set", { current: 9 })).status, 400);
+  assert.equal((await s.chunk(0, { agenda: 7 })).status, 400);
+  assert.equal((await s.chunk(0, { mime: "text/html" })).status, 400);
+  assert.equal((await s.chunk(0, { audio: "A".repeat(4_000_001) })).status, 413);
+});
+
+test("번호 맞히기를 막되 맞는 요청은 세지 않는다", async () => {
+  const s = await begin();
+  for (let i = 0; i < 100; i++) assert.equal((await s.post({ action: "view", code: s.m.code })).status, 200);
+  for (let i = 0; i < 30; i++) await s.post({ action: "view", code: "000000" });
+  assert.equal((await s.post({ action: "view", code: s.m.code })).status, 429);
+});
+
+test("말소리가 없는 조각은 정리하지 않는다", async () => {
+  const s = await begin(() => answer({ kind: "opinion", text: "지어낸 말" }), { speech: false, text: "그럼 확정하겠습니다" });
+  assert.equal((await s.chunk(0)).body.items.length, 0); assert.equal(s.calls.length, 0);
+});

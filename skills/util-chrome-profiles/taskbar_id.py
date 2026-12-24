@@ -69,6 +69,42 @@ def save_icon_file(path: Path, pm) -> bool:
         return False
 
 
+def _put(store, values, propsys) -> bool:
+    """속성을 적는다. 모두 이미 그대로면 안 쓴다 — 쓸 때마다 탐색기가 그림을 새로 읽는다(ISSUE-236). 썼으면 True."""
+    try:
+        if all(str(store.GetValue(key).GetValue()) == str(value) for key, value in values):
+            return False
+    except Exception:   # 못 읽으면 예전처럼 그냥 쓴다
+        pass
+    for key, value in values:
+        store.SetValue(key, propsys.PROPVARIANTType(value))
+    store.Commit()
+    return True
+
+
+def reload_button(*hwnds: int) -> bool:
+    """단추 그림이 비었을 때 탐색기가 새로 읽게 한다 — 앱 ID 를 잠깐 바꿨다 되돌린다. 그림 주소를 다시 쓰거나
+    SHChangeNotify 로 알리는 것은 안 먹혔다(12-25, ISSUE-236). 같은 단추의 창은 한꺼번에 넘긴다."""
+    try:
+        import time
+        from win32com.propsys import propsys, pscon
+        key, found = pscon.PKEY_AppUserModel_ID, []
+        for hwnd in hwnds:
+            store = propsys.SHGetPropertyStoreForWindow(int(hwnd), propsys.IID_IPropertyStore)
+            app_id = store.GetValue(key).GetValue()
+            if app_id and str(app_id).startswith("MySkills."):
+                found.append((store, str(app_id)))
+        for suffix in (".R", ""):
+            for store, app_id in found:
+                store.SetValue(key, propsys.PROPVARIANTType(app_id + suffix))
+                store.Commit()
+            if suffix:
+                time.sleep(0.05)
+        return bool(found)
+    except Exception:
+        return False
+
+
 def mark_window(hwnd: int, script: str | Path, icon_path: Path, name: str = NAME, app_id: str = APP_ID) -> bool:
     """창 속성에 다시 켜기 명령·이름·아이콘·앱 ID(이 순서 — ID 를 마지막에). 실패해도 앱은 그대로."""
     try:
@@ -192,9 +228,7 @@ def mark_group(hwnd: int, name: str, number: int, command: str, icon_path: Path,
                   (pscon.PKEY_AppUserModel_RelaunchIconResource, f"{icon_path},0"),
                   (pscon.PKEY_AppUserModel_RelaunchCommand, command),
                   (pscon.PKEY_AppUserModel_ID, target_id))
-        for key, value in values:
-            store.SetValue(key, propsys.PROPVARIANTType(value))
-        store.Commit()
+        _put(store, values, propsys)
         return True
     except Exception:
         return False
@@ -228,9 +262,7 @@ def mark_other(hwnd: int, icon_path: Path, name: str = OTHER_NAME,
                   (pscon.PKEY_AppUserModel_RelaunchIconResource, f"{icon_path},0"),
                   (pscon.PKEY_AppUserModel_RelaunchCommand, f'"{window_exe(hwnd) or "chrome.exe"}"'),
                   (pscon.PKEY_AppUserModel_ID, app_id))
-        for key, value in values:
-            store.SetValue(key, propsys.PROPVARIANTType(value))
-        store.Commit()
+        _put(store, values, propsys)
         return True
     except Exception:
         return False

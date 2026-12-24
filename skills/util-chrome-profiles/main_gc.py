@@ -11,6 +11,7 @@ import gc
 import time
 
 EVERY_MS = 1000
+SLOW_MS = 100.0          # 이보다 오래 걸리면 시각과 함께 적는다
 FIRST_FULL_SEC = 90.0   # 켠 뒤 첫 바퀴를 다 읽었을 때
 FULL_EVERY_SEC = 300.0
 FULL_IDLE_SEC = 30.0    # 전체 청소는 손을 이만큼 뗐을 때 — 쓰는 중에 멈칫하지 않게
@@ -18,14 +19,16 @@ FULL_MAX_SEC = 1800.0   # 계속 쓰고 있어도 이만큼 지나면 한 번
 
 
 class MainThreadGc:
-    def __init__(self, idle_seconds, now=time.monotonic):
-        self.idle_seconds, self.now = idle_seconds, now
+    def __init__(self, idle_seconds, now=time.monotonic, on_slow=lambda _text: None):
+        self.idle_seconds, self.now, self.on_slow = idle_seconds, now, on_slow
         self.last_full = now()
         self.full_ms: list[float] = []
         self.small_ms = 0.0   # 작은 청소 가운데 가장 오래 걸린 것
 
     def start(self) -> None:
+        """켜며 만든 것은 끝까지 쓰므로 처음부터 빼 둔다 — 첫 청소가 이것까지 훑느라 0.7~1초 걸렸다(ISSUE-236)."""
         gc.disable()
+        gc.freeze()
 
     def _full_due(self) -> bool:
         since = self.now() - self.last_full
@@ -45,6 +48,8 @@ class MainThreadGc:
         started = time.perf_counter()
         gc.collect(gen)
         took = (time.perf_counter() - started) * 1000
+        if took >= SLOW_MS:
+            self.on_slow(f"gc {gen}세대 {took:.0f}ms")
         if gen < 2:
             self.small_ms = max(self.small_ms, took)
             return gen

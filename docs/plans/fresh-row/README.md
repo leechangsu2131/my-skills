@@ -1,9 +1,9 @@
 # 끝난 대화는 '새 일 받기'로 · 답 빠짐없이 읽기 (ISSUE-229) — 이어하기
 
-2026-12-25 04:15에 멈춤. **아직 main 에 없다.** 코드는 이 PC 의 작업 폴더에만 있다.
+2026-12-25 04:20에 멈춤. **아직 main 에 없다.** 코덱스가 만든 것까지 가지 `task/228-fresh-row` 에 올려 두었고, 총괄 검토는 안 했다.
 
 ## 어디에 있나
-- 작업 폴더 `Documents\GitHub\my-skills-wt-228`(가지 `task/228-fresh-row`, 커밋 안 함, main 보다 뒤처짐). 코덱스가 고치던 중이라 마지막 저장본이 다 된 것인지 모른다.
+- 작업 폴더 `Documents\GitHub\my-skills-wt-228`(가지 `task/228-fresh-row`, 원격에도 있음, main 보다 뒤처짐)
 - 지시서 `Documents\my-skills-data\util-ai-delegate\cp228-fresh-row.md`(맨 끝 '총괄 검토 때 더 볼 것' 포함)
 - **번호**: 폴더·지시서·코드에는 228 로 적혀 있지만 228 은 다른 세션이 먼저 썼다(답 카드의 명령 대신 돌리기). 합치기 전에 `ISSUES.md`·`confirm_signal`·`confirm_check.py`·시험의 이 일 번호를 **229** 로 바꾼다. main 의 228 은 그대로 둔다.
 
@@ -23,9 +23,9 @@
   → 대화 목록 맨 위가 기록의 대화와 다르면 끝난 계정으로 보지 말고 맨 위 대화를 읽어 다시 판단한다. 빈 새 대화가 뜬 창도 맨 위 대화의 상태로 보인다. **이것 없이 합치면 🆕 가 하던 일을 가린다.**
 
 ## 다음 차례
-1. 코덱스가 끝났는지 보고 `git diff` 검토 → main 을 가지에 합치기(다른 세션이 `chrome_profiles.py`·`side_bar.py` 를 고쳐 겹칠 수 있음) → 번호 229
+1. 가지의 바뀐 곳 검토 → main 을 가지에 합치기(다른 세션이 `chrome_profiles.py`·`side_bar.py` 를 고쳐 겹칠 수 있음) → 번호 229
 2. 163·164 경우 더하기 + 시험
-3. 시험 다섯: `test_fresh_row` · `test_side_bar` · `test_reply_brief` · `test_dashboard` · `../util-worker-foreman/test_foreman` (**아직 결과를 받은 것이 없다**)
+3. 시험 다섯: `test_fresh_row` · `test_side_bar` · `test_reply_brief` · `test_dashboard` · `../util-worker-foreman/test_foreman` (코덱스가 돌린 결과: 앞 넷 109 통과, foreman 121 통과, `test_confirm_check` 14 통과. 현황판 묶음에서 가끔 프로그램이 죽었다가 다시 돌리니 통과했다고 함 — 원인 모름, 볼 것. 총괄은 다시 안 돌렸고 실제 창에서도 안 봄)
 4. 실제 창을 읽기만 해서 확인. 12-25 새벽에 끝난 것으로 본 계정: 163·180·184·191·192·193·194·195·198 / 할 일 남음: 165·166·168·169·170·172·176·182·1427
 5. KNOWHOW 한 줄, `reviewer` 검토 제안, main 에 올리고 작업 폴더 정리
 

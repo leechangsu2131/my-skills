@@ -29,7 +29,7 @@ python foreman.py idle [--group 투자]  # 놀고 있는 작업자(사용량 남
 python foreman.py drafts 165 --new --subject "제목" --new-why "다른 일" --text - --approve  # 새 대화로 맡길 칸('대화: 새 채팅') — 한 명령으로 채우고 확인
 python foreman.py wait               # 이번 바퀴에 보낸 작업자 중 하나라도 답을 끝내면 알림(최대 15분, --max) — 끝난 것만 다시 drafts→send→wait. 바퀴 끝 전 일하는 작업자는 합쳐 30분까지
 python foreman.py look <주소> --teacher --click "안 낸 사람"   # 대리 확인 — references/look.md
-python foreman.py report 홈페이지      # 바퀴 보고 양식(작전판 폴더 reports\) — 다음 brief 에 '남은 일'·'상위 답'이 나옴. --last 는 마지막 보고 보기
+python foreman.py report 홈페이지      # 바퀴 보고 양식(작전판 폴더 reports\) — 다음 brief 에 '남은 일'·'상위 답'이 나옴. --last 는 마지막 보고 보기, --answers 는 「답만」 바퀴(새 일 안 맡김)
 python foreman.py report 홈페이지 --check  # 보고 점검(ISSUE-032): 미룬 일·체크리스트·옮겼다는 요령·판단 칸·지난 상위 답 — ⚠ 가 없을 때까지 고침
 python foreman.py knowhow 홈페이지     # 그룹(저장소) 요령 — 작업반장이 고쳐 씀(없으면 빈 틀), brief 에 함께 나옴
 python foreman.py inbox               # 총괄(Claude Code)이 남긴 안 읽은 메모 — 선생님께 답하기 전에 한 번, 다 하면 --done

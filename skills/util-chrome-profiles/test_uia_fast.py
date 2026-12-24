@@ -20,6 +20,7 @@ def test_collect_keeps_order_names_urls_and_children():
     root = El("창", 1, [El("띠", 1, [El("새 탭", 2)]), El("페이지", 3, [El(None, 2), El("추가", 2)], "https://claude.ai/new")])
     got = uf.collect(root, TYPES)
     assert [c.Name for c in got] == ["띠", "새 탭", "페이지", "", "추가"]
+    assert [c.Name for c in got if c.is_top] == ["띠", "페이지"]
     assert got[2].url == "https://claude.ai/new" and got[1].ControlTypeName == "ButtonControl"
     assert [c.Name for c in got[2].GetChildren()] == ["", "추가"]
     assert [c.Name for c in uf.collect(root, TYPES, max_depth=1)] == ["띠", "페이지"]
@@ -38,3 +39,18 @@ def test_actions_go_to_the_real_control(monkeypatch):
     assert c.Name == "추가" and made == []   # 이름을 보는 것은 묻지 않음
     assert c.GetPattern(7) == ("pattern", 7) and c.GetPattern(8) == ("pattern", 8)
     assert len(made) == 1
+
+
+def test_controls_are_freed_at_once_without_gc():
+    """고리가 남으면 청소가 치울 때 화면이 멈춘다(ISSUE-236) — 다 쓰면 그 자리에서 사라져야 한다."""
+    import gc, weakref
+    was = gc.isenabled()
+    gc.disable()
+    try:
+        got = uf.collect(El("창", 1, [El("띠", 1, [El("새 탭", 2)]), El("페이지", 3)]), TYPES)
+        refs = [weakref.ref(c) for c in got]
+        del got
+        assert [r() for r in refs] == [None] * 3
+    finally:
+        if was:
+            gc.enable()

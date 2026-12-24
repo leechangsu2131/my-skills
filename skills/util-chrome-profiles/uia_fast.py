@@ -14,12 +14,13 @@ MAX_DEPTH = 40
 class FastControl:
     """읽은 순간의 Name·ControlType 을 들고 있는 컨트롤. 그 밖은 진짜 uiautomation 컨트롤에 맡긴다."""
 
-    def __init__(self, element, name: str, control_type: int, type_name: str, url: str = ""):
+    def __init__(self, element, name: str, control_type: int, type_name: str, url: str = "",
+                 is_top: bool = True):
         self.Element, self.Name = element, name
         self.ControlType, self.ControlTypeName = control_type, type_name
         self.url = url
         self.children: list[FastControl] = []
-        self.parent: FastControl | None = None
+        self.is_top = is_top   # 창 바로 아래인가. 부모를 들고 있으면 고리가 된다
         self._real = None
 
     def GetChildren(self) -> list["FastControl"]:
@@ -46,21 +47,28 @@ def read_controls(window, max_depth: int = MAX_DEPTH) -> list[FastControl]:
 
 
 def collect(root, type_names: dict, max_depth: int = MAX_DEPTH) -> list[FastControl]:
+    """서로 붙잡는 고리(자기를 부르는 안쪽 함수·부모 연결)를 만들지 않는다 — 고리가 있으면 창 하나에 천 개가 넘는 요소가
+    청소 때까지 남아, 화면 스레드가 한꺼번에 놓아주느라 0.1~0.6초 멈췄다(ISSUE-236)."""
     out: list[FastControl] = []
 
-    def go(element, parent: FastControl | None, depth: int) -> None:
+    def children(element, depth: int):
         kids = element.GetCachedChildren() if depth <= max_depth else None
-        for i in range(kids.Length if kids else 0):
-            e = kids.GetElement(i)
-            kind = type_names.get(e.CachedControlType, "")
-            url = str(e.GetCachedPropertyValue(VALUE) or "") if kind == "DocumentControl" else ""
-            c = FastControl(e, e.CachedName or "", e.CachedControlType, kind, url)
-            if parent is not None:
-                parent.children.append(c)
-                c.parent = parent
-            out.append(c)
-            go(e, c, depth + 1)
-    go(root, None, 1)
+        return (kids.GetElement(i) for i in range(kids.Length if kids else 0))
+
+    stack = [(None, children(root, 1), 1)]   # (부모, 남은 자식들, 깊이)
+    while stack:
+        parent, rest, depth = stack[-1]
+        e = next(rest, None)
+        if e is None:
+            stack.pop()
+            continue
+        kind = type_names.get(e.CachedControlType, "")
+        url = str(e.GetCachedPropertyValue(VALUE) or "") if kind == "DocumentControl" else ""
+        c = FastControl(e, e.CachedName or "", e.CachedControlType, kind, url, is_top=parent is None)
+        if parent is not None:
+            parent.children.append(c)
+        out.append(c)
+        stack.append((c, children(e, depth + 1), depth + 1))
     return out
 
 

@@ -33,7 +33,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(next(p / "_shared" for p in pathlib.Path(__file__).resolve().parents
                             if (p / "_shared" / "skill_env.py").is_file())))
-from skill_env import data_dir, load_env  # noqa: E402
+from skill_env import load_env  # noqa: E402
+import atomic_file  # noqa: E402  OneDrive 에서도 빠른 저장(ISSUE-201)
+from data_paths import data_dir  # noqa: E402  한 번 찾은 자리를 기억(ISSUE-201)
 from config_path import config_path  # noqa: E402
 import chat_summary  # noqa: E402
 import config_merge  # noqa: E402
@@ -2923,10 +2925,7 @@ def process_note() -> str:
 
 def write_json_atomic(path: Path, data) -> None:
     """임시 파일에 쓰고 바꿔 끼운다(쓰다가 꺼져도 원래 파일이 깨지지 않게)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_file.write_text(path, json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def reload_and_read_instructions(hwnd: int, wait: float = 20.0) -> str | None:
@@ -8560,15 +8559,11 @@ class Manager(QMainWindow):
     def absorb_conflict_copies(self) -> bool:
         """OneDrive 충돌 사본(config-<PC>-N.json)에만 남은 소진 기록을 주워 온다(ISSUE-065). 사본 목록이 바뀌었을 때만 읽는다.
         주워 왔으면 저장하고 True."""
-        copies = config_merge.conflict_copies(CONFIG)
-        seen = []
-        for path in copies:
-            try:
-                seen.append((path.name, path.stat().st_mtime))
-            except OSError:
-                pass
+        found = config_merge.conflict_stamps(CONFIG)
+        seen = [(path.name, mtime) for path, mtime in found]
         if tuple(seen) == self._conflict_seen:
             return False
+        copies = [path for path, _mtime in found]
         self._conflict_seen = tuple(seen)
         merged, changed = config_merge.absorb_conflict_closed(self.cfg.get("closed_states"), copies)
         if not changed:
@@ -11060,6 +11055,8 @@ class Manager(QMainWindow):
                 save_ms = (time.perf_counter() - save_started) * 1000.0
                 if save_ms > UI_SLOW_MS:
                     automation_log("scan_done 단계", [f"모아 저장 {save_ms:.1f}ms (ISSUE-181)"])
+                else:
+                    confirm_signal(201, f"모아 저장 빠름: {save_ms:.0f}ms")
 
     def _load_stuck_state(self) -> None:
         """창 감시와 유형 중복 기록을 되살린다. 깨진 상태 파일은 빈 상태로 처리한다."""

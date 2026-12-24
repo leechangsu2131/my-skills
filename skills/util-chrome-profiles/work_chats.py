@@ -8,6 +8,8 @@ import socket
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import atomic_file
+
 
 def pc_name() -> str:
     raw = os.environ.get("COMPUTERNAME") or socket.gethostname()
@@ -53,9 +55,7 @@ def write_own(directory: Path, records: dict) -> Path:
     except (OSError, UnicodeError):
         unchanged = False
     if not unchanged:
-        temp = target.with_suffix(".json.tmp")
-        temp.write_text(payload, encoding="utf-8")
-        os.replace(temp, target)
+        atomic_file.write_text(target, payload)
     return target
 
 

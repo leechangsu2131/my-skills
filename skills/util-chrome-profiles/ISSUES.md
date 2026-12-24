@@ -65,13 +65,16 @@
 - → 노하우: KNOWHOW.md §5
 
 ### ISSUE-201: 매니저 화면 멈춤 — 창 열거의 GIL 대기와 화면 스레드 문법 검사 (2026-12-24, 총괄 — 기록에서 찾음)
-- **상태**: 🔵 아직 남음 — 덜해졌지만 창 동기화가 여전히 0.2~0.4초 걸리는 때가 있음
-- **실제 기록 (12-24 11:20~12:13)**: 200ms 넘는 창 동기화 28번(최대 397ms), 그중 25번이 `모아 저장`(199~744ms, ISSUE-181) 과 1초 안. 저장이 있을 때마다 한 번씩 같이 느려지는 꼴이라 다음엔 저장 바로 뒤의 창 동기화에서 무엇이 기다리는지부터 잰다(까닭은 아직 모름).
+- **상태**: 🟡 남은 까닭 셋도 고침(12-24 낮) — 새 판의 실제 저장 신호 기다림
+- **실제 기록 (12-24 11:20~12:13, 첫 고침 뒤)**: 200ms 넘는 창 동기화 28번(최대 397ms), 그중 25번이 `모아 저장`(199~744ms, ISSUE-181) 과 1초 안.
+- **남은 까닭 (py-spy 로 켜진 매니저를 읽기만, 잰 값)**: ① `skill_env.data_dir()` 가 부를 때마다 중앙 .env 를 통째로 다시 해석(14ms) — 저장 뒤 작업표시줄 묶음을 다시 붙이며 창 19~21개마다 불러 약 0.3초 = '창 동기화' 멈춤. 매초 부르는 곳도 있어 화면 스레드가 일한 시간의 30% 가 이것. ② OneDrive 폴더에 내용 있는 새 `.tmp` 를 쓰는 데 한 개 약 140ms — 저장마다 config.json·writer.json 두 개라 약 0.3초 = '모아 저장' 멈춤. ③ 5초마다 충돌 사본 38개의 상태를 하나씩 물음(때때로 50~190ms), 맡김표가 2초마다 일 186개를 정규식으로 훑음.
+- **고친 것 (12-24 낮)**: `data_paths.data_dir`(찾은 자리를 기억, 14.2 → 0.2ms) · `atomic_file.write_text`(임시 파일만 `%LOCALAPPDATA%\my-skills\staging` 에 쓰고 한 번에 바꿔 끼움, 139 → 2ms, 다른 드라이브면 예전 방식, OneDrive 올리기는 그대로 됨을 확인) · `config_merge.conflict_stamps`(폴더 한 번 읽기, 9.0 → 0.6ms) · `task_board.checklist`(글자부터 보고 정규식, 7.5 → 0.3ms). 뒤 둘은 실제 자료로 옛 방식과 결과가 같음.
+- **재다가 남긴 흔적 (12-24 12:25:30)**: 측정 시험이 `MY_SKILLS_DATA_DIR` 없이 돌아 이 PC automation.log 에 가짜 줄 3개, `state/2026-12-24.jsonl` 에 '계정1·계정2' 한 줄이 섞임. 공유 설정은 안 바뀜.
 - **본 것**: monitor 창 동기화가 보통 3ms인데 18~40초마다 450~650ms(200ms 초과 1,470회). 새 판 확인 때 `code_check`가 보통 2.1초·최대 17.7초 동안 화면을 멈춤. ISSUE-152에서 옮긴 창 제목·git 조회가 아니라 별도 두 경로였다.
 - **원인**: `EnumWindows` 콜백 안의 `win32gui` 호출마다 GIL을 놓았다 잡았고, 759개 최상위 창에서 뒤 스레드와 경합했다. `restart_blocker`가 값싼 사용 중 확인 전에 모든 .py를 화면 스레드에서 컴파일했다.
 - **고친 것**: `top_windows`는 전용 `ctypes.PyDLL("user32")`로 열거 후 필터링한다. 새 판 확인의 문법 검사를 뒤 작업으로 옮겨 code stamps별로 기억하고, blocker는 꺼 둠·변경 중·사용 중·대화상자·하던 일을 먼저 본다. 문법 오류는 사용 중이어도 상태 줄에 남는다. monitor 느린 줄에 현황판·나머지 시간을 나눠 기록한다.
-- **시험**: `test_ui_stall.py`의 지정 8개 시험과 `test_code_update.py`, `test_chrome_profiles_ui.py -k "code_update or restart or monitor or window"` 통과.
-- **확인 신호**: `confirm_check.py --issue 201`에서 창 동기화·code_check 200ms 이상 bad 신호가 더는 나오지 않는지 실제 기록으로 확인.
+- **시험**: `test_ui_stall.py`의 지정 8개 시험과 `test_code_update.py`, `test_chrome_profiles_ui.py -k "code_update or restart or monitor or window"` 통과. 낮 고침: `test_data_paths.py`·`test_atomic_file.py`·`test_confirm_check.py`, 전체 시험 통과.
+- **확인 신호**: `모아 저장 빠름: Nms (ISSUE-201)`(80ms 안). `confirm_check.py --issue 201` 은 고친 판이 켜진 12-24 12:36 부터 보고, 모아 저장·창 동기화·code_check 200ms 이상이면 bad. `since` 에 시각도 쓸 수 있게 함.
 - → 노하우: KNOWHOW.md §5
 
 ### ISSUE-204: 홈페이지 끝난 일 보관 파일(TASKS_DONE.md)도 읽기 (2026-12-24, 교사 PC 총괄)

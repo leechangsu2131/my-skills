@@ -33,8 +33,7 @@ FIELDS = ("name", "group", "worker", "open", "status", "kind", "kind_note", "cha
 
 
 def state_dir() -> Path:
-    sys.path.insert(0, str(next(p / "_shared" for p in Path(__file__).resolve().parents if (p / "_shared" / "skill_env.py").is_file())))
-    from skill_env import data_dir
+    from data_paths import data_dir   # 매초 불린다 — .env 를 다시 해석하지 않게(ISSUE-201)
     return data_dir("util-chrome-profiles") / "state"
 
 

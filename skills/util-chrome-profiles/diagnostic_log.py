@@ -27,15 +27,7 @@ _LOCK = threading.Lock()
 
 def log_path() -> Path:
     """Return the local data-folder path without putting diagnostics in the repo."""
-    import sys
-
-    shared = next(
-        p / "_shared" for p in Path(__file__).resolve().parents
-        if (p / "_shared" / "skill_env.py").is_file()
-    )
-    if str(shared) not in sys.path:
-        sys.path.insert(0, str(shared))
-    from skill_env import data_dir
+    from data_paths import data_dir   # .env 를 다시 해석하지 않게(ISSUE-201)
 
     return data_dir("util-chrome-profiles", "diagnostics") / "events.jsonl"
 

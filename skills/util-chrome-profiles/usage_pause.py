@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import atomic_file
 from config_path import shared_file_path
 
 PAUSE_WORDS = re.compile(r"일시\s*중지|사용량|한도|초기화|limit|usage|try again|다시 (제공|사용|시도)|resets?"
@@ -142,10 +142,7 @@ def record(path: Path, name: str, text: str, now: datetime | None = None) -> dat
     if no_time:
         entry["no_time"] = True
     data[name] = entry
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_file.write_text(path, json.dumps(data, ensure_ascii=False, indent=1))
     return resume
 
 

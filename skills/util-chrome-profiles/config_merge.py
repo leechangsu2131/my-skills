@@ -16,6 +16,7 @@ ours 가 base 와 같으면 이 PC 는 그 값을 바꾸지 않았으므로 disk
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -135,9 +136,17 @@ def merge_closed_states(*sources, now: datetime | None = None) -> dict:
 
 def conflict_copies(path: Path) -> list[Path]:
     """OneDrive 충돌 사본: config.json 옆의 config-<PC 이름>[-번호].json."""
+    return [p for p, _mtime in conflict_stamps(path)]
+
+
+def conflict_stamps(path: Path) -> list[tuple[Path, float]]:
+    """충돌 사본과 고친 시각. 폴더를 한 번만 읽는다 — 5초마다 부르는데 사본마다 따로 물으면 수십 개라 50~190ms 멈췄다(ISSUE-201)."""
     path = Path(path)
+    head, tail = f"{path.stem}-".lower(), path.suffix.lower()
     try:
-        return sorted(p for p in path.parent.glob(f"{path.stem}-*{path.suffix}") if p.is_file())
+        with os.scandir(path.parent) as entries:
+            return sorted((Path(e.path), e.stat().st_mtime) for e in entries
+                          if e.name.lower().startswith(head) and e.name.lower().endswith(tail) and e.is_file())
     except OSError:
         return []
 

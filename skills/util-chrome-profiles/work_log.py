@@ -24,10 +24,7 @@ MIN_MINUTES = 1
 
 
 def store_path() -> Path:
-    import pathlib
-    here = pathlib.Path(__file__).resolve().parent
-    sys.path.insert(0, str(next(p / "_shared" for p in here.parents if (p / "_shared" / "skill_env.py").is_file())))
-    from skill_env import data_dir
+    from data_paths import data_dir   # .env 를 다시 해석하지 않게(ISSUE-201)
     return data_dir("util-chrome-profiles") / "work_log.csv"
 
 

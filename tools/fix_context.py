@@ -7,6 +7,10 @@
     python tools/fix_context.py util-chrome-profiles resume_accounts check_pending_continue "소진된 것 모두 이어서"
     python tools/fix_context.py util-chrome-profiles --issue 156 --issue 167
     python tools/fix_context.py --stale util-chrome-profiles      # 고쳤는데 확인 안 됐거나 실패 중인 이슈만
+    python tools/fix_context.py --kinds util-chrome-profiles      # 이슈 '종류'마다 몇 번째인지
+    python tools/fix_context.py util-chrome-profiles --kind "상태 판정"   # 그 종류의 앞 이슈들
+
+이슈의 `- **종류**: …` 줄이 같으면 비슷한 요구다. 세 번째부터는 그 자리만 또 고치지 말고 뿌리를 고친다(교사 승인 2026-12-25).
 
 읽기만 한다(git log·파일 읽기·util-chrome-profiles 는 confirm_check.py --json).
 """
@@ -22,6 +26,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ISSUE_RE = re.compile(r"ISSUE-(\d+)")
 HEAD_RE = re.compile(r"^### ISSUE-(\d+):\s*(.+)$")
+KIND_RE = re.compile(r"^-\s*\*\*종류\*\*\s*:\s*(.+)$")
+ROOT_FROM = 3   # 같은 종류가 이만큼째면 뿌리를 고친다
 
 
 def git(*args: str) -> str:
@@ -47,7 +53,7 @@ def recent_commits(skill: str, term: str, days: int) -> list[dict]:
 
 
 def parse_issues(skill: str) -> dict[int, dict]:
-    """ISSUES.md → {번호: {title, state, knowhow, review}} (머리줄 아래 첫 '상태'·'노하우'·'총괄 검토' 줄)."""
+    """ISSUES.md → {번호: {title, state, kind, knowhow, review}} (머리줄 아래 첫 '상태'·'종류'·'노하우'·'총괄 검토' 줄)."""
     path = ROOT / "skills" / skill / "ISSUES.md"
     if not path.is_file():
         return {}
@@ -56,7 +62,7 @@ def parse_issues(skill: str) -> dict[int, dict]:
     for line in path.read_text(encoding="utf-8").splitlines():
         m = HEAD_RE.match(line)
         if m:
-            cur = {"title": m.group(2).strip(), "state": "", "knowhow": "", "review": ""}
+            cur = {"title": m.group(2).strip(), "state": "", "kind": "", "knowhow": "", "review": ""}
             out.setdefault(int(m.group(1)), cur)
             continue
         if cur is None:
@@ -64,6 +70,8 @@ def parse_issues(skill: str) -> dict[int, dict]:
         s = line.strip()
         if not cur["state"] and s.startswith("- **상태**"):
             cur["state"] = s.split(":", 1)[-1].strip()
+        elif not cur["kind"] and KIND_RE.match(s):
+            cur["kind"] = KIND_RE.match(s).group(1).strip()
         elif not cur["knowhow"] and "→ 노하우" in s:
             cur["knowhow"] = s.split("노하우", 1)[-1].lstrip(": ").strip()
         elif not cur["review"] and "총괄 검토" in s:
@@ -79,10 +87,12 @@ def knowhow_lines(skill: str, issues: set[int]) -> list[str]:
     if not path.is_file() or not issues:
         return []
     found = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        refs = {int(n) for n in re.findall(r"(?:→|ISSUE-|·)\s*0*(\d{2,3})\b", line)}
-        if refs & issues:
-            found.append(line.strip()[:300])
+    for doc in [path, *sorted((ROOT / "skills" / skill / "references").glob("knowhow-*.md"))]:   # 길어서 뺀 주제별 요령도(ISSUE-231)
+        where = "" if doc is path else f"[{doc.stem}] "
+        for line in doc.read_text(encoding="utf-8").splitlines():
+            refs = {int(n) for n in re.findall(r"(?:→|ISSUE-|·)\s*0*(\d{2,3})\b", line)}
+            if refs & issues:
+                found.append(where + line.strip()[:300])
     return found
 
 
@@ -127,7 +137,33 @@ def stale(skill: str) -> list[str]:
     return lines
 
 
-def build(skill: str, terms: list[str], extra_issues: list[int], days: int) -> str:
+def kinds_of(issues: dict[int, dict]) -> dict[str, list[int]]:
+    """{종류: [이슈 번호…]} — 많은 것부터. '없음'은 뺀다."""
+    out: dict[str, list[int]] = {}
+    for n in sorted(issues):
+        kind = issues[n].get("kind", "")
+        if kind and kind != "없음":
+            out.setdefault(kind, []).append(n)
+    return dict(sorted(out.items(), key=lambda kv: -len(kv[1])))
+
+
+def kind_lines(issues: dict[int, dict], kinds: list[str]) -> list[str]:
+    """그 종류를 지금까지 몇 번 고쳤나 · 세 번째부터는 뿌리를 고치라는 알림."""
+    table, lines = kinds_of(issues), []
+    for kind in kinds:
+        nums = table.get(kind)
+        if not nums:
+            lines.append(f"- '{kind}' — 이 종류의 이슈 없음 (있는 종류: {', '.join(table) or '없음'})")
+            continue
+        lines.append(f"- **{kind}** — 지금까지 {len(nums)}번, 이번에 고치면 {len(nums) + 1}번째: "
+                     + " · ".join(f"{n:03d}" for n in nums))
+        lines += [f"  - ISSUE-{n:03d} {issues[n]['title'][:80]}" for n in nums[-3:]]
+        if len(nums) + 1 >= ROOT_FROM:
+            lines.append("  - ⚠ 세 번째가 넘었다 — 이 자리만 고치지 말고, 앞 고침들이 왜 이번 것을 못 막았는지 한 줄로 적고 뿌리를 고친다.")
+    return lines
+
+
+def build(skill: str, terms: list[str], extra_issues: list[int], days: int, kinds: list[str] | None = None) -> str:
     issues = parse_issues(skill)
     commits: dict[str, dict] = {}
     for term in terms:
@@ -153,11 +189,14 @@ def build(skill: str, terms: list[str], extra_issues: list[int], days: int) -> s
         if kh:
             out += ["", "### 노하우에서 이 이슈들을 가리키는 줄"] + [f"- {k}" for k in kh[:12]]
         out.append("")
+    kinds = list(dict.fromkeys([*(kinds or []), *(issues[n]["kind"] for n in nums if n in issues and issues[n]["kind"] not in ("", "없음"))]))
+    if kinds:
+        out += ["### 비슷한 요구가 몇 번째인가", *kind_lines(issues, kinds), ""]
     failing = [n for n in nums if (checks.get(n) or {}).get("bad_count")]
     if failing:
         out.append(f"⚠ 앞 고침이 실제로는 실패 중: {', '.join(f'ISSUE-{n}' for n in failing)} — "
                    "새 지시서에 '왜 그때 고침이 안 버텼나'(기록 줄 그대로)를 먼저 적고 설계한다.")
-    if not commits and not nums:
+    if not commits and not nums and not kinds:
         out.append("(최근에 같은 곳을 고친 기록 없음)")
     return "\n".join(out)
 
@@ -174,13 +213,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--issue", type=int, action="append", default=[])
     ap.add_argument("--days", type=int, default=14)
     ap.add_argument("--stale", action="store_true", help="고쳤는데 확인 안 됐거나 실패 중인 🟡 이슈만")
+    ap.add_argument("--kind", action="append", default=[], help="이슈 '종류'(예: 상태 판정) — 몇 번째인지")
+    ap.add_argument("--kinds", action="store_true", help="종류마다 이슈 수만")
     a = ap.parse_args(argv)
+    if a.kinds:
+        for kind, nums in kinds_of(parse_issues(a.skill)).items():
+            print(f"- {kind} {len(nums)}: " + " · ".join(f"{n:03d}" for n in nums))
+        return 0
     if a.stale:
         lines = stale(a.skill)
         print(f"## 확인 안 된 고침 — {a.skill} ({len(lines)}개)")
         print("\n".join(lines) or "(없음)")
         return 0
-    print(build(a.skill, a.terms, a.issue, a.days))
+    print(build(a.skill, a.terms, a.issue, a.days, a.kind))
     return 0
 
 

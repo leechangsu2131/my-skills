@@ -11,6 +11,12 @@ import pytest
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 # 시험이 실제 자료 폴더(신고 묶음·상태·보낼 답)를 아예 못 보게 — 시험이 만든 자동 묶음 9개가 진짜 묶음을 밀어낸 일(12-23, ISSUE-183)
+# 잘못 읽은 진짜 답 모음만은 진짜 자리에서 읽는다(읽기만, ISSUE-231) — 자료 폴더를 바꾸기 전에 자리를 적어 둔다
+try:
+    import reply_cases
+    os.environ.setdefault("REPLY_CASES_FILE", str(reply_cases.cases_path()))
+except Exception:   # 공용 로더가 없는 환경 — 그 시험은 건너뜀
+    pass
 os.environ["MY_SKILLS_DATA_DIR"] = tempfile.mkdtemp(prefix="my-skills-test-data-")
 
 

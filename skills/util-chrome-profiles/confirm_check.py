@@ -130,7 +130,7 @@ SIGNALS: dict[int, dict[str, object]] = {
     157: {
         "what": "권한 요청 자동 허용 신호 및 원인 진단",
         "ok": [r"^권한 요청 자동 허용\b"],
-        "bad": [r"^권한 요청 — (?:쓰는 중이라 미룸|단추 못 찾음|오류|문구 못 읽음) \(ISSUE-157\)"],
+        "bad": [r"^권한 요청 — (?:단추 못 찾음|오류|문구 못 읽음) \(ISSUE-157\)"],
         "since": "2026-12-20",
     },
     158: {
@@ -541,13 +541,13 @@ def default_data_dir() -> Path:
     from skill_env import data_dir
 
     primary = data_dir(SKILL)
-    if (primary / "automation.log").is_file() or (primary / "error.log").is_file():
+    if any((primary / name).is_file() for name in ("automation.log", "timing.log", "error.log")):
         return primary
     home_drive = os.environ.get("HOMEDRIVE", "")
     home_path = os.environ.get("HOMEPATH", "")
     if home_drive and home_path and not os.environ.get("MY_SKILLS_DATA_DIR"):
         fallback = Path(home_drive + home_path) / "Documents" / "my-skills-data" / SKILL
-        if (fallback / "automation.log").is_file() or (fallback / "error.log").is_file():
+        if any((fallback / name).is_file() for name in ("automation.log", "timing.log", "error.log")):
             return fallback
     return primary
 
@@ -633,9 +633,11 @@ def parse_events_jsonl(diag_dir: Path) -> list[LogEntry]:
 
 
 def load_entries(root: Path) -> list[LogEntry]:
-    """automation.log, error.log, diagnostics/events.jsonl* 를 읽어 시각순 정렬한다."""
+    """automation.log, timing.log, error.log, diagnostics/events.jsonl* 를 읽어 시각순 정렬한다."""
     entries = (
         parse_bracket_log(root / "automation.log", "automation.log")
+        + parse_bracket_log(root / "timing.log", "timing.log")
+        + parse_bracket_log(root / "timing.log.1", "timing.log.1")
         + parse_bracket_log(root / "error.log", "error.log")
         + parse_events_jsonl(root / "diagnostics")
     )

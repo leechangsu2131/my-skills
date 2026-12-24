@@ -125,6 +125,10 @@ QLabel#didLabel {
     color: #aeb8c4;
     font-size: 12px;
 }
+QLabel#checkLabel {
+    color: #8fd19e;
+    font-size: 13px;
+}
 QLabel#todoLabel {
     color: #ffd98a;
     font-size: 14px;
@@ -418,7 +422,9 @@ class AnswerCard(QWidget):
         self.did_label.setObjectName("didLabel")
         self.todo_label = QLabel("")
         self.todo_label.setObjectName("todoLabel")
-        for label in (self.did_label, self.todo_label):
+        self.check_label = QLabel("")   # 🤖 대신 확인 결과(ISSUE-227)
+        self.check_label.setObjectName("checkLabel")
+        for label in (self.did_label, self.check_label, self.todo_label):
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             ans_body.addWidget(label)
@@ -665,13 +671,16 @@ class AnswerCard(QWidget):
         reply = full or str(item.get("reply_text") or "")
         did, todo = str(item.get("did") or "").strip(), str(item.get("todo") or "").strip()
         self.did_label.setText(f"한 일  {did}")
-        self.did_label.setVisible(bool(did and todo))
+        check = str(item.get("check") or "").strip()
+        self.did_label.setVisible(bool(did and (todo or check)))
+        self.check_label.setText(check if todo or not check.startswith("🤖 대신 확인함") else f"{check}\n하실 일 없음")
+        self.check_label.setVisible(bool(check))
         self.todo_label.setText(f"하실 일  {todo}")
         self.todo_label.setVisible(bool(todo))
-        self.more_btn.setVisible(bool(todo))
+        self.more_btn.setVisible(bool(todo or check))
         if update_reply:
             self.reply_view.setPlainText(full or reply[-REPLY_TAIL:])
-            self._show_full(not todo)   # 하실 일을 못 찾으면 예전처럼 답을 바로 보인다
+            self._show_full(not (todo or check))   # 하실 일을 못 찾으면 예전처럼 답을 바로 보인다
         rec = recommend_sentence(reply)
         risky = is_risky(reply)
         self._recommend = rec

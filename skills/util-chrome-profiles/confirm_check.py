@@ -530,6 +530,12 @@ SIGNALS: dict[int, dict[str, object]] = {
         "bad": [r"^단축키 등록 실패\n[\s\S]*?close_front"],
         "since": "2026-12-24",
     },
+    227: {
+        "what": "🤖 대신 확인 — 맞는 시험을 뒤에서 돌리고 카드에 결과",
+        "ok": [r"확인 신호 — 대신 확인 \S+: (?:passed|failed) .*\(ISSUE-227\)"],
+        "bad": [r"확인 신호 — 대신 확인 \S+: error", r"^대신 확인 준비 실패 \(ISSUE-227\)"],
+        "since": "2026-12-25",
+    },
 }
 
 

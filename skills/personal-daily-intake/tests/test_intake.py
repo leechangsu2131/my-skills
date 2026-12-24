@@ -432,11 +432,12 @@ def _inbox_md(tmp_path):
 
 
 def test_route_hands_vault_part_to_worker(tmp_path):
-    md, sheet, nt, got = _inbox_md(tmp_path), FakeSheet(), FakeNotion(), []
+    md, sheet, nt, got, kids = _inbox_md(tmp_path), FakeSheet(), FakeNotion(), [], []
     vault = tmp_path / "vault"
     fails = intake.route(md, vault=vault, sheet=sheet, notion=nt, log=lambda m: None,
-                         handoff=lambda m, d, a, s: got.append((m.name, s)) or "180")
-    assert fails == 0 and got == [("2026-11-27.md", "녹음")]
+                         handoff=lambda m, d, a, s: got.append((m.name, s)) or "180",
+                         classroom=lambda d, stem, log: kids.append(intake.class_text(d)) or 0)
+    assert fails == 0 and got == [("2026-11-27.md", "녹음")] and "김가나" in kids[0]
     assert not vault.exists(), "볼트에는 직접 안 씀 — 작업자 몫"
     assert len(sheet.data) == 2 and "가르칠 수 있는 용기" in nt.books, "시트·Notion 은 바로"
     assert not md.exists() and (md.parent / "done" / md.name).is_file()
@@ -446,7 +447,8 @@ def test_route_writes_vault_itself_when_no_worker(tmp_path):
     md, vault = _inbox_md(tmp_path), tmp_path / "vault"
     def no_worker(*a):
         raise RuntimeError("현황판 없음")
-    intake.route(md, vault=vault, sheet=FakeSheet(), notion=FakeNotion(), log=lambda m: None, handoff=no_worker)
+    intake.route(md, vault=vault, sheet=FakeSheet(), notion=FakeNotion(), log=lambda m: None, handoff=no_worker,
+                 classroom=lambda *a, **k: 0)
     assert (vault / "daily" / "2026-11-27.md").is_file(), "못 맡기면 예전처럼 볼트에 직접(잃지 않음)"
     assert (vault / "10_NOTE/수업/짧은 안내가 3학년 집중을 살렸다.md").is_file()
 
@@ -533,3 +535,45 @@ def test_gemini_reads_only_new_words(tmp_path):
     assert pick("1, 2") == ["t"] and pick("0") == [], "붙여 넣은 명령은 AI 가 골라도 뺀다"
     with pytest.raises(RuntimeError):
         pick("대화 2번입니다")
+
+
+def test_class_records_only_school_part_and_kept_on_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(intake, "data_dir", lambda name, *sub: (tmp_path.joinpath(*sub).mkdir(parents=True, exist_ok=True), tmp_path.joinpath(*sub))[1])
+    doc = intake.parse("---\ndate: 2026-12-24\n---\n## 조각\n### [학생] 김가나 발표\n- 내용: 김가나가 처음 손을 들고 발표했다\n"
+                       "### [일기] 저녁\n- 내용: 가족과 밥\n\n## 원문\n오늘 김가나가 처음 손을 들고 발표를 했다.\n\n집에서 가족과 밥을 먹었다.\n")
+    text = intake.class_text(doc)
+    assert "오늘 김가나가 처음 손을" in text and "가족과 밥" not in text, "학급 이야기가 나온 문단만"
+    def off(*a):
+        raise RuntimeError("매니저 꺼짐")
+    assert intake.class_records(doc, "2026-12-24", send=off, log=lambda m: None) == 1
+    sent = []
+    none = intake.parse("---\ndate: 2026-12-25\n---\n## 조각\n### [일기] 저녁\n- 내용: 밥\n")
+    assert intake.class_records(none, "2026-12-25", send=lambda t, n: sent.append((n, t)) or "보냄", log=lambda m: None) == 0
+    assert sent == [("2026-12-24 학급 기록", text)], "못 보낸 것을 다음에 다시, 학생 일이 없는 날은 안 보냄"
+    assert not list((tmp_path / "class_todo").glob("*.txt"))
+
+
+def test_send_class_finds_project_window():
+    class FM:
+        posted = []
+        def call(self, method, path, body=None):
+            if body:
+                self.posted.append(body)
+            menu = {"projects": [{"name": intake.CLASS_PROJECT}]}
+            return {"log": [{"seq": 4}], "groups": [{"cards": [{"key": "a", "hwnd": 1, "menu": {}}, {"key": "b", "hwnd": 2, "name": "B", "menu": menu}]}]}
+        def wait_result(self, hwnd, seq, t):
+            return "첫 메시지를 보냈습니다" if (hwnd, seq) == (2, 4) else "?"
+    fm = FM()
+    assert intake.send_class("글", "제목", fm).startswith("B:")
+    assert fm.posted[0]["project"] == intake.CLASS_PROJECT and fm.posted[0]["hwnd"] == 2
+
+
+def test_gemini_answer_falls_back_to_web(tmp_path):
+    f = tmp_path / "a.md"
+    f.write_text("내가 한 말", encoding="utf-8")
+    def full(*a):
+        raise RuntimeError("한도")
+    got = []
+    assert intake.gemini_answer(f, intake.PICK, cli=full, web=lambda t: got.append(t) or "1") == "1"
+    assert "{file}" not in got[0] and got[0].endswith("[글]\n내가 한 말")
+    assert intake.gemini_answer(f, "지침", cli=lambda a, b: "답", web=None) == "답"

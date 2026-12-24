@@ -4,7 +4,7 @@ description: 그날 있었던 일을 제미나이(스킬)에 쭉 말해 받은 �
 metadata:
   category: 개인·생활
   status: 개발
-  version: v0.3.0
+  version: v0.4.0
   summary: 제미나이 스킬이 받아쓰고 나눈 하루 기록 md를 일정DB 시트·Notion 독서 DB·옵시디언(daily/, 00_Inbox, 10_NOTE/수업)에 표로 확인받고 한 번에 나눠 넣는다. 같은 것을 두 번 넣지 않는다.
 ---
 
@@ -27,7 +27,7 @@ Notion·시트에는 처리할 것(할 일, 책 행)만 보낸다. mem 대신 �
    **녹음 하루 기록**(`personal-knowledge-inbox` 가 받아씀)은 표 없이 곧바로 `route` 가 돈다(교사 결정 2026-12-22).
 
 4. **제미나이에 그냥 떠들어 둔 것**(정리해 달라는 말·북마클릿 없이)은 `python intake.py gemini` — 선생님 Chrome 창을 맨 뒤에 조용히 열어 새로 한 말만 읽고,
-   기술 질문·시킨 일은 빼고, 하루 기록 md 한 장 → `route` 까지. 교사 PC 는 매일 16:20 자동(`intake.py schedule`, 손을 20초 뗐을 때 시작·30분까지 기다림, 기록 `log.txt`).
+   기술 질문·시킨 일은 빼고, 하루 기록 md 한 장 → `route` 까지. 교사 PC 는 매일 12:40·16:20 자동(`intake.py schedule`, 손을 20초 뗐을 때 시작·30분까지 기다림, 기록 `log.txt`).
    읽은 말은 그 PC 의 `gemini_state.json` 에만 적히니 **예약은 한 PC 에만**. 교사 결정 2026-12-24 "그런 것들도 알아서 노트가 되면 좋겠구먼".
 5. **수업 반성도 함께**: `route <md> --lesson <전사본.txt> --note "선생님이 알려 준 사실"` — 작업자가 전사 시각을 근거로 `10_NOTE/수업` 후기 노트를 쓴다(전사본은 볼트에 안 넣음). 자동은 아님.
 
@@ -65,7 +65,7 @@ python intake.py route [파일]   # 시트·Notion·아이디어는 바로, 볼�
 | 수업 · 요령 | 후보만 — 과목 노트(`수학.md` 등) '진행 방식'에 덧붙이기는 교사 확인 뒤 |
 | 생각 | 새 노트 `00_Inbox/<제목>.md` (`type: 단상`, domain 은 제미나이가 준 값) |
 | 독서 | Notion 독서 DB 새 행(책제목·한줄평·읽은기간) |
-| 학생 | 후보만 — `classmanage-student-classifier` |
+| 학생 | Edge C 의 '초등3학년 대상 학생 관리' 프로젝트에 새 대화로 → 그 창이 Supabase `class-manage` 에 기록(학생 이야기가 나온 문단만 보냄, 교사 결정 2026-12-24). 못 보내면 `class_todo/` 에 남아 다음 실행 때 다시 |
 | 투자 | 후보만 — 투자시트 분위기 일지(`personal-invest-sheet`) |
 | 업무 | Notion 업무일지 새 행(이름·날짜, 말에 프로젝트 이름이 나오면 프로젝트 DB 에 연결, 본문에 내용·daily 링크) |
 | 일기 | Notion 일기 새 행(Name·Date, 제미나이가 붙인 감정 → Emotion) |
@@ -91,6 +91,8 @@ python intake.py route [파일]   # 시트·Notion·아이디어는 바로, 볼�
 
 - `gemini` 의 화면 읽기는 `gemini_chats.py`: 창은 제목에 'Gemini' 가 보여야 우리 것으로 잡고(선생님이 새로 연 창을 닫지 않게), 막 뜬 제목 없는 창은 '쓰던 창'으로 기억하지 않는다 — 기억하면 되돌릴 때마다 우리 창이 앞으로 온다. `quiet_view.read` 는 창이 접혀 있으면 바로 None 이라 `_wait` 로 다시 읽는다. 대화 날짜는 화면에 없다(내 활동 페이지도 빈 화면) → 돌린 날 (→ ISSUE-010).
 - AI 가 옮긴 '원문'은 글자가 바뀐다 → `convert` 가 내가 한 말로 바꿔 넣는다. 말한 것 고르기도 AI 답만 믿지 않고 `spoken`(한글 비율)으로 한 번 더 (→ ISSUE-010).
+- Gemini CLI 는 하루 한도가 차면 뜻 모를 코드로 멈춘다(까닭은 `%TEMP%\gemini-client-error-*.json`) → `gemini_answer` 가 제미나이 웹 전용 크롬으로 넘긴다 (→ ISSUE-011).
+- `route` 를 시험에서 부를 때는 `classroom=` 을 꼭 가짜로 준다 — 안 주면 실제 창에 학생 기록이 간다 (→ ISSUE-011).
 - 작업자에게 `send` 의 ⏳ 는 매니저가 들고 있는 것이라 맡긴 것으로 본다. 실패로 보면 볼트에 두 벌. 첨부는 나중에 붙으니 `handoff/` 에 복사한 것을 준다 (→ ISSUE-010).
 - 고친 뒤 실제로 돌려 볼 때는 `gemini` 를 바로 돌리지 말고 `QuietGemini`·`fresh_chats`·`pick_talks` 까지만 — 뒤는 시트·Notion·볼트에 실제로 넣는다.
 

@@ -1,5 +1,6 @@
 import copy
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -83,12 +84,8 @@ def test_build_prompt_includes_repo_rules_and_summary():
 def test_cli_argv_default_and_custom():
     prompt = "실행해 줘\n```\necho a & echo b | x %PATH% \"q\"\n```"
     hint = code_run.STDIN_HINT
-    claude = ["claude", "-p", hint, "--allowedTools", "Bash,Read,Glob,Grep"]   # 지시문은 표준 입력으로
     assert code_run.cli_argv({}, prompt) == [code_run.ANTIGRAVITY]
     assert code_run.cli_argv({"code_run_cli": code_run.CLAUDE_CLI}, prompt) == [code_run.ANTIGRAVITY]   # 저장돼 있던 옛 기본값
-    assert code_run.cli_argv({}, prompt, "python neis_grading.py show") == claude                        # 밖에 안 넘기는 것
-    for auto in ("python -X utf8 dart_deep.py 100220", "python neis_collect_semester_timetable.py --hours-only", "python edufine_auto_approve.py"):
-        assert code_run.cli_argv({}, prompt, auto) == [code_run.ANTIGRAVITY]
     assert code_run.cli_argv({"code_run_cli": "claude -p --allowedTools Bash,Read"}, prompt) == [
         "claude", "-p", "--allowedTools", "Bash,Read"
     ]
@@ -113,6 +110,31 @@ def test_antigravity_runs_once_through_delegate_and_removes_prompt_file(tmp_path
     assert argv[0].endswith("python.exe") and Path(argv[1]).is_file() and argv[2:5] == ["run", "--full", "--once"]
     assert argv[argv.index("--cd") + 1] == str(tmp_path) and argv[argv.index("--timeout") + 1] == "540"
     assert seen["text"] == "지시문" and not Path(argv[-1]).exists()
+
+
+@pytest.mark.parametrize("code,out,want", [
+    (0, "1. 됨\n[결과] 성공\n[util-ai-delegate] engine=agy", (True, "")),
+    (0, "**[결과] 실패: 로그인 필요**", (False, "로그인 필요**")),
+    (0, "[결과] 실패: 처음\n다시 돌림\n`[결과] 성공`", (True, "")),
+    (0, "요약만 있음", (False, "결과 줄이 없어 됐는지 모름")),
+    (1, "boom", (False, "종료 코드 1")),
+    (None, "[결과] 성공", (False, "시간 초과")),
+])
+def test_run_outcome_reads_result_line(code, out, want):
+    assert code_run.run_outcome(code, out) == want
+    assert "[결과] 실패" in code_run.build_prompt("git pull")
+
+
+def test_failure_record_list_and_done(tmp_path):
+    info = {"why": "로그인 필요", "code_text": "python neis_x.py", "repo": "R", "label": "170", "chat_url": "https://claude.ai/chat/a",
+            "cli_label": "반중력", "output": "끝", "now": datetime(2026, 12, 25, 5, 0, 0)}
+    first, second = code_run.save_failure(tmp_path / "f", **info), code_run.save_failure(tmp_path / "f", **info)
+    assert (first, second) == ("20261225-050000", "20261225-050000-2")
+    text = code_run.list_failures(tmp_path / "f")[0].read_text(encoding="utf-8")
+    assert "까닭: 로그인 필요" in text and "python neis_x.py" in text and "claude.ai/chat/a" in text
+    assert code_run.mark_failure_done(tmp_path / "f", first, "고침") and not code_run.mark_failure_done(tmp_path / "f", first)
+    assert [p.stem for p in code_run.list_failures(tmp_path / "f")] == [second]
+    assert len(code_run.list_failures(tmp_path / "f", True)) == 2
 
 
 def test_resolve_exe_finds_newest_vscode_claude(tmp_path, monkeypatch):

@@ -45,7 +45,7 @@ python scripts/slice_to_usb.py 받은파일.zip --name 칸막이_끼움식
 
 1. 대화를 먼저 읽고 **가장 나중에 고친 파일**인지, 그 답이 권한 출력 설정이 무엇인지 확인한다. 기본값과 다르면 옵션(`--infill --density --brim --support --material PETG`)으로 준다.
 2. 판마다 무엇이 들었는지 `--labels` 로 붙인다(순서 = ZIP 안 이름순, 여러 파일이면 받은 순). `0:` 처럼 번호를 정할 수 있다 — 먼저 뽑을 시험 조각은 0.
-3. 결과: `USB\<이름>_<월일>\<번호>_<설명>_<걸리는 시간>.gcode.3mf`. 있던 파일은 안 덮어쓰고 `_v2`. 같은 것을 `my-skills-data\teacher-3dprint\slices` 에도 남긴다. `--dry-run` 은 USB 에 안 넣음.
+3. 결과: `USB\<이름>_<월일>\<번호>_<설명>_<걸리는 시간>.gcode.3mf`. 있던 파일은 안 덮어쓰고 `_v2`. 같은 것을 `my-skills-data\teacher-3dprint\slices` 에도 남긴다. `--dry-run` 은 USB 에 안 넣음. 다 넣으면 USB 를 안전하게 꺼낸다(쓰는 중이면 안 꺼내고 알림, `--no-eject` 로 끔).
 4. `⚠` 줄이 있으면 그대로 넘기지 말고 그림(3mf 안 `Metadata/plate_1.png`)을 보고 정한다.
 
 기본 설정: P2S 0.4 노즐 · 0.20mm Standard · PLA Basic · Textured PEI · 채움 gyroid 15% · Z hop 0.4 Normal · 서포트 끔. 브림은 가늘고 높은 부품(높이가 두께의 5배 넘음)이 있으면 4mm, 판 끝 여유가 0.5mm 안 되면 3 → 2mm.

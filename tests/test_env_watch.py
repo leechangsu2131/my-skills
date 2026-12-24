@@ -1,0 +1,63 @@
+"""중앙 .env 가 옛 모양으로 돌아간 것 찾기 — 가짜 파일로만."""
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import env_watch as W  # noqa: E402
+
+OLD = "A=1\nMAIL_PW=old\nDRY_RUN=1\n"
+NEW = "NAVER_1_ID=me\nNAVER_1_PW=new\nA=1\nMAIL_PW=new\nDRY_RUN=0\n"
+
+
+@pytest.fixture
+def box(tmp_path):
+    env, st, told = tmp_path / ".env", tmp_path / "state.json", []
+    clock = [1_700_000_000]
+
+    def put(text):
+        clock[0] += 100
+        env.write_text(text, encoding="utf-8", newline="\r\n")
+        os.utime(env, (clock[0],) * 2)
+        return look(0)
+
+    def look(after):
+        return W.watch(env, st, now=clock[0] + after, alert=told.append)
+    return env, st, told, put, look
+
+
+def test_revert_is_told_once_after_wait(box):
+    env, st, told, put, look = box
+    assert put(OLD) == {} and put(NEW) == {}
+    p = put(OLD)   # 옛 내용으로 통째로 덮임
+    assert p == {"lost": ["NAVER_1_ID", "NAVER_1_PW"], "back": ["MAIL_PW"]}, "설정(DRY_RUN)이 오가는 것은 안 셈"
+    assert look(300) and told == [], "10분 안에는 고치는 중일 수 있음"
+    look(700), look(1500)
+    assert told == [p], "한 번만"
+    assert put(NEW) == {} and "problem" not in W.load(st), "되살리면 저절로 풀림"
+
+
+def test_normal_edits_are_quiet(box):
+    env, st, told, put, look = box
+    put(NEW)
+    assert put(NEW.replace("MAIL_PW=new", "MAIL_PW=newer") + "B=2\n") == {}
+    assert put(NEW.replace("MAIL_PW=new", "MAIL_PW=newer") + "B=\n")["lost"] == ["B"], "값이 빈 것도"
+    W.accept(env, st)
+    assert look(900) == {} and told == []
+
+
+def test_state_and_message_have_no_values(box):
+    env, st, told, put, look = box
+    put("X_PW=hunter22\n"), put("Y=1\n")
+    assert "hunter22" not in st.read_text(encoding="utf-8")
+    assert "hunter22" not in W.message(look(0)) and "X_PW" in W.message(look(0))
+
+
+def test_copies_are_limited_and_keep_bytes(box, monkeypatch):
+    env, st, told, put, look = box
+    monkeypatch.setattr(W, "KEEP", 3)
+    for i in range(6):
+        put(f"A={i}\n")
+    assert len(W.copies(env)) == 3 and W.copies(env)[-1].read_bytes() == env.read_bytes()

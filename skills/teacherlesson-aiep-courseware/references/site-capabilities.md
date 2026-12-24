@@ -74,4 +74,7 @@
 - 꾸러미의 `꾸러미 사용하기` 는 클래스로 보내기가 아니라 새 꾸러미로 복사하는 편집 화면이다.
 - 수업 글 본문(스마트에디터): `SmartEditor._editors.whaleclasspc001` 의 `getDocument`→고쳐서→`setDocument`. 글자 링크는 textNode 에 `link:{url,"@ctype":"urlLink"}`.
 - 과제 본문(TinyMCE): `setContent` 는 화면에만 보이고 **저장이 안 된다** → iframe 을 눌러 `Input.insertText`. 날짜는 실제 마우스 클릭으로 고른다. 저장 뒤 반드시 새로 열어 본문을 읽는다.
+- 과제·수업 글을 나중에 공개: 글 화면의 `label[for=check_btn]` 스위치 → 알림 `공개되었습니다.`(확인 창은 없음). 누른 직후에는 화면 글자가 `비공개` 로 남으니 새로 열어 확인한다.
+- 수업 글 새로 만들기: `수업 게시판` → `만들기` → `수업 추가` → 제목 `textarea.page_title`, 과목은 보이는 `.chosen-container` 중 `선택` 인 것(첫 번째는 숨은 점수 칸) → `#_save_option_btn` → `#_save_btn`(비공개). 같은 자리의 `#_save_btn_with_public` 은 바로 공개라 헷갈리지 말 것.
+- 가려진 창에서는 `Page.captureScreenshot` 이 답 없이 멈춘다 — 글자로 확인한다. 스크립트: `my-skills-data\teacherlesson-aiep-courseware\direct-qr-1224\`(글 만들기·QR), `register-3d-1224\`(임시저장 등록).
 - 메뉴의 `수업도구` 는 타이머·번호 뽑기이고 클래스툴이 아니다. 클래스툴(`ctool.co.kr`)은 아이스크림 로그인이 따로 필요하다.

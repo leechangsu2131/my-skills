@@ -65,3 +65,27 @@ def test_note_links_times_and_refuses_missing(box):
     assert f"- **[짧은 제목](https://www.youtube.com/watch?v={B})**" in text and "util-ai-delegate" not in text
     with pytest.raises(SystemExit):
         y.note_body({"첫 절": [C]}, y.answers())
+
+
+def test_sorted_rows_can_split_by_value(box, monkeypatch):
+    monkeypatch.setattr(y, "new_rows", lambda: [{"id": A, "title": "가"}, {"id": B, "title": "나"}])
+    (box / "sort1.out").write_text(f"{A}\t투자\t상\t까닭\n{B}\t투자\t중\t까닭\n", encoding="utf-8")
+    assert [r["id"] for r in y.sorted_rows(["투자"], "상")] == [A]
+    assert [r["id"] for r in y.sorted_rows(["투자"], "중")] == [B]
+
+
+def test_invest_brief_asks_for_assumption_and_disproof_not_things_to_build(box):
+    made = y.write_briefs([{"id": A, "title": "가"}] * 4, "투자상", short=False, invest=True)
+    text = made[0].read_text(encoding="utf-8")
+    assert [p.name for p in made] == ["투자상1.md", "투자상2.md"]
+    assert "숨은 가정" in text and "틀렸다고 볼 신호" in text and "나오는 장비" not in text
+
+
+def test_new_rows_uses_open_vault_when_env_path_is_another_pc(box, tmp_path, monkeypatch):
+    import collect
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "노트.md").write_text(f"https://youtu.be/{A}", encoding="utf-8")
+    monkeypatch.setattr(collect, "vault_path", lambda: vault)
+    monkeypatch.setattr(y, "load_likes", lambda: [{"id": A}, {"id": B}])
+    assert [r["id"] for r in y.new_rows()] == [B]

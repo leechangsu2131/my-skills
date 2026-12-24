@@ -12403,7 +12403,8 @@ class Manager(QMainWindow):
             chat = (self.replies.get(c["hwnd"]) or {}).get("chat") if c["hwnd"] and not c["viewing"] else None
             says = last_reply_full(chat)
             mine = next((str(m.get("text") or "") for m in reversed((chat or {}).get("messages") or []) if m.get("who") == "나"), "")
-            at = work_chats.last_activity((chat or {}).get("messages"), datetime.now())
+            msgs = (chat or {}).get("messages") or []
+            at = (group_now.said_at(msgs[-1].get("text")) if msgs else None) or work_chats.last_activity(msgs, datetime.now())
             infos[c["key"]] = {"reply": says, "mine": mine, "at": at.isoformat(timespec="minutes") if at else "", "todo": todo_after_mark(says),
                                "ready": chat_ready(chat)}
             if c["kind"] == "unread":   # 다시 켠 직후·가려진 창 — 마지막으로 본 상태(사흘 안)

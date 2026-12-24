@@ -86,6 +86,14 @@ def test_old_stamp(stamp, day):
     assert gn.old_stamp(stamp, datetime(2026, 12, 25, 5)) == day
 
 
+@pytest.mark.parametrize("text,at", [
+    ("반영해줘” 12월 24일 오후 5:30", datetime(2026, 12, 24, 17, 30)), ("182가 합니다) 오전 4:03", datetime(2026, 12, 25, 4, 3)),
+    ("끝. 오후 11:58", datetime(2026, 12, 24, 23, 58)), ("끝. 오전 12:10 주간 한도의 77%를 사용했습니다", datetime(2026, 12, 25, 0, 10)),
+    ("끝. 12월 30일 오전 1:00", datetime(2025, 12, 30, 1, 0)), ("회의는 오후 3:00 입니다", None), ("", None)])
+def test_said_at_reads_the_time_at_the_end(text, at):
+    assert gn.said_at(text, datetime(2026, 12, 25, 5, 0)) == at
+
+
 def card(name, kind="done", **more):
     return {"key": name, "name": name, "kind": kind, "open": True, "hwnd": int(name), **more}
 
@@ -120,8 +128,14 @@ def test_lines_join_people_on_the_same_job():
     assert rows[2]["key"] == "182"                       # 누르면 다음 차례인 창
 
 
-def test_unread_windows_are_not_called_resting():
+def test_seen_text_shows_the_day_when_not_today():
+    assert gn.seen_text("2026-12-24T19:10", date(2026, 12, 25)) == "12/24 19:10"
+    assert gn.seen_text("2026-12-25T04:51", date(2026, 12, 25)) == "04:51" and gn.seen_text("") == ""
+
+
+def test_unread_windows_are_not_called_resting(monkeypatch):
     """12-25 05:03 다시 켠 직후: 가려진 창 32개가 모두 '쉼'(새 일을 줄 수 있음)으로 나왔다."""
+    monkeypatch.setattr(gn, "seen_text", lambda stamp: stamp[11:16])   # 시험 날짜와 상관없이
     cards = [card(n, "unread", job={"id": "", "name": f"일 {n}"}) for n in ("163", "164", "168", "176")]
     infos = {"163": {"last": "끝남", "at": "2026-12-25T04:46"}, "168": {"last": "내 답 필요", "at": "2026-12-25T04:51"},
              "164": {"last": "답하는 중", "at": "2026-12-25T04:51"}, "176": {}}
@@ -259,16 +273,17 @@ def test_todo_says_whose_turn_when_someone_took_over(tmp_path, monkeypatch, qapp
     try:
         cards = [{**card("182", "ask", chat_title="MR !64", first_title="77 검토", ask_text="claude-web-1427 반영해줘"), "viewing": False},
                  {**card("181", chat_title="MR !64", first_title="DART 키 가리기 (MR !64)"), "viewing": False}]
+        # 실제 화면은 when 이 비고 시각은 글 끝에만 있다(12-25 — '3시간 전'으로 쓴 시험은 통과하고 실제는 안 됐다)
         said = lambda mine, text, when: {"chat": {"streaming": False, "messages": [
-            {"who": "나", "text": mine, "when": when}, {"who": "Claude", "text": text, "full": text, "when": when}]}}
-        mgr.replies = {182: said("검토해줘", "해주실 일 claude-web-1427 에게 반영해줘", "3시간 전"),
-                       181: said("검토 댓글을 네가 반영해 줘", "고쳤습니다. 코드 확인은 182가 합니다", "10분 전")}
+            {"who": "나", "text": mine, "when": ""}, {"who": "Claude", "text": f"{text} {when}", "full": text, "when": ""}]}}
+        mgr.replies = {182: said("검토해줘", "해주실 일 claude-web-1427 에게 반영해줘", "1월 2일 오후 5:30"),
+                       181: said("검토 댓글을 네가 반영해 줘", "고쳤습니다. 코드 확인은 182가 합니다", "1월 3일 오전 4:03")}
         mgr.profiles = {**mgr.profiles, "a": "181", "b": "182", "c": "1427"}
         ask = {"text": "❓ 182: 답이 필요해요", "key": "182", "hwnd": 182, "bundle": "ask", "who": "182"}
         rows = mgr.add_group_now("투자", cards, [ask])
         assert rows[0]["icon"] == "🔗" and rows[0]["passed"] == ["182"]
         assert ask["text"].startswith("🔗 181 → 182 검토 차례 · DART 키 가리기")
-        mgr.replies[182] = said("검토해줘", "더 고칠까요?", "방금")      # 182 가 더 늦게 물었으면 그 물음 그대로
+        mgr.replies[182] = said("검토해줘", "더 고칠까요?", "1월 3일 오전 9:10")      # 182 가 더 늦게 물었으면 그 물음 그대로
         ask["text"] = ""
         mgr.add_group_now("투자", cards, [ask])
         assert ask["text"].startswith("❓ 182: ")

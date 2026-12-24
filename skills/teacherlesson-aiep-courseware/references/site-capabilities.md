@@ -40,7 +40,7 @@
 - 학습화면 미리보기(`aiep-player.gbe.kr/learning-player?preview=true`)는 외부 URL 을 화면 안에 넣지 않는다. 제목·설명과 `링크 열기` 버튼을 보여 주고, 누르면 **새 탭**으로 연다. 한글 파일 이름 주소도 정상으로 열렸다.
 - 미리보기는 `iframe[title="학습화면 미리보기"]` 모달이고, 다음 콘텐츠는 `button[title="다음 강의"]`. iframe 안 요소에 `scrollIntoView` 를 하면 바깥 페이지도 움직이므로 iframe 위치(`getBoundingClientRect`)를 다시 읽고 클릭한다.
 - `/course` 에 들어가면 "임시저장된 수업꾸러미가 있습니다. 계속 이어서 제작하시겠습니까?" 창이 뜬다. 다른 임시저장을 열려면 `취소` 후 `/course/list?my=true` 에서 고른다.
-- AIEP 로그인이 풀려 있으면 `aiep-auth.gbe.kr/login/` 로 넘어간다. 작업자는 로그인하지 않고 멈춘다. 총괄이 맡기기 전에 `python aiep_login.py`(스킬 폴더)로 확인 — 풀려 있으면 .env `AIEP_ID`·`AIEP_PW` 로 내 탭에서 로그인한다(`ALREADY`/`LOGGED_IN`/`FAILED: …`). 로그인 화면은 아이디(@aiep.gbe.kr 붙음)·비밀번호 칸뿐, 업무포털 연동 없음(12-18).
+- AIEP 로그인이 풀려 있으면 `aiep-auth.gbe.kr/login/` 로 넘어간다. 작업자는 로그인하지 않고 멈춘다. 총괄이 맡기기 전에 `python aiep_login.py`(스킬 폴더)로 확인 — 풀려 있으면 .env `AIEP_ID`·`AIEP_PW` 로 내 탭에서 로그인한다(`ALREADY`/`LOGGED_IN`/`FAILED: …`). `SESSION_ELSEWHERE` 면 다른 곳에 접속이 남은 것 — 선생님께 여쭙고 `--takeover`(웨일 클래스는 이때도 열릴 수 있음, 12-24). 로그인 화면은 아이디(@aiep.gbe.kr 붙음)·비밀번호 칸뿐, 업무포털 연동 없음(12-18).
 - 꾸러미 묶기: 홈페이지 소제목(단원) 하나 = 꾸러미 하나, 관련 없는 것끼리 합치지 않는다(선생님 말씀 12-16). 로그인·AI 호출·학생 이름이 있는 도구는 넣지 않는다.
 
 - 등록 단계(12-16, 8개 전체공개 등록): 공개 범위는 `button[aria-label="공개 여부 선택"]` → `li[role="option"]`(`전체공개`/`소속학교만`/`비공개`). 콘텐츠가 1개인 꾸러미는 `등록하기` 뒤 **`단일 레이아웃 설정`** 창(기본 `단일 학습 플레이어`)에서 `등록`을 한 번 더 눌러야 등록된다. 2개 이상이면 바로 `등록완료`.

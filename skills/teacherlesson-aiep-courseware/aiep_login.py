@@ -5,7 +5,8 @@
 내 전용 탭을 백그라운드로 열어 확인·로그인한 뒤 그 탭만 닫는다. 다른 탭은 건드리지 않는다.
 계정 값은 화면·기록에 찍지 않는다.
 
-    python aiep_login.py        → ALREADY / LOGGED_IN / NO_CREDENTIALS / FAILED: <화면 글>
+    python aiep_login.py        → ALREADY / LOGGED_IN / NO_CREDENTIALS / SESSION_ELSEWHERE / FAILED: <화면 글>
+    python aiep_login.py --takeover  → 다른 곳에 남은 접속을 끊고 새로 로그인(선생님이 그러라고 한 때만)
 종료 코드: 로그인 상태면 0, 아니면 1.
 """
 from __future__ import annotations
@@ -91,7 +92,18 @@ def main() -> int:
                                                 "windowsVirtualKeyCode": 13, "text": "\r"})
             tab.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter",
                                                 "windowsVirtualKeyCode": 13})
-        url = _wait_url(tab, lambda u: LOGIN_HOST not in u and "aiep-courseware.gbe.kr" in u, 30)
+        done = lambda u: LOGIN_HOST not in u and "aiep-courseware.gbe.kr" in u  # noqa: E731
+        asked = "document.body.innerText.includes('기존에 로그인 되어있는 계정')"
+        url = _wait_url(tab, lambda u: done(u) or bool(tab.js(asked)), 30)
+        if not done(url) and tab.js(asked):
+            if "--takeover" not in sys.argv[1:]:
+                print("SESSION_ELSEWHERE (다른 곳에 접속이 남음 — 끊어도 되면 --takeover)")
+                return 1
+            if not _click(tab, "[...document.querySelectorAll('button')]"
+                               ".find(b=>b.innerText.trim()==='새로 로그인' && b.offsetParent)"):
+                print("FAILED: '새로 로그인' 단추를 못 찾음")
+                return 1
+            url = _wait_url(tab, done, 30)
         if LOGIN_HOST in url or "aiep-courseware.gbe.kr" not in url:
             msg = (tab.js("document.body.innerText.slice(0,300)") or "").replace("\n", " / ")
             print(f"FAILED: {msg}")

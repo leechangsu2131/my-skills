@@ -737,6 +737,10 @@ _COURTESY_RE = re.compile(r"(?:있으면|있으시면|생기면|필요하면|필
 _NEXT_TASK_RE = re.compile(r"(?:이제|다음(?:에|으로|엔)?|그\s*다음(?:에|으로)?|또|그럼)\s*(?:뭘|무엇을|무얼|뭐|어떤\s*(?:일|작업)을?)\s*"
                            r"(?:할까요|하면\s*될까요|해\s*드릴까요|진행할까요|하실래요|맡을까요)"
                            r"|더\s*(?:시키실|하실|맡기실|맡길|시킬)\s*(?:일|작업)(?:이|은)?\s*(?:있으|있나|있을까)")
+# 선생님 말을 기다리는 맺음(ISSUE-213): '「합쳐」라고 하시면 합칠게요'·'결과를 붙여 주시면 확인하겠습니다' — '할게요'로 끝나도 진행 중이 아니다
+_WAITS_WORD_RE = re.compile(r"(?:고\s*(?:만\s*)?(?:말씀)?하시면|(?:답|말씀|허락|승인|확인|결정|선택|동의)하시면|고르시면|정하시면|주시면)"
+                            r"[^.?!\n]{0,120}(?:게요|겠습니다|겠어요)")
+_OFFER_RE = re.compile(r"시면\s[^.?!\n]*$")   # '필요하시면 더 고치겠습니다' — 권하는 말이지 하던 일이 아님(ISSUE-213)
 _USER_TODO_RE = re.compile(r"사용자가\s*결정하거나\s*해줄\s*일\s*:\s*(.+)")
 _ASK_SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|(?<=다)\s+")
 _ASK_PUNCT_RE = re.compile(r"\?(?:$|\s|['\")\]])")
@@ -787,6 +791,8 @@ def reply_finish_state(text: str) -> tuple[str, str]:
         best_finish = (nxt.end(), "끝남 — 다음 일 물음")
     best_midway: tuple[int, str] | None = None
     for m in _REPLY_MIDWAY_RE.finditer(tail):
+        if _OFFER_RE.search(tail[:m.start()]):
+            continue
         if best_midway is None or m.end() > best_midway[0]:
             best_midway = (m.end(), m.group(0).strip())
     if best_midway and (best_finish is None or best_midway[0] >= best_finish[0]):
@@ -808,7 +814,7 @@ def _drop_soft_asks(text: str) -> str:
 def is_asking_reply(text: str) -> bool:
     """마지막 답글이 선택지 제시나 사용자 답변/결정을 요구하는지 판별."""
     tail = _drop_soft_asks((text or "")[-800:])
-    if _ASKS.search(tail):
+    if _ASKS.search(tail) or _WAITS_WORD_RE.search(tail):
         return True
     m = _USER_TODO_RE.search(tail)
     if m:
@@ -835,7 +841,7 @@ def extract_ask_sentence(text: str, limit: int = 80) -> str:
     for cand in reversed(candidates):
         if _COURTESY_RE.search(cand) or _NEXT_TASK_RE.search(cand):
             continue   # 인사말·다음 일 묻기는 물음으로 안 보여 줌(ISSUE-172)
-        if _ASKS.search(cand) or _ASK_PUNCT_RE.search(cand):
+        if _ASKS.search(cand) or _WAITS_WORD_RE.search(cand) or _ASK_PUNCT_RE.search(cand):
             return (cand[: max(1, limit - 1)].rstrip() + "…") if len(cand) > limit else cand
     m = _USER_TODO_RE.search(tail)
     if m:
@@ -16231,6 +16237,8 @@ class Manager(QMainWindow):
         if chat.get("streaming") or not messages or messages[-1].get("who") != "Claude":
             return ""
         text = str(messages[-1].get("text") or "")
+        if cut_by_usage(text):   # 사용량으로 잘린 답은 글 속에 물음이 있어도 이어서 보냄
+            return ""
         seen = str((self.closed_state(key) or {}).get("last") or "")
         if seen and " ".join(text.split())[-120:] == seen:
             return ""
@@ -16324,6 +16332,9 @@ class Manager(QMainWindow):
             label = self.label(hwnd)
             session_active = bool(key and self.resume_session and key in self.resume_session.get("active", ()))
             one_by_one_active = bool(self.one_by_one and key and key in self.one_by_one["active"])
+            if send and one_by_one_active and (settled := self._resume_already_settled(key, hwnd)):
+                automation_log("이어서 — 글 안 보냄", [f"{label} — {settled} (ISSUE-188)"])   # '하나씩'에도(ISSUE-213)
+                send = False
             if not send:
                 try:
                     clicked = auto_click_once(hwnd, self.continue_button_names())

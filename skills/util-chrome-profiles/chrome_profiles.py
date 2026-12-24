@@ -59,6 +59,7 @@ import merge_watch  # noqa: E402
 import uia_fast  # noqa: E402  창 한 번에 읽기(ISSUE-200)
 import remote_mode  # noqa: E402  휴대폰 원격(ISSUE-197)
 import stuck_watch  # noqa: E402  막힌 창 판정(ISSUE-202)
+import quiet_view  # noqa: E402  앞으로 안 꺼내고 다시 그리게(ISSUE-209)
 
 CODE_AT_START = code_update.code_stamps()   # 켤 때 읽어 들인 코드의 시각 — 뒤에 바뀌면 '새 판 있음'(ISSUE-075)
 _STUCK_STATE_WRITE_LOCK = threading.Lock()
@@ -351,6 +352,7 @@ def activate(hwnd: int) -> bool:
     """창을 앞으로. Windows 의 포그라운드 제한을 피하려고 입력 스레드를 잠시 잇는다."""
     if not win32gui.IsWindow(hwnd):
         return False
+    quiet_view.hide(hwnd)   # 안 보이게 그리는 중이면 먼저 원래 모양으로(ISSUE-209)
     _touched_windows.add(hwnd)   # 매니저가 그 창에 글을 보내는 등 — 뒤 탭을 다시 읽게
     if win32gui.IsIconic(hwnd):
         win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
@@ -10144,6 +10146,7 @@ class Manager(QMainWindow):
         for hwnd in live:
             if hwnd in self.windows:
                 continue
+            quiet_view.sweep([hwnd])   # 앞 매니저가 도중에 꺼져 잘린 채 남은 창 되돌리기(ISSUE-209)
             aumid = window_aumid(hwnd)
             if not aumid:
                 continue  # 앱 ID 가 아직 안 붙은 막 뜬 창은 다음 차례에
@@ -11398,9 +11401,9 @@ class Manager(QMainWindow):
 
     # ───── 답글 모으기 ─────
     def check_stalled_wake(self, hwnd: int) -> None:
-        """'답하는 중'인데 화면이 STALL_MIN 분 넘게 그대로면 손 안 쓸 때 그 창을 잠깐 앞으로 가져와 다시 읽는다 — 가려진
-        창은 답이 끝나도 화면이 안 바뀌다가 보이면 그려짐(교사 보고 2026-12-04, ISSUE-061). 창마다 15분에 한 번.
-        보여도 그대로면 ⏸ 칸 '먹통'으로 남는다(ISSUE-055)."""
+        """'답하는 중'인데 화면이 STALL_MIN 분 넘게 그대로면 다시 그리게 해서 읽는다 — 가려진 창은 답이 끝나도 화면이
+        안 바뀌다가 보이면 그려짐(교사 보고 2026-12-04, ISSUE-061). 앞으로 꺼내지 않는다(ISSUE-209). 창마다 15분에 한 번.
+        그려도 그대로면 ⏸ 칸 '먹통'으로 남는다(ISSUE-055)."""
         st = self.windows.get(hwnd) or {}
         reply = self.replies.get(hwnd) or {}
         if (reply.get("status") != "답하는 중" or not st.get("chat_url")
@@ -11410,37 +11413,56 @@ class Manager(QMainWindow):
         if still < STALL_MIN:
             return
         st["stall_wake_at"] = time.time()
-        self.when_idle(hwnd, lambda h=hwnd, m=still: self.wake_stalled(h, m))
+        self.wake_stalled(hwnd, still)
 
     def wake_stalled(self, hwnd: int, still_min: int) -> None:
-        """잠깐 앞으로 가져와 보이게 해서 다시 읽는다 — 가려진 창은 Chrome 이 화면을 안 고쳐 끝난 답도 '응답 중'으로
-        남아 있다가 보이면 그려짐(교사 확인 2026-12-04: "새로고침이 아니라 내가 화면을 보면 나온다"). 새로고침은 안 함 —
-        보여도 '답하는 중'이면 정말 도는 중이므로 그대로(오래되면 ⏸ '먹통', ISSUE-055)."""
-        label = self.label(hwnd)
-        if "claude.ai/chat/" not in (page_url(hwnd) or ""):   # 그사이 다른 탭·페이지로 바뀜
+        """뒤 스레드에서 안 보이게 그리게 한 뒤 다시 읽는다(최대 4초). 새로고침은 안 함 — 그려도 '답하는 중'이면
+        정말 도는 중이므로 그대로(오래되면 ⏸ '먹통', ISSUE-055)."""
+        url = (self.windows.get(hwnd) or {}).get("chat_url")
+
+        def work() -> dict | None:
+            def reader() -> dict | None:
+                if extract_chat_url(page_url(hwnd) or "") != url:   # 그사이 다른 탭·대화로 바뀜
+                    return None
+                return read_messages(hwnd)
+
+            def run() -> dict | None:
+                return quiet_view.read(hwnd, reader, lambda chat: chat is None or not chat["streaming"])
+            try:
+                import uiautomation as auto
+                with auto.UIAutomationInitializerInThread():
+                    return run()
+            except ImportError:
+                return run()
+
+        job = BackgroundCall(work)
+        jobs = self.__dict__.setdefault("_stall_jobs", set())
+        jobs.add(job)
+
+        def finished(payload: tuple) -> None:
+            jobs.discard(job)
+            ok, chat, error, _ms = payload
+            self._stall_read_done(hwnd, still_min, url, chat if ok else None, "" if ok else type(error).__name__)
+        job.signals.finished.connect(finished)
+        QThreadPool.globalInstance().start(job)
+
+    def _stall_read_done(self, hwnd: int, still_min: int, url: str, chat: dict | None, error: str = "") -> None:
+        st = self.windows.get(hwnd)
+        if not st or st.get("chat_url") != url:   # 읽는 사이 닫히거나 다른 대화로 — 그 대화 글로 덮지 않는다
             return
-        previous = win32gui.GetForegroundWindow()
-        how = ""
-        try:
-            before = (self.replies.get(hwnd) or {}).get("sig")
-            if activate(hwnd):
-                for _ in range(8):   # 보이고 나서 그려지기까지 최대 4초
-                    time.sleep(0.5)
-                    QApplication.processEvents()
-                    chat = read_messages(hwnd)
-                    if chat is not None and not chat["streaming"]:
-                        break
-                if chat is not None:
-                    self.update_reply(hwnd, chat)
-                    if not chat["streaming"] or (self.replies.get(hwnd) or {}).get("sig") != before:
-                        how = "앞으로 가져와 다시 읽음"
-            if not how:
-                how = "보여도 그대로 — 정말 도는 중"
-        except Exception as exc:
-            how = f"오류 {type(exc).__name__}"
-        finally:
-            keep_foreground(previous)
-        automation_log("오래 '답하는 중' → 앞으로 가져와 다시 읽기", [f"{label} — {still_min}분째 그대로 · {how}"])
+        label = self.label(hwnd)
+        before = (self.replies.get(hwnd) or {}).get("sig")
+        if error:
+            how = f"오류 {error}"
+        elif chat is None:
+            how = "못 읽음"
+        else:
+            self.update_reply(hwnd, chat)
+            fresh = not chat["streaming"] or (self.replies.get(hwnd) or {}).get("sig") != before
+            how = "다시 그려 읽음" if fresh else "다시 그려도 그대로 — 정말 도는 중"
+            if fresh:
+                confirm_signal(209, f"앞으로 안 꺼내고 다시 읽음: {label}", cooldown=0)
+        automation_log("오래 '답하는 중' → 앞으로 안 꺼내고 다시 읽기 (ISSUE-209)", [f"{label} — {still_min}분째 그대로 · {how}"])
         self.dashboard_note(hwnd, f"👁 {label}: {still_min}분째 '답하는 중' 그대로 → {how}")
 
     def update_reply(self, hwnd: int, chat: dict | None, has_text: bool = True):
@@ -13742,31 +13764,22 @@ class Manager(QMainWindow):
         return not old or old.get("state") == "unknown"
 
     def wake_for_close(self, hwnd: int) -> None:
-        """가려져 안 그려진 창을 잠깐 앞으로 → 그려지면 읽기 → 쓰던 창을 다시 앞으로(ISSUE-082, 깨우기는 ISSUE-056 과 같음).
+        """가려져 안 그려진 창을 앞으로 꺼내지 않고 그리게 해서 읽는다(ISSUE-082·209). 최대 8초.
         창마다 한 번만 — 그래도 못 읽으면 '모름'으로 닫는다."""
         self._close_woken.add(hwnd)
         label = self.label(hwnd)
-        previous = win32gui.GetForegroundWindow()
         chat, err = None, ""
         try:
-            if activate(hwnd):
-                for _ in range(16):   # 그려지고 접근성 트리가 채워지기까지 최대 8초
-                    time.sleep(0.5)
-                    QApplication.processEvents()
-                    chat = read_messages(hwnd)
-                    if chat is not None and (chat["messages"] or chat["streaming"]):
-                        break
-            else:
-                err = "창을 앞으로 못 가져옴"
+            chat = quiet_view.read(hwnd, lambda: read_messages(hwnd),
+                                   lambda c: c is not None and bool(c["messages"] or c["streaming"]),
+                                   seconds=8.0, pump=QApplication.processEvents)
             if chat is not None:
                 self.update_reply(hwnd, chat)
         except Exception as exc:   # 화면 자동화 실패는 로그로만
             err = f"오류 {type(exc).__name__}"
-        finally:
-            keep_foreground(previous)
         got = bool(chat and (chat["messages"] or chat["streaming"]))
         automation_log("닫기 전 깨워 읽기", [f"{label} — " + (err or (f"메시지 {len(chat['messages'])}개 읽음" if got
-                                                                   else "앞으로 가져와도 못 읽음"))])
+                                                                   else "다시 그려도 못 읽음"))])
 
     # ───── 일시 중지로 닫을 때 상태 기억 → 풀리면 중단된 것만 바로 이어서 (ISSUE-039) ─────
     def window_close_record(self, hwnd: int, fresh: bool = True) -> dict:
@@ -15820,7 +15833,7 @@ class Manager(QMainWindow):
             QTimer.singleShot(0, lambda h=hwnd, s=send: self.continue_interrupted(h, send=s))
 
     def wake_and_continue(self, hwnd: int) -> None:
-        """가려져 못 읽는 다시 연 창: 잠깐 앞으로 → QTimer 로 0.5초마다 읽기(최대 8초) → 이어 가기 → 쓰던 창 복귀(ISSUE-056·179)."""
+        """가려져 못 읽는 다시 연 창: 앞으로 안 꺼내고 그리게 → QTimer 로 0.5초마다 읽기(최대 8초) → 이어 가기(ISSUE-056·179·209)."""
         st = self.windows.get(hwnd)
         key = st.get("key") if st else None
         if not st or key not in self.pending_continue or hwnd in self._resume_waking:
@@ -15829,17 +15842,14 @@ class Manager(QMainWindow):
             return   # 사람이 3초 안에 입력 중이면 이번 차례만 건너뜀(TYPING_IDLE 원칙, 누른 뒤 1분은 예외 — ISSUE-180)
         self._resume_wake_at[key] = time.time()
         label = self.label(hwnd)
-        previous = win32gui.GetForegroundWindow()
-        if not activate(hwnd):
-            keep_foreground(previous)
-            automation_log("소진으로 연 창 깨워 읽기 (ISSUE-179)", [f"{label} — 창을 앞으로 못 가져옴"])
+        if not quiet_view.show(hwnd):
+            automation_log("소진으로 연 창 깨워 읽기 (ISSUE-179)", [f"{label} — 다시 그리게 못 함"])
             return
         timer = QTimer(self)
         timer.setInterval(RESUME_WAKE_POLL_MS)
         state = {
             "key": key,
             "label": label,
-            "previous": previous,
             "polls": 0,
             "timer": timer,
             "done": False,
@@ -15854,6 +15864,10 @@ class Manager(QMainWindow):
         if not state or state.get("done"):
             return
         state["polls"] += 1
+        if win32gui.GetForegroundWindow() == hwnd:   # 그사이 선생님이 그 창을 골랐으면 바로 다 보이게
+            quiet_view.hide(hwnd)
+        elif state["polls"] == 1:
+            quiet_view.nudge(hwnd)
         chat, err = None, ""
         try:
             if hwnd not in self.windows or state["key"] not in self.pending_continue:
@@ -15876,7 +15890,7 @@ class Manager(QMainWindow):
             self._finish_wake(hwnd, chat, "")
             return
         if err or state["polls"] >= RESUME_WAKE_MAX_POLLS:
-            self._finish_wake(hwnd, chat, err or "앞으로 가져와도 못 읽음")
+            self._finish_wake(hwnd, chat, err or "다시 그려도 못 읽음")
 
     def _finish_wake(self, hwnd: int, chat: dict | None, err: str) -> None:
         state = self._resume_waking.pop(hwnd, None)
@@ -15887,6 +15901,8 @@ class Manager(QMainWindow):
         if timer is not None:
             timer.stop()
             timer.deleteLater()
+        quiet_view.hide(hwnd)   # 이어 가기(단추·입력) 전에 원래 모양으로
+        previous = win32gui.GetForegroundWindow()
         try:
             if chat is not None and hwnd in self.windows:
                 self.update_reply(hwnd, chat)
@@ -15894,8 +15910,8 @@ class Manager(QMainWindow):
         except Exception as exc:
             err = f"오류 {type(exc).__name__}"
         finally:
-            keep_foreground(state["previous"])
-        msg = err or ("읽고 이어 감" if chat is not None else "앞으로 가져와도 못 읽음")
+            keep_foreground(previous)   # 단추 Invoke 는 Chrome 이 그 창을 앞으로 가져온다
+        msg = err or ("읽고 이어 감" if chat is not None else "다시 그려도 못 읽음")
         automation_log("소진으로 연 창 깨워 읽기 (ISSUE-179)", [f"{state['label']} — {msg}"])
         self._ensure_resume_timer()
 
@@ -22421,10 +22437,11 @@ class Manager(QMainWindow):
             self.task_view_timer.stop()
         if hasattr(self, "resume_timer"):
             self.resume_timer.stop()
-        for _wake in list(getattr(self, "_resume_waking", {}).values()):
+        for _hwnd, _wake in list(getattr(self, "_resume_waking", {}).items()):
             _t = _wake.get("timer")
             if _t is not None:
                 _t.stop()
+            quiet_view.hide(_hwnd)
         if hasattr(self, "stuck_timer"):
             self.stuck_timer.stop()
         if hasattr(self, "send_queue_timer"):

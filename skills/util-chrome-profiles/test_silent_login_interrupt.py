@@ -107,7 +107,7 @@ def test_wake_poll_stops_at_login(qapp, tmp_path, monkeypatch):  # noqa: F811
     try:
         monkeypatch.setattr(cp, "page_url", lambda hwnd: LOGIN)
         monkeypatch.setattr(cp, "user_idle_seconds", lambda: 99)
-        monkeypatch.setattr(cp, "activate", lambda hwnd: True)
+        monkeypatch.setattr(cp.quiet_view, "show", lambda hwnd: True)
         mgr.wake_and_continue(701)
         mgr._wake_poll_tick(701)
         assert 701 in mgr._resume_waking

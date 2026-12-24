@@ -1581,7 +1581,7 @@ def _start_wait_seconds(state, engines, now, limit=START_WAIT):
 
 @contextlib.contextmanager
 def _one_start():
-    """월요일 예약(둘 다)과 매일 예약(코덱스)이 같은 07:00 에 겹치면 차례로 — 같은 계정에 두 번 보내지 않게(ISSUE-121)."""
+    """월요일 예약(둘 다)과 매월 1일 예약(코덱스)이 같은 07:00 에 겹치면 차례로 — 같은 계정에 두 번 보내지 않게(ISSUE-121)."""
     with (Path(data_dir(SKILL)) / "start.lock").open("a+") as lock:
         for _ in range(80 if os.name == "nt" else 0):
             import msvcrt

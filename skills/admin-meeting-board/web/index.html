@@ -27,7 +27,7 @@ button:disabled{opacity:.5}
 .row{display:flex;gap:8px;align-items:center}.row>.grow{flex:1;min-width:0}
 #rec{font-weight:700}#rec.on{color:var(--red)}
 #meter{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:8px}
-#cap{display:flex;align-items:center;font-size:16px;font-weight:600;margin:8px 0 0;min-height:44px}#cap input{width:24px;height:24px;margin:0 10px 0 0;accent-color:var(--green)}
+#fixed .card{margin-top:14px}#cap{display:flex;align-items:center;font-size:16px;font-weight:600;margin:8px 0 0;min-height:44px}#cap input{width:24px;height:24px;margin:0 10px 0 0;accent-color:var(--green)}
 #meter i{display:block;height:100%;width:0;background:var(--green)}
 #code{font-size:24px;font-weight:800;letter-spacing:2px;white-space:nowrap}
 #alarm{background:var(--red);color:#fff;border-radius:10px;padding:12px;margin-top:10px;font-weight:700}
@@ -78,6 +78,7 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
   <main style="padding-bottom:0">
     <div class="row"><div class="grow"><div id="agendaNo" class="soft"></div><div id="agendaName"></div></div>
       <button id="prev" aria-label="앞 안건">이전</button><button id="next">다음 안건</button></div>
+    <div id="fixed"></div>
     <div id="live" class="card hidden" style="margin-top:14px"><b>지금 하는 말</b><p></p></div>
     <div id="heard" class="card" style="margin-top:14px"><b>방금 들은 말</b><div></div></div>
     <h2 id="checkHead">확인할 것</h2>
@@ -201,7 +202,7 @@ async function liveKey() {
 }
 
 async function join(m) {
-  me = m; version = 0; mem.set('mt_me', me);
+  me = m; version = 0; mem.set('mt_me', me); fixes = []; drawFixes();
   live?.stop(); sentSaying = ''; live = MTLive.create({ getKey: liveKey, onText: onSaying });
   recorder = MTRecorder.create({
     meeting: me.id, getAgenda: () => state?.current ?? 0, onStatus: (s) => { recStatus = s; drawRec(); },
@@ -210,6 +211,7 @@ async function join(m) {
     nextSeq: () => { const n = me.seq; me.seq += 1; mem.set('mt_me', me); return n; },
     async send(c) {
       const v = version, r = await host('chunk', c);
+      if (r.status === 200 && r.body.fixed) { fixes.unshift(...r.body.fixed); drawFixes(); navigator.vibrate?.(200); }
       if (take(r, v)) return 'ok';
       if (r.status === 404) return 'stop';
       return r.status === 400 || r.status === 413 ? 'drop' : 'retry';
@@ -237,6 +239,21 @@ function drawRec() {
   $('note').className = failed || off ? 'err' : 'soft';
   $('note').textContent = off ? NO_NET + (s.on || s.waiting ? ' 녹음은 폰에 모아 두고 있어요.' : '') : failed ? '방금 누른 것을 저장하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.' : s.problem === 'send' ? `보내지 못한 녹음 ${s.waiting}개를 폰에 두고 다시 보내는 중이에요.` : s.waiting ? '방금 한 말을 정리하는 중이에요.' : s.on ? '듣고 있어요. 30초쯤마다 정리합니다.' : sec ? '' : '녹음 전에: 비행기 모드 켜기 → 와이파이만 다시 켜기';
   if (state?.ended) $('sending').textContent = s.waiting ? `마지막 말 ${s.waiting}개를 정리하고 있어요. 이 화면을 켜 두세요.` : '';
+}
+/* 말로 고친 것. 잘못 알아들었으면 되돌린다 */
+let fixes = [];
+function drawFixes() {
+  $('fixed').replaceChildren(...fixes.slice(0, 3).map((f) => {
+    const c = el('div', 'card'), row = el('div', 'row'), b = (t, fn) => { const x = el('button', '', t); x.onclick = fn; row.append(x); }, gone = () => { fixes = fixes.filter((x) => x !== f); drawFixes(); };
+    const say = (t) => t.replace(LATER, '');
+    c.append(el('div', 'tag', f.by ? '말로 바꿨어요' : '말로 내렸어요'), el('div', 'text', f.by ? `${say(f.text)} → ${say(f.by)}` : say(f.text)));
+    b('되돌리기', async () => {
+      const now = f.by && state.items.find((i) => i.replaces === f.id && i.status === 'shown');
+      if (now && !(await change('item_set', { item: now.id, status: 'dropped' }, now.id))) return;
+      if (await change('item_set', { item: f.id, status: 'shown' }, f.id)) gone();
+    });
+    b('맞아요', gone); c.append(row); return c;
+  }));
 }
 function itemCard(i) {
   const c = el('div', 'card ' + i.kind);

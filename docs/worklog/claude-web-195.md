@@ -1,3 +1,4 @@
 # claude-web-195 일지
 
 - 2026-12-25 10:37 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-5)
+- 2026-12-25 10:38 진행 — page_ranges.json 값을 진도표 행 JSON 에 채우는 mapper/apply_page_ranges.py + 시험·checks 추가(mapper 시험 64개, guide_page_ranges 3/3). 다음: SKILL.md·mapper README·ISSUE-001 갱신 뒤 PR

@@ -73,7 +73,10 @@ DEFAULT_AI_SITES = [
     {"name": "Grok", "url": "https://grok.com/"},
     {"name": "NotebookLM", "url": "https://notebooklm.google.com/"},
 ]
-PROGRESS_ACTIONS = {"done", "extend", "push", "catch-up", "replace-subject"}
+PROGRESS_ACTIONS = {"done", "undone", "extend", "push", "catch-up", "replace-subject"}
+# 진도표 연결 정보가 없을 때: 원래 문구는 서버 창·기록에만 남기고 화면에는 아래 말로 바꾼다
+SCHEDULE_KEY_ERROR = "중앙 .env에 SUPABASE_URL과 SUPABASE_SERVICE_ROLE_KEY가 필요합니다."
+SCHEDULE_KEY_NOTICE = "진도표에 연결할 정보가 없어요. 총괄(Claude)에게 '수업 비서 진도표 연결'이라고 말해 주세요."
 _lock = threading.Lock()
 # 녹음 조각 순번 기록: 파일 경로 → {"next": 다음에 받을 순번, "hashes": 조각마다 sha1(재전송 구분용)}.
 _REC_STATE: dict[str, dict] = {}
@@ -131,10 +134,10 @@ def fetch_schedule(cfg: dict, day: date) -> tuple[list[dict], str]:
     if cfg.get("schedule_backend", "supabase") == "supabase":
         try:
             import supabase_schedule
-            return supabase_schedule.day_schedule(day), "Supabase 진도표"
+            return supabase_schedule.day_schedule(day), "진도표"
         except Exception as exc:
             print(f"[schedule] Supabase 조회 실패: {type(exc).__name__}: {exc}", file=sys.stderr)
-            return [], "Supabase 연결 오류"
+            return [], "진도표 연결 오류"
     base = cfg.get("schedule_api", "http://127.0.0.1:5000").rstrip("/")
     url = f"{base}/api/dashboard?board_date={day.isoformat()}"
     try:
@@ -818,8 +821,10 @@ def progress(action: str, body: dict) -> dict:
     if cfg.get("schedule_backend", "supabase") == "supabase":
         import supabase_schedule
         return supabase_schedule.progress(action, body)
+    if action == "undone":
+        return {"status": "error", "message": "이 진도표에서는 완료를 되돌릴 수 없어요."}
     if action == "replace-subject":
-        return {"status": "error", "message": "과목 바꾸기는 Supabase 진도표에서만 사용할 수 있어요."}
+        return {"status": "error", "message": "이 진도표에서는 과목을 바꿀 수 없어요."}
     base = cfg.get("schedule_api", "http://127.0.0.1:5000").rstrip("/")
     req = urllib.request.Request(f"{base}/api/{action}", data=json.dumps(body).encode("utf-8"),
                                  headers={"Content-Type": "application/json"}, method="POST")
@@ -867,6 +872,9 @@ class Handler(self_update.Tracked, BaseHTTPRequestHandler):
                                     value.get("message", "") if isinstance(value, dict) else "")
             except Exception:
                 pass
+        if isinstance(value, dict) and value.get("message") == SCHEDULE_KEY_ERROR:
+            print(f"[schedule] {SCHEDULE_KEY_ERROR}", file=sys.stderr)
+            value = {**value, "message": SCHEDULE_KEY_NOTICE}
         self._send(code, json.dumps(value, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def _send_audio(self, path: pathlib.Path) -> None:
@@ -1124,7 +1132,7 @@ class Handler(self_update.Tracked, BaseHTTPRequestHandler):
             try:
                 import supabase_schedule
                 if load_config().get("schedule_backend", "supabase") != "supabase":
-                    return self._json({"status": "error", "message": "과목 바꾸기는 Supabase 진도표에서만 사용할 수 있어요."}, 400)
+                    return self._json({"status": "error", "message": "이 진도표에서는 과목을 바꿀 수 없어요."}, 400)
                 return self._json({"status": "success", "items": supabase_schedule.subject_names()})
             except (ValueError, RuntimeError, urllib.error.URLError, OSError) as exc:
                 return self._json({"status": "error", "message": str(exc) or "과목 목록을 불러오지 못했어요."}, 502)

@@ -381,6 +381,9 @@ def test_skills_ranking_bundle_first_skips_solved_and_shelved(issue_repos):
 
 
 def test_next_falls_back_to_s8_and_spreads_workers(issue_repos):
+    first = claim(issue_repos["a"], "--next", "--check").stdout
+    skill = first.split("S8 (")[1].split(")")[0]
+    assert f"S8 ({skill})" not in claim(issue_repos["a"], "--next", "--check", "--not-skill", skill, "x").stdout  # 빼 달라는 스킬
     r = claim(issue_repos["a"], "--next", "--name", "w1")
     assert r.returncode == 0 and "S8 (teacherlesson-assistant)" in r.stdout, r.stdout
     assert g(issue_repos["a"], "branch", "--show-current") == "task/S8-teacherlesson-assistant"

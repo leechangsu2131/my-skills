@@ -1,0 +1,79 @@
+import unittest
+
+import ai_web
+import gemini_web as g
+
+
+class FakeTab:
+    def __init__(self, url="https://accounts.google.com/v3/signin/challenge/pwd", body="", email="school-test@example.invalid"):
+        self.url, self.body, self.email = url, body, email
+        self.password = ""
+        self.inserts = []
+
+    def js(self, expression, **kwargs):
+        if expression == "location.href":
+            return self.url
+        if "document.body?.innerText" in expression:
+            return self.body
+        if "?.value" in expression and "Passwd" in expression:
+            return self.password
+        if "input[name=\"Passwd\"]" in expression or "input[name=Passwd]" in expression:
+            return True
+        if "#identifierId" in expression:
+            return False
+        if "data-identifier" in expression:
+            return self.email
+        if "value.length" in expression:
+            return len(self.password)
+        return False
+
+    def call(self, method, params=None):
+        if method == "Input.insertText":
+            self.inserts.append(params["text"])
+            self.password = params["text"]
+
+
+class AIWebTests(unittest.TestCase):
+    def test_two_step_waits_instead_of_becoming_failure(self):
+        self.assertTrue(ai_web.is_two_step("https://accounts.google.com/challenge/dp", "휴대전화에서 예를 누르세요"))
+        self.assertEqual(ai_web.google_step(FakeTab("https://accounts.google.com/challenge/dp", "휴대전화에서 예를 누르세요"), "school-test@example.invalid", "unused", set()), "휴대전화 확인 기다림")
+
+    def test_password_is_entered_once(self):
+        tab, done = FakeTab(body="school-test@example.invalid"), set()
+        self.assertEqual(ai_web.google_step(tab, tab.email, "fake-test-password", done), "비밀번호 넣음")
+        self.assertEqual(ai_web.google_step(tab, tab.email, "fake-test-password", done), "비밀번호 화면")
+        self.assertEqual(tab.inserts, ["fake-test-password"])
+
+    def test_different_account_password_screen_is_not_filled(self):
+        tab = FakeTab(body="other-test@example.invalid", email="other-test@example.invalid")
+        with self.assertRaisesRegex(g.GeminiWebError, "계정이 다릅니다"):
+            ai_web.google_step(tab, "school-test@example.invalid", "fake-test-password", set())
+        self.assertEqual(tab.inserts, [])
+
+    def test_captcha_stops(self):
+        tab = FakeTab(url="https://accounts.google.com/signin/v2/challenge/recaptcha", body="보안 문자를 입력하세요")
+        with self.assertRaisesRegex(g.GeminiWebError, "CAPTCHA"):
+            ai_web.google_step(tab, "school-test@example.invalid", "unused", set())
+
+    def test_prompt_must_match_before_send(self):
+        self.assertTrue(ai_web.prompt_matches("질문\n표", "질문\n표"))
+        self.assertTrue(ai_web.prompt_matches("질문\n표", "질문\n표\n"))
+        self.assertFalse(ai_web.prompt_matches("질문 표", "질문\n표"))
+
+    def test_answer_completion_requires_idle_stability(self):
+        self.assertFalse(ai_web.answer_complete(True, True, 8))
+        self.assertFalse(ai_web.answer_complete(False, True, 2.9))
+        self.assertTrue(ai_web.answer_complete(False, True, 3))
+        self.assertFalse(ai_web.answer_complete(False, False, 8))
+
+    def test_limit_message_is_preserved(self):
+        line = "You've reached your usage limit. Try again later."
+        self.assertEqual(ai_web.limit_text("안내\n" + line + "\n다른 글"), line)
+        self.assertIsNone(ai_web.limit_text("성장의 한도는?\n전력의 한도가 온다", "성장의 한도는?", "전력의 한도가 온다"))
+
+    def test_answer_removes_site_heading_and_keeps_table(self):
+        self.assertEqual(ai_web.clean_answer("Grok\n\n| 1+1 | 2 |", "grok"), "| 1+1 | 2 |")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -100,3 +100,8 @@ test("말소리가 없는 조각은 정리하지 않는다", async () => {
   const s = await begin(() => answer({ kind: "opinion", text: "지어낸 말" }), { speech: false, text: "그럼 확정하겠습니다" });
   assert.equal((await s.chunk(0)).body.items.length, 0); assert.equal(s.calls.length, 0);
 });
+
+test("누구인지 알 수 없는 담당은 비운다", async () => {
+  const s = await begin(() => answer({ kind: "todo", text: "가", who: "본인" }, { kind: "todo", text: "나", who: "선생님" }, { kind: "todo", text: "다", who: "보건 선생님" }));
+  assert.deepEqual((await s.chunk(0)).body.items.map((i) => i.who), ["", "", "보건 선생님"]);
+});

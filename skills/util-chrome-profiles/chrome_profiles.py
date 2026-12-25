@@ -67,6 +67,7 @@ import merge_watch  # noqa: E402
 import uia_fast  # noqa: E402  창 한 번에 읽기(ISSUE-200)
 import remote_mode  # noqa: E402  휴대폰 원격(ISSUE-197)
 import stuck_watch  # noqa: E402  막힌 창 판정(ISSUE-202)
+import off_ui  # noqa: E402  창 다루기는 뒤 스레드 하나에서(ISSUE-244)
 import quiet_view  # noqa: E402  앞으로 안 꺼내고 다시 그리게(ISSUE-209)
 import ask_line  # noqa: E402  세로줄 '답할 것' 한 줄(ISSUE-233)
 import main_gc  # noqa: E402  청소(gc)는 화면 스레드에서만(ISSUE-235)
@@ -446,10 +447,21 @@ def get_clipboard() -> str | None:
 _OWN_CLIP: tuple[str, float] = ("", 0.0)   # 매니저가 마지막으로 넣은 글 — 선생님이 복사한 것과 가리려고(ISSUE-191)
 
 
+def _open_clipboard() -> None:
+    """다른 프로그램(또는 매니저 화면)이 클립보드를 잠깐 열고 있으면 0.5초까지 기다렸다 연다(ISSUE-244)."""
+    for left in range(10, -1, -1):
+        try:
+            return win32clipboard.OpenClipboard()
+        except Exception:
+            if not left:
+                raise
+            time.sleep(0.05)
+
+
 def set_clipboard(text: str) -> None:
     global _OWN_CLIP
     _OWN_CLIP = (text, time.monotonic())
-    win32clipboard.OpenClipboard()
+    _open_clipboard()
     try:
         win32clipboard.EmptyClipboard()
         win32clipboard.SetClipboardText(text, win32clipboard.CF_UNICODETEXT)
@@ -2447,6 +2459,7 @@ def navigate(hwnd: int, url: str, ready=None, timeout: float = 20.0, sent: list 
     """이 창 지금 탭을 url 로(Ctrl+L → 주소창인지 확인 → 붙여넣기 → Enter). ready() 가 참이 될 때까지 기다린다.
     Enter 를 눌렀으면(페이지가 바뀌기 시작했으면) sent 에 True 를 넣는다 — '뒤로' 횟수를 맞추려고.
     클립보드를 쓰므로 부르는 쪽에서 되돌린다."""
+    off_ui.wait_free()
     for attempt in range(3):   # 막 앞으로 온 창은 Ctrl+L 이 늦게 먹을 때가 있다
         if not activate(hwnd):
             return False
@@ -2684,6 +2697,7 @@ def rename_claude_chat(hwnd: int, new_title: str) -> tuple[bool, str]:
     """claude.ai/chat 창 대화 이름 바꾸기: 머리글 '<제목>, 세션 이름 바꾸기' 단추(없으면 옵션 → 이름 바꾸기)
     → 지금 제목이 든 입력칸에 새 제목 → Enter → 단추 이름으로 바뀐 것까지 확인.
     지금 제목이 든 칸을 못 찾으면 쓰지 않는다(채팅 입력칸에 넣고 Enter 로 보내 버리는 사고 방지)."""
+    off_ui.wait_free()
     if not new_title or not activate(hwnd):
         return False, "창을 앞으로 가져오지 못함"
     url = page_url(hwnd) or ""
@@ -2952,7 +2966,7 @@ def set_clipboard_files(paths: list[str]) -> None:
     """탐색기 '복사'처럼 파일 목록(CF_HDROP)을 클립보드에 — 입력칸에 Ctrl+V 하면 claude.ai 가 첨부한다(ISSUE-105)."""
     import struct
     data = struct.pack("IiiII", 20, 0, 0, 0, 1) + ("\0".join(paths) + "\0\0").encode("utf-16-le")
-    win32clipboard.OpenClipboard()
+    _open_clipboard()
     try:
         win32clipboard.EmptyClipboard()
         win32clipboard.SetClipboardData(win32con.CF_HDROP, data)
@@ -3058,6 +3072,7 @@ def type_and_send(hwnd: int, control, text: str, send: bool = True, files: list[
         _typing_interrupted[hwnd] = win32gui.GetForegroundWindow() != hwnd
         return False
 
+    off_ui.wait_free()
     _typing_interrupted.pop(hwnd, None)
     if files:
         why = attach_files(hwnd, control, files)
@@ -8237,11 +8252,11 @@ class Manager(QMainWindow):
 
     def timed(self, name: str, fn, *args, **kwargs):
         """UI 스레드 콜백 실행 시간을 재고 UI_SLOW_MS(80ms) 넘으면 1분에 한 번 로그(ISSUE-139)."""
-        t0 = time.perf_counter()
+        t0, waited = time.perf_counter(), off_ui.waited_ms
         try:
             return fn(*args, **kwargs)
         finally:
-            ms = (time.perf_counter() - t0) * 1000.0
+            ms = (time.perf_counter() - t0) * 1000.0 - (off_ui.waited_ms - waited)   # 화면을 살려 둔 채 기다린 시간은 멈춤이 아님
             if ms > UI_SLOW_MS:
                 if self.__dict__.get("_auto_restarting") or self.__dict__.get("_manual_restarting"):
                     name += "(다시 켜는 중)"   # 손을 뗐을 때 스스로 닫는 1초 — 쓰는 중의 멈춤이 아님(ISSUE-201)
@@ -9308,7 +9323,7 @@ class Manager(QMainWindow):
                     or self.launch_queue or self.pending_continue or self.pending_send or self.pending_assign
                     or self.pending_url or self.project_start_keys or getattr(self, "pending_idle_assign", None)
                     or getattr(self, "_assign_queue", None) or getattr(self, "_assign_sending", False)
-                    or getattr(self, "_new_chat_waiting", None) or self.__dict__.get("_goto_job")
+                    or getattr(self, "_new_chat_waiting", None) or self.hands_busy()
                     or getattr(self, "resume_session", None) or getattr(self, "_resume_typing_queue", None)
                     or getattr(self, "_resume_typing_active", None) or getattr(self, "_resume_reply_watch", None))
 
@@ -9337,6 +9352,9 @@ class Manager(QMainWindow):
     def auto_restart(self, manual: bool = False) -> None:
         """새 판으로 다시 켠다: 새 프로세스를 띄우고(앞 판이 끝나길 기다림) 이 판은 저장 뒤 끈다(ISSUE-084).
         manual=True(단추, ISSUE-086)면 사람이 앞에 있으니 끌 때 설정 저장 담당을 넘겨받는다(closeEvent)."""
+        if off_ui.busy():   # 보내는 도중에 끄면 보냈는지 모르게 된다 — 끝나고(ISSUE-244)
+            QTimer.singleShot(300, self, lambda: self.auto_restart(manual))
+            return
         state = "hidden" if not self.isVisible() else "min" if self.isMinimized() else "max" if self.isMaximized() else "normal"
         geo = self.normalGeometry() if self.isMaximized() or self.isMinimized() else self.geometry()
         rect = (geo.x(), geo.y(), geo.width(), geo.height()) if geo.width() > 0 else None
@@ -10357,8 +10375,8 @@ class Manager(QMainWindow):
             if not bubble:
                 return
             now = time.time()
-            if self.restore_due(hwnd, bubble, now):
-                self.press_restore(hwnd, bubble, now)
+            if off_ui.on_ui(lambda: self.restore_due(hwnd, bubble, now)):
+                off_ui.on_ui(lambda: self.press_restore(hwnd, bubble, now))
             time.sleep(0.5)
 
     def finish_project_start_mode(self, keys, attempt=0, close: bool = True, need: str = "claude.ai/project/",
@@ -10951,21 +10969,24 @@ class Manager(QMainWindow):
         capture_work_ms = (time.perf_counter() - tick_started) * 1000.0 - sync_ms
         now_dt = datetime.now()
         self.check_pauses(now_dt)
-        self.auto_close_paused(now)
-        self.step_one_by_one(now)
+        if not self.hands_busy():   # 글을 넣는 중인 창을 닫거나 가리지 않게(ISSUE-244)
+            self.auto_close_paused(now)
+            self.step_one_by_one(now)
         self.update_pause_summary(now_dt)
         self.update_minimized()
         self.update_render_hint()
         for key, deadline in list(self.pending_continue.items()):   # 창이 끝내 안 뜨거나 기한 지난 '이어서'는 알리고 치움
             if now > deadline:
                 self._expire_pending_continue(key, "창이 안 뜨거나 대화를 못 읽음")
-        self.check_restore_bubbles(now)
+        if not self.hands_busy():
+            self.check_restore_bubbles(now)
         self._auto_report_new_failures(now_dt)
         self.log_state(now)
         dashboard_started = time.perf_counter()
         dash_parts = [0.0, 0.0, 0.0]   # 단추 처리 · 상태 만들기 · 넘기기 — 가끔 0.9초인 까닭을 가르려고(ISSUE-223)
         if self.dashboard and self.dashboard.running:
-            self.handle_dashboard_actions()
+            if not self.dashboard.actions.empty() and not off_ui.busy():
+                QTimer.singleShot(0, self, self._dashboard_actions_soon)   # 감시 안에서 하면 보내는 동안 감시가 쉰다(ISSUE-244)
             dash_parts[0] = (time.perf_counter() - dashboard_started) * 1000.0
             if now - self._dashboard_at >= 2:
                 self._dashboard_at = now
@@ -13244,6 +13265,24 @@ class Manager(QMainWindow):
             out.append({"cmd": cmd, "ok": bool(argv), "why": why})
         return out
 
+    @staticmethod
+    def _in_claude_tab_off_ui(hwnd: int, go) -> tuple[bool, str]:
+        """뒤 스레드에서 그 창의 Claude 탭에 go() 를 하고, 클립보드와 쓰던 창을 되돌린다(ISSUE-244)."""
+        def work() -> tuple[bool, str]:
+            previous = win32gui.GetForegroundWindow()
+            old_clip = get_clipboard()
+            try:
+                return run_in_claude_tab(hwnd, go)
+            finally:
+                time.sleep(0.2)
+                if old_clip is not None:
+                    set_clipboard(old_clip)
+                keep_foreground(previous)
+        try:
+            return off_ui.run(work)
+        except Exception as exc:   # 화면 자동화 실패는 결과 줄로만
+            return False, type(exc).__name__
+
     def reply_from_dashboard(self, hwnd: int, text: str, url: str, files: list[str] | None = None, send: bool = True,
                              retry: bool = False) -> bool:
         """현황판 카드에서 쓴 답을 그 대화에 보낸다(ISSUE-030 ①·ISSUE-013 ③). 쓸 때 보던 대화(url)와 지금 대화가
@@ -13268,17 +13307,8 @@ class Manager(QMainWindow):
                     return False, INTERRUPTED
                 return False, "입력칸에 못 넣음" + (" (파일 첨부 — automation.log '파일 첨부')" if files else "")
             return True, ""
-        previous = win32gui.GetForegroundWindow()
-        old_clip = get_clipboard()
-        try:
-            ok, err = run_in_claude_tab(hwnd, go)
-        except Exception as exc:   # 화면 자동화 실패는 결과 줄로만
-            ok, err = False, type(exc).__name__
-        finally:
-            time.sleep(0.2)
-            if old_clip is not None:
-                set_clipboard(old_clip)
-            keep_foreground(previous)
+        ok, err = self._in_claude_tab_off_ui(hwnd, go)
+        self._note_hands("답 보내는", hwnd)
         if retry and not ok and err in (INTERRUPTED, NOT_FRONT):
             automation_log("답 보내기 다시 기다림 (ISSUE-207)", [f"{label} — {len(text)}자"
                                                           + (f" ({err})" if err == NOT_FRONT else "")])
@@ -13446,6 +13476,20 @@ class Manager(QMainWindow):
         automation_log("명령 창 끝 알림", [f"[{profile}] {cmd[:40]} 코드 {code} → {outcome} (ISSUE-176)"])
         if ok and send:
             confirm_signal(176, f"명령 창 결과 보냄: {profile}")
+
+    def hands_busy(self) -> bool:
+        """창을 앞으로 꺼내 다루는 일(맡기기·답 보내기·이름 바꾸기·대화로 가기)이 도는 중 — 다른 창 일은 다음 차례에."""
+        return off_ui.busy() or self.__dict__.get("_goto_job") is not None
+
+    def _dashboard_actions_soon(self) -> None:
+        if not off_ui.busy() and self.dashboard and self.dashboard.running:
+            self.timed("dashboard_actions", self.handle_dashboard_actions)
+
+    def _note_hands(self, what: str, hwnd: int) -> None:
+        """창을 다루는 동안 화면이 얼마나 멈췄나 — 고침이 버티는지 기록으로 본다(ISSUE-244)."""
+        if off_ui.last_took_ms >= 1000:
+            confirm_signal(244, f"{what} 동안 화면 안 멈춤: {self.label(hwnd).partition(' (')[0]} · 창 다루기 "
+                                f"{off_ui.last_took_ms / 1000:.1f}초 · 화면 최대 {off_ui.last_gap_ms:.0f}ms", cooldown=0)
 
     def handle_dashboard_actions(self) -> None:
         """현황판 단추(서버 스레드가 대기열에 넣은 것)를 화면 스레드에서 처리."""
@@ -13707,7 +13751,9 @@ class Manager(QMainWindow):
             automation_log("유휴 대기 건너뜀", [f"hwnd={hwnd} — 창 닫힘"])
             if on_giveup:
                 on_giveup()
-        elif user_idle_seconds() >= idle_seconds and self.__dict__.get("_goto_job") is None:   # 다른 창이 대화로 가는 중이면 끝난 뒤
+        elif getattr(self, "_defer_save", False):   # 20초 읽기 처리 중 — 그 안에서 창을 다루면 처리가 겹친다(ISSUE-244)
+            QTimer.singleShot(0, lambda: self.when_idle(hwnd, fn, tries, idle_seconds, max_wait, on_giveup))
+        elif user_idle_seconds() >= idle_seconds and not self.hands_busy():   # 다른 창이 대화로 가는 중이면 끝난 뒤
             fn()
         elif tries < max_wait:
             QTimer.singleShot(1000, lambda: self.when_idle(hwnd, fn, tries + 1, idle_seconds, max_wait, on_giveup))
@@ -14060,46 +14106,48 @@ class Manager(QMainWindow):
                 automation_log("새 대화 건너뜀", [f"{self.label(hwnd)} — {project_why}"])
                 return
         before = self.windows[hwnd].get("chat_url") or ""   # 맡기기 전에 보던 대화 — 새 대화로 잘못 잡지 않게
-        previous = win32gui.GetForegroundWindow() if send else 0
-        assign_started = time.monotonic()
-        old_clip = get_clipboard()
         progress = None if quiet else self.progress(f"{label}: 새 대화 열고 첫 메시지 넣는 중…", 1)
-        why = ""
+
+        def work() -> tuple[str | None, str]:   # 뒤 스레드에서 — 화면 것은 off_ui.on_ui 로만(ISSUE-244)
+            previous = win32gui.GetForegroundWindow() if send else 0
+            assign_started = time.monotonic()
+            old_clip = get_clipboard()
+            try:
+                url, why = self.reach_project(hwnd, pname, {}, force_list=not bool(pname), group=group)
+                if not url:   # 입력칸 전에 멈춤 — 작업반장이 같은 초안을 다시 보낼 수 있게(ISSUE-108)
+                    return url, why if "글은 안 넣음" in why else why + " · 글은 안 넣음"
+                hit = find_input(hwnd)
+                end = time.monotonic() + 8
+                while not hit and time.monotonic() < end:
+                    dismiss_popups(hwnd)
+                    time.sleep(0.5)
+                    hit = find_input(hwnd)
+                if not hit:
+                    return url, f"프로젝트 입력칸을 못 찾음({(page_url(hwnd) or '')[:60]})"
+                if type_and_send(hwnd, hit[0], message, send=send, files=files):
+                    return url, ""
+                if _typing_interrupted.get(hwnd):
+                    return url, INTERRUPTED
+                return url, "프로젝트 입력칸에 글을 못 넣음" + (" (파일 첨부 — automation.log '파일 첨부')" if files else "")
+            finally:
+                try:
+                    if old_clip is not None:
+                        set_clipboard(old_clip)
+                finally:
+                    if send and previous and win32gui.GetForegroundWindow() != previous:
+                        keep_foreground(previous)
+                        automation_log("화면 앞 (ISSUE-202)", [f"보내기 {label.partition(' (')[0]} {time.monotonic() - assign_started:.1f}초"])
+        url = None
         try:
             if progress is not None:
                 self.pump(progress, 0)
-            url, why = self.reach_project(hwnd, pname, {}, force_list=not bool(pname), group=group)
-            if not url and "글은 안 넣음" not in why:   # 입력칸 전에 멈춤 — 작업반장이 같은 초안을 다시 보낼 수 있게(ISSUE-108)
-                why += " · 글은 안 넣음"
-            if url:
-                hit = find_input(hwnd)
-                end = time.monotonic() + 8
-                while not hit and time.monotonic() < end:   # 화면 스레드는 이벤트를 처리하며 기다린다(ISSUE-202)
-                    dismiss_popups(hwnd)
-                    wait = QEventLoop()
-                    QTimer.singleShot(500, wait.quit)
-                    wait.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
-                    hit = find_input(hwnd)
-                if not hit:
-                    why = f"프로젝트 입력칸을 못 찾음({(page_url(hwnd) or '')[:60]})"
-                elif type_and_send(hwnd, hit[0], message, send=send, files=files):
-                    pass
-                elif _typing_interrupted.get(hwnd):
-                    why = INTERRUPTED
-                else:
-                    why = "프로젝트 입력칸에 글을 못 넣음" + (" (파일 첨부 — automation.log '파일 첨부')" if files else "")
+            url, why = off_ui.run(work)
         except Exception as exc:   # 화면 자동화 실패는 알림으로만
             why = f"오류 {type(exc).__name__}"
         finally:
-            try:
-                if progress is not None:
-                    progress.close()
-                if old_clip is not None:
-                    set_clipboard(old_clip)
-            finally:
-                if send and previous and win32gui.GetForegroundWindow() != previous:
-                    keep_foreground(previous)
-                    automation_log("화면 앞 (ISSUE-202)", [f"보내기 {label.partition(' (')[0]} {time.monotonic() - assign_started:.1f}초"])
+            if progress is not None:
+                progress.close()
+        self._note_hands("맡기는", hwnd)
         if retry and why == INTERRUPTED:
             automation_log("맡기기 다시 기다림 (ISSUE-207)", [f"{label} — {item_key[:60]}"])
             self.dashboard_note(hwnd, f"📌 {label}: 보내는 중에 다른 창으로 넘어가 멈춤 — 손을 떼시면 다시 보냄(30분까지 기다림)", done=False)
@@ -14230,7 +14278,7 @@ class Manager(QMainWindow):
     def goto_chat_from_dashboard(self, hwnd: int, url: str, quiet: bool = False) -> None:
         """현황판 카드 대화 목록 [가기](ISSUE-049): 그 창을 그 대화로. 지금 탭이 Claude 가 아니면 Claude 탭에서.
         quiet(작업반장이 시킨 것)면 끝나고 쓰던 창으로 되돌린다(ISSUE-202). 페이지가 뜨는 것은 뒤 스레드에서 기다린다(ISSUE-201)."""
-        if self.__dict__.get("_goto_job") is not None:   # 앞의 가기가 끝난 뒤에 — 두 창이 서로 앞으로 오지 않게
+        if self.hands_busy():   # 앞의 가기·보내기가 끝난 뒤에 — 두 창이 서로 앞으로 오지 않게
             QTimer.singleShot(500, lambda: self.goto_chat_from_dashboard(hwnd, url, quiet))
             return
         previous = win32gui.GetForegroundWindow() if quiet else 0
@@ -14283,9 +14331,10 @@ class Manager(QMainWindow):
             chat_url["u"] = page_url(hwnd)
             return rename_claude_chat(hwnd, title)
         try:   # 지금 탭이 대화가 아니면 Claude 대화 탭으로 잠깐 바꿔서(ISSUE-042)
-            ok, err = run_in_claude_tab(hwnd, do, need=("claude.ai",) if url else ("claude.ai/chat/",))
+            ok, err = off_ui.run(lambda: run_in_claude_tab(hwnd, do, need=("claude.ai",) if url else ("claude.ai/chat/",)))
         except Exception as exc:
             ok, err = False, type(exc).__name__
+        self._note_hands("이름 바꾸는", hwnd)
         if ok:
             self.rename_saved_chat(self.windows.get(hwnd, {}).get("key"), chat_url.get("u"), title)
             if automatic and chat_url.get("u"):
@@ -16796,6 +16845,8 @@ class Manager(QMainWindow):
 
     def resume_tick(self, now: float | None = None) -> None:
         """1초 확인 타이머: 이어 갈 창을 20초 스캔 없이 바로 읽고, 못 읽으면 2초 뒤부터 5초 간격으로 깨운다(ISSUE-179)."""
+        if self.hands_busy():   # 1초 뒤에 다시 — 글을 넣는 창을 가리지 않게(ISSUE-244)
+            return
         now = time.time() if now is None else now
         if self._resume_reply_watch:
             self._check_resume_reply_watch(now)
@@ -19329,7 +19380,7 @@ class Manager(QMainWindow):
             if timer is not None:
                 timer.stop()
             return
-        if self.__dict__.get("_goto_job") is not None:   # 다른 창이 대화로 가는 중 — 다음 차례에(ISSUE-201)
+        if self.hands_busy():   # 다른 창이 대화로 가거나 글을 넣는 중 — 다음 차례에(ISSUE-201·244)
             return
         ts = time.time() if now is None else float(now)
         questions = getattr(self, "_queued_questions", {})
@@ -19781,16 +19832,18 @@ class Manager(QMainWindow):
     def _prepare_assign_window(self, hwnd: int, url: str = "") -> str:
         """맡기기 전에 창을 살핀다. '' = 넣어도 됨, '답하는 중' = 나중에, 그 밖 = 못 하는 까닭(글은 안 넣음).
         url 이 있으면 그 대화로 먼저 옮긴다 — 그 계정이 다른 대화를 보고 있거나 방금 연 창이 보통이다."""
-        try:
+        def work() -> str:
             if is_streaming(hwnd):   # 일하는 창을 다른 대화로 옮기지 않는다
                 return "답하는 중"
             if url and extract_chat_url(page_url(hwnd) or "") != url:
                 ok, err = run_in_claude_tab(hwnd, lambda: self.open_chat_in_tab(hwnd, url), need=("claude.ai",))
                 if not ok:
                     return f"{err or '그 대화로 가지 못함'} · 글은 안 넣음"
+            return ""
+        try:
+            return off_ui.run(work)
         except Exception as exc:
             return f"창을 읽지 못함({type(exc).__name__}) · 글은 안 넣음"
-        return ""
 
     def _confirm_assign_line(self, name: str, started_at: float, now: float) -> None:
         elapsed = max(0, int(round(now - started_at)))
@@ -20112,7 +20165,7 @@ class Manager(QMainWindow):
                 timer.stop()
             return
 
-        if getattr(self, "_assign_sending", False) or self._reply_queue_busy(ts):
+        if getattr(self, "_assign_sending", False) or self.hands_busy() or self._reply_queue_busy(ts):
             return
         from send_queue import STREAMING_RETRY_SECONDS
         idle = user_idle_seconds() if idle_seconds is None else float(idle_seconds)
@@ -20380,6 +20433,7 @@ class Manager(QMainWindow):
         composing = bool(card.is_composing()) if card is not None else False
         global_busy = (
             getattr(self, "_assign_sending", False)
+            or self.hands_busy()
             or getattr(self, "_reply_sending", False)
             or bool(rq is not None and getattr(rq, "_sending_url", None))
         )
@@ -21529,6 +21583,8 @@ class Manager(QMainWindow):
 
     def _on_clipboard_copied(self) -> None:
         """Claude 창에서 복사한 글과 그 대화를 기억한다. 매니저가 넣은 글은 뺀다."""
+        if off_ui.busy():   # 매니저가 넣는 중 — 여기서 클립보드를 열면 붙여넣기가 빗나간다(ISSUE-244)
+            return
         try:
             hwnd = _user32.GetAncestor(win32gui.GetForegroundWindow(), 2)
             st = self.windows.get(hwnd)
@@ -21613,7 +21669,7 @@ class Manager(QMainWindow):
     def _deliver_shell_results(self) -> None:
         """손을 뗀 사이, 끝난 결과를 복사해 온 대화 입력칸에 넣는다(보내지 않음). 같은 대화의 다른 명령이 돌면 기다렸다 함께."""
         waiting = [r for r in self._shell_results if not r.tried]
-        if not waiting or user_idle_seconds() < TYPING_IDLE or getattr(self, "_reply_sending", False):
+        if not waiting or user_idle_seconds() < TYPING_IDLE or getattr(self, "_reply_sending", False) or self.hands_busy():
             return
         busy = self.shell_tracker.running_urls()
         for url in dict.fromkeys(r.url for r in waiting):
@@ -21684,17 +21740,7 @@ class Manager(QMainWindow):
             if not hit or not append_to_input(hwnd, hit[0], text):
                 return False, "입력칸에 들어간 것을 확인 못 함"
             return True, ""
-        previous = win32gui.GetForegroundWindow()
-        old_clip = get_clipboard()
-        try:
-            ok, err = run_in_claude_tab(hwnd, go)
-        except Exception as exc:   # 화면 자동화 실패는 결과 줄로만
-            ok, err = False, type(exc).__name__
-        finally:
-            time.sleep(0.2)
-            if old_clip is not None:
-                set_clipboard(old_clip)
-            keep_foreground(previous)
+        ok, err = self._in_claude_tab_off_ui(hwnd, go)
         automation_log("명령 창 결과 넣기", [f"{'성공' if ok else '실패'} {label} — {len(group)}개 {len(text)}자"
                                         + (f" ({err})" if err else "") + " (ISSUE-191)"])
         if ok:
@@ -23401,7 +23447,8 @@ class Manager(QMainWindow):
 
     def reach_project(self, hwnd: int, name: str, moved: dict, force_list: bool = False,
                       group: str | None = None) -> tuple[str | None, str]:
-        """그룹 고정 → 저장 이름 → 프로젝트 목록 순서로 모호하지 않은 프로젝트에 들어간다."""
+        """그룹 고정 → 저장 이름 → 프로젝트 목록 순서로 모호하지 않은 프로젝트에 들어간다.
+        맡기기는 이것을 뒤 스레드에서 부른다 — 설정 저장·체크 상자 같은 화면 것은 off_ui.on_ui 로만(ISSUE-244)."""
         self.settle_restore(hwnd)   # 비정상 종료 뒤 '새 탭 + 복원 작은 창' — 먼저 복구(ISSUE-108)
         url = page_url(hwnd) or ""
         if "claude.ai" not in url and not is_blank_page(url):
@@ -23415,7 +23462,7 @@ class Manager(QMainWindow):
             used_claude = bool(st) and self.sid(st["key"]) in self.cfg.get("claude_sids", [])
             if not is_blank_page(url) and not used_claude:
                 return None, "claude.ai 창이 아님(이 프로필은 claude.ai 를 쓴 적이 없어 건드리지 않음)"
-            if self.max_box.isChecked():
+            if off_ui.on_ui(self.max_box.isChecked):
                 maximize(hwnd, only_small=True)
             if not is_blank_page(url):   # 다른 사이트였으면 끝나고 돌아올 수 있게 기록(빈 새 탭은 기록 안 함 — 클로드에 그대로 둠)
                 moved.setdefault(hwnd, [url, 0])
@@ -23429,8 +23476,8 @@ class Manager(QMainWindow):
             if not ok:
                 return None, not_reached_reason(hwnd, bool(sent))
             url = page_url(hwnd) or ""
-        self.remember_claude(hwnd)
-        if self.max_box.isChecked():
+        off_ui.on_ui(lambda: self.remember_claude(hwnd))
+        if off_ui.on_ui(self.max_box.isChecked):
             maximize(hwnd, only_small=True)
         left = dismiss_popups(hwnd)
         if left:
@@ -23462,7 +23509,7 @@ class Manager(QMainWindow):
             if fixed:
                 return None, f"고정한 '{saved_title}' 프로젝트로 못 감" + ("" if sent else " — 창을 앞으로 못 가져옴")
             saved_map.pop(saved_title, None)  # 무효 ID만 정리하고 목록에서 다시 고른다
-            self.save()
+            off_ui.on_ui(self.save)
         record = moved.setdefault(hwnd, [url, 0])
         sent: list = []
         ok = navigate_again(hwnd, PROJECTS_URL, sent)
@@ -23474,7 +23521,7 @@ class Manager(QMainWindow):
             return None, why
         project_url, title = target
         if st:
-            self.save_project_id(st["key"], title, project_url)
+            off_ui.on_ui(lambda: self.save_project_id(st["key"], title, project_url))
         sent = []
         ok = navigate(hwnd, project_url, sent=sent,
                       ready=lambda: _by_name(hwnd, INSTR_EDIT_BUTTON, "ButtonControl"))
@@ -23811,12 +23858,14 @@ class Manager(QMainWindow):
     def windows_shutdown_started(self) -> None:
         """PC 를 끄거나 다시 켜는 것도 직접 끈 것으로 — 다음에 켰을 때 저절로 뜨지 않게(선생님 12-23).
         곧 강제로 끝날 수 있어 창이 닫히길 기다리지 않고 바로 적는다. 2분 뒤에도 살아 있으면 끄기를 취소한 것."""
+        self._pc_shutdown = True
         self._mark_user_close()
         if getattr(self, "_keep_alive_started", False):
             automation_log("매니저 끔 (ISSUE-168)", ["PC 를 끄거나 다시 켬"])
         QTimer.singleShot(120_000, self, self._windows_shutdown_cancelled)
 
     def _windows_shutdown_cancelled(self) -> None:
+        self._pc_shutdown = False
         if not getattr(self, "_keep_alive_started", False):
             return
         try:
@@ -23825,6 +23874,10 @@ class Manager(QMainWindow):
             diag_log.record_event("manager_marker_start_failed", component="manager", error_type=type(exc).__name__)
 
     def closeEvent(self, event):
+        if off_ui.busy() and not getattr(self, "_pc_shutdown", False):   # 보내던 것을 마저 하고 닫는다(보통 몇 초, ISSUE-244)
+            event.ignore()
+            QTimer.singleShot(300, self, self.close)
+            return
         self._mark_user_close()
         if getattr(self, "_keep_alive_started", False):
             automation_log("매니저 끔 (ISSUE-168)", ["새 판으로 다시 켜려고" if self._auto_restarting else

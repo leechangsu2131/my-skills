@@ -3,6 +3,7 @@
 > [KNOWHOW.md](../KNOWHOW.md) 에서 뺀 긴 요령. 이 주제를 고칠 때만 읽는다. 한 줄 = 규칙 + (→ [ISSUES.md](../ISSUES.md) 번호). 고쳐 쓴다.
 
 ## 느림·화면 멈춤
+- **창을 앞으로 꺼내 다루는 새 기능은 `off_ui.run(work)` 하나로** — 앞 창 기억·클립보드·되돌리기까지 `work` 안에 넣는다(밖에 두면 차례를 기다리던 다음 일이 그 사이에 낀다). 때가 되면 저절로 도는 것은 시작 전에 `hands_busy()` 를 보고 다음 차례로. 화면이 살아 있으니 도는 동안 선생님이 단추를 누를 수 있다고 보고 만든다. 스레드 문제로 의심되면 `OFF_UI_TEST=1` 로 시험 (→ 244)
 - 느린 완료 콜백은 `time.perf_counter` 로 UI 처리·디스크 저장을 나눠 재고, git·창 제목 조회는 `BackgroundCall` 스레드풀 결과를 Qt 신호로 UI 에 반영한다. 결과가 같으면 트리를 다시 그리지 않고 예외 뒤 다음 주기 처리를 유지한다 (→ 152). **창 목록은 `top_windows`(PyDLL)로** — `win32gui.EnumWindows` 콜백은 창 수백 개마다 GIL 을 다시 기다려 뒤 스레드가 바쁘면 3ms → 500ms, 전체 코드 `compile`·페이지 뜨기 기다리기(`navigate`, 최대 20초 → `timeout=0` 뒤 `wait_chat_ready` 를 `BackgroundCall` 로)도 화면 스레드 금지. **`data_dir` 는 `data_paths` 것**(`skill_env` 것은 부를 때마다 .env 해석 14ms) **공유 파일 쓰기는 `atomic_file.write_text`**(OneDrive 안에 `.tmp` 를 만들면 개당 140ms). 어디가 느린지는 py-spy `record --nonblocking` 으로 켜진 매니저를 읽어 찾는다 (→ 201). **화면 스레드에서 UIA 금지** — 창마다 `FindFirst(Descendants)` 한 번이 25~480ms(`dialog_pause_text` 가 20초마다 1초 굳힘 → 뒤 스레드 `pause_line`) 느리면 `scan_done 단계` 줄의 단계별 ms 부터 (→ 181)
 - UI 스레드에서 몇 초 기다려야 하면 `time.sleep` 만 하지 말고 `processEvents(ExcludeUserInputEvents)` 를 섞는다 (→ 156). 되풀이되는 글 판정은 `lru_cache`(글 끝부분만 열쇠로) 카드마다 부르는 함수에서 `profile_items()` 로 목록을 새로 만들지 않는다. 시험은 나눠 한꺼번에 돌려도 된다 — `QSettings` 는 `conftest.py` 가 임시 파일로 바꿈 (→ 223)
 - 속도 시험이 걸리면 한계를 늘리지 말고, 고치기 전 판과 번갈아 여러 번 재서 가운데 값을 견준다 (→ 232)

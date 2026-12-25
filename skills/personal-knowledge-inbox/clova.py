@@ -43,6 +43,39 @@ class NeedLogin(ClovaError):
     pass
 
 
+def _quiet_window():
+    """창을 화면 안 가리고 다루는 도구(util-ai-delegate). 못 쓰는 PC 면 None — 예전처럼 창이 그냥 뜬다."""
+    folder = str(Path(__file__).resolve().parents[1] / "util-ai-delegate")
+    if folder not in sys.path:
+        sys.path.append(folder)
+    try:
+        import quiet_window
+    except ImportError:
+        return None
+    return quiet_window if quiet_window.qv is not None else None
+
+
+def _port_pid(port: int) -> int:
+    try:
+        rows = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=5).stdout.splitlines()
+        for row in rows:
+            cols = row.split()
+            if len(cols) >= 5 and cols[0].upper() == "TCP" and cols[1].endswith(f":{port}") and cols[3].upper() == "LISTENING":
+                return int(cols[4])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return 0
+
+
+def _window_pid(hwnd: int) -> int:
+    try:
+        import win32process
+        return win32process.GetWindowThreadProcessId(hwnd)[1]
+    except ImportError:
+        return 0
+
+
 def chrome_exe() -> str:
     for c in (os.environ.get("PERSONAL_KNOWLEDGE_INBOX__CHROME") or os.environ.get("CHROME", ""),
               r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -121,8 +154,10 @@ class Clova:
     # ── 열고 닫기 ──
     def open(self) -> "Clova":
         cdp_tab.CDP_HTTP = f"http://127.0.0.1:{self.port}"
+        quiet = _quiet_window()
         if not _up(self.port):
             self.profile.mkdir(parents=True, exist_ok=True)
+            caught = quiet.catch(lambda h: bool(self.launched and _window_pid(h) == self.launched.pid), 30) if quiet else None
             self.launched = subprocess.Popen([chrome_exe(), "--remote-debugging-address=127.0.0.1", f"--remote-debugging-port={self.port}",
                                               f"--user-data-dir={self.profile}", "--no-first-run", "--no-default-browser-check",
                                               "--window-size=1280,1000", HOME])
@@ -131,8 +166,18 @@ class Clova:
                 if time.time() > end:
                     raise ClovaError("전용 크롬이 뜨지 않았어요.")
                 time.sleep(1)
+            if caught:
+                caught.wait(2)
         tabs = [t for t in cdp_tab.list_tabs() if "clovanote.naver.com" in t.get("url", "") or "nid.naver.com" in t.get("url", "")]
-        self.t = _Tab(tabs[0]["id"]) if tabs else _Tab(cdp_tab.Tab.new(HOME, background=False).target_id)
+        tab_id = tabs[0]["id"] if tabs else cdp_tab.Tab.new(HOME).target_id
+        hwnd = self._hwnd(quiet) if quiet else 0
+        if hwnd:
+            quiet.draw(hwnd)
+        try:
+            self.t = _Tab(tab_id, attach_timeout=6)
+        except TimeoutError:   # 다른 탭 뒤에서 잠든 탭
+            self._wake(tab_id, quiet, hwnd)
+            self.t = _Tab(tab_id)
         self.t.call("Page.navigate", {"url": HOME})
         self.t.wait_ready(extra=3)
         href = self.t.js("location.href", await_promise=False) or ""
@@ -145,6 +190,33 @@ class Clova:
         self.ws = m.group(1)
         self._grab_headers()
         return self
+
+    def _hwnd(self, quiet) -> int:
+        """이 전용 크롬의 창(못 찾으면 0)."""
+        pid = self.launched.pid if self.launched else _port_pid(self.port)
+        return next((h for h in quiet._chrome_hwnds() if pid and _window_pid(h) == pid), 0)
+
+    def _wake(self, tab_id: str, quiet, hwnd: int) -> None:
+        """잠든 탭을 깨운다. 그때 창이 앞으로 나오면 바로 쓰던 창으로 되돌린다."""
+        before = quiet.win32gui.GetForegroundWindow() if quiet else 0
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/activate/{tab_id}", timeout=5).read()
+        except OSError:
+            pass
+        if not hwnd or before == hwnd:   # 사람이 이 창을 쓰는 중이면 그대로 둔다
+            return
+        for _ in range(25):   # 조금 늦게 앞으로 나오기도 한다
+            if before and quiet.win32gui.GetForegroundWindow() == hwnd:
+                quiet.bring_front(before)
+            time.sleep(0.02)
+        quiet.draw(hwnd)
+
+    def reveal(self) -> None:
+        """사람이 로그인할 창을 앞으로."""
+        quiet = _quiet_window()
+        hwnd = self._hwnd(quiet) if quiet else 0
+        if hwnd:
+            quiet.reveal(hwnd)
 
     # ── 자동 로그인 ──
     def _type(self, selector: str, value: str) -> None:
@@ -210,6 +282,8 @@ class Clova:
                 self.t.call("Browser.close", session=False, timeout=5)
             except Exception:  # noqa: BLE001
                 self.launched.terminate()
+        elif quiet := _quiet_window():   # 붙어 쓴 창은 원래 모양으로
+            quiet.restore_all()
 
     def _grab_headers(self) -> None:
         """화면이 API 에 붙이는 note-* 머리말(세션·기기 id)을 한 번 받아 둔다."""

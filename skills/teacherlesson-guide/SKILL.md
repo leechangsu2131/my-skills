@@ -96,6 +96,19 @@ python mapper\map_general_guides_to_sheet.py --subject 국어 --grade 3-2   # �
 - `mapper\sheet_uploader\upload_generated_rows.py` — 만들어 둔 JSON 을 시트에 올림(실행하면 바로 올림).
 - 시트에 붙이기·지난 학기 정리는 `teacherlesson-schedule/semester_rollover.py`.
 
+### 3-A. 나눈 쪽 범위를 행에 채우기 — `mapper\apply_page_ranges.py`
+
+`auto_split.py`(2-A)가 만든 `page_ranges.json` 의 `pdf파일`·`시작페이지`·`끝페이지` 를, 만들어 둔 행 JSON 의 같은 과목·대단원·차시에 채운다. PDF 는 자르지 않는다. 시트에는 올리지 않고 입력 파일도 고치지 않는다.
+
+```powershell
+python mapper\apply_page_ranges.py --ranges "D:\지도서\…\page_ranges.json" --subject 수학 --unit "6단원"   # 미리보기
+python mapper\apply_page_ranges.py --ranges "D:\지도서\…\page_ranges.json" --subject 수학 --unit "6단원" --save
+```
+
+- `--rows-json` 을 안 주면 `mapper\generated_rows\latest_all_rows.json`. `--save` 결과는 같은 폴더의 `<행 파일 이름>_pages.json`(`--out` 으로 바꿈). 올릴 때는 `upload_generated_rows.py --rows-json <그 파일>`(질문 없이 바로 올림).
+- 여러 단원을 채우려면 두 번째부터 `--rows-json` 에 앞서 저장한 파일을 주고 `--out` 으로 새 이름을 정한다.
+- 차시가 하나라도 짝이 안 맞으면 저장하지 않고 종료 코드 2. 맞는 행만 채우려면 `--allow-partial`.
+
 ## 새 출판사·새 지도서는 "노트북 먼저"
 
 나누는 규칙을 새로 만들면 AI 사용량(토큰)이 많이 든다. 규칙이 안 맞는 새 지도서는 먼저:

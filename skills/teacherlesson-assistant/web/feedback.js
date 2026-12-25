@@ -1,4 +1,4 @@
-// 📣 신고·제안 — 위쪽 📣 단추(또는 Ctrl+Alt+G)로 작은 창을 열어 문제 신고·제안을 남긴다. 서버(feedback.py)가 이 PC 데이터 폴더에 저장한다.
+// 📣 신고·제안 — 위쪽 📣 단추(또는 양쪽 Shift → G)로 작은 창을 열어 문제 신고·제안을 남긴다. 서버(feedback.py)가 이 PC 데이터 폴더에 저장한다.
 // 순수 함수(Node 시험)와 화면 코드. 수업 메모·녹음·학생 이름은 보내지 않는다 — 날짜·교시·과목·차시 이름만. 화면 사진은 서버가 찍는다.
 
 const FB_MAX_ERRORS = 20;
@@ -104,8 +104,5 @@ if (typeof document !== 'undefined') {
   };
   const fbBind = () => { const b = document.getElementById('feedbackBtn'); if (b) b.onclick = fbOpen; };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fbBind); else fbBind();
-  document.addEventListener('keydown', e => {
-    if (e.repeat) return;
-    if (e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyG') { e.preventDefault(); fbOpen(); }
-  });
+  if (window.addShortcut) window.addShortcut('KeyG', '📣 신고·제안', fbOpen);   // keys.js 의 단축키 묶음
 }

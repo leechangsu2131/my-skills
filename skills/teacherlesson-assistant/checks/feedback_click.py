@@ -44,8 +44,9 @@ try:
         n = pg.evaluate("m=>{let n=0;document.querySelectorAll('textarea').forEach(t=>{t.value=m;t.dispatchEvent(new Event('input',{bubbles:true}));n++});return n}", MARK)
         op = lambda: pg.evaluate("!!document.querySelector('#fbDialog')?.open")
         pg.click("#feedbackBtn"); ok("F-1", "📣 단추로 창 열림", op()); pg.click("#fbCancel")
-        pg.keyboard.press("Control+Alt+KeyG"); ok("F-1", "Ctrl+Alt+G 로 창 열림", op()); pg.click("#fbCancel")
-        pg.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'ㅎ',code:'KeyG',ctrlKey:true,altKey:true,bubbles:true}))")
+        keys = lambda: (pg.keyboard.down("ShiftLeft"), pg.keyboard.down("ShiftRight"), pg.keyboard.up("ShiftRight"), pg.keyboard.up("ShiftLeft"))
+        keys(); pg.keyboard.press("KeyG"); ok("F-1", "양쪽 Shift → G 로 창 열림", op()); pg.click("#fbCancel")
+        keys(); pg.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'ㅎ',code:'KeyG',bubbles:true}))")
         ok("F-1", "한글 입력 상태(키 이름이 ㅎ)로도 열림", op())
         pg.click("#fbSend"); pg.wait_for_timeout(3000); d = dirs()
         files = sorted(x.name for x in (FB / d[0]).iterdir()) if d else []

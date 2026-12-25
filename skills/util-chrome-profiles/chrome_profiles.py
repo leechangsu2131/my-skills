@@ -11013,9 +11013,21 @@ class Manager(QMainWindow):
 
     def monitor(self):
         tick_started = time.perf_counter()
+        tick_cpu = time.thread_time()
+        stages = []
+        covered = set()   # 안쪽 단계가 따로 적힌 겉 단계 — 같은 시간이 두 번 뽑히지 않게(ISSUE-252)
+
+        def measured(name, callback, *args):
+            started = time.perf_counter()
+            cpu = time.thread_time()
+            result = callback(*args)
+            stages.append((name, (time.perf_counter() - started) * 1000.0,
+                           (time.thread_time() - cpu) * 1000.0))
+            return result
+
         now = time.time()
-        self.sync_windows(now)
-        self._request_window_titles()
+        measured("sync_windows", self.sync_windows, now)
+        measured("창 제목 요청", self._request_window_titles)
         sync_ms = (time.perf_counter() - tick_started) * 1000.0
         fg = foreground_root_window()
         if fg in self.windows and user_idle_seconds() < TYPING_IDLE:
@@ -11026,25 +11038,29 @@ class Manager(QMainWindow):
         last_scroll = getattr(self, "_main_tree_scroll_at", None)
         scrolling_tree = last_scroll is not None and (time.monotonic() - last_scroll) < 1.5
         if not scrolling_tree:
-            self.capture_some(now)
-            self.refresh_work(now)
+            measured("capture_some", self.capture_some, now)
+            measured("refresh_work", self.refresh_work, now)
         capture_work_ms = (time.perf_counter() - tick_started) * 1000.0 - sync_ms
         now_dt = datetime.now()
-        self.check_pauses(now_dt)
+        measured("check_pauses", self.check_pauses, now_dt)
         if not self.hands_busy():   # 글을 넣는 중인 창을 닫거나 가리지 않게(ISSUE-244)
-            self.auto_close_paused(now)
-            self.step_one_by_one(now)
-        self.update_pause_summary(now_dt)
-        self.track_reply_seen()
-        self.update_minimized()
-        self.update_render_hint()
+            measured("auto_close_paused", self.auto_close_paused, now)
+            measured("step_one_by_one", self.step_one_by_one, now)
+        measured("update_pause_summary", self.update_pause_summary, now_dt)
+        measured("track_reply_seen", self.track_reply_seen)
+        measured("update_minimized", self.update_minimized)
+        measured("update_render_hint", self.update_render_hint)
+        part_started = time.perf_counter()
+        part_cpu = time.thread_time()
         for key, deadline in list(self.pending_continue.items()):   # 창이 끝내 안 뜨거나 기한 지난 '이어서'는 알리고 치움
             if now > deadline:
                 self._expire_pending_continue(key, "창이 안 뜨거나 대화를 못 읽음")
+        stages.append(("pending_continue", (time.perf_counter() - part_started) * 1000.0,
+                       (time.thread_time() - part_cpu) * 1000.0))
         if not self.hands_busy():
-            self.check_restore_bubbles(now)
-        self._auto_report_new_failures(now_dt)
-        self.log_state(now)
+            measured("check_restore_bubbles", self.check_restore_bubbles, now)
+        measured("_auto_report_new_failures", self._auto_report_new_failures, now_dt)
+        measured("log_state", self.log_state, now)
         dashboard_started = time.perf_counter()
         dash_parts = [0.0, 0.0, 0.0]   # 단추 처리 · 상태 만들기 · 넘기기 — 가끔 0.9초인 까닭을 가르려고(ISSUE-223)
         if self.dashboard and self.dashboard.running:
@@ -11054,14 +11070,27 @@ class Manager(QMainWindow):
             if now - self._dashboard_at >= 2:
                 self._dashboard_at = now
                 part_started = time.perf_counter()
-                state = self.dashboard_state()
+                self._dashboard_state_parts = ()   # 기억해 둔 결과를 돌려준 바퀴에 지난번 값이 남지 않게
+                state = measured("dashboard_state", self.dashboard_state)
                 dash_parts[1] = (time.perf_counter() - part_started) * 1000.0
+                for name, pair in getattr(self, "_dashboard_state_parts", ()):
+                    stages.append((f"dashboard_state.{name}", *pair))
+                    covered.add("dashboard_state")
                 part_started = time.perf_counter()
-                self.dashboard.set_state(state)
-                self.dashboard.set_chats(self.dashboard_chats())
+                measured("dashboard.set_state", self.dashboard.set_state, state)
+                for name, pair in zip(("json", "잠금"), getattr(self.dashboard, "_last_state_parts", ())):
+                    stages.append((f"set_state {name}", *pair))
+                    covered.add("dashboard.set_state")
+                chats = measured("dashboard_chats", self.dashboard_chats)
+                measured("dashboard.set_chats", self.dashboard.set_chats, chats)
+                for name, pair in zip(("json", "잠금"), getattr(self.dashboard, "_last_chats_parts", ())):
+                    stages.append((f"set_chats {name}", *pair))
+                    covered.add("dashboard.set_chats")
                 dash_parts[2] = (time.perf_counter() - part_started) * 1000.0
         self._monitor_dashboard_ms = (time.perf_counter() - dashboard_started) * 1000.0
         idle_limit = self.idle_spin.value()
+        part_started = time.perf_counter()
+        part_cpu = time.thread_time()
         for hwnd, st in self.windows.items():
             lines = [self.label(hwnd), self._window_title_cache.get(hwnd, "")[:34]]
             status = []
@@ -11098,11 +11127,32 @@ class Manager(QMainWindow):
             new_text = "\n".join(lines)
             if st["item"].text() != new_text:
                 st["item"].setText(new_text)
+        stages.append(("창 글 바꾸기", (time.perf_counter() - part_started) * 1000.0,
+                       (time.thread_time() - part_cpu) * 1000.0))
         elapsed_ms = (time.perf_counter() - tick_started) * 1000.0
+        stats = self.__dict__.setdefault("_stall_252_stats", {"at": now, "count": 0, "max": 0.0, "steps": {}})
+        if elapsed_ms > 200:
+            stats["count"] += 1
+            stats["max"] = max(stats["max"], elapsed_ms)
+            leaf = [row for row in stages if row[0] not in covered]
+            slow_name = max(leaf, key=lambda row: row[1])[0] if leaf else "이름 없음"
+            stats["steps"][slow_name] = stats["steps"].get(slow_name, 0) + 1
+        if now - stats["at"] >= 3600:
+            most = max(stats["steps"], key=stats["steps"].get) if stats["steps"] else "없음"
+            confirm_signal(252, f"한 시간 화면 멈춤: 200ms 넘음 {stats['count']}번 · 최대 {stats['max']:.0f}ms · 가장 잦은 단계 {most}")
+            stats.update(at=now, count=0, max=0.0, steps={})
         if elapsed_ms > UI_SLOW_MS:
             dashboard_ms = getattr(self, "_monitor_dashboard_ms", 0.0)
-            automation_log("monitor 단계", [f"{elapsed_ms:.1f}ms (창 동기화 {sync_ms:.1f}ms, 캡처·작업 {capture_work_ms:.1f}ms, 현황판 {dashboard_ms:.1f}ms, 나머지 {elapsed_ms - sync_ms - capture_work_ms - dashboard_ms:.1f}ms)"
-                                            f" · 현황판 안: 단추 {dash_parts[0]:.0f} 상태 {dash_parts[1]:.0f} 넘김 {dash_parts[2]:.0f}"])
+            slow = sorted((row for row in stages if row[0] not in covered), key=lambda row: row[1], reverse=True)[:3]
+            details = " · ".join(f"{name} {wall:.0f} (일한 시간 {cpu:.0f}ms)" for name, wall, cpu in slow)
+            active = []
+            if getattr(self, "_window_title_refreshing", False): active.append("창 제목 읽기")
+            if getattr(getattr(self, "scanner", None), "busy", False): active.append("TextScanner")
+            if getattr(self, "_numbers_job", None) is not None: active.append("하루 숫자 기록")
+            if getattr(self, "_report_jobs", None): active.append("문제 신고 기록")
+            back = f" · 뒤에서: {', '.join(active)}" if active else ""
+            automation_log("monitor 단계", [f"{elapsed_ms:.1f}ms (일한 시간 {(time.thread_time() - tick_cpu) * 1000.0:.1f}ms; 창 동기화 {sync_ms:.1f}ms, 캡처·작업 {capture_work_ms:.1f}ms, 현황판 {dashboard_ms:.1f}ms, 나머지 {elapsed_ms - sync_ms - capture_work_ms - dashboard_ms:.1f}ms)"
+                                            f" · 오래 걸린 것: {details} · 현황판 안: 단추 {dash_parts[0]:.0f} 상태 {dash_parts[1]:.0f} 넘김 {dash_parts[2]:.0f}{back}"])
 
     def _request_window_titles(self) -> None:
         """창 제목 조회는 창 프로세스 응답을 기다릴 수 있어 스레드풀에서 읽는다."""
@@ -12917,6 +12967,9 @@ class Manager(QMainWindow):
 
     def dashboard_state(self) -> dict:
         """현황판에 보낼 내용: 그룹별 카드 + 맨 위 '내가 할 일'. 매니저가 이미 가진 정보만 쓴다."""
+        parts = []
+        part_started = time.perf_counter()
+        part_cpu = time.thread_time()
         now_dt = datetime.now()
         groups, todo = [], []
         group_keys_map: dict[str, set[str]] = {}
@@ -12940,6 +12993,9 @@ class Manager(QMainWindow):
                            "board": self.board_summary(gname),
                            **self.board_card_extras(gname, cards, todo)})
             groups[-1]["now"] = self.add_group_now(gname, cards, todo)   # 작업표에서 잡은 일(task_now)을 적은 뒤에
+        parts.append(("그룹·카드", (time.perf_counter() - part_started) * 1000.0,
+                      (time.thread_time() - part_cpu) * 1000.0))
+        part_started, part_cpu = time.perf_counter(), time.thread_time()
         spent = [r for _k, _u, r in self.spent_targets(now_dt)] + [r for _k, _h, _u, r in self.spent_open_targets(now_dt)]
         if spent:   # 소진됐다가 풀린 계정(ISSUE-052·077) — 닫힌 것·열린 창 모두 한꺼번에 이어서
             n_int = sum(1 for r in spent if r["state"] == "interrupted")
@@ -12958,6 +13014,9 @@ class Manager(QMainWindow):
             self.save()
         names = {self.sid(c["key"]): (c.get("worker") or c["name"]) for g in groups for c in g["cards"]}
         todo_rows = self.task_rows(work_board.todo_view(todos, names, now_dt), groups, todos)
+        parts.append(("할 일", (time.perf_counter() - part_started) * 1000.0,
+                      (time.thread_time() - part_cpu) * 1000.0))
+        part_started, part_cpu = time.perf_counter(), time.thread_time()
         cand_groups = {r["group"] for r in todo_rows if r["state"] in ("todo", "doing")}
         cands = {}
         for gname in cand_groups:
@@ -12968,6 +13027,9 @@ class Manager(QMainWindow):
             cands[gname] = [{"hwnd": w["hwnd"], "name": self.label(w["hwnd"]), "url": self.windows[w["hwnd"]].get("chat_url") or "",
                              "why": w.get("why", "")}
                             for ws in pool for w in ws if w["hwnd"] in self.windows]
+        parts.append(("후보 창", (time.perf_counter() - part_started) * 1000.0,
+                      (time.thread_time() - part_cpu) * 1000.0))
+        part_started, part_cpu = time.perf_counter(), time.thread_time()
         stuck_rows = [{"key": row["key"], "hwnd": hwnd, "name": row.get("name") or row["key"],
                        "kind": row["stuck"].get("kind", ""), "why": row["stuck"].get("why", ""),
                        "buttons": list(row["stuck"].get("buttons") or []),
@@ -12995,6 +13057,9 @@ class Manager(QMainWindow):
             self.__dict__.get("dashboard_state"),
         )
         self._state_cache = (time.monotonic(), getattr(self, "_dashboard_at", 0.0), sig, result)
+        parts.append(("요약·이력", (time.perf_counter() - part_started) * 1000.0,
+                      (time.thread_time() - part_cpu) * 1000.0))
+        self._dashboard_state_parts = parts
         return result
 
     def log_state(self, now: float) -> None:
@@ -13007,7 +13072,12 @@ class Manager(QMainWindow):
             top = {"idle": int(min(user_idle_seconds(), 99999)),
                    "browsers": {n: ("그리기 켬" if i["flags"] else f"그리기 꺼짐 · {i['since']} {i['how']}".strip())
                                 for n, i in getattr(self, "browser_info", {}).items()}}
-            self.state_log.write(state_log.rows_from_state(self.dashboard_state(), extra), top, now)
+            if getattr(self, "_state_log_job", None) is None:
+                rows = state_log.rows_from_state(self.dashboard_state(), extra)
+                job = BackgroundCall(lambda: self.state_log.write(rows, top, now))
+                self._state_log_job = job
+                job.signals.finished.connect(self._on_state_log_written)
+                QThreadPool.globalInstance().start(job)
             today = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
             if getattr(self, "_state_log_day", "") != today and getattr(self, "_numbers_job", None) is None:
                 self._state_log_day = today
@@ -13018,6 +13088,12 @@ class Manager(QMainWindow):
                 self.save_preview_grid()
         except Exception as exc:
             diag_log.record_event("state_log_error", component="state_log", error_type=type(exc).__name__)
+
+    def _on_state_log_written(self, outcome: tuple[bool, object, Exception | None, float]) -> None:
+        self._state_log_job = None
+        ok, _result, error, _elapsed_ms = outcome
+        if not ok:
+            diag_log.record_event("state_log_error", component="state_log", error_type=type(error).__name__)
 
     def _write_daily_numbers_bg(self, target_date: str) -> None:
         """날짜가 바뀐 첫 번에 어제 하루 숫자를 배경에서 state/numbers.csv 에 덧붙인다(ISSUE-183)."""
@@ -22739,11 +22815,16 @@ class Manager(QMainWindow):
             seen = self.__dict__.setdefault("_seen_active_failure_ids", set())
             import state_log
             days_path = state_log.state_dir() / "auto_report_days.json"   # 다시 켜도 하루 한 번
-            if "_auto_report_days" not in self.__dict__:
-                saved = config_merge.read_json(days_path) if days_path.exists() else None
-                self._auto_report_days = saved if isinstance(saved, dict) else {}
+            if not getattr(self, "_auto_report_days_ready", False):
+                if getattr(self, "_auto_report_days_job", None) is None:
+                    job = BackgroundCall(lambda: config_merge.read_json(days_path) if days_path.exists() else None)
+                    self._auto_report_days_job = job
+                    job.signals.finished.connect(self._auto_report_days_loaded)
+                    QThreadPool.globalInstance().start(job)
+                return triggered
             reported_day = self._auto_report_days
             current_ids: set[str] = set()
+            days_changed = False
             for item in items:
                 feature = str(item.get("feature") or "실패")
                 names = item.get("names") or []
@@ -22753,14 +22834,44 @@ class Manager(QMainWindow):
                 if item_id in seen or reported_day.get(feature) == today:
                     continue
                 reported_day[feature] = today
-                write_json_atomic(days_path, reported_day)
+                days_changed = True
                 note = f"자동: {feature} {name}"
                 self.make_problem_report(note=note, ask=False, quiet=True, now=now_dt)
                 triggered.append(note)
+            if days_changed:
+                self._queue_auto_report_days_write(days_path, reported_day)
             self._seen_active_failure_ids = current_ids
         except Exception as exc:
             diag_log.record_event("auto_report_error", component="failure_watch", error_type=type(exc).__name__)
         return triggered
+
+    def _auto_report_days_loaded(self, outcome: tuple[bool, object, Exception | None, float]) -> None:
+        self._auto_report_days_job = None
+        ok, saved, error, _elapsed_ms = outcome
+        if not ok:
+            diag_log.record_event("auto_report_error", component="failure_watch", error_type=type(error).__name__)
+        self._auto_report_days = saved if ok and isinstance(saved, dict) else {}
+        self._auto_report_days_ready = True
+
+    def _queue_auto_report_days_write(self, path: Path, days: dict) -> None:
+        snapshot = dict(days)
+        if getattr(self, "_auto_report_days_save_job", None) is not None:
+            self._auto_report_days_pending = (path, snapshot)
+            return
+        job = BackgroundCall(lambda: write_json_atomic(path, snapshot))
+        self._auto_report_days_save_job = job
+        job.signals.finished.connect(self._auto_report_days_saved)
+        QThreadPool.globalInstance().start(job)
+
+    def _auto_report_days_saved(self, outcome: tuple[bool, object, Exception | None, float]) -> None:
+        self._auto_report_days_save_job = None
+        ok, _result, error, _elapsed_ms = outcome
+        if not ok:
+            diag_log.record_event("auto_report_error", component="failure_watch", error_type=type(error).__name__)
+        pending = getattr(self, "_auto_report_days_pending", None)
+        self._auto_report_days_pending = None
+        if pending:
+            self._queue_auto_report_days_write(*pending)
 
     def _finish_problem_report(self, folder_name: str, folder: Path, note: str,
                                front_title: str = "", on_done=None, quiet: bool = False) -> None:

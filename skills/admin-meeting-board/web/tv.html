@@ -50,6 +50,11 @@ body{background:#eef3f9;color:#1b2540;font-family:"Malgun Gothic","Apple SD Goth
 .side{flex:none;width:4.6em;text-align:center;font-size:.8em;font-weight:700;color:#fff;background:#0b5cc4;border-radius:.4em;margin-right:.7em;padding:.05em 0}
 .side.bad{background:#6b4a8e}.side.etc{background:#5c6880}
 #foot{background:#12264a;color:#fff;border-radius:1vw;font-size:1.7vw;line-height:1.35;padding:.7vw 1.6vw;min-height:3.7vw}
+/* 지금 하는 말: 두 줄 높이로 잡아 두고, 넘치면 앞말이 위로 밀려 사라진다 */
+#foot.say{display:flex;align-items:center;font-size:2.1vw}
+#foot b{flex:none;color:#ffe08a;padding-right:1.4vw;margin-right:1.4vw;border-right:2px solid #5d79ad}
+#foot div{flex:1;min-width:0;height:2.7em;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
+#foot span{margin:auto 0}
 #foot.bad{background:#8c1d18}
 </style>
 </head>
@@ -76,7 +81,7 @@ body{background:#eef3f9;color:#1b2540;font-family:"Malgun Gothic","Apple SD Goth
 <script>
 (function(){
   function $(id){return document.getElementById(id)}
-  var code='',timer=null,last='',seen={},first=true,fails=0;
+  var code='',timer=null,liveTimer=null,saying='',captions=false,last='',seen={},first=true,fails=0;
   function post(body,cb){
     var x=new XMLHttpRequest();x.open('POST',MT_CONFIG.fn);x.setRequestHeader('Content-Type','application/json');x.timeout=10000;
     x.onload=function(){var j=null;try{j=JSON.parse(x.responseText)}catch(e){}cb(x.status,j)};
@@ -146,13 +151,27 @@ body{background:#eef3f9;color:#1b2540;font-family:"Malgun Gothic","Apple SD Goth
     foot();
   }
   function foot(){
+    if(captions&&fails<=2){ // 회의 중 말이 잠깐 멎어도 칸 높이가 흔들리지 않게 그대로 둔다
+      $('foot').className='say';$('foot').innerHTML='';
+      $('foot').appendChild(el('b','','지금 하는 말'));var d=el('div','');d.appendChild(el('span','',saying||'…'));$('foot').appendChild(d);return;
+    }
     $('foot').className=fails>2?'bad':'';
     $('foot').textContent=fails>2?'인터넷이 끊겨 새 내용을 못 받고 있어요. 이어지면 저절로 바뀝니다.':($('foot').getAttribute('data-ok')||'');
+  }
+  // 자막이 오는 동안만 1초마다 따로 묻는다
+  function liveTick(){
+    if(!captions){liveTimer=null;return}
+    post({action:'live',code:code},function(status,d){
+      if(status===200&&d&&d.text!==saying){saying=d.text;foot()}
+      liveTimer=setTimeout(liveTick,status===200?900:3000);
+    });
   }
   function tick(){
     post({action:'view',code:code},function(status,d){
       if(status===200&&d){
-        fails=0;$('enter').className='hidden';$('board').className='';draw(d);foot();
+        fails=0;$('enter').className='hidden';$('board').className='';
+        var was=captions;captions=!!d.live&&!d.ended;if(was!==captions)last='';
+        foot();draw(d);if(captions&&!liveTimer)liveTimer=setTimeout(liveTick,0);
       }else if(status===404||status===429){
         if(first){stop(status===429?'번호를 여러 번 틀려 잠깐 막혔어요. 10분 뒤에 해 주세요.':'그런 번호의 회의가 없어요. 폰 화면의 숫자를 다시 봐 주세요.');return}
         fails++;foot();

@@ -9,6 +9,8 @@
   python claimcheck.py after <파일.csv> --col ^GSPC --when "c <= peak(c)*0.9" --days 252
       식에서 쓰는 것: c(고른 열) · col('^VIX') · ma(x,200) · chg(x,252) · peak(x) · low(x,252)
 
+  python claimcheck.py report <결과폴더> [PDF주소|파일] [--grep "낱말|낱말"]   보고서 받아 쪽 번호 붙은 글로, 필요한 쪽만 찾기
+
 '-' 로 시작하는 영상 ID 는 '=' 없이 그대로 적어도 된다(예: captions 폴더 -- -i792cQ9j0w).
 """
 from __future__ import annotations
@@ -20,6 +22,7 @@ import re
 import subprocess
 import sys
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(next(p / "_shared" for p in Path(__file__).resolve().parents if (p / "_shared" / "skill_env.py").is_file())))
@@ -191,6 +194,57 @@ def cmd_after(a) -> int:
     return 0
 
 
+def pdf_pages(pdf: Path) -> list[str]:
+    """한 쪽씩 뽑는다. 통째로 뽑아 \\f 로 나누면 글자 속 \\f 까지 쪽으로 세어 번호가 밀린다(167쪽이 254쪽으로)."""
+    from pypdf import PdfReader   # 쪽수만 센다. pdftotext 는 없는 쪽을 달라 해도 오류를 안 낸다
+
+    def one(i):
+        r = subprocess.run(["pdftotext", "-enc", "UTF-8", "-layout", "-f", str(i), "-l", str(i), str(pdf), "-"], capture_output=True, timeout=60, check=True)
+        return r.stdout.decode("utf-8", "replace").replace("\f", " ")
+    with ThreadPoolExecutor(8) as pool:
+        return list(pool.map(one, range(1, len(PdfReader(pdf).pages) + 1)))
+
+
+def mark_pages(pages: list[str]) -> str:
+    return "".join(f"=== p{i}\n{t.rstrip()}\n" for i, t in enumerate(pages, 1))
+
+
+def find_in_pages(text: str, pattern: str) -> list[tuple[int, str]]:
+    hits, page = [], 0
+    for line in text.splitlines():
+        m = re.fullmatch(r"=== p(\d+)", line)
+        if m:
+            page = int(m[1])
+        elif re.search(pattern, line, re.I):
+            hits.append((page, re.sub(r"\s+", " ", line).strip()))
+    return hits
+
+
+def cmd_report(a) -> int:
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    pdf, txt = out / "원문.pdf", out / "원문.txt"
+    if a.src:
+        if re.match(r"https?://", a.src):
+            req = urllib.request.Request(a.src, headers={"User-Agent": "research-client/1.0"})
+            with urllib.request.urlopen(req, timeout=90) as r:
+                data = r.read()
+        else:
+            data = Path(a.src).read_bytes()
+        if not data.startswith(b"%PDF"):
+            print("PDF 가 아닙니다(로그인 화면이나 안내 쪽일 수 있음). 저장하지 않았습니다.")
+            return 1
+        pdf.write_bytes(data)
+        txt.write_text(mark_pages(pdf_pages(pdf)), encoding="utf-8")
+    text = txt.read_text(encoding="utf-8")
+    print(f"{text.count('=== p')}쪽, {len(text):,}자 → {txt}")
+    for page, line in find_in_pages(text, r"confidential|do not (forward|distribute|copy)|대외비|무단 (전재|배포)")[:3]:
+        print(f"  ⚠ 배포 제한 표시 p{page}: {line[:110]}")
+    for page, line in find_in_pages(text, a.grep)[: a.show] if a.grep else []:
+        print(f"  p{page}: {line[:150]}")
+    return 0
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="cmd", required=True)
@@ -202,6 +256,7 @@ def main() -> int:
     q = s.add_parser("fred"); q.add_argument("out"); q.add_argument("series", nargs="+"); q.set_defaults(f=cmd_fred)
     q = s.add_parser("after"); q.add_argument("csv"); q.add_argument("--col", required=True); q.add_argument("--when", required=True)
     q.add_argument("--days", type=int, default=252); q.add_argument("--gap", type=int, default=126); q.add_argument("--show", type=int, default=15); q.set_defaults(f=cmd_after)
+    q = s.add_parser("report"); q.add_argument("out"); q.add_argument("src", nargs="?"); q.add_argument("--grep"); q.add_argument("--show", type=int, default=40); q.set_defaults(f=cmd_report)
     a = p.parse_args()
     return a.f(a)
 

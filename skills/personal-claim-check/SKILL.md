@@ -2,7 +2,7 @@
 name: personal-claim-check
 description: >-
   투자 영상·분석가의 말이나 종목·기업에 대한 주장을 원자료 숫자로 확인할 때 쓴다. "이 말이 맞나", "검증해 줘", "비판적으로 봐 줘",
-  "통했는지 세어 봐", "종목 자료 찾아 줘" 같은 요청에 반응한다. 주장을 셀 수 있는 문장으로 바꾸고, 원자료를 받아 직접 세고,
+  "통했는지 세어 봐", "종목 자료 찾아 줘", "그 보고서 원문 찾아 줘" 같은 요청에 반응한다. 주장을 셀 수 있는 문장으로 바꾸고, 원자료를 받아 직접 세고,
   맞다·틀리다·모른다로 가른다. 예측이나 매매 권유는 만들지 않는다.
 metadata:
   category: 개인·생활
@@ -43,8 +43,11 @@ metadata:
 - 여기까지는 **자료 찾기와 확인**이다. 기업가치 평가(다모다란 방식)는 순서가 따로 있다 → [references/valuation-cards.md](references/valuation-cards.md)(비교군 카드로 선생님이 고르심).
 - 회사의 해마다 매출·이익률·투자수익률은 `python company_history.py MSFT --from 2008`, 두 해 견주기는 `--span 2015 2025`.
 
+## 보고서 원문 찾기
+영상·기사에서 들은 보고서는 [references/report-hunting.md](references/report-hunting.md) 차례대로: 단서 → 정식 이름 → **장 제목으로 다시 검색** → 진짜인지 맞춰 보기 → 필요한 장만 읽기.
+
 ## 준비
-- `pip install yfinance opencv-python pandas`, 영상은 `yt-dlp` 와 node
+- `pip install yfinance opencv-python pandas pypdf`, 보고서는 `pdftotext`(Git for Windows 에 들어 있음), 영상은 `yt-dlp` 와 node
 - 영상 받기가 403 이면 `python claimcheck.py setup` (최신 yt-dlp 를 데이터 폴더에 따로 둠)
 - 비밀값은 쓰지 않는다. 받은 자료는 `내 문서\영상요약\<이름>\` 이나 `내 문서\my-skills-data\personal-claim-check\` 에 둔다.
 
@@ -57,6 +60,8 @@ python claimcheck.py prices   prices.csv ^GSPC ^VIX KRW=X
 python claimcheck.py fred     fred QKRN628BIS IRSTCI01KRM156N
 # S&P 500 이 고점에서 10% 넘게 빠진 뒤 1년
 python claimcheck.py after    prices.csv --col ^GSPC --when "c <= peak(c)*0.9" --days 252
+# 보고서 PDF 를 쪽 번호 붙은 글로, 필요한 쪽만 찾기
+python claimcheck.py report   "결과폴더" "https://…/report.pdf" --grep "moat|margin"
 ```
 
 ## 입력 / 출력
@@ -84,7 +89,9 @@ python claimcheck.py after    prices.csv --col ^GSPC --when "c <= peak(c)*0.9" -
 - 원화 수익과 달러 수익을 섞지 않는다. 배당을 넣은 값(수정 종가)인지 적는다. (→ ISSUE-001)
 - 연구 숫자는 옮긴 글이 아니라 원문까지 가 본다. 못 갔으면 '옮긴 글로 확인'이라고 적는다. (→ ISSUE-001)
 - 공시 항목 이름은 회사마다 다르다. 빚·리스가 빠지면 투자수익률이 세 배로 부푼다. 카드에 쓸 숫자는 따로 계산한 것과 견준다. (→ ISSUE-003)
+- PDF 를 통째로 글로 바꿔 `\f` 로 나누면 쪽 번호가 밀린다. 한 쪽씩 뽑는다. (→ ISSUE-004)
 
 ## 문서
 - [references/valuation-cards.md](references/valuation-cards.md) — 기업 평가를 비교군 카드로 고르는 흐름
+- [references/report-hunting.md](references/report-hunting.md) — 보고서 원문 찾는 차례
 - [ISSUES.md](ISSUES.md) — 문제·해결 기록, 진행 중인 일

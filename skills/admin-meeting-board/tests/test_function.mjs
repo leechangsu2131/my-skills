@@ -116,3 +116,9 @@ test("폰에는 방금 들은 말이, TV 에는 정리한 때만 간다", async 
   const st = (await s.chunk(0)).body; assert.equal(st.heard[0].text, "앞에서 한 말");
   const tv = await s.tv(); assert.ok(tv.last); assert.ok(!JSON.stringify(tv).includes("앞에서 한 말"));
 });
+
+test("의견은 주제와 좋은 점·걱정이 함께 나가고, 결정에는 붙지 않는다", async () => {
+  const s = await begin(() => answer({ kind: "opinion", topic: "과학관", side: "bad", text: "버스로 1시간 30분" }, { kind: "opinion", topic: "", side: "none", text: "그냥 의견" }, { kind: "decision", topic: "과학관", side: "good", text: "장소는 과학관" }));
+  assert.deepEqual((await s.chunk(0)).body.items.map((i) => [i.topic, i.side]), [["과학관", "bad"], ["", ""], ["", ""]]);
+  assert.equal((await s.tv()).items[0].topic, "과학관");
+});

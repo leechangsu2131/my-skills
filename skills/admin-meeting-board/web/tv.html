@@ -9,34 +9,48 @@
 /* 오래된 TV 브라우저도 열 수 있게 옛 문법만 쓴다(gap·grid·clamp 없음) */
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
-body{background:#10231c;color:#f4f1e6;font-family:"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;overflow:hidden;word-break:keep-all;overflow-wrap:break-word}
+body{background:#eef3f9;color:#1b2540;font-family:"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;overflow:hidden;word-break:keep-all;overflow-wrap:break-word}
 .hidden{display:none!important}
 #enter{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 #enter h1{font-size:5vw;margin-bottom:2vw}
-#enter p{font-size:2.2vw;margin-bottom:2vw;color:#c3d3c8}
-#code{font-size:6vw;width:32vw;text-align:center;letter-spacing:.8vw;padding:1vw;border:3px solid #f2c14e;border-radius:12px;background:#fff;color:#10231c}
-#enter button{font-size:2.6vw;padding:1vw 4vw;margin-top:2vw;border:0;border-radius:12px;background:#f2c14e;color:#10231c;font-weight:700}
-#msg{min-height:3vw;color:#ffb4a2!important;margin-top:1.5vw}
-#board{height:100%;display:flex;flex-direction:column;padding:1.4vw 1.8vw}
-#head{display:flex;align-items:baseline;justify-content:space-between;color:#c3d3c8;font-size:1.7vw}
-#agenda{font-size:3.6vw;font-weight:700;line-height:1.25;margin:.3vw 0 1.1vw}
-#agenda small{font-size:1.9vw;color:#f2c14e;margin-right:1vw;font-weight:700}
-#cols{flex:1;display:flex;min-height:0}
-.col{flex:1;display:flex;flex-direction:column;min-height:0;min-width:0;padding:0 1.2vw;border-left:2px solid #35564a}
-.col:first-child{border-left:0;padding-left:0}
-.col:last-child{padding-right:0}
-.col h2{font-size:2vw;padding-bottom:.6vw;color:#c3d3c8}
-#cDecision h2{color:#f2c14e}#cTodo h2{color:#8fd3ff}
-.list{flex:1;min-height:0;overflow:hidden;list-style:none;font-size:2.2vw;line-height:1.35}
-.list li{padding:.45em .3em;border-bottom:1px solid #35564a}
-#cDecision li,#cTodo li{font-weight:700}
-.list .meta{display:block;font-size:.85em;color:#8fd3ff}
-.list .none{color:#ffb4a2}
-.list .from{display:block;font-size:.7em;font-weight:400;color:#c3d3c8}
-.list li.new{background:#2c4d40}
-.list li.empty{border:0;color:#7f998c;font-weight:400}
-#foot{font-size:1.5vw;color:#c3d3c8;padding-top:.8vw;min-height:2.6vw}
-#foot.bad{color:#ffb4a2}
+#enter p{font-size:2.2vw;margin-bottom:2vw;color:#44516b}
+#code{font-size:6vw;width:32vw;text-align:center;letter-spacing:.8vw;padding:1vw;border:3px solid #0b5cc4;border-radius:12px;background:#fff;color:#1b2540}
+#enter button{font-size:2.6vw;padding:1vw 4vw;margin-top:2vw;border:0;border-radius:12px;background:#0b5cc4;color:#fff;font-weight:700}
+#msg{min-height:3vw;color:#b3261e!important;margin-top:1.5vw}
+#board{height:100%;display:flex;flex-direction:column;padding:.9vw 1vw}
+#head{display:flex;align-items:center;background:#0b5cc4;color:#fff;border-radius:1vw;padding:.7vw 1.6vw}
+#title{font-size:2vw;font-weight:700;max-width:26vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-right:1.4vw;margin-right:1.4vw;border-right:3px solid #7fb0ee}
+#agenda{flex:1;min-width:0;font-size:2.7vw;font-weight:700;line-height:1.25}
+#agenda small{font-size:1.7vw;margin-right:1vw;font-weight:700;color:#d5e6ff}
+#clock{font-size:2.4vw;font-weight:700;background:#fff;color:#12305e;border-radius:.8vw;padding:.2vw 1.2vw;margin-left:1.2vw}
+#cols{flex:1;display:flex;min-height:0;margin:.8vw 0}
+#right{flex:1.15;display:flex;flex-direction:column;min-width:0;min-height:0}
+.col{display:flex;flex-direction:column;min-height:0;min-width:0;background:#fff;border:3px solid #0b5cc4;border-radius:1vw;overflow:hidden}
+#cOpinion{flex:1;margin-right:.8vw}
+#cDecision{flex:4;border-color:#c2410c;background:#fff8ef;margin-bottom:.8vw}
+#cTodo{flex:5;border-color:#1d7a35}
+.col h2{font-size:2vw;line-height:1.2;padding:.4vw 1.2vw;background:#0b5cc4;color:#fff}
+#cDecision h2{background:#c2410c}#cTodo h2{background:#1d7a35}
+.list{flex:1;min-height:0;overflow:hidden;list-style:none;font-size:2.2vw;line-height:1.3;padding:.3vw 1.2vw}
+.list li{padding:.28em .3em;border-bottom:1px solid #d5dce6}
+.list li:last-child{border-bottom:0}
+.list li.new{background:#fff1b8}
+.list li.empty{color:#5c6880}
+#cDecision .list{font-size:3.2vw;font-weight:700}
+#cDecision li.empty{font-weight:400;font-size:.7em}
+#cTodo li{display:flex;align-items:baseline}
+#cTodo .what{flex:1;min-width:0;font-weight:700;padding-right:.6em}
+#cTodo .who{width:29%;padding-right:.5em}#cTodo .due{width:29%}
+#cTodo .none{color:#b3261e;font-weight:700}
+#cTodo .none:before{content:"! ";font-weight:900}
+#cTodo .due.no{color:#5c6880}
+.from{font-size:.65em;font-weight:400;color:#44516b;margin-left:.8em}
+.list li.topic{font-weight:700;background:#dbe9fb;color:#12305e;border-radius:.4em;border:0;padding:.18em .6em;margin-top:.35em}
+#cOpinion li{display:flex;align-items:baseline}
+.side{flex:none;width:4.6em;text-align:center;font-size:.8em;font-weight:700;color:#fff;background:#0b5cc4;border-radius:.4em;margin-right:.7em;padding:.05em 0}
+.side.bad{background:#6b4a8e}.side.etc{background:#5c6880}
+#foot{background:#12264a;color:#fff;border-radius:1vw;font-size:1.7vw;line-height:1.35;padding:.7vw 1.6vw;min-height:3.7vw}
+#foot.bad{background:#8c1d18}
 </style>
 </head>
 <body>
@@ -48,12 +62,13 @@ body{background:#10231c;color:#f4f1e6;font-family:"Malgun Gothic","Apple SD Goth
   <p id="msg"></p>
 </form>
 <div id="board" class="hidden">
-  <div id="head"><span id="title"></span><span id="clock"></span></div>
-  <div id="agenda"></div>
+  <div id="head"><div id="title"></div><div id="agenda"></div><div id="clock"></div></div>
   <div id="cols">
-    <div class="col" id="cOpinion"><h2>나온 의견</h2><ul class="list"></ul></div>
+    <div class="col" id="cOpinion"><h2>의견과 근거</h2><ul class="list"></ul></div>
+    <div id="right">
     <div class="col" id="cDecision"><h2>결정</h2><ul class="list"></ul></div>
     <div class="col" id="cTodo"><h2>할 일</h2><ul class="list"></ul></div>
+    </div>
   </div>
   <div id="foot"></div>
 </div>
@@ -68,19 +83,38 @@ body{background:#10231c;color:#f4f1e6;font-family:"Malgun Gothic","Apple SD Goth
     x.onerror=x.ontimeout=function(){cb(0,null)};x.send(JSON.stringify(body));
   }
   function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text)e.appendChild(document.createTextNode(text));return e}
+  var SIDE={good:'좋은 점',bad:'걱정'};
+  // 의견을 주제별로 묶는다. 방금 말이 나온 주제가 위로 온다. 주제 없는 의견은 맨 아래 '그 밖의 의견'
+  function groups(items){
+    var names=[],by={},out=[],i,k;
+    for(i=items.length-1;i>=0;i--){k='_'+(items[i].topic||'');if(!by[k]){by[k]=[];if(k!=='_')names.push(k)}by[k].unshift(items[i])}
+    if(by._)names.push('_');
+    for(i=0;i<names.length;i++){k=names[i];if(k!=='_'||names.length>1)out.push({head:k==='_'?'그 밖의 의견':k.slice(1)});out=out.concat(by[k])}
+    return out;
+  }
+  function row(colId,it,d){
+    if(it.head)return el('li','topic',it.head);
+    var li=el('li',!first&&!seen[it.id]?'new':'');
+    if(colId==='cOpinion'){
+      if(it.topic||it.side)li.appendChild(el('span','side '+(it.side||'etc'),SIDE[it.side]||'의견'));
+      li.appendChild(el('span','',it.text));
+    }else{
+      var what=el('span','what',it.text);
+      if(d.ended&&d.agendas.length>1)what.appendChild(el('span','from',d.agendas[it.agenda]));
+      li.appendChild(what);
+      if(colId==='cTodo'){
+        li.appendChild(el('span','who'+(it.who?'':' none'),it.who||'담당 없음'));
+        li.appendChild(el('span','due'+(it.due?'':' no'),it.due?it.due+(/까지$/.test(it.due)?'':'까지'):'기한 없음'));
+      }
+    }
+    return li;
+  }
   function fill(colId,items,emptyText,d){
     var ul=$(colId).querySelector('.list');ul.innerHTML='';ul.style.fontSize='';
     if(!items.length)ul.appendChild(el('li','empty',emptyText));
-    for(var i=0;i<items.length;i++){
-      var it=items[i],li=el('li',!first&&!seen[it.id]?'new':'',it.text);
-      if(it.kind==='todo'){
-        li.appendChild(el('span','meta'+(it.who?'':' none'),(it.who||'누가 할지 안 정함')+(it.due?' · '+it.due+(/까지$/.test(it.due)?'':'까지'):'')));
-      }
-      if(d.ended&&d.agendas.length>1)li.appendChild(el('span','from',d.agendas[it.agenda]));
-      ul.appendChild(li);
-    }
-    // 넘치면 글씨를 줄여 다 보이게 한다. 의견은 새것이 위라서 조금만 줄이고 옛것은 잘려도 된다.
-    var size=2.2,min=colId==='cOpinion'?1.7:1.1;
+    for(var i=0;i<items.length;i++)ul.appendChild(row(colId,items[i],d));
+    // 넘치면 글씨를 줄여 다 보이게 한다. 의견은 1.5vw(1920 화면에서 29px)까지만 줄이고, 그래도 넘치면 오래된 주제부터 잘린다.
+    var size=colId==='cDecision'?3.2:2.2,min=colId==='cOpinion'?1.5:1.1;
     while(ul.scrollHeight>ul.clientHeight+2&&size>min){size-=0.1;ul.style.fontSize=size.toFixed(1)+'vw'}
   }
   function draw(d){
@@ -99,8 +133,10 @@ body{background:#10231c;color:#f4f1e6;font-family:"Malgun Gothic","Apple SD Goth
       if(d.ended||it.agenda===d.current)by[it.kind].push(it);
       else if(it.kind!=='opinion')before++;
     }
-    by.opinion.reverse();
-    fill('cOpinion',by.opinion,'듣고 있어요',d);
+    fill('cOpinion',groups(by.opinion),'듣고 있어요',d);
+    // 결정과 할 일 칸의 높이를 개수에 맞춰 나눈다(한쪽이 3/4 을 넘지 않게)
+    var a=1+1.5*Math.max(by.decision.length,1),b=1+Math.max(by.todo.length,1),part=Math.min(.7,Math.max(.25,a/(a+b)));
+    $('cDecision').style.flex=part+' 1 0px';$('cTodo').style.flex=(1-part)+' 1 0px';
     fill('cDecision',by.decision,'아직 없음',d);
     fill('cTodo',by.todo,'아직 없음',d);
     for(i=0;i<d.items.length;i++)seen[d.items[i].id]=1;
@@ -131,7 +167,7 @@ body{background:#10231c;color:#f4f1e6;font-family:"Malgun Gothic","Apple SD Goth
     clearTimeout(timer);$('msg').textContent='여는 중…';tick();
   }
   $('enter').onsubmit=function(e){e.preventDefault();go($('code').value)};
-  window.onresize=function(){last=''};
+  window.onresize=function(){last='';};
   setInterval(function(){var t=new Date();$('clock').textContent=t.getHours()+':'+('0'+t.getMinutes()).slice(-2)},1000);
   var m=/[?&]c=(\d{6})/.exec(location.search);
   if(m){$('code').value=m[1];go(m[1])}else $('code').focus();

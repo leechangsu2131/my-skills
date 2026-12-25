@@ -27,9 +27,9 @@ metadata:
 
 클로바 노트가 막히면(로그인·남은 시간·180분 넘음) 그래픽카드가 있는 PC 는 **저절로** faster-whisper large-v3 로 받아쓴다(`gpu_ready`, 준비: `pip install --user faster-whisper nvidia-cublas-cu12 "nvidia-cudnn-cu12>=9,<10"`). 카드가 없는 PC 는 `python collect.py whisper` — CPU 로 faster-whisper로 받아쓴다(수업 비서와 같은 엔진·고쳐 쓰기 사전, 95분 녹음이면 수십 분). 늘 이 PC로 하려면 `.env` 에 `PERSONAL_KNOWLEDGE_INBOX__AUDIO=whisper`.
 
-클로바 노트는 개인용 공개 API가 없어, 화면이 쓰는 요청(`clovanote-api.naver.com/v2`)을 전용 크롬 안에서 그대로 부른다(`clova.py`). 네이버 로그인이 풀려 있으면 중앙 `.env` 맨 위 계정 모음의 `NAVER_1_ID`·`NAVER_1_PW` 로 **한 번** 자동 로그인한다(글자를 하나씩 침, '로그인 상태 유지' 켬, 교사 요청 2026-12-22). 자동입력 방지 문자·2단계 인증·틀린 비밀번호면 멈추고 6시간 쉰다 — 그때는 `python collect.py clova-login` 창에서 사람이 로그인. 키가 비어 있으면 처음부터 사람이 로그인. 로그인이 안 되면 녹음은 '클로바 대기'로 남고 표에 이유가 나온다. 파일 하나는 180분까지 — 넘으면 올리지 않고 표에 이유가 나온다(잘라서 올림).
+클로바 노트는 개인용 공개 API가 없어, 화면이 쓰는 요청(`clovanote-api.naver.com/v2`)을 전용 크롬 안에서 그대로 부른다(`clova.py`). 네이버 로그인은 **사람만** 한다 — 풀려 있으면 전용 크롬 창만 띄우고 멈추니 `python collect.py clova-login` 창에서 로그인한다('로그인 상태 유지' 체크). 아이디·비밀번호를 대신 넣던 기능은 네이버 계정이 잠겨 없앴다(→ ISSUE-016). 로그인이 안 되면 녹음은 '클로바 대기'로 남고 표에 이유가 나온다. 파일 하나는 180분까지 — 넘으면 올리지 않고 표에 이유가 나온다(잘라서 올림).
 
-**계정 여러 개**: 중앙 `.env` 계정 모음에 `NAVER_<번호>_ID`·`_PW` 를 적고 `PERSONAL_KNOWLEDGE_INBOX__NAVER=1,2,3` 에 쓸 번호를 차례로 적는다(번호는 4까지). 올리기 전에 남은 시간을 읽어, 앞 계정에 모자란 녹음(또는 앞 계정 로그인이 막힌 때)만 다음 계정으로 올리고 받아쓴 글도 그 계정에서 가져온다. 모두 모자라면 '클로바 대기'로 두고 다시 채워지는 날을 적는다. 채운 뒤 한 번 `python collect.py clova-login 2` — 로그인되면 남은 시간이 나온다.
+**계정 여러 개**: `PERSONAL_KNOWLEDGE_INBOX__NAVER=1,2,3` 에 쓸 번호를 차례로 적고(번호는 4까지), 둘째부터는 PC 마다 한 번 `python collect.py clova-login 2` 창에서 사람이 로그인해 둔다. 로그인해 둔 적 없는 계정은 건너뛴다. 올리기 전에 남은 시간을 읽어, 앞 계정에 모자란 녹음(또는 앞 계정 로그인이 막힌 때)만 다음 계정으로 올리고 받아쓴 글도 그 계정에서 가져온다. 모두 모자라면 '클로바 대기'로 두고 다시 채워지는 날을 적는다.
 
 휴대폰 클로바 노트 앱으로 녹음한 노트는 사람이 `prep` 을 돌릴 때 표에 **'앱 노트'** 로만 올라온다(통화 녹음이 섞여 있어 저절로 가져오지 않음). 가져올 것만 `take <번호>`. 교사는 앱 녹음이 불편해 잘 안 씀(2026-12-22) — 기본 입구는 드라이브 녹음함.
 
@@ -68,7 +68,7 @@ metadata:
 - (선택) 이 PC 받아쓰기: `pip install faster-whisper` (Python 3.13 에 설치돼 있음)
 - Keep 북마클릿 만들기(한 번): `python collect.py bookmarklet` → 클립보드의 주소를 Chrome 새 즐겨찾기 URL 칸에 붙여 넣기, 이름 'Keep 내보내기'
 - 매일 자동 준비(PC 마다 한 번): `python collect.py schedule --time 21:00` — 여러 시각은 `--time 12:30,16:00`(작업 이름 끝에 시각). 여러 PC 가 돌아도 드라이브 녹음은 `녹음함/_처리됨.txt` 로 한 PC 만 맡는다. 볼트는 `.env` 경로가 그 PC 에 없으면 그 PC Obsidian 이 연 볼트(`%APPDATA%\obsidian\obsidian.json`)
-- 새 PC 에서 처음: `.env` 계정 모음에 `NAVER_1_ID`·`NAVER_1_PW` 가 있으면 자동, 없으면 `python collect.py clova-login` 으로 뜬 창에서 네이버 로그인 한 번 (작업 스케줄러 `my-skills\지식 모으기`, 결과는 `data_dir()/log.txt`)
+- 새 PC 에서 처음: `python collect.py clova-login` 으로 뜬 창에서 네이버 로그인 한 번 (작업 스케줄러 `my-skills\지식 모으기`, 결과는 `data_dir()/log.txt`)
 
 ## 사용법
 ```powershell
@@ -87,7 +87,7 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 | `PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR` | `<내 문서>\카카오톡 받은 파일` | 카톡 PC 가 받은 파일을 두는 곳 |
 | `PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS` | Windows 다운로드 폴더 설정 | 클로바 받아쓰기·Keep 파일을 찾는 곳 |
 | `PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR` | 없음 | 녹음을 더 찾을 폴더(휴대폰이 자동으로 올리는 구글 드라이브 폴더, `;` 로 여럿). 처음 본 날 있던 녹음은 건너뜀, 카톡과 같은 이름·크기면 한 번만 |
-| `NAVER_1_ID` / `NAVER_1_PW` (~`NAVER_4_…`, 계정 모음) | 없음 | 클로바 노트 로그인이 풀렸을 때 자동 로그인용 네이버 아이디(@ 앞)·비밀번호 |
+| `NAVER_1_ID` (~`NAVER_4_ID`, 계정 모음) | 없음 | `clova-login` 이 어느 계정으로 로그인할지 알려 주는 데만 씀(비밀번호는 안 읽음) |
 | `PERSONAL_KNOWLEDGE_INBOX__NAVER` | `1` | 클로바에 쓸 네이버 계정 번호, 쓰는 차례대로(`1,2,3`) |
 | `PERSONAL_KNOWLEDGE_INBOX__RECORDER_DIR` | `<내 문서>\소리 녹음` | Windows 녹음기가 저장하는 폴더 |
 | `PERSONAL_KNOWLEDGE_INBOX__VAULT_HANDOFF` | `1` | `0` 이면 녹음 노트를 작업자에게 맡기지 않고 `00_Inbox` 로 |
@@ -117,9 +117,9 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 - `Library cublas64_12.dll is not found` → 카드는 보이는데 CUDA 라이브러리가 없는 것. 위 pip 두 개를 깔고, `gpu_ready` 가 그 폴더를 PATH 앞에 넣는다(ctranslate2 는 PATH 에서 찾음) (→ ISSUE-013).
 - 갈래 판정은 요약 지침(NOTE_PROMPT)의 `kind` 하나로 한다. 녹음 파일 이름을 지침에 넣으니(Gemini CLI 는 파일을 `doc.txt` 로 바꿔 읽음) 이름에 갈래 말을 넣으면 확실 (→ ISSUE-007).
 - FolderSync `dk.tacit.foldersync.exceptions.SyncFailedException`(구글 드라이브 권한) → 원격 폴더를 FolderSync 안에서 새로 만든다(앱은 자기가 만든 폴더만 쓸 수 있는 것으로 보임, 짐작) (→ ISSUE-007).
-- 자동 로그인 막힘: `clova_login_fail.json`(데이터 폴더, 시각·이유)이 있으면 6시간 쉼 — 사람이 로그인한 뒤 지워도 됨. 로그인 화면(2026-12-22 확인): `#id`·`#pw`·상태 유지 `#loginStay`(name=nvlong)·보이는 '로그인' 단추 `#loginBtn_row`(같은 모양 숨은 단추 `loginBtn_column`·`passkeyBtn_*` 도 있음 — 보이는 것만). 키 신호로 한 글자씩 치면 자동입력 방지 없이 통과. `로그인 단추를 못 찾음` → 화면이 바뀐 것 (→ ISSUE-009).
-- 클로바 계정: 계정마다 프로필(`chrome_clova`, `chrome_clova_2` …)·포트(`clova.PORTS`)·쉬는 파일(`clova_login_fail_2.json`)이 따로다. 같은 포트를 쓰면 앞 계정 크롬에 붙는다. 남은 시간은 `/workspace/user-info/quota/recognition` 의 `remain`(초) 합 = 화면 '잔여 변환 시간' (→ ISSUE-012).
-- 스킬 폴더 밖 시험 스크립트에서는 `load_env(skill="personal-knowledge-inbox")` 로 불러야 한다 — 그냥 부르면 이 스킬 키가 안 올라와 자동 로그인이 말없이 빠진다 (→ ISSUE-012).
+- 네이버 로그인을 프로그램이 대신하지 않는다 — '회원님의 아이디를 보호하고 있습니다'로 계정이 잠긴 적이 있다. 옛 `_auto_login` 을 되살리지 않는다 (→ ISSUE-016).
+- 클로바 계정: 계정마다 프로필(`chrome_clova`, `chrome_clova_2` …)·포트(`clova.PORTS`)가 따로다. 같은 포트를 쓰면 앞 계정 크롬에 붙는다. 남은 시간은 `/workspace/user-info/quota/recognition` 의 `remain`(초) 합 = 화면 '잔여 변환 시간' (→ ISSUE-012).
+- 스킬 폴더 밖 시험 스크립트에서는 `load_env(skill="personal-knowledge-inbox")` 로 불러야 한다 — 그냥 부르면 이 스킬 키가 안 올라온다 (→ ISSUE-012).
 - 제목이 `제목 — …`·`수업 — …` 처럼 꼬리표가 붙으면 `strip_title_tag` (Gemini 가 지침의 예시 줄을 따라 씀) (→ ISSUE-007).
 - PC 가 여럿: 드라이브 녹음은 `_처리됨.txt`(이름|크기)를 먼저 적고 맡는다. 카톡·수업 녹음은 그 PC 에만 있어 겹치지 않음. 첫 실행 PC 는 7일 전 녹음부터 — 더 옛것이 필요하면 `state.json` `baseline` 을 앞당김 (→ ISSUE-007).
 - 하루 기록 바꾸기·나눠 넣기는 `personal-daily-intake` 의 `gem_instructions`·`extract_md`·`parse`·`route` 를 그대로 쓴다(나눠 넣기 고칠 곳은 그 스킬) — 그 스킬 md 형식이 바뀌면 여기 시험(`test_daily_recording_goes_to_daily_intake_inbox`)이 먼저 깨진다.

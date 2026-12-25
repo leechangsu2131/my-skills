@@ -445,20 +445,24 @@ def test_recorded_on_prefers_drive_original_time(tmp_path):
     assert collect.recorded_on(kakao / "1221.m4a", [kakao, drive]) == _dt.fromtimestamp(day_before).strftime("%Y-%m-%d")
 
 
-def test_login_problem_reasons():
+def test_open_never_types_naver_password(tmp_path, monkeypatch):
+    """ISSUE-016: 로그인이 풀려 있으면 창만 두고 멈춘다 — 글자도 마우스도 보내지 않는다."""
     import clova
-    assert clova.login_problem("자동입력 방지 문자를 입력해 주세요") == "자동입력 방지 문자가 나옴"
-    assert clova.login_problem("아이디 또는 비밀번호를 잘못 입력했습니다") == "아이디·비밀번호가 맞지 않음"
-    assert clova.login_problem("새로운 기기에서 로그인") .startswith("2단계")
-    assert clova.login_problem("클로바노트 홈") == ""
+    calls = []
 
-
-def test_auto_login_rests_after_failure(tmp_path):
-    import json as _j, time as _t, clova
-    c = clova.Clova(tmp_path / "chrome_clova", log=lambda m: None, login=("id", "pw"))
-    (tmp_path / "clova_login_fail.json").write_text(_j.dumps({"at": _t.time(), "why": "자동입력 방지 문자가 나옴"}), encoding="utf-8")
-    with pytest.raises(clova.NeedLogin, match="쉬는 중"):
-        c._auto_login()   # 화면(self.t)을 건드리기 전에 멈춤 — 거듭 시도하지 않음
+    class LoginTab:
+        def __init__(self, *a): pass
+        def call(self, method, params=None): calls.append(method)
+        def wait_ready(self, **kw): pass
+        def js(self, code, **kw): return "https://nid.naver.com/nidlogin.login"
+    monkeypatch.setenv("NAVER_1_ID", "someone")
+    monkeypatch.setenv("NAVER_1_PW", "x")
+    monkeypatch.setattr(clova, "_up", lambda port=0: True)
+    monkeypatch.setattr(clova.cdp_tab, "list_tabs", lambda: [{"id": "1", "url": "https://nid.naver.com/nidlogin.login"}])
+    monkeypatch.setattr(clova, "_Tab", LoginTab)
+    with pytest.raises(clova.NeedLogin, match="clova-login 2"):
+        clova.Clova(tmp_path / "chrome_clova_2", log=lambda m: None, port=clova.PORTS[1]).open()
+    assert calls == ["Page.navigate"]
 
 
 def _clear_naver(monkeypatch):
@@ -466,24 +470,6 @@ def _clear_naver(monkeypatch):
             f"NAVER_{x}_{n}" for n in range(2, 5) for x in ("ID", "PW")]:
         monkeypatch.delenv(k, raising=False)
         monkeypatch.delenv(f"PERSONAL_KNOWLEDGE_INBOX__{k}", raising=False)
-
-
-def test_naver_login_from_env(monkeypatch):
-    _clear_naver(monkeypatch)
-    monkeypatch.setenv("NAVER_1_ID", "someone")
-    assert collect.naver_login() is None
-    monkeypatch.setenv("NAVER_1_PW", "x")
-    assert collect.naver_login() == ("someone", "x")
-
-
-def test_naver_login_reads_old_names(monkeypatch):
-    """.env 가 옛 사본으로 되돌아가도 로그인된다(ISSUE-013)."""
-    _clear_naver(monkeypatch)
-    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_ID", "old")
-    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_PW", "x")
-    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_ID_2", "two")
-    assert collect.naver_login() == ("old", "x")
-    assert collect.naver_login(2) is None, "비밀번호가 비면 안 씀"
 
 
 def _recorder(tmp_path, name: str, data: bytes, ago: int = 3600) -> Path:
@@ -650,18 +636,18 @@ def test_first_account_login_problem_falls_to_second(env, monkeypatch):
 def test_clova_accounts_from_env(monkeypatch, tmp_path):
     import clova
     _clear_naver(monkeypatch)
+    monkeypatch.setattr(collect, "data_dir", lambda: tmp_path)
     assert collect.clova_accounts() == [1]
-    monkeypatch.setenv("NAVER_2_ID", "둘째")
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER", "1, 2,3")
-    assert collect.clova_accounts() == [1], "비밀번호가 비면 안 씀"
+    monkeypatch.setenv("NAVER_2_ID", "둘째")
     monkeypatch.setenv("NAVER_2_PW", "x")
-    assert collect.clova_accounts() == [1, 2] and collect.naver_login(2) == ("둘째", "x")
+    assert collect.clova_accounts() == [1], "사람이 로그인해 둔 적 없는 계정은 안 씀"
+    for name in ("chrome_clova", "chrome_clova_2"):
+        (tmp_path / name).mkdir()
+    assert collect.clova_accounts() == [1, 2]
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER", "2,1")
-    monkeypatch.setenv("NAVER_1_ID", "첫째"); monkeypatch.setenv("NAVER_1_PW", "y")
     assert collect.clova_accounts() == [2, 1], "적은 차례대로"
     assert len(set(clova.PORTS)) >= collect.MAX_CLOVA_ACCOUNTS
-    fails = {clova.Clova(tmp_path / p)._fail_file().name for p in ("chrome_clova", "chrome_clova_2")}
-    assert fails == {"clova_login_fail.json", "clova_login_fail_2.json"}
 
 
 def test_kst_day():

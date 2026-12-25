@@ -355,7 +355,7 @@ def test_mail_code_reads_openai_code_and_keys():
     assert m.code_in(other) is None
     assert m.key("yi2131@nate.com") == "YI2131_NATE_COM"
     vals = {"MAIL_YI2131_HOTMAIL_COM": "box@naver.com", "MAILPW_BOX_NAVER_COM": "s"}
-    assert m.mailbox_for("yi2131@hotmail.com", vals) == ("box@naver.com", "imap.naver.com", "s")
+    assert m.mailbox_for("yi2131@hotmail.com", vals) == ("box@naver.com", None, "s"), "네이버에는 IMAP 으로 비밀번호를 보내지 않는다(ISSUE-123)"
     assert m.mailbox_for("lee@gyo6.net", {})[1] is None
 
 
@@ -940,6 +940,43 @@ def test_protected_naver_id_asks_person_once(monkeypatch, capsys):
     assert w._inbox("a@naver.com", {}) is None and w._inbox("a@naver.com", {}) is None
     assert shown == [9] and len(opened) == 1 and w.OPENED == []
     assert "보호조치" in capsys.readouterr().out
+
+
+def test_naver_login_is_left_to_person(monkeypatch, capsys):
+    """ISSUE-123: 네이버 로그인 화면이면 아이디·비밀번호를 넣지 않고 창만 한 번 꺼낸다. 다시 불려도 새 창을 안 연다."""
+    import pytest
+    pytest.importorskip("uiautomation")
+    import webmail_code as w
+
+    class Box(SimpleNamespace):
+        def GetPattern(self, _):
+            raise AssertionError("네이버 로그인 칸을 건드림")
+    win = SimpleNamespace(NativeWindowHandle=9)
+    boxes = [Box(Name="아이디 또는 전화번호", ControlTypeName="EditControl"), Box(Name="비밀번호", ControlTypeName="EditControl"),
+             Box(Name="로그인", ControlTypeName="ButtonControl")]
+    docs = []
+    clock = [0.0]
+    monkeypatch.setattr(w.time, "time", lambda: clock[0])
+    monkeypatch.setattr(w.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(w, "_docs", lambda: docs)
+    monkeypatch.setattr(w, "_named", lambda doc, depth=40: boxes)
+    opened, shown = [], []
+
+    def open_(url):
+        opened.append(url)
+        docs.append((win, None, "https://nid.naver.com/nidlogin.login?url=https://mail.naver.com/"))
+        w.OPENED.append(9)
+    monkeypatch.setattr(w, "_open", open_)
+    monkeypatch.setattr(w.quiet_window, "reveal", shown.append)
+    for name, empty in (("OPENED", []), ("BLOCKED", set()), ("TOLD", set())):
+        monkeypatch.setattr(w, name, empty)
+    vals = {"MAILPW_A_NAVER_COM": "x"}
+    assert w._inbox("a@naver.com", vals) is None and w._inbox("a@naver.com", vals, 60) is None
+    assert len(opened) == 1 and shown == [9] and w.OPENED == []
+    assert capsys.readouterr().out.count("NEED_LOGIN") == 1
+    docs[:] = [(win, None, "https://mail.naver.com/v2/folders/0/all")]
+    boxes[:] = [Box(Name="메일", ControlTypeName="ListItemControl")]
+    assert w._inbox("a@naver.com", vals) is win and w.OPENED == [9]
 
 
 def test_hand_pause_survives_agy_refresh_until_resume(monkeypatch, tmp_path):

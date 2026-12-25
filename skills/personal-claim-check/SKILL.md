@@ -40,7 +40,7 @@ metadata:
 ## 입구 2: 종목·기업
 - 주장마다 **공시 → 회사 발표 → 기사** 순서로 내려가며 찾는다. 기사 숫자는 공시와 맞춰 본다.
 - 볼 숫자: 매출·영업이익·잉여현금흐름·투자 지출·주식 수·빚, 기준일. 분기와 연간, 회계연도를 섞지 않는다.
-- 여기까지는 **자료 찾기와 확인**이다. 기업가치 평가(다모다란 방식)는 순서가 따로 있다 → [references/valuation-cards.md](references/valuation-cards.md)(비교군 카드로 선생님이 고르심).
+- 여기까지는 **자료 찾기와 확인**이다. 기업가치 평가(다모다란 방식)는 순서가 따로 있다 → [references/valuation-cards.md](references/valuation-cards.md)(비교군 카드로 선생님이 고르심). 10년 뒤 매출·이익률처럼 크게 흔드는 칸은 여러 AI 와 시나리오로 → [references/future-scenarios.md](references/future-scenarios.md)
 - 회사의 해마다 매출·이익률·투자수익률은 `python company_history.py MSFT --from 2008`, 두 해 견주기는 `--span 2015 2025`.
 
 ## 보고서 원문 찾기
@@ -93,5 +93,6 @@ python claimcheck.py report   "결과폴더" "https://…/report.pdf" --grep "mo
 
 ## 문서
 - [references/valuation-cards.md](references/valuation-cards.md) — 기업 평가를 비교군 카드로 고르는 흐름
+- [references/future-scenarios.md](references/future-scenarios.md) — 미래 시나리오를 여러 AI 와 그리고 종합하는 흐름
 - [references/report-hunting.md](references/report-hunting.md) — 보고서 원문 찾는 차례
 - [ISSUES.md](ISSUES.md) — 문제·해결 기록, 진행 중인 일

@@ -84,7 +84,7 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 
 ## 수업 메모 동기화 (`memo_sync.py`)
 
-수업 메모를 Supabase(`lesson_memos` 표)에 올리고, 다른 PC 에서 받아 `sessions/` 파일에 합치는 부품이다. **아직 수업 비서 서버·아침 bat 에는 연결하지 않았다**(연결은 교사 PC 에서, TASKS T49). 필요한 표는 `sql/lesson_memos.sql`(Supabase 에서 실행), 키는 진도와 같은 중앙 `.env`(`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`)에서 읽고 화면·출력에는 내보내지 않는다.
+수업 메모를 Supabase(`lesson_memos` 표)에 올리고, 다른 PC 에서 받아 `sessions/` 파일에 합치는 부품이다. 수업 비서 서버(저장 뒤)·아침 bat 에 연결돼 있고 **기본은 꺼짐** — 중앙 `.env` 에 `TEACHERLESSON_ASSISTANT__MEMO_SYNC=1` 을 적으면 켜진다(켜기 전 교사 결정, TASKS T49). 필요한 표는 `sql/lesson_memos.sql`(Supabase 에서 실행), 키는 진도와 같은 중앙 `.env`(`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`)에서 읽고 화면·출력에는 내보내지 않는다.
 
 | 하고 싶은 일 | 방법 |
 |---|---|

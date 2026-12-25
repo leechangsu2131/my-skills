@@ -29,10 +29,11 @@ export function memoryStore() {
     async claimChunk(mid, seq, agenda) {
       const k = mid + seq, c = chunks.get(k);
       if (c) return c.done ? "done" : "busy";
-      chunks.set(k, { mid, seq, agenda, done: false, transcript: "" }); return "new";
+      chunks.set(k, { mid, seq, agenda, done: false, transcript: "", at: new Date().toISOString() }); return "new";
     },
     async finishChunk(mid, seq, transcript) { Object.assign(chunks.get(mid + seq), { done: true, transcript }); },
     async releaseChunk(mid, seq) { chunks.delete(mid + seq); },
+    async recent(mid) { return [...chunks.values()].filter((c) => c.mid === mid && c.done).reverse().slice(0, 6).map((c) => ({ text: c.transcript, at: c.at })); },
     async tail(mid, seq) { return [...chunks.values()].filter((c) => c.mid === mid && c.done && c.seq < seq).sort((a, b) => b.seq - a.seq)[0]?.transcript ?? ""; },
   };
 }

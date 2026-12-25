@@ -27,8 +27,9 @@ export type Store = {
   finishChunk(meetingId: string, seq: number, transcript: string): Promise<void>;
   releaseChunk(meetingId: string, seq: number): Promise<void>;
   tail(meetingId: string, beforeSeq: number): Promise<string>; // 바로 앞 조각의 받아쓴 글
+  recent(meetingId: string): Promise<{ text: string; at: string }[]>; // 정리가 끝난 최근 조각, 새것부터
 };
-export type AiInput = { prompt: string; audio?: string; mime?: string; schema: unknown };
+export type AiInput = { prompt?: string; audio?: string; mime?: string; system?: string; schema: unknown };
 export type Deps = {
   store: Store; origins: string[];
   isTeacher(jwt: unknown): Promise<boolean>;
@@ -61,8 +62,19 @@ function parseAgendas(raw: unknown): string[] {
 export const TRANSCRIBE_PROMPT = "녹음을 듣고 답한다. speech: 사람 말소리가 실제로 들리면 true, 조용하거나 소음뿐이면 false. text: speech 가 true 일 때만, 들리는 말을 처음부터 끝까지 빠짐없이 한국어로 받아쓴 글. false 면 빈 글.";
 const TRANSCRIBE_SCHEMA = { type: "OBJECT", properties: { speech: { type: "BOOLEAN" }, text: { type: "STRING" } }, required: ["speech", "text"], propertyOrdering: ["speech", "text"] };
 export async function transcribe(ai: Deps["ai"], audio: string, mime: string): Promise<string> {
-  const out = JSON.parse(await ai({ audio, mime, prompt: TRANSCRIBE_PROMPT, schema: TRANSCRIBE_SCHEMA }));
-  return out.speech === true ? String(out.text ?? "").trim().slice(0, 4000) : "";
+  const out = JSON.parse(await ai({ audio, mime, system: TRANSCRIBE_PROMPT, schema: TRANSCRIBE_SCHEMA }));
+  return out.speech === true ? dropEcho(String(out.text ?? "")).slice(0, 4000) : "";
+}
+// 소리 옆에 글을 함께 보내면 조용할 때 그 글을 들린 말로 적는다. 지시는 system 에만 둔다.
+// 말이 불분명하면 AI 가 받아쓰기 지시문을 들린 말처럼 적는다(ISSUE-005). 지시문과 여덟 글자 넘게 겹치는 문장은 버린다.
+const bare = (t: string) => t.toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
+export function dropEcho(text: string): string {
+  const rule = bare(TRANSCRIBE_PROMPT);
+  return (text.match(/[^.?!\n]+[.?!]*/g) ?? []).filter((s) => {
+    const b = bare(s);
+    for (let i = 0; i + 8 <= b.length; i++) if (rule.includes(b.slice(i, i + 8))) return false;
+    return b.length > 0;
+  }).join("").trim();
 }
 
 // "제가"·"선생님"처럼 누구인지 알 수 없는 담당은 비워서, 화면에 '누가 할지 안 정함'으로 보이게 한다
@@ -125,7 +137,8 @@ export async function callGemini(key: string, models: string[], input: AiInput):
         method: "POST", signal: AbortSignal.timeout(20000),
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [...(input.audio ? [{ inlineData: { mimeType: input.mime, data: input.audio } }] : []), { text: input.prompt }] }],
+          ...(input.system ? { systemInstruction: { parts: [{ text: input.system }] } } : {}),
+          contents: [{ role: "user", parts: [...(input.audio ? [{ inlineData: { mimeType: input.mime, data: input.audio } }] : []), ...(input.prompt ? [{ text: input.prompt }] : [])] }],
           generationConfig: { temperature: 0, maxOutputTokens: 4000, responseMimeType: "application/json", responseSchema: input.schema },
         }),
       });
@@ -145,7 +158,9 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
   const recentMisses = (ip: string) => (misses.get(ip) ?? []).filter((t) => Date.now() - t < 10 * 60 * 1000);
   const miss = (ip: string) => { if (misses.size > 2000) misses.clear(); misses.set(ip, [...recentMisses(ip), Date.now()]); };
 
-  const view = (m: Meeting, items: Item[], host: boolean) => ({
+  const view = (m: Meeting, items: Item[], recent: { text: string; at: string }[], host: boolean) => ({
+    last: recent[0]?.at ?? null, // 마지막으로 정리한 때. TV 에는 때만, 폰에는 들은 말도 보낸다
+    ...(host ? { heard: recent.filter((r) => r.text).slice(0, 3) } : {}),
     title: m.title, agendas: m.agendas, current: m.current, ended: !!m.ended_at, created_at: m.created_at,
     ...(host ? { code: m.code } : {}),
     items: items.filter((i) => host ? i.status !== "dropped" : i.status === "shown")
@@ -187,14 +202,14 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
       const code = String(body.code ?? "");
       const m = /^\d{6}$/.test(code) ? await store.byCode(code) : null;
       if (!m || Date.now() - Date.parse(m.created_at) > VIEW_HOURS * 3600 * 1000) { miss(ip); return json({ error: "no_meeting" }, 404); }
-      return json(view(m, await store.items(m.id), false));
+      return json(view(m, await store.items(m.id), await store.recent(m.id), false));
     }
 
     // 여기부터는 진행자만
     const id = String(body.id ?? "");
     const m = /^[0-9a-f-]{36}$/.test(id) ? await store.byId(id) : null;
     if (!m || typeof body.host !== "string" || (await sha256(body.host)) !== m.host_hash) { miss(ip); return json({ error: "no_meeting" }, 404); }
-    const state = async () => json(view((await store.byId(m.id))!, await store.items(m.id), true));
+    const state = async () => json(view((await store.byId(m.id))!, await store.items(m.id), await store.recent(m.id), true));
 
     switch (body.action) {
       case "state": return state();
@@ -309,6 +324,10 @@ export function supabaseStore(sb: any): Store {
     async tail(meeting_id, seq) {
       const row = must(await sb.from("mt_chunks").select("transcript").eq("meeting_id", meeting_id).eq("done", true).lt("seq", seq).order("seq", { ascending: false }).limit(1).maybeSingle());
       return row?.transcript ?? "";
+    },
+    async recent(meeting_id) {
+      const rows = must(await sb.from("mt_chunks").select("transcript,created_at").eq("meeting_id", meeting_id).eq("done", true).order("created_at", { ascending: false }).limit(6));
+      return rows.map((r: { transcript: string; created_at: string }) => ({ text: r.transcript, at: r.created_at }));
     },
   };
 }

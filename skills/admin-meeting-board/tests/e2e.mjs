@@ -48,6 +48,7 @@ try {
     await phone.click("#toggle"); await until("폰에 보관", async () => (await phone.textContent("#note")).includes("모아 두고"), 20000); await shot(phone, "1-offline");
     assert.equal(done().length, 0);
     await phoneCtx.setOffline(false); await phone.reload(); await phone.click("#resume");
+    await until("방금 들은 말", async () => (await phone.textContent("#heard")).includes("시험 말"));
     await until("이어 보내기", () => done().length === 1); await until("확인 카드", async () => await phone.locator("#check .card").count() === 1); assert.equal(store.meetings[0].current, 0);
     assert.equal(await tv.locator("#cDecision li:not(.empty)").count(), 0);
     await phone.click('#check button:has-text("고치기")'); await phone.fill("#eText", "<b>고친 결정</b>"); await phone.click("#eSave");
@@ -58,7 +59,12 @@ try {
     const second = await open(await browser.newContext({ viewport: { width: 390, height: 800 } }), `/#m=${me.id}.${me.host}`);
     await second.waitForSelector("#meet:not(.hidden)"); await second.click("#next");
     await until("둘째 폰이 넘긴 안건", async () => (await phone.textContent("#agendaName")) === "무대 순서" && (await tv.textContent("#agenda")).includes("무대 순서"));
-    await phone.click("#toggle"); await phone.waitForTimeout(3500); // 녹음 중 마이크를 빼앗긴 상황
+    await phone.click("#toggle"); await phone.waitForTimeout(1500);
+    const hide = (v) => phone.evaluate((h) => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => h ? "hidden" : "visible" }); document.dispatchEvent(new Event("visibilitychange")); }, v);
+    await hide(true); await phone.waitForTimeout(5500); await hide(false);
+    await until("다른 화면 다녀옴 알림", async () => (await phone.textContent("#alarm")).includes("멈췄을 수 있어요") && (await phone.textContent("#rec")).includes("녹음 중"));
+    await phone.click("#again"); await until("알림 닫힘", async () => !(await phone.isVisible("#alarm")));
+    await phone.waitForTimeout(500); // 녹음 중 마이크를 빼앗긴 상황
     await phone.evaluate(() => { const g = MediaStreamTrack.prototype; Object.defineProperty(g, "readyState", { get: () => "ended" }); });
     await until("끊김 알림", async () => await phone.isVisible("#alarm")); await shot(phone, "2-alarm");
     for (let i = 0; i < 9; i++) await store.addItems([{ meeting_id: me.id, agenda: 1, kind: i % 3 ? "todo" : "opinion", text: `글씨가 넘칠 만큼 조금 길게 적은 할 일 내용 ${i}`, who: "김 선생님", due: "다음 주 수요일", status: "shown", source: "manual", replaces: null }]);

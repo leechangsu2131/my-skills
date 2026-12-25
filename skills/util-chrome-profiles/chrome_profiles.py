@@ -58,6 +58,7 @@ import code_update  # noqa: E402
 import code_run  # noqa: E402
 import handoff_pc  # noqa: E402  (이 PC 에서 이어받기, ISSUE-242)
 import trial  # noqa: E402  (못 해 본 시험 맡기기, ISSUE-241)
+import handover  # noqa: E402  (답 카드에서 다른 계정에 넘기기, ISSUE-251)
 import shell_result  # noqa: E402
 import window_slots  # noqa: E402
 import power  # noqa: E402
@@ -6397,6 +6398,7 @@ DEFAULT_HOTKEYS = {
     "answer": "Ctrl+Alt+A",         # 맨 위 물음 답 카드 열기(ISSUE-184)
     "assign": "Ctrl+Alt+N",         # 한 줄로 일 주기 카드 열기(ISSUE-185)
     "trial": "Ctrl+Alt+M",          # 카드·앞 창의 할 일을 반중력에 맡기기(M = 맡기기, ISSUE-247)
+    "review": "Ctrl+Alt+K",         # 카드·앞 창의 MR 검토를 같은 그룹의 노는 계정에(ISSUE-251)
     "slot_0": "Alt+Shift+0",
     **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
 }
@@ -6419,6 +6421,7 @@ HOTKEY_IDS = {
     "shell_list": 0xB031,
     "close_front": 0xB032,
     "trial": 0xB033,
+    "review": 0xB034,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -14335,7 +14338,7 @@ class Manager(QMainWindow):
             if isinstance(al_info, dict) and not al_info.get("confirmed"):
                 al_info["confirmed"] = True
                 al_name = str(al_info.get("name") or entry.get("name") or "")
-                self._confirm_assign_line(al_name, float(al_info.get("started_at", now)), now)
+                self._confirm_assign_line(al_name, float(al_info.get("started_at", now)), now, str(al_info.get("confirm251") or ""))
                 tid = str(al_info.get("todo_id") or "")
                 if tid and isinstance(self.cfg.get("todo_items"), dict) and tid in self.cfg["todo_items"]:
                     work_board.link_chat(self.cfg["todo_items"], tid, self.sid(st["key"]), extract_chat_url(url) or url)
@@ -19415,6 +19418,8 @@ class Manager(QMainWindow):
             "commands": commands,
             "trial": self.trial_button(target["url"], full),
             "handoff": self.handoff_button(target["url"], full),
+            "review": self.review_button(str(target.get("key") or ""), target["group"], full),
+            "group_send": bool(full or reply_text) and not trial.private(f"{full}\n{reply_text}\n{did}\n{todo}"),
             "recommend_text": self._recommend_text_for_group(target["group"]),
         }
         if queue is not None and target["url"]:
@@ -19425,11 +19430,17 @@ class Manager(QMainWindow):
         return item
 
     def _send_assign_from_card(self, plan: dict) -> bool:
-        if isinstance(plan, dict) and plan.get("mode") == "chain":
+        again = plan.get("again") if isinstance(plan, dict) else None
+        if again and handover.sent_recently(self._handover_sent(), [again], time.time()):
+            res = {"ok": False, "why": "방금 보냈습니다 — 10분 안에는 다시 보내지 않습니다"}
+        elif isinstance(plan, dict) and plan.get("mode") == "chain":
             res = self.add_chain(str(plan.get("after_key") or ""), str(plan.get("message") or ""))
         else:
             res = self.assign_line_send(plan)
         if res.get("ok"):
+            if again:
+                self._handover_sent()[again] = (time.time(), str(plan.get("who") or ""))
+                self.notify("다른 그룹에 보내기", f"{plan.get('group')} {plan.get('who')} 에게 — 손을 떼면 보냅니다")
             self._last_assign_reject_why = ""
             self._refresh_side_bar_if_visible()
             return True
@@ -19451,6 +19462,9 @@ class Manager(QMainWindow):
                 on_run=self.run_commands_from_card,
                 on_trial=self.trial_from_card,
                 on_handoff=self.handoff_from_card,
+                on_review=self.review_from_card,
+                on_group_targets=self.group_send_targets,
+                on_group_plan=self.group_send_plan,
                 on_later=self._snooze_answer,
                 on_did=self._put_away_todo,
                 on_next=lambda: self._build_answer_item(None),
@@ -19684,7 +19698,8 @@ class Manager(QMainWindow):
                 if tid and isinstance(self.cfg.get("todo_items"), dict) and tid in self.cfg["todo_items"]:
                     work_board.link_chat(self.cfg["todo_items"], tid, self.sid(item.key), item.url)
                     self.save()
-                self._confirm_assign_line(item.name, float(assign_meta.get("added_at", item.added_at)), ts)
+                self._confirm_assign_line(item.name, float(assign_meta.get("added_at", item.added_at)), ts,
+                                          str(assign_meta.get("confirm251") or ""))
                 self._persist_assign_waiting()
             else:
                 self.ask_snoozed[item.url] = ts + 60   # 창 상태를 다시 읽기 전까지 같은 물음이 또 뜨지 않게
@@ -19985,9 +20000,11 @@ class Manager(QMainWindow):
         except Exception as exc:
             return f"창을 읽지 못함({type(exc).__name__}) · 글은 안 넣음"
 
-    def _confirm_assign_line(self, name: str, started_at: float, now: float) -> None:
+    def _confirm_assign_line(self, name: str, started_at: float, now: float, note: str = "") -> None:
         elapsed = max(0, int(round(now - started_at)))
         confirm_signal(185, f"한 줄로 맡김: {name} · 누른 뒤 {elapsed}초", cooldown=0)
+        if note:   # 검토·다른 그룹에 넘긴 것 — 보낸 것이 확인된 뒤에만(ISSUE-251)
+            confirm_signal(251, note, cooldown=0)
 
     def assign_context(self) -> dict:
         """assign_line.plan 용 context 를 이미 메모리에 있는 자료만으로 만든다 (파일·바깥 명령·task_tab_rows 금지)."""
@@ -20252,6 +20269,7 @@ class Manager(QMainWindow):
             "idle_deadline": ts + 30 * 60,
             "opening": opening,
             "todo_id": todo_id,
+            "confirm251": str(plan.get("confirm251") or ""),
         }
         self._assign_queue.append(job)
         self._persist_assign_waiting()
@@ -20358,6 +20376,7 @@ class Manager(QMainWindow):
                     "full": full_message,
                     "added_at": float(job.get("added_at", ts)),
                     "todo_id": str(job.get("todo_id") or ""),
+                    "confirm251": str(job.get("confirm251") or ""),
                 }
                 self._persist_assign_waiting()
                 if hasattr(self, "_save_send_queue"):
@@ -20407,7 +20426,7 @@ class Manager(QMainWindow):
                 after_url = str((windows.get(live_hwnd) or {}).get("chat_url") or "")
                 pending = getattr(self, "pending_assign", None)
                 if after_url and after_url != before_url:
-                    self._confirm_assign_line(name, float(job.get("added_at", ts)), ts)
+                    self._confirm_assign_line(name, float(job.get("added_at", ts)), ts, str(job.get("confirm251") or ""))
                     tid = str(job.get("todo_id") or "")
                     if tid and isinstance(self.cfg.get("todo_items"), dict) and tid in self.cfg["todo_items"]:
                         work_board.link_chat(self.cfg["todo_items"], tid, self.sid(job["who_key"]), extract_chat_url(after_url) or after_url)
@@ -20422,6 +20441,7 @@ class Manager(QMainWindow):
                     pending[live_hwnd]["assign_line"] = {
                         "name": name, "started_at": float(job.get("added_at", ts)),
                         "todo_id": str(job.get("todo_id") or ""), "confirmed": False,
+                        "confirm251": str(job.get("confirm251") or ""),
                     }
         else:
             err = str(self._last_assign_error or "")
@@ -21618,6 +21638,107 @@ class Manager(QMainWindow):
         st = self.windows.get(fg)
         return st["key"] if st else None
 
+    # ───── 다른 계정에 넘기기 (ISSUE-251) ─────
+
+    def _handover_sent(self) -> dict:
+        return self.__dict__.setdefault("_handover_log", {})
+
+    def _handover_busy_keys(self) -> set[str]:
+        """보낼 글이 줄에 있거나 막 맡긴 계정 — 화면에는 아직 쉬는 것으로 보인다."""
+        queue = getattr(self, "send_queue", None)
+        keys = {it.key for it in getattr(queue, "_items", ())}
+        keys |= {j.get("who_key") for j in getattr(self, "_assign_queue", None) or ()}
+        keys |= {m.get("key") for m in (getattr(self, "_assign_queue_urls", None) or {}).values()}
+        keys |= {(self.windows.get(h) or {}).get("key") for h in getattr(self, "pending_assign", None) or {}}
+        waiting = line_up.counts((getattr(self, "cfg", None) or {}).get("todo_items") or {})
+        return keys | {k for k in getattr(self, "profiles", None) or {} if waiting.get(self.sid(k))}
+
+    def _handover_pick(self, group: str, writer_key: str = "") -> dict | None:
+        return handover.pick(self.idle_accounts(group), writer_key,
+                             (self.worker_name(writer_key) or "") if writer_key else "", self._handover_busy_keys())
+
+    def review_button(self, key: str, group: str, full: str) -> dict | None:
+        """답에 MR·PR 번호가 있을 때만 검토 단추 모양."""
+        refs = chain.extract_refs(full)
+        if not refs or not key or not group:
+            return None
+        to = handover.sent_recently(self._handover_sent(), [("review", group, r) for r in refs], time.time())
+        if to:
+            return {"text": f"🔍 {to} 에게 맡김", "enabled": False, "tip": "10분 안에는 다시 보내지 않습니다."}
+        cand = self._handover_pick(group, key)
+        if cand is None:
+            return {"text": "🔍 같은 그룹에 검토", "enabled": False,
+                    "tip": f"{group} 그룹에 노는 계정이 없습니다(일하는 중·일시 중지·사용량 경고·보내는 중은 뺌)."}
+        return {"text": f"🔍 {cand['name']} 에게 검토", "enabled": True,
+                "tip": f"{', '.join(refs)} 검토를 {cand['name']} 새 대화에 맡깁니다(Ctrl+Alt+K)."}
+
+    def review_from_card(self, item: dict) -> dict | None:
+        """단추를 누름 — 노는 계정에 검토 글을 보내기 줄에 올리고 새 단추 모양을 돌려준다."""
+        key, group = str(item.get("key") or ""), str(item.get("group") or "")
+        full = str(item.get("reply_full") or "")
+        look = self.review_button(key, group, full)
+        if look is None:
+            return None
+        if not look["enabled"]:
+            self.notify("검토 맡기기", f"{look['text']} — {look['tip']}")
+            return look
+        refs = chain.extract_refs(full)
+        cand = self._handover_pick(group, key)
+        writer = self.worker_name(key) or str(item.get("name") or key)
+        res = self.assign_line_send({
+            "who": cand["name"], "who_key": cand["key"], "group": group, "where": "새 대화", "mode": "send",
+            "title": f"{', '.join(refs)} 검토", "message": handover.review_text(refs, writer),
+            "confirm251": f"검토 맡김: {', '.join(refs)} → {cand['name']}",
+        })
+        if res.get("ok"):
+            for ref in refs:
+                self._handover_sent()[("review", group, ref)] = (time.time(), cand["name"])
+            self.notify("검토 맡기기", f"{cand['name']} 에게 {', '.join(refs)} — 손을 떼면 보냅니다")
+        else:
+            self.notify("검토 맡기기", f"못 맡겼습니다 — {res.get('why') or ''}")
+        return self.review_button(key, group, full)
+
+    def review_by_hotkey(self) -> None:
+        """Ctrl+Alt+K — 떠 있는 답 카드의 MR, 없으면 앞에 둔 Claude 창의 MR 을 검토 맡긴다."""
+        card = getattr(self, "answer_card", None)
+        if card is not None and card.press_review():
+            return
+        hwnd = int((getattr(card, "_item", None) or {}).get("hwnd") or 0) if card is not None and card.isVisible() else self._foreground_hwnd()
+        key = str((self.windows.get(hwnd) or {}).get("key") or "")
+        full = last_reply_full((self.shown_reply(hwnd) or {}).get("chat")) if key else ""
+        group = next((g for g in self.group_names() if key in self.group_profile_keys(g)), "")
+        if not full or not group:
+            self.popup.show_text("답 카드를 열어 두거나 그룹의 Claude 창을 앞에 두고 누르세요.", 4)
+        elif not chain.extract_refs(full):
+            self.popup.show_text("답에서 MR·PR 번호를 못 찾았습니다.", 4)
+        else:
+            self.review_from_card({"key": key, "group": group, "reply_full": full, "name": self.label(hwnd)})
+
+    def group_send_targets(self, item: dict) -> list[tuple[str, str]]:
+        """다른 그룹 목록과 그 그룹에서 받을 계정 이름(없으면 '')."""
+        out = []
+        for group in self.group_names():
+            if group != item.get("group"):
+                cand = self._handover_pick(group, str(item.get("key") or ""))
+                out.append((group, cand["name"] if cand else ""))
+        return out
+
+    def group_send_plan(self, item: dict, group: str) -> dict | None:
+        """고른 그룹의 노는 계정과 미리 채운 글 — 보내기는 교사가 Enter 를 눌러야 한다."""
+        cand = self._handover_pick(group, str(item.get("key") or ""))
+        if cand is None:
+            return None
+        src, name = str(item.get("group") or ""), str(item.get("name") or "")
+        full = str(item.get("reply_full") or item.get("reply_text") or "")
+        todo = str(item.get("todo") or "").strip() or self.ask_short(full)
+        message = handover.group_message(src, name, str(item.get("did") or "").strip(), todo)
+        return {
+            "who": cand["name"], "who_key": cand["key"], "group": group, "where": "새 대화", "mode": "send",
+            "why": "넘겨받음", "title": message.splitlines()[0], "message": message,
+            "confirm251": f"다른 그룹에 보냄: {src} {name} → {group} {cand['name']}",
+            "again": ("group", cand["key"], str(item.get("url") or ""), reply_mark(full)),
+        }
+
     def on_hotkey(self, hid: int):
         shell_ids = [HOTKEY_IDS[f"shell_{i}"] for i in range(1, SHELL_HOTKEYS + 1)]
         if hid in shell_ids:
@@ -21655,6 +21776,9 @@ class Manager(QMainWindow):
             return
         if hid == HOTKEY_IDS["trial"]:   # 할 일을 반중력에(ISSUE-247)
             self.trial_by_hotkey()
+            return
+        if hid == HOTKEY_IDS["review"]:   # MR 검토를 노는 계정에(ISSUE-251)
+            self.review_by_hotkey()
             return
         now = time.time()
         key = self.foreground_key()

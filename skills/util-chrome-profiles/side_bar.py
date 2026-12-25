@@ -408,7 +408,9 @@ def ask_rows(groups: list[dict] | None, waiting=(), snoozed=(), since: dict | No
         if g_name == "미분류":
             continue
         for card in group.get("cards", ()):
-            if card.get("kind") != "ask" or not card.get("open") or card.get("old"):   # 오래된 물음은 할 일에서 한 줄로
+            if not (card.get("kind") == "ask" or card.get("mine")) or not card.get("open") or card.get("old"):   # 오래된 물음은 할 일에서 한 줄로
+                continue
+            if card.get("put_away"):   # 카드에서 [했음]을 누른 답(ISSUE-246)
                 continue
             url = str(card.get("chat_url") or "").strip()
             if url and url in snoozed_set:
@@ -441,6 +443,7 @@ def ask_rows(groups: list[dict] | None, waiting=(), snoozed=(), since: dict | No
                 "group": g_name,
                 "title": chat_title,
                 "ask_text": ask_text,
+                "mine": list(card.get("mine") or ()),
                 "since": 0.0 if since_num == float("inf") else since_num,
                 "waiting": is_waiting,
                 "text": text,

@@ -69,6 +69,7 @@ import remote_mode  # noqa: E402  휴대폰 원격(ISSUE-197)
 import stuck_watch  # noqa: E402  막힌 창 판정(ISSUE-202)
 import off_ui  # noqa: E402  창 다루기는 뒤 스레드 하나에서(ISSUE-244)
 import quiet_view  # noqa: E402  앞으로 안 꺼내고 다시 그리게(ISSUE-209)
+import todo_route  # noqa: E402  답에 적힌 할 일을 누가 할지(ISSUE-246)
 import ask_line  # noqa: E402  세로줄 '답할 것' 한 줄(ISSUE-233)
 import main_gc  # noqa: E402  청소(gc)는 화면 스레드에서만(ISSUE-235)
 import reply_memory  # noqa: E402  다시 켜는 사이 세로줄이 비지 않게(ISSUE-234)
@@ -820,9 +821,16 @@ def _cut_words(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0].rstrip() + "…"
 
 
+def _numbered(items) -> str:
+    return items[0] if len(items) == 1 else " ".join(f"{n}) {item}" for n, item in enumerate(items, 1))
+
+
 @functools.lru_cache(maxsize=256)
 def todo_after_mark(text: str) -> str:
-    """'선생님 확인:'·'해줄 일:' 뒤의 글. 없거나 '없음'이면 ''."""
+    """'선생님 확인:'·'해줄 일:' 뒤의 글. 없거나 '없음'이면 ''. 정해진 `[할 일]` 묶음이 있으면 거기 남은 일만(ISSUE-246)."""
+    form = todo_route.form_left(_drop_clock(text or ""))
+    if form is not None:
+        return _numbered(form)
     text = _drop_clock(text or "")[-1200:]
     for m in reversed(list(_TODO_MARK_RE.finditer(text))):
         body = re.split(r"\n\s*\n|\[상태\]", text[m.end():], maxsplit=1)[0].strip().strip("*` ")
@@ -853,6 +861,8 @@ def reply_brief(text: str) -> tuple[str, str]:
 
 def reply_commands(text: str) -> list[str]:
     """선생님이 돌릴 명령 상자들. '선생님 확인: 없음'이라고 적힌 답이면 []."""
+    if todo_route.form_left(text or "") == []:
+        return []
     marks = list(_TODO_MARK_RE.finditer(code_run.without_blocks(text or "")))
     if marks and not todo_after_mark(code_run.without_blocks(text)):
         return []
@@ -914,11 +924,14 @@ def ready_for_new_work(text: str, mine: str = "") -> bool:
         body = re.split(r"\n\s*\n|\[상태\]", tail[mark.end():end], maxsplit=1)[0].strip().strip("*` ")
         if body and not body.startswith("없") and not _LOOK_ONLY_RE.search(body):
             return False
-    if re.search(r"\[할 일\]\s*(?!없음)\S", tail):   # 전달할 것·PC 에서 돌릴 것이 남음
+    form = todo_route.form_left(clean)
+    if form or (form is None and re.search(r"\[할 일\]\s*(?!없음)\S", tail)):   # 전달할 것·PC 에서 돌릴 것이 남음
         return False
     status = work_board.parse_status(clean) or {}
     if status.get("next") or status.get("blocked"):
         return False
+    if form == []:
+        return True
     left = list(_NOTHING_LEFT_RE.finditer(tail))
     if left:
         after = tail[left[-1].end():]
@@ -995,10 +1008,10 @@ def extract_ask_sentence(text: str, limit: int = 80) -> str:
     tail = _drop_clock(text or "")[-1200:]
     if not tail.strip():
         return ""
-    marked = todo_after_mark(tail)
+    marked = todo_after_mark(text)
     if marked:
         return _cut_words(marked, limit)
-    if says_nothing_left(tail):   # '해줄 일: 없음'으로 끝맺었으면 앞의 부탁 문장을 할 일로 올리지 않는다(ISSUE-233, 167)
+    if todo_route.form_left(text) is not None or says_nothing_left(tail):   # '해줄 일: 없음'으로 끝맺었으면 앞의 부탁 문장을 할 일로 올리지 않는다(ISSUE-233, 167)
         return ""
     items = ask_line.todo_items(text)   # '해주실 일' 아래 • 목록(ISSUE-233)
     if items:
@@ -1225,6 +1238,9 @@ def reply_status(info: dict | None, paused: bool = False) -> str:
         return "일시 중지"
     if chat_ready(info):   # '해줄 일: 없음' — text 엔 '없음'이 빠져 물음으로 보인다(ISSUE-229, 193)
         return "끝남"
+    form = todo_route.form_left(last_reply_full(info))
+    if form is not None:   # 정해진 묶음이 있으면 그것이 답이다 — 글에서 짐작하지 않는다(ISSUE-246)
+        return "내 답 필요" if form else "끝남"
     return "내 답 필요" if is_asking_reply(last["text"]) else "끝남"
 
 
@@ -1283,7 +1299,11 @@ def close_state(chat: dict | None) -> str:
     last = msgs[-1]
     if last.get("who") == "나" or cut_by_usage(last.get("text")):
         return "interrupted"
-    return "asking" if not chat_ready(chat) and is_asking_reply(str(last.get("text") or "")) else "done"
+    if chat_ready(chat):
+        return "done"
+    form = todo_route.form_left(last_reply_full(chat))
+    asking = is_asking_reply(str(last.get("text") or "")) if form is None else bool(form)
+    return "asking" if asking else "done"
 
 
 SPENT_NOTE = {"interrupted": "작업 중 멈춤", "asking": "질문으로 끝남", "done": "일은 끝남", "unknown": "상태 모름"}
@@ -13120,12 +13140,17 @@ class Manager(QMainWindow):
                 settled = group_now.settled_question(said[-400:], board, merged)
                 if settled and len(ask_line.todo_items(last_reply_full((reply or {}).get("chat")))) > 1:
                     settled = ""   # 할 일이 여럿이면 합치기 하나가 끝났어도 나머지가 남는다(ISSUE-233)
+                settled = settled or self.settled_todos(key, group_name, last_reply_full(reply.get("chat")))
                 status = "끝남" if settled else status
         elif other and status in ("내 답 필요", "끝남"):   # 다른 대화를 보는 중이라 답 글이 없다 — 적어 둔 활동 시각으로(162)
             old = group_now.old_stamp((self.work_chats_records.get(self.sid(key)) or {}).get("active_at"))
-        if status == "내 답 필요" and old:
+        mine = self.teacher_todos(key, group_name, reply.get("chat")) if reply and not settled and status in ("내 답 필요", "끝남") else []
+        put_away = bool(reply and (self.cfg.get("todo_did") or {}).get(self.sid(key)) == reply_mark(_drop_clock(last_reply_full(reply.get("chat")))))
+        if put_away:
+            mine = []
+        elif old and (status == "내 답 필요" or mine):
             todo.append({"text": f"🕰 {who}: 오래된 물음({old})", "key": key, "hwnd": hwnd, "bundle": "old", "who": f"{who}({old})"})
-        elif status == "내 답 필요":
+        elif status == "내 답 필요" and not put_away:
             todo.append({"text": f"❓ {who}: 답이 필요해요", "key": key, "hwnd": hwnd,
                          "bundle": "ask", "who": who})   # 현황판은 한 줄에 이름만 모아 보임(ISSUE-078)
         msgs = ((reply or {}).get("chat") or {}).get("messages", []) if reply else []
@@ -13180,6 +13205,17 @@ class Manager(QMainWindow):
         if kind == "ask" and status == "내 답 필요" and reply_text:
             asked = last_reply_full((reply or {}).get("chat")) or reply_text   # 목록까지 온전한 답에서(ISSUE-233)
             ask_text, ask_short = self.ask_or_checked(asked, 240), self.ask_short(asked)
+            if mine and ask_text == extract_ask_sentence(asked, 240) and len(mine) < len(self.reply_todos(key, group_name, asked)):
+                ask_text, ask_short = _cut_words(_numbered(mine), 240), ask_line.line_of(mine)   # 끝난 부탁·남의 일은 빼고
+            elif mine and todo_route.form_left(asked) and ask_short and not reply_commands(asked):
+                ask_short = ask_line.line_of(mine)
+        elif kind == "done" and mine and hwnds:   # 끝났다는 답에 적힌 선생님 할 일 — 묻는 말이 아니라 안 보이던 것(ISSUE-246)
+            ask_text, _check = self.auto_checked(last_reply_full((reply or {}).get("chat")), _numbered(mine))
+            ask_text, ask_short = _cut_words(ask_text, 240), ask_line.line_of(mine) if ask_text else ""
+            if not ask_text:   # 대신 확인이 통과해 남은 것이 없음
+                mine = []
+            else:
+                self.todo_signal(f"끝난 답에서 선생님 할 일 보임: {self.short_name(self.sid(key))} {len(mine)}개")
         f_state, f_note = reply_finish_state(reply_text) if (kind == "done" and status == "끝남" and reply_text) else ("", "")
         finished = f_state == "finished"
         finish_note = f_note if finished else ""
@@ -13216,6 +13252,7 @@ class Manager(QMainWindow):
             "commands": cmds, "merge_request": merge_req, "line_up": queued,
             "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "role": self.worker_role(key), "open": bool(hwnds), "name": name, "worker": worker,
             "chat_title": display_title, "first_title": first_title, "ask_text": ask_text, "ask_short": ask_short, "remembered": bool(before),
+            "mine": mine if kind == "done" else [], "put_away": put_away,
             "finished": finished, "finish_note": finish_note,
             "is_chat": bool(hwnd and self.windows[hwnd].get("chat_url")),
             "recents": [{**r, "current": bool(hwnd) and r["url"] == self.windows[hwnd].get("chat_url")}
@@ -13234,6 +13271,94 @@ class Manager(QMainWindow):
             "repo": short_repo(line) if line else "", "rec": rec[0],
             "rec_label": REC_LABEL.get(rec[0], ""), "rec_reason": rec[1],
         }
+
+    # ───── 답에 적힌 할 일을 누가 하나 (ISSUE-246) ─────
+    def reply_todos(self, key: str, group_name: str | None, full: str) -> tuple:
+        """답 하나의 할 일들(`todo_route.Todo`). 합치기 부탁의 실제 상태는 `check_todo_refs` 가 알아 둔 것만 쓴다."""
+        if not full:
+            return ()
+        group = group_name or self.group_of(key)
+        states = self.__dict__.get("_todo_states") or {}
+        known = tuple((r, states[(group, r)][0]) for r in todo_route.refs_in(full[-4000:]) if states.get((group, r), ("",))[0])
+        names = frozenset((self.worker_name(k) or n.partition(" (")[0]).removeprefix("claude-web-") for k, n in self.profiles.items())
+        me = (self.worker_name(key) or self.profiles.get(key, key).partition(" (")[0]).removeprefix("claude-web-")
+        return todo_route.route_cached(_drop_clock(full), me, names, known)
+
+    def teacher_todos(self, key: str, group_name: str | None, chat: dict | None) -> list[str]:
+        """마지막 답에 적힌 선생님 몫. 새 일을 줘도 되는 답·총괄이 물은 상담이면 []."""
+        full = last_reply_full(chat)
+        if self.is_memo(key) or self.is_claude_excluded(key) or chat_ready(chat) or consult_answered(full, last_mine(chat)):
+            return []
+        formed = todo_route.form_left(full) is not None   # 정해진 형식으로 적은 합치기·PC 일은 넘겨받을 곳이 생길 때까지 선생님께 보인다
+        kinds = ("teacher", "merge", "tell", "other", "pc") if formed else ("teacher",)
+        return [todo_route.left_text(t) for t in self.reply_todos(key, group_name, full) if t.kind in kinds]
+
+    def settled_todos(self, key: str, group_name: str | None, full: str) -> str:
+        """남은 부탁이 이미 합쳐진(닫힌) 것뿐이면 까닭 한 줄. 답 끝의 물음이 그 번호 이야기가 아니면 '' — 다른 물음을 숨기지 않는다."""
+        todos = self.reply_todos(key, group_name, full)
+        gone = [t for t in todos if t.kind == "settled"]
+        if not gone or any(t.kind not in ("settled", "optional") for t in todos):
+            return ""
+        ask = extract_ask_sentence(full, 240)
+        asked, about = set(todo_route.refs_in(ask)), {r for t in gone for r in todo_route.refs_in(t.what)}
+        read = any(ask[:30] in " ".join(t.line.split()) for t in todos)   # 물음으로 뽑힌 글이 이미 읽은 할 일 줄인가('지금은 없음 (합친 뒤 …)', 163)
+        if todo_route.form_left(full) is None and ask and not read and not (asked and asked <= about):
+            return ""
+        self.todo_signal(f"끝난 부탁 뺌: {self.short_name(self.sid(key))} {gone[0].what} {gone[0].why}")
+        return "물었던 " + " · ".join(f"{t.what} {t.why}" for t in gone)
+
+    def todo_signal(self, text: str) -> None:
+        """화면이 2초마다 다시 만드는 자리라 같은 글은 켜져 있는 동안 한 번만 남긴다."""
+        said = self.__dict__.setdefault("_todo_said", set())
+        if text not in said:
+            said.add(text)
+            confirm_signal(246, text, cooldown=0)
+
+    TODO_REF_EVERY = 180.0    # 아직 열린 것은 이만큼마다 다시 묻는다(초)
+    TODO_REF_MAX = 8          # 한 번에 묻는 번호 수
+
+    def todo_refs_due(self, now: float) -> list[tuple]:
+        states = self.__dict__.setdefault("_todo_states", {})
+        names = frozenset(n.partition(" (")[0].removeprefix("claude-web-") for n in self.profiles.values())
+        due: dict[tuple, float] = {}
+        for hwnd, st in self.windows.items():
+            key = str(st.get("key") or "")
+            full = last_reply_full((self.shown_reply(hwnd) or {}).get("chat")) if key else ""
+            group = self.group_of(key) if full else ""
+            for ref in todo_route.wanted_refs(_drop_clock(full), "", names) if full else ():
+                state, at = states.get((group, ref), ("", 0.0))
+                if todo_route.can_ask(group, ref) and state in ("", "열림") and now - at >= self.TODO_REF_EVERY:
+                    due[(group, ref)] = at
+        return sorted(due, key=due.get)[:self.TODO_REF_MAX]
+
+    def check_todo_refs(self) -> None:
+        """답 속 '합쳐 주세요' 번호의 실제 상태를 뒤에서 묻는다(읽기만). 못 물어본 것은 모르는 채로 둔다."""
+        if self.__dict__.get("_todo_ref_busy"):
+            return
+        due = self.todo_refs_due(time.time())
+        if not due:
+            return
+        self._todo_ref_busy = True
+        job = BackgroundCall(lambda: {k: todo_route.ref_state(*k) for k in due})
+        self._todo_ref_job = job
+        job.signals.finished.connect(self._on_todo_refs)
+        QThreadPool.globalInstance().start(job)
+
+    def _on_todo_refs(self, payload: tuple) -> None:
+        self._todo_ref_busy, self._todo_ref_job = False, None
+        ok, found, exc, _ms = payload
+        if not ok:
+            diag_log.record_event("todo_refs_error", component="manager", error_type=type(exc).__name__)
+            return
+        states, now = self.__dict__.setdefault("_todo_states", {}), time.time()
+        changed = False
+        for k, state in found.items():
+            before = states.get(k, ("", 0.0))[0]
+            states[k] = (state or before, now)
+            changed = changed or (state or before) != before
+        if changed:
+            self._dashboard_at = 0.0
+            self._refresh_side_bar_if_visible()
 
     def card_work(self, sid: str, chat_title: str, last: str, closed: dict | None) -> dict:
         """작업판 한 줄(ISSUE-069): 상태 줄이 있으면 그것, 없으면 대화 제목·마지막 답 첫 문장으로 대신."""
@@ -19195,7 +19320,7 @@ class Manager(QMainWindow):
             if group.get("name") == UNGROUPED:
                 continue
             for card in group.get("cards", ()):
-                if card.get("kind") == "ask" and card.get("open"):
+                if (card.get("kind") == "ask" or card.get("mine")) and card.get("open"):
                     url = str(card.get("chat_url") or "").strip()
                     if url:
                         active_urls.add(url)
@@ -19275,6 +19400,7 @@ class Manager(QMainWindow):
         reply_text = last_reply_text(chat)
         full = last_reply_full(chat)
         did, todo = reply_brief(full or reply_text)
+        todo = _cut_words(_numbered(target["mine"]), 240) if target.get("mine") else todo
         todo, check = self.auto_checked(full or reply_text, todo)
         commands = reply_commands(full)
         item = {
@@ -19324,6 +19450,7 @@ class Manager(QMainWindow):
                 on_trial=self.trial_from_card,
                 on_handoff=self.handoff_from_card,
                 on_later=self._snooze_answer,
+                on_did=self._put_away_todo,
                 on_next=lambda: self._build_answer_item(None),
                 on_assign=self._send_assign_from_card,
                 on_assign_context=self.assign_context,
@@ -19373,6 +19500,17 @@ class Manager(QMainWindow):
         self.ask_snoozed[url] = ts + 30 * 60
         self._refresh_side_bar_if_visible()
 
+    def _put_away_todo(self, item: dict) -> None:
+        """카드의 [했음] — 그 답의 할 일을 세로줄에서 뺀다(ISSUE-246). 아무것도 보내지 않고, 새 답이 오면 글이 달라져 저절로 풀린다."""
+        mark, key = reply_mark(_drop_clock(str(item.get("reply_full") or ""))), str(item.get("key") or "")
+        if not mark or not key:
+            return
+        self.cfg.setdefault("todo_did", {})[self.sid(key)] = mark
+        self._dashboard_at = 0.0
+        self.save()
+        confirm_signal(246, f"할 일 했음 누름: {item.get('name') or ''}", cooldown=0)
+        self._refresh_side_bar_if_visible()
+
     def _pump_send_queue(self, *, now: float | None = None, idle_seconds: float | None = None) -> None:
         queue = getattr(self, "send_queue", None)
         timer = getattr(self, "send_queue_timer", None)
@@ -19418,7 +19556,7 @@ class Manager(QMainWindow):
                 live_hwnd = int(card_row.get("hwnd") or 0) if card_row else 0
                 is_open = bool(card_row and card_row.get("open") and live_hwnd and live_hwnd in windows)
                 if is_open:
-                    if card_row.get("kind") != "ask":
+                    if card_row.get("kind") != "ask" and not card_row.get("mine"):
                         failed = queue.fail_now(r_url, "물음이 바뀜", ts)
                         questions.pop(r_url, None)
                         restore_deadlines.pop(r_url, None)
@@ -19487,7 +19625,7 @@ class Manager(QMainWindow):
             live_hwnd = int(card_row.get("hwnd") or 0) if card_row else 0
             if card_row is None or not card_row.get("open") or not live_hwnd or live_hwnd not in windows:
                 skip_reason = "창이 닫힘"
-            elif card_row.get("kind") != "ask":
+            elif card_row.get("kind") != "ask" and not card_row.get("mine"):
                 skip_reason = "물음이 바뀜"
             else:
                 expected_q = questions.get(item.url)
@@ -23994,6 +24132,9 @@ def main():
             f"확인 신호 — 대신 확인 {name}: {result['state']} {result['passed']}/{result['total']} (ISSUE-227)", result["failed"][:5]))
     except Exception as exc:   # 이것 때문에 매니저가 안 켜지지 않게
         automation_log("대신 확인 준비 실패 (ISSUE-227)", [f"{type(exc).__name__}: {exc}"])
+    window.todo_ref_timer = QTimer(window)   # 답 속 '합쳐 주세요'가 이미 끝났나 — 시험이 GitLab 에 묻지 않게 여기서만 켠다(ISSUE-246)
+    window.todo_ref_timer.timeout.connect(window.check_todo_refs)
+    window.todo_ref_timer.start(30_000)
     if "--restarted" in sys.argv:
         QTimer.singleShot(60_000, window.settle_awake)
     window.main_gc = main_gc.MainThreadGc(user_idle_seconds, on_slow=lambda text: automation_log("UI 멈춤", [text]))

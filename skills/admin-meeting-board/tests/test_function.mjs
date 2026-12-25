@@ -1,7 +1,7 @@
 // node --test tests/test_function.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHandler, dropEcho, hideNames } from "../server/function.ts";
+import { createHandler, dropEcho } from "../server/function.ts";
 import { memoryStore } from "../dev_server.mjs";
 
 const ORIGIN = "https://site.example";
@@ -158,12 +158,4 @@ test("자막은 진행자만 보내고, 번호로 볼 수 있고, 멎거나 끝�
   assert.equal(await live(), ""); assert.equal((await s.tv()).live, false);
   assert.equal((await s.post({ action: "live_key", id: s.m.id, host: "x" })).status, 404);
   assert.equal((await s.host("live_key")).status, 501);
-});
-
-test("학생 이름은 '학생'으로 바꾸고 선생님 이름은 남긴다", () => {
-  const h = hideNames(["김민수", "지훈이", "정하늘"], "3반 김민수가 그랬고 지훈이는 정하늘 선생님이 본다");
-  assert.equal(h("3반 김민수 앞자리 배치"), "3반 학생 앞자리 배치"); assert.equal(h("민수가 멀미"), "학생이 멀미");
-  assert.equal(h("지훈이 도시락 따로"), "학생 도시락 따로"); assert.equal(h("지훈이는 알레르기"), "학생은 알레르기");
-  assert.equal(h("김민수 학생 자리"), "학생 자리"); assert.equal(h("정하늘 선생님"), "정하늘 선생님");
-  assert.equal(hideNames([], "")("그대로"), "그대로"); assert.equal(hideNames(["(.*)"], "")("그대로"), "그대로");
 });

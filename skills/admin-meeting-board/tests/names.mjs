@@ -1,4 +1,4 @@
-// 학생 이름은 회의판에 뜨지 않고, 선생님 이름은 남는지 여러 번 본다(진짜 Gemini). 이름은 모두 지어낸 것.
+// 말한 이름(학생·선생님)이 회의판에 그대로 남는지 여러 번 본다(진짜 Gemini). 이름은 모두 지어낸 것.
 //   node tests/names.mjs [되풀이 수=3]
 import { startServer, geminiFromEnv } from "../dev_server.mjs";
 const TALK = [
@@ -12,8 +12,8 @@ for (let k = 0; k < Number(process.argv[2] || 3); k++) for (text = 0; text < TAL
   const m = (await post({ action: "create", jwt: "dev", title: "학년 회의", agendas: ["현장체험학습"] })).body; let r;
   for (let t = 0; t < 4; t++) { r = await post({ action: "chunk", id: m.id, host: m.host, seq: 0, agenda: 0, mime: "audio/wav", audio: "A".repeat(200) }); if (r.status === 200) break; await new Promise((ok) => setTimeout(ok, 3000)); }
   if (r.status !== 200) { console.log("? 확인 못 함", r.status); process.exitCode = 1; continue; }
-  const all = r.body.items.map((i) => [i.topic, i.text, i.who].join(" ")).join(" | "), leak = /민수|지훈|서연|도윤/.test(all); n++; if (leak) bad++;
-  if (leak || !k) console.log(leak ? "✖" : "✔", all);
+  const all = r.body.items.map((i) => [i.topic, i.text, i.who].join(" ")).join(" | "), lost = ![/민수/, /지훈/, /서연.*도윤|도윤.*서연/][text].test(all); n++; if (lost) bad++;
+  if (lost || !k) console.log(lost ? "✖" : "✔", all);
   if (text === 2 && !/하늘/.test(all)) console.log("  (선생님 이름이 빠짐)");
 }
-server.close(); server.closeAllConnections(); console.log(`이름이 뜬 것 ${bad}/${n}`); if (bad) process.exitCode = 1;
+server.close(); server.closeAllConnections(); console.log(`이름이 빠진 것 ${bad}/${n}`); if (bad) process.exitCode = 1;

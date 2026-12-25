@@ -14,6 +14,7 @@ Chrome·Edge 를 평소처럼 실행하고(로그인 상태 유지) Windows API 
 from __future__ import annotations
 
 import calendar
+import collections
 import copy
 import ctypes
 import ctypes.wintypes
@@ -2491,6 +2492,20 @@ def navigate(hwnd: int, url: str, ready=None, timeout: float = 20.0, sent: list 
     return False
 
 
+def navigate_again(hwnd: int, url: str, sent: list, ready=None) -> bool:
+    """navigate + 주소를 넣지도 못했으면(창을 앞으로 못 가져옴) 1.5초 뒤 한 번 더. 12-25 09:56~10:00 맡기기 다섯 번이
+    프로젝트로 가는 단계에서 1~2초 만에 실패했고 다시 시키니 다 됐다(ISSUE-243). 사람이 치는 중이면 더 안 한다."""
+    if navigate(hwnd, url, ready=ready, sent=sent):
+        return True
+    if sent or user_idle_seconds() < 1.0:
+        return False
+    time.sleep(1.5)
+    ok = navigate(hwnd, url, ready=ready, sent=sent)
+    if ok:
+        confirm_signal(243, "주소를 못 넣어 한 번 더 — 됨")
+    return ok
+
+
 def wait_chat_ready(hwnd: int, url: str, timeout: float = 20.0) -> tuple[bool, str]:
     """주소를 넣은 뒤 그 대화가 뜰 때까지 기다린다 — 뒤 스레드에서만(화면 스레드에서 기다려 매니저가 21초 멈췄음, ISSUE-201)."""
     import uiautomation as auto
@@ -4616,6 +4631,7 @@ class TextScanner(QObject):
         self._allow_log_last: dict[tuple, float] = {}  # ISSUE-157: 창·도구별 10분 기록 간격
         self.window_names: dict[int, str] = {}  # 창 → 계정 이름(화면 스레드가 스캔 시작 때 넣음, ISSUE-183)
         self._allow_chat: dict[int, str] = {}  # 스캔 중 창의 현재 대화 주소(문구 미해석 진단 중복 제거)
+        self.hurry: collections.deque[int] = collections.deque()   # 차례를 기다리지 않고 먼저 읽을 창(화면 스레드가 넣음, ISSUE-243)
 
     def _log_allow_diagnostic(self, hwnd: int, tool: str, reason: str, detail: str = "") -> None:
         """스캔 스레드의 권한 진단을 창·도구마다 10분에 한 번 기록한다(ISSUE-157)."""
@@ -4734,8 +4750,13 @@ class TextScanner(QObject):
         try:
             import uiautomation as auto
             with auto.UIAutomationInitializerInThread():
-                for hwnd in hwnds:
-                    read_at = time.time()
+                left = collections.deque(hwnds)
+                while left or self.hurry:
+                    hurried = bool(self.hurry)
+                    hwnd = self.hurry.popleft() if hurried else left.popleft()
+                    if hurried and hwnd in left:
+                        left.remove(hwnd)
+                    read_at, title = time.time(), win_title(hwnd)
                     try:
                         url = page_url(hwnd) or ""
                     except Exception as exc:
@@ -4876,8 +4897,8 @@ class TextScanner(QObject):
                     out[hwnd] = {"text": text, "chat": chat, "clicked": clicked, "allowed": allowed,
                                  "claude_tab": claude_tab, "url": url, "pause_line": pause_line,
                                  "recents": recents, "fronted": fronted, "reloaded": reloaded, "project": project,
-                                 "read_at": read_at}
-                    if time.perf_counter() - part_at >= self.PART_SEC:
+                                 "read_at": read_at, "title": title, "hurried": hurried}
+                    if hurried or time.perf_counter() - part_at >= self.PART_SEC:
                         self.part.emit(out)
                         sent, out, part_at = sent + len(out), {}, time.perf_counter()
         except Exception as exc:
@@ -11024,6 +11045,7 @@ class Manager(QMainWindow):
         for hwnd, title in titles.items():
             if hwnd in self.windows and self._window_title_cache.get(hwnd) != title:
                 self._window_title_cache[hwnd] = title
+        self._hurry_reads(titles)
 
     def alert(self, hwnd: int, message: str):
         st = self.windows[hwnd]
@@ -11588,6 +11610,7 @@ class Manager(QMainWindow):
         try:
             self._on_texts(results)
             self._end_finished_watches(results)   # 답 상태를 새로 읽은 뒤에(ISSUE-202)
+            self._note_hurried(results)
             self._note_first_scan(results, last)
         finally:
             self._defer_save = False
@@ -11601,6 +11624,54 @@ class Manager(QMainWindow):
                     automation_log("scan_done 단계", [f"모아 저장 {save_ms:.1f}ms (ISSUE-181)"])
                 else:
                     confirm_signal(201, f"모아 저장 빠름: {save_ms:.0f}ms")
+
+    HURRY_GAP_SEC, HURRY_MAX = 5.0, 5
+
+    def _hurry_reads(self, titles: dict[int, str], now: float | None = None) -> list[int]:
+        """새로 열렸거나 다른 화면으로 바뀐(제목이 달라진) 창, 막 앞으로 온 창을 다음 차례로 읽게 한다(ISSUE-243).
+        한 바퀴가 40초라 새 창은 맨 끝 — 그동안 세로줄이 옛 상태를 보였다(181 의 풀린 ⏸, 170 의 옛 대화 이름)."""
+        now = time.monotonic() if now is None else now
+        memory = self.__dict__.setdefault("_hurry_memory", {})   # 창 → 지난번 제목·읽었을 때 제목·먼저 읽힌 때
+        for gone in [h for h in memory if h not in self.windows]:
+            del memory[gone]
+        front = foreground_root_window()
+        if front != self.__dict__.get("_hurry_front"):
+            self._hurry_front, self._hurry_seq = front, self.__dict__.get("_hurry_seq", 0) + 1
+        due = []
+        for hwnd, title in titles.items():
+            st = self.windows.get(hwnd)
+            if not st or not is_claude_title(title) or self.is_claude_excluded(st.get("key")):
+                continue
+            row = memory.setdefault(hwnd, {"seen": None, "read": None, "at": -1e9, "seq": 0, "blank": 0})
+            steady, row["seen"] = row["seen"] == title, title   # 여는 중에는 제목이 몇 번 바뀐다 — 두 번 같을 때
+            if not steady or now - row["at"] < self.HURRY_GAP_SEC:
+                continue
+            blank = bool(st.get("chat_url")) and (self.replies.get(hwnd) or {}).get("status") == "메시지 없음" and row["blank"] < 3
+            if row["read"] != title or blank or (hwnd == front and row["seq"] != self._hurry_seq):
+                due.append(hwnd)
+        if len(due) > self.HURRY_MAX:   # 막 켰거나 한꺼번에 연 때 — 모두 먼저면 먼저가 아니다. 앞 창만
+            due = [h for h in due if h == front]
+        if not due or not self.reply_box.isChecked():
+            return []
+        for hwnd in due:
+            row = memory[hwnd]
+            row["blank"] = row["blank"] + 1 if row["read"] == row["seen"] else 0
+            row["at"], row["seq"] = now, self._hurry_seq
+            if hwnd not in self.scanner.hurry:
+                self.scanner.hurry.append(hwnd)
+        if not self.scanner.busy:
+            self.start_scan()
+        return due
+
+    def _note_hurried(self, results: dict) -> None:
+        memory = self.__dict__.setdefault("_hurry_memory", {})
+        for hwnd, result in results.items():
+            row = memory.get(hwnd)
+            if row is None or not result or "title" not in result:
+                continue
+            row["read"] = result["title"]
+            if result.get("hurried") and hwnd in self.windows:
+                confirm_signal(243, f"먼저 읽음: {self.short_name(self.sid(self.windows[hwnd]['key']))} {time.monotonic() - row['at']:.0f}초 만에")
 
     def _note_first_scan(self, results: dict, last: bool) -> None:
         """켠 뒤 첫 바퀴 — 세로줄이 언제부터 찼는지 기록에 남긴다(ISSUE-234)."""
@@ -11884,6 +11955,7 @@ class Manager(QMainWindow):
                 self.note_returned_worked(key)
             lap = _lap(parts, '닫힘 기록', lap)
             chat_url = extract_chat_url(result.get("url"))
+            st["page"] = str(result.get("url") or "")
             st["chat_url"] = chat_url   # 현황판에서 이 창이 대화 창인지 보려고(주소창을 다시 읽지 않게)
             if self.pending_continue:
                 self.check_pending_continue(hwnd)
@@ -12483,7 +12555,12 @@ class Manager(QMainWindow):
                 recent = c.get("recent") or {}
                 seen = str(recent.get("seen") or "")
                 if seen >= (datetime.now() - timedelta(days=group_now.OLD_DAYS)).isoformat(timespec="minutes"):
-                    infos[c["key"]].update(last=str(recent.get("status") or ""), at=seen)
+                    last = str(recent.get("status") or "")
+                    if last == "일시 중지" and not self.spent_waiting(c["key"]):   # 그 뒤 풀렸다 — 닫을 때 적은 일의 상태로(ISSUE-243, 181)
+                        record = self.cfg.get("closed_states", {}).get(c["sid"]) or {}
+                        same = record.get("url") == recent.get("url")
+                        last = {"done": "끝남", "asking": "내 답 필요"}.get(record.get("state"), "") if same else ""
+                    infos[c["key"]].update(last=last, at=seen)
         raw = tuple(self.profiles.values())
         if self.__dict__.get("_now_names", ((), None))[0] != raw or self._now_names[1] is None:
             self._now_names = (raw, {group_now._name({"name": n}) for n in raw})
@@ -12946,6 +13023,18 @@ class Manager(QMainWindow):
         seen = (self.cfg.get("chat_history", {}).get(self.sid(key)) or {}).get(top["url"]) or {}
         return None if seen.get("ready") else dict(top)
 
+    def start_page(self, key: str, hwnd: int) -> str:
+        """창이 새 일을 적는 화면(프로젝트 첫 화면·새 채팅)이고 하던 대화가 따로 없으면 그 이름, 아니면 ''(ISSUE-243).
+        선생님 12-25 "깃랩투자 이렇게 적혀있으니 아 여기서 시작하면 되는구나 하고 알수 있어서 좋았다"."""
+        page = re.match(r"(?:https?://)?claude\.ai(/[^?#]*)?(?:[?#]|$)", str((self.windows.get(hwnd) or {}).get("page") or ""))   # 주소창은 https:// 를 숨긴다
+        path = (page[1] or "").rstrip("/") if page else None
+        project = bool(path and re.fullmatch(r"/project/[0-9a-f-]{8,}", path))
+        if not project and path not in ("/new", ""):
+            return ""
+        if (self.card_recent(self.sid(key)) or {}).get("status") in ("답하는 중", "보낸 뒤 대기", "일시 중지", "내 답 필요"):
+            return ""   # 하던 대화를 두고 새로 시작하라고 하지 않는다(ISSUE-229)
+        return (chat_title_from_window(win_title(hwnd)) if project else "") or "새 대화"
+
     def _reply_memory_path(self) -> Path:
         import state_log
         return state_log.state_dir() / reply_memory.FILE_NAME
@@ -13094,10 +13183,14 @@ class Manager(QMainWindow):
         fresh = bool(fresh and not queued and not blocked and not self.is_memo(key) and not self.is_claude_excluded(key)
                      and (self.cfg.get("not_fresh") or {}).get(sid) != mark)
         left_chat = self.unfinished_top(key, "") if hwnd and kind == "idle" and not chat_url and self.is_claude_window(hwnd) else None
+        start = (self.start_page(key, hwnd) if hwnd and kind == "idle" and status == "메시지 없음" and not chat_url and not left_chat
+                 and not queued and not blocked and not self.is_memo(key) and not self.is_claude_excluded(key) else "")
+        if start:
+            confirm_signal(243, f"새 일 시작하는 곳: {self.short_name(sid)} {start}")
         cmds = self.card_commands(hwnd, reply) if hwnd and reply and status != "답하는 중" else []
         merge_req = bool(status != "답하는 중" and (reply_text or cmds) and work_board.is_merge_request(reply_text, cmds))
         return {
-            "kind": kind, "kind_note": kind_note, "fresh": fresh, "old": old, "settled": settled, "left_chat": left_chat, "blocked": blocked, "viewing": other["viewing"] if other else "",
+            "kind": kind, "kind_note": kind_note, "fresh": fresh, "old": old, "settled": settled, "left_chat": left_chat, "start_page": start, "blocked": blocked, "viewing": other["viewing"] if other else "",
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
             "commands": cmds, "merge_request": merge_req, "line_up": queued,
             "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "role": self.worker_role(key), "open": bool(hwnds), "name": name, "worker": worker,
@@ -23361,21 +23454,21 @@ class Manager(QMainWindow):
                 return url, ""
             record = moved.setdefault(hwnd, [url, 0])
             sent: list = []
-            ok = navigate(hwnd, direct_url, sent=sent,
-                          ready=lambda: _by_name(hwnd, INSTR_EDIT_BUTTON, "ButtonControl"))
+            ok = navigate_again(hwnd, direct_url, sent,
+                                ready=lambda: _by_name(hwnd, INSTR_EDIT_BUTTON, "ButtonControl"))
             record[1] += len(sent)
             if ok and not dismiss_popups(hwnd):
                 return page_url(hwnd) or direct_url, ""
             if fixed:
-                return None, f"고정한 '{saved_title}' 프로젝트로 못 감"
+                return None, f"고정한 '{saved_title}' 프로젝트로 못 감" + ("" if sent else " — 창을 앞으로 못 가져옴")
             saved_map.pop(saved_title, None)  # 무효 ID만 정리하고 목록에서 다시 고른다
             self.save()
         record = moved.setdefault(hwnd, [url, 0])
         sent: list = []
-        ok = navigate(hwnd, PROJECTS_URL, sent=sent)
+        ok = navigate_again(hwnd, PROJECTS_URL, sent)
         record[1] += len(sent)
         if not ok:
-            return None, "프로젝트 목록으로 못 감"
+            return None, "프로젝트 목록으로 못 감" + ("" if sent else " — 창을 앞으로 못 가져옴")
         target, why = pick_project(hwnd, wanted, with_reason=True)
         if not target:
             return None, why

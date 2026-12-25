@@ -43,9 +43,9 @@ try {
     await until("TV 마침", async () => (await tv.textContent("#agenda")).includes("오늘 정한")); await shot(tv, "5-tv-end");
     const [dl] = await Promise.all([phone.waitForEvent("download"), phone.click("#save")]); await dl.saveAs(path.join(shots, "original.webm")); console.log("원본:", dl.suggestedFilename());
   } else {
-    await phone.waitForTimeout(3000); await phoneCtx.setOffline(true);
-    await phone.click("#next"); await until("저장 실패 안내", async () => (await phone.textContent("#note")).includes("저장하지 못"), 5000);
-    await phone.click("#toggle"); await until("폰에 보관", async () => (await phone.textContent("#note")).includes("보내지 못한"), 20000); await shot(phone, "1-offline");
+    await phone.waitForTimeout(3000); await phoneCtx.setOffline(true); await until("와이파이 안내", async () => /와이파이만 다시 켜 주세요.*모아 두고/.test(await phone.textContent("#note")), 5000);
+    await phone.click("#next"); await phone.waitForTimeout(500);
+    await phone.click("#toggle"); await until("폰에 보관", async () => (await phone.textContent("#note")).includes("모아 두고"), 20000); await shot(phone, "1-offline");
     assert.equal(done().length, 0);
     await phoneCtx.setOffline(false); await phone.reload(); await phone.click("#resume");
     await until("이어 보내기", () => done().length === 1); await until("확인 카드", async () => await phone.locator("#check .card").count() === 1); assert.equal(store.meetings[0].current, 0);

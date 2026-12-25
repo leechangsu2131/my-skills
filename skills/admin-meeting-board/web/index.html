@@ -54,6 +54,9 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
     <input id="title" maxlength="60" placeholder="예: 학예회 준비 회의">
     <label for="agendas">안건 (한 줄에 하나)</label>
     <textarea id="agendas" rows="4" placeholder="날짜 정하기&#10;장소와 준비물"></textarea>
+    <div class="card" style="margin:16px 0 0"><b>녹음할 폰 준비</b>
+      <ol style="margin:6px 0 0;padding-left:22px"><li>비행기 모드를 켭니다. 전화가 와서 녹음이 끊기는 것을 막아요.</li><li><b>와이파이만 다시 켭니다.</b> 꺼져 있으면 TV에 새 내용이 안 나와요.</li><li>충전기를 꽂고 책상 가운데에 눕혀 둡니다.</li></ol>
+      <p class="soft">쓸 와이파이가 없으면 비행기 모드 대신 방해 금지를 켜세요.</p></div>
     <p class="soft">녹음한 소리는 구글 AI로 보내 글로 바꿉니다. 시작할 때 "AI로 정리하려고 녹음합니다"라고 알려 주세요.</p>
     <button class="main wide" id="go">회의 시작</button>
     <button type="button" class="wide hidden" id="login">교사 구글 계정으로 로그인</button>
@@ -116,6 +119,7 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
 <script src="recorder.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
+const NO_NET = '인터넷이 없어요. 비행기 모드라면 와이파이만 다시 켜 주세요.';
 const KIND = { decision: '결정', todo: '할 일', opinion: '의견' };
 const mem = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 let me = null, state = null, recorder = null, recStatus = {}, poll = null, editing = null, busy = new Set(), version = 0, oops = 0;
@@ -156,7 +160,7 @@ $('startForm').onsubmit = async (e) => {
   const r = await call({ action: 'create', jwt: token(), ...draft }, 20000);
   $('go').disabled = false;
   if (r.status === 200) { mem.set('mt_draft', null); join({ id: r.body.id, host: r.body.host, title: draft.title || '회의', seq: 0 }); return; }
-  if (r.status === 401) { $('login').classList.remove('hidden'); $('startErr').textContent = '회의를 만들려면 교사 로그인이 필요해요. 적은 내용은 남아 있어요.'; } else $('startErr').textContent = '회의를 만들지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.';
+  if (r.status === 401) { $('login').classList.remove('hidden'); $('startErr').textContent = '회의를 만들려면 교사 로그인이 필요해요. 적은 내용은 남아 있어요.'; } else $('startErr').textContent = navigator.onLine ? '회의를 만들지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.' : NO_NET;
 };
 $('login').onclick = () => { location.href = `${MT_CONFIG.sb}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(location.origin + location.pathname)}`; };
 
@@ -188,12 +192,12 @@ function drawRec() {
   $('rec').className = 'grow' + (s.on ? ' on' : '');
   $('meter').firstElementChild.style.width = Math.min(100, Math.sqrt(s.level || 0) * 220) + '%';
   $('toggle').textContent = s.on ? '녹음 잠깐 멈춤' : (sec ? '다시 녹음' : '녹음 시작');
-  const alarm = { mic: '녹음이 끊겼어요. 전화가 왔거나 다른 앱이 마이크를 썼을 수 있어요.', denied: '마이크를 쓸 수 없어요. 주소창 옆 설정에서 마이크를 허용해 주세요.', nomic: '마이크를 찾지 못했어요.', save: '폰에 빈 공간이 없어 녹음을 저장하지 못하고 있어요.' }[s.problem];
+  const alarm = { mic: '녹음이 끊겼어요. 전화가 왔거나 다른 앱이 마이크를 썼을 수 있어요. 비행기 모드를 켜고 와이파이만 다시 켜면 전화로 끊기지 않아요.', denied: '마이크를 쓸 수 없어요. 주소창 옆 설정에서 마이크를 허용해 주세요.', nomic: '마이크를 찾지 못했어요.', save: '폰에 빈 공간이 없어 녹음을 저장하지 못하고 있어요.' }[s.problem];
   $('alarm').classList.toggle('hidden', !alarm); if (alarm) $('alarm').firstElementChild.textContent = alarm;
   $('again').classList.toggle('hidden', !!s.on);
-  const failed = Date.now() - oops < 8000;
-  $('note').className = failed ? 'err' : 'soft';
-  $('note').textContent = failed ? '방금 누른 것을 저장하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.' : s.problem === 'send' ? `보내지 못한 녹음 ${s.waiting}개를 폰에 두고 다시 보내는 중이에요.` : s.waiting ? '방금 한 말을 정리하는 중이에요.' : s.on ? '듣고 있어요. 30초쯤마다 정리합니다.' : '';
+  const failed = Date.now() - oops < 8000, off = !navigator.onLine;
+  $('note').className = failed || off ? 'err' : 'soft';
+  $('note').textContent = off ? NO_NET + (s.on || s.waiting ? ' 녹음은 폰에 모아 두고 있어요.' : '') : failed ? '방금 누른 것을 저장하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.' : s.problem === 'send' ? `보내지 못한 녹음 ${s.waiting}개를 폰에 두고 다시 보내는 중이에요.` : s.waiting ? '방금 한 말을 정리하는 중이에요.' : s.on ? '듣고 있어요. 30초쯤마다 정리합니다.' : sec ? '' : '녹음 전에: 비행기 모드 켜기 → 와이파이만 다시 켜기';
   if (state?.ended) $('sending').textContent = s.waiting ? `마지막 말 ${s.waiting}개를 정리하고 있어요. 이 화면을 켜 두세요.` : '';
 }
 function itemCard(i) {
@@ -292,6 +296,7 @@ $('fresh').onclick = () => {
   if (recorder.waiting() && !confirm('아직 정리 중인 말이 있어요. 새 회의로 넘어갈까요?')) return;
   clearInterval(poll); me = state = null; show('start'); offerResume();
 };
+['online', 'offline'].forEach((n) => window.addEventListener(n, () => { drawRec(); if (navigator.onLine) recorder?.pump(); }));
 window.addEventListener('beforeunload', (e) => { if (recStatus.on) e.preventDefault(); });
 
 function offerResume() {

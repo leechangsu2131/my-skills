@@ -543,7 +543,8 @@ def run_next(a) -> int:
     if r is not None:
         return r
     # 4) S8 — 순위대로 하나씩 평가(첫 후보가 비면 바로 잡음). R 등급은 교사 PC 전용 스킬을 건너뜀
-    ranked = [x for x in rank_skills() if a.grade == "P" or x["skill"] not in LOCAL_ONLY_SKILLS][:12]
+    ranked = [x for x in rank_skills() if (a.grade == "P" or x["skill"] not in LOCAL_ONLY_SKILLS)
+              and x["skill"] not in a.not_skill][:12]
     if ranked:
         print(f"TASKS 에 고를 '열림' 일이 없어요 → {ISSUE_TASK}: 열린 이슈가 있는 스킬 하나를 맡아요"
               "(수업 비서 묶음 먼저, 그다음 열린 이슈·최근 커밋이 많은 스킬).")
@@ -577,6 +578,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--grade", choices=["R", "P"], default="R", help="내 등급(P: 교사 PC 작업자 — P 일도 고름)")
     ap.add_argument("--stale-hours", type=float, default=STALE_HOURS, help="몇 시간 새 커밋이 없으면 이어받을지")
     ap.add_argument("--skills", action="store_true", help="S8 후보 스킬 순위만 보기")
+    ap.add_argument("--not-skill", nargs="+", default=[], metavar="스킬", help="--next 가 고르는 S8 에서 뺄 스킬(다른 사람이 고치는 중일 때)")
     ap.add_argument("--no-peer", action="store_true", help="--next 에서 PR 검토·합치기 단계를 건너뜀")
     a = ap.parse_args(argv)
     try:  # tools/·docs/ 에서 돌려도 pathspec(skills/*, docs/worklog/)이 맞게 저장소 맨 위로(검토 2026-11-28)

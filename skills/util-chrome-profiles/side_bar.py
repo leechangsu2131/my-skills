@@ -83,6 +83,7 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
     if card.get("fresh"): key = "fresh"
     elif is_stopped(card): key = "stopped"   # 소진이 먼저 — 제목에 MR·검토가 있어도 🔍 로 숨지 않게(ISSUE-166)
     elif kind == "ask": key = "ask"
+    elif card.get("start_page") and not card.get("task_now"): key = "fresh"   # 새 일을 적는 화면이 이미 떠 있음(ISSUE-243)
     elif not card.get("finished") and any(t in work_text for t in ("PR 올림", "합칠 준비", "합칠 것", "검토 통과")): key = "merge"
     elif not card.get("finished") and any(t in work_text for t in ("검토", "MR", "PR")): key = "review"
     elif card.get("commands"): key = "commands"
@@ -104,12 +105,14 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
     if left_title and key == "idle":   # 빈 새 대화가 떠 있어도 하던 대화가 보이게(ISSUE-229)
         task = f"↩ {left_title}"
         note = "빈 새 대화가 떠 있음 — 목록 맨 위에 하던 대화가 있어요"
+    if key == "fresh" and not card.get("fresh"):
+        task, note = card["start_page"], "여기에 새 일을 적으면 됩니다" + (f"\n지난 일: {recent_title}" if recent_title else "")
     hour = str(card.get("old") or "")   # 사흘 넘은 대화는 날짜를 이름 옆에 작게(ISSUE-232)
     if job and task == job and not hour:   # 일 이름 옆에 번호 하나를 작게(합치기 번호 먼저), 나머지는 풍선(ISSUE-232, 선생님 "번호도 나오긴 해야")
         hour = next(iter(card["job"].get("nos") or ()), "")
     if key == "stopped":
         when = card.get("pause") or note
-        hour = resume_hour(when)
+        hour = resume_hour(when) or ("풀림" if card.get("can_resume") else "")   # 닫힌 채 풀린 계정이 그냥 ⏸ 면 아직 소진인 줄 안다(ISSUE-243)
         task = closed_title or card.get("chat_title") or recent_title or task or when   # 멈춘 대화 제목, 시각은 이름 옆에 작게
     now = "" if job and card.get("chat_title") else str(card.get("task_now") or "")   # 작업표에서 잡고 있는 일 — 대화 제목만으로는 무엇을 하는지 모름(ISSUE-199)
     if now and not re.search(rf"(?<![A-Za-z0-9]){re.escape(now)}(?![0-9])", str(task), re.I):

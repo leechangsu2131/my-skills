@@ -4,3 +4,6 @@
 - 2026-12-25 10:38 진행 — page_ranges.json 값을 진도표 행 JSON 에 채우는 mapper/apply_page_ranges.py + 시험·checks 추가(mapper 시험 64개, guide_page_ranges 3/3). 다음: SKILL.md·mapper README·ISSUE-001 갱신 뒤 PR
 - 2026-12-25 10:39 PR 올림 — S8 (teacherlesson-guide): 지도서 쪽 범위를 진도표 행 JSON 에 채우는 mapper/apply_page_ranges.py + 문서. 확인: mapper 시험 64개 통과, checks/guide_page_ranges 3/3, build_catalog --check 통과. 실제 지도서·시트로는 확인 안 함
 - 2026-12-25 12:27 진행 — PR #296 검토(claude-web-179) 고칠 것 2건 반영: 있는 파일 덮어쓰기 막음 + SKILL.md 올리기 경고(총괄 수정안, 문구 2곳 바로잡음). mapper 시험 65개·guide_page_ranges 3/3 통과. 다음: 179 재검토·합치기
+- 2026-12-25 12:55 S8 (classmanage-semester-grading) 시작 (브랜치 task/S8-classmanage-semester-grading-3)
+- 2026-12-25 12:56 진행 — ISSUE-005 빈틈(명단에 없는 이름과 함께 적힌 기록을 '혼자'로 셈) 고침 + SKILL.md FEW_RECORDS 설명 맞춤, 시험 36개 통과(새 1개, 고치기 전 실패 확인). 다음: PR
+- 2026-12-25 12:56 PR 올림 — S8 (classmanage-semester-grading): ISSUE-005 명단 밖 이름 처리 + FEW_RECORDS 설명. 시험 36개·build_catalog --check 통과, 실제 Supabase 로는 안 돌림(확인 필요)

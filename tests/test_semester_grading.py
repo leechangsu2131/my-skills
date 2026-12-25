@@ -437,3 +437,19 @@ def test_few_records_do_not_count_shared_records_as_own_evidence():
     line = [x for x in md.splitlines() if x.startswith("- 기록이 적은 학생")][0]
     assert "1번(2건, 여러 학생 함께 4건 별도), 3번(0건)" in line and "2번" not in line
     assert "여러 학생이 함께 나오는 기록은 이 학생의 근거로 세지 않음" in line
+
+
+def test_record_with_a_name_outside_roster_counts_as_shared():
+    """ISSUE-005: 명단에 없는 이름(전출생 등)과 함께 적힌 기록도 여러 학생 기록 — 번호·'학생' 토막은 이름으로 안 본다."""
+    import collect
+    roster = ["가나다", "라마바"]
+    cells = {"전출": "가나다, 차카타", "목록": ["가나다", "차카타"], "번호": "1번 가나다", "띄어쓴번호": "1 번 가나다",
+             "호칭": "가나다 학생", "반복": "가나다, 가나다", "혼자": "가나다"}
+
+    class Sb:
+        def get(self, table, columns):
+            return [{"날짜": "2026-10-01", collect.NAME_COL: who, "내용": key} for key, who in cells.items()]
+
+    term, _, unmatched = collect.collect_records(Sb(), roster, "2026-08-01", "2026-12-31", "2026-03-01")
+    assert unmatched == 0 and set(term) == {"가나다"}
+    assert {r["text"] for r in term["가나다"] if r["shared"]} == {"전출", "목록"}

@@ -796,20 +796,39 @@ def message_time(text: str, now: datetime) -> datetime | None:
     return at if at <= now + timedelta(minutes=2) else at - timedelta(days=1)
 
 
+def _letters(text: str) -> str:
+    """글자·숫자만 — 화면에서 읽은 글은 백틱·목록 기호·빈칸이 원문과 다르다."""
+    return re.sub(r"[\W_]+", "", text or "")
+
+
+def is_sent_text(body: str, sent: list[str]) -> bool:
+    """화면의 '나' 글이 작업반장이 보낸 글인가(ISSUE-067). 긴 글은 화면에서 첫 문장이 두 번 읽히고 끝에 '메시지 접힘'이
+    붙어 앞부분만 견주면 틀린다 → 보낸 글을 12자씩 잘라 열에 일곱 넘게 들어 있고 길이도 비슷하면 같은 글."""
+    flat = _letters(body)
+    for text in sent:
+        want = _letters(text)
+        if not want:
+            continue
+        if flat == want or (len(want) >= 10 and flat.startswith(want[:40])):
+            return True
+        parts = [want[i:i + 12] for i in range(0, len(want) - 11, 12)]
+        if len(parts) >= 3 and len(flat) <= len(want) * 1.5 + 40 and sum(p in flat for p in parts) >= len(parts) * 0.7:
+            return True
+    return False
+
+
 def teacher_words(messages: list[dict], sent: list[str], now: datetime) -> str:
     """선생님이 TEACHER_HOURS 안에 직접 치신 마지막 말 — '17:28 「여기도 …」'('' = 없음).
     작업반장이 보낸 글(sent), 총괄 글(claude-code), '계속' 한마디(매니저도 저절로 보냄)는 선생님 말씀으로 안 센다.
     마지막 말에는 시각이 안 붙는 때가 있어 그 뒤 답의 시각을 쓰고, 그것도 없으면 '방금'으로 본다."""
     squeeze = lambda s: re.sub(r"\s+", "", s or "")
-    heads = [h for h in (squeeze(s)[:40] for s in sent) if h]
     for i in range(len(messages) - 1, -1, -1):
         m = messages[i]
         if m.get("who") != "나":
             continue
         body = _MSG_TIME.sub("", m.get("text") or "").strip()
         flat = squeeze(body)
-        if (not flat or flat.strip(".!") == "계속" or "claude-code" in body
-                or any(flat.startswith(h) if len(h) >= 10 else flat == h for h in heads)):
+        if (not flat or flat.strip(".!") == "계속" or "claude-code" in body or is_sent_text(body, sent)):
             continue
         at = next((t for t in (message_time(x.get("text") or "", now) for x in messages[i:]) if t), None)
         if at and now - at > timedelta(hours=TEACHER_HOURS):

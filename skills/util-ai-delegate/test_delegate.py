@@ -1,4 +1,8 @@
+import os
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import delegate as d
@@ -976,3 +980,17 @@ def test_codex_spent_elsewhere_is_skipped_before_running(monkeypatch, tmp_path, 
     monkeypatch.setattr(d, "_run_process", fake)
     assert d.main(["run", "--engine", "codex", "일"]) == 0
     assert len(ran) == 1 and ran[0].endswith("b") and d._state()["codex"]["a"]["paused_until"] == soon
+
+
+def test_agy_fake_home_keeps_real_documents(monkeypatch, tmp_path):
+    """가짜 홈으로 돌려도 기록은 진짜 '내 문서'에 남는다(ISSUE-122)."""
+    import skill_env
+    monkeypatch.delenv("MY_SKILLS_DOCUMENTS", raising=False)
+    monkeypatch.setattr(d, "_account_dir", lambda *_a: tmp_path / "acc")
+    real = skill_env.documents_dir()
+    env = d._agy_home_env("262a165", {})
+    assert env["USERPROFILE"].startswith(str(tmp_path)) and env["MY_SKILLS_DOCUMENTS"] == str(real)
+    out = subprocess.run([sys.executable, "-c", "import skill_env; print(ascii(str(skill_env.data_dir('x', create=False))))"],
+                         env={**os.environ, **env}, cwd=Path(skill_env.__file__).parent, capture_output=True, text=True)
+    assert out.stdout.strip() == ascii(str(real / "my-skills-data" / "x")), out.stderr
+    assert "MY_SKILLS_DOCUMENTS" not in d._agy_home_env("default", {})

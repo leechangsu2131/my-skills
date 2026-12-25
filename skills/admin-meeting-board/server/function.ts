@@ -119,30 +119,50 @@ ${known.length ? known.map((i, n) => `${n + 1}. [${i.text.startsWith(LATER) ? "�
   어느 주장에 딸린 말인지 분명하지 않으면 claim 은 빈 글, side 는 "claim".
 - reason, worry 의 text 에는 주장을 되풀이하지 않는다. 뜻이 같은 이유는 한 번만 쓴다.
 - who, due: todo 에서 말로 나온 것만 쓴다. 안 나왔으면 빈 글. 짐작하지 않는다. "제가 할게요"처럼 이름을 모르면 who 는 빈 글. "다음 주 수요일" 같은 말은 날짜로 바꾸지 않고 그대로 둔다.
+- undo = 이미 회의판에 있는 결정·할 일·미룸이 틀렸다고 바로잡는 말("아니아니, 그거 결정 안 됐는데요", "그건 취소해요", "그 일은 안 하기로 했잖아요"). replaces 에 그 번호를, text 에 그 내용을 쓴다. 어느 것인지 말하지 않았으면 가장 나중 [결정]. 새 내용으로 바꾸는 말이면 undo 가 아니라 그 kind 로 쓰고 replaces 를 쓴다("22일이 아니라 23일이요" → decision, replaces). 다른 의견을 내거나 반대하는 것("아니 근데 저는 과학관이 좋아요")은 undo 가 아니다.
+- 이번 조각 안에서 정했다가 바로 "아직 안 정했다"고 뒤집은 것은 아예 넣지 않는다.
 - 이미 있는 결정·할 일을 고치는 말이면 replaces 에 그 번호를 쓴다. 아니면 0.
-- 학생 이름은 쓰지 않고 "학생"이라고 쓴다. 선생님 이름은 그대로 쓴다.
+- students: 이번 조각에 나온 학생(아이) 이름을 들린 그대로 모두 적는다("3반 김민수가" → "김민수", "지훈이는" → "지훈이"). 선생님·어른 이름은 적지 않는다. 없으면 빈 목록.
+- items 에는 학생 이름을 쓰지 않고 "학생"이라고 쓴다. 선생님 이름은 그대로 쓴다.
 
 앞 조각: ${tail ? tail.slice(-400) : "(없음)"}
 
 이번 조각: ${transcript}`;
 }
 
+// 지시만으로는 학생 이름이 절반쯤 새어 나온다(ISSUE-006). AI 가 따로 적어 준 이름을 여기서 "학생"으로 바꾼다.
+export function hideNames(names: unknown, transcript: string): (t: unknown) => string {
+  const all = new Set<string>();
+  for (const raw of Array.isArray(names) ? names.slice(0, 30) : []) {
+    const n = String(raw).replace(/학생|어린이|\s/g, "");
+    if (!/^[가-힣]{2,5}$/.test(n) || new RegExp(`${n}\\s*(선생|교사|부장|교감|교장|주무관|실무사)`).test(transcript)) continue; // 어른 이름은 남긴다
+    all.add(n);
+    if (n.length === 3 && !n.endsWith("이")) all.add(n.slice(1)); // 김민수 → 민수
+    if (n.length >= 3 && n.endsWith("이")) all.add(n.slice(0, -1)); // 지훈이 → 지훈
+  }
+  if (!all.size) return (t) => String(t ?? "");
+  const re = new RegExp(`(?:${[...all].sort((a, b) => b.length - a.length).join("|")})(?:이(?=[가는를도와랑의\\s]|$))?(?:\\s*학생)?`, "g");
+  const josa: Record<string, string> = { 가: "이", 는: "은", 를: "을", 와: "과", 랑: "이랑" };
+  return (t) => String(t ?? "").replace(re, "학생").replace(/학생([가는를와랑])(?=\s|$)/g, (_, j) => "학생" + josa[j]);
+}
+
 export const RESPONSE_SCHEMA = {
-  type: "OBJECT",
+  type: "OBJECT", propertyOrdering: ["students", "items"],
   properties: {
+    students: { type: "ARRAY", items: { type: "STRING" } },
     items: {
       type: "ARRAY",
       items: {
         type: "OBJECT",
         properties: {
-          kind: { type: "STRING", enum: [...KINDS, "later"] }, text: { type: "STRING" }, who: { type: "STRING" },
+          kind: { type: "STRING", enum: [...KINDS, "later", "undo"] }, text: { type: "STRING" }, who: { type: "STRING" },
           due: { type: "STRING" }, claim: { type: "STRING" }, side: { type: "STRING", enum: ["claim", "reason", "worry"] }, replaces: { type: "INTEGER" },
         },
         required: ["kind", "claim", "side", "text", "who", "due", "replaces"], propertyOrdering: ["kind", "claim", "side", "text", "who", "due", "replaces"],
       },
     },
   },
-  required: ["items"],
+  required: ["students", "items"],
 };
 
 export async function callGemini(key: string, models: string[], input: AiInput): Promise<string> {
@@ -239,7 +259,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
     const id = String(body.id ?? "");
     const m = /^[0-9a-f-]{36}$/.test(id) ? await store.byId(id) : null;
     if (!m || typeof body.host !== "string" || (await sha256(body.host)) !== m.host_hash) { miss(ip); return json({ error: "no_meeting" }, 404); }
-    const state = async () => json(view((await store.byId(m.id))!, await store.items(m.id), await store.recent(m.id), true));
+    const state = async (fixed?: unknown[]) => json({ ...view((await store.byId(m.id))!, await store.items(m.id), await store.recent(m.id), true), ...(fixed ? { fixed } : {}) });
 
     switch (body.action) {
       case "state": return state();
@@ -266,14 +286,24 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
           const transcript = await transcribe(deps.ai, body.audio, mime);
           const out = transcript ? JSON.parse(await deps.ai({ schema: RESPONSE_SCHEMA, prompt: sortPrompt(m, agenda, items, await store.tail(m.id, seq), transcript) })) : {};
           const known = openItems(items, agenda);
-          const rows: NewItem[] = [];
+          const rows: NewItem[] = [], fixed: { id: string; kind: string; text: string; by?: string }[] = []; // fixed: 말로 내리거나 바꾼 것. 폰이 되돌리기를 보여 준다
+          const denies = /아니|안 |않|취소|빼|잘못|틀[렸리]|아직/.test(transcript);
           // deno-lint-ignore no-explicit-any
           const got = (Array.isArray(out.items) ? out.items : []).slice(0, 12) as any[];
+          const hide = hideNames(out.students, transcript);
+          for (const it of got) if (it) for (const k of ["claim", "text", "who", "due"]) it[k] = hide(it[k]);
           // AI 가 가끔 아무도 하지 않은 주장이나 미룸을 만든다. 세운 적 없는 주장에는 매달지 않고, 미루자는 말이 없으면 미룸으로 적지 않는다
           const claims = new Set([...known.filter((x) => x.kind === "opinion").map((x) => x.topic), ...got.filter((x) => x?.kind === "opinion" && x.side === "claim").map((x) => clean(x.claim, 40))]);
           const putOff = /다음|나중|추후|미루|미뤄|미룹|보류|다시/.test(transcript);
           for (const it of got) {
             if (it?.kind === "later" && !putOff) continue;
+            if (it?.kind === "undo") {
+              const wrong = known[Number(it.replaces) - 1];
+              if (denies && wrong && wrong.kind !== "opinion" && !fixed.some((f) => f.id === wrong.id)) {
+                await store.updateItem(m.id, wrong.id, { status: "dropped" }); fixed.push({ id: wrong.id, kind: wrong.kind, text: wrong.text });
+              }
+              continue;
+            }
             const later = it?.kind === "later", kind = later ? "decision" : it?.kind, opinion = kind === "opinion";
             const name = clean(it?.claim, 40), topic = claims.has(name) && (opinion || (kind === "decision" && !later)) ? name : "", side = opinion && topic ? SIDE[it.side] ?? "" : "";
             const said = opinion && topic && !side ? topic : clean(it?.text, 180), text = later && said ? LATER + said : said;
@@ -290,8 +320,15 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
               if (old.text.startsWith(LATER)) rows.pop(); else rows[rows.length - 1].status = "proposed";
             }
           }
+          // 이미 TV 에 있는 것을 말로 고치면 바로 바꾼다
+          for (const row of rows) {
+            const old = row.replaces && known.find((x) => x.id === row.replaces);
+            if (!old || old.status !== "shown" || fixed.some((f) => f.id === old.id)) continue;
+            row.status = "shown"; await store.updateItem(m.id, old.id, { status: "dropped" }); fixed.push({ id: old.id, kind: old.kind, text: old.text, by: row.text });
+          }
           if (rows.length) await store.addItems(rows);
           await store.finishChunk(m.id, seq, transcript);
+          if (fixed.length) return state(fixed);
         } catch (e) {
           await store.releaseChunk(m.id, seq); // 폰이 같은 조각을 다시 보낼 수 있게
           console.error("chunk", seq, (e as Error).message);

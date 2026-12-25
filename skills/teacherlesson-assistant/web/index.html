@@ -298,6 +298,7 @@ body.focus-mode> #toast{z-index:12}
     <span id="clock"></span>
     <button class="ghost icon" id="phoneBtn" title="교실 내선번호">📞</button>
     <button class="ghost icon" id="feedbackBtn" title="신고·제안 (양쪽 Shift → G)">📣</button>
+    <button class="ghost icon" id="updateBtn" title="다시 켜기 — 창을 닫고 다시 켜 주세요" onclick="toast('이번 한 번만 창을 닫고 바탕화면 「수업 준비 비서」로 다시 켜 주세요', 6000)">🔄</button>
     <button class="ghost icon" id="layoutBtn" title="화면 설정 (어두운 화면·칸 숨기기)">⚙</button>
   </div>
   <div id="layoutPanel" hidden>
@@ -1772,5 +1773,6 @@ load();
 <script src="/workspace_lounge.js"></script>
 <script src="/workspace_lesson_analysis.js"></script>
 <script src="/workspace.js"></script>
+<script src="/update.js"></script>
 </body>
 </html>

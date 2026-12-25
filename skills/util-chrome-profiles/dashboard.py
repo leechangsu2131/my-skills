@@ -122,18 +122,32 @@ class DashboardServer:
         return f"http://127.0.0.1:{self.port}/?t={self.token}"
 
     def set_state(self, state: dict) -> None:
+        started = time.perf_counter()
+        cpu = time.thread_time()
         data = json.dumps(state, ensure_ascii=False).encode("utf-8")
+        encode = ((time.perf_counter() - started) * 1000.0, (time.thread_time() - cpu) * 1000.0)
+        started = time.perf_counter()
+        cpu = time.thread_time()
         with self._lock:
             self._state = data
+        self._last_state_parts = (encode, ((time.perf_counter() - started) * 1000.0,
+                                           (time.thread_time() - cpu) * 1000.0))
 
     def state_bytes(self) -> bytes:
         with self._lock:
             return self._state
 
     def set_chats(self, chats: dict[int, dict]) -> None:
+        started = time.perf_counter()
+        cpu = time.thread_time()
         data = {int(h): json.dumps(c, ensure_ascii=False).encode("utf-8") for h, c in chats.items()}
+        encode = ((time.perf_counter() - started) * 1000.0, (time.thread_time() - cpu) * 1000.0)
+        started = time.perf_counter()
+        cpu = time.thread_time()
         with self._lock:
             self._chats = data
+        self._last_chats_parts = (encode, ((time.perf_counter() - started) * 1000.0,
+                                           (time.thread_time() - cpu) * 1000.0))
 
     def chat_bytes(self, hwnd: int) -> bytes | None:
         with self._lock:

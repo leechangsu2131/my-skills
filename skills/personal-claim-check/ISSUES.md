@@ -5,7 +5,15 @@
 
 ## 🔵 진행 중
 
-_없음_
+### ISSUE-003: 기업 평가를 비교군 카드로 (2026-12-25)
+- **상태**: 🔵 진행 중 (앤트로픽 카드 일곱 칸 만듦, 선생님 고르시는 중. 다음 팔란티어 → 브로드컴)
+- **종류**: 실수
+- **증상**: ① 숫자만 셋 늘어놓은 선택지는 고를 근거가 없었다("덩그러니 숫자를 고르면 애초에 이작업을 왜하겠나"). ② `company_history.py` 첫 판이 오라클 자본을 3분의 1로 셌다.
+- **원인**: ② 공시 항목 이름이 회사마다 다름. 오라클 차입금은 `LongTermNotesPayable`, 마이크로소프트 금융리스는 합계 항목만, 엔비디아 단기투자는 `AvailableForSaleSecuritiesDebtSecurities`.
+- **해결/조치**: ① 비교군 카드 방식(`references/valuation-cards.md`). ② 항목을 보태고, 빚을 못 찾으면 '※' 표시. 반중력이 따로 계산한 숫자와 견주다 찾았다.
+- **배운 것**: 같은 일을 둘에게 따로 맡기면 틀린 쪽이 드러난다. 총괄의 계산도 견줄 대상이다.
+- **관련 파일**: `company_history.py`, `test_company_history.py`, `references/`
+- → 노하우: `SKILL.md` 고칠 때, `references/valuation-cards.md`
 
 ## 📌 백로그
 

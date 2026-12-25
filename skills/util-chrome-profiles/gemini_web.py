@@ -143,7 +143,20 @@ def google_env_path() -> Path | None:
     return central.parent / "google.env" if central else None
 
 
+def _central_google_account(account: str) -> tuple[str, str] | None:
+    """중앙 .env 맨 위 '계정 모음'(GOOGLE_1_ID·GOOGLE_1_PW)에서 찾는다."""
+    vals, want = skill_env.env_values("util-chrome-profiles"), account.strip().casefold()
+    for key, email in vals.items():
+        m = re.fullmatch(r"GOOGLE_(\d+)_ID", key)
+        if m and email and want in (m[1], email.casefold(), email.casefold().split("@")[0]) and vals.get(f"GOOGLE_{m[1]}_PW"):
+            return email, vals[f"GOOGLE_{m[1]}_PW"]
+    return None
+
+
 def lookup_google_account(account: str, env_path: Path | None = None) -> tuple[str, str]:
+    """계정 모음(.env) 먼저, 없으면 학교 계정 파일(google.env)."""
+    if env_path is None and (found := _central_google_account(account)):
+        return found
     path = env_path or google_env_path()
     if not path or not path.is_file():
         raise GeminiWebError("google.env를 찾지 못했습니다.")

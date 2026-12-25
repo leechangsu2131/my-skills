@@ -66,6 +66,7 @@ def _no_real_automation_log(monkeypatch, tmp_path, request):
     monkeypatch.setattr(cp, "_is_worktree_read_only", lambda: False)
     monkeypatch.setattr(cp, "automation_log", lambda *a, **kw: None)
     monkeypatch.setattr(cp.Manager, "BRIEF_FIRST_SCAN_MS", 10**8, raising=False)   # 시험 매니저가 실제 지시서 폴더·git 을 읽지 않게(ISSUE-186)
+    monkeypatch.setattr(cp.off_ui, "ENABLED", request.module.__name__ == "test_off_ui" or bool(os.environ.get("OFF_UI_TEST")))   # 창 다루기를 그 자리에서 바로(OFF_UI_TEST=1 이면 진짜처럼 뒤 스레드로, ISSUE-244)
     if request.module.__name__ != "test_merge_watch":   # 시험이 실제 GitLab 에 묻지 않게(ISSUE-194)
         monkeypatch.setattr(cp.merge_watch, "check", lambda _waits: {})
     if request.module.__name__ != "test_input_guard":   # 그 파일은 이 함수 자체를 시험

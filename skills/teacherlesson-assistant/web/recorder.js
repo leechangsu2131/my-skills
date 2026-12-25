@@ -19,7 +19,12 @@
   }
 
   if (typeof module !== 'undefined') module.exports = {sortChunks, makeLabel, makeFileName};
-  if (!root.document || !root.indexedDB || !root.BroadcastChannel) return;
+  if (!root.document) return;
+  if (!root.indexedDB || !root.BroadcastChannel || !root.MediaRecorder || !root.navigator?.mediaDevices?.getUserMedia) {
+    const line = root.document.getElementById('status');
+    if (line) { line.textContent = '이 브라우저에서는 녹음할 수 없어요 — 크롬으로 열어 주세요'; line.classList.add('warn'); }
+    return;
+  }
 
   const $ = id => document.getElementById(id);
   const channel = new BroadcastChannel(CHANNEL);

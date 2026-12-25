@@ -8,3 +8,4 @@
 - 2026-12-18 20:30 S8 (util-worker-foreman) 이어받음 (브랜치 task/S8-util-worker-foreman-2, 앞 — claude-web-소연: 2026-12-18 07:43 S8 (util-worker-foreman) 그만둠 — 시험 114개 통과, 열린 이슈(053·057·058 등))
 - 2026-12-18 20:50 S8 (util-worker-foreman) PR 올림 — ISSUE-045·046·047 에 '→ 노하우' 줄 3개 추가(요령은 KNOWHOW.md 에 이미 있어 가리키기만). 카탈로그 경고 3개 해소, 시험 117 통과. 남은 경고 ISSUE-097·098 은 util-chrome-profiles(범위 밖)
 - 2026-12-25 10:43 S8 (util-worker-foreman) 시작 (브랜치 task/S8-util-worker-foreman-3)
+- 2026-12-25 10:50 S8 (util-worker-foreman) 그만둠 — 코드·문서는 손대지 않음. 교사 지시로 util-worker-foreman 은 작업반장 고장을 따로 고칠 예정이라 건드리지 않음. 다음: 교사 쪽 수정 뒤

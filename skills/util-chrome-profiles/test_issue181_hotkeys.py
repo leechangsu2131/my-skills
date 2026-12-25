@@ -88,7 +88,7 @@ def test_close_paused_hotkey_and_task_tab_button(qapp, tmp_path, monkeypatch):
         mgr.update_pause_summary(datetime.now())
         for btn in (mgr.pause_close_button, mgr.task_pause_close_button):
             assert not btn.isHidden()
-            assert "다 쓴 창 닫기 (2)" in btn.text() and "Ctrl+Alt+W" in btn.text()
+            assert "일괄 닫기… (다 쓴 창 2)" in btn.text() and "Ctrl+Alt+W" in btn.text()
         monkeypatch.setattr(mgr, "spare_count", lambda *_: 0)
         mgr.update_pause_summary(datetime.now())
         assert mgr.pause_close_button.isHidden() and mgr.task_pause_close_button.isHidden()

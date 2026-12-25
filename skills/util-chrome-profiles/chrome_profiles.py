@@ -7725,7 +7725,10 @@ class Manager(QMainWindow):
         self.stuck_timer.timeout.connect(self._start_stuck_read)
         self.stuck_timer.start(20_000)
         self.replies: dict[int, dict] = {}   # hwnd → {"chat", "status", "seen"} (메모리에만)
-        self._replies_before = reply_memory.take(self._reply_memory_path())   # 다시 켜기 직전의 답 — 보여 주기만(ISSUE-234)
+        self._replies_before, self._reply_seen = reply_memory.take_all(self._reply_memory_path())   # 다시 켜기 직전의 답 — 보여 주기만(ISSUE-234)
+        self._reply_arrived: set[str] = set()   # 답이 왔는데 아직 안 본 대화 주소(ISSUE-250)
+        self._reply_front: dict[str, int] = {}
+        self._reply_blank: set[int] = set()     # 새 대화 화면을 본 창 — 거기서 나온 첫 답은 새 답
         self._replies_before_until = time.time() + reply_memory.SHOW_MAX_SEC
         self._first_scan = {"at": time.time(), "before": len(self._replies_before), "first": 0.0}   # 확인 신호용, 한 바퀴 끝나면 None
         self._resume_restart_timer = QTimer(self)   # 다시 켜기 전에 줄 서 있던 이어서(ISSUE-212) — 창 목록·쉬는 시각을 읽은 뒤
@@ -8070,7 +8073,7 @@ class Manager(QMainWindow):
         self.overdue_button.hide()
         thumb_bar.addWidget(self.overdue_button)
         self.pause_close_button = QPushButton()
-        self.pause_close_button.setToolTip("일시 중지됐거나 답이 끝난 창을 한꺼번에 닫는다(닫기 전에 한 번 묻는다)")
+        self.pause_close_button.setToolTip("누르면 무엇을 닫을지 먼저 묻습니다: 다 쓴 창만 · 일하는 창만 남기고 · 모두")
         self.pause_close_button.setStyleSheet("QPushButton { color: #90c0ff; }")
         self.pause_close_button.clicked.connect(self.close_spare_windows)
         self.pause_close_button.hide()
@@ -8117,7 +8120,7 @@ class Manager(QMainWindow):
         task_layout.setContentsMargins(4, 4, 4, 4)
         # 작업 탭에서도 일시 중지 일괄 닫기(ISSUE-164 — 미리보기 탭에만 있어 안 보였음). 열린 일시 중지 창이 있을 때만 보임
         self.task_pause_close_button = QPushButton()
-        self.task_pause_close_button.setToolTip("일시 중지됐거나 답이 끝난 창을 한꺼번에 닫는다(닫기 전에 한 번 묻는다) · 단축키 Ctrl+Alt+W")
+        self.task_pause_close_button.setToolTip("누르면 무엇을 닫을지 먼저 묻습니다: 다 쓴 창만 · 일하는 창만 남기고 · 모두")
         self.task_pause_close_button.setStyleSheet("QPushButton { color: #90c0ff; }")
         self.task_pause_close_button.clicked.connect(self.close_spare_windows)
         self.task_pause_close_button.hide()
@@ -10995,6 +10998,7 @@ class Manager(QMainWindow):
             self.auto_close_paused(now)
             self.step_one_by_one(now)
         self.update_pause_summary(now_dt)
+        self.track_reply_seen()
         self.update_minimized()
         self.update_render_hint()
         for key, deadline in list(self.pending_continue.items()):   # 창이 끝내 안 뜨거나 기한 지난 '이어서'는 알리고 치움
@@ -13087,7 +13091,7 @@ class Manager(QMainWindow):
         try:
             rows = {h: {"key": self.windows[h]["key"], "title": win_title(h), "url": self.windows[h].get("chat_url") or "", "reply": r}
                     for h in self.windows if (r := self.shown_reply(h)) and not self.viewing_other(h)}
-            reply_memory.save(self._reply_memory_path(), rows)
+            reply_memory.save(self._reply_memory_path(), rows, seen=self.__dict__.get("_reply_seen"))
         except Exception as exc:   # 이것 때문에 다시 켜기가 막히지 않게
             diag_log.record_event("reply_memory_error", component="reply_memory", error_type=type(exc).__name__)
 
@@ -13105,6 +13109,70 @@ class Manager(QMainWindow):
     def shown_reply(self, hwnd: int) -> dict | None:
         """화면에 보일 답 — 새로 읽은 것, 없으면 다시 켜기 직전 것. 저절로 보내는 기능은 이것 말고 self.replies 를 본다."""
         return self.replies.get(hwnd) or (self._reply_before(hwnd) or {}).get("reply")
+
+    def track_reply_seen(self) -> None:
+        """답이 왔는데 선생님이 아직 안 본 대화를 찾는다(ISSUE-250). 보이는 것만 — kind·fresh 판정은 그대로.
+        _reply_seen {대화 주소: 본 답의 끝 글}: 처음 읽은 답은 본 것, 답하는 중이던 대화는 '' 라 답이 오면 안 본 것.
+        두 번 연달아 앞 창이면 본 것. 총괄 상담·자동 '이어서'의 답은 표시하지 않는다."""
+        arrived, front = set(), {}
+        auto_words = {"다음", "계속"} | {str(p.get("continue") or "").strip()
+                                       for p in (self.cfg.get("group_prompts") or {}).values() if isinstance(p, dict)}
+        for hwnd, st in self.windows.items():
+            url = st.get("chat_url") or (self._reply_before(hwnd) or {}).get("url") or ""
+            if not url:
+                if any(p in str(st.get("page") or "") for p in ("claude.ai/new", "claude.ai/project/")):
+                    self._reply_blank.add(hwnd)
+                continue
+            reply = self.shown_reply(hwnd) or {}
+            chat = reply.get("chat") or {}
+            msgs = [m for m in chat.get("messages") or [] if isinstance(m, dict)]
+            if reply.get("sleeping") or not (msgs or chat.get("streaming")):   # 못 읽는 동안은 앞의 표시 그대로
+                if url in self._reply_arrived:
+                    arrived.add(url)
+                continue
+            if chat.get("streaming") or msgs[-1].get("who") == "나":
+                self._reply_seen.setdefault(url, "")
+                self._reply_blank.discard(hwnd)
+                continue
+            full = last_reply_full(chat)
+            mark = reply_mark(_drop_clock(full))
+            if msgs[-1].get("who") != "Claude" or not mark:
+                continue
+            seen = self._reply_seen.setdefault(url, "" if hwnd in self._reply_blank else mark)
+            self._reply_blank.discard(hwnd)
+            if seen == mark:
+                continue
+            mine = last_mine(chat)
+            if consult_answered(full, mine) or _drop_clock(mine).strip() in auto_words:
+                self._reply_seen[url] = mark
+                continue
+            if is_foreground_window(hwnd):
+                count = self._reply_front.get(url, 0) + 1
+                if count >= 2:
+                    self._reply_seen[url] = mark
+                    continue
+                front[url] = count
+                if url not in self._reply_arrived:   # 보고 있는 창에 막 온 답은 띄우지 않는다
+                    continue
+            arrived.add(url)
+            if url not in self._reply_arrived:
+                confirm_signal(250, f"답 옴 표시: {self.short_name(self.sid(st['key']))}", cooldown=0)
+        self._reply_front = front
+        while len(self._reply_seen) > 500:
+            del self._reply_seen[next(iter(self._reply_seen))]
+        if arrived != self._reply_arrived:
+            self._reply_arrived = arrived
+            self._dashboard_at, self._state_cache = 0.0, None
+
+    def _mark_reply_seen(self, url: str) -> None:
+        """답 카드로 열어 본 답(ISSUE-250)."""
+        if url not in self.__dict__.get("_reply_arrived", ()):
+            return
+        for hwnd, st in self.windows.items():
+            if (st.get("chat_url") or (self._reply_before(hwnd) or {}).get("url")) == url:
+                self._reply_seen[url] = reply_mark(_drop_clock(last_reply_full((self.shown_reply(hwnd) or {}).get("chat"))))
+        self._reply_arrived.discard(url)
+        self._dashboard_at, self._state_cache = 0.0, None
 
     def dashboard_card(self, key: str, now_dt: datetime, todo: list[dict], group_name: str | None = None) -> dict:
         order = {"new": 0, "continue": 0, "look": 1, "wait": 2, "": 3}
@@ -13251,6 +13319,7 @@ class Manager(QMainWindow):
         return {
             "kind": kind, "kind_note": kind_note, "fresh": fresh, "old": old, "settled": settled, "left_chat": left_chat, "start_page": start, "blocked": blocked, "viewing": other["viewing"] if other else "",
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
+            "arrived": bool(chat_url and not other and status != "답하는 중" and chat_url in self.__dict__.get("_reply_arrived", ())),
             "commands": cmds, "merge_request": merge_req, "line_up": queued,
             "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "role": self.worker_role(key), "open": bool(hwnds), "name": name, "worker": worker,
             "chat_title": display_title, "first_title": first_title, "ask_text": ask_text, "ask_short": ask_short, "remembered": bool(before),
@@ -17480,7 +17549,7 @@ class Manager(QMainWindow):
         hotkey = str(self.cfg["hotkeys"].get("close_paused") or "").strip()
         for btn in (self.pause_close_button, self.task_pause_close_button):
             if spare:
-                txt = f"🧹 다 쓴 창 닫기 ({spare})" + (f"  {hotkey}" if hotkey else "")
+                txt = f"🧹 일괄 닫기… (다 쓴 창 {spare})" + (f"  {hotkey}" if hotkey else "")
                 if btn.text() != txt:
                     btn.setText(txt)
                 if btn.isHidden():
@@ -19136,7 +19205,7 @@ class Manager(QMainWindow):
     def side_bar_activate(self, item: dict) -> None:
         """띠 클릭은 현황판과 같은 focus/open 처리를 쓴다."""
         hwnd, key = int(item.get("hwnd") or 0), item.get("key") or ""
-        if item.get("fresh") and key in self.profile_info and not self.is_memo(key):
+        if item.get("fresh") and not item.get("arrived") and key in self.profile_info and not self.is_memo(key):   # 온 답은 먼저 읽게(ISSUE-250)
             if hwnd and hwnd in self.windows:
                 activate(hwnd)
                 self.open_fresh_in_existing(hwnd, key)
@@ -19453,7 +19522,7 @@ class Manager(QMainWindow):
                 on_handoff=self.handoff_from_card,
                 on_later=self._snooze_answer,
                 on_did=self._put_away_todo,
-                on_next=lambda: self._build_answer_item(None),
+                on_next=self._next_answer_item,
                 on_assign=self._send_assign_from_card,
                 on_assign_context=self.assign_context,
             )
@@ -19464,8 +19533,16 @@ class Manager(QMainWindow):
         card = self._ensure_answer_card()
         item = self._build_answer_item(url)
         card.show_item(item)
+        if item:
+            self._mark_reply_seen(str(item.get("url") or ""))
         if item and item.get("todo") and item.get("reply_full"):
             confirm_signal(225, "답 카드에 하실 일 먼저 보임")
+
+    def _next_answer_item(self):
+        item = self._build_answer_item(None)
+        if item:
+            self._mark_reply_seen(str(item.get("url") or ""))
+        return item
 
     def open_assign_card(self, prefill: str = "") -> None:
         card = self._ensure_answer_card()
@@ -21438,6 +21515,11 @@ class Manager(QMainWindow):
         self.raise_()
         self.activateWindow()
         activate(int(self.winId()))
+
+    def show_manager_from_band(self) -> None:
+        """세로줄 맨 위를 두 번 눌러 매니저 앞으로(ISSUE-250)."""
+        self.show_manager()
+        confirm_signal(250, "세로줄 맨 위 더블클릭 → 매니저 창")
 
     def switch_app_focus(self) -> None:
         """매니저를 앞으로(ISSUE-144). 12-18 선생님 "단축키는 하나씩 — 한자 시프트 물결은 매니저만":

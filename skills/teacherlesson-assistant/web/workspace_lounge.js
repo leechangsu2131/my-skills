@@ -196,7 +196,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     function renderSetup(panel) {
       panel.innerHTML = `<div class="workspace-heading"><div><span class="workspace-eyebrow">TEACHER LOUNGE</span><h1>라운지</h1><p>교사끼리 나누는 짧은 대화 공간이에요.</p></div></div>
-        <section class="workspace-card lounge-setup"><h2>연결 설정이 필요해요</h2><p>${loungeEscape(config?.message || 'Supabase 주소와 공개용 익명 키를 찾지 못했어요.')}</p><p>Google OAuth 제공자를 Supabase Auth에서 켜고, 설정 안내에 따라 채팅 표를 준비해 주세요.</p><a class="workspace-secondary lounge-setup-link" href="/lounge-setup" target="_blank" rel="noopener">설정 안내</a></section>`;
+        <section class="workspace-card lounge-setup"><h2>연결 설정이 필요해요</h2><p>${loungeEscape(config?.message || "총괄(Claude)에게 '라운지 연결'이라고 말해 주세요.")}</p><a class="workspace-secondary lounge-setup-link" href="/lounge-setup" target="_blank" rel="noopener">설정 안내</a></section>`;
     }
 
     function renderLogin(panel, message = '') {

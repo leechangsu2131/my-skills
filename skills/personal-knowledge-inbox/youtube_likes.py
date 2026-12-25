@@ -320,6 +320,9 @@ def note_body(groups: dict[str, list[str]], got: dict[str, tuple[bool, str, str]
             channel = (json.loads(info.read_text(encoding="utf-8")).get("channel") if info.is_file() else "") or "영상"
             mark = "" if caption(i, 10)[0] else "자막 없음"
             if detailed:
+                head, cut, rest = text.partition("\n- 방법:")
+                if cut:   # DIY 는 길어서 한 줄 소개 아래를 접어 둔다(옵시디언 콜아웃)
+                    text = head + "\n\n> [!note]- 방법·장비·비용·주의 펼치기\n" + "\n".join(f"> {x}".rstrip() for x in ("- 방법:" + rest).split("\n"))
                 body += f"### {title}\n- 영상: " + " · ".join(x for x in (f"[{channel}]({watch(i)})", lengths.get(i, ""), mark) if x) + f"\n{text}\n\n"
             else:
                 body += f"- **[{title}]({watch(i)})** ({', '.join(x for x in (channel, lengths.get(i, ''), mark) if x)}) — {text}\n"

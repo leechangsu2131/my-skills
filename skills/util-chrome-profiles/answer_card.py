@@ -330,6 +330,7 @@ class AnswerCard(QWidget):
         on_trial: Callable[[dict], object] | None = None,
         on_handoff: Callable[[dict], object] | None = None,
         on_later: Callable[[dict], object] | None = None,
+        on_did: Callable[[dict], object] | None = None,
         on_next: Callable[[], dict | None] | None = None,
         parent: QWidget | None = None,
         empty_close_ms: int = EMPTY_CLOSE_MS,
@@ -354,6 +355,7 @@ class AnswerCard(QWidget):
         self._on_trial = on_trial
         self._on_handoff = on_handoff
         self._on_later = on_later
+        self._on_did = on_did
         self._on_next = on_next
         self._on_assign = on_assign
         self._on_assign_plan = on_assign_plan
@@ -520,7 +522,7 @@ class AnswerCard(QWidget):
         input_row.addWidget(self.send_btn, 0, Qt.AlignmentFlag.AlignBottom)
         ans_body.addLayout(input_row)
 
-        # 아래 단추: [창 열기] [나중에] [이 계정에 다음 일]
+        # 아래 단추: [창 열기] [나중에] [했음] [이 계정에 다음 일]
         action_row = QHBoxLayout()
         action_row.setContentsMargins(0, 0, 0, 0)
         action_row.setSpacing(6)
@@ -534,6 +536,12 @@ class AnswerCard(QWidget):
         self.later_btn.setDefault(False)
         self.later_btn.clicked.connect(self._handle_later_clicked)
         action_row.addWidget(self.later_btn)
+        self.did_btn = QPushButton("했음")
+        self.did_btn.setToolTip("이 할 일을 세로줄에서 뺍니다. 아무에게도 보내지 않고, 새 답이 오면 다시 보입니다.")
+        self.did_btn.setAutoDefault(False)
+        self.did_btn.setDefault(False)
+        self.did_btn.clicked.connect(self._handle_did_clicked)
+        action_row.addWidget(self.did_btn)
         self.next_job_btn = QPushButton("이 계정에 다음 일")
         self.next_job_btn.setObjectName("nextJobBtn")
         self.next_job_btn.setAutoDefault(False)
@@ -909,12 +917,18 @@ class AnswerCard(QWidget):
             self.show()
 
     def _handle_later_clicked(self) -> None:
+        self._put_off(self._on_later)
+
+    def _handle_did_clicked(self) -> None:
+        self._put_off(self._on_did)
+
+    def _put_off(self, tell) -> None:
         if self._item is None:
             return
         item = dict(self._item)
         self.input_edit.clear()
-        if self._on_later is not None:
-            self._on_later(item)
+        if tell is not None:
+            tell(item)
         nxt = self._on_next() if self._on_next is not None else None
         if nxt is not None:
             self._display_item(nxt, reset_input=True)

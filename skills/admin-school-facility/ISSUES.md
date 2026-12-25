@@ -5,6 +5,15 @@
 
 ## 🔵 진행 중
 
+### ISSUE-003: 교육물품을 사진으로 찍어 두고 어디 있는지 검색 (2026-12-25)
+- **상태**: 🔵 진행 중 — 코드·가짜 시트·가짜 드라이브·폰 크기 미리보기 시험 완료, 실제 Apps Script 확인 남음
+- **하고 싶은 것**: 학교 교육물품이 많으니 사진을 찍어 두고 어디 두었는지 검색으로 안다(교사 요청). 비슷한 것이 있으면 합친다.
+- **정한 것**: 새로 만들지 않고 여기에 더함 — 대장·현재 위치 수식·초성 검색·대여가 이미 있고 사진과 방 안의 자리만 없었다. `util-storagemap`은 가정용 단독 앱(접근 코드·대여 없음)이라 자리 구조(가구 → 칸)만 참고.
+- **한 일**: `Code.gs`에 `setupPhotos`(이미 쓰는 시트에 칸 더하기), `addItemPhoto`·`undoAddItem`·`updateItem`·`moveItem`, `getItemPhotos`·`getItemPhoto`; `Index.html`에 '물건 찾기'(`?mode=items`)·'물건 넣기'; `build_sheet.py`에 P~T열과 이동수리이력 H·I열; `make_preview.py --start items`. 시험 `test_photo.js`, `test_sheet.py` 추가.
+- **남은 일**: 실제 시트 사본에서 `setupPhotos` 실행과 드라이브 권한 승인, 폰 카메라로 몇 장 넣어 속도 확인, 이름 채우기를 Duet에서 한 번 해 보기.
+- **관련 파일**: `references/photo-location.md`, `assets/apps_script/Code.gs`, `assets/apps_script/Index.html`, `scripts/build_sheet.py`, `scripts/make_preview.py`, `scripts/test_photo.js`, `scripts/test_sheet.py`
+- → 노하우: `references/photo-location.md` '고칠 때'
+
 ### ISSUE-002: 반납 알림 · 대여 통계 추가 (2026-11-28)
 - **상태**: 🔵 진행 중 — 코드·가짜 시트 시험 완료, 실제 배포·메일 트리거 확인 남음
 - **하고 싶은 것**: 대여 기능에 ① 반납 예정일 전날 알림 ② 관리자용 대여 통계를 붙인다(claude.ai 세션 요청 "그것도 좋네").

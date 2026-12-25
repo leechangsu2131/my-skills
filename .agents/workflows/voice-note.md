@@ -5,7 +5,7 @@ description: 녹음 정리 — "녹음했어", "음성녹음 정리해줘" 한�
 
 선생님이 "녹음했어"·"음성녹음 정리해줘"라고 하시면 **되묻지 말고** 아래를 끝까지 한다. 파일 이름·폴더를 여쭙지 않는다(스크립트가 새 녹음을 찾는다). 직접 받아쓰거나 요약하지 않는다. 저장소를 고치지 않으므로 가지·`claim_task.py` 는 필요 없다.
 
-1. my-skills 폴더에서 실행(받아쓰기를 기다리느라 5~30분, 중간에 끊지 않기). 전용 크롬 창이 잠깐 뜨는 것은 정상이다.
+1. my-skills 폴더에서 실행(받아쓰기를 기다리느라 5~30분, 중간에 끊지 않기). 전용 크롬은 안 보이게 뜬다.
    `C:\Python313\python.exe skills/personal-knowledge-inbox/collect.py prep --quiet` (그 파일이 없는 PC 만 `python` — 이 PC 의 기본 `python` 에는 `websockets` 가 없음)
 2. 결과는 화면이 아니라 `내 문서\my-skills-data\personal-knowledge-inbox\log.txt` 끝 20줄에 있다.
    - `✉ 녹음 노트 → 옵시디언 작업자 N` / `✉ 볼트 몫 → 옵시디언 작업자 N` → 끝.

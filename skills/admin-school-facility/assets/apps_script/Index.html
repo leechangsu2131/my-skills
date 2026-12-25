@@ -75,6 +75,38 @@
   .grp{font-weight:bold;margin:10px 0 2px;font-size:13px}
   .lab.fl{font-weight:bold;background:#2f5597;color:#fff;border-color:#2f5597}
   #floorBtns button{padding:4px 9px}
+  /* 물건 찾기 · 물건 넣기 (휴대폰이 기본) */
+  .full{position:fixed;inset:0;display:none;flex-direction:column;background:var(--bg,#f4f6f9);color:var(--text,#222);padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);font-size:15px}
+  .full.open{display:flex}
+  #findv{z-index:8} #addv{z-index:9}
+  .full .top{background:var(--surface,#fff);border-bottom:1px solid var(--border,#d8dde6);padding:10px 14px}
+  .full .in{width:100%;max-width:980px;margin:0 auto}
+  .full .head{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+  .full .head b{flex:1;font-size:18px}
+  .full button,.full input,.full select,.pick{min-height:44px;font-size:16px}
+  .full input:not([type=checkbox]),.full select{width:100%}
+  .full .body{flex:1;overflow:auto;padding:12px 14px 28px;-webkit-overflow-scrolling:touch}
+  .chips{display:flex;gap:6px;overflow-x:auto;padding:8px 0 2px;scrollbar-width:none}
+  .chips button{flex:none;min-height:36px;font-size:14px;border-radius:18px;padding:4px 12px;color:inherit}
+  .full button{color:inherit} .full button.on{color:#fff}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px}
+  .card{display:flex;gap:12px;background:var(--surface,#fff);border:1px solid var(--border,#d8dde6);border-radius:12px;padding:8px;cursor:pointer;text-align:left;align-items:stretch;width:100%}
+  .ph{width:104px;height:104px;flex:none;border-radius:8px;background:rgba(127,127,127,.16) center/cover no-repeat;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--muted,#777);position:relative;overflow:hidden}
+  .ph i{position:absolute;left:0;right:0;bottom:0;background:rgba(190,30,30,.9);color:#fff;font-style:normal;font-weight:bold;font-size:13px;text-align:center;padding:2px 4px}
+  .card .t{min-width:0;flex:1;line-height:1.4;overflow-wrap:anywhere}
+  .card .t b{font-size:17px}
+  .card .where{margin-top:4px;font-weight:bold;color:var(--place,#2f5597)}
+  .card .spot{font-size:15px}
+  .bigph{width:100%;max-height:52vh;object-fit:contain;background:rgba(127,127,127,.14);border-radius:10px;display:block}
+  .place{background:#2f5597;color:#fff;border-radius:10px;padding:8px 12px;margin:10px 0;font-weight:bold;overflow-wrap:anywhere}
+  .step{font-weight:bold;margin:12px 0 4px}
+  .pick{display:flex;align-items:center;justify-content:center;flex:1;border-radius:10px;border:1px solid #2f5597;cursor:pointer;text-align:center;padding:10px;min-height:56px;font-weight:bold}
+  .pick.on{background:#2f5597;color:#fff}
+  .pick{position:relative;overflow:hidden}
+  .pick input[type=file]{position:absolute;left:0;top:0;width:1px !important;height:1px;min-height:0 !important;margin:0;padding:0;border:0;opacity:0;pointer-events:none}
+  .pick:focus-within{outline:3px solid #f0ad4e}
+  .warn{color:var(--warn,#b85f00)} .ok{color:var(--usedtxt,#2d7a2d)}
+  .idph{width:100%;max-height:180px;object-fit:contain;border-radius:8px;margin:4px 0;cursor:pointer}
   @media(max-width:700px){#main{flex-direction:column}#panel{width:100%;height:38%;border-left:0;border-top:1px solid #d8dde6}}
 </style>
 </head>
@@ -101,6 +133,7 @@
   <span class="tonly">
     <button id="bUse" class="on">사용 현황</button>
     <button id="bItems">물품 위치</button>
+    <button id="bFind" title="사진으로 물건 찾기">📷 물건 찾기</button>
     <button id="bTable">표로 보기</button>
   </span>
   <span id="itemTools" class="tonly" style="display:none">
@@ -135,10 +168,32 @@
   오른쪽 아래 <b>☝이동/☝회전</b> 버튼으로 한 손가락 동작을 바꿀 수 있고, ＋ − ⟲ ⟳ 버튼으로도 조작해요. 방을 고른 뒤 패널의 <b>🎯 이동</b>을 누르면 그 방으로 가요.<br>
   <b>시간 보기</b> ◀ ▶ 버튼 또는 , . 키 = 이전/다음 교시 · '지금' = 현재 교시 · '하루 재생' = 교시를 차례로 보여 줘요. 파랑 = 정규 수업, 보라 = 방과후·돌봄, 초록 = 교사 신청.<br>
   <b>신청·대여</b> 물품 상세의 '📦 대여 신청', 위쪽 '👤 내 신청'(내 신청 확인·취소·반납, PIN 정하기), '🛠 관리자'(승인·반납·연체 보기).<br>
+  <b>물건 찾기</b> '📷 물건 찾기'에서 이름·초성·자리로 찾으면 사진과 보관 자리(가구·칸)가 나와요. '물건 넣기'는 관리자 코드가 있는 분이 써요.<br>
   <b>찾기</b> 위쪽 검색칸(또는 <b>/</b> 키)에 방 이름이나 물품을 써 보세요. 초성도 돼요(예: ㅂㅍㄹㅈㅌ → 빔프로젝터). 물품을 고르면 그 물건이 있는 방이 3D에 표시되고, 위치별 개수가 묶여서 나와요.<br>
   <div style="text-align:right;margin-top:8px"><button id="helpClose">닫기</button></div></div></div>
 <div id="panel"><div class="small">3D 화면에서 교실을 눌러 보세요.<br>마우스: 왼쪽 드래그 이동 · 오른쪽 드래그 회전 · 휠 확대<br>터치: 한 손가락 이동 · 두 손가락 확대·회전 · ? 도움말</div></div>
 </div>
+
+<div id="findv" class="full tonly"><div class="top"><div class="in">
+  <div class="head"><b>물건 찾기</b><button id="fvAdd">📷 물건 넣기</button><button id="fvClose">3D 보기</button></div>
+  <input id="fvQ" type="search" placeholder="이름이나 자리 (초성도 돼요: ㅋㅈㅁㄴ)" autocomplete="off" aria-label="물건 찾기">
+  <div class="chips" id="fvRooms"></div>
+</div></div><div class="body" id="fvBody"><div class="in"><div id="fvMsg" class="small" style="margin-bottom:8px"></div><div class="cards" id="fvList"></div><div style="text-align:center;margin-top:12px"><button id="fvMore" style="display:none">더 보기</button></div></div></div></div>
+
+<div id="addv" class="full tonly"><div class="top"><div class="in"><div class="head" style="margin:0"><b>물건 넣기</b><button id="avDone">끝내기</button></div></div></div>
+<div class="body"><div class="in">
+  <div class="step">1. 지금 어디 앞에 있나요?</div>
+  <select id="avRoom" aria-label="장소"></select>
+  <div style="display:flex;gap:8px;margin-top:8px"><input id="avFurn" maxlength="40" placeholder="가구 (예: 철제장 1)" autocomplete="off" aria-label="가구"><input id="avShelf" maxlength="40" placeholder="칸 (예: 2칸)" autocomplete="off" aria-label="칸"></div>
+  <div class="chips" id="avFurns"></div><div class="chips" id="avShelves"></div>
+  <div class="place" id="avPlace"></div>
+  <div class="step">2. 그 자리 물건을 차례로 찍어요</div>
+  <div style="display:flex;gap:8px"><label class="pick on">📷 한 장 찍기<input type="file" id="avCam" accept="image/*" capture="environment"></label><label class="pick">🖼 여러 장 고르기<input type="file" id="avPick" accept="image/*" multiple></label></div>
+  <label style="display:flex;gap:8px;align-items:center;margin:8px 0;min-height:44px"><input type="checkbox" id="avSame" style="width:20px;min-height:20px"> 고른 사진이 모두 같은 물건이에요</label>
+  <div class="small">사진 한 장이 물건 하나로 들어가요. 이름은 비워 두고 나중에 채워도 돼요. 학생 얼굴이나 명단이 찍히지 않게 해 주세요.</div>
+  <div id="avMsg" class="warn" role="status" style="margin:8px 0"></div>
+  <div class="cards" id="avList"></div>
+</div></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
@@ -175,11 +230,15 @@ function onData(d) {
   DATA = d; $('msg').textContent = '';
   isBook = {}; var bl = STUDENT ? (d.open || []) : ((d.bookable && d.bookable.length) ? d.bookable : d.layout.map(function (r) { return r.space; }));
   bl.forEach(function (n) { isBook[n] = true; });
-  if (!built) build();
+  if (!built) {
+    if (PARAMS.mode === 'items' && !STUDENT) openFind();
+    try { build(); } catch (e) { if (STUDENT) throw e; $('msg').textContent = '이 기기에서는 3D를 열 수 없어 목록으로 보여 드려요.'; openFind(); }
+  }
   fillRoomList();
   if (!STUDENT) fillItemFilters();
   if (!STUDENT && !dueDone) { dueDone = true; loadDue(); }
   refresh();
+  if (findOpen) renderFind();
   if (STUDENT) deepLink();
 }
 
@@ -355,7 +414,7 @@ function searchAll(q) {
   });
   rooms.sort(function (a, b) { return b.sc - a.sc || a.k.length - b.k.length; });
   if (!STUDENT && DATA && DATA.items) DATA.items.forEach(function (it) {
-    var sc = Math.max(matchText(it.name, qn, jamo) * 3, matchText(it.id, qn, false) * 3, matchText(it.cat, qn, jamo) * 2, matchText(it.spec, qn, false), matchText(it.mgr, qn, jamo), matchText(it.note, qn, jamo));
+    var sc = Math.max(matchText(it.name, qn, jamo) * 3, matchText(it.id, qn, false) * 3, matchText(it.cat, qn, jamo) * 2, matchText(it.spec, qn, false), matchText(it.mgr, qn, jamo), matchText(it.note, qn, jamo), matchText(it.spot, qn, jamo));
     if (!sc) return;
     var g = groups[it.name] || (groups[it.name] = { name: it.name, qty: 0, locs: {}, bad: 0, sc: 0 });
     g.qty += it.qty; g.locs[it.loc] = (g.locs[it.loc] || 0) + it.qty; if (ITEM_BAD.indexOf(it.status) >= 0) g.bad++; g.sc = Math.max(g.sc, sc);
@@ -452,7 +511,7 @@ function tipText(n) {
 function showHint(msg, ms) { var h = $('hint'); h.textContent = msg; h.style.display = 'block'; setTimeout(function () { h.style.display = 'none'; }, ms || 6000); }
 function toggleHelp(force) { $('help').style.display = (force === false || ($('help').style.display === 'flex' && force !== true)) ? 'none' : 'flex'; }
 document.addEventListener('keydown', function (e) {
-  var tg = e.target && e.target.tagName; if (tg === 'INPUT' || tg === 'SELECT' || tg === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey || !controls) return;
+  var tg = e.target && e.target.tagName; if (tg === 'INPUT' || tg === 'SELECT' || tg === 'TEXTAREA' || findOpen || e.ctrlKey || e.metaKey || e.altKey || !controls) return;
   var k = e.key, used = true;
   if (k === 'ArrowUp' || k === 'w' || k === 'W') moveBy(0, 1); else if (k === 'ArrowDown' || k === 's' || k === 'S') moveBy(0, -1);
   else if (k === 'ArrowLeft' || k === 'a' || k === 'A') moveBy(-1, 0); else if (k === 'ArrowRight' || k === 'd' || k === 'D') moveBy(1, 0);
@@ -692,7 +751,7 @@ function itemsByCat(list) {
   return Object.keys(g).sort().map(function (cat) {
     return '<div class="grp">' + esc(cat) + ' (' + g[cat].length + ')</div>' + g[cat].map(function (it) {
       var i = DATA.items.indexOf(it), bad = ITEM_BAD.indexOf(it.status) >= 0;
-      return '<div class="itrow" data-item="' + i + '"><div class="row"><div style="flex:1"><b>' + esc(it.name) + '</b> ×' + it.qty + '</div><span class="small" style="' + (bad ? 'color:#d9822b;font-weight:bold' : '') + '">' + esc(it.status) + '</span></div><div class="idt" id="idt-' + i + '" style="display:none"></div></div>';
+      return '<div class="itrow" data-item="' + i + '"><div class="row"><div style="flex:1"><b>' + esc(it.name) + '</b> ×' + it.qty + (it.photos ? ' 📷' : '') + (it.spot ? '<br><span class="small">' + esc(it.spot) + '</span>' : '') + '</div><span class="small" style="' + (bad ? 'color:#d9822b;font-weight:bold' : '') + '">' + esc(it.status) + '</span></div><div class="idt" id="idt-' + i + '" style="display:none"></div></div>';
     }).join('');
   }).join('');
 }
@@ -701,9 +760,10 @@ function toggleItem(i) {
   if (box.style.display === 'block') { box.style.display = 'none'; return; }
   box.style.display = 'block';
   var f = function (k, v) { return v ? '<tr><td class="small">' + k + '</td><td>' + esc(v) + '</td></tr>' : ''; };
-  box.innerHTML = '<table>' + f('관리번호', it.id) + f('분류', it.cat) + f('규격', it.spec) + f('수량', it.qty + '개') + f('취득일', it.acq) + f('담당자', it.mgr) + f('최초 위치', it.first) + f('현재 위치', it.loc) + f('비고', it.note) + '</table><div class="small" id="ln-' + i + '" style="margin:4px 0"></div><div class="small" id="hist-' + i + '">이동·수리 이력 불러오는 중…</div>';
-  var show = function (hs) { var el = $('hist-' + i); if (el) el.innerHTML = hs.length ? '<b>이동·수리 이력</b><br>' + hs.map(function (h) { return esc(h.date) + ' · ' + esc(h.kind) + (h.to ? ' → ' + esc(h.to) : '') + (h.memo ? ' (' + esc(h.memo) + ')' : ''); }).join('<br>') : '이력이 없어요.'; };
+  box.innerHTML = (it.photos ? '<img class="idph" id="iph-' + i + '" alt="' + esc(it.name) + ' 사진" onclick="event.stopPropagation();openItem(' + i + ')">' : '') + '<table>' + f('보관 자리', it.spot) + f('관리번호', it.id) + f('분류', it.cat) + f('규격', it.spec) + f('수량', it.qty + '개') + f('취득일', it.acq) + f('담당자', it.mgr) + f('최초 위치', it.first) + f('현재 위치', it.loc) + f('비고', it.note) + '</table><div class="small" id="ln-' + i + '" style="margin:4px 0"></div><div class="small" id="hist-' + i + '">이동·수리 이력 불러오는 중…</div>';
+  var show = function (hs) { var el = $('hist-' + i); if (el) el.innerHTML = hs.length ? '<b>이동·수리 이력</b><br>' + hs.map(function (h) { return esc(h.date) + ' · ' + esc(h.kind) + (h.to ? ' → ' + esc(h.to) + (h.spot ? ' ' + esc(h.spot) : '') : '') + (h.memo ? ' (' + esc(h.memo) + ')' : ''); }).join('<br>') : '이력이 없어요.'; };
   loadLoanInfo(it, i);
+  if (it.photos) needThumbs([it.id], function () { var el = $('iph-' + i); if (el && thumbs[it.id]) el.src = thumbs[it.id]; });
   if (itemHist[it.id]) return show(itemHist[it.id]);
   google.script.run.withSuccessHandler(function (hs) { itemHist[it.id] = hs; show(hs); }).withFailureHandler(function () { var el = $('hist-' + i); if (el) el.textContent = '이력을 불러오지 못했어요.'; }).getItemHistory(CODE, it.id);
 }
@@ -937,6 +997,213 @@ function openLoanForm(i) {
   }).withFailureHandler(onFail).getItemLoans(CODE, it.id);
 }
 
+// ===================== 물건 찾기 (사진 목록) =====================
+var NONAME = '이름 없음', findOpen = false, fvRoom = '', fvShown = 30, thumbs = {}, thWait = {}, thQ = [], thBusy = false, thSeen = null;
+function floorOf(k) { var r = ((DATA && DATA.layout) || []).filter(function (x) { return x.space === k; })[0]; return r ? (r.floorEnd > r.floor ? r.floor + '~' + r.floorEnd + '층 ' : r.floor + '층 ') : ''; }
+function whereText(it) { return it.loc ? floorOf(it.loc) + it.loc : '(위치 미정)'; }
+// 낱말마다 이름·자리·비고 어디든 맞으면 찾는다. 띄어 쓴 이름("빔 프로젝터")은 통째로 먼저 견준다.
+function scoreItem(it, q) {
+  var one = function (w) {
+    var n = normQ(w); if (!n) return 0; var j = isJamoQ(n);
+    return Math.max(matchText(it.name, n, j) * 4, matchText(it.id, n, false) * 4, matchText(it.cat, n, j) * 2, matchText(it.spot, n, j) * 2, matchText(it.loc, n, j) * 2, matchText(it.spec, n, false), matchText(it.note, n, j), matchText(it.mgr, n, j));
+  };
+  var whole = one(q); if (whole) return whole + 100;
+  var ws = q.split(/\s+/).filter(function (w) { return normQ(w); }), sum = 0;
+  for (var i = 0; i < ws.length; i++) { var s = one(ws[i]); if (!s) return 0; sum += s; }
+  return sum;
+}
+function openFind() { findOpen = true; $('findv').className = 'full tonly open'; renderFind(); }
+function closeFind() { findOpen = false; $('findv').className = 'full tonly'; window.dispatchEvent(new Event('resize')); }
+function renderFind() {
+  if (!DATA) return;
+  var q = $('fvQ').value.trim(), cnt = {}, none = 0;
+  DATA.items.forEach(function (it) { if (it.loc) cnt[it.loc] = (cnt[it.loc] || 0) + 1; if (it.name === NONAME) none++; });
+  if (fvRoom === NONAME ? !none : (fvRoom && !cnt[fvRoom])) fvRoom = '';
+  var chip = function (v, t) { return '<button data-r="' + esc(v) + '"' + (fvRoom === v ? ' class="on"' : '') + '>' + esc(t) + '</button>'; };
+  $('fvRooms').innerHTML = chip('', '모든 곳') + (none ? chip(NONAME, '이름 없는 물건 ' + none) : '') + Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a] || (a < b ? -1 : 1); }).map(function (k) { return chip(k, short(k) + ' ' + cnt[k]); }).join('');
+  var all = DATA.items.map(function (it, i) { return { it: it, i: i, sc: q ? scoreItem(it, q) : 1 }; }).filter(function (x) { return x.sc; });
+  var arr = all.filter(function (x) { return !fvRoom || (fvRoom === NONAME ? x.it.name === NONAME : x.it.loc === fvRoom); });
+  var wide = q && !arr.length && all.length; if (wide) arr = all;      // 고른 곳에 없으면 모든 곳에서 찾은 것을 보여 준다
+  arr.sort(function (a, b) { return b.sc - a.sc || (b.it.photos > 0) - (a.it.photos > 0) || a.i - b.i; });
+  $('fvMsg').textContent = arr.length ? (wide ? '고른 곳에는 없어서 모든 곳에서 찾았어요. ' : '') + (q || fvRoom ? '찾은 물건 ' : '모든 물건 ') + arr.length + '가지' : (DATA.items.length ? '찾지 못했어요. 이름 일부나 초성, 자리로 다시 찾아 보세요.' : '아직 넣은 물건이 없어요. "물건 넣기"로 첫 사진을 찍어 보세요.');
+  $('fvList').innerHTML = arr.slice(0, fvShown).map(function (x) {
+    var it = x.it, bad = ITEM_BAD.indexOf(it.status) >= 0;
+    return '<button class="card" data-i="' + x.i + '">' + phHtml(it) + '<span class="t"><b>' + esc(it.name) + '</b> ×' + it.qty + (bad ? ' <span class="warn">' + esc(it.status) + '</span>' : '') + '<br><span class="where">' + esc(whereText(it)) + '</span><br><span class="spot">' + esc(it.spot || '') + '</span></span></button>';
+  }).join('');
+  $('fvMore').style.display = arr.length > fvShown ? '' : 'none';
+  watchThumbs($('fvList'));
+}
+function phHtml(it) { return '<span class="ph" data-ph="' + esc(it.photos ? it.id : '') + '"' + (thumbs[it.id] ? ' style="background-image:url(&quot;' + thumbs[it.id] + '&quot;)"' : '') + '>' + (it.photos ? (thumbs[it.id] ? '' : '…') : '사진 없음') + '</span>'; }
+// 화면에 보이는 사진만 8장씩 차례로 받아 온다
+function watchThumbs(root) {
+  if (thSeen) thSeen.disconnect(); thQ = [];
+  thSeen = new IntersectionObserver(function (es) {
+    var ids = []; es.forEach(function (e) { if (e.isIntersecting) { ids.push(e.target.getAttribute('data-ph')); thSeen.unobserve(e.target); } });
+    if (ids.length) needThumbs(ids, paintThumbs);
+  }, { root: $('fvBody'), rootMargin: '300px' });
+  Array.prototype.forEach.call(root.querySelectorAll('.ph'), function (el) { var id = el.getAttribute('data-ph'); if (id && !thumbs[id]) thSeen.observe(el); });
+}
+function paintThumbs() {
+  Array.prototype.forEach.call($('fvList').querySelectorAll('.ph'), function (el) {
+    var id = el.getAttribute('data-ph'); if (!id || thumbs[id] === undefined || el.style.backgroundImage) return;
+    if (thumbs[id]) { el.style.backgroundImage = 'url("' + thumbs[id] + '")'; el.textContent = ''; } else el.textContent = '사진 못 찾음';
+  });
+}
+function needThumbs(ids, cb) {
+  ids = ids.filter(function (id) { return thumbs[id] === undefined; });
+  if (!ids.length) return cb();
+  thQ.push({ ids: ids, cb: cb }); pumpThumbs();
+}
+function pumpThumbs() {
+  if (thBusy || !thQ.length) return;
+  var job = thQ[0], part = job.ids.splice(0, 8); if (!job.ids.length) thQ.shift();
+  thBusy = true;
+  var next = function () { thBusy = false; job.cb(); pumpThumbs(); };
+  google.script.run.withSuccessHandler(function (m) { part.forEach(function (id) { thumbs[id] = m[id] || ''; }); next(); })
+    .withFailureHandler(function (e) { thBusy = false; thQ = []; if (findOpen) $('fvMsg').textContent = errText(e); }).getItemPhotos(CODE, part);
+}
+function errText(e) { return String((e && e.message) || e).replace(/^(Error|Exception):\s*/, ''); }
+
+// 물건 하나: 큰 사진 + 자리 + 대여, 관리자는 고치기·옮기기·사진 더하기
+function openItem(i) {
+  var it = DATA.items[i]; if (!it) return;
+  var row = function (k, v) { return v ? '<tr><td class="small" style="white-space:nowrap;padding-right:8px">' + k + '</td><td>' + esc(v) + '</td></tr>' : ''; };
+  showDlg((it.photos ? '<img class="bigph" id="ibig" alt="' + esc(it.name) + ' 사진"' + (thumbs[it.id] ? ' src="' + thumbs[it.id] + '"' : '') + '><div id="ibn" class="small"></div>' : '') +
+    '<h3 style="margin:8px 0 2px;font-size:19px">' + esc(it.name) + ' ×' + it.qty + '</h3><div class="place" style="margin:6px 0">' + esc(whereText(it)) + (it.spot ? '<br>' + esc(it.spot) : '') + '</div>' +
+    '<table>' + row('관리번호', it.id) + row('분류', it.cat) + row('규격', it.spec) + row('상태', it.status) + row('담당자', it.mgr) + row('비고', it.note) + '</table><div class="small" id="ln-' + i + '" style="margin:6px 0"></div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">' + (meshes[it.loc] ? '<button id="iGo">3D에서 보기</button>' : '') + (DATA.photoOn ? '<button id="iMove">자리 옮기기</button><button id="iEdit">이름·수량 고치기</button><label class="pick" style="flex:none;min-height:0;padding:6px 8px;font-size:13px;font-weight:normal;border-radius:6px;border-color:#bcc3d0">사진 더하기<input type="file" id="iPh" accept="image/*"></label>' : '') + '<button class="on" onclick="closeDlg()">닫기</button></div><div id="iMsg" class="warn" role="status" style="margin-top:6px"></div>');
+  loadLoanInfo(it, i);
+  if (it.photos) showBig(it, 0);
+  if ($('iGo')) $('iGo').onclick = function () { closeDlg(); closeFind(); setMode('items'); goRoom(it.loc); };
+  if (!DATA.photoOn) return;
+  $('iMove').onclick = function () { withAdmin(function () { moveForm(it); }); };
+  $('iEdit').onclick = function () { withAdmin(function () { editForm(it); }); };
+  $('iPh').onchange = function () {
+    var f = this.files[0]; if (!f) return;
+    withAdmin(function () {
+      showDlg('사진을 올리는 중…');
+      shrink(f).then(function (z) {
+        google.script.run.withSuccessHandler(function (r) { if (!r.ok) return dlgNote(r.msg); it.photos++; if (it.photos === 1) thumbs[it.id] = z.thumb; openItem(i); if (it.photos > 1) showBig(it, it.photos - 1); if (findOpen) renderFind(); })
+          .withFailureHandler(function (e) { dlgNote(errText(e)); }).addItemPhoto(ADM, { id: it.id, key: newKey(), photo: z.photo, thumb: it.photos ? '' : z.thumb });
+      }, function () { dlgNote('이 파일은 사진으로 열 수 없어요. JPG나 PNG로 다시 골라 주세요.'); });
+    });
+  };
+}
+function dlgNote(m) { showDlg('<div class="warn">' + esc(m) + '</div><div style="text-align:right;margin-top:8px"><button onclick="closeDlg()">닫기</button></div>'); }
+function showBig(it, n) {
+  $('ibn').innerHTML = it.photos > 1 ? '<button id="ibNext">다음 사진</button> ' + (n + 1) + ' / ' + it.photos : '';
+  if ($('ibNext')) $('ibNext').onclick = function () { showBig(it, (n + 1) % it.photos); };
+  google.script.run.withSuccessHandler(function (r) { var el = $('ibig'); if (!el || el.alt !== it.name + ' 사진') return; if (r.ok) el.src = r.src; else $('ibn').textContent = r.msg; })
+    .withFailureHandler(function (e) { if ($('ibn')) $('ibn').textContent = errText(e); }).getItemPhoto(CODE, it.id, n);
+}
+function withAdmin(next) {
+  if (ADM) return next();
+  showDlg('<h3 style="margin:0 0 6px">관리자 확인</h3><div class="small">물건을 넣거나 고치는 일은 관리자 코드가 필요해요.</div><input id="waCode" type="password" placeholder="관리자 코드" autocomplete="off"><div style="margin-top:8px"><button class="on" id="waGo">확인</button> <button onclick="closeDlg()">닫기</button></div><div id="waMsg" class="warn" style="margin-top:6px"></div>');
+  $('waGo').onclick = function () {
+    var c = $('waCode').value.trim(); if (!c) return; $('waGo').disabled = true;
+    google.script.run.withSuccessHandler(function (r) { if (!r.ok) { $('waGo').disabled = false; $('waMsg').textContent = r.msg; return; } ADM = c; closeDlg(); next(); })
+      .withFailureHandler(function (e) { $('waGo').disabled = false; $('waMsg').textContent = errText(e); }).photoReady(c);
+  };
+}
+function opts(list, cur, blank) { return (blank ? '<option value="">' + blank + '</option>' : '') + list.map(function (v) { return '<option' + (v === cur ? ' selected' : '') + '>' + esc(v) + '</option>'; }).join(''); }
+function saveItem(call, args) {   // 저장하고 자료를 새로 읽는다
+  $('sGo').disabled = true; $('sMsg').textContent = '저장 중…';
+  var run = google.script.run.withSuccessHandler(function (r) { if (!r.ok) { $('sGo').disabled = false; $('sMsg').textContent = r.msg; return; } itemHist = {}; closeDlg(); load(); })
+    .withFailureHandler(function (e) { $('sGo').disabled = false; $('sMsg').textContent = errText(e); });
+  run[call].apply(run, args);
+}
+var SAVE_ROW = '<div style="margin-top:8px"><button class="on" id="sGo">저장</button> <button onclick="closeDlg()">취소</button></div><div id="sMsg" class="warn" role="status" style="margin-top:6px"></div>';
+function editForm(it) {
+  showDlg('<h3 style="margin:0 0 6px">' + esc(it.id) + ' 고치기</h3><label class="small" for="sName">이름</label><input id="sName" maxlength="40" value="' + esc(it.name === NONAME ? '' : it.name) + '" placeholder="예: 콩주머니"><label class="small" for="sQty">수량</label><input id="sQty" type="number" min="1" inputmode="numeric" value="' + it.qty + '"><label class="small" for="sCat">분류</label><select id="sCat">' + opts(DATA.cats, it.cat, '(분류 없음)') + '</select><label class="small" for="sSt">상태</label><select id="sSt">' + opts(DATA.states, it.status) + '</select><label class="small" for="sNote">비고 (다르게 부르는 이름, 함께 든 것도 적으면 검색돼요)</label><input id="sNote" maxlength="200" value="' + esc(it.note) + '">' + SAVE_ROW);
+  $('sGo').onclick = function () { saveItem('updateItem', [ADM, it.id, { name: $('sName').value, qty: Number($('sQty').value), cat: $('sCat').value, status: $('sSt').value, note: $('sNote').value }]); };
+}
+function moveForm(it) {
+  var sp = String(it.spot || '').split(' · ');
+  showDlg('<h3 style="margin:0 0 6px">' + esc(it.name) + ' 옮기기</h3><div class="small">지금: ' + esc(whereText(it)) + ' ' + esc(it.spot) + '</div><label class="small" for="sRoom">옮긴 곳</label><select id="sRoom">' + opts(DATA.places, it.loc) + '</select><label class="small" for="sFurn">가구</label><input id="sFurn" maxlength="40" value="' + esc(sp[0]) + '"><label class="small" for="sShelf">칸</label><input id="sShelf" maxlength="40" value="' + esc(sp[1] || '') + '">' + SAVE_ROW);
+  $('sRoom').onchange = function () { $('sFurn').value = ''; $('sShelf').value = ''; };
+  $('sGo').onclick = function () { saveItem('moveItem', [ADM, it.id, { room: $('sRoom').value, furn: $('sFurn').value, shelf: $('sShelf').value }]); };
+}
+
+// ===================== 물건 넣기 (자리를 정하고 연달아 찍기) =====================
+var AV = [], avBusy = false;
+function newKey() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12); }
+// 휴대폰 사진을 줄인다(긴 쪽 1280, 목록용 320). 다시 그리면서 사진 속 위치 정보(GPS)도 빠진다.
+function shrink(file) {
+  return new Promise(function (ok, no) {
+    var u = URL.createObjectURL(file), im = new Image();
+    im.onerror = function () { URL.revokeObjectURL(u); no(); };
+    im.onload = function () {
+      var draw = function (max, q) { var k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k)); var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', q); };
+      var r = { photo: draw(1280, 0.82), thumb: draw(320, 0.72) }; URL.revokeObjectURL(u); ok(r);
+    };
+    im.src = u;
+  });
+}
+function openAdd() {
+  withAdmin(function () {
+    $('avRoom').innerHTML = opts(DATA.places, ls_('avRoom') || (fvRoom && fvRoom !== NONAME ? fvRoom : ''), '장소를 고르세요');
+    $('avFurn').value = ls_('avFurn'); $('avShelf').value = ls_('avShelf');
+    $('addv').className = 'full tonly open'; avPlace();
+  });
+}
+function avPlace() {
+  var room = $('avRoom').value, furn = $('avFurn').value.trim(), shelf = $('avShelf').value.trim(), F = {}, S = {};
+  ls_('avRoom', room); ls_('avFurn', furn); ls_('avShelf', shelf);
+  DATA.items.concat(AV.map(function (a) { return { loc: a.room, spot: a.furn + ' · ' + a.shelf }; })).forEach(function (it) { if (it.loc !== room || !it.spot) return; var p = it.spot.split(' · '); if (p[0]) F[p[0]] = 1; if (p[1] && p[0] === furn) S[p[1]] = 1; });
+  for (var i = 1; i <= 6; i++) S[i + '칸'] = 1;
+  var chips = function (o, cur) { return Object.keys(o).sort(function (a, b) { return a.localeCompare(b, 'ko', { numeric: true }); }).map(function (k) { return '<button data-v="' + esc(k) + '"' + (k === cur ? ' class="on"' : '') + '>' + esc(k) + '</button>'; }).join(''); };
+  $('avFurns').innerHTML = chips(F, furn); $('avShelves').innerHTML = chips(S, shelf);
+  $('avPlace').textContent = room ? '지금 넣는 자리: ' + [room, furn, shelf].filter(function (v) { return v; }).join(' › ') : '먼저 장소를 골라 주세요';
+}
+function avFiles(input) {
+  var fs = Array.prototype.slice.call(input.files), room = $('avRoom').value; input.value = '';
+  if (!fs.length) return;
+  if (!room) { $('avMsg').textContent = '먼저 장소를 골라 주세요. 그다음에 다시 찍어 주세요.'; $('avRoom').focus(); return; }
+  $('avMsg').textContent = '';
+  var base = { room: room, furn: $('avFurn').value.trim(), shelf: $('avShelf').value.trim() }, groups = $('avSame').checked ? [fs] : fs.map(function (f) { return [f]; });
+  groups.forEach(function (g) { AV.unshift({ room: base.room, furn: base.furn, shelf: base.shelf, files: g.map(function (f) { return { f: f, key: newKey() }; }), at: 0, id: '', name: '', saved: '', st: 'wait', msg: '', thumb: '' }); });
+  $('avSame').checked = false; avRender(); avPump();
+}
+function avPump() {
+  if (avBusy) return;
+  var a = AV.filter(function (x) { return x.st === 'wait'; }).pop(); if (!a) return;
+  avBusy = true; a.st = 'up'; avRender();
+  var fail = function (m) { avBusy = false; a.st = 'fail'; a.msg = m; avRender(); avPump(); }, one = a.files[a.at];
+  shrink(one.f).then(function (z) {
+    if (!a.thumb) { a.thumb = z.thumb; avRender(); }
+    google.script.run.withSuccessHandler(function (r) {
+      if (!r.ok) return fail(r.msg);
+      a.id = r.id; if (a.at === 0) { a.key = one.key; thumbs[r.id] = a.thumb; } a.at++; avBusy = false;
+      a.st = a.at < a.files.length ? 'wait' : 'ok'; avRender(); avName(a); avPump();
+    }).withFailureHandler(function (e) { fail(errText(e)); }).addItemPhoto(ADM, { id: a.at ? a.id : '', key: one.key, photo: z.photo, thumb: a.at ? '' : z.thumb, room: a.room, furn: a.furn, shelf: a.shelf, name: a.name });
+    if (!a.at) a.saved = a.name;
+  }, function () { fail('이 파일은 사진으로 열 수 없어요. JPG나 PNG로 다시 골라 주세요.'); });
+}
+function avName(a) {   // 이름을 적으면 바로 저장
+  if (a.st !== 'ok' || a.name === a.saved) return;
+  var n = a.name; a.saved = n; a.msg = '이름 저장 중…'; avLine(a);
+  google.script.run.withSuccessHandler(function (r) { a.msg = r.ok ? '' : r.msg; avLine(a); if (r.ok) avName(a); else a.saved = ''; }).withFailureHandler(function (e) { a.saved = ''; a.msg = '이름을 저장하지 못했어요. 다시 적어 주세요.'; avLine(a); }).updateItem(ADM, a.id, { name: n });
+}
+function avStat(a) { return a.st === 'ok' ? '<span class="ok">저장했어요' + (a.files.length > 1 ? ' (사진 ' + a.files.length + '장)' : '') + '</span>' : (a.st === 'fail' ? '<span class="warn">' + esc(a.msg) + '</span>' : '올리는 중…'); }
+function avLine(a) { var el = $('avs-' + AV.indexOf(a)); if (el) el.innerHTML = avStat(a) + (a.st === 'ok' && a.msg ? ' · ' + esc(a.msg) : ''); }
+function avRender() {
+  var act = document.activeElement, keep = act && act.getAttribute && act.getAttribute('data-n') ? act.getAttribute('data-k') : '', pos = keep ? act.selectionStart : 0;
+  $('avList').innerHTML = AV.map(function (a, i) {
+    return '<div class="card" style="cursor:default"><span class="ph"' + (a.thumb ? ' style="background-image:url(&quot;' + a.thumb + '&quot;)"' : '') + '>' + (a.id ? '<i>' + esc(a.id) + '</i>' : '…') + '</span><div class="t"><input data-n="' + i + '" data-k="' + a.files[0].key + '" maxlength="40" placeholder="이름 (나중에 적어도 돼요)" aria-label="이름" value="' + esc(a.name) + '"><div class="small" style="margin-top:4px">' + esc([a.room, a.furn, a.shelf].filter(function (v) { return v; }).join(' › ')) + '</div><div class="small" id="avs-' + i + '">' + avStat(a) + '</div>' +
+      (a.st === 'ok' ? '<button data-undo="' + i + '" style="min-height:36px;font-size:14px;margin-top:4px">잘못 넣었어요</button>' : '') + (a.st === 'fail' ? '<button data-re="' + i + '" class="on" style="min-height:36px;font-size:14px;margin-top:4px">다시 올리기</button> <button data-drop="' + i + '" style="min-height:36px;font-size:14px;margin-top:4px">빼기</button>' : '') + '</div></div>';
+  }).join('');
+  if (keep) { var el = $('avList').querySelector('[data-k="' + keep + '"]'); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) {} } }
+}
+function avUndo(a) {
+  a.msg = '되돌리는 중…'; avLine(a);
+  google.script.run.withSuccessHandler(function (r) { if (!r.ok) { a.msg = r.msg; avLine(a); return; } delete thumbs[a.id]; AV.splice(AV.indexOf(a), 1); avRender(); }).withFailureHandler(function (e) { a.msg = errText(e); avLine(a); }).undoAddItem(ADM, a.id, a.key);
+}
+function closeAdd() {
+  var left = AV.filter(function (a) { return a.st === 'wait' || a.st === 'up'; }).length, bad = AV.filter(function (a) { return a.st === 'fail'; }).length;
+  if (left || bad) { $('avMsg').textContent = left ? '아직 ' + left + '개를 올리고 있어요. 다 올라간 뒤에 끝내 주세요.' : '올리지 못한 사진이 ' + bad + '개 있어요. 다시 올리거나 빼 주세요.'; $('avMsg').scrollIntoView({ block: 'center' }); return; }
+  AV = []; avRender(); $('avMsg').textContent = ''; $('addv').className = 'full tonly'; if (!findOpen) openFind(); load();
+}
+
 function openAdmin() {
   if (ADM) return loadAdmin();
   showDlg('<h3 style="margin:0 0 6px">🛠 관리자 확인</h3><input id="adCode" type="password" placeholder="관리자 코드"><div style="margin-top:8px"><button class="on" id="adGo">확인</button> <button onclick="closeDlg()">닫기</button></div>');
@@ -1151,6 +1418,24 @@ function setMode(m) {
 $('bUse').onclick = function () { setMode('use'); };
 $('bItems').onclick = function () { setMode('items'); };
 $('bTable').onclick = function () { setMode('table'); };
+$('bFind').onclick = openFind; $('fvClose').onclick = closeFind; $('fvAdd').onclick = openAdd;
+$('fvQ').addEventListener('input', function () { fvShown = 30; renderFind(); $('fvBody').scrollTop = 0; });
+$('fvMore').onclick = function () { fvShown += 30; renderFind(); };
+$('fvRooms').onclick = function (e) { var b = e.target.closest('button'); if (b) { fvRoom = b.getAttribute('data-r'); fvShown = 30; var x = this.scrollLeft; renderFind(); this.scrollLeft = x; } };
+$('fvList').onclick = function (e) { var b = e.target.closest('.card'); if (b) openItem(Number(b.getAttribute('data-i'))); };
+$('avRoom').onchange = function () { $('avFurn').value = ''; $('avShelf').value = ''; avPlace(); };
+$('avFurn').oninput = avPlace; $('avShelf').oninput = avPlace;
+$('avFurns').onclick = function (e) { var b = e.target.closest('button'); if (b) { $('avFurn').value = b.getAttribute('data-v'); $('avShelf').value = ''; avPlace(); } };
+$('avShelves').onclick = function (e) { var b = e.target.closest('button'); if (b) { $('avShelf').value = b.getAttribute('data-v'); avPlace(); } };
+$('avCam').onchange = function () { avFiles(this); }; $('avPick').onchange = function () { avFiles(this); };
+$('avList').addEventListener('input', function (e) { var n = e.target.getAttribute('data-n'); if (n !== null) AV[n].name = e.target.value.trim(); });
+$('avList').addEventListener('change', function (e) { var n = e.target.getAttribute('data-n'); if (n !== null) avName(AV[n]); });
+$('avList').addEventListener('click', function (e) {
+  var b = e.target.closest('button'); if (!b) return; var u = b.getAttribute('data-undo'), r = b.getAttribute('data-re'), d = b.getAttribute('data-drop');
+  if (u !== null) avUndo(AV[u]); else if (r !== null) { AV[r].st = 'wait'; AV[r].msg = ''; avRender(); avPump(); } else if (d !== null) { AV.splice(d, 1); avRender(); }
+});
+$('avDone').onclick = closeAdd;
+window.addEventListener('beforeunload', function (e) { if (AV.some(function (a) { return a.st !== 'ok'; })) { e.preventDefault(); e.returnValue = ''; } });
 $('panel').addEventListener('click', function (e) {
   var st = e.target.closest ? e.target.closest('[data-st]') : null;
   if (st) { $('fSt').value = st.getAttribute('data-st'); refresh(); return; }

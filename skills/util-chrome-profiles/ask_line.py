@@ -90,8 +90,11 @@ def short_ask(ask: str, commands: int = 0) -> str:
 def line(full: str, ask: str, commands: int = 0) -> str:
     """세로줄 한 줄 — 할 일 목록이 있으면 첫 것과 남은 수('합칠까요? #293 외 1')."""
     items = todo_items(full)
-    if not items:
-        return short_ask(ask, commands)
+    return line_of(items) if items else short_ask(ask, commands)
+
+
+def line_of(items) -> str:
+    """할 일 여럿 → 첫 것 한 줄 + '외 N'."""
     first = short_ask(items[0])
     if first == items[0]:   # 할 일 말을 못 가렸으면 '무엇: 자세히' 의 앞머리나 첫 문장만
         head = re.split(r":\s", first, maxsplit=1)[0]

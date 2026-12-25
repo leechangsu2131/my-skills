@@ -40,7 +40,8 @@ metadata:
 ## 입구 2: 종목·기업
 - 주장마다 **공시 → 회사 발표 → 기사** 순서로 내려가며 찾는다. 기사 숫자는 공시와 맞춰 본다.
 - 볼 숫자: 매출·영업이익·잉여현금흐름·투자 지출·주식 수·빚, 기준일. 분기와 연간, 회계연도를 섞지 않는다.
-- 여기까지는 **자료 찾기와 확인**이다. 기업가치 평가(다모다란 방식)는 순서가 따로 있고 단계마다 선생님 확인을 받는다.
+- 여기까지는 **자료 찾기와 확인**이다. 기업가치 평가(다모다란 방식)는 순서가 따로 있다 → [references/valuation-cards.md](references/valuation-cards.md)(비교군 카드로 선생님이 고르심).
+- 회사의 해마다 매출·이익률·투자수익률은 `python company_history.py MSFT --from 2008`, 두 해 견주기는 `--span 2015 2025`.
 
 ## 준비
 - `pip install yfinance opencv-python pandas`, 영상은 `yt-dlp` 와 node
@@ -82,6 +83,8 @@ python claimcheck.py after    prices.csv --col ^GSPC --when "c <= peak(c)*0.9" -
 - 조건이 켜진 날을 다 세면 한 번의 폭락이 수십 번으로 불어난다. '처음 켜진 날만'을 함께 본다. (→ ISSUE-001)
 - 원화 수익과 달러 수익을 섞지 않는다. 배당을 넣은 값(수정 종가)인지 적는다. (→ ISSUE-001)
 - 연구 숫자는 옮긴 글이 아니라 원문까지 가 본다. 못 갔으면 '옮긴 글로 확인'이라고 적는다. (→ ISSUE-001)
+- 공시 항목 이름은 회사마다 다르다. 빚·리스가 빠지면 투자수익률이 세 배로 부푼다. 카드에 쓸 숫자는 따로 계산한 것과 견준다. (→ ISSUE-003)
 
 ## 문서
+- [references/valuation-cards.md](references/valuation-cards.md) — 기업 평가를 비교군 카드로 고르는 흐름
 - [ISSUES.md](ISSUES.md) — 문제·해결 기록, 진행 중인 일

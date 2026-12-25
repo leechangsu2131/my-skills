@@ -445,24 +445,43 @@ def test_recorded_on_prefers_drive_original_time(tmp_path):
     assert collect.recorded_on(kakao / "1221.m4a", [kakao, drive]) == _dt.fromtimestamp(day_before).strftime("%Y-%m-%d")
 
 
-def test_open_never_types_naver_password(tmp_path, monkeypatch):
-    """ISSUE-016: 로그인이 풀려 있으면 창만 두고 멈춘다 — 글자도 마우스도 보내지 않는다."""
+def test_auto_login_rests_after_failure(tmp_path, monkeypatch):
     import clova
-    calls = []
+    monkeypatch.setattr(clova.naver_login, "central_env_path", lambda: tmp_path / ".env")
+    clova.naver_login.start("id", "pw")
+    c = clova.Clova(tmp_path / "chrome_clova", log=lambda m: None, login=("id", "pw"))
+    with pytest.raises(clova.NeedLogin, match="쉬는 중"):
+        c._auto_login()   # 화면(self.t)을 건드리기 전에 멈춤 — 거듭 시도하지 않음
 
-    class LoginTab:
-        def __init__(self, *a): pass
-        def call(self, method, params=None): calls.append(method)
+
+@pytest.mark.parametrize("after,ok,why", [("https://clovanote.naver.com/w/abc/home", True, ""),
+                                          ("https://nid.naver.com/user2/help/idSafetyRelease", False, "아이디가 보호조치됨")])
+def test_auto_login_presses_once_and_records(tmp_path, monkeypatch, after, ok, why):
+    import clova
+    g = clova.naver_login
+    monkeypatch.setattr(g, "central_env_path", lambda: tmp_path / ".env")
+    monkeypatch.setattr(clova.time, "sleep", lambda s: None)
+    sent = []
+
+    class Tab:
+        def call(self, m, params=None): sent.append((m, (params or {}).get("type")))
         def wait_ready(self, **kw): pass
-        def js(self, code, **kw): return "https://nid.naver.com/nidlogin.login"
-    monkeypatch.setenv("NAVER_1_ID", "someone")
-    monkeypatch.setenv("NAVER_1_PW", "x")
-    monkeypatch.setattr(clova, "_up", lambda port=0: True)
-    monkeypatch.setattr(clova.cdp_tab, "list_tabs", lambda: [{"id": "1", "url": "https://nid.naver.com/nidlogin.login"}])
-    monkeypatch.setattr(clova, "_Tab", LoginTab)
-    with pytest.raises(clova.NeedLogin, match="clova-login 2"):
-        clova.Clova(tmp_path / "chrome_clova_2", log=lambda m: None, port=clova.PORTS[1]).open()
-    assert calls == ["Page.navigate"]
+        def js(self, code, **kw):
+            if "getBoundingClientRect" in code: return [5, 5]
+            if code == "location.href": return after
+            return "회원님의 아이디를 보호하고 있습니다." if "innerText.slice" in code else True
+    c = clova.Clova(tmp_path / "chrome_clova", log=lambda m: None, login=("id", "pw"))
+    c.t = Tab()
+    if ok:
+        assert c._auto_login() == after
+    else:
+        with pytest.raises(clova.NeedLogin, match="보호조치"):
+            c._auto_login()
+        with pytest.raises(clova.NeedLogin, match="쉬는 중"):
+            c._auto_login()
+    assert sent.count(("Input.dispatchMouseEvent", "mousePressed")) == 1
+    row = g._tries("id", "pw")[-1]
+    assert (row["ok"], row["why"]) == (ok, why)
 
 
 def _clear_naver(monkeypatch):
@@ -470,6 +489,24 @@ def _clear_naver(monkeypatch):
             f"NAVER_{x}_{n}" for n in range(2, 5) for x in ("ID", "PW")]:
         monkeypatch.delenv(k, raising=False)
         monkeypatch.delenv(f"PERSONAL_KNOWLEDGE_INBOX__{k}", raising=False)
+
+
+def test_naver_login_from_env(monkeypatch):
+    _clear_naver(monkeypatch)
+    monkeypatch.setenv("NAVER_1_ID", "someone")
+    assert collect.naver_login() is None
+    monkeypatch.setenv("NAVER_1_PW", "x")
+    assert collect.naver_login() == ("someone", "x")
+
+
+def test_naver_login_reads_old_names(monkeypatch):
+    """.env 가 옛 사본으로 되돌아가도 로그인된다(ISSUE-013)."""
+    _clear_naver(monkeypatch)
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_ID", "old")
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_PW", "x")
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER_ID_2", "two")
+    assert collect.naver_login() == ("old", "x")
+    assert collect.naver_login(2) is None, "비밀번호가 비면 안 씀"
 
 
 def _recorder(tmp_path, name: str, data: bytes, ago: int = 3600) -> Path:
@@ -636,16 +673,14 @@ def test_first_account_login_problem_falls_to_second(env, monkeypatch):
 def test_clova_accounts_from_env(monkeypatch, tmp_path):
     import clova
     _clear_naver(monkeypatch)
-    monkeypatch.setattr(collect, "data_dir", lambda: tmp_path)
     assert collect.clova_accounts() == [1]
-    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER", "1, 2,3")
     monkeypatch.setenv("NAVER_2_ID", "둘째")
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER", "1, 2,3")
+    assert collect.clova_accounts() == [1], "비밀번호가 비면 안 씀"
     monkeypatch.setenv("NAVER_2_PW", "x")
-    assert collect.clova_accounts() == [1], "사람이 로그인해 둔 적 없는 계정은 안 씀"
-    for name in ("chrome_clova", "chrome_clova_2"):
-        (tmp_path / name).mkdir()
-    assert collect.clova_accounts() == [1, 2]
+    assert collect.clova_accounts() == [1, 2] and collect.naver_login(2) == ("둘째", "x")
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__NAVER", "2,1")
+    monkeypatch.setenv("NAVER_1_ID", "첫째"); monkeypatch.setenv("NAVER_1_PW", "y")
     assert collect.clova_accounts() == [2, 1], "적은 차례대로"
     assert len(set(clova.PORTS)) >= collect.MAX_CLOVA_ACCOUNTS
 

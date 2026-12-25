@@ -942,41 +942,54 @@ def test_protected_naver_id_asks_person_once(monkeypatch, capsys):
     assert "보호조치" in capsys.readouterr().out
 
 
-def test_naver_login_is_left_to_person(monkeypatch, capsys):
-    """ISSUE-123: 네이버 로그인 화면이면 아이디·비밀번호를 넣지 않고 창만 한 번 꺼낸다. 다시 불려도 새 창을 안 연다."""
+def test_naver_login_presses_once_then_rests(monkeypatch, tmp_path, capsys):
+    """ISSUE-123: 자동 로그인은 한 번만 누른다. 막히면 창을 꺼내 사람에게 넘기고, 다시 돌려도 24시간은 안 누른다."""
     import pytest
     pytest.importorskip("uiautomation")
     import webmail_code as w
-
-    class Box(SimpleNamespace):
-        def GetPattern(self, _):
-            raise AssertionError("네이버 로그인 칸을 건드림")
     win = SimpleNamespace(NativeWindowHandle=9)
-    boxes = [Box(Name="아이디 또는 전화번호", ControlTypeName="EditControl"), Box(Name="비밀번호", ControlTypeName="EditControl"),
-             Box(Name="로그인", ControlTypeName="ButtonControl")]
-    docs = []
-    clock = [0.0]
+    filled, pressed, opened, shown, docs, clock = [], [], [], [], [], [1e9]
+    box = lambda name, kind: SimpleNamespace(Name=name, ControlTypeName=kind,
+                                             GetPattern=lambda _: SimpleNamespace(SetValue=filled.append))
+    login = [box("아이디 또는 전화번호", "EditControl"), box("비밀번호", "EditControl"), box("IP 보안", "ButtonControl"),
+             box("패스키 로그인", "ButtonControl"), box("로그인", "ButtonControl")]
+    screen = {"now": login}
+    monkeypatch.setattr(w.naver_login, "central_env_path", lambda: tmp_path / ".env")
     monkeypatch.setattr(w.time, "time", lambda: clock[0])
     monkeypatch.setattr(w.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
     monkeypatch.setattr(w, "_docs", lambda: docs)
-    monkeypatch.setattr(w, "_named", lambda doc, depth=40: boxes)
-    opened, shown = [], []
+    monkeypatch.setattr(w, "_named", lambda doc, depth=40: screen["now"])
+    monkeypatch.setattr(w, "_press", lambda c: pressed.append(c.Name) or True)
+    monkeypatch.setattr(w.quiet_window, "reveal", shown.append)
 
     def open_(url):
         opened.append(url)
         docs.append((win, None, "https://nid.naver.com/nidlogin.login?url=https://mail.naver.com/"))
         w.OPENED.append(9)
     monkeypatch.setattr(w, "_open", open_)
-    monkeypatch.setattr(w.quiet_window, "reveal", shown.append)
-    for name, empty in (("OPENED", []), ("BLOCKED", set()), ("TOLD", set())):
-        monkeypatch.setattr(w, name, empty)
+
+    def fresh():   # 새로 켠 프로그램처럼
+        for name, empty in (("OPENED", []), ("BLOCKED", set()), ("TOLD", set()), ("TRIED", {})):
+            monkeypatch.setattr(w, name, empty)
+        docs.clear(); opened.clear(); shown.clear(); screen["now"] = login
     vals = {"MAILPW_A_NAVER_COM": "x"}
+
+    fresh()
     assert w._inbox("a@naver.com", vals) is None and w._inbox("a@naver.com", vals, 60) is None
-    assert len(opened) == 1 and shown == [9] and w.OPENED == []
-    assert capsys.readouterr().out.count("NEED_LOGIN") == 1
-    docs[:] = [(win, None, "https://mail.naver.com/v2/folders/0/all")]
-    boxes[:] = [Box(Name="메일", ControlTypeName="ListItemControl")]
+    assert pressed == ["로그인"] and filled == ["a", "x"], "단추는 한 번, 보안 설정은 안 건드림"
+    assert len(opened) == 1 and shown == [9] and w.OPENED == [] and capsys.readouterr().out.count("NEED_LOGIN") == 1
+    docs[:] = [(win, None, "https://mail.naver.com/v2/folders/0/all")]   # 사람이 로그인함 → 이어서 쓰고 닫을 창
+    screen["now"] = [box("메일", "ListItemControl")]
     assert w._inbox("a@naver.com", vals) is win and w.OPENED == [9]
+
+    fresh()
+    assert w._inbox("a@naver.com", vals) is None and pressed == ["로그인"] and shown == [9], "다시 켜도 쉼"
+    fresh()
+    clock[0] += 25 * 3600
+    monkeypatch.setattr(w, "_press", lambda c: pressed.append(c.Name) or docs.__setitem__(
+        0, (win, None, "https://mail.naver.com/v2/folders/0/all")) or screen.__setitem__("now", [box("메일", "ListItemControl")]) or True)
+    assert w._inbox("a@naver.com", vals) is win and pressed == ["로그인"] * 2 and shown == []
+    assert w.naver_login._tries("a", "x")[-1]["ok"] is True
 
 
 def test_hand_pause_survives_agy_refresh_until_resume(monkeypatch, tmp_path):

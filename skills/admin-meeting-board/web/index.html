@@ -76,6 +76,7 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
   <main style="padding-bottom:0">
     <div class="row"><div class="grow"><div id="agendaNo" class="soft"></div><div id="agendaName"></div></div>
       <button id="prev" aria-label="앞 안건">이전</button><button id="next">다음 안건</button></div>
+    <div id="live" class="card hidden" style="margin-top:14px"><b>지금 하는 말</b><p></p></div>
     <div id="heard" class="card" style="margin-top:14px"><b>방금 들은 말</b><div></div></div>
     <h2 id="checkHead">확인할 것</h2>
     <div id="check"></div>
@@ -111,6 +112,7 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
 
 <dialog id="menu"><form method="dialog">
   <button value="share" class="wide" style="margin-top:0">다른 폰에 확인 맡기기</button>
+  <button value="caption" class="wide" id="mCaption"></button>
   <button value="agenda" class="wide">안건 더하기</button>
   <button value="end" class="wide">회의 끝내기</button>
   <button value="close" class="wide">닫기</button>
@@ -118,6 +120,7 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
 
 <script src="config.js"></script>
 <script src="recorder.js"></script>
+<script src="live.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const NO_NET = '인터넷이 없어요. 비행기 모드라면 와이파이만 다시 켜 주세요.';
@@ -167,10 +170,37 @@ $('startForm').onsubmit = async (e) => {
 };
 $('login').onclick = () => { location.href = `${MT_CONFIG.sb}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(location.origin + location.pathname)}`; };
 
+/* 실시간 자막: 폰에는 바로, TV 에는 0.7초쯤마다 마지막 글만 보낸다 */
+let live = null, saying = '', sentSaying = '', relaying = false;
+const tvCaption = () => mem.get('mt_caption') !== false;
+const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
+function onSaying(text) {
+  saying = text; $('live').classList.toggle('hidden', !text); $('live').lastElementChild.textContent = text;
+  relay();
+}
+async function relay() {
+  if (relaying) return; relaying = true;
+  const m = me, want = () => tvCaption() ? saying : '';
+  while (me === m && sentSaying !== want()) {
+    const t = want(), at = Date.now(), r = await host('live_set', { text: t }, 5000);
+    if (r.status === 200) sentSaying = t; else if (r.status >= 400 && r.status < 500) break;
+    await nap(r.status === 200 ? Math.max(100, 700 - (Date.now() - at)) : 3000);
+  }
+  relaying = false;
+}
+async function liveKey() {
+  const r = await host('live_key', {}, 10000);
+  if (r.status === 200) return r.body;
+  if ([400, 404, 501].includes(r.status)) return null;
+  throw new Error('live_key ' + r.status);
+}
+
 async function join(m) {
   me = m; version = 0; mem.set('mt_me', me);
+  live?.stop(); sentSaying = ''; live = MTLive.create({ getKey: liveKey, onText: onSaying });
   recorder = MTRecorder.create({
     meeting: me.id, getAgenda: () => state?.current ?? 0, onStatus: (s) => { recStatus = s; drawRec(); },
+    onSound: (ctx, source) => ctx ? live.start(ctx, source) : live.stop(),
     // 두 폰이 같이 녹음해도 번호가 겹치지 않게, 이어받은 폰은 1000번부터 쓴다
     nextSeq: () => { const n = me.seq; me.seq += 1; mem.set('mt_me', me); return n; },
     async send(c) {
@@ -257,13 +287,14 @@ $('edit').onclose = async () => {
   if (i.id) change('item_set', { item: i.id, status: 'shown', ...v }, i.id);
   else if (await change('item_add', { ...v, agenda: state.current })) $('addText').value = '';
 };
-$('more').onclick = () => { $('menu').returnValue = ''; $('menu').showModal(); };
+$('more').onclick = () => { $('mCaption').textContent = tvCaption() ? 'TV 자막 끄기' : 'TV 자막 켜기'; $('menu').returnValue = ''; $('menu').showModal(); };
 $('menu').onclose = async () => {
   const how = $('menu').returnValue;
   if (how === 'share') {
     const url = `${location.origin}${location.pathname}#m=${me.id}.${me.host}`;
     try { if (navigator.share) await navigator.share({ title: '회의판 확인 맡기기', url }); else { await navigator.clipboard.writeText(url); $('note').textContent = '주소를 복사했어요. 맡을 분께만 보내 주세요.'; } } catch {}
   }
+  if (how === 'caption') { mem.set('mt_caption', !tvCaption()); relay(); }
   if (how === 'agenda') { const t = prompt('더할 안건'); if (t?.trim()) change('agenda_set', { agendas: [...state.agendas, t.trim()] }); }
   if (how === 'end') {
     const left = state.items.filter((i) => i.status === 'proposed').length;

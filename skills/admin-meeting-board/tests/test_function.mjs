@@ -122,3 +122,17 @@ test("의견은 주제와 좋은 점·걱정이 함께 나가고, 결정에는 �
   assert.deepEqual((await s.chunk(0)).body.items.map((i) => [i.topic, i.side]), [["과학관", "bad"], ["", ""], ["", ""]]);
   assert.equal((await s.tv()).items[0].topic, "과학관");
 });
+
+test("자막은 진행자만 보내고, 번호로 볼 수 있고, 멎거나 끝나면 내려간다", async () => {
+  const s = await begin(), live = async () => (await s.post({ action: "live", code: s.m.code })).body.text;
+  assert.equal((await s.tv()).live, false);
+  assert.equal((await s.post({ action: "live_set", id: s.m.id, host: "x", text: "가짜" })).status, 404);
+  assert.equal((await s.host("live_set", { text: "지금 하는 말" })).status, 200);
+  assert.equal(await live(), "지금 하는 말"); assert.equal((await s.tv()).live, true);
+  s.store.meetings[0].live_at = new Date(Date.now() - 9000).toISOString();
+  assert.equal(await live(), ""); assert.equal((await s.tv()).live, true);
+  await s.host("live_set", { text: "끝" }); await s.host("end");
+  assert.equal(await live(), ""); assert.equal((await s.tv()).live, false);
+  assert.equal((await s.post({ action: "live_key", id: s.m.id, host: "x" })).status, 404);
+  assert.equal((await s.host("live_key")).status, 501);
+});

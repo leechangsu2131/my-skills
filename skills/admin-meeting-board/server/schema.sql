@@ -36,6 +36,9 @@ create table if not exists public.mt_items (
 -- 의견을 주제별로 묶고 좋은 점·걱정을 나눈다(2026-12-25 더함)
 alter table public.mt_items add column if not exists topic text not null default '' check (char_length(topic) <= 40);
 alter table public.mt_items add column if not exists side text not null default '' check (side in ('', 'good', 'bad'));
+-- 실시간 자막: 지금 하는 말 한 토막만 덮어쓴다(2026-12-25 더함)
+alter table public.mt_meetings add column if not exists live text not null default '' check (char_length(live) <= 300);
+alter table public.mt_meetings add column if not exists live_at timestamptz;
 create index if not exists mt_items_meeting_idx on public.mt_items(meeting_id, created_at);
 
 alter table public.mt_meetings enable row level security;

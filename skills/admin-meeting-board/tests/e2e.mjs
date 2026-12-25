@@ -6,14 +6,14 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { startServer, geminiFromEnv } from "../dev_server.mjs";
+import { startServer, geminiFromEnv, liveFromEnv } from "../dev_server.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { chromium } = createRequire(path.join(process.env.PLAYWRIGHT_DIR || path.resolve(here, "../../../../HomePage/e2e"), "x.js"))("playwright");
 const [, , mode, wav, shots] = process.argv;
-let n = 0;
+let n = 0, keys = 0;
 const fake = async (i) => i.audio ? JSON.stringify({ speech: true, text: "시험 말" }) : JSON.stringify({ items: [{ kind: "opinion", text: `의견 ${++n}`, who: "", due: "", replaces: 0 }, { kind: "decision", text: `결정 ${n}`, who: "", due: "", replaces: 0 }] });
-const { server, url, store } = await startServer({ ai: mode === "real" ? geminiFromEnv() : fake });
+const { server, url, store } = await startServer({ ai: mode === "real" ? geminiFromEnv() : fake, liveKey: mode === "real" ? async () => { keys++; return liveFromEnv()(); } : undefined });
 const browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${path.resolve(wav)}%noloop`] });
 const errors = [];
 const open = async (ctx, to) => { const p = await ctx.newPage(); p.on("pageerror", (e) => errors.push(e.message)); p.on("dialog", (d) => d.accept()); await p.goto(url + to); return p; };
@@ -22,6 +22,7 @@ const until = async (what, fn, ms = 20000) => { const t = Date.now(); while (Dat
 try {
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true, permissions: ["microphone"], acceptDownloads: true });
   const tvCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  await phoneCtx.addInitScript(() => { window.MT_LIVE_MAX_MS = 12000; }); // 10분 한도를 12초로 줄여 바꿔 잇기까지 본다
   const phone = await open(phoneCtx, "/"); await shot(phone, "1-start");
   await phone.fill("#title", "학예회 준비 회의"); await phone.fill("#agendas", "날짜와 준비\n무대 순서"); await phone.click("#go");
   await phone.waitForSelector("#meet:not(.hidden)");
@@ -31,9 +32,13 @@ try {
   const done = () => [...store.chunks.values()].filter((c) => c.done).sort((a, b) => a.seq - b.seq);
 
   if (mode === "real") {
+    await until("폰 자막", async () => /운동회/.test(await phone.textContent("#live")), 15000); const t = Date.now(); await shot(phone, "2-live");
+    await until("TV 자막", async () => /운동회/.test(await tv.textContent("#foot")), 8000); console.log("자막이 뜬 때:", await phone.textContent("#rec"), "TV 는 그 뒤", Date.now() - t, "ms"); await shot(tv, "2-live-tv");
+    assert.equal(done().length, 0);
     await until("첫 조각", () => done().length >= 1, 50000); console.log("첫 조각이 정리된 때:", await phone.textContent("#rec"));
     await until("소리 끝", async () => /0:4[6-9]|0:5/.test(await phone.textContent("#rec")), 40000);
     await phone.click("#toggle"); await until("남은 조각", async () => done().length >= 2 && (await phone.textContent("#note")) === "", 30000);
+    console.log("자막 연결", keys, "번"); assert.ok(keys >= 3, "자막을 바꿔 잇지 않음"); await until("자막 내림", async () => !(await phone.isVisible("#live")));
     console.log("받아쓴 글:\n " + done().map((c) => c.transcript).join("\n / "));
     console.log("항목:\n " + store.items_.map((i) => `[${i.kind}/${i.status}] ${i.text} | ${i.who} | ${i.due}`).join("\n "));
     await shot(phone, "2-check"); assert.equal(await tv.locator("#cTodo li:not(.empty)").count(), 0);

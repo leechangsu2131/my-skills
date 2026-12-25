@@ -13,7 +13,7 @@ export type Item = {
 };
 export type Meeting = {
   id: string; code: string; host_hash: string; title: string; agendas: string[]; current: number;
-  created_at: string; ended_at: string | null;
+  created_at: string; ended_at: string | null; live?: string; live_at?: string | null;
 };
 export type NewItem = Omit<Item, "id" | "created_at">;
 export type Store = {
@@ -35,10 +35,13 @@ export type Deps = {
   store: Store; origins: string[];
   isTeacher(jwt: unknown): Promise<boolean>;
   ai(input: AiInput): Promise<string>;
+  liveKey?(): Promise<{ url: string; setup: unknown }>; // 실시간 자막용 짧은 열쇠
 };
 
 const MAX_AUDIO_B64 = 4_000_000; // 약 3MB. 폰 녹음 35초는 0.2MB 안팎
 const VIEW_HOURS = 24;
+const LIVE_SHOW_MS = 8000; // 말이 멎고 이만큼 지나면 자막을 내린다
+const LIVE_ON_MS = 60000; // 이 안에 자막이 온 적이 있으면 TV 가 자주 물어본다
 const KINDS = ["opinion", "decision", "todo"];
 const SIDES = ["good", "bad", ""];
 const MIMES = ["audio/webm", "audio/mp4", "audio/ogg", "audio/wav"];
@@ -156,17 +159,30 @@ export async function callGemini(key: string, models: string[], input: AiInput):
   throw new Error(errors.join(" / "));
 }
 
+// 실시간 받아쓰기에 한 번만 쓸 수 있는 짧은 열쇠를 만든다. 진짜 열쇠는 폰에 주지 않는다.
+export async function geminiLiveKey(key: string, model: string): Promise<{ url: string; setup: unknown }> {
+  const setup = { model: `models/${model}`, generationConfig: { responseModalities: ["TEXT"] }, inputAudioTranscription: { languageCodes: ["ko-KR"] } };
+  const r = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
+    method: "POST", signal: AbortSignal.timeout(8000), headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({ uses: 1, expireTime: new Date(Date.now() + 12 * 60000).toISOString(), bidiGenerateContentSetup: setup }),
+  });
+  const name = r.ok ? (await r.json())?.name : "";
+  if (!name) throw new Error(`live key ${r.status}`);
+  return { url: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(name)}`, setup };
+}
+
 export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
   const { store, origins } = deps;
   const misses = new Map<string, number[]>();
   const recentMisses = (ip: string) => (misses.get(ip) ?? []).filter((t) => Date.now() - t < 10 * 60 * 1000);
   const miss = (ip: string) => { if (misses.size > 2000) misses.clear(); misses.set(ip, [...recentMisses(ip), Date.now()]); };
 
+  const liveAge = (m: Meeting) => m.live_at && !m.ended_at ? Date.now() - Date.parse(m.live_at) : Infinity;
   const view = (m: Meeting, items: Item[], recent: { text: string; at: string }[], host: boolean) => ({
     last: recent[0]?.at ?? null, // 마지막으로 정리한 때. TV 에는 때만, 폰에는 들은 말도 보낸다
     ...(host ? { heard: recent.filter((r) => r.text).slice(0, 3) } : {}),
     title: m.title, agendas: m.agendas, current: m.current, ended: !!m.ended_at, created_at: m.created_at,
-    ...(host ? { code: m.code } : {}),
+    ...(host ? { code: m.code } : { live: liveAge(m) < LIVE_ON_MS }),
     items: items.filter((i) => host ? i.status !== "dropped" : i.status === "shown")
       .map(({ id, agenda, kind, text, who, due, topic, side, status, replaces }) => host
         ? { id, agenda, kind, text, who, due, topic, side, status, replaces } : { id, agenda, kind, text, who, due, topic, side }),
@@ -202,10 +218,11 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
       return json({ error: "try_again" }, 503);
     }
 
-    if (body.action === "view") {
+    if (body.action === "view" || body.action === "live") {
       const code = String(body.code ?? "");
       const m = /^\d{6}$/.test(code) ? await store.byCode(code) : null;
       if (!m || Date.now() - Date.parse(m.created_at) > VIEW_HOURS * 3600 * 1000) { miss(ip); return json({ error: "no_meeting" }, 404); }
+      if (body.action === "live") return json({ text: liveAge(m) < LIVE_SHOW_MS ? m.live ?? "" : "" }); // 1초마다 부르므로 가볍게
       return json(view(m, await store.items(m.id), await store.recent(m.id), false));
     }
 
@@ -217,6 +234,14 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
 
     switch (body.action) {
       case "state": return state();
+
+      case "live_key": // 자막을 쓸 수 없으면 501. 폰은 자막 없이 그대로 간다
+        if (!deps.liveKey || m.ended_at) return json({ error: "no_live" }, 501);
+        try { return json(await deps.liveKey()); } catch (e) { console.error("live_key", (e as Error).message); return json({ error: "live_failed" }, 502); }
+
+      case "live_set": // 지금 하는 말. 마지막 것만 덮어쓰고 쌓지 않는다
+        await store.updateMeeting(m.id, { live: clean(body.text, 300), live_at: new Date().toISOString() });
+        return json({ ok: true });
 
       case "chunk": {
         const seq = Number(body.seq), agenda = Number(body.agenda);
@@ -287,7 +312,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
       }
 
       case "end":
-        await store.updateMeeting(m.id, { ended_at: body.ended === false ? null : new Date().toISOString() });
+        await store.updateMeeting(m.id, { ended_at: body.ended === false ? null : new Date().toISOString(), live: "" });
         return state();
     }
     return json({ error: "bad_action" }, 400);
@@ -353,5 +378,6 @@ if (D?.serve) {
       return !error && data?.user?.app_metadata?.role === "teacher";
     },
     ai: (input) => callGemini(env("GEMINI_API_KEY"), [env("MT_GEMINI_MODEL") || "gemini-3.1-flash-lite", env("MT_GEMINI_FALLBACK") || "gemini-3.5-flash-lite"], input),
+    liveKey: () => geminiLiveKey(env("GEMINI_API_KEY"), env("MT_LIVE_MODEL") || "gemini-transcribe-live-1"),
   }));
 }

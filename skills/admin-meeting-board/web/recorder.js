@@ -16,7 +16,7 @@ const MTRecorder = (() => {
   const toB64 = (blob) => new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(String(f.result).split(',')[1]); f.onerror = () => no(f.error); f.readAsDataURL(blob); });
 
   // send(chunk) → 'ok' | 'retry' | 'drop' | 'stop'
-  function create({ meeting, getAgenda, nextSeq, send, onStatus }) {
+  function create({ meeting, getAgenda, nextSeq, send, onStatus, onSound = () => {} }) {
     let stream = null, ctx = null, analyser = null, seg = null, orig = null, timer = null, lock = null, wanted = false;
     let quietSince = 0, floor = 0.01, level = 0, part = Date.now(), pieces = 0, started = 0, before = 0, pumping = false, wait = 0, waiting = 0, problem = '';
     const saves = new Set();
@@ -56,7 +56,7 @@ const MTRecorder = (() => {
     }
     async function keepAwake() { try { lock = await navigator.wakeLock?.request('screen'); } catch { lock = null; } }
     function release() {
-      clearInterval(timer); timer = null; if (started) { before += Date.now() - started; started = 0; }
+      onSound(null); clearInterval(timer); timer = null; if (started) { before += Date.now() - started; started = 0; }
       const closing = [seg?.closed];
       if (seg?.rec.state === 'recording') seg.rec.stop();
       if (orig?.state === 'recording') { closing.push(new Promise((ok) => orig.addEventListener('stop', ok, { once: true }))); orig.stop(); }
@@ -74,13 +74,14 @@ const MTRecorder = (() => {
         stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, autoGainControl: true, noiseSuppression: false, echoCancellation: false } });
       } catch (e) { problem = e.name === 'NotAllowedError' ? 'denied' : 'nomic'; status(); return; }
       wanted = true;
-      ctx = new AudioContext(); analyser = ctx.createAnalyser(); analyser.fftSize = 2048; ctx.createMediaStreamSource(stream).connect(analyser);
+      ctx = new AudioContext(); analyser = ctx.createAnalyser(); analyser.fftSize = 2048; const source = ctx.createMediaStreamSource(stream); source.connect(analyser);
       if (ctx.state === 'suspended') ctx.resume().catch(() => {});
       stream.getAudioTracks()[0].onended = () => broken('mic');
       part = Date.now(); pieces = 0; const p = part, mime = pickMime();
       orig = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 48000 });
       orig.ondataavailable = (e) => { if (e.data.size) track(run('orig', 'readwrite', (o) => o.put({ m: meeting, part: p, n: pieces++, blob: e.data }))).catch(() => {}); };
       orig.start(5000);
+      onSound(ctx, source); // 같은 소리를 실시간 자막도 듣는다
       seg = openSegment(); started = Date.now(); timer = setInterval(watch, 100); keepAwake(); status(); pump();
       navigator.storage?.persist?.().catch(() => {});
     }

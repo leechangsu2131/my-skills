@@ -44,7 +44,8 @@
 - **해결**: `--open` 이면 지켜보는 프로세스가 서버를 자식으로 돌리고 75 로 끝나면 다시 켬(`.bat` 은 안 고침). 바뀐 것이 두 번 같고 문법이 맞고 `import assistant_server` 가 될 때만. 녹음 조각 뒤 90초·휴대폰 사진·처리 중인 요청이면 기다림. 화면은 녹음·글·타이머·단계·🎯 중이 아니고 60초 손을 안 쓸 때만, 보던 자리로 되돌림.
 - **총괄 검토**: 만든 것은 전주교대 소네트(5분, 0.87달러). 고친 것 둘 — 수업 단계가 도는 중에도 저절로 바뀔 수 있었음, 옛 서버에서는 🔄 를 눌러도 아무 일이 없었음(안내 한 줄).
 - **시험**: `checks/restart_click.py` 13/13, `feedback_click` 15/15, pytest 1255 통과(휴대폰 사진 4개는 이 PC 에 `qrcode` 가 없어 전부터 안 됨), JS 시험 모두 통과. 진짜 `--open` 창·콘솔 Ctrl+C 는 안 해 봄. `restart_click` 이 한 번 10/13 이었고 뒤로 13번은 모두 통과(PC 를 일부러 바쁘게 해도) — 까닭 모름, 다시 틀리면 '실패 때 화면' 줄이 남는다.
-- **관련 파일**: `self_update.py`, `web/update.js`, `assistant_server.py`, `web/index.html`, `checks/restart_click.py`, `tests/test_self_update.py`, `tests/test_update_ui.js`
+- **켤 때 옛것 정리(2026-12-26, 교사 "자동으로 다 꺼지고 알맞은거 켜지지")**: 옛 서버가 켜진 채 또 켜면 윈도우에서는 둘 다 켜지고 화면은 계속 옛것에 붙었다(직접 해 봄). `takeover.py` 가 켜기 전에 옛 수업 비서와 그 검은 창만 끈다. 녹음 중이면 그대로 두고 창만 연다. 쪽지 저장·수업 준비는 안 끈다. 처음엔 모든 프로세스를 읽어 17초 → 포트 주인에서 위로만 읽어 0.1초. 실행기 '아침 시작'은 켜져 있으면 건너뛴다(그대로 둠 — 켜진 것은 스스로 새 판이 됨).
+- **관련 파일**: `takeover.py`, `tests/test_takeover.py`, `self_update.py`, `web/update.js`, `assistant_server.py`, `web/index.html`, `checks/restart_click.py`, `tests/test_self_update.py`, `tests/test_update_ui.js`
 - → 노하우: `SKILL.md` `## 고칠 때`
 
 ### ISSUE-060: 남은 수업 다시 짜기 `term_replan.py` — 끝난 과목 칸에 덜 끝난 과목 넣기 (2026-12-24)

@@ -10,6 +10,8 @@
 | `No module named 'playwright'`·`PySide6` | 기본 `python` 은 다른 환경 | `C:\Python313\python.exe` 로 돌린다. `qrcode` 는 거기에도 없어 휴대폰 사진 시험 4개는 늘 안 됨 |
 | 시험하고 합쳤는데 합쳐진 것이 시험한 것과 다름 | 검토하는 사이 작업자가 커밋을 더 올림(#301) | 합치기 직전에 `gh pr view <번호> --json headRefOid` 와 시험한 폴더의 `git rev-parse HEAD` 를 견준다. 다르면 다시 시험 |
 | 고쳐서 올렸는데 화면에서 일부만 됨(`/새파일.js` 404) | 켜 둔 서버는 옛 코드, 화면 파일만 새로 읽음 | `curl` 로 그 주소가 200 인지 보고, 껐다 켜야 하는지부터 말씀드린다 |
+| 새로 켰는데 고친 것이 안 보임, 오류도 없음 | 윈도우에서 파이썬 `HTTPServer` 는 같은 포트에 둘이 켜져도 오류가 없고 먼저 켜진 옛 서버가 답함 | `allow_reuse_address = False`, 켜기 전에 포트 주인을 끈다(`teacherlesson-assistant/takeover.py`) |
+| `psutil` 로 프로세스 명령줄을 모두 읽으니 17초 | 하나 읽는 데도 느린 프로세스가 많음 | 포트 주인·부모처럼 필요한 pid 만 `psutil.Process(pid)` 로 |
 | 서버를 껐는데 포트가 안 비거나 옛 화면이 계속 뜸 | 부모만 끝나고 자식 서버가 남음 | 자식이 부모를 지켜보다 스스로 끝나게(`self_update.watch_parent`), 시험 끝에 포트가 비었는지 본다 |
 
 ## §0. 맡기기 전에 (총괄 몫)

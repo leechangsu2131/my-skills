@@ -1779,6 +1779,8 @@ def ment_count(body: dict) -> dict:
 
 
 class _Server(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"   # 윈도우에서 켜 두면 옛 서버와 포트를 나눠 쥐고도 오류가 안 난다(takeover.py)
+
     def handle_error(self, request, client_address):  # 처리 못 한 예외를 신고에 붙일 수 있게 담고, 원래대로 화면에도 찍는다
         try:
             FEEDBACK_ERRORS.add_exception()
@@ -1789,6 +1791,19 @@ class _Server(ThreadingHTTPServer):
 
 def main() -> None:
     if self_update.wants_supervisor(sys.argv[1:]):
+        import takeover
+        cfg = load_config()
+        port = int(cfg.get("port", 5180))
+        state = takeover.take_over(port, DATA)
+        if state == "keep":
+            print("녹음 중이라 켜져 있는 수업 비서를 그대로 써요.")
+            if "--open" in sys.argv:
+                open_window(f"http://127.0.0.1:{port}/", "left", cfg)
+            return
+        if state != "start":
+            print({"busy": f"다른 프로그램이 {port}번 포트를 쓰고 있어 못 켜요. 그 프로그램을 끄고 다시 켜 주세요.",
+                   "stuck": "켜져 있던 수업 비서가 안 꺼져요. 그 검은 창을 닫고 다시 켜 주세요."}[state])
+            sys.exit(1)
         sys.exit(self_update.supervise(sys.argv[1:], str(SKILL_DIR / "assistant_server.py")))
     cfg = load_config()
     FLOWS.mkdir(parents=True, exist_ok=True)

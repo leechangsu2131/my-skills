@@ -624,21 +624,27 @@ def whisper_text(audio: Path) -> Path:
 
 def open_clova(log=print, account: int = 1):
     import clova as clova_mod  # 크롬·websockets 는 필요할 때만
-    return clova_mod.Clova(clova_profile(account), log, port=clova_mod.PORTS[account - 1]).open()
+    profile = data_dir() / ("chrome_clova" if account == 1 else f"chrome_clova_{account}")
+    return clova_mod.Clova(profile, log, login=naver_login(account), port=clova_mod.PORTS[account - 1]).open()
 
 
-def clova_profile(account: int = 1) -> Path:
-    return data_dir() / ("chrome_clova" if account == 1 else f"chrome_clova_{account}")
+def naver_login(account: int = 1) -> tuple[str, str] | None:
+    """클로바 자동 로그인용 — 중앙 .env 계정 모음의 NAVER_<번호>_ID·NAVER_<번호>_PW (없으면 None).
+    옛 이름 NAVER_ID·NAVER_ID_2 도 읽는다 — .env 가 옛 사본으로 되돌아간 적 있음(12-25, ISSUE-013)."""
+    old = "" if account == 1 else f"_{account}"
+    user = cfg(f"NAVER_{account}_ID") or cfg(f"NAVER_ID{old}")
+    pw = cfg(f"NAVER_{account}_PW") or cfg(f"NAVER_PW{old}")
+    return (user, pw) if user and pw else None
 
 
 def clova_accounts() -> list[int]:
     """쓸 네이버 계정 번호를 쓰는 차례로 — .env PERSONAL_KNOWLEDGE_INBOX__NAVER=1,2,3 (없으면 1번만).
 
-    둘째부터는 이 PC 에서 `clova-login <번호>` 로 사람이 로그인해 둔 계정(전용 크롬 폴더가 있음)만 — 새 크롬을 저절로 만들지 않는다(ISSUE-016).
+    첫 계정은 아이디·비밀번호가 없어도 쓴다(사람이 로그인해 둔 것일 수 있음). 나머지는 둘 다 있을 때만.
     """
     nums = [int(x) for x in re.findall(r"\d+", cfg("NAVER", "1")) if 1 <= int(x) <= MAX_CLOVA_ACCOUNTS] or [1]
     nums = list(dict.fromkeys(nums))
-    return nums[:1] + [n for n in nums[1:] if clova_profile(n).is_dir()]
+    return nums[:1] + [n for n in nums[1:] if naver_login(n)]
 
 
 def audio_minutes(p: Path) -> float | None:
@@ -1124,8 +1130,7 @@ def main(argv=None) -> int:
             left, refill = c.remaining()
             print(f"계정{args.account} 로그인돼 있어요. 최근 노트 {len(c.recent_notes())}개, 남은 받아쓰기 {left:.0f}분({refill} 다시 채워짐).")
         except clova_mod.NeedLogin:
-            who = cfg(f"NAVER_{args.account}_ID")
-            print(f"계정{args.account}{f'({who})' if who else ''}: 열린 크롬 창에서 네이버에 로그인해 주세요('로그인 상태 유지' 체크). 끝나면 창은 닫아도 돼요.")
+            print("열린 크롬 창에서 네이버에 로그인해 주세요('로그인 상태 유지' 체크). 끝나면 창은 닫아도 돼요.")
         return 0
 
     st = load_state()

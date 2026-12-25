@@ -121,7 +121,7 @@ python mapper\update_sheet_page_ranges.py --ranges "D:\지도서\…\page_ranges
 
 - 미리보기의 시트 행 번호와 `'전' → '후'` 를 확인한 뒤에만 `--apply` 를 붙인다.
 - 차시가 하나라도 짝이 안 맞거나 첫 줄에 필요한 머리글이 없으면 쓰지 않고 종료 코드 2. 맞는 행만 바꾸려면 `--allow-partial`.
-- 시트만 바뀐다. 수업 비서 화면(Supabase)에 2학기 값을 옮기려면 `teacherlesson-workspace/scripts/sync_semester2.py --dry-run` 으로 본 뒤 `--apply`.
+- 시트만 바뀐다. 수업 비서(Supabase)의 쪽 범위는 바뀌지 않으며, 쪽만 옮기는 길은 아직 없다. `sync_semester2.py --apply` 는 완료 표시·메모까지 시트 값으로 덮으므로 이 용도로 쓰지 않는다.
 
 ## 새 출판사·새 지도서는 "노트북 먼저"
 

@@ -32,8 +32,16 @@
     if (list) list.outerHTML = html;
   }
 
+  // 서버에 못 닿아 생기는 영어 오류는 우리말로
+  const say = error => /[가-힣]/.test(error?.message || '') ? error.message : '수업 비서에 연결하지 못했어요';
+
+  // 못 했을 때: 까닭 + 다시 시도 + 돌아가기(속성 글자로 어느 단추처럼 움직일지 정한다)
+  const failCard = (title, error, retry, back = 'data-photo-refresh') => `<section class="workspace-card workspace-error"><h1>${title}</h1><p>${escapeHtml(say(error))}</p><button type="button" class="workspace-primary" ${retry}>다시 시도</button><button type="button" class="workspace-secondary" ${back}>돌아가기</button></section>`;
+  const readFail = error => failCard('휴대폰 사진', error, 'data-photo-refresh', 'data-workspace-tab="today"');
+
   function watchPhotos(panel, day) {
     if (photoPollTimer) window.clearInterval(photoPollTimer);
+    let failures = 0;
     photoPollTimer = window.setInterval(async () => {
       const card = panel.querySelector('.photo-list-card');
       if (!card || panel.hidden) {
@@ -44,8 +52,15 @@
       try {
         const response = await fetch(`/api/phone-photos?date=${encodeURIComponent(day)}`, { cache: 'no-store' });
         const photos = await response.json();
-        if (response.ok && photos.status !== 'error' && panel.contains(card)) renderPhotoList(card, photos.items || []);
-      } catch (_) { /* 다음 주기 때 다시 확인 */ }
+        if (!response.ok || photos.status === 'error') throw new Error('read');
+        failures = 0;
+        card.querySelector('.photo-watch-error')?.remove();
+        if (panel.contains(card)) renderPhotoList(card, photos.items || []);
+      } catch (_) {   // 다음 주기 때 다시 확인하되, 세 번 연달아 안 되면 알린다
+        if (++failures >= 3 && !card.querySelector('.photo-watch-error')) {
+          card.insertAdjacentHTML('beforeend', '<div class="photo-watch-error" role="status">사진을 새로 확인하지 못했어요 — <button type="button" class="workspace-secondary" data-photo-refresh>다시 읽기</button></div>');
+        }
+      }
     }, 3000);
   }
 
@@ -57,7 +72,7 @@
       ? `<label class="attendance-field"><span>학생</span><select name="student_no"><option value="">번호·이름 선택</option>${roster.map(([no, name]) => `<option value="${escapeHtml(no)}">${escapeHtml(no)}번 · ${escapeHtml(name)}</option>`).join('')}</select></label><label class="attendance-field"><span>직접 입력</span><input name="student_name" maxlength="80" placeholder="명단에 없는 경우 이름 입력"></label>`
       : `<label class="attendance-field"><span>번호</span><input type="number" name="student_no" min="1" max="60" placeholder="번호"></label><label class="attendance-field"><span>이름</span><input name="student_name" maxlength="80" placeholder="학생 이름"></label>`;
     const records = data.entries || [];
-    panel.innerHTML = `<div class="workspace-heading"><div><span class="workspace-eyebrow">ATTENDANCE</span><h1>학생 출결</h1><p>${escapeHtml(day)} · 임시 기록이며 이 PC의 데이터 폴더에만 저장돼요. 공식 출결 시스템에는 보내지 않아요.</p></div><button type="button" class="workspace-secondary" data-attendance-reload>새로 읽기</button></div>
+    panel.innerHTML = `<div class="workspace-heading"><div><h1>학생 출결</h1><p>${escapeHtml(day)} · 임시 기록이며 이 PC의 데이터 폴더에만 저장돼요. 공식 출결 시스템에는 보내지 않아요.</p></div><button type="button" class="workspace-secondary" data-attendance-reload>새로 읽기</button></div>
       <section class="workspace-card attendance-card"><div class="workspace-card-head"><div><h2>출결 메모 추가</h2><span class="attendance-note">이름은 이 PC 밖으로 보내지 않습니다.</span></div><span class="workspace-count">${records.length}건</span></div>
         <form id="attendanceForm" class="attendance-form"><input type="hidden" name="date" value="${escapeHtml(day)}">${studentField}
           <label class="attendance-field"><span>교시</span><select name="period"><option value="">하루</option>${Array.from({ length: 8 }, (_, i) => `<option value="${i + 1}">${i + 1}교시</option>`).join('')}</select></label>
@@ -71,7 +86,9 @@
 
   async function renderPhotos(panel, day) {
     panel.innerHTML = '<section class="workspace-card workspace-loading">사진 받기 상태를 확인하고 있어요…</section>';
-    const { share, photos } = await photoData(day);
+    let share, photos;
+    try { ({ share, photos } = await photoData(day)); }
+    catch (error) { panel.innerHTML = readFail(error); return; }
     const items = photos.items || [];
     const shareControl = share.active
       ? `<div class="photo-share-active"><div class="photo-qr-card"><img class="photo-qr" src="${escapeHtml(share.qr_data_url)}" alt="휴대폰으로 스캔할 사진 업로드 QR 코드"><strong>휴대폰 카메라로 스캔</strong><span>스캔 후 바로 사진을 고르면 돼요</span></div>${share.mode === 'onedrive'
@@ -81,7 +98,7 @@
     const photoList = items.length
       ? `<div class="photo-grid">${items.map(item => `<a class="photo-item" href="${escapeHtml(item.url)}" target="_blank" rel="noopener"><span class="photo-preview">${String(item.name).toLowerCase().endsWith('.heic') ? 'HEIC 사진' : `<img src="${escapeHtml(item.url)}" loading="lazy" alt="받은 사진">`}</span><span class="photo-meta">${escapeHtml(item.modified)} · ${(item.size / 1048576).toFixed(1)}MB</span></a>`).join('')}</div>`
       : '<p class="workspace-empty">이 날짜에 받은 사진이 없어요.</p>';
-    panel.innerHTML = `<div class="workspace-heading"><div><span class="workspace-eyebrow">PHONE PHOTOS</span><h1>휴대폰 사진 보내기</h1><p>${escapeHtml(day)} · ${share.mode === 'onedrive' ? '사진은 OneDrive 요청 폴더에 보관됩니다.' : '받은 사진은 이 PC의 데이터 폴더에 저장됩니다.'}</p></div><button type="button" class="workspace-secondary" data-photo-refresh>새로 읽기</button></div>
+    panel.innerHTML = `<div class="workspace-heading"><div><h1>휴대폰 사진 보내기</h1><p>${escapeHtml(day)} · ${share.mode === 'onedrive' ? '사진은 OneDrive 요청 폴더에 보관됩니다.' : '받은 사진은 이 PC의 데이터 폴더에 저장됩니다.'}</p></div><button type="button" class="workspace-secondary" data-photo-refresh>새로 읽기</button></div>
       <section class="workspace-card photo-share-card"><div class="workspace-card-head"><div><h2>휴대폰 연결</h2><span class="attendance-note">${share.mode === 'onedrive' ? 'OneDrive 사진 요청' : '근거리 수신은 요청할 때만 잠시 열립니다.'}</span></div><span class="workspace-count">${share.active ? (share.mode === 'onedrive' ? 'OneDrive 연결' : '연결 켜짐') : '꺼짐'}</span></div>${shareControl}</section>
       <section class="workspace-card photo-list-card"><div class="workspace-card-head"><div><span class="workspace-eyebrow">${escapeHtml(day)}</span><h2>받은 사진</h2><span class="attendance-note">휴대폰에서 보낸 사진을 자동으로 확인해요.</span></div><span class="workspace-count">${items.length}장</span></div>${photoList}</section>`;
     watchPhotos(panel, day);
@@ -100,8 +117,8 @@
     const response = await fetch('/api/phone-share/config', { cache: 'no-store' });
     const config = await response.json();
     if (!response.ok || config.status === 'error') throw new Error(config.message || 'OneDrive 설정을 읽지 못했어요.');
-    panel.innerHTML = `<div class="workspace-heading"><div><span class="workspace-eyebrow">ONEDRIVE UPLOAD</span><h1>다른 네트워크에서 사진 받기</h1><p>OneDrive 업로드 요청 링크를 한 번 등록하면 QR로 편하게 열 수 있어요.</p></div><button type="button" class="workspace-secondary" data-photo-refresh>돌아가기</button></div>
-      <section class="workspace-card"><div class="photo-web-links"><a class="workspace-secondary" href="https://www.office.com/launch/onedrive" target="_blank" rel="noopener">OneDrive 웹 열기</a><a href="https://support.microsoft.com/en-gb/onedrive/create-a-file-request" target="_blank" rel="noopener">파일 요청 만드는 방법</a></div><p class="photo-help">OneDrive 웹에서 아래 폴더를 찾아 선택한 뒤 <b>파일 요청</b>을 만드세요. 만든 링크를 아래에 붙여 넣으면 됩니다.</p><form id="photoCloudForm" class="attendance-form"><label class="attendance-field attendance-note-field"><span>OneDrive 파일 요청 링크</span><input name="request_url" type="url" value="${escapeHtml(config.request_url)}" placeholder="https://..." required></label><label class="attendance-field attendance-note-field"><span>OneDrive에서 동기화되는 요청 폴더의 PC 경로</span><input name="inbox" value="${escapeHtml(config.inbox)}" placeholder="%OneDriveCommercial%\\95. 개인\\my-skills-data\\teacherlesson-assistant\\phone_photos_inbox" required></label><p class="photo-help">요청 폴더 경로: <code>${escapeHtml(config.inbox || 'OneDrive 폴더 경로를 입력하세요')}</code>. 링크를 가진 사람은 업로드할 수 있고 사진은 OneDrive에 남습니다. 휴대폰은 폴더 내용을 볼 수 없어요.</p><button type="submit" class="workspace-primary">링크 저장하고 QR 보기</button><div id="photoCloudMessage" class="attendance-message" role="status"></div></form></section>`;
+    panel.innerHTML = `<div class="workspace-heading"><div><h1>다른 네트워크에서 사진 받기</h1><p>OneDrive 업로드 요청 링크를 한 번 등록하면 QR로 편하게 열 수 있어요.</p></div><button type="button" class="workspace-secondary" data-photo-refresh>돌아가기</button></div>
+      <section class="workspace-card"><div class="photo-web-links"><a class="workspace-secondary" href="https://www.office.com/launch/onedrive" target="_blank" rel="noopener">OneDrive 웹 열기</a><a href="https://support.microsoft.com/en-gb/onedrive/create-a-file-request" target="_blank" rel="noopener">파일 요청 만드는 방법</a></div><p class="photo-help">OneDrive 웹에서 아래 폴더를 찾아 선택한 뒤 <b>파일 요청</b>을 만드세요. 만든 링크를 아래에 붙여 넣으면 됩니다.</p><form id="photoCloudForm" class="attendance-form"><label class="attendance-field attendance-note-field"><span>OneDrive 파일 요청 링크</span><input name="request_url" type="url" value="${escapeHtml(config.request_url)}" placeholder="https://..." required></label><label class="attendance-field attendance-note-field"><span>요청 폴더 위치 (이 PC)</span><input name="inbox" value="${escapeHtml(config.inbox)}" placeholder="%OneDriveCommercial%\\95. 개인\\my-skills-data\\teacherlesson-assistant\\phone_photos_inbox" required></label><p class="photo-help">지금 폴더: <code>${escapeHtml(config.inbox || 'OneDrive 폴더 위치를 적어 주세요')}</code>. 링크를 가진 사람은 업로드할 수 있고 사진은 OneDrive에 남습니다. 휴대폰은 폴더 내용을 볼 수 없어요.</p><button type="submit" class="workspace-primary">링크 저장하고 QR 보기</button><div id="photoCloudMessage" class="attendance-message" role="status"></div></form></section>`;
   }
 
   async function saveCloudSetup(event, panel, day) {
@@ -142,17 +159,17 @@
       if (event.target.closest('[data-photo-start]')) {
         event.target.closest('[data-photo-start]').disabled = true;
         try { await postPhotoAction('start'); await renderPhotos(panel, day); }
-        catch (error) { panel.innerHTML = `<section class="workspace-card workspace-error"><h1>사진 받기</h1><p>${escapeHtml(error.message)}</p><button type="button" class="workspace-primary" data-photo-refresh>다시 읽기</button></section>`; }
+        catch (error) { panel.innerHTML = failCard('사진 받기', error, 'data-photo-start'); }
         return true;
       }
       if (event.target.closest('[data-photo-cloud-setup]')) {
         try { await renderCloudSetup(panel); }
-        catch (error) { panel.innerHTML = `<section class="workspace-card workspace-error"><h1>OneDrive 설정</h1><p>${escapeHtml(error.message)}</p></section>`; }
+        catch (error) { panel.innerHTML = failCard('OneDrive 설정', error, 'data-photo-cloud-setup'); }
         return true;
       }
       if (event.target.closest('[data-photo-stop]')) {
         try { await postPhotoAction('stop'); await renderPhotos(panel, day); }
-        catch (error) { panel.innerHTML = `<section class="workspace-card workspace-error"><h1>사진 받기</h1><p>${escapeHtml(error.message)}</p></section>`; }
+        catch (error) { panel.innerHTML = failCard('사진 받기 끄기', error, 'data-photo-stop'); }
         return true;
       }
       if (event.target.closest('[data-photo-copy]')) {
@@ -163,7 +180,7 @@
       }
       if (event.target.closest('[data-photo-refresh]')) {
         try { await renderPhotos(panel, day); }
-        catch (error) { panel.innerHTML = `<section class="workspace-card workspace-error"><h1>휴대폰 사진</h1><p>${escapeHtml(error.message)}</p></section>`; }
+        catch (error) { panel.innerHTML = readFail(error); }
         return true;
       }
       if (!event.target.closest('[data-attendance-reload]')) return false;

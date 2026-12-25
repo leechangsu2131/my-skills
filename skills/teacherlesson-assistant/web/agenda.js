@@ -103,7 +103,9 @@ function setupAgenda() {
     if (button.disabled) return;
     button.disabled = true;  // 두 번 눌러 같은 줄이 두 번 적히지 않게
     try {
-      if (await quickAdd(input.value, body => post('/api/agenda/add', body), m => window.confirm(m))) input.value = '';
+      // 적기(confirm) 중에 끊기면 적혔는지 모르므로 아래 '시트를 확인' 안내로 간다
+      const send = async body => { const r = await post('/api/agenda/add', body); if (r.offline && body.confirm) throw new Error('offline'); return r; };
+      if (await quickAdd(input.value, send, m => window.confirm(m))) input.value = '';
     } catch (e) {
       toast('적지 못했어요. 시트의 빠른입력 탭을 확인한 뒤 다시 해 주세요.');
     } finally {

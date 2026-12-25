@@ -41,3 +41,22 @@ t('추정 구간이 있으면 확인창이 경고한다', () => {
 });
 
 console.log(`${n} passed`);
+
+// 화면: 못 읽으면 다시 읽기 단추
+const { element, load, settle } = require('./fake_dom.js');
+(async () => {
+  const els = new Map(), $ = id => { if (!els.has(id)) els.set(id, element(id)); return els.get(id); };
+  const net = { down: true };
+  load('day_cleanup.js', {
+    document: { getElementById: $, createElement: element }, window: {},
+    fetch: async () => { if (net.down) throw new TypeError('x'); return { json: async () => ({ status: 'success', candidates: [] }) }; },
+  });
+  $('cleanBox').listeners.toggle({ target: { open: true } }); await settle();
+  const again = $('cleanList').children.at(-1);
+  assert.strictEqual(again.textContent, '다시 읽기');
+  assert.strictEqual($('cleanMsg').textContent, '후보를 못 읽었어요.');
+  net.down = false; await again.onclick(); await settle();
+  assert.strictEqual($('cleanMsg').textContent, '');
+  assert.strictEqual($('cleanList').textContent, '지울 후보가 없어요.');
+  console.log('ok - 정리 후보 못 읽으면 다시 읽기');
+})().catch(e => { console.error(e); process.exitCode = 1; });

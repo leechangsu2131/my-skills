@@ -27,3 +27,34 @@ t('안 낸 번호 글에 이름이 안 들어감', () => assert.ok(!submissionMi
 t('모두 냈을 때 글', () => assert.strictEqual(submissionMissingText({ title: 'x', total: 1, marks: { 1: 'd' } }), 'x: 모두 냈어요.'));
 
 console.log(`${pass} passed`);
+
+// 화면: 못 읽으면 다시 읽기, 표시 실패는 그대로, 복사가 막히면 글을 골라 둔다
+const { element, load, settle } = require('./fake_dom.js');
+(async () => {
+  const els = new Map(), $ = id => { if (!els.has(id)) els.set(id, element(id)); return els.get(id); };
+  const cell = element('cell'); cell.dataset = { no: '3' };
+  const item = element('item'); item.dataset = { title: '동의서' };
+  $('subBody').querySelectorAll = s => (s === '.sub-cell' ? [cell] : s === '.sub-item' ? [item] : []);
+  const net = { down: true }, blocked = [], posts = [];
+  load('submissions.js', {
+    document: { getElementById: $ }, esc: String, toast() {},
+    fetch: async url => {
+      if (net.down) throw new TypeError('x');
+      return { json: async () => (url.includes('title') ? { status: 'success', record: { title: '동의서', total: 3, marks: {} } } : { status: 'success', items: [] }) };
+    },
+    post: async (u, body) => { posts.push(body); return { status: 'error' }; },
+    navigator: { clipboard: { writeText: async () => { throw new Error('blocked'); } } },
+    copyBlocked: el => blocked.push(el.value),
+  });
+  $('subBox').listeners.toggle({ target: { open: true } }); await settle();
+  assert.ok($('subBody').innerHTML.includes('못 읽었어요') && $('subBody').innerHTML.includes('다시 읽기'));
+  net.down = false; $('subRetry').onclick(); await settle();
+  item.onclick(); await settle();
+  const before = $('subBody').innerHTML;
+  await cell.onclick(); await settle();
+  assert.strictEqual(posts.length, 1);
+  assert.strictEqual($('subBody').innerHTML, before, '실패하면 표시 그대로');
+  await $('subCopy').onclick(); await settle();
+  assert.deepStrictEqual(blocked, ['동의서 아직 안 낸 번호: 1, 2, 3번']);
+  console.log('ok - 제출 확인표 실패 화면');
+})().catch(e => { console.error(e); process.exitCode = 1; });

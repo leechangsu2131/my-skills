@@ -41,6 +41,7 @@ async function screen(opts = {}) {
       const date = url.split('date=')[1];
       return net.state ? net.state(date, reply) : reply(stateOf(date));
     }
+    if (net.down && net.down(url)) throw new TypeError('Failed to fetch');
     if (url === '/api/session') { const r = net.session(); if (!r) throw new Error('offline'); return reply({}, r.ok ? 200 : 500); }
     if (url.startsWith('/api/rec?')) return reply(net.rec());
     if (url.startsWith('/api/recordings')) { const r = net.recordings(); if (!r) throw new Error('offline'); return reply(r); }
@@ -242,6 +243,30 @@ test('9. 교실 도구는 alert 없이 그 칸 아래 한 줄', async () => {
 test('10. 화면에 속말이 없다', () => {
   assert.ok(!HTML.includes('<code>transcribe.py</code>'));
   assert.ok(HTML.includes('(진도표에 바로 반영)') && !HTML.includes('Supabase에 바로 반영'));
+});
+
+const OFF = '수업 비서에 연결하지 못했어요 — 켜져 있는지 보고 다시 눌러 주세요';
+const offToasts = s => s.toasts.filter(t => t === OFF).length;
+test('11. 서버에 못 닿으면 post() 가 예외 없이 한 번 알린다(답을 못 읽어도)', async () => {
+  const s = await screen();
+  s.net.down = url => url.startsWith('/api/progress/') || url === '/api/ask-prepare';
+  await s.progress('done');
+  assert.strictEqual(offToasts(s), 1); assert.strictEqual(s.$('toast').textContent, OFF);
+  assert.strictEqual(s.run('progressBusy'), false);
+  assert.ok(s.$('undoBar').hidden);
+  s.toasts.length = 0;
+  await s.$('aiBtns').onclick({ target: { closest: () => ({ dataset: { ai: '0' } }) } }); await s.settle();
+  assert.strictEqual(offToasts(s), 1);
+  s.run("fetch = async () => ({ json: async () => { throw new SyntaxError('x'); } })");
+  assert.strictEqual((await s.run("post('/api/x', {})")).message, OFF);
+});
+test('11. 되돌리기가 못 닿으면 되돌리기 단추가 남는다', async () => {
+  const s = await screen();
+  await s.progress('done');
+  s.net.down = url => url === '/api/progress/undone';
+  await s.$('undoBtn').onclick(); await s.settle();
+  assert.ok(!s.$('undoBar').hidden);
+  assert.strictEqual(offToasts(s), 1);
 });
 
 (async () => {

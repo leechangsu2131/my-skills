@@ -66,9 +66,25 @@ if (typeof document !== 'undefined' && document.getElementById('cleanBox')) {
     }
     document.getElementById('cleanDelete').disabled = !cleanItems.length;
   };
+  let readFailed = false;
   const load = async () => {
-    const j = await (await fetch('/api/day-cleanup')).json().catch(() => null);
-    if (!j || j.status !== 'success') { msg((j && j.message) || '후보를 불러오지 못했어요.'); return; }
+    let j = null;
+    try { j = await (await fetch('/api/day-cleanup')).json(); } catch (e) { /* 아래에서 알림 */ }
+    if (!j || j.status !== 'success') {
+      readFailed = true;
+      cleanItems = [];
+      msg((j && j.message) || '후보를 못 읽었어요.');
+      const again = document.createElement('button');
+      again.type = 'button';
+      again.textContent = '다시 읽기';
+      again.onclick = load;
+      const box = document.getElementById('cleanList');
+      box.textContent = '';
+      box.append(again);
+      document.getElementById('cleanDelete').disabled = true;
+      return;
+    }
+    if (readFailed) { readFailed = false; msg(''); }
     cleanItems = j.candidates || [];
     draw();
   };

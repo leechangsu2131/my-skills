@@ -135,7 +135,7 @@ body:not(.focus-mode) main.workspace-mode #workspacePanel { display: block; widt
 .workspace-calendar-card { padding: clamp(12px, 1.3vw, 20px); }
 .workspace-calendar-head { display: flex; align-items: center; justify-content: center; gap: 18px; margin: 0 0 14px; }
 .workspace-calendar-head h2 { min-width: 150px; text-align: center; }
-.workspace-calendar-head button { min-width: 38px; min-height: 38px; border-radius: 50%; background: transparent; color: #657069; font-size: 24px; }
+.workspace-calendar-head button { min-width: 38px; min-height: 38px; padding: 0 10px; border-radius: 19px; background: transparent; color: #657069; font-size: 14px; white-space: nowrap; }
 .workspace-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
 .workspace-weekdays { margin-bottom: 4px; }
 .workspace-weekdays span { padding: 7px 3px; color: #78827b; font-size: 12px; font-weight: 650; text-align: center; }

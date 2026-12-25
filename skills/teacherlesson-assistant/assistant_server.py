@@ -42,6 +42,7 @@ import audio_export  # noqa: E402  (녹음 → 클로바노트용 MP3, T99)
 import day_cleanup  # noqa: E402  (쉬는 시간 녹음 지울 후보, T118)
 import lesson_analysis_api  # noqa: E402  (교사 복기 음성 + 차시 지도서 분석)
 import feedback  # noqa: E402  (📣 신고·제안)
+import memo_sync  # noqa: E402  (수업 메모 Supabase 동기화, 기본 꺼짐, T49)
 import ment  # noqa: E402  (학생 대응 멘트 도우미, T106)
 import school_info  # noqa: E402  (급식·날씨 한 줄, T109)
 import schedule_panel  # noqa: E402  (일정·할 일 칸, T107)
@@ -1713,6 +1714,7 @@ def save_session(body: dict) -> dict:
                 if key not in body and key in prior:
                     body[key] = prior[key]
         write_json(path, body)
+    memo_sync.push_later(body)      # 기본은 꺼짐(MEMO_SYNC). 켜져 있어도 뒤에서 올려 저장을 기다리게 하지 않는다
     return {"status": "success", "message": f"저장했어요: {path.relative_to(DATA)}"}
 
 

@@ -146,9 +146,9 @@ v0.1은 "복사하고 하이클래스 열기"까지만 한다. 자동으로 올�
 
 `teacherlesson-guide` 스킬로 옮겼다. `python ..\teacherlesson-guide\download\guide_download.py <과목…>`을 돌린다(selenium이 설치된 Python). 이어서 같은 스킬의 splitter, 그다음 mapper 순서로 한다.
 
-### F. 수업 메모 동기화 — 부품만 있고 아직 연결 전
+### F. 수업 메모 동기화 — 연결해 두었고 기본은 꺼짐
 
-`memo_sync.py`는 수업 메모를 Supabase `lesson_memos` 표에 올리고(`push_session`), 다른 PC에서 올린 메모를 받아 `sessions/` 파일에 합친다(`pull`). 서버(`assistant_server.py`)와 아침 bat에는 **아직 연결하지 않았다**. 연결하기 전에 교사가 결정해야 한다(TASKS T49: 📝·🔧·🎤 자유 글 메모에 학생 이름이 있으면 그대로 올라간다).
+`memo_sync.py`는 수업 메모를 Supabase `lesson_memos` 표에 올리고(`push_session`), 다른 PC에서 올린 메모를 받아 `sessions/` 파일에 합친다(`pull`). 서버(저장 뒤 뒤에서 올림)와 아침 bat(하루 한 번 받음)에 연결돼 있지만 **중앙 `.env`에 `TEACHERLESSON_ASSISTANT__MEMO_SYNC=1`을 적어야 움직인다**. 켜기 전에 ① 교사 결정(TASKS T49: 📝·🔧·🎤 자유 글 메모에 학생 이름이 있으면 그대로 올라간다) ② Supabase에서 `sql/lesson_memos.sql` 실행.
 
 - 명령: `python memo_sync.py pull [--days N | --since YYYY-MM-DD | --all] [--if-older 시간]`, `python memo_sync.py flush`. 주소와 키는 중앙 `.env`에서 읽으며 화면에 출력하지 않는다.
 - 🙋 학생 메모(`student`)는 절대 올리지도 받지도 않는다. 다른 종류도 빼고 싶으면 `.env`에 `TEACHERLESSON_ASSISTANT__MEMO_SKIP_KINDS=step,sys,adj`를 적는다(올리기만 막는다).

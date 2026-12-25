@@ -16,7 +16,8 @@
     그대로 둔다. 파일이 깨져 읽을 수 없으면 건드리지 않고 건너뛴다.
   * 비밀값(SUPABASE_URL 또는 NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)은 중앙 .env 에서 읽는다.
     값·주소는 출력하지도 기록하지도 않는다(오류 글에는 상태 번호만 쓴다).
-  * 이 파일은 assistant_server.py·web/index.html 을 고치지 않는다. 연결은 교사 PC 에서(PR 설명 참고).
+  * 수업 비서와의 연결은 기본이 꺼짐이다. 중앙 .env 에 TEACHERLESSON_ASSISTANT__MEMO_SYNC=1 을 적어야 저장 때 올리고(push_later)
+    아침 bat 이 받는다(pull --if-on). 자유 글 메모에 적은 학생 이름은 거르지 못하므로 교사가 정한 뒤에 켠다(T49).
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ import os
 import platform
 import re
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -50,6 +52,9 @@ EXTRA_KEYS = ("at", "idx", "delta")   # 화면이 단계 복원·시간 조정�
 
 _pushed: set[str] = set()   # 이 프로세스에서 이미 올라간 memo_key (자동 저장 때마다 같은 요청을 되풀이하지 않으려고)
 _trust_done = False
+_later: dict[tuple, dict] = {}      # 뒤에서 올릴 수업(수업마다 마지막 저장본 하나)
+_later_lock = threading.Lock()
+_later_busy = False
 
 
 class SyncError(Exception):
@@ -294,6 +299,42 @@ def push_session(session: dict, *, data=None, timeout: float = PUSH_TIMEOUT) -> 
         return {"status": "queued", "queued": 0, "message": f"메모를 올리지 못했어요 ({type(exc).__name__})."}
 
 
+def enabled() -> bool:
+    """수업 비서와 연결해 쓰기로 했나(기본 아니오). .env 를 못 읽으면 꺼진 것으로 본다."""
+    try:
+        load_env(skill=SKILL)
+    except Exception:
+        return False
+    return (os.getenv("MEMO_SYNC") or "").strip().lower() in ("1", "on", "true", "yes")
+
+
+def _drain_later() -> None:
+    global _later_busy
+    while True:
+        with _later_lock:
+            if not _later:
+                _later_busy = False
+                return
+            session = _later.pop(next(iter(_later)))
+        try:
+            if enabled():
+                push_session(session)
+        except Exception:      # 한 수업이 잘못돼도 다음 것은 올린다
+            pass
+
+
+def push_later(session: dict) -> None:
+    """저장 뒤에 부른다. 바로 돌아오고, 켜져 있으면 뒤 스레드 하나가 차례로 올린다(인터넷이 느려도 스레드가 쌓이지 않게)."""
+    global _later_busy
+    key = (session.get("date"), str(session.get("period")), session.get("subject"), session.get("record_key"))
+    with _later_lock:
+        _later[key] = dict(session)
+        if _later_busy:
+            return
+        _later_busy = True
+    threading.Thread(target=_drain_later, name="MemoPush", daemon=True).start()
+
+
 # ──────────────────────────── 내려받기 ────────────────────────────
 
 def _state_path(data: Path) -> Path:
@@ -459,6 +500,7 @@ def main(argv=None) -> int:
     pl.add_argument("--days", type=int, default=DEFAULT_DAYS, help=f"오늘부터 이만큼 전 수업부터(기본 {DEFAULT_DAYS})")
     pl.add_argument("--all", action="store_true", help="날짜 제한 없이 전부")
     pl.add_argument("--if-older", type=float, metavar="시간", help="마지막 내려받기가 이 시간보다 오래됐을 때만 실행")
+    pl.add_argument("--if-on", action="store_true", help="MEMO_SYNC 를 켜 두었을 때만 실행(아침 bat 용)")
     sub.add_parser("flush", help="못 올린 메모(memo_queue)만 다시 올리기")
     args = parser.parse_args(argv)
     data = _data(None)
@@ -468,6 +510,8 @@ def main(argv=None) -> int:
         print(f"대기열: {result['sent']}개 올림, 실패 {result['failed']}개" + (" (인터넷 안 됨)" if result["network_error"] else ""))
         return 1 if result["network_error"] or result["failed"] else 0
 
+    if args.if_on and not enabled():
+        return 0
     if args.if_older is not None and not pull_due(args.if_older, data):
         print(f"마지막 내려받기가 {args.if_older:g}시간 안이라 건너뜁니다.")
         return 0

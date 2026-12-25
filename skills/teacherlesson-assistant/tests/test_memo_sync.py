@@ -7,6 +7,8 @@
 import contextlib
 import io
 import json
+import time
+import threading
 import os
 import pathlib
 import socket
@@ -496,6 +498,55 @@ class CommandLineTests(Base):
         class Plain:
             pass
         ms._utf8_output((Plain(), None))                          # 예외 없이 지나가야 한다
+
+
+class ConnectTests(Base):
+    """수업 비서 연결(T49): 켜지 않으면 아무것도 나가지 않고, 켜면 뒤 스레드가 수업마다 마지막 저장본을 올린다."""
+
+    def push_and_wait(self, *sessions, switch):
+        with mock.patch.dict(os.environ, {"MEMO_SYNC": switch}), mock.patch.object(ms, "load_env"), \
+                mock.patch.object(ms, "push_session") as push:
+            for s in sessions:
+                ms.push_later(s)
+            end = time.monotonic() + 5
+            while ms._later_busy and time.monotonic() < end:
+                time.sleep(0.01)
+            self.assertFalse(ms._later_busy)
+        return [c.args[0] for c in push.call_args_list]
+
+    def test_off_by_default_sends_nothing(self):
+        for switch in ("", "0", "off"):
+            self.assertEqual(self.push_and_wait(session(memos=[]), switch=switch), [])
+
+    def test_on_sends_the_saved_lesson(self):
+        s = session(memos=[memo("good", "x", "2026-11-25T01:00:00.000Z")])
+        self.assertEqual(self.push_and_wait(s, switch="1"), [s])
+
+    def test_same_lesson_waiting_is_sent_once_with_the_last_save(self):
+        gate, sent = threading.Event(), []
+
+        def slow(s):
+            sent.append(len(s["memos"]))
+            gate.wait(5)
+
+        m = memo("good", "x", "2026-11-25T01:00:00.000Z")
+        with mock.patch.dict(os.environ, {"MEMO_SYNC": "1"}), mock.patch.object(ms, "load_env"), \
+                mock.patch.object(ms, "push_session", side_effect=slow):
+            ms.push_later(session(memos=[m]))
+            end = time.monotonic() + 5
+            while not sent and time.monotonic() < end:
+                time.sleep(0.01)
+            for n in (2, 3, 4):                       # 첫 올리기가 느린 동안 자동 저장 세 번
+                ms.push_later(session(memos=[m] * n))
+            gate.set()
+            while ms._later_busy and time.monotonic() < end:
+                time.sleep(0.01)
+        self.assertEqual(sent, [1, 4])
+
+    def test_morning_pull_does_nothing_when_off(self):
+        with mock.patch.dict(os.environ, {"MEMO_SYNC": ""}), mock.patch.object(ms, "load_env"):
+            self.assertEqual(ms.main(["pull", "--if-on", "--if-older", "24"]), 0)
+        self.assertEqual(self.net.requests, [])
 
 
 class SecretTests(Base):

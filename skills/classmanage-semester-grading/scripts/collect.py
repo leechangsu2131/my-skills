@@ -362,6 +362,23 @@ def late_after_grading(out: Path, ev: dict) -> dict[str, list[int]]:
     return late
 
 
+def few_records(roster: list[dict], records: dict) -> list[tuple[int, int, int]]:
+    """근거가 적은 학생 [(번호, 혼자 적힌 기록 수, 여러 학생 함께 기록 수)].
+    여러 학생 이름이 함께 적힌 기록은 누구의 행동인지 알 수 없어(ISSUE-005) 이 학생의 근거 건수에 넣지 않고 따로 센다."""
+    limit = int(setting("FEW_RECORDS", "5"))
+    out = []
+    for s in roster:
+        rs = records.get(s["name"], [])
+        own = sum(1 for r in rs if not r["shared"])
+        if own < limit:
+            out.append((s["no"], own, len(rs) - own))
+    return out
+
+
+def few_label(no: int, own: int, shared: int) -> str:
+    return f"{no}번({own}건" + (f", 여러 학생 함께 {shared}건 별도" if shared else "") + ")"
+
+
 def summary(term: str, ev: dict, roster: list[dict], unmatched: int, unknown_tests: int, late: dict | None = None) -> str:
     start, end = ev["range"]
     subjects = sorted({r["subject"] for rs in ev["records"].values() for r in rs if r["subject"]})
@@ -370,16 +387,15 @@ def summary(term: str, ev: dict, roster: list[dict], unmatched: int, unknown_tes
          f"이름이 명단과 안 맞아 뺀 기록 {unmatched}건", ""]
     L += ["## 학생 × 과목 기록 수", "", "| 번호 | 이름 | " + " | ".join(subjects) + " | 생활 | 단원평가 |",
           "|---" * (len(subjects) + 4) + "|"]
-    few = []
     for s in roster:
         rs = ev["records"].get(s["name"], [])
         c = Counter(r["subject"] for r in rs)
         tests = ev["test_results"].get(s["name"], {})
         cells = [str(c.get(sub, "")) for sub in subjects]
         L.append(f"| {s['no']} | {s['name']} | " + " | ".join(cells) + f" | {c.get('', '')} | {len(tests)} |")
-        if len(rs) < int(setting("FEW_RECORDS", "5")):
-            few.append(f"{s['no']}번({len(rs)}건)")
-    L += ["", f"- 기록이 적은 학생(평어 근거 부족 — 교사 기억·수행평가지로 채울 것): {', '.join(few) or '없음'}", ""]
+    few = [few_label(*x) for x in few_records(roster, ev["records"])]
+    L += ["", f"- 기록이 적은 학생(평어 근거 부족 — 교사 기억·수행평가지로 채울 것. 여러 학생이 함께 나오는 기록은 이 학생의 근거로 세지 않음): "
+              f"{', '.join(few) or '없음'}", ""]
     L += ["## 단원평가", "", "| 시험 | 과목 | 단원 | 제출 | 채점 | 평가 요소 |", "|---|---|---|---|---|---|"]
     for tid, t in sorted(ev["tests"].items()):
         L.append(f"| {tid} | {t['subject']} | {t['semester']}-{t['unit']} | {t['submitted']} | {t['graded']} | {', '.join(x for x in t['topics'] if x)} |")
@@ -437,7 +453,7 @@ def main():
         (folder / f"{s['no']:02d}_{s['name']}.md").write_text(dossier(term, s, ev), encoding="utf-8")
     late = late_after_grading(out, ev)
     (out / "수집_요약.md").write_text(summary(term, ev, roster, unmatched, unknown, late), encoding="utf-8")
-    few = [s["no"] for s in roster if len(records.get(s["name"], [])) < int(setting("FEW_RECORDS", "5"))]
+    few = [no for no, _, _ in few_records(roster, records)]
     print(f"[완료] {out}")
     print(f"  학생별 근거 {len(roster)}개, 기록이 적은 학생 번호: {few or '없음'}")
     for tid, nos in late.items():

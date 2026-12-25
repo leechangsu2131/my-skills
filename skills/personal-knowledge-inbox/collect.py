@@ -505,6 +505,11 @@ def strip_title_tag(title: str) -> str:
     return rest if len(rest) >= 8 else title
 
 
+def blank_my_thought(md: str) -> str:
+    """'내 생각'은 선생님 자리 — AI 가 채워 와도 비운다(ISSUE-015)."""
+    return re.sub(r"^## 내 생각[^\n]*\n.*?(?=^## |\Z)", "## 내 생각\n-\n", md, flags=re.M | re.S)
+
+
 def draft_title(md: str) -> str:
     _fm, body = split_frontmatter(md)
     m = re.search(r"^#\s+(.+)$", body, re.M)
@@ -527,7 +532,7 @@ def summarize(transcript: Path, it: dict, ask=None) -> None:
     draft = data_dir() / "drafts" / f"{it['no']:04d}.md"
     draft.parent.mkdir(parents=True, exist_ok=True)
     md = re.sub(r"^#\s+(.+)$", lambda m: "# " + strip_title_tag(m.group(1).strip()), md, count=1, flags=re.M)
-    draft.write_text(md, encoding="utf-8")
+    draft.write_text(blank_my_thought(md), encoding="utf-8")
     it.update(draft=str(draft), title=draft_title(md), domain=fm.get("domain", ""), note_kind=fm.get("kind", ""),
               sensitive=fm.get("민감", "").lower() == "true", status="대기")
 

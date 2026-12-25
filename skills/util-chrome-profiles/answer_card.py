@@ -462,7 +462,7 @@ class AnswerCard(QWidget):
         self.trial_btn = QPushButton("")   # 작업자가 못 해 본 시험을 반중력이 대신(ISSUE-241)
         self.trial_btn.setAutoDefault(False)
         self.trial_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.trial_btn.setToolTip("작업자가 못 해 봤다고 적은 시험을 이 PC 의 반중력이 시험용 학생 계정으로 해 봅니다. 지우기·합치기는 안 합니다.")
+        self.trial_btn.setToolTip("이 할 일을 이 PC 의 반중력이 대신 해 봅니다(Ctrl+Alt+M). 홈페이지는 시험용 학생 계정만 쓰고, 지우기·합치기는 안 합니다.")
         self.trial_btn.clicked.connect(self._handle_trial_clicked)
         ans_body.addWidget(self.trial_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.handoff_btn = QPushButton("")   # 웹 작업자가 자기 자리에서 못 하는 일을 이 PC 의 코덱스가 이어받기(ISSUE-242)
@@ -878,6 +878,14 @@ class AnswerCard(QWidget):
     def set_trial(self, trial: dict | None) -> None:
         """시험 맡기기 단추만 바꾼다 — 쓰던 답은 그대로."""
         self._set_side_button("trial", self.trial_btn, trial, self._on_trial)
+
+    def press_trial(self) -> bool:
+        """단축키 Ctrl+Alt+M — 떠 있는 카드에 맡기기 단추가 있으면 누른다(ISSUE-247)."""
+        if not self.isVisible() or self._mode != "answer" or self.trial_btn.isHidden():
+            return False
+        if self.trial_btn.isEnabled():
+            self.trial_btn.click()
+        return True
 
     def set_handoff(self, handoff: dict | None) -> None:
         self._set_side_button("handoff", self.handoff_btn, handoff, self._on_handoff)

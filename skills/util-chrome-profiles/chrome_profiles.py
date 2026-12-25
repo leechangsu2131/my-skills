@@ -6396,6 +6396,7 @@ DEFAULT_HOTKEYS = {
     "close_front": "Ctrl+Alt+Backspace",   # 지금 보는 크롬 창 닫기(ISSUE-226)
     "answer": "Ctrl+Alt+A",         # 맨 위 물음 답 카드 열기(ISSUE-184)
     "assign": "Ctrl+Alt+N",         # 한 줄로 일 주기 카드 열기(ISSUE-185)
+    "trial": "Ctrl+Alt+M",          # 카드·앞 창의 할 일을 반중력에 맡기기(M = 맡기기, ISSUE-247)
     "slot_0": "Alt+Shift+0",
     **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
 }
@@ -6417,6 +6418,7 @@ HOTKEY_IDS = {
     "shell_result": 0xB030,
     "shell_list": 0xB031,
     "close_front": 0xB032,
+    "trial": 0xB033,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -21651,6 +21653,9 @@ class Manager(QMainWindow):
         if hid == HOTKEY_IDS["assign"]:   # 한 줄로 일 주기 카드 열기(ISSUE-185)
             self.open_assign_card()
             return
+        if hid == HOTKEY_IDS["trial"]:   # 할 일을 반중력에(ISSUE-247)
+            self.trial_by_hotkey()
+            return
         now = time.time()
         key = self.foreground_key()
         if hid == HOTKEY_IDS["sidebar"]:   # 체크 칸과 함께 바뀌게(toggle_side_bar_setting 이 보이기·숨기기·저장)
@@ -22088,8 +22093,35 @@ class Manager(QMainWindow):
     def _trials_path(self) -> Path:
         return data_dir(SKILL) / "trials.json"
 
+    def trial_items(self, url: str, full: str) -> tuple[str, ...]:
+        """이 답에서 맡길 것 — 못 해 본 시험과, 선생님·PC 몫으로 적힌 '해 보는 일'(ISSUE-247)."""
+        key = next((str(st.get("key") or "") for st in self.windows.values() if url and st.get("chat_url") == url), "")
+        todos = [t.what for t in self.reply_todos(key, None, full) if t.kind in ("teacher", "pc")] if key else []
+        return trial.todo_items(full, todos)
+
+    def trial_covers_all(self, url: str, full: str) -> bool:
+        """그 답의 남은 할 일을 모두 맡겼나 — 정하실 것이 하나라도 있으면 세로줄에서 빼지 않는다."""
+        key = next((str(st.get("key") or "") for st in self.windows.values() if st.get("chat_url") == url), "")
+        left = [" ".join(t.what.split()) for t in self.reply_todos(key, None, full) if t.kind not in ("optional", "settled")] if key else [""]
+        return set(left) <= set(self.trial_items(url, full))
+
+    def trial_by_hotkey(self) -> None:
+        """Ctrl+Alt+M — 떠 있는 답 카드의 할 일, 없으면 앞에 둔 Claude 창의 할 일을 맡긴다. 확인 창이 한 번 뜬다."""
+        card = getattr(self, "answer_card", None)
+        if card is not None and card.press_trial():
+            return
+        hwnd = int((getattr(card, "_item", None) or {}).get("hwnd") or 0) if card is not None and card.isVisible() else self._foreground_hwnd()
+        st = self.windows.get(hwnd) or {}
+        url, full = str(st.get("chat_url") or ""), last_reply_full((self.shown_reply(hwnd) or {}).get("chat")) if st else ""
+        if not url or not full:
+            self.popup.show_text("답 카드를 열어 두거나 Claude 창을 앞에 두고 누르세요.", 4)
+        elif self.trial_button(url, full) is None:
+            self.popup.show_text("맡길 것이 없습니다 — 선생님이 정하실 물음이거나 할 일이 안 적힌 답입니다.", 5)
+        else:
+            self.trial_from_card({"url": url, "reply_full": full, "hwnd": hwnd})
+
     def trial_button(self, url: str, full: str) -> dict | None:
-        return trial.button(trial.untested(full), trial.load(self._trials_path()).get(url), reply_mark(full),
+        return trial.button(self.trial_items(url, full), trial.load(self._trials_path()).get(url), reply_mark(full),
                             bool(url) and getattr(self, "_trial_url", "") == url)
 
     def trial_from_card(self, item: dict) -> dict | None:
@@ -22103,13 +22135,13 @@ class Manager(QMainWindow):
         elif self._code_run_thread and self._code_run_thread.is_alive():
             self.popup.show_text("반중력이 다른 것을 돌리는 중입니다. 끝난 뒤 다시 눌러 주세요.", 4)
         else:
-            self._start_trial(hwnd, url, full, trial.untested(full))
+            self._start_trial(hwnd, url, full, self.trial_items(url, full))
         return self.trial_button(url, full)
 
     def _start_trial(self, hwnd: int, url: str, full: str, items: tuple[str, ...]) -> None:
         key = self.windows[hwnd]["key"]
         repo, label = self.group_repo(key) or MY_SKILLS_REPO, self.label(hwnd)
-        block = {"title": "반중력에 시험 맡기기", "lang": "시험용 학생 계정(1427)만 · 지우기·합치기 안 함",
+        block = {"title": "반중력에 맡기기", "lang": "홈페이지는 시험용 학생 계정(1427)만 · 지우기·합치기 안 함",
                  "code": "\n".join(f"{n}. {x}" for n, x in enumerate(items, 1))}
         cli_label = code_run.cli_display_name([code_run.ANTIGRAVITY], "")
         dlg = code_run.make_preview_dialog(self, block, repo, cli_label, [])
@@ -22143,7 +22175,7 @@ class Manager(QMainWindow):
         trial.save(self._trials_path(), url, {k: payload[k] for k in ("mark", "label", "cli_label", "repo", "code")} | {"ok": ok, "why": why, "output": out})
         said = f"해 봄 {trial.summary(out)}" if ok else f"못 함({why})"
         confirm_signal(241, f"시험 맡기기 끝: {payload['label']} — {said}", cooldown=0)
-        self.popup.show_text(f"🤖 {payload['label']} 시험 {said} — 답 카드에서 결과 보기", 6)
+        self.popup.show_text(f"🤖 {payload['label']} {said} — 답 카드에서 결과 보기", 6)
         card = getattr(self, "answer_card", None)
         if card is not None and (getattr(card, "_item", None) or {}).get("url") == url:
             card.set_trial(self.trial_button(url, payload["full"]))
@@ -22157,6 +22189,10 @@ class Manager(QMainWindow):
         dlg.activateWindow()
         if dlg.exec() == QDialog.DialogCode.Accepted and getattr(dlg, "send_requested", False):
             self.reply_from_dashboard(hwnd, trial.message(output), url)
+        if ok and trial.all_good(output):   # 해 본 것이 모두 됐고 결과도 보셨다 — 세로줄에서 뺀다(ISSUE-247)
+            full = last_reply_full((self.shown_reply(hwnd) or {}).get("chat")) if hwnd in self.windows else ""
+            if full and row.get("mark") == reply_mark(full) and self.trial_covers_all(url, full):
+                self._put_away_todo({"key": self.windows[hwnd]["key"], "name": row.get("label"), "reply_full": full})
         if not ok:
             trial.save(self._trials_path(), url, None)   # 까닭을 보셨으니 다시 맡길 수 있게
 

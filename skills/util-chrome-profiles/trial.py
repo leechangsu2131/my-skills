@@ -41,20 +41,43 @@ def untested(full: str) -> tuple[str, ...]:
     return tuple(out[:MAX_ITEMS])
 
 
+# 정하는 일·손으로 할 일은 맡겨도 못 한다 — 단추를 띄우지 않는다(ISSUE-247)
+_DECIDE_RE = re.compile(r"\?|정해|골라|고르|미정|결정|알려\s*(?:주|줄)|사진을?\s*(?:찍|보내)|비밀번호|잠기|잠김|합칠까요|전해\s*주|맡겨|\bpull\b")
+
+# 학생 기록을 읽어야 하거나 되돌릴 수 없는 일은 바깥 AI 에 보내지 않는다 — 한 줄이라도 있으면 그 답은 통째로(179 의 '기록이 적은 학생')
+_KEEP_RE = re.compile(r"학생[^.\n]{0,20}(?:기록|이름|명단|평가|상담|성적)|(?:기록|이름|명단|평가|상담|성적)[^.\n]{0,12}학생|생활기록|생기부|명렬|학부모|나이스|NEIS|에듀파인|상신|발송|결제|계좌", re.I)
+
+
+def todo_items(full: str, todos=()) -> tuple[str, ...]:
+    """맡길 것 — 작업자가 못 해 본 시험 + 선생님께 부탁한 '해 보는 일'(ISSUE-247, 176 의 '창이 뜨는지 봐 주세요')."""
+    if any(_KEEP_RE.search(str(t or "")) for t in (*untested(full), *todos)):
+        return ()
+    out = list(untested(full))
+    for text in todos:
+        text = " ".join(str(text or "").split())
+        if text and not _DECIDE_RE.search(text) and text not in out:
+            out.append(text)
+    return tuple(out[:MAX_ITEMS])
+
+
 def build_prompt(items, full: str, repo: Path | str, group: str, who: str) -> str:
     python = Path(sys.executable).with_name("python.exe")   # 그냥 python 은 다른 가상 환경이라 도구가 안 돌았다(12-25 실제 시험)
     foreman = f'& "{python}" -X utf8 "{FOREMAN}"'
     todo = "\n".join(f"{n}. {x}" for n, x in enumerate(items, 1))
     return f"""저장소 위치: {repo}
-작업자({who})가 자기 자리에서는 못 해 본 시험을 이 PC 에서 대신 해 줘. 고치는 일이 아니라 해 보고 본 대로 적는 일이야.
+작업자({who})가 못 해 봤거나 선생님께 부탁한 확인을 이 PC 에서 대신 해 줘. 고치는 일이 아니라 해 보고 본 대로 적는 일이야.
 
-## 해 볼 것 (작업자가 못 해 봤다고 적은 문장)
+## 해 볼 것
 {todo}
 
 ## 하는 법
 - 먼저 `{FOREMAN.parent / 'references' / 'look.md'}` 를 읽어.
 - 이미 main 에 합쳐진 웹 화면: `{foreman} look <운영 주소> --account 1427 --click "…"` 로만 열어. 운영 주소는 `{foreman} knowhow {group}` 에 적힌 것만 쓰고 짐작하지 마.
 - 아직 안 합쳐진 것: 저장소 폴더의 가지를 바꾸지 말고, 임시 폴더에 `git worktree add --detach <임시 폴더> origin/<가지>` 로 받아 그 안에 있는 시험이나 로컬 화면으로 해 봐. 끝나면 네가 만든 그 임시 폴더만 `git worktree remove`.
+- '합친 뒤'라고 적힌 것은 정말 합쳐졌는지부터 봐(`git fetch` 뒤 `gh pr view <번호>` 나 `git log origin/main`). 아직이면 그 가지로 해 보고 '아직 안 합쳐짐'도 적어.
+- 이 PC 에서 도는 프로그램(수업 비서 등)은 저장소에 있는 시험(`skills/<스킬>/checks/`)부터. 없으면 임시 데이터 폴더와 빈 포트로 따로 켜고, 이미 켜져 있던 프로그램은 끄거나 다시 켜지 마.
+- 키보드·단추는 안 보이는 크롬(headless)으로 눌러 봐. 선생님 화면을 앞으로 꺼내지 마.
+- 태블릿 화면은 흉내(look 의 기본)로 보고 '흉내로 봄'이라고 적어. 진짜 기기·소리·카메라가 있어야만 아는 것은 ⏳.
 
 ## 하지 말 것
 - 계정은 시험용 학생(1427)만. 선생님 계정(`--teacher`)이나 다른 학생 계정이 있어야 하면 하지 말고 ⏳ 로 적어.
@@ -103,9 +126,14 @@ def outcome(code: int | None, output: str) -> tuple[bool, str]:
     return ok, why
 
 
+def all_good(output: str) -> bool:
+    """해 본 것이 모두 됐나 — 그러면 그 할 일은 끝난 것."""
+    return bool(re.fullmatch(r"✅\d+", summary(output)))
+
+
 def message(output: str) -> str:
     """대화에 보낼 글."""
-    return ("네가 못 해 본 시험을 교사 PC 의 반중력이 시험용 학생 계정으로 대신 해 본 결과야. ❌ 가 있으면 까닭을 찾아 고치고, "
+    return ("네가 못 해 봤거나 선생님께 부탁한 확인을 교사 PC 의 반중력이 대신 해 본 결과야. ❌ 가 있으면 까닭을 찾아 고치고, "
             "⏳ 는 아직 안 해 본 것으로 남겨 둬.\n\n" + "\n".join(report_lines(output)))
 
 
@@ -130,7 +158,7 @@ def save(path: Path, url: str, row: dict | None) -> None:
 def button(items, row: dict | None, mark: str, running: bool) -> dict | None:
     """답 카드 단추 {text, enabled}. 할 것도 결과도 없으면 None. 다른 답이 온 뒤의 옛 결과는 안 보인다."""
     if running:
-        return {"text": "🤖 반중력이 시험하는 중…", "enabled": False}
+        return {"text": "🤖 반중력이 해 보는 중…", "enabled": False}
     if row and row.get("mark") == mark:
-        return {"text": f"🤖 해 봄 {summary(row.get('output', ''))} — 결과 보기" if row.get("ok") else "🤖 시험 못 함 — 까닭 보기", "enabled": True}
-    return {"text": f"🤖 반중력에 시험 맡기기 ({len(items)})", "enabled": True} if items else None
+        return {"text": f"🤖 해 봄 {summary(row.get('output', ''))} — 결과 보기" if row.get("ok") else "🤖 못 함 — 까닭 보기", "enabled": True}
+    return {"text": f"🤖 반중력에 맡기기 ({len(items)})", "enabled": True} if items else None

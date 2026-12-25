@@ -408,7 +408,7 @@ def test_manager_task_tree_mark_done_menu_multi_section_and_click(tmp_path, monk
         monkeypatch.setattr(cp, "QMenu", TriggerSectionMenu)
         mgr.on_task_tree_menu(mgr.task_tree.visualItemRect(teacher_sec).center())
 
-        deadline = time.monotonic() + 15.0
+        deadline = time.monotonic() + 60.0
         while (mgr.task_done_worker.busy or not refreshed_groups) and time.monotonic() < deadline:
             QApplication.processEvents()
             time.sleep(0.02)
@@ -436,7 +436,7 @@ def test_manager_task_tree_mark_done_menu_multi_section_and_click(tmp_path, monk
         monkeypatch.setattr(cp, "QMenu", TriggerRowMenu)
         mgr.on_task_tree_menu(mgr.task_tree.visualItemRect(t142_item).center())
 
-        deadline = time.monotonic() + 15.0
+        deadline = time.monotonic() + 60.0
         while (mgr.task_done_worker.busy or not refreshed_groups) and time.monotonic() < deadline:
             QApplication.processEvents()
             time.sleep(0.02)

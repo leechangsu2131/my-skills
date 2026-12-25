@@ -124,6 +124,16 @@ t('목록에 글자 단축키와 지금 쓰는 키가 함께 보임', () => {
   const all = shown.join('\n');
   for (const word of ['📣 신고·제안', 'PageUp', '+  −', 'Enter', 'Esc']) assert.ok(all.includes(word), word);
 });
+t('한쪽 Shift 의 뗌이 빠져도 다음에 Shift 하나로는 안 열림 (윈도우)', () => {
+  for (const [lost, sent] of [['ShiftLeft', 'ShiftRight'], ['ShiftRight', 'ShiftLeft']]) {
+    const h = makeBrowserShortcutHarness();
+    bothShifts(h);
+    h.release(sent);            // lost 의 keyup 은 오지 않는다
+    h.menu().open = false;      // Esc 로 닫음
+    h.press({ code: sent, shiftKey: true });
+    assert.strictEqual(h.menu().open, false, lost);
+  }
+});
 t('Shift 하나만, 또는 하나씩 떼었다 누르면 안 열림', () => {
   const h = makeBrowserShortcutHarness();
   h.press({ code: 'ShiftLeft', shiftKey: true }); h.press({ code: 'KeyG', shiftKey: true }); h.release('ShiftLeft');

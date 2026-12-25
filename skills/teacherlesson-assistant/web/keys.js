@@ -41,6 +41,7 @@
     info.style.cssText += ';white-space:pre-line';
     menu.appendChild(info);
     if (!menu.open) menu.showModal();
+    shifts.clear();   // 윈도우는 양쪽을 함께 누르면 한쪽 뗌을 안 보낼 때가 있다 — 남겨 두면 다음에 Shift 하나만 눌러도 열린다
     menu.focus();   // 글칸에 커서를 두지 않아 누른 글자가 적히지 않는다
   };
 

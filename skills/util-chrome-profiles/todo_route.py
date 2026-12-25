@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
@@ -93,6 +94,19 @@ def form_rows(full: str) -> list[tuple[str, str, str]] | None:
             break
         rows.append((re.sub(r"\s", "", m[1]).lower(), _plain(m[2] or ""), line))
     return rows
+
+
+def left_text(t: Todo) -> str:
+    """세로줄에 보일 글. 합치기·전하기·PC 도 아직은 선생님이 시키셔야 하므로(3단계 전) 무엇인지 앞에 붙인다."""
+    return t.what if t.kind == "teacher" else f"{LABEL[t.kind]}: {t.who + ' ' if t.who else ''}{t.what}"
+
+
+def form_left(full: str) -> list[str] | None:
+    """`[할 일]` 묶음에 남은 일들(없음·봐도 됨 빼고). 묶음이 없거나 줄을 하나도 못 읽었으면 None(예전 방식으로 본다)."""
+    rows = form_rows(str(full or "")[-4000:])
+    if not rows:
+        return None
+    return [text if word == "선생님" else _plain(line) for word, text, line in rows if word not in ("없음", "봐도됨") and _plain(line)]
 
 
 def items(full: str) -> list[tuple[str, str, str]]:
@@ -234,7 +248,26 @@ def route(full: str, me: str = "", names=(), states: dict | None = None) -> list
     return out
 
 
+@functools.lru_cache(maxsize=512)
+def route_cached(full: str, me: str, names: frozenset, states: tuple) -> tuple[Todo, ...]:
+    """화면이 3초마다 부르는 길 — 같은 답을 다시 나누지 않는다. states = ((ref, 상태), …)."""
+    return tuple(route(full, me, names, dict(states)))
+
+
+def wanted_refs(full: str, me: str, names) -> list[tuple[str, str]]:
+    """상태를 물어볼 번호 — 합칠 것으로 나온 것만."""
+    todos = route_cached(full, me, frozenset(names), ())
+    return [r for r in refs_in(full[-4000:]) if any(r in refs_in(t.what + t.line) or t.kind == "merge" for t in todos)]
+
+
 # ───── 실제 상태 묻기 (읽기 전용) ─────
+PR_GROUPS = ("깃허브",)   # 다른 그룹의 '#12' 는 이 저장소 PR 이 아니다
+
+
+def can_ask(group: str, ref: tuple[str, str]) -> bool:
+    return group in (merge_watch.PROJECTS if ref[0] == "MR" else PR_GROUPS)
+
+
 def _when(value: str) -> str:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone().strftime("%m-%d %H:%M")
 
@@ -247,17 +280,18 @@ def _gitlab_open(req, timeout=15):
 
 def ref_state(group: str, ref: tuple[str, str]) -> str:
     """'12-25 15:54 합쳐짐' · '닫힘' · '열림' · ''(못 물어봄). 확인 못 한 것을 끝났다고 하지 않는다."""
+    if not can_ask(group, ref):
+        return ""
     try:
         if ref[0] == "MR":
-            project = merge_watch.PROJECTS.get(group)
-            if not project:
-                return ""
+            project = merge_watch.PROJECTS[group]
             row = merge_watch.fetch_mr(project, int(ref[1]), opener=_gitlab_open)
             state = row["state"]
             at = datetime.fromtimestamp(row["merged_at"]).strftime("%m-%d %H:%M ") if row["merged_at"] else ""
         else:
             done = subprocess.run(["gh", "pr", "view", ref[1], "--json", "state,mergedAt"], cwd=Path(__file__).resolve().parent,
-                                  capture_output=True, text=True, encoding="utf-8", timeout=15, check=True)
+                                  capture_output=True, text=True, encoding="utf-8", timeout=15, check=True,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             row = json.loads(done.stdout)
             state, at = row["state"].lower(), _when(row["mergedAt"]) + " " if row.get("mergedAt") else ""
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
@@ -279,8 +313,7 @@ def read_all(call=None, state_of=ref_state) -> list[dict]:
             asks = str(card.get("ask_short") or card.get("ask_text") or "") if card.get("kind") == "ask" else ""
             replies.append((group, str(card.get("name") or ""), str(said[-1].get("full") or said[-1].get("text") or ""), asks))
     # 합칠 것으로 나온 답의 번호만 묻는다
-    wanted = list(dict.fromkeys((g, r) for g, me, full, _ in replies for r in refs_in(full[-4000:])
-                                if any(r in refs_in(t.what + t.line) or t.kind == "merge" for t in route(full, me, names))))
+    wanted = list(dict.fromkeys((g, r) for g, me, full, _ in replies for r in wanted_refs(full, me, names)))
     with ThreadPoolExecutor(max_workers=4) as pool:
         states = dict(zip(wanted, pool.map(lambda w: state_of(*w), wanted)))
     rows = []

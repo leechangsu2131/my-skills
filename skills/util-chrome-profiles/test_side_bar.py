@@ -1244,7 +1244,7 @@ def test_ask_rows_oldest_first_and_limit():
         })
         since[url] = float(200 - i * 10)   # i=9 가 가장 오래 기다림(110), i=0 이 가장 최근(200)
     groups = [{"name": "개발", "cards": cards}]
-    rows, more = ask_rows(groups, waiting=["https://claude.ai/chat/9"], snoozed={"https://claude.ai/chat/8": 500.0}, since=since, now=100.0)
+    rows, more = ask_rows(groups, waiting=["https://claude.ai/chat/9"], snoozed={"https://claude.ai/chat/8": 500.0}, since=since, now=100.0, limit=8)
     assert len(rows) == 8 and more == 1   # 10개 중 snoozed 1개 제외 → 9개 → 8줄 + 외 1
     assert rows[0]["url"] == "https://claude.ai/chat/7"   # 가장 오래된(130) 대기 아닌 줄
     assert rows[0]["text"] == "? 167 대화 7"              # ask_text 없으면 대화 제목

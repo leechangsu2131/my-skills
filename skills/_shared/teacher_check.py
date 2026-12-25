@@ -60,10 +60,13 @@ def load_results(path: Path) -> dict:
 
 
 def code_rev(skill: str, root: Path = ROOT) -> str:
-    """그 스킬을 마지막으로 바꾼 커밋 — 이게 바뀌면 다시 시험한다."""
-    res = subprocess.run(["git", "log", "-1", "--format=%h", "--", f"skills/{skill}"], cwd=root, capture_output=True,
-                         text=True, encoding="utf-8", timeout=20, creationflags=_NO_WINDOW)
-    return res.stdout.strip()
+    """그 스킬을 마지막으로 바꾼 커밋 — 이게 바뀌면 다시 시험한다. 못 읽으면 ''(모름): 같은 판으로 안 치고 시험은 돌린다(ISSUE-249)."""
+    try:
+        res = subprocess.run(["git", "log", "-1", "--format=%h", "--", f"skills/{skill}"], cwd=root, capture_output=True,
+                             text=True, encoding="utf-8", timeout=60, creationflags=_NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):   # git 이 느리거나 없음 — 12-25 12:40 20초 시간 초과로 시험을 못 돌렸음
+        return ""
+    return res.stdout.strip() if res.returncode == 0 else ""
 
 
 def run_check(name: str, check: dict, root: Path = ROOT) -> dict:

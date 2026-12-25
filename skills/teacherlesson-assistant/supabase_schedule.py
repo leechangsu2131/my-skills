@@ -485,7 +485,15 @@ def _progress_unlocked(action: str, body: dict) -> dict:
         if not candidates:
             return {"status": "error", "message": "완료할 예정 슬롯을 찾지 못했어요."}
         _patch(SLOTS, candidates[0]["id"], {"status": "done"})
-        return {"status": "success", "updated": 1, "message": "Supabase에서 수업 완료를 기록했어요."}
+        return {"status": "success", "updated": 1, "message": "수업 완료를 기록했어요."}
+
+    if action == "undone":  # '이 차시 완료' 되돌리기: 그 한 칸이 done 일 때만 planned 로
+        if not slot_id:
+            return {"status": "error", "message": "되돌릴 칸을 알 수 없어요."}
+        if not any(s.get("id") == slot_id and s.get("status") == "done" for s in slots):
+            return {"status": "error", "message": "완료로 표시된 칸이 아니라 되돌리지 않았어요."}
+        _patch(SLOTS, slot_id, {"status": "planned"})
+        return {"status": "success", "updated": 1, "message": "완료 표시를 되돌렸어요."}
 
     if action == "push":
         try:

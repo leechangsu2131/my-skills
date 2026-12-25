@@ -17,7 +17,10 @@
 - **BIOS 들어가기**: 바탕화면 `바이오스 진입(재시작).lnk`(관리자 실행 체크됨) 더블클릭 = `shutdown -r -fw -t 1`. 직접 칠 때는 관리자 명령 프롬프트에서 `shutdown -r -fw -t 1`(취소 `shutdown -a`, `-t 60` = 1분 뒤). 부팅 중 Del 키 연타보다 쉽다.
 - **BIOS(Gigabyte)**: Settings → Platform Power → **ErP = Disabled**(켜져 있으면 끈 상태에서 랜카드 전원이 끊김), Wake on LAN = Enabled(있으면). 스마트 플러그 방식이면 **AC BACK = Always On**. `LAN PXE`(Boot Option ROM)는 네트워크 부팅이라 WoL 과 무관 — 꺼 둔다.
 - **Windows**(관리자, 확인 2026-12-12): 랜카드 고급 속성 '매직 패킷 웨이크 온'·'웨이크 온 랜 종료' = 사용, `powercfg /devicequery wake_armed` 에 Realtek 있음, **빠른 시작 끔**(`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power` `HiberbootEnabled=0`). 우클릭 'PowerShell 에서 실행'은 관리자가 아니라 HKLM 이 안 바뀐다 — 확인 창이 안 뜨면 적용 안 된 것.
-- **깨우는 쪽**: MC-G500 은 WoL 이 **없다**(선생님 확인 12-12). 임시: ipTIME **N704** 를 뒤에 물린다 — MC-G500 LAN → N704 WAN, PC → N704 LAN. N704 에서 WoL(PC MAC 등록)·DDNS·원격 관리를 켜고, MC-G500 에서 N704 로 DMZ(또는 포트 전달). 설정은 9222 Chrome 으로 ChatGPT·안티그래비티에 `delegate.py run --full` 로 맡길 예정. 관리자 비밀번호는 `.env` `UTIL_ROUTER__IPTIME_USER`·`UTIL_ROUTER__IPTIME_PASS`·`UTIL_ROUTER__HELLO_PASS`. 오래 쓸 길은 **스마트 플러그 + AC BACK Always On**(플러그 껐다 켜면 PC 켜짐). 다른 길: 집 안 늘 켜진 기기(라즈베리 파이·남는 안드로이드)에서 매직 패킷.
+- **깨우는 쪽**(12-26, N704 없이): 폰의 깨우기 앱 → 집 공인 주소(공개 저장소라 여기 안 적음 — `내 문서\my-skills-data\remote-pc\폰으로-깨우기.md`) UDP **40009** → MC-G500 포트포워드(고급 설정 → NAT/라우터 관리) → `192.168.200.101:9`. 집 와이파이에서는 `192.168.200.255:9`. MAC 은 위 표.
+  - 이 공유기에는 PC 주소 고정(DHCP 예약)·ARP 고정·WoL 메뉴가 없다. **안 깨면 볼 차례**: ① 집 와이파이에서 되나(되면 PC 는 멀쩡) ② PC 주소가 아직 192.168.200.101 인가 ③ 공인 주소가 바뀌었나 ④ 잠든 지 오래라 공유기가 PC 를 잊었나(막 재웠을 땐 되고 한참 뒤 안 되면 이것 — 집에 늘 켜진 기기에서 보내거나 스마트 플러그).
+  - 깨어나면 매니저가 폰이 깨운 것인지 보고 원격을 켠다. 60분 안 쓰면 다시 잠들게 둔다(util-chrome-profiles ISSUE-253).
+  - 예비: ipTIME N704 를 뒤에 물리기(WoL·DDNS 있음), **스마트 플러그 + AC BACK Always On**. 공유기 비밀번호는 `.env` 의 `UTIL_ROUTER__…`.
 - 절전: 작업반장이 도는 동안은 **끔**(`powercfg /change standby-timeout-ac 0` — 자면 매니저 자동 승인·작업반장·원격 세션이 다 멈춤). 일 없는 날만 켠다. 대기 상태에서 깨우기가 종료 상태보다 잘 된다.
 
 ## 2. 부팅 뒤 사람 손이 가는 것 없애기
@@ -47,7 +50,8 @@
 - [x] 외출 중 작업반장 반복 첫 시험(1바퀴 성공, 2바퀴 도중 꺼짐 → ISSUE-004)
 - [x] `.env`에 구글 비밀번호(`UTIL_AI_DELEGATE__GOOGLE_PW`, 학교 계정 공통) → 안티그래비티 161·171·172·174, ChatGPT 176·a0105·hansoyeon080·iloveyou0828·tlsgks 등록(12-12~13). 174 ChatGPT 는 전화번호 확인이라 ×. 개인 지메일 ChatGPT 창은 자동화에 페이지가 안 보여 교사가 직접 누름.
 - [x] ChatGPT changsu423 로그인(12-13, 직접 누름)
-- [ ] N704 연결 + 공유기 `.env` 3개 → 설정을 ChatGPT·안티그래비티에 맡기기(Claude Code는 감독)
+- [x] 공유기 포트 전달(12-26, N704 없이)
+- [ ] 폰으로 실제로 깨워 보기: 막 재운 뒤 한 번, 30분 넘게 잔 뒤 한 번
 - [ ] 안티그래비티 계정 나누기 시험(`add agy`)
 - [ ] 재부팅 한 번: 자동 로그인 → 시작프로그램 → 폰 Code 탭에 `home-pc`가 보이는지
 - [ ] Chrome 원격 데스크톱 설치(PC·폰), 스마트 플러그(+AC BACK)

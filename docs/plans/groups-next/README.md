@@ -48,7 +48,6 @@
 ## 4. 깃허브(my-skills)
 
 - 열린 PR 없음(12-25 13:10). #296~#299 합침. 바퀴는 반중력 다른 계정으로 돌려도 됨 — 지시서 본보기 `data_dir("util-ai-delegate")/prompts/github-round-1225.md`, 한 바퀴에 그 계정 주간 몫의 약 43%p.
-- 작업반장 도구 문제 둘 고치기 🤖: ISSUE-068.
 - **실제 자료 확인 2건** 👀🤖 총괄이 선생님과: ① 지도서 한 단원으로 `update_sheet_page_ranges.py` 미리보기(맞으면 `--apply`) ② `collect.py` 를 돌려 '0건, 여러 학생 함께 N건'인 학생이 이상하게 많은지(이름 칸 꼬리말 때문일 수 있음). 학생 기록이라 반중력에는 안 맡김.
 - `teacherlesson-workspace` README 의 `sync_semester2.py --apply` 에 '완료 표시·메모를 덮어씀' 경고 넣기 🤖.
 - 178(15:40)·195(15:30)는 사용량이 풀린 뒤 다음 일.

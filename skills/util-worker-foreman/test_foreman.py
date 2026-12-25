@@ -1063,6 +1063,72 @@ def test_same_task_new_chat_uses_subject_not_passing_mentions():
     assert "U1212-3" in fm.same_task_new_chat(d, "U1212-3 SPY 업종 대안 조사")
 
 
+def test_standing_task_number_needs_same_skill():
+    """ISSUE-068: S8 은 늘 같은 번호, ISSUE 번호는 스킬마다 따로 — 스킬이 다르면 다른 일."""
+    d = {"url": fm.NEW_CHAT, "new_why": "다른 스킬", "text": "S8 …", "subject": "S8 teacherlesson-guide 다음 일"}
+    prev = "S8 classmanage-semester-grading ISSUE-005 · #297"
+    assert fm.same_task_new_chat(d, prev) == ""
+    assert fm.same_task_new_chat({**d, "subject": "S8 다음 일"}, prev) == ""
+    assert "S8" in fm.same_task_new_chat({**d, "subject": "S8 classmanage-semester-grading 이어서"}, prev)
+    assert fm.same_task_new_chat({**d, "subject": "teacherlesson-guide ISSUE-005"}, prev) == ""
+    assert "ISSUE-005" in fm.same_task_new_chat({**d, "subject": "ISSUE-005 이어서"}, prev)   # 스킬을 모르면 전처럼 막음
+
+
+@pytest.mark.parametrize("final, sent, log_has", [
+    ("📌 162 (x): '검토' 첫 메시지를 보냈습니다 — 답이 시작되면", True, "→ ✉ 📌 162"),
+    ("📌 보내지 못해 세로줄 '적어 둔 일'에 남겼습니다 — 검토해", True, "→ 📌 보내지 못해"),
+    ("📌 162 (x): '검토' 맡기지 못함 — 입력칸 못 찾음 · 글은 안 넣음", False, "글은 안 넣음"),
+    ("새 대화 건너뜀 — 프로젝트 모름", False, "글은 안 넣음"),
+])
+def test_waiting_new_chat_is_marked_then_settled(tmp_path, monkeypatch, capsys, final, sent, log_has):
+    """ISSUE-068: 매니저가 맡아 둔 글은 보냄으로 적고, 결과가 나오면 drafts.md·sent.log 를 고쳐 적는다."""
+    s = state() | {"log": []}
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(fm.DRAFTS_HEAD + f"\n## 162\n- 프로필: Profile 2\n- 대화: {fm.NEW_CHAT}\n- 제목: 검토\n- 새 대화인 까닭: 다른 일\n- 까닭: 규칙\n"
+                      f"- 승인: {fm.approved_mark()}\n\n```글\n검토해 주세요.\n```\n", encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "mark_teacher", lambda c: c)
+    monkeypatch.setattr(fm, "wait_result", lambda h, q, _t, real=fm.wait_result: real(h, q, 0.01))
+    monkeypatch.setattr(fm.time, "sleep", lambda _s: None)
+    hwnd = fm.find_card(s, "162")["hwnd"]
+    def call(m, _p, body=None):
+        if m == "POST":
+            s["log"].append({"seq": 5, "hwnd": hwnd, "text": "📌 162: 새 대화로 맡기기 — (30분까지 기다림)", "done": False})
+        return s
+    monkeypatch.setattr(fm, "call", call)
+    fm.cmd_send(["162"])
+    read = lambda: fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]
+    assert "다시 보내지 않는다" in capsys.readouterr().out and read()["sent"]
+    assert fm.settle_waiting() == {"Profile 2"} and read()["sent"]          # 아직 — 그대로 두고 기다리는 중으로 알림
+    s["log"] += [{"seq": 6, "hwnd": 999, "text": "📌 다른 창: 첫 메시지를 보냈습니다", "done": True},
+                 {"seq": 7, "hwnd": hwnd, "text": "🔐 162 — 한 번 허용", "done": True}]
+    assert fm.settle_waiting() == {"Profile 2"}
+    s["log"].append({"seq": 8, "hwnd": hwnd, "text": final, "done": True})
+    assert fm.settle_waiting() == set()
+    log = (tmp_path / "sent.log").read_text(encoding="utf-8")
+    assert read()["sent"] is sent and log_has in log and "⏳" not in log
+    assert "⏳" not in drafts.read_text(encoding="utf-8")
+
+
+def test_wait_does_not_call_held_message_finished(tmp_path, monkeypatch, capsys):
+    """ISSUE-068: 매니저가 아직 들고 있는 글이면 앞 대화의 답을 '끝난 작업자'로 알리지 않는다."""
+    s = state() | {"log": []}
+    drafts = tmp_path / "drafts.md"
+    now = f"{datetime.now():%m-%d %H:%M}"
+    drafts.write_text(fm.DRAFTS_HEAD + f"\n## 162\n- 프로필: Profile 2\n- 대화: {fm.NEW_CHAT}\n- 승인: [x]\n"
+                      f"- 보냄: {now} — ⏳ 매니저가 기다리는 중 (창 1 · 기록 4 · {now})\n\n```글\n검토\n```\n", encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: s)
+    monkeypatch.setattr(fm, "WAIT_SETTLE", 0)
+    monkeypatch.setattr(fm, "WAIT_POLL", 0)
+    monkeypatch.setattr(fm, "idle_section", lambda *_a: [])
+    monkeypatch.setattr(fm, "_recent", lambda *_a: {})
+    fm.cmd_wait(["--max", "0.002"])
+    assert "끝난 작업자가 없습니다" in capsys.readouterr().out
+
+
 def test_idle_lists_stopped_account_once_usage_is_back(tmp_path, monkeypatch):
     """ISSUE-050: 멈췄다가 사용량이 다시 찬 계정(⏸ '풀림 — 열고 이어서')도 노는 계정 — 전엔 빠져 166 이 놀았음.
     아직 사용량 대기(pause)인 계정은 그대로 뺀다."""

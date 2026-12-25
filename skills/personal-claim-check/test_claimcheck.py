@@ -27,3 +27,10 @@ def test_worst_looks_only_ahead():
     _, _, worst, _ = cc.count_after(f, "x", "c < 95", 2, 5)
     assert round(worst.iloc[1], 1) == -22.2                 # 90 → 앞으로 이틀 안 최저 70
     assert worst.iloc[3] == 0                               # 그 뒤로 오르기만 함
+
+
+def test_report_pages_and_find():
+    text = cc.mark_pages(["표지\nCONFIDENTIAL\n", "둘째 쪽\nprice   war here\n"])
+    assert text.count("=== p") == 2
+    assert cc.find_in_pages(text, "price +war") == [(2, "price war here")]
+    assert cc.find_in_pages(text, "confidential")[0][0] == 1

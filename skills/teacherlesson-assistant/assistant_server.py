@@ -45,6 +45,7 @@ import feedback  # noqa: E402  (📣 신고·제안)
 import ment  # noqa: E402  (학생 대응 멘트 도우미, T106)
 import school_info  # noqa: E402  (급식·날씨 한 줄, T109)
 import schedule_panel  # noqa: E402  (일정·할 일 칸, T107)
+import self_update  # noqa: E402  (새 판이면 스스로 다시 켜기)
 import transcribe  # noqa: E402  (받아쓰기 사전 파일 이름·읽기, T111)
 import submissions  # noqa: E402  (제출 확인표, T108)
 
@@ -836,7 +837,14 @@ def progress(action: str, body: dict) -> dict:
 
 # ──────────────────────────── HTTP ────────────────────────────
 
-class Handler(BaseHTTPRequestHandler):
+UPDATER = self_update.Updater(
+    SKILL_DIR, supervised="--child" in sys.argv,
+    phone_active=lambda: _PHONE_SHARE is not None and _PHONE_SHARE.status().get("active"),
+    preparing=lambda: prepare_status().get("running"))
+
+
+class Handler(self_update.Tracked, BaseHTTPRequestHandler):
+    updater = UPDATER
     server_version = "LessonAssistant/1"
 
     def log_message(self, fmt, *args):  # 녹음 조각 요청이 많아 조용히
@@ -985,6 +993,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (WEB / "agenda.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/keys.js":
             return self._send(200, (WEB / "keys.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/update.js":
+            return self._send(200, (WEB / "update.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/api/version":
+            return self._json(UPDATER.version())
         if url.path == "/feedback.js":
             return self._send(200, (WEB / "feedback.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/stt_words.js":
@@ -1156,6 +1168,13 @@ class Handler(BaseHTTPRequestHandler):
                 result = save_audio(q, raw)
                 return self._json(result, 409 if result.get("code") == "gap" else 200)
             body = json.loads(raw.decode("utf-8") or "{}")
+            if url.path == "/api/restart":
+                result = UPDATER.restart(body.get("force") is True)
+                self._json(result)
+                if result["status"] == "success":   # 답을 다 보낸 뒤에 서버를 닫는다
+                    self.wfile.flush()
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
             if url.path == "/api/lesson-analysis":
                 return self._json(lesson_analysis_api.analyze(body))
             if url.path == "/api/recording-session":
@@ -1761,6 +1780,8 @@ class _Server(ThreadingHTTPServer):
 
 
 def main() -> None:
+    if self_update.wants_supervisor(sys.argv[1:]):
+        sys.exit(self_update.supervise(sys.argv[1:], str(SKILL_DIR / "assistant_server.py")))
     cfg = load_config()
     FLOWS.mkdir(parents=True, exist_ok=True)
     UNITS.mkdir(parents=True, exist_ok=True)
@@ -1772,12 +1793,17 @@ def main() -> None:
     if "--open" in sys.argv:
         day_arg = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--date=")), "")
         open_window(url + (f"?date={date.fromisoformat(day_arg).isoformat()}" if day_arg else ""), "left", cfg)
+    self_update.watch_parent(sys.argv, server.shutdown)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         phone_share_stop()
+    if UPDATER.restarting:
+        server.server_close()
+        UPDATER.drain()
+        sys.exit(self_update.RESTART_CODE)
 
 
 if __name__ == "__main__":

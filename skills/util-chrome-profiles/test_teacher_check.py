@@ -65,6 +65,35 @@ def test_passed_is_kept_until_code_changes(tmp_path, monkeypatch):
     assert ran == [1]
 
 
+def test_check_runs_even_when_git_revision_times_out(tmp_path, monkeypatch):
+    """ISSUE-249: git log 가 시간 초과여도 시험은 돌리고, 판 번호 ''(모름)은 같은 판으로 안 쳐 다음에 다시 시험한다."""
+    root = _repo(tmp_path, 'print("통과 1 / 1")')
+
+    def slow_git(cmd, *a, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 60))
+
+    real_run = tc.subprocess.run
+    monkeypatch.setattr(tc.subprocess, "run", lambda cmd, *a, **kw: slow_git(cmd, *a, **kw) if cmd[0] == "git" else real_run(cmd, *a, **kw))
+    assert tc.code_rev("demo", root) == ""
+    name, result = _wait(tc.Runner(root, tmp_path / "r.json"))
+    assert (name, result["state"], result["passed"], result["rev"]) == ("click", "passed", 1, "")
+    ran = []
+    real = tc.run_check
+    monkeypatch.setattr(tc, "run_check", lambda *a: ran.append(1) or real(*a))
+    _wait(tc.Runner(root, tmp_path / "r.json"))
+    assert ran == [1]   # 판을 몰라 이미 통과한 것도 다시 돌림
+
+
+def test_code_rev_waits_up_to_60_seconds(tmp_path, monkeypatch):
+    seen = {}
+
+    class Done:
+        returncode, stdout = 0, "abc1234\n"
+
+    monkeypatch.setattr(tc.subprocess, "run", lambda cmd, *a, **kw: seen.update(kw) or Done())
+    assert tc.code_rev("demo", tmp_path) == "abc1234" and seen["timeout"] == 60
+
+
 def test_match_only_by_listed_words():
     checks = {"click": {"words": ["F-1~F-5", "[자동:click]"]}}
     assert tc.match("🤖 [자동: click] 눌러 보기", checks) == "click"

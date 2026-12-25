@@ -19,7 +19,7 @@
 
 - **실시간 자막(교사 요청 2026-12-25)**: `gemini-3.5-transcribe-live`·`gemini-transcribe-live-1` 을 지금 키로 시험, 말하는 도중 0.5초쯤 간격으로 글이 옴. 중간 글은 `serverContent.interimInputTranscription.text`, 확정 글은 `inputTranscription.text`. 소리는 16kHz PCM 을 0.1초씩. 한 번 연결은 10분까지(공식 문서, live-1 기준) → 이어 붙이기 필요. 누가 말했는지는 구분 안 됨. 폰에는 키 대신 서버가 만든 한 번짜리 토큰을 준다.
 - **의견마다 근거(교사 요청 2026-12-25)**: 의견 아래에 이유·걱정을 묶어 보여 주기.
-- **TV 화면 디자인**: 시안을 받아 교사가 고른 뒤 입힌다.
+- **TV 화면 디자인**: 시안을 받아 교사가 고른 뒤 입힌다. 챗GPT 시안 2장 받음(2026-12-25, `내 문서\my-skills-data\admin-meeting-board\design`). 맡기는 법: `C:\Python313\python.exe skills/util-chrome-profiles/chatgpt_web.py image`(다른 파이썬은 websocket-client 가 없어 멈춤). 구글 스티치는 9223 크롬에 262a160 로그인까지 됨, 첫 사용 약관 동의가 남음(교사 확인 필요). 스티치 화면은 바깥 쪽이 아니라 appspot 틀(iframe) 안에 있다.
 
 - TV 에 인터넷 창도 PC 도 없을 때: 폰 화면을 그대로 비추는 가로 화면(회의판 크게, 단추 작게).
 - 회의록 문서로 뽑기, 할 일을 일정 시트(`school-todo-kakao` 빠른입력)로 보내기, 원본 녹음을 `personal-knowledge-inbox` 로 넘기기.

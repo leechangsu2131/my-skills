@@ -50,6 +50,7 @@ lines = [
  ("대여신청 : 교사가 웹앱에서 기물 대여를 신청하면 자동으로 기록됩니다. 상태를 바꿔 반납·반려를 처리할 수 있고, 반납예정일이 지난 대여는 빨갛게 표시됩니다.", False),
  ("사용신청 : 날짜·교시·공간별 사용 기록. 설정의 '승인 필요 공간'은 '승인대기'로 들어옵니다. 같은 칸에 겹치면 '⚠중복', 같은 사람이 같은 날 같은 교시에 두 곳을 신청하면 '⚠본인중복'으로 표시됩니다.", False),
  ("기물대장 : 기물 한 줄에 하나씩 등록. '현재 위치'는 이동수리이력을 보고 자동으로 바뀝니다.", False),
+ ("물품 사진 : 웹앱의 '📷 물건 찾기 → 물건 넣기'로 찍으면 기물대장에 한 줄씩 들어옵니다. 사진은 드라이브의 비공개 폴더에 있고 '사진' 칸에는 주소만 적힙니다. '현재 자리'(가구·칸)는 이동수리이력을 보고 자동으로 바뀝니다.", False),
  ("이동수리이력 : 물건을 옮기면 '이동 후 장소'를 적으세요. 같은 물건의 가장 아래(최신) 이동 기록이 현재 위치가 됩니다.", False),
  ("설정 : 공간, 교시, 분류, 상태, 보관 장소 목록. 고치면 모든 드롭다운과 현황표에 반영됩니다. '공간' 칸에 없는 방(교무실, 교장실, 행정실, 학급 교실 등)은 3D에는 보여도 사용 신청을 받지 않습니다.", False),
  ("배치 : 3D 화면에 그릴 방별 위치·크기(시작층, 끝층, X, Y, 가로, 세로). 여러 층을 쓰는 공간은 끝층을 더 크게 적습니다. 3D 웹앱이 이 표를 읽습니다.", False), ("", False),
@@ -121,7 +122,7 @@ SP = f"=설정!$A$2:$A${MAXS+1}"; PD = "=설정!$B$2:$B$30"; CT = "=설정!$D$2:
 
 # ---------- 기물대장 ----------
 al = wb.create_sheet("기물대장")
-header(al, 1, ["관리번호","품명","분류","규격","수량","취득일","취득가(원)","최초 보관 장소","현재 위치(자동)","담당자","상태","비고","(목록용·자동)","(점검목록·자동)","(검색결과·자동)"])
+header(al, 1, ["관리번호","품명","분류","규격","수량","취득일","취득가(원)","최초 보관 장소","현재 위치(자동)","담당자","상태","비고","(목록용·자동)","(점검목록·자동)","(검색결과·자동)","최초 가구","최초 칸","사진","현재 자리(자동)","이동 줄(자동)"])
 ex = ["A-0001","접이식 책상","가구","600x450mm",10,date(2024,3,4),450000,places[min(1,len(places)-1)],None,"홍길동","양호","예시 행 – 삭제하세요"]
 for i,v in enumerate(ex,1):
     if v is not None: al.cell(row=2,column=i,value=v)
@@ -131,15 +132,20 @@ for r in range(2,1001):
     al.cell(row=r,column=9,value=f'=IF(A{r}="","",IF({n}=0,H{r},INDEX({H}!$E$2:$E$1000,{n})))')
     al.cell(row=r,column=13,value=f'=IF(AND(A{r}<>"",I{r}=기물위치!$H$1),COUNTIF($I$2:I{r},I{r}),"")')
     al.cell(row=r,column=14,value=f'=IF(AND(A{r}<>"",OR(K{r}="수리필요",K{r}="수리중",K{r}="분실")),COUNTIF($K$2:K{r},"수리필요")+COUNTIF($K$2:K{r},"수리중")+COUNTIF($K$2:K{r},"분실"),"")')
-    al.cell(row=r,column=15,value=f'=IF(AND(A{r}<>"",기물위치!$M$1<>"",ISNUMBER(SEARCH(기물위치!$M$1,B{r}&" "&A{r}&" "&C{r}&" "&D{r}&" "&J{r}&" "&L{r}))),MAX(O$1:O{r-1})+1,"")')
-    for c in range(1,16):
+    al.cell(row=r,column=15,value=f'=IF(AND(A{r}<>"",기물위치!$M$1<>"",ISNUMBER(SEARCH(기물위치!$M$1,B{r}&" "&A{r}&" "&C{r}&" "&D{r}&" "&J{r}&" "&L{r}&" "&S{r}))),MAX(O$1:O{r-1})+1,"")')
+    # P~T: 사진·보관 자리. 수식은 Code.gs 의 spotFormulas_ 와 같아야 한다(test_sheet.py 가 견준다)
+    hf, hsf = f"INDEX({H}!$H$2:$H$1000,T{r})", f"INDEX({H}!$I$2:$I$1000,T{r})"
+    al.cell(row=r,column=19,value=f'=IF(A{r}="","",IF(T{r}=0,P{r}&IF(AND(P{r}<>"",Q{r}<>"")," · ","")&Q{r},{hf}&IF(AND({hf}<>"",{hsf}<>"")," · ","")&{hsf}))')
+    al.cell(row=r,column=20,value=f'=IF(A{r}="","",{n})')
+    al.cell(row=r,column=16).number_format = "@"; al.cell(row=r,column=17).number_format = "@"
+    for c in range(1,21):
         cell = al.cell(row=r,column=c)
-        if c in (9,13,14,15): cell.font = grayf; cell.fill = auto_fill
+        if c in (9,13,14,15,19,20): cell.font = grayf; cell.fill = auto_fill
         else: cell.font = inp
         cell.border = box
     al.cell(row=r,column=6).number_format = "yyyy-mm-dd"
     al.cell(row=r,column=7).number_format = "#,##0"
-for col,w in zip("ABCDEFGHIJKLMNO",[12,20,12,16,8,12,14,16,16,10,10,24,12,12,12]): al.column_dimensions[col].width = w
+for col,w in zip("ABCDEFGHIJKLMNOPQRST",[12,20,12,16,8,12,14,16,16,10,10,24,12,12,12,14,10,26,20,10]): al.column_dimensions[col].width = w
 al.freeze_panes = "A2"
 def dvl(ws, f, rng, strict=True):
     d = DataValidation(type="list", formula1=f, allow_blank=True, showErrorMessage=strict); ws.add_data_validation(d); d.add(rng)
@@ -151,20 +157,20 @@ al.conditional_formatting.add("K2:K1000", FormulaRule(formula=['K2="폐기"'], f
 
 # ---------- 이동수리이력 ----------
 hs = wb.create_sheet(H)
-header(hs, 1, ["일자","관리번호","품명(자동)","구분","이동 후 장소","내용","처리자"])
+header(hs, 1, ["일자","관리번호","품명(자동)","구분","이동 후 장소","내용","처리자","이동 후 가구","이동 후 칸"])
 for i,v in enumerate([date(2025,5,2),"A-0001",None,"이동",places[0],f"{places[min(1,len(places)-1)]}에서 {places[0]}로 이동 (예시)","홍길동"],1):
     if v is not None: hs.cell(row=2,column=i,value=v)
 for r in range(2,1001):
     hs.cell(row=r,column=3,value=f'=IF(B{r}="","",IFERROR(INDEX(기물대장!$B$2:$B$1000,MATCH(B{r},기물대장!$A$2:$A$1000,0)),"관리번호 없음"))')
-    for c in range(1,8):
+    for c in range(1,10):
         cell = hs.cell(row=r,column=c); cell.border = box
         if c==3: cell.font = grayf; cell.fill = auto_fill
         else: cell.font = inp
-    hs.cell(row=r,column=1).number_format = "yyyy-mm-dd"
-for col,w in zip("ABCDEFG",[12,12,20,10,16,36,10]): hs.column_dimensions[col].width = w
+    hs.cell(row=r,column=1).number_format = "yyyy-mm-dd"; hs.cell(row=r,column=8).number_format = "@"; hs.cell(row=r,column=9).number_format = "@"
+for col,w in zip("ABCDEFGHI",[12,12,20,10,16,36,10,14,12]): hs.column_dimensions[col].width = w
 hs.freeze_panes = "A2"
 dvl(hs, MV, "D2:D1000"); dvl(hs, PL, "E2:E1000")
-hs["I1"] = "※ 물건을 옮길 때만 '이동 후 장소'를 적으세요. 수리·폐기 기록은 비워도 됩니다."; hs["I1"].font = grayf
+hs["K1"] = "※ 물건을 옮길 때만 '이동 후 장소'를 적으세요. 수리·폐기 기록은 비워도 됩니다. 같은 방에서 칸만 바꿔도 '이동 후 장소'에 그 방을 적고 가구·칸을 적습니다."; hs["K1"].font = grayf
 
 # ---------- 고정시간표 (정규 수업) ----------
 fx = wb.create_sheet("고정시간표")
@@ -436,16 +442,16 @@ ml["G35"] = "※ 한 번에 30개까지 표시됩니다."; ml["G35"].font = gray
 ml["L1"] = "물품 찾기"; ml["L1"].font = bold
 ml["M1"] = "책상"; ml["M1"].font = inp; ml["M1"].fill = yel
 ml["L2"] = '=IF($M$1="","","일치 "&COUNT(기물대장!$O$2:$O$1000)&"건 (20건까지 표시)")'; ml["L2"].font = grayf
-header(ml, 4, ["관리번호","품명","수량","현재 위치","상태"], col0=12)
-ml["L3"] = "← 품명·관리번호·분류·규격·담당자·비고의 일부를 쓰면 일치하는 물건을 모두 보여 줍니다."; ml["L3"].font = grayf
+header(ml, 4, ["관리번호","품명","수량","현재 위치","상태","자리(가구·칸)"], col0=12)
+ml["L3"] = "← 품명·관리번호·분류·규격·담당자·비고·자리의 일부를 쓰면 일치하는 물건을 모두 보여 줍니다."; ml["L3"].font = grayf
 for k in range(1, 21):
     r = 4 + k
-    for c, col in ((12, "A"), (13, "B"), (14, "E"), (15, "I"), (16, "K")):
+    for c, col in ((12, "A"), (13, "B"), (14, "E"), (15, "I"), (16, "K"), (17, "S")):
         cell = ml.cell(row=r, column=c, value=f'=IFERROR(INDEX(기물대장!${col}$2:${col}$1000,MATCH({k},기물대장!$O$2:$O$1000,0))' + ('' if col == "E" else '&""') + ',"")')
         cell.font = base; cell.border = box
         if c == 14: cell.alignment = Alignment(horizontal="center")
 ml.conditional_formatting.add("P5:P24", FormulaRule(formula=['OR(P5="수리필요",P5="수리중",P5="분실")'], fill=PatternFill("solid", bgColor="FFEB9C")))
-for col,w in zip("ABCDEFGHIJKLMNOP",[16,10,10,16,3,3,14,22,8,10,3,12,22,8,16,10]): ml.column_dimensions[col].width = w
+for col,w in zip("ABCDEFGHIJKLMNOPQ",[16,10,10,16,3,3,14,22,8,10,3,12,22,8,16,10,22]): ml.column_dimensions[col].width = w
 
 
 # ---------- 배치 (3D 화면용) ----------

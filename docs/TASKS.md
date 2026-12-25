@@ -224,7 +224,7 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 | 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
 |---|---|---|---|---|
 | T124 | 새 스킬 `util-pc-checkup`(PC 점검): **보고만 하는** 점검 → `data_dir()/reports/pc_checkup_<날짜>.md` 표. ① 지정 폴더(기본 `%USERPROFILE%\.gemini\antigravity\scratch\repos`·`Documents\GitHub`, 인자로 바꿈) 아래 저장소별 크기·마지막 커밋/수정일·고친 파일·안 올린 커밋 유무, 90일 넘게 안 쓴 1GB 넘는 것 표시 ② `.git/objects/pack` 의 `.tmp-*`·`tmp_pack_*` 조각 크기 ③ 시작 프로그램(HKCU·HKLM `Run`, 시작 폴더, `StartupApproved` 켜짐/꺼짐) 목록 — 가리키는 실행 파일이 없는 항목, 지난 보고서 뒤 새로 생긴 항목 표시 ④ 드라이브 남은 공간 ⑤ 90일 넘게 안 쓴 `node_modules`·`.venv`. **자동으로 지우는 것은 `--clean` 줄 때 `%TEMP%` 의 7일 넘은 파일뿐**(기본은 미리보기). 저장소·시작 프로그램은 지우거나 끄지 않고 보고만(교사가 표에서 고르면 교사 PC Claude Code 가 처리). 실행 bat 하나(스킬 실행기에 보이게) | `skills/util-pc-checkup/`(SKILL.md·ISSUES.md·코드·`tests/`) | 가짜 폴더(tmp)·가짜 레지스트리 읽기 함수로 시험: 오래된 큰 저장소·tmp pack 조각·없는 실행 파일 가리키는 시작 항목이 보고서에 나옴, `--clean` 없이는 파일이 하나도 안 지워짐, `python tools/build_catalog.py --check` 통과. 레지스트리 읽기는 함수로 빼서 윈도우 아닌 CI 에서도 시험이 돎 | R · 완료(2026-12-18 합침 — PR #286) |
-| T125 | T124 합친 뒤 교사 PC 에서 처음 실제 실행 → 보고서를 교사에게 보여 주고 고른 것 정리, 한 달에 한 번 돌릴 방법(스킬 실행기 '아침 묶음'에 월 1회 조건 등) 정하기 | — | 첫 보고서 + 교사가 고른 처리 결과가 util-pc-checkup ISSUES 에 | P · T124 뒤 |
+| T125 | T124 합친 뒤 교사 PC 에서 처음 실제 실행 → 보고서를 교사에게 보여 주고 고른 것 정리, 한 달에 한 번 돌릴 방법(스킬 실행기 '아침 묶음'에 월 1회 조건 등) 정하기 | — | 첫 보고서 + 교사가 고른 처리 결과가 util-pc-checkup ISSUES 에 | P · 열림(T124 는 12-18 합침 — 교사 PC 에서 첫 실행만 남음) |
 
 ## M. 2026-12-15 채움 — 학기말 성적처리: 행발을 학생에게 더 맞게 (선생님 아이디어 2026-12-15, `classmanage-semester-grading` ISSUE-012)
 

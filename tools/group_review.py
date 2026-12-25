@@ -33,8 +33,8 @@ GROUPS = ("홈페이지", "투자", "옵시디언", "깃허브")
 REPOS = {"홈페이지": ("HomePage",), "투자": ("invest-sheet", "invest"), "옵시디언": ("leechangsu",), "깃허브": ("my-skills",)}
 BOARDS = {"홈페이지": "docs/TASKS.md", "옵시디언": "reports/작업관리/TASKS.md", "깃허브": "docs/TASKS.md"}
 STATES = {
-    "끝남": ("완료", "병합", "마무리", "그만둠"),
-    "닫기 기다림": ("선생님", "교사", "보고됨"),
+    "끝남": ("완료", "병합", "마무리", "그만둠", "취소"),
+    "닫기 기다림": ("선생님", "교사", "보고됨", "결정 대기"),
     "열림": ("대기", "진행", "검토", "막힘", "열림", "MR중", "프로젝트"),
     "미룸": ("제안", "보류"),
 }
@@ -61,7 +61,7 @@ def group_repo(base: Path, group: str) -> Path:
 
 
 def bucket(state: str) -> str:
-    s = re.sub(r"^(?:[RPT]\s*·\s*)", "", state.replace("*", "").strip())
+    s = re.sub(r"^[RPT]\s*(?:\([^)]*\)\s*)?·\s*", "", state.replace("*", "").strip())
     for name, words in STATES.items():
         if s.startswith(words):
             return name
@@ -100,7 +100,17 @@ def record_only(group: str, files: list[str]) -> bool:
     return all(f.startswith("docs/") or f.lower().endswith(".md") for f in files)
 
 
+def cut_short(repo: Path) -> bool:
+    """얕게 받은 사본이고 가장 오래된 커밋이 7일 안이면 참 — 그대로 세면 적게 나온다(클라우드 작업자 폴더가 그렇다)."""
+    if git(repo, "rev-parse", "--is-shallow-repository").strip() != "true":
+        return False
+    oldest = min(int(t) for t in git(repo, "log", "origin/main", "--format=%ct").split())
+    return oldest > datetime.now().timestamp() - 7 * 86400
+
+
 def commits(group: str, repo: Path) -> dict:
+    if cut_short(repo):
+        return {"커밋 못 셈": "얕은 사본 — `git fetch --shallow-since=<8일 전 날짜> origin main` 뒤 다시"}
     out = git(repo, "log", "origin/main", "--since=7 days ago", "--no-merges", "--name-only", "--format=%x01")
     sets = [[f for f in b.splitlines() if f] for b in out.split("\x01")[1:]]
     sets = [s for s in sets if s]
@@ -219,6 +229,7 @@ def table(data: dict[str, dict]) -> str:
                   f"{r.get('일함', '?')} ({r.get('묵은 일함', '?')})", f"{r.get('기다림', '?')} ({r.get('묵은 기다림', '?')})"]
         lines.append(f"| {g} | " + " | ".join(cells) + " |")
     lines += [f"⚠ {g} 못 읽음 — {r['못 읽음']}" for g, r in data.items() if "못 읽음" in r]
+    lines += [f"⚠ {g} 커밋 못 셈 — {r['커밋 못 셈']}" for g, r in data.items() if "커밋 못 셈" in r]
     return "\n".join(lines)
 
 

@@ -1457,6 +1457,9 @@ def _make_answer_manager(tmp_path, monkeypatch):
     mgr = cp.Manager.__new__(cp.Manager)
     cp.QMainWindow.__init__(mgr)
     mgr.cfg = {"group_prompts": {"개발": {"recommend": "A안 추천대로 진행"}}}
+    mgr.group_of = lambda _key: "개발"
+    mgr.profiles = {}
+    mgr.worker_name = lambda _key: None
     mgr.windows = {
         101: {"key": "P1", "chat_url": "https://claude.ai/chat/1"},
         102: {"key": "P2", "chat_url": "https://claude.ai/chat/2"},
@@ -1728,6 +1731,9 @@ def test_queue_restore_timeout_keeps_text(qapp, tmp_path, monkeypatch):
     mgr2 = cp.Manager.__new__(cp.Manager)
     cp.QMainWindow.__init__(mgr2)
     mgr2.cfg = {"group_prompts": {}}
+    mgr2.group_of = lambda _key: "개발"
+    mgr2.worker_name = lambda _key: None
+    mgr2.profiles = {}
     mgr2.windows = {}
     mgr2.replies = {}
     mgr2._state = {"groups": [{"name": "개발", "cards": []}], "todo": []}

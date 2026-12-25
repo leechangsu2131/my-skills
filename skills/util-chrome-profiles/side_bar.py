@@ -491,6 +491,7 @@ HOTKEY_LABELS = {
     "close_front": "지금 보는 크롬 창 닫기",
     "answer": "맨 위 물음 답 카드 열기",
     "assign": "한 줄로 일 주기 카드 열기",
+    "trial": "이 할 일을 반중력에 맡기기",
 }
 
 

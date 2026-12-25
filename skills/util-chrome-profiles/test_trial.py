@@ -63,7 +63,7 @@ def test_result_reading():
 def test_button_states(tmp_path):
     path = tmp_path / "trials.json"
     assert trial.button((), None, "m", False) is None
-    assert trial.button((LINKS,), None, "m", False) == {"text": "🤖 반중력에 시험 맡기기 (1)", "enabled": True}
+    assert trial.button((LINKS,), None, "m", False) == {"text": "🤖 반중력에 맡기기 (1)", "enabled": True}
     assert trial.button((LINKS,), None, "m", True)["enabled"] is False
     trial.save(path, "u", {"mark": "m", "ok": True, "output": GOOD})
     row = trial.load(path)["u"]
@@ -76,9 +76,9 @@ def test_button_states(tmp_path):
 
 def test_card_button_changes_without_touching_typed_answer(qapp):  # noqa: F811
     calls = []
-    card = AnswerCard(on_trial=lambda it: calls.append(it["url"]) or {"text": "🤖 반중력이 시험하는 중…", "enabled": False})
+    card = AnswerCard(on_trial=lambda it: calls.append(it["url"]) or {"text": "🤖 반중력이 해 보는 중…", "enabled": False})
     item = {"name": "165", "url": "u", "hwnd": 7, "reply_text": "x", "reply_full": FULL, "todo": "합칠까요?",
-            "trial": {"text": "🤖 반중력에 시험 맡기기 (1)", "enabled": True}}
+            "trial": {"text": "🤖 반중력에 맡기기 (1)", "enabled": True}}
     card.show_item(item)
     assert not card.trial_btn.isHidden()
     card.trial_btn.click()
@@ -131,3 +131,79 @@ def test_manager_runs_and_keeps_result_on_card(tmp_path, monkeypatch, qapp, outp
         mgr.windows.pop(77)
     finally:
         mgr.close()
+
+
+SHIFT = "합친 뒤 교사 PC에서 최신 main을 받아 수업 비서를 다시 켜고, 양쪽 Shift → G로 📣 창이 뜨는지 봐 주세요."   # 176
+
+
+@pytest.mark.parametrize("todo,given", [
+    (SHIFT, True),
+    ("태블릿 게시판에서 별명 글을 올린 뒤 「✏️ 고쳐 쓰기」를 눌러, 별명이 그대로인지 봐 주세요.", True),   # 187 — 흉내로 볼 수 있다
+    ("12-29 회의가 「교육과정 평가회」가 맞나요?", False),                                                # 184 — 정하실 것
+    ("T20 4단계를 진행할지 정해 주세요.", False),                                                          # 174
+    ("12V 팬의 라벨과 전선 끝 사진을 보내 주시고, 크기(mm)를 알려 주세요.", False),                       # 198 — 손으로
+])
+def test_teacher_todo_can_be_given(todo, given):
+    assert trial.todo_items("다 했습니다.", [todo]) == ((todo,) if given else ())
+
+
+def test_student_records_stay_here():
+    """179 — 앞줄은 명령일 뿐이어도 그 결과가 학생 기록이다."""
+    todos = ["교사 PC에서 collect.py를 한 번 돌린 뒤", "수집_요약.md의 '기록이 적은 학생'에 유난히 0건인 학생이 있는지 봐 주세요."]
+    assert trial.todo_items("끝", todos) == ()
+    assert trial.todo_items("끝", ["나이스에서 저장되는지 눌러 봐 주세요."]) == ()
+
+
+def test_todo_and_untested_are_not_doubled():
+    assert trial.todo_items(FULL, [LINKS, SHIFT]) == (LINKS, SHIFT)
+    assert trial.all_good("✅ 창: 뜸\n[결과] 성공") and not trial.all_good(GOOD) and not trial.all_good("⏳ 창: 못 봄")
+
+
+def _chat(full):
+    return {"chat": {"streaming": False, "messages": [{"who": "Claude", "text": full, "full": full}]}}
+
+
+def test_hotkey_and_put_away(tmp_path, monkeypatch, qapp):  # noqa: F811
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        said, given = [], []
+        monkeypatch.setattr(cp, "data_dir", lambda *_a, **_k: tmp_path)
+        monkeypatch.setattr(mgr.popup, "show_text", lambda text, *_a: said.append(text))
+        monkeypatch.setattr(mgr, "_start_trial", lambda hwnd, url, full, items: given.append((hwnd, items)))
+        monkeypatch.setattr(mgr, "_foreground_hwnd", lambda: 77)
+        monkeypatch.setattr(mgr, "save", lambda *a, **k: None)
+        full = f"고쳤습니다.\n선생님 확인: {SHIFT}"
+        monkeypatch.setattr(mgr, "shown_reply", lambda hwnd: _chat(full))
+        mgr.on_hotkey(cp.HOTKEY_IDS["trial"])                         # 모르는 창
+        assert not given and "앞에 두고" in said[-1]
+        mgr.windows[77] = {"key": "Profile 1", "folder": "Profile 1", "chat_url": "u"}
+        mgr.on_hotkey(cp.HOTKEY_IDS["trial"])
+        assert given == [(77, (SHIFT,))]
+        assert mgr.trial_covers_all("u", full)
+        assert not mgr.trial_covers_all("u", "끝\n[할 일]\n- 선생님: 이름을 정해 주세요\n- PC: python a.py 돌리기")
+        monkeypatch.setattr(cp.code_run, "make_result_dialog", lambda *a, **k: _Dialog(QDialog.DialogCode.Rejected))
+        row = {"mark": cp.reply_mark(full), "ok": True, "output": "❌ 창: 안 뜸\n[결과] 성공"}
+        mgr._show_trial_result(77, "u", row)
+        assert not mgr.cfg.get("todo_did")                            # 안 된 것이 있으면 남는다
+        mgr._show_trial_result(77, "u", {**row, "output": "✅ 창: 뜸\n[결과] 성공"})
+        assert mgr.cfg["todo_did"][mgr.sid("Profile 1")]
+        full = "끝\n선생님 확인: 이름을 가나로 할까요?"
+        mgr.on_hotkey(cp.HOTKEY_IDS["trial"])
+        assert len(given) == 1 and "맡길 것이 없습니다" in said[-1]
+        mgr.windows.pop(77)
+    finally:
+        mgr.close()
+
+
+def test_hotkey_presses_the_open_card(qapp):  # noqa: F811
+    calls = []
+    card = AnswerCard(on_trial=lambda it: calls.append(it["url"]) or None)
+    assert card.press_trial() is False
+    card.show_item({"name": "176", "url": "u", "hwnd": 7, "reply_full": SHIFT, "todo": SHIFT, "trial": {"text": "맡기기", "enabled": True}})
+    assert card.press_trial() is True and calls == ["u"]
+    card.close()
+
+
+def test_hotkey_has_its_own_key():
+    assert cp.DEFAULT_HOTKEYS["trial"] == "Ctrl+Alt+M" and cp.check_hotkeys(dict(cp.DEFAULT_HOTKEYS)) == []
+    assert len(set(cp.HOTKEY_IDS.values())) == len(cp.HOTKEY_IDS)

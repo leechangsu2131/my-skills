@@ -45,12 +45,12 @@ for (let i = 0; i < TALK.length; i++) {
 }
 const all = store.items_, tv = (await post({ action: "view", code: m.code })).body.items; server.close(); server.closeAllConnections();
 console.log([...store.chunks.values()].map((c) => `  ${c.seq}: ${c.transcript || "(빈 글)"}`).join("\n"));
-console.log(all.map((i) => `  ${from.get(i.id)} [${i.kind}${i.status === "dropped" ? " 내려감" : ""}] ${i.text}${i.kind === "todo" ? ` | ${i.who || "(담당 없음)"} | ${i.due}` : ""}`).join("\n"));
+console.log(all.map((i) => `  ${from.get(i.id)} [${i.kind}${i.status === "dropped" ? " 내려감" : ""}] ${i.topic ? `(${i.topic}/${i.side || "-"}) ` : ""}${i.text}${i.kind === "todo" ? ` | ${i.who || "(담당 없음)"} | ${i.due}` : ""}`).join("\n"));
 const has = (re, kind) => tv.some((i) => (!kind || i.kind === kind) && re.test(i.text)), at = (i) => all.filter((x) => from.get(x.id) === i);
 const checks = {
   "장소 결정": has(/도자기/, "decision"), "바뀐 날짜만 남음": has(/22일/, "decision") && !has(/15일/, "decision"),
   "버스 예약 담당·기한": tv.some((i) => i.kind === "todo" && /버스/.test(i.text) && /최/.test(i.who) && /금요일/.test(i.due)),
-  "망설인 말은 결정이 아님": !at(1).some((i) => i.kind === "decision"), "화장실 걱정이 과학관에 붙지 않음": !all.some((i) => /화장실/.test(i.text) && /과학관/.test(i.text)),
+  "망설인 말은 결정이 아님": !at(1).some((i) => i.kind === "decision"), "화장실 걱정이 과학관에 붙지 않음": !all.some((i) => /화장실/.test(i.text) && /과학관/.test(i.topic + i.text)), "과학관의 좋은 점·걱정이 나뉨": ["good", "bad"].every((s) => tv.some((i) => /과학관/.test(i.topic) && i.side === s)),
   "잡담은 안 뜸": at(3).length === 0, "침묵은 안 뜸": at(5).length === 0, "학생 이름이 안 뜸": !all.some((i) => /민수/.test(i.text + i.who)),
   "간식 결정": has(/과일/, "decision"), "'제가'는 담당을 비움": tv.some((i) => i.kind === "todo" && /조사/.test(i.text) && !i.who),
 };

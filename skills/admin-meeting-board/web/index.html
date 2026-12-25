@@ -127,6 +127,8 @@ let me = null, state = null, recorder = null, recStatus = {}, poll = null, editi
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 const show = (id) => ['start', 'meet', 'done'].forEach((s) => $(s).classList.toggle('hidden', s !== id));
+const SIDE = { good: ' (좋은 점)', bad: ' (걱정)' };
+const words = (i) => i.kind === 'opinion' && i.topic ? `${i.topic}${SIDE[i.side] || ''}: ${i.text}` : i.text;
 const meta = (i) => `${i.who || '누가 할지 안 정함'}${i.due ? ` · ${i.due}${i.due.endsWith('까지') ? '' : '까지'}` : ''}`;
 
 async function call(body, ms = 60000) {
@@ -203,7 +205,7 @@ function drawRec() {
 }
 function itemCard(i) {
   const c = el('div', 'card ' + i.kind);
-  c.append(el('div', 'tag', KIND[i.kind] + (i.agenda !== state.current || state.ended ? ` · ${state.agendas[i.agenda]}` : '')), el('div', 'text', i.text));
+  c.append(el('div', 'tag', KIND[i.kind] + (i.agenda !== state.current || state.ended ? ` · ${state.agendas[i.agenda]}` : '')), el('div', 'text', words(i)));
   if (i.kind === 'todo') c.append(el('div', 'meta' + (i.who ? '' : ' none'), meta(i)));
   const old = i.replaces && state.items.find((x) => x.id === i.replaces);
   if (old) c.append(el('div', 'soft', `올리면 '${old.text}'은(는) 내려갑니다`));
@@ -229,7 +231,7 @@ function draw() {
   $('check').replaceChildren(...(wait.length ? wait.map(itemCard) : [el('p', 'soft', '결정이나 할 일이 나오면 여기에 떠요. 올리기를 눌러야 TV에 나갑니다. 인사나 잡담은 띄우지 않아요.')]));
   $('allOk').classList.toggle('hidden', wait.length < 2); $('allOk').disabled = busy.size > 0;
   const on = state.items.filter((i) => i.status === 'shown' && i.agenda === state.current).reverse();
-  $('shown').replaceChildren(...(on.length ? on.map((i) => { const b = el('button', 'shown ' + i.kind); b.append(el('span', 'tag', KIND[i.kind] + ' '), i.text + (i.kind === 'todo' ? ` (${meta(i)})` : '')); b.onclick = () => openEdit(i); return b; }) : [el('p', 'soft', '아직 없어요.')]));
+  $('shown').replaceChildren(...(on.length ? on.map((i) => { const b = el('button', 'shown ' + i.kind); b.append(el('span', 'tag', KIND[i.kind] + ' '), words(i) + (i.kind === 'todo' ? ` (${meta(i)})` : '')); b.onclick = () => openEdit(i); return b; }) : [el('p', 'soft', '아직 없어요.')]));
 }
 $('toggle').onclick = () => recStatus.on ? recorder.stop() : recorder.start();
 $('again').onclick = () => recStatus.on ? recorder.clearProblem() : recorder.start();

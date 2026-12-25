@@ -54,7 +54,7 @@ try {
     await phone.click('#check button:has-text("고치기")'); await phone.fill("#eText", "<b>고친 결정</b>"); await phone.click("#eSave");
     await until("TV 결정", async () => (await tv.textContent("#cDecision")).includes("<b>고친 결정</b>"));
     await phone.selectOption("#addKind", "todo"); await phone.fill("#addText", "현수막 만들기"); await phone.click("#add .main"); await phone.fill("#eDue", "금요일까지"); await phone.click("#eSave");
-    await until("담당 없음 표시", async () => (await tv.textContent("#cTodo")).includes("누가 할지 안 정함 · 금요일까지") && !(await tv.textContent("#cTodo")).includes("까지까지"));
+    await until("담당 없음 표시", async () => (await tv.textContent("#cTodo")).includes("담당 없음금요일까지") && !(await tv.textContent("#cTodo")).includes("까지까지"));
     const me = await phone.evaluate(() => JSON.parse(localStorage.mt_me));
     const second = await open(await browser.newContext({ viewport: { width: 390, height: 800 } }), `/#m=${me.id}.${me.host}`);
     await second.waitForSelector("#meet:not(.hidden)"); await second.click("#next");

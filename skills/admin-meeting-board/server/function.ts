@@ -8,6 +8,7 @@
 
 export type Item = {
   id: string; meeting_id: string; agenda: number; kind: string; text: string; who: string; due: string;
+  topic: string; side: string; // 의견만: 무엇에 대한 말인지, 좋은 점(good)인지 걱정(bad)인지
   status: string; source: string; replaces: string | null; created_at: string;
 };
 export type Meeting = {
@@ -39,6 +40,7 @@ export type Deps = {
 const MAX_AUDIO_B64 = 4_000_000; // 약 3MB. 폰 녹음 35초는 0.2MB 안팎
 const VIEW_HOURS = 24;
 const KINDS = ["opinion", "decision", "todo"];
+const SIDES = ["good", "bad", ""];
 const MIMES = ["audio/webm", "audio/mp4", "audio/ogg", "audio/wav"];
 
 const clean = (t: unknown, n: number) => String(t ?? "").replace(/\s+/g, " ").trim().slice(0, n);
@@ -92,7 +94,7 @@ export function sortPrompt(m: Meeting, agenda: number, items: Item[], tail: stri
 회의: ${m.title}
 지금 안건: ${m.agendas[agenda] ?? ""}
 이미 회의판에 있는 것:
-${known.length ? known.map((i, n) => `${n + 1}. [${label[i.kind]}] ${i.text}${i.who ? ` / 누가: ${i.who}` : ""}${i.due ? ` / 언제까지: ${i.due}` : ""}`).join("\n") : "(없음)"}
+${known.length ? known.map((i, n) => `${n + 1}. [${label[i.kind]}] ${i.topic ? `(${i.topic}) ` : ""}${i.text}${i.who ? ` / 누가: ${i.who}` : ""}${i.due ? ` / 언제까지: ${i.due}` : ""}`).join("\n") : "(없음)"}
 
 규칙
 - items: "이번 조각"에서 새로 나온 것만. 이미 있는 것과 같은 뜻이면 넣지 않는다. 인사·농담·잡담은 넣지 않는다. 없으면 빈 목록.
@@ -102,6 +104,8 @@ ${known.length ? known.map((i, n) => `${n + 1}. [${label[i.kind]}] ${i.text}${i.
 - kind: opinion = 제안·의견·걱정·이유. decision = 하기로 정한 것("하겠습니다", "정리하면", "그렇게 합시다"). todo = 누군가 해야 할 일.
 - 정해졌는지 애매하면 decision 이 아니라 opinion 으로 둔다.
 - text: 회의판에 띄울 짧은 말(30자 안팎). "학예회는 6월 5일 금요일", "강당 예약"처럼 "~합니다" 없이 끊는다. 말에 없는 낱말이나 내용을 보태지 않는다. opinion 은 정해진 것처럼 보이지 않게 제안·이유가 드러나게 쓴다("6월 초 제안: 행사 없음", "5월은 운동회와 겹침"). 날짜·숫자는 숫자로 쓴다("유월 오일" → "6월 5일").
+- topic, side: opinion 에만 쓴다(다른 것은 빈 글). topic = 무엇에 대한 말인지 짧은 이름("과학관", "6월 초"). 이미 회의판에 괄호로 적힌 이름이 있으면 똑같이 쓴다. 무엇에 대한 말인지 분명하지 않으면 빈 글. side = 그것이 좋은 이유면 "good", 걱정·반대 이유면 "bad", 어느 쪽도 아니면 "none".
+- topic 을 쓴 opinion 의 text 에는 그 이름을 되풀이하지 않고 이유만 쓴다(topic "과학관", side "good", text "작년에 반응이 좋았음"). 이유가 여럿이면 하나씩 나눈다. 이유 없이 이름만 나왔으면 text 는 "제안", side 는 "none".
 - who, due: todo 에서 말로 나온 것만 쓴다. 안 나왔으면 빈 글. 짐작하지 않는다. "제가 할게요"처럼 이름을 모르면 who 는 빈 글. "다음 주 수요일" 같은 말은 날짜로 바꾸지 않고 그대로 둔다.
 - 이미 있는 결정·할 일을 고치는 말이면 replaces 에 그 번호를 쓴다. 아니면 0.
 - 학생 이름은 쓰지 않고 "학생"이라고 쓴다. 선생님 이름은 그대로 쓴다.
@@ -120,9 +124,9 @@ export const RESPONSE_SCHEMA = {
         type: "OBJECT",
         properties: {
           kind: { type: "STRING", enum: KINDS }, text: { type: "STRING" }, who: { type: "STRING" },
-          due: { type: "STRING" }, replaces: { type: "INTEGER" },
+          due: { type: "STRING" }, topic: { type: "STRING" }, side: { type: "STRING", enum: ["good", "bad", "none"] }, replaces: { type: "INTEGER" },
         },
-        required: ["kind", "text", "who", "due", "replaces"],
+        required: ["kind", "topic", "side", "text", "who", "due", "replaces"], propertyOrdering: ["kind", "topic", "side", "text", "who", "due", "replaces"],
       },
     },
   },
@@ -164,8 +168,8 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
     title: m.title, agendas: m.agendas, current: m.current, ended: !!m.ended_at, created_at: m.created_at,
     ...(host ? { code: m.code } : {}),
     items: items.filter((i) => host ? i.status !== "dropped" : i.status === "shown")
-      .map(({ id, agenda, kind, text, who, due, status, replaces }) => host
-        ? { id, agenda, kind, text, who, due, status, replaces } : { id, agenda, kind, text, who, due }),
+      .map(({ id, agenda, kind, text, who, due, topic, side, status, replaces }) => host
+        ? { id, agenda, kind, text, who, due, topic, side, status, replaces } : { id, agenda, kind, text, who, due, topic, side }),
   });
 
   return async (req: Request): Promise<Response> => {
@@ -236,6 +240,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
             const old = known[Number(it.replaces) - 1];
             rows.push({
               meeting_id: m.id, agenda, kind: it.kind, text, who: it.kind === "todo" ? cleanWho(it.who) : "", due: it.kind === "todo" ? clean(it.due, 40) : "",
+              topic: it.kind === "opinion" ? clean(it.topic, 40) : "", side: it.kind === "opinion" && SIDES.includes(it.side) ? it.side : "",
               status: it.kind === "opinion" ? "shown" : "proposed", source: "ai",
               replaces: old && old.kind === it.kind && it.kind !== "opinion" ? old.id : null,
             });
@@ -254,7 +259,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
         const text = clean(body.text, 200);
         const agenda = Number(body.agenda);
         if (!text || !KINDS.includes(body.kind) || !Number.isInteger(agenda) || agenda < 0 || agenda >= m.agendas.length) return json({ error: "bad_item" }, 400);
-        await store.addItems([{ meeting_id: m.id, agenda, kind: body.kind, text, who: clean(body.who, 40), due: clean(body.due, 40), status: "shown", source: "manual", replaces: null }]);
+        await store.addItems([{ meeting_id: m.id, agenda, kind: body.kind, text, who: clean(body.who, 40), due: clean(body.due, 40), topic: "", side: "", status: "shown", source: "manual", replaces: null }]);
         return state();
       }
 

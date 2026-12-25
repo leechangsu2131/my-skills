@@ -27,6 +27,7 @@ button:disabled{opacity:.5}
 .row{display:flex;gap:8px;align-items:center}.row>.grow{flex:1;min-width:0}
 #rec{font-weight:700}#rec.on{color:var(--red)}
 #meter{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:8px}
+#cap{display:flex;align-items:center;font-size:16px;font-weight:600;margin:8px 0 0;min-height:44px}#cap input{width:24px;height:24px;margin:0 10px 0 0;accent-color:var(--green)}
 #meter i{display:block;height:100%;width:0;background:var(--green)}
 #code{font-size:24px;font-weight:800;letter-spacing:2px;white-space:nowrap}
 #alarm{background:var(--red);color:#fff;border-radius:10px;padding:12px;margin-top:10px;font-weight:700}
@@ -70,6 +71,7 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
     <div class="row"><span id="rec" class="grow">녹음 꺼짐</span><span class="soft">TV 번호</span><span id="code"></span></div>
     <div id="meter"><i></i></div>
     <p id="note" class="soft" role="status"></p>
+    <label id="cap"><input type="checkbox" id="caption">지금 하는 말을 TV에 보이기</label>
     <div id="alarm" class="hidden" role="alert"><span></span><button id="again">다시 녹음</button></div>
     <div class="row" style="margin-top:8px"><button id="toggle" class="main grow">녹음 시작</button><button id="more">더 보기</button></div>
   </div></div>
@@ -84,7 +86,7 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
     <h2>TV에 떠 있는 것</h2>
     <div id="shown"></div>
     <form id="add">
-      <div class="row"><select id="addKind" aria-label="종류"><option value="decision">결정</option><option value="todo">할 일</option><option value="opinion">의견</option></select>
+      <div class="row"><select id="addKind" aria-label="종류"><option value="decision">결정</option><option value="todo">할 일</option><option value="later">다음에 이야기</option><option value="opinion">의견</option></select>
         <input id="addText" class="grow" maxlength="200" placeholder="직접 넣기" aria-label="직접 넣을 내용"><button class="main">넣기</button></div>
     </form>
   </main>
@@ -102,7 +104,7 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
 </main>
 
 <dialog id="edit"><form method="dialog">
-  <label for="eKind" style="margin-top:0">종류</label><select id="eKind"><option value="decision">결정</option><option value="todo">할 일</option><option value="opinion">의견</option></select>
+  <label for="eKind" style="margin-top:0">종류</label><select id="eKind"><option value="decision">결정</option><option value="todo">할 일</option><option value="later">다음에 이야기</option><option value="opinion">의견</option></select>
   <label for="eText">내용</label><textarea id="eText" rows="3" maxlength="200"></textarea>
   <div id="eTodo"><label for="eWho">누가</label><input id="eWho" maxlength="40"><label for="eDue">언제까지</label><input id="eDue" maxlength="40"></div>
   <button value="save" class="main wide" id="eSave">TV에 올리기</button>
@@ -112,7 +114,6 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
 
 <dialog id="menu"><form method="dialog">
   <button value="share" class="wide" style="margin-top:0">다른 폰에 확인 맡기기</button>
-  <button value="caption" class="wide" id="mCaption"></button>
   <button value="agenda" class="wide">안건 더하기</button>
   <button value="end" class="wide">회의 끝내기</button>
   <button value="close" class="wide">닫기</button>
@@ -124,14 +125,16 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
 <script>
 const $ = (id) => document.getElementById(id);
 const NO_NET = '인터넷이 없어요. 비행기 모드라면 와이파이만 다시 켜 주세요.';
-const KIND = { decision: '결정', todo: '할 일', opinion: '의견' };
+const KIND = { decision: '결정', todo: '할 일', opinion: '의견' }, LATER = '다음에 이야기: ';
+const isLater = (i) => i.kind === 'decision' && i.text.startsWith(LATER);
+const tagOf = (i) => isLater(i) ? '다음에 이야기' : KIND[i.kind];
 const mem = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 let me = null, state = null, recorder = null, recStatus = {}, poll = null, editing = null, busy = new Set(), version = 0, oops = 0;
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 const show = (id) => ['start', 'meet', 'done'].forEach((s) => $(s).classList.toggle('hidden', s !== id));
-const SIDE = { good: ' (좋은 점)', bad: ' (걱정)' };
-const words = (i) => i.kind === 'opinion' && i.topic ? `${i.topic}${SIDE[i.side] || ''}: ${i.text}` : i.text;
+const SIDE = { good: '근거', bad: '걱정' };
+const words = (i) => isLater(i) ? i.text.slice(LATER.length) : i.kind === 'opinion' && i.topic && i.text !== i.topic ? `${i.topic} ← ${SIDE[i.side] || '의견'}: ${i.text}` : i.text;
 const meta = (i) => `${i.who || '누가 할지 안 정함'}${i.due ? ` · ${i.due}${i.due.endsWith('까지') ? '' : '까지'}` : ''}`;
 
 async function call(body, ms = 60000) {
@@ -180,14 +183,16 @@ function onSaying(text) {
 }
 async function relay() {
   if (relaying) return; relaying = true;
-  const m = me, want = () => tvCaption() ? saying : '';
+  const m = me, want = () => tvCaption() ? saying : null; // null = TV 에서 끔
   while (me === m && sentSaying !== want()) {
-    const t = want(), at = Date.now(), r = await host('live_set', { text: t }, 5000);
+    const t = want(), at = Date.now(), r = await host('live_set', t === null ? { off: true, text: '' } : { text: t }, 5000);
     if (r.status === 200) sentSaying = t; else if (r.status >= 400 && r.status < 500) break;
     await nap(r.status === 200 ? Math.max(100, 700 - (Date.now() - at)) : 3000);
   }
   relaying = false;
 }
+$('caption').checked = tvCaption();
+$('caption').onchange = () => { mem.set('mt_caption', $('caption').checked); if (me) relay(); };
 async function liveKey() {
   const r = await host('live_key', {}, 10000);
   if (r.status === 200) return r.body;
@@ -235,7 +240,7 @@ function drawRec() {
 }
 function itemCard(i) {
   const c = el('div', 'card ' + i.kind);
-  c.append(el('div', 'tag', KIND[i.kind] + (i.agenda !== state.current || state.ended ? ` · ${state.agendas[i.agenda]}` : '')), el('div', 'text', words(i)));
+  c.append(el('div', 'tag', tagOf(i) + (i.agenda !== state.current || state.ended ? ` · ${state.agendas[i.agenda]}` : '')), el('div', 'text', words(i)));
   if (i.kind === 'todo') c.append(el('div', 'meta' + (i.who ? '' : ' none'), meta(i)));
   const old = i.replaces && state.items.find((x) => x.id === i.replaces);
   if (old) c.append(el('div', 'soft', `올리면 '${old.text}'은(는) 내려갑니다`));
@@ -261,7 +266,7 @@ function draw() {
   $('check').replaceChildren(...(wait.length ? wait.map(itemCard) : [el('p', 'soft', '결정이나 할 일이 나오면 여기에 떠요. 올리기를 눌러야 TV에 나갑니다. 인사나 잡담은 띄우지 않아요.')]));
   $('allOk').classList.toggle('hidden', wait.length < 2); $('allOk').disabled = busy.size > 0;
   const on = state.items.filter((i) => i.status === 'shown' && i.agenda === state.current).reverse();
-  $('shown').replaceChildren(...(on.length ? on.map((i) => { const b = el('button', 'shown ' + i.kind); b.append(el('span', 'tag', KIND[i.kind] + ' '), words(i) + (i.kind === 'todo' ? ` (${meta(i)})` : '')); b.onclick = () => openEdit(i); return b; }) : [el('p', 'soft', '아직 없어요.')]));
+  $('shown').replaceChildren(...(on.length ? on.map((i) => { const b = el('button', 'shown ' + i.kind); b.append(el('span', 'tag', tagOf(i) + ' '), words(i) + (i.kind === 'todo' ? ` (${meta(i)})` : '')); b.onclick = () => openEdit(i); return b; }) : [el('p', 'soft', '아직 없어요.')]));
 }
 $('toggle').onclick = () => recStatus.on ? recorder.stop() : recorder.start();
 $('again').onclick = () => recStatus.on ? recorder.clearProblem() : recorder.start();
@@ -271,10 +276,10 @@ $('allOk').onclick = async () => { for (const i of state.items.filter((x) => x.s
 $('add').onsubmit = async (e) => {
   e.preventDefault(); const text = $('addText').value.trim(); if (!text) return;
   if ($('addKind').value === 'todo') { openEdit({ kind: 'todo', text, who: '', due: '' }); return; } // 할 일은 누가·언제까지를 바로 묻는다
-  if (await change('item_add', { kind: $('addKind').value, text, agenda: state.current })) $('addText').value = '';
+  if (await change('item_add', { ...($('addKind').value === 'later' ? { kind: 'decision', text: LATER + text } : { kind: $('addKind').value, text }), agenda: state.current })) $('addText').value = '';
 };
 function openEdit(i) {
-  editing = i; $('eKind').value = i.kind; $('eText').value = i.text; $('eWho').value = i.who || ''; $('eDue').value = i.due || '';
+  editing = i; $('eKind').value = isLater(i) ? 'later' : i.kind; $('eText').value = isLater(i) ? words(i) : i.text; $('eWho').value = i.who || ''; $('eDue').value = i.due || '';
   $('eDrop').classList.toggle('hidden', !i.id); $('eDrop').textContent = i.status === 'shown' ? 'TV에서 내리기' : '버리기'; $('eSave').textContent = i.status === 'shown' ? '고쳐서 저장' : 'TV에 올리기';
   $('eKind').onchange(); $('edit').returnValue = ''; $('edit').showModal();
 }
@@ -283,18 +288,17 @@ $('edit').onclose = async () => {
   const i = editing, how = $('edit').returnValue, text = $('eText').value.trim(), todo = $('eKind').value === 'todo';
   if (how === 'drop') change('item_set', { item: i.id, status: 'dropped' }, i.id);
   if (how !== 'save' || !text) return;
-  const v = { kind: $('eKind').value, text, who: todo ? $('eWho').value : '', due: todo ? $('eDue').value : '' };
+  const later = $('eKind').value === 'later', v = { kind: later ? 'decision' : $('eKind').value, text: later ? LATER + text : text, who: todo ? $('eWho').value : '', due: todo ? $('eDue').value : '' };
   if (i.id) change('item_set', { item: i.id, status: 'shown', ...v }, i.id);
   else if (await change('item_add', { ...v, agenda: state.current })) $('addText').value = '';
 };
-$('more').onclick = () => { $('mCaption').textContent = tvCaption() ? 'TV 자막 끄기' : 'TV 자막 켜기'; $('menu').returnValue = ''; $('menu').showModal(); };
+$('more').onclick = () => { $('menu').returnValue = ''; $('menu').showModal(); };
 $('menu').onclose = async () => {
   const how = $('menu').returnValue;
   if (how === 'share') {
     const url = `${location.origin}${location.pathname}#m=${me.id}.${me.host}`;
     try { if (navigator.share) await navigator.share({ title: '회의판 확인 맡기기', url }); else { await navigator.clipboard.writeText(url); $('note').textContent = '주소를 복사했어요. 맡을 분께만 보내 주세요.'; } } catch {}
   }
-  if (how === 'caption') { mem.set('mt_caption', !tvCaption()); relay(); }
   if (how === 'agenda') { const t = prompt('더할 안건'); if (t?.trim()) change('agenda_set', { agendas: [...state.agendas, t.trim()] }); }
   if (how === 'end') {
     const left = state.items.filter((i) => i.status === 'proposed').length;
@@ -307,14 +311,14 @@ $('menu').onclose = async () => {
 const finals = (kind) => state.items.filter((i) => i.status === 'shown' && i.kind === kind);
 function summaryText() {
   const d = new Date(state.created_at), lines = [`${state.title} (${d.getMonth() + 1}월 ${d.getDate()}일)`];
-  for (const k of ['decision', 'todo']) { lines.push('', `[${KIND[k]}]`); const l = finals(k); if (!l.length) lines.push('- 없음'); for (const i of l) lines.push(`- ${i.text}${k === 'todo' ? ` (${meta(i)})` : ''}`); }
+  for (const k of ['decision', 'todo']) { lines.push('', `[${KIND[k]}]`); const l = finals(k); if (!l.length) lines.push('- 없음'); for (const i of l) lines.push(`- ${isLater(i) ? '(다음에 이야기) ' : ''}${words(i)}${k === 'todo' ? ` (${meta(i)})` : ''}`); }
   return lines.join('\n');
 }
 function drawDone() {
   show('done'); drawRec();
   const late = state.items.filter((i) => i.status === 'proposed'), box = [];
   if (late.length) box.push(el('h2', '', `확인할 것 ${late.length}개`), ...late.map(itemCard));
-  for (const k of ['decision', 'todo']) { box.push(el('h2', '', KIND[k])); const l = finals(k); box.push(...(l.length ? l.map((i) => { const b = el('button', 'shown ' + k, i.text + (k === 'todo' ? ` (${meta(i)})` : '')); b.onclick = () => openEdit(i); return b; }) : [el('p', 'soft', '없음')])); }
+  for (const k of ['decision', 'todo']) { box.push(el('h2', '', KIND[k])); const l = finals(k); box.push(...(l.length ? l.map((i) => { const b = el('button', 'shown ' + k, (isLater(i) ? '(다음에 이야기) ' : '') + words(i) + (k === 'todo' ? ` (${meta(i)})` : '')); b.onclick = () => openEdit(i); return b; }) : [el('p', 'soft', '없음')])); }
   $('summary').replaceChildren(...box);
 }
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText(summaryText()); $('doneMsg').textContent = '복사했어요. 메신저나 문서에 붙여 넣으세요.'; } catch { $('doneMsg').textContent = '복사하지 못했어요.'; } };

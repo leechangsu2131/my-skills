@@ -34,7 +34,9 @@ try {
   if (mode === "real") {
     await until("폰 자막", async () => /운동회/.test(await phone.textContent("#live")), 15000); const t = Date.now(); await shot(phone, "2-live");
     await until("TV 자막", async () => /운동회/.test(await tv.textContent("#foot")), 8000); console.log("자막이 뜬 때:", await phone.textContent("#rec"), "TV 는 그 뒤", Date.now() - t, "ms"); await shot(tv, "2-live-tv");
-    assert.equal(done().length, 0);
+    await phone.click("#cap"); await until("TV 자막 끔", async () => !(await tv.getAttribute("#foot", "class") || "").includes("say"), 8000);
+    await phone.waitForTimeout(1500); assert.ok(!/운동회/.test(await tv.textContent("#foot"))); assert.ok(await phone.isVisible("#live"), "폰 자막은 남아야 함");
+    await phone.click("#cap"); await until("TV 자막 다시 켬", async () => (await tv.getAttribute("#foot", "class") || "").includes("say"), 8000);
     await until("첫 조각", () => done().length >= 1, 50000); console.log("첫 조각이 정리된 때:", await phone.textContent("#rec"));
     await until("소리 끝", async () => /0:4[6-9]|0:5/.test(await phone.textContent("#rec")), 40000);
     await phone.click("#toggle"); await until("남은 조각", async () => done().length >= 2 && (await phone.textContent("#note")) === "", 30000);
@@ -75,6 +77,7 @@ try {
     for (let i = 0; i < 9; i++) await store.addItems([{ meeting_id: me.id, agenda: 1, kind: i % 3 ? "todo" : "opinion", text: `글씨가 넘칠 만큼 조금 길게 적은 할 일 내용 ${i}`, who: "김 선생님", due: "다음 주 수요일", status: "shown", source: "manual", replaces: null }]);
     await until("TV 많은 항목", async () => await tv.locator("#cTodo li").count() === 6); await shot(tv, "3-tv-many");
     assert.ok(await tv.evaluate(() => { const u = document.querySelector("#cTodo .list"); return u.scrollHeight <= u.clientHeight + 2; }), "TV 할 일이 잘림");
+    assert.ok(await tv.locator("#cOpinion li").count() >= 1);
     const bad = await open(tvCtx, "/tv.html?c=000000"); await until("없는 번호", async () => (await bad.textContent("#msg")).includes("없어요"));
   }
   const wide = await phone.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert.ok(wide <= 0, `폰 화면이 옆으로 ${wide}px 넘침`);

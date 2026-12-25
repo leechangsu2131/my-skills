@@ -61,10 +61,10 @@ export function startServer({ port = 0, ai, liveKey, store = memoryStore() }) {
       res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(await r.text()); return;
     }
     const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-    if (!/^[\w-]+\.(html|js|css)$/.test(name)) { res.writeHead(404); res.end(); return; }
+    if (!/^(fonts\/)?[\w-]+\.(html|js|css|woff2)$/.test(name)) { res.writeHead(404); res.end(); return; }
     try {
       const body = await readFile(path.join(HERE, "web", name));
-      res.writeHead(200, { "Content-Type": { html: "text/html", js: "text/javascript", css: "text/css" }[name.split(".").pop()] + "; charset=utf-8" }); res.end(body);
+      res.writeHead(200, { "Content-Type": { html: "text/html", js: "text/javascript", css: "text/css", woff2: "font/woff2" }[name.split(".").pop()] + "; charset=utf-8" }); res.end(body);
     } catch { res.writeHead(404); res.end(); }
   });
   return new Promise((ok) => server.listen(port, "127.0.0.1", () => {

@@ -43,6 +43,8 @@ metadata:
 원본은 이 폴더다. **SQL → 함수(`verify_jwt=false`) → 화면** 순서. 화면은 `web/` 네 파일을 HomePage 저장소 `meeting/` 에 그대로 복사한다. SQL 실행과 함수 배포는 매번 교사에게 묻는다(HomePage `WORKER_START.md`). 주소는 `https://homepage-one-khaki-31.vercel.app/meeting/` — 교사 로그인 뒤 돌아오기가 Vercel 주소에만 열려 있어 GitLab 주소로는 회의를 만들 수 없다. 함수 비밀값 `GT_ALLOW_ORIGIN`·`GEMINI_API_KEY` 는 홈페이지 것을 같이 쓴다.
 
 ## 고칠 때
+- 정리 지시문이나 모델을 바꾸면 `node tests/mock_meeting.mjs <폴더>`(번복·잡담·침묵·먼 자리·학생 이름, 소리는 저절로 만듦)를 돌린다. 가짜 목소리는 낮추지 않는다 — AI 가 못 알아들어 엉뚱한 결과가 나온다 (→ ISSUE-004)
+- 못 알아들은 말은 지어내지 말고 빼는 쪽을 고른다. 받아쓰기 지시문을 바꿀 때 이 점을 비교한다 (→ ISSUE-004)
 - 고친 뒤 셋을 함께 돌린다(1분): `node --test tests/test_function.mjs`, `node tests/e2e.mjs real <회의.wav> <사진 폴더>`, `node tests/e2e.mjs fault <회의.wav> <사진 폴더>`. 회의.wav 는 Windows 한국어 음성(Heami)으로 만든 가짜 회의면 된다.
 - 받아쓰기 지시문·모델을 바꾸면 `node tests/quiet.mjs` 로 조용할 때 지어내지 않는지 꼭 본다 (→ ISSUE-002)
 - 받아쓰기와 정리를 한 번의 요청으로 합치지 않는다 (→ ISSUE-001)

@@ -18,7 +18,7 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from common import (SKILL, Supa, data_dir, shared_dirs, work_root, load_roster, names_in, parse_blocks, resolve_term, setting, shared_note,
+from common import (SKILL, Supa, data_dir, shared_dirs, work_root, load_roster, names_in, has_other_name, parse_blocks, resolve_term, setting, shared_note,
                     term_label, term_range, work_dir, write_json)
 
 NAME_COL = "\U0001F9D1‍\U0001F393 이름"  # class-manage 의 '🧑‍🎓 이름'
@@ -71,7 +71,7 @@ def collect_records(sb: Supa, roster: list[str], start: str, end: str, year_star
             continue
         rec = {"date": day, "subject": r.get("과목") or "", "field": r.get("분야") or "", "source": r.get("출처") or "",
                "tone": r.get("긍정도") or "", "title": r.get("기록제목") or "", "text": (r.get("내용") or "").strip(),
-               "shared": len(who) > 1}
+               "shared": len(who) > 1 or has_other_name(r.get(NAME_COL), roster)}
         for name in who:
             (term if day >= start else before)[name].append(rec)
     for d in (term, before):

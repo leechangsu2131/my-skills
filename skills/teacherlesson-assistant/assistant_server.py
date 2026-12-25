@@ -983,6 +983,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(school_info.get_school_info(env, DATA / "school_info_cache.json"))
         if url.path == "/agenda.js":
             return self._send(200, (WEB / "agenda.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/keys.js":
+            return self._send(200, (WEB / "keys.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/feedback.js":
             return self._send(200, (WEB / "feedback.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/stt_words.js":

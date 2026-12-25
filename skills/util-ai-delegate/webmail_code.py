@@ -37,6 +37,7 @@ BASE = {}      # 주소 → prepare 때 코드 메일 수
 SEEN_ROWS = {} # 주소 → prepare 때 코드 메일 줄 글(시각 포함) — 핫메일은 목록이 일부만 그려져 수가 안 늘 수 있다(12-13)
 OPENED = []    # 우리가 연 창 — 끝나면 닫는다
 BLOCKED = set()  # 보호조치로 막힌 주소 — 창을 다시 열거나 로그인을 거듭하지 않는다
+TOLD = set()   # 네이버 로그인을 사람에게 부탁한 주소 — 창을 거듭 앞으로 꺼내지 않는다
 DONE = set()   # 이미 한 단계(페이지 주소별) — 같은 화면에서 거듭 누르지 않게
 
 
@@ -206,38 +207,13 @@ def _gyo6_list(w):
     return False
 
 
-def _naver_login(address, vals, ctrls, url):
-    """네이버 로그인 화면(녹화: 아이디·비밀번호 → 로그인). 로그인 유지가 자주 풀린다(12-13 lee2131m).
-    한 번만 해 본다 — 거듭 틀리면 자동입력 방지 문자가 붙는다."""
-    import mail_code
-    if url in DONE:
-        return False
-    pw = mail_code._setting("MAILPW_" + mail_code.key(address), vals) or mail_code._setting("PW_" + mail_code.key(address), vals)
-    box_id = next((c for c in ctrls if c.ControlTypeName == "EditControl" and "아이디" in _name(c)), None)
-    box_pw = next((c for c in ctrls if c.ControlTypeName == "EditControl" and "비밀번호" in _name(c)), None)
-    button = next((c for c in ctrls if c.ControlTypeName == "ButtonControl" and _name(c).strip() == "로그인"), None)
-    if not (pw and box_id and box_pw and button):
-        return False
-    DONE.add(url)
-    box_id.GetPattern(auto.PatternId.ValuePattern).SetValue(address.split("@")[0])
-    box_pw.GetPattern(auto.PatternId.ValuePattern).SetValue(pw)
-    keep = next((c for c in ctrls if c.ControlTypeName == "CheckBoxControl" and "로그인 상태 유지" in _name(c)), None)
-    try:
-        if keep and keep.GetTogglePattern().ToggleState == 0:
-            keep.GetTogglePattern().Toggle()
-    except Exception:
-        pass
-    print("네이버 로그인", flush=True)
-    return _press(button)
-
-
 def _inbox(address, vals, seconds=90):
     """받은편지함이 보일 때까지 로그인 등을 처리. 받은편지함 창 또는 None."""
     CURRENT["address"] = address
     site = site_for(address)
     if address in BLOCKED:
         return None
-    if not any(site["host"] in _host(url) for _, _, url in _docs()):
+    if not any(site["host"] in _host(url) or (address in TOLD and "nid.naver.com" in url) for _, _, url in _docs()):
         _open(site["inbox"])
     told = False
     seen_login = 0
@@ -261,20 +237,21 @@ def _inbox(address, vals, seconds=90):
             elif site is NAVER:
                 if "nid.naver.com" in url:   # 로그인 유지면 잠깐 거쳐 가는 화면 — 10초 넘게 머물 때만 알린다(12-13)
                     seen_login = seen_login or time.time()
-                    if time.time() - seen_login > 4 and _naver_login(address, vals, ctrls, url):
-                        time.sleep(4)
-                        break
                 if "nid.naver.com" in url and "보호하고 있습니다" in text:   # 본인 휴대전화 확인이라 사람만 풀 수 있다(12-25)
                     print(f"NEED_LOGIN 네이버({address.split('@')[0]}) 아이디가 보호조치됨 — 열린 창에서 '보호조치 해제'(휴대전화 확인)를 해 주세요", flush=True)
                     quiet_window.reveal(w.NativeWindowHandle)
                     OPENED[:] = [h for h in OPENED if h != w.NativeWindowHandle]   # 사람이 쓸 창 — 닫지 않는다
                     BLOCKED.add(address)
                     return None
-                if "nid.naver.com" in url and not told and time.time() - seen_login > 25:   # 스스로 로그인하는 데 10초 넘게 걸린다(12-25)
-                    told = True
+                # 아이디·비밀번호를 대신 넣지 않는다 — 네이버가 계정을 잠근다(ISSUE-123). 창만 꺼내 사람에게 부탁.
+                if "nid.naver.com" in url and address not in TOLD and time.time() - seen_login > 10:
+                    TOLD.add(address)
                     quiet_window.reveal(w.NativeWindowHandle)
+                    OPENED[:] = [h for h in OPENED if h != w.NativeWindowHandle]   # 사람이 로그인하는 중 — 닫지 않는다
                     print(f"NEED_LOGIN 네이버({address.split('@')[0]}) 로그인이 풀림 — 메일 전용 창에서 로그인(로그인 상태 유지)해 주세요", flush=True)
                 if "mail.naver.com" in url and any(c.ControlTypeName in NAVER["row"] for c in ctrls):
+                    if address in TOLD and w.NativeWindowHandle not in OPENED:   # 로그인이 끝난 창 — 다 쓰면 닫는다
+                        OPENED.append(w.NativeWindowHandle)
                     return w
             else:
                 if ("login.live.com" in url or "login.microsoftonline.com" in url) and not told:

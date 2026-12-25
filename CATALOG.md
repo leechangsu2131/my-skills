@@ -1,7 +1,7 @@
 # 스킬 카탈로그
 
 > 이 파일은 `python tools/build_catalog.py`로 자동 생성된다. 직접 고치지 말고 각 스킬의 `SKILL.md` 앞머리(`metadata`)를 고친 뒤 다시 실행한다.
-> 생성일: 2026-12-25 · 스킬 77개
+> 생성일: 2026-12-25 · 스킬 78개
 
 ## 빠른 찾기
 
@@ -10,7 +10,7 @@
 - [📚 수업·교사 도구](#수업교사-도구) — 11개
 - [🌐 홈페이지](#홈페이지) — 1개
 - [👤 개인·생활](#개인생활) — 23개
-- [🛠️ 공통 유틸](#공통-유틸) — 16개
+- [🛠️ 공통 유틸](#공통-유틸) — 17개
 
 ## 학교 행정
 
@@ -78,7 +78,7 @@
 | `personal-attach-files` | ✅ 운영 | - | 프로젝트의 핵심 코드/기획 파일을 모아 AI에 첨부하기 쉬운 임시 폴더로 준비한다. | [SKILL](skills/personal-attach-files/SKILL.md) · [이슈](skills/personal-attach-files/ISSUES.md) |
 | `personal-carrot` | 🔧 개발 | - | Appium으로 Android 당근마켓 앱의 매물을 검색·수집해 Google Sheets에 기록한다. | [SKILL](skills/personal-carrot/SKILL.md) · [이슈](skills/personal-carrot/ISSUES.md) |
 | `personal-chesley-morning-brief-main` | ✅ 운영 | - | 유튜브 '체슬리모닝브리프' 새 영상을 감지해 전체 스크립트를 Gemini Gems 웹 세션으로 구조화 요약하고 디스코드로 보낸다. | [SKILL](skills/personal-chesley-morning-brief-main/SKILL.md) · [이슈](skills/personal-chesley-morning-brief-main/ISSUES.md) · [README](skills/personal-chesley-morning-brief-main/README.md) |
-| `personal-claim-check` | 🔧 개발 | v0.1.0 | 투자 영상·분석가의 말과 종목 이야기를 원자료로 확인한다. 자막·화면·가격·경제 자료를 받고 "이런 때 그 뒤에 어떻게 됐나"를 세며, 반중력·클로드 웹에 나눠 맡길 지시문이 들어 있다. | [SKILL](skills/personal-claim-check/SKILL.md) · [이슈](skills/personal-claim-check/ISSUES.md) |
+| `personal-claim-check` | 🔧 개발 | v0.1.0 | 투자 영상·분석가의 말과 종목 이야기를 원자료로 확인한다. 자막·화면·가격·경제 자료를 받고 "이런 때 그 뒤에 어떻게 됐나"를 세며, 반중력·클로드 웹에 나눠 맡길 지시문이 들어 있다. | [SKILL](skills/personal-claim-check/SKILL.md) · [이슈](skills/personal-claim-check/ISSUES.md) 🔵1 |
 | `personal-daily-intake` | 🔧 개발 | v0.4.0 | 제미나이 스킬이 받아쓰고 나눈 하루 기록 md를 일정DB 시트·Notion 독서 DB·옵시디언(daily/, 00_Inbox, 10_NOTE/수업)에 표로 확인받고 한 번에 나눠 넣는다. 같은 것을 두 번 넣지 않는다. | [SKILL](skills/personal-daily-intake/SKILL.md) · [이슈](skills/personal-daily-intake/ISSUES.md) 🔵4 |
 | `personal-diy-parts` | ✅ 운영 | v0.1.0 | 기판 사진을 읽어 부품·값·붙은 자리를 「DIY 재고」 시트에 넣고, 필요할 때 어느 기판 어디서 빼면 되는지 찾아 준다. | [SKILL](skills/personal-diy-parts/SKILL.md) · [이슈](skills/personal-diy-parts/ISSUES.md) |
 | `personal-free-parents-app` | 🔧 개발 | - | 공동 육아 놀이터 앱 ‘같이 놀자’의 개발·디자인 통합 안내와 구현 메모를 담는다. | [SKILL](skills/personal-free-parents-app/SKILL.md) · [이슈](skills/personal-free-parents-app/ISSUES.md) 🔵2 · [README](skills/personal-free-parents-app/README.md) |
@@ -110,6 +110,7 @@
 | `util-edusearch-main` | ✅ 운영 | - | 인디스쿨·수업나누리 등에서 수집한 교육 자료를 내 PC의 로컬 검색 DB로 모아 한 번에 검색하는 개인용 스크래퍼+검색 시스템. | [SKILL](skills/util-edusearch-main/SKILL.md) · [이슈](skills/util-edusearch-main/ISSUES.md) · [README](skills/util-edusearch-main/README.md) |
 | `util-map-time` | ✅ 운영 | - | Kakao 지도 기반 로컬 웹 앱. Excel 장소의 이동 거리·시간, 다대다 경로, 중간지점 및 경유지 비교를 제공한다. | [SKILL](skills/util-map-time/SKILL.md) · [이슈](skills/util-map-time/ISSUES.md) · [README](skills/util-map-time/README.md) |
 | `util-notebooklm` | 🔧 개발 | v0.1.0 | 긴 PDF 를 Claude 가 통째로 읽지 않도록, Gemini CLI·NotebookLM 이 관련 쪽을 찾고 그 쪽만 잘라 프런티어 모델에 넘기는 찾기·잘라내기·소스 만들기 도구. | [SKILL](skills/util-notebooklm/SKILL.md) · [이슈](skills/util-notebooklm/ISSUES.md) 🔵1 |
+| `util-onepage` | 🔧 개발 | v0.1.0 | 정해진 형식의 짧은 글을 흐름 그림·숫자·막대·표·고르기 단추가 있는 한 장(HTML)으로 바꾼다. AI 도 인터넷도 부르지 않아 토큰이 들지 않는다. | [SKILL](skills/util-onepage/SKILL.md) · [이슈](skills/util-onepage/ISSUES.md) 🔵1 |
 | `util-pc-checkup` | 🔧 개발 | v0.1.0 | 저장소 크기·안 올린 커밋, git 임시 조각, 시작 프로그램, 드라이브 남은 공간을 표로 보고한다. | [SKILL](skills/util-pc-checkup/SKILL.md) · [이슈](skills/util-pc-checkup/ISSUES.md) |
 | `util-pdf-translator` | ✅ 운영 | 스크립트 패키지 v1.0.0 | 영문 PDF를 챕터별로 나누고 Gemini Gems로 번역한 뒤 Discord로 보낸다. | [SKILL](skills/util-pdf-translator/SKILL.md) · [이슈](skills/util-pdf-translator/ISSUES.md) |
 | `util-school-print` | ✅ 운영 | - | Windows 한글(HWP) 자동화로 학년/반별 안내장을 배치 인쇄하고 반별 간지를 넣는다. | [SKILL](skills/util-school-print/SKILL.md) · [이슈](skills/util-school-print/ISSUES.md) |

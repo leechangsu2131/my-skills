@@ -11,6 +11,8 @@
 | 미국 기업 공시 | SEC EDGAR | 검색으로 정확한 문서 주소(`sec.gov/Archives/…`)를 찾아 `web-fetch` 로 연다(12-25 여섯 건 모두 열림). 긴 10-Q 는 뒤가 잘리니 주석 숫자는 못 봤으면 못 봤다고 적는다 |
 | 미국 기업의 해마다 숫자 | `company_history.py` (SEC `data.sec.gov` companyfacts, 키 없음) | 2008년 무렵부터. 그 앞은 연간보고서 원문. `www.sec.gov` 의 기호 목록은 403 이라 회사 번호(CIK)를 넣는다 |
 | 업종별 자본비용·투자수익률 | 다모다란 `pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/` 의 `wacc.html`·`roc.html` | 해마다 1월에 바뀜. 기준 달을 적는다 |
+| 아주 큰 투자설명서(424B4) | 듀엣이나 반중력에 맡김 | `web-fetch` 는 10MB 를 넘으면 못 연다. 둘이 따로 읽어 같은지로 확인 |
+| 매출 크기별 성장률 분포 | The Base Rate Book(2016) PDF | `pdftotext -layout`, 표는 21쪽 언저리. 물가를 뺀 성장률 |
 | 등급별 부도율 | 다모다란 엑셀 'Failure Rate worksheet' 탭 | 1\~10년 누적. S&P 원문은 못 열어 봄 |
 | 미국 은행 이익률 | FDIC 'Statistics At A Glance: Historical Trends' PDF | 자기자본이익률 2005년부터 |
 | 한국 기업 공시 | DART | 투자 저장소 `scripts/dart_deep.py`. 받은 것은 드라이브 `invest/data/finance/dart_deep/<종목>/`. **배당 표는 당기·전기·전전기 칸**을 확인하고, 최대주주는 본인과 특수관계인 합계를 나눠 적는다 |

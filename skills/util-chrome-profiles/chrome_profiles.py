@@ -27,6 +27,9 @@ import re
 import shutil
 import subprocess
 import sys
+# 다시 켠 새 판은 무거운 것을 불러오기 전에 먼저 절전을 막는다 — 불러오는 몇 초 사이에 앞 판이 끝나 잠들었다(ISSUE-253)
+if __name__ == "__main__" and "--restarted" in sys.argv:
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
 import threading
 import time
 import uuid
@@ -3634,6 +3637,14 @@ def _note_user_input() -> None:
     tick = _last_input_tick()
     if tick is not None and not _is_ours(tick):
         _INJECT["user_tick"] = tick
+
+
+def reset_idle_timer() -> None:
+    """윈도우의 '손 안 댄 시간'을 0 부터 다시 — ES_CONTINUOUS 없이 ES_SYSTEM_REQUIRED 한 번. 다시 켜는 틈에 잠들지 않게(ISSUE-253)."""
+    try:
+        ctypes.windll.kernel32.SetThreadExecutionState(0x00000001)
+    except (AttributeError, OSError):
+        pass
 
 
 def keep_system_awake(on: bool) -> None:
@@ -8232,7 +8243,8 @@ class Manager(QMainWindow):
         self._init_answer_flow()
         self.remote = remote_mode.RemoteControl(
             lambda _on: self._apply_awake(), lambda text: automation_log(text, []),
-            lambda text: self.popup.show_text(text, 8), front=activate, parent=self)
+            lambda text: self.popup.show_text(text, 8), front=activate, parent=self,
+            idle=lambda: user_idle_seconds(), signal=lambda text: confirm_signal(253, text, cooldown=0))
         from side_bar import SideBar
         self.side_bar = SideBar(self)
         if self.side_bar_box.isChecked() and QApplication.platformName() != "offscreen":   # 시험에서는 안 띄움
@@ -9404,6 +9416,8 @@ class Manager(QMainWindow):
         self.auto_restart(manual=True)
 
     def try_auto_restart(self) -> None:
+        if getattr(getattr(self, "remote", None), "checking", False):
+            return   # 깨어난 까닭을 보는 중에 다시 켜면 폰이 깨운 것을 놓친다(ISSUE-253)
         reason = self.restart_blocker()
         if reason:
             if reason not in ("꺼 둠", "코드가 바뀌는 중", "사용 중"):
@@ -11026,6 +11040,9 @@ class Manager(QMainWindow):
             return result
 
         now = time.time()
+        before, self._last_tick = self.__dict__.get("_last_tick"), now
+        if before and now - before > 60:   # 깨어남 알림을 놓쳤을 때 — 한 바퀴 사이 시계가 뜀(ISSUE-253)
+            self.on_wake()
         measured("sync_windows", self.sync_windows, now)
         measured("창 제목 요청", self._request_window_titles)
         sync_ms = (time.perf_counter() - tick_started) * 1000.0
@@ -16068,15 +16085,29 @@ class Manager(QMainWindow):
         run_in_background(work)
 
     def _apply_awake(self) -> None:
-        """절전 막기는 까닭(시각 예약·원격)이 하나라도 있으면 켠다 — 하나가 끝나도 다른 까닭은 그대로(ISSUE-197)."""
+        """절전 막기는 까닭(시각 예약·원격·폰이 깨움)이 하나라도 있으면 켠다 — 하나가 끝나도 다른 까닭은 그대로(ISSUE-197)."""
+        keep_system_awake(Manager._awake_wanted(self))
+
+    def _awake_wanted(self) -> bool:
         remote = getattr(self, "remote", None)
-        keep_system_awake(self._awake or bool(remote and remote.holding))
+        return bool(self._awake or (remote and (remote.holding or getattr(remote, "phone_holding", False))))
+
+    def nudge_before_restart(self) -> None:
+        """다시 켜려 끝나기 직전 — 막을 까닭이 있으면 '손 안 댄 시간'을 0 으로(ISSUE-253)."""
+        if Manager._awake_wanted(self):
+            reset_idle_timer()
+            confirm_signal(253, "다시 켜기 전 손 안 댄 시간 0 으로", cooldown=0)
+
+    def on_wake(self) -> None:
+        """PC 가 절전에서 깨어남(ISSUE-253)."""
+        remote = getattr(self, "remote", None)
+        if remote:
+            remote.woke()
 
     def settle_awake(self) -> None:
         """다시 켜는 동안 미리 막아 둔 절전을 진짜 까닭(원격·시각 예약)대로 맞춘다(ISSUE-236)."""
         self._apply_awake()
-        remote = getattr(self, "remote", None)
-        confirm_signal(236, "다시 켜는 동안 절전 막기 이어짐 — 지금 " + ("막는 중" if self._awake or (remote and remote.holding) else "까닭 없어 풂"))
+        confirm_signal(236, "다시 켜는 동안 절전 막기 이어짐 — 지금 " + ("막는 중" if Manager._awake_wanted(self) else "까닭 없어 풂"))
 
     def run_spent_schedule(self) -> None:
         """예약 시각이 지났으면 풀린 소진 계정을 연다 — 저장 담당 PC(지금 사람이 쓰는 PC)만, 사람이 1분 손 뗐을 때.
@@ -21820,6 +21851,8 @@ class Manager(QMainWindow):
             if msg.message == 0x0312 and msg.wParam in HOTKEY_IDS.values():  # WM_HOTKEY
                 QTimer.singleShot(0, lambda w=msg.wParam: self.on_hotkey(w))
                 return True, 0
+            if msg.message == 0x0218 and msg.wParam == 0x12:   # WM_POWERBROADCAST · PBT_APMRESUMEAUTOMATIC(ISSUE-253)
+                QTimer.singleShot(0, self.on_wake)
         return super().nativeEvent(event_type, message)
 
     def foreground_key(self) -> str | None:
@@ -22738,6 +22771,8 @@ class Manager(QMainWindow):
         remote = getattr(self, "remote", None)
         if remote and remote.holding:
             return "막는 중 (세로줄 '📱 원격'을 켜 둠)"
+        if remote and getattr(remote, "phone_holding", False):
+            return "막는 중 (폰이 깨움 — 60분 동안 안 쓰면 저절로 풂)"
         if not getattr(self, "_awake", False):
             return "안 막음"
         now_dt = now_dt or datetime.now()
@@ -24459,6 +24494,8 @@ class Manager(QMainWindow):
         self.popup.hide()
         self.tray.hide()
         super().closeEvent(event)
+        if self._auto_restarting or getattr(self, "_manual_restarting", False):
+            self.nudge_before_restart()
 
 
 def main():

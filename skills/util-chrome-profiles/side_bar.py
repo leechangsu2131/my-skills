@@ -1080,6 +1080,7 @@ REMOTE_LOOK = {   # 상태 → (글, 접었을 때, 글자색, 풍선)
     "ask": ("📱 누르기: 창에서 답 필요", "📱!", "#ffb86b", "원격 명령 창이 처음 한 번 묻고 기다립니다. 답하기 전에는 폰에 안 뜹니다.\n누르면 그 창이 앞에 뜹니다."),
     "on": ("📱 원격 됨 · 잠들 수 있음", "📱", "#9ec5ff", "폰에서 쓸 수 있지만 PC 가 잠들면 끊깁니다. 누르면 켜 둔 동안 안 잠듭니다.\n오른쪽 클릭: 완전히 끄기"),
     "hold": ("📱 원격 켜짐 · 안 잠듦", "📱●", "#63b883", "누르면 PC 가 평소처럼 잠들 수 있게 됩니다(원격은 그대로).\n오른쪽 클릭: 완전히 끄기"),
+    "phone": ("📱 폰이 깨움 · 안 잠듦", "📱●", "#63b883", "폰으로 깨워 원격을 켰습니다. Claude 도 키보드·마우스도 60분 동안 안 쓰면 저절로 풀립니다.\n누르면 바로 잠들 수 있게 됩니다(원격은 그대로)."),
 }
 
 
@@ -1353,6 +1354,8 @@ class SideBar(QWidget):
         state = self.remote.state
         text, short, color, tip = REMOTE_LOOK_CODE.get(state) if self.remote.by_code and state in REMOTE_LOOK_CODE else REMOTE_LOOK[state]
         self.remote_btn.setText(short if self.collapsed else text)
+        if state == "phone":
+            tip += f"\n지금부터 안 쓰면 {time.strftime('%H:%M', time.localtime(self.remote.phone_until))} 에 풀립니다."
         self.remote_btn.setToolTip(tip)
         self.remote_btn.setStyleSheet(
             f"QPushButton {{ text-align:{'center' if self.collapsed else 'left'}; color:{color}; background:#262c34;"

@@ -89,3 +89,18 @@ def test_new_rows_uses_open_vault_when_env_path_is_another_pc(box, tmp_path, mon
     monkeypatch.setattr(collect, "vault_path", lambda: vault)
     monkeypatch.setattr(y, "load_likes", lambda: [{"id": A}, {"id": B}])
     assert [r["id"] for r in y.new_rows()] == [B]
+
+
+def test_diy_brief_asks_for_every_method_with_result(box):
+    made = y.write_briefs([{"id": A, "title": "가"}] * 4, "DIY", short=False, diy=True)
+    text = made[0].read_text(encoding="utf-8")
+    assert len(made) == 2 and "- 방법:" in text and "❌" in text and "- 핵심:" not in text
+    assert "까닭은 영상에 나올 때만" in text
+
+
+def test_diy_method_lines_survive_into_note(box):
+    body = f"### [{A}] 너트 심기\n- 한 줄: 요령\n- 방법:\n  - **조금 남기고 누르기** → 평평하다 [00:04:21]\n    1. 달군다\n  - ❌ 끝까지 밀기\n"
+    (y.folder() / "DIY9.out").write_text(body, encoding="utf-8")
+    got = y.answers()[A]
+    assert got[0] and "1. 달군다" in got[2] and "❌ 끝까지 밀기" in got[2]
+    assert "&t=261s" in y.note_body({"절": [A]}, {A: got})

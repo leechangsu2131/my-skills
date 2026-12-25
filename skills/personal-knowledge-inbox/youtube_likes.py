@@ -5,7 +5,7 @@
     python youtube_likes.py sort                 # 갈래 나누기 지시서 sort1.md … (답은 sort1.out …)
     python youtube_likes.py caps DIY AI자동화    # 고른 갈래(값 상·중)의 설명·자동 자막 받기(yt-dlp, 영상은 안 받음)
     python youtube_likes.py brief DIY [--short]  # 요약 지시서 DIY1.md … (답은 DIY1.out …)
-    python youtube_likes.py brief 투자 --value 상        # 상만 자세히(투자상1.md …), 중은 --value 중 --short. 투자는 주장·가정·반증 틀
+    python youtube_likes.py brief 투자 --value 상        # 상만 자세히(투자상1.md …), 중은 --value 중 --short. 투자는 주장·가정·반증 틀, DIY 자세히는 방법 → 결과 틀
     python youtube_likes.py note 묶음.json --head 머리.md --out 노트.md   # 받은 요약을 묶음 차례로 이어 붙임
 묶음.json = {"절 제목": ["영상 id", …]}. 빠지거나 요약이 없는 영상이 있으면 만들지 않고 알려 준다.
 지시서는 util-ai-delegate delegate.py run --engine agy 로 맡기고 답을 같은 이름 .out 으로 받는다.
@@ -54,6 +54,20 @@ BRIEF_LONG = """
 - 비용·조건: (자료에 나온 것만, 없으면 "안 나옴")
 - 따라 해 볼 것: (1개. 네 제안이며 끝에 "(제안)")
 - 주의: (안전·한계·광고 여부)
+"""
+# DIY 는 만들고 고치는 영상이라 요약보다 '이렇게 하면 이렇게 된다'를 남긴다(ISSUE-014)
+DIY_LONG = """
+### [id] 우리말 제목
+- 한 줄: 무엇을 보여 주는 영상인가
+- 방법: (영상에 나온 방법·요령·노하우를 개수 제한 없이 모두, 하위 목록. 만드는 법이 없는 이야기 영상이면 핵심 3~5개)
+  - **이렇게 하면** → 이렇게 된다. 까닭 [hh:mm:ss]  ← 방법마다 한두 줄. 까닭은 영상에 나올 때만 쓰고, 없으면 아무 말도 쓰지 않는다
+  - 하면 안 되는 것·실패한 것과 고친 방법은 그 방법 바로 뒤에 "❌ …" 로
+  - 차례가 있는 방법만 그 아래에 1. 2. 3. 으로. 맞게 됐는지 보는 신호가 나오면 함께
+  - 거리·모양·배선처럼 말만으로는 따라 하기 어려운 것은 끝에 "(화면 볼 것)"
+- 나오는 장비·부품·프로그램: (쉼표로. 규격이 나오면 함께)
+- 비용·조건: (자료에 나온 것만, 없으면 "안 나옴")
+- 따라 해 볼 것: (1개. 네 제안이며 끝에 "(제안)")
+- 주의: (불·감전·다칠 위험, 한계·광고 여부만. 방법 옆에 쓴 ❌ 는 되풀이하지 않는다)
 """
 BRIEF_SHORT = """
 - [id] 우리말 짧은 제목 — 무엇: … / 방법: … (한 문장, 끝에 시각 [hh:mm:ss] 하나) / 써먹을 곳: … (제안) / 주의: … (전체 세 문장 안팎, 한 줄로)
@@ -245,12 +259,14 @@ def caption_text(vtt: str) -> str:
     return " ".join(out).strip()
 
 
-def write_briefs(rows: list[dict], name: str, short: bool, invest: bool = False) -> list[Path]:
+def write_briefs(rows: list[dict], name: str, short: bool, invest: bool = False, diy: bool = False) -> list[Path]:
     size, limit, made = (13, 7000, []) if short else (6, 24000, [])
     if invest:   # 말로만 풀어 가는 긴 영상이 많아 덜 자른다
         size, limit = (7, 16000) if short else (3, 50000)
+    elif diy and not short:   # 방법을 모두 뽑으려면 자막이 잘리면 안 된다
+        size, limit = 3, 50000
     for n, start in enumerate(range(0, len(rows), size), 1):
-        form = (INVEST_SHORT if short else INVEST_LONG) if invest else (BRIEF_SHORT if short else BRIEF_LONG)
+        form = (INVEST_SHORT if short else INVEST_LONG) if invest else (BRIEF_SHORT if short else DIY_LONG if diy else BRIEF_LONG)
         body = BRIEF + (INVEST_RULE if invest else "") + form + "\n<자료>\n"
         for r in rows[start:start + size]:
             info = folder() / "caps" / f"{r['id']}.info.json"
@@ -369,7 +385,7 @@ def main(argv=None) -> int:
         fetch_caps([r["id"] for r in sorted_rows(args.kinds, args.value)])
     else:
         print("\n".join(map(str, write_briefs(sorted_rows(args.kinds, args.value), args.kinds[0] + ("" if args.value == "상중" else args.value),
-                                                args.short, args.kinds[0] == "투자"))))
+                                                args.short, args.kinds[0] == "투자", args.kinds[0] == "DIY"))))
     return 0
 
 

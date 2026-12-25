@@ -728,6 +728,9 @@ def _agy_home_env(name, env):
         return env
     home = _account_dir("agy", name) / "home"
     home.mkdir(parents=True, exist_ok=True)
+    # USERPROFILE 을 바꾸면 '내 문서'도 따라 바뀐다 — 진짜 위치를 넘겨 기록이 가짜 홈에 남지 않게(ISSUE-122)
+    from skill_env import documents_dir
+    env.setdefault("MY_SKILLS_DOCUMENTS", str(documents_dir()))
     env.update(USERPROFILE=str(home), HOME=str(home), AGY_CLI_FORCE_FILE_TOKEN_STORAGE="1")
     return env
 

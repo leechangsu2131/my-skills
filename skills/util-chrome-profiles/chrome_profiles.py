@@ -2186,6 +2186,10 @@ _PERM_KO = re.compile(r"(\S{1,40}?)\s*에서\s+([^가-힣]{1,80}?)(?:\s*,\s*(?:�
 _PERM_KO2 = re.compile(r"Claude가\s*[‘'\"“]\s*(.{1,40}?)\s*[’'\"”]\s*의\s+([^가-힣]{1,80}?)(?:\s*,\s*(?:설명|description))?\s*"
                        r"도구(?:를|을)\s*사용하려고", re.I)
 _PERM_EN = re.compile(r"wants to use\s+(.{1,80}?)\s+from\s+(\S{1,40}?)[.?!\s]", re.I)
+# 12-25 새 꼴: 'Claude가 Google Sheets에서Append values to a spreadsheet을(를) 사용하려고' — '에서' 뒤에 빈칸이 없고
+# 커넥터 이름에 빈칸이 있어 옛 _PERM_KO 가 못 읽거나 뒤 낱말(Sheets)만 읽음(ISSUE-249). 'Claude가' 뒤~'에서' 앞이 커넥터
+_PERM_KO3 = re.compile(r"Claude가\s+(.{1,40}?)\s*에서\s*([^가-힣]{1,80}?)(?:\s*,\s*(?:설명|description))?\s*"
+                       r"(?:을\(를\)|를\(을\)|을|를)\s*사용하려고", re.I)
 READ_TOOL_WORDS = ("list", "get", "search", "read", "fetch", "find", "view", "query", "show", "describe", "retrieve",
                    "lookup", "browse", "check", "count", "inspect", "preview", "whoami")
 RISKY_TOOL_WORDS = ("delete", "remove", "destroy", "drop", "purge", "trash", "revoke", "send", "email", "mail",
@@ -2205,17 +2209,29 @@ REPO_OWNERS_OK = ("leechangsu2131", "changsu423", "changsu4231")   # 선생님 �
 def permission_prompt(text: str | None) -> tuple[str, str] | None:
     """페이지 글에서 커넥터 권한 요청 (커넥터, 도구 이름). 없으면 None.
     저장소 추가 요청은 (REPO_ADD, '주인/저장소 접근') — 12-14 176 이 이것에서 멈춤(ISSUE-106)."""
+    return _permission_parse(text)[0]
+
+
+def _permission_parse(text: str | None) -> tuple[tuple[str, str] | None, bool]:
+    """((커넥터, 도구) 또는 None, 새 문구라서 읽었나). 새 문구 = 옛 꼴로는 못 읽거나 다르게 읽히던 글(ISSUE-249)."""
     flat = " ".join((text or "").split())
     m = _REPO_ADD.search(flat)
     if m:
-        return REPO_ADD, f"{m.group(1)}/{m.group(2)} {(m.group(3) or '').lower()}".strip()
-    m = _PERM_KO2.search(flat) or _PERM_KO.search(flat)
+        return (REPO_ADD, f"{m.group(1)}/{m.group(2)} {(m.group(3) or '').lower()}".strip()), False
+    m = _PERM_KO2.search(flat)
     if m:
-        return m.group(1).removeprefix("Claude가").strip(), m.group(2).strip()
+        return (m.group(1).removeprefix("Claude가").strip(), m.group(2).strip()), False
+    old = _PERM_KO.search(flat)
+    new = _PERM_KO3.search(flat)
+    if new:
+        got = (new.group(1).strip(), new.group(2).strip())
+        return got, not old or (old.group(1).removeprefix("Claude가").strip(), old.group(2).strip()) != got
+    if old:
+        return (old.group(1).removeprefix("Claude가").strip(), old.group(2).strip()), False
     m = _PERM_EN.search(flat + " ")
     if m:
-        return m.group(2).strip(), m.group(1).strip()
-    return None
+        return (m.group(2).strip(), m.group(1).strip()), False
+    return None, False
 
 
 def permission_choice(connector: str, tool: str) -> str:
@@ -4704,7 +4720,8 @@ class TextScanner(QObject):
                 if not control.IsEnabled or control.IsOffscreen:
                     continue
                 name = str(getattr(control, "Name", "") or "").strip()
-                if name and re.search(r"허용|allow", name, re.I) and name not in out:
+                # '거부' 도 읽는다 — 문구를 못 읽어도 거부+허용 단추가 함께 있으면 권한 요청임(ISSUE-249)
+                if name and re.search(r"허용|allow|거부|deny", name, re.I) and name not in out:
                     out.append(name)
                     if len(out) == 8:
                         break
@@ -4715,7 +4732,8 @@ class TextScanner(QObject):
     def try_allow(self, hwnd: int, text: str | None) -> tuple[str, str, str] | None:
         """커넥터 권한 요청이 보이면 단계(allow_level)대로 누른다(ISSUE-092·093) → (선택, 커넥터, 도구) 또는 None.
         '직접 확인'은 누르지 않고 (창, 도구)마다 한 번만 알린다. 사람이 그 창을 쓰는 중(앞 창 + 30초 안 입력)이면 미룬다."""
-        prompt = permission_prompt(text)
+        prompt, new_phrase = _permission_parse(text)
+        forced = ""   # 문구를 못 읽어도 권한 요청이 분명하고 '모두 허용'이면 단추 이름으로 고른 것(ISSUE-249)
         if not prompt:
             tail = (text or "")[-600:]
             if re.search(r"사용하려고|허용|Allow|wants to|권한", tail, re.I):
@@ -4723,20 +4741,33 @@ class TextScanner(QObject):
                     buttons = self._permission_allow_buttons(hwnd)
                 except Exception:
                     buttons = []
+                deny = any(re.search(r"거부|deny", b, re.I) for b in buttons)
+                buttons = [b for b in buttons if re.search(r"허용|allow", b, re.I)]
                 # '모든 쿠키 허용' 같은 쿠키 띠는 권한 요청이 아님 — '문구 못 읽음'으로 세면 오류처럼 보임(12-22 10:08, ISSUE-157)
                 buttons = [b for b in buttons if not re.search(r"쿠키|cookie", b, re.I)]
                 if stuck_watch._is_settings_screen(self._allow_chat.get(hwnd) or "", text):
                     buttons = []   # 커넥터 설정 화면의 '항상 허용'은 권한 요청이 아님(38번 셌음, ISSUE-202)
-                if buttons:
+                    deny = False
+                if (buttons and deny and level_choice(self.allow_level, "ask") == "always"
+                        and re.search(r"승인\s*필요|사용하려고\s*합니다", tail)):
+                    names = {b.strip().lower() for b in buttons}
+                    if any(n.lower() in names for n in ALLOW_ALWAYS_NAMES):
+                        forced = "always"
+                    elif any(n.lower() in names for n in ALLOW_ONCE_NAMES):
+                        forced = "once"
+                if forced:
+                    prompt = ("(문구 못 읽음)", "(모름)")
+                elif buttons:
                     found = re.search(r"사용하려고|허용|Allow|wants to|권한", tail, re.I)
                     excerpt = tail[max(0, found.start() - 80):found.end() + 80][:160] if found else tail[-160:]
                     excerpt = _mask_email_short(excerpt)
                     conversation = self._allow_chat.get(hwnd) or excerpt
                     self._log_allow_diagnostic(hwnd, f"unparsed:{conversation}", "문구 못 읽음",
                                                 f"{excerpt} | 단추: {', '.join(buttons)}")
-            return None
+            if not forced:
+                return None
         connector, tool = prompt
-        choice = level_choice(self.allow_level, permission_choice(connector, tool))
+        choice = forced or level_choice(self.allow_level, permission_choice(connector, tool))
         if connector == REPO_ADD and choice == "always":   # 저장소 추가 창엔 '항상 허용'이 없다 — '모두 허용'이어도 한 번 허용
             choice = "once"
         if choice == "ask":
@@ -4762,12 +4793,15 @@ class TextScanner(QObject):
                 buttons = self._permission_allow_buttons(hwnd)
             except Exception:
                 buttons = []
+            buttons = [b for b in buttons if re.search(r"허용|allow", b, re.I)]
             self._log_allow_diagnostic(hwnd, tool, "단추 못 찾음",
                                         f"단추: {', '.join(buttons)}" if buttons else "근처 단추 없음")
             return None
         if previous != hwnd:
             time.sleep(0.3)
             keep_foreground(previous)
+        if new_phrase or forced:   # 성공한 뒤에만(ISSUE-249)
+            confirm_signal(249, f"새 문구 권한 허용: {connector} · {tool}")
         return choice, connector, tool
 
     def start(self, hwnds: list[int]) -> None:

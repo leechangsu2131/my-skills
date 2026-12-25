@@ -103,4 +103,6 @@ def test_diy_method_lines_survive_into_note(box):
     (y.folder() / "DIY9.out").write_text(body, encoding="utf-8")
     got = y.answers()[A]
     assert got[0] and "1. 달군다" in got[2] and "❌ 끝까지 밀기" in got[2]
-    assert "&t=261s" in y.note_body({"절": [A]}, {A: got})
+    note = y.note_body({"절": [A]}, {A: got})
+    assert "&t=261s" in note
+    assert "- 한 줄: 요령\n\n> [!note]- 방법" in note and "\n>     1. 달군다\n" in note   # 한 줄 소개만 보이고 나머지는 접힘

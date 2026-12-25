@@ -20,3 +20,4 @@
 - 2026-12-14 14:49 T123 막힘 — 검사지 PDF 3개가 대화에 도착하지 않음(첨부 폴더 비어 있음). 한 것: 생성기 answer_sheets/build_sheets.py(가짜 시험 3개 통과, A4 1장 확인), README 헷갈림 정리. 필요한 것: PDF 3개 다시 첨부. 다음: 문항 표 → spec 3개 → 생성 → 인쇄 확인
 - 2026-12-14 14:52 T123 PR 올림 — PDF 다시 받음. 답안지 3장(A4 각 1쪽)·spec·layout.json·README 문항 표. 시험 7개 통과, Chromium PDF 출력에서 칸 위치=layout.json 확인. 남음: 교사 PC 실제 인쇄·손글씨 스캔 확인, layout.json 읽는 채점기
 - 2026-12-17 18:05 S8 (util-ai-delegate) PR 올림 — main 병합(교사 지시 '1번'): ISSUES·SKILL·시험·일지 충돌 해결(양쪽 모두 유지), 내 항목 ISSUE-010→017 로 번호 바꿈(main 에 다른 010 이 있음). 시험 37 통과·1 건너뜀, build_catalog --check 에 이 스킬 경고 없음. 합치지 않음
+- 2026-12-25 15:45 fix/assistant-shortcut-bundle PR 올림 — 교사 요청(Ctrl·Alt 말고, 묶음형태): 수업 비서 단축키를 양쪽 Shift → 글자(web/keys.js)로. 확인: pytest 1354 통과, node 16개, feedback_click 13/15(안 된 2개는 화면 없는 환경이라 main 도 같음). 남음: 교사 PC 키보드에서 확인

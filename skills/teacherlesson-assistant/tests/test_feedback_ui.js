@@ -10,6 +10,8 @@ function t(name, fn) { fn(); pass++; console.log('ok -', name); }
 
 function makeBrowserShortcutHarness() {
   const docListeners = {};
+  const winListeners = {};
+  const made = [];
   const msgEl = { textContent: '' };
   const textEl = { value: '', placeholder: '', focused: 0, focus() { this.focused += 1; } };
   const dlg = {
@@ -30,23 +32,35 @@ function makeBrowserShortcutHarness() {
   const context = {
     console,
     navigator: { userAgent: 'UA' },
-    window: { addEventListener() {}, innerWidth: 1280, innerHeight: 720 },
+    window: { addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); }, innerWidth: 1280, innerHeight: 720 },
     document: {
       readyState: 'complete',
       body: { appendChild() {}, classList: { contains() { return false; } } },
       getElementById() { return null; },
-      createElement() { return dlg; },
+      createElement(tag) {
+        if (tag !== 'dialog') return { style: {} };
+        // 처음 만드는 창은 단축키 목록, 그다음이 신고 창
+        const el = made.length ? dlg : { open: false, style: {}, showModal() { this.open = true; }, close() { this.open = false; }, focus() {}, appendChild() {} };
+        made.push(el);
+        return el;
+      },
       addEventListener(type, fn) { (docListeners[type] ||= []).push(fn); },
     },
   };
-  const src = fs.readFileSync(path.join(__dirname, '../web/feedback.js'), 'utf8');
-  vm.runInNewContext(src, context);
-  function press(opts) {
-    const e = { ctrlKey: false, altKey: false, shiftKey: false, repeat: false, key: '', code: '', prevented: 0, preventDefault() { this.prevented += 1; }, ...opts };
-    for (const fn of docListeners.keydown || []) fn(e);
+  vm.createContext(context);
+  for (const file of ['keys.js', 'feedback.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web', file), 'utf8'), context);
+  }
+  function send(type, opts) {
+    const e = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, repeat: false, key: '', code: '', prevented: 0, stopped: 0,
+      preventDefault() { this.prevented += 1; }, stopImmediatePropagation() { this.stopped += 1; }, ...opts };
+    for (const fn of winListeners[type] || []) fn(e);
+    if (type === 'keydown') for (const fn of docListeners.keydown || []) fn(e);
     return e;
   }
-  return { dlg, textEl, press };
+  const press = opts => send('keydown', opts), release = code => send('keyup', { code });
+  const menu = () => made[0] || { open: false };
+  return { dlg, textEl, press, release, menu, made };
 }
 
 t('짧게: 줄바꿈·공백 정리, 길이 자름, 빈 값', () => {
@@ -86,31 +100,51 @@ t('화면 상태: 아직 수업을 못 불러왔어도 동작, 수업 진행 모
   assert.deepStrictEqual(ctx.page_errors, []);
 });
 t('보낼 모양', () => assert.deepStrictEqual(fbBuildBody('idea', '가', { a: 1 }), { kind: 'idea', text: '가', client: { a: 1 } }));
-t("Ctrl+Alt+G 가 한글 입력 상태(e.key='ㅎ', e.code='KeyG')에서도 열림", () => {
+const bothShifts = h => { h.press({ code: 'ShiftLeft', shiftKey: true }); return h.press({ code: 'ShiftRight', shiftKey: true }); };
+
+t("양쪽 Shift → 목록, 이어서 G (한글 입력 상태 e.key='ㅎ') → 신고 창", () => {
   const h = makeBrowserShortcutHarness();
-  const e = h.press({ ctrlKey: true, altKey: true, key: 'ㅎ', code: 'KeyG' });
+  bothShifts(h);
+  assert.strictEqual(h.menu().open, true);
+  assert.strictEqual(h.dlg.open, false);
+  h.release('ShiftLeft'); h.release('ShiftRight');
+  const e = h.press({ code: 'KeyG', key: 'ㅎ' });
   assert.strictEqual(e.prevented, 1);
-  assert.strictEqual(h.dlg.open, true);
+  assert.strictEqual(h.menu().open, false);
   assert.strictEqual(h.dlg.showModalCount, 1);
   assert.strictEqual(h.textEl.focused, 1);
 });
-t('Ctrl+Alt+Q 로는 안 열림', () => {
+t('목록에 글자 단축키와 지금 쓰는 키가 함께 보임', () => {
   const h = makeBrowserShortcutHarness();
-  const e = h.press({ ctrlKey: true, altKey: true, key: 'q', code: 'KeyQ' });
-  assert.strictEqual(e.prevented, 0);
+  const shown = [];
+  bothShifts(h);
+  h.menu().appendChild = el => shown.push(el.textContent);
+  h.menu().open = false;
+  bothShifts(h);
+  const all = shown.join('\n');
+  for (const word of ['📣 신고·제안', 'PageUp', '+  −', 'Enter', 'Esc']) assert.ok(all.includes(word), word);
+});
+t('Shift 하나만, 또는 하나씩 떼었다 누르면 안 열림', () => {
+  const h = makeBrowserShortcutHarness();
+  h.press({ code: 'ShiftLeft', shiftKey: true }); h.press({ code: 'KeyG', shiftKey: true }); h.release('ShiftLeft');
+  h.press({ code: 'ShiftRight', shiftKey: true });
+  assert.strictEqual(h.menu().open, false);
   assert.strictEqual(h.dlg.open, false);
+});
+t('Ctrl·Alt 와 함께면 안 열림, 예전 Ctrl+Alt+G 도 안 열림', () => {
+  const h = makeBrowserShortcutHarness();
+  h.press({ code: 'ShiftLeft', ctrlKey: true }); h.press({ code: 'ShiftRight', ctrlKey: true });
+  h.press({ code: 'KeyG', ctrlKey: true, altKey: true });
+  assert.strictEqual(h.menu().open, false);
   assert.strictEqual(h.dlg.showModalCount, 0);
 });
-t('누르고 있어도 한 번만', () => {
+t('목록이 떠 있으면 다른 키 동작을 막고, 없는 글자는 아무것도 안 함', () => {
   const h = makeBrowserShortcutHarness();
-  const first = h.press({ ctrlKey: true, altKey: true, key: 'g', code: 'KeyG', repeat: false });
-  h.dlg.open = false;
-  const repeat1 = h.press({ ctrlKey: true, altKey: true, key: 'g', code: 'KeyG', repeat: true });
-  const repeat2 = h.press({ ctrlKey: true, altKey: true, key: 'g', code: 'KeyG', repeat: true });
-  assert.strictEqual(first.prevented, 1);
-  assert.strictEqual(repeat1.prevented, 0);
-  assert.strictEqual(repeat2.prevented, 0);
-  assert.strictEqual(h.dlg.showModalCount, 1);
+  bothShifts(h);
+  const e = h.press({ code: 'ArrowRight' });
+  assert.strictEqual(e.stopped, 1);
+  assert.strictEqual(h.menu().open, true);
+  assert.strictEqual(h.dlg.showModalCount, 0);
 });
 
 console.log(`${pass} passed`);

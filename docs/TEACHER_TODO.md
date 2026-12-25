@@ -63,6 +63,7 @@
 ## 7. 학교 시설·기물 관리 (admin-school-facility)
 - [ ] 반납 알림·대여 통계(PR #276): 실제 Apps Script 에 `Code.gs`·`Index.html` 을 반영한 뒤, 웹앱을 열었을 때 \"내일 반납·오늘 반납·기한 지남\" 배너가 뜨는지, 관리자 화면(🛠)의 '📊 통계'가 열리는지 확인. 시트 `대여통계` 에 숫자가 나오는지도 본다.
 - [ ] (선택) 반납 알림 메일(PR #276): 설정 시트 L열에 교직원 이메일을 적고 Apps Script 트리거에 `sendDueReminders` 를 매일 아침으로 설정한 뒤, 시험 발송 1통이 오는지 확인. 메일은 실제 발송이니 교사가 직접. 이메일은 시트에만 두고 저장소에는 올리지 않는다.
+- [ ] 물품 사진·보관 자리(PR #300): 시트 **사본**에서 `Code.gs`·`Index.html` 을 바꾸고 `setupPhotos` 를 한 번 실행(드라이브 권한 승인) → 기물대장 맨 뒤에 5칸이 생기고 기존 칸은 그대로인지, 폰에서 `?mode=items` 로 열어 사진 2~3장을 넣은 뒤 이름·초성으로 찾아지는지 확인. 순서는 `skills/admin-school-facility/references/photo-location.md`.
 
 ## 8. 작업반장 (util-worker-foreman)
 - [ ] 작업반장 폴더에서 `python foreman.py send --dry-run` → 작업자마다 한 줄만 나오고, 이미 보낸 글(짧은 글 3시간·긴 글 7일)은 "이미 보냈음"으로 걸러지면 정상(아무것도 보내지 않음) (PR #279)

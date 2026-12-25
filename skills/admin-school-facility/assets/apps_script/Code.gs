@@ -93,15 +93,18 @@ function getData(code, dateStr) {
     if (f.day === dayName && !taken[f.room + '|' + f.period]) usage.push({ period: f.period, space: f.room, who: f.label, purpose: '고정 일정', fixed: true });
   });
 
-  var items = rows_(ss.getSheetByName('기물대장'), 12, 1000)
+  var al = ss.getSheetByName('기물대장'), ic = photoCols_(al);     // 사진·자리 칸이 없는 예전 시트도 그대로 읽는다
+  var items = rows_(al, Math.max(12, ic.spot, ic.photo), 1000)
     .filter(function (r) { return r[0] !== ''; })
     .map(function (r) {
       return { id: String(r[0]), name: String(r[1]), cat: String(r[2]), spec: String(r[3]), qty: Number(r[4]) || 0,
                acq: (r[5] instanceof Date) ? Utilities.formatDate(r[5], tz, 'yyyy-MM-dd') : String(r[5] || ''),
-               first: String(r[7]), loc: String(r[8]), mgr: String(r[9]), status: String(r[10]), note: String(r[11]) };
+               first: String(r[7]), loc: String(r[8]), mgr: String(r[9]), status: String(r[10]), note: String(r[11]),
+               spot: ic.spot ? String(r[ic.spot - 1]) : '', photos: ic.photo ? fileIds_(r[ic.photo - 1]).length : 0 };   // 사진 주소는 보내지 않고 장수만
     });
 
-  return { layout: layout, bookable: bookable, approval: approvalSpaces_(ss), lendable: lendableCats_(ss), people: people, periods: periods, usage: usage, items: items };
+  return { layout: layout, bookable: bookable, approval: approvalSpaces_(ss), lendable: lendableCats_(ss), people: people, periods: periods, usage: usage, items: items,
+    places: colList_(ss, 7, 240), cats: colList_(ss, 4), states: colList_(ss, 5), photoOn: !!ic.photo };
 }
 
 function submitRequest(code, p) {
@@ -350,9 +353,10 @@ function endStudentUse(code, room, label) {
 function getItemHistory(code, id) {
   auth_(code);
   var ss = SpreadsheetApp.getActiveSpreadsheet(), tz = ss.getSpreadsheetTimeZone();
-  return rows_(ss.getSheetByName('이동수리이력'), 7, 1000)
+  var hs = ss.getSheetByName('이동수리이력'), mc = moveCols_(hs);
+  return rows_(hs, Math.max(7, mc.furn, mc.shelf), 1000)
     .filter(function (r) { return String(r[1]) === String(id); })
-    .map(function (r) { return { date: (r[0] instanceof Date) ? Utilities.formatDate(r[0], tz, 'yyyy-MM-dd') : String(r[0]), kind: String(r[3]), to: String(r[4]), memo: String(r[5]), by: String(r[6]) }; })
+    .map(function (r) { return { date: (r[0] instanceof Date) ? Utilities.formatDate(r[0], tz, 'yyyy-MM-dd') : String(r[0]), kind: String(r[3]), to: String(r[4]), spot: mc.furn ? spotText_(r[mc.furn - 1], r[mc.shelf - 1]) : '', memo: String(r[5]), by: String(r[6]) }; })
     .sort(function (a, b) { return a.date < b.date ? 1 : (a.date > b.date ? -1 : 0); })
     .slice(0, 30);
 }
@@ -702,4 +706,241 @@ function adminStats(code) {
     avgDays: loans.length ? Math.round(days / loans.length * 10) / 10 : 0,
     topItems: top(recent, 'name'), topWho: top(recent, 'who'), months: months,
     spaces: { total: sp.total, pending: sp.pending, rejected: sp.rejected, cancelled: sp.cancelled, top: Object.keys(spaceCount).map(function (k) { return { name: k, n: spaceCount[k] }; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 5) } };
+}
+
+// ===================== 물품 사진 · 보관 자리 =====================
+// 사진은 드라이브의 비공개 폴더 '학교 물품 사진'에 두고, 기물대장 '사진' 칸에는 그 주소만 적는다.
+// 웹앱은 공개 링크를 만들지 않는다. 접근 코드를 확인한 서버가 사진을 읽어 화면으로 직접 보낸다.
+// 넣기·고치기·옮기기는 관리자 코드가 있어야 한다. 새 칸은 열 번호가 아니라 머리글로 찾으므로 기존 열 순서를 바꾸지 않는다.
+// 쓰기 전에 한 번: Apps Script 편집기에서 setupPhotos 를 골라 ▶ 실행한다(여러 번 눌러도 괜찮다).
+var PHOTO_HEAD_ = ['최초 가구', '최초 칸', '사진', '현재 자리(자동)', '이동 줄(자동)'];
+var MOVE_HEAD_ = ['이동 후 가구', '이동 후 칸'];
+var NONAME_ = '이름 없음', PHOTO_MAX_ = 5, LEDGER_END_ = 1000;
+
+function headCol_(sh, title) {
+  if (!sh || sh.getLastColumn() < 1) return 0;
+  return sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (v) { return String(v).trim(); }).indexOf(title) + 1;
+}
+function photoCols_(sh) {
+  return { furn: headCol_(sh, PHOTO_HEAD_[0]), shelf: headCol_(sh, PHOTO_HEAD_[1]), photo: headCol_(sh, PHOTO_HEAD_[2]), spot: headCol_(sh, PHOTO_HEAD_[3]), move: headCol_(sh, PHOTO_HEAD_[4]) };
+}
+function moveCols_(sh) { return { furn: headCol_(sh, MOVE_HEAD_[0]), shelf: headCol_(sh, MOVE_HEAD_[1]) }; }
+function spotText_(furn, shelf) { return [furn, shelf].map(function (v) { return String(v == null ? '' : v).trim(); }).filter(function (v) { return v; }).join(' · '); }
+function fileIds_(cell) { return (String(cell || '').match(/[-\w]{25,}/g) || []).slice(0, PHOTO_MAX_); }
+function fileUrl_(id) { return 'https://drive.google.com/file/d/' + id + '/view'; }
+// 칸에 넣을 글: 길이를 자르고, '='로 시작하는 글이 수식이 되지 않게 한다
+function text_(v, n) { var t = String(v == null ? '' : v).trim().slice(0, n || 40); return /^[=+]/.test(t) ? "'" + t : t; }
+function colA1_(n) { var s = ''; while (n > 0) { var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = (n - m - 1) / 26; } return s; }
+
+// 이미 쓰는 시트에 사진·자리 칸을 더하고 사진 폴더를 만든다. 기존 칸과 수식은 고치지 않는다.
+function setupPhotos() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), al = ss.getSheetByName('기물대장'), hs = ss.getSheetByName('이동수리이력');
+  if (!al || !hs) throw new Error('기물대장과 이동수리이력 시트가 있어야 해요.');
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var had = function (sh, heads) {
+      var n = heads.filter(function (h) { return headCol_(sh, h); }).length;
+      if (n && n < heads.length) throw new Error('"' + sh.getName() + '" 시트에 ' + heads.join(', ') + ' 가운데 일부만 있어요. 머리글을 확인해 주세요.');
+      return n > 0;
+    };
+    var hadMove = had(hs, MOVE_HEAD_), hadItem = had(al, PHOTO_HEAD_);
+    if (!hadMove) addHeads_(hs, moveStart_(hs), MOVE_HEAD_);
+    if (!hadItem) {
+      var at = al.getLastColumn() + 1; addHeads_(al, at, PHOTO_HEAD_);
+      al.getRange(2, at, LEDGER_END_ - 1, 2).setNumberFormat('@');
+      var mc = moveCols_(hs), f = []; for (var r = 2; r <= LEDGER_END_; r++) f.push(spotFormulas_(r, at, mc));
+      al.getRange(2, at + 3, f.length, 2).setFormulas(f);
+    }
+    var mv = moveCols_(hs); hs.getRange(2, mv.furn, LEDGER_END_ - 1, 1).setNumberFormat('@'); hs.getRange(2, mv.shelf, LEDGER_END_ - 1, 1).setNumberFormat('@');
+    var folder = photoFolder_(true), P = PropertiesService.getScriptProperties();
+    var msg = '준비됐어요. 사진 폴더: ' + folder.getName() + (P.getProperty('ACCESS_CODE') && P.getProperty('ADMIN_CODE') ? '' : ' / 스크립트 속성 ACCESS_CODE 와 ADMIN_CODE 를 정해야 사진을 쓸 수 있어요.');
+    if (typeof Logger !== 'undefined') Logger.log(msg);
+    return msg;
+  } finally { lock.releaseLock(); }
+}
+// 이동수리이력은 G열까지가 표이고 I1 에 안내 글이 있다. 표 바로 옆(H·I)이 비어 있으면 안내 글을 K1 로 옮기고 거기에, 아니면 맨 뒤에 붙인다.
+function moveStart_(hs) {
+  var last = Math.max(hs.getLastRow(), 2), w = Math.min(2, hs.getMaxColumns() - 7);
+  if (w < 1) return 8;
+  var v = hs.getRange(1, 8, last, w).getValues(), note = w > 1 ? String(v[0][1]) : '';
+  var empty = v[0][0] === '' && (note === '' || note.charAt(0) === '※') && v.slice(1).every(function (r) { return r.join('') === ''; });
+  if (!empty) return hs.getLastColumn() + 1;
+  if (note) {
+    var to = Math.max(11, hs.getLastColumn() + 2); if (to > hs.getMaxColumns()) hs.insertColumnsAfter(hs.getMaxColumns(), to - hs.getMaxColumns());
+    hs.getRange(1, to).setValue(note); hs.getRange(1, 9).clearContent();
+  }
+  return 8;
+}
+function addHeads_(sh, at, heads) {
+  var need = at + heads.length - 1 - sh.getMaxColumns(); if (need > 0) sh.insertColumnsAfter(sh.getMaxColumns(), need);
+  var rg = sh.getRange(1, at, 1, heads.length); sh.getRange(1, 1).copyTo(rg, { formatOnly: true }); rg.setValues([heads]);
+}
+// 현재 자리 = 마지막 이동 줄이 있으면 거기 적힌 가구·칸, 없으면 최초 가구·칸. (다른 방으로 옮기면서 가구·칸을 안 적으면 빈칸이 되어 옛 자리가 남지 않는다)
+function spotFormulas_(r, at, mc) {
+  var H = '이동수리이력', c = function (n) { return colA1_(n) + r; }, F = c(at), S = c(at + 1), M = c(at + 4);
+  var col = function (n) { var L = colA1_(n); return H + '!$' + L + '$2:$' + L + '$1000'; };
+  var join = function (a, b) { return a + '&IF(AND(' + a + '<>"",' + b + '<>"")," · ","")&' + b; };
+  return ['=IF(A' + r + '="","",IF(' + M + '=0,' + join(F, S) + ',' + join('INDEX(' + col(mc.furn) + ',' + M + ')', 'INDEX(' + col(mc.shelf) + ',' + M + ')') + '))',
+    '=IF(A' + r + '="","",SUMPRODUCT(MAX((' + H + '!$B$2:$B$1000=A' + r + ')*(' + H + '!$E$2:$E$1000<>"")*(ROW(' + H + '!$E$2:$E$1000)-1))))'];
+}
+
+function photoFolder_(make) {
+  var P = PropertiesService.getScriptProperties(), id = P.getProperty('PHOTO_FOLDER_ID');
+  if (id) { try { var f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {} }
+  if (!make) throw new Error('사진 폴더를 찾지 못했어요. Apps Script에서 setupPhotos 를 한 번 실행해 주세요.');
+  var nf = DriveApp.createFolder('학교 물품 사진'); P.setProperty('PHOTO_FOLDER_ID', nf.getId()); return nf;   // 새 폴더는 만든 사람만 볼 수 있다
+}
+// 사진은 접근 코드를 정한 학교에서만 보낸다. 코드가 없으면 주소를 아는 누구나 볼 수 있게 되므로 닫아 둔다.
+function photoAuth_(code) {
+  if (!PropertiesService.getScriptProperties().getProperty('ACCESS_CODE')) throw new Error('사진은 접근 코드(스크립트 속성 ACCESS_CODE)를 정한 뒤에 볼 수 있어요.');
+  auth_(code);
+}
+// 물품 사진 하나를 읽는다. 관리번호로만 찾고, 사진 폴더 안의 그림만 보낸다(시트에 다른 파일 주소가 적혀 있어도 새지 않게).
+function photoFile_(fid) {
+  var f; try { f = DriveApp.getFileById(fid); } catch (e) { return null; }
+  if (f.isTrashed() || String(f.getMimeType()).indexOf('image/') !== 0) return null;
+  var home = photoFolder_().getId(), ps = f.getParents();
+  while (ps.hasNext()) if (ps.next().getId() === home) return f;
+  return null;
+}
+function blobUri_(b) { return 'data:' + b.getContentType() + ';base64,' + Utilities.base64Encode(b.getBytes()); }
+function photoIdsOf_(ss, ids) {
+  var sh = ss.getSheetByName('기물대장'), c = photoCols_(sh), want = {}, out = {};
+  if (!c.photo) return out;
+  ids.forEach(function (i) { want[String(i)] = 1; });
+  rows_(sh, c.photo, LEDGER_END_).forEach(function (r) { if (want[String(r[0])]) out[String(r[0])] = fileIds_(r[c.photo - 1]); });
+  return out;
+}
+// 목록용 작은 사진(대표 1장씩, 한 번에 12개까지)
+function getItemPhotos(code, ids) {
+  photoAuth_(code);
+  ids = (ids || []).slice(0, 12);
+  var map = photoIdsOf_(SpreadsheetApp.getActiveSpreadsheet(), ids), cache = CacheService.getScriptCache(), out = {};
+  ids.forEach(function (id) {
+    var fid = (map[id] || [])[0]; out[id] = ''; if (!fid) return;
+    var hit = cache.get('th:' + fid); if (hit) { out[id] = hit; return; }
+    var f = photoFile_(fid); if (!f) return;
+    var b = f.getThumbnail() || (f.getSize() < 600000 ? f.getBlob() : null); if (!b) return;
+    out[id] = blobUri_(b); cacheThumb_(fid, out[id]);
+  });
+  return out;
+}
+function cacheThumb_(fid, uri) { if (uri.length < 95000) CacheService.getScriptCache().put('th:' + fid, uri, 21600); }
+// 물품 하나의 큰 사진 (n번째)
+function getItemPhoto(code, id, n) {
+  photoAuth_(code);
+  var fids = photoIdsOf_(SpreadsheetApp.getActiveSpreadsheet(), [id])[String(id)] || [], f = photoFile_(fids[Number(n) || 0]);
+  if (!f) return { ok: false, total: fids.length, msg: '사진을 찾지 못했어요. 드라이브에서 지웠거나 옮겼을 수 있어요.' };
+  var b = f.getSize() < 6000000 ? f.getBlob() : f.getThumbnail();
+  return b ? { ok: true, total: fids.length, src: blobUri_(b) } : { ok: false, total: fids.length, msg: '사진이 너무 커서 열지 못했어요.' };
+}
+
+// ---- 넣기 · 고치기 · 옮기기 (관리자 코드) ----
+function photoReady(code) {
+  adminAuth_(code);
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!photoCols_(ss.getSheetByName('기물대장')).photo || !moveCols_(ss.getSheetByName('이동수리이력')).furn) return { ok: false, msg: '시트에 사진·자리 칸이 아직 없어요. Apps Script에서 setupPhotos 를 한 번 실행해 주세요.' };
+  if (!PropertiesService.getScriptProperties().getProperty('ACCESS_CODE')) return { ok: false, msg: '먼저 접근 코드(스크립트 속성 ACCESS_CODE)를 정해 주세요. 코드가 없으면 주소를 아는 누구나 사진을 볼 수 있어요.' };
+  try { photoFolder_(); } catch (e) { return { ok: false, msg: e.message }; }
+  return { ok: true };
+}
+function jpegBlob_(uri, max) {
+  var m = /^data:image\/jpeg;base64,(\/9j\/[A-Za-z0-9+\/=]+)$/.exec(String(uri || ''));
+  return (m && m[1].length <= max) ? Utilities.newBlob(Utilities.base64Decode(m[1]), 'image/jpeg') : null;
+}
+function ledgerRow_(sh, id) {
+  if (!String(id || '')) return 0;
+  var v = rows_(sh, 1, LEDGER_END_); for (var i = 0; i < v.length; i++) if (String(v[i][0]) === String(id)) return i + 2;
+  return 0;
+}
+// 사진 한 장 = 물품 한 줄. p.id 가 있으면 그 물품에 사진을 더한다. p.key 는 같은 사진이 두 번 들어가지 않게 하는 표.
+function addItemPhoto(code, p) {
+  var rd = photoReady(code); if (!rd.ok) return rd;
+  p = p || {};
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName('기물대장'), c = photoCols_(sh), cache = CacheService.getScriptCache();
+  var key = String(p.key || '').slice(0, 60), done = key && cache.get('reg:' + key);
+  if (done) return { ok: true, id: done, again: true };
+  if (!p.id && colList_(ss, 7, 240).indexOf(String(p.room || '')) < 0) return { ok: false, msg: '보관 장소 목록에 없는 곳이에요. 설정 시트의 "보관 장소"에 먼저 적어 주세요.' };
+  var blob = jpegBlob_(p.photo, 4000000); if (!blob) return { ok: false, msg: '사진을 읽지 못했어요. 다시 찍거나 골라 주세요.' };
+  var file = photoFolder_().createFile(blob.setName('올리는 중.jpg')), keep = false, id = '', nth = 1;
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(20000);
+    done = key && cache.get('reg:' + key); if (done) return { ok: true, id: done, again: true };
+    if (p.id) {
+      var row = ledgerRow_(sh, p.id); if (!row) return { ok: false, msg: '물품을 찾을 수 없어요.' };
+      var olds = fileIds_(sh.getRange(row, c.photo).getValue()); if (olds.length >= PHOTO_MAX_) return { ok: false, msg: '사진은 물품마다 ' + PHOTO_MAX_ + '장까지예요.' };
+      id = String(p.id); nth = olds.length + 1;
+      sh.getRange(row, c.photo).setValue(olds.concat([file.getId()]).map(fileUrl_).join('\n'));
+    } else {
+      var v = sh.getRange(2, 1, LEDGER_END_ - 1, 8).getValues(), at = 0, max = 0;
+      v.forEach(function (r, i) { var m = /^P-(\d+)$/.exec(String(r[0])); if (m) max = Math.max(max, Number(m[1])); if (!at && r[0] === '' && r[1] === '' && r[7] === '') at = i + 2; });
+      if (!at) return { ok: false, msg: '기물대장이 가득 찼어요(1000줄).' };
+      id = 'P-' + ('000' + (max + 1)).slice(-Math.max(4, String(max + 1).length));
+      // 수식이 있는 칸(현재 위치·보조 열)은 건드리지 않고 입력 칸에만 쓴다
+      sh.getRange(at, 1, 1, 2).setValues([[id, text_(p.name) || NONAME_]]);
+      sh.getRange(at, 5).setValue(1); sh.getRange(at, 8).setValue(String(p.room)); sh.getRange(at, 11).setValue('양호');
+      sh.getRange(at, c.furn).setNumberFormat('@').setValue(text_(p.furn)); sh.getRange(at, c.shelf).setNumberFormat('@').setValue(text_(p.shelf));
+      sh.getRange(at, c.photo).setValue(fileUrl_(file.getId()));
+      if (key) cache.put('new:' + key, id, 21600);
+    }
+    SpreadsheetApp.flush(); keep = true;
+    if (key) cache.put('reg:' + key, id, 21600);
+  } finally { lock.releaseLock(); if (!keep) file.setTrashed(true); }
+  file.setName(id + (nth > 1 ? '_' + nth : '') + '.jpg');
+  if (jpegBlob_(p.thumb, 90000)) cacheThumb_(file.getId(), String(p.thumb));
+  return { ok: true, id: id };
+}
+// 방금 잘못 넣은 것 되돌리기: 이 화면에서 6시간 안에 새로 넣은 줄만. 사진은 휴지통으로 간다.
+function undoAddItem(code, id, key) {
+  adminAuth_(code);
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName('기물대장'), c = photoCols_(sh), cache = CacheService.getScriptCache();
+  if (!key || cache.get('new:' + key) !== String(id)) return { ok: false, msg: '여기서 되돌릴 수 있는 시간이 지났어요. 시트에서 지워 주세요.' };
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var row = ledgerRow_(sh, id); if (!row) return { ok: false, msg: '물품을 찾을 수 없어요.' };
+    var tz = ss.getSpreadsheetTimeZone();
+    if (getMoves_(ss, id) || loanRows_(ss, tz).some(function (l) { return l.item === String(id); })) return { ok: false, msg: '이미 옮기거나 빌려 간 기록이 있어서 여기서는 지울 수 없어요.' };
+    var fids = fileIds_(sh.getRange(row, c.photo).getValue());
+    [[1, 8], [10, 3], [c.furn, 1], [c.shelf, 1], [c.photo, 1]].forEach(function (x) { sh.getRange(row, x[0], 1, x[1]).clearContent(); });
+    fids.forEach(function (f) { var x = photoFile_(f); if (x) x.setTrashed(true); });
+    SpreadsheetApp.flush(); cache.remove('new:' + key); cache.remove('reg:' + key);
+    return { ok: true };
+  } finally { lock.releaseLock(); }
+}
+function getMoves_(ss, id) { return rows_(ss.getSheetByName('이동수리이력'), 2, 1000).filter(function (r) { return String(r[1]) === String(id); }).length; }
+
+function updateItem(code, id, f) {
+  adminAuth_(code); f = f || {};
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName('기물대장'), set = [];
+  if (f.name !== undefined) set.push([2, text_(f.name) || NONAME_]);
+  if (f.cat !== undefined) { if (f.cat !== '' && colList_(ss, 4).indexOf(String(f.cat)) < 0) return { ok: false, msg: '설정 시트에 없는 분류예요.' }; set.push([3, String(f.cat)]); }
+  if (f.qty !== undefined) { var q = Number(f.qty); if (!(q >= 1 && q <= 9999 && q === Math.floor(q))) return { ok: false, msg: '수량은 1 이상의 숫자로 적어 주세요.' }; set.push([5, q]); }
+  if (f.status !== undefined) { if (colList_(ss, 5).indexOf(String(f.status)) < 0) return { ok: false, msg: '설정 시트에 없는 상태예요.' }; set.push([11, String(f.status)]); }
+  if (f.note !== undefined) set.push([12, text_(f.note, 200)]);
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var row = ledgerRow_(sh, id); if (!row) return { ok: false, msg: '물품을 찾을 수 없어요.' };
+    set.forEach(function (x) { sh.getRange(row, x[0]).setValue(x[1]); });
+    SpreadsheetApp.flush(); return { ok: true };
+  } finally { lock.releaseLock(); }
+}
+// 자리 옮기기: 대장을 덮어쓰지 않고 이동수리이력 맨 아래에 한 줄을 더한다(현재 위치·현재 자리는 수식이 따라온다)
+function moveItem(code, id, p) {
+  adminAuth_(code); p = p || {};
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), al = ss.getSheetByName('기물대장'), hs = ss.getSheetByName('이동수리이력'), mc = moveCols_(hs), c = photoCols_(al);
+  if (!mc.furn || !c.spot) return { ok: false, msg: '시트에 자리 칸이 아직 없어요. setupPhotos 를 먼저 실행해 주세요.' };
+  if (colList_(ss, 7, 240).indexOf(String(p.room || '')) < 0) return { ok: false, msg: '보관 장소 목록에 없는 곳이에요.' };
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var row = ledgerRow_(al, id); if (!row) return { ok: false, msg: '물품을 찾을 수 없어요.' };
+    if (String(al.getRange(row, 9).getValue()) === String(p.room) && String(al.getRange(row, c.spot).getValue()) === spotText_(p.furn, p.shelf)) return { ok: false, msg: '지금 있는 자리와 같아요.' };
+    var v = hs.getRange(2, 1, LEDGER_END_ - 1, 5).getValues(), at = 2;
+    v.forEach(function (r, i) { if (r[0] !== '' || r[1] !== '' || r[4] !== '') at = i + 3; });
+    if (at > LEDGER_END_) return { ok: false, msg: '이동수리이력이 가득 찼어요(1000줄).' };
+    hs.getRange(at, 1, 1, 2).setValues([[new Date(), String(id)]]);
+    hs.getRange(at, 4, 1, 4).setValues([['이동', String(p.room), text_(p.memo, 100), '웹앱']]);
+    hs.getRange(at, mc.furn).setNumberFormat('@').setValue(text_(p.furn)); hs.getRange(at, mc.shelf).setNumberFormat('@').setValue(text_(p.shelf));
+    SpreadsheetApp.flush(); return { ok: true };
+  } finally { lock.releaseLock(); }
 }

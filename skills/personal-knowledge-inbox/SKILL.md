@@ -110,6 +110,8 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 - [ISSUES.md](ISSUES.md) — 문제·해결 기록, 진행 중인 일
 
 ## 고칠 때
+- 선생님이 채울 빈칸은 Gemini 지시문에 맡기지 말고 저장할 때 코드로 비운다(`blank_my_thought`) (→ ISSUE-015).
+- 시험은 `C:\Python313\python.exe -m pytest tests` 로 돌린다. 다른 파이썬이면 `No module named 'websockets'` 로 5개가 실패한다 (→ ISSUE-015).
 - 녹음이 안 잡히면: `log.txt` 의 `녹음 폴더가 없어요(AUDIO_DIR)` → 그 PC 의 구글 드라이브 문자(G:)·폴더 이름 확인. `녹음 폴더 처음 봄 — 이미 있던 녹음 N개는 건너뜀` 은 정상(첫 실행만) (→ ISSUE-007).
 - Windows 녹음기는 지운 이름(`녹음 (2)`)을 다시 쓴다 → 시각을 붙인 사본으로 올려야 클로바의 같은 이름 옛 노트를 가져오지 않는다 (→ ISSUE-013).
 - `Library cublas64_12.dll is not found` → 카드는 보이는데 CUDA 라이브러리가 없는 것. 위 pip 두 개를 깔고, `gpu_ready` 가 그 폴더를 PATH 앞에 넣는다(ctranslate2 는 PATH 에서 찾음) (→ ISSUE-013).

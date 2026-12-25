@@ -24,8 +24,29 @@ def activate(hwnd):
             user32.AttachThreadInput(me, th, False)
 
 
-def quietly(duet, home, act, settle=0.8):
-    """act() 를 하고, 듀엣이 앞에 나오면 home 으로 되돌린다. (앞에 있던 초, 돌아왔나)"""
+def idle():
+    """마지막 자판·마우스 입력 뒤 지난 초."""
+    class Info(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint), ("tick", ctypes.c_uint)]
+    info = Info(ctypes.sizeof(Info), 0)
+    user32.GetLastInputInfo(ctypes.byref(info))
+    return ((ctypes.windll.kernel32.GetTickCount() - info.tick) & 0xFFFFFFFF) / 1000
+
+
+def quietly(duet, home, act, settle=0.8, must=False):
+    """손이 1.5초 쉴 때 act() 를 하고, 듀엣이 앞에 나오면 쓰던 창으로 되돌린다. (앞에 있던 초, 돌아왔나)
+
+    치는 중에 하면 그 0.05초 사이 글자가 듀엣 칸으로 샌다(12-26 'ㅓㄴ'). 60초 안에 안 쉬면 멈춘다(must 면 그냥 한다)."""
+    end = time.monotonic() + 60
+    while idle() < 1.5 and time.monotonic() < end:
+        time.sleep(0.1)
+    if idle() < 1.5 and not must:
+        sys.exit("계속 치고 계셔서 멈춤 - 칸에 글이 남아 있을 수 있음")
+    now_front = win32gui.GetForegroundWindow()
+    if now_front and now_front != duet:
+        home = now_front
+    elif now_front == duet and not must:
+        sys.exit("듀엣이 든 창을 쓰고 계셔서 멈춤 - 칸에 글이 남아 있을 수 있음")
     act()
     start = time.monotonic(); calm = start; front = 0.0; last = start; tried = 0.0
     while time.monotonic() - start < 6:
@@ -67,7 +88,7 @@ def main():
         return send()
     finally:
         if found and found[2]:
-            quietly(found[0], home, lambda: found[2].GetSelectionItemPattern().Select())
+            quietly(found[0], home, lambda: found[2].GetSelectionItemPattern().Select(), must=True)
 
 
 def any_duet():
@@ -79,6 +100,7 @@ def any_duet():
 def send():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(); ap.add_argument("file"); ap.add_argument("--trial", type=int, default=0)
+    ap.add_argument("--clear", default="", help="선생님이 지워도 된다고 한 글. 칸에 남은 글이 이것과 똑같을 때만 덮어쓴다")
     a = ap.parse_args()
     msg = open(a.file, encoding="utf-8-sig").read().strip()
     wins = any_duet()
@@ -93,8 +115,8 @@ def send():
         return print("입력칸을 못 찾음") or 1
     read = lambda: (box.GetValuePattern().Value or "").replace("\r\n", "\n").strip()
     put = lambda text: box.GetValuePattern().SetValue(text)
-    if read():
-        return print("쓰던 글이 있어 멈춤") or 1
+    if read() and read() != a.clear.strip():
+        return print(f"쓰던 글이 있어 멈춤: {read()[:80]!r}") or 1
     if a.trial:
         bad = 0
         for i in range(a.trial):

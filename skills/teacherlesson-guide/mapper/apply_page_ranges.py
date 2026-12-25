@@ -8,6 +8,7 @@
 
 차시 번호가 하나라도 짝이 안 맞으면(진도표 차시가 쪽 범위에 없거나, 쪽 범위의 차시를 쓰는 행이 없으면)
 저장하지 않고 종료 코드 2 로 끝난다. 맞는 행만이라도 채우려면 --allow-partial.
+이미 있는 파일에는 덮어쓰지 않는다(종료 코드 2) — 앞서 채운 단원이 지워지지 않게.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ RANGE_RE = re.compile(r"(\d+)(?:\s*[~∼-]\s*(\d+))?")
 
 
 def lesson_numbers(value) -> list[int]:
-    """행의 차시 칸 → 차시 번호들. "3" "3~4" "3차시" "2(3~4)"(국어: 순번(차시)). 못 읽으면 빈 목록."""
+    """행의 차시 칸 → 차시 번호들. "3" "3~4" "3차시" "3(3~4)"(국어: 차시(묶음)). 못 읽으면 빈 목록."""
     text = str(value).strip()
     inner = re.fullmatch(r"\d+\s*\(([^()]*)\)", text)
     if inner:
@@ -126,6 +127,10 @@ def main(argv: list[str] | None = None) -> int:
     if not args.save:
         print("미리보기입니다. 저장하려면 --save 를 붙이세요.")
         return 0
+    if out_path.exists():
+        print(f"검토 필요: 이미 있는 파일이라 저장하지 않았습니다 — {out_path}")
+        print("앞서 채운 단원에 이어 채우려면 --rows-json 에 그 파일을, --out 에 새 이름을 주세요.")
+        return 2
     payload = {**data, "rows": new_rows} if isinstance(data, dict) else new_rows
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"저장: {out_path} (구글 시트에는 올리지 않았습니다)")

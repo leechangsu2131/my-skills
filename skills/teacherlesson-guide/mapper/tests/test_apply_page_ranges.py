@@ -20,7 +20,7 @@ def entry(first, to, start, end):
 
 
 @pytest.mark.parametrize("value, expected", [
-    ("3", [3]), ("3~4", [3, 4]), ("3∼4", [3, 4]), ("3차시", [3]), ("2(3~4)", [3, 4]),
+    ("3", [3]), ("3~4", [3, 4]), ("3∼4", [3, 4]), ("3차시", [3]), ("3(3~4)", [3, 4]),
     ("", []), ("4~3", []), ("0", []), ("단원 도입", []), ("1,2", []),
 ])
 def test_lesson_numbers(value, expected):
@@ -38,7 +38,7 @@ def test_fills_only_target_unit_and_keeps_input():
 
 def test_grouped_and_expanded_lessons():
     ranges = [entry(1, 2, 4, 7), entry(3, 3, 8, 9), entry(4, 4, 10, 12)]
-    out, _ = apr.apply_ranges([row("1"), row("2"), row("2(3~4)")], ranges, "수학", "6. 분수")
+    out, _ = apr.apply_ranges([row("1"), row("2"), row("3(3~4)")], ranges, "수학", "6. 분수")
     assert [(r["시작페이지"], r["끝페이지"]) for r in out] == [(4, 7), (4, 7), (8, 12)]
 
 
@@ -91,6 +91,19 @@ def test_mismatch_saves_only_with_allow_partial(tmp_path):
     code, out = run(tmp_path, rows, ranges, "--save", "--allow-partial")
     saved = json.loads(out.read_text(encoding="utf-8"))["rows"]
     assert code == 0 and saved[0]["시작페이지"] == 4 and saved[1]["pdf파일"] == "old.pdf"
+
+
+def test_save_never_overwrites_existing_file(tmp_path):
+    """5단원을 채운 뒤 6단원을 같은 이름으로 저장하면 5단원 쪽이 사라지던 것."""
+    rows, ranges = [row("1", unit="5. 길이"), row("1")], [entry(1, 1, 4, 7)]
+    code, out = run(tmp_path, rows, ranges, "--save")
+    first = out.read_bytes()
+    assert code == 0
+    assert run(tmp_path, rows, ranges, "--save")[0] == 2 and out.read_bytes() == first
+    other = tmp_path / "memo.json"
+    other.write_text("x", encoding="utf-8")
+    assert run(tmp_path, rows, ranges, "--save", "--out", str(other))[0] == 2 and other.read_text(encoding="utf-8") == "x"
+    assert run(tmp_path, rows, ranges, "--save", "--out", str(tmp_path / "new.json"))[0] == 0
 
 
 def test_out_must_not_be_input(tmp_path):

@@ -106,7 +106,8 @@ python mapper\apply_page_ranges.py --ranges "D:\지도서\…\page_ranges.json" 
 ```
 
 - `--rows-json` 을 안 주면 `mapper\generated_rows\latest_all_rows.json`. `--save` 결과는 같은 폴더의 `<행 파일 이름>_pages.json`(`--out` 으로 바꿈). 올릴 때는 `upload_generated_rows.py --rows-json <그 파일>`(질문 없이 바로 올림).
-- 여러 단원을 채우려면 두 번째부터 `--rows-json` 에 앞서 저장한 파일을 주고 `--out` 으로 새 이름을 정한다.
+- ⚠ **이미 시트에 있는 행이면 그대로 올리지 않는다.** 기본은 '추가'라 파일의 모든 과목 행이 겹치고, `--replace-subjects` 는 파일에 든 모든 과목의 지난 행(완료 표시 포함)을 지운다. 쪽 범위만 바꾸는 길은 아직 없다(ISSUE-001).
+- 여러 단원을 채우려면 두 번째부터 `--rows-json` 에 앞서 저장한 파일을 주고 `--out` 으로 새 이름을 정한다. 이미 있는 파일에는 덮어쓰지 않고 멈춘다(종료 코드 2).
 - 차시가 하나라도 짝이 안 맞으면 저장하지 않고 종료 코드 2. 맞는 행만 채우려면 `--allow-partial`.
 
 ## 새 출판사·새 지도서는 "노트북 먼저"

@@ -564,6 +564,13 @@ def test_recording_note_falls_back_to_inbox(env, monkeypatch):
     assert st["items"][0]["status"] == "반영"
 
 
+def test_my_thought_is_always_blank():
+    head = "# 제목\n\n## 기억할 말\n> 말\n\n"
+    assert collect.blank_my_thought(head + "## 내 생각\n- 과정이 인상적이다.\n---\n") == head + "## 내 생각\n-\n"
+    assert collect.blank_my_thought(head + "## 내 생각\n- 좋다\n\n## 연결\n- [[가]]\n") == head + "## 내 생각\n-\n## 연결\n- [[가]]\n"
+    assert collect.blank_my_thought(head) == head
+
+
 def test_strip_title_tag():
     assert collect.strip_title_tag("제목 — 국어 시간에 사실과 생각을 구분한다") == "국어 시간에 사실과 생각을 구분한다"
     assert collect.strip_title_tag("교육활동 피드백 — 외부 교육과 생존 수영을 돌아보다") == "외부 교육과 생존 수영을 돌아보다"

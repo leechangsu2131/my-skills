@@ -55,6 +55,7 @@
 | 창·탭이 갑자기 사라짐 | '닫기' 같은 흔한 이름을 페이지 전체에서 누름(§1-1) |
 | 엉뚱하게 '본인 확인 화면'으로 멈춤 | 페이지 글에 그 낱말이 있음(§1-2) |
 | ✔ 라는데 실제론 안 됨 | 성공 신호가 다른 곳에도 있음(§2-4) |
+| 보낸 글과 화면의 글이 같은데 다르다고 나옴 | 화면에서 읽은 긴 글은 첫 문장이 두 번 나오고 백틱·목록 기호가 빠지고 끝에 '메시지 접힘'이 붙음 — 앞부분만 견주지 말고 글자만 남겨 조각으로 견주기(작업반장 `is_sent_text`, fm#067) |
 
 ## §4. 참고 구현
 - `skills/util-chrome-profiles/new_profile.py` — `step_login`(FedCM·온보딩 `ONBOARD_CHOICES`·약관 `accept_terms`), `step_settings`(토글·'그래도 허용'), `project_open_or_create`, `step_connect`·`oauth_login_flow`(그룹 계정 .env 로그인·폰 승인 대기), `phone_wall`, `_dismiss_upgrade_popup`.

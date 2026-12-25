@@ -625,7 +625,12 @@ def whisper_text(audio: Path) -> Path:
 def open_clova(log=print, account: int = 1):
     import clova as clova_mod  # 크롬·websockets 는 필요할 때만
     profile = data_dir() / ("chrome_clova" if account == 1 else f"chrome_clova_{account}")
-    return clova_mod.Clova(profile, log, login=naver_login(account), port=clova_mod.PORTS[account - 1]).open()
+    c = clova_mod.Clova(profile, log, login=naver_login(account), port=clova_mod.PORTS[account - 1])
+    try:
+        return c.open()
+    except clova_mod.NeedLogin as e:
+        e.clova = c
+        raise
 
 
 def naver_login(account: int = 1) -> tuple[str, str] | None:
@@ -1129,8 +1134,10 @@ def main(argv=None) -> int:
             c = open_clova(account=args.account)
             left, refill = c.remaining()
             print(f"계정{args.account} 로그인돼 있어요. 최근 노트 {len(c.recent_notes())}개, 남은 받아쓰기 {left:.0f}분({refill} 다시 채워짐).")
-        except clova_mod.NeedLogin:
-            print("열린 크롬 창에서 네이버에 로그인해 주세요('로그인 상태 유지' 체크). 끝나면 창은 닫아도 돼요.")
+            c.close()
+        except clova_mod.NeedLogin as e:
+            e.clova.reveal()
+            print(f"{e}\n열린 크롬 창에서 네이버에 로그인해 주세요('로그인 상태 유지' 체크). 끝나면 창은 닫아도 돼요.")
         return 0
 
     st = load_state()

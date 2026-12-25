@@ -201,6 +201,123 @@ def test_block_lines():
     assert lines == ["[00:11] 참석자 1: 안녕", "[1:02:05] 끝"]
 
 
+def test_clova_launch_catches_only_its_process_before_popen(monkeypatch, tmp_path):
+    import clova
+    events = []
+    class Catch:
+        def __init__(self, match):
+            events.append("catch")
+            self.match = match
+        def wait(self, _seconds):
+            assert self.match(20) is False
+            assert self.match(21) is True
+    class Quiet:
+        qv = object()
+        def catch(self, match, _seconds): return Catch(match)
+    class Tab:
+        def call(self, *_a, **_k): pass
+        def wait_ready(self, **_k): pass
+        def js(self, *_a, **_k): return "https://clovanote.naver.com/w/test"
+    class Process: pid = 21
+    monkeypatch.setattr(clova, "_quiet_window", Quiet)
+    monkeypatch.setattr(clova.Clova, "_hwnd", lambda *_a: 0)
+    monkeypatch.setattr(clova, "_window_pid", lambda hwnd: hwnd)
+    monkeypatch.setattr(clova, "_up", lambda _port: True if events.count("popen") else False)
+    monkeypatch.setattr(clova, "chrome_exe", lambda: "chrome.exe")
+    def popen(_args):
+        events.append("popen")
+        return Process()
+    monkeypatch.setattr(clova.subprocess, "Popen", popen)
+    monkeypatch.setattr(clova.cdp_tab, "list_tabs", lambda: [])
+    monkeypatch.setattr(clova.cdp_tab.Tab, "new", lambda *_a, **_k: type("Target", (), {"target_id": "new"})())
+    monkeypatch.setattr(clova, "_Tab", lambda _id, **_k: Tab())
+    monkeypatch.setattr(clova.Clova, "_grab_headers", lambda _self: None)
+    c = clova.Clova(tmp_path / "profile")
+    c.open()
+    assert events == ["catch", "popen"]
+
+
+@pytest.mark.parametrize("start,jumps,want", [(99, None, ["draw", "tab"]),   # 깨어 있으면 안 깨움
+                                              (99, True, ["draw", "tab", "activate", "front", "draw", "tab"]),
+                                              (99, False, ["draw", "tab", "activate", "draw", "tab"]),
+                                              (10, False, ["draw", "tab", "activate", "tab"])])   # 사람이 그 창을 쓰는 중
+def test_clova_wakes_tab_before_attach_without_taking_front(monkeypatch, tmp_path, start, jumps, want):
+    import clova
+    events = []
+    class Gui:
+        def GetForegroundWindow(self): return 10 if jumps and events[-1][0] == "activate" else start
+    class Quiet:
+        qv = object()
+        win32gui = Gui()
+        def _chrome_hwnds(self): return [10]
+        def draw(self, hwnd): events.append(("draw", hwnd))
+        def bring_front(self, hwnd): events.append(("front", hwnd))
+    class Response:
+        def read(self): return b""
+    class Tab:
+        def __init__(self, target, **_k):
+            events.append(("tab", target))
+            if jumps is not None and sum(e[0] == "tab" for e in events) == 1:
+                raise TimeoutError("timed out in 6.0s")
+        def call(self, *_a, **_k): pass
+        def wait_ready(self, **_k): pass
+        def js(self, *_a, **_k): return "https://clovanote.naver.com/w/test"
+    monkeypatch.setattr(clova, "_quiet_window", Quiet)
+    monkeypatch.setattr(clova, "_port_pid", lambda _port: 10)
+    monkeypatch.setattr(clova, "_window_pid", lambda hwnd: hwnd)
+    monkeypatch.setattr(clova, "_up", lambda _port: True)
+    monkeypatch.setattr(clova.cdp_tab, "list_tabs", lambda: [{"id": "note-tab", "url": "https://clovanote.naver.com/w/test"}])
+    monkeypatch.setattr(clova.urllib.request, "urlopen", lambda url, **_k: (events.append(("activate", url)) or Response()))
+    monkeypatch.setattr(clova, "_Tab", Tab)
+    monkeypatch.setattr(clova.Clova, "_grab_headers", lambda _self: None)
+    clova.Clova(tmp_path / "profile").open()
+    assert [e[0] for e in events] == want
+    assert all(e[1].endswith("/json/activate/note-tab") for e in events if e[0] == "activate")
+
+
+def test_clova_login_reveals_only_for_need_login(monkeypatch, capsys):
+    import clova
+    class C:
+        def __init__(self): self.revealed = False; self.launched = None
+        def reveal(self): self.revealed = True
+    c = C()
+    def need_login(**_kwargs):
+        e = clova.NeedLogin("로그인 이유")
+        e.clova = c
+        raise e
+    monkeypatch.setattr(collect, "open_clova", need_login)
+    assert collect.main(["clova-login"]) == 0
+    assert c.revealed and "로그인 이유" in capsys.readouterr().out
+
+
+def test_clova_login_closes_a_new_chrome_after_success(monkeypatch):
+    class C:
+        launched = object()
+        def __init__(self): self.closed = False
+        def remaining(self): return 5, "2027-01-01"
+        def recent_notes(self): return []
+        def close(self): self.closed = True
+    c = C()
+    monkeypatch.setattr(collect, "open_clova", lambda **_kwargs: c)
+    assert collect.main(["clova-login"]) == 0
+    assert c.closed
+
+
+def test_clova_open_without_quiet_window(monkeypatch, tmp_path):
+    import clova
+    class Tab:
+        def call(self, *_a, **_k): pass
+        def wait_ready(self, **_k): pass
+        def js(self, *_a, **_k): return "https://clovanote.naver.com/w/test"
+    monkeypatch.setattr(clova, "_quiet_window", lambda: None)
+    monkeypatch.setattr(clova, "_up", lambda _port: True)
+    monkeypatch.setattr(clova.cdp_tab, "list_tabs", lambda: [])
+    monkeypatch.setattr(clova.cdp_tab.Tab, "new", lambda *_a, **_k: type("Target", (), {"target_id": "new"})())
+    monkeypatch.setattr(clova, "_Tab", lambda _id, **_k: Tab())
+    monkeypatch.setattr(clova.Clova, "_grab_headers", lambda _self: None)
+    assert clova.Clova(tmp_path / "profile").open().ws == "test"
+
+
 def test_clova_upload_then_fetch(env, monkeypatch):
     monkeypatch.setattr(collect.time, "sleep", lambda s: None)
     (env["kakao"] / "음성 261204_141043.m4a").write_bytes(b"x")

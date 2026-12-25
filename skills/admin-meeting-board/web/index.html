@@ -76,6 +76,7 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
   <main style="padding-bottom:0">
     <div class="row"><div class="grow"><div id="agendaNo" class="soft"></div><div id="agendaName"></div></div>
       <button id="prev" aria-label="앞 안건">이전</button><button id="next">다음 안건</button></div>
+    <div id="heard" class="card" style="margin-top:14px"><b>방금 들은 말</b><div></div></div>
     <h2 id="checkHead">확인할 것</h2>
     <div id="check"></div>
     <button id="allOk" class="wide hidden">모두 올리기</button>
@@ -192,9 +193,9 @@ function drawRec() {
   $('rec').className = 'grow' + (s.on ? ' on' : '');
   $('meter').firstElementChild.style.width = Math.min(100, Math.sqrt(s.level || 0) * 220) + '%';
   $('toggle').textContent = s.on ? '녹음 잠깐 멈춤' : (sec ? '다시 녹음' : '녹음 시작');
-  const alarm = { mic: '녹음이 끊겼어요. 전화가 왔거나 다른 앱이 마이크를 썼을 수 있어요. 비행기 모드를 켜고 와이파이만 다시 켜면 전화로 끊기지 않아요.', denied: '마이크를 쓸 수 없어요. 주소창 옆 설정에서 마이크를 허용해 주세요.', nomic: '마이크를 찾지 못했어요.', save: '폰에 빈 공간이 없어 녹음을 저장하지 못하고 있어요.' }[s.problem];
+  const alarm = { mic: '녹음이 끊겼어요. 전화가 왔거나 다른 앱이 마이크를 썼을 수 있어요. 비행기 모드를 켜고 와이파이만 다시 켜면 전화로 끊기지 않아요.', denied: '마이크를 쓸 수 없어요. 주소창 옆 설정에서 마이크를 허용해 주세요.', nomic: '마이크를 찾지 못했어요.', away: '다른 화면을 보는 동안 녹음이 멈췄을 수 있어요. 지금은 다시 듣고 있어요. 회의 중에는 이 화면만 켜 두세요.', save: '폰에 빈 공간이 없어 녹음을 저장하지 못하고 있어요.' }[s.problem];
   $('alarm').classList.toggle('hidden', !alarm); if (alarm) $('alarm').firstElementChild.textContent = alarm;
-  $('again').classList.toggle('hidden', !!s.on);
+  $('again').textContent = s.on ? '알겠어요' : '다시 녹음';
   const failed = Date.now() - oops < 8000, off = !navigator.onLine;
   $('note').className = failed || off ? 'err' : 'soft';
   $('note').textContent = off ? NO_NET + (s.on || s.waiting ? ' 녹음은 폰에 모아 두고 있어요.' : '') : failed ? '방금 누른 것을 저장하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.' : s.problem === 'send' ? `보내지 못한 녹음 ${s.waiting}개를 폰에 두고 다시 보내는 중이에요.` : s.waiting ? '방금 한 말을 정리하는 중이에요.' : s.on ? '듣고 있어요. 30초쯤마다 정리합니다.' : sec ? '' : '녹음 전에: 비행기 모드 켜기 → 와이파이만 다시 켜기';
@@ -220,16 +221,18 @@ function draw() {
   $('agendaNo').textContent = `안건 ${state.current + 1}/${state.agendas.length}`; $('agendaName').textContent = state.agendas[state.current];
   $('prev').disabled = state.current === 0 || busy.has('agenda_set');
   $('next').disabled = state.current >= state.agendas.length - 1 || busy.has('agenda_set');
+  const heard = state.heard || [], hm = (t) => { const d = new Date(t); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  $('heard').lastElementChild.replaceChildren(...(heard.length ? heard.map((h, n) => el('p', n ? 'soft' : '', `${hm(h.at)}  ${h.text}`)) : [el('p', 'soft', '녹음을 시작하고 30초쯤 뒤부터 여기에 나와요.')]));
   // 앞 안건에서 온 것도 확인하지 않았으면 계속 보여 준다
   const wait = state.items.filter((i) => i.status === 'proposed');
   $('checkHead').textContent = wait.length ? `확인할 것 ${wait.length}개` : '확인할 것';
-  $('check').replaceChildren(...(wait.length ? wait.map(itemCard) : [el('p', 'soft', '결정이나 할 일이 나오면 여기에 떠요. 올리기를 눌러야 TV에 나갑니다.')]));
+  $('check').replaceChildren(...(wait.length ? wait.map(itemCard) : [el('p', 'soft', '결정이나 할 일이 나오면 여기에 떠요. 올리기를 눌러야 TV에 나갑니다. 인사나 잡담은 띄우지 않아요.')]));
   $('allOk').classList.toggle('hidden', wait.length < 2); $('allOk').disabled = busy.size > 0;
   const on = state.items.filter((i) => i.status === 'shown' && i.agenda === state.current).reverse();
   $('shown').replaceChildren(...(on.length ? on.map((i) => { const b = el('button', 'shown ' + i.kind); b.append(el('span', 'tag', KIND[i.kind] + ' '), i.text + (i.kind === 'todo' ? ` (${meta(i)})` : '')); b.onclick = () => openEdit(i); return b; }) : [el('p', 'soft', '아직 없어요.')]));
 }
 $('toggle').onclick = () => recStatus.on ? recorder.stop() : recorder.start();
-$('again').onclick = () => recorder.start();
+$('again').onclick = () => recStatus.on ? recorder.clearProblem() : recorder.start();
 const goAgenda = async (n) => { if (await change('agenda_set', { current: n })) recorder.cut(); };
 $('prev').onclick = () => goAgenda(state.current - 1); $('next').onclick = () => goAgenda(state.current + 1);
 $('allOk').onclick = async () => { for (const i of state.items.filter((x) => x.status === 'proposed')) if (!(await change('item_set', { item: i.id, status: 'shown' }, i.id))) break; };

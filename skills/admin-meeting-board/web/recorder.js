@@ -95,22 +95,28 @@ const MTRecorder = (() => {
           if (!c) break;
           const result = await send({ seq: c.seq, agenda: c.agenda, mime: c.mime, audio: await toB64(c.blob) });
           if (result === 'stop') break;
-          if (result === 'retry') { wait = Math.min(wait ? wait * 2 : 3000, 30000); if (problem !== 'save') problem = 'send'; status(); await new Promise((ok) => setTimeout(ok, wait)); continue; }
+          if (result === 'retry') { wait = Math.min(wait ? wait * 2 : 3000, 30000); if (!problem) problem = 'send'; status(); await new Promise((ok) => setTimeout(ok, wait)); continue; }
           wait = 0; if (problem === 'send') problem = '';
           await run('queue', 'readwrite', (o) => o.delete([c.m, c.seq]));
         }
       } finally { pumping = false; }
     }
+    // 다른 앱을 보는 동안에는 폰이 녹음을 멈출 수 있다(ISSUE-005). 돌아오면 알리고 새 조각으로 다시 듣는다
+    let hiddenAt = 0;
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState !== 'visible' || !wanted) return;
-      if (!live()) broken('mic'); else { keepAwake(); ctx?.resume().catch(() => {}); }
+      if (!wanted) return;
+      if (document.visibilityState !== 'visible') { hiddenAt = Date.now(); return; }
+      if (!live()) { broken('mic'); return; }
+      keepAwake(); ctx?.resume().catch(() => {});
+      if (hiddenAt && Date.now() - hiddenAt > 5000) { problem = 'away'; cut(); navigator.vibrate?.(300); }
+      hiddenAt = 0; status();
     });
     async function originals() { // 녹음을 멈췄다 켠 만큼 파일이 나뉜다
       const all = await run('orig', 'readonly', (o) => o.getAll(range(meeting))), by = new Map();
       for (const r of all) by.set(r.part, [...(by.get(r.part) || []), r]);
       return [...by].sort((a, b) => a[0] - b[0]).map(([at, rows]) => ({ at, blob: new Blob(rows.sort((a, b) => a.n - b.n).map((r) => r.blob), { type: rows[0].blob.type }) }));
     }
-    return { start, stop, cut, pump, originals, waiting: () => waiting };
+    return { start, stop, cut, pump, originals, clearProblem: () => { problem = ''; status(); }, waiting: () => waiting };
   }
   return { create };
 })();

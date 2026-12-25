@@ -1,7 +1,7 @@
 // node --test tests/test_function.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHandler } from "../server/function.ts";
+import { createHandler, dropEcho } from "../server/function.ts";
 import { memoryStore } from "../dev_server.mjs";
 
 const ORIGIN = "https://site.example";
@@ -104,4 +104,15 @@ test("말소리가 없는 조각은 정리하지 않는다", async () => {
 test("누구인지 알 수 없는 담당은 비운다", async () => {
   const s = await begin(() => answer({ kind: "todo", text: "가", who: "본인" }, { kind: "todo", text: "나", who: "선생님" }, { kind: "todo", text: "다", who: "보건 선생님" }));
   assert.deepEqual((await s.chunk(0)).body.items.map((i) => i.who), ["", "", "보건 선생님"]);
+});
+
+test("받아쓰기 지시문을 들린 말처럼 적은 문장은 버린다", () => {
+  assert.equal(dropEcho("녹음을 듣고 답한다"), "");
+  assert.equal(dropEcho("speech 사람 말소리가 실제로 들리면 true 조용하거나 소음뿐이면 false. 회의를 시작하겠습니다. 6월 5일은 어때요?"), "회의를 시작하겠습니다. 6월 5일은 어때요?");
+});
+
+test("폰에는 방금 들은 말이, TV 에는 정리한 때만 간다", async () => {
+  const s = await begin();
+  const st = (await s.chunk(0)).body; assert.equal(st.heard[0].text, "앞에서 한 말");
+  const tv = await s.tv(); assert.ok(tv.last); assert.ok(!JSON.stringify(tv).includes("앞에서 한 말"));
 });

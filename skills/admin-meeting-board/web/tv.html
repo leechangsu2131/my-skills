@@ -105,7 +105,8 @@ body{background:#10231c;color:#f4f1e6;font-family:"Malgun Gothic","Apple SD Goth
     fill('cTodo',by.todo,'아직 없음',d);
     for(i=0;i<d.items.length;i++)seen[d.items[i].id]=1;
     first=false;
-    $('foot').setAttribute('data-ok',d.ended?'회의를 마쳤습니다':(before?'다른 안건에서 정한 것 '+before+'개는 끝날 때 한꺼번에 보여 드려요':''));
+    var t=d.last?new Date(d.last):null;
+    $('foot').setAttribute('data-ok',d.ended?'회의를 마쳤습니다':(t?'듣고 있어요 · 마지막으로 정리한 때 '+t.getHours()+':'+('0'+t.getMinutes()).slice(-2)+'   ':'폰에서 녹음을 시작하면 30초쯤 뒤부터 나와요   ')+(before?'다른 안건에서 정한 것 '+before+'개는 끝날 때 한꺼번에 보여 드려요':''));
     foot();
   }
   function foot(){

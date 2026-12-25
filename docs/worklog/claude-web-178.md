@@ -12,3 +12,4 @@
 - 2026-12-25 12:52 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-6)
 - 2026-12-25 13:00 S8 (teacherlesson-guide) 진행 — mapper/update_sheet_page_ranges.py(시트 행의 쪽 범위 칸만 바꿈, 기본 미리보기)·덮인 머리글 처리·가짜 시험 9개(74 통과)·SKILL 3-B·ISSUE-001·TEACHER_TODO. 다음: 점검 뒤 PR
 - 2026-12-25 13:05 S8 (teacherlesson-guide) PR 올림 — 시트에 있는 행의 쪽 범위 칸만 바꾸는 mapper/update_sheet_page_ranges.py(ISSUE-001). mapper 시험 74 통과(새 9), checks/guide_page_ranges.py 3/3, build_catalog --check·check_privacy 통과. 실제 시트·지도서로는 안 돌림(TEACHER_TODO 👀). 다음: 없음(남은 열린 항목은 교사 PC 확인·선생님 결정)
+- 2026-12-25 13:05 S8 (teacherlesson-guide) 진행 — PR #298 검토(claude-web-179) 반영: SKILL 3-B 의 sync_semester2 --apply 안내를 빼고 Supabase 반영 길이 없다고 고침(ISSUE-001 '남음'에도). 다음: 179 재검토·합치기

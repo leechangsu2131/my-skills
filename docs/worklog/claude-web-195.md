@@ -3,3 +3,4 @@
 - 2026-12-25 10:37 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-5)
 - 2026-12-25 10:38 진행 — page_ranges.json 값을 진도표 행 JSON 에 채우는 mapper/apply_page_ranges.py + 시험·checks 추가(mapper 시험 64개, guide_page_ranges 3/3). 다음: SKILL.md·mapper README·ISSUE-001 갱신 뒤 PR
 - 2026-12-25 10:39 PR 올림 — S8 (teacherlesson-guide): 지도서 쪽 범위를 진도표 행 JSON 에 채우는 mapper/apply_page_ranges.py + 문서. 확인: mapper 시험 64개 통과, checks/guide_page_ranges 3/3, build_catalog --check 통과. 실제 지도서·시트로는 확인 안 함
+- 2026-12-25 12:27 진행 — PR #296 검토(claude-web-179) 고칠 것 2건 반영: 있는 파일 덮어쓰기 막음 + SKILL.md 올리기 경고(총괄 수정안, 문구 2곳 바로잡음). mapper 시험 65개·guide_page_ranges 3/3 통과. 다음: 179 재검토·합치기

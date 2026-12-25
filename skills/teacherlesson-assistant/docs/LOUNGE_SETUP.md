@@ -5,9 +5,9 @@
 ## Supabase Auth와 Google 설정
 
 1. Google Cloud에서 웹 애플리케이션 OAuth 클라이언트를 준비합니다.
-2. Google Cloud의 승인된 리디렉션 URI에 Supabase 대시보드의 Auth → Providers → Google 화면에 표시된 callback 주소를 등록합니다.
-3. Supabase 대시보드에서 Google 제공자를 켜고 Google client ID와 secret을 입력합니다.
-4. Supabase Auth의 URL Configuration에 현재 수업 비서 주소를 redirect allow list로 추가합니다. 기본 주소는 `http://127.0.0.1:5180/`이며, 설정 파일의 포트를 바꾸었다면 그 포트에 맞춥니다.
+2. Google Cloud의 승인된 리디렉션 URI에 Supabase 대시보드의 Auth → Providers → Google 화면에 표시된 돌아올 주소(Callback URL)를 등록합니다.
+3. Supabase 대시보드에서 Google 제공자를 켜고 Google 클라이언트 ID와 비밀값을 입력합니다.
+4. Supabase Auth의 URL Configuration에 현재 수업 비서 주소를 허용 주소 목록(Redirect URLs)에 추가합니다. 기본 주소는 `http://127.0.0.1:5180/`이며, 설정 파일의 포트를 바꾸었다면 그 포트에 맞춥니다.
 
 중앙 환경 파일의 `SUPABASE_URL`과 `SUPABASE_ANON_KEY` 또는 `NEXT_PUBLIC_SUPABASE_ANON_KEY`는 앱이 사용합니다. `SUPABASE_SERVICE_ROLE_KEY`는 브라우저로 보내지 않습니다. Google service account 키는 Google 사용자 로그인용 OAuth 클라이언트 키와 다르므로 이 로그인에 사용하지 않습니다.
 
@@ -19,4 +19,4 @@ Supabase SQL Editor에서 `skills/teacherlesson-assistant/sql/teacher_lounge.sql
 
 ## 확인
 
-Google 제공자 로그인, 허용 redirect URL, SQL migration/pg_cron 적용은 실제 Supabase 프로젝트 설정이 필요합니다. 레포지토리 시험은 가짜 응답으로 하고 실제 로그인·채팅 글 작성·원격 SQL 실행은 하지 않습니다.
+Google 제공자 로그인, 허용 주소 목록, SQL 적용과 자동 정리(pg_cron) 켜기는 실제 Supabase 프로젝트 설정이 필요합니다. 저장소 시험은 가짜 응답으로 하고 실제 로그인·채팅 글 작성·원격 SQL 실행은 하지 않습니다.

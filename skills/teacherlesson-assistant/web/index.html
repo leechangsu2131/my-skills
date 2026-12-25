@@ -624,9 +624,14 @@ const COPY_BLOCKED = '복사가 막혔어요. Ctrl+C 를 눌러 주세요';
 let afterCopy = null;   // 복사가 막혔을 때: 선생님이 Ctrl+C 를 누르면 원래 하려던 일(사이트 열기)을 마저 한다
 async function copyText(t){ try { await navigator.clipboard.writeText(t); return true; } catch(e){ return false; } }
 function copyBlocked(el, then){ el.focus(); el.select(); afterCopy = {el, then}; toast(COPY_BLOCKED, 8000); }
+const OFFLINE = '수업 비서에 연결하지 못했어요 — 켜져 있는지 보고 다시 눌러 주세요';
+// 서버에 못 닿거나 답을 못 읽어도 예외를 던지지 않는다 — 여기서 한 번 알리고 offline 표시를 돌려준다
 async function post(url, body, quiet){
-  const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
-  const j = await r.json().catch(()=>({status:'error', message:'응답을 읽지 못했어요'}));
+  let j;
+  try {
+    const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    j = await r.json();
+  } catch(e) { toast(OFFLINE, 8000); return {status:'error', offline:true, message:OFFLINE}; }
   if (j.message && !quiet) toast(j.message);
   return j;
 }
@@ -1606,9 +1611,8 @@ function showUndo(message, body){
   undoTimer = setTimeout(() => $('undoBar').hidden = true, 8000);
   $('undoBtn').onclick = async () => {
     clearTimeout(undoTimer); $('undoBar').hidden = true;
-    let j;
-    try { j = await post('/api/progress/undone', body); }
-    catch(e){ toast('되돌리지 못했어요. 수업 비서 서버에 연결하지 못했어요.', 8000); showUndo(message, body); return; }
+    const j = await post('/api/progress/undone', body);
+    if (j.offline) { showUndo(message, body); return; }   // 못 닿았으면 되돌리기 단추를 남겨 둔다
     if (j.status !== 'success') return;
     if (cur && cur.slot_id === body.slot_id && S.date === body.target_date) addMemo('sys', '진도 조정 되돌림', true);
     setTimeout(load, 600);
@@ -1622,17 +1626,15 @@ document.querySelector('main').addEventListener('click', async e => {
   else if ((p==='extend' || !cur.slot_id) && !confirm({done:`${cur.subject} 「${cur.title}」을(를) 완료로 표시할까요?`, extend:`${cur.subject} 「${cur.title}」에 한 차시를 더 쓰고 뒤 진도를 밀까요?`}[p])) return;
   if (progressBusy) return;
   const undoable = p==='done' && !!body.slot_id;
-  let j;
   progressBusy = true;
-  try { j = await post('/api/progress/'+p, body, undoable); }
-  catch(e){ j = {status:'error', message:'수업 비서 서버에 연결하지 못했어요.'}; }
+  const j = await post('/api/progress/'+p, body, undoable);
   if (j.status==='success'){
     if (undoable) showUndo(j.message, body);
     addMemo('sys', `진도 조정: ${p}`, true);
     // 화면이 새 진도로 다시 뜰 때까지 잠가 둔다 — 그 사이에 또 누르면 같은 요청이 한 번 더 갔다
     setTimeout(async () => { try { await load(); } finally { progressBusy = false; } }, 600);
   }
-  else { progressBusy = false; toast(j.message || '진도 조정에 실패했어요', 8000); }
+  else { progressBusy = false; if (!j.offline) toast(j.message || '진도 조정에 실패했어요', 8000); }
 });
 $('aiBtns').onclick = async e => {
   const b = e.target.closest('button'); if (!b || !cur) return;
@@ -1641,12 +1643,11 @@ $('aiBtns').onclick = async e => {
   b.disabled = true; toast(nb ? '질문을 만드는 중…' : '지도서 PDF를 모으는 중…', 8000);
   const j = await post('/api/ask-prepare', {date:S.date, period:cur.period, subject:cur.subject, unit:cur.unit, lesson:cur.lesson, title:cur.title, record_key:cur.record_key, mode: nb ? 'notebooklm' : ''}, true);   // 복사되기 전에 '복사했어요'가 뜨지 않게
   b.disabled = false;
-  if (j.status !== 'success') { toast(j.message || '질문을 만들지 못했어요', 7000); return; }
+  if (j.status !== 'success') { if (!j.offline) toast(j.message || '질문을 만들지 못했어요', 7000); return; }
   const open = () => post('/api/open-site', {url: j.url || site.url});
   if (!await copyText(j.prompt)) { $('aiCopy').value = j.prompt; $('aiCopy').hidden = false; copyBlocked($('aiCopy'), open); return; }
   $('aiCopy').hidden = true; afterCopy = null;
-  await open();
-  toast(j.message, 7000);
+  if (!(await open()).offline) toast(j.message, 7000);
 };
 let catchItems = [];
 function renderCatchList(query = '') {
@@ -1702,13 +1703,11 @@ $('catchList').onclick = async e => {
   let j = {};
   try {
     j = await post('/api/progress/catch-up', {subject: cur.subject, record_key: it.record_key, slot_id: it.slot_id, target_date: S.date, target_period: cur.period, push_rest: $('catchPush').checked});
-  } catch (err) {
-    toast('수업 비서 서버에 연결하지 못했어요. 잠시 뒤 다시 해 주세요.', 8000);
   } finally {
     catchBusy = false; btns.forEach(x => x.disabled = false); $('catchList').style.opacity = '';
   }
   if (j.status === 'success') { addMemo('sys', `진도 맞춤: ${it.unit} ${name(it)}부터 — ${j.message || ''}`, true); $('catchBox').style.display = 'none'; setTimeout(load, 800); }
-  else toast(j.message || '진도 맞춤에 실패했어요', 10000);
+  else if (!j.offline) toast(j.message || '진도 맞춤에 실패했어요', 10000);
 };
 let catchBusy = false;
 let replaceSubjects = [], replaceItems = [];
@@ -1754,7 +1753,7 @@ async function replaceWithLesson(it, newSubject) {
   if (!confirm(msg)) return;
   const j = await post('/api/progress/replace-subject', {subject: cur.subject, slot_id: cur.slot_id, target_record_key: it.record_key, target_date: S.date, target_period: cur.period});
   if (j.status === 'success') { addMemo('sys', `과목 변경: ${j.message}`, true); $('replaceBox').style.display = 'none'; setTimeout(load, 800); }
-  else toast(j.message || '과목 변경에 실패했어요', 10000);
+  else if (!j.offline) toast(j.message || '과목 변경에 실패했어요', 10000);
 }
 $('replaceList').onclick = async e => {
   const b = e.target.closest('button[data-key]'); if (!b || !cur) return;
@@ -1790,7 +1789,7 @@ async function startPrep(offset){
     $('prepTodayBtn').disabled=$('prepTomorrowBtn').disabled=true;
     if(!prepTimer) prepTimer=setInterval(prepPoll,4000);
     prepPoll();
-  } else toast(j.message||`${label} 수업 준비를 시작하지 못했어요`,8000);
+  } else if(!j.offline) toast(j.message||`${label} 수업 준비를 시작하지 못했어요`,8000);
 }
 $('prepTodayBtn').onclick=()=>startPrep(0);
 $('prepTomorrowBtn').onclick=()=>startPrep(1);

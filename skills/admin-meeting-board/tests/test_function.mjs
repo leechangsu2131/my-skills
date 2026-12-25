@@ -117,10 +117,16 @@ test("폰에는 방금 들은 말이, TV 에는 정리한 때만 간다", async 
   const tv = await s.tv(); assert.ok(tv.last); assert.ok(!JSON.stringify(tv).includes("앞에서 한 말"));
 });
 
-test("의견은 주제와 좋은 점·걱정이 함께 나가고, 결정에는 붙지 않는다", async () => {
-  const s = await begin(() => answer({ kind: "opinion", topic: "과학관", side: "bad", text: "버스로 1시간 30분" }, { kind: "opinion", topic: "", side: "none", text: "그냥 의견" }, { kind: "decision", topic: "과학관", side: "good", text: "장소는 과학관" }));
-  assert.deepEqual((await s.chunk(0)).body.items.map((i) => [i.topic, i.side]), [["과학관", "bad"], ["", ""], ["", ""]]);
-  assert.equal((await s.tv()).items[0].topic, "과학관");
+test("주장에 근거·걱정이 딸리고, 같은 주장은 한 번만, 미룬 것은 바로 뜬다", async () => {
+  const s = await begin((_, n) => n === 1
+    ? answer({ kind: "opinion", claim: "과학관 가기", side: "claim", text: "과학관이 좋다" }, { kind: "opinion", claim: "과학관 가기", side: "worry", text: "버스로 1시간 30분" }, { kind: "opinion", claim: "", side: "claim", text: "그냥 의견" }, { kind: "decision", claim: "과학관", side: "reason", text: "장소는 과학관" })
+    : answer({ kind: "opinion", claim: "과학관 가기", side: "claim", text: "과학관" }, { kind: "later", claim: "", side: "claim", text: "운동회를 할지" }, { kind: "opinion", claim: "아무도 안 한 주장", side: "worry", text: "힘들었음" }), { speech: true, text: "운동회는 다음에 이야기하죠" });
+  const none = await begin(() => answer({ kind: "later", claim: "", side: "claim", text: "점심 메뉴" }), { speech: true, text: "점심은 뭐 먹을까요" });
+  assert.equal((await none.chunk(0)).body.items.length, 0);
+  assert.deepEqual((await s.chunk(0)).body.items.map((i) => [i.topic, i.side, i.text]), [["과학관 가기", "", "과학관 가기"], ["과학관 가기", "bad", "버스로 1시간 30분"], ["", "", "그냥 의견"], ["", "", "장소는 과학관"]]);
+  await s.chunk(1);
+  assert.deepEqual((await s.tv()).items.map((i) => i.text), ["과학관 가기", "버스로 1시간 30분", "그냥 의견", "다음에 이야기: 운동회를 할지", "힘들었음"]);
+  assert.equal((await s.tv()).items[4].topic, "");
 });
 
 test("자막은 진행자만 보내고, 번호로 볼 수 있고, 멎거나 끝나면 내려간다", async () => {
@@ -131,6 +137,7 @@ test("자막은 진행자만 보내고, 번호로 볼 수 있고, 멎거나 끝�
   assert.equal(await live(), "지금 하는 말"); assert.equal((await s.tv()).live, true);
   s.store.meetings[0].live_at = new Date(Date.now() - 9000).toISOString();
   assert.equal(await live(), ""); assert.equal((await s.tv()).live, true);
+  await s.host("live_set", { off: true }); assert.equal((await s.tv()).live, false);
   await s.host("live_set", { text: "끝" }); await s.host("end");
   assert.equal(await live(), ""); assert.equal((await s.tv()).live, false);
   assert.equal((await s.post({ action: "live_key", id: s.m.id, host: "x" })).status, 404);

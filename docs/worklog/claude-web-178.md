@@ -8,3 +8,4 @@
 - 2026-12-18 20:30 S8 (util-worker-foreman) 이어받음 (브랜치 task/S8-util-worker-foreman-2, 앞 — claude-web-소연: 2026-12-18 07:43 S8 (util-worker-foreman) 그만둠 — 시험 114개 통과, 열린 이슈(053·057·058 등))
 - 2026-12-18 20:50 S8 (util-worker-foreman) PR 올림 — ISSUE-045·046·047 에 '→ 노하우' 줄 3개 추가(요령은 KNOWHOW.md 에 이미 있어 가리키기만). 카탈로그 경고 3개 해소, 시험 117 통과. 남은 경고 ISSUE-097·098 은 util-chrome-profiles(범위 밖)
 - 2026-12-25 12:36 S8 (classmanage-semester-grading) 시작 (브랜치 task/S8-classmanage-semester-grading-2)
+- 2026-12-25 13:05 S8 (classmanage-semester-grading) PR 올림 — ISSUE-005 남은 건수 고침: 수집_요약·화면의 '기록이 적은 학생'이 여러 학생 함께 기록을 근거로 세지 않음(collect.few_records). 시험 35 통과(새 1개, 고치기 전 실패 확인), build_catalog --check 통과. 실제 Supabase 로는 안 돌림(확인 필요). 다음: 없음(남은 열린 이슈는 실제 나이스 확인·선생님 결정 필요)

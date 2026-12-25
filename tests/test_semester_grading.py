@@ -421,3 +421,19 @@ def test_bulk_plan_leaves_doubled_and_edited_rows_alone():
     got = neis_grading.bulk_plan(rows, newline=True)
     assert got["want"] == {0: "가함. 나함. 나함.", 1: "고친 글. 나함."}
     assert (got["twice"], got["odd"], got["add"], got["rebreak"]) == ([0], [1], [], [])
+
+
+def test_few_records_do_not_count_shared_records_as_own_evidence():
+    """ISSUE-005: 여러 학생이 함께 적힌 기록은 이 학생의 근거 건수에 넣지 않고 따로 보여 준다(수집_요약·화면 번호 목록이 같은 기준)."""
+    import collect
+    roster = [{"no": 1, "name": "가나다"}, {"no": 2, "name": "라마바"}, {"no": 3, "name": "사아자"}]
+    records = {"가나다": [_rec("혼자1"), _rec("혼자2")] + [_rec(f"함께{i}", shared=True) for i in range(4)],   # 6건이지만 혼자 적힌 건 2건
+               "라마바": [_rec(f"혼자{i}") for i in range(5)],                                            # 5건 모두 혼자 → 충분
+               "사아자": []}
+    assert collect.few_records(roster, records) == [(1, 2, 4), (3, 0, 0)]
+    assert collect.few_label(1, 2, 4) == "1번(2건, 여러 학생 함께 4건 별도)" and collect.few_label(3, 0, 0) == "3번(0건)"
+    ev = {"range": ["2026-08-01", "2026-12-20"], "records": records, "test_results": {}, "tests": {}, "units": {}, "previous": {}}
+    md = collect.summary("2026-2", ev, roster, 0, 0)
+    line = [x for x in md.splitlines() if x.startswith("- 기록이 적은 학생")][0]
+    assert "1번(2건, 여러 학생 함께 4건 별도), 3번(0건)" in line and "2번" not in line
+    assert "여러 학생이 함께 나오는 기록은 이 학생의 근거로 세지 않음" in line

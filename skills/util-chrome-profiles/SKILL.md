@@ -47,7 +47,7 @@ python chrome_profiles.py --check
 | claude.ai 대화 찾기·이름 바꾸기, 지침 일괄 바꾸기, 답글 모아보기, 일시 중지·소진 뒤 이어서, 그룹 진행, 코드 블록 실행, 명령 창 결과를 대화에 | [references/claude-chats.md](references/claude-chats.md) |
 | 작업·할 일 탭, 현황판(`dashboard.py`), 맡기기, 저장소 작업표, 작업 시간, 코덱스·안티그래비티 사용량 칸 | [references/work-board.md](references/work-board.md) |
 | 설정 저장 위치·여러 PC, 자동화 모드, 새 판으로 다시 켜기, 창 수 제한, 절전, 상태 기록(`state_log.py`), 진단 로그·확인 판정(`confirm_check.py`) | [references/settings.md](references/settings.md) |
-| 새 프로필 만들기·첫 설정(`new_profile.py`), Gemini 웹에 그림·PDF(`gemini_web.py`), ChatGPT 그림(`chatgpt_web.py`), 짝 명령 창(`shell_pair.py`) | [references/cli-tools.md](references/cli-tools.md) |
+| 새 프로필 만들기·첫 설정(`new_profile.py`), Gemini 웹에 그림·PDF(`gemini_web.py`), ChatGPT 그림(`chatgpt_web.py`), 짝 명령 창(`shell_pair.py`), 대화에서 만든 파일 찾아 받기(`chat_files.py`) | [references/cli-tools.md](references/cli-tools.md) |
 
 ## 주의
 - 여러 창에 차례로 하는 일(일괄 입력·사이트 이동·지침 바꾸기)은 진행 창이 뜨고 '멈추기'로 언제든 멈출 수 있다. 오류는 `error.log`(데이터 폴더)에 남는다.

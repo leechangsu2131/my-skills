@@ -122,34 +122,16 @@ ${known.length ? known.map((i, n) => `${n + 1}. [${i.text.startsWith(LATER) ? "�
 - undo = 이미 회의판에 있는 결정·할 일·미룸이 틀렸다고 바로잡는 말("아니아니, 그거 결정 안 됐는데요", "그건 취소해요", "그 일은 안 하기로 했잖아요"). replaces 에 그 번호를, text 에 그 내용을 쓴다. 어느 것인지 말하지 않았으면 가장 나중 [결정]. 새 내용으로 바꾸는 말이면 undo 가 아니라 그 kind 로 쓰고 replaces 를 쓴다("22일이 아니라 23일이요" → decision, replaces). 다른 의견을 내거나 반대하는 것("아니 근데 저는 과학관이 좋아요")은 undo 가 아니다.
 - 이번 조각 안에서 정했다가 바로 "아직 안 정했다"고 뒤집은 것은 아예 넣지 않는다.
 - 이미 있는 결정·할 일을 고치는 말이면 replaces 에 그 번호를 쓴다. 아니면 0.
-- students: 이번 조각에 나온 학생(아이) 이름을 들린 그대로 모두 적는다("3반 김민수가" → "김민수", "지훈이는" → "지훈이"). 선생님·어른 이름은 적지 않는다. 없으면 빈 목록.
-- items 에는 학생 이름을 쓰지 않고 "학생"이라고 쓴다. 선생님 이름은 그대로 쓴다.
+- 사람 이름은 학생이든 선생님이든 들린 그대로 쓴다. "학생"으로 뭉뚱그리지 않는다.
 
 앞 조각: ${tail ? tail.slice(-400) : "(없음)"}
 
 이번 조각: ${transcript}`;
 }
 
-// 지시만으로는 학생 이름이 절반쯤 새어 나온다(ISSUE-006). AI 가 따로 적어 준 이름을 여기서 "학생"으로 바꾼다.
-export function hideNames(names: unknown, transcript: string): (t: unknown) => string {
-  const all = new Set<string>();
-  for (const raw of Array.isArray(names) ? names.slice(0, 30) : []) {
-    const n = String(raw).replace(/학생|어린이|\s/g, "");
-    if (!/^[가-힣]{2,5}$/.test(n) || new RegExp(`${n}\\s*(선생|교사|부장|교감|교장|주무관|실무사)`).test(transcript)) continue; // 어른 이름은 남긴다
-    all.add(n);
-    if (n.length === 3 && !n.endsWith("이")) all.add(n.slice(1)); // 김민수 → 민수
-    if (n.length >= 3 && n.endsWith("이")) all.add(n.slice(0, -1)); // 지훈이 → 지훈
-  }
-  if (!all.size) return (t) => String(t ?? "");
-  const re = new RegExp(`(?:${[...all].sort((a, b) => b.length - a.length).join("|")})(?:이(?=[가는를도와랑의\\s]|$))?(?:\\s*학생)?`, "g");
-  const josa: Record<string, string> = { 가: "이", 는: "은", 를: "을", 와: "과", 랑: "이랑" };
-  return (t) => String(t ?? "").replace(re, "학생").replace(/학생([가는를와랑])(?=\s|$)/g, (_, j) => "학생" + josa[j]);
-}
-
 export const RESPONSE_SCHEMA = {
-  type: "OBJECT", propertyOrdering: ["students", "items"],
+  type: "OBJECT",
   properties: {
-    students: { type: "ARRAY", items: { type: "STRING" } },
     items: {
       type: "ARRAY",
       items: {
@@ -162,7 +144,7 @@ export const RESPONSE_SCHEMA = {
       },
     },
   },
-  required: ["students", "items"],
+  required: ["items"],
 };
 
 export async function callGemini(key: string, models: string[], input: AiInput): Promise<string> {
@@ -290,8 +272,6 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
           const denies = /아니|안 |않|취소|빼|잘못|틀[렸리]|아직/.test(transcript);
           // deno-lint-ignore no-explicit-any
           const got = (Array.isArray(out.items) ? out.items : []).slice(0, 12) as any[];
-          const hide = hideNames(out.students, transcript);
-          for (const it of got) if (it) for (const k of ["claim", "text", "who", "due"]) it[k] = hide(it[k]);
           // AI 가 가끔 아무도 하지 않은 주장이나 미룸을 만든다. 세운 적 없는 주장에는 매달지 않고, 미루자는 말이 없으면 미룸으로 적지 않는다
           const claims = new Set([...known.filter((x) => x.kind === "opinion").map((x) => x.topic), ...got.filter((x) => x?.kind === "opinion" && x.side === "claim").map((x) => clean(x.claim, 40))]);
           const putOff = /다음|나중|추후|미루|미뤄|미룹|보류|다시/.test(transcript);

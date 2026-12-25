@@ -114,6 +114,16 @@ t("양쪽 Shift → 목록, 이어서 G (한글 입력 상태 e.key='ㅎ') → �
   assert.strictEqual(h.dlg.showModalCount, 1);
   assert.strictEqual(h.textEl.focused, 1);
 });
+t('목록에 글자 단축키와 지금 쓰는 키가 함께 보임', () => {
+  const h = makeBrowserShortcutHarness();
+  const shown = [];
+  bothShifts(h);
+  h.menu().appendChild = el => shown.push(el.textContent);
+  h.menu().open = false;
+  bothShifts(h);
+  const all = shown.join('\n');
+  for (const word of ['📣 신고·제안', 'PageUp', '+  −', 'Enter', 'Esc']) assert.ok(all.includes(word), word);
+});
 t('Shift 하나만, 또는 하나씩 떼었다 누르면 안 열림', () => {
   const h = makeBrowserShortcutHarness();
   h.press({ code: 'ShiftLeft', shiftKey: true }); h.press({ code: 'KeyG', shiftKey: true }); h.release('ShiftLeft');

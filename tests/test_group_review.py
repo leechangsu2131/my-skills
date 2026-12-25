@@ -17,6 +17,9 @@ def test_bucket_words_of_each_group():
     assert gr.bucket("보고됨") == "닫기 기다림"
     assert gr.bucket("진행(claude-web-1 12-23 10:00)") == "열림"
     assert gr.bucket("보류") == "미룸"
+    assert gr.bucket("R · 취소(선생님 12-15)") == "끝남"
+    assert gr.bucket("P · 결정 대기(교사가 개선안 검토)") == "닫기 기다림"
+    assert gr.bucket("P(교사 PC 크롬 프로필) · 대기 — 12-15") == "열림"
     assert gr.bucket("처음 보는 말") == "모름"
 
 
@@ -64,3 +67,18 @@ def test_group_repo_finds_the_folder_this_pc_has(tmp_path, monkeypatch):
     assert gr.group_repo(tmp_path, "투자") == tmp_path / "invest"      # 학교 PC 이름
     assert gr.group_repo(tmp_path, "옵시디언") == vault
     assert gr.group_repo(tmp_path, "홈페이지") == tmp_path / "HomePage"   # 없으면 원래 이름(못 읽음으로 나옴)
+
+
+def test_shallow_clone_is_not_counted(monkeypatch):
+    now = int(datetime.now().timestamp())
+
+    def fake(shallow, oldest):
+        return lambda repo, *a: shallow if a[0] == "rev-parse" else f"{now}\n{oldest}\n" if "--format=%ct" in a else "\x01\n\ntools/a.py\n"
+
+    monkeypatch.setattr(gr, "git", fake("true", now - 86400))
+    row = gr.commits("깃허브", Path("."))
+    assert "커밋" not in row and "커밋 못 셈" in gr.table({"깃허브": row})
+    monkeypatch.setattr(gr, "git", fake("true", now - 8 * 86400))      # 얕아도 7일은 다 있음
+    assert gr.commits("깃허브", Path("."))["커밋"] == 1
+    monkeypatch.setattr(gr, "git", fake("false", now - 86400))
+    assert gr.commits("깃허브", Path("."))["커밋"] == 1

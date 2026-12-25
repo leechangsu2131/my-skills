@@ -10,6 +10,8 @@ function suHardReason(env) {
   if (env.rec || env.recorderActive || env.recorderBusy) return '녹음 중이라 다시 켜지 않았어요. 수업을 마친 뒤 눌러 주세요';
   if (env.analysisAudio) return '복기 녹음이 남아 있어요. 보내거나 지운 뒤 눌러 주세요';
   if (env.editDirty) return '고치던 수업 흐름을 먼저 저장해 주세요';
+  if (env.unsentAudio) return '못 보낸 녹음 조각이 있어요. [다시 보내기]를 누른 뒤 눌러 주세요';
+  if (env.saveFailed) return '저장하지 못한 수업 기록이 있어요. 저장된 뒤에 눌러 주세요';
   return '';
 }
 
@@ -96,6 +98,7 @@ function suRestoreTexts(doc, texts, onSet) {
 async function suRestore(api, snap) {
   if (!await api.waitFor(() => api.date() === snap.date)) return false;
   const i = api.lessons().findIndex(l => l.period === snap.period && (l.record_key || '') === (snap.recordKey || ''));
+  if (snap.drafts && api.setDrafts) api.setDrafts(snap.drafts);   // 다른 교시에 쓰던 메모 — 교시를 고르기 전에 넣는다
   if (i >= 0) {
     if (!api.isCurrent(i)) api.select(i);
     if (snap.stepIdx >= 0) api.setStep(snap);
@@ -126,7 +129,7 @@ if (typeof document !== 'undefined' && document.getElementById('updateBtn')) (fu
 
   const q = s => document.querySelector(s);
   const env = () => ({
-    rec: !!rec, recorderActive, recorderBusy, editing: !!editing, editDirty, savePending: !!pendingSave,
+    rec: !!rec, unsentAudio: leftRecs.length > 0, saveFailed: saveFailed(), recorderActive, recorderBusy, editing: !!editing, editDirty, savePending: !!pendingSave,
     analysisAudio: !!q('[data-analysis-preview]:not([hidden])') || !/^(00:00|$)/.test((q('[data-analysis-clock]') || {}).textContent || ''),
     dialogOpen: !!q('dialog[open]') || ['catchBox', 'replaceBox'].some(id => $(id).style.display && $(id).style.display !== 'none'),
     unsavedText: suUnsaved(typed),
@@ -151,7 +154,7 @@ if (typeof document !== 'undefined' && document.getElementById('updateBtn')) (fu
 
   const snapshot = () => ({
     at: Date.now(), date: S && S.date, period: cur && cur.period, recordKey: cur && cur.record_key,
-    stepIdx, stepAt, stepEnded, stepAdj, memoKind,
+    stepIdx, stepAt, stepEnded, stepAdj, memoKind, drafts: [...memoDrafts],
     tab: (q('#workspaceNav button.on') || { dataset: {} }).dataset.workspaceTab || '',
     focus: document.body.classList.contains('focus-mode'), scrollY: window.scrollY,
     texts: suTexts(new Set([...typed, $('memoIn'), $('focusMemoIn'), $('cautionIn')])),
@@ -230,7 +233,7 @@ if (typeof document !== 'undefined' && document.getElementById('updateBtn')) (fu
     suRestore({
       waitFor, date: () => S && S.date, lessons: () => S.lessons, isCurrent: i => cur === S.lessons[i], select,
       setStep: s => { stepIdx = s.stepIdx; stepAt = s.stepAt; stepEnded = s.stepEnded; stepAdj = s.stepAdj || {}; renderFlow(); },
-      setMemoKind, setFocus: setFocusMode,
+      setMemoKind, setFocus: setFocusMode, setDrafts: list => list.forEach(([k, d]) => memoDrafts.set(k, d)),
       setTab: tab => { const b = q(`#workspaceNav [data-workspace-tab="${tab}"]`); if (b && !b.classList.contains('on')) b.click(); },
       setTexts: texts => suRestoreTexts(document, texts, el => typed.add(el)),
       scroll: y => window.scrollTo(0, y),

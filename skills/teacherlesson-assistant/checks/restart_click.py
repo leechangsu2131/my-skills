@@ -33,7 +33,11 @@ cfg = json.loads((SK / "config.example.json").read_text(encoding="utf-8-sig")); 
 log = open(tmp / "server.log", "w", encoding="utf-8")
 srv = subprocess.Popen([sys.executable, "assistant_server.py", "--supervise"], cwd=COPY, env=env, stdout=log, stderr=log)
 res = []
-def ok(no, what, good, note=""): res.append(bool(good)); print(("✔" if good else "✘"), no, what, note)
+def ok(no, what, good, note=""): res.append(bool(good)); print(("✔" if good else "✘"), no, what, note); good or print("   실패 때 화면:", seen())
+pg = None
+def seen():   # 드물게 흔들릴 때 까닭을 알 수 있게(ISSUE-061)
+    try: return repr({k: pg.evaluate(js) for k, js in {"알림": "document.getElementById('toast')?.innerText", "아래 표시": "document.getElementById('updateNote')?.innerText", "단추": "updateBtn.textContent+' | '+updateBtn.title", "날짜": "S&&S.date"}.items()}) + " " + repr(version())
+    except Exception as e: return f"못 읽음 {type(e).__name__}"
 def version():
     try:
         with urllib.request.urlopen(URL + "api/version", timeout=2) as r: return json.load(r)

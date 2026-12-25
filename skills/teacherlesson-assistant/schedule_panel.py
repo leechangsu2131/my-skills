@@ -214,6 +214,9 @@ def explain(exc: BaseException) -> str:
         return "일정 시트를 읽으려면 gspread 가 필요해요: python -m pip install gspread"
     if type(exc) in (SystemExit, ValueError):  # schooltodo 가 쉬운 말로 알려 주는 두 가지(하위 오류는 제외)
         first = (str(exc).strip().splitlines() or [""])[0]  # 둘째 줄부터는 계정 주소 등이 있어 뺀다
+        if ".env" in first or "환경변수" in first:  # 설정이 빠졌다는 개발 말은 화면에 그대로 내지 않는다
+            print(f"[agenda] {first}", file=sys.stderr)
+            return "일정 시트에 연결할 정보가 없어요. 총괄(Claude)에게 '일정 시트 연결'이라고 말해 주세요."
         if first:
             return first
     return f"일정 시트에 연결하지 못했어요({type(exc).__name__}). 인터넷과 school-todo-kakao 설정을 확인해 주세요."

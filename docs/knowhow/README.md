@@ -10,7 +10,7 @@
 | [specialists.md](specialists.md) | 분야별 담당 창(3D 프린터 = 185, 보고서 = Edge 네이버, 공문·한글 문서 = Edge 한멜): 이 일은 누구에게, 어느 대화로 | 총괄(모든 스킬) |
 | [delegation.md](delegation.md) | 고치는 일 맡기기(총괄 → Codex·Antigravity): 증거 먼저·지시서에 넣을 것·돌리기·검토 체크 | 총괄(모든 스킬), util-ai-delegate |
 | [duet.md](duet.md) | 클로드 듀엣에 맡기기(한시 2027-01-09 까지): 크레딧 규칙·시킬 때 붙이는 글·결과 읽어 오기 | 총괄(모든 스킬) |
-| [transcription.md](transcription.md) | 수업 녹음·강의 영상 전사: 자막 선택·모델 확인·GPU·VAD·교차 검토 | teacherlesson-assistant, personal-video-note, personal-youtube-transcript-kakao-bot, personal-mp3-baby |
+| [transcription.md](transcription.md) | 수업 녹음·강의 영상 전사: 자막 선택·모델 확인·GPU·VAD·교차 검토 | teacherlesson-assistant, personal-youtube-desk, personal-video-note, personal-youtube-transcript-kakao-bot, personal-mp3-baby |
 | [env-file.md](env-file.md) | 중앙 `.env` 가 옛 모양으로 돌아갔을 때: 확인·되살리기·되풀이 막기 | `.env` 를 고치는 모든 AI |
 | [school-reports.md](school-reports.md) | 학교 결과보고서: 근거 찾는 곳·쓰는 법·한글 쪽수 확인·겹치는 문서 | util-ai-delegate, admin-teacher-evaluation, admin-yearend-forms, teacherlesson-aiep-courseware |
 

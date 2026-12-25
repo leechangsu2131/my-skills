@@ -248,7 +248,7 @@ def failure_lines(items: list[dict]) -> list[dict]:
     return result
 
 
-ASK_LIMIT = 8
+ASK_LIMIT = 14   # 끝난 답의 할 일까지 보여 11줄쯤 된다 — 8이면 셋이 "외 3"에 다시 숨는다(ISSUE-246)
 ASSIGN_TODO_LIMIT = 3
 
 

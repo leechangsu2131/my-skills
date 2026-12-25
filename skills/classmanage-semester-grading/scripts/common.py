@@ -128,6 +128,7 @@ def load_roster(path: Path | None = None) -> list[dict]:
 
 
 _SPLIT = re.compile(r"[,\s/·;|\[\]\"'()]+")
+_NAME_LIKE = re.compile(r"[가-힣]{2,}|[A-Za-z]{2,}")
 
 
 def clean_name(text: str) -> str:
@@ -146,6 +147,20 @@ def names_in(field, roster_names: list[str]) -> list[str]:
     토막이 명단 이름과 같아야 인정한다(두 글자 이름이 세 글자 이름 안에 들어가 잘못 잡히지 않게).
     명단이 없으면 토막을 그대로 돌려준다.
     """
+    tokens = _name_tokens(field)
+    if not roster_names:
+        return list(dict.fromkeys(tokens))
+    found = [t for t in tokens if t in roster_names]
+    return list(dict.fromkeys(found))
+
+
+def has_other_name(field, roster_names: list[str]) -> bool:
+    """이름 칸에 명단에 없는 이름(전출생 등)이 있는가. 두 글자 이상인 한글·영문 토막만 이름으로 본다(번호·'번' 은 아님)."""
+    return any(t not in roster_names and _NAME_LIKE.fullmatch(t) for t in _name_tokens(field))
+
+
+def _name_tokens(field) -> list[str]:
+    """이름 칸을 토막으로 나눈다(번호와 '학생' 은 뗌)."""
     if field is None:
         return []
     if isinstance(field, list):
@@ -158,11 +173,7 @@ def names_in(field, roster_names: list[str]) -> list[str]:
             parsed = None
         tokens = [str(t).strip() for t in parsed] if isinstance(parsed, list) else _SPLIT.split(raw)
     tokens = [re.sub(r"^\d+번?|학생$", "", t).strip() for t in tokens]
-    tokens = [t for t in tokens if t]
-    if not roster_names:
-        return list(dict.fromkeys(tokens))
-    found = [t for t in tokens if t in roster_names]
-    return list(dict.fromkeys(found))
+    return [t for t in tokens if t]
 
 
 # ─────────────────────────── Supabase (읽기 전용) ───────────────────────────

@@ -52,7 +52,7 @@ metadata:
 | `SPECIALIST_SUBJECTS` | `영어,과학,체육` | 전담 과목(평가계획에서 건너뜀 — 1학기에 그렇게 함). 항목별로는 평가계획.json 의 `skip` |
 | `LEVEL_CUTS` / `LEVEL_CUTS_4` | `90,70` / `90,80,60` | 단원평가 득점률 → 3단계 / 4단계 경계 |
 | `MIN_RECORDS` | `2` | 관찰 기록으로 `(추정)` 하려면 필요한 최소 건수 |
-| `FEW_RECORDS` | `5` | 이보다 기록이 적은 학생을 '근거 부족'으로 알림 |
+| `FEW_RECORDS` | `5` | 혼자 적힌 관찰 기록이 이보다 적은 학생을 '근거 부족'으로 알림(여러 학생 함께 적힌 기록은 따로 셈) |
 | `LIMIT_BYTES` (`LIMIT_COMMENTS`·`LIMIT_BEHAVIOR`·`LIMIT_CREATIVE`) | `1500` | 나이스 글 한도(한글 3바이트). **그해 기재요령으로 확인해 맞춘다** |
 | `NEIS_TAB`, `CDP_PORT` | 없음, `9222` | 특정 나이스 탭만 쓰기 |
 

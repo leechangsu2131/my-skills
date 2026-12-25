@@ -283,7 +283,10 @@ export function supabaseStore(sb: any): Store {
     async byId(id) { return must(await sb.from("mt_meetings").select("*").eq("id", id).maybeSingle()); },
     async updateMeeting(id, patch) { must(await sb.from("mt_meetings").update(patch).eq("id", id)); },
     async items(id) { return must(await sb.from("mt_items").select("*").eq("meeting_id", id).order("created_at").order("id").limit(1000)); },
-    async addItems(rows) { must(await sb.from("mt_items").insert(rows)); },
+    async addItems(rows) { // 한 번에 넣으면 시각이 같아 순서가 섞인다. 말한 순서대로 1ms 씩 띄운다
+      const now = Date.now();
+      must(await sb.from("mt_items").insert(rows.map((r, i) => ({ ...r, created_at: new Date(now + i).toISOString() }))));
+    },
     async updateItem(meetingId, id, patch) { return must(await sb.from("mt_items").update(patch).eq("meeting_id", meetingId).eq("id", id).select().maybeSingle()); },
     async claimChunk(meeting_id, seq, agenda) {
       const { error } = await sb.from("mt_chunks").insert({ meeting_id, seq, agenda });

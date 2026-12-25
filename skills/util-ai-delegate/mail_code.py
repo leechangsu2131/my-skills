@@ -21,7 +21,6 @@ import time
 from datetime import datetime, timedelta, timezone
 
 IMAP_HOSTS = {
-    "naver.com": "imap.naver.com",
     "nate.com": "imap.nate.com",
     "gmail.com": "imap.gmail.com",
     "daum.net": "imap.daum.net",
@@ -30,6 +29,7 @@ IMAP_HOSTS = {
     "outlook.com": "outlook.office365.com",
     "live.com": "outlook.office365.com",
 }
+# 네이버는 일부러 뺐다 — 앱 비밀번호가 없어 늘 실패하는데 접속만 거듭해 계정이 잠길 수 있다(ISSUE-123). 웹메일로 읽는다.
 # 학교 메일(gyo6.net)은 IMAP 이 없다 → 목록에 없음(웹메일 자동화는 따로).
 CODE = re.compile(r"(?<!\d)(\d{6})(?!\d)")
 
@@ -86,7 +86,7 @@ def code_in(msg):
 def fetch(host, user, password, since):
     """since(UTC) 뒤에 받은 OpenAI 메일 중 가장 새 코드."""
     with imaplib.IMAP4_SSL(host, 993, timeout=30) as imap:
-        imap.login(user.split("@")[0] if user.lower().endswith("@naver.com") else user, password)  # 네이버는 아이디만
+        imap.login(user, password)
         imap.select("INBOX", readonly=True)
         day = (since - timedelta(days=1)).strftime("%d-%b-%Y")
         _, data = imap.search(None, "SINCE", day)
@@ -112,7 +112,7 @@ PLAN = {}   # 로그인 이메일 → 'imap' 또는 웹메일 주소 (prepare �
 def _imap_works(box, host, pw):
     try:
         with imaplib.IMAP4_SSL(host, 993, timeout=20) as imap:
-            imap.login(box.split("@")[0] if box.lower().endswith("@naver.com") else box, pw)
+            imap.login(box, pw)
         return True
     except (imaplib.IMAP4.error, OSError):
         return False

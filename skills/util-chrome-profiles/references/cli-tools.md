@@ -1,4 +1,4 @@
-# 명령으로 쓰는 도구 — 새 프로필·Gemini·ChatGPT 그림·짝 명령 창
+# 명령으로 쓰는 도구 — 새 프로필·Gemini·ChatGPT 그림·짝 명령 창·대화 파일 받기
 
 > [SKILL.md](../SKILL.md) 의 기능별 설명. 필요한 줄만 찾아 읽는다(`git grep -n <기능 이름>`). 기능이 바뀌면 여기를 고친다.
 
@@ -29,6 +29,16 @@ python chatgpt_web.py image --prompt-file 지시문.txt --out out.png [--account
 - `image`: 새 그림 대화(`chatgpt.com/images/` → `/c/...`)에서 지시문을 보내 결과 영역(`assistant`·`generated-image-preview`)에서 새로 만든 원본 그림만 골라 PNG로 저장하고 파일 크기·픽셀을 출력한다(`chatgpt-image-history.json`으로 이전 실행과 같은 주소·해시·10KB 미만 차단). `generate_image(prompt, out, timeout)` 함수도 제공한다.
 - `--accounts`: `a,b,c`처럼 쉼표로 계정을 주거나 `memo`(크롬 프로필 매니저 `memo_accounts` 전체)를 주면 한도(코드 `4`)일 때 다음 계정으로 바꿔 재시도한다. 계정별 재설정 시각은 `내 문서\my-skills-data\util-chrome-profiles\chatgpt-quota.json`에 기록해 그 시각 전에는 건너뛴다.
 - 한도·오류 구분: 입력칸 둘레·알림 영역의 한도 문구(`이미지 0장을 더 생성할 수 있습니다`·`사용량이 재설정되는`·`0 images remaining`·`limit resets` 등)는 즉시 종료 코드 `4`(재설정 시각 문구 포함), 보내기 뒤 30초 안에 새 대화(`/c/...`·말풍선)가 시작되지 않으면 단축 종료(코드 `2`), 로그인 필요는 `3`, 생성 실패는 `2`와 한 줄 안내를 출력한다.
+
+## Claude 대화에서 만든 파일 찾아 받기 (`chat_files.py`, ISSUE-245)
+```powershell
+python chat_files.py list 창수 --project "학교 교실 이론"                      # 대화마다 어떤 파일이 있나
+python chat_files.py get 창수 조직공정성 --project "학교 교실 이론" --to "<폴더>"   # 찾아 받아 그 폴더에 복사
+```
+- 그 계정 창이 열려 있고 claude.ai 탭이 앞 탭, 왼쪽 띠에 그 프로젝트가 보여야 한다. 프로젝트의 대화를 최근 순으로 열어 보고, 긴 대화는 '이전 메시지 불러오기'까지 누른다. 찾으면 거기서 멈춘다. 대화를 알면 `--chat <이름 낱말>`.
+- 손을 20초 뗐을 때만 누르고 쓰던 창으로 되돌린다(30분 기다림) — PC 를 쓰시는 동안은 '기다리는 중'이 뜨니 뒤에서 돌린다.
+- 받은 폴더는 프로필마다 다르다(Chrome 설정에서 읽음). `--to` 에 같은 이름이 있으면 덮어쓰지 않고 '(새로 받음 …)'을 붙인다. `--to` 폴더가 지금도 거기 있는지 먼저 본다(없으면 새로 만든다).
+- 매니저의 '대화로 가기'는 `/chat/` 주소만 받는다 → 프로젝트 화면은 링크를 눌러서 간다.
 
 ## PowerShell 짝 명령 창 연결 (ISSUE-176)
 - 설치: `python shell_pair.py install` 로 PowerShell 5.1·7 프로필(`$PROFILE`)에 `pair`·`p`·`done` 함수를 넣는다(두 번 해도 한 묶음).

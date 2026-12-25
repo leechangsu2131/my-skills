@@ -2,8 +2,8 @@
 
 - 전용 크롬 프로필: data_dir()/chrome_clova, 원격 디버깅 포트 9224(나이스·에듀파인 9222, 하이클래스 9223 과 안 겹침).
   로그인이 풀려 있으면 중앙 .env 의 계정 모음 NAVER_1_ID·NAVER_1_PW 로 한 번 로그인해 본다(교사 요청 2026-12-22).
-  사람처럼 글자를 하나씩 치고 '로그인 상태 유지'를 켠다. 자동입력 방지 문자·2단계 인증·틀린 비밀번호가 나오면 멈추고
-  6시간 동안 다시 시도하지 않는다(거듭 틀리면 네이버가 막음 — util-ai-delegate 웹메일 로그인 경험). 비밀번호는 출력하지 않는다.
+  사람처럼 글자를 하나씩 치고 '로그인 상태 유지'를 켠다. 계정이 잠기지 않게 횟수는 _shared/naver_login.py 가 묶는다
+  (하루 2번, 막히면 24시간 쉼 — 웹메일 로그인·다른 PC 와 함께 셈, ISSUE-016). 비밀번호는 출력하지 않는다.
   키가 없으면 예전처럼 사람이 `python collect.py clova-login` 창에서 로그인.
 - 계정이 여럿이면(PERSONAL_KNOWLEDGE_INBOX__NAVER=1,2,3) 계정마다 프로필(chrome_clova_2 …)과 포트(PORTS)를 따로 쓴다 — 같은 포트면 앞 계정 크롬에 붙어 버린다.
 - 데이터는 화면이 쓰는 clovanote-api.naver.com/v2 를 화면 안에서 fetch 로 부른다(쿠키 + 화면이 붙이는 note-* 머리말을 받아 씀).
@@ -26,13 +26,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(next(p / "_shared" for p in Path(__file__).resolve().parents if (p / "_shared" / "cdp_tab.py").is_file())))
 import cdp_tab  # noqa: E402
+import naver_login  # noqa: E402
 
 PORT = 9224
 PORTS = (9224, 9226, 9228, 9230)   # 계정 1, 2, 3, 4
 HOME = "https://clovanote.naver.com/"
 API = "https://clovanote-api.naver.com/v2/w/{ws}"
 LOGIN_URL = "https://nid.naver.com/nidlogin.login?mode=form&url=" + urllib.parse.quote(HOME, safe="")
-RETRY_HOURS = 6   # 자동 로그인이 막히면 이만큼 쉬었다가 다시
 
 
 class ClovaError(RuntimeError):
@@ -41,6 +41,39 @@ class ClovaError(RuntimeError):
 
 class NeedLogin(ClovaError):
     pass
+
+
+def _quiet_window():
+    """창을 화면 안 가리고 다루는 도구(util-ai-delegate). 못 쓰는 PC 면 None — 예전처럼 창이 그냥 뜬다."""
+    folder = str(Path(__file__).resolve().parents[1] / "util-ai-delegate")
+    if folder not in sys.path:
+        sys.path.append(folder)
+    try:
+        import quiet_window
+    except ImportError:
+        return None
+    return quiet_window if quiet_window.qv is not None else None
+
+
+def _port_pid(port: int) -> int:
+    try:
+        rows = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=5).stdout.splitlines()
+        for row in rows:
+            cols = row.split()
+            if len(cols) >= 5 and cols[0].upper() == "TCP" and cols[1].endswith(f":{port}") and cols[3].upper() == "LISTENING":
+                return int(cols[4])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return 0
+
+
+def _window_pid(hwnd: int) -> int:
+    try:
+        import win32process
+        return win32process.GetWindowThreadProcessId(hwnd)[1]
+    except ImportError:
+        return 0
 
 
 def chrome_exe() -> str:
@@ -109,17 +142,6 @@ class _Tab(cdp_tab.Tab):
         return m
 
 
-def login_problem(text: str) -> str:
-    """로그인 화면 글 → 사람이 봐야 할 이유('' 이면 아직 모름)."""
-    if "자동입력 방지" in text or "자동입력방지" in text:
-        return "자동입력 방지 문자가 나옴"
-    if "잘못 입력" in text or "일치하지 않" in text:
-        return "아이디·비밀번호가 맞지 않음"
-    if "2단계" in text or "새로운 기기" in text or "본인 확인" in text or "인증번호" in text:
-        return "2단계 인증·본인 확인이 필요함"
-    return ""
-
-
 class Clova:
     def __init__(self, profile: Path, log=print, login: tuple[str, str] | None = None, port: int = PORT):
         self.profile, self.log, self.port = profile, log, port
@@ -132,8 +154,10 @@ class Clova:
     # ── 열고 닫기 ──
     def open(self) -> "Clova":
         cdp_tab.CDP_HTTP = f"http://127.0.0.1:{self.port}"
+        quiet = _quiet_window()
         if not _up(self.port):
             self.profile.mkdir(parents=True, exist_ok=True)
+            caught = quiet.catch(lambda h: bool(self.launched and _window_pid(h) == self.launched.pid), 30) if quiet else None
             self.launched = subprocess.Popen([chrome_exe(), "--remote-debugging-address=127.0.0.1", f"--remote-debugging-port={self.port}",
                                               f"--user-data-dir={self.profile}", "--no-first-run", "--no-default-browser-check",
                                               "--window-size=1280,1000", HOME])
@@ -142,8 +166,18 @@ class Clova:
                 if time.time() > end:
                     raise ClovaError("전용 크롬이 뜨지 않았어요.")
                 time.sleep(1)
+            if caught:
+                caught.wait(2)
         tabs = [t for t in cdp_tab.list_tabs() if "clovanote.naver.com" in t.get("url", "") or "nid.naver.com" in t.get("url", "")]
-        self.t = _Tab(tabs[0]["id"]) if tabs else _Tab(cdp_tab.Tab.new(HOME, background=False).target_id)
+        tab_id = tabs[0]["id"] if tabs else cdp_tab.Tab.new(HOME).target_id
+        hwnd = self._hwnd(quiet) if quiet else 0
+        if hwnd:
+            quiet.draw(hwnd)
+        try:
+            self.t = _Tab(tab_id, attach_timeout=6)
+        except TimeoutError:   # 다른 탭 뒤에서 잠든 탭
+            self._wake(tab_id, quiet, hwnd)
+            self.t = _Tab(tab_id)
         self.t.call("Page.navigate", {"url": HOME})
         self.t.wait_ready(extra=3)
         href = self.t.js("location.href", await_promise=False) or ""
@@ -157,10 +191,34 @@ class Clova:
         self._grab_headers()
         return self
 
-    # ── 자동 로그인 ──
-    def _fail_file(self) -> Path:
-        return self.profile.parent / f"clova_login_fail{self.profile.name.removeprefix('chrome_clova')}.json"   # 계정마다 따로 쉼
+    def _hwnd(self, quiet) -> int:
+        """이 전용 크롬의 창(못 찾으면 0)."""
+        pid = self.launched.pid if self.launched else _port_pid(self.port)
+        return next((h for h in quiet._chrome_hwnds() if pid and _window_pid(h) == pid), 0)
 
+    def _wake(self, tab_id: str, quiet, hwnd: int) -> None:
+        """잠든 탭을 깨운다. 그때 창이 앞으로 나오면 바로 쓰던 창으로 되돌린다."""
+        before = quiet.win32gui.GetForegroundWindow() if quiet else 0
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/activate/{tab_id}", timeout=5).read()
+        except OSError:
+            pass
+        if not hwnd or before == hwnd:   # 사람이 이 창을 쓰는 중이면 그대로 둔다
+            return
+        for _ in range(25):   # 조금 늦게 앞으로 나오기도 한다
+            if before and quiet.win32gui.GetForegroundWindow() == hwnd:
+                quiet.bring_front(before)
+            time.sleep(0.02)
+        quiet.draw(hwnd)
+
+    def reveal(self) -> None:
+        """사람이 로그인할 창을 앞으로."""
+        quiet = _quiet_window()
+        hwnd = self._hwnd(quiet) if quiet else 0
+        if hwnd:
+            quiet.reveal(hwnd)
+
+    # ── 자동 로그인 ──
     def _type(self, selector: str, value: str) -> None:
         self.t.js(f"document.querySelector({json.dumps(selector)}).focus()", await_promise=False)
         for ch in value:  # 사람처럼 한 글자씩(값을 한꺼번에 넣으면 자동입력 방지 문자가 잘 붙음)
@@ -170,18 +228,14 @@ class Clova:
 
     def _auto_login(self, wait: float = 25) -> str:
         """.env 아이디·비밀번호로 한 번 로그인 → 로그인 뒤 주소. 막히면 NeedLogin(이유)."""
-        fail = self._fail_file()
-        try:
-            last = json.loads(fail.read_text(encoding="utf-8"))
-            if time.time() - last.get("at", 0) < RETRY_HOURS * 3600:
-                raise NeedLogin(f"자동 로그인이 막혀 쉬는 중({last.get('why', '')}) — 사람이 python collect.py clova-login 창에서 로그인")
-        except (OSError, ValueError):
-            pass
+        rest = naver_login.blocked(*self.login)
+        if rest:
+            raise NeedLogin(f"자동 로그인을 쉬는 중: {rest}. 급하면 사람이 python collect.py clova-login 창에서 로그인")
         t = self.t
         t.call("Page.navigate", {"url": LOGIN_URL})
         t.wait_ready(extra=2)
         if not t.js("!!(document.querySelector('#id') && document.querySelector('#pw'))", await_promise=False):
-            return self._login_failed("로그인 화면 모양이 바뀜(#id·#pw 없음)")
+            raise NeedLogin("로그인 화면 모양이 바뀜(#id·#pw 없음)")   # 누르기 전이라 횟수에 안 넣음
         self.log("  네이버 자동 로그인 중…")
         self._type("#id", self.login[0])
         self._type("#pw", self.login[1])
@@ -191,7 +245,8 @@ class Clova:
                   " if (!b) return null; const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()",
                   await_promise=False)
         if not xy:
-            return self._login_failed("로그인 단추를 못 찾음")
+            raise NeedLogin("로그인 단추를 못 찾음")
+        naver_login.start(*self.login)
         for typ in ("mouseMoved", "mousePressed", "mouseReleased"):
             t.call("Input.dispatchMouseEvent", {"type": typ, "x": xy[0], "y": xy[1], "button": "left", "clickCount": 1})
         end = time.time() + wait
@@ -202,7 +257,7 @@ class Clova:
             except Exception:  # noqa: BLE001 — 화면이 넘어가는 중
                 continue
             if "clovanote.naver.com/w/" in href:
-                fail.unlink(missing_ok=True)
+                naver_login.finish(*self.login, ok=True)
                 self.log("  네이버 자동 로그인 성공")
                 t.wait_ready(extra=2)
                 return href
@@ -210,16 +265,16 @@ class Clova:
                 t.wait_ready(extra=3)
                 href = t.js("location.href", await_promise=False) or ""
                 if "/w/" in href:
-                    fail.unlink(missing_ok=True)
+                    naver_login.finish(*self.login, ok=True)
                     return href
-            why = login_problem(t.js("document.body ? document.body.innerText.slice(0, 3000) : ''", await_promise=False) or "")
+            why = naver_login.problem(t.js("document.body ? document.body.innerText.slice(0, 3000) : ''", await_promise=False) or "")
             if why:
                 return self._login_failed(why)
         return self._login_failed("로그인 뒤 화면이 넘어가지 않음")
 
     def _login_failed(self, why: str) -> str:
-        self._fail_file().write_text(json.dumps({"at": time.time(), "why": why}, ensure_ascii=False), encoding="utf-8")
-        raise NeedLogin(f"자동 로그인 실패: {why} — 사람이 python collect.py clova-login 창에서 로그인(6시간 동안 다시 안 함)")
+        naver_login.finish(*self.login, ok=False, why=why)
+        raise NeedLogin(f"자동 로그인 실패: {why} — 사람이 python collect.py clova-login 창에서 로그인(저절로는 24시간 쉼)")
 
     def close(self) -> None:
         if self.launched:  # 내가 띄운 크롬만 닫는다
@@ -227,6 +282,8 @@ class Clova:
                 self.t.call("Browser.close", session=False, timeout=5)
             except Exception:  # noqa: BLE001
                 self.launched.terminate()
+        elif quiet := _quiet_window():   # 붙어 쓴 창은 원래 모양으로
+            quiet.restore_all()
 
     def _grab_headers(self) -> None:
         """화면이 API 에 붙이는 note-* 머리말(세션·기기 id)을 한 번 받아 둔다."""

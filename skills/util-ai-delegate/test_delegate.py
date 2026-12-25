@@ -355,7 +355,7 @@ def test_mail_code_reads_openai_code_and_keys():
     assert m.code_in(other) is None
     assert m.key("yi2131@nate.com") == "YI2131_NATE_COM"
     vals = {"MAIL_YI2131_HOTMAIL_COM": "box@naver.com", "MAILPW_BOX_NAVER_COM": "s"}
-    assert m.mailbox_for("yi2131@hotmail.com", vals) == ("box@naver.com", "imap.naver.com", "s")
+    assert m.mailbox_for("yi2131@hotmail.com", vals) == ("box@naver.com", None, "s"), "네이버에는 IMAP 으로 비밀번호를 보내지 않는다(ISSUE-123)"
     assert m.mailbox_for("lee@gyo6.net", {})[1] is None
 
 
@@ -940,6 +940,56 @@ def test_protected_naver_id_asks_person_once(monkeypatch, capsys):
     assert w._inbox("a@naver.com", {}) is None and w._inbox("a@naver.com", {}) is None
     assert shown == [9] and len(opened) == 1 and w.OPENED == []
     assert "보호조치" in capsys.readouterr().out
+
+
+def test_naver_login_presses_once_then_rests(monkeypatch, tmp_path, capsys):
+    """ISSUE-123: 자동 로그인은 한 번만 누른다. 막히면 창을 꺼내 사람에게 넘기고, 다시 돌려도 24시간은 안 누른다."""
+    import pytest
+    pytest.importorskip("uiautomation")
+    import webmail_code as w
+    win = SimpleNamespace(NativeWindowHandle=9)
+    filled, pressed, opened, shown, docs, clock = [], [], [], [], [], [1e9]
+    box = lambda name, kind: SimpleNamespace(Name=name, ControlTypeName=kind,
+                                             GetPattern=lambda _: SimpleNamespace(SetValue=filled.append))
+    login = [box("아이디 또는 전화번호", "EditControl"), box("비밀번호", "EditControl"), box("IP 보안", "ButtonControl"),
+             box("패스키 로그인", "ButtonControl"), box("로그인", "ButtonControl")]
+    screen = {"now": login}
+    monkeypatch.setattr(w.naver_login, "central_env_path", lambda: tmp_path / ".env")
+    monkeypatch.setattr(w.time, "time", lambda: clock[0])
+    monkeypatch.setattr(w.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(w, "_docs", lambda: docs)
+    monkeypatch.setattr(w, "_named", lambda doc, depth=40: screen["now"])
+    monkeypatch.setattr(w, "_press", lambda c: pressed.append(c.Name) or True)
+    monkeypatch.setattr(w.quiet_window, "reveal", shown.append)
+
+    def open_(url):
+        opened.append(url)
+        docs.append((win, None, "https://nid.naver.com/nidlogin.login?url=https://mail.naver.com/"))
+        w.OPENED.append(9)
+    monkeypatch.setattr(w, "_open", open_)
+
+    def fresh():   # 새로 켠 프로그램처럼
+        for name, empty in (("OPENED", []), ("BLOCKED", set()), ("TOLD", set()), ("TRIED", {})):
+            monkeypatch.setattr(w, name, empty)
+        docs.clear(); opened.clear(); shown.clear(); screen["now"] = login
+    vals = {"MAILPW_A_NAVER_COM": "x"}
+
+    fresh()
+    assert w._inbox("a@naver.com", vals) is None and w._inbox("a@naver.com", vals, 60) is None
+    assert pressed == ["로그인"] and filled == ["a", "x"], "단추는 한 번, 보안 설정은 안 건드림"
+    assert len(opened) == 1 and shown == [9] and w.OPENED == [] and capsys.readouterr().out.count("NEED_LOGIN") == 1
+    docs[:] = [(win, None, "https://mail.naver.com/v2/folders/0/all")]   # 사람이 로그인함 → 이어서 쓰고 닫을 창
+    screen["now"] = [box("메일", "ListItemControl")]
+    assert w._inbox("a@naver.com", vals) is win and w.OPENED == [9]
+
+    fresh()
+    assert w._inbox("a@naver.com", vals) is None and pressed == ["로그인"] and shown == [9], "다시 켜도 쉼"
+    fresh()
+    clock[0] += 25 * 3600
+    monkeypatch.setattr(w, "_press", lambda c: pressed.append(c.Name) or docs.__setitem__(
+        0, (win, None, "https://mail.naver.com/v2/folders/0/all")) or screen.__setitem__("now", [box("메일", "ListItemControl")]) or True)
+    assert w._inbox("a@naver.com", vals) is win and pressed == ["로그인"] * 2 and shown == []
+    assert w.naver_login._tries("a", "x")[-1]["ok"] is True
 
 
 def test_hand_pause_survives_agy_refresh_until_resume(monkeypatch, tmp_path):

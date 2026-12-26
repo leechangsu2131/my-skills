@@ -3,17 +3,30 @@
 - 번호는 그룹마다 따로다(깃허브 T78 ≠ 옵시디언 T78) → 열쇠는 (그룹, 번호). 그룹을 모르는 대화는 쓰지 않는다.
 - 세기: 매니저가 맡기며 적은 것(할 일의 대화·대화 기록의 tasks) > 대화 제목 > 내가 보낸 글 > Claude 답.
   글·답에서 본 번호는 chat_items(item_links.chat_items 규칙)에 남은 것만 쓴다.
+- 매니저가 적지 않은 번호(제목·글·답)는 번호만 같을 수 있어 대화 제목을 작업표 글과 견준다. 낱말이 겹치는 그룹으로 잇고
+  (계정이 옮겨도), 겹치는 곳이 없으면 지금 그룹에 sure=False — 누르기·표시에는 안 쓰고 오른쪽 클릭 메뉴에만.
 - 대화 기록(chat_history)의 tasks = ["그룹:T78"] — 계정이 그룹을 옮겨도 그때 그룹이 남는다.
 """
 from __future__ import annotations
 
 import re
 from datetime import datetime
+from functools import lru_cache
 
 TID_RE = re.compile(r"\b([A-Z]{1,2}\d+(?:-\d+)?)\b", re.I)
 TASKS_MAX = 6    # 대화마다 남길 번호 수(최근)
 BY_MANAGER, BY_TITLE, BY_MINE, BY_REPLY = 4, 3, 2, 1
 _HOW_RANK = {"맡기기": BY_MANAGER, "제목": BY_TITLE, "목록 제목": BY_TITLE, "내 메시지": BY_MINE, "Claude 답": BY_REPLY}
+# 뜻 없는 흔한 말 — 한글은 앞 2글자로 견주므로 그 꼴로
+_COMMON = frozenset("작업 정리 확인 점검 처리 수정 고치 고친 고침 만들 만든 항목 검토 보고 추가 개선 관련 진행 완료 하기 하는 있는 없는 mr pr".split())
+
+
+@lru_cache(maxsize=4096)
+def words(text: str) -> frozenset:
+    """견줄 낱말: 작업 번호·기호를 빼고 2글자 이상. 한글은 조사가 붙으니 앞 2글자, 영어·숫자는 소문자 통째로."""
+    tokens = re.findall(r"[가-힣]+|[a-z0-9]+", TID_RE.sub(" ", str(text or "")).lower())
+    keys = (t[:2] if "가" <= t[0] <= "힣" else t for t in tokens if len(t) >= 2)
+    return frozenset(k for k in keys if k not in _COMMON)
 
 
 def numbers_in(text: str) -> list[str]:
@@ -37,11 +50,16 @@ def add_tasks(history: dict, sid: str, url: str, group: str, numbers: list[str],
     return True
 
 
-def build(history: dict, todos: dict, work: dict, chat_items: dict, sid_group: dict, is_local) -> dict:
-    """{(그룹, 번호): [{sid, url, title, seen, how, local}]} — 이 PC 계정 먼저, 센 것 먼저, 같으면 최근 것."""
+def build(history: dict, todos: dict, work: dict, chat_items: dict, sid_group: dict, is_local,
+          texts: dict | None = None) -> dict:
+    """{(그룹, 번호): [{sid, url, title, seen, how, local, sure}]} — 확실한 것 먼저, 이 PC 계정, 센 것, 최근 것.
+    texts = {(그룹, 번호): 작업표의 작업 글}."""
+    texts = texts or {}
     chats: dict[str, dict] = {}                        # 주소 → {sid, title, seen}
     hits: dict[tuple[str, str], dict[str, int]] = {}   # (그룹, 번호) → {주소: 세기}
-    tagged: dict[tuple[str, str], set] = {}            # (주소, 번호) → 매니저가 적은 그룹들
+    tagged: set[tuple[str, str]] = set()               # 매니저가 적은 (주소, 번호)
+    found: list[tuple[str, str, int, str]] = []        # 제목·글·답에서 본 (주소, 번호, 세기, 읽을 때 그룹)
+    unsure: set[tuple[tuple[str, str], str]] = set()   # ((그룹, 번호), 주소) 번호만 같은 것
 
     def chat(url: str, sid: str = "", title: str = "", seen: str = "") -> dict:
         row = chats.setdefault(url, {"sid": "", "title": "", "seen": ""})
@@ -56,7 +74,7 @@ def build(history: dict, todos: dict, work: dict, chat_items: dict, sid_group: d
 
     def managed(group: str, number: str, url: str) -> None:
         hit(group, number, url, BY_MANAGER)
-        tagged.setdefault((url, number), set()).add(group)
+        tagged.add((url, number))
 
     for sid, account in (history or {}).items():
         for url, rec in (account or {}).items():
@@ -86,35 +104,54 @@ def build(history: dict, todos: dict, work: dict, chat_items: dict, sid_group: d
             continue
         row = chat(url, "", entry.get("title"), entry.get("at"))
         group, rank = entry.get("group"), _HOW_RANK.get(entry.get("how"))
-        if group and rank and row["sid"]:
+        if rank and row["sid"]:
             for key in entry.get("keys") or ():
                 for number in numbers_in(key):
-                    hit(group, number, url, rank)
+                    if rank < BY_MANAGER:
+                        found.append((url, number, rank, group or ""))
+                    elif group:
+                        managed(group, number, url)
     for url, row in chats.items():
         for number in numbers_in(row["title"]):
-            entry = (chat_items or {}).get(url) or {}
-            group = entry.get("group") or sid_group.get(row["sid"])
-            for g in tagged.get((url, number)) or ([group] if group else []):
-                hit(g, number, url, BY_TITLE)
+            found.append((url, number, BY_TITLE, ((chat_items or {}).get(url) or {}).get("group") or ""))
+
+    boards: dict[str, list[str]] = {}                  # 번호 → 그 번호가 있는 작업표의 그룹들
+    for group, number in sorted(texts):
+        boards.setdefault(number, []).append(group)
+    for url, number, rank, read_group in found:
+        if (url, number) in tagged:                    # 매니저가 적은 것이 있으면 그것만 믿는다
+            continue
+        current = sid_group.get(chats[url]["sid"]) or read_group
+        said = words(chats[url]["title"])
+        same = {g: len(said & words(texts[(g, number)])) for g in boards.get(number, ())}
+        group = max((g for g in same if same[g]), key=lambda g: (same[g], g == current), default="")
+        if not group:
+            if not current:
+                continue
+            group = current
+            unsure.add(((group, number), url))
+        hit(group, number, url, rank)
 
     index = {}
     for key, urls in hits.items():
-        rows = [{**chats[url], "url": url, "how": rank, "local": bool(is_local(chats[url]["sid"]))}
+        rows = [{**chats[url], "url": url, "how": rank, "local": bool(is_local(chats[url]["sid"])),
+                 "sure": (key, url) not in unsure}
                 for url, rank in urls.items() if chats[url]["sid"]]
         if rows:
-            rows.sort(key=lambda r: (r["local"], r["how"], r["seen"]), reverse=True)
+            rows.sort(key=lambda r: (r["sure"], r["local"], r["how"], r["seen"]), reverse=True)
             index[key] = rows
     return index
 
 
 def pick(rows: list[dict] | None, sid: str = "") -> dict | None:
-    """담당 계정의 대화가 있으면 그것, 없으면 가장 센 것."""
+    """확실한 것 중 담당 계정의 대화가 있으면 그것, 없으면 가장 센 것. 번호만 같은 것뿐이면 None."""
+    rows = [r for r in rows or () if r["sure"]]
     if not rows:
         return None
     return next((r for r in rows if sid and r["sid"] == sid), rows[0])
 
 
 def ordered(rows: list[dict] | None, sid: str = "") -> list[dict]:
-    """메뉴 차례: 누르면 열릴 것 먼저."""
+    """메뉴 차례: 누르면 열릴 것 먼저, 번호만 같은 것은 뒤(build 가 그렇게 줄 세움)."""
     first = pick(rows, sid)
-    return [first, *(r for r in rows if r is not first)] if first else []
+    return [first, *(r for r in rows if r is not first)] if first else list(rows or ())

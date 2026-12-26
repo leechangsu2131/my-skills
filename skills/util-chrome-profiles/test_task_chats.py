@@ -16,9 +16,9 @@ def url(n):
     return f"https://claude.ai/chat/c{n}"
 
 
-def build(history=None, todos=None, items=None, groups=None, local=(A, B)):
+def build(history=None, todos=None, items=None, groups=None, local=(A, B), texts=None):
     return task_chats.build(history or {}, todos or {}, {}, items or {},
-                            groups or {A: "깃허브", B: "깃허브", FAR: "깃허브"}, lambda sid: sid in local)
+                            groups or {A: "깃허브", B: "깃허브", FAR: "깃허브"}, lambda sid: sid in local, texts)
 
 
 def test_same_number_in_different_groups_stays_apart():
@@ -40,12 +40,15 @@ def test_manager_note_beats_title_beats_messages_and_ties_go_to_recent():
                FAR: {url(6): {"title": "다른 PC", "tasks": ["깃허브:T5"]}}}
     items = {url(4): {"keys": ["T5"], "how": "내 메시지", "group": "깃허브"},
              url(5): {"keys": ["T5"], "how": "Claude 답", "group": "깃허브"}}
-    rows = build(history, items=items)[("깃허브", "T5")]
+    history[A][url(4)]["title"], history[A][url(5)]["title"] = "알림장 내 글", "알림장 답"
+    history[A][url(1)]["title"], history[A][url(2)]["title"] = "T5 알림장 옛", "T5 알림장 새"
+    rows = build(history, items=items, texts={("깃허브", "T5"): "알림장 채우기"})[("깃허브", "T5")]
     assert [r["url"] for r in rows] == [url(3), url(2), url(1), url(4), url(5), url(6)]
 
 
 def test_account_in_charge_comes_first():
-    rows = build({A: {url(1): {"title": "T5", "tasks": ["깃허브:T5"]}}, B: {url(2): {"title": "T5 검토"}}})[("깃허브", "T5")]
+    rows = build({A: {url(1): {"title": "T5", "tasks": ["깃허브:T5"]}}, B: {url(2): {"title": "T5 알림장 검토"}}},
+                 texts={("깃허브", "T5"): "알림장 채우기"})[("깃허브", "T5")]
     assert task_chats.pick(rows, B)["url"] == url(2)
     assert task_chats.pick(rows, "acct:other")["url"] == url(1)
     assert [r["url"] for r in task_chats.ordered(rows, B)] == [url(2), url(1)]
@@ -86,6 +89,9 @@ def _manager(tmp_path, monkeypatch, history):
     mgr.cfg["todo_items"] = {}
     mgr.cfg["chat_history"] = history
     mgr.foreign["groups"]["깃허브"] = [A, B, FAR]
+    texts = {"T78": "llm 위키 만들기", "T79": "새 이름 붙이는 앞 대화", "T80": "일 목록", "T81": "다른 PC 일", "T82": "정할 것"}
+    mgr.task_boards = {"깃허브": {"tasks": {n: {"text": t} for n, t in texts.items()}}}
+    mgr.task_boards_ver += 1
     monkeypatch.setattr(mgr.tree, "topLevelItemCount", lambda: 0)   # 시험의 그룹은 위 한 줄로만
     rows = [{"id": "T78", "title": "llm 위키", "status": "진행", "worker": "claude-web-167"},
             {"id": "T79", "title": "대화 모름", "status": "진행", "worker": "claude-web-181"},
@@ -113,7 +119,7 @@ def _row(mgr, no):
 
 
 HISTORY = {A: {url(78): {"title": "T78 llm 위키", "seen": "2026-12-26T09:52"},
-               url(80): {"title": "T80 일", "seen": "2026-12-25T10:00"}, url(82): {"title": "T82 정할 것"}},
+               url(80): {"title": "T80 일 목록", "seen": "2026-12-25T10:00"}, url(82): {"title": "T82 정할 것"}},
            FAR: {url(81): {"title": "T81 다른 곳"}}}
 
 
@@ -206,6 +212,88 @@ def test_web_history_rows_get_chat_and_drop_it_when_gone(qapp, tmp_path, monkeyp
         mgr.cfg["chat_history"] = {}
         mgr.add_history_chats(history)
         assert history[0]["rows"][0] == {"id": "T78"}
+    finally:
+        mgr.close()
+
+
+PAGES = {("깃허브", "T120"): "하이클래스 알림장 채우기까지", ("홈페이지", "T120"): "국어사전 찾기 연습 페이지를 만든다",
+         ("홈페이지", "T86"): "배포(pages)와 MR 자동 검사가 모두 즉시 실패"}
+
+
+def test_moved_account_links_by_words_not_by_current_group():
+    index = build({A: {url(1): {"title": "T120 국어사전 찾기 연습 페이지"}}}, texts=PAGES)
+    assert list(index) == [("홈페이지", "T120")]
+    assert index[("홈페이지", "T120")][0]["sure"]
+
+
+def test_same_number_without_common_words_is_unsure():
+    rows = build({A: {url(1): {"title": "T86 합칠 항목 정리"}}}, groups={A: "홈페이지"}, texts=PAGES)[("홈페이지", "T86")]
+    assert not rows[0]["sure"]
+    assert task_chats.pick(rows, A) is None
+    assert task_chats.ordered(rows, A) == rows
+
+
+def test_particles_match_and_common_words_do_not():
+    assert task_chats.words("알림장을 T5 LLM 정리") == {"알림", "llm"}
+    texts = {("깃허브", "T5"): "알림장에서 고치기 작업 확인"}
+    history = {A: {url(1): {"title": "T5 알림장을 채움"}, url(2): {"title": "T5 작업 확인 정리 고치기"}}}
+    rows = build(history, texts=texts)[("깃허브", "T5")]
+    assert [(r["url"], r["sure"]) for r in rows] == [(url(1), True), (url(2), False)]
+
+
+def test_more_common_words_win_then_current_group():
+    texts = {("깃허브", "T5"): "국어사전", ("홈페이지", "T5"): "국어사전 연습 페이지", ("옵시디언", "T5"): "국어사전 연습 페이지"}
+    history = {A: {url(1): {"title": "T5 국어사전 연습 페이지"}}}
+    assert list(build(history, groups={A: "옵시디언"}, texts=texts)) == [("옵시디언", "T5")]
+    assert list(build(history, groups={A: "홈페이지"}, texts=texts)) == [("홈페이지", "T5")]
+
+
+def test_manager_note_needs_no_common_words_and_unread_board_is_unsure():
+    history = {A: {url(1): {"title": "맡긴 대화", "tasks": ["깃허브:T86"]}, url(2): {"title": "T9 작업표 없음"},
+                   url(3): {"title": "딴 말"}}}
+    items = {url(3): {"keys": ["T7"], "how": "맡기기", "group": "깃허브", "title": "딴 말"}}
+    index = build(history, items=items, texts=PAGES)
+    assert index[("깃허브", "T86")][0]["sure"] and index[("깃허브", "T7")][0]["sure"]
+    assert not index[("깃허브", "T9")][0]["sure"]
+
+
+def test_index_is_rebuilt_only_when_board_version_changes(qapp, tmp_path, monkeypatch):  # noqa: F811
+    mgr, *_rest = _manager(tmp_path, monkeypatch, {A: {url(1): {"title": "T79 알림장"}}})
+    try:
+        first = mgr.task_chat_index()
+        assert not first[("깃허브", "T79")][0]["sure"]
+        assert mgr.task_chat_index() is first
+        mgr.on_task_boards({"깃허브": {"tasks": {"T79": {"text": "알림장 채우기"}}}})
+        assert mgr.task_chat_index()[("깃허브", "T79")][0]["sure"]
+        mgr.on_task_boards({"깃허브": {"error": "못 읽음", "tasks": {"T79": {"text": "알림장 채우기"}}}})
+        assert not mgr.task_chat_index()[("깃허브", "T79")][0]["sure"]
+    finally:
+        mgr.close()
+
+
+def test_unsure_row_has_no_mark_and_only_the_menu_offers_it(qapp, tmp_path, monkeypatch):  # noqa: F811
+    mgr, signals, opened, shown = _manager(tmp_path, monkeypatch, {B: {url(79): {"title": "T79 딴 일"}}})
+    try:
+        row = _row(mgr, "T79")
+        assert "↗대화" not in row.text(0) and "누르면 이 대화로" not in row.toolTip(0)
+        assert (145, "작업마다 대화 찾음: 줄 5개 중 0개") in signals
+        mgr.on_task_tree_click(row, 0)
+        assert not opened and shown == [{"key": "P181", "hwnd": 0}]
+        history = [{"group": "깃허브", "rows": [{"id": "T79"}]}]
+        mgr.add_history_chats(history)
+        assert history[0]["rows"] == [{"id": "T79"}]
+        menus = []
+
+        class FakeMenu(cp.QMenu):
+            def exec(self_menu, *_a):
+                menus.append(self_menu.actions()[0].text())
+                self_menu.actions()[0].trigger()
+
+        monkeypatch.setattr(cp, "QMenu", FakeMenu)
+        monkeypatch.setattr(mgr.task_tree, "itemAt", lambda _pos: row)
+        mgr.on_task_tree_menu(mgr.task_tree.rect().center())
+        assert menus == ["이 일을 한 대화 (번호만 같음)"]
+        assert opened == [("P181", url(79))]
     finally:
         mgr.close()
 

@@ -8,3 +8,4 @@
 - 2026-12-25 12:56 진행 — ISSUE-005 빈틈(명단에 없는 이름과 함께 적힌 기록을 '혼자'로 셈) 고침 + SKILL.md FEW_RECORDS 설명 맞춤, 시험 36개 통과(새 1개, 고치기 전 실패 확인). 다음: PR
 - 2026-12-25 12:56 PR 올림 — S8 (classmanage-semester-grading): ISSUE-005 명단 밖 이름 처리 + FEW_RECORDS 설명. 시험 36개·build_catalog --check 통과, 실제 Supabase 로는 안 돌림(확인 필요)
 - 2026-12-26 13:51 T146 시작 (브랜치 task/T146-reading-places)
+- 2026-12-26 13:52 진행 — T146 ReadingPlaces.kt·시험 10개 작성, 대용 방식(Gradle 내장 코틀린)으로 통과. 다음: PR

@@ -56,6 +56,13 @@ def test_check_catches_made_up_quotes_and_lazy_none():
     assert n == 2 and len(bad) == 3
 
 
+def test_check_warns_when_target_is_only_a_heading():
+    docs = {"docs/a.md": "## 3. 리스크를 나누어 보기 위한 분류\n손절은 미리 적어 둔다\n"}
+    row = "| 1 | [[책]] | 거래량이 터지면 본다 | 책 | docs/a.md | 리스크를 나누어 보기 위한 분류 | 일부만 |  | 평판이 빠짐 |"
+    bad, look, _ = v.check_table(HEAD + row, NOTE, docs)
+    assert not bad and "제목" in look[0]
+
+
 def test_check_warns_when_one_sentence_props_up_many_rows():
     rows = "\n".join(f"| {i} | [[책]] | 거래량이 터지면 본다 | 책 | docs/a.md | 손절은 적어 둔다 | 일부만 |  | 억지 {i} |" for i in range(3))
     bad, look, _ = v.check_table(HEAD + rows, NOTE, DOC, cover="1. [[시장이 고점인지]]\n2. https://youtu.be/abcdefgh\n")

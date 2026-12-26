@@ -132,7 +132,7 @@ def check_table(text: str, notes: dict[str, str], docs: dict[str, str], cover: s
             terms = [w.strip() for w in words.split(",") if w.strip()]
             if len(terms) < 3:
                 bad.append(f"{no}: '없음'이면 찾아본 낱말을 쉼표로 셋 이상")
-            hits = {f"{w}→{f}" for w in terms for f, t in docs.items() if len(w) > 1 and squash(w) in squash(t)}
+            hits = {f"{w}→{f}" for w in terms for f, t in docs.items() if len(w) > 1 and "/logs/" not in f and squash(w) in squash(t)}
             if hits:
                 look.append(f"{no}: '없음'인데 낱말이 있음 — 열어 보고 까닭에 적기: {', '.join(sorted(hits)[:6])}")
         elif verdict in VERDICTS:
@@ -140,6 +140,8 @@ def check_table(text: str, notes: dict[str, str], docs: dict[str, str], cover: s
                 bad.append(f"{no}: 저장소에 없는 파일 '{file}'")
             elif len(squash(target)) < 6 or squash(target) not in squash(docs[file]):
                 bad.append(f"{no}: 저장소 글이 그 파일에 그대로 없음")
+            elif any(l.lstrip().startswith("#") and squash(target) in squash(l) for l in docs[file].splitlines()):
+                look.append(f"{no}: 저장소 글이 제목뿐 — 행동을 시키는 문장을 대거나, 그런 문장이 없으면 '없음': {target[:30]}")
     used = Counter((r[4], squash(r[5])) for r in body if len(r) == len(COLUMNS) and r[6] == "일부만")
     look += [f"저장소의 한 문장을 '일부만'에 {n}번 씀 — 억지로 잇지 않았나, 아니면 '없음': {target[:40]}" for (_, target), n in used.items() if n >= 3]
     if cover is not None:

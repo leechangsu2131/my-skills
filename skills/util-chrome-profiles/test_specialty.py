@@ -45,6 +45,35 @@ def test_find_key_exact_and_browser():
     assert sp.find_key({"browser": "chrome", "name": "185"}, {"A": "185", "B": "185"}) is None
 
 
+REAL = {"Profile 1": "185 (kim185@example.com)", "Profile 2": "1850 (kim1850@example.com)",
+        "edge:Profile 1": "Edge · 네이버 공문서", "edge:Profile 2": "Edge · 개인 (lee@example.com)",
+        "edge:Profile 3": "Edge · 내 Chrome"}
+SIDS = {"edge:acct:lee@example.com": "edge:Profile 2", "edge:acct:n@example.com": "edge:Profile 1"}
+
+
+def _key(browser, name, project="", ids=None, profiles=REAL):
+    return sp.find_key({"browser": browser, "name": name, "project": project}, profiles, ids or {}, SIDS.get)
+
+
+def test_find_key_reads_real_profile_names():
+    assert _key("chrome", "185") == "Profile 1"
+    assert _key("edge", "네이버") == "edge:Profile 1"   # 낱말
+    assert _key("edge", "개인") == "edge:Profile 2"     # 이메일을 뗀 이름
+    assert _key("edge", "C") is None and _key("edge", "185") is None and _key("chrome", "네이버") is None
+    assert _key("edge", "네이버", profiles={**REAL, "edge:Profile 4": "Edge · 네이버 사진"}) is None
+
+
+def test_find_key_prefers_the_account_that_has_the_project():
+    ids = {"edge:acct:lee@example.com": {"한글 문서 작성": "a"}, "acct:c@example.com": {"한글 문서 작성": "b"},
+           "group:수업": {"한글 문서 작성": "c"}}
+    assert _key("edge", "한멜", "한글 문서 작성", ids) == "edge:Profile 2"
+    two = {**ids, "edge:acct:n@example.com": {"한글문서 작성": "d"}}
+    assert _key("edge", "한멜", "한글 문서 작성", two) is None
+    assert _key("edge", "네이버", "한글 문서 작성", two) == "edge:Profile 1"   # 여럿이면 이름으로
+    away = {"edge:acct:away@example.com": {"보고서 작성": "a"}}
+    assert _key("edge", "네이버", "보고서 작성", away) is None   # 주인이 이 PC 에 없음
+
+
 def test_project_id_never_guesses():
     row = {"project": "보고서 작성"}
     assert sp.project_id(row, {"깃허브 관리": "a", "보고서작성": "b"}) == "b"

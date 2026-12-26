@@ -21,6 +21,7 @@ RECENT = 3   # 담당마다 보여 줄 최근 대화 수
 RELOAD_SEC = 600   # 탭을 열 때 이만큼 지났으면 스킬을 다시 읽는다
 OWN_REPO = Path(__file__).resolve().parents[2]
 STUDENT = "학생 기록·평가"
+SKILL_PREFIX = re.compile(r"^(admin|classmanage|teacherlesson|teacher|homepage|personal|util)-(?=.)")
 
 
 def _plain(cell: str) -> str:
@@ -56,10 +57,24 @@ def parse(text: str) -> list[dict]:
     return rows
 
 
-def find_key(row: dict, profiles: dict[str, str]) -> str | None:
-    """담당 창 이름 → 이 PC 프로필 키. 정확히 하나일 때만(profiles = {키: 보이는 이름})."""
-    want = ("edge · " if row["browser"] == "edge" else "") + row["name"].casefold()
-    hits = [k for k, n in profiles.items() if n.strip().casefold() == want]
+def find_key(row: dict, profiles: dict[str, str], project_ids: dict | None = None, local_key=None) -> str | None:
+    """담당 창 → 이 PC 프로필 키(profiles = {키: 보이는 이름}). 같은 브라우저에서 딱 하나일 때만, 짐작하지 않는다.
+    표에는 선생님이 부르시는 이름(185·네이버·한멜)이 적혀 있어 프로젝트를 가진 계정 → 같은 이름 → 낱말 순서로 찾는다(ISSUE-254)."""
+    edge = row["browser"] == "edge"
+    if row.get("project") and local_key:
+        owners = [sid for sid, saved in (project_ids or {}).items()
+                  if not sid.startswith(("group:", "@", "memo:")) and sid.startswith("edge:") == edge
+                  and any(_same(row["project"], title) for title in saved or {})]
+        if len(owners) == 1:
+            key = local_key(owners[0])
+            return key if key in profiles else None
+    want = " ".join(row["name"].split()).casefold()
+    bare = {}   # 'Edge · ' 와 ' (이메일)' 을 뗀 이름
+    for key, name in profiles.items():
+        if key.startswith("edge:") == edge:
+            name = re.sub(r"\s*\([^()]*@[^()]*\)\s*$", "", name.removeprefix("Edge · "))
+            bare[key] = " ".join(name.split()).casefold()
+    hits = [k for k, n in bare.items() if n == want] or [k for k, n in bare.items() if f" {want} " in f" {n} "]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -140,9 +155,19 @@ def node(nid: str, text: str, kind: str, *, second: str = "", third: str = "", c
             "children": children or []}
 
 
+def short_name(name: str) -> str:
+    """분류로 이미 알 수 있는 앞머리는 뺀다(온 이름은 풍선과 찾기에)."""
+    return SKILL_PREFIX.sub("", name)
+
+
+def skill_tip(skill: dict, rows: list[dict]) -> str:
+    tip = f"{skill['name']}\n{skill['desc']}"
+    return f"{tip}\n저장소: {skill['repo']}" if len({s["repo"] for s in rows}) > 1 else tip
+
+
 def skill_line(skill: dict, used: dict) -> str:
     who = ", ".join(f"{n} {d}" for n, d in used.get(skill["dir"], []))
-    return f"{skill['name']} — {skill['what']}" + (f"  · {who}" if who else "")
+    return f"{short_name(skill['name'])} — {skill['what']}" + (f"  · {who}" if who else "")
 
 
 # ── 화면 ────────────────────────────────────────────────────────────────
@@ -185,6 +210,7 @@ class AskDialog(QDialog):
         layout.addWidget(self.skill_search)
         self.matches = QListWidget()
         self.matches.setMaximumHeight(110)
+        self.matches.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)   # 긴 설명은 말줄임, 온 글은 풍선에
         self.matches.itemClicked.connect(self.add_skill)
         self.matches.itemActivated.connect(self.add_skill)
         self.matches.hide()
@@ -269,9 +295,10 @@ class AskDialog(QDialog):
         self.matches.clear()
         have = {s["dir"] for s in self.skills}   # 같은 폴더 이름은 zip 이름이 겹쳐 하나만
         rows = (self.tab.lib or {}).get("skills", [])
-        found = inventory.find(text, rows, ("name", "dir", "what", "desc", "category")) if text.strip() else []
+        found = inventory.find(text, rows, ("name", "dir", "what", "desc", "summary", "category")) if text.strip() else []
         for skill in [s for s in found if s["dir"] not in have][:8]:
-            item = QListWidgetItem(f"{skill['name']} — {skill['what']}")
+            item = QListWidgetItem(f"{short_name(skill['name'])} — {skill['what']}")
+            item.setToolTip(skill_tip(skill, rows))
             item.setData(ROLE, skill)
             self.matches.addItem(item)
         self.matches.setVisible(self.matches.count() > 0)
@@ -382,6 +409,7 @@ class SpecialtyTab(QWidget):
         self._sig = None
         self._doc_rows = None   # 담당 표 — 5초마다 파일을 읽지 않게, 탭을 열 때만 다시
         self._building = False
+        self._query, self._before = "", 0   # 지금 그려진 찾기 글 · 찾기 전에 보던 자리
         self.lib: dict | None = None
         self.lib_error = ""
         self._loading = False
@@ -418,7 +446,7 @@ class SpecialtyTab(QWidget):
         layout.addWidget(self.note)
         buttons = []
         for pair in ((("열기", self.open_selected), ("새 일 맡기기…", self.assign_selected)),
-                     (("드라이브에 담기", self.export_drive), ("⋯", self.show_more))):
+                     (("드라이브에 담기", self.export_drive), ("더 보기 ▾", self.show_more))):
             line = QHBoxLayout()
             for text, fn in pair:
                 b = QPushButton(text)
@@ -477,7 +505,7 @@ class SpecialtyTab(QWidget):
         if self._doc_rows is None:
             self._doc_rows = load()
         for row in self._doc_rows:
-            key = find_key(row, mgr.profiles)
+            key = find_key(row, mgr.profiles, mgr.cfg.get("project_ids", {}), mgr.local_key)
             sid = mgr.sid(key) if key else ""
             pid = project_id(row, mgr.cfg.get("project_ids", {}).get(sid))
             if not key:
@@ -581,14 +609,14 @@ class SpecialtyTab(QWidget):
         return node("s:proj", f"계정별 프로젝트 {total}", "section", children=kids)
 
     def skill_section(self, query: str) -> dict | None:
-        rows = (self.lib or {}).get("skills", [])
+        every = rows = (self.lib or {}).get("skills", [])
         if query:
-            rows = inventory.find(query, rows, ("name", "dir", "what", "desc", "category"))
+            rows = inventory.find(query, rows, ("name", "dir", "what", "desc", "summary", "category"))
         used = (self.lib or {}).get("used", {})
         cats: dict[str, list[dict]] = {}
         for skill in rows:
             item = node(f"k:{skill['id']}", skill_line(skill, used), "skill", skill=skill, hit=True)
-            item["tip"] = f"{skill['desc']}\n저장소: {skill['repo']}"
+            item["tip"] = skill_tip(skill, every)
             item["span"] = True   # 좁은 폭에서도 이름과 설명이 보이게 세 칸을 다 씀
             cats.setdefault(skill["category"], []).append(item)
         order = [c for c in inventory.CATEGORY_ORDER if c in cats] + sorted(set(cats) - set(inventory.CATEGORY_ORDER))
@@ -627,12 +655,18 @@ class SpecialtyTab(QWidget):
             return
         self._sig = sig
         chosen, scroll = (self.current() or {}).get("id"), self.tree.verticalScrollBar().value()
+        if query != self._query:   # 새 찾기는 맨 위부터, 지우면 전에 보던 자리로(ISSUE-254)
+            if not self._query:
+                self._before = scroll
+            scroll = 0 if query else self._before
+            self._query = query
         self._building = True
         self.tree.setUpdatesEnabled(False)
         self.tree.clear()
         for section in sections:
             self.add_node(self.tree.invisibleRootItem(), section, query, chosen)
         self.tree.setUpdatesEnabled(True)
+        self.tree.doItemsLayout()   # 줄 자리를 먼저 잡아야 아래쪽 자리도 되돌아간다
         self.tree.verticalScrollBar().setValue(scroll)
         self._building = False
         self.api.confirm_signal(154, f"담당 탭 {len(rows)}개 · 프로젝트 찾음 {sum(bool(r['pid']) for r in rows)}개")

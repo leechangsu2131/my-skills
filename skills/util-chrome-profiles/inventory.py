@@ -84,21 +84,21 @@ def _scalar(first: str, cont: list[str]) -> str:
     return text
 
 
-def parse_front(text: str) -> tuple[str, str, str]:
-    """(name, description, category) — 머리글이 깨졌거나 없으면 빈 글들. yaml 없이 직접 읽는다."""
+def parse_front(text: str) -> tuple[str, str, str, str]:
+    """(name, description, category, summary) — 머리글이 깨졌거나 없으면 빈 글들. yaml 없이 직접 읽는다."""
     lines = text.lstrip("\ufeff").splitlines()
     i = 0
     while i < len(lines) and not lines[i].strip():
         i += 1
     if i >= len(lines) or lines[i].strip() != "---":
-        return "", "", ""
+        return "", "", "", ""
     body: list[str] = []
     for line in lines[i + 1:]:
         if line.strip() == "---":
             break
         body.append(line)
     else:
-        return "", "", ""   # 닫는 --- 가 없음 = 깨진 머리글
+        return "", "", "", ""   # 닫는 --- 가 없음 = 깨진 머리글
     entries: dict[str, tuple[str, list[str]]] = {}
     key = ""
     for line in body:
@@ -110,14 +110,23 @@ def parse_front(text: str) -> tuple[str, str, str]:
             entries[key][1].append(line)
     name = _scalar(*entries["name"]) if "name" in entries else ""
     desc = _scalar(*entries["description"]) if "description" in entries else ""
-    category = ""
-    if "metadata" in entries:
-        for j, line in enumerate(entries["metadata"][1]):
-            m = re.match(r"^\s+category\s*:(.*)$", line)
-            if m:
-                category = _scalar(m.group(1), [])
+    meta = entries["metadata"][1] if "metadata" in entries else []
+    return name, desc, _meta(meta, "category"), _meta(meta, "summary")
+
+
+def _meta(lines: list[str], key: str) -> str:
+    """metadata 아래 값 하나 — 더 깊이 들여 쓴 이어지는 줄까지."""
+    for j, line in enumerate(lines):
+        m = re.match(rf"^(\s+){key}\s*:(.*)$", line)
+        if not m:
+            continue
+        cont = []
+        for more in lines[j + 1:]:
+            if more.strip() and len(more) - len(more.lstrip()) <= len(m.group(1)):
                 break
-    return name, desc, category
+            cont.append(more)
+        return _scalar(m.group(2), cont)
+    return ""
 
 
 def _what(desc: str) -> str:
@@ -137,10 +146,11 @@ def _category(declared: str, folder: str) -> str:
 
 
 def _row(repo_name: str, repo: Path, folder: str, text: str) -> dict:
-    name, desc, declared = parse_front(text)
-    desc = re.sub(r"\s+", " ", desc.replace("**", "")).strip()   # 굵게 표시는 화면에서 뺀다
+    name, desc, declared, summary = parse_front(text)
+    desc, summary = (re.sub(r"\s+", " ", t.replace("**", "")).strip() for t in (desc, summary))   # 굵게 표시는 화면에서 뺀다
     return {"id": f"{repo_name}/{folder}", "repo": repo_name, "path": repo, "dir": f"skills/{folder}",
-            "name": name or folder, "what": _what(desc), "desc": desc, "category": _category(declared, folder)}
+            "name": name or folder, "what": _what(summary or desc), "desc": desc, "category": _category(declared, folder),
+            "summary": summary}   # description 이 영어여도 what 은 한국어로(ISSUE-254)
 
 
 def _read_blobs(repo: Path, specs: list[str]) -> dict[str, bytes]:
@@ -491,7 +501,7 @@ def main() -> None:
     t0 = time.perf_counter()
     rows = skills(repos)
     took = time.perf_counter() - t0
-    rows = find(query, rows, ("name", "dir", "what", "desc", "category")) if query else rows
+    rows = find(query, rows, ("name", "dir", "what", "desc", "summary", "category")) if query else rows
     print(f"스킬 {len(rows)}개 (저장소 {len(repos)}곳, {took:.2f}초)")
     for cat in CATEGORY_ORDER + sorted({r["category"] for r in rows} - set(CATEGORY_ORDER)):
         mine = [r for r in rows if r["category"] == cat]

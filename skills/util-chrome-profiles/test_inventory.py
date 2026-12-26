@@ -52,6 +52,15 @@ def _by_folder(repo):
     return {r["dir"].split("/")[1]: r for r in inv.skills({"my-skills": repo})}
 
 
+def test_korean_summary_is_shown_and_searchable():
+    text = ("---\nname: util-x\ndescription: Clips long videos into short ones for class.\nmetadata:\n"
+            "  summary: >-\n    긴 영상을 수업용으로 짧게 자른다.\n    자막도 만든다.\n  category: 공통\n---\n")
+    row = inv._row("r", ".", "util-x", text)
+    assert row["what"] == "긴 영상을 수업용으로 짧게 자른다."
+    assert row["desc"].startswith("Clips") and row["category"] == "공통"
+    assert inv.find("자막", [row], ("name", "what", "desc", "summary")) == [row]
+
+
 def test_reads_four_front_matter_shapes_and_keeps_broken_line(repo):
     rows = _by_folder(repo)
     assert set(rows) == set(FRONT)

@@ -9,7 +9,7 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 - "수업 사이트 열기"는 수업 도우미 공용 Chrome 프로필(config `chrome_profile`, 기본 `%LOCALAPPDATA%\MusicClassHelper\chrome_profile`, 원격 디버깅 포트 `debug_port` 9233)로 오른쪽 모니터 전체에 창을 연다. Chrome 이 이미 실행 중이어도 새 창을 다시 배치한다. 열 수 있는 주소는 config 의 과목 사이트·바로가기·하이클래스·AI 사이트·NotebookLM 노트북 주소뿐이다. 한 번 로그인하면 그 프로필에 로그인이 유지된다.
 - 9222 포트는 다른 자동화(에듀파인)가 쓰고 있을 수 있어 9233을 쓴다.
 - 서버는 Host 가 127.0.0.1/localhost 인 요청만 받는다(다른 사이트·DNS 리바인딩 차단). 클립보드로 복사한 비밀번호는 30초 뒤 지운다.
-- 최초 설정은 `python -m pip install -r requirements.txt`. 서비스 키는 로컬 Python 서버에서만 읽고 브라우저로 보내지 않는다.
+- 필요한 부품은 `실행_수업비서.bat` 을 켤 때 스스로 깐다(손으로는 `python -m pip install -r requirements.txt`). 서비스 키는 로컬 Python 서버에서만 읽고 브라우저로 보내지 않는다.
 - 수업 흐름 자동 준비: 화면의 `☀ 오늘 준비`와 `🌙 내일 준비` 단추, 아침 bat은 각각 오늘·내일 흐름을 준비한다. 손으로는 `python prepare_lessons.py --date today|tomorrow [--redo]`(`--redo`는 자동 흐름만 다시 만들고 사람이 고친 것은 그대로).
 
 ## 학교 PC 점검 (`점검_PC.bat`)

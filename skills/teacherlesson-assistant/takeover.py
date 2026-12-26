@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -145,9 +146,24 @@ KEEP_SAY = {"keep-rec": "녹음 중이라 켜져 있는 수업 비서를 그대�
             "keep-new": "수업 비서가 이미 켜져 있어 그대로 써요."}
 
 
+def _without_psutil(port: int) -> str:
+    """psutil 을 못 깐 PC — 누가 포트를 쥐었는지 모르니 아무것도 끄지 않는다."""
+    with socket.socket() as s:
+        s.settimeout(1.0)
+        if s.connect_ex(("127.0.0.1", port)) != 0:
+            return "start"
+    if not _get(f"http://127.0.0.1:{port}/api/version")[0].startswith("LessonAssistant"):
+        return "busy"
+    print("psutil 부품이 없어 끄지 못해, 켜져 있는 수업 비서를 그대로 써요.")
+    return "keep"
+
+
 def take_over(port: int, data: pathlib.Path) -> str:
     """'start' = 켜도 됨 · 'keep' = 켜져 있는 것을 그대로 · 'busy' = 다른 프로그램이 포트를 씀 · 'stuck' = 옛것이 안 꺼짐."""
-    import psutil
+    try:
+        import psutil
+    except ImportError:
+        return _without_psutil(port)
     owner = _owner(port)
     if not owner:
         return "start"

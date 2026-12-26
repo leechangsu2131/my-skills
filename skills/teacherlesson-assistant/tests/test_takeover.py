@@ -91,7 +91,8 @@ def _copy(tmp_path):
     cfg = json.loads((SK / "config.example.json").read_text(encoding="utf-8-sig")); cfg["port"] = port
     (data / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("SUPABASE")}
-    env.update(MY_SKILLS_DATA_DIR=str(tmp_path / "data"), MY_SKILLS_ENV=str(tmp_path / "e.env"), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
+    env.update(MY_SKILLS_DATA_DIR=str(tmp_path / "data"), MY_SKILLS_ENV=str(tmp_path / "e.env"), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
+               LESSON_ASSISTANT_NO_PIP="1")
 
     def start(*args):
         return subprocess.Popen([sys.executable, "assistant_server.py", *args], cwd=copy, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -108,6 +109,7 @@ def _copy(tmp_path):
             time.sleep(0.2)
         return None
 
+    start.env = env
     return copy, data, port, start, boot
 
 
@@ -152,6 +154,44 @@ def test_second_start_replaces_old_keeps_new(tmp_path):
         assert plain.wait(20) != 0 and boot() == third
     finally:
         _close(made, port)
+
+
+# 시험 전용: 켜는 파이썬에서만 psutil 을 못 찾게 한다(sitecustomize 는 PYTHONPATH 로 저절로 불린다)
+NO_PSUTIL = """import sys
+class _NoPsutil:
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] == "psutil":
+            raise ModuleNotFoundError("No module named 'psutil'", name=name)
+sys.meta_path.insert(0, _NoPsutil())
+"""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="윈도우에서만")
+def test_starts_without_psutil_and_keeps_running_one(tmp_path):
+    _, _, port, start, boot = _copy(tmp_path)
+    block = tmp_path / "block"; block.mkdir()
+    (block / "sitecustomize.py").write_text(NO_PSUTIL, encoding="utf-8")
+    start.env["PYTHONPATH"] = str(block)
+    made = [start("--supervise")]
+    try:
+        first = boot(); assert first
+        again = start("--supervise"); made.append(again)
+        out = again.communicate(timeout=60)[0].decode("utf-8")
+        assert again.returncode == 0 and "못 깐 부품: psutil" in out and "그대로 써요" in out
+        assert boot() == first and made[0].poll() is None
+    finally:
+        _close(made, port)
+
+
+def test_without_psutil_free_port_starts_and_stranger_is_busy(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "psutil", None)          # import psutil 이 실패한다
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+    assert tk.take_over(port, tmp_path) == "start"
+    monkeypatch.setattr(tk, "_get", lambda *a: ("nginx", ""))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0)); s.listen()
+        assert tk.take_over(s.getsockname()[1], tmp_path) == "busy"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="윈도우에서만")

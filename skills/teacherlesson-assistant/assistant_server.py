@@ -1850,11 +1850,14 @@ def app_url(port: int, argv: list[str]) -> str:
 
 def main() -> None:
     if self_update.wants_supervisor(sys.argv[1:]):
+        import deps
         import takeover
         cfg = load_config()
         port = int(cfg.get("port", 5180))
-        lock = takeover.StartLock(port)   # 켜는 중인 것이 있으면 끝날 때까지 기다렸다가 본다
+        lock = takeover.StartLock(port, timeout=deps.LIMIT_S + 30)   # 켜는 중(부품 까는 중 포함)인 것이 있으면 기다렸다가 본다
         try:
+            if lock.held:
+                deps.ensure(DATA)   # take_over 앞 — psutil 이 거기서 필요하다
             state = takeover.take_over(port, DATA)
             if state == "keep":
                 if "--open" in sys.argv:
@@ -1865,7 +1868,8 @@ def main() -> None:
                        "stuck": "켜져 있던 수업 비서가 안 꺼져요. 그 검은 창을 닫고 다시 켜 주세요."}[state])
                 sys.exit(1)
             sys.exit(self_update.supervise(sys.argv[1:], str(SKILL_DIR / "assistant_server.py"),
-                                           on_tick=takeover.release_when_up(lock, port)))
+                                           on_tick=takeover.release_when_up(lock, port),
+                                           on_restart=lambda: deps.ensure(DATA)))
         finally:
             lock.release()
     cfg = load_config()

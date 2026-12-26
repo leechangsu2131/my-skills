@@ -1,5 +1,6 @@
-# personal-storybook-reader 노하우
+# 그림책 리더 고칠 때 — 막힌 모습별 할 일
 
+> **이 스킬(노트9 그림책 앱)에만 맞는 것이다.** 저장소 전체가 함께 쓰는 노하우는 [docs/knowhow](../../docs/knowhow/README.md).
 > 고치거나 문제를 볼 때 먼저 읽는다. 한 줄 = 규칙 + (→ 자세히 볼 이슈). 왜·경위는 [ISSUES.md](ISSUES.md) 그 번호에서. 쓰는 법은 [SKILL.md](SKILL.md), 앱 코드를 고칠 때 지킬 것은 [references/app.md](references/app.md), 설계 근거는 [references/design.md](references/design.md).
 > 고쳐 쓴다(같은 것은 합치고 틀린 것은 지움). 60줄 안.
 

@@ -72,6 +72,13 @@ class CoverMatcherTest {
         assertEquals("책", CoverMatcher(listOf("책" to f)).identify(photo(cover(4), 4)).title)
     }
 
+    @Test fun `옛 판 특징점 파일은 읽지 않아 사진에서 다시 뽑는다`() {
+        val bytes = java.io.ByteArrayOutputStream().also { CoverMatcher.extract(cover(6)).write(it) }.toByteArray()
+        assertNotNull(CoverFeatures.read(bytes.inputStream()))
+        bytes[3] = 1 // 판 번호 1 — 특징점이 센 순서가 아니어서 앞쪽만 추려 볼 수 없다
+        assertNull(CoverFeatures.read(bytes.inputStream()))
+    }
+
     @Test fun `등록하고 껐다 켜도 남고, 다시 찍거나 지울 수 있다`() {
         val dir = Files.createTempDirectory("표지").toFile()
         val store = CoverStore(dir)

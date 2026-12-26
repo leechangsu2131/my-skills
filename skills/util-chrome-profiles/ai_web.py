@@ -81,7 +81,7 @@ def limit_text(body: str, *ours: str) -> str | None:
     """한도 안내 줄. 우리가 보낸 글과 받은 답 속의 '한도'·'limit' 은 안내가 아니다."""
     known = {line.strip() for text in ours for line in text.splitlines()}
     for line in body.splitlines():
-        if line.strip() not in known and len(line) < 160 and re.search(r"(rate limit|usage limit|message limit|limit reached|too many requests|한도|사용량.*초과|요청이 너무 많)", line, re.I):
+        if line.strip() not in known and len(line) < 160 and re.search(r"(rate limit|usage limit|message limit|limit reached|too many requests|한도|사용량.*초과|요청이 너무 많|server is busy|서버가.*(바쁘|바쁩|혼잡))", line, re.I):
             return line.strip()
     return None
 
@@ -154,7 +154,7 @@ def login(name: str, timeout: float = 600) -> str:
                     said = step
                 time.sleep(2)
                 continue
-            if site["host"] in url and tab.js("!!document.querySelector('textarea,[contenteditable=true]')") and not re.search(r"로그인|sign in|log in", body, re.I):
+            if site["host"] in url and login_state(tab, site):
                 return "로그인됨"
             if human_check_shown(tab):
                 keep = True
@@ -177,7 +177,7 @@ def click_matching(tab, pattern: str) -> str:
 
 
 def enable_reasoning(tab) -> str:
-    return str(tab.js("((src)=>{const re=new RegExp(src,'i');const e=[...document.querySelectorAll('button,[role=button]')].find(x=>{const r=x.getBoundingClientRect();return r.width>0&&r.height>0&&re.test((x.innerText||x.getAttribute('aria-label')||'').trim())});if(!e)return '';const label=(e.innerText||e.getAttribute('aria-label')||'').trim();const state=(e.getAttribute('aria-pressed')||e.getAttribute('data-state')||'').toLowerCase();const checked=e.getAttribute('aria-checked')==='true'||!!e.querySelector('input:checked');if(state==='true'||state==='on'||state==='checked'||checked||/selected|active/i.test(e.className))return label+' (이미 켜짐)';e.click();return label+' (켬)'})(" + json.dumps(r"(DeepThink|Deep Think|Think harder|Reasoning|가장 깊게 생각|깊게 생각)") + ")", user_gesture=True) or "")
+    return str(tab.js("((src)=>{const re=new RegExp(src,'i');const e=[...document.querySelectorAll('button,[role=button],[aria-pressed]')].find(x=>{const r=x.getBoundingClientRect();return r.width>0&&r.height>0&&re.test((x.innerText||x.getAttribute('aria-label')||'').trim())});if(!e)return '';const label=(e.innerText||e.getAttribute('aria-label')||'').trim();const state=(e.getAttribute('aria-pressed')||e.getAttribute('data-state')||'').toLowerCase();const checked=e.getAttribute('aria-checked')==='true'||!!e.querySelector('input:checked');if(state==='true'||state==='on'||state==='checked'||checked||/selected|active/i.test(e.className))return label+' (이미 켜짐)';e.click();return label+' (켬)'})(" + json.dumps(r"(DeepThink|Deep Think|Think harder|Reasoning|가장 깊게 생각|깊게 생각|깊은 생각)") + ")", user_gesture=True) or "")
 
 
 def login_state(tab, site: dict) -> bool:
@@ -223,6 +223,34 @@ def close_target(target: dict) -> None:
         pass
 
 
+# 딥시크의 보내기 단추는 이름표가 없는 그림 단추다. 답하는 동안에는 같은 자리의 그림이 멈춤·빙글이로 바뀐다.
+DEEPSEEK_SEND_ICON = "[...document.querySelectorAll('.ds-button--primary.ds-button--filled.ds-button--circle path')].pop()?.getAttribute('d')||''"
+# 생각 과정(.ds-think-content)도 .ds-markdown 이라 답 본문만 가리키는 이름으로 읽는다.
+DEEPSEEK_ANSWER = "[...document.querySelectorAll('.ds-assistant-message-main-content')].pop()?.innerText||''"
+DEEPSEEK_THINKING = "[...document.querySelectorAll('.ds-think-content')].map(e=>e.innerText).join('\\n')"
+
+
+def press_enter(tab) -> None:
+    key = {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}
+    tab.call("Input.dispatchKeyEvent", {"type": "keyDown", "text": "\r", **key})
+    tab.call("Input.dispatchKeyEvent", {"type": "keyUp", **key})
+
+
+def send_deepseek(tab) -> str:
+    """엔터로 보내고 입력칸이 비었는지 본다. 돌려주는 값은 '쉬는 중' 단추 그림."""
+    idle_icon = str(tab.js(DEEPSEEK_SEND_ICON) or "")
+    if not idle_icon:
+        raise g.GeminiWebError("딥시크 보내기 단추를 찾지 못했습니다(화면이 바뀐 듯).")
+    tab.js("document.querySelector('textarea')?.focus()")
+    press_enter(tab)
+    end = time.monotonic() + 10
+    while time.monotonic() < end:
+        if not (composer_info(tab) or {}).get("value"):
+            return idle_icon
+        time.sleep(.3)
+    raise g.GeminiWebError("딥시크에 보내지지 않았습니다(글이 입력칸에 남음).")
+
+
 def composer_info(tab) -> dict:
     return tab.js("(() => {const es=[...document.querySelectorAll('textarea,[contenteditable=true]')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&!e.disabled});const e=es[es.length-1];if(!e)return null;return {selector:e.tagName.toLowerCase()==='textarea'?'textarea':'[contenteditable=true]',value:e.tagName.toLowerCase()==='textarea'?e.value:e.innerText}})()")
 
@@ -259,20 +287,24 @@ def ask(name: str, prompt: str, out: str, timeout: float = 900) -> str:
         reread = composer_info(tab) or {}
         if not prompt_matches(str(reread.get("value", "")), prompt):
             raise g.GeminiWebError("넣은 글이 달라 보내지 않았습니다.")
-        send_label = click_matching(tab, r"^(send|submit|보내기|전송)$")
-        if not send_label:
+        idle_icon = send_deepseek(tab) if name == "deepseek" else ""
+        if name != "deepseek" and not click_matching(tab, r"^(send|submit|보내기|전송)$"):
             raise g.GeminiWebError("보내기 단추를 찾지 못했습니다.")
         end = time.monotonic() + timeout
         prior, changed_at = "", None
         while time.monotonic() < end:
             body = body_text(tab)
-            answer = tab.js("(() => {const all=[...document.querySelectorAll('[data-testid=assistant-message], [data-message-author-role=assistant], [data-testid*=assistant], .message-bubble, .response-content')];return all.length?all[all.length-1].innerText:''})()") or ""
-            if not answer:
+            answer = tab.js(DEEPSEEK_ANSWER if name == "deepseek" else "(() => {const all=[...document.querySelectorAll('[data-testid=assistant-message], [data-message-author-role=assistant], [data-testid*=assistant], .message-bubble, .response-content')];return all.length?all[all.length-1].innerText:''})()") or ""
+            if not answer and name != "deepseek":
                 answer = body[len(baseline):].strip() if body.startswith(baseline) else ""
             answer = clean_answer(str(answer), name)
-            if (line := limit_text(body, prompt, answer)) and not answer:
+            # 딥시크는 답보다 먼저 생각 과정이 보인다. 그 글과 옛 대화 제목 속의 '한도' 는 안내가 아니다.
+            ours = (baseline, str(tab.js(DEEPSEEK_THINKING) or "")) if name == "deepseek" else ()
+            if (line := limit_text(body, prompt, answer, *ours)) and not answer:
                 raise g.GeminiWebError(line)
             busy = bool(tab.js("!!document.querySelector('[aria-label*=Stop],[aria-label*=stop],[aria-label*=중지],[data-testid*=stop]')"))
+            if name == "deepseek":
+                busy = str(tab.js(DEEPSEEK_SEND_ICON) or "") != idle_icon
             if answer and answer != prior:
                 prior, changed_at = str(answer), time.monotonic()
             elif changed_at is not None and answer_complete(busy, bool(answer), time.monotonic() - changed_at):

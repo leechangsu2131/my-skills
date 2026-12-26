@@ -33,12 +33,13 @@ metadata:
 - 비밀값·설정: 중앙 `OneDrive\96. 인증\.env` 에 `PERSONAL_STORYBOOK_READER__KEY` 로. (AI 음성 API 키 등은 쓰게 될 때 넣는다.)
 - 녹음·표지 지표·사진은 `내 문서\my-skills-data\personal-storybook-reader\` (`data_dir()`). **아기 사진·가족 녹음은 저장소에 커밋하지 않는다.**
 
-## 사용법 (아직 뼈대)
+## 사용법 (PC 에서 도는 표지 찾기까지)
 ```powershell
-# (예정, ISSUE-002)
-python skills/personal-storybook-reader/reader.py books                          # 책 목록: 녹음·표지가 있는지
-python skills/personal-storybook-reader/reader.py register "사진.jpg" --title 달님안녕   # 표지 등록
-python skills/personal-storybook-reader/reader.py identify "사진.jpg"             # 어느 책인지 찾기
+C:\Python313\python.exe skills/personal-storybook-reader/reader.py books                          # 책 목록: 녹음·표지가 있는지
+C:\Python313\python.exe skills/personal-storybook-reader/reader.py register "사진.jpg" --title 달님안녕   # 표지 등록
+C:\Python313\python.exe skills/personal-storybook-reader/reader.py identify "사진.jpg"             # 어느 책인지 찾기(확실하지 않으면 모름)
+C:\Python313\python.exe skills/personal-storybook-reader/reader.py check                          # 같은 표지가 두 책에 붙었는지
+C:\Python313\python.exe skills/personal-storybook-reader/reader.py evaluate --seed 1              # 정확도 재기(약 1분 30초)
 ```
 
 ## 주의
@@ -47,4 +48,6 @@ python skills/personal-storybook-reader/reader.py identify "사진.jpg"         
 
 ## 고칠 때
 - 설계·판단 근거는 [references/design.md](references/design.md), 경위·할 일은 [ISSUES.md](ISSUES.md).
-- 표지 인식이 틀리면: 우리 서재 안에서만 맞추는지(열린 세상 아님), 표지 164장 지표가 최신인지부터 본다.
+- 표지 인식이 틀리면: `check` 로 다른 책 표지가 붙었는지부터 본다. 엉뚱한 책을 트는 것이 '모름'보다 나쁘므로 문턱을 낮춰 맞힘을 올리지 않는다 (→ ISSUE-002).
+- 인식 방법을 바꾸면 `FEATURE_VERSION` 을 올리고 `evaluate` 를 처음 쓰는 씨앗으로 돌린다. 가짜 사진에 원근과 표지 위 가림이 없으면 숫자를 믿지 않는다 (→ ISSUE-002).
+- 책이 아닌 녹음이 섞이거나 빠지면 `data_dir()/books_override.json` 의 `exclude`·`include`.

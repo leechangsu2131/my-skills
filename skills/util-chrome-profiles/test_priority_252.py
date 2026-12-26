@@ -117,7 +117,8 @@ def test_short_tick_line_has_no_pc_load(monkeypatch):
     rows = []
     monkeypatch.setattr(cp, "automation_log", lambda title, lines: rows.append((title, lines)))
     monkeypatch.setattr(cp, "UI_SLOW_MS", 0.0)
-    cp.Manager.monitor(_monitor_stub())
+    mgr = _monitor_stub()
+    cp.Manager.monitor(mgr)
     assert "PC:" not in next(lines[0] for title, lines in rows if title == "monitor 단계")
 
 

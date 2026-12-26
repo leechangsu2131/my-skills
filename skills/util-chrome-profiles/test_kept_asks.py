@@ -279,6 +279,69 @@ def test_done_button_holds_until_a_new_answer(real):
     assert kept_urls(m) == [U1]
 
 
+def test_putting_away_one_of_two_closed_answers_keeps_the_other_after_reload(real):
+    m = real
+    for url, text in ((U1, ASKING), (U2, OTHER)):
+        m.kept_asks.records[url] = {
+            "url": url, "key": "Profile 1", "name": "Profile 1", "group": "개발",
+            "title": "작업", "text": text, "ask_text": text, "mine": [text],
+            "reply_full": text, "since": 1.0, "hwnd": 0, "closed_at": 2.0,
+        }
+    m.kept_asks.save()
+    assert sorted(m.kept_asks.records) == [U1, U2]
+
+    m.put_away_kept_ask(U1)
+    assert list(m.kept_asks.records) == [U2]
+    again = ka.KeptAsks(m.kept_asks.path)
+    m.kept_asks = again
+    assert list(m.kept_asks.records) == [U2]
+    assert m.cfg["todo_did"][m.sid("Profile 1")] == cp.reply_mark(ASKING)
+    m.cfg = m.cfg_to_file()  # 다음 실행에서 읽는 공유 설정 모양
+    reply = {"status": "내 답 필요", "chat": {"messages": [{"who": "Claude", "text": ASKING}]}}
+    assert m._reply_put_away("Profile 1", reply) is True
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_sidebar_checkmark_uses_existing_put_away_and_waits_for_new_reply(real, qapp, closed, monkeypatch):
+    m = real
+    put(m, 1, "Profile 1", U1)
+    m.dashboard_state()
+    if closed:
+        shut(m, 1)
+    bar = side_bar.SideBar(m)
+    activations = []
+    monkeypatch.setattr(cp, "activate", lambda hwnd: activations.append(hwnd))
+    try:
+        state = m.dashboard_state()
+        bar._refresh_ask_rows(state)
+        assert bar.ask_layout.count() == 1
+        row_button = bar.ask_layout.itemAt(0).widget()
+        row_button.did_button.click()
+        assert 1 in m.windows if not closed else 1 not in m.windows
+        assert activations == []  # ✓ 자체는 창을 앞에 띄우지 않음
+
+        same = m.dashboard_state()
+        card = {c["key"]: c for g in same["groups"] for c in g["cards"]}["Profile 1"]
+        assert card["kind"] == "done"
+        assert not [t for t in same["todo"] if t.get("key") == "Profile 1" and t.get("bundle") == "ask"]
+        if not closed:
+            assert m.judge_windows()[0][1:] == (True, "끝남")
+        bar._refresh_ask_rows(same)
+        assert bar.ask_layout.count() == 0  # 같은 답은 다음 갱신에도 빠짐
+
+        if closed:
+            put(m, 1, "Profile 1", U1)
+        put(m, 1, "Profile 1", U1, text=OTHER)
+        new = m.dashboard_state()
+        card = {c["key"]: c for g in new["groups"] for c in g["cards"]}["Profile 1"]
+        assert card["kind"] == "ask"
+        assert len([t for t in new["todo"] if t.get("key") == "Profile 1" and t.get("bundle") == "ask"]) == 1
+        bar._refresh_ask_rows(new)
+        assert bar.ask_layout.count() == 1  # 새 답은 다른 표식이라 다시 나타남
+    finally:
+        bar.close()
+
+
 def test_merge_request_left_in_closed_window_is_still_checked(real, monkeypatch):
     m = real
     put(m, 1, "Profile 1", U1)

@@ -17,6 +17,7 @@
 | | `CoverMatcher.kt` | 표지 찾기. 문턱·순서는 `reader.py` 와 같음 |
 | | `CoverStore.kt` | 폰에서 찍은 표지 저장 |
 | | `ReaderSession.kt` | 언제 틀고 멈출지. 시간과 결과만 받아 시험하기 쉬움 |
+| | `ReadingPlaces.kt` | 읽던 곳. 하루 안에 돌아오면 3초 앞부터 |
 | `app` (폰 화면) | `MainActivity` | 아기 화면 |
 | | `ParentActivity`·`RegisterActivity` | 어른 화면(⚙ 꾹 누르기) · 표지 찍기 |
 | | `CameraFeed`·`Narrator`·`Library` | 카메라 · 소리 · 폰에 저장하는 것 |
@@ -33,9 +34,11 @@
 ## 만들기·시험
 JDK 17 이상. `android/` 에서:
 ```
-./gradlew -PcoreOnly :core:test      # 안드로이드 도구 없이 됨 — 웹 작업자는 이것
+./gradlew -PcoreOnly :core:test      # 안드로이드 도구 없이 됨
 ./gradlew :app:assembleDebug :app:lintDebug   # 안드로이드 SDK 필요(ANDROID_HOME)
 ```
+웹 작업자(claude.ai)는 Gradle 내려받기가 막혀 둘 다 못 돌린다 → PR 을 올리면 자동 검사(`.github/workflows/storybook-android.yml`)가 대신 돌린다.
+
 교사 PC 는 자바가 PATH 에 없다: `JAVA_HOME=C:/Program Files/Android/Android Studio/jbr`, `ANDROID_HOME=%LOCALAPPDATA%/Android/Sdk`. 끝나면 `./gradlew --stop` — 메모리를 2~3GB 잡고 있다.
 
 설치 파일: `app/build/outputs/apk/debug/app-debug.apk`. 저장소에 넣지 않는다. 서명은 만든 PC 것이라 **다른 곳에서 만든 파일로는 덮어 설치가 안 된다** — 노트9 용은 늘 교사 집 PC 에서 만든다.

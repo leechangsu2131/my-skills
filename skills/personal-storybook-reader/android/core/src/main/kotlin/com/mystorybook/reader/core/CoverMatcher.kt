@@ -3,6 +3,7 @@ package com.mystorybook.reader.core
 import org.opencv.calib3d.Calib3d
 import org.opencv.core.Core
 import org.opencv.core.CvType
+import org.opencv.core.DMatch
 import org.opencv.core.Mat
 import org.opencv.core.MatOfDMatch
 import org.opencv.core.MatOfKeyPoint
@@ -20,11 +21,12 @@ import java.io.OutputStream
 import java.util.stream.Collectors
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
  * 표지 한 장의 특징점. SIFT 값은 0~255 정수라 바이트로 담아 저장·메모리를 4분의 1로 줄인다.
- * [width]·[height] 는 특징점을 뽑은(줄인) 그림의 크기.
+ * [width]·[height] 는 특징점을 뽑은(줄인) 그림의 크기. 특징점은 센 것부터 담는다(앞쪽 일부로 먼저 추리려고).
  */
 class CoverFeatures(val width: Int, val height: Int, val xy: FloatArray, val desc: ByteArray) {
     val count get() = xy.size / 2
@@ -42,7 +44,8 @@ class CoverFeatures(val width: Int, val height: Int, val xy: FloatArray, val des
     }
 
     companion object {
-        const val VERSION = 1
+        /** 2: 센 특징점부터. 1 로 저장한 파일은 사진에서 다시 뽑는다. */
+        const val VERSION = 2
         const val DIM = 128
 
         /** 다른 판이거나 깨진 파일이면 null — 부르는 쪽이 사진에서 다시 뽑는다. */
@@ -68,23 +71,56 @@ data class Recognition(val title: String?, val candidates: List<Score>, val elap
  * 문턱과 순서는 reader.py 의 identify_image·decide 와 같다.
  */
 class CoverMatcher(covers: List<Pair<String, CoverFeatures>>) {
-    private class Entry(val title: String, val key: String, val f: CoverFeatures, val desc: Mat)
+    private class Entry(val title: String, val key: String, val f: CoverFeatures, val desc: Mat) {
+        /** 센 특징점만. [desc] 의 앞쪽 줄을 그대로 본다. */
+        val strong: Mat = desc.rowRange(0, min(PREFILTER_FEATURES, f.count))
+    }
 
     private val entries = covers.filter { it.second.count >= 8 }
         .map { (title, f) -> Entry(title, Titles.key(title), f, f.descMat()) }
     val size get() = entries.size
 
-    fun identify(gray: Mat): Recognition {
+    fun identify(gray: Mat): Recognition = identify(gray, prefilter = true)
+
+    /** [prefilter] = false 면 모든 표지를 끝까지 본다 — 추리기가 답을 바꾸지 않는지 시험하는 데 쓴다. */
+    internal fun identify(gray: Mat, prefilter: Boolean): Recognition {
         val start = System.nanoTime()
         val query = extract(gray, QUERY_FEATURES)
         val scores = if (query.count < 8) emptyList() else {
             val desc = query.descMat()
-            try { entries.parallelStream().map { it.key to score(it, query, desc) }.collect(Collectors.toList()) } finally { desc.release() }
+            try {
+                val look = if (prefilter) shortlist(desc) else entries
+                look.parallelStream().map { it.key to score(it, query, desc) }.collect(Collectors.toList())
+            } finally { desc.release() }
         }
         // 한 책에 표지가 여럿이면 가장 잘 맞은 것 하나만 남긴다.
         val best = scores.groupBy({ it.first }, { it.second })
             .map { (_, list) -> list.maxBy { it.inliers } }.sortedByDescending { it.inliers }
         return Recognition(decide(best), best.take(3), (System.nanoTime() - start) / 1_000_000)
+    }
+
+    /**
+     * 표지마다 센 특징점만 먼저 맞춰 보고 끝까지 볼 책을 고른다: 많이 맞은 [SHORTLIST] 권,
+     * 그리고 1등의 절반 넘게 맞은 책(닮은 표지의 2등을 빠뜨리면 '모름'이어야 할 것을 틀게 된다).
+     */
+    private fun shortlist(queryDesc: Mat): List<Entry> {
+        if (entries.size <= SHORTLIST) return entries
+        val hits = entries.parallelStream().map { it.key to goodPairs(it.strong, queryDesc).size }.collect(Collectors.toList())
+        val ranked = hits.groupBy({ it.first }, { it.second })
+            .map { (key, list) -> key to list.max() }.sortedByDescending { it.second }
+        val rival = max(RIVAL_FLOOR, ranked.first().second / 2)
+        val keys = ranked.filterIndexed { i, (_, n) -> i < SHORTLIST || n >= rival }.map { it.first }.toHashSet()
+        return entries.filter { it.key in keys }
+    }
+
+    /** 표지 특징점마다 사진에서 가장 가까운 것이 둘째보다 뚜렷이 가까우면 짝으로 본다. */
+    private fun goodPairs(coverDesc: Mat, queryDesc: Mat): List<DMatch> {
+        val pairs = ArrayList<MatOfDMatch>()
+        BFMatcher.create(Core.NORM_L2, false).knnMatch(coverDesc, queryDesc, pairs, 2)
+        return pairs.mapNotNull { pair ->
+            val m = pair.toArray(); pair.release()
+            m.firstOrNull()?.takeIf { m.size >= 2 && it.distance < .75f * m[1].distance }
+        }
     }
 
     private fun decide(best: List<Score>): String? {
@@ -99,13 +135,9 @@ class CoverMatcher(covers: List<Pair<String, CoverFeatures>>) {
 
     private fun score(entry: Entry, query: CoverFeatures, queryDesc: Mat): Score {
         val none = Score(entry.title, 0, 0, 0f, 0f)
-        val pairs = ArrayList<MatOfDMatch>()
-        BFMatcher.create(Core.NORM_L2, false).knnMatch(entry.desc, queryDesc, pairs, 2)
         val src = ArrayList<Point>(); val dst = ArrayList<Point>()
-        for (pair in pairs) {
-            val m = pair.toArray(); pair.release()
-            if (m.size < 2 || m[0].distance >= .75f * m[1].distance) continue
-            src += entry.f.point(m[0].queryIdx); dst += query.point(m[0].trainIdx)
+        for (m in goodPairs(entry.desc, queryDesc)) {
+            src += entry.f.point(m.queryIdx); dst += query.point(m.trainIdx)
         }
         if (src.size < 6) return none
 
@@ -143,6 +175,9 @@ class CoverMatcher(covers: List<Pair<String, CoverFeatures>>) {
         const val COVER_FEATURES = 600
         const val QUERY_FEATURES = 1200
         private const val MAX_SIDE = 1000
+        private const val PREFILTER_FEATURES = 100
+        private const val SHORTLIST = 8
+        private const val RIVAL_FLOOR = 8
 
         private fun CoverFeatures.point(i: Int) = Point(xy[i * 2].toDouble(), xy[i * 2 + 1].toDouble())
         private fun cell(v: Double, size: Int) = (v / max(1, size) * 4).toInt().coerceIn(0, 3)
@@ -156,9 +191,13 @@ class CoverMatcher(covers: List<Pair<String, CoverFeatures>>) {
             }
             val points = MatOfKeyPoint(); val desc = Mat(); val noMask = Mat()
             SIFT.create(features, 3, .02, 10.0, 1.6).detectAndCompute(work, noMask, points, desc)
-            val kp = points.toArray()
-            val floats = FloatArray(kp.size * CoverFeatures.DIM)
-            if (kp.isNotEmpty()) desc.get(0, 0, floats)
+            val found = points.toArray()
+            val raw = FloatArray(found.size * CoverFeatures.DIM)
+            if (found.isNotEmpty()) desc.get(0, 0, raw)
+            // OpenCV 가 주는 순서는 센 순서가 아니다.
+            val order = found.indices.sortedByDescending { found[it].response }
+            val kp = order.map { found[it] }
+            val floats = FloatArray(raw.size) { raw[order[it / CoverFeatures.DIM] * CoverFeatures.DIM + it % CoverFeatures.DIM] }
             val result = CoverFeatures(
                 work.cols(), work.rows(),
                 FloatArray(kp.size * 2) { val p = kp[it / 2].pt; (if (it % 2 == 0) p.x else p.y).toFloat() },

@@ -6,28 +6,32 @@
 폰 혼자 다 한다. PC·인터넷이 필요 없고, **인터넷 권한을 일부러 넣지 않았다**(가족 목소리·아이 모습이 폰 밖으로 나갈 길이 없음).
 
 ```
-녹음 폴더(파일 이름 = 책 제목) ─ Library ─ BookCatalog ─┐
-앞 카메라 ─ CameraFeed ─ CoverMatcher(등록한 표지) ─ ReaderSession ─ Narrator(녹음 재생)
+드라이브에서 고른 녹음 ─ 앱 안 recordings ─┐
+폰 폴더(선택) ───────── Library ─ BookCatalog ─┤
+뒤 카메라 ─ CameraFeed ─ CoverMatcher(등록한 표지) ─ ReaderSession ─ Narrator(녹음 재생)
                            어느 책?                  언제 읽고 멈출까?     소리
 ```
 
 | 자리 | 파일 | 하는 일 |
 |---|---|---|
 | `core` (안드로이드를 모름, PC 에서 시험) | `BookCatalog.kt` | 녹음 파일 이름 → 책 목록. `reader.py` 와 같은 규칙 |
+| | `RecordingImport.kt` | 고른 녹음과 앱 안 녹음을 비교하고 안전한 파일 이름을 만든다 |
 | | `CoverMatcher.kt` | 표지 찾기. 문턱·순서는 `reader.py` 와 같음 |
 | | `CoverStore.kt` | 폰에서 찍은 표지 저장 |
 | | `ReaderSession.kt` | 언제 틀고 멈출지. 시간과 결과만 받아 시험하기 쉬움 |
 | | `ReadingPlaces.kt` | 읽던 곳. 하루 안에 돌아오면 3초 앞부터 |
 | `app` (폰 화면) | `MainActivity` | 아기 화면 |
 | | `ParentActivity`·`RegisterActivity` | 어른 화면(⚙ 꾹 누르기) · 표지 찍기 |
-| | `CameraFeed`·`Narrator`·`Library` | 카메라 · 소리 · 폰에 저장하는 것 |
+| | `CameraFeed`·`Narrator`·`Library` | 뒤 카메라 기본 · 소리 · `filesDir/recordings` 에 녹음 복사 · 폰 폴더 읽기 |
 
 ## 지킬 것
 - 판단하는 규칙은 `core` 에 넣고 시험을 붙인다. 화면 파일에는 그리기와 누르기만.
 - 엉뚱한 책을 트는 것이 '모름'보다 나쁘다. `MIN_*` 문턱을 낮추지 않는다. 바꾸려면 `reader.py` 와 함께, `evaluate` 숫자를 붙여서.
 - 인터넷 권한·분석 도구·광고·로그인을 넣지 않는다. 새 부품(의존성)은 까닭을 PR 에 적는다.
-- 녹음 폴더는 읽기만 한다.
+- 폰 폴더의 녹음은 읽기만 한다. 드라이브에서 고른 녹음은 앱 안 `recordings` 에 복사해 둔다.
 - 진짜 그림책 표지·가족 녹음·아이 사진을 저장소에 넣지 않는다(시험은 도형으로 그린 가짜 표지).
+- 드라이브 파일 고르기(→ ISSUE-009): '폴더 고르기'(`OpenDocumentTree`)에는 드라이브가 나오지 않는다 → 파일 여러 개 고르기로. 드라이브는 `.m4a` 를 `video/3gpp` 로 적어 두니 종류에 `video/*` 를 뺄 수 없다. 고른 주소 간직하기는 안드로이드 10 에서 128개까지라 바로 복사한다. 파일 날짜는 초 단위로 견준다(안드로이드 10 은 초까지만 돌려줄 수 있음).
+- 목록이 바뀌는 동안 줄이 밀리지 않게 한다. 옆 책을 누르면 표지가 엉뚱한 이름으로 등록된다.
 - 아기 화면에 글·단추를 늘리지 않는다. 설정은 어른 화면에.
 - `minSdk 29`(노트9 = 안드로이드 10). 자바 새 함수는 폰에 없을 수 있다: `Stream.toList()` 는 안드로이드 14부터라 노트9 에서 멈춘다 → `collect(Collectors.toList())`. `core` 는 자바 8 함수만 쓰게 빌드가 막고(`-Xjdk-release=1.8` 을 풀지 않는다), `app` 은 `:app:lintDebug` 의 NewApi 가 본다. lint 는 `core` 의 것을 못 잡았다.
 

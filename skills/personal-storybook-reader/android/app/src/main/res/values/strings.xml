@@ -9,7 +9,8 @@
     <string name="need_setup">어른이 먼저 준비해 주세요.\n오른쪽 위 ⚙ 를 꾹 누르세요</string>
     <string name="parent_button">⚙</string>
     <string name="parent_title">어른 화면</string>
-    <string name="pick_folder">녹음 폴더 고르기</string>
+    <string name="pick_recordings">드라이브에서 녹음 가져오기</string>
+    <string name="pick_folder">폰에 있는 폴더 쓰기</string>
     <string name="flip_camera">카메라 앞뒤 바꾸기</string>
     <string name="search_hint">책 이름 찾기</string>
     <string name="take_cover">표지 찍기</string>
@@ -24,8 +25,14 @@
     <string name="summary">%1$s · 녹음 %2$d권 · 카메라 %3$s</string>
     <string name="camera_front">화면 쪽</string>
     <string name="camera_back">뒤쪽</string>
-    <string name="choose_folder_first">먼저 녹음이 든 폴더를 골라 주세요.</string>
     <string name="folder_failed">녹음 폴더를 읽지 못했어요. 폴더를 다시 골라 주세요.</string>
+    <string name="import_instructions">아직 책이 없어요. [드라이브에서 녹음 가져오기] 를 눌러 주세요.</string>
+    <string name="import_steps">1. 왼쪽 위 ☰ → 드라이브 → 녹음함\n2. 아무 파일이나 꾹 누르기\n3. 오른쪽 위 ⋮ → 모두 선택\n4. 열기(또는 선택)\n\n책이 아닌 녹음은 저절로 빠지고, 다음부터는 새 책만 가져와요.</string>
+    <string name="import_open">고르러 가기</string>
+    <string name="import_progress">가져오는 중 %1$d / %2$d · %3$s</string>
+    <string name="import_done">새로 %1$d권 · 이미 있던 것 %2$d · 책이 아닌 것 %3$d</string>
+    <string name="import_failed">못 가져온 것 %1$d · 같은 단추를 다시 누르면 나머지만 가져와요</string>
+    <string name="import_back_blocked">다 가져오면 나갈 수 있어요</string>
     <string name="not_a_book">책 아님</string>
     <string name="restore">되돌리기</string>
     <string name="removed_not_book">\'%1$s\' 뺐어요</string>

@@ -140,7 +140,7 @@ class MainActivity : AppCompatActivity() {
             session.state == ReaderSession.State.PLAYING -> ""
             session.state == ReaderSession.State.PAUSED -> getString(R.string.paused)
             session.state == ReaderSession.State.FINISHED -> getString(R.string.finished)
-            matcher?.size == 0 || library.folder == null -> getString(R.string.need_setup)
+            matcher != null && (matcher?.size == 0 || catalog?.books.isNullOrEmpty()) -> getString(R.string.need_setup)
             else -> getString(R.string.show_cover)
         }
     }

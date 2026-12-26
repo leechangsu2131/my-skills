@@ -64,6 +64,11 @@ def is_ask(why: str) -> bool:
     return why.startswith(ASK_HEADS)
 
 
+def keeps_for_teacher(why: str) -> bool:
+    """자리가 모자라 저절로 닫을 때도 남길 까닭인가 — 선생님 몫이 남은 창(ISSUE-258)."""
+    return is_ask(why) or why == "합치기 기다림"
+
+
 def kind(why: str) -> str:
     """'남긴 창: 질문 1 · 일하는 중 1' 처럼 셀 때의 이름."""
     return "질문" if is_ask(why) else why

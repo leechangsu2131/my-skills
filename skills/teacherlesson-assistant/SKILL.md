@@ -171,6 +171,7 @@ v0.1은 "복사하고 하이클래스 열기"까지만 한다. 자동으로 올�
 - 켜 둔 서버는 새 판이 오면 스스로 다시 켠다(`self_update.py`·`web/update.js`, ISSUE-061). 저절로 바꾸면 안 되는 새 상태(녹음처럼 끊기면 안 되는 일)를 만들면 `suBusyReason`·`Updater.blocker` 에 더한다. 고쳤으면 `C:\Python313\python.exe checks/restart_click.py`(약 20초). `supervise` 자체를 고친 날만 손으로 껐다 켠다.
 - 시험은 통과하는데 진짜 키보드로는 단축키가 안 먹음 → 윈도우는 두 번째 Shift 를 `repeat: true` 로 주는데 가짜 키는 안 그럼 → 키 동작을 고치면 `C:\Python313\python.exe checks/shift_real_keys.py` 로 진짜 키를 눌러 본다(→ ISSUE-063)
 - 창은 하나만 남는다(`web/single.js`). 창을 닫으면 잃는 새 상태를 만들면 `suBusyReason` 에 더한다 — 여기 없으면 옛 창이 그대로 닫힌다. 켜 둔 창을 다시 쓰므로 '켤 때 한 번'만 하는 일은 `update.js` 의 `onFocus` 에도 필요한지 본다(어제 날짜가 남을 뻔함, → ISSUE-064)
+- '전부터 실패하던 시험'이라고 넘기려 할 때 → `ModuleNotFoundError` 면 그 기능이 이 PC 에서 진짜로 안 되는 것 → 부품부터 깔고 눌러 본다(→ ISSUE-065)
 - 새 단축키는 `web/keys.js` 묶음에 `addShortcut('KeyX', 이름, 함수)` 로 더한다. `Ctrl`·`Alt` 조합은 만들지 않는다(크롬·PC 전역 단축키와 겹침, 교사 요청 2026-12-25).
 - 신고·제안 화면은 새 파일(`feedback.py`·`web/feedback.js`)로 나눴다. `assistant_server.py` 에는 `FEEDBACK_ERRORS`·`_json` 의 오류 기록·`handle_error`(`_Server`)·`feedback_save` 뿐이고, `index.html` 에는 📣 단추와 스크립트 한 줄뿐이니 기능을 늘릴 때도 새 파일 쪽을 고친다.
 - 화면이 보내는 값은 `feedback.clean_client` 의 **허용 목록**만 받는다(날짜·교시·과목·차시 이름·화면 크기·화면 오류). 새 값을 늘릴 때 메모·이름이 섞이는 칸은 넣지 않는다 → 시험 `tests/test_feedback.py`.

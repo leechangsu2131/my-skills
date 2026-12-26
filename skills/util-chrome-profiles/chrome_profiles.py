@@ -9540,7 +9540,7 @@ class Manager(QMainWindow):
         seen = [(path.name, mtime) for path, mtime in found]
         if tuple(seen) == self._conflict_seen:
             return False
-        copies = [path for path, _mtime in found]
+        copies = config_merge.recent_copies(found)
         self._conflict_seen = tuple(seen)
         merged, changed = config_merge.absorb_conflict_closed(self.cfg.get("closed_states"), copies)
         if not changed:

@@ -28,6 +28,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 # 다시 켠 새 판은 무거운 것을 불러오기 전에 먼저 절전을 막는다 — 불러오는 몇 초 사이에 앞 판이 끝나 잠들었다(ISSUE-253)
 if __name__ == "__main__" and "--restarted" in sys.argv:
     ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
@@ -45,6 +46,7 @@ import atomic_file  # noqa: E402  OneDrive 에서도 빠른 저장(ISSUE-201)
 from data_paths import data_dir  # noqa: E402  한 번 찾은 자리를 기억(ISSUE-201)
 from config_path import config_path  # noqa: E402
 import chat_summary  # noqa: E402
+import chat_text  # noqa: E402  읽어 둔 대화 본문 찾기(ISSUE-074)
 import config_merge  # noqa: E402
 import dashboard  # noqa: E402
 import task_board  # noqa: E402
@@ -1161,9 +1163,11 @@ def join_reply_pieces(pieces: list[tuple[str, str]]) -> str:
 
 def read_messages(hwnd: int) -> dict | None:
     """claude.ai 창의 화면 근처 메시지들(맨 아래 몇 개만 보임). {"messages": [{who, text, when}], "streaming": bool}.
-    claude.ai 가 아니면 None. 글은 메모리에만 둔다(저장 단추를 눌렀을 때만 파일로)."""
+    claude.ai 가 아니면 None. 글은 이 PC 대화 찾기에 자동으로 모은다(ISSUE-074)."""
+    before_page = page_url(hwnd) or ""
+    read_url = extract_chat_url(before_page)
     auto, client = _uia()
-    if "claude.ai" not in (page_url(hwnd) or ""):
+    if "claude.ai" not in before_page:
         return None
     doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
         auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
@@ -1232,7 +1236,10 @@ def read_messages(hwnd: int) -> dict | None:
     has_stop_button = _has_visible_button(doc, auto, client, STOP_NAMES)
     has_send_button = False if has_stop_button else _has_visible_button(doc, auto, client, SEND_NAMES)
     streaming = detect_streaming(has_streaming_article, has_stop_button, has_send_button)
-    return {"messages": messages, "streaming": streaming, "stream_sig": stream_sig, "blank": blank}
+    # 읽는 중 다른 대화로 바뀐 글은 주소를 붙이지 않아 저장하지 않는다(ISSUE-074).
+    after_url = extract_chat_url(page_url(hwnd) or "")
+    return {"messages": messages, "streaming": streaming, "stream_sig": stream_sig, "blank": blank,
+            "url": read_url if read_url and read_url == after_url else None}
 
 
 def unpainted_chat(chat: dict | None) -> bool:
@@ -5552,16 +5559,19 @@ class ProjectIdsDialog(QDialog):
 
 
 class ChatSearchDialog(QDialog):
-    """모든 프로필에서 대화 찾기(ISSUE-074): 낱말을 적으면 그 말이 제목·프로젝트에 든 대화와 그 대화의 프로필."""
+    """모든 프로필의 대화 제목과 읽어 둔 본문을 찾는다(ISSUE-074)."""
 
-    COLS = ["프로필", "그룹", "대화 제목", "프로젝트", "마지막으로 본 때"]
+    COLS = ["프로필", "그룹", "대화 제목", "프로젝트", "마지막으로 본 때", "찾은 글"]
 
     def __init__(self, mgr: "Manager"):
         super().__init__(mgr)
         self.mgr = mgr
         self.rows: list[dict] = []
+        self._title_rows: list[dict] = []
+        self._body_rows: list[dict] = []
+        self._generation = 0
         self.setWindowTitle("모든 프로필에서 대화 찾기")
-        self.resize(900, 520)
+        self.resize(1120, 560)
         layout = QVBoxLayout(self)
         self.query = QLineEdit()
         self.query.setPlaceholderText("찾을 말 (여러 낱말은 모두 든 것만, 띄어쓰기 달라도 됨)")
@@ -5571,8 +5581,8 @@ class ChatSearchDialog(QDialog):
         layout.addWidget(self.query)
         self.table = QTableWidget(0, len(self.COLS))
         self.table.setHorizontalHeaderLabels(self.COLS)
-        self.table.horizontalHeader().setStretchLastSection(False)
-        for col, width in enumerate((170, 110, 360, 130, 110)):
+        self.table.horizontalHeader().setStretchLastSection(True)
+        for col, width in enumerate((150, 100, 280, 120, 115, 340)):
             self.table.setColumnWidth(col, width)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -5596,6 +5606,10 @@ class ChatSearchDialog(QDialog):
         row.addStretch()
         row.addWidget(close_btn)
         layout.addLayout(row)
+        self._debounce = QTimer(self)
+        self._debounce.setSingleShot(True)
+        self._debounce.setInterval(300)
+        self._debounce.timeout.connect(self._search_body)
         self.reload()
 
     def labels(self, sid: str) -> tuple[str, str]:
@@ -5605,21 +5619,96 @@ class ChatSearchDialog(QDialog):
         return self.mgr.work_label(sid) + " (다른 PC)", ""
 
     def reload(self, *_):
-        self.rows = chat_watch.search_chats(self.mgr.cfg.get("chat_history", {}), self.query.text(),
-                                            self.mgr.cfg.get("account_chat_lists", {}))
+        self._generation += 1
+        self._body_rows = []
+        self._title_rows = chat_watch.search_chats(self.mgr.cfg.get("chat_history", {}), self.query.text(),
+                                                   self.mgr.cfg.get("account_chat_lists", {}))
+        self._debounce.stop()
+        self._debounce.start()
+        self._render()
+
+    @staticmethod
+    def _snippet(text: str, query: str, limit: int = 40) -> str:
+        words = [chat_text.normalize(w) for w in query.split() if chat_text.normalize(w)]
+        tight = "".join(ch for ch in text.casefold() if not ch.isspace())
+        offsets = [i for i, ch in enumerate(text) if not ch.isspace()]
+        at = min((tight.find(w) for w in words if w in tight), default=0)
+        left = offsets[max(0, at - limit)] if offsets else 0
+        right = offsets[min(len(offsets) - 1, at + max(map(len, words), default=1) + limit)] if offsets else len(text)
+        return ("…" if left else "") + text[left:right] + ("…" if right < len(text) else "")
+
+    def _search_body(self):
+        token, query = self._generation, self.query.text()
+        def find() -> tuple[int, list[dict], dict, float]:
+            started = time.perf_counter()
+            try:
+                hits = chat_text.search(query) if len(chat_text.normalize(query)) >= 2 else []
+                elapsed = (time.perf_counter() - started) * 1000
+                if hits:
+                    confirm_signal(74, f"본문에서 찾음: {len(hits)}개 대화 · {max(0, int(elapsed))}ms", cooldown=0)
+                return token, hits, chat_text.stats(), elapsed
+            except Exception as exc:
+                automation_log("대화 글 찾기 실패 (ISSUE-074)", [type(exc).__name__])
+                return token, [], {"chats": 0, "messages": 0,
+                                   "first_day": datetime.now().date().isoformat(), "bytes": 0}, 0.0
+        job = BackgroundCall(find)
+        job.signals.finished.connect(self._body_finished)
+        QThreadPool.globalInstance().start(job)
+
+    def _body_finished(self, ok, result, error, elapsed):
+        if not ok or not result:
+            return
+        token, hits, stats, search_ms = result
+        if token != self._generation or not self.isVisible():
+            return
+        self._body_rows = []
+        for recent in hits:
+            sid, url = recent["sid"], recent["url"]
+            who = "나" if recent["who"] == "나" else "Claude"
+            extra = f" · 외 {recent['match_count'] - 1}곳" if recent["match_count"] > 1 else ""
+            self._body_rows.append({"sid": sid, "url": url, "title": recent["title"], "project": "",
+                                    "seen": recent["seen"], "list": "",
+                                    "snippet": f"{who}: {self._snippet(recent['text'], self.query.text())}{extra}",
+                                    "full_snippet": f"{who}: {self._snippet(recent['text'], self.query.text(), 100)}{extra}"})
+        self._render(stats)
+
+    def _render(self, stats: dict | None = None):
+        selected = self.current(self.table.currentRow())
+        selected_key = (selected or {}).get("sid"), (selected or {}).get("url")
+        merged: dict[tuple[str, str], dict] = {}
+        for rec in self._title_rows:
+            merged[(rec["sid"], rec["url"])] = {**rec, "snippet": "", "full_snippet": ""}
+        for rec in self._body_rows:
+            key = rec["sid"], rec["url"]
+            old = merged.get(key)
+            if old:
+                old["snippet"], old["full_snippet"] = rec["snippet"], rec["full_snippet"]
+                old["title"] = old.get("title") or rec["title"]
+            else:
+                merged[key] = rec
+        self.rows = sorted(merged.values(), key=lambda r: r.get("seen", ""), reverse=True)
         self.table.setRowCount(len(self.rows))
+        selected_row = 0
         for i, rec in enumerate(self.rows):
             profile, group = self.labels(rec["sid"])
-            seen = rec["seen"][5:16].replace("T", " ") if rec["seen"] else (f"목록: {rec['list']}" if rec["list"] else "")
-            for col, text in enumerate((profile, group, rec["title"] or "(제목 없음)", rec["project"], seen)):
-                cell = QTableWidgetItem(text)
-                cell.setToolTip(rec["url"] or text)
+            seen = rec.get("seen", "")
+            seen = seen[5:16].replace("T", " ") if seen else (f"목록: {rec.get('list', '')}" if rec.get("list") else "")
+            values = (profile, group, rec.get("title") or "(제목 없음)", rec.get("project", ""), seen, rec.get("snippet", ""))
+            for col, value in enumerate(values):
+                cell = QTableWidgetItem(value)
+                cell.setToolTip(rec.get("full_snippet") or rec.get("url") or value)
                 self.table.setItem(i, col, cell)
+            if (rec["sid"], rec["url"]) == selected_key:
+                selected_row = i
         if self.rows:
-            self.table.selectRow(0)
-        accounts = len({r["sid"] for r in self.rows})
-        self.note.setText(f"{len(self.rows)}개 대화 · {accounts}개 프로필. 매니저가 창에서 본 대화의 제목만 들어 있습니다"
-                          "(본문 검색 아님). 안 보이는 대화는 그 프로필 창을 열어 왼쪽 대화 목록이 보이면 쌓입니다.")
+            self.table.selectRow(selected_row)
+        body_count = len({(r["sid"], r["url"]) for r in self._body_rows})
+        if stats:
+            size = chat_text.size_label(stats["bytes"])
+            self.note.setText(f"제목 {len(self._title_rows)}개 · 본문 {body_count}개\n"
+                              f"{stats['first_day']}부터 읽은 글 · 모아 둔 대화 {stats['chats']}개 · {size}")
+        else:
+            self.note.setText(f"제목 {len(self._title_rows)}개 · 본문 {body_count}개. 본문 검색 중…")
 
     def current(self, row: int) -> dict | None:
         return self.rows[row] if 0 <= row < len(self.rows) else None
@@ -7628,8 +7717,21 @@ class Manager(QMainWindow):
 
     def __init__(self):
         super().__init__()
+        self._chat_text_sigs: dict[int, int] = {}
+        self._chat_text_error_at = 0.0
+        def chat_text_failed(exc, _rows):
+            self._chat_text_sigs.clear()
+            now = time.monotonic()
+            if now - self._chat_text_error_at >= 3600:
+                self._chat_text_error_at = now
+                automation_log("대화 글 모음 실패 (ISSUE-074)", [type(exc).__name__])
+        chat_text.set_callbacks(
+            lambda s: confirm_signal(74, f"대화 글 모음: 대화 {s['chats']}개 · 글 {s['messages']}개 · {chat_text.size_label(s['bytes'])}", cooldown=3600),
+            chat_text_failed)
         self.quiet_launch: set[str] = set()
         self._worktree_read_only = _is_worktree_read_only()
+        if self._worktree_read_only:
+            chat_text.DB_PATH = Path(tempfile.gettempdir()) / f"my-skills-worktree-chat-text-{os.getpid()}.sqlite3"
         self.setWindowTitle(("[작업 사본 — 읽기 전용] " if self._worktree_read_only else "") + WINDOW_TITLE)
         if self._worktree_read_only:
             automation_log("작업 사본 매니저 — 공유 설정 읽기 전용", [str(Path(__file__).resolve())])
@@ -12360,6 +12462,16 @@ class Manager(QMainWindow):
                 self.reply_window.refresh()
             return
         st = self.windows[hwnd]
+        # 주소는 읽는 스레드가 앞뒤로 확인한 값만 쓴다. st['chat_url'] 은 다음 스캔에서 갱신될 수 있다.
+        chat_url = extract_chat_url(chat.get("url"))
+        if chat_url and st.get("key"):
+            sid = self.sid(st["key"])
+            title = chat_title_from_window(win_title(hwnd)) if st.get("chat_url") == chat_url else ""
+            row = chat_text.read_row({**chat, "url": chat_url}, sid, title)
+            fingerprint = chat_text.fingerprint(row) if row else None
+            if row and self._chat_text_sigs.get(hwnd) != fingerprint:
+                self._chat_text_sigs[hwnd] = fingerprint
+                chat_text.enqueue(row)
         status = reply_status(chat, paused=self.is_hard_pause(st["key"]))
         prev_dict = prev or {}
         before = prev_dict.get("status")
@@ -24880,6 +24992,8 @@ class Manager(QMainWindow):
         self._closing = True   # 못 읽어도 미루지 않고 지금 저장(ISSUE-220)
         self.save()
         self.write_work_chats(force=True)
+        if not chat_text.flush(1.0):
+            automation_log("대화 글 모음 대기 중 종료 (ISSUE-074)", [])
         if not (self._auto_restarting or getattr(self, "_manual_restarting", False)):
             # 다시 켤 때는 묶은 채 둔다 — 풀었다 다시 묶을 때마다 탐색기가 그림을 새로 읽다 빈 그림이 됐다(ISSUE-236)
             import taskbar_id

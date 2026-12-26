@@ -126,10 +126,16 @@ class ParentActivity : AppCompatActivity() {
     private fun open(book: Book) {
         val take = { register.launch(Intent(this, RegisterActivity::class.java).putExtra("title", book.title)) }
         if (book.key !in photos) { take(); return }
+        val choices = arrayOf(getString(R.string.mark_open), getString(R.string.take_cover), getString(R.string.remove_cover))
         AlertDialog.Builder(this).setTitle(book.title)
-            .setPositiveButton(R.string.take_cover) { _, _ -> take() }
-            .setNegativeButton(R.string.remove_cover) { _, _ -> library.covers.remove(book.title); load() }
-            .setNeutralButton(R.string.cancel, null).show()
+            .setItems(choices) { _, which ->
+                when (which) {
+                    0 -> startActivity(Intent(this, MarkActivity::class.java).putExtra("title", book.title))
+                    1 -> take()
+                    else -> { library.covers.remove(book.title); load() }
+                }
+            }
+            .setNegativeButton(R.string.cancel, null).show()
     }
 
     private fun mark(book: Book) {

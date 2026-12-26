@@ -145,7 +145,9 @@ def read(where, *command):
 
 def names(where, folder):
     """앱 안 폴더의 파일 이름. 아직 없는 폴더면 빈 목록."""
-    lines = read(where, "ls", folder).decode("utf-8", "replace").splitlines()
+    # ls 를 바로 부르면 여러 칸으로 나누고 빈칸 앞에 역슬래시도 붙인다(노트9 도 그렇다) → 통로(|)로 받으면 한 줄에 하나씩 온다.
+    # adb 는 낱말마다 따옴표로 감싸 보낸다 → | 는 sh -c 의 한 덩어리 안에 둔다
+    lines = read(where, "sh", "-c", f"ls {folder} 2>&1 | cat").decode("utf-8", "replace").splitlines()
     if lines and lines[0].startswith("ls:"):
         if "No such file" in lines[0]:
             return []

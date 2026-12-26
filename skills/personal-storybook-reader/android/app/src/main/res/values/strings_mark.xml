@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="mark_open">넘김 표시하기</string>
     <string name="mark_turn">넘김</string>
     <string name="mark_turn_count">넘김 (%1$d번)</string>
     <string name="mark_play">듣기</string>

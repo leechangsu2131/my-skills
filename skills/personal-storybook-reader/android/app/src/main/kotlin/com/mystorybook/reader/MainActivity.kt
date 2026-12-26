@@ -83,6 +83,14 @@ class MainActivity : AppCompatActivity() {
             val covers = library.covers.matcher()
             Log.i(TAG, "준비: 책 ${books?.books?.size ?: 0}권, 표지 ${covers.size}장")
             runOnUiThread { catalog = books; matcher = covers; show() }
+            // 집 PC 가 이름을 적어 준 표지는 어른 화면을 열지 않아도 등록한다.
+            pendingWorker.execute {
+                val named = try { pendingCovers().applyTitles(library.covers) } catch (e: Exception) { Log.w(TAG, "적어 준 이름을 등록하지 못함", e); 0 }
+                if (named == 0) return@execute
+                Log.i(TAG, "이름 붙임: 집 PC 가 적어 준 ${named}장")
+                val fresh = library.covers.matcher()
+                runOnUiThread { matcher = fresh; show() }
+            }
         }
     }
 

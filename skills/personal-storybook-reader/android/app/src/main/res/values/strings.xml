@@ -20,4 +20,19 @@
     <string name="cover_saved">등록했어요</string>
     <string name="remove_cover">표지 지우기</string>
     <string name="cancel">그만두기</string>
+    <string name="progress">등록 %1$d / %2$d</string>
+    <string name="summary">%1$s · 녹음 %2$d권 · 카메라 %3$s</string>
+    <string name="camera_front">화면 쪽</string>
+    <string name="camera_back">뒤쪽</string>
+    <string name="choose_folder_first">먼저 녹음이 든 폴더를 골라 주세요.</string>
+    <string name="folder_failed">녹음 폴더를 읽지 못했어요. 폴더를 다시 골라 주세요.</string>
+    <string name="not_a_book">책 아님</string>
+    <string name="restore">되돌리기</string>
+    <string name="removed_not_book">\'%1$s\' 뺐어요</string>
+    <string name="show_not_books">책이 아닌 것 %1$d개 보기</string>
+    <string name="show_books">책 목록으로</string>
+    <string name="next_book">다음 책 고르기</string>
+    <string name="all_registered">모두 등록했어요</string>
+    <string name="no_match">등록 안 한 책 중에는 없어요</string>
+    <string name="back_to_list">목록으로</string>
 </resources>

@@ -15450,12 +15450,25 @@ class Manager(QMainWindow):
         """단추에 보일 일 안 하는 창 수. 자주 불리므로 이미 읽어 둔 것만 본다 — 쓰던 글은 누를 때 읽는다(ISSUE-190·257)."""
         paused = tuple(self.paused_windows(now_dt))   # 1초마다 부른다 — 창·답·소진이 그대로면 5초 동안 세어 둔 수를 쓴다
         sign = (int(time.monotonic() // 5), paused, tuple(self.windows), tuple((h, id(r), r.get("status")) for h, r in self.replies.items()),
+                bool(getattr(self.__dict__.get("memory_guard"), "short", False)),
                 len(self.launch_queue), len(self.pending_continue), id(self.__dict__.get("_spare_held")))
         if self.__dict__.get("_spare_sign") != sign:
             self._spare_sign, self._spare_n = sign, sum(1 for _h, close, _why in self.judge_windows(now_dt=now_dt) if close)
         return self._spare_n
 
-    def judge_windows(self, drafts: dict | None = None, now_dt: datetime | None = None) -> list[tuple[int, bool, str]]:
+    def _ask_is_kept(self, hwnd: int) -> bool:
+        """현재 답이 세로줄에 남길 기록과 같은 부탁인지 확인한다(ISSUE-261)."""
+        kept = self.__dict__.get("kept_asks")
+        records = getattr(kept, "records", {}) if kept is not None else {}
+        st = self.windows.get(hwnd) or {}
+        url = st.get("chat_url") or (self._reply_before(hwnd) or {}).get("url") or ""
+        rec = records.get(url) if url else None
+        reply = self.shown_reply(hwnd) or {}
+        full = last_reply_full(reply.get("chat"))
+        return bool(rec and rec.get("key") == st.get("key") and full and rec.get("reply_full") == full)
+
+    def judge_windows(self, drafts: dict | None = None, now_dt: datetime | None = None,
+                      spare_asks: bool = True) -> list[tuple[int, bool, str]]:
         """일 그룹 창(과 일시 중지 창)마다 (창, 닫을까, 까닭). 단추의 수와 묻는 창이 이것 하나를 쓴다(ISSUE-257).
         drafts 가 없으면 지난번에 쓰던 글·못 읽음이던 창만 화면이 바뀔 때까지 그렇게 본다."""
         now = time.time()
@@ -15476,7 +15489,12 @@ class Manager(QMainWindow):
                 mark = held.get(h)
                 draft = mark[1] if mark and mark[0] == (self.replies.get(h) or {}).get("still_since") else ""
             info = self._window_judge_info(h, st["key"], now, draft=draft, paused=h in paused, waits=waits, known=known)
-            out.append((h, *idle_windows.judge(info, now)))
+            close, why = idle_windows.judge(info, now)
+            if (not close and spare_asks and idle_windows.is_ask(why)
+                    and getattr(self.__dict__.get("memory_guard"), "short", False)
+                    and self._ask_is_kept(h) and not is_foreground_window(h)):
+                close = True
+            out.append((h, close, why))
         return out
 
     def _window_judge_info(self, hwnd: int, key: str, now: float, *, draft: str | None, paused: bool,
@@ -15567,6 +15585,7 @@ class Manager(QMainWindow):
             if not targets:
                 return
             hard = set(self.paused_windows())
+            kept_asks = {h for h in targets if self._ask_is_kept(h)}   # 닫기 전에 — 닫으면 창의 답을 알 수 없다
             states = {h: self.window_close_record(h, fresh=False) for h in targets if h in hard}
             if states:   # 일시 중지 창은 풀리면 이어 갈 수 있게 상태를 적고 닫음
                 self.remember_close_states(states)
@@ -15576,16 +15595,24 @@ class Manager(QMainWindow):
             confirm_signal(190, f"창 한 번에 닫음: {len(targets)}개", cooldown=0)
             whys = [why for h, _c, why in judged if h in targets]
             done = whys.count("끝남") + whys.count("멈춘 지 오래됨")
+            ask_closed = sum(1 for why in whys if idle_windows.is_ask(why))
+            left_on_bar = sum(1 for h, _c, why in judged if h in targets and h in kept_asks and idle_windows.is_ask(why))
             confirm_signal(257, f"일 안 하는 창 닫음: {len(targets)}개 (끝남 {done} · 빈 새 대화 {whys.count('빈 새 대화')}"
-                                f" · 토큰 끝남 {whys.count('토큰 끝남')})", cooldown=0)
+                                f" · 토큰 끝남 {whys.count('토큰 끝남')}" + (f" · 부탁 남음 {ask_closed}" if ask_closed else "") + ")", cooldown=0)
+            if left_on_bar and self.memory_guard.short:
+                confirm_signal(261, f"메모리가 모자라 부탁 남은 창도 닫음: {left_on_bar}개 — 할 일은 세로줄에", cooldown=0)
+            on_bar = f" · 부탁 {left_on_bar}개는 세로줄에 남음" if left_on_bar else ""
             if pick != "all":   # 왜 남았는지 — 닫았는데 남은 것처럼 보인 신고(ISSUE-211)
                 kept: dict[str, int] = {}
                 for h, _c, why in judged:
                     if h not in targets:
                         kept[idle_windows.kind(why)] = kept.get(idle_windows.kind(why), 0) + 1
                 left = " · ".join(f"{k} {n}" for k, n in kept.items())
-                self.statusBar().showMessage(f"창 {len(targets)}개를 닫았습니다" + (f" — 남긴 창: {left}" if left else ""), 15000)
+                self.statusBar().showMessage(f"창 {len(targets)}개를 닫았습니다" + on_bar
+                                             + (f" — 남긴 창: {left}" if left else ""), 15000)
                 confirm_signal(211, f"다 쓴 창 {len(targets)}개 닫음 · 남긴 창 {left or '없음'}", cooldown=0)
+            elif on_bar:
+                self.statusBar().showMessage(f"창 {len(targets)}개를 닫았습니다{on_bar}", 15000)
             if self.launch_queue:   # 메모리·자리로 기다리던 창은 바로 다시(ISSUE-257)
                 QTimer.singleShot(1500, lambda: (self.memory_tick(force=True), self.launch_next()))
         finally:
@@ -15594,7 +15621,7 @@ class Manager(QMainWindow):
 
     def _ask_close_choice(self, rows: list[tuple[int, str, bool, str]], every: list[int]) -> tuple[str, list[int]]:
         """한 번 묻는다 → ('pick', 체크한 창) / ('all', []) / ('', [])."""
-        box = close_dialog.CloseDialog(self, rows, len(every))
+        box = close_dialog.CloseDialog(self, rows, len(every), {r[0] for r in rows if self._ask_is_kept(r[0])})
         box.exec()
         return box.choice, box.picked() if box.choice == "pick" else []
 
@@ -16390,7 +16417,7 @@ class Manager(QMainWindow):
             if now - self._window_touched_at.get(hwnd, 0.0) < 30:
                 continue
             out.append(hwnd)
-        held = self._held_for_teacher() if out else {}   # 부탁·합치기 기다림이 남은 창은 남긴다(ISSUE-258)
+        held = self._held_for_teacher(spare_asks=False) if out else {}   # '하나씩 이어서'는 부탁 남은 창을 둔다(ISSUE-259)
         return [h for h in out if h not in held]
 
     def start_one_by_one(self, confirm: bool = True) -> int:
@@ -16979,10 +17006,10 @@ class Manager(QMainWindow):
                 and not self.is_resuming(self.windows[h]["key"])
                 and not self.needs_close_wake(h, self.window_close_record(h, fresh=False))]
 
-    def _held_for_teacher(self) -> dict[int, str]:
+    def _held_for_teacher(self, spare_asks: bool = True) -> dict[int, str]:
         """부탁·합치기 기다림이 남아 저절로 닫으면 안 되는 창 → 까닭(ISSUE-258). 쓰던 글은 자리 비우기가 따로 읽으니
         빈 칸으로 물어본다 — 지난번 '못 읽음' 표시가 부탁을 가리지 않게."""
-        return {h: why for h, close, why in self.judge_windows({h: "" for h in self.windows})
+        return {h: why for h, close, why in self.judge_windows({h: "" for h in self.windows}, spare_asks=spare_asks)
                 if not close and idle_windows.keeps_for_teacher(why)}
 
     def _note_held_for_teacher(self, held: dict[int, str]) -> None:
@@ -17006,9 +17033,11 @@ class Manager(QMainWindow):
         paused = self._spare_paused() if hurry else []
         candidate_hwnds = paused + [h for h in auto_resume.windows_to_close(
             prelim, len(prelim), ts, SPARE_AFTER_SECONDS if hurry else auto_resume.CLOSE_AFTER_SECONDS) if h not in paused]
-        held = self._held_for_teacher() if candidate_hwnds else {}
+        judged = {h: (close, why) for h, close, why in self.judge_windows({h: "" for h in self.windows})} if candidate_hwnds else {}
+        held = {h: why for h, (close, why) in judged.items() if not close and idle_windows.keeps_for_teacher(why)}
         kept = {h: held[h] for h in candidate_hwnds if h in held}   # 입력칸을 읽기 전에 뺀다(ISSUE-258)
         candidate_hwnds = [h for h in candidate_hwnds if h not in kept]
+        candidate_hwnds.sort(key=lambda h: idle_windows.is_ask(judged.get(h, (False, ""))[1]))   # 부탁 남은 창은 나중(ISSUE-261)
         if not candidate_hwnds:
             self._note_held_for_teacher(kept)
             if on_done is not None:
@@ -17066,13 +17095,15 @@ class Manager(QMainWindow):
             for h, draft in drafts.items()
             if h in self.windows
         ]
-        finished = auto_resume.windows_to_close([w for w in refreshed if w["hwnd"] not in paused], need - len(paused), now,
-                                                SPARE_AFTER_SECONDS if hurry else auto_resume.CLOSE_AFTER_SECONDS)
-        to_close = paused + finished
-        held = self._held_for_teacher() if to_close else {}   # 입력칸을 읽는 사이 새 답이 왔을 수 있다(ISSUE-258)
-        kept = {**(kept or {}), **{h: held[h] for h in to_close if h in held}}
+        available = auto_resume.windows_to_close([w for w in refreshed if w["hwnd"] not in paused], len(refreshed), now,
+                                                 SPARE_AFTER_SECONDS if hurry else auto_resume.CLOSE_AFTER_SECONDS)
+        judged = {h: (close, why) for h, close, why in self.judge_windows({h: "" for h in self.windows})}   # 입력칸을 읽는 사이 새 답이 왔을 수 있다(ISSUE-258)
+        asks = {h for h, (_close, why) in judged.items() if idle_windows.is_ask(why)}
+        held = {h: why for h, (close, why) in judged.items() if not close and idle_windows.keeps_for_teacher(why)}
+        kept = {**(kept or {}), **{h: held[h] for h in paused + available if h in held}}
         paused = [h for h in paused if h not in held]
-        to_close = [h for h in to_close if h not in held]
+        available = sorted((h for h in available if h not in held), key=lambda h: h in asks)   # 그냥 끝난 창부터, 부탁 남은 창은 나중(ISSUE-261)
+        to_close = paused + available[:max(0, need - len(paused))]
         if len(to_close) < need:
             self._note_held_for_teacher({h: why for h, why in kept.items() if h in self.windows})
         if to_close:
@@ -17082,6 +17113,8 @@ class Manager(QMainWindow):
             self.close_now(to_close)
             for h in to_close:
                 confirm_signal(187, f"끝난 창 닫아 자리 비움: {close_names[h]}", cooldown=0)
+            if asks & set(to_close):
+                confirm_signal(261, f"메모리가 모자라 부탁 남은 창도 닫음: {len(asks & set(to_close))}개 — 할 일은 세로줄에", cooldown=0)
             result_holder.extend(to_close)
         if on_done is not None:
             on_done(to_close)

@@ -51,9 +51,10 @@
       if (items.has(e.code) && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); if (!e.repeat) pick(e.code); }
       return;
     }
-    if (e.code !== 'ShiftLeft' && e.code !== 'ShiftRight') return;
+    if (e.code !== 'ShiftLeft' && e.code !== 'ShiftRight') { if (!e.shiftKey) shifts.clear(); return; }
     shifts.add(e.code);
-    if (shifts.size === 2 && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); openMenu(); }
+    // e.repeat 로 거르지 않는다 — 윈도우 진짜 키보드는 두 번째 Shift 를 늘 '반복'(repeat: true)으로 알린다(ISSUE-063)
+    if (shifts.size === 2 && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); openMenu(); }
   }, true);
   window.addEventListener('keyup', e => shifts.delete(e.code), true);
   window.addEventListener('blur', () => shifts.clear());   // 창을 벗어나면 뗌을 못 받으므로 비운다

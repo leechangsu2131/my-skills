@@ -66,6 +66,7 @@ import assign_line  # noqa: E402
 import chain  # noqa: E402
 import command_queue  # noqa: E402
 import state_log  # noqa: E402
+import kept_asks  # noqa: E402
 import diagnostic_log as diag_log  # noqa: E402
 import code_update  # noqa: E402
 import code_run  # noqa: E402
@@ -8006,6 +8007,8 @@ class Manager(QMainWindow):
         self._last_continue_result: dict[str, tuple[str, float]] = {}   # key → (clicked|typed|none|error, 시각)
         self._continue_dispatched: set[str] = set()   # check_pending_continue → singleShot 대기 중인 계정
         self.state_log = state_log.StateLog()   # 1분마다 창별 상태, 10분마다 미리보기 모음(ISSUE-064)
+        self.kept_asks = kept_asks.KeptAsks(state_log.state_dir() / kept_asks.FILE_NAME)
+        self._kept_ask_open_at: dict[str, float] = {}
         self._state_log_at = 0.0
         self._state_log_day = ""
         self._numbers_job: BackgroundCall | None = None
@@ -11050,6 +11053,7 @@ class Manager(QMainWindow):
     def sync_windows(self, now: float) -> bool:
         live = chrome_windows()
         changed = False
+        self._windows_seen = True
         live_set = set(live)
         for hwnd in [h for h in self.windows if h not in live_set]:  # 닫힌 창
             self.thumbs.takeItem(self.thumbs.row(self.windows.pop(hwnd)["item"]))
@@ -13487,7 +13491,8 @@ class Manager(QMainWindow):
                        "buttons": list(row["stuck"].get("buttons") or []),
                        "since": row["stuck"].get("since"), "report": row.get("report", "")}
                       for hwnd, row in getattr(self, "_stuck_watches", {}).items() if row.get("stuck")]
-        result = {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "todo": todo, "log": list(self.dashboard_log),
+        kept_rows = self.kept_ask_rows(groups)
+        result = {"updated": now_dt.strftime("%H:%M:%S"), "groups": groups, "kept_asks": kept_rows, "todo": todo, "log": list(self.dashboard_log),
                   "stuck": stuck_rows,
                   "watches": watch_rows,
                   "todos": todo_rows, "todo_cands": cands, "unlinked": self.unlinked_chats(groups, todos), "group_names": [g["name"] for g in groups],
@@ -13604,6 +13609,40 @@ class Manager(QMainWindow):
                                         "full": str(m.get("full") or m.get("text") or ""),
                                        "when": m.get("when", "")} for m in messages]}
         return out
+
+    def kept_ask_rows(self, groups: list[dict]) -> list[dict]:
+        """창을 닫아도 남는 '답할 것'(ISSUE-260). 이미 읽어 둔 것만 쓴다 — 1~3초마다 도는 자리."""
+        if not self.__dict__.get("_windows_seen"):   # 켠 직후 창 목록이 비어 있을 때 — 열린 창까지 '닫힘'으로 보지 않게
+            return []
+        try:
+            from side_bar import ask_rows
+            asks, _more = ask_rows(groups, (), {}, self.__dict__.get("ask_since"), limit=10_000)
+            cards = [c for g in groups for c in g["cards"] if c.get("open")]
+            windows = []
+            for hwnd, st in self.windows.items():
+                reply = self.shown_reply(hwnd)
+                url = str(st.get("chat_url") or (self._reply_before(hwnd) or {}).get("url") or "")
+                windows.append({"hwnd": hwnd, "key": str(st.get("key") or ""), "url": url,
+                                "away": not url and "claude.ai/" in str(st.get("page") or ""),   # 새 채팅·프로젝트 화면으로 옮김
+                                "status": str((reply or {}).get("status") or ""),
+                                "unread": not reply and self.is_claude_window(hwnd),
+                                "full": last_reply_full((reply or {}).get("chat"))})
+            rows, newly = self.kept_asks.update(asks, cards, windows, time.time(), done=self._kept_ask_done,
+                                                mark=lambda text: reply_mark(_drop_clock(text)))
+        except Exception as exc:   # 이것 때문에 현황판·세로줄이 멈추지 않게
+            diag_log.record_event("kept_asks_error", component="kept_asks", error_type=type(exc).__name__)
+            return []
+        if newly:
+            confirm_signal(260, "창을 닫아도 할 일 남김: " + " · ".join(newly), cooldown=0)
+        return rows
+
+    def _kept_ask_done(self, rec: dict) -> bool:
+        """닫힌 뒤 풀린 할 일인가 — [했음]을 눌렀거나 이미 합쳐짐."""
+        key, full = rec["key"], rec["reply_full"]
+        if not full:
+            return False
+        return ((self.cfg.get("todo_did") or {}).get(self.sid(key)) == reply_mark(_drop_clock(full))
+                or bool(self.settled_todos(key, rec["group"], full)))
 
     def is_claude_window(self, hwnd: int) -> bool:
         """Claude 를 쓰는 창인지(대화 주소를 읽었거나 제목이 Claude) — 글을 못 읽어도 알 수 있는 것만."""
@@ -13957,9 +13996,11 @@ class Manager(QMainWindow):
         states = self.__dict__.setdefault("_todo_states", {})
         names = frozenset(n.partition(" (")[0].removeprefix("claude-web-") for n in self.profiles.values())
         due: dict[tuple, float] = {}
-        for hwnd, st in self.windows.items():
-            key = str(st.get("key") or "")
-            full = last_reply_full((self.shown_reply(hwnd) or {}).get("chat")) if key else ""
+        replies = [(str(st.get("key") or ""), last_reply_full((self.shown_reply(hwnd) or {}).get("chat")))
+                   for hwnd, st in self.windows.items() if st.get("key")]
+        kept = self.__dict__.get("kept_asks")   # 닫힌 창에 남은 부탁도 합쳐졌는지 묻는다(ISSUE-260)
+        replies += [(r["key"], r["reply_full"]) for r in kept.records.values() if r["closed_at"]] if kept else []
+        for key, full in replies:
             group = self.group_of(key) if full else ""
             for ref in todo_route.wanted_refs(_drop_clock(full), "", names) if full else ():
                 state, at = states.get((group, ref), ("", 0.0))
@@ -20300,6 +20341,12 @@ class Manager(QMainWindow):
         return card
 
     def open_answer_card(self, url: str | None = None) -> None:
+        if url is None:
+            state = self._read_answer_state()
+            rows = state.get("kept_asks") or ()
+            if rows and not self._build_answer_item(None, state=state):
+                self.popup.show_text(f"열린 창에는 답할 것이 없습니다 — 닫힌 창 할 일 {len(rows)}개는 세로줄에서 누르세요", 5)
+                return
         card = self._ensure_answer_card()
         item = self._build_answer_item(url)
         card.show_item(item)
@@ -20307,6 +20354,26 @@ class Manager(QMainWindow):
             self._mark_reply_seen(str(item.get("url") or ""))
         if item and item.get("todo") and item.get("reply_full"):
             confirm_signal(225, "답 카드에 하실 일 먼저 보임")
+
+    def open_kept_ask(self, url: str) -> None:
+        """닫힌 창의 할 일을 누름 — 그 대화를 연다(ISSUE-260)."""
+        rec = self.kept_asks.records.get(url)
+        now = time.monotonic()
+        if not rec or now - self._kept_ask_open_at.get(url, -1000) < 20:   # 뜨는 동안 또 눌러 창이 둘 되지 않게
+            return
+        self._kept_ask_open_at[url] = now
+        name = rec.get("name") or "계정"
+        if rec["key"] not in self.profile_info:
+            self.popup.show_text(f"{name} 계정이 이 PC에 없습니다", 4)
+            return
+        self.open_chat_url(rec["key"], url)
+        self.popup.show_text(f"{name} 대화를 엽니다", 2)
+        confirm_signal(260, f"닫힌 창의 할 일에서 대화 열기: {name}", cooldown=0)
+
+    def put_away_kept_ask(self, url: str) -> None:
+        rec = self.kept_asks.drop(url)
+        if rec:
+            self._put_away_todo({k: rec.get(k) for k in ("reply_full", "key", "name")})
 
     def _next_answer_item(self):
         item = self._build_answer_item(None)

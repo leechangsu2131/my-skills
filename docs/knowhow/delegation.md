@@ -62,6 +62,8 @@
 
 - **매월 1일에 새로 차는 곳부터 쓴다**(선생님 2026-12-26): 전주교대(`jnue.py`)·웍스(`bizcoder.py`) — 안 쓰면 사라진다. 만들기는 전주교대 소네트, 읽고 찾기는 웍스. (→ teacherlesson-assistant ISSUE-061) 웍스 계정은 한 달 30,000원에서 일 도중에 뚝 멈춘다 — 큰 만들기는 맡기지 말고, 멈추면 된 데까지 커밋해 다음 작업자에게 잇는다. **같은 폴더에 다음 작업자를 보내기 전에 앞 작업이 정말 끝났는지** 본다: 마지막 답을 하고도 뒤에 건 시험 때문에 20분 살아 있었다(→ util-chrome-profiles 254)
 - 전주교대 부르기: 작업 폴더에서 `jnue.py run -p "<지시서 경로> 를 읽고 그대로 해 줘" --model claude-sonnet-5-6 --max-budget-usd 7 --setting-sources project --strict-mcp-config --permission-mode acceptEdits --add-dir <지시서 폴더> --allowedTools Read Edit Write Grep Glob "Bash(node:*)" "Bash(C:/Python313/python.exe:*)" … --disallowedTools Agent "Bash(git push:*)" "Bash(git commit:*)" --output-format json`. 한도·허용 도구를 꼭 적는다. 끝나면 json 에 쓴 돈·막힌 명령이 남는다.
+- 전주교대가 `API Error: 402 insufficient_quota … credit quota for this month` 로 끊김 → 이번 달 몫을 다 쓴 것. 기다려도 안 풀리고 다음 달 1일에 찬다. 만들어진 파일은 남아 있으니 `delegate.py accounts` 로 남은 Codex 를 골라 '되어 있는 것 / 남은 것'만 앞에 적은 짧은 지시서로 잇는다 (→ util-chrome-profiles ISSUE-260)
+- 지시서의 시험이 '따로 떼어 낸 부품'만 돌리고 통과하면 연결한 자리의 잘못이 안 보인다 → 시험 목록에 **진짜 매니저를 거치는 것**을 하나 이상 못박고, 받을 때 그것부터 찾는다 (→ util-chrome-profiles ISSUE-260)
 - 웍스에 찾기를 시킬 땐 답 형식을 한 줄로 못 박고 '짐작이면 쓰지 않는다'를 넣고, 받은 것은 코드와 하나씩 맞춰 본다.
 
 ## §3. 검토 (반드시 — 시험 통과만 믿지 않는다)

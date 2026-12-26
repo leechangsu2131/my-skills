@@ -13,7 +13,7 @@
 찾는 곳
 - 녹음: 카톡 받은 파일 폴더(.env PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR, 기본 <내 문서>/카카오톡 받은 파일)
   + .env PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR(휴대폰이 녹음을 자동으로 올리는 구글 드라이브 폴더, ; 로 여럿).
-  '통화 녹음…' 은 빼고, 처음 실행한 날 7일 전보다 오래된 파일도 뺀다. AUDIO_DIR 폴더는 처음 본 날 이미 있던 녹음을
+  '통화 녹음…'·'그림책 …'(아기 책 읽어 준 녹음) 은 빼고, 처음 실행한 날 7일 전보다 오래된 파일도 뺀다. AUDIO_DIR 폴더는 처음 본 날 이미 있던 녹음을
   건너뛴다(휴대폰 동기화가 옛 녹음을 한꺼번에 올려도 클로바 한도를 쓰지 않게). 같은 이름·크기 녹음은 한 번만.
   AUDIO_DIR 폴더 안 `_처리됨.txt`(이름|크기 줄)를 여러 PC 가 함께 써서, 다른 PC 가 이미 맡은 녹음은 건너뛴다.
 - Windows 녹음기: <내 문서>/소리 녹음(영어 윈도우는 Sound Recordings, 다르면 .env PERSONAL_KNOWLEDGE_INBOX__RECORDER_DIR).
@@ -48,7 +48,8 @@ from skill_env import data_dir, documents_dir, env_values, load_env  # noqa: E40
 
 AUDIO_EXT = {".m4a", ".mp3", ".wav", ".aac", ".amr", ".ogg", ".flac"}
 TEXT_EXT = {".txt", ".docx"}
-SKIP_AUDIO_PREFIX = ("통화 녹음", "통화녹음", "Call recording")
+SKIP_AUDIO_PREFIX = ("통화 녹음", "통화녹음", "Call recording",
+                     "그림책 ")   # 아기에게 읽어 준 책 — personal-storybook-reader 가 쓴다
 SPEAKER_LINE = re.compile(r"^\S.{0,24}?\s\d{1,2}:\d{2}(?::\d{2})?\s*$")   # 클로바 노트: '참석자 1 00:15'
 
 NOTE_PROMPT = """너는 교사의 옵시디언 볼트에 넣을 노트 초안을 만든다. 파일 @{file} 은 녹음을 받아쓴 글이다(받아쓰기 오류가 있을 수 있다). 원래 녹음 파일 이름: {name}

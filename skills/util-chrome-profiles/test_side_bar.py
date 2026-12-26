@@ -97,6 +97,7 @@ def test_edge_name_and_closed_title_and_pause_hour():
     assert short_name("Edge (lee@x.kr)") == "E(lee)" and short_name("Edge") == "Edge"
     assert short_name("168 (a@b)") == "168"
     assert resume_hour("⏸ 11:10까지 (2시간 3분)") == "11시" and resume_hour("11:40 풀림") == "11시반"
+    assert resume_hour("⏸ 내일 10:00까지 (16시간)") == "내일 10시" and resume_hour("12/30 10:00 풀림 · 작업 중 멈춤") == "12/30"   # 주간 한도(ISSUE-262)
     idle = card_line({"kind": "idle", "name": "173", "recent": {"title": "T141 체육 계획"}})
     assert idle["task"] == "T141 체육 계획"
     stopped = card_line({"kind": "stopped", "name": "163", "pause": "⏸ 11:10까지 (2시간)",

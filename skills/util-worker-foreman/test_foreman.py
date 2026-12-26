@@ -290,6 +290,16 @@ def test_open_refused_while_usage_waits():
     assert fm.open_blocker({"pause": "⚠ 90% 사용 · 00:20 초기화"}) == ""   # 90% 경고는 멈춘 게 아님
 
 
+def test_weekly_limit_days_ahead_is_waiting_and_not_soon():
+    """주간 한도는 '내일 10:00 풀림'·'12/30 10:00 풀림' 으로 온다(util-chrome-profiles ISSUE-262)."""
+    assert "(내일 10:00 풀림)" in fm.open_blocker({"kind_note": "내일 10:00 풀림 · 작업 중 멈춤"})
+    assert "(12/30 10:00 풀림)" in fm.open_blocker({"kind_note": "12/30 10:00 풀림 · 작업 중 멈춤"})
+    now = datetime(2026, 12, 26, 9, 30)
+    assert fm._unlock_soon({"kind_note": "10:00 풀림"}, now)
+    assert not fm._unlock_soon({"kind_note": "내일 10:00 풀림"}, now) and not fm._unlock_soon({"kind_note": "12/30 10:00 풀림"}, now)
+    assert fm._unlock_soon({"kind_note": "내일 00:10 풀림"}, datetime(2026, 12, 26, 23, 40))
+
+
 # ---------- 작전판 (ISSUE-004) ----------
 
 def test_brief_shows_group_board_and_plan():

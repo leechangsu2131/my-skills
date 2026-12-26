@@ -35,6 +35,15 @@ _24 = re.compile(r"(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])")
 _REL_KO = re.compile(r"(\d+)\s*시간(?:\s*(\d+)\s*분)?\s*(?:후|뒤)|(\d+)\s*분\s*(?:후|뒤)")
 _REL_EN = re.compile(r"in\s+(\d+)\s*(hours?|hrs?|minutes?|mins?)", re.I)
 
+_MONTHS = {name.lower(): i for i, name in enumerate(("January", "February", "March", "April", "May", "June",
+          "July", "August", "September", "October", "November", "December"), 1)}
+_DATE_KO = r"(?P<ko_month>\d{1,2})\s*월\s*(?P<ko_day>\d{1,2})\s*일"
+_DATE_NUM = r"(?<![\d/])(?P<num_month>\d{1,2})/(?P<num_day>\d{1,2})"
+_DATE_EN = r"\b(?P<en_month>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(?P<en_day>\d{1,2})(?:st|nd|rd|th)?"
+_DATE_TIME = re.compile(
+    rf"(?:{_DATE_KO}|{_DATE_NUM}|{_DATE_EN})(?:\s*\(?[월화수목금토일](?:요일)?\)?)?(?:\s*,?\s*(?:at\s+)?)(?P<clock>(?:오전|오후)\s*\d{{1,2}}(?:\s*[:시]\s*\d{{1,2}})?\s*분?|\d{{1,2}}\s*시(?:\s*\d{{1,2}}\s*분)?|\d{{1,2}}:\d{{2}}|\d{{1,2}}(?::\d{{2}})?\s*[ap]m)", re.I)
+_DATE_ONLY = re.compile(rf"{_DATE_KO}|{_DATE_EN}", re.I)   # '3/5 사용' 같은 수는 날짜로 보지 않는다
+
 
 def _at(now: datetime, hour: int, minute: int) -> datetime | None:
     if not (0 <= hour <= 23 and 0 <= minute <= 59):
@@ -43,10 +52,71 @@ def _at(now: datetime, hour: int, minute: int) -> datetime | None:
     return t if t > now else t + timedelta(days=1)  # 이미 지난 시각이면 내일
 
 
+def _dated_at(match: re.Match, now: datetime) -> datetime | None:
+    if match.group("ko_month") is not None:
+        month, day = int(match.group("ko_month")), int(match.group("ko_day"))
+    elif match.group("num_month") is not None:
+        month, day = int(match.group("num_month")), int(match.group("num_day"))
+    else:
+        month = next(n for name, n in _MONTHS.items() if name.startswith(match.group("en_month").lower()))
+        day = int(match.group("en_day"))
+    clock = match.group("clock")
+    ko = _KO.fullmatch(clock)
+    if ko:
+        hour, minute = int(ko.group(2)) % 12, int(ko.group(3) or 0)
+        hour += 12 if ko.group(1) == "오후" else 0
+    else:
+        en = _EN.fullmatch(clock)
+        if en:
+            hour, minute = int(en.group(1)) % 12, int(en.group(2) or 0)
+            hour += 12 if en.group(3).lower() == "p" else 0
+        else:
+            h24 = _KO24.fullmatch(clock)
+            if h24:
+                hour, minute = int(h24.group(1)), int(h24.group(2) or 0)
+            else:
+                hm = _24.fullmatch(clock)
+                if hm:
+                    hour, minute = int(hm.group(1)), int(hm.group(2))
+                else:
+                    return None
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    try:
+        candidate = now.replace(month=month, day=day, hour=hour, minute=minute, second=0, microsecond=0)
+    except ValueError:
+        return None
+    if candidate < now - timedelta(days=183):
+        try:
+            candidate = candidate.replace(year=now.year + 1)
+        except ValueError:
+            return None
+    return candidate if candidate > now else None
+
+
+def has_date(text: str) -> bool:
+    """날짜와 시각이 한 덩어리로 이어진 안내 문구인가."""
+    return bool(text and _DATE_TIME.search(text))
+
+
+def when_text(resume: datetime, now: datetime) -> str:
+    """사용자에게 보여 줄 풀림 시각(오늘은 기존 표기 유지)."""
+    if resume.date() == now.date():
+        return f"{resume:%H:%M}"
+    if resume.date() == now.date() + timedelta(days=1):
+        return f"내일 {resume:%H:%M}"
+    return f"{resume:%m/%d %H:%M}"
+
+
 def find_resume(text: str, now: datetime | None = None) -> datetime | None:
     """문구에서 다시 쓸 수 있는 시각. 일시 중지·한도 문구가 아니거나 시각이 없으면 None."""
     now = now or datetime.now()
     if not text or not PAUSE_WORDS.search(text):
+        return None
+    dated = _DATE_TIME.search(text)
+    if dated:
+        return _dated_at(dated, now)
+    if _DATE_ONLY.search(text):  # 날짜만 있거나 날짜와 시각 사이에 다른 말이 낀 경우
         return None
     m = _KO.search(text)
     if m:
@@ -120,7 +190,7 @@ def is_no_time_spent(text: str) -> bool:
     """풀림 시각 없는 소진 안내인가 — 시각을 모르니 '지금 풀림'으로 적어 소진 목록·이어서에 넣는다(ISSUE-180)."""
     if not text or len(text) > 200 or any(q in text for q in ('`', '"', "'", "“", "‘")):   # 대화 속 인용(작업자 글)은 빼고 짧은 안내만
         return False
-    return bool(NO_TIME_SPENT.search(text)) and find_resume(text) is None
+    return not has_date(text) and bool(NO_TIME_SPENT.search(text)) and find_resume(text) is None
 
 
 def record(path: Path, name: str, text: str, now: datetime | None = None) -> datetime | None:

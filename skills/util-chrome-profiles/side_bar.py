@@ -37,7 +37,7 @@ KIND = {
 }
 _EDGE_PREFIX_RE = re.compile(r"^edge[\s·:|\-(]*", re.I)
 _AI_PREFIX_RE = re.compile(r"^(?:claude|codex|gemini|chatgpt)(?:[-_ ]*web)?[-_ ]+", re.I)   # 'claude-web-171' → '171'(ISSUE-165)
-_RESUME_HHMM_RE = re.compile(r"(\d{1,2}):(\d{2})")
+_RESUME_HHMM_RE = re.compile(r"(?:(내일)\s*|(\d{1,2}/\d{1,2})\s*)?(?<!\d)(\d{1,2}):(\d{2})")
 _TAG_ICON_RE = re.compile(r"[^\w\s]+")
 
 
@@ -57,11 +57,14 @@ def short_name(value: str) -> str:
 
 
 def resume_hour(text: str) -> str:
-    """'⏸ 11:10까지 (2시간…)'·'11:40 풀림' → '11시'·'11시반'(분은 안 씀, ISSUE-132). 시각이 없으면 ''."""
+    """'⏸ 11:10까지 (2시간…)'·'11:40 풀림' → '11시'·'11시반'(분은 안 씀, ISSUE-132). 내일이면 '내일 10시',
+    그 뒤면 날짜만 '12/30'(주간 한도, ISSUE-262). 시각이 없으면 ''."""
     m = _RESUME_HHMM_RE.search(str(text or ""))
     if not m:
         return ""
-    return f"{int(m.group(1))}시" + ("반" if int(m.group(2)) >= 30 else "")
+    if m.group(2):
+        return m.group(2)
+    return ("내일 " if m.group(1) else "") + f"{int(m.group(3))}시" + ("반" if int(m.group(4)) >= 30 else "")
 
 
 def is_stopped(card: dict) -> bool:

@@ -36,8 +36,50 @@ def test_recording(tmp_path):
     assert not tk.recording({}, tmp_path, time.time())
 
 
+def test_verdict():
+    new = {"boot": "a", "supervised": True, "changed": {"server": [], "page": ["web/a.js"]}}
+    assert tk.verdict("LessonAssistant/1", new, True, False) == "keep-new"
+    assert tk.verdict("LessonAssistant/1", new, True, True) == "keep-rec"
+    for old in ({}, {**new, "supervised": False}, {**new, "changed": {"server": ["a.py"], "page": []}}):
+        assert tk.verdict("LessonAssistant/1", old, True, False) == "replace"
+    assert tk.verdict("", {}, True, False) == "replace"                     # 답이 없음(멈춤)
+    assert tk.verdict("nginx", new, True, False) == "busy" and tk.verdict("", {}, False, False) == "busy"
+
+
 @pytest.mark.skipif(os.name != "nt", reason="윈도우에서만")
-def test_second_start_replaces_first_and_keeps_while_recording(tmp_path):
+def test_start_lock_one_at_a_time_and_freed_when_owner_dies():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+    code = f"import sys,time; sys.path.insert(0, {str(SK)!r}); import takeover; l = takeover.StartLock({port}); print(l.held, flush=True); time.sleep(60)"
+    other = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE)
+    try:
+        assert other.stdout.readline().strip() == b"True"
+        waiting = tk.StartLock(port, timeout=0.5); assert not waiting.held; waiting.release()
+        other.kill(); other.wait(10)                                         # 쥔 채 죽어도 안 남는다
+        mine = tk.StartLock(port, timeout=5); assert mine.held; mine.release(); mine.release()
+    finally:
+        other.kill()
+
+
+def test_release_when_up_after_limit_or_exit(monkeypatch):
+    monkeypatch.setattr(tk, "_get", lambda *a: ("", ""))
+
+    class Lock:
+        held = True
+
+        def release(self):
+            self.held = False
+
+    now = [0.0]
+    lock = Lock(); tick = tk.release_when_up(lock, 1, clock=lambda: now[0])
+    tick(); assert lock.held
+    now[0] = 31; tick(); assert not lock.held
+    lock = Lock(); tk.release_when_up(lock, 1, clock=lambda: 0)(True); assert not lock.held
+    lock = Lock(); monkeypatch.setattr(tk, "_get", lambda *a: ("LessonAssistant/1", "{}"))
+    tk.release_when_up(lock, 1, clock=lambda: 0)(); assert not lock.held
+
+
+def _copy(tmp_path):
     skip = shutil.ignore_patterns("__pycache__", ".pytest_cache")
     shutil.copytree(SK.parent / "_shared", tmp_path / "skills" / "_shared", ignore=skip)
     copy = tmp_path / "skills" / SK.name
@@ -55,7 +97,7 @@ def test_second_start_replaces_first_and_keeps_while_recording(tmp_path):
         return subprocess.Popen([sys.executable, "assistant_server.py", *args], cwd=copy, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
     def boot(not_=None):
-        for _ in range(100):
+        for _ in range(200):
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=3) as r:
                     b = json.load(r)["boot"]
@@ -66,25 +108,66 @@ def test_second_start_replaces_first_and_keeps_while_recording(tmp_path):
             time.sleep(0.2)
         return None
 
+    return copy, data, port, start, boot
+
+
+def _close(made, port):
+    for p in made:
+        if p.poll() is None:
+            p.terminate()
+    for _ in range(50):
+        if not tk._owner(port):
+            break
+        time.sleep(0.2)
+    assert not tk._owner(port)
+
+
+def _listeners(port):
+    import psutil
+    return [c.pid for c in psutil.net_connections("tcp")
+            if c.status == psutil.CONN_LISTEN and c.laddr and c.laddr.port == port]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="윈도우에서만")
+def test_second_start_replaces_old_keeps_new(tmp_path):
+    copy, data, port, start, boot = _copy(tmp_path)
     made = [start()]                                   # 옛 방식(지켜보는 것 없이)
     try:
         first = boot(); assert first
         made.append(start("--supervise"))
         second = boot(first); assert second and made[0].wait(5) is not None
-        made.append(start("--supervise"))              # 새 방식끼리도 하나만
+        pid = _listeners(port)
+        same = start("--supervise"); made.append(same)          # 이미 새 판이면 그대로
+        assert same.wait(30) == 0 and "이미 켜져" in same.stdout.read().decode("utf-8")
+        assert boot() == second and _listeners(port) == pid
+        os.utime(copy / "ment.py", (time.time() + 5,) * 2)      # 서버 파일이 바뀜
+        made.append(start("--supervise"))
         third = boot(second); assert third and made[1].wait(5) is not None
         (data / "a.webm").write_bytes(b"x")            # 녹음 중
+        os.utime(copy / "ment.py", (time.time() + 9,) * 2)
         last = start("--supervise"); made.append(last)
-        assert last.wait(20) == 0 and "그대로" in last.stdout.read().decode("utf-8")
+        assert last.wait(30) == 0 and "녹음 중" in last.stdout.read().decode("utf-8")
         assert boot() == third
         plain = start(); made.append(plain)            # 포트를 나눠 쥐지 않는다
         assert plain.wait(20) != 0 and boot() == third
     finally:
-        for p in made:
-            if p.poll() is None:
-                p.terminate()
-        for _ in range(50):
-            if not tk._owner(port):
+        _close(made, port)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="윈도우에서만")
+def test_two_starts_at_once_leave_one_server(tmp_path):
+    _, _, port, start, boot = _copy(tmp_path)
+    made = [start("--supervise"), start("--supervise")]
+    try:
+        for _ in range(300):
+            if any(p.poll() is not None for p in made):
                 break
             time.sleep(0.2)
-    assert not tk._owner(port)
+        done = [p for p in made if p.poll() is not None]
+        assert len(done) == 1 and done[0].returncode == 0
+        assert "이미 켜져" in done[0].stdout.read().decode("utf-8")
+        b = boot(); assert b
+        time.sleep(2)
+        assert boot() == b and len(_listeners(port)) == 1
+    finally:
+        _close(made, port)

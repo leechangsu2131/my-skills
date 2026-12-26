@@ -239,7 +239,8 @@ def wants_supervisor(argv: list[str]) -> bool:
     return ("--open" in argv or "--supervise" in argv) and "--child" not in argv
 
 
-def supervise(argv: list[str], script: str, popen=subprocess.Popen, sleep=time.sleep, clock=time.monotonic) -> int:
+def supervise(argv: list[str], script: str, popen=subprocess.Popen, sleep=time.sleep, clock=time.monotonic,
+              on_tick=None) -> int:
     """서버를 자식으로 돌린다. 75 로 끝나면 창은 새로 열지 않고(--open 빼고) 새 판으로 다시."""
     args, proc, new_version, retried = list(argv), None, False, False
     try:
@@ -247,8 +248,12 @@ def supervise(argv: list[str], script: str, popen=subprocess.Popen, sleep=time.s
             started = clock()
             proc = popen([sys.executable, script, *args, "--child", "--parent-pid", str(os.getpid())])
             while proc.poll() is None:   # wait() 는 윈도우에서 Ctrl+C 로 못 깨움
+                if on_tick:
+                    on_tick()
                 sleep(0.2)
             code = proc.poll()
+            if on_tick:
+                on_tick(True)
             args = [a for a in args if a != "--open"]
             if code == RESTART_CODE:
                 print("새 판으로 다시 켜요…")

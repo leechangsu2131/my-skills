@@ -93,6 +93,7 @@ if (typeof document !== 'undefined') {
 
     function setTab(tab) {
       if (!WORKSPACE_TABS.some(item => item.id === tab)) return;
+      if (activeTab === 'analysis' && window.WorkspaceAnalysis?.blockLeave()) return;   // 복기 녹음 중
       if (activeTab === 'lounge' && tab !== 'lounge') window.WorkspaceLounge?.stop();
       if (activeTab === 'analysis' && tab !== 'analysis') window.WorkspaceAnalysis?.stop();
       if (activeTab === 'lesson' && tab !== 'lesson') cachedRange = null;
@@ -196,6 +197,7 @@ if (typeof document !== 'undefined') {
     }
 
     async function renderWorkspace() {
+      if (activeTab === 'analysis' && window.WorkspaceAnalysis?.blockLeave()) return;   // 녹음 중인 화면은 다시 그리지 않는다
       const serial = ++renderSerial;
       selectedDate = datePick.value || selectedDate || workspaceDateKey(new Date());
       if (activeTab === 'month' && (monthCursor.getFullYear() !== workspaceDate(selectedDate).getFullYear() || monthCursor.getMonth() !== workspaceDate(selectedDate).getMonth())) {

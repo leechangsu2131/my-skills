@@ -616,6 +616,8 @@ def gemini_call(image_paths: list[Path], api_key: str, model: str, thinking: boo
             data = json.loads(resp.read())
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f"HTTP {exc.code}") from None
+    except OSError as exc:   # 대답 없이 끊김(TimeoutError·URLError) — 다음 모델로
+        raise RuntimeError(f"끊김 {type(exc).__name__}") from None
     return "\n".join(p.get("text", "") for c in data.get("candidates", []) for p in c.get("content", {}).get("parts", []))
 
 def read_strips(strips: Path, ranges: list[tuple[int, int]], request=gemini_call, start_index: int = 0) -> tuple[list[str], list[tuple[int, int]]]:

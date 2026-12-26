@@ -4644,13 +4644,19 @@ class TaskBoardReader(QObject):
 
     def _run(self, repos: dict[str, str]) -> None:
         result: dict[str, dict] = {}
-        boards: dict[Path, dict] = {}
+        boards: dict[Path | str, dict] = {}
         try:
             for group, text in repos.items():
-                doc = task_board.gdoc_id(text)   # 구글 문서 작업표(투자 TASKS_작업판 등) — 서비스 계정으로 읽기
-                path = f"gdoc:{doc}" if doc else group_repo_path(text)
+                sheet = task_board.gsheet_id(text)   # 구글 시트 작업표(투자 작업판 등) — 서비스 계정으로 읽기
+                doc = "" if sheet else task_board.gdoc_id(text)   # 옛 구글 문서 작업표
+                path = f"gsheet:{sheet}" if sheet else f"gdoc:{doc}" if doc else group_repo_path(text)
                 if path not in boards:   # 같은 저장소를 쓰는 그룹은 한 번만 읽기
-                    boards[path] = task_board.read_gdoc_board(doc) if doc else task_board.read_board(path)
+                    if sheet:
+                        boards[path] = task_board.read_gsheet_board(sheet)
+                    elif doc:
+                        boards[path] = task_board.read_gdoc_board(doc)
+                    else:
+                        boards[path] = task_board.read_board(path)
                 result[group] = boards[path]
         except Exception as e:   # 읽기 실패로 매니저가 멈추지 않게
             result = {g: {"tasks": {}, "owners": {}, "error": f"읽기 실패: {e}"} for g in repos}
@@ -12931,12 +12937,13 @@ class Manager(QMainWindow):
             "my-skills 옆 폴더면 이름만(예: HomePage) — 모든 PC 가 같은 값을 씁니다. 비우면 연결 끊기.\n"
             "PC 마다 폴더가 다르면 ; 로 여러 개(예: %USERPROFILE%\\Documents\\obsidian-vault;D:\\vault) — 이 PC 에 있는 것을 씀.\n"
             "현황판 카드에 작업자가 맡은 번호(T59 …)와 맡김표가 나옵니다(3분마다 git fetch, 읽기만).\n"
-            "구글 문서 작업표면 문서 주소(docs.google.com/document/d/…) — 중앙 .env 서비스 계정에 '뷰어'로 공유해 두세요.",
+            "구글 문서 작업표면 문서 주소(docs.google.com/document/d/…) — 중앙 .env 서비스 계정에 '뷰어'로 공유해 두세요.\n"
+            "구글 시트 작업표면 시트 주소(docs.google.com/spreadsheets/d/…)도 됩니다.",
             text=repos.get(group, ""))
         if not ok:
             return
         text = text.strip()
-        if text and not task_board.gdoc_id(text) and not (group_repo_path(text) / ".git").exists():
+        if text and not task_board.google_board(text) and not (group_repo_path(text) / ".git").exists():
             QMessageBox.warning(self, "저장소 작업표", f"이 PC 에서 git 저장소를 찾지 못했습니다:\n{group_repo_path(text)}\n"
                                 "그래도 저장합니다(다른 PC 에만 있을 수 있음).")
         if text:
@@ -14082,9 +14089,9 @@ class Manager(QMainWindow):
                 "guess": guess, "at": "", "own": False}
 
     def group_repo(self, key: str) -> Path | None:
-        """프로필 그룹에 연결한 저장소(이 PC 의 폴더). 구글 문서 작업표·연결 없음이면 None."""
+        """프로필 그룹에 연결한 저장소(이 PC 의 폴더). 구글 문서·시트 작업표·연결 없음이면 None."""
         text = self.cfg.get("group_repos", {}).get(self.group_of_key(key) or "", "")
-        if not text or task_board.gdoc_id(text):
+        if not text or task_board.google_board(text):
             return None
         return group_repo_path(text)
 
@@ -19491,7 +19498,7 @@ class Manager(QMainWindow):
 
     def _mark_done_repo(self, group: str) -> tuple[str, Path] | None:
         repo_text = str(self.cfg.get("group_repos", {}).get(group, "") or "").strip()
-        if not repo_text or task_board.gdoc_id(repo_text):
+        if not repo_text or task_board.google_board(repo_text):
             return None
         repo_path = group_repo_path(repo_text)
         return (repo_path.name or repo_text), repo_path

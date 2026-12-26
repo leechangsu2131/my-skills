@@ -239,6 +239,24 @@ def note_text(doc: Doc, a: Action) -> str:
     return "\n".join(fm + body)
 
 
+def feelings(doc: Doc) -> list:
+    """[일기] 조각의 감정 이모지(겹치지 않게, 나온 순서대로)."""
+    said = "".join(p.get("감정") for p in doc.pieces if p.kind == "일기")
+    return list(dict.fromkeys(c for c in said if c in EMOTIONS))
+
+
+def add_feelings(text: str, feel: list) -> str:
+    """이미 있는 daily 앞머리의 `감정: [..]` 에 새 감정을 더한다(없으면 줄을 만듦)."""
+    end = text.find("\n---", 4)
+    if not feel or not text.startswith("---\n") or end == -1:
+        return text
+    head, rest = text[:end], text[end:]
+    m = re.search(r"^감정:(.*)$", head, re.M)
+    have = [c for c in (m.group(1) if m else "") if c in EMOTIONS]
+    line = f"감정: [{', '.join(dict.fromkeys(have + feel))}]"
+    return (head[:m.start()] + line + head[m.end():] if m else head + "\n" + line) + rest
+
+
 def write_daily(vault: Path, doc: Doc, sent: list, now: datetime) -> str:
     path = vault / "daily" / f"{doc.date}.md"
     marker = f"<!-- intake:{doc.digest} -->"
@@ -258,19 +276,23 @@ def write_daily(vault: Path, doc: Doc, sent: list, now: datetime) -> str:
             return f"daily/{doc.date}.md — 보낸 곳 {len(missing)}줄 더함"
         if sens and "\n민감: true" not in old.split("\n---", 1)[0] and old.startswith("---\n"):
             old = old.replace("---\n", "---\n민감: true\n", 1)
+        old = add_feelings(old, feelings(doc))
         body = re.sub(r"^# .*\n", "", doc.body, count=1)
         path.write_text(old.rstrip("\n") + f"\n\n---\n# 추가 기록 ({now:%H:%M})\n\n" + body.rstrip("\n") + "\n" + tail,
                         encoding="utf-8")
         return f"daily/{doc.date}.md — 덧붙임"
     path.parent.mkdir(parents=True, exist_ok=True)
     fm = ["---", "type: 일지", f"date: {doc.date}", "source: gemini"] + (["민감: true"] if sens else []) + ["---", ""]
+    fm[-2:-2] = [f"감정: [{', '.join(feelings(doc))}]"] if feelings(doc) else []
     path.write_text("\n".join(fm) + doc.body.rstrip("\n") + "\n" + tail, encoding="utf-8")
     return f"daily/{doc.date}.md — 새로 만듦"
 
 
 # 갈래 → (Notion 쓰기 종류, 표에 보일 이름). DB id 는 중앙 .env PERSONAL_DAILY_INTAKE__NOTION_<종류>_DB_ID
-NOTION_KINDS = {"업무": ("work", "업무일지"), "일기": ("diary", "일기"), "습관": ("habit", "습관기록")}
-# Notion 은 이 날까지만 쓴다 — 그 뒤 업무·일기·습관은 볼트 daily 에만(교사 결정 2026-12-22 "올해까지는 노션 업무일지에 넣자").
+NOTION_KINDS = {"업무": ("work", "업무일지"), "습관": ("habit", "습관기록")}
+# daily 앞머리 `감정:` 에 쓰는 이모지 (gem_prompt.md 와 같은 목록)
+EMOTIONS = "😀🤩😢😭😤🤔🤯😴🤒"
+# Notion 은 이 날까지만 쓴다 — 그 뒤 업무·습관은 볼트 daily 에만(교사 결정 2026-12-22 "올해까지는 노션 업무일지에 넣자").
 # 독서 DB 는 계속 쓴다(같은 날 "노션 독서db는 계속 쓸것 같다")
 NOTION_UNTIL = date(2026, 12, 31)
 HABIT_WORDS = ("운동", "독서", "명상", "물", "일찍", "감사")  # 습관기록 체크 칸 이름에 든 낱말
@@ -346,19 +368,6 @@ class Notion:
         self.create(db, props, [p.get("내용"), f"원문: Obsidian daily/{day}.md"])
         return "새 행" + (f" (프로젝트 '{hits[0][0]}')" if hits else "")
 
-    def add_diary(self, p: "Piece", day: str) -> str:
-        db = self.db("diary")
-        if self.query(db, {"and": [{"property": "Name", "title": {"equals": p.title}},
-                                   {"property": "Date", "date": {"equals": day}}]}):
-            return "이미 있음"
-        props = {"Name": _title(p.title), "Date": {"date": {"start": day}}}
-        opts = [o["name"] for o in self.schema(db).get("Emotion", {}).get("multi_select", {}).get("options", [])]
-        feel = [o for o in opts if o in p.get("감정")]
-        if feel:
-            props["Emotion"] = {"multi_select": [{"name": o} for o in feel]}
-        self.create(db, props, [p.get("내용"), f"원문: Obsidian daily/{day}.md"])
-        return "새 행" + (f" {''.join(feel)}" if feel else "")
-
     def add_habit(self, p: "Piece", day: str) -> str:
         db = self.db("habit")
         boxes = [k for k, v in self.schema(db).items() if v.get("type") == "checkbox"]
@@ -388,9 +397,9 @@ class Notion:
 
 
 # 하루 기록이 Notion 에 넣고 싶은 DB — (갈래, 제목에 들어갈 낱말). 아직 쓰기는 독서만, 나머지는 공유 확인부터(ISSUE-001)
-NOTION_WANTED = (("독서", "독서"), ("업무", "업무일지"), ("일기", "일기"), ("습관", "습관"))
+NOTION_WANTED = (("독서", "독서"), ("업무", "업무일지"), ("습관", "습관"))
 NOTION_HOWTO = """Notion 에서 연결하는 법(DB 마다 한 번):
-  1. Notion 에서 그 DB(또는 DB 가 든 페이지 — 예: '2026 업무일지', '생활습관 및 일기')를 연다
+  1. Notion 에서 그 DB(또는 DB 가 든 페이지 — 예: '2026 업무일지', '습관기록')를 연다
   2. 오른쪽 위 ··· → '연결'(Connections) → '{bot}' 를 찾아 누르고 '확인'
      (페이지에 연결하면 그 안의 DB 들이 함께 열린다)
   3. 다시 python intake.py notion 으로 ✅ 가 되는지 본다"""
@@ -432,7 +441,7 @@ def show_notion() -> int:
         print(f"{'✅' if title else '❌'} {kind}: " + (f"'{title}' 보임" if title else f"'{word}' 가 든 DB 가 안 보임 — 공유 필요"))
     if any(t is None for _, _, t in rows):
         print("\n" + NOTION_HOWTO.format(bot=bot))
-        print("\n공유한 뒤에도 업무·일기·습관에 실제로 쓰는 기능은 아직 없어요 — 공유가 되면 Claude 에게 'Notion 쓰기 붙여 줘'(ISSUE-001).")
+        print("\n공유한 뒤에도 업무·습관에 실제로 쓰는 기능은 아직 없어요 — 공유가 되면 Claude 에게 'Notion 쓰기 붙여 줘'(ISSUE-001).")
     return 0
 
 
@@ -446,7 +455,7 @@ def open_notion() -> Notion:
     db = os.environ.get("NOTION_READING_DB_ID", "").strip()  # .env 의 PERSONAL_DAILY_INTAKE__ 접두어는 load_env 가 뗀다
     if not token or not db:
         raise RuntimeError("중앙 .env 에 NOTION_TOKEN 과 PERSONAL_DAILY_INTAKE__NOTION_READING_DB_ID 가 필요해요")
-    ids = {k: os.environ.get(f"NOTION_{k.upper()}_DB_ID", "").strip() for k in ("work", "diary", "habit", "project")}
+    ids = {k: os.environ.get(f"NOTION_{k.upper()}_DB_ID", "").strip() for k in ("work", "habit", "project")}
     return Notion(token, db, ids)
 
 
@@ -543,12 +552,12 @@ def apply(doc: Doc, acts: list, vault: Path, sheet=None, notion=None, skip=(), n
 FOREMAN = SKILLS / "util-worker-foreman" / "foreman.py"
 VAULT_GROUP = "옵시디언"
 
-HANDOFF = """옵시디언 볼트(GitLab changsu4231/obsidian-vault)에 하루 기록 하나를 넣어 주세요. 먼저 볼트 CLAUDE.md → PKM_Rules/작업자_가이드.md 를 읽고 그 규칙대로 합니다.
+HANDOFF = """옵시디언 볼트(GitLab home-group5760246/obsidian-vault)에 하루 기록 하나를 넣어 주세요. 먼저 볼트 CLAUDE.md → PKM_Rules/작업자_가이드.md 를 읽고 그 규칙대로 합니다.
 
 붙인 파일 `{name}` 은 선생님이 {date} 의 일을 {how} 조각 {n}개로 나눈 정리본입니다(앞머리 date, '## 조각' 아래 ### [갈래] 제목, '## 원문'). 받아쓰기라 어색한 문장이 있을 수 있습니다 — 뜻이 의심되면 고치지 말고 '선생님 확인'에 적어 주세요.
 
 할 일 (새 파일만 — 그날 일지에 덧붙이는 것 말고는 기존 노트를 고치지 않음):
-1. `daily/{date}.md` 를 새로 만들어 정리본을 그대로 넣는다(앞머리 type: 일지, date: {date}, source: {source}{sens}). 이미 그 파일이 있으면 앞 내용은 그대로 두고 맨 끝에 `## 추가 기록` 절로 이어 붙인다(그날 말한 것은 일지 하나에 싹 다 — 선생님 2026-12-24, 덧붙이기만 승인).
+1. `daily/{date}.md` 를 새로 만들어 정리본을 그대로 넣는다(앞머리 type: 일지, date: {date}, source: {source}{sens}{feel}). 이미 그 파일이 있으면 앞 내용은 그대로 두고 맨 끝에 `## 추가 기록` 절로 이어 붙인다(그날 말한 것은 일지 하나에 싹 다 — 선생님 2026-12-24, 덧붙이기만 승인). 이때 앞머리에 감정·민감 속성이 빠져 있으면 더한다(감정은 있던 것에 합침).
 2. 새 노트 — 본문 끝에 `원문: [[daily/{date}]]`:
 {notes}
 3. 나머지 조각은 기존 노트에 흡수할 후보만 '어느 노트에 무엇을' 한 줄씩 — 고치지 말고 다음 승인 묶음 후보로 일지에 남긴다.
@@ -584,6 +593,7 @@ def handoff_text(doc: Doc, acts: list, name: str, worker: str, source: str = "�
     return HANDOFF.format(name=name, date=doc.date, how=how, n=len(doc.pieces), source=source, worker=worker,
                           lesson=lesson_text(doc.date, lessons, note),
                           sens=", 민감: true" if any(p.sensitive for p in doc.pieces) else "",
+                          feel=f", 감정: [{', '.join(feelings(doc))}]" if feelings(doc) else "",
                           notes="\n".join(notes) or "   - 새 노트로 뺄 조각 없음(daily 만)")
 
 
@@ -717,7 +727,7 @@ def class_records(doc: Doc, stem: str, send=None, log=print) -> int:
 
 
 def route(md: Path, source: str = "녹음", vault=None, sheet=None, notion=None, handoff=None, log=print, lessons=(), note: str = "", classroom=None) -> int:
-    """하루 기록 md 한 장을 나눠 넣는다 — 일정은 시트, 업무·일기·습관·독서는 Notion(NOTION_UNTIL 까지),
+    """하루 기록 md 한 장을 나눠 넣는다 — 일정은 시트, 업무·습관·독서는 Notion(업무·습관은 NOTION_UNTIL 까지), 일기는 daily 에만,
     개선은 ideas.json 을 여기서 바로, 볼트 몫은 옵시디언 작업자에게. 작업자에게 못 맡기면 볼트에 직접 쓴다(잃지 않음).
     실패 수를 돌려주고, md 는 inbox/done 으로 옮긴다(다시 apply 해도 겹치지 않게)."""
     doc = parse(md.read_text(encoding="utf-8-sig"), (DATE_RE.search(md.stem) or [""])[0])

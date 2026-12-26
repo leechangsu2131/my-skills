@@ -5329,6 +5329,64 @@ def test_issue158_auto_title_waits_for_ten_idle_seconds(qapp, tmp_path, monkeypa
         mgr.close()
 
 
+def test_issue146_named_work_title_group_scope_manual_title_and_no_repeat(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        scheduled = []
+        signals = []
+        monkeypatch.setattr(mgr, "schedule_auto_chat_title", lambda hwnd, url, title: scheduled.append((hwnd, url, title)))
+        monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **_kw: signals.append((issue, text)) or True)
+        mgr.windows = {71: {"key": "github-account", "chat_url": "https://claude.ai/chat/task146"},
+                       72: {"key": "invest-account", "chat_url": "https://claude.ai/chat/task146-other"}}
+        monkeypatch.setattr(mgr, "group_of", lambda key: {"github-account": "깃허브", "invest-account": "투자"}.get(key, ""))
+        mgr.task_boards = {
+            "깃허브": {"tasks": {"T148": {"name": "받은노트 정리"}}, "owners": {}},
+            "투자": {"tasks": {"T148": {"name": "비중조절"}}, "owners": {}},
+        }
+        mgr.cfg["auto_title_mode"] = "hard"
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: ("T148 - Claude" if hwnd == 71 else "T148 비중조절 - Claude"))
+        chat = {"messages": [{"who": "Claude", "text": "T148 작업을 끝냈습니다."}]}
+        mgr.maybe_auto_task_title(71, chat)
+        assert scheduled[-1] == (71, "https://claude.ai/chat/task146", "T148 받은노트 정리")
+        assert "비중조절" not in scheduled[-1][2]   # 같은 번호라도 다른 그룹 작업표를 보지 않음
+        monkeypatch.setattr(cp, "run_in_claude_tab", lambda _h, fn, **_kw: fn())
+        monkeypatch.setattr(cp, "page_url", lambda _h: "https://claude.ai/chat/task146")
+        monkeypatch.setattr(cp, "rename_claude_chat", lambda _h, _t: (True, ""))
+        monkeypatch.setattr(mgr, "label", lambda _h: "가짜 계정")
+        monkeypatch.setattr(mgr, "rename_saved_chat", lambda *_a, **_kw: None)
+        mgr.rename_chat_from_dashboard(71, scheduled[-1][2], automatic=True)
+        titles = {71: "T148 받은노트 정리 - Claude", 72: "T148 비중조절 - Claude"}
+        monkeypatch.setattr(cp, "win_title", lambda h: titles[h])
+        mgr.maybe_auto_task_title(71, chat)
+        assert "https://claude.ai/chat/task146" not in mgr.cfg.get("manual_title_chats", {})
+        assert any(issue == 146 for issue, _text in signals)
+
+        scheduled.clear()
+        mgr.maybe_auto_task_title(72, chat)
+        assert scheduled == []   # 이 그룹은 이미 이름이 붙어 있음
+        mgr.cfg.setdefault("manual_title_chats", {})["https://claude.ai/chat/task146"] = True
+        mgr.maybe_auto_task_title(71, chat)
+        assert len(scheduled) == 0
+
+        mgr.cfg["manual_title_chats"].pop("https://claude.ai/chat/task146")
+        monkeypatch.setattr(cp, "win_title", lambda _h: "T148 받은노트 정리 - Claude")
+        mgr.maybe_auto_task_title(71, chat)
+        assert scheduled == []   # 이름이 이미 붙은 매니저 제목은 반복 변경하지 않음
+        assert not mgr.cfg.get("manual_title_chats")
+    finally:
+        mgr.close()
+
+
+def test_issue146_work_refs_attach_name_once_and_keep_other_refs():
+    assert cp.format_work_refs(["T148", "T149", "PR #22", "ISSUE-8"], "", {
+        "T148": "받은노트 정리", "T149": "다른 일",
+    }) == "T148 받은노트 정리 · T149 · PR #22 · ISSUE-8"
+    display, _first = cp.work_display_title("새 대화", "T148 작업", task_names={"T148": "받은노트 정리"})
+    assert display == "T148 받은노트 정리"
+    display, _first = cp.work_display_title("T148", "T148 작업", task_names={"T148": "받은노트 정리"})
+    assert display == "T148 받은노트 정리"
+
+
 def test_taskbar_id_mark_group_and_mark_other(monkeypatch, tmp_path):
     import taskbar_id
 
@@ -5865,5 +5923,39 @@ def test_finished_spent_account_opens_new_chat_only(qapp, tmp_path, monkeypatch)
         mgr.windows = {802: {"key": "Profile 2", "folder": "Profile 2", "chat_url": chat2}}
         assert mgr.spent_open_targets() == []
         mgr.windows = {}
+    finally:
+        mgr.close()
+
+
+def test_issue146_bare_number_keeps_its_own_number_and_old_name_does_not_pile_up(qapp, tmp_path, monkeypatch):
+    names = {"T148": "받은노트 정리", "T149": "이론 넣기"}
+    assert cp.title_description("T148", names) == "" and cp.title_description("T142 · T135", names) == ""
+    assert cp.title_description("T148 받은노트 정리", names) == ""
+    assert cp.title_description("T148 받은노트 정리 · 표 고치기", names) == "표 고치기"
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        scheduled = []
+        monkeypatch.setattr(mgr, "schedule_auto_chat_title", lambda _h, _u, title: scheduled.append(title))
+        monkeypatch.setattr(mgr, "group_of", lambda _key: "옵시디언")
+        monkeypatch.setattr(mgr, "others_work_keys", lambda _key: ())
+        mgr.windows = {81: {"key": "vault", "chat_url": "https://claude.ai/chat/a146"}}
+        board = {"tasks": {k: {"name": v} for k, v in names.items()}, "owners": {}}
+        mgr.task_boards = {"옵시디언": board}
+        other = {"messages": [{"who": "Claude", "text": "T149 는 다음에 합니다."}]}
+        title = ["T148 ✅ - Claude"]
+        monkeypatch.setattr(cp, "win_title", lambda _h: title[0])
+        mgr.cfg["auto_title_mode"] = "hard"
+        mgr.maybe_auto_task_title(81, other)
+        assert scheduled == ["T148 받은노트 정리 ✅"]   # 답에 나온 T149 로 바꾸지 않고 ✅ 도 그대로
+        scheduled.clear()
+        mgr.task_boards = {"옵시디언": {"tasks": {"T148": {}, "T149": {}}, "owners": {}}}
+        mgr.maybe_auto_task_title(81, other)
+        assert scheduled == []   # 이름이 없으면 전처럼 그대로
+        mgr.task_boards = {"옵시디언": board}
+        mgr.cfg["auto_title_mode"] = "always"
+        title[0] = "T148 받은노트 정리 - Claude"
+        mgr.__dict__.pop("_title_seen", None)
+        mgr.maybe_auto_task_title(81, other)
+        assert scheduled and scheduled[-1].startswith("T149 이론 넣기") and "받은노트" not in scheduled[-1]
     finally:
         mgr.close()

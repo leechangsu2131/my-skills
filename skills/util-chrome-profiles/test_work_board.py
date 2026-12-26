@@ -53,7 +53,7 @@ def test_task_tab_rows_merges_history_and_todos_and_sorts():
         "group": "홈페이지",
         "older_done": 2,
         "rows": [
-            {"id": "T59", "title": "수학 수행평가", "status": "진행", "status_head": "진행", "done": False,
+            {"id": "T59", "title": "수학 수행평가", "name": "짧은 시험지 이름", "status": "진행", "status_head": "진행", "done": False,
              "worker": "claude-web-163", "trail": ["claude-web-163"], "merge": None, "last_news": "옛 소식", "locked_by": []},
             {"id": "T53", "title": "도덕 수행평가", "status": "선생님", "status_head": "선생님", "done": False,
              "worker": "claude-web-164", "trail": ["claude-web-164"], "merge": None, "last_news": "", "locked_by": []},
@@ -90,7 +90,8 @@ def test_task_tab_rows_merges_history_and_todos_and_sorts():
     # 같은 T59 작업표+맡김표 → 한 줄, 작업표 제목 + 맡김표 잡은 사람·소식
     t59_rows = [r for r in res["open"] if r["no"] == "T59"]
     assert len(t59_rows) == 1
-    assert t59_rows[0]["title"] == "수학 수행평가"
+    assert t59_rows[0]["title"] == "짧은 시험지 이름"
+    assert "작업표 전체: 수학 수행평가" in t59_rows[0]["tooltip"]
     assert t59_rows[0]["who"] == "163새"
     assert t59_rows[0]["news"] == "시험 통과"
     assert t59_rows[0]["key"] == "Profile 163"
@@ -393,3 +394,15 @@ def test_task_tab_rows_reported_rows_go_to_teacher_sections_and_last_reply_is_no
             "work": {"doing": "T200 작업"}, "last": "PR #300 을 검토해 보니 고칠 것이 없었습니다."}
     assert wb._card_kind_key(card) != "review"
     assert wb._short_who("Edge · 애플 학생") == "E(애플)"
+
+
+def test_issue146_every_section_shows_the_short_name_and_keeps_the_full_text():
+    def h(tid, status):
+        return {"id": tid, "title": f"이름{tid} — 아주 긴 설명", "name": f"이름{tid}", "status": status, "status_head": status}
+    rows = [h("T1", "대기"), h("T2", "제안"), h("T3", "보류"), h("T4", "선생님"), h("T5", "열림")]
+    data = wb.task_tab_rows({"cards": []}, [], {"rows": rows})
+    seen = {r["no"]: r for part in data.values() if isinstance(part, list) for r in part if isinstance(r, dict) and r.get("no")}
+    assert set(seen) == {"T1", "T2", "T3", "T4", "T5"}
+    for no, row in seen.items():
+        assert row["title"] == f"이름{no}" and "긴 설명" not in row["text"]
+        assert "아주 긴 설명" in row["tooltip"] and "아주 긴 설명" in row["assign_title"]

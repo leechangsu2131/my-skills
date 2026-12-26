@@ -32,6 +32,17 @@ def test_parse_and_status():
     assert tb.is_done(t["T40"]["status"])
 
 
+def test_short_task_name_rules_and_parse_keeps_text():
+    assert tb.task_name("**받은노트 정리** — (선생님 요청) 긴 설명") == "받은노트 정리"
+    assert tb.task_name("**받은노트 정리** – 긴 설명") == "받은노트 정리"
+    assert tb.task_name("**받은노트 정리** - 긴 설명") == "받은노트 정리"
+    assert tb.task_name("**자동 검사**: 설명") == ""
+    assert tb.task_name("**" + "가" * 21 + "** — 설명") == ""
+    raw = "**받은노트 정리** — (요청) 긴 설명"
+    task = tb.parse_tasks(f"| 번호 | 할 일 | 상태 |\n|---|---|---|\n| T148 | {raw} | 열림 |") ["T148"]
+    assert task["text"] == raw and task["name"] == "받은노트 정리"
+
+
 def test_owners():
     o = board()["owners"]
     assert o["T53"] == ["claude-web-164"]
@@ -103,6 +114,20 @@ def test_gdoc_board_from_markdown_export():
     url = "https://docs.google.com/document/d/1uSoI1XOZGX37kZr7Dn_sa4eGL0qhGFKW7_8bG7szf7A/edit?usp=drivesdk"
     assert tb.gdoc_id(url) == "1uSoI1XOZGX37kZr7Dn_sa4eGL0qhGFKW7_8bG7szf7A" == tb.gdoc_id("gdoc:" + tb.gdoc_id(url))
     assert tb.gdoc_id("HomePage") == "" and tb.gdoc_id(r"%USERPROFILE%\Documents\obsidian-vault") == ""
+
+
+def test_gdoc_investment_number_cell_splits_id_and_name():
+    md = "\n".join([
+        "| 번호 | 할 일 | 상태 | 작업자 |", "|---|---|---|---|",
+        "| T11 비중조절 | **비중조절** — 비중 맞추기 | 진행 | claude-web-11 |",
+        "| T11-1 비중조절 | **비중조절** — 세부 작업 | 대기 |   |",
+        "| U1203-1 | **소수점 거래 소급** — 거래 기록 | 진행 | claude-web-12 |",
+        "| P5 | **시트 확인** — 계산 확인 | 대기 |   |",
+    ])
+    tasks = tb.parse_tasks(md)
+    assert set(tasks) == {"T11", "T11-1", "U1203-1", "P5"}
+    assert tasks["T11"]["name"] == tasks["T11-1"]["name"] == "비중조절"
+    assert tasks["U1203-1"]["name"] == "소수점 거래 소급" and tasks["P5"]["name"] == "시트 확인"
 
 
 def test_parse_merge_subject():

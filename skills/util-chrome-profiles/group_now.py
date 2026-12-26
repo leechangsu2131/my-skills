@@ -137,7 +137,7 @@ def job_of(card: dict, board: dict | None, index: dict | None = None) -> tuple[s
     now = str(card.get("task_now") or "")
     tid = now if now in tasks else find_task(refs_in(title), board, index) or find_task(refs_in(first), board, index)
     if tid:
-        return tid, topic(tasks[tid].get("text", "")) or tid
+        return tid, str(tasks[tid].get("name") or topic(tasks[tid].get("text", "")) or tid)
     return "", _cut(plain_title(first or title) or plain_title(title) or first or title, TOPIC_MAX)
 
 

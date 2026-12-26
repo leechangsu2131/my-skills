@@ -54,6 +54,42 @@ def _collect_here():
 
 
 @pytest.fixture(autouse=True)
+def _isolated_chat_text_db(monkeypatch, tmp_path):
+    """본문 모음 시험은 임시 DB만 쓰고 writer·대기 줄·콜백을 다음 시험에 넘기지 않는다."""
+    try:
+        import chat_text
+    except Exception:
+        yield
+        return
+    chat_text.flush(2.0)
+    chat_text.set_callbacks()
+    def stop_writer():
+        thread = chat_text._writer
+        if thread and thread.is_alive():
+            chat_text._queue.put(None)
+            thread.join(2.0)
+        chat_text._writer = None
+        chat_text._pending = 0
+        chat_text._idle.set()
+    while True:
+        try:
+            chat_text._queue.get_nowait()
+        except chat_text.queue.Empty:
+            break
+    stop_writer()
+    monkeypatch.setattr(chat_text, "DB_PATH", tmp_path / "chat_text.sqlite3")
+    yield
+    chat_text.flush(2.0)
+    chat_text.set_callbacks()
+    stop_writer()
+    while True:
+        try:
+            chat_text._queue.get_nowait()
+        except chat_text.queue.Empty:
+            break
+
+
+@pytest.fixture(autouse=True)
 def _no_real_automation_log(monkeypatch, tmp_path, request):
     import state_log
     monkeypatch.setattr(state_log, "state_dir", lambda: tmp_path / "state")   # 상태 기록도 시험 폴더에(ISSUE-064)

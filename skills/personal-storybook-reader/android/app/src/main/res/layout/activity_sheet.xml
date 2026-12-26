@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+
+    <!-- 찍기 -->
+    <LinearLayout android:id="@+id/shooting" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp">
+        <TextView android:id="@+id/shootHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:minHeight="48dp" android:text="@string/sheet_guide" android:textSize="18sp" />
+        <androidx.camera.view.PreviewView android:id="@+id/preview" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+        <Button android:id="@+id/take" android:layout_width="match_parent" android:layout_height="72dp" android:enabled="false" android:text="@string/sheet_take" android:textSize="20sp" />
+    </LinearLayout>
+
+    <!-- 찾은 표지 확인 -->
+    <LinearLayout android:id="@+id/checking" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp" android:visibility="gone">
+        <TextView android:id="@+id/checkHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:minHeight="48dp" android:textSize="16sp" />
+        <com.mystorybook.reader.SheetPhotoView android:id="@+id/photo" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+            <Button android:id="@+id/retake" android:layout_width="0dp" android:layout_height="72dp" android:layout_weight="1" android:text="@string/retake" />
+            <Button android:id="@+id/keep" android:layout_width="0dp" android:layout_height="72dp" android:layout_weight="1" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 담은 뒤 -->
+    <LinearLayout android:id="@+id/saved" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical" android:padding="16dp" android:visibility="gone">
+        <TextView android:id="@+id/savedText" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:paddingVertical="24dp" android:textSize="20sp" />
+        <Button android:id="@+id/more" android:layout_width="match_parent" android:layout_height="72dp" android:text="@string/sheet_more" android:textSize="20sp" />
+        <Button android:id="@+id/startNaming" android:layout_width="match_parent" android:layout_height="72dp" android:text="@string/sheet_name" android:textSize="20sp" />
+        <Button android:id="@+id/done" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/sheet_back" />
+    </LinearLayout>
+
+    <!-- 이름 붙이기 -->
+    <LinearLayout android:id="@+id/naming" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp" android:visibility="gone">
+        <TextView android:id="@+id/left" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="16sp" />
+        <ImageView android:id="@+id/cover" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="3" android:scaleType="fitCenter" android:contentDescription="@string/sheet_cover" />
+        <TextView android:id="@+id/nameHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textSize="16sp" />
+        <Button android:id="@+id/addToKnown" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone" />
+        <EditText android:id="@+id/search" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/search_hint" android:inputType="text" android:imeOptions="flagNoExtractUi" android:importantForAutofill="no" />
+        <TextView android:id="@+id/nothing" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="16sp" android:visibility="gone" />
+        <ListView android:id="@+id/books" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="2" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+            <Button android:id="@+id/later" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/sheet_later" />
+            <Button android:id="@+id/drop" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/sheet_drop" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <ProgressBar android:id="@+id/busy" android:layout_width="72dp" android:layout_height="72dp" android:layout_gravity="center" android:visibility="gone" />
+</FrameLayout>

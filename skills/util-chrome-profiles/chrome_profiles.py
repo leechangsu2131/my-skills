@@ -3121,6 +3121,8 @@ def attached_names(hwnd: int, names: list[str]) -> list[str]:
 NOT_FRONT = "창을 앞으로 가져오지 못함"   # 글을 넣기 전 — 관리자 권한 창이 앞에 있을 때 등
 INTERRUPTED = "보내는 중에 다른 창으로 넘어감 · 글은 안 넣음"   # 엔터 전에 멈춘 것이 분명할 때만(ISSUE-207)
 _typing_interrupted: dict[int, bool] = {}      # 창 → 마지막 type_and_send 가 글을 넣기 전에 앞 창이 바뀌어 멈췄나
+_typing_why: dict[int, str] = {}               # 창 → 마지막 type_and_send 가 실패한 까닭(ISSUE-270)
+CARD_TEXT_LEN = 1000   # 이보다 긴 글은 claude.ai 가 칸 대신 첨부 카드로 바꿀 수 있다(ISSUE-215)
 _attached_at: dict[tuple[int, str], int] = {}  # (창, 경로) → 우리가 붙인 파일의 수정 시각 — 다시 보낼 때 두 번 안 붙이게
 
 
@@ -3165,36 +3167,62 @@ def attach_files(hwnd: int, control, files: list[str], timeout: float = 90) -> s
 def type_and_send(hwnd: int, control, text: str, send: bool = True, files: list[str] | None = None) -> bool:
     """입력칸에 초점 → (files 가 있으면 먼저 첨부) → 칸 안 글을 모두 바꿔(남은 초안 지움) text 붙여넣기 → Enter.
     키마다 맨 앞 창 확인. send=False 면 붙여넣기까지만(사람이 보냄 — 맡기기 ISSUE-048).
-    글을 넣기 전에 앞 창이 바뀌어 멈췄으면 _typing_interrupted 에 남긴다(다시 보내도 두 번 가지 않음, ISSUE-207)."""
-    def stopped() -> bool:
-        _typing_interrupted[hwnd] = win32gui.GetForegroundWindow() != hwnd
+    글을 넣기 전에 앞 창이 바뀌어 멈췄으면 _typing_interrupted 에 남긴다(다시 보내도 두 번 가지 않음, ISSUE-207).
+    글을 붙인 뒤 앞 창이 바뀌었으면 다시 보내지 않고 창을 그대로 둔 채 보내기 단추로 끝낸다(ISSUE-270). 실패한 까닭은 _typing_why."""
+    def failed(why: str, interrupted: bool = False) -> bool:
+        _typing_why[hwnd] = why
+        if interrupted:
+            _typing_interrupted[hwnd] = True
         return False
 
+    left = "붙이기 전에 다른 창으로 넘어감"
     off_ui.wait_free()
     _typing_interrupted.pop(hwnd, None)
+    _typing_why.pop(hwnd, None)
     if files:
         why = attach_files(hwnd, control, files)
         if why:
             automation_log("파일 첨부", [f"실패 — {why}"])
-            return stopped() if why in ("입력칸에 초점을 못 줌", "창이 앞에 없음") else False
+            return failed("파일 첨부", why in ("입력칸에 초점을 못 줌", "창이 앞에 없음") and win32gui.GetForegroundWindow() != hwnd)
     if not focus_input(hwnd, control):
-        return stopped()
+        if win32gui.GetForegroundWindow() != hwnd:
+            return failed(left, True)
+        time.sleep(0.3)   # 창은 앞에 있는데 초점만 못 줌 — 아직 아무것도 안 넣었으니 한 번 더
+        if not focus_input(hwnd, control):
+            away = win32gui.GetForegroundWindow() != hwnd
+            return failed(left if away else "입력칸에 초점을 못 줌", away)
     set_clipboard(text)
     if win32gui.GetForegroundWindow() != hwnd:
-        return stopped()
+        return failed(left, True)
+    cards = shown_count(hwnd, shell_result.compact(text)[:12]) if len(text) > CARD_TEXT_LEN else None
+    if cards is not None and win32gui.GetForegroundWindow() != hwnd:   # 세는 동안 넘어갔을 수 있다
+        return failed(left, True)
     press_keys([win32con.VK_CONTROL], ord("A"))   # 입력칸 안만 선택된다(초점이 칸에 있음)
     time.sleep(0.1)
     if win32gui.GetForegroundWindow() != hwnd:
-        return stopped()
+        return failed(left, True)
     press_ctrl_v()
     time.sleep(0.6)
-    if win32gui.GetForegroundWindow() != hwnd:
-        return False
+    if win32gui.GetForegroundWindow() != hwnd:   # 글이 칸에 남아 선생님이 직접 보내실 수 있다 — 다시 보내면 두 번 간다
+        state = pasted_state(hwnd, text, cards)
+        if state == "empty":
+            return failed(left, True)
+        if state != "there":
+            return failed("붙인 뒤 다른 창으로 넘어감 · 들어갔는지 모름")
+        if not send:
+            return True
+        why = send_by_button(hwnd)
+        if why:
+            return failed(f"붙인 뒤 다른 창으로 넘어감 · {why}")
+        for key in [k for k in _attached_at if k[0] == hwnd]:
+            _attached_at.pop(key, None)
+        confirm_signal(270, "앞 창이 바뀌어도 단추로 보냄", cooldown=0)
+        return True
     if send:
         for key in [k for k in _attached_at if k[0] == hwnd]:   # 이제 보내니 다음 글에는 새로 붙인다
             _attached_at.pop(key, None)
         press_keys([], win32con.VK_RETURN)
-        return confirm_sent(hwnd)
+        return confirm_sent(hwnd) or failed("보내기 단추가 남음(글은 칸에 있음)")
     return True
 
 
@@ -3206,6 +3234,22 @@ def shown_count(hwnd: int, head: str) -> int:
                    for c in uia_fast.read_controls(auto.ControlFromHandle(hwnd), 60) if c.Name)
     except Exception:
         return 0
+
+
+def pasted_state(hwnd: int, text: str, cards: int | None) -> str:
+    """붙인 글이 칸에 있나 — 'there' · 'empty'(안 들어감) · 'unknown'. cards 는 붙이기 전 첨부 카드 수(짧은 글은 None).
+    긴 글은 카드로 바뀌었는데 못 읽은 것일 수 있어 'empty' 라고 하지 않는다(다시 보내면 두 번 간다, ISSUE-270)."""
+    plain = shell_result.compact(text.replace("`", ""))
+    draft = None
+    for _ in range(8):
+        time.sleep(0.3)
+        draft = read_input_draft(hwnd)
+        got = shell_result.compact((draft or "").replace("`", ""))
+        if got and got.startswith(plain[:12]) and plain[-40:] in got:
+            return "there"
+        if cards is not None and shown_count(hwnd, shell_result.compact(text)[:12]) > cards:
+            return "there"
+    return "empty" if draft == "" and cards is None else "unknown"
 
 
 def append_to_input(hwnd: int, control, text: str) -> bool:
@@ -3252,17 +3296,34 @@ def unsent_send_button(hwnd: int):
 
 def confirm_sent(hwnd: int, wait: float = 1.5) -> bool:
     """Enter 뒤 정말 보내졌나 — 긴 글은 붙여넣기를 처리하는 동안 Enter 가 먹히지 않아 글만 남은 일(12-14 167, ISSUE-104).
-    보내기 단추가 남아 있으면 그 단추를 한 번 누르고(Invoke — 창을 앞으로 안 가져옴), 그래도 남으면 실패."""
+    보내기 단추가 남아 있으면 그 단추를 한 번 누르고(Invoke — 창을 앞으로 안 가져옴), 6초 동안 안 사라지면 실패."""
     time.sleep(wait)
     button = unsent_send_button(hwnd)
-    if button is None:
-        return True
+    return button is None or _press_send(hwnd, button)
+
+
+def _press_send(hwnd: int, button) -> bool:
+    """보내기 단추를 한 번만 누르고 사라지는지 6초까지 본다."""
     try:
         button.GetInvokePattern().Invoke()
     except Exception:
-        return False
-    time.sleep(wait)
-    return unsent_send_button(hwnd) is None
+        pass   # 그사이 보내져 단추가 없어진 것일 수 있다 — 거짓 실패는 같은 일을 두 번 시키게 하니 더 본다
+    for _ in range(12):
+        time.sleep(0.5)
+        if unsent_send_button(hwnd) is None:
+            return True
+    return False
+
+
+def send_by_button(hwnd: int) -> str:
+    """창을 앞으로 안 꺼내고 보내기 단추로 보낸다. '' = 보냄, 아니면 까닭(ISSUE-270)."""
+    for _ in range(5):
+        button = unsent_send_button(hwnd)
+        if button is not None:
+            return "" if _press_send(hwnd, button) else "보내기 단추가 남음"
+        time.sleep(0.5)
+    # 단추가 없는데 방금 있던 글도 없으면 선생님이 직접 보내신 것. 단추를 못 읽은 것(None)만으로는 보냈다고 하지 않는다
+    return "" if read_input_draft(hwnd) == "" else "보내기 단추를 못 찾음"
 
 
 def focus_in_browser_ui(hwnd: int) -> bool:
@@ -14244,11 +14305,13 @@ class Manager(QMainWindow):
                 return False, NOT_FRONT
             hit = find_input(hwnd)
             if not hit:
-                return False, "입력칸에 못 넣음"
+                return False, "입력칸에 못 넣음 · 입력칸을 못 찾음"
+            _typing_why.pop(hwnd, None)
             if not type_and_send(hwnd, hit[0], text, send=send, files=files):
                 if _typing_interrupted.get(hwnd):
                     return False, INTERRUPTED
-                return False, "입력칸에 못 넣음" + (" (파일 첨부 — automation.log '파일 첨부')" if files else "")
+                why = _typing_why.get(hwnd)
+                return False, "입력칸에 못 넣음" + (f" · {why}" if why else "")
             return True, ""
         ok, err = self._in_claude_tab_off_ui(hwnd, go)
         self._note_hands("답 보내는", hwnd)
@@ -15070,11 +15133,13 @@ class Manager(QMainWindow):
                     hit = find_input(hwnd)
                 if not hit:
                     return url, f"프로젝트 입력칸을 못 찾음({(page_url(hwnd) or '')[:60]})"
+                _typing_why.pop(hwnd, None)
                 if type_and_send(hwnd, hit[0], message, send=send, files=files):
                     return url, ""
                 if _typing_interrupted.get(hwnd):
                     return url, INTERRUPTED
-                return url, "프로젝트 입력칸에 글을 못 넣음" + (" (파일 첨부 — automation.log '파일 첨부')" if files else "")
+                why = _typing_why.get(hwnd)
+                return url, "프로젝트 입력칸에 글을 못 넣음" + (f" · {why}" if why else "")
             finally:
                 try:
                     if old_clip is not None:

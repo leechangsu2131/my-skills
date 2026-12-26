@@ -391,6 +391,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return false;
     }
 
-    window.WorkspaceLounge = { render, handleClick, stop: stopPolling };
+    window.WorkspaceLounge = { render, handleClick, stop: stopPolling, hasDraft: () => draft.trim() !== '' };   // 새 판이 저절로 바뀌며 잃지 않게
   })();
 }

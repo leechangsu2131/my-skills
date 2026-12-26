@@ -130,9 +130,9 @@ if (typeof document !== 'undefined' && document.getElementById('updateBtn')) (fu
   const q = s => document.querySelector(s);
   const env = () => ({
     rec: !!rec, unsentAudio: leftRecs.length > 0, saveFailed: saveFailed(), recorderActive, recorderBusy, editing: !!editing, editDirty, savePending: !!pendingSave,
-    analysisAudio: !!q('[data-analysis-preview]:not([hidden])') || !/^(00:00|$)/.test((q('[data-analysis-clock]') || {}).textContent || ''),
+    analysisAudio: !!(window.WorkspaceAnalysis && window.WorkspaceAnalysis.pending()),   // 다른 탭이라 안 보여도
     dialogOpen: !!q('dialog[open]') || ['catchBox', 'replaceBox'].some(id => $(id).style.display && $(id).style.display !== 'none'),
-    unsavedText: suUnsaved(typed),
+    unsavedText: suUnsaved(typed) || !!(window.WorkspaceLounge && window.WorkspaceLounge.hasDraft()),
     timerRunning: $('timerStart').textContent === '일시정지' && !/^0{1,2}:00$/.test($('timerDisplay').textContent.trim()),
     listening: !$('noiseStop').disabled || $('voiceCmdBtn').classList.contains('on'),
     playing: [...document.querySelectorAll('audio,video')].some(m => !m.paused),
@@ -203,9 +203,27 @@ if (typeof document !== 'undefined' && document.getElementById('updateBtn')) (fu
     return true;
   }
 
+  // 창 하나만(single.js): 이 창을 닫으면 잃는 것. 없으면 ''
+  window.suKeepReason = () => suBusyReason({ ...env(), idleMs: 1, idleNeed: 0 })
+    || (memoDrafts.size || ($('mentInput') && $('mentInput').value.trim()) ? '저장 안 된 글이 있음' : '');
+
+  // 켜 둔 창을 다시 꺼냄(두 번째 켜기는 이 창을 다시 쓴다, ISSUE-064): 밤새 켜 둔 창이면 오늘로, 서버가 새로 켜졌으면 60초 안 기다리고 새 판으로
+  let shownToday = iso(new Date());
+  async function onFocus() {
+    if (restarting || window.sgCovered || !S || window.suKeepReason()) return;
+    const today = iso(new Date());
+    if (shownToday !== today) {
+      const wasToday = S.date === shownToday;
+      shownToday = today;
+      if (wasToday) $('todayBtn').click();   // 다른 날을 보고 계셨으면 그대로
+    }
+    if (await check() && latest.boot !== base.boot && !window.suKeepReason()) await reload();
+  }
+  window.addEventListener('focus', onFocus);
+
   async function tick() {
     try {
-      if (!restarting && await check()) {
+      if (!restarting && !window.sgCovered && await check()) {
         const act = suDecide(latest, suBusyReason(env()), base);
         if (act === 'restart') await restart(false);
         else if (act === 'reload') await reload();

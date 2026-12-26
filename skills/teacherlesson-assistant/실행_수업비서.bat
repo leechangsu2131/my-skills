@@ -16,4 +16,4 @@ rem 단원 개관 자동 갱신(12시간에 한 번, 실패해도 계속)
 rem 오늘 수업 중 흐름이 없는 차시만 뒤에서 자동 준비(Gemini, 서버가 뜰 때까지 30초 기다림, 실패해도 계속)
 start "수업 준비" /min cmd /c "timeout /t 30 /nobreak >nul & %PY% prepare_lessons.py --date today"
 %PY% assistant_server.py --open
-pause
+if errorlevel 1 pause

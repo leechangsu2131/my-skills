@@ -56,6 +56,12 @@ def test_check_catches_made_up_quotes_and_lazy_none():
     assert n == 2 and len(bad) == 3
 
 
+def test_check_warns_when_one_sentence_props_up_many_rows():
+    rows = "\n".join(f"| {i} | [[책]] | 거래량이 터지면 본다 | 책 | docs/a.md | 손절은 적어 둔다 | 일부만 |  | 억지 {i} |" for i in range(3))
+    bad, look, _ = v.check_table(HEAD + rows, NOTE, DOC, cover="1. [[시장이 고점인지]]\n2. https://youtu.be/abcdefgh\n")
+    assert not bad and len(look) == 1 and "3번" in look[0]
+
+
 def test_check_points_to_hits_and_missing_lines():
     row = "| 2 | [[책]] | 거래량이 터지면 본다 | 책 |  |  | 없음 | 거래량, 급등, 손절 | 없음 |"
     bad, look, _ = v.check_table(HEAD + row, NOTE, DOC, cover=NOTE["책"])

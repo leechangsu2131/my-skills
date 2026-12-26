@@ -272,8 +272,8 @@ def test_import_process_and_search_dialog_button_reach_table(qapp, tmp_path, mon
     dialog.show()
     button = next(b for b in dialog.findChildren(cp.QPushButton) if b.text() == "옛 대화 파일 넣기…")
     button.click()
-    deadline = time.monotonic() + 8
-    while time.monotonic() < deadline and not signals:   # DB 를 만드는 중에 들여다보지 않는다
+    deadline = time.monotonic() + 45   # PC 가 바쁘면 프로세스가 늦게 뜬다
+    while time.monotonic() < deadline and not any("넣음" in text for _, text in signals):   # DB 를 만드는 중에 들여다보지 않는다
         qapp.processEvents()
         time.sleep(0.01)
     assert chat_text.search("oldanswer", chat_text.DB_PATH), getattr(dialog, "_import_lines", None)

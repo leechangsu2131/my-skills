@@ -1810,10 +1810,12 @@ def _work_refs_of_tail(tail: str) -> tuple[str, ...]:
     return tuple(picked)
 
 
-def format_work_refs(refs: list[str], text: str = "") -> str:
+def format_work_refs(refs: list[str], text: str = "", task_names: dict[str, str] | None = None) -> str:
     """뽑은 작업 번호 목록을 작업 칸·제목용 짧은 글('#293 검토 · #294 · ISSUE-017')로 만든다."""
     tail = (text or "")[-1200:]
     parts: list[str] = []
+    named = False
+    names = {str(k).upper(): str(v).strip() for k, v in (task_names or {}).items() if str(v).strip()}
     for ref in refs:
         if ref.startswith("#"):
             num = re.escape(ref[1:])
@@ -1825,11 +1827,24 @@ def format_work_refs(refs: list[str], text: str = "") -> str:
             if m and re.search(rf"MR\s*!?\s*{re.escape(m.group(1))}\s*검토\b", tail, re.I):
                 parts.append(f"{ref} 검토")
                 continue
-        parts.append(ref)
+        name = names.get(ref.upper()) if not named else ""
+        parts.append(f"{ref} {name}" if name else ref)
+        named = named or bool(name)
     return " · ".join(parts)
 
 
 _TITLE_DONE_SUFFIX = " ✅"
+
+
+def title_description(title: str, task_names: dict[str, str] | None = None) -> str:
+    """제목에서 작업 번호와 매니저가 붙인 작업 이름을 뺀 나머지 글. 번호만 있는 제목이면 ""(ISSUE-146).
+    이름을 안 빼면 다음 일로 넘어갈 때 'T149 이론 넣기 · 받은노트 정리' 처럼 앞 일 이름이 남는다."""
+    rest = title or ""
+    for ref in latest_work_refs(rest):
+        name = (task_names or {}).get(ref.upper())
+        if name:
+            rest = re.sub(rf"(?<![A-Za-z0-9]){re.escape(ref)}\s+{re.escape(name)}(?!\w)", ref, rest, flags=re.I)
+    return re.sub(r"[ ·|]+", " ", _WORK_REF_RE.sub("", rest)).strip(" .·|-")
 
 
 def _title_has_done(title: str) -> bool:
@@ -1901,7 +1916,7 @@ def reply_mark(text: str) -> str:
 
 
 def work_display_title(chat_title: str, reply_text: str, done_keys: set | None = None,
-                       other_keys: set | None = None) -> tuple[str, str]:
+                       other_keys: set | None = None, task_names: dict[str, str] | None = None) -> tuple[str, str]:
     """대화 제목 번호와 최근 답 번호가 다르면 최근 번호 중심으로 바꾼 글과 '처음 일' 원래 제목을 돌려준다.
     done_keys(작업표에서 끝난 번호 `_work_ref_key`)는 다른 번호가 함께 있으면 뺀다 — 끝난 T20 이 'T20 · T88' 로 되살아남(ISSUE-172).
     other_keys(다른 작업자가 맡은 번호)는 늘 뺀다 — 'T159 는 165 에게 맡깁니다' 라고 쓴 189 가 T159 로 보임(ISSUE-199)."""
@@ -1913,8 +1928,10 @@ def work_display_title(chat_title: str, reply_text: str, done_keys: set | None =
     title_keys = {_work_ref_key(r) for r in latest_work_refs(chat_title)}
     reply_keys = [_work_ref_key(r) for r in refs]
     if title_keys and all(k in title_keys for k in reply_keys):
+        if len(refs) == 1 and chat_title.strip().casefold() == refs[0].casefold() and (task_names or {}).get(refs[0].upper()):
+            return format_work_refs(refs, reply_text, task_names), ""
         return chat_title, ""
-    display = format_work_refs(refs, reply_text)
+    display = format_work_refs(refs, reply_text, task_names)
     return display, (chat_title if chat_title and display != chat_title else "")
 
 
@@ -12994,6 +13011,20 @@ class Manager(QMainWindow):
             hit = cache[group] = (board, group_now.merge_index(board), group_now.merged_refs(board))
         return hit
 
+    def board_task_names(self, group: str | None) -> dict[str, str]:
+        """이미 읽은 해당 그룹 작업표에서만 번호→짧은 이름을 만든다(그룹 간 같은 번호 혼동 방지)."""
+        board = (getattr(self, "task_boards", None) or {}).get(group) if group else None
+        if not board or board.get("error"):
+            return {}
+        cache = self.__dict__.setdefault("_board_names_cache", {})
+        hit = cache.get(group)
+        version = getattr(self, "task_boards_ver", 0)
+        if not hit or hit[0] is not board or hit[1] != version:
+            hit = (board, version, {str(tid).upper(): str((task or {}).get("name") or "")
+                                    for tid, task in (board.get("tasks") or {}).items() if (task or {}).get("name")})
+            cache[group] = hit
+        return hit[2]
+
     def add_group_now(self, group: str, cards: list[dict], todo: list[dict]) -> list[dict]:
         """카드마다 하는 일 이름(job)을 적고, 그룹이 지금 하는 일 줄을 만든다(ISSUE-232). 할 일의 ❓ 줄에는 무엇을 묻는지."""
         board, index, _merged = self.board_index(group)
@@ -13066,6 +13097,8 @@ class Manager(QMainWindow):
             for c in cards:
                 c["tasks"] = [task_board.task_label(t) for t in task_board.worker_tasks(board, c["worker"], c["name"])]
                 c["task_now"] = task_board.current_task(board, c["worker"], c["name"])   # 세로줄 이름 맨 앞(ISSUE-199)
+                c["task_now_label"] = (f"{c['task_now']} {board['tasks'][c['task_now']].get('name')}"
+                                        if c["task_now"] and board["tasks"].get(c["task_now"], {}).get("name") else c["task_now"])
                 if c["task_now"]:   # 작업표에서 잡고 있는 일이 있으면 끝난 계정이 아니다(ISSUE-229)
                     c["fresh"] = False
         if not items:
@@ -13873,7 +13906,8 @@ class Manager(QMainWindow):
             kind_note = " · ".join(x for x in (kind_note, f"👁 보는 중: {other['viewing'][:30]}") if x)
         reply_text = last_reply_text((reply or {}).get("chat")) if not other else ""
         done_keys = self.done_work_keys(group_name or self.group_of(key))
-        display_title, first_title = (work_display_title(chat_title, reply_text, done_keys, self.others_work_keys(key))
+        display_title, first_title = (work_display_title(chat_title, reply_text, done_keys, self.others_work_keys(key),
+                                                        self.board_task_names(group_name or self.group_of(key)))
                                       if (not other and reply_text) else (chat_title, ""))
         ask_text = ask_short = ""
         if kind == "ask" and status == "내 답 필요" and reply_text:
@@ -15156,6 +15190,11 @@ class Manager(QMainWindow):
                 else:
                     self.cfg.setdefault("auto_title_done", {})[u] = True
                 confirm_signal(130, f"대화 제목 자동 변경: {ref_sig or '표시'} (길이 {len(title)})")
+                names = self.board_task_names(self.group_of(self.windows.get(hwnd, {}).get("key", "")))
+                first_ref = next((ref for ref in latest_work_refs(title) if names.get(ref.upper())), "")
+                task_name = names.get(first_ref.upper())
+                if task_name and re.search(rf"(?<!\w){re.escape(first_ref)}\s+{re.escape(task_name)}(?!\w)", title):
+                    confirm_signal(146, f"대화 이름에 작업 이름 붙임: {first_ref} {task_name}", cooldown=0)
                 automation_log("자동 제목 변경", [f"성공 {self.label(hwnd)} → {title}"])
             if manual and (chat_url.get("u") or url):
                 u = extract_chat_url(chat_url.get("u") or url) or (chat_url.get("u") or url)
@@ -15265,7 +15304,7 @@ class Manager(QMainWindow):
             reply_text = last_reply_text((reply or {}).get("chat"))
             if reply_text:
                 display_title, first_title = work_display_title(title, reply_text, self.done_work_keys(self.group_of(key)),
-                                                                self.others_work_keys(key))
+                                                                self.others_work_keys(key), self.board_task_names(self.group_of(key)))
                 r_status = (reply or {}).get("status")
                 if r_status == "내 답 필요":
                     ask_text = self.ask_or_checked(last_reply_full((reply or {}).get("chat")) or reply_text, 240)
@@ -15740,7 +15779,9 @@ class Manager(QMainWindow):
         if not done_mismatch:
             if isinstance(prev_done, str) and refs and prev_has_done == want_done:
                 prev_keys = {_work_ref_key(r) for r in latest_work_refs(prev_done)}
-                if prev_keys and all(_work_ref_key(r) in prev_keys for r in refs):
+                if prev_keys and all(_work_ref_key(r) in prev_keys for r in refs) \
+                        and not (current and latest_work_refs(current) and not title_description(_strip_title_done(current))
+                                 and _strip_title_done(current) != _strip_title_done(title)):   # 번호만인 제목에 이름 붙이기(ISSUE-146)
                     return
             elif isinstance(prev_done, str) and not refs and prev_has_done == want_done and prev_done == ("✅" if want_done else ""):
                 return
@@ -15815,12 +15856,18 @@ class Manager(QMainWindow):
         cur_base = _strip_title_done(current)
         others = self.others_work_keys(self.windows[hwnd]["key"]) if hwnd in self.windows else ()   # 남이 맡은 번호로 이름 짓지 않음(ISSUE-199)
         refs = [r for r in latest_work_refs(last_text) if _work_ref_key(r) not in others]
+        group_names: dict[str, str] = {}
         if mode == "hard":
-            if not refs or re.search(r"(?:\bT\d+\b|\bMR\s*!?\s*\d+\b|\bPR\s*#?\s*\d+\b|\bISSUE-\d+\b)", cur_base, re.I):
+            group_names = self.board_task_names(self.group_of(self.windows.get(hwnd, {}).get("key", "")))
+            title_refs = latest_work_refs(cur_base)
+            if title_refs:   # 번호가 있으면 그대로. 번호뿐일 때만 그 번호의 이름을 붙인다(답에 나온 다른 번호로 바꾸지 않음, ISSUE-146)
+                if not title_description(cur_base) and any(group_names.get(r.upper()) for r in title_refs):
+                    self.schedule_auto_chat_title(hwnd, url, _apply_title_done(
+                        format_work_refs(title_refs, "", group_names), cur_has_done))
                 return
-            if cur_base.casefold() not in defaults and len(cur_base) > 6:
+            if not refs or (cur_base.casefold() not in defaults and len(cur_base) > 6):
                 return
-            prefix = " · ".join(refs)
+            prefix = format_work_refs(refs, last_text, group_names)
             target = prefix if cur_base.casefold() in defaults else f"{prefix} · {cur_base}"
             if target != current:
                 self.schedule_auto_chat_title(hwnd, url, target)
@@ -15829,6 +15876,10 @@ class Manager(QMainWindow):
             if done_val is None:
                 marker = extract_task_title(msgs)
                 if marker:
+                    marker_refs = latest_work_refs(marker)
+                    if marker_refs:
+                        group_names = self.board_task_names(self.group_of(self.windows.get(hwnd, {}).get("key", "")))
+                        marker = format_work_refs(marker_refs, last_text, group_names)
                     if re.match(r"^(?:T\d+|MR\s*!?\s*\d+|PR\s*#?\s*\d+)\b", cur_base, re.I):
                         ref_sig = " · ".join(latest_work_refs(cur_base))
                         if is_finished and not cur_has_done:
@@ -15849,13 +15900,22 @@ class Manager(QMainWindow):
             elif not is_finished and cur_base and cur_has_done:
                 self.schedule_auto_chat_title(hwnd, url, cur_base)
             return
+        group_names = self.board_task_names(self.group_of(self.windows.get(hwnd, {}).get("key", "")))
         reply_keys = [_work_ref_key(r) for r in refs]
         title_refs = latest_work_refs(cur_base)
         title_keys = {_work_ref_key(r) for r in title_refs}
+        if (mode in ("hard", "always") and len(title_refs) == 1
+                and cur_base.strip().casefold() == title_refs[0].casefold()
+                and title_refs[0].upper() in group_names
+                and any(_work_ref_key(r) == _work_ref_key(title_refs[0]) for r in refs)):
+            named_title = format_work_refs([title_refs[0]], last_text, group_names)
+            target = _apply_title_done(named_title, is_finished)
+            if target != current:
+                self.schedule_auto_chat_title(hwnd, url, target)
+            return
         if mode == "always" and refs and title_refs and not set(reply_keys).issubset(title_keys):
-            description = _WORK_REF_RE.sub("", cur_base)
-            description = re.sub(r"[ ·|]+", " ", description).strip(" .·|-")
-            formatted = format_work_refs(refs, last_text)
+            description = title_description(cur_base, group_names)
+            formatted = format_work_refs(refs, last_text, group_names)
             base = f"{formatted} · {description}" if description else formatted
             target = _apply_title_done(base, is_finished)
             if target != current:
@@ -15874,9 +15934,14 @@ class Manager(QMainWindow):
                 self.save()
                 return
             if all(k[0] in ("T", "MR", "PR") for k in reply_keys) and len(reply_keys) <= 2 and not any(r.startswith("#") for r in refs):
-                marker = extract_task_title(msgs) or format_work_refs(refs, last_text)
+                marker = extract_task_title(msgs)
+                marker_refs = latest_work_refs(marker or "")
+                if marker_refs:
+                    marker = format_work_refs(marker_refs, last_text, group_names)
+                else:
+                    marker = marker or format_work_refs(refs, last_text, group_names)
             else:
-                marker = format_work_refs(refs, last_text)
+                marker = format_work_refs(refs, last_text, group_names)
             target = _apply_title_done(f"{marker} {cur_base}".strip(), is_finished)
             if target:
                 self.schedule_auto_chat_title(hwnd, url, target)
@@ -15899,9 +15964,8 @@ class Manager(QMainWindow):
         if refs_match:
             target = _apply_title_done(cur_base, is_finished)
         else:
-            formatted = format_work_refs(refs, last_text)
-            description = _WORK_REF_RE.sub("", cur_base)
-            description = re.sub(r"[ ·|]+", " ", description).strip(" .·|-")
+            formatted = format_work_refs(refs, last_text, group_names)
+            description = title_description(cur_base, group_names)
             base = f"{formatted} · {description}" if description else formatted
             target = _apply_title_done(base, is_finished)
         if target and target != current:

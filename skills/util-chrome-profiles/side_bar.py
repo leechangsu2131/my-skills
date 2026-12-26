@@ -114,8 +114,11 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
         when = card.get("pause") or note
         hour = resume_hour(when) or ("풀림" if card.get("can_resume") else "")   # 닫힌 채 풀린 계정이 그냥 ⏸ 면 아직 소진인 줄 안다(ISSUE-243)
         task = closed_title or card.get("chat_title") or recent_title or task or when   # 멈춘 대화 제목, 시각은 이름 옆에 작게
-    now = "" if job and card.get("chat_title") else str(card.get("task_now") or "")   # 작업표에서 잡고 있는 일 — 대화 제목만으로는 무엇을 하는지 모름(ISSUE-199)
-    if now and not re.search(rf"(?<![A-Za-z0-9]){re.escape(now)}(?![0-9])", str(task), re.I):
+    now = "" if job and card.get("chat_title") else str(card.get("task_now_label") or card.get("task_now") or "")   # 작업표에서 잡고 있는 일 — 대화 제목만으로는 무엇을 하는지 모름(ISSUE-199)
+    now_id = str(card.get("task_now") or "")
+    if now and str(task).strip().casefold() == now_id.casefold():
+        task = now
+    elif now and not re.search(rf"(?<![A-Za-z0-9]){re.escape(now_id)}(?![0-9])", str(task), re.I):   # 번호가 이미 보이면 두 번 적지 않는다
         task = f"{now} · {task}" if task else now
     task = " ".join(str(task).split())[:46]
     text = f"🆕 {who} · 새 일 받기" if card.get("fresh") else f"{icon} " + " · ".join(x for x in (who, task) if x)

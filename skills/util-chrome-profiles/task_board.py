@@ -16,7 +16,7 @@ from pathlib import Path
 TASK_FILES = ("docs/TASKS.md", "TASKS.md", "collab/TASKS.md", "reports/작업관리/TASKS.md")   # 마지막: 옵시디언 보관함
 WORKLOG_DIRS = ("docs/worklog/", "collab/logs/", "reports/작업관리/worklog/")
 DONE_HEADS = ("완료", "합쳐짐", "병합", "그만둠", "취소", "끝")   # 상태 칸 첫 낱말이 이것이면 끝난 일
-ROW = re.compile(r"^\|\s*([A-Z]{1,2}\d+(?:-\d+)?)\s*\|(.*)\|\s*$")   # T59, P3, U1203-1(투자 작업판)
+ROW = re.compile(r"^\|\s*([A-Z]{1,2}\d+(?:-\d+)?(?:\s+[^|]+)?)\s*\|(.*)\|\s*$")   # T59, P3, U1203-1(투자 작업판)
 GDOC = re.compile(r"(?:^gdoc:|docs\.google\.com/document/d/)([\w-]{20,})")
 MD_ESCAPE = re.compile(r"\\([\\_\[\]!~&*#`>+=.(){}-])")
 TAG = re.compile(r"^\[([^\]\s]{2,60})\]\s*(.*)$")
@@ -51,6 +51,13 @@ _WL_COLON_RE = re.compile(r"^([^:\s]+)\s*:\s*(.+)$")
 _WL_DATE_PREFIX_RE = re.compile(r"^\d{4}-")
 _WL_HEAD_SPLIT_RE = re.compile(r"\s+[—-]\s+|\s*\(")
 _WL_TID_RE = re.compile(r"\b([A-Z]{1,2}\d+(?:-\d+)?)\b", re.I)
+TASK_NAME_RE = re.compile(r"^\s*\*\*([^*\n]{1,20})\*\*\s*[—–-]\s*")
+
+
+def task_name(text: str) -> str:
+    """할 일 칸이 '**이름** —'·'**이름** –'·'**이름** -'으로 시작할 때만 이름을 돌려준다."""
+    m = TASK_NAME_RE.match(str(text or ""))
+    return m.group(1).strip() if m and m.group(1).strip() else ""
 
 
 def status_head(status: str) -> str:
@@ -125,8 +132,14 @@ def parse_tasks(md: str) -> dict[str, dict]:
         status = cells[status_at] if status_at is not None and 0 < status_at < len(cells) else (cells[-1] if len(cells) > 1 else "")
         worker = cells[worker_at] if worker_at is not None and 0 < worker_at < len(cells) else ""
         grade = _status_grade(status) or section_grade
-        out[m.group(1)] = {"id": m.group(1), "text": cells[0] if cells else "",
-                           "files": cells[1] if len(cells) > 2 else "", "status": status,
+        id_cell = m.group(1).strip()
+        id_parts = id_cell.split(None, 1)
+        task_id = id_parts[0]
+        number_name = id_parts[1].strip() if len(id_parts) > 1 else ""
+        task_text = cells[0] if cells else ""
+        out[task_id] = {"id": task_id, "text": task_text,
+                            "name": number_name if 0 < len(number_name) <= 20 else task_name(task_text),
+                            "files": cells[1] if len(cells) > 2 else "", "status": status,
                            "worker": worker.strip("` ").split(" ")[0] if worker else "",
                            "grade": grade}
     return out
@@ -261,7 +274,7 @@ def task_label(task: dict) -> str:
     """카드에 쓸 짧은 이름: 'T59 수행평가 시험지 올리기 math-3-2-6-perf · 진행'.
     할 일 앞부분(괄호·쌍점 앞, 18자) + 시험 id 처럼 생긴 백틱 이름(낱말-숫자, 파일·경로 아님)."""
     text = task.get("text", "")
-    head = re.split(r"[(:(]", text, maxsplit=1)[0].strip()
+    head = task.get("name") or re.split(r"[(:(]", text, maxsplit=1)[0].strip()
     head = head if len(head) <= 18 else head[:17] + "…"
     code = next((c for c in CODE.findall(text)
                  if "/" not in c and "." not in c and re.search(r"[a-z]-\d", c)), "")
@@ -675,6 +688,7 @@ def task_history(tasks: dict, merges=None, worklog=None, now=None, days: int = 5
         rows.append({
             "id": tid,
             "title": title,
+            "name": str(t.get("name") or ""),
             "status": status,
             "status_head": head,
             "grade": grade,

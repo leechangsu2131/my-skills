@@ -11,6 +11,15 @@ if str(HERE) not in sys.path:
 import confirm_check as cc
 
 
+def test_issue_146_name_signal(tmp_path: Path):
+    (tmp_path / "automation.log").write_text(
+        "[2026-12-26 09:00:00] 대화 이름에 작업 이름 붙임: T148 받은노트 정리 (ISSUE-146)\n",
+        encoding="utf-8",
+    )
+    result = cc.run_checks(tmp_path, issues=[146])[0]
+    assert result.status == cc.STATUS_OK and result.ok_count == 1
+
+
 def test_issue_261_signal(tmp_path: Path):
     (tmp_path / "automation.log").write_text(
         "[2026-12-26 09:00:00] 확인 신호 — 메모리가 모자라 부탁 남은 창도 닫음: 2개 — 할 일은 세로줄에 (ISSUE-261)\n",

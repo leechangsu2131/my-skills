@@ -15183,25 +15183,44 @@ class Manager(QMainWindow):
         for h, st in list(self.windows.items()):
             if h not in paused and not self.front_target(st["key"]):
                 continue
-            reply = self.replies.get(h) or {}
-            slot = self._window_slot_info(h, now)
-            msgs = (reply.get("chat") or {}).get("messages") or []
             if drafts is not None:
                 draft = drafts.get(h)
             else:
                 mark = held.get(h)
-                draft = mark[1] if mark and mark[0] == reply.get("still_since") else ""
-            todo, settled, demand = self._window_todo(h, st["key"], reply, known)
-            info = {
-                "streaming": slot.get("streaming"), "pending_reply": slot.get("pending_reply"), "queued": slot.get("queued") or self.is_resuming(st["key"]),   # 이어서 하는 중인 소진 창을 닫지 않게
-                "draft": draft, "paused": h in paused, "status": reply.get("status"),
-                "last_who": msgs[-1].get("who") if msgs and isinstance(msgs[-1], dict) else None,
-                "since": reply.get("still_since"), "merge_wait": str(self.sid(st["key"]) or "").strip() in waits,
-                "asking": not settled and slot.get("finish_state") == "asking", "todo": todo, "demand": demand,
-                "finish_state": "finished" if settled else slot.get("finish_state"),
-            }
+                draft = mark[1] if mark and mark[0] == (self.replies.get(h) or {}).get("still_since") else ""
+            info = self._window_judge_info(h, st["key"], now, draft=draft, paused=h in paused, waits=waits, known=known)
             out.append((h, *idle_windows.judge(info, now)))
         return out
+
+    def _window_judge_info(self, hwnd: int, key: str, now: float, *, draft: str | None, paused: bool,
+                           waits: set, known: tuple) -> dict:
+        """창 하나 → idle_windows.judge 에 넣는 정보. judge_windows 와 _teacher_hold 가 같이 쓴다."""
+        reply = self.replies.get(hwnd) or {}
+        slot = self._window_slot_info(hwnd, now)
+        msgs = (reply.get("chat") or {}).get("messages") or []
+        todo, settled, demand = self._window_todo(hwnd, key, reply, known)
+        return {
+            "streaming": slot.get("streaming"), "pending_reply": slot.get("pending_reply"), "queued": slot.get("queued") or self.is_resuming(key),   # 이어서 하는 중인 소진 창을 닫지 않게
+            "draft": draft, "paused": paused, "status": reply.get("status"),
+            "last_who": msgs[-1].get("who") if msgs and isinstance(msgs[-1], dict) else None,
+            "since": reply.get("still_since"), "merge_wait": str(self.sid(key) or "").strip() in waits,
+            "asking": not settled and slot.get("finish_state") == "asking", "todo": todo, "demand": demand,
+            "finish_state": "finished" if settled else slot.get("finish_state"),
+        }
+
+    def _teacher_hold(self, hwnd: int) -> str:
+        """이 창에 부탁·물음·합치기 기다림이 남았으면 그 까닭, 아니면 ""(ISSUE-259). '하나씩 이어서'가 방금 답을 받은
+        창에 묻는 것이라 이어서 중 표시(pending_reply·queued)는 보지 않고, 일 그룹이 아닌 창도 본다."""
+        st = self.windows.get(hwnd)
+        if not st or not st.get("key"):
+            return ""
+        now = time.time()
+        known = tuple(sorted((str(k), str(v[0])) for k, v in (self.__dict__.get("_todo_states") or {}).items()))
+        info = self._window_judge_info(hwnd, st["key"], now, draft="", paused=hwnd in self.paused_windows(),
+                                       waits={w["sid"] for w in self.merge_waits()}, known=known)
+        info.update(pending_reply=False, queued=False)
+        close, why = idle_windows.judge(info, now)
+        return why if not close and idle_windows.keeps_for_teacher(why) else ""
 
     def _window_todo(self, hwnd: int, key: str, reply: dict, known: tuple = ()) -> tuple[str, bool, str]:
         """(남은 선생님 할 일 한 줄, 더 물을 것이 없나 — 이미 합쳐졌거나 '했음', 할 일로 못 잡았지만 부탁 같은 줄). 같은 답이면 다시 계산하지 않는다."""
@@ -16116,7 +16135,7 @@ class Manager(QMainWindow):
                 + (("닫을 창: " + ", ".join(self.label(h) for h in idle_hwnds[:12])
                     + (f" 외 {len(idle_hwnds) - 12}개" if len(idle_hwnds) > 12 else "") + "\n\n") if idle_hwnds else "")
                 + "\n".join(lines)
-                + "\n\n1단계 단추 길('계속'·'다시 시도' 등)만 누르고 글자는 입력하지 않습니다. 답이 끝나면 창을 닫고 다음 계정으로 넘어갑니다.")
+                + "\n\n1단계 단추 길('계속'·'다시 시도' 등)만 누르고 글자는 입력하지 않습니다. 답이 끝나면 창을 닫고(부탁·물음이 남은 창은 열어 둠) 다음 계정으로 넘어갑니다.")
             if answer != QMessageBox.StandardButton.Yes:
                 return 0
         if idle_hwnds:
@@ -16179,9 +16198,18 @@ class Manager(QMainWindow):
         if self.one_by_one:
             self.step_one_by_one()
 
-    def _close_one_by_one_window(self, hwnd: int, reason: str, record_spent: bool = False) -> None:
+    def _close_one_by_one_window(self, hwnd: int, reason: str, record_spent: bool = False) -> bool:
+        """닫았으면 True. 부탁·물음이 남은 창은 다시 소진된 것이 아니면 열어 둔다(ISSUE-259)."""
         if hwnd not in self.windows:
-            return
+            return False
+        why = "" if record_spent else self._teacher_hold(hwnd)
+        if why:
+            name = self.short_name(self.sid(self.windows[hwnd]["key"]))
+            automation_log("하나씩 이어서 — 창 열어 둠", [f"{name} — {idle_windows.kind(why)}"])
+            confirm_signal(259, f"하나씩 이어서 — 부탁이 남아 열어 둠: {name}", cooldown=0)
+            if self.one_by_one:
+                self.one_by_one.setdefault("kept", []).append(name)
+            return False
         if record_spent:
             self.note_spent(hwnd)
         else:
@@ -16192,6 +16220,7 @@ class Manager(QMainWindow):
         self.close_now([hwnd])
         if self.one_by_one:
             self.one_by_one["closing"].add(hwnd)
+        return True
 
     def _finish_one_by_one(self, key: str, reason: str) -> None:
         state = self.one_by_one
@@ -16299,9 +16328,11 @@ class Manager(QMainWindow):
 
         if not state["queue"] and not state["active"]:
             total = state["total"]
+            kept = state.get("kept") or []
             self.one_by_one = None
             automation_log("하나씩 이어서 완료", [f"총 {total}개 처리"])
-            self.notify("▶ 하나씩 이어서 완료", f"{total}개 계정을 하나씩 확인했습니다.")
+            self.notify("▶ 하나씩 이어서 완료", f"{total}개 계정을 하나씩 확인했습니다."
+                        + (f" 답할 창 {len(kept)}개는 열어 두었습니다: {', '.join(kept)}" if kept else ""))
             self.statusBar().showMessage(f"하나씩 이어서 완료 ({total}개)", 10000)
         else:
             cur = min(state["done"] + 1, state["total"])

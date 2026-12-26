@@ -6444,6 +6444,7 @@ DEFAULT_HOTKEYS = {
     "assign": "Ctrl+Alt+N",         # 한 줄로 일 주기 카드 열기(ISSUE-185)
     "trial": "Ctrl+Alt+M",          # 카드·앞 창의 할 일을 반중력에 맡기기(M = 맡기기, ISSUE-247)
     "review": "Ctrl+Alt+K",         # 카드·앞 창의 MR 검토를 같은 그룹의 노는 계정에(ISSUE-251)
+    "library": "Ctrl+Alt+L",        # 담당·스킬 탭의 찾기 칸(ISSUE-254)
     "slot_0": "Alt+Shift+0",
     **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
 }
@@ -6467,6 +6468,7 @@ HOTKEY_IDS = {
     "close_front": 0xB032,
     "trial": 0xB033,
     "review": 0xB034,
+    "library": 0xB035,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -8196,7 +8198,7 @@ class Manager(QMainWindow):
         preview_layout.addWidget(self.thumbs)
         self.right_tabs.addTab(preview_page, "미리보기")
         self.specialty_tab = specialty.SpecialtyTab(self, sys.modules[__name__])
-        self.right_tabs.addTab(self.specialty_tab, "담당")   # 맨 뒤에 — 앞 탭 번호(0~2)를 쓰는 곳이 여럿
+        self.right_tabs.addTab(self.specialty_tab, "담당·스킬")   # 맨 뒤에 — 앞 탭 번호(0~2)를 쓰는 곳이 여럿
         saved_tab = QSettings("MySkills", "ChromeProfilesManager").value("right_tab", 0, type=int)
         self.right_tabs.setCurrentIndex(saved_tab if 0 <= saved_tab < self.right_tabs.count() else 0)
         self.right_tabs.currentChanged.connect(self.on_right_tab_changed)
@@ -14111,7 +14113,7 @@ class Manager(QMainWindow):
 
     # ───── 맡기기 (ISSUE-048): 맡김표 ❗ 항목 → 빈 창의 프로젝트 새 대화 → 첫 메시지 → 대화 이름 ─────
     def wait_new_chat(self, hwnd: int, group: str, title: str, text: str, project: str, files: list[str],
-                      tries: int = 0) -> None:
+                      tries: int = 0, on_sent=None) -> None:
         """현황판·작업반장이 시킨 새 대화: 손을 뗄 때까지 기다린다. 기다리는 글은 매니저를 끌 때도 할 일로 남게 적어 둔다."""
         waiting = self.__dict__.setdefault("_new_chat_waiting", [])
         row = (hwnd, group, text)
@@ -14123,8 +14125,11 @@ class Manager(QMainWindow):
                 last = tries >= 3   # 네 번째도 끼어들면 그때는 실패로 알린다
                 self.run_assign(hwnd, group, title, title, text, True, project=project, files=files, quiet=True, retry=not last)
                 if self._last_assign_error == INTERRUPTED and not last:
-                    self.wait_new_chat(hwnd, group, title, text, project, files, tries + 1)
-                elif tries and self._last_assign_ok:
+                    self.wait_new_chat(hwnd, group, title, text, project, files, tries + 1, on_sent)
+                    return
+                if on_sent and self._last_assign_ok:
+                    on_sent()
+                if tries and self._last_assign_ok:
                     confirm_signal(207, f"끼어들어 멈춘 글 다시 보냄: {self.label(hwnd)}", cooldown=0)
 
         def giveup() -> None:
@@ -21677,6 +21682,12 @@ class Manager(QMainWindow):
         self.activateWindow()
         activate(int(self.winId()))
 
+    def open_library(self) -> None:
+        """매니저를 앞으로, 담당·스킬 탭의 찾기 칸에 커서(ISSUE-254)."""
+        self.show_manager()
+        self.right_tabs.setCurrentWidget(self.specialty_tab)
+        self.specialty_tab.focus_search()
+
     def show_manager_from_band(self) -> None:
         """세로줄 맨 위를 두 번 눌러 매니저 앞으로(ISSUE-250)."""
         self.show_manager()
@@ -22004,6 +22015,9 @@ class Manager(QMainWindow):
             return
         if hid == HOTKEY_IDS["review"]:   # MR 검토를 노는 계정에(ISSUE-251)
             self.review_by_hotkey()
+            return
+        if hid == HOTKEY_IDS["library"]:   # 담당·스킬 찾기(ISSUE-254)
+            self.open_library()
             return
         now = time.time()
         key = self.foreground_key()

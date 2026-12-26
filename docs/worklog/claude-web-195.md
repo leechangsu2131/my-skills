@@ -13,3 +13,4 @@
 - 2026-12-27 05:46 T267 시작 (브랜치 task/T267-pending-covers)
 - 2026-12-27 05:54 진행 — T267 PendingCovers.kt·시험 9개(core 49개 통과, kotlinc 2.0.21+우분투 OpenCV 4.6 대용) / 다음: phone.py covers·name 과 시험
 - 2026-12-27 05:55 진행 — T267 phone.py covers·name, 시험(파이썬 24개 통과, adb 가짜) / 다음: PR
+- 2026-12-27 05:55 PR 올림 — T267 #310 (core 49개·파이썬 24개 통과, 실제 폰 확인은 총괄)

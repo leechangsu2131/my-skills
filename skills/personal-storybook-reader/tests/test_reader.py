@@ -184,3 +184,16 @@ def test_similar_top_strip_is_not_enough_for_identification(sandbox, tmp_path):
     result = reader.identify_image(known, reader.load_index())
     assert reader.decide(result) is None
 
+
+
+def test_large_phone_photo_keeps_coordinates_and_size_on_the_same_scale(sandbox, tmp_path):
+    # 폰 사진(긴 쪽 1000 초과)은 줄여서 특징점을 뽑는다. 크기를 원본으로 적으면 일치점이 한 칸에 몰린 것으로 보여 늘 '모름'이 됐다.
+    small = tmp_path / "small.png"
+    cover = make_cover(small, 5)
+    big = tmp_path / "phone.png"
+    cv2.imencode(".png", cv2.resize(cover, None, fx=12, fy=12, interpolation=cv2.INTER_CUBIC))[1].tofile(str(big))
+    assert reader.register_cover(big, "큰 사진", new=True)[0]
+    index = reader.build_index()
+    assert max(index["entries"][0]["size"]) == 1000
+    shot = cv2.resize(cover, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    assert reader.decide(reader.identify_image(shot, index)) == "큰 사진"

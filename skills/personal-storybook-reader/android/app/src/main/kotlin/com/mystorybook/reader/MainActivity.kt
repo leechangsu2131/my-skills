@@ -1,0 +1,123 @@
+package com.mystorybook.reader
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import android.view.View
+import android.view.WindowManager
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import com.mystorybook.reader.core.Action
+import com.mystorybook.reader.core.Catalog
+import com.mystorybook.reader.core.CoverMatcher
+import com.mystorybook.reader.core.ReaderSession
+import com.mystorybook.reader.databinding.ActivityMainBinding
+import org.opencv.android.OpenCVLoader
+import kotlin.concurrent.thread
+
+/** 아기가 쓰는 화면: 표지를 보이면 읽고, 누르면 쉬고, 다 읽으면 멈춘다. 무엇을 할지는 [ReaderSession] 이 정한다. */
+class MainActivity : AppCompatActivity() {
+    private lateinit var ui: ActivityMainBinding
+    private lateinit var library: Library
+    private lateinit var narrator: Narrator
+    private val session = ReaderSession()
+    private var camera: CameraFeed? = null
+    private var catalog: Catalog? = null
+    @Volatile private var matcher: CoverMatcher? = null
+    @Volatile private var nextLook = 0L
+
+    private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) startCamera() else show() }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        check(OpenCVLoader.initLocal()) { "OpenCV 를 열지 못함" }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        ui = ActivityMainBinding.inflate(layoutInflater).also { setContentView(it.root) }
+        library = Library(this)
+        narrator = RecordingNarrator(this)
+        ui.screen.setOnClickListener {
+            if (!cameraAllowed()) askCamera.launch(Manifest.permission.CAMERA) else session.onTap()?.let(::run)
+            show()
+        }
+        ui.parent.setOnLongClickListener { startActivity(Intent(this, ParentActivity::class.java)); true }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        show()
+        if (cameraAllowed()) startCamera() else askCamera.launch(Manifest.permission.CAMERA)
+        thread(name = "library") {
+            val books = library.catalog()
+            val covers = library.covers.matcher()
+            Log.i(TAG, "준비: 책 ${books?.books?.size ?: 0}권, 표지 ${covers.size}장")
+            runOnUiThread { catalog = books; matcher = covers; show() }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        camera?.stop(); camera = null
+        narrator.stop(); session.reset()
+    }
+
+    private fun cameraAllowed() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    private fun startCamera() {
+        if (camera != null) return
+        camera = CameraFeed(this, ui.preview, ::look).also { feed ->
+            feed.start(library.frontCamera) { Log.e(TAG, "카메라를 열지 못함", it) }
+        }
+    }
+
+    /** 카메라 스레드에서 온다. */
+    private fun look(frame: Frame) {
+        val ready = matcher ?: return
+        if (ready.size == 0 || SystemClock.elapsedRealtime() < nextLook) return
+        val gray = frame.gray()
+        val result = try { ready.identify(gray) } finally { gray.release() }
+        val best = result.candidates.firstOrNull()
+        Log.d(TAG, "봄: ${result.title ?: "모름"} · 일치 ${best?.inliers ?: 0} · ${result.elapsedMs}ms")
+        val now = SystemClock.elapsedRealtime()
+        nextLook = now + 200
+        runOnUiThread {
+            if (camera == null) return@runOnUiThread
+            session.onSeen(result.title, now)?.let(::run)
+            nextLook = now + session.nextLookMs
+        }
+    }
+
+    private fun run(action: Action) {
+        when (action) {
+            is Action.Play -> {
+                val book = catalog?.find(action.title)
+                val started = book != null && narrator.play(book) { session.onFinished(); show() }
+                Log.i(TAG, "읽기: ${action.title} · ${if (started) "시작" else "소리 없음"}")
+                if (!started) { narrator.stop(); session.reset(); show(); ui.hint.setText(R.string.cannot_play); return }
+            }
+            Action.Pause -> narrator.pause()
+            Action.Resume -> narrator.resume()
+        }
+        show()
+    }
+
+    private fun show() {
+        val title = session.title
+        val cover = title?.let(library.covers::coverOf)
+        ui.cover.visibility = if (cover == null) View.GONE else View.VISIBLE
+        if (cover != null && ui.cover.tag != cover.id) ui.cover.setImageBitmap(BitmapFactory.decodeFile(library.covers.photo(cover).path))
+        ui.cover.tag = cover?.id
+        ui.title.text = title.orEmpty()
+        ui.hint.text = when {
+            !cameraAllowed() -> getString(R.string.need_camera)
+            session.state == ReaderSession.State.PLAYING -> ""
+            session.state == ReaderSession.State.PAUSED -> getString(R.string.paused)
+            session.state == ReaderSession.State.FINISHED -> getString(R.string.finished)
+            matcher?.size == 0 || library.folder == null -> getString(R.string.need_setup)
+            else -> getString(R.string.show_cover)
+        }
+    }
+}

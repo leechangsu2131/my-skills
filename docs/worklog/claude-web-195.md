@@ -10,3 +10,7 @@
 - 2026-12-26 13:51 T146 시작 (브랜치 task/T146-reading-places)
 - 2026-12-26 13:52 진행 — T146 ReadingPlaces.kt·시험 10개 작성, 대용 방식(Gradle 내장 코틀린)으로 통과. 다음: PR
 - 2026-12-26 13:53 PR 올림 — T146 ReadingPlaces(읽던 곳 계산 규칙). 시험 10개 통과(Gradle 내장 코틀린+JUnit4 대용, ./gradlew 는 내려받기가 막혀 못 돌림 → 자동 검사에서 확인)
+- 2026-12-27 05:46 T267 시작 (브랜치 task/T267-pending-covers)
+- 2026-12-27 05:54 진행 — T267 PendingCovers.kt·시험 9개(core 49개 통과, kotlinc 2.0.21+우분투 OpenCV 4.6 대용) / 다음: phone.py covers·name 과 시험
+- 2026-12-27 05:55 진행 — T267 phone.py covers·name, 시험(파이썬 24개 통과, adb 가짜) / 다음: PR
+- 2026-12-27 05:55 PR 올림 — T267 #310 (core 49개·파이썬 24개 통과, 실제 폰 확인은 총괄)

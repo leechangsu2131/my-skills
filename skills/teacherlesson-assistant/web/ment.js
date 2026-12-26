@@ -103,11 +103,15 @@ if (typeof module !== 'undefined') {
     load();
   }
 
+  const OFFLINE = '수업 비서에 연결하지 못했어요 — 켜져 있는지 보고 다시 눌러 주세요';
+  let offline = false;   // 문장을 못 받아 온 까닭이 연결 문제
+
   async function load() {
     try {
       const r = await fetch('/api/ment');
       situations = (await r.json()).situations || [];
-    } catch (e) { situations = []; }
+      offline = false;
+    } catch (e) { situations = []; offline = true; }
     render();
   }
 
@@ -121,7 +125,7 @@ if (typeof module !== 'undefined') {
     const focusId = focus ? focus.id : '';
     let body = '';
     if (!situations.length) {
-      body = '<div class="ment-note">문장 파일(web/ment.json)을 읽지 못했어요.</div>';
+      body = `<div class="ment-note">${offline ? OFFLINE : '문장 파일(web/ment.json)을 읽지 못했어요.'}</div>`;
     } else {
       body += '<div class="ment-grid">' + situations.map(s => `<button type="button" data-s="${mentEsc(s.id)}" class="${current && current.id === s.id ? 'on' : ''}">${mentEsc(mentButtonLabel(s, focusId))}</button>`).join('') + '</div>';
       if (current) {
@@ -135,15 +139,19 @@ if (typeof module !== 'undefined') {
       if (note) body += `<div class="ment-note">${mentEsc(note)}</div>`;
     }
     host.innerHTML = `<details${open ? ' open' : ''}><summary>${mentEsc(mentSummaryText(focus))}</summary><div class="ment-body">${body}</div></details>`;
+    host.querySelector('summary').onclick = () => { if (offline) load(); };   // 펼치면서 다시 받아 본다
     host.querySelector('.ment-body').onclick = onClick;
     host.querySelector('.ment-body').onkeydown = e => {   // 입력 칸에서 Enter 로도 추가
       if (e.key === 'Enter' && !e.isComposing && e.target.id === 'mentInput') { e.preventDefault(); const b = host.querySelector('[data-add]'); if (b) b.click(); }
     };
   }
 
+  // 서버에 못 닿거나 답을 못 읽어도 예외를 던지지 않는다
   async function post(path, body) {
-    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    return r.json();
+    try {
+      const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return await r.json();
+    } catch (e) { return { status: 'error', message: OFFLINE }; }
   }
 
   let busy = false;   // 보내는 중에 같은 단추가 또 눌려 대답이 두 개 지워지는 일을 막는다
@@ -158,7 +166,7 @@ if (typeof module !== 'undefined') {
     if (t.dataset.s) {
       current = situations.find(s => s.id === t.dataset.s) || null;
       keepTyped = false;   // 다른 상황으로 바꾸면 쓰던 글은 비움
-      if (current) post('/api/ment-count', { situation: current.id }).catch(() => {});  // 세기만 — 실패해도 화면은 그대로
+      if (current) post('/api/ment-count', { situation: current.id });  // 세기만 — 실패해도 조용히, 화면은 그대로
     } else if (t.dataset.copy !== undefined) {
       await copyText(t.dataset.copy);
       note = '복사했어요.';

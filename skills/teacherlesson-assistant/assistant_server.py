@@ -536,15 +536,20 @@ def _win_api():
 
 def chrome_windows(user32) -> set[int]:
     """지금 보이는 Chrome 창(제목 있는 것)의 핸들 모음."""
+    return set(chrome_windows_in_order(user32))
+
+
+def chrome_windows_in_order(user32) -> list[int]:
+    """지금 보이는 Chrome 창 핸들, 앞에 있는 것부터."""
     import ctypes
-    found: set[int] = set()
+    found: list[int] = []
     buf = ctypes.create_unicode_buffer(256)
 
     def visit(hwnd, _):
         if user32.IsWindowVisible(hwnd):
             user32.GetClassNameW(hwnd, buf, 256)
             if buf.value == CHROME_WINDOW_CLASS and user32.GetWindowTextLengthW(hwnd) > 0:
-                found.add(int(hwnd))
+                found.append(int(hwnd))
         return True
 
     user32.EnumWindows(user32._enum_proc(visit), 0)
@@ -661,8 +666,52 @@ def check_site_url(url: str, cfg: dict) -> str:
     return url
 
 
-def open_window(url: str, side: str, cfg: dict) -> str:
+def app_title() -> str:
+    """첫 화면의 <title> — 앱 창의 제목과 똑같다."""
+    m = re.search(r"<title>(.*?)</title>", (SKILL_DIR / "web" / "index.html").read_text(encoding="utf-8"))
+    return m.group(1).strip() if m else ""
+
+
+def pick_app_window(windows: list[tuple[int, str, str, str]], title: str) -> int | None:
+    """[(핸들, 창 종류, 제목, 실행 파일)] 에서 수업 비서 앱 창. 검은 창·'… - Chrome' 탭 창은 아니다. 앞에 있는 것 먼저."""
+    return next((h for h, cls, text, exe in windows
+                 if title and cls == CHROME_WINDOW_CLASS and text == title and exe.lower() == "chrome.exe"), None)
+
+
+def app_window(user32) -> int | None:
+    import ctypes
+    from ctypes import wintypes
+
+    import psutil
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    title, found = app_title(), []
+    for hwnd in chrome_windows_in_order(user32):
+        cls, text = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, cls, 256)
+        user32.GetWindowTextW(hwnd, text, 256)
+        if text.value != title:
+            continue
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        try:
+            found.append((hwnd, cls.value, text.value, psutil.Process(pid.value).name()))
+        except (psutil.Error, OSError):
+            pass
+    return pick_app_window(found, title)
+
+
+def open_window(url: str, side: str, cfg: dict, wait: bool = False) -> str:
     """수업 비서는 기본 화면 전체에, 수업 사이트는 오른쪽 화면 전체에 연다."""
+    if side == "left" and "date=" not in url and _is_windows():   # 이미 떠 있는 창은 다시 쓴다(날짜를 정해 켜면 새 창)
+        try:
+            api = _win_api()
+            hwnd = app_window(api)
+            if hwnd:
+                raise_window(api, hwnd)
+                return "열려 있던 창을 앞으로 가져왔어요."
+        except Exception as exc:  # noqa: BLE001  (못 찾으면 새로 연다)
+            print(f"[window] 열린 창을 못 찾았어요: {type(exc).__name__}", file=sys.stderr)
     exe = chrome_path()
     if not exe:
         import webbrowser
@@ -706,9 +755,12 @@ def open_window(url: str, side: str, cfg: dict) -> str:
             before = None
     subprocess.Popen(args, close_fds=True)
     if before is not None:
-        threading.Thread(target=_raise_new_window,
-                         args=(before, rect, maximize, url, int(cfg["debug_port"]) if cfg.get("debug_port") else None),
-                         daemon=True).start()
+        raiser = threading.Thread(target=_raise_new_window,
+                                  args=(before, rect, maximize, url, int(cfg["debug_port"]) if cfg.get("debug_port") else None),
+                                  daemon=True)
+        raiser.start()
+        if wait:   # 곧 끝나는 프로세스는 창을 앞으로 올릴 때까지 기다린다
+            raiser.join(20)
     return "창을 열었어요."
 
 
@@ -1003,6 +1055,8 @@ class Handler(self_update.Tracked, BaseHTTPRequestHandler):
             return self._send(200, (WEB / "keys.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/update.js":
             return self._send(200, (WEB / "update.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/single.js":
+            return self._send(200, (WEB / "single.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/api/version":
             return self._json(UPDATER.version())
         if url.path == "/feedback.js":
@@ -1789,22 +1843,31 @@ class _Server(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+def app_url(port: int, argv: list[str]) -> str:
+    day_arg = next((a.split("=", 1)[1] for a in argv if a.startswith("--date=")), "")
+    return f"http://127.0.0.1:{port}/" + (f"?date={date.fromisoformat(day_arg).isoformat()}" if day_arg else "")
+
+
 def main() -> None:
     if self_update.wants_supervisor(sys.argv[1:]):
         import takeover
         cfg = load_config()
         port = int(cfg.get("port", 5180))
-        state = takeover.take_over(port, DATA)
-        if state == "keep":
-            print("녹음 중이라 켜져 있는 수업 비서를 그대로 써요.")
-            if "--open" in sys.argv:
-                open_window(f"http://127.0.0.1:{port}/", "left", cfg)
-            return
-        if state != "start":
-            print({"busy": f"다른 프로그램이 {port}번 포트를 쓰고 있어 못 켜요. 그 프로그램을 끄고 다시 켜 주세요.",
-                   "stuck": "켜져 있던 수업 비서가 안 꺼져요. 그 검은 창을 닫고 다시 켜 주세요."}[state])
-            sys.exit(1)
-        sys.exit(self_update.supervise(sys.argv[1:], str(SKILL_DIR / "assistant_server.py")))
+        lock = takeover.StartLock(port)   # 켜는 중인 것이 있으면 끝날 때까지 기다렸다가 본다
+        try:
+            state = takeover.take_over(port, DATA)
+            if state == "keep":
+                if "--open" in sys.argv:
+                    open_window(app_url(port, sys.argv), "left", cfg, wait=True)
+                return
+            if state != "start":
+                print({"busy": f"다른 프로그램이 {port}번 포트를 쓰고 있어 못 켜요. 그 프로그램을 끄고 다시 켜 주세요.",
+                       "stuck": "켜져 있던 수업 비서가 안 꺼져요. 그 검은 창을 닫고 다시 켜 주세요."}[state])
+                sys.exit(1)
+            sys.exit(self_update.supervise(sys.argv[1:], str(SKILL_DIR / "assistant_server.py"),
+                                           on_tick=takeover.release_when_up(lock, port)))
+        finally:
+            lock.release()
     cfg = load_config()
     FLOWS.mkdir(parents=True, exist_ok=True)
     UNITS.mkdir(parents=True, exist_ok=True)
@@ -1814,8 +1877,7 @@ def main() -> None:
     url = f"http://127.0.0.1:{port}/"
     print(f"수업 비서: {url}\n데이터: {DATA}\n끄려면 이 창에서 Ctrl+C")
     if "--open" in sys.argv:
-        day_arg = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--date=")), "")
-        open_window(url + (f"?date={date.fromisoformat(day_arg).isoformat()}" if day_arg else ""), "left", cfg)
+        open_window(app_url(port, sys.argv), "left", cfg)
     self_update.watch_parent(sys.argv, server.shutdown)
     try:
         server.serve_forever()

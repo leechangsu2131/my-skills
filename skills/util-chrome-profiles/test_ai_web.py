@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import ai_web
 import gemini_web as g
@@ -31,6 +32,23 @@ class FakeTab:
         if method == "Input.insertText":
             self.inserts.append(params["text"])
             self.password = params["text"]
+
+
+class DeepSeekTab:
+    def __init__(self, clears, icon="ARROW"):
+        self.clears, self.icon, self.keys, self.value = clears, icon, [], "질문"
+
+    def js(self, expression, **kwargs):
+        if expression == ai_web.DEEPSEEK_SEND_ICON:
+            return self.icon
+        if "selector:" in expression:
+            return {"selector": "textarea", "value": self.value}
+        return None
+
+    def call(self, method, params=None):
+        self.keys.append(params["type"])
+        if self.clears:
+            self.value = ""
 
 
 class AIWebTests(unittest.TestCase):
@@ -73,6 +91,26 @@ class AIWebTests(unittest.TestCase):
 
     def test_answer_removes_site_heading_and_keeps_table(self):
         self.assertEqual(ai_web.clean_answer("Grok\n\n| 1+1 | 2 |", "grok"), "| 1+1 | 2 |")
+
+    def test_deepseek_send_waits_until_box_is_empty(self):
+        tab = DeepSeekTab(clears=True)
+        self.assertEqual(ai_web.send_deepseek(tab), "ARROW")
+        self.assertEqual(tab.keys, ["keyDown", "keyUp"])
+
+    def test_deepseek_send_stops_when_button_is_missing(self):
+        tab = DeepSeekTab(clears=True, icon="")
+        with self.assertRaisesRegex(g.GeminiWebError, "보내기 단추"):
+            ai_web.send_deepseek(tab)
+        self.assertEqual(tab.keys, [])
+
+    def test_deepseek_send_reports_text_left_in_box(self):
+        with mock.patch.object(ai_web.time, "monotonic", side_effect=[0, 1, 11]), mock.patch.object(ai_web.time, "sleep"):
+            with self.assertRaisesRegex(g.GeminiWebError, "보내지지 않았습니다"):
+                ai_web.send_deepseek(DeepSeekTab(clears=False))
+
+    def test_deepseek_answer_is_not_the_thinking_text(self):
+        self.assertIn("ds-assistant-message-main-content", ai_web.DEEPSEEK_ANSWER)
+        self.assertNotIn("ds-markdown", ai_web.DEEPSEEK_ANSWER)
 
 
 if __name__ == "__main__":

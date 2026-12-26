@@ -1,7 +1,7 @@
 """노트9 에 앱을 손 안 대고 새로 까는 도구.
 
 처음 한 번:   phone.py link            USB 로 연결한 폰을 와이파이로도 부를 수 있게 하고 주소를 적어 둔다.
-그 뒤로 늘:   phone.py install [apk]   와이파이로 덮어 설치하고 버전을 확인한다(표지·녹음은 남는다).
+그 뒤로 늘:   phone.py install [apk]   덮어 설치하고 버전을 확인한다(표지·녹음은 남는다). 꽂혀 있으면 USB 로, 아니면 와이파이로.
               phone.py log             앱 기록 최근 것.
 폰을 껐다 켜면 와이파이 연결이 풀린다 → USB 로 꽂고 link 를 다시 한 번.
 """
@@ -59,7 +59,9 @@ def link():
     where = f"{address[1]}:{PORT}"
     print(adb("connect", where))
     if serial_of(where) != serial:
-        sys.exit("와이파이로는 연결되지 않음 → 폰과 PC 가 같은 공유기인지 보기")
+        adb("disconnect", where)
+        adb("usb", serial=name)   # 쓰지 못할 문은 열어 두지 않는다
+        sys.exit(f"와이파이로는 연결되지 않음 → 폰({address[1]})과 PC 가 같은 공유기인지 보기. 꽂아 둔 채 phone.py install 은 됨")
     memo().write_text(json.dumps({"address": where, "serial": serial}), encoding="utf-8")
     print("연결됨 — 이제 케이블을 빼도 됩니다")
 
@@ -73,7 +75,10 @@ def opened(host):
 
 
 def phone():
-    """적어 둔 폰. 공유기가 주소를 바꿨으면 이웃 기기 가운데 같은 번호의 폰을 찾는다."""
+    """꽂혀 있으면 그 폰, 아니면 적어 둔 폰. 공유기가 주소를 바꿨으면 이웃 기기 가운데 같은 번호의 폰을 찾는다."""
+    plugged = [name for name, state in usb_devices(adb("devices")) if state == "device"]
+    if len(plugged) == 1:
+        return plugged[0]
     if not memo().is_file():
         sys.exit("아직 연결한 적 없음 → USB 로 꽂고 phone.py link")
     saved = json.loads(memo().read_text(encoding="utf-8"))

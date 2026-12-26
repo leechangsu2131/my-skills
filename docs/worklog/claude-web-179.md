@@ -4,3 +4,4 @@
 - 2026-12-22 12:30 feature/assistant-report-suggest PR 올림 — feedback.py·web/feedback.js 새로 + 서버·index.html 몇 줄, 시험 33+6개 통과(전체 앞뒤 같음), 교사 PC 확인은 TEACHER_TODO 에 한 줄
 - 2026-12-26 13:51 T144 시작 (브랜치 task/T144-fast-cover-match)
 - 2026-12-26 14:05 T144 진행 — 추리기 구현, 가짜 표지 120권에서 답 같음(시험 도구는 우분투 OpenCV 4.6) / 다음: 시간 재기(OpenCV 4.9), PR
+- 2026-12-26 14:54 T144 PR 올림 — (14:17 중간 커밋이 main 에 합쳐진 뒤 후속) 추릴 특징점 100→80, 속도 검사 강화, 옛 판 특징점 파일 시험. OpenCV 4.9 직접 빌드에서 3.2배, core 시험 32개 통과, 옛 코드와 답 같음

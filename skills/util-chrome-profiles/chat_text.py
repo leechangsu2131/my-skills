@@ -72,7 +72,13 @@ def _connect(path: Path | None = None) -> sqlite3.Connection:
     conn.execute("""CREATE TABLE IF NOT EXISTS messages (
         id INTEGER PRIMARY KEY, sid TEXT NOT NULL, url TEXT NOT NULL, who TEXT NOT NULL,
         text TEXT NOT NULL, norm TEXT NOT NULL, ident TEXT NOT NULL, prefix TEXT NOT NULL,
-        has_full INTEGER NOT NULL DEFAULT 0, when_text TEXT NOT NULL DEFAULT '', seen TEXT NOT NULL)""")
+        has_full INTEGER NOT NULL DEFAULT 0, when_text TEXT NOT NULL DEFAULT '', seen TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'screen')""")
+
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(messages)")}
+    if 'created_at' not in columns:
+        conn.execute("ALTER TABLE messages ADD COLUMN created_at TEXT NOT NULL DEFAULT ''")
+    if 'source' not in columns:
+        conn.execute("ALTER TABLE messages ADD COLUMN source TEXT NOT NULL DEFAULT 'screen'")
     conn.execute("CREATE INDEX IF NOT EXISTS messages_chat ON messages(url,sid)")
     conn.execute("CREATE INDEX IF NOT EXISTS messages_prefix ON messages(url,sid,who,prefix)")
     conn.execute("""CREATE TABLE IF NOT EXISTS chats (
@@ -85,7 +91,7 @@ def _connect(path: Path | None = None) -> sqlite3.Connection:
 
 
 def _upsert(conn: sqlite3.Connection, rows: list[dict]) -> None:
-    now = datetime.now().isoformat(timespec="seconds")
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
     for row in rows:
         sid, url = str(row.get("sid") or ""), str(row.get("url") or "")
         if not sid or not url:
@@ -110,17 +116,17 @@ def _upsert(conn: sqlite3.Connection, rows: list[dict]) -> None:
                 if old_ident.startswith(ident) or ident.startswith(old_ident):
                     incoming_full = bool(msg.get("full"))
                     if (incoming_full and not old_full) or (incoming_full == bool(old_full) and len(text) > len(old_text)):
-                        conn.execute("UPDATE messages SET text=?,norm=?,ident=?,prefix=?,has_full=?,when_text=?,seen=? WHERE id=?",
-                                     (text, norm, ident, prefix, int(incoming_full), str(msg.get("when") or ""), now, mid))
+                        conn.execute("UPDATE messages SET text=?,norm=?,ident=?,prefix=?,has_full=?,when_text=?,seen=?,created_at=CASE WHEN ?<>'' THEN ? ELSE created_at END,source=CASE WHEN source='export' THEN source ELSE 'screen' END WHERE id=?",
+                                     (text, norm, ident, prefix, int(incoming_full), str(msg.get("when") or ""), now, str(msg.get("created_at") or ""), str(msg.get("created_at") or ""), mid))
                     else:
                         conn.execute("UPDATE messages SET seen=? WHERE id=?", (now, mid))
                     merged = True
                     break
             if not merged:
-                conn.execute("""INSERT INTO messages(sid,url,who,text,norm,ident,prefix,has_full,when_text,seen)
-                    VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                conn.execute("""INSERT INTO messages(sid,url,who,text,norm,ident,prefix,has_full,when_text,seen,created_at,source)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                              (sid, url, who, text, norm, ident, prefix, int(bool(msg.get("full"))),
-                              str(msg.get("when") or ""), now))
+                              str(msg.get("when") or ""), now, now, "screen"))
     conn.commit()
 
 
@@ -132,6 +138,23 @@ def save_batch(rows: list[dict], path: Path | None = None) -> None:
         _upsert(conn, rows)
     finally:
         conn.close()
+
+
+def _read_after_schema_check(path: Path, needed: str) -> sqlite3.Connection:
+    uri = f"file:{quote(path.resolve().as_posix())}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=2.0)
+    try:
+        conn.execute(needed).fetchone()
+        return conn
+    except sqlite3.OperationalError as exc:
+        conn.close()
+        if "no such column" not in str(exc).lower():
+            raise
+    repair = _connect(path)
+    repair.close()
+    conn = sqlite3.connect(uri, uri=True, timeout=2.0)
+    conn.execute(needed).fetchone()
+    return conn
 
 
 def _quarantine(path: Path) -> None:
@@ -243,7 +266,7 @@ def search(query: str, path: Path | None = None) -> list[dict]:
     path = Path(path or DB_PATH)
     if not words or not path.exists():
         return []
-    conn = sqlite3.connect(f"file:{quote(path.resolve().as_posix())}?mode=ro", uri=True, timeout=2.0)
+    conn = _read_after_schema_check(path, "SELECT created_at FROM messages LIMIT 1")
     try:
         clauses, params = [], []
         for word in words:
@@ -251,13 +274,14 @@ def search(query: str, path: Path | None = None) -> list[dict]:
             escaped = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             params.append(f"%{escaped}%")
         where = " AND ".join(clauses)
-        sql = ("WITH matches AS (SELECT sid,url,count(*) AS match_count,max(id) AS last_id "
-               "FROM messages WHERE " + where + " GROUP BY sid,url) "
-               "SELECT m.sid,m.url,m.who,m.text,m.seen,c.title,m.when_text,h.match_count "
-               "FROM matches h JOIN messages m ON m.id=h.last_id JOIN chats c USING(sid,url) "
-               "ORDER BY m.seen DESC,m.id DESC")
+        sql = ("WITH matches AS (SELECT sid,url,count(*) AS match_count FROM messages WHERE " + where + " GROUP BY sid,url), "
+               "latest AS (SELECT m.*,row_number() OVER(PARTITION BY sid,url ORDER BY coalesce(nullif(created_at,''),seen) DESC,id DESC) AS rn "
+               "FROM messages m JOIN matches h USING(sid,url) WHERE " + where + ") "
+               "SELECT m.sid,m.url,m.who,m.text,coalesce(nullif(m.created_at,''),m.seen),c.title,m.when_text,h.match_count "
+               "FROM matches h JOIN latest m USING(sid,url) JOIN chats c USING(sid,url) WHERE m.rn=1 "
+               "ORDER BY coalesce(nullif(m.created_at,''),m.seen) DESC,m.id DESC")
         return [dict(sid=sid, url=url, who=who, text=text, seen=seen, title=title, when=when, match_count=count)
-                for sid, url, who, text, seen, title, when, count in conn.execute(sql, params)]
+                for sid, url, who, text, seen, title, when, count in conn.execute(sql, params + params)]
     finally:
         conn.close()
 
@@ -265,13 +289,14 @@ def search(query: str, path: Path | None = None) -> list[dict]:
 def stats(path: Path | None = None) -> dict:
     path = Path(path or DB_PATH)
     if not path.exists():
-        return {"chats": 0, "messages": 0, "first_day": date.today().isoformat(), "bytes": 0}
-    conn = sqlite3.connect(f"file:{quote(path.resolve().as_posix())}?mode=ro", uri=True, timeout=2.0)
+        return {"chats": 0, "messages": 0, "first_day": date.today().isoformat(), "bytes": 0, "imported_accounts": 0}
+    conn = _read_after_schema_check(path, "SELECT source FROM messages LIMIT 1")
     try:
         chats = conn.execute("SELECT count(*) FROM chats").fetchone()[0]
         count = conn.execute("SELECT count(*) FROM messages").fetchone()[0]
         day = conn.execute("SELECT value FROM metadata WHERE name='first_day'").fetchone()[0]
         size = sum(Path(str(path) + suffix).stat().st_size for suffix in ("", "-wal") if Path(str(path) + suffix).exists())
-        return {"chats": chats, "messages": count, "first_day": day, "bytes": size}
+        accounts = conn.execute("SELECT count(DISTINCT sid) FROM messages WHERE source='export'").fetchone()[0]
+        return {"chats": chats, "messages": count, "first_day": day, "bytes": size, "imported_accounts": accounts}
     finally:
         conn.close()

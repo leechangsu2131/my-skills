@@ -1163,7 +1163,7 @@ def join_reply_pieces(pieces: list[tuple[str, str]]) -> str:
 
 def read_messages(hwnd: int) -> dict | None:
     """claude.ai 창의 화면 근처 메시지들(맨 아래 몇 개만 보임). {"messages": [{who, text, when}], "streaming": bool}.
-    claude.ai 가 아니면 None. 글은 이 PC 대화 찾기에 자동으로 모은다(ISSUE-074)."""
+    claude.ai 가 아니면 None. 화면에서 읽은 글은 이 PC 대화 찾기에 모은다(ISSUE-074)."""
     before_page = page_url(hwnd) or ""
     read_url = extract_chat_url(before_page)
     auto, client = _uia()
@@ -5600,10 +5600,14 @@ class ChatSearchDialog(QDialog):
         open_btn.clicked.connect(lambda: self.open_row(self.table.currentRow()))
         copy_btn = QPushButton("대화 주소 복사")
         copy_btn.clicked.connect(self.copy_url)
+        import_btn = QPushButton("옛 대화 파일 넣기…")
+        self.import_btn = import_btn
+        import_btn.clicked.connect(self.import_exports)
         close_btn = QPushButton("닫기")
         close_btn.clicked.connect(self.reject)
         row.addWidget(open_btn)
         row.addWidget(copy_btn)
+        row.addWidget(import_btn)
         row.addStretch()
         row.addWidget(close_btn)
         layout.addLayout(row)
@@ -5612,6 +5616,90 @@ class ChatSearchDialog(QDialog):
         self._debounce.setInterval(300)
         self._debounce.timeout.connect(self._search_body)
         self.reload()
+
+    def import_exports(self):
+        text = ("claude.ai → 설정 → 개인정보 보호 → 데이터 내보내기\n"
+                "준비 메일의 링크는 24시간 안에, 내보낸 계정으로 로그인한 창에서 눌러야 합니다.\n"
+                "받은 ZIP 또는 JSON 파일을 고르세요.")
+        QMessageBox.information(self, "옛 대화 파일 넣기", text)
+        downloads = Path.home() / "Downloads"
+        files, _ = QFileDialog.getOpenFileNames(self, "claude.ai 내보내기 파일", str(downloads),
+                                                 "내보내기 파일 (*.zip *.json)")
+        if not files:
+            return
+        self._import_files, self._import_index, self._import_lines = list(files), 0, []
+        self._import_chats, self._import_messages, self._import_accounts = 0, 0, set()
+        self.import_btn.setEnabled(False)
+        self.note.setText(f"넣는 중… ({1}/{len(self._import_files)})")
+        self._start_import_process()
+
+    def _start_import_process(self, sid: str = ""):
+        if self._import_index >= len(self._import_files):
+            self.import_btn.setEnabled(True)
+            QMessageBox.information(self, "옛 대화 파일 넣기", "\n".join(self._import_lines) or "넣은 파일이 없습니다.")
+            if self._import_chats:
+                confirm_signal(74, f"내보내기 파일 넣음: 대화 {self._import_chats}개 · 글 {self._import_messages}개 · 계정 {len(self._import_accounts)}개", cooldown=0)
+            self.reload()
+            if self._import_accounts:
+                self.note.setText(self.note.text() + f" · 옛 대화 넣은 계정 {len(self._import_accounts)}개")
+            return
+        path = self._import_files[self._import_index]
+        self.note.setText(f"넣는 중… ({self._import_index + 1}/{len(self._import_files)})")
+        args = [sys.executable, "-X", "utf8", str(Path(__file__).with_name("chat_import.py")), path,
+                "--db", str(chat_text.DB_PATH)]
+        for info in self.mgr.profile_info.values():
+            if info.get("sid"):
+                args += ["--known-sid", info["sid"]]
+        if sid:
+            args += ["--sid", sid]
+        try:
+            self._import_process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, encoding="ascii", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | 0x00004000)
+        except OSError as exc:
+            self._import_lines.append(f"{Path(path).name}: 시작 실패 ({type(exc).__name__})")
+            self._import_index += 1
+            QTimer.singleShot(0, self._start_import_process)
+            return
+        self._import_timer = QTimer(self)
+        self._import_timer.setInterval(120)
+        self._import_timer.timeout.connect(self._poll_import_process)
+        self._import_timer.start()
+
+    def _poll_import_process(self):
+        proc = self._import_process
+        if proc.poll() is None:
+            return
+        self._import_timer.stop()
+        try:
+            result = json.loads(proc.stdout.readline() if proc.stdout else "")
+        except (ValueError, TypeError):
+            result = {"status": "error", "reason": "결과를 읽지 못했습니다."}
+        if result.get("status") == "needs_account":
+            options = {}
+            all_sids = set(result.get("accounts", [])) | {self.mgr.sid(k) for k in self.mgr.profile_info}
+            file_name = Path(self._import_files[self._import_index]).name
+            titles = " · ".join(result.get("titles", [])[:3]) or "제목 없음"
+            for candidate in sorted(all_sids):
+                profile, group = self.labels(candidate)
+                label = f"{profile} · {group}" if group else profile
+                options[f"{label} — {file_name}: {titles}"] = candidate
+            if options:
+                display, ok = QInputDialog.getItem(self, "계정 고르기", "파일과 대화 제목을 확인해 계정을 고르세요.", list(options), 0, False)
+                if ok:
+                    self._start_import_process(options[display])
+                    return
+            self._import_lines.append(f"{file_name}: 계정을 고르지 않아 넣지 않음")
+        elif result.get("status") == "ok":
+            profile, group = self.labels(result.get("sid", ""))
+            label = f"{profile} · {group}" if group else profile
+            self._import_lines.append(f"{label}: 대화 {result['chats']:,}개 · 글 {result['messages']:,}개 넣음")
+            self._import_chats += int(result["chats"])
+            self._import_messages += int(result["messages"])
+            self._import_accounts.add(result.get("sid", ""))
+        else:
+            self._import_lines.append(f"{Path(self._import_files[self._import_index]).name}: 넣지 못함 — {result.get('reason', '알 수 없는 오류')}")
+        self._import_index += 1
+        self._start_import_process()
 
     def labels(self, sid: str) -> tuple[str, str]:
         key = self.mgr.local_key(sid)
@@ -5709,8 +5797,11 @@ class ChatSearchDialog(QDialog):
         body_count = len({(r["sid"], r["url"]) for r in self._body_rows})
         if stats:
             size = chat_text.size_label(stats["bytes"])
-            self.note.setText(f"제목 {len(self._title_rows)}개 · 본문 {body_count}개\n"
-                              f"{stats['first_day']}부터 읽은 글 · 모아 둔 대화 {stats['chats']}개 · {size}")
+            note = (f"제목 {len(self._title_rows)}개 · 본문 {body_count}개\n"
+                    f"{stats['first_day']}부터 읽은 글 · 모아 둔 대화 {stats['chats']}개 · {size}")
+            if stats.get("imported_accounts", 0):
+                note += f" · 옛 대화 넣은 계정 {stats['imported_accounts']}개"
+            self.note.setText(note)
         else:
             self.note.setText(f"제목 {len(self._title_rows)}개 · 본문 {body_count}개. 본문 검색 중…")
 

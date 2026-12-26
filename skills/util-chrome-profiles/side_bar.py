@@ -579,15 +579,28 @@ class StuckKeys:
 _stuck_keys = StuckKeys()
 
 
+def _key_state():
+    """GetAsyncKeyState. PyDLL 은 파이썬 자리를 쥔 채 부른다 — 240번 부를 때마다 놓았다 잡느라 화면이 밀렸다(ISSUE-252)."""
+    global _quick_get
+    if _quick_get is None:
+        get = ctypes.PyDLL("user32").GetAsyncKeyState
+        get.argtypes, get.restype = [ctypes.c_int], ctypes.c_short
+        _quick_get = get
+    return _quick_get
+
+
+_quick_get = None
+
+
 def _keys_pressed() -> set[int]:
-    get = ctypes.windll.user32.GetAsyncKeyState
+    get = _key_state()
     return _stuck_keys.pressed({vk for vk in _OTHER_VKS if get(vk) & 0x8000}, time.monotonic())
 
 
 def _win_alt_state() -> tuple[bool, bool]:
     if not hasattr(ctypes, "windll"):
         return False, False
-    return bool(ctypes.windll.user32.GetAsyncKeyState(0x12) & 0x8000), bool(_keys_pressed())
+    return bool(_key_state()(0x12) & 0x8000), bool(_keys_pressed())
 
 
 _CTRL_ALT_VKS = (*_ALT_VKS, 0x11, 0xA2, 0xA3)
@@ -598,7 +611,7 @@ def _win_ctrl_alt_state() -> tuple[bool, bool]:
     """(Ctrl 과 Alt 를 함께 누름, 다른 키도 누름)."""
     if not hasattr(ctypes, "windll"):
         return False, False
-    get = ctypes.windll.user32.GetAsyncKeyState
+    get = _key_state()
     if not (get(0x12) & 0x8000 and get(0x11) & 0x8000):
         return False, False
     return True, not _keys_pressed().isdisjoint(_BESIDE_CTRL_ALT_VKS)

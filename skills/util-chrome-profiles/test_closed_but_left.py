@@ -8,7 +8,7 @@ import atomic_file
 import chrome_profiles as cp
 from test_auto_resume_slots import CHAT_1, CHAT_2, CHAT_3, _add_closed, _add_win
 from test_chrome_profiles_ui import qapp  # noqa: F401
-from test_spare_windows import _fill, _waiting, mgr  # noqa: F401
+from test_spare_windows import _fill, _press, _waiting, _why, mgr  # noqa: F401
 
 STOPPED = "확인했습니다. 이어서 고치겠습니다."
 
@@ -16,28 +16,24 @@ STOPPED = "확인했습니다. 이어서 고치겠습니다."
 # ───── ISSUE-211 ─────
 def test_button_count_matches_what_gets_closed(mgr, monkeypatch):  # noqa: F811
     _fill(mgr, monkeypatch)
-    _add_win(mgr, 6, "Profile 6", STOPPED, time.time() - 5, url=CHAT_3)
+    _add_win(mgr, 6, "Profile 6", STOPPED, time.time() - 1900, url=CHAT_3)
     assert cp.reply_finish_state(STOPPED)[0] == "midway"
-    count, asked = mgr.spare_count(), []
-    monkeypatch.setattr(mgr, "_ask_close_choice", lambda spare, *_a: asked.append(spare) or "spare")
+    count, seen = mgr.spare_count(), _press(mgr, monkeypatch)
     mgr.close_spare_windows()
-    assert count == len(asked[0]) == 3 and sorted(mgr.closed) == [1, 5, 6]
+    checked = [h for h, _n, close, _w in seen[0][0] if close]
+    assert count == len(checked) == 3 and sorted(mgr.closed) == [1, 5, 6]
     assert mgr.spare_count() == 0   # 닫고 나면 단추에도 안 남음
     assert "남긴 창: 질문 1 · 일하는 중 1" in mgr.statusBar().currentMessage()
 
 
 def test_dialog_marks_windows_that_never_said_done(mgr, monkeypatch):  # noqa: F811
     _fill(mgr, monkeypatch)
-    _add_win(mgr, 6, "Profile 6", STOPPED, time.time() - 5, url=CHAT_3)
-    shown = []
-
-    def cancel(box):
-        shown.append(box.informativeText())
-        box.show()
-        box.escapeButton().click()
-    monkeypatch.setattr(cp.QMessageBox, "exec", cancel)
-    assert mgr._ask_close_choice([1, 5, 6], [1, 2, 3, 5, 6], {}) == ""
-    assert shown[0].count("마쳤다는 말 없이 멈춤") == 1
+    _add_win(mgr, 6, "Profile 6", STOPPED, time.time() - 1900, url=CHAT_3)
+    _add_win(mgr, 7, "Profile 7", STOPPED, time.time() - 5, url=CHAT_3)
+    seen = _press(mgr, monkeypatch, "")
+    mgr.close_spare_windows()
+    assert _why(seen)[6] == "멈춘 지 오래됨" and _why(seen)[7] == "방금 멈춤" and _why(seen)[1] == "끝남"
+    assert mgr.closed == []
 
 
 @pytest.mark.parametrize("still, hurry, closes", [(300, True, False), (700, True, True), (700, False, False), (1900, False, True)])

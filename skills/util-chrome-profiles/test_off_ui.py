@@ -10,8 +10,14 @@ from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
 
 import chrome_profiles as cp  # noqa: E402
 import off_ui  # noqa: E402
+from conftest import drop_leftover_windows  # noqa: E402
 
 URL = "https://claude.ai/chat/11111111-1111-1111-1111-111111111111"
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _alone():
+    drop_leftover_windows()
 
 
 @pytest.fixture(autouse=True)

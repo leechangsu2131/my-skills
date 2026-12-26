@@ -492,7 +492,7 @@ HOTKEY_LABELS = {
     **{f"shell_{i}": f"명령 창 폴더 {i} 열기" for i in range(1, 10)},
     "shell_list": "명령 창 번호표 보기",
     "report": "문제 신고",
-    "close_paused": "다 쓴 창 한 번에 닫기",
+    "close_paused": "일 안 하는 창 골라 닫기",
     "close_front": "지금 보는 크롬 창 닫기",
     "answer": "맨 위 물음 답 카드 열기",
     "assign": "한 줄로 일 주기 카드 열기",
@@ -1168,11 +1168,22 @@ class SideBar(QWidget):
         count_row = QHBoxLayout(); count_row.setContentsMargins(0, 0, 0, 0); count_row.setSpacing(2)
         count_row.addWidget(self.count_label, 1)
         self.close_btn = QPushButton("🧹")
-        self.close_btn.setToolTip("창 한 번에 닫기 — 다 쓴 창만 / 일하는 창만 남기고 / 모두. 닫기 전에 묻는다")
+        self.close_btn.setToolTip("일 안 하는 창 한 번에 닫기 — 목록에서 골라 닫는다. 닫기 전에 묻는다")
         self.close_btn.setStyleSheet("QPushButton { background:transparent; border:0; padding:1px 4px; } QPushButton:hover { background:#323a46; }")
         self.close_btn.clicked.connect(self._close_windows)
         count_row.addWidget(self.close_btn)
         self.layout.addLayout(count_row)
+        self.memory_btn = QPushButton()   # 메모리가 모자랄 때만(ISSUE-257)
+        self.memory_btn.setMinimumWidth(0)
+        self.memory_btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.memory_btn.setStyleSheet(
+            "QPushButton { text-align:left; color:#ffb0a0; background:#43302d; border:0; padding:3px 4px; }"
+            "QPushButton:hover { background:#553a36; }"
+        )
+        self.memory_btn.clicked.connect(self._close_windows)
+        self.memory_btn.hide()
+        self._memory_shown = 0
+        self.layout.addWidget(self.memory_btn)
         self.failure_box = QWidget()
         self.failure_layout = QVBoxLayout(self.failure_box)
         self.failure_layout.setContentsMargins(0, 0, 0, 0)
@@ -2127,6 +2138,23 @@ class SideBar(QWidget):
         self.resume_btn.setToolTip(str(resume.get("text") or full_text))
         self.resume_btn.show()
 
+    def sync_memory_button(self) -> None:
+        """'모자람'이면 보이고 풀리면 사라진다. 숫자는 5% 넘게 바뀔 때만 다시 쓴다(깜빡임 방지)."""
+        guard = getattr(self.manager, "memory_guard", None)
+        if guard is None or not guard.short:
+            self._memory_shown = 0
+            self.memory_btn.hide()
+            return
+        if abs(guard.percent - self._memory_shown) > 5:
+            self._memory_shown = guard.percent
+        n = self.manager.spare_count()
+        rest = f"일 안 하는 창 {n}개 닫기" if n else "닫을 만한 창 없음"
+        text = f"🧠 {self._memory_shown}%" if self.collapsed else f"🧠 메모리 {self._memory_shown}% — {rest}"
+        if self.memory_btn.text() != text:
+            self.memory_btn.setText(text)
+            self.memory_btn.setToolTip(f"메모리 {self._memory_shown}% — {rest}")
+        self.memory_btn.show()
+
     def _close_windows(self) -> None:
         fn = getattr(self.manager, "close_paused_by_hotkey", None)
         if callable(fn):
@@ -2142,6 +2170,7 @@ class SideBar(QWidget):
         self.count_label.setVisible(not self.collapsed)
         self.close_btn.setVisible(not self.collapsed)
         self.count_label.setText(count_line(groups))
+        self.sync_memory_button()
         try:
             import failure_watch
             items = failure_watch.active()

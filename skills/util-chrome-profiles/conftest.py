@@ -72,6 +72,8 @@ def _no_real_automation_log(monkeypatch, tmp_path, request):
     if request.module.__name__ != "test_input_guard":   # 그 파일은 이 함수 자체를 시험
         monkeypatch.setattr(cp, "user_idle_seconds", lambda: 999.0)   # 교사가 키보드를 쓰는 동안 시험이 'user_typing' 으로 흔들리지 않게(ISSUE-188)
     monkeypatch.setattr(cp.Manager, "_send_queue_path", lambda self: tmp_path / "send_queue.json", raising=False)   # 실제 보낼 답 파일을 읽고 지우지 않게(ISSUE-188)
+    if request.module.__name__ != "test_memory_guard":   # 이 PC 메모리가 차 있어도 시험이 새 창을 미루지 않게(ISSUE-257)
+        monkeypatch.setattr(cp.memory_guard, "read_percent", lambda: 50)
     monkeypatch.setattr(cp, "set_wake_task", lambda _when: True)   # 실제 예약 작업(PC 깨우기)을 등록·삭제하지 않게(ISSUE-187)
     monkeypatch.setattr(cp.shell_result, "read_terminals", lambda hwnds=None: {})   # 교사 명령 창을 읽지 않게(ISSUE-191)
     monkeypatch.setattr(cp.shell_result, "terminal_windows", lambda: [])
@@ -87,6 +89,11 @@ def _no_real_automation_log(monkeypatch, tmp_path, request):
 def pytest_sessionfinish(session):
     """시험이 닫기만 한 매니저(전체를 돌리면 121개, 딸린 창까지 700개쯤)를 파이썬이 끝나기 전에 지운다. 남겨 두면 정리되는 도중에
     _FlowLayout.takeAt 같은 파이썬 함수를 불러 'Fatal Python error: Aborted' 로 가끔 죽었다(ISSUE-208)."""
+    drop_leftover_windows()
+
+
+def drop_leftover_windows():
+    """앞 시험이 남긴 창을 지운다. 닫기만 한 매니저는 타이머가 계속 돌아, 시간을 재는 시험이 순서에 따라 흔들린다(ISSUE-257)."""
     import sys
     if "PySide6.QtWidgets" not in sys.modules:
         return

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 아기가 보는 화면. 글보다 그림: 기다릴 때는 카메라, 읽을 때는 표지가 크게 나온다. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/screen" android:layout_width="match_parent" android:layout_height="match_parent">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:gravity="center" android:paddingHorizontal="24dp" android:paddingTop="72dp" android:paddingBottom="24dp">
+        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+            <androidx.camera.view.PreviewView android:id="@+id/preview"
+                android:layout_width="match_parent" android:layout_height="match_parent" />
+            <ImageView android:id="@+id/cover" android:layout_width="match_parent" android:layout_height="match_parent"
+                android:background="@color/paper" android:scaleType="fitCenter" android:visibility="gone"
+                android:importantForAccessibility="no" />
+        </FrameLayout>
+        <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center" android:paddingTop="20dp" android:textSize="30sp" android:textStyle="bold" />
+        <TextView android:id="@+id/hint" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center" android:paddingTop="8dp" android:minHeight="56dp" android:textSize="20sp" />
+    </LinearLayout>
+    <TextView android:id="@+id/parent" android:layout_width="64dp" android:layout_height="64dp"
+        android:layout_gravity="top|end" android:gravity="center" android:alpha="0.5" android:text="@string/parent_button" android:textSize="26sp" />
+</FrameLayout>

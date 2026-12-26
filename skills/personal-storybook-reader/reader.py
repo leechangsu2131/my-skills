@@ -18,8 +18,8 @@ import numpy as np
 from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parent
-FEATURE_METHOD = "sift-homography-grid-v4"
-FEATURE_VERSION = 4
+FEATURE_METHOD = "sift-homography-grid-v5"
+FEATURE_VERSION = 5
 MIN_MATCHES = 15
 MIN_WIN_RATIO = 1.5
 MIN_COVERAGE_CELLS = 5
@@ -143,11 +143,18 @@ def load_image(path):
         raise ValueError(f"사진을 읽을 수 없습니다: {path} ({exc})") from exc
 
 
+def feature_size(image):
+    """특징점을 뽑을 때 쓰는 크기 [너비, 높이]. 일치점 좌표와 같은 자로 재야 하므로 원본 크기 대신 이것을 적어 둔다."""
+    h, w = image.shape[:2]
+    scale = min(1, 1000 / max(h, w))
+    return [round(w * scale), round(h * scale)]
+
+
 def features(image, nfeatures=600):
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
-    h, w = gray.shape[:2]
-    if max(h, w) > 1000:
-        gray = cv2.resize(gray, (round(w * 1000 / max(h, w)), round(h * 1000 / max(h, w))))
+    size = feature_size(gray)
+    if size != [gray.shape[1], gray.shape[0]]:
+        gray = cv2.resize(gray, size)
     return cv2.SIFT_create(nfeatures=nfeatures, contrastThreshold=.02).detectAndCompute(gray, None)
 
 
@@ -188,7 +195,7 @@ def build_index(force=False):
             continue
         name = hashlib.sha1(path.encode("utf-8")).hexdigest() + ".npz"
         np.savez_compressed(folder / name, desc=desc, xy=np.float32([k.pt for k in keypoints]))
-        entries.append({"title": title, "path": path, "stamp": stamp, "file": name, "hist": signature, "size": [image.shape[1], image.shape[0]]})
+        entries.append({"title": title, "path": path, "stamp": stamp, "file": name, "hist": signature, "size": feature_size(image)})
     live = {x["file"] for x in entries}
     for path in folder.glob("*.npz"):
         if path.name not in live: path.unlink(missing_ok=True)

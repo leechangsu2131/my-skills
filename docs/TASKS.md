@@ -6,7 +6,7 @@
 > **맡기는 기준(2026-11-26)**: 양이 많고 시험으로 확인되는 일(시험·문서·번역·버그 하나 고치기)은 작업자에게. 핵심 파일을 조금 고치는 일(진도 계산·잠금·서버 경로)과 교사 판단이 필요한 일은 **P(교사 PC 의 Claude Code)** — 검토 비용이 직접 하는 비용보다 커서.
 > **공용 파일 주인**: `.github/workflows/check.yml` 은 한 번에 한 작업자만(브랜치 이름에 `ci`). 다른 작업자는 고칠 내용을 자기 PR 설명에 적는다.
 > **일 받기(2026-11-27)**: 작업자는 번호를 고르지 않고 `python tools/claim_task.py --next --name <이름>` — 하던 일 → 멈춘 일 이어받기(2시간·`그만둠`) → 아래 순서의 '열림' 일. [WORKER_GUIDE 2-1](WORKER_GUIDE.md).
-> 고르는 순서(claim_task.py --next): K I G H J E L M N
+> 고르는 순서(claim_task.py --next): K I G H J E L M N O
 > 마지막 정리: 2026-11-30
 
 ## ★ 지금 집중: 수업 비서 (교사 결정 2026-11-26)
@@ -244,6 +244,17 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 |---|---|---|---|---|
 | T128 | **저장소 길**: 그룹 저장소의 작업자 스킬 목록 — `foreman.py skills <그룹>` 이 그 저장소 `skills/*/SKILL.md` 앞머리(name·description)를 읽어 한 장으로 보여 주고(HomePage 에 이미 `skills/unit-test-html-builder-light` 등), `drafts --new` 칸에 `스킬:` 줄(예: `skills/unit-test-html-builder-light`)을 적으면 보낼 글 맨 앞에 "먼저 이 SKILL.md 를 읽고" 한 줄을 붙임. `finish` 끝에 그 일 요령을 스킬 파일에 덧붙이라는 안내 한 줄 | `skills/util-worker-foreman/foreman.py` `handoff.py` `test_foreman.py` `SKILL.md` | 가짜 저장소로 목록·글 앞 줄 시험 통과, 스킬 없는 그룹은 예전과 같음 | R · 완료(2026-12-17 합침 — PR #289, 교사 PC 에서 진짜 매니저 확인 남음) |
 | T129 | **계정 길**: claude.ai 설정 > 플러그인 > Skills 의 스킬을 원본 계정에서 zip 으로 받아 다른 작업자 계정에 올리기(없으면 새로, 있으면 [새 버전 업로드]). 먼저 조사: 그 화면이 부르는 claude.ai 내부 요청(목록·다운로드·업로드)을 한 계정에서 개발자 도구로 보고, 클릭 자동화보다 그 요청을 각 프로필 로그인으로 부르는 길이 되는지. 계정 목록·그룹은 크롬 프로필 매니저 공유 config. 올리기는 계정마다 한 번에 하나, 결과 표(계정·스킬·버전) | `skills/util-chrome-profiles/`(새 `skill_sync.py`) `SKILL.md` `ISSUES.md` | 시험 계정 하나에 스킬 하나를 받아 올리고 그 계정 설정에 보임(선생님 눈 확인), 나머지 계정은 목록만 미리보기 | P(교사 PC 크롬 프로필) · 대기 — 12-15 1차 Codex 는 CDP 길이 막혀 멈춤(ISSUE-111). 선생님 결정: **화면 조작**(이름 → 설정 → 플러그인 → Skills → ⋯)으로. 고친 지시문 `내 문서\my-skills-data\util-ai-delegate\맡김_T129_지시문.md` 로 집에서 다시 맡김 |
+
+## O. 2026-12-26 채움 — 그림책 리더 노트9 앱 (선생님 2026-12-26 "뼈대와 구조는 너가, 자잘한 건 다른 애들")
+
+> 시작 전에 `skills/personal-storybook-reader/references/app.md`(구조·지킬 것)를 읽는다. 뼈대는 있음. 파일이 겹치지 않게 나눴으니 적힌 파일만 고친다. 안드로이드 도구가 없으면 `-PcoreOnly :core:test` 만 돌리고 PR 에 "앱 빌드는 자동 검사에서"라고 적는다.
+
+| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
+|---|---|---|---|---|
+| T143 | **자동 검사**: `android/` 가 바뀐 PR·main 에서 `:core:test` 와 `:app:assembleDebug :app:lintDebug` 를 돌림. 비밀값 없이, 설치 파일은 어디에도 올리지 않음 | 새 `.github/workflows/storybook-android.yml`(다른 workflow 는 그대로) | PR 에서 실제로 돌아 초록, lint 의 NewApi 오류 0. `android/` 밖만 바뀌면 안 돎 | R · 열림 |
+| T144 | **표지 찾기를 빠르게**: 책이 120권이면 폰에서 한 장에 몇 초 걸릴 수 있음. 표지마다 센 특징점 일부로 먼저 추려 위 몇 권만 지금 방식으로 끝까지 봄. **답은 지금과 같아야 함** | `android/core/…/CoverMatcher.kt`, `CoverMatcherTest.kt`, 새 `CoverSpeedTest.kt` | 가짜 표지 120권에서 전보다 3배 이상 빠름(앞뒤 숫자를 PR 에), 아는 책 60장·모르는 책 60장에서 추리기 전과 답이 같음, `MIN_*` 그대로 | R · 열림 |
+| T145 | **어른 화면 다듬기**: 표지 등록을 119권 잇달아 하기 쉽게 — 저장하면 목록으로 돌아가지 않고 '다음 책' 고르기(검색칸에 바로 글자), 등록한 표지 작은 그림, '책이 아님' 표시로 목록에서 빼기·되돌리기, 진행 막대(등록 N/전체) | `android/app/…/ParentActivity.kt`, `RegisterActivity.kt`, `activity_parent.xml`, `activity_register.xml`, 새 줄 배치 xml, `strings.xml`. 빼기 규칙은 `core/BookCatalog.kt` 에 | 앱 빌드 통과, 빼기 규칙 시험, 아기 화면(`MainActivity`)은 그대로 | R · 열림 |
+| T146 | **어디까지 읽었나**: 다른 책을 봤다가 하루 안에 돌아오면 멈춘 곳 3초 앞부터, 끝까지 읽었거나 하루가 지났으면 처음부터 | 새 `android/core/…/ReadingPlaces.kt` 와 시험. 화면에 잇는 것은 총괄이 함(`MainActivity`·`Narrator` 는 고치지 않음) | 시험: 이어 읽기·다 읽음·하루 지남·녹음을 새로 바꿈(길이가 달라짐) | R · 열림 |
 
 ## S. 상시 일 — 고를 일이 없을 때 (번호를 브랜치에 넣고, 대상 스킬은 `--skill` 로. S8 은 `--next` 가 스킬까지 골라 줌)
 

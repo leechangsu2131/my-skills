@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">그림책 리더</string>
+    <string name="show_cover">책 표지를 보여 주세요</string>
+    <string name="paused">쉬는 중 · 누르면 이어 읽어요</string>
+    <string name="finished">다 읽었어요 · 누르면 또 읽어요</string>
+    <string name="cannot_play">이 책 소리를 틀 수 없어요</string>
+    <string name="need_camera">카메라를 허용해 주세요. 화면을 누르면 다시 물어봐요</string>
+    <string name="need_setup">어른이 먼저 준비해 주세요.\n오른쪽 위 ⚙ 를 꾹 누르세요</string>
+    <string name="parent_button">⚙</string>
+    <string name="parent_title">어른 화면</string>
+    <string name="pick_folder">녹음 폴더 고르기</string>
+    <string name="flip_camera">카메라 앞뒤 바꾸기</string>
+    <string name="search_hint">책 이름 찾기</string>
+    <string name="take_cover">표지 찍기</string>
+    <string name="use_photo">이걸로 하기</string>
+    <string name="retake">다시 찍기</string>
+    <string name="fit_cover">표지가 네모를 꽉 채우게 맞춰 주세요</string>
+    <string name="cover_too_plain">표지가 흐리거나 빛이 비쳐요. 다시 찍어 주세요</string>
+    <string name="cover_saved">등록했어요</string>
+    <string name="remove_cover">표지 지우기</string>
+    <string name="cancel">그만두기</string>
+</resources>

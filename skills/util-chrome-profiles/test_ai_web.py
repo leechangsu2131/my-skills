@@ -83,6 +83,11 @@ class AIWebTests(unittest.TestCase):
         body = "최근 대화 제목이 바뀜\n내가 한 말:\n질문\nChatGPT 답변:\n| 답 |\n최신 응답"
         self.assertEqual(ai_web.body_answer(body, "옛 사이드바", "질문"), "| 답 |")
 
+    def test_long_prompt_changed_by_screen_still_finds_answer(self):
+        body = "새 사이드바\n내가 한 말:\n물음\n첫째\nChatGPT 답변:\n긴 답\n최신 응답\nThink"
+        self.assertEqual(ai_web.body_answer(body, "옛 사이드바", "# 물음\n\n- 첫째"), "긴 답")
+        self.assertEqual(ai_web.body_answer("새 사이드바\n내가 한 말:\n물음", "옛 사이드바", "# 물음"), "")
+
     def test_two_step_waits_instead_of_becoming_failure(self):
         self.assertTrue(ai_web.is_two_step("https://accounts.google.com/challenge/dp", "휴대전화에서 예를 누르세요"))
         self.assertEqual(ai_web.google_step(FakeTab("https://accounts.google.com/challenge/dp", "휴대전화에서 예를 누르세요"), "school-test@example.invalid", "unused", set()), "휴대전화 확인 기다림")

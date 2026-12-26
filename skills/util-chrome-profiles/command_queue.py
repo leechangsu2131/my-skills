@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 import subprocess
@@ -27,8 +28,13 @@ STOP_WORDS = {"copy", "복사", "bash", "powershell", "shell", "code", "and", "t
 
 def extract_commands(text: str) -> list[str]:
     """답글 글에서 `python x.py …` 명령들(같은 것은 한 번, 최대 MAX_COMMANDS 개)."""
+    return list(_commands_of(text or ""))
+
+
+@functools.lru_cache(maxsize=512)   # 글만 봄 — 파일이 있는지(check_command)는 기억하지 않는다(ISSUE-252)
+def _commands_of(text: str) -> tuple[str, ...]:
     out: list[str] = []
-    for m in _CMD.finditer(text or ""):
+    for m in _CMD.finditer(text):
         args = []
         for tok in m.group(2).split():
             if tok.lower() in STOP_WORDS:
@@ -39,7 +45,7 @@ def extract_commands(text: str) -> list[str]:
             out.append(cmd)
         if len(out) >= MAX_COMMANDS:
             break
-    return out
+    return tuple(out)
 
 
 def check_command(cmd: str, repo: Path | None) -> tuple[list[str] | None, str]:

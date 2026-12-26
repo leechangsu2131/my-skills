@@ -62,8 +62,13 @@ _ASKS_RE = re.compile(r"\?|주세요|할까요|맞나요|정해|미정")
 
 
 def refs_in(text: str) -> list[tuple[str, str]]:
-    out = [("MR" if m[1] or m[3] else "PR", str(int(m[5]))) for m in _REF_RE.finditer(str(text or ""))]
-    return list(dict.fromkeys(out))
+    return list(_refs_of(str(text or "")))
+
+
+@functools.lru_cache(maxsize=1024)   # 글만 봄 — 답이 바뀌면 새로 뽑음(ISSUE-252)
+def _refs_of(text: str) -> tuple[tuple[str, str], ...]:
+    out = [("MR" if m[1] or m[3] else "PR", str(int(m[5]))) for m in _REF_RE.finditer(text)]
+    return tuple(dict.fromkeys(out))
 
 
 def ref_name(ref: tuple[str, str]) -> str:

@@ -139,6 +139,7 @@ def test_key_stuck_down_does_not_block_sheets(monkeypatch):
     down, clock = {0x15, 0x40}, [100.0]
     user32 = type("U", (), {"GetAsyncKeyState": staticmethod(lambda vk: 0x8000 if vk in down else 0)})
     monkeypatch.setattr(sb.ctypes, "windll", type("W", (), {"user32": user32}), raising=False)
+    monkeypatch.setattr(sb, "_key_state", lambda: user32.GetAsyncKeyState)
     monkeypatch.setattr(sb.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(sb, "_stuck_keys", sb.StuckKeys())
 

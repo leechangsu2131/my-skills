@@ -604,7 +604,72 @@ def _attach_files(tab: CDP, paths: list[Path]) -> None:
         raise GeminiWebError(f"Gemini 입력칸에서 첨부 파일을 확인하지 못했습니다.{f' 진단 그림: {shot}' if shot else ''}")
 
 
-def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: float = DEFAULT_TIMEOUT) -> str:
+def _mode_prefix() -> str:
+    return "모드 선택 도구 열기"
+
+
+def _mode_label(tab: CDP) -> str:
+    prefix = _mode_prefix()
+    return str(tab.js("((p)=>[...document.querySelectorAll('button[aria-label]')].find(e=>(e.getAttribute('aria-label')||'').startsWith(p))?.getAttribute('aria-label')||'')(" + json.dumps(prefix) + ")") or "")
+
+
+def _click_exact_text(tab: CDP, label: str) -> bool:
+    return bool(tab.js("((target)=>{const es=[...document.querySelectorAll('button,[role=button],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox]')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0});const e=es.find(x=>(x.innerText||x.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim()===target);if(!e)return false;e.click();return true})(" + json.dumps(label) + ")", user_gesture=True))
+
+
+def _select_gemini_think_max(tab: CDP) -> tuple[str, str]:
+    prefix = _mode_prefix()
+    if not _mode_label(tab):
+        raise GeminiWebError("제미나이 모드 고르기 단추가 없습니다(무료 계정일 수 있음).")
+    def open_menu():
+        return bool(tab.js("((p)=>{const e=[...document.querySelectorAll('button[aria-label]')].find(x=>(x.getAttribute('aria-label')||'').startsWith(p));if(!e)return false;e.click();return true})(" + json.dumps(prefix) + ")", user_gesture=True))
+    def choose(label_prefix: str):
+        labels = tab.js("(() => [...document.querySelectorAll('button,[role=button],[role=menuitem],[role=menuitemradio]')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0}).map(e=>(e.innerText||e.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim()))()") or []
+        label = next((x for x in labels if x.startswith(label_prefix)), None)
+        if not label or not _click_exact_text(tab, label):
+            raise GeminiWebError("제미나이 모드 항목을 못 찾았습니다.")
+    deep = "심층 분석"
+    level = "사고 수준"
+    high = "높음 매우 철저함"
+    current = _mode_label(tab)
+    if "Neon" not in current:
+        open_menu(); time.sleep(.25); choose(deep)
+    time.sleep(.25)
+    open_menu(); time.sleep(.25)
+    selected_deep = tab.js("((p)=>[...document.querySelectorAll('[role=menuitemradio]')].some(e=>(e.innerText||'').startsWith(p)&&e.getAttribute('aria-checked')==='true'))(" + json.dumps(deep) + ")")
+    if not selected_deep:
+        raise GeminiWebError("제미나이 심층 분석이 켜졌는지 확인하지 못했습니다.")
+    choose(level); time.sleep(.25); choose(high)
+    time.sleep(.25)
+    open_menu(); time.sleep(.25); choose(level); time.sleep(.25)
+    current = _mode_label(tab)
+    if "Neon" not in current or "높음" not in current:
+        raise GeminiWebError(f"제미나이 생각 수준이 '높음'인지 확인하지 못했습니다: {current}")
+    open_menu()
+    return current, prefix
+
+
+def _enable_gemini_search_if_mode_stays(tab: CDP, trigger: str, expected: str) -> str:
+    tools_label = "업로드 및 도구"
+    if not _click_text_button(tab, tools_label):
+        return "구글 검색 못 켬: 도구 메뉴 없음"
+    time.sleep(.25)
+    labels = tab.js("(() => [...document.querySelectorAll('button,[role=button],[role=menuitemcheckbox]')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0}).map(e=>(e.innerText||e.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim()))()") or []
+    google = "Google 검색"
+    label = next((x for x in labels if x.startswith(google)), None)
+    if not label or not _click_exact_text(tab, label):
+        return "구글 검색 못 켬: 항목 없음"
+    time.sleep(.3)
+    actual = _mode_label(tab)
+    if "심층 분석" in actual and "높음" in actual:
+        return "구글 검색 켬"
+    if _click_text_button(tab, tools_label):
+        time.sleep(.2)
+        _click_exact_text(tab, label)
+    return "구글 검색 끔(켜면 생각 수준이 풀림)"
+
+
+def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: float = DEFAULT_TIMEOUT, think: str | None = None) -> str:
     paths = [Path(item).expanduser().resolve() for item in files]
     if any(not item.is_file() for item in paths):   # 파일 없이 글만 보내도 됨(ISSUE-210)
         raise GeminiWebError("첨부 파일이 없거나 찾을 수 없습니다.")
@@ -655,6 +720,12 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
             shot = _save_debug(tab, "composer-timeout")
             suffix = f" 진단 그림: {shot}" if shot else ""
             raise GeminiWebError("Gemini 입력칸을 찾지 못했습니다." + suffix)
+        mode_line = ""
+        if think == "max":
+            time.sleep(9)
+            mode_line, mode_trigger = _select_gemini_think_max(tab)
+            search_line = _enable_gemini_search_if_mode_stays(tab, mode_trigger, mode_line)
+            mode_line = f"{mode_line} | {search_line}"
         if paths:
             _attach_files(tab, paths)
         baseline = tab.js("document.body?.innerText || ''") or ""
@@ -674,7 +745,8 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
             elif body != baseline and stable and not busy and time.monotonic() - stable > 3:
                 # Preserve rendered code-block text with newlines when available.
                 answer = tab.js("(() => {const a=[...document.querySelectorAll('model-response, .model-response-text, [data-message-author-role=assistant]')]; return a.length?a[a.length-1].innerText:document.body.innerText})()")
-                return str(answer or prior).strip()
+                answer = str(answer or prior).strip()
+                return f"{"생각 방식: "}{mode_line}\n\n{answer}" if mode_line else answer
             time.sleep(.8)
         raise GeminiWebError(f"{timeout:g}초 안에 Gemini 응답이 끝나지 않았습니다.")
     except GeminiWebError as exc:
@@ -702,6 +774,7 @@ def main(argv=None) -> int:
     askp.add_argument("--prompt-file", required=True)
     askp.add_argument("--out", required=True)
     askp.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
+    askp.add_argument("--think", choices=("max",), help="Deep Analysis and highest reasoning level")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -715,7 +788,7 @@ def main(argv=None) -> int:
                 print(f"전용 Chrome이 열렸습니다. 브라우저에서 사용할 Google 계정으로 직접 로그인하세요. 프로필: {profile_dir()}")
             return 0
         prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig")
-        answer = ask(args.account, args.file, prompt, timeout=args.timeout)
+        answer = ask(args.account, args.file, prompt, timeout=args.timeout, think=args.think)
         Path(args.out).write_text(answer.rstrip() + "\n", encoding="utf-8")
         print(answer)
         return 0

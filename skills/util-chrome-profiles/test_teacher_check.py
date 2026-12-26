@@ -84,6 +84,34 @@ def test_check_runs_even_when_git_revision_times_out(tmp_path, monkeypatch):
     assert ran == [1]   # 판을 몰라 이미 통과한 것도 다시 돌림
 
 
+def test_manager_shows_check_result_when_git_revision_times_out(qapp, tmp_path, monkeypatch):
+    """ISSUE-227: 판 번호를 못 읽어도 Manager 가 대신 확인 결과를 표시한다."""
+    root = _repo(tmp_path, 'print("통과 1 / 1")')
+    manager = _make_manager(tmp_path, monkeypatch)
+    real_run = tc.subprocess.run
+    calls = []
+
+    def slow_git(cmd, *args, **kwargs):
+        if cmd[0] == "git":
+            calls.append(cmd)
+            raise subprocess.TimeoutExpired(cmd, 20)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(tc.subprocess, "run", slow_git)
+    manager.check_runner = tc.Runner(root, tmp_path / "manager-results.json")
+    try:
+        answer = "선생님 확인: [자동:click] 확인해 주세요."
+        end = time.monotonic() + 5
+        left, note = manager.auto_checked(answer, answer)
+        while not note.startswith("🤖 대신 확인함") and time.monotonic() < end:
+            time.sleep(0.02)
+            left, note = manager.auto_checked(answer, answer)
+        assert left == "" and note.startswith("🤖 대신 확인함 1/1")
+        assert len(calls) == 1   # 판 번호 조회를 재시도하지 않는다
+    finally:
+        manager.close()
+
+
 def test_code_rev_waits_up_to_60_seconds(tmp_path, monkeypatch):
     seen = {}
 

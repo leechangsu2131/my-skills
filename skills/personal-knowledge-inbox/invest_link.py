@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import datetime as dt
 import re
 import subprocess
@@ -119,7 +120,7 @@ def check_table(text: str, notes: dict[str, str], docs: dict[str, str], cover: s
         name = note.strip("[]")
         if name not in notes:
             bad.append(f"{no}: 볼트에 없는 노트 '{name}'")
-        elif len(squash(quote)) < 6 or squash(quote) not in squash(notes[name]):
+        elif len(squash(quote)) < 4 or squash(quote) not in squash(notes[name]):
             bad.append(f"{no}: 볼트 글이 그 노트에 그대로 없음")
         if who not in WHO:
             bad.append(f"{no}: 누구 말 칸은 {'/'.join(WHO)}")
@@ -139,12 +140,15 @@ def check_table(text: str, notes: dict[str, str], docs: dict[str, str], cover: s
                 bad.append(f"{no}: 저장소에 없는 파일 '{file}'")
             elif len(squash(target)) < 6 or squash(target) not in squash(docs[file]):
                 bad.append(f"{no}: 저장소 글이 그 파일에 그대로 없음")
+    used = Counter((r[4], squash(r[5])) for r in body if len(r) == len(COLUMNS) and r[6] == "일부만")
+    look += [f"저장소의 한 문장을 '일부만'에 {n}번 씀 — 억지로 잇지 않았나, 아니면 '없음': {target[:40]}" for (_, target), n in used.items() if n >= 3]
     if cover is not None:
         quoted = [squash(r[2]) for r in body if len(r) == len(COLUMNS)]
         for line in cover.splitlines():
             item = re.match(r"\s*(?:\d+\.|[-*])\s+(.{8,})", line)
             flat = squash(item[1]) if item else ""
-            if flat and not any(q and (q in flat or flat in q) for q in quoted):
+            words_left = squash(re.sub(r"\[\[[^\]]*\]\]|https?://\S+", "", item[1])) if item else ""
+            if len(words_left) >= 4 and not any(q and (q in flat or flat in q) for q in quoted):
                 look.append(f"빠진 줄: {item[1].strip()[:60]}")
     return bad, look, len(body)
 

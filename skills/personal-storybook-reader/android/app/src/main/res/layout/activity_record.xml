@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="24dp" android:gravity="center_horizontal">
+        <EditText android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/record_title_hint" android:inputType="textCapSentences" android:importantForAutofill="no" />
+        <TextView android:id="@+id/time" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:text="0:00" android:textSize="48sp" android:textStyle="bold" android:paddingVertical="24dp" />
+        <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textSize="24sp" android:paddingBottom="24dp" />
+        <Button android:id="@+id/start" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/record_start" android:textSize="22sp" />
+        <Button android:id="@+id/pause" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/record_pause" android:textSize="22sp" />
+        <Button android:id="@+id/resume" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/record_resume" android:textSize="22sp" />
+        <Button android:id="@+id/finish" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/record_finish" android:textSize="22sp" />
+        <Button android:id="@+id/preview" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/record_preview" android:textSize="22sp" />
+        <Button android:id="@+id/retake" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/record_retake" android:textSize="22sp" />
+        <Button android:id="@+id/save" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/record_save" android:textSize="22sp" />
+    </LinearLayout>
+</ScrollView>

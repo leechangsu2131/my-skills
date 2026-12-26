@@ -33,11 +33,14 @@ class MainActivity : AppCompatActivity() {
     private var catalog: Catalog? = null
     @Volatile private var matcher: CoverMatcher? = null
     @Volatile private var nextLook = 0L
+    @Volatile private var seedProgress: Pair<Int, Int>? = null
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) startCamera() else show() }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // 설치 화면의 [열기]로 연 뒤 아이콘을 누르면 첫 화면이 하나 더 겹친다. 겹친 것을 닫아 하던 녹음·가져오기로 돌아간다.
+        if (!isTaskRoot && intent.action == Intent.ACTION_MAIN) { finish(); return }
         check(OpenCVLoader.initLocal()) { "OpenCV 를 열지 못함" }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ui = ActivityMainBinding.inflate(layoutInflater).also { setContentView(it.root) }
@@ -53,6 +56,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        SeedCovers.start(this, object : SeedCovers.Listener {
+            override fun progress(done: Int, total: Int) { runOnUiThread { seedProgress = done to total; show() } }
+            override fun complete() { val fresh = library.covers.matcher(); runOnUiThread { seedProgress = null; matcher = fresh; show() } }
+        })
         show()
         if (cameraAllowed()) startCamera() else askCamera.launch(Manifest.permission.CAMERA)
         thread(name = "library") {
@@ -140,6 +147,7 @@ class MainActivity : AppCompatActivity() {
             session.state == ReaderSession.State.PLAYING -> ""
             session.state == ReaderSession.State.PAUSED -> getString(R.string.paused)
             session.state == ReaderSession.State.FINISHED -> getString(R.string.finished)
+            seedProgress != null -> getString(R.string.cover_seeding, seedProgress!!.first, seedProgress!!.second)
             matcher != null && (matcher?.size == 0 || catalog?.books.isNullOrEmpty()) -> getString(R.string.need_setup)
             else -> getString(R.string.show_cover)
         }

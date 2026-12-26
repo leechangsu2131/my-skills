@@ -42,4 +42,26 @@
     <string name="all_registered">모두 등록했어요</string>
     <string name="no_match">등록 안 한 책 중에는 없어요</string>
     <string name="back_to_list">목록으로</string>
+    <string name="record_book">새 책 녹음하기</string>
+    <string name="record_title_hint">책 이름</string>
+    <string name="record_start">녹음 시작</string>
+    <string name="record_pause">쉬기</string>
+    <string name="record_resume">이어서</string>
+    <string name="record_finish">다 읽었어요</string>
+    <string name="record_preview">들어 보기</string>
+    <string name="record_retake">다시 녹음</string>
+    <string name="record_save">저장</string>
+    <string name="record_ready">녹음할 준비가 됐어요</string>
+    <string name="recording_now">녹음 중</string>
+    <string name="recording_paused">쉬는 중</string>
+    <string name="recording_finished">다 읽었어요</string>
+    <string name="record_permission">녹음하려면 마이크를 허용해 주세요.</string>
+    <string name="record_replace">이미 있는 책이에요. 새 녹음으로 바꿀까요?</string>
+    <string name="record_discard">녹음을 버릴까요?</string>
+    <string name="record_throw_away">버리기</string>
+    <string name="record_keep">안 버리기</string>
+    <string name="record_too_short">1초 이상 녹음해 주세요.</string>
+    <string name="record_saved">책장에 넣었어요</string>
+    <string name="record_failed">녹음할 수 없어요. 다시 시도해 주세요.</string>
+    <string name="cover_seeding">표지를 준비하는 중 %1$d / %2$d</string>
 </resources>

@@ -3,7 +3,9 @@ package com.mystorybook.reader
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.content.ContentValues
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import com.mystorybook.reader.core.AudioFile
 import com.mystorybook.reader.core.Book
 import com.mystorybook.reader.core.BookCatalog
@@ -19,7 +21,8 @@ import java.io.File
 /** 폰에 저장하는 것 전부: 녹음, 폴더 위치, 카메라 방향, 등록한 표지. */
 class Library(private val context: Context) {
     private val prefs = context.getSharedPreferences("reader", Context.MODE_PRIVATE)
-    val covers = CoverStore(File(context.filesDir, "covers"))
+    /** 표지 목록은 앱에 하나만. 미리 넣기와 직접 찍기가 따로 쓰면 한쪽이 적은 것이 사라진다. */
+    val covers: CoverStore = synchronized(Library::class.java) { shared ?: CoverStore(File(context.filesDir, "covers")).also { shared = it } }
     private val recordings = File(context.filesDir, "recordings")
 
     /** 뒤 카메라가 기본: 선생님 결정(2026-12-26). 어른 화면에서 바꿀 수 있다. */
@@ -96,10 +99,41 @@ class Library(private val context: Context) {
             } }
             if (part.length() <= 0 || (book.audio.size > 0 && part.length() != book.audio.size)) error("복사한 크기가 다름: ${part.length()} / ${book.audio.size}")
             part.setLastModified(book.audio.modified.takeIf { it > 0 } ?: System.currentTimeMillis())
-            if (!part.renameTo(target)) { target.delete(); check(part.renameTo(target)) { "파일 이름을 바꾸지 못함" } }
-            recordings.listFiles()?.filter { it.isFile && it != target && Titles.key(it.name.substringBeforeLast('.')) == book.key }?.forEach { it.delete() }
+            keep(part, target)
         } catch (e: Exception) { part.delete(); throw e }
     }
+
+    /** 다 쓴 [part] 를 제자리에 놓고, 같은 책의 옛 녹음(이름이 다른 것)을 치운다. */
+    private fun keep(part: File, target: File) {
+        check(part.renameTo(target)) { "파일 이름을 바꾸지 못함" }
+        val key = Titles.key(target.name.substringBeforeLast('.'))
+        recordings.listFiles()?.filter { it != target && !it.name.endsWith(".part") && Titles.key(it.name.substringBeforeLast('.')) == key }?.forEach { it.delete() }
+    }
+
+    /** 새 녹음을 앱 안에 두고, 공용 음악 폴더에도 한 벌 남긴다(앱을 지워도 남고 FolderSync 가 올릴 수 있다). 화면 스레드에서 부르지 않는다. */
+    fun saveRecording(title: String, temp: File): File {
+        recordings.mkdirs()
+        val name = RecordingImport.safeFileName("그림책 ${title.trim()}.m4a")
+        val target = File(recordings, name)
+        val part = File(target.path + ".part")
+        try {
+            temp.copyTo(part, overwrite = true)
+            check(part.length() > 0) { "녹음이 비어 있음" }
+            keep(part, target)
+        } catch (e: Exception) { part.delete(); throw e }
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, name)
+                put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+                put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/그림책녹음")
+            }
+            val uri = context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: error("미디어 저장소에 추가하지 못함")
+            context.contentResolver.openOutputStream(uri, "w")!!.use { output -> target.inputStream().use { it.copyTo(output) } }
+        } catch (e: Exception) { android.util.Log.w(TAG, "공용 녹음 저장 실패: $name", e) }
+        return target
+    }
 }
+
+private var shared: CoverStore? = null
 
 const val TAG = "Storybook"

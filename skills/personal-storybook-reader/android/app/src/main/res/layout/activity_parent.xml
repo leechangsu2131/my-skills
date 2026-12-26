@@ -5,6 +5,7 @@
     <TextView android:id="@+id/summary" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingVertical="8dp" android:textSize="16sp" />
     <ProgressBar android:id="@+id/progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="wrap_content" />
     <Button android:id="@+id/pickRecordings" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/pick_recordings" />
+    <Button android:id="@+id/recordBook" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/record_book" />
     <Button android:id="@+id/pickFolder" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/pick_folder" />
     <Button android:id="@+id/flipCamera" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/flip_camera" />
     <EditText android:id="@+id/search" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/search_hint" android:inputType="text" android:importantForAutofill="no" />

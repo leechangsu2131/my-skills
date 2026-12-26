@@ -52,6 +52,37 @@ class DeepSeekTab:
 
 
 class AIWebTests(unittest.TestCase):
+    def test_site_controls_read_exact_pressed_state(self):
+        self.assertTrue(ai_web.reasoning_enabled({"t": "Think", "s": "true"}))
+        self.assertFalse(ai_web.reasoning_enabled({"t": "Think", "s": "false"}))
+        self.assertFalse(ai_web.reasoning_needs_click({"t": "Think", "s": "true"}))
+        self.assertTrue(ai_web.reasoning_needs_click({"t": "Think", "s": "false"}))
+
+    def test_wrong_account_is_blocked(self):
+        with mock.patch.object(ai_web, "account_matches", return_value=False):
+            with self.assertRaisesRegex(g.GeminiWebError, "보내지 않았습니다"):
+                ai_web.require_account(object(), "chatgpt")
+
+    def test_transient_thinking_text_is_not_complete_answer(self):
+        self.assertFalse(ai_web.answer_complete(True, True, 20))
+        self.assertFalse(ai_web.answer_complete(False, True, 2.9))
+
+    def test_limit_and_one_line_difficulty_are_errors(self):
+        self.assertEqual(ai_web.response_error("", "You've reached your usage limit.", "질문"), "You've reached your usage limit.")
+        self.assertEqual(ai_web.response_error("요청을 처리하는 데 어려움이 있습니다", "", "질문"), "요청을 처리하는 데 어려움이 있습니다")
+
+    def test_unavailable_mode_is_written_honestly(self):
+        self.assertEqual(ai_web.response_error("정상 답", "", "질문"), None)
+
+    def test_prompt_comparison_ignores_line_endings_and_blank_lines(self):
+        prompt = "표 한 줄\n" + ("가" * 4000) + "\n\n"
+        self.assertTrue(ai_web.prompt_matches(prompt.replace("\n", "\r\n"), prompt))
+        self.assertTrue(ai_web.prompt_matches(prompt.rstrip(), prompt))
+
+    def test_chatgpt_answer_fallback_survives_sidebar_changes(self):
+        body = "최근 대화 제목이 바뀜\n내가 한 말:\n질문\nChatGPT 답변:\n| 답 |\n최신 응답"
+        self.assertEqual(ai_web.body_answer(body, "옛 사이드바", "질문"), "| 답 |")
+
     def test_two_step_waits_instead_of_becoming_failure(self):
         self.assertTrue(ai_web.is_two_step("https://accounts.google.com/challenge/dp", "휴대전화에서 예를 누르세요"))
         self.assertEqual(ai_web.google_step(FakeTab("https://accounts.google.com/challenge/dp", "휴대전화에서 예를 누르세요"), "school-test@example.invalid", "unused", set()), "휴대전화 확인 기다림")

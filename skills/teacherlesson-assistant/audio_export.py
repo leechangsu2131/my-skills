@@ -3,7 +3,7 @@
 설계: docs/plans/clova-export.md. 원본은 건드리지 않고 `<녹음 폴더>/export/` 에만 변환본을 만든다.
 서버(assistant_server.py)와 따로 두어 가짜 ffmpeg 로 시험할 수 있게 했다.
 
-- ffmpeg 는 설정 `ffmpeg_path` → PATH 순서로 찾는다. 없으면 설치 안내가 든 `FfmpegMissing`.
+- ffmpeg 는 설정 `ffmpeg_path` → PATH → `imageio-ffmpeg` 부품에 든 실행 파일 순서로 찾는다. 없으면 설치 안내가 든 `FfmpegMissing`.
 - 원본은 표준입력으로 흘려 넣고, 출력은 영문 임시 이름에 쓴 뒤 한글 이름으로 바꾼다(윈도우 한글 경로 걱정을 없앰).
 - 이미 만든 변환본이 원본보다 새것이면 다시 만들지 않는다.
 - 마지막으로 바뀐 지 30초가 안 된 파일은 '녹음 중'으로 본다(조각이 10초마다 붙음).
@@ -20,8 +20,7 @@ import uuid
 
 QUIET_SECONDS = 30
 TIMEOUT_SECONDS = 300
-INSTALL_HELP = ("소리를 바꾸는 도구(ffmpeg)가 없어요. 명령 창에서 `winget install Gyan.FFmpeg` 를 실행해 설치한 뒤 "
-                "수업 비서(실행_수업비서.bat)를 다시 켜 주세요. 이미 설치했다면 설정(config.json)의 ffmpeg_path 에 경로를 적을 수 있어요.")
+INSTALL_HELP = "소리를 바꾸는 도구(ffmpeg)가 없어요. 인터넷이 되는 곳에서 수업 비서를 껐다 켜면 스스로 깔아요."
 
 # 말소리용이라 모노·24kHz·64kbps 면 충분하다(50분에 약 23MB).
 FORMATS = {
@@ -51,12 +50,22 @@ def _lock_for(path: pathlib.Path) -> threading.Lock:
         return _locks.setdefault(str(path), threading.Lock())
 
 
-def find_ffmpeg(cfg: dict | None, which=shutil.which, is_file=lambda p: pathlib.Path(p).is_file()) -> str | None:
-    """설정 ffmpeg_path(파일이 실제로 있을 때) → PATH 의 ffmpeg → 없으면 None."""
+def bundled_ffmpeg() -> str | None:
+    """imageio-ffmpeg 부품에 든 ffmpeg. 부품이 없거나 못 꺼내면 None."""
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:  # noqa: BLE001  (부품이 깨져도 '없음'으로 본다)
+        return None
+
+
+def find_ffmpeg(cfg: dict | None, which=shutil.which, is_file=lambda p: pathlib.Path(p).is_file(),
+                bundled=bundled_ffmpeg) -> str | None:
+    """설정 ffmpeg_path(파일이 실제로 있을 때) → PATH 의 ffmpeg → imageio-ffmpeg 부품 → 없으면 None."""
     configured = str((cfg or {}).get("ffmpeg_path") or "").strip()
     if configured and is_file(configured):
         return configured
-    return which("ffmpeg")
+    return which("ffmpeg") or bundled()
 
 
 def export_path(src, fmt: str = "mp3") -> pathlib.Path:

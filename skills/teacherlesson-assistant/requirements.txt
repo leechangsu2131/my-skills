@@ -5,3 +5,4 @@ qrcode>=7.4
 Pillow>=10
 psutil>=5.9
 gspread>=6
+imageio-ffmpeg>=0.5

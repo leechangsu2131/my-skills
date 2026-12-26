@@ -38,7 +38,9 @@
 - **찾은 구멍**: 오늘 만든 `takeover.py` 가 쓰는 `psutil` 이 목록에 없었다 → 없는 PC 에서는 수업 비서가 **아예 안 켜질 뻔함**. 목록에 넣고, 없어도 켜지게 함. `check_setup` 은 Pillow 를 깔려 있어도 '없음'으로 봤음(`pillow → PIL`).
 - **총괄 검토**: 설계는 총괄, 만든 것은 전주교대 소네트(4분, 0.59달러). 총괄이 더한 것 — 저절로 바뀔 때도 깔기, 인터넷이 돌아오면 바로 다시.
 - **시험**: `checks/clean_python.py`(텅 빈 파이썬) — 인터넷 있음 75초 뒤 켜지고 QR 됨·두 번째 1.2초 / 없음 76초 뒤 켜짐·두 번째 2.3초. pytest 1293 통과·실패 0, `restart` 13·`class` 20·`feedback` 15·`single` 14 모두 통과.
-- **ffmpeg(12-26, 교사 "설치해줘")**: 건너뛴 시험 2개도 진짜로 안 되던 기능(녹음 → MP3 받기)이었다. 집 PC 에 `winget install Gyan.FFmpeg`. 깔았는데도 못 찾음 → 이미 켜져 있던 프로그램은 옛 PATH 를 씀 → 데이터 폴더 `config.json` 의 `ffmpeg_path` 에 `…\\WinGet\\Links\\ffmpeg.exe` 전체 경로를 적음(`%LOCALAPPDATA%` 꼴은 못 읽음). 5초 소리를 MP3 로 바꿔 확인, 시험 39개 통과·건너뜀 0. 학교 PC 는 아직.
+- **ffmpeg(12-26, 교사 "설치해줘")**: 건너뛴 시험 2개도 진짜로 안 되던 기능(녹음 → MP3 받기)이었다. 집 PC 에 `winget install Gyan.FFmpeg`. 깔았는데도 못 찾음 → 이미 켜져 있던 프로그램은 옛 PATH 를 씀 → 데이터 폴더 `config.json` 의 `ffmpeg_path` 에 `…\\WinGet\\Links\\ffmpeg.exe` 전체 경로를 적음(`%LOCALAPPDATA%` 꼴은 못 읽음). 5초 소리를 MP3 로 바꿔 확인, 시험 39개 통과·건너뜀 0.
+- **ffmpeg 도 스스로(12-26, 교사 "학교 PC에서도 ffmpeg 스스로 깔게")**: `winget` 은 학교에서 막힐 수 있어 ffmpeg 가 통째로 든 파이썬 부품 `imageio-ffmpeg`(30MB 남짓)를 목록에 넣음 → `deps.py` 가 켤 때 깔고 `find_ffmpeg` 가 설정 → PATH → 부품 순서로 찾음. PATH 를 안 건드리니 다시 켤 필요도 없음. 11-27 의 '안 넣는다' 결정을 뒤집음(`docs/plans/clova-export.md` 3절). 만든 것은 전주교대(1분 23초, 0.23달러). ffmpeg 도 부품도 없는 파이썬에서 `checks/clean_python.py on` → 58초 뒤 켜지고 MP3 받음. 학교 PC 는 아직.
+- **가끔 실패하던 시험**: `test_write_failure_is_korean_runtime_error` 가 `[WinError 10053]` → 시험용 가짜 서버가 보낸 내용을 안 읽고 답하고 끊음 → 읽고 답하게(기능 문제 아님).
 - **관련 파일**: `deps.py`, `takeover.py`, `self_update.py`, `tests/test_deps.py`, `checks/clean_python.py`, `phone_share.py`, `requirements.txt`, `점검_PC.bat`(없는 부품과 설치 명령을 알려 줌)
 - → 노하우: `SKILL.md` `## 고칠 때`
 

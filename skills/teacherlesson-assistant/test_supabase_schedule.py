@@ -66,6 +66,7 @@ class Handler(BaseHTTPRequestHandler):
     def _fail(self, method, table):
         code = self.db.fail.get((method, table))
         if code:
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))   # 안 읽고 끊으면 윈도우가 답보다 먼저 연결을 끊을 때가 있다(10053)
             self._reply(code, {"message": "forced failure"})
             return True
         return False

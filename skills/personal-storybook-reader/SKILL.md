@@ -65,4 +65,4 @@ C:\Python313\python.exe skills/personal-storybook-reader/reader.py evaluate --se
 - 녹음·사진은 우리 집에서만 쓴다. 바깥 서비스(클라우드 TTS 등)에 가족 목소리·아기 사진을 올릴지는 쓰기 전에 선생님께 묻는다.
 
 ## 고칠 때
-막힌 모습별 할 일·시험하는 법은 [KNOWHOW.md](KNOWHOW.md) 부터. 경위·할 일은 [ISSUES.md](ISSUES.md).
+막힌 모습별 할 일·시험하는 법은 [그림책 리더 고칠 때](KNOWHOW.md) 부터. 경위·할 일은 [ISSUES.md](ISSUES.md).

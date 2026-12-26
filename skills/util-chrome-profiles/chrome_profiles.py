@@ -12838,7 +12838,7 @@ class Manager(QMainWindow):
 
     def task_chat_index(self) -> dict:
         """(그룹, 번호) → 대화들. 대화 기록(제목·본 때·tasks)·할 일(글·대화)·chat_items·작업 대화·계정 그룹·이 PC 계정이
-        바뀔 때만 다시 만든다(몇 초마다 불린다)."""
+        작업표(task_boards_ver)가 바뀔 때만 다시 만든다(몇 초마다 불린다)."""
         history = self.cfg.get("chat_history") or {}
         todos = self.cfg.get("todo_items") or {}
         work = getattr(self, "work_chats_records", None) or {}
@@ -12859,14 +12859,18 @@ class Manager(QMainWindow):
              for url, e in items.items() if isinstance(e, dict)],
             [(sid, r.get("url"), r.get("title"), r.get("active_at")) for sid, r in work.items() if isinstance(r, dict)],
             sid_group, sorted(self.key_of_sid),
+            getattr(self, "task_boards_ver", 0),   # 글 전체를 매번 견주지 않고 판 번호만
         )
         cache = self.__dict__.get("_task_chat_cache")
         if cache and cache[0] == sig:
             return cache[1]
-        index = task_chats.build(history, todos, work, items, sid_group, self.local_key)
+        texts = {(group, str(number).upper()): str(task.get("text") or "")
+                 for group, board in (getattr(self, "task_boards", None) or {}).items() if not board.get("error")
+                 for number, task in (board.get("tasks") or {}).items()}
+        index = task_chats.build(history, todos, work, items, sid_group, self.local_key, texts)
         per_group: dict[str, list] = {}
         for (group, number), rows in sorted(index.items()):
-            per_group.setdefault(group, []).append((number, tuple((r["sid"], r["url"], r["title"], r["seen"]) for r in rows)))
+            per_group.setdefault(group, []).append((number, tuple((r["sid"], r["url"], r["title"], r["seen"], r["sure"]) for r in rows)))
         self._task_chat_group_sig = {g: hash(tuple(v)) for g, v in per_group.items()}
         self._task_chat_cache = (sig, index)
         return index
@@ -12900,18 +12904,19 @@ class Manager(QMainWindow):
         confirm_signal(145, f"작업에서 대화로: {number} → {self.task_chat_who(row['sid'])}", cooldown=0)
 
     def mark_task_chat(self, child: QTreeWidgetItem, group: str, number: str, key: str) -> None:
-        """대화를 아는 작업 줄에 ' ↗대화' 와 풍선 한 줄."""
+        """대화를 아는 작업 줄에 ' ↗대화' 와 풍선 한 줄. 번호만 같은 것뿐이면 메뉴에 쓸 (그룹, 번호)만."""
         cache = self.__dict__.get("_task_chat_cache")   # refresh_task_tabs 가 방금 확인한 색인 — 줄마다 다시 견주지 않게
         rows = self.task_chat_rows(group, number, key, cache[1] if cache else None)
         if not rows:
             return
-        child.setText(0, child.text(0) + TASK_CHAT_MARK)
-        line = f"누르면 이 대화로: {self.task_chat_line(rows[0])}"
-        tip = child.toolTip(0)
-        if tip.endswith("</html>"):
-            child.setToolTip(0, f"{tip[:-7]}<br>{html.escape(line)}</html>")
-        else:
-            child.setToolTip(0, f"{tip}\n{line}" if tip else line)
+        if rows[0]["sure"]:
+            child.setText(0, child.text(0) + TASK_CHAT_MARK)
+            line = f"누르면 이 대화로: {self.task_chat_line(rows[0])}"
+            tip = child.toolTip(0)
+            if tip.endswith("</html>"):
+                child.setToolTip(0, f"{tip[:-7]}<br>{html.escape(line)}</html>")
+            else:
+                child.setToolTip(0, f"{tip}\n{line}" if tip else line)
         data = dict(child.data(0, Qt.ItemDataRole.UserRole) or {})
         data.update(group=group, chat_no=number)
         child.setData(0, Qt.ItemDataRole.UserRole, data)
@@ -12923,7 +12928,7 @@ class Manager(QMainWindow):
             for r in entry.get("rows") or ():
                 rows = self.task_chat_rows(entry.get("group", ""), str(r.get("id") or ""), r.get("key") or "", index)
                 key = self.local_key(rows[0]["sid"]) if rows else None
-                if key in self.profile_info:
+                if key in self.profile_info and rows[0]["sure"]:
                     r.update(chat_url=rows[0]["url"], chat_key=key)
                 else:
                     r.pop("chat_url", None)
@@ -18835,7 +18840,7 @@ class Manager(QMainWindow):
         target = item.data(0, Qt.ItemDataRole.UserRole)
         if isinstance(target, dict) and target.get("chat_no"):   # 그 일을 한 대화를 알면 그리로(ISSUE-145)
             rows = self.task_chat_rows(target.get("group", ""), target["chat_no"], target.get("key", ""))
-            if rows:
+            if rows and rows[0]["sure"]:
                 self.open_task_chat(target["chat_no"], rows[0])
                 return
         if isinstance(target, dict) and (target.get("key") or target.get("hwnd")):
@@ -19095,12 +19100,13 @@ class Manager(QMainWindow):
         if isinstance(target, dict) and target.get("chat_no"):
             number = target["chat_no"]
             rows = self.task_chat_rows(target.get("group", ""), number, target.get("key", ""))[:5]
+            same_no = " (번호만 같음)"
             if len(rows) == 1:
-                menu.addAction("이 일을 한 대화", lambda n=number, r=rows[0]: self.open_task_chat(n, r))
+                menu.addAction("이 일을 한 대화" + ("" if rows[0]["sure"] else same_no), lambda n=number, r=rows[0]: self.open_task_chat(n, r))
             elif rows:
                 chat_menu = menu.addMenu("이 일을 한 대화")
                 for row in rows:
-                    chat_menu.addAction(self.task_chat_line(row).replace("&", "&&"),
+                    chat_menu.addAction(self.task_chat_line(row).replace("&", "&&") + ("" if row["sure"] else same_no),
                                         lambda n=number, r=row: self.open_task_chat(n, r))
             if rows:
                 menu.addSeparator()
@@ -19590,7 +19596,7 @@ class Manager(QMainWindow):
                    for name in ("open", "teacher_check", "teacher_decide", "proposal", "hold", "pc_only", "done")
                    for r in data.get(name) or ()]
         numbers = [n for n in numbers if n[1]]
-        value = (len(numbers), sum(n in chat_index for n in numbers))
+        value = (len(numbers), sum(any(r["sure"] for r in chat_index.get(n, ())) for n in numbers))
         last_value, last_at = self.__dict__.get("_task_chat_signal", (None, None))
         if not numbers or value == last_value or (last_at is not None and time.monotonic() - last_at < 3600):
             return

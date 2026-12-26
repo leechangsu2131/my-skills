@@ -7,7 +7,6 @@ on:
   pull_request:
     paths:
       - "skills/personal-storybook-reader/android/**"
-      - ".github/workflows/storybook-android.yml" # 임시: 이 PR 에서 한 번 돌려 보려고. 다음 커밋에서 뺀다
   push:
     branches: [main]
     paths:

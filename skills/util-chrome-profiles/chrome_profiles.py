@@ -19,6 +19,7 @@ import copy
 import ctypes
 import ctypes.wintypes
 import functools
+import html
 import json
 import os
 import pathlib
@@ -47,6 +48,7 @@ import chat_summary  # noqa: E402
 import config_merge  # noqa: E402
 import dashboard  # noqa: E402
 import task_board  # noqa: E402
+import task_chats  # noqa: E402  같은 폴더: 작업 번호 ↔ 대화(ISSUE-145)
 import task_done  # noqa: E402
 import group_now  # noqa: E402  같은 폴더: 그룹이 지금 하는 일(ISSUE-232)
 import item_links  # noqa: E402
@@ -93,7 +95,7 @@ from win32com.propsys import propsys, pscon  # noqa: E402
 SKILL = "util-chrome-profiles"
 load_env(skill=SKILL)
 
-_BOARD_TID_RE = re.compile(r"\b([A-Z]{1,2}\d+(?:-\d+)?)\b", re.I)
+_BOARD_TID_RE = task_chats.TID_RE   # 작업 번호 — 대화 색인과 함께 쓴다(ISSUE-145)
 _MULTI_WS_RE = re.compile(r"\s+")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?다요])\s")
 
@@ -110,6 +112,7 @@ for _b in BROWSERS:
 BROWSER_EXES = tuple(os.sep + b["exe"] for b in BROWSERS)
 CONFIG = config_path(data_dir(SKILL))
 REAL_CONFIG = config_path(data_dir(SKILL))  # import 때 고정한 공유 설정 경로 — 시험 대역과 구분
+TASK_CHAT_MARK = " ↗대화"   # 그 일을 한 대화를 아는 작업 줄 끝(ISSUE-145)
 CHAT_ITEMS = data_dir(SKILL) / "chat_items.json"   # 이 PC 전용: 대화 주소 → 맡김표 항목(ISSUE-046, 대화 글은 저장 안 함)
 PROFILE_LINKS = data_dir(SKILL) / "profile_links.json"   # 이 PC 전용: 로그인 안 한 프로필 폴더 → 계정 아이디
 
@@ -12807,6 +12810,126 @@ class Manager(QMainWindow):
         out["checklist"] = rows
         return out
 
+    # ───── 작업 줄 → 그 일을 한 대화 (ISSUE-145) ─────
+    def tag_task_chat(self, key: str, url: str, group: str | None, text: str, title: str = "") -> bool:
+        """그 대화에 작업 번호를 적는다. 작업표가 있으면 거기 있는 번호만. 새로 생겼으면 True(저장은 부른 쪽)."""
+        url = extract_chat_url(url)
+        numbers = task_chats.numbers_in(text)
+        board = (getattr(self, "task_boards", None) or {}).get(group) if group else None
+        if board and not board.get("error"):
+            known = {str(t).upper() for t in board.get("tasks") or {}}
+            numbers = [n for n in numbers if n in known]
+        return task_chats.add_tasks(self.cfg.setdefault("chat_history", {}), self.sid(key), url or "",
+                                    group or "", numbers, title)
+
+    def note_card_tasks(self, group: str, cards: list[dict]) -> None:
+        """열린 창의 대화가 어느 일인지(세로줄 '맡은 일' task_now) 알면 적어 둔다. 제목이 다른 번호면 옛 대화라 안 적는다."""
+        changed = False
+        for c in cards:
+            now, url, title = str(c.get("task_now") or ""), c.get("chat_url"), str(c.get("chat_title") or "")
+            if not (now and url and c.get("hwnd") and not c.get("viewing")):
+                continue
+            named = task_chats.numbers_in(title)
+            if named and now.upper() not in named:
+                continue
+            changed |= self.tag_task_chat(c["key"], url, group, now, title)
+        if changed:
+            self.save()
+
+    def task_chat_index(self) -> dict:
+        """(그룹, 번호) → 대화들. 대화 기록(제목·본 때·tasks)·할 일(글·대화)·chat_items·작업 대화·계정 그룹·이 PC 계정이
+        바뀔 때만 다시 만든다(몇 초마다 불린다)."""
+        history = self.cfg.get("chat_history") or {}
+        todos = self.cfg.get("todo_items") or {}
+        work = getattr(self, "work_chats_records", None) or {}
+        items = getattr(self, "chat_items", None) or {}
+        sid_group = {sid: name for name, sids in self.foreign["groups"].items() for sid in sids}
+        for i in range(self.tree.topLevelItemCount()):
+            group = self.tree.topLevelItem(i)
+            if group is not self.other_group:
+                for j in range(group.childCount()):
+                    sid_group[self.sid(group.child(j).data(0, ROLE))] = group.text(0)
+        sig = (
+            [(sid, url, r.get("title"), r.get("seen"), tuple(r.get("tasks") or ()))
+             for sid, account in history.items() for url, r in account.items() if isinstance(r, dict)],
+            [(t.get("text"), t.get("group"),
+              [(c.get("sid"), c.get("url"), c.get("at")) for c in t.get("chats") or () if isinstance(c, dict)])
+             for t in todos.values() if isinstance(t, dict) and t.get("chats")],
+            [(url, e.get("how"), e.get("group"), e.get("title"), e.get("at"), tuple(e.get("keys") or ()))
+             for url, e in items.items() if isinstance(e, dict)],
+            [(sid, r.get("url"), r.get("title"), r.get("active_at")) for sid, r in work.items() if isinstance(r, dict)],
+            sid_group, sorted(self.key_of_sid),
+        )
+        cache = self.__dict__.get("_task_chat_cache")
+        if cache and cache[0] == sig:
+            return cache[1]
+        index = task_chats.build(history, todos, work, items, sid_group, self.local_key)
+        per_group: dict[str, list] = {}
+        for (group, number), rows in sorted(index.items()):
+            per_group.setdefault(group, []).append((number, tuple((r["sid"], r["url"], r["title"], r["seen"]) for r in rows)))
+        self._task_chat_group_sig = {g: hash(tuple(v)) for g, v in per_group.items()}
+        self._task_chat_cache = (sig, index)
+        return index
+
+    def task_chat_rows(self, group: str, number: str, key: str = "", index: dict | None = None) -> list[dict]:
+        """그 일의 대화들 — 줄의 담당 계정(key) 대화 먼저. index = 여러 줄을 볼 때 한 번만 확인한 색인."""
+        if not (group and number):
+            return []
+        rows = (self.task_chat_index() if index is None else index).get((group, number.upper()))
+        return task_chats.ordered(rows, self.sid(key) if key else "")
+
+    def task_chat_who(self, sid: str) -> str:
+        key = self.local_key(sid)
+        if key in self.profiles:
+            return self.profiles[key].partition(" (")[0]
+        worker = str(self.cfg.get("worker_names", {}).get(sid) or "")
+        return worker.removeprefix("claude-web-") or sid.split(":")[-1].split("@")[0]
+
+    def task_chat_line(self, row: dict) -> str:
+        title = row["title"] or "(제목 모름)"
+        title = title if len(title) <= 40 else title[:39] + "…"
+        return " · ".join(x for x in (self.task_chat_who(row["sid"]), f"'{title}'", row["seen"][5:]) if x)
+
+    def open_task_chat(self, number: str, row: dict) -> None:
+        key = self.local_key(row["sid"])
+        if key not in self.profile_info:
+            self.statusBar().showMessage(f"그 대화를 한 계정({self.task_chat_who(row['sid'])})이 이 PC 에 없습니다", 8000)
+            return
+        self.open_chat_url(key, row["url"])
+        self.statusBar().showMessage(f"{number}: {self.task_chat_line(row)} 대화로 갑니다", 8000)
+        confirm_signal(145, f"작업에서 대화로: {number} → {self.task_chat_who(row['sid'])}", cooldown=0)
+
+    def mark_task_chat(self, child: QTreeWidgetItem, group: str, number: str, key: str) -> None:
+        """대화를 아는 작업 줄에 ' ↗대화' 와 풍선 한 줄."""
+        cache = self.__dict__.get("_task_chat_cache")   # refresh_task_tabs 가 방금 확인한 색인 — 줄마다 다시 견주지 않게
+        rows = self.task_chat_rows(group, number, key, cache[1] if cache else None)
+        if not rows:
+            return
+        child.setText(0, child.text(0) + TASK_CHAT_MARK)
+        line = f"누르면 이 대화로: {self.task_chat_line(rows[0])}"
+        tip = child.toolTip(0)
+        if tip.endswith("</html>"):
+            child.setToolTip(0, f"{tip[:-7]}<br>{html.escape(line)}</html>")
+        else:
+            child.setToolTip(0, f"{tip}\n{line}" if tip else line)
+        data = dict(child.data(0, Qt.ItemDataRole.UserRole) or {})
+        data.update(group=group, chat_no=number)
+        child.setData(0, Qt.ItemDataRole.UserRole, data)
+
+    def add_history_chats(self, history: list[dict]) -> list[dict]:
+        """웹 현황판 이력 줄에 그 일의 대화. 이력 표 기억(_history_cache)과 따로 매번 고쳐 적어 옛 대화가 남지 않게."""
+        index = self.task_chat_index() if history else {}
+        for entry in history:
+            for r in entry.get("rows") or ():
+                rows = self.task_chat_rows(entry.get("group", ""), str(r.get("id") or ""), r.get("key") or "", index)
+                key = self.local_key(rows[0]["sid"]) if rows else None
+                if key in self.profile_info:
+                    r.update(chat_url=rows[0]["url"], chat_key=key)
+                else:
+                    r.pop("chat_url", None)
+                    r.pop("chat_key", None)
+        return history
+
     # ───── 대화가 맡은 항목 기억 (ISSUE-046 2단계): 이 PC 데이터 폴더 chat_items.json ─────
     def load_chat_items(self) -> dict:
         try:
@@ -13028,6 +13151,7 @@ class Manager(QMainWindow):
                            "board": self.board_summary(gname),
                            **self.board_card_extras(gname, cards, todo)})
             groups[-1]["now"] = self.add_group_now(gname, cards, todo)   # 작업표에서 잡은 일(task_now)을 적은 뒤에
+            self.note_card_tasks(gname, cards)
         parts.append(("그룹·카드", (time.perf_counter() - part_started) * 1000.0,
                       (time.thread_time() - part_cpu) * 1000.0))
         part_started, part_cpu = time.perf_counter(), time.thread_time()
@@ -13075,7 +13199,7 @@ class Manager(QMainWindow):
                   "watches": watch_rows,
                   "todos": todo_rows, "todo_cands": cands, "unlinked": self.unlinked_chats(groups, todos), "group_names": [g["name"] for g in groups],
                   "chains": self.chain_rows(),
-                  "task_history": self.board_task_history(groups, todos, names, now_dt),
+                  "task_history": self.add_history_chats(self.board_task_history(groups, todos, names, now_dt)),
                   "status_hint": work_board.STATUS_HINT, "ask_status": work_board.ASK_STATUS,
                   "spent": len(spent), "auto_close": self.auto_close_box.isChecked(),
                   "spent_schedule": (lambda sc: f"{sc['date'][5:]} {sc['time']}" + (" · PC 안 잠듦" if self._awake else "")
@@ -14551,6 +14675,8 @@ class Manager(QMainWindow):
                      "name": self.profiles.get(st["key"], st["key"]).partition(" (")[0]}
             if item_links.remember(self.chat_items, url, entry):
                 self.save_chat_items()
+            if self.tag_task_chat(st["key"], url, p["group"], f"{p['item']} {p['title']}"):
+                self.save()
             al_info = p.get("assign_line")
             if isinstance(al_info, dict) and not al_info.get("confirmed"):
                 al_info["confirmed"] = True
@@ -15399,6 +15525,7 @@ class Manager(QMainWindow):
             wait = item.get("await") if isinstance(item, dict) else None
             if isinstance(wait, dict) and wait.get("hwnd") == hwnd and url != wait.get("before"):
                 changed |= work_board.link_chat(items, tid, self.sid(key), url)
+                self.tag_task_chat(key, url, item.get("group") or self.group_of(key), item.get("text", ""))
                 item.pop("await", None)
                 changed = True
                 title_prefix = extract_task_title([{"text": f"{tid} {item.get('text', '')}"}])
@@ -18706,6 +18833,11 @@ class Manager(QMainWindow):
 
     def on_task_tree_click(self, item: QTreeWidgetItem, _column: int) -> None:
         target = item.data(0, Qt.ItemDataRole.UserRole)
+        if isinstance(target, dict) and target.get("chat_no"):   # 그 일을 한 대화를 알면 그리로(ISSUE-145)
+            rows = self.task_chat_rows(target.get("group", ""), target["chat_no"], target.get("key", ""))
+            if rows:
+                self.open_task_chat(target["chat_no"], rows[0])
+                return
         if isinstance(target, dict) and (target.get("key") or target.get("hwnd")):
             self.side_bar_activate({"key": target.get("key", ""), "hwnd": target.get("hwnd", 0)})
         elif isinstance(target, dict) and target.get("section"):
@@ -18807,7 +18939,7 @@ class Manager(QMainWindow):
             st = str(data.get("state") or "")
             if st and task_board.is_done(st):
                 return None
-        raw_text = item.text(0).strip()
+        raw_text = item.text(0).strip().removesuffix(TASK_CHAT_MARK)
         if " · ✅ " in raw_text or raw_text.startswith("✅") or raw_text.startswith("…"):
             return None
 
@@ -18960,6 +19092,18 @@ class Manager(QMainWindow):
             return
         menu = QMenu(self)
         target = item.data(0, Qt.ItemDataRole.UserRole)
+        if isinstance(target, dict) and target.get("chat_no"):
+            number = target["chat_no"]
+            rows = self.task_chat_rows(target.get("group", ""), number, target.get("key", ""))[:5]
+            if len(rows) == 1:
+                menu.addAction("이 일을 한 대화", lambda n=number, r=rows[0]: self.open_task_chat(n, r))
+            elif rows:
+                chat_menu = menu.addMenu("이 일을 한 대화")
+                for row in rows:
+                    chat_menu.addAction(self.task_chat_line(row).replace("&", "&&"),
+                                        lambda n=number, r=row: self.open_task_chat(n, r))
+            if rows:
+                menu.addSeparator()
         if isinstance(target, dict) and target.get("unassigned"):
             group = target.get("group") or ""
             assign_key = target.get("assign_key") or ""
@@ -19042,6 +19186,7 @@ class Manager(QMainWindow):
                 "group": gname, "unassigned": bool(row.get("unassigned")),
                 "assign_key": row.get("assign_key", ""), "assign_title": row.get("assign_title", ""),
             })
+            self.mark_task_chat(child, gname, row.get("no", ""), row.get("key", ""))
             root.addChild(child)
         t_check = data.get("teacher_check", [])
         t_decide = data.get("teacher_decide", data.get("teacher", []))
@@ -19065,6 +19210,7 @@ class Manager(QMainWindow):
                 schild.setForeground(0, QBrush(QColor("#89939e")))
                 schild.setToolTip(0, srow.get("tooltip") or srow["text"])
                 schild.setData(0, Qt.ItemDataRole.UserRole, {"key": srow.get("key", ""), "hwnd": srow.get("hwnd", 0)})
+                self.mark_task_chat(schild, gname, srow.get("no", ""), srow.get("key", ""))
                 sec_node.addChild(schild)
             root.addChild(sec_node)
             sec_node.setExpanded(expanded.get(f"{sec_key}:{gname}", False))
@@ -19079,6 +19225,7 @@ class Manager(QMainWindow):
                 dchild.setForeground(0, QBrush(QColor("#76808b")))
                 dchild.setToolTip(0, drow.get("tooltip") or work_board.row_tooltip_html("done", [drow["text"]]))
                 dchild.setData(0, Qt.ItemDataRole.UserRole, {"key": drow.get("key", ""), "hwnd": drow.get("hwnd", 0)})
+                self.mark_task_chat(dchild, gname, drow.get("no", ""), drow.get("key", ""))
                 done_node.addChild(dchild)
             if data["older_done"]:
                 older_item = QTreeWidgetItem([f"… 더 지난 {data['older_done']}개"])
@@ -19244,7 +19391,9 @@ class Manager(QMainWindow):
             group_entries.append((gname, root_title, root_tip, data, gsig))
 
         t_tree0 = time.perf_counter()
-        new_sigs = [(gname, gsig) for gname, _rt, _tip, _d, gsig in group_entries]
+        chat_index = self.task_chat_index()
+        chat_sigs = getattr(self, "_task_chat_group_sig", {})   # 대화가 새로 알려지거나 제목이 바뀐 그룹만 다시 그림
+        new_sigs = [(gname, hash((gsig, chat_sigs.get(gname)))) for gname, _rt, _tip, _d, gsig in group_entries]
         prev_sigs = getattr(self, "_task_tree_sigs", None)
         changed_groups = 0
         if new_sigs != prev_sigs:
@@ -19260,7 +19409,7 @@ class Manager(QMainWindow):
                 scroll = self.task_tree.verticalScrollBar().value()
                 if same_groups:
                     for idx, (gname, root_title, root_tip, data, gsig) in enumerate(group_entries):
-                        if prev_sigs[idx][1] == gsig:
+                        if prev_sigs[idx][1] == new_sigs[idx][1]:
                             continue
                         changed_groups += 1
                         root = self.task_tree.topLevelItem(idx)
@@ -19302,6 +19451,7 @@ class Manager(QMainWindow):
                 self.task_tree.setUpdatesEnabled(True)
                 self._updating_task_tree = False
             self._task_tree_sigs = new_sigs
+            self.signal_task_chats(group_entries, chat_index)
 
         buckets = [("내가 할 일", list(state.get("todo") or [])), ("⏸ 멈춤", []), ("❓ 내 답 필요", []), ("✅ 끝남", [])]
         action_keys = {row.get("key") for row in buckets[0][1] if row.get("key")}
@@ -19432,6 +19582,20 @@ class Manager(QMainWindow):
         self._dashboard_at = 0.0
         self.save()
         self.refresh_task_tabs()
+
+    def signal_task_chats(self, group_entries: list, chat_index: dict) -> None:
+        """'작업마다 대화 찾음' — 값이 바뀔 때만, 한 시간에 한 번까지(ISSUE-145)."""
+        numbers = [(gname, str(r.get("no") or "").upper())
+                   for gname, _t, _tip, data, _s in group_entries
+                   for name in ("open", "teacher_check", "teacher_decide", "proposal", "hold", "pc_only", "done")
+                   for r in data.get(name) or ()]
+        numbers = [n for n in numbers if n[1]]
+        value = (len(numbers), sum(n in chat_index for n in numbers))
+        last_value, last_at = self.__dict__.get("_task_chat_signal", (None, None))
+        if not numbers or value == last_value or (last_at is not None and time.monotonic() - last_at < 3600):
+            return
+        self._task_chat_signal = (value, time.monotonic())
+        confirm_signal(145, f"작업마다 대화 찾음: 줄 {value[0]}개 중 {value[1]}개", cooldown=0)
 
     def side_bar_activate(self, item: dict) -> None:
         """띠 클릭은 현황판과 같은 focus/open 처리를 쓴다."""

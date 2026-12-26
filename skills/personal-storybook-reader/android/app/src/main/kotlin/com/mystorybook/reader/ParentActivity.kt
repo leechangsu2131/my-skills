@@ -28,6 +28,7 @@ import com.mystorybook.reader.core.matching
 import com.mystorybook.reader.core.shelf
 import com.mystorybook.reader.databinding.ActivityParentBinding
 import com.mystorybook.reader.databinding.RowBookBinding
+import org.opencv.android.OpenCVLoader
 import java.io.File
 import android.net.Uri
 import kotlin.concurrent.thread
@@ -74,6 +75,8 @@ class ParentActivity : AppCompatActivity() {
             override fun complete() { if (!destroyed) load() }
         })
         ui.books.adapter = rows
+        ui.sheet.setOnClickListener { startActivity(Intent(this, SheetActivity::class.java)) }
+        ui.pending.setOnClickListener { startActivity(Intent(this, SheetActivity::class.java).putExtra(SheetActivity.EXTRA_NAMING, true)) }
         ui.pickRecordings.setOnClickListener { chooseRecordings() }
         ui.recordBook.setOnClickListener { startActivity(Intent(this, RecordActivity::class.java)) }
         ui.pickFolder.setOnClickListener { pickFolder.launch(library.folder) }
@@ -90,7 +93,23 @@ class ParentActivity : AppCompatActivity() {
 
     override fun onDestroy() { destroyed = true; super.onDestroy() }
 
-    override fun onStart() { super.onStart(); load() }
+    override fun onStart() { super.onStart(); load(); namePending() }
+
+    /** 집 PC 가 적어 준 이름을 등록하고, 아직 이름을 기다리는 표지 수를 보인다. */
+    private fun namePending() = pendingWorker.execute {
+        try {
+            check(OpenCVLoader.initLocal()) { "OpenCV 를 열지 못함" }
+            val store = pendingCovers()
+            val named = try { store.applyTitles(library.covers) } catch (e: Exception) { Log.w(TAG, "적어 준 이름을 등록하지 못함", e); 0 }
+            val waiting = store.list().size
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                ui.pending.text = getString(R.string.sheet_pending, waiting)
+                ui.pending.visibility = if (waiting > 0) View.VISIBLE else View.GONE
+                if (named > 0) load()
+            }
+        } catch (e: Exception) { Log.w(TAG, "기다리는 표지를 읽지 못함", e) }
+    }
 
     private fun load() = thread(name = "library") {
         val books = library.catalog()

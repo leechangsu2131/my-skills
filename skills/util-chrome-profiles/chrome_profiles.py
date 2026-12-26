@@ -27,6 +27,9 @@ import re
 import shutil
 import subprocess
 import sys
+# 다시 켠 새 판은 무거운 것을 불러오기 전에 먼저 절전을 막는다 — 불러오는 몇 초 사이에 앞 판이 끝나 잠들었다(ISSUE-253)
+if __name__ == "__main__" and "--restarted" in sys.argv:
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
 import threading
 import time
 import uuid
@@ -58,6 +61,7 @@ import code_update  # noqa: E402
 import code_run  # noqa: E402
 import handoff_pc  # noqa: E402  (이 PC 에서 이어받기, ISSUE-242)
 import trial  # noqa: E402  (못 해 본 시험 맡기기, ISSUE-241)
+import handover  # noqa: E402  (답 카드에서 다른 계정에 넘기기, ISSUE-251)
 import shell_result  # noqa: E402
 import window_slots  # noqa: E402
 import power  # noqa: E402
@@ -2186,6 +2190,10 @@ _PERM_KO = re.compile(r"(\S{1,40}?)\s*에서\s+([^가-힣]{1,80}?)(?:\s*,\s*(?:�
 _PERM_KO2 = re.compile(r"Claude가\s*[‘'\"“]\s*(.{1,40}?)\s*[’'\"”]\s*의\s+([^가-힣]{1,80}?)(?:\s*,\s*(?:설명|description))?\s*"
                        r"도구(?:를|을)\s*사용하려고", re.I)
 _PERM_EN = re.compile(r"wants to use\s+(.{1,80}?)\s+from\s+(\S{1,40}?)[.?!\s]", re.I)
+# 12-25 새 꼴: 'Claude가 Google Sheets에서Append values to a spreadsheet을(를) 사용하려고' — '에서' 뒤에 빈칸이 없고
+# 커넥터 이름에 빈칸이 있어 옛 _PERM_KO 가 못 읽거나 뒤 낱말(Sheets)만 읽음(ISSUE-249). 'Claude가' 뒤~'에서' 앞이 커넥터
+_PERM_KO3 = re.compile(r"Claude가\s+(.{1,40}?)\s*에서\s*([^가-힣]{1,80}?)(?:\s*,\s*(?:설명|description))?\s*"
+                       r"(?:을\(를\)|를\(을\)|을|를)\s*사용하려고", re.I)
 READ_TOOL_WORDS = ("list", "get", "search", "read", "fetch", "find", "view", "query", "show", "describe", "retrieve",
                    "lookup", "browse", "check", "count", "inspect", "preview", "whoami")
 RISKY_TOOL_WORDS = ("delete", "remove", "destroy", "drop", "purge", "trash", "revoke", "send", "email", "mail",
@@ -2205,17 +2213,29 @@ REPO_OWNERS_OK = ("leechangsu2131", "changsu423", "changsu4231")   # 선생님 �
 def permission_prompt(text: str | None) -> tuple[str, str] | None:
     """페이지 글에서 커넥터 권한 요청 (커넥터, 도구 이름). 없으면 None.
     저장소 추가 요청은 (REPO_ADD, '주인/저장소 접근') — 12-14 176 이 이것에서 멈춤(ISSUE-106)."""
+    return _permission_parse(text)[0]
+
+
+def _permission_parse(text: str | None) -> tuple[tuple[str, str] | None, bool]:
+    """((커넥터, 도구) 또는 None, 새 문구라서 읽었나). 새 문구 = 옛 꼴로는 못 읽거나 다르게 읽히던 글(ISSUE-249)."""
     flat = " ".join((text or "").split())
     m = _REPO_ADD.search(flat)
     if m:
-        return REPO_ADD, f"{m.group(1)}/{m.group(2)} {(m.group(3) or '').lower()}".strip()
-    m = _PERM_KO2.search(flat) or _PERM_KO.search(flat)
+        return (REPO_ADD, f"{m.group(1)}/{m.group(2)} {(m.group(3) or '').lower()}".strip()), False
+    m = _PERM_KO2.search(flat)
     if m:
-        return m.group(1).removeprefix("Claude가").strip(), m.group(2).strip()
+        return (m.group(1).removeprefix("Claude가").strip(), m.group(2).strip()), False
+    old = _PERM_KO.search(flat)
+    new = _PERM_KO3.search(flat)
+    if new:
+        got = (new.group(1).strip(), new.group(2).strip())
+        return got, not old or (old.group(1).removeprefix("Claude가").strip(), old.group(2).strip()) != got
+    if old:
+        return (old.group(1).removeprefix("Claude가").strip(), old.group(2).strip()), False
     m = _PERM_EN.search(flat + " ")
     if m:
-        return m.group(2).strip(), m.group(1).strip()
-    return None
+        return (m.group(2).strip(), m.group(1).strip()), False
+    return None, False
 
 
 def permission_choice(connector: str, tool: str) -> str:
@@ -3619,6 +3639,14 @@ def _note_user_input() -> None:
         _INJECT["user_tick"] = tick
 
 
+def reset_idle_timer() -> None:
+    """윈도우의 '손 안 댄 시간'을 0 부터 다시 — ES_CONTINUOUS 없이 ES_SYSTEM_REQUIRED 한 번. 다시 켜는 틈에 잠들지 않게(ISSUE-253)."""
+    try:
+        ctypes.windll.kernel32.SetThreadExecutionState(0x00000001)
+    except (AttributeError, OSError):
+        pass
+
+
 def keep_system_awake(on: bool) -> None:
     """Windows 가 '입력 없음'으로 절전·최대 절전에 들어가지 않게(화면 끄기는 그대로). 끄면 원래대로(ISSUE-068)."""
     try:
@@ -4704,7 +4732,8 @@ class TextScanner(QObject):
                 if not control.IsEnabled or control.IsOffscreen:
                     continue
                 name = str(getattr(control, "Name", "") or "").strip()
-                if name and re.search(r"허용|allow", name, re.I) and name not in out:
+                # '거부' 도 읽는다 — 문구를 못 읽어도 거부+허용 단추가 함께 있으면 권한 요청임(ISSUE-249)
+                if name and re.search(r"허용|allow|거부|deny", name, re.I) and name not in out:
                     out.append(name)
                     if len(out) == 8:
                         break
@@ -4715,7 +4744,8 @@ class TextScanner(QObject):
     def try_allow(self, hwnd: int, text: str | None) -> tuple[str, str, str] | None:
         """커넥터 권한 요청이 보이면 단계(allow_level)대로 누른다(ISSUE-092·093) → (선택, 커넥터, 도구) 또는 None.
         '직접 확인'은 누르지 않고 (창, 도구)마다 한 번만 알린다. 사람이 그 창을 쓰는 중(앞 창 + 30초 안 입력)이면 미룬다."""
-        prompt = permission_prompt(text)
+        prompt, new_phrase = _permission_parse(text)
+        forced = ""   # 문구를 못 읽어도 권한 요청이 분명하고 '모두 허용'이면 단추 이름으로 고른 것(ISSUE-249)
         if not prompt:
             tail = (text or "")[-600:]
             if re.search(r"사용하려고|허용|Allow|wants to|권한", tail, re.I):
@@ -4723,20 +4753,33 @@ class TextScanner(QObject):
                     buttons = self._permission_allow_buttons(hwnd)
                 except Exception:
                     buttons = []
+                deny = any(re.search(r"거부|deny", b, re.I) for b in buttons)
+                buttons = [b for b in buttons if re.search(r"허용|allow", b, re.I)]
                 # '모든 쿠키 허용' 같은 쿠키 띠는 권한 요청이 아님 — '문구 못 읽음'으로 세면 오류처럼 보임(12-22 10:08, ISSUE-157)
                 buttons = [b for b in buttons if not re.search(r"쿠키|cookie", b, re.I)]
                 if stuck_watch._is_settings_screen(self._allow_chat.get(hwnd) or "", text):
                     buttons = []   # 커넥터 설정 화면의 '항상 허용'은 권한 요청이 아님(38번 셌음, ISSUE-202)
-                if buttons:
+                    deny = False
+                if (buttons and deny and level_choice(self.allow_level, "ask") == "always"
+                        and re.search(r"승인\s*필요|사용하려고\s*합니다", tail)):
+                    names = {b.strip().lower() for b in buttons}
+                    if any(n.lower() in names for n in ALLOW_ALWAYS_NAMES):
+                        forced = "always"
+                    elif any(n.lower() in names for n in ALLOW_ONCE_NAMES):
+                        forced = "once"
+                if forced:
+                    prompt = ("(문구 못 읽음)", "(모름)")
+                elif buttons:
                     found = re.search(r"사용하려고|허용|Allow|wants to|권한", tail, re.I)
                     excerpt = tail[max(0, found.start() - 80):found.end() + 80][:160] if found else tail[-160:]
                     excerpt = _mask_email_short(excerpt)
                     conversation = self._allow_chat.get(hwnd) or excerpt
                     self._log_allow_diagnostic(hwnd, f"unparsed:{conversation}", "문구 못 읽음",
                                                 f"{excerpt} | 단추: {', '.join(buttons)}")
-            return None
+            if not forced:
+                return None
         connector, tool = prompt
-        choice = level_choice(self.allow_level, permission_choice(connector, tool))
+        choice = forced or level_choice(self.allow_level, permission_choice(connector, tool))
         if connector == REPO_ADD and choice == "always":   # 저장소 추가 창엔 '항상 허용'이 없다 — '모두 허용'이어도 한 번 허용
             choice = "once"
         if choice == "ask":
@@ -4762,12 +4805,15 @@ class TextScanner(QObject):
                 buttons = self._permission_allow_buttons(hwnd)
             except Exception:
                 buttons = []
+            buttons = [b for b in buttons if re.search(r"허용|allow", b, re.I)]
             self._log_allow_diagnostic(hwnd, tool, "단추 못 찾음",
                                         f"단추: {', '.join(buttons)}" if buttons else "근처 단추 없음")
             return None
         if previous != hwnd:
             time.sleep(0.3)
             keep_foreground(previous)
+        if new_phrase or forced:   # 성공한 뒤에만(ISSUE-249)
+            confirm_signal(249, f"새 문구 권한 허용: {connector} · {tool}")
         return choice, connector, tool
 
     def start(self, hwnds: list[int]) -> None:
@@ -6397,6 +6443,7 @@ DEFAULT_HOTKEYS = {
     "answer": "Ctrl+Alt+A",         # 맨 위 물음 답 카드 열기(ISSUE-184)
     "assign": "Ctrl+Alt+N",         # 한 줄로 일 주기 카드 열기(ISSUE-185)
     "trial": "Ctrl+Alt+M",          # 카드·앞 창의 할 일을 반중력에 맡기기(M = 맡기기, ISSUE-247)
+    "review": "Ctrl+Alt+K",         # 카드·앞 창의 MR 검토를 같은 그룹의 노는 계정에(ISSUE-251)
     "slot_0": "Alt+Shift+0",
     **{f"slot_{i}": f"Alt+Shift+{i}" for i in range(1, 9)},
 }
@@ -6419,6 +6466,7 @@ HOTKEY_IDS = {
     "shell_list": 0xB031,
     "close_front": 0xB032,
     "trial": 0xB033,
+    "review": 0xB034,
     "slot_0": 0xB010,
     **{f"slot_{i}": 0xB010 + i for i in range(1, 9)},
 }
@@ -7725,7 +7773,10 @@ class Manager(QMainWindow):
         self.stuck_timer.timeout.connect(self._start_stuck_read)
         self.stuck_timer.start(20_000)
         self.replies: dict[int, dict] = {}   # hwnd → {"chat", "status", "seen"} (메모리에만)
-        self._replies_before = reply_memory.take(self._reply_memory_path())   # 다시 켜기 직전의 답 — 보여 주기만(ISSUE-234)
+        self._replies_before, self._reply_seen = reply_memory.take_all(self._reply_memory_path())   # 다시 켜기 직전의 답 — 보여 주기만(ISSUE-234)
+        self._reply_arrived: set[str] = set()   # 답이 왔는데 아직 안 본 대화 주소(ISSUE-250)
+        self._reply_front: dict[str, int] = {}
+        self._reply_blank: set[int] = set()     # 새 대화 화면을 본 창 — 거기서 나온 첫 답은 새 답
         self._replies_before_until = time.time() + reply_memory.SHOW_MAX_SEC
         self._first_scan = {"at": time.time(), "before": len(self._replies_before), "first": 0.0}   # 확인 신호용, 한 바퀴 끝나면 None
         self._resume_restart_timer = QTimer(self)   # 다시 켜기 전에 줄 서 있던 이어서(ISSUE-212) — 창 목록·쉬는 시각을 읽은 뒤
@@ -8070,7 +8121,7 @@ class Manager(QMainWindow):
         self.overdue_button.hide()
         thumb_bar.addWidget(self.overdue_button)
         self.pause_close_button = QPushButton()
-        self.pause_close_button.setToolTip("일시 중지됐거나 답이 끝난 창을 한꺼번에 닫는다(닫기 전에 한 번 묻는다)")
+        self.pause_close_button.setToolTip("누르면 무엇을 닫을지 먼저 묻습니다: 다 쓴 창만 · 일하는 창만 남기고 · 모두")
         self.pause_close_button.setStyleSheet("QPushButton { color: #90c0ff; }")
         self.pause_close_button.clicked.connect(self.close_spare_windows)
         self.pause_close_button.hide()
@@ -8117,7 +8168,7 @@ class Manager(QMainWindow):
         task_layout.setContentsMargins(4, 4, 4, 4)
         # 작업 탭에서도 일시 중지 일괄 닫기(ISSUE-164 — 미리보기 탭에만 있어 안 보였음). 열린 일시 중지 창이 있을 때만 보임
         self.task_pause_close_button = QPushButton()
-        self.task_pause_close_button.setToolTip("일시 중지됐거나 답이 끝난 창을 한꺼번에 닫는다(닫기 전에 한 번 묻는다) · 단축키 Ctrl+Alt+W")
+        self.task_pause_close_button.setToolTip("누르면 무엇을 닫을지 먼저 묻습니다: 다 쓴 창만 · 일하는 창만 남기고 · 모두")
         self.task_pause_close_button.setStyleSheet("QPushButton { color: #90c0ff; }")
         self.task_pause_close_button.clicked.connect(self.close_spare_windows)
         self.task_pause_close_button.hide()
@@ -8192,7 +8243,8 @@ class Manager(QMainWindow):
         self._init_answer_flow()
         self.remote = remote_mode.RemoteControl(
             lambda _on: self._apply_awake(), lambda text: automation_log(text, []),
-            lambda text: self.popup.show_text(text, 8), front=activate, parent=self)
+            lambda text: self.popup.show_text(text, 8), front=activate, parent=self,
+            idle=lambda: user_idle_seconds(), signal=lambda text: confirm_signal(253, text, cooldown=0))
         from side_bar import SideBar
         self.side_bar = SideBar(self)
         if self.side_bar_box.isChecked() and QApplication.platformName() != "offscreen":   # 시험에서는 안 띄움
@@ -9364,6 +9416,8 @@ class Manager(QMainWindow):
         self.auto_restart(manual=True)
 
     def try_auto_restart(self) -> None:
+        if getattr(getattr(self, "remote", None), "checking", False):
+            return   # 깨어난 까닭을 보는 중에 다시 켜면 폰이 깨운 것을 놓친다(ISSUE-253)
         reason = self.restart_blocker()
         if reason:
             if reason not in ("꺼 둠", "코드가 바뀌는 중", "사용 중"):
@@ -10973,9 +11027,24 @@ class Manager(QMainWindow):
 
     def monitor(self):
         tick_started = time.perf_counter()
+        tick_cpu = time.thread_time()
+        stages = []
+        covered = set()   # 안쪽 단계가 따로 적힌 겉 단계 — 같은 시간이 두 번 뽑히지 않게(ISSUE-252)
+
+        def measured(name, callback, *args):
+            started = time.perf_counter()
+            cpu = time.thread_time()
+            result = callback(*args)
+            stages.append((name, (time.perf_counter() - started) * 1000.0,
+                           (time.thread_time() - cpu) * 1000.0))
+            return result
+
         now = time.time()
-        self.sync_windows(now)
-        self._request_window_titles()
+        before, self._last_tick = self.__dict__.get("_last_tick"), now
+        if before and now - before > 60:   # 깨어남 알림을 놓쳤을 때 — 한 바퀴 사이 시계가 뜀(ISSUE-253)
+            self.on_wake()
+        measured("sync_windows", self.sync_windows, now)
+        measured("창 제목 요청", self._request_window_titles)
         sync_ms = (time.perf_counter() - tick_started) * 1000.0
         fg = foreground_root_window()
         if fg in self.windows and user_idle_seconds() < TYPING_IDLE:
@@ -10986,24 +11055,29 @@ class Manager(QMainWindow):
         last_scroll = getattr(self, "_main_tree_scroll_at", None)
         scrolling_tree = last_scroll is not None and (time.monotonic() - last_scroll) < 1.5
         if not scrolling_tree:
-            self.capture_some(now)
-            self.refresh_work(now)
+            measured("capture_some", self.capture_some, now)
+            measured("refresh_work", self.refresh_work, now)
         capture_work_ms = (time.perf_counter() - tick_started) * 1000.0 - sync_ms
         now_dt = datetime.now()
-        self.check_pauses(now_dt)
+        measured("check_pauses", self.check_pauses, now_dt)
         if not self.hands_busy():   # 글을 넣는 중인 창을 닫거나 가리지 않게(ISSUE-244)
-            self.auto_close_paused(now)
-            self.step_one_by_one(now)
-        self.update_pause_summary(now_dt)
-        self.update_minimized()
-        self.update_render_hint()
+            measured("auto_close_paused", self.auto_close_paused, now)
+            measured("step_one_by_one", self.step_one_by_one, now)
+        measured("update_pause_summary", self.update_pause_summary, now_dt)
+        measured("track_reply_seen", self.track_reply_seen)
+        measured("update_minimized", self.update_minimized)
+        measured("update_render_hint", self.update_render_hint)
+        part_started = time.perf_counter()
+        part_cpu = time.thread_time()
         for key, deadline in list(self.pending_continue.items()):   # 창이 끝내 안 뜨거나 기한 지난 '이어서'는 알리고 치움
             if now > deadline:
                 self._expire_pending_continue(key, "창이 안 뜨거나 대화를 못 읽음")
+        stages.append(("pending_continue", (time.perf_counter() - part_started) * 1000.0,
+                       (time.thread_time() - part_cpu) * 1000.0))
         if not self.hands_busy():
-            self.check_restore_bubbles(now)
-        self._auto_report_new_failures(now_dt)
-        self.log_state(now)
+            measured("check_restore_bubbles", self.check_restore_bubbles, now)
+        measured("_auto_report_new_failures", self._auto_report_new_failures, now_dt)
+        measured("log_state", self.log_state, now)
         dashboard_started = time.perf_counter()
         dash_parts = [0.0, 0.0, 0.0]   # 단추 처리 · 상태 만들기 · 넘기기 — 가끔 0.9초인 까닭을 가르려고(ISSUE-223)
         if self.dashboard and self.dashboard.running:
@@ -11013,14 +11087,27 @@ class Manager(QMainWindow):
             if now - self._dashboard_at >= 2:
                 self._dashboard_at = now
                 part_started = time.perf_counter()
-                state = self.dashboard_state()
+                self._dashboard_state_parts = ()   # 기억해 둔 결과를 돌려준 바퀴에 지난번 값이 남지 않게
+                state = measured("dashboard_state", self.dashboard_state)
                 dash_parts[1] = (time.perf_counter() - part_started) * 1000.0
+                for name, *pair in getattr(self, "_dashboard_state_parts", ()):   # (이름, 걸린 시간, 일한 시간)
+                    stages.append((f"dashboard_state.{name}", *pair))
+                    covered.add("dashboard_state")
                 part_started = time.perf_counter()
-                self.dashboard.set_state(state)
-                self.dashboard.set_chats(self.dashboard_chats())
+                measured("dashboard.set_state", self.dashboard.set_state, state)
+                for name, pair in zip(("json", "잠금"), getattr(self.dashboard, "_last_state_parts", ())):
+                    stages.append((f"set_state {name}", *pair))
+                    covered.add("dashboard.set_state")
+                chats = measured("dashboard_chats", self.dashboard_chats)
+                measured("dashboard.set_chats", self.dashboard.set_chats, chats)
+                for name, pair in zip(("json", "잠금"), getattr(self.dashboard, "_last_chats_parts", ())):
+                    stages.append((f"set_chats {name}", *pair))
+                    covered.add("dashboard.set_chats")
                 dash_parts[2] = (time.perf_counter() - part_started) * 1000.0
         self._monitor_dashboard_ms = (time.perf_counter() - dashboard_started) * 1000.0
         idle_limit = self.idle_spin.value()
+        part_started = time.perf_counter()
+        part_cpu = time.thread_time()
         for hwnd, st in self.windows.items():
             lines = [self.label(hwnd), self._window_title_cache.get(hwnd, "")[:34]]
             status = []
@@ -11057,11 +11144,32 @@ class Manager(QMainWindow):
             new_text = "\n".join(lines)
             if st["item"].text() != new_text:
                 st["item"].setText(new_text)
+        stages.append(("창 글 바꾸기", (time.perf_counter() - part_started) * 1000.0,
+                       (time.thread_time() - part_cpu) * 1000.0))
         elapsed_ms = (time.perf_counter() - tick_started) * 1000.0
+        stats = self.__dict__.setdefault("_stall_252_stats", {"at": now, "count": 0, "max": 0.0, "steps": {}})
+        if elapsed_ms > 200:
+            stats["count"] += 1
+            stats["max"] = max(stats["max"], elapsed_ms)
+            leaf = [row for row in stages if row[0] not in covered]
+            slow_name = max(leaf, key=lambda row: row[1])[0] if leaf else "이름 없음"
+            stats["steps"][slow_name] = stats["steps"].get(slow_name, 0) + 1
+        if now - stats["at"] >= 3600:
+            most = max(stats["steps"], key=stats["steps"].get) if stats["steps"] else "없음"
+            confirm_signal(252, f"한 시간 화면 멈춤: 200ms 넘음 {stats['count']}번 · 최대 {stats['max']:.0f}ms · 가장 잦은 단계 {most}")
+            stats.update(at=now, count=0, max=0.0, steps={})
         if elapsed_ms > UI_SLOW_MS:
             dashboard_ms = getattr(self, "_monitor_dashboard_ms", 0.0)
-            automation_log("monitor 단계", [f"{elapsed_ms:.1f}ms (창 동기화 {sync_ms:.1f}ms, 캡처·작업 {capture_work_ms:.1f}ms, 현황판 {dashboard_ms:.1f}ms, 나머지 {elapsed_ms - sync_ms - capture_work_ms - dashboard_ms:.1f}ms)"
-                                            f" · 현황판 안: 단추 {dash_parts[0]:.0f} 상태 {dash_parts[1]:.0f} 넘김 {dash_parts[2]:.0f}"])
+            slow = sorted((row for row in stages if row[0] not in covered), key=lambda row: row[1], reverse=True)[:3]
+            details = " · ".join(f"{name} {wall:.0f} (일한 시간 {cpu:.0f}ms)" for name, wall, cpu in slow)
+            active = []
+            if getattr(self, "_window_title_refreshing", False): active.append("창 제목 읽기")
+            if getattr(getattr(self, "scanner", None), "busy", False): active.append("TextScanner")
+            if getattr(self, "_numbers_job", None) is not None: active.append("하루 숫자 기록")
+            if getattr(self, "_report_jobs", None): active.append("문제 신고 기록")
+            back = f" · 뒤에서: {', '.join(active)}" if active else ""
+            automation_log("monitor 단계", [f"{elapsed_ms:.1f}ms (일한 시간 {(time.thread_time() - tick_cpu) * 1000.0:.1f}ms; 창 동기화 {sync_ms:.1f}ms, 캡처·작업 {capture_work_ms:.1f}ms, 현황판 {dashboard_ms:.1f}ms, 나머지 {elapsed_ms - sync_ms - capture_work_ms - dashboard_ms:.1f}ms)"
+                                            f" · 오래 걸린 것: {details} · 현황판 안: 단추 {dash_parts[0]:.0f} 상태 {dash_parts[1]:.0f} 넘김 {dash_parts[2]:.0f}{back}"])
 
     def _request_window_titles(self) -> None:
         """창 제목 조회는 창 프로세스 응답을 기다릴 수 있어 스레드풀에서 읽는다."""
@@ -12876,6 +12984,9 @@ class Manager(QMainWindow):
 
     def dashboard_state(self) -> dict:
         """현황판에 보낼 내용: 그룹별 카드 + 맨 위 '내가 할 일'. 매니저가 이미 가진 정보만 쓴다."""
+        parts = []
+        part_started = time.perf_counter()
+        part_cpu = time.thread_time()
         now_dt = datetime.now()
         groups, todo = [], []
         group_keys_map: dict[str, set[str]] = {}
@@ -12899,6 +13010,9 @@ class Manager(QMainWindow):
                            "board": self.board_summary(gname),
                            **self.board_card_extras(gname, cards, todo)})
             groups[-1]["now"] = self.add_group_now(gname, cards, todo)   # 작업표에서 잡은 일(task_now)을 적은 뒤에
+        parts.append(("그룹·카드", (time.perf_counter() - part_started) * 1000.0,
+                      (time.thread_time() - part_cpu) * 1000.0))
+        part_started, part_cpu = time.perf_counter(), time.thread_time()
         spent = [r for _k, _u, r in self.spent_targets(now_dt)] + [r for _k, _h, _u, r in self.spent_open_targets(now_dt)]
         if spent:   # 소진됐다가 풀린 계정(ISSUE-052·077) — 닫힌 것·열린 창 모두 한꺼번에 이어서
             n_int = sum(1 for r in spent if r["state"] == "interrupted")
@@ -12917,6 +13031,9 @@ class Manager(QMainWindow):
             self.save()
         names = {self.sid(c["key"]): (c.get("worker") or c["name"]) for g in groups for c in g["cards"]}
         todo_rows = self.task_rows(work_board.todo_view(todos, names, now_dt), groups, todos)
+        parts.append(("할 일", (time.perf_counter() - part_started) * 1000.0,
+                      (time.thread_time() - part_cpu) * 1000.0))
+        part_started, part_cpu = time.perf_counter(), time.thread_time()
         cand_groups = {r["group"] for r in todo_rows if r["state"] in ("todo", "doing")}
         cands = {}
         for gname in cand_groups:
@@ -12927,6 +13044,9 @@ class Manager(QMainWindow):
             cands[gname] = [{"hwnd": w["hwnd"], "name": self.label(w["hwnd"]), "url": self.windows[w["hwnd"]].get("chat_url") or "",
                              "why": w.get("why", "")}
                             for ws in pool for w in ws if w["hwnd"] in self.windows]
+        parts.append(("후보 창", (time.perf_counter() - part_started) * 1000.0,
+                      (time.thread_time() - part_cpu) * 1000.0))
+        part_started, part_cpu = time.perf_counter(), time.thread_time()
         stuck_rows = [{"key": row["key"], "hwnd": hwnd, "name": row.get("name") or row["key"],
                        "kind": row["stuck"].get("kind", ""), "why": row["stuck"].get("why", ""),
                        "buttons": list(row["stuck"].get("buttons") or []),
@@ -12954,6 +13074,9 @@ class Manager(QMainWindow):
             self.__dict__.get("dashboard_state"),
         )
         self._state_cache = (time.monotonic(), getattr(self, "_dashboard_at", 0.0), sig, result)
+        parts.append(("요약·이력", (time.perf_counter() - part_started) * 1000.0,
+                      (time.thread_time() - part_cpu) * 1000.0))
+        self._dashboard_state_parts = parts
         return result
 
     def log_state(self, now: float) -> None:
@@ -12966,7 +13089,12 @@ class Manager(QMainWindow):
             top = {"idle": int(min(user_idle_seconds(), 99999)),
                    "browsers": {n: ("그리기 켬" if i["flags"] else f"그리기 꺼짐 · {i['since']} {i['how']}".strip())
                                 for n, i in getattr(self, "browser_info", {}).items()}}
-            self.state_log.write(state_log.rows_from_state(self.dashboard_state(), extra), top, now)
+            if getattr(self, "_state_log_job", None) is None:
+                rows = state_log.rows_from_state(self.dashboard_state(), extra)
+                job = BackgroundCall(lambda: self.state_log.write(rows, top, now))
+                self._state_log_job = job
+                job.signals.finished.connect(self._on_state_log_written)
+                QThreadPool.globalInstance().start(job)
             today = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
             if getattr(self, "_state_log_day", "") != today and getattr(self, "_numbers_job", None) is None:
                 self._state_log_day = today
@@ -12977,6 +13105,12 @@ class Manager(QMainWindow):
                 self.save_preview_grid()
         except Exception as exc:
             diag_log.record_event("state_log_error", component="state_log", error_type=type(exc).__name__)
+
+    def _on_state_log_written(self, outcome: tuple[bool, object, Exception | None, float]) -> None:
+        self._state_log_job = None
+        ok, _result, error, _elapsed_ms = outcome
+        if not ok:
+            diag_log.record_event("state_log_error", component="state_log", error_type=type(error).__name__)
 
     def _write_daily_numbers_bg(self, target_date: str) -> None:
         """날짜가 바뀐 첫 번에 어제 하루 숫자를 배경에서 state/numbers.csv 에 덧붙인다(ISSUE-183)."""
@@ -13087,7 +13221,7 @@ class Manager(QMainWindow):
         try:
             rows = {h: {"key": self.windows[h]["key"], "title": win_title(h), "url": self.windows[h].get("chat_url") or "", "reply": r}
                     for h in self.windows if (r := self.shown_reply(h)) and not self.viewing_other(h)}
-            reply_memory.save(self._reply_memory_path(), rows)
+            reply_memory.save(self._reply_memory_path(), rows, seen=self.__dict__.get("_reply_seen"))
         except Exception as exc:   # 이것 때문에 다시 켜기가 막히지 않게
             diag_log.record_event("reply_memory_error", component="reply_memory", error_type=type(exc).__name__)
 
@@ -13105,6 +13239,70 @@ class Manager(QMainWindow):
     def shown_reply(self, hwnd: int) -> dict | None:
         """화면에 보일 답 — 새로 읽은 것, 없으면 다시 켜기 직전 것. 저절로 보내는 기능은 이것 말고 self.replies 를 본다."""
         return self.replies.get(hwnd) or (self._reply_before(hwnd) or {}).get("reply")
+
+    def track_reply_seen(self) -> None:
+        """답이 왔는데 선생님이 아직 안 본 대화를 찾는다(ISSUE-250). 보이는 것만 — kind·fresh 판정은 그대로.
+        _reply_seen {대화 주소: 본 답의 끝 글}: 처음 읽은 답은 본 것, 답하는 중이던 대화는 '' 라 답이 오면 안 본 것.
+        두 번 연달아 앞 창이면 본 것. 총괄 상담·자동 '이어서'의 답은 표시하지 않는다."""
+        arrived, front = set(), {}
+        auto_words = {"다음", "계속"} | {str(p.get("continue") or "").strip()
+                                       for p in (self.cfg.get("group_prompts") or {}).values() if isinstance(p, dict)}
+        for hwnd, st in self.windows.items():
+            url = st.get("chat_url") or (self._reply_before(hwnd) or {}).get("url") or ""
+            if not url:
+                if any(p in str(st.get("page") or "") for p in ("claude.ai/new", "claude.ai/project/")):
+                    self._reply_blank.add(hwnd)
+                continue
+            reply = self.shown_reply(hwnd) or {}
+            chat = reply.get("chat") or {}
+            msgs = [m for m in chat.get("messages") or [] if isinstance(m, dict)]
+            if reply.get("sleeping") or not (msgs or chat.get("streaming")):   # 못 읽는 동안은 앞의 표시 그대로
+                if url in self._reply_arrived:
+                    arrived.add(url)
+                continue
+            if chat.get("streaming") or msgs[-1].get("who") == "나":
+                self._reply_seen.setdefault(url, "")
+                self._reply_blank.discard(hwnd)
+                continue
+            full = last_reply_full(chat)
+            mark = reply_mark(_drop_clock(full))
+            if msgs[-1].get("who") != "Claude" or not mark:
+                continue
+            seen = self._reply_seen.setdefault(url, "" if hwnd in self._reply_blank else mark)
+            self._reply_blank.discard(hwnd)
+            if seen == mark:
+                continue
+            mine = last_mine(chat)
+            if consult_answered(full, mine) or _drop_clock(mine).strip() in auto_words:
+                self._reply_seen[url] = mark
+                continue
+            if is_foreground_window(hwnd):
+                count = self._reply_front.get(url, 0) + 1
+                if count >= 2:
+                    self._reply_seen[url] = mark
+                    continue
+                front[url] = count
+                if url not in self._reply_arrived:   # 보고 있는 창에 막 온 답은 띄우지 않는다
+                    continue
+            arrived.add(url)
+            if url not in self._reply_arrived:
+                confirm_signal(250, f"답 옴 표시: {self.short_name(self.sid(st['key']))}", cooldown=0)
+        self._reply_front = front
+        while len(self._reply_seen) > 500:
+            del self._reply_seen[next(iter(self._reply_seen))]
+        if arrived != self._reply_arrived:
+            self._reply_arrived = arrived
+            self._dashboard_at, self._state_cache = 0.0, None
+
+    def _mark_reply_seen(self, url: str) -> None:
+        """답 카드로 열어 본 답(ISSUE-250)."""
+        if url not in self.__dict__.get("_reply_arrived", ()):
+            return
+        for hwnd, st in self.windows.items():
+            if (st.get("chat_url") or (self._reply_before(hwnd) or {}).get("url")) == url:
+                self._reply_seen[url] = reply_mark(_drop_clock(last_reply_full((self.shown_reply(hwnd) or {}).get("chat"))))
+        self._reply_arrived.discard(url)
+        self._dashboard_at, self._state_cache = 0.0, None
 
     def dashboard_card(self, key: str, now_dt: datetime, todo: list[dict], group_name: str | None = None) -> dict:
         order = {"new": 0, "continue": 0, "look": 1, "wait": 2, "": 3}
@@ -13251,6 +13449,7 @@ class Manager(QMainWindow):
         return {
             "kind": kind, "kind_note": kind_note, "fresh": fresh, "old": old, "settled": settled, "left_chat": left_chat, "start_page": start, "blocked": blocked, "viewing": other["viewing"] if other else "",
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
+            "arrived": bool(chat_url and not other and status != "답하는 중" and chat_url in self.__dict__.get("_reply_arrived", ())),
             "commands": cmds, "merge_request": merge_req, "line_up": queued,
             "key": key, "sid": sid, "recent": self.card_recent(sid), "hwnd": hwnd, "role": self.worker_role(key), "open": bool(hwnds), "name": name, "worker": worker,
             "chat_title": display_title, "first_title": first_title, "ask_text": ask_text, "ask_short": ask_short, "remembered": bool(before),
@@ -14335,7 +14534,7 @@ class Manager(QMainWindow):
             if isinstance(al_info, dict) and not al_info.get("confirmed"):
                 al_info["confirmed"] = True
                 al_name = str(al_info.get("name") or entry.get("name") or "")
-                self._confirm_assign_line(al_name, float(al_info.get("started_at", now)), now)
+                self._confirm_assign_line(al_name, float(al_info.get("started_at", now)), now, str(al_info.get("confirm251") or ""))
                 tid = str(al_info.get("todo_id") or "")
                 if tid and isinstance(self.cfg.get("todo_items"), dict) and tid in self.cfg["todo_items"]:
                     work_board.link_chat(self.cfg["todo_items"], tid, self.sid(st["key"]), extract_chat_url(url) or url)
@@ -15886,15 +16085,29 @@ class Manager(QMainWindow):
         run_in_background(work)
 
     def _apply_awake(self) -> None:
-        """절전 막기는 까닭(시각 예약·원격)이 하나라도 있으면 켠다 — 하나가 끝나도 다른 까닭은 그대로(ISSUE-197)."""
+        """절전 막기는 까닭(시각 예약·원격·폰이 깨움)이 하나라도 있으면 켠다 — 하나가 끝나도 다른 까닭은 그대로(ISSUE-197)."""
+        keep_system_awake(Manager._awake_wanted(self))
+
+    def _awake_wanted(self) -> bool:
         remote = getattr(self, "remote", None)
-        keep_system_awake(self._awake or bool(remote and remote.holding))
+        return bool(self._awake or (remote and (remote.holding or getattr(remote, "phone_holding", False))))
+
+    def nudge_before_restart(self) -> None:
+        """다시 켜려 끝나기 직전 — 막을 까닭이 있으면 '손 안 댄 시간'을 0 으로(ISSUE-253)."""
+        if Manager._awake_wanted(self):
+            reset_idle_timer()
+            confirm_signal(253, "다시 켜기 전 손 안 댄 시간 0 으로", cooldown=0)
+
+    def on_wake(self) -> None:
+        """PC 가 절전에서 깨어남(ISSUE-253)."""
+        remote = getattr(self, "remote", None)
+        if remote:
+            remote.woke()
 
     def settle_awake(self) -> None:
         """다시 켜는 동안 미리 막아 둔 절전을 진짜 까닭(원격·시각 예약)대로 맞춘다(ISSUE-236)."""
         self._apply_awake()
-        remote = getattr(self, "remote", None)
-        confirm_signal(236, "다시 켜는 동안 절전 막기 이어짐 — 지금 " + ("막는 중" if self._awake or (remote and remote.holding) else "까닭 없어 풂"))
+        confirm_signal(236, "다시 켜는 동안 절전 막기 이어짐 — 지금 " + ("막는 중" if Manager._awake_wanted(self) else "까닭 없어 풂"))
 
     def run_spent_schedule(self) -> None:
         """예약 시각이 지났으면 풀린 소진 계정을 연다 — 저장 담당 PC(지금 사람이 쓰는 PC)만, 사람이 1분 손 뗐을 때.
@@ -17480,7 +17693,7 @@ class Manager(QMainWindow):
         hotkey = str(self.cfg["hotkeys"].get("close_paused") or "").strip()
         for btn in (self.pause_close_button, self.task_pause_close_button):
             if spare:
-                txt = f"🧹 다 쓴 창 닫기 ({spare})" + (f"  {hotkey}" if hotkey else "")
+                txt = f"🧹 일괄 닫기… (다 쓴 창 {spare})" + (f"  {hotkey}" if hotkey else "")
                 if btn.text() != txt:
                     btn.setText(txt)
                 if btn.isHidden():
@@ -19136,7 +19349,7 @@ class Manager(QMainWindow):
     def side_bar_activate(self, item: dict) -> None:
         """띠 클릭은 현황판과 같은 focus/open 처리를 쓴다."""
         hwnd, key = int(item.get("hwnd") or 0), item.get("key") or ""
-        if item.get("fresh") and key in self.profile_info and not self.is_memo(key):
+        if item.get("fresh") and not item.get("arrived") and key in self.profile_info and not self.is_memo(key):   # 온 답은 먼저 읽게(ISSUE-250)
             if hwnd and hwnd in self.windows:
                 activate(hwnd)
                 self.open_fresh_in_existing(hwnd, key)
@@ -19415,6 +19628,8 @@ class Manager(QMainWindow):
             "commands": commands,
             "trial": self.trial_button(target["url"], full),
             "handoff": self.handoff_button(target["url"], full),
+            "review": self.review_button(str(target.get("key") or ""), target["group"], full),
+            "group_send": bool(full or reply_text) and not trial.private(f"{full}\n{reply_text}\n{did}\n{todo}"),
             "recommend_text": self._recommend_text_for_group(target["group"]),
         }
         if queue is not None and target["url"]:
@@ -19425,11 +19640,17 @@ class Manager(QMainWindow):
         return item
 
     def _send_assign_from_card(self, plan: dict) -> bool:
-        if isinstance(plan, dict) and plan.get("mode") == "chain":
+        again = plan.get("again") if isinstance(plan, dict) else None
+        if again and handover.sent_recently(self._handover_sent(), [again], time.time()):
+            res = {"ok": False, "why": "방금 보냈습니다 — 10분 안에는 다시 보내지 않습니다"}
+        elif isinstance(plan, dict) and plan.get("mode") == "chain":
             res = self.add_chain(str(plan.get("after_key") or ""), str(plan.get("message") or ""))
         else:
             res = self.assign_line_send(plan)
         if res.get("ok"):
+            if again:
+                self._handover_sent()[again] = (time.time(), str(plan.get("who") or ""))
+                self.notify("다른 그룹에 보내기", f"{plan.get('group')} {plan.get('who')} 에게 — 손을 떼면 보냅니다")
             self._last_assign_reject_why = ""
             self._refresh_side_bar_if_visible()
             return True
@@ -19451,9 +19672,12 @@ class Manager(QMainWindow):
                 on_run=self.run_commands_from_card,
                 on_trial=self.trial_from_card,
                 on_handoff=self.handoff_from_card,
+                on_review=self.review_from_card,
+                on_group_targets=self.group_send_targets,
+                on_group_plan=self.group_send_plan,
                 on_later=self._snooze_answer,
                 on_did=self._put_away_todo,
-                on_next=lambda: self._build_answer_item(None),
+                on_next=self._next_answer_item,
                 on_assign=self._send_assign_from_card,
                 on_assign_context=self.assign_context,
             )
@@ -19464,8 +19688,16 @@ class Manager(QMainWindow):
         card = self._ensure_answer_card()
         item = self._build_answer_item(url)
         card.show_item(item)
+        if item:
+            self._mark_reply_seen(str(item.get("url") or ""))
         if item and item.get("todo") and item.get("reply_full"):
             confirm_signal(225, "답 카드에 하실 일 먼저 보임")
+
+    def _next_answer_item(self):
+        item = self._build_answer_item(None)
+        if item:
+            self._mark_reply_seen(str(item.get("url") or ""))
+        return item
 
     def open_assign_card(self, prefill: str = "") -> None:
         card = self._ensure_answer_card()
@@ -19684,7 +19916,8 @@ class Manager(QMainWindow):
                 if tid and isinstance(self.cfg.get("todo_items"), dict) and tid in self.cfg["todo_items"]:
                     work_board.link_chat(self.cfg["todo_items"], tid, self.sid(item.key), item.url)
                     self.save()
-                self._confirm_assign_line(item.name, float(assign_meta.get("added_at", item.added_at)), ts)
+                self._confirm_assign_line(item.name, float(assign_meta.get("added_at", item.added_at)), ts,
+                                          str(assign_meta.get("confirm251") or ""))
                 self._persist_assign_waiting()
             else:
                 self.ask_snoozed[item.url] = ts + 60   # 창 상태를 다시 읽기 전까지 같은 물음이 또 뜨지 않게
@@ -19985,9 +20218,11 @@ class Manager(QMainWindow):
         except Exception as exc:
             return f"창을 읽지 못함({type(exc).__name__}) · 글은 안 넣음"
 
-    def _confirm_assign_line(self, name: str, started_at: float, now: float) -> None:
+    def _confirm_assign_line(self, name: str, started_at: float, now: float, note: str = "") -> None:
         elapsed = max(0, int(round(now - started_at)))
         confirm_signal(185, f"한 줄로 맡김: {name} · 누른 뒤 {elapsed}초", cooldown=0)
+        if note:   # 검토·다른 그룹에 넘긴 것 — 보낸 것이 확인된 뒤에만(ISSUE-251)
+            confirm_signal(251, note, cooldown=0)
 
     def assign_context(self) -> dict:
         """assign_line.plan 용 context 를 이미 메모리에 있는 자료만으로 만든다 (파일·바깥 명령·task_tab_rows 금지)."""
@@ -20252,6 +20487,7 @@ class Manager(QMainWindow):
             "idle_deadline": ts + 30 * 60,
             "opening": opening,
             "todo_id": todo_id,
+            "confirm251": str(plan.get("confirm251") or ""),
         }
         self._assign_queue.append(job)
         self._persist_assign_waiting()
@@ -20358,6 +20594,7 @@ class Manager(QMainWindow):
                     "full": full_message,
                     "added_at": float(job.get("added_at", ts)),
                     "todo_id": str(job.get("todo_id") or ""),
+                    "confirm251": str(job.get("confirm251") or ""),
                 }
                 self._persist_assign_waiting()
                 if hasattr(self, "_save_send_queue"):
@@ -20407,7 +20644,7 @@ class Manager(QMainWindow):
                 after_url = str((windows.get(live_hwnd) or {}).get("chat_url") or "")
                 pending = getattr(self, "pending_assign", None)
                 if after_url and after_url != before_url:
-                    self._confirm_assign_line(name, float(job.get("added_at", ts)), ts)
+                    self._confirm_assign_line(name, float(job.get("added_at", ts)), ts, str(job.get("confirm251") or ""))
                     tid = str(job.get("todo_id") or "")
                     if tid and isinstance(self.cfg.get("todo_items"), dict) and tid in self.cfg["todo_items"]:
                         work_board.link_chat(self.cfg["todo_items"], tid, self.sid(job["who_key"]), extract_chat_url(after_url) or after_url)
@@ -20422,6 +20659,7 @@ class Manager(QMainWindow):
                     pending[live_hwnd]["assign_line"] = {
                         "name": name, "started_at": float(job.get("added_at", ts)),
                         "todo_id": str(job.get("todo_id") or ""), "confirmed": False,
+                        "confirm251": str(job.get("confirm251") or ""),
                     }
         else:
             err = str(self._last_assign_error or "")
@@ -21439,6 +21677,11 @@ class Manager(QMainWindow):
         self.activateWindow()
         activate(int(self.winId()))
 
+    def show_manager_from_band(self) -> None:
+        """세로줄 맨 위를 두 번 눌러 매니저 앞으로(ISSUE-250)."""
+        self.show_manager()
+        confirm_signal(250, "세로줄 맨 위 더블클릭 → 매니저 창")
+
     def switch_app_focus(self) -> None:
         """매니저를 앞으로(ISSUE-144). 12-18 선생님 "단축키는 하나씩 — 한자 시프트 물결은 매니저만":
         VS Code 로 돌아가는 쪽은 넣지 않음(VS Code 쪽 키는 따로 정할 때 `recent_vscode_window` 를 쓰면 됨)."""
@@ -21608,6 +21851,8 @@ class Manager(QMainWindow):
             if msg.message == 0x0312 and msg.wParam in HOTKEY_IDS.values():  # WM_HOTKEY
                 QTimer.singleShot(0, lambda w=msg.wParam: self.on_hotkey(w))
                 return True, 0
+            if msg.message == 0x0218 and msg.wParam == 0x12:   # WM_POWERBROADCAST · PBT_APMRESUMEAUTOMATIC(ISSUE-253)
+                QTimer.singleShot(0, self.on_wake)
         return super().nativeEvent(event_type, message)
 
     def foreground_key(self) -> str | None:
@@ -21617,6 +21862,107 @@ class Manager(QMainWindow):
             self.sync_windows(time.time())
         st = self.windows.get(fg)
         return st["key"] if st else None
+
+    # ───── 다른 계정에 넘기기 (ISSUE-251) ─────
+
+    def _handover_sent(self) -> dict:
+        return self.__dict__.setdefault("_handover_log", {})
+
+    def _handover_busy_keys(self) -> set[str]:
+        """보낼 글이 줄에 있거나 막 맡긴 계정 — 화면에는 아직 쉬는 것으로 보인다."""
+        queue = getattr(self, "send_queue", None)
+        keys = {it.key for it in getattr(queue, "_items", ())}
+        keys |= {j.get("who_key") for j in getattr(self, "_assign_queue", None) or ()}
+        keys |= {m.get("key") for m in (getattr(self, "_assign_queue_urls", None) or {}).values()}
+        keys |= {(self.windows.get(h) or {}).get("key") for h in getattr(self, "pending_assign", None) or {}}
+        waiting = line_up.counts((getattr(self, "cfg", None) or {}).get("todo_items") or {})
+        return keys | {k for k in getattr(self, "profiles", None) or {} if waiting.get(self.sid(k))}
+
+    def _handover_pick(self, group: str, writer_key: str = "") -> dict | None:
+        return handover.pick(self.idle_accounts(group), writer_key,
+                             (self.worker_name(writer_key) or "") if writer_key else "", self._handover_busy_keys())
+
+    def review_button(self, key: str, group: str, full: str) -> dict | None:
+        """답에 MR·PR 번호가 있을 때만 검토 단추 모양."""
+        refs = chain.extract_refs(full)
+        if not refs or not key or not group:
+            return None
+        to = handover.sent_recently(self._handover_sent(), [("review", group, r) for r in refs], time.time())
+        if to:
+            return {"text": f"🔍 {to} 에게 맡김", "enabled": False, "tip": "10분 안에는 다시 보내지 않습니다."}
+        cand = self._handover_pick(group, key)
+        if cand is None:
+            return {"text": "🔍 같은 그룹에 검토", "enabled": False,
+                    "tip": f"{group} 그룹에 노는 계정이 없습니다(일하는 중·일시 중지·사용량 경고·보내는 중은 뺌)."}
+        return {"text": f"🔍 {cand['name']} 에게 검토", "enabled": True,
+                "tip": f"{', '.join(refs)} 검토를 {cand['name']} 새 대화에 맡깁니다(Ctrl+Alt+K)."}
+
+    def review_from_card(self, item: dict) -> dict | None:
+        """단추를 누름 — 노는 계정에 검토 글을 보내기 줄에 올리고 새 단추 모양을 돌려준다."""
+        key, group = str(item.get("key") or ""), str(item.get("group") or "")
+        full = str(item.get("reply_full") or "")
+        look = self.review_button(key, group, full)
+        if look is None:
+            return None
+        if not look["enabled"]:
+            self.notify("검토 맡기기", f"{look['text']} — {look['tip']}")
+            return look
+        refs = chain.extract_refs(full)
+        cand = self._handover_pick(group, key)
+        writer = self.worker_name(key) or str(item.get("name") or key)
+        res = self.assign_line_send({
+            "who": cand["name"], "who_key": cand["key"], "group": group, "where": "새 대화", "mode": "send",
+            "title": f"{', '.join(refs)} 검토", "message": handover.review_text(refs, writer),
+            "confirm251": f"검토 맡김: {', '.join(refs)} → {cand['name']}",
+        })
+        if res.get("ok"):
+            for ref in refs:
+                self._handover_sent()[("review", group, ref)] = (time.time(), cand["name"])
+            self.notify("검토 맡기기", f"{cand['name']} 에게 {', '.join(refs)} — 손을 떼면 보냅니다")
+        else:
+            self.notify("검토 맡기기", f"못 맡겼습니다 — {res.get('why') or ''}")
+        return self.review_button(key, group, full)
+
+    def review_by_hotkey(self) -> None:
+        """Ctrl+Alt+K — 떠 있는 답 카드의 MR, 없으면 앞에 둔 Claude 창의 MR 을 검토 맡긴다."""
+        card = getattr(self, "answer_card", None)
+        if card is not None and card.press_review():
+            return
+        hwnd = int((getattr(card, "_item", None) or {}).get("hwnd") or 0) if card is not None and card.isVisible() else self._foreground_hwnd()
+        key = str((self.windows.get(hwnd) or {}).get("key") or "")
+        full = last_reply_full((self.shown_reply(hwnd) or {}).get("chat")) if key else ""
+        group = next((g for g in self.group_names() if key in self.group_profile_keys(g)), "")
+        if not full or not group:
+            self.popup.show_text("답 카드를 열어 두거나 그룹의 Claude 창을 앞에 두고 누르세요.", 4)
+        elif not chain.extract_refs(full):
+            self.popup.show_text("답에서 MR·PR 번호를 못 찾았습니다.", 4)
+        else:
+            self.review_from_card({"key": key, "group": group, "reply_full": full, "name": self.label(hwnd)})
+
+    def group_send_targets(self, item: dict) -> list[tuple[str, str]]:
+        """다른 그룹 목록과 그 그룹에서 받을 계정 이름(없으면 '')."""
+        out = []
+        for group in self.group_names():
+            if group != item.get("group"):
+                cand = self._handover_pick(group, str(item.get("key") or ""))
+                out.append((group, cand["name"] if cand else ""))
+        return out
+
+    def group_send_plan(self, item: dict, group: str) -> dict | None:
+        """고른 그룹의 노는 계정과 미리 채운 글 — 보내기는 교사가 Enter 를 눌러야 한다."""
+        cand = self._handover_pick(group, str(item.get("key") or ""))
+        if cand is None:
+            return None
+        src, name = str(item.get("group") or ""), str(item.get("name") or "")
+        full = str(item.get("reply_full") or item.get("reply_text") or "")
+        todo = str(item.get("todo") or "").strip() or self.ask_short(full)
+        message = handover.group_message(src, name, str(item.get("did") or "").strip(), todo)
+        return {
+            "who": cand["name"], "who_key": cand["key"], "group": group, "where": "새 대화", "mode": "send",
+            "why": "넘겨받음", "title": message.splitlines()[0], "message": message,
+            "confirm251": f"다른 그룹에 보냄: {src} {name} → {group} {cand['name']}",
+            "again": ("group", cand["key"], str(item.get("url") or ""), reply_mark(full)),
+        }
 
     def on_hotkey(self, hid: int):
         shell_ids = [HOTKEY_IDS[f"shell_{i}"] for i in range(1, SHELL_HOTKEYS + 1)]
@@ -21655,6 +22001,9 @@ class Manager(QMainWindow):
             return
         if hid == HOTKEY_IDS["trial"]:   # 할 일을 반중력에(ISSUE-247)
             self.trial_by_hotkey()
+            return
+        if hid == HOTKEY_IDS["review"]:   # MR 검토를 노는 계정에(ISSUE-251)
+            self.review_by_hotkey()
             return
         now = time.time()
         key = self.foreground_key()
@@ -22422,6 +22771,8 @@ class Manager(QMainWindow):
         remote = getattr(self, "remote", None)
         if remote and remote.holding:
             return "막는 중 (세로줄 '📱 원격'을 켜 둠)"
+        if remote and getattr(remote, "phone_holding", False):
+            return "막는 중 (폰이 깨움 — 60분 동안 안 쓰면 저절로 풂)"
         if not getattr(self, "_awake", False):
             return "안 막음"
         now_dt = now_dt or datetime.now()
@@ -22499,11 +22850,16 @@ class Manager(QMainWindow):
             seen = self.__dict__.setdefault("_seen_active_failure_ids", set())
             import state_log
             days_path = state_log.state_dir() / "auto_report_days.json"   # 다시 켜도 하루 한 번
-            if "_auto_report_days" not in self.__dict__:
-                saved = config_merge.read_json(days_path) if days_path.exists() else None
-                self._auto_report_days = saved if isinstance(saved, dict) else {}
+            if not getattr(self, "_auto_report_days_ready", False):
+                if getattr(self, "_auto_report_days_job", None) is None:
+                    job = BackgroundCall(lambda: config_merge.read_json(days_path) if days_path.exists() else None)
+                    self._auto_report_days_job = job
+                    job.signals.finished.connect(self._auto_report_days_loaded)
+                    QThreadPool.globalInstance().start(job)
+                return triggered
             reported_day = self._auto_report_days
             current_ids: set[str] = set()
+            days_changed = False
             for item in items:
                 feature = str(item.get("feature") or "실패")
                 names = item.get("names") or []
@@ -22513,14 +22869,44 @@ class Manager(QMainWindow):
                 if item_id in seen or reported_day.get(feature) == today:
                     continue
                 reported_day[feature] = today
-                write_json_atomic(days_path, reported_day)
+                days_changed = True
                 note = f"자동: {feature} {name}"
                 self.make_problem_report(note=note, ask=False, quiet=True, now=now_dt)
                 triggered.append(note)
+            if days_changed:
+                self._queue_auto_report_days_write(days_path, reported_day)
             self._seen_active_failure_ids = current_ids
         except Exception as exc:
             diag_log.record_event("auto_report_error", component="failure_watch", error_type=type(exc).__name__)
         return triggered
+
+    def _auto_report_days_loaded(self, outcome: tuple[bool, object, Exception | None, float]) -> None:
+        self._auto_report_days_job = None
+        ok, saved, error, _elapsed_ms = outcome
+        if not ok:
+            diag_log.record_event("auto_report_error", component="failure_watch", error_type=type(error).__name__)
+        self._auto_report_days = saved if ok and isinstance(saved, dict) else {}
+        self._auto_report_days_ready = True
+
+    def _queue_auto_report_days_write(self, path: Path, days: dict) -> None:
+        snapshot = dict(days)
+        if getattr(self, "_auto_report_days_save_job", None) is not None:
+            self._auto_report_days_pending = (path, snapshot)
+            return
+        job = BackgroundCall(lambda: write_json_atomic(path, snapshot))
+        self._auto_report_days_save_job = job
+        job.signals.finished.connect(self._auto_report_days_saved)
+        QThreadPool.globalInstance().start(job)
+
+    def _auto_report_days_saved(self, outcome: tuple[bool, object, Exception | None, float]) -> None:
+        self._auto_report_days_save_job = None
+        ok, _result, error, _elapsed_ms = outcome
+        if not ok:
+            diag_log.record_event("auto_report_error", component="failure_watch", error_type=type(error).__name__)
+        pending = getattr(self, "_auto_report_days_pending", None)
+        self._auto_report_days_pending = None
+        if pending:
+            self._queue_auto_report_days_write(*pending)
 
     def _finish_problem_report(self, folder_name: str, folder: Path, note: str,
                                front_title: str = "", on_done=None, quiet: bool = False) -> None:
@@ -24108,6 +24494,8 @@ class Manager(QMainWindow):
         self.popup.hide()
         self.tray.hide()
         super().closeEvent(event)
+        if self._auto_restarting or getattr(self, "_manual_restarting", False):
+            self.nudge_before_restart()
 
 
 def main():

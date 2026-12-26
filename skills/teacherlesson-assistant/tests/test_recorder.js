@@ -10,3 +10,10 @@ assert.strictEqual(makeLabel(null), '수업 비서에서 녹음 창을 열어 �
 assert.strictEqual(makeFileName({period:2,subject:'국어/활동'}, new Date('2026-11-30T09:10:11')),
   '2교시_국어_활동_091011');
 console.log('recorder helpers: 5 assertions passed');
+
+// 필요한 기능이 없는 브라우저면 까닭을 말한다
+const { element, load } = require('./fake_dom.js');
+const line = element('status');
+load('recorder.js', { window: { document: { getElementById: () => line }, navigator: {} } });
+assert.strictEqual(line.textContent, '이 브라우저에서는 녹음할 수 없어요 — 크롬으로 열어 주세요');
+console.log('recorder: 지원 안 되는 브라우저 안내 통과');

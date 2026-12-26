@@ -11,7 +11,7 @@ import time
 from typing import Callable
 
 import phone_link
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QSettings, QPoint
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QSettings, QPoint, QRect
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QSizePolicy,
@@ -119,9 +119,14 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
         task = f"{now} · {task}" if task else now
     task = " ".join(str(task).split())[:46]
     text = f"🆕 {who} · 새 일 받기" if card.get("fresh") else f"{icon} " + " · ".join(x for x in (who, task) if x)
+    arrived = bool(card.get("arrived")) and key not in ("stopped", "run")   # 온 답을 아직 안 봄 — 보이는 것만 바꿈(ISSUE-250)
+    if arrived:
+        icon, color = "📩", "#f2c14e"
+        text = f"📩 {who} · 답 옴" + ("" if card.get("fresh") or not task else f" · {task}")
+        task = f"답 옴 · {task}" if task else "답 옴"
     recents = [str(r.get("title") or "") for r in card.get("recents", [])[:3] if r.get("title")]
     header = f"{text} · {label}" + (f" · {card['pause']}" if card.get("pause") else "")
-    if card.get("fresh"):
+    if card.get("fresh") and not arrived:
         header = f"🆕 {who} · 새 일 받기\n지난 일: {card.get('chat_title') or (card.get('closed') or {}).get('title') or (card.get('recent') or {}).get('title') or '(제목 없음)'}"
     if job and str(card.get("chat_title") or "") not in ("", job):
         header += f"\n대화: {card['chat_title']}"
@@ -492,6 +497,7 @@ HOTKEY_LABELS = {
     "answer": "맨 위 물음 답 카드 열기",
     "assign": "한 줄로 일 주기 카드 열기",
     "trial": "이 할 일을 반중력에 맡기기",
+    "review": "같은 그룹 노는 계정에 MR 검토 맡기기",
 }
 
 
@@ -1074,7 +1080,28 @@ REMOTE_LOOK = {   # 상태 → (글, 접었을 때, 글자색, 풍선)
     "ask": ("📱 누르기: 창에서 답 필요", "📱!", "#ffb86b", "원격 명령 창이 처음 한 번 묻고 기다립니다. 답하기 전에는 폰에 안 뜹니다.\n누르면 그 창이 앞에 뜹니다."),
     "on": ("📱 원격 됨 · 잠들 수 있음", "📱", "#9ec5ff", "폰에서 쓸 수 있지만 PC 가 잠들면 끊깁니다. 누르면 켜 둔 동안 안 잠듭니다.\n오른쪽 클릭: 완전히 끄기"),
     "hold": ("📱 원격 켜짐 · 안 잠듦", "📱●", "#63b883", "누르면 PC 가 평소처럼 잠들 수 있게 됩니다(원격은 그대로).\n오른쪽 클릭: 완전히 끄기"),
+    "phone": ("📱 폰이 깨움 · 안 잠듦", "📱●", "#63b883", "폰으로 깨워 원격을 켰습니다. Claude 도 키보드·마우스도 60분 동안 안 쓰면 저절로 풀립니다.\n누르면 바로 잠들 수 있게 됩니다(원격은 그대로)."),
 }
+
+
+class SecondClick(QWidget):
+    """방금 누른 자리를 두 번 누름 시간만큼 덮는 거의 안 보이는 칸 — 두 번째 누름이 뒤 창으로 새지 않게(ISSUE-250)."""
+    def __init__(self, callback):
+        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
+                         Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setWindowOpacity(0.01)
+        self._callback = callback
+        self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self.hide)
+
+    def wait_at(self, rect: QRect) -> None:
+        self.setGeometry(rect); self.show(); self.raise_()
+        self.timer.start(QApplication.doubleClickInterval())
+
+    def mousePressEvent(self, event):
+        self.timer.stop(); self.hide()
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._callback()
 
 
 class SideBar(QWidget):
@@ -1094,12 +1121,14 @@ class SideBar(QWidget):
         top_row = QHBoxLayout(); top_row.setContentsMargins(0, 0, 0, 0); top_row.setSpacing(3)
         self.toggle = QPushButton(); self.toggle.setMinimumWidth(0)
         self.toggle.setStyleSheet("padding:5px 2px;")
-        self.toggle.clicked.connect(self.toggle_width)
+        self.toggle.clicked.connect(self._toggle_clicked)
         self.view_btn = QPushButton(); self.view_btn.setMinimumWidth(0)
         self.view_btn.setStyleSheet("padding:5px 2px;")
         self.view_btn.clicked.connect(self.toggle_view_mode)
         self.view_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view_btn.customContextMenuRequested.connect(self._show_view_menu)
+        self.toggle.installEventFilter(self); self.view_btn.installEventFilter(self)   # 두 번 누르면 매니저(ISSUE-250)
+        self._second_click = None
         top_row.addWidget(self.toggle, 1); top_row.addWidget(self.view_btn, 1)
         self.layout.addLayout(top_row)
         self.remote_btn = QPushButton(); self.remote_btn.setMinimumWidth(0)
@@ -1121,6 +1150,7 @@ class SideBar(QWidget):
         self._sync_remote_button()
         self.count_label = QLabel()
         self.count_label.setStyleSheet("color:#aab6c4; font-size:11px; padding:1px 2px;")
+        self.count_label.setToolTip("두 번 누르면 매니저 창")
         count_row = QHBoxLayout(); count_row.setContentsMargins(0, 0, 0, 0); count_row.setSpacing(2)
         count_row.addWidget(self.count_label, 1)
         self.close_btn = QPushButton("🧹")
@@ -1288,6 +1318,7 @@ class SideBar(QWidget):
 
     def _sync_top_buttons(self):
         self.toggle.setText("▶" if self.collapsed else "◀")
+        self.toggle.setToolTip(("펼치기" if self.collapsed else "접기") + "\n두 번 누르면 매니저 창")
         if self.collapsed:
             self.view_btn.setText("≡" if self.view_mode == "all" else "▤")
         else:
@@ -1299,7 +1330,7 @@ class SideBar(QWidget):
         self.view_btn.setToolTip(
             f"보기 방식 바꾸기 ({v}): 전체보기(스크롤) / 그룹별보기(한 그룹만)\n"
             f"이전·다음: {p} / {n}\n"
-            "오른쪽 클릭: 글자 크기·폭 · Alt 단축키 안내"
+            "오른쪽 클릭: 글자 크기·폭 · Alt 단축키 안내\n두 번 누르면 매니저 창"
         )
 
     def _turn_on_phone_link(self):
@@ -1323,6 +1354,8 @@ class SideBar(QWidget):
         state = self.remote.state
         text, short, color, tip = REMOTE_LOOK_CODE.get(state) if self.remote.by_code and state in REMOTE_LOOK_CODE else REMOTE_LOOK[state]
         self.remote_btn.setText(short if self.collapsed else text)
+        if state == "phone":
+            tip += f"\n지금부터 안 쓰면 {time.strftime('%H:%M', time.localtime(self.remote.phone_until))} 에 풀립니다."
         self.remote_btn.setToolTip(tip)
         self.remote_btn.setStyleSheet(
             f"QPushButton {{ text-align:{'center' if self.collapsed else 'left'}; color:{color}; background:#262c34;"
@@ -1411,6 +1444,37 @@ class SideBar(QWidget):
         self.setFixedWidth(appbar_width(self.collapsed, self.band_width)); self._sync_top_buttons()
         self._sync_account_header()
         self.place(); self.refresh()
+
+    def _toggle_clicked(self):
+        """접기는 바로 한다. 접으면 폭이 바뀌어 단추가 손끝에서 달아나므로, 잠깐 그 자리를 지켜 두 번째 누름을 받는다(ISSUE-250)."""
+        spot = QRect(self.toggle.mapToGlobal(QPoint(0, 0)), self.toggle.size())
+        visible = self.isVisible()
+        self.toggle_width()
+        if visible:
+            if self._second_click is None:
+                self._second_click = SecondClick(self._undo_toggle)
+            self._second_click.wait_at(spot)
+
+    def _undo_toggle(self):
+        self.toggle_width()
+        self._open_manager()
+
+    def _open_manager(self):
+        fn = getattr(self.manager, "show_manager_from_band", None)
+        if callable(fn):
+            fn()
+
+    def eventFilter(self, obj, event):
+        # 두 번째 누름은 단추가 그대로 받아 첫 번째를 되돌린다 — 여기서는 매니저만 연다(ISSUE-250)
+        if event.type() == QEvent.Type.MouseButtonDblClick and event.button() == Qt.MouseButton.LeftButton:
+            self._open_manager()
+        return super().eventFilter(obj, event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and event.position().y() <= self.count_label.geometry().bottom():
+            self._open_manager()   # 맨 위 줄의 틈과 셈 줄(ISSUE-250)
+            return
+        super().mouseDoubleClickEvent(event)
 
     def toggle_view_mode(self):
         self.view_mode = "group" if self.view_mode == "all" else "all"

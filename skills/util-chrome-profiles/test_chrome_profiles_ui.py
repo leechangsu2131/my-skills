@@ -259,7 +259,7 @@ def test_pause_close_button_and_action(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(mgr, "front_target", lambda _k: True)
         mgr.update_pause_summary(now_dt)
         assert not mgr.pause_close_button.isHidden()
-        assert "다 쓴 창 닫기 (2)" in mgr.pause_close_button.text()
+        assert "일괄 닫기… (다 쓴 창 2)" in mgr.pause_close_button.text()
         assert mgr.paused_windows(now_dt) == [101, 102]
 
         closed = []
@@ -920,7 +920,7 @@ def test_90_percent_warning_excluded_from_paused_close(qapp, tmp_path, monkeypat
         assert mgr.pause_short("Profile 1", now_dt).startswith("⚠90% ")
         assert mgr.pause_short("Profile 2", now_dt).startswith("⏸")
         mgr.update_pause_summary(now_dt)
-        assert "다 쓴 창 닫기 (1)" in mgr.pause_close_button.text()
+        assert "일괄 닫기… (다 쓴 창 1)" in mgr.pause_close_button.text()
     finally:
         mgr.close()
 
@@ -2401,12 +2401,17 @@ def test_state_log_and_preview_grid(qapp, tmp_path, monkeypatch):
         mgr.replies = {701: {"status": "끝남", "chat": {"messages": [{"who": "Claude", "text": "다 했습니다."}]}}}
         monkeypatch.setattr(cp, "win_title", lambda hwnd: "대화 - Claude - Chrome")
         monkeypatch.setattr(cp.win32gui, "IsIconic", lambda hwnd: False)
+        limit = time.monotonic() + 5
+        while getattr(mgr, "_state_log_job", None) is not None and time.monotonic() < limit:   # 켤 때 적던 것이 끝나야 새로 적음
+            qapp.processEvents(); time.sleep(0.01)
         mgr.browser_info = {"Chrome": {"flags": False, "since": "12-01 17:35", "how": "작업 표시줄"}}
         root = tmp_path / "state2"   # 매니저를 만들 때 이미 한 번 적으므로 새 기록 폴더로
         mgr.state_log = cp.state_log.StateLog(root)
         mgr._state_log_at = mgr._preview_at = 0.0
         t = cp.time.time()
         mgr.log_state(t)
+        while mgr._state_log_job is not None and time.monotonic() < limit:   # 쓰기는 뒤에서(ISSUE-252)
+            qapp.processEvents(); time.sleep(0.01)
         rec = json.loads(next(root.glob("*.jsonl")).read_text(encoding="utf-8").splitlines()[0])
         assert rec["w"]["Profile 1"]["status"] == "끝남" and rec["browsers"]["Chrome"].startswith("그리기 꺼짐 · 12-01 17:35")
         assert len(list((root / "previews").glob("*.jpg"))) == 1

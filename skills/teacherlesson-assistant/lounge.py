@@ -19,7 +19,7 @@ def public_config(env: dict[str, str]) -> dict:
         "capacity": CAPACITY, "retention_days": RETENTION_DAYS, "poll_seconds": POLL_SECONDS,
     }
     if not url or not anon_key:
-        result["message"] = "중앙 환경 파일에 Supabase URL과 익명 키가 필요해요."
+        result["message"] = "라운지에 연결할 정보가 없어요. 총괄(Claude)에게 '라운지 연결'이라고 말해 주세요."
         return result
     try:
         parsed = urlsplit(url)
@@ -31,10 +31,10 @@ def public_config(env: dict[str, str]) -> dict:
     except ValueError:
         valid_host = valid_scheme = valid_path = False
     if not (valid_host and valid_scheme and valid_path):
-        result["message"] = "Supabase 주소가 올바른 HTTPS 주소인지 확인해 주세요."
+        result["message"] = "라운지 주소가 잘못돼 있어요. 총괄(Claude)에게 '라운지 연결'이라고 말해 주세요."
         return result
     if not _is_public_key(anon_key):
-        result["message"] = "브라우저용 Supabase 익명 키가 필요해요. 서비스 키는 사용할 수 없어요."
+        result["message"] = "라운지 연결 정보가 잘못돼 있어요. 총괄(Claude)에게 '라운지 연결'이라고 말해 주세요."
         return result
     result.update({"configured": True, "supabase_url": url, "anon_key": anon_key})
     return result

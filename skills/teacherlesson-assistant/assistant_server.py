@@ -45,6 +45,7 @@ import feedback  # noqa: E402  (📣 신고·제안)
 import ment  # noqa: E402  (학생 대응 멘트 도우미, T106)
 import school_info  # noqa: E402  (급식·날씨 한 줄, T109)
 import schedule_panel  # noqa: E402  (일정·할 일 칸, T107)
+import self_update  # noqa: E402  (새 판이면 스스로 다시 켜기)
 import transcribe  # noqa: E402  (받아쓰기 사전 파일 이름·읽기, T111)
 import submissions  # noqa: E402  (제출 확인표, T108)
 
@@ -72,7 +73,10 @@ DEFAULT_AI_SITES = [
     {"name": "Grok", "url": "https://grok.com/"},
     {"name": "NotebookLM", "url": "https://notebooklm.google.com/"},
 ]
-PROGRESS_ACTIONS = {"done", "extend", "push", "catch-up", "replace-subject"}
+PROGRESS_ACTIONS = {"done", "undone", "extend", "push", "catch-up", "replace-subject"}
+# 진도표 연결 정보가 없을 때: 원래 문구는 서버 창·기록에만 남기고 화면에는 아래 말로 바꾼다
+SCHEDULE_KEY_ERROR = "중앙 .env에 SUPABASE_URL과 SUPABASE_SERVICE_ROLE_KEY가 필요합니다."
+SCHEDULE_KEY_NOTICE = "진도표에 연결할 정보가 없어요. 총괄(Claude)에게 '수업 비서 진도표 연결'이라고 말해 주세요."
 _lock = threading.Lock()
 # 녹음 조각 순번 기록: 파일 경로 → {"next": 다음에 받을 순번, "hashes": 조각마다 sha1(재전송 구분용)}.
 _REC_STATE: dict[str, dict] = {}
@@ -130,10 +134,10 @@ def fetch_schedule(cfg: dict, day: date) -> tuple[list[dict], str]:
     if cfg.get("schedule_backend", "supabase") == "supabase":
         try:
             import supabase_schedule
-            return supabase_schedule.day_schedule(day), "Supabase 진도표"
+            return supabase_schedule.day_schedule(day), "진도표"
         except Exception as exc:
             print(f"[schedule] Supabase 조회 실패: {type(exc).__name__}: {exc}", file=sys.stderr)
-            return [], "Supabase 연결 오류"
+            return [], "진도표 연결 오류"
     base = cfg.get("schedule_api", "http://127.0.0.1:5000").rstrip("/")
     url = f"{base}/api/dashboard?board_date={day.isoformat()}"
     try:
@@ -532,15 +536,20 @@ def _win_api():
 
 def chrome_windows(user32) -> set[int]:
     """지금 보이는 Chrome 창(제목 있는 것)의 핸들 모음."""
+    return set(chrome_windows_in_order(user32))
+
+
+def chrome_windows_in_order(user32) -> list[int]:
+    """지금 보이는 Chrome 창 핸들, 앞에 있는 것부터."""
     import ctypes
-    found: set[int] = set()
+    found: list[int] = []
     buf = ctypes.create_unicode_buffer(256)
 
     def visit(hwnd, _):
         if user32.IsWindowVisible(hwnd):
             user32.GetClassNameW(hwnd, buf, 256)
             if buf.value == CHROME_WINDOW_CLASS and user32.GetWindowTextLengthW(hwnd) > 0:
-                found.add(int(hwnd))
+                found.append(int(hwnd))
         return True
 
     user32.EnumWindows(user32._enum_proc(visit), 0)
@@ -657,8 +666,52 @@ def check_site_url(url: str, cfg: dict) -> str:
     return url
 
 
-def open_window(url: str, side: str, cfg: dict) -> str:
+def app_title() -> str:
+    """첫 화면의 <title> — 앱 창의 제목과 똑같다."""
+    m = re.search(r"<title>(.*?)</title>", (SKILL_DIR / "web" / "index.html").read_text(encoding="utf-8"))
+    return m.group(1).strip() if m else ""
+
+
+def pick_app_window(windows: list[tuple[int, str, str, str]], title: str) -> int | None:
+    """[(핸들, 창 종류, 제목, 실행 파일)] 에서 수업 비서 앱 창. 검은 창·'… - Chrome' 탭 창은 아니다. 앞에 있는 것 먼저."""
+    return next((h for h, cls, text, exe in windows
+                 if title and cls == CHROME_WINDOW_CLASS and text == title and exe.lower() == "chrome.exe"), None)
+
+
+def app_window(user32) -> int | None:
+    import ctypes
+    from ctypes import wintypes
+
+    import psutil
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    title, found = app_title(), []
+    for hwnd in chrome_windows_in_order(user32):
+        cls, text = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, cls, 256)
+        user32.GetWindowTextW(hwnd, text, 256)
+        if text.value != title:
+            continue
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        try:
+            found.append((hwnd, cls.value, text.value, psutil.Process(pid.value).name()))
+        except (psutil.Error, OSError):
+            pass
+    return pick_app_window(found, title)
+
+
+def open_window(url: str, side: str, cfg: dict, wait: bool = False) -> str:
     """수업 비서는 기본 화면 전체에, 수업 사이트는 오른쪽 화면 전체에 연다."""
+    if side == "left" and "date=" not in url and _is_windows():   # 이미 떠 있는 창은 다시 쓴다(날짜를 정해 켜면 새 창)
+        try:
+            api = _win_api()
+            hwnd = app_window(api)
+            if hwnd:
+                raise_window(api, hwnd)
+                return "열려 있던 창을 앞으로 가져왔어요."
+        except Exception as exc:  # noqa: BLE001  (못 찾으면 새로 연다)
+            print(f"[window] 열린 창을 못 찾았어요: {type(exc).__name__}", file=sys.stderr)
     exe = chrome_path()
     if not exe:
         import webbrowser
@@ -702,9 +755,12 @@ def open_window(url: str, side: str, cfg: dict) -> str:
             before = None
     subprocess.Popen(args, close_fds=True)
     if before is not None:
-        threading.Thread(target=_raise_new_window,
-                         args=(before, rect, maximize, url, int(cfg["debug_port"]) if cfg.get("debug_port") else None),
-                         daemon=True).start()
+        raiser = threading.Thread(target=_raise_new_window,
+                                  args=(before, rect, maximize, url, int(cfg["debug_port"]) if cfg.get("debug_port") else None),
+                                  daemon=True)
+        raiser.start()
+        if wait:   # 곧 끝나는 프로세스는 창을 앞으로 올릴 때까지 기다린다
+            raiser.join(20)
     return "창을 열었어요."
 
 
@@ -817,8 +873,10 @@ def progress(action: str, body: dict) -> dict:
     if cfg.get("schedule_backend", "supabase") == "supabase":
         import supabase_schedule
         return supabase_schedule.progress(action, body)
+    if action == "undone":
+        return {"status": "error", "message": "이 진도표에서는 완료를 되돌릴 수 없어요."}
     if action == "replace-subject":
-        return {"status": "error", "message": "과목 바꾸기는 Supabase 진도표에서만 사용할 수 있어요."}
+        return {"status": "error", "message": "이 진도표에서는 과목을 바꿀 수 없어요."}
     base = cfg.get("schedule_api", "http://127.0.0.1:5000").rstrip("/")
     req = urllib.request.Request(f"{base}/api/{action}", data=json.dumps(body).encode("utf-8"),
                                  headers={"Content-Type": "application/json"}, method="POST")
@@ -836,7 +894,14 @@ def progress(action: str, body: dict) -> dict:
 
 # ──────────────────────────── HTTP ────────────────────────────
 
-class Handler(BaseHTTPRequestHandler):
+UPDATER = self_update.Updater(
+    SKILL_DIR, supervised="--child" in sys.argv,
+    phone_active=lambda: _PHONE_SHARE is not None and _PHONE_SHARE.status().get("active"),
+    preparing=lambda: prepare_status().get("running"))
+
+
+class Handler(self_update.Tracked, BaseHTTPRequestHandler):
+    updater = UPDATER
     server_version = "LessonAssistant/1"
 
     def log_message(self, fmt, *args):  # 녹음 조각 요청이 많아 조용히
@@ -859,6 +924,9 @@ class Handler(BaseHTTPRequestHandler):
                                     value.get("message", "") if isinstance(value, dict) else "")
             except Exception:
                 pass
+        if isinstance(value, dict) and value.get("message") == SCHEDULE_KEY_ERROR:
+            print(f"[schedule] {SCHEDULE_KEY_ERROR}", file=sys.stderr)
+            value = {**value, "message": SCHEDULE_KEY_NOTICE}
         self._send(code, json.dumps(value, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def _send_audio(self, path: pathlib.Path) -> None:
@@ -985,6 +1053,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (WEB / "agenda.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/keys.js":
             return self._send(200, (WEB / "keys.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/update.js":
+            return self._send(200, (WEB / "update.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/single.js":
+            return self._send(200, (WEB / "single.js").read_bytes(), "application/javascript; charset=utf-8")
+        if url.path == "/api/version":
+            return self._json(UPDATER.version())
         if url.path == "/feedback.js":
             return self._send(200, (WEB / "feedback.js").read_bytes(), "application/javascript; charset=utf-8")
         if url.path == "/stt_words.js":
@@ -1112,7 +1186,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 import supabase_schedule
                 if load_config().get("schedule_backend", "supabase") != "supabase":
-                    return self._json({"status": "error", "message": "과목 바꾸기는 Supabase 진도표에서만 사용할 수 있어요."}, 400)
+                    return self._json({"status": "error", "message": "이 진도표에서는 과목을 바꿀 수 없어요."}, 400)
                 return self._json({"status": "success", "items": supabase_schedule.subject_names()})
             except (ValueError, RuntimeError, urllib.error.URLError, OSError) as exc:
                 return self._json({"status": "error", "message": str(exc) or "과목 목록을 불러오지 못했어요."}, 502)
@@ -1156,6 +1230,13 @@ class Handler(BaseHTTPRequestHandler):
                 result = save_audio(q, raw)
                 return self._json(result, 409 if result.get("code") == "gap" else 200)
             body = json.loads(raw.decode("utf-8") or "{}")
+            if url.path == "/api/restart":
+                result = UPDATER.restart(body.get("force") is True)
+                self._json(result)
+                if result["status"] == "success":   # 답을 다 보낸 뒤에 서버를 닫는다
+                    self.wfile.flush()
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
             if url.path == "/api/lesson-analysis":
                 return self._json(lesson_analysis_api.analyze(body))
             if url.path == "/api/recording-session":
@@ -1752,6 +1833,8 @@ def ment_count(body: dict) -> dict:
 
 
 class _Server(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"   # 윈도우에서 켜 두면 옛 서버와 포트를 나눠 쥐고도 오류가 안 난다(takeover.py)
+
     def handle_error(self, request, client_address):  # 처리 못 한 예외를 신고에 붙일 수 있게 담고, 원래대로 화면에도 찍는다
         try:
             FEEDBACK_ERRORS.add_exception()
@@ -1760,7 +1843,31 @@ class _Server(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+def app_url(port: int, argv: list[str]) -> str:
+    day_arg = next((a.split("=", 1)[1] for a in argv if a.startswith("--date=")), "")
+    return f"http://127.0.0.1:{port}/" + (f"?date={date.fromisoformat(day_arg).isoformat()}" if day_arg else "")
+
+
 def main() -> None:
+    if self_update.wants_supervisor(sys.argv[1:]):
+        import takeover
+        cfg = load_config()
+        port = int(cfg.get("port", 5180))
+        lock = takeover.StartLock(port)   # 켜는 중인 것이 있으면 끝날 때까지 기다렸다가 본다
+        try:
+            state = takeover.take_over(port, DATA)
+            if state == "keep":
+                if "--open" in sys.argv:
+                    open_window(app_url(port, sys.argv), "left", cfg, wait=True)
+                return
+            if state != "start":
+                print({"busy": f"다른 프로그램이 {port}번 포트를 쓰고 있어 못 켜요. 그 프로그램을 끄고 다시 켜 주세요.",
+                       "stuck": "켜져 있던 수업 비서가 안 꺼져요. 그 검은 창을 닫고 다시 켜 주세요."}[state])
+                sys.exit(1)
+            sys.exit(self_update.supervise(sys.argv[1:], str(SKILL_DIR / "assistant_server.py"),
+                                           on_tick=takeover.release_when_up(lock, port)))
+        finally:
+            lock.release()
     cfg = load_config()
     FLOWS.mkdir(parents=True, exist_ok=True)
     UNITS.mkdir(parents=True, exist_ok=True)
@@ -1770,14 +1877,18 @@ def main() -> None:
     url = f"http://127.0.0.1:{port}/"
     print(f"수업 비서: {url}\n데이터: {DATA}\n끄려면 이 창에서 Ctrl+C")
     if "--open" in sys.argv:
-        day_arg = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--date=")), "")
-        open_window(url + (f"?date={date.fromisoformat(day_arg).isoformat()}" if day_arg else ""), "left", cfg)
+        open_window(app_url(port, sys.argv), "left", cfg)
+    self_update.watch_parent(sys.argv, server.shutdown)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         phone_share_stop()
+    if UPDATER.restarting:
+        server.server_close()
+        UPDATER.drain()
+        sys.exit(self_update.RESTART_CODE)
 
 
 if __name__ == "__main__":

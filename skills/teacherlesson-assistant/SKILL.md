@@ -24,6 +24,7 @@ metadata:
   - **수업 분석** 탭은 학생이 없는 때 교사가 혼자 남긴 복기 음성을 새로 녹음해 해당 차시의 지도서 쪽과 Gemini에 보낸다. 기존 `sessions/` 수업 녹음은 읽거나 보내지 않는다. 전송 전 학생 목소리·이름·개인정보가 없음을 확인하며 녹음·결과는 PC에 저장하지 않는다. 자세한 내용은 [docs/LESSON_ANALYSIS.md](docs/LESSON_ANALYSIS.md).
   - 수업 기록은 차시 ID별로 내 컴퓨터의 데이터 폴더에 저장한다.
   - **📅 일정·할 일 칸**(`schedule_panel.py` + `web/agenda.js`): `school-todo-kakao` 의 일정DB 시트(카톡 아침 알림과 같은 시트)를 10분마다 읽어, 위쪽 한 줄(개수만) → 누르면 오늘 행사·할 일 D-day·이번 주 일정. 쉬는 시간에는 '지금 할 일' 아래에 다음 교시 과목과 오늘까지 할 일 수가 보인다. '빠른 할 일'은 **확인 창을 거친 한 줄만** 시트의 `빠른입력` 탭에 적고, 일정에는 다음 sync 뒤에 나타난다. 🎯 수업 진행 화면에서는 숨긴다. 필요한 것: 중앙 `.env` 의 `school-todo-kakao` 설정(`DB_SHEET_ID`, `GOOGLE_SERVICE_ACCOUNT_FILE` 또는 `…_JSON`, 필요하면 `DB_TAB`·`INBOX_TAB`)과 `python -m pip install gspread`. 없으면 칸을 눌렀을 때 이유가 보이고 다른 기능은 그대로다. 시트가 15초 안에 응답하지 않으면 '아직 응답하지 않아요'가 보이고, 뒤에서 읽기가 끝난 다음 ↻ 새로 읽기를 누르면 나타난다. 시트 설정(서비스 계정 키 포함)은 시트를 여는 동안에만 환경변수에 둔다.
+  - **🔄 다시 켜기**: 새 판이 오면 단추가 `🔄 새 판`으로 바뀌고, 60초 동안 손을 안 쓰면 저절로 바뀐 뒤 보던 날짜·교시·쓰던 글로 돌아온다. 녹음·글쓰기·수업 단계·🎯 수업 진행 중에는 저절로 안 바뀐다. 지금 바꾸려면 단추나 양쪽 Shift → `R`.
   - **📣 신고·제안**(`feedback.py` + `web/feedback.js`): 위쪽 📣 단추 또는 **왼쪽 Shift+오른쪽 Shift → `G`**(단축키 묶음, `web/keys.js`). 🐞 문제 신고·💡 제안을 이 PC 데이터 폴더 `feedback/` 에 저장한다(저장소 밖). 보낼 때 PC 화면 사진도 넣는다. 읽는 법은 아래 G.
   - Supabase에 연결하려면 중앙 `.env`에 `SUPABASE_URL`(또는 `NEXT_PUBLIC_SUPABASE_URL`)과 `SUPABASE_SERVICE_ROLE_KEY`가 있어야 한다.
   - 과목별로 차시 자료를 자동으로 열어 주는 도우미는 `sites/`에 있다(음악 Douclass, 사회 아이스크림·Douclass, Selenium). 미술 아트앤컬쳐 도우미는 아직 만들지 않았다(ISSUES ISSUE-006).
@@ -165,6 +166,12 @@ v0.1은 "복사하고 하이클래스 열기"까지만 한다. 자동으로 올�
 ## 고칠 때
 
 - 신고·제안 화면을 고쳤으면 `python skills/_shared/teacher_check.py run feedback_click` (저장소 맨 위에서, 약 20초).
+- 화면을 고쳤으면 `C:\Python313\python.exe checks/class_click.py`(교시 바꾸기·완료·저장 실패·복사 막힘을 진짜로 눌러 봄, 진도표에는 안 씀). 시험 여러 개와 크롬 점검을 한꺼번에 돌리면 3초 제한(`TimeoutError: timed out`)으로 틀릴 수 있다 — 따로 한 번 더.
+- 화면에 새로 쓰는 임시 상태(안 보낸 녹음·저장 못 한 글)는 `web/update.js` 의 `suHardReason` 에도 더한다. 안 그러면 새 판으로 바뀌며 사라진다.
+- 켜 둔 서버는 새 판이 오면 스스로 다시 켠다(`self_update.py`·`web/update.js`, ISSUE-061). 저절로 바꾸면 안 되는 새 상태(녹음처럼 끊기면 안 되는 일)를 만들면 `suBusyReason`·`Updater.blocker` 에 더한다. 고쳤으면 `C:\Python313\python.exe checks/restart_click.py`(약 20초). `supervise` 자체를 고친 날만 손으로 껐다 켠다.
+- 시험은 통과하는데 진짜 키보드로는 단축키가 안 먹음 → 윈도우는 두 번째 Shift 를 `repeat: true` 로 주는데 가짜 키는 안 그럼 → 키 동작을 고치면 `C:\Python313\python.exe checks/shift_real_keys.py` 로 진짜 키를 눌러 본다(→ ISSUE-063)
+- 창은 하나만 남는다(`web/single.js`). 창을 닫으면 잃는 새 상태를 만들면 `suBusyReason` 에 더한다 — 여기 없으면 옛 창이 그대로 닫힌다. 켜 둔 창을 다시 쓰므로 '켤 때 한 번'만 하는 일은 `update.js` 의 `onFocus` 에도 필요한지 본다(어제 날짜가 남을 뻔함, → ISSUE-064)
+- '전부터 실패하던 시험'이라고 넘기려 할 때 → `ModuleNotFoundError` 면 그 기능이 이 PC 에서 진짜로 안 되는 것 → 부품부터 깔고 눌러 본다(→ ISSUE-065)
 - 새 단축키는 `web/keys.js` 묶음에 `addShortcut('KeyX', 이름, 함수)` 로 더한다. `Ctrl`·`Alt` 조합은 만들지 않는다(크롬·PC 전역 단축키와 겹침, 교사 요청 2026-12-25).
 - 신고·제안 화면은 새 파일(`feedback.py`·`web/feedback.js`)로 나눴다. `assistant_server.py` 에는 `FEEDBACK_ERRORS`·`_json` 의 오류 기록·`handle_error`(`_Server`)·`feedback_save` 뿐이고, `index.html` 에는 📣 단추와 스크립트 한 줄뿐이니 기능을 늘릴 때도 새 파일 쪽을 고친다.
 - 화면이 보내는 값은 `feedback.clean_client` 의 **허용 목록**만 받는다(날짜·교시·과목·차시 이름·화면 크기·화면 오류). 새 값을 늘릴 때 메모·이름이 섞이는 칸은 넣지 않는다 → 시험 `tests/test_feedback.py`.

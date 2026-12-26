@@ -66,9 +66,9 @@ def link():
     print("연결됨 — 이제 케이블을 빼도 됩니다")
 
 
-def opened(host):
+def opened(host, wait):
     try:
-        with socket.create_connection((host, PORT), 0.3):
+        with socket.create_connection((host, PORT), wait):
             return True
     except OSError:
         return False
@@ -86,7 +86,7 @@ def phone():
     near = re.findall(r"\d+\.\d+\.\d+\.\d+", subprocess.run(["arp", "-a"], capture_output=True).stdout.decode("ascii", "replace"))
     hosts = [saved["address"].split(":")[0]] + [h for h in near if h.startswith(home + ".") and not h.endswith(".255")]
     for host in dict.fromkeys(hosts):
-        if not opened(host):
+        if not opened(host, 5 if host == hosts[0] else 1):   # 화면이 꺼진 폰은 0.4초 넘게 걸리기도 한다
             continue
         where = f"{host}:{PORT}"
         adb("connect", where)
@@ -110,7 +110,8 @@ def install(apk):
     result = adb("install", "-r", str(apk), serial=where, timeout=300)
     if "Success" not in result:
         sys.exit("설치 실패: " + result[-400:])
-    adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1", serial=where)   # 아이콘을 누른 것과 같다
+    # 아이콘을 누른 것과 같되 남은 화면을 치우고 연다(0x10008000 = NEW_TASK|CLEAR_TASK). 설치해도 '파일 고르기' 화면은 남아서, 치우지 않으면 앱 대신 그것이 뜬다
+    adb("shell", "am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-f", "0x10008000", "-n", f"{PACKAGE}/.MainActivity", serial=where)
     print(f"설치됨: {before} → {version(where)}")
 
 

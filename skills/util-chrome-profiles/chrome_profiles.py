@@ -731,33 +731,44 @@ def dialog_pause_text(hwnd: int) -> str | None:
         return None
 
 
-def find_pause_line(text: str, hwnd: int | None = None) -> str | None:
-    """페이지 끝부분(또는 아티팩트가 열려 밀린 경우 앞쪽 배너)에서 '사용량 일시 중지' 줄을 찾는다.
-    hwnd 를 넘기면 모달 팝업 다이얼로그 텍스트도 fallback 으로 탐색한다."""
-    from usage_pause import find_resume
+# 날짜가 적힌 안내는 며칠을 쉬게 하므로, 페이지 글에서는 안내문 꼴로 시작하는 줄만 믿는다 —
+# '168 은 주간 한도에 도달해 12월 30일 오전 10:00 에 풀립니다' 같은 작업자 답을 진짜 한도로 보지 않게(ISSUE-262)
+_DATED_BANNER = re.compile(r"(?:무료\s*(?:메시지|사용량)|주간\s*(?:메시지|사용량|한도)|메시지\s*한도|사용량|한도는|일시\s*중지"
+                           r"|you|your|weekly|usage|limit)", re.I)
+
+
+def _pause_line_in_text(text: str, trusted: bool = False) -> str | None:
+    """글에서 한도 안내 한 줄. trusted = 안내 창에서 읽은 글(대화 속 인용이 섞일 수 없음)."""
+    def is_banner(line: str) -> bool:
+        if not PAUSE_LINE.search(line) or not (usage_pause.find_resume(line) or usage_pause.is_no_time_spent(line)):
+            return False
+        return trusted or not usage_pause.has_date(line) or bool(_DATED_BANNER.match(line))
+
     all_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     tail = all_lines[-PAUSE_TAIL_LINES:]
     for i in range(len(tail) - 1, -1, -1):
         for candidate in (tail[i], " ".join(tail[i:i + 2])):  # 시각이 다음 줄로 넘어간 경우
-            if len(candidate) < 300 and PAUSE_LINE.search(candidate) and (find_resume(candidate) or usage_pause.is_no_time_spent(candidate)):
+            if len(candidate) < 300 and is_banner(candidate):
                 return candidate
     # 오른쪽 아티팩트 패널 등이 길게 열려 배너가 끝 60줄 밖으로 밀린 경우 짧은 독립 배너만 추가 탐색
-    rest = all_lines[:-PAUSE_TAIL_LINES]
-    for i in range(len(rest) - 1, -1, -1):
-        ln = rest[i]
-        if len(ln) >= 150 or ln.startswith(('"', "'", "예:", "예시")):
-            continue
-        if PAUSE_LINE.search(ln) and (find_resume(ln) or usage_pause.is_no_time_spent(ln)):
+    for ln in reversed(all_lines[:-PAUSE_TAIL_LINES]):
+        if len(ln) < 150 and not ln.startswith(('"', "'", "예:", "예시")) and is_banner(ln):
             return ln
+    return None
+
+
+def find_pause_line(text: str | None, hwnd: int | None = None) -> str | None:
+    """페이지 끝부분(또는 아티팩트가 열려 밀린 경우 앞쪽 배너)에서 '사용량 일시 중지' 줄을 찾는다.
+    hwnd 를 넘기면 모달 팝업 다이얼로그 텍스트도 fallback 으로 탐색한다."""
+    if text:
+        found = _pause_line_in_text(text)
+        if found:
+            return found
     # 모달 팝업 다이얼로그 fallback: page_text 가 DocumentControl 밖의 팝업을 놓칠 때
     if hwnd:
         dlg_text = dialog_pause_text(hwnd)
         if dlg_text:
-            dlg_lines = [ln.strip() for ln in dlg_text.splitlines() if ln.strip()]
-            for i in range(len(dlg_lines) - 1, -1, -1):
-                for candidate in (dlg_lines[i], " ".join(dlg_lines[i:i + 2])):
-                    if len(candidate) < 300 and PAUSE_LINE.search(candidate) and (find_resume(candidate) or usage_pause.is_no_time_spent(candidate)):
-                        return candidate
+            return _pause_line_in_text(dlg_text, trusted=True)
     return None
 
 
@@ -1373,10 +1384,10 @@ def work_kind(open_: bool, status: str, chat: dict | None, pause_until: datetime
     returned 는 일시 중지가 풀렸는데 아직 이어서 시키지 않은 계정, still_min 은 화면이 그대로인 분."""
     interrupted = close_state(chat) == "interrupted" if open_ else closed == "interrupted"
     if not open_ and closed:   # 일시 중지 일괄 닫기로 닫은 계정 = 소진(ISSUE-052): 풀리기 전·후 모두 이 칸
-        when = (f"{pause_until:%H:%M} 풀림" if pause_until and pause_until > now_dt else "풀림 — 열고 이어서")
+        when = (f"{usage_pause.when_text(pause_until, now_dt)} 풀림" if pause_until and pause_until > now_dt else "풀림 — 열고 이어서")
         return "stopped", f"{when} · 닫을 때 {SPENT_NOTE.get(closed, '상태 모름')}"
     if pause_until:
-        left = "풀림 시각 지남" if pause_until <= now_dt else f"{pause_until:%H:%M} 풀림"
+        left = "풀림 시각 지남" if pause_until <= now_dt else f"{usage_pause.when_text(pause_until, now_dt)} 풀림"
         return "stopped", f"{left} · " + ("작업 중 멈춤" if interrupted else "멈추기 전 일은 끝남")
     msgs = (chat or {}).get("messages") or []
     if open_ and status != "답하는 중" and msgs and msgs[-1].get("who") == "Claude" and cut_by_usage(msgs[-1].get("text")):
@@ -5021,9 +5032,10 @@ class TextScanner(QObject):
                     # 소진 문구는 여기(뒤 스레드)서 찾는다 — 못 찾으면 팝업까지 UIA 로 뒤지는데(dialog_pause_text) 창 9개에
                     # 약 1초라, 화면 스레드에서 하면 20초마다 매니저가 0.8~1초 굳었음(ISSUE-181 12-22 측정)
                     pause_line = None
-                    if text is not None:
+                    on_claude = page_kind == "claude" or (not url and is_claude_title(title))   # 안내 창이 덮으면 주소·글이 안 읽힐 수 있다(ISSUE-262)
+                    if text is not None or on_claude:
                         try:
-                            pause_line = find_pause_line(text, hwnd if page_kind == "claude" else None)
+                            pause_line = find_pause_line(text, hwnd if on_claude else None)
                         except Exception as exc:
                             diag_log.record_event("active_page_read_error", component="text_scanner",
                                                   phase="pause_line", error_type=type(exc).__name__)
@@ -12021,6 +12033,7 @@ class Manager(QMainWindow):
     def save_pauses(self):
         write_json_atomic(self.pause_path, self.pauses)
         self.pause_mtime = self.pause_path.stat().st_mtime
+        self.__dict__["_pause_repair_pending"] = False
 
     def reload_pauses(self, force: bool = False):
         """다른 곳(usage_pause.py --text 등)에서 고친 것을 놓치지 않게 파일이 바뀌었으면 다시 읽는다."""
@@ -12039,6 +12052,24 @@ class Manager(QMainWindow):
                 return   # 쓰기 중 충돌 등으로 일시 읽기 실패 시 기존 pauses 유지
             if isinstance(loaded, dict):
                 self.pauses = {k: v for k, v in loaded.items() if isinstance(v, dict)}
+                repaired = False
+                for name, entry in list(self.pauses.items()):
+                    line = str(entry.get("text") or "")
+                    if not usage_pause.has_date(line):
+                        continue
+                    try:
+                        seen = datetime.fromisoformat(entry.get("seen", ""))
+                    except (TypeError, ValueError):
+                        continue
+                    actual = usage_pause.find_resume(line, seen)
+                    if actual is None:
+                        del self.pauses[name]  # 적을 때 이미 지난 날짜(또는 달력에 없는 날짜)는 멈춤 기록이 아님
+                        repaired = True
+                        continue
+                    if actual and entry.get("resume") != actual.isoformat(timespec="minutes"):
+                        entry["resume"] = actual.isoformat(timespec="minutes")
+                        repaired = True
+                self.__dict__["_pause_repair_pending"] = self.__dict__.get("_pause_repair_pending", False) or repaired
                 self.pause_mtime = mtime
 
     def pause_entry(self, key: str) -> dict | None:
@@ -12059,6 +12090,8 @@ class Manager(QMainWindow):
         sid = self.sid(key)
         resume = usage_pause.record(self.pause_path, sid, line)
         self.reload_pauses(force=True)
+        if self.__dict__.get("_pause_repair_pending"):
+            self.save_pauses()  # 이번 쓰기와 함께 오래된 날짜 기록도 바로잡는다
         handled = self.cfg.setdefault("returned_handled", [])
         if resume and sid in handled:
             handled.remove(sid)
@@ -12069,13 +12102,15 @@ class Manager(QMainWindow):
             if usage_pause.is_warn_entry(entry):
                 pct = entry.get("pct") if entry else None
                 pct_txt = f"{pct}% " if pct else ""
-                message = f"사용량 {pct_txt}도달 — {resume:%H:%M} 초기화 예정입니다."
+                message = f"사용량 {pct_txt}도달 — {usage_pause.when_text(resume, datetime.now())} 초기화 예정입니다."
                 self.notify(f"⚠ {label}", message, 8)
             elif entry and entry.get("no_time"):
                 message = "사용량 소진(풀림 시각 안 나옴) — '소진된 것 모두 이어서' 목록에 넣었습니다."
             else:
-                message = f"{resume:%H:%M} 부터 다시 쓸 수 있습니다 — 그때 알려 드릴게요."
+                message = f"{usage_pause.when_text(resume, datetime.now())} 부터 다시 쓸 수 있습니다 — 그때 알려 드릴게요."
                 self.notify(f"⏸ {label}", message, 8)
+            if resume and usage_pause.has_date(line):
+                confirm_signal(262, f"날짜가 적힌 한도 알아봄: {label} — {usage_pause.when_text(resume, datetime.now())}까지", cooldown=0)
         return resume
 
     def on_texts(self, results: dict, last: bool = True):
@@ -12342,6 +12377,13 @@ class Manager(QMainWindow):
             url = str(result.get("url") or row.get("url") or "")
             if not same_chat(row.get("url"), url):
                 continue   # 사람이 그 창에서 다른 대화를 보는 중 — 우리가 시킨 일이 아니다
+            if self.is_hard_pause(row["key"]):
+                resume = self.pause_of(row["key"])
+                if resume and datetime.now() < resume:
+                    if row.get("stuck"):
+                        self._clear_stuck(hwnd, row)
+                        row.pop("stuck", None)
+                    continue   # 아직 ⏸ 인 계정은 '시작 안 함·멈춤' 대상이 아니다
             if extract_chat_url(url) and not extract_chat_url(row.get("url")):
                 row["url"] = extract_chat_url(url)   # 새 대화로 맡긴 것 — 이제 생긴 대화 주소
             status = reply_status(result.get("chat"), paused=self.is_hard_pause(row["key"]))   # 대화를 못 읽었으면 ''
@@ -12477,11 +12519,9 @@ class Manager(QMainWindow):
                                    [f"{self.work_label(key)} — 남은 {left.get('left')}% 기록이 있어 날짜 안 바꿈"])
                     confirm_signal(181, f"안티그래비티 로그인 — 남은 양 기록 있어 날짜 그대로: {self.work_label(key)}")
             lap = _lap(parts, '안티그래비티', lap)
-            if text is None:
-                continue
             if self.pause_box.isChecked():
                 # 20초 읽기는 뒤 스레드가 찾아 둔 값(pause_line)을 씀 — 여기서 찾으면 팝업 UIA 탐색에 화면이 굳음(ISSUE-181)
-                line = result["pause_line"] if "pause_line" in result else find_pause_line(text, hwnd)
+                line = result["pause_line"] if "pause_line" in result else (find_pause_line(text, hwnd) if text is not None else None)
                 norm = " ".join(line.split())[:120] if line else None
                 sid = self.sid(key)
                 cur_entry = self.pauses.get(sid) or {}
@@ -12495,10 +12535,14 @@ class Manager(QMainWindow):
                         if cand is None and usage_pause.is_no_time_spent(line):   # 시각 없는 소진 안내 — 지금 풀림으로(ISSUE-180)
                             cand = now_dt
                         # 5시간 한도 등 이미 지난 시각("오후 5:50까지"를 18:52에 읽음)이 내일로 넘어가 12시간 초과로 잡히면 지난 배너로 무시
-                        if cand and cand - now_dt <= timedelta(hours=12):
+                        delta = cand - now_dt if cand else None
+                        within_date = usage_pause.has_date(line) and delta is not None and timedelta(0) < delta <= timedelta(days=31)
+                        if cand and (delta <= timedelta(hours=12) or within_date):
                             if self.record_pause(key, line) and self.is_hard_pause(key):
                                 self.note_spent(hwnd)
             lap = _lap(parts, '소진 문구', lap)
+            if text is None:
+                continue
             if st["text_watch"]:
                 lowered = text.lower()
                 now_seen = {p for p in st["text_watch"] if p.lower() in lowered}
@@ -12787,7 +12831,7 @@ class Manager(QMainWindow):
             if not ok:
                 continue
             label = self.work_label(self.local_key(name) or name)
-            message = f"{resume:%H:%M} 이 됐습니다. 이제 다시 쓸 수 있어요."
+            message = f"{usage_pause.when_text(resume, now_dt)} 이 됐습니다. 이제 다시 쓸 수 있어요."
             closed = self.cfg.get("closed_states", {}).get(name)
             if live_close_record(closed):   # 소진으로 닫아 둔 계정(ISSUE-052)
                 message += (f" 닫아 둔 대화{' ' + repr(closed['title']) if closed.get('title') else ''} — "
@@ -13341,7 +13385,7 @@ class Manager(QMainWindow):
         if resume and not _warned:   # 완전 일시 중지는 위에서 걸렀으니 90% 같은 경고 — 멈춘 게 아님, 답에 맞는 추천 + 경고(ISSUE-087)
             rec, why = self.recommend_action(hwnd, _warned=True)
             pct = (self.pause_entry(key) or {}).get("pct")
-            return rec, (f"{why} · " if why else "") + f"⚠ 사용량 {pct or '?'}% — {resume:%H:%M} 초기화, 큰 일은 그 뒤에"
+            return rec, (f"{why} · " if why else "") + f"⚠ 사용량 {pct or '?'}% — {usage_pause.when_text(resume, datetime.now())} 초기화, 큰 일은 그 뒤에"
         r = self.replies.get(hwnd)
         if not r:
             return "", ""
@@ -13878,7 +13922,7 @@ class Manager(QMainWindow):
             todo.append({"text": f"🚧 {who}: 일지 막힘 — {blocked[:80]}", "key": key, "hwnd": hwnd})
         resume = self.pause_of(key)
         if resume and self.is_hard_pause(key) and 0 <= (resume - now_dt).total_seconds() <= 30 * 60:
-            todo.append({"text": f"⏸ {who}: {resume:%H:%M} 에 풀림 → 그때 이어서", "key": key, "hwnd": hwnd})
+            todo.append({"text": f"⏸ {who}: {usage_pause.when_text(resume, now_dt)} 에 풀림 → 그때 이어서", "key": key, "hwnd": hwnd})
         sid = self.sid(key)
         closed = self.closed_state(key) if not hwnds else None
         still_paused = bool(resume and resume > now_dt) or bool(closed and self.spent_waiting(key, now_dt))
@@ -15460,7 +15504,7 @@ class Manager(QMainWindow):
                 return
             states = {h: states[h] for h in targets}
         lines = [f"{self.label(h)} — {CLOSE_STATE_LABEL[r['state']]}" + (f" · {r['title']}" if r["title"] else "")
-                 + (f" · {r['resume'][11:]} 풀림" if r["resume"] else "") + f" ({r['how']})" for h, r in states.items()]
+                 + (f" · {usage_pause.when_text(datetime.fromisoformat(r['resume']), datetime.now())} 풀림" if r["resume"] else "") + f" ({r['how']})" for h, r in states.items()]
         self.remember_close_states(states)
         automation_log("일시 중지 자동 닫기", lines)
         self.close_now(targets)
@@ -17255,7 +17299,7 @@ class Manager(QMainWindow):
         self.cfg.setdefault("closed_states", {})[sid] = record
         automation_log("소진 기록", [f"{self.label(hwnd)} — {CLOSE_STATE_LABEL[record['state']]}"
                                      + (f" · {record['title']}" if record["title"] else "")
-                                     + (f" · {record['resume'][11:]} 풀림" if record["resume"] else "")])
+                                     + (f" · {usage_pause.when_text(datetime.fromisoformat(record['resume']), datetime.now())} 풀림" if record["resume"] else "")])
         self.save()
 
     def note_returned_worked(self, key: str) -> None:
@@ -18450,7 +18494,7 @@ class Manager(QMainWindow):
         parts = []
         for resume, names in sorted(by_time.items()):
             shown = "·".join(names[:4]) + (f" 외 {len(names) - 4}" if len(names) > 4 else "")
-            parts.append(f"{resume:%H:%M} ({fmt_long((resume - now_dt).total_seconds())}): {shown}")
+            parts.append(f"{usage_pause.when_text(resume, now_dt)} ({fmt_long((resume - now_dt).total_seconds())}): {shown}")
         prefix = "⏸ 다시 쓸 시각 — " if has_hard else "⚠ 사용량 초기화 — "
         text = prefix + "  │  ".join(parts)
         if self.pause_summary.text() != text:
@@ -18467,8 +18511,8 @@ class Manager(QMainWindow):
         entry = self.pause_entry(key)
         if usage_pause.is_warn_entry(entry):
             pct = entry.get("pct") if entry else None
-            return f"⚠{pct}% {resume:%H:%M}" if pct else f"⚠{resume:%H:%M}"
-        return f"⏸{resume:%H:%M}"
+            return f"⚠{pct}% {usage_pause.when_text(resume, now_dt)}" if pct else f"⚠{usage_pause.when_text(resume, now_dt)}"
+        return f"⏸{usage_pause.when_text(resume, now_dt)}"
 
     def spent_mark(self, key: str, now_dt: datetime) -> tuple[str, str, bool] | None:
         """매니저 '작업·상태' 칸의 소진 표시(ISSUE-081): (짧은 글, 말풍선, 풀렸는지). 이어 갈 때까지 남는다 —
@@ -18476,14 +18520,20 @@ class Manager(QMainWindow):
         rec = self.closed_state(key)
         if not rec:
             return None
-        at, resume = str(rec.get("at") or "")[11:16], str(rec.get("resume") or "")[11:16]
+        at = str(rec.get("at") or "")[11:16]
+        resume_dt = None
+        try:
+            resume_dt = datetime.fromisoformat(str(rec.get("resume") or ""))
+        except ValueError:
+            pass
+        resume = usage_pause.when_text(resume_dt, now_dt) if resume_dt else ""
         title = str(rec.get("title") or "")
         quoted = f" 「{title[:24]}」" if title else ""
         state = CLOSE_STATE_LABEL.get(rec.get("state"), "")
         waiting = self.spent_waiting(key, now_dt)
         if waiting:
-            return (f"⏸{waiting:%H:%M}{quoted}",
-                    f"{at} 토큰이 끝나 멈춘 대화: {title or '(제목 모름)'} — {state}, {waiting:%H:%M} 풀림", False)
+            return (f"⏸{usage_pause.when_text(waiting, now_dt)}{quoted}",
+                    f"{at} 토큰이 끝나 멈춘 대화: {title or '(제목 모름)'} — {state}, {usage_pause.when_text(waiting, now_dt)} 풀림", False)
         return (f"↺{at} 소진→{resume} 풀림{quoted}" if resume else f"↺{at} 소진·풀림{quoted}",
                 f"{at}에 토큰이 끝나 멈췄던 대화: {title or '(제목 모름)'} — {state}" + (f", {resume} 풀림" if resume else "")
                 + "\n아직 이어서 안 함 → 열기 ▾ → '소진된 것 모두 이어서'(이어 가면 표시가 사라짐)", True)
@@ -18681,8 +18731,8 @@ class Manager(QMainWindow):
         if usage_pause.is_warn_entry(entry):
             pct = entry.get("pct") if entry else None
             pct_txt = f"{pct}% 사용 · " if pct else ""
-            return f"⚠ {pct_txt}{resume:%H:%M} 초기화 ({remain})"
-        return f"⏸ {resume:%H:%M}까지 ({remain})"
+            return f"⚠ {pct_txt}{usage_pause.when_text(resume, now_dt)} 초기화 ({remain})"
+        return f"⏸ {usage_pause.when_text(resume, now_dt)}까지 ({remain})"
 
     def set_pause_by_hand(self, key: str):
         text, ok = QInputDialog.getText(self, "다시 쓸 시각 적기",
@@ -22848,7 +22898,7 @@ class Manager(QMainWindow):
             lines.append("\n다시 쓸 시각:" if lines else "다시 쓸 시각:")
             for name, resume, ok in usage_pause.due(self.pauses, now_dt):
                 left = "지금 가능" if ok else f"{fmt_long((resume - now_dt).total_seconds())} 남음"
-                lines.append(f"  {'▶' if ok else '⏸'} {self.work_label(self.local_key(name) or name)}  {resume:%H:%M} ({left})")
+                lines.append(f"  {'▶' if ok else '⏸'} {self.work_label(self.local_key(name) or name)}  {usage_pause.when_text(resume, now_dt)} ({left})")
         if not lines:
             lines = ["재고 있는 작업 시간이 없습니다.",
                      f"Chrome 창에서 {self.cfg['hotkeys']['toggle']} 또는 매니저 트리 오른쪽 클릭으로 시작합니다."]

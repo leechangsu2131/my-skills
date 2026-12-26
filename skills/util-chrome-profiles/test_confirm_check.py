@@ -30,6 +30,16 @@ def test_issue_261_signal(tmp_path: Path):
     assert cc.SIGNALS[261]["since"] == "2026-12-26"
 
 
+def test_issue_262_dated_weekly_limit_signal(tmp_path: Path):
+    (tmp_path / "automation.log").write_text(
+        "[2026-12-26 09:00:00] 확인 신호 — 날짜가 적힌 한도 알아봄: 계정1 — 12/30 10:00까지 (ISSUE-262)\n",
+        encoding="utf-8",
+    )
+    result = cc.run_checks(tmp_path, issues=[262])[0]
+    assert result.status == cc.STATUS_OK and result.ok_count == 1 and result.bad_count == 0
+    assert cc.SIGNALS[262]["since"] == "2026-12-26"
+
+
 def test_four_verdicts_and_since_filter(tmp_path: Path, monkeypatch):
     monkeypatch.setitem(cc.SIGNALS[157], "since", "2026-12-20")   # 표의 시작 날짜는 고칠 때마다 옮겨지니 시험 자료에 맞춰 고정
     auto_log = tmp_path / "automation.log"

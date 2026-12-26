@@ -749,7 +749,7 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
         blocker = open_blocker(card)
         return f"창이 닫혀 있고 열지 않음 — {blocker}" if blocker else ""
     if open_blocker(card):   # 열린 창이라도 사용량 대기면 받지 못한다 — 보내면 '확인 못 함'으로 남아 거듭 나감(ISSUE-036)
-        return "사용량 대기 중 — 풀린 뒤에" + (f"({card.get('kind_note')[:5]} 풀림)" if re.match(r"^\d\d:\d\d 풀림", card.get("kind_note") or "") else "")
+        return "사용량 대기 중 — 풀린 뒤에" + (f"({waiting.group(1)} 풀림)" if (waiting := _UNLOCK_AT.match(card.get("kind_note") or "")) else "")
     if card.get("teacher") and not judged:   # 말씀 나누시는 창에 끼어들거나 다른 대화로 옮기지 않게(ISSUE-066)
         return (f"선생님이 직접 쓰시는 창({card['teacher']}) — 까닭을 '선생님 판단: …' 으로 적어 여쭙고(questions), "
                 "답을 들으면 judge 로")
@@ -1071,11 +1071,15 @@ def cmd_chat(args: list[str]) -> None:
         print(m.get("full") or m.get("text", ""))
 
 
+# 매니저가 적는 풀림 시각 — 오늘 '10:00', 내일 '내일 10:00', 그 뒤 '12/30 10:00'(주간 한도, util-chrome-profiles ISSUE-262)
+_UNLOCK_AT = re.compile(r"((?:내일 |\d\d/\d\d )?\d\d:\d\d) 풀림")
+
+
 def open_blocker(card: dict, force: bool = False) -> str:
     """닫힌 계정을 열면 안 되는 까닭('' = 열어도 됨): 사용량 대기 중이면 열어도 일을 못 하고, 자동 닫기가 곧 닫는다."""
     if force:
         return ""
-    waiting = re.match(r"^(\d\d:\d\d) 풀림", card.get("kind_note") or "")
+    waiting = _UNLOCK_AT.match(card.get("kind_note") or "")
     if str(card.get("pause") or "").startswith("⏸") or waiting:
         return ("사용량 대기 중" + (f"({waiting.group(1)} 풀림)" if waiting else "")
                 + " — 열어도 일을 못 하고 자동 닫기가 곧 닫음. 멈춘 대화 제목은 brief 에 있음(꼭 읽어야 하면 --force)")
@@ -2176,15 +2180,15 @@ def is_decision_reply(draft: dict) -> bool:
 
 def _unlock_soon(card: dict, now: datetime | None = None) -> bool:
     """사용량 대기 풀림 시각까지 1시간 안이면 True(ISSUE-054)."""
-    m = re.search(r"(\d\d):(\d\d)\s*(?:풀림|까지)", f"{card.get('kind_note') or ''} {card.get('pause') or ''}")
-    if not m:
+    m = re.search(r"(내일 |\d\d/\d\d )?(\d\d):(\d\d)\s*(?:풀림|까지)", f"{card.get('kind_note') or ''} {card.get('pause') or ''}")
+    if not m or (m.group(1) or "").strip().count("/"):   # 날짜가 적힌 것은 모레 뒤
         return False
-    hh, mm = int(m.group(1)), int(m.group(2))
+    hh, mm = int(m.group(2)), int(m.group(3))
     if not (0 <= hh < 24 and 0 <= mm < 60):
         return False
     now = now or datetime.now()
     unlock = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-    if unlock < now - timedelta(hours=12):
+    if m.group(1) or unlock < now - timedelta(hours=12):
         unlock += timedelta(days=1)
     return -300 <= (unlock - now).total_seconds() <= 3600
 

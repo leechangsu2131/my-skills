@@ -52,7 +52,7 @@
 - **반중력에 넓은 조사를 맡기지 않는다** — 산업 9곳 조사를 맡겼더니 하위 에이전트 넷을 띄워 한 주 몫을 다 쓰고 결과 없이 끊겼고, 다음 계정에서도 똑같았다(계정 둘). 넓은 조사는 듀엣, 반중력은 '이 숫자 다섯이 맞나'처럼 좁게: `--once` + "하위 에이전트 금지, 항목마다 바로 파일에 덧붙이기". (2026-12-26, personal-claim-check ISSUE-004)
 - 바퀴가 끝나면 `sent.log`·`git log`·`gh pr list` 를 보고와 견준다 — 시작 전에 `sent.log` 크기와 커밋 번호를 적어 두면 1분에 끝난다. (12-25)
 
-- **매월 1일에 새로 차는 곳부터 쓴다**(선생님 2026-12-26): 전주교대(`jnue.py`)·웍스(`bizcoder.py`) — 안 쓰면 사라진다. 만들기는 전주교대 소네트, 읽고 찾기는 웍스. (→ teacherlesson-assistant ISSUE-061)
+- **매월 1일에 새로 차는 곳부터 쓴다**(선생님 2026-12-26): 전주교대(`jnue.py`)·웍스(`bizcoder.py`) — 안 쓰면 사라진다. 만들기는 전주교대 소네트, 읽고 찾기는 웍스. (→ teacherlesson-assistant ISSUE-061) 웍스 계정은 한 달 30,000원에서 일 도중에 뚝 멈춘다 — 큰 만들기는 맡기지 말고, 멈추면 된 데까지 커밋해 다음 작업자에게 잇는다. **같은 폴더에 다음 작업자를 보내기 전에 앞 작업이 정말 끝났는지** 본다: 마지막 답을 하고도 뒤에 건 시험 때문에 20분 살아 있었다(→ util-chrome-profiles 254)
 - 전주교대 부르기: 작업 폴더에서 `jnue.py run -p "<지시서 경로> 를 읽고 그대로 해 줘" --model claude-sonnet-5-6 --max-budget-usd 7 --setting-sources project --strict-mcp-config --permission-mode acceptEdits --add-dir <지시서 폴더> --allowedTools Read Edit Write Grep Glob "Bash(node:*)" "Bash(C:/Python313/python.exe:*)" … --disallowedTools Agent "Bash(git push:*)" "Bash(git commit:*)" --output-format json`. 한도·허용 도구를 꼭 적는다. 끝나면 json 에 쓴 돈·막힌 명령이 남는다.
 - 웍스에 찾기를 시킬 땐 답 형식을 한 줄로 못 박고 '짐작이면 쓰지 않는다'를 넣고, 받은 것은 코드와 하나씩 맞춰 본다.
 

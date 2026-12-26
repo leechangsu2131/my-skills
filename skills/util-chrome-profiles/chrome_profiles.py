@@ -29,9 +29,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-# 다시 켠 새 판은 무거운 것을 불러오기 전에 먼저 절전을 막는다 — 불러오는 몇 초 사이에 앞 판이 끝나 잠들었다(ISSUE-253)
+# 다시 켠 새 판은 무거운 것을 불러오기 전에 먼저 절전을 막고(ISSUE-253) 앞 판에 알린다 — 앞 판은 그때까지 안 끝난다(ISSUE-264)
+import awake_handoff
 if __name__ == "__main__" and "--restarted" in sys.argv:
-    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    awake_handoff.take(sys.argv)
 import threading
 import time
 import uuid
@@ -9738,12 +9739,17 @@ class Manager(QMainWindow):
             self._flush_assign_to_todo()
             self.flush_new_chat_waiting()
             self._save_send_queue()
+        handoff = awake_handoff.offer(os.getpid())
         try:
-            subprocess.Popen(args, cwd=str(Path(script).parent), close_fds=True,
-                             creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+            child = subprocess.Popen(args, cwd=str(Path(script).parent), close_fds=True,
+                                     creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
         except OSError as exc:
+            if handoff:
+                awake_handoff.wait_taken(handoff, None, 0)
             self.statusBar().showMessage(f"🔄 새 판으로 다시 켜지 못했습니다 — {exc}", 30000)
             return
+        self._awake_handoff_handle = handoff
+        self._awake_handoff_child = child
         changed = f"바뀐 코드: {', '.join(self._code_changed[:6])}" if self._code_changed else "코드 바뀜 없음"
         automation_log("단추로 다시 켜기" if manual else "새 판으로 저절로 다시 켜기", [changed])
         self._save_reply_memory()
@@ -16821,19 +16827,31 @@ class Manager(QMainWindow):
                                                 + ("" if ok else " — 실패(작업 스케줄러)")])
         run_in_background(work)
 
+    _restart_hold = False   # 다시 켠 뒤 1분 — 원격이 살아 있는지 다 보기 전이라 까닭이 없어 보여도 안 놓는다(ISSUE-264)
+
     def _apply_awake(self) -> None:
         """절전 막기는 까닭(시각 예약·원격·폰이 깨움)이 하나라도 있으면 켠다 — 하나가 끝나도 다른 까닭은 그대로(ISSUE-197)."""
-        keep_system_awake(Manager._awake_wanted(self))
+        keep_system_awake(getattr(self, "_restart_hold", False) or Manager._awake_wanted(self))
 
     def _awake_wanted(self) -> bool:
         remote = getattr(self, "remote", None)
         return bool(self._awake or (remote and (remote.holding or getattr(remote, "phone_holding", False))))
 
     def nudge_before_restart(self) -> None:
-        """다시 켜려 끝나기 직전 — 막을 까닭이 있으면 '손 안 댄 시간'을 0 으로(ISSUE-253)."""
+        """다시 켜려 끝나기 직전 — 막을 까닭이 있으면 '손 안 댄 시간'을 0 으로(ISSUE-253), 새 판이 절전 막기를 잡을 때까지 안 끝낸다(ISSUE-264).
+        틈을 줄이기만 해서는 오래 손을 안 댄 뒤에 놓는 순간 잠들었다."""
+        handle = getattr(self, "_awake_handoff_handle", None)
+        child = getattr(self, "_awake_handoff_child", None)
         if Manager._awake_wanted(self):
             reset_idle_timer()
             confirm_signal(253, "다시 켜기 전 손 안 댄 시간 0 으로", cooldown=0)
+            result, ms = awake_handoff.wait_taken(handle, child)
+            if result == "taken":
+                confirm_signal(264, f"절전 막기 넘겨줌 — {ms}ms 뒤 새 판이 잡음", cooldown=0)
+            else:
+                automation_log("절전 막기 못 넘겨줌 (ISSUE-264)", [result, f"{ms}ms"])
+        elif handle:
+            awake_handoff.wait_taken(handle, child, 0)   # 막을 까닭이 없으면 기다리지 않고 닫기만
 
     def on_wake(self) -> None:
         """PC 가 절전에서 깨어남(ISSUE-253)."""
@@ -16843,6 +16861,7 @@ class Manager(QMainWindow):
 
     def settle_awake(self) -> None:
         """다시 켜는 동안 미리 막아 둔 절전을 진짜 까닭(원격·시각 예약)대로 맞춘다(ISSUE-236)."""
+        self._restart_hold = False
         self._apply_awake()
         confirm_signal(236, "다시 켜는 동안 절전 막기 이어짐 — 지금 " + ("막는 중" if Manager._awake_wanted(self) else "까닭 없어 풂"))
 
@@ -25454,6 +25473,7 @@ def main():
     old_pid = code_update.arg_value(sys.argv, "--wait-pid")
     if old_pid and old_pid.isdigit():   # 새 판으로 다시 켠 것: 앞 판이 끝나길 기다림(ISSUE-084)
         code_update.wait_for_exit(int(old_pid))
+    Manager._restart_hold = "--restarted" in sys.argv   # 1분 뒤 settle_awake 가 푼다
     window = Manager()
     if raised:
         confirm_signal(252, "매니저 우선순위: 한 단계 앞")

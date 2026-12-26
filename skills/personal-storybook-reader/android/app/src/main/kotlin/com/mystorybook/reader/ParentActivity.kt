@@ -4,24 +4,32 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.BaseAdapter
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.core.widget.doAfterTextChanged
 import com.mystorybook.reader.core.Book
 import com.mystorybook.reader.core.Catalog
 import com.mystorybook.reader.core.NotBooks
 import com.mystorybook.reader.core.Shelf
 import com.mystorybook.reader.core.Titles
+import com.mystorybook.reader.core.AudioFile
+import com.mystorybook.reader.core.RecordingImport
 import com.mystorybook.reader.core.matching
 import com.mystorybook.reader.core.shelf
 import com.mystorybook.reader.databinding.ActivityParentBinding
 import com.mystorybook.reader.databinding.RowBookBinding
 import java.io.File
+import android.net.Uri
 import kotlin.concurrent.thread
 
 /** '책이 아님'으로 뺀 이름을 적어 두는 곳. 표지 찍기 화면도 같은 것을 읽는다. */
@@ -38,10 +46,18 @@ class ParentActivity : AppCompatActivity() {
     private var shown = emptyList<Book>()
     private val thumbs = HashMap<String, Bitmap?>()
     private val rows = BookRows()
+    @Volatile private var destroyed = false
+    @Volatile private var importing = false
+    private var failedImports = 0
 
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) { library.setFolder(uri); load() }
     }
+    private val pickRecordings = registerForActivityResult(object : ActivityResultContracts.OpenMultipleDocuments() {
+        override fun createIntent(context: android.content.Context, input: Array<String>): Intent = super.createIntent(context, input).apply {
+            library.importUri?.let { putExtra(DocumentsContract.EXTRA_INITIAL_URI, it) }
+        }
+    }) { uris -> if (uris.isNotEmpty()) importSelected(uris) }
 
     /** 새 표지를 저장하고 돌아왔으면 앞 책을 찾던 검색어는 지운다. */
     private val register = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -52,13 +68,22 @@ class ParentActivity : AppCompatActivity() {
         super.onCreate(state)
         ui = ActivityParentBinding.inflate(layoutInflater).also { setContentView(it.root) }
         library = Library(this)
+        library.cleanParts()
         ui.books.adapter = rows
+        ui.pickRecordings.setOnClickListener { chooseRecordings() }
         ui.pickFolder.setOnClickListener { pickFolder.launch(library.folder) }
         ui.flipCamera.setOnClickListener { library.frontCamera = !library.frontCamera; show() }
         ui.toggleNotBooks.setOnClickListener { showingNotBooks = !showingNotBooks; show() }
         ui.search.doAfterTextChanged { show() }
         ui.books.setOnItemClickListener { _, _, position, _ -> if (!showingNotBooks) open(shown[position]) }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() { Toast.makeText(this@ParentActivity, R.string.import_back_blocked, Toast.LENGTH_SHORT).show() }
+        }.also { backGuard = it })
     }
+
+    private lateinit var backGuard: OnBackPressedCallback
+
+    override fun onDestroy() { destroyed = true; super.onDestroy() }
 
     override fun onStart() { super.onStart(); load() }
 
@@ -95,18 +120,106 @@ class ParentActivity : AppCompatActivity() {
 
     private fun show() {
         val books = if (showingNotBooks) shelf.notBooks else shelf.todo + shelf.done
-        shown = books.matching(ui.search.text.toString())
+        // 가져오는 동안 새 책은 맨 아래에 붙인다. 줄이 밀리면 옆 책을 눌러 표지가 엉뚱한 이름으로 등록된다.
+        val seat = if (importing) shown.withIndex().associate { it.value.key to it.index } else emptyMap()
+        shown = books.matching(ui.search.text.toString()).sortedBy { seat[it.key] ?: if (importing) Int.MAX_VALUE else 0 }
         rows.notifyDataSetChanged()
         ui.toggleNotBooks.visibility = if (shelf.notBooks.isEmpty()) View.GONE else View.VISIBLE
         ui.toggleNotBooks.text = if (showingNotBooks) getString(R.string.show_books) else getString(R.string.show_not_books, shelf.notBooks.size)
-        ui.progress.visibility = if (shelf.total == 0) View.GONE else View.VISIBLE
-        ui.progress.max = shelf.total
-        ui.progress.progress = shelf.done.size
+        ui.progress.visibility = if (importing || shelf.total > 0) View.VISIBLE else View.GONE
+        ui.progress.max = if (importing) importTotal.coerceAtLeast(1) else shelf.total
+        ui.progress.progress = if (importing) importDone else shelf.done.size
         val camera = getString(if (library.frontCamera) R.string.camera_front else R.string.camera_back)
+        ui.pickRecordings.isEnabled = !importing
         ui.summary.text = when {
-            library.folder == null -> getString(R.string.choose_folder_first)
-            catalog == null -> getString(R.string.folder_failed)
+            importing -> getString(R.string.import_progress, importDone, importTotal, importTitle)
+            catalog == null && library.folder != null -> getString(R.string.folder_failed)
+            catalog == null || catalog?.books?.isEmpty() == true -> getString(R.string.import_instructions)
             else -> getString(R.string.summary, getString(R.string.progress, shelf.done.size, shelf.total), catalog?.books?.size ?: 0, camera)
+        }
+        if (!importing) importSummary?.let { ui.summary.append("\n$it") }
+    }
+
+    private var importDone = 0
+    private var importTotal = 0
+    private var importTitle = ""
+    private var importSummary: String? = null
+
+    /** 드라이브는 녹음(.m4a)을 video/3gpp 로 적어 둔다. audio 만 넣으면 모두 흐리게 나와 고를 수 없다. */
+    private fun chooseRecordings() {
+        if (importing) return
+        val pick = { pickRecordings.launch(arrayOf("audio/*", "video/*", "application/octet-stream")) }
+        if (library.importUri != null) { pick(); return }
+        AlertDialog.Builder(this).setTitle(R.string.pick_recordings).setMessage(R.string.import_steps)
+            .setPositiveButton(R.string.import_open) { _, _ -> pick() }
+            .setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /**
+     * 고른 주소는 이 화면이 살아 있는 동안만 읽을 수 있어서, 다 복사할 때까지 나가지 못하게 한다.
+     * 오래 간직하기(takePersistableUriPermission)는 안드로이드 10 에서 128개까지라 쓰지 않는다.
+     */
+    private fun importSelected(uris: List<Uri>) {
+        importing = true
+        failedImports = 0
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        backGuard.isEnabled = true
+        importDone = 0; importTotal = uris.size; importTitle = ""
+        show()
+        thread(name = "recording-import") {
+            val selected = uris.mapIndexedNotNull { index, uri ->
+                if (index == 0 && !destroyed) library.rememberImportUri(uri)
+                try { readAudioFile(uri) } catch (e: Exception) { Log.w(TAG, "선택 파일 정보를 읽지 못함: $uri", e); null }
+            }
+            failedImports = uris.size - selected.size
+            val plan = RecordingImport.plan(selected, library.imported())
+            Log.i(TAG, "가져오기: 고른 것 ${uris.size} · 새로 ${plan.books.size} · 있음 ${plan.alreadyPresent} · 책 아님 ${plan.notBooks}")
+            val candidates = plan.books
+            var saved = 0
+            importTotal = candidates.size
+            runOnUiThread { if (!destroyed) show() }
+            candidates.forEachIndexed { index, book ->
+                if (destroyed || isFinishing) return@thread
+                importDone = index + 1; importTitle = book.title
+                runOnUiThread { if (!destroyed) show() }
+                try {
+                    library.import(book) { !destroyed && !isFinishing }
+                    saved++
+                    load()
+                } catch (e: Exception) {
+                    failedImports++
+                    Log.w(TAG, "녹음 가져오기 실패: ${book.title}", e)
+                }
+            }
+            if (!destroyed && !isFinishing) runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                importing = false; backGuard.isEnabled = false
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                importSummary = getString(R.string.import_done, saved, plan.alreadyPresent, plan.notBooks) +
+                    if (failedImports > 0) "\n" + getString(R.string.import_failed, failedImports) else ""
+                Log.i(TAG, "가져옴: 됨 $saved · 못함 $failedImports")
+                load()
+            }
+        }
+    }
+
+    private fun readAudioFile(uri: Uri): AudioFile? {
+        val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        val cursor = contentResolver.query(uri, columns, null, null, null) ?: return null
+        cursor.use {
+            if (!it.moveToFirst()) return null
+            fun value(column: String): String? = try { val i = it.getColumnIndex(column); if (i >= 0 && !it.isNull(i)) it.getString(i) else null } catch (_: Exception) { null }
+            val name = value(OpenableColumns.DISPLAY_NAME) ?: return null
+            val size = value(OpenableColumns.SIZE)?.toLongOrNull() ?: 0L
+            val modified = try {
+                contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { details ->
+                    if (details.moveToFirst()) {
+                        val i = details.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                        if (i >= 0 && !details.isNull(i)) details.getLong(i) else 0L
+                    } else 0L
+                } ?: 0L
+            } catch (_: Exception) { 0L }
+            return AudioFile(name, uri.toString(), size, modified)
         }
     }
 

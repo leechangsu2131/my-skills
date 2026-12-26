@@ -273,7 +273,7 @@ def test_import_process_and_search_dialog_button_reach_table(qapp, tmp_path, mon
     button = next(b for b in dialog.findChildren(cp.QPushButton) if b.text() == "옛 대화 파일 넣기…")
     button.click()
     deadline = time.monotonic() + 8
-    while time.monotonic() < deadline and not chat_text.search("oldanswer", chat_text.DB_PATH):
+    while time.monotonic() < deadline and not signals:   # DB 를 만드는 중에 들여다보지 않는다
         qapp.processEvents()
         time.sleep(0.01)
     assert chat_text.search("oldanswer", chat_text.DB_PATH), getattr(dialog, "_import_lines", None)
@@ -288,3 +288,65 @@ def test_import_process_and_search_dialog_button_reach_table(qapp, tmp_path, mon
                for issue, text in signals)
     dialog.close()
 
+
+def test_known_chats_pick_the_account_when_the_export_has_no_email(tmp_path):
+    source = tmp_path / "conversations.json"
+    source.write_text(json.dumps([export_chat("same"), export_chat("new")]), encoding="utf-8")
+    known = {"acct:a@example.test": ["https://claude.ai/chat/same"], "acct:b@example.test": ["https://claude.ai/chat/other"]}
+    assert chat_import.import_file(source, tmp_path / "a.sqlite3", known_chats=known)["sid"] == "acct:a@example.test"
+    known["acct:b@example.test"].append("https://claude.ai/chat/new")   # 두 계정에 걸치면 여쭙는다
+    assert chat_import.import_file(source, tmp_path / "b.sqlite3", known_chats=known)["status"] == "needs_account"
+
+
+def test_manifest_gives_only_claude_conversation_urls(tmp_path):
+    source = tmp_path / "manifest.json"
+    good = "https://claude.ai/export/x/download/y"
+    source.write_text(json.dumps({"data_files": [
+        {"category": "projects", "export_url": "https://claude.ai/export/x/download/p"},
+        {"category": "conversations", "export_url": good},
+        {"category": "conversations", "export_url": "https://evil.example/export/"}]}), encoding="utf-8")
+    assert chat_import.manifest_urls(source) == [good]
+    source.write_text(json.dumps([export_chat("same")]), encoding="utf-8")
+    assert chat_import.manifest_urls(source) is None
+
+
+def test_choosing_a_manifest_opens_the_download_in_the_chosen_profile(qapp, tmp_path, monkeypatch):
+    import chrome_profiles as cp
+    from PySide6.QtWidgets import QMainWindow
+    opened, shown = [], []
+    class Mgr(QMainWindow):
+        profile_info = {"Profile 1": {"sid": "acct:teacher@example.test"}}
+        cfg = {"chat_history": {}, "account_chat_lists": {}}
+        def sid(self, key): return self.profile_info[key]["sid"]
+        def local_key(self, sid): return "Profile 1"
+        def work_label(self, key): return "Fake profile"
+        def group_of(self, key): return ""
+        def is_memo(self, key): return False
+        def open_chat_url(self, key, url, *, quiet=False): opened.append((key, url, quiet))
+    source = tmp_path / "manifest.json"
+    url = "https://claude.ai/export/x/download/y"
+    source.write_text(json.dumps({"data_files": [{"category": "conversations", "export_url": url}]}), encoding="utf-8")
+    monkeypatch.setattr(cp.QFileDialog, "getOpenFileNames", lambda *a: ([str(source)], ""))
+    monkeypatch.setattr(cp.QInputDialog, "getItem", lambda *a: ("Fake profile", True))
+    monkeypatch.setattr(cp.QMessageBox, "information", lambda *a: shown.append(a[-1]))
+    mgr = Mgr()
+    dialog = cp.ChatSearchDialog(mgr)
+    dialog.import_exports()
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline and len(shown) < 2:
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert opened == [("Profile 1", url, True)] and "받는 중" in shown[-1]
+    assert dialog.import_btn.isEnabled()
+    dialog.close()
+
+
+def test_open_chat_url_opens_a_non_chat_address_even_from_a_non_chat_page(monkeypatch):
+    import types
+    import chrome_profiles as cp
+    monkeypatch.setattr(cp.win32gui, "IsWindow", lambda h: True)
+    monkeypatch.setattr(cp, "page_url", lambda h: "https://claude.ai/new")
+    monkeypatch.setattr(cp, "prioritize_claude_hwnds", lambda hs: hs)
+    mgr = types.SimpleNamespace(windows={1: {"key": "P"}}, launch_queue=[], solo_launch=set(), quiet_launch=set(), launch_next=lambda: None)
+    cp.Manager.open_chat_url(mgr, "P", "https://claude.ai/export/x/download/y", quiet=True)
+    assert mgr.launch_queue == [("P", "https://claude.ai/export/x/download/y", False)]

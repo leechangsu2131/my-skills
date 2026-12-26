@@ -46,6 +46,7 @@ import atomic_file  # noqa: E402  OneDrive 에서도 빠른 저장(ISSUE-201)
 from data_paths import data_dir  # noqa: E402  한 번 찾은 자리를 기억(ISSUE-201)
 from config_path import config_path  # noqa: E402
 import chat_summary  # noqa: E402
+import chat_import  # noqa: E402  내보내기 목록 파일 알아보기(ISSUE-074)
 import chat_text  # noqa: E402  읽어 둔 대화 본문 찾기(ISSUE-074)
 import config_merge  # noqa: E402
 import dashboard  # noqa: E402
@@ -3503,7 +3504,7 @@ import work_chats  # noqa: E402  PC별 작업 대화 기록(ISSUE-131)
 import specialty  # noqa: E402  같은 폴더: 담당 탭(ISSUE-154)
 import usage_pause  # noqa: E402  같은 폴더: 일시 중지 문구 → 다시 쓸 시각 (pauses.json)
 import work_log  # noqa: E402  같은 폴더: 작업 시간 멈출 때 work_log.csv 에 한 줄 (ISSUE-006)
-from PySide6.QtCore import (QEvent, QEventLoop, QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool,
+from PySide6.QtCore import (QEvent, QEventLoop, QObject, QPoint, QRect, QRunnable, QSize, QStandardPaths, Qt, QThreadPool,
                             QTimer, QSettings, Signal)  # noqa: E402
 from PySide6.QtGui import QBrush, QColor, QCursor, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
@@ -5619,10 +5620,12 @@ class ChatSearchDialog(QDialog):
 
     def import_exports(self):
         text = ("claude.ai → 설정 → 개인정보 보호 → 데이터 내보내기\n"
-                "준비 메일의 링크는 24시간 안에, 내보낸 계정으로 로그인한 창에서 눌러야 합니다.\n"
-                "받은 ZIP 또는 JSON 파일을 고르세요.")
+                "메일의 링크는 24시간 안에, 내보낸 계정으로 로그인한 창에서 눌러야 합니다.\n"
+                "먼저 오는 manifest 파일은 받을 목록입니다. 고르시면 대화 파일을 받아 드립니다.\n"
+                "이미 받은 conversations ZIP 이 있으면 그것을 고르세요.")
         QMessageBox.information(self, "옛 대화 파일 넣기", text)
-        downloads = Path.home() / "Downloads"
+        downloads = (QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+                     or Path.home() / "Downloads")   # 다운로드 폴더를 다른 드라이브로 옮긴 PC
         files, _ = QFileDialog.getOpenFileNames(self, "claude.ai 내보내기 파일", str(downloads),
                                                  "내보내기 파일 (*.zip *.json)")
         if not files:
@@ -5644,6 +5647,15 @@ class ChatSearchDialog(QDialog):
                 self.note.setText(self.note.text() + f" · 옛 대화 넣은 계정 {len(self._import_accounts)}개")
             return
         path = self._import_files[self._import_index]
+        try:
+            urls = chat_import.manifest_urls(path)
+        except OSError:
+            urls = None   # 못 읽는 까닭은 넣는 쪽이 말한다
+        if urls is not None:
+            self._import_lines.append(self._download_manifest(Path(path).name, urls))
+            self._import_index += 1
+            QTimer.singleShot(0, self._start_import_process)
+            return
         self.note.setText(f"넣는 중… ({self._import_index + 1}/{len(self._import_files)})")
         args = [sys.executable, "-X", "utf8", str(Path(__file__).with_name("chat_import.py")), path,
                 "--db", str(chat_text.DB_PATH)]
@@ -5652,6 +5664,14 @@ class ChatSearchDialog(QDialog):
                 args += ["--known-sid", info["sid"]]
         if sid:
             args += ["--sid", sid]
+        else:   # 이메일이 없는 파일은 이미 아는 대화와 겹치는 계정으로 찾는다
+            known = Path(tempfile.gettempdir()) / f"chat-import-known-{os.getpid()}.json"
+            try:
+                known.write_text(json.dumps({owner: list(chats or {}) for owner, chats in
+                                             self.mgr.cfg.get("chat_history", {}).items()}), encoding="utf-8")
+                args += ["--known-chats", str(known)]
+            except OSError:
+                pass
         try:
             self._import_process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, text=True, encoding="ascii", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | 0x00004000)
@@ -5665,11 +5685,30 @@ class ChatSearchDialog(QDialog):
         self._import_timer.timeout.connect(self._poll_import_process)
         self._import_timer.start()
 
+    def _download_manifest(self, name: str, urls: list[str]) -> str:
+        """목록 파일이면 대화 파일만 그 계정 창에서 받는다. 받은 파일은 다시 골라 넣는다."""
+        if not urls:
+            return f"{name}: 목록 파일인데 대화 파일 주소가 없음"
+        options = {}
+        for key in self.mgr.profile_info:
+            if self.mgr.is_memo(key):
+                continue
+            profile, group = self.labels(self.mgr.sid(key))
+            options[f"{profile} · {group}" if group else profile] = key
+        display, ok = QInputDialog.getItem(self, "계정 고르기", "내보내기를 신청한 계정을 고르세요. 그 창에서 대화 파일을 받습니다.",
+                                           sorted(options), 0, False)
+        if not ok:
+            return f"{name}: 계정을 고르지 않아 받지 않음"
+        for url in urls:
+            self.mgr.open_chat_url(options[display], url, quiet=True)
+        return f"{display}: 대화 파일 {len(urls)}개 받는 중 — 다 받아지면 conversations ZIP 을 골라 다시 넣어 주세요"
+
     def _poll_import_process(self):
         proc = self._import_process
         if proc.poll() is None:
             return
         self._import_timer.stop()
+        (Path(tempfile.gettempdir()) / f"chat-import-known-{os.getpid()}.json").unlink(missing_ok=True)
         try:
             result = json.loads(proc.stdout.readline() if proc.stdout else "")
         except (ValueError, TypeError):
@@ -24287,7 +24326,8 @@ class Manager(QMainWindow):
         hwnds = [h for h, st in self.windows.items() if st["key"] == key and win32gui.IsWindow(h)]
         if hwnds:
             hwnd = prioritize_claude_hwnds(hwnds)[0]
-            if extract_chat_url(page_url(hwnd)) == extract_chat_url(url):
+            wanted = extract_chat_url(url)   # 대화가 아닌 주소(내보내기 받기)끼리는 같다고 보지 않는다
+            if wanted and extract_chat_url(page_url(hwnd)) == wanted:
                 if not quiet:
                     activate(hwnd)
                 return

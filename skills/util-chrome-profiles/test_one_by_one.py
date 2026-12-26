@@ -162,7 +162,7 @@ def test_one_by_one_sequence_close_skip_and_menu(qapp, tmp_path, monkeypatch):
         mgr.replies[903] = {"status": "내 답 필요", "seen": 220.0, "chat": {"messages": [{"who": "Claude", "text": "어떻게 할까요?"}]}}
         mgr.check_pending_continue(903, now=True)
         mgr.step_one_by_one(now=221.0)
-        assert 903 in closed
+        assert 903 not in closed   # 물음("어떻게 할까요?")이 남은 창은 열어 둔다(ISSUE-259)
         assert mgr.one_by_one is None
     finally:
         mgr.close()
@@ -211,3 +211,70 @@ def test_one_by_one_stop_and_repause_closes_and_continues(qapp, tmp_path, monkey
         assert mgr.one_by_one is None
     finally:
         mgr.close()
+
+
+ASK = "커밋까지 마쳤습니다. 화면에서 단추를 한 번 눌러 주세요."
+DONE = "커밋까지 모두 마쳤습니다."
+
+
+def _run_three(tmp_path, monkeypatch, replies, *, front=True, repause=()):
+    """계정 3개를 차례로 돌린다. 각 창은 이어서 중 표시가 남은 채로 답(status, 글)을 받는다."""
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        past = (datetime.now() - timedelta(minutes=20)).isoformat(timespec="minutes")
+        keys = ["Profile 1", "Profile 2", "Profile 3"]
+        chats = {k: f"https://claude.ai/chat/12000000-0000-0000-0000-00000000002{i}" for i, k in enumerate(keys)}
+        mgr.cfg["closed_states"] = {mgr.sid(k): {"state": "interrupted", "url": chats[k], "title": "작업",
+                                                 "at": past, "resume": past} for k in keys}
+        closed, launched, notes, signals = [], [], [], []
+        monkeypatch.setattr(mgr, "close_now", lambda hs: (closed.extend(hs), [mgr.windows.pop(h, None) for h in hs]))
+        monkeypatch.setattr(mgr, "launch_next", lambda: launched.extend(mgr.launch_queue) or mgr.launch_queue.clear())
+        monkeypatch.setattr(mgr, "notify", lambda t, m: notes.append(m))
+        monkeypatch.setattr(cp, "confirm_signal", lambda n, text, **_k: signals.append(n))
+        monkeypatch.setattr(cp, "is_foreground_window", lambda _h: False)
+        if not front:
+            monkeypatch.setattr(mgr, "front_target", lambda _k: False)
+        assert mgr.start_one_by_one(confirm=False) == 3
+        hwnds, names, now = [], [], 100.0
+        for i, (status, text) in enumerate(replies):
+            key = next(iter(mgr.one_by_one["active"]))
+            hwnd = 920 + i
+            hwnds.append(hwnd)
+            names.append(mgr.short_name(mgr.sid(key)))
+            mgr.windows[hwnd] = {"key": key, "folder": key, "chat_url": chats[key]}
+            mgr.replies[hwnd] = {"status": status, "seen": now + 1, "chat": {"messages": [{"who": "Claude", "text": text}]}}
+            mgr.pending_continue[key] = chats[key]
+            mgr._continue_dispatched.add(key)
+            mgr._resume_reply_watch[key] = {}
+            mgr.one_by_one["active"][key].update(phase="waiting", pressed_at=now)
+            if i in repause:
+                later = (datetime.now() + timedelta(hours=2)).isoformat(timespec="minutes")
+                mgr.pauses[mgr.sid(key)] = {"resume": later, "text": "한도", "kind": "pause"}
+            mgr.step_one_by_one(now=now + 2)
+            if mgr.one_by_one:
+                assert mgr.one_by_one["done"] == i + 1
+                assert len(mgr.one_by_one["active"]) == 1 and key not in mgr.one_by_one["active"]
+            now += 10
+        assert mgr.one_by_one is None
+        return hwnds, names, closed, notes, signals
+    finally:
+        mgr.close()
+
+
+@pytest.mark.parametrize("front", [True, False])
+def test_one_by_one_keeps_window_with_request(qapp, tmp_path, monkeypatch, front):
+    """부탁·물음이 남은 창은 이어서 중 표시·일 그룹 여부와 관계없이 열어 두고 끝까지 간다(ISSUE-259)."""
+    hwnds, names, closed, notes, signals = _run_three(
+        tmp_path, monkeypatch, [("끝남", ASK), ("끝남", DONE), ("내 답 필요", "어떻게 할까요?")], front=front)
+    assert closed == [hwnds[1]]
+    assert notes[-1] == f"3개 계정을 하나씩 확인했습니다. 답할 창 2개는 열어 두었습니다: {names[0]}, {names[2]}"
+    assert signals.count(259) == 2
+
+
+def test_one_by_one_closes_done_and_repaused(qapp, tmp_path, monkeypatch):
+    """할 일 없이 끝난 답과 다시 소진된 창(부탁이 있어도)은 전처럼 닫는다(ISSUE-259)."""
+    hwnds, _names, closed, notes, signals = _run_three(
+        tmp_path, monkeypatch, [("끝남", DONE), ("끝남", ASK), ("끝남", DONE)], repause=(1,))
+    assert closed == hwnds
+    assert notes[-1] == "3개 계정을 하나씩 확인했습니다."
+    assert 259 not in signals

@@ -12,6 +12,7 @@ pytest.importorskip("PySide6")
 pytest.importorskip("win32gui")
 
 from PySide6.QtGui import QColor, QImage
+from PySide6.QtTest import QTest
 
 import chrome_profiles as cp
 import confirm_check as cc
@@ -361,6 +362,48 @@ def test_problem_report_captures_foreground_window_before_dialog(qapp, tmp_path,
         folder_off = mgr.make_problem_report(sync=True, note="화면밖", ask=False, now=datetime(2026, 12, 20, 12, 24, 0))
         assert not (folder_off / "front.png").exists()
         assert "앞 창 캡처 못 함 — 화면 밖" in (folder_off / "README.txt").read_text(encoding="utf-8")
+    finally:
+        mgr.close()
+
+
+def test_report_dialog_retries_activation_until_it_is_foreground(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    activations = []
+    signals = []
+    monkeypatch.setattr(cp, "confirm_signal", lambda n, msg, **_kw: signals.append((n, msg)))
+    active_hwnd = {"value": -1}
+    def activate(hwnd):
+        activations.append(hwnd)
+        if len(activations) >= 3:
+            active_hwnd["value"] = hwnd
+        return active_hwnd["value"] == hwnd
+    monkeypatch.setattr(cp, "activate", activate)
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: active_hwnd["value"])
+    def close_dialog():
+        dialog = qapp.activeModalWidget()
+        if dialog:
+            dialog.accept()
+    cp.QTimer.singleShot(1500, close_dialog)
+    try:
+        assert mgr._ask_report_note() == ""
+        assert len(activations) >= 3
+        assert any(n == 256 and msg.startswith("신고 창 바로 앞으로:") for n, msg in signals)
+    finally:
+        mgr.close()
+
+
+def test_report_dialog_stops_delayed_focus_after_close(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    activations = []
+    mgr._problem_report_started_at = None
+    monkeypatch.setattr(cp, "activate", lambda hwnd: activations.append(hwnd) or False)
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: -1)
+    cp.QTimer.singleShot(20, lambda: qapp.activeModalWidget().accept() if qapp.activeModalWidget() else None)
+    try:
+        assert mgr._ask_report_note() == ""
+        count_after_close = len(activations)
+        QTest.qWait(350)
+        assert len(activations) == count_after_close
     finally:
         mgr.close()
 

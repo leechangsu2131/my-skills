@@ -22159,7 +22159,7 @@ class Manager(QMainWindow):
             then(terminals)
 
     def _deliver_shell_results(self) -> None:
-        """손을 뗀 사이, 끝난 결과를 복사해 온 대화 입력칸에 넣는다(보내지 않음). 같은 대화의 다른 명령이 돌면 기다렸다 함께."""
+        """손을 뗀 사이, 끝난 결과를 대화에 넣고 안전하면 보낸다. 같은 대화의 다른 명령이 돌면 기다렸다 함께."""
         waiting = [r for r in self._shell_results if not r.tried]
         if not waiting or user_idle_seconds() < TYPING_IDLE or getattr(self, "_reply_sending", False) or self.hands_busy():
             return
@@ -22175,7 +22175,7 @@ class Manager(QMainWindow):
                         r.told = True
                     self._save_shell_results()
                     key = self.cfg["hotkeys"].get("shell_result") or "단축키"
-                    self.notify("명령 창", f"{group[-1].who()} 대화가 닫혀 있습니다 — 다시 열리면 결과를 넣습니다."
+                    self.notify("명령 창", f"{group[-1].who()} 대화가 닫혀 있습니다 — 다시 열리면 결과를 넣고 보냅니다."
                                          f" 지금 열려면 명령 창에서 {key}", 8)
                 continue
             if target and self.windows.get(target, {}).get("key") in self.pending_continue:
@@ -22218,19 +22218,59 @@ class Manager(QMainWindow):
             menu.addAction("아직 없음 — Claude 창에서 복사해 실행하면 여기에 남습니다").setEnabled(False)
 
     def _put_shell_results(self, hwnd: int, url: str, group: list) -> bool:
-        """group 을 hwnd 대화 입력칸 끝에 덧붙인다. url 이 있으면 그 대화가 맞을 때만."""
+        """결과를 입력칸에 넣고, 안전하면 한 번 보내기까지 한다(ISSUE-256)."""
         label = self.label(hwnd)
         text = shell_result.message(group)
+        put_only = ""
 
         def go():
+            nonlocal put_only
             if url and extract_chat_url(page_url(hwnd) or "") != url:
                 return False, "그 창이 다른 대화로 바뀜"
             dismiss_popups(hwnd)
             if win32gui.GetForegroundWindow() != hwnd and not activate(hwnd):
                 return False, "창을 앞으로 가져오지 못함"
             hit = find_input(hwnd)
-            if not hit or not append_to_input(hwnd, hit[0], text):
+            if not hit:
                 return False, "입력칸에 들어간 것을 확인 못 함"
+            before = read_input_draft(hwnd)
+            busy = is_streaming(hwnd)
+            started = time.monotonic()
+            if not append_to_input(hwnd, hit[0], text):
+                return False, "입력칸에 들어간 것을 확인 못 함"
+            user_touched_during_put = user_idle_seconds() < time.monotonic() - started
+            after = read_input_draft(hwnd)
+            if before is None or after is None:
+                put_only = "입력칸을 읽지 못해 넣기만 했습니다 — 보고 보내세요"
+                return True, ""
+            if before == "" and after == "":  # 긴 결과가 첨부 카드로 들어간 경우
+                pass
+            else:
+                expected = shell_result.compact((before + "\n\n" if before else "") + text)
+                normalize_code = lambda value: shell_result.compact(value).replace("`", "")
+                if normalize_code(after) != normalize_code(expected):
+                    put_only = "입력하는 사이 내용이 바뀜"
+                    return True, ""
+            if before:
+                put_only = "입력하는 사이 내용이 바뀜"
+                put_only = "쓰시던 글이 있어 넣기만 했습니다 — 보고 보내세요"
+                return True, ""
+            if busy or is_streaming(hwnd):   # 입력 검증 중 응답이 시작된 경우도 보내지 않는다
+                put_only = "답하는 중이라 넣기만 했습니다 — 보고 보내세요"
+                return True, ""
+            if any(getattr(r, "pending", "") for r in group):
+                put_only = "마지막 줄이 Enter 를 기다려 넣기만 했습니다 — 보고 보내세요"
+                return True, ""
+            if user_touched_during_put:
+                put_only = "입력하는 사이 손을 대셔서 넣기만 했습니다 — 보고 보내세요"
+                return True, ""
+            if win32gui.GetForegroundWindow() != hwnd or (url and extract_chat_url(page_url(hwnd) or "") != url):
+                put_only = "다른 창으로 옮기셔서 넣기만 했습니다 — 보고 보내세요"
+                return True, ""
+            # Enter 는 한 번만. confirm_sent 가 기존 보내기 단추/입력칸 상태로 확인한다.
+            press_keys([], win32con.VK_RETURN)
+            if not confirm_sent(hwnd):
+                put_only = "넣었는데 보내졌는지 못 봤습니다"
             return True, ""
         ok, err = self._in_claude_tab_off_ui(hwnd, go)
         automation_log("명령 창 결과 넣기", [f"{'성공' if ok else '실패'} {label} — {len(group)}개 {len(text)}자"
@@ -22243,7 +22283,11 @@ class Manager(QMainWindow):
                     self._shell_history = [*self._shell_history, r][-shell_result.KEEP_RESULTS:]
             self._save_shell_results()
             confirm_signal(191, f"명령 창 결과 넣음: {label}")
-            self.popup.show_text(f"📋 {label} 입력칸에 결과를 넣었습니다 — 보고 보내세요", 5)
+            if put_only:
+                self.popup.show_text(put_only, 6)
+            else:
+                confirm_signal(256, f"명령 창 결과 보냄: {label}")
+                self.popup.show_text(f"✔ {label} 명령 결과를 보냈습니다", 5)
         return ok
 
     def _who_asked(self, command: str) -> "shell_result.Copy | None":
@@ -22948,7 +22992,33 @@ class Manager(QMainWindow):
         except (OSError, ValueError):
             pass
         dlg.textValueChanged.connect(keep)
+
+        started = getattr(self, "_problem_report_started_at", None) or time.perf_counter()
+        focus_attempts = {"count": 0}
+        focus_stopped = {"value": False}
+
+        def focus_report():
+            if focus_stopped["value"]:
+                return
+            focus_attempts["count"] += 1
+            hwnd = int(dlg.winId())
+            front = win32gui.GetForegroundWindow()
+            if front != hwnd and focus_attempts["count"] <= 10:
+                activate(hwnd)
+                QTimer.singleShot(100, focus_report)
+                return
+            if front == hwnd:
+                field = dlg.findChild(QLineEdit)
+                if field:
+                    field.setFocus()
+                    field.setCursorPosition(len(field.text()))
+                elapsed = (time.perf_counter() - started) * 1000
+                automation_log("신고 창 앞으로 (ISSUE-256)", [f"신고 창 바로 앞으로: {elapsed:.0f} ms"])
+                confirm_signal(256, f"신고 창 바로 앞으로: {elapsed:.0f} ms")
+
+        QTimer.singleShot(0, focus_report)
         dlg.exec()
+        focus_stopped["value"] = True
         text = dlg.textValue()
         dlg.deleteLater()
         try:
@@ -22961,7 +23031,9 @@ class Manager(QMainWindow):
                             sync: bool = False, now: datetime | None = None, on_done=None,
                             quiet: bool = False):
         """현재 화면·앞 창·최근 30분 기록·상태·최근 3일 커밋을 data_dir/reports/<시각>/ 에 묶는다(ISSUE-151·175·183)."""
-        # 신고 입력 창(QInputDialog)이 뜨기 전에 맨 앞 창과 전체 화면을 먼저 잡는다(ISSUE-175).
+        report_started_at = time.perf_counter()
+        # 앞 창·전체 화면의 픽셀은 창이 뜨기 전에 잡아 ISSUE-175 를 지킨다.
+        # PNG 변환·저장은 뒤 작업으로 넘겨 신고 입력 창이 뜨는 것을 늦추지 않는다.
         try:
             mgr_hwnd = int(self.winId())
         except Exception:
@@ -22973,7 +23045,11 @@ class Manager(QMainWindow):
         screen_image = _capture_all_screens()
 
         if not quiet and ask and note is None:
-            note = self._ask_report_note()   # 취소해도 묶음은 만들고, 쓴 글도 남긴다
+            self._problem_report_started_at = report_started_at
+            try:
+                note = self._ask_report_note()   # 취소해도 묶음은 만들고, 쓴 글도 남긴다
+            finally:
+                self._problem_report_started_at = None
         clean_note = " ".join(str(note or "").splitlines()).strip()
         is_auto = bool(quiet) or clean_note.startswith("자동:")
         now_dt = now or datetime.now()

@@ -144,7 +144,7 @@ def test_monitor_slow_stage_name_and_thread_time_are_logged(monkeypatch):
         step_one_by_one=lambda *_args: None, update_pause_summary=lambda *_args: None,
         track_reply_seen=lambda: None, update_minimized=lambda: None, update_render_hint=lambda: None,
         check_restore_bubbles=lambda *_args: None, _auto_report_new_failures=lambda *_args: None,
-        log_state=lambda *_args: None, pending_continue={}, windows={}, dashboard=None,
+        log_state=lambda *_args: None, pending_continue={}, _check_pending_continue_deadlines=lambda _now: None, windows={}, dashboard=None,
         idle_spin=SimpleNamespace(value=lambda: 60), _dashboard_at=0.0,
         _window_title_refreshing=False, scanner=None, _window_touched_at={},
     )
@@ -165,7 +165,7 @@ def _monitor_stub(**over):
         step_one_by_one=lambda *_args: None, update_pause_summary=lambda *_args: None,
         track_reply_seen=lambda: None, update_minimized=lambda: None, update_render_hint=lambda: None,
         check_restore_bubbles=lambda *_args: None, _auto_report_new_failures=lambda *_args: None,
-        log_state=lambda *_args: None, pending_continue={}, windows={}, dashboard=None,
+        log_state=lambda *_args: None, pending_continue={}, _check_pending_continue_deadlines=lambda _now: None, windows={}, dashboard=None,
         idle_spin=SimpleNamespace(value=lambda: 60), _dashboard_at=0.0,
         _window_title_refreshing=False, scanner=None, _window_touched_at={},
     )

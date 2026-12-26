@@ -1,5 +1,16 @@
 """task_board 시험(저장소 없이 글만으로)."""
+import warnings
+from pathlib import Path
+
 import task_board as tb
+
+
+def test_task_board_module_has_no_invalid_escape_warning():
+    source = Path(tb.__file__)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", SyntaxWarning)
+        compile(source.read_text(encoding="utf-8"), str(source), "exec")
+
 
 MD = """
 | 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 상태 |

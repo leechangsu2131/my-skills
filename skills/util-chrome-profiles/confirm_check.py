@@ -599,7 +599,7 @@ SIGNALS: dict[int, dict[str, object]] = {
     },
     252: {
         "what": "화면이 멈춘 바퀴를 한 시간마다 세고 어느 단계인지 남기는지",
-        "ok": [r"확인 신호 — 한 시간 화면 멈춤: 200ms 넘음 \d+번 · 최대 \d+ms · 가장 잦은 단계 .+ \(ISSUE-252\)"],
+        "ok": [r"확인 신호 — (?:한 시간|\d+분 동안) 화면 멈춤: 200ms 넘음 \d+번 · 최대 \d+ms · 가장 잦은 단계 .+ \(ISSUE-252\)"],
         "bad": [],
         "since": "2026-12-26 08:50",
     },
@@ -755,6 +755,8 @@ class CheckResult:
     last_sample: str
     last_bad_time: str = ""
     last_bad_sample: str = ""
+    recovered_count: int = 0      # 도중에 실패했지만 스스로 다시 해서 된 것(156·157)
+    ok_after_bad: int = 0         # 마지막 오류 뒤로 된 횟수
 
 
 def default_data_dir() -> Path:
@@ -893,6 +895,42 @@ def _match_snippet(patterns: list[re.Pattern[str]], entry: LogEntry) -> str:
     return _short_snippet(entry.text)
 
 
+def _outcome_identity(text: str) -> str:
+    match = re.search(r"(?:실패|성공)\s+([^\n·]+?)(?:\s+[—–-]\s*|\s*$)", text)
+    return match.group(1).strip() if match else ""
+
+
+def _conversation_key(text: str) -> str:
+    match = re.search(r"(?:claude\.ai/chat/|chatgpt\.com/c/)([\w-]+)", text)
+    return match.group(1) if match else ""
+
+
+def _within_two_minutes(first: LogEntry, second: LogEntry) -> bool:
+    from datetime import datetime
+    try:
+        delta = (datetime.strptime(second.time, "%Y-%m-%d %H:%M:%S")
+                 - datetime.strptime(first.time, "%Y-%m-%d %H:%M:%S")).total_seconds()
+        return 0 <= delta <= 120
+    except ValueError:
+        return False
+
+
+def _is_recovered(issue: int, bad: LogEntry, later: list[LogEntry], events: list[tuple[LogEntry, bool]]) -> bool:
+    for success in later:
+        if not _within_two_minutes(bad, success):
+            continue
+        if issue == 156:
+            identity = _outcome_identity(bad.text)
+            if identity and identity == _outcome_identity(success.text):
+                return True
+        elif issue == 157:
+            bad_chat, success_chat = _conversation_key(bad.text), _conversation_key(success.text)
+            next_event = next(((entry, is_ok) for entry, is_ok in events if entry.time > bad.time), None)
+            if (bad_chat and bad_chat == success_chat) or (next_event and next_event[0] is success and next_event[1]):
+                return True
+    return False
+
+
 def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry]) -> CheckResult:
     what = str(spec.get("what") or "")
     since = str(spec.get("since") or "")
@@ -918,14 +956,25 @@ def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry])
         )
 
     ok_hits: list[LogEntry] = []
-    bad_hits: list[LogEntry] = []
+    all_bad: list[LogEntry] = []
     for entry in entries:
         if since and entry.time[:len(since)] < since:
             continue
         if bad_pats and _match_any(bad_pats, entry.text):
-            bad_hits.append(entry)
+            all_bad.append(entry)
         elif _match_any(ok_pats, entry.text):
             ok_hits.append(entry)
+
+    bad_hits = []
+    recovered_count = 0
+    events = sorted([(entry, False) for entry in all_bad] + [(entry, True) for entry in ok_hits],
+                    key=lambda item: item[0].time)
+    for bad in all_bad:
+        later = [entry for entry in ok_hits if entry.time > bad.time]
+        if issue in (156, 157) and _is_recovered(issue, bad, later, events):
+            recovered_count += 1
+        else:
+            bad_hits.append(bad)
 
     if bad_hits:
         last_bad = bad_hits[-1]
@@ -940,6 +989,8 @@ def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry])
             last_sample=_match_snippet(bad_pats, last_bad),
             last_bad_time=last_bad.time,
             last_bad_sample=_match_snippet(bad_pats, last_bad),
+            recovered_count=recovered_count,
+            ok_after_bad=sum(entry.time > last_bad.time for entry in ok_hits),
         )
     if ok_hits:
         last_ok = ok_hits[-1]
@@ -952,6 +1003,7 @@ def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry])
             bad_count=0,
             last_time=last_ok.time,
             last_sample=_match_snippet(ok_pats, last_ok),
+            recovered_count=recovered_count,
         )
     return CheckResult(
         issue=issue,
@@ -983,9 +1035,12 @@ def summarize(results: list[CheckResult]) -> dict[str, int]:
 def format_count(r: CheckResult) -> str:
     if r.status == STATUS_UNDEF:
         return f"bad {r.bad_count}" if r.bad_count else "-"
+    count = f"ok {r.ok_count} / bad {r.bad_count}" if r.bad_count else str(r.ok_count)
     if r.bad_count:
-        return f"ok {r.ok_count} / bad {r.bad_count}"
-    return str(r.ok_count)
+        count += f" · 마지막 오류 뒤로 된 횟수 {r.ok_after_bad}"
+    if r.recovered_count:
+        count += f" · 스스로 다시 해서 됨 {r.recovered_count}"
+    return count
 
 
 def format_table(results: list[CheckResult]) -> str:

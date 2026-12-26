@@ -37,6 +37,47 @@ def changed_since(start: dict[str, float], folder: Path = FOLDER) -> list[str]:
 
 def broken_files(folder: Path = FOLDER) -> list[str]:
     """문법이 깨진 코드 파일 — 저장소를 받는 도중이거나 누가 고치는 중이면 다시 켜지 않는다(ISSUE-084)."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    folder = Path(folder)
+    # compile() holds the GIL. Keep it out of the GUI process so even large
+    # source files cannot block the event loop (ISSUE-266).
+    child = r'''import ctypes, json, os, sys
+try:
+    if os.name == "nt":
+        ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x4000)
+except Exception:
+    pass
+from pathlib import Path
+bad = []
+for path in sorted(Path(sys.argv[1]).glob("*.py")):
+    if path.name.startswith("test_") or path.name == "conftest.py":
+        continue
+    try:
+        compile(path.read_text(encoding="utf-8"), str(path), "exec")
+    except (SyntaxError, ValueError, UnicodeDecodeError, OSError):
+        bad.append(path.name)
+print(json.dumps(bad, ensure_ascii=True))'''
+    executable = Path(sys.executable) if sys.executable else None
+    if executable and executable.is_file():
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+            result = subprocess.run([str(executable), "-I", "-c", child, str(folder)],
+                                    capture_output=True, text=True, encoding="utf-8", timeout=60,
+                                    creationflags=flags)
+            if result.returncode == 0:
+                parsed = json.loads(result.stdout)
+                expected = {path.name for path in code_files(folder)}
+                if (isinstance(parsed, list)
+                        and all(isinstance(name, str) and name in expected for name in parsed)
+                        and len(set(parsed)) == len(parsed)):
+                    return parsed
+        except (OSError, subprocess.SubprocessError, UnicodeError, json.JSONDecodeError):
+            pass
+    # Any child failure or malformed output falls back to the trusted in-process scan.
     bad = []
     for path in code_files(folder):
         try:

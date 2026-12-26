@@ -3289,7 +3289,7 @@ def focus_in_browser_ui(hwnd: int) -> bool:
 
 
 _AUTOMATION_LOG_LOCK = threading.Lock()
-TIMING_LOG_TITLES = frozenset({"monitor 단계", "UI 멈춤", "작업 탭 계산 느림", "scan_done 단계", "code_check background git"})
+TIMING_LOG_TITLES = frozenset({"monitor 단계", "UI 멈춤", "작업 탭 계산 느림", "scan_done 단계", "code_check background git", "config_sync 단계"})
 TIMING_LOG_MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -4731,7 +4731,24 @@ class BackgroundCall(QRunnable):
             result = (True, self.fn(), None)
         except Exception as exc:
             result = (False, None, exc)
-        self.signals.finished.emit((*result, (time.perf_counter() - started) * 1000.0))
+        try:
+            self.signals.finished.emit((*result, (time.perf_counter() - started) * 1000.0))
+        except RuntimeError as exc:
+            # Qt deletes receivers while the application is shutting down. Keep
+            # this narrow: unrelated signal/runtime failures must remain visible.
+            if "Signal source has been deleted" not in str(exc):
+                raise
+
+
+def _stall_252_summary(stats: dict, minutes: int) -> str:
+    most = max(stats.get("steps", {}), key=stats["steps"].get) if stats.get("steps") else "없음"
+    judged = reply_finish_state.cache_info()
+    new_n = judged.misses - stats.get("misses", 0)
+    kept_n = judged.hits - stats.get("hits", 0)
+    period = "한 시간 화면 멈춤" if minutes == 60 else f"{minutes}분 동안 화면 멈춤"
+    return (f"{period}: 200ms 넘음 {stats['count']}번 · 최대 {stats['max']:.0f}ms · 가장 잦은 단계 {most}"
+            f" · 답 판정 새로 {new_n}번·기억해 씀 {kept_n}번"
+            f" · 멈춘 바퀴 가운데 CPU {pc_load.CPU_BUSY}% 넘음 {stats['cpu_busy']}번 · 메모리 1GB 안 남음 {stats['mem_low']}번")
 
 
 class TextScanner(QObject):
@@ -9703,7 +9720,23 @@ class Manager(QMainWindow):
     def restart_now(self, *_) -> None:
         """'🔄 다시 켜기' 단추: 지금 바로 껐다 켠다 — 저장소를 받았으면 새 판으로(ISSUE-086).
         문법 오류가 있으면 새 판이 못 떠 매니저가 사라지므로 안 켜고, 하던 일이 있으면 묻는다."""
-        broken = code_update.broken_files()
+        if getattr(self, "_restart_check_job", None) is not None:
+            return
+        self.restart_button.setEnabled(False)
+        job = BackgroundCall(code_update.broken_files)
+        self._restart_check_job = job
+        job.signals.finished.connect(self._restart_check_finished)
+        QThreadPool.globalInstance().start(job)
+
+    def _restart_check_finished(self, outcome) -> None:
+        self._restart_check_job = None
+        if getattr(self, "_closing", False):
+            return
+        self.restart_button.setEnabled(True)
+        ok, broken, error, _elapsed_ms = outcome
+        if not ok:
+            QMessageBox.warning(self, "다시 켜기", f"문법 검사를 마치지 못했습니다: {type(error).__name__}")
+            return
         if broken:
             QMessageBox.warning(self, "다시 켜기", "코드에 문법 오류가 있어 지금 다시 켜면 매니저가 안 뜹니다.\n"
                                 "고치는 중이면 조금 뒤에 다시 누르세요.\n\n" + "\n".join(broken[:5]))
@@ -9713,6 +9746,12 @@ class Manager(QMainWindow):
         ) != QMessageBox.StandardButton.Yes:
             return
         self.auto_restart(manual=True)
+
+    def _log_stall_252_on_close(self) -> None:
+        stats = getattr(self, "_stall_252_stats", None)
+        now = time.time()
+        if stats and now - stats.get("at", now) >= 600:   # 0번도 남긴다 — 안 멈췄다는 근거
+            confirm_signal(252, _stall_252_summary(stats, int((now - stats["at"]) // 60)))
 
     def try_auto_restart(self) -> None:
         if getattr(getattr(self, "remote", None), "checking", False):
@@ -9760,20 +9799,33 @@ class Manager(QMainWindow):
 
     def sync_config_from_disk(self) -> None:
         """다른 PC(OneDrive)가 설정 파일을 바꿨으면 합쳐서 받아들인다."""
+        started = time.perf_counter()
+        stages = []
+        def measure(name, callback):
+            at = time.perf_counter()
+            result = callback()
+            stages.append((name, (time.perf_counter() - at) * 1000.0))
+            return result
         if self.building or self._adopt_pending:
             return
-        self.check_writer()
-        if self.absorb_conflict_copies():
-            return
-        if self.absorb_pending_files():
-            return
-        st = self._config_stat()
-        if st is None:
-            return
-        mtime, mtime_ns, size = st
-        if mtime == self.cfg_mtime and (mtime_ns, size) == getattr(self, "cfg_stamp", None):
-            return
-        self.save()
+        try:
+            measure("check_writer", self.check_writer)
+            if measure("충돌 사본", self.absorb_conflict_copies):
+                return
+            if measure("pending 파일", self.absorb_pending_files):
+                return
+            st = measure("설정 stat", self._config_stat)
+            if st is None:
+                return
+            mtime, mtime_ns, size = st
+            if mtime == self.cfg_mtime and (mtime_ns, size) == getattr(self, "cfg_stamp", None):
+                return
+            measure("저장·합치기", self.save)
+        finally:
+            total = (time.perf_counter() - started) * 1000.0
+            if total >= 100.0:
+                parts = " · ".join(f"{name} {elapsed:.0f}ms" for name, elapsed in stages)
+                automation_log("config_sync 단계", [f"{total:.1f}ms · {parts}"])
 
     def adopt_config(self) -> None:
         """병합된 설정(_adopt_source)을 메모리·화면에 들이고, 견줄 기준(cfg_base)도 이때 넘긴다."""
@@ -11493,12 +11545,8 @@ class Manager(QMainWindow):
             slow_name = max(leaf, key=lambda row: row[1])[0] if leaf else "이름 없음"
             stats["steps"][slow_name] = stats["steps"].get(slow_name, 0) + 1
         if now - stats["at"] >= 3600:
-            most = max(stats["steps"], key=stats["steps"].get) if stats["steps"] else "없음"
             judged = reply_finish_state.cache_info()
-            new_n, kept_n = judged.misses - stats.get("misses", 0), judged.hits - stats.get("hits", 0)
-            confirm_signal(252, f"한 시간 화면 멈춤: 200ms 넘음 {stats['count']}번 · 최대 {stats['max']:.0f}ms · 가장 잦은 단계 {most}"
-                                f" · 답 판정 새로 {new_n}번·기억해 씀 {kept_n}번"
-                                f" · 멈춘 바퀴 가운데 CPU {pc_load.CPU_BUSY}% 넘음 {stats['cpu_busy']}번 · 메모리 1GB 안 남음 {stats['mem_low']}번")
+            confirm_signal(252, _stall_252_summary(stats, 60))
             stats.update(misses=judged.misses, hits=judged.hits)
             stats.update(at=now, count=0, max=0.0, steps={}, cpu_busy=0, mem_low=0)
         if elapsed_ms > UI_SLOW_MS:
@@ -25379,6 +25427,7 @@ class Manager(QMainWindow):
             event.ignore()
             QTimer.singleShot(300, self, self.close)
             return
+        self._log_stall_252_on_close()
         self._mark_user_close()
         if getattr(self, "_keep_alive_started", False):
             automation_log("매니저 끔 (ISSUE-168)", ["새 판으로 다시 켜려고" if self._auto_restarting else

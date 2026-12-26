@@ -11,6 +11,22 @@ pytest.importorskip("PySide6")
 pytest.importorskip("win32gui")
 
 import chrome_profiles as cp
+
+
+def test_background_call_ignores_only_deleted_qt_signal_error():
+    job = cp.BackgroundCall(lambda: "done")
+    class DeletedSignal:
+        def emit(self, _value):
+            raise RuntimeError("Signal source has been deleted")
+    job.signals = type("Signals", (), {"finished": DeletedSignal()})()
+    job.run()  # shutdown cleanup must not produce an error
+
+    class OtherBrokenSignal:
+        def emit(self, _value):
+            raise RuntimeError("unexpected Qt failure")
+    job.signals = type("Signals", (), {"finished": OtherBrokenSignal()})()
+    with pytest.raises(RuntimeError, match="unexpected Qt failure"):
+        job.run()
 from test_chrome_profiles_ui import _make_manager, _wait_code_check
 
 

@@ -406,7 +406,7 @@ def _service_account_session():
 
 
 def gdoc_markdown(text: str) -> str:
-    """Drive 마크다운 내보내기의 역슬래시 이스케이프를 푼다(칸 안의 \| 는 ¦ 로 바꿔 표가 안 깨지게)."""
+    r"""Drive 마크다운 내보내기의 역슬래시 이스케이프를 푼다(칸 안의 \| 는 ¦ 로 바꿔 표가 안 깨지게)."""
     return MD_ESCAPE.sub(r"\1", text.replace("\\|", "¦"))
 
 

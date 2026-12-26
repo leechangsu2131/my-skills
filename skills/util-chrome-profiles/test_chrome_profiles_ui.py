@@ -220,6 +220,15 @@ def _wait_code_check(qapp, mgr):
     assert not mgr._code_check_running
 
 
+def _wait_restart_check(qapp, mgr):
+    deadline = time.monotonic() + 3
+    while getattr(mgr, "_restart_check_job", None) is not None and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.005)
+    qapp.processEvents()
+    assert getattr(mgr, "_restart_check_job", None) is None
+
+
 def test_write_json_atomic_creates_missing_shared_parent(tmp_path):
     path = tmp_path / "OneDrive" / "95. 개인" / "my-skills-data" / "util-chrome-profiles" / "config.json"
 
@@ -3857,13 +3866,17 @@ def test_restart_button_restarts_now_with_guards(tmp_path, monkeypatch, qapp):
 
         assert mgr.restart_button.text() == "🔄 다시 켜기"
         mgr.restart_button.click()
+        assert getattr(mgr, "_restart_check_job", None) is not None  # 누르는 호출은 검사 완료를 기다리지 않음
+        _wait_restart_check(qapp, mgr)
         assert warned and not launched   # 문법 오류
         broken.clear()
         mgr.pending_continue["Profile 1"] = cp.time.time() + 300
         mgr.restart_now()
+        _wait_restart_check(qapp, mgr)
         assert asked and not launched   # 하던 일 — '아니오'
         answer["v"] = cp.QMessageBox.StandardButton.Yes
         mgr.restart_now()
+        _wait_restart_check(qapp, mgr)
         assert len(launched) == 1 and "--restarted" in launched[0] and logs[-1] == "단추로 다시 켜기"
         assert checked and not mgr._auto_restarting   # 사람이 눌렀으니 담당 넘겨받음
 

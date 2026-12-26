@@ -80,7 +80,9 @@ def test_four_verdicts_and_since_filter(tmp_path: Path, monkeypatch):
     r156 = results[156]
     assert r156.status == cc.STATUS_OK and r156.ok_count == 1
     r157 = results[157]
-    assert r157.status == cc.STATUS_BAD and r157.ok_count == 1 and r157.bad_count == 1
+    assert r157.status == cc.STATUS_OK and r157.ok_count == 1 and r157.bad_count == 0
+    assert r157.recovered_count == 1
+    assert "스스로 다시 해서 됨 1" in cc.format_count(r157)
 
     # 138: 오류 판정 + 마지막 오류 줄 40자 이내
     r138 = results[138]
@@ -111,6 +113,22 @@ def test_four_verdicts_and_since_filter(tmp_path: Path, monkeypatch):
     assert r137.status == cc.STATUS_BAD
     assert r137.bad_count == 1
     assert r137.last_bad_time == "2026-12-25 08:00:00"
+
+
+def test_issue_156_retries_only_resolve_same_account_within_two_minutes():
+    entries = [
+        cc.LogEntry("automation.log", "2026-12-26 17:10:37", "② 계속 일괄 진행\n실패 168 — 입력칸에 못 넣음"),
+        cc.LogEntry("automation.log", "2026-12-26 17:10:43", "② 계속 일괄 진행\n성공 168 — 보냄 · 답 시작 확인 (ISSUE-156)"),
+        cc.LogEntry("automation.log", "2026-12-26 17:11:00", "② 계속 일괄 진행\n실패 169 — 입력칸에 못 넣음"),
+        cc.LogEntry("automation.log", "2026-12-26 17:11:10", "② 계속 일괄 진행\n성공 168 — 보냄 · 답 시작 확인 (ISSUE-156)"),
+        cc.LogEntry("automation.log", "2026-12-26 17:12:00", "② 계속 일괄 진행\n실패 170 — 입력칸에 못 넣음"),
+        cc.LogEntry("automation.log", "2026-12-26 17:14:01", "② 계속 일괄 진행\n성공 170 — 보냄 · 답 시작 확인 (ISSUE-156)"),
+    ]
+    result = cc.evaluate_issue(156, cc.SIGNALS[156], entries)
+    assert result.status == cc.STATUS_BAD
+    assert result.recovered_count == 1
+    assert result.bad_count == 2
+    assert result.ok_after_bad == 1   # 170 은 2분을 넘겨 됨 — 오류로 세되 그 뒤로 된 것은 보임
 
 
 def test_events_jsonl_and_error_log_reading(tmp_path: Path):

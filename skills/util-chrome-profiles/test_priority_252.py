@@ -121,6 +121,44 @@ def test_short_tick_line_has_no_pc_load(monkeypatch):
     assert "PC:" not in next(lines[0] for title, lines in rows if title == "monitor 단계")
 
 
+def test_close_records_partial_stall_summary_after_ten_minutes(monkeypatch):
+    signals = []
+    monkeypatch.setattr(cp, "confirm_signal", lambda issue, text: signals.append((issue, text)))
+    monkeypatch.setattr(cp.time, "time", lambda: 701.0)
+    mgr = SimpleNamespace(_stall_252_stats={"at": 100.0, "count": 3, "max": 450.0,
+                                            "steps": {"config_sync": 2, "monitor": 1},
+                                            "cpu_busy": 1, "mem_low": 0})
+    cp.Manager._log_stall_252_on_close(mgr)
+    assert len(signals) == 1 and signals[0][0] == 252
+    assert signals[0][1].startswith("10분 동안 화면 멈춤: 200ms 넘음 3번 · 최대 450ms")
+
+
+def test_close_summary_keeps_zero_but_skips_short_run(monkeypatch):
+    signals = []
+    monkeypatch.setattr(cp, "confirm_signal", lambda issue, text: signals.append(text))
+    monkeypatch.setattr(cp.time, "time", lambda: 701.0)
+    empty = {"count": 0, "max": 0.0, "steps": {}, "cpu_busy": 0, "mem_low": 0}
+    cp.Manager._log_stall_252_on_close(SimpleNamespace(_stall_252_stats={"at": 100.0, **empty}))
+    cp.Manager._log_stall_252_on_close(SimpleNamespace(_stall_252_stats={"at": 200.0, **empty}))
+    assert len(signals) == 1 and "200ms 넘음 0번" in signals[0]   # 0번도 '안 멈췄다'는 근거
+
+
+def test_config_sync_records_step_times_only_when_slow(monkeypatch):
+    rows = []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: rows.append((title, lines)))
+    def slow(value):
+        def run():
+            time.sleep(0.04)
+            return value
+        return run
+    mgr = SimpleNamespace(building=False, _adopt_pending=False, cfg_mtime=1.0, cfg_stamp=(1, 2),
+                          check_writer=slow(None), absorb_conflict_copies=slow(False),
+                          absorb_pending_files=slow(False), _config_stat=slow((1.0, 1, 2)), save=lambda: None)
+    cp.Manager.sync_config_from_disk(mgr)
+    assert len(rows) == 1 and rows[0][0] == "config_sync 단계"
+    assert all(name in rows[0][1][0] for name in ("check_writer", "충돌 사본", "pending 파일", "설정 stat"))
+
+
 def test_group_line_names_the_next_person():
     cards = [card(n, job={"id": "T1", "name": "도장"}) for n in ("181", "182")]
     infos = {"181": {"reply": "끝", "at": "2026-12-25T04:00"}, "182": {"reply": "전달→183", "at": "2026-12-25T05:00"}}

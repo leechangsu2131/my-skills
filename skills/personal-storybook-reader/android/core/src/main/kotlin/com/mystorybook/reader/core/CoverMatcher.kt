@@ -175,7 +175,7 @@ class CoverMatcher(covers: List<Pair<String, CoverFeatures>>) {
         const val COVER_FEATURES = 600
         const val QUERY_FEATURES = 1200
         private const val MAX_SIDE = 1000
-        private const val PREFILTER_FEATURES = 100
+        private const val PREFILTER_FEATURES = 80
         private const val SHORTLIST = 8
         private const val RIVAL_FLOOR = 8
 

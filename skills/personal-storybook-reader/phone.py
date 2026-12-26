@@ -4,14 +4,22 @@
 그 뒤로 늘:   phone.py install [apk]   덮어 설치하고 버전을 확인한다(표지·녹음은 남는다). 꽂혀 있으면 USB 로, 아니면 와이파이로.
               phone.py log             앱 기록 최근 것.
 폰을 껐다 켜면 와이파이 연결이 풀린다 → USB 로 꽂고 link 를 다시 한 번.
+
+이름을 기다리는 표지: phone.py covers               폰에서 가져와 번호 붙인 한 장(sheet.jpg)과 '번호 → id'(pending.json)를 만든다.
+                      phone.py name <id> <제목>    녹음 목록에 있는 제목을 적어 준다. 등록은 앱이 한다.
 """
+import difflib
+import hashlib
+import io
 import json
+import math
 import os
 import pathlib
 import re
 import socket
 import subprocess
 import sys
+import unicodedata
 
 sys.path.insert(0, str(next(p / "_shared" for p in pathlib.Path(__file__).resolve().parents if (p / "_shared" / "skill_env.py").is_file())))
 from skill_env import data_dir  # noqa: E402
@@ -21,9 +29,18 @@ PORT = 5555
 APK = pathlib.Path(__file__).parent / "android/app/build/outputs/apk/debug/app-debug.apk"
 
 
-def adb(*args, serial=None, timeout=60):
+def adb(*args, serial=None, timeout=60, data=None, raw=False):
+    """raw 면 표준 출력 바이트를 그대로(그림·파일 받기), adb 가 실패하면 끝낸다. data 는 폰 쪽에 넘길 내용."""
     exe = pathlib.Path(os.environ.get("ANDROID_HOME") or pathlib.Path(os.environ["LOCALAPPDATA"]) / "Android/Sdk") / "platform-tools/adb.exe"
-    done = subprocess.run([str(exe), *(["-s", serial] if serial else []), *args], capture_output=True, timeout=timeout)
+    try:
+        done = subprocess.run([str(exe), *(["-s", serial] if serial else []), *args], capture_output=True, timeout=timeout, input=data)
+    except subprocess.TimeoutExpired:   # 그대로 두면 오류 글에 폰 주소가 찍힌다
+        sys.exit("폰이 대답하지 않음 → 켜져 있고 같은 와이파이인지 보고 다시")
+    if raw:
+        if done.returncode != 0:
+            why = done.stderr.decode("utf-8", "replace").strip()
+            sys.exit("폰에서 읽지 못함: " + (why.replace(serial, "폰") if serial else why)[-300:])
+        return done.stdout
     return (done.stdout + done.stderr).decode("utf-8", "replace").strip()
 
 
@@ -115,6 +132,137 @@ def install(apk):
     print(f"설치됨: {before} → {version(where)}")
 
 
+ID = re.compile(r"[0-9a-f]{16}")
+
+
+def read(where, *command):
+    """앱 안에서 명령을 돌리고 출력 바이트를 그대로 받는다. exec-out 이라야 그림이 깨지지 않는다."""
+    out = adb("exec-out", "run-as", PACKAGE, *command, serial=where, raw=True)
+    if out.startswith(b"run-as:"):
+        sys.exit("앱 안을 열지 못함 → 집 PC 에서 만든(debug) 앱이 깔려 있는지 보기: " + out.decode("utf-8", "replace").strip())
+    return out
+
+
+def names(where, folder):
+    """앱 안 폴더의 파일 이름. 아직 없는 폴더면 빈 목록."""
+    lines = read(where, "ls", folder).decode("utf-8", "replace").splitlines()
+    if lines and lines[0].startswith("ls:"):
+        if "No such file" in lines[0]:
+            return []
+        sys.exit("폰에서 읽지 못함: " + lines[0])
+    return [line for line in lines if line]
+
+
+def pending_ids(where):
+    """앱의 PendingCovers.list() 와 같은 차례(order.txt, 거기 없는 것은 뒤에)."""
+    files = names(where, "files/pending")
+    present = [n[:-4] for n in files if n.endswith(".jpg") and ID.fullmatch(n[:-4])]
+    order = read(where, "cat", "files/pending/order.txt").decode("utf-8", "replace").split() if "order.txt" in files else []
+    listed = [i for i in dict.fromkeys(order) if i in present]
+    return listed + sorted(set(present) - set(listed)), files
+
+
+def recordings(where):
+    """앱 안 녹음의 책 제목. {견줄 열쇠: 제목}. 이름 규칙은 reader.py 것(크기 제한은 앱이 가져올 때 이미 걸렀다)."""
+    from reader import norm_title, title_display
+    titles = {}
+    for name in names(where, "files/recordings"):
+        path = pathlib.PurePosixPath(unicodedata.normalize("NFC", name))
+        if path.suffix.lower() not in {".m4a", ".mp3", ".wav", ".aac", ".mp4"}:
+            continue
+        stem = path.stem
+        if not stem.startswith("그림책 ") and (re.match(r"음성\s*\d", stem) or stem.startswith(("통화 녹음", "통화녹음")) or re.fullmatch(r"\d+", stem)):
+            continue
+        if norm_title(stem):
+            titles.setdefault(norm_title(stem), title_display(stem))
+    return titles
+
+
+def covered(where):
+    """표지를 이미 등록한 책의 열쇠."""
+    from reader import norm_title
+    photos = set(names(where, "files/covers"))
+    if "covers.tsv" not in photos:
+        return set()
+    rows = [line.split("\t", 1) for line in read(where, "cat", "files/covers/covers.tsv").decode("utf-8", "replace").splitlines()]
+    return {norm_title(row[1]) for row in rows if len(row) == 2 and f"{row[0]}.jpg" in photos}
+
+
+def make_sheet(photos, out):
+    """[(번호, jpeg)] 를 번호 붙인 한 장으로."""
+    from PIL import Image, ImageDraw, ImageOps
+    width, height = 360, 480
+    columns = min(8, math.ceil(math.sqrt(len(photos))))
+    sheet = Image.new("RGB", (columns * width, math.ceil(len(photos) / columns) * height), (60, 60, 60))
+    for index, (number, jpeg) in enumerate(photos):
+        x, y = index % columns * width, index // columns * height
+        with Image.open(io.BytesIO(jpeg)) as image:
+            small = ImageOps.contain(ImageOps.exif_transpose(image).convert("RGB"), (width - 12, height - 12))
+        sheet.paste(small, (x + (width - small.width) // 2, y + (height - small.height) // 2))
+        label = Image.new("RGB", (6 * len(str(number)) + 8, 15), "white")
+        ImageDraw.Draw(label).text((4, 2), str(number), fill="black")
+        sheet.paste(label.resize((label.width * 4, label.height * 4), Image.NEAREST), (x + 6, y + 6))
+    sheet.save(out, quality=90)
+
+
+def covers():
+    where = phone()
+    ids, files = pending_ids(where)
+    folder = data_dir("personal-storybook-reader", "pending")
+    # 지난번에 가져온 것은 치운다. 폰에서 이미 등록·버린 것이 남아 있으면 헷갈린다.
+    for old in folder.iterdir():
+        if old.name in {"sheet.jpg", "pending.json"} or (old.suffix == ".jpg" and ID.fullmatch(old.stem)):
+            old.unlink()
+    photos, numbers = [], {}
+    for cover in ids:
+        jpeg = read(where, "cat", f"files/pending/{cover}.jpg")
+        if hashlib.sha256(jpeg).hexdigest()[:16] != cover:   # id 가 그림 내용이라 깨졌는지 알 수 있다
+            print(f"건너뜀: {cover} — 그림이 다 오지 않았음(다시 해 보기)")
+            continue
+        (folder / f"{cover}.jpg").write_bytes(jpeg)
+        number = len(photos) + 1
+        photos.append((number, jpeg))
+        numbers[str(number)] = cover
+        named = " (이름 적어 둠, 아직 등록 안 됨)" if f"{cover}.title" in files else ""
+        print(f"{number}  {cover}{named}")
+    if photos:
+        make_sheet(photos, folder / "sheet.jpg")
+        (folder / "pending.json").write_text(json.dumps(numbers, indent=2), encoding="utf-8")
+        print(f"이름을 기다리는 표지 {len(photos)}장 → {folder / 'sheet.jpg'}")
+    else:
+        print("가져온 표지 없음")
+    done = covered(where)
+    missing = sorted(title for key, title in recordings(where).items() if key not in done)
+    print(f"\n표지가 없는 녹음 {len(missing)}권")
+    for title in missing:
+        print(f"  {title}")
+
+
+def name_cover(cover, title):
+    from reader import norm_title
+    if not ID.fullmatch(cover):
+        sys.exit("id 모양이 아님 → phone.py covers 가 보여 준 16자리를 쓰기(번호가 아님)")
+    where = phone()
+    titles = recordings(where)
+    key = norm_title(title)
+    if key not in titles:
+        close = difflib.get_close_matches(key, titles, n=3, cutoff=0.4)
+        sys.exit(f"녹음 목록에 없는 제목: {title}" + (" → 비슷한 것: " + ", ".join(titles[k] for k in close) if close else ""))
+    if f"{cover}.jpg" not in names(where, "files/pending"):
+        sys.exit("폰에 그 표지가 없음(이미 등록했거나 버림) → phone.py covers 로 다시 보기")
+    temp = f"files/pending/{cover}.title.tmp"
+    data = (titles[key] + "\n").encode("utf-8")
+    # 한글은 명령 줄이 아니라 파일 내용으로 보낸다
+    adb("shell", "-T", f"run-as {PACKAGE} sh -c 'cat > {temp}'", serial=where, data=data)
+    if read(where, "cat", temp) != data:   # 끊기면 반만 쓰이고도 끝날 수 있다 → 그대로인지 보고 바꿔 넣는다
+        adb("shell", "run-as", PACKAGE, "rm", "-f", temp, serial=where)
+        sys.exit("폰에 다 쓰이지 않았음 → 다시 해 보기")
+    failed = adb("shell", "run-as", PACKAGE, "mv", temp, f"files/pending/{cover}.title", serial=where)
+    if failed:
+        sys.exit("이름을 넣지 못함: " + failed.replace(where, "폰")[-300:])
+    print(f"적어 둠: {cover} → {titles[key]} (앱이 등록하면 covers 목록에서 빠짐)")
+
+
 def main(argv):
     command = argv[0] if argv else ""
     if command == "link":
@@ -123,6 +271,10 @@ def main(argv):
         install(pathlib.Path(argv[1]) if len(argv) > 1 else APK)
     elif command == "log":
         print(adb("logcat", "-d", "-t", "200", "-s", "Storybook", "AndroidRuntime:E", serial=phone()))
+    elif command == "covers":
+        covers()
+    elif command == "name" and len(argv) > 2:
+        name_cover(argv[1], " ".join(argv[2:]))
     else:
         sys.exit(__doc__)
 

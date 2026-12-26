@@ -5592,6 +5592,7 @@ class ChatSearchDialog(QDialog):
         layout.addWidget(self.table, 1)
         self.note = QLabel()
         self.note.setWordWrap(True)
+        self.note.setMinimumHeight(self.note.fontMetrics().lineSpacing() * 2 + 2)   # 둘째 줄이 잘리지 않게
         layout.addWidget(self.note)
         row = QHBoxLayout()
         open_btn = QPushButton("그 프로필로 대화 열기")
@@ -5634,7 +5635,8 @@ class ChatSearchDialog(QDialog):
         offsets = [i for i, ch in enumerate(text) if not ch.isspace()]
         at = min((tight.find(w) for w in words if w in tight), default=0)
         left = offsets[max(0, at - limit)] if offsets else 0
-        right = offsets[min(len(offsets) - 1, at + max(map(len, words), default=1) + limit)] if offsets else len(text)
+        end = at + max(map(len, words), default=1) + limit
+        right = offsets[end] if end < len(offsets) else len(text)
         return ("…" if left else "") + text[left:right] + ("…" if right < len(text) else "")
 
     def _search_body(self):
@@ -5652,10 +5654,12 @@ class ChatSearchDialog(QDialog):
                 return token, [], {"chats": 0, "messages": 0,
                                    "first_day": datetime.now().date().isoformat(), "bytes": 0}, 0.0
         job = BackgroundCall(find)
+        self._body_job = job   # 잡아 두지 않으면 끝나기 전에 치워져 신호가 안 온다
         job.signals.finished.connect(self._body_finished)
         QThreadPool.globalInstance().start(job)
 
-    def _body_finished(self, ok, result, error, elapsed):
+    def _body_finished(self, outcome: tuple[bool, object, Exception | None, float]) -> None:
+        ok, result, _error, _elapsed = outcome   # BackgroundCall 은 한 묶음으로 넘긴다
         if not ok or not result:
             return
         token, hits, stats, search_ms = result

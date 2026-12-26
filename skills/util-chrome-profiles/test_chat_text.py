@@ -146,34 +146,49 @@ def test_title_and_body_merge_old_response_discard_and_selection(qapp, tmp_path,
     first_key = (dialog.rows[0]["sid"], dialog.rows[0]["url"])
     dialog.table.selectRow(1)
     token = dialog._generation - 1
-    dialog._body_finished(True, (token, [{"sid": "fake-account", "url": "https://claude.ai/chat/fake-chat-1",
+    dialog._body_finished((True, (token, [{"sid": "fake-account", "url": "https://claude.ai/chat/fake-chat-1",
                                          "title": "갱신 제목", "who": "나", "text": "사전 본문 찾음",
                                          "seen": "2026-12-26T11:00", "when": "", "match_count": 1}],
-                                  {"chats": 2, "messages": 2, "first_day": "2026-12-26", "bytes": 100}, 2), None, 2)
+                                  {"chats": 2, "messages": 2, "first_day": "2026-12-26", "bytes": 100}, 2), None, 2))
     assert len(dialog.rows) == 2
     assert dialog.rows[0]["snippet"] == ""
-    dialog._body_finished(True, (dialog._generation, [{"sid": "fake-account", "url": first_key[1],
+    dialog._body_finished((True, (dialog._generation, [{"sid": "fake-account", "url": first_key[1],
                                                         "title": "갱신 제목", "who": "나", "text": "사전 본문 찾음",
                                                         "seen": "2026-12-26T11:00", "when": "", "match_count": 1}],
-                                  {"chats": 2, "messages": 2, "first_day": "2026-12-26", "bytes": 100}, 2), None, 2)
+                                  {"chats": 2, "messages": 2, "first_day": "2026-12-26", "bytes": 100}, 2), None, 2))
     assert len(dialog.rows) == 2
     assert sum(bool(r["snippet"]) for r in dialog.rows) == 1
     assert (dialog.current(dialog.table.currentRow())["sid"], dialog.current(dialog.table.currentRow())["url"]) == ("fake-account", "https://claude.ai/chat/fake-chat-2")
-    from pathlib import Path
-    from PySide6.QtGui import QFont, QFontDatabase
-    QFontDatabase.addApplicationFont("C:/Windows/Fonts/malgun.ttf")
-    dialog.setFont(QFont("맑은 고딕", 9))
     dialog.query.setText("사전")
     dialog._debounce.stop()
-    dialog._body_finished(True, (dialog._generation, [{"sid": "fake-account", "url": first_key[1],
+    dialog._body_finished((True, (dialog._generation, [{"sid": "fake-account", "url": first_key[1],
                                                         "title": "갱신 제목", "who": "나", "text": "앞 문장에 사전 본문 찾음 뒤 문장",
                                                         "seen": "2026-12-26T11:00", "when": "", "match_count": 1}],
-                                  {"chats": 2, "messages": 2, "first_day": "2026-12-26", "bytes": 100}, 3), None, 3)
-    image_dir = Path(__file__).resolve().parents[2] / ".brief"
-    image_dir.mkdir(exist_ok=True)
-    assert dialog.grab().save(str(image_dir / "task074.png"))
+                                  {"chats": 2, "messages": 2, "first_day": "2026-12-26", "bytes": 100}, 3), None, 3))
     dialog.reject()
-    dialog._body_finished(True, (dialog._generation, [], {"chats": 0, "messages": 0, "first_day": "2026-12-26", "bytes": 0}, 1), None, 1)
+    dialog._body_finished((True, (dialog._generation, [], {"chats": 0, "messages": 0, "first_day": "2026-12-26", "bytes": 0}, 1), None, 1))
+
+
+def test_typed_word_shows_body_result_through_the_real_background_search(qapp, tmp_path, monkeypatch):
+    """글자를 친 것부터 표에 '찾은 글'이 나오기까지 진짜 길로 — 받는 함수만 직접 불러서는 신호 모양이 틀린 것을 못 잡았다."""
+    import time
+    import chrome_profiles as cp
+    from test_chrome_profiles_ui import _make_manager
+    mgr = _make_manager(tmp_path, monkeypatch)
+    url = "https://claude.ai/chat/fake-old"
+    chat_text.save_batch([{"sid": "acct:a@example.com", "url": url, "title": "지어낸 옛 대화",
+                           "messages": [{"who": "Claude", "text": "먼저 국어 사전에서 기본형을 찾습니다"}]}])
+    dialog = cp.ChatSearchDialog(mgr)
+    dialog.show()
+    dialog.query.setText("국어사전")
+    deadline = time.monotonic() + 20
+    while not dialog._body_rows and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert [(r["url"], r["snippet"]) for r in dialog.rows] == [(url, "Claude: 먼저 국어 사전에서 기본형을 찾습니다")]
+    assert "모아 둔 대화 1개" in dialog.note.text()
+    assert dialog.note.height() >= dialog.note.fontMetrics().lineSpacing() * 2
+    dialog.reject()
 
 
 def test_writer_only_touches_disk_on_background_thread(tmp_path, monkeypatch):

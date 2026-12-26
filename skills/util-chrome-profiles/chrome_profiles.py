@@ -15706,7 +15706,17 @@ class Manager(QMainWindow):
                                       f"방금 해 봄 {len(tried)}개" if tried else "") if t)
 
     def spent_count(self, now_dt: datetime | None = None) -> int:
-        return len(self.spent_targets(now_dt)) + len(self.spent_open_targets(now_dt))
+        targets = self.spent_targets(now_dt)
+        opened = self.spent_open_targets(now_dt)
+        status = self.cfg.get("work_status") or {}
+        if not isinstance(status, dict) or not status:
+            return len(targets) + len(opened)
+        rows = [(k, r) for k, _u, r in targets] + [(k, r) for k, _h, _u, r in opened]
+        return sum(not self._button_resume_handoff(k, r) for k, r in rows)
+
+    def _button_resume_handoff(self, key: str, record: dict) -> str:
+        """모두 이어서에서만 저절로 이어서와 같은 손뗌 판정을 쓴다(ISSUE-161)."""
+        return self._auto_resume_handoff(key, record)
 
     def spent_waiting(self, key: str, now_dt: datetime | None = None) -> datetime | None:
         """소진 계정이 아직 기다리는 중이면 풀리는 시각. 지금 일시 중지 기록(pauses.json)과 닫을 때 적어 둔 풀리는 시각
@@ -15727,10 +15737,47 @@ class Manager(QMainWindow):
         if only is not None:
             targets = [row for row in targets if row[0] in only]
             opened = [row for row in opened if row[0] in only]
+        handed = []
+        if only is None or len(only) != 1:
+            kept_targets = []
+            for key, url, record in targets:
+                who = self._button_resume_handoff(key, record)
+                if who:
+                    handed.append((key, record, who))
+                else:
+                    kept_targets.append((key, url, record))
+            targets = kept_targets
+            kept_opened = []
+            for key, hwnd, url, record in opened:
+                who = self._button_resume_handoff(key, record)
+                if who:
+                    handed.append((key, record, who))
+                else:
+                    kept_opened.append((key, hwnd, url, record))
+            opened = kept_opened
         if not targets and not opened:
-            note = self.spent_note()
-            self.statusBar().showMessage(f"새로 이어서 할 계정이 없습니다 — {note}" if note
-                                         else "풀린 소진 계정이 없습니다(아직 일시 중지 중이거나 이미 이어서 함).", 8000)
+            if handed:
+                details = [f"{self.short_name(self.sid(key))} — {self.short_name(who)} 이 이어받음"
+                           for key, _record, who in handed]
+                if confirm:
+                    answer = QMessageBox.question(
+                        self, "소진된 것 모두 이어서",
+                        f"이어서 할 것이 없습니다 — 손뗌 {len(handed)}개\n\n" + "\n".join(details)
+                        + "\n\n손뗀 계정의 기록을 닫을까요?",
+                    )
+                    if answer != QMessageBox.StandardButton.Yes:
+                        return 0
+                for key, _record, _who in handed:
+                    self.mark_close_record_opened(key)
+                self.save()
+                automation_log("손뗌 (ISSUE-161)", details)
+                detail = f"손뗌 {len(handed)}개"
+                self.statusBar().showMessage(f"이어서 할 것이 없습니다 — {detail}", 8000)
+                confirm_signal(161, "손뗌: " + "; ".join(details))
+            else:
+                note = self.spent_note()
+                self.statusBar().showMessage(f"새로 이어서 할 계정이 없습니다 — {note}" if note
+                                             else "풀린 소진 계정이 없습니다(아직 일시 중지 중이거나 이미 이어서 함).", 8000)
             return 0
         rows = ([(k, r, "닫힘") for k, _u, r in targets] + [(k, r, "열린 창") for k, _h, _u, r in opened])
         if confirm:
@@ -15739,6 +15786,10 @@ class Manager(QMainWindow):
                      + (" → 새 대화만 열기" if record_finished(r) else "") for k, r, where in rows[:14]]
             if len(rows) > 14:
                 lines.append(f"… 외 {len(rows) - 14}개")
+            if handed:
+                lines.append(f"손뗌 {len(handed)}개 — " + "; ".join(
+                    f"{self.short_name(self.sid(key))} ({self.short_name(who)} 이 이어받음)"
+                    for key, _record, who in handed))
             n_int = sum(1 for _k, r, _w in rows if r["state"] == "interrupted")
             answer = QMessageBox.question(
                 self, "소진된 것 모두 이어서",
@@ -15750,6 +15801,16 @@ class Manager(QMainWindow):
                    else " 단추가 없으면 입력하지 않고 '직접 이어서 필요'로 알립니다."))
             if answer != QMessageBox.StandardButton.Yes:
                 return 0
+        for key, _record, _who in handed:
+            self.mark_close_record_opened(key)
+        if handed:
+            self.save()
+            details = [f"{self.short_name(self.sid(key))} — {self.short_name(who)} 이 이어받음"
+                       for key, _record, who in handed]
+            automation_log("손뗌 (ISSUE-161)", details)
+            confirm_signal(161, "손뗌: " + "; ".join(details))
+            if not confirm:
+                self.statusBar().showMessage(f"손뗌 {len(handed)}개 — " + "; ".join(details), 8000)
         automation_log("소진된 것 모두 이어서", [f"{self.short_name(self.sid(k))} ({where}) — {CLOSE_STATE_LABEL[r['state']]}"
                                              + (f" · {r['title']}" if r.get("title") else "") for k, r, where in rows])
         if opened:
@@ -15781,13 +15842,18 @@ class Manager(QMainWindow):
     def resume_spent_from_band(self) -> int:
         """띠의 '소진됐다 풀린 N개' — 묻지 않고 바로 이어서, 무엇을 여는지만 마우스 옆에 잠깐 보여 준다(ISSUE-196)."""
         rows = [(k, r) for k, _u, r in self.spent_targets()] + [(k, r) for k, _h, _u, r in self.spent_open_targets()]
+        handed = {key for key, record in rows if self._button_resume_handoff(key, record)}
         n = self.resume_spent(confirm=False)
+        rows = [(k, r) for k, r in rows if k not in handed]
         lines = [f"{self.short_name(self.sid(k))} — {r.get('title') or '제목 모름'}"
                  + (" → 끝난 일이라 새 대화로" if record_finished(r) else "") for k, r in rows[:8]]
         if len(rows) > 8:
             lines.append(f"… 외 {len(rows) - 8}개")
+        if handed:
+            lines.append(f"손뗌 {len(handed)}개")
         self.popup.show_text(f"▶ 이어서 {n}개\n" + "\n".join(lines) if n
-                             else self.spent_note() or "풀린 소진 계정이 없습니다", 6)
+                             else (f"이어서 할 것이 없습니다 — 손뗌 {len(handed)}개" if handed
+                                   else self.spent_note() or "풀린 소진 계정이 없습니다"), 6)
         if n:
             confirm_signal(196, f"띠에서 묻지 않고 이어서: {n}개", cooldown=0)
         return n

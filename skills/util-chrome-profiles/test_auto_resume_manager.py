@@ -128,6 +128,118 @@ def test_button_resume_targets_unchanged(mgr, monkeypatch):
     assert all(kw.get("force", True) for _items, _continue, kw in got)
 
 
+def _button_manager(tmp_path, monkeypatch):
+    profiles = lambda browser, _edge: {
+        "Profile 1": {"name": "167 (262a167@sc.gyo6.net)", "folder": "Profile 1", "browser": browser, "sid": "262a167@sc.gyo6.net"},
+        "Profile 2": {"name": "163 (262a163@sc.gyo6.net)", "folder": "Profile 2", "browser": browser, "sid": "262a163@sc.gyo6.net"},
+        "Profile 3": {"name": "162 (262a162@sc.gyo6.net)", "folder": "Profile 3", "browser": browser, "sid": "262a162@sc.gyo6.net"},
+    }
+    manager = _make_manager(tmp_path, monkeypatch, profiles=profiles)
+    past = (datetime.now() - timedelta(minutes=8)).isoformat(timespec="minutes")
+    manager.cfg["closed_states"] = {
+        "262a167@sc.gyo6.net": {"state": "interrupted", "at": past, "title": "T69 작업", "url": "u167"},
+        "262a163@sc.gyo6.net": {"state": "interrupted", "at": past, "title": "U1215-2 확인", "url": "u163"},
+    }
+    manager.cfg["work_status"] = {
+        "262a167@sc.gyo6.net": {"doing": "T69 작업", "at": past},
+        "262a163@sc.gyo6.net": {"doing": "U1215-2 확인", "at": past},
+        "262a162@sc.gyo6.net": {"doing": "T69 이어받음", "at": datetime.now().isoformat(timespec="minutes")},
+    }
+    monkeypatch.setattr(manager, "group_of_key", lambda _key: "수업 비서")
+    monkeypatch.setattr(manager, "local_key", lambda sid: next((key for key in manager.profile_info if manager.sid(key) == sid), None))
+    return manager
+
+
+def test_button_resume_hands_off_and_keeps_confirmation_count(qapp, tmp_path, monkeypatch):
+    manager = _button_manager(tmp_path, monkeypatch)
+    try:
+        dialogs, resumed, signals = [], [], []
+        monkeypatch.setattr(cp.QMessageBox, "question", lambda _self, _title, text, **kw: dialogs.append(text) or cp.QMessageBox.StandardButton.Yes)
+        monkeypatch.setattr(manager, "resume_accounts", lambda items, **kw: resumed.extend(items))
+        monkeypatch.setattr(manager, "update_pause_summary", lambda *_: None)
+        monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **kw: signals.append((issue, text)))
+        assert manager.spent_count() == 1
+        assert manager.resume_spent() == 1
+        assert len(resumed) == 1 and resumed[0][0] == "Profile 2"
+        assert "계정 1개를 이어서" in dialogs[0] and "손뗌 1개 — 167 (162 이 이어받음)" in dialogs[0]
+        assert manager.cfg["closed_states"]["262a167@sc.gyo6.net"]["opened"]
+        assert not manager.closed_state("Profile 2").get("opened")
+        assert signals == [(161, "손뗌: 167 — 162 이 이어받음")]
+    finally:
+        manager.close()
+
+
+def test_button_resume_no_answer_leaves_handoff_record_untouched(qapp, tmp_path, monkeypatch):
+    manager = _button_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(cp.QMessageBox, "question", lambda *_a, **_kw: cp.QMessageBox.StandardButton.No)
+        monkeypatch.setattr(manager, "resume_accounts", lambda *_a, **_kw: pytest.fail("이어서는 안 됨"))
+        assert manager.resume_spent() == 0
+        assert not manager.closed_state("Profile 1").get("opened")
+        assert not manager.closed_state("Profile 2").get("opened")
+    finally:
+        manager.close()
+
+
+def test_button_resume_only_one_does_not_hand_off(qapp, tmp_path, monkeypatch):
+    manager = _button_manager(tmp_path, monkeypatch)
+    try:
+        resumed = []
+        monkeypatch.setattr(manager, "resume_accounts", lambda items, **kw: resumed.extend(items))
+        monkeypatch.setattr(manager, "update_pause_summary", lambda *_: None)
+        assert manager.resume_spent(confirm=False, only={"Profile 1"}) == 1
+        assert resumed == [("Profile 1", "u167")]
+        assert not manager.closed_state("Profile 1").get("opened")
+    finally:
+        manager.close()
+
+
+def test_button_resume_unknown_task_or_time_is_kept(qapp, tmp_path, monkeypatch):
+    manager = _button_manager(tmp_path, monkeypatch)
+    try:
+        manager.cfg["closed_states"]["262a167@sc.gyo6.net"]["title"] = "제목 모름"
+        manager.cfg["closed_states"]["262a163@sc.gyo6.net"]["at"] = "모름"
+        manager.cfg["work_status"]["262a167@sc.gyo6.net"]["doing"] = "제목 모름"
+        monkeypatch.setattr(manager, "resume_accounts", lambda *_a, **_kw: None)
+        monkeypatch.setattr(manager, "update_pause_summary", lambda *_: None)
+        assert manager.spent_count() == 2
+        assert manager.resume_spent(confirm=False) == 2
+        assert not manager.closed_state("Profile 1").get("opened")
+    finally:
+        manager.close()
+
+
+def test_button_resume_all_handed_off_reports_no_work(qapp, tmp_path, monkeypatch):
+    manager = _button_manager(tmp_path, monkeypatch)
+    try:
+        manager.cfg["closed_states"].pop("262a163@sc.gyo6.net")
+        monkeypatch.setattr(manager, "statusBar", lambda: manager._statusBar)
+        manager._statusBar = type("Bar", (), {"showMessage": lambda self, text, _ms: setattr(self, "text", text)})()
+        signals = []
+        monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **kw: signals.append((issue, text)))
+        assert manager.resume_spent(confirm=False) == 0
+        assert manager._statusBar.text == "이어서 할 것이 없습니다 — 손뗌 1개"
+        assert manager.cfg["closed_states"]["262a167@sc.gyo6.net"]["opened"]
+        assert signals == [(161, "손뗌: 167 — 162 이 이어받음")]
+    finally:
+        manager.close()
+
+
+def test_band_resume_omits_handed_off_account_from_popup(qapp, tmp_path, monkeypatch):
+    manager = _button_manager(tmp_path, monkeypatch)
+    try:
+        resumed, popups = [], []
+        monkeypatch.setattr(manager, "resume_accounts", lambda items, **kw: resumed.extend(items))
+        monkeypatch.setattr(manager, "update_pause_summary", lambda *_: None)
+        monkeypatch.setattr(manager.popup, "show_text", lambda text, *_a: popups.append(text))
+        assert manager.resume_spent_from_band() == 1
+        assert resumed == [("Profile 2", "u163")]
+        assert "▶ 이어서 1개" in popups[0] and "손뗌 1개" in popups[0]
+        assert "Profile 1" not in popups[0]
+    finally:
+        manager.close()
+
+
 def test_confirm_signal_only_on_success(mgr, monkeypatch):
     signals = []
     monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **kw: signals.append((issue, text)))

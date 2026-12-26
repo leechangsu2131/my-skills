@@ -99,6 +99,7 @@ def _assign_fake(tmp_path, monkeypatch, title):
     fake = SimpleNamespace(
         windows={5: {"key": "Profile 9", "chat_url": "https://claude.ai/chat/new"}}, profiles={"Profile 9": "9 (a@b)"},
         chat_items={}, _dashboard_at=9.0, replies={5: {"status": "끝남"}}, notes=[],
+        tag_task_chat=lambda *_a: False,   # 대역에는 설정이 없다(ISSUE-145)
         pending_assign={5: {"item": "기능 B", "group": "g", "title": "기능 B 비", "sent": True, "until": 9e12,
                             "url": "", "seen": 0.0, "tries": 0, "busy": 0.0}},
         label=lambda h: "9", dashboard_note=lambda h, t, done=True: fake.notes.append(t),

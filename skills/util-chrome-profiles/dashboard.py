@@ -767,6 +767,7 @@ function taskHistory(s) {   // 저장소 작업별 이력(ISSUE-119 1단계)
         tr.append(el("td", "hstatus", r.status || ""));
         const tdWho = el("td", "who" + (r.open && r.hwnd ? " link" : ""), r.worker || "");
         if (r.open && r.hwnd) { tdWho.title = "누르면 창 앞으로"; tdWho.onclick = () => act("focus", r.key, r.hwnd); }
+        if (r.chat_url) { tdWho.className = "who link"; tdWho.textContent = (r.worker || "") + " ↗대화"; tdWho.title = "누르면 그 일을 한 대화로"; tdWho.onclick = () => act("open_chat", r.chat_key, 0, undefined, {url: r.chat_url}); }
         tr.append(tdWho);
         tr.append(el("td", "trail", (r.trail || []).join(" → ")));
         tr.append(el("td", "hmerge", formatMerge(r.merge)));

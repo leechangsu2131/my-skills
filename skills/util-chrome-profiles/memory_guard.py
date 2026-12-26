@@ -6,16 +6,29 @@ STREAK = 3   # 연달아 이만큼 재지면 '모자람'
 LOW = 80     # 이 아래로 내려가면 풀림
 
 
-def read_percent() -> int | None:
-    """지금 쓰는 메모리 비율(%). 못 읽으면 None(모름)."""
-    class _Mem(ctypes.Structure):
-        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(f"v{i}", ctypes.c_ulonglong) for i in range(7)]
+class _Mem(ctypes.Structure):   # MEMORYSTATUSEX — v0 전체 램, v1 남은 램
+    _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(f"v{i}", ctypes.c_ulonglong) for i in range(7)]
+
+
+def _read() -> _Mem | None:
     try:
         info = _Mem()
         info.length = ctypes.sizeof(info)
-        return int(info.load) if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(info)) else None
+        return info if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(info)) else None
     except (AttributeError, OSError):
         return None
+
+
+def read_percent() -> int | None:
+    """지금 쓰는 메모리 비율(%). 못 읽으면 None(모름)."""
+    info = _read()
+    return None if info is None else int(info.load)
+
+
+def read_free_bytes() -> int | None:
+    """지금 남은 메모리(바이트). 못 읽으면 None(ISSUE-252)."""
+    info = _read()
+    return None if info is None else int(info.v1)
 
 
 class MemoryGuard:

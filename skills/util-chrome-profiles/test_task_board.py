@@ -256,3 +256,148 @@ def test_parse_tasks_grade_from_status_and_section_and_merge_refs():
     assert by_id["T124"]["merge_refs"] == ["PR #292", "PR #286"]
     assert by_id["T129"]["grade"] == "P"
 
+
+def test_gsheet_id_and_google_board():
+    fake_id = "FAKE_SHEET_ID_1234567890"
+    sheet_url = f"https://docs.google.com/spreadsheets/d/{fake_id}/edit#gid=0"
+    doc_id = "FAKE_DOC_ID_098765432100"
+    doc_url = f"https://docs.google.com/document/d/{doc_id}/edit"
+    assert tb.gsheet_id(sheet_url) == fake_id
+    assert tb.gsheet_id(f"gsheet:{fake_id}") == fake_id
+    assert tb.gsheet_id(doc_url) == ""
+    assert tb.gsheet_id("HomePage") == ""
+    assert tb.google_board(sheet_url) is True
+    assert tb.google_board(f"gsheet:{fake_id}") is True
+    assert tb.google_board(doc_url) is True
+    assert tb.google_board(f"gdoc:{doc_id}") is True
+    assert tb.google_board("HomePage") is False
+    assert tb.google_board("") is False
+
+
+def test_read_gsheet_board_realistic_tables():
+    from datetime import date, timedelta
+    today = date.today()
+    y_day = (today - timedelta(days=3)).strftime("%m-%d")
+    y_iso = (today - timedelta(days=3)).isoformat()
+    older_day = (today - timedelta(days=10)).strftime("%m-%d")
+    older_iso = (today - timedelta(days=10)).isoformat()
+    future_iso = f"{today.year + 1}-01-28"
+    tomorrow_md = (today + timedelta(days=1)).strftime("%m-%d")
+    tomorrow_roll = date(today.year - 1, (today + timedelta(days=1)).month, (today + timedelta(days=1)).day).isoformat()
+    long_name = "가" * 21
+
+    active = [
+        ["안내: 이 탭은 지금 일 목록"],
+        ["번호", "할 일(한 줄)", "건드리는 것(짧게)", "유형", "실행", "끝난 기준(짧게)", "상태", "작업자", "시작(KST)", "메모(짧게, 날짜·이름)", "일지", "없음"],
+        ["T12 외부검토", "조건 A | 조건 B\n둘째 줄", "scripts/a.py", "코드", "PC", "통과", "진행", "claude-web-21", "12-20 09:00", "메모", "log", "표 밖"],
+        ["T29-1 오라클노트", "노트 정리", "docs/note.md", "문서", "웹", "됨", "대기"],   # 짧은 행
+        ["U1215-2-1", "세부 거래 반영", "시트", "매매", "PC"],   # 더 짧은 행
+        ["P5", "점검"],   # 아주 짧은 행
+        ["C3 " + long_name, "긴 이름 확인", "c.py", "문서", "웹", "됨", "진행(claude-web-99)"],
+        ["합계", "건너뛸 줄", "", "", "", "", "완료"],
+        ["ABC1", "번호 꼴 아님", "", "", "", "", "대기"],
+    ]
+    archive = [
+        ["안내: 보관 탭"],
+        ["번호", "할 일(한 줄)", "유형", "실행", "상태", "작업자", "결과(짧게, 날짜 포함)", "남음", "일지"],
+        ["T12 옛제목", "겹치는 번호", "코드", "PC", "완료", "old-worker", f"반영 {older_day}"],
+        ["T10 날짜없음", "날짜 없는 완료", "문서", "웹", "완료", "w1", "정상 반영됨"],
+        ["T11 둘중마지막", "두 날짜 중 마지막", "코드", "PC", "병합", "w2", f"{older_day} 시작, {y_day} 반영"],
+        ["T13 미래제외", "실적 발표일 제외", "매매", "PC", "완료", "w3", f"반영 {y_day} (실적 발표 {future_iso})"],
+        ["T14 미래만", "미래 날짜만", "매매", "PC", "완료", "w4", f"발표 {future_iso} 예정"],
+        ["T15 해넘김", "연도 없는 뒤 날짜", "매매", "PC", "그만둠", "w5", f"정리 {tomorrow_md}"],
+        ["T16 미완료", "완료 아님", "코드", "PC", "대기", "w6", f"검토 {y_day}"],
+    ]
+    fake_id = "FAKE_SHEET_ID_ABCDEFGHIJ"
+    b = tb.read_gsheet_board(fake_id, fetch=lambda sid: [active, archive])
+    assert b["error"] == "" and b["base"] == "gsheet"
+    expected_keys = {"id", "text", "name", "files", "status", "worker", "grade"}
+    assert all(set(t.keys()) == expected_keys for t in b["tasks"].values())
+
+    # 번호·이름·짧은 행·겹침·줄바꿈·| 유지
+    assert set(b["tasks"]) == {"T12", "T29-1", "U1215-2-1", "P5", "C3", "T10", "T11", "T13", "T14", "T15", "T16"}
+    assert b["tasks"]["T12"]["name"] == "외부검토"
+    assert b["tasks"]["T12"]["text"] == "조건 A | 조건 B 둘째 줄"
+    assert b["tasks"]["T12"]["files"] == "scripts/a.py"
+    assert b["tasks"]["T12"]["status"] == "진행" and b["tasks"]["T12"]["worker"] == "claude-web-21"
+    assert b["tasks"]["T29-1"]["name"] == "오라클노트" and b["tasks"]["T29-1"]["status"] == "대기" and b["tasks"]["T29-1"]["worker"] == ""
+    assert b["tasks"]["U1215-2-1"]["name"] == "" and b["tasks"]["U1215-2-1"]["files"] == "시트"
+    assert b["tasks"]["P5"]["files"] == "" and b["tasks"]["P5"]["status"] == ""
+    assert b["tasks"]["C3"]["name"] == ""
+    assert b["owners"]["T12"] == ["claude-web-21"] and b["owners"]["C3"] == ["claude-web-99"]
+
+    # 끝난 날짜 (겹친 T12 는 📋 진행 상태이므로 빠짐)
+    assert "T12" not in b["done_dates"]
+    assert "T10" not in b["done_dates"]
+    assert "T14" not in b["done_dates"]
+    assert "T16" not in b["done_dates"]
+    assert b["done_dates"]["T11"] == y_iso
+    assert b["done_dates"]["T13"] == y_iso
+    assert b["done_dates"]["T15"] == tomorrow_roll
+    assert older_iso != y_iso
+
+
+def test_last_result_date_edge_cases():
+    from datetime import date
+    assert tb._last_result_date("12-20 완료", today=date(2026, 12, 26)) == "2026-12-20"
+    assert tb._last_result_date("12-28 완료", today=date(2027, 1, 5)) == "2026-12-28"
+    assert tb._last_result_date("12-30 완료", today=date(2026, 12, 26)) == "2025-12-30"
+    assert tb._last_result_date("2026-12-10 시작, 12-20 반영", today=date(2026, 12, 26)) == "2026-12-20"
+    assert tb._last_result_date("반영 2026-12-18 (다음 발표 2027-01-28)", today=date(2026, 12, 26)) == "2026-12-18"
+    assert tb._last_result_date("발표 2027-01-28", today=date(2026, 12, 26)) == ""
+    assert tb._last_result_date("잘못된 13-01 12-32 02-30", today=date(2026, 12, 26)) == ""
+    assert tb._last_result_date("12-20 완료, 12-35 무시", today=date(2026, 12, 26)) == "2026-12-20"
+    assert tb._last_result_date("날짜 없음", today=date(2026, 12, 26)) == ""
+
+
+def test_read_gsheet_board_shuffled_headers_archive_empty_and_errors(monkeypatch):
+    # 머리글 자리가 바뀌어도 읽음 + 📦 만 비어도 됨
+    active_shuffled = [
+        ["번호", "작업자", "상태", "결과(짧게)", "건드리는 것", "할 일"],
+        ["T9 시험", "claude-web-77", "완료", "2026-12-01 반영", "x.py", "순서 바뀜"],
+    ]
+    b = tb.read_gsheet_board("FAKE_SHEET_ID_SHUFFLE_01", fetch=lambda sid: [active_shuffled, []])
+    assert b["error"] == ""
+    assert b["tasks"]["T9"] == {
+        "id": "T9", "text": "순서 바뀜", "name": "시험",
+        "files": "x.py", "status": "완료", "worker": "claude-web-77", "grade": "",
+    }
+    assert b["done_dates"] == {"T9": "2026-12-01"}
+
+    # 📋 에서 머리글을 못 찾으면 error
+    b_no_head = tb.read_gsheet_board("FAKE_SHEET_ID_NOHEAD_001", fetch=lambda sid: [[["안내만"]], []])
+    assert b_no_head["error"] and "FAKE_SHEET_ID_NOHEAD_001" not in b_no_head["error"]
+
+    # 예외 글에 시트 ID·주소가 들어 있어도 error 에 남기지 않음
+    secret_id = "FAKE_SECRET_SHEET_ID_999"
+    def boom(sid):
+        raise RuntimeError(f"fail https://docs.google.com/spreadsheets/d/{sid}/edit ({sid})")
+    b_err = tb.read_gsheet_board(secret_id, fetch=boom)
+    assert b_err["error"].startswith("구글 시트 읽기 실패:")
+    assert secret_id not in b_err["error"] and "https://" not in b_err["error"]
+
+    # 403·404·500 응답
+    class FakeResp:
+        def __init__(self, code):
+            self.status_code = code
+        def json(self):
+            return {}
+    class FakeSession:
+        def __init__(self, code):
+            self.code = code
+        def get(self, url, params=None, timeout=30):
+            return FakeResp(self.code)
+    for code in (403, 404):
+        monkeypatch.setattr(tb, "_service_account_session", lambda c=code: (FakeSession(c), "sa@example.invalid"))
+        res = tb.read_gsheet_board(secret_id)
+        assert "시트 공유에 sa@example.invalid 을 '뷰어'로 넣어 주세요" in res["error"]
+        assert secret_id not in res["error"]
+    monkeypatch.setattr(tb, "_service_account_session", lambda: (FakeSession(500), "sa@example.invalid"))
+    res500 = tb.read_gsheet_board(secret_id)
+    assert "500" in res500["error"] and secret_id not in res500["error"]
+
+
+
+def test_gsheet_done_row_still_on_active_tab_uses_the_memo_date():
+    rows = [["안내"], ["번호", "할 일(한 줄)", "상태", "작업자", "메모(짧게, 날짜·이름)"], ["T9 가짜일", "가짜", "완료", "w-1", "2026-01-05 끝"]]
+    assert tb.read_gsheet_board("x" * 30, fetch=lambda _i: [rows, []])["done_dates"] == {"T9": "2026-01-05"}

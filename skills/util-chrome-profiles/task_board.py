@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import subprocess
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 TASK_FILES = ("docs/TASKS.md", "TASKS.md", "collab/TASKS.md", "reports/작업관리/TASKS.md")   # 마지막: 옵시디언 보관함
@@ -18,6 +18,10 @@ WORKLOG_DIRS = ("docs/worklog/", "collab/logs/", "reports/작업관리/worklog/"
 DONE_HEADS = ("완료", "합쳐짐", "병합", "그만둠", "취소", "끝")   # 상태 칸 첫 낱말이 이것이면 끝난 일
 ROW = re.compile(r"^\|\s*([A-Z]{1,2}\d+(?:-\d+)?(?:\s+[^|]+)?)\s*\|(.*)\|\s*$")   # T59, P3, U1203-1(투자 작업판)
 GDOC = re.compile(r"(?:^gdoc:|docs\.google\.com/document/d/)([\w-]{20,})")
+GSHEET = re.compile(r"(?:^gsheet:|docs\.google\.com/spreadsheets/d/)([\w-]{20,})")
+GSHEET_RANGES = ("'📋 작업판'!A1:L", "'📦 작업판 보관'!A1:L")
+GSHEET_ROW_ID = re.compile(r"^[A-Z]{1,2}\d+(?:-\d+)*$")
+_RESULT_DATE_RE = re.compile(r"(?<!\d)(?:(\d{4})-(\d{2})-(\d{2})|(\d{2})-(\d{2}))(?!\d)")
 MD_ESCAPE = re.compile(r"\\([\\_\[\]!~&*#`>+=.(){}-])")
 TAG = re.compile(r"^\[([^\]\s]{2,60})\]\s*(.*)$")
 LEAD_IDS = re.compile(r"[A-Z]{1,2}\d+(?:\s*[·,/]\s*[A-Z]{1,2}\d+)*")
@@ -223,6 +227,165 @@ def gdoc_id(text: str) -> str:
     """그룹 저장소 칸이 구글 문서면 문서 ID: 'gdoc:<ID>' 또는 docs.google.com/document/d/<ID>/… 주소. 아니면 ''."""
     m = GDOC.search((text or "").strip())
     return m.group(1) if m else ""
+
+
+def gsheet_id(text: str) -> str:
+    """그룹 저장소 칸이 구글 시트면 문서 ID: 'gsheet:<ID>' 또는 docs.google.com/spreadsheets/d/<ID>/… 주소. 아니면 ''."""
+    m = GSHEET.search((text or "").strip())
+    return m.group(1) if m else ""
+
+
+def google_board(text: str) -> bool:
+    """그룹 저장소 칸이 구글 문서나 시트 작업표면 True."""
+    return bool(gdoc_id(text) or gsheet_id(text))
+
+
+def _sheet_cell(row, idx: int | None) -> str:
+    if idx is None or idx < 0 or idx >= len(row):
+        return ""
+    return _MULTI_SPACE_RE.sub(" ", str(row[idx] or "").replace("\r", " ").replace("\n", " ")).strip()
+
+
+def _find_col(header: list[str], prefix: str) -> int | None:
+    return next((i for i, h in enumerate(header) if h.startswith(prefix)), None)
+
+
+def _last_result_date(text: str, today: date | None = None) -> str:
+    """결과 글에서 마지막 유효 날짜(YYYY-MM-DD 또는 MM-DD)를 YYYY-MM-DD 로 뽑는다.
+    연도가 있는 미래 날짜는 빼고, 연도가 없는 날짜는 오늘보다 뒤가 되지 않는 가장 가까운 해로 잡는다."""
+    ref = today or date.today()
+    last = ""
+    for m in _RESULT_DATE_RE.finditer(str(text or "")):
+        if m.group(1):
+            year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            if not (1 <= month <= 12 and 1 <= day <= 31):
+                continue
+            try:
+                cand = date(year, month, day)
+            except ValueError:
+                continue
+            if cand > ref:
+                continue
+        else:
+            month, day = int(m.group(4)), int(m.group(5))
+            if not (1 <= month <= 12 and 1 <= day <= 31):
+                continue
+            cand = None
+            for y in range(ref.year, ref.year - 5, -1):
+                try:
+                    d = date(y, month, day)
+                except ValueError:
+                    continue
+                if d <= ref:
+                    cand = d
+                    break
+            if cand is None:
+                continue
+        last = cand.isoformat()
+    return last
+
+
+def _sanitize_sheet_error(msg, sheet_id: str) -> str:
+    s = str(msg or "")
+    if sheet_id:
+        s = s.replace(sheet_id, "<id>")
+    s = re.sub(r"https?://\S+", "<url>", s)
+    return s[:80]
+
+
+def _parse_gsheet_table(rows, today: date | None = None) -> tuple[dict[str, dict], dict[str, str], bool]:
+    """시트 탭 하나의 행 목록을 (tasks, done_dates, header_found) 로 바꾼다.
+    머리글은 첫 칸이 '번호' 인 줄로 찾고, 칸은 자리 번호가 아니라 앞부분 글자로 찾는다."""
+    head_idx = None
+    header: list[str] = []
+    for i, row in enumerate(rows or []):
+        if row and _sheet_cell(row, 0) == "번호":
+            head_idx = i
+            header = [_sheet_cell(row, j) for j in range(len(row))]
+            break
+    if head_idx is None:
+        return {}, {}, False
+
+    id_col = _find_col(header, "번호")
+    text_col = _find_col(header, "할 일")
+    files_col = _find_col(header, "건드리는 것")
+    status_col = _find_col(header, "상태")
+    worker_col = _find_col(header, "작업자")
+    result_col = _find_col(header, "결과")
+    if result_col is None:   # 📋 탭에는 '결과' 칸이 없다 — 아직 안 옮긴 끝난 일은 메모의 날짜로
+        result_col = _find_col(header, "메모")
+
+    tasks: dict[str, dict] = {}
+    dates: dict[str, str] = {}
+    for row in (rows or [])[head_idx + 1:]:
+        if not row:
+            continue
+        id_cell = _sheet_cell(row, id_col)
+        if not id_cell:
+            continue
+        parts = id_cell.split(None, 1)
+        task_id = parts[0]
+        if not GSHEET_ROW_ID.fullmatch(task_id):
+            continue
+        number_name = parts[1].strip() if len(parts) > 1 else ""
+        status = _sheet_cell(row, status_col)
+        worker_raw = _sheet_cell(row, worker_col)
+        tasks[task_id] = {
+            "id": task_id,
+            "text": _sheet_cell(row, text_col),
+            "name": number_name if 0 < len(number_name) <= 20 else "",
+            "files": _sheet_cell(row, files_col),
+            "status": status,
+            "worker": worker_raw.strip("` ").split(" ")[0] if worker_raw else "",
+            "grade": _status_grade(status),
+        }
+        if is_done(status):
+            d = _last_result_date(_sheet_cell(row, result_col), today=today)
+            if d:
+                dates[task_id] = d
+    return tasks, dates, True
+
+
+def read_gsheet_board(sheet_id: str, fetch=None) -> dict:
+    """구글 시트 작업표(예: 투자시트의 '📋 작업판'·'📦 작업판 보관')를 서비스 계정으로 읽는다.
+    시트를 그 계정에 '뷰어'로 공유해야 한다. 실패해도 예외 없이 error 에 ID·주소 없이 까닭만 적는다."""
+    try:
+        if fetch is None:
+            session, email = _service_account_session()
+            r = session.get(
+                f"https://sheets.googleapis.com/v4/spreadsheets/{sheet_id}/values:batchGet",
+                params=[("ranges", rng) for rng in GSHEET_RANGES],
+                timeout=30,
+            )
+            if r.status_code in (403, 404):
+                return {"tasks": {}, "owners": {}, "done_dates": {}, "base": "gsheet",
+                        "error": f"구글 시트를 못 읽음 — 시트 공유에 {email} 을 '뷰어'로 넣어 주세요"}
+            if r.status_code >= 400:
+                return {"tasks": {}, "owners": {}, "done_dates": {}, "base": "gsheet",
+                        "error": f"구글 시트 읽기 실패: HTTP {r.status_code}"}
+            data = r.json() or {}
+            vr = data.get("valueRanges") or []
+            tables = [v.get("values") or [] for v in vr[:2]]
+        else:
+            tables = fetch(sheet_id)
+    except Exception as e:
+        return {"tasks": {}, "owners": {}, "done_dates": {}, "base": "gsheet",
+                "error": f"구글 시트 읽기 실패: {type(e).__name__} {_sanitize_sheet_error(e, sheet_id)}"}
+
+    active_rows = tables[0] if tables and len(tables) >= 1 and tables[0] else []
+    archive_rows = tables[1] if tables and len(tables) >= 2 and tables[1] else []
+    today = date.today()
+    active_tasks, active_dates, active_ok = _parse_gsheet_table(active_rows, today=today)
+    if not active_ok:
+        return {"tasks": {}, "owners": {}, "done_dates": {}, "base": "gsheet",
+                "error": "구글 시트 '📋 작업판'에서 '번호' 머리글을 찾지 못함"}
+    archive_tasks, archive_dates, _ = _parse_gsheet_table(archive_rows, today=today)
+    tasks = {**archive_tasks, **active_tasks}
+    done_dates = {
+        tid: d for tid, d in {**archive_dates, **active_dates}.items()
+        if tid in tasks and is_done(tasks[tid]["status"])
+    }
+    return {"tasks": tasks, "owners": owners_from(tasks, [], []), "done_dates": done_dates, "base": "gsheet", "error": ""}
 
 
 def _service_account_session():

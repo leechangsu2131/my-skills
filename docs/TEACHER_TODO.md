@@ -58,6 +58,7 @@
 - [ ] teacherlesson-schedule S4 병합 전 백업: 교사 PC 저장소의 `skills/teacherlesson-schedule/activity_log.json` 을 별도 위치에 복사. 병합하면 추적 중인 이 파일이 삭제됨.
 
 ## 6. 개인 하루 기록
+- [ ] 👀 일기 저장 바꿈(ISSUE-012): 교사 PC 에서 `git pull` → 감정이 드러나는 일기를 말한 하루 기록 1건 저장 → 볼트 `daily/` 그날 파일에 `감정: [이모지]` 가 있고 Notion 일기에 새 행이 없으면 정상. 볼트 폴더 `git remote -v` 가 옛 `changsu4231` 이면 `git remote set-url origin https://gitlab.com/home-group5760246/obsidian-vault.git`
 - [ ] personal-daily-intake ISSUE-006: `python intake.py bookmarklet` 로 새 북마클릿을 만들고 즐겨찾기 URL 을 갱신한 뒤, Gemini 화면에서 눌러 정리본 날짜가 JSON·하루기록 파일명에 반영되는지 확인.
 
 ## 7. 학교 시설·기물 관리 (admin-school-facility)

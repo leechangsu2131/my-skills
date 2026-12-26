@@ -24,6 +24,7 @@ GIT_TIMEOUT = 20
 ARCHIVE_TIMEOUT = 60
 MAX_ZIP = 30 * 1024 * 1024            # 넘으면 SKILL.md·references/·*.py 만 담는다
 WHAT_MAX = 70
+WHAT_MIN = 15                         # 첫 문장이 이보다 짧으면 다음 문장까지
 NOT_PUSHED = "아직 올리지 않은 스킬이라 담지 못했습니다"
 
 # 분류: 폴더 앞머리(첫 '-' 앞) → 이름. 머리글 category 가 한글이면 그것을 쓴다.
@@ -120,8 +121,12 @@ def parse_front(text: str) -> tuple[str, str, str]:
 
 
 def _what(desc: str) -> str:
-    """설명 첫 문장, 70자 안."""
-    first = re.split(r"(?<=[.!?。])\s+", desc.strip(), maxsplit=1)[0] if desc.strip() else ""
+    """설명 첫 문장, 70자 안. "수업 비서." 처럼 너무 짧으면 다음 문장까지 잇는다(ISSUE-254)."""
+    first = ""
+    for sentence in re.split(r"(?<=[.!?。])\s+", desc.strip()):
+        first = f"{first} {sentence}".strip()
+        if len(first) >= WHAT_MIN:
+            break
     return first if len(first) <= WHAT_MAX else first[:WHAT_MAX - 1].rstrip() + "…"
 
 
@@ -133,7 +138,7 @@ def _category(declared: str, folder: str) -> str:
 
 def _row(repo_name: str, repo: Path, folder: str, text: str) -> dict:
     name, desc, declared = parse_front(text)
-    desc = re.sub(r"\s+", " ", desc).strip()
+    desc = re.sub(r"\s+", " ", desc.replace("**", "")).strip()   # 굵게 표시는 화면에서 뺀다
     return {"id": f"{repo_name}/{folder}", "repo": repo_name, "path": repo, "dir": f"skills/{folder}",
             "name": name or folder, "what": _what(desc), "desc": desc, "category": _category(declared, folder)}
 
@@ -468,8 +473,9 @@ def _default_repos_and_cfg() -> tuple[dict[str, Path], dict]:
                 break
     except Exception:
         cfg = {}
-    for g_repo in (cfg.get("group_repos") or {}).values():
-        p = Path(str(g_repo)) if g_repo else None
+    parts = [x.strip().strip('"') for v in (cfg.get("group_repos") or {}).values() for x in str(v or "").split(";")]
+    for part in parts:   # 한 그룹에 ';' 로 여럿일 수 있다
+        p = Path(os.path.expandvars(part)) if part else None
         if p and not p.is_absolute():
             p = top.parent / p
         if p and p.is_dir() and all(p.resolve() != r.resolve() for r in repos.values()):

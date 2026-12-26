@@ -69,6 +69,8 @@ def mgr(qapp, tmp_path, monkeypatch):
     doc = tmp_path / "specialists.md"
     doc.write_text(TABLE, encoding="utf-8")
     monkeypatch.setattr(sp, "DOC", doc)
+    monkeypatch.setattr(sp, "read_library", lambda *a: {"repos": {}, "by_group": {}, "skills": [], "used": {}})
+    settings.remove("specialty_open")
     m = _make_manager(tmp_path, monkeypatch)
     m.cfg["project_ids"] = {"acct:b@example.com": {"보고서 작성": PID, "깃허브": "x"}}
     m.cfg["chat_history"] = {"acct:a@example.com": {"https://claude.ai/chat/c1": {"title": "수납장", "seen": "2026-12-24T12:37"}}}
@@ -82,18 +84,22 @@ def mgr(qapp, tmp_path, monkeypatch):
         settings.setValue("right_tab", previous_tab)
 
 
+def _job(tab, n):
+    return tab.tree.topLevelItem(0).child(n)
+
+
 def _pick(tab, n):
     tab.refresh()
-    tab.tree.setCurrentItem(tab.tree.topLevelItem(n))
+    tab.tree.setCurrentItem(_job(tab, n))
     return tab.rows()[n]
 
 
 def test_tab_is_last_and_shows_rows(mgr):
-    assert [mgr.right_tabs.tabText(i) for i in range(mgr.right_tabs.count())] == ["작업", "할 일", "미리보기", "담당"]
+    assert [mgr.right_tabs.tabText(i) for i in range(mgr.right_tabs.count())] == ["작업", "할 일", "미리보기", "담당·스킬"]
     tab = mgr.specialty_tab
     tab.refresh()
-    assert [tab.tree.topLevelItem(i).text(2) for i in range(3)] == ["닫힘", "이 PC 에 없음", "닫힘"]
-    assert tab.tree.topLevelItem(0).child(0).text(0) == "수납장"
+    assert [_job(tab, i).text(2) for i in range(3)] == ["닫힘", "이 PC 에 없음", "닫힘"]
+    assert _job(tab, 0).child(0).text(0) == "수납장"
 
 
 def test_timer_only_while_shown(mgr, monkeypatch):

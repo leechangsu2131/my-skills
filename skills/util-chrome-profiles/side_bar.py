@@ -498,6 +498,7 @@ HOTKEY_LABELS = {
     "assign": "한 줄로 일 주기 카드 열기",
     "trial": "이 할 일을 반중력에 맡기기",
     "review": "같은 그룹 노는 계정에 MR 검토 맡기기",
+    "library": "담당·스킬 찾기",
 }
 
 

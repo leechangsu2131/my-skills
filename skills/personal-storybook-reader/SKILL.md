@@ -1,6 +1,6 @@
 ---
 name: personal-storybook-reader
-description: 구형 폰(또는 태블릿)을 '책 읽어 주는 기계'로 만드는 가족용 그림책 리더. 표지를 카메라에 비추면 우리 서재(그림책 카드 166권)에서 어느 책인지 알아보고, 가족 녹음이 있으면 그 목소리로, 없으면 AI 음성으로 그림책답게 읽어 준다. 종료된 네이버 클로바 램프를 대신한다. "클로바 대신", "책 읽어 주는 폰", "표지 보여주면 읽어줘", "그림책 녹음 틀어줘" 같은 요청에 쓴다.
+description: 구형 폰(또는 태블릿)을 '책 읽어 주는 기계'로 만드는 가족용 그림책 리더. 표지를 카메라에 비추면 우리 서재(그림책 카드 166권)에서 어느 책인지 알아보고, 가족 녹음이 있으면 그 목소리로, 없으면 AI 음성으로 그림책답게 읽어 준다. 네이버 클로바 램프를 대신한다. "클로바 대신", "책 읽어 주는 폰", "표지 보여주면 읽어줘", "그림책 녹음 틀어줘" 같은 요청에 쓴다.
 metadata:
   category: 개인·생활
   status: 개발
@@ -27,6 +27,7 @@ metadata:
 ## 선생님이 정한 것 (2026-12-26)
 - 책 알아보기: **표지 사진 인식부터** (스티커 없이). QR/NFC 는 인식이 흔들릴 때의 보조.
 - 목소리: **가족 녹음 + AI 음성 둘 다**. 녹음 있으면 녹음, 없으면 AI.
+- 녹음 입구: 하루 기록처럼 **갤럭시 음성 녹음 → FolderSync → 드라이브 `녹음함`**. 이미 약 120권이 책 제목 이름으로 올라와 있다.
 
 ## 준비 (개발 예정)
 - 비밀값·설정: 중앙 `OneDrive\96. 인증\.env` 에 `PERSONAL_STORYBOOK_READER__KEY` 로. (AI 음성 API 키 등은 쓰게 될 때 넣는다.)
@@ -34,10 +35,10 @@ metadata:
 
 ## 사용법 (아직 뼈대)
 ```powershell
-# (예정) 서재 표지로 인식 지표 만들기
-python scripts/build_cover_index.py
-# (예정) 표지 사진 한 장으로 어느 책인지 찾기
-python scripts/identify_cover.py "사진.jpg"
+# (예정, ISSUE-002)
+python skills/personal-storybook-reader/reader.py books                          # 책 목록: 녹음·표지가 있는지
+python skills/personal-storybook-reader/reader.py register "사진.jpg" --title 달님안녕   # 표지 등록
+python skills/personal-storybook-reader/reader.py identify "사진.jpg"             # 어느 책인지 찾기
 ```
 
 ## 주의

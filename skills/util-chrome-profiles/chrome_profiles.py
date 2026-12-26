@@ -806,6 +806,7 @@ _REPLY_MIDWAY_RE = re.compile(
 _CLOCK_END_RE = re.compile(r"(?:\s*(?:오전|오후)\s*\d{1,2}:\d{2}|\s*\d{1,2}월\s*\d{1,2}일|\s*\S{0,4}\s*한도의\s*\d+%를\s*사용했습니다\.?)+\s*$")
 
 
+@functools.lru_cache(maxsize=512)   # 글만 보는 순수 함수 — 글이 바뀌면 새로 계산(ISSUE-252)
 def _drop_clock(text: str) -> str:
     """답 맨 끝의 시각·날짜·사용량 줄을 뗀다. 글 끝부분만 본다 — 긴 답 전체를 훑느라 화면 스레드가 바빴다(ISSUE-223)."""
     cut = max(0, len(text) - 200)
@@ -882,6 +883,13 @@ def says_nothing_left(text: str) -> bool:
     return bool(_NO_TODO_LEFT_RE.search(flat) or re.search(r"선생님\s*확인\s*[:：]\s*없음\s*$", flat))
 
 
+@functools.lru_cache(maxsize=512)   # 긴 답을 바퀴마다 여러 번 낱말로 쪼개던 것 — 글이 바뀌면 새로 계산(ISSUE-252)
+def _flat_text(text: str) -> str:
+    """빈칸·줄바꿈을 한 칸으로."""
+    return " ".join(text.split())
+
+
+@functools.lru_cache(maxsize=512)   # 글만 보는 순수 함수(시각·설정·창 상태를 안 봄) — 답 글이 바뀌면 새로 계산(ISSUE-252)
 def reply_finish_state(text: str) -> tuple[str, str]:
     """마지막 답 끝부분을 읽어 ('finished'|'asking'|'midway'|'', 까닭 한 줄)을 돌려준다."""
     body = _drop_clock(text or "").strip()[-REPLY_TAIL_CHARS:]
@@ -1266,7 +1274,7 @@ _CUT_BY_USAGE_RE = re.compile(r"(?:일시 중지됨\s*:.{0,80}제공|사용량 �
 
 
 def cut_by_usage(text: str) -> bool:
-    return bool(_CUT_BY_USAGE_RE.search(" ".join(str(text or "").split())[-200:]))
+    return bool(_CUT_BY_USAGE_RE.search(_flat_text(str(text or ""))[-200:]))
 
 
 _NO_TODO_LEFT_RE = re.compile(r"해\s*줄\s*일\W{0,6}없음.{0,20}$")   # 작업자 보고의 맺음말 '사용자가 결정하거나 해줄 일: 없음'(뒤엔 시각만)
@@ -1752,9 +1760,13 @@ def _work_ref_key(ref: str) -> tuple[str, str]:
 
 def latest_work_refs(text: str) -> list[str]:
     """마지막 답 끝부분에서 PR #293·#294·MR !80·T129·ISSUE-017 꼴 작업 번호를 최대 3개(중복 없이) 뽑는다."""
-    tail = (text or "")[-1200:]
+    return list(_work_refs_of_tail((text or "")[-1200:]))
+
+
+@functools.lru_cache(maxsize=1024)   # 끝 1,200자가 바뀌면 새로 뽑음(ISSUE-252)
+def _work_refs_of_tail(tail: str) -> tuple[str, ...]:
     if not tail:
-        return []
+        return ()
     found: list[str] = []
     for m in _WORK_REF_RE.finditer(tail):
         if m.group(1):
@@ -1778,7 +1790,7 @@ def latest_work_refs(text: str) -> list[str]:
         if len(picked) >= 3:
             break
     picked.reverse()
-    return picked
+    return tuple(picked)
 
 
 def format_work_refs(refs: list[str], text: str = "") -> str:
@@ -1868,7 +1880,7 @@ def bundle_todo(rows: list[dict]) -> list[dict]:
 
 def reply_mark(text: str) -> str:
     """같은 답인지 견줄 글 — 닫을 때 기록의 last 와 같은 꼴(끝 120자)."""
-    return " ".join(str(text or "").split())[-120:]
+    return _flat_text(str(text or ""))[-120:]
 
 
 def work_display_title(chat_title: str, reply_text: str, done_keys: set | None = None,
@@ -11158,7 +11170,11 @@ class Manager(QMainWindow):
             stats["steps"][slow_name] = stats["steps"].get(slow_name, 0) + 1
         if now - stats["at"] >= 3600:
             most = max(stats["steps"], key=stats["steps"].get) if stats["steps"] else "없음"
-            confirm_signal(252, f"한 시간 화면 멈춤: 200ms 넘음 {stats['count']}번 · 최대 {stats['max']:.0f}ms · 가장 잦은 단계 {most}")
+            judged = reply_finish_state.cache_info()
+            new_n, kept_n = judged.misses - stats.get("misses", 0), judged.hits - stats.get("hits", 0)
+            confirm_signal(252, f"한 시간 화면 멈춤: 200ms 넘음 {stats['count']}번 · 최대 {stats['max']:.0f}ms · 가장 잦은 단계 {most}"
+                                f" · 답 판정 새로 {new_n}번·기억해 씀 {kept_n}번")
+            stats.update(misses=judged.misses, hits=judged.hits)
             stats.update(at=now, count=0, max=0.0, steps={})
         if elapsed_ms > UI_SLOW_MS:
             dashboard_ms = getattr(self, "_monitor_dashboard_ms", 0.0)
@@ -13317,7 +13333,7 @@ class Manager(QMainWindow):
         before = self._reply_before(hwnd) if hwnd else None
         status = (reply or {}).get("status", "")
         claude_says = [m for m in ((reply or {}).get("chat") or {}).get("messages", []) if m.get("who") == "Claude"]
-        last = " ".join(str(claude_says[-1].get("text", "")).split())[-200:] if claude_says else ""
+        last = _flat_text(str(claude_says[-1].get("text", "")))[-200:] if claude_says else ""
         worker = self.worker_name(key) or ""
         line = self.repo_status.get(worker, "") if worker else ""
         name = self.profiles.get(key, key).partition(" (")[0]

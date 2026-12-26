@@ -140,7 +140,13 @@ class DashboardServer:
     def set_chats(self, chats: dict[int, dict]) -> None:
         started = time.perf_counter()
         cpu = time.thread_time()
-        data = {int(h): json.dumps(c, ensure_ascii=False).encode("utf-8") for h, c in chats.items()}
+        before = self.__dict__.get("_chats_made") or {}   # hwnd → (대화, 바이트). 대화가 같을 때만 다시 씀(ISSUE-252)
+        made = {}
+        for h, c in chats.items():
+            old = before.get(int(h))
+            made[int(h)] = old if old and old[0] == c else (c, json.dumps(c, ensure_ascii=False).encode("utf-8"))
+        self._chats_made = made
+        data = {h: row[1] for h, row in made.items()}
         encode = ((time.perf_counter() - started) * 1000.0, (time.thread_time() - cpu) * 1000.0)
         started = time.perf_counter()
         cpu = time.thread_time()

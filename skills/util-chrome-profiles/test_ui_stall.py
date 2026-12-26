@@ -3,6 +3,7 @@ import re
 import statistics
 import threading
 import time
+from datetime import datetime
 
 import pytest
 
@@ -369,3 +370,54 @@ def test_browser_check_runs_off_ui_thread(tmp_path, monkeypatch, qapp):
         assert m.render_missing == ["Chrome"] and not m.render_hint.isHidden()
     finally:
         m.close()
+
+
+def test_same_reply_is_computed_once_per_reply_across_ticks():
+    """ISSUE-252 — 같은 답을 바퀴마다 여러 번 판정해도 실제 계산은 답마다 한 번."""
+    cp.reply_finish_state.cache_clear()
+    replies = [f"{n}번 일을 확인하고 다 끝냈습니다. 오후 8:40" for n in range(20)]
+    for _tick in range(3):
+        for _place in range(4):
+            for text in replies:
+                cp.reply_finish_state(text)
+    assert cp.reply_finish_state.cache_info().misses == len(replies)
+
+
+def test_changed_reply_gets_a_new_judgement_right_away():
+    """ISSUE-252 — 같은 창의 답이 하는 중 → 끝남 → 물음으로 바뀌면 옛 판정이 남지 않는다. 날짜·시각이 달라도 같다."""
+    chat = {"messages": [{"who": "Claude", "text": ""}]}
+    seen = []
+    for text in ("지금 시험을 돌리는 중입니다.", "시험까지 다 끝냈습니다.", "두 안 중 어느 쪽으로 할까요?"):
+        chat["messages"][-1]["text"] = text
+        seen.append(cp.work_kind(True, cp.reply_status({**chat, "streaming": False}), chat, None, None, datetime.now())[0])
+        assert cp.reply_finish_state(text)[0] == ("midway", "finished", "asking")[len(seen) - 1]
+    assert seen == ["done", "done", "ask"]
+    for stamp in (" 12월 26일 오후 8:40", " 12월 27일 오전 7:05"):
+        assert cp.reply_finish_state("시험까지 다 끝냈습니다." + stamp)[0] == "finished"
+
+
+def test_cached_lists_cannot_be_changed_by_the_caller():
+    """ISSUE-252 — 기억한 것을 받아 간 쪽이 고쳐도 다음 답에 섞이지 않는다."""
+    text = "PR #293 과 T129 를 봤습니다. python tools/x.py --dry-run"
+    for pick in (cp.latest_work_refs, cp.todo_route.refs_in, cp.command_queue.extract_commands):
+        first = pick(text)
+        assert first
+        first.clear()
+        assert pick(text)
+
+
+def test_dashboard_chats_are_encoded_again_only_when_changed():
+    """ISSUE-252 — 현황판 대화는 바뀐 창만 다시 만들고, 넘기는 내용은 그대로."""
+    import json
+    import dashboard
+
+    server = dashboard.DashboardServer.__new__(dashboard.DashboardServer)
+    server._lock = threading.Lock()
+    chat = lambda text: {"status": "끝남", "messages": [{"who": "Claude", "text": text}]}
+    server.set_chats({1: chat("가"), 2: chat("나")})
+    first = server.chat_bytes(1)
+    server.set_chats({1: chat("가"), 2: chat("다")})
+    assert server.chat_bytes(1) is first
+    assert json.loads(server.chat_bytes(2)) == chat("다")
+    server.set_chats({2: chat("다")})
+    assert server.chat_bytes(1) is None

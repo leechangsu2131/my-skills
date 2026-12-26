@@ -259,7 +259,7 @@ def test_pause_close_button_and_action(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(mgr, "front_target", lambda _k: True)
         mgr.update_pause_summary(now_dt)
         assert not mgr.pause_close_button.isHidden()
-        assert "일괄 닫기… (다 쓴 창 2)" in mgr.pause_close_button.text()
+        assert "일괄 닫기… (일 안 하는 창 2)" in mgr.pause_close_button.text()
         assert mgr.paused_windows(now_dt) == [101, 102]
 
         closed = []
@@ -920,7 +920,7 @@ def test_90_percent_warning_excluded_from_paused_close(qapp, tmp_path, monkeypat
         assert mgr.pause_short("Profile 1", now_dt).startswith("⚠90% ")
         assert mgr.pause_short("Profile 2", now_dt).startswith("⏸")
         mgr.update_pause_summary(now_dt)
-        assert "일괄 닫기… (다 쓴 창 1)" in mgr.pause_close_button.text()
+        assert "일괄 닫기… (일 안 하는 창 1)" in mgr.pause_close_button.text()
     finally:
         mgr.close()
 

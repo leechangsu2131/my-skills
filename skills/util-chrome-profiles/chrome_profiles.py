@@ -57,6 +57,8 @@ import close_dialog  # noqa: E402
 import idle_windows  # noqa: E402
 import line_up  # noqa: E402
 import memory_guard  # noqa: E402
+import pc_load  # noqa: E402  멈춘 순간의 CPU·메모리(ISSUE-252)
+import process_priority  # noqa: E402  (ISSUE-252)
 import assign_line  # noqa: E402
 import chain  # noqa: E402
 import command_queue  # noqa: E402
@@ -11079,6 +11081,8 @@ class Manager(QMainWindow):
         tick_cpu = time.thread_time()
         stages = []
         covered = set()   # 안쪽 단계가 따로 적힌 겉 단계 — 같은 시간이 두 번 뽑히지 않게(ISSUE-252)
+        meter = self.__dict__.get("_pc_meter_252") or self.__dict__.setdefault("_pc_meter_252", pc_load.Meter())
+        meter.begin()
 
         def measured(name, callback, *args):
             started = time.perf_counter()
@@ -11196,8 +11200,12 @@ class Manager(QMainWindow):
         stages.append(("창 글 바꾸기", (time.perf_counter() - part_started) * 1000.0,
                        (time.thread_time() - part_cpu) * 1000.0))
         elapsed_ms = (time.perf_counter() - tick_started) * 1000.0
-        stats = self.__dict__.setdefault("_stall_252_stats", {"at": now, "count": 0, "max": 0.0, "steps": {}})
+        stats = self.__dict__.setdefault("_stall_252_stats", {"at": now, "count": 0, "max": 0.0, "steps": {},
+                                                              "cpu_busy": 0, "mem_low": 0})
+        load = meter.end()   # 매 바퀴 재야 CPU 가 '지난 바퀴 뒤' 값이 된다(ISSUE-252)
         if elapsed_ms > 200:
+            stats["cpu_busy"] += load["cpu"] is not None and load["cpu"] > pc_load.CPU_BUSY
+            stats["mem_low"] += load["free"] is not None and load["free"] < pc_load.GB
             stats["count"] += 1
             stats["max"] = max(stats["max"], elapsed_ms)
             leaf = [row for row in stages if row[0] not in covered]
@@ -11208,9 +11216,10 @@ class Manager(QMainWindow):
             judged = reply_finish_state.cache_info()
             new_n, kept_n = judged.misses - stats.get("misses", 0), judged.hits - stats.get("hits", 0)
             confirm_signal(252, f"한 시간 화면 멈춤: 200ms 넘음 {stats['count']}번 · 최대 {stats['max']:.0f}ms · 가장 잦은 단계 {most}"
-                                f" · 답 판정 새로 {new_n}번·기억해 씀 {kept_n}번")
+                                f" · 답 판정 새로 {new_n}번·기억해 씀 {kept_n}번"
+                                f" · 멈춘 바퀴 가운데 CPU {pc_load.CPU_BUSY}% 넘음 {stats['cpu_busy']}번 · 메모리 1GB 안 남음 {stats['mem_low']}번")
             stats.update(misses=judged.misses, hits=judged.hits)
-            stats.update(at=now, count=0, max=0.0, steps={})
+            stats.update(at=now, count=0, max=0.0, steps={}, cpu_busy=0, mem_low=0)
         if elapsed_ms > UI_SLOW_MS:
             dashboard_ms = getattr(self, "_monitor_dashboard_ms", 0.0)
             slow = sorted((row for row in stages if row[0] not in covered), key=lambda row: row[1], reverse=True)[:3]
@@ -11221,8 +11230,9 @@ class Manager(QMainWindow):
             if getattr(self, "_numbers_job", None) is not None: active.append("하루 숫자 기록")
             if getattr(self, "_report_jobs", None): active.append("문제 신고 기록")
             back = f" · 뒤에서: {', '.join(active)}" if active else ""
+            pc = pc_load.describe(load) if elapsed_ms > 200 else ""
             automation_log("monitor 단계", [f"{elapsed_ms:.1f}ms (일한 시간 {(time.thread_time() - tick_cpu) * 1000.0:.1f}ms; 창 동기화 {sync_ms:.1f}ms, 캡처·작업 {capture_work_ms:.1f}ms, 현황판 {dashboard_ms:.1f}ms, 나머지 {elapsed_ms - sync_ms - capture_work_ms - dashboard_ms:.1f}ms)"
-                                            f" · 오래 걸린 것: {details} · 현황판 안: 단추 {dash_parts[0]:.0f} 상태 {dash_parts[1]:.0f} 넘김 {dash_parts[2]:.0f}{back}"])
+                                            f" · 오래 걸린 것: {details} · 현황판 안: 단추 {dash_parts[0]:.0f} 상태 {dash_parts[1]:.0f} 넘김 {dash_parts[2]:.0f}{back}{pc}"])
 
     def _request_window_titles(self) -> None:
         """창 제목 조회는 창 프로세스 응답을 기다릴 수 있어 스레드풀에서 읽는다."""
@@ -24889,6 +24899,7 @@ class Manager(QMainWindow):
 
 def main():
     import taskbar_id
+    raised = process_priority.raise_priority()   # 바쁜 PC 에서 화면이 줄 서지 않게 — 여기서만(시험은 그대로, ISSUE-252)
     own_ok = bool(taskbar_id.use_own_button())     # QApplication 전에 — pythonw 로 도는 스킬 실행기와 한 단추로 묶이지 않게(ISSUE-127)
     app = QApplication(sys.argv)
 
@@ -24919,6 +24930,8 @@ def main():
     if old_pid and old_pid.isdigit():   # 새 판으로 다시 켠 것: 앞 판이 끝나길 기다림(ISSUE-084)
         code_update.wait_for_exit(int(old_pid))
     window = Manager()
+    if raised:
+        confirm_signal(252, "매니저 우선순위: 한 단계 앞")
     try:
         marker = keep_alive.marker_path()
         before = "새 판·다시 켜기" if "--restarted" in sys.argv else keep_alive.last_end(

@@ -4,7 +4,7 @@ description: 구형 폰(또는 태블릿)을 '책 읽어 주는 기계'로 만�
 metadata:
   category: 개인·생활
   status: 개발
-  version: v0.1.0
+  version: v0.2.0
   summary: 구형 폰 카메라로 그림책 표지를 알아보고 가족 녹음 또는 AI 음성으로 읽어 주는 가족용 리더(클로바 램프 대체).
 ---
 
@@ -33,7 +33,13 @@ metadata:
 - 비밀값·설정: 중앙 `OneDrive\96. 인증\.env` 에 `PERSONAL_STORYBOOK_READER__KEY` 로. (AI 음성 API 키 등은 쓰게 될 때 넣는다.)
 - 녹음·표지 지표·사진은 `내 문서\my-skills-data\personal-storybook-reader\` (`data_dir()`). **아기 사진·가족 녹음은 저장소에 커밋하지 않는다.**
 
-## 사용법 (PC 에서 도는 표지 찾기까지)
+## 노트9 앱 (2026-12-26~)
+폰 혼자 다 한다(PC·인터넷 필요 없음). 구조·만들기·시험은 [references/app.md](references/app.md).
+1. 드라이브 `녹음함` 을 FolderSync 로 노트9 에 **내려받기만** 하게 둔다.
+2. 앱 오른쪽 위 ⚙ 를 꾹 → [녹음 폴더 고르기] → 책을 눌러 표지를 네모에 맞춰 찍는다.
+3. 앱을 켜 두고 표지를 보여 주면 읽는다. 화면을 누르면 쉬고, 또 누르면 이어 읽는다.
+
+## PC 에서 표지 찾기 (정확도 재기·시험용)
 ```powershell
 C:\Python313\python.exe skills/personal-storybook-reader/reader.py books                          # 책 목록: 녹음·표지가 있는지
 C:\Python313\python.exe skills/personal-storybook-reader/reader.py register "사진.jpg" --title 달님안녕   # 표지 등록
@@ -50,4 +56,6 @@ C:\Python313\python.exe skills/personal-storybook-reader/reader.py evaluate --se
 - 설계·판단 근거는 [references/design.md](references/design.md), 경위·할 일은 [ISSUES.md](ISSUES.md).
 - 표지 인식이 틀리면: `check` 로 다른 책 표지가 붙었는지부터 본다. 엉뚱한 책을 트는 것이 '모름'보다 나쁘므로 문턱을 낮춰 맞힘을 올리지 않는다 (→ ISSUE-002).
 - 인식 방법을 바꾸면 `FEATURE_VERSION` 을 올리고 `evaluate` 를 처음 쓰는 씨앗으로 돌린다. 가짜 사진에 원근과 표지 위 가림이 없으면 숫자를 믿지 않는다 (→ ISSUE-002).
+- 책 이름 규칙·문턱은 `reader.py` 와 앱 `android/core` 두 곳에 있다. 한쪽을 고치면 다른 쪽도.
+- 시험 표지에는 폰 사진처럼 큰 것(긴 쪽 1000 초과)도 넣는다 (→ ISSUE-008).
 - 책이 아닌 녹음이 섞이거나 빠지면 `data_dir()/books_override.json` 의 `exclude`·`include`.

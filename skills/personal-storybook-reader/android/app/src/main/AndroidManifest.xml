@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- 인터넷 권한을 일부러 넣지 않는다. 아이 모습과 가족 목소리가 폰 밖으로 나갈 길이 없다. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.camera.any" />
 
     <application
@@ -9,17 +10,19 @@
         android:icon="@drawable/ic_app"
         android:label="@string/app_name"
         android:theme="@style/Theme.Storybook">
+        <!-- launchMode 를 singleTask 로 두지 않는다. 홈에서 아이콘을 다시 누를 때 위에 있던 녹음·가져오기 화면이 닫힌다. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTask"
             android:screenOrientation="portrait">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".ParentActivity" android:exported="false" android:screenOrientation="portrait" />
+        <!-- 밤에 어두운 화면으로 바뀌어도 화면을 새로 만들지 않게 한다. 새로 만들면 하던 녹음·가져오기가 끊긴다. -->
+        <activity android:name=".ParentActivity" android:configChanges="uiMode|fontScale|density|locale|layoutDirection|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".RegisterActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".RecordActivity" android:configChanges="uiMode|fontScale|density|locale|layoutDirection|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize" android:exported="false" android:screenOrientation="portrait" />
     </application>
 </manifest>

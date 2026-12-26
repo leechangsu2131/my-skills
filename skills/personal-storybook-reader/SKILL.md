@@ -36,8 +36,16 @@ metadata:
 ## 노트9 앱 (2026-12-26~)
 폰 혼자 다 한다(PC·인터넷 필요 없음). 구조·만들기·시험은 [references/app.md](references/app.md).
 1. 앱 오른쪽 위 ⚙ 를 꾹 → [드라이브에서 녹음 가져오기] → ☰ → 드라이브 → `녹음함` → 파일 하나 꾹 → ⋮ → 모두 선택 → 열기. 책 녹음만 앱 안으로 복사된다. 새 책이 생기면 똑같이 하면 새것만 온다. (FolderSync 로 받아 둔 폴더가 있으면 [폰에 있는 폴더 쓰기])
-2. 책을 눌러 표지를 네모에 맞춰 찍는다. 카메라는 뒤쪽이 기본([카메라 앞뒤 바꾸기]).
+2. 서점에서 찾은 표지는 미리 들어 있다. 없는 책은 눌러서 표지를 네모에 맞춰 찍는다. 카메라는 뒤쪽이 기본([카메라 앞뒤 바꾸기]).
 3. 앱을 켜 두고 표지를 보여 주면 읽는다. 화면을 누르면 쉬고, 또 누르면 이어 읽는다.
+4. 새 책은 ⚙ → [새 책 녹음하기]: 이름 적기 → 녹음 → 쉬기·이어서 → 저장. 폰의 `Music/그림책녹음` 에도 한 벌 남는다.
+
+새 앱 깔기(총괄이 함, 선생님은 누를 것 없음):
+```powershell
+C:\Python313\python.exe skills/personal-storybook-reader/phone.py link      # 처음 한 번, 폰을 껐다 켠 뒤: USB 로 꽂고
+C:\Python313\python.exe skills/personal-storybook-reader/phone.py install   # 그 뒤로는 와이파이로 덮어 설치(표지·녹음 그대로)
+C:\Python313\python.exe skills/personal-storybook-reader/phone.py log       # 앱 기록 보기
+```
 
 ## PC 에서 표지 찾기 (정확도 재기·시험용)
 ```powershell

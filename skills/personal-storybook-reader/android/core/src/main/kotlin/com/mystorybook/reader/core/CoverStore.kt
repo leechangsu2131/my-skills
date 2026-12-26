@@ -12,6 +12,7 @@ import java.security.MessageDigest
  */
 class CoverStore(private val dir: File) {
     data class Cover(val id: String, val title: String)
+    enum class SeedResult { ADDED, REPLACED, KEPT, UNUSABLE, ALREADY_SEEN }
 
     private val list = File(dir, "covers.tsv")
     init { dir.mkdirs() }
@@ -28,13 +29,43 @@ class CoverStore(private val dir: File) {
     @Synchronized fun add(title: String, jpeg: ByteArray): Cover? {
         val features = decode(jpeg)?.let { gray -> CoverMatcher.extract(gray).also { gray.release() } } ?: return null
         if (features.count < MIN_COVER_FEATURES) return null
-        val id = MessageDigest.getInstance("SHA-256").digest(jpeg).take(8).joinToString("") { "%02x".format(it) }
+        val id = idOf(jpeg)
         val cover = Cover(id, title.replace(Regex("[\\t\\r\\n]"), " "))
+        val key = Titles.key(title)
+        // 미리 넣은 그림만 치운다. 직접 찍은 것은 여러 장이어도 함께 쓴다.
+        val seeds = seedIds()
+        covers().filter { Titles.key(it.title) == key && it.id in seeds }.forEach { photo(it).delete(); featureFile(it).delete() }
         photo(cover).writeBytes(jpeg)
         featureFile(cover).outputStream().use(features::write)
         // 같은 사진을 다른 제목으로 다시 등록하면 새 제목으로 옮긴다(둘 다 남으면 둘 다 '모름'이 된다).
         save(covers().filter { it.id != id } + cover)
         return cover
+    }
+
+    /** 사전 표지는 한 번 확인한 그림 id를 기록해 지운 표지가 되살아나지 않게 한다. */
+    @Synchronized fun seed(title: String, jpeg: ByteArray): SeedResult {
+        val id = idOf(jpeg)
+        val before = seedIds()
+        if (id in before) return SeedResult.ALREADY_SEEN
+        val ids = before + id
+        val key = Titles.key(title)
+        val existing = covers().filter { Titles.key(it.title) == key }
+        if (existing.any { it.id !in before }) {
+            writeSeedIds(ids)
+            return SeedResult.KEPT
+        }
+        val features = decode(jpeg)?.let { gray -> CoverMatcher.extract(gray).also { gray.release() } }
+        if (features == null || features.count < MIN_COVER_FEATURES) {
+            writeSeedIds(ids)
+            return SeedResult.UNUSABLE
+        }
+        existing.forEach { photo(it).delete(); featureFile(it).delete() }
+        val cover = Cover(id, title.replace(Regex("[\\t\\r\\n]"), " "))
+        photo(cover).writeBytes(jpeg)
+        featureFile(cover).outputStream().use(features::write)
+        save(covers().filter { it.id != id } + cover)
+        writeSeedIds(ids)
+        return if (existing.isEmpty()) SeedResult.ADDED else SeedResult.REPLACED
     }
 
     @Synchronized fun remove(title: String) {
@@ -54,6 +85,17 @@ class CoverStore(private val dir: File) {
     }
 
     private fun featureFile(cover: Cover) = File(dir, "${cover.id}.feat")
+
+    private fun idOf(jpeg: ByteArray) = MessageDigest.getInstance("SHA-256").digest(jpeg).take(8).joinToString("") { "%02x".format(it) }
+
+    private val seedList = File(dir, "seeded.txt")
+    private fun seedIds(): Set<String> = if (seedList.isFile) seedList.readLines().toSet() else emptySet()
+
+    private fun writeSeedIds(ids: Set<String>) {
+        val temp = File(seedList.path + ".tmp")
+        temp.writeText(ids.joinToString("\n", postfix = "\n"))
+        java.nio.file.Files.move(temp.toPath(), seedList.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
 
     private fun save(covers: List<Cover>) {
         val temp = File(dir, "covers.tsv.tmp")

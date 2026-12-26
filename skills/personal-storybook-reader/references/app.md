@@ -18,11 +18,34 @@
 | | `RecordingImport.kt` | 고른 녹음과 앱 안 녹음을 비교하고 안전한 파일 이름을 만든다 |
 | | `CoverMatcher.kt` | 표지 찾기. 문턱·순서는 `reader.py` 와 같음 |
 | | `CoverStore.kt` | 폰에서 찍은 표지 저장 |
+| | `RecordingSession.kt` | 새 녹음의 상태·화면 단추 규칙 |
 | | `ReaderSession.kt` | 언제 틀고 멈출지. 시간과 결과만 받아 시험하기 쉬움 |
 | | `ReadingPlaces.kt` | 읽던 곳. 하루 안에 돌아오면 3초 앞부터 |
 | `app` (폰 화면) | `MainActivity` | 아기 화면 |
 | | `ParentActivity`·`RegisterActivity` | 어른 화면(⚙ 꾹 누르기) · 표지 찍기 |
+| | `RecordActivity`·`SeedCovers` | 새 책 녹음 · 앱 시작 때 표지 미리 넣기(화면 밖 단일 작업) |
 | | `CameraFeed`·`Narrator`·`Library` | 뒤 카메라 기본 · 소리 · `filesDir/recordings` 에 녹음 복사 · 폰 폴더 읽기 |
+| | `activity_record.xml` | 녹음 상태·시간·단추 |
+
+## 설치 파일에 표지 미리 넣기
+
+서점 표지 파일은 저장소에 두지 않는다. 설치 파일을 만들 PC에 다음 폴더를 만들고 `<제목>.jpg` 파일을 넣는다.
+
+```
+<coverDir>/seed_covers/그림책 이름.jpg
+```
+
+Gradle 프로젝트 속성으로 폴더를 지정한다. 지정하지 않으면 표지 없이 만들어진다.
+
+```powershell
+./gradlew -PcoverDir="<내 문서>/my-skills-data/personal-storybook-reader/seed" :app:assembleDebug
+```
+
+앱은 설치 뒤 처음 열릴 때 표지를 백그라운드로 처리한다. 확인한 그림 id는 앱 내부 `seeded.txt`에 기록하므로 나중에 표지를 지워도 다음 실행 때 되살아나지 않는다. 개인 표지 폴더와 빌드 결과 APK는 저장소에 넣지 않는다.
+
+## 앱에서 녹음하기
+
+어른 화면의 `새 책 녹음하기`에서 책 이름을 적고 녹음한다. 녹음은 앱 `filesDir/recordings`와 공용 `Music/그림책녹음`에 저장된다. 앱 내부 저장이 기준이며 공용 폴더 복사가 실패해도 앱 녹음은 남는다.
 
 ## 지킬 것
 - 판단하는 규칙은 `core` 에 넣고 시험을 붙인다. 화면 파일에는 그리기와 누르기만.
@@ -32,6 +55,8 @@
 - 진짜 그림책 표지·가족 녹음·아이 사진을 저장소에 넣지 않는다(시험은 도형으로 그린 가짜 표지).
 - 드라이브 파일 고르기(→ ISSUE-009): '폴더 고르기'(`OpenDocumentTree`)에는 드라이브가 나오지 않는다 → 파일 여러 개 고르기로. 드라이브는 `.m4a` 를 `video/3gpp` 로 적어 두니 종류에 `video/*` 를 뺄 수 없다. 고른 주소 간직하기는 안드로이드 10 에서 128개까지라 바로 복사한다. 파일 날짜는 초 단위로 견준다(안드로이드 10 은 초까지만 돌려줄 수 있음).
 - 목록이 바뀌는 동안 줄이 밀리지 않게 한다. 옆 책을 누르면 표지가 엉뚱한 이름으로 등록된다.
+- 하던 녹음·가져오기가 끊기지 않게(→ ISSUE-011): `MainActivity` 를 `singleTask` 로 두지 않고, 겹쳐 뜬 첫 화면은 `isTaskRoot` 로 닫는다. 어두운 화면 전환은 `configChanges` 로 받는다. 녹음 중 홈 → 아이콘으로 돌아오기를 꼭 시험한다.
+- `CoverStore` 는 앱에 하나만(`Library.covers`). 둘이면 미리 넣기와 직접 찍기가 서로 지운다.
 - 아기 화면에 글·단추를 늘리지 않는다. 설정은 어른 화면에.
 - `minSdk 29`(노트9 = 안드로이드 10). 자바 새 함수는 폰에 없을 수 있다: `Stream.toList()` 는 안드로이드 14부터라 노트9 에서 멈춘다 → `collect(Collectors.toList())`. `core` 는 자바 8 함수만 쓰게 빌드가 막고(`-Xjdk-release=1.8` 을 풀지 않는다), `app` 은 `:app:lintDebug` 의 NewApi 가 본다. lint 는 `core` 의 것을 못 잡았다.
 

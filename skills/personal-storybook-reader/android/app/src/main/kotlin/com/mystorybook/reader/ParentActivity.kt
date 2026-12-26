@@ -69,8 +69,13 @@ class ParentActivity : AppCompatActivity() {
         ui = ActivityParentBinding.inflate(layoutInflater).also { setContentView(it.root) }
         library = Library(this)
         library.cleanParts()
+        SeedCovers.start(this, object : SeedCovers.Listener {
+            override fun progress(done: Int, total: Int) = Unit
+            override fun complete() { if (!destroyed) load() }
+        })
         ui.books.adapter = rows
         ui.pickRecordings.setOnClickListener { chooseRecordings() }
+        ui.recordBook.setOnClickListener { startActivity(Intent(this, RecordActivity::class.java)) }
         ui.pickFolder.setOnClickListener { pickFolder.launch(library.folder) }
         ui.flipCamera.setOnClickListener { library.frontCamera = !library.frontCamera; show() }
         ui.toggleNotBooks.setOnClickListener { showingNotBooks = !showingNotBooks; show() }

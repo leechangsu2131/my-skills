@@ -298,6 +298,7 @@ body.focus-mode> #toast{z-index:12}
     <span id="clock"></span>
     <button class="ghost icon" id="phoneBtn" title="교실 내선번호">📞</button>
     <button class="ghost icon" id="feedbackBtn" title="신고·제안 (양쪽 Shift → G)">📣</button>
+    <button class="ghost icon" id="updateBtn" title="다시 켜기 — 창을 닫고 다시 켜 주세요" onclick="toast('이번 한 번만 창을 닫고 바탕화면 「수업 준비 비서」로 다시 켜 주세요', 6000)">🔄</button>
     <button class="ghost icon" id="layoutBtn" title="화면 설정 (어두운 화면·칸 숨기기)">⚙</button>
   </div>
   <div id="layoutPanel" hidden>
@@ -313,6 +314,10 @@ body.focus-mode> #toast{z-index:12}
 </header>
 
 <main>
+  <div class="row" id="loadError" role="alert" hidden style="margin-bottom:10px">
+    <b>수업을 못 불러왔어요</b><button type="button" class="pri" id="loadRetry">다시 불러오기</button>
+    <span class="muted" id="loadWhy" style="flex-basis:100%"></span>
+  </div>
   <div id="titleBlock">
     <div class="muted" id="source"></div>
     <h1 id="lTitle">수업을 불러오는 중…</h1>
@@ -385,7 +390,7 @@ body.focus-mode> #toast{z-index:12}
   <details class="fold" id="sttBox">
     <summary>🎙 받아쓰기 사전</summary>
     <div class="fold-body">
-      <p class="muted">녹음을 글로 받아쓸 때(<code>transcribe.py</code>) 쓰는 사전이에요. 이 PC 의 데이터 폴더에만 저장돼요(학생 이름을 적어도 저장소에는 안 올라가요).</p>
+      <p class="muted"><b>녹음 받아쓰기</b>에 쓰는 사전이에요. 이 PC 의 데이터 폴더에만 저장돼요(학생 이름을 적어도 저장소에는 안 올라가요).</p>
       <b>자주 쓰는 말</b> <span class="muted">(한 줄에 하나 — 받아쓰기가 이 낱말을 잘 알아듣게 힌트로 줘요)</span>
       <textarea id="sttWords" rows="5" style="width:100%"></textarea>
       <b>고쳐 쓰기</b> <span class="muted">(한 줄에 하나: 틀린 말 → 맞는 말. 오른쪽을 비우면 그 말을 지워요)</span>
@@ -415,6 +420,7 @@ body.focus-mode> #toast{z-index:12}
     <h2>🎙 수업 기록</h2>
     <div id="recbar"><span id="rdot"></span><span id="rtime">녹음 대기</span><span id="meter"><i id="mlev"></i></span>
       <button id="recBtn" class="pri">● 수업 시작</button></div>
+    <div class="row" id="resendBox" hidden style="margin-top:8px"><span id="resendMsg" role="status"></span><button type="button" id="resendBtn">다시 보내기</button></div>
     <div class="row" style="margin-top:8px"><button type="button" id="openRecorder">🎙 별도 녹음 창</button><span class="muted" id="recWindowMsg"></span></div>
     <div class="muted" id="recMsg" style="margin-top:6px">녹음은 이 PC의 내 문서\my-skills-data 에만 저장됩니다. 학생 목소리가 담기니 학교 지침을 따르세요.</div>
     <div class="row" style="margin-top:8px"><button id="loadRecordings">🎧 저장된 녹음 불러오기</button><span class="muted" id="recordingCount"></span></div>
@@ -426,6 +432,7 @@ body.focus-mode> #toast{z-index:12}
     </div>
     <div class="muted" style="margin-top:6px">🎤 음성 메모는 구글 서버로 소리가 전송돼요. 학생 이름은 말하지 마세요.</div>
     <input type="text" id="memoIn" style="margin-top:8px" placeholder="메모 입력 후 Enter (같은 과목 다음 수업에 다시 보여 줘요)">
+    <div id="saveMsg" class="muted" role="status" hidden style="margin-top:4px"></div>
     <details class="memolog" id="memoLog">
       <summary id="memoSum">📝 기록 0개</summary>
       <button id="stepLogBtn" class="ghost" hidden></button>
@@ -462,6 +469,7 @@ body.focus-mode> #toast{z-index:12}
     <summary>🤖 AI와 수업 준비</summary>
     <div class="fold-body">
       <div class="row" id="aiBtns"></div>
+      <textarea id="aiCopy" rows="4" readonly hidden style="width:100%;margin-top:8px" aria-label="AI에게 붙여 넣을 질문"></textarea>
       <div class="muted" style="margin-top:8px">누르면 단원 개관·차시 지도서 PDF 폴더가 열리고 질문이 복사돼요 → 대화창에 파일을 끌어다 놓고 Ctrl+V</div>
     </div>
   </details>
@@ -475,7 +483,7 @@ body.focus-mode> #toast{z-index:12}
   </details>
 
   <details class="fold">
-    <summary>📅 진도 조정 <span class="muted">(Supabase에 바로 반영)</span></summary>
+    <summary>📅 진도 조정 <span class="muted">(진도표에 바로 반영)</span></summary>
     <div class="fold-body">
       <div class="row"><button data-p="done">✅ 이 차시 완료</button><button data-p="extend">➕ 한 차시 더 필요</button><button data-p="push">⏭ 이후 진도 미루기</button></div>
       <div class="row" style="margin-top:8px"><button id="catchBtn" class="pri">📍 실제로 할 차시 고르기</button><span class="muted">계획과 실제 진도가 다를 때 눌러요</span></div>
@@ -516,6 +524,7 @@ body.focus-mode> #toast{z-index:12}
           <button id="timerStart" class="pri" style="min-width:60px">시작</button>
           <button id="timerReset">초기화</button>
         </div>
+        <div class="muted" id="timerNote" role="status" hidden></div>
         <div id="timerDisplay" style="font-size:48px;font-weight:700;font-variant-numeric:tabular-nums;
           letter-spacing:-.02em;min-width:5ch;transition:color .3s">5:00</div>
       </div>
@@ -537,6 +546,7 @@ body.focus-mode> #toast{z-index:12}
           <div id="pickResult" style="font-size:40px;font-weight:700;min-width:3ch;text-align:center">—</div>
           <div id="pickRemain" class="muted" style="font-size:13px"></div>
         </div>
+        <div class="muted" id="pickNote" role="status" hidden></div>
       </div>
 
       <!-- 소음 측정 -->
@@ -552,6 +562,7 @@ body.focus-mode> #toast{z-index:12}
           </div>
           <span id="noiseLabel" class="muted" style="font-size:13px;min-width:7em">대기 중</span>
         </div>
+        <div class="muted" id="noiseNote" role="status" hidden></div>
         <div class="muted" style="font-size:12px;margin-top:4px">녹음·저장 없이 실시간 크기만 표시해요</div>
       </div>
 
@@ -567,6 +578,7 @@ body.focus-mode> #toast{z-index:12}
 </div>
 <div id="voiceBubble" role="status" aria-live="polite"></div>
 <div id="toast"></div>
+<div id="undoBar" role="status" hidden style="position:fixed;left:50%;bottom:76px;transform:translateX(-50%);z-index:13;display:flex;gap:10px;align-items:center;padding:8px 10px 8px 14px;border-radius:12px;background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow);max-width:90%"><span id="undoMsg"></span><button type="button" class="pri" id="undoBtn">되돌리기</button></div>
 <div id="mentMount"></div>
 
 <script src="/overdue.js"></script>
@@ -608,10 +620,19 @@ if (recorderBus) recorderBus.onmessage = event => {
     if(msg.type==='started'&&msg.file&&sess){sess.rec_files=[...new Set([...(sess.rec_files||[]),msg.file])];scheduleSave(false);}
   }
 };
-async function post(url, body){
-  const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
-  const j = await r.json().catch(()=>({status:'error', message:'응답을 읽지 못했어요'}));
-  if (j.message) toast(j.message);
+const COPY_BLOCKED = '복사가 막혔어요. Ctrl+C 를 눌러 주세요';
+let afterCopy = null;   // 복사가 막혔을 때: 선생님이 Ctrl+C 를 누르면 원래 하려던 일(사이트 열기)을 마저 한다
+async function copyText(t){ try { await navigator.clipboard.writeText(t); return true; } catch(e){ return false; } }
+function copyBlocked(el, then){ el.focus(); el.select(); afterCopy = {el, then}; toast(COPY_BLOCKED, 8000); }
+const OFFLINE = '수업 비서에 연결하지 못했어요 — 켜져 있는지 보고 다시 눌러 주세요';
+// 서버에 못 닿거나 답을 못 읽어도 예외를 던지지 않는다 — 여기서 한 번 알리고 offline 표시를 돌려준다
+async function post(url, body, quiet){
+  let j;
+  try {
+    const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    j = await r.json();
+  } catch(e) { toast(OFFLINE, 8000); return {status:'error', offline:true, message:OFFLINE}; }
+  if (j.message && !quiet) toast(j.message);
   return j;
 }
 
@@ -638,13 +659,34 @@ function renderPhoneResults(query=''){
   $('phoneResults').innerHTML=rows.map(p=>`<div class="phone-row"><span>${esc(p.name)}</span><b>${esc(p.no)}</b></div>`).join('') || '<div class="muted">검색 결과가 없어요.</div>';
 }
 
+async function fetchState(date){
+  let r;
+  try { r = await fetch('/api/state?date='+date); }
+  catch(e){ throw new Error('수업 비서 서버에 연결하지 못했어요. 수업 비서가 켜져 있는지 확인해 주세요.'); }
+  const j = await r.json().catch(()=>null);
+  if (!r.ok) throw new Error((j && j.message) || `서버가 오류로 답했어요 (${r.status})`);
+  if (!j || !Array.isArray(j.lessons)) throw new Error('서버의 답을 읽지 못했어요.');
+  return j;
+}
+function showLoadError(wanted, why){
+  if (S) { day = new Date(S.date+'T09:00:00'); $('datePick').value = S.date; $('dow').textContent = '일월화수목금토'[day.getDay()]; }   // 화면에 남은 수업과 날짜를 맞춘다
+  else $('lTitle').textContent = '';
+  $('loadWhy').textContent = `${wanted} · ${why}`;
+  $('loadError').hidden = false;
+  $('loadRetry').onclick = () => { day = new Date(wanted+'T09:00:00'); load(); };
+}
 async function load(){
   if (rec) { toast('녹음 중에는 날짜를 바꿀 수 없어요'); if (S) { day = new Date(S.date+'T09:00:00'); $('datePick').value = S.date; } return; }
+  if (S && iso(day) !== S.date && window.WorkspaceAnalysis?.blockLeave()) { toast('녹음을 먼저 보내거나 지워 주세요'); day = new Date(S.date+'T09:00:00'); $('datePick').value = S.date; return; }
   if (!leaveEdit()) { day = new Date(S.date+'T09:00:00'); $('datePick').value = S.date; return; }
   await flushSave();
   $('datePick').value = iso(day); $('dow').textContent = '일월화수목금토'[day.getDay()];
-  history.replaceState(null, '', iso(day) === iso(new Date()) ? location.pathname : '?date=' + iso(day));  // F5 해도 보던 날짜 유지
-  S = await (await fetch('/api/state?date='+iso(day))).json();
+  const wanted = iso(day);
+  let next;
+  try { next = await fetchState(wanted); }
+  catch(e){ showLoadError(wanted, e.message); return; }
+  S = next; $('loadError').hidden = true;
+  history.replaceState(null, '', wanted === iso(new Date()) ? location.pathname : '?date=' + wanted);  // F5 해도 보던 날짜 유지
   $('source').textContent = '출처: ' + S.source;
   // 화면 파일만 먼저 바뀐 채 서버가 이전 코드로 떠 있어도 수업 목록은 계속 불러온다.
   if (typeof renderOverdue === 'function') renderOverdue(S.overdue || []);
@@ -692,8 +734,20 @@ function recordingMarkup(items){
 }
 async function refreshRecordings(show=true){
   if (!S) return;
-  const j = await (await fetch('/api/recordings?date='+encodeURIComponent(S.date))).json().catch(()=>({items:[]}));
-  savedRecordings = j.items || [];
+  let items = null;
+  try {
+    const res = await fetch('/api/recordings?date='+encodeURIComponent(S.date));
+    const j = await res.json();
+    if (res.ok && Array.isArray(j.items)) items = j.items;
+  } catch(e) { /* 아래에서 실패로 알린다 */ }
+  if (!items) {   // 실패와 0건은 다르다
+    savedRecordings = [];
+    $('recordingCount').textContent = '';
+    $('loadRecordings').textContent = $('focusLoadRecordings').textContent = '녹음 목록을 못 불러왔어요 — 눌러서 다시';
+    $('savedRecordings').hidden = true; $('focusSavedRecordings').hidden = true;
+    return;
+  }
+  savedRecordings = items;
   $('recordingCount').textContent = savedRecordings.length ? `${savedRecordings.length}건 · 원본은 그대로 보관` : '아직 저장된 녹음이 없어요';
   $('loadRecordings').textContent = `🎧 저장된 녹음 ${savedRecordings.length}건 보기`;
   $('focusLoadRecordings').textContent = `🎧 저장된 녹음 ${savedRecordings.length}건 보기`;
@@ -706,7 +760,7 @@ async function refreshRecordings(show=true){
 
 function renderTabs(){
   const np = nowPeriod();
-  $('tabs').innerHTML = S.lessons.map((l,i)=>`<button data-i="${i}" class="${cur===l?'on':''} ${l.period===np?'now':''}">${l.period??'-'}교시<small>${esc(l.subject)}${l.flow?' 📋':''}${l.saved?' ✓':''}</small></button>`).join('') || '<span class="muted" style="padding:6px 10px">이 날은 수업이 없어요</span>';
+  $('tabs').innerHTML = S.lessons.map((l,i)=>`<button data-i="${i}" class="${cur===l?'on':''} ${l.period===np?'now':''}">${l.period??'-'}교시<small>${esc(l.subject)}${l.flow?' 📋':''}${l.saved && !unsavedSess.get(lessonKey(S.date, l))?.failed?' ✓':''}</small></button>`).join('') || '<span class="muted" style="padding:6px 10px">이 날은 수업이 없어요</span>';
   $('focusToggle').disabled = !S.lessons.length;
 }
 
@@ -717,17 +771,34 @@ function sessionMatchesLesson(saved, dayValue, lesson){
     matches('subject', lesson.subject) && matches('record_key', lesson.record_key);
 }
 
+// 쓰던 메모는 그 수업(날짜+교시+record_key)의 임시 글로 들고 있다 — 다른 수업 칸에는 절대 안 들어간다
+const lessonKey = (date, l) => l ? `${date}|${l.period}|${l.record_key || l.subject || ''}` : '';
+const memoDrafts = new Map();
+let memoOwner = '';   // 지금 입력칸의 글이 어느 수업 것인지
+function stashMemoDraft(){
+  const d = {memo:$('memoIn').value, kind:memoKind, focus:$('focusMemoIn').value, focusKind:focusMemoKind};
+  if (memoOwner && (d.memo || d.focus)) memoDrafts.set(memoOwner, d);
+}
+function restoreMemoDraft(key){
+  memoOwner = key;
+  const d = memoDrafts.get(key) || {}; memoDrafts.delete(key);
+  $('memoIn').value = d.memo || ''; setMemoKind(d.memo ? d.kind : 'note');
+  $('focusMemoIn').value = d.focus || ''; setFocusKind(d.focus ? d.focusKind : 'note');
+}
 function select(i){
   if (rec) { toast('녹음 중입니다. 먼저 수업을 마쳐 주세요'); return; }
   if (!leaveEdit()) return;
   flushSave();
+  stashMemoDraft();
   cur = i>=0 ? S.lessons[i] : null; stepIdx = -1; stepAt = 0; stepEnded = false; stepAdj = {};
   $('memoLog').open = false;   // 교시를 바꾸면 기록 목록은 다시 접음
-  $('memoIn').value = ''; setMemoKind('note');   // 쓰던 메모가 다른 수업에 들어가지 않게
+  restoreMemoDraft(lessonKey(S.date, cur));
+  $('aiCopy').hidden = true; afterCopy = null;
   renderTabs();
   if (!cur){ $('flowEditBtn').hidden = true; $('lTitle').textContent='수업 없음'; $('lMeta').textContent=''; $('siteBtns').innerHTML=''; $('cautions').innerHTML=''; $('steps').innerHTML=''; $('goal').innerHTML=''; sess=null; renderMemos(); renderHero(); renderFocusRail(); renderFocusSupport(); return; }
   const saved = cur.saved;
-  sess = sessionMatchesLesson(saved, S.date, cur) ? saved : {date:S.date, period:cur.period, subject:cur.subject, publisher:cur.publisher, title:cur.title, unit:cur.unit, lesson:cur.lesson, record_key:cur.record_key, memos:[], notice:''};
+  const unsaved = unsavedSess.get(lessonKey(S.date, cur));   // 아직 저장 안 된 기록이 있으면 그것이 최신
+  sess = unsaved ? unsaved.target : sessionMatchesLesson(saved, S.date, cur) ? saved : {date:S.date, period:cur.period, subject:cur.subject, publisher:cur.publisher, title:cur.title, unit:cur.unit, lesson:cur.lesson, record_key:cur.record_key, memos:[], notice:''};
   sendRecorderContext();
   $('lTitle').textContent = `${cur.subject} · ${cur.title || cur.lesson || '차시 정보 없음'}`;
   $('lMeta').innerHTML = [cur.publisher && `<span class="tag">${esc(cur.publisher)}</span>`, cur.unit && esc(cur.unit), cur.lesson && esc(lessonText(cur)),
@@ -1022,7 +1093,7 @@ function renderFocusSupport(){
   $('focusNextTitle').textContent = next ? `${next.name}${effMin(nextIndex) ? ` · ${effMin(nextIndex)}분` : ''}` : (steps.length ? '마지막 단계예요' : '수업 흐름 없음');
   $('focusNextDesc').textContent = next ? (next.do || next.say || '') : (steps.length ? '수업을 정리하고 마쳐 주세요.' : '🌙 준비를 누르거나 흐름을 직접 만들어 주세요.');
   $('focusGoal').textContent = cur && cur.flow && cur.flow.goal || '수업 흐름을 준비하면 목표가 여기에 보여요.';
-  $('focusMaterials').textContent = cur && cur.flow && cur.flow.materials && cur.flow.materials.length ? cur.flow.materials.join(' · ') : '준비물이 따로 없어요.';
+  $('focusMaterials').textContent = cur && cur.flow && cur.flow.materials && cur.flow.materials.length ? cur.flow.materials.join(' · ') : cur && cur.flow ? '준비물이 따로 없어요.' : '수업 흐름을 준비하면 준비물이 여기에 보여요.';
   const label = rec ? '■ 수업 마침' : '● 수업 시작 · 녹음';
   $('focusRecord').textContent = label; $('focusRecord').classList.toggle('on', !!rec);
   $('focusStart').textContent = label; $('focusStart').classList.toggle('on', !!rec);
@@ -1182,11 +1253,36 @@ function scheduleSave(quiet=true){
   pendingSave = () => doSave(target, lesson, quiet);
   saveTimer = setTimeout(flushSave, 800);
 }
+// 저장 중이거나 실패한 기록. 교시를 바꿨다 와도 여기 것을 이어 쓰고, lesson.saved 는 저장이 된 뒤에만 바꾼다
+const unsavedSess = new Map();
+const SAVE_RETRY_MS = [5000, 15000, 30000];   // 그 뒤로는 30초마다
+const SAVE_FAILED = '저장하지 못했어요. 글은 남아 있고 곧 다시 저장합니다';
+const saveFailed = () => [...unsavedSess.values()].some(e => e.failed);
 async function doSave(target, lesson, quiet){
+  const key = lessonKey(target.date, target);
+  let entry = unsavedSess.get(key);
+  if (!entry) unsavedSess.set(key, entry = {seq:0, tries:0, timer:null, failed:false});
+  entry.target = target; entry.lesson = lesson;
+  const seq = ++entry.seq;
   const r = await fetch('/api/session', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(target)}).catch(()=>null);
-  if (!quiet || !r || !r.ok) toast(r && r.ok ? '기록을 저장했어요' : '저장 실패');
-  if (lesson) lesson.saved = target;
+  const ok = !!(r && r.ok);
+  if (unsavedSess.get(key) !== entry || entry.seq !== seq) return ok;   // 뒤에 보낸 저장이 있으면 그 결과를 따른다
+  const wasFailed = entry.failed;
+  if (ok) {
+    clearTimeout(entry.timer); unsavedSess.delete(key);
+    const shown = S && S.date === target.date && S.lessons.find(l => lessonKey(S.date, l) === key);   // 다시 불러온 목록의 같은 수업
+    [lesson, shown].forEach(l => { if (l) l.saved = target; });
+    if (wasFailed || !quiet) toast(wasFailed ? '저장했어요' : '기록을 저장했어요');
+  } else {
+    entry.failed = true;
+    if (!entry.timer) entry.timer = setTimeout(() => { entry.timer = null; doSave(entry.target, entry.lesson, true); },
+      SAVE_RETRY_MS[Math.min(entry.tries++, SAVE_RETRY_MS.length - 1)]);
+    if (!wasFailed || !quiet) toast(SAVE_FAILED, 5000);
+  }
+  if (saveFailed()) { $('saveMsg').textContent = SAVE_FAILED; $('saveMsg').hidden = false; }
+  else if (wasFailed) { $('saveMsg').textContent = '저장했어요'; $('saveMsg').hidden = false; }
   if (S) renderTabs();
+  return ok;
 }
 function flushSave(){
   clearTimeout(saveTimer);
@@ -1216,6 +1312,23 @@ async function sendRecChunks(r){
   }
   return true;
 }
+const leftRecs = [];   // 수업을 마친 뒤에도 서버에 못 보낸 녹음(조각을 버리지 않고 들고 있는다)
+function showLeftRecs(){
+  const n = leftRecs.reduce((sum, r) => sum + r.unsent.size, 0);
+  $('resendBox').hidden = false; $('resendBtn').hidden = !n;
+  $('resendMsg').textContent = n ? `⚠ 녹음 조각 ${n}개를 서버에 못 보냈어요. 이 창을 닫지 말고 다시 보내 주세요.` : '모두 보냈어요';
+}
+$('resendBtn').onclick = async () => {
+  $('resendBtn').disabled = true;
+  try {
+    for (const r of [...leftRecs]) {
+      if (!await sendRecChunks(r)) break;
+      leftRecs.splice(leftRecs.indexOf(r), 1);
+    }
+  } finally { $('resendBtn').disabled = false; }
+  showLeftRecs();
+  if (!leftRecs.length) { if (!rec) $('recMsg').textContent = ''; toast('모두 보냈어요'); }
+};
 async function startRec(){
   if (!cur) return;
   let stream;
@@ -1256,6 +1369,7 @@ async function stopRec(){
     await new Promise(r=>setTimeout(r, 1500));
   }
   recLeft = rec.unsent.size;
+  if (recLeft) leftRecs.push(rec);
   if (rec.stream) rec.stream.getTracks().forEach(t=>t.stop());
   if (rec.ac) rec.ac.close(); if (rec.wake) rec.wake.release();
   rec = null;
@@ -1264,8 +1378,11 @@ async function stopRec(){
   sess.ended_at = new Date().toISOString();
   stepIdx = -1; stepAt = 0; stepEnded = false; stepAdj = {}; renderFlow();   // 수업이 끝나면 '지금 할 일' 도 처음 상태로
   scheduleSave(false);
+  if (recLeft) showLeftRecs();
+  const saved = await flushSave();
   $('recMsg').textContent = recLeft
-    ? `⚠ 수업 기록은 저장했지만 녹음 조각 ${recLeft}개를 서버에 못 보냈어요. 녹음 파일이 중간에서 끊겼을 수 있어요.`
+    ? `⚠ 녹음 조각 ${recLeft}개를 서버에 못 보냈어요. [다시 보내기]를 눌러 주세요.`
+    : saved === false ? '녹음을 마쳤어요.'
     : '수업 기록을 저장했어요. Claude에게 "오늘 수업 정리해줘"라고 하면 메모를 분석해 다음 수업에 반영합니다.';
 }
 
@@ -1382,17 +1499,18 @@ $('focusNext').onclick = () => {
 };
 $('focusMemoKinds').onclick = e => {
   const b=e.target.closest('button[data-kind]'); if (!b) return;
-  focusMemoKind=b.dataset.kind;
-  $('focusMemoKinds').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
-  $('focusMemoIn').placeholder = {note:'수업 중 짧은 메모 · Enter 저장',good:'좋았던 점을 적고 Enter',fix:'고칠 점을 적고 Enter'}[focusMemoKind];
+  setFocusKind(b.dataset.kind);
   $('focusMemoIn').focus();
 };
+function setFocusKind(k){
+  focusMemoKind = k;
+  $('focusMemoKinds').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x.dataset.kind===k));
+  $('focusMemoIn').placeholder = {note:'수업 중 짧은 메모 · Enter 저장',good:'좋았던 점을 적고 Enter',fix:'고칠 점을 적고 Enter'}[k];
+}
 $('focusMemoIn').onkeydown = e => {
-  if (e.key==='Escape') { e.target.value=''; focusMemoKind='note'; return; }
+  if (e.key==='Escape') { e.target.value=''; setFocusKind('note'); return; }
   if (e.key==='Enter' && !e.isComposing && e.target.value.trim()) {
-    addMemo(focusMemoKind, e.target.value.trim()); e.target.value=''; focusMemoKind='note';
-    $('focusMemoKinds').querySelectorAll('button').forEach((x,i)=>x.classList.toggle('on',i===0));
-    e.target.placeholder='수업 중 짧은 메모 · Enter 저장';
+    addMemo(focusMemoKind, e.target.value.trim()); e.target.value=''; setFocusKind('note');
   }
 };
 $('prevDay').onclick = () => { day.setDate(day.getDate()-1); load(); };
@@ -1453,7 +1571,12 @@ $('memoIn').onkeydown = e => {
   if (e.key === 'Enter' && !e.isComposing && e.target.value.trim()) { addMemo(memoKind, e.target.value.trim()); e.target.value = ''; setMemoKind('note'); }
 };
 $('notice').oninput = () => { if (sess) scheduleSave(true); };
-window.addEventListener('pagehide', () => { if (pendingSave) { clearTimeout(saveTimer); navigator.sendBeacon && sess && navigator.sendBeacon('/api/session', new Blob([JSON.stringify(sess)], {type:'application/json'})); } });
+window.addEventListener('pagehide', () => {
+  if (!navigator.sendBeacon) return;
+  const left = new Set([...unsavedSess.values()].filter(e => e.failed).map(e => e.target));
+  if (pendingSave) { clearTimeout(saveTimer); if (sess) left.add(sess); }
+  left.forEach(s => navigator.sendBeacon('/api/session', new Blob([JSON.stringify(s)], {type:'application/json'})));
+});
 $('cautionAdd').onclick = async () => {
   const t = $('cautionIn').value.trim(); if (!t || !cur) return;
   const j = await post('/api/caution', {publisher:cur.publisher, subject:cur.subject, text:t});
@@ -1461,10 +1584,18 @@ $('cautionAdd').onclick = async () => {
 };
 $('noticeBtn').onclick = async () => {
   const t = $('notice').value.trim(); if (!t) { toast('알림장 내용이 비어 있어요'); return; }
-  await navigator.clipboard.writeText(t).catch(()=>{});
-  if (S.hiclass_url) post('/api/open-site', {url:S.hiclass_url});
+  const url = S.hiclass_url;
+  const open = () => { if (url) post('/api/open-site', {url}); };
+  if (!await copyText(t)) { copyBlocked($('notice'), open); return; }
+  afterCopy = null;
+  open();
   toast('복사했어요. 하이클래스 알림장 쓰기에 붙여 넣으세요');
 };
+document.addEventListener('copy', e => {
+  if (!afterCopy || e.target !== afterCopy.el) return;
+  const {then} = afterCopy; afterCopy = null;
+  setTimeout(then, 0);   // 복사가 끝난 뒤에 창을 연다
+});
 $('siteBtns').onclick = e => {
   const id = e.target.id;
   if (id==='openSite') post('/api/open-site', {url:cur.site});
@@ -1473,27 +1604,51 @@ $('siteBtns').onclick = e => {
   if (id==='openPdf') window.open('/api/pdf/'+encodeURIComponent(cur.record_key), '_blank');
 };
 $('links').onclick = e => { const b=e.target.closest('button'); if (b) post('/api/open-site', {url:S.links[+b.dataset.l].url}); };
+let progressBusy = false, undoTimer = null;
+function showUndo(message, body){
+  clearTimeout(undoTimer);
+  $('undoMsg').textContent = message || '수업 완료를 기록했어요.';
+  $('undoBar').hidden = false;
+  undoTimer = setTimeout(() => $('undoBar').hidden = true, 8000);
+  $('undoBtn').onclick = async () => {
+    clearTimeout(undoTimer); $('undoBar').hidden = true;
+    const j = await post('/api/progress/undone', body);
+    if (j.offline) { showUndo(message, body); return; }   // 못 닿았으면 되돌리기 단추를 남겨 둔다
+    if (j.status !== 'success') return;
+    if (cur && cur.slot_id === body.slot_id && S.date === body.target_date) addMemo('sys', '진도 조정 되돌림', true);
+    setTimeout(load, 600);
+  };
+}
 document.querySelector('main').addEventListener('click', async e => {
   const p = e.target.closest('button')?.dataset.p; if (!p || !cur) return;
   if (!cur.record_key) { toast('진도표에서 불러온 수업이 아니라 진도를 바꿀 수 없어요 (진도 서버 확인)'); return; }
   const body = {subject:cur.subject, record_key:cur.record_key, slot_id:cur.slot_id, row_number:cur.row_number, bridge_row:cur.bridge_row, target_date:S.date};
   if (p==='push'){ const d = prompt(`${cur.subject} 이후 진도를 며칠 미룰까요?`, '7'); if (!d) return; body.days = +d; body.from_date = S.date; }
-  else if (!confirm({done:`${cur.subject} 「${cur.title}」을(를) 완료로 표시할까요?`, extend:`${cur.subject} 「${cur.title}」에 한 차시를 더 쓰고 뒤 진도를 밀까요?`}[p])) return;
-  const j = await post('/api/progress/'+p, body);
-  if (j.status==='success'){ addMemo('sys', `진도 조정: ${p}`, true); setTimeout(load, 600); }
-  else toast(j.message || '진도 조정에 실패했어요', 8000);
+  else if ((p==='extend' || !cur.slot_id) && !confirm({done:`${cur.subject} 「${cur.title}」을(를) 완료로 표시할까요?`, extend:`${cur.subject} 「${cur.title}」에 한 차시를 더 쓰고 뒤 진도를 밀까요?`}[p])) return;
+  if (progressBusy) return;
+  const undoable = p==='done' && !!body.slot_id;
+  progressBusy = true;
+  const j = await post('/api/progress/'+p, body, undoable);
+  if (j.status==='success'){
+    if (undoable) showUndo(j.message, body);
+    addMemo('sys', `진도 조정: ${p}`, true);
+    // 화면이 새 진도로 다시 뜰 때까지 잠가 둔다 — 그 사이에 또 누르면 같은 요청이 한 번 더 갔다
+    setTimeout(async () => { try { await load(); } finally { progressBusy = false; } }, 600);
+  }
+  else { progressBusy = false; if (!j.offline) toast(j.message || '진도 조정에 실패했어요', 8000); }
 });
 $('aiBtns').onclick = async e => {
   const b = e.target.closest('button'); if (!b || !cur) return;
   const site = S.ai_sites[+b.dataset.ai];
   const nb = /notebooklm/i.test(site.name);  // 지도서가 과목 노트북 소스로 올라가 있으니 파일은 모으지 않음
   b.disabled = true; toast(nb ? '질문을 만드는 중…' : '지도서 PDF를 모으는 중…', 8000);
-  const j = await post('/api/ask-prepare', {date:S.date, period:cur.period, subject:cur.subject, unit:cur.unit, lesson:cur.lesson, title:cur.title, record_key:cur.record_key, mode: nb ? 'notebooklm' : ''});
+  const j = await post('/api/ask-prepare', {date:S.date, period:cur.period, subject:cur.subject, unit:cur.unit, lesson:cur.lesson, title:cur.title, record_key:cur.record_key, mode: nb ? 'notebooklm' : ''}, true);   // 복사되기 전에 '복사했어요'가 뜨지 않게
   b.disabled = false;
-  if (j.status !== 'success') return;
-  await navigator.clipboard.writeText(j.prompt).catch(()=>{});
-  await post('/api/open-site', {url: j.url || site.url});
-  toast(j.message, 7000);
+  if (j.status !== 'success') { if (!j.offline) toast(j.message || '질문을 만들지 못했어요', 7000); return; }
+  const open = () => post('/api/open-site', {url: j.url || site.url});
+  if (!await copyText(j.prompt)) { $('aiCopy').value = j.prompt; $('aiCopy').hidden = false; copyBlocked($('aiCopy'), open); return; }
+  $('aiCopy').hidden = true; afterCopy = null;
+  if (!(await open()).offline) toast(j.message, 7000);
 };
 let catchItems = [];
 function renderCatchList(query = '') {
@@ -1549,13 +1704,11 @@ $('catchList').onclick = async e => {
   let j = {};
   try {
     j = await post('/api/progress/catch-up', {subject: cur.subject, record_key: it.record_key, slot_id: it.slot_id, target_date: S.date, target_period: cur.period, push_rest: $('catchPush').checked});
-  } catch (err) {
-    toast('수업 비서 서버에 연결하지 못했어요. 잠시 뒤 다시 해 주세요.', 8000);
   } finally {
     catchBusy = false; btns.forEach(x => x.disabled = false); $('catchList').style.opacity = '';
   }
   if (j.status === 'success') { addMemo('sys', `진도 맞춤: ${it.unit} ${name(it)}부터 — ${j.message || ''}`, true); $('catchBox').style.display = 'none'; setTimeout(load, 800); }
-  else toast(j.message || '진도 맞춤에 실패했어요', 10000);
+  else if (!j.offline) toast(j.message || '진도 맞춤에 실패했어요', 10000);
 };
 let catchBusy = false;
 let replaceSubjects = [], replaceItems = [];
@@ -1573,7 +1726,7 @@ function renderReplaceList(query = '') {
 }
 $('replaceBtn').onclick = async () => {
   if (!cur) return;
-  if (!cur.record_key || !cur.slot_id || cur.status !== 'planned') { toast('예정된 Supabase 교시에서만 과목을 바꿀 수 있어요.'); return; }
+  if (!cur.record_key || !cur.slot_id || cur.status !== 'planned') { toast('아직 안 한 수업에서만 과목을 바꿀 수 있어요.'); return; }
   $('replaceBox').style.display = 'block'; $('replaceList').innerHTML = '<div class="muted" style="padding:8px">과목을 불러오는 중…</div>';
   const j = await (await fetch('/api/subjects')).json().catch(() => ({items: []}));
   replaceSubjects = (j.items || []).filter(s => s && s !== cur.subject);
@@ -1601,7 +1754,7 @@ async function replaceWithLesson(it, newSubject) {
   if (!confirm(msg)) return;
   const j = await post('/api/progress/replace-subject', {subject: cur.subject, slot_id: cur.slot_id, target_record_key: it.record_key, target_date: S.date, target_period: cur.period});
   if (j.status === 'success') { addMemo('sys', `과목 변경: ${j.message}`, true); $('replaceBox').style.display = 'none'; setTimeout(load, 800); }
-  else toast(j.message || '과목 변경에 실패했어요', 10000);
+  else if (!j.offline) toast(j.message || '과목 변경에 실패했어요', 10000);
 }
 $('replaceList').onclick = async e => {
   const b = e.target.closest('button[data-key]'); if (!b || !cur) return;
@@ -1637,13 +1790,13 @@ async function startPrep(offset){
     $('prepTodayBtn').disabled=$('prepTomorrowBtn').disabled=true;
     if(!prepTimer) prepTimer=setInterval(prepPoll,4000);
     prepPoll();
-  } else toast(j.message||`${label} 수업 준비를 시작하지 못했어요`,8000);
+  } else if(!j.offline) toast(j.message||`${label} 수업 준비를 시작하지 못했어요`,8000);
 }
 $('prepTodayBtn').onclick=()=>startPrep(0);
 $('prepTomorrowBtn').onclick=()=>startPrep(1);
 fetch('/api/prepare-status').then(r => r.json()).then(st => { if (st.running && !prepTimer) { prepTimer = setInterval(prepPoll, 4000); prepPoll(); } }).catch(() => {});
 
-window.addEventListener('beforeunload', e => { if (rec){ e.preventDefault(); e.returnValue=''; } });
+window.addEventListener('beforeunload', e => { if (rec || leftRecs.length || saveFailed()){ e.preventDefault(); e.returnValue=''; } });
 
 setInterval(()=>{ const n=new Date(); $('clock').textContent=n.toTimeString().slice(0,5);
   tickHero();
@@ -1659,6 +1812,7 @@ load();
 <script>
 /* ── 교실 도구 묶음 UI 연결 ─────────────────────────── */
 (function () {
+  const toolNote = (id, text) => { const el = document.getElementById(id); el.textContent = text; el.hidden = !text; };
   /* 타이머 */
   let timerSec = 0, timerTotal = 0, timerTick = null;
   const disp = document.getElementById('timerDisplay');
@@ -1683,7 +1837,8 @@ load();
   document.getElementById('timerStart').onclick = function () {
     if (timerTick) { clearInterval(timerTick); timerTick = null; this.textContent = '시작'; return; }
     const parsed = timerParse(inp.value);
-    if (parsed === null || parsed <= 0) { alert('MM:SS 형식으로 입력하세요 (예: 5:00)'); return; }
+    if (parsed === null || parsed <= 0) { toolNote('timerNote', '분:초로 적어 주세요 (예: 5:00)'); return; }
+    toolNote('timerNote', '');
     timerSec = parsed; timerTotal = parsed;
     timerDraw();
     this.textContent = '일시정지';
@@ -1713,7 +1868,8 @@ load();
   }
   document.getElementById('pickBtn').onclick = function () {
     const { start, end } = getRange();
-    if (start > end) { alert('시작 번호가 끝 번호보다 클 수 없어요'); return; }
+    if (start > end) { toolNote('pickNote', '시작 번호가 끝 번호보다 클 수 없어요'); return; }
+    toolNote('pickNote', '');
     const n = pickNext(pickQueue, start, end);
     pickRes.textContent = String(n);
     const rem = pickQueue.length;
@@ -1736,9 +1892,10 @@ load();
     try {
       noiseStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     } catch (e) {
-      alert('마이크 권한이 필요해요: ' + e.message);
+      toolNote('noiseNote', '마이크를 켤 수 없어요 — 주소창 왼쪽에서 마이크를 허용한 뒤 다시 눌러 주세요');
       return;
     }
+    toolNote('noiseNote', '');
     noiseCtx = new (window.AudioContext || window.webkitAudioContext)();
     noiseAnalyser = noiseCtx.createAnalyser();
     noiseAnalyser.fftSize = 256;
@@ -1772,5 +1929,7 @@ load();
 <script src="/workspace_lounge.js"></script>
 <script src="/workspace_lesson_analysis.js"></script>
 <script src="/workspace.js"></script>
+<script src="/update.js"></script>
+<script src="/single.js"></script>
 </body>
 </html>

@@ -1,5 +1,7 @@
 """권한 요청 자동 허용 원인 기록 (ISSUE-157)."""
 
+import pytest
+
 import chrome_profiles as cp
 
 
@@ -68,3 +70,75 @@ def test_permission_foreground_window_not_deferred_by_recent_input(monkeypatch):
     assert scanner.try_allow(202, prompt) is not None and pressed == [202]
     assert scanner.try_allow(303, prompt) is None and pressed == [202]
     assert logs[-1][0] == "권한 요청 — 쓰는 중이라 미룸 (ISSUE-157)"
+
+
+# ISSUE-249: 12-25 새 문구 — '에서' 뒤 빈칸 없음, 커넥터 이름에 빈칸
+NEW249 = ("spreadsheet. 승인 필요 \ufffc Claude가 Google Sheets에서Append values to a spreadsheet을(를) 사용하려고 합니다 "
+          "\ufffc Privacy Policy 거부 항상 허용 한 번 허용 원치 않는 권한 요청 신고")
+
+
+def test_new_phrase_without_space_after_eseo_reads_multiword_connector():
+    assert cp.permission_prompt(NEW249) == ("Google Sheets", "Append values to a spreadsheet")
+    assert cp.permission_prompt("Claude가 Google Sheets에서 Append values을(를) 사용하려고") == ("Google Sheets", "Append values")
+
+
+def test_old_phrase_shapes_read_exactly_as_before():
+    assert cp.permission_prompt("Claude가 \ngitlab\n에서 \nList merge requests, 설명\n을(를) 사용하려고 합니다") == ("gitlab", "List merge requests")
+    assert cp.permission_prompt("Claude가 gitlab에서 List merge requests을(를) 사용하려고 합니다") == ("gitlab", "List merge requests")
+    assert cp.permission_prompt("Claude가 ‘ gitlab ’의  List commits, 설명  도구를 사용하려고 합니다") == ("gitlab", "List commits")
+    assert cp.permission_prompt("Claude wants to use Create branch from GitHub. Deny") == ("GitHub", "Create branch")
+    assert cp.permission_prompt("Claude가 이 세션에 저장소를 추가하려고 합니다 Owner changsu423 Repo my Access push") == (cp.REPO_ADD, "changsu423/my push")
+    assert cp.permission_prompt("Claude가 사용했습니다 — 답이 끝남") is None
+
+
+def _scanner(monkeypatch, level, buttons, chat="https://claude.ai/chat/x"):
+    logs, pressed = [], []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))
+    monkeypatch.setattr(cp.win32gui, "GetWindowText", lambda _hwnd: "172 - Claude")
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 172)
+    monkeypatch.setattr(cp, "is_foreground_window", lambda h: True)
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 60.0)
+    monkeypatch.setattr(cp, "auto_click_once", lambda h, names, **_kw: pressed.append(names[0]) or names[0])
+    monkeypatch.setattr(cp, "_CONFIRM_SIGNAL_LAST", {})
+    scanner = cp.TextScanner()
+    scanner.allow_level = level
+    scanner._allow_chat[172] = chat
+    monkeypatch.setattr(scanner, "_permission_allow_buttons", lambda _h: list(buttons))
+    return scanner, logs, pressed
+
+
+def test_new_phrase_is_allowed_and_leaves_confirm_signal_after_pressing(monkeypatch):
+    scanner, logs, pressed = _scanner(monkeypatch, "all", ["거부", "항상 허용", "한 번 허용"])
+    assert scanner.try_allow(172, NEW249) == ("always", "Google Sheets", "Append values to a spreadsheet")
+    assert pressed == ["항상 허용"]
+    assert any(t == "확인 신호 — 새 문구 권한 허용: Google Sheets · Append values to a spreadsheet (ISSUE-249)" for t, _ in logs)
+
+
+def test_unread_phrase_presses_only_when_level_all_and_deny_and_allow_buttons_and_request_words(monkeypatch):
+    text = "알 수 없는 새 문구 승인 필요 Claude가 뭔가를 사용하려고 합니다 거부 항상 허용 한 번 허용"
+    assert cp.permission_prompt(text) is None
+    scanner, logs, pressed = _scanner(monkeypatch, "all", ["거부", "항상 허용", "한 번 허용"])
+    assert scanner.try_allow(172, text) == ("always", "(문구 못 읽음)", "(모름)")
+    assert pressed == ["항상 허용"]
+    assert any("새 문구 권한 허용" in t for t, _ in logs)
+    # 항상 허용이 없으면 한 번 허용
+    scanner, logs, pressed = _scanner(monkeypatch, "all", ["거부", "한 번 허용"])
+    assert scanner.try_allow(172, text)[0] == "once" and pressed == ["한 번 허용"]
+
+
+@pytest.mark.parametrize("level", ["notify", "read"])
+def test_unread_phrase_not_pressed_unless_level_all(monkeypatch, level):
+    text = "승인 필요 Claude가 뭔가를 사용하려고 합니다 거부 항상 허용 한 번 허용"
+    scanner, logs, pressed = _scanner(monkeypatch, level, ["거부", "항상 허용", "한 번 허용"])
+    assert scanner.try_allow(172, text) is None and pressed == []
+    assert logs[-1][0] == "권한 요청 — 문구 못 읽음 (ISSUE-157)"
+    assert "거부" not in logs[-1][1][0].split("단추:")[1]
+
+
+def test_unread_phrase_not_pressed_when_only_words_in_body_or_deny_missing(monkeypatch):
+    scanner, logs, pressed = _scanner(monkeypatch, "all", ["항상 허용", "한 번 허용"])   # 거부 없음
+    assert scanner.try_allow(172, "승인 필요 Claude가 뭔가를 사용하려고 합니다") is None and pressed == []
+    scanner, logs, pressed = _scanner(monkeypatch, "all", ["거부", "항상 허용"])   # 문구에 요청 낱말 없음(본문에 단추 이름만)
+    assert scanner.try_allow(172, "대화 본문에 거부 항상 허용 이라는 낱말만 있음, 권한 이야기") is None and pressed == []
+    scanner, logs, pressed = _scanner(monkeypatch, "all", ["거부", "모든 쿠키 허용"])   # 허용 단추가 쿠키 것
+    assert scanner.try_allow(172, "승인 필요 사용하려고 합니다") is None and pressed == []

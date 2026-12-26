@@ -334,7 +334,7 @@ def test_probe_reads_header_length_or_reads_to_the_end():
 
 
 @pytest.mark.parametrize("answer, expected", [(([{"period": 2}, {"period": 4}, {"period": None}], "진도표"), 4),
-                                              (([], "Supabase 연결 오류"), None)])
+                                              (([], "진도표 연결 오류"), None)])
 def test_last_period_comes_from_the_schedule(monkeypatch, answer, expected):
     import assistant_server
 

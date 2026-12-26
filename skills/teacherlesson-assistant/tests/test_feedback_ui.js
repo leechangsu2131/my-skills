@@ -124,6 +124,17 @@ t('목록에 글자 단축키와 지금 쓰는 키가 함께 보임', () => {
   const all = shown.join('\n');
   for (const word of ['📣 신고·제안', 'PageUp', '+  −', 'Enter', 'Esc']) assert.ok(all.includes(word), word);
 });
+t('두 번째 Shift 가 repeat: true 로 와도 열림 (윈도우 진짜 키보드, ISSUE-063)', () => {
+  for (const [a, b] of [['ShiftLeft', 'ShiftRight'], ['ShiftRight', 'ShiftLeft']]) {
+    const h = makeBrowserShortcutHarness();
+    h.press({ code: a, shiftKey: true });
+    h.press({ code: a, shiftKey: true, repeat: true });   // 하나만 꾹 누르면 안 열림
+    assert.strictEqual(h.menu().open, false);
+    h.press({ code: b, shiftKey: true, repeat: true });
+    assert.strictEqual(h.menu().open, true);
+  }
+});
+
 t('한쪽 Shift 의 뗌이 빠져도 다음에 Shift 하나로는 안 열림 (윈도우)', () => {
   for (const [lost, sent] of [['ShiftLeft', 'ShiftRight'], ['ShiftRight', 'ShiftLeft']]) {
     const h = makeBrowserShortcutHarness();

@@ -1,4 +1,5 @@
 import ctypes
+import re
 import statistics
 import threading
 import time
@@ -111,6 +112,130 @@ def test_window_list_fast_while_thread_busy():
         stop.set()
         worker.join(timeout=2)
         assert not worker.is_alive()
+
+
+def test_monitor_slow_stage_name_and_thread_time_are_logged(monkeypatch):
+    from types import SimpleNamespace
+
+    rows = []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: rows.append((title, lines)))
+    mgr = SimpleNamespace(
+        sync_windows=lambda *_args: None, _request_window_titles=lambda: None,
+        capture_some=lambda *_args: None, refresh_work=lambda *_args: None,
+        check_pauses=lambda *_args: sum(i * i for i in range(1_200_000)),
+        hands_busy=lambda: False, auto_close_paused=lambda *_args: None,
+        step_one_by_one=lambda *_args: None, update_pause_summary=lambda *_args: None,
+        track_reply_seen=lambda: None, update_minimized=lambda: None, update_render_hint=lambda: None,
+        check_restore_bubbles=lambda *_args: None, _auto_report_new_failures=lambda *_args: None,
+        log_state=lambda *_args: None, pending_continue={}, windows={}, dashboard=None,
+        idle_spin=SimpleNamespace(value=lambda: 60), _dashboard_at=0.0,
+        _window_title_refreshing=False, scanner=None, _window_touched_at={},
+    )
+    cp.Manager.monitor(mgr)
+    line = next(lines[0] for title, lines in rows if title == "monitor 단계")
+    assert "오래 걸린 것: check_pauses" in line
+    assert "일한 시간" in line
+
+
+def _monitor_stub(**over):
+    from types import SimpleNamespace
+
+    base = dict(
+        sync_windows=lambda *_args: None, _request_window_titles=lambda: None,
+        capture_some=lambda *_args: None, refresh_work=lambda *_args: None,
+        check_pauses=lambda *_args: None,
+        hands_busy=lambda: False, auto_close_paused=lambda *_args: None,
+        step_one_by_one=lambda *_args: None, update_pause_summary=lambda *_args: None,
+        track_reply_seen=lambda: None, update_minimized=lambda: None, update_render_hint=lambda: None,
+        check_restore_bubbles=lambda *_args: None, _auto_report_new_failures=lambda *_args: None,
+        log_state=lambda *_args: None, pending_continue={}, windows={}, dashboard=None,
+        idle_spin=SimpleNamespace(value=lambda: 60), _dashboard_at=0.0,
+        _window_title_refreshing=False, scanner=None, _window_touched_at={},
+    )
+    base.update(over)
+    return SimpleNamespace(**base)
+
+
+def test_monitor_slow_line_skips_outer_stage_when_inner_stage_is_known(monkeypatch):
+    from types import SimpleNamespace
+    import queue
+
+    rows = []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: rows.append((title, lines)))
+    monkeypatch.setattr(cp, "UI_SLOW_MS", 0.0)
+
+    def slow_state():
+        mgr._dashboard_state_parts = [("그룹·카드", 30.0, 30.0), ("할 일", 1.0, 1.0)]
+        time.sleep(0.04)
+        return {}
+
+    def set_state(_state):
+        dash._last_state_parts = ((20.0, 20.0), (0.1, 0.1))
+
+    dash = SimpleNamespace(running=True, actions=queue.Queue(), set_state=set_state,
+                           set_chats=lambda _chats: setattr(dash, "_last_chats_parts", ((0.1, 0.1), (0.1, 0.1))))
+    mgr = _monitor_stub(dashboard=dash, dashboard_state=slow_state, dashboard_chats=lambda: {})
+    cp.Manager.monitor(mgr)
+    line = next(lines[0] for title, lines in rows if title == "monitor 단계")
+    assert "오래 걸린 것:" in line and "나머지 안" not in line
+    assert "dashboard_state.그룹·카드" in line
+    assert not re.search(r"(?<![\w.])dashboard_state \d", line)
+    assert not re.search(r"(?<![\w.])dashboard\.set_state \d", line)
+
+
+def test_real_manager_ticks_with_dashboard_on(qapp, tmp_path, monkeypatch):
+    """대역 값만 넣은 시험이 놓친 것: 진짜 dashboard_state 가 남긴 단계를 진짜 monitor 가 읽는다(12-26 매 바퀴 멈춤)."""
+    from types import SimpleNamespace
+    import queue
+    import dashboard
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    got = []
+    try:
+        real = dashboard.DashboardServer.__new__(dashboard.DashboardServer)
+        real._lock = threading.Lock()
+        mgr.dashboard = SimpleNamespace(running=True, actions=queue.Queue(), stop=lambda: None,
+                                        set_state=lambda s: (dashboard.DashboardServer.set_state(real, s), got.append("state")),
+                                        set_chats=lambda c: (dashboard.DashboardServer.set_chats(real, c), got.append("chats")))
+        mgr._dashboard_at, mgr._state_cache = 0.0, None
+        rows = []
+        monkeypatch.setattr(cp, "UI_SLOW_MS", 0.0)
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: rows.append((title, lines)))
+        mgr.monitor()
+        assert got == ["state", "chats"]
+        assert mgr._dashboard_state_parts and all(len(row) == 3 for row in mgr._dashboard_state_parts)
+        assert any(title == "monitor 단계" for title, _ in rows)
+    finally:
+        mgr.dashboard = None
+        mgr.close()
+
+
+def test_monitor_does_not_reuse_last_dashboard_state_parts_when_state_is_remembered(monkeypatch):
+    from types import SimpleNamespace
+    import queue
+
+    rows = []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: rows.append((title, lines)))
+    monkeypatch.setattr(cp, "UI_SLOW_MS", 0.0)
+    dash = SimpleNamespace(running=True, actions=queue.Queue(), set_state=lambda _s: None, set_chats=lambda _c: None)
+    mgr = _monitor_stub(dashboard=dash, dashboard_state=lambda: {}, dashboard_chats=lambda: {},
+                        _dashboard_state_parts=[("그룹·카드", 999.0, 999.0)])
+    cp.Manager.monitor(mgr)
+    line = next(lines[0] for title, lines in rows if title == "monitor 단계")
+    assert "그룹·카드" not in line
+
+
+def test_monitor_stage_timing_costs_under_point_two_ms_per_tick(monkeypatch):
+    monkeypatch.setattr(cp, "UI_SLOW_MS", 10_000.0)
+    mgr = _monitor_stub()
+    cp.Manager.monitor(mgr)   # 처음 한 번은 통계 칸 만들기라 뺀다
+    ticks = []
+    for _ in range(200):
+        started = time.perf_counter()
+        cp.Manager.monitor(mgr)
+        ticks.append((time.perf_counter() - started) * 1000.0)
+    # 빈 단계로 재면 monitor 자체 몸값 전부가 잰 비용 위쪽 한계다. 평균은 PC 가 바쁘면 흔들려 가장 빠른 바퀴로 본다
+    assert min(ticks) < 0.2, min(ticks)
 
 
 def test_restart_blocker_does_not_compile_on_ui_thread(qapp, tmp_path, monkeypatch):

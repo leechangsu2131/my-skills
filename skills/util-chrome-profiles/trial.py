@@ -60,6 +60,11 @@ def todo_items(full: str, todos=()) -> tuple[str, ...]:
     return tuple(out[:MAX_ITEMS])
 
 
+def private(text: str) -> bool:
+    """학생 기록·나이스처럼 여기 둘 글인가 — 다른 그룹에 넘기기 단추도 이것으로 숨긴다(ISSUE-251)."""
+    return bool(_KEEP_RE.search(str(text or "")))
+
+
 def build_prompt(items, full: str, repo: Path | str, group: str, who: str) -> str:
     python = Path(sys.executable).with_name("python.exe")   # 그냥 python 은 다른 가상 환경이라 도구가 안 돌았다(12-25 실제 시험)
     foreman = f'& "{python}" -X utf8 "{FOREMAN}"'

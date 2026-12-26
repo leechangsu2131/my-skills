@@ -3,6 +3,7 @@ import copy
 import http.client
 import json
 import re
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -459,9 +460,12 @@ def test_auto_report_once_per_day(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(mgr, "make_problem_report", _sync_make)
     logs.clear()
 
+    days_file = cp.state_log.state_dir() / "auto_report_days.json"
     try:
         day1 = datetime(2026, 12, 23, 9, 0, 0)
         fw.note("소진으로 연 창 이어서 못 함", ["187 (u@e.com) — 오류"], now=day1.timestamp())
+        assert mgr._auto_report_new_failures(day1) == []   # 첫 바퀴는 적어 둔 날짜를 뒤에서 읽기만(ISSUE-252)
+        mgr._auto_report_days_loaded((True, None, None, 0.0))   # 화면을 돌리면 매니저의 다른 일까지 끼어들어 직접 넘긴다
         assert mgr._auto_report_new_failures(day1) == ["자동: 이어서 187"]
         assert calls == [("자동: 이어서 187", False, True)]
         # 조용히 저장: 풍선·상태줄·현황판 알림·ISSUE-151 확인 신호 없음
@@ -484,7 +488,11 @@ def test_auto_report_once_per_day(qapp, tmp_path, monkeypatch):
         assert len(calls) == 1
 
         # 매니저가 다시 켜져도(메모리 비움) 하루 한 번
-        del mgr._auto_report_days
+        for _ in range(500):   # 날짜 쓰기도 뒤에서 — 파일에 적힌 뒤 다시 켠 것처럼
+            if days_file.exists():
+                break
+            time.sleep(0.01)
+        mgr._auto_report_days_loaded((True, cp.config_merge.read_json(days_file), None, 0.0))
         mgr._seen_active_failure_ids = set()
         assert mgr._auto_report_new_failures(t1b) == []
         assert len(calls) == 1

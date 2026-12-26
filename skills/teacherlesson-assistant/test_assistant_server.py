@@ -326,6 +326,36 @@ class RaiseWindowTest(unittest.TestCase):
         self.assertEqual(u.calls[1], ("ShowWindow", 42, 9))
 
 
+class AppWindowTest(unittest.TestCase):
+    """창은 다시 쓰기(ISSUE-064): 어느 창을 쓰나. 진짜 창은 읽기만 한다."""
+    def test_pick_only_the_app_window(self):
+        chrome, title = app.CHROME_WINDOW_CLASS, "수업 비서"
+        others = [(1, "ConsoleWindowClass", "수업 비서 서버", "cmd.exe"), (2, chrome, "수업 비서 - Chrome", "chrome.exe"),
+                  (3, chrome, title, "msedge.exe"), (4, "ConsoleWindowClass", title, "chrome.exe")]
+        self.assertEqual(app.app_title(), title)
+        self.assertIsNone(app.pick_app_window(others, title))
+        self.assertEqual(app.pick_app_window(others + [(5, chrome, title, "Chrome.exe"), (6, chrome, title, "chrome.exe")], title), 5)
+
+    @unittest.skipUnless(app.os.name == "nt", "윈도우에서만")
+    def test_reading_real_windows_does_not_fail(self):
+        import ctypes
+        api = app._win_api()
+        handles = app.chrome_windows_in_order(api)
+        if not handles:
+            self.skipTest("열린 Chrome 창 없음")
+        text = ctypes.create_unicode_buffer(256)
+        api.GetWindowTextW(ctypes.wintypes.HWND(handles[0]), text, 256)
+        with mock.patch.object(app, "app_title", return_value=text.value):
+            self.assertIn(app.app_window(api), [None, *handles])
+
+    def test_existing_window_is_raised_instead_of_opening(self):
+        with mock.patch.object(app, "_is_windows", return_value=True), mock.patch.object(app, "_win_api", return_value=object()), \
+                mock.patch.object(app, "app_window", return_value=7), mock.patch.object(app, "raise_window") as raised, \
+                mock.patch.object(app.subprocess, "Popen") as popen:
+            app.open_window("http://127.0.0.1:1/", "left", {})
+        self.assertEqual((raised.call_args.args[1], popen.called), (7, False))
+
+
 class OpenWindowTest(unittest.TestCase):
     """open_window 가 새 창을 앞으로 올리는 일을 시작하되, 실패해도 창 열기는 그대로 성공해야 한다."""
     def setUp(self):

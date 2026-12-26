@@ -3,8 +3,10 @@
     android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp">
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/parent_title" android:textSize="24sp" android:textStyle="bold" />
     <TextView android:id="@+id/summary" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingVertical="8dp" android:textSize="16sp" />
+    <ProgressBar android:id="@+id/progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="wrap_content" />
     <Button android:id="@+id/pickFolder" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/pick_folder" />
     <Button android:id="@+id/flipCamera" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/flip_camera" />
     <EditText android:id="@+id/search" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/search_hint" android:inputType="text" android:importantForAutofill="no" />
+    <Button android:id="@+id/toggleNotBooks" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone" />
     <ListView android:id="@+id/books" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
 </LinearLayout>

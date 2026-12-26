@@ -165,7 +165,7 @@ def test_monitor_slow_line_skips_outer_stage_when_inner_stage_is_known(monkeypat
     monkeypatch.setattr(cp, "UI_SLOW_MS", 0.0)
 
     def slow_state():
-        mgr._dashboard_state_parts = [("그룹·카드", (30.0, 30.0)), ("할 일", (1.0, 1.0))]
+        mgr._dashboard_state_parts = [("그룹·카드", 30.0, 30.0), ("할 일", 1.0, 1.0)]
         time.sleep(0.04)
         return {}
 
@@ -183,6 +183,33 @@ def test_monitor_slow_line_skips_outer_stage_when_inner_stage_is_known(monkeypat
     assert not re.search(r"(?<![\w.])dashboard\.set_state \d", line)
 
 
+def test_real_manager_ticks_with_dashboard_on(qapp, tmp_path, monkeypatch):
+    """대역 값만 넣은 시험이 놓친 것: 진짜 dashboard_state 가 남긴 단계를 진짜 monitor 가 읽는다(12-26 매 바퀴 멈춤)."""
+    from types import SimpleNamespace
+    import queue
+    import dashboard
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    got = []
+    try:
+        real = dashboard.DashboardServer.__new__(dashboard.DashboardServer)
+        real._lock = threading.Lock()
+        mgr.dashboard = SimpleNamespace(running=True, actions=queue.Queue(), stop=lambda: None,
+                                        set_state=lambda s: (dashboard.DashboardServer.set_state(real, s), got.append("state")),
+                                        set_chats=lambda c: (dashboard.DashboardServer.set_chats(real, c), got.append("chats")))
+        mgr._dashboard_at, mgr._state_cache = 0.0, None
+        rows = []
+        monkeypatch.setattr(cp, "UI_SLOW_MS", 0.0)
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: rows.append((title, lines)))
+        mgr.monitor()
+        assert got == ["state", "chats"]
+        assert mgr._dashboard_state_parts and all(len(row) == 3 for row in mgr._dashboard_state_parts)
+        assert any(title == "monitor 단계" for title, _ in rows)
+    finally:
+        mgr.dashboard = None
+        mgr.close()
+
+
 def test_monitor_does_not_reuse_last_dashboard_state_parts_when_state_is_remembered(monkeypatch):
     from types import SimpleNamespace
     import queue
@@ -192,7 +219,7 @@ def test_monitor_does_not_reuse_last_dashboard_state_parts_when_state_is_remembe
     monkeypatch.setattr(cp, "UI_SLOW_MS", 0.0)
     dash = SimpleNamespace(running=True, actions=queue.Queue(), set_state=lambda _s: None, set_chats=lambda _c: None)
     mgr = _monitor_stub(dashboard=dash, dashboard_state=lambda: {}, dashboard_chats=lambda: {},
-                        _dashboard_state_parts=[("그룹·카드", (999.0, 999.0))])
+                        _dashboard_state_parts=[("그룹·카드", 999.0, 999.0)])
     cp.Manager.monitor(mgr)
     line = next(lines[0] for title, lines in rows if title == "monitor 단계")
     assert "그룹·카드" not in line

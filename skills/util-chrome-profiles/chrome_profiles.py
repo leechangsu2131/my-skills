@@ -11092,7 +11092,7 @@ class Manager(QMainWindow):
                 self._dashboard_state_parts = ()   # 기억해 둔 결과를 돌려준 바퀴에 지난번 값이 남지 않게
                 state = measured("dashboard_state", self.dashboard_state)
                 dash_parts[1] = (time.perf_counter() - part_started) * 1000.0
-                for name, pair in getattr(self, "_dashboard_state_parts", ()):
+                for name, *pair in getattr(self, "_dashboard_state_parts", ()):   # (이름, 걸린 시간, 일한 시간)
                     stages.append((f"dashboard_state.{name}", *pair))
                     covered.add("dashboard_state")
                 part_started = time.perf_counter()

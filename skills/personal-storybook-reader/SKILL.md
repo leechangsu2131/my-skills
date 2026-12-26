@@ -65,9 +65,4 @@ C:\Python313\python.exe skills/personal-storybook-reader/reader.py evaluate --se
 - 녹음·사진은 우리 집에서만 쓴다. 바깥 서비스(클라우드 TTS 등)에 가족 목소리·아기 사진을 올릴지는 쓰기 전에 선생님께 묻는다.
 
 ## 고칠 때
-- 설계·판단 근거는 [references/design.md](references/design.md), 경위·할 일은 [ISSUES.md](ISSUES.md).
-- 표지 인식이 틀리면: `check` 로 다른 책 표지가 붙었는지부터 본다. 엉뚱한 책을 트는 것이 '모름'보다 나쁘므로 문턱을 낮춰 맞힘을 올리지 않는다 (→ ISSUE-002).
-- 인식 방법을 바꾸면 `FEATURE_VERSION` 을 올리고 `evaluate` 를 처음 쓰는 씨앗으로 돌린다. 가짜 사진에 원근과 표지 위 가림이 없으면 숫자를 믿지 않는다 (→ ISSUE-002).
-- 책 이름 규칙·문턱은 `reader.py` 와 앱 `android/core` 두 곳에 있다. 한쪽을 고치면 다른 쪽도.
-- 시험 표지에는 폰 사진처럼 큰 것(긴 쪽 1000 초과)도 넣는다 (→ ISSUE-008).
-- 책이 아닌 녹음이 섞이거나 빠지면 `data_dir()/books_override.json` 의 `exclude`·`include`.
+막힌 모습별 할 일·시험하는 법은 [KNOWHOW.md](KNOWHOW.md) 부터. 경위·할 일은 [ISSUES.md](ISSUES.md).

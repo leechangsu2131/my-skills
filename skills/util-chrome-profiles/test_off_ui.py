@@ -158,7 +158,8 @@ def test_assign_keeps_screen_alive_and_result_is_ready(monkeypatch, mgr):
     timer.stop()
     assert mgr._last_assign_ok is True and mgr.pending_assign[1]["title"] == "제목"
     assert len(state_ticks) >= 20 and state["clip"] == "선생님 것" and state["front"] == 9
-    assert signals and signals[0][0] == 244 and "맡기는 동안 화면 안 멈춤" in signals[0][1]
+    ours = [text for no, text in signals if no == 244]   # 그 사이 다른 신호(모아 저장 201)가 먼저 올 수 있다
+    assert ours and "맡기는 동안 화면 안 멈춤" in ours[0]
 
 
 def test_second_window_waits_while_first_is_typing(monkeypatch, mgr):

@@ -37,3 +37,26 @@ def test_answers_skip_blank_and_already_moved(vault):
         "## 한 편\n- 내 답:\n- 내 답(말로 해도 됨):\n### 가\n- 내 답 (2026-12-25): 비중을 줄이겠다\n"
         "### 나\n- 내 답: 벌써 옮김 (→ 투자 사고 노트 G)\n", encoding="utf-8")
     assert v.waiting_answers(vault) == [("영상", "가", "비중을 줄이겠다")]
+
+
+HEAD = "| " + " | ".join(v.COLUMNS) + " |\n|" + "---|" * 9 + "\n"
+NOTE = {"책": "1. 무조건 **분할**로 산다\n2. 거래량이 터지면 본다\n"}
+DOC = {"docs/a.md": "사전 계획된 분할만 한다. 손절은 적어 둔다"}
+
+
+def test_check_passes_when_both_quotes_are_real():
+    row = "| 1 | [[책]] | 무조건 분할로 산다 | 책 | docs/a.md | 사전 계획된 분할만 한다 | 일부만 |  | 계획이 빠짐 |"
+    assert v.check_table(HEAD + row, NOTE, DOC) == ([], [], 1)
+
+
+def test_check_catches_made_up_quotes_and_lazy_none():
+    rows = ("| 1 | [[책]] | 무조건 한 번에 산다 | 책 | docs/a.md | 없는 글을 적음 | 이미 있음 |  | 같음 |\n"
+            "| 2 | [[책]] | 거래량이 터지면 본다 | 책 |  |  | 없음 | 거래량 | 없음 |")
+    bad, _, n = v.check_table(HEAD + rows, NOTE, DOC)
+    assert n == 2 and len(bad) == 3
+
+
+def test_check_points_to_hits_and_missing_lines():
+    row = "| 2 | [[책]] | 거래량이 터지면 본다 | 책 |  |  | 없음 | 거래량, 급등, 손절 | 없음 |"
+    bad, look, _ = v.check_table(HEAD + row, NOTE, DOC, cover=NOTE["책"])
+    assert not bad and len(look) == 2 and "손절" in look[0] and "분할" in look[1]

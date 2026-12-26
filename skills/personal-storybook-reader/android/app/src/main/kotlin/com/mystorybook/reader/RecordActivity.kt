@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.doAfterTextChanged
+import com.mystorybook.reader.core.PageMarks
 import com.mystorybook.reader.core.RecordingSession
 import com.mystorybook.reader.core.Titles
 import com.mystorybook.reader.databinding.ActivityRecordBinding
@@ -30,6 +31,8 @@ class RecordActivity : AppCompatActivity() {
     private var recorder: MediaRecorder? = null
     private var startedAt = 0L
     private var accumulated = 0L
+    /** [넘김]을 누른 때. 쉰 시간을 뺀 녹음 파일 속 시각. */
+    private val taps = mutableListOf<Long>()
     private var player: MediaPlayer? = null
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) startRecording() else Toast.makeText(this, R.string.record_permission, Toast.LENGTH_LONG).show() }
 
@@ -43,8 +46,9 @@ class RecordActivity : AppCompatActivity() {
         ui.pause.setOnClickListener { pauseRecording(); session.pause(); draw() }
         ui.resume.setOnClickListener { resumeRecording() }
         ui.finish.setOnClickListener { finishRecording() }
+        ui.turn.setOnClickListener { if (session.state == RecordingSession.State.RECORDING) { taps += accumulated + SystemClock.elapsedRealtime() - startedAt; draw() } }
         ui.preview.setOnClickListener { session.preview(); preview(); draw() }
-        ui.retake.setOnClickListener { stopPlayer(); temp.delete(); accumulated = 0; session.retake(); draw() }
+        ui.retake.setOnClickListener { stopPlayer(); temp.delete(); accumulated = 0; taps.clear(); session.retake(); draw() }
         ui.save.setOnClickListener { save() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -66,7 +70,7 @@ class RecordActivity : AppCompatActivity() {
     override fun onDestroy() { stopRecorder(); super.onDestroy() }
 
     private fun startRecording() {
-        temp.delete(); accumulated = 0
+        temp.delete(); accumulated = 0; taps.clear()
         try {
             val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
             r.setAudioSource(MediaRecorder.AudioSource.MIC); r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
@@ -141,8 +145,14 @@ class RecordActivity : AppCompatActivity() {
 
     private fun keep(library: Library, title: String) {
         val seconds = session.seconds
+        val pressed = taps.toList()
         thread(name = "save-recording") {
-            val error = try { library.saveRecording(title, temp); null } catch (e: Exception) { e }
+            var marksFailed = false
+            val error = try {
+                val saved = library.saveRecording(title, temp)
+                marksFailed = !saveMarks(title, saved, pressed)
+                null
+            } catch (e: Exception) { e }
             val covered = library.covers.coverOf(title) != null
             runOnUiThread {
                 ui.save.isEnabled = true
@@ -153,12 +163,26 @@ class RecordActivity : AppCompatActivity() {
                 }
                 android.util.Log.i(TAG, "녹음 저장: $title · ${seconds}초")
                 temp.delete(); session.saved()
-                Toast.makeText(this, R.string.record_saved, Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, if (marksFailed) R.string.mark_save_failed else R.string.record_saved, Toast.LENGTH_SHORT).show()
                 if (!covered) startActivity(Intent(this, RegisterActivity::class.java).putExtra("title", title))
                 finish()
             }
         }
     }
+
+    /** 새 녹음의 표시를 적는다. 옛 녹음의 표시는 버린다. 실패해도 녹음은 남는다. */
+    private fun saveMarks(title: String, audio: File, pressed: List<Long>): Boolean = try {
+        val store = markStore()
+        store.delete(audio.name)
+        if (pressed.isNotEmpty()) {
+            val meter = MediaPlayer()
+            val duration = try { meter.setDataSource(audio.path); meter.prepare(); meter.duration.toLong() } finally { meter.release() }
+            val marks = PageMarks.fromTaps(pressed, duration)
+            store.save(audio.name, marks)
+            android.util.Log.i(TAG, "넘김 표시 저장: $title · ${marks.times.size}개")
+        }
+        true
+    } catch (e: Exception) { android.util.Log.w(TAG, "넘김 표시 저장 실패: $title", e); false }
 
     private fun draw() {
         val state = session.state
@@ -170,6 +194,8 @@ class RecordActivity : AppCompatActivity() {
         ui.preview.visibility = if (RecordingSession.Button.PREVIEW in session.buttons) View.VISIBLE else View.GONE
         ui.retake.visibility = if (RecordingSession.Button.RETAKE in session.buttons) View.VISIBLE else View.GONE
         ui.save.visibility = if (RecordingSession.Button.SAVE in session.buttons) View.VISIBLE else View.GONE
+        ui.turn.visibility = if (state == RecordingSession.State.RECORDING) View.VISIBLE else View.GONE
+        ui.turn.text = if (taps.isEmpty()) getString(R.string.mark_turn) else getString(R.string.mark_turn_count, taps.size)
         ui.title.isEnabled = state == RecordingSession.State.EMPTY || state == RecordingSession.State.READY
         ui.time.text = clock(if (state == RecordingSession.State.RECORDING) (accumulated + SystemClock.elapsedRealtime() - startedAt) / 1000 else accumulated / 1000)
     }

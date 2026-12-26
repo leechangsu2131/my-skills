@@ -14,6 +14,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.mystorybook.reader.core.Action
 import com.mystorybook.reader.core.Catalog
 import com.mystorybook.reader.core.CoverMatcher
+import com.mystorybook.reader.core.PageCue
 import com.mystorybook.reader.core.ReaderSession
 import com.mystorybook.reader.core.ReadingPlaces
 import com.mystorybook.reader.databinding.ActivityMainBinding
@@ -29,6 +30,21 @@ class MainActivity : AppCompatActivity() {
     private val session = ReaderSession()
     /** 소리를 틀고 있는 책. */
     private var reading: String? = null
+    /** 읽는 책의 넘김 표시. 표시가 없는 책은 null. */
+    private var cue: PageCue? = null
+    private val chime = PageChime()
+    private val watch = object : Runnable {
+        override fun run() {
+            val title = reading ?: return
+            if (session.state != ReaderSession.State.PLAYING) return
+            val spot = narrator.spot ?: return
+            if (cue?.reached(spot.positionMs) == true) {
+                chime.ring()
+                Log.i(TAG, "넘김 소리: $title · ${spot.positionMs / 1000}초")
+            }
+            ui.root.postDelayed(this, 100)
+        }
+    }
     private var camera: CameraFeed? = null
     private var catalog: Catalog? = null
     @Volatile private var matcher: CoverMatcher? = null
@@ -76,6 +92,8 @@ class MainActivity : AppCompatActivity() {
         leave(); narrator.stop(); session.reset()
     }
 
+    override fun onDestroy() { chime.release(); super.onDestroy() }
+
     private fun cameraAllowed() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     private fun startCamera() {
@@ -109,14 +127,25 @@ class MainActivity : AppCompatActivity() {
                 leave()
                 var from = 0L
                 val started = book != null && narrator.play(book, { length -> places.startAt(book.title, length, System.currentTimeMillis()).also { from = it } }) { finished() }
-                if (started) reading = action.title
+                cue = null
+                if (started && book != null) {
+                    reading = action.title
+                    val marks = narrator.spot?.let { markStore().load(book.audio.name, it.durationMs) }
+                    cue = marks?.let { PageCue(it.times).apply { start(from) } }
+                    listen()
+                }
                 Log.i(TAG, "읽기: ${action.title} · ${if (started) "시작 ${from / 1000}초" else "소리 없음"}")
                 if (!started) { narrator.stop(); session.reset(); show(); ui.hint.setText(R.string.cannot_play); return }
             }
             Action.Pause -> { narrator.pause(); remember() }
-            Action.Resume -> narrator.resume()
+            Action.Resume -> { narrator.resume(); listen() }
         }
         show()
+    }
+
+    private fun listen() {
+        ui.root.removeCallbacks(watch)
+        if (cue != null) ui.root.post(watch)
     }
 
     private fun finished() {

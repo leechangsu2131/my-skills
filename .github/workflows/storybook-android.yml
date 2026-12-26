@@ -1,0 +1,40 @@
+# 노트9 그림책 리더 앱 자동 검사 (T143).
+# skills/personal-storybook-reader/android/ 가 바뀐 PR·main 푸시에서만 돈다.
+# 비밀값을 쓰지 않고, 만든 설치 파일(APK)은 어디에도 올리지 않는다(결과물 올리기·빌드 캐시 저장 없음).
+name: storybook-android
+
+on:
+  pull_request:
+    paths:
+      - "skills/personal-storybook-reader/android/**"
+  push:
+    branches: [main]
+    paths:
+      - "skills/personal-storybook-reader/android/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: storybook-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest # 안드로이드 SDK(ANDROID_HOME)가 미리 깔려 있음
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: skills/personal-storybook-reader/android
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: core 시험
+        run: ./gradlew :core:test --console=plain
+      - name: 앱 빌드와 lint (NewApi 는 오류)
+        run: ./gradlew :app:assembleDebug :app:lintDebug --console=plain

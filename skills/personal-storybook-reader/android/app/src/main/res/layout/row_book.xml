@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:minHeight="72dp" android:paddingVertical="4dp">
+    <FrameLayout android:layout_width="48dp" android:layout_height="64dp">
+        <TextView android:id="@+id/noCover" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:text="📷" android:textSize="22sp" android:importantForAccessibility="no" />
+        <ImageView android:id="@+id/thumb" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:importantForAccessibility="no" />
+    </FrameLayout>
+    <TextView android:id="@+id/name" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingHorizontal="12dp" android:textSize="18sp" />
+    <!-- focusable=false: 줄 안의 단추가 초점을 가지면 줄 자체가 눌리지 않는다. -->
+    <Button android:id="@+id/action" android:layout_width="wrap_content" android:layout_height="wrap_content" android:focusable="false" android:textSize="14sp" />
+</LinearLayout>

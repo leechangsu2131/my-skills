@@ -15,6 +15,7 @@ import com.mystorybook.reader.core.Action
 import com.mystorybook.reader.core.Catalog
 import com.mystorybook.reader.core.CoverMatcher
 import com.mystorybook.reader.core.ReaderSession
+import com.mystorybook.reader.core.ReadingPlaces
 import com.mystorybook.reader.databinding.ActivityMainBinding
 import org.opencv.android.OpenCVLoader
 import kotlin.concurrent.thread
@@ -24,7 +25,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ui: ActivityMainBinding
     private lateinit var library: Library
     private lateinit var narrator: Narrator
+    private lateinit var places: ReadingPlaces
     private val session = ReaderSession()
+    /** 소리를 틀고 있는 책. */
+    private var reading: String? = null
     private var camera: CameraFeed? = null
     private var catalog: Catalog? = null
     @Volatile private var matcher: CoverMatcher? = null
@@ -39,6 +43,7 @@ class MainActivity : AppCompatActivity() {
         ui = ActivityMainBinding.inflate(layoutInflater).also { setContentView(it.root) }
         library = Library(this)
         narrator = RecordingNarrator(this)
+        places = ReadingPlaces(library.places)
         ui.screen.setOnClickListener {
             if (!cameraAllowed()) askCamera.launch(Manifest.permission.CAMERA) else session.onTap()?.let(::run)
             show()
@@ -61,7 +66,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         camera?.stop(); camera = null
-        narrator.stop(); session.reset()
+        leave(); narrator.stop(); session.reset()
     }
 
     private fun cameraAllowed() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -94,15 +99,34 @@ class MainActivity : AppCompatActivity() {
         when (action) {
             is Action.Play -> {
                 val book = catalog?.find(action.title)
-                val started = book != null && narrator.play(book) { session.onFinished(); show() }
-                Log.i(TAG, "읽기: ${action.title} · ${if (started) "시작" else "소리 없음"}")
+                leave()
+                var from = 0L
+                val started = book != null && narrator.play(book, { length -> places.startAt(book.title, length, System.currentTimeMillis()).also { from = it } }) { finished() }
+                if (started) reading = action.title
+                Log.i(TAG, "읽기: ${action.title} · ${if (started) "시작 ${from / 1000}초" else "소리 없음"}")
                 if (!started) { narrator.stop(); session.reset(); show(); ui.hint.setText(R.string.cannot_play); return }
             }
-            Action.Pause -> narrator.pause()
+            Action.Pause -> { narrator.pause(); remember() }
             Action.Resume -> narrator.resume()
         }
         show()
     }
+
+    private fun finished() {
+        reading?.let(places::finished); reading = null
+        library.places = places.places
+        session.onFinished(); show()
+    }
+
+    /** 읽던 곳을 적어 둔다. 멈출 때마다 적으니 폰이 갑자기 꺼져도 남는다. */
+    private fun remember() {
+        val title = reading ?: return
+        val spot = narrator.spot ?: return
+        places.remember(title, spot.positionMs, spot.durationMs, System.currentTimeMillis())
+        library.places = places.places
+    }
+
+    private fun leave() { remember(); reading = null }
 
     private fun show() {
         val title = session.title

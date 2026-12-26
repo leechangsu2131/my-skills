@@ -20,10 +20,13 @@
 | | `CoverStore.kt` | 폰에서 찍은 표지 저장 |
 | | `RecordingSession.kt` | 새 녹음의 상태·화면 단추 규칙 |
 | | `ReaderSession.kt` | 언제 틀고 멈출지. 시간과 결과만 받아 시험하기 쉬움 |
+| | `SheetSplitter.kt`·`PendingCovers.kt` | 한 장에서 표지 여럿 찾아 자르기 · 이름을 기다리는 표지(`files/pending`) |
+| | `PageMarks.kt` | 넘김 표시(`files/marks/*.tsv`, 모양은 ISSUE-014)와 한 번만 울리는 규칙, 넘김 소리 |
 | | `ReadingPlaces.kt` | 읽던 곳. 하루 안에 돌아오면 3초 앞부터 |
 | `app` (폰 화면) | `MainActivity` | 아기 화면 |
 | | `ParentActivity`·`RegisterActivity` | 어른 화면(⚙ 꾹 누르기) · 표지 찍기 |
 | | `RecordActivity`·`SeedCovers` | 새 책 녹음 · 앱 시작 때 표지 미리 넣기(화면 밖 단일 작업) |
+| | `SheetActivity`·`MarkActivity` | 여러 권 찍기·이름 붙이기 · 들으며 넘김 표시 |
 | | `CameraFeed`·`Narrator`·`Library` | 뒤 카메라 기본 · 소리 · `filesDir/recordings` 에 녹음 복사 · 폰 폴더 읽기 |
 | | `activity_record.xml` | 녹음 상태·시간·단추 |
 
@@ -57,6 +60,11 @@ Gradle 프로젝트 속성으로 폴더를 지정한다. 지정하지 않으면 
 - 목록이 바뀌는 동안 줄이 밀리지 않게 한다. 옆 책을 누르면 표지가 엉뚱한 이름으로 등록된다.
 - 하던 녹음·가져오기가 끊기지 않게(→ ISSUE-011): `MainActivity` 를 `singleTask` 로 두지 않고, 겹쳐 뜬 첫 화면은 `isTaskRoot` 로 닫는다. 어두운 화면 전환은 `configChanges` 로 받는다. 녹음 중 홈 → 아이콘으로 돌아오기를 꼭 시험한다.
 - `CoverStore` 는 앱에 하나만(`Library.covers`). 둘이면 미리 넣기와 직접 찍기가 서로 지운다.
+- 기다리는 표지는 `pendingWorker` 한 줄로만 만진다. 화면 스레드에서 `register`·`drop` 을 부르지 않는다(→ ISSUE-013).
+- `ImageCapture` 의 JPEG 은 `IMREAD_IGNORE_ORIENTATION` 으로 읽고 `rotationDegrees` 로만 돌린다. 큰 사진은 파일로 남기지 않는다(→ ISSUE-013).
+- 표지 찾기의 경계 문턱은 고정하지 않고 사진 가장자리(바닥) 잡음으로 나눈다. 가장 위험한 조각은 '흰 표지 안의 네모 그림'(→ ISSUE-013).
+- PC 에서 폰의 파일 목록은 `exec-out run-as … sh -c "ls … | cat"` 로 받는다. 그냥 `ls` 는 노트9 에서 여러 칸으로 온다. 가짜 adb 시험만 믿지 말고 폰에서 한 번 돌린다(→ ISSUE-013).
+- 노트9 에 없는 이름: `removeLast()` 는 새 안드로이드의 자바 함수와 겹쳐 멈출 수 있다 → `removeAt(lastIndex)`.
 - 아기 화면에 글·단추를 늘리지 않는다. 설정은 어른 화면에.
 - `minSdk 29`(노트9 = 안드로이드 10). 자바 새 함수는 폰에 없을 수 있다: `Stream.toList()` 는 안드로이드 14부터라 노트9 에서 멈춘다 → `collect(Collectors.toList())`. `core` 는 자바 8 함수만 쓰게 빌드가 막고(`-Xjdk-release=1.8` 을 풀지 않는다), `app` 은 `:app:lintDebug` 의 NewApi 가 본다. lint 는 `core` 의 것을 못 잡았다.
 

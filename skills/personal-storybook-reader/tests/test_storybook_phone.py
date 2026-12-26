@@ -33,7 +33,12 @@ class FakePhone:
         assert serial == "fake"
         if args[0] == "exec-out":
             assert raw and args[1:3] == ("run-as", phone.PACKAGE)
-            command, path = args[3:]
+            command, path, *rest = args[3:]
+            if command == "sh":   # 그냥 ls 는 여러 칸으로 온다
+                command, path, *rest = rest[0].split()
+                assert rest == ["2>&1", "|", "cat"]
+            else:
+                assert command == "cat" and not rest
             if command == "cat":
                 return self.files[path]
             inside = [p[len(path) + 1:] for p in self.files if p.startswith(path + "/")]

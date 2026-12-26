@@ -154,7 +154,28 @@ def normalize_conversation(conversation):
             "updated": stamp(pick(conversation, ["updated_at", "updatedat"])), "messages": messages}
 
 
-def _resolve_sid(chats, emails, sid, known_sids, conn):
+def _chat_id(url):
+    return str(url).split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+
+
+def manifest_urls(path):
+    """요즘 내보내기는 받을 주소 목록(json)이 먼저 온다. 그 안의 대화 파일 주소만. 목록이 아니면 None."""
+    path = Path(path)
+    if path.suffix.casefold() != ".json" or path.stat().st_size > 1_000_000:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except ValueError:
+        return None
+    files = data.get("data_files") if isinstance(data, dict) else None
+    if not isinstance(files, list):
+        return None
+    urls = [str(item.get("export_url") or "") for item in files
+            if isinstance(item, dict) and item.get("category") == "conversations"]
+    return [url for url in urls if url.startswith("https://claude.ai/export/")]
+
+
+def _resolve_sid(chats, emails, sid, known_sids, conn, known_chats=None):
     if sid:
         return sid
     if len(emails) == 1:
@@ -169,24 +190,25 @@ def _resolve_sid(chats, emails, sid, known_sids, conn):
         return ""
     if len(emails) > 1:
         return ""
-    owners = set()
+    ids = {conversation["uuid"] for conversation in chats}
+    owners = {owner for owner, urls in (known_chats or {}).items() if ids & {_chat_id(url) for url in urls}}
     for conversation in chats:
         for (owner,) in conn.execute("SELECT DISTINCT sid FROM chats WHERE url=?", (conversation["url"],)):
             owners.add(owner)
     return next(iter(owners)) if len(owners) == 1 else ""
 
 
-def import_file(source, db_path, sid=None, known_sids=()):
+def import_file(source, db_path, sid=None, known_sids=(), known_chats=None):
     if not db_path:
         raise ValueError("DB 경로가 없습니다.")
     raw, emails = load_payload(source)
     chats = [item for conversation in raw if (item := normalize_conversation(conversation))]
     conn = chat_text._connect(Path(db_path))
     try:
-        account_sid = _resolve_sid(chats, emails, sid, known_sids, conn)
+        account_sid = _resolve_sid(chats, emails, sid, known_sids, conn, known_chats)
         if not account_sid:
             return {"status": "needs_account", "accounts": sorted(set(known_sids)), "chats": 0, "messages": 0,
-                    "titles": [item["title"] for item in chats[:3] if item["title"]]}
+                    "titles": [item["title"][:40] for item in chats[:3] if item["title"]]}
         now = datetime.now(KST).isoformat(timespec="seconds")
         chat_count = message_count = 0
         conn.execute("BEGIN IMMEDIATE")
@@ -223,9 +245,11 @@ def main(argv=None):
     parser.add_argument("--db", required=True)
     parser.add_argument("--sid")
     parser.add_argument("--known-sid", action="append", default=[])
+    parser.add_argument("--known-chats", help="매니저가 아는 대화 {계정: [주소]} json 파일")
     args = parser.parse_args(argv)
     try:
-        emit(**import_file(args.file, args.db, args.sid, args.known_sid))
+        known_chats = json.loads(Path(args.known_chats).read_text(encoding="utf-8")) if args.known_chats else None
+        emit(**import_file(args.file, args.db, args.sid, args.known_sid, known_chats))
     except Exception as exc:
         emit(status="error", reason=str(exc)[:180])
     return 0

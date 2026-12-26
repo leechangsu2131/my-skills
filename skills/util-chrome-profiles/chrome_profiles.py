@@ -16084,7 +16084,8 @@ class Manager(QMainWindow):
             if now - self._window_touched_at.get(hwnd, 0.0) < 30:
                 continue
             out.append(hwnd)
-        return out
+        held = self._held_for_teacher() if out else {}   # 부탁·합치기 기다림이 남은 창은 남긴다(ISSUE-258)
+        return [h for h in out if h not in held]
 
     def start_one_by_one(self, confirm: bool = True) -> int:
         """안 쓰는 창을 닫고 풀린 소진 계정을 한 번에 1개씩(설정으로 2~3) 단추만 눌러 이어 간다(ISSUE-120)."""
@@ -16660,6 +16661,19 @@ class Manager(QMainWindow):
                 and not self.is_resuming(self.windows[h]["key"])
                 and not self.needs_close_wake(h, self.window_close_record(h, fresh=False))]
 
+    def _held_for_teacher(self) -> dict[int, str]:
+        """부탁·합치기 기다림이 남아 저절로 닫으면 안 되는 창 → 까닭(ISSUE-258). 쓰던 글은 자리 비우기가 따로 읽으니
+        빈 칸으로 물어본다 — 지난번 '못 읽음' 표시가 부탁을 가리지 않게."""
+        return {h: why for h, close, why in self.judge_windows({h: "" for h in self.windows})
+                if not close and idle_windows.keeps_for_teacher(why)}
+
+    def _note_held_for_teacher(self, held: dict[int, str]) -> None:
+        """남긴 창 때문에 자리를 다 못 비웠음. 같은 글은 confirm_signal 이 다시 쓰지 않는다. 답 글은 적지 않는다."""
+        if not held:
+            return
+        names = sorted(f"{self.label(h)} ({idle_windows.kind(why)})" for h, why in held.items())
+        confirm_signal(258, f"자리 비우기 — 부탁이 남아 안 닫음: {', '.join(names)}")
+
     def _free_slots(self, need: int, *, now: float | None = None, on_done=None, hurry: bool = False) -> list[int]:
         """자리가 모자랄 때 일 그룹의 끝난 창을 오래된 순으로 골라 입력칸을 백그라운드에서 읽은 뒤 닫는다(ISSUE-187).
         hurry = 선생님이 단추로 이어서 하는 중 — 일시 중지 창부터, 끝난 지 1분만 넘어도 닫고 손 뗌을 기다리지 않는다(ISSUE-190)."""
@@ -16674,7 +16688,11 @@ class Manager(QMainWindow):
         paused = self._spare_paused() if hurry else []
         candidate_hwnds = paused + [h for h in auto_resume.windows_to_close(
             prelim, len(prelim), ts, SPARE_AFTER_SECONDS if hurry else auto_resume.CLOSE_AFTER_SECONDS) if h not in paused]
+        held = self._held_for_teacher() if candidate_hwnds else {}
+        kept = {h: held[h] for h in candidate_hwnds if h in held}   # 입력칸을 읽기 전에 뺀다(ISSUE-258)
+        candidate_hwnds = [h for h in candidate_hwnds if h not in kept]
         if not candidate_hwnds:
+            self._note_held_for_teacher(kept)
             if on_done is not None:
                 on_done([])
             return []
@@ -16705,13 +16723,13 @@ class Manager(QMainWindow):
         jobs = self.__dict__.setdefault("_slot_free_jobs", set())
         jobs.add(job)
         job.signals.finished.connect(
-            lambda payload, j=job, n=need, cb=on_done, holder=result_holder: self._on_free_slots_read(j, payload, n, cb, holder, hurry)
+            lambda payload, j=job, n=need, cb=on_done, holder=result_holder, k=kept: self._on_free_slots_read(j, payload, n, cb, holder, hurry, k)
         )
         QThreadPool.globalInstance().start(job)
         return list(result_holder)
 
     def _on_free_slots_read(self, job: BackgroundCall, payload: tuple, need: int, on_done, result_holder: list[int],
-                            hurry: bool = False) -> None:
+                            hurry: bool = False, kept: dict[int, str] | None = None) -> None:
         self._slot_free_busy = False
         getattr(self, "_slot_free_jobs", set()).discard(job)
         ok, drafts, _err, _ms = payload
@@ -16733,6 +16751,12 @@ class Manager(QMainWindow):
         finished = auto_resume.windows_to_close([w for w in refreshed if w["hwnd"] not in paused], need - len(paused), now,
                                                 SPARE_AFTER_SECONDS if hurry else auto_resume.CLOSE_AFTER_SECONDS)
         to_close = paused + finished
+        held = self._held_for_teacher() if to_close else {}   # 입력칸을 읽는 사이 새 답이 왔을 수 있다(ISSUE-258)
+        kept = {**(kept or {}), **{h: held[h] for h in to_close if h in held}}
+        paused = [h for h in paused if h not in held]
+        to_close = [h for h in to_close if h not in held]
+        if len(to_close) < need:
+            self._note_held_for_teacher({h: why for h, why in kept.items() if h in self.windows})
         if to_close:
             close_names = {h: self.label(h) for h in to_close}
             if paused:   # 풀리면 다시 이어 갈 수 있게 닫기 전에 상태를 적음

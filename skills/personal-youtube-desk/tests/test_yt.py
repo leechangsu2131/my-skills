@@ -569,3 +569,28 @@ def test_cli_accepts_leading_dash_id(monkeypatch):
     monkeypatch.setattr(yt, "cmd_get", lambda value: got.append(value) or 0)
     assert yt.main(["get", "-i792cQ9j0w"]) == 0
     assert got == ["-i792cQ9j0w"]
+
+
+def test_gemini_read_timeout_moves_to_next_model(tmp_path, monkeypatch):
+    """대답 없이 끊겨도 전체가 멈추지 않고 다음 모델로 읽는다(ISSUE-001, 12-26)."""
+    monkeypatch.setattr(yt, "load_env", lambda *a, **kw: None)
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    (tmp_path / "strip00.jpg").write_bytes(b"x")
+    used = []
+
+    class Reply:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self):
+            if len(used) == 1:
+                raise TimeoutError("The read operation timed out")
+            return b'{"candidates":[{"content":{"parts":[{"text":"[0:01] ok"}]}}]}'
+
+    def fake_open(req, timeout=0):
+        used.append(req.full_url)
+        return Reply()
+
+    monkeypatch.setattr(yt.urllib.request, "urlopen", fake_open)
+    answers, missing = yt.read_strips(tmp_path, [(0, 10)])
+    assert answers == ["[0:01] ok"] and missing == []
+    assert len(used) == 2 and used[0] != used[1]

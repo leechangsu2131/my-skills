@@ -677,6 +677,7 @@ function showLoadError(wanted, why){
 }
 async function load(){
   if (rec) { toast('녹음 중에는 날짜를 바꿀 수 없어요'); if (S) { day = new Date(S.date+'T09:00:00'); $('datePick').value = S.date; } return; }
+  if (S && iso(day) !== S.date && window.WorkspaceAnalysis?.blockLeave()) { toast('녹음을 먼저 보내거나 지워 주세요'); day = new Date(S.date+'T09:00:00'); $('datePick').value = S.date; return; }
   if (!leaveEdit()) { day = new Date(S.date+'T09:00:00'); $('datePick').value = S.date; return; }
   await flushSave();
   $('datePick').value = iso(day); $('dow').textContent = '일월화수목금토'[day.getDay()];
@@ -1929,5 +1930,6 @@ load();
 <script src="/workspace_lesson_analysis.js"></script>
 <script src="/workspace.js"></script>
 <script src="/update.js"></script>
+<script src="/single.js"></script>
 </body>
 </html>

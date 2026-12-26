@@ -86,3 +86,30 @@ test('web/ment.json 의 모든 글이 화면용 이스케이프를 거쳐도 읽
 });
 
 console.log(`ment.js: ${passed}개 통과`);
+
+// 화면: 서버가 꺼졌거나 답을 못 읽으면 알려 주고, 덧붙이던 글은 남긴다
+const { element, load, settle } = require('./fake_dom.js');
+(async () => {
+  const host = element('ment'), input = element('mentInput');
+  let down = true;
+  const fetch = async url => {
+    if (down) throw new TypeError('Failed to fetch');
+    if (url === '/api/ment') return { json: async () => ({ situations: [{ id: 'noisy', label: '떠들기', said: '', answers: [], custom: [], principle: { name: '', note: '' } }] }) };
+    return { json: async () => { throw new SyntaxError('not json'); } };
+  };
+  const document = { readyState: 'complete', head: element(), getElementById: id => (id === 'mentInput' ? input : id === 'mentStyle' ? null : host), createElement: () => element() };
+  load('ment.js', { document, fetch, localStorage: { getItem: () => null, setItem() {}, removeItem() {} } });
+  await settle();
+  const OFF = '수업 비서에 연결하지 못했어요 — 켜져 있는지 보고 다시 눌러 주세요';
+  assert.ok(host.innerHTML.includes(OFF));
+  down = false; host.querySelector('summary').onclick(); await settle();
+  assert.ok(host.innerHTML.includes('떠들기') && !host.innerHTML.includes(OFF));
+  const press = data => host.querySelector('.ment-body').onclick({ target: { closest: () => ({ dataset: data }) } });
+  await press({ s: 'noisy' });   // 횟수 세기 실패는 조용히
+  assert.ok(!host.innerHTML.includes(OFF));
+  input.value = '덧붙이던 글';
+  await press({ add: '1' });
+  assert.ok(host.innerHTML.includes(OFF));
+  assert.strictEqual(input.value, '덧붙이던 글');
+  console.log('ok - ment.js 화면: 연결 실패 알림·쓰던 글 유지');
+})().catch(e => { console.error(e); process.exitCode = 1; });

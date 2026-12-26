@@ -805,3 +805,12 @@ def test_clova_accounts_from_env(monkeypatch, tmp_path):
 def test_kst_day():
     import clova
     assert clova.kst_day("2027-01-07T15:00:00.000Z") == "2027-01-08" and clova.kst_day("") == ""
+
+
+def test_picture_book_recordings_are_not_transcribed(tmp_path):
+    """'그림책 <제목>' 은 아기 책 리더 몫 — 드라이브·카톡 어느 쪽으로 와도 받아쓰지 않는다. 비슷한 이름은 그대로 받아쓴다."""
+    for name in ("그림책 달님안녕.m4a", "그림책수업 협의.m4a", "수업 그림책 읽기.m4a", "일기.m4a"):
+        (tmp_path / name).write_bytes(b"x")
+    st = {"baseline": "2000-01-01", "files": {}}
+    for shared in (True, False):
+        assert [p.name for p in collect.new_audio(tmp_path, st, shared)] == ["그림책수업 협의.m4a", "수업 그림책 읽기.m4a", "일기.m4a"]

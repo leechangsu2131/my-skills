@@ -144,6 +144,51 @@ def test_redraw_keeps_chosen_line(mgr):
     assert tab.current()["id"] == "k:other-repo/util-clip"
 
 
+def test_skill_names_drop_prefix_but_tooltip_and_search_keep_it(mgr):
+    tab = mgr.specialty_tab
+    item = _find(tab, "k:my-skills/teacher-quiz")
+    assert item.text(0).startswith("quiz — ") and item.toolTip(0).startswith("teacher-quiz\n")
+    tab.search.setText("teacher-quiz")
+    assert "k:my-skills/teacher-quiz" in _ids(tab)
+    dialog = sp.AskDialog(tab, {})
+    dialog.skill_search.setText("teacher-quiz")
+    assert dialog.matches.item(0).text() == "quiz — 퀴즈를 만든다"
+    assert "저장소: my-skills" in dialog.matches.item(0).toolTip()
+    tab.search.clear()
+    tab.lib = _lib(SKILLS[:2])   # 저장소가 하나면 풍선에 적지 않는다
+    tab.refresh()
+    assert "저장소" not in _find(tab, "k:my-skills/teacher-quiz").toolTip(0)
+
+
+def test_search_starts_at_top_and_returns_to_old_place(qapp, mgr):
+    tab = mgr.specialty_tab
+    tab.lib = _lib([_skill("my-skills", f"util-s{i:02}", f"util-s{i:02}", "지어낸 설명", "공통 유틸") for i in range(60)])
+    tab.opened = {"s:skill", "c:공통 유틸"}
+    tab._loaded_at = time.monotonic()   # 탭을 열며 다시 읽어 지어낸 60줄이 바뀌지 않게
+    mgr.right_tabs.setCurrentWidget(tab)
+    mgr.show()
+    tab.timer.stop()
+    qapp.processEvents()
+    tab.refresh()
+    qapp.processEvents()
+    bar = tab.tree.verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    before = bar.value()
+    assert before > 0
+    tab.search.setText("지어낸")
+    qapp.processEvents()
+    assert bar.value() == 0
+    bar.setValue(3)
+    mgr.windows[5] = {"key": "Profile 1"}   # 찾는 중 다시 그려져도 자리 그대로
+    tab.refresh()
+    assert bar.value() == 3
+    tab.search.setText("지어낸 설명")
+    assert bar.value() == 0
+    tab.search.clear()
+    qapp.processEvents()
+    assert bar.value() == before
+
+
 def test_paused_account_cannot_be_chosen(mgr, monkeypatch):
     monkeypatch.setattr(mgr, "is_hard_pause", lambda k: k == "Profile 1")
     monkeypatch.setattr(mgr, "pause_text", lambda k, _n: "⏸ 14:00까지" if k == "Profile 1" else None)

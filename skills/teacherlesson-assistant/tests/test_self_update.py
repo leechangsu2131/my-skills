@@ -145,6 +145,19 @@ def test_supervise_restart_then_exit():
     assert "--open" not in calls[1] and "--date=2026-12-26" in calls[1]
 
 
+def test_supervise_calls_on_restart_before_new_child():
+    seen, codes = [], [75, 0]
+
+    class Child:
+        def __init__(self, cmd):
+            seen.append("child"); self.code = codes.pop(0)
+
+        def poll(self):
+            return self.code
+    assert su.supervise(["--open"], "s.py", popen=Child, on_restart=lambda: seen.append("deps")) == 0
+    assert seen == ["child", "deps", "child"]
+
+
 def test_supervise_early_death_retries_once():
     code, calls, naps = run_supervise([75, 1, 1], lasts=1.0)
     assert code == 1 and len(calls) == 3 and naps == [su.RETRY_WAIT_S]

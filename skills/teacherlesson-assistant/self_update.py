@@ -240,7 +240,7 @@ def wants_supervisor(argv: list[str]) -> bool:
 
 
 def supervise(argv: list[str], script: str, popen=subprocess.Popen, sleep=time.sleep, clock=time.monotonic,
-              on_tick=None) -> int:
+              on_tick=None, on_restart=None) -> int:
     """서버를 자식으로 돌린다. 75 로 끝나면 창은 새로 열지 않고(--open 빼고) 새 판으로 다시."""
     args, proc, new_version, retried = list(argv), None, False, False
     try:
@@ -257,6 +257,8 @@ def supervise(argv: list[str], script: str, popen=subprocess.Popen, sleep=time.s
             args = [a for a in args if a != "--open"]
             if code == RESTART_CODE:
                 print("새 판으로 다시 켜요…")
+                if on_restart:   # 새 판에 새로 필요해진 부품 깔기(deps.py)
+                    on_restart()
                 new_version, retried = True, False
                 continue
             if new_version and code != 0 and clock() - started < EARLY_DEATH_S:

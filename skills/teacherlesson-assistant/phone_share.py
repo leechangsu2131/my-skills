@@ -123,7 +123,7 @@ class PhotoShareService:
                 )
             except Exception as exc:
                 server.server_close()
-                raise RuntimeError("QR 코드를 만들지 못했어요. 수업 비서 requirements.txt를 설치해 주세요.") from exc
+                raise RuntimeError("QR 부품이 없어요 — 수업 비서를 껐다 켜면 스스로 깔아요") from exc
             self._allowed_hosts = {
                 f"{host}:{self.port}".lower(), f"127.0.0.1:{self.port}", f"localhost:{self.port}"
             }
@@ -310,7 +310,7 @@ def cloud_request_info(url: str) -> dict:
     try:
         qr_data_url = PhotoShareService._make_qr_data_url(parsed.geturl())
     except Exception as exc:
-        raise RuntimeError("QR 코드를 만들지 못했어요. 수업 비서 requirements.txt를 설치해 주세요.") from exc
+        raise RuntimeError("QR 부품이 없어요 — 수업 비서를 껐다 켜면 스스로 깔아요") from exc
     return {
         "status": "success", "active": True, "mode": "onedrive",
         "url": parsed.geturl(), "code": "", "expires_in": None,

@@ -23,7 +23,7 @@ with socket.socket() as _s:
 URL = f"http://127.0.0.1:{PORT}/"
 tmp = Path(tempfile.mkdtemp(prefix="clcheck-")); (tmp / "empty.env").write_text("", encoding="utf-8")
 env = {k: v for k, v in os.environ.items() if not k.upper().startswith("SUPABASE")}
-env.update(MY_SKILLS_DATA_DIR=str(tmp / "data"), MY_SKILLS_ENV=str(tmp / "empty.env"), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
+env.update(MY_SKILLS_DATA_DIR=str(tmp / "data"), MY_SKILLS_ENV=str(tmp / "empty.env"), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1", LESSON_ASSISTANT_NO_PIP="1")
 D = tmp / "data" / "teacherlesson-assistant"; D.mkdir(parents=True)
 cfg = json.loads((SK / "config.example.json").read_text(encoding="utf-8-sig")); cfg["port"] = PORT
 (D / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")

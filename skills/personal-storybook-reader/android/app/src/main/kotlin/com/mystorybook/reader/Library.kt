@@ -8,6 +8,7 @@ import com.mystorybook.reader.core.AudioFile
 import com.mystorybook.reader.core.BookCatalog
 import com.mystorybook.reader.core.Catalog
 import com.mystorybook.reader.core.CoverStore
+import com.mystorybook.reader.core.Place
 import java.io.File
 
 /** 폰에 저장하는 것 전부: 녹음 폴더 위치, 카메라 방향, 등록한 표지. 녹음은 읽기만 한다. */
@@ -19,6 +20,15 @@ class Library(private val context: Context) {
     var frontCamera: Boolean
         get() = prefs.getBoolean("front", true)
         set(value) = prefs.edit().putBoolean("front", value).apply()
+
+    /** 책마다 어디까지 읽었는지. 한 줄에 `열쇠·멈춘 곳·길이·멈춘 때`. */
+    var places: Map<String, Place>
+        get() = prefs.getString("places", "").orEmpty().lines().mapNotNull { line ->
+            val part = line.split('\t')
+            val n = part.drop(1).mapNotNull(String::toLongOrNull)
+            if (part.size == 4 && n.size == 3) part[0] to Place(n[0], n[1], n[2]) else null
+        }.toMap()
+        set(value) = prefs.edit().putString("places", value.entries.joinToString("\n") { (key, p) -> "$key\t${p.positionMs}\t${p.durationMs}\t${p.leftAtMs}" }).apply()
 
     val folder: Uri? get() = prefs.getString("folder", null)?.let(Uri::parse)
 

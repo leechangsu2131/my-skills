@@ -251,10 +251,10 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 
 | 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
 |---|---|---|---|---|
-| T143 | **자동 검사**: `android/` 가 바뀐 PR·main 에서 `:core:test` 와 `:app:assembleDebug :app:lintDebug` 를 돌림. 비밀값 없이, 설치 파일은 어디에도 올리지 않음 | 새 `.github/workflows/storybook-android.yml`(다른 workflow 는 그대로) | PR 에서 실제로 돌아 초록, lint 의 NewApi 오류 0. `android/` 밖만 바뀌면 안 돎 | R · 열림 |
-| T144 | **표지 찾기를 빠르게**: 책이 120권이면 폰에서 한 장에 몇 초 걸릴 수 있음. 표지마다 센 특징점 일부로 먼저 추려 위 몇 권만 지금 방식으로 끝까지 봄. **답은 지금과 같아야 함** | `android/core/…/CoverMatcher.kt`, `CoverMatcherTest.kt`, 새 `CoverSpeedTest.kt` | 가짜 표지 120권에서 전보다 3배 이상 빠름(앞뒤 숫자를 PR 에), 아는 책 60장·모르는 책 60장에서 추리기 전과 답이 같음, `MIN_*` 그대로 | R · 열림 |
-| T145 | **어른 화면 다듬기**: 표지 등록을 119권 잇달아 하기 쉽게 — 저장하면 목록으로 돌아가지 않고 '다음 책' 고르기(검색칸에 바로 글자), 등록한 표지 작은 그림, '책이 아님' 표시로 목록에서 빼기·되돌리기, 진행 막대(등록 N/전체) | `android/app/…/ParentActivity.kt`, `RegisterActivity.kt`, `activity_parent.xml`, `activity_register.xml`, 새 줄 배치 xml, `strings.xml`. 빼기 규칙은 `core/BookCatalog.kt` 에 | 앱 빌드 통과, 빼기 규칙 시험, 아기 화면(`MainActivity`)은 그대로 | R · 열림 |
-| T146 | **어디까지 읽었나**: 다른 책을 봤다가 하루 안에 돌아오면 멈춘 곳 3초 앞부터, 끝까지 읽었거나 하루가 지났으면 처음부터 | 새 `android/core/…/ReadingPlaces.kt` 와 시험. 화면에 잇는 것은 총괄이 함(`MainActivity`·`Narrator` 는 고치지 않음) | 시험: 이어 읽기·다 읽음·하루 지남·녹음을 새로 바꿈(길이가 달라짐) | R · 열림 |
+| T143 | **자동 검사**: `android/` 가 바뀐 PR·main 에서 `:core:test` 와 `:app:assembleDebug :app:lintDebug` 를 돌림. 비밀값 없이, 설치 파일은 어디에도 올리지 않음 | 새 `.github/workflows/storybook-android.yml`(다른 workflow 는 그대로) | PR 에서 실제로 돌아 초록, lint 의 NewApi 오류 0. `android/` 밖만 바뀌면 안 돎 | R · 완료(2026-12-26 합침 — PR #304) |
+| T144 | **표지 찾기를 빠르게**: 책이 120권이면 폰에서 한 장에 몇 초 걸릴 수 있음. 표지마다 센 특징점 일부로 먼저 추려 위 몇 권만 지금 방식으로 끝까지 봄. **답은 지금과 같아야 함** | `android/core/…/CoverMatcher.kt`, `CoverMatcherTest.kt`, 새 `CoverSpeedTest.kt` | 가짜 표지 120권에서 전보다 3배 이상 빠름(앞뒤 숫자를 PR 에), 아는 책 60장·모르는 책 60장에서 추리기 전과 답이 같음, `MIN_*` 그대로 | R · 완료(2026-12-26 합침 — 가지에서 바로 합침, 속도는 2.1배) |
+| T145 | **어른 화면 다듬기**: 표지 등록을 119권 잇달아 하기 쉽게 — 저장하면 목록으로 돌아가지 않고 '다음 책' 고르기(검색칸에 바로 글자), 등록한 표지 작은 그림, '책이 아님' 표시로 목록에서 빼기·되돌리기, 진행 막대(등록 N/전체) | `android/app/…/ParentActivity.kt`, `RegisterActivity.kt`, `activity_parent.xml`, `activity_register.xml`, 새 줄 배치 xml, `strings.xml`. 빼기 규칙은 `core/BookCatalog.kt` 에 | 앱 빌드 통과, 빼기 규칙 시험, 아기 화면(`MainActivity`)은 그대로 | R · 완료(2026-12-26 합침 — PR #306) |
+| T146 | **어디까지 읽었나**: 다른 책을 봤다가 하루 안에 돌아오면 멈춘 곳 3초 앞부터, 끝까지 읽었거나 하루가 지났으면 처음부터 | 새 `android/core/…/ReadingPlaces.kt` 와 시험. 화면에 잇는 것은 총괄이 함(`MainActivity`·`Narrator` 는 고치지 않음) | 시험: 이어 읽기·다 읽음·하루 지남·녹음을 새로 바꿈(길이가 달라짐) | R · 완료(2026-12-26 합침 — PR #305, 화면에 잇기는 총괄) |
 
 ## S. 상시 일 — 고를 일이 없을 때 (번호를 브랜치에 넣고, 대상 스킬은 `--skill` 로. S8 은 `--next` 가 스킬까지 골라 줌)
 

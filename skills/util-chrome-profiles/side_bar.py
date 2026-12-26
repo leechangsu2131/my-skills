@@ -448,6 +448,7 @@ def ask_rows(groups: list[dict] | None, waiting=(), snoozed=(), since: dict | No
                 "group": g_name,
                 "title": chat_title,
                 "ask_text": ask_text,
+                "snippet": snippet,
                 "mine": list(card.get("mine") or ()),
                 "since": 0.0 if since_num == float("inf") else since_num,
                 "waiting": is_waiting,
@@ -1932,6 +1933,14 @@ class SideBar(QWidget):
         snoozed = getattr(self.manager, "ask_snoozed", None) or {}
         now = time.time()
         all_rows, _ = ask_rows(groups, waiting, snoozed, since, now=now, limit=10_000)
+        kept = [{"hwnd": 0, **r} for r in (state.get("kept_asks") or ()) if float(snoozed.get(r["url"]) or 0) <= now]
+        # 열린 창의 물음 → 닫힌 창의 물음(ISSUE-260) → 보내는 중
+        all_rows = [*all_rows, *[{**r, "kept": True, "waiting": False,
+                                  "text": f"○ {r.get('name', '')} {r.get('text', '')}".strip(),
+                                  "tooltip": "창은 닫혀 있음 — 누르면 그 대화를 엽니다 · 오른쪽 단추: 했음\n"
+                                             + "\n".join(x for x in (r.get("ask_text"), f"대화: {r.get('title')}" if r.get("title") else "") if x)}
+                                 for r in kept]]
+        all_rows.sort(key=lambda r: (r["waiting"], bool(r.get("kept"))))   # 그 안의 차례는 이미 오래 기다린 순
         rows = all_rows[:ASK_LIMIT]
         more = max(0, len(all_rows) - len(rows))
         pending_rows = [r for r in all_rows if not r["waiting"]]
@@ -1970,7 +1979,8 @@ class SideBar(QWidget):
             button.setStyleSheet(style)
             button.setToolTip("\n".join(r["text"] for r in rows))
             target_url = first_pending_url if pending_count > 0 else None
-            button.clicked.connect(lambda _=False, u=target_url: self._activate_ask(u))
+            kept_first = any(r.get("kept") and r["url"] == target_url for r in rows)
+            button.clicked.connect(lambda _=False, u=target_url, k=kept_first: self._activate_kept_ask(u) if k else self._activate_ask(u))
             self.ask_layout.addWidget(button)
             return
         pending_style = (
@@ -1981,14 +1991,21 @@ class SideBar(QWidget):
             "QPushButton { text-align:left; color:#89939e; background:#262c34; border:0; padding:2px 4px; }"
             "QPushButton:hover { background:#2f3640; }"
         )
+        kept_style = (
+            "QPushButton { text-align:left; color:#c5a66b; background:#302d27; border:0; padding:2px 4px; }"
+            "QPushButton:hover { background:#403a2e; }"
+        )
         for row in rows:
             button = QPushButton(row["text"])
             button.setMinimumWidth(0)
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            button.setStyleSheet(waiting_style if row["waiting"] else pending_style)
+            button.setStyleSheet(kept_style if row.get("kept") else waiting_style if row["waiting"] else pending_style)
             button.setToolTip(row["tooltip"])
             if row["url"]:
-                button.clicked.connect(lambda _=False, u=row["url"]: self._activate_ask(u))
+                button.clicked.connect(lambda _=False, u=row["url"], k=row.get("kept", False): self._activate_kept_ask(u) if k else self._activate_ask(u))
+                if row.get("kept"):
+                    button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                    button.customContextMenuRequested.connect(lambda pos, b=button, r=row: self._kept_ask_menu(b, pos, r))
             else:   # 대화 주소를 아직 못 읽음 — 카드로는 보낼 곳을 모르니 창을 연다
                 button.clicked.connect(lambda _=False, r=row: self.manager.side_bar_activate(r))
             self.ask_layout.addWidget(button)
@@ -2001,6 +2018,16 @@ class SideBar(QWidget):
         fn = getattr(self.manager, "open_answer_card", None)
         if callable(fn):
             fn(url)
+
+    def _activate_kept_ask(self, url: str) -> None:
+        fn = getattr(self.manager, "open_kept_ask", None)
+        if callable(fn):
+            fn(url)
+
+    def _kept_ask_menu(self, button, pos, row: dict) -> None:
+        menu = QMenu(self)
+        menu.addAction("했음 — 목록에서 빼기", lambda _=False, u=row.get("url"): getattr(self.manager, "put_away_kept_ask", lambda *_: None)(u))
+        menu.exec(button.mapToGlobal(pos))
 
     def _activate_assign(self, prefill: str = "") -> None:
         fn = getattr(self.manager, "open_assign_card", None)

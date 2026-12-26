@@ -118,9 +118,13 @@ def answer_links(tab, name: str) -> list[str]:
 def body_answer(body: str, baseline: str, prompt: str) -> str:
     if body.startswith(baseline):
         return body[len(baseline):].strip()
-    if prompt not in body:
+    if prompt in body:
+        answer = body.rsplit(prompt, 1)[-1].strip()
+    elif body.count("ChatGPT 답변:") > baseline.count("ChatGPT 답변:"):
+        # 긴 질문은 화면에서 줄바꿈·글머리표가 바뀌어 그대로는 못 찾는다.
+        answer = body.rsplit("ChatGPT 답변:", 1)[-1].strip()
+    else:
         return ""
-    answer = body.rsplit(prompt, 1)[-1].strip()
     answer = re.sub(r"^(?:ChatGPT 답변:|Assistant:|ChatGPT answer:)\s*", "", answer, flags=re.I)
     latest = "최신 응답"
     answer = re.split(r"\n" + latest, answer, maxsplit=1)[0].strip()

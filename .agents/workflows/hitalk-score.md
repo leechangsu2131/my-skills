@@ -13,7 +13,7 @@ description: 구글시트 시험점수를 하이클래스 하이톡(HiTalk)으�
 ## 설치가 안 된 경우
 
 ```powershell
-npm install -g @aspect-build/gws
+npm install -g @googleworkspace/cli
 cd C:\Users\user\.gemini\antigravity\scratch\repos\my-skills\skills\admin-hitalk-sender
 python -m pip install -r requirements.txt
 ```
@@ -91,7 +91,7 @@ python hitalk_sender.py --message-file custom_message_template.txt
 - `ModuleNotFoundError: No module named 'selenium'`
   → `python -m pip install -r requirements.txt`
 - `'gws' 용어가 ... 인식되지 않습니다` 또는 `[✗] gws CLI를 찾을 수 없습니다.`
-  → `npm install -g @aspect-build/gws` 실행 후 새 터미널에서 다시 실행
+  → `npm install -g @googleworkspace/cli` 실행 후 새 터미널에서 다시 실행
 - 하이톡 탭이 여러 개 열려 있다는 메시지
   → 같은 계정의 하이톡 탭을 하나만 남기고 다시 실행
 - 실제 발송 없이 화면 동선만 점검하고 싶을 때

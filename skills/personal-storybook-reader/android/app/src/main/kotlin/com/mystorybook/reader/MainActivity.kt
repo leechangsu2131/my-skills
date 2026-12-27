@@ -14,6 +14,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.mystorybook.reader.core.Action
 import com.mystorybook.reader.core.Catalog
 import com.mystorybook.reader.core.CoverMatcher
+import com.mystorybook.reader.core.PageCue
 import com.mystorybook.reader.core.ReaderSession
 import com.mystorybook.reader.core.ReadingPlaces
 import com.mystorybook.reader.databinding.ActivityMainBinding
@@ -29,15 +30,33 @@ class MainActivity : AppCompatActivity() {
     private val session = ReaderSession()
     /** 소리를 틀고 있는 책. */
     private var reading: String? = null
+    /** 읽는 책의 넘김 표시. 표시가 없는 책은 null. */
+    private var cue: PageCue? = null
+    private val chime = PageChime()
+    private val watch = object : Runnable {
+        override fun run() {
+            val title = reading ?: return
+            if (session.state != ReaderSession.State.PLAYING) return
+            val spot = narrator.spot ?: return
+            if (cue?.reached(spot.positionMs) == true) {
+                chime.ring()
+                Log.i(TAG, "넘김 소리: $title · ${spot.positionMs / 1000}초")
+            }
+            ui.root.postDelayed(this, 100)
+        }
+    }
     private var camera: CameraFeed? = null
     private var catalog: Catalog? = null
     @Volatile private var matcher: CoverMatcher? = null
     @Volatile private var nextLook = 0L
+    @Volatile private var seedProgress: Pair<Int, Int>? = null
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) startCamera() else show() }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // 설치 화면의 [열기]로 연 뒤 아이콘을 누르면 첫 화면이 하나 더 겹친다. 겹친 것을 닫아 하던 녹음·가져오기로 돌아간다.
+        if (!isTaskRoot && intent.action == Intent.ACTION_MAIN) { finish(); return }
         check(OpenCVLoader.initLocal()) { "OpenCV 를 열지 못함" }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ui = ActivityMainBinding.inflate(layoutInflater).also { setContentView(it.root) }
@@ -53,6 +72,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        SeedCovers.start(this, object : SeedCovers.Listener {
+            override fun progress(done: Int, total: Int) { runOnUiThread { seedProgress = done to total; show() } }
+            override fun complete() { val fresh = library.covers.matcher(); runOnUiThread { seedProgress = null; matcher = fresh; show() } }
+        })
         show()
         if (cameraAllowed()) startCamera() else askCamera.launch(Manifest.permission.CAMERA)
         thread(name = "library") {
@@ -60,6 +83,14 @@ class MainActivity : AppCompatActivity() {
             val covers = library.covers.matcher()
             Log.i(TAG, "준비: 책 ${books?.books?.size ?: 0}권, 표지 ${covers.size}장")
             runOnUiThread { catalog = books; matcher = covers; show() }
+            // 집 PC 가 이름을 적어 준 표지는 어른 화면을 열지 않아도 등록한다.
+            pendingWorker.execute {
+                val named = try { pendingCovers().applyTitles(library.covers) } catch (e: Exception) { Log.w(TAG, "적어 준 이름을 등록하지 못함", e); 0 }
+                if (named == 0) return@execute
+                Log.i(TAG, "이름 붙임: 집 PC 가 적어 준 ${named}장")
+                val fresh = library.covers.matcher()
+                runOnUiThread { matcher = fresh; show() }
+            }
         }
     }
 
@@ -68,6 +99,8 @@ class MainActivity : AppCompatActivity() {
         camera?.stop(); camera = null
         leave(); narrator.stop(); session.reset()
     }
+
+    override fun onDestroy() { chime.release(); super.onDestroy() }
 
     private fun cameraAllowed() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
@@ -102,14 +135,25 @@ class MainActivity : AppCompatActivity() {
                 leave()
                 var from = 0L
                 val started = book != null && narrator.play(book, { length -> places.startAt(book.title, length, System.currentTimeMillis()).also { from = it } }) { finished() }
-                if (started) reading = action.title
+                cue = null
+                if (started && book != null) {
+                    reading = action.title
+                    val marks = narrator.spot?.let { markStore().load(book.audio.name, it.durationMs) }
+                    cue = marks?.let { PageCue(it.times).apply { start(from) } }
+                    listen()
+                }
                 Log.i(TAG, "읽기: ${action.title} · ${if (started) "시작 ${from / 1000}초" else "소리 없음"}")
                 if (!started) { narrator.stop(); session.reset(); show(); ui.hint.setText(R.string.cannot_play); return }
             }
             Action.Pause -> { narrator.pause(); remember() }
-            Action.Resume -> narrator.resume()
+            Action.Resume -> { narrator.resume(); listen() }
         }
         show()
+    }
+
+    private fun listen() {
+        ui.root.removeCallbacks(watch)
+        if (cue != null) ui.root.post(watch)
     }
 
     private fun finished() {
@@ -140,7 +184,8 @@ class MainActivity : AppCompatActivity() {
             session.state == ReaderSession.State.PLAYING -> ""
             session.state == ReaderSession.State.PAUSED -> getString(R.string.paused)
             session.state == ReaderSession.State.FINISHED -> getString(R.string.finished)
-            matcher?.size == 0 || library.folder == null -> getString(R.string.need_setup)
+            seedProgress != null -> getString(R.string.cover_seeding, seedProgress!!.first, seedProgress!!.second)
+            matcher != null && (matcher?.size == 0 || catalog?.books.isNullOrEmpty()) -> getString(R.string.need_setup)
             else -> getString(R.string.show_cover)
         }
     }

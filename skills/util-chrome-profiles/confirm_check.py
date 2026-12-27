@@ -47,12 +47,24 @@ SIGNALS: dict[int, dict[str, object]] = {
         "bad": [],
         "since": "2026-12-26",
     },
+    146: {
+        "what": "대화 제목에 해당 그룹 작업표의 짧은 이름을 붙임",
+        "ok": [r"대화 이름에 작업 이름 붙임: [A-Z]{1,2}\d+(?:-\d+)? .+"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
     256: {
         "what": "신고 입력 창 바로 앞으로 가져옴 · 명령 창 결과를 대화에 보내고 확인",
         "ok": [r"확인 신호 — 신고 창 바로 앞으로: \d+ ms \(ISSUE-256\)",
                r"확인 신호 — 명령 창 결과 보냄: .+ \(ISSUE-256\)"],
         "bad": [],
         "since": "2026-12-26",
+    },
+    271: {
+        "what": "안 쓰고 남은 프로그램 정리 또는 고른 프로그램 닫기",
+        "ok": [r"확인 신호 — (?:남은 프로그램 닫음: \d+개|고르신 프로그램 닫음: \d+개) \(ISSUE-271\)"],
+        "bad": [r"남은 프로그램 정리 못 함 \(ISSUE-271\)"],
+        "since": "2026-12-27",
     },
     97: {
         "what": "화면 확인: 다시 연 창이 답을 쓰는 중이었을 때 끝난 뒤 '다음'을 안 보내는지",
@@ -593,7 +605,7 @@ SIGNALS: dict[int, dict[str, object]] = {
     },
     252: {
         "what": "화면이 멈춘 바퀴를 한 시간마다 세고 어느 단계인지 남기는지",
-        "ok": [r"확인 신호 — 한 시간 화면 멈춤: 200ms 넘음 \d+번 · 최대 \d+ms · 가장 잦은 단계 .+ \(ISSUE-252\)"],
+        "ok": [r"확인 신호 — (?:한 시간|\d+분 동안) 화면 멈춤: 200ms 넘음 \d+번 · 최대 \d+ms · 가장 잦은 단계 .+ \(ISSUE-252\)"],
         "bad": [],
         "since": "2026-12-26 08:50",
     },
@@ -700,6 +712,58 @@ SIGNALS: dict[int, dict[str, object]] = {
         "bad": [],
         "since": "2026-12-26",
     },
+    260: {
+        "what": "창을 닫아도 할 일이 세로줄에 남고, 대화를 열거나 했음으로 뺄 수 있는지",
+        "ok": [
+            r"확인 신호 — 창을 닫아도 할 일 남김: .+ \(ISSUE-260\)",
+            r"확인 신호 — 닫힌 창의 할 일에서 대화 열기: .+ \(ISSUE-260\)",
+        ],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    261: {
+        "what": "메모리가 모자라면 세로줄에 남긴 부탁 창도 닫기",
+        "ok": [r"확인 신호 — 메모리가 모자라 부탁 남은 창도 닫음: \d+개 — 할 일은 세로줄에 \(ISSUE-261\)"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    262: {
+        "what": "날짜가 적힌 주간 한도 안내를 풀리는 날짜로 기록",
+        "ok": [r"확인 신호 — 날짜가 적힌 한도 알아봄: .+ — .+까지 \(ISSUE-262\)"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    264: {
+        "what": "다시 켤 때 새 판이 절전 막기를 잡은 뒤에 앞 판이 끝남",
+        "ok": [r"확인 신호 — 절전 막기 넘겨줌 — \d+ms 뒤 새 판이 잡음 \(ISSUE-264\)"],
+        "bad": [r"절전 막기 못 넘겨줌 \(ISSUE-264\)"],
+        "since": "2026-12-26",
+    },
+    267: {
+        "what": "메모리 자리가 나서 보류한 계정을 자동으로 이어서 했는지",
+        "ok": [r"메모리 자리 나서 이어 감: .+ · \d+분 기다림",
+               r"메모리 자리 만들려고 다 끝난 창 \d+개 닫음 → .+ 이어 감"],
+        "bad": [],
+        "since": "2026-12-27",
+    },
+    270: {
+        "what": "맡기는 글을 붙인 뒤 다른 창으로 가셔도 그 자리에서 단추로 보내는지",
+        "ok": [r"확인 신호 — 앞 창이 바뀌어도 단추로 보냄 \(ISSUE-270\)"],
+        "bad": [r"글을 못 넣음 · 붙인 뒤 다른 창으로 넘어감"],
+        "since": "2026-12-27",
+    },
+    272: {
+        "what": "안내 팝업이 화면 왼쪽 아래에 뜸",
+        "ok": [r"확인 신호 — 안내를 왼쪽 아래에 띄움 \(ISSUE-272\)"],
+        "bad": [],
+        "since": "2026-12-27",
+    },
+    273: {
+        "what": "세로줄에서 열린·닫힌 답할 일을 바로 치움",
+        "ok": [r"확인 신호 — 세로줄에서 바로 치움: .+ \(ISSUE-273\)"],
+        "bad": [],
+        "since": "2026-12-27",
+    },
 }
 
 
@@ -722,6 +786,8 @@ class CheckResult:
     last_sample: str
     last_bad_time: str = ""
     last_bad_sample: str = ""
+    recovered_count: int = 0      # 도중에 실패했지만 스스로 다시 해서 된 것(156·157)
+    ok_after_bad: int = 0         # 마지막 오류 뒤로 된 횟수
 
 
 def default_data_dir() -> Path:
@@ -860,6 +926,42 @@ def _match_snippet(patterns: list[re.Pattern[str]], entry: LogEntry) -> str:
     return _short_snippet(entry.text)
 
 
+def _outcome_identity(text: str) -> str:
+    match = re.search(r"(?:실패|성공)\s+([^\n·]+?)(?:\s+[—–-]\s*|\s*$)", text)
+    return match.group(1).strip() if match else ""
+
+
+def _conversation_key(text: str) -> str:
+    match = re.search(r"(?:claude\.ai/chat/|chatgpt\.com/c/)([\w-]+)", text)
+    return match.group(1) if match else ""
+
+
+def _within_two_minutes(first: LogEntry, second: LogEntry) -> bool:
+    from datetime import datetime
+    try:
+        delta = (datetime.strptime(second.time, "%Y-%m-%d %H:%M:%S")
+                 - datetime.strptime(first.time, "%Y-%m-%d %H:%M:%S")).total_seconds()
+        return 0 <= delta <= 120
+    except ValueError:
+        return False
+
+
+def _is_recovered(issue: int, bad: LogEntry, later: list[LogEntry], events: list[tuple[LogEntry, bool]]) -> bool:
+    for success in later:
+        if not _within_two_minutes(bad, success):
+            continue
+        if issue == 156:
+            identity = _outcome_identity(bad.text)
+            if identity and identity == _outcome_identity(success.text):
+                return True
+        elif issue == 157:
+            bad_chat, success_chat = _conversation_key(bad.text), _conversation_key(success.text)
+            next_event = next(((entry, is_ok) for entry, is_ok in events if entry.time > bad.time), None)
+            if (bad_chat and bad_chat == success_chat) or (next_event and next_event[0] is success and next_event[1]):
+                return True
+    return False
+
+
 def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry]) -> CheckResult:
     what = str(spec.get("what") or "")
     since = str(spec.get("since") or "")
@@ -885,14 +987,25 @@ def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry])
         )
 
     ok_hits: list[LogEntry] = []
-    bad_hits: list[LogEntry] = []
+    all_bad: list[LogEntry] = []
     for entry in entries:
         if since and entry.time[:len(since)] < since:
             continue
         if bad_pats and _match_any(bad_pats, entry.text):
-            bad_hits.append(entry)
+            all_bad.append(entry)
         elif _match_any(ok_pats, entry.text):
             ok_hits.append(entry)
+
+    bad_hits = []
+    recovered_count = 0
+    events = sorted([(entry, False) for entry in all_bad] + [(entry, True) for entry in ok_hits],
+                    key=lambda item: item[0].time)
+    for bad in all_bad:
+        later = [entry for entry in ok_hits if entry.time > bad.time]
+        if issue in (156, 157) and _is_recovered(issue, bad, later, events):
+            recovered_count += 1
+        else:
+            bad_hits.append(bad)
 
     if bad_hits:
         last_bad = bad_hits[-1]
@@ -907,6 +1020,8 @@ def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry])
             last_sample=_match_snippet(bad_pats, last_bad),
             last_bad_time=last_bad.time,
             last_bad_sample=_match_snippet(bad_pats, last_bad),
+            recovered_count=recovered_count,
+            ok_after_bad=sum(entry.time > last_bad.time for entry in ok_hits),
         )
     if ok_hits:
         last_ok = ok_hits[-1]
@@ -919,6 +1034,7 @@ def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry])
             bad_count=0,
             last_time=last_ok.time,
             last_sample=_match_snippet(ok_pats, last_ok),
+            recovered_count=recovered_count,
         )
     return CheckResult(
         issue=issue,
@@ -950,9 +1066,12 @@ def summarize(results: list[CheckResult]) -> dict[str, int]:
 def format_count(r: CheckResult) -> str:
     if r.status == STATUS_UNDEF:
         return f"bad {r.bad_count}" if r.bad_count else "-"
+    count = f"ok {r.ok_count} / bad {r.bad_count}" if r.bad_count else str(r.ok_count)
     if r.bad_count:
-        return f"ok {r.ok_count} / bad {r.bad_count}"
-    return str(r.ok_count)
+        count += f" · 마지막 오류 뒤로 된 횟수 {r.ok_after_bad}"
+    if r.recovered_count:
+        count += f" · 스스로 다시 해서 됨 {r.recovered_count}"
+    return count
 
 
 def format_table(results: list[CheckResult]) -> str:

@@ -140,6 +140,14 @@ def test_old_opened_marks_dropped_and_old_copies_ignored(tmp_path):
     assert set(merged) == {"y"} and changed == ["y"]
 
 
+def test_recent_copies_skips_files_too_old_to_matter(tmp_path):
+    """켤 때 오래된 충돌 사본까지 모두 읽어 멈추던 것(ISSUE-266)."""
+    from datetime import datetime, timedelta
+    now = datetime(2026, 12, 27, 6, 0)
+    stamps = [(tmp_path / f"config-pc-{days}.json", (now - timedelta(days=days)).timestamp()) for days in (0, 3, 5, 30)]
+    assert [p.name for p in cm.recent_copies(stamps, now)] == ["config-pc-0.json", "config-pc-3.json"]
+
+
 def test_changed_paths_ignores_base_only_changes():
     before_base = {"closed_states": {"a": {"state": "open"}}, "other": 1}
     before_ours = {"closed_states": {"a": {"state": "done"}}, "other": 1}

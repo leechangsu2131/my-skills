@@ -151,6 +151,13 @@ def conflict_stamps(path: Path) -> list[tuple[Path, float]]:
         return []
 
 
+def recent_copies(stamps: list[tuple[Path, float]], now: datetime | None = None) -> list[Path]:
+    """주워 올 기록(CONFLICT_ABSORB_DAYS 안)이 있을 수 있는 사본만. 오래된 것까지 다 읽으면 켤 때마다 0.5초 멈췄다(39개, ISSUE-266).
+    PC 끼리 시계가 다를 수 있어 하루 더 본다."""
+    cutoff = ((now or datetime.now()) - timedelta(days=CONFLICT_ABSORB_DAYS + 1)).timestamp()
+    return [path for path, mtime in stamps if mtime >= cutoff]
+
+
 def absorb_conflict_closed(closed: dict | None, copies, now: datetime | None = None) -> tuple[dict, list[str]]:
     """충돌 사본에만 남은 최근 소진 기록·'opened' 표시를 합친다. (합친 closed_states, 바뀐 sid 목록)."""
     now = now or datetime.now()

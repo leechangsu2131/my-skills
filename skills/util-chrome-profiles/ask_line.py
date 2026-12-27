@@ -21,7 +21,20 @@ _LEAD_RE = re.compile(r"^(?:\((?:먼저|선생님[^)]*)\)|선생님(?:이|께서
 
 
 # '해주실 일' · '교사가 정할 것은 두 가지입니다.' · '아직 남은 일 (선생님이 확인하실 것)' — 그 아래 • 목록이 할 일이다
-_TODO_HEAD_RE = re.compile(r"^(?!\s*[•◦\-*])(?=.*(?:교사|선생님|사용자|주실|하실))(?=.{3,45}$).*(?:할|하실|주실|해줄|정할)\s*(?:일|것)")
+_TODO_HEAD_RE = re.compile(r"^(?!\s*[•◦\-*])(?=.*(?:교사|선생님|사용자|주실|하실))(?=.{3,45}$).*(?:할|하실|주실|해줄|정할)\s*(?:일|것)|^\s*(?:결정해|골라|정해)\s*주세요\s*$")
+_SAVED_PLUGIN_RE = re.compile(
+    r"(?:플러그인/|스킬/)([^\s/]+)\s+(?:업데이트됨|저장됨|추가됨).*?"
+    r"(?:위 카드에서\s*\1\s*수정안을 확인해 주세요\.).*?저장을 누르셔야 반영됩니다\.\s*$", re.S
+)
+
+
+def saved_card_finished(text: str) -> bool:
+    """저장 완료 카드 안내만 끝났고 뒤에 새 물음은 없는 답인지."""
+    cleaned = str(text or "").strip()
+    if not _SAVED_PLUGIN_RE.search(cleaned):
+        return False
+    tail = cleaned[_SAVED_PLUGIN_RE.search(cleaned).end():]
+    return not re.search(r"[^\n.!?]*\?", tail)
 
 
 @functools.lru_cache(maxsize=512)
@@ -89,13 +102,17 @@ def short_ask(ask: str, commands: int = 0) -> str:
 
 def line(full: str, ask: str, commands: int = 0) -> str:
     """세로줄 한 줄 — 할 일 목록이 있으면 첫 것과 남은 수('합칠까요? #293 외 1')."""
+    if saved_card_finished(full) or saved_card_finished(ask):
+        return ""
     items = todo_items(full)
     return line_of(items) if items else short_ask(ask, commands)
 
 
 def line_of(items) -> str:
     """할 일 여럿 → 첫 것 한 줄 + '외 N'."""
-    first = short_ask(items[0])
+    raw = re.sub(r"(?:\s|\n)+(?:DIFF|COPY|편집|복사)\s*$", "", str(items[0]), flags=re.I).strip()
+    question = re.search(r"^[^?\n]{1,240}\?", raw)
+    first = short_ask(question.group(0) if question else raw)
     if first == items[0]:   # 할 일 말을 못 가렸으면 '무엇: 자세히' 의 앞머리나 첫 문장만
         head = re.split(r":\s", first, maxsplit=1)[0]
         first = head if 4 <= len(head) <= 40 else _SENTENCE_RE.split(first)[0]

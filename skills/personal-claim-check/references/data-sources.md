@@ -19,4 +19,11 @@
 
 **막힌 곳**: oracle.com·PwC·BusinessWire(403), 국가법령정보센터 별표. 같은 주소를 되풀이해 두드리지 말고 다른 출처로 간다.
 
+- 옛 10-K·10-Q(1990년대)가 companyfacts 에 없음 → 2007년 매출까지 빠져 있음 → SEC EDGAR 원문(.txt/.htm)으로 바로 연다(PTC 1995~2006·오토데스크 1995 10-K 열림)
+- Form 4 주소가 안 열림 → `xslF345X05/form4.xml` 같은 고정 경로는 바뀜 → `submissions/CIK*.json` 의 `primaryDocument` 값을 쓴다
+- 발표회 녹취·공식 자료·블로그가 403 → adobe.com·roic.ai·microsoft.com·Justia 가 403 차단 → 녹취는 fool.com·gloom.sh 두 곳을 대조한다(gloom.sh 는 단어 누락·오탈자 있음, 나머지는 검색 글 표시)
+- 증권사 설문 원문을 못 엶 → 기관 전용이거나 news.futunn.com 처럼 자바스크립트 필수 → 외부 공개 PDF 를 찾고(키뱅크 420명 설문 PDF 열림), 없으면 표본 수·질문 원문·순위는 못 찾음으로 남긴다
+- 옛 잡지 가격 원문이 안 보임 → 요약 글만 보면 조건이 빠짐 → archive.org 스캔 면을 연다(PC Magazine 1987-04-14 열림; PC Week 1991·LA Times 1998 은 미열람)
+- companyfacts 숫자가 예전 보도와 다름 → 같은 결산일에 최초·중단영업·ASC 606 재작성 값이 섞임 → `filed` 날짜별로 나눠 계속영업 기준을 맞춘다
+
 **견줄 때 자주 틀리는 것**: 시작점(폭락 바로 뒤에서 시작하면 뭐든 좋아 보인다), 명목과 실질, 원화와 달러, 분기와 연간, 지금까지 살아남은 종목만 세기.

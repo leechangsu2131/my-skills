@@ -68,3 +68,36 @@ def test_no_time_spent_banner_recorded_as_lifted_now(tmp_path):
     assert up.record(path, "changsu", banner, NOW) == NOW.replace(second=0, microsecond=0)
     saved = up.load(path)["changsu"]
     assert saved["no_time"] is True and saved["kind"] == "pause"
+
+
+@pytest.mark.parametrize("text, want", [
+    ("주간 메시지 한도에 도달했습니다. 한도는 12월 27일 오전 10:00에 초기화됩니다.", datetime(2026, 12, 27, 10)),
+    ("무료 메시지를 모두 사용하셔서 12월 27일 오전 10:00까지 메시지를 보낼 수 없습니다", datetime(2026, 12, 27, 10)),
+    ("한도는 12월 27일 10:00에 초기화됩니다", datetime(2026, 12, 27, 10)),
+    ("limit resets 12/27 오전 10:00", datetime(2026, 12, 27, 10)),
+    ("limit resets Dec 27, 10:00 AM", datetime(2026, 12, 27, 10)),
+    ("limit resets December 27 at 10 AM", datetime(2026, 12, 27, 10)),
+    ("한도는 12월 27일 (일) 오전 10:00에 초기화됩니다", datetime(2026, 12, 27, 10)),
+    ("한도는 12월 27일 일요일 오전 10:00에 초기화됩니다", datetime(2026, 12, 27, 10)),
+])
+def test_find_dated_resume(text, want):
+    assert up.has_date(text)
+    assert up.find_resume(text, datetime(2026, 12, 26, 17, 41)) == want
+
+
+def test_date_boundaries_and_display():
+    now = datetime(2026, 12, 26, 17, 41)
+    assert up.find_resume("한도는 12월 30일 오전 10:00에 초기화", now) == datetime(2026, 12, 30, 10)
+    assert up.when_text(datetime(2026, 12, 26, 18), now) == "18:00"
+    assert up.when_text(datetime(2026, 12, 27, 10), now) == "내일 10:00"
+    assert up.when_text(datetime(2026, 12, 30, 10), now) == "12/30 10:00"
+    assert up.find_resume("한도는 12월 25일 오전 10:00에 초기화", now) is None
+    assert up.find_resume("한도는 12월 30일 이후 약 오전 10:00에 초기화", now) is None
+    assert up.find_resume("한도는 2월 30일 오전 10:00에 초기화", now) is None
+    assert up.find_resume("한도는 1월 2일 오전 10:00에 초기화", datetime(2026, 12, 31, 18)) == datetime(2027, 1, 2, 10)
+    assert up.is_no_time_spent("무료 사용량이 소진되어 일시 중지되었습니다. 12월 25일 오전 10:00") is False
+
+
+def test_plain_fraction_is_not_a_date():
+    text = "메시지 3/5 사용, 한도에 도달했습니다. 오후 6시 이후 다시 사용"
+    assert not up.has_date(text) and up.find_resume(text, datetime(2026, 12, 26, 17, 41)) == datetime(2026, 12, 26, 18)

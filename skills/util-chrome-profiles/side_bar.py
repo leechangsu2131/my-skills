@@ -15,7 +15,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QSettings, QPoint, QRect
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QSizePolicy,
-    QScrollArea, QMenu,
+    QScrollArea, QMenu, QToolButton,
 )
 
 EXPANDED_WIDTH = 240
@@ -37,7 +37,7 @@ KIND = {
 }
 _EDGE_PREFIX_RE = re.compile(r"^edge[\s·:|\-(]*", re.I)
 _AI_PREFIX_RE = re.compile(r"^(?:claude|codex|gemini|chatgpt)(?:[-_ ]*web)?[-_ ]+", re.I)   # 'claude-web-171' → '171'(ISSUE-165)
-_RESUME_HHMM_RE = re.compile(r"(\d{1,2}):(\d{2})")
+_RESUME_HHMM_RE = re.compile(r"(?:(내일)\s*|(\d{1,2}/\d{1,2})\s*)?(?<!\d)(\d{1,2}):(\d{2})")
 _TAG_ICON_RE = re.compile(r"[^\w\s]+")
 
 
@@ -57,11 +57,14 @@ def short_name(value: str) -> str:
 
 
 def resume_hour(text: str) -> str:
-    """'⏸ 11:10까지 (2시간…)'·'11:40 풀림' → '11시'·'11시반'(분은 안 씀, ISSUE-132). 시각이 없으면 ''."""
+    """'⏸ 11:10까지 (2시간…)'·'11:40 풀림' → '11시'·'11시반'(분은 안 씀, ISSUE-132). 내일이면 '내일 10시',
+    그 뒤면 날짜만 '12/30'(주간 한도, ISSUE-262). 시각이 없으면 ''."""
     m = _RESUME_HHMM_RE.search(str(text or ""))
     if not m:
         return ""
-    return f"{int(m.group(1))}시" + ("반" if int(m.group(2)) >= 30 else "")
+    if m.group(2):
+        return m.group(2)
+    return ("내일 " if m.group(1) else "") + f"{int(m.group(3))}시" + ("반" if int(m.group(4)) >= 30 else "")
 
 
 def is_stopped(card: dict) -> bool:
@@ -114,8 +117,11 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
         when = card.get("pause") or note
         hour = resume_hour(when) or ("풀림" if card.get("can_resume") else "")   # 닫힌 채 풀린 계정이 그냥 ⏸ 면 아직 소진인 줄 안다(ISSUE-243)
         task = closed_title or card.get("chat_title") or recent_title or task or when   # 멈춘 대화 제목, 시각은 이름 옆에 작게
-    now = "" if job and card.get("chat_title") else str(card.get("task_now") or "")   # 작업표에서 잡고 있는 일 — 대화 제목만으로는 무엇을 하는지 모름(ISSUE-199)
-    if now and not re.search(rf"(?<![A-Za-z0-9]){re.escape(now)}(?![0-9])", str(task), re.I):
+    now = "" if job and card.get("chat_title") else str(card.get("task_now_label") or card.get("task_now") or "")   # 작업표에서 잡고 있는 일 — 대화 제목만으로는 무엇을 하는지 모름(ISSUE-199)
+    now_id = str(card.get("task_now") or "")
+    if now and str(task).strip().casefold() == now_id.casefold():
+        task = now
+    elif now and not re.search(rf"(?<![A-Za-z0-9]){re.escape(now_id)}(?![0-9])", str(task), re.I):   # 번호가 이미 보이면 두 번 적지 않는다
         task = f"{now} · {task}" if task else now
     task = " ".join(str(task).split())[:46]
     text = f"🆕 {who} · 새 일 받기" if card.get("fresh") else f"{icon} " + " · ".join(x for x in (who, task) if x)
@@ -448,6 +454,7 @@ def ask_rows(groups: list[dict] | None, waiting=(), snoozed=(), since: dict | No
                 "group": g_name,
                 "title": chat_title,
                 "ask_text": ask_text,
+                "snippet": snippet,
                 "mine": list(card.get("mine") or ()),
                 "since": 0.0 if since_num == float("inf") else since_num,
                 "waiting": is_waiting,
@@ -1116,6 +1123,28 @@ class SecondClick(QWidget):
         self.timer.stop(); self.hide()
         if event.button() == Qt.MouseButton.LeftButton:
             self._callback()
+
+
+class _AskRowButton(QPushButton):
+    """누르면 대화를 열고, 오른쪽 작은 했음 단추는 따로 처리하는 답 줄."""
+    def __init__(self, text: str, did_callback, parent=None, *, show_did=True):
+        super().__init__(text, parent)
+        self.did_button = QToolButton(self)
+        self.did_button.setText("✓")
+        self.did_button.setToolTip("끝난 일이면 누르세요 — 새 답이 오면 다시 나옵니다")
+        self.did_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.did_button.setStyleSheet("QToolButton { color:#9ed6a6; background:transparent; border:0; padding:0 3px; font-weight:bold; }")
+        self.did_button.clicked.connect(did_callback)
+        self.did_button.setVisible(show_did)
+        self.setStyleSheet(self.styleSheet() + " QPushButton { padding-right:25px; }")
+        self._place_did_button()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_did_button()
+
+    def _place_did_button(self):
+        self.did_button.setGeometry(max(0, self.width() - 25), 0, 25, self.height())
 
 
 class SideBar(QWidget):
@@ -1932,6 +1961,14 @@ class SideBar(QWidget):
         snoozed = getattr(self.manager, "ask_snoozed", None) or {}
         now = time.time()
         all_rows, _ = ask_rows(groups, waiting, snoozed, since, now=now, limit=10_000)
+        kept = [{"hwnd": 0, **r} for r in (state.get("kept_asks") or ()) if float(snoozed.get(r["url"]) or 0) <= now]
+        # 열린 창의 물음 → 닫힌 창의 물음(ISSUE-260) → 보내는 중
+        all_rows = [*all_rows, *[{**r, "kept": True, "waiting": False,
+                                  "text": f"○ {r.get('name', '')} {r.get('text', '')}".strip(),
+                                  "tooltip": "창은 닫혀 있음 — 누르면 그 대화를 엽니다 · 오른쪽 단추: 했음\n"
+                                             + "\n".join(x for x in (r.get("ask_text"), f"대화: {r.get('title')}" if r.get("title") else "") if x)}
+                                 for r in kept]]
+        all_rows.sort(key=lambda r: (r["waiting"], bool(r.get("kept"))))   # 그 안의 차례는 이미 오래 기다린 순
         rows = all_rows[:ASK_LIMIT]
         more = max(0, len(all_rows) - len(rows))
         pending_rows = [r for r in all_rows if not r["waiting"]]
@@ -1970,27 +2007,39 @@ class SideBar(QWidget):
             button.setStyleSheet(style)
             button.setToolTip("\n".join(r["text"] for r in rows))
             target_url = first_pending_url if pending_count > 0 else None
-            button.clicked.connect(lambda _=False, u=target_url: self._activate_ask(u))
+            kept_first = any(r.get("kept") and r["url"] == target_url for r in rows)
+            button.clicked.connect(lambda _=False, u=target_url, k=kept_first: self._activate_kept_ask(u) if k else self._activate_ask(u))
+            target_row = next((r for r in rows if r["url"] == target_url), None)
+            if target_row:
+                button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                button.customContextMenuRequested.connect(lambda pos, b=button, r=target_row: self._ask_menu(b, pos, r))
             self.ask_layout.addWidget(button)
             return
         pending_style = (
-            "QPushButton { text-align:left; color:#f5c26b; background:#362f23; border:0; padding:2px 4px; }"
+            "QPushButton { text-align:left; color:#f5c26b; background:#362f23; border:0; padding:2px 28px 2px 4px; }"
             "QPushButton:hover { background:#473d2d; }"
         )
         waiting_style = (
-            "QPushButton { text-align:left; color:#89939e; background:#262c34; border:0; padding:2px 4px; }"
+            "QPushButton { text-align:left; color:#89939e; background:#262c34; border:0; padding:2px 28px 2px 4px; }"
             "QPushButton:hover { background:#2f3640; }"
         )
+        kept_style = (
+            "QPushButton { text-align:left; color:#c5a66b; background:#302d27; border:0; padding:2px 28px 2px 4px; }"
+            "QPushButton:hover { background:#403a2e; }"
+        )
         for row in rows:
-            button = QPushButton(row["text"])
+            button = _AskRowButton(row["text"], lambda _=False, u=row["url"], k=row.get("kept", False), h=row.get("hwnd", 0): self._put_away_ask(u, k, h), show_did=not row["waiting"])
             button.setMinimumWidth(0)
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            button.setStyleSheet(waiting_style if row["waiting"] else pending_style)
+            button.setStyleSheet(kept_style if row.get("kept") else waiting_style if row["waiting"] else pending_style)
             button.setToolTip(row["tooltip"])
             if row["url"]:
-                button.clicked.connect(lambda _=False, u=row["url"]: self._activate_ask(u))
+                button.clicked.connect(lambda _=False, u=row["url"], k=row.get("kept", False): self._activate_kept_ask(u) if k else self._activate_ask(u))
             else:   # 대화 주소를 아직 못 읽음 — 카드로는 보낼 곳을 모르니 창을 연다
                 button.clicked.connect(lambda _=False, r=row: self.manager.side_bar_activate(r))
+            if not row["waiting"]:
+                button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                button.customContextMenuRequested.connect(lambda pos, b=button, r=row: self._ask_menu(b, pos, r))
             self.ask_layout.addWidget(button)
         if more > 0:
             more_label = QLabel(f"… 외 {more}")
@@ -2001,6 +2050,21 @@ class SideBar(QWidget):
         fn = getattr(self.manager, "open_answer_card", None)
         if callable(fn):
             fn(url)
+
+    def _activate_kept_ask(self, url: str) -> None:
+        fn = getattr(self.manager, "open_kept_ask", None)
+        if callable(fn):
+            fn(url)
+
+    def _put_away_ask(self, url: str, kept: bool = False, hwnd: int = 0) -> None:
+        fn = getattr(self.manager, "put_away_kept_ask" if kept else "put_away_open_ask", None)
+        if callable(fn):
+            fn(url) if kept else fn(url, hwnd)
+
+    def _ask_menu(self, button, pos, row: dict) -> None:
+        menu = QMenu(self)
+        menu.addAction("했음 — 목록에서 빼기", lambda _=False, u=row.get("url"), k=row.get("kept", False), h=row.get("hwnd", 0): self._put_away_ask(u, k, h))
+        menu.exec(button.mapToGlobal(pos))
 
     def _activate_assign(self, prefill: str = "") -> None:
         fn = getattr(self.manager, "open_assign_card", None)
@@ -2149,7 +2213,9 @@ class SideBar(QWidget):
             self._memory_shown = guard.percent
         n = self.manager.spare_count()
         rest = f"일 안 하는 창 {n}개 닫기" if n else "닫을 만한 창 없음"
-        text = f"🧠 {self._memory_shown}%" if self.collapsed else f"🧠 메모리 {self._memory_shown}% — {rest}"
+        asks = len(getattr(self.manager, "_tidy_asks", ()))
+        suffix = f" · 프로그램 {asks}개" if asks else ""
+        text = f"🧠 {self._memory_shown}%" if self.collapsed else f"🧠 메모리 {self._memory_shown}% — {rest}{suffix}"
         if self.memory_btn.text() != text:
             self.memory_btn.setText(text)
             self.memory_btn.setToolTip(f"메모리 {self._memory_shown}% — {rest}")

@@ -11,6 +11,7 @@ import urllib.request
 
 import gemini_web as g
 import chatgpt_web as c
+import web_stop
 
 g.PORT = 9225
 g.BASE = f"http://127.0.0.1:{g.PORT}"
@@ -151,6 +152,31 @@ def response_timeout(url: str, answer: str) -> str:
     return f"마지막 경로: {path} · 답 글자 수: {len(answer)}"
 
 
+def deepseek_human_check_line(body: str, prompt: str, answer: str) -> str:
+    """질문·답이 아닌 짧은 화면 문구에서 사람 확인 안내를 찾는다."""
+    excluded = {line.strip() for text in (prompt, answer) for line in text.splitlines() if line.strip()}
+    for line in body.splitlines():
+        line = line.strip()
+        low = line.casefold()
+        if not line or len(line) > 180 or line in excluded:
+            continue
+        if any(phrase in low for phrase in ("please verify you're human to continue", "verify you are human", "사람인지 확인")):
+            return line
+    return ""
+
+
+def human_check_state(line: str, since: float | None, now: float, alerted: bool, threshold: float = 5) -> tuple[float | None, bool, bool]:
+    if not line:
+        return None, False, False
+    since = now if since is None else since
+    ready = now - since >= threshold
+    return since, ready, bool(ready and not alerted)
+
+
+def screen_stop_line(body: str, prompt: str, answer: str) -> tuple[str, str] | None:
+    return web_stop.screen_notice(body, prompt, answer)
+
+
 def google_step(tab, email: str, password: str, done: set[str]) -> str:
     url = str(tab.js("location.href") or "")
     body = body_text(tab)
@@ -193,6 +219,8 @@ def google_step(tab, email: str, password: str, done: set[str]) -> str:
 
 
 def login(name: str, timeout: float = 600) -> str:
+    if blocked := web_stop.blocked(name):
+        raise g.GeminiWebError(blocked)
     site = SITES[name]
     email, password = g.lookup_google_account(ACCOUNT)
     target = open_background(site["url"])
@@ -349,6 +377,8 @@ def response_error(answer: str, body: str, prompt: str, *ours: str) -> str | Non
 
 
 def login_chatgpt(timeout: float = 120) -> str:
+    if blocked := web_stop.blocked("chatgpt"):
+        raise g.GeminiWebError(blocked)
     target = open_background(SITES["chatgpt"]["url"])
     tab = attach(target)
     try:
@@ -444,11 +474,17 @@ def composer_info(tab) -> dict:
     return tab.js("(() => {const es=[...document.querySelectorAll('textarea,[contenteditable=true]')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&!e.disabled});const e=es[es.length-1];if(!e)return null;return {selector:e.tagName.toLowerCase()==='textarea'?'textarea':'[contenteditable=true]',value:e.tagName.toLowerCase()==='textarea'?e.value:e.innerText}})()")
 
 
-def ask(name: str, prompt: str, out: str, timeout: float = 900) -> str:
+def ask(name: str, prompt: str, out: str, timeout: float = 900, again: bool = False) -> str:
     if not prompt.strip():
         raise g.GeminiWebError("지시문이 비어 있습니다.")
+    if blocked := web_stop.blocked(name):
+        raise g.GeminiWebError(blocked)
+    if not again and web_stop.repeat_blocked(name, prompt):
+        raise g.GeminiWebError(f"{name}: 같은 질문을 오늘 이미 보낸 뒤 답을 못 받았습니다. 까닭을 먼저 확인하고 --again 을 붙입니다.")
     target = open_background(SITES[name]["url"])
     tab = attach(target, timeout=8)
+    sent = False
+    human_since = None
     try:
         end = time.monotonic() + min(timeout, 90)
         while time.monotonic() < end:
@@ -478,6 +514,9 @@ def ask(name: str, prompt: str, out: str, timeout: float = 900) -> str:
         info = composer_info(tab) or info
         selector = info["selector"]
         baseline = body_text(tab)
+        if (stop := screen_stop_line(baseline, prompt, "")) and stop[0] == "suspended":   # 넣기 전에 본다
+            until = web_stop.account_stop(name, stop[1])
+            raise g.GeminiWebError(f"{name}: 계정 정지 안내 — {until:%Y-%m-%d %H:%M}까지. 보내지 않았습니다.")
         js = "(()=>{const e=document.querySelector(" + json.dumps(selector) + ");if(!e)return false;e.focus();if(e.tagName.toLowerCase()==='textarea'){const d=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value');d.set.call(e," + json.dumps(prompt) + ");e.dispatchEvent(new Event('input',{bubbles:true}))}else{e.innerText=" + json.dumps(prompt) + ";e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:null}))}return (e.tagName.toLowerCase()==='textarea'?e.value:e.innerText)})()"
         inserted = tab.js(js)
         if not prompt_matches(str(inserted or ""), prompt):
@@ -488,6 +527,7 @@ def ask(name: str, prompt: str, out: str, timeout: float = 900) -> str:
         idle_icon = send_deepseek(tab) if name == "deepseek" else ""
         if name != "deepseek" and not click_matching(tab, r"^(send|submit|보내기|전송)$"):
             raise g.GeminiWebError("보내기 단추를 찾지 못했습니다.")
+        sent = True
         end = time.monotonic() + max(timeout, 360)
         prior, changed_at = "", None
         login_since = None
@@ -503,6 +543,18 @@ def ask(name: str, prompt: str, out: str, timeout: float = 900) -> str:
             if not answer and name != "deepseek":
                 answer = body_answer(body, baseline, prompt)
             answer = clean_answer(str(answer), name)
+            stop = screen_stop_line(body, prompt, str(answer))
+            if stop:
+                kind, line = stop
+                if kind == "suspended":
+                    until = web_stop.account_stop(name, line)
+                    raise g.GeminiWebError(f"{name}: 계정 정지 안내 — {until:%Y-%m-%d %H:%M}까지")
+                human_since = time.monotonic() if human_since is None else human_since
+                if time.monotonic() - human_since >= 5:
+                    until = web_stop.human_check(name)
+                    raise g.GeminiWebError(f"{name}: 사람 확인 안내 — {until:%Y-%m-%d %H:%M}까지")
+            else:
+                human_since = None
             # 딥시크는 답보다 먼저 생각 과정이 보인다. 그 글과 옛 대화 제목 속의 '한도' 는 안내가 아니다.
             ours = (baseline, str(tab.js(DEEPSEEK_THINKING) or "")) if name == "deepseek" else ()
             if line := response_error(str(answer), body, prompt, *ours):
@@ -520,10 +572,15 @@ def ask(name: str, prompt: str, out: str, timeout: float = 900) -> str:
                     result += "\n## 답에 붙은 주소\n" + "\n".join(links) + "\n"
                 from pathlib import Path
                 Path(out).expanduser().write_text(result, encoding="utf-8")
+                web_stop.record_success(name, prompt)
                 return result
             time.sleep(.8)
         last_url = str(tab.js("location.href") or last_url)
         raise g.GeminiWebError(f"{timeout:g}초 안에 응답이 끝나지 않았습니다. ({response_timeout(last_url, str(answer))})")
+    except Exception:
+        if sent:
+            web_stop.record_failed(name, prompt)
+        raise
     finally:
         tab.ws.close()
         close_target(target)
@@ -538,6 +595,7 @@ def main(argv=None) -> int:
     q.add_argument("--prompt-file", required=True)
     q.add_argument("--out", required=True)
     q.add_argument("--timeout", type=float, default=900)
+    q.add_argument("--again", action="store_true", help="까닭을 확인한 뒤 같은 질문을 다시 보냄")
     l = sub.add_parser("login")
     l.add_argument("site", choices=SITES)
     args = p.parse_args(argv)
@@ -547,11 +605,14 @@ def main(argv=None) -> int:
         if args.cmd == "status":
             return status()
         if args.cmd == "login":
+            if blocked := web_stop.blocked(args.site):
+                print(blocked)
+                return 1
             print(f"{args.site}: {login_chatgpt() if args.site == 'chatgpt' else login(args.site)}")
             return 0
         from pathlib import Path
         prompt = Path(args.prompt_file).read_text(encoding="utf-8")
-        ask(args.site, prompt, args.out, args.timeout)
+        ask(args.site, prompt, args.out, args.timeout, args.again)
         print(f"{args.site}: 결과 저장 ({args.out})")
         return 0
     except (g.GeminiWebError, OSError) as exc:

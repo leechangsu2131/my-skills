@@ -147,6 +147,8 @@ def test_monitor_slow_stage_name_and_thread_time_are_logged(monkeypatch):
         log_state=lambda *_args: None, pending_continue={}, _check_pending_continue_deadlines=lambda _now: None, windows={}, dashboard=None,
         idle_spin=SimpleNamespace(value=lambda: 60), _dashboard_at=0.0,
         _window_title_refreshing=False, scanner=None, _window_touched_at={},
+        _tidy_usage=SimpleNamespace(note=lambda *_a: None, foreground_exe=lambda: ""), _tidy_usage_at=float("inf"),   # 쓰신 프로그램 적기(ISSUE-271)
+        tidy_tick=lambda *_a: None,
     )
     cp.Manager.monitor(mgr)
     line = next(lines[0] for title, lines in rows if title == "monitor 단계")
@@ -168,6 +170,8 @@ def _monitor_stub(**over):
         log_state=lambda *_args: None, pending_continue={}, _check_pending_continue_deadlines=lambda _now: None, windows={}, dashboard=None,
         idle_spin=SimpleNamespace(value=lambda: 60), _dashboard_at=0.0,
         _window_title_refreshing=False, scanner=None, _window_touched_at={},
+        _tidy_usage=SimpleNamespace(note=lambda *_a: None, foreground_exe=lambda: ""), _tidy_usage_at=float("inf"),   # 쓰신 프로그램 적기(ISSUE-271)
+        tidy_tick=lambda *_a: None,
     )
     base.update(over)
     return SimpleNamespace(**base)

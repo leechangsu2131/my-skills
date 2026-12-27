@@ -196,6 +196,7 @@ def test_child_ends_when_parent_dies(tmp_path):
         time.sleep(1)
         assert child.poll() is None
         parent.kill()
+        parent.wait(10)   # 리눅스는 거두지 않으면 죽은 번호가 남아 살아 있는 것처럼 보임
         assert child.wait(10) == 7
     finally:
         parent.kill()

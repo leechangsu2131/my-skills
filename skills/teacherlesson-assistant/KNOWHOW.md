@@ -13,6 +13,7 @@
 | `winget` 으로 깔았는데 켜 둔 수업 비서가 못 찾음 | 켜져 있던 프로그램은 옛 PATH 를 씀 | 데이터 폴더 `config.json` 에 전체 경로(`%LOCALAPPDATA%` 꼴은 못 읽음). 여러 PC 에서 쓸 것은 처음부터 파이썬 부품으로 (→ 065) |
 | 크롬 점검이 `TimeoutError: timed out` | 시험 여러 개와 함께 돌려 3초 제한에 걸림 | 그것만 따로 한 번 더 |
 | 시험이 가끔 `[WinError 10053]` | 가짜 서버가 보낸 내용을 안 읽고 답하고 끊음 | 가짜 서버가 `Content-Length` 만큼 읽은 뒤 답하게 (→ 065) |
+| POSIX child 가 지정 PID 가 살아 있는데 일찍 끝남 | `getppid()` 는 실제 부모만 확인하고 `--parent-pid` 와 다를 수 있음 | 받은 PID 를 `os.kill(pid, 0)` 으로 감시 (→ ISSUE-066) |
 
 ## 2. 새 상태를 만들 때 (빠뜨리면 선생님이 쓰던 것이 사라짐)
 - 안 보낸 녹음·저장 못 한 글 → `web/update.js` 의 `suHardReason` 에 더한다. 안 그러면 새 판으로 바뀌며 사라진다 (→ 062)

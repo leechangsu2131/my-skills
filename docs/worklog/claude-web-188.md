@@ -7,3 +7,4 @@
 - 2026-12-27 05:46 T268 시작 (브랜치 task/T268-sheet-screen)
 - 2026-12-27 05:48 T268 진행 — 찍기·확인·담기·이름 붙이기 화면과 어른 화면 단추·'N장' 줄을 씀(빌드 안 돌려 봄) / 다음: PR 올려 자동 검사(storybook-android) 확인
 - 2026-12-27 05:55 T268 PR 올림 — #309 (합치기: 총괄). 자동 검사 storybook-android(core 시험·앱 빌드·lint) 통과, 화면은 눌러 보지 못함(T266·T267 합친 뒤 총괄이 가상 폰·노트9 시험)
+- 2026-12-28 08:17 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake-feelings-blocklist)

@@ -4,6 +4,15 @@
 > 2026-11-25 날짜별 메모를 표준 양식(🔵 진행 중 / 📌 백로그 / 🟢 해결됨)으로 다시 엮음. 내용은 줄이지 않고 옮겼고, 번호는 정리 때 붙인 고유 번호이고(순서와 무관), 다른 스킬의 ISSUE 번호와 구분하려고 다른 스킬 것은 스킬 이름을 붙여 적었다.
 > 해결 과정의 날짜별 운영 기록(수업 흐름 만드는 순서 등)은 [WORKLOG.md](WORKLOG.md), 화면 기능·저장 위치는 [README.md](README.md).
 
+### ISSUE-066: Linux에서 지정한 부모 프로세스 감시가 즉시 끝남 (2026-12-27)
+- **상태**: 🟢 코드 해결 (2026-12-27) — Windows 전체 시험 1127 통과. GitHub Linux 재시험은 아직 못 함.
+- **종류**: POSIX 프로세스 감시
+- **증상**: GitHub Actions `tests (teacherlesson-assistant)`에서 `AssertionError: assert 7 is None` (test_self_update.py:197). child가 부모 종료 전에 종료됨.
+- **원인**: POSIX `wait_for_exit(pid)`가 받은 PID 대신 child의 실제 부모 `os.getppid()`만 비교했다. 시험과 실제 감시 대상은 별도 프로세스라 즉시 반환함.
+- **해결/조치**: 지정 PID에 `os.kill(pid, 0)`을 반복해 존재 여부를 확인하고, 사라졌을 때만 콜백을 실행한다. 권한 부족은 프로세스 존재로 본다.
+- **관련 파일**: `self_update.py`, `tests/test_self_update.py`.
+- → 노하우: `KNOWHOW.md`
+
 ## ▶ 이어서 할 때 여기부터 (2026-12-26)
 
 **오늘 끝난 것(모두 main)**: 새 판이면 스스로 다시 켜기(061) · 화면을 취향에 맞춤(062) · 양쪽 Shift 단축키(063) · 창도 서버도 하나만(064) · 없는 부품과 ffmpeg 를 켤 때 스스로 깔기(065).

@@ -293,7 +293,14 @@ def wait_for_exit(pid: int) -> None:
         kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)
         kernel32.CloseHandle(handle)
     else:
-        while os.getppid() == pid:
+        # Check the requested PID, which may not be this process's real parent.
+        while True:
+            try:
+                os.kill(int(pid), 0)
+            except ProcessLookupError:
+                return
+            except PermissionError:
+                pass  # The process exists, but cannot be signaled by this user.
             time.sleep(0.5)
 
 

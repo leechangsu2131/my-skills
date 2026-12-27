@@ -273,7 +273,7 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 | T273 | **그림책 모아 두기** — 저장·같은 책 거르기·자동 표지 표시·되돌리기 (toddler.md 4·7) | 새 `core/…/CaptureInbox.kt`·`CaptureInboxTest.kt`, `core/…/CoverStore.kt` | 시험: 껐다 켜도 남음, 자동 표지가 어른·미리 넣은 표지를 안 지움, 고치면 옮겨짐, 100장 넘으면 오래된 것부터, 옛 `covers.tsv` 그대로 읽힘 | R · 교사 결정 대기 |
 | T274 | **그림책 저장 때맞춤** — 모르는 책을 가만히 들었을 때 한 번만 (toddler.md 7) | 새 `core/…/CaptureGate.kt`·`CaptureGateTest.kt` | 시험: 흔들림·빈 바닥·읽는 중에는 안 찍음, 들고만 있으면 한 장, 치웠다 다시 들면 다시 | R · 교사 결정 대기 |
 | T275 | **그림책 확인 화면** — 어른의 [새로 들어온 것] (toddler.md 2). T273 합친 뒤 | 새 `app/…/ReviewActivity.kt`·`activity_review.xml`·`values/strings_review.xml`, `ParentActivity.kt`, `activity_parent.xml`, `AndroidManifest.xml`(화면 한 줄) | 자동 검사 초록. 맞아요·다른 책·새로 녹음·PC 에 맡기기(`pending`)·버리기. 저장·고치기는 `pendingWorker` 한 줄로 | R · 교사 결정 대기 |
-| T276 | **그림책 아기 화면** — 소리·큰 그림 안내, ⚙ 3초 꾹, 연타 무시 (toddler.md 5). ISSUE-014 '고치며 읽기'를 합친 뒤 | `app/…/MainActivity.kt`, `activity_main.xml`, 새 `values/strings_toddler.xml`·소리/그림 자원 | 자동 검사 초록, 가상 폰에서 ⚙ 짧게 눌러서는 안 열림, 글을 못 읽어도 지금 상태를 앎 | R · 교사 결정 대기 |
+| T276 | **그림책 아기 화면** — 소리·큰 그림 안내, ⚙ 3초 꾹, 연타 무시 (toddler.md 5). ISSUE-014 '고치며 읽기'를 합친 뒤 | `app/…/MainActivity.kt`, `activity_main.xml`, 새 `values/strings_toddler.xml`·소리/그림 자원 | 자동 검사 초록, 글을 못 읽어도 소리·그림으로 지금 상태를 앎. 가상 폰 확인(⚙ 짧게는 안 열림)은 T277 때 교사 PC 에서 | R · 교사 결정 대기 |
 | T277 | **그림책 자동 잇기** — 카메라 → 저장 → 글자 읽기 → 제목 → 읽기. T271~T276 뒤 | `MainActivity.kt`, `core/…/ReaderSession.kt`, `app/build.gradle.kts`, `AndroidManifest.xml`, `.github/workflows/storybook-android.yml`(INTERNET 검사) | 노트9 에 덮어 설치(표지·녹음 그대로), 처음 보는 책이 저절로 읽히고 [새로 들어온 것]에 '확인 전'으로 남음 | P · 교사 결정 대기 |
 
 ## S. 상시 일 — 고를 일이 없을 때 (번호를 브랜치에 넣고, 대상 스킬은 `--skill` 로. S8 은 `--next` 가 스킬까지 골라 줌)

@@ -1,7 +1,7 @@
 ---
 name: personal-youtube-desk
 description: >-
-  유튜브 영상 일의 입구. "유튜브에서 ○○ 봤는데 △△ 하고 싶어", "좋아요 누른 그 영상", "자동화에 저장한 영상으로 점검해 보자",
+  유튜브 영상 일의 입구. "유튜브에서 ○○ 봤는데 △△ 하고 싶어", "좋아요 누른 그 영상", "자동화에 저장한 영상으로 점검해 보자", "최근 저장한 유튜브 AI코딩", "저장한 영상들 보고 우리 것 개선",
   "이 영상 보고 우리 것에 적용해 줘", 유튜브 주소만 붙여 넣은 경우처럼 영상 하나를 찾아 무언가를 하려는 말이면 늘 이것부터 쓴다.
   좋아요·재생목록·시청 기록에서 영상을 스스로 찾고, 화면에 박힌 자막까지 읽어 정확한 대본과 화면 사진을 만든 뒤, 하려는 일에 맞는 스킬·AI 에게 넘긴다.
 metadata:
@@ -18,8 +18,9 @@ metadata:
 ## 순서
 `C:\Python313\python.exe skills/personal-youtube-desk/yt.py <명령>` (my-skills 폴더에서. 다른 폴더에서 열었으면 `Documents\GitHub\my-skills` 를 앞에 붙인다)
 
-1. **찾기** — `find "<선생님 말 그대로>"`. 좋아요와 말에 나온 재생목록을 새로 읽는다(크롬 창이 10초쯤 떴다 닫힘). "봤는데"만 있고 좋아요에 없으면 `--history`.
+1. **찾기** — `find "<선생님 말 그대로>"`. 좋아요와 말에 나온 재생목록을 새로 읽는다. 크롬 창은 뒤에서 열어 읽고 닫으며, 앞에 있던 창으로 돌아온다. "봤는데"만 있고 좋아요에 없으면 `--history`.
    - 맨 위가 뚜렷하면 **묻지 말고** 제목 한 줄을 알리고 이어 간다. 제목은 말과 다를 때가 많으니 설명까지 보고 고른다. 둘이 비슷할 때만 둘을 보이고 묻는다.
+   - 재생목록 이름과 "최근·새로 저장한"이 함께 나오면 `new "<선생님 말 그대로>" [--top N]` 으로 아직 점검하지 않은 영상을 고른다. 여러 편 점검은 총괄이 직접 읽지 않고 [references/run-by-worker.md](references/run-by-worker.md)를 작업자에게 `delegate.py run --engine agy --full --timeout 5400 "skills/personal-youtube-desk/references/run-by-worker.md 를 읽고 <선생님 말 그대로> 로 끝까지 해 줘"`(배경으로, 30분쯤)로 맡긴다. 총괄은 결과의 `5-제안.md`를 보고 인용한 `파일:줄`과 시각만 맞춰 본 뒤 전하고, `6-배운것.md`에서 또 나올 것만 그 매뉴얼의 표에 옮긴다.
 2. **대본** — `all <id>`. 마지막 줄 '읽을 대본'만 읽는다. 화면에 박힌 자막이 있으면 그것(`screen.txt`), 없으면 자동 자막(`auto.txt`).
    - 화면 자막이 자동 자막보다 정확하다. 자동 자막뿐이면 이름·숫자·전문 용어는 화면이나 설명글로 확인하고 쓴다.
    - 자막이 아예 없으면 `personal-video-note` 의 음성 인식으로.
@@ -31,6 +32,7 @@ metadata:
 | 선생님 말 | 하는 법 |
 |---|---|
 | "우리 시스템 점검", "우리 것에 적용" | [references/audit.md](references/audit.md) — 영상이 말한 것을 줄 세우고, 있음·일부·없음을 **근거 파일과 함께** 맞춘 뒤 제안은 셋까지. 결과는 그림 있는 한 장으로 |
+| 재생목록 이름 + "최근·새로 저장한" | 여러 편을 `new`로 고르고 작업자에게 [references/run-by-worker.md](references/run-by-worker.md)를 맡긴다. 총괄은 직접 읽지 않고 `delegate.py run --engine agy --full --timeout 5400 "skills/personal-youtube-desk/references/run-by-worker.md 를 읽고 <선생님 말 그대로> 로 끝까지 해 줘"`(배경으로, 30분쯤)로 실행한 뒤 결과의 `5-제안.md`만 본다 |
 | "맞는 말인가", 투자·종목 이야기 | [personal-claim-check](../personal-claim-check/SKILL.md) |
 | "강의 노트로", 슬라이드가 많은 강의 | [personal-video-note](../personal-video-note/SKILL.md) |
 | "좋아요 쌓인 것 정리" (여러 편) | [personal-knowledge-inbox](../personal-knowledge-inbox/SKILL.md) '유튜브 좋아요' |
@@ -49,7 +51,9 @@ metadata:
 | 고치고 시험하기 | Codex(지시서는 총괄) 또는 그 그룹 작업반장 |
 | **무엇을 받아들일지 추리기, 인용·숫자 대조** | 총괄. 고르기는 선생님 |
 
-28분 영상 하나의 대본은 1만 5천 자라 총괄이 직접 읽는 편이 낫다. 한 시간이 넘거나 여러 편이면 먼저 맡겨 뽑고, 총괄은 인용된 시각만 대본에서 다시 본다.
+28분 영상 대본도 작업자에게 맡겨 뽑고 총괄은 인용 시각만 확인한다.
+
+`done <id>… [--note 글]` 은 점검한 영상을 기록한다. 이미 기록한 id는 날짜·메모를 덧쓰지 않는다. 기록 파일은 `data_dir("personal-youtube-desk")/audited.json`이다.
 
 ## 결과가 놓이는 곳
 `내 문서\영상요약\<제목> <id>\` — `info.json`, `auto.txt`, `screen.txt`, `shots\`, `video\`. 대본과 영상은 저작물이라 깃에 올리지 않는다. 시청 기록은 저장하지 않는다.

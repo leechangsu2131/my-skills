@@ -690,20 +690,24 @@ def test_cmd_new_prefers_visible_sort_label_over_likes_guess(tmp_path, monkeypat
     assert out.index("a0000000001") < out.index("c0000000003")
 
 
-def test_cmd_new_does_not_call_direct_sort_recent(tmp_path, monkeypatch, capsys):
+def test_cmd_new_direct_sort_uses_likes_to_find_recent_bottom(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(yt, "data_dir", lambda name: tmp_path / name)
-    monkeypatch.setattr(yt, "read_list_cache", lambda: {"read_at": "", "playlists": [], "lists": {}})
+    liked = [{"id": vid} for vid in ("c0000000003", "b0000000002", "a0000000001")]
+    monkeypatch.setattr(yt, "read_list_cache", lambda: {"read_at": "", "playlists": [], "lists": {"좋아요": {"videos": liked}}})
     monkeypatch.setattr(yt, "write_list_cache", lambda cache: None)
     def fake_read(url):
         if "feed/playlists" in url:
             return [("https://youtube.com/playlist?list=PLAI", "AI·코딩")], []
-        return [("https://youtube.com/watch?v=a0000000001&list=PLAI", "영상")], ["동영상 1개", "모두 재생", "직접", "전체", "영상"]
+        links = [(f"https://youtube.com/watch?v={vid}&list=PLAI", vid) for vid in ("a0000000001", "b0000000002", "c0000000003")]
+        return links, ["동영상 3개", "모두 재생", "직접", "전체", "영상"]
     monkeypatch.setattr(yt, "read_page", fake_read)
     monkeypatch.setattr(yt, "vault_video_ids", lambda: set())
 
     assert yt.cmd_new("AI코딩") == 0
 
-    assert capsys.readouterr().out.splitlines()[0] == "정렬: 직접 · 저장 시각 기준 아님"
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == "정렬: 직접 · 아래가 최근(좋아요 3편과 견줌)"
+    assert out.index("c0000000003") < out.index("b0000000002") < out.index("a0000000001")
 
 
 def test_likes_rows_falls_back_to_inbox_likes_json(tmp_path, monkeypatch):

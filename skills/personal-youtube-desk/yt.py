@@ -553,9 +553,16 @@ def cmd_new(query: str, top: int = 10) -> int:
         return 1
     if sort_label:
         reverse, direction = sort_direction(sort_label)
-        heading = f"방향: {'아래가 최근' if reverse else '위가 최근'} · {direction}" if reverse is not None else f"정렬: {sort_label} · 저장 시각 기준 아님"
-        if reverse is None:
+        if sort_label.strip() == "직접":
+            reverse, likes_reason = recent_direction(videos, likes_rows(cache))
+            overlap = re.search(r"좋아요 겹침 (\d+)편", likes_reason)
+            overlap_count = overlap.group(1) if overlap else "0"
+            heading = f"정렬: 직접 · {'아래가 최근' if reverse else '위가 최근'}(좋아요 {overlap_count}편과 견줌)"
+        elif reverse is None:
+            heading = f"정렬: {sort_label} · 저장 시각 기준 아님"
             reverse = False
+        else:
+            heading = f"방향: {'아래가 최근' if reverse else '위가 최근'} · {direction}"
     else:
         reverse, direction = recent_direction(videos, likes_rows(cache))
         heading = f"방향: {'아래가 최근' if reverse else '위가 최근'} · {direction}"

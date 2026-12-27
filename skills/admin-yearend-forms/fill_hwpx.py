@@ -61,6 +61,10 @@ def set_cell(sub, text: str) -> None:
             p.remove(ls)
 
 
+def cell_text(tc) -> str:
+    return " / ".join(para_text(p) for p in tc.find(q("subList")).findall(q("p"))).strip()
+
+
 def cell_map(root) -> dict[str, object]:
     out = {}
     for ti, tbl in enumerate(root.iter(q("tbl"))):
@@ -93,7 +97,7 @@ def cmd_cells(path: str) -> None:
         print(f"== {name}")
         for key, tc in cell_map(root).items():
             span = tc.find(q("cellSpan"))
-            text = " / ".join(para_text(p) for p in tc.find(q("subList")).findall(q("p"))).strip()
+            text = cell_text(tc)
             print(f"  {key:<9} {span.get('rowSpan')}x{span.get('colSpan')}  {text[:50]}")
 
 
@@ -109,14 +113,18 @@ def cmd_fill(src: str, form: str, out: str, answers: str | None) -> None:
     name = sections(zin)[0]
     root = etree.fromstring(zin.read(name))
     cells = cell_map(root)
-    missing, left = [], set()
+    missing, left, changed = [], set(), []  # changed: 원래 글이 있던 자리 (자리, 앞, 뒤)
     for key, tmpl in spec.get("cells", {}).items():
         if key not in cells:
             missing.append(key)
             continue
         text = resolve(tmpl, values)
         left.update(re.findall(r"【([^】]+)】", text))
+        before = cell_text(cells[key])
         set_cell(cells[key].find(q("subList")), text)
+        after = cell_text(cells[key])
+        if before and before != after:
+            changed.append((key, before, after))
     for old, tmpl in spec.get("body", {}).items():
         for p in root.iter(q("p")):
             if p.getparent().tag == q("subList") or para_text(p).strip() != old.strip():
@@ -125,7 +133,11 @@ def cmd_fill(src: str, form: str, out: str, answers: str | None) -> None:
             first = next(t for t in ts if (t.text or "").strip())
             text = resolve(tmpl, values)
             left.update(re.findall(r"【([^】]+)】", text))
+            before = para_text(p).strip()
             first.text = text
+            after = para_text(p).strip()
+            if before != after:
+                changed.append(("본문", before, after))
             for ls in p.findall(q("linesegarray")):
                 p.remove(ls)
             break
@@ -138,6 +150,10 @@ def cmd_fill(src: str, form: str, out: str, answers: str | None) -> None:
             # mimetype 은 압축하지 않고 맨 앞에(한글이 hwpx 로 알아보는 조건)
             zo.writestr(info, b, compress_type=zipfile.ZIP_STORED if info.filename == "mimetype" else zipfile.ZIP_DEFLATED)
     print(f"[저장] {out}")
+    if changed:  # 화면에만 보인다(개인정보가 있을 수 있어 파일로 남기지 않음)
+        print(f"원래 글이 있던 자리를 바꾼 것 {len(changed)}곳 (앞 → 뒤):")
+        for where, before, after in changed:
+            print(f"  {where}: {before} → {after}")
     if missing:
         print("틀에 있는데 서식에서 못 찾은 칸: " + ", ".join(missing))
     print("남은 【 】(선생님 몫): " + (", ".join(sorted(left)) or "없음"))

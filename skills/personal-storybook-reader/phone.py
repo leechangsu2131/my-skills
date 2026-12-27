@@ -7,6 +7,7 @@
 
 이름을 기다리는 표지: phone.py covers               폰에서 가져와 번호 붙인 한 장(sheet.jpg)과 '번호 → id'(pending.json)를 만든다.
                       phone.py name <id> <제목>    녹음 목록에 있는 제목을 적어 준다. 등록은 앱이 한다.
+원본 여러 권 사진:   phone.py sheets              폰에서 원본을 집 PC 로 가져온다(폰에는 그대로 둔다).
 """
 import difflib
 import hashlib
@@ -240,6 +241,56 @@ def covers():
         print(f"  {title}")
 
 
+SHEET_PHOTO = re.compile(r"([0-9]{8}-[0-9]{6}-[0-9]{3})_r(0|90|180|270)\.jpg\Z")
+
+
+def sheets():
+    """원본 사진을 가져와 이름에 적힌 방향으로 세워 저장한다."""
+    from PIL import Image
+
+    where = phone()
+    folder = data_dir("personal-storybook-reader", "sheets")
+    imported = existing = skipped = 0
+    for name in names(where, "files/sheets"):
+        match = SHEET_PHOTO.fullmatch(name)
+        if not match:
+            continue
+        target = folder / name
+        if target.exists():
+            existing += 1
+            continue
+        remote = f"files/sheets/{name}"
+        size = read(where, "wc", "-c", remote).split()   # 폰은 '크기 파일이름' 으로 답한다
+        try:
+            expected = int(size[0])
+        except (IndexError, ValueError):
+            print(f"건너뜀: {name} — 폰 크기를 읽지 못함")
+            skipped += 1
+            continue
+        raw = read(where, "cat", remote)
+        if len(raw) != expected:
+            print(f"건너뜀: {name} — 받은 {len(raw)}B, 폰 {expected}B")
+            skipped += 1
+            continue
+        rotation = int(match.group(2))
+        temp = target.with_name(target.name + ".tmp")
+        try:
+            with Image.open(io.BytesIO(raw)) as image:
+                turn = {0: None, 90: Image.Transpose.ROTATE_270,
+                        180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[rotation]
+                upright = image.copy() if turn is None else image.transpose(turn)
+                upright.save(temp, "JPEG", quality=95, exif=b"")
+                upright.close()
+            temp.replace(target)
+        except Exception as error:
+            temp.unlink(missing_ok=True)
+            print(f"건너뜀: {name} — JPEG 를 읽지 못함 ({type(error).__name__})")
+            skipped += 1
+            continue
+        imported += 1
+    print(f"새로 가져옴 {imported}개 · 이미 있었음 {existing}개 · 건너뜀 {skipped}개 → {folder}")
+
+
 def name_cover(cover, title):
     from reader import norm_title
     if not ID.fullmatch(cover):
@@ -275,6 +326,8 @@ def main(argv):
         print(adb("logcat", "-d", "-t", "200", "-s", "Storybook", "AndroidRuntime:E", serial=phone()))
     elif command == "covers":
         covers()
+    elif command == "sheets":
+        sheets()
     elif command == "name" and len(argv) > 2:
         name_cover(argv[1], " ".join(argv[2:]))
     else:

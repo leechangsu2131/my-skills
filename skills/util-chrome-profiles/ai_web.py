@@ -131,6 +131,26 @@ def body_answer(body: str, baseline: str, prompt: str) -> str:
     return re.sub(r"\n+Think\s*$", "", answer).strip()
 
 
+def login_path(url: str) -> str | None:
+    """답 대기 중 로그인 경로만 주소로 판정한다. 화면 글은 보지 않는다."""
+    path = urllib.parse.urlsplit(url).path or "/"
+    return path if re.search(r"/(?:sign_in|login|auth)(?:/|$)", path, re.I) else None
+
+
+def login_wait_state(url: str, since: float | None, now: float, threshold: float = 10) -> tuple[float | None, bool]:
+    """로그인 경로가 연속 threshold초를 넘었는지 반환한다."""
+    if login_path(url) is None:
+        return None, False
+    since = now if since is None else since
+    return since, now - since > threshold
+
+
+def response_timeout(url: str, answer: str) -> str:
+    path = urllib.parse.urlsplit(url).path or "/"
+    path = re.sub(r"(/(?:s|c))/[^/]+", r"\1/…", path)   # 대화 번호는 남기지 않는다
+    return f"마지막 경로: {path} · 답 글자 수: {len(answer)}"
+
+
 def google_step(tab, email: str, password: str, done: set[str]) -> str:
     url = str(tab.js("location.href") or "")
     body = body_text(tab)
@@ -470,7 +490,14 @@ def ask(name: str, prompt: str, out: str, timeout: float = 900) -> str:
             raise g.GeminiWebError("보내기 단추를 찾지 못했습니다.")
         end = time.monotonic() + max(timeout, 360)
         prior, changed_at = "", None
+        login_since = None
+        last_url = str(tab.js("location.href") or "")
+        answer = ""
         while time.monotonic() < end:
+            last_url = str(tab.js("location.href") or "")
+            login_since, login_expired = login_wait_state(last_url, login_since, time.monotonic())
+            if login_expired:
+                raise g.GeminiWebError(f"{name}: 답을 기다리는 중 로그인이 풀림 — `ai_web.py login {name}`")
             body = body_text(tab)
             answer = tab.js(DEEPSEEK_ANSWER if name == "deepseek" else "(() => {const all=[...document.querySelectorAll('[data-testid=assistant-message], [data-message-author-role=assistant], [data-testid*=assistant], .message-bubble, .response-content, model-response, .model-response-text')];return all.length?all[all.length-1].innerText:''})()") or ""
             if not answer and name != "deepseek":
@@ -495,7 +522,8 @@ def ask(name: str, prompt: str, out: str, timeout: float = 900) -> str:
                 Path(out).expanduser().write_text(result, encoding="utf-8")
                 return result
             time.sleep(.8)
-        raise g.GeminiWebError(f"{timeout:g}초 안에 응답이 끝나지 않았습니다.")
+        last_url = str(tab.js("location.href") or last_url)
+        raise g.GeminiWebError(f"{timeout:g}초 안에 응답이 끝나지 않았습니다. ({response_timeout(last_url, str(answer))})")
     finally:
         tab.ws.close()
         close_target(target)

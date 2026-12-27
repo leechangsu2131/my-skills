@@ -3,6 +3,7 @@
 > [KNOWHOW.md](../KNOWHOW.md) 에서 뺀 긴 요령. 이 주제를 고칠 때만 읽는다. 한 줄 = 규칙 + (→ [ISSUES.md](../ISSUES.md) 번호). 고쳐 쓴다.
 
 ## Gemini
+- 답 대기 중 `/sign_in`·`/login`·`/auth/` 주소가 10초 넘게 이어지면 로그인 풀림으로 끝내고 `ai_web.py login <사이트>` 안내; 짧은 전환은 기다리며 화면 글은 판정에 쓰지 않는다. 사람 확인 그림 문제는 선생님이 직접 푼다. 시간 초과에는 마지막 경로와 답 글자 수만 덧붙인다 (→ 275)
 - 초안·보낸 질문·답의 오류 문구가 화면 전체 판정을 속임 → `body.innerText`에 입력/대화 글까지 섞임 → 눈에 보이는 글에서 입력칸·질문·답을 빼 오류·로그인 판정하고(본문 복제는 숨은 스크립트까지 읽으니 쓰지 않기) 짧은 답 전체가 오류일 때만 별도 판정, 전송 전 입력 글 앞뒤 60자 확인 (→ 274)
 - Gemini: Chrome 136+ 자동화는 `%LOCALAPPDATA%\my-skills\chrome-gemini`·9223 포트, `/json/new` 는 PUT. `/u/N/app` 이 `/u/N/` 으로 튕기면 첫 동의(`Gemini와 채팅하기`→`Gemini 사용`→`확인`) 미완료. 첨부는 `+`(`업로드 및 도구`) 뒤 `userGesture=True` 로 `input[type=file].click()` 해야 `Page.fileChooserOpened` 발생(`gem-menu-item` 만으로는 안 뜸) → `DOM.setFileInputFiles`. 그림 첨부는 `uploader-file-preview`·`첨부파일 삭제` 개수로 확인(화면·포커스 조작 금지). 계정 더하기는 `AddSession` 다중 로그인 → `/u/N/app`, 짝은 `chrome-gemini-accounts.json`(같은 폴더). 처음 판독이 1초 만에 '계정 없음'이면 그 venv 에 `websocket-client` 가 있는지부터. (→ 114)
 - 며칠 뒤 "Gemini에 로그인되어 있지 않습니다." 면 `gemini_web.py login --account <앞부분>` 을 계정마다 — 계정 선택 화면 줄은 `div[role=link][data-identifier]` 라 단추 찾기로는 안 눌림. (→ 170)

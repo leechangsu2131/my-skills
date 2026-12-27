@@ -4,6 +4,9 @@
 
 ## 사용법
 ```powershell
+python job_steps.py run <작업 폴더> [--dry-run] [--max 분]  # jobs.json 이어 실행, 저장소 증거 확인 뒤 검토 대기에서 멈춤(ISSUE-069)
+python job_steps.py again <작업 폴더> <T번호> "글"             # 총괄 확인으로 멈춘 한 건을 같은 대화에 이어 시킴(뒤이어 run)
+python job_steps.py status <작업 폴더>                      # T번호마다 한 줄(보냄·재지시·총괄 확인)
 cd skills\util-worker-foreman
 python foreman.py brief --group 투자  # 그 그룹만(여러 번 가능). 빼면 모든 그룹
 python foreman.py brief             # 그룹별 브리핑: 그룹마다 저장소·칸 수, 열린 창은 자세히(❓→⏸→✅→👁→⏳), 닫힌 계정은 한 줄(멈춘 대화·최근 대화)

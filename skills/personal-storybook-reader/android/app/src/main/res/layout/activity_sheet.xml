@@ -7,24 +7,7 @@
         <TextView android:id="@+id/shootHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:minHeight="48dp" android:text="@string/sheet_guide" android:textSize="18sp" />
         <androidx.camera.view.PreviewView android:id="@+id/preview" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
         <Button android:id="@+id/take" android:layout_width="match_parent" android:layout_height="72dp" android:enabled="false" android:text="@string/sheet_take" android:textSize="20sp" />
-    </LinearLayout>
-
-    <!-- 찾은 표지 확인 -->
-    <LinearLayout android:id="@+id/checking" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp" android:visibility="gone">
-        <TextView android:id="@+id/checkHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:minHeight="48dp" android:textSize="16sp" />
-        <com.mystorybook.reader.SheetPhotoView android:id="@+id/photo" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
-            <Button android:id="@+id/retake" android:layout_width="0dp" android:layout_height="72dp" android:layout_weight="1" android:text="@string/retake" />
-            <Button android:id="@+id/keep" android:layout_width="0dp" android:layout_height="72dp" android:layout_weight="1" />
-        </LinearLayout>
-    </LinearLayout>
-
-    <!-- 담은 뒤 -->
-    <LinearLayout android:id="@+id/saved" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical" android:padding="16dp" android:visibility="gone">
-        <TextView android:id="@+id/savedText" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:paddingVertical="24dp" android:textSize="20sp" />
-        <Button android:id="@+id/more" android:layout_width="match_parent" android:layout_height="72dp" android:text="@string/sheet_more" android:textSize="20sp" />
-        <Button android:id="@+id/startNaming" android:layout_width="match_parent" android:layout_height="72dp" android:text="@string/sheet_name" android:textSize="20sp" />
-        <Button android:id="@+id/done" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/sheet_back" />
+        <Button android:id="@+id/deleteLast" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/sheet_delete_last" android:visibility="gone" />
     </LinearLayout>
 
     <!-- 이름 붙이기 -->

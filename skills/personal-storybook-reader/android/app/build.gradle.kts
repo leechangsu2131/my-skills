@@ -7,8 +7,8 @@ android {
         applicationId = "com.mystorybook.reader"
         minSdk = 29          // 갤럭시 노트9 = 안드로이드 10
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.5.1"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }   // 노트9 + PC 에뮬레이터
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

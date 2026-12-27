@@ -171,6 +171,41 @@ class AIWebTests(unittest.TestCase):
         self.assertIn("ds-assistant-message-main-content", ai_web.DEEPSEEK_ANSWER)
         self.assertNotIn("ds-markdown", ai_web.DEEPSEEK_ANSWER)
 
+    def test_human_check_stops_after_five_seconds_and_ignores_prompt_words(self):
+        body = "질문에 넣은 verify you are human\nPlease verify you're human to continue.\n아래는 답의 일부"
+        line = ai_web.deepseek_human_check_line(body, "질문에 넣은 verify you are human", "아래는 답의 일부")
+        self.assertEqual(line, "Please verify you're human to continue.")
+        since, ready, alert = ai_web.human_check_state(line, None, 100, False)
+        self.assertEqual((since, ready, alert), (100, False, False))
+        since, ready, alert = ai_web.human_check_state(line, since, 104.9, False)
+        self.assertFalse(ready)
+        self.assertFalse(alert)
+        since, ready, alert = ai_web.human_check_state(line, since, 105, False)
+        self.assertTrue(ready)
+        self.assertTrue(alert)
+        self.assertEqual(ai_web.human_check_state("", since, 116, True), (None, False, False))
+
+    def test_screen_stop_ignores_same_words_inside_question_or_answer(self):
+        phrase = "Please verify you're human to continue."
+        self.assertIsNone(ai_web.screen_stop_line(phrase, phrase, ""))
+        self.assertIsNone(ai_web.screen_stop_line(phrase, "", phrase))
+        self.assertEqual(ai_web.screen_stop_line("toast\n" + phrase, "질문", "답"), ("human", phrase))
+
+    def test_suspension_notice_is_classified_from_screen(self):
+        notice = "Due to violation of user policies, your account has been suspended until 2027-01-03 14:24."
+        self.assertEqual(ai_web.screen_stop_line(notice, "질문", "답"), ("suspended", notice))
+
+    def test_active_stop_prevents_opening_ask_and_login_windows(self):
+        with mock.patch.object(ai_web.web_stop, "blocked", return_value="deepseek stop"), \
+                mock.patch.object(ai_web, "open_background") as opened:
+            with self.assertRaisesRegex(g.GeminiWebError, "deepseek stop"):
+                ai_web.ask("deepseek", "질문", "unused.md")
+            with self.assertRaisesRegex(g.GeminiWebError, "deepseek stop"):
+                ai_web.ask("deepseek", "질문", "unused.md", again=True)
+            with self.assertRaisesRegex(g.GeminiWebError, "deepseek stop"):
+                ai_web.login("deepseek")
+        opened.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

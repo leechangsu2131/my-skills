@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -25,6 +26,7 @@ _SHARED_DIR = Path(__file__).resolve().parent.parent / "_shared"
 if str(_SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(_SHARED_DIR))
 import skill_env  # noqa: E402
+import web_stop
 
 
 class GeminiWebError(RuntimeError):
@@ -89,6 +91,8 @@ def _short_error_answer(text: str) -> str | None:
     compact = re.sub(r"\s+", " ", text or "").strip()
     if len(compact) > 180:
         return None
+    if re.match(r"(오류가 발생한 것 같습니다|요청을 처리하는 데 어려움이 있습니다)", compact):   # 12-26·12-27 에 이 한 줄만 주고 성공으로 끝남
+        return "Gemini가 답 대신 오류 한 줄만 주었습니다."
     if re.fullmatch(
         r"(?:something went wrong|문제가 발생했습니다|오류가 발생했습니다|"
         r"you've reached your limit|you.ve reached your limit|limit reached|"
@@ -495,6 +499,8 @@ def probe_accounts(max_index: int = 8) -> dict[str, dict[str, str]]:
 
 def login_account(account: str, *, timeout: float = 120) -> dict[str, str]:
     """google.env 계정으로 9223 Chrome에 구글 다중 로그인을 추가하고 u/N 짝을 기록한다."""
+    if blocked := web_stop.blocked("gemini"):
+        raise GeminiWebError(blocked)
     email, password = lookup_google_account(account)
     prefix = email.split("@")[0].casefold()
     existing = probe_accounts()
@@ -713,12 +719,18 @@ def _enable_gemini_search_if_mode_stays(tab: CDP, trigger: str, expected: str) -
     return "구글 검색 끔(켜면 생각 수준이 풀림)"
 
 
-def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: float = DEFAULT_TIMEOUT, think: str | None = None) -> str:
+def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: float = DEFAULT_TIMEOUT, think: str | None = None, again: bool = False) -> str:
     paths = [Path(item).expanduser().resolve() for item in files]
     if any(not item.is_file() for item in paths):   # 파일 없이 글만 보내도 됨(ISSUE-210)
         raise GeminiWebError("첨부 파일이 없거나 찾을 수 없습니다.")
     if not prompt.strip():
         raise GeminiWebError("지시문이 비어 있습니다.")
+    if blocked := web_stop.blocked("gemini"):
+        raise GeminiWebError(blocked)
+    files = list(files)   # 같은 지시문에 파일만 바꿔 보내는 일이 있어 파일 내용까지 합쳐 '같은 질문'을 가린다
+    ask_key = prompt + "".join(hashlib.sha256(Path(f).expanduser().read_bytes()).hexdigest() for f in files if Path(f).expanduser().is_file())
+    if not again and web_stop.repeat_blocked("gemini", ask_key):
+        raise GeminiWebError("gemini: 같은 질문을 오늘 이미 보낸 뒤 답을 못 받았습니다. 까닭을 먼저 확인하고 --again 을 붙입니다.")
     mapping = load_accounts_map()
     if not account.strip().isdigit():
         try:
@@ -734,6 +746,8 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
     except OSError as exc:
         raise GeminiWebError(f"전용 Chrome 탭을 열지 못했습니다: {exc}") from exc
     tab = CDP(target["webSocketDebuggerUrl"])
+    sent = False
+    human_since = None
     try:
         tab.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
         tab.call("Page.enable")
@@ -772,12 +786,16 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
         if paths:
             _attach_files(tab, paths)
         baseline = tab.js("document.body?.innerText || ''") or ""
+        if (stop := web_stop.screen_notice(str(tab.js(_ERROR_TEXT_JS) or ""), prompt)) and stop[0] == "suspended":   # 넣기 전에 본다
+            until = web_stop.account_stop("gemini", stop[1])
+            raise GeminiWebError(f"gemini: 계정 정지 안내 — {until:%Y-%m-%d %H:%M}까지. 보내지 않았습니다.")
         tab.js("(() => {let e=document.querySelector('[contenteditable=true]'); if(e){e.focus(); e.innerText=" + json.dumps(prompt) + "; e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:null}));} else {e=document.querySelector('textarea'); e.value=" + json.dumps(prompt) + "; e.dispatchEvent(new Event('input',{bubbles:true}));}})()")
         entered = tab.js("(() => {const e=document.querySelector('[contenteditable=true],textarea');return e?(e.value??e.innerText??e.textContent??''):''})()") or ""
         _verify_prompt(str(entered), prompt)
         send = tab.js("(() => {const b=[...document.querySelectorAll('button')].find(x=>/send|보내기/i.test(x.getAttribute('aria-label')||x.innerText)); if(b){b.click();return true}return false})()")
         if not send:
             raise GeminiWebError("Gemini 보내기 단추를 찾지 못했습니다.")
+        sent = True
         end = time.monotonic() + timeout
         prior, stable = "", None
         while time.monotonic() < end:
@@ -786,6 +804,18 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
             if error:
                 raise GeminiWebError(error)
             short_answer = tab.js("(() => {const a=[...document.querySelectorAll('model-response,.model-response-text,[data-message-author-role=assistant]')];return a.length?a[a.length-1].innerText:''})()") or ""
+            notice = web_stop.screen_notice(str(body), prompt, str(short_answer))
+            if notice:
+                kind, line = notice
+                if kind == "suspended":
+                    until = web_stop.account_stop("gemini", line)
+                    raise GeminiWebError(f"gemini: 계정 정지 안내 — {until:%Y-%m-%d %H:%M}까지")
+                human_since = time.monotonic() if human_since is None else human_since
+                if time.monotonic() - human_since >= 5:
+                    until = web_stop.human_check("gemini")
+                    raise GeminiWebError(f"gemini: 사람 확인 안내 — {until:%Y-%m-%d %H:%M}까지")
+            else:
+                human_since = None
             if error := _short_error_answer(str(short_answer)):
                 raise GeminiWebError(error)
             busy = tab.js("!!document.querySelector('[aria-label*=Stop],[aria-label*=중지]')")
@@ -795,15 +825,22 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
                 # Preserve rendered code-block text with newlines when available.
                 answer = tab.js("(() => {const a=[...document.querySelectorAll('model-response, .model-response-text, [data-message-author-role=assistant]')]; return a.length?a[a.length-1].innerText:document.body.innerText})()")
                 answer = str(answer or prior).strip()
+                web_stop.record_success("gemini", ask_key)
                 return f"{"생각 방식: "}{mode_line}\n\n{answer}" if mode_line else answer
             time.sleep(.8)
         raise GeminiWebError(f"{timeout:g}초 안에 Gemini 응답이 끝나지 않았습니다.")
     except GeminiWebError as exc:
+        if sent:
+            web_stop.record_failed("gemini", ask_key)
         if "진단 그림:" in str(exc):
             raise
         shot = _save_debug(tab, "failure")
         detail = f" 진단 그림: {shot}" if shot else ""
         raise GeminiWebError(f"{exc}{detail}") from exc
+    except OSError:
+        if sent:
+            web_stop.record_failed("gemini", ask_key)
+        raise
     finally:
         tab.ws.close()
         try:
@@ -824,11 +861,15 @@ def main(argv=None) -> int:
     askp.add_argument("--out", required=True)
     askp.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
     askp.add_argument("--think", choices=("max",), help="Deep Analysis and highest reasoning level")
+    askp.add_argument("--again", action="store_true", help="까닭을 확인한 뒤 같은 질문을 다시 보냄")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     try:
         if args.cmd == "login":
+            if blocked := web_stop.blocked("gemini"):
+                print(blocked)
+                return 2
             if args.account:
                 info = login_account(args.account)
                 print(f"로그인 확인: {info['email']} -> u/{info['index']} (기록: {accounts_map_path()})")
@@ -837,7 +878,7 @@ def main(argv=None) -> int:
                 print(f"전용 Chrome이 열렸습니다. 브라우저에서 사용할 Google 계정으로 직접 로그인하세요. 프로필: {profile_dir()}")
             return 0
         prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig")
-        answer = ask(args.account, args.file, prompt, timeout=args.timeout, think=args.think)
+        answer = ask(args.account, args.file, prompt, timeout=args.timeout, think=args.think, again=args.again)
         Path(args.out).write_text(answer.rstrip() + "\n", encoding="utf-8")
         print(answer)
         return 0

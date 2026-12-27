@@ -20,7 +20,7 @@ metadata:
 
 1. **찾기** — `find "<선생님 말 그대로>"`. 좋아요와 말에 나온 재생목록을 새로 읽는다. 크롬 창은 뒤에서 열어 읽고 닫으며, 앞에 있던 창으로 돌아온다. "봤는데"만 있고 좋아요에 없으면 `--history`.
    - 맨 위가 뚜렷하면 **묻지 말고** 제목 한 줄을 알리고 이어 간다. 제목은 말과 다를 때가 많으니 설명까지 보고 고른다. 둘이 비슷할 때만 둘을 보이고 묻는다.
-   - 재생목록 이름과 "최근·새로 저장한"이 함께 나오면 `new "<선생님 말 그대로>" [--top N]` 으로 아직 점검하지 않은 영상을 고른다. 첫 줄은 화면의 현재 정렬 이름을 읽었는지, 좋아요 비교로 보완했는지 알린다. 저장 시각과 무관한 정렬이면 최근 영상이라고 부르지 않는다. 여러 편 점검은 총괄이 직접 읽지 않고 [references/run-by-worker.md](references/run-by-worker.md)를 작업자에게 `delegate.py run --engine agy --full --timeout 5400 "skills/personal-youtube-desk/references/run-by-worker.md 를 읽고 <선생님 말 그대로> 로 끝까지 해 줘"`(배경으로, 30분쯤)로 맡긴다. 총괄은 결과의 `5-제안.md` 근거와 `6-배운것.md`의 기록 위치를 확인한 뒤 전한다.
+   - 재생목록 이름과 "최근·새로 저장한"이 함께 나오면 배경으로 `C:\Python313\python.exe skills/personal-youtube-desk/audit.py run "<선생님 말 그대로>"` 한 줄이면 새 영상 한 편을 찾기부터 제안까지 끝난다(15~20분, 총괄이 읽을 것은 끝에 나오는 요약과 `5-제안.md` 뿐). 여러 편이면 끝난 뒤 다시 친다. 첫 줄은 화면의 현재 정렬 이름을 읽었는지, 좋아요 비교로 보완했는지 알린다. 저장 시각과 무관한 정렬이면 최근 영상이라고 부르지 않는다. 한 편씩(`--top 1`) 돌리는 쪽이 클로드 웹 판단이 낫다(짐작 — 여러 편은 안 견줘 봄; → ISSUE-003). 제외할 작업자는 `--exclude 178,188`처럼 적고, 이어하기에도 저장된 제외를 쓴다. 단계별 파일 검사는 `audit.py check --out <결과 폴더>` 로만 한다.
 2. **대본** — `all <id>`. 마지막 줄 '읽을 대본'만 읽는다. 화면에 박힌 자막이 있으면 그것(`screen.txt`), 없으면 자동 자막(`auto.txt`).
    - 화면 자막이 자동 자막보다 정확하다. 자동 자막뿐이면 이름·숫자·전문 용어는 화면이나 설명글로 확인하고 쓴다.
    - 자막이 아예 없으면 `personal-video-note` 의 음성 인식으로.
@@ -32,7 +32,7 @@ metadata:
 | 선생님 말 | 하는 법 |
 |---|---|
 | "우리 시스템 점검", "우리 것에 적용" | [references/audit.md](references/audit.md) — 영상이 말한 것을 줄 세우고, 있음·일부·없음을 **근거 파일과 함께** 맞춘 뒤 제안은 셋까지. 결과는 그림 있는 한 장으로 |
-| 재생목록 이름 + "최근·새로 저장한" | 1번 찾기 단계의 작업자 명령에 맡기고, 총괄은 결과의 `5-제안.md`를 본다 |
+| 재생목록 이름 + "최근·새로 저장한" | 배경으로 `C:\Python313\python.exe skills/personal-youtube-desk/audit.py run "<선생님 말 그대로>"` 한 줄을 실행한다. 새 영상 한 편을 찾기부터 제안까지 끝내며, 총괄은 끝 요약과 `5-제안.md`만 본다 |
 | "맞는 말인가", 투자·종목 이야기 | [personal-claim-check](../personal-claim-check/SKILL.md) |
 | "강의 노트로", 슬라이드가 많은 강의 | [personal-video-note](../personal-video-note/SKILL.md) |
 | "좋아요 쌓인 것 정리" (여러 편) | [personal-knowledge-inbox](../personal-knowledge-inbox/SKILL.md) '유튜브 좋아요' |
@@ -64,6 +64,9 @@ metadata:
 - 화면 자막은 480p H.264 로 받는다. 형식을 안 정하면 AV1 이 와서 30배 느리다. 프로세스는 2개까지. (→ ISSUE-001)
 - 화면 자막 읽기가 `읽기 실패 구간` 으로 끝나면 제미나이 무료 한도(429)다. 자동 자막으로 일을 이어 가고, 나중에 `screen` 을 다시 돌리면 빠진 장만 읽는다. 급하면 `strips\` 그림을 반중력에 읽힌다. (→ ISSUE-001)
 - 시험은 `C:\Python313\python.exe -m pytest skills/personal-youtube-desk/tests -q`(5초). 시험이 통과해도 `find`·`all` 을 진짜 영상으로 한 번 돌린다. (→ ISSUE-001)
+- 후보 파일은 검색 결과일 뿐 원문이 아니다. 인용은 저장소 파일의 지정 줄을 열어 확인하고, 이어하기는 `send.json` 에 적힌 작업자에게만 기다린다. (→ ISSUE-003)
+- 선생님이 오늘 제외한 작업자 번호는 `foreman idle` 이 걸러 준다고 가정하지 말고, 전송 전에 그 번호를 후보에서 빼며 남은 작업자가 없으면 보내지 않는다. (→ ISSUE-003)
+- `audit.py run` 은 `--top 1` 이 기본이다. 같은 부탁의 미완료 결과만 이어 하고, 새 결과 폴더를 고르면 첫 줄에 경로를 알린다. (→ ISSUE-003)
 - 전사 기준은 [docs/knowhow/transcription.md](../../docs/knowhow/transcription.md).
 
 ## 문서

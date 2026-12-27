@@ -70,6 +70,50 @@ def login_required(url: str, text: str) -> bool:
         re.sub(r"\s+", " ", text or ""), re.I))
 
 
+def _prompt_matches(actual: str, expected: str) -> bool:
+    """입력칸 앞뒤가 요청한 글과 같은지 공백·줄바꿈을 무시해 확인한다."""
+    actual = re.sub(r"\s+", "", actual or "")
+    expected = re.sub(r"\s+", "", expected or "")
+    if len(actual) < len(expected):
+        return False
+    return actual[:60] == expected[:60] and actual[-60:] == expected[-60:]
+
+
+def _verify_prompt(actual: str, expected: str) -> None:
+    if not _prompt_matches(actual, expected):
+        raise GeminiWebError("Gemini 입력칸 글이 요청한 질문과 달라 보내지 않았습니다.")
+
+
+def _short_error_answer(text: str) -> str | None:
+    """답 전체가 짧은 오류 문구 하나일 때만 본문에서 제외한 오류를 복구한다."""
+    compact = re.sub(r"\s+", " ", text or "").strip()
+    if len(compact) > 180:
+        return None
+    if re.fullmatch(
+        r"(?:something went wrong|문제가 발생했습니다|오류가 발생했습니다|"
+        r"you've reached your limit|you.ve reached your limit|limit reached|"
+        r"사용량 한도에 빨리 도달(?:했습니다)?|사용량 한도|한도에 도달|요청 한도|"
+        r"try again later|나중에 다시 시도(?:해 주세요|하세요)?|"
+        r"sign in to continue|로그인하여 계속)(?:[.!。])?",
+        compact,
+        re.I,
+    ):
+        return classify_error(compact)
+    return None
+
+
+# 복제한 본문의 innerText 는 숨은 글·스크립트까지 읽는다(실제 화면 426자 → 12,624자). 눈에 보이는 글만 모은다.
+_ERROR_TEXT_JS = "(() => {const skip='textarea,input,[contenteditable=true],user-query,model-response,.model-response-text,[data-message-author-role],script,style,template,noscript';if(!document.body)return '';const out=[],w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);while(w.nextNode()){const p=w.currentNode.parentElement;if(p&&!p.closest(skip)&&p.checkVisibility({visibilityProperty:true}))out.push(w.currentNode.data)}return out.join(' ')})()"
+
+
+def _page_error(tab: "CDP", url: str = "") -> str | None:
+    """작성·질문·답 영역을 제외한 화면만 로그인/오류 판정에 쓴다."""
+    text = str(tab.js(_ERROR_TEXT_JS) or "")
+    if login_required(url, text):
+        return "로그인이 필요합니다. `python gemini_web.py login`으로 로그인하세요."
+    return classify_error(text)
+
+
 def _save_debug(tab: "CDP", stage: str) -> Path | None:
     """실패 시 CDP 탭 그림만 데이터 폴더에 저장한다."""
     try:
@@ -700,12 +744,11 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
         consent_waited = False
         while time.monotonic() < deadline:
             url = tab.js("location.href") or ""
-            body = tab.js("document.body?.innerText || ''") or ""
-            if login_required(url, body):
+            error = _page_error(tab, url)
+            if error and error.startswith("로그인이 필요합니다"):
                 shot = _save_debug(tab, "login-required")
                 suffix = f" 진단 그림: {shot}" if shot else ""
-                raise GeminiWebError("로그인이 필요합니다. `python gemini_web.py login`으로 로그인하세요." + suffix)
-            error = classify_error(body)
+                raise GeminiWebError(error + suffix)
             if error:
                 raise GeminiWebError(error)
             ready = tab.js("!!document.querySelector('textarea, [contenteditable=true]')")
@@ -730,6 +773,8 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
             _attach_files(tab, paths)
         baseline = tab.js("document.body?.innerText || ''") or ""
         tab.js("(() => {let e=document.querySelector('[contenteditable=true]'); if(e){e.focus(); e.innerText=" + json.dumps(prompt) + "; e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:null}));} else {e=document.querySelector('textarea'); e.value=" + json.dumps(prompt) + "; e.dispatchEvent(new Event('input',{bubbles:true}));}})()")
+        entered = tab.js("(() => {const e=document.querySelector('[contenteditable=true],textarea');return e?(e.value??e.innerText??e.textContent??''):''})()") or ""
+        _verify_prompt(str(entered), prompt)
         send = tab.js("(() => {const b=[...document.querySelectorAll('button')].find(x=>/send|보내기/i.test(x.getAttribute('aria-label')||x.innerText)); if(b){b.click();return true}return false})()")
         if not send:
             raise GeminiWebError("Gemini 보내기 단추를 찾지 못했습니다.")
@@ -737,7 +782,11 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
         prior, stable = "", None
         while time.monotonic() < end:
             body = tab.js("document.body?.innerText || ''") or ""
-            if error := classify_error(body):
+            error = _page_error(tab)
+            if error:
+                raise GeminiWebError(error)
+            short_answer = tab.js("(() => {const a=[...document.querySelectorAll('model-response,.model-response-text,[data-message-author-role=assistant]')];return a.length?a[a.length-1].innerText:''})()") or ""
+            if error := _short_error_answer(str(short_answer)):
                 raise GeminiWebError(error)
             busy = tab.js("!!document.querySelector('[aria-label*=Stop],[aria-label*=중지]')")
             if body != baseline and body != prior:

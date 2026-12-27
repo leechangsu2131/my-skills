@@ -497,6 +497,34 @@ def recent_direction(videos: list[dict], liked: list[dict]) -> tuple[bool, str]:
         return True, f"확인 (좋아요 겹침 {len(shared)}편)"
     return False, f"확인 (좋아요 겹침 {len(shared)}편)"
 
+def playlist_sort_label(texts: list[str]) -> str | None:
+    """재생목록 머리말에서 화면에 표시된 현재 정렬 이름만 읽는다."""
+    count_ix = next((i for i, text in enumerate(texts) if re.fullmatch(r"동영상\s*\d+개", text.strip())), None)
+    if count_ix is None:
+        return None
+    play_ix = next((i for i in range(count_ix + 1, min(len(texts), count_ix + 8)) if texts[i].strip() == "모두 재생"), None)
+    if play_ix is None:
+        return None
+    stop_names = {"전체", "동영상", "Shorts"}
+    for text in texts[play_ix + 1:play_ix + 6]:
+        label = text.strip()
+        if label in stop_names:
+            return None
+        if label and label not in {"재생목록", "비공개", "일부 공개", "공개"} and not label.startswith("조회수 ") and not label.startswith("게시자:"):
+            return label
+    return None
+
+def sort_direction(label: str) -> tuple[bool | None, str]:
+    """현재 화면의 이름에서 최근순 방향을 읽는다. 시간과 무관한 이름은 구분해 알린다."""
+    normalized = re.sub(r"\s+", "", label).casefold()
+    oldest_first = any(word in normalized for word in ("오래된", "오래된순", "oldest", "oldestfirst"))
+    newest_first = any(word in normalized for word in ("최신", "최근", "newest", "mostrecent"))
+    if oldest_first:
+        return True, f"정렬 이름: {label} (아래가 최근)"
+    if newest_first and not oldest_first:
+        return False, f"정렬 이름: {label} (위가 최근)"
+    return None, f"정렬 이름: {label} (저장 시각 순서가 아님)"
+
 def vault_video_ids() -> set[str]:
     sys.path.insert(0, str(SKILL_DIR.parent / "personal-knowledge-inbox"))
     from collect import vault_path
@@ -513,7 +541,9 @@ def cmd_new(query: str, top: int = 10) -> int:
         cache = read_list_cache()
         audited = read_audited()
         entry = matched[0]
-        videos = rows_from(*read_page(f"https://www.youtube.com/playlist?list={entry['id']}"))
+        links, texts = read_page(f"https://www.youtube.com/playlist?list={entry['id']}")
+        videos = rows_from(links, texts)
+        sort_label = playlist_sort_label(texts)
         cache["playlists"] = playlists
         cache.setdefault("lists", {})[entry["name"]] = {"id": entry["id"], "read_at": datetime.now(timezone.utc).isoformat(), "videos": videos}
         cache["read_at"] = datetime.now(timezone.utc).isoformat()
@@ -521,7 +551,21 @@ def cmd_new(query: str, top: int = 10) -> int:
     except Exception as exc:
         print(f"새 영상 목록 읽기 실패: {exc}")
         return 1
-    reverse, direction = recent_direction(videos, likes_rows(cache))
+    if sort_label:
+        reverse, direction = sort_direction(sort_label)
+        if sort_label.strip() == "직접":
+            reverse, likes_reason = recent_direction(videos, likes_rows(cache))
+            overlap = re.search(r"좋아요 겹침 (\d+)편", likes_reason)
+            overlap_count = overlap.group(1) if overlap else "0"
+            heading = f"정렬: 직접 · {'아래가 최근' if reverse else '위가 최근'}(좋아요 {overlap_count}편과 견줌)"
+        elif reverse is None:
+            heading = f"정렬: {sort_label} · 저장 시각 기준 아님"
+            reverse = False
+        else:
+            heading = f"방향: {'아래가 최근' if reverse else '위가 최근'} · {direction}"
+    else:
+        reverse, direction = recent_direction(videos, likes_rows(cache))
+        heading = f"방향: {'아래가 최근' if reverse else '위가 최근'} · {direction}"
     ordered = list(reversed(videos)) if reverse else videos
     vault_note = ""
     vault_ids_cache: set[str] | None = None
@@ -532,7 +576,7 @@ def cmd_new(query: str, top: int = 10) -> int:
     checked = [v for v in ordered if v.get("id") not in audited["videos"]]
     vault_count = len({v.get("id") for v in ordered if v.get("id")} & vault_ids_cache) if vault_ids_cache is not None else 0
     new_videos = [v for v in checked if vault_ids_cache is None or v.get("id") not in vault_ids_cache]
-    print(f"방향: {'아래가 최근' if reverse else '위가 최근'} · {direction}")
+    print(heading)
     print(f"점검함 {len(ordered) - len(checked)} · 볼트에 정리됨 {vault_count}{vault_note}")
     print(f"재생목록: {entry['name']} | 새 영상 {len(new_videos)}편")
     print("차례\tid\t제목\t채널\t길이")

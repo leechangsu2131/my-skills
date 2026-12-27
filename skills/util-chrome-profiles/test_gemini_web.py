@@ -6,10 +6,14 @@ from pathlib import Path
 from gemini_web import (
     GeminiWebError,
     classify_error,
+    _ERROR_TEXT_JS,
     detect_login_block,
     extract_csv_response,
     load_accounts_map,
     login_required,
+    _page_error,
+    _short_error_answer,
+    _verify_prompt,
     lookup_google_account,
     make_web_prompt,
     next_consent_label,
@@ -45,6 +49,37 @@ class GeminiWebPureTests(unittest.TestCase):
         self.assertTrue(login_required("https://accounts.google.com/", ""))
         self.assertTrue(login_required("https://gemini.google.com/app", "로그인하여 계속"))
         self.assertFalse(login_required("https://gemini.google.com/app", "응답이 완료되었습니다"))
+
+    def test_draft_words_are_not_used_as_page_errors(self):
+        class Tab:
+            def js(self, script):
+                return "Gemini\n새 채팅"
+        self.assertIsNone(_page_error(Tab(), "https://gemini.google.com/app"))
+        for selector in ("textarea", "[contenteditable=true]", "user-query", "model-response", "[data-message-author-role]"):
+            self.assertIn(selector, _ERROR_TEXT_JS)
+
+    def test_real_quota_notice_on_page_is_detected(self):
+        class Tab:
+            def js(self, script):
+                return "사용량 한도에 빨리 도달했습니다. 나중에 다시 시도하세요."
+        self.assertIn("한도", _page_error(Tab(), "https://gemini.google.com/app"))
+
+    def test_prompt_and_long_answer_error_words_are_not_short_errors(self):
+        prompt = "이 문장에는 사용량 한도, 오류가 발생했습니다, 나중에 다시 시도라는 표현이 있지만 자료 설명을 부탁합니다."
+        self.assertIsNone(_short_error_answer(prompt))
+        self.assertIsNone(_short_error_answer("설명입니다. 사용량 한도라는 말이 포함되지만 실제 안내는 아닙니다. " * 8))
+
+    def test_short_whole_error_answer_is_detected(self):
+        self.assertIn("오류", _short_error_answer("오류가 발생했습니다."))
+        self.assertIn("한도", _short_error_answer("사용량 한도에 빨리 도달했습니다."))
+
+    def test_mismatched_composer_text_stops_before_send(self):
+        prompt = "우리 질문 첫 부분 " + ("중간 내용 " * 20) + "우리 질문 마지막 부분"
+        with self.assertRaisesRegex(GeminiWebError, "보내지 않았습니다"):
+            _verify_prompt("남의 초안 " + ("중간 내용 " * 20) + "다른 끝", prompt)
+
+    def test_prompt_verification_ignores_whitespace(self):
+        self.assertIsNone(_verify_prompt("질문\n내용", "질문 내용"))
 
     def test_accounts_map_roundtrip_and_resolve(self):
         with tempfile.TemporaryDirectory() as tmp:

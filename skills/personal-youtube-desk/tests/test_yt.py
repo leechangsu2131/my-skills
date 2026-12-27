@@ -585,7 +585,7 @@ def test_cli_accepts_leading_dash_id(monkeypatch):
     assert got == ["-i792cQ9j0w"]
 
 
-def test_cmd_new_filters_audited_and_uses_guessed_recent_direction(tmp_path, monkeypatch, capsys):
+def test_cmd_new_without_visible_sort_uses_likes_direction_fallback(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(yt, "data_dir", lambda name: tmp_path / name)
     monkeypatch.setattr(yt, "read_list_cache", lambda: {"read_at": "", "playlists": [], "lists": {}})
     monkeypatch.setattr(yt, "write_list_cache", lambda cache: None)
@@ -644,6 +644,70 @@ def test_recent_direction_few_overlaps_guesses_bottom():
     videos = [{"id": x} for x in "abc"]
     reverse, reason = yt.recent_direction(videos, [{"id": "a"}, {"id": "x"}])
     assert reverse and "짐작" in reason and "겹침 1편" in reason
+
+
+@pytest.mark.parametrize(
+    ("label", "reverse", "recent_text"),
+    [
+        ("최근에 추가된 날짜 (최신순)", False, "위가 최근"),
+        ("최근에 추가된 날짜 (오래된 순)", True, "아래가 최근"),
+    ],
+)
+def test_sort_direction_reads_visible_recent_order(label, reverse, recent_text):
+    got_reverse, reason = yt.sort_direction(label)
+    assert got_reverse is reverse
+    assert recent_text in reason and label in reason
+
+
+@pytest.mark.parametrize("label", ["인기순", "직접"])
+def test_sort_direction_reports_non_time_sort(label):
+    reverse, reason = yt.sort_direction(label)
+    assert reverse is None
+    assert "저장 시각 순서가 아님" in reason
+
+
+def test_playlist_sort_label_reads_only_sort_control_between_header_and_filters():
+    assert yt.playlist_sort_label(["동영상 96개", "조회수 3회", "모두 재생", "직접", "전체", "동영상"]) == "직접"
+    assert yt.playlist_sort_label(["동영상 96개", "모두 재생", "전체", "동영상"]) is None
+
+
+def test_cmd_new_prefers_visible_sort_label_over_likes_guess(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(yt, "data_dir", lambda name: tmp_path / name)
+    monkeypatch.setattr(yt, "read_list_cache", lambda: {"read_at": "", "playlists": [], "lists": {"좋아요": {"videos": [{"id": "a0000000001"}, {"id": "b0000000002"}, {"id": "c0000000003"}]}}})
+    monkeypatch.setattr(yt, "write_list_cache", lambda cache: None)
+    def fake_read(url):
+        if "feed/playlists" in url:
+            return [("https://youtube.com/playlist?list=PLAI", "AI·코딩")], []
+        links = [(f"https://youtube.com/watch?v={vid}&list=PLAI", vid) for vid in ("a0000000001", "b0000000002", "c0000000003")]
+        return links, ["동영상 3개", "조회수 3회", "모두 재생", "최근에 추가된 날짜 (최신순)", "전체", "동영상", "a0000000001", "채널", "b0000000002", "채널", "c0000000003", "채널"]
+    monkeypatch.setattr(yt, "read_page", fake_read)
+    monkeypatch.setattr(yt, "vault_video_ids", lambda: set())
+
+    assert yt.cmd_new("AI코딩") == 0
+
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == "방향: 위가 최근 · 정렬 이름: 최근에 추가된 날짜 (최신순) (위가 최근)"
+    assert out.index("a0000000001") < out.index("c0000000003")
+
+
+def test_cmd_new_direct_sort_uses_likes_to_find_recent_bottom(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(yt, "data_dir", lambda name: tmp_path / name)
+    liked = [{"id": vid} for vid in ("c0000000003", "b0000000002", "a0000000001")]
+    monkeypatch.setattr(yt, "read_list_cache", lambda: {"read_at": "", "playlists": [], "lists": {"좋아요": {"videos": liked}}})
+    monkeypatch.setattr(yt, "write_list_cache", lambda cache: None)
+    def fake_read(url):
+        if "feed/playlists" in url:
+            return [("https://youtube.com/playlist?list=PLAI", "AI·코딩")], []
+        links = [(f"https://youtube.com/watch?v={vid}&list=PLAI", vid) for vid in ("a0000000001", "b0000000002", "c0000000003")]
+        return links, ["동영상 3개", "모두 재생", "직접", "전체", "영상"]
+    monkeypatch.setattr(yt, "read_page", fake_read)
+    monkeypatch.setattr(yt, "vault_video_ids", lambda: set())
+
+    assert yt.cmd_new("AI코딩") == 0
+
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == "정렬: 직접 · 아래가 최근(좋아요 3편과 견줌)"
+    assert out.index("c0000000003") < out.index("b0000000002") < out.index("a0000000001")
 
 
 def test_likes_rows_falls_back_to_inbox_likes_json(tmp_path, monkeypatch):

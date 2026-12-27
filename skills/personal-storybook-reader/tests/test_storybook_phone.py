@@ -37,6 +37,9 @@ class FakePhone:
             if command == "sh":   # 그냥 ls 는 여러 칸으로 온다
                 command, path, *rest = rest[0].split()
                 assert rest == ["2>&1", "|", "cat"]
+            elif command == "wc":
+                assert path == "-c" and len(rest) == 1
+                return f"{len(self.files[rest[0]])} {rest[0]}\n".encode()
             else:
                 assert command == "cat" and not rest
             if command == "cat":
@@ -114,6 +117,86 @@ def test_covers_skips_broken_picture(fake, capsys):
 def test_covers_when_nothing_is_waiting(fake, capsys):
     phone.main(["covers"])
     assert "가져온 표지 없음" in capsys.readouterr().out
+
+
+def sheet_jpeg():
+    image = Image.new("RGB", (20, 10), "white")
+    for box, color in [((0, 0, 9, 4), "red"), ((10, 0, 19, 4), "green"),
+                       ((0, 5, 9, 9), "blue"), ((10, 5, 19, 9), "yellow")]:
+        image.paste(color, box)
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=100)
+    return out.getvalue()
+
+
+def test_sheets_imports_originals_and_second_run_only_gets_new_ones(fake, capsys):
+    first = "20261227-120000-001_r0.jpg"
+    second = "20261227-120001-002_r180.jpg"
+    fake.files[f"files/sheets/{first}"] = sheet_jpeg()
+    phone.main(["sheets"])
+    folder = Path(phone.data_dir("personal-storybook-reader", "sheets"))
+    assert (folder / first).exists()
+    fake.files[f"files/sheets/{second}"] = sheet_jpeg()
+    phone.main(["sheets"])
+    result = capsys.readouterr().out
+    assert "새로 가져옴 1개 · 이미 있었음 1개 · 건너뜀 0개" in result
+    assert (folder / second).exists()
+    assert f"files/sheets/{first}" in fake.files and f"files/sheets/{second}" in fake.files
+
+
+def test_sheets_skips_short_transfer(fake, capsys):
+    name = "20261227-120000-001_r0.jpg"
+    fake.files[f"files/sheets/{name}"] = sheet_jpeg()
+    fake.cut_at = 12
+    original = fake.adb
+
+    def short_read(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if args[:4] == ("exec-out", "run-as", phone.PACKAGE, "cat"):
+            return result[:fake.cut_at]
+        return result
+
+    fake.adb = short_read
+    fake.calls.clear()
+    phone.adb = short_read
+    phone.main(["sheets"])
+    output = capsys.readouterr().out
+    folder = Path(phone.data_dir("personal-storybook-reader", "sheets"))
+    assert "건너뜀" in output and "받은 12B" in output
+    assert not (folder / name).exists()
+
+
+def test_sheets_rotates_r90_clockwise_and_removes_exif(fake):
+    from PIL import ImageDraw
+
+    image = Image.new("RGB", (20, 10), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, 9, 4), fill="red")
+    draw.rectangle((10, 0, 19, 4), fill="green")
+    draw.rectangle((0, 5, 9, 9), fill="blue")
+    draw.rectangle((10, 5, 19, 9), fill="yellow")
+    raw = io.BytesIO()
+    image.save(raw, "JPEG", quality=100, exif=Image.Exif())
+    name = "20261227-120000-001_r90.jpg"
+    fake.files[f"files/sheets/{name}"] = raw.getvalue()
+    phone.main(["sheets"])
+    folder = Path(phone.data_dir("personal-storybook-reader", "sheets"))
+    with Image.open(folder / name) as upright:
+        assert upright.size == (10, 20)
+        assert upright.getpixel((2, 2))[2] > 150  # source lower-left -> output upper-left
+        assert upright.getpixel((7, 2))[0] > 150  # source upper-left -> output upper-right
+        assert upright.getpixel((2, 17))[0] > 150  # source lower-right -> output lower-left
+        assert upright.getpixel((7, 17))[1] > 100  # source upper-right -> output lower-right
+        assert 274 not in upright.getexif()
+
+
+def test_sheets_ignores_names_outside_the_app_pattern(fake, capsys):
+    fake.files["files/sheets/random.jpg"] = sheet_jpeg()
+    fake.files["files/sheets/20261227-120000-001_r45.jpg"] = sheet_jpeg()
+    phone.main(["sheets"])
+    assert "새로 가져옴 0개 · 이미 있었음 0개 · 건너뜀 0개" in capsys.readouterr().out
+    folder = Path(phone.data_dir("personal-storybook-reader", "sheets"))
+    assert list(folder.iterdir()) == []
 
 
 def test_name_writes_title_through_temp_file(fake):

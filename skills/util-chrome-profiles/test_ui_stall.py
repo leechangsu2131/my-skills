@@ -11,6 +11,22 @@ pytest.importorskip("PySide6")
 pytest.importorskip("win32gui")
 
 import chrome_profiles as cp
+
+
+def test_background_call_ignores_only_deleted_qt_signal_error():
+    job = cp.BackgroundCall(lambda: "done")
+    class DeletedSignal:
+        def emit(self, _value):
+            raise RuntimeError("Signal source has been deleted")
+    job.signals = type("Signals", (), {"finished": DeletedSignal()})()
+    job.run()  # shutdown cleanup must not produce an error
+
+    class OtherBrokenSignal:
+        def emit(self, _value):
+            raise RuntimeError("unexpected Qt failure")
+    job.signals = type("Signals", (), {"finished": OtherBrokenSignal()})()
+    with pytest.raises(RuntimeError, match="unexpected Qt failure"):
+        job.run()
 from test_chrome_profiles_ui import _make_manager, _wait_code_check
 
 
@@ -128,9 +144,11 @@ def test_monitor_slow_stage_name_and_thread_time_are_logged(monkeypatch):
         step_one_by_one=lambda *_args: None, update_pause_summary=lambda *_args: None,
         track_reply_seen=lambda: None, update_minimized=lambda: None, update_render_hint=lambda: None,
         check_restore_bubbles=lambda *_args: None, _auto_report_new_failures=lambda *_args: None,
-        log_state=lambda *_args: None, pending_continue={}, windows={}, dashboard=None,
+        log_state=lambda *_args: None, pending_continue={}, _check_pending_continue_deadlines=lambda _now: None, windows={}, dashboard=None,
         idle_spin=SimpleNamespace(value=lambda: 60), _dashboard_at=0.0,
         _window_title_refreshing=False, scanner=None, _window_touched_at={},
+        _tidy_usage=SimpleNamespace(note=lambda *_a: None, foreground_exe=lambda: ""), _tidy_usage_at=float("inf"),   # 쓰신 프로그램 적기(ISSUE-271)
+        tidy_tick=lambda *_a: None,
     )
     cp.Manager.monitor(mgr)
     line = next(lines[0] for title, lines in rows if title == "monitor 단계")
@@ -149,9 +167,11 @@ def _monitor_stub(**over):
         step_one_by_one=lambda *_args: None, update_pause_summary=lambda *_args: None,
         track_reply_seen=lambda: None, update_minimized=lambda: None, update_render_hint=lambda: None,
         check_restore_bubbles=lambda *_args: None, _auto_report_new_failures=lambda *_args: None,
-        log_state=lambda *_args: None, pending_continue={}, windows={}, dashboard=None,
+        log_state=lambda *_args: None, pending_continue={}, _check_pending_continue_deadlines=lambda _now: None, windows={}, dashboard=None,
         idle_spin=SimpleNamespace(value=lambda: 60), _dashboard_at=0.0,
         _window_title_refreshing=False, scanner=None, _window_touched_at={},
+        _tidy_usage=SimpleNamespace(note=lambda *_a: None, foreground_exe=lambda: ""), _tidy_usage_at=float("inf"),   # 쓰신 프로그램 적기(ISSUE-271)
+        tidy_tick=lambda *_a: None,
     )
     base.update(over)
     return SimpleNamespace(**base)

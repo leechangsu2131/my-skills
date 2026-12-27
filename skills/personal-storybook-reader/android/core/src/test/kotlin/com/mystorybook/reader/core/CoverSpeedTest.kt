@@ -68,17 +68,21 @@ class CoverSpeedTest {
             (41..60).map { photo(sequel(it, .5), it, 1.2) }
 
         matcher.identify(known[0]); matcher.identify(known[0], prefilter = false)   // 첫 실행 준비 시간은 빼고 잰다
-        var fullMs = 0L; var fastMs = 0L; var found = 0
+        var fullMs = 0L; var fastMs = 0L; var extractMs = 0L; var found = 0
         val different = ArrayList<String>()
         for ((n, shot) in (known + unknown).withIndex()) {
+            val start = System.nanoTime()
+            CoverMatcher.extract(shot, CoverMatcher.QUERY_FEATURES) // 추리기와 상관없이 늘 드는 시간
+            extractMs += (System.nanoTime() - start) / 1_000_000
             val full = matcher.identify(shot, prefilter = false); val fast = matcher.identify(shot)
             fullMs += full.elapsedMs; fastMs += fast.elapsedMs
             if (fast.title != null) found++
             if (full.title != fast.title) different += "사진 $n: 모두 보기 ${full.title} / 추리기 ${fast.title}"
         }
-        println("120권 · 한 장 평균: 모두 보기 ${fullMs / 120}ms → 추리기 ${fastMs / 120}ms (${"%.1f".format(fullMs.toDouble() / fastMs)}배) · 찾은 책 $found")
+        println("120권 · 한 장 평균: 모두 보기 ${fullMs / 120}ms → 추리기 ${fastMs / 120}ms (${"%.1f".format(fullMs.toDouble() / fastMs)}배) · 그중 사진 특징점 뽑기 ${extractMs / 120}ms · 찾은 책 $found")
         assertEquals(emptyList<String>(), different)
-        // 교사 PC 에서 2.1배(2026-12-26). 속도는 PC 마다 들쭉날쭉해 여기서는 느려지지만 않게 막고, 실제 값은 위에 찍는다.
-        assertTrue(fastMs < fullMs, "추리기가 충분히 빠르지 않음: $fullMs → $fastMs ms")
+        // 전체 시간 비율은 PC·OpenCV 빌드마다 특징점 뽑는 속도가 달라 흔들린다(교사 PC 2.1배, 2026-12-26).
+        // 그래서 뽑는 시간을 뺀 '책 고르기'가 2배 넘게 빨라졌는지를 막고, 전체 값은 위에 찍는다.
+        assertTrue(fullMs - extractMs >= (fastMs - extractMs) * 2, "추리기가 충분히 빠르지 않음: $fullMs → $fastMs ms (뽑기 $extractMs ms)")
     }
 }

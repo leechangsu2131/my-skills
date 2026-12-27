@@ -900,7 +900,7 @@ def _insert_into_input(tab: CDP, selector: str, value: str) -> bool:
     focused = tab.js(
         f"""(() => {{
             const el = [...document.querySelectorAll({json.dumps(selector)})].find(x => {{
-                if (x.type === 'hidden') return false;
+                if (x.type === 'hidden' || x.readOnly) return false;   // 코드 화면 맨 위 이메일 칸은 읽기 전용
                 const r = x.getBoundingClientRect();
                 return r.width > 0 && r.height > 0;
             }});

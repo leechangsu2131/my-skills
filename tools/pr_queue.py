@@ -60,7 +60,7 @@ PEER_BRANCHES = ("task/", "fix/", "docs/", "feature/", "refactor/")
 
 # 합치는 규칙·도구·CI 를 바꾸는 PR 은 작업자끼리 합치지 않는다(스스로 규칙을 바꾸지 못하게)
 RULE_FILES = (".github/", ".claude/", "CLAUDE.md", "AGENTS.md", "GEMINI.md", "CONTRIBUTING.md", ".gitignore",
-              "docs/WORKER_GUIDE.md", "docs/ORCHESTRATION.md", "docs/WORKER_INSTRUCTIONS.md", "WORKER_START.md",
+              "docs/WORKER_GUIDE.md", "docs/worker/", "docs/ORCHESTRATION.md", "docs/WORKER_INSTRUCTIONS.md", "WORKER_START.md",
               "tools/claim_task.py", "tools/pr_queue.py", "tools/merge_ready.py", "tools/check_privacy.py",
               "tools/sync_work.py", "tools/start_worker.ps1", "tools/resolve_conflicts.py",
               "tools/build_catalog.py")  # build_catalog 는 CI 와 --review 가 실행함

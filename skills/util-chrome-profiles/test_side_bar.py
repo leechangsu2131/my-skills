@@ -40,6 +40,10 @@ def test_card_line_shows_the_task_held_on_the_board():
     closed = {"name": "165", "kind": "stopped", "kind_note": "22:30 풀림", "closed": {"state": "interrupted", "title": "홈페이지 남은 작업"},
               "task_now": "T159"}
     assert side_bar.card_line(closed)["task"] == "T159 · 홈페이지 남은 작업"
+    named = {**closed, "task_now_label": "T159 받은노트 정리"}
+    assert side_bar.card_line(named)["task"] == "T159 받은노트 정리 · 홈페이지 남은 작업"
+    assert side_bar.card_line({"name": "165", "kind": "run", "chat_title": "T159",
+                               "task_now": "T159", "task_now_label": "T159 받은노트 정리"})["task"] == "T159 받은노트 정리"
     assert side_bar.card_line({"name": "165", "kind": "run", "chat_title": "T159 틀림 기록", "task_now": "T159"})["task"] == "T159 틀림 기록"
     assert side_bar.card_line({"name": "165", "kind": "run", "chat_title": "T1599", "task_now": "T159"})["task"] == "T159 · T1599"
     assert side_bar.card_line({"name": "189", "kind": "idle", "chat_title": "홈페이지 다음 할 일"})["task"] == "홈페이지 다음 할 일"
@@ -93,6 +97,7 @@ def test_edge_name_and_closed_title_and_pause_hour():
     assert short_name("Edge (lee@x.kr)") == "E(lee)" and short_name("Edge") == "Edge"
     assert short_name("168 (a@b)") == "168"
     assert resume_hour("⏸ 11:10까지 (2시간 3분)") == "11시" and resume_hour("11:40 풀림") == "11시반"
+    assert resume_hour("⏸ 내일 10:00까지 (16시간)") == "내일 10시" and resume_hour("12/30 10:00 풀림 · 작업 중 멈춤") == "12/30"   # 주간 한도(ISSUE-262)
     idle = card_line({"kind": "idle", "name": "173", "recent": {"title": "T141 체육 계획"}})
     assert idle["task"] == "T141 체육 계획"
     stopped = card_line({"kind": "stopped", "name": "163", "pause": "⏸ 11:10까지 (2시간)",
@@ -2346,3 +2351,9 @@ def test_dialog_fronter_moves_hidden_dialog_next_to_band(qapp, tmp_path, monkeyp
         box.close()
         bar.close()
         qapp.processEvents()
+
+
+def test_issue146_card_line_does_not_repeat_the_number():
+    card = {"worker": "claude-web-163", "name": "계정163", "kind": "work", "task_now": "T148", "task_now_label": "T148 받은노트 정리"}
+    assert side_bar.card_line({**card, "chat_title": "T148 · 표 고치기"})["text"].count("T148") == 1
+    assert "T148 받은노트 정리" in side_bar.card_line({**card, "chat_title": "T148"})["text"]

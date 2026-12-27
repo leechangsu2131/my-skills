@@ -35,9 +35,24 @@ metadata:
 
 ## 노트9 앱 (2026-12-26~)
 폰 혼자 다 한다(PC·인터넷 필요 없음). 구조·만들기·시험은 [references/app.md](references/app.md).
-1. 드라이브 `녹음함` 을 FolderSync 로 노트9 에 **내려받기만** 하게 둔다.
-2. 앱 오른쪽 위 ⚙ 를 꾹 → [녹음 폴더 고르기] → 책을 눌러 표지를 네모에 맞춰 찍는다.
+1. 앱 오른쪽 위 ⚙ 를 꾹 → [드라이브에서 녹음 가져오기] → ☰ → 드라이브 → `녹음함` → 파일 하나 꾹 → ⋮ → 모두 선택 → 열기. 책 녹음만 앱 안으로 복사된다. 새 책이 생기면 똑같이 하면 새것만 온다. (FolderSync 로 받아 둔 폴더가 있으면 [폰에 있는 폴더 쓰기])
+2. 서점에서 찾은 표지는 미리 들어 있다. 없는 책은 눌러서 표지를 네모에 맞춰 찍는다. 카메라는 뒤쪽이 기본([카메라 앞뒤 바꾸기]).
 3. 앱을 켜 두고 표지를 보여 주면 읽는다. 화면을 누르면 쉬고, 또 누르면 이어 읽는다.
+4. 표지 여러 권을 한꺼번에: ⚙ → [여러 권 한꺼번에 찍기] → 4~6권을 띄워 놓고 제목이 읽히게 위에서 찍는다. 원본 사진은 앱 안에 저장되고, 집 PC 에서 `sheets` 로 가져와 AI 가 표지를 나눈다. 이름은 폰이나 PC 에서 나중에 붙인다(`covers`·`name`).
+5. 넘길 때 소리: ⚙ → 표지 있는 책을 눌러 [넘김 표시하기] → 들으며 [넘김]. 새 녹음은 녹음하면서 [넘김].
+6. 새 책은 ⚙ → [새 책 녹음하기]: 이름 적기 → 녹음 → 쉬기·이어서 → 저장. 폰의 `Music/그림책녹음` 에도 한 벌 남는다.
+
+새 앱 깔기(총괄이 함, 선생님은 누를 것 없음):
+```powershell
+C:\Python313\python.exe skills/personal-storybook-reader/phone.py link      # 처음 한 번, 폰을 껐다 켠 뒤: USB 로 꽂고
+C:\Python313\python.exe skills/personal-storybook-reader/phone.py install   # 그 뒤로는 와이파이로 덮어 설치(표지·녹음 그대로)
+C:\Python313\python.exe skills/personal-storybook-reader/phone.py log       # 앱 기록 보기
+C:\Python313\python.exe skills/personal-storybook-reader/phone.py covers    # 이름을 기다리는 표지를 한 장(sheet.jpg)으로 가져오기
+C:\Python313\python.exe skills/personal-storybook-reader/phone.py sheets    # 여러 권 원본 사진을 집 PC 로 가져오기
+C:\Python313\python.exe skills/personal-storybook-reader/phone.py put      # AI 가 적은 표지를 잘라 번호표로 보기만 하기
+C:\Python313\python.exe skills/personal-storybook-reader/phone.py put --send [사진]  # 넣음 예정 표지를 폰에 넣기
+C:\Python313\python.exe skills/personal-storybook-reader/phone.py name <id> <제목>   # 이름 적어 주기(다음에 앱을 열면 등록)
+```
 
 ## PC 에서 표지 찾기 (정확도 재기·시험용)
 ```powershell
@@ -53,9 +68,4 @@ C:\Python313\python.exe skills/personal-storybook-reader/reader.py evaluate --se
 - 녹음·사진은 우리 집에서만 쓴다. 바깥 서비스(클라우드 TTS 등)에 가족 목소리·아기 사진을 올릴지는 쓰기 전에 선생님께 묻는다.
 
 ## 고칠 때
-- 설계·판단 근거는 [references/design.md](references/design.md), 경위·할 일은 [ISSUES.md](ISSUES.md).
-- 표지 인식이 틀리면: `check` 로 다른 책 표지가 붙었는지부터 본다. 엉뚱한 책을 트는 것이 '모름'보다 나쁘므로 문턱을 낮춰 맞힘을 올리지 않는다 (→ ISSUE-002).
-- 인식 방법을 바꾸면 `FEATURE_VERSION` 을 올리고 `evaluate` 를 처음 쓰는 씨앗으로 돌린다. 가짜 사진에 원근과 표지 위 가림이 없으면 숫자를 믿지 않는다 (→ ISSUE-002).
-- 책 이름 규칙·문턱은 `reader.py` 와 앱 `android/core` 두 곳에 있다. 한쪽을 고치면 다른 쪽도.
-- 시험 표지에는 폰 사진처럼 큰 것(긴 쪽 1000 초과)도 넣는다 (→ ISSUE-008).
-- 책이 아닌 녹음이 섞이거나 빠지면 `data_dir()/books_override.json` 의 `exclude`·`include`.
+막힌 모습별 할 일·시험하는 법은 [그림책 리더 고칠 때](KNOWHOW.md) 부터. 경위·할 일은 [ISSUES.md](ISSUES.md).

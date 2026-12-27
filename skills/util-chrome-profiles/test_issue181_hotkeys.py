@@ -96,6 +96,34 @@ def test_close_paused_hotkey_and_task_tab_button(qapp, tmp_path, monkeypatch):
         mgr.close()
 
 
+def test_close_paused_hotkey_reaches_real_dialog_with_zero_windows(qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+    from test_chrome_profiles_ui import _make_manager
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    shown = []
+    monkeypatch.setattr(mgr, "show_manager", lambda: shown.append(True))
+    def choose(dialog):
+        assert isinstance(dialog, cp.close_dialog.CloseDialog)
+        assert dialog.list.count() == 0
+        shown.append("dialog")
+        dialog.reject()
+        return QDialog.DialogCode.Rejected
+    monkeypatch.setattr(QDialog, "exec", choose)
+    try:
+        mgr.windows = {}
+        mgr._tidy_asks = [{"key": "editor.exe", "kind": "ask", "name": "편집기", "mb": 200,
+                           "hours": 4, "why": "오래 씀"}]
+        mgr.on_hotkey(cp.HOTKEY_IDS["close_paused"])
+        deadline = time.monotonic() + 3
+        while "dialog" not in shown and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(.01)
+        assert shown == [True, "dialog"]
+    finally:
+        mgr.close()
+
+
 def test_apply_hotkeys_saves_and_reregisters_or_refuses(qapp, tmp_path, monkeypatch):
     orig_register = cp.Manager.register_hotkeys
     mgr = _make_manager(tmp_path, monkeypatch)

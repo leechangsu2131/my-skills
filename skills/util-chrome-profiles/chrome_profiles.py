@@ -61,6 +61,7 @@ import close_dialog  # noqa: E402
 import idle_windows  # noqa: E402
 import line_up  # noqa: E402
 import memory_guard  # noqa: E402
+import pc_tidy  # noqa: E402
 import pc_load  # noqa: E402  멈춘 순간의 CPU·메모리(ISSUE-252)
 import process_priority  # noqa: E402  (ISSUE-252)
 import assign_line  # noqa: E402
@@ -1482,6 +1483,7 @@ def tile_windows(hwnds: list[int], slots: int | None = None) -> int:
 RENDER_FLAGS = [
     "--disable-features=CalculateNativeWinOcclusion",
     "--disable-backgrounding-occluded-windows",
+    "--disable-background-mode",  # 마지막 창을 닫으면 브라우저 본체도 스스로 끝난다.
     "--force-renderer-accessibility",
 ]
 
@@ -2179,6 +2181,7 @@ MODE_PRESETS = {
         "peek_bg_claude": True,
         "claude_tab_front": True,
         "auto_close_paused": True,
+        "auto_tidy": True,
         "auto_restart": True,
         "maximize": True,
         "auto_click": True,
@@ -2194,6 +2197,7 @@ MODE_PRESETS = {
         "peek_bg_claude": False,
         "claude_tab_front": True,
         "auto_close_paused": False,
+        "auto_tidy": True,
         "auto_restart": True,
         "maximize": True,
         "auto_click": False,
@@ -5399,8 +5403,37 @@ class _HookBridge(QObject):
     fired = Signal()
 
 
+def bottom_left_popup_position(area: QRect, size: QSize, occupied=()) -> QPoint:
+    """작업표시줄을 뺀 화면 왼쪽 아래 16px, 이미 뜬 안내 위로 8px 간격."""
+    margin, gap = 16, 8
+    width = max(0, min(size.width(), max(0, area.width() - margin * 2)))
+    height = max(0, min(size.height(), max(0, area.height() - margin * 2)))
+    x = area.left() + margin
+    y = area.bottom() + 1 - margin - height
+    rect = QRect(x, y, width, height)
+    obstacles = [QRect(r) for r in occupied if r and r.isValid()]
+    while any(rect.adjusted(0, -gap, 0, 0).intersects(r) for r in obstacles):
+        blockers = [r for r in obstacles if rect.adjusted(0, -gap, 0, 0).intersects(r)]
+        y = min(r.top() for r in blockers) - gap - height
+        if y < area.top() + margin:
+            break
+        rect.moveTop(y)
+    return rect.topLeft()
+
+
+def _place_bottom_left(widget, screen, other=None):
+    area = screen.availableGeometry()
+    max_size = QSize(max(0, area.width() - 32), max(0, area.height() - 32))
+    widget.setMinimumSize(0, 0)
+    widget.setMaximumSize(16777215, 16777215)
+    widget.setMaximumSize(max_size)
+    widget.resize(widget.size().boundedTo(max_size))
+    occupied = [other.geometry()] if other is not None and other.isVisible() else []
+    widget.move(bottom_left_popup_position(area, widget.size(), occupied))
+
+
 class Popup(QLabel):
-    """마우스 옆에 몇 초 떴다 사라지는 작은 안내(포커스를 빼앗지 않음)."""
+    """화면 왼쪽 아래에 몇 초 떴다 사라지는 작은 안내(포커스를 빼앗지 않음)."""
 
     def __init__(self):
         super().__init__(None, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint
@@ -5414,13 +5447,11 @@ class Popup(QLabel):
     def show_text(self, text: str, seconds: float = 6):
         self.setText(text)
         self.adjustSize()
-        pos = QCursor.pos() + QPoint(18, 18)
-        screen = QApplication.screenAt(QCursor.pos())
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         if screen:  # 화면 밖으로 나가지 않게
-            area = screen.availableGeometry()
-            pos.setX(min(pos.x(), area.right() - self.width()))
-            pos.setY(min(pos.y(), area.bottom() - self.height()))
-        self.move(pos)
+            manager = getattr(self, "manager", None)
+            _place_bottom_left(self, screen, getattr(manager, "reply_toast", None))
+        confirm_signal(272, "안내를 왼쪽 아래에 띄움", cooldown=86400)
         self.show()
         self.raise_()
         self.hide_timer.start(int(seconds * 1000))
@@ -5463,7 +5494,7 @@ class SilentTray(QSystemTrayIcon):
 
 
 class ReplyToast(QWidget):
-    """화면 오른쪽 아래에 새 claude.ai 답변 요약을 살짝 띄우는 미니 팝업(클릭하면 해당 창 앞으로)."""
+    """화면 왼쪽 아래에 새 claude.ai 답변 요약을 살짝 띄우는 미니 팝업(클릭하면 해당 창 앞으로)."""
 
     def __init__(self):
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
@@ -5519,8 +5550,9 @@ class ReplyToast(QWidget):
         self.adjustSize()
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         if screen:
-            area = screen.availableGeometry()
-            self.move(area.right() - self.width() - 16, area.bottom() - self.height() - 16)
+            manager = getattr(self, "manager", None)
+            _place_bottom_left(self, screen, getattr(manager, "popup", None))
+        confirm_signal(272, "안내를 왼쪽 아래에 띄움", cooldown=86400)
         self.show()
         self.raise_()
         if not self.pin_btn.isChecked():
@@ -7970,6 +8002,14 @@ class Manager(QMainWindow):
         super().__init__()
         self._chat_text_sigs: dict[int, int] = {}
         self._chat_text_error_at = 0.0
+        self._tidy_usage = pc_tidy.Usage()
+        self._tidy_usage.load()
+        self._tidy_usage_at = time.monotonic()
+        self._tidy_started_at = time.monotonic()
+        self._tidy_job = None
+        self._tidy_busy = False
+        self._tidy_failure_at: dict[str, float] = {}
+        self._tidy_asks = []
         def chat_text_failed(exc, _rows):
             self._chat_text_sigs.clear()
             now = time.monotonic()
@@ -8062,7 +8102,9 @@ class Manager(QMainWindow):
         self.reset_foreign()
         self.cfg_from_file()
         self.popup = Popup()
+        self.popup.manager = self
         self.reply_toast = ReplyToast()
+        self.reply_toast.manager = self
         self._notices: list[tuple[str, str, float | None]] = []   # 모아 띄울 알림
         self._reply_notices: list[tuple[int, str, str]] = []
         self._notice_timer = QTimer(self)
@@ -8246,7 +8288,7 @@ class Manager(QMainWindow):
         self.reply_box.setChecked(self.cfg.get("reply_scan", True))
         self.reply_box.toggled.connect(self.on_mode_option_changed)
         self.reply_toast_box = QCheckBox("새 답글 미니 팝업")
-        self.reply_toast_box.setToolTip("답이 새로 끝나면 매니저 창을 열지 않아도 화면 오른쪽 아래에 요약을 살짝 띄운다(클릭하면 해당 창 앞으로)")
+        self.reply_toast_box.setToolTip("답이 새로 끝나면 매니저 창을 열지 않아도 화면 왼쪽 아래에 요약을 살짝 띄운다(클릭하면 해당 창 앞으로)")
         self.reply_toast_box.setChecked(self.cfg.get("reply_toast", True))
         self.reply_toast_box.toggled.connect(self.on_mode_option_changed)
         self.peek_bg_box = QCheckBox("백그라운드 Claude 탭 읽기")
@@ -8266,6 +8308,10 @@ class Manager(QMainWindow):
                                        "'소진된 것 모두 이어서'로 다시 연다. 일 그룹 창만(미분류·메모 제외), 보고 있는 창·치는 중엔 안 닫음")
         self.auto_close_box.setChecked(self.cfg.get("auto_close_paused", False))
         self.auto_close_box.toggled.connect(self.on_mode_option_changed)
+        self.auto_tidy_box = QCheckBox("안 쓰고 남은 프로그램 저절로 정리")
+        self.auto_tidy_box.setToolTip("도구가 켜 둔 크롬(탭 0개)·남은 시험 프로그램·쉬는 빌드 도구를 자동으로 닫습니다.\n'늘 닫기'로 고르신 것은 메모리가 모자라고 1시간 넘게 안 쓰셨을 때 닫습니다.\n카카오톡·OneDrive·VS Code·평소 크롬은 닫지 않습니다.")
+        self.auto_tidy_box.setChecked(self.cfg.get("auto_tidy", True))
+        self.auto_tidy_box.toggled.connect(self.on_mode_option_changed)
         self.auto_restart_box = QCheckBox("새 판이면 저절로 다시 켜기")
         self.auto_restart_box.setToolTip(f"매니저 코드가 바뀌면(저장소를 받음) 1분 넘게 그대로이고 문법이 맞을 때, 사람이 {RESTART_IDLE}초 "
                                          "손을 안 쓰고 매니저가 하던 일(창 열기·이어서·맡기기·대화 상자)이 없으면 저절로 껐다 켠다. "
@@ -8372,6 +8418,7 @@ class Manager(QMainWindow):
             "peek_bg_claude": self.peek_bg_box,
             "claude_tab_front": self.front_box,
             "auto_close_paused": self.auto_close_box,
+            "auto_tidy": self.auto_tidy_box,
             "auto_restart": self.auto_restart_box,
             "maximize": self.max_box,
             "auto_click": self.click_box,
@@ -8445,7 +8492,7 @@ class Manager(QMainWindow):
         taskbar_group_layout.addWidget(self.taskbar_edge_combo)
         for row, (title, boxes) in enumerate((
             ("읽기·알림", (self.pause_box, self.reply_box, self.reply_toast_box, self.peek_bg_box)),
-            ("자동 처리", (self.auto_close_box, self.click_box, self.allow_combo, self.front_box, self.continue_by_typing_box)),
+            ("자동 처리", (self.auto_close_box, self.auto_tidy_box, self.click_box, self.allow_combo, self.front_box, self.continue_by_typing_box)),
             ("창·미리보기", (self.max_box, self.unminimize_box, self.render_box, self.filter_box)),
             ("매니저", (self.startup_claude_box, self.auto_restart_box, self.restart_button, self.side_bar_box, self.auto_task_title_box, taskbar_group_row)),
         )):
@@ -10109,6 +10156,7 @@ class Manager(QMainWindow):
                         reply_scan=self.reply_box.isChecked(), reply_toast=self.reply_toast_box.isChecked(),
                         peek_bg_claude=self.peek_bg_box.isChecked(), claude_tab_front=self.front_box.isChecked(),
                         auto_close_paused=self.auto_close_box.isChecked(), maximize=self.max_box.isChecked(),
+                        auto_tidy=self.auto_tidy_box.isChecked(),
                         auto_restart=self.auto_restart_box.isChecked(),
                         auto_click=self.click_box.isChecked(), allow_level=self.allow_level(),
                         auto_allow=self.allow_level() != "notify",   # 옛 판 매니저(다른 PC)가 읽는 값
@@ -11135,6 +11183,114 @@ class Manager(QMainWindow):
         if side is not None and (change or self.memory_guard.short):
             side.sync_memory_button()
 
+    def _tidy_command(self, *, short: bool = False, picks=()) -> list[str]:
+        command = [sys.executable, "-X", "utf8", str(Path(__file__).with_name("pc_tidy.py"))]
+        if self.cfg.get("auto_tidy", True) and not picks:
+            command.append("--close")
+        if short:
+            command.append("--short")
+        for key in picks:
+            command.extend(("--pick", str(key)))
+        command.append("--json")
+        return command
+
+    def tidy_tick(self, now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        if now - self._tidy_started_at < 180 or self._tidy_busy:
+            return
+        short = bool(self.memory_guard.short)
+        interval = 300 if short else 1800
+        first_at = self._tidy_started_at + 180 - interval
+        if now - self.__dict__.get("_tidy_at", first_at) < interval:
+            return
+        self._tidy_at = now
+        self._tidy_busy = True
+        flags = 0x08000000 | 0x00004000 if sys.platform == "win32" else 0
+        kwargs = {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace",
+                  "timeout": 180, "creationflags": flags}
+        def run():
+            return subprocess.run(self._tidy_command(short=short), **kwargs)
+        job = BackgroundCall(run)
+        self._tidy_job = job
+        job.signals.finished.connect(self._tidy_finished)
+        QThreadPool.globalInstance().start(job)
+
+    def _tidy_finished(self, payload: tuple, picked: bool = False) -> None:
+        if not picked:
+            self._tidy_busy = False
+            self._tidy_job = None
+        ok, result, error, _ms = payload
+        try:
+            if not ok or result.returncode:
+                raise RuntimeError(str(error or getattr(result, "stderr", "tidy process failed")))
+            value = json.loads(result.stdout)
+            if value.get("error"):
+                raise RuntimeError(str(value["error"]))
+            for exe in value.get("windows", ()):
+                self._tidy_usage.seen(exe)
+            if value.get("windows"):
+                self._save_tidy_usage()
+            closed = value.get("closed", ())
+            closed_keys = {row.get("key") for row in closed}
+            tidy_prefs = pc_tidy.load_prefs()
+            self._tidy_asks = [row for row in value.get("items", ())
+                               if row.get("kind") == "ask" and row.get("key") not in closed_keys
+                               and tidy_prefs.get(row.get("key")) != "never"]
+            side = self.__dict__.get("side_bar")
+            if side is not None:
+                side.sync_memory_button()
+            if closed:
+                count = len(closed)
+                mb = sum(float(row.get("mb", 0)) for row in closed)
+                lines = [f"{row.get('name', '프로그램')} · 약 {float(row.get('mb', 0)):.0f}MB" for row in closed]
+                automation_log("남은 프로그램 정리 (ISSUE-271)", lines)
+                label = "고르신 프로그램 닫음" if picked else "남은 프로그램 닫음"
+                confirm_signal(271, f"{label}: {count}개", cooldown=0)
+                self.statusBar().showMessage(f"{label}: {count}개 · 약 {mb:.0f}MB", 15000)
+            for item in value.get("failed", ()):
+                self._log_tidy_failure(str(item.get("why") or "종료 실패"),
+                                       f"{item.get('name', '프로그램')} — {item.get('why', '종료 실패')}")
+        except Exception as exc:
+            self._log_tidy_failure(f"{type(exc).__name__}: {exc}")
+
+    def _log_tidy_failure(self, why: str, detail: str | None = None) -> None:
+        now = time.time()
+        if now - self._tidy_failure_at.get(why, 0) >= 86400:
+            self._tidy_failure_at[why] = now
+            automation_log("남은 프로그램 정리 못 함 (ISSUE-271)", [(detail or why)[:240]])
+
+    def _save_tidy_usage(self) -> None:
+        if self.__dict__.get("_tidy_usage_save_busy"):
+            return
+        payload = self._tidy_usage_json()
+        self._tidy_usage_save_busy = True
+        job = BackgroundCall(lambda: self._write_tidy_usage(payload))
+        job.signals.finished.connect(lambda _payload: setattr(self, "_tidy_usage_save_busy", False))
+        QThreadPool.globalInstance().start(job)
+
+    def _tidy_usage_json(self) -> str:
+        usage = self._tidy_usage
+        now = time.time()
+        usage.saved_at = {name: stamp for name, stamp in usage.saved_at.items() if now - stamp <= 30 * 86400}
+        if len(usage.saved_at) > 300:
+            usage.saved_at = dict(sorted(usage.saved_at.items(), key=lambda row: row[1])[-300:])
+        last = {name: stamp for name, stamp in usage.last.items() if name in usage.saved_at}
+        return json.dumps({"clock": usage.clock, "last": last, "saved_at": dict(usage.saved_at)}, ensure_ascii=True)
+
+    def _write_tidy_usage(self, payload: str) -> None:
+        path = self._tidy_usage.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+        temporary.write_text(payload, encoding="utf-8")
+        try:
+            os.replace(temporary, path)
+        except BaseException:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
     def schedule_project_start(self) -> None:
         if self.project_start_keys:
             keys, self.project_start_keys = self.project_start_keys, None
@@ -11491,6 +11647,14 @@ class Manager(QMainWindow):
             return result
 
         now = time.time()
+        usage_mono = time.monotonic()
+        if usage_mono - self.__dict__.get("_tidy_note_at", 0) >= 5:
+            self._tidy_note_at = usage_mono
+            self._tidy_usage.note(self._tidy_usage.foreground_exe() or "", now, user_idle_seconds() < 120)
+            if usage_mono - self._tidy_usage_at >= 300:
+                self._tidy_usage_at = usage_mono
+                self._save_tidy_usage()
+        self.tidy_tick(usage_mono)
         before, self._last_tick = self.__dict__.get("_last_tick"), now
         if before and now - before > 60:   # 깨어남 알림을 놓쳤을 때 — 한 바퀴 사이 시계가 뜀(ISSUE-253)
             self.on_wake()
@@ -11663,7 +11827,7 @@ class Manager(QMainWindow):
     NOTICE_MAX_LINES = 8
 
     def notify(self, title: str, message: str, popup_seconds: float | None = None) -> None:
-        """트레이 알림(+선택: 마우스 옆 팝업)을 잠깐 모았다가 한 번에 띄운다. 소리는 내지 않는다(ISSUE-205)."""
+        """트레이 알림(+선택: 화면 왼쪽 아래 팝업)을 잠깐 모았다가 한 번에 띄운다. 소리는 내지 않는다(ISSUE-205)."""
         self._notices.append((title, message, popup_seconds))
         self._start_notice_timer()
 
@@ -14020,12 +14184,14 @@ class Manager(QMainWindow):
         elif other and status in ("내 답 필요", "끝남"):   # 다른 대화를 보는 중이라 답 글이 없다 — 적어 둔 활동 시각으로(162)
             old = group_now.old_stamp((self.work_chats_records.get(self.sid(key)) or {}).get("active_at"))
         mine = self.teacher_todos(key, group_name, reply.get("chat")) if reply and not settled and status in ("내 답 필요", "끝남") else []
-        put_away = bool(reply and (self.cfg.get("todo_did") or {}).get(self.sid(key)) == reply_mark(_drop_clock(last_reply_full(reply.get("chat")))))
+        full_reply = last_reply_full((reply or {}).get("chat"))
+        blocked = repo_blocked(line)
+        put_away = self._reply_put_away(key, reply, status=status if other else None)
         if put_away:
             mine = []
-        elif old and (status == "내 답 필요" or mine):
+        if old and not put_away and (status == "내 답 필요" or mine):
             todo.append({"text": f"🕰 {who}: 오래된 물음({old})", "key": key, "hwnd": hwnd, "bundle": "old", "who": f"{who}({old})"})
-        elif status == "내 답 필요" and not put_away:
+        elif status == "내 답 필요" and (not put_away or blocked):
             todo.append({"text": f"❓ {who}: 답이 필요해요", "key": key, "hwnd": hwnd,
                          "bundle": "ask", "who": who})   # 현황판은 한 줄에 이름만 모아 보임(ISSUE-078)
         msgs = ((reply or {}).get("chat") or {}).get("messages", []) if reply else []
@@ -14034,7 +14200,6 @@ class Manager(QMainWindow):
                 self.manual_continue.pop(key, None)
             else:
                 todo.append({"text": f"❓ {who}: 직접 이어서 필요 — 누를 단추가 없음", "key": key, "hwnd": hwnd})
-        blocked = repo_blocked(line)
         if blocked:
             todo.append({"text": f"🚧 {who}: 일지 막힘 — {blocked[:80]}", "key": key, "hwnd": hwnd})
         resume = self.pause_of(key)
@@ -14055,10 +14220,13 @@ class Manager(QMainWindow):
         if closed and not hard:   # 일시 중지 기록이 없어도 닫을 때 적어 둔 풀리는 시각이 남았으면 그 시각(ISSUE-057)
             hard = self.spent_waiting(key, now_dt)
         returned = sid in self.cfg.get("returned_pauses", {}) and sid not in self.cfg.get("returned_handled", [])
-        kind, kind_note = work_kind(bool(hwnds), status, (reply or {}).get("chat"), hard,
+        kind_status = "끝남" if put_away else status
+        kind, kind_note = work_kind(bool(hwnds), kind_status, (reply or {}).get("chat"), hard,
                                     closed["state"] if closed else None, now_dt, returned,
                                     chat_still_minutes((reply or {}).get("chat"),
                                                        int((time.time() - (reply or {}).get("still_since", time.time())) // 60)))
+        if put_away and not reply and not blocked and kind == "idle":
+            kind, kind_note = "done", "답을 치움"
         if (not kind or kind == "idle") and hwnds and not reply and not other and self.is_claude_window(hwnd):   # 가려져 못 읽는 Claude 창
             kind, kind_note = "unread", "못 읽음 — 다른 창에 가려져 Chrome 이 페이지를 안 그림, [창 앞으로]로 확인"
         if by_board and kind in ("done", "idle"):
@@ -14092,8 +14260,10 @@ class Manager(QMainWindow):
                 mine = []
             else:
                 self.todo_signal(f"끝난 답에서 선생님 할 일 보임: {self.short_name(self.sid(key))} {len(mine)}개")
-        f_state, f_note = reply_finish_state(reply_text) if (kind == "done" and status == "끝남" and reply_text) else ("", "")
-        finished = f_state == "finished"
+        f_state, f_note = reply_finish_state(reply_text) if (kind == "done" and kind_status == "끝남" and reply_text) else ("", "")
+        finished = (put_away and not blocked) or f_state == "finished"
+        if put_away and not blocked:
+            f_note = "답을 치움"
         finish_note = f_note if finished else ""
         if by_board and kind == "done":
             finished, finish_note = True, f"작업표에 {by_board} 완료"
@@ -15651,7 +15821,7 @@ class Manager(QMainWindow):
         hard = self.paused_windows()
         targets = [h for h, st in self.windows.items() if h in hard or self.front_target(st["key"])]
         confirm_signal(164, f"일시 중지 닫기 단축키: 대상 {len(targets)}")
-        if not targets:
+        if not targets and not self._tidy_asks:
             self.popup.show_text("닫을 창이 없습니다.", 3)
             return
         self.show_manager()   # 닫기 전에 묻는 창이 다른 창 뒤에 숨지 않게
@@ -15708,6 +15878,28 @@ class Manager(QMainWindow):
             out.append((h, close, why))
         return out
 
+    def _reply_put_away(self, key: str, reply: dict | None, *, status: str | None = None) -> bool:
+        """답할 일·끝난 답만 치움으로 친다. 진행 중이거나 새 발화가 있으면 무효다."""
+        did = (self.cfg.get("todo_did") or {}).get(self.sid(key))
+        if reply:
+            status = str(reply.get("status") or "")
+            msgs = ((reply.get("chat") or {}).get("messages") or [])
+            last = msgs[-1] if msgs and isinstance(msgs[-1], dict) else {}
+            if status not in ("내 답 필요", "끝남") or last.get("who") == "나":
+                return False
+            full = last_reply_full(reply.get("chat"))
+            return bool(did == reply_mark(_drop_clock(full))
+                        or ask_line.saved_card_finished(full)
+                        or ask_line.saved_card_finished(last_reply_text(reply.get("chat"))))
+        if status is not None and status not in ("내 답 필요", "끝남"):
+            return False
+        kept = getattr(self, "kept_asks", None)
+        prior = (self.__dict__.get("_put_away_replies") or {}).get(key, "")
+        return bool(did and (reply_mark(_drop_clock(str(prior))) == did
+                             or kept and any(rec.get("key") == key
+                                             and reply_mark(_drop_clock(str(rec.get("reply_full") or ""))) == did
+                                             for rec in kept.records.values())))
+
     def _window_judge_info(self, hwnd: int, key: str, now: float, *, draft: str | None, paused: bool,
                            waits: set, known: tuple) -> dict:
         """창 하나 → idle_windows.judge 에 넣는 정보. judge_windows 와 _teacher_hold 가 같이 쓴다."""
@@ -15715,13 +15907,16 @@ class Manager(QMainWindow):
         slot = self._window_slot_info(hwnd, now)
         msgs = (reply.get("chat") or {}).get("messages") or []
         todo, settled, demand = self._window_todo(hwnd, key, reply, known)
+        put_away = self._reply_put_away(key, reply)
+        if put_away:
+            todo, settled, demand = "", True, ""
         return {
             "streaming": slot.get("streaming"), "pending_reply": slot.get("pending_reply"), "queued": slot.get("queued") or self.is_resuming(key),   # 이어서 하는 중인 소진 창을 닫지 않게
             "draft": draft, "paused": paused, "status": reply.get("status"),
             "last_who": msgs[-1].get("who") if msgs and isinstance(msgs[-1], dict) else None,
             "since": reply.get("still_since"), "merge_wait": str(self.sid(key) or "").strip() in waits,
             "asking": not settled and slot.get("finish_state") == "asking", "todo": todo, "demand": demand,
-            "finish_state": "finished" if settled else slot.get("finish_state"),
+            "finish_state": "finished" if settled or put_away else slot.get("finish_state"),
         }
 
     def _teacher_hold(self, hwnd: int) -> str:
@@ -15792,6 +15987,22 @@ class Manager(QMainWindow):
             rows = [(h, self.label(h), close, why) for h, close, why in sorted(judged, key=lambda r: self.sort_key(r[0]))]
             every = [h for h, _c, _w in judged]
             pick, chosen = self._ask_close_choice(rows, every)
+            program_keys = getattr(self, "_picked_programs", []) if pick == "pick" else []
+            if pick == "pick":
+                for key, value in getattr(self, "_picked_program_prefs", {}).items():
+                    pc_tidy.set_pref(key, value)
+                changed_never = {key for key, value in getattr(self, "_picked_program_prefs", {}).items() if value == "never"}
+                side = self.__dict__.get("side_bar")
+                if changed_never:
+                    self._tidy_asks = [row for row in self._tidy_asks if row.get("key") not in changed_never]
+                if side is not None and (changed_never or program_keys):
+                    side.sync_memory_button()
+                if program_keys:
+                    self._run_tidy_picks(program_keys)
+                    selected = set(program_keys)
+                    self._tidy_asks = [row for row in self._tidy_asks if row.get("key") not in selected]
+                    if side is not None:
+                        side.sync_memory_button()
             targets = [h for h in (every if pick == "all" else chosen if pick == "pick" else []) if h in self.windows]
             if not targets:
                 return
@@ -15830,11 +16041,23 @@ class Manager(QMainWindow):
             self._spare_busy = False
             self._spare_job = None
 
-    def _ask_close_choice(self, rows: list[tuple[int, str, bool, str]], every: list[int]) -> tuple[str, list[int]]:
+    def _ask_close_choice(self, rows: list[tuple[int, str, bool, str]], every: list[int], programs=None) -> tuple[str, list[int]]:
         """한 번 묻는다 → ('pick', 체크한 창) / ('all', []) / ('', [])."""
-        box = close_dialog.CloseDialog(self, rows, len(every), {r[0] for r in rows if self._ask_is_kept(r[0])})
+        programs = self._tidy_asks if programs is None else programs
+        box = close_dialog.CloseDialog(self, rows, len(every), {r[0] for r in rows if self._ask_is_kept(r[0])}, programs)
         box.exec()
+        self._picked_programs = box.picked_programs()
+        self._picked_program_prefs = box.program_preferences()
         return box.choice, box.picked() if box.choice == "pick" else []
+
+    def _run_tidy_picks(self, keys) -> None:
+        def run():
+            flags = 0x08000000 | 0x00004000 if sys.platform == "win32" else 0
+            return subprocess.run(self._tidy_command(picks=keys), capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=180, creationflags=flags)
+        job = BackgroundCall(run)
+        job.signals.finished.connect(lambda result: self._tidy_finished(result, picked=True))
+        QThreadPool.globalInstance().start(job)
 
     def close_paused_windows(self, *_):
         """사용량이 일시 중지된 프로필의 열린 창을 확인 뒤 한꺼번에 닫는다."""
@@ -16614,7 +16837,7 @@ class Manager(QMainWindow):
         self.launch_next()
 
     def resume_spent_from_band(self) -> int:
-        """띠의 '소진됐다 풀린 N개' — 묻지 않고 바로 이어서, 무엇을 여는지만 마우스 옆에 잠깐 보여 준다(ISSUE-196)."""
+        """띠의 '소진됐다 풀린 N개' — 묻지 않고 바로 이어서, 무엇을 여는지만 화면 왼쪽 아래에 잠깐 보여 준다(ISSUE-196)."""
         rows = [(k, r) for k, _u, r in self.spent_targets()] + [(k, r) for k, _h, _u, r in self.spent_open_targets()]
         handed = {key for key, record in rows if self._button_resume_handoff(key, record)}
         n = self.resume_spent(confirm=False)
@@ -20776,7 +20999,22 @@ class Manager(QMainWindow):
     def put_away_kept_ask(self, url: str) -> None:
         rec = self.kept_asks.drop(url)
         if rec:
+            self.__dict__.setdefault("_put_away_replies", {})[rec.get("key")] = rec.get("reply_full") or ""
             self._put_away_todo({k: rec.get(k) for k in ("reply_full", "key", "name")})
+            confirm_signal(273, f"세로줄에서 바로 치움: {self.short_name(self.sid(rec.get('key') or ''))}", cooldown=0)
+
+    def put_away_open_ask(self, url: str, hwnd: int = 0) -> None:
+        """열린 세로줄 답을 ISSUE-246 표식으로 치운다."""
+        url = str(url or "").strip()
+        for win_hwnd, st in self.windows.items():
+            current_url = str(st.get("chat_url") or (self._reply_before(win_hwnd) or {}).get("url") or "")
+            if (url and current_url != url) or (not url and int(win_hwnd) != int(hwnd or 0)):
+                continue
+            full = last_reply_full((self.shown_reply(win_hwnd) or {}).get("chat"))
+            if full:
+                self._put_away_todo({"key": st.get("key"), "name": st.get("name") or self.profiles.get(st.get("key"), ""), "reply_full": full})
+                confirm_signal(273, f"세로줄에서 바로 치움: {self.short_name(self.sid(st.get('key') or ''))}", cooldown=0)
+            return
 
     def _next_answer_item(self):
         item = self._build_answer_item(None)
@@ -23884,6 +24122,11 @@ class Manager(QMainWindow):
         act_merge.setCheckable(True)
         act_merge.setChecked(self.cfg.get("merge_notice", True))
         act_merge.toggled.connect(self.set_merge_notice)
+        act_tidy = sub.addAction("안 쓰고 남은 프로그램 저절로 정리")
+        act_tidy.setCheckable(True)
+        act_tidy.setChecked(self.cfg.get("auto_tidy", True))
+        act_tidy.toggled.connect(self.set_auto_tidy)
+        sub.addAction("정리할 때 기억한 프로그램…", self.forget_tidy_pref)
         if hasattr(self, "side_bar"):
             self.side_bar.add_look_actions(sub.addMenu("세로줄 글자·폭 (이 PC)"))
         act_revive = sub.addAction("갑자기 꺼지면 다시 켜기 (이 PC)")
@@ -23952,6 +24195,27 @@ class Manager(QMainWindow):
         if before != bool(enabled):
             automation_log("설정 바뀜 — 이 PC 화면에서", [f"shell_result_auto: {before} → {bool(enabled)}"])
         self.save()
+
+    def set_auto_tidy(self, enabled: bool) -> None:
+        before = bool(self.cfg.get("auto_tidy", True))
+        self.cfg["auto_tidy"] = bool(enabled)
+        box = getattr(self, "auto_tidy_box", None)
+        if box is not None and box.isChecked() != bool(enabled):
+            box.setChecked(bool(enabled))
+        if before != bool(enabled):
+            automation_log("설정 바뀜 — 이 PC 화면에서", [f"auto_tidy: {before} → {bool(enabled)}"])
+        self.save()
+
+    def forget_tidy_pref(self) -> None:
+        prefs = pc_tidy.load_prefs()
+        if not prefs:
+            self.statusBar().showMessage("기억한 프로그램이 없습니다.", 5000)
+            return
+        from PySide6.QtWidgets import QInputDialog
+        key, ok = QInputDialog.getItem(self, "정리할 때 기억한 프로그램", "기억을 지울 프로그램", sorted(prefs), 0, False)
+        if ok and key:
+            pc_tidy.set_pref(key, "")
+            self.statusBar().showMessage(f"{key}의 정리 기억을 지웠습니다.", 6000)
 
     def _problem_report_snapshot(self, now_dt: datetime) -> dict:
         """UI 스레드에서 안전하게 상태 스냅샷을 떠 둔다(비밀값 제외, ISSUE-151)."""
@@ -25605,6 +25869,12 @@ class Manager(QMainWindow):
             diag_log.record_event("manager_marker_start_failed", component="manager", error_type=type(exc).__name__)
 
     def closeEvent(self, event):
+        if getattr(self, "_tidy_usage", None) is not None and not getattr(self, "_tidy_usage_close_saved", False):
+            self._tidy_usage_close_saved = True
+            try:
+                self._write_tidy_usage(self._tidy_usage_json())
+            except OSError:
+                pass
         if off_ui.busy() and not getattr(self, "_pc_shutdown", False):   # 보내던 것을 마저 하고 닫는다(보통 몇 초, ISSUE-244)
             event.ignore()
             QTimer.singleShot(300, self, self.close)

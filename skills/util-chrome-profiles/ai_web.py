@@ -225,7 +225,7 @@ def click_control_mouse(tab, label: str) -> bool:
 
 
 def _pressed_control(tab, labels: tuple[str, ...]) -> dict | None:
-    rows = tab.js("(() => [...document.querySelectorAll('[role=button]')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0}).map(e=>({t:(e.innerText||e.getAttribute('aria-label')||'').trim(),s:e.getAttribute('aria-pressed')})))()") or []
+    rows = tab.js("(() => [...document.querySelectorAll('[role=button],[aria-pressed]')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0}).map(e=>({t:(e.innerText||e.getAttribute('aria-label')||'').trim(),s:e.getAttribute('aria-pressed')})))()") or []
     return next((x for x in rows if x.get("t") in labels), None)
 
 
@@ -238,7 +238,11 @@ def reasoning_needs_click(item: dict) -> bool:
 
 
 def _press_if_false(tab, labels: tuple[str, ...]) -> str:
+    until = time.monotonic() + 10  # 화면이 늦게 그려지면 단추가 없는 것처럼 읽힌다
     item = _pressed_control(tab, labels)
+    while not item and time.monotonic() < until:
+        time.sleep(.5)
+        item = _pressed_control(tab, labels)
     if not item:
         return "못 켬: 단추를 못 찾음"
     if reasoning_needs_click(item):

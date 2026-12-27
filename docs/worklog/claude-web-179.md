@@ -9,3 +9,4 @@
 - 2026-12-27 06:42 T266 진행 — SheetSplitter find·cut 구현 + 시험 5개, core 시험 45개 통과(kotlinc 2.0.21 + 우분투 OpenCV 4.6), 가짜 사진 30장 148/152·조각 0 / 다음: PR, 자동 검사(storybook-android) 확인
 - 2026-12-27 06:48 T266 PR 올림 — PR #311(합치기: 총괄). 가짜 사진 30장 148/152·조각 0, storybook-android 통과. 진짜 사진·노트9 속도는 확인 필요
 - 2026-12-26 06:00 docs/command-shortcut-tip PR 올림 — 교사 요청: WORKER_GUIDE 글쓰기 규칙에 '명령어를 줄 때 바로 실행하는 방법도' 한 줄(규칙 파일이라 교사 PC 가 합침)
+- 2026-12-28 08:13 S8 (personal-storybook-reader) 시작 (브랜치 task/S8-personal-storybook-reader-fix-marks)

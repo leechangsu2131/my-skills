@@ -205,3 +205,26 @@ def test_finished_answer_without_branch_goes_to_lead(tmp_path):
     obj.task_evidence = lambda j: ({}, "진행(claude-web-165 12-27 18:00)")
     obj.run_job({"tid": "T112", "worker": "165"})
     assert state["status"] == "총괄 확인" and "가지가 없음" in state["reason"]
+
+
+def test_headings_in_prompt_survive_real_drafts_parser(tmp_path):
+    """진짜 drafts.md 읽기로 — 지시서의 '## ' 줄이 다음 작업자 칸으로 읽혀 글이 비었다(2026-12-27 실제 첫 실행)."""
+    obj = minimal(tmp_path, tmp_path)
+    (tmp_path / "T113.md").write_text("T113 부탁\n\n## 목표\n풀리지 않게\n", encoding="utf-8")
+    seen = []
+
+    def command(args):
+        if args[0] == "drafts":
+            body = Path(args[args.index("--text-file") + 1]).read_text(encoding="utf-8")
+            found = js.fm.parse_drafts(f"## 164\n- 대화: 새 채팅\n- 승인: [x]\n\n```글\n{body}\n```\n")
+            assert len(found) == 1 and "풀리지 않게" in found[0]["text"]
+        seen.append(args[0])
+        return subprocess.CompletedProcess(args, 0, "✉ 보냄", "")
+
+    job = {"tid": "T113", "worker": "164", "subject": "s", "prompt_file": "T113.md"}
+    state = {"tid": "T113", "sends": 0, "retries": 0, "attempts": [], "status": ""}
+    obj.command = command
+    assert obj.send_once(job, state)
+    obj.command = lambda args: seen.append("막힘") or subprocess.CompletedProcess(args, 0, "✋ 164: 안 보냄 — 비어 있음", "")
+    assert not obj.send_once(job, state)
+    assert state["status"] == "총괄 확인" and seen == ["drafts", "send", "막힘"]

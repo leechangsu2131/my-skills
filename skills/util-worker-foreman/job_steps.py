@@ -143,6 +143,10 @@ class Runner:
                 "같은 가지·같은 MR에 고쳐 올릴 것. 스스로 합치지 말 것.\n",
                 encoding="utf-8", newline="\n")
             textfile = textfile.resolve()
+        # drafts.md 는 줄 머리 '## ' 를 다음 작업자 칸으로, ``` 를 글의 끝으로 읽는다 → 보낼 글에서는 바꾼다.
+        plain = re.sub(r"(?m)^#{1,6} +(.+?)[ \t]*$", r"**\1**", textfile.read_text(encoding="utf-8")).replace("```", "~~~")
+        textfile = (self.folder / f"{textfile.stem}-보낼글.md").resolve()
+        textfile.write_text(plain, encoding="utf-8", newline="\n")
         args = ["drafts", str(job["worker"])]
         if not retry_reason:
             args += ["--new", "--subject", job["subject"], "--new-why", job["subject"]]
@@ -157,6 +161,10 @@ class Runner:
         draft = self.run_command(args)
         if draft.returncode:
             self.finish_status(js, "총괄 확인", f"drafts 실패: {draft.stderr.strip()[:240]}")
+            return False
+        if "✋" in (draft.stdout or ""):   # 보내기 전 점검에서 막힘 — 확실히 안 나갔다
+            js["sends"] -= 1
+            self.finish_status(js, "총괄 확인", "초안 점검에서 막힘: " + draft.stdout.strip()[-240:])
             return False
         sent = self.run_command(["send", str(job["worker"])])
         if sent.returncode:

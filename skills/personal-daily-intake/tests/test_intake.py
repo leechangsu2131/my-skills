@@ -53,6 +53,7 @@ source: gemini
 - 민감: 예
 
 ### [일기] 저녁 산책
+- 감정: 🤔 😀
 - 민감: 아니오
 
 ## 확인 필요
@@ -84,12 +85,6 @@ class FakeNotion:
         self.books.append(book)
         return "새 행"
 
-    def add_diary(self, p, day):
-        if "일기:" + p.title in self.books:
-            return "이미 있음"
-        self.books.append("일기:" + p.title)
-        return "새 행"
-
 
 def test_parse_fields_and_continuation():
     doc = intake.parse(SAMPLE)
@@ -103,7 +98,7 @@ def test_plan_routes():
     acts = intake.plan(intake.parse(SAMPLE))
     dest = [(a.piece.kind, a.dest) for a in acts]
     assert dest == [("할일", "sheet"), ("일정", "sheet"), ("수업", "vault-note"), ("수업", "candidate"),
-                    ("생각", "vault-note"), ("독서", "notion-reading"), ("학생", "candidate"), ("일기", "notion-diary")]
+                    ("생각", "vault-note"), ("독서", "notion-reading"), ("학생", "candidate"), ("일기", "daily")]
     assert acts[0].data == {"date": "2026-12-01", "cat": "개인", "text": "체육대회 물품 확인"}
     assert acts[1].data["cat"] == "출장"
     assert acts[2].where == "10_NOTE/수업/짧은 안내가 3학년 집중을 살렸다.md"
@@ -123,19 +118,20 @@ def test_apply_writes_everything_once(tmp_path):
     sent, screen, fails = intake.apply(doc, acts, tmp_path, sheet, notion, now=now)
     assert fails == 0
     assert [r["구분"] for r in sheet.data] == ["개인", "출장"] and sheet.data[0]["출처"] == "하루기록"
-    assert notion.books == ["가르칠 수 있는 용기", "일기:저녁 산책"]
+    assert notion.books == ["가르칠 수 있는 용기"]
     note = (tmp_path / "10_NOTE/수업/짧은 안내가 3학년 집중을 살렸다.md").read_text(encoding="utf-8")
     assert "type: 후기" in note and "topic: [국어]" in note and "## 공명" in note and "[[daily/2026-11-27]]" in note
     idea = (tmp_path / "00_Inbox/기록은 말로 남겨야 오래 간다.md").read_text(encoding="utf-8")
     assert "domain: 생산성" in idea and "## 공명" not in idea
     daily = (tmp_path / "daily/2026-11-27.md").read_text(encoding="utf-8")
     assert daily.startswith("---\ntype: 일지\n") and "민감: true" in daily and "## 보낸 곳" in daily
+    assert "\n감정: [🤔, 😀]\n" in daily and "- [일기]" not in daily
     assert "```" not in daily
     assert not any("김가나" in s for s in screen)
 
     # 다시 돌려도 두 번 넣지 않는다
     _, screen2, fails2 = intake.apply(doc, acts, tmp_path, sheet, notion, now=now)
-    assert fails2 == 0 and len(sheet.data) == 2 and notion.books == ["가르칠 수 있는 용기", "일기:저녁 산책"]
+    assert fails2 == 0 and len(sheet.data) == 2 and notion.books == ["가르칠 수 있는 용기"]
     assert "이미 넣은 기록" in screen2[0]
     assert (tmp_path / "daily/2026-11-27.md").read_text(encoding="utf-8") == daily
 
@@ -258,20 +254,18 @@ def test_notion_status_lists_missing_dbs():
 
     bot, rows = intake.notion_status(call)
     assert bot == "book manage"
-    assert {k: t for k, _, t in rows} == {"독서": "독서 DB", "업무": "2026 업무일지", "일기": None, "습관": None}
+    assert {k: t for k, _, t in rows} == {"독서": "독서 DB", "업무": "2026 업무일지", "습관": None}
 
 
 class RecNotion(intake.Notion):
     """Notion API 대신 부른 것을 적어 두는 가짜."""
 
     def __init__(self, existing=()):
-        super().__init__("t", "read", {"work": "W", "diary": "D", "habit": "H", "project": "P"})
+        super().__init__("t", "read", {"work": "W", "habit": "H", "project": "P"})
         self.calls, self.existing = [], set(existing)
 
     def _call(self, path, body=None, method=None):
         self.calls.append((method or "POST", path, body))
-        if path == "databases/D" and method == "GET":
-            return {"properties": {"Emotion": {"type": "multi_select", "multi_select": {"options": [{"name": "😤"}, {"name": "😀"}]}}}}
         if path == "databases/W" and method == "GET":
             return {"properties": {"프로젝트 DB": {"type": "relation"}}}
         if path == "databases/H" and method == "GET":
@@ -291,9 +285,6 @@ def test_notion_writers():
     page = [c for c in nt.calls if c[1] == "pages"][-1][2]
     assert page["parent"]["database_id"] == "W" and page["properties"]["프로젝트 DB"] == {"relation": [{"id": "p1"}]}
     assert "원문: Obsidian daily/2026-11-27.md" in str(page["children"])
-
-    d = intake.Piece("일기", "속상했던 날", {"감정": "😤 화남", "내용": "…"})
-    assert intake.Notion.add_diary(nt, d, "2026-11-27") == "새 행 😤"
 
     h = intake.Piece("습관", "저녁 운동", {"습관": "운동"})
     assert nt.add_habit(h, "2026-11-27") == "새 줄에 체크: 🏃‍♀️ 운동"
@@ -454,14 +445,15 @@ def test_route_writes_vault_itself_when_no_worker(tmp_path):
 
 
 def test_notion_only_until_cutoff(tmp_path):
-    doc = intake.parse(SAMPLE)
+    doc = intake.parse(SAMPLE.replace("## 확인 필요", "### [업무] 회의 기록\n- 민감: 아니오\n\n## 확인 필요"))
     acts = [a for a in intake.plan(doc) if a.dest.startswith("notion-")]
     nt = FakeNotion()
+    nt.add_work = lambda p, day: nt.books.append("업무:" + p.title) or "새 행"
     _, screen, fails = intake.apply(doc, acts, tmp_path, notion=nt, skip={"vault"}, now=datetime(2027, 1, 2))
-    assert fails == 0 and nt.books == ["가르칠 수 있는 용기"], "독서 DB 는 계속, 일기는 안 넣음"
+    assert fails == 0 and nt.books == ["가르칠 수 있는 용기"], "독서 DB 는 계속, 업무는 안 넣음"
     assert any("년까지만" in s for s in screen)
     intake.apply(doc, acts, tmp_path, notion=nt, skip={"vault"}, now=datetime(2026, 12, 31))
-    assert nt.books, "12-31 까지는 넣음"
+    assert "업무:회의 기록" in nt.books, "12-31 까지는 넣음"
 
 
 def test_handoff_vault_calls_foreman(tmp_path, monkeypatch):
@@ -577,3 +569,15 @@ def test_gemini_answer_falls_back_to_web(tmp_path):
     assert intake.gemini_answer(f, intake.PICK, cli=full, web=lambda t: got.append(t) or "1") == "1"
     assert "{file}" not in got[0] and got[0].endswith("[글]\n내가 한 말")
     assert intake.gemini_answer(f, "지침", cli=lambda a, b: "답", web=None) == "답"
+
+
+def test_feelings_merge_and_handoff(tmp_path):
+    first = intake.parse("---\ndate: 2026-12-27\n---\n## 조각\n### [일기] 아침\n- 감정: 😀\n\n## 원문\n가\n")
+    second = intake.parse("---\ndate: 2026-12-27\n---\n## 조각\n### [일기] 저녁\n- 감정: 😤 😀\n- 민감: 예\n\n## 원문\n나\n")
+    now = datetime(2026, 12, 27, 21, 0)
+    intake.write_daily(tmp_path, first, [], now)
+    intake.write_daily(tmp_path, second, [], now)
+    head = (tmp_path / "daily/2026-12-27.md").read_text(encoding="utf-8").split("\n---", 1)[0]
+    assert "감정: [😀, 😤]" in head and "민감: true" in head and head.count("감정:") == 1
+    text = intake.handoff_text(second, [], "a.md", "1")
+    assert "감정: [😤, 😀]" in text and "home-group5760246/obsidian-vault" in text

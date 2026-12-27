@@ -45,7 +45,7 @@ async function screen(day) {
   };
   load('workspace.js', {
     document, window: {}, toast: m => toasts.push(m), MutationObserver: class { observe() {} disconnect() {} }, setTimeout: f => f(),
-    fetch: async () => ({ ok: true, json: async () => ({ days: { [day]: [] }, periods: [{ no: 1, start: '00:00', end: '23:59' }] }) }),
+    fetch: async () => ({ ok: true, json: async () => ({ days: { [day]: [] }, periods: [{ no: 1, start: '00:00', end: '24:00' }] }) }),
   });
   ready(); await settle();
   const [nav, panel] = made;

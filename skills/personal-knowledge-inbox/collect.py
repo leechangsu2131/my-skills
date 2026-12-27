@@ -993,7 +993,7 @@ def note_md(it: dict) -> str:
     return "---\n" + "\n".join(lines) + "\n---\n" + rest
 
 
-HANDOFF = """옵시디언 볼트(GitLab changsu4231/obsidian-vault)에 녹음 요약 노트 {n}개를 넣어 주세요. 먼저 볼트 CLAUDE.md → PKM_Rules/작업자_가이드.md 를 읽고 그 규칙대로 합니다.
+HANDOFF = """옵시디언 볼트(GitLab home-group5760246/obsidian-vault)에 녹음 요약 노트 {n}개를 넣어 주세요. 먼저 볼트 CLAUDE.md → PKM_Rules/작업자_가이드.md 를 읽고 그 규칙대로 합니다.
 
 붙인 파일은 선생님이 녹음한 것을 받아써 AI 가 요약한 노트 초안입니다: {names}
 받아쓰기라 틀린 낱말이 있을 수 있습니다 — 뜻이 의심되면 지어내 고치지 말고 '선생님 확인'에 적어 주세요.

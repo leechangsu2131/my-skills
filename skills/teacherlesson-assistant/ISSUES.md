@@ -5,11 +5,13 @@
 > 해결 과정의 날짜별 운영 기록(수업 흐름 만드는 순서 등)은 [WORKLOG.md](WORKLOG.md), 화면 기능·저장 위치는 [README.md](README.md).
 
 ### ISSUE-066: Linux에서 지정한 부모 프로세스 감시가 즉시 끝남 (2026-12-27)
-- **상태**: 🟢 해결 (2026-12-27) — `test_child_ends_when_parent_dies` 및 전체 스킬 시험 통과
+- **상태**: 🟢 코드 해결 (2026-12-27) — Windows 전체 시험 1127 통과. GitHub Linux 재시험은 아직 못 함.
+- **종류**: POSIX 프로세스 감시
 - **증상**: GitHub Actions `tests (teacherlesson-assistant)`에서 `AssertionError: assert 7 is None` (test_self_update.py:197). child가 부모 종료 전에 종료됨.
 - **원인**: POSIX `wait_for_exit(pid)`가 받은 PID 대신 child의 실제 부모 `os.getppid()`만 비교했다. 시험과 실제 감시 대상은 별도 프로세스라 즉시 반환함.
 - **해결/조치**: 지정 PID에 `os.kill(pid, 0)`을 반복해 존재 여부를 확인하고, 사라졌을 때만 콜백을 실행한다. 권한 부족은 프로세스 존재로 본다.
 - **관련 파일**: `self_update.py`, `tests/test_self_update.py`.
+- → 노하우: `KNOWHOW.md`
 
 ## ▶ 이어서 할 때 여기부터 (2026-12-26)
 

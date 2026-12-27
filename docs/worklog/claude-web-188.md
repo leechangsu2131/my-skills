@@ -10,3 +10,4 @@
 - 2026-12-28 08:17 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake-feelings-blocklist)
 - 2026-12-28 08:17 S8 (personal-daily-intake) PR 올림 — PR #313 사후 검토: 덧붙일 때 앞머리 속성 깨짐(ISSUE-013) 고침, .env.example 의 일기 DB 칸 삭제. 시험 31개 통과, 카탈로그 점검 통과
 - 2026-12-28 08:21 S8 (teacherlesson-guide) 시작 (브랜치 task/S8-teacherlesson-guide-7)
+- 2026-12-28 08:22 S8 (teacherlesson-guide) 막힘 — 열린 항목(ISSUE-001·002·003)에 남은 것은 교사 PC 확인(실제 지도서·시트·로그인)·교사 결정(기록 다시 쓰기)이거나 이 스킬 밖(Supabase 쪽 범위) 일. 코드 수정 없음

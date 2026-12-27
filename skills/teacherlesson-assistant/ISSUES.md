@@ -332,6 +332,10 @@
 
 ## 📌 백로그
 
+### ISSUE-228: main 의 CI 에서 `test_child_ends_when_parent_dies` 실패 (2026-12-27)
+- **상태**: 📌 백로그 — `tests/test_self_update.py` 가 GitHub CI 에서 `assert 7 is None` 으로 실패(main `2a045934`·PR #313 에서 확인). 원인은 확인 필요. 이 실패가 있으면 `pr_queue.py --merge` 가 거절할 수 있음
+- → 노하우: 없음
+
 ### ISSUE-새: 일정 시트를 열 때 환경변수를 잠깐 바꾸는 `sheet_settings` 를 `SheetsDb.from_settings` 로 바꾸기 (2026-12-13)
 - **상태**: 📌 백로그 — school-todo-kakao 에 `SheetsDb.from_settings(설정 사전, env_dir=None)` 이 생겼다(school-todo-kakao ISSUE-008, `tests/test_db_from_settings.py`). `schedule_panel.open_db`·`_Opened.inbox` 가 `sheet_settings` 블록 대신 이 함수를 쓰면 서비스 계정 키가 환경변수에 잠깐이라도 남지 않는다. 주의: 환경변수가 우선이라는 지금 규칙(`sheet_settings`)을 지키려면 넘기기 전에 `{**values, **환경변수에 이미 있는 값}` 으로 합칠 것. `test_schedule_panel.py` 34개를 그대로 통과시킬 것.
 - → 노하우: 없음

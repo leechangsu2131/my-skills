@@ -83,6 +83,29 @@ class AIWebTests(unittest.TestCase):
         body = "최근 대화 제목이 바뀜\n내가 한 말:\n질문\nChatGPT 답변:\n| 답 |\n최신 응답"
         self.assertEqual(ai_web.body_answer(body, "옛 사이드바", "질문"), "| 답 |")
 
+    def test_login_route_over_ten_seconds_is_detected(self):
+        since, expired = ai_web.login_wait_state("https://chat.deepseek.com/sign_in", None, 100)
+        self.assertEqual(since, 100)
+        self.assertFalse(expired)
+        self.assertEqual(ai_web.login_wait_state("https://chat.deepseek.com/sign_in", since, 110), (100, False))
+        self.assertEqual(ai_web.login_wait_state("https://chat.deepseek.com/sign_in", since, 110.1), (100, True))
+
+    def test_brief_login_route_resets_and_keeps_waiting(self):
+        since, expired = ai_web.login_wait_state("https://chat.deepseek.com/login", None, 100)
+        self.assertFalse(expired)
+        self.assertEqual(ai_web.login_wait_state("https://chat.deepseek.com/chat/s/abc", since, 104), (None, False))
+        self.assertEqual(ai_web.login_wait_state("https://chat.deepseek.com/auth/", None, 105), (105, False))
+
+    def test_login_words_in_answer_do_not_trigger_route_check(self):
+        answer = "로그인 문제를 해결하려면 로그인 버튼을 누르세요."
+        self.assertIsNone(ai_web.login_path("https://chat.deepseek.com/chat/s/abc"))
+        self.assertEqual(ai_web.response_timeout("https://chat.deepseek.com/chat/s/abc", answer), f"마지막 경로: /chat/s/… · 답 글자 수: {len(answer)}")
+
+    def test_response_timeout_reports_only_path_and_answer_length(self):
+        detail = ai_web.response_timeout("https://chat.deepseek.com/sign_in?conversation_id=secret", "답 로그인")
+        self.assertEqual(detail, "마지막 경로: /sign_in · 답 글자 수: 5")
+        self.assertNotIn("secret", detail)
+
     def test_long_prompt_changed_by_screen_still_finds_answer(self):
         body = "새 사이드바\n내가 한 말:\n물음\n첫째\nChatGPT 답변:\n긴 답\n최신 응답\nThink"
         self.assertEqual(ai_web.body_answer(body, "옛 사이드바", "# 물음\n\n- 첫째"), "긴 답")

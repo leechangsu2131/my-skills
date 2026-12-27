@@ -16,3 +16,4 @@
 - 2026-12-26 13:52 T143 시작 (브랜치 task/T143-android-ci)
 - 2026-12-26 13:52 T143 진행 — storybook-android.yml 작성(이 PC 는 Gradle·SDK 내려받기가 막혀 로컬 실행 못 함) / 다음: PR 에서 초록 확인 뒤 임시 paths 줄 빼기
 - 2026-12-26 13:59 T143 PR 올림 — #304. 임시 paths 줄을 둔 0d58bf6a 에서 자동 검사 초록(core 시험 16 통과, :app:assembleDebug·:app:lintDebug 성공, NewApi 는 오류 설정이라 0), 그 뒤 임시 줄 뺌. 로컬은 Gradle·SDK 내려받기 막혀 못 돌림. .github/ 라 합치기는 교사 PC
+- 2026-12-28 08:08 T276 시작 (브랜치 task/T276-toddler-screen)

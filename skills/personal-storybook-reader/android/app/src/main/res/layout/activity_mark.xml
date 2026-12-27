@@ -11,6 +11,7 @@
             <Button android:id="@+id/undo" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/mark_undo" android:textSize="20sp" android:soundEffectsEnabled="false" />
             <Button android:id="@+id/save" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/mark_save" android:textSize="20sp" android:soundEffectsEnabled="false" />
             <Button android:id="@+id/accept" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/mark_accept" android:textSize="20sp" android:soundEffectsEnabled="false" />
+            <Button android:id="@+id/restore" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/mark_restore" android:textSize="20sp" android:soundEffectsEnabled="false" android:visibility="gone" />
             <Button android:id="@+id/clear" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/mark_clear" android:textSize="20sp" android:soundEffectsEnabled="false" />
         </LinearLayout>
     </ScrollView>

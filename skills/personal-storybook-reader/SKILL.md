@@ -49,6 +49,8 @@ C:\Python313\python.exe skills/personal-storybook-reader/phone.py install   # �
 C:\Python313\python.exe skills/personal-storybook-reader/phone.py log       # 앱 기록 보기
 C:\Python313\python.exe skills/personal-storybook-reader/phone.py covers    # 이름을 기다리는 표지를 한 장(sheet.jpg)으로 가져오기
 C:\Python313\python.exe skills/personal-storybook-reader/phone.py sheets    # 여러 권 원본 사진을 집 PC 로 가져오기
+C:\Python313\python.exe skills/personal-storybook-reader/phone.py put      # AI 가 적은 표지를 잘라 번호표로 보기만 하기
+C:\Python313\python.exe skills/personal-storybook-reader/phone.py put --send [사진]  # 넣음 예정 표지를 폰에 넣기
 C:\Python313\python.exe skills/personal-storybook-reader/phone.py name <id> <제목>   # 이름 적어 주기(다음에 앱을 열면 등록)
 ```
 

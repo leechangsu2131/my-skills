@@ -20,7 +20,7 @@ metadata:
 
 1. **찾기** — `find "<선생님 말 그대로>"`. 좋아요와 말에 나온 재생목록을 새로 읽는다. 크롬 창은 뒤에서 열어 읽고 닫으며, 앞에 있던 창으로 돌아온다. "봤는데"만 있고 좋아요에 없으면 `--history`.
    - 맨 위가 뚜렷하면 **묻지 말고** 제목 한 줄을 알리고 이어 간다. 제목은 말과 다를 때가 많으니 설명까지 보고 고른다. 둘이 비슷할 때만 둘을 보이고 묻는다.
-   - 재생목록 이름과 "최근·새로 저장한"이 함께 나오면 `new "<선생님 말 그대로>" [--top N]` 으로 아직 점검하지 않은 영상을 고른다. 여러 편 점검은 총괄이 직접 읽지 않고 [references/run-by-worker.md](references/run-by-worker.md)를 작업자에게 `delegate.py run --engine agy --full --timeout 5400 "skills/personal-youtube-desk/references/run-by-worker.md 를 읽고 <선생님 말 그대로> 로 끝까지 해 줘"`(배경으로, 30분쯤)로 맡긴다. 총괄은 결과의 `5-제안.md`를 보고 인용한 `파일:줄`과 시각만 맞춰 본 뒤 전하고, `6-배운것.md`에서 또 나올 것만 그 매뉴얼의 표에 옮긴다.
+   - 재생목록 이름과 "최근·새로 저장한"이 함께 나오면 `new "<선생님 말 그대로>" [--top N]` 으로 아직 점검하지 않은 영상을 고른다. 첫 줄은 화면의 현재 정렬 이름을 읽었는지, 좋아요 비교로 보완했는지 알린다. 저장 시각과 무관한 정렬이면 최근 영상이라고 부르지 않는다. 여러 편 점검은 총괄이 직접 읽지 않고 [references/run-by-worker.md](references/run-by-worker.md)를 작업자에게 `delegate.py run --engine agy --full --timeout 5400 "skills/personal-youtube-desk/references/run-by-worker.md 를 읽고 <선생님 말 그대로> 로 끝까지 해 줘"`(배경으로, 30분쯤)로 맡긴다. 총괄은 결과의 `5-제안.md` 근거와 `6-배운것.md`의 기록 위치를 확인한 뒤 전한다.
 2. **대본** — `all <id>`. 마지막 줄 '읽을 대본'만 읽는다. 화면에 박힌 자막이 있으면 그것(`screen.txt`), 없으면 자동 자막(`auto.txt`).
    - 화면 자막이 자동 자막보다 정확하다. 자동 자막뿐이면 이름·숫자·전문 용어는 화면이나 설명글로 확인하고 쓴다.
    - 자막이 아예 없으면 `personal-video-note` 의 음성 인식으로.
@@ -32,7 +32,7 @@ metadata:
 | 선생님 말 | 하는 법 |
 |---|---|
 | "우리 시스템 점검", "우리 것에 적용" | [references/audit.md](references/audit.md) — 영상이 말한 것을 줄 세우고, 있음·일부·없음을 **근거 파일과 함께** 맞춘 뒤 제안은 셋까지. 결과는 그림 있는 한 장으로 |
-| 재생목록 이름 + "최근·새로 저장한" | 여러 편을 `new`로 고르고 작업자에게 [references/run-by-worker.md](references/run-by-worker.md)를 맡긴다. 총괄은 직접 읽지 않고 `delegate.py run --engine agy --full --timeout 5400 "skills/personal-youtube-desk/references/run-by-worker.md 를 읽고 <선생님 말 그대로> 로 끝까지 해 줘"`(배경으로, 30분쯤)로 실행한 뒤 결과의 `5-제안.md`만 본다 |
+| 재생목록 이름 + "최근·새로 저장한" | 1번 찾기 단계의 작업자 명령에 맡기고, 총괄은 결과의 `5-제안.md`를 본다 |
 | "맞는 말인가", 투자·종목 이야기 | [personal-claim-check](../personal-claim-check/SKILL.md) |
 | "강의 노트로", 슬라이드가 많은 강의 | [personal-video-note](../personal-video-note/SKILL.md) |
 | "좋아요 쌓인 것 정리" (여러 편) | [personal-knowledge-inbox](../personal-knowledge-inbox/SKILL.md) '유튜브 좋아요' |
@@ -59,6 +59,7 @@ metadata:
 `내 문서\영상요약\<제목> <id>\` — `info.json`, `auto.txt`, `screen.txt`, `shots\`, `video\`. 대본과 영상은 저작물이라 깃에 올리지 않는다. 시청 기록은 저장하지 않는다.
 
 ## 고칠 때
+- `new` 는 재생목록 화면에 실제로 표시된 정렬 이름을 우선한다. `직접` 정렬은 좋아요 순서와 비교해 최근 방향을 알리고, 인기순처럼 저장 시각과 무관한 정렬은 최근이라고 안내하지 않는다. 정렬 단추는 누르지 않는다 (→ ISSUE-002).
 - 영상 받기가 403 이면 `personal-claim-check` 의 `claimcheck.py setup`(최신 yt-dlp). (→ ISSUE-001)
 - 화면 자막은 480p H.264 로 받는다. 형식을 안 정하면 AV1 이 와서 30배 느리다. 프로세스는 2개까지. (→ ISSUE-001)
 - 화면 자막 읽기가 `읽기 실패 구간` 으로 끝나면 제미나이 무료 한도(429)다. 자동 자막으로 일을 이어 가고, 나중에 `screen` 을 다시 돌리면 빠진 장만 읽는다. 급하면 `strips\` 그림을 반중력에 읽힌다. (→ ISSUE-001)

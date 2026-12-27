@@ -42,7 +42,7 @@
 - `confirm_check.py` 201 아래에 202: ok = `확인 신호 — 조용히 엶: .+ \(ISSUE-202\)`(새 창을 뒤에 두고 쓰던 창이 앞인 것을 **확인한 뒤에만** `confirm_signal(202, …)`), bad = `화면 앞 \(ISSUE-202\)\s+\S+ .+ ([3-9]|\d{2,})\.\d초` 를 옆 항목 모양에 맞춰.
 
 ### F. 기록
-- `ISSUES.md` 진행 중 맨 위에 ISSUE-202(선생님 말·본 것·원인·고친 것·시험·확인 신호·`→ 노하우: KNOWHOW.md §3`). KNOWHOW 는 총괄이 쓴다.
+- `ISSUES.md` 진행 중 맨 위에 ISSUE-202(선생님 말·본 것·원인·고친 것·시험·확인 신호·`→ 노하우: KNOWHOW.md §3`). 맡은 쪽이 경위와 노하우를 직접 적고 총괄이 점검한다.
 
 ## 시험 `test_quiet_open.py` (이 이름 그대로, 창 함수는 대역)
 `test_quiet_launch_goes_behind_and_returns_front`, `test_user_moved_to_other_window_is_left_alone`, `test_user_click_open_still_comes_front`, `test_quiet_open_does_not_activate_existing_window`, `test_foreman_open_is_quiet`, `test_dashboard_click_open_is_not_quiet`, `test_run_assign_returns_to_previous_window`, `test_run_assign_returns_even_on_error`, `test_insert_only_stays_front`, `test_when_idle_long_wait_keeps_text`, `test_when_idle_default_unchanged`, `test_rename_waits_for_long_idle_and_gives_up_quietly`, `test_answer_card_reply_still_fast`, `test_quiet_window_never_shows_up`

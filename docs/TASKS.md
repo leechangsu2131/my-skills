@@ -7,7 +7,7 @@
 > **맡기는 기준(2026-11-26)**: 양이 많고 시험으로 확인되는 일(시험·문서·번역·버그 하나 고치기)은 작업자에게. 핵심 파일을 조금 고치는 일(진도 계산·잠금·서버 경로)과 교사 판단이 필요한 일은 **P(교사 PC 의 Claude Code)** — 검토 비용이 직접 하는 비용보다 커서.
 > **공용 파일 주인**: `.github/workflows/check.yml` 은 한 번에 한 작업자만(브랜치 이름에 `ci`). 다른 작업자는 고칠 내용을 자기 PR 설명에 적는다.
 > **일 받기(2026-11-27)**: 작업자는 번호를 고르지 않고 `python tools/claim_task.py --next --name <이름>` — 하던 일 → 멈춘 일 이어받기(2시간·`그만둠`) → 아래 순서의 '열림' 일. [WORKER_GUIDE 2-1](WORKER_GUIDE.md).
-> 고르는 순서(claim_task.py --next): K I G H J E L M N O
+> 고르는 순서(claim_task.py --next): K I G H J E L M N O P
 > 마지막 정리: 2026-11-30
 
 ## ★ 지금 집중: 수업 비서 (교사 결정 2026-11-26)
@@ -261,6 +261,20 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 | T268 | **여러 권 한꺼번에 찍기 화면**: 어른 화면 단추 → 큰 사진 한 장(CameraX `ImageCapture`) → 찾은 표지에 네모 → 아닌 것은 눌러 빼기 → [담기] → 한 장씩 크게 보며 이름 고르기(`RegisterActivity` 의 '다음 책'과 같은 검색 목록)·[나중에]·[버리기]. 이미 등록된 책이면 그 이름을 보여 주고 빼 둠 | 새 `android/app/…/SheetActivity.kt`·`activity_sheet.xml`, `ParentActivity.kt`(단추·'이름 기다리는 표지 N장'), `activity_parent.xml`, `strings.xml`, `AndroidManifest.xml` | 자동 검사(앱 빌드·lint) 초록. 아기 화면·`RegisterActivity`·`CameraFeed` 는 그대로. 새 권한 없음. T266·T267 의 뼈대만 보고 만들고 그 파일은 고치지 않음 | R · 완료(2026-12-27 합침 — PR #309, 노트9 0.5.0) |
 | T269 | **책장 넘기는 곳 미리 찾기**: 집 PC 에서 책 녹음의 조용한 틈과 '넘기면' 같은 말로 넘기는 곳 후보를 뽑음. 설계는 그 스킬 ISSUE-014 | 새 `skills/personal-storybook-reader/page_gaps.py`, 새 `tests/test_storybook_page_gaps.py` | '넘기면'이 들어간 책을 정답으로 삼아 맞힘·놓침·헛짚음 숫자, 녹음은 읽기만 하고 밖으로 안 보냄 | P · 완료(2026-12-27 — 조용한 틈으로는 못 맞힘, ISSUE-014) |
 | T270 | **넘길 때 알려 주기**: 넘김 표시(시각 목록)를 간직하고, 읽다가 그 자리에서 짧은 소리. 들으며 큰 단추로 표시하는 화면, 새로 녹음할 때 [넘김] 단추. 설계는 그 스킬 ISSUE-014 | 새 `android/core/…/PageMarks.kt`·`PageMarksTest.kt`, 새 `android/app/…/MarkActivity.kt`·`activity_mark.xml`, `Narrator.kt`, `MainActivity.kt`, `RecordActivity.kt`, `activity_record.xml`, `AndroidManifest.xml`(화면 한 줄), 새 `values/strings_mark.xml` | 자동 검사 초록. 시험: 한 번만 울림, 멈췄다 이어도·3초 앞부터 다시 들어도 맞음, 녹음이 바뀌면 옛 표시를 안 씀, 직접 표시가 추정보다 먼저. `ParentActivity`·`strings.xml` 은 T268 이 고치는 중이라 건드리지 않음(잇기는 총괄) | R · 완료(2026-12-27 합침 — PR #312, 노트9 0.5.0) |
+
+## P. 2026-12-27 채움 — 그림책 리더: 유아가 쓰기 쉽게 (선생님 2026-12-27 "계획부터 세우고 일을 나눠주면 좋겠다")
+
+> 선생님이 "해" 하시면 상태를 `열림` 으로 바꾼다. 시작 전에 `skills/personal-storybook-reader/references/toddler.md`(설계·함수 이름)와 `references/app.md`(지킬 것)를 읽는다. 적힌 파일만 고친다.
+
+| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
+|---|---|---|---|---|
+| T271 | **그림책 글자 재기** — 폰에서 진짜 표지 글자를 읽을 수 있는지 (toddler.md 6) | 새 `android/app/src/androidTest/…`(시험용, 앱 화면은 안 고침), 필요한 의존성 줄 | 진짜 표지 30장 이상을 1280×960 으로: 맞음·틀림·모름, 설치 파일이 늘어난 크기, 합친 manifest 에 INTERNET 없음을 ISSUE-016 에. 사진은 올리지 않음 | P · 교사 결정 대기 |
+| T272 | **그림책 제목 맞추기** — 읽은 글자 줄 → 녹음 제목 하나 또는 모름 (toddler.md 4·7) | 새 `android/core/…/TitleMatcher.kt`·`TitleMatcherTest.kt` | 가짜 시험: 글자 한두 개 틀림·두 줄 제목·1권/2권·짧은 제목·관계없는 글(출판사·지은이)에서 잘못 잇기 0 | R · 교사 결정 대기 |
+| T273 | **그림책 모아 두기** — 저장·같은 책 거르기·자동 표지 표시·되돌리기 (toddler.md 4·7) | 새 `core/…/CaptureInbox.kt`·`CaptureInboxTest.kt`, `core/…/CoverStore.kt` | 시험: 껐다 켜도 남음, 자동 표지가 어른·미리 넣은 표지를 안 지움, 고치면 옮겨짐, 100장 넘으면 오래된 것부터, 옛 `covers.tsv` 그대로 읽힘 | R · 교사 결정 대기 |
+| T274 | **그림책 저장 때맞춤** — 모르는 책을 가만히 들었을 때 한 번만 (toddler.md 7) | 새 `core/…/CaptureGate.kt`·`CaptureGateTest.kt` | 시험: 흔들림·빈 바닥·읽는 중에는 안 찍음, 들고만 있으면 한 장, 치웠다 다시 들면 다시 | R · 교사 결정 대기 |
+| T275 | **그림책 확인 화면** — 어른의 [새로 들어온 것] (toddler.md 2). T273 합친 뒤 | 새 `app/…/ReviewActivity.kt`·`activity_review.xml`·`values/strings_review.xml`, `ParentActivity.kt`, `activity_parent.xml`, `AndroidManifest.xml`(화면 한 줄) | 자동 검사 초록. 맞아요·다른 책·새로 녹음·PC 에 맡기기(`pending`)·버리기. 저장·고치기는 `pendingWorker` 한 줄로 | R · 교사 결정 대기 |
+| T276 | **그림책 아기 화면** — 소리·큰 그림 안내, ⚙ 3초 꾹, 연타 무시 (toddler.md 5). ISSUE-014 '고치며 읽기'를 합친 뒤 | `app/…/MainActivity.kt`, `activity_main.xml`, 새 `values/strings_toddler.xml`·소리/그림 자원 | 자동 검사 초록, 가상 폰에서 ⚙ 짧게 눌러서는 안 열림, 글을 못 읽어도 지금 상태를 앎 | R · 교사 결정 대기 |
+| T277 | **그림책 자동 잇기** — 카메라 → 저장 → 글자 읽기 → 제목 → 읽기. T271~T276 뒤 | `MainActivity.kt`, `core/…/ReaderSession.kt`, `app/build.gradle.kts`, `AndroidManifest.xml`, `.github/workflows/storybook-android.yml`(INTERNET 검사) | 노트9 에 덮어 설치(표지·녹음 그대로), 처음 보는 책이 저절로 읽히고 [새로 들어온 것]에 '확인 전'으로 남음 | P · 교사 결정 대기 |
 
 ## S. 상시 일 — 고를 일이 없을 때 (번호를 브랜치에 넣고, 대상 스킬은 `--skill` 로. S8 은 `--next` 가 스킬까지 골라 줌)
 

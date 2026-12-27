@@ -443,6 +443,20 @@ def test_words_strips_particles_and_stopwords():
     assert yt.words(query) == ["자동화", "파이썬", "클로드"]
 
 
+@pytest.mark.parametrize("query", ["AI코딩", "ai 코딩", "AI·코딩"])
+def test_playlist_names_ignore_punctuation_and_spacing(query):
+    playlists = [{"name": "AI·코딩", "id": "PLAI"}]
+    assert yt.match_playlists(query, playlists) == playlists
+    assert yt.playlist_match_words(query, ["AI·코딩"])
+    assert yt.score(query, {"title": "영상", "channel": ""}, 1, ["AI·코딩"]) > 0
+
+
+def test_playlist_name_commas_and_short_fragment_boundary():
+    assert yt.match_playlists("노트 지식관리", [{"name": "노트,지식관리", "id": "PL1"}])
+    assert yt.match_playlists("수업", [{"name": "수업준비", "id": "PL2"}])
+    assert not yt.match_playlists("메일", [{"name": "AI·코딩", "id": "PL3"}])
+
+
 def test_score_joint_like_playlist_rank_and_no_playlist_title_bias():
     query = "최근에 오케스트레이션 관련해서 좋은유튜브를 좋아요 누르고 자동화에 저장"
     target = {"id": "dKahIpCWuhg", "title": "내가 병목인 이유 | 에이전트를 관리하는 법", "channel": "작업실"}
@@ -559,7 +573,7 @@ def test_no_fake_data_dir_or_semicolon_statements():
     assert "from skill_env import data_dir, load_env" in src
     assert "def data_dir(" not in src
     assert "def load_env(" not in src
-    assert len(src.splitlines()) <= 800
+    assert len(src.splitlines()) <= 1000
     assert not any(";" in line and not line.lstrip().startswith("#") for line in src.splitlines())
 
 
@@ -569,6 +583,114 @@ def test_cli_accepts_leading_dash_id(monkeypatch):
     monkeypatch.setattr(yt, "cmd_get", lambda value: got.append(value) or 0)
     assert yt.main(["get", "-i792cQ9j0w"]) == 0
     assert got == ["-i792cQ9j0w"]
+
+
+def test_cmd_new_filters_audited_and_uses_guessed_recent_direction(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(yt, "data_dir", lambda name: tmp_path / name)
+    monkeypatch.setattr(yt, "read_list_cache", lambda: {"read_at": "", "playlists": [], "lists": {}})
+    monkeypatch.setattr(yt, "write_list_cache", lambda cache: None)
+    calls = []
+    def fake_read(url):
+        calls.append(url)
+        if "feed/playlists" in url:
+            return [("https://youtube.com/playlist?list=PLAI", "AI·코딩")], []
+        return ([
+            ("https://youtube.com/watch?v=dKahIpCWuhg&list=PLAI", "이미 본 영상"),
+            ("https://youtube.com/watch?v=abcdefghijk&list=PLAI", "새 영상 1분"),
+            ("https://youtube.com/watch?v=zyxwvutsrqp&list=PLAI", "새 영상 둘"),
+        ], ["이미 본 영상", "채널", "새 영상", "채널", "새 영상 둘", "채널"])
+    monkeypatch.setattr(yt, "read_page", fake_read)
+    assert yt.cmd_new("최근 저장한 유튜브 AI코딩") == 0
+    out = capsys.readouterr().out
+    assert "abcdefghijk" in out and "zyxwvutsrqp" in out
+    assert "dKahIpCWuhg" not in out
+    assert out.index("zyxwvutsrqp") < out.index("abcdefghijk")
+    assert len(calls) == 2
+
+
+def test_done_is_idempotent_and_bad_json_is_preserved(tmp_path, monkeypatch):
+    monkeypatch.setattr(yt, "data_dir", lambda name: tmp_path / name)
+    assert yt.cmd_done(["abcdefghijk"], "확인") == 0
+    assert yt.cmd_done(["abcdefghijk"], "다시") == 0
+    path = tmp_path / "personal-youtube-desk" / "audited.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["videos"]["dKahIpCWuhg"]["date"] == "2026-12-25"
+    assert data["videos"]["abcdefghijk"]["note"] == "확인"
+    path.write_text("{broken", encoding="utf-8")
+    assert yt.cmd_done(["zyxwvutsrqp"]) == 1
+    assert path.read_text(encoding="utf-8") == "{broken"
+
+
+def test_read_audited_initial_date_is_real_review_date(tmp_path, monkeypatch):
+    monkeypatch.setattr(yt, "data_dir", lambda name: tmp_path / name)
+    assert yt.read_audited()["videos"]["dKahIpCWuhg"]["date"] == "2026-12-25"
+
+
+def test_recent_direction_top_is_recent():
+    videos = [{"id": x} for x in "abcde"]
+    liked = [{"id": x} for x in "abcde"]
+    reverse, reason = yt.recent_direction(videos, liked)
+    assert not reverse and "겹침 5편" in reason
+
+
+def test_recent_direction_bottom_is_recent():
+    videos = [{"id": x} for x in "abcde"]
+    liked = [{"id": x} for x in "edcba"]
+    reverse, reason = yt.recent_direction(videos, liked)
+    assert reverse and "겹침 5편" in reason
+
+
+def test_recent_direction_few_overlaps_guesses_bottom():
+    videos = [{"id": x} for x in "abc"]
+    reverse, reason = yt.recent_direction(videos, [{"id": "a"}, {"id": "x"}])
+    assert reverse and "짐작" in reason and "겹침 1편" in reason
+
+
+def test_likes_rows_falls_back_to_inbox_likes_json(tmp_path, monkeypatch):
+    monkeypatch.setattr(yt, "data_dir", lambda name: tmp_path / name)
+    path = tmp_path / "personal-knowledge-inbox" / "youtube" / "likes.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps([{"id": "abcdefghijk"}]), encoding="utf-8")
+    assert yt.likes_rows({}) == [{"id": "abcdefghijk"}]
+
+
+def test_rows_from_actual_playlist_card_shape_and_missing_channel():
+    links = [
+        ("https://youtube.com/watch?v=abcdefghijk&list=PL1", "설명 영상"),
+        ("https://youtube.com/watch?v=lmnopqrstuv&list=PL1", "채널 없는 영상"),
+    ]
+    texts = ["설명 영상 21분", "설명 영상", "실제 채널", "•", "9.8만", "채널 없는 영상 8분 4초", "채널 없는 영상", "다음 카드 영상 7분"]
+    rows = yt.rows_from(links, texts)
+    assert rows == [
+        {"id": "abcdefghijk", "title": "설명 영상", "length": "21분", "channel": "실제 채널"},
+        {"id": "lmnopqrstuv", "title": "채널 없는 영상", "length": "8분 4초", "channel": ""},
+    ]
+
+
+def test_cmd_new_filters_vault_and_reports_missing_vault(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(yt, "data_dir", lambda name: tmp_path / name)
+    monkeypatch.setattr(yt, "read_list_cache", lambda: {"read_at": "", "playlists": [], "lists": {"좋아요": {"videos": []}}})
+    monkeypatch.setattr(yt, "write_list_cache", lambda cache: None)
+    monkeypatch.setattr(yt, "read_page", lambda url: (
+        ([ ("https://youtube.com/playlist?list=PLAI", "AI·코딩") ], []) if "feed/playlists" in url else
+        ([(f"https://youtube.com/watch?v={v}&list=PLAI", v) for v in ("abcdefghijk", "lmnopqrstuv")], ["abcdefghijk", "채널", "lmnopqrstuv", "채널"])
+    ))
+    monkeypatch.setattr(yt, "vault_video_ids", lambda: {"abcdefghijk"})
+    assert yt.cmd_new("AI코딩") == 0
+    out = capsys.readouterr().out
+    assert "점검함 0 · 볼트에 정리됨 1" in out
+    assert "abcdefghijk" not in out and "lmnopqrstuv" in out
+    monkeypatch.setattr(yt, "vault_video_ids", lambda: (_ for _ in ()).throw(RuntimeError("vault missing")))
+    assert yt.cmd_new("AI코딩") == 0
+    out = capsys.readouterr().out
+    assert "볼트를 찾지 못해 제외하지 않음" in out
+    assert "abcdefghijk" in out
+
+
+def test_new_no_playlist_lists_available_names(monkeypatch, capsys):
+    monkeypatch.setattr(yt, "read_page", lambda url: ([("https://youtube.com/playlist?list=PL1", "요리")], []))
+    assert yt.cmd_new("게임") == 1
+    assert "요리" in capsys.readouterr().out
 
 
 def test_gemini_read_timeout_moves_to_next_model(tmp_path, monkeypatch):

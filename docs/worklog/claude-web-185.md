@@ -3,3 +3,4 @@
 - 2026-12-26 16:06 S8 (teacher-3dprint) 시작 (브랜치 task/S8-teacher-3dprint-note9-button)
 - 2026-12-26 16:07 S8 (teacher-3dprint) PR 올림 — 눌리는 작은 부품 설계 규칙·노트9 버튼 생성 코드, 메시 닫힘 검사·build_catalog --check 통과 (실물 출력 확인 전)
 - 2026-12-28 08:02 T272 시작 (브랜치 task/T272-title-matcher)
+- 2026-12-28 08:03 T272 PR 올림 — TitleMatcher(읽은 글자 → 녹음 제목), 시험 16개 통과(PC 에서 kotlinc 로, gradle 시험은 PR 자동 검사)

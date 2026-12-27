@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import argparse, base64, json, os, re, subprocess, sys, tempfile, time
+import argparse, base64, json, os, re, subprocess, sys, tempfile, threading, time
 import urllib.error, urllib.request
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -62,14 +62,24 @@ def words(text: str) -> list[str]:
             out.append(word)
     return out
 
+def normalized_name(text: str) -> str:
+    return "".join(re.findall(r"[a-z0-9가-힣]", str(text).casefold()))
+
+def name_matches(fragment: str, name: str) -> bool:
+    a, b = normalized_name(fragment), normalized_name(name)
+    if not a or not b:
+        return False
+    if min(len(a), len(b)) <= 2:
+        return a.startswith(b) or b.startswith(a)
+    return a in b or b in a
+
 def playlist_match_words(query: str, in_lists: list[str] | tuple[str, ...]) -> set[str]:
-    names = [str(n).casefold() for n in in_lists if n and n not in SPECIAL_SOURCES]
-    return {w for w in words(query) if any(w in n or n in w for n in names)}
+    names = [str(n) for n in in_lists if n and n not in SPECIAL_SOURCES]
+    return {w for w in words(query) if any(name_matches(w, n) for n in names)}
 
 def score(query: str, video: dict, rank: int, in_lists: list[str] | tuple[str, ...] = ()) -> float:
     title, channel = str(video.get("title", "")).casefold(), str(video.get("channel", "")).casefold()
-    names = [str(n).casefold() for n in in_lists]
-    joined, title_parts = " ".join(names), re.findall(r"[\w가-힣]+", title)
+    title_parts = re.findall(r"[\w가-힣]+", title)
     pl_words = playlist_match_words(query, in_lists)
     points = 0.0
     for w in words(query):
@@ -80,7 +90,7 @@ def score(query: str, video: dict, rank: int, in_lists: list[str] | tuple[str, .
                 points += 5
         if w in channel:
             points += 3
-        if w in joined or any(n and n in w for n in names):
+        if any(name_matches(w, n) for n in in_lists):
             points += 4
     unique = set(in_lists)
     if "좋아요" in unique and len(unique) > 1:
@@ -93,8 +103,8 @@ def score(query: str, video: dict, rank: int, in_lists: list[str] | tuple[str, .
 
 def rows_from(links: list[tuple[str, str]], texts: list[str], require_list: bool = True) -> list[dict]:
     found, positions = {}, {}
-    for i, text in enumerate(texts):
-        positions.setdefault(text.strip(), i)
+    title_names = set()
+    parsed = []
     for url, name in links:
         vid = get_id(url)
         name = name.strip()
@@ -107,8 +117,28 @@ def rows_from(links: list[tuple[str, str]], texts: list[str], require_list: bool
         if m and any(m.groups()):
             title = name[:m.start()].strip()
             length = " ".join(f"{m.group(i)}{u}" for i, u in ((1, "시간"), (2, "분"), (3, "초")) if m.group(i))
+        parsed.append((vid, title, length))
+        title_names.add(title)
+    for i, text in enumerate(texts):
+        positions.setdefault(text.strip(), i)
+    for vid, title, length in parsed:
         ix = positions.get(title)
-        channel = texts[ix + 1].strip() if ix is not None and ix + 1 < len(texts) else ""
+        if not length and ix is not None and ix > 0:
+            card_label = texts[ix - 1].strip()
+            if card_label.startswith(title):
+                duration = re.search(r"\s+((?:(?:\d+)시간\s*)?(?:(?:\d+)분\s*)?(?:\d+초)?)$", card_label[len(title):])
+                if duration and duration.group(1).strip():
+                    raw = duration.group(1)
+                    length = " ".join(f"{value}{unit}" for value, unit in re.findall(r"(\d+)\s*(시간|분|초)", raw))
+        channel = ""
+        if ix is not None:
+            for candidate in texts[ix + 1:ix + 8]:
+                candidate = candidate.strip()
+                if candidate in title_names or candidate in {"•", "·"} or re.search(r"\s+(?:(?:\d+)시간\s*)?(?:(?:\d+)분\s*)?(?:\d+초)?$", candidate):
+                    break
+                if candidate and not re.fullmatch(r"(?:\d+(?:\.\d+)?\s*[만천억]?|\d+년? 전)", candidate):
+                    channel = candidate
+                    break
         found.setdefault(vid, {"id": vid, "title": title, "length": length, "channel": channel})
     return list(found.values())
 
@@ -127,8 +157,8 @@ def playlists_from(links: list[tuple[str, str]]) -> list[dict]:
     return out
 
 def match_playlists(query: str, playlists: list[dict]) -> list[dict]:
-    qf, qw = query.casefold(), words(query)
-    return [p for p in playlists if p["name"].casefold() in qf or any(w in p["name"].casefold() or p["name"].casefold() in w for w in qw)]
+    qf, qw = normalized_name(query), words(query)
+    return [p for p in playlists if normalized_name(p["name"]) in qf or any(name_matches(w, p["name"]) for w in qw)]
 
 def has_burned_in(lines: list[tuple[int, str]] | list[str], minutes: float) -> bool:
     return minutes > 0 and len(lines) / minutes >= 3
@@ -270,7 +300,8 @@ def video_url(value: str) -> str:
     return f"https://www.youtube.com/watch?v={vid}"
 
 def saved_root() -> Path:
-    return Path.home() / "Documents" / "영상요약"
+    # 반중력은 계정마다 가짜 홈에서 돈다 — 진짜 내 문서 위치가 넘어오면 그것을 쓴다(ISSUE-002)
+    return Path(os.environ.get("MY_SKILLS_DOCUMENTS") or Path.home() / "Documents") / "영상요약"
 
 def find_existing_folder(vid: str) -> Path | None:
     root = saved_root()
@@ -351,6 +382,7 @@ def read_page(url: str, seconds: int = 8) -> tuple[list[tuple[str, str]], list[s
     import uiautomation as auto, win32gui
     sys.path.insert(0, str(SKILL_DIR.parent / "util-chrome-profiles"))
     import uia_fast
+    import quiet_view
     profile = os.environ.get("PERSONAL_KNOWLEDGE_INBOX__YOUTUBE_PROFILE", "Default")
     chrome = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
     def yt_windows() -> set[int]:
@@ -358,18 +390,50 @@ def read_page(url: str, seconds: int = 8) -> tuple[list[tuple[str, str]], list[s
         win32gui.EnumWindows(lambda h, _: hits.add(h) if win32gui.IsWindowVisible(h) and "YouTube" in win32gui.GetWindowText(h) else None, None)
         return hits
     before = yt_windows()
+    used = win32gui.GetForegroundWindow()
+    stop = threading.Event()
+    def quiet_new_window() -> None:
+        returned = False
+        handled: set[int] = set()
+        while not stop.is_set():
+            fresh = yt_windows() - before
+            for h in fresh:
+                if h in handled:
+                    continue
+                handled.add(h)
+                try:
+                    win32gui.SetWindowPos(h, 1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+                    if win32gui.GetForegroundWindow() == h and used and not returned:
+                        me = win32api.GetCurrentThreadId()
+                        other, _ = win32process.GetWindowThreadProcessId(used)
+                        joined = other != me and win32process.AttachThreadInput(me, other, True)
+                        try:
+                            win32gui.SetForegroundWindow(used)
+                        finally:
+                            if joined:
+                                win32process.AttachThreadInput(me, other, False)
+                        returned = True
+                except Exception:
+                    pass
+            time.sleep(0.05)
+    import win32api, win32process
+    watcher = threading.Thread(target=quiet_new_window, daemon=True)
+    watcher.start()
     subprocess.Popen([str(chrome), f"--profile-directory={profile}", "--new-window", url])
     end, hwnd = time.time() + 25, None
     while time.time() < end and hwnd is None:
         time.sleep(0.5)
         hwnd = next(iter(yt_windows() - before), None)
     if hwnd is None:
+        stop.set()
+        watcher.join(2)
         raise RuntimeError("유튜브 창을 못 찾음")
     window = auto.ControlFromHandle(hwnd)
     try:
         time.sleep(seconds)
         links, texts = [], []
-        for c in uia_fast.read_controls(window):
+        controls = quiet_view.read(hwnd, lambda: list(uia_fast.read_controls(window)), lambda cs: bool(cs), seconds=4) or []
+        for c in controls:
             name = c.Name.strip()
             if c.ControlTypeName == "HyperlinkControl":
                 links.append((str(c.Element.GetCachedPropertyValue(uia_fast.VALUE) or ""), name))
@@ -377,6 +441,8 @@ def read_page(url: str, seconds: int = 8) -> tuple[list[tuple[str, str]], list[s
                 texts.append(name)
         return links, texts
     finally:
+        stop.set()
+        watcher.join(2)
         window.GetWindowPattern().Close()
 
 def lists_path() -> Path:
@@ -390,6 +456,155 @@ def read_list_cache() -> dict:
 
 def write_list_cache(cache: dict) -> None:
     lists_path().write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+
+def audited_path() -> Path:
+    return data_dir("personal-youtube-desk") / "audited.json"
+
+def read_audited() -> dict:
+    path = audited_path()
+    if not path.exists():
+        return {"videos": {"dKahIpCWuhg": {"date": "2026-12-25", "note": "이미 점검함"}}}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("videos"), dict):
+            raise ValueError("videos 항목이 객체가 아님")
+        return data
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"점검 기록을 읽을 수 없음: {exc}") from exc
+
+def likes_rows(cache: dict) -> list[dict]:
+    liked = cache.get("lists", {}).get("좋아요", {})
+    if isinstance(liked, dict) and isinstance(liked.get("videos"), list):
+        return liked["videos"]
+    try:
+        path = data_dir("personal-knowledge-inbox") / "youtube" / "likes.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else data.get("videos", [])
+    except (OSError, ValueError, TypeError):
+        return []
+
+def recent_direction(videos: list[dict], liked: list[dict]) -> tuple[bool, str]:
+    like_rank = {v.get("id"): i for i, v in enumerate(liked) if v.get("id")}
+    shared = [(i, like_rank[v.get("id")]) for i, v in enumerate(videos) if v.get("id") in like_rank]
+    if len(shared) < 3:
+        return True, f"짐작 (좋아요 겹침 {len(shared)}편)"
+    same = sum((shared[i][0] - shared[j][0]) * (shared[i][1] - shared[j][1]) > 0
+               for i in range(len(shared)) for j in range(i + 1, len(shared)))
+    pairs = len(shared) * (len(shared) - 1) // 2
+    if same * 2 == pairs:
+        return True, f"짐작 (좋아요 겹침 {len(shared)}편, 반반)"
+    if same * 2 < pairs:
+        return True, f"확인 (좋아요 겹침 {len(shared)}편)"
+    return False, f"확인 (좋아요 겹침 {len(shared)}편)"
+
+def playlist_sort_label(texts: list[str]) -> str | None:
+    """재생목록 머리말에서 화면에 표시된 현재 정렬 이름만 읽는다."""
+    count_ix = next((i for i, text in enumerate(texts) if re.fullmatch(r"동영상\s*\d+개", text.strip())), None)
+    if count_ix is None:
+        return None
+    play_ix = next((i for i in range(count_ix + 1, min(len(texts), count_ix + 8)) if texts[i].strip() == "모두 재생"), None)
+    if play_ix is None:
+        return None
+    stop_names = {"전체", "동영상", "Shorts"}
+    for text in texts[play_ix + 1:play_ix + 6]:
+        label = text.strip()
+        if label in stop_names:
+            return None
+        if label and label not in {"재생목록", "비공개", "일부 공개", "공개"} and not label.startswith("조회수 ") and not label.startswith("게시자:"):
+            return label
+    return None
+
+def sort_direction(label: str) -> tuple[bool | None, str]:
+    """현재 화면의 이름에서 최근순 방향을 읽는다. 시간과 무관한 이름은 구분해 알린다."""
+    normalized = re.sub(r"\s+", "", label).casefold()
+    oldest_first = any(word in normalized for word in ("오래된", "오래된순", "oldest", "oldestfirst"))
+    newest_first = any(word in normalized for word in ("최신", "최근", "newest", "mostrecent"))
+    if oldest_first:
+        return True, f"정렬 이름: {label} (아래가 최근)"
+    if newest_first and not oldest_first:
+        return False, f"정렬 이름: {label} (위가 최근)"
+    return None, f"정렬 이름: {label} (저장 시각 순서가 아님)"
+
+def vault_video_ids() -> set[str]:
+    sys.path.insert(0, str(SKILL_DIR.parent / "personal-knowledge-inbox"))
+    from collect import vault_path
+    from youtube_likes import vault_ids
+    return vault_ids(vault_path())
+
+def cmd_new(query: str, top: int = 10) -> int:
+    try:
+        playlists = playlists_from(read_page("https://www.youtube.com/feed/playlists")[0])
+        matched = match_playlists(query, playlists)
+        if not matched:
+            print("맞는 재생목록이 없습니다. 있는 재생목록: " + (", ".join(p["name"] for p in playlists) or "(없음)"))
+            return 1
+        cache = read_list_cache()
+        audited = read_audited()
+        entry = matched[0]
+        links, texts = read_page(f"https://www.youtube.com/playlist?list={entry['id']}")
+        videos = rows_from(links, texts)
+        sort_label = playlist_sort_label(texts)
+        cache["playlists"] = playlists
+        cache.setdefault("lists", {})[entry["name"]] = {"id": entry["id"], "read_at": datetime.now(timezone.utc).isoformat(), "videos": videos}
+        cache["read_at"] = datetime.now(timezone.utc).isoformat()
+        write_list_cache(cache)
+    except Exception as exc:
+        print(f"새 영상 목록 읽기 실패: {exc}")
+        return 1
+    if sort_label:
+        reverse, direction = sort_direction(sort_label)
+        if sort_label.strip() == "직접":
+            reverse, likes_reason = recent_direction(videos, likes_rows(cache))
+            overlap = re.search(r"좋아요 겹침 (\d+)편", likes_reason)
+            overlap_count = overlap.group(1) if overlap else "0"
+            heading = f"정렬: 직접 · {'아래가 최근' if reverse else '위가 최근'}(좋아요 {overlap_count}편과 견줌)"
+        elif reverse is None:
+            heading = f"정렬: {sort_label} · 저장 시각 기준 아님"
+            reverse = False
+        else:
+            heading = f"방향: {'아래가 최근' if reverse else '위가 최근'} · {direction}"
+    else:
+        reverse, direction = recent_direction(videos, likes_rows(cache))
+        heading = f"방향: {'아래가 최근' if reverse else '위가 최근'} · {direction}"
+    ordered = list(reversed(videos)) if reverse else videos
+    vault_note = ""
+    vault_ids_cache: set[str] | None = None
+    try:
+        vault_ids_cache = vault_video_ids()
+    except Exception as exc:
+        vault_note = f" | 볼트를 찾지 못해 제외하지 않음 ({exc})"
+    checked = [v for v in ordered if v.get("id") not in audited["videos"]]
+    vault_count = len({v.get("id") for v in ordered if v.get("id")} & vault_ids_cache) if vault_ids_cache is not None else 0
+    new_videos = [v for v in checked if vault_ids_cache is None or v.get("id") not in vault_ids_cache]
+    print(heading)
+    print(f"점검함 {len(ordered) - len(checked)} · 볼트에 정리됨 {vault_count}{vault_note}")
+    print(f"재생목록: {entry['name']} | 새 영상 {len(new_videos)}편")
+    print("차례\tid\t제목\t채널\t길이")
+    for i, v in enumerate(new_videos[:max(0, top)], 1):
+        print(f"{i}\t{v.get('id', '')}\t{v.get('title', '')}\t{v.get('channel', '')}\t{v.get('length', '')}")
+    return 0
+
+def cmd_done(ids: list[str], note: str = "") -> int:
+    path = audited_path()
+    try:
+        audited = read_audited()
+    except ValueError as exc:
+        print(exc)
+        return 1
+    today = datetime.now().astimezone().date().isoformat()
+    for value in ids:
+        vid = get_id(value)
+        if not vid:
+            print(f"유효한 영상 id가 아님: {value}")
+            return 1
+        if vid not in audited["videos"]:
+            audited["videos"][vid] = {"date": today, **({"note": note} if note else {})}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(json.dumps(audited, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temp, path)
+    print(f"점검 기록 저장: {len(ids)}편")
+    return 0
 
 def fresh_lists(query: str) -> dict:
     now = datetime.now(timezone.utc).isoformat()
@@ -740,6 +955,12 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--history", action="store_true")
     f.add_argument("--top", type=int, default=5)
     f.add_argument("--no-desc", action="store_true")
+    n = sub.add_parser("new")
+    n.add_argument("query")
+    n.add_argument("--top", type=int, default=10)
+    d = sub.add_parser("done")
+    d.add_argument("ids", nargs="+")
+    d.add_argument("--note", default="")
     sub.add_parser("get").add_argument("value")
     s = sub.add_parser("shots")
     s.add_argument("value")
@@ -756,6 +977,10 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(values)
     if args.cmd == "find":
         return cmd_find(args.query, args.fresh, args.history, args.top, args.no_desc)
+    if args.cmd == "new":
+        return cmd_new(args.query, args.top)
+    if args.cmd == "done":
+        return cmd_done(args.ids, args.note)
     if args.cmd == "get":
         return cmd_get(args.value)
     if args.cmd == "shots":

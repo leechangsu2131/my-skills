@@ -7,6 +7,8 @@
 
 이름을 기다리는 표지: phone.py covers               폰에서 가져와 번호 붙인 한 장(sheet.jpg)과 '번호 → id'(pending.json)를 만든다.
                       phone.py name <id> <제목>    녹음 목록에 있는 제목을 적어 준다. 등록은 앱이 한다.
+원본 여러 권 사진:   phone.py sheets              폰에서 원본을 집 PC 로 가져온다(폰에는 그대로 둔다).
+                      phone.py put [--send] [사진] AI 가 적은 사진.json 표지를 잘라 put.jpg 로 보고, --send 때만 폰에 넣는다.
 """
 import difflib
 import hashlib
@@ -240,6 +242,199 @@ def covers():
         print(f"  {title}")
 
 
+SHEET_PHOTO = re.compile(r"([0-9]{8}-[0-9]{6}-[0-9]{3})_r(0|90|180|270)\.jpg\Z")
+
+
+def sheets():
+    """원본 사진을 가져와 이름에 적힌 방향으로 세워 저장한다."""
+    from PIL import Image
+
+    where = phone()
+    folder = data_dir("personal-storybook-reader", "sheets")
+    imported = existing = skipped = 0
+    for name in names(where, "files/sheets"):
+        match = SHEET_PHOTO.fullmatch(name)
+        if not match:
+            continue
+        target = folder / name
+        if target.exists():
+            existing += 1
+            continue
+        remote = f"files/sheets/{name}"
+        size = read(where, "wc", "-c", remote).split()   # 폰은 '크기 파일이름' 으로 답한다
+        try:
+            expected = int(size[0])
+        except (IndexError, ValueError):
+            print(f"건너뜀: {name} — 폰 크기를 읽지 못함")
+            skipped += 1
+            continue
+        raw = read(where, "cat", remote)
+        if len(raw) != expected:
+            print(f"건너뜀: {name} — 받은 {len(raw)}B, 폰 {expected}B")
+            skipped += 1
+            continue
+        rotation = int(match.group(2))
+        temp = target.with_name(target.name + ".tmp")
+        try:
+            with Image.open(io.BytesIO(raw)) as image:
+                turn = {0: None, 90: Image.Transpose.ROTATE_270,
+                        180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}[rotation]
+                upright = image.copy() if turn is None else image.transpose(turn)
+                upright.save(temp, "JPEG", quality=95, exif=b"")
+                upright.close()
+            temp.replace(target)
+        except Exception as error:
+            temp.unlink(missing_ok=True)
+            print(f"건너뜀: {name} — JPEG 를 읽지 못함 ({type(error).__name__})")
+            skipped += 1
+            continue
+        imported += 1
+    unread = sorted(name for name in folder.glob("*.jpg") if SHEET_PHOTO.fullmatch(name.name) and not name.with_suffix(".json").is_file())
+    print(f"새로 가져옴 {imported}개 · 이미 있었음 {existing}개 · 건너뜀 {skipped}개 → {folder}")
+    if unread:
+        print(f"아직 안 읽은 사진 {len(unread)}장")
+        for name in unread:
+            print(f"  {name.name}")
+
+
+def atomic_phone_file(where, path, data):
+    """내용을 임시 파일에 보내 확인하고 원래 이름으로 바꾼다."""
+    temp = path + ".tmp"
+    try:
+        # 윈도우 adb 의 shell -T 는 0x1A 바이트에서 끊는다 → exec-in 은 바이트 그대로
+        adb("exec-in", f"run-as {PACKAGE} sh -c 'cat > {temp}'", serial=where, data=data)
+        if read(where, "cat", temp) != data:
+            adb("shell", "run-as", PACKAGE, "rm", "-f", temp, serial=where)
+            print(f"보내다 끊김: {path} — 임시 파일 바이트가 다름; 다시 실행")
+            return False
+        failed = adb("shell", "run-as", PACKAGE, "mv", temp, path, serial=where)
+        if failed:
+            print(f"보내다 끊김: {path} — 이름 바꾸기 실패: {failed.replace(where, '폰')[-200:]}")
+            return False
+        return True
+    except SystemExit as error:
+        print(f"보내다 끊김: {path} — {error}")
+        return False
+
+
+def perspective(jpeg, corners):
+    """세워진 순서의 비율 귀퉁이로 표지를 펴서 JPEG 바이트를 만든다."""
+    import cv2
+    import numpy as np
+
+    image = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if image is None or not isinstance(corners, list) or len(corners) != 4:
+        raise ValueError("귀퉁이 4개가 필요함")
+    height, width = image.shape[:2]
+    points = np.asarray(corners, dtype=np.float32)
+    if points.shape != (4, 2) or not np.isfinite(points).all():
+        raise ValueError("귀퉁이 모양이 아님")
+    if (points < -0.02).any() or (points > 1.02).any():
+        raise ValueError("귀퉁이가 사진 밖")
+    points = np.clip(points, 0, 1) * np.array([width - 1, height - 1], dtype=np.float32)
+    crosses = []
+    for i in range(4):
+        a, b, c = points[i], points[(i + 1) % 4], points[(i + 2) % 4]
+        first, second = b - a, c - b
+        crosses.append(float(first[0] * second[1] - first[1] * second[0]))
+    if not all(value > 1e-3 for value in crosses):
+        raise ValueError("귀퉁이가 볼록한 시계 방향이 아님")
+    area = abs(float(cv2.contourArea(points)))
+    if area < width * height * 0.01:
+        raise ValueError("표지가 사진의 1%보다 작음")
+    tl, tr, br, bl = points
+    out_width = max(1, round(max(np.linalg.norm(tr - tl), np.linalg.norm(br - bl))))
+    out_height = max(1, round(max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr))))
+    scale = min(1.0, 1200 / max(out_width, out_height))
+    out_width, out_height = max(1, round(out_width * scale)), max(1, round(out_height * scale))
+    destination = np.array([[0, 0], [out_width - 1, 0], [out_width - 1, out_height - 1], [0, out_height - 1]], dtype=np.float32)
+    warped = cv2.warpPerspective(image, cv2.getPerspectiveTransform(points, destination), (out_width, out_height))
+    ok, encoded = cv2.imencode(".jpg", warped, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    if not ok:
+        raise ValueError("JPEG 로 만들지 못함")
+    return encoded.tobytes()
+
+
+def put(argv):
+    from reader import norm_title
+
+    send = "--send" in argv
+    selected = [arg for arg in argv if arg != "--send"]
+    if len(selected) > 1:
+        sys.exit("사진 이름은 하나만 줄 수 있음")
+    folder = data_dir("personal-storybook-reader", "sheets")
+    photos = sorted(p for p in folder.glob("*.jpg") if SHEET_PHOTO.fullmatch(p.name) and p.with_suffix(".json").is_file())
+    if selected:
+        wanted = selected[0]
+        photos = [p for p in photos if p.name == wanted or p.stem == wanted]
+        if not photos:
+            sys.exit(f"읽은 사진을 못 찾음: {wanted}")
+    if not photos:
+        print("읽은 사진 없음")
+        return
+
+    where = phone()
+    recordings_by_key = recordings(where)
+    covered_keys = covered(where)
+    pending_titles = set()
+    ids, files = pending_ids(where)
+    pending_image_ids = {f"{cover}.jpg" for cover in ids}
+    for cover in ids:
+        title_file = f"files/pending/{cover}.title"
+        if f"{cover}.title" in files:
+            try:
+                pending_titles.add(norm_title(read(where, "cat", title_file).decode("utf-8")))
+            except (UnicodeDecodeError, SystemExit):
+                pass
+    import cv2
+    rendered, staged = [], []
+    for photo in photos:
+        source = photo.read_bytes()
+        try:
+            entries = json.loads(photo.with_suffix(".json").read_text(encoding="utf-8"))
+            if not isinstance(entries, list):
+                raise ValueError("JSON 은 목록이어야 함")
+        except (OSError, json.JSONDecodeError, ValueError) as error:
+            print(f"{photo.name}: 귀퉁이 이상 — JSON 을 읽지 못함 ({error})")
+            continue
+        for entry in entries:
+            title = str(entry.get("title", "")).strip() if isinstance(entry, dict) else ""
+            try:
+                crop = perspective(source, entry.get("corners") if isinstance(entry, dict) else None)
+            except (ValueError, TypeError, cv2.error) as error:
+                print(f"{title or '(제목 없음)'} · 귀퉁이 이상 ({error})")
+                continue
+            number = len(rendered) + 1
+            rendered.append((number, crop))
+            key = norm_title(title)
+            if not title or key not in recordings_by_key:
+                close = difflib.get_close_matches(key, list(recordings_by_key), n=3, cutoff=0.4) if key else []
+                status = "녹음 없음" + (" (비슷한 제목: " + ", ".join(recordings_by_key[k] for k in close) + ")" if close else "")
+            elif key in covered_keys:
+                status = "표지 있음"
+            elif key in pending_titles:
+                status = "이미 기다림"
+            else:
+                status = "넣음 예정"
+                pending_titles.add(key)
+            print(f"{number}  {title or '(제목 없음)'} · {status}")
+            staged.append((title, key, crop, status))
+    if rendered:
+        make_sheet(rendered, folder / "put.jpg")
+    if not send:
+        return
+    adb("shell", "run-as", PACKAGE, "mkdir", "-p", "files/pending", serial=where)
+    for title, key, crop, status in staged:
+        if status != "넣음 예정":
+            continue
+        cover = hashlib.sha256(crop).hexdigest()[:16]
+        image_path = f"files/pending/{cover}.jpg"
+        if f"{cover}.jpg" not in pending_image_ids and not atomic_phone_file(where, image_path, crop):
+            continue
+        if atomic_phone_file(where, f"files/pending/{cover}.title", (recordings_by_key[key] + "\n").encode("utf-8")):
+            print(f"{title} · 폰에 넣음")
+
+
 def name_cover(cover, title):
     from reader import norm_title
     if not ID.fullmatch(cover):
@@ -252,16 +447,9 @@ def name_cover(cover, title):
         sys.exit(f"녹음 목록에 없는 제목: {title}" + (" → 비슷한 것: " + ", ".join(titles[k] for k in close) if close else ""))
     if f"{cover}.jpg" not in names(where, "files/pending"):
         sys.exit("폰에 그 표지가 없음(이미 등록했거나 버림) → phone.py covers 로 다시 보기")
-    temp = f"files/pending/{cover}.title.tmp"
     data = (titles[key] + "\n").encode("utf-8")
-    # 한글은 명령 줄이 아니라 파일 내용으로 보낸다
-    adb("shell", "-T", f"run-as {PACKAGE} sh -c 'cat > {temp}'", serial=where, data=data)
-    if read(where, "cat", temp) != data:   # 끊기면 반만 쓰이고도 끝날 수 있다 → 그대로인지 보고 바꿔 넣는다
-        adb("shell", "run-as", PACKAGE, "rm", "-f", temp, serial=where)
+    if not atomic_phone_file(where, f"files/pending/{cover}.title", data):
         sys.exit("폰에 다 쓰이지 않았음 → 다시 해 보기")
-    failed = adb("shell", "run-as", PACKAGE, "mv", temp, f"files/pending/{cover}.title", serial=where)
-    if failed:
-        sys.exit("이름을 넣지 못함: " + failed.replace(where, "폰")[-300:])
     print(f"적어 둠: {cover} → {titles[key]} (앱이 등록하면 covers 목록에서 빠짐)")
 
 
@@ -275,6 +463,10 @@ def main(argv):
         print(adb("logcat", "-d", "-t", "200", "-s", "Storybook", "AndroidRuntime:E", serial=phone()))
     elif command == "covers":
         covers()
+    elif command == "sheets":
+        sheets()
+    elif command == "put":
+        put(argv[1:])
     elif command == "name" and len(argv) > 2:
         name_cover(argv[1], " ".join(argv[2:]))
     else:

@@ -1,14 +1,18 @@
 package com.mystorybook.reader
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.mystorybook.reader.core.Action
@@ -17,6 +21,8 @@ import com.mystorybook.reader.core.CoverMatcher
 import com.mystorybook.reader.core.PageCue
 import com.mystorybook.reader.core.ReaderSession
 import com.mystorybook.reader.core.ReadingPlaces
+import com.mystorybook.reader.core.TapGuard
+import com.mystorybook.reader.core.ToddlerSound
 import com.mystorybook.reader.databinding.ActivityMainBinding
 import org.opencv.android.OpenCVLoader
 import kotlin.concurrent.thread
@@ -33,6 +39,9 @@ class MainActivity : AppCompatActivity() {
     /** 읽는 책의 넘김 표시. 표시가 없는 책은 null. */
     private var cue: PageCue? = null
     private val chime = PageChime()
+    private val sounds = ToddlerSounds()
+    private val taps = TapGuard()
+    private val openParent = Runnable { resetParentButton(); startActivity(Intent(this, ParentActivity::class.java)) }
     private val watch = object : Runnable {
         override fun run() {
             val title = reading ?: return
@@ -64,10 +73,11 @@ class MainActivity : AppCompatActivity() {
         narrator = RecordingNarrator(this)
         places = ReadingPlaces(library.places)
         ui.screen.setOnClickListener {
+            if (!taps.accept(SystemClock.elapsedRealtime())) return@setOnClickListener
             if (!cameraAllowed()) askCamera.launch(Manifest.permission.CAMERA) else session.onTap()?.let(::run)
             show()
         }
-        ui.parent.setOnLongClickListener { startActivity(Intent(this, ParentActivity::class.java)); true }
+        holdToOpenParent()
     }
 
     override fun onStart() {
@@ -97,10 +107,36 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         camera?.stop(); camera = null
+        resetParentButton()
         leave(); narrator.stop(); session.reset()
     }
 
-    override fun onDestroy() { chime.release(); super.onDestroy() }
+    override fun onDestroy() { chime.release(); sounds.release(); super.onDestroy() }
+
+    /** ⚙ 는 [PARENT_HOLD_MS] 동안 꾹 눌러야 열린다. 누르는 동안 단추가 커져 어른이 눌리는 것을 안다. */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun holdToOpenParent() {
+        ui.parent.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    view.animate().scaleX(1.6f).scaleY(1.6f).alpha(1f).setDuration(PARENT_HOLD_MS)
+                    view.postDelayed(openParent, PARENT_HOLD_MS)
+                }
+                MotionEvent.ACTION_MOVE ->
+                    if (event.x < 0 || event.y < 0 || event.x > view.width || event.y > view.height) resetParentButton()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> resetParentButton()
+            }
+            true
+        }
+        // 화면 읽어 주기(접근성)로는 길게 누르기 동작으로 연다.
+        ui.parent.setOnLongClickListener { openParent.run(); true }
+    }
+
+    private fun resetParentButton() {
+        ui.parent.removeCallbacks(openParent)
+        ui.parent.animate().cancel()
+        ui.parent.scaleX = 1f; ui.parent.scaleY = 1f; ui.parent.alpha = 0.5f
+    }
 
     private fun cameraAllowed() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
@@ -143,10 +179,10 @@ class MainActivity : AppCompatActivity() {
                     listen()
                 }
                 Log.i(TAG, "읽기: ${action.title} · ${if (started) "시작 ${from / 1000}초" else "소리 없음"}")
-                if (!started) { narrator.stop(); session.reset(); show(); ui.hint.setText(R.string.cannot_play); return }
+                if (!started) { narrator.stop(); session.reset(); sounds.ring(ToddlerSound.FAILED); show(); ui.hint.setText(R.string.cannot_play); return }
             }
-            Action.Pause -> { narrator.pause(); remember() }
-            Action.Resume -> { narrator.resume(); listen() }
+            Action.Pause -> { narrator.pause(); remember(); sounds.ring(ToddlerSound.PAUSE) }
+            Action.Resume -> { sounds.ring(ToddlerSound.RESUME); narrator.resume(); listen() }
         }
         show()
     }
@@ -159,7 +195,7 @@ class MainActivity : AppCompatActivity() {
     private fun finished() {
         reading?.let(places::finished); reading = null
         library.places = places.places
-        session.onFinished(); show()
+        session.onFinished(); sounds.ring(ToddlerSound.FINISHED); show()
     }
 
     /** 읽던 곳을 적어 둔다. 멈출 때마다 적으니 폰이 갑자기 꺼져도 남는다. */
@@ -179,14 +215,38 @@ class MainActivity : AppCompatActivity() {
         if (cover != null && ui.cover.tag != cover.id) ui.cover.setImageBitmap(BitmapFactory.decodeFile(library.covers.photo(cover).path))
         ui.cover.tag = cover?.id
         ui.title.text = title.orEmpty()
+        showPicture()
         ui.hint.text = when {
             !cameraAllowed() -> getString(R.string.need_camera)
             session.state == ReaderSession.State.PLAYING -> ""
             session.state == ReaderSession.State.PAUSED -> getString(R.string.paused)
             session.state == ReaderSession.State.FINISHED -> getString(R.string.finished)
             seedProgress != null -> getString(R.string.cover_seeding, seedProgress!!.first, seedProgress!!.second)
-            matcher != null && (matcher?.size == 0 || catalog?.books.isNullOrEmpty()) -> getString(R.string.need_setup)
+            matcher != null && (matcher?.size == 0 || catalog?.books.isNullOrEmpty()) -> getString(R.string.need_setup_hold)
             else -> getString(R.string.show_cover)
         }
     }
+
+    /** 지금 상태를 큰 그림으로. 읽는 중에는 표지만 보이게 아무것도 올리지 않는다. */
+    private fun showPicture() {
+        val picture = when {
+            !cameraAllowed() -> R.drawable.toddler_adult to R.string.toddler_adult
+            session.state == ReaderSession.State.PLAYING -> null
+            session.state == ReaderSession.State.PAUSED -> R.drawable.toddler_play to R.string.toddler_play
+            session.state == ReaderSession.State.FINISHED -> R.drawable.toddler_again to R.string.toddler_again
+            seedProgress == null && matcher != null && (matcher?.size == 0 || catalog?.books.isNullOrEmpty()) ->
+                R.drawable.toddler_adult to R.string.toddler_adult
+            else -> R.drawable.toddler_book to R.string.toddler_book
+        }
+        ui.picture.visibility = if (picture == null) View.GONE else View.VISIBLE
+        if (picture == null) return
+        ui.picture.setImageResource(picture.first)
+        ui.picture.contentDescription = getString(picture.second)
+        // 기다릴 때는 카메라가 보여야 하니 책 그림은 아래에 작게, 쉼·다 읽음은 가운데 크게.
+        val waiting = picture.first == R.drawable.toddler_book
+        val size = ((if (waiting) 96 else 180) * resources.displayMetrics.density).toInt()
+        ui.picture.layoutParams = FrameLayout.LayoutParams(size, size, if (waiting) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER)
+    }
+
+    private companion object { const val PARENT_HOLD_MS = 3000L }
 }

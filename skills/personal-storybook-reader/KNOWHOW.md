@@ -36,4 +36,5 @@
 ## 4. 시험·확인
 - 가상 폰 도구는 `data_dir()/tools/`: `ui.py`(글자로 찾아 누르기: `show`·`tap:글자`·`long:글자`·`png:파일`), `ph.py <폴더> covers|name …`(`phone.py` 를 가상 폰에), `mksheets.py <폴더> <시작 번호>`(여러 권 놓인 가짜 사진), `avd/`(가상 폰 설정. 그림 크기·카메라 설정이 들어 있음).
 - 가상 폰 켜기: `emulator -avd story -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -camera-back "imagefile:<윈도 경로>"`. 카메라에 그림 한 장을 물려 표지를 본 것처럼 시험한다. 끝나면 `adb -s emulator-5554 emu kill`.
+- 아기 화면의 ⚙ 는 3초를 눌러야 열린다. 가상 폰에서는 ⚙ 자리를 `adb shell input swipe x y x y 3500` 처럼 오래 누른다. 짧게는 안 열려야 정상.
 - 가상 폰에서 됐어도 마이크·소리 크기·진짜 책 사진은 노트9 에서 따로 본다.

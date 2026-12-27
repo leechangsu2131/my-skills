@@ -68,3 +68,6 @@
 
 ## 8. 작업반장 (util-worker-foreman)
 - [ ] 작업반장 폴더에서 `python foreman.py send --dry-run` → 작업자마다 한 줄만 나오고, 이미 보낸 글(짧은 글 3시간·긴 글 7일)은 "이미 보냈음"으로 걸러지면 정상(아무것도 보내지 않음) (PR #279)
+
+## 9. 그림책 리더 (personal-storybook-reader)
+- [ ] 🙋 0.5.2 를 노트9 에 설치(`C:\Python313\python.exe skills\personal-storybook-reader\phone.py install`, 총괄에게 시키면 됨) → 평소처럼 읽어 주다가 ⚙ 를 짧게 눌러 [넘김]을 누르면 "넘김을 …" 글이 뜨고, `phone.py log` 에 `넘김 고침:` 이 보이면 정상. 따로 시험할 것은 없음. (S8 그림책 리더 PR)

@@ -3,22 +3,39 @@ package com.mystorybook.reader
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.widget.doAfterTextChanged
 import com.mystorybook.reader.core.Action
+import com.mystorybook.reader.core.Book
 import com.mystorybook.reader.core.Catalog
 import com.mystorybook.reader.core.CoverMatcher
+import com.mystorybook.reader.core.Fix
 import com.mystorybook.reader.core.PageCue
+import com.mystorybook.reader.core.PageMarks
 import com.mystorybook.reader.core.ReaderSession
 import com.mystorybook.reader.core.ReadingPlaces
+import com.mystorybook.reader.core.Titles
+import com.mystorybook.reader.core.matching
+import com.mystorybook.reader.core.turned
+import com.mystorybook.reader.core.without
 import com.mystorybook.reader.databinding.ActivityMainBinding
 import org.opencv.android.OpenCVLoader
+import java.io.ByteArrayOutputStream
 import kotlin.concurrent.thread
 
 /** 아기가 쓰는 화면: 표지를 보이면 읽고, 누르면 쉬고, 다 읽으면 멈춘다. 무엇을 할지는 [ReaderSession] 이 정한다. */
@@ -33,6 +50,14 @@ class MainActivity : AppCompatActivity() {
     /** 읽는 책의 넘김 표시. 표시가 없는 책은 null. */
     private var cue: PageCue? = null
     private val chime = PageChime()
+    /** ⚙ 를 짧게 누르면 켜지는 '고치며 읽기'. */
+    private var fixing = false
+    /** 이번에 고치며 읽는 동안 고치기 전 것을 이미 남긴 녹음. */
+    private val backedUp = HashSet<String>()
+    /** [다른 책이에요] 를 고르는 중에는 카메라가 본 것으로 바꾸지 않는다. */
+    private var picking: AlertDialog? = null
+    @Volatile private var wantShot = false
+    @Volatile private var shot: ByteArray? = null
     private val watch = object : Runnable {
         override fun run() {
             val title = reading ?: return
@@ -41,6 +66,7 @@ class MainActivity : AppCompatActivity() {
             if (cue?.reached(spot.positionMs) == true) {
                 chime.ring()
                 Log.i(TAG, "넘김 소리: $title · ${spot.positionMs / 1000}초")
+                showFix()
             }
             ui.root.postDelayed(this, 100)
         }
@@ -67,6 +93,14 @@ class MainActivity : AppCompatActivity() {
             if (!cameraAllowed()) askCamera.launch(Manifest.permission.CAMERA) else session.onTap()?.let(::run)
             show()
         }
+        ui.parent.setOnClickListener {
+            if (reading == null) return@setOnClickListener
+            if (fixing) stopFixing() else fixing = true
+            showFix()
+        }
+        ui.fixTurn.setOnClickListener { fixTurn() }
+        ui.fixNot.setOnClickListener { fixNot() }
+        ui.fixBook.setOnClickListener { pickBook() }
         ui.parent.setOnLongClickListener { startActivity(Intent(this, ParentActivity::class.java)); true }
     }
 
@@ -96,6 +130,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        picking?.dismiss(); picking = null
         camera?.stop(); camera = null
         leave(); narrator.stop(); session.reset()
     }
@@ -113,6 +148,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 카메라 스레드에서 온다. */
     private fun look(frame: Frame) {
+        if (wantShot) { wantShot = false; shot = coverShot(frame) }
         val ready = matcher ?: return
         if (ready.size == 0 || SystemClock.elapsedRealtime() < nextLook) return
         val gray = frame.gray()
@@ -123,7 +159,7 @@ class MainActivity : AppCompatActivity() {
         nextLook = now + 200
         runOnUiThread {
             if (camera == null) return@runOnUiThread
-            session.onSeen(result.title, now)?.let(::run)
+            if (picking == null) session.onSeen(result.title, now)?.let(::run)
             nextLook = now + session.nextLookMs
         }
     }
@@ -157,6 +193,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun finished() {
+        stopFixing()
         reading?.let(places::finished); reading = null
         library.places = places.places
         session.onFinished(); show()
@@ -170,9 +207,149 @@ class MainActivity : AppCompatActivity() {
         library.places = places.places
     }
 
-    private fun leave() { remember(); reading = null }
+    private fun leave() { remember(); reading = null; stopFixing() }
+
+    private fun stopFixing() { fixing = false; backedUp.clear() }
+
+    /** 고치는 단추들. 읽는 책이 없으면 숨긴다. */
+    private fun showFix() {
+        ui.fix.visibility = if (fixing && reading != null) View.VISIBLE else View.GONE
+        val playing = session.state == ReaderSession.State.PLAYING
+        ui.fixTurn.isEnabled = playing
+        ui.fixNot.isEnabled = playing && justRang() != null
+    }
+
+    /** 10초 안에 울린 표시. */
+    private fun justRang(): Long? {
+        val hit = cue?.lastHit ?: return null
+        val now = narrator.spot?.positionMs ?: return null
+        return hit.takeIf { now - it in 0L..10_000L }
+    }
+
+    private fun fixTurn() = fix { marks, now -> marks.turned(now) }
+
+    private fun fixNot() {
+        val hit = justRang()
+        if (hit == null) showFix() else fix { marks, _ -> marks.without(hit) }
+    }
+
+    /** 녹음은 멈추지 않고, 고칠 때마다 바로 저장한다. */
+    private fun fix(change: (PageMarks, Long) -> Fix?) {
+        if (session.state != ReaderSession.State.PLAYING) return
+        val title = reading ?: return
+        val book = catalog?.find(title) ?: return
+        val spot = narrator.spot ?: return
+        val done = try {
+            val store = markStore()
+            val old = store.load(book.audio.name, spot.durationMs) ?: PageMarks(spot.durationMs, true, emptyList())
+            val done = change(old, spot.positionMs) ?: return
+            if (book.audio.name !in backedUp) { store.backup(book.audio.name, spot.durationMs); backedUp += book.audio.name }
+            check(store.save(book.audio.name, done.marks))
+            done
+        } catch (e: Exception) {
+            Log.w(TAG, "넘김 고침 저장 실패: $title", e)
+            Toast.makeText(this, R.string.mark_failed, Toast.LENGTH_LONG).show()
+            return
+        }
+        // 방금 넣은 표시가 곧바로 울리지 않게 지금 뒤부터 센다.
+        cue = PageCue(done.marks.times).apply { start(spot.positionMs + 1) }
+        listen()
+        val (word, message) = when (done.kind) {
+            Fix.Kind.MOVED -> "옮김" to R.string.fix_moved
+            Fix.Kind.ADDED -> "더함" to R.string.fix_added
+            Fix.Kind.REMOVED -> "지움" to R.string.fix_removed
+        }
+        Log.i(TAG, "넘김 고침: $title · $word · ${done.atMs / 1000}초")
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        showFix()
+    }
+
+    /** 카메라 가운데 80%(표지 찍기의 네모와 같음). */
+    private fun coverShot(frame: Frame): ByteArray {
+        val whole = frame.color()
+        val w = (whole.width * .8f).toInt(); val h = (whole.height * .8f).toInt()
+        val crop = Bitmap.createBitmap(whole, (whole.width - w) / 2, (whole.height - h) / 2, w, h)
+        return ByteArrayOutputStream().also { crop.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
+    }
+
+    /** 엉뚱한 책을 틀었을 때: 맞는 책을 고르고, 그때 보이던 표지를 그 책에 더한다. */
+    private fun pickBook() {
+        val wrong = reading ?: return
+        val books = catalog?.books?.filter { it.key != Titles.key(wrong) } ?: return
+        shot = null; wantShot = true
+        val paused = session.state == ReaderSession.State.PLAYING
+        if (paused) { session.onTap(); narrator.pause() }
+        show()
+        var shown = books
+        val search = EditText(this).apply { setHint(R.string.search_hint); isSingleLine = true }
+        val list = ListView(this)
+        fun fill() {
+            shown = books.matching(search.text.toString())
+            list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, shown.map { it.title })
+        }
+        search.doAfterTextChanged { fill() }
+        fill()
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(search); addView(list) }
+        val resume = {
+            picking = null; wantShot = false
+            if (paused) session.onTap()?.let(::run)
+            show()
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.fix_book).setView(box)
+            .setNegativeButton(R.string.cancel) { d, _ -> d.cancel() }
+            .setOnCancelListener { resume() }
+            .create()
+        list.setOnItemClickListener { _, _, position, _ ->
+            val book = shown[position]
+            dialog.dismiss()
+            confirmCover(wrong, book)
+        }
+        picking = dialog
+        dialog.show()
+    }
+
+    private fun confirmCover(wrong: String, book: Book) {
+        val jpeg = shot
+        wantShot = false
+        if (jpeg == null) { switchTo(wrong, book); return }
+        val image = ImageView(this).apply {
+            setImageBitmap(BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size))
+            adjustViewBounds = true
+        }
+        picking = AlertDialog.Builder(this).setTitle(getString(R.string.fix_cover_ask, book.title)).setView(image)
+            .setPositiveButton(R.string.fix_cover_add) { _, _ -> switchTo(wrong, book); addCover(book.title, jpeg) }
+            .setNegativeButton(R.string.fix_cover_skip) { _, _ -> switchTo(wrong, book) }
+            .setOnCancelListener { switchTo(wrong, book) }
+            .show()
+    }
+
+    private fun switchTo(wrong: String, book: Book) {
+        picking = null
+        Log.i(TAG, "다른 책이라고 고침: $wrong → ${book.title}")
+        // 잘못 튼 책의 읽던 곳은 남기지 않는다.
+        places.finished(wrong); library.places = places.places
+        val wasFixing = fixing
+        reading = null
+        run(session.correct(book.title))
+        fixing = wasFixing && reading != null
+        show()
+    }
+
+    private fun addCover(title: String, jpeg: ByteArray) {
+        thread(name = "add-cover") {
+            val saved = try { library.covers.add(title, jpeg) != null } catch (e: Exception) { Log.w(TAG, "표지를 더하지 못함", e); false }
+            Log.i(TAG, "표지 등록: $title · ${if (saved) "됨" else "흐림"}")
+            val fresh = if (saved) library.covers.matcher() else null
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (fresh == null) Toast.makeText(this, R.string.cover_too_plain, Toast.LENGTH_LONG).show()
+                else { matcher = fresh; show() }
+            }
+        }
+    }
 
     private fun show() {
+        showFix()
         val title = session.title
         val cover = title?.let(library.covers::coverOf)
         ui.cover.visibility = if (cover == null) View.GONE else View.VISIBLE

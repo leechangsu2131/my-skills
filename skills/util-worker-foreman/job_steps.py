@@ -64,6 +64,15 @@ def git(repo: Path, *args: str, check=True) -> str:
     return p.stdout.strip()
 
 
+def retry_text(job, reason: str) -> str:
+    """다시 시키는 글 — 할 일부터 쓴다. '~하지 마세요'만 있으면 foreman 이 할 일 없는 글로 막는다(ISSUE-046)."""
+    if "MR 없음" in reason:
+        ask = "「계속」 이어서 해 주세요. 지금 가지에서 남은 것(코드·시험·일지)을 마치고, MR 을 올리고, TASKS 상태를 「검토」로 바꿔 주세요."
+    else:
+        ask = "아래에서 걸렸습니다. 같은 가지에서 고쳐 같은 MR 에 올리고, 시험을 다시 돌려 결과를 적어 주세요."
+    return f"{job['tid']} — {ask}\n\n확인 결과: {reason}\n\n합치기는 총괄이 시험을 돌려 본 뒤에 합니다.\n"
+
+
 def load_modules():
     return fm, ho
 
@@ -129,7 +138,7 @@ class Runner:
         task_text = git(self.repo, "show", "origin/main:docs/TASKS.md", check=False)
         return branches, self.ho.tasks_status(task_text, job["tid"])
 
-    def send_once(self, job, js, retry_reason=""):
+    def send_once(self, job, js, retry_reason="", text=""):
         # Never start a new send if a previous attempt may have crossed the manager boundary.
         textfile = (self.folder / job["prompt_file"]).resolve()
         if not textfile.is_file():
@@ -138,10 +147,7 @@ class Runner:
         if retry_reason:
             retry_no = int(js.get("retries", 1))
             textfile = self.folder / f"{job['tid']}-다시{retry_no}.md"
-            textfile.write_text(
-                f"무엇이 안 됐는지: {retry_reason}\n\n"
-                "같은 가지·같은 MR에 고쳐 올릴 것. 스스로 합치지 말 것.\n",
-                encoding="utf-8", newline="\n")
+            textfile.write_text(text or retry_text(job, retry_reason), encoding="utf-8", newline="\n")
             textfile = textfile.resolve()
         # drafts.md 는 줄 머리 '## ' 를 다음 작업자 칸으로, ``` 를 글의 끝으로 읽는다 → 보낼 글에서는 바꾼다.
         plain = re.sub(r"(?m)^#{1,6} +(.+?)[ \t]*$", r"**\1**", textfile.read_text(encoding="utf-8")).replace("```", "~~~")
@@ -475,6 +481,18 @@ class Runner:
         return 3
 
 
+def again(folder: Path, tid: str, text: str, **kw) -> int:
+    """총괄이 한 건을 같은 대화에 이어 시킨다('총괄 확인'으로 멈춘 것) — 손댄 횟수로 센다. 뒤이어 run 을 부르면 지켜본다."""
+    r = Runner(folder, **kw)
+    job = next(j for j in r.cfg["jobs"] if j["tid"] == tid)
+    js = r.job_state(job)
+    js["tid"], js["lead_touches"] = tid, js.get("lead_touches", 0) + 1
+    js["retries"] = js.get("retries", 0) or 1
+    js.pop("retry_reply_seen_at", None)
+    add_log(r.log_path, f"{tid} 총괄이 이어 시킴")
+    return 0 if r.send_once(job, js, "총괄이 이어 시킴", text) else 2
+
+
 def status(folder: Path) -> None:
     data = read_json(folder / "state.json", {"jobs": {}})
     for tid, item in data.get("jobs", {}).items():
@@ -486,7 +504,12 @@ def main(argv=None):
     sub = p.add_subparsers(dest="action", required=True)
     r = sub.add_parser("run"); r.add_argument("folder", type=Path); r.add_argument("--dry-run", action="store_true"); r.add_argument("--max", type=float)
     s = sub.add_parser("status"); s.add_argument("folder", type=Path)
+    g = sub.add_parser("again"); g.add_argument("folder", type=Path); g.add_argument("tid"); g.add_argument("text")
     a = p.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if a.action == "again":
+        return again(a.folder, a.tid, a.text)
     if a.action == "status":
         status(a.folder); return 0
     deadline = time.time() + a.max * 60 if a.max is not None else None

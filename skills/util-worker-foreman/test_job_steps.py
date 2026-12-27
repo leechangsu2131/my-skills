@@ -47,7 +47,7 @@ def test_retry_file_has_reason_and_same_mr_instruction(tmp_path):
     job={"tid":"T113","worker":"165","subject":"s","prompt_file":"T113.md"}; state=obj.job_state(job); state["retries"]=1
     assert obj.send_once(job,state,"시험 출력 끝: AssertionError")
     body=(tmp_path/"T113-다시1.md").read_text(encoding="utf-8")
-    assert "AssertionError" in body and "같은 가지·같은 MR" in body and "스스로 합치지 말 것" in body
+    assert "AssertionError" in body and "같은 MR" in body and "합치기는 총괄이" in body
 
 
 def test_send_without_marker_is_not_recorded_as_sent(tmp_path):
@@ -178,7 +178,7 @@ def test_runner_full_retry_flow(tmp_path):
                 git(work,"add","new_test.py"); git(work,"commit","-m","first attempt"); git(work,"push","-u","origin","task/T113-flow")
                 git(work,"checkout","main"); (work/"docs/TASKS.md").write_text("| T113 | test | 검토(MR !1) |\n",encoding="utf-8"); git(work,"add","docs/TASKS.md"); git(work,"commit","-m","review"); git(work,"push","origin","main"); git(work,"checkout","task/T113-flow"); stage[0]=1
             else:
-                assert "같은 가지·같은 MR" in (folder/"T113-다시1.md").read_text(encoding="utf-8")
+                assert "같은 MR" in (folder/"T113-다시1.md").read_text(encoding="utf-8")
                 (work/"app.py").write_text("print('after')\n# retry update\n",encoding="utf-8"); git(work,"add","app.py")
                 subprocess.run(["git","-C",str(work),"commit","-m","retry fix"],capture_output=True)
                 git(work,"push","origin","task/T113-flow"); stage[0]=2
@@ -228,3 +228,9 @@ def test_headings_in_prompt_survive_real_drafts_parser(tmp_path):
     obj.command = lambda args: seen.append("막힘") or subprocess.CompletedProcess(args, 0, "✋ 164: 안 보냄 — 비어 있음", "")
     assert not obj.send_once(job, state)
     assert state["status"] == "총괄 확인" and seen == ["drafts", "send", "막힘"]
+
+
+def test_retry_text_passes_real_no_ask_guard():
+    """'~말 것'만 있는 재지시는 foreman 이 할 일 없는 글로 막는다(12-27 T112 실제)."""
+    for why in ("작업자 답이 끝났지만 10분 넘게 MR 없음", "시험 실패(exit 1): x", "범위 밖 파일: a.html"):
+        assert not js.fm.no_ask(js.retry_text({"tid": "T112"}, why)), why

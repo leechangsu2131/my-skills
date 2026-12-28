@@ -23,7 +23,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto", "resume_all", "one_by_one", "stop_one_by_one", "reply", "run_cmd",
+ACTIONS = ("focus", "open", "recommend", "rename", "suggest", "dismiss", "resume", "enter", "assign", "goto", "resume_all", "one_by_one", "stop_one_by_one", "reply", "run_cmd", "work_done",
            "watch", "unwatch", "bookmark", "open_chat", "refresh_chats",   # 우클릭 메뉴(ISSUE-067)
            "spent_schedule",   # 소진 풀린 것 시각 예약(ISSUE-068)
            "auto_close",   # 일시 중지 창 자동 닫기 켜고 끄기(ISSUE-079)
@@ -231,6 +231,14 @@ def _make_handler(server: DashboardServer):
                 if not title:
                     return self._send(400, b'{"ok":false}', "application/json")
                 req["title"] = title
+            if data["action"] == "work_done":
+                group = str(data.get("group") or "").strip()[:100]
+                number = str(data.get("number") or "").strip()[:40]
+                if not group or not number:
+                    return self._send(400, b'{"ok":false}', "application/json")
+                req.update(group=group, number=number, only=str(data.get("only") or "")[:500],
+                           why=str(data.get("why") or "")[:500], dry_run=bool(data.get("dry_run")),
+                           undo=bool(data.get("undo")), force=bool(data.get("force")))
             if data["action"] in ("rename", "goto"):   # 카드 대화 목록의 다른 대화(ISSUE-049) — claude.ai 대화 주소만
                 url = str(data.get("url") or "")
                 if url and not CHAT_URL.match(url) or data["action"] == "goto" and not url:
@@ -1080,10 +1088,10 @@ def main(argv: list[str]) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
-    if not argv or argv[0] not in ("state", "chat", "rename", "enter", "assign", "goto", "reply", "problem_report"):
+    if not argv or argv[0] not in ("state", "chat", "rename", "enter", "assign", "goto", "reply", "problem_report", "work_done"):
         print(__doc__)
         print("명령: state [--json] | chat <hwnd> | rename <key> <hwnd> [대화주소] <제목> | enter <key> <hwnd> | "
-              "goto <key> <hwnd> <대화주소> | assign <그룹> <항목> | reply <key> <hwnd> <대화주소> <글> | problem_report [메모]")
+              "goto <key> <hwnd> <대화주소> | assign <그룹> <항목> | reply <key> <hwnd> <대화주소> <글> | problem_report [메모] | work_done <그룹> <번호> [--only 1427,171] [--why 글] [--dry-run] [--undo] [--force]")
         return
     info = read_info()
     if argv[0] == "state":
@@ -1128,6 +1136,33 @@ def main(argv: list[str]) -> None:
         print("매니저 창에 '맡기기' 확인 창이 떴습니다 — 창·이름·메시지를 골라 누르면 진행합니다.")
     elif argv[0] == "problem_report":
         print("보냄:", _call(info, "POST", "/api/action", {"action": "problem_report", "note": " ".join(argv[1:])}))
+    elif argv[0] == "work_done":
+        if len(argv) < 3:
+            raise SystemExit("사용법: work_done <그룹> <번호> [--only 1427,171] [--why 글] [--dry-run] [--undo] [--force]")
+        group, number = argv[1:3]
+        opts = {"action": "work_done", "group": group, "number": number}
+        i = 3
+        while i < len(argv):
+            if argv[i] == "--only" and i + 1 < len(argv):
+                opts["only"] = argv[i + 1]; i += 2
+            elif argv[i] == "--why" and i + 1 < len(argv):
+                opts["why"] = argv[i + 1]; i += 2
+            elif argv[i] == "--dry-run":
+                opts["dry_run"] = True; i += 1
+            elif argv[i] in ("--undo", "--force"):
+                opts[argv[i][2:]] = True; i += 1
+            else:
+                raise SystemExit(f"알 수 없는 옵션: {argv[i]}")
+        # 처리 결과는 매니저의 새 log 행으로 확인한다.
+        seq0 = max([n.get("seq", 0) for n in _call(info, "GET", "/api/state").get("log", [])] or [0])
+        print("보냄:", _call(info, "POST", "/api/action", opts))
+        for _ in range(20):
+            time.sleep(1)
+            logs = [n for n in _call(info, "GET", "/api/state").get("log", [])
+                    if n.get("seq", 0) > seq0 and str(n.get("text") or "").startswith(("닫음 ", "미리보기 ", "다시 엶 "))]
+            if logs:
+                print("결과:", logs[-1].get("text", "")); return
+        print("20초 안에 결과가 없습니다 — 매니저 창·현황판을 확인하세요.")
     elif argv[0] == "chat":
         chat = _call(info, "GET", f"/api/chat?hwnd={int(argv[1])}")
         for m in chat.get("messages", []):

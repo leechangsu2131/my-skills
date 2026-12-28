@@ -162,3 +162,10 @@ def test_unread_phrase_not_pressed_when_only_words_in_body_or_deny_missing(monke
     assert scanner.try_allow(172, "대화 본문에 거부 항상 허용 이라는 낱말만 있음, 권한 이야기") is None and pressed == []
     scanner, logs, pressed = _scanner(monkeypatch, "all", ["거부", "모든 쿠키 허용"])   # 허용 단추가 쿠키 것
     assert scanner.try_allow(172, "승인 필요 사용하려고 합니다") is None and pressed == []
+
+
+def test_common_package_manager_settings_are_never_clicked(monkeypatch):
+    text = "자주 사용되는 패키지 관리자에 액세스하는 것을 허용합니다. 클라우드 샌드박스 모든 조직의 API 키 및 로그인"
+    scanner, logs, pressed = _scanner(monkeypatch, "all", ["모든 조직의 API 키 및 로그인 허용"])
+    assert scanner.try_allow(172, text) is None
+    assert pressed == []

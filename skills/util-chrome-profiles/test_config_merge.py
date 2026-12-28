@@ -167,3 +167,13 @@ def test_group_reorder_only_keeps_new_order_and_other_pc_profile_additions():
 
     # 이 PC 는 순서를 안 바꿨으면 다른 PC 가 바꾼 순서를 따른다
     assert cm.merge_groups(base["groups"], base["groups"], ours["groups"]) == ours["groups"]
+
+
+def test_work_closed_records_from_both_pcs_and_undo_marker_survive():
+    base = {"work_closed": {}}
+    ours = {"work_closed": {"a\nu1": {"sid": "a", "url": "u1", "number": "T40-1", "mark": "2026-12-29T03:00:00", "active": True}}}
+    disk = {"work_closed": {"b\nu2": {"sid": "b", "url": "u2", "number": "T40-7", "mark": "2026-12-29T03:01:00", "active": True}}}
+    merged = cm.merge_config(base, ours, disk)
+    assert set(merged["work_closed"]) == {"a\nu1", "b\nu2"}
+    undo = {"work_closed": {"a\nu1": {**ours["work_closed"]["a\nu1"], "mark": "2026-12-29T03:02:00", "active": False}}}
+    assert cm.merge_config(base, undo, ours)["work_closed"]["a\nu1"]["active"] is False

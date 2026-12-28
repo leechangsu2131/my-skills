@@ -692,6 +692,11 @@ def draft_identity(draft: dict) -> tuple[str, ...]:
     return (draft["key"], draft["title"], draft["url"], draft["subject"], draft["text"])
 
 
+def _unsent_draft(text: str, draft: dict) -> dict | None:
+    """text 에서 draft 와 같은 칸 가운데 아직 안 보낸 것(ISSUE-070)."""
+    return next((x for x in parse_drafts(text) if not x["sent"] and draft_identity(x) == draft_identity(draft)), None)
+
+
 def add_drafts(existing: str, state: dict, who: list[str] | None = None, new: bool = False) -> tuple[str, list[str]]:
     """칸을 덧붙인다 — who 가 없으면 살펴볼 열린 창(질문·멈춤·끝남)과, 사용량 대기가 아닌 닫힌 계정 중
     질문·끝남으로 끝난 것(ISSUE-007·027 — 닫혔다고 건너뛰지 않게), 있으면 그 작업자들(닫힌 계정도).
@@ -2027,10 +2032,10 @@ def cmd_drafts(args: list[str]) -> None:
         if not tf.is_file():
             sys.exit(f"글 파일을 못 찾음: {text_file}")
         body = tf.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
-    path = drafts_path()
-    old = refresh_head(path.read_text(encoding="utf-8")) if path.is_file() else ""
     raw_state = call("GET", "/api/state")
     state = only_groups(raw_state, groups)
+    path = drafts_path()   # 매니저 답을 기다린 뒤에 읽는다 — 그사이 send 가 적은 '보냄' 줄을 덮지 않게(ISSUE-070)
+    old = refresh_head(path.read_text(encoding="utf-8")) if path.is_file() else ""
     if not has_fill:
         text, added = add_drafts(old, state, names, new=new)
         path.write_text(text, encoding="utf-8")
@@ -2261,9 +2266,12 @@ def cmd_send(args: list[str]) -> None:
             decision_by_worker.setdefault(d["key"] or d["title"], d)
     seen_cards = set()   # 한 번에 작업자마다 하나만(ISSUE-036)
     for queued in priority:
-        # 앞쪽 초안을 먼저 보내도 보냄 표시 삽입으로 뒤쪽 칸의 위치가 바뀌므로 매번 다시 찾는다.
-        d = next((x for x in parse_drafts(text) if draft_identity(x) == draft_identity(queued)), None)
-        if not d or d["sent"]:
+        # 앞쪽 초안을 먼저 보내도 보냄 표시 삽입으로 뒤쪽 칸의 위치가 바뀌고, 기다리는 동안 다른 명령이
+        # drafts.md 를 고칠 수 있어 칸마다 새로 읽는다(ISSUE-070). 같은 글의 보낸 칸이 앞에 있어도 안 보낸 칸을 고른다.
+        text = path.read_text(encoding="utf-8")
+        d = _unsent_draft(text, queued)
+        if not d or not d["approved"]:
+            print(f"✋ {queued['title']}: 안 보냄 — 그사이 칸의 글·승인이 바뀌었거나 이미 '보냄' 표시가 됨. 필요하면 send 를 다시")
             continue
         old = "" if only else stale_approval(d)
         if old:   # 끝난 일의 옛 승인 글이 이름 없는 send 에 딸려 나가지 않게(ISSUE-065)
@@ -2335,7 +2343,13 @@ def cmd_send(args: list[str]) -> None:
             print(f"⚠ {d['title']}: {result} (보냄 표시·결정 기록 보류 — 채팅 확인 후 재전송 가능)")
             continue
         note = f"{datetime.now():%m-%d %H:%M} — {result}"
-        text = mark_sent(text, d, note)
+        # 보내는 동안(몇 분) 적힌 초안·승인을 덮어쓰지 않게, 지금 파일을 다시 읽어 '보냄' 줄만 넣는다(ISSUE-070).
+        text = path.read_text(encoding="utf-8")
+        current = _unsent_draft(text, d)
+        if current:
+            text = mark_sent(text, current, note)
+        else:
+            print(f"⚠ {d['title']}: 보냈지만 그사이 칸의 글이 바뀌어 '- 보냄:' 줄은 못 적음(sent.log 에는 있음)")
         src_who = handover_source(d.get("new_why", "")) if new else ""
         if src_who:
             text = _mark_handover_source(text, state, src_who, card.get("name") or d["title"], d)

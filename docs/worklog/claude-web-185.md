@@ -9,3 +9,4 @@
 - 2026-12-28 08:06 T273 시작 (브랜치 task/T273-capture-inbox)
 - 2026-12-28 T273 PR 올림 — CaptureInbox·CoverStore 자동 표지, 시험 12개. 로컬은 OpenCV 가 없어 사진 비교만 가짜로 바꿔 12/12 통과, 진짜 시험은 PR 자동 검사에서
 - 2026-12-28 13:42 S8 (util-worker-foreman) 이어받음 (브랜치 task/S8-util-worker-foreman-3, 앞 — claude-web-178: 2026-12-25 10:50 S8 (util-worker-foreman) 그만둠 — 코드·문서는 손대지 않음. 교사 지시로 util-worke)
+- 2026-12-28 13:55 S8 (util-worker-foreman) PR 올림 — ISSUE-070: send 가 그사이 적은 초안을 덮어쓰던 것·같은 글 다시 보내기가 말없이 끝나던 것. test_foreman 138 통과(새 4, 고치기 전 실패 확인), test_job_steps 3개는 고치기 전부터 실패. 실제 매니저 확인 남음

@@ -636,6 +636,89 @@ def test_agy_log_reads_teacher_and_model_text_from_protobuf(tmp_path, monkeypatc
     assert "🧑 선생님" in al.render(steps) and json_args
 
 
+def _block(title, key, url, msg, mark=None, sent=""):
+    mark = mark or fm.approved_mark()
+    return (f"## {title}\n- 프로필: {key}\n- 대화: {url}\n- 까닭: 작전판 다음 할 일\n- 승인: {mark}\n{sent}\n```글\n{msg}\n```\n")
+
+
+def _send_fixture(tmp_path, monkeypatch, *blocks, while_waiting=None):
+    """162·164 창이 열려 있는 가짜 현황판. 보낸 글 목록을 돌려준다. while_waiting 은 첫 전송을 기다리는 동안 한 번 부름."""
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text("# 작업반장 답 초안\n\n" + "\n".join(blocks), encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+    s, posted = state(), []
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: s if m == "GET" else posted.append(body["text"]))
+    todo = [while_waiting] if while_waiting else []
+
+    def fake_wait(*_a):
+        if todo:
+            todo.pop()(drafts)
+        return "✉ 보냄"
+
+    monkeypatch.setattr(fm, "wait_result", fake_wait)
+    return drafts, posted
+
+
+D_URL = "https://claude.ai/chat/dddd"
+
+
+def test_send_keeps_drafts_written_while_it_was_waiting(tmp_path, monkeypatch):
+    """ISSUE-070: 보내는 동안 다른 명령이 적은 초안을 옛 글로 덮어쓰지 않는다."""
+    def other_command(path):
+        path.write_text(path.read_text(encoding="utf-8") + "\n" + _block("161", "Profile 1", URL_A, "그사이 적은 글"), encoding="utf-8")
+
+    drafts, posted = _send_fixture(tmp_path, monkeypatch, _block("162", "Profile 2", URL_B, "T1 하세요"),
+                                   while_waiting=other_command)
+    fm.cmd_send(["162"])
+    first, later = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
+    assert posted == ["T1 하세요"] and first["sent"]
+    assert later["text"] == "그사이 적은 글" and later["approved"] and not later["sent"]
+
+
+def test_send_same_text_again_picks_the_unsent_block_and_says_why_not(tmp_path, monkeypatch, capsys):
+    """ISSUE-070: 앞에 같은 글의 '보냄' 칸이 있어도 말없이 건너뛰지 않는다."""
+    old = _block("162", "Profile 2", URL_B, "T1 하세요", sent="- 보냄: 01-01 09:00 — ✉ 보냄\n")
+    drafts, posted = _send_fixture(tmp_path, monkeypatch, old, _block("162", "Profile 2", URL_B, "T1 하세요"))
+    _log_sent(tmp_path, "162", URL_B, "T1 하세요")
+    fm.cmd_send(["162"])
+    assert posted == [] and "이미 보냈음" in capsys.readouterr().out
+    fm.cmd_send(["162", "--resend"])
+    assert posted == ["T1 하세요"]
+    assert [d["sent"] for d in fm.parse_drafts(drafts.read_text(encoding="utf-8"))] == [True, True]
+
+
+def test_send_skips_and_tells_when_a_queued_draft_changed_while_waiting(tmp_path, monkeypatch, capsys):
+    """ISSUE-070: 기다리는 동안 승인을 푼 칸은 보내지 않고 까닭을 찍는다."""
+    def untick(path):
+        head, tail = path.read_text(encoding="utf-8").split("## 164")
+        path.write_text(head + "## 164" + tail.replace(fm.approved_mark(), "[ ]"), encoding="utf-8")
+
+    # 뒤 칸(start 가 큰 것)부터 보낸다
+    drafts, posted = _send_fixture(tmp_path, monkeypatch, _block("164", "Profile 4", D_URL, "T2 하세요"),
+                                   _block("162", "Profile 2", URL_B, "T1 하세요"), while_waiting=untick)
+    fm.cmd_send([])
+    assert posted == ["T1 하세요"]
+    assert "164: 안 보냄 — 그사이" in capsys.readouterr().out
+    assert [d["sent"] for d in fm.parse_drafts(drafts.read_text(encoding="utf-8"))] == [False, True]
+
+
+def test_drafts_reads_the_file_after_the_manager_answers(tmp_path, monkeypatch):
+    """ISSUE-070: 매니저 답을 기다리는 동안 적힌 '보냄' 줄을 drafts 가 덮지 않는다."""
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text("# 작업반장 답 초안\n\n" + _block("162", "Profile 2", URL_B, "T1 하세요"), encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda _s: tmp_path)
+
+    def slow_state(*_a, **_k):
+        drafts.write_text(drafts.read_text(encoding="utf-8").replace("\n```글", "\n- 보냄: 12-28 09:00 — ✉ 보냄\n```글"), encoding="utf-8")
+        return state()
+
+    monkeypatch.setattr(fm, "call", slow_state)
+    fm.cmd_drafts(["164"])
+    assert fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]["sent"]
+
+
 def test_send_opens_closed_worker_then_sends_but_not_while_usage_waits(tmp_path, monkeypatch, capsys):
     """닫힌 작업자도 send 가 매니저로 열고 그 대화로 옮긴 뒤 보낸다 — 사용량 대기면 열지 않는다(ISSUE-027)."""
     drafts = tmp_path / "drafts.md"

@@ -2,13 +2,10 @@
 
 ### ISSUE-286: 총괄이 문서로 끝낸 일을 '이어서'가 다시 시킴 (2026-12-29)
 - **종류**: 이어서·소진
-- **1차 검토에서 찾은 것**: 마지막 내 글의 번호·맡아 표현만 찾으면 번호 없는 새 일이 닫힌 표시를 풀지 못하고, 이어가기 말의 날짜·시각과 접힘 시각 차이도 표시를 갈랐다.
-- **1차 고침**: 마지막 실제 내 글을 새 일 표시로 삼고 거기서 번호를 거슬러 찾는다. 이어가기·총괄 닫는 글과 끝의 접힘 날짜·시각을 건너뛴다. DB 변화에 따라 캐시를 다시 판정하고 닫기 경로를 묶어 비동기화했다.
-- **1차 시험**: 진짜 DB 2,477행·191대화 재현에서 표시 1개로 합쳐지고 세 새 글 모두 새 일로 판정됐다(전체 훑기 399ms). 임시 SQLite·Manager 및 묶음 시험: `test_auto_resume_manager.py test_closed_but_left.py test_done_elsewhere.py test_closed_work.py` 73 passed; `test_memory_wait_resume.py test_one_by_one.py test_side_bar.py test_undefined_names.py` 161 passed; 설정·확인·현황판 72 passed; UI 157 passed. 각 묶음 종료 코드 0.
-- **확인 신호**: `총괄이 끝낸 일이라 이어서 뺌: .+` (ISSUE-286)
-- **고친 것**: `work_closed` 에 계정·대화 주소·번호·맡긴 글 앞부분·시각·까닭을 기록하고 `config_merge` 에서 두 PC 기록을 병합한다. `dashboard.py work_done` 으로 매니저에 요청하며 새 맡김 글은 시각과 무관하게 기록을 풀고, 총괄 확인 글은 유지한다. 판정은 저절로·일괄·시각 예약·재시작·띠·하나씩·여러 창 계속에서 같이 쓰고 실제로 뺄 때만 닫힌 기록과 신호를 남긴다. 답하는 중인 창·번호가 다른 계정은 뺀다.
-- **시험**: `test_auto_resume_manager.py test_closed_but_left.py test_done_elsewhere.py test_closed_work.py` 63 passed; `test_memory_wait_resume.py test_one_by_one.py test_side_bar.py test_undefined_names.py` 161 passed; `test_config_merge.py test_confirm_check.py test_dashboard.py test_permission_issue157.py` 72 passed; `test_chrome_profiles_ui.py` 157 passed.
-- **남은 것**: 실제 확인 신호 확인.
+- **검토에서 찾은 것**: 맡긴 글을 근거로 이어받음을 짐작하면 두 번 잘못 판정했다. 읽은 때를 맡긴 때로 보아 174 대신 171을 남겼고, 판정 전에 다음 글을 보냈다. `다음 오전 3:48`을 새 일로 봄, 날짜 표기만 바뀐 옛 글이 새 줄로 쌓임, `--undo` 가 안 먹음, `--only` 가 다른 그룹을 고름, `spent_count` 가 `work_status` 가 비면 손뗌을 놓침, `보낸 뒤 대기` 를 빼면 정상 이어서까지 막힘.
+- **고친 것**: 맡긴 글만으로 이어받음을 짐작하는 판정을 뺐다. 작업반장이 이어받게 보낼 때 앞 계정을 적는 후속 작업은 util-worker-foreman ISSUE-075에 남긴다. `work_closed` 기록과 `dashboard.py work_done` 은 유지하며 명령 인자·되돌리기·계정 판정은 시험으로 확인한다.
+- **시험**: Chrome 여섯 묶음 종료 코드 `1,0,0,0,1,0` (각 `325,347,236,286,332,374 passed`; 첫째 묶음 `test_web_stop.py::WebStopTests::test_human_check_stops_until_next_midnight` 1 실패는 origin/main에서도 같음). 다섯째 묶음 PC 정리 UI 실패는 단독 재실행 및 ISSUE-286 핵심 시험 묶음에서 통과. `test_chrome_profiles_ui.py` 단독 157 passed, `test_task_done.py` 단독 7 passed. 작업반장 시험 210 passed, `test_job_steps.py::test_worker_reply_uses_real_who_text_and_message_time` 1 실패는 origin/main에서도 같음. 286 핵심 묶음 `test_pc_tidy_ui.py::test_real_manager_tick_ask_close_and_pick_without_close_flag test_closed_work.py test_auto_resume_manager.py test_one_by_one.py test_undefined_names.py` 147 passed.
+- **남은 것**: 원래 있던 웹 차단 1건·작업반장 job_steps 1건 실패.
 - **작업자**: Codex
 - → 노하우: references/knowhow-resume.md '다 끝난 답 뒤에 다음이 감'
 
@@ -236,13 +233,11 @@
 - **상태**: 🟡 만듦·시험 — 이어받은 계정이 실제로 생길 때 확인
 - **종류**: 이어서·소진
 - **원하는 것**: 소진으로 다른 계정에 다시 맡긴 일은 원래 계정에 '손뗌' 표시 → '소진된 것 모두 이어서'에서 빼기. 같은 작업 번호를 두 대화가 들고 있으면 알아봐서 묻기.
-- **해결(12-26)**: 저절로 이어서(187)에만 있던 판정(`_auto_resume_handoff`)을 단추 '소진된 것 모두 이어서'에도 쓴다. 확인 창에 `손뗌 N개 — 167 (163 이 이어받음)`, 단추의 개수에서도 뺀다. 한 계정만 골라 이어서 할 때와 작업 번호를 모를 때는 빼지 않는다.
-- **시험**: `test_auto_resume_manager.py`(진짜 Manager, 진짜 이름 꼴)
-- **확인 신호**: `손뗌: 167 — 163 이 이어받음`
+- **해결(12-29)**: 소진으로 다른 계정에 다시 맡긴 일은 작업반장이 보낸 이어받기 글에 앞 계정을 적고, 매니저가 맡긴 글만으로 이어받음을 짐작하지 않는다. 같은 번호·같은 갈래·시각을 읽어 자동 손뗌을 추론하던 부분을 제거했다. `work_status` 가 비어도 `spent_count` 가 손뗌을 반영한다. 정상적으로 이어 가는 '보낸 뒤 대기'는 계속 대상이다 (ISSUE-286).
+- **시험**: `test_auto_resume_manager.py test_closed_work.py test_one_by_one.py test_undefined_names.py`
+- **확인 신호**: `손뗌: <앞 계정> — <이어받은 계정> 이 이어받음`
 - **작업자**: Codex, 총괄 검토
-- → 노하우: 없음
-
-- **286 추가**: `[상태]` 줄이 없는 작업자는 DB 의 `messages(who='나')` 에서 맡긴 글을 읽어 같은 번호·같은 갈래·`이어받`·확실히 늦은 시각일 때만 손뗀다. 맡긴 글이 없던 까닭은 `[상태]` 만 찾았기 때문 (ISSUE-286).
+- → 노하우: ISSUE-286
 
 ### ISSUE-262: 주간 한도에 닿은 창을 '시작 안 함'으로 알리고, 풀리는 날짜를 안 읽음 (2026-12-26, 총괄 — 자동 신고 17:41 `20261226-174106-stuck` 에서 찾음)
 - **상태**: 🟢 코드·시험 통과 — 주간 한도에 닿은 창이 실제로 나올 때 확인 신호로 볼 것 (선생님 "응 주간 한도 날짜 제대로 읽고 소진으로 알아보게 고쳐줘")

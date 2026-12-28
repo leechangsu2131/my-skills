@@ -54,6 +54,39 @@ def test_brief_is_by_group_open_in_detail_closed_in_one_line():
     assert "- · 기록 없음(닫힘): 166" in text
 
 
+def test_done_uses_manager_work_done_and_prints_its_result(tmp_path, monkeypatch, capsys):
+    fake = {"groups": [{"name": "투자", "cards": [{"key": "Profile 4", "name": "164", "sid": "acct:164", "group": "투자"}]}], "log": []}
+    posts = []
+    def call(method, path, body=None):
+        if method == "POST":
+            posts.append(body)
+            return {}
+        if posts: return {**fake, "log": [{"seq": 1, "text": "닫음 0개 / 안 닫음 1개 — 164: 답하는 중"}]}
+        return fake
+    monkeypatch.setattr(fm, "call", call)
+    monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    fm.cmd_done(["164", "T40-1나", "--why", "검토 끝"])
+    assert posts == [{"action": "work_done", "group": "투자", "number": "T40-1나", "only": "acct:164", "why": "검토 끝"}]
+    assert capsys.readouterr().out.strip() == "닫음 0개 / 안 닫음 1개 — 164: 답하는 중"
+    assert not (tmp_path / "work_done.json").exists()
+
+
+def test_done_missing_account_is_explicit_and_handover_requires_same_branch(monkeypatch, capsys):
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: state())
+    fm.cmd_done(["1427", "T40-1"])
+    assert "안 닫음 — 1427: 그런 계정이 없음" in capsys.readouterr().out
+    assert fm.task_ids("T40-1가 T40-1나 T101의 T101") == {"T40-1가", "T40-1나", "T101"}
+    assert fm._handover_number({"subject": "T40-1가 이어받기"}, {"chat_title": "T40-1나"}) == ""
+    assert fm._handover_number({"subject": "T40-1가 이어받기"}, {"chat_title": "T40-1가"}) == "T40-1가"
+
+
+def test_done_manager_off_says_it_was_not_recorded(monkeypatch, capsys):
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: (_ for _ in ()).throw(fm.ManagerOff("매니저 꺼짐")))
+    fm.cmd_done(["164", "T40-1"])
+    assert "적지 못함 — 매니저 꺼짐" in capsys.readouterr().out
+
+
 def _after_fake(monkeypatch, chains, reject=False):
     """매니저 `/api/state` 의 chains 모양 그대로(after 는 앞 계정 key) 걸고 빼는 가짜."""
     posts = []

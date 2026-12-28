@@ -12,6 +12,7 @@ function makeBrowserShortcutHarness() {
   const docListeners = {};
   const winListeners = {};
   const made = [];
+  let now = 10000;
   const msgEl = { textContent: '' };
   const textEl = { value: '', placeholder: '', focused: 0, focus() { this.focused += 1; } };
   const dlg = {
@@ -31,6 +32,7 @@ function makeBrowserShortcutHarness() {
   };
   const context = {
     console,
+    Date: { now: () => now },
     navigator: { userAgent: 'UA' },
     window: { addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); }, innerWidth: 1280, innerHeight: 720 },
     document: {
@@ -52,15 +54,19 @@ function makeBrowserShortcutHarness() {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../web', file), 'utf8'), context);
   }
   function send(type, opts) {
-    const e = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, repeat: false, key: '', code: '', prevented: 0, stopped: 0,
+    const e = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, repeat: false, key: '', code: '', location: 0, prevented: 0, stopped: 0,
       preventDefault() { this.prevented += 1; }, stopImmediatePropagation() { this.stopped += 1; }, ...opts };
     for (const fn of winListeners[type] || []) fn(e);
     if (type === 'keydown') for (const fn of docListeners.keydown || []) fn(e);
     return e;
   }
-  const press = opts => send('keydown', opts), release = code => send('keyup', { code });
+  const press = opts => send('keydown', opts);
+  const release = (code, extra = {}) => send('keyup', { code, ...extra });
+  const blur = () => send('blur', {});
+  const advance = ms => { now += ms; };
+  const debug = () => (typeof context.window.getKeyDebug === 'function' ? context.window.getKeyDebug() : null);
   const menu = () => made[0] || { open: false };
-  return { dlg, textEl, press, release, menu, made };
+  return { dlg, textEl, press, release, blur, advance, debug, menu, made };
 }
 
 t('짧게: 줄바꿈·공백 정리, 길이 자름, 빈 값', () => {
@@ -166,6 +172,167 @@ t('목록이 떠 있으면 다른 키 동작을 막고, 없는 글자는 아무�
   assert.strictEqual(e.stopped, 1);
   assert.strictEqual(h.menu().open, true);
   assert.strictEqual(h.dlg.showModalCount, 0);
+});
+
+t('겹쳐 누름: repeat true/false 어느 쪽이든 양쪽 Shift 면 열림', () => {
+  for (const [a, b] of [['ShiftLeft', 'ShiftRight'], ['ShiftRight', 'ShiftLeft']]) {
+    for (const rep of [false, true]) {
+      const h = makeBrowserShortcutHarness();
+      h.press({ code: a, shiftKey: true });
+      h.press({ code: b, shiftKey: true, repeat: rep });
+      assert.strictEqual(h.menu().open, true, `${a}->${b} repeat=${rep}`);
+    }
+  }
+});
+
+t('서로 다른 쪽 Shift 를 0.6초 안에 이어서 누르면 열림 (첫 것을 뗀 뒤에도)', () => {
+  for (const [a, b] of [['ShiftLeft', 'ShiftRight'], ['ShiftRight', 'ShiftLeft']]) {
+    const h = makeBrowserShortcutHarness();
+    h.press({ code: a, shiftKey: true });
+    h.advance(120);
+    h.release(a);
+    h.advance(480);   // 첫 down 부터 정확히 600ms
+    h.press({ code: b, shiftKey: true });
+    assert.strictEqual(h.menu().open, true, `${a}->up->${b} 600ms`);
+  }
+});
+
+t('서로 다른 쪽 Shift 라도 0.6초를 넘기면 안 열림', () => {
+  const h = makeBrowserShortcutHarness();
+  h.press({ code: 'ShiftLeft', shiftKey: true });
+  h.advance(100);
+  h.release('ShiftLeft');
+  h.advance(501);   // 첫 down 부터 601ms
+  h.press({ code: 'ShiftRight', shiftKey: true });
+  assert.strictEqual(h.menu().open, false);
+});
+
+t('같은 쪽 Shift 를 두 번 누르거나 꾹 눌러도 절대 안 열림', () => {
+  for (const code of ['ShiftLeft', 'ShiftRight']) {
+    const h1 = makeBrowserShortcutHarness();
+    h1.press({ code, shiftKey: true });
+    h1.advance(80);
+    h1.release(code);
+    h1.advance(120);
+    h1.press({ code, shiftKey: true });
+    assert.strictEqual(h1.menu().open, false, `${code} tap twice`);
+
+    const h2 = makeBrowserShortcutHarness();
+    h2.press({ code, shiftKey: true });
+    h2.press({ code, shiftKey: true, repeat: false });
+    h2.press({ code, shiftKey: true, repeat: true });
+    assert.strictEqual(h2.menu().open, false, `${code} hold/repeat`);
+  }
+});
+
+t('두 Shift 사이에 글자 키가 오면 취소 (ㅆ·ㄲ 치다 안 열림)', () => {
+  // 떼고 이어 누른 경우
+  const h1 = makeBrowserShortcutHarness();
+  h1.press({ code: 'ShiftLeft', shiftKey: true });
+  h1.advance(50);
+  h1.press({ code: 'KeyT', key: 'ㅆ', shiftKey: true });
+  h1.advance(50);
+  h1.release('ShiftLeft');
+  h1.advance(80);
+  h1.press({ code: 'ShiftRight', shiftKey: true });
+  assert.strictEqual(h1.menu().open, false);
+
+  // 겹쳐 누른 사이 글자 키가 온 경우
+  const h2 = makeBrowserShortcutHarness();
+  h2.press({ code: 'ShiftLeft', shiftKey: true });
+  h2.advance(50);
+  h2.press({ code: 'KeyT', key: 'ㅆ', shiftKey: true });
+  h2.advance(50);
+  h2.press({ code: 'ShiftRight', shiftKey: true });
+  assert.strictEqual(h2.menu().open, false);
+});
+
+t('e.code 가 비면 e.location(1 왼쪽, 2 오른쪽) 으로 봄', () => {
+  // 겹쳐 누름
+  const h1 = makeBrowserShortcutHarness();
+  h1.press({ code: '', location: 1, key: 'Shift', shiftKey: true });
+  h1.press({ code: '', location: 2, key: 'Shift', shiftKey: true, repeat: true });
+  assert.strictEqual(h1.menu().open, true);
+
+  // 이어 누름
+  const h2 = makeBrowserShortcutHarness();
+  h2.press({ code: '', location: 2, key: 'Shift', shiftKey: true });
+  h2.advance(80);
+  h2.release('', { location: 2, key: 'Shift' });
+  h2.advance(150);
+  h2.press({ code: '', location: 1, key: 'Shift', shiftKey: true });
+  assert.strictEqual(h2.menu().open, true);
+
+  // location 이 0 이거나 일반 글자 키의 location 은 무시
+  const h3 = makeBrowserShortcutHarness();
+  h3.press({ code: '', location: 0, key: 'Shift', shiftKey: true });
+  h3.press({ code: '', location: 0, key: 'Shift', shiftKey: true });
+  h3.press({ code: 'KeyA', location: 1, key: 'a', shiftKey: true });
+  h3.press({ code: 'KeyB', location: 2, key: 'b', shiftKey: true });
+  assert.strictEqual(h3.menu().open, false);
+});
+
+t('blur 가 끼면 Shift 기억이 비고 blur 가 기록됨 (연속 blur 는 1회만)', () => {
+  const h = makeBrowserShortcutHarness();
+  h.press({ code: 'ShiftLeft', shiftKey: true });
+  h.advance(40);
+  h.blur();
+  h.advance(500);
+  h.blur();
+  h.advance(100);
+  h.press({ code: 'ShiftRight', shiftKey: true });
+  assert.strictEqual(h.menu().open, false);
+  const d = h.debug();
+  assert.ok(d);
+  assert.strictEqual(d.key_menu_opened, false);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(d.shift_log)), [
+    { t: 'down', side: 'L', repeat: false, gap: 0 },
+    { t: 'blur', gap: 40 },
+    { t: 'down', side: 'R', repeat: false, gap: 600 },
+  ]);
+});
+
+t('최근 Shift 신호만 12개까지 기록 (글자 키는 안 들어감) + 열림 여부 표시', () => {
+  const h = makeBrowserShortcutHarness();
+  h.press({ code: 'KeyA', key: '비밀' });
+  for (let i = 0; i < 8; i++) {
+    h.press({ code: 'ShiftLeft', key: 'Shift', shiftKey: true, repeat: i > 0 });
+    h.advance(30);
+    h.press({ code: 'KeyG', key: 'ㅎ' });   // 글자 키는 절대 기록되지 않아야 함
+    h.release('ShiftLeft', { key: 'Shift' });
+    h.advance(40);
+  }
+  const before = h.debug();
+  assert.ok(before);
+  assert.strictEqual(before.key_menu_opened, false);
+  assert.strictEqual(before.shift_log.length, 12);
+  const raw = JSON.stringify(before);
+  assert.ok(!raw.includes('KeyA') && !raw.includes('KeyG') && !raw.includes('비밀') && !raw.includes('ㅎ'));
+  for (const ev of before.shift_log) {
+    assert.deepStrictEqual(Object.keys(ev).sort(), ['gap', 'repeat', 'side', 't']);
+  }
+  bothShifts(h);
+  assert.strictEqual(h.menu().open, true);
+  assert.strictEqual(h.debug().key_menu_opened, true);
+});
+
+t('fbContext 는 key_menu_opened 와 정리된 shift_log 만 담고 글자 필드를 버림', () => {
+  const ctx = fbContext({
+    S: null, cur: null, focus: false, width: 100, height: 100, ua: 'UA', errors: [],
+    key_menu_opened: true,
+    shift_log: [
+      { t: 'down', side: 'L', repeat: false, gap: 0, key: '비밀', code: 'KeyA' },
+      { t: 'key', side: 'L', repeat: false, gap: 10, key: '학생A' },
+      { t: 'blur', gap: 50, text: '누출' },
+    ],
+  });
+  assert.strictEqual(ctx.key_menu_opened, true);
+  assert.deepStrictEqual(ctx.shift_log, [
+    { t: 'down', side: 'L', repeat: false, gap: 0 },
+    { t: 'blur', gap: 50 },
+  ]);
+  const s = JSON.stringify(ctx);
+  assert.ok(!s.includes('비밀') && !s.includes('학생') && !s.includes('누출') && !s.includes('KeyA'));
 });
 
 console.log(`${pass} passed`);

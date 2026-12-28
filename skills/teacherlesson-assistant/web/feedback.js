@@ -3,6 +3,24 @@
 
 const FB_MAX_ERRORS = 20;
 const FB_MAX_ERR_LEN = 300;
+const FB_MAX_SHIFT_LOG = 12;
+const FB_MAX_SHIFT_GAP_MS = 3600000;
+
+// Shift 기록에서 허용된 값만 골라 담는다(글자 키·추가 칸은 버림)
+function fbCleanShiftLog(list) {
+  if (!Array.isArray(list)) return null;
+  const out = [];
+  for (const ev of list.slice(-FB_MAX_SHIFT_LOG)) {
+    if (!ev || typeof ev !== 'object') continue;
+    const gap = ev.gap;
+    if (!Number.isInteger(gap) || gap < 0 || gap > FB_MAX_SHIFT_GAP_MS) continue;
+    if (ev.t === 'blur') out.push({ t: 'blur', gap });
+    else if ((ev.t === 'down' || ev.t === 'up') && (ev.side === 'L' || ev.side === 'R' || ev.side === '?') && typeof ev.repeat === 'boolean') {
+      out.push({ t: ev.t, side: ev.side, repeat: ev.repeat, gap });
+    }
+  }
+  return out;
+}
 
 // 화면 오류 글 한 줄로(여러 줄·긴 글 자름)
 function fbShort(x, n = FB_MAX_ERR_LEN) { return Array.from(String(x == null ? '' : x).replace(/\s+/g, ' ').trim()).slice(0, n).join(''); }
@@ -30,6 +48,9 @@ function fbContext(env) {
     if (cur.period != null) out.period = String(cur.period);
     for (const k of ['subject', 'title', 'record_key']) if (cur[k]) out[k] = String(cur[k]);
   }
+  if (typeof env.key_menu_opened === 'boolean') out.key_menu_opened = env.key_menu_opened;
+  const slog = fbCleanShiftLog(env.shift_log);
+  if (slog !== null) out.shift_log = slog;
   return out;
 }
 
@@ -45,11 +66,16 @@ if (typeof document !== 'undefined') {
   window.addEventListener('error', e => fbPushError(fbErrors, `${e.message || '오류'} (${(e.filename || '').split('/').pop()}:${e.lineno || 0})`));
   window.addEventListener('unhandledrejection', e => fbPushError(fbErrors, `처리 안 된 약속 오류: ${e.reason && e.reason.message ? e.reason.message : e.reason}`));
 
-  const fbCurrentContext = () => fbContext({
-    S: typeof S !== 'undefined' ? S : null, cur: typeof cur !== 'undefined' ? cur : null,   // index.html 의 전역 let
-    focus: document.body.classList.contains('focus-mode'), width: window.innerWidth, height: window.innerHeight,
-    ua: navigator.userAgent, errors: fbErrors,
-  });
+  const fbCurrentContext = () => {
+    const kd = typeof window.getKeyDebug === 'function' ? window.getKeyDebug() : null;
+    return fbContext({
+      S: typeof S !== 'undefined' ? S : null, cur: typeof cur !== 'undefined' ? cur : null,   // index.html 의 전역 let
+      focus: document.body.classList.contains('focus-mode'), width: window.innerWidth, height: window.innerHeight,
+      ua: navigator.userAgent, errors: fbErrors,
+      key_menu_opened: kd ? kd.key_menu_opened : undefined,
+      shift_log: kd ? kd.shift_log : undefined,
+    });
+  };
 
   let dlg = null;
   const fbBuild = () => {

@@ -2,6 +2,7 @@ package com.mystorybook.reader.core
 
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -17,6 +18,22 @@ class ToddlerRulesTest {
         assertTrue(guard.accept(1000))
         assertFalse(guard.accept(1799))
         assertTrue(guard.accept(2599))
+    }
+
+    @Test fun `톱니를 1초 못 미치게 누르면 아무 일도 없다`() {
+        for (ms in listOf(-1L, 0L, 200L, 999L)) assertEquals(GearPress.NOTHING, GearHold.decide(ms, cancelled = false))
+    }
+
+    @Test fun `톱니를 1초부터 3초 앞까지 누르면 고치며 읽기를 켜고 끈다`() {
+        for (ms in listOf(1000L, 2000L, 2999L)) assertEquals(GearPress.TOGGLE_FIX, GearHold.decide(ms, cancelled = false))
+    }
+
+    @Test fun `톱니를 3초 누르면 어른 화면이다`() {
+        for (ms in listOf(3000L, 10_000L)) assertEquals(GearPress.OPEN_PARENT, GearHold.decide(ms, cancelled = false))
+    }
+
+    @Test fun `밖으로 끌어 취소하면 오래 눌렀어도 아무 일도 없다`() {
+        for (ms in listOf(999L, 1000L, 2999L, 3000L, 10_000L)) assertEquals(GearPress.NOTHING, GearHold.decide(ms, cancelled = true))
     }
 
     @Test fun `상태 소리는 서로 다르고 1초보다 짧다`() {

@@ -1621,7 +1621,7 @@ function showUndo(message, body){
 }
 document.querySelector('main').addEventListener('click', async e => {
   const p = e.target.closest('button')?.dataset.p; if (!p || !cur) return;
-  if (!cur.record_key) { toast('진도표에서 불러온 수업이 아니라 진도를 바꿀 수 없어요 (진도 서버 확인)'); return; }
+  if (!cur.record_key) { toast(cur.plan_only ? '진도표에 차시가 없는 수업이라 바꿀 진도가 없어요' : '진도표에서 불러온 수업이 아니라 진도를 바꿀 수 없어요 (진도 서버 확인)'); return; }
   const body = {subject:cur.subject, record_key:cur.record_key, slot_id:cur.slot_id, row_number:cur.row_number, bridge_row:cur.bridge_row, target_date:S.date};
   if (p==='push'){ const d = prompt(`${cur.subject} 이후 진도를 며칠 미룰까요?`, '7'); if (!d) return; body.days = +d; body.from_date = S.date; }
   else if ((p==='extend' || !cur.slot_id) && !confirm({done:`${cur.subject} 「${cur.title}」을(를) 완료로 표시할까요?`, extend:`${cur.subject} 「${cur.title}」에 한 차시를 더 쓰고 뒤 진도를 밀까요?`}[p])) return;
@@ -1672,7 +1672,7 @@ function renderCatchList(query = '') {
 }
 $('catchBtn').onclick = async () => {
   if (!cur) return;
-  if (!cur.record_key) { toast('진도표에서 불러온 수업이 아니라 진도를 바꿀 수 없어요 (진도 서버 확인)'); return; }
+  if (!cur.record_key) { toast(cur.plan_only ? '진도표에 차시가 없는 수업이라 바꿀 진도가 없어요' : '진도표에서 불러온 수업이 아니라 진도를 바꿀 수 없어요 (진도 서버 확인)'); return; }
   $('catchList').innerHTML = '<div class="muted" style="padding:8px">불러오는 중…</div>'; $('catchBox').style.display = 'block';
   const j = await (await fetch('/api/upcoming?subject=' + encodeURIComponent(cur.subject))).json().catch(() => ({items: []}));
   catchItems = j.items || [];

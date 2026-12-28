@@ -165,6 +165,7 @@ python assess_pack.py           # 수행평가_HTML/: 00_현황.md, 01_에이전
 - **한글 변환**: hwp→hwpx 는 한글(COM)로 하는데, 자동화 보안 모듈이 등록돼 있지 않으면 한글이 파일마다 '접근 허용' 창을 띄운다. 그래서 등록이 없으면 변환을 건너뛴다(hwp+글만). 등록돼 있으면 한글을 한 번만 숨겨 띄워 pdf·hwpx 를 모두 만든다(2026-12-02 교사가 이 PC 에 등록함 — 11개 파일 창 없이 성공). 창 없이 변환하려면 교사가 직접 한 번 등록한다(한컴 공식 `FilePathCheckerModuleExample.dll` — 교사 OneDrive `25. 프로그램\hwp2pdf_v2.11\` 에 있음): 레지스트리 `HKCU\Software\HNC\HwpAutomation\Modules` 에 문자열 값 `FilePathCheckerModule` = dll 경로. Claude 는 이 등록을 대신 하지 않는다(보안 확인을 끄는 설정이라 2026-12-02 권한 검사에서 막힘). hwp 를 **읽는 것**(`find_materials.py text`)은 한글 없이 olefile 로 하므로 창이 뜨지 않는다.
 
 ### 6. 점검·확인
+- **맨 먼저 그 학기 연수물의 예문('ex)')·학년에서 정한 표기와 글을 맞춰 본다** — 형식 하나(재임기간)만 보지 말고 예문 전체(직함까지). 2026-2 에 이것을 빠뜨려 제출 뒤 다시 고침(진행기록 12-28).
 ```powershell
 python check.py                 # 진행 현황 + 단계배정표 + 초안 3개 점검([확인] 수 포함) → 점검.md
 python check.py review "<작업 폴더>\초안\교과평어.md"   # 확인표_교과평어.md: 학생마다 초안 + 근거 + 점검 결과

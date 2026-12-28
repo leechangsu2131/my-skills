@@ -9,3 +9,4 @@
 - 2026-12-27 05:55 T268 PR 올림 — #309 (합치기: 총괄). 자동 검사 storybook-android(core 시험·앱 빌드·lint) 통과, 화면은 눌러 보지 못함(T266·T267 합친 뒤 총괄이 가상 폰·노트9 시험)
 - 2026-12-28 08:17 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake-feelings-blocklist)
 - 2026-12-28 08:17 S8 (personal-daily-intake) PR 올림 — PR #313 사후 검토: 덧붙일 때 앞머리 속성 깨짐(ISSUE-013) 고침, .env.example 의 일기 DB 칸 삭제. 시험 31개 통과, 카탈로그 점검 통과
+- 2026-12-28 11:01 docs/storybook-pc-naming-note PR 올림 — #322 검토에서 본 주의점을 ISSUE-017 로 적음(문서만), build_catalog --check 확인

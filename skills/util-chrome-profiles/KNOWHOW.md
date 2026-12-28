@@ -1,6 +1,7 @@
 # util-chrome-profiles 노하우
 - 맡긴 글은 낱말로 고르지 말고 이어가기 말과 총괄 닫는 글을 뺀 마지막 내 글로 삼으며, 번호는 그 글부터 거슬러 찾는다 (→ 286).
 - 글 끝의 접힘 표시·날짜·시각을 떼고 같은 글인지 견준다. 글 가운데 날짜는 보존한다 (→ 286).
+- `work_done --only 1427`의 `안 닫음`이 비거나 `--only claude-web-1427`가 누락됨 → `short_name`을 대역하면 현실 `worker_names` 별칭과 없는 계정 별칭을 확인하지 못함 → 카드 이름·worker_names·SID·SID 앞부분 원본 모양으로 실제 매칭하고 결과는 카드 이름으로 볼 것 (→ ISSUE-075·286)
 > 고치거나 문제를 볼 때 먼저 읽는다. 한 줄 = 규칙 + (→ 자세히 볼 이슈). 왜·경위는 [ISSUES.md](ISSUES.md) 그 번호에서 찾는다. 쓰는 법은 [SKILL.md](SKILL.md). 고쳐 쓴다(같은 것은 합치고 틀린 것은 지움). 60줄 안 — 한 주제가 길어지면 `references/knowhow-<주제>.md` 로 뺀다.
 ## 선생님이 원하는 모습 — 새 화면·알림을 만들기 전에 읽는다 (승인 12-25 → 231)
 1. 누가 · 무엇을 했고 · 내가 할 일은 무엇인지, 이 순서로 짧게 — 답이나 기록을 그대로 붙이지 않는다. 일은 번호만 쓰지 말고 이름과 번호를 같이, 계정보다 그룹·일 중심으로 (→ 128·225·228·232)
@@ -75,4 +76,5 @@
 - **작업 이름은 이미 읽은 해당 그룹 작업표에서만 찾는다**: 여러 저장소에서 같은 T 번호를 쓴다. 화면 스레드에서 다시 읽지 말고 그룹별 `task_boards` 자료를 쓰며, 이름이 보이는 줄은 할 일 원문 대신 이름을 출력하고 원문은 풍선 도움말에 둔다 (→ 146)
 - 대신 확인(`check_runner`)은 `main()` 에서만 켬 — 시험·`Manager()` 만 만들 때는 None. 시험 파일 약속·새로 만들기는 `skills/_shared/teacher_check.py` 머리글 (→ ISSUE-227). `Fatal Python error: Aborted` 로 죽으면 뒤 스레드의 청소부터 의심 — **청소(gc)는 화면 스레드에서만**(`main_gc.py`) (→ 235). 답의 '못 해 봤다' 문장을 반중력이 해 보는 것은 `trial.py` — 고르는 말·빼는 말은 진짜 답으로 `test_trial.py` 에 더한다 (→ 241). 이 PC 에서 이어받은 일은 `python handoff_pc.py list` 로 보고 diff·화면을 검토해 총괄이 올린 뒤 `done` (→ 242).
 - `python -m pytest -q`(매니저는 `_make_manager`, 보내기·누르기·닫기·`Popen`·`quit`·`py_compile` 은 대역/문법 확인, `QMenu.exec` 는 `cp.QMenu` 서브클래스 대역). 가끔 실패: `test_read_bg_claude_tab_peek_and_restore`(치는 중이면). 시험은 다 통과했는데 `Fatal Python error: Aborted` 면 닫기만 한 창이 쌓인 것 — `conftest.py` 가 끝에 지움, 통과는 글이 아니라 **종료 코드**로(`| tail` 이 가린다) (→ 208). 교사 화면에 '계정1·계정2' 알림이 뜨면 시험이 진짜 매니저를 띄운 것 — offscreen (→ 062). 시험에 쓰는 답 글은 짐작하지 말고 실제로 읽은 것을 그대로. 새 판이 켜지면 `dashboard.py state --json` 을 막 켠 직후·다 읽은 뒤 두 번 본다 (→ 232).
+- 앞 시험이 `QCoreApplication`을 만들고 뒤 시험이 `QApplication` 창을 띄우다 종료 코드 `3221226505`로 죽음 → 앞 시험이 GUI 응용 프로그램을 먼저 만들어 뒤에서 창 응용 프로그램을 만들 수 없음 → 시험은 공용 `qapp`을 받아 쓰고, 순서대로 돌려 종료 코드로 확인한다.
 - 느림·화면 멈춤, 트리·작업 탭·제목 자동 변경, 세로줄·작업표시줄·단축키·전원은 [references/knowhow-manager-ui.md](references/knowhow-manager-ui.md). 꼭 지킬 것: **화면 스레드에서 UIA·git·`time.sleep` 금지**(읽기는 `BackgroundCall`, 창을 꺼내 글 넣기는 `off_ui.run`·그 안의 화면 것은 `off_ui.on_ui`), 알림은 소리 없이(`notify`), 단축키를 바꾸면 `README.md` 표·`side_bar.HOTKEY_LABELS` 도, 모양은 offscreen `grab()` 으로 (→ 085·144·152·181·201·205·223·244)

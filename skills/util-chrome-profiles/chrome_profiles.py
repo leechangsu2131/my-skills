@@ -5309,12 +5309,14 @@ class StuckReader(QObject):
     def __init__(self):
         super().__init__()
         self.busy = False
+        self._thread: threading.Thread | None = None
 
     def start(self, hwnds: list[int]) -> None:
         if self.busy or not hwnds:
             return
         self.busy = True
-        threading.Thread(target=self._run, args=(list(hwnds),), daemon=True).start()
+        self._thread = threading.Thread(target=self._run, args=(list(hwnds),), daemon=True, name="StuckReader")
+        self._thread.start()
 
     def _run(self, hwnds: list[int]) -> None:
         out = {}
@@ -14510,7 +14512,9 @@ class Manager(QMainWindow):
             confirm_signal(243, f"새 일 시작하는 곳: {self.short_name(sid)} {start}")
         cmds = self.card_commands(hwnd, reply) if hwnd and reply and status != "답하는 중" else []
         merge_req = bool(status != "답하는 중" and (reply_text or cmds) and work_board.is_merge_request(reply_text, cmds))
+        work_no, work_closed = self._card_work_closed(key, chat_url)
         return {
+            "work_no": work_no, "work_closed": work_closed,
             "kind": kind, "kind_note": kind_note, "fresh": fresh, "old": old, "settled": settled, "left_chat": left_chat, "start_page": start, "blocked": blocked, "viewing": other["viewing"] if other else "",
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
             "arrived": bool(chat_url and not other and status != "답하는 중" and chat_url in self.__dict__.get("_reply_arrived", ())),
@@ -14914,11 +14918,20 @@ class Manager(QMainWindow):
         if not only and not members:
             self.dashboard_note(0, f"닫음 0개 — 그런 그룹이 없음: {group}")
             return
-        sids = {}
+        aliases = {}
         for k in self.profile_info:
             sid = self.sid(k)
-            if not self.is_memo(k) and (not only or only & {k, sid, self.short_name(sid)}):
-                sids[sid] = self.short_name(sid)
+            if self.is_memo(k):
+                continue
+            display_name = self.profiles.get(k, k).partition(" (")[0]
+            short = self.short_name(sid)
+            for alias in (k, sid, sid.split("@", 1)[0], short, display_name, "262a" + display_name if display_name.isdigit() else ""):
+                if alias:
+                    aliases.setdefault(alias, sid)
+        missing = sorted(x for x in only if x not in aliases)
+        display_names = {self.sid(k): self.profiles.get(k, k).partition(" (")[0] for k in self.profile_info if not self.is_memo(k)}
+        sids = {sid: display_names.get(sid, self.short_name(sid)) for sid in set(aliases[x] for x in only if x in aliases)} if only else display_names
+        req["only_missing"] = missing
         if req.get("undo"):
             self._work_done_undo(number, sids)
             return
@@ -14984,6 +14997,8 @@ class Manager(QMainWindow):
         text = f"{'미리보기' if dry else '닫음'} {len(done)}개" + (" — " + " · ".join(done) if done else "")
         if skipped:
             text += f" / 안 닫음 {len(skipped)}개 — " + " · ".join(skipped)
+        for name in req.get("only_missing", []):
+            text += f" / 안 닫음 — {name}: 그런 계정이 없음"
         automation_log("끝난 일 적기 (ISSUE-286)", [text])
         self.dashboard_note(0, text)
 
@@ -17643,6 +17658,26 @@ class Manager(QMainWindow):
                     continue
                 claims.append({"sid": sid, "task_key": task_key, "at": at})
         return auto_resume.handed_off(task_key, self.sid(key), spent_ts, claims)
+
+    def _card_work_closed(self, key: str, url: str) -> tuple[str, bool]:
+        """지금 대화에 마지막으로 맡긴 일 번호와, 총괄이 끝난 일로 적었는지(ISSUE-286). 글이 바뀔 때만 다시 읽는다."""
+        import closed_work
+        import done_elsewhere
+        if not url:
+            return "", False
+        sid, path = self.sid(key), chat_text.DB_PATH
+        store = self.cfg.get("work_closed") or {}
+        cache = self.__dict__.setdefault("_card_work_closed_cache", {})
+        cache_key = (str(path), sid, url)
+        record = store.get(closed_work.record_key(sid, url)) if isinstance(store, dict) else None
+        stamp = ((record or {}).get("mark"), done_elsewhere.message_version(path, sid, url))
+        if (cache.get(cache_key) or (None,))[0] != stamp:
+            work = closed_work.last_work(done_elsewhere.read_messages(path, sid, url), self._continue_words())
+            number = str(work.get("number") or "") if work and work.get("own") else ""
+            closed = bool(number and closed_work.is_closed(store, sid, url, work.get("mark")))
+            cache[cache_key] = (stamp, number, closed)
+        row = cache[cache_key]
+        return row[1], row[2]
 
     def _closed_work_handoff(self, key: str, url: str) -> str:
         """총괄이 끝난 일로 적은 대화면 CLOSED_WORK. 그 뒤 새 일을 맡겼으면 "". 판정만 하고 기록은 바꾸지 않는다(ISSUE-286)."""

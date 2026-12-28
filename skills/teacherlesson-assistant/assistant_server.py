@@ -387,9 +387,10 @@ def fetch_overdue(cfg: dict, day: date, lessons: list[dict]) -> list[dict]:
 def state(day: date) -> dict:
     cfg = load_config()
     lessons, source = fetch_schedule(cfg, day)
+    neis_meta = {}
     if source == "진도표":   # 진도표를 못 읽었을 때 계획 칸만 보이면 그날 수업이 그것뿐인 줄 안다
-        import term_replan
-        lessons = term_replan.with_plan_cells(day, lessons)
+        import timetable
+        lessons, neis_meta = timetable.fill_day(day, lessons)
     cautions = read_json(CAUTIONS_PATH, {})
     subjects = cfg.get("subjects", {})
     for lesson in lessons:
@@ -431,6 +432,7 @@ def state(day: date) -> dict:
         "schedule_api": cfg.get("schedule_api", ""),
         "lessons": lessons,
         "overdue": fetch_overdue(cfg, day, lessons),
+        "neis": neis_meta,
     }
 
 
@@ -1885,6 +1887,8 @@ def main() -> None:
     print(f"수업 비서: {url}\n데이터: {DATA}\n끄려면 이 창에서 Ctrl+C")
     if "--open" in sys.argv:
         open_window(app_url(port, sys.argv), "left", cfg)
+    import timetable
+    timetable.refresh_neis_background()
     self_update.watch_parent(sys.argv, server.shutdown)
     try:
         server.serve_forever()

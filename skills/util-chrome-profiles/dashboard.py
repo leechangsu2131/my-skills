@@ -1158,7 +1158,8 @@ def main(argv: list[str]) -> None:
         print("보냄:", _call(info, "POST", "/api/action", opts))
         for _ in range(20):
             time.sleep(1)
-            logs = [n for n in _call(info, "GET", "/api/state").get("log", []) if n.get("seq", 0) > seq0]
+            logs = [n for n in _call(info, "GET", "/api/state").get("log", [])
+                    if n.get("seq", 0) > seq0 and str(n.get("text") or "").startswith(("닫음 ", "미리보기 ", "다시 엶 "))]
             if logs:
                 print("결과:", logs[-1].get("text", "")); return
         print("20초 안에 결과가 없습니다 — 매니저 창·현황판을 확인하세요.")

@@ -64,36 +64,69 @@ def merge(*sources) -> dict:
     return out
 
 
-_ASSIGN = re.compile(r"(?:투자|맡긴 일|맡아\s*주세요|이어받아\s*주세요)\s*[:：]?\s*((?:T|S|P)\d+(?:-\d+)*[가-힣]?)", re.I)
-_CONTINUE = re.compile(r"^(?:다음|계속)[.!。!]*$", re.I)
+_ASSIGN = re.compile(r"((?:T|S|P)\d+(?:-\d+)*[가-힣]?)", re.I)
+_CONTINUE = re.compile(r"^(?:다음|계속)(?:\s+\d{1,2}월\s*\d{1,2}일\s*(?:오전|오후)\s*\d{1,2}:\d{2})?(?:\s*\(그 사이 .*? 은 다른 창이 합쳤습니다\..*\))?[.!。!]*$", re.I)
+_FOLDED_END = re.compile(
+    r"메시지\s*접힘(?:\s*(?:(?:어제|오늘|월|화|수|목|금|토|일요일?)[가-힣]*\s*)?"
+    r"(?:\d{1,2}월\s*\d{1,2}일\s*)?(?:오전|오후)?\s*\d{1,2}:\d{2})?\s*$"
+)
 
 
-def assigned_work(messages: list[dict]) -> list[dict]:
-    """마지막 맡긴 일. 같은 본문은 앞부분 표시로 합치고 가장 이른 확인 시각을 쓴다."""
+def _message_mark(msg: dict) -> str:
+    """같은 글에 화면이 덧붙이는 접힘 표시·끝 시각을 빼고 견준다."""
+    value = str(msg.get("norm") or msg.get("prefix") or msg.get("text") or "")
+    value = re.sub(r"\s+", "", value)
+    return _FOLDED_END.sub("", value)
+
+
+def assigned_work(messages: list[dict], continue_words=()) -> list[dict]:
+    """닫는 글·이어가기 말을 뺀 마지막 내 글과 그 글부터 거슬러 찾은 번호."""
     grouped = {}
+    previous_number = None
+    number_body = ""
+    number_handoff = False
+    latest = None
+    continue_set = {str(word or "").strip() for word in continue_words if str(word or "").strip()}
     for msg in messages or ():
         if (msg or {}).get("who") != "나":
             continue
         body = " ".join(str((msg or {}).get("text") or "").split())
         if "확인 끝났습니다" in body and "더 이어서 할 것은 없습니다" in body:
             continue
-        if not re.search(r"맡아|이어받", body):
+        if (_CONTINUE.fullmatch(body) or body in continue_set
+                or any(body.startswith(word + " ") for word in continue_set)):
             continue
+        latest = msg
         m = _ASSIGN.search(body)
-        if not m or _CONTINUE.fullmatch(body):
+        if m:
+            previous_number = m.group(1)
+            number_body = body
+            number_handoff = "이어받" in body
+        if not previous_number:
             continue
-        number = m.group(1)
-        prefix = str(msg.get("prefix") or body[:80]) + "\n" + str(msg.get("norm") or body[:220])
+        number = previous_number
+        prefix = _message_mark(msg) or body[:220]
         try:
             at = datetime.fromisoformat(str(msg.get("at") or "")).timestamp()
         except (ValueError, TypeError):
             at = None
         key = (prefix, number)
         row = grouped.setdefault(key, {"number": number, "prefix": prefix, "at": at,
-                                      "handoff": "이어받" in body, "body": body})
+                                      "handoff": number_handoff, "body": body, "number_body": number_body})
         if at is not None and (row["at"] is None or at < row["at"]):
             row["at"] = at
-    return sorted(grouped.values(), key=lambda row: row["at"] if row["at"] is not None else float("-inf"))
+    if latest is None:
+        return []
+    body = " ".join(str(latest.get("text") or "").split())
+    prefix = _message_mark(latest) or body[:220]
+    if previous_number:
+        try:
+            at = datetime.fromisoformat(str(latest.get("at") or "")).timestamp()
+        except (ValueError, TypeError):
+            at = None
+        return [{"number": previous_number, "prefix": prefix, "at": at,
+                 "handoff": number_handoff, "body": body, "number_body": number_body}]
+    return []
 
 
 def handed_off_assignment(own: dict, others: list[dict]) -> str:

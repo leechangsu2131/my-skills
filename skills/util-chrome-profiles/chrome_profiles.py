@@ -4691,6 +4691,7 @@ def group_repo_path(text: str) -> Path:
 
 
 DONE_ELSEWHERE = "다른 창이 끝냄"   # 손뗌 까닭 — 앞에 번호가 붙는다(ISSUE-285)
+ASSIGNMENT_PENDING = "__맡긴_글_판정_중__"
 SHELL_HOTKEYS = 9   # 단축키는 Ctrl+Alt+1~9 까지. 폴더는 더 많아도 되고, 10번째부터는 메뉴에서만 연다
 
 
@@ -14906,12 +14907,18 @@ class Manager(QMainWindow):
         done, skipped = [], []
         groups = [g for g in self.cfg.get("groups", []) if g.get("name") == group]
         sids = {self.sid(k) for g in groups for k in g.get("profiles", []) if k in self.profile_info}
+        # --only는 지정한 계정을 그룹과 무관하게 처리한다.
+        if only:
+            sids.update(self.sid(k) for k in self.profile_info
+                        if k in only or self.sid(k) in only or self.short_name(self.sid(k)) in only)
+        else:
+            sids.update(self.sid(k) for k in self.profile_info)
         for sid in sorted(sids):
             local = self.local_key(sid)
             selected = not only or sid in only or local in only or self.short_name(sid) in only
             active = next(((h, st) for h, st in self.windows.items() if self.sid(st["key"]) == sid), None)
-            if active and (self.replies.get(active[0]) or {}).get("status") == "답하는 중":
-                skipped.append(f"{self.short_name(sid)}: 답하는 중"); continue
+            if active and (self.replies.get(active[0]) or {}).get("status") in ("답하는 중", "보낸 뒤 대기", "내 답 필요"):
+                skipped.append(f"{self.short_name(sid)}: {(self.replies.get(active[0]) or {}).get('status')}"); continue
             store = self.cfg.get("work_closed")
             if not isinstance(store, dict):
                 store = {}
@@ -14921,26 +14928,35 @@ class Manager(QMainWindow):
                 if marked:
                     record_key_, old = max(marked, key=lambda pair: str(pair[1].get("mark") or pair[1].get("at") or ""))
                     store[record_key_] = {**old, "active": False, "mark": now}
-                    done.append(f"{self.short_name(sid)} {old.get('number', number)} 다시 열림")
+                    done.append(f"{self.short_name(sid)} {old.get('number', number)} 다시 엶")
                 else:
                     skipped.append(f"{self.short_name(sid)}: 닫힌 기록 없음")
                 continue
-            chats = set((self.cfg.get("chat_history", {}).get(sid) or {}))
-            chats.update(done_elsewhere.read_urls(chat_text.DB_PATH, sid))
-            candidates = []
-            other_refs = set()
-            for url in chats:
-                messages = done_elsewhere.read_messages(chat_text.DB_PATH, sid, url)
-                assignments = closed_work.assigned_work(messages)
-                if assignments:
-                    ref, prefix = assignments[-1]["number"], assignments[-1]["prefix"]
-                    if closed_work.matches(number, ref): candidates.append((assignments[-1].get("at"), url, ref, prefix))
-                    elif closed_work.task_ref(ref) and closed_work.task_ref(number):
-                        other_refs.add(ref)
+            prepared = (req.get("_candidate_map") or {}).get(sid)
+            if prepared is not None:
+                candidates, other_refs = prepared
+            else:
+                candidates = []
+                other_refs = set()
+                chats = set((self.cfg.get("chat_history", {}).get(sid) or {}))
+                chats.update(done_elsewhere.read_urls(chat_text.DB_PATH, sid))
+                for url in chats:
+                    assignments = closed_work.assigned_work(
+                        done_elsewhere.read_messages(chat_text.DB_PATH, sid, url),
+                        [p.get("continue") for p in self.cfg.get("group_prompts", {}).values() if isinstance(p, dict)])
+                    if assignments:
+                        ref, prefix = assignments[-1]["number"], assignments[-1]["prefix"]
+                        group_ok = sid in {self.sid(k) for g in groups for k in g.get("profiles", []) if k in self.profile_info}
+                        group_text = any(re.search(rf"(?<![\w]){re.escape(group)}\s*[:：]?\s*{re.escape(number)}", row.get("number_body") or row.get("body") or "", re.I)
+                                         for row in assignments)
+                        if closed_work.matches(number, ref) and (group_ok or (not only and group_text)):
+                            candidates.append((assignments[-1].get("at"), url, ref, prefix))
+                        elif closed_work.task_ref(ref) and closed_work.task_ref(number):
+                            other_refs.add(ref)
             if not candidates:
                 if other_refs:
                     skipped.append(f"{self.short_name(sid)}: 지금은 다른 일({sorted(other_refs)[-1]})")
-                elif selected:
+                elif selected and only:
                     skipped.append(f"{self.short_name(sid)}: 맡긴 글 못 읽음")
                 continue
             if not selected:
@@ -14952,13 +14968,65 @@ class Manager(QMainWindow):
                 done.append(f"{self.short_name(sid)} {ref} 미리보기")
             else:
                 store = self.cfg.setdefault("work_closed", {})
-                closed_work.mark(store, sid, url, number, prefix, now, str(req.get("why") or "총괄이 문서로 마무리"))
+                closed_work.mark(store, sid, url, ref, prefix, now, str(req.get("why") or "총괄이 문서로 마무리"))
                 done.append(f"{self.short_name(sid)} {ref}")
         if done and not req.get("dry_run"):
             self.save()
         summary = ("닫음 " if not req.get("dry_run") else "미리보기 ") + str(len(done)) + "개 — " + " · ".join(done)
         if skipped: summary += f" / 안 닫음 {len(skipped)}개 — " + " · ".join(skipped)
         self.dashboard_note(0, summary)
+
+    def _dashboard_work_done_async(self, req: dict) -> None:
+        """현황판 work_done 의 SQLite 탐색을 작업 스레드에서 끝낸 뒤 적용한다."""
+        import closed_work
+        import done_elsewhere
+        group, number = str(req.get("group") or ""), str(req.get("number") or "")
+        only = {x.strip() for x in str(req.get("only") or "").split(",") if x.strip()}
+        groups = [g for g in self.cfg.get("groups", []) if g.get("name") == group]
+        group_sids = {self.sid(k) for g in groups for k in g.get("profiles", []) if k in self.profile_info}
+        sids = set(group_sids)
+        if only:
+            sids.update(self.sid(k) for k in self.profile_info
+                        if k in only or self.sid(k) in only or self.short_name(self.sid(k)) in only)
+        else:
+            sids.update(self.sid(k) for k in self.profile_info)
+        group_text = re.compile(rf"(?<![\w]){re.escape(group)}\s*[:：]?\s*{re.escape(number)}", re.I)
+
+        def read_plan():
+            result = {}
+            for sid in sids:
+                candidates, other_refs = [], set()
+                chats = set((self.cfg.get("chat_history", {}).get(sid) or {}))
+                chats.update(done_elsewhere.read_urls(chat_text.DB_PATH, sid))
+                for url in chats:
+                    rows = closed_work.assigned_work(
+                        done_elsewhere.read_messages(chat_text.DB_PATH, sid, url),
+                        [p.get("continue") for p in self.cfg.get("group_prompts", {}).values() if isinstance(p, dict)])
+                    if not rows:
+                        continue
+                    ref, prefix = rows[-1]["number"], rows[-1]["prefix"]
+                    if closed_work.matches(number, ref) and (sid in group_sids or (not only and any(group_text.search(r.get("number_body") or r.get("body") or "") for r in rows))):
+                        candidates.append((rows[-1].get("at"), url, ref, prefix))
+                    elif closed_work.task_ref(ref) and closed_work.task_ref(number):
+                        other_refs.add(ref)
+                result[sid] = (candidates, other_refs)
+            return result
+
+        job = BackgroundCall(read_plan)
+        self.__dict__.setdefault("_work_done_jobs", []).append(job)
+        job.signals.finished.connect(lambda outcome, r=dict(req), j=job: self._dashboard_work_done_ready(r, j, outcome))
+        QThreadPool.globalInstance().start(job)
+
+    def _dashboard_work_done_ready(self, req: dict, job, outcome) -> None:
+        jobs = self.__dict__.get("_work_done_jobs", [])
+        if job in jobs:
+            jobs.remove(job)
+        ok, result, _error, _elapsed = outcome
+        if not ok:
+            self.dashboard_note(0, "닫지 못함 — 대화 목록을 읽지 못했습니다.")
+            return
+        req["_candidate_map"] = result
+        self._dashboard_work_done(req)
 
     def handle_dashboard_actions(self) -> None:
         """현황판 단추(서버 스레드가 대기열에 넣은 것)를 화면 스레드에서 처리."""
@@ -14969,7 +15037,10 @@ class Manager(QMainWindow):
                 return
             action, key, hwnd = req["action"], req["key"], req["hwnd"]
             if action == "work_done":
-                self._dashboard_work_done(req)
+                if req.get("undo"):
+                    self._dashboard_work_done(req)
+                else:
+                    self._dashboard_work_done_async(req)
                 continue
             if action == "shell_done":
                 profile = str(req.get("profile") or "")[:80]
@@ -16985,7 +17056,7 @@ class Manager(QMainWindow):
         if time.time() - float(saved.get("at") or 0) > 600:
             return
         sids = set(saved.get("sids") or ())
-        n = self.resume_spent(confirm=False, only={k for k in self.profile_info if self.sid(k) in sids})
+        n = self.resume_spent(confirm=False, only={k for k in self.profile_info if self.sid(k) in sids}, auto=True)
         if n:
             confirm_signal(212, f"다시 켠 뒤 남은 이어서 {n}개 마저 엶", cooldown=0)
 
@@ -17005,11 +17076,13 @@ class Manager(QMainWindow):
         if not isinstance(status, dict) or not status:
             return len(targets) + len(opened)
         rows = [(k, r) for k, _u, r in targets] + [(k, r) for k, _h, _u, r in opened]
-        return sum(not self._button_resume_handoff(k, r) for k, r in rows)
+        return sum(self._button_resume_handoff(k, r) in ("", ASSIGNMENT_PENDING) for k, r in rows)
 
     def _handoff_reason(self, who: str, *, particle: str = "이") -> str:
         """손뗌 사유 글 — 다른 창이 합쳐 끝낸 일은 판정이 준 글(번호 포함) 그대로(ISSUE-285)."""
-        return who if who.endswith(DONE_ELSEWHERE) else f"{self.short_name(who)} {particle} 이어받음"
+        if who == "총괄이 끝냄" or who.endswith(DONE_ELSEWHERE) or "이어받음" in who:
+            return who
+        return f"{self.short_name(who)} {particle} 이어받음"
 
     def _close_handed(self, key: str, record: dict, who: str) -> None:
         """손뗀 기록을 닫는다. 다른 창이 끝낸 일이면 기록과 그 대화를 '끝남'으로 — 판정만 할 때는 부르지 않는다(ISSUE-285)."""
@@ -17048,11 +17121,15 @@ class Manager(QMainWindow):
             targets = [row for row in targets if row[0] in only]
             opened = [row for row in opened if row[0] in only]
         handed = []
+        assignment_pending = False
         if only is None or len(only) != 1 or auto:
             kept_targets = []
             for key, url, record in targets:
                 who = self._button_resume_handoff(key, record)
-                if who:
+                if who == ASSIGNMENT_PENDING:
+                    assignment_pending = True
+                    kept_targets.append((key, url, record))
+                elif who:
                     handed.append((key, record, who))
                 else:
                     kept_targets.append((key, url, record))
@@ -17060,11 +17137,17 @@ class Manager(QMainWindow):
             kept_opened = []
             for key, hwnd, url, record in opened:
                 who = self._button_resume_handoff(key, record)
-                if who:
+                if who == ASSIGNMENT_PENDING:
+                    assignment_pending = True
+                    kept_opened.append((key, hwnd, url, record))
+                elif who:
                     handed.append((key, record, who))
                 else:
                     kept_opened.append((key, hwnd, url, record))
             opened = kept_opened
+        if assignment_pending:
+            self.statusBar().showMessage("맡긴 글을 읽는 중이라 이어서를 잠시 기다립니다.", 8000)
+            return 0
         if not targets and not opened:
             if handed:
                 details = [f"{self.short_name(self.sid(key))} — {self._handoff_reason(who)}"
@@ -17561,7 +17644,7 @@ class Manager(QMainWindow):
         )
 
     def _auto_resume_handoff(self, key: str, record: dict) -> str:
-        closed = self._closed_work_handoff(key, str(record.get("url") or ""))
+        closed = self._closed_work_handoff(key, str((record.get("top") or {}).get("url") or record.get("url") or ""))
         if closed:
             return closed
         group = self.group_of_key(key)
@@ -17572,6 +17655,8 @@ class Manager(QMainWindow):
             import done_elsewhere
             return f"{done_elsewhere.format_refs(refs_done)} {DONE_ELSEWHERE}"   # 판정만 — 숫자를 셀 때도 불린다
         has_assignment, assigned_handoff = self._assignment_handoff(key, record, group)
+        if has_assignment is None:
+            return ASSIGNMENT_PENDING
         if assigned_handoff:
             return f"{self.short_name(assigned_handoff)} 이 이어받음"
         if has_assignment:
@@ -17615,31 +17700,60 @@ class Manager(QMainWindow):
         """작업표 상태가 없는 계정은 대화에 실제 맡긴 글을 비교한다(ISSUE-161·286)."""
         import closed_work
         import done_elsewhere
-        sid, url = self.sid(key), extract_chat_url(record.get("url") or "")
+        sid, url = self.sid(key), extract_chat_url((record.get("top") or {}).get("url") or record.get("url") or "")
         if not url:
             return False, ""
         cache = self.__dict__.setdefault("_assignment_handoff_cache", {})
-        ck = (str(chat_text.DB_PATH), group, sid, url)
+        own_version = done_elsewhere.message_version(chat_text.DB_PATH, sid, url)
+        ck = (str(chat_text.DB_PATH), group, sid, url, own_version,
+              done_elsewhere.database_version(chat_text.DB_PATH))
         if ck in cache:
             return cache[ck]
-        own_rows = closed_work.assigned_work(done_elsewhere.read_messages(chat_text.DB_PATH, sid, url))
-        own = own_rows[-1] if own_rows else None
-        if not own:
-            cache[ck] = (False, ""); return cache[ck]
-        others = []
-        group_row = next((g for g in self.cfg.get("groups", []) if g.get("name") == group), {})
-        for other_key in group_row.get("profiles", []):
-            other_sid = self.sid(other_key) if other_key in self.profile_info else other_key
-            if other_sid == sid: continue
-            other_urls = set((self.cfg.get("chat_history", {}).get(other_sid) or {}))
-            other_urls.update(done_elsewhere.read_urls(chat_text.DB_PATH, other_sid))
-            for other_url in other_urls:
-                rows = closed_work.assigned_work(done_elsewhere.read_messages(chat_text.DB_PATH, other_sid, other_url))
-                if rows:
-                    row = dict(rows[-1]); row["who"] = other_sid; others.append(row)
-        handed = closed_work.handed_off_assignment(own, others)
-        cache[ck] = (True, handed)
-        return cache[ck]
+        jobs = self.__dict__.setdefault("_assignment_handoff_jobs", {})
+        if ck in jobs:
+            return False, ""
+        continue_words = [p.get("continue") for p in self.cfg.get("group_prompts", {}).values() if isinstance(p, dict)]
+        group_rows = list(self.cfg.get("groups", []))
+        group_names = {str(g.get("name") or "") for g in group_rows}
+        other_keys = {p for g in group_rows for p in g.get("profiles", [])}
+
+        def read_plan():
+            own_rows = closed_work.assigned_work(done_elsewhere.read_messages(chat_text.DB_PATH, sid, url), continue_words)
+            own = own_rows[-1] if own_rows else None
+            if not own:
+                return False, ""
+            others = []
+            for other_key in sorted(other_keys):
+                other_sid = self.sid(other_key) if other_key in self.profile_info else other_key
+                if other_sid == sid:
+                    continue
+                other_urls = set((self.cfg.get("chat_history", {}).get(other_sid) or {}))
+                other_urls.update(done_elsewhere.read_urls(chat_text.DB_PATH, other_sid))
+                for other_url in other_urls:
+                    rows = closed_work.assigned_work(
+                        done_elsewhere.read_messages(chat_text.DB_PATH, other_sid, other_url), continue_words)
+                    if rows:
+                        row = dict(rows[-1]); row["who"] = other_sid
+                        if any(re.search(rf"(?<![\w]){re.escape(name)}\s*[:：]?\s*{re.escape(row['number'])}",
+                                         row.get("number_body") or row.get("body") or "", re.I)
+                               for name in group_names if name):
+                            others.append(row)
+            return True, closed_work.handed_off_assignment(own, others)
+
+        job = BackgroundCall(read_plan)
+        jobs[ck] = job
+        job.signals.finished.connect(lambda outcome, cache_key=ck, j=job:
+                                      self._assignment_handoff_ready(cache_key, j, outcome))
+        QThreadPool.globalInstance().start(job)
+        return False, ""
+
+    def _assignment_handoff_ready(self, cache_key, job, outcome) -> None:
+        jobs = self.__dict__.get("_assignment_handoff_jobs", {})
+        if jobs.get(cache_key) is job:
+            jobs.pop(cache_key, None)
+        ok, result, _error, _elapsed = outcome
+        if ok:
+            self.__dict__.setdefault("_assignment_handoff_cache", {})[cache_key] = result
 
     def _closed_work_handoff(self, key: str, url: str) -> str:
         """총괄이 문서에서 끝낸 대화인지 확인한다. 대화 저장소는 읽기 전용이다."""
@@ -17653,7 +17767,9 @@ class Manager(QMainWindow):
         if not isinstance(row, dict):
             return ""
         cache = self.__dict__.setdefault("_closed_work_cache", {})
-        cache_key = (str(chat_text.DB_PATH), sid, url, str(row.get("mark") or ""))
+        version = done_elsewhere.message_version(chat_text.DB_PATH, sid, url)
+        cache_key = (str(chat_text.DB_PATH), sid, url, str(row.get("mark") or ""),
+                     version)
         if cache_key in cache:
             return cache[cache_key]
         try:
@@ -17663,7 +17779,8 @@ class Manager(QMainWindow):
         if not messages:
             cache[cache_key] = "총괄이 끝냄"
             return cache[cache_key]  # 못 읽음은 닫힌 채 유지
-        assigned = closed_work.assigned_work(messages)
+        continue_words = [p.get("continue") for p in self.cfg.get("group_prompts", {}).values() if isinstance(p, dict)]
+        assigned = closed_work.assigned_work(messages, continue_words)
         if not assigned:
             cache[cache_key] = "총괄이 끝냄"
             return cache[cache_key]
@@ -17678,7 +17795,8 @@ class Manager(QMainWindow):
         kept = []
         for row in rows:
             key, url, record = row[key_index], row[url_index], row[record_index]
-            if self._closed_work_handoff(key, url or record.get("url") or ""):
+            actual_url = ((record.get("top") or {}).get("url") if isinstance(record, dict) else "")
+            if self._closed_work_handoff(key, actual_url or url or record.get("url") or ""):
                 continue
             else:
                 kept.append(row)
@@ -17686,10 +17804,11 @@ class Manager(QMainWindow):
 
     def _close_work_done(self, key: str, record: dict) -> None:
         import closed_work
+        url = str((record.get("top") or {}).get("url") or record.get("url") or "")
         number = str((self.cfg.get("work_closed") or {}).get(
-            closed_work.record_key(self.sid(key), record.get("url") or ""), {}).get("number") or "?")
+            closed_work.record_key(self.sid(key), url), {}).get("number") or "?")
         record["state"] = "done"
-        chat = (self.cfg.get("chat_history", {}).get(self.sid(key), {}) or {}).get(record.get("url"))
+        chat = (self.cfg.get("chat_history", {}).get(self.sid(key), {}) or {}).get(url)
         if isinstance(chat, dict): chat["status"] = "끝남"
         self.mark_close_record_opened(key)
         line = f"총괄이 끝낸 일이라 이어서 뺌: {self.short_name(self.sid(key))} {number}"
@@ -17743,7 +17862,7 @@ class Manager(QMainWindow):
                     continue
                 if not self.group_of_key(key) or self.group_of_key(key) == UNGROUPED or self.is_memo(key) or self.is_claude_excluded(key):
                     continue
-                if len(row) == 4 and (self.replies.get(row[1]) or {}).get("status") == "답하는 중":
+                if len(row) == 4 and (self.replies.get(row[1]) or {}).get("status") in ("답하는 중", "보낸 뒤 대기", "내 답 필요"):
                     continue
                 eligible.append((key, record))
             present_closed = {key for key, _record in eligible
@@ -17767,6 +17886,8 @@ class Manager(QMainWindow):
                 if not self._auto_resume_cooldown.ok(sid, now):
                     continue
                 who = self._auto_resume_handoff(key, record)
+                if who == ASSIGNMENT_PENDING:
+                    continue
                 if who:
                     self._close_handed(key, record, who)
                     handed.append((key, self._handoff_reason(who, particle="가")))

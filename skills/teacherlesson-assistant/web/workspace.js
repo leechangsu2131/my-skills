@@ -222,13 +222,14 @@ if (typeof document !== 'undefined') {
       const rows = periods.map(period => `<tr><th scope="row">${period}<small>교시</small></th>${days.map(day => {
         const item = (data.days[day] || []).find(lesson => Number(lesson.period) === period);
         const isFirst = swapFirst && swapFirst.day === day && swapFirst.period === period;
-        const cellCls = ['workspace-week-cell', isFirst ? 'swap-picked' : ''].filter(Boolean).join(' ');
         const canEdit = !item || item.status !== 'done';
+        const swapLocked = swapMode && item && item.status === 'done';
+        const cellCls = ['workspace-week-cell', isFirst ? 'swap-picked' : '', swapLocked ? 'swap-disabled' : ''].filter(Boolean).join(' ');
         const changeBtn = canEdit && !swapMode
           ? `<button type="button" class="workspace-cell-edit" data-change-date="${day}" data-change-period="${period}" title="이 교시 과목 바꾸기" aria-label="${day} ${period}교시 과목 바꾸기">바꾸기</button>`
           : '';
         if (item) {
-          return `<td class="workspace-week-td"><button type="button" class="${cellCls}" data-pick-date="${day}" data-pick-period="${period}" data-pick-subject="${workspaceEscape(item.subject || '')}" data-pick-title="${workspaceEscape(item.title || '')}" data-pick-slot="${workspaceEscape(item.slot_id || '')}" data-pick-status="${workspaceEscape(item.status || '')}"><b>${workspaceEscape(item.subject || '수업')}</b><span>${workspaceEscape(item.title || (item.lesson ? `${item.lesson}차시` : ''))}</span>${workspaceNeisDiff(item)}</button>${changeBtn}</td>`;
+          return `<td class="workspace-week-td"><button type="button" class="${cellCls}" data-pick-date="${day}" data-pick-period="${period}" data-pick-subject="${workspaceEscape(item.subject || '')}" data-pick-title="${workspaceEscape(item.title || '')}" data-pick-slot="${workspaceEscape(item.slot_id || '')}" data-pick-status="${workspaceEscape(item.status || '')}"${swapLocked ? ' disabled aria-disabled="true" title="이미 완료한 수업은 맞바꿀 수 없어요"' : ''}><b>${workspaceEscape(item.subject || '수업')}</b><span>${workspaceEscape(item.title || (item.lesson ? `${item.lesson}차시` : ''))}</span>${workspaceNeisDiff(item)}</button>${changeBtn}</td>`;
         }
         return `<td class="workspace-week-td">${swapMode ? `<button type="button" class="workspace-week-cell workspace-week-empty-btn" data-pick-date="${day}" data-pick-period="${period}" data-pick-subject="" data-pick-title="" data-pick-slot="" data-pick-status=""><span>·</span></button>` : `<span class="workspace-week-empty">·</span>${changeBtn}`}</td>`;
       }).join('')}</tr>`).join('');
@@ -250,12 +251,13 @@ if (typeof document !== 'undefined') {
           <div class="workspace-change-actions"><button type="button" class="workspace-primary" data-action="change-apply"${st.pendingBody ? '' : ' disabled'}>이대로 맞바꾸기</button><button type="button" class="workspace-secondary" data-action="change-close">취소</button></div>
         </section>`;
       }
-      const options = (st.subjects || []).map(s => `<option value="${workspaceEscape(s.name)}"${s.name === st.newSubject ? ' selected' : ''}>${workspaceEscape(s.name)}${s.has_lessons ? '' : ' (차시 없음)'}</option>`).join('');
+      const options = (st.subjects || []).map(s => `<option value="${workspaceEscape(s.name)}"${s.name === st.newSubject ? ' selected' : ''}>${workspaceEscape(s.name)}${s.has_lessons ? (s.first_planned ? '' : ' (남은 차시 없음)') : ' (차시 없음)'}</option>`).join('');
       const meta = (st.subjects || []).find(s => s.name === st.newSubject);
+      const showTitleInput = Boolean(meta && (!meta.has_lessons || (!meta.first_planned && !st.selectedKey)));
       const autoText = !st.subjects ? '과목을 불러오는 중…'
         : meta && meta.has_lessons
-          ? (st.pickedLabel ? `선택한 차시: ${st.pickedLabel}` : (meta.first_planned && meta.first_planned.title ? `자동 선택 차시: ${meta.first_planned.lesson_number ? meta.first_planned.lesson_number + '차시 · ' : ''}${meta.first_planned.title}` : '아직 안 한 첫 차시를 자동으로 고릅니다.'))
-          : '차시가 없는 과목이에요. 이 교시 과목만 바꾸고 원래 차시는 다음 시간으로 밀려요.';
+          ? (st.pickedLabel ? `선택한 차시: ${st.pickedLabel}` : (meta.first_planned && meta.first_planned.title ? `자동 선택 차시: ${meta.first_planned.lesson_number ? meta.first_planned.lesson_number + '차시 · ' : ''}${meta.first_planned.title}` : (meta.auto_message || '이 과목은 남은 차시가 없어요. 차시를 고르거나 과목만 바꿀 수 있어요.')))
+          : (meta?.auto_message || '차시가 없는 과목이에요. 이 교시 과목만 바꾸고 원래 차시는 다음 시간으로 밀려요.');
       const lessonPicker = meta && meta.has_lessons && st.showLessons
         ? `<div class="workspace-lesson-picker">${(st.lessonItems || []).filter(i => !i.done && i.record_key).map(i => `<button type="button" class="workspace-pick-item${i.record_key === st.selectedKey ? ' on' : ''}" data-pick-lesson="${workspaceEscape(i.record_key)}">${workspaceEscape((i.lesson ? i.lesson + '차시 · ' : '') + (i.title || ''))}<small>${workspaceEscape(i.planned_date ? i.planned_date.slice(5).replace('-', '/') + ' ' + (i.planned_period || '') + '교시' : '날짜 없음')}</small></button>`).join('') || '<span class="muted">선택할 미완료 차시가 없어요.</span>'}</div>`
         : '';
@@ -264,7 +266,7 @@ if (typeof document !== 'undefined') {
         <div class="workspace-change-form">
           <label>바꿀 과목 <select id="wsChangeSubject">${options}</select></label>
           <p class="workspace-change-info">${workspaceEscape(autoText)}</p>
-          ${meta && !meta.has_lessons ? `<input id="wsChangeTitle" type="text" placeholder="수업 내용(선택)" value="${workspaceEscape(st.newTitle || '')}">` : ''}
+          ${showTitleInput ? `<input id="wsChangeTitle" type="text" placeholder="수업 내용(선택)" value="${workspaceEscape(st.newTitle || '')}">` : ''}
           ${meta && meta.has_lessons ? `<button type="button" class="workspace-inline-btn" data-action="change-other-lesson">${st.showLessons ? '차시 목록 접기' : '다른 차시 고르기'}</button>${lessonPicker}` : ''}
         </div>
         ${st.preview ? `<p class="workspace-change-preview">${workspaceEscape(st.preview)}</p>` : ''}
@@ -295,7 +297,7 @@ if (typeof document !== 'undefined') {
       changeState = { mode: 'replace', day, period: Number(period), subject: item.subject || '', slot_id: item.slot_id || '', subjects: null, newSubject: '', selectedKey: '', pickedLabel: '', newTitle: '', showLessons: false, lessonItems: [], preview: '', error: '', pendingBody: null };
       renderWorkspace();
       try {
-        const res = await fetch('/api/timetable/subjects');
+        const res = await fetch(`/api/timetable/subjects?date=${encodeURIComponent(day)}&period=${encodeURIComponent(period)}`);
         const data = await res.json();
         const items = (data.items || []).filter(s => s && s.name && s.name !== (item.subject || ''));
         if (!changeState || changeState.day !== day || changeState.period !== Number(period)) return;
@@ -323,7 +325,7 @@ if (typeof document !== 'undefined') {
         target_record_key: meta.has_lessons ? st.selectedKey : '',
         target_date: st.day,
         target_period: st.period,
-        new_title: meta.has_lessons ? '' : (st.newTitle || '').trim(),
+        new_title: (meta.has_lessons && st.selectedKey) ? '' : (st.newTitle || '').trim(),
       };
     }
 
@@ -339,7 +341,7 @@ if (typeof document !== 'undefined') {
       if (!changeState || changeState.mode !== 'swap') return;
       if (res.status === 'success') {
         changeState.preview = res.summary || res.message;
-        changeState.pendingBody = body;
+        changeState.pendingBody = { ...body, plan_hash: res.plan_hash };
       } else {
         changeState.error = res.message || '맞바꾸기 미리보기에 실패했어요.';
       }
@@ -434,7 +436,7 @@ if (typeof document !== 'undefined') {
         if (res.status === 'success') {
           changeState.preview = res.summary || res.message;
           changeState.error = '';
-          changeState.pendingBody = body;
+          changeState.pendingBody = { ...body, plan_hash: res.plan_hash };
         } else {
           changeState.error = res.message || '미리보기에 실패했어요.';
           changeState.pendingBody = null;
@@ -451,6 +453,7 @@ if (typeof document !== 'undefined') {
           if (backupId) notifyUndo(msg, backupId);
         } else {
           changeState.error = res.message || '시간표를 바꾸지 못했어요.';
+          if (/미리보기를 다시/.test(changeState.error)) changeState.pendingBody = null;
           renderWeek(renderSerial);
         }
         return;
@@ -489,6 +492,10 @@ if (typeof document !== 'undefined') {
       const lesson = event.target.closest('[data-pick-date]');
       if (lesson) {
         if (swapMode && activeTab === 'week') {
+          if (lesson.dataset.pickStatus === 'done') {
+            if (typeof toast === 'function') toast('이미 완료한 수업은 맞바꿀 수 없어요.');
+            return;
+          }
           const picked = {
             day: lesson.dataset.pickDate,
             period: Number(lesson.dataset.pickPeriod),

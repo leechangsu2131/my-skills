@@ -248,7 +248,7 @@ def test_unknown_slot_is_rejected(store):
 
 def test_non_planned_current_slot_is_rejected(store):
     store.slot("c")["status"] = "done"
-    assert "예정 슬롯을 찾지 못했어요" in error_message(run(store))
+    assert "완료" in error_message(run(store))
     assert store.patches == []
 
 

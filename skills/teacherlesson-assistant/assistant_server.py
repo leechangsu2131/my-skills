@@ -1200,7 +1200,12 @@ class Handler(self_update.Tracked, BaseHTTPRequestHandler):
                 import supabase_schedule
                 import timetable
                 db = supabase_schedule if load_config().get("schedule_backend", "supabase") == "supabase" else None
-                return self._json({"status": "success", "items": timetable.available_subjects(db)})
+                t_date = (q.get("date") or [""])[0]
+                t_period_raw = (q.get("period") or [""])[0]
+                t_period = int(t_period_raw) if t_period_raw.strip().isdigit() else None
+                return self._json({"status": "success", "items": timetable.available_subjects(
+                    db, target_date=t_date, target_period=t_period,
+                )})
             except (ValueError, RuntimeError, urllib.error.URLError, OSError) as exc:
                 return self._json({"status": "error", "message": str(exc) or "과목 목록을 불러오지 못했어요."}, 502)
         if url.path == "/api/agenda":

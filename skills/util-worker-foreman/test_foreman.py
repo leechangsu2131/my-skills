@@ -2056,3 +2056,23 @@ def test_wait_treats_busy_or_new_remote_commit_as_working(tmp_path, monkeypatch,
     out = capsys.readouterr().out
     assert "원격 가지에 새 커밋 있음 — 일하는 중으로 봄" in out
     assert "화면이 그대로 — GitHub 로 확인 — 기다리던 작업자" not in out
+
+
+def test_wait_says_blocked_at_once_when_manager_knows_why(tmp_path, monkeypatch, capsys):
+    """ISSUE-072 ③ 되돌림 막기: 로그인 풀림처럼 까닭이 분명한 막힘은 '답하는 중' 표시가 남아 있어도 '화면이 그대로' 로 흐리지 않는다."""
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(fm.DRAFTS_HEAD, encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "idle_section", lambda *_a: [])
+    monkeypatch.setattr(fm, "_worker_branch_has_new_commit", lambda *_a: None)
+    cards = [{"key": "P1", "name": "179", "worker": "w179", "hwnd": 1, "open": True, "kind": "run", "status": "답하는 중", "chat_url": URL_A},
+             {"key": "P2", "name": "188", "worker": "w188", "hwnd": 2, "open": True, "kind": "stopped", "status": "메시지 없음", "chat_url": URL_B}]
+    state = {"groups": [{"name": "G", "cards": cards}],
+             "stuck": [{"key": "P1", "name": "179", "kind": "로그인 풀림", "why": "로그인이 풀린 화면입니다"},
+                       {"key": "P2", "name": "188", "kind": "멈춤", "why": "화면 변화 없음"}]}
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: state)
+    fm.cmd_wait(["179", "188", "--max", "0"])
+    out = capsys.readouterr().out
+    assert "## 🧱 막힘 — 기다리던 작업자\n- 179 (w179): 로그인 풀림 — 로그인이 풀린 화면입니다" in out
+    assert "## 🧱 화면이 그대로 — GitHub 로 확인 — 기다리던 작업자\n- 188" in out

@@ -4,7 +4,6 @@
 - 스킬: personal-storybook-reader
 - 끝난 모습: 처음 보는 책을 들면 저절로 읽고, 어른이 나중에 고칠 수 있다
 - 설계: skills/personal-storybook-reader/references/toddler.md
-- 열린 PR: 320
 
 > 선생님 2026-12-28 "해". 시작 전에 설계(쓰는 법·지킬 것·함수 이름)와 `skills/personal-storybook-reader/references/app.md` 를 읽는다.
 

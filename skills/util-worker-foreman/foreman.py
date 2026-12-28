@@ -472,8 +472,8 @@ def task_ids(text: str) -> set[str]:
 
 
 
-
 def _shared_work_number(draft: dict, source: dict | None = None) -> str:
+    """맡긴 글의 일 번호를 매니저와 같은 코드로 읽는다. 앞 계정(source)의 일이 다른 갈래면 ""."""
     try:
         try:
             import closed_work
@@ -486,11 +486,12 @@ def _shared_work_number(draft: dict, source: dict | None = None) -> str:
             closed_work = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(closed_work)
         body = " ".join(str(draft.get(k) or "") for k in ("subject", "text", "why", "new_why"))
-        work = closed_work.last_work([{"who": "\ub098", "text": body}])
+        work = closed_work.last_work([{"who": "나", "text": body}])
         number = str((work or {}).get("number") or "")
         if source:
             old = closed_work.task_ref(str(source.get("work_no") or ""))
-            if not old or old != closed_work.task_ref(number): return ""
+            if old and old != closed_work.task_ref(number):   # 창이 닫힌 카드는 번호가 비어 있다 — 그때는 매니저가 대화를 읽고 가린다
+                return ""
         return number
     except (ImportError, OSError):
         return ""
@@ -500,12 +501,12 @@ def _work_done_hint(who: str, number: str, *, recorded: bool = False) -> str:
     return "" if recorded else f"↳ 결과를 받아들이면: python foreman.py done {who} {number}"
 
 
-def _auto_done_handover(source_name: str, number: str) -> bool:
+def _auto_done_handover(source_name: str, number: str, taker: str) -> bool:
     """보낸 사실이 확인된 이어받기만 앞 계정에 기록한다."""
     if not source_name or not number:
         return False
     try:
-        cmd_done([source_name, number, "--why", f"{number} 이 이어받음"])
+        cmd_done([source_name, number, "--why", f"{taker} 이 이어받음"])
         return True
     except (ManagerOff, SystemExit):
         return False
@@ -1170,13 +1171,13 @@ def settle_waiting(state: dict | None = None) -> set[str]:
             for line in current.split("\n"):
                 m = _WAITING.search(line)
                 result = _waiting_result(m, log, now) if m else ""
-                if path == drafts and result.startswith("\u2709"):
+                if path == drafts and result.startswith("✉"):
                     here = offset + m.start()
                     starts = [d["start"] for d in parsed]
                     index = next((i for i, begin in enumerate(starts) if begin <= here and (i + 1 == len(starts) or here < starts[i + 1])), None)
                     if index is not None:
                         confirmed_handoffs.append(parsed[index])
-                if result and line.startswith("- \ubcf4\ub0c4:") and not (result.startswith("\u2709") or "\uc801\uc5b4 \ub454 \uc77c" in result):
+                if result and line.startswith("- 보냄:") and not (result.startswith("✉") or "적어 둔 일" in result):
                     offset += len(line) + 1
                     continue   # 실패한 전송은 보냄 줄을 지워 다시 보낼 수 있게 한다.
                 lines.append(line[:m.start()] + result + line[m.end():] if result else line)
@@ -1200,7 +1201,7 @@ def settle_waiting(state: dict | None = None) -> set[str]:
                 src = find_card(state or call("GET", "/api/state"), src_name)
                 number = _shared_work_number(d, src)
                 if number and not (src or {}).get("work_closed"):
-                    _auto_done_handover(src_name, number)
+                    _auto_done_handover(src_name, number, d["title"])
     waiting = set()
     for m in _WAITING.finditer(texts.get(drafts, "")):
         if recent(m):
@@ -1268,7 +1269,7 @@ def cmd_brief(args: list[str]) -> None:
             if kind_of(card) == "done" and card.get("work_no") and not card.get("work_closed"):
                 pending_done.append(f"{card.get('name') or card.get('key') or '?'} {card['work_no']}")
     if pending_done:
-        text += "\n\n## \ub05d\ub09c \uc77c \uc801\uae30\n\n" + f"\ub05d\ub09c \ub2f5\uc778\ub370 '\ub05d\ub09c \uc77c'\ub85c \uc548 \uc801\uc740 \uac83 {len(pending_done)}\uac1c \u2014 " + " \u00b7 ".join(pending_done)
+        text += "\n\n## 끝난 일 적기\n\n" + f"끝난 답인데 '끝난 일'로 안 적은 것 {len(pending_done)}개 — " + " · ".join(pending_done)
     stuck_rows = state.get("stuck") or []
     if stuck_rows:
         lines = [f"- {r.get('name') or r.get('key') or '이름 모름'}: {r.get('kind') or '막힘'} — {r.get('why') or ''}"
@@ -2662,11 +2663,13 @@ def cmd_send(args: list[str]) -> None:
         hint = _work_done_hint(d["title"], task_number) if task_number else ""
         print(f"⏳ {d['title']}: {result[2:]}. 다시 보내지 않는다 — 갔는지는 다음 명령(wait·brief 등)이 저절로 적음" if waiting
               else f"✉ {d['title']}: {result}")
-        if hint: print(hint)
+        if hint:
+            print(hint)
         if src_who and not waiting:
             source_card = find_card(state, src_who)
             handover_number = _shared_work_number(d, source_card)
-            if handover_number and not (source_card or {}).get("work_closed"): _auto_done_handover(src_who, handover_number)
+            if handover_number and not (source_card or {}).get("work_closed"):
+                _auto_done_handover(src_who, handover_number, d["title"])
         if d["why"].startswith("선생님 판단") and card.get("group"):   # 승인해 보낸 판단은 그 그룹 작전판에 쌓음(ISSUE-004)
             plan = read_plan(card["group"])
             if plan:

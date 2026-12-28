@@ -59,6 +59,17 @@ class MarkActivity : AppCompatActivity() {
         ui.undo.setOnClickListener { taps.removeLastOrNullCompat(); draw() }
         ui.save.setOnClickListener { save() }
         ui.accept.setOnClickListener { saved?.let { write(it.copy(byHand = true)) } }
+        ui.restore.setOnClickListener {
+            ask(getString(R.string.mark_restore_ask)) {
+                val name = book?.audio?.name ?: return@ask
+                val length = player?.duration?.toLong() ?: return@ask
+                try { check(store.restore(name, length)) } catch (e: Exception) {
+                    Log.w(TAG, "넘김 표시를 되돌리지 못함", e)
+                    Toast.makeText(this, R.string.mark_failed, Toast.LENGTH_LONG).show()
+                }
+                taps.clear(); show(store.load(name, length))
+            }
+        }
         ui.clear.setOnClickListener {
             ask(getString(R.string.mark_clear_ask)) { book?.let { store.delete(it.audio.name) }; saved = null; cue = null; taps.clear(); draw() }
         }
@@ -177,6 +188,9 @@ class MarkActivity : AppCompatActivity() {
         ui.save.isEnabled = now != null && taps.isNotEmpty()
         ui.accept.visibility = if (marks != null && !marks.byHand && taps.isEmpty()) View.VISIBLE else View.GONE
         ui.clear.isEnabled = marks != null
+        val old = book
+        ui.restore.visibility = if (now != null && old != null && taps.isEmpty() && !playing &&
+            store.hasBackup(old.audio.name, now.duration.toLong())) View.VISIBLE else View.GONE
     }
 
     private fun clock(ms: Long) = "${ms / 60_000}:${(ms / 1000 % 60).toString().padStart(2, '0')}"

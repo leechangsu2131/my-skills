@@ -1,5 +1,15 @@
 # util-chrome-profiles 이슈 로그
 
+### ISSUE-286: 총괄이 문서로 끝낸 일을 '이어서'가 다시 시킴 (2026-12-29)
+- **종류**: 이어서·소진
+- **상태**: 🟡 코드·대역 시험 — 실제 매니저 신호 확인 전
+- **확인 신호**: `총괄이 끝낸 일이라 이어서 뺌: .+` (ISSUE-286)
+- **고친 것**: `work_closed` 에 계정·대화 주소·번호·맡긴 글 앞부분·시각·까닭을 기록하고 `config_merge` 에서 두 PC 기록을 병합한다. `dashboard.py work_done` 으로 매니저에 요청하며 새 맡김 글은 시각과 무관하게 기록을 풀고, 총괄 확인 글은 유지한다. 판정은 저절로·일괄·시각 예약·재시작·띠·하나씩·여러 창 계속에서 같이 쓰고 실제로 뺄 때만 닫힌 기록과 신호를 남긴다. 답하는 중인 창·번호가 다른 계정은 뺀다.
+- **시험**: `test_auto_resume_manager.py test_closed_but_left.py test_done_elsewhere.py test_closed_work.py` 63 passed; `test_memory_wait_resume.py test_one_by_one.py test_side_bar.py test_undefined_names.py` 161 passed; `test_config_merge.py test_confirm_check.py test_dashboard.py test_permission_issue157.py` 72 passed; `test_chrome_profiles_ui.py` 157 passed.
+- **남은 것**: 실제 확인 신호 확인.
+- **작업자**: Codex
+- → 노하우: references/knowhow-resume.md '다 끝난 답 뒤에 다음이 감'
+
 ### ISSUE-280: 켤 때 첫 점검 오류로 매니저가 두 번 꺼짐 (2026-12-28)
 - **상태**: 🟡 구현 — 실제 확인 신호 기다림
 - **증상**: 12-28 09:28 매니저가 켜지다 두 번 꺼짐(`SetWindowPos` `(1400, 잘못된 창 핸들)`).
@@ -229,6 +239,8 @@
 - **확인 신호**: `손뗌: 167 — 163 이 이어받음`
 - **작업자**: Codex, 총괄 검토
 - → 노하우: 없음
+
+- **286 추가**: `[상태]` 줄이 없는 작업자는 DB 의 `messages(who='나')` 에서 맡긴 글을 읽어 같은 번호·같은 갈래·`이어받`·확실히 늦은 시각일 때만 손뗀다. 맡긴 글이 없던 까닭은 `[상태]` 만 찾았기 때문 (ISSUE-286).
 
 ### ISSUE-262: 주간 한도에 닿은 창을 '시작 안 함'으로 알리고, 풀리는 날짜를 안 읽음 (2026-12-26, 총괄 — 자동 신고 17:41 `20261226-174106-stuck` 에서 찾음)
 - **상태**: 🟢 코드·시험 통과 — 주간 한도에 닿은 창이 실제로 나올 때 확인 신호로 볼 것 (선생님 "응 주간 한도 날짜 제대로 읽고 소진으로 알아보게 고쳐줘")

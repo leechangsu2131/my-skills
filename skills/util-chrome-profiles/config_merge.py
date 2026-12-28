@@ -208,6 +208,9 @@ def merge_config(base: dict | None, ours: dict, disk: dict | None) -> dict:
     merged["groups"] = merge_groups(base.get("groups"), ours.get("groups"), disk.get("groups"))
     if isinstance(ours.get("closed_states"), dict) or isinstance(disk.get("closed_states"), dict):
         merged["closed_states"] = merge_closed_states(ours.get("closed_states"), disk.get("closed_states"))
+    if isinstance(ours.get("work_closed"), dict) or isinstance(disk.get("work_closed"), dict):
+        import closed_work
+        merged["work_closed"] = closed_work.merge(ours.get("work_closed"), disk.get("work_closed"))
     _keep_chat_tasks(merged, ours, disk)
     for key in ("id_version",):
         if key in ours:

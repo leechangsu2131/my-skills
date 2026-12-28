@@ -496,11 +496,21 @@ body.focus-mode> #toast{z-index:12}
       </div>
       <div class="row" style="margin-top:8px"><button id="replaceBtn">🏫 과목·차시 바꾸기</button><span class="muted">실제 수업에 맞춰 이 교시를 바꿔요</span></div>
       <div id="replaceBox" style="display:none;margin-top:8px">
-        <div class="muted" style="margin-bottom:6px">과목과 실제 할 차시를 고르세요. 현재 과목 차시는 다음 같은 과목 시간으로 이동해요.</div>
-        <select id="replaceSubject" style="width:100%;margin:4px 0"></select>
-        <input id="replaceSearch" type="search" placeholder="단원·차시·제목 검색" style="width:100%;margin:6px 0">
-        <div id="replaceList" class="pick"></div>
-        <div class="row" style="margin-top:8px"><button id="replaceCancel">닫기</button></div>
+        <div class="muted" style="margin-bottom:6px">바꿀 과목 하나를 고르세요. 차시가 있는 과목은 아직 안 한 첫 차시가 저절로 들어가고, 밀려난 차시는 다음 시간으로 이동해요.</div>
+        <select id="replaceSubject" style="width:100%;margin:4px 0" aria-label="바꿀 과목"></select>
+        <div id="replaceAutoInfo" class="muted" style="margin:6px 0;font-size:13px"></div>
+        <input id="replaceNoteTitle" type="text" placeholder="수업 내용(선택, 차시 없는 과목용)" style="width:100%;margin:4px 0" hidden>
+        <button type="button" id="replacePickOther" style="margin:4px 0" hidden>다른 차시 고르기</button>
+        <div id="replaceListWrap" hidden>
+          <input id="replaceSearch" type="search" placeholder="단원·차시·제목 검색" style="width:100%;margin:6px 0">
+          <div id="replaceList" class="pick"></div>
+        </div>
+        <div id="replacePreview" style="margin:8px 0;padding:8px 10px;border-radius:8px;background:var(--fill);font-size:13px" hidden></div>
+        <div class="row" style="margin-top:8px">
+          <button type="button" id="replacePreviewBtn" class="pri">미리보기</button>
+          <button type="button" id="replaceApplyBtn" class="pri" hidden>이대로 바꾸기</button>
+          <button type="button" id="replaceCancel">닫기</button>
+        </div>
       </div>
     </div>
   </details>
@@ -1608,17 +1618,22 @@ $('siteBtns').onclick = e => {
 };
 $('links').onclick = e => { const b=e.target.closest('button'); if (b) post('/api/open-site', {url:S.links[+b.dataset.l].url}); };
 let progressBusy = false, undoTimer = null;
-function showUndo(message, body){
+function showUndo(message, body, endpoint = '/api/progress/undone'){
   clearTimeout(undoTimer);
   $('undoMsg').textContent = message || '수업 완료를 기록했어요.';
   $('undoBar').hidden = false;
-  undoTimer = setTimeout(() => $('undoBar').hidden = true, 8000);
+  undoTimer = setTimeout(() => $('undoBar').hidden = true, endpoint === '/api/progress/undone' ? 8000 : 12000);
   $('undoBtn').onclick = async () => {
     clearTimeout(undoTimer); $('undoBar').hidden = true;
-    const j = await post('/api/progress/undone', body);
-    if (j.offline) { showUndo(message, body); return; }   // 못 닿았으면 되돌리기 단추를 남겨 둔다
-    if (j.status !== 'success') return;
-    if (cur && cur.slot_id === body.slot_id && S.date === body.target_date) addMemo('sys', '진도 조정 되돌림', true);
+    const j = await post(endpoint, body);
+    if (j.offline) { showUndo(message, body, endpoint); return; }   // 못 닿았으면 되돌리기 단추를 남겨 둔다
+    if (j.status !== 'success') { toast(j.message || '되돌리지 못했어요', 10000); return; }
+    if (endpoint === '/api/progress/undone') {
+      if (cur && cur.slot_id === body.slot_id && S.date === body.target_date) addMemo('sys', '진도 조정 되돌림', true);
+    } else {
+      addMemo('sys', j.message || '과목 변경 되돌림', true);
+      window.dispatchEvent(new CustomEvent('timetable-changed'));
+    }
     setTimeout(load, 600);
   };
 }
@@ -1714,7 +1729,7 @@ $('catchList').onclick = async e => {
   else if (!j.offline) toast(j.message || '진도 맞춤에 실패했어요', 10000);
 };
 let catchBusy = false;
-let replaceSubjects = [], replaceItems = [];
+let replaceSubjects = [], replaceItems = [], replaceSelectedKey = '', replacePendingBody = null;
 function renderReplaceList(query = '') {
   const needle = query.trim().toLocaleLowerCase();
   const matches = replaceItems.filter(i => !i.done && i.record_key && (!needle || `${i.unit} ${i.lesson} ${i.title}`.toLocaleLowerCase().includes(needle)));
@@ -1723,46 +1738,136 @@ function renderReplaceList(query = '') {
   matches.forEach(i => {
     if (i.unit !== unit) { unit = i.unit; html += `<h4>${esc(unit || '단원 없음')}</h4>`; }
     const plan = i.planned_date ? `계획 ${i.planned_date.slice(5).replace('-', '/')} ${esc(i.planned_period)}교시` : '날짜 없음';
-    html += `<button data-key="${esc(i.record_key)}">${esc(lessonText(i))} · ${esc(i.title)}<small>${plan}</small></button>`;
+    const picked = i.record_key === replaceSelectedKey ? ' style="border-color:var(--ok);font-weight:700"' : '';
+    html += `<button type="button" data-key="${esc(i.record_key)}"${picked}>${esc(lessonText(i))} · ${esc(i.title)}<small>${plan}</small></button>`;
   });
   $('replaceList').innerHTML = html;
 }
+function resetReplacePreview() {
+  replacePendingBody = null;
+  $('replacePreview').hidden = true;
+  $('replacePreview').textContent = '';
+  $('replaceApplyBtn').hidden = true;
+}
+function selectedReplaceMeta() {
+  const name = $('replaceSubject').value;
+  return replaceSubjects.find(s => (typeof s === 'string' ? s : s.name) === name) || {name, has_lessons: false, first_planned: null};
+}
 $('replaceBtn').onclick = async () => {
   if (!cur) return;
-  if (!cur.record_key || !cur.slot_id || cur.status !== 'planned') { toast('아직 안 한 수업에서만 과목을 바꿀 수 있어요.'); return; }
-  $('replaceBox').style.display = 'block'; $('replaceList').innerHTML = '<div class="muted" style="padding:8px">과목을 불러오는 중…</div>';
-  const j = await (await fetch('/api/subjects')).json().catch(() => ({items: []}));
-  replaceSubjects = (j.items || []).filter(s => s && s !== cur.subject);
-  if (!replaceSubjects.length) { $('replaceList').innerHTML = `<div class="muted" style="padding:8px">${esc(j.message || '다른 과목을 불러오지 못했어요')}</div>`; return; }
-  $('replaceSubject').innerHTML = replaceSubjects.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+  if (cur.status === 'done') { toast('이미 완료한 수업은 바꿀 수 없어요.'); return; }
+  $('replaceBox').style.display = 'block';
+  resetReplacePreview();
+  $('replaceAutoInfo').textContent = '과목을 불러오는 중…';
+  $('replaceListWrap').hidden = true;
+  $('replacePickOther').hidden = true;
+  $('replaceNoteTitle').hidden = true;
+  const j = await (await fetch('/api/timetable/subjects')).json().catch(() => ({items: []}));
+  replaceSubjects = (j.items || []).filter(s => s && s.name && s.name !== cur.subject);
+  if (!replaceSubjects.length) { $('replaceAutoInfo').textContent = j.message || '다른 과목을 불러오지 못했어요'; return; }
+  $('replaceSubject').innerHTML = replaceSubjects.map(s => `<option value="${esc(s.name)}">${esc(s.name)}${s.has_lessons ? '' : ' (차시 없음)'}</option>`).join('');
   await loadReplaceItems();
 };
 async function loadReplaceItems() {
+  resetReplacePreview();
+  replaceSelectedKey = '';
+  replaceItems = [];
+  const meta = selectedReplaceMeta();
+  $('replaceListWrap').hidden = true;
+  if (meta.has_lessons) {
+    const fp = meta.first_planned || {};
+    replaceSelectedKey = fp.record_key || '';
+    $('replaceAutoInfo').textContent = fp.title ? `자동 선택 차시: ${fp.lesson_number ? fp.lesson_number + '차시 · ' : ''}${fp.title}` : '아직 안 한 첫 차시를 자동으로 고릅니다.';
+    $('replacePickOther').hidden = false;
+    $('replaceNoteTitle').hidden = true;
+  } else {
+    $('replaceAutoInfo').textContent = '차시가 없는 과목이에요. 이 교시 과목만 바꾸고 원래 차시는 다음 시간으로 밀려요.';
+    $('replacePickOther').hidden = true;
+    $('replaceNoteTitle').hidden = false;
+    $('replaceNoteTitle').value = '';
+  }
+}
+$('replacePickOther').onclick = async () => {
   const subject = $('replaceSubject').value;
+  $('replaceListWrap').hidden = false;
   $('replaceList').innerHTML = '<div class="muted" style="padding:8px">차시를 불러오는 중…</div>';
   const j = await (await fetch('/api/upcoming?subject=' + encodeURIComponent(subject))).json().catch(() => ({items: []}));
-  replaceItems = j.items || []; $('replaceSearch').value = ''; renderReplaceList();
-}
+  replaceItems = j.items || [];
+  $('replaceSearch').value = '';
+  renderReplaceList();
+};
 $('replaceSubject').onchange = loadReplaceItems;
 $('replaceSearch').oninput = e => renderReplaceList(e.target.value);
-$('replaceCancel').onclick = () => { $('replaceBox').style.display = 'none'; };
+$('replaceNoteTitle').oninput = resetReplacePreview;
+$('replaceCancel').onclick = () => { $('replaceBox').style.display = 'none'; resetReplacePreview(); };
+function currentReplaceBody() {
+  const meta = selectedReplaceMeta();
+  return {
+    mode: 'replace',
+    subject: cur.subject,
+    new_subject: meta.name,
+    slot_id: cur.slot_id || '',
+    target_record_key: meta.has_lessons ? replaceSelectedKey : '',
+    target_date: S.date,
+    target_period: cur.period,
+    new_title: meta.has_lessons ? '' : ($('replaceNoteTitle').value || '').trim(),
+  };
+}
+$('replacePreviewBtn').onclick = async () => {
+  if (!cur) return;
+  const body = currentReplaceBody();
+  if (cur.subject === body.new_subject) { toast('같은 과목 교시에는 ‘실제로 할 차시 고르기’를 사용해 주세요.'); return; }
+  const j = await post('/api/timetable/preview', body, true);
+  if (j.status !== 'success') { resetReplacePreview(); if (!j.offline) toast(j.message || '미리보기에 실패했어요', 8000); return; }
+  replacePendingBody = body;
+  $('replacePreview').textContent = j.summary || j.message;
+  $('replacePreview').hidden = false;
+  $('replaceApplyBtn').hidden = false;
+};
+$('replaceApplyBtn').onclick = async () => {
+  if (!replacePendingBody) return;
+  const body = replacePendingBody;
+  $('replaceApplyBtn').disabled = true;
+  try {
+    const j = await post('/api/timetable/apply', body);
+    if (j.status === 'success') {
+      addMemo('sys', `과목 변경: ${j.message}`, true);
+      $('replaceBox').style.display = 'none';
+      resetReplacePreview();
+      if (j.backup_id) showUndo(j.message, {backup_id: j.backup_id}, '/api/timetable/undo');
+      window.dispatchEvent(new CustomEvent('timetable-changed'));
+      setTimeout(load, 700);
+    } else if (!j.offline) {
+      toast(j.message || '과목 변경에 실패했어요', 10000);
+    }
+  } finally {
+    $('replaceApplyBtn').disabled = false;
+  }
+};
 async function replaceWithLesson(it, newSubject) {
   if (!cur || !cur.record_key || !cur.slot_id || cur.status !== 'planned') { toast('가져올 예정 교시를 먼저 선택해 주세요.'); return; }
   if (cur.subject === newSubject) { toast('같은 과목 교시에는 ‘실제로 할 차시 고르기’를 사용해 주세요.'); return; }
-  const msg = [`[${S.date} ${cur.period}교시] ${cur.subject}에서 ${newSubject}로 바꿀까요?`,
-    `• 선택한 차시: ${lessonText(it)} ${it.title}`,
-    `• 원래 ${cur.subject} 차시는 완료 처리하지 않고 다음 ${cur.subject} 시간으로 넘겨요. 뒤 차시도 순서대로 한 칸씩 이동해요.`,
-    `• 현재 계획에 남는 ${cur.subject} 차시는 날짜 없이 남겨요.`,
-    `• 선택한 과목의 앞 미완료 차시는 완료로 표시되고, 그 뒤 차시는 기존 예정 칸에 이어서 배치돼요.`].join('\n');
+  const body = {mode: 'replace', subject: cur.subject, new_subject: newSubject, slot_id: cur.slot_id, target_record_key: it.record_key, target_date: S.date, target_period: cur.period};
+  const pv = await post('/api/timetable/preview', body, true);
+  if (pv.status !== 'success') { if (!pv.offline) toast(pv.message || '미리보기에 실패했어요', 8000); return; }
+  const msg = [`${pv.summary || pv.message}`, '• 들어오는 과목의 앞 미완료 차시는 저절로 완료로 바꾸지 않아요.'].join('\n');
   if (!confirm(msg)) return;
-  const j = await post('/api/progress/replace-subject', {subject: cur.subject, slot_id: cur.slot_id, target_record_key: it.record_key, target_date: S.date, target_period: cur.period});
-  if (j.status === 'success') { addMemo('sys', `과목 변경: ${j.message}`, true); $('replaceBox').style.display = 'none'; setTimeout(load, 800); }
-  else if (!j.offline) toast(j.message || '과목 변경에 실패했어요', 10000);
+  const j = await post('/api/timetable/apply', body);
+  if (j.status === 'success') {
+    addMemo('sys', `과목 변경: ${j.message}`, true);
+    $('replaceBox').style.display = 'none';
+    if (j.backup_id) showUndo(j.message, {backup_id: j.backup_id}, '/api/timetable/undo');
+    window.dispatchEvent(new CustomEvent('timetable-changed'));
+    setTimeout(load, 800);
+  } else if (!j.offline) toast(j.message || '과목 변경에 실패했어요', 10000);
 }
 $('replaceList').onclick = async e => {
   const b = e.target.closest('button[data-key]'); if (!b || !cur) return;
   const it = replaceItems.find(i => i.record_key === b.dataset.key); if (!it) return;
-  await replaceWithLesson(it, $('replaceSubject').value);
+  replaceSelectedKey = it.record_key;
+  resetReplacePreview();
+  $('replaceAutoInfo').textContent = `선택한 차시: ${lessonText(it)} · ${it.title}`;
+  renderReplaceList($('replaceSearch').value);
 };
 // ── 🌙 수업 준비: 흐름 없는 차시를 뒤에서 자동 준비, 진행 상황을 지켜봄 ──
 let prepTimer = null;

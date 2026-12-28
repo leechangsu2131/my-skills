@@ -1195,6 +1195,14 @@ class Handler(self_update.Tracked, BaseHTTPRequestHandler):
                 return self._json({"status": "success", "items": supabase_schedule.subject_names()})
             except (ValueError, RuntimeError, urllib.error.URLError, OSError) as exc:
                 return self._json({"status": "error", "message": str(exc) or "과목 목록을 불러오지 못했어요."}, 502)
+        if url.path == "/api/timetable/subjects":
+            try:
+                import supabase_schedule
+                import timetable
+                db = supabase_schedule if load_config().get("schedule_backend", "supabase") == "supabase" else None
+                return self._json({"status": "success", "items": timetable.available_subjects(db)})
+            except (ValueError, RuntimeError, urllib.error.URLError, OSError) as exc:
+                return self._json({"status": "error", "message": str(exc) or "과목 목록을 불러오지 못했어요."}, 502)
         if url.path == "/api/agenda":
             return self._json(schedule_panel.PANEL.agenda(date.today(), refresh=q.get("refresh") == ["1"]))
         if url.path == "/api/prepare-status":
@@ -1294,6 +1302,25 @@ class Handler(self_update.Tracked, BaseHTTPRequestHandler):
                 return self._json(ment_custom(body))
             if url.path == "/api/ment-count":
                 return self._json(ment_count(body))
+            if url.path == "/api/timetable/preview":
+                import supabase_schedule
+                import timetable
+                if load_config().get("schedule_backend", "supabase") != "supabase":
+                    return self._json({"status": "error", "message": "이 진도표에서는 과목을 바꿀 수 없어요."}, 400)
+                res = timetable.preview_change(body, supabase_schedule)
+                return self._json({k: v for k, v in res.items() if k != "plan"})
+            if url.path == "/api/timetable/apply":
+                import supabase_schedule
+                import timetable
+                if load_config().get("schedule_backend", "supabase") != "supabase":
+                    return self._json({"status": "error", "message": "이 진도표에서는 과목을 바꿀 수 없어요."}, 400)
+                return self._json(timetable.apply_change(body, supabase_schedule))
+            if url.path == "/api/timetable/undo":
+                import supabase_schedule
+                import timetable
+                if load_config().get("schedule_backend", "supabase") != "supabase":
+                    return self._json({"status": "error", "message": "이 진도표에서는 되돌릴 수 없어요."}, 400)
+                return self._json(timetable.undo_change(str(body.get("backup_id") or ""), supabase_schedule))
             if url.path.startswith("/api/progress/"):
                 return self._json(progress(url.path.rsplit("/", 1)[-1], body))
         except (ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as exc:

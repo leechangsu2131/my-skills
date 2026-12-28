@@ -104,6 +104,9 @@ if (typeof document !== 'undefined') {
     let monthCursor = workspaceDate(selectedDate);
     let renderSerial = 0;
     let cachedRange = null;
+    let swapMode = false;
+    let swapFirst = null;
+    let changeState = null;   // { day, period, subject, slot_id, subjects, selectedKey, pendingBody }
 
     function readTab() {
       try {
@@ -218,9 +221,129 @@ if (typeof document !== 'undefined') {
       const dayHeads = days.map(day => `<th class="${day === selectedDate ? 'selected' : ''}"><button type="button" data-select-date="${day}">${workspaceEscape(workspaceDate(day).getMonth() + 1)}/${workspaceEscape(workspaceDate(day).getDate())}<small>${'월화수목금'[workspaceDate(day).getDay() - 1]}</small></button></th>`).join('');
       const rows = periods.map(period => `<tr><th scope="row">${period}<small>교시</small></th>${days.map(day => {
         const item = (data.days[day] || []).find(lesson => Number(lesson.period) === period);
-        return `<td>${item ? `<button type="button" class="workspace-week-cell" data-pick-date="${day}" data-pick-period="${period}"><b>${workspaceEscape(item.subject || '수업')}</b><span>${workspaceEscape(item.title || (item.lesson ? `${item.lesson}차시` : ''))}</span>${workspaceNeisDiff(item)}</button>` : '<span class="workspace-week-empty">·</span>'}</td>`;
+        const isFirst = swapFirst && swapFirst.day === day && swapFirst.period === period;
+        const cellCls = ['workspace-week-cell', isFirst ? 'swap-picked' : ''].filter(Boolean).join(' ');
+        const canEdit = !item || item.status !== 'done';
+        const changeBtn = canEdit && !swapMode
+          ? `<button type="button" class="workspace-cell-edit" data-change-date="${day}" data-change-period="${period}" title="이 교시 과목 바꾸기" aria-label="${day} ${period}교시 과목 바꾸기">바꾸기</button>`
+          : '';
+        if (item) {
+          return `<td class="workspace-week-td"><button type="button" class="${cellCls}" data-pick-date="${day}" data-pick-period="${period}" data-pick-subject="${workspaceEscape(item.subject || '')}" data-pick-title="${workspaceEscape(item.title || '')}" data-pick-slot="${workspaceEscape(item.slot_id || '')}" data-pick-status="${workspaceEscape(item.status || '')}"><b>${workspaceEscape(item.subject || '수업')}</b><span>${workspaceEscape(item.title || (item.lesson ? `${item.lesson}차시` : ''))}</span>${workspaceNeisDiff(item)}</button>${changeBtn}</td>`;
+        }
+        return `<td class="workspace-week-td">${swapMode ? `<button type="button" class="workspace-week-cell workspace-week-empty-btn" data-pick-date="${day}" data-pick-period="${period}" data-pick-subject="" data-pick-title="" data-pick-slot="" data-pick-status=""><span>·</span></button>` : `<span class="workspace-week-empty">·</span>${changeBtn}`}</td>`;
       }).join('')}</tr>`).join('');
-      panel.innerHTML = `<div class="workspace-heading"><div><h1>주간 시간표</h1><p>${workspaceEscape(dateTitle(days[0]))}부터 금요일까지 예정된 수업이에요.</p></div><button type="button" class="workspace-secondary" data-workspace-tab="month">월별 보기</button></div><section class="workspace-card workspace-timetable-card"><div class="workspace-table-scroll"><table class="workspace-timetable"><thead><tr><th>교시</th>${dayHeads}</tr></thead><tbody>${rows}</tbody></table></div>${workspaceNeisNote(data)}</section>`;
+      const swapHint = swapMode
+        ? `<div class="workspace-swap-banner" role="status">${swapFirst ? `첫 칸: <b>${workspaceEscape(swapFirst.day.slice(5).replace('-', '/'))} ${swapFirst.period}교시 ${workspaceEscape(swapFirst.subject || '빈 칸')}</b> — 맞바꿀 둘째 칸을 눌러 주세요.` : '맞바꿀 두 교시를 차례로 눌러 주세요.'} <button type="button" class="workspace-inline-btn" data-action="swap-cancel">취소</button></div>`
+        : '';
+      const editorHtml = renderChangeEditor();
+      panel.innerHTML = `<div class="workspace-heading"><div><h1>주간 시간표</h1><p>${workspaceEscape(dateTitle(days[0]))}부터 금요일까지 예정된 수업이에요.</p></div><div class="workspace-heading-actions"><button type="button" class="workspace-secondary${swapMode ? ' on' : ''}" data-action="swap-toggle">${swapMode ? '⇄ 맞바꾸기 취소' : '⇄ 교시 맞바꾸기'}</button><button type="button" class="workspace-secondary" data-workspace-tab="month">월별 보기</button></div></div>${swapHint}${editorHtml}<section class="workspace-card workspace-timetable-card"><div class="workspace-table-scroll"><table class="workspace-timetable"><thead><tr><th>교시</th>${dayHeads}</tr></thead><tbody>${rows}</tbody></table></div>${workspaceNeisNote(data)}</section>`;
+    }
+
+    function renderChangeEditor() {
+      if (!changeState) return '';
+      const st = changeState;
+      if (st.mode === 'swap') {
+        return `<section class="workspace-card workspace-change-card" aria-label="교시 맞바꾸기 확인">
+          <div class="workspace-change-head"><b>교시 맞바꾸기 미리보기</b><button type="button" class="workspace-inline-btn" data-action="change-close">닫기</button></div>
+          <p class="workspace-change-preview">${workspaceEscape(st.preview || '미리보기를 불러오고 있어요…')}</p>
+          ${st.error ? `<p class="workspace-change-error">${workspaceEscape(st.error)}</p>` : ''}
+          <div class="workspace-change-actions"><button type="button" class="workspace-primary" data-action="change-apply"${st.pendingBody ? '' : ' disabled'}>이대로 맞바꾸기</button><button type="button" class="workspace-secondary" data-action="change-close">취소</button></div>
+        </section>`;
+      }
+      const options = (st.subjects || []).map(s => `<option value="${workspaceEscape(s.name)}"${s.name === st.newSubject ? ' selected' : ''}>${workspaceEscape(s.name)}${s.has_lessons ? '' : ' (차시 없음)'}</option>`).join('');
+      const meta = (st.subjects || []).find(s => s.name === st.newSubject);
+      const autoText = !st.subjects ? '과목을 불러오는 중…'
+        : meta && meta.has_lessons
+          ? (st.pickedLabel ? `선택한 차시: ${st.pickedLabel}` : (meta.first_planned && meta.first_planned.title ? `자동 선택 차시: ${meta.first_planned.lesson_number ? meta.first_planned.lesson_number + '차시 · ' : ''}${meta.first_planned.title}` : '아직 안 한 첫 차시를 자동으로 고릅니다.'))
+          : '차시가 없는 과목이에요. 이 교시 과목만 바꾸고 원래 차시는 다음 시간으로 밀려요.';
+      const lessonPicker = meta && meta.has_lessons && st.showLessons
+        ? `<div class="workspace-lesson-picker">${(st.lessonItems || []).filter(i => !i.done && i.record_key).map(i => `<button type="button" class="workspace-pick-item${i.record_key === st.selectedKey ? ' on' : ''}" data-pick-lesson="${workspaceEscape(i.record_key)}">${workspaceEscape((i.lesson ? i.lesson + '차시 · ' : '') + (i.title || ''))}<small>${workspaceEscape(i.planned_date ? i.planned_date.slice(5).replace('-', '/') + ' ' + (i.planned_period || '') + '교시' : '날짜 없음')}</small></button>`).join('') || '<span class="muted">선택할 미완료 차시가 없어요.</span>'}</div>`
+        : '';
+      return `<section class="workspace-card workspace-change-card" aria-label="교시 과목 바꾸기">
+        <div class="workspace-change-head"><b>${workspaceEscape(st.day.slice(5).replace('-', '/'))} ${st.period}교시 (${workspaceEscape(st.subject || '빈 칸')}) 과목 바꾸기</b><button type="button" class="workspace-inline-btn" data-action="change-close">닫기</button></div>
+        <div class="workspace-change-form">
+          <label>바꿀 과목 <select id="wsChangeSubject">${options}</select></label>
+          <p class="workspace-change-info">${workspaceEscape(autoText)}</p>
+          ${meta && !meta.has_lessons ? `<input id="wsChangeTitle" type="text" placeholder="수업 내용(선택)" value="${workspaceEscape(st.newTitle || '')}">` : ''}
+          ${meta && meta.has_lessons ? `<button type="button" class="workspace-inline-btn" data-action="change-other-lesson">${st.showLessons ? '차시 목록 접기' : '다른 차시 고르기'}</button>${lessonPicker}` : ''}
+        </div>
+        ${st.preview ? `<p class="workspace-change-preview">${workspaceEscape(st.preview)}</p>` : ''}
+        ${st.error ? `<p class="workspace-change-error">${workspaceEscape(st.error)}</p>` : ''}
+        <div class="workspace-change-actions">
+          <button type="button" class="workspace-secondary" data-action="change-preview">미리보기</button>
+          <button type="button" class="workspace-primary" data-action="change-apply"${st.pendingBody ? '' : ' disabled'}>이대로 바꾸기</button>
+          <button type="button" class="workspace-secondary" data-action="change-close">취소</button>
+        </div>
+      </section>`;
+    }
+
+    async function wsPost(url, body) {
+      const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const data = await response.json().catch(() => ({ status: 'error', message: '서버 응답을 읽지 못했어요.' }));
+      return data;
+    }
+
+    function notifyUndo(message, backupId) {
+      if (typeof window.showUndo === 'function') window.showUndo(message, { backup_id: backupId }, '/api/timetable/undo');
+      else if (typeof toast === 'function') toast(message, 8000);
+    }
+
+    async function openChangeEditor(day, period) {
+      const item = (cachedRange && cachedRange.days && cachedRange.days[day] || []).find(l => Number(l.period) === Number(period)) || {};
+      if (item.status === 'done') { toast('이미 완료한 수업은 바꿀 수 없어요.'); return; }
+      swapMode = false; swapFirst = null;
+      changeState = { mode: 'replace', day, period: Number(period), subject: item.subject || '', slot_id: item.slot_id || '', subjects: null, newSubject: '', selectedKey: '', pickedLabel: '', newTitle: '', showLessons: false, lessonItems: [], preview: '', error: '', pendingBody: null };
+      renderWorkspace();
+      try {
+        const res = await fetch('/api/timetable/subjects');
+        const data = await res.json();
+        const items = (data.items || []).filter(s => s && s.name && s.name !== (item.subject || ''));
+        if (!changeState || changeState.day !== day || changeState.period !== Number(period)) return;
+        changeState.subjects = items;
+        if (items.length) {
+          changeState.newSubject = items[0].name;
+          changeState.selectedKey = items[0].first_planned?.record_key || '';
+        } else {
+          changeState.error = data.message || '과목 목록을 불러오지 못했어요.';
+        }
+      } catch (_) {
+        if (changeState) changeState.error = '과목 목록을 불러오지 못했어요.';
+      }
+      renderWorkspace();
+    }
+
+    function buildReplaceBody() {
+      const st = changeState;
+      const meta = (st.subjects || []).find(s => s.name === st.newSubject) || { name: st.newSubject, has_lessons: false };
+      return {
+        mode: 'replace',
+        subject: st.subject,
+        new_subject: st.newSubject,
+        slot_id: st.slot_id,
+        target_record_key: meta.has_lessons ? st.selectedKey : '',
+        target_date: st.day,
+        target_period: st.period,
+        new_title: meta.has_lessons ? '' : (st.newTitle || '').trim(),
+      };
+    }
+
+    async function previewSwapPair(first, second) {
+      changeState = { mode: 'swap', preview: '', error: '', pendingBody: null };
+      renderWorkspace();
+      const body = {
+        mode: 'swap',
+        date_a: first.day, period_a: first.period, subject_a: first.subject, title_a: first.title,
+        date_b: second.day, period_b: second.period, subject_b: second.subject, title_b: second.title,
+      };
+      const res = await wsPost('/api/timetable/preview', body);
+      if (!changeState || changeState.mode !== 'swap') return;
+      if (res.status === 'success') {
+        changeState.preview = res.summary || res.message;
+        changeState.pendingBody = body;
+      } else {
+        changeState.error = res.message || '맞바꾸기 미리보기에 실패했어요.';
+      }
+      renderWorkspace();
     }
 
     async function renderWorkspace() {
@@ -285,6 +408,69 @@ if (typeof document !== 'undefined') {
       if (tabButton) return setTab(tabButton.dataset.workspaceTab);
       const action = event.target.closest('[data-action]')?.dataset.action;
       if (action === 'retry') { cachedRange = null; return renderWorkspace(); }
+      if (action === 'swap-toggle') {
+        swapMode = !swapMode; swapFirst = null; changeState = null;
+        return renderWeek(renderSerial);
+      }
+      if (action === 'swap-cancel') {
+        swapMode = false; swapFirst = null; changeState = null;
+        return renderWeek(renderSerial);
+      }
+      if (action === 'change-close') {
+        changeState = null; swapFirst = null;
+        return renderWeek(renderSerial);
+      }
+      if (action === 'change-other-lesson' && changeState) {
+        changeState.showLessons = !changeState.showLessons;
+        if (changeState.showLessons && !changeState.lessonItems.length) {
+          const j = await (await fetch('/api/upcoming?subject=' + encodeURIComponent(changeState.newSubject))).json().catch(() => ({ items: [] }));
+          changeState.lessonItems = j.items || [];
+        }
+        return renderWeek(renderSerial);
+      }
+      if (action === 'change-preview' && changeState) {
+        const body = buildReplaceBody();
+        const res = await wsPost('/api/timetable/preview', body);
+        if (res.status === 'success') {
+          changeState.preview = res.summary || res.message;
+          changeState.error = '';
+          changeState.pendingBody = body;
+        } else {
+          changeState.error = res.message || '미리보기에 실패했어요.';
+          changeState.pendingBody = null;
+        }
+        return renderWeek(renderSerial);
+      }
+      if (action === 'change-apply' && changeState?.pendingBody) {
+        const res = await wsPost('/api/timetable/apply', changeState.pendingBody);
+        if (res.status === 'success') {
+          const msg = res.summary || res.message;
+          const backupId = res.backup_id;
+          changeState = null; swapMode = false; swapFirst = null; cachedRange = null;
+          await renderWorkspace();
+          if (backupId) notifyUndo(msg, backupId);
+        } else {
+          changeState.error = res.message || '시간표를 바꾸지 못했어요.';
+          renderWeek(renderSerial);
+        }
+        return;
+      }
+      const changeBtn = event.target.closest('[data-change-date]');
+      if (changeBtn) {
+        return openChangeEditor(changeBtn.dataset.changeDate, changeBtn.dataset.changePeriod);
+      }
+      const pickLesson = event.target.closest('[data-pick-lesson]');
+      if (pickLesson && changeState) {
+        const it = (changeState.lessonItems || []).find(i => i.record_key === pickLesson.dataset.pickLesson);
+        if (it) {
+          changeState.selectedKey = it.record_key;
+          changeState.pickedLabel = `${it.lesson ? it.lesson + '차시 · ' : ''}${it.title || ''}`;
+          changeState.pendingBody = null;
+          changeState.preview = '';
+          changeState.error = '';
+        }
+        return renderWeek(renderSerial);
+      }
       if (action === 'month-prev' || action === 'month-next') {
         const step = action === 'month-prev' ? -1 : 1;
         monthCursor = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + step, 1, 12);
@@ -301,14 +487,60 @@ if (typeof document !== 'undefined') {
         return;
       }
       const lesson = event.target.closest('[data-pick-date]');
-      if (lesson) return openLesson(lesson.dataset.pickDate, lesson.dataset.pickPeriod);
+      if (lesson) {
+        if (swapMode && activeTab === 'week') {
+          const picked = {
+            day: lesson.dataset.pickDate,
+            period: Number(lesson.dataset.pickPeriod),
+            subject: lesson.dataset.pickSubject || '',
+            title: lesson.dataset.pickTitle || '',
+          };
+          if (!swapFirst) {
+            swapFirst = picked;
+            return renderWeek(renderSerial);
+          }
+          if (swapFirst.day === picked.day && swapFirst.period === picked.period) {
+            swapFirst = null;
+            return renderWeek(renderSerial);
+          }
+          const first = swapFirst; swapFirst = null;
+          return previewSwapPair(first, picked);
+        }
+        return openLesson(lesson.dataset.pickDate, lesson.dataset.pickPeriod);
+      }
     });
     panel.addEventListener('submit', async event => {
       if (window.WorkspaceFeatures && await window.WorkspaceFeatures.handleSubmit(event, panel, selectedDate)) return;
     });
     panel.addEventListener('change', event => {
+      if (event.target.id === 'wsChangeSubject' && changeState) {
+        changeState.newSubject = event.target.value;
+        const meta = (changeState.subjects || []).find(s => s.name === changeState.newSubject);
+        changeState.selectedKey = meta?.first_planned?.record_key || '';
+        changeState.pickedLabel = '';
+        changeState.showLessons = false;
+        changeState.lessonItems = [];
+        changeState.pendingBody = null;
+        changeState.preview = '';
+        changeState.error = '';
+        renderWeek(renderSerial);
+        return;
+      }
       window.WorkspaceAnalysis?.handleChange(event, panel, selectedDate);
     });
+    panel.addEventListener('input', event => {
+      if (event.target.id === 'wsChangeTitle' && changeState) {
+        changeState.newTitle = event.target.value;
+        changeState.pendingBody = null;
+        changeState.preview = '';
+      }
+    });
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('timetable-changed', () => {
+        cachedRange = null;
+        if (activeTab === 'week' || activeTab === 'month' || activeTab === 'today') renderWorkspace();
+      });
+    }
 
     datePick.addEventListener('change', () => {
       selectedDate = datePick.value || selectedDate;

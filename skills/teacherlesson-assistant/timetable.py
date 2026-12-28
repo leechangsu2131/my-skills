@@ -16,6 +16,7 @@ import sys
 import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from uuid import uuid4
 
 import term_replan
 
@@ -25,9 +26,12 @@ SUBJECT_ALIASES = {
     "동아리활동": "동아리",
     "진로활동": "진로",
 }
+NO_LESSON_SUBJECTS = ("체육", "자율", "동아리", "진로", "영어")
+DEFAULT_SUBJECT_ORDER = ("국어", "수학", "사회", "과학", "도덕", "영어", "음악", "미술", "체육", "자율", "동아리", "진로")
 
 _KST = timezone(timedelta(hours=9))
 _REFRESH_LOCK = threading.Lock()
+_CHANGE_LOCK = threading.Lock()
 
 
 def canonical_subject(name: str) -> str:
@@ -303,3 +307,285 @@ def refresh_neis_background() -> None:
             _REFRESH_LOCK.release()
 
     threading.Thread(target=_worker, name="neis-refresh", daemon=True).start()
+
+
+# ──────────────────────────── 과목 바꾸기 · 맞바꾸기 · 되돌리기 ────────────────────────────
+
+def backup_dir() -> Path:
+    return term_replan.data_dir("teacherlesson-assistant") / "schedule_backups"
+
+
+def write_changes_atomic(changes: list[dict], path: Path | None = None) -> Path:
+    """changes.json 을 임시 파일에 쓴 뒤 os.replace 로 한 번에 바꿔치기한다(BOM 없는 UTF-8)."""
+    target = path if path is not None else changes_file()
+    if target is None:
+        raise RuntimeError("OneDrive 폴더를 찾지 못해 바꾼 기록(changes.json)을 저장할 수 없어요.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "updated_at": datetime.now(_KST).isoformat(timespec="seconds"),
+        "changes": changes,
+    }
+    tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}.{uuid4().hex[:6]}")
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, target)
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
+    return target
+
+
+def _merge_changes(current: list[dict], clear_at: list[tuple[str, int]], records: list[dict]) -> list[dict]:
+    """clear_at 칸의 옛 바꾼 기록을 지우고, 새 records 로 같은 (date, period) 를 덮어쓴다."""
+    drop = {(str(d), int(p)) for d, p in clear_at}
+    drop.update((str(r["date"]), int(r["period"])) for r in records)
+    kept = []
+    for item in current:
+        try:
+            key = (str(item.get("date") or ""), int(item.get("period")))
+        except (TypeError, ValueError):
+            kept.append(item)
+            continue
+        if key not in drop:
+            kept.append(item)
+    now = datetime.now(_KST).isoformat(timespec="seconds")
+    for rec in records:
+        kept.append({
+            "id": f"chg-{uuid4().hex[:8]}",
+            "date": str(rec["date"]),
+            "period": int(rec["period"]),
+            "subject": canonical_subject(rec["subject"]),
+            "title": str(rec.get("title") or ""),
+            "note": str(rec.get("note") or ""),
+            "created_at": now,
+            "source": "change",
+        })
+    return sorted(kept, key=lambda c: (str(c.get("date") or ""), int(c.get("period") or 99), str(c.get("id") or "")))
+
+
+def available_subjects(db=None, *, neis_path: Path | None = None, use_default_sources: bool = True) -> list[dict]:
+    """진도표 과목 + 차시 없는 과목(체육·자율·동아리·진로·영어 등) 목록을 돌려준다.
+
+    각 항목: {"name": str, "has_lessons": bool, "first_planned": {"record_key", "lesson_number", "title"} | None}
+    """
+    names: list[str] = []
+    seen: set[str] = set()
+    first_by_subject: dict[str, dict | None] = {}
+
+    def add(name: str):
+        canon = canonical_subject(name)
+        if canon and canon not in seen:
+            seen.add(canon)
+            names.append(canon)
+
+    if db is not None:
+        db_subjects = db._get(db.SUBJECTS, order="sort_order", select="id,name,sort_order")
+        all_lessons = db._get(db.LESSONS, order="sort_order", select="id,legacy_lesson_id,subject_id,lesson_number,title,sort_order")
+        slots = db._get(db.SLOTS, order="slot_date,slot_period,slot_order", select="id,lesson_id,slot_date,slot_period,slot_order,status")
+        by_lesson: dict[str, list[dict]] = {}
+        for s in slots:
+            by_lesson.setdefault(s.get("lesson_id"), []).append(s)
+        lessons_by_sub: dict[str, list[dict]] = {}
+        for l in all_lessons:
+            lessons_by_sub.setdefault(l.get("subject_id"), []).append(l)
+        for sub in db_subjects:
+            name = canonical_subject(sub.get("name", ""))
+            if not name:
+                continue
+            add(name)
+            sub_lessons = lessons_by_sub.get(sub.get("id"), [])
+            picked = None
+            for l in sub_lessons:
+                rows = by_lesson.get(l.get("id"), [])
+                if any(r.get("status") == "planned" for r in rows) or not rows:
+                    picked = {
+                        "record_key": l.get("legacy_lesson_id") or "",
+                        "lesson_number": str(l.get("lesson_number") or ""),
+                        "title": l.get("title") or "",
+                    }
+                    break
+            first_by_subject[name] = picked
+
+    for name in DEFAULT_SUBJECT_ORDER:
+        add(name)
+    if use_default_sources or neis_path is not None:
+        for rec in load_neis_cache(neis_path).get("records", []):
+            add(rec.get("subject", ""))
+
+    return [
+        {
+            "name": name,
+            "has_lessons": name in first_by_subject and first_by_subject[name] is not None,
+            "first_planned": first_by_subject.get(name),
+        }
+        for name in names
+    ]
+
+
+def _save_backup(payload: dict, folder: Path | None = None) -> Path:
+    target_dir = folder if folder is not None else backup_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    name = f"before_timetable_{datetime.now(_KST):%Y%m%d_%H%M%S}_{uuid4().hex[:6]}.json"
+    path = target_dir / name
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def _safe_backup_path(backup_id: str, folder: Path | None = None) -> Path:
+    target_dir = (folder if folder is not None else backup_dir()).resolve()
+    raw = str(backup_id or "").strip()
+    if not raw or "/" in raw or "\\" in raw or ".." in raw or not raw.endswith(".json"):
+        raise ValueError("되돌릴 백업 이름이 올바르지 않아요.")
+    path = (target_dir / raw).resolve()
+    if not path.is_relative_to(target_dir) or not path.is_file():
+        raise FileNotFoundError("되돌릴 백업 파일을 찾지 못했어요.")
+    return path
+
+
+def preview_change(body: dict, db, *, changes_path: Path | None = None,
+                   neis_path: Path | None = None, plan_folder: Path | None = None,
+                   use_default_sources: bool = True) -> dict:
+    """바꾸기/맞바꾸기 미리보기(읽기만, 아무것도 쓰지 않음)."""
+    mode = str(body.get("mode") or "replace").strip()
+    slots = db._slots_joined()
+    if mode == "swap":
+        day_a = str(body.get("date_a") or "").strip()
+        day_b = str(body.get("date_b") or "").strip()
+        try:
+            period_a = int(body.get("period_a"))
+            period_b = int(body.get("period_b"))
+        except (TypeError, ValueError):
+            return {"status": "error", "message": "맞바꿀 두 교시 정보가 필요해요."}
+        # 차시 없는 칸의 과목/제목이 안 넘어왔으면 현재 화면 시간표에서 채운다
+        info_a = {"subject": str(body.get("subject_a") or ""), "title": str(body.get("title_a") or "")}
+        info_b = {"subject": str(body.get("subject_b") or ""), "title": str(body.get("title_b") or "")}
+        if not info_a["subject"] or not info_b["subject"]:
+            try:
+                s_day = min(date.fromisoformat(day_a), date.fromisoformat(day_b))
+                e_day = max(date.fromisoformat(day_a), date.fromisoformat(day_b))
+                filled, _ = fill_range(s_day, e_day, {}, plan_folder=plan_folder, neis_path=neis_path,
+                                       changes_path=changes_path, use_default_sources=use_default_sources)
+                for key, d_iso, p_no, info in (("a", day_a, period_a, info_a), ("b", day_b, period_b, info_b)):
+                    if not info["subject"]:
+                        hit = next((r for r in filled.get(d_iso, []) if r.get("period") == p_no), None)
+                        if hit:
+                            info["subject"] = hit.get("subject", "")
+                            info["title"] = info["title"] or hit.get("title", "")
+            except ValueError:
+                pass
+        plan = db.plan_period_swap(
+            slots, day_a, period_a, day_b, period_b,
+            subject_a=info_a["subject"], subject_b=info_b["subject"],
+            title_a=info_a["title"], title_b=info_b["title"],
+        )
+        if plan.get("status") != "success":
+            return plan
+        return {"status": "success", "mode": "swap", "summary": plan["summary"], "message": plan["summary"], "plan": plan}
+
+    plan = db.plan_subject_replace(slots, {**body, "complete_earlier": False})
+    if plan.get("status") != "success":
+        return plan
+    return {"status": "success", "mode": "replace", "summary": plan["summary"], "message": plan["summary"],
+            "selected_lesson": plan.get("selected_lesson"), "plan": plan}
+
+
+def apply_change(body: dict, db, *, changes_path: Path | None = None,
+                 backup_folder: Path | None = None, neis_path: Path | None = None,
+                 plan_folder: Path | None = None, use_default_sources: bool = True) -> dict:
+    """백업 후 바꾸기/맞바꾸기를 적용한다. 쓰다가 실패하면 까닭과 되돌리는 길을 돌려준다."""
+    with _CHANGE_LOCK:
+        prev = preview_change(body, db, changes_path=changes_path, neis_path=neis_path,
+                              plan_folder=plan_folder, use_default_sources=use_default_sources)
+        if prev.get("status") != "success":
+            return prev
+        plan = prev["plan"]
+        changes_before = load_changes(changes_path) if (use_default_sources or changes_path is not None) else []
+        records = list(plan.get("change_records") or [])
+        if plan.get("change_record"):
+            records.append(plan["change_record"])
+        clear_at = list(plan.get("clear_change_at") or [])
+        need_changes_write = bool(records or (clear_at and any(
+            (str(c.get("date") or ""), int(c.get("period") or -1)) in {(d, int(p)) for d, p in clear_at}
+            for c in changes_before if str(c.get("period", "")).isdigit()
+        )))
+        changes_after = _merge_changes(changes_before, clear_at, records) if need_changes_write else changes_before
+
+        # 백업 먼저
+        backup_payload = {
+            "kind": plan["kind"],
+            "created_at": datetime.now(_KST).isoformat(timespec="seconds"),
+            "summary": plan["summary"],
+            "slot_ops": plan.get("slot_ops", []),
+            "new_slots": plan.get("new_slots", []),
+            "added_slot_ids": [],
+            "changes_before": changes_before,
+            "changes_after": changes_after,
+            "wrote_changes": need_changes_write,
+        }
+        backup_path = _save_backup(backup_payload, backup_folder)
+        added_ids: list[str] = []
+        try:
+            if plan.get("slot_ops") or plan.get("new_slots"):
+                added_ids = db.apply_slot_plan(plan.get("slot_ops", []), plan.get("new_slots", []))
+                if added_ids:
+                    backup_payload["added_slot_ids"] = added_ids
+                    backup_path.write_text(json.dumps(backup_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            if need_changes_write:
+                write_changes_atomic(changes_after, changes_path)
+        except Exception as exc:
+            # changes.json 쓰기 단계에서 실패했으면 방금 바꾼 DB 슬롯도 되돌린다
+            if plan.get("slot_ops") or added_ids:
+                try:
+                    db.undo_slot_plan(plan.get("slot_ops", []), added_ids)
+                except Exception as back:
+                    return {
+                        "status": "error",
+                        "backup_id": backup_path.name,
+                        "message": f"저장 중 실패했고 자동 되돌리기도 실패했어요({exc} / {back}). 백업 {backup_path.name} 으로 되돌려 주세요.",
+                    }
+            return {
+                "status": "error",
+                "backup_id": backup_path.name,
+                "message": f"시간표를 바꾸지 못했어요({exc}). 백업: {backup_path.name}",
+            }
+
+        return {
+            "status": "success",
+            "mode": plan["kind"],
+            "backup_id": backup_path.name,
+            "summary": plan["summary"],
+            "message": plan["summary"],
+        }
+
+
+def undo_change(backup_id: str, db, *, changes_path: Path | None = None,
+                backup_folder: Path | None = None) -> dict:
+    """백업 파일 하나로 진도표 슬롯과 changes.json 을 원래대로 되돌린다."""
+    with _CHANGE_LOCK:
+        try:
+            path = _safe_backup_path(backup_id, backup_folder)
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, FileNotFoundError, OSError) as exc:
+            return {"status": "error", "message": str(exc) or "되돌릴 백업 파일을 찾지 못했어요."}
+        slot_ops = data.get("slot_ops") or []
+        added_ids = data.get("added_slot_ids") or []
+        try:
+            if slot_ops or added_ids:
+                db.undo_slot_plan(slot_ops, added_ids)
+            if data.get("wrote_changes"):
+                write_changes_atomic(data.get("changes_before") or [], changes_path)
+        except Exception as exc:
+            return {
+                "status": "error",
+                "backup_id": path.name,
+                "message": f"되돌리지 못했어요({exc}). 백업 파일({path.name})은 그대로 남아 있어요.",
+            }
+        return {
+            "status": "success",
+            "backup_id": path.name,
+            "message": f"되돌렸어요: {data.get('summary') or ''}".strip(),
+        }

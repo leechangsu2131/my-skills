@@ -666,143 +666,390 @@ def _progress_unlocked(action: str, body: dict) -> dict:
     return {"status": "error", "message": "지원하지 않는 진도 작업이에요."}
 
 
-def replace_subject_period(slots: list[dict], body: dict) -> dict:
-    """Replace today's planned class with another subject's selected lesson.
+def _pull_plan(ordered: list[dict], vacancy: dict) -> list[tuple[dict, dict]]:
+    """뒤 날짜의 차시 하나를 앞 교시로 빼 왔을 때, 그 빈자리 뒤의 같은 과목 예정 차시들을 한 칸씩 당긴다.
 
-    The displaced class is moved into the next slots of its own subject. The
-    selected subject's lesson sequence is advanced into its now-vacant slots.
-    The final displaced lesson can remain without a dated slot at the end of
-    the existing plan.
+    예정 차시의 수와 순서는 그대로 두고 (slot_date, slot_period, slot_order) 만 옮긴다.
     """
-    subject = str(body.get("subject") or "").strip()
-    slot_id = str(body.get("slot_id") or "")
-    target_key = str(body.get("target_record_key") or "")
-    day = str(body.get("target_date") or "")
+    spot = lambda s: {"slot_date": s["slot_date"], "slot_period": s.get("slot_period"), "slot_order": s.get("slot_order") or 1}
+    vac_key = _slot_key(vacancy)
+    after = [s for s in sorted([x for x in ordered if x.get("slot_date")], key=_slot_key) if _slot_key(s) > vac_key]
+    if not after:
+        return []
+    spots = [spot(vacancy)] + [spot(s) for s in after[:-1]]
+    return [(s, spots[i]) for i, s in enumerate(after)
+            if any(s.get(k) != spots[i][k] for k in ("slot_date", "slot_period", "slot_order"))]
+
+
+def _planned_slot_before(slot: dict) -> dict:
+    return {
+        "slot_date": slot.get("slot_date"),
+        "slot_period": slot.get("slot_period"),
+        "slot_order": slot.get("slot_order") or 1,
+        "status": slot.get("status", "planned"),
+        "source": slot.get("source") or "",
+        "memo": slot.get("memo") or "",
+    }
+
+
+def _short_day(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return f"{d.month}/{d.day}({'월화수목금토일'[d.weekday()]})"
+
+
+def _short_title(title: str, limit: int = 24) -> str:
+    clean = " ".join(str(title or "").split())
+    return clean if len(clean) <= limit else clean[:limit] + "…"
+
+
+def _slot_subject(slot: dict) -> str:
+    return ((slot.get("lesson") or {}).get("subject") or {}).get("name", "")
+
+
+def _first_planned_lesson(slots: list[dict], subject_id: str, subject_name: str, all_lessons: list[dict]) -> dict | None:
+    """그 과목의 아직 안 한(planned) 첫 차시를 고른다(진도표 sort_order → 날짜 순)."""
+    by_lesson: dict[str, list[dict]] = {}
+    for row in slots:
+        by_lesson.setdefault(row.get("lesson_id") or (row.get("lesson") or {}).get("id"), []).append(row)
+    ordered = sorted(all_lessons, key=lambda l: (int(l.get("sort_order") or 0), str(l.get("id") or "")))
+    for lesson in ordered:
+        rows = by_lesson.get(lesson.get("id"), [])
+        if any(r.get("status") == "planned" for r in rows):
+            return lesson
+        if not rows:
+            return lesson
+    return None
+
+
+def _displace_ops(slots: list[dict], old_subject: str, day: str, period: int) -> tuple[list[dict], list[str]]:
+    """(day, period) 부터의 old_subject 예정 슬롯을 _push_plan 으로 한 칸씩 민다. 마지막은 날짜 없음.
+
+    lesson_id 는 절대 건드리지 않으므로 차시가 사라지거나 순서가 바뀌지 않는다.
+    """
+    mine = sorted(
+        [s for s in slots if s.get("status") == "planned" and _slot_subject(s) == old_subject and s.get("slot_date")],
+        key=_slot_key,
+    )
+    pushes = _push_plan(mine, (day, period), vacancy=None)
+    if not pushes:
+        return [], []
+    last_slot = pushes[-1][0]
+    ops = []
+    notes = []
+    for idx, (row, spot) in enumerate(pushes):
+        before = _planned_slot_before(row)
+        if idx == len(pushes) - 1:
+            after = {**before, "slot_date": None, "slot_period": None, "source": "manual_subject_change"}
+        else:
+            after = {**before, **spot, "source": "manual_subject_change"}
+        ops.append({"slot_id": row["id"], "lesson_id": row.get("lesson_id"),
+                    "subject": old_subject, "title": (row.get("lesson") or {}).get("title") or "",
+                    "before": before, "after": after})
+    first_op = ops[0]
+    first_title = _short_title(first_op["title"])
+    if len(ops) == 1:
+        notes.append(f"{old_subject} 「{first_title}」는 날짜 없음")
+    else:
+        nxt = first_op["after"]
+        nxt_label = f"{_short_day(nxt['slot_date'])} {nxt['slot_period']}교시" if nxt.get("slot_date") else "날짜 없음"
+        notes.append(f"{old_subject} 「{first_title}」는 {nxt_label}로, 뒤 차시도 한 칸씩(마지막 1개는 날짜 없음)")
+    _ = last_slot
+    return ops, notes
+
+
+def plan_subject_replace(slots: list[dict], body: dict) -> dict:
+    """교시의 과목 바꾸기 계획만 세운다(DB 에 쓰지 않음).
+
+    body:
+      - target_date: "YYYY-MM-DD"
+      - target_period: int
+      - new_subject: 바꿀 과목 이름(필수 — 없으면 body["subject"] 가 아닌 target_record_key 로 유추)
+      - slot_id: 현재 교시에 진도표 슬롯이 있으면 그 ID (없으면 None/빈 문자열)
+      - subject: 현재 교시의 과목 이름(없어도 됨)
+      - target_record_key: 들어올 차시 키(비어 있으면 진도표 과목일 때 아직 안 한 첫 차시 자동 선택)
+      - new_title / note: 차시 없는 과목으로 바꿀 때 적을 제목·메모
+      - complete_earlier: 기본 False (교사 결정 — 들어오는 과목의 앞 미완료 차시를 자동 완료 처리하지 않음)
+    """
+    day = str(body.get("target_date") or "").strip()
     period = _period(body.get("target_period"))
-    if not subject or not slot_id or not target_key or not day or period is None:
-        return {"status": "error", "message": "현재 교시와 바꿀 과목·차시 정보가 필요해요."}
+    slot_id = str(body.get("slot_id") or "").strip()
+    target_key = str(body.get("target_record_key") or "").strip()
+    requested_new_subject = str(body.get("new_subject") or "").strip()
+    old_subject_hint = str(body.get("subject") or "").strip()
+    complete_earlier = _truthy(body.get("complete_earlier"))
+    if not day or period is None:
+        return {"status": "error", "message": "바꿀 날짜와 교시 정보가 필요해요."}
     try:
         date.fromisoformat(day)
     except ValueError:
         return {"status": "error", "message": "수업 날짜를 확인해 주세요."}
 
-    current = next((row for row in slots if row.get("id") == slot_id), None)
-    if not current or current.get("status") != "planned":
+    current = next((row for row in slots if row.get("id") == slot_id), None) if slot_id else None
+    if slot_id and (not current or current.get("status") != "planned"):
         return {"status": "error", "message": "바꿀 현재 교시의 예정 슬롯을 찾지 못했어요."}
-    if current.get("slot_date") != day or _period(current.get("slot_period")) != period:
+    if current is None:
+        # slot_id 없이 불렸어도 그날 그 교시에 예정 슬롯이 있으면 그것을 현재 교시로 잡는다
+        current = next(
+            (row for row in slots if row.get("status") == "planned"
+             and row.get("slot_date") == day and _period(row.get("slot_period")) == period),
+            None,
+        )
+    if current and (current.get("slot_date") != day or _period(current.get("slot_period")) != period):
         return {"status": "error", "message": "현재 화면의 날짜·교시와 진도표가 달라요. 화면을 새로고침해 주세요."}
-    old_lesson = current.get("lesson") or {}
-    old_subject = (old_lesson.get("subject") or {}).get("name", "")
-    old_lesson_id = current.get("lesson_id")
-    if not old_subject or not old_lesson_id:
+
+    old_subject = _slot_subject(current) if current else old_subject_hint
+    old_lesson_id = current.get("lesson_id") if current else None
+    if current and (not old_subject or not old_lesson_id):
         return {"status": "error", "message": "현재 교시의 과목 정보를 읽지 못했어요."}
 
-    selected = _lesson_by_key(target_key)
-    if not selected:
-        return {"status": "error", "message": "선택한 차시를 진도표에서 찾지 못했어요."}
-    subject_rows = _get(SUBJECTS, id=f"eq.{selected.get('subject_id')}")
-    new_subject = subject_rows[0].get("name", "") if subject_rows else ""
-    if not new_subject:
-        return {"status": "error", "message": "선택한 차시의 과목을 찾지 못했어요."}
-    if new_subject == old_subject:
-        return {"status": "error", "message": "같은 과목 안의 차시는 ‘실제로 할 차시 고르기’를 사용해 주세요."}
-    if selected.get("id") == old_lesson_id:
-        return {"status": "error", "message": "현재 차시와 같은 차시는 선택할 수 없어요."}
+    selected = None
+    new_subject = requested_new_subject
+    if target_key:
+        selected = _lesson_by_key(target_key)
+        if not selected:
+            return {"status": "error", "message": "선택한 차시를 진도표에서 찾지 못했어요."}
+        subject_rows = _get(SUBJECTS, id=f"eq.{selected.get('subject_id')}")
+        new_subject = subject_rows[0].get("name", "") if subject_rows else ""
+        if not new_subject:
+            return {"status": "error", "message": "선택한 차시의 과목을 찾지 못했어요."}
+        if current and old_subject == new_subject:
+            return {"status": "error", "message": "같은 과목 안의 차시는 ‘실제로 할 차시 고르기’를 사용해 주세요."}
+        if current and selected.get("id") == old_lesson_id:
+            return {"status": "error", "message": "현재 차시와 같은 차시는 선택할 수 없어요."}
+    elif requested_new_subject:
+        if current and old_subject == requested_new_subject:
+            return {"status": "error", "message": "같은 과목 안의 차시는 ‘실제로 할 차시 고르기’를 사용해 주세요."}
+        subject_rows = _get(SUBJECTS, name=f"eq.{requested_new_subject}")
+        if subject_rows:
+            sub_lessons = _get(LESSONS, subject_id=f"eq.{subject_rows[0]['id']}", order="sort_order",
+                               select="id,legacy_lesson_id,lesson_number,title,sort_order")
+            selected = _first_planned_lesson(slots, subject_rows[0]["id"], requested_new_subject, sub_lessons)
+    else:
+        return {"status": "error", "message": "바꿀 과목을 골라 주세요."}
 
-    subject_lessons = _get(LESSONS, subject_id=f"eq.{selected['subject_id']}", order="sort_order",
-                           select="id,legacy_lesson_id,lesson_number,title,sort_order")
-    selected_sort = int(selected.get("sort_order") or 0)
-    selected_planned = sorted(
-        [row for row in slots if (row.get("lesson") or {}).get("id") == selected.get("id")
-         and row.get("status") == "planned"],
-        key=_slot_key,
-    )
-    cutoff = _slot_key(current)
-    # The slot formerly assigned to the selected lesson, followed by all
-    # upcoming slots of that subject, becomes the runway for later lessons.
-    target_slots = sorted(
-        [row for row in slots if row.get("status") == "planned"
-         and ((row.get("lesson") or {}).get("subject") or {}).get("name") == new_subject
-         and int((row.get("lesson") or {}).get("sort_order") or 0) >= selected_sort
-         and _slot_key(row) > cutoff],
-        key=_slot_key,
-    )
+    ops_by_id: dict[str, dict] = {}
+    new_slots: list[dict] = []
+    notes: list[str] = []
 
-    # Previously uncompleted lessons before the selected class are treated as
-    # covered, matching the existing catch-up action.
-    earlier = [row for row in slots if row.get("status") == "planned"
-               and ((row.get("lesson") or {}).get("subject") or {}).get("name") == new_subject
-               and int((row.get("lesson") or {}).get("sort_order") or 0) < selected_sort]
+    # 1) 현재 교시의 기존 과목 차시 밀기(완료로 바꾸지 않고 다음 같은 과목 시간으로, 끝은 날짜 없음)
+    if current and old_subject:
+        disp_ops, disp_notes = _displace_ops(slots, old_subject, day, period)
+        for op in disp_ops:
+            ops_by_id[op["slot_id"]] = op
+        notes.extend(disp_notes)
 
-    by_lesson = {}
-    for row in slots:
-        by_lesson.setdefault((row.get("lesson") or {}).get("id"), []).append(row)
-    later_lessons = []
-    for lesson in subject_lessons:
-        if int(lesson.get("sort_order") or 0) <= selected_sort:
-            continue
-        occurrences = by_lesson.get(lesson.get("id"), [])
-        if occurrences and not any(row.get("status") == "planned" for row in occurrences):
-            continue  # keep later lessons already recorded as completed
-        later_lessons.append(lesson)
+    # 2) 들어올 과목 처리
+    if selected is not None:
+        selected_planned = sorted(
+            [row for row in slots if row.get("status") == "planned"
+             and ((row.get("lesson") or {}).get("id") == selected.get("id") or row.get("lesson_id") == selected.get("id"))],
+            key=_slot_key,
+        )
+        # 기존 교시와 같은 과목이 아닌 경우만 앞 미완료 차시 자동 완료 옵션 허용(기본 False!)
+        if complete_earlier:
+            selected_sort = int(selected.get("sort_order") or 0)
+            earlier = [row for row in slots if row.get("status") == "planned"
+                       and _slot_subject(row) == new_subject
+                       and int((row.get("lesson") or {}).get("sort_order") or 0) < selected_sort]
+            for row in earlier:
+                before = _planned_slot_before(row)
+                ops_by_id[row["id"]] = {"slot_id": row["id"], "lesson_id": row.get("lesson_id"),
+                                        "subject": new_subject, "title": (row.get("lesson") or {}).get("title") or "",
+                                        "before": before, "after": {**before, "status": "done"}}
 
-    # Move the displaced lesson and its following sequence one existing
-    # subject slot later. The final lesson stays in the lesson table without a
-    # date, so it is still available to schedule after the current plan ends.
-    old_future = sorted(
-        [row for row in slots if row.get("status") == "planned"
-         and ((row.get("lesson") or {}).get("subject") or {}).get("name") == old_subject
-         and _slot_key(row) > cutoff],
-        key=_slot_key,
-    )
-    old_sequence = [old_lesson_id] + [(row.get("lesson") or {}).get("id") for row in old_future]
-    displaced_tail = old_sequence[-1]
-
-    jobs = []
-    for row in earlier:
-        jobs.append((row, {"status": "done"}))
-    for index, row in enumerate(old_future):
-        jobs.append((row, {"lesson_id": old_sequence[index], "source": "manual_subject_change"}))
-    for index, row in enumerate(target_slots):
-        if index < len(later_lessons):
-            jobs.append((row, {"lesson_id": later_lessons[index]["id"], "status": "planned",
-                               "source": "manual_subject_change"}))
+        if selected_planned:
+            src = selected_planned[0]
+            # 고른 차시가 뒤에 있었다면 원래 자리에서 뒤 차시들을 한 칸씩 당긴다
+            if src.get("slot_date") and (src["slot_date"], _period(src.get("slot_period")) or 0) > (day, period):
+                mine_new = [r for r in slots if r.get("status") == "planned" and _slot_subject(r) == new_subject
+                            and r["id"] != src["id"] and r.get("slot_date")]
+                for row, spot in _pull_plan(mine_new, src):
+                    if row["id"] in ops_by_id:
+                        continue
+                    before = _planned_slot_before(row)
+                    ops_by_id[row["id"]] = {"slot_id": row["id"], "lesson_id": row.get("lesson_id"),
+                                            "subject": new_subject, "title": (row.get("lesson") or {}).get("title") or "",
+                                            "before": before, "after": {**before, **spot, "source": "manual_subject_change"}}
+            before = _planned_slot_before(src)
+            ops_by_id[src["id"]] = {
+                "slot_id": src["id"], "lesson_id": src.get("lesson_id"),
+                "subject": new_subject, "title": selected.get("title") or "",
+                "before": before,
+                "after": {**before, "slot_date": day, "slot_period": period, "slot_order": 1,
+                          "status": "planned", "source": "manual_subject_change", "memo": "교시 과목 변경"},
+            }
+            # 같은 차시가 중복 planned 로 남아 있었다면 날짜를 비워 두어 중복 표시를 막는다(차시는 그대로)
+            for dup in selected_planned[1:]:
+                if dup["id"] not in ops_by_id:
+                    b = _planned_slot_before(dup)
+                    ops_by_id[dup["id"]] = {
+                        "slot_id": dup["id"], "lesson_id": dup.get("lesson_id"),
+                        "subject": new_subject, "title": selected.get("title") or "",
+                        "before": b,
+                        "after": {**b, "slot_date": None, "slot_period": None, "source": "manual_subject_change"},
+                    }
         else:
-            # A slot left at the end of the selected subject's plan has no
-            # class assigned; clear its date so it does not appear as a blank
-            # period in the schedule.
-            jobs.append((row, {"lesson_id": None, "slot_date": None, "slot_period": None,
-                               "status": "planned", "source": "manual_subject_change"}))
+            new_slots.append({
+                "lesson_id": selected["id"], "slot_date": day, "slot_period": period,
+                "slot_order": 1, "status": "planned", "source": "manual_subject_change",
+                "memo": "교시 과목 변경",
+            })
+        head = f"{_short_day(day)} {period}교시 {old_subject or '빈 칸'} → {new_subject} 「{_short_title(selected.get('title') or '')}」"
+        change_record = None
+    else:
+        head = f"{_short_day(day)} {period}교시 {old_subject or '빈 칸'} → {new_subject}"
+        change_record = {
+            "date": day, "period": period, "subject": new_subject,
+            "title": str(body.get("new_title") or ""), "note": str(body.get("note") or ""),
+        }
 
-    _parallel(lambda job: _patch(SLOTS, job[0]["id"], job[1]), jobs)
+    summary = head + (" / " + " · ".join(notes) if notes else "")
+    slot_ops = list(ops_by_id.values())
+    return {
+        "status": "success",
+        "kind": "replace",
+        "day": day, "period": period,
+        "old_subject": old_subject,
+        "new_subject": new_subject,
+        "selected_lesson": (
+            {"record_key": selected.get("legacy_lesson_id") or "", "title": selected.get("title") or "",
+             "lesson_number": str(selected.get("lesson_number") or "")}
+            if selected else None
+        ),
+        "slot_ops": slot_ops,
+        "new_slots": new_slots,
+        "change_record": change_record,
+        "clear_change_at": [(day, period)] if selected is not None else [],
+        "summary": summary,
+    }
 
-    # If the selected lesson was already planned in an earlier calendar slot,
-    # clear that old row so it does not remain as a duplicate planned class.
-    target_future_ids = {row.get("id") for row in target_slots}
-    for row in selected_planned:
-        if row.get("id") not in target_future_ids and _slot_key(row) <= cutoff:
-            _patch(SLOTS, row["id"], {"lesson_id": None, "slot_date": None, "slot_period": None,
-                                       "status": "planned", "source": "manual_subject_change"})
 
-    # If the tail lesson has no remaining planned slot, preserve it as a
-    # date-less lesson instead of marking it complete or dropping it.
-    tail_has_plan_elsewhere = any(
-        row.get("status") == "planned" and (row.get("lesson") or {}).get("id") == displaced_tail
-        and row.get("id") != current.get("id") and row.get("id") not in {x.get("id") for x in old_future}
-        for row in slots
-    )
-    if displaced_tail and not tail_has_plan_elsewhere:
-        _post(SLOTS, {"lesson_id": displaced_tail, "slot_date": None, "slot_period": None,
-                      "slot_order": 1, "status": "planned", "source": "manual_subject_change",
-                      "memo": "다음 같은 과목 수업으로 이월"})
+def plan_period_swap(slots: list[dict], day_a: str, period_a: int, day_b: str, period_b: int,
+                     subject_a: str = "", subject_b: str = "", title_a: str = "", title_b: str = "") -> dict:
+    """같은 주 안 두 교시 맞바꾸기 계획만 세운다(DB 에 쓰지 않음)."""
+    try:
+        da, db_ = date.fromisoformat(day_a), date.fromisoformat(day_b)
+    except ValueError:
+        return {"status": "error", "message": "맞바꿀 날짜를 확인해 주세요."}
+    if (day_a, period_a) == (day_b, period_b):
+        return {"status": "error", "message": "같은 교시끼리는 바꿀 수 없어요."}
+    if da.isocalendar()[:2] != db_.isocalendar()[:2]:
+        return {"status": "error", "message": "같은 주 안의 두 교시만 맞바꿀 수 있어요."}
 
-    _patch(SLOTS, current["id"], {"lesson_id": selected["id"], "status": "planned",
-                                   "source": "manual_subject_change", "memo": "교시 과목 변경"})
-    updated = len(jobs) + 1
-    return {"status": "success", "updated": updated,
-            "message": f"{day} {period}교시를 {new_subject} 「{selected.get('title') or ''}」로 바꿨어요. "
-                       f"기존 {old_subject} 차시는 다음 {old_subject} 시간으로 넘기고, 뒤 차시를 재배치했어요. "
-                       "현재 계획 끝의 마지막 차시는 날짜 없이 남아 있어요."}
+    slot_a = next((r for r in slots if r.get("status") == "planned"
+                   and r.get("slot_date") == day_a and _period(r.get("slot_period")) == period_a), None)
+    slot_b = next((r for r in slots if r.get("status") == "planned"
+                   and r.get("slot_date") == day_b and _period(r.get("slot_period")) == period_b), None)
+    label_a = _slot_subject(slot_a) if slot_a else subject_a
+    label_b = _slot_subject(slot_b) if slot_b else subject_b
+    if not label_a and not label_b:
+        return {"status": "error", "message": "두 칸 모두 비어 있어 바꿀 수업이 없어요."}
+
+    slot_ops = []
+    change_records = []
+    clear_at = []
+    if slot_a:
+        ba = _planned_slot_before(slot_a)
+        slot_ops.append({"slot_id": slot_a["id"], "lesson_id": slot_a.get("lesson_id"),
+                         "subject": label_a, "title": (slot_a.get("lesson") or {}).get("title") or "",
+                         "before": ba, "after": {**ba, "slot_date": day_b, "slot_period": period_b,
+                                                 "source": "manual_subject_change"}})
+        clear_at.append((day_b, period_b))
+    elif label_a:
+        change_records.append({"date": day_b, "period": period_b, "subject": label_a, "title": title_a, "note": "교시 맞바꾸기"})
+    else:
+        clear_at.append((day_b, period_b))
+
+    if slot_b:
+        bb = _planned_slot_before(slot_b)
+        slot_ops.append({"slot_id": slot_b["id"], "lesson_id": slot_b.get("lesson_id"),
+                         "subject": label_b, "title": (slot_b.get("lesson") or {}).get("title") or "",
+                         "before": bb, "after": {**bb, "slot_date": day_a, "slot_period": period_a,
+                                                 "source": "manual_subject_change"}})
+        clear_at.append((day_a, period_a))
+    elif label_b:
+        change_records.append({"date": day_a, "period": period_a, "subject": label_b, "title": title_b, "note": "교시 맞바꾸기"})
+    else:
+        clear_at.append((day_a, period_a))
+
+    summary = f"{_short_day(day_a)} {period_a}교시 {label_a or '빈 칸'} ↔ {_short_day(day_b)} {period_b}교시 {label_b or '빈 칸'}"
+    return {
+        "status": "success",
+        "kind": "swap",
+        "slot_ops": slot_ops,
+        "new_slots": [],
+        "change_records": change_records,
+        "clear_change_at": clear_at,
+        "summary": summary,
+    }
+
+
+def apply_slot_plan(slot_ops: list[dict], new_slots: list[dict] | None = None) -> list[str]:
+    """슬롯 변경·추가를 적용하고, 도중 실패하면 이미 고친 슬롯을 원래대로 되돌린 뒤 예외를 올린다."""
+    done_ops: list[dict] = []
+    added_ids: list[str] = []
+    try:
+        for op in slot_ops:
+            _patch(SLOTS, op["slot_id"], op["after"])
+            done_ops.append(op)
+        for row in (new_slots or []):
+            created = _post(SLOTS, row)
+            if isinstance(created, list) and created and created[0].get("id"):
+                added_ids.append(created[0]["id"])
+            elif isinstance(created, dict) and created.get("id"):
+                added_ids.append(created["id"])
+    except Exception as exc:
+        rollback_errors = []
+        for op in reversed(done_ops):
+            try:
+                _patch(SLOTS, op["slot_id"], op["before"])
+            except Exception as back:
+                rollback_errors.append(f"{op['slot_id']}: {back}")
+        for sid in added_ids:
+            try:
+                _patch(SLOTS, sid, {"slot_date": None, "slot_period": None})
+            except Exception as back:
+                rollback_errors.append(f"{sid}: {back}")
+        if rollback_errors:
+            raise RuntimeError(f"쓰다가 실패했고 일부 되돌리기도 실패했어요({'; '.join(rollback_errors)}). 원오류: {exc}") from exc
+        raise RuntimeError(f"쓰다가 실패해서 방금 바꾼 {len(done_ops)}개를 원래대로 되돌렸어요. ({exc})") from exc
+    return added_ids
+
+
+def undo_slot_plan(slot_ops: list[dict], added_slot_ids: list[str] | None = None) -> None:
+    """백업의 slot_ops 를 before 값으로 되돌리고, 새로 추가됐던 슬롯은 날짜 없음으로 비운다."""
+    for op in reversed(slot_ops):
+        _patch(SLOTS, op["slot_id"], op["before"])
+    for sid in (added_slot_ids or []):
+        _patch(SLOTS, sid, {"slot_date": None, "slot_period": None})
+
+
+def replace_subject_period(slots: list[dict], body: dict) -> dict:
+    """오늘 교시를 다른 과목(또는 차시)으로 바꾼다.
+
+    - 밀려난 기존 과목 차시는 완료 처리하지 않고 _push_plan 으로 다음 같은 과목 시간으로 민다(끝은 날짜 없음).
+    - 들어오는 과목의 앞 미완료 차시는 저절로 완료로 바꾸지 않는다(교사 결정 2026-12-28).
+    - 차시가 없는 과목(체육·자율 등)으로 바꿀 때는 기존 차시만 밀고, 바꾼 기록은 timetable.py 가 changes.json 에 저장한다.
+    """
+    plan = plan_subject_replace(slots, body)
+    if plan.get("status") != "success":
+        return plan
+    if _truthy(body.get("dry_run")):
+        return {**plan, "message": plan["summary"]}
+    if not body.get("new_subject") and not body.get("target_record_key"):
+        return {"status": "error", "message": "현재 교시와 바꿀 과목·차시 정보가 필요해요."}
+    if plan["slot_ops"] or plan["new_slots"]:
+        added_ids = apply_slot_plan(plan["slot_ops"], plan["new_slots"])
+    else:
+        added_ids = []
+    updated = len(plan["slot_ops"]) + len(added_ids)
+    return {
+        "status": "success",
+        "updated": updated,
+        "added_slot_ids": added_ids,
+        "plan": plan,
+        "message": plan["summary"],
+    }
 
 
 def _slot_key(slot):

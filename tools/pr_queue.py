@@ -767,7 +767,9 @@ def try_resolve_worklog_conflict(pr: Pr, me: str, repo_dir: Path, check_only: bo
     tmp = Path(tempfile.mkdtemp(prefix="pr-worklog-"))
     wt = tmp / "wt"
     try:
-        got = run(["git", "fetch", "--quiet", "origin", "main", pr.branch], cwd=repo_dir)
+        # 받을 곳까지 적는다 — main 만 받는 복제본(--single-branch·--depth)은 이름만 적으면 origin/<가지> 가 안 생김
+        got = run(["git", "fetch", "--quiet", "origin", *(f"+refs/heads/{b}:refs/remotes/origin/{b}" for b in ("main", pr.branch))],
+                  cwd=repo_dir)
         if got.returncode != 0:
             return "refused", f"원격 가지(main·{pr.branch})를 못 받음: {got.stderr.strip()[:200]}"
         added = run(["git", "worktree", "add", "--detach", str(wt), f"origin/{pr.branch}"], cwd=repo_dir)
@@ -825,12 +827,20 @@ def merge(api, pr: Pr, me: str, tasks: str, now: datetime, check_only: bool = Fa
         if status == "resolved":
             worklog_resolved_sha = detail
             print(f"ℹ #{pr.number} 의 docs/worklog/*.md 줄 더하기 충돌을 자동으로 풀어 푸시했어요(새 커밋 {worklog_resolved_sha[:7]}).")
+            if any(r.reviewer == me for r in approvals(pr)):   # 검토한 사람이 합칠 때만 — 코드는 그대로라 같은 검토를 새 커밋에 이어 적는다
+                try:
+                    api.post(f"issues/{pr.number}/comments", body=f"[검토:{me}] 통과 — 일지 줄 충돌만 도구가 풀었고 나머지는 "
+                             f"검토한 {pr.head_sha[:7]} 에 main 을 합친 것 (커밋 {worklog_resolved_sha[:7]})")
+                except ApiError as e:
+                    print(f"⚠ 검토를 새 커밋에 이어 적지 못했어요({e}) — 합칠 때 다시 검토해 주세요.")
             try:
                 fresh_item = api.get(f"pulls/{pr.number}")
                 fresh = load_pr(api, fresh_item)
             except ApiError as e:
                 print(f"⚠ 새 커밋 상태를 못 읽어 합치지 않았어요({e}). 자동 검사(CI)가 새 커밋을 기다려야 하면 통과 뒤 다시 --merge 해 주세요.")
                 return 1
+            if fresh.head_sha != worklog_resolved_sha:   # GitHub 가 아직 앞 커밋의 검사 결과를 준다
+                fresh.ci = "pending"
             if fresh.mergeable is False:
                 print(f"❌ 새 커밋({worklog_resolved_sha[:7]}) 뒤에도 충돌이 남았어요 — 직접 확인해 주세요.")
                 return 1
@@ -839,7 +849,7 @@ def merge(api, pr: Pr, me: str, tasks: str, now: datetime, check_only: bool = Fa
                 return 1
             if fresh.ci in ("pending", "none") or fresh.mergeable is None:
                 print(f"⏳ 자동 검사(CI)가 새 커밋({worklog_resolved_sha[:7]})을 기다려야 해요(CI: {fresh.ci}, mergeable: {fresh.mergeable}). "
-                      f"통과하면 다시 `python tools/pr_queue.py --merge {pr.number} --name {me}` 로 합쳐 주세요(커밋 번호가 바뀌어 재검토가 필요할 수 있음).")
+                      f"통과하면 다시 `python tools/pr_queue.py --merge {pr.number} --name {me}` 로 합쳐 주세요(검토한 사람이 아니면 재검토가 필요함).")
                 return 1
             pr = fresh
             why = []

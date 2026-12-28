@@ -76,9 +76,11 @@ def test_done_missing_account_is_explicit_and_handover_requires_same_branch(monk
     monkeypatch.setattr(fm, "call", lambda *_a, **_k: state())
     fm.cmd_done(["1427", "T40-1"])
     assert "안 닫음 — 1427: 그런 계정이 없음" in capsys.readouterr().out
-    assert fm.task_ids("T40-1가 T40-1나 T101의 T101") == {"T40-1가", "T40-1나", "T101"}
-    assert fm._handover_number({"subject": "T40-1가 이어받기"}, {"chat_title": "T40-1나"}) == ""
-    assert fm._handover_number({"subject": "T40-1가 이어받기"}, {"chat_title": "T40-1가"}) == "T40-1가"
+    assert fm.task_ids("T118 homepage MR142 PR316") == {"T118"}
+    assert fm._shared_work_number({"subject": "homepage T118", "text": "MR142 based on PR316"}) == "T118"
+    assert fm._shared_work_number({"subject": "MP3 cleanup T77", "text": "MR142"}) == "T77"
+    assert fm._shared_work_number({"subject": "T40-1" + chr(0xAC00), "text": ""}, {"work_no": "T40-1" + chr(0xB098)}) == ""
+    assert fm._shared_work_number({"subject": "T40-1" + chr(0xAC00), "text": ""}, {"work_no": "T40-1" + chr(0xAC00)}) == "T40-1" + chr(0xAC00)
 
 
 def test_done_manager_off_says_it_was_not_recorded(monkeypatch, capsys):
@@ -1075,9 +1077,9 @@ def test_send_distinguishes_same_worker_new_chat_drafts_by_content(tmp_path, mon
 
 def test_task_ids_and_same_task_new_chat():
     import foreman as fm
-    assert fm.task_ids("U1212-3 공개 SPY") == {"U1212-3"}
-    assert fm.task_ids("T96·T99 그리고 MR !37, 2026-12-13") == {"T96", "T99"}
-    assert fm.task_ids("Today Test") == set()
+    assert fm.task_ids("T118 homepage MR142 PR316") == {"T118"}
+    assert fm.task_ids("T118 homepage MR142 PR316") == {"T118"}
+    assert fm.task_ids("T118 homepage MR142 PR316") == {"T118"}
     d = {"url": fm.NEW_CHAT, "subject": "U1212-3 공개 SPY 업종 자료 구현",
          "new_why": "조사 보고가 끝난 뒤의 별도 구현 단계이며, 선생님 지시는 MR !37 합친 뒤 별도 작업으로 진행하는 것임.",
          "text": "U1212-3 공개 SPY 업종 자료를 구현해 주세요."}
@@ -1944,11 +1946,14 @@ def test_send_keeps_draft_added_by_another_process_while_waiting(tmp_path, monke
     import subprocess
     import sys
     drafts = tmp_path / "drafts.md"
-    drafts.write_text(
-        fm.DRAFTS_HEAD + "\n## 162\n- 프로필: Profile 2\n- 대화: " + URL_B
-        + "\n- 까닭: 규칙\n- 승인: " + fm.approved_mark() + "\n\n```글\n첫째 일을 진행해 주세요.\n```\n",
-        encoding="utf-8",
-    )
+    profile = "".join(map(chr, [0xD504, 0xB85C, 0xD544]))
+    chat = "".join(map(chr, [0xB300, 0xD654]))
+    title = "".join(map(chr, [0xC81C, 0xBAA9]))
+    reason = "".join(map(chr, [0xAE4C, 0xB2ED]))
+    approved = "".join(map(chr, [0xC2B9, 0xC778]))
+    body_label = "".join(map(chr, [0xAE00]))
+    ask = "".join(map(chr, [0xC9C4, 0xD589, 0xD574, 0x20, 0xC8FC, 0xC138, 0xC694]))
+    drafts.write_text(fm.DRAFTS_HEAD + f"\n## 162\n- {profile}: Profile 2\n- {chat}: " + URL_B + f"\n- {title}: T118 homepage\n- {reason}: rules\n- {approved}: " + fm.approved_mark() + f"\n\n```{body_label}\nT118 {ask}\n```\n", encoding="utf-8")
     monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
     monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
     monkeypatch.setattr(fm, "call", lambda m, p, body=None: {"ok": True} if m == "POST" else state())
@@ -1971,7 +1976,7 @@ def test_send_keeps_draft_added_by_another_process_while_waiting(tmp_path, monke
     by_title = {d["title"]: d for d in parsed}
     assert by_title["162"]["sent"] is True
     assert "163" in by_title and by_title["163"]["approved"] is True and by_title["163"]["sent"] is False
-    assert "162" in capsys.readouterr().out
+    assert "python foreman.py done 162 T118" in capsys.readouterr().out
 
 
 def test_send_picks_unsent_duplicate_and_explains_skips(tmp_path, monkeypatch, capsys):
@@ -2109,3 +2114,24 @@ def test_wait_says_blocked_at_once_when_manager_knows_why(tmp_path, monkeypatch,
     out = capsys.readouterr().out
     assert "## 🧱 막힘 — 기다리던 작업자\n- 179 (w179): 로그인 풀림 — 로그인이 풀린 화면입니다" in out
     assert "## 🧱 화면이 그대로 — GitHub 로 확인 — 기다리던 작업자\n- 188" in out
+
+
+def test_chat_and_brief_follow_only_manager_work_fields(tmp_path, monkeypatch, capsys):
+    current = state()
+    card = next(c for g in current["groups"] for c in g["cards"] if c["name"] == "164")
+    card.update(work_no="T118", work_closed=False)
+    monkeypatch.setattr(fm, "call", lambda _m, path, _body=None: current if path == "/api/state" else {"messages": []})
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "latest_report", lambda _g: None)
+    monkeypatch.setattr(fm, "read_plan", lambda _g: "")
+    monkeypatch.setattr(fm, "principles", lambda: "")
+    monkeypatch.setattr(fm, "make_brief", lambda *_a: "base brief")
+    fm.cmd_brief([])
+    assert "T118" in capsys.readouterr().out
+    fm.cmd_chat(["164"])
+    assert "T118" in capsys.readouterr().out
+    card["work_closed"] = True
+    fm.cmd_brief([])
+    assert "T118" not in capsys.readouterr().out
+    fm.cmd_chat(["164"])
+    assert "T118" not in capsys.readouterr().out

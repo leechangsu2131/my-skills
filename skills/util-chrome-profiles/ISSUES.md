@@ -3,6 +3,8 @@
 ### ISSUE-286: 총괄이 문서로 끝낸 일을 '이어서'가 다시 시킴 (2026-12-29)
 - **종류**: 이어서·소진
 - **검토에서 찾은 것**: 맡긴 글을 근거로 이어받음을 짐작하면 두 번 잘못 판정했다. 읽은 때를 맡긴 때로 보아 174 대신 171을 남겼고, 판정 전에 다음 글을 보냈다. `다음 오전 3:48`을 새 일로 봄, 날짜 표기만 바뀐 옛 글이 새 줄로 쌓임, `--undo` 가 안 먹음, `--only` 가 다른 그룹을 고름, `spent_count` 가 `work_status` 가 비면 손뗌을 놓침, `보낸 뒤 대기` 를 빼면 정상 이어서까지 막힘.
+- **총괄 검토(075)**: `--only`는 카드 이름·worker_names·SID·SID 앞부분으로 매칭하고, 없는 이름은 `안 닫음 — 이름: 그런 계정이 없음`으로 알린다. 결과에는 카드와 같은 짧은 이름을 쓴다.
+- **Manager review (075)**: cards now expose `work_no` and `work_closed`; cache invalidation includes `message_version` and the stored close mark. `work_no` comes from the last direct number in the current conversation.
 - **고친 것**: 맡긴 글만으로 이어받음을 짐작하는 판정을 뺐다. 작업반장이 이어받게 보낼 때 앞 계정을 적는 후속 작업은 util-worker-foreman ISSUE-075에 남긴다. `work_closed` 기록과 `dashboard.py work_done` 은 유지하며 명령 인자·되돌리기·계정 판정은 시험으로 확인한다.
 - **시험**: Chrome 여섯 묶음 종료 코드 `1,0,0,0,1,0` (각 `325,347,236,286,332,374 passed`; 첫째 묶음 `test_web_stop.py::WebStopTests::test_human_check_stops_until_next_midnight` 1 실패는 origin/main에서도 같음). 다섯째 묶음 PC 정리 UI 실패는 단독 재실행 및 ISSUE-286 핵심 시험 묶음에서 통과. `test_chrome_profiles_ui.py` 단독 157 passed, `test_task_done.py` 단독 7 passed. 작업반장 시험 210 passed, `test_job_steps.py::test_worker_reply_uses_real_who_text_and_message_time` 1 실패는 origin/main에서도 같음. 286 핵심 묶음 `test_pc_tidy_ui.py::test_real_manager_tick_ask_close_and_pick_without_close_flag test_closed_work.py test_auto_resume_manager.py test_one_by_one.py test_undefined_names.py` 147 passed.
 - **남은 것**: 원래 있던 웹 차단 1건·작업반장 job_steps 1건 실패.

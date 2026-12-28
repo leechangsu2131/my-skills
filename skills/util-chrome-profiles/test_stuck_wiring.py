@@ -2,6 +2,8 @@
 import json
 import sys
 import time
+
+import pytest
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -130,6 +132,8 @@ def test_reader_result_arrives_through_signal(monkeypatch):
         app.processEvents()
         time.sleep(0.01)
     assert got == [{10554790: {"url": "127.0.0.1:5000", "buttons": DIALOG}}]
+    reader._thread.join(1)
+    assert not reader._thread.is_alive()   # ??? ?? ??? QThread ? ?? ??? ??(? Manager ??? Qt ?? ?? ??)
 
 
 def test_other_chat_in_same_window_is_ignored(monkeypatch, tmp_path):
@@ -336,3 +340,10 @@ def test_stuck_reports_do_not_push_out_teacher_reports(tmp_path):
     cp._prune_old_reports(tmp_path)
     left = [p.name for p in tmp_path.iterdir()]
     assert "20261201-070000" in left and len(left) == 1 + cp.REPORT_AUTO_KEEP_COUNT
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _clear_test_windows_after_stuck_module():
+    yield
+    import conftest
+    conftest.drop_leftover_windows()

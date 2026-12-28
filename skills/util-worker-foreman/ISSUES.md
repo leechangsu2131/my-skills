@@ -5,18 +5,13 @@
 > 이 파일은 **일기**(경위)다. 다음에 바로 쓸 요령은 `SKILL.md` '## 고칠 때'(15줄 넘으면 `KNOWHOW.md`)로 옮긴다.
 
 ## 🔵 진행 중
-### ISSUE-076: 크롬 프로필에 맡긴 끝난 일을 총괄이 적기 (2026-12-29)
-- **상태**: 🟡 코드·시험 반영. 매니저 연동은 대역으로 확인.
-- **고침**: `send`·끝난 `chat` 이 `foreman.py done <계정> <번호>` 를 안내한다. `done` 은 그룹을 찾아 `/api/action` 의 `work_done` 을 부르고 매니저 결과를 출력한다. 이어받기 번호·갈래가 맞고 전송 확인된 때 앞 계정을 기록한다. `brief` 는 끝난 답 중 기록에 없는 항목을 보여 준다. `finish` 는 포함하지 않는다.
-- **확인 신호**: ⏳·✉ 안내, 실패·`--dry-run` 안내 없음, 같은 갈래 자동 기록·다른 갈래/번호 모름은 미기록, 꺼진 매니저는 `적지 못함`, 물음 답·이미 적은 건 안내 없음.
-- **시험**: `test_foreman.py` 142 passed, `test_handoff.py` 35 passed, `test_stuck_wiring.py` 24 passed, `test_closed_work.py` 34 passed. `test_foreman.py test_handoff.py` 함께 177 passed. 크롬 두 파일을 함께 돌리면 24개 진행 뒤 종료 코드 1로 끝나 요약이 없고, 각각은 통과.
-- → 노하우: 없음(재발 요령 없음)
-
-### ISSUE-075: 이어받기 맡길 때 앞 계정을 함께 적기 (2026-12-29)
-- **상태**: 🔵 다음 일
-- **까닭**: 매니저는 맡긴 글만으로 어느 계정의 일을 이어받았는지 짐작하지 않는다 (util-chrome-profiles ISSUE-286).
-- **할 일**: 작업반장이 소진된 일을 다른 계정에 이어 맡길 때, 지시 글에 앞 계정 번호와 이어받을 계정을 분명히 적는다. 매니저의 손뗌 판정이 실제 두 계정에서 맞는지 확인한다.
-- **시험**: 작업반장 시험과 `test_auto_resume_manager.py`·`test_closed_work.py` 연동 확인.
+### ISSUE-075: 작업반장이 맡긴 끝난 일을 총괄이 적기 (2026-12-29)
+- **상태**: 총괄 1차 수정·재시험 중. (implementation complete; some direct-output/integration checks remain)
+- **고친 것**: `done` 안내와 `--force` 사용법, 이어받기 확인 시 앞 계정 기록, `brief`·`chat`의 매니저 카드 기반 미기록 표시. `task_ids`는 origin/main 구현으로 복구했고 닫힘 번호는 `closed_work.last_work`·`task_ref`를 직접 쓴다. 별도 `work_done.json`을 제거했다.
+- **매니저**: 카드에 `work_no`·`work_closed`를 `message_version` 캐시로 보낸다. `work_done --only`는 카드 이름·worker_names·SID·SID 앞부분을 풀고 없는 이름을 알린다. 결과 이름은 카드 이름과 같다.
+- **확인 신호**: send/chat/brief/settle_waiting의 직접 출력을 대조한다. 실패·`--dry-run`은 안내하지 않는다. 이어받기 성공만 앞 계정을 한 번 기록한다. 옮은 매니저는 카드 필드가 없어 조용히 건너뛴다.
+- **시험**: foreman/handoff/job_steps: 194 passed, 1 known failure. closed_work: 36 passed. Manager bundle: 170 passed. chrome_profiles_ui: 157 passed. stuck_wiring then auto_resume_manager exits `3221226505` after 24 dots; reverse order passed 49. Direct output: send success/failure, chat and brief checked; settle_waiting handover auto-record output not checked. Live state: 47 cards, fields absent, expected brief count 0.
+- → 노하우: util-chrome-profiles `KNOWHOW.md`의 실제 모양 계정 대역 항목
 
 ### ISSUE-074: `send 170` 은 못 찾고, `drafts --new` 는 안 보낸 초안을 덮어씀 (2026-12-28)
 - **상태**: 🟡 남음(도구 고침은 코덱스 몫)

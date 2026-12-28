@@ -1267,6 +1267,8 @@ def card_streaming_busy(c: dict | None) -> bool:
     if not c or not c.get("hwnd"):
         return False
     return bool(is_busy(c) or c.get("is_busy") or c.get("streaming"))
+
+
 def _stuck_for_cards(state: dict, targets: dict[str, dict]) -> list[dict]:
     """기다리던 작업자 중 막힌 창이 있는지 현황판 상태에서 찾는다."""
     identities = set()

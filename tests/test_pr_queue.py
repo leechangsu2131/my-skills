@@ -711,8 +711,10 @@ def _setup_conflict_repo(tmp_path: Path, monkeypatch, *, base_files: dict[str, s
 
 
 class _DynamicCommitApi(FakeApi):
-    def __init__(self, branch: str, files: list[dict], *, ci_status: str = "completed", ci_conclusion: str = "success"):
+    def __init__(self, branch: str, files: list[dict], *, ci_status: str = "completed", ci_conclusion: str = "success",
+                 repo: Path | None = None):
         super().__init__()
+        self.repo = repo
         self.branch = branch
         self.files = files
         self.ci_status = ci_status
@@ -721,6 +723,8 @@ class _DynamicCommitApi(FakeApi):
 
     def get(self, path):
         if path == "pulls/20":
+            if self.repo:   # 푸시한 새 커밋을 바로 알려 주는 GitHub
+                self.head_sha = git(self.repo, "ls-remote", "origin", self.branch).split()[0]
             return {"number": 20, "title": "wl", "body": "", "draft": False, "mergeable": True,
                     "head": {"sha": self.head_sha, "ref": self.branch, "repo": {"full_name": "o/r"}},
                     "base": {"repo": {"full_name": "o/r"}}}
@@ -768,6 +772,7 @@ def test_merge_auto_resolves_worklog_append_only_conflict(tmp_path, monkeypatch,
     assert new_sha != old_sha and "자동 검사(CI)가 새 커밋" in out and not api_pending.puts
     git(repo, "fetch", "-q", "origin", branch)
     merged_log = git(repo, "show", f"origin/{branch}:docs/worklog/auth.md")
+    assert not api_pending.posts   # 검토하지 않은 사람이 합치면 검토를 이어 적지 않는다
     assert "<<<<<<<" not in merged_log and merged_log.index("10:00 T1") < merged_log.index("11:00 T2")
 
     # CI 가 즉시 통과한 경우: 새 커밋으로 합치기까지 완료(검토자 이름도 유지).
@@ -778,7 +783,20 @@ def test_merge_auto_resolves_worklog_append_only_conflict(tmp_path, monkeypatch,
         branch_files={"docs/worklog/auth.md": pr_log},
     )
     p2 = pr(number=20, branch=branch2, head_sha=old_sha2, mergeable=False)
-    api_ok = _DynamicCommitApi(branch2, p2.files, ci_status="completed", ci_conclusion="success")
+    # main 만 받는 복제본(웹 작업자)에서도 PR 가지를 받아 와 푼다.
+    git(repo2, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+    git(repo2, "update-ref", "-d", f"refs/remotes/origin/{branch2}")
+    # GitHub 가 앞 커밋의 '통과'를 주는 동안에는 합치지 않는다. 검토한 사람이면 검토가 새 커밋에 이어진다.
+    api_late = _DynamicCommitApi(branch2, p2.files)
+    assert q.merge(api_late, p2, "rev", TASKS, NOW, repo_dir=repo2) == 1 and not api_late.puts
+    new_sha2 = git(repo2, "ls-remote", "origin", branch2).split()[0]
+    note = api_late.posts[0][1]["body"]
+    again = pr(number=20, head_sha=new_sha2, head_time=NOW, reviews=q.parse_reviews(
+        [comment(note, when=(NOW + timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))])[0])
+    assert q.review_state(again)[0] == "approved"
+
+    git(repo2, "push", "-q", "-f", "origin", f"{old_sha2}:refs/heads/{branch2}")
+    api_ok = _DynamicCommitApi(branch2, p2.files, ci_status="completed", ci_conclusion="success", repo=repo2)
     assert q.merge(api_ok, p2, "merger", TASKS, NOW, repo_dir=repo2) == 0
     new_sha2 = git(repo2, "ls-remote", "origin", branch2).split()[0]
     assert len(api_ok.puts) == 1 and api_ok.puts[0][1]["sha"] == new_sha2

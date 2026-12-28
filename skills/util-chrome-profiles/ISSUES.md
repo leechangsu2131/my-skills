@@ -1,5 +1,14 @@
 # util-chrome-profiles 이슈 로그
 
+### ISSUE-286: 총괄이 문서로 끝낸 일을 '이어서'가 다시 시킴 (2026-12-29)
+- **종류**: 이어서·소진
+- **검토에서 찾은 것**: 맡긴 글을 근거로 이어받음을 짐작하면 두 번 잘못 판정했다. 읽은 때를 맡긴 때로 보아 174 대신 171을 남겼고, 판정 전에 다음 글을 보냈다. `다음 오전 3:48`을 새 일로 봄, 날짜 표기만 바뀐 옛 글이 새 줄로 쌓임, `--undo` 가 안 먹음, `--only` 가 다른 그룹을 고름, `spent_count` 가 `work_status` 가 비면 손뗌을 놓침, `보낸 뒤 대기` 를 빼면 정상 이어서까지 막힘.
+- **고친 것**: 맡긴 글만으로 이어받음을 짐작하는 판정을 뺐다. 작업반장이 이어받게 보낼 때 앞 계정을 적는 후속 작업은 util-worker-foreman ISSUE-075에 남긴다. `work_closed` 기록과 `dashboard.py work_done` 은 유지하며 명령 인자·되돌리기·계정 판정은 시험으로 확인한다.
+- **시험**: Chrome 여섯 묶음 종료 코드 `1,0,0,0,1,0` (각 `325,347,236,286,332,374 passed`; 첫째 묶음 `test_web_stop.py::WebStopTests::test_human_check_stops_until_next_midnight` 1 실패는 origin/main에서도 같음). 다섯째 묶음 PC 정리 UI 실패는 단독 재실행 및 ISSUE-286 핵심 시험 묶음에서 통과. `test_chrome_profiles_ui.py` 단독 157 passed, `test_task_done.py` 단독 7 passed. 작업반장 시험 210 passed, `test_job_steps.py::test_worker_reply_uses_real_who_text_and_message_time` 1 실패는 origin/main에서도 같음. 286 핵심 묶음 `test_pc_tidy_ui.py::test_real_manager_tick_ask_close_and_pick_without_close_flag test_closed_work.py test_auto_resume_manager.py test_one_by_one.py test_undefined_names.py` 147 passed.
+- **남은 것**: 원래 있던 웹 차단 1건·작업반장 job_steps 1건 실패.
+- **작업자**: Codex
+- → 노하우: references/knowhow-resume.md '다 끝난 답 뒤에 다음이 감'
+
 ### ISSUE-280: 켤 때 첫 점검 오류로 매니저가 두 번 꺼짐 (2026-12-28)
 - **상태**: 🟡 구현 — 실제 확인 신호 기다림
 - **증상**: 12-28 09:28 매니저가 켜지다 두 번 꺼짐(`SetWindowPos` `(1400, 잘못된 창 핸들)`).
@@ -224,11 +233,11 @@
 - **상태**: 🟡 만듦·시험 — 이어받은 계정이 실제로 생길 때 확인
 - **종류**: 이어서·소진
 - **원하는 것**: 소진으로 다른 계정에 다시 맡긴 일은 원래 계정에 '손뗌' 표시 → '소진된 것 모두 이어서'에서 빼기. 같은 작업 번호를 두 대화가 들고 있으면 알아봐서 묻기.
-- **해결(12-26)**: 저절로 이어서(187)에만 있던 판정(`_auto_resume_handoff`)을 단추 '소진된 것 모두 이어서'에도 쓴다. 확인 창에 `손뗌 N개 — 167 (163 이 이어받음)`, 단추의 개수에서도 뺀다. 한 계정만 골라 이어서 할 때와 작업 번호를 모를 때는 빼지 않는다.
-- **시험**: `test_auto_resume_manager.py`(진짜 Manager, 진짜 이름 꼴)
-- **확인 신호**: `손뗌: 167 — 163 이 이어받음`
+- **해결(12-29)**: 소진으로 다른 계정에 다시 맡긴 일은 작업반장이 보낸 이어받기 글에 앞 계정을 적고, 매니저가 맡긴 글만으로 이어받음을 짐작하지 않는다. 같은 번호·같은 갈래·시각을 읽어 자동 손뗌을 추론하던 부분을 제거했다. `work_status` 가 비어도 `spent_count` 가 손뗌을 반영한다. 정상적으로 이어 가는 '보낸 뒤 대기'는 계속 대상이다 (ISSUE-286).
+- **시험**: `test_auto_resume_manager.py test_closed_work.py test_one_by_one.py test_undefined_names.py`
+- **확인 신호**: `손뗌: <앞 계정> — <이어받은 계정> 이 이어받음`
 - **작업자**: Codex, 총괄 검토
-- → 노하우: 없음
+- → 노하우: ISSUE-286
 
 ### ISSUE-262: 주간 한도에 닿은 창을 '시작 안 함'으로 알리고, 풀리는 날짜를 안 읽음 (2026-12-26, 총괄 — 자동 신고 17:41 `20261226-174106-stuck` 에서 찾음)
 - **상태**: 🟢 코드·시험 통과 — 주간 한도에 닿은 창이 실제로 나올 때 확인 신호로 볼 것 (선생님 "응 주간 한도 날짜 제대로 읽고 소진으로 알아보게 고쳐줘")

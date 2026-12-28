@@ -193,6 +193,12 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 - 메모 계정 클리커: 입력은 접근성 SetValue 만 쓴다(OpenAI 칸에 먹음). 키보드로 치면 사람이 쓰던 다른 창에 들어갈 수 있다. 화면에 '올바르지 않습니다'가 뜨면 **바로 멈춘다**(종료 5). 거듭 넣으면 계정이 잠길 수 있다(12-13 lee2131 8번). 실패한 relogin 은 옛 기록을 그대로 되살린다(폴더의 옛 로그인이 살아 있음). 키는 대소문자를 가리지 않는다. 구글 화면은 누르지 않는다. 녹화 정리(`recipe`)는 칸 값을 **칸이 있던 페이지**로 묶는다. 칸을 떠나는 순간엔 이미 다음 페이지라서다 (→ ISSUE-007).
 - 계정 이름은 영문·숫자·`._-` 만(`a2`, `chatgpt3`). 크롬 프로필 매니저 막힘 시각과 맞추려면 `--email` 을 적는다.
 
+## 총괄의 직접 코드 수정 알림
+
+`~/.claude/settings.json`의 `PostToolUse` 훅이 코드 직접 수정량을 세어 총괄에게 알립니다. 선생님 화면이나 도구 실행은 막지 않습니다.
+끄려면 settings.json에서 `PostToolUse` 아래 `Edit|Write|NotebookEdit|Bash|PowerShell` 등록을 지우면 됩니다. 다시 켜려면 같은 등록을 복원합니다.
+집계 파일은 `my-skills-data/util-ai-delegate/direct_work/` 아래에 있고 7일 뒤 정리됩니다.
+
 ## 문서
 
 - [ISSUES.md](ISSUES.md) — 확인이 남은 일

@@ -29,6 +29,8 @@ import com.mystorybook.reader.core.Book
 import com.mystorybook.reader.core.Catalog
 import com.mystorybook.reader.core.CoverMatcher
 import com.mystorybook.reader.core.Fix
+import com.mystorybook.reader.core.GearHold
+import com.mystorybook.reader.core.GearPress
 import com.mystorybook.reader.core.PageCue
 import com.mystorybook.reader.core.PageMarks
 import com.mystorybook.reader.core.ReaderSession
@@ -56,7 +58,7 @@ class MainActivity : AppCompatActivity() {
     /** 읽는 책의 넘김 표시. 표시가 없는 책은 null. */
     private var cue: PageCue? = null
     private val chime = PageChime()
-    /** ⚙ 를 짧게 누르면 켜지는 '고치며 읽기'. */
+    /** 읽는 중에 ⚙ 를 1초 누르면 켜지는 '고치며 읽기'. */
     private var fixing = false
     /** 이번에 고치며 읽는 동안 고치기 전 것을 이미 남긴 녹음. */
     private val backedUp = HashSet<String>()
@@ -67,7 +69,7 @@ class MainActivity : AppCompatActivity() {
     private val sounds = ToddlerSounds()
     private val taps = TapGuard()
     private val openParent = Runnable { resetParentButton(); startActivity(Intent(this, ParentActivity::class.java)) }
-    /** ⚙ 를 누르고 있는 중. 3초가 되었거나 밖으로 끌면 꺼져서, 떼어도 짧게 누른 것이 아니다. */
+    /** ⚙ 를 누르고 있는 중. 3초가 되었거나 밖으로 끌면 꺼져서, 떼어도 아무것도 하지 않는다. */
     private var holdingParent = false
     private val watch = object : Runnable {
         override fun run() {
@@ -151,8 +153,8 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() { chime.release(); sounds.release(); super.onDestroy() }
 
     /**
-     * ⚙ 는 [PARENT_HOLD_MS] 동안 꾹 눌러야 어른 화면이 열린다. 누르는 동안 단추가 커져 어른이 눌리는 것을 안다.
-     * 그 전에 떼면 짧게 누르기('고치며 읽기').
+     * ⚙ 는 [GearHold.PARENT_MS] 동안 꾹 눌러야 어른 화면이 열린다. 누르는 동안 단추가 커져 어른이 눌리는 것을 안다.
+     * 그 전에 떼면 누른 시간으로 가른다([GearHold]): 1초부터는 '고치며 읽기', 그보다 짧으면 아무 일 없음.
      */
     @SuppressLint("ClickableViewAccessibility")
     private fun holdToOpenParent() {
@@ -160,21 +162,25 @@ class MainActivity : AppCompatActivity() {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     holdingParent = true
-                    view.animate().scaleX(1.6f).scaleY(1.6f).alpha(1f).setDuration(PARENT_HOLD_MS)
-                    view.postDelayed(openParent, PARENT_HOLD_MS)
+                    view.animate().scaleX(1.6f).scaleY(1.6f).alpha(1f).setDuration(GearHold.PARENT_MS)
+                    view.postDelayed(openParent, GearHold.PARENT_MS)
                 }
                 MotionEvent.ACTION_MOVE ->
                     if (event.x < 0 || event.y < 0 || event.x > view.width || event.y > view.height) resetParentButton()
                 MotionEvent.ACTION_UP -> {
-                    val short = holdingParent
+                    val press = GearHold.decide(event.eventTime - event.downTime, cancelled = !holdingParent)
                     resetParentButton()
-                    if (short) view.performClick()
+                    when (press) {
+                        GearPress.TOGGLE_FIX -> view.performClick()
+                        GearPress.OPEN_PARENT -> openParent.run()
+                        GearPress.NOTHING -> {}
+                    }
                 }
                 MotionEvent.ACTION_CANCEL -> resetParentButton()
             }
             true
         }
-        // 화면 읽어 주기(접근성)로는 길게 누르기 동작으로 연다.
+        // 화면 읽어 주기(접근성)는 위의 터치를 거치지 않는다: 누르기(두 번 두드리기)는 click 으로 '고치며 읽기', 길게 누르기로 어른 화면.
         ui.parent.setOnLongClickListener { openParent.run(); true }
     }
 
@@ -436,6 +442,4 @@ class MainActivity : AppCompatActivity() {
         val size = ((if (waiting) 96 else 180) * resources.displayMetrics.density).toInt()
         ui.picture.layoutParams = FrameLayout.LayoutParams(size, size, if (waiting) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER)
     }
-
-    private companion object { const val PARENT_HOLD_MS = 3000L }
 }

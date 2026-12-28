@@ -159,15 +159,14 @@ def read_messages(path, sid: str, url: str) -> list[dict]:
     try:
         with sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1) as db:
             rows = db.execute(
-                "SELECT id,who,text,coalesce(nullif(created_at,''),seen),prefix,norm FROM messages "
+                "SELECT who,text,coalesce(nullif(created_at,''),seen) FROM messages "
                 "WHERE sid=? AND url=? ORDER BY coalesce(nullif(created_at,''),seen),id",
                 (sid, url),
             ).fetchall()
     except sqlite3.Error as exc:
         diag_log.record_event("done_elsewhere_read_error", component="done_elsewhere", error_type=type(exc).__name__)
         return []
-    return [{"id": ident, "who": who, "text": text, "at": at, "prefix": prefix, "norm": norm}
-            for ident, who, text, at, prefix, norm in rows]
+    return [{"who": who, "text": text, "at": at} for who, text, at in rows]
 
 
 def message_version(path, sid: str, url: str) -> int:
@@ -175,17 +174,6 @@ def message_version(path, sid: str, url: str) -> int:
     try:
         with sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1) as db:
             row = db.execute("SELECT coalesce(max(id),0) FROM messages WHERE sid=? AND url=?", (sid, url)).fetchone()
-            return int(row[0] or 0) if row else 0
-    except sqlite3.Error as exc:
-        diag_log.record_event("done_elsewhere_read_error", component="done_elsewhere", error_type=type(exc).__name__)
-        return -1
-
-
-def database_version(path) -> int:
-    """메시지 표가 바뀌었는지 캐시에서 확인한다."""
-    try:
-        with sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1) as db:
-            row = db.execute("SELECT coalesce(max(id),0) FROM messages").fetchone()
             return int(row[0] or 0) if row else 0
     except sqlite3.Error as exc:
         diag_log.record_event("done_elsewhere_read_error", component="done_elsewhere", error_type=type(exc).__name__)

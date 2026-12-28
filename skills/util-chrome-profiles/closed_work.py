@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
 
 
 def task_ref(value: str) -> tuple[str, str | None] | None:
@@ -42,14 +41,14 @@ def mark(store: dict, sid: str, url: str, number: str, prefix: str, at: str, why
                                   "at": at, "why": why, "mark": at, "active": True}
 
 
-def is_closed(store: dict, sid: str, url: str, current_prefix: str | None, current_number: str | None) -> bool:
+def is_closed(store: dict, sid: str, url: str, current: str | None) -> bool:
     row = store.get(record_key(sid, url)) if isinstance(store, dict) else None
     if not isinstance(row, dict) or row.get("active") is False:
         return False
     # 못 읽은 글은 닫힘을 유지. 새로 맡긴 글은 시각과 무관하게 되살린다.
-    if current_prefix is None:
+    if current is None:
         return True
-    return str(row.get("prefix") or "") == current_prefix
+    return str(row.get("prefix") or "") == current
 
 
 def merge(*sources) -> dict:
@@ -64,81 +63,43 @@ def merge(*sources) -> dict:
     return out
 
 
-_ASSIGN = re.compile(r"((?:T|S|P)\d+(?:-\d+)*[가-힣]?)", re.I)
-_CONTINUE = re.compile(r"^(?:다음|계속)(?:\s+\d{1,2}월\s*\d{1,2}일\s*(?:오전|오후)\s*\d{1,2}:\d{2})?(?:\s*\(그 사이 .*? 은 다른 창이 합쳤습니다\..*\))?[.!。!]*$", re.I)
-_FOLDED_END = re.compile(
-    r"메시지\s*접힘(?:\s*(?:(?:어제|오늘|월|화|수|목|금|토|일요일?)[가-힣]*\s*)?"
-    r"(?:\d{1,2}월\s*\d{1,2}일\s*)?(?:오전|오후)?\s*\d{1,2}:\d{2})?\s*$"
-)
+_NUMBER = re.compile(r"(?<![A-Za-z0-9])([TSP]\d+(?:-\d+)*[가-힣]?)", re.I)   # 'MP3' 의 P3 는 번호가 아니다
+# 화면이 글 끝에 붙이는 접힘 표시·날짜·시각. 읽은 날에 따라 '오후 6:54' → '12월 28일 오후 6:54' 로 바뀐다. 시각이 있어야 뗀다
+_SHOWN_END = re.compile(r"(?:\s*메시지\s*접힘)?(?:\s*(?:오늘|어제|그저께|[월화수목금토일]요일|(?:\d{4}년\s*)?\d{1,2}월\s*\d{1,2}일))?"
+                        r"\s*(?:오전|오후)\s*\d{1,2}:\d{2}\s*$|\s*메시지\s*접힘\s*$")
+_BETWEEN = re.compile(r"\s*\(그 사이 .*은 다른 창이 합쳤습니다\..*\)$")   # run_group_mode 가 이어가기 말 뒤에 붙이는 글
+_CONTINUE = ("다음", "계속")
 
 
-def _message_mark(msg: dict) -> str:
-    """같은 글에 화면이 덧붙이는 접힘 표시·끝 시각을 빼고 견준다."""
-    value = str(msg.get("norm") or msg.get("prefix") or msg.get("text") or "")
-    value = re.sub(r"\s+", "", value)
-    return _FOLDED_END.sub("", value)
+def _plain(text: str) -> str:
+    return _SHOWN_END.sub("", " ".join(str(text or "").split())).strip()
 
 
-def assigned_work(messages: list[dict], continue_words=()) -> list[dict]:
-    """닫는 글·이어가기 말을 뺀 마지막 내 글과 그 글부터 거슬러 찾은 번호."""
-    grouped = {}
-    previous_number = None
-    number_body = ""
-    number_handoff = False
-    latest = None
-    continue_set = {str(word or "").strip() for word in continue_words if str(word or "").strip()}
+def is_continue(text: str, words=()) -> bool:
+    """이어가기 말('다음'·'계속'·그룹 설정 말)뿐인 글인가."""
+    body = _BETWEEN.sub("", _plain(text)).rstrip(".!。 ")
+    return body in {str(w or "").strip().rstrip(".!。 ") for w in (*_CONTINUE, *words) if str(w or "").strip()}
+
+
+def is_closing(text: str) -> bool:
+    """총괄의 닫는 글. 둘 다 있을 때만 — '이것까지 끝나면 … 확인 끝' 은 일을 시키는 글이다."""
+    return "확인 끝났습니다" in text and "더 이어서 할 것은 없습니다" in text
+
+
+def last_work(messages: list[dict], words=()) -> dict | None:
+    """이어가기 말과 닫는 글을 뺀 마지막 내 글. {mark 견줄 표시, number 그 글이나 앞 글의 번호, own 그 글에 번호가 있나, body}."""
+    number, last, seen = "", None, set()
     for msg in messages or ():
         if (msg or {}).get("who") != "나":
             continue
-        body = " ".join(str((msg or {}).get("text") or "").split())
-        if "확인 끝났습니다" in body and "더 이어서 할 것은 없습니다" in body:
+        body = _plain(msg.get("text"))
+        if not body or is_closing(body) or is_continue(body, words):
             continue
-        if (_CONTINUE.fullmatch(body) or body in continue_set
-                or any(body.startswith(word + " ") for word in continue_set)):
+        mark_ = re.sub(r"\s+", "", body)[:400]
+        if mark_ in seen:   # 날짜 표기만 바뀐 옛 글이 새 줄로 다시 쌓인 것 — 그 사이 맡긴 새 일보다 뒤로 가면 안 된다
             continue
-        latest = msg
-        m = _ASSIGN.search(body)
-        if m:
-            previous_number = m.group(1)
-            number_body = body
-            number_handoff = "이어받" in body
-        if not previous_number:
-            continue
-        number = previous_number
-        prefix = _message_mark(msg) or body[:220]
-        try:
-            at = datetime.fromisoformat(str(msg.get("at") or "")).timestamp()
-        except (ValueError, TypeError):
-            at = None
-        key = (prefix, number)
-        row = grouped.setdefault(key, {"number": number, "prefix": prefix, "at": at,
-                                      "handoff": number_handoff, "body": body, "number_body": number_body})
-        if at is not None and (row["at"] is None or at < row["at"]):
-            row["at"] = at
-    if latest is None:
-        return []
-    body = " ".join(str(latest.get("text") or "").split())
-    prefix = _message_mark(latest) or body[:220]
-    if previous_number:
-        try:
-            at = datetime.fromisoformat(str(latest.get("at") or "")).timestamp()
-        except (ValueError, TypeError):
-            at = None
-        return [{"number": previous_number, "prefix": prefix, "at": at,
-                 "handoff": number_handoff, "body": body, "number_body": number_body}]
-    return []
-
-
-def handed_off_assignment(own: dict, others: list[dict]) -> str:
-    """확실히 같은 갈래를 더 늦게 이어받은 계정의 짧은 이름만 반환한다."""
-    own_ref = task_ref(own.get("number", ""))
-    own_at = own.get("at")
-    if not own_ref or own_at is None:
-        return ""
-    for other in others or ():
-        their_ref = task_ref(other.get("number", ""))
-        if (not other.get("handoff") or not their_ref or their_ref != own_ref
-                or other.get("at") is None or other["at"] <= own_at):
-            continue
-        return str(other.get("who") or "")
-    return ""
+        seen.add(mark_)
+        found = _NUMBER.search(body)
+        number = found[1] if found else number
+        last = {"mark": mark_, "number": number, "own": bool(found), "body": body}
+    return last

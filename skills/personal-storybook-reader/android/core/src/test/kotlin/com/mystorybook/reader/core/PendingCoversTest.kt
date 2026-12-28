@@ -101,6 +101,25 @@ class PendingCoversTest {
         assertEquals(0, pending.applyTitles(store))
     }
 
+    @Test fun `아이가 든 사진은 PC 가 이름을 붙여도 미리 넣은 표지가 남는다`() {
+        store.seed("사과", art(1))
+        val child = PendingCovers(dir).add(art(2), fromChild = true)
+        File(dir, "${child.id}.title").writeText("사과\n")
+        assertEquals(1, PendingCovers(dir).applyTitles(store))   // 껐다 켜도 아이 사진인 줄 안다
+        assertEquals(listOf("사과", "사과"), store.covers().map { it.title })
+        assertFalse(store.isAuto(child.id))   // 이름을 붙였으니 '확인 전'이 아니다
+        assertFalse(File(dir, "${child.id}.child").exists())
+    }
+
+    @Test fun `어른이 찍은 사진은 지금처럼 미리 넣은 표지를 바꾼다`() {
+        store.seed("사과", art(1))
+        val pending = PendingCovers(dir)
+        pending.drop(pending.add(art(2), fromChild = true).id)   // 버리면 표시도 사라진다
+        val sheet = pending.add(art(2))
+        assertTrue(pending.register(sheet.id, "사과", store))
+        assertEquals(listOf(sheet.id), store.covers().map { it.id })
+    }
+
     @Test fun `옮기다 끊긴 title 은 읽지 않는다`() {
         val pending = PendingCovers(dir)
         val a = pending.add(art(1)); val b = pending.add(art(2)); val c = pending.add(art(3))

@@ -38,9 +38,9 @@
 
 ## 4. 나이스·NotebookLM
 - [ ] admin-neis-bot: 학급시간표관리를 열고 `python neis_collect_semester_timetable.py --hours-only` → 화면의 편차 줄과 같게 나오면 정상(ISSUE-014). 다음 출장 때 `--apply` 로 승인요청 단추가 눌리고 기안창이 뜨는지, 상신 전 결재선·부재 확인(ISSUE-009 ②) (S8, claude-web-176)
-- [ ] 나이스(teacherlesson-from-neis): 확장 프로그램을 다시 불러온 뒤 로그인 **자동 연장 표시**, 옛 나이스 탭에서 조회할 때 **새로고침 안내**, 결재선 검증(ISSUE-006·004·009).
-- [ ] 자동 연장(teacherlesson-from-neis ISSUE-009): 확장 새로고침 후 NEIS·업무포털·K-에듀파인 각각에서 왼쪽 아래 표시가 뜨고 해당 시스템만 멈추고 켜는지 확인. 로그인 타이머가 5분보다 많이 남을 때는 버튼을 누르지 않는지, 5분 이하일 때 해당 시스템의 단추 하나만 누르는지 확인.
-- [ ] teacherlesson-from-neis ISSUE-011·012 (PR #272): 확장을 다시 불러와 팝업 스크롤바가 하나인지, K-에듀파인 표시가 `지켜보는 중`으로 바뀌는지 확인.
+- [ ] 나이스(teacherlesson-from-neis): 확장(v1.7.9)을 다시 불러온 뒤 옛 나이스 탭에서 **새로고침 안내**, 결재선 검증 경고·역할/순번 세부 확인(ISSUE-004·006; 자동 연장 업무포털 성공·14:07 접수·상신 2건 완료는 확인됨).
+- [ ] 자동 연장(teacherlesson-from-neis ISSUE-009): 업무포털은 `마지막 연장 14:06` 성공 확인됨. 확장(v1.7.9)을 다시 불러오고 K-에듀파인 재로그인 뒤 5분 이하 연장(`mousedown`+`mouseup` 수정)과 NEIS 5분 이하 연장·별도 켜고 끄기만 확인.
+- [x] teacherlesson-from-neis ISSUE-011·012 (PR #272): 2026-12-28 학교 PC 읽기 확인 — 팝업은 `.popup` 하나만 스크롤(`html`/`body` hidden 600px, `.popup` auto 758/600), K-에듀파인은 숨은 빈 타이머를 제외하고 보이는 타이머만 읽음. (K-에듀파인 연장 클릭 자체 무반응 버그는 ISSUE-009 v1.7.9 로 별도 수정)
 - [ ] util-notebooklm: 실제 PDF 두 개로 `find`·`verify` 가 되는지(ISSUE-003). 다른 스킬 문서에 "먼저 find" 한 줄 연결은 묶음 밖이라 보류(ISSUE-004).
 - [ ] 크롬 프로필 설정 공유(S8): 두 PC에서 앱을 차례로 열어 `config.json`·`pauses.json` 경로가 같은 OneDrive 폴더인지, 기존 그룹·다시 쓸 시각이 양쪽에 보이는지 확인. PC별 기존 항목이 한 번 합쳐지고, 공유 파일에서 지운 항목이 다시 살아나지 않는지 확인.
 - [ ] util-chrome-profiles ISSUE-027 (PR #260): 프로필 오른쪽 클릭으로 Codex·Antigravity `사용 불가 (×)`와 `모든 탭 보존`을 설정한 뒤 앱을 다시 켜도 설정이 남는지 확인. 시험 프로필 몇 개로 프로젝트 최근 대화 시작 모드를 실행해 탭 보존 프로필은 그대로이고 다른 탭만 닫히는지 확인.

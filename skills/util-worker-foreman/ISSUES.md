@@ -6,14 +6,22 @@
 
 ## 🔵 진행 중
 
+### ISSUE-073: 얕은 복제본에서 `claim_task.py` 가 끝난 일을 다시 줌 (2026-12-28)
+- **상태**: 🟢 고침(2026-12-28)
+- **증상**: 얕게 받은 저장소(`git clone --depth 1`, 웹 작업자)에서는 `claim_task.py --next --bundle` 이 합친 기록을 못 봐 끝난 일을 다시 줬다(2026-12-28 그림책 T272, `끝 0` → 전체 기록을 받으니 `끝 6`).
+- **고친 것**: `tools/claim_task.py` 에 `is_shallow`·`ensure_full_history` 를 더해, 얕은 복제본이면 먼저 `git fetch --quiet --unshallow origin` 하고, 안 되면 `--deepen=500` 을 시도한다. 그래도 얕으면 새 일을 주지 않고(종료값 2) 직접 `git fetch --unshallow origin` 하라고 알린다.
+- **시험**: `tests/test_claim_task.py::test_shallow_clone_unshallows_and_refuses_when_still_shallow` (진짜 `--depth 1` 임시 저장소에서 자동 `--unshallow` 뒤 `끝 1`, 실패 대역에서 종료값 2·안내 확인).
+- → 노하우: 없음(도구가 자동 처리·안내)
+
 ### ISSUE-072: 첫 묶음 바퀴에서 막힌 자리 (2026-12-28)
-- **상태**: 🟡 ①② 고침, ③~⑤ 남음
+- **상태**: 🟡 ①②③⑤ 고침, ④(새 대화 프로젝트 못 찾음) 남음
 - **① 작업반장이 보낸 글을 선생님 말씀으로 봐 178·188 에 못 보냄** → 고침. 백틱 안 글이 화면에서 통째로 빠져 `is_sent_text` 가 못 알아봤다. 화면의 낱말이 거의 다(15개부터) 또는 모두(8개부터) 보낸 글에 있으면 같은 글로 본다. 실제 두 창에서 풀린 것 확인.
 - **② 묶음 일을 합친 뒤에도 "TASKS 표를 고치라"는 안내** → `pr_queue.py` 글에 '묶음 쪽지 일이면 그대로' 를 더함.
-- **③ `188` 이 일하는 중인데 '11~14분째 그대로 — 멈춘 듯'** 으로 보임, `wait 179 188` 은 그 때문에 179 도 안 기다리고 끝남. 그때는 GitHub(PR·커밋)를 보고 판단한다.
-- **④ 새 대화 보내기 첫 번째 실패**: `목록에서 프로젝트를 못 찾음 (이름: 연결된 깃허브 레포지토리 확인)` — 25분 뒤 같은 창에 다시 하니 됨. 까닭 모름.
-- **⑤ 일지 한 줄 충돌이 네 번**: 한 작업자의 PR 여러 개가 같은 `docs/worklog/<이름>.md` 를 고쳐, 하나가 합쳐질 때마다 나머지가 충돌한다. 푸는 데만 보내기 네 번. 합칠 때 양쪽 줄을 남기는 방법을 도구에 넣을지 볼 것.
-- **시험**: `test_foreman.py` `test_teacher_words` 두 경우 더함. `test_job_steps.py` 3개는 고치기 전 main 에서도 이 PC 에서 실패.
+- **③ `188` 이 일하는 중인데 '11~14분째 그대로 — 멈춘 듯'** 으로 보임, `wait 179 188` 은 그 때문에 179 도 안 기다리고 끝남 → **고침(2026-12-28)**. `cmd_wait` 가 여럿을 기다릴 때 하나가 멈춘 듯해도 나머지는 계속 기다리고 끝에 묶어 알린다. `'멈춘 듯'` 판정 전에 `is_busy`/스트리밍 신호와 작업자 원격 가지의 새 커밋(일지 포함)을 확인하며, 매니저 값만으로 못 가리면 문구를 `'화면이 그대로 — GitHub 로 확인'` 으로 바꾼다(`format_kind_note`). 실제 매니저 창과의 연동 확인은 남음.
+- **④ 새 대화 보내기 첫 번째 실패**: `목록에서 프로젝트를 못 찾음 (이름: 연결된 깃허브 레포지토리 확인)` — 25분 뒤 같은 창에 다시 하니 됨. 까닭 모름(남음).
+- **⑤ 일지 한 줄 충돌이 네 번**: 한 작업자의 PR 여러 개가 같은 `docs/worklog/<이름>.md` 를 고쳐, 하나가 합쳐질 때마다 나머지가 충돌한다 → **고침(2026-12-28)**. `tools/resolve_conflicts.py` 에 `is_worklog_append_only` 를 더하고 `tools/pr_queue.py --merge` 가 충돌이 `docs/worklog/*.md` 줄 더하기뿐일 때만 임시 worktree 에서 시각 순으로 풀어 푸시한다. 다른 파일이 부딪히거나 기존 줄을 고치거나 지운 충돌은 전처럼 거절. 자동 검사(CI)가 새 커밋을 기다려야 하면 합치지 않고 그 사실을 알린다(실제 GitHub PR 연동 확인은 남음).
+- **시험**: `test_foreman.py` `test_teacher_words` 두 경우 + `test_wait_keeps_waiting_when_one_looks_stuck_and_bundles_note`·`test_wait_treats_busy_or_new_remote_commit_as_working`, `tests/test_pr_queue.py` 일지 충돌 3종 시험(진짜 git 임시 저장소, GitHub API 만 대역). `test_job_steps.py` 3개는 고치기 전 main 에서도 이 PC 에서 실패.
+- → 노하우: [docs/worker/review-merge.md](../../docs/worker/review-merge.md)
 
 ### ISSUE-071: 이어진 일 여러 개를 총괄 없이 끝까지 — 묶음 책임자 (2026-12-28, 선생님 "클로드 코드 없이 맡기고 싶을 때가 있어서")
 - **상태**: 🟢 실제로 됨 (2026-12-28) — 작업반장(Antigravity) 혼자 40분에 그림책 묶음 7개 중 5개 끝. 남은 T271·T277 은 노트9·안드로이드 도구가 있는 PC 몫
@@ -26,11 +34,12 @@
 - → 노하우: [docs/bundles/README.md](../../docs/bundles/README.md)
 
 ### ISSUE-070: `send` 가 도는 동안 적은 초안이 사라지고, 같은 글을 다시 적으면 말없이 안 나감 (2026-12-28)
-- **상태**: 🔵 안 고침 — 피하는 법만 적음
-- **① 초안이 사라짐**: `send` 가 매니저 차례를 기다리는 동안(몇 분) 다른 명령으로 `drafts … --approve` 두 칸을 적었더니, `send` 가 끝나며 `drafts.md` 를 제가 읽었던 옛 글로 덮어써 두 칸이 없어졌다. 다음 `send` 는 "보낼 것 없음".
-- **② 말없이 안 나감**: 매니저가 꺼져 안 나간 글을 같은 제목·같은 글로 다시 적고 `send --resend` 했더니 아무 말 없이 끝났다. `draft_identity` 가 같아 앞의 '보냄' 칸을 먼저 찾고 `continue` 한다.
-- **피하는 법**: `send` 가 끝난 뒤에 다음 초안을 적는다. 다시 보낼 글은 한 마디라도 바꾸고, 보낸 뒤 `automation.log` 의 `성공 <이름>` 으로 확인한다.
-- **고칠 것**: 저장 직전에 파일을 다시 읽어 보냄 줄만 넣기, 같은 칸이 여럿이면 안 보낸 칸을 고르기, 건너뛸 때 까닭 찍기.
+- **상태**: 🟢 고침(2026-12-28) — 실제 창 `send` 동시 실행 확인만 남음
+- **① 초안이 사라짐**: `send` 가 매니저 차례를 기다리는 동안(몇 분) 다른 명령으로 `drafts … --approve` 두 칸을 적었더니, `send` 가 끝나며 `drafts.md` 를 제가 읽었던 옛 글로 덮어써 두 칸이 없어졌다 → **고침**: `foreman.py` 에 짧은 배타 파일 잠금(`_file_lock`)·원자적 쓰기(`_write_atomic`)·`update_drafts` 를 두고 `drafts.md` 를 쓰는 모든 곳(`settle_waiting`·`_drafts_tidy`·`cmd_drafts`·`cmd_judge`·`cmd_send`·`handoff.cmd_finish`)을 같은 길로 모았다. 쓰기 직전에 최신 파일을 다시 읽어 자기가 바꾼 칸의 줄만 고친다.
+- **② 말없이 안 나감**: 매니저가 꺼져 안 나간 글을 같은 제목·같은 글로 다시 적고 `send --resend` 했더니 아무 말 없이 끝났다 → **고침**: `pick_matching_draft` 로 `draft_identity` 가 같은 칸이 여럿이면 안 보낸 칸을 먼저 고르고, 건너뛸 때는 늘 `⏭` 까닭을 한 줄 찍는다.
+- **시험**: `test_foreman.py::test_send_keeps_draft_added_by_another_process_while_waiting`(별도 프로세스로 칸 추가)·`test_send_picks_unsent_duplicate_and_explains_skips`.
+- **못 한 것**: 실제 매니저·작업자 창을 띄운 채 `send` 와 `drafts` 를 함께 돌리는 확인은 금지(다른 창 작업 중)라 하지 못함.
+- → 노하우: KNOWHOW.md §2
 
 ### ISSUE-069: 작업반장 한 단계 「보내고 → 정말 끝났는지 확인」을 저장소 증거로 실행 (2026-12-27, 선생님 말씀)
 - **상태**: 🟡 실제 일로 확인 남음 — 실제 작업자 창·저장소로 보냄/대기/재지시 결과를 확인할 것
@@ -658,7 +667,6 @@
 
 ## 📌 백로그
 
-- 얕게 받은 저장소(`git clone --depth 1`, 웹 작업자)에서는 `claim_task.py --next --bundle` 이 합친 기록을 못 봐 끝난 일을 다시 줌(2026-12-28 그림책 T272, `끝 0` → 전체 기록을 받으니 `끝 6`). 임시: 먼저 `git fetch --unshallow origin main`. 도구 고치기는 `tools/claim_task.py` 라 교사 PC 가 합침.
 - 단계 실행 제안만 기록. [단계 실행 제안](../../docs/plans/step-runner/README.md) — 선생님이 하자고 하실 때까지 손대지 않음.
 
 ## 🟢 해결됨

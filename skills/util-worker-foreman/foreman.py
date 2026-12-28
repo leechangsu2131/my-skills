@@ -33,10 +33,12 @@
 """
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime, timedelta
@@ -309,12 +311,33 @@ def short(text: str, n: int) -> str:
 
 # ---------- brief ----------
 
+STILL_NOTE_RE = re.compile(r"(\d+\s*분째)\s*그대로\s*—.*응답이 멈춘 듯.*")
+STILL_PLAIN = "화면이 그대로 — GitHub 로 확인"
+
+
+def is_still_note(text: str) -> bool:
+    s = str(text or "")
+    return "응답이 멈춘 듯" in s or "화면이 그대로" in s or "분째 그대로" in s
+
+
+def format_kind_note(c: dict) -> str:
+    """매니저가 준 '응답이 멈춘 듯' 문구는 매니저 값만으로 못 가리므로 '화면이 그대로 — GitHub 로 확인' 으로 고쳐 보인다(ISSUE-072)."""
+    note = str(c.get("kind_note") or "")
+    m = STILL_NOTE_RE.search(note)
+    if m:
+        return f"{m.group(1)} {STILL_PLAIN}"
+    if "응답이 멈춘 듯" in note:
+        return STILL_PLAIN
+    return note
+
+
 def closed_line(c: dict) -> str:
     """닫힌 계정 한 줄: 소진 기록이 있으면 그것, 없으면 마지막으로 연 대화(공유 설정 — 다른 PC 것도)."""
     _, icon, _ = KIND.get(kind_of(c), (9, "•", ""))
     out = f"- {icon} {label(c)} (닫힘)"
-    if c.get("kind_note"):
-        out += f" — {c['kind_note']}"
+    note = format_kind_note(c)
+    if note:
+        out += f" — {note}"
     rec, closed = c.get("recent") or {}, c.get("closed") or {}
     if closed.get("title"):
         out += f" · 멈춘 대화 「{closed['title']}」({closed.get('at', '')} {closed.get('label', '')})"
@@ -389,7 +412,7 @@ def make_brief(state: dict, now: datetime, plans: dict | None = None, reports: d
 def card_lines(c: dict) -> list[str]:
     """열린 창 하나를 자세히."""
     _, icon, _ = KIND.get(c.get("kind") or "idle", (9, "•", ""))
-    head = f"### {icon} {label(c)} — {c.get('kind_note') or c.get('status') or ''}"
+    head = f"### {icon} {label(c)} — {format_kind_note(c) or c.get('status') or ''}"
     lines = [head.rstrip(" —"), f"- 프로필: {c.get('key')}"]
     if c.get("chat_title") or c.get("chat_url"):
         lines.append(f"- 대화: 「{c.get('chat_title') or '제목 모름'}」 {c.get('chat_url') or ''}".rstrip())
@@ -657,12 +680,12 @@ def draft_block(c: dict, new: bool = False) -> str:
         warning = (f"- ⚠ 앞 대화의 일({', '.join(warning_ids)}) — 새 일이 같은 번호면 앞 대화에서 잇기(send 가 막음, ISSUE-039)\n"
                    if warning_ids else "")
         return (f"## {label(c)}\n- 프로필: {c.get('key')}\n- 대화: {NEW_CHAT}\n"
-                f"- 상태: {icon} {c.get('kind_note') or title}{where} · 새 대화로 맡김(그룹 프로젝트) — 앞 대화 「{chat_title}」\n"
+                f"- 상태: {icon} {format_kind_note(c) or title}{where} · 새 대화로 맡김(그룹 프로젝트) — 앞 대화 「{chat_title}」\n"
                 f"{warning}"
                 f"- 제목: \n- 스킬: \n- 새 대화인 까닭: (앞 대화와 다른 일 / 앞 대화가 김 — 앞 대화 맥락이 필요한 후속이면 이 칸을 지우고 drafts <이름> 로 그 대화에)\n"
                 f"- 까닭: \n- 승인: [ ]\n\n```글\n{PLACEHOLDER}\n```\n")
     return (f"## {label(c)}\n- 프로필: {c.get('key')}\n- 대화: {url}\n"
-            f"- 상태: {icon} {c.get('kind_note') or title}{where} · 「{chat_title}」\n"
+            f"- 상태: {icon} {format_kind_note(c) or title}{where} · 「{chat_title}」\n"
             f"- 까닭: \n- 승인: [ ]\n\n```글\n{PLACEHOLDER}\n```\n")
 
 
@@ -690,6 +713,85 @@ def parse_drafts(text: str) -> list[dict]:
 def draft_identity(draft: dict) -> tuple[str, ...]:
     """보냄 표시를 다시 읽을 때 같은 작업자의 같은 주소 초안끼리 구분한다(ISSUE-053)."""
     return (draft["key"], draft["title"], draft["url"], draft["subject"], draft["text"])
+
+
+def pick_matching_draft(drafts: list[dict], target: dict, *, prefer_unsent: bool = True) -> dict | None:
+    """draft_identity 가 같은 칸이 여럿이면 안 보낸 칸을 먼저 고른다(ISSUE-070 ②)."""
+    ident = draft_identity(target)
+    matches = [x for x in drafts if draft_identity(x) == ident]
+    if not matches:
+        return None
+    if prefer_unsent:
+        unsent = [x for x in matches if not x["sent"]]
+        if unsent:
+            # 승인된 안 보낸 칸이 여럿이면 원래 위치(start)가 가장 가까운 것, 없으면 마지막 것.
+            approved = [x for x in unsent if x["approved"]]
+            pool = approved or unsent
+            return min(pool, key=lambda x: (abs(x["start"] - target.get("start", x["start"])), -x["start"]))
+    return matches[0]
+
+
+@contextlib.contextmanager
+def _file_lock(path: Path, timeout: float = 10.0, stale: float = 30.0):
+    """두 명령이 동시에 같은 파일을 덮어쓰지 못하게 짧은 배타 잠금 파일을 쓴다(ISSUE-070 ①)."""
+    lock = path.with_name(path.name + ".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout
+    fd = None
+    while fd is None:
+        try:
+            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, f"{os.getpid()} {time.time():.3f}\n".encode("ascii"))
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > stale:
+                    lock.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"잠금을 얻지 못함({timeout:g}초): {lock}")
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            lock.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def update_drafts(fn, path: Path | None = None):
+    """잠금 안에서 drafts.md 최신 내용을 다시 읽어 fn(current) 로 자기가 바꾼 부분만 쓰고 돌려준다(ISSUE-070 ①)."""
+    target = path or drafts_path()
+    with _file_lock(target):
+        current = target.read_text(encoding="utf-8") if target.is_file() else ""
+        res = fn(current)
+        if isinstance(res, tuple):
+            new_text, extra = res
+        else:
+            new_text, extra = res, None
+        if new_text != current:
+            _write_atomic(target, new_text)
+        return new_text, extra
 
 
 def add_drafts(existing: str, state: dict, who: list[str] | None = None, new: bool = False) -> tuple[str, list[str]]:
@@ -963,18 +1065,30 @@ def settle_waiting(state: dict | None = None) -> set[str]:
         log = (state or call("GET", "/api/state")).get("log") or []
     except ManagerOff:
         log = []
-    for path, text in texts.items():
-        lines = []
-        for line in text.split("\n"):
-            m = _WAITING.search(line)
-            result = _waiting_result(m, log, now) if m else ""
-            if result and line.startswith("- 보냄:") and not (result.startswith("✉") or "적어 둔 일" in result):
-                continue   # 안 갔다 — 다시 보낼 수 있게
-            lines.append(line[:m.start()] + result + line[m.end():] if result else line)
-        new = "\n".join(lines)
-        if new != text:
-            path.write_text(new, encoding="utf-8")
-            texts[path] = new
+    for path in (drafts, sent_log):
+        if not path.is_file():
+            continue
+
+        def _rewrite(current: str) -> tuple[str, str]:
+            lines = []
+            for line in current.split("\n"):
+                m = _WAITING.search(line)
+                result = _waiting_result(m, log, now) if m else ""
+                if result and line.startswith("- 보냄:") and not (result.startswith("✉") or "적어 둔 일" in result):
+                    continue   # 안 갔다 — 다시 보낼 수 있게
+                lines.append(line[:m.start()] + result + line[m.end():] if result else line)
+            return "\n".join(lines), ""
+
+        if path == drafts:
+            new_text, _ = update_drafts(_rewrite, path)
+            texts[path] = new_text
+        else:
+            with _file_lock(path):
+                current = path.read_text(encoding="utf-8", errors="replace")
+                new_text, _ = _rewrite(current)
+                if new_text != current:
+                    _write_atomic(path, new_text)
+                texts[path] = new_text
     waiting = set()
     for m in _WAITING.finditer(texts.get(drafts, "")):
         if recent(m):
@@ -1102,6 +1216,57 @@ def wait_card(who: str, test, timeout_s: float) -> dict | None:
     return None
 
 
+def _group_repo_for_card(state: dict, card: dict) -> Path | None:
+    """카드가 속한 그룹의 로컬 git 저장소 경로를 찾는다(없으면 None)."""
+    target_key = card.get("key")
+    target_group = card.get("group")
+    raw = ""
+    for g in state.get("groups") or []:
+        if (target_group and g.get("name") == target_group) or any(c.get("key") == target_key for c in g.get("cards") or []):
+            raw = str(g.get("repo") or "").strip()
+            break
+    if not raw:
+        return None
+    for part in raw.split(";"):
+        cand = Path(part.strip())
+        if cand.is_dir() and (cand / ".git").exists():
+            return cand
+    return None
+
+
+def _worker_branch_has_new_commit(card: dict, state: dict, since_ts: float) -> bool | None:
+    """작업자의 원격 가지에 since_ts 이후 새 커밋(작업자 일지 포함)이 있는지 본다.
+    못 읽으면 None(모름) — '괜찮음'도 '멈춤'도 아닌 모름으로 다룬다(ISSUE-072)."""
+    worker = str(card.get("worker") or "").strip()
+    if not worker:
+        return None
+    repo = _group_repo_for_card(state, card)
+    if not repo:
+        return None
+    try:
+        fetched = subprocess.run(
+            ["git", "-c", "core.quotepath=false", "-C", str(repo), "fetch", "--quiet", "origin"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+        )
+        if fetched.returncode != 0:
+            return None
+        res = subprocess.run(
+            ["git", "-c", "core.quotepath=false", "-C", str(repo), "log", "--remotes=origin",
+             f"--since=@{int(since_ts)}", "--format=%H", "-n", "1", "--", f"docs/worklog/{worker}.md"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    return bool(res.stdout.strip())
+
+
+def card_streaming_busy(c: dict | None) -> bool:
+    """매니저가 주는 답하는 중·스트리밍 신호로 일하는 중인지 본다."""
+    if not c or not c.get("hwnd"):
+        return False
+    return bool(is_busy(c) or c.get("is_busy") or c.get("streaming"))
 def _stuck_for_cards(state: dict, targets: dict[str, dict]) -> list[dict]:
     """기다리던 작업자 중 막힌 창이 있는지 현황판 상태에서 찾는다."""
     identities = set()
@@ -1946,12 +2111,14 @@ def _drafts_tidy(args: list[str]) -> None:
     if len(rest) != 1 or args.index("--drop"):
         sys.exit(f"--drop 뒤에 번호나 작업자 하나만 주세요.\n{DRAFTS_USAGE}")
     try:
-        left, gone = drop_draft(text, rest[0])
+        def _do_drop(current: str) -> tuple[str, str]:
+            return drop_draft(current, rest[0])
+
+        left, gone = update_drafts(_do_drop, path)
     except ValueError as exc:
         sys.exit(str(exc))
     with open(path.with_name("drafts-dropped.md"), "a", encoding="utf-8") as f:   # 되살릴 수 있게 먼저 남긴다
         f.write(f"<!-- 지움 {datetime.now():%Y-%m-%d %H:%M} {why} -->\n{gone.rstrip()}\n\n")
-    path.write_text(left, encoding="utf-8")
     print(f"지움: {gone.splitlines()[0][3:]}{' — ' + why if why else ''} (지운 글은 drafts-dropped.md)")
     print("\n".join(["남은 안 보낸 칸:", *unsent_lines(left)]) if unsent_drafts(left) else "안 보낸 칸 없음")
 
@@ -2028,12 +2195,10 @@ def cmd_drafts(args: list[str]) -> None:
             sys.exit(f"글 파일을 못 찾음: {text_file}")
         body = tf.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
     path = drafts_path()
-    old = refresh_head(path.read_text(encoding="utf-8")) if path.is_file() else ""
     raw_state = call("GET", "/api/state")
     state = only_groups(raw_state, groups)
     if not has_fill:
-        text, added = add_drafts(old, state, names, new=new)
-        path.write_text(text, encoding="utf-8")
+        _, added = update_drafts(lambda cur: add_drafts(refresh_head(cur) if cur else "", state, names, new=new), path)
         print(f"초안 파일: {path}")
         print("더한 칸: " + (", ".join(added) if added else "없음(살펴볼 작업자의 칸이 이미 있음)"))
         return
@@ -2051,21 +2216,28 @@ def cmd_drafts(args: list[str]) -> None:
             return d["key"] == key
         return d["title"] in (who, label(card), card.get("name"))
 
-    matches = [d for d in parse_drafts(old) if _same_worker_draft(d)]
-    if matches:
-        text = old or DRAFTS_HEAD
-        target = matches[-1]
-    else:
-        text, _ = add_drafts(old, state, [who], new=new)
-        target = [d for d in parse_drafts(text) if _same_worker_draft(d)][-1]
-    effective_why = why if why is not None else target["why"]
-    if approve and effective_why.startswith("선생님 판단"):
-        sys.exit(f"{target['title']}: 까닭이 '선생님 판단' 인 칸은 --approve 할 수 없습니다 — "
-                 f"선생님이 답하면 `python foreman.py judge {target['title']} --said \"선생님: 응\"`")
-    text = _fill_draft_block(text, target, subject=subject, why=why, new_why=new_why,
-                             body=body, files=files or None, approve=approve, skill=skill_arg)
-    path.write_text(text, encoding="utf-8")
-    updated = [d for d in parse_drafts(text) if _same_worker_draft(d)][-1]
+    def _apply_fill(cur: str) -> tuple[str, dict]:
+        base = refresh_head(cur) if cur else ""
+        matches = [d for d in parse_drafts(base) if _same_worker_draft(d)]
+        if matches:
+            text = base or DRAFTS_HEAD
+            target = matches[-1]
+        else:
+            text, _ = add_drafts(base, state, [who], new=new)
+            target = [d for d in parse_drafts(text) if _same_worker_draft(d)][-1]
+        effective_why = why if why is not None else target["why"]
+        if approve and effective_why.startswith("선생님 판단"):
+            raise ValueError(f"{target['title']}: 까닭이 '선생님 판단' 인 칸은 --approve 할 수 없습니다 — "
+                             f"선생님이 답하면 `python foreman.py judge {target['title']} --said \"선생님: 응\"`")
+        text = _fill_draft_block(text, target, subject=subject, why=why, new_why=new_why,
+                                 body=body, files=files or None, approve=approve, skill=skill_arg)
+        updated = [d for d in parse_drafts(text) if _same_worker_draft(d)][-1]
+        return text, updated
+
+    try:
+        _, updated = update_drafts(_apply_fill, path)
+    except ValueError as exc:
+        sys.exit(str(exc))
     dry_why = check_send(updated, mark_teacher(card), allow_closed=True, state=raw_state)
     print(f"초안 파일: {path}")
     if dry_why:
@@ -2119,13 +2291,19 @@ def cmd_judge(args: list[str]) -> None:
         sys.exit("--said 로 근거를 적어 주세요 — 선생님이 하신 말 그대로(예: --said \"선생님: 응\") "
                  "또는 상위 답에 적힌 선생님 결정(예: --said \"상위 답 12-10 선생님 결정\"). 총괄의 '추천'은 근거가 아님 — 선생님께 여쭐 것")
     path = drafts_path()
-    text = path.read_text(encoding="utf-8") if path.is_file() else ""
-    hit = [d for d in pending_questions(text) if d["title"] == names[0]]
-    if not hit:
-        sys.exit(f"{names[0]}: 여쭐 칸이 없습니다 — python foreman.py questions 로 확인")
-    if not (new_text or hit[0]["text"]):
-        sys.exit(f"{names[0]}: 보낼 글이 비어 있습니다 — --text 로 선생님 말씀대로 써 주세요")
-    path.write_text(approve_draft(text, hit[0], new_text, said), encoding="utf-8")
+
+    def _approve_question(cur: str) -> tuple[str, dict]:
+        hit = [d for d in pending_questions(cur) if d["title"] == names[0]]
+        if not hit:
+            raise LookupError(f"{names[0]}: 여쭐 칸이 없습니다 — python foreman.py questions 로 확인")
+        if not (new_text or hit[0]["text"]):
+            raise ValueError(f"{names[0]}: 보낼 글이 비어 있습니다 — --text 로 선생님 말씀대로 써 주세요")
+        return approve_draft(cur, hit[0], new_text, said), hit[0]
+
+    try:
+        update_drafts(_approve_question, path)
+    except (LookupError, ValueError) as exc:
+        sys.exit(str(exc))
     print(f"{names[0]}: 승인함(근거: {said})" + (" (글 고침)" if new_text else ""))
     cmd_send([names[0], "--judged"] + (["--dry-run"] if "--dry-run" in args else []))
 
@@ -2261,9 +2439,16 @@ def cmd_send(args: list[str]) -> None:
             decision_by_worker.setdefault(d["key"] or d["title"], d)
     seen_cards = set()   # 한 번에 작업자마다 하나만(ISSUE-036)
     for queued in priority:
-        # 앞쪽 초안을 먼저 보내도 보냄 표시 삽입으로 뒤쪽 칸의 위치가 바뀌므로 매번 다시 찾는다.
-        d = next((x for x in parse_drafts(text) if draft_identity(x) == draft_identity(queued)), None)
-        if not d or d["sent"]:
+        # 앞쪽 초안을 먼저 보내도 보냄 표시 삽입으로 뒤쪽 칸의 위치가 바뀌므로 매번 최신 파일에서 다시 찾는다.
+        # 같은 제목·글이 여럿이면 안 보낸 칸을 먼저 고르고, 건너뛸 때는 늘 까닭을 찍는다(ISSUE-070).
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+        d = pick_matching_draft(parse_drafts(text), queued)
+        if not d:
+            print(f"⏭ {queued['title']}: 건너뜀 — drafts.md 에서 초안을 못 찾음(중간에 지워졌거나 바뀜)")
+            continue
+        if d["sent"]:
+            print(f"⏭ {d['title']}: 건너뜀 — 이미 보낸 칸({d['sent_at'] or '시각 모름'})")
             continue
         old = "" if only else stale_approval(d)
         if old:   # 끝난 일의 옛 승인 글이 이름 없는 send 에 딸려 나가지 않게(ISSUE-065)
@@ -2335,11 +2520,21 @@ def cmd_send(args: list[str]) -> None:
             print(f"⚠ {d['title']}: {result} (보냄 표시·결정 기록 보류 — 채팅 확인 후 재전송 가능)")
             continue
         note = f"{datetime.now():%m-%d %H:%M} — {result}"
-        text = mark_sent(text, d, note)
         src_who = handover_source(d.get("new_why", "")) if new else ""
-        if src_who:
-            text = _mark_handover_source(text, state, src_who, card.get("name") or d["title"], d)
-        path.write_text(text, encoding="utf-8")
+
+        def _mark_latest(cur: str) -> tuple[str, bool]:
+            # 기다리는 동안 다른 명령이 적은 칸을 덮어쓰지 않도록 쓰기 직전에 최신 파일을 다시 읽고 내 칸만 고친다(ISSUE-070 ①).
+            fresh = pick_matching_draft(parse_drafts(cur), d, prefer_unsent=True)
+            if not fresh or fresh["sent"]:
+                return cur, False
+            nxt = mark_sent(cur, fresh, note)
+            if src_who:
+                nxt = _mark_handover_source(nxt, state, src_who, card.get("name") or fresh["title"], fresh)
+            return nxt, True
+
+        text, marked = update_drafts(_mark_latest, path)
+        if not marked:
+            print(f"⏭ {d['title']}: 보냄 줄을 적지 않음 — 기다리는 사이 같은 칸이 지워졌거나 이미 보냄으로 바뀜")
         print(f"⏳ {d['title']}: {result[2:]}. 다시 보내지 않는다 — 갔는지는 다음 명령(wait·brief 등)이 저절로 적음" if waiting
               else f"✉ {d['title']}: {result}")
         if d["why"].startswith("선생님 판단") and card.get("group"):   # 승인해 보낸 판단은 그 그룹 작전판에 쌓음(ISSUE-004)
@@ -2436,10 +2631,11 @@ def wait_targets(sent: dict[str, str], seen: dict[str, str]) -> list[str]:
 
 def finished_line(c: dict) -> str:
     _, icon, title = KIND.get(kind_of(c), (9, "•", ""))
+    note = format_kind_note(c)
     if not c.get("hwnd"):
-        return f"- {icon} {label(c)} (닫힘) — {c.get('kind_note') or '창이 닫힘(사용량 대기로 자동 닫기일 수 있음)'}"
+        return f"- {icon} {label(c)} (닫힘) — {note or '창이 닫힘(사용량 대기로 자동 닫기일 수 있음)'}"
     last = short(c.get("last") or "", 160)
-    return f"- {icon} {label(c)} — {c.get('kind_note') or title} · 「{c.get('chat_title') or ''}」" + (f"\n  끝: {last}" if last else "")
+    return f"- {icon} {label(c)} — {note or title} · 「{c.get('chat_title') or ''}」" + (f"\n  끝: {last}" if last else "")
 
 
 def _head(status: str) -> str:
@@ -2593,13 +2789,54 @@ def cmd_wait(args: list[str]) -> None:
     start = time.time()
     seen_busy = {w: is_busy(c) for w, c in targets.items()}
     unsent = settle_waiting(state)   # 아직 매니저가 들고 있는 글 — 앞 대화의 답을 '끝남'으로 보지 않게(ISSUE-068)
-    stuck_rows = _stuck_for_cards(state, targets)
+    last_git_check: dict[str, tuple[float, bool | None]] = {}
+    stuck_notes: dict[str, str] = {}
+    still_notes: dict[str, str] = {}
+
+    def _classify_stuck(cur_state: dict) -> dict[str, str]:
+        """막힘/그대로 후보를 가려 진짜 못 가리는 것만 stuck 으로 돌려준다(ISSUE-072 ③)."""
+        rows_by_who: dict[str, dict] = {}
+        for w, c in targets.items():
+            matched = _stuck_for_cards(cur_state, {w: c})
+            if matched:
+                rows_by_who[w] = matched[0]
+        found: dict[str, str] = {}
+        now_ts = time.time()
+        for w, c in targets.items():
+            row = rows_by_who.get(w)
+            raw_note = format_kind_note(c)
+            looks_still = bool(row) or is_still_note(c.get("kind_note"))
+            if not looks_still:
+                continue
+            if card_streaming_busy(c):
+                still_notes[w] = f"{label(c)}: {raw_note or STILL_PLAIN} (답하는 중 신호 있어 계속 기다림)"
+                continue
+            checked = last_git_check.get(w)
+            if checked is None or now_ts - checked[0] >= 60:
+                sent_dt = _sent_time(sent.get(w, ""), datetime.now()) if w in sent else None
+                check_since = min(start, sent_dt.timestamp()) if sent_dt else start - 15 * 60
+                has_commit = _worker_branch_has_new_commit(c, cur_state, check_since)
+                last_git_check[w] = (now_ts, has_commit)
+            else:
+                has_commit = checked[1]
+            if has_commit is True:
+                still_notes[w] = f"{label(c)}: 원격 가지에 새 커밋 있음 — 일하는 중으로 봄"
+                continue
+            if row:
+                detail = str(row.get("why") or "").strip()
+                kind_txt = str(row.get("kind") or "").strip()
+                found[w] = f"{STILL_PLAIN}" + (f" ({kind_txt}: {detail})" if kind_txt or detail else "")
+            else:
+                found[w] = raw_note or STILL_PLAIN
+        return found
+
+    stuck_notes = _classify_stuck(state)
+    done: list[str] = []
     while True:
-        if stuck_rows:
-            break
         elapsed = time.time() - start
         done = [w for w, c in targets.items() if w not in unsent and not is_busy(c) and (seen_busy[w] or elapsed >= WAIT_SETTLE)]
-        if done or elapsed >= mx * 60:
+        still_waiting = [w for w in targets if w not in done and w not in stuck_notes]
+        if done or elapsed >= mx * 60 or not still_waiting:
             break
         time.sleep(WAIT_POLL)
         state = only_groups(call("GET", "/api/state"), groups)
@@ -2607,13 +2844,8 @@ def cmd_wait(args: list[str]) -> None:
             targets[w] = find_card(state, w) or targets[w]
             seen_busy[w] = seen_busy[w] or is_busy(targets[w])
         unsent = settle_waiting(state)
-        stuck_rows = _stuck_for_cards(state, targets)
-    if stuck_rows:
-        print("\n## 🧱 막힘 — 기다리던 작업자")
-        for row in stuck_rows:
-            print(f"- {row.get('name') or row.get('key')}: {row.get('kind') or '막힘'} — {row.get('why') or ''}")
-        return
-    working = [w for w in targets if w not in done]
+        stuck_notes = _classify_stuck(state)
+    working = [w for w in targets if w not in done and w not in stuck_notes]
     for w in targets:
         if w in sent:
             add_waited(w, sent[w], elapsed / 60)
@@ -2625,11 +2857,20 @@ def cmd_wait(args: list[str]) -> None:
                 mark_seen(w, sent[w])   # 파일을 다시 읽어 씀 — 기다리는 사이 chat 이 적은 것을 덮지 않게
         names_done = " ".join(str(targets[w].get("name") or w) for w in done)
         print(f"\n다음: chat <이름>(필요하면) → python foreman.py drafts {names_done} → 글 쓰기·승인 → send → 다시 wait")
-    else:
+    elif working:
         print(f"\n⌛ {mx:g}분 동안 끝난 작업자가 없습니다 — 보낸 뒤 합쳐 {WAIT_ROUND_MIN}분까지는 다시 `wait`"
               f"(기다리는 동안 사용량은 거의 안 듦), 넘으면 바퀴 보고(report)에 '일하는 중'으로 적고 마무리.")
     if working:
         print("아직 일하는 중: " + ", ".join(label(targets[w]) for w in working) + " — 이들만 남으면 다시 `wait`")
+    if stuck_notes:
+        print(f"\n## 🧱 {STILL_PLAIN} — 기다리던 작업자")
+        for w, msg in stuck_notes.items():
+            print(f"- {label(targets[w])}: {msg}")
+    for w, msg in still_notes.items():
+        if w not in done and w not in stuck_notes:
+            print(f"- 참고: {msg}")
+    if not done and not working and stuck_notes:
+        return
     state = only_groups(call("GET", "/api/state"), groups)
     idle = idle_section(state, _recent(state))
     if idle:   # 기다리는 동안 노는 계정이 없게 — 새 대화로 맡길 차례(ISSUE-029)

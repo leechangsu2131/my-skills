@@ -3230,6 +3230,100 @@ def type_and_send(hwnd: int, control, text: str, send: bool = True, files: list[
     return True
 
 
+QUIET_SEND = True        # 답을 창 뒤에서 보낸다(ISSUE-279). 시험은 끈다(conftest)
+QUIET_HANDS_SEC = 1.5    # 앞에 나오는 0.05초 사이에 치던 글자가 새지 않게 손이 이만큼 쉴 때만
+_sent_quietly: set[int] = set()   # 방금 클립보드를 안 쓰고 보낸 창 — 그사이 복사하신 것을 옛것으로 덮지 않게
+
+
+def _hands_still(limit: float) -> bool:
+    """손이 QUIET_HANDS_SEC 초 쉴 때까지 limit 초 기다린다."""
+    end = time.monotonic() + limit
+    while user_idle_seconds() < QUIET_HANDS_SEC:
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def _do_behind(hwnd: int, act) -> None:
+    """act() 를 하고, 그 창이 스스로 앞에 나오면 쓰던 창으로 되돌린다. 늦게 또 나오므로 0.8초 잠잠할 때까지(길어도 6초) 본다.
+    선생님이 그 창을 직접 고르셨으면 그대로 둔다(docs/knowhow/quiet-window.md §1)."""
+    home = win32gui.GetForegroundWindow()
+    if home and home != hwnd:
+        user_picked_window(hwnd)   # 전에 눌린 것은 비운다
+    try:
+        act()
+    finally:
+        if home and home != hwnd:
+            start = calm = time.monotonic()
+            tried = 0.0
+            while (now := time.monotonic()) - start < 6 and now - calm < 0.8:
+                time.sleep(0.05)
+                if win32gui.GetForegroundWindow() != hwnd:
+                    continue
+                if user_picked_window(hwnd):
+                    break
+                calm = time.monotonic()
+                if calm - tried > 0.25:
+                    keep_foreground(home)
+                    tried = calm
+
+
+def send_behind(hwnd: int, text: str, send: bool = True) -> bool | None:
+    """창을 앞으로 안 꺼내고 칸의 글을 통째로 바꿔 보내기 단추로 보낸다(ISSUE-279). 클립보드·키 입력을 안 쓴다.
+    True = 됨 · None = 아직 안 보냈으니 옛 방식(type_and_send)으로 해도 됨 · False = 멈춤(까닭은 _typing_why).
+    단추를 누른 뒤에는 절대 None 을 주지 않는다 — 같은 글이 두 번 가지 않게."""
+    _typing_interrupted.pop(hwnd, None)
+    _typing_why.pop(hwnd, None)
+    want = shell_result.compact(text.replace("`", ""))
+    if not want or win32gui.IsIconic(hwnd):
+        return None
+    try:
+        hit = find_input(hwnd)
+        if not hit:
+            return None
+        box = hit[0].GetValuePattern()
+        if box.IsReadOnly:
+            return None
+        if not _hands_still(20):
+            _typing_why[hwnd], _typing_interrupted[hwnd] = "손을 안 떼심", True   # 글은 안 넣음 → 부른 쪽이 다시
+            return False
+        _do_behind(hwnd, lambda: box.SetValue(text, waitTime=0))   # 기본값은 넣고 0.5초 쉬는데 그동안 창이 앞에 남는다
+        for _ in range(8):
+            if shell_result.compact((read_input_draft(hwnd) or "").replace("`", "")) == want:
+                break
+            time.sleep(0.3)
+        else:
+            return None   # 덜 들어갔거나 못 읽음 — 보낸 적이 없고 옛 방식은 칸을 통째로 바꾼다
+        if not send:
+            return True
+        button = None
+        for _ in range(5):
+            button = unsent_send_button(hwnd)
+            if button is not None:
+                break
+            time.sleep(0.5)
+        if button is None:
+            return None
+        _hands_still(30)   # 글은 이미 들어갔으니 계속 치셔도 끝낸다
+        if shell_result.compact((read_input_draft(hwnd) or "").replace("`", "")) != want:
+            _typing_why[hwnd] = "보내기 직전에 칸의 글이 달라짐"   # 선생님이 고치거나 직접 보내신 것 — 손대지 않는다
+            return False
+    except Exception as exc:   # 단추를 누르기 전이라 옛 방식으로 해도 된다
+        automation_log("뒤에서 보내기", [f"옛 방식으로 — {type(exc).__name__}"])
+        return None
+    try:
+        _do_behind(hwnd, lambda: button.GetInvokePattern().Invoke(waitTime=0))
+    except Exception:
+        pass   # 눌렸을 수도 있다 — 아래에서 단추가 사라졌는지로 본다
+    for _ in range(12):
+        if unsent_send_button(hwnd) is None:
+            return True
+        time.sleep(0.5)
+    _typing_why[hwnd] = "보내기 단추가 남음(글은 칸에 있음)"
+    return False
+
+
 def shown_count(hwnd: int, head: str) -> int:
     """창에 이 글로 시작하는 조각이 몇 개 보이나 — 긴 글을 붙이면 claude.ai 가 앞부분만 보이는 첨부 카드로 바꾼다(ISSUE-215)."""
     try:
@@ -14445,11 +14539,12 @@ class Manager(QMainWindow):
         def work() -> tuple[bool, str]:
             previous = win32gui.GetForegroundWindow()
             old_clip = get_clipboard()
+            _sent_quietly.discard(hwnd)
             try:
                 return run_in_claude_tab(hwnd, go)
             finally:
                 time.sleep(0.2)
-                if old_clip is not None:
+                if old_clip is not None and hwnd not in _sent_quietly:
                     set_clipboard(old_clip)
                 keep_foreground(previous)
         try:
@@ -14460,7 +14555,7 @@ class Manager(QMainWindow):
     def reply_from_dashboard(self, hwnd: int, text: str, url: str, files: list[str] | None = None, send: bool = True,
                              retry: bool = False) -> bool:
         """현황판 카드에서 쓴 답을 그 대화에 보낸다(ISSUE-030 ①·ISSUE-013 ③). 쓸 때 보던 대화(url)와 지금 대화가
-        다르거나 답하는 중이면 보내지 않는다. 창이 잠깐 앞으로 왔다가 쓰던 창(현황판)으로 돌아간다.
+        다르거나 답하는 중이면 보내지 않는다. 창 뒤에서 보내고(ISSUE-279), 안 되거나 파일이 있으면 잠깐 앞으로 꺼내 보낸 뒤 되돌린다.
         send=False 면 입력칸에 넣기만 하고 보내기 단추는 누르지 않는다(ISSUE-176).
         retry=True 면 부른 쪽이 다시 보낸다 — 글을 넣기 전에 멈춘 것(INTERRUPTED·NOT_FRONT)은 실패로 알리지 않는다(ISSUE-207)."""
         label = self.label(hwnd)
@@ -14471,6 +14566,15 @@ class Manager(QMainWindow):
             dismiss_popups(hwnd)
             if is_streaming(hwnd):
                 return False, "답하는 중"
+            if QUIET_SEND and not files:   # 파일은 클립보드로만 붙는다
+                done = send_behind(hwnd, text, send=send)
+                if done:
+                    _sent_quietly.add(hwnd)
+                    return True, ""
+                if done is False:
+                    return False, INTERRUPTED if _typing_interrupted.get(hwnd) else f"입력칸에 못 넣음 · {_typing_why.get(hwnd)}"
+                if is_streaming(hwnd):
+                    return False, "답하는 중"
             if win32gui.GetForegroundWindow() != hwnd and not activate(hwnd):
                 return False, NOT_FRONT
             hit = find_input(hwnd)
@@ -14492,10 +14596,13 @@ class Manager(QMainWindow):
             return False
         automation_log("현황판 답 보내기", [f"{'성공' if ok else '실패'} {label} — {len(text)}자"
                                          + ("" if send else " · 넣기만")
+                                         + (" · 창 뒤에서" if ok and hwnd in _sent_quietly else "")
                                          + (f" · 파일 {len(files)}개" if files else "")
                                          + (f" ({err})" if err else "")])
         self._last_reply_logged = True
         self._last_reply_error = "" if ok else str(err or "")
+        if ok and hwnd in _sent_quietly:
+            confirm_signal(279, "창 뒤에서 답 보내기", cooldown=0)
         if ok and send:
             self.set_work_chat(hwnd)
             self.mark_chat_active_for_title(url, hwnd)

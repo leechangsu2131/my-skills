@@ -826,7 +826,7 @@ def ask(account: str, files: Iterable[str | Path], prompt: str, *, timeout: floa
                 answer = tab.js("(() => {const a=[...document.querySelectorAll('model-response, .model-response-text, [data-message-author-role=assistant]')]; return a.length?a[a.length-1].innerText:document.body.innerText})()")
                 answer = str(answer or prior).strip()
                 web_stop.record_success("gemini", ask_key)
-                return f"{"생각 방식: "}{mode_line}\n\n{answer}" if mode_line else answer
+                return f"생각 방식: {mode_line}\n\n{answer}" if mode_line else answer
             time.sleep(.8)
         raise GeminiWebError(f"{timeout:g}초 안에 Gemini 응답이 끝나지 않았습니다.")
     except GeminiWebError as exc:

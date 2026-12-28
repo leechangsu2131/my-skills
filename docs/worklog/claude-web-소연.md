@@ -69,3 +69,4 @@
 - 2026-12-17 18:07 S8 (classmanage-semester-grading) 진행 — #280 main 병합, plan.py import·일지 충돌 해결. 시험 671개 통과, build_catalog --check 통과. 다음: 재검토 대기
 - 2026-12-18 07:42 S8 (util-worker-foreman) 시작 (브랜치 task/S8-util-worker-foreman-2)
 - 2026-12-18 07:43 S8 (util-worker-foreman) 그만둠 — 시험 114개 통과, 열린 이슈(053·057·058 등)는 선생님 결정이나 교사 PC 실사용 확인이 필요해 작업자가 할 수 있는 고칠 것이 없음. 다음: 교사 결정 뒤
+- 2026-12-28 11:55 S8 (personal-storybook-reader) 시작 (브랜치 task/S8-personal-storybook-reader-pending-seed-cover)

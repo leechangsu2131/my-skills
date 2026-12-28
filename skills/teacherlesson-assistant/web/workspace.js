@@ -50,8 +50,33 @@ function workspaceEscape(value) {
   return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 }
 
+function workspaceShortSubject(value) {
+  const name = String(value ?? '').trim();
+  return ({ '자율·자치활동': '자율', '자율자치활동': '자율', '동아리활동': '동아리', '진로활동': '진로' })[name] || name;
+}
+
+function workspaceNeisDiff(item) {
+  return item && item.neis_subject ? `<small class="workspace-neis-diff">나이스 ${workspaceEscape(item.neis_subject)}</small>` : '';
+}
+
+function workspaceNeisNote(data) {
+  const label = data && data.neis && data.neis.updated_label;
+  return label ? `<p class="workspace-source-note">나이스 시간표 ${workspaceEscape(label)} 기준</p>` : '';
+}
+
+function workspaceMonthSummary(items) {
+  if (!items.length) return '<span class="workspace-day-label muted">일정 없음</span>';
+  const sorted = [...items].sort((a, b) => (Number(a.period) || 99) - (Number(b.period) || 99));
+  const chips = sorted.map((item, idx) => {
+    const label = `${item.period ?? ''}\u00A0${workspaceShortSubject(item.subject || '')}`;
+    const sep = idx < sorted.length - 1 ? '<span class="workspace-day-sep" aria-hidden="true">·</span>' : '';
+    return `<span class="workspace-day-item">${workspaceEscape(label)}</span>${sep}`;
+  }).join('');
+  return `<span class="workspace-day-periods">${chips}</span>`;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { workspaceDate, workspaceDateKey, workspaceMonthGrid, workspaceWeek };
+  module.exports = { workspaceDate, workspaceDateKey, workspaceMonthGrid, workspaceWeek, workspaceShortSubject, workspaceMonthSummary, workspaceNeisNote };
 }
 
 if (typeof document !== 'undefined') {
@@ -126,8 +151,10 @@ if (typeof document !== 'undefined') {
     }
 
     function lessonButton(item, day) {
+      const sub = [item.lesson ? `${item.lesson}차시` : '', item.title].filter(Boolean).join(' · ') || '제목 없음';
+      const meta = [item.from === '나이스' ? '나이스' : '', item.from === '변경' ? '과목 바꿈' : '', item.neis_subject ? `나이스 ${item.neis_subject}` : ''].filter(Boolean).join(' · ');
       return `<button type="button" class="workspace-lesson" data-pick-date="${workspaceEscape(day)}" data-pick-period="${workspaceEscape(item.period ?? '')}">
-        <span class="workspace-period">${workspaceEscape(item.period ?? '—')}교시</span><span><b>${workspaceEscape(item.subject || '수업')}</b><small>${workspaceEscape([item.lesson ? `${item.lesson}차시` : '', item.title].filter(Boolean).join(' · ') || '제목 없음')}</small></span><span class="workspace-arrow">›</span>
+        <span class="workspace-period">${workspaceEscape(item.period ?? '—')}교시</span><span><b>${workspaceEscape(item.subject || '수업')}</b><small>${workspaceEscape(sub)}</small>${meta ? `<small class="workspace-neis-diff">${workspaceEscape(meta)}</small>` : ''}</span><span class="workspace-arrow">›</span>
       </button>`;
     }
 
@@ -178,8 +205,8 @@ if (typeof document !== 'undefined') {
         <div class="workspace-month-layout"><section class="workspace-card workspace-calendar-card"><div class="workspace-calendar-head"><button type="button" data-action="month-prev">‹ 지난달</button><h2>${monthName}</h2><button type="button" data-action="month-next">다음 달 ›</button></div><div class="workspace-calendar-grid workspace-weekdays">${weekdays.map(day => `<span>${day}</span>`).join('')}</div><div class="workspace-calendar-grid">${grid.map(day => {
           const items = data.days[day.date] || [];
           const classes = ['workspace-day', day.inMonth ? '' : 'outside', day.date === selectedDate ? 'selected' : '', day.date === workspaceDateKey(new Date()) ? 'today' : ''].filter(Boolean).join(' ');
-          return `<button type="button" class="${classes}" data-select-date="${day.date}"><span class="workspace-day-num">${Number(day.date.slice(-2))}</span>${items.length ? `<span class="workspace-day-count">${items.length}개 수업</span><span class="workspace-day-label">${items.slice(0, 2).map(item => workspaceEscape(`${item.period ?? ''}교시 ${item.subject || ''}`)).join('<br>')}</span>` : '<span class="workspace-day-label muted">일정 없음</span>'}</button>`;
-        }).join('')}</div></section><aside class="workspace-card workspace-day-detail"><span class="workspace-eyebrow">선택한 날짜</span><h2>${workspaceEscape(dateTitle(selectedDate))}</h2><div class="workspace-list">${dayList(selectedItems, selectedDate)}</div></aside></div>`;
+          return `<button type="button" class="${classes}" data-select-date="${day.date}"><span class="workspace-day-num">${Number(day.date.slice(-2))}</span>${workspaceMonthSummary(items)}</button>`;
+        }).join('')}</div>${workspaceNeisNote(data)}</section><aside class="workspace-card workspace-day-detail"><span class="workspace-eyebrow">선택한 날짜</span><h2>${workspaceEscape(dateTitle(selectedDate))}</h2><div class="workspace-list">${dayList(selectedItems, selectedDate)}</div></aside></div>`;
     }
 
     async function renderWeek(serial) {
@@ -191,9 +218,9 @@ if (typeof document !== 'undefined') {
       const dayHeads = days.map(day => `<th class="${day === selectedDate ? 'selected' : ''}"><button type="button" data-select-date="${day}">${workspaceEscape(workspaceDate(day).getMonth() + 1)}/${workspaceEscape(workspaceDate(day).getDate())}<small>${'월화수목금'[workspaceDate(day).getDay() - 1]}</small></button></th>`).join('');
       const rows = periods.map(period => `<tr><th scope="row">${period}<small>교시</small></th>${days.map(day => {
         const item = (data.days[day] || []).find(lesson => Number(lesson.period) === period);
-        return `<td>${item ? `<button type="button" class="workspace-week-cell" data-pick-date="${day}" data-pick-period="${period}"><b>${workspaceEscape(item.subject || '수업')}</b><span>${workspaceEscape(item.title || (item.lesson ? `${item.lesson}차시` : ''))}</span></button>` : '<span class="workspace-week-empty">·</span>'}</td>`;
+        return `<td>${item ? `<button type="button" class="workspace-week-cell" data-pick-date="${day}" data-pick-period="${period}"><b>${workspaceEscape(item.subject || '수업')}</b><span>${workspaceEscape(item.title || (item.lesson ? `${item.lesson}차시` : ''))}</span>${workspaceNeisDiff(item)}</button>` : '<span class="workspace-week-empty">·</span>'}</td>`;
       }).join('')}</tr>`).join('');
-      panel.innerHTML = `<div class="workspace-heading"><div><h1>주간 시간표</h1><p>${workspaceEscape(dateTitle(days[0]))}부터 금요일까지 예정된 수업이에요.</p></div><button type="button" class="workspace-secondary" data-workspace-tab="month">월별 보기</button></div><section class="workspace-card workspace-timetable-card"><div class="workspace-table-scroll"><table class="workspace-timetable"><thead><tr><th>교시</th>${dayHeads}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
+      panel.innerHTML = `<div class="workspace-heading"><div><h1>주간 시간표</h1><p>${workspaceEscape(dateTitle(days[0]))}부터 금요일까지 예정된 수업이에요.</p></div><button type="button" class="workspace-secondary" data-workspace-tab="month">월별 보기</button></div><section class="workspace-card workspace-timetable-card"><div class="workspace-table-scroll"><table class="workspace-timetable"><thead><tr><th>교시</th>${dayHeads}</tr></thead><tbody>${rows}</tbody></table></div>${workspaceNeisNote(data)}</section>`;
     }
 
     async function renderWorkspace() {

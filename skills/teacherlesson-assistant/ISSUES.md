@@ -4,6 +4,15 @@
 > 2026-11-25 날짜별 메모를 표준 양식(🔵 진행 중 / 📌 백로그 / 🟢 해결됨)으로 다시 엮음. 내용은 줄이지 않고 옮겼고, 번호는 정리 때 붙인 고유 번호이고(순서와 무관), 다른 스킬의 ISSUE 번호와 구분하려고 다른 스킬 것은 스킬 이름을 붙여 적었다.
 > 해결 과정의 날짜별 운영 기록(수업 흐름 만드는 순서 등)은 [WORKLOG.md](WORKLOG.md), 화면 기능·저장 위치는 [README.md](README.md).
 
+### ISSUE-067: 월별·주간 시간표가 안 맞아 보임 (2026-12-28)
+- **상태**: 🟢 ① 시간표 맞추기 해결 / 🔵 ② 교시 과목 바꾸기·맞바꾸기는 만드는 중 — 신고 `20261228-142628-report`·제안 `20261228-142719-idea`
+- **증상**: 월별 칸이 앞 두 교시만 보여 주고(`items.slice(0, 2)`), 12/27 이전은 차시가 없는 교시(체육·자율·동아리·진로·전담)가 비어 월별·주간·나이스가 서로 달라 보였다.
+- **원인**: '이 날 이 교시는 무슨 과목'이라는 시간표가 따로 없고 진도 차시의 날짜·교시만 썼다. 저장된 값이 서로 달랐던 날은 없었다.
+- **해결**: 새 `timetable.py` 가 빈 교시만 `진도표 → 바꾼 기록 → 계획 파일 → 나이스(저장본)` 차례로 채운다. 하루(`state()`)와 주간·월별(`schedule_range`)이 같은 함수를 쓴다. 월별 칸은 모든 교시를 보여 주고, 나이스와 과목이 다르면 회색 글 `나이스 도덕` 이 붙는다. 아래에 `나이스 시간표 12/17 기준`.
+- **남은 것**: ② 첫 판은 같은 주 맞바꾸기에서 사이에 같은 과목이 있으면 차시 순서가 뒤집혀 합치지 않았다.
+- **관련 파일**: `timetable.py`, `term_replan.py`, `workspace_schedule.py`, `assistant_server.py`, `web/workspace.js`, `tests/test_timetable.py`
+- → 노하우: `KNOWHOW.md` §1
+
 ### ISSUE-066: Linux에서 지정한 부모 프로세스 감시가 즉시 끝남 (2026-12-27)
 - **상태**: 🟢 코드 해결 (2026-12-27) — Windows 전체 시험 1127 통과. GitHub Linux 재시험은 아직 못 함.
 - **종류**: POSIX 프로세스 감시
@@ -79,13 +88,19 @@
 - → 노하우: `KNOWHOW.md`
 
 ### ISSUE-063: 양쪽 Shift 를 눌러도 단축키 목록이 안 뜸 (2026-12-26, 교사 "시프트 두개 눌렀는데 단축키 설명 안뜨는데")
-- **상태**: ✅ 고침 — 진짜 키 신호 4/4, 선생님 키보드에서도 뜸(12-26 "이제 뜬다")
+- **상태**: 🟡 다시 남(학교 PC) — 까닭 모름(선생님 사용 중이라 진짜 키 시험 못 함). 이어 누름 완화·Shift 신호 기록·`shift_real_keys.py` 신호 확인 추가.
 - **종류**: 가짜 시험만 통과
 - **증상**: 새 판 서버·새 화면인데도 목록이 안 뜸. 오류도 없음. 안 보이는 크롬의 시험은 줄곧 통과.
-- **원인**: 윈도우는 한쪽 Shift 를 누른 채 다른 쪽을 누르면 `keydown` 을 `repeat: true` 로 준다(왼쪽·오른쪽을 같은 키로 셈). `keys.js` 가 `!e.repeat` 로 걸러 **진짜 키보드에서는 처음부터 한 번도 안 열렸다**. Playwright 의 가짜 키는 `repeat: false` 라 못 잡았다. ISSUE-061 에서 '옛 서버 탓(404)'이라 한 것도 맞지만 그것만 고쳐서는 안 됐다.
-- **해결**: `!e.repeat` 를 뺌(하나만 꾹 누르면 여전히 안 열림). Shift 없이 다른 키가 오면 남은 Shift 기억을 비움.
-- **시험**: `checks/shift_real_keys.py`(새로 만듦, `SendInput` 으로 진짜 키) 4/4, `feedback_click` 15/15, `tests/test_feedback_ui.js` 13개(새 시험은 옛 코드에서 실패함을 확인).
-- **관련 파일**: `web/keys.js`, `checks/shift_real_keys.py`, `tests/test_feedback_ui.js`
+- **원인(12-26 집 PC)**: 윈도우는 한쪽 Shift 를 누른 채 다른 쪽을 누르면 `keydown` 을 `repeat: true` 로 준다(왼쪽·오른쪽을 같은 키로 셈). `keys.js` 가 `!e.repeat` 로 걸러 **진짜 키보드에서는 처음부터 한 번도 안 열렸다**. Playwright 의 가짜 키는 `repeat: false` 라 못 잡았다. ISSUE-061 에서 '옛 서버 탓(404)'이라 한 것도 맞지만 그것만 고쳐서는 안 됐다.
+- **해결(12-26)**: `!e.repeat` 를 뺌(하나만 꾹 누르면 여전히 안 열림). Shift 없이 다른 키가 오면 남은 Shift 기억을 비움.
+- **다시 남(2026-12-28 13:53, 학교 PC DESKTOP-75CHOPF, 신고 `20261228-135358-report`)**: "시프트 2개로 단축키 하는게 안먹는다." `/keys.js` 는 저장소와 같고 `no-store` 인데 실제 창(9233 포트)에서 `#keyMenu` 가 한 번도 만들어지지 않음. 학교 PC 에서 `checks/shift_real_keys.py` 를 돌렸을 때 페이지가 받은 신호가 `[]` 인데도 한쪽만 누른 두 경우가 '✔'로 통과해 버려 믿을 수 없었다. **재발 까닭 모름** — 선생님 사용 중(유휴 시간 3분 미만)이라 진짜 키 시험은 못 함.
+- **고친 것(2026-12-28)**:
+  - `checks/shift_real_keys.py`: 먼저 글자 키(`A`) 신호가 들어오는지 확인, 신호가 안 들어오거나 0개이거나 창이 맨 앞이 아니면 '시험 못 함'(종료 코드 2). 받은 신호(`code`·`location`·`repeat`·`blur`)를 함께 출력하고 이어 누름 2건도 추가(6건).
+  - `web/keys.js`: 겹쳐 누름에 더해 서로 다른 쪽 Shift 를 0.6초 안에 이어서 눌러도 열림(사이에 다른 키·`blur` 가 오면 취소, 같은 쪽 두 번·꾹 누름은 계속 안 열림). `e.code` 가 비면 `e.location`(1/2) 사용. 최근 Shift·`blur` 신호만 최대 12개(`down`/`up`·`L`/`R`/`?`·`repeat`·간격 ms·`blur`, 글자 키 제외)와 목록 열림 여부(`key_menu_opened`)를 기억.
+  - `web/feedback.js`·`feedback.py`: `clean_client` 허용 목록에 `key_menu_opened`·`shift_log` 를 좁게 검사해 저장(추가 칸·글자 키 버림).
+  - **추가(2026-12-28)**: `web/feedback.js` 는 창을 여는 순간(`fbOpen`)의 `getKeyDebug()` 를 붙잡아 전송(실패 재시도 유지, 성공·닫기 뒤 다음 신고 때 새로 붙잡음), `web/keys.js` `pushLog` 는 바로 앞이 같은 쪽 `down`·`repeat: true` 면 새로 쌓지 않음(다른 쪽 `repeat: true` 는 남김).
+- **시험(2026-12-28)**: 새 시험(`test_feedback_ui.js`·`test_feedback.py`)이 옛 코드에서 실패함을 먼저 확인. 수정 뒤 JS 시험 20개 모두 통과(`test_feedback_ui.js` 22개), `pytest tests -q` 1133 passed·3 xfailed, `keys.js → feedback.js → clean_client` 넘김 확인 통과. `checks/feedback_click.py` 는 이 PC 크롬 오류(`DevTools remote debugging requires a non-default data directory`)로 못 돌림. `checks/shift_real_keys.py` 는 선생님 사용 중이라 못 돌림.
+- **관련 파일**: `web/keys.js`, `web/feedback.js`, `feedback.py`, `checks/shift_real_keys.py`, `tests/test_feedback_ui.js`, `tests/test_feedback.py`
 - → 노하우: `KNOWHOW.md`
 
 ### ISSUE-062: 화면을 선생님 취향에 맞추기 (2026-12-26, 교사 "크롬프로필과 작업하며 내 취향이 드러났을 것 같으니 반영되서 고쳐지면 좋겠고")

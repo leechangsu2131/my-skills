@@ -1050,8 +1050,8 @@ def cmd_finish(args: list[str]) -> None:
             if card.get("pause"):
                 sys.exit(f"{card.get('name')} 은 사용량 대기({card.get('pause')}) — 같은 그룹의 다른 작업자를 --worker 로")
             dp = fm.drafts_path()
-            dp.write_text((dp.read_text(encoding="utf-8") if dp.is_file() else fm.DRAFTS_HEAD)
-                          + merge_draft(card, iid, mr["sha"], detail, mr["title"]), encoding="utf-8")
+            extra = merge_draft(card, iid, mr["sha"], detail, mr["title"])
+            fm.update_drafts(lambda cur: (cur or fm.DRAFTS_HEAD) + extra, dp)
             fm.cmd_send([str(card.get("name"))])
             print("합쳐지길 기다림(최대 20분)…", flush=True)
             mr = wait_merged(kind, path, iid, 20)

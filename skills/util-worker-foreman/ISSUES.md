@@ -5,13 +5,6 @@
 > 이 파일은 **일기**(경위)다. 다음에 바로 쓸 요령은 `SKILL.md` '## 고칠 때'(15줄 넘으면 `KNOWHOW.md`)로 옮긴다.
 
 ## 🔵 진행 중
-### ISSUE-075: 작업반장이 맡긴 끝난 일을 총괄이 적기 (2026-12-29)
-- **상태**: 총괄 1차 수정·재시험 중. (implementation complete; some direct-output/integration checks remain)
-- **고친 것**: `done` 안내와 `--force` 사용법, 이어받기 확인 시 앞 계정 기록, `brief`·`chat`의 매니저 카드 기반 미기록 표시. `task_ids`는 origin/main 구현으로 복구했고 닫힘 번호는 `closed_work.last_work`·`task_ref`를 직접 쓴다. 별도 `work_done.json`을 제거했다.
-- **매니저**: 카드에 `work_no`·`work_closed`를 `message_version` 캐시로 보낸다. `work_done --only`는 카드 이름·worker_names·SID·SID 앞부분을 풀고 없는 이름을 알린다. 결과 이름은 카드 이름과 같다.
-- **확인 신호**: send/chat/brief/settle_waiting의 직접 출력을 대조한다. 실패·`--dry-run`은 안내하지 않는다. 이어받기 성공만 앞 계정을 한 번 기록한다. 옮은 매니저는 카드 필드가 없어 조용히 건너뛴다.
-- **시험**: foreman/handoff/job_steps: 194 passed, 1 known failure. closed_work: 36 passed. Manager bundle: 170 passed. chrome_profiles_ui: 157 passed. stuck_wiring then auto_resume_manager exits `3221226505` after 24 dots; reverse order passed 49. Direct output: send success/failure, chat and brief checked; settle_waiting handover auto-record output not checked. Live state: 47 cards, fields absent, expected brief count 0.
-- → 노하우: util-chrome-profiles `KNOWHOW.md`의 실제 모양 계정 대역 항목
 
 ### ISSUE-074: `send 170` 은 못 찾고, `drafts --new` 는 안 보낸 초안을 덮어씀 (2026-12-28)
 - **상태**: 🟡 남음(도구 고침은 코덱스 몫)
@@ -281,6 +274,15 @@
 - → 노하우: `KNOWHOW.md` §2 표('`send` 가 할 일 없는 글로 거절' 줄)
 
 ## 🟢 해결됨
+
+### ISSUE-075: 작업반장이 맡긴 끝난 일을 총괄이 적기 (2026-12-29)
+- **상태**: 🟢 해결 (2026-12-29)
+- **고친 것**: 이어받기를 맡길 때 앞 계정 번호를 함께 보내고, 이어받은 계정이 카드에서 확인되지 않으면 매니저에 물어 가린다. 까닭은 `164 이 이어받음`처럼 새 계정 이름으로 기록한다. `send`·`settle_waiting`에서 이어받기 기록을 확인하고, 실패·시험 전용 실행은 적지 않는다.
+- **끝난 일 표시**: `brief`와 `chat`에서 매니저 카드의 끝난 일 번호를 읽어 기록이 빠진 일을 표시한다. 기록은 `closed_work` 자료를 쓰며 따로 중복 자료를 만들지 않는다. 매니저 카드는 `work_no`·`work_closed`를 전하고, `work_done --only`는 카드 이름·별칭·SID를 찾아 없는 이름을 알린다.
+- **시험**: 작업반장 전체 223개 중 222개 통과. `test_worker_reply_uses_real_who_text_and_message_time` 1개 실패는 `origin/main`에서도 같은 `task_branches` 대역 오류. Chrome 전체 여섯 묶음은 각각 266·350·302·335·358·299개 통과, 여섯째 묶음의 웹 차단 시험 1개 실패는 `origin/main`에서도 같음. `test_chrome_profiles_ui.py` 157개 통과. `QT_QPA_PLATFORM=offscreen`으로 실행.
+- **실제 자료 확인**: `brief`에서 빠진 끝난 일 86개가 1개(167 T203)로 줄었다. 카드 47장을 읽는 데 처음 71ms, 다음부터 16ms 걸렸다.
+- **남은 것**: 없음. 위 두 시험 실패는 기준 가지에서도 재현되는 기존 실패다.
+- → 노하우: util-chrome-profiles `KNOWHOW.md`의 계정 대역 항목
 
 - **총괄 보탬(12-15)**: 선생님 "무조건은 아니다" — 노는 작업자 경고는 보고에 「쉬게 둠: 이름 — 까닭」이 있는 사람은 뺌. `idle_section` 이 대기 없을 때 "그대로 둠" 이라 안내하던 것을 "적절한 제안을 대기로 올리거나 쉬게 둠 까닭" 으로 바꾸고, 올릴 만한 제안 3개를 보임(작전판 12-15: 작업반장이 화면·문서 제안을 대기로 올림, HomePage WORKER_GUIDE 5f76244). `no_ask` 에 해라·하자·진행해 따위 반말 지시도 넣음. 실제 07:10 보고 점검에서 07:15 글이 ⚠ 로 잡힘 확인.
 ### ISSUE-042: `drafts --help` 가 초안 파일을 수정함 (2026-12-13, ChatGPT 데스크톱 작업반장 바퀴)

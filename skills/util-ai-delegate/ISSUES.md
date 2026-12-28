@@ -4,6 +4,15 @@
 
 ## 🔵 진행 중
 
+### ISSUE-124: 총괄의 직접 코드 수정을 세션별로 알림 (2026-12-28, 교사 승인)
+- **상태**: 해결
+- **증상**: Claude Code 총괄이 코드 변경을 도구로 직접 작성해 맡은 일을 처리하는 경우가 있었고, Edit·Write 외에 Bash heredoc과 Python 파일 쓰기도 사용되어 별도 집계가 필요했다.
+- **해결**: 성공한 PostToolUse 입력의 변경 줄을 세고 20줄 초과 시, 이후 100줄마다 총괄에게 추가 문맥으로 알린다. 하위 에이전트 입력과 저장소 밖, 비코드 파일은 제외한다. 오류는 조용히 무시한다.
+- **시험**: `C:/Python313/python.exe -m unittest -v test_direct_work_hook.py` — 14개 통과.
+- → 노하우: `SKILL.md` §총괄의 직접 코드 수정 알림.
+- **관련 파일**: `direct_work_hook.py`, `test_direct_work_hook.py`, `SKILL.md`.
+
+
 ### ISSUE-123: 네이버 계정이 잠김 — 자동 로그인 횟수를 묶고 IMAP 접속은 끔 (2026-12-25, 교사 "이런일이 다시 안생기게 해야겠다")
 - **상태**: 🟡 고침(시험만) — 다음에 네이버 메일 코드가 필요한 `relogin` 때 자동 로그인이 한 번에 되고 중앙 `.env` 옆 `naver_login\<아이디>.json` 에 남는지 확인
 - **본 것**: 12-25 03:38 `relogin codex lee2131m` 이 네이버에 자동 로그인하자마자 `nid.naver.com/user2/help/idSafetyRelease` '회원님의 아이디를 보호하고 있습니다'(ISSUE-119). 휴대전화 확인과 비밀번호 바꾸기로 풂.

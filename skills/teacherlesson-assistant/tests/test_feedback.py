@@ -128,6 +128,31 @@ def test_clean_client_rejects_bad_shift_log_and_strips_extra_keys():
     assert "학생" not in json.dumps(out, ensure_ascii=False)
 
 
+def test_clean_client_keeps_code_and_location_only_for_unknown_shift():
+    out = feedback.clean_client({
+        "shift_log": [
+            {"t": "down", "side": "?", "repeat": True, "gap": 314, "code": "", "location": 0, "key": "비밀"},
+            {"t": "up", "side": "?", "repeat": False, "gap": 10, "code": "Unidentified", "location": 3},
+            {"t": "down", "side": "?", "repeat": False, "gap": 24, "code": "X" * 50, "location": 9},
+            {"t": "down", "side": "?", "repeat": False, "gap": 5, "code": "학생A 비밀", "location": 10},
+            {"t": "up", "side": "?", "repeat": False, "gap": 5, "code": "Shift\nBad", "location": True},
+            {"t": "down", "side": "L", "repeat": False, "gap": 0, "code": "ShiftLeft", "location": 1},
+            {"t": "blur", "gap": 12, "code": "BlurCode", "location": 0},
+        ],
+    })
+    assert out["shift_log"] == [
+        {"t": "down", "side": "?", "repeat": True, "gap": 314, "code": "", "location": 0},
+        {"t": "up", "side": "?", "repeat": False, "gap": 10, "code": "Unidentified", "location": 3},
+        {"t": "down", "side": "?", "repeat": False, "gap": 24, "code": "X" * 32, "location": 9},
+        {"t": "down", "side": "?", "repeat": False, "gap": 5},
+        {"t": "up", "side": "?", "repeat": False, "gap": 5},
+        {"t": "down", "side": "L", "repeat": False, "gap": 0},
+        {"t": "blur", "gap": 12},
+    ]
+    assert "비밀" not in json.dumps(out, ensure_ascii=False)
+    assert "학생" not in json.dumps(out, ensure_ascii=False)
+
+
 def test_errors_file_lists_server_and_page_errors(tmp_path):
     log = feedback.ErrorLog()
     log.add("POST /api/session → 400", "세션이 잘못됐어요", now=NOW - timedelta(minutes=5))

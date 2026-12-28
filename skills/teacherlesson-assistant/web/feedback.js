@@ -5,8 +5,10 @@ const FB_MAX_ERRORS = 20;
 const FB_MAX_ERR_LEN = 300;
 const FB_MAX_SHIFT_LOG = 12;
 const FB_MAX_SHIFT_GAP_MS = 3600000;
+const FB_MAX_SHIFT_CODE_LEN = 32;
+const FB_SHIFT_CODE_RE = /^[A-Za-z0-9_:-]*$/;
 
-// Shift 기록에서 허용된 값만 골라 담는다(글자 키·추가 칸은 버림)
+// Shift 기록에서 허용된 값만 골라 담는다(글자 키·추가 칸은 버림, code·location 은 쪽 모름만)
 function fbCleanShiftLog(list) {
   if (!Array.isArray(list)) return null;
   const out = [];
@@ -16,7 +18,15 @@ function fbCleanShiftLog(list) {
     if (!Number.isInteger(gap) || gap < 0 || gap > FB_MAX_SHIFT_GAP_MS) continue;
     if (ev.t === 'blur') out.push({ t: 'blur', gap });
     else if ((ev.t === 'down' || ev.t === 'up') && (ev.side === 'L' || ev.side === 'R' || ev.side === '?') && typeof ev.repeat === 'boolean') {
-      out.push({ t: ev.t, side: ev.side, repeat: ev.repeat, gap });
+      const cleaned = { t: ev.t, side: ev.side, repeat: ev.repeat, gap };
+      if (ev.side === '?') {
+        if (typeof ev.code === 'string') {
+          const code = Array.from(ev.code.replace(/[\x00-\x1f\x7f]/g, '').trim()).slice(0, FB_MAX_SHIFT_CODE_LEN).join('');
+          if (FB_SHIFT_CODE_RE.test(code)) cleaned.code = code;
+        }
+        if (Number.isInteger(ev.location) && ev.location >= 0 && ev.location <= 9) cleaned.location = ev.location;
+      }
+      out.push(cleaned);
     }
   }
   return out;

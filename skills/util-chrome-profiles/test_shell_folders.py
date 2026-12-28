@@ -111,6 +111,71 @@ def test_missing_folder_keeps_other_pc_path(qapp, pc, tmp_path, monkeypatch):  #
         mgr.close()
 
 
+def test_editor_local_mapping_edge_cases(qapp, pc, tmp_path, monkeypatch):  # noqa: F811
+    _home, repos = pc
+    (repos / "r1").mkdir()
+    (repos / "r2").mkdir()
+    (repos / "r3").mkdir()
+    other_a = "C:/Users/other-pc/Documents/GitHub/only-other-a"
+    other_b = "C:/Users/other-pc/Documents/GitHub/only-other-b"
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(mgr, "unregister_hotkeys", lambda: None)
+        monkeypatch.setattr(mgr, "register_hotkeys", lambda: None)
+        signals = []
+        monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **kw: signals.append((issue, text)))
+
+        # 1) 빈 줄이 앞에 있어도 없던 칸을 고치면 번호가 안 어긋나고 표에만 저장
+        mgr.cfg["shell_folders"] = ["", other_a, "my-skills"]
+        ed = cp.ShellFolderEditor(list(mgr.cfg["shell_folders"]), {})
+        ed.rows[1]["edit"].setText("HomePage")
+        assert mgr.save_shell_folders(ed) == []
+        assert mgr.cfg["shell_folders"] == [other_a, "my-skills"]
+        assert json.loads(cp.SHELL_FOLDERS_HERE.read_text(encoding="utf-8")) == {other_a: str(repos / "HomePage")}
+        assert [s for s in signals if s[0] == 283] == [(283, "이 PC 폴더 따로 저장")]
+
+        # 2) 창을 다시 열면 이 PC 폴더가 보이고, 안 고치고 저장하면 쓰기·확인 신호 없음
+        signals.clear()
+        mtime_before = cp.SHELL_FOLDERS_HERE.stat().st_mtime_ns
+        wrote = []
+        orig_atomic = cp.write_json_atomic
+        monkeypatch.setattr(cp, "write_json_atomic", lambda p, d: (wrote.append(p), orig_atomic(p, d)))
+        ed = cp.ShellFolderEditor(list(mgr.cfg["shell_folders"]), mgr.cfg["hotkeys"])
+        assert ed.rows[0]["edit"].text() == "HomePage"
+        assert mgr.save_shell_folders(ed) == []
+        assert mgr.cfg["shell_folders"] == [other_a, "my-skills"]
+        assert wrote == [] and [s for s in signals if s[0] == 283] == []
+        assert cp.SHELL_FOLDERS_HERE.stat().st_mtime_ns == mtime_before
+
+        # 3) 이미 표에 있는 칸을 다시 고치면 공용은 그대로, 표만 바뀜
+        ed.rows[0]["edit"].setText("r1")
+        assert mgr.save_shell_folders(ed) == []
+        assert mgr.cfg["shell_folders"] == [other_a, "my-skills"]
+        assert json.loads(cp.SHELL_FOLDERS_HERE.read_text(encoding="utf-8")) == {other_a: str(repos / "r1")}
+        assert wrote == [cp.SHELL_FOLDERS_HERE] and [s for s in signals if s[0] == 283] == [(283, "이 PC 폴더 따로 저장")]
+
+        # 4) 한 줄을 빼면서 없던 칸 고침 → 공용의 다른 PC 주소는 그대로
+        signals.clear()
+        mgr.cfg["shell_folders"] = ["my-skills", other_b, "HomePage"]
+        ed = cp.ShellFolderEditor(list(mgr.cfg["shell_folders"]), mgr.cfg["hotkeys"])
+        ed.remove_row(ed.rows[0])
+        ed.rows[0]["edit"].setText("r2")
+        assert mgr.save_shell_folders(ed) == []
+        assert mgr.cfg["shell_folders"] == [other_b, "HomePage"]
+        assert json.loads(cp.SHELL_FOLDERS_HERE.read_text(encoding="utf-8"))[other_b] == str(repos / "r2")
+
+        # 5) 한 줄을 더하면서 없던 칸 고침 → 공용의 다른 PC 주소는 그대로
+        mgr.cfg["shell_folders"] = [other_a, "my-skills"]
+        ed = cp.ShellFolderEditor(list(mgr.cfg["shell_folders"]), mgr.cfg["hotkeys"])
+        ed.rows[0]["edit"].setText("r3")
+        ed.add_row("HomePage")
+        assert mgr.save_shell_folders(ed) == []
+        assert mgr.cfg["shell_folders"] == [other_a, "my-skills", "HomePage"]
+        assert json.loads(cp.SHELL_FOLDERS_HERE.read_text(encoding="utf-8"))[other_a] == str(repos / "r3")
+    finally:
+        mgr.close()
+
+
 def test_sheet_shows_folder_names_only_for_set_ones():
     lines = sb.hotkey_sheet_lines(cp.DEFAULT_HOTKEYS, ["C:/Users/lee21/GitHub/my-skills", "", "HomePage;x"])
     assert "Ctrl+Alt+1  명령 창: my-skills" in lines and "Ctrl+Alt+3  명령 창: HomePage" in lines

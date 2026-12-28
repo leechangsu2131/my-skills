@@ -13,12 +13,20 @@ const vm = require('node:vm');
 const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'extension', 'session-keeper.js'), 'utf8');
 
 function screen(hostname = 'gbe.neis.go.kr') {
-  const page = { texts: [], timers: [], clicks: 0, now: new Date(2026, 10, 28, 4, 0).getTime(), button: true };
+  const page = { texts: [], timers: [], clicks: 0, events: [], now: new Date(2026, 10, 28, 4, 0).getTime(), button: true };
   let badge = null;
   let tick = null;
   let stopped = false;
   const listeners = [];
-  const button = { tagName: 'BUTTON', textContent: hostname === 'klef.gbe.kr' ? '연장' : '세션시간', offsetParent: {}, getAttribute: () => null, click: () => { page.clicks++; } };
+  const button = {
+    tagName: hostname === 'klef.gbe.kr' ? 'DIV' : 'BUTTON',
+    textContent: hostname === 'klef.gbe.kr' ? '연장' : '세션시간',
+    offsetParent: {},
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 254, top: 41, width: 26, height: 16 }),
+    dispatchEvent: evt => { page.events.push(evt); return true; },
+    click: () => { page.clicks++; },
+  };
   const document = {
     createElement: () => ({ style: {}, textContent: '', getAttribute: () => null, addEventListener(_, fn) { this.press = fn; } }),
     documentElement: { appendChild: el => { badge = el; } },
@@ -43,8 +51,11 @@ function screen(hostname = 'gbe.neis.go.kr') {
   class FakeDate extends Date {
     static now() { return page.now; }
   }
+  class FakeMouseEvent {
+    constructor(type, init = {}) { Object.assign(this, { type }, init); }
+  }
   vm.runInNewContext(SOURCE, {
-    document, chrome, window, Date: FakeDate,
+    document, chrome, window, Date: FakeDate, MouseEvent: FakeMouseEvent,
     location: { hostname },
     getComputedStyle: element => element.computedStyle || { display: 'block', visibility: 'visible', opacity: '1' },
     setInterval: fn => { tick = fn; return 1; },
@@ -166,4 +177,28 @@ test('K-에듀파인 숨은 빈 타이머 요소를 제외하고 보이는 남�
   s.after(15, []);
   assert.match(s.badge(), /^🟢 K-에듀파인 지켜보는 중/);
   assert.equal(s.page.clicks, 0);
+  assert.equal(s.page.events.length, 0);
+});
+
+test('K-에듀파인 연장 단추는 Nexacro 용 mousedown+mouseup 으로 누르고 el.click() 은 쓰지 않음', () => {
+  const s = screen('klef.gbe.kr');
+  s.page.timers = [{ textContent: '4:50', offsetParent: {}, getClientRects: () => [{}] }];
+  s.after(15, []);
+  assert.equal(s.page.clicks, 0);
+  assert.equal(s.page.events.length, 2);
+  assert.equal(s.page.events[0].type, 'mousedown');
+  assert.equal(s.page.events[0].button, 0);
+  assert.equal(s.page.events[0].buttons, 1);
+  assert.equal(s.page.events[0].bubbles, true);
+  assert.equal(s.page.events[0].clientX, 267);
+  assert.equal(s.page.events[0].clientY, 49);
+  assert.equal(s.page.events[1].type, 'mouseup');
+  assert.equal(s.page.events[1].button, 0);
+  assert.equal(s.page.events[1].buttons, 0);
+  assert.equal(s.page.events[1].bubbles, true);
+  assert.match(s.badge(), /연장 눌렀어요/);
+  s.page.timers = [{ textContent: '30:00', offsetParent: {}, getClientRects: () => [{}] }];
+  s.after(15, []);
+  assert.match(s.badge(), /^🟢 K-에듀파인 지켜보는 중 · 마지막 연장 \d\d:\d\d$/);
+  assert.equal(s.page.events.length, 2);
 });

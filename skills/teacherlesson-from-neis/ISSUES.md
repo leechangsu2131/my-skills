@@ -6,31 +6,13 @@
 
 ## 🔵 진행 중
 
-### ISSUE-015: 확장이 켜져 있는 동안 지비톡 쪽지 빠른 저장도 켜기 (2026-12-10)
-- **상태**: 🔵 진행 중 — 코드·등록·Chrome 흉내 시험 끝. 남은 것: 교사가 9222 크롬에서 확장 새로고침 후 실제로 켜지는지 확인, 학교 PC 등록
-- **요청**: "확장프로그램 스킬 켜져있는동안(teacherlesson-from-neis)되는건 어렵나"(교사). 지비톡 빠른 저장(admin-gbetalk ISSUE-QS1)을 수업 비서 bat 에 이어 이 확장과도 함께 켜기.
-- **해결/조치**: v1.7.8 — `nativeMessaging` 권한, `background.js` 맨 아래 `startQuickSave()`(`onStartup`·`onInstalled`·서비스 워커 깰 때 `chrome.runtime.connectNative("kr.myskills.gbetalk_quicksave")`). 등록이 없으면 `onDisconnect` 의 lastError 만 읽고 끝. PC 쪽 입구는 `admin-gbetalk/quick_save_host.bat` → `quick_save.py --native-host`(꺼져 있으면 분리해서 켜고 연결이 끊길 때까지 대기). JS 시험 74개 통과.
-- **알아낸 것**: 교사 PC 에서 이 확장은 9222 크롬 프로필 `%LOCALAPPDATA%\my-skills\chrome-9222\Default` 에 저장소 폴더 그대로 '압축해제' 설치(ID `ailcpdph…`). 압축해제 ID = 확장 폴더 절대 경로(UTF-16LE, 드라이브 대문자) SHA-256 앞 32자리를 a~p 로 — 실제 ID 와 일치 확인. `key` 로 ID 를 고정하면 `storage.local`(결재선 등)이 새 ID 로 갈라지므로 쓰지 않음.
-- → 노하우: `SKILL.md` `## 고칠 때 확인할 곳`(key 금지), `../admin-gbetalk/SKILL.md` `## 고칠 때`(네이티브 메시징)
-- **관련 파일**: `extension/manifest.json`, `extension/background.js`, `../admin-gbetalk/quick_save.py`, `../admin-gbetalk/quick_save_host.bat`
-
-### ISSUE-014: 오늘 신청 현황을 출결부보다 먼저 보여 주기 (2026-12-08)
-- **상태**: 🟡 코드 반영. 활성 패널은 직접 갱신해 표시 확인. 최신 NEIS 재조회는 이 자동화 세션에서 완료되지 않아 저장자료 갱신 확인 필요.
-- **노하우**: → [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §8
-- **원인**: 기존 오늘 현황은 학기말에 담임이 신청서를 확인한 뒤 입력하는 출결부 요약(`결석자및개인별출결현황`)을 읽었다. 신청은 있지만 출결부 기록 전인 날에는 0건이 정상일 수 있다.
-- **조치**: 학생 현황 맨 위에 오늘 날짜와 기간이 겹치는 결석신고·체험학습 신청, 오늘 발생한 지각·조퇴 신고를 모아 표시한다. 처리 상태와 결재 상태도 함께 보인다. 출결부 기록은 아래 별도 구역에 둔다.
-- **NEIS 데이터 확인**: 지각·조퇴 메뉴 `AMEDS40562`, 화면 `edu/sa/eds/eaa/ae/eds_eaaae06_m01`, 조회 `/eds_eaa_ae06_002.do`, 목록 `dsStdntListForLrly`; 날짜 `ocrnYmd`, 종류 `latenLrlyDclrScNm`, 처리 `eduActPrcsStsNm`, 결재 `atrzStsNm`. 요청/상신 등 NEIS 데이터 변경 동작은 실행하지 않았다.
-- **실측**: 저장 캐시에서 이름을 출력하지 않고 건수·날짜만 확인했다. 12월 8일 캐시에는 오늘 날짜와 겹치는 체험학습 신청 1건이 있었고, 결석신고서는 오늘보다 앞선 날짜의 4건이었다. 이전 콘텐츠 패널에는 신청 현황 구역이 없었다. 패널을 제거하고 새 `content.js`를 주입해 NEIS 화면 새로고침 없이 오늘 현황 맨 위에 1건을 표시했고, 기간·처리·결재 상태 표시를 확인했다.
-- **갱신 시도**: 현재 연결 세션에서 오늘 학생 현황 조회를 다시 실행했으나 완료 응답 없이 대기해 새 저장자료는 확인하지 못했다. NEIS 출결부 입력이나 신청 접수·상신은 하지 않았다.
-- **확인 필요**: 교사가 실제 확장 팝업에서 **오늘 학생 현황 조회**를 눌러 완료되는지, 오늘 날짜의 접수대기·상신진행 중인 결석/지각·조퇴/체험학습 신청이 같은 구역에 보이는지 확인한다. 실패하면 팝업에 표시된 조회 오류를 기준으로 조회 경로를 고친다.
-- **관련 파일**: `extension/popup.js`, `extension/background.js`, `extension/content.js`, `extension/viewer.js`, `docs/student-status.md`
-
 ### ISSUE-013: 로그인 공지 팝업의 일주일 숨김 선택 (2026-12-03)
 - **상태**: 🔵 진행 중 — NEIS·경북 업무포털·K-에듀파인에서 공지 팝업의 `1주일 보지 않기`만 자동 선택하도록 추가함. 실제 공지 팝업이 나타나는 교사 PC에서 확인 필요
 - **노하우**: → [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §5
 - **요청**: 로그인 뒤 여러 알림 팝업이 반복해서 뜨므로 `1주일 보지 않기` 선택지를 자동으로 눌러 달라. NEIS와 업무포털 팝업도 포함.
 - **조치**: 세 사이트와 일치하는 프레임에서 공지·알림 팝업 안의 정확한 `1주일 보지 않기`/`일주일 보지 않기` 버튼만 찾는다. 보이지 않거나 비활성, 같은 팝업에 후보가 여러 개면 누르지 않는다. 일반 `확인`·상신·저장 버튼은 건드리지 않는다. 화면 변화는 최대 5분 감시한다.
 - **시험**: `node --test tests/initial_notice_dismisser.test.js` 가짜 화면 5개 통과. 실제 사이트 팝업의 문구·DOM과 일주일 저장 동작은 아직 확인하지 않음.
+- **2026-12-28 확인**: 이미 로그인된 화면이라 지금은 못 봄(따로 남는 기록 없음). 평소 로그인 직후 공지가 '1주일 보지 않기'로 저절로 닫히는지로 확인.
 - **관련 파일**: `extension/initial-notice-dismisser.js`, `extension/manifest.json`, `tests/initial_notice_dismisser.test.js`, `SKILL.md`
 
 ### ISSUE-006: 저장 결재선 역할·순번 검증 강화 (2026-11-25)
@@ -40,7 +22,8 @@
 - **확인**: `admin-neis-bot/ISSUES.md`의 검증된 흐름은 결재자 지정 창에서 구분을 먼저 고르고 `selectRows([행])`와 `btn1.click()`으로 한 명씩 넣은 뒤 `atrzScNm` 및 순서를 확인하는 방식이다.
 - **조치**: `absence-workflow.js`에서 선택 목록과 저장 후 기안창 모두 결재자 이름·`atrzScNm`·`atrzSeqSn`을 검증한다. 한 사람 추가 후 결과가 즉시 보이지 않으면 제한 시간 동안 읽기만 재시도하고, 추가 버튼이나 더블클릭은 반복하지 않는다.
 - **확인 결과**: 로그인된 Chrome의 기존 기안 초안에서 저장 결재자 두 명을 역할 `결재`, 순번 1·2로 결재자지정 창에 추가하고 `btn4`로 저장했다. 기안창 데이터셋에서 두 행과 역할·순번을 확인했으며 최종 `상신`은 누르지 않았다. 접수도 수행하지 않았다.
-- **다음 단계**: 확장 v1.7.2를 재로드한 뒤 교사가 선택한 미상신 건으로 추가·저장 결과를 확인한다. 최종 상신은 별도 사용자 확인 없이 자동 진행하지 않는다.
+- **2026-12-28 확인**: 학교 PC `chrome.storage.local`의 `teacherlessonNeisLastAbsenceAction`에 2026-12-28 14:07 KST `status: "complete"`, 접수 2건, 상신 2건, 오류 0건, 경고 1건(이름·문구 미출력)과 저장 결재선 3개 기록이 남아 있음. 실제 실행 자체는 됐으나 역할·순번 세부는 저장 값만으로 확인 불가 → 평소 쓰실 때 같은 기록과 기안창 결재선으로 확인.
+- **다음 단계**: 경고 1건 내용과 기안창 결재선 역할·순번 세부를 교사가 평소 확인한다. 최종 상신은 별도 사용자 확인 없이 자동 진행하지 않는다.
 - **관련 파일**: `extension/absence-workflow.js`, `SKILL.md`, `../admin-neis-bot/ISSUES.md`
 
 ### ISSUE-004: 확장 재로드 후 무효화된 콘텐츠 스크립트 (2026-11-19)
@@ -50,6 +33,7 @@
 - **원인**: 확장을 다시 불러왔지만 기존 NEIS 탭의 콘텐츠 스크립트가 이전 확장 컨텍스트로 남아 저장소/메시지 API를 호출했다.
 - **조치**: v1.5.0에서 확장 API 호출 오류를 잡고, 저장되지 않은 NEIS 입력 내용을 저장한 뒤 탭을 새로고침하라는 안내를 표시한다.
 - **추가 수정(2026-11-28, S8)**: 확장만 다시 불러오고 NEIS 탭은 그대로 둔 채 조회하면, 저장은 실패하는데 화면 쪽 스크립트가 '최신 주차' 답을 못 받아 **등록된 모든 주차를 대신 넘겨 조회**하고, 진행 문구가 새로고침 안내를 덮어 '자동 동기화 완료'로 보였다(가짜 화면으로 재현). 이제 끊긴 것을 알면 화면 쪽에 알려 주차 조회를 멈추고(이미 시작한 한 주까지만, 원래 주차로 복원) 안내 문구를 남긴다. 시험 `node --test tests/context_lost.test.js`.
+- **2026-12-28 확인**: 확장 재로드를 하지 않아 지금은 못 봄(따로 남는 기록 없음). 확장을 다시 불러온 뒤 옛 NEIS 탭 왼쪽 아래 표시가 `🔒 확장이 바뀌어 멈춤 · 새로 고침해 주세요`로 바뀌고, 조회 시 주차가 넘어가지 않는지로 확인.
 - **다음 단계(교사 PC)**: 확장 새로고침 후 ① 옛 NEIS 탭에서 조회하면 새로고침 안내가 남고 주차가 넘어가지 않는지 ② 탭을 새로고침하면 오류 없이 동기화되는지 확인한다.
 - **관련 파일**: `extension/content.js`, `extension/neis-reader.js`, `tests/context_lost.test.js`, `README.md`
 
@@ -104,7 +88,11 @@
   - K-에듀파인 `klef.gbe.kr`: `.sta_TF_TimeCount` 타이머 `58:04`와 `.btn_TF_Continue`의 `연장` 버튼을 확인.
   - 교사가 세 시스템 모두 세션이 1시간이고 연장 단추가 있다고 확인했다. 세션 5분 이하일 때만 누르며, 저장 설정과 상태 표시는 시스템별로 분리한다. 타이머가 안 보이거나 예상 버튼이 정확히 하나가 아니면 누르지 않는다.
 - **시험 고침(2026-12-03, S8)**: `tests/session_keeper_screen.test.js` 10개가 시스템별 설정(`location`·타이머/단추 선택자) 도입 뒤 가짜 화면이 옛 방식이라 모두 실패하던 것을 나이스 설정에 맞게 고침(소스는 그대로, 10개 통과). 나머지 Node 시험(context_lost·popup·session_keeper·viewer)도 통과.
-- **남은 일**: 확장을 다시 불러온 뒤 각 시스템에서 왼쪽 아래 표시·별도 켜기/끄기·5분 이전 무동작을 확인하고, 실제 연장 시점에 연장 시간이 한 시간으로 갱신되는지 교사 PC에서 확인한다. 이 변경에서는 실제 버튼을 누르지 않았다. 매니페스트 `version` 은 다른 작업자(content.js)와 겹치지 않게 올리지 않았다.
+- **남은 일**: v1.7.9 확장을 다시 불러오고 K-에듀파인 재로그인 뒤 5분 이하 연장·시간 갱신을 확인하고, NEIS 도 5분 이하 연장(`마지막 연장` 시각)과 각 시스템 별도 켜기/끄기를 확인한다.
+- **2026-12-28 학교 PC 실측 및 수정(v1.7.9)**:
+  - NEIS(`gbe.neis.go.kr/jsp/main.jsp`): `🟢 지켜보는 중`, 타이머 `59분 49초`, 단추 `[aria-label="세션시간"]` 1개(`DIV#uuid-7m.body` 에 `click` 리스너 있음). 아직 `마지막 연장` 기록 없음.
+  - 업무포털(`gbe.eduptl.kr/bpm_man_mn00_001.do`): **`🟢 업무포털 지켜보는 중 · 마지막 연장 14:06`** — 실제 자동 연장 성공 확인!
+  - K-에듀파인(`klef.gbe.kr/keris_ui/main.do`): **`🟡 K-에듀파인 눌렀는데 안 늘어남`**, 타이머 `0:00`, 알림 `KAA0028`("사용시간이 종료되었습니다."). 원인: Nexacro `BODY#mainframe.MainFrame`에는 `click` 리스너가 없고 `mousedown` → (`window`) `mouseup` 만 처리(`_syshandler_onmousedown`/`_syshandler_lock_onmouseup`, `isTrusted` 검사 없음). 기존 `el.click()` 이 무시돼 3번 눌러도 연장되지 않았음 → `session-keeper.js` 에서 `clickMode: 'mouse'` 인 K-에듀파인은 버튼 가운데 좌표로 `mousedown`+`mouseup`(`bubbles: true, button: 0`) 을 보내도록 수정(`clickExtendButton`), `manifest.json` 1.7.9. (참고: `TopFrame_ontimer` 가 정확히 5분일 때 `KAA0030` 안내창도 띄움.)
 - 참고: 예람쌤 RamBot·RamNeis 사용 가이드(교사 개인 드라이브 `my-skills-개인자료\resource\guide-rambot.pdf`·`guide-ramneis.pdf`, 2026-11-28 읽음). 기능 생각만 가져오고 글·그림·코드는 베끼지 않는다.
 - 이 확장은 이미 나이스 화면에 붙어 있으니, 남은 시간이 5분 이하가 되면 '연장' 단추를 대신 눌러 자리를 비워도 풀리지 않게(나이스·K-에듀파인·업무포털). 화면 구석에 작은 표시(켜짐·멈춤, 누르면 끄기). 연장 단추 외에는 아무것도 누르지 않음.
 - **참고(2026-11-28)**: 자리를 비워도 로그인이 유지되면 나이스의 자동 로그아웃 보호가 없어지므로, 쓰기 전에 학교·교육청 보안 지침에 맞는지 확인 필요. → **교사 답(2026-11-29): "괜찮다" — 그대로 씀**(다시 묻지 않음). 화면의 남은 시간·'연장' 단추 위치도 실제 화면에서 확인 필요.
@@ -112,19 +100,40 @@
 
 ## 🟢 해결됨
 
+### ISSUE-015: 확장이 켜져 있는 동안 지비톡 쪽지 빠른 저장도 켜기 (2026-12-10)
+- **상태**: 🟢 해결 (2026-12-28 학교 PC 실측 확인)
+- **요청**: "확장프로그램 스킬 켜져있는동안(teacherlesson-from-neis)되는건 어렵나"(교사). 지비톡 빠른 저장(admin-gbetalk ISSUE-QS1)을 수업 비서 bat 에 이어 이 확장과도 함께 켜기.
+- **해결/조치**: v1.7.8 — `nativeMessaging` 권한, `background.js` 맨 아래 `startQuickSave()`(`onStartup`·`onInstalled`·서비스 워커 깰 때 `chrome.runtime.connectNative("kr.myskills.gbetalk_quicksave")`). 등록이 없으면 `onDisconnect` 의 lastError 만 읽고 끝. PC 쪽 입구는 `admin-gbetalk/quick_save_host.bat` → `quick_save.py --native-host`(꺼져 있으면 분리해서 켜고 연결이 끊길 때까지 대기). JS 시험 74개 통과.
+- **2026-12-28 학교 PC 확인**: 돌고 있는 확장 1.7.8에 `nativeMessaging` 권한 있음. `quick_save.py --if-not-running`(본체)과 `--native-host`(연결 대기 다리) 두 프로세스가 같이 도는 것은 `OpenMutexW(MUTEX_NAME)` 확인으로 중복 기동을 막는 정상 설계(`quick_save.py` 772~858줄). `events.log`: `2026-12-22 08:59:31`·`2026-12-23 09:20:57` `Chrome 확장이 부름: 빠른 저장을 켬`, `2026-12-28 10:22:58` `이미 켜져 있음` → 등록·기동 모두 확인됨.
+- **알아낸 것**: 교사 PC 에서 이 확장은 9222 크롬 프로필 `%LOCALAPPDATA%\my-skills\chrome-9222\Default` 에 저장소 폴더 그대로 '압축해제' 설치(ID `ailcpdph…`). 압축해제 ID = 확장 폴더 절대 경로(UTF-16LE, 드라이브 대문자) SHA-256 앞 32자리를 a~p 로 — 실제 ID 와 일치 확인. `key` 로 ID 를 고정하면 `storage.local`(결재선 등)이 새 ID 로 갈라지므로 쓰지 않음.
+- → 노하우: `SKILL.md` `## 고칠 때 확인할 곳`(key 금지), `../admin-gbetalk/SKILL.md` `## 고칠 때`(네이티브 메시징)
+- **관련 파일**: `extension/manifest.json`, `extension/background.js`, `../admin-gbetalk/quick_save.py`, `../admin-gbetalk/quick_save_host.bat`
+
+### ISSUE-014: 오늘 신청 현황을 출결부보다 먼저 보여 주기 (2026-12-08)
+- **상태**: 🟢 해결 (2026-12-28 학교 PC 저장 자료 실측 확인)
+- **노하우**: → [docs/knowhow/neis.md](../../docs/knowhow/neis.md) §8
+- **원인**: 기존 오늘 현황은 학기말에 담임이 신청서를 확인한 뒤 입력하는 출결부 요약(`결석자및개인별출결현황`)을 읽었다. 신청은 있지만 출결부 기록 전인 날에는 0건이 정상일 수 있다.
+- **조치**: 학생 현황 맨 위에 오늘 날짜와 기간이 겹치는 결석신고·체험학습 신청, 오늘 발생한 지각·조퇴 신고를 모아 표시한다. 처리 상태와 결재 상태도 함께 보인다. 출결부 기록은 아래 별도 구역에 둔다.
+- **NEIS 데이터 확인**: 지각·조퇴 메뉴 `AMEDS40562`, 화면 `edu/sa/eds/eaa/ae/eds_eaaae06_m01`, 조회 `/eds_eaa_ae06_002.do`, 목록 `dsStdntListForLrly`; 날짜 `ocrnYmd`, 종류 `latenLrlyDclrScNm`, 처리 `eduActPrcsStsNm`, 결재 `atrzStsNm`. 요청/상신 등 NEIS 데이터 변경 동작은 실행하지 않았다.
+- **실측**: 12월 8일 캐시에는 오늘 날짜와 겹치는 체험학습 신청 1건이 있었고, 결석신고서는 앞선 날짜 4건이었다.
+- **2026-12-28 학교 PC 확인**: `teacherlessonNeisStudentStatus` `asOf: 2026-12-28`, `updatedAt: 2026-12-28T05:07:15.684Z`(14:07 KST), `failedSections: []`, `errors: 0`. 건수(이름 없음): 출결부 요약 0 / 결석신고 6(`2026-11-30~2026-12-28`, 오늘 겹침 1) / 체험학습 11(`2026-03-27~2027-01-04`, 오늘 겹침 0) / 지각·조퇴 0. NEIS 탭 패널(`#teacherlesson-from-neis-root`)에 `학생 현황` 탭 존재 확인.
+- **관련 파일**: `extension/popup.js`, `extension/background.js`, `extension/content.js`, `extension/viewer.js`, `docs/student-status.md`
+
 ### ISSUE-012: K-에듀파인 숨은 타이머 요소 때문에 남은 시간을 못 읽음 (2026-12-03)
-- **상태**: 🟢 해결 (S8)
+- **상태**: 🟢 해결 (S8, 2026-12-28 학교 PC 재확인)
 - **증상**: K-에듀파인 화면에는 남은 시간과 연장 단추가 보이는데 상태 표시가 `남은 시간을 못 읽음`으로 나옴.
 - **원인**: `.sta_TF_TimeCount` 요소가 둘 있었고, 하나는 빈 숨은 요소(`visibility:hidden`)였다. `realVisible()`이 `offsetParent`만 확인해 숨은 요소도 보이는 것으로 세어 시간 선택을 중단했다.
 - **해결/조치**: `display`, `visibility`, `opacity`를 확인한 뒤 화면에 보이는 요소만 후보로 사용한다. 실제 페이지를 읽기 전용으로 확인했고, 타이머가 38분 남은 상태에서 연장 단추는 누르지 않았다.
+- **2026-12-28 확인**: 실제 K-에듀파인 탭에서 `.sta_TF_TimeCount` 2개 중 숨은 빈 요소(`visibility: hidden`)는 제외되고 보이는 요소(`0:00`)만 읽히는 것 확인. (연장 클릭 자체가 안 먹던 별도 버그는 ISSUE-009 v1.7.9 에서 수정.)
 - **시험**: 가짜 K-에듀파인 화면에 보이는 타이머와 숨은 빈 타이머를 함께 두고, 시간을 읽어 `지켜보는 중`으로 표시하며 단추를 누르지 않는 시험을 추가.
 - **관련 파일**: `extension/session-keeper.js`, `tests/session_keeper_screen.test.js`
 
 ### ISSUE-011: 확장 팝업에 세로 스크롤바가 두 개 생김 (2026-12-03)
-- **상태**: 🟢 해결 (S8)
+- **상태**: 🟢 해결 (S8, 2026-12-28 뒤에서 연 팝업 페이지 실측 확인)
 - **증상**: Chrome 확장 팝업에서 바깥 페이지와 안쪽 내용이 각각 스크롤되어 세로 스크롤바가 두 개 보임.
 - **원인**: `body`와 `.popup`에 각각 높이 제한과 스크롤이 적용되어 중첩 스크롤 영역이 생김.
 - **해결/조치**: 문서 바깥 스크롤은 막고 `.popup`만 최대 600px 높이에서 스크롤하도록 변경. 확장 버전을 1.7.3으로 올림.
+- **2026-12-28 확인**: `chrome-extension://ailcpdphbikaallefbagbjlknfegkdha/popup.html` 을 뒤에서 열어 계산 스타일 확인 — `html`/`body` 모두 `maxHeight: 600px`, `overflow-y: hidden`(`body` 600/600), `.popup` 만 `maxHeight: 600px`, `overflow-y: auto`(758/600).
 - **관련 파일**: `extension/popup.css`, `extension/manifest.json`, `SKILL.md`
 
 ### ISSUE-008: SKILL.md 에 옛 글과 새로 쓴 글이 겹쳐 있고 체험학습 설명이 엇갈림 (2026-11-27)

@@ -57,4 +57,20 @@ class ReaderSessionTest {
         session.onSeen("가", 5200)
         assertEquals(Action.Resume, session.onSeen("가", 5400))
     }
+
+    @Test fun `다른 책이라고 고치면 옛 이름으로 보여도 되돌아가지 않는다`() {
+        start()
+        assertEquals(Action.Play("나"), session.correct("나"))
+        for (t in 1..40) assertNull(session.onSeen("가", t * 1500L))
+        assertEquals("나", session.title)
+    }
+
+    @Test fun `잘못 본 책이 한동안 안 보였으면 다시 알아본다`() {
+        start()
+        session.correct("나")
+        assertNull(session.onSeen("가", 1000))
+        for (t in listOf(5000L, 9000L, 12_000L)) assertNull(session.onSeen(null, t))
+        assertNull(session.onSeen("가", 13_000)); assertNull(session.onSeen("가", 14_500))
+        assertEquals(Action.Play("가"), session.onSeen("가", 16_000))
+    }
 }

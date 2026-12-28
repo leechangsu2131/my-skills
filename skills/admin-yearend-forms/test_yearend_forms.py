@@ -38,6 +38,18 @@ def test_fill_cells_and_body(tmp_path, monkeypatch):
     assert "교사 홍길동 (서명/인)" in xml
 
 
+def test_fill_reports_overwritten_text(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(fill_hwpx, "data_dir", lambda *_: tmp_path)
+    src, out, form = tmp_path / "a.hwpx", tmp_path / "b.hwpx", tmp_path / "f.json"
+    make_hwpx(src)
+    form.write_text(json.dumps({"cells": {"0,0,0": "성명", "0,0,1": "가"}, "body": {"교사    (서명/인)": "교사 (서명/인)"}},
+                               ensure_ascii=False), encoding="utf-8")
+    fill_hwpx.cmd_fill(str(src), str(form), str(out), None)
+    text = capsys.readouterr().out
+    assert "바꾼 것 2곳" in text and "0,0,0: 이름 → 성명" in text and "본문: 교사    (서명/인) → 교사 (서명/인)" in text
+    assert "0,0,1:" not in text   # 빈 칸에 새로 쓴 것은 덮어쓴 것이 아니다
+
+
 def test_resolve_nested_and_missing():
     v = {"희망학년": {"1": "3학년"}, "빈": ""}
     assert fill_hwpx.resolve("{희망학년.1}/{희망학년.2}/{빈}", v) == "3학년/【희망학년.2】/【빈】"

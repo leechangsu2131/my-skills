@@ -29,6 +29,31 @@ def prompt_matches(actual: str, expected: str) -> bool:
     return normalized(actual) == normalized(expected)
 
 
+def is_max_effort(name: str) -> bool:
+    """'최대' 또는 뒤에 사용량 안내가 붙은 '최대 사용량 3.5× 이상'(ISSUE-278)."""
+    return (name or "").split()[:1] == ["최대"]
+
+
+def announcement_close_control(controls: list[Any]):
+    """확인된 새 기능 안내에서 본문 뒤의 닫기 단추만 반환한다."""
+    names = []
+    buttons = []
+    for control in controls:
+        try:
+            kind, name = control.ControlTypeName, control.Name.strip()
+        except Exception:
+            continue  # 화면 갱신 중 사라진 UIA 요소
+        names.append((kind, name))
+        if kind == "ButtonControl":
+            buttons.append((control, name))
+    if not any(kind == "TextControl" and name == "신규" for kind, name in names):
+        return None
+    for (_, previous_name), (current, current_name) in zip(buttons, buttons[1:]):
+        if previous_name == "사용해 보기" and current_name == "닫기":
+            return current
+    return None
+
+
 def new_answer_lines(names: list[str], before: set[str] | None = None, prompt: str = "") -> list[str]:
     """답 묶음에서 읽은 글은 중복·질문 조각이어도 순서대로 모두 보존한다."""
     return [name.strip() for raw in names if (name := (raw or "").strip())]
@@ -201,10 +226,22 @@ class Native:
                 continue  # 페이지 갱신 중 사라진 UIA 요소
         return ""
 
+    def dismiss_announcement(self, hwnd: int) -> bool:
+        controls = self.read_retry(hwnd, ("TextControl", "ButtonControl"))
+        close = announcement_close_control(controls)
+        if close is None:
+            return False
+        self.foreground_action(hwnd, lambda: close.GetInvokePattern().Invoke())
+        return True
+
     def choose_max(self, hwnd: int) -> str:
         label = self.model_label(hwnd)
         end = time.monotonic() + 25   # 입력칸이 먼저 뜨고 모델 단추는 늦게 그려진다
+        dismissed = False
         while not label and time.monotonic() < end:
+            if not dismissed and self.dismiss_announcement(hwnd):
+                dismissed = True
+                end = time.monotonic() + 25
             time.sleep(1)
             label = self.model_label(hwnd)
         if "최대" in label:
@@ -212,7 +249,8 @@ class Native:
         buttons = self.read_retry(hwnd, ("ButtonControl", "MenuItemControl", "RadioButtonControl"))
         model = next((c for c in buttons if c.ControlTypeName == "ButtonControl" and c.Name.startswith("모델:")), None)
         if not model:
-            raise ClaudeWebError("모델·노력 메뉴를 찾지 못했습니다.")
+            visible = "\n".join(c.Name.strip() for c in self.read_retry(hwnd) if c.Name and c.Name.strip())
+            raise ClaudeWebError(f"모델·노력 메뉴를 찾지 못했습니다. 화면 글: {visible[:200]}")
         self.foreground_action(hwnd, lambda: model.GetExpandCollapsePattern().Expand())
         time.sleep(.5)
         choices = self.read_retry(hwnd, ("ButtonControl", "MenuItemControl", "RadioButtonControl"))
@@ -221,7 +259,7 @@ class Native:
             self.foreground_action(hwnd, lambda: effort.GetExpandCollapsePattern().Expand())
             time.sleep(.5)
             choices = self.read_retry(hwnd, ("ButtonControl", "MenuItemControl", "RadioButtonControl"))
-        maximum = next((c for c in choices if c.ControlTypeName in ("RadioButtonControl", "MenuItemControl", "ButtonControl") and c.Name.strip() == "최대"), None)
+        maximum = next((c for c in choices if c.ControlTypeName in ("RadioButtonControl", "MenuItemControl", "ButtonControl") and is_max_effort(c.Name)), None)
         if not maximum:
             raise ClaudeWebError("노력 '최대' 선택지를 찾지 못했습니다.")
         def select():
@@ -249,14 +287,21 @@ class Native:
 
     def response(self, hwnd: int, before: set[str], prompt: str) -> tuple[str, list[str], bool]:
         controls = self.read_retry(hwnd)
-        busy = any(c.ControlTypeName == "ButtonControl" and any(w in c.Name for w in STOP_WORDS) for c in controls)
+        busy = False
+        skipped = False
         texts = []
         links = []
         for c in controls:
-            name = c.Name.strip()
-            if not name or c.ControlTypeName == "ButtonControl":
+            try:
+                kind, name = c.ControlTypeName, c.Name.strip()
+            except Exception:
+                skipped = True
+                continue  # 답을 그리는 중 사라진 요소 하나만 건너뛴다
+            if kind == "ButtonControl" and any(w in name for w in STOP_WORDS):
+                busy = True
+            if not name or kind == "ButtonControl":
                 continue
-            if c.ControlTypeName == "HyperlinkControl":
+            if kind == "HyperlinkControl":
                 if name in before:
                     continue
                 try:
@@ -265,12 +310,12 @@ class Native:
                         links.append(href)
                 except Exception:
                     pass
-            elif c.ControlTypeName == "TextControl":
+            elif kind == "TextControl":
                 texts.append(name)
         articles = self.message_articles(hwnd)
         answer, screen_fallback = last_message_text(articles, texts)
         self.screen_fallback = screen_fallback
-        return answer.strip(), links, busy
+        return answer.strip(), links, busy or skipped
 
     def message_articles(self, hwnd: int) -> list[tuple[str, list[str]]]:
         root = self.auto.ControlFromHandle(hwnd)
@@ -390,12 +435,26 @@ def run_ask(profile: str, prompt: str, out: str, think: str = "max", timeout: fl
         end = time.monotonic() + timeout
         previous, same_count = "", 0
         login_since = None
+        read_failed_since = None
         while time.monotonic() < end:
             url = n.page_url(hwnd)
             login_since, expired = login_wait_state(url, login_since, time.monotonic())
             if expired:
                 raise ClaudeWebError("답을 기다리는 중 로그인 화면이 10초 넘게 이어졌습니다.")
-            status = "\n".join(n.status_lines(hwnd))
+            try:
+                statuses = n.status_lines(hwnd)
+                current, links, busy = n.response(hwnd, before, prompt)
+            except Exception as exc:
+                now = time.monotonic()
+                read_failed_since = now if read_failed_since is None else read_failed_since
+                if now - read_failed_since > 120:
+                    raise ClaudeWebError(
+                        f"답을 읽지 못했습니다. 대화 주소: {url}. 질문은 이미 갔습니다. 다시 보내지 마세요. ({exc})"
+                    ) from exc
+                time.sleep(.8)
+                continue
+            read_failed_since = None
+            status = "\n".join(statuses)
             notice = web_stop.screen_notice(status, prompt, answer)
             if notice:
                 kind, line = notice
@@ -404,9 +463,8 @@ def run_ask(profile: str, prompt: str, out: str, think: str = "max", timeout: fl
                     raise ClaudeWebError(f"claude: 계정 정지 안내 — {until:%Y-%m-%d %H:%M}까지")
                 until = web_stop.human_check("claude")
                 raise ClaudeWebError(f"claude: 사람 확인 안내 — {until:%Y-%m-%d %H:%M}까지")
-            if any(LIMIT_RE.search(s) for s in n.status_lines(hwnd)):
+            if any(LIMIT_RE.search(s) for s in statuses):
                 raise ClaudeWebError("사용량 제한에 도달했습니다.")
-            current, links, busy = n.response(hwnd, before, prompt)
             screen_fallback = bool(getattr(n, "screen_fallback", False))
             if current and current != previous:
                 previous, same_count, answer = current, 0, current

@@ -7,10 +7,15 @@
     python tools/claim_task.py T77 write-lock --name bizcoder-1              # 잡기(멈춘 브랜치가 있으면 이어받기)
     python tools/claim_task.py T31 korean --name gemini-1 --skill admin-s2b-buyer   # 여러 스킬에 걸친 일·상시 일(S)
     python tools/claim_task.py --skills                                       # S8 후보 스킬 순위 보기
+    python tools/claim_task.py --next --bundle 그림책 --name claude-web-173      # 그 묶음 안에서만 다음 일(교사 "그림책 묶음 이어서")
 
 --next 순서: 내 일(내 마지막 줄이 `그만둠`·`막힘`·`PR 올림` 인 것은 빼고) → **서로 검토·합치기**(내 PR 에 고칠 것 → 합칠 수 있는 PR → 검토할 PR,
 tools/pr_queue.py, gh 가 없거나 --no-peer 면 건너뜀) → 멈춘 일 이어받기 → TASKS '열림' 일(K I G H J E) → 그것도 없으면 **S8**(열린 이슈가 있는 스킬 하나를
 맡아 ISSUES 를 고치기) — 수업 비서 묶음 스킬 먼저, 그다음 열린 이슈·최근 커밋이 많은 스킬(교사 요청 2026-11-28: 일이 금방 떨어짐).
+
+--bundle: 이어진 일 여러 개를 쪽지 한 장(docs/bundles/<이름>.md)에 적고 그 안에서만 고른다(교사 2026-12-28). 순서: 내 일 → 그 묶음의 PR
+(내 것 고치기·합치기·검토) → 고칠 것이 달린 채 멈춘 남의 PR 이어받기 → 멈춘 일 이어받기 → 새로 잡기. '먼저' 칸의 일이 안 합쳐졌거나 같은 파일을
+고치는 일이 진행 중이면 주지 않는다. 묶음이 도는 스킬은 보통 --next 의 S8 에서 뺀다(12-28 같은 화면 파일을 둘이 고쳐 충돌).
 
 종료값: 0 잡음·이어받음(--check 면 잡을 수 있음, 이미 내가 잡은 일이면 이어서) / 1 이미 누가 함·완료·교사 결정 대기·고를 일 없음 / 2 사용법·git 오류
 
@@ -54,6 +59,7 @@ ISSUE_TASK = "S8"
 PUSH_FAILED = 3  # claim_new 안에서만: 못 올려 원래 자리로 돌아감 → --next 는 다음 후보로(밖으로는 1)
 BUNDLE = ("teacherlesson-assistant", "util-notebooklm", "teacherlesson-guide", "teacherlesson-schedule",
           "teacherlesson-from-neis")  # TASKS.md 맨 위 ★ 수업 비서 묶음
+BUNDLE_DIR = "docs/bundles/"  # 묶음 쪽지(README.md 는 쓰는 법)
 LOCAL_ONLY_SKILLS = {"util-chrome-profiles"}  # 교사 PC 로컬 작업자(--grade P: Claude Code·Antigravity·Codex·bizcoder) 전용
 RECENT_DAYS = 14
 
@@ -70,8 +76,21 @@ def git(*args: str, check: bool = True) -> str:
     return res.stdout.strip()
 
 
-def tasks_text() -> str:
+def main_tasks_text() -> str:
     return git("show", "origin/main:docs/TASKS.md", check=False)
+
+
+@lru_cache(maxsize=1)
+def bundle_files() -> dict[str, str]:
+    """원격 main 의 묶음 쪽지 {경로: 글}."""
+    names = git("ls-tree", "--name-only", "origin/main", BUNDLE_DIR, check=False).splitlines()
+    return {n: git("show", f"origin/main:{n}", check=False) for n in names
+            if n.endswith(".md") and not n.endswith("/README.md")}
+
+
+def tasks_text() -> str:
+    """번호의 상태를 찾을 글: TASKS.md 와 묶음 쪽지들(같은 번호가 둘이면 TASKS.md 가 이김)."""
+    return "\n".join([main_tasks_text(), *bundle_files().values()])
 
 
 def task_status(number: str) -> str | None:
@@ -373,7 +392,7 @@ def take_over(number: str, skill: str | None, name: str, state: dict, why: str) 
 
 def next_candidates(grade: str) -> list[str]:
     """TASKS 에서 고를 순서대로 '열림' T 번호들. 순서는 TASKS 의 `고르는 순서(claim_task.py --next): K I …` 줄."""
-    text = tasks_text()
+    text = main_tasks_text()  # 묶음 쪽지의 일은 --bundle 로만 준다
     m = re.search(r"고르는 순서\(claim_task\.py --next\)\s*:\s*([A-Z](?:[\s,→]+[A-Z])*)", text)
     order = re.findall(r"[A-Z]", m.group(1)) if m else DEFAULT_ORDER
     by_section: dict[str, list[str]] = {}
@@ -493,9 +512,23 @@ def my_issue_branches(name: str | None) -> list[str]:
             and not ended_by_me(b, name, ISSUE_TASK)]
 
 
-def peer_step(a) -> int | None:
+def handed_over(pr, name: str) -> bool:
+    """내가 쓴 PR 이지만 남이 이어받은 것 — 둘이 함께 고치지 않게 내 할 일에서 뺀다."""
+    if name.casefold() not in {x.casefold() for x in pr.authors} or not pr.branch.startswith("task/"):
+        return False
+    try:
+        if pr.branch not in remote_task_heads():
+            return False
+        claims = [who for who, line in worklog_lines("origin/" + pr.branch) if log_kind(line) in ("시작", "이어받음")]
+    except GitError:
+        return False
+    return bool(claims) and claims[-1].casefold() != name.casefold()
+
+
+def peer_step(a, only=None) -> int | None:
     """내 일이 없을 때: 작업자끼리 서로 검토·합치기(tools/pr_queue.py). 내 PR 고치기 → 합치기 → 남의 PR 검토 순서로 하나를 알려 준다.
-    PR 목록을 못 보면(gh 없음·인터넷 없음·github.com 저장소가 아님) 조용히 건너뛴다. 알려 줄 게 있으면 0, 없으면 None."""
+    PR 목록을 못 보면(gh 없음·인터넷 없음·github.com 저장소가 아님) 조용히 건너뛴다. 알려 줄 게 있으면 0, 없으면 None.
+    only: 볼 PR 을 고르는 함수(--bundle 이 그 묶음 것만 보게). 이때는 멈춘 남의 PR 이어받기까지 한다."""
     if getattr(a, "no_peer", False) or not a.name:
         return None
     try:
@@ -503,13 +536,13 @@ def peer_step(a) -> int | None:
         repo = pr_queue.detect_repo()
         if not repo:
             return None
-        prs = pr_queue.load_open(pr_queue.GhApi(repo))
+        prs = [p for p in pr_queue.load_open(pr_queue.GhApi(repo)) if (only is None or only(p)) and not handed_over(p, a.name)]
         pick = pr_queue.peer_next(prs, a.name, tasks_text(), datetime.now(timezone.utc))
     except Exception as e:  # noqa: BLE001 — 검토 단계가 일 잡기를 막으면 안 됨
         print(f"ℹ 열린 PR 을 못 봐서 검토·합치기 단계는 건너뛰어요({str(e).strip()[:80]}).")
         return None
     if not pick:
-        return None
+        return rescue_pr(a, prs) if only else None
     kind, pr = pick
     if kind == "fix":
         print(f"✅ 다음 일: 내 PR #{pr.number} 고치기 — {pr_queue.next_step(pr, tasks_text(), datetime.now(timezone.utc))}")
@@ -522,6 +555,180 @@ def peer_step(a) -> int | None:
         print(f"   python tools/pr_queue.py --review {pr.number} --name {a.name}")
     print("   (끝나면 다시 --next. 검토·합치기를 건너뛰려면 --no-peer)")
     return 0
+
+
+def rescue_pr(a, prs: list) -> int | None:
+    """고칠 것·충돌·CI 실패가 달린 채 --stale-hours 넘게 멈춘 남의 PR 을 그 브랜치째 이어받는다(쓴 사람의 사용량이 끝난 경우)."""
+    import pr_queue
+    now = datetime.now(timezone.utc)
+    for pr in sorted(prs, key=lambda p: p.number):
+        state, info = pr_queue.review_state(pr)
+        number = pr_queue.task_number(pr.branch)
+        if pr.draft or not pr.trusted or not number or state == "teacher" or pr_queue.is_author(pr, a.name):
+            continue
+        if not (state == "changes" or pr.mergeable is False or pr.ci == "failure"):
+            continue
+        if "origin/" + pr.branch not in same_task_branches(number, None):
+            continue
+        last = max([pr.head_time] + [r.time for r in pr.reviews])
+        hours = (now - last).total_seconds() / 3600
+        if hours < a.stale_hours and not getattr(a, "rescue", False):
+            continue
+        todo = info if state == "changes" else "main 과 충돌" if pr.mergeable is False else f"CI 실패({pr.ci_note})"
+        why = f"PR #{pr.number} 에 고칠 것이 달린 채 {hours:.0f}시간 멈춤"
+        if a.check:
+            print(f"✅ 다음 일: PR #{pr.number} 이어받아 고치기 — {todo}")
+            return 0
+        if git("status", "--porcelain"):
+            print("❌ 이 작업 폴더에 커밋 안 한 변경이 있어요. 정리한 뒤 다시 잡으세요(남의 변경이 섞이지 않게).")
+            return 2
+        if take_over(number, None, a.name, branch_state("origin/" + pr.branch), why) == 0:
+            print(f"   고칠 것: {todo} (전체 글은 PR #{pr.number} 댓글). 같은 브랜치에 푸시하면 다시 검토받아요.")
+            return 0
+    return None
+
+
+# ───────── 묶음(docs/bundles/<이름>.md) ─────────
+
+def bundle_field(text: str, name: str) -> list[str]:
+    """쪽지 맨 위의 `- 스킬: a, b` 같은 줄의 값들."""
+    m = re.search(r"^[-*]?\s*" + re.escape(name) + r"\s*[:：]\s*(.+)$", text, re.M)
+    return [v.strip(" `") for v in m.group(1).split(",") if v.strip(" `")] if m else []
+
+
+def bundle_rows(text: str) -> tuple[list[dict], list[str]]:
+    """(일 줄들, 칸 수가 안 맞아 못 읽은 번호들). 머리줄이 `번호` 로 시작하는 표만 읽는다. 마지막 칸이 등급·상태."""
+    rows, bad, head = [], [], None
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            head = None
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if cells[0] == "번호":
+            head = cells
+        elif head and re.fullmatch(r"T\d{1,3}", cells[0]):
+            if len(cells) != len(head):
+                bad.append(cells[0])
+                continue
+            col = dict(zip(head, cells))
+            files = {f.lower() for f in re.findall(r"[\w.\-]+\.[A-Za-z]\w*", col.get("고칠 파일", ""))}
+            rows.append({"no": cells[0], "what": col.get("할 일", ""), "status": cells[-1],
+                         "files": {f for f in files if not f.endswith(".md")},
+                         "after": re.findall(r"T\d{1,3}", col.get("먼저", ""))})
+    return rows, bad
+
+
+@lru_cache(maxsize=1)
+def merged_numbers() -> frozenset[str]:
+    """main 에 PR 이 합쳐진 T 번호들(합치기 커밋 제목의 브랜치 이름) — 묶음은 상태 칸을 안 고쳐도 끝난 줄 안다."""
+    log = git("log", "origin/main", "--merges", "--since=120.days.ago", "--format=%s", check=False)
+    return frozenset(re.findall(r"\btask/(T\d{1,3})-", log))
+
+
+def row_done(row: dict) -> bool:
+    return "완료" in row["status"] or row["no"] in merged_numbers()
+
+
+def active_bundle_skills() -> set[str]:
+    """아직 할 일이 남은 묶음이 고치는 스킬들."""
+    out: set[str] = set()
+    for text in bundle_files().values():
+        if any(not row_done(r) and "보류" not in r["status"] for r in bundle_rows(text)[0]):
+            out.update(bundle_field(text, "스킬"))
+    return out
+
+
+def find_bundles(word: str) -> list[str]:
+    """부르는 말·파일 이름으로 찾은 쪽지 경로들. 똑같은 것이 있으면 그것만, 없으면 낱말이 든 것."""
+    def key(s: str) -> str:
+        return re.sub(r"[\s_\-]+", "", s).casefold()
+    names = {path: [key(Path(path).stem), *map(key, bundle_field(text, "부르는 말"))]
+             for path, text in bundle_files().items()}
+    w = key(word)
+    return [p for p, ns in names.items() if w in ns] or [p for p, ns in names.items() if w and any(w in n for n in ns)]
+
+
+def run_bundle(a) -> int:
+    found = find_bundles(a.bundle)
+    if len(found) > 1:
+        print(f"❌ '{a.bundle}' 에 맞는 묶음이 여럿이에요: {', '.join(Path(p).stem for p in found)} — 하나만 골라 다시.")
+        return 2
+    if not found:
+        r = peer_step(a, only=lambda p: any(f["filename"].startswith(BUNDLE_DIR) and a.bundle in (f.get("patch") or "")
+                                            for f in p.files))
+        if r is not None:
+            return r
+        print(f"'{a.bundle}' 묶음 쪽지가 main 에 없어요. 열린 PR 에 그 계획이 있는지 먼저 보고(python tools/pr_queue.py), 내가 올린 것이면"
+              " 다른 창의 검토를 기다려요. 없으면 계획부터:")
+        print(f"   {BUNDLE_DIR}README.md 를 읽고 {BUNDLE_DIR}<짧은-영어>.md 를 써서 브랜치 docs/bundle-<짧은-영어> 로 PR.")
+        print("   계획이 합쳐지기 전에는 만들기를 시작하지 않아요(다른 작업자에게 안 보여 겹침).")
+        return 1
+    path = found[0]
+    rows, bad = bundle_rows(bundle_files()[path])
+    for no in bad:
+        print(f"⚠ {path} 의 {no} 줄은 칸 수가 머리줄과 달라 못 읽었어요 — 쪽지를 고쳐 주세요.")
+    if not rows:
+        print(f"❌ {path} 에서 일 표를 못 읽었어요(README.md 의 표 모양인지 보세요).")
+        return 2
+    numbers = {r["no"] for r in rows}
+    extra = {int(n) for v in bundle_field(bundle_files()[path], "열린 PR") for n in re.findall(r"\d+", v)}
+    for attempt in range(3):
+        left = [r for r in rows if not row_done(r)]
+        evs = {r["no"]: evaluate(r["no"], None, a.name, a.stale_hours, for_next=True) for r in left}
+        going = [r for r in left if evs[r["no"]]["action"] in ("mine", "busy", "ended", "takeover")]
+        if attempt == 0:
+            print(f"묶음 {Path(path).stem}: {len(rows)}개 중 끝 {len(rows) - len(left)} · 진행 중 {len(going)}"
+                  f" · 남음 {len(left) - len(going)}")
+            if not left:
+                print("✅ 모두 끝났어요 — 책임자가 마지막 결과를 확인하고 교사에게 알리세요.")
+                return 1
+        r = _pick(a, [((x["no"], None), evs[x["no"]]) for x in left], ("mine",))
+        if r is not None:
+            return r
+        if attempt == 0:
+            def ours(p) -> bool:
+                m = re.match(r"task/(T\d+)-", p.branch)
+                return p.number in extra or any(f["filename"] == path for f in p.files) or bool(m and m.group(1) in numbers)
+            r = peer_step(a, only=ours)
+            if r is not None:
+                return r
+        waits, plans = [], []
+        for x in left:
+            ev = evs[x["no"]]
+            need_p = re.match(r"\s*P\s*·", x["status"])
+            before = [n for n in x["after"] if n in numbers and not any(row_done(y) for y in rows if y["no"] == n)]
+            clash = [y["no"] for y in going if y is not x and y["files"] & x["files"]]
+            if ev["action"] == "blocked":
+                waits.append(f"{x['no']} {ev['why']}")
+            elif ev["action"] in ("busy", "ended"):
+                stuck = any(st["kind"] == "막힘" for st in ev.get("states", []))
+                waits.append(f"{x['no']} " + ("막힘 — 책임자가 풀어야 함" if stuck else "진행 중이거나 PR 이 검토·합치기를 기다림"))
+            elif need_p and a.grade != "P":
+                waits.append(f"{x['no']} 교사 PC 몫(P) — 작업반장이나 교사 PC 작업자가 함")
+            elif before:
+                waits.append(f"{x['no']} 먼저 {'·'.join(before)} 가 합쳐져야 함")
+            elif ev["action"] == "free" and clash:
+                waits.append(f"{x['no']} 같은 파일을 {'·'.join(clash)} 가 고치는 중")
+            else:
+                plans.append(((x["no"], None), ev))
+        for kind in ("takeover", "free"):
+            pick = next((p for p in plans if p[1]["action"] == kind), None)
+            if pick is None:
+                continue
+            r = _pick(a, [pick], (kind,))
+            if r is not None:
+                return r
+            break  # 못 올림(누가 먼저 잡음) → 다시 받아 처음부터 봄(그새 같은 파일을 누가 잡았을 수 있음)
+        else:
+            print("지금 이 창이 할 일은 없어요:")
+            for w in waits:
+                print(f"   - {w}")
+            return 1
+        git("fetch", "--quiet", "--prune", "origin")
+        for seen in (remote_task_heads, bundle_files, merged_numbers):
+            seen.cache_clear()
+    print("❌ 세 번 다 누가 먼저 잡았어요 — 잠시 뒤 같은 명령을 다시.")
+    return 1
 
 
 def run_next(a) -> int:
@@ -544,7 +751,7 @@ def run_next(a) -> int:
         return r
     # 4) S8 — 순위대로 하나씩 평가(첫 후보가 비면 바로 잡음). R 등급은 교사 PC 전용 스킬을 건너뜀
     ranked = [x for x in rank_skills() if (a.grade == "P" or x["skill"] not in LOCAL_ONLY_SKILLS)
-              and x["skill"] not in a.not_skill][:12]
+              and x["skill"] not in a.not_skill and x["skill"] not in active_bundle_skills()][:12]
     if ranked:
         print(f"TASKS 에 고를 '열림' 일이 없어요 → {ISSUE_TASK}: 열린 이슈가 있는 스킬 하나를 맡아요"
               "(수업 비서 묶음 먼저, 그다음 열린 이슈·최근 커밋이 많은 스킬).")
@@ -579,6 +786,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--stale-hours", type=float, default=STALE_HOURS, help="몇 시간 새 커밋이 없으면 이어받을지")
     ap.add_argument("--skills", action="store_true", help="S8 후보 스킬 순위만 보기")
     ap.add_argument("--not-skill", nargs="+", default=[], metavar="스킬", help="--next 가 고르는 S8 에서 뺄 스킬(다른 사람이 고치는 중일 때)")
+    ap.add_argument("--bundle", metavar="부르는 말", help="--next 를 그 묶음(docs/bundles/) 안에서만")
+    ap.add_argument("--rescue", action="store_true",
+                    help="--bundle 과 함께: 고칠 것이 달린 남의 PR 을 기다리지 않고 바로 이어받음(쓴 사람이 소진된 것을 책임자가 알 때)")
     ap.add_argument("--no-peer", action="store_true", help="--next 에서 PR 검토·합치기 단계를 건너뜀")
     a = ap.parse_args(argv)
     try:  # tools/·docs/ 에서 돌려도 pathspec(skills/*, docs/worklog/)이 맞게 저장소 맨 위로(검토 2026-11-28)
@@ -592,6 +802,9 @@ def main(argv: list[str] | None = None) -> int:
     if a.name:
         a.name = re.sub(r"\s+", "", a.name).strip("[]")  # 지침 첫 줄 '[claude-web- 173]' 처럼 띄어쓰기·대괄호가 섞여도 같은 일지 파일로
 
+    if a.bundle and not a.next:
+        print("--bundle 은 --next 와 함께 써요: python tools/claim_task.py --next --bundle <부르는 말> --name <내 이름>")
+        return 2
     if a.next:
         if a.number and not a.desc:  # `--next work` 처럼 설명만 준 경우
             a.desc, a.number = a.number, None
@@ -600,7 +813,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         try:
             git("fetch", "--quiet", "--prune", "origin")
-            return run_next(a)
+            return run_bundle(a) if a.bundle else run_next(a)
         except GitError as e:
             print(f"❌ git 오류: {e}")
             return 2

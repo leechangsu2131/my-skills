@@ -269,6 +269,32 @@ def test_tasks_md_status_cell_changes_that_are_fine():
         assert blockers(pr(files=[_tasks(patch), WORKLOG])) == [], patch
 
 
+# ───────── 묶음 쪽지(docs/bundles/) — 계획도 작업자끼리 검토해 합침(교사 2026-12-28) ─────────
+
+def _bundle(patch, status="modified", name="docs/bundles/story.md", **kw):
+    return {"filename": name, "status": status, "changes": 2, "patch": "@@ -1 +1 @@\n" + patch, **kw}
+
+
+def test_new_bundle_plan_is_merged_by_its_reviewer_but_never_by_its_author():
+    plan = _bundle("+| T5 | 새 일 | R · 열림 |\n+| T6 | PC 일 | P · 열림 |", status="added")
+    assert blockers(pr(files=[plan, WORKLOG])) == []
+    alone = pr(title="[쉬운 일] 계획", files=[plan, WORKLOG], reviews=[])
+    assert any("묶음 계획" in w for w in blockers(alone, me="auth"))
+
+
+@pytest.mark.parametrize("patch", [
+    "-| T5 | 일 | P · 열림 |\n+| T5 | 일 | R · 열림 |", "-| T5 | 일 | 교사 결정 대기 |\n+| T5 | 일 | R · 열림 |",
+    "-| T5 | 일 | 교사 결정 대기 |", "-| T5 | 일 | P · 열림 |\n+| T6 | 일 | P · 열림 |"])
+def test_bundle_teacher_rows_are_not_loosened_by_workers(patch):
+    assert any("교사 몫" in w for w in blockers(pr(files=[_bundle(patch), WORKLOG]))), patch
+
+
+def test_bundle_ordinary_edit_ok_but_guide_and_removal_are_not():
+    assert blockers(pr(files=[_bundle("-| T5 | 일 | R · 열림 |\n+| T5 | 다른 말 | R · 열림 |"), WORKLOG])) == []
+    assert any("규칙" in w for w in blockers(pr(files=[_bundle("+x", name="docs/bundles/README.md"), WORKLOG])))
+    assert any("묶음 쪽지" in w for w in blockers(pr(files=[_bundle("-x", status="removed"), WORKLOG])))
+
+
 # ───────── 내가 할 일 ─────────
 
 def test_my_actions_and_order_fix_then_merge_then_review():
@@ -290,10 +316,10 @@ def test_my_own_clean_pr_is_nothing_for_me_to_do():
 
 
 def test_review_skips_drafts_failures_conflicts_and_claimed():
-    claimed = pr(number=4, reviews=[], claims=[("other", NOW - timedelta(minutes=30))])
-    old_claim = pr(number=5, reviews=[], claims=[("other", NOW - timedelta(hours=3))])
+    claimed = pr(number=4, reviews=[], claims=[("other", NOW - timedelta(minutes=20))])
+    old_claim = pr(number=5, reviews=[], claims=[("other", NOW - timedelta(minutes=40))])
     assert q.my_actions([claimed], "me", TASKS, NOW)["review"] == []
-    assert q.my_actions([old_claim], "me", TASKS, NOW)["review"] == [old_claim]       # 2시간 지나면 다시 열림
+    assert q.my_actions([old_claim], "me", TASKS, NOW)["review"] == [old_claim]       # 30분 지나면 다시 열림
     for change in ({"draft": True}, {"ci": "failure"}, {"mergeable": False}, {"trusted": False}):
         assert q.my_actions([pr(reviews=[], **change)], "me", TASKS, NOW)["review"] == [], change
     assert q.my_actions([claimed], "other", TASKS, NOW)["review"] == [claimed]        # 표시한 본인은 계속 볼 수 있음

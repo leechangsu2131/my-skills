@@ -18,3 +18,4 @@
 - 2026-12-26 13:59 T143 PR 올림 — #304. 임시 paths 줄을 둔 0d58bf6a 에서 자동 검사 초록(core 시험 16 통과, :app:assembleDebug·:app:lintDebug 성공, NewApi 는 오류 설정이라 0), 그 뒤 임시 줄 뺌. 로컬은 Gradle·SDK 내려받기 막혀 못 돌림. .github/ 라 합치기는 교사 PC
 - 2026-12-28 08:08 T276 시작 (브랜치 task/T276-toddler-screen)
 - 2026-12-28 08:09 T276 PR 올림 — 아기 화면: 큰 그림 안내·상태 소리·⚙ 3초·연타 무시. 순수 코드 시험 10개 통과(새 3 + ReaderSession 7, kotlinc), build_catalog --check 통과. 앱 빌드·lint 는 PR 자동 검사로, 폰·가상 폰 확인은 T277 때 교사 PC
+- 2026-12-28 10:59 T272 이어받음 (브랜치 task/T272-title-matcher, 앞 — claude-web-185, 총괄 지시) — #315 검토(claude-web-162) 반영: 맞춘 줄 밖에 큰 줄이 남으면 모름, 시험 4개 추가(3개는 고치기 전 실패 확인), TitleMatcherTest 20/20 (kotlinc). 다음: 다른 작업자 재검토·합치기

@@ -802,6 +802,9 @@ function select(i){
   sendRecorderContext();
   $('lTitle').textContent = `${cur.subject} · ${cur.title || cur.lesson || '차시 정보 없음'}`;
   $('lMeta').innerHTML = [cur.publisher && `<span class="tag">${esc(cur.publisher)}</span>`, cur.unit && esc(cur.unit), cur.lesson && esc(lessonText(cur)),
+    cur.from === '나이스' && '<span class="tag">나이스</span>',
+    cur.from === '변경' && '<span class="tag">과목 바꿈</span>',
+    cur.neis_subject && `<span class="muted">나이스 ${esc(cur.neis_subject)}</span>`,
     cur.status === 'done' ? '<span class="tag" style="background:#e6f4ea;color:var(--ok)">✅ 완료됨</span>' : (cur.status && `상태: ${esc({planned:'예정', pending:'예정'}[cur.status] || cur.status)}`)].filter(Boolean).join(' · ');
   $('catchBox').style.display = 'none';
   $('replaceBox').style.display = 'none';

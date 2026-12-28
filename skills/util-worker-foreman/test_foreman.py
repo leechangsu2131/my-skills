@@ -1904,3 +1904,155 @@ def test_check_asks_idle_reason_only_when_there_is_work(tmp_path, monkeypatch, c
     monkeypatch.setattr(fm, "idle_section", lambda *_a: ["### 홈페이지 — 놀고 있는 1: 164", work, "### 투자 — 놀고 있는 1: 170", "- 맡길 일 U1"])
     fm.cmd_check("홈페이지", report)
     assert ("[노는 작업자]" in capsys.readouterr().out) is warned
+
+
+def test_send_keeps_draft_added_by_another_process_while_waiting(tmp_path, monkeypatch, capsys):
+    """ISSUE-070 ①: send 가 기다리는 사이 다른 프로세스가 적은 칸을 덮어쓰지 않는다."""
+    import subprocess
+    import sys
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        fm.DRAFTS_HEAD + "\n## 162\n- 프로필: Profile 2\n- 대화: " + URL_B
+        + "\n- 까닭: 규칙\n- 승인: " + fm.approved_mark() + "\n\n```글\n첫째 일을 진행해 주세요.\n```\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: {"ok": True} if m == "POST" else state())
+    foreman_dir = str(Path(fm.__file__).resolve().parent)
+
+    def fake_wait(*_a, **_k):
+        script = (
+            f"import sys; sys.path.insert(0, {foreman_dir!r}); from pathlib import Path; import foreman as fm; "
+            f"p = Path({str(drafts)!r}); "
+            "block = '\\n## 163\\n- 프로필: Profile 1\\n- 대화: https://claude.ai/chat/a\\n- 까닭: 규칙\\n- 승인: [x] 2026-12-28 10:00\\n\\n```글\\n둘째 일을 진행해 주세요.\\n```\\n'; "
+            "fm.update_drafts(lambda cur: cur.rstrip('\\n') + '\\n' + block, p)"
+        )
+        r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, encoding="utf-8")
+        assert r.returncode == 0, r.stderr
+        return "✉ 보냈습니다"
+
+    monkeypatch.setattr(fm, "wait_result", fake_wait)
+    fm.cmd_send(["162"])
+    parsed = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
+    by_title = {d["title"]: d for d in parsed}
+    assert by_title["162"]["sent"] is True
+    assert "163" in by_title and by_title["163"]["approved"] is True and by_title["163"]["sent"] is False
+    assert "162" in capsys.readouterr().out
+
+
+def test_send_picks_unsent_duplicate_and_explains_skips(tmp_path, monkeypatch, capsys):
+    """ISSUE-070 ②: 같은 제목·같은 글이 여럿이면 안 보낸 칸을 골라 보내고, 건너뛸 때는 까닭을 찍는다."""
+    drafts = tmp_path / "drafts.md"
+    same_body = "같은 내용의 후속 작업을 계속 진행해 주세요."
+    drafts.write_text(
+        fm.DRAFTS_HEAD
+        + f"\n## 162\n- 프로필: Profile 2\n- 대화: {URL_B}\n- 제목: 같은 제목\n- 까닭: 규칙\n"
+        + f"- 승인: {fm.approved_mark()}\n- 보냄: 12-28 09:00 — ✉ 이전\n\n```글\n{same_body}\n```\n"
+        + f"\n## 162\n- 프로필: Profile 2\n- 대화: {URL_B}\n- 제목: 같은 제목\n- 까닭: 규칙\n"
+        + f"- 승인: {fm.approved_mark()}\n\n```글\n{same_body}\n```\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    posted = []
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: posted.append(body) if m == "POST" else state())
+    monkeypatch.setattr(fm, "wait_result", lambda *_a, **_k: "✉ 다시 보냄")
+    fm.cmd_send(["--resend", "162"])
+    assert len(posted) == 1
+    parsed = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
+    assert len(parsed) == 2 and all(d["sent"] for d in parsed)
+    assert "다시 보냄" in drafts.read_text(encoding="utf-8")
+
+    # 그 뒤 다시 부를 때는 보낼 것 없음 안내
+    fm.cmd_send(["162"])
+    assert "보낼 것 없음" in capsys.readouterr().out
+
+    # 큐에 올랐다가 루프 중 이미 보냄으로 바뀐 경우도 말없이 continue 하지 않는다
+    drafts.write_text(
+        fm.DRAFTS_HEAD
+        + f"\n## 162\n- 프로필: Profile 2\n- 대화: {URL_B}\n- 까닭: 규칙\n- 승인: {fm.approved_mark()}\n\n```글\n건너뜀 확인용 지시입니다.\n```\n",
+        encoding="utf-8",
+    )
+    real_pick = fm.pick_matching_draft
+    monkeypatch.setattr(fm, "pick_matching_draft", lambda ds, q, **kw: {**real_pick(ds, q, **kw), "sent": True, "sent_at": "12-28 10:00"})
+    fm.cmd_send(["162"])
+    out = capsys.readouterr().out
+    assert "건너뜀" in out and "이미 보낸 칸" in out
+
+
+def test_wait_keeps_waiting_when_one_looks_stuck_and_bundles_note(tmp_path, monkeypatch, capsys):
+    """ISSUE-072 ③: 한 창(188)이 멈춘 듯해도 다른 창(179)은 계속 기다리고 끝에 묶어 알린다."""
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(fm.DRAFTS_HEAD, encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "WAIT_POLL", 0)
+    monkeypatch.setattr(fm, "idle_section", lambda *_a: [])
+
+    s1 = {"groups": [{"name": "G", "cards": [
+        {"key": "P1", "name": "179", "worker": "w179", "hwnd": 1, "open": True, "kind": "run", "status": "답하는 중", "chat_url": URL_A},
+        {"key": "P2", "name": "188", "worker": "w188", "hwnd": 2, "open": True, "kind": "stopped",
+         "kind_note": "11분째 그대로 — 토큰 아님, 응답이 멈춘 듯('응답 중지' 뒤 다시 보내기)", "status": "메시지 없음", "chat_url": URL_B},
+    ]}], "stuck": [{"key": "P2", "name": "188", "kind": "멈춤", "why": "화면 변화 없음"}]}
+    s2 = {"groups": [{"name": "G", "cards": [
+        {"key": "P1", "name": "179", "worker": "w179", "hwnd": 1, "open": True, "kind": "done", "status": "끝남", "last": "끝!", "chat_url": URL_A},
+        s1["groups"][0]["cards"][1],
+    ]}], "stuck": s1["stuck"]}
+    seq = iter([s1, s2, s2])
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: next(seq))
+    fm.cmd_wait(["179", "188", "--max", "1"])
+    out = capsys.readouterr().out
+    assert "끝난 작업자" in out and "179" in out
+    assert "화면이 그대로 — GitHub 로 확인" in out and "188" in out
+    assert "응답이 멈춘 듯" not in out
+
+
+def test_wait_treats_busy_or_new_remote_commit_as_working(tmp_path, monkeypatch, capsys):
+    """ISSUE-072 ③: 답하는 중 신호 또는 원격 가지 새 커밋이 있으면 '멈춘 듯'으로 단정하지 않는다."""
+    import subprocess
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(fm.DRAFTS_HEAD, encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "WAIT_POLL", 0)
+    monkeypatch.setattr(fm, "idle_section", lambda *_a: [])
+
+    # 1) 답하는 중 신호가 있는 경우
+    busy_card = {"key": "P2", "name": "188", "worker": "w188", "hwnd": 2, "open": True, "kind": "stopped",
+                 "kind_note": "14분째 그대로 — 토큰 아님, 응답이 멈춘 듯('응답 중지' 뒤 다시 보내기)",
+                 "status": "답하는 중", "chat_url": URL_B}
+    assert fm.format_kind_note(busy_card) == "14분째 화면이 그대로 — GitHub 로 확인"
+    s_busy = {"groups": [{"name": "G", "cards": [busy_card]}],
+              "stuck": [{"key": "P2", "name": "188", "kind": "멈춤", "why": "화면 변화 없음"}]}
+    # --max 0 으로 바로 끝내되 stuck 묶음이 아니라 '아직 일하는 중'으로 보고해야 한다.
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: s_busy)
+    fm.cmd_wait(["188", "--max", "0"])
+    out = capsys.readouterr().out
+    assert "아직 일하는 중: 188" in out and "답하는 중 신호 있어 계속 기다림" in out
+
+    # 2) 임시 bare git 저장소에 작업자 일지 새 커밋이 있는 경우
+    import os
+    import time
+    origin = tmp_path / "origin.git"
+    repo = tmp_path / "repo"
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e.invalid"}
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True, env=env, capture_output=True)
+    subprocess.run(["git", "clone", "-q", str(origin), str(repo)], check=True, env=env, capture_output=True)
+    (repo / "docs" / "worklog").mkdir(parents=True)
+    (repo / "docs" / "worklog" / "w188.md").write_text("# w188\n\n- 2026-12-28 10:00 시작\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, env=env, capture_output=True)
+    subprocess.run(["git", "commit", "-q", "-m", "work"], cwd=repo, check=True, env=env, capture_output=True)
+    subprocess.run(["git", "push", "-q", "origin", "HEAD:main"], cwd=repo, check=True, env=env, capture_output=True)
+    commit_card = {"key": "P2", "name": "188", "worker": "w188", "hwnd": 2, "open": True, "kind": "idle",
+                   "kind_note": "14분째 그대로 — 토큰 아님, 응답이 멈춘 듯('응답 중지' 뒤 다시 보내기)",
+                   "status": "메시지 없음", "chat_url": URL_B}
+    s_commit = {"groups": [{"name": "G", "repo": str(repo), "cards": [commit_card]}],
+                "stuck": [{"key": "P2", "name": "188", "kind": "멈춤", "why": "화면 변화 없음"}]}
+    assert fm._worker_branch_has_new_commit(commit_card, s_commit, time.time() - 300) is True
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: s_commit)
+    fm.cmd_wait(["188", "--max", "0"])
+    out = capsys.readouterr().out
+    assert "원격 가지에 새 커밋 있음 — 일하는 중으로 봄" in out
+    assert "화면이 그대로 — GitHub 로 확인 — 기다리던 작업자" not in out

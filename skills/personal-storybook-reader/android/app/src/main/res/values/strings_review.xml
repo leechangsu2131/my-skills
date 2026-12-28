@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="review_open">새로 들어온 것 %1$d</string>
+    <string name="review_left">남은 사진 %1$d장</string>
+    <string name="review_photo">아이가 보여 준 책 사진</string>
+    <string name="review_auto">\'%1$s\' (으)로 이었어요 · 확인 전</string>
+    <string name="review_has_cover">\'%1$s\' 표지로 등록되어 있어요</string>
+    <string name="review_cover_gone">\'%1$s\' (으)로 이었던 표지는 지워졌어요</string>
+    <string name="review_unknown">어느 책인지 아직 몰라요</string>
+    <string name="review_read_text">읽은 글자: %1$s</string>
+    <string name="review_yes">맞아요</string>
+    <string name="review_no">아니요</string>
+    <string name="review_other">다른 책</string>
+    <string name="review_record">새로 녹음</string>
+    <string name="review_to_pc">PC 에 맡기기</string>
+    <string name="review_later">나중에</string>
+    <string name="review_drop">버리기</string>
+    <string name="review_back">뒤로</string>
+    <string name="review_no_book">그런 이름의 책이 없어요</string>
+    <string name="review_linked">\'%1$s\' 에 이었어요</string>
+    <string name="review_link_new">이 사진을 새로 녹음한 \'%1$s\' 에 이을까요?</string>
+    <string name="review_too_plain">흐리거나 빛이 비쳐 표지로 못 써요. PC 에 맡기거나 버려 주세요</string>
+    <string name="review_sent">PC 에 맡길 곳으로 옮겼어요</string>
+    <string name="review_drop_ask">이 사진을 버릴까요? 저절로 이은 것도 함께 풀려요</string>
+    <string name="review_wait">하던 일이 끝나면 나갈 수 있어요</string>
+    <string name="review_failed">하지 못했어요. 다시 해 주세요</string>
+</resources>

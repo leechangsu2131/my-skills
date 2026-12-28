@@ -93,3 +93,4 @@
 - 2026-11-30 17:20 CI 고치기 PR 올림 — main 의 tests (teacherlesson-assistant) 가 phone_share.read_photo 역슬래시 이름 때문에 빨간불(리눅스만) → 한 줄 고침, 시험 5개·수업 비서 929개 통과. P2(Codex) 영역 파일이라 ISSUES 에 적음
 - 2026-12-01 06:30 진행 — PR #262 에 S2 검토(#264) 반영: 검토 댓글에 커밋 번호 기록·낡은 검토 판정 강화, 가이드에 같은 계정 한계 한 줄, main 합침(일지 충돌 풀기) / 다음: CI 확인 뒤 교사 합치기 요청, #264 검토(--review) 실제 써 보기
 - 2026-12-28 10:55 T275 시작 (브랜치 task/T275-review-screen, 선생님 지시. TASKS P 절은 아직 main 에 없음)
+- 2026-12-28 11:10 T275 PR 올림 — 확인 화면 ReviewActivity(맞아요·다른 책·새로 녹음·PC 에 맡기기·버리기), build_catalog --check·XML 읽기 확인. 앱 빌드·lint 는 PR 자동 검사(이 환경은 안드로이드 저장소 막힘), 폰에서는 안 봄 / 다음: 다른 창이 검토·합치기

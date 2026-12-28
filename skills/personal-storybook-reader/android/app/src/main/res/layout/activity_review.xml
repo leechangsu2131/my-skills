@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp">
+    <TextView android:id="@+id/left" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="16sp" />
+    <ImageView android:id="@+id/photo" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:scaleType="fitCenter" android:contentDescription="@string/review_photo" />
+    <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:paddingTop="8dp" android:textSize="20sp" android:textStyle="bold" />
+    <TextView android:id="@+id/readText" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="2" android:ellipsize="end" android:textSize="14sp" />
+    <ProgressBar android:id="@+id/busy" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="wrap_content" android:indeterminate="true" android:visibility="gone" />
+
+    <LinearLayout android:id="@+id/actions" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+        <Button android:id="@+id/yes" android:layout_width="match_parent" android:layout_height="64dp" android:text="@string/review_yes" android:textSize="20sp" android:visibility="gone" />
+        <Button android:id="@+id/other" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/review_other" />
+        <Button android:id="@+id/record" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/review_record" />
+        <Button android:id="@+id/toPc" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/review_to_pc" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+            <Button android:id="@+id/later" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/review_later" />
+            <Button android:id="@+id/drop" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/review_drop" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- [다른 책] 을 누르면 단추 대신 책 목록 -->
+    <LinearLayout android:id="@+id/picking" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="2" android:orientation="vertical" android:visibility="gone">
+        <EditText android:id="@+id/search" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/search_hint" android:inputType="text" android:imeOptions="flagNoExtractUi" android:importantForAutofill="no" />
+        <TextView android:id="@+id/nothing" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingVertical="8dp" android:text="@string/review_no_book" android:textSize="16sp" android:visibility="gone" />
+        <ListView android:id="@+id/books" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+        <Button android:id="@+id/back" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/review_back" />
+    </LinearLayout>
+</LinearLayout>

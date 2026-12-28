@@ -5,6 +5,7 @@
     <TextView android:id="@+id/summary" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingVertical="8dp" android:textSize="16sp" />
     <ProgressBar android:id="@+id/progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="wrap_content" />
     <TextView android:id="@+id/pending" android:layout_width="match_parent" android:layout_height="wrap_content" android:background="?android:attr/selectableItemBackground" android:clickable="true" android:focusable="true" android:gravity="center_vertical" android:minHeight="48dp" android:textSize="16sp" android:textStyle="bold" android:visibility="gone" />
+    <Button android:id="@+id/review" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone" />
     <Button android:id="@+id/sheet" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/sheet_open" />
     <Button android:id="@+id/pickRecordings" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/pick_recordings" />
     <Button android:id="@+id/recordBook" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/record_book" />

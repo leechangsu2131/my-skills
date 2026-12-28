@@ -1570,9 +1570,12 @@ def restore_behind(hwnd: int) -> None:
     """최소화된 창을 앞으로 가져오지 않고 펼쳐 맨 뒤에 둔다(최소화된 창은 Chrome 이 그리지 않아 미리보기가 멈춤)."""
     if not win32gui.IsWindow(hwnd) or not win32gui.IsIconic(hwnd):
         return
-    win32gui.ShowWindow(hwnd, win32con.SW_SHOWNOACTIVATE)   # 최소화 전 모양(최대화였으면 최대화)으로
-    win32gui.SetWindowPos(hwnd, win32con.HWND_BOTTOM, 0, 0, 0, 0,
-                          win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE)
+    try:
+        win32gui.ShowWindow(hwnd, win32con.SW_SHOWNOACTIVATE)   # 최소화 전 모양(최대화였으면 최대화)으로
+        win32gui.SetWindowPos(hwnd, win32con.HWND_BOTTOM, 0, 0, 0, 0,
+                              win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE)
+    except win32gui.error:   # 펼치는 사이에 닫힌 창(1400) — 이것 하나로 매니저가 못 켜졌다(ISSUE-280)
+        pass
 
 
 def _in_navigation(control) -> bool:
@@ -2256,6 +2259,9 @@ _PERM_EN = re.compile(r"wants to use\s+(.{1,80}?)\s+from\s+(\S{1,40}?)[.?!\s]", 
 # 커넥터 이름에 빈칸이 있어 옛 _PERM_KO 가 못 읽거나 뒤 낱말(Sheets)만 읽음(ISSUE-249). 'Claude가' 뒤~'에서' 앞이 커넥터
 _PERM_KO3 = re.compile(r"Claude가\s+(.{1,40}?)\s*에서\s*([^가-힣]{1,80}?)(?:\s*,\s*(?:설명|description))?\s*"
                        r"(?:을\(를\)|를\(을\)|을|를)\s*사용하려고", re.I)
+# 도구 이름이 없는 꼴: 'Claude가 커넥터 리소스를 나열하려고 합니다'·'저장소 목록을 조회하려고 합니다' — 읽기뿐인 말만 안다(ISSUE-281)
+_PERM_READ_KO = re.compile(r"Claude가\s+([가-힣A-Za-z][^.?!]{0,40}?)(?:을|를)\s*(?:나열|조회|검색|확인|읽으)려고\s*합니다|"
+                           r"Claude가\s+([가-힣A-Za-z][^.?!]{0,40}?)(?:을|를)\s*(?:나열|조회|검색|확인)하려고\s*합니다")
 READ_TOOL_WORDS = ("list", "get", "search", "read", "fetch", "find", "view", "query", "show", "describe", "retrieve",
                    "lookup", "browse", "check", "count", "inspect", "preview", "whoami")
 RISKY_TOOL_WORDS = ("delete", "remove", "destroy", "drop", "purge", "trash", "revoke", "send", "email", "mail",
@@ -2297,6 +2303,9 @@ def _permission_parse(text: str | None) -> tuple[tuple[str, str] | None, bool]:
     m = _PERM_EN.search(flat + " ")
     if m:
         return (m.group(2).strip(), m.group(1).strip()), False
+    for m in _PERM_READ_KO.finditer(flat):   # 답 글에 나온 말이 아니라 단추가 바로 뒤에 있는 것만
+        if re.match(r"\s*(?:거부|항상 허용|한 번 허용)", flat[m.end():]):
+            return ("커넥터", f"read {(m.group(1) or m.group(2)).strip()}"), True
     return None, False
 
 
@@ -3322,6 +3331,16 @@ def send_behind(hwnd: int, text: str, send: bool = True) -> bool | None:
         time.sleep(0.5)
     _typing_why[hwnd] = "보내기 단추가 남음(글은 칸에 있음)"
     return False
+
+
+def send_text(hwnd: int, control, text: str) -> bool:
+    """글을 보낸다 — 창 뒤에서 먼저(ISSUE-279), 아직 안 보낸 것이 분명할 때만 옛 방식(앞으로 꺼내 붙이기)으로."""
+    done = send_behind(hwnd, text) if QUIET_SEND else None
+    if done is None:
+        return bool(type_and_send(hwnd, control, text))
+    if done:
+        _sent_quietly.add(hwnd)
+    return done
 
 
 def shown_count(hwnd: int, head: str) -> int:
@@ -8757,7 +8776,7 @@ class Manager(QMainWindow):
         self._report_jobs: set[BackgroundCall] = set()
 
         self.build_tree()
-        self.monitor()
+        self._first_monitor()
         self.on_thumb_selection()
         self._init_answer_flow()
         self.remote = remote_mode.RemoteControl(
@@ -11723,6 +11742,14 @@ class Manager(QMainWindow):
                 self.restore_button.show()
         elif not self.restore_button.isHidden():
             self.restore_button.hide()
+
+    def _first_monitor(self) -> None:
+        """켤 때 첫 점검. 여기서 난 오류는 적기만 한다 — 1초 뒤 다시 도는 일이라 매니저까지 꺼질 까닭이 없다(ISSUE-280)."""
+        try:
+            self.monitor()
+        except Exception:
+            sys.excepthook(*sys.exc_info())
+            automation_log("켤 때 첫 점검 오류 — 그대로 켬 (ISSUE-280)", [repr(sys.exc_info()[1])[:200]])
 
     def monitor(self):
         tick_started = time.perf_counter()
@@ -24873,6 +24900,10 @@ class Manager(QMainWindow):
             return
         old_clip = get_clipboard() if (mode != "continue" or by_typing or interrupted_typing) else None
         done, failed = [], []
+        _sent_quietly.difference_update(windows)
+
+        def why_not(h: int) -> str:
+            return f" · {_typing_why[h]}" if _typing_why.get(h) else ""
         progress = None if (quiet and (buttons_only or interrupted_typing)) else self.progress(
             f"창 {len(windows)}개 진행 중… (멈추려면 '멈추기')", len(windows))
         try:
@@ -24889,11 +24920,11 @@ class Manager(QMainWindow):
                             done.append(f"{label} — 답하는 중이라 그대로 둠")
                             continue
                         hit = find_input(hwnd)
-                        if hit and type_and_send(hwnd, hit[0], text_of[hwnd]):
+                        if hit and off_ui.run(lambda h=hwnd, c=hit[0]: send_text(h, c, text_of[h])):
                             self.mark_chat_active_for_title(cur_url, hwnd)
                             done.append(f"{label} — 추천대로 보냄")
                         else:
-                            failed.append(f"{label} — 입력칸에 못 넣음")
+                            failed.append(f"{label} — 입력칸에 못 넣음{why_not(hwnd)}")
                         continue
                     if mode == "continue" and "claude.ai/chat/" in cur_url:
                         # 이미 claude.ai/chat/ 에 들어가 있으면 프로젝트로 나갔다 오지 않고 바로 진행
@@ -24912,13 +24943,12 @@ class Manager(QMainWindow):
                             failed.append(f"{label} — 누를 단추 없음(입력 안 함)")
                             continue
                         hit = find_input(hwnd)
-                        if hit and type_and_send(hwnd, hit[0], text_of[hwnd]):
+                        if hit and off_ui.run(lambda h=hwnd, c=hit[0]: send_text(h, c, text_of[h])):
                             self.clear_manual_continue(hwnd)
                             self.mark_chat_active_for_title(cur_url, hwnd)
                             done.append(f"{label} — '{text_of[hwnd][:20]}' 보냄")
                         else:
-                            failed.append(f"{label} — 입력칸에 못 넣음 (계속 단추 없음)" if allow_typing
-                                          else f"{label} — 입력칸에 못 넣음")
+                            failed.append(f"{label} — 입력칸에 못 넣음 (계속 단추 없음){why_not(hwnd)}")
                         continue
                     pname = project_of[hwnd]
                     group = self.group_of(self.windows[hwnd]["key"]) or UNGROUPED
@@ -24928,7 +24958,7 @@ class Manager(QMainWindow):
                         continue
                     if is_new_mode:
                         hit = find_input(hwnd)
-                        if not hit or not type_and_send(hwnd, hit[0], text_of[hwnd]):
+                        if not hit or not off_ui.run(lambda h=hwnd, c=hit[0]: send_text(h, c, text_of[h])):
                             failed.append(f"{label} — 프로젝트 입력칸에 못 넣음")
                             continue
                         end = time.time() + 15
@@ -24962,20 +24992,21 @@ class Manager(QMainWindow):
                             failed.append(f"{label} — 누를 단추 없음(입력 안 함)")
                             continue
                     hit = find_input(hwnd)
-                    if hit and type_and_send(hwnd, hit[0], text_of[hwnd]):
+                    if hit and off_ui.run(lambda h=hwnd, c=hit[0]: send_text(h, c, text_of[h])):
                         if mode == "continue":
                             self.clear_manual_continue(hwnd)
                         self.mark_chat_active_for_title(chat[0], hwnd)
                         done.append(f"{label} — '{text_of[hwnd][:20]}' 보냄 ({chat[1][:20]})")
                     else:
-                        failed.append(f"{label} — 입력칸에 못 넣음" + (" (계속 단추 없음)" if mode == "continue" and allow_typing else ""))
+                        failed.append(f"{label} — 입력칸에 못 넣음" + (" (계속 단추 없음)" if mode == "continue" and allow_typing else "")
+                                      + why_not(hwnd))
                 except Exception as e:
                     failed.append(f"{label} — 오류 {e.__class__.__name__}")
         finally:
             if progress is not None:
                 progress.close()
                 time.sleep(0.2)
-            if old_clip is not None:
+            if old_clip is not None and not _sent_quietly.issuperset(windows):   # 모두 뒤에서 보냈으면 클립보드를 안 썼다
                 set_clipboard(old_clip)
             if progress is not None:
                 activate(int(self.winId()))

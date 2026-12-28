@@ -38,6 +38,22 @@ def test_board_card_extras():
     assert any(t.startswith("📝 홈페이지: 라운지") for t in texts)
 
 
+def test_task_now_is_cleared_only_when_another_chat_matches():
+    fake = SimpleNamespace(cfg={"chat_history": {"sid": {
+        "current": {"title": "PC 클립보드 설정 켜기"},
+        "old": {"title": "노션 일기를 옵시디언으로 옮기기"},
+    }}}, sid=lambda _key: "sid")
+    c = {"key": "Profile 161", "chat_url": "current", "chat_title": "PC 클립보드 설정 켜기",
+         "task_now": "T86", "viewing": False}
+    b = {"tasks": {"T86": {"name": "노션 일기 옮기기"}}}
+    assert cp.Manager._task_now_is_other_chat(fake, c, b)
+    c["chat_title"] = "홈페이지 남은 작업"
+    b["tasks"]["T159"] = {"name": "받은노트 정리"}
+    c["task_now"] = "T159"
+    fake.cfg["chat_history"]["sid"]["old"] = {"title": "다른 작업 이야기"}
+    assert not cp.Manager._task_now_is_other_chat(fake, c, {"tasks": {"T159": b["tasks"]["T159"]}})
+
+
 def test_board_error_and_no_board():
     fake = SimpleNamespace(task_boards={"g": {"tasks": {}, "owners": {}, "error": "TASKS.md 를 찾지 못함"}}, cfg={},
                            windows={}, chat_items={})
